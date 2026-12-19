@@ -371,3 +371,54 @@ describe('checkDeliverableSpec', () => {
     expect(new Set(r.problems.map((p) => p.path))).toEqual(new Set(['title']))
   })
 })
+
+describe('验收补充', () => {
+  test('config 是悬空链接或指向自己的链接：不安全，加载为不存在，列表为空', () => {
+    rmSync(join(home, 'config'), { recursive: true })
+    for (const target of [join(outside, 'nowhere'), join(home, 'config')]) {
+      rmSync(join(home, 'config'), { force: true })
+      symlinkSync(target, join(home, 'config'))
+      expect(inspectDeliverablesDir(home).state).toBe('unsafe')
+      const r = loadDeliverable(home, 'general', opts)
+      expect(!r.ok && r.error.code).toBe('unknown_deliverable')
+      expect(listDeliverables(home, opts).entries).toEqual([])
+    }
+  })
+
+  test('约定名是登记值：文件缺失与存在两种情况都不回显', () => {
+    const NAME = 'late-registered-name'
+    const late = { registeredSecrets: (t: string) => t.replaceAll(NAME, '[secret:n]') }
+    const missing = loadDeliverable(home, NAME, late)
+    expect(!missing.ok && missing.error.code).toBe('unknown_deliverable')
+    expect(JSON.stringify(missing)).not.toContain(NAME)
+
+    write(`${NAME}.yaml`, GENERAL_YAML)
+    const present = loadDeliverable(home, NAME, late)
+    expect(!present.ok && present.error.code).toBe('invalid_deliverable')
+    expect(JSON.stringify(present)).not.toContain(NAME)
+    const listed = listDeliverables(home, late)
+    expect(listed.entries).toHaveLength(1)
+    expect(listed.entries[0]?.ok).toBe(false)
+    expect(JSON.stringify(listed)).not.toContain(NAME)
+  })
+
+  test('人工确认的缺省提示语被登记：省略提示的约定也被拒绝', () => {
+    write('a.yaml', JSON.stringify(spec({ checks: [{ checker: 'human_confirm' }] })))
+    const r = loadDeliverable(home, 'a', {
+      registeredSecrets: (t) => t.replaceAll(HUMAN_CONFIRM_DEFAULT_PROMPT, '[secret:p]'),
+    })
+    expect(!r.ok && r.error.code).toBe('invalid_deliverable')
+    if (r.ok) return
+    const problems = (r.error.details as { problems: SpecProblem[] }).problems
+    expect(problems.map((p) => p.path)).toEqual(['checks.0.params.prompt'])
+    expect(JSON.stringify(r)).not.toContain(HUMAN_CONFIRM_DEFAULT_PROMPT)
+  })
+
+  test('YAML 语法错误给出行列位置，不含原文', () => {
+    write('bad.yaml', `title: 测试\nfields: [${REGISTERED}\n`)
+    const problems = problemsOf('bad')
+    expect(problems.length).toBeGreaterThan(0)
+    expect(problems[0]?.message).toMatch(/第 \d+ 行第 \d+ 列/)
+    expect(JSON.stringify(problems)).not.toContain(REGISTERED)
+  })
+})

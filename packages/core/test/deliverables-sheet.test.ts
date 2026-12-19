@@ -40,7 +40,7 @@ const fields = (f: Record<string, unknown>) => f
 /** 规范化后跑 intake，返回合并后的问题。 */
 const allProblems = (s: DeliverableSpec, f: Record<string, unknown>, summary = '做完了') => {
   const n = normalizeSheet(s, { summary, fields: f }, opts)
-  return collectProblems(n.problems, runChecks('intake', s, n.sheet))
+  return collectProblems(n, runChecks('intake', s, n.sheet), s, opts)
 }
 
 describe('检查器', () => {
@@ -128,7 +128,7 @@ describe('normalizeSheet / collectProblems', () => {
       opts,
     )
     expect(n.valid).toBe(false)
-    const problems = collectProblems(n.problems, runChecks('intake', spec, n.sheet))
+    const problems = collectProblems(n, runChecks('intake', spec, n.sheet), spec, opts)
     // link 已有密钥问题，不再重复报缺失；output 只报一次缺失。
     expect(problems.map((p) => [p.field, p.code])).toEqual([
       ['surprise', 'unknown_field'],
@@ -360,5 +360,200 @@ describe('结果单整体大小', () => {
     expect(sizeProblem).not.toBeNull()
     expect(n.problems).toEqual(sizeProblem ? [sizeProblem] : [])
     expect(n.problems[0]?.target).toBe('sheet')
+  })
+})
+
+describe('密钥检查的顺序与范围（验收第 2 项）', () => {
+  const full = { output: 'x', link: ['commit:abcdef1'], count: 1 }
+
+  test('显式幂等键含登记值：整单 secret_suspected，不查键，不进摘要，与其他问题一并返回', () => {
+    const clean = normalizeSheet(spec, { summary: '好', fields: full }, opts)
+    const n = normalizeSheet(
+      spec,
+      { summary: '好', fields: { ...full, extra: 1 }, idempotency_key: `k-${REGISTERED}` },
+      opts,
+    )
+    expect(n.valid).toBe(false)
+    expect(n.problems.map((p) => [p.target, p.field, p.code])).toEqual([
+      ['field', 'extra', 'unknown_field'],
+      ['sheet', null, 'secret_suspected'],
+    ])
+    expect(JSON.stringify(n)).not.toContain(REGISTERED)
+    // 幂等键不影响内容摘要。
+    const sameFields = normalizeSheet(
+      spec,
+      { summary: '好', fields: full, idempotency_key: `k-${REGISTERED}` },
+      opts,
+    )
+    expect(sheetDigest(sameFields.sheet)).toBe(sheetDigest(clean.sheet))
+    expect(sameFields.valid).toBe(false)
+  })
+
+  test('控制字段幂等键与名叫 idempotency_key 的业务字段互不相干', () => {
+    const s = makeSpec({
+      fields: [{ name: 'idempotency_key', label: '业务键', type: 'choice', options: ['甲', '乙'] }],
+      checks: [{ checker: 'human_confirm' }],
+    })
+    // 业务字段合法、控制键含密钥：只有整单问题。
+    const a = normalizeSheet(
+      s,
+      { summary: '好', fields: { idempotency_key: '甲' }, idempotency_key: REGISTERED },
+      opts,
+    )
+    expect(a.problems.map((p) => [p.target, p.code])).toEqual([['sheet', 'secret_suspected']])
+    expect(a.sheet.fields).toEqual([{ name: 'idempotency_key', type: 'choice', choice: '甲' }])
+    // 控制键干净、业务字段含密钥：只报业务字段。
+    const b = normalizeSheet(
+      s,
+      { summary: '好', fields: { idempotency_key: REGISTERED }, idempotency_key: 'k-1' },
+      opts,
+    )
+    expect(b.problems.map((p) => [p.target, p.field, p.code])).toEqual([
+      ['field', 'idempotency_key', 'secret_suspected'],
+    ])
+    expect(JSON.stringify([a, b])).not.toContain(REGISTERED)
+  })
+
+  test('合法选项在固定副本后才登记：先查密钥，再查是否可选', () => {
+    const s = makeSpec({
+      fields: [
+        { name: 'output', label: '产出', type: 'text' },
+        {
+          name: 'grade',
+          label: '等级',
+          type: 'choice',
+          options: [REGISTERED, 'token=abcdefgh1234', '好'],
+        },
+      ],
+      checks: [
+        { checker: 'required_fields', params: { fields: ['output'] } },
+        { checker: 'human_confirm' },
+      ],
+    })
+    for (const choice of [REGISTERED, 'token=abcdefgh1234']) {
+      const n = normalizeSheet(s, { summary: '好', fields: { grade: choice } }, opts)
+      expect(n.valid).toBe(false)
+      const problems = collectProblems(n, runChecks('intake', s, n.sheet), s, opts)
+      expect(problems.map((p) => [p.field, p.code])).toEqual([
+        ['grade', 'secret_suspected'],
+        ['output', 'missing'],
+      ])
+      expect(JSON.stringify(problems)).not.toContain(REGISTERED)
+      expect(JSON.stringify(problems)).not.toContain('abcdefgh1234')
+    }
+    // 选错时说明里不列出候选值。
+    const wrong = normalizeSheet(s, { summary: '好', fields: { output: 'x', grade: '差' } }, opts)
+    expect(wrong.problems.map((p) => p.code)).toEqual(['invalid'])
+    expect(JSON.stringify(wrong.problems)).not.toContain(REGISTERED)
+    expect(JSON.stringify(wrong.problems)).not.toContain('abcdefgh1234')
+  })
+
+  test('证据的密钥问题优先于条数与写法错误', () => {
+    const s = makeSpec({
+      fields: [{ name: 'link', label: '链接', type: 'evidence', max_items: 1 }],
+      checks: [{ checker: 'human_confirm' }],
+    })
+    for (const link of [
+      ['commit:abcdef1', `path:${REGISTERED}`],
+      ['ftp://bad', `https://x.example/${REGISTERED}`],
+      `path:${REGISTERED}`,
+    ]) {
+      const n = normalizeSheet(s, { summary: '好', fields: { link, other: 1 } }, opts)
+      expect(n.valid).toBe(false)
+      expect(n.problems.map((p) => [p.field, p.code])).toEqual([
+        ['other', 'unknown_field'],
+        ['link', 'secret_suspected'],
+      ])
+      expect(JSON.stringify(n.problems)).not.toContain(REGISTERED)
+    }
+  })
+})
+
+describe('固定副本之后才登记的值不出现在问题里（验收第 3 项）', () => {
+  const NAME = 'late_registered_name'
+  const LABEL = '后登记的标签值'
+  const OPTION = '后登记的选项值'
+  const late = (text: string) =>
+    text
+      .replaceAll(NAME, '[secret:a]')
+      .replaceAll(LABEL, '[secret:b]')
+      .replaceAll(OPTION, '[secret:c]')
+  const lateOpts = { registeredSecrets: late }
+  const s = makeSpec({
+    fields: [
+      { name: NAME, label: '名字后登记', type: 'text' },
+      { name: 'note', label: LABEL, type: 'text', max_length: 3 },
+      { name: 'grade', label: '等级', type: 'choice', options: [OPTION, '好'] },
+    ],
+    checks: [
+      { checker: 'required_fields', params: { fields: [NAME, 'note'] } },
+      { checker: 'human_confirm' },
+    ],
+  })
+  const leaks = (v: unknown) => [NAME, LABEL, OPTION].filter((x) => JSON.stringify(v).includes(x))
+
+  test('漏填：字段名命中时用第几个字段定位', () => {
+    const n = normalizeSheet(s, { summary: '好', fields: {} }, lateOpts)
+    const problems = collectProblems(n, runChecks('intake', s, n.sheet), s, lateOpts)
+    expect(problems.map((p) => [p.field, p.code])).toEqual([
+      ['[第 1 个字段]', 'missing'],
+      ['note', 'missing'],
+    ])
+    expect(problems[1]?.label).toBe('[第 2 个字段]')
+    expect(leaks(problems)).toEqual([])
+  })
+
+  test('超长、选错、填了名字命中的字段：都不带出原值，名字命中的字段不进入规范化结果', () => {
+    const n = normalizeSheet(
+      s,
+      { summary: '好', fields: { [NAME]: 'x', note: '太长了的文字', grade: '差' } },
+      lateOpts,
+    )
+    expect(n.problems.map((p) => [p.field, p.code])).toEqual([
+      ['[第 1 个字段]', 'secret_suspected'],
+      ['note', 'invalid'],
+      ['grade', 'invalid'],
+    ])
+    expect(n.sheet.fields).toEqual([])
+    const problems = collectProblems(n, runChecks('intake', s, n.sheet), s, lateOpts)
+    expect(problems).toHaveLength(3)
+    expect(leaks(problems)).toEqual([])
+  })
+})
+
+describe('未知字段各报一条（验收第 4 项）', () => {
+  test('前 100 多个字相同的两个未知字段名', () => {
+    const prefix = 'x'.repeat(101)
+    const n = normalizeSheet(
+      spec,
+      { summary: '好', fields: { [`${prefix}a`]: 1, [`${prefix}b`]: 2 } },
+      opts,
+    )
+    expect(n.problems.filter((p) => p.code === 'unknown_field')).toHaveLength(2)
+    for (const p of n.problems) expect([...(p.field ?? '')].length).toBeLessThanOrEqual(100)
+  })
+
+  test('遮蔽后标记相同的两个敏感字段名', () => {
+    const n = normalizeSheet(
+      spec,
+      { summary: '好', fields: { [`a${REGISTERED}`]: 1, [`${REGISTERED}`]: 2 } },
+      { registeredSecrets: (t) => t.replaceAll(REGISTERED, '[secret:x]').replace(/^a\[/, '[') },
+    )
+    const secrets = n.problems.filter((p) => p.code === 'secret_suspected')
+    expect(secrets).toHaveLength(2)
+    expect(JSON.stringify(secrets)).not.toContain(REGISTERED)
+  })
+})
+
+describe('证据路径的盘符', () => {
+  test('盘符后不跟斜杠的不算绝对路径', () => {
+    for (const ok of ['path:a:b', 'path:C:notes']) {
+      expect(normalizeSheet(spec, { summary: '好', fields: { link: [ok] } }, opts).valid).toBe(true)
+    }
+    for (const bad of ['path:C:/tmp', 'path:c:\\tmp']) {
+      expect(normalizeSheet(spec, { summary: '好', fields: { link: [bad] } }, opts).valid).toBe(
+        false,
+      )
+    }
   })
 })

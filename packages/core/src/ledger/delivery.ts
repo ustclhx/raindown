@@ -74,8 +74,8 @@ const COMMIT_RE = /^[0-9a-fA-F]{7,64}$/
 // 控制字符（含换行、制表）不能出现在路径里。
 // biome-ignore lint/suspicious/noControlCharactersInRegex: 正是要拒绝控制字符
 const CONTROL_RE = /[\u0000-\u001f\u007f]/
-/** Windows 的绝对路径：`C:\…`、`C:/…`、`\\server\…`、`\…`。 */
-const WINDOWS_ABSOLUTE_RE = /^(?:[A-Za-z]:|\\)/
+/** Windows 的绝对路径：`C:\…`、`C:/…`、`\\server\…`、`\…`；`a:b`、`C:notes` 这类不算。 */
+const WINDOWS_ABSOLUTE_RE = /^(?:[A-Za-z]:[\\/]|\\)/
 
 export type EvidenceRef = { kind: EvidenceKind; ref: string }
 

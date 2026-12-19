@@ -9,13 +9,18 @@ import {
   realpathSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { isAlias, parseDocument, visit } from 'yaml'
+import { isAlias, LineCounter, parseDocument, visit } from 'yaml'
 import type { z } from 'zod'
 import { raindownPaths } from '../home.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { CHECKERS, type CheckerRegistry, findChecker } from './checkers.ts'
 import { DELIVERABLE_NAME_RE, deliverableSpec } from './schema.ts'
-import { hideSecrets, type RegisteredSecrets, scanSpecSecrets } from './secrets.ts'
+import {
+  containsSpecSecret,
+  hideSecrets,
+  type RegisteredSecrets,
+  scanSpecSecrets,
+} from './secrets.ts'
 import type { DeliverableSpec, PinnedDeliverable, SpecProblem } from './types.ts'
 import { deliverableVersion, withDeliverableDefaults } from './version.ts'
 
@@ -71,6 +76,16 @@ export function inspectDeliverablesDir(home: string): DeliverablesDirState {
   const expectedConfig = join(realHome, 'config')
   const unsafe = (reason: string): DeliverablesDirState => ({ state: 'unsafe', path, reason })
 
+  // 先看 config 自身：是链接（包括悬空的、指向自己的）一律不安全，不能报成可以创建的"缺失"。
+  let configStat: ReturnType<typeof lstatSync>
+  try {
+    configStat = lstatSync(configDir)
+  } catch (error) {
+    if (isMissing(error)) return { state: 'missing', path }
+    throw error
+  }
+  if (configStat.isSymbolicLink()) return unsafe(`${configDir} 是符号链接`)
+  if (!configStat.isDirectory()) return unsafe(`${configDir} 不是目录`)
   try {
     if (realpathSync(configDir) !== expectedConfig) {
       return unsafe(`${configDir} 的真实位置不在数据目录里`)
@@ -215,19 +230,24 @@ export function checkDeliverableSpec(
     ])
   }
   if (secretProblems.length > 0) return done([])
-  return { ok: true, spec: withDeliverableDefaults(normalized) }
+  // 补齐缺省值后再查一遍：缺省提示语等补出来的文字也可能恰好是登记值，写入前的替换会让版本对不上。
+  const full = withDeliverableDefaults(normalized)
+  const late = scanSpecSecrets(full, options.registeredSecrets)
+  if (late.length > 0) return done(late)
+  return { ok: true, spec: full }
 }
 
 /** 解析 YAML 文本：语法错误只报位置不带原文，出现别名直接拒绝。 */
 function parseYaml(
   text: string,
 ): { ok: true; value: unknown } | { ok: false; problems: SpecProblem[] } {
-  const doc = parseDocument(text, { prettyErrors: false })
+  const lineCounter = new LineCounter()
+  const doc = parseDocument(text, { prettyErrors: false, lineCounter })
   if (doc.errors.length > 0) {
     return {
       ok: false,
       problems: doc.errors.map((e) => {
-        const pos = e.linePos?.[0]
+        const pos = e.pos[0] === undefined ? undefined : lineCounter.linePos(e.pos[0])
         return problem(
           '',
           pos ? `YAML 格式不对（第 ${pos.line} 行第 ${pos.col} 列）` : 'YAML 格式不对',
@@ -282,7 +302,7 @@ function readRegularFile(path: string): FileRead {
   try {
     const opened = fstatSync(fd)
     if (!opened.isFile()) return { kind: 'absent' }
-    // 多读一个字节，发现文件在 lstat 之后被加长。
+    // 不信任文件报告的大小：最多读上限加一个字节，多出即按超限处理（文件在 lstat 之后被加长也一样）。
     const buf = Buffer.alloc(DELIVERABLE_FILE_MAX_BYTES + 1)
     let length = 0
     while (length < buf.length) {
@@ -304,12 +324,15 @@ function readRegularFile(path: string): FileRead {
   }
 }
 
-const unknownDeliverable = (name: string): Result<never> =>
-  fail(
+/** 约定名里可能恰好有登记值（名字取自调用方或文件名），返回前一律遮蔽。 */
+const unknownDeliverable = (name: string, options: DeliverableLoadOptions): Result<never> => {
+  const shown = hideSecrets(name, options.registeredSecrets)
+  return fail(
     'failure',
     'unknown_deliverable',
-    `找不到交付约定 ${name}（config/deliverables/${name}.yaml）`,
+    `找不到交付约定 ${shown}（config/deliverables/${shown}.yaml）`,
   )
+}
 
 const invalidDeliverable = (
   name: string,
@@ -335,14 +358,13 @@ export function loadDeliverable(
   name: string,
   options: DeliverableLoadOptions,
 ): Result<PinnedDeliverable> {
-  if (!DELIVERABLE_NAME_RE.test(name))
-    return unknownDeliverable(hideSecrets(name, options.registeredSecrets))
+  if (!DELIVERABLE_NAME_RE.test(name)) return unknownDeliverable(name, options)
   const dir = inspectDeliverablesDir(home)
-  if (dir.state !== 'ok') return unknownDeliverable(name)
+  if (dir.state !== 'ok') return unknownDeliverable(name, options)
   const file = readRegularFile(join(dir.path, `${name}.yaml`))
   switch (file.kind) {
     case 'absent':
-      return unknownDeliverable(name)
+      return unknownDeliverable(name, options)
     case 'too_large':
       return invalidDeliverable(
         name,
@@ -356,6 +378,10 @@ export function loadDeliverable(
   if (!yaml.ok) return invalidDeliverable(name, yaml.problems, options)
   const checked = checkDeliverableSpec(yaml.value, options)
   if (!checked.ok) return invalidDeliverable(name, checked.problems, options)
+  // 名字会随副本固定进任务，同样不能含登记值或疑似密钥。
+  if (containsSpecSecret(name, options.registeredSecrets)) {
+    return invalidDeliverable(name, [problem('', '约定名疑似含有密钥，请给文件换个名字')], options)
+  }
   return ok({ name, version: deliverableVersion(checked.spec), spec: checked.spec })
 }
 
@@ -377,8 +403,10 @@ export function listDeliverables(
   const entries: DeliverableListEntry[] = []
   for (const file of readdirSync(dir.path).sort()) {
     if (!file.endsWith('.yaml')) continue
+    // 文件名与约定名都可能恰好含登记值：列出来的一律是遮蔽后的写法。
     const shown = hideSecrets(file, options.registeredSecrets)
     const name = file.slice(0, -'.yaml'.length)
+    const shownName = hideSecrets(name, options.registeredSecrets)
     if (!DELIVERABLE_NAME_RE.test(name)) {
       entries.push({
         file: shown,
@@ -394,23 +422,29 @@ export function listDeliverables(
     const loaded = loadDeliverable(home, name, options)
     if (loaded.ok) {
       entries.push({
-        file,
-        name,
+        file: shown,
+        name: shownName,
         ok: true,
         version: loaded.data.version,
         title: loaded.data.spec.title,
       })
     } else if (loaded.error.code === 'unknown_deliverable') {
       entries.push({
-        file,
-        name,
+        file: shown,
+        name: shownName,
         ok: false,
         code: 'unknown_deliverable',
         problems: [problem('', '不是普通文件（链接、目录都不读取），已忽略')],
       })
     } else {
       const details = loaded.error.details as { problems: SpecProblem[] }
-      entries.push({ file, name, ok: false, code: loaded.error.code, problems: details.problems })
+      entries.push({
+        file: shown,
+        name: shownName,
+        ok: false,
+        code: loaded.error.code,
+        problems: details.problems,
+      })
     }
   }
   return { dir, entries }
