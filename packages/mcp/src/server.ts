@@ -30,7 +30,7 @@ import { z } from 'zod'
 
 /**
  * `raindown mcp` 的 MCP 适配层（design D1）：遍历 core 的 `operations`，每个操作生成一个工具。
- * 按 core 的绑定策略筛选工具；输入校验、执行与 JSON 渲染都交给 core 的共享函数，
+ * 只给本人的操作（`userOnly`）不生成工具；其余按 core 的绑定策略筛选；输入校验、执行与 JSON 渲染都交给 core 的共享函数，
  * 与 CLI `--json` 的输出逐字节一致。
  */
 
@@ -154,11 +154,14 @@ export function createRaindownMcpServer(opts: RaindownMcpServerOptions): Server 
   const bound = resolveMcpBinding(opts.binding)
   if (!bound.ok) throw new RaindownMcpConfigError(bound.error)
   const binding = bound.binding
-  const ops = (opts.operations ?? allOperations).filter((op) =>
-    binding?.kind === 'task'
-      ? taskBindingAllows(op)
-      : op.name !== 'raindown_report' && (op.name !== 'event_get' || binding?.task !== undefined),
-  )
+  // 只给本人的操作（D12）在任何会话里都先去掉，再按绑定筛选：不列出，按名调用也是 unknown_tool。
+  const ops = (opts.operations ?? allOperations)
+    .filter((op) => !op.userOnly)
+    .filter((op) =>
+      binding?.kind === 'task'
+        ? taskBindingAllows(op)
+        : op.name !== 'raindown_report' && (op.name !== 'event_get' || binding?.task !== undefined),
+    )
   const byName = new Map(ops.map((op) => [op.name, op]))
   if (byName.size !== ops.length) {
     throw new Error('operations 中存在重名的操作')

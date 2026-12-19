@@ -15,9 +15,8 @@ import { loadWorkspaces, type Workspace } from '../workspaces.ts'
 import { entryPath, writeEntry } from '../write/api.ts'
 import { readBrief } from '../write/brief.ts'
 import { withWriteLock } from '../write/lock.ts'
-import { isAiActor } from '../write/policy.ts'
 import { type BriefSection, fitBrief } from './brief-fit.ts'
-import { defineOperation } from './operation.ts'
+import { defineOperation, requireUser } from './operation.ts'
 
 /** 两种公开参数写法统一为完整引用，并通过已定义集合判断合法性。 */
 async function workspaceOf(home: string, value: string): Promise<Result<Workspace>> {
@@ -96,9 +95,10 @@ export const resourceTransferOp = defineOperation({
   summary: '用户转移资源归属并记录原 owner 与新 owner',
   input: z.object({ resource: z.string(), workspace: z.string() }),
   positional: ['resource', 'workspace'],
+  userOnly: true,
   run: async (input: { resource: string; workspace: string }, ctx) => {
-    if (isAiActor(ctx.actor))
-      return fail('failure', 'user_only', '只有用户能转移资源，AI 请提交修改提案')
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
     const path = entryPath(input.resource)
     if (!path.ok) return path
     return withWriteLock(ctx.home, async (lock) => {

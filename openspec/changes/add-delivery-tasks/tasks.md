@@ -171,8 +171,8 @@
 
 只改 `core/ledger/stage.ts` 的派生与纯函数测试，交付事件夹具自造。托管派生算法不改（`stage.ts:57,102–109` 的取消已请求分支与"queued 优先，否则没有活动派工时，已结束且仍有订阅为 idle，其余 queued"保持原样）。筛选联测归 5B。
 
-- [ ] 6.1 交付任务的阶段分支（D11），在托管的派工折叠**之前**判断；只看最新一份提交。
-- [ ] 6.2 `boardColumn(task, stage)` 纯函数。
+- [x] 6.1 交付任务的阶段分支（D11），在托管的派工折叠**之前**判断；只看最新一份提交。
+- [x] 6.2 `boardColumn(task, stage)` 纯函数。
 
 **完成标准**
 - task-stage "委托中的授权"（`core/test/task-stage.test.ts:133–160`）照常；"没人领的交付任务"为 `unclaimed` 而非 `queued`；"交付任务等验收"：最新一份待审才是等人审阅，第一份已退回、任务 `running` 时为工作中；"卡住的交付任务"：提问与其他卡住都在等你列，回答后进行中。
@@ -182,11 +182,11 @@
 
 ## 5A. 本人专用与策略识别（难）
 
-- [ ] 5A.1 给已有的五个本人专用操作（`task_reply`、`task_unsubscribe`、`kb_proposals_accept`、`kb_proposals_reject`、`resource_transfer`）加 `userOnly: true`，`run` 开头改用 `requireUser(ctx)`。`inbox_act` 不加。`task_accept`、`task_return` 在 5B 定义时带上标记。
-- [ ] 5A.2 `mcp/src/server.ts`：任何会话先过滤掉 `userOnly` 操作，再建按名查找表；按名调用返回 `unknown_tool`。派工绑定的六个工具名单（`core/ops/binding.ts:47–71`）不变。
-- [ ] 5A.3 `core/policy/actions.ts`（D13）：命令前缀 `raindown task new` → `delivery.create`、`raindown task claim` → `delivery.claim`、`raindown task accept` / `return` → `delivery.decide`；工具映射 `task_create` → `delivery.create`、`task_claim` → `delivery.claim`、`task_accept` / `task_return` → `delivery.decide`；三个新动作进入 `GUARDED_ACTIONS`。
-- [ ] 5A.4 守卫（D12）：先用合法本人 CLI 输入和记录请求的临时中枢验证四个接口的实际命中及标记，必须断言四个都被命中。另从 RAINDOWN_TOOL_ACTIONS 独立检查决定类映射，5A 只核已注册操作，5B 再核新增两项。用非本人及三类会话验证拒绝和无写入。删除任一标记时守卫必须失败。本节已注册的是回复与取消订阅两个接口的操作，签收、退回的命中断言随 5B 的操作补上，5B 合并时四个都必须被命中。报错写明"新增只给本人的操作，在定义里加 `userOnly: true`"。
-- [ ] 5A.5 更新全量列表期望：`mcp/test/lease-binding.test.ts:67–75`（保留派工精确名单）、`cli/test/mcp-stdio.test.ts:28–35`；调整 `mcp/test/server.test.ts:74–83`、`cli/test/mcp-parity.test.ts:157–188`、`cli/test/task-reply.test.ts:153–178` 的工具等价断言，保留"命令行非本人被拒、拒绝后无副作用"。合并后把 `ops/tasks.ts` 交给 5B。
+- [x] 5A.1 给已有的五个本人专用操作（`task_reply`、`task_unsubscribe`、`kb_proposals_accept`、`kb_proposals_reject`、`resource_transfer`）加 `userOnly: true`，`run` 开头改用 `requireUser(ctx)`。`inbox_act` 不加。`task_accept`、`task_return` 在 5B 定义时带上标记。
+- [x] 5A.2 `mcp/src/server.ts`：任何会话先过滤掉 `userOnly` 操作，再建按名查找表；按名调用返回 `unknown_tool`。派工绑定的六个工具名单（`core/ops/binding.ts:47–71`）不变。
+- [x] 5A.3 `core/policy/actions.ts`（D13）：命令前缀 `raindown task new` → `delivery.create`、`raindown task claim` → `delivery.claim`、`raindown task accept` / `return` → `delivery.decide`；工具映射 `task_create` → `delivery.create`、`task_claim` → `delivery.claim`、`task_accept` / `task_return` → `delivery.decide`；三个新动作进入 `GUARDED_ACTIONS`。
+- [x] 5A.4 守卫（D12）：先用合法本人 CLI 输入和记录请求的临时中枢验证四个接口的实际命中及标记，必须断言四个都被命中。另从 RAINDOWN_TOOL_ACTIONS 独立检查决定类映射，5A 只核已注册操作，5B 再核新增两项。用非本人及三类会话验证拒绝和无写入。删除任一标记时守卫必须失败。本节已注册的是回复与取消订阅两个接口的操作，签收、退回的命中断言随 5B 的操作补上，5B 合并时四个都必须被命中。报错写明"新增只给本人的操作，在定义里加 `userOnly: true`"。
+- [x] 5A.5 更新全量列表期望：`mcp/test/lease-binding.test.ts:67–75`（保留派工精确名单）、`cli/test/mcp-stdio.test.ts:28–35`；调整 `mcp/test/server.test.ts:74–83`、`cli/test/mcp-parity.test.ts:157–188`、`cli/test/task-reply.test.ts:153–178` 的工具等价断言，保留"命令行非本人被拒、拒绝后无副作用"。合并后把 `ops/tasks.ts` 交给 5B。
 
 **完成标准**（只对已注册的操作断言，不要求 5B 的新工具已存在）
 - knowledge-access "MCP 会话看不到本人专用操作"：三类会话都不列出且不能按名调用本人专用操作。未绑定和普通唤醒仍列出 inbox_act，派工绑定仍不列出，直接调用返回 unknown_tool。reply 唤醒仍受写操作限制。"收件箱按动作授权"：`claude` 批准别人的条目得 `user_only` 且无事件，忽略自己发起的条目成功（`cli/test/inbox.test.ts:91–108`、`hub/test/inbox-actions.test.ts:259–294`）。

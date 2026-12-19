@@ -257,9 +257,10 @@ describe('策略配置', () => {
           actions: classifyAction({ tool: 'mcp__raindown__task_cancel' }),
         }).level,
       ).toBe('auto')
-      // 旧工具名不再识别为 task.create：不是别名。
+      // 旧工具名不再识别为 task.create：不是别名；这个名字现在是交付任务（D13）。
       expect(classifyAction({ tool: 'mcp__raindown__task_create' })).toEqual([
         'tool:mcp__raindown__task_create',
+        'delivery.create',
       ])
     })
   })
@@ -1186,5 +1187,143 @@ describe('Bash 调 raindown CLI、直接访问中枢与 config.edit 词法变体
     // 但 glob 加 /config/ 或 raindown-home 仍按不透明处理。
     expect(judge([], 'sed -i x /repo/config/*.yaml').ids).toContain('shell.opaque')
     expect(judge([], 'rm ~/raindown-home/*').ids).toContain('shell.opaque')
+  })
+})
+
+describe('交付任务的策略识别（add-delivery-tasks D13）', () => {
+  const judge = (rules: PolicyRule[], req: { tool: string; command?: string }) => {
+    const actions = classifyAction(req)
+    return { ...decide(indexed(...rules), { ...request, ...req, actions }), ids: actions }
+  }
+  const homes: string[] = []
+  afterEach(() => {
+    for (const value of homes.splice(0)) rmSync(dirname(value), { recursive: true, force: true })
+  })
+  const load = async (rules: PolicyRule[]) => {
+    const root = tempHome('raindown-policy-delivery-')
+    homes.push(root)
+    writeText(join(root, 'config/policies.yaml'), stringify(rules))
+    return data(await loadPoliciesConfig(root))
+  }
+
+  test('交付任务的命令：建、领、签收、退回各自识别为具体动作，task create 仍是 task.create', () => {
+    for (const [command, action] of [
+      ['raindown task new "整理周报" --workspace ws/global', 'delivery.create'],
+      ['raindown task claim t-1', 'delivery.claim'],
+      ['raindown task accept t-1 --submission-id s-1', 'delivery.decide'],
+      ['raindown task return t-1 不够完整 --submission-id s-1', 'delivery.decide'],
+      ['npx raindown --actor user task accept t-1 --submission-id s-1', 'delivery.decide'],
+      ['raindown task create --file c.json', 'task.create'],
+    ] as const) {
+      expect(classifyAction({ tool: 'Bash', command })).toEqual(['tool:Bash', action])
+      // 只放行 Bash 的通配规则不能顺带放行。
+      expect(judge([rule('*', 'tool:Bash')], { tool: 'Bash', command }).level).toBe('user')
+      expect(
+        judge([rule('dev', action), rule('dev', 'tool:Bash')], { tool: 'Bash', command }).level,
+      ).toBe('auto')
+    }
+  })
+
+  test('经命令行签收：只有 `* tool:Bash auto` 时识别为受保护的 delivery.decide，交给用户', () => {
+    const result = judge([rule('*', 'tool:Bash')], {
+      tool: 'Bash',
+      command: 'raindown task accept t-1 --submission-id s-1',
+    })
+    expect(result.level).toBe('user')
+    expect(result.actions).toMatchObject([
+      { action: 'tool:Bash', level: 'skipped' },
+      { action: 'delivery.decide', level: 'user', matched_rules: [] },
+    ])
+    // 通配 action 的 auto 规则命中受保护动作时被拦下。
+    for (const rules of [[rule('*', '*')], [rule('dev', '*')], [rule('*', 'delivery.decide')]]) {
+      expect(
+        judge(rules, { tool: 'Bash', command: 'raindown task accept t-1 --submission-id s-1' })
+          .level,
+      ).toBe('draft-approve')
+    }
+  })
+
+  test('MCP 工具映射：交付四个工具识别为对应动作，三个新动作受保护', () => {
+    for (const [tool, action] of [
+      ['task_create', 'delivery.create'],
+      ['task_claim', 'delivery.claim'],
+      ['task_accept', 'delivery.decide'],
+      ['task_return', 'delivery.decide'],
+      ['task_create_managed', 'task.create'],
+    ] as const) {
+      expect(classifyAction({ tool: `mcp__raindown__${tool}` })).toEqual([
+        `tool:mcp__raindown__${tool}`,
+        action,
+      ])
+    }
+    for (const action of ['delivery.create', 'delivery.claim', 'delivery.decide']) {
+      // 具体 scope 加通配 action 不能放行受保护动作。
+      expect(decide(indexed(rule('dev', '*')), { ...request, actions: [action] })).toMatchObject({
+        level: 'draft-approve',
+        actions: [{ guarded: true }],
+      })
+      // supervisor 档位也不能委托。
+      expect(
+        decide(indexed(rule('dev', action, 'supervisor')), { ...request, actions: [action] }),
+      ).toMatchObject({ level: 'draft-approve', actions: [{ guarded: true }] })
+    }
+  })
+
+  test('通配 MCP 规则不能放行领取：只有 `dev tool:mcp__* auto` 时判定为 user', () => {
+    const result = judge([rule('dev', 'tool:mcp__*')], { tool: 'mcp__raindown__task_claim' })
+    expect(result.ids).toEqual(['tool:mcp__raindown__task_claim', 'delivery.claim'])
+    expect(result.level).toBe('user')
+    expect(
+      judge([rule('dev', 'delivery.claim')], { tool: 'mcp__raindown__task_claim' }).level,
+    ).toBe('auto')
+  })
+
+  test('通配规则不能放行受保护的工具：delivery.create 只放行交付，task.create 只放行托管', () => {
+    const delivery = { tool: 'mcp__raindown__task_create' }
+    const managed = { tool: 'mcp__raindown__task_create_managed' }
+    for (const rules of [
+      [rule('dev', 'tool:*')],
+      [rule('*', 'tool:*')],
+      [rule('*', '*')],
+      [rule('dev', 'tool:mcp__*')],
+      [rule('*', 'delivery.create')],
+    ]) {
+      expect(judge(rules, delivery).level).not.toMatch(/^auto/)
+    }
+    expect(judge([rule('dev', 'tool:*')], delivery).level).toBe('user')
+    expect(judge([rule('dev', 'tool:*')], managed).level).toBe('user')
+    // 显式规则各管各的：建交付任务与建托管任务互不放行。
+    expect(judge([rule('dev', 'delivery.create')], delivery).level).toBe('auto')
+    expect(judge([rule('dev', 'delivery.create')], managed).level).toBe('user')
+    expect(judge([rule('dev', 'task.create')], managed).level).toBe('auto')
+    expect(judge([rule('dev', 'task.create')], delivery).level).toBe('user')
+  })
+
+  test('旧名限制：tool:mcp__flow__task_create 的 notify 规则对交付与托管两个新工具都生效', async () => {
+    const loaded = await load([
+      rule('dev', 'task.create', 'auto'),
+      rule('dev', 'delivery.create', 'auto'),
+      rule('dev', 'tool:mcp__flow__task_create', 'notify'),
+    ])
+    expect(loaded.warnings).toMatchObject([
+      { rule_index: 2, field: 'action', code: 'legacy_policy_action' },
+    ])
+    for (const tool of ['mcp__raindown__task_create', 'mcp__raindown__task_create_managed']) {
+      const result = decide(loaded.rules, { ...request, actions: classifyAction({ tool }) })
+      expect(result.level).toBe('notify')
+      expect(result.actions[0]).toMatchObject({
+        action: `tool:${tool}`,
+        level: 'notify',
+        matched_rules: [{ rule_index: 2, legacy_tool_action: true }],
+      })
+    }
+    // 没有旧名规则时，显式规则照常放行各自的工具。
+    const plain = await load([rule('dev', 'delivery.create', 'auto')])
+    expect(
+      decide(plain.rules, {
+        ...request,
+        actions: classifyAction({ tool: 'mcp__raindown__task_create' }),
+      }).level,
+    ).toBe('auto')
   })
 })

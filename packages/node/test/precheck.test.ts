@@ -554,6 +554,43 @@ describe('对抗用例（真实 policy/check）', () => {
     expect(allowed.permissions[0]).toMatchObject({ behavior: 'allow' })
   })
 
+  test('mcp__raindown__task_claim 在 `dev tool:mcp__* auto` 下不放行（交付任务领取，D13）', async () => {
+    const { b, id, permissions } = await sdkBench(
+      [{ scope: 'dev', action: 'tool:mcp__*', level: 'auto' }],
+      [['mcp__raindown__task_claim', { id: 't-1' }]],
+    )
+    const t = await settle(b, id, (t) => t.status === 'blocked', 'blocked')
+    expect(t.blocked?.reason).toBe('awaiting_approval')
+    expect(permissions).toEqual([])
+    expect(decided(b, id)[0]?.payload).toMatchObject({
+      level: 'user',
+      request: {
+        tool: 'mcp__raindown__task_claim',
+        actions: ['tool:mcp__raindown__task_claim', 'delivery.claim'],
+      },
+    })
+  })
+
+  test('mcp__raindown__task_create 只由 `dev delivery.create auto` 放行，`dev task.create auto` 不放行', async () => {
+    const blocked = await sdkBench(
+      [{ scope: 'dev', action: 'task.create', level: 'auto' }],
+      [['mcp__raindown__task_create', { goal: '整理周报', workspace: 'ws/xuanxue-saas' }]],
+    )
+    const t = await settle(blocked.b, blocked.id, (t) => t.status === 'blocked', 'blocked')
+    expect(t.blocked?.reason).toBe('awaiting_approval')
+    expect(blocked.permissions).toEqual([])
+    await current?.close()
+    current = undefined
+
+    const allowed = await sdkBench(
+      [{ scope: 'dev', action: 'delivery.create', level: 'auto' }],
+      [['mcp__raindown__task_create', { goal: '整理周报', workspace: 'ws/xuanxue-saas' }]],
+    )
+    await settle(allowed.b, allowed.id, (t) => t.status === 'done', 'done')
+    expect(allowed.b.types(allowed.id)).not.toContain('task.blocked')
+    expect(allowed.permissions[0]).toMatchObject({ behavior: 'allow' })
+  })
+
   test('第三方 MCP 在 `* tool:* auto` 下不放行', async () => {
     const { b, id, permissions } = await sdkBench(
       [{ scope: '*', action: 'tool:*', level: 'auto' }],
@@ -617,6 +654,22 @@ describe('复核对抗用例（真实 policy/check）：Bash 调 raindown CLI、
     ['raindown task create', () => 'raindown task create --role admin --goal 提权', 'task.create'],
     ['raindown task reply', () => 'raindown task reply t-1 --approve', 'task.reply'],
     ['raindown kb proposals accept', () => 'raindown kb proposals accept p-1', 'proposal.decide'],
+    [
+      'raindown task new',
+      () => 'raindown task new 整理周报 --workspace ws/global',
+      'delivery.create',
+    ],
+    ['raindown task claim', () => 'raindown task claim t-1', 'delivery.claim'],
+    [
+      'raindown task accept',
+      () => 'raindown task accept t-1 --submission-id s-1',
+      'delivery.decide',
+    ],
+    [
+      'raindown task return',
+      () => 'raindown task return t-1 缺数据 --submission-id s-1',
+      'delivery.decide',
+    ],
     [
       'raindown hub token issue',
       () => '/opt/bin/raindown hub token issue node:x',
