@@ -30,10 +30,10 @@ export interface BoardModel {
   now: number
 }
 
-const LEVEL_META: Record<InboxLevel, { name: string; hint: string }> = {
-  interrupt: { name: '立即处理', hint: 'Interrupt' },
-  decide: { name: '待决定', hint: 'Decide' },
-  digest: { name: '摘要', hint: 'Digest' },
+const LEVEL_META: Record<InboxLevel, { name: string }> = {
+  interrupt: { name: '立即处理' },
+  decide: { name: '待决定' },
+  digest: { name: '摘要' },
 }
 
 const REASON_LABEL: Record<string, string> = {
@@ -48,11 +48,11 @@ const REASON_LABEL: Record<string, string> = {
 const SOURCE_LABEL: Record<string, string> = {
   task: '任务',
   task_retry: '任务重试',
-  out_of_band: '带外操作',
+  out_of_band: '外部改动',
   reply_delivery: '回复送达',
   proposal: '修改提案',
   policy: '自动放行记录',
-  supervisor: 'supervisor 提问',
+  supervisor: '主管提问',
   digest: '每日摘要',
   task_proposal: '任务提案',
   merge_request: '合并请求',
@@ -226,18 +226,20 @@ export const Board: FC<{ model: BoardModel }> = ({ model }) => {
   const total = INBOX_LEVELS.reduce((n, l) => n + model.levels[l].length, 0)
   return (
     <>
-      <nav class="levels" aria-label="按级别跳转">
-        {INBOX_LEVELS.map((l) => (
-          <a
-            class={`chip lvl-${l}${model.levels[l].length === 0 ? ' zero' : ''}`}
-            href={`#lvl-${l}`}
-          >
-            <span class="dot" />
-            {LEVEL_META[l].name}
-            <b>{model.levels[l].length}</b>
-          </a>
-        ))}
-      </nav>
+      {total === 0 ? null : (
+        <nav class="levels" aria-label="按级别跳转">
+          {INBOX_LEVELS.map((l) => (
+            <a
+              class={`chip lvl-${l}${model.levels[l].length === 0 ? ' zero' : ''}`}
+              href={`#lvl-${l}`}
+            >
+              <span class="dot" />
+              {LEVEL_META[l].name}
+              <b>{model.levels[l].length}</b>
+            </a>
+          ))}
+        </nav>
+      )}
       {total === 0 ? (
         <div class="empty">
           <p class="empty-title">没有需要你处理的事项</p>
@@ -249,7 +251,6 @@ export const Board: FC<{ model: BoardModel }> = ({ model }) => {
           <section class={`group lvl-${l}`} id={`lvl-${l}`}>
             <h2>
               {LEVEL_META[l].name}
-              <span class="hint">{LEVEL_META[l].hint}</span>
               <span class="count">{model.levels[l].length}</span>
             </h2>
             {model.levels[l].map((entry) => (
@@ -279,7 +280,7 @@ export const Shell: FC<{ title: string; children?: Child }> = ({ title, children
       <meta charset="utf-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
       <meta name="color-scheme" content="light dark" />
-      <meta name="referrer" content="no-referrer" />
+      <meta name="referrer" content="same-origin" />
       <title>{title}</title>
       <link rel="icon" href="/ui/static/icon.svg" type="image/svg+xml" />
       <link rel="stylesheet" href="/ui/static/app.css" />
@@ -288,16 +289,34 @@ export const Shell: FC<{ title: string; children?: Child }> = ({ title, children
   </html>
 )
 
+export type SiteSection = 'board' | 'inbox' | 'new'
+
+/** 页头的页面导航：当前所在的页用 aria-current 标出。 */
+export const SiteNav: FC<{ current?: SiteSection | undefined }> = ({ current }) => (
+  <nav class="site-nav" aria-label="页面">
+    <a href="/ui/board" aria-current={current === 'board' ? 'page' : undefined}>
+      看板
+    </a>
+    <a href="/ui" aria-current={current === 'inbox' ? 'page' : undefined}>
+      需要我的
+    </a>
+    <a href="/ui/tasks/new" aria-current={current === 'new' ? 'page' : undefined}>
+      新建任务
+    </a>
+  </nav>
+)
+
 export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
   const urgent = model.levels.interrupt.length
   return (
     <Shell title={urgent > 0 ? `(${urgent}) 需要我的 · Raindown` : '需要我的 · Raindown'}>
       <body>
         <header class="top">
-          <div class="brand">
+          <a class="brand" href="/ui/board">
             <span class="logo" aria-hidden="true" />
-            <h1>需要我的</h1>
-          </div>
+            <span class="brand-name">Raindown</span>
+          </a>
+          <SiteNav current="inbox" />
           <div class="tools">
             <span class="sync" id="sync" aria-live="polite" />
             <button type="button" class="btn ghost small" id="refresh">
@@ -333,7 +352,7 @@ export const LoginPage: FC<{ reason: 'missing' | 'invalid' }> = ({ reason }) => 
         </p>
         <p>在终端中运行下面的命令，它会生成一次性登录链接并在浏览器中打开：</p>
         <pre class="cmd">raindown ui</pre>
-        <p class="fine">中枢重启后需要重新登录。</p>
+        <p class="fine">Raindown 重启后需要重新登录。</p>
       </main>
     </body>
   </Shell>

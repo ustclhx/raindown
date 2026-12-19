@@ -18,6 +18,7 @@
   --int-bg: #fff5f4;
   --int-border: #f2c9c4;
   --dec: #b26f12;
+  --dec-text: #8a560c;
   --dec-bg: #fffaf1;
   --dig: #6c7480;
   --ok: #1d8049;
@@ -50,6 +51,7 @@
     --int-bg: #22161a;
     --int-border: #4e2a2a;
     --dec: #e3a645;
+    --dec-text: #e3a645;
     --dec-bg: #1f1b13;
     --dig: #98a1ad;
     --ok: #4cc47f;
@@ -65,6 +67,7 @@
 }
 
 html {
+  scroll-padding-top: 72px;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
 }
@@ -117,7 +120,12 @@ textarea {
   gap: 10px;
 }
 
-.brand h1 {
+.brand {
+  color: inherit;
+  text-decoration: none;
+}
+
+.brand-name {
   margin: 0;
   font-size: 20px;
   font-weight: 650;
@@ -688,15 +696,837 @@ body.center {
   color: var(--faint);
 }
 
+/* 页头导航（看板、需要我的、新建任务） */
+
+.site-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 8px;
+}
+
+.site-nav a {
+  padding: 5px 11px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 560;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.site-nav a:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.site-nav a[aria-current="page"] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.top .tools {
+  margin-left: auto;
+}
+
+/* 每一列一个主色 */
+
+.col-waiting_you {
+  --col: var(--int);
+}
+
+.col-todo {
+  --col: var(--dec);
+}
+
+.col-doing {
+  --col: var(--accent);
+}
+
+.col-done {
+  --col: var(--ok);
+}
+
+body.wide .top {
+  max-width: 1280px;
+}
+
+.board-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 2px 20px 14px;
+}
+
+.layout-switch {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.layout-switch a {
+  padding: 4px 14px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 13px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.layout-switch a[aria-current="true"] {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+
+.board-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.board-filter a {
+  max-width: 100%;
+  padding: 3px 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12.5px;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.board-filter a[aria-current="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.board-tasks {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 0 20px 48px;
+  padding-bottom: max(48px, env(safe-area-inset-bottom));
+}
+
+.empty-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+/* 看板卡片 */
+
+.task-card {
+  position: relative;
+  min-width: 0;
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.task-card.col-waiting_you {
+  border-left: 3px solid var(--int);
+}
+
+.board-tasks .task-card .title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 580;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.task-card .title a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.task-card .title a:hover {
+  text-decoration: underline;
+}
+
+.task-card .meta {
+  margin-top: 5px;
+  gap: 2px 10px;
+  font-size: 12px;
+}
+
+.task-card .meta .ws {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.task-card .meta .tag {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.task-card .meta .stage {
+  color: var(--col);
+  font-weight: 600;
+}
+
+.task-card .meta .who {
+  overflow-wrap: anywhere;
+}
+
+.task-card .meta time {
+  margin-left: 0;
+  color: var(--muted);
+}
+
+.task-card.col-todo .meta .stage {
+  color: var(--dec-text);
+}
+
+.board-tasks .board-group h2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.board-tasks .board-group h2::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--col);
+}
+
+.board-tasks .board-group h2 .count {
+  color: var(--muted);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 四列：窄屏整体横向滚动 */
+
+.layout-columns {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(240px, 1fr));
+  gap: 14px;
+  align-items: start;
+  overflow-x: auto;
+}
+
+.layout-columns .board-group {
+  min-width: 0;
+}
+
+/* 按项目：一个项目一行，行内四格；窄屏每行内横向滚动 */
+
+.project-row {
+  margin: 0 0 18px;
+}
+
+.project-name {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.project-groups {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(220px, 1fr));
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.project-groups .board-group {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+}
+
+.board-tasks .project-groups .board-group h2 {
+  font-size: 12px;
+}
+
+.project-groups .task-card {
+  padding: 8px 10px;
+}
+
+.project-groups .task-card:last-child {
+  margin-bottom: 0;
+}
+
+.project-groups .task-card .meta .ws {
+  display: none;
+}
+
+/* 清单：等你置顶成醒目的一块，其余一行一条 */
+
+.layout-list {
+  max-width: 880px;
+}
+
+.layout-list .board-group {
+  margin: 0 0 14px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.board-tasks.layout-list .board-group h2 {
+  margin: 0;
+  padding: 7px 14px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.layout-list .board-group .empty-note {
+  padding: 9px 14px;
+}
+
+.layout-list .board-group.col-waiting_you {
+  border-color: var(--int-border);
+  background: var(--int-bg);
+  box-shadow: var(--shadow-int);
+}
+
+.layout-list .board-group.col-waiting_you h2 {
+  background: transparent;
+  border-bottom-color: var(--int-border);
+  color: var(--int);
+}
+
+/* 没有任务的分组收成一条窄条，不占版面 */
+.layout-list .board-group:has(> .empty-note) {
+  border-color: var(--border);
+  background: var(--surface);
+  box-shadow: none;
+}
+
+.layout-list .board-group:has(> .empty-note) h2 {
+  border-bottom: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.layout-list .board-group > .empty-note {
+  display: none;
+}
+
+body:has(.layout-list) .board-tools,
+body:has(.layout-list) .top {
+  max-width: 880px;
+}
+
+.layout-list .task-card {
+  display: flex;
+  align-items: center;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 9px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.layout-list .task-card:last-child {
+  border-bottom: 0;
+}
+
+.layout-list .board-group.col-waiting_you .task-card {
+  margin: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--int);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.layout-list .task-card .title {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.layout-list .task-card .meta {
+  flex: 0 1 auto;
+  margin-top: 0;
+  justify-content: flex-end;
+}
+
+.layout-list .task-card .btn {
+  flex: none;
+}
+
+.task-form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.task-form > * {
+  max-width: 100%;
+}
+
+.task-form label {
+  font-weight: 560;
+}
+
+.task-form textarea,
+.task-form input:not([type="radio"], [type="hidden"]),
+.task-form select {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+.task-form textarea {
+  resize: vertical;
+}
+
+.task-form .btn[type] {
+  margin-top: 6px;
+}
+
+/* 任务页与新建页 */
+
+.task-page {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 0 20px 48px;
+  padding-bottom: max(48px, env(safe-area-inset-bottom));
+  overflow-wrap: anywhere;
+}
+
+.task-page .goal {
+  margin: 4px 0 2px;
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.task-page .sid {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.task-page > section,
+.task-page > .task-form {
+  margin: 0 0 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.task-page section[data-section] > h2:first-child {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.task-page .goal {
+  font-size: 20px;
+}
+
+.task-page h3 {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  font-weight: 620;
+}
+
+.task-page p {
+  margin: 6px 0;
+}
+
+.task-page ul {
+  margin: 6px 0;
+  padding-left: 18px;
+}
+
+.task-page code {
+  font: 12px var(--mono);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.task-page dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0;
+}
+
+.task-page dt {
+  color: var(--muted);
+}
+
+.task-page dd {
+  margin: 0;
+  min-width: 0;
+}
+
+.task-page dd ul {
+  margin: 0;
+}
+
+.task-page .field-text {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.task-page .evidence {
+  margin: 0;
+}
+
+.task-page > .blocked {
+  border-color: var(--int-border);
+  background: var(--int-bg);
+}
+
+.task-page > .actions[data-section] {
+  display: block;
+  margin-top: 0;
+  scroll-margin-top: 72px;
+  border-color: var(--accent);
+}
+
+.task-page .actions[data-section] > h2:first-child {
+  margin-bottom: 0;
+}
+
+.task-page .actions > form {
+  margin: 12px 0 0;
+}
+
+.task-page .actions > .task-form {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.task-page .submission {
+  margin: 0 0 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.task-page .submission[data-state="accepted"] {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+}
+
+.task-page .submission[data-state="returned"] {
+  border-color: color-mix(in srgb, var(--dec) 50%, var(--border));
+}
+
+.task-page .submission .meta {
+  display: block;
+  margin: 4px 0;
+}
+
+.task-page .submission .meta time {
+  margin-left: 0;
+  color: var(--muted);
+}
+
+.task-page .checks {
+  padding-left: 0;
+  color: var(--muted);
+  font-size: 13px;
+  list-style: none;
+}
+
+.task-page .checks [data-outcome="pass"] {
+  color: var(--ok);
+}
+
+.task-page .checks [data-outcome="fail"] {
+  color: var(--danger);
+}
+
+.task-page .decision {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.task-page .observation,
+.task-page .spec-fields,
+.task-page .spec-checks {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.form-field .required {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.form-field .help {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.form-field fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.form-field fieldset label {
+  font-weight: 400;
+}
+
+.form-field.has-problem textarea,
+.form-field.has-problem input,
+.task-form select:has(+ .field-problems) {
+  border-color: var(--danger);
+}
+
+/* 字段旁的提示：整块底色加左边线，一眼能看到 */
+.field-problems {
+  margin: 2px 0 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--danger);
+  border-radius: 0 6px 6px 0;
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 13px;
+  font-weight: 560;
+  list-style: none;
+}
+
+.task-page ul.field-problems {
+  padding-left: 10px;
+}
+
+/* 下拉框里"请选择／请重新选择"的占位项：淡色、斜体，不像正常选项 */
+.task-form select:invalid,
+.task-form select option:disabled {
+  color: var(--faint);
+  font-style: italic;
+}
+
+.task-form select option:not(:disabled) {
+  color: var(--text);
+  font-style: normal;
+}
+
+.page-error {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+  border-left-width: 4px;
+  border-radius: 8px;
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.page-error p {
+  margin: 0;
+  font-weight: 600;
+}
+
+.task-page .page-error ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.page-error .error-code {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.page-error .error-code code {
+  color: inherit;
+}
+
+.task-page a:not(.btn),
+.login a:not(.btn) {
+  color: var(--accent);
+}
+
+a.btn {
+  text-decoration: none;
+}
+
+.task-card a.btn.primary {
+  color: var(--accent-text);
+}
+
+/* 卡片标题最多三行；卡片上的"去处理" */
+
+.board-tasks .task-card .title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.task-card > a.btn {
+  margin-top: 8px;
+}
+
+.board-tasks.layout-list .task-card > a.btn {
+  margin-top: 0;
+}
+
+.board-empty {
+  padding: 4px 0 14px;
+  font-size: 14px;
+}
+
+/* 取消任务：折叠起来，点开才出现确认按钮 */
+
+.task-page details.cancel-task {
+  margin-top: 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.cancel-task summary {
+  display: inline-block;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.cancel-task summary:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.cancel-task p {
+  margin: 8px 0;
+}
+
+.task-page h3 .sid {
+  margin-left: 8px;
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+.task-page .submission .fields {
+  margin: 8px 0;
+}
+
+/* 键盘焦点 */
+
+.site-nav a:focus-visible,
+.layout-switch a:focus-visible,
+.board-filter a:focus-visible,
+.task-card a:focus-visible,
+.task-page a:focus-visible,
+.task-form select:focus-visible,
+.task-form input:focus-visible,
+.task-form textarea:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 1px;
+}
+
 /* 手机宽度 */
 
 @media (max-width: 600px) {
+  html {
+    scroll-padding-top: 112px;
+  }
+
+  .top {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .site-nav {
+    order: 3;
+    width: 100%;
+    margin-left: 0;
+    overflow-x: auto;
+  }
+
+  .board-tools {
+    padding: 2px 12px 12px;
+  }
+
+  .task-page > .actions[data-section] {
+    scroll-margin-top: 112px;
+  }
+
+  .board-tasks,
+  .task-page {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .layout-list .task-card {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .layout-list .task-card .title {
+    flex-basis: 100%;
+  }
+
+  .layout-list .task-card .meta {
+    justify-content: flex-start;
+  }
+
+  .task-page dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .task-page dd {
+    margin-bottom: 8px;
+  }
+
   .top {
     padding-left: 14px;
     padding-right: 14px;
   }
 
-  .brand h1 {
+  .brand-name {
     font-size: 18px;
   }
 

@@ -105,7 +105,7 @@ describe('任务页', () => {
     expect(page.html).toContain('<title>整理上周的反馈 · Raindown</title>')
   })
 
-  test('带观察期的约定：页面注明本版本不生效', async () => {
+  test('带观察期的约定：页面注明观察期现在还不生效', async () => {
     const e = await setup()
     writeFileSync(
       deliverableFile(e, 'watched'),
@@ -122,7 +122,7 @@ describe('任务页', () => {
     const task = await e.create({ deliverable: 'watched' })
     const page = await e.get(`/ui/tasks/${task.id}`)
     expect(page.html).toContain('data-observation="7"')
-    expect(page.html).toContain('本版本不生效')
+    expect(page.html).toContain('现在还不生效')
   })
 
   test('查看已签收的任务：两份结果单、退回原因、签收人与本人确认，终态没有任何动作按钮', async () => {
@@ -196,6 +196,12 @@ describe('任务页', () => {
     expect(e.store.getTask(task.id)?.status).toBe('verifying')
     // 重渲染的页面针对的是当前待验收的第二份。
     expect(e.hidden(r.html, '_submission')).toBe(second ?? '')
+    // 表单的 action 不带片段：出错页停在页首，先看到唯一的错误提示，不会直接滚到新单的签收按钮。
+    const actions = [...r.html.matchAll(/<form[^>]*\saction="([^"]*)"/g)].map((m) => m[1] ?? '')
+    expect(actions.length).toBeGreaterThan(3)
+    for (const a of actions) expect(a).not.toContain('#')
+    for (const a of [...oldPage.html.matchAll(/<form[^>]*\saction="([^"]*)"/g)])
+      expect(a[1]).not.toContain('#')
   })
 
   test('托管任务的任务页只读：显示合同、状态与派工，没有动作，写入口拒绝', async () => {
