@@ -963,7 +963,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
         <TopBar />
         <main class="task-page" data-task-id={task.id} data-kind={task.contract.kind}>
           <ErrorBanner error={model.error} />
-          <h2 class="goal">{goal}</h2>
+          <h1 class="goal">{goal}</h1>
           <p class="sid">
             <code>{task.id}</code>
           </p>
