@@ -54,6 +54,46 @@ export function isWaitingHumanStage(stage: TaskStage | null): boolean {
 }
 
 /**
+ * 看板分列（D11）：等人的阶段进「等你」，待领与排队进「待领」，终态进「完成」，其余未结束的进「进行中」。
+ */
+export function boardColumn(task: TaskView, stage: TaskStage | null): BoardColumn {
+  if (isTerminalStatus(task.status)) return 'done'
+  if (isWaitingHumanStage(stage)) return 'waiting_you'
+  if (stage === 'unclaimed' || stage === 'queued') return 'todo'
+  return 'doing'
+}
+
+/**
+ * 交付任务的阶段（D11）：只看最新一份提交，已退回的旧提交不影响。
+ * 提问与其他卡住都由使用者解开，一律算等人回答。
+ */
+function deliveryStage(task: TaskView, events: readonly LedgerEvent[]): TaskStage {
+  if (task.status === 'blocked') return 'waiting-human-answer'
+  if (task.status === 'queued') return 'unclaimed'
+  if (task.status === 'verifying') {
+    const latest = events.findLast((event) => event.type === 'task.submitted')
+    if (latest?.type === 'task.submitted') {
+      const id = latest.payload.submission_id
+      const decided = events.some(
+        (event) =>
+          event.seq > latest.seq &&
+          (event.type === 'task.accepted' || event.type === 'task.returned') &&
+          event.payload.submission_id === id,
+      )
+      const needsHuman = events.some(
+        (event) =>
+          event.seq > latest.seq &&
+          event.type === 'task.checked' &&
+          event.payload.submission_id === id &&
+          event.payload.results.some((result) => result.outcome === 'needs_human'),
+      )
+      if (!decided && needsHuman) return 'waiting-human-review'
+    }
+  }
+  return 'working'
+}
+
+/**
  * 由任务视图与完整账本派生阶段，不存储状态，也不读取时钟。
  * 委托是否因超时等原因转交，由调用方传入的当前有效委托决定。
  */
@@ -67,6 +107,8 @@ export function taskStage(
   const events = (options.events ?? [])
     .filter((event) => event.task_id === task.id)
     .sort((a, b) => a.seq - b.seq)
+  // 交付任务没有派工，在托管的派工折叠之前判断。
+  if (task.contract.kind === 'delivery') return deliveryStage(task, events)
   const attempts = foldTaskAttempts(task, events)
   const latestAttempt = attempts.at(-1)
   const attemptActive = latestAttempt !== undefined && latestAttempt.ended_at === undefined

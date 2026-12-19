@@ -4,6 +4,8 @@ import {
   activeDelegation,
   BOARD_COLUMN_LABELS,
   BOARD_COLUMNS,
+  type BoardColumn,
+  boardColumn,
   boardColumnSchema,
   isWaitingHumanStage,
   type LedgerEvent,
@@ -331,5 +333,133 @@ describe('任务阶段', () => {
     expect(taskStage(blockedTask('awaiting_approval'), delegation, { events })).toBe(
       'waiting-supervisor',
     )
+  })
+
+  describe('交付任务阶段与看板分列', () => {
+    const claimId = 'c-0123456789abcdef'
+    const sub1 = 's-0000000000000001'
+    const sub2 = 's-0000000000000002'
+    const sha = 'a'.repeat(64)
+    const deliveryTask = (overrides: Partial<TaskView> = {}): TaskView =>
+      task({
+        contract: {
+          kind: 'delivery',
+          goal: '整理对比表',
+          workspace: 'ws/product-res',
+          owner: 'user',
+          deliverable: 'general',
+        },
+        started_at: null,
+        ...overrides,
+      })
+    const claimed = (seq: number) =>
+      event(
+        seq,
+        'task.claimed',
+        { claim_id: claimId, claimant: 'user', credential: { kind: 'user' }, due_at: null },
+        'user',
+      )
+    const submitted = (seq: number, submission_id: string) =>
+      event(seq, 'task.submitted', {
+        submission_id,
+        claim_id: claimId,
+        submit_key: `d:${sha}`,
+        digest: sha,
+        summary: '已整理',
+        fields: [],
+        deliverable_version: '0123456789abcdef',
+      })
+    const checked = (seq: number, submission_id: string, human: boolean) =>
+      event(seq, 'task.checked', {
+        submission_id,
+        results: [
+          { index: 0, checker: 'required_fields', phase: 'intake', outcome: 'pass' },
+          human
+            ? {
+                index: 1,
+                checker: 'human_confirm',
+                phase: 'review',
+                outcome: 'needs_human',
+                prompt: '看一眼',
+              }
+            : { index: 1, checker: 'other', phase: 'review', outcome: 'pass' },
+        ],
+      })
+    const returned = (seq: number, submission_id: string) =>
+      event(seq, 'task.returned', { submission_id, reason: '缺一栏' }, 'user')
+    const check = (
+      t: TaskView,
+      events: LedgerEvent[],
+      stage: TaskStage | null,
+      col: BoardColumn,
+    ) => {
+      expect(taskStage(t, null, { events })).toBe(stage)
+      expect(boardColumn(t, stage)).toBe(col)
+    }
+
+    test('没人领的交付任务是待领而不是排队', () => {
+      check(deliveryTask({ status: 'queued' }), [], 'unclaimed', 'todo')
+      // 托管任务的排队保持原样，也在待领列。
+      check(task({ status: 'queued' }), [], 'queued', 'todo')
+    })
+
+    test('事件序列逐步断言阶段与列', () => {
+      const events: LedgerEvent[] = []
+      check(deliveryTask({ status: 'queued' }), events, 'unclaimed', 'todo')
+      events.push(claimed(1))
+      check(deliveryTask({ status: 'running' }), events, 'working', 'doing')
+      events.push(submitted(2, sub1), checked(3, sub1, true))
+      check(deliveryTask({ status: 'verifying' }), events, 'waiting-human-review', 'waiting_you')
+      events.push(returned(4, sub1))
+      check(deliveryTask({ status: 'running' }), events, 'working', 'doing')
+      events.push(event(5, 'task.blocked', { reason: 'question', message: '问一句' }))
+      check(deliveryTask({ status: 'blocked' }), events, 'waiting-human-answer', 'waiting_you')
+      for (const status of ['done', 'failed', 'cancelled'] as const) {
+        check(deliveryTask({ status }), events, null, 'done')
+      }
+    })
+
+    test('卡住的交付任务：提问与其他卡住都在等你，回答后进行中', () => {
+      for (const reason of ['question', 'other', 'crashed'] as const) {
+        const events = [claimed(1), event(2, 'task.blocked', { reason, message: '卡住' })]
+        const blocked = deliveryTask({
+          status: 'blocked',
+          blocked: { reason, message: '卡住', lease_held: false },
+        })
+        // 即使传入了有效委托，交付任务也不会是等 supervisor。
+        expect(taskStage(blocked, delegation, { events })).toBe('waiting-human-answer')
+        check(blocked, events, 'waiting-human-answer', 'waiting_you')
+        const answered = [...events, reply(3), event(4, 'task.unblocked', {})]
+        check(deliveryTask({ status: 'running' }), answered, 'working', 'doing')
+      }
+    })
+
+    test('等人验收只看最新一份提交', () => {
+      const first = [claimed(1), submitted(2, sub1), checked(3, sub1, true), returned(4, sub1)]
+      // 第一份已退回、任务 running：工作中。
+      check(deliveryTask({ status: 'running' }), first, 'working', 'doing')
+      // 第二份待审且有需要人看的检查：等人审阅，旧的退回不影响。
+      const second = [...first, submitted(5, sub2), checked(6, sub2, true)]
+      check(deliveryTask({ status: 'verifying' }), second, 'waiting-human-review', 'waiting_you')
+      // 最新一份没有需要人看的检查：不是等人审阅。
+      const auto = [...first, submitted(5, sub2), checked(6, sub2, false)]
+      check(deliveryTask({ status: 'verifying' }), auto, 'working', 'doing')
+      // 旧提交的检查不能算到新提交头上；新提交尚未检查时也不是等人审阅。
+      const unchecked = [...first, submitted(5, sub2)]
+      check(deliveryTask({ status: 'verifying' }), unchecked, 'working', 'doing')
+    })
+
+    test('托管任务的分列：等人进等你，受阻与工作中进进行中', () => {
+      expect(boardColumn(blockedTask('question'), 'waiting-human-answer')).toBe('waiting_you')
+      expect(boardColumn(blockedTask('awaiting_approval'), 'waiting-human-approval')).toBe(
+        'waiting_you',
+      )
+      expect(boardColumn(task(), 'waiting-human-review')).toBe('waiting_you')
+      expect(boardColumn(task(), 'waiting-supervisor')).toBe('doing')
+      for (const stage of ['stalled', 'idle', 'working'] as const) {
+        expect(boardColumn(task(), stage)).toBe('doing')
+      }
+      expect(boardColumn(task({ status: 'done' }), null)).toBe('done')
+    })
   })
 })
