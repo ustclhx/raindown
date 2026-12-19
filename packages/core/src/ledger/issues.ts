@@ -42,6 +42,20 @@ export function valueAt(data: unknown, path: readonly PropertyKey[]): unknown {
   return node
 }
 
+/** 长度、条数、数值超出范围时的中文说明（只写限制本身，不写收到的值）。 */
+function sizeDetail(issue: Extract<Issue, { code: 'too_small' | 'too_big' }>): string {
+  const small = issue.code === 'too_small'
+  const limit = Number(small ? issue.minimum : issue.maximum)
+  if (issue.origin === 'string') {
+    if (small) return limit <= 1 ? '不能为空' : `太短，至少 ${limit} 个字`
+    return `太长，最多 ${limit} 个字`
+  }
+  if (issue.origin === 'array' || issue.origin === 'set') {
+    return small ? `至少要有 ${limit} 项` : `最多 ${limit} 项`
+  }
+  return small ? `不能小于 ${limit}` : `不能大于 ${limit}`
+}
+
 /** 把 zod 的问题转成不回显输入的说明（每条问题一项）。 */
 export function describeIssues(
   issues: readonly Issue[],
@@ -73,6 +87,8 @@ export function describeIssues(
       detail = `类型错误，应为 ${issue.expected}`
     } else if (issue.code === 'invalid_value') {
       detail = `取值无效，应为 ${issue.values.map((v) => JSON.stringify(v)).join(' | ')}`
+    } else if (issue.code === 'too_small' || issue.code === 'too_big') {
+      detail = sizeDetail(issue)
     } else {
       detail = hide(issue.message)
     }
