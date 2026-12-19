@@ -1,0 +1,488 @@
+#!/usr/bin/env bun
+/**
+ * 演示环境脚本（add-local-demo 第 1 节）：`bun run demo <init|start|status|ui|reset|env>`。
+ *
+ * 演示环境是开发和验收用的工具，不是产品功能：独立的数据目录、独立的端口、一个样例项目和一个空的模拟仓库，
+ * 不启用主管、不配置通知渠道、不带任何密钥。所有会碰文件或起进程的步骤都先过"拒绝默认数据目录"检查。
+ */
+import { type ChildProcess, spawn as nodeSpawn } from 'node:child_process'
+import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, rmSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  ENDPOINTS,
+  gitCommit,
+  gitInit,
+  initRaindownHome,
+  isRepoRoot,
+  loadHubConfig,
+  raindownAuthor,
+  raindownPaths,
+} from '../packages/core/src/index.ts'
+import { acquireHubLock } from '../packages/hub/src/index.ts'
+
+const SCRIPT_VERSION = 1
+const DEFAULT_DEMO_PORT = 7487
+const DEMO_WORKSPACE = 'demo'
+const MARKER_FILE = 'demo-instance.json'
+const CLI_MAIN = fileURLToPath(new URL('../packages/cli/src/main.ts', import.meta.url))
+
+/** 退出码约定：0 成功，1 失败，2 用法错误或被拒绝。 */
+export const EXIT = { ok: 0, failure: 1, usage: 2 } as const
+
+type Env = Record<string, string | undefined>
+
+// ---------------------------------------------------------------------------
+// 目录解析与默认数据目录检查（D2）
+// ---------------------------------------------------------------------------
+
+export interface DemoLocation {
+  /** 演示数据目录（绝对路径，未解析符号链接）。 */
+  home: string
+  /** `init` 写入 `config/hub.yaml` 的端口。 */
+  port: number
+}
+
+export type Checked<T> = { ok: true; value: T } | { ok: false; exit: number; message: string }
+
+const refuse = (message: string, exit: number = EXIT.usage): Checked<never> => ({
+  ok: false,
+  exit,
+  message,
+})
+
+/** 读取 `RAINDOWN_DEMO_HOME` 与 `RAINDOWN_DEMO_PORT`；`realHome` 是"主目录"，测试里传假目录。 */
+export function resolveDemoLocation(env: Env, realHome: string): Checked<DemoLocation> {
+  const raw = env.RAINDOWN_DEMO_HOME?.trim()
+  const home = !raw
+    ? join(realHome, 'raindown-demo')
+    : raw === '~'
+      ? realHome
+      : raw.startsWith('~/')
+        ? join(realHome, raw.slice(2))
+        : resolve(raw)
+  const rawPort = env.RAINDOWN_DEMO_PORT?.trim()
+  if (!rawPort) return { ok: true, value: { home, port: DEFAULT_DEMO_PORT } }
+  const port = Number(rawPort)
+  if (!/^\d+$/.test(rawPort) || port < 1 || port > 65535) {
+    return refuse(`RAINDOWN_DEMO_PORT 不是合法端口：${rawPort}`)
+  }
+  return { ok: true, value: { home, port } }
+}
+
+/**
+ * 解析符号链接后的完整路径；路径（或其一部分）还不存在时，解析已存在的最深祖先再接上剩余部分。
+ * 悬空的符号链接也要跟到它指向的位置，否则可以绕过检查。
+ */
+export function realResolve(path: string, depth = 0): string {
+  const p = resolve(path)
+  if (depth > 40) throw new Error(`符号链接层数过多：${path}`)
+  const tail: string[] = []
+  let cur = p
+  for (;;) {
+    let isLink = false
+    try {
+      isLink = lstatSync(cur).isSymbolicLink()
+    } catch {
+      // 不存在，继续向上。
+    }
+    if (isLink) {
+      const target = resolve(dirname(cur), readlinkSync(cur))
+      return join(realResolve(target, depth + 1), ...tail.reverse())
+    }
+    try {
+      return join(realpathSync.native(cur), ...tail.reverse())
+    } catch (err) {
+      const parent = dirname(cur)
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT' || parent === cur) throw err
+      tail.push(basename(cur))
+      cur = parent
+    }
+  }
+}
+
+/** a 与 b 是同一个目录，或一个在另一个里面（按路径段比较，不用字符串前缀）。 */
+function related(a: string, b: string): boolean {
+  const inside = (outer: string, inner: string) => {
+    const rel = relative(outer, inner)
+    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+  }
+  return inside(a, b) || inside(b, a)
+}
+
+/** 演示目录不能等于、包含或位于默认数据目录（`~/raindown-home`、`~/flow-home`）。 */
+export function checkDemoHome(demoHome: string, realHome: string): Checked<string> {
+  let resolved: string
+  let protectedDirs: string[]
+  try {
+    resolved = realResolve(demoHome)
+    protectedDirs = ['raindown-home', 'flow-home'].map((n) => realResolve(join(realHome, n)))
+  } catch (err) {
+    return refuse(`无法解析演示目录 ${demoHome}：${(err as Error).message}`)
+  }
+  const hit = protectedDirs.find((d) => related(resolved, d))
+  if (hit) {
+    return refuse(
+      `拒绝使用 ${demoHome} 作为演示目录：它解析到 ${resolved}，与默认数据目录 ${hit} 重叠。请换一个目录（RAINDOWN_DEMO_HOME）。`,
+    )
+  }
+  return { ok: true, value: resolved }
+}
+
+// ---------------------------------------------------------------------------
+// 子进程环境与端口（D3、D4）
+// ---------------------------------------------------------------------------
+
+/**
+ * 子进程的环境：去掉 `RAINDOWN_*` 与 `FLOW_*`（数据目录、中枢地址、令牌、令牌文件等一律不继承），
+ * 再只注入指向演示目录的 `RAINDOWN_HOME`。
+ */
+export function buildChildEnv(env: Env, demoHome: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(env)) {
+    if (v === undefined || /^(RAINDOWN|FLOW)_/.test(k)) continue
+    out[k] = v
+  }
+  out.RAINDOWN_HOME = demoHome
+  return out
+}
+
+/** 端口是否空闲：在回环地址上试着监听一下，随即关闭。 */
+export function probePort(port: number): Promise<'free' | 'busy'> {
+  return new Promise((resolvePort) => {
+    const srv = createServer()
+    srv.once('error', () => resolvePort('busy'))
+    srv.listen(port, '127.0.0.1', () => srv.close(() => resolvePort('free')))
+  })
+}
+
+// ---------------------------------------------------------------------------
+// 标记与初始化（D2、D5）
+// ---------------------------------------------------------------------------
+
+const markerPath = (home: string) => join(raindownPaths(home).state, MARKER_FILE)
+export const sandboxRepoPath = (home: string) => join(home, 'sandbox-repo')
+
+function requireMarker(home: string): Checked<void> {
+  return existsSync(markerPath(home))
+    ? { ok: true, value: undefined }
+    : refuse(`${home} 不是演示环境（没有演示标记）。请先执行：bun run demo init`, EXIT.failure)
+}
+
+async function writeIfMissing(path: string, content: string): Promise<boolean> {
+  if (existsSync(path)) return false
+  mkdirSync(dirname(path), { recursive: true })
+  try {
+    await writeFile(path, content, { flag: 'wx' })
+    return true
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false
+    throw err
+  }
+}
+
+/** 创建（或补齐）演示环境。已有文件的内容绝不改动。返回本次新建的项目列表。 */
+export async function initDemo(home: string, port: number): Promise<Checked<string[]>> {
+  const paths = raindownPaths(home)
+  const base = await initRaindownHome(home)
+  if (!base.ok) return refuse(base.error.message, EXIT.failure)
+  const created = [...base.data.created]
+
+  const sandbox = sandboxRepoPath(home)
+  mkdirSync(sandbox, { recursive: true })
+  if (!isRepoRoot(sandbox)) {
+    const r = await gitInit(sandbox)
+    if (!r.ok) return refuse(r.error.message, EXIT.failure)
+    created.push('sandbox-repo/')
+  }
+
+  // 配置只有模板内容，不含密钥，提交时跳过钩子（gitleaks 可能没装）。
+  const newConfig: string[] = []
+  if (await writeIfMissing(paths.hubConfig, `port: ${port}\n`)) newConfig.push('hub.yaml')
+  const wsFile = `workspaces/${DEMO_WORKSPACE}.yaml`
+  // JSON 字符串是合法的 YAML 标量，路径里有特殊字符也不会出错。
+  const workspace = [
+    `id: ${DEMO_WORKSPACE}`,
+    'kind: product',
+    `name: ${JSON.stringify('演示项目')}`,
+    `description: ${JSON.stringify('演示环境里的样例项目，仓库是一个没有提交的空仓库')}`,
+    `repos: [${JSON.stringify(sandbox)}]`,
+    'supervisor:',
+    '  enabled: false',
+    '',
+  ].join('\n')
+  if (await writeIfMissing(join(paths.config, wsFile), workspace)) newConfig.push(wsFile)
+  if (newConfig.length > 0) {
+    const c = await gitCommit(paths.config, {
+      message: `init: 演示环境配置 ${newConfig.join(', ')}`,
+      author: raindownAuthor('demo'),
+      paths: newConfig,
+      noVerify: true,
+    })
+    if (!c.ok) return refuse(c.error.message, EXIT.failure)
+    created.push(...newConfig.map((f) => `config/${f}`))
+  }
+
+  const marker = JSON.stringify(
+    { created_at: new Date().toISOString(), script_version: SCRIPT_VERSION },
+    null,
+    2,
+  )
+  if (await writeIfMissing(markerPath(home), `${marker}\n`)) created.push(`state/${MARKER_FILE}`)
+  return { ok: true, value: created }
+}
+
+// ---------------------------------------------------------------------------
+// 子命令
+// ---------------------------------------------------------------------------
+
+export interface DemoDeps {
+  env: Env
+  /** "主目录"：默认数据目录和 `~` 都相对它解析；测试里传临时的假主目录。 */
+  homeDir: string
+  out: (line: string) => void
+  err: (line: string) => void
+  /** 启动子进程；测试里替换成记录调用的假实现。 */
+  spawn: typeof nodeSpawn
+  probePort: (port: number) => Promise<'free' | 'busy'>
+  fetch: typeof fetch
+}
+
+export function defaultDeps(): DemoDeps {
+  return {
+    env: process.env,
+    homeDir: homedir(),
+    out: (l) => console.log(l),
+    err: (l) => console.error(l),
+    spawn: nodeSpawn,
+    probePort,
+    fetch,
+  }
+}
+
+interface Ctx {
+  home: string
+  port: number
+  deps: DemoDeps
+}
+
+const COMMANDS = ['init', 'start', 'status', 'ui', 'reset', 'env'] as const
+type Command = (typeof COMMANDS)[number]
+
+/** 演示中枢的端口以 `config/hub.yaml` 为准（`init` 写入），而不是调用时的环境变量。 */
+async function hubPort(home: string): Promise<Checked<number>> {
+  const cfg = await loadHubConfig(home)
+  return cfg.ok
+    ? { ok: true, value: cfg.data.port }
+    : refuse(`无法读取 ${raindownPaths(home).hubConfig}：${cfg.error.message}`, EXIT.failure)
+}
+
+const raindownCli = (...args: string[]) => [process.execPath, CLI_MAIN, ...args]
+
+function runChild(ctx: Ctx, argv: string[], opts: { forwardSignals: boolean }): Promise<number> {
+  const [cmd, ...args] = argv as [string, ...string[]]
+  const child: ChildProcess = ctx.deps.spawn(cmd, args, {
+    env: buildChildEnv(ctx.deps.env, ctx.home),
+    stdio: 'inherit',
+  })
+  const forward = (sig: NodeJS.Signals) => () => child.kill(sig)
+  const handlers = (['SIGINT', 'SIGTERM'] as const).map((s) => [s, forward(s)] as const)
+  if (opts.forwardSignals) for (const [s, h] of handlers) process.on(s, h)
+  return new Promise((resolveExit) => {
+    const done = (code: number) => {
+      for (const [s, h] of handlers) process.off(s, h)
+      resolveExit(code)
+    }
+    child.once('error', (e) => {
+      ctx.deps.err(`无法启动子进程：${e.message}`)
+      done(EXIT.failure)
+    })
+    child.once('exit', (code, signal) => done(code ?? (signal ? 128 : EXIT.failure)))
+  })
+}
+
+async function cmdInit(ctx: Ctx): Promise<number> {
+  const r = await initDemo(ctx.home, ctx.port)
+  if (!r.ok) {
+    ctx.deps.err(r.message)
+    return r.exit
+  }
+  ctx.deps.out(`演示目录：${ctx.home}`)
+  ctx.deps.out(
+    r.value.length === 0
+      ? '已经初始化过，没有改动。'
+      : `已创建 ${r.value.length} 项（含项目 ws/demo 和空仓库 sandbox-repo）。`,
+  )
+  ctx.deps.out('下一步：bun run demo start')
+  return EXIT.ok
+}
+
+async function cmdStart(ctx: Ctx): Promise<number> {
+  const marker = requireMarker(ctx.home)
+  if (!marker.ok) {
+    ctx.deps.err(marker.message)
+    return marker.exit
+  }
+  const port = await hubPort(ctx.home)
+  if (!port.ok) {
+    ctx.deps.err(port.message)
+    return port.exit
+  }
+  if ((await ctx.deps.probePort(port.value)) === 'busy') {
+    ctx.deps.err(
+      `端口 ${port.value} 已被占用，演示中枢没有启动（脚本不会结束占用它的进程）。换个端口请先 reset，再用 RAINDOWN_DEMO_PORT 重新 init。`,
+    )
+    return EXIT.failure
+  }
+  ctx.deps.err(`演示中枢将监听 http://127.0.0.1:${port.value}，按 Ctrl+C 停止。`)
+  return runChild(ctx, raindownCli('hub', 'start'), { forwardSignals: true })
+}
+
+async function cmdStatus(ctx: Ctx): Promise<number> {
+  const marker = requireMarker(ctx.home)
+  if (!marker.ok) {
+    ctx.deps.err(marker.message)
+    return marker.exit
+  }
+  const port = await hubPort(ctx.home)
+  if (!port.ok) {
+    ctx.deps.err(port.message)
+    return port.exit
+  }
+  let reachable = false
+  try {
+    const res = await ctx.deps.fetch(`http://127.0.0.1:${port.value}${ENDPOINTS.health.path}`, {
+      signal: AbortSignal.timeout(2000),
+    })
+    reachable = res.ok
+  } catch {
+    // 连不上就是不可达。
+  }
+  ctx.deps.out(`演示目录：${ctx.home}`)
+  ctx.deps.out(`端口：${port.value}`)
+  ctx.deps.out(`中枢：${reachable ? '可达' : '不可达（先运行 bun run demo start）'}`)
+  return reachable ? EXIT.ok : EXIT.failure
+}
+
+async function cmdUi(ctx: Ctx): Promise<number> {
+  const marker = requireMarker(ctx.home)
+  if (!marker.ok) {
+    ctx.deps.err(marker.message)
+    return marker.exit
+  }
+  // 只输出登录链接，不自动打开浏览器；链接 60 秒内有效、只能用一次。
+  return runChild(ctx, raindownCli('ui', '--print'), { forwardSignals: false })
+}
+
+async function cmdEnv(ctx: Ctx): Promise<number> {
+  const marker = requireMarker(ctx.home)
+  if (!marker.ok) {
+    ctx.deps.err(marker.message)
+    return marker.exit
+  }
+  const port = await hubPort(ctx.home)
+  if (!port.ok) {
+    ctx.deps.err(port.message)
+    return port.exit
+  }
+  const quote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`)
+  const command = [
+    `RAINDOWN_HOME=${quote(ctx.home)}`,
+    quote(process.execPath),
+    quote(CLI_MAIN),
+    'mcp',
+    '--actor',
+    'claude',
+  ].join(' ')
+  ctx.deps.out(`数据目录：${ctx.home}`)
+  ctx.deps.out(`端口：${port.value}`)
+  ctx.deps.out('MCP 启动命令（--actor 后换成接入的工具名，例如 claude、codex）：')
+  ctx.deps.out(command)
+  return EXIT.ok
+}
+
+async function cmdReset(ctx: Ctx, confirmed: boolean): Promise<number> {
+  const marker = requireMarker(ctx.home)
+  if (!marker.ok) {
+    ctx.deps.err(marker.message)
+    return marker.exit
+  }
+  if (!confirmed) {
+    ctx.deps.out(`将删除并重建：${ctx.home}`)
+    ctx.deps.out('确认请加 --yes：bun run demo reset --yes')
+    return EXIT.ok
+  }
+  // 用中枢单实例锁判断它是否在运行：拿得到锁就说明没有；不看进程号（进程号会被复用）。
+  const lock = await acquireHubLock(ctx.home)
+  if (!lock.ok) {
+    ctx.deps.err(`演示中枢还在运行，没有删除任何东西。请先停掉它（${lock.error.message}）。`)
+    return EXIT.failure
+  }
+  await lock.data.release()
+  rmSync(ctx.home, { recursive: true, force: true })
+  const port = ctx.port
+  const r = await initDemo(ctx.home, port)
+  if (!r.ok) {
+    ctx.deps.err(r.message)
+    return r.exit
+  }
+  ctx.deps.out(`已重置：${ctx.home}`)
+  return EXIT.ok
+}
+
+const USAGE = `用法：bun run demo <子命令>
+  init            创建演示环境（可重复执行）
+  start           前台运行演示中枢（Ctrl+C 停止）
+  status          查看目录、端口和中枢是否可达
+  ui              输出登录演示网页的一次性链接
+  env             输出把本机 agent 工具接到演示中枢的信息
+  reset [--yes]   删除并重建演示环境（不带 --yes 只打印将删除的路径）
+环境变量：RAINDOWN_DEMO_HOME（默认 ~/raindown-demo）、RAINDOWN_DEMO_PORT（默认 ${DEFAULT_DEMO_PORT}，仅 init 使用）`
+
+/** 脚本入口；返回退出码。 */
+export async function main(argv: string[], deps: DemoDeps = defaultDeps()): Promise<number> {
+  const [sub, ...rest] = argv
+  if (!sub || !(COMMANDS as readonly string[]).includes(sub)) {
+    deps.err(sub ? `未知子命令：${sub}\n${USAGE}` : USAGE)
+    return EXIT.usage
+  }
+  const flags = rest.filter((a) => a !== '--yes')
+  if (flags.length > 0 || (rest.includes('--yes') && sub !== 'reset')) {
+    deps.err(`多余的参数：${rest.join(' ')}\n${USAGE}`)
+    return EXIT.usage
+  }
+
+  const loc = resolveDemoLocation(deps.env, deps.homeDir)
+  if (!loc.ok) {
+    deps.err(loc.message)
+    return loc.exit
+  }
+  const checked = checkDemoHome(loc.value.home, deps.homeDir)
+  if (!checked.ok) {
+    deps.err(checked.message)
+    return checked.exit
+  }
+  // 之后一律用解析符号链接后的真实路径，避免检查之后目标被换掉。
+  const ctx: Ctx = { home: checked.value, port: loc.value.port, deps }
+  switch (sub as Command) {
+    case 'init':
+      return cmdInit(ctx)
+    case 'start':
+      return cmdStart(ctx)
+    case 'status':
+      return cmdStatus(ctx)
+    case 'ui':
+      return cmdUi(ctx)
+    case 'env':
+      return cmdEnv(ctx)
+    case 'reset':
+      return cmdReset(ctx, rest.includes('--yes'))
+  }
+}
+
+if (import.meta.main) {
+  process.exit(await main(process.argv.slice(2)))
+}
