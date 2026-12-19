@@ -1,7 +1,18 @@
 import { describe, expect, test } from 'bun:test'
 import { BLOCKED_REASONS, type TaskStatus } from '@raindown/core'
 import { type EventInput, type LedgerStore, openLedger } from '../src/index.ts'
-import { asManaged, contract, result, SHA, stepClock } from './ledger-helpers.ts'
+import {
+  asManaged,
+  claimIdOf,
+  contract,
+  deliveryContractOf,
+  generalChecks,
+  pinnedGeneral,
+  result,
+  SHA,
+  stepClock,
+  submissionIdOf,
+} from './ledger-helpers.ts'
 
 /**
  * 性质测试（tasks.md 2.2）：随机生成合法事件序列，断言
@@ -36,14 +47,22 @@ async function runSeed(seed: number) {
   const chance = (p: number) => rnd() < p
   const now = stepClock(Date.parse('2026-10-24T00:00:00.000Z'), 1 + Math.floor(rnd() * 5000))
   const store: LedgerStore = await openLedger(':memory:', { now })
-  const tasks: { id: string; ws: string }[] = []
+  const tasks: { id: string; ws: string; kind: 'managed' | 'delivery' }[] = []
   let leaseCounter = 0
+  /** 交付任务的领取、提交、回复编号（全种子内唯一）。 */
+  let claimCounter = 0
+  let submissionCounter = 0
+  let deliveryReplyCounter = 0
   let fireCounter = 0
   /** 已创建的收件箱条目（open 表示还可更新、关闭）。 */
   const items: { id: string; open: boolean }[] = []
 
-  const write = (label: string, events: EventInput[], actor = 'hub') => {
-    const r = store.appendMany(events, { actor })
+  /** actor 为数组时逐条指定身份（例如结果单由领取人写、检查结果由中枢写）。 */
+  const write = (label: string, events: EventInput[], actor: string | string[] = 'hub') => {
+    const r = store.appendMany(
+      events,
+      Array.isArray(actor) ? { actor: actor[0] ?? 'hub', actors: actor } : { actor },
+    )
     if (!r.ok) throw new Error(`seed ${seed}：合法序列 ${label} 被拒绝：${r.error.message}`)
     hit(label)
   }
@@ -52,6 +71,33 @@ async function runSeed(seed: number) {
   try {
     for (let step = 0; step < STEPS; step++) {
       const roll = rnd()
+      if (tasks.length > 0 && roll < 0.04) {
+        // 交付任务（add-delivery-tasks D4、D5）：建任务时固定约定副本，由本人领取。
+        const id = `t-${seed}-${tasks.length}`
+        const ws = pick(WORKSPACES)
+        write(
+          'task.created(delivery)',
+          [
+            {
+              type: 'task.created',
+              task_id: id,
+              workspace: ws,
+              payload: {
+                contract: deliveryContractOf({
+                  workspace: ws,
+                  goal: `交付 ${step}`,
+                  ...(chance(0.3) ? { idempotency_key: `dk-${seed}-${tasks.length}` } : {}),
+                  ...(chance(0.2) ? { parent: pick(tasks).id } : {}),
+                }),
+                deliverable: pinnedGeneral,
+              },
+            },
+          ],
+          'user',
+        )
+        tasks.push({ id, ws, kind: 'delivery' })
+        continue
+      }
       if (tasks.length === 0 || roll < 0.15) {
         const id = `t-${seed}-${tasks.length}`
         const ws = pick(WORKSPACES)
@@ -68,7 +114,7 @@ async function runSeed(seed: number) {
           [{ type: 'task.created', task_id: id, workspace: ws, payload: { contract: c } }],
           'user',
         )
-        tasks.push({ id, ws })
+        tasks.push({ id, ws, kind: 'managed' })
         continue
       }
       if (roll < 0.2) {
@@ -251,6 +297,182 @@ async function runSeed(seed: number) {
       const task = store.getTask(t.id)
       const lease = store.activeLease(t.id)
       const node = lease?.node_id ?? pick(NODES)
+
+      if (t.kind === 'delivery') {
+        const claim = store.activeClaim(t.id)
+        const pending = store.pendingSubmission(t.id)
+        const cancel = () =>
+          write(
+            'task.cancelled(delivery)',
+            [{ ...base, type: 'task.cancelled', payload: { reason: '不要了' } }],
+            'user',
+          )
+        switch (s) {
+          case 'queued':
+            if (chance(0.1)) cancel()
+            else
+              write(
+                'task.claimed',
+                [
+                  {
+                    ...base,
+                    type: 'task.claimed',
+                    payload: {
+                      claim_id: claimIdOf(++claimCounter),
+                      claimant: 'user',
+                      credential: { kind: 'user' },
+                      due_at: null,
+                    },
+                  },
+                ],
+                'user',
+              )
+            break
+          case 'running': {
+            const op = pick(['submit', 'submit', 'question', 'failed', 'cancelled'] as const)
+            if (op === 'submit' && claim) {
+              const n = ++submissionCounter
+              const sid = submissionIdOf(n)
+              write(
+                'task.submitted+checked',
+                [
+                  {
+                    ...base,
+                    type: 'task.submitted',
+                    payload: {
+                      submission_id: sid,
+                      claim_id: claim.claim_id,
+                      submit_key: `k:${n.toString(16).padStart(64, '0')}`,
+                      digest: SHA,
+                      summary: `结论 ${step}`,
+                      fields: chance(0.5)
+                        ? [{ name: 'output', type: 'text', text: `产出 ${step}` }]
+                        : [
+                            { name: 'output', type: 'text', text: `产出 ${step}` },
+                            {
+                              name: 'evidence',
+                              type: 'evidence',
+                              refs: [{ kind: 'commit', ref: 'abcdef1' }],
+                            },
+                          ],
+                      deliverable_version: pinnedGeneral.version,
+                    },
+                  },
+                  {
+                    ...base,
+                    type: 'task.checked',
+                    payload: { submission_id: sid, results: generalChecks },
+                  },
+                ],
+                ['user', 'hub'],
+              )
+            } else if (op === 'question')
+              write(
+                'task.blocked(delivery)',
+                [
+                  {
+                    ...base,
+                    type: 'task.blocked',
+                    payload: {
+                      reason: 'other',
+                      message: '缺东西',
+                      basis: 'reported',
+                      no_delegate: true,
+                      missing: '数据',
+                      tried: '找过',
+                    },
+                  },
+                ],
+                'user',
+              )
+            else if (op === 'failed')
+              write(
+                'task.failed(delivery)',
+                [{ ...base, type: 'task.failed', payload: { message: '做不了' } }],
+                'user',
+              )
+            else cancel()
+            break
+          }
+          case 'verifying': {
+            if (!pending) break
+            const op = pick(['accepted', 'returned', 'cancelled'] as const)
+            if (op === 'accepted')
+              write(
+                'task.accepted',
+                [
+                  {
+                    ...base,
+                    type: 'task.accepted',
+                    payload: {
+                      submission_id: pending.submission_id,
+                      self_confirmed: true,
+                      ...(chance(0.5) ? { note: '可以' } : {}),
+                    },
+                  },
+                ],
+                'user',
+              )
+            else if (op === 'returned')
+              write(
+                'task.returned',
+                [
+                  {
+                    ...base,
+                    type: 'task.returned',
+                    payload: { submission_id: pending.submission_id, reason: '再补一点' },
+                  },
+                ],
+                'user',
+              )
+            else cancel()
+            break
+          }
+          case 'blocked': {
+            if (chance(0.2)) {
+              cancel()
+              break
+            }
+            const replyId = `r-d${seed}-${++deliveryReplyCounter}`
+            write(
+              'task.replied+unblocked(delivery)',
+              [
+                {
+                  ...base,
+                  type: 'task.replied',
+                  payload: { reply_id: replyId, kind: 'text', text: '这样做' },
+                },
+                { ...base, type: 'task.unblocked', payload: { reply_id: replyId } },
+              ],
+              'user',
+            )
+            break
+          }
+          case 'failed':
+            write(
+              'task.requeued(delivery)',
+              [{ ...base, type: 'task.requeued', payload: { reason: 'manual' } }],
+              'user',
+            )
+            break
+          default: {
+            // 负样本：交付任务不能被派工，已结束的也不能再领取。
+            const before = store.seq()
+            const r = store.append(
+              {
+                ...base,
+                type: 'task.started',
+                payload: { node_id: node, lease_id: 'l-neg', attempt: 1 },
+              },
+              { actor: 'hub' },
+            )
+            expect(r.ok ? null : r.error.code).toBe('wrong_task_kind')
+            expect(store.seq()).toBe(before)
+            hit('delivery.rejected')
+          }
+        }
+        continue
+      }
 
       if (chance(0.05)) {
         // 负样本：终态任务上的任何转换都被拒绝且不写入
@@ -583,6 +805,17 @@ describe('性质：增量投影 == 重建投影', () => {
       'inbox.item_updated',
       'inbox.item_closed',
       'inbox.rejected',
+      'task.created(delivery)',
+      'task.claimed',
+      'task.submitted+checked',
+      'task.accepted',
+      'task.returned',
+      'task.blocked(delivery)',
+      'task.replied+unblocked(delivery)',
+      'task.failed(delivery)',
+      'task.requeued(delivery)',
+      'task.cancelled(delivery)',
+      'delivery.rejected',
     ]
     expect(kinds.filter((k) => (coverage.get(k) ?? 0) === 0)).toEqual([])
   }, 120_000)

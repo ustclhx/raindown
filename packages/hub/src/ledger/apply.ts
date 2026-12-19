@@ -1,4 +1,4 @@
-import type { Database, LedgerEvent, Statement, TaskStatus } from '@raindown/core'
+import type { ClaimEndReason, Database, LedgerEvent, Statement, TaskStatus } from '@raindown/core'
 import { compareCursor, readExecutorInfo } from '@raindown/core'
 import { indexTaskPrs } from './pr-index.ts'
 
@@ -81,6 +81,37 @@ export function createApplier(db: Database): Applier {
     )
   }
 
+  /** 交付任务进入终态时结束有效领取（D4）；托管任务没有领取，语句不影响任何行。 */
+  const endClaim = (e: LedgerEvent, reason: ClaimEndReason) => {
+    stmt(
+      `UPDATE task_claims SET state = 'ended', ended_at = ?, ended_seq = ?, end_reason = ?
+       WHERE task_id = ? AND state = 'active'`,
+    ).run(e.ts, e.seq, reason, e.task_id ?? null)
+  }
+  /** 对一份待定结果单作出决定（签收、退回、作废）。 */
+  const decideSubmission = (
+    e: LedgerEvent,
+    submissionId: string,
+    state: 'accepted' | 'returned',
+    selfConfirmed: boolean | null,
+    text: string | null,
+  ) => {
+    stmt(
+      `UPDATE task_submissions SET state = ?, decided_by = ?, decided_at = ?, decided_seq = ?,
+         self_confirmed = ?, decision_text = ?
+       WHERE submission_id = ? AND task_id = ?`,
+    ).run(
+      state,
+      e.actor,
+      e.ts,
+      e.seq,
+      selfConfirmed === null ? null : selfConfirmed ? 1 : 0,
+      text,
+      submissionId,
+      e.task_id ?? null,
+    )
+  }
+
   return (e) => {
     if (releases(e)) releaseLease(e)
     applyEvent(e)
@@ -101,12 +132,14 @@ export function createApplier(db: Database): Applier {
           `INSERT INTO tasks (id, workspace, status, kind, contract_json, deliverable_json,
              idempotency_key, parent, attempt, created_seq, last_seq, created_at, updated_at,
              created_by, origin, mandate_json)
-           VALUES (?, ?, 'queued', ?, ?, NULL, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           e.task_id ?? null,
           e.workspace ?? null,
           c.kind,
           JSON.stringify(c),
+          // 交付任务建任务时固定的约定副本（D2）；之后校验、表单、检查只用这份。
+          e.payload.deliverable === undefined ? null : JSON.stringify(e.payload.deliverable),
           c.idempotency_key ?? null,
           c.parent ?? null,
           e.seq,
@@ -139,6 +172,70 @@ export function createApplier(db: Database): Applier {
         touchTask(e, '')
         return
       }
+      // ---- 交付任务（D4、D5、D8） ----
+      case 'task.claimed': {
+        const p = e.payload
+        stmt(
+          `INSERT INTO task_claims (claim_id, task_id, claimant, credential_json, due_at,
+             claimed_at, claimed_seq, state)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'active')`,
+        ).run(
+          p.claim_id,
+          e.task_id ?? null,
+          p.claimant,
+          JSON.stringify(p.credential),
+          p.due_at,
+          e.ts,
+          e.seq,
+        )
+        // 领取不增加 attempt：attempt 只数节点派工。
+        setStatus(e, 'running', ', started_at = ?', e.ts)
+        return
+      }
+      case 'task.submitted': {
+        const p = e.payload
+        stmt(
+          `INSERT INTO task_submissions (submission_id, task_id, claim_id, submitted_by, submit_key,
+             digest, summary, fields_json, deliverable_version, submitted_at, submitted_seq, state)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+        ).run(
+          p.submission_id,
+          e.task_id ?? null,
+          p.claim_id,
+          e.actor,
+          p.submit_key,
+          p.digest,
+          p.summary,
+          JSON.stringify(p.fields),
+          p.deliverable_version,
+          e.ts,
+          e.seq,
+        )
+        setStatus(e, 'verifying')
+        return
+      }
+      case 'task.checked':
+        stmt(
+          'UPDATE task_submissions SET checks_json = ? WHERE submission_id = ? AND task_id = ?',
+        ).run(JSON.stringify(e.payload.results), e.payload.submission_id, e.task_id ?? null)
+        touchTask(e, '')
+        return
+      case 'task.accepted':
+        decideSubmission(
+          e,
+          e.payload.submission_id,
+          'accepted',
+          e.payload.self_confirmed,
+          e.payload.note ?? null,
+        )
+        endClaim(e, 'done')
+        setStatus(e, 'done', ', finished_at = ?, blocked_json = NULL', e.ts)
+        return
+      case 'task.returned':
+        decideSubmission(e, e.payload.submission_id, 'returned', null, e.payload.reason)
+        // 退回后领取不变，等一份新的结果单。
+        setStatus(e, 'running')
+        return
       case 'task.verifying':
         setStatus(e, 'verifying')
         return
@@ -152,6 +249,7 @@ export function createApplier(db: Database): Applier {
         )
         return
       case 'task.failed':
+        endClaim(e, 'failed')
         setStatus(
           e,
           'failed',
@@ -245,6 +343,11 @@ export function createApplier(db: Database): Applier {
         touchTask(e, ', cancel_requested = 1')
         return
       case 'task.cancelled':
+        endClaim(e, 'cancelled')
+        // 验收中被取消：待定的结果单作废。
+        stmt(
+          `UPDATE task_submissions SET state = 'void' WHERE task_id = ? AND state = 'pending'`,
+        ).run(e.task_id ?? null)
         setStatus(
           e,
           'cancelled',

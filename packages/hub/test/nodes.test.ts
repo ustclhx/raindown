@@ -7,7 +7,15 @@ import {
   type LedgerStore,
   type NodeProtocol,
 } from '../src/index.ts'
-import { anyRole, contractInput, result, tempLedger, WS } from './ledger-helpers.ts'
+import {
+  anyRole,
+  contractInput,
+  createDelivery,
+  pinnedGeneral,
+  result,
+  tempLedger,
+  WS,
+} from './ledger-helpers.ts'
 import { FakeClock, tick } from './server-fixtures.ts'
 
 /** 墙钟与单调时钟分开：`sleep(ms)` 只拨动墙钟，模拟合盖睡眠。 */
@@ -116,30 +124,13 @@ describe('注册与领取', () => {
   test('节点领取只拿到托管任务：排在前面的交付任务不派工，领取结果的合同是托管合同', async () => {
     const ctx = await setup()
     ctx.register('n1')
-    // 交付任务没有建任务入口之前，直接写合法的 task.created。
-    const delivery = ctx.ledger.append(
-      {
-        type: 'task.created',
-        task_id: 't_delivery',
-        workspace: WS,
-        payload: {
-          contract: {
-            kind: 'delivery',
-            goal: '整理对比',
-            workspace: WS,
-            owner: 'user',
-            deliverable: 'general',
-          },
-        },
-      },
-      { actor: 'user' },
-    )
-    if (!delivery.ok) throw new Error(delivery.error.message)
+    // 交付任务没有建任务入口之前，直接写合法的 task.created（带固定的约定副本）。
+    createDelivery(ctx.ledger, 't_delivery')
     const managed = await ctx.create()
     expect(ctx.ledger.getTask('t_delivery')).toMatchObject({
       status: 'queued',
       contract: { kind: 'delivery' },
-      deliverable: null,
+      deliverable: pinnedGeneral,
       claim: null,
     })
     expect(ctx.ledger.getManagedTask('t_delivery')).toBeNull()
@@ -151,6 +142,39 @@ describe('注册与领取', () => {
     const next = await acquire(ctx, 'n1')
     expect(next.ok && next.data.lease).toBeNull()
     expect(ctx.ledger.getTask('t_delivery')?.status).toBe('queued')
+    expect(types(ctx, 't_delivery')).toEqual(['task.created'])
+  })
+
+  test('队列里只有交付任务：等待超时返回空，交付任务仍排队，没有派工也没有租约', async () => {
+    const ctx = await setup()
+    ctx.register('n1')
+    createDelivery(ctx.ledger, 't_delivery')
+    const pending = acquire(ctx, 'n1', ['executor:fake'], 10)
+    await tick()
+    expect(ctx.protocol.service.waiting()).toBe(1)
+    await ctx.clock.advance(10_000)
+    const r = await pending
+    expect(r.ok && r.data.lease).toBeNull()
+    expect(ctx.ledger.getTask('t_delivery')).toMatchObject({ status: 'queued', attempt: 0 })
+    expect(ctx.ledger.activeLease('t_delivery')).toBeNull()
+    expect(types(ctx, 't_delivery')).toEqual(['task.created'])
+  })
+
+  test('两种任务混在队列里：交付任务先入队，fake 节点领到托管任务并完成，交付任务不变', async () => {
+    const ctx = await setup()
+    ctx.register('n1')
+    createDelivery(ctx.ledger, 't_delivery')
+    const managed = await ctx.create()
+    const lease = await grant(ctx)
+    expect(lease.task_id).toBe(managed)
+    const c = ctx.protocol.service.complete(lease.lease_id, {
+      lease_token: lease.lease_token,
+      outcome: 'done',
+      result: result('n1'),
+    })
+    expect(c.ok && c.data.task.status).toBe('done')
+    expect(ctx.ledger.getTask('t_delivery')).toMatchObject({ status: 'queued', claim: null })
+    expect(ctx.ledger.activeLease('t_delivery')).toBeNull()
     expect(types(ctx, 't_delivery')).toEqual(['task.created'])
   })
 

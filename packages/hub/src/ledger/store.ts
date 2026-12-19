@@ -3,9 +3,16 @@ import {
   type ActiveDelegation,
   type Activity,
   activeDelegation,
+  type CheckResult,
+  type ClaimView,
   checkTaskEvent,
   type Database,
   DELEGATION_ENDING_EVENTS,
+  DELIVERY_ONLY_EVENT_TYPES,
+  type DeliverableSpec,
+  type DeliveryTaskEventType,
+  deliverableVersion,
+  EVENT_SCOPES,
   type EventOf,
   type EventPayload,
   type EventType,
@@ -17,6 +24,7 @@ import {
   type InboxSource,
   inboxShortId,
   isAllowedHumanPrEvent,
+  isDeliveryTaskEventType,
   isIsolationUnavailable,
   isManagedTask,
   type LedgerEvent,
@@ -24,9 +32,11 @@ import {
   type ListTasksQuery,
   type ManagedTaskView,
   type NodeView,
+  type NormalizedField,
   normalizePrUrl,
   ok,
   openDatabase,
+  type PinnedDeliverable,
   type PrSubscriptionView,
   parseLedgerEventDraft,
   type RebuildData,
@@ -34,15 +44,17 @@ import {
   type Result,
   readExecutorInfo,
   readIsolationProbeReport,
-  redactKnownSecrets,
   type SqlValue,
+  type SubmissionView,
   sanitizeText,
   type TaskKind,
   type TaskResume,
   type TaskStatus,
   type TaskView,
   TERMINAL_STATUSES,
+  USER_ACTOR,
   type WakeOrigin,
+  withDeliverableDefaults,
 } from '@raindown/core'
 import type { z } from 'zod'
 import { redactDeep } from '../secrets/redactor.ts'
@@ -57,7 +69,7 @@ import {
   type ProjectionTable,
   SOFT_COLUMNS,
 } from './schema.ts'
-import { scrubPayload } from './scrub.ts'
+import { knownSecretRedactor, scrubPayload } from './scrub.ts'
 
 /**
  * 账本 store（design D1、D2；tasks.md 2.1、2.2）。
@@ -152,6 +164,12 @@ export interface WakeRecord {
   source?: 'pr'
 }
 
+/**
+ * 一份结果单连同提交键与内容摘要（只在中枢内部查重用）。对外的详情、回执用 `SubmissionView`，
+ * 不带这两个摘要（D5）。
+ */
+export type SubmissionRecord = SubmissionView & { submit_key: string; digest: string }
+
 /** 每张投影表按主键排序后的行（JSON 字段保持原文）。 */
 export type ProjectionSnapshot = Record<ProjectionTable, Record<string, unknown>[]>
 
@@ -227,6 +245,28 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   /** 全部 queued 托管任务，按创建先后（created_seq 升序），供租约分配使用；交付任务不派工。 */
   queuedManagedTasks(): ManagedTaskView[]
   findTaskByIdempotencyKey(key: string): TaskView | null
+  /**
+   * 看板完成列（add-delivery-tasks D11）：最近结束（done / failed / cancelled）的任务，
+   * 按 `finished_at` 倒序；给了 workspace 时先按项目过滤再截取 limit 张（缺省 50）。
+   */
+  recentFinishedTasks(opts?: { workspace?: string; limit?: number }): TaskView[]
+
+  // ---- 交付任务的领取与结果单（add-delivery-tasks D4、D5） ----
+  /** 任务当前的有效领取；没有（含托管任务）时为 null。 */
+  activeClaim(taskId: string): ClaimView | null
+  /** 任务的全部领取（含已结束的），按领取先后。 */
+  taskClaims(taskId: string): ClaimView[]
+  /** 任务的全部结果单，按提交先后；不含提交键与摘要。 */
+  taskSubmissions(taskId: string): SubmissionView[]
+  /** 按 `(task_id, claim_id, submit_key)` 查已有的结果单（交结果查重用，带提交键与摘要）。 */
+  submissionByKey(taskId: string, claimId: string, submitKey: string): SubmissionRecord | null
+  /** 任务当前待验收（pending）的结果单；没有时为 null。 */
+  pendingSubmission(taskId: string): SubmissionView | null
+  /**
+   * 文本里是否含有已登记的密钥值（与账本写入时的名单替换用同一份名单，见 scrub.ts）。
+   * 只回答是否命中，不暴露名单里的值；供交付约定加载与结果单检查注入（D2、D10）。
+   */
+  containsKnownSecret(text: string): boolean
   /**
    * 该任务是否是 supervisor 唤醒任务（D1：以账本中的 `supervisor.wake_started` 为准，不看角色名或 inputs），
    * 是则返回该事件记录的 origin、代数与 seq。
@@ -414,7 +454,90 @@ interface TaskRow {
   lease_id: string | null
   lease_node_id: string | null
   lease_expires_at: string | null
+  claim_id: string | null
+  claim_claimant: string | null
+  claim_credential_json: string | null
+  claim_due_at: string | null
+  claim_claimed_at: string | null
 }
+
+interface ClaimRow {
+  claim_id: string
+  task_id: string
+  claimant: string
+  credential_json: string
+  due_at: string | null
+  claimed_at: string
+  claimed_seq: number
+  state: ClaimView['state']
+  ended_at: string | null
+  ended_seq: number | null
+  end_reason: ClaimView['end_reason']
+}
+
+interface SubmissionRow {
+  submission_id: string
+  task_id: string
+  claim_id: string
+  submitted_by: string
+  submit_key: string
+  digest: string
+  summary: string
+  fields_json: string
+  deliverable_version: string
+  submitted_at: string
+  submitted_seq: number
+  checks_json: string | null
+  state: SubmissionView['state']
+  decided_by: string | null
+  decided_at: string | null
+  decided_seq: number | null
+  self_confirmed: number | null
+  decision_text: string | null
+}
+
+const rowToClaim = (r: ClaimRow): ClaimView => ({
+  claim_id: r.claim_id,
+  task_id: r.task_id,
+  claimant: r.claimant,
+  credential: JSON.parse(r.credential_json),
+  due_at: r.due_at,
+  claimed_at: r.claimed_at,
+  state: r.state,
+  ended_at: r.ended_at,
+  end_reason: r.end_reason,
+})
+
+const rowToSubmission = (r: SubmissionRow): SubmissionRecord => ({
+  submission_id: r.submission_id,
+  task_id: r.task_id,
+  claim_id: r.claim_id,
+  submitted_by: r.submitted_by,
+  summary: r.summary,
+  fields: JSON.parse(r.fields_json),
+  deliverable_version: r.deliverable_version,
+  submitted_at: r.submitted_at,
+  checks: r.checks_json === null ? null : JSON.parse(r.checks_json),
+  state: r.state,
+  decision:
+    r.decided_by === null || r.decided_at === null
+      ? null
+      : {
+          by: r.decided_by,
+          at: r.decided_at,
+          ...(r.self_confirmed === null ? {} : { self_confirmed: r.self_confirmed === 1 }),
+          ...(r.decision_text === null ? {} : { text: r.decision_text }),
+        },
+  submit_key: r.submit_key,
+  digest: r.digest,
+})
+
+/** 去掉提交键与内容摘要，得到对外的结果单视图。 */
+const submissionView = ({
+  submit_key: _k,
+  digest: _d,
+  ...view
+}: SubmissionRecord): SubmissionView => view
 
 interface ReplyRow {
   id: string
@@ -544,8 +667,11 @@ const LEVEL_ORDER = `CASE level ${Object.entries(INBOX_LEVEL_RANK)
   .join(' ')} END`
 
 const TASK_SELECT = `SELECT t.*, l.lease_id AS lease_id, l.node_id AS lease_node_id,
-  l.expires_at AS lease_expires_at
-  FROM tasks t LEFT JOIN leases l ON l.task_id = t.id AND l.state = 'active'`
+  l.expires_at AS lease_expires_at,
+  c.claim_id AS claim_id, c.claimant AS claim_claimant, c.credential_json AS claim_credential_json,
+  c.due_at AS claim_due_at, c.claimed_at AS claim_claimed_at
+  FROM tasks t LEFT JOIN leases l ON l.task_id = t.id AND l.state = 'active'
+  LEFT JOIN task_claims c ON c.task_id = t.id AND c.state = 'active'`
 
 const NODE_SELECT = `SELECT n.*, (SELECT COUNT(*) FROM leases l
   WHERE l.node_id = n.node_id AND l.state = 'active') AS active_leases FROM nodes n`
@@ -569,8 +695,24 @@ function rowToTask(r: TaskRow): TaskView {
     status: r.status,
     contract: JSON.parse(r.contract_json),
     deliverable: r.deliverable_json === null ? null : JSON.parse(r.deliverable_json),
-    // 有效领取由领取投影给出（add-delivery-tasks 第 2 节）；托管任务恒为 null。
-    claim: null,
+    // 有效领取由领取投影给出（D4）；托管任务恒为 null。
+    claim:
+      r.claim_id === null ||
+      r.claim_claimant === null ||
+      r.claim_credential_json === null ||
+      r.claim_claimed_at === null
+        ? null
+        : {
+            claim_id: r.claim_id,
+            task_id: r.id,
+            claimant: r.claim_claimant,
+            credential: JSON.parse(r.claim_credential_json),
+            due_at: r.claim_due_at,
+            claimed_at: r.claim_claimed_at,
+            state: 'active',
+            ended_at: null,
+            end_reason: null,
+          },
     attempt: r.attempt,
     created_at: r.created_at,
     updated_at: r.updated_at,
@@ -678,6 +820,88 @@ const SUPERVISOR = 'supervisor'
  */
 const BRANCH_OWNING_EXECUTORS: ReadonlySet<string> = new Set(['codex-orca'])
 
+/** 交付任务本期的负责人、领取人与回复、取消、重试的身份都固定为使用者本人（D4）。 */
+const DELIVERY_OWNER = USER_ACTOR
+
+type EventDraftOf<T extends EventType> = Extract<LedgerEventDraft, { type: T }>
+type DeliveryDraft = EventDraftOf<DeliveryTaskEventType>
+
+/** 只有节点派工才会带的卡住字段；交付任务的卡住来自领取人上报，一律不能带（D9）。 */
+const NODE_BLOCKED_FIELDS = [
+  'prior_reason',
+  'node_id',
+  'session',
+  'tail',
+  'request_id',
+  'approval_fingerprint',
+  'decision_id',
+  'request',
+  'diff_stat',
+] as const
+
+/**
+ * 已登记检查器的阶段（D3）。须与 core 的检查器登记表一致；store 只用它核对 `task.checked`
+ * 的阶段，不跑检查。未列出的检查器名一律不认。
+ */
+const CHECKER_PHASES: Readonly<Record<string, 'intake' | 'review'>> = {
+  required_fields: 'intake',
+  human_confirm: 'review',
+}
+
+/**
+ * `task.submitted.fields` 与固定副本是否对得上：字段名都在副本里、类型相同、按副本顺序且不重复。
+ * 内容是否合法由交付服务在写入前判定；这里只防结构上不可能的结果单入账。返回问题说明（不含字段值）。
+ */
+function sheetFieldsProblem(
+  spec: DeliverableSpec,
+  fields: readonly NormalizedField[],
+): string | null {
+  let last = -1
+  for (const field of fields) {
+    const at = spec.fields.findIndex((f) => f.name === field.name)
+    if (at < 0) return `结果单字段 ${field.name} 不在约定里`
+    if (spec.fields[at]?.type !== field.type) return `结果单字段 ${field.name} 的类型与约定不符`
+    if (at <= last) return '结果单字段必须按约定顺序排列且不能重复'
+    last = at
+  }
+  return null
+}
+
+/**
+ * `task.checked.results` 是否与固定副本的检查逐条对应（D9）：条数相同，序号、检查器、阶段一一对应；
+ * 入账的结果单已通过 intake 检查，所以 intake 只能是通过；人工确认须是"需要人看"并带副本里的提示语。
+ */
+function checkResultsProblem(
+  spec: DeliverableSpec,
+  results: readonly CheckResult[],
+): string | null {
+  if (results.length !== spec.checks.length) {
+    return `检查结果应有 ${spec.checks.length} 条，与约定的检查逐条对应`
+  }
+  for (const [i, r] of results.entries()) {
+    const check = spec.checks[i]
+    if (!check || r.index !== i || r.checker !== check.checker) {
+      return `第 ${i + 1} 条检查结果与约定的检查不对应`
+    }
+    if (
+      !Object.hasOwn(CHECKER_PHASES, check.checker) ||
+      CHECKER_PHASES[check.checker] !== r.phase
+    ) {
+      return `第 ${i + 1} 条检查结果的阶段与检查器不符`
+    }
+    if (r.phase === 'intake' && r.outcome !== 'pass') {
+      return '没有通过当场检查的结果单不能入账'
+    }
+    if (check.checker === 'human_confirm') {
+      const prompt = (check.params as { prompt?: unknown }).prompt
+      if (r.outcome !== 'needs_human' || r.prompt !== prompt) {
+        return `第 ${i + 1} 条人工确认必须是"需要人看"并带约定里的提示语`
+      }
+    }
+  }
+  return null
+}
+
 const invalidEvent = (message: string, details?: unknown) =>
   fail('failure', 'invalid_event', message, details)
 
@@ -687,7 +911,7 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
   const activityKeep = opts.activityKeep ?? 50
   const redact = opts.redact
   /** 活动 data 等结构化字段只做名单替换（见 scrub.ts）。 */
-  const knownOnly = (text: string) => redactKnownSecrets(redact ? redact(text) : text)
+  const knownOnly = knownSecretRedactor(redact)
   const apply: Applier = createApplier(db)
   const listeners = new Set<(event: LedgerEvent) => void>()
 
@@ -697,8 +921,8 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
   const run = (sql: string, ...params: SqlValue[]) => db.prepare(sql).run(...params)
 
   const taskState = (id: string) =>
-    get<{ status: TaskStatus; workspace: string; attempt: number }>(
-      'SELECT status, workspace, attempt FROM tasks WHERE id = ?',
+    get<{ status: TaskStatus; workspace: string; attempt: number; kind: TaskKind }>(
+      'SELECT status, workspace, attempt, kind FROM tasks WHERE id = ?',
       id,
     )
 
@@ -1045,6 +1269,277 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     return ok(null)
   }
 
+  /**
+   * 建任务时的种类约束（D2、D4、D9）：交付任务的负责人本期只能是 user，必须带固定的约定副本，
+   * 副本按同一算法重算的版本等于记录的版本、名字等于合同里的约定名；托管任务不能带副本。
+   */
+  function validatePinnedDeliverable(draft: EventDraftOf<'task.created'>): Result<null> {
+    const c = draft.payload.contract
+    const pinned = draft.payload.deliverable
+    if (c.kind === 'managed') {
+      return pinned === undefined
+        ? ok(null)
+        : invalidEvent('托管任务的 task.created 不能带约定副本')
+    }
+    if (c.owner !== DELIVERY_OWNER) {
+      return fail('failure', 'owner_not_allowed', `交付任务的负责人本期只能是 ${DELIVERY_OWNER}`)
+    }
+    if (pinned === undefined) return invalidEvent('交付任务的 task.created 必须带固定的约定副本')
+    if (pinned.name !== c.deliverable) {
+      return invalidEvent('约定副本的名字必须与合同里的约定名一致')
+    }
+    let version: string
+    try {
+      version = deliverableVersion(pinned.spec)
+    } catch {
+      // 补缺省值时按检查器参数校验（例如人工确认的提示语不是文字）；不回显参数值。
+      return invalidEvent('约定副本的检查参数不合法')
+    }
+    if (version !== pinned.version) {
+      return invalidEvent('约定副本的内容与记录的版本不符')
+    }
+    return ok(null)
+  }
+
+  const deliveryRow = (taskId: string) =>
+    get<{ contract_json: string; deliverable_json: string | null }>(
+      'SELECT contract_json, deliverable_json FROM tasks WHERE id = ?',
+      taskId,
+    )
+  const activeClaimRow = (taskId: string) =>
+    get<ClaimRow>("SELECT * FROM task_claims WHERE task_id = ? AND state = 'active'", taskId)
+  const pendingSubmissionRow = (taskId: string, submissionId: string) =>
+    get<SubmissionRow>(
+      "SELECT * FROM task_submissions WHERE submission_id = ? AND task_id = ? AND state = 'pending'",
+      submissionId,
+      taskId,
+    )
+  const notHolder = (type: string, actor: string) =>
+    fail('failure', 'actor_mismatch', `${type} 必须来自当前有效领取的领取人（实际为 ${actor}）`, {
+      type,
+      actor,
+    })
+  const notUser = (type: string, actor: string) =>
+    fail(
+      'failure',
+      'actor_mismatch',
+      `交付任务的 ${type} 只能由使用者本人写入（实际为 ${actor}）`,
+      {
+        type,
+        actor,
+      },
+    )
+
+  /**
+   * 交付任务的事件校验（D4、D9）。种类名单与状态机已经核过；这里核对身份、领取与结果单的关联，
+   * 以及共用事件在交付任务上的额外限制。身份按本期固定值核对，不只比对事件里自报的字段。
+   */
+  function validateDelivery(
+    draft: DeliveryDraft,
+    taskId: string,
+    status: TaskStatus,
+  ): Result<null> {
+    const actorId = draft.actor
+    const claim = activeClaimRow(taskId)
+    switch (draft.type) {
+      case 'task.claimed': {
+        const p = draft.payload
+        if (actorId !== DELIVERY_OWNER || p.claimant !== DELIVERY_OWNER) {
+          return fail('failure', 'actor_mismatch', '本期只有使用者本人能领取交付任务', {
+            type: draft.type,
+            actor: actorId,
+          })
+        }
+        if (p.credential.kind !== 'user') return invalidEvent('本期领取只能使用本人凭据')
+        if (p.due_at !== null) return invalidEvent('本期领取不设截止时间')
+        if (claim) return invalidEvent(`任务已有有效领取 ${claim.claim_id}`)
+        if (get('SELECT 1 FROM task_claims WHERE claim_id = ?', p.claim_id)) {
+          return invalidEvent(`领取编号 ${p.claim_id} 已存在`)
+        }
+        return ok(null)
+      }
+      case 'task.submitted': {
+        const p = draft.payload
+        if (!claim || claim.claim_id !== p.claim_id) {
+          return invalidEvent('结果单必须属于本任务当前的有效领取')
+        }
+        if (actorId !== claim.claimant) return notHolder(draft.type, actorId)
+        const pinned = pinnedOf(taskId)
+        if (!pinned || p.deliverable_version !== pinned.version) {
+          return invalidEvent('结果单的约定版本与任务固定的副本不一致')
+        }
+        const fieldProblem = sheetFieldsProblem(pinned.spec, p.fields)
+        if (fieldProblem !== null) return invalidEvent(fieldProblem)
+        if (get('SELECT 1 FROM task_submissions WHERE submission_id = ?', p.submission_id)) {
+          return invalidEvent(`提交编号 ${p.submission_id} 已存在`)
+        }
+        if (
+          get(
+            'SELECT 1 FROM task_submissions WHERE task_id = ? AND claim_id = ? AND submit_key = ?',
+            taskId,
+            p.claim_id,
+            p.submit_key,
+          )
+        ) {
+          return invalidEvent('这次领取已经用过这个提交键')
+        }
+        return ok(null)
+      }
+      case 'task.checked': {
+        if (actorId !== 'hub') {
+          return fail(
+            'failure',
+            'actor_mismatch',
+            `task.checked 只接受 hub 身份写入（实际为 ${actorId}）`,
+            {
+              type: draft.type,
+              actor: actorId,
+            },
+          )
+        }
+        const sub = pendingSubmissionRow(taskId, draft.payload.submission_id)
+        if (!sub) return invalidEvent('检查结果必须针对本任务待验收的结果单')
+        if (sub.checks_json !== null) return invalidEvent('这份结果单已经有检查结果')
+        const pinned = pinnedOf(taskId)
+        if (!pinned) return invalidEvent('交付任务缺少固定的约定副本')
+        const problem = checkResultsProblem(pinned.spec, draft.payload.results)
+        return problem === null ? ok(null) : invalidEvent(problem)
+      }
+      case 'task.accepted':
+      case 'task.returned': {
+        const owner = ownerOf(taskId)
+        if (actorId !== owner) {
+          return fail(
+            'failure',
+            'actor_mismatch',
+            `签收、退回只能由负责人 ${owner} 作出（实际为 ${actorId}）`,
+            {
+              type: draft.type,
+              actor: actorId,
+            },
+          )
+        }
+        const sub = pendingSubmissionRow(taskId, draft.payload.submission_id)
+        if (!sub) return invalidEvent('签收、退回必须针对本任务待验收的结果单')
+        if (sub.checks_json === null) return invalidEvent('这份结果单还没有检查记录')
+        if (
+          draft.type === 'task.accepted' &&
+          draft.payload.self_confirmed !== (sub.submitted_by === actorId)
+        ) {
+          return invalidEvent('self_confirmed 必须等于"提交人就是签收人"')
+        }
+        return ok(null)
+      }
+      case 'task.blocked': {
+        // 交付任务只能由领取人在进行中提问或报卡住；中枢不能替它卡住（含隔离不可用）。
+        if (status !== 'running') {
+          return noLease(status, draft.type, '交付任务只能在进行中提问或报卡住')
+        }
+        if (!claim || actorId !== claim.claimant) return notHolder(draft.type, actorId)
+        const p = draft.payload
+        if (p.reason !== 'question' && p.reason !== 'other') {
+          return invalidEvent('交付任务卡住的原因只能是提问或其他')
+        }
+        if (p.reason === 'question' && p.question === undefined) {
+          return invalidEvent('交付任务的提问必须带问题')
+        }
+        if (p.basis !== 'reported' || p.no_delegate !== true) {
+          return invalidEvent(
+            '交付任务的卡住必须是领取人上报（basis: reported）且不能代答（no_delegate: true）',
+          )
+        }
+        if (p.lease_held) return invalidEvent('交付任务没有租约，不能带 lease_held: true')
+        const extra = NODE_BLOCKED_FIELDS.filter((k) => p[k] !== undefined)
+        if (extra.length > 0) {
+          return invalidEvent(`交付任务的卡住不能带节点字段：${extra.join('、')}`)
+        }
+        return ok(null)
+      }
+      case 'task.replied': {
+        if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
+        if (draft.payload.kind !== 'text') return invalidEvent('交付任务只接受文字回复')
+        const p = draft.payload
+        // 本人渠道（cli、web、telegram）照常记录；只拒绝主管代答及策略、代答专用字段。
+        if (
+          p.via === 'supervisor' ||
+          p.matched_rules !== undefined ||
+          p.policy_version !== undefined ||
+          p.reason !== undefined
+        ) {
+          return invalidEvent('交付任务的回复不能由主管代答，也不能带代答字段')
+        }
+        if (get('SELECT 1 FROM replies WHERE id = ?', p.reply_id)) {
+          return invalidEvent(`回复 ${p.reply_id} 已存在`)
+        }
+        const pending = get<{ id: string }>(
+          "SELECT id FROM replies WHERE task_id = ? AND state = 'pending'",
+          taskId,
+        )
+        if (pending) {
+          return fail('failure', 'reply_pending', `任务已有尚未送达的回复 ${pending.id}`, {
+            reply_id: pending.id,
+          })
+        }
+        return ok(null)
+      }
+      case 'task.unblocked': {
+        if (draft.payload.reply_id === undefined) {
+          return invalidEvent('交付任务只能因送达回复解除卡住（必须带 reply_id）')
+        }
+        if (draft.payload.dropped_reply_ids !== undefined) {
+          return invalidEvent('交付任务解除卡住不能丢弃回复')
+        }
+        // 持有者不变式：交付任务回到进行中必须仍有有效领取（托管任务看租约）。
+        if (!claim) return noLease(status, draft.type, '交付任务没有有效领取，不能解除卡住')
+        return pendingReplyOf(draft)
+      }
+      case 'task.failed': {
+        if (status !== 'running') {
+          return noLease(status, draft.type, '交付任务只能在进行中报失败')
+        }
+        if (!claim || actorId !== claim.claimant) return notHolder(draft.type, actorId)
+        if (draft.payload.result !== undefined) return invalidEvent('交付任务的失败只带说明')
+        return ok(null)
+      }
+      case 'task.cancelled': {
+        if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
+        if (draft.payload.result !== undefined || draft.payload.node_id !== undefined) {
+          return invalidEvent('交付任务的取消不能带结果或节点')
+        }
+        return ok(null)
+      }
+      case 'task.requeued': {
+        if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
+        const p = draft.payload
+        if (p.reason !== 'manual' || status !== 'failed') {
+          return noLease(status, draft.type, '交付任务只能在失败后手动重试')
+        }
+        if (
+          p.pr_event_seq !== undefined ||
+          p.pr_sourced !== undefined ||
+          p.policy_version !== undefined ||
+          (p.requested_by !== undefined && p.requested_by !== 'user')
+        ) {
+          return invalidEvent('交付任务的重试不能带托管任务的字段')
+        }
+        return ok(null)
+      }
+    }
+  }
+
+  const pinnedOf = (taskId: string): PinnedDeliverable | null => {
+    const raw = deliveryRow(taskId)?.deliverable_json
+    if (raw == null) return null
+    const pinned = JSON.parse(raw) as PinnedDeliverable
+    // 副本入账时已补齐缺省值；再补一次只为与版本算法同口径（人工确认的提示语等）。
+    return { ...pinned, spec: withDeliverableDefaults(pinned.spec) }
+  }
+  const ownerOf = (taskId: string): string | null => {
+    const raw = deliveryRow(taskId)?.contract_json
+    const c = raw ? (JSON.parse(raw) as { owner?: string }) : null
+    return c?.owner ?? null
+  }
+
   /** 写入前的校验：信封、状态机与投影一致性。只读投影，不写任何东西。 */
   function validate(draft: LedgerEventDraft): Result<null> {
     before = (draft as { seq?: number }).seq ?? Number.MAX_SAFE_INTEGER
@@ -1066,10 +1561,52 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       )
     }
     const task = draft.task_id === undefined ? undefined : taskState(draft.task_id)
+    // 先核种类、再判状态（D9）：只对作用域为 task 的事件；收件箱等作用域为 none 的事件即使带任务编号也不受限。
+    if (task !== undefined && EVENT_SCOPES[draft.type] === 'task') {
+      const kindOk =
+        task.kind === 'delivery'
+          ? isDeliveryTaskEventType(draft.type)
+          : !(DELIVERY_ONLY_EVENT_TYPES as readonly EventType[]).includes(draft.type)
+      if (!kindOk) {
+        return fail(
+          'failure',
+          'wrong_task_kind',
+          task.kind === 'delivery'
+            ? `交付任务不接受 ${draft.type}`
+            : `${draft.type} 只用于交付任务，托管任务不接受`,
+          { kind: task.kind, type: draft.type },
+        )
+      }
+    }
     const checked = checkTaskEvent(task?.status ?? null, draft)
     if (!checked.ok) return checked
     if (task !== undefined && draft.workspace !== task.workspace) {
       return invalidEvent(`事件的 workspace ${draft.workspace} 与任务的 ${task.workspace} 不一致`)
+    }
+    // 交付任务上的任务事件走交付校验；收件箱等作用域为 none 的事件照常走下面的通用校验。
+    if (
+      task?.kind === 'delivery' &&
+      draft.task_id !== undefined &&
+      EVENT_SCOPES[draft.type] === 'task' &&
+      isDeliveryTaskEventType(draft.type)
+    ) {
+      const valid = validateDelivery(draft as DeliveryDraft, draft.task_id, task.status)
+      if (!valid.ok) return valid
+      // 持有者不变式（D4、D9）：交付任务进入或停留在进行中、验收中、卡住时必须有有效领取；
+      // 建立领取的 task.claimed 本身除外。身份等校验在前，原有错误码不变。
+      const next = checked.data
+      if (
+        draft.type !== 'task.claimed' &&
+        (next === 'running' || next === 'verifying' || next === 'blocked') &&
+        !activeClaimRow(draft.task_id)
+      ) {
+        return noLease(
+          task.status,
+          draft.type,
+          '交付任务没有有效领取，不能停留在进行中、验收中或卡住',
+        )
+      }
+      return ok(null)
     }
     switch (draft.type) {
       case 'task.done': {
@@ -1094,6 +1631,8 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
         if (c.workspace !== draft.workspace) {
           return invalidEvent('task.created 的 workspace 必须与合同中的 workspace 一致')
         }
+        const pinned = validatePinnedDeliverable(draft)
+        if (!pinned.ok) return pinned
         if (c.idempotency_key !== undefined) {
           const hit = get<{ id: string }>(
             'SELECT id FROM tasks WHERE idempotency_key = ?',
@@ -1731,8 +2270,10 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       }
       return drafts.map((d, i) => {
         // 已结束任务上的输入只能与恢复同一事务写入，并紧跟 task.requeued{reason: input}。
+        // 只对托管任务：交付任务收到它时由种类检查统一返回 wrong_task_kind。
         if (d.type === 'task.input_added' && d.task_id !== undefined) {
-          const status = taskState(d.task_id)?.status
+          const state = taskState(d.task_id)
+          const status = state?.kind === 'managed' ? state.status : undefined
           const next = drafts[i + 1]
           if (
             (status === 'done' || status === 'failed') &&
@@ -1774,6 +2315,19 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     ).map(rowToEvent)
   }
 
+  /** 重放时是否属于交付任务：交付任务的 task.created，或已存在的交付任务上作用域为 task 的事件。 */
+  function isDeliveryHistory(event: LedgerEvent): boolean {
+    if (event.type === 'task.created') {
+      const c = (event.payload as { contract?: { kind?: unknown } } | undefined)?.contract
+      return c?.kind === 'delivery'
+    }
+    return (
+      event.task_id !== undefined &&
+      EVENT_SCOPES[event.type] === 'task' &&
+      taskState(event.task_id)?.kind === 'delivery'
+    )
+  }
+
   function rebuild(o: RebuildOptions = {}): Result<RebuildData> {
     const started = nowMs()
     let replayed: LedgerEvent[] = []
@@ -1788,19 +2342,28 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
           for (const event of batch) {
             // 新版本写入的事件保留在账本中，旧版本不校验、不折叠未知类型。
             if (!Object.hasOwn(eventPayloads, event.type)) continue
-            // 重放时同样校验，账本自相矛盾时整体回滚，保留原投影。
-            const valid = validate(event)
-            if (!valid.ok) {
-              throw new Abort(
+            const inconsistent = (error: { message: string }) =>
+              new Abort(
                 fail(
                   'failure',
                   'ledger_inconsistent',
-                  `重放到 seq ${event.seq}（${event.type}）时校验失败：${valid.error.message}`,
-                  { seq: event.seq, error: valid.error },
+                  `重放到 seq ${event.seq}（${event.type}）时校验失败：${error.message}`,
+                  { seq: event.seq, error },
                 ),
               )
+            // 交付任务的事件（建任务及其任务事件）重放前按写入时同样的严格结构解析；
+            // 只解析、不按今天的名单重新脱敏。托管历史保持原样重放。
+            let replay = event
+            if (isDeliveryHistory(event)) {
+              const { seq: _seq, ts: _ts, ...draft } = event
+              const parsed = parseLedgerEventDraft(draft)
+              if (!parsed.ok) throw inconsistent(parsed.error)
+              replay = { ...parsed.data, seq: event.seq, ts: event.ts } as LedgerEvent
             }
-            apply(event)
+            // 重放时同样校验，账本自相矛盾时整体回滚，保留原投影。
+            const valid = validate(replay)
+            if (!valid.ok) throw inconsistent(valid.error)
+            apply(replay)
           }
           count += batch.length
           after = batch[batch.length - 1]?.seq ?? after
@@ -1972,6 +2535,59 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     findTaskByIdempotencyKey(key) {
       const r = get<TaskRow>(`${TASK_SELECT} WHERE t.idempotency_key = ?`, key)
       return r ? rowToTask(r) : null
+    },
+    recentFinishedTasks(o = {}) {
+      const where = [`t.status IN (${TERMINAL_STATUSES.map(() => '?').join(', ')})`]
+      const params: SqlValue[] = [...TERMINAL_STATUSES]
+      // 项目筛选在截断之前（D11）。
+      if (o.workspace !== undefined) {
+        where.push('t.workspace = ?')
+        params.push(o.workspace)
+      }
+      return all<TaskRow>(
+        `${TASK_SELECT} WHERE ${where.join(' AND ')}
+           ORDER BY t.finished_at DESC, t.last_seq DESC LIMIT ?`,
+        ...params,
+        o.limit ?? 50,
+      ).map(rowToTask)
+    },
+    activeClaim(taskId) {
+      const r = get<ClaimRow>(
+        "SELECT * FROM task_claims WHERE task_id = ? AND state = 'active'",
+        taskId,
+      )
+      return r ? rowToClaim(r) : null
+    },
+    taskClaims(taskId) {
+      return all<ClaimRow>(
+        'SELECT * FROM task_claims WHERE task_id = ? ORDER BY claimed_seq',
+        taskId,
+      ).map(rowToClaim)
+    },
+    taskSubmissions(taskId) {
+      return all<SubmissionRow>(
+        'SELECT * FROM task_submissions WHERE task_id = ? ORDER BY submitted_seq',
+        taskId,
+      ).map((r) => submissionView(rowToSubmission(r)))
+    },
+    submissionByKey(taskId, claimId, submitKey) {
+      const r = get<SubmissionRow>(
+        'SELECT * FROM task_submissions WHERE task_id = ? AND claim_id = ? AND submit_key = ?',
+        taskId,
+        claimId,
+        submitKey,
+      )
+      return r ? rowToSubmission(r) : null
+    },
+    pendingSubmission(taskId) {
+      const r = get<SubmissionRow>(
+        "SELECT * FROM task_submissions WHERE task_id = ? AND state = 'pending'",
+        taskId,
+      )
+      return r ? submissionView(rowToSubmission(r)) : null
+    },
+    containsKnownSecret(text) {
+      return knownOnly(text) !== text
     },
     wakeOf: wakeRecordOf,
     eventTaskIds(seqs) {

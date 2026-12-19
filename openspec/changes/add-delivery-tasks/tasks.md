@@ -117,11 +117,11 @@
 
 ## 2. 账本（难）
 
-- [ ] 2.1 `hub/ledger/schema.ts`：按 D4、D5 建 `task_claims`、`task_submissions`（`UNIQUE (task_id, claim_id, submit_key)`、`checks_json` 可空）及索引；加入 `PROJECTION_TABLES`、`PROJECTION_KEYS`；`SOFT_COLUMNS`（`schema.ts:24–39`，完整 Record）给两张新表各填空数组。
-- [ ] 2.2 `hub/ledger/apply.ts`：五个新事件的投影；`task.claimed` 写 `started_at` 不增 `attempt`；`task.accepted` 写 `finished_at`；`task.accepted / failed / cancelled` 结束有效领取（`end_reason` 为 `done / failed / cancelled`）；`task.cancelled` 把待定提交置 `void`；`rowToTask` 填交付任务的有效领取。
-- [ ] 2.3 `hub/ledger/store.ts` 的 `validateAt`（D9）：对已存在的任务**先核种类再判状态**（`store.ts:689–692,1048–1064`），只对作用域为 task 的事件按种类名单核对，`inbox.item_created / closed` 等作用域为 `none` 的事件不受限，PR 订阅等托管事件照旧按种类检查；交付任务共用事件的限制（`task.blocked` 只从 `running`，允许解析器补出的 `lease_held: false`，拒绝 `true`、`prior_reason` 及其余节点字段，强制已有的 `no_delegate: true`；`task.unblocked` 必须带 `reply_id`；`task.failed` 只从 `running`；`task.requeued` 只能 `manual` 且只从 `failed`；`task.cancelled` 不带 `result`、`node_id`）；身份按 D4 的本期固定值核对（owner、领取人、凭据为本人；提交、卡住、失败来自当前领取人；签收、退回来自负责人；回复、取消、重试来自本人），不只比对自报字段；`task.checked` 的结果与固定副本的检查逐条对应；持有者不变式只对交付任务。重放走同一套校验。
-- [ ] 2.4 store 读取：`activeClaim`、`taskClaims`、`taskSubmissions`、`submissionByKey(taskId, claimId, key)`、`pendingSubmission`；列表按 `kind` 筛选已在 1C.3 提前完成，本节补混合两种任务的列表验证；看板完成列查询（按 `finished_at` 倒序、先按项目过滤再取 50 张）。
-- [ ] 2.5 `hub/ledger/scrub.ts`：D10 的自由文本加入 `FREE_TEXT_FIELDS`，并在 `scrub.ts:126–166` 的长度表登记上限；导出登记值名单的读取方式，供第 4 节注入 3A 的检查。
+- [x] 2.1 `hub/ledger/schema.ts`：按 D4、D5 建 `task_claims`、`task_submissions`（`UNIQUE (task_id, claim_id, submit_key)`、`checks_json` 可空）及索引；加入 `PROJECTION_TABLES`、`PROJECTION_KEYS`；`SOFT_COLUMNS`（`schema.ts:24–39`，完整 Record）给两张新表各填空数组。
+- [x] 2.2 `hub/ledger/apply.ts`：五个新事件的投影；`task.claimed` 写 `started_at` 不增 `attempt`；`task.accepted` 写 `finished_at`；`task.accepted / failed / cancelled` 结束有效领取（`end_reason` 为 `done / failed / cancelled`）；`task.cancelled` 把待定提交置 `void`；`rowToTask` 填交付任务的有效领取。
+- [x] 2.3 `hub/ledger/store.ts` 的 `validateAt`（D9）：对已存在的任务**先核种类再判状态**（`store.ts:689–692,1048–1064`），只对作用域为 task 的事件按种类名单核对，`inbox.item_created / closed` 等作用域为 `none` 的事件不受限，PR 订阅等托管事件照旧按种类检查；交付任务共用事件的限制（`task.blocked` 只从 `running`，允许解析器补出的 `lease_held: false`，拒绝 `true`、`prior_reason` 及其余节点字段，强制已有的 `no_delegate: true`；`task.unblocked` 必须带 `reply_id`；`task.failed` 只从 `running`；`task.requeued` 只能 `manual` 且只从 `failed`；`task.cancelled` 不带 `result`、`node_id`）；身份按 D4 的本期固定值核对（owner、领取人、凭据为本人；提交、卡住、失败来自当前领取人；签收、退回来自负责人；回复、取消、重试来自本人），不只比对自报字段；`task.checked` 的结果与固定副本的检查逐条对应；持有者不变式只对交付任务。重放走同一套校验。
+- [x] 2.4 store 读取：`activeClaim`、`taskClaims`、`taskSubmissions`、`submissionByKey(taskId, claimId, key)`、`pendingSubmission`；列表按 `kind` 筛选已在 1C.3 提前完成，本节补混合两种任务的列表验证；看板完成列查询（按 `finished_at` 倒序、先按项目过滤再取 50 张）。
+- [x] 2.5 `hub/ledger/scrub.ts`：D10 的自由文本加入 `FREE_TEXT_FIELDS`，并在 `scrub.ts:126–166` 的长度表登记上限；导出登记值名单的读取方式，供第 4 节注入 3A 的检查。
 
 **完成标准**（节点测试直接用合法事件建交付任务，不依赖第 4 节；本节负责 `ledger-*`、`role-isolation` 与节点领取测试）
 - task-ledger "已完成的任务不能再运行"（托管）照常；"排队中的任务只能因隔离不可用而卡住"：`role-isolation.test.ts:202,350` 正反例照常，交付任务连中枢写也全部被拒。

@@ -2,13 +2,17 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  type CheckResult,
   type CreateTaskRequest,
+  deliverableVersion,
+  deliveryContract,
   isManagedTask,
   type ManagedTaskView,
   managedContract,
   ok,
   type TaskView,
   taskProposalDraft,
+  withDeliverableDefaults,
 } from '@raindown/core'
 import {
   type EventInput,
@@ -156,4 +160,157 @@ export function startTask(store: LedgerStore, id: string, attempt = 1) {
 export function asManaged(task: TaskView): ManagedTaskView {
   if (!isManagedTask(task)) throw new Error(`任务 ${task.id} 不是托管任务`)
   return task
+}
+
+// ---------- 交付任务（add-delivery-tasks） ----------
+
+/** 通用交付约定（与默认约定同样的字段与检查）补齐缺省值后的全文。 */
+export const generalSpec = withDeliverableDefaults({
+  title: '通用交付',
+  fields: [
+    { name: 'output', label: '产出在哪', type: 'text', max_length: 2000 },
+    { name: 'evidence', label: '证据线索', type: 'evidence', max_items: 5 },
+  ],
+  checks: [
+    { checker: 'required_fields', params: { fields: ['output'] } },
+    { checker: 'human_confirm', params: { prompt: '对照任务目标，看一眼产出是否符合' } },
+  ],
+  observation: null,
+})
+
+/** 建任务时固定进 `task.created` 的约定副本。 */
+export const pinnedGeneral = {
+  name: 'general',
+  version: deliverableVersion(generalSpec),
+  spec: generalSpec,
+}
+
+/** 交付合同（`task.created` 载荷用）。 */
+export const deliveryContractOf = (over: Record<string, unknown> = {}) =>
+  deliveryContract.parse({
+    kind: 'delivery',
+    goal: '整理对比',
+    workspace: WS,
+    owner: 'user',
+    deliverable: 'general',
+    ...over,
+  })
+
+/** 第 n 个领取编号、提交编号（`c-` / `s-` 加 16 位十六进制）。 */
+export const claimIdOf = (n: number) => `c-${n.toString(16).padStart(16, '0')}`
+export const submissionIdOf = (n: number) => `s-${n.toString(16).padStart(16, '0')}`
+
+/** 与通用约定逐条对应、合法的检查结果。 */
+export const generalChecks: CheckResult[] = [
+  { index: 0, checker: 'required_fields', phase: 'intake', outcome: 'pass' },
+  {
+    index: 1,
+    checker: 'human_confirm',
+    phase: 'review',
+    outcome: 'needs_human',
+    prompt: '对照任务目标，看一眼产出是否符合',
+  },
+]
+
+/** 交付任务各类事件的合法草稿（结构上合法；状态与身份是否允许由账本判断）。 */
+export function deliveryDrafts(
+  id: string,
+  o: { ws?: string; claim?: string; submission?: string; key?: string; reply?: string } = {},
+) {
+  const ws = o.ws ?? WS
+  const base = { task_id: id, workspace: ws }
+  const claim_id = o.claim ?? claimIdOf(1)
+  const submission_id = o.submission ?? submissionIdOf(1)
+  const reply_id = o.reply ?? `r-${id}-1`
+  return {
+    'task.created': {
+      ...base,
+      type: 'task.created',
+      payload: { contract: deliveryContractOf({ workspace: ws }), deliverable: pinnedGeneral },
+    },
+    'task.claimed': {
+      ...base,
+      type: 'task.claimed',
+      payload: { claim_id, claimant: 'user', credential: { kind: 'user' }, due_at: null },
+    },
+    'task.submitted': {
+      ...base,
+      type: 'task.submitted',
+      payload: {
+        submission_id,
+        claim_id,
+        submit_key: `d:${(o.key ?? 'cd').repeat(32).slice(0, 64)}`,
+        digest: 'cd'.repeat(32),
+        summary: '对比表整理好了',
+        fields: [
+          { name: 'output', type: 'text', text: 'docs/compare.md' },
+          {
+            name: 'evidence',
+            type: 'evidence',
+            refs: [{ kind: 'path', ref: 'docs/compare.md' }],
+          },
+        ],
+        deliverable_version: pinnedGeneral.version,
+      },
+    },
+    'task.checked': {
+      ...base,
+      type: 'task.checked',
+      payload: { submission_id, results: generalChecks },
+    },
+    'task.accepted': {
+      ...base,
+      type: 'task.accepted',
+      payload: { submission_id, self_confirmed: true },
+    },
+    'task.returned': {
+      ...base,
+      type: 'task.returned',
+      payload: { submission_id, reason: '少了对比结论' },
+    },
+    'task.blocked:question': {
+      ...base,
+      type: 'task.blocked',
+      payload: {
+        reason: 'question',
+        message: '要对比哪几家',
+        basis: 'reported',
+        no_delegate: true,
+        question: {
+          text: '要对比哪几家',
+          options: [
+            { label: '三家', description: '只比头部三家' },
+            { label: '五家', description: '再加两家新进入的' },
+          ],
+          recommended: '三家',
+        },
+      },
+    },
+    'task.blocked:other': {
+      ...base,
+      type: 'task.blocked',
+      payload: {
+        reason: 'other',
+        message: '缺少数据',
+        basis: 'reported',
+        no_delegate: true,
+        missing: '去年的销量表',
+        tried: '找过共享盘',
+      },
+    },
+    'task.replied': {
+      ...base,
+      type: 'task.replied',
+      payload: { reply_id, kind: 'text', text: '三家就行' },
+    },
+    'task.unblocked': { ...base, type: 'task.unblocked', payload: { reply_id } },
+    'task.failed': { ...base, type: 'task.failed', payload: { message: '做不下去了' } },
+    'task.cancelled': { ...base, type: 'task.cancelled', payload: { reason: '不需要了' } },
+    'task.requeued': { ...base, type: 'task.requeued', payload: { reason: 'manual' } },
+  } satisfies Record<string, EventInput>
+}
+
+/** 直接写一个排队中的交付任务（交付建任务入口在第 4 节）。 */
+export function createDelivery(store: LedgerStore, id: string, ws = WS) {
+  return must(store.append(deliveryDrafts(id, { ws })['task.created'], { actor: 'user' }))
 }

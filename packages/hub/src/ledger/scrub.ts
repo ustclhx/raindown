@@ -1,5 +1,6 @@
 import {
   clipText,
+  DECISION_TEXT_MAX,
   DIFF_STAT_MAX,
   type EventType,
   INBOX_BODY_MAX,
@@ -10,7 +11,9 @@ import {
   PROTOCOL_MESSAGE_MAX,
   redactKnownSecrets,
   redactSecrets,
+  SUBMISSION_SUMMARY_MAX,
   sanitizeText,
+  TEXT_FIELD_MAX_LENGTH,
 } from '@raindown/core'
 import { redactDeep } from '../secrets/redactor.ts'
 
@@ -117,6 +120,11 @@ export const FREE_TEXT_FIELDS: Partial<Record<EventType, readonly FieldPath[]>> 
   'inbox.item_updated': [['title'], ['body']],
   'inbox.item_closed': [['note']],
   'inbox.pushed': [['reason']],
+  // 交付任务（add-delivery-tasks D10）：结论与文本字段、退回原因、签收备注是自由文本。
+  // 选项、证据、键等结构化值不在这里：含密钥时交付服务在写入前就拒收，名单替换不会改动它们。
+  'task.submitted': [['summary'], ['fields', '*', 'text']],
+  'task.returned': [['reason']],
+  'task.accepted': [['note']],
 }
 
 /**
@@ -163,6 +171,9 @@ export const FREE_TEXT_LIMITS: Partial<Record<EventType, Readonly<Record<string,
   'inbox.item_updated': { title: INBOX_TITLE_MAX, body: INBOX_BODY_MAX },
   'inbox.item_closed': { note: INBOX_NOTE_MAX },
   'inbox.pushed': { reason: INBOX_PUSH_REASON_MAX },
+  'task.submitted': { summary: SUBMISSION_SUMMARY_MAX, 'fields.*.text': TEXT_FIELD_MAX_LENGTH },
+  'task.returned': { reason: DECISION_TEXT_MAX },
+  'task.accepted': { note: DECISION_TEXT_MAX },
 }
 
 function mapPath(value: unknown, path: FieldPath, fn: (s: string) => string): unknown {
@@ -176,6 +187,41 @@ function mapPath(value: unknown, path: FieldPath, fn: (s: string) => string): un
 }
 
 /**
+ * 账本写入用的名单替换：本账本的 extra 名单 + core 中注册的名单（不跑正则）。
+ * 只给出替换函数，不暴露名单里的值（`SecretRedactor` 本身也不能枚举）。
+ */
+export const knownSecretRedactor =
+  (extra?: (text: string) => string) =>
+  (text: string): string =>
+    redactKnownSecrets(extra ? extra(text) : text)
+
+/**
+ * 文本是否含有已登记的密钥值：与账本写入同一份名单，命中即替换结果不同。交付约定加载与结果单的
+ * 结构化值检查（D2、D10）由中枢注入它，使"写入前的名单替换"永远不会改动这些值。
+ */
+export const knownSecretMatcher = (extra?: (text: string) => string) => {
+  const known = knownSecretRedactor(extra)
+  return (text: string): boolean => known(text) !== text
+}
+
+/**
+ * 交付任务的自由文本（D10）与它们的 schema 一样按 Unicode 码点限长：按 UTF-16 单元截断会把
+ * 合法的表情、生僻字文本截短，还可能切断一个字符。
+ */
+const CODE_POINT_LIMITED: ReadonlySet<string> = new Set([
+  'task.submitted',
+  'task.returned',
+  'task.accepted',
+])
+
+/** 按码点截到 max 个字符以内（不切断字符）；未超限时原样返回。 */
+export function clipCodePoints(text: string, max: number): string {
+  if (text.length <= max) return text
+  const points = Array.from(text)
+  return points.length <= max ? text : points.slice(0, max).join('')
+}
+
+/**
  * 返回脱敏后的载荷：先对全部字符串做名单替换（本账本的 extra 名单 + core 中注册的名单），
  * 再对该事件类型的自由文本字段做正则兜底。
  */
@@ -184,7 +230,7 @@ export function scrubPayload(
   payload: unknown,
   extra?: (text: string) => string,
 ): unknown {
-  const known = (text: string) => redactKnownSecrets(extra ? extra(text) : text)
+  const known = knownSecretRedactor(extra)
   let out = redactDeep(payload, known)
   const limits = FREE_TEXT_LIMITS[type as EventType] ?? {}
   for (const path of FREE_TEXT_FIELDS[type as EventType] ?? []) {
@@ -198,7 +244,9 @@ export function scrubPayload(
         ? (s) => clipText(sanitizeText(s, PROTOCOL_MESSAGE_MAX), 2000)
         : max === undefined
           ? redactSecrets
-          : (s) => clipText(redactSecrets(clipText(s, max)), max),
+          : CODE_POINT_LIMITED.has(type)
+            ? (s) => clipCodePoints(redactSecrets(clipCodePoints(s, max)), max)
+            : (s) => clipText(redactSecrets(clipText(s, max)), max),
     )
   }
   return out
