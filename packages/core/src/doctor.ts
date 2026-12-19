@@ -1,10 +1,12 @@
 import { execFile } from 'node:child_process'
-import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs'
+import { accessSync, constants, existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { z } from 'zod'
 import { loadNodeConfig } from './daemon/config.ts'
 import { checkDaemonPlists, LEGACY_DAEMON_LABELS, launchAgentsDirectory } from './daemon/plist.ts'
+import { listDeliverables } from './deliverables/load.ts'
+import { NO_REGISTERED_SECRETS, type RegisteredSecrets } from './deliverables/secrets.ts'
 import { checkPatrolRules } from './doctor-patrol.ts'
 import { type DoctorSdk, inspectClaudeSdk } from './doctor-sdk.ts'
 import { reservedNameVariants } from './entries.ts'
@@ -19,6 +21,7 @@ import {
   normalizeExtraWrite,
   resolveDarwinUserCacheDir,
 } from './isolation/write-allowlist.ts'
+import { findLegacyLedgerFiles } from './ledger/compat.ts'
 import type { NodeView } from './ledger/protocol.ts'
 import { loadPoliciesConfig } from './policy/config.ts'
 import { policyVersion } from './policy/version.ts'
@@ -98,6 +101,10 @@ export interface DoctorOptions {
   isolationNodes?: () => Promise<Result<{ nodes: NodeView[] }>>
   /** `DARWIN_USER_CACHE_DIR` 的解析（外层 seatbelt 放行 mds，4.5）；缺省运行 `getconf`，测试注入。 */
   resolveDarwinUserCacheDir?: () => Promise<DarwinUserCacheDirResolution>
+  /** 旧账本文件名检查，缺省为 core 的 `findLegacyLedgerFiles`（只读 `state/` 的文件名，不打开数据库）；测试可注入。 */
+  legacyLedgerFiles?: (stateDir: string) => Promise<string[]>
+  /** 已登记密钥值的名单，用于检查交付约定里有没有写密钥；缺省没有登记值，只按高置信规则。 */
+  registeredSecrets?: RegisteredSecrets
 }
 
 /** 在 PATH 中查找可执行文件，返回绝对路径。 */
@@ -360,6 +367,143 @@ async function checkExecutors(
   return checks
 }
 
+/** 交付约定：逐个加载，坏文件报文件名与原因，好文件列为合法。 */
+function deliverableChecks(home: string, registeredSecrets: RegisteredSecrets): DoctorCheck[] {
+  const { dir, entries } = listDeliverables(home, { registeredSecrets })
+  if (dir.state === 'unsafe') {
+    return [
+      {
+        id: 'deliverables.dir',
+        ok: false,
+        severity: 'error',
+        message: `交付约定目录不能用：${dir.reason}`,
+        hint: '约定目录必须是数据目录 config/ 下的普通文件夹；把它改回普通文件夹后再运行 raindown init',
+      },
+    ]
+  }
+  if (dir.state === 'missing') {
+    return [
+      {
+        id: 'deliverables.dir',
+        ok: false,
+        severity: 'warning',
+        message: '还没有交付约定（config/deliverables/ 不存在）',
+        hint: INIT_HINT,
+      },
+    ]
+  }
+  return entries.map((e, i) =>
+    e.ok
+      ? {
+          id: `deliverable.${e.name}`,
+          ok: true,
+          message: `交付约定 ${e.file}：合法（${e.title}）`,
+        }
+      : {
+          id: `deliverable.${e.name ?? `file-${i}`}`,
+          ok: false,
+          severity: 'error' as const,
+          message: `交付约定 ${e.file} 有问题：${e.problems
+            .map((p) => (p.path ? `${p.path} ${p.message}` : p.message))
+            .join('；')}`,
+          hint: e.problems.some((p) => p.message.includes('不是普通文件'))
+            ? '不要通过链接去编辑它指向的文件；请在约定目录里放一个普通文件'
+            : `修改 config/deliverables/${e.file} 后再检查；写错的约定不能用来新建任务`,
+        },
+  )
+}
+
+const fsReason = (error: unknown): string => {
+  const code = (error as NodeJS.ErrnoException)?.code
+  if (code === 'ENOTDIR') return '它不是文件夹'
+  if (code === 'EACCES' || code === 'EPERM') return '没有权限读取'
+  return (error as Error)?.message ?? String(error)
+}
+
+/** 有旧账本时，所有"在当前目录里补写、搬走、删除"的建议统一换成这一句。 */
+const OTHER_DIR_HINT =
+  '这个目录里有旧版本的账本，不要在里面修复：保留原目录不动，在版本库之外另选一个空文件夹，设好 RAINDOWN_HOME 后再运行 raindown init'
+
+/**
+ * 任务账本：先看有没有旧版本的账本文件（只看文件名）。有就一律提示换新的数据目录，
+ * 不再给"搬目录"的相反建议，即使已经有新账本也一样；新旧都没有才报"尚未建立"，不建库。
+ * 列不了 `state/`（例如它是普通文件）是失败项，不能当成"没有旧账本"；也不打开任何数据库。
+ */
+async function inspectLedger(
+  stateDir: string,
+  ledgerDb: string,
+  opts: DoctorOptions,
+): Promise<{ legacy: string[]; check: DoctorCheck }> {
+  let legacy: string[]
+  try {
+    legacy = await (opts.legacyLedgerFiles ?? findLegacyLedgerFiles)(stateDir)
+  } catch (error) {
+    return {
+      legacy: [],
+      check: {
+        id: 'ledger',
+        ok: false,
+        severity: 'error',
+        message: `任务账本：无法检查 ${stateDir}：${fsReason(error)}`,
+        hint: 'state/ 必须是数据目录里的普通文件夹；请检查这个路径，确认不是文件后再运行 raindown init',
+      },
+    }
+  }
+  if (legacy.length > 0) {
+    return {
+      legacy,
+      check: {
+        id: 'ledger',
+        ok: false,
+        severity: 'error',
+        message: `任务账本：数据目录里有旧版本的账本文件，新版不能接着用：${legacy.join('、')}（在 ${stateDir}，原样保留，没有被改动）`,
+        hint: '请换一个新的数据目录：把环境变量 RAINDOWN_HOME 设成一个新的空文件夹（例如 export RAINDOWN_HOME="$HOME/raindown-home-new"），再运行 raindown init 和重新启动；旧目录留作查阅',
+      },
+    }
+  }
+  let stat: ReturnType<typeof lstatSync> | null = null
+  try {
+    stat = lstatSync(ledgerDb)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      return {
+        legacy,
+        check: {
+          id: 'ledger',
+          ok: false,
+          severity: 'error',
+          message: `任务账本：无法检查 ${ledgerDb}：${fsReason(error)}`,
+          hint: '请检查这个路径的权限',
+        },
+      }
+    }
+  }
+  if (stat === null) {
+    return {
+      legacy,
+      check: {
+        id: 'ledger',
+        ok: false,
+        severity: 'info',
+        message: '任务账本尚未建立（第一次启动中枢时自动建立）',
+      },
+    }
+  }
+  if (stat.isFile()) {
+    return { legacy, check: { id: 'ledger', ok: true, message: '任务账本：state/ledger.db' } }
+  }
+  return {
+    legacy,
+    check: {
+      id: 'ledger',
+      ok: false,
+      severity: 'error',
+      message: `任务账本：${ledgerDb} 的类型不对，这里应该是一个文件`,
+      hint: '把它挪到别处或改名（里面的东西不会被中枢使用），让中枢第一次启动时自己建立账本',
+    },
+  }
+}
+
 /**
  * 检查 raindown-home 与外部依赖（raindown-home spec：状态检查）。
  * 有 error 未通过时返回 `doctor_failed` 失败，details 中带完整报告。
@@ -374,13 +518,21 @@ export async function runDoctor(
   const find = opts.findExecutable ?? findExecutable
   const paths = raindownPaths(home)
   const checks: DoctorCheck[] = []
+  const ledger = await inspectLedger(paths.state, paths.ledgerDb, opts)
+  const legacyLedger = ledger.legacy
+  // 有旧账本时，这一项排在所有修复建议之前。
+  if (legacyLedger.length > 0) checks.push(ledger.check)
   if (homeSource === 'FLOW_HOME' || homeSource === 'legacy-default') {
     checks.push({
       id: 'home.legacy',
       ok: false,
       severity: 'warning',
       message: `正在使用旧数据目录（${homeSource === 'FLOW_HOME' ? 'FLOW_HOME' : '~/flow-home'}）：${home}`,
-      hint: '确认数据备份后手动迁移到 ~/raindown-home，并使用 RAINDOWN_HOME；不会自动移动或复制数据',
+      // 有旧账本时整体搬目录没有意义（新版不能接着用旧账本），只给换新目录的建议，见 `ledger` 项。
+      hint:
+        legacyLedger.length > 0
+          ? '这个目录里有旧版本的账本，请换一个新的数据目录（见下方“任务账本”一项），不要整体搬到 ~/raindown-home'
+          : '确认数据备份后手动迁移到 ~/raindown-home，并使用 RAINDOWN_HOME；不会自动移动或复制数据',
     })
   }
 
@@ -395,14 +547,26 @@ export async function runDoctor(
       : { id: 'home', ok: false, message: `raindown-home 不存在：${home}`, hint: INIT_HINT },
   )
 
+  const stateIsDir = (() => {
+    try {
+      return statSync(paths.state).isDirectory()
+    } catch {
+      return false
+    }
+  })()
   for (const sub of ['config', 'brain', 'raw', 'state'] as const) {
     const exists = existsSync(paths[sub])
     checks.push(
-      exists
-        ? { id: `dir.${sub}`, ok: true, message: `${sub}/ 存在` }
-        : { id: `dir.${sub}`, ok: false, message: `缺少 ${sub}/`, hint: INIT_HINT },
+      exists && sub === 'state' && !stateIsDir
+        ? { id: 'dir.state', ok: false, message: `${paths.state} 不是文件夹`, hint: INIT_HINT }
+        : exists
+          ? { id: `dir.${sub}`, ok: true, message: `${sub}/ 存在` }
+          : { id: `dir.${sub}`, ok: false, message: `缺少 ${sub}/`, hint: INIT_HINT },
     )
   }
+
+  checks.push(...deliverableChecks(home, opts.registeredSecrets ?? NO_REGISTERED_SECRETS))
+  if (legacyLedger.length === 0) checks.push(ledger.check)
 
   for (const repo of GIT_REPOS) {
     const dir = paths[repo]
@@ -436,7 +600,7 @@ export async function runDoctor(
     checks.push(await checkHook(repo, dir, gitRun))
   }
 
-  if (existsSync(paths.state) && gitTool.bin) {
+  if (stateIsDir && gitTool.bin) {
     const r = await gitRun(paths.state, ['rev-parse', '--is-inside-work-tree'])
     const inGit = r.code === 0 && r.stdout.trim() === 'true'
     checks.push(
@@ -590,7 +754,21 @@ export async function runDoctor(
   )
   if (opts.isolationNodes) checks.push(...(await isolationProbeChecks(opts.isolationNodes)))
 
-  const normalized: DoctorCheck[] = checks.map((c) => ({
+  // 有旧账本时，整份报告不再给"在这个目录里补写、搬走、删除"的建议，统一指向另选空文件夹。
+  const inPlaceRepair = (c: DoctorCheck): boolean =>
+    !c.ok &&
+    c.id !== 'ledger' &&
+    c.id !== 'home.legacy' &&
+    c.hint !== undefined &&
+    (c.hint === INIT_HINT ||
+      c.id === 'state.untracked' ||
+      c.id === 'deliverables.dir' ||
+      c.id === 'brain.reserved-names')
+  const adjusted =
+    legacyLedger.length > 0
+      ? checks.map((c) => (inPlaceRepair(c) ? { ...c, hint: OTHER_DIR_HINT } : c))
+      : checks
+  const normalized: DoctorCheck[] = adjusted.map((c) => ({
     ...c,
     severity: c.severity ?? (c.ok ? 'info' : 'error'),
   }))

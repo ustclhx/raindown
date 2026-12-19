@@ -1,5 +1,14 @@
 import { describe, expect, test } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { generatePlist } from '../src/daemon/plist.ts'
@@ -13,11 +22,12 @@ import {
   findExecutable,
   formatDoctorReport,
 } from '../src/doctor.ts'
+import { git } from '../src/git.ts'
 import { initRaindownHome } from '../src/init.ts'
 import { loadPoliciesConfig } from '../src/policy/config.ts'
 import { policyVersion } from '../src/policy/version.ts'
 import { doctorOptions } from './doctor-helpers.ts'
-import { tempHome, writeText } from './helpers.ts'
+import { snapshot, tempHome, writeText } from './helpers.ts'
 
 /** 只包含 git 的 PATH，用来模拟未安装 gitleaks。 */
 function pathWithoutGitleaks(): string {
@@ -493,4 +503,152 @@ test('旧目录、旧策略与旧 launchd 只给迁移警告，并显示四种�
   ] as const) {
     expect(formatDoctorReport({ ...report, homeSource })).toContain(`来源：${source}`)
   }
+})
+
+describe('交付约定与账本体检', () => {
+  test('一好一坏：参数写错的约定报文件名、参数位置和原因，另一份合法约定仍列出', async () => {
+    const home = tempHome('raindown-doctor-deliv-')
+    await initRaindownHome(home)
+    const general = readFileSync(join(home, 'config/deliverables/general.yaml'), 'utf8')
+    const broken = general.replace('prompt: 对照任务目标，看一眼产出是否符合', 'prompt: 123')
+    expect(broken).not.toBe(general)
+    writeText(join(home, 'config/deliverables/wrong.yaml'), broken)
+    const report = reportOf(await runDoctor(home, 'RAINDOWN_HOME'))
+    expect(report.checks.find((c) => c.id === 'deliverable.general')).toMatchObject({ ok: true })
+    const bad = report.checks.find((c) => c.id === 'deliverable.wrong')
+    expect(bad).toMatchObject({ ok: false, severity: 'error' })
+    const text = formatDoctorReport(report)
+    expect(text).toContain('wrong.yaml')
+    expect(text).toContain('checks.1.params.prompt')
+    expect(text).toContain('类型不对')
+    expect(text).toContain('general.yaml：合法')
+  })
+
+  test('约定文件是链接：说"不是普通文件"，并提示不要通过链接编辑', async () => {
+    const home = tempHome('raindown-doctor-deliv-')
+    await initRaindownHome(home)
+    const outside = tempHome('raindown-doctor-outside-')
+    mkdirSync(outside, { recursive: true })
+    writeText(join(outside, 'x.yaml'), 'title: x\n')
+    symlinkSync(join(outside, 'x.yaml'), join(home, 'config/deliverables/linked.yaml'))
+    const report = reportOf(await runDoctor(home, 'RAINDOWN_HOME'))
+    const bad = report.checks.find((c) => c.id === 'deliverable.linked')
+    expect(bad?.message).toContain('不是普通文件')
+    expect(bad?.hint).toContain('不要通过链接')
+    expect(bad?.hint).not.toContain('修改 config/deliverables')
+  })
+
+  test('约定目录是链接：报告不能用，不读目标', async () => {
+    const home = tempHome('raindown-doctor-deliv-')
+    await initRaindownHome(home)
+    const outside = tempHome('raindown-doctor-outside-')
+    mkdirSync(outside, { recursive: true })
+    writeText(join(outside, 'x.yaml'), 'title: x\n')
+    rmSync(join(home, 'config/deliverables'), { recursive: true })
+    symlinkSync(outside, join(home, 'config/deliverables'))
+    const report = reportOf(await runDoctor(home, 'RAINDOWN_HOME'))
+    expect(report.checks.find((c) => c.id === 'deliverables.dir')).toMatchObject({ ok: false })
+    expect(report.checks.some((c) => c.id.startsWith('deliverable.'))).toBe(false)
+  })
+
+  test('旧数据目录：报"请换一个新的数据目录"并列出旧文件，文件逐字节不变，不再建议搬目录', async () => {
+    const home = tempHome('raindown-doctor-ledger-')
+    await initRaindownHome(home)
+    writeText(join(home, 'state/raindown.db'), 'old-bytes')
+    writeText(join(home, 'state/raindown.db-wal'), 'old-wal')
+    // 即使已有新账本，也先提示换目录。
+    writeText(join(home, 'state/ledger.db'), 'new')
+    const before = snapshot(join(home, 'state'))
+    const report = reportOf(await runDoctor(home, 'FLOW_HOME'))
+    const ledger = report.checks.find((c) => c.id === 'ledger')
+    expect(ledger).toMatchObject({ ok: false, severity: 'error' })
+    expect(ledger?.message).toContain('raindown.db')
+    expect(ledger?.message).toContain('raindown.db-wal')
+    expect(ledger?.hint).toContain('换一个新的数据目录')
+    const legacyHome = report.checks.find((c) => c.id === 'home.legacy')
+    expect(legacyHome?.hint).toContain('换一个新的数据目录')
+    expect(legacyHome?.hint).not.toContain('手动迁移')
+    const after = snapshot(join(home, 'state'))
+    expect([...after.keys()].sort()).toEqual([...before.keys()].sort())
+    for (const [file, v] of before) expect(after.get(file)).toEqual(v)
+  })
+
+  test('没有账本的目录：报"尚未建立"，不建库', async () => {
+    const home = tempHome('raindown-doctor-ledger-')
+    await initRaindownHome(home)
+    const report = reportOf(await runDoctor(home, 'RAINDOWN_HOME'))
+    const ledger = report.checks.find((c) => c.id === 'ledger')
+    expect(ledger).toMatchObject({ ok: false, severity: 'info' })
+    expect(ledger?.message).toContain('尚未建立')
+    expect(readdirSync(join(home, 'state'))).toEqual([])
+  })
+})
+
+describe('旧账本与异常路径的整份报告', () => {
+  const FORBIDDEN = ['补齐', '移出', '删除']
+
+  test('旧目录缺少 config/deliverables：旧账本项排在最前，其余建议不再让人在这里补写', async () => {
+    const home = tempHome('raindown-doctor-oldhome-')
+    await initRaindownHome(home)
+    rmSync(join(home, 'config/deliverables'), { recursive: true })
+    rmSync(join(home, 'brain/index.md'))
+    writeText(join(home, 'state/flow.db'), 'old')
+    const report = reportOf(await runDoctor(home, 'RAINDOWN_HOME'))
+    expect(report.ok).toBe(false)
+    expect(report.checks[0]?.id).toBe('ledger')
+    const text = formatDoctorReport(report)
+    expect(text).toContain('任务账本')
+    expect(text).toContain('flow.db')
+    expect(text).toContain('在版本库之外另选一个空文件夹')
+    for (const word of FORBIDDEN) expect(text).not.toContain(word)
+    // 其他检查结果仍照常列出。
+    expect(text).toContain('还没有交付约定')
+    expect(text).toContain('缺少 brain/index.md')
+  })
+
+  test('旧目录位于 git 仓库之下：不建议移出或删除仓库', async () => {
+    const home = tempHome('raindown-doctor-oldgit-')
+    await initRaindownHome(home)
+    writeText(join(home, 'state/flow.db'), 'old')
+    const parent = join(home, '..')
+    const g = await git(parent, ['init', '-q'])
+    expect(g.code).toBe(0)
+    const report = reportOf(await runDoctor(home, 'RAINDOWN_HOME'))
+    const text = formatDoctorReport(report)
+    expect(report.checks.find((c) => c.id === 'state.untracked')).toMatchObject({ ok: false })
+    expect(report.checks[0]?.id).toBe('ledger')
+    expect(text).toContain('在版本库之外另选一个空文件夹')
+    for (const word of FORBIDDEN) expect(text).not.toContain(word)
+  })
+
+  test('state 是普通文件：给出带路径的失败项，其他检查继续，不当成没有旧账本', async () => {
+    const home = tempHome('raindown-doctor-statefile-')
+    await initRaindownHome(home)
+    rmSync(join(home, 'state'), { recursive: true })
+    writeText(join(home, 'state'), 'not a dir')
+    const result = await runDoctor(home, 'RAINDOWN_HOME')
+    expect(result.ok).toBe(false)
+    const report = reportOf(result)
+    const ledger = report.checks.find((c) => c.id === 'ledger')
+    expect(ledger).toMatchObject({ ok: false, severity: 'error' })
+    expect(ledger?.message).toContain(join(home, 'state'))
+    expect(ledger?.message).toContain('不是文件夹')
+    expect(report.checks.find((c) => c.id === 'deliverable.general')).toMatchObject({ ok: true })
+    expect(report.checks.some((c) => c.id === 'state.untracked')).toBe(false)
+    expect(formatDoctorReport(report)).toContain(join(home, 'state'))
+  })
+
+  test('ledger.db 是文件夹：失败项写明路径和"这里应该是一个文件"，不报账本正常', async () => {
+    const home = tempHome('raindown-doctor-ledgerdir-')
+    await initRaindownHome(home)
+    mkdirSync(join(home, 'state/ledger.db'))
+    const result = await runDoctor(home, 'RAINDOWN_HOME')
+    expect(result.ok).toBe(false)
+    const report = reportOf(result)
+    const ledger = report.checks.find((c) => c.id === 'ledger')
+    expect(ledger).toMatchObject({ ok: false, severity: 'error' })
+    expect(ledger?.message).toContain(join(home, 'state/ledger.db'))
+    expect(ledger?.message).toContain('这里应该是一个文件')
+    expect(report.checks.find((c) => c.id === 'deliverable.general')).toMatchObject({ ok: true })
+  })
 })

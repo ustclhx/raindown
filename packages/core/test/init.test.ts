@@ -1,7 +1,20 @@
 import { describe, expect, test } from 'bun:test'
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { loadDeliverable } from '../src/deliverables/load.ts'
+import { NO_REGISTERED_SECRETS } from '../src/deliverables/secrets.ts'
 import { findExecutable } from '../src/doctor.ts'
 import { git, gitCommit, raindownAuthor } from '../src/git.ts'
 import { resolveRaindownHome } from '../src/home.ts'
@@ -256,4 +269,101 @@ describe.skipIf(!findExecutable('gitleaks'))('提交前钩子（需要 gitleaks�
     })
     expect(r.ok ? 'ok' : r.error.message).toBe('ok')
   })
+})
+
+describe('默认交付约定', () => {
+  test('首次初始化：general.yaml 存在、能加载、两个字段且 output 必填、有中文注释', async () => {
+    const home = tempHome('raindown-init-deliv-')
+    const r = await init(home)
+    expect(r.created).toContain('config/deliverables/general.yaml')
+    const file = join(home, 'config/deliverables/general.yaml')
+    expect(readFileSync(file, 'utf8')).toMatch(/^# 通用交付约定/)
+    const loaded = loadDeliverable(home, 'general', { registeredSecrets: NO_REGISTERED_SECRETS })
+    if (!loaded.ok) throw new Error(loaded.error.message)
+    // 默认约定的版本固定：模板被改动时这里会提醒同步设计文档 D2。
+    expect(loaded.data.version).toBe('9346826a13aaf556')
+    const spec = loaded.data.spec
+    expect(spec.fields.map((f) => f.name)).toEqual(['output', 'evidence'])
+    const required = spec.checks.find((c) => c.checker === 'required_fields')
+    expect(required?.params).toEqual({ fields: ['output'] })
+    expect((await git(join(home, 'config'), ['ls-files'])).stdout).toContain(
+      'deliverables/general.yaml',
+    )
+  })
+
+  test('已有数据目录补齐：缺失的约定被补写并报告，已有约定与其他文件不变', async () => {
+    const home = tempHome('raindown-init-deliv-')
+    await init(home)
+    const dir = join(home, 'config/deliverables')
+    writeFileSync(join(dir, 'mine.yaml'), '我自己的\n')
+    rmSync(join(dir, 'general.yaml'))
+    const policies = readFileSync(join(home, 'config/policies.yaml'), 'utf8')
+    const r = await init(home)
+    expect(r.created).toEqual(['config/deliverables/general.yaml'])
+    expect(formatInitReport(r)).toContain('+ config/deliverables/general.yaml')
+    expect(readFileSync(join(dir, 'mine.yaml'), 'utf8')).toBe('我自己的\n')
+    expect(readFileSync(join(home, 'config/policies.yaml'), 'utf8')).toBe(policies)
+    // 已有同名文件不覆盖。
+    writeFileSync(join(dir, 'general.yaml'), '用户改过\n')
+    const again = await init(home)
+    expect(again.created).toEqual([])
+    expect(readFileSync(join(dir, 'general.yaml'), 'utf8')).toBe('用户改过\n')
+  })
+
+  test('约定目录是指向别处的链接：拒绝补写、链接保留、目标仍为空，并说明路径', async () => {
+    const home = tempHome('raindown-init-deliv-')
+    const outside = tempHome('raindown-init-outside-')
+    mkdirSync(outside, { recursive: true })
+    mkdirSync(join(home, 'config'), { recursive: true })
+    symlinkSync(outside, join(home, 'config/deliverables'))
+    const r = await init(home)
+    expect(readdirSync(outside)).toEqual([])
+    expect(lstatSync(join(home, 'config/deliverables')).isSymbolicLink()).toBe(true)
+    expect(readlinkSync(join(home, 'config/deliverables'))).toBe(outside)
+    expect(r.created).not.toContain('config/deliverables/general.yaml')
+    expect(r.skipped).toHaveLength(1)
+    expect(r.skipped[0]?.path).toBe(join(home, 'config/deliverables'))
+    expect(formatInitReport(r)).toContain(join(home, 'config/deliverables'))
+    expect(r.complete).toBe(false)
+    // 其余默认文件照常补齐，链接仍在。
+    expect(existsSync(join(home, 'config/policies.yaml'))).toBe(true)
+    expect(readdirSync(outside)).toEqual([])
+  })
+
+  test('约定目录是普通目录且已有同名文件：不覆盖', async () => {
+    const home = tempHome('raindown-init-deliv-')
+    mkdirSync(join(home, 'config/deliverables'), { recursive: true })
+    writeFileSync(join(home, 'config/deliverables/general.yaml'), '原有内容\n')
+    const r = await init(home)
+    expect(r.skipped).toEqual([])
+    expect(readFileSync(join(home, 'config/deliverables/general.yaml'), 'utf8')).toBe('原有内容\n')
+  })
+})
+
+describe('config 本身是链接', () => {
+  const cases: [string, (home: string, outside: string) => string][] = [
+    ['指向外部空目录', (_home, outside) => outside],
+    ['悬空', (_home, outside) => join(outside, 'not-there')],
+    ['自环', (home) => join(home, 'config')],
+  ]
+  for (const [name, target] of cases) {
+    test(`${name}：整个初始化直接失败，什么都不创建，链接和目标都不变`, async () => {
+      const home = tempHome('raindown-init-cfglink-')
+      const outside = tempHome('raindown-init-outside-')
+      mkdirSync(outside, { recursive: true })
+      mkdirSync(home, { recursive: true })
+      const to = target(home, outside)
+      symlinkSync(to, join(home, 'config'))
+      const r = await initRaindownHome(home)
+      expect(r.ok).toBe(false)
+      if (r.ok) return
+      expect(r.error.code).toBe('config_is_symlink')
+      expect(r.error.message).toContain(join(home, 'config'))
+      expect(r.error.message).toContain('普通文件夹')
+      expect(lstatSync(join(home, 'config')).isSymbolicLink()).toBe(true)
+      expect(readlinkSync(join(home, 'config'))).toBe(to)
+      expect(readdirSync(outside)).toEqual([])
+      expect(readdirSync(home)).toEqual(['config'])
+    })
+  }
 })
