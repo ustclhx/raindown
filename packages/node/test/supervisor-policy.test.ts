@@ -7,7 +7,7 @@ import { type Bench, bench } from './harness.ts'
 
 /**
  * add-m1-supervisor 2.6：`raindown init` 的 policies.yaml 模板中 supervisor 建任务的 auto 规则默认注释掉；
- * 未启用时 supervisor 的 task_create 走审批（blocked awaiting_approval，用户批准后继续），
+ * 未启用时 supervisor 的 task_create_managed 走审批（blocked awaiting_approval，用户批准后继续），
  * 启用后自动放行。端到端：真实中枢路由（policy/check + 真实 decide）+ 节点 + fake 执行器。
  */
 
@@ -47,7 +47,7 @@ const RULE = '# - scope: supervisor\n#   action: task.create\n#   level: auto\n'
 async function run(policiesYaml: string) {
   const b = await bench({ policiesYaml, precheckTimeoutMs: 3_600_000 }, 60)
   current = b
-  // 唤醒任务只能由中枢（hub）创建；这里只关心 supervisor 角色的 task_create 请求如何判定。
+  // 唤醒任务只能由中枢（hub）创建；这里只关心 supervisor 角色的 task_create_managed 请求如何判定。
   const r = await b.tasks.createTask(
     {
       goal: '拆任务',
@@ -57,7 +57,7 @@ async function run(policiesYaml: string) {
       cwd: b.home,
       inputs: {
         fake: {
-          script: [{ do: 'approval', tool: 'mcp__raindown__task_create' }],
+          script: [{ do: 'approval', tool: 'mcp__raindown__task_create_managed' }],
           message: '完成',
         },
       },
@@ -79,7 +79,7 @@ describe('supervisor 建任务的策略规则（2.6）', () => {
     expect(POLICIES_YAML).toContain(RULE)
   })
 
-  test('未启用（模板原样）：task_create 进入审批，用户批准后继续', async () => {
+  test('未启用（模板原样）：task_create_managed 进入审批，用户批准后继续', async () => {
     const { b, id } = await run(POLICIES_YAML)
     const t = await settle(b, id, (t) => t.status === 'blocked', 'blocked')
     expect(t.blocked?.reason).toBe('awaiting_approval')

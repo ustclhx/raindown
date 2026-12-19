@@ -56,7 +56,7 @@ export const normalizePolicyAction = (action: string): string =>
 export const hasLegacyPolicyAction = (action: string): boolean =>
   /^flow(?:[.*]|$)/.test(action) || /^(?:tool:)?mcp__(?:flow(?:__|\*|$)|flo\*|fl\*)/.test(action)
 export const RAINDOWN_TOOL_ACTIONS: Readonly<Record<string, string>> = {
-  task_create: 'task.create',
+  task_create_managed: 'task.create',
   task_cancel: 'task.cancel',
   task_retry: 'task.retry',
   task_reply: 'task.reply',

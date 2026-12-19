@@ -186,7 +186,7 @@
                 },
                 "autonomous": {
                   "default": false,
-                  "description": "true：autonomous 唤醒中的 task_create、task_propose、pr_merge_request 只写 supervisor.observed_action，不执行",
+                  "description": "true：autonomous 唤醒中的建托管任务、task_propose、pr_merge_request 只写 supervisor.observed_action，不执行",
                   "type": "boolean"
                 }
               },
@@ -442,7 +442,7 @@
                 },
                 "autonomous": {
                   "default": false,
-                  "description": "true：autonomous 唤醒中的 task_create、task_propose、pr_merge_request 只写 supervisor.observed_action，不执行",
+                  "description": "true：autonomous 唤醒中的建托管任务、task_propose、pr_merge_request 只写 supervisor.observed_action，不执行",
                   "type": "boolean"
                 }
               },

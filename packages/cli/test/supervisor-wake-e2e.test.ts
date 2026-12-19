@@ -48,8 +48,8 @@ import { createPolicyRoutes } from '../../hub/src/policy/routes.ts'
 /**
  * add-m1-supervisor 2.6 后一半、4.1、5.3 的端到端测试：
  * 真实中枢路由（任务、策略、节点协议、唤醒绑定 token）经 HTTP 提供服务 + 真实节点 + claude-sdk 执行器
- * （SDK 的 `query` 换成桩，绝不调用真实的 Claude）。桩按 SDK 的方式先经 canUseTool 申请 `task_create`，
- * 放行后按执行器给出的 MCP 配置（命令、参数、环境）**真实启动** `raindown mcp` 子进程并调用 `task_create`，
+ * （SDK 的 `query` 换成桩，绝不调用真实的 Claude）。桩按 SDK 的方式先经 canUseTool 申请 `task_create_managed`，
+ * 放行后按执行器给出的 MCP 配置（命令、参数、环境）**真实启动** `raindown mcp` 子进程并调用 `task_create_managed`，
  * 子进程从 `RAINDOWN_HUB_TOKEN_FILE` 读取唤醒 token 访问中枢建出子任务。
  */
 
@@ -83,14 +83,16 @@ const HUB_ROLES: RoleLookup = async (name) =>
   ok(
     name === 'supervisor'
       ? { name, executor: 'claude-sdk', kind: 'supervisor' as const }
-      : name === 'triage'
-        ? {
-            name,
-            executor: 'codex-exec',
-            permissions: { sandbox: 'read-only' },
-            creatable_by: ['*'],
-          }
-        : null,
+      : name === 'merger'
+        ? { name, executor: 'pr-merge', kind: 'merge' as const, creatable_by: ['*'] }
+        : name === 'triage'
+          ? {
+              name,
+              executor: 'codex-exec',
+              permissions: { sandbox: 'read-only' },
+              creatable_by: ['*'],
+            }
+          : null,
   )
 
 type Doc = { ok: boolean; data?: { task: TaskView }; error?: { code: string } }
@@ -109,10 +111,15 @@ interface McpCall {
 }
 
 /**
- * SDK `query` 的桩。`approve: true` 时按 SDK 的方式先经 canUseTool 申请 task_create；
+ * SDK `query` 的桩。`approve: true` 时按 SDK 的方式先经 canUseTool 申请 task_create_managed；
  * 放行（或 reply 唤醒直接调用）后真实启动 raindown mcp 子进程调用它。
  */
-function stubQuery(repo: string, calls: McpCall[], hubUrl: () => string): ClaudeQueryFn {
+function stubQuery(
+  repo: string,
+  calls: McpCall[],
+  hubUrl: () => string,
+  override: Record<string, unknown> = {},
+): ClaudeQueryFn {
   return ({ prompt, options }) => {
     const gen = (async function* () {
       await prompt[Symbol.asyncIterator]().next()
@@ -125,12 +132,13 @@ function stubQuery(repo: string, calls: McpCall[], hubUrl: () => string): Claude
         role: 'triage',
         executor: 'codex-exec',
         cwd: repo,
+        ...override,
       }
       let allowed = reply === true
       if (!reply) {
         const canUseTool = options.canUseTool
         if (!canUseTool) throw new Error('没有 canUseTool')
-        const decision = await canUseTool('mcp__raindown__task_create', input, {
+        const decision = await canUseTool('mcp__raindown__task_create_managed', input, {
           signal: options.abortController?.signal ?? new AbortController().signal,
           toolUseID: 'tu-1',
           requestId: 'rq-1',
@@ -167,7 +175,7 @@ function stubQuery(repo: string, calls: McpCall[], hubUrl: () => string): Claude
         const client = new Client({ name: 'stub-claude', version: '0.0.0' })
         await client.connect(transport)
         try {
-          const res = await client.callTool({ name: 'task_create', arguments: input })
+          const res = await client.callTool({ name: 'task_create_managed', arguments: input })
           call.result = JSON.parse((res.content as { text: string }[])[0]?.text ?? '{}')
         } finally {
           await client.close()
@@ -219,6 +227,7 @@ function stubQuery(repo: string, calls: McpCall[], hubUrl: () => string): Claude
 async function setup(
   policiesYaml: (template: string) => string,
   origin: WakeOrigin = 'instruction',
+  override: Record<string, unknown> = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'raindown-sup-e2e-')))
   cleanups.push(() => rmSync(root, { recursive: true, force: true }))
@@ -280,7 +289,7 @@ async function setup(
   }
   const executor = createClaudeSdkExecutor({
     home,
-    query: stubQuery(repo, calls, () => server.url),
+    query: stubQuery(repo, calls, () => server.url, override),
     resolveRole: async (name) =>
       name === 'supervisor'
         ? ok(SUPERVISOR)
@@ -414,28 +423,48 @@ function checkChild(s: Awaited<ReturnType<typeof setup>>) {
   expect(JSON.stringify(s.ledger.taskEvents(child.id))).not.toContain('fwk_')
 }
 
+/** 取消模板中 supervisor task.create auto 规则的注释。 */
+const RULE_ENABLED = (t: string) => {
+  expect(t).toContain(RULE)
+  return t.replace(RULE, RULE.replaceAll('# ', '').replaceAll('#   ', '  '))
+}
+
 describe('supervisor 唤醒经 wake token 建子任务（2.6、4.1、5.3）', () => {
   test('启用 supervisor task.create auto 规则：唤醒直接建出子任务', async () => {
-    const s = await setup((t) => {
-      expect(t).toContain(RULE)
-      return t.replace(RULE, RULE.replaceAll('# ', '').replaceAll('#   ', '  '))
-    })
+    const s = await setup(RULE_ENABLED)
     await s.until(() => s.ledger.getTask(s.wakeId)?.status === 'done', 'done')
     expect(s.ledger.taskEvents(s.wakeId).map((e) => e.type)).not.toContain('task.blocked')
     checkChild(s)
   }, 30_000)
 
-  test('未启用（模板原样）：task_create 进入审批，用户批准后建出子任务', async () => {
+  test('未启用（模板原样）：task_create_managed 进入审批，用户批准后建出子任务', async () => {
     const s = await setup((t) => t)
     await s.until(() => s.ledger.getTask(s.wakeId)?.status === 'blocked', 'blocked')
     expect(s.ledger.getTask(s.wakeId)?.blocked?.reason).toBe('awaiting_approval')
     expect(s.calls).toHaveLength(0)
+    // 批准前账本里没有挂在唤醒任务下的子任务。
+    expect(s.ledger.listTasks({ limit: -1 }).filter((t) => t.contract.parent === s.wakeId)).toEqual(
+      [],
+    )
     expect((await s.reply({ kind: 'approve' })).ok).toBe(true)
     await s.until(() => s.ledger.getTask(s.wakeId)?.status === 'done', 'done')
     checkChild(s)
   }, 30_000)
 
-  test('reply 唤醒：MCP 本地以 --reply-only 拒绝 task_create，绕过本地直接调中枢也返回 reply_only_wake', async () => {
+  test('supervisor 直接建合并任务：经 MCP 调 task_create_managed 得 role_not_allowed，不建子任务', async () => {
+    const s = await setup((t) => RULE_ENABLED(t), 'instruction', {
+      role: 'merger',
+      executor: 'pr-merge',
+    })
+    await s.until(() => s.ledger.getTask(s.wakeId)?.status === 'done', 'done')
+    expect(s.calls).toHaveLength(1)
+    expect(s.calls[0]?.result).toMatchObject({ ok: false, error: { code: 'role_not_allowed' } })
+    expect(s.ledger.listTasks({ limit: -1 }).filter((t) => t.contract.parent === s.wakeId)).toEqual(
+      [],
+    )
+  }, 30_000)
+
+  test('reply 唤醒：MCP 本地以 --reply-only 拒绝 task_create_managed，绕过本地直接调中枢也返回 reply_only_wake', async () => {
     const s = await setup((t) => t, 'reply')
     await s.until(() => s.ledger.getTask(s.wakeId)?.status === 'done', 'done')
     const call = checkSecrecy(s, ['--reply-only'])

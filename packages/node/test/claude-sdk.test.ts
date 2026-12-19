@@ -511,7 +511,12 @@ describe('注入 Raindown MCP', () => {
     // 不再整体放行 raindown 服务；创建、取消任务等不在清单里。
     expect(allowed).not.toContain('mcp__raindown')
     expect(allowed).not.toContain('mcp__raindown__event_get')
-    for (const tool of ['task_create', 'task_cancel', 'task_reply', 'kb_proposals_accept']) {
+    for (const tool of [
+      'task_create_managed',
+      'task_cancel',
+      'task_reply',
+      'kb_proposals_accept',
+    ]) {
       expect(allowed).not.toContain(`mcp__raindown__${tool}`)
     }
   })
@@ -552,7 +557,7 @@ describe('注入 Raindown MCP', () => {
       expect(RAINDOWN_MCP_AUTO_ALLOWED as readonly string[]).not.toContain(n)
       expect(readRoleMayUse(`mcp__raindown__${n}`, false)).toBe(false)
     }
-    for (const n of ['task_create', 'pr_merge_request']) {
+    for (const n of ['task_create_managed', 'pr_merge_request']) {
       // 4.8：pr_merge_request 已是真实工具，但不自动放行，supervisor 调用时仍走策略审批。
       expect(names.has(n)).toBe(true)
       expect(RAINDOWN_MCP_AUTO_ALLOWED as readonly string[]).not.toContain(n)
@@ -560,21 +565,46 @@ describe('注入 Raindown MCP', () => {
     }
   })
 
-  test('worker 创建任务需要审批：task_create 进 canUseTool，批准前不创建', async () => {
+  test('worker 创建任务需要审批：task_create_managed 进 canUseTool，批准前不创建', async () => {
+    // 走执行器自己的 canUseTool（不替换审批回调），核对批准前账本里没有新任务。
     const { b, state, create } = await sdkBench(async function* (io) {
       await io.nextUser()
-      const r = await io.ask('mcp__raindown__task_create', { role: 'dev', goal: '改 main' })
+      const r = await io.ask('mcp__raindown__task_create_managed', { role: 'dev', goal: '改 main' })
       yield say(r?.behavior === 'allow' ? '已创建' : '未创建')
+      yield result()
+    })
+    const id = await create()
+    const before = b.ledger.listTasks({ limit: -1 }).map((t) => t.id)
+    const t = await b.until(id, (t) => t.status === 'blocked')
+    expect(t.blocked?.reason).toBe('awaiting_approval')
+    expect(t.blocked?.message).toContain('mcp__raindown__task_create_managed')
+    // 审批回调已被调用但尚未返回：工具没有执行，账本里没有新任务。
+    expect(state.permissions).toEqual([])
+    expect(state.executed).toEqual([])
+    expect(b.ledger.listTasks({ limit: -1 }).map((t) => t.id)).toEqual(before)
+    await reply(b, id, { kind: 'deny', text: '不允许' })
+    const done = await b.until(id, (t) => t.status === 'done')
+    expect(done.result?.summary).toBe('未创建')
+    expect(state.permissions).toMatchObject([{ behavior: 'deny' }])
+    expect(b.ledger.listTasks({ limit: -1 }).map((t) => t.id)).toEqual(before)
+  })
+
+  test('worker 创建任务需要审批：用户批准后回调才放行 task_create_managed', async () => {
+    const { b, state, create } = await sdkBench(async function* (io) {
+      await io.nextUser()
+      const r = await io.ask('mcp__raindown__task_create_managed', { role: 'dev', goal: '改 main' })
+      yield say(r?.behavior === 'allow' ? '已放行' : '未放行')
       yield result()
     })
     const id = await create()
     const t = await b.until(id, (t) => t.status === 'blocked')
     expect(t.blocked?.reason).toBe('awaiting_approval')
-    expect(t.blocked?.message).toContain('mcp__raindown__task_create')
     expect(state.executed).toEqual([])
-    await reply(b, id, { kind: 'deny', text: '不允许' })
+    await reply(b, id, { kind: 'approve' })
     const done = await b.until(id, (t) => t.status === 'done')
-    expect(done.result?.summary).toBe('未创建')
+    expect(done.result?.summary).toBe('已放行')
+    expect(state.permissions).toMatchObject([{ behavior: 'allow' }])
+    expect(state.executed).toEqual(['mcp__raindown__task_create_managed'])
   })
 })
 
@@ -1842,12 +1872,12 @@ describe('supervisor 会话绑定', () => {
         done,
       ])
       expect(visible).not.toContain('fwk_')
-      // supervisor 专属工具只在这里自动放行；task_create 仍走审批。
+      // supervisor 专属工具只在这里自动放行；task_create_managed 仍走审批。
       for (const n of SUPERVISOR_MCP_AUTO_ALLOWED)
         expect(o?.allowedTools).toContain(`mcp__raindown__${n}`)
       expect(o?.allowedTools).toContain('mcp__raindown__brief_update')
       expect(o?.allowedTools).toContain('mcp__raindown__event_get')
-      expect(o?.allowedTools).not.toContain('mcp__raindown__task_create')
+      expect(o?.allowedTools).not.toContain('mcp__raindown__task_create_managed')
     } finally {
       f.done()
     }

@@ -41,7 +41,7 @@ export interface RaindownMcpServerOptions {
   home?: string
   /**
    * 会话绑定（add-m1-supervisor D6；tasks 4.1）：`--workspace`、`--task`、`--reply-only`。
-   * 写类操作只能作用于该 workspace；`task_create` 自动以绑定的任务为 parent。
+   * 写类操作只能作用于该 workspace；`task_create_managed` 自动以绑定的任务为 parent。
    */
   binding?: McpBindingOptions
   /** 暴露的操作列表，默认是 core 的全部 `operations`（测试可传入 fixture）。 */

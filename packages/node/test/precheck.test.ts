@@ -528,18 +528,18 @@ describe('端到端（claude-sdk 模拟 SDK + 真实 policy/check）', () => {
 // ---------------------------------------------------------------------------
 
 describe('对抗用例（真实 policy/check）', () => {
-  test('mcp__raindown__task_create 在 `dev tool:* auto` 下不放行；显式 `dev task.create auto` 放行', async () => {
+  test('mcp__raindown__task_create_managed 在 `dev tool:* auto` 下不放行；显式 `dev task.create auto` 放行', async () => {
     const blocked = await sdkBench(
       [{ scope: 'dev', action: 'tool:*', level: 'auto' }],
-      [['mcp__raindown__task_create', { goal: '提权', role: 'admin' }]],
+      [['mcp__raindown__task_create_managed', { goal: '提权', role: 'admin' }]],
     )
     const t = await settle(blocked.b, blocked.id, (t) => t.status === 'blocked', 'blocked')
     expect(t.blocked?.reason).toBe('awaiting_approval')
     expect(blocked.permissions).toEqual([])
     expect(decided(blocked.b, blocked.id)[0]?.payload).toMatchObject({
       request: {
-        tool: 'mcp__raindown__task_create',
-        actions: ['tool:mcp__raindown__task_create', 'task.create'],
+        tool: 'mcp__raindown__task_create_managed',
+        actions: ['tool:mcp__raindown__task_create_managed', 'task.create'],
       },
     })
     await current?.close()
@@ -547,7 +547,7 @@ describe('对抗用例（真实 policy/check）', () => {
 
     const allowed = await sdkBench(
       [{ scope: 'dev', action: 'task.create', level: 'auto' }],
-      [['mcp__raindown__task_create', { goal: '子任务', role: 'dev' }]],
+      [['mcp__raindown__task_create_managed', { goal: '子任务', role: 'dev' }]],
     )
     await settle(allowed.b, allowed.id, (t) => t.status === 'done', 'done')
     expect(allowed.b.types(allowed.id)).not.toContain('task.blocked')

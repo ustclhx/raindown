@@ -57,7 +57,7 @@ async function start() {
 
 beforeEach(async () => {
   home = await initTempHome('raindown-tasks-hub-')
-  // 非默认角色必须显式定义，不能依赖 task_create 跳过角色校验。
+  // 非默认角色必须显式定义，不能依赖 task_create_managed 跳过角色校验。
   // 测试用 AI 身份（test-agent、cli-agent）创建，所以允许任意身份。
   await writeFile(
     join(home, 'config/roles/developer.yaml'),
@@ -210,7 +210,7 @@ describe('任务操作与真实中枢', () => {
     expect(doc).toMatchObject({ ok: false, error: { kind: 'failure', code: 'unknown_role' } })
     const mcp = await connect({ home, actor: 'test-agent' })
     try {
-      const result = await callJson(mcp, 'task_create', input)
+      const result = await callJson(mcp, 'task_create_managed', input)
       expect(result.isError).toBe(true)
       expect(result.doc).toEqual(doc)
     } finally {

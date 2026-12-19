@@ -26,7 +26,7 @@ const taskSummary = (task: TaskView) =>
   `${task.id} — ${task.status}\n目标：${task.contract.goal}\nWorkspace：${task.workspace}`
 
 export const taskCreateOp = defineOperation({
-  name: 'task_create',
+  name: 'task_create_managed',
   cli: 'task create',
   summary: '向中枢提交任务合同',
   input: createTaskRequest,

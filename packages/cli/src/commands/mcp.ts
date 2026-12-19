@@ -22,7 +22,7 @@ export const mcpCommand = defineCommand({
     },
     task: {
       type: 'string',
-      description: '核对派工绑定任务；唤醒会话中作为 task_create 的默认 parent',
+      description: '核对派工绑定任务；唤醒会话中作为 task_create_managed 的默认 parent',
     },
     'reply-only': {
       type: 'boolean',

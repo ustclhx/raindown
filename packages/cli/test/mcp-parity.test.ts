@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type Operation, operations } from '@raindown/core'
 import { toolInputSchema } from '@raindown/mcp'
+import { writeEntry } from '../../core/test/helpers.ts'
 import { callJson, connect, initTempHome } from '../../mcp/test/helpers.ts'
 import { commands } from '../src/commands/index.ts'
 import { runCli } from '../src/run.ts'
@@ -25,7 +26,7 @@ type Json = Record<string, unknown>
 const SAMPLE_INPUTS: Record<string, Json> = {
   raindown_report: { id: 't-parity', status: 'progress', summary: '一致性上报' },
   inbox_act: { id: 'blk.42', action: 'dismiss' },
-  task_create: {
+  task_create_managed: {
     goal: '一致性任务',
     workspace: 'ws/product-res',
     role: 'dev',
@@ -188,6 +189,46 @@ describe('CLI 与 MCP 结果一致', () => {
       // 同一 home、同一输入的只读操作应逐字节一致；写操作只比较归一化后的结构。
     })
   }
+
+  test('同一 home、同一查询词：kb_search 两端返回同样的多条结果，顺序也相同（中枢未运行）', async () => {
+    const op = operations.find((o) => o.name === 'kb_search') as Operation<never, unknown>
+    const home = await initTempHome('raindown-parity-search-')
+    // 标题命中次数不同，排序有先后；不启动中枢，未绑定的 MCP 会话本地检索照常返回。
+    writeEntry(home, 'concepts/ganzhi', {
+      type: 'concept',
+      title: '干支日 干支日 概念',
+      summary: '干支日 全局概念',
+      scope: 'work',
+    })
+    writeEntry(home, 'concepts/calendar', {
+      type: 'concept',
+      title: '干支日 历法',
+      summary: '历法说明',
+      scope: 'work',
+    })
+    writeEntry(home, 'notes/misc', {
+      type: 'note',
+      title: '杂记',
+      summary: '提到 干支日 一次',
+      scope: 'work',
+    })
+    process.env.RAINDOWN_HOME = home
+    const input = { query: '干支日' }
+    const out = await runCli(toArgv(op, input), commands)
+    expect(out.exitCode).toBe(0)
+    const cliDoc = JSON.parse(out.stdout)
+    const client = await connect({ actor: ACTOR, home })
+    const { isError, doc: mcpDoc } = await callJson(client, op.name, input)
+    expect(isError).toBe(false)
+    const ids = (doc: Json) =>
+      ((doc.data as { results: { id: string }[] }).results ?? []).map((r) => r.id)
+    expect(ids(cliDoc).length).toBeGreaterThanOrEqual(3)
+    expect(new Set(ids(cliDoc))).toEqual(
+      new Set(['concepts/ganzhi', 'concepts/calendar', 'notes/misc']),
+    )
+    expect(ids(mcpDoc)).toEqual(ids(cliDoc))
+    expect(mcpDoc).toEqual(cliDoc)
+  })
 
   test('非法输入在两端得到同一个用法错误', async () => {
     const op = operations.find((o) => o.name === 'kb_journal') as Operation<never, unknown>
