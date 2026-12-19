@@ -9,7 +9,7 @@
 
 ## 2. 接入摸底
 
-- [x] 2.1 Claude Code：按 D9 实测并记录
-- [x] 2.2 Codex：按 D9 实测并记录
+- [x] 2.1 Claude Code：按 D9 实测并记录（同名条目覆盖需要全局同名配置才能复现，未复测，文档标为未核实）
+- [x] 2.2 Codex：按 D9 实测并记录（受信任项目的 `.codex/config.toml` 需要写全局信任才能验证，未核实）
 - [x] 2.3 Antigravity：按 D9 实测并记录（`agy -p` 在测试机上因账号资格检查未通过而不可用，改用 `agy acp` 完成同一组实测）
 - [x] 2.4 汇总成 `docs/agent-access.md`：三家对照表、对 `add-role-claims` 的建议（配置片段怎么生成、哪些限制要在工具名和说明上避开）
