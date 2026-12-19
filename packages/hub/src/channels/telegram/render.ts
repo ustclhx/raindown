@@ -15,6 +15,10 @@ import type { InlineButton, ReplyMarkup } from './api.ts'
  */
 
 export const TELEGRAM_TEXT_MAX = 4096
+/** 单条消息里条目正文的上限（再按整条消息长度等比缩小）。 */
+export const TELEGRAM_ITEM_TEXT_MAX = 1500
+/** 合并推送里全部条目正文共享的上限。 */
+export const TELEGRAM_BATCH_TEXT_MAX = 2400
 export const CALLBACK_DATA_MAX = 64
 /** 一条消息里内联按钮的上限（Telegram 限制为 100）。 */
 const BUTTON_MAX = 100
@@ -34,10 +38,23 @@ export function visibleLength(html: string): number {
   return html.replace(/<[^>]*>/g, '').replace(/&(amp|lt|gt|quot);/g, '_').length
 }
 
-const clip = (s: string, max: number) =>
-  max <= 0 ? '' : s.length > max ? `${s.slice(0, Math.max(0, max - 1))}…` : s
-const clipTail = (s: string, max: number) =>
-  max <= 0 ? '' : s.length > max ? `…${s.slice(s.length - (max - 1))}` : s
+/** 截断位置若落在代理对中间，退到完整字符边界（不留半个字符）。 */
+const isHigh = (code: number) => code >= 0xd800 && code <= 0xdbff
+const isLow = (code: number) => code >= 0xdc00 && code <= 0xdfff
+const clip = (s: string, max: number) => {
+  if (max <= 0) return ''
+  if (s.length <= max) return s
+  let end = Math.max(0, max - 1)
+  if (end > 0 && isHigh(s.charCodeAt(end - 1))) end--
+  return `${s.slice(0, end)}…`
+}
+const clipTail = (s: string, max: number) => {
+  if (max <= 0) return ''
+  if (s.length <= max) return s
+  let start = s.length - (max - 1)
+  if (start < s.length && isLow(s.charCodeAt(start))) start++
+  return `…${s.slice(start)}`
+}
 
 const LEVEL: Readonly<Record<InboxLevel, string>> = {
   interrupt: '🔴 需要你处理',
@@ -142,7 +159,7 @@ function renderItem(item: OutboundItem, scale: number, r: Redact): string {
   const lines = [top.join(' · ')]
   if (item.closed) lines.push(`✅ <b>${escapeHtml(r(item.closed.label))}</b>`)
   lines.push(`<b>${escapeHtml(clip(r(item.title), 200))}</b>`)
-  const text = clip(r(item.text), Math.floor(1500 * scale))
+  const text = clip(r(item.text), Math.floor(TELEGRAM_ITEM_TEXT_MAX * scale))
   if (text.trim()) lines.push(escapeHtml(text))
   if (item.state === 'open' && item.snippet) {
     const snippet = clipTail(r(item.snippet), Math.floor(1500 * scale))
@@ -168,7 +185,10 @@ function renderBatch(items: OutboundItem[], scale: number, r: Redact): string {
   const lines = [
     `<b>${escapeHtml(LEVEL.decide)} · ${items.length} 条</b>${open < items.length ? `（${open} 条待处理）` : ''}`,
   ]
-  const per = Math.max(60, Math.floor((2400 * scale) / Math.max(1, items.length)))
+  const per = Math.max(
+    60,
+    Math.floor((TELEGRAM_BATCH_TEXT_MAX * scale) / Math.max(1, items.length)),
+  )
   items.forEach((item, index) => {
     const ws = item.workspace ? ` · <code>${escapeHtml(r(item.workspace))}</code>` : ''
     const parts = [

@@ -109,7 +109,12 @@ export function createPolicyService(o: {
       if (!changed.ok) return changed
       const policySeq = changed.data.seq
       for (const status of ['running', 'verifying', 'blocked'] as const) {
-        for (const task of ledger.listTasks({ status, limit: Number.MAX_SAFE_INTEGER })) {
+        // 只扫描托管任务（D7）：交付任务不由执行器运行，授权依据在创建时固化，不收策略变化。
+        for (const task of ledger.listTasks({
+          status,
+          kind: 'managed',
+          limit: Number.MAX_SAFE_INTEGER,
+        })) {
           const affected = new Set(
             (task.mandate?.matched_rules ?? [])
               .map(ruleHash)

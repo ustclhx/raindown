@@ -13,7 +13,7 @@ import {
 import { stringify } from 'yaml'
 import { createInboxReactor, createNodeService, type LedgerStore } from '../src/index.ts'
 import { auditRules, createPolicyService, type PolicyService } from '../src/policy/service.ts'
-import { drafts, must, startTask, sys, tempLedger, WS } from './ledger-helpers.ts'
+import { deliveryDrafts, drafts, must, startTask, sys, tempLedger, WS } from './ledger-helpers.ts'
 import { FakeClock } from './server-fixtures.ts'
 
 const cleanups: (() => void | Promise<void>)[] = []
@@ -875,4 +875,43 @@ test('交付标记落账失败时续约不向节点回传批准，重试成功�
   expect(c.store.getReply(c.replyId)?.state).toBe('pending')
   reject = false
   expect(must(node.renew(c.leaseId, { lease_token: c.leaseToken })).reply?.reply_id).toBe(c.replyId)
+})
+
+test('交付任务不收策略变化：同一条受影响的规则只通知托管任务，交付任务事件不变（add-delivery-tasks D7）', async () => {
+  const { service, store, write, warnings } = await setup([rule, otherRule])
+  must(await service.load())
+  createTask(store, 't-managed', 'running')
+  const d = deliveryDrafts('t-delivery')
+  must(
+    store.append(
+      {
+        ...d['task.created'],
+        payload: {
+          ...d['task.created'].payload,
+          mandate: {
+            created_by: 'user',
+            origin: 'user',
+            policy_version: policyVersion([rule, otherRule]),
+            matched_rules: auditRules([rule]),
+          },
+        },
+      },
+      { actor: 'user' },
+    ),
+  )
+  must(store.append(d['task.claimed'], { actor: 'user' }))
+  expect(store.getTask('t-delivery')?.status).toBe('running')
+  const deliveryEvents = store.taskEvents('t-delivery').length
+  const seq = store.seq()
+  write([otherRule.rule])
+  must(await service.load())
+  const notified = store
+    .eventsAfter(seq)
+    .filter((event) => event.type === 'task.policy_changed')
+    .map((event) => event.task_id)
+  expect(notified).toEqual(['t-managed'])
+  expect(store.taskEvents('t-delivery')).toHaveLength(deliveryEvents)
+  expect(store.getTask('t-delivery')?.status).toBe('running')
+  // 不是靠账本拒收交付任务的事件挡住的：扫描本身不碰交付任务，没有写入失败的告警。
+  expect(warnings).toEqual([])
 })

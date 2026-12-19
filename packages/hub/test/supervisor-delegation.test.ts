@@ -10,6 +10,7 @@ import {
   fail,
   globalSupervisorConfig,
   type IndexedPolicyRule,
+  type LedgerEvent,
   ok,
   operations,
   type PolicyConfig,
@@ -44,7 +45,7 @@ import {
 } from '../src/index.ts'
 import { createPolicyService } from '../src/policy/service.ts'
 import { createItem, MemoryChannel, specOf } from './channel-fixtures.ts'
-import { contractInput, must, tempLedger } from './ledger-helpers.ts'
+import { contractInput, deliveryDrafts, must, tempLedger } from './ledger-helpers.ts'
 import { authHeaders, FakeClock, testToken, tick } from './server-fixtures.ts'
 
 /**
@@ -326,6 +327,31 @@ function blockApproval(env: Env, lease: Lease, o: ApprovalOptions = {}) {
     }),
   )
   return { blockSeq: blockSeqOf(env, id), decisionId: decided.seq }
+}
+
+/** 带收件箱与内存渠道的环境：核对实际推送。 */
+async function withInbox(o: SetupOptions = {}) {
+  const env = await setup(o)
+  const channel = new MemoryChannel()
+  const inbox = await startInbox({
+    ledger: env.store,
+    home: join(mkdtempSync(join(tmpdir(), 'raindown-delegation-inbox-')), 'home'),
+    clock: env.clock,
+    watch: false,
+    channels: [specOf(channel)],
+    held: env.delegation.held,
+    logger: { warn() {} },
+  })
+  cleanups.push(() => inbox.stop())
+  const settle = async () => {
+    for (let i = 0; i < 4; i++) {
+      await env.settle()
+      await inbox.idle()
+      await inbox.pusher.tick()
+      await env.clock.advance(0)
+    }
+  }
+  return { env, channel, inbox, settle }
 }
 
 const delegationsOf = (env: Env, id: string) =>
@@ -1429,30 +1455,6 @@ describe('重启恢复', () => {
 })
 
 describe('收件箱：委托期间不推送（inbox spec "委托给 supervisor 的条目"）', () => {
-  async function withInbox(o: SetupOptions = {}) {
-    const env = await setup(o)
-    const channel = new MemoryChannel()
-    const inbox = await startInbox({
-      ledger: env.store,
-      home: join(mkdtempSync(join(tmpdir(), 'raindown-delegation-inbox-')), 'home'),
-      clock: env.clock,
-      watch: false,
-      channels: [specOf(channel)],
-      held: env.delegation.held,
-      logger: { warn() {} },
-    })
-    cleanups.push(() => inbox.stop())
-    const settle = async () => {
-      for (let i = 0; i < 4; i++) {
-        await env.settle()
-        await inbox.idle()
-        await inbox.pusher.tick()
-        await env.clock.advance(0)
-      }
-    }
-    return { env, channel, inbox, settle }
-  }
-
   test('Interrupt 级的授权请求委托后不推送，标"supervisor 处理中"；超时转交时推送并注明原因', async () => {
     const { env, channel, settle } = await withInbox()
     const id = await create(env)
@@ -2071,5 +2073,93 @@ describe('纵深防御（审查后补充）', () => {
     const r = await actOnInbox(deps, `blk.${blockSeq}`, { action: 'dismiss', via: 'cli' }, 'user')
     expect(code(r)).toBe('reply_pending')
     expect(env.store.getInboxItem(`blk.${blockSeq}`)?.state).toBe('open')
+  })
+})
+
+describe('交付任务不进代答（add-delivery-tasks D7）', () => {
+  const OPTIONS = [
+    { label: 'A', description: '简短' },
+    { label: 'B', description: '详细' },
+  ]
+  /** 已领取的交付任务卡在提问（与交付服务写入的载荷相同，带 no_delegate）。 */
+  function deliveryQuestion(store: LedgerStore, id: string) {
+    const d = deliveryDrafts(id, { ws: WS })
+    must(store.append(d['task.created'], { actor: 'user' }))
+    must(store.append(d['task.claimed'], { actor: 'user' }))
+    return must(
+      store.append(
+        {
+          task_id: id,
+          workspace: WS,
+          type: 'task.blocked',
+          payload: {
+            reason: 'question',
+            message: '需要选定标题',
+            question: { text: '标题用哪个？', options: OPTIONS, recommended: 'A' },
+            basis: 'reported',
+            no_delegate: true,
+            lease_held: false,
+          },
+        },
+        { actor: 'user' },
+      ),
+    ).seq
+  }
+  const wakesAfter = (env: Env, seq: number) =>
+    env.store
+      .eventsAfter(seq, {}, 10_000)
+      .filter((e) => e.type === 'supervisor.wake_started')
+      .map((e) => e.payload as { origin: string; events: number[] })
+
+  test('启用代答的项目里交付任务提问：交付条目实际推送，无 task.reply_delegated；托管照旧委托、不推送，唯一的唤醒只引用托管的委托', async () => {
+    const { env, channel, settle } = await withInbox()
+    const before = env.store.seq()
+    const deliverySeq = deliveryQuestion(env.store, 't-delivery')
+    const id = await create(env)
+    const lease = await grant(env, 'fake')
+    const managedSeq = blockQuestion(env, lease)
+    await settle()
+    const sent = channel.sentIds().flat()
+    expect(sent).toContain(`blk.${deliverySeq}`)
+    expect(sent).not.toContain(`blk.${managedSeq}`)
+    expect(delegationsOf(env, 't-delivery')).toHaveLength(0)
+    expect(env.store.activeDelegation('t-delivery')).toBeNull()
+    const delegated = delegationsOf(env, id)
+    expect(delegated).toHaveLength(1)
+    const wakes = wakesAfter(env, before)
+    expect(wakes).toHaveLength(1)
+    expect(wakes[0]?.origin).toBe('reply')
+    expect(wakes[0]?.events).toContain(delegated[0]?.seq)
+    expect(wakes[0]?.events).not.toContain(deliverySeq)
+  })
+
+  test('只靠种类过滤：订阅回调拿到去掉 no_delegate 的副本时，交付提问仍不扣留、不委托、不唤醒；托管去掉标志后照旧扣留', async () => {
+    const t = await tempLedger({ now: new FakeClock(T0).now })
+    cleanups.push(t.cleanup)
+    // 账本照常强制交付卡住带标志；只有交给订阅者（代答服务）的事件副本去掉标志。
+    const strip = (e: LedgerEvent): LedgerEvent => {
+      if (e.type !== 'task.blocked') return e
+      const { no_delegate: _, ...payload } = e.payload
+      return { ...e, payload } as LedgerEvent
+    }
+    const store: LedgerStore = {
+      ...t.store,
+      subscribe: (cb: (e: LedgerEvent) => void) => t.store.subscribe((e) => cb(strip(e))),
+    } as LedgerStore
+    const env = await setup({ store })
+    const before = env.store.seq()
+    const deliverySeq = deliveryQuestion(t.store, 't-delivery')
+    expect(
+      env.delegation.held({ id: `blk.${deliverySeq}`, source: 'task', task_id: 't-delivery' }),
+    ).toBe(false)
+    // 对照：托管提问带着 no_delegate 写入，副本去掉标志后进入委托。
+    const id = await create(env)
+    const lease = await grant(env, 'fake')
+    const managedSeq = blockQuestion(env, lease, { no_delegate: true })
+    expect(env.delegation.held({ id: `blk.${managedSeq}`, source: 'task', task_id: id })).toBe(true)
+    await env.settle()
+    expect(delegationsOf(env, 't-delivery')).toHaveLength(0)
+    // 托管任务的实际委托仍由账本按原事件里的标志拒绝（另一道），这里只对照候选判定。
+    for (const wake of wakesAfter(env, before)) expect(wake.events).not.toContain(deliverySeq)
   })
 })

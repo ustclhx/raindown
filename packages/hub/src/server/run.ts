@@ -33,6 +33,8 @@ import {
 } from '../channels/telegram/plugin.ts'
 import { createTelegramRoutes } from '../channels/telegram/routes.ts'
 import type { ChannelSpec } from '../channels/types.ts'
+import { createDeliveryRoutes } from '../delivery/routes.ts'
+import { createDeliveryService } from '../delivery/service.ts'
 import {
   actOnInbox,
   createInboxRoutes,
@@ -42,6 +44,7 @@ import {
 } from '../inbox/index.ts'
 import { createKbRoutes } from '../kb/index.ts'
 import { createTaskRoutes } from '../ledger/routes.ts'
+import { knownSecretRedactor } from '../ledger/scrub.ts'
 import { type LedgerStore, openLedger } from '../ledger/store.ts'
 import {
   createTaskService,
@@ -228,6 +231,15 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         roles: roleLookupFromHome(options.home),
         now: () => clock.now(),
       })
+      // 交付服务（add-delivery-tasks D4–D8）：约定加载与结果单的登记值名单与账本写入用的相同。
+      const delivery = createDeliveryService({
+        ledger,
+        home: options.home,
+        policy,
+        workspaceExists: workspaceCheckFromHome(options.home),
+        registeredSecrets: knownSecretRedactor(redactor.redact),
+        now: () => clock.now(),
+      })
       delegation = createDelegationService({
         ledger,
         policy,
@@ -339,7 +351,11 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       return [
         { path: '/', app: status },
         { path: '/', app: createTaskRoutes({ ledger, tasks }) },
-        { path: '/', app: createWorkerReportRoutes({ ledger, now: () => clock.now() }) },
+        { path: '/', app: createDeliveryRoutes(delivery) },
+        {
+          path: '/',
+          app: createWorkerReportRoutes({ ledger, delivery, now: () => clock.now() }),
+        },
         { path: '/', app: createInboxRoutes(inboxDeps) },
         {
           path: '/',

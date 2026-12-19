@@ -162,10 +162,11 @@ export function supervisorReport(
   const basis = new Map<string, Map<string, { reported: number; inferred: number; none: number }>>()
   for (const e of eventsIn(ledger, 'task.blocked', since, until)) {
     if (e.type !== 'task.blocked' || e.task_id === undefined) continue
-    if (!row(e.workspace)) continue
-    // 交付任务没有执行器，不计入按执行器分组的统计（D7）。
+    // 交付任务没有执行器，不计入按执行器分组的统计（D7）；先排除再建项目行，
+    // 只有交付任务的项目不出现全零的行（显式指定项目时仍保留那一行）。
     const task = ledger.getTask(e.task_id)
     if (task && !isManagedTask(task)) continue
+    if (!row(e.workspace)) continue
     const executor = task?.contract.executor ?? '（未知）'
     const ws = e.workspace as string
     const byExec = basis.get(ws) ?? new Map()

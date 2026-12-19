@@ -89,6 +89,8 @@ const CLOSING: Partial<Record<LedgerEvent['type'], InboxCloseReason>> = {
   'task.requeued': 'task_queued',
   'task.requeued_with_reply': 'task_queued',
   'task.done': 'task_done',
+  // 交付任务的签收（D7）与其他终态一样关闭条目与提醒。
+  'task.accepted': 'task_done',
   'task.failed': 'task_failed',
   'task.cancelled': 'task_cancelled',
 }
@@ -233,7 +235,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         source_ref: task.id,
         reason: p.reason,
         title: delegatedNow(task, e.seq) ? delegatedTitle(title) : title,
-        body: blockedBody(blockedText(p), p.tail),
+        body: blockedBody(blockedText(p, task.contract.kind), p.tail),
         ...(p.reason === 'question' && p.question
           ? { options: p.question.options.map((option) => option.label) }
           : {}),
@@ -386,6 +388,8 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
   /** 人或 supervisor 的主动重试是独立通知，正文只读取重试发生之前的派工事实。 */
   function onRetry(e: EventOf<'task.requeued'>) {
     if (e.payload.reason !== 'manual' || ledger.getInboxItem(retryItemId(e.seq))) return
+    // 交付任务没有派工（D7）：手动重试只是回到待领，不产生"第 N 次派工"提醒。
+    if (ledger.getTask(e.task_id ?? '')?.contract.kind === 'delivery') return
     const requestedBy =
       e.payload.requested_by ??
       (e.actor === 'user' || e.actor === 'supervisor' ? e.actor : undefined)
@@ -498,7 +502,10 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         // supervisor 代回复不是收件箱渠道：关闭记录只留 cause_actor（supervisor），不写 via。
         ...(via && via !== 'supervisor' ? { via } : {}),
       }),
-      ...(e.type === 'task.done' || e.type === 'task.failed' || e.type === 'task.cancelled'
+      ...(e.type === 'task.done' ||
+      e.type === 'task.accepted' ||
+      e.type === 'task.failed' ||
+      e.type === 'task.cancelled'
         ? closeRetryDrafts(task, e, reason)
         : []),
     )
@@ -591,7 +598,10 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         observed?.type === 'task.reply_observed'
           ? observeLine(observed.payload)
           : `${OBSERVE_LINE_PREFIX}（判断记录缺失）`
-      const original = blockedBody(blockedText(blocked.payload), blocked.payload.tail)
+      const original = blockedBody(
+        blockedText(blocked.payload, task.contract.kind),
+        blocked.payload.tail,
+      )
       body = clipText(`${line}\n\n${original}`, INBOX_BODY_MAX)
     } else if (e.payload.reason !== 'user_replied' && e.payload.reason !== 'user_dismissed') {
       const line = clipText(
@@ -600,7 +610,10 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         }`,
         600,
       )
-      const original = blockedBody(blockedText(blocked.payload), blocked.payload.tail)
+      const original = blockedBody(
+        blockedText(blocked.payload, task.contract.kind),
+        blocked.payload.tail,
+      )
       body = clipText(`${line}\n\n${original}`, INBOX_BODY_MAX)
     }
     if (title === item.title && body === item.body) return
@@ -764,6 +777,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
           (event) =>
             event.seq > sourceSeq &&
             (event.type === 'task.done' ||
+              event.type === 'task.accepted' ||
               event.type === 'task.failed' ||
               event.type === 'task.cancelled'),
         )

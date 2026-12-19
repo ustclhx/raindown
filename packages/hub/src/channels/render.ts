@@ -20,7 +20,7 @@ import type { ChannelMessage, OutboundItem } from './types.ts'
  */
 
 export interface RenderOptions {
-  ledger: Pick<LedgerStore, 'eventsAfter'>
+  ledger: Pick<LedgerStore, 'eventsAfter' | 'getTask'>
   /** 终端片段保留的末尾字符数；0 表示不发片段。 */
   snippetMax: number
   redact?: (text: string) => string
@@ -81,7 +81,7 @@ export function toOutbound(item: InboxItemView, o: RenderOptions): OutboundItem 
   let text = item.body
   let snippet: string | null = null
   if (source) {
-    text = blockedText(source.payload)
+    text = blockedText(source.payload, o.ledger.getTask(source.task_id ?? '')?.contract.kind)
     // observe（D10）：条目正文第一段是"supervisor 会：……"，渠道同样显示（只发给用户）。
     if (item.body.startsWith(OBSERVE_LINE_PREFIX)) {
       text = `${item.body.split('\n\n')[0]}\n\n${text}`

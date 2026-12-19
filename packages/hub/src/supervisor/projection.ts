@@ -269,7 +269,12 @@ export class WakeProjection {
     this.last = e.seq
     switch (e.type) {
       case 'task.created':
-        if (e.payload.origin !== undefined && e.task_id !== undefined) {
+        // 只记托管任务的来源（D7）：交付任务的失败、取消与卡住都不唤醒 supervisor。
+        if (
+          e.payload.origin !== undefined &&
+          e.payload.contract.kind === 'managed' &&
+          e.task_id !== undefined
+        ) {
           this.taskOrigin.set(e.task_id, e.payload.origin)
         }
         return null

@@ -52,6 +52,7 @@ import {
   type Workspace,
   wakeInputs,
 } from '@raindown/core'
+import { actorPolicy, deliveryDetail, idempotencyHit } from '../delivery/service.ts'
 import { auditRules } from '../policy/service.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import {
@@ -60,7 +61,7 @@ import {
   prSourcedWake,
   recordObservedAction,
 } from '../supervisor/observe.ts'
-import type { EventInput, LedgerStore } from './store.ts'
+import type { EventInput, LedgerStore, WakeRecord } from './store.ts'
 import {
   chainDepth,
   checkRepoInWorkspace,
@@ -362,8 +363,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         replies: ledger.taskReplies(id),
         attempts: foldTaskAttempts(task, events),
         subscriptions: ledger.prSubscriptions(id),
-        // 交付段由第 4 节的交付服务填写；在那之前任务视图里没有交付任务的领取与结果单。
-        delivery: null,
+        delivery: deliveryDetail(ledger, storedTask),
       })
     }
     const pagination = (total: number) => {
@@ -435,6 +435,73 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         return ok({ ...pagination(tail.length), section, tail: tail.slice(offset, offset + limit) })
       }
     }
+  }
+
+  /** supervisor 重试的作用域（两种任务共用）：唤醒有效、不是代答唤醒、项目一致。 */
+  function retryWakeScope(task: TaskView, binding: RetryTaskOptions['wake']): Result<WakeRecord> {
+    const wake = binding ? ledger.wakeOf(binding.task_id) : null
+    const caller = wake ? ledger.getTask(wake.task_id) : null
+    if (!wake || !caller || isTerminal(caller)) {
+      return fail('failure', 'scope_denied', 'supervisor 只能经有效唤醒绑定 token 重试任务')
+    }
+    if (wake.origin === 'reply') {
+      return fail('failure', 'reply_only_wake', 'reply 唤醒只能调用 task_respond 与只读操作')
+    }
+    if (task.workspace !== wake.workspace) {
+      return fail(
+        'failure',
+        'workspace_mismatch',
+        `本次唤醒绑定 ${wake.workspace}，不能重试 ${task.workspace} 的任务`,
+      )
+    }
+    return ok(wake)
+  }
+
+  /**
+   * 交付任务的重试（D7）：supervisor 先过与托管相同的作用域校验，再限本人；
+   * 本人只能重试失败的任务，写 task.requeued{manual} 回到待领，不读角色与策略，也不结束派工。
+   */
+  function retryDelivery(task: TaskView, opts: RetryTaskOptions): Result<RetryTaskData> {
+    if (opts.actor === SUPERVISOR_ACTOR) {
+      const scoped = retryWakeScope(task, opts.wake)
+      if (!scoped.ok) return scoped
+    }
+    const who = actorPolicy(opts.actor, '重试交付任务')
+    if (!who.ok) return who
+    const input = retryTaskRequest.safeParse({ reason: opts.reason })
+    if (!input.success) {
+      return fail(
+        'usage',
+        'invalid_arguments',
+        '重试理由 reason 必须为非空且不超过 8192 字符的文字',
+        { field: 'reason' },
+      )
+    }
+    const reason = input.data.reason
+    if (task.status !== 'failed') {
+      return fail(
+        'failure',
+        'invalid_transition',
+        `交付任务状态 ${task.status}${task.blocked ? `(${task.blocked.reason})` : ''} 不允许重试；只有失败的交付任务可以重试`,
+        { from: task.status, type: 'task.requeued' },
+      )
+    }
+    const written = ledger.append(
+      {
+        task_id: task.id,
+        workspace: task.workspace,
+        type: 'task.requeued',
+        payload: {
+          reason: 'manual',
+          requested_by: USER_ACTOR,
+          ...(reason === undefined ? {} : { retry_reason: reason, note: reason }),
+        },
+      },
+      { actor: opts.actor },
+    )
+    if (!written.ok) return written
+    const after = ledger.getTask(task.id)
+    return after ? ok({ task: after }) : notFound(task.id)
   }
 
   return {
@@ -917,9 +984,15 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         }
       }
 
-      const existing = () => (key === undefined ? null : ledger.findTaskByIdempotencyKey(key))
+      // 两个建任务入口共用幂等键（D13）：跨种类或跨项目命中返回 idempotency_conflict，不返回原任务。
+      const existing = () =>
+        idempotencyHit(key === undefined ? null : ledger.findTaskByIdempotencyKey(key), {
+          kind: 'managed',
+          workspace: contract.workspace,
+        })
       const hit = existing()
-      if (hit) return ok({ task: hit, created: false })
+      if (!hit.ok) return hit
+      if (hit.data) return ok({ task: hit.data, created: false })
 
       if (!(await o.workspaceExists(contract.workspace))) return unknownWorkspace()
 
@@ -970,7 +1043,8 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
 
       // 从这里到 append 都是同步代码，不会与其他请求交错：重新检查幂等键、上限与 parent 状态。
       const raced = existing()
-      if (raced) return ok({ task: raced, created: false })
+      if (!raced.ok) return raced
+      if (raced.data) return ok({ task: raced.data, created: false })
       const late = checkLimits()
       if (!late.ok) return late
       // observe（D10）：autonomous 唤醒建任务只记录为 supervisor.observed_action，不执行。核对全部通过后才记录，
@@ -1107,6 +1181,27 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       }
       const reason = opts.reason === undefined ? {} : { reason: opts.reason }
       const base = { task_id: id, workspace: task.workspace }
+      // 交付任务（D7）：上面的作用域检查之后只认本人；任何未结束的状态都直接取消，不经节点确认。
+      // 待验收的结果单随之作废、有效领取结束（投影），卡住条目由收件箱按 task.cancelled 关闭。
+      if (task.contract.kind === 'delivery') {
+        const who = actorPolicy(opts.actor, '取消交付任务')
+        if (!who.ok) return who
+        if (isTerminal(task)) {
+          return fail(
+            'failure',
+            'invalid_transition',
+            `任务状态为 ${task.status}（终态），不能取消`,
+            { from: task.status, type: 'task.cancelled' },
+          )
+        }
+        const r = ledger.append(
+          { ...base, type: 'task.cancelled', payload: reason },
+          { actor: opts.actor },
+        )
+        if (!r.ok) return r
+        const after = ledger.getTask(id)
+        return after ? ok({ task: after }) : notFound(id)
+      }
       // blocked 但节点仍持有租约（D7a）：与 running 一样经续约通知节点停止执行器。
       const status =
         task.status === 'blocked' && ledger.activeLease(id) !== null ? 'running' : task.status
@@ -1145,11 +1240,19 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
 
     async retryTask(id, opts) {
       if (opts.actor !== USER_ACTOR && opts.actor !== SUPERVISOR_ACTOR) {
+        // 交付任务只认本人（D7）：其他身份统一返回 user_only。
+        if (ledger.getTask(id)?.contract.kind === 'delivery') {
+          return actorPolicy(opts.actor, '重试交付任务') as Result<never>
+        }
         return fail('failure', 'role_not_allowed', '只有用户或有效唤醒中的 supervisor 可以重试任务')
       }
       if (opts.wake && opts.actor !== SUPERVISOR_ACTOR) {
         return fail('failure', 'actor_mismatch', '唤醒绑定只能用于 supervisor 身份')
       }
+      // 交付任务（D7）先按种类分开：唤醒的有效性、代答限制与项目照常先核，再限本人；
+      // 主管必填理由、读角色与加载策略都只属于托管分支，交付任务的拒绝路径不碰它们。
+      const target = ledger.getTask(id)
+      if (target?.contract.kind === 'delivery') return retryDelivery(target, opts)
       const input = retryTaskRequest.safeParse({ reason: opts.reason })
       if (!input.success || (opts.actor === SUPERVISOR_ACTOR && !input.data.reason)) {
         return fail(
@@ -1193,25 +1296,11 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         return fail('failure', 'lease_active', '任务仍持有活动租约，不能重试')
       }
       if (opts.actor === SUPERVISOR_ACTOR) {
-        const wake = opts.wake ? ledger.wakeOf(opts.wake.task_id) : null
-        const caller = wake ? ledger.getTask(wake.task_id) : null
-        if (!wake || !caller || isTerminal(caller)) {
-          return fail('failure', 'scope_denied', 'supervisor 只能经有效唤醒绑定 token 重试任务')
-        }
-        if (wake.origin === 'reply') {
-          return fail('failure', 'reply_only_wake', 'reply 唤醒只能调用 task_respond 与只读操作')
-        }
-        if (task.workspace !== wake.workspace) {
-          return fail(
-            'failure',
-            'workspace_mismatch',
-            `本次唤醒绑定 ${wake.workspace}，不能重试 ${task.workspace} 的任务`,
-          )
-        }
-        // 交付任务只能由使用者本人重试（D7）；角色与类别限制只对托管任务。
-        if (!isManagedTask(task)) {
-          return fail('failure', 'user_only', '交付任务只能由使用者本人重试')
-        }
+        const scoped = retryWakeScope(task, opts.wake)
+        if (!scoped.ok) return scoped
+        const wake = scoped.data
+        // 交付任务在入口已分流；这里只剩托管任务的角色与类别限制。
+        if (!isManagedTask(task)) return actorPolicy(opts.actor, '重试交付任务') as Result<never>
         const kind = taskKind(role, task.contract, { actor: opts.actor })
         if (kind === 'merge' || kind === 'supervisor') {
           return fail('failure', 'role_not_allowed', `supervisor 不能重试 ${kind} 类任务`)
@@ -1379,6 +1468,31 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       }
       const replyId = newReplyId()
       const base = { task_id: id, workspace: task.workspace }
+      // 交付任务（D7）：同一批写回复与解除卡住，任务直接回到进行中，领取不变，不重新排队、不经节点。
+      if (task.contract.kind === 'delivery') {
+        const written = ledger.appendMany(
+          [
+            {
+              ...base,
+              type: 'task.replied',
+              payload: {
+                reply_id: replyId,
+                kind,
+                via: opts.via ?? 'cli',
+                ...(text === undefined ? {} : { text }),
+              },
+            },
+            { ...base, type: 'task.unblocked', payload: { reply_id: replyId } },
+          ],
+          { actor: opts.actor },
+        )
+        if (!written.ok) return written
+        const after = ledger.getTask(id)
+        const reply = ledger.getReply(replyId)
+        return after && reply
+          ? ok({ task: after, reply, requeued: false })
+          : fail('failure', 'internal_error', '回复写入后不可见')
+      }
       // 没有节点持有该任务（无头执行器已结束这一轮、或节点掉线）：带着回复重新排队（D7、D7a）。
       const requeue = ledger.activeLease(id) === null
       const session = task.blocked?.session

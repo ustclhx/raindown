@@ -3,6 +3,7 @@ import {
   type ActiveDelegation,
   type Activity,
   activeDelegation,
+  CHECKERS,
   type CheckResult,
   type ClaimView,
   checkTaskEvent,
@@ -18,6 +19,7 @@ import {
   type EventType,
   eventPayloads,
   fail,
+  findChecker,
   INBOX_LEVEL_RANK,
   type InboxItemView,
   type InboxLevel,
@@ -840,15 +842,6 @@ const NODE_BLOCKED_FIELDS = [
 ] as const
 
 /**
- * 已登记检查器的阶段（D3）。须与 core 的检查器登记表一致；store 只用它核对 `task.checked`
- * 的阶段，不跑检查。未列出的检查器名一律不认。
- */
-const CHECKER_PHASES: Readonly<Record<string, 'intake' | 'review'>> = {
-  required_fields: 'intake',
-  human_confirm: 'review',
-}
-
-/**
  * `task.submitted.fields` 与固定副本是否对得上：字段名都在副本里、类型相同、按副本顺序且不重复。
  * 内容是否合法由交付服务在写入前判定；这里只防结构上不可能的结果单入账。返回问题说明（不含字段值）。
  */
@@ -883,10 +876,8 @@ function checkResultsProblem(
     if (!check || r.index !== i || r.checker !== check.checker) {
       return `第 ${i + 1} 条检查结果与约定的检查不对应`
     }
-    if (
-      !Object.hasOwn(CHECKER_PHASES, check.checker) ||
-      CHECKER_PHASES[check.checker] !== r.phase
-    ) {
+    // 阶段取自 core 的检查器登记表（D3），按自有键查找，未登记的检查器名一律不认。
+    if (findChecker(CHECKERS, check.checker)?.phase !== r.phase) {
       return `第 ${i + 1} 条检查结果的阶段与检查器不符`
     }
     if (r.phase === 'intake' && r.outcome !== 'pass') {
