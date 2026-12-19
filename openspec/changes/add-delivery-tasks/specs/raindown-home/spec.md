@@ -12,3 +12,7 @@
 #### Scenario: 已有数据目录补齐默认约定
 - **WHEN** 已初始化、但没有 `config/deliverables/general.yaml` 的数据目录再次运行 `raindown init`
 - **THEN** 补写 `config/deliverables/general.yaml` 并在报告中列出，其他已有文件不变
+
+#### Scenario: 约定目录是指向别处的链接
+- **WHEN** 数据目录里的 `config/deliverables` 是一个指向数据目录之外空目录的符号链接，运行 `raindown init`
+- **THEN** 初始化拒绝补写默认约定并说明路径，链接保留，链接指向的目录仍为空

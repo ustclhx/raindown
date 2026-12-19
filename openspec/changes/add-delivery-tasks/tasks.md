@@ -99,7 +99,7 @@
 ## 1C. 事件、接口协议与标记（难）
 
 - [ ] 1C.1 `core/ledger/events.ts`：新增 `task.claimed`、`task.submitted`、`task.checked`、`task.accepted`、`task.returned` 的载荷与规则（D5、D9）；`task.created` 加可选 `deliverable`；`TASK_TRANSITIONS.verifying` 加 `running`，只有 `task.returned` 能走；导出交付任务允许的事件集合常量（只含作用域为 task 的事件）供 store 使用。`task.blocked` 的 `no_delegate` 已在 `task.ts:621–630`，不新增字段。
-- [ ] 1C.2 `core/ledger/worker-report.ts`：现有 `workerReportRequest` 保持严格不变（托管路由、`task.reported`、节点待消费报告继续用它）；新增 `deliveryReportRequest`（D6，含扁平 `question`、`options`、`recommended` 到完整 `reportQuestion` 的转换函数）；定义 `raindown_report` 的合并输入（顶层仍为对象），现有 `workerReportInput` 保留严格托管语义，或把 `packages/hub/test/worker-report.test.ts:128–147` 的原断言等强迁到严格解析器。操作本身在 5B 接线。
+- [ ] 1C.2 `core/ledger/worker-report.ts`：现有 `workerReportRequest` 保持严格不变（托管路由、`task.reported`、节点待消费报告继续用它）；新增 `deliveryReportRequest`（D6，含扁平 `question`、`options`、`recommended` 到完整 `reportQuestion` 的转换函数；`question` 状态三者必填，`recommended` 必须是某个选项的标签）；定义 `raindown_report` 的合并输入（顶层仍为对象），现有 `workerReportInput` 保留严格托管语义，或把 `packages/hub/test/worker-report.test.ts:128–147` 的原断言等强迁到严格解析器。操作本身在 5B 接线。
 - [ ] 1C.3 `core/ledger/protocol.ts`：tasks-report 的公开请求与成功响应各为托管、交付严格格式的联合，路由按可信任务种类选对应分支，托管事件和节点只用原格式。交付请求体不含 id，由操作从文件取 id 放路径。交付新提交返回正整数 seq 与回执，重复返回 null 与回执。经真实 HubClient 核对两种响应（在第 4 节有路由后做），生成请求和响应 schema。另：交付建任务、领取、签收、退回的请求与返回；`EndpointDef`（`protocol.ts:1346–1355,1668`）加 `userOnly?` 字段，签收、退回、回复、取消订阅四个接口带 `userOnly: true`；D13 的 16 个错误码及 HTTP 状态（`idempotency_conflict` 不再落到 500；不存在或不可见沿用 `not_found`，不新造 `task_not_found`；`secret_suspected` 只作问题代码）；`showTaskData` 加 `delivery` 段，`hub/ledger/tasks.ts:351–359` 同步给出 `delivery: null`；`listTasksQuery` 加 `kind`。此时新接口只登记，旧路由保持原校验。
 - [ ] 1C.4 `core/ledger/stage.ts`：`taskStageSchema` 加 `unclaimed`，阶段标签同步；新增 `BoardColumn` 类型与列名常量（派生逻辑在第 6 节）。
 - [ ] 1C.5 `core/ops/operation.ts`：`Operation` 加 `userOnly?: true`，新增 `requireUser(ctx)`（效果在 5A）。
@@ -108,7 +108,7 @@
 **完成标准**
 - `core/test/ledger-events.test.ts:510–515,591–601,682` 的事件全集补上五个新事件，各有合法样本；`core/test/ledger-task.test.ts:182–219` 的全状态矩阵更新：保留托管 `verifying → failed`，新增 `verifying → running` 只能由 `task.returned` 触发（交付任务在 `verifying` 报失败的拒绝在第 2 节按种类验证，本节不全局拒绝）。
 - `core/test/task-stage.test.ts:101` 的阶段精确列表与标签加上 `unclaimed`。
-- worker-report "托管任务带结果单字段"在解析层：托管格式对只带 `fields`、`fields` 与 `deliverables` 都带、两者都没带的 `ready` 都拒收；交付格式在所有状态拒收 `deliverables` 与 `handback`，`fields`、`idempotency_key` 只在 `ready` 可用；扁平提问转换后能通过 `reportQuestion` 校验。
+- worker-report "托管任务带结果单字段"在解析层：托管格式对只带 `fields`、`fields` 与 `deliverables` 都带、两者都没带的 `ready` 都拒收；交付格式在所有状态拒收 `deliverables` 与 `handback`，`fields`、`idempotency_key` 只在 `ready` 可用；扁平提问转换后能通过 `reportQuestion` 校验，用缺推荐项、推荐项不是任何选项的标签、合法标签三种输入验证：前两种 `invalid_arguments`，第三种转换成功。
 - 响应 schema 层面：托管 `{ seq, attempt }`、交付新提交 `{ seq: 正整数, submission }`、重复 `{ seq: null, submission }` 各有合法样本；托管格式仍拒绝空 `seq`。
 - 加了 `userOnly` 的 `EndpointDef` 通过类型检查；旧路由与节点行为不变（现有 worker-report 测试全过）。
 
@@ -153,12 +153,13 @@
 
 ## 3B. 初始化与体检显示（易）
 
-- [ ] 3B.1 `core/init.ts`：`REPO_FILES.config` 加 `deliverables/general.yaml`，内容逐字取 D2 的默认文件；已有同名文件不覆盖，补写时在报告里列出。
+- [ ] 3B.1 `core/init.ts`：`REPO_FILES.config` 加 `deliverables/general.yaml`，内容逐字取 D2 的默认文件；已有同名文件不覆盖，补写时在报告里列出。补写前复用 3A 的目录检查：正常缺失的目录可创建；`config/deliverables` 是符号链接，或真实位置越出本数据目录的 `config/` 时，拒绝补写并说明路径，保留链接，不在目标中创建或改动任何文件。
 - [ ] 3B.2 `core/src/doctor.ts:78–97` 加两项报告：逐个加载约定（坏文件报文件名与原因，好文件列为合法）；旧账本——由 `cli/src/commands/doctor.ts:10–29` 注入 1B 的只读检查，core 不反向依赖 hub；没有账本时报"尚未建立"，不建库。体检报告格式与相应测试同步。
 
 **完成标准**
 - raindown-home "首次初始化"：在 `core/test/init.test.ts:20,55,68` 的基础上补 `general.yaml` 存在、能被 `loadDeliverable` 加载、两个字段且 `output` 必填。
 - raindown-home "已有数据目录补齐默认约定"：在 `init.test.ts:187` 的基础上补缺失文件被补写并报告、已有约定与其他文件不变。
+- raindown-home "约定目录是指向别处的链接"：临时目录中用外部空目录作链接目标，执行 init 后目标仍为空、链接保留、报告说明路径；普通目录已有的同名文件仍不覆盖。
 - deliverable-spec "一份约定写错"：一好一坏，doctor 同时给出坏文件名与原因、好文件合法。
 - doctor 对旧数据目录报"请换一个新的数据目录"且文件逐字节不变；对没有账本的目录不建库。
 - 手工：临时数据目录 `raindown init` 后打开 `general.yaml`，注释是中文、读得懂。

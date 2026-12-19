@@ -73,7 +73,7 @@
 
 ### D2 交付约定：文件、校验、版本、固定
 
-**位置**：`config/deliverables/<名字>.yaml`，名字 `^[a-z][a-z0-9-]{0,47}$`。只读该目录下直接存在的普通文件：先确认 `config/deliverables` 这一级目录本身不是符号链接、解析后的真实位置仍在本数据目录的 `config/` 下，再用 `lstat` 判定文件，符号链接（指向文件或目录）、目录、其他类型一律按"不存在"处理，不读取链接目标；文件不超过 16 KiB；YAML 解析禁用别名展开。中枢每次**新建**交付任务时现读文件，不缓存。
+**位置**：`config/deliverables/<名字>.yaml`，名字 `^[a-z][a-z0-9-]{0,47}$`。只读该目录下直接存在的普通文件：先确认 `config/deliverables` 这一级目录本身不是符号链接、解析后的真实位置仍在本数据目录的 `config/` 下，再用 `lstat` 判定文件，符号链接（指向文件或目录）、目录、其他类型一律按"不存在"处理，不读取链接目标；文件不超过 16 KiB；YAML 解析禁用别名展开。中枢每次**新建**交付任务时现读文件，不缓存。这条目录边界同样适用于初始化补写默认约定：`config/deliverables` 是符号链接或真实位置越出本数据目录的 `config/` 时，`raindown init` 拒绝补写并说明路径，保留链接，不在链接目标中创建或改动任何文件。
 
 **格式**（strict，未知键报错）——这就是 `raindown init` 写入的默认文件，可以直接加载：
 
@@ -252,7 +252,7 @@ CREATE INDEX IF NOT EXISTS task_submissions_task ON task_submissions (task_id, s
 ### D6 同一个上报入口，两套解析器
 
 - **托管解析器保持严格不变**：现有 `workerReportRequest`（`ready` 必须有 1–5 个网址、不认识 `claim_id` / `fields` / `idempotency_key`）继续用于托管路由、`task.reported` 事件和节点待消费报告。托管上报带 `fields`、只带 `fields`、两者都带、两者都没带，都在核对分支和 PR 之前 `invalid_arguments`，不写事件、不查 GitHub。有效的托管 `ready` 仍做分支核对与写入前的并发复查。
-- **交付解析器** `deliveryReportRequest`：所有状态必须带 `claim_id`；所有状态禁止 `handback` 与 `deliverables`（提示改用结果单字段）；`fields`、`idempotency_key` 只给 `ready`；`question` 要问题与选项（请求里是扁平的 `question`、`options`、`recommended?`，中枢转换为现有 `task.ts` 约 611–629 行的完整 `reportQuestion` 再写入嵌套的 `task.blocked.question`）；`blocked` 要 `missing`、`tried`；`failed` 要 `reason`；`progress`、`dropped` 解析通过但服务返回 `report_status_unsupported`（不要求中途报进度；"无需处理"等于没交付也算完成，违背"做事的不验收"，应改报失败或请使用者取消）。
+- **交付解析器** `deliveryReportRequest`：所有状态必须带 `claim_id`；所有状态禁止 `handback` 与 `deliverables`（提示改用结果单字段）；`fields`、`idempotency_key` 只给 `ready`；`question` 必填 `question`、`options` 与 `recommended`：`options` 为 2–8 个标签互异且各有说明的选项，`recommended` 必须是其中一个标签；中枢把 `question` 映射为 `text`，原样保留选项和推荐项，写入 `task.blocked.question`（即现有 `task.ts` 约 611–629 行的完整 `reportQuestion`）；缺推荐项或标签不匹配时返回 `invalid_arguments`，不写事件；其他状态不要求推荐项；`blocked` 要 `missing`、`tried`；`failed` 要 `reason`；`progress`、`dropped` 解析通过但服务返回 `report_status_unsupported`（不要求中途报进度；"无需处理"等于没交付也算完成，违背"做事的不验收"，应改报失败或请使用者取消）。
 - **接口协议**（写进 1C.3）：tasks-report 的公开请求与成功响应各为托管、交付严格格式的联合，路由按可信任务种类选对应分支，托管事件和节点只用原格式。交付请求体不含 id，由操作从文件取 id 放路径。交付新提交返回正整数 seq 与回执，重复返回 null 与回执。经真实 HubClient 核对两种响应，生成请求和响应 schema。
 - **操作输入**：`raindown_report` 的操作顶层仍是对象，取两种格式字段的合并输入（1C 定义，5B 接到操作上）；现有 `workerReportInput` 保留严格托管语义，或把 `packages/hub/test/worker-report.test.ts` 约 128–147 行的原断言等强迁到严格解析器上。中枢在认证后读出任务种类，再选对应解析器。
 - **路由**：先认证；派工令牌只能访问自己的托管任务（现有规则），对交付任务 `forbidden`；然后按种类分流。交付分支先过解析前的硬上限，再按 D5 的规范 JSON 字节数判 128 KiB 整体限额；本期不做按领取的限额（只有本人能交）。
