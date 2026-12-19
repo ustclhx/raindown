@@ -19,9 +19,9 @@ import {
   type TaskView,
   USER_ACTOR,
 } from '@raindown/core'
-import type { Child, FC } from 'hono/jsx'
+import type { FC } from 'hono/jsx'
 import { BOARD_LAYOUTS, type BoardLayout, FIELD_PREFIX } from './forms.ts'
-import { Shell, Time } from './page.tsx'
+import { Shell, SiteNav, type SiteSection, Time } from './page.tsx'
 
 /**
  * 看板、新建任务页与任务页的最小可用模板（add-delivery-tasks 第 7B 节，D14）。
@@ -80,23 +80,20 @@ const EVIDENCE_KIND_LABEL: Record<EvidenceKind, string> = {
   commit: '提交记录',
 }
 
-const TopBar: FC<{ title: string; children?: Child }> = ({ title, children }) => (
+const TopBar: FC<{ title: string; current: SiteSection }> = ({ title, current }) => (
   <header class="top">
     <div class="brand">
       <span class="logo" aria-hidden="true" />
       <h1>{title}</h1>
     </div>
-    <nav class="tools" aria-label="页面">
-      <a href="/ui/board">看板</a>
-      <a href="/ui">需要我的</a>
-      <a href="/ui/tasks/new">新建任务</a>
-      {children}
+    <SiteNav current={current} />
+    <div class="tools">
       <form method="post" action="/ui/logout">
         <button type="submit" class="btn ghost small">
           退出
         </button>
       </form>
-    </nav>
+    </div>
   </header>
 )
 
@@ -202,32 +199,34 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
   const projects = [...new Set(cards.map((c) => c.workspace))].sort()
   return (
     <Shell title={waiting > 0 ? `(${waiting}) 看板 · Raindown` : '看板 · Raindown'}>
-      <body>
-        <TopBar title="看板" />
-        <nav class="board-layouts" aria-label="排列">
-          {BOARD_LAYOUTS.map((l) => (
-            <a
-              href={boardHref({ layout: l, workspace: model.workspace })}
-              data-layout={l}
-              aria-current={l === layout ? 'true' : undefined}
-            >
-              {LAYOUT_LABEL[l]}
+      <body class="wide">
+        <TopBar title="看板" current="board" />
+        <div class="board-tools">
+          <nav class="layout-switch" aria-label="排列">
+            {BOARD_LAYOUTS.map((l) => (
+              <a
+                href={boardHref({ layout: l, workspace: model.workspace })}
+                data-layout={l}
+                aria-current={l === layout ? 'true' : undefined}
+              >
+                {LAYOUT_LABEL[l]}
+              </a>
+            ))}
+          </nav>
+          <nav class="board-filter" aria-label="按项目筛选">
+            <a href={boardHref({})} aria-current={model.workspace === null ? 'true' : undefined}>
+              全部项目
             </a>
-          ))}
-        </nav>
-        <nav class="board-filter" aria-label="按项目筛选">
-          <a href={boardHref({})} aria-current={model.workspace === null ? 'true' : undefined}>
-            全部项目
-          </a>
-          {model.workspaces.map((ws) => (
-            <a
-              href={boardHref({ workspace: ws })}
-              aria-current={ws === model.workspace ? 'true' : undefined}
-            >
-              {ws}
-            </a>
-          ))}
-        </nav>
+            {model.workspaces.map((ws) => (
+              <a
+                href={boardHref({ workspace: ws })}
+                aria-current={ws === model.workspace ? 'true' : undefined}
+              >
+                {ws}
+              </a>
+            ))}
+          </nav>
+        </div>
         <main class={`board-tasks layout-${layout}`} data-layout={layout}>
           {layout === 'projects'
             ? projects.map((ws) => {
@@ -311,7 +310,7 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
   return (
     <Shell title="新建任务 · Raindown">
       <body>
-        <TopBar title="新建任务" />
+        <TopBar title="新建任务" current="new" />
         <main class="task-page">
           <ErrorBanner error={model.error} />
           <form
@@ -645,7 +644,7 @@ const SubmitForm: FC<{ task: TaskView; form: SubmitFormModel }> = ({ task, form 
   return (
     <form
       method="post"
-      action={`${taskHref(task.id)}/submit`}
+      action={`${taskHref(task.id)}/submit#actions`}
       enctype="multipart/form-data"
       class="task-form"
       data-form="submit"
@@ -686,7 +685,7 @@ const ActionButton: FC<{ task: TaskView; action: string; label: string; tone?: s
 }) => (
   <form
     method="post"
-    action={`${taskHref(task.id)}/${action}`}
+    action={`${taskHref(task.id)}/${action}#actions`}
     enctype="multipart/form-data"
     data-form={action}
   >
@@ -713,7 +712,7 @@ const Actions: FC<{ model: TaskPageModel }> = ({ model }) => {
       {task.status === 'blocked' ? (
         <form
           method="post"
-          action={`${taskHref(task.id)}/reply`}
+          action={`${taskHref(task.id)}/reply#actions`}
           enctype="multipart/form-data"
           class="task-form"
           data-form="reply"
@@ -738,7 +737,7 @@ const Actions: FC<{ model: TaskPageModel }> = ({ model }) => {
         <>
           <form
             method="post"
-            action={`${taskHref(task.id)}/accept`}
+            action={`${taskHref(task.id)}/accept#actions`}
             enctype="multipart/form-data"
             class="task-form"
             data-form="accept"
@@ -755,7 +754,7 @@ const Actions: FC<{ model: TaskPageModel }> = ({ model }) => {
           </form>
           <form
             method="post"
-            action={`${taskHref(task.id)}/return`}
+            action={`${taskHref(task.id)}/return#actions`}
             enctype="multipart/form-data"
             class="task-form"
             data-form="return"
@@ -853,7 +852,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
   return (
     <Shell title={`${short} · Raindown`}>
       <body>
-        <TopBar title="任务" />
+        <TopBar title="任务" current="board" />
         <main class="task-page" data-task-id={task.id} data-kind={task.contract.kind}>
           <ErrorBanner error={model.error} />
           <h2 class="goal">{goal}</h2>

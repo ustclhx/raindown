@@ -529,7 +529,11 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     // 逐项问题已经标在字段旁和表单顶部，错误区只留总说明。
     const banner = pageError(error)
     return renderTask(c, fresh, status, {
-      error: { ...banner, message: hide(error.message.split('\n')[0] ?? ''), problems: [] },
+      error: {
+        ...banner,
+        message: hide((error.message.split('\n')[0] ?? '').replace(/：$/, '。')),
+        problems: [],
+      },
       submit: { summary: formValue(form, '_summary') ?? '', values, problems },
     })
   })

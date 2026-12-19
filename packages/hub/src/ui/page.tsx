@@ -279,13 +279,30 @@ export const Shell: FC<{ title: string; children?: Child }> = ({ title, children
       <meta charset="utf-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
       <meta name="color-scheme" content="light dark" />
-      <meta name="referrer" content="no-referrer" />
+      <meta name="referrer" content="same-origin" />
       <title>{title}</title>
       <link rel="icon" href="/ui/static/icon.svg" type="image/svg+xml" />
       <link rel="stylesheet" href="/ui/static/app.css" />
     </head>
     {children}
   </html>
+)
+
+export type SiteSection = 'board' | 'inbox' | 'new'
+
+/** 页头的页面导航：当前所在的页用 aria-current 标出。 */
+export const SiteNav: FC<{ current?: SiteSection }> = ({ current }) => (
+  <nav class="site-nav" aria-label="页面">
+    <a href="/ui/board" aria-current={current === 'board' ? 'page' : undefined}>
+      看板
+    </a>
+    <a href="/ui" aria-current={current === 'inbox' ? 'page' : undefined}>
+      需要我的
+    </a>
+    <a href="/ui/tasks/new" aria-current={current === 'new' ? 'page' : undefined}>
+      新建任务
+    </a>
+  </nav>
 )
 
 export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
@@ -298,6 +315,7 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
             <span class="logo" aria-hidden="true" />
             <h1>需要我的</h1>
           </div>
+          <SiteNav current="inbox" />
           <div class="tools">
             <span class="sync" id="sync" aria-live="polite" />
             <button type="button" class="btn ghost small" id="refresh">
