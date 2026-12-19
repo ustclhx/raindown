@@ -1,0 +1,364 @@
+import { describe, expect, test } from 'bun:test'
+import {
+  CHECKERS,
+  collectProblems,
+  type DeliverableSpec,
+  type DeliverableSpecInput,
+  normalizeSheet,
+  runChecks,
+  SUBMISSION_MAX_BYTES,
+  sheetBytes,
+  sheetDigest,
+  sheetSizeProblem,
+  submitKey,
+  withDeliverableDefaults,
+} from '../src/index.ts'
+
+const REGISTERED = 'plain-registered-value-7q2'
+const registeredSecrets = (text: string) => text.replaceAll(REGISTERED, '[secret:test/value]')
+const opts = { registeredSecrets }
+
+const makeSpec = (input: Partial<DeliverableSpecInput> = {}): DeliverableSpec =>
+  withDeliverableDefaults({
+    title: '测试',
+    fields: [
+      { name: 'output', label: '产出在哪', type: 'text', max_length: 20 },
+      { name: 'link', label: '链接', type: 'evidence', max_items: 3 },
+      { name: 'grade', label: '等级', type: 'choice', options: ['好', '一般'] },
+      { name: 'count', label: '数量', type: 'number', min: 0, max: 10, integer: true },
+    ],
+    checks: [
+      { checker: 'required_fields', params: { fields: ['output', 'link', 'count'] } },
+      { checker: 'human_confirm', params: { prompt: '看一眼链接能不能打开' } },
+    ],
+    ...input,
+  })
+
+const spec = makeSpec()
+const fields = (f: Record<string, unknown>) => f
+
+/** 规范化后跑 intake，返回合并后的问题。 */
+const allProblems = (s: DeliverableSpec, f: Record<string, unknown>, summary = '做完了') => {
+  const n = normalizeSheet(s, { summary, fields: f }, opts)
+  return collectProblems(n.problems, runChecks('intake', s, n.sheet))
+}
+
+describe('检查器', () => {
+  test('必填字段为空白：指出 output 缺失', () => {
+    const problems = allProblems(
+      spec,
+      fields({ output: '   ', link: ['commit:abcdef1'], count: 1 }),
+    )
+    expect(problems).toEqual([
+      {
+        target: 'field',
+        field: 'output',
+        label: '产出在哪',
+        code: 'missing',
+        message: '「产出在哪」必须填写',
+      },
+    ])
+  })
+
+  test('数值字段填 0：必填检查通过', () => {
+    const n = normalizeSheet(
+      spec,
+      { summary: '好', fields: { output: 'x', link: ['commit:abcdef1'], count: 0 } },
+      opts,
+    )
+    expect(n.valid).toBe(true)
+    expect(runChecks('intake', spec, n.sheet)).toEqual([
+      { index: 0, checker: 'required_fields', phase: 'intake', outcome: 'pass' },
+    ])
+  })
+
+  test('两项必填都没填：两条问题', () => {
+    const problems = allProblems(spec, fields({ count: 1 }))
+    expect(problems.map((p) => [p.field, p.code])).toEqual([
+      ['output', 'missing'],
+      ['link', 'missing'],
+    ])
+  })
+
+  test('人工确认：needs_human 带约定里写的提示，只在 review 阶段', () => {
+    const n = normalizeSheet(
+      spec,
+      { summary: '好', fields: { output: 'x', link: ['commit:abcdef1'], count: 2 } },
+      opts,
+    )
+    expect(runChecks('review', spec, n.sheet)).toEqual([
+      {
+        index: 1,
+        checker: 'human_confirm',
+        phase: 'review',
+        outcome: 'needs_human',
+        prompt: '看一眼链接能不能打开',
+      },
+    ])
+  })
+
+  test('人工确认省略提示时用缺省提示', () => {
+    const s = makeSpec({ checks: [{ checker: 'human_confirm' }] })
+    const [r] = runChecks('review', s, { summary: 'x', fields: [] })
+    expect(r?.outcome === 'needs_human' && r.prompt).toBe('对照任务目标，看一眼产出是否符合')
+  })
+
+  test('登记表可注入；检查器给出与阶段不符的结果时抛出', () => {
+    const registry = {
+      ...CHECKERS,
+      human_confirm: { ...CHECKERS.human_confirm, run: () => ({ outcome: 'pass' as const }) },
+    }
+    expect(runChecks('review', spec, { summary: 'x', fields: [] }, registry)[0]?.outcome).toBe(
+      'pass',
+    )
+    const wrong = {
+      ...CHECKERS,
+      human_confirm: { ...CHECKERS.human_confirm, phase: 'intake' as const },
+    }
+    expect(() => runChecks('intake', spec, { summary: 'x', fields: [] }, wrong)).toThrow()
+  })
+})
+
+describe('normalizeSheet / collectProblems', () => {
+  test('未知字段、漏填必填项、证据含密钥：三类问题一次返回，按字段去重', () => {
+    const token = 'https://example.com/cb?access_token=abcdef1234567890'
+    const n = normalizeSheet(
+      spec,
+      { summary: '做完了', fields: { surprise: 'x', link: ['commit:abcdef1', token], count: 1 } },
+      opts,
+    )
+    expect(n.valid).toBe(false)
+    const problems = collectProblems(n.problems, runChecks('intake', spec, n.sheet))
+    // link 已有密钥问题，不再重复报缺失；output 只报一次缺失。
+    expect(problems.map((p) => [p.field, p.code])).toEqual([
+      ['surprise', 'unknown_field'],
+      ['link', 'secret_suspected'],
+      ['output', 'missing'],
+    ])
+    expect(JSON.stringify(problems)).not.toContain('access_token')
+    expect(JSON.stringify(problems)).not.toContain('abcdef1234567890')
+  })
+
+  test('登记过的值出现在证据、选项、未知字段名里：secret_suspected，不回显', () => {
+    const n = normalizeSheet(
+      spec,
+      {
+        summary: '做完了',
+        fields: {
+          output: 'x',
+          link: [`path:docs/${REGISTERED}`],
+          grade: REGISTERED,
+          [REGISTERED]: 1,
+          count: 1,
+        },
+      },
+      opts,
+    )
+    expect(n.problems.map((p) => [p.field, p.code])).toEqual([
+      ['[secret:test/value]', 'secret_suspected'],
+      ['link', 'secret_suspected'],
+      ['grade', 'secret_suspected'],
+    ])
+    expect(JSON.stringify(n.problems)).not.toContain(REGISTERED)
+  })
+
+  test('无原型对象的 __proto__、constructor 作为未知字段报出', () => {
+    const f: Record<string, unknown> = Object.create(null)
+    Object.defineProperty(f, '__proto__', { value: 'x', enumerable: true })
+    Object.defineProperty(f, 'constructor', { value: 'y', enumerable: true })
+    f.output = 'ok'
+    const n = normalizeSheet(spec, { summary: '好', fields: f }, opts)
+    expect(n.problems.filter((p) => p.code === 'unknown_field').map((p) => p.field)).toEqual([
+      '__proto__',
+      'constructor',
+    ])
+    expect(n.valid).toBe(false)
+  })
+
+  test('文本超长、选项不在列表、数值越界与非整数', () => {
+    const cases: Array<[Record<string, unknown>, string, string]> = [
+      [{ output: '字'.repeat(21) }, 'output', '不能超过 20 字'],
+      [{ output: 5 }, 'output', '应填写文本'],
+      [{ grade: '差' }, 'grade', '不在可选项里'],
+      [{ count: 11 }, 'count', '不能大于 10'],
+      [{ count: -1 }, 'count', '不能小于 0'],
+      [{ count: 1.5 }, 'count', '应填写整数'],
+      [{ count: '3' }, 'count', '应填写数字'],
+      [{ count: Number.NaN }, 'count', '应填写数字'],
+      [
+        { link: ['commit:abcdef1', 'commit:abcdef2', 'commit:abcdef3', 'commit:abcdef4'] },
+        'link',
+        '最多 3 条',
+      ],
+      [{ link: 'commit:abcdef1' }, 'link', '应填写证据线索列表'],
+    ]
+    for (const [f, field, message] of cases) {
+      const n = normalizeSheet(spec, { summary: '好', fields: f }, opts)
+      expect(n.valid).toBe(false)
+      expect(n.problems).toHaveLength(1)
+      expect(n.problems[0]?.field).toBe(field)
+      expect(n.problems[0]?.code).toBe('invalid')
+      expect(n.problems[0]?.message).toContain(message)
+      expect(n.sheet.fields.some((x) => x.name === field)).toBe(false)
+    }
+  })
+
+  test('文本按字计长：20 个中文字正好合法', () => {
+    const n = normalizeSheet(spec, { summary: '好', fields: { output: '字'.repeat(20) } }, opts)
+    expect(n.valid).toBe(true)
+  })
+
+  test('三种证据写法合法，按约定顺序规范化', () => {
+    const n = normalizeSheet(
+      spec,
+      {
+        summary: '好',
+        fields: {
+          count: 3,
+          link: ['https://example.com/a', 'commit:ABCDEF1234', 'path:docs/report.md'],
+          output: '在仓库里',
+          grade: '好',
+        },
+      },
+      opts,
+    )
+    expect(n.valid).toBe(true)
+    expect(n.sheet.fields).toEqual([
+      { name: 'output', type: 'text', text: '在仓库里' },
+      {
+        name: 'link',
+        type: 'evidence',
+        refs: [
+          { kind: 'url', ref: 'https://example.com/a' },
+          { kind: 'commit', ref: 'ABCDEF1234' },
+          { kind: 'path', ref: 'docs/report.md' },
+        ],
+      },
+      { name: 'grade', type: 'choice', choice: '好' },
+      { name: 'count', type: 'number', number: 3 },
+    ])
+  })
+
+  test('非法证据写法：..、绝对路径、ftp://、Windows 盘符、网址里的控制字符', () => {
+    for (const bad of [
+      'path:../secret',
+      'path:docs/../../etc',
+      'path:/etc/passwd',
+      'ftp://example.com/x',
+      'path:C:\\tmp\\report',
+      'path:\\\\server\\share',
+      'https://example.com/a\u0000b',
+      'commit:xyz',
+      '',
+    ]) {
+      const n = normalizeSheet(spec, { summary: '好', fields: { link: [bad] } }, opts)
+      expect(n.problems.map((p) => [p.field, p.code])).toEqual([['link', 'invalid']])
+      expect(n.problems[0]?.message).toContain('第 1 条')
+    }
+  })
+
+  test('空值算没填，不出现在规范化结果里', () => {
+    const n = normalizeSheet(
+      spec,
+      { summary: '好', fields: { output: '', link: [], grade: ' ' } },
+      opts,
+    )
+    expect(n.valid).toBe(true)
+    expect(n.sheet.fields).toEqual([])
+  })
+
+  test('结论为空或超长', () => {
+    expect(normalizeSheet(spec, { summary: '  ', fields: {} }, opts).problems).toEqual([
+      {
+        target: 'summary',
+        field: null,
+        label: '结论',
+        code: 'missing',
+        message: '「结论」必须填写',
+      },
+    ])
+    const long = normalizeSheet(spec, { summary: 'x'.repeat(2001), fields: {} }, opts)
+    expect(long.problems.map((p) => [p.target, p.code])).toEqual([['summary', 'invalid']])
+  })
+
+  test('约定字段可以叫 summary，与结论分开报', () => {
+    const s = makeSpec({
+      fields: [{ name: 'summary', label: '摘要', type: 'text' }],
+      checks: [
+        { checker: 'required_fields', params: { fields: ['summary'] } },
+        { checker: 'human_confirm' },
+      ],
+    })
+    const problems = allProblems(s, {}, ' ')
+    expect(problems.map((p) => [p.target, p.field])).toEqual([
+      ['summary', null],
+      ['field', 'summary'],
+    ])
+  })
+})
+
+describe('摘要与提交键', () => {
+  test('键顺序不同的同一内容摘要相同，内容不同摘要不同', () => {
+    const a = normalizeSheet(spec, { summary: '好', fields: { output: 'x', count: 1 } }, opts)
+    const b = normalizeSheet(spec, { summary: '好', fields: { count: 1, output: 'x' } }, opts)
+    const c = normalizeSheet(spec, { summary: '好', fields: { count: 2, output: 'x' } }, opts)
+    expect(sheetDigest(a.sheet)).toBe(sheetDigest(b.sheet))
+    expect(sheetDigest(a.sheet)).not.toBe(sheetDigest(c.sheet))
+    expect(sheetDigest(a.sheet)).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  test('同一字符串作为显式键与作为摘要得到的提交键不同', () => {
+    const digest = sheetDigest({ summary: '好', fields: [] })
+    const asKey = submitKey({ idempotencyKey: digest, digest })
+    const asDigest = submitKey({ digest })
+    expect(asKey).not.toBe(asDigest)
+    expect(asKey).toMatch(/^k:[0-9a-f]{64}$/)
+    expect(asDigest).toBe(`d:${digest}`)
+    expect(asKey).not.toContain(digest)
+  })
+})
+
+describe('结果单整体大小', () => {
+  test('五个各 4000 字的中文文本字段在限额内', () => {
+    const s = makeSpec({
+      fields: Array.from({ length: 5 }, (_, i) => ({
+        name: `t${i}`,
+        label: `文本${i}`,
+        type: 'text' as const,
+        max_length: 4000,
+      })),
+      checks: [{ checker: 'human_confirm' }],
+    })
+    const f = Object.fromEntries(s.fields.map((x) => [x.name, '中'.repeat(4000)]))
+    const n = normalizeSheet(s, { summary: '结'.repeat(2000), fields: f }, opts)
+    expect(n.valid).toBe(true)
+    expect(sheetBytes(n.sheet)).toBeGreaterThan(60_000)
+    expect(sheetBytes(n.sheet)).toBeLessThanOrEqual(SUBMISSION_MAX_BYTES)
+  })
+
+  test('20 个证据字段各 10 条、每条 2048 字：字段各自合法但整体超限', () => {
+    const s = makeSpec({
+      fields: Array.from({ length: 20 }, (_, i) => ({
+        name: `e${i}`,
+        label: `证据${i}`,
+        type: 'evidence' as const,
+        max_items: 10,
+      })),
+      checks: [{ checker: 'human_confirm' }],
+    })
+    const url = (i: number) =>
+      `https://example.com/${String(i).padStart(4, '0')}${'a'.repeat(2048 - 24)}`
+    expect(url(0)).toHaveLength(2048)
+    const f = Object.fromEntries(
+      s.fields.map((x, j) => [x.name, Array.from({ length: 10 }, (_, i) => url(j * 10 + i))]),
+    )
+    const n = normalizeSheet(s, { summary: '好', fields: f }, opts)
+    // 每个字段都规范化成功，只有整单超限。
+    expect(n.sheet.fields).toHaveLength(20)
+    expect(n.valid).toBe(false)
+    const sizeProblem = sheetSizeProblem(n.sheet)
+    expect(sizeProblem).not.toBeNull()
+    expect(n.problems).toEqual(sizeProblem ? [sizeProblem] : [])
+    expect(n.problems[0]?.target).toBe('sheet')
+  })
+})

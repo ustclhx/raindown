@@ -140,10 +140,10 @@
 
 ## 3A. 约定加载与结果单（难）
 
-- [ ] 3A.1 接手 `core/deliverables/index.ts` 子入口。`checkers.ts`：登记表 `CHECKERS = { required_fields, human_confirm }`（D3），按 `Object.hasOwn` 查找；加载与检查函数都接受可注入的登记表。
-- [ ] 3A.2 `load.ts`：`loadDeliverable(home, name, { registry?, registeredSecrets })`：先确认 `config/deliverables` 本身不是链接、真实位置在本数据目录 `config/` 下，再 `lstat` 只认普通文件（链接文件、链接目录都按不存在，不读目标）；16 KiB 上限；YAML 禁用别名；schema → 检查器名 → 参数 → 交叉校验 → 至少一条 review 检查 → 密钥检查（`secrets.ts`：`core/ledger/redact.ts:318–333` 的高置信规则 + 调用方传入的、与账本写入相同的登记值名单，不回显）；`listDeliverables(home, …)` 列出每个文件是否合法。
-- [ ] 3A.3 `sheet.ts`：`normalizeSheet(spec, input, { registeredSecrets })` 记录全部结构问题（不在第一处退出，无效字段不丢弃），返回"结构是否合法"；`sheetDigest`、`submitKey`（`'k:'` 与 `'d:'` 分开编码）；`collectProblems` 把结构问题与 intake 检查问题按字段去重合并；`runChecks(phase, …)`。结构化值（证据、选项、键）含密钥记为 `secret_suspected` 问题。
-- [ ] 3A.4 `size.ts`：结果单规范 JSON 的 UTF-8 字节数，128 KiB 整体限额判定（D5）。
+- [x] 3A.1 接手 `core/deliverables/index.ts` 子入口。`checkers.ts`：登记表 `CHECKERS = { required_fields, human_confirm }`（D3），按 `Object.hasOwn` 查找；加载与检查函数都接受可注入的登记表。
+- [x] 3A.2 `load.ts`：`loadDeliverable(home, name, { registry?, registeredSecrets })`：先确认 `config/deliverables` 本身不是链接、真实位置在本数据目录 `config/` 下，再 `lstat` 只认普通文件（链接文件、链接目录都按不存在，不读目标）；16 KiB 上限；YAML 禁用别名；schema → 检查器名 → 参数 → 交叉校验 → 至少一条 review 检查 → 密钥检查（`secrets.ts`：`core/ledger/redact.ts:318–333` 的高置信规则 + 调用方传入的、与账本写入相同的登记值名单，不回显）；`listDeliverables(home, …)` 列出每个文件是否合法。
+- [x] 3A.3 `sheet.ts`：`normalizeSheet(spec, input, { registeredSecrets })` 记录全部结构问题（不在第一处退出，无效字段不丢弃），返回"结构是否合法"；`sheetDigest`、`submitKey`（`'k:'` 与 `'d:'` 分开编码）；`collectProblems` 把结构问题与 intake 检查问题按字段去重合并；`runChecks(phase, …)`。结构化值（证据、选项、键）含密钥记为 `secret_suspected` 问题。
+- [x] 3A.4 `size.ts`：结果单规范 JSON 的 UTF-8 字节数，128 KiB 整体限额判定（D5）。
 
 **完成标准**（函数层面；创建时的错误码在第 4 节再测）
 - deliverable-spec "字段类型不在允许范围内"（问题含字段路径）、"约定不存在"、"引用未登记的检查器"、"检查器名是对象自带的属性名"、"必填字段引用不存在的字段"、"没有任何验收检查"、"必填字段为空白"、"数值字段填 0"、"人工确认"（`needs_human` 带原提示）、"约定是指向别处的链接"（链接文件与链接目录两种，均未读目标）、"约定里写了密钥"（用不匹配任何正则的登记测试值，错误中无该值）；超过 16 KiB、YAML 别名被拒。
