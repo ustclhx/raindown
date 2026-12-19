@@ -52,7 +52,7 @@ describe.each(LAYOUTS)('看板（%s 排列）', (layout) => {
     const page = await board(e, layout)
     expect(boardCards(page.html)).toEqual([{ id: task.id, column: 'doing', workspace: WS }])
     const html = cardHtml(page.html, task.id)
-    expect(html).toContain('<span class="who">本人</span>')
+    expect(html).toContain('<span class="who">领取人 本人</span>')
     expect(html).not.toContain('节点')
     expect(html).not.toContain('fake')
   })
@@ -235,5 +235,48 @@ describe('看板的三种排列', () => {
       'doing',
       'done',
     ])
+  })
+})
+
+describe('页头导航与排列入口（第 7A 节）', () => {
+  const current = (html: string) =>
+    [...html.matchAll(/<a href="([^"]+)" aria-current="page">([^<]+)<\/a>/g)].map((m) => m[2])
+
+  test('三个页面都有看板、需要我的、新建任务，并标出当前所在页', async () => {
+    const e = await setup()
+    const task = await e.create()
+    for (const [path, name] of [
+      ['/ui/board', '看板'],
+      ['/ui', '需要我的'],
+      ['/ui/tasks/new', '新建任务'],
+      [`/ui/tasks/${task.id}`, null],
+    ] as const) {
+      const page = await e.get(path)
+      expect(page.status).toBe(200)
+      for (const label of ['看板', '需要我的', '新建任务'])
+        expect(page.html).toContain(`>${label}</a>`)
+      expect(current(page.html)).toEqual(name === null ? [] : [name])
+    }
+  })
+
+  test('排列入口标出当前所选，且不依赖脚本和内联样式', async () => {
+    const e = await setup()
+    for (const layout of LAYOUTS) {
+      const page = await board(e, layout)
+      expect(page.html).toMatch(
+        new RegExp(
+          `data-layout="${layout}"[^>]*aria-current="true"|aria-current="true"[^>]*data-layout="${layout}"`,
+        ),
+      )
+      expect(page.html).not.toContain('<script')
+      expect(page.html).not.toContain(' style=')
+    }
+  })
+
+  test('清单里"等你"的卡片带到任务页操作区的链接', async () => {
+    const e = await setup()
+    const { task } = await e.verifying()
+    const page = await board(e, 'list')
+    expect(cardHtml(page.html, task.id)).toContain(`href="/ui/tasks/${task.id}#actions"`)
   })
 })
