@@ -1,0 +1,58 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/delivery-tasks-create.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "goal": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000,
+      "description": "任务目标"
+    },
+    "workspace": {
+      "type": "string",
+      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+      "description": "workspace 标识，形如 ws/<id>"
+    },
+    "owner": {
+      "default": "user",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+      "description": "负责人：签收或退回结果的人；本期只能是 user，其他值由中枢拒绝（owner_not_allowed）"
+    },
+    "deliverable": {
+      "default": "general",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,47}$",
+      "description": "交付约定名；副本与版本由中枢固定进任务"
+    },
+    "context": {
+      "description": "上下文引用：brain 条目 id、文件路径或网址",
+      "maxItems": 20,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      }
+    },
+    "parent": {
+      "description": "父任务 id",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+    },
+    "idempotency_key": {
+      "description": "幂等键：同一个键再次提交时返回已有任务",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    }
+  },
+  "required": [
+    "goal",
+    "workspace"
+  ],
+  "additionalProperties": false,
+  "title": "Raindown delivery task request",
+  "description": "建交付任务时提交的请求"
+}

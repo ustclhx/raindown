@@ -122,7 +122,7 @@ export type TaskAttemptEndReason = z.infer<typeof taskAttemptEndReason>
  * - queued → running | blocked（blocked 仅用于中枢判定 `isolation: required` 的任务没有可用的已隔离节点，
  *   `task.blocked(other)` 且消息以 `isolation_unavailable：` 开头，不带租约；worker-credential-isolation 6.1）
  * - running → verifying | done | failed | blocked
- * - verifying → done | failed | blocked
+ * - verifying → done | failed | blocked | running（running 只用于交付任务的结果单被退回，只能由 `task.returned` 触发）
  * - blocked → queued | running | cancelled | failed | done（done 仅用于已存在 PR 判定）
  * - failed → queued：仅允许手动重试或因名单内用户的 PR 评论恢复
  * - done → queued：仅允许因名单内用户的 PR 评论恢复（`task.requeued{reason: input}`，harness-neutral 8.5）
@@ -134,7 +134,7 @@ export type TaskAttemptEndReason = z.infer<typeof taskAttemptEndReason>
 export const TASK_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]>> = {
   queued: ['running', 'blocked', 'cancelled'],
   running: ['verifying', 'done', 'failed', 'blocked', 'cancelled', 'queued'],
-  verifying: ['done', 'failed', 'blocked', 'cancelled', 'queued'],
+  verifying: ['running', 'done', 'failed', 'blocked', 'cancelled', 'queued'],
   blocked: ['queued', 'running', 'cancelled', 'failed', 'done'],
   done: ['queued'],
   failed: ['queued'],

@@ -7239,6 +7239,291 @@
                                   "instruction",
                                   "autonomous"
                                 ]
+                              },
+                              "deliverable": {
+                                "description": "交付任务建任务时由中枢固定的约定副本（add-delivery-tasks D2）；调用方不能提供，托管任务没有",
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9-]{0,47}$",
+                                    "description": "交付约定名，对应 config/deliverables/<名字>.yaml"
+                                  },
+                                  "version": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{16}$",
+                                    "description": "约定版本：补齐缺省值后内容的 SHA-256 前 16 位"
+                                  },
+                                  "spec": {
+                                    "type": "object",
+                                    "properties": {
+                                      "title": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 60,
+                                        "description": "约定标题，1–60 字"
+                                      },
+                                      "description": {
+                                        "default": "",
+                                        "description": "约定说明，不超过 500 字；缺省为空",
+                                        "type": "string",
+                                        "maxLength": 500
+                                      },
+                                      "fields": {
+                                        "maxItems": 20,
+                                        "type": "array",
+                                        "items": {
+                                          "oneOf": [
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "name": {
+                                                  "type": "string",
+                                                  "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                                  "description": "结果单字段名"
+                                                },
+                                                "label": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 60,
+                                                  "description": "表单上显示的字段名，1–60 字"
+                                                },
+                                                "help": {
+                                                  "default": "",
+                                                  "description": "填写提示，不超过 200 字；缺省为空",
+                                                  "type": "string",
+                                                  "maxLength": 200
+                                                },
+                                                "type": {
+                                                  "type": "string",
+                                                  "const": "text"
+                                                },
+                                                "max_length": {
+                                                  "default": 2000,
+                                                  "description": "最多多少字，1–4000，缺省 2000",
+                                                  "type": "integer",
+                                                  "minimum": 1,
+                                                  "maximum": 4000
+                                                }
+                                              },
+                                              "required": [
+                                                "name",
+                                                "label",
+                                                "help",
+                                                "type",
+                                                "max_length"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "name": {
+                                                  "type": "string",
+                                                  "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                                  "description": "结果单字段名"
+                                                },
+                                                "label": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 60,
+                                                  "description": "表单上显示的字段名，1–60 字"
+                                                },
+                                                "help": {
+                                                  "default": "",
+                                                  "description": "填写提示，不超过 200 字；缺省为空",
+                                                  "type": "string",
+                                                  "maxLength": 200
+                                                },
+                                                "type": {
+                                                  "type": "string",
+                                                  "const": "choice"
+                                                },
+                                                "options": {
+                                                  "minItems": 2,
+                                                  "maxItems": 20,
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 100
+                                                  },
+                                                  "description": "可选的值，2–20 个，不重复，每个 1–100 字"
+                                                }
+                                              },
+                                              "required": [
+                                                "name",
+                                                "label",
+                                                "help",
+                                                "type",
+                                                "options"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "name": {
+                                                  "type": "string",
+                                                  "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                                  "description": "结果单字段名"
+                                                },
+                                                "label": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 60,
+                                                  "description": "表单上显示的字段名，1–60 字"
+                                                },
+                                                "help": {
+                                                  "default": "",
+                                                  "description": "填写提示，不超过 200 字；缺省为空",
+                                                  "type": "string",
+                                                  "maxLength": 200
+                                                },
+                                                "type": {
+                                                  "type": "string",
+                                                  "const": "number"
+                                                },
+                                                "min": {
+                                                  "description": "最小值（含）",
+                                                  "type": "number"
+                                                },
+                                                "max": {
+                                                  "description": "最大值（含）",
+                                                  "type": "number"
+                                                },
+                                                "integer": {
+                                                  "default": false,
+                                                  "description": "是否只能填整数，缺省 false",
+                                                  "type": "boolean"
+                                                }
+                                              },
+                                              "required": [
+                                                "name",
+                                                "label",
+                                                "help",
+                                                "type",
+                                                "integer"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "name": {
+                                                  "type": "string",
+                                                  "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                                  "description": "结果单字段名"
+                                                },
+                                                "label": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 60,
+                                                  "description": "表单上显示的字段名，1–60 字"
+                                                },
+                                                "help": {
+                                                  "default": "",
+                                                  "description": "填写提示，不超过 200 字；缺省为空",
+                                                  "type": "string",
+                                                  "maxLength": 200
+                                                },
+                                                "type": {
+                                                  "type": "string",
+                                                  "const": "evidence"
+                                                },
+                                                "max_items": {
+                                                  "default": 5,
+                                                  "description": "最多几条证据线索，1–10，缺省 5",
+                                                  "type": "integer",
+                                                  "minimum": 1,
+                                                  "maximum": 10
+                                                }
+                                              },
+                                              "required": [
+                                                "name",
+                                                "label",
+                                                "help",
+                                                "type",
+                                                "max_items"
+                                              ],
+                                              "additionalProperties": false
+                                            }
+                                          ],
+                                          "description": "结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索"
+                                        },
+                                        "description": "结果单字段，0–20 个，名字不重复"
+                                      },
+                                      "checks": {
+                                        "minItems": 1,
+                                        "maxItems": 10,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "checker": {
+                                              "type": "string",
+                                              "pattern": "^[a-z][a-z0-9_]{0,63}$",
+                                              "description": "检查器登记名：required_fields 或 human_confirm"
+                                            },
+                                            "params": {
+                                              "default": {},
+                                              "description": "检查器参数，按该检查器的要求填写；缺省为空",
+                                              "type": "object",
+                                              "propertyNames": {
+                                                "type": "string"
+                                              },
+                                              "additionalProperties": {}
+                                            }
+                                          },
+                                          "required": [
+                                            "checker",
+                                            "params"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        "description": "检查，1–10 条；至少一条验收检查"
+                                      },
+                                      "observation": {
+                                        "default": null,
+                                        "description": "观察期天数（1–90）；本版本只保存、显示，不影响签收",
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "days": {
+                                                "type": "integer",
+                                                "minimum": 1,
+                                                "maximum": 90
+                                              }
+                                            },
+                                            "required": [
+                                              "days"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "title",
+                                      "description",
+                                      "fields",
+                                      "checks",
+                                      "observation"
+                                    ],
+                                    "additionalProperties": false,
+                                    "description": "交付约定：交结果时要填什么、谁来验收"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "version",
+                                  "spec"
+                                ],
+                                "additionalProperties": false
                               }
                             },
                             "required": [
@@ -7490,6 +7775,748 @@
                         ],
                         "additionalProperties": false,
                         "title": "task.attempt_ended"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "seq": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991,
+                            "description": "账本序号，单调递增"
+                          },
+                          "ts": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                            "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                          },
+                          "type": {
+                            "type": "string",
+                            "const": "task.claimed"
+                          },
+                          "workspace": {
+                            "type": "string",
+                            "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                            "description": "workspace 标识，形如 ws/<id>"
+                          },
+                          "task_id": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                            "description": "任务 id，由中枢在创建时分配"
+                          },
+                          "actor": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                            "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                          },
+                          "payload": {
+                            "type": "object",
+                            "properties": {
+                              "claim_id": {
+                                "type": "string",
+                                "pattern": "^c-[0-9a-f]{16}$",
+                                "description": "领取编号，由中枢在领取时生成"
+                              },
+                              "claimant": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                                "description": "领取人身份；事件的 actor 必须与之相同"
+                              },
+                              "credential": {
+                                "oneOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "user"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                ],
+                                "description": "领取用的凭据；本期只有 { kind: user }"
+                              },
+                              "due_at": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                                    "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "截止时间；本期恒为 null"
+                              }
+                            },
+                            "required": [
+                              "claim_id",
+                              "claimant",
+                              "credential",
+                              "due_at"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "seq",
+                          "ts",
+                          "type",
+                          "workspace",
+                          "task_id",
+                          "actor",
+                          "payload"
+                        ],
+                        "additionalProperties": false,
+                        "title": "task.claimed"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "seq": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991,
+                            "description": "账本序号，单调递增"
+                          },
+                          "ts": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                            "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                          },
+                          "type": {
+                            "type": "string",
+                            "const": "task.submitted"
+                          },
+                          "workspace": {
+                            "type": "string",
+                            "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                            "description": "workspace 标识，形如 ws/<id>"
+                          },
+                          "task_id": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                            "description": "任务 id，由中枢在创建时分配"
+                          },
+                          "actor": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                            "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                          },
+                          "payload": {
+                            "type": "object",
+                            "properties": {
+                              "submission_id": {
+                                "type": "string",
+                                "pattern": "^s-[0-9a-f]{16}$",
+                                "description": "结果单的提交编号，由中枢在交结果时生成"
+                              },
+                              "claim_id": {
+                                "type": "string",
+                                "pattern": "^c-[0-9a-f]{16}$",
+                                "description": "领取编号，由中枢在领取时生成"
+                              },
+                              "submit_key": {
+                                "type": "string",
+                                "pattern": "^[kd]:[0-9a-f]{64}$",
+                                "description": "提交键：k: 幂等键摘要，d: 内容摘要"
+                              },
+                              "digest": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{64}$",
+                                "description": "规范 JSON {summary, fields} 的 SHA-256（脱敏前计算）"
+                              },
+                              "summary": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 2000,
+                                "description": "结论"
+                              },
+                              "fields": {
+                                "type": "array",
+                                "items": {
+                                  "oneOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "name": {
+                                          "type": "string",
+                                          "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                          "description": "结果单字段名"
+                                        },
+                                        "type": {
+                                          "type": "string",
+                                          "const": "text"
+                                        },
+                                        "text": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "name",
+                                        "type",
+                                        "text"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "name": {
+                                          "type": "string",
+                                          "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                          "description": "结果单字段名"
+                                        },
+                                        "type": {
+                                          "type": "string",
+                                          "const": "choice"
+                                        },
+                                        "choice": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "name",
+                                        "type",
+                                        "choice"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "name": {
+                                          "type": "string",
+                                          "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                          "description": "结果单字段名"
+                                        },
+                                        "type": {
+                                          "type": "string",
+                                          "const": "number"
+                                        },
+                                        "number": {
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": [
+                                        "name",
+                                        "type",
+                                        "number"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "name": {
+                                          "type": "string",
+                                          "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                          "description": "结果单字段名"
+                                        },
+                                        "type": {
+                                          "type": "string",
+                                          "const": "evidence"
+                                        },
+                                        "refs": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "kind": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "url",
+                                                  "commit",
+                                                  "path"
+                                                ]
+                                              },
+                                              "ref": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "kind",
+                                              "ref"
+                                            ],
+                                            "additionalProperties": false,
+                                            "description": "证据线索：url 网址、commit 提交编号、path 相对路径（中枢不去取）"
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "name",
+                                        "type",
+                                        "refs"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  ],
+                                  "description": "规范化后的结果单字段"
+                                },
+                                "description": "按固定副本字段顺序规范化的结果单字段，没填的不出现"
+                              },
+                              "deliverable_version": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{16}$",
+                                "description": "约定版本：补齐缺省值后内容的 SHA-256 前 16 位"
+                              }
+                            },
+                            "required": [
+                              "submission_id",
+                              "claim_id",
+                              "submit_key",
+                              "digest",
+                              "summary",
+                              "fields",
+                              "deliverable_version"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "seq",
+                          "ts",
+                          "type",
+                          "workspace",
+                          "task_id",
+                          "actor",
+                          "payload"
+                        ],
+                        "additionalProperties": false,
+                        "title": "task.submitted"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "seq": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991,
+                            "description": "账本序号，单调递增"
+                          },
+                          "ts": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                            "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                          },
+                          "type": {
+                            "type": "string",
+                            "const": "task.checked"
+                          },
+                          "workspace": {
+                            "type": "string",
+                            "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                            "description": "workspace 标识，形如 ws/<id>"
+                          },
+                          "task_id": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                            "description": "任务 id，由中枢在创建时分配"
+                          },
+                          "actor": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                            "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                          },
+                          "payload": {
+                            "type": "object",
+                            "properties": {
+                              "submission_id": {
+                                "type": "string",
+                                "pattern": "^s-[0-9a-f]{16}$",
+                                "description": "结果单的提交编号，由中枢在交结果时生成"
+                              },
+                              "results": {
+                                "minItems": 1,
+                                "maxItems": 10,
+                                "type": "array",
+                                "items": {
+                                  "oneOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "index": {
+                                          "type": "integer",
+                                          "minimum": 0,
+                                          "maximum": 9007199254740991,
+                                          "description": "对应固定副本里第几条检查（从 0 开始）"
+                                        },
+                                        "checker": {
+                                          "type": "string",
+                                          "description": "检查器登记名"
+                                        },
+                                        "phase": {
+                                          "type": "string",
+                                          "enum": [
+                                            "intake",
+                                            "review"
+                                          ],
+                                          "description": "检查阶段：intake 交结果当场执行，不过就拒收；review 结果单入账后执行"
+                                        },
+                                        "outcome": {
+                                          "type": "string",
+                                          "const": "pass"
+                                        }
+                                      },
+                                      "required": [
+                                        "index",
+                                        "checker",
+                                        "phase",
+                                        "outcome"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "index": {
+                                          "type": "integer",
+                                          "minimum": 0,
+                                          "maximum": 9007199254740991,
+                                          "description": "对应固定副本里第几条检查（从 0 开始）"
+                                        },
+                                        "checker": {
+                                          "type": "string",
+                                          "description": "检查器登记名"
+                                        },
+                                        "phase": {
+                                          "type": "string",
+                                          "const": "intake"
+                                        },
+                                        "outcome": {
+                                          "type": "string",
+                                          "const": "fail"
+                                        },
+                                        "problems": {
+                                          "minItems": 1,
+                                          "type": "array",
+                                          "items": {
+                                            "oneOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "target": {
+                                                    "type": "string",
+                                                    "const": "field"
+                                                  },
+                                                  "field": {
+                                                    "type": "string"
+                                                  },
+                                                  "label": {
+                                                    "type": "string"
+                                                  },
+                                                  "code": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "missing",
+                                                      "invalid",
+                                                      "unknown_field",
+                                                      "secret_suspected"
+                                                    ]
+                                                  },
+                                                  "message": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "target",
+                                                  "field",
+                                                  "label",
+                                                  "code",
+                                                  "message"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "target": {
+                                                    "type": "string",
+                                                    "const": "summary"
+                                                  },
+                                                  "field": {
+                                                    "type": "null"
+                                                  },
+                                                  "label": {
+                                                    "type": "string"
+                                                  },
+                                                  "code": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "missing",
+                                                      "invalid",
+                                                      "unknown_field",
+                                                      "secret_suspected"
+                                                    ]
+                                                  },
+                                                  "message": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "target",
+                                                  "field",
+                                                  "label",
+                                                  "code",
+                                                  "message"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "target": {
+                                                    "type": "string",
+                                                    "const": "sheet"
+                                                  },
+                                                  "field": {
+                                                    "type": "null"
+                                                  },
+                                                  "label": {
+                                                    "type": "string"
+                                                  },
+                                                  "code": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "missing",
+                                                      "invalid",
+                                                      "unknown_field",
+                                                      "secret_suspected"
+                                                    ]
+                                                  },
+                                                  "message": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "target",
+                                                  "field",
+                                                  "label",
+                                                  "code",
+                                                  "message"
+                                                ],
+                                                "additionalProperties": false
+                                              }
+                                            ]
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "index",
+                                        "checker",
+                                        "phase",
+                                        "outcome",
+                                        "problems"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "index": {
+                                          "type": "integer",
+                                          "minimum": 0,
+                                          "maximum": 9007199254740991,
+                                          "description": "对应固定副本里第几条检查（从 0 开始）"
+                                        },
+                                        "checker": {
+                                          "type": "string",
+                                          "description": "检查器登记名"
+                                        },
+                                        "phase": {
+                                          "type": "string",
+                                          "const": "review"
+                                        },
+                                        "outcome": {
+                                          "type": "string",
+                                          "const": "needs_human"
+                                        },
+                                        "prompt": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "index",
+                                        "checker",
+                                        "phase",
+                                        "outcome",
+                                        "prompt"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  ],
+                                  "description": "一条检查的结果：pass 通过、fail 不通过、needs_human 需要人看"
+                                },
+                                "description": "全部检查的结果，与固定副本的检查逐条对应"
+                              }
+                            },
+                            "required": [
+                              "submission_id",
+                              "results"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "seq",
+                          "ts",
+                          "type",
+                          "workspace",
+                          "task_id",
+                          "actor",
+                          "payload"
+                        ],
+                        "additionalProperties": false,
+                        "title": "task.checked"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "seq": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991,
+                            "description": "账本序号，单调递增"
+                          },
+                          "ts": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                            "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                          },
+                          "type": {
+                            "type": "string",
+                            "const": "task.accepted"
+                          },
+                          "workspace": {
+                            "type": "string",
+                            "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                            "description": "workspace 标识，形如 ws/<id>"
+                          },
+                          "task_id": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                            "description": "任务 id，由中枢在创建时分配"
+                          },
+                          "actor": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                            "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                          },
+                          "payload": {
+                            "type": "object",
+                            "properties": {
+                              "submission_id": {
+                                "type": "string",
+                                "pattern": "^s-[0-9a-f]{16}$",
+                                "description": "结果单的提交编号，由中枢在交结果时生成"
+                              },
+                              "self_confirmed": {
+                                "type": "boolean",
+                                "description": "提交人与签收人是否同一人（中枢推导，本期总是本人确认）"
+                              },
+                              "note": {
+                                "description": "签收备注",
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 2000
+                              }
+                            },
+                            "required": [
+                              "submission_id",
+                              "self_confirmed"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "seq",
+                          "ts",
+                          "type",
+                          "workspace",
+                          "task_id",
+                          "actor",
+                          "payload"
+                        ],
+                        "additionalProperties": false,
+                        "title": "task.accepted"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "seq": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991,
+                            "description": "账本序号，单调递增"
+                          },
+                          "ts": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                            "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                          },
+                          "type": {
+                            "type": "string",
+                            "const": "task.returned"
+                          },
+                          "workspace": {
+                            "type": "string",
+                            "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                            "description": "workspace 标识，形如 ws/<id>"
+                          },
+                          "task_id": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                            "description": "任务 id，由中枢在创建时分配"
+                          },
+                          "actor": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                            "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                          },
+                          "payload": {
+                            "type": "object",
+                            "properties": {
+                              "submission_id": {
+                                "type": "string",
+                                "pattern": "^s-[0-9a-f]{16}$",
+                                "description": "结果单的提交编号，由中枢在交结果时生成"
+                              },
+                              "reason": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 2000,
+                                "description": "退回原因"
+                              }
+                            },
+                            "required": [
+                              "submission_id",
+                              "reason"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "seq",
+                          "ts",
+                          "type",
+                          "workspace",
+                          "task_id",
+                          "actor",
+                          "payload"
+                        ],
+                        "additionalProperties": false,
+                        "title": "task.returned"
                       },
                       {
                         "type": "object",
@@ -28203,6 +29230,7 @@
                         "waiting-supervisor",
                         "waiting-human-review",
                         "stalled",
+                        "unclaimed",
                         "queued",
                         "idle",
                         "working"
@@ -30259,6 +31287,291 @@
                               "instruction",
                               "autonomous"
                             ]
+                          },
+                          "deliverable": {
+                            "description": "交付任务建任务时由中枢固定的约定副本（add-delivery-tasks D2）；调用方不能提供，托管任务没有",
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,47}$",
+                                "description": "交付约定名，对应 config/deliverables/<名字>.yaml"
+                              },
+                              "version": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{16}$",
+                                "description": "约定版本：补齐缺省值后内容的 SHA-256 前 16 位"
+                              },
+                              "spec": {
+                                "type": "object",
+                                "properties": {
+                                  "title": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 60,
+                                    "description": "约定标题，1–60 字"
+                                  },
+                                  "description": {
+                                    "default": "",
+                                    "description": "约定说明，不超过 500 字；缺省为空",
+                                    "type": "string",
+                                    "maxLength": 500
+                                  },
+                                  "fields": {
+                                    "maxItems": 20,
+                                    "type": "array",
+                                    "items": {
+                                      "oneOf": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "name": {
+                                              "type": "string",
+                                              "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                              "description": "结果单字段名"
+                                            },
+                                            "label": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 60,
+                                              "description": "表单上显示的字段名，1–60 字"
+                                            },
+                                            "help": {
+                                              "default": "",
+                                              "description": "填写提示，不超过 200 字；缺省为空",
+                                              "type": "string",
+                                              "maxLength": 200
+                                            },
+                                            "type": {
+                                              "type": "string",
+                                              "const": "text"
+                                            },
+                                            "max_length": {
+                                              "default": 2000,
+                                              "description": "最多多少字，1–4000，缺省 2000",
+                                              "type": "integer",
+                                              "minimum": 1,
+                                              "maximum": 4000
+                                            }
+                                          },
+                                          "required": [
+                                            "name",
+                                            "label",
+                                            "help",
+                                            "type",
+                                            "max_length"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "name": {
+                                              "type": "string",
+                                              "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                              "description": "结果单字段名"
+                                            },
+                                            "label": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 60,
+                                              "description": "表单上显示的字段名，1–60 字"
+                                            },
+                                            "help": {
+                                              "default": "",
+                                              "description": "填写提示，不超过 200 字；缺省为空",
+                                              "type": "string",
+                                              "maxLength": 200
+                                            },
+                                            "type": {
+                                              "type": "string",
+                                              "const": "choice"
+                                            },
+                                            "options": {
+                                              "minItems": 2,
+                                              "maxItems": 20,
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 100
+                                              },
+                                              "description": "可选的值，2–20 个，不重复，每个 1–100 字"
+                                            }
+                                          },
+                                          "required": [
+                                            "name",
+                                            "label",
+                                            "help",
+                                            "type",
+                                            "options"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "name": {
+                                              "type": "string",
+                                              "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                              "description": "结果单字段名"
+                                            },
+                                            "label": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 60,
+                                              "description": "表单上显示的字段名，1–60 字"
+                                            },
+                                            "help": {
+                                              "default": "",
+                                              "description": "填写提示，不超过 200 字；缺省为空",
+                                              "type": "string",
+                                              "maxLength": 200
+                                            },
+                                            "type": {
+                                              "type": "string",
+                                              "const": "number"
+                                            },
+                                            "min": {
+                                              "description": "最小值（含）",
+                                              "type": "number"
+                                            },
+                                            "max": {
+                                              "description": "最大值（含）",
+                                              "type": "number"
+                                            },
+                                            "integer": {
+                                              "default": false,
+                                              "description": "是否只能填整数，缺省 false",
+                                              "type": "boolean"
+                                            }
+                                          },
+                                          "required": [
+                                            "name",
+                                            "label",
+                                            "help",
+                                            "type",
+                                            "integer"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "name": {
+                                              "type": "string",
+                                              "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                              "description": "结果单字段名"
+                                            },
+                                            "label": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 60,
+                                              "description": "表单上显示的字段名，1–60 字"
+                                            },
+                                            "help": {
+                                              "default": "",
+                                              "description": "填写提示，不超过 200 字；缺省为空",
+                                              "type": "string",
+                                              "maxLength": 200
+                                            },
+                                            "type": {
+                                              "type": "string",
+                                              "const": "evidence"
+                                            },
+                                            "max_items": {
+                                              "default": 5,
+                                              "description": "最多几条证据线索，1–10，缺省 5",
+                                              "type": "integer",
+                                              "minimum": 1,
+                                              "maximum": 10
+                                            }
+                                          },
+                                          "required": [
+                                            "name",
+                                            "label",
+                                            "help",
+                                            "type",
+                                            "max_items"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      ],
+                                      "description": "结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索"
+                                    },
+                                    "description": "结果单字段，0–20 个，名字不重复"
+                                  },
+                                  "checks": {
+                                    "minItems": 1,
+                                    "maxItems": 10,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "checker": {
+                                          "type": "string",
+                                          "pattern": "^[a-z][a-z0-9_]{0,63}$",
+                                          "description": "检查器登记名：required_fields 或 human_confirm"
+                                        },
+                                        "params": {
+                                          "default": {},
+                                          "description": "检查器参数，按该检查器的要求填写；缺省为空",
+                                          "type": "object",
+                                          "propertyNames": {
+                                            "type": "string"
+                                          },
+                                          "additionalProperties": {}
+                                        }
+                                      },
+                                      "required": [
+                                        "checker",
+                                        "params"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "description": "检查，1–10 条；至少一条验收检查"
+                                  },
+                                  "observation": {
+                                    "default": null,
+                                    "description": "观察期天数（1–90）；本版本只保存、显示，不影响签收",
+                                    "anyOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "days": {
+                                            "type": "integer",
+                                            "minimum": 1,
+                                            "maximum": 90
+                                          }
+                                        },
+                                        "required": [
+                                          "days"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "title",
+                                  "description",
+                                  "fields",
+                                  "checks",
+                                  "observation"
+                                ],
+                                "additionalProperties": false,
+                                "description": "交付约定：交结果时要填什么、谁来验收"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "version",
+                              "spec"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -30510,6 +31823,748 @@
                     ],
                     "additionalProperties": false,
                     "title": "task.attempt_ended"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "seq": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991,
+                        "description": "账本序号，单调递增"
+                      },
+                      "ts": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                        "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "task.claimed"
+                      },
+                      "workspace": {
+                        "type": "string",
+                        "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                        "description": "workspace 标识，形如 ws/<id>"
+                      },
+                      "task_id": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                        "description": "任务 id，由中枢在创建时分配"
+                      },
+                      "actor": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                        "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                      },
+                      "payload": {
+                        "type": "object",
+                        "properties": {
+                          "claim_id": {
+                            "type": "string",
+                            "pattern": "^c-[0-9a-f]{16}$",
+                            "description": "领取编号，由中枢在领取时生成"
+                          },
+                          "claimant": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                            "description": "领取人身份；事件的 actor 必须与之相同"
+                          },
+                          "credential": {
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "user"
+                                  }
+                                },
+                                "required": [
+                                  "kind"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ],
+                            "description": "领取用的凭据；本期只有 { kind: user }"
+                          },
+                          "due_at": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                                "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "截止时间；本期恒为 null"
+                          }
+                        },
+                        "required": [
+                          "claim_id",
+                          "claimant",
+                          "credential",
+                          "due_at"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "seq",
+                      "ts",
+                      "type",
+                      "workspace",
+                      "task_id",
+                      "actor",
+                      "payload"
+                    ],
+                    "additionalProperties": false,
+                    "title": "task.claimed"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "seq": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991,
+                        "description": "账本序号，单调递增"
+                      },
+                      "ts": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                        "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "task.submitted"
+                      },
+                      "workspace": {
+                        "type": "string",
+                        "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                        "description": "workspace 标识，形如 ws/<id>"
+                      },
+                      "task_id": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                        "description": "任务 id，由中枢在创建时分配"
+                      },
+                      "actor": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                        "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                      },
+                      "payload": {
+                        "type": "object",
+                        "properties": {
+                          "submission_id": {
+                            "type": "string",
+                            "pattern": "^s-[0-9a-f]{16}$",
+                            "description": "结果单的提交编号，由中枢在交结果时生成"
+                          },
+                          "claim_id": {
+                            "type": "string",
+                            "pattern": "^c-[0-9a-f]{16}$",
+                            "description": "领取编号，由中枢在领取时生成"
+                          },
+                          "submit_key": {
+                            "type": "string",
+                            "pattern": "^[kd]:[0-9a-f]{64}$",
+                            "description": "提交键：k: 幂等键摘要，d: 内容摘要"
+                          },
+                          "digest": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{64}$",
+                            "description": "规范 JSON {summary, fields} 的 SHA-256（脱敏前计算）"
+                          },
+                          "summary": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2000,
+                            "description": "结论"
+                          },
+                          "fields": {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string",
+                                      "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                      "description": "结果单字段名"
+                                    },
+                                    "type": {
+                                      "type": "string",
+                                      "const": "text"
+                                    },
+                                    "text": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "name",
+                                    "type",
+                                    "text"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string",
+                                      "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                      "description": "结果单字段名"
+                                    },
+                                    "type": {
+                                      "type": "string",
+                                      "const": "choice"
+                                    },
+                                    "choice": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "name",
+                                    "type",
+                                    "choice"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string",
+                                      "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                      "description": "结果单字段名"
+                                    },
+                                    "type": {
+                                      "type": "string",
+                                      "const": "number"
+                                    },
+                                    "number": {
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "name",
+                                    "type",
+                                    "number"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string",
+                                      "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                      "description": "结果单字段名"
+                                    },
+                                    "type": {
+                                      "type": "string",
+                                      "const": "evidence"
+                                    },
+                                    "refs": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "kind": {
+                                            "type": "string",
+                                            "enum": [
+                                              "url",
+                                              "commit",
+                                              "path"
+                                            ]
+                                          },
+                                          "ref": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "kind",
+                                          "ref"
+                                        ],
+                                        "additionalProperties": false,
+                                        "description": "证据线索：url 网址、commit 提交编号、path 相对路径（中枢不去取）"
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "name",
+                                    "type",
+                                    "refs"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              ],
+                              "description": "规范化后的结果单字段"
+                            },
+                            "description": "按固定副本字段顺序规范化的结果单字段，没填的不出现"
+                          },
+                          "deliverable_version": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{16}$",
+                            "description": "约定版本：补齐缺省值后内容的 SHA-256 前 16 位"
+                          }
+                        },
+                        "required": [
+                          "submission_id",
+                          "claim_id",
+                          "submit_key",
+                          "digest",
+                          "summary",
+                          "fields",
+                          "deliverable_version"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "seq",
+                      "ts",
+                      "type",
+                      "workspace",
+                      "task_id",
+                      "actor",
+                      "payload"
+                    ],
+                    "additionalProperties": false,
+                    "title": "task.submitted"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "seq": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991,
+                        "description": "账本序号，单调递增"
+                      },
+                      "ts": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                        "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "task.checked"
+                      },
+                      "workspace": {
+                        "type": "string",
+                        "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                        "description": "workspace 标识，形如 ws/<id>"
+                      },
+                      "task_id": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                        "description": "任务 id，由中枢在创建时分配"
+                      },
+                      "actor": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                        "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                      },
+                      "payload": {
+                        "type": "object",
+                        "properties": {
+                          "submission_id": {
+                            "type": "string",
+                            "pattern": "^s-[0-9a-f]{16}$",
+                            "description": "结果单的提交编号，由中枢在交结果时生成"
+                          },
+                          "results": {
+                            "minItems": 1,
+                            "maxItems": 10,
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "index": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991,
+                                      "description": "对应固定副本里第几条检查（从 0 开始）"
+                                    },
+                                    "checker": {
+                                      "type": "string",
+                                      "description": "检查器登记名"
+                                    },
+                                    "phase": {
+                                      "type": "string",
+                                      "enum": [
+                                        "intake",
+                                        "review"
+                                      ],
+                                      "description": "检查阶段：intake 交结果当场执行，不过就拒收；review 结果单入账后执行"
+                                    },
+                                    "outcome": {
+                                      "type": "string",
+                                      "const": "pass"
+                                    }
+                                  },
+                                  "required": [
+                                    "index",
+                                    "checker",
+                                    "phase",
+                                    "outcome"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "index": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991,
+                                      "description": "对应固定副本里第几条检查（从 0 开始）"
+                                    },
+                                    "checker": {
+                                      "type": "string",
+                                      "description": "检查器登记名"
+                                    },
+                                    "phase": {
+                                      "type": "string",
+                                      "const": "intake"
+                                    },
+                                    "outcome": {
+                                      "type": "string",
+                                      "const": "fail"
+                                    },
+                                    "problems": {
+                                      "minItems": 1,
+                                      "type": "array",
+                                      "items": {
+                                        "oneOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "target": {
+                                                "type": "string",
+                                                "const": "field"
+                                              },
+                                              "field": {
+                                                "type": "string"
+                                              },
+                                              "label": {
+                                                "type": "string"
+                                              },
+                                              "code": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "missing",
+                                                  "invalid",
+                                                  "unknown_field",
+                                                  "secret_suspected"
+                                                ]
+                                              },
+                                              "message": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "target",
+                                              "field",
+                                              "label",
+                                              "code",
+                                              "message"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "target": {
+                                                "type": "string",
+                                                "const": "summary"
+                                              },
+                                              "field": {
+                                                "type": "null"
+                                              },
+                                              "label": {
+                                                "type": "string"
+                                              },
+                                              "code": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "missing",
+                                                  "invalid",
+                                                  "unknown_field",
+                                                  "secret_suspected"
+                                                ]
+                                              },
+                                              "message": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "target",
+                                              "field",
+                                              "label",
+                                              "code",
+                                              "message"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "target": {
+                                                "type": "string",
+                                                "const": "sheet"
+                                              },
+                                              "field": {
+                                                "type": "null"
+                                              },
+                                              "label": {
+                                                "type": "string"
+                                              },
+                                              "code": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "missing",
+                                                  "invalid",
+                                                  "unknown_field",
+                                                  "secret_suspected"
+                                                ]
+                                              },
+                                              "message": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "target",
+                                              "field",
+                                              "label",
+                                              "code",
+                                              "message"
+                                            ],
+                                            "additionalProperties": false
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "index",
+                                    "checker",
+                                    "phase",
+                                    "outcome",
+                                    "problems"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "index": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991,
+                                      "description": "对应固定副本里第几条检查（从 0 开始）"
+                                    },
+                                    "checker": {
+                                      "type": "string",
+                                      "description": "检查器登记名"
+                                    },
+                                    "phase": {
+                                      "type": "string",
+                                      "const": "review"
+                                    },
+                                    "outcome": {
+                                      "type": "string",
+                                      "const": "needs_human"
+                                    },
+                                    "prompt": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "index",
+                                    "checker",
+                                    "phase",
+                                    "outcome",
+                                    "prompt"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              ],
+                              "description": "一条检查的结果：pass 通过、fail 不通过、needs_human 需要人看"
+                            },
+                            "description": "全部检查的结果，与固定副本的检查逐条对应"
+                          }
+                        },
+                        "required": [
+                          "submission_id",
+                          "results"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "seq",
+                      "ts",
+                      "type",
+                      "workspace",
+                      "task_id",
+                      "actor",
+                      "payload"
+                    ],
+                    "additionalProperties": false,
+                    "title": "task.checked"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "seq": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991,
+                        "description": "账本序号，单调递增"
+                      },
+                      "ts": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                        "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "task.accepted"
+                      },
+                      "workspace": {
+                        "type": "string",
+                        "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                        "description": "workspace 标识，形如 ws/<id>"
+                      },
+                      "task_id": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                        "description": "任务 id，由中枢在创建时分配"
+                      },
+                      "actor": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                        "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                      },
+                      "payload": {
+                        "type": "object",
+                        "properties": {
+                          "submission_id": {
+                            "type": "string",
+                            "pattern": "^s-[0-9a-f]{16}$",
+                            "description": "结果单的提交编号，由中枢在交结果时生成"
+                          },
+                          "self_confirmed": {
+                            "type": "boolean",
+                            "description": "提交人与签收人是否同一人（中枢推导，本期总是本人确认）"
+                          },
+                          "note": {
+                            "description": "签收备注",
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2000
+                          }
+                        },
+                        "required": [
+                          "submission_id",
+                          "self_confirmed"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "seq",
+                      "ts",
+                      "type",
+                      "workspace",
+                      "task_id",
+                      "actor",
+                      "payload"
+                    ],
+                    "additionalProperties": false,
+                    "title": "task.accepted"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "seq": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991,
+                        "description": "账本序号，单调递增"
+                      },
+                      "ts": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                        "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "task.returned"
+                      },
+                      "workspace": {
+                        "type": "string",
+                        "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                        "description": "workspace 标识，形如 ws/<id>"
+                      },
+                      "task_id": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                        "description": "任务 id，由中枢在创建时分配"
+                      },
+                      "actor": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                        "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                      },
+                      "payload": {
+                        "type": "object",
+                        "properties": {
+                          "submission_id": {
+                            "type": "string",
+                            "pattern": "^s-[0-9a-f]{16}$",
+                            "description": "结果单的提交编号，由中枢在交结果时生成"
+                          },
+                          "reason": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2000,
+                            "description": "退回原因"
+                          }
+                        },
+                        "required": [
+                          "submission_id",
+                          "reason"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "seq",
+                      "ts",
+                      "type",
+                      "workspace",
+                      "task_id",
+                      "actor",
+                      "payload"
+                    ],
+                    "additionalProperties": false,
+                    "title": "task.returned"
                   },
                   {
                     "type": "object",
@@ -38227,6 +40282,879 @@
                 "additionalProperties": false,
                 "title": "PR subscription"
               }
+            },
+            "delivery": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "deliverable": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]{0,47}$",
+                          "description": "交付约定名，对应 config/deliverables/<名字>.yaml"
+                        },
+                        "version": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{16}$",
+                          "description": "约定版本：补齐缺省值后内容的 SHA-256 前 16 位"
+                        },
+                        "spec": {
+                          "type": "object",
+                          "properties": {
+                            "title": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 60,
+                              "description": "约定标题，1–60 字"
+                            },
+                            "description": {
+                              "default": "",
+                              "description": "约定说明，不超过 500 字；缺省为空",
+                              "type": "string",
+                              "maxLength": 500
+                            },
+                            "fields": {
+                              "maxItems": 20,
+                              "type": "array",
+                              "items": {
+                                "oneOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "name": {
+                                        "type": "string",
+                                        "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                        "description": "结果单字段名"
+                                      },
+                                      "label": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 60,
+                                        "description": "表单上显示的字段名，1–60 字"
+                                      },
+                                      "help": {
+                                        "default": "",
+                                        "description": "填写提示，不超过 200 字；缺省为空",
+                                        "type": "string",
+                                        "maxLength": 200
+                                      },
+                                      "type": {
+                                        "type": "string",
+                                        "const": "text"
+                                      },
+                                      "max_length": {
+                                        "default": 2000,
+                                        "description": "最多多少字，1–4000，缺省 2000",
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 4000
+                                      }
+                                    },
+                                    "required": [
+                                      "name",
+                                      "label",
+                                      "help",
+                                      "type",
+                                      "max_length"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "name": {
+                                        "type": "string",
+                                        "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                        "description": "结果单字段名"
+                                      },
+                                      "label": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 60,
+                                        "description": "表单上显示的字段名，1–60 字"
+                                      },
+                                      "help": {
+                                        "default": "",
+                                        "description": "填写提示，不超过 200 字；缺省为空",
+                                        "type": "string",
+                                        "maxLength": 200
+                                      },
+                                      "type": {
+                                        "type": "string",
+                                        "const": "choice"
+                                      },
+                                      "options": {
+                                        "minItems": 2,
+                                        "maxItems": 20,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 100
+                                        },
+                                        "description": "可选的值，2–20 个，不重复，每个 1–100 字"
+                                      }
+                                    },
+                                    "required": [
+                                      "name",
+                                      "label",
+                                      "help",
+                                      "type",
+                                      "options"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "name": {
+                                        "type": "string",
+                                        "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                        "description": "结果单字段名"
+                                      },
+                                      "label": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 60,
+                                        "description": "表单上显示的字段名，1–60 字"
+                                      },
+                                      "help": {
+                                        "default": "",
+                                        "description": "填写提示，不超过 200 字；缺省为空",
+                                        "type": "string",
+                                        "maxLength": 200
+                                      },
+                                      "type": {
+                                        "type": "string",
+                                        "const": "number"
+                                      },
+                                      "min": {
+                                        "description": "最小值（含）",
+                                        "type": "number"
+                                      },
+                                      "max": {
+                                        "description": "最大值（含）",
+                                        "type": "number"
+                                      },
+                                      "integer": {
+                                        "default": false,
+                                        "description": "是否只能填整数，缺省 false",
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": [
+                                      "name",
+                                      "label",
+                                      "help",
+                                      "type",
+                                      "integer"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "name": {
+                                        "type": "string",
+                                        "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                        "description": "结果单字段名"
+                                      },
+                                      "label": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 60,
+                                        "description": "表单上显示的字段名，1–60 字"
+                                      },
+                                      "help": {
+                                        "default": "",
+                                        "description": "填写提示，不超过 200 字；缺省为空",
+                                        "type": "string",
+                                        "maxLength": 200
+                                      },
+                                      "type": {
+                                        "type": "string",
+                                        "const": "evidence"
+                                      },
+                                      "max_items": {
+                                        "default": 5,
+                                        "description": "最多几条证据线索，1–10，缺省 5",
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 10
+                                      }
+                                    },
+                                    "required": [
+                                      "name",
+                                      "label",
+                                      "help",
+                                      "type",
+                                      "max_items"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                ],
+                                "description": "结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索"
+                              },
+                              "description": "结果单字段，0–20 个，名字不重复"
+                            },
+                            "checks": {
+                              "minItems": 1,
+                              "maxItems": 10,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "checker": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9_]{0,63}$",
+                                    "description": "检查器登记名：required_fields 或 human_confirm"
+                                  },
+                                  "params": {
+                                    "default": {},
+                                    "description": "检查器参数，按该检查器的要求填写；缺省为空",
+                                    "type": "object",
+                                    "propertyNames": {
+                                      "type": "string"
+                                    },
+                                    "additionalProperties": {}
+                                  }
+                                },
+                                "required": [
+                                  "checker",
+                                  "params"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "description": "检查，1–10 条；至少一条验收检查"
+                            },
+                            "observation": {
+                              "default": null,
+                              "description": "观察期天数（1–90）；本版本只保存、显示，不影响签收",
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "days": {
+                                      "type": "integer",
+                                      "minimum": 1,
+                                      "maximum": 90
+                                    }
+                                  },
+                                  "required": [
+                                    "days"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "title",
+                            "description",
+                            "fields",
+                            "checks",
+                            "observation"
+                          ],
+                          "additionalProperties": false,
+                          "description": "交付约定：交结果时要填什么、谁来验收"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "version",
+                        "spec"
+                      ],
+                      "additionalProperties": false,
+                      "description": "建任务时固定的交付约定副本"
+                    },
+                    "claims": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "claim_id": {
+                            "type": "string",
+                            "pattern": "^c-[0-9a-f]{16}$",
+                            "description": "领取编号，由中枢在领取时生成"
+                          },
+                          "task_id": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                            "description": "任务 id，由中枢在创建时分配"
+                          },
+                          "claimant": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                            "description": "领取人"
+                          },
+                          "credential": {
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "user"
+                                  }
+                                },
+                                "required": [
+                                  "kind"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ],
+                            "description": "领取用的凭据；本期只有 { kind: user }"
+                          },
+                          "due_at": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                                "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "截止时间；本期恒为 null"
+                          },
+                          "claimed_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                            "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "active",
+                              "ended"
+                            ],
+                            "description": "领取状态：有效或已结束"
+                          },
+                          "ended_at": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                                "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "end_reason": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "done",
+                                  "failed",
+                                  "cancelled"
+                                ],
+                                "description": "领取结束的原因：done 签收完成、failed 失败、cancelled 取消"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "claim_id",
+                          "task_id",
+                          "claimant",
+                          "credential",
+                          "due_at",
+                          "claimed_at",
+                          "state",
+                          "ended_at",
+                          "end_reason"
+                        ],
+                        "additionalProperties": false,
+                        "description": "交付任务的一次领取"
+                      },
+                      "description": "按领取先后排列的全部领取"
+                    },
+                    "submissions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "submission_id": {
+                            "type": "string",
+                            "pattern": "^s-[0-9a-f]{16}$",
+                            "description": "结果单的提交编号，由中枢在交结果时生成"
+                          },
+                          "task_id": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                            "description": "任务 id，由中枢在创建时分配"
+                          },
+                          "claim_id": {
+                            "type": "string",
+                            "pattern": "^c-[0-9a-f]{16}$",
+                            "description": "领取编号，由中枢在领取时生成"
+                          },
+                          "submitted_by": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                            "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                          },
+                          "summary": {
+                            "type": "string",
+                            "description": "结论"
+                          },
+                          "fields": {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string",
+                                      "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                      "description": "结果单字段名"
+                                    },
+                                    "type": {
+                                      "type": "string",
+                                      "const": "text"
+                                    },
+                                    "text": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "name",
+                                    "type",
+                                    "text"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string",
+                                      "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                      "description": "结果单字段名"
+                                    },
+                                    "type": {
+                                      "type": "string",
+                                      "const": "choice"
+                                    },
+                                    "choice": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "name",
+                                    "type",
+                                    "choice"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string",
+                                      "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                      "description": "结果单字段名"
+                                    },
+                                    "type": {
+                                      "type": "string",
+                                      "const": "number"
+                                    },
+                                    "number": {
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "name",
+                                    "type",
+                                    "number"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string",
+                                      "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                      "description": "结果单字段名"
+                                    },
+                                    "type": {
+                                      "type": "string",
+                                      "const": "evidence"
+                                    },
+                                    "refs": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "kind": {
+                                            "type": "string",
+                                            "enum": [
+                                              "url",
+                                              "commit",
+                                              "path"
+                                            ]
+                                          },
+                                          "ref": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "kind",
+                                          "ref"
+                                        ],
+                                        "additionalProperties": false,
+                                        "description": "证据线索：url 网址、commit 提交编号、path 相对路径（中枢不去取）"
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "name",
+                                    "type",
+                                    "refs"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              ],
+                              "description": "规范化后的结果单字段"
+                            }
+                          },
+                          "deliverable_version": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{16}$",
+                            "description": "约定版本：补齐缺省值后内容的 SHA-256 前 16 位"
+                          },
+                          "submitted_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                            "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                          },
+                          "checks": {
+                            "anyOf": [
+                              {
+                                "type": "array",
+                                "items": {
+                                  "oneOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "index": {
+                                          "type": "integer",
+                                          "minimum": 0,
+                                          "maximum": 9007199254740991,
+                                          "description": "对应固定副本里第几条检查（从 0 开始）"
+                                        },
+                                        "checker": {
+                                          "type": "string",
+                                          "description": "检查器登记名"
+                                        },
+                                        "phase": {
+                                          "type": "string",
+                                          "enum": [
+                                            "intake",
+                                            "review"
+                                          ],
+                                          "description": "检查阶段：intake 交结果当场执行，不过就拒收；review 结果单入账后执行"
+                                        },
+                                        "outcome": {
+                                          "type": "string",
+                                          "const": "pass"
+                                        }
+                                      },
+                                      "required": [
+                                        "index",
+                                        "checker",
+                                        "phase",
+                                        "outcome"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "index": {
+                                          "type": "integer",
+                                          "minimum": 0,
+                                          "maximum": 9007199254740991,
+                                          "description": "对应固定副本里第几条检查（从 0 开始）"
+                                        },
+                                        "checker": {
+                                          "type": "string",
+                                          "description": "检查器登记名"
+                                        },
+                                        "phase": {
+                                          "type": "string",
+                                          "const": "intake"
+                                        },
+                                        "outcome": {
+                                          "type": "string",
+                                          "const": "fail"
+                                        },
+                                        "problems": {
+                                          "minItems": 1,
+                                          "type": "array",
+                                          "items": {
+                                            "oneOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "target": {
+                                                    "type": "string",
+                                                    "const": "field"
+                                                  },
+                                                  "field": {
+                                                    "type": "string"
+                                                  },
+                                                  "label": {
+                                                    "type": "string"
+                                                  },
+                                                  "code": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "missing",
+                                                      "invalid",
+                                                      "unknown_field",
+                                                      "secret_suspected"
+                                                    ]
+                                                  },
+                                                  "message": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "target",
+                                                  "field",
+                                                  "label",
+                                                  "code",
+                                                  "message"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "target": {
+                                                    "type": "string",
+                                                    "const": "summary"
+                                                  },
+                                                  "field": {
+                                                    "type": "null"
+                                                  },
+                                                  "label": {
+                                                    "type": "string"
+                                                  },
+                                                  "code": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "missing",
+                                                      "invalid",
+                                                      "unknown_field",
+                                                      "secret_suspected"
+                                                    ]
+                                                  },
+                                                  "message": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "target",
+                                                  "field",
+                                                  "label",
+                                                  "code",
+                                                  "message"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "target": {
+                                                    "type": "string",
+                                                    "const": "sheet"
+                                                  },
+                                                  "field": {
+                                                    "type": "null"
+                                                  },
+                                                  "label": {
+                                                    "type": "string"
+                                                  },
+                                                  "code": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "missing",
+                                                      "invalid",
+                                                      "unknown_field",
+                                                      "secret_suspected"
+                                                    ]
+                                                  },
+                                                  "message": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "target",
+                                                  "field",
+                                                  "label",
+                                                  "code",
+                                                  "message"
+                                                ],
+                                                "additionalProperties": false
+                                              }
+                                            ]
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "index",
+                                        "checker",
+                                        "phase",
+                                        "outcome",
+                                        "problems"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "index": {
+                                          "type": "integer",
+                                          "minimum": 0,
+                                          "maximum": 9007199254740991,
+                                          "description": "对应固定副本里第几条检查（从 0 开始）"
+                                        },
+                                        "checker": {
+                                          "type": "string",
+                                          "description": "检查器登记名"
+                                        },
+                                        "phase": {
+                                          "type": "string",
+                                          "const": "review"
+                                        },
+                                        "outcome": {
+                                          "type": "string",
+                                          "const": "needs_human"
+                                        },
+                                        "prompt": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "index",
+                                        "checker",
+                                        "phase",
+                                        "outcome",
+                                        "prompt"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  ],
+                                  "description": "一条检查的结果：pass 通过、fail 不通过、needs_human 需要人看"
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "检查结果；task.checked 入账前为 null"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "accepted",
+                              "returned",
+                              "void"
+                            ],
+                            "description": "结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 任务取消作废"
+                          },
+                          "decision": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "by": {
+                                    "type": "string",
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                                    "description": "签收或退回的人"
+                                  },
+                                  "at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                                    "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                                  },
+                                  "self_confirmed": {
+                                    "description": "签收时：提交人与签收人是否同一人（本人确认）",
+                                    "type": "boolean"
+                                  },
+                                  "text": {
+                                    "description": "签收备注或退回原因",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "by",
+                                  "at"
+                                ],
+                                "additionalProperties": false,
+                                "description": "对结果单的签收或退回"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "submission_id",
+                          "task_id",
+                          "claim_id",
+                          "submitted_by",
+                          "summary",
+                          "fields",
+                          "deliverable_version",
+                          "submitted_at",
+                          "checks",
+                          "state",
+                          "decision"
+                        ],
+                        "additionalProperties": false,
+                        "description": "交付任务的一份结果单"
+                      },
+                      "description": "按提交先后排列的全部结果单"
+                    }
+                  },
+                  "required": [
+                    "deliverable",
+                    "claims",
+                    "submissions"
+                  ],
+                  "additionalProperties": false,
+                  "description": "交付任务的约定副本、领取记录与结果单"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "交付任务的交付段；托管任务为 null"
             }
           },
           "required": [
@@ -38234,7 +41162,8 @@
             "events",
             "replies",
             "attempts",
-            "subscriptions"
+            "subscriptions",
+            "delivery"
           ],
           "additionalProperties": false,
           "title": "GET /v1/tasks/:id"

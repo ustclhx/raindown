@@ -80,6 +80,7 @@
                               "waiting-supervisor",
                               "waiting-human-review",
                               "stalled",
+                              "unclaimed",
                               "queued",
                               "idle",
                               "working"
@@ -182,6 +183,7 @@
                               "waiting-supervisor",
                               "waiting-human-review",
                               "stalled",
+                              "unclaimed",
                               "queued",
                               "idle",
                               "working"
@@ -458,6 +460,7 @@
                               "waiting-supervisor",
                               "waiting-human-review",
                               "stalled",
+                              "unclaimed",
                               "queued",
                               "idle",
                               "working"

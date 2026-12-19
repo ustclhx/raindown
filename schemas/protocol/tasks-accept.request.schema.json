@@ -1,0 +1,23 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/tasks-accept.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "submission_id": {
+      "type": "string",
+      "pattern": "^s-[0-9a-f]{16}$",
+      "description": "结果单的提交编号，由中枢在交结果时生成"
+    },
+    "note": {
+      "description": "签收备注",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+    }
+  },
+  "required": [
+    "submission_id"
+  ],
+  "additionalProperties": false,
+  "title": "POST /v1/tasks/:id/accept"
+}

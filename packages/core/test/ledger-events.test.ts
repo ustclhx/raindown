@@ -2,6 +2,10 @@ import { describe, expect, test } from 'bun:test'
 import {
   canTransition,
   checkTaskEvent,
+  DELIVERY_ONLY_EVENT_TYPES,
+  DELIVERY_TASK_EVENT_TYPES,
+  deliverableVersion,
+  EVENT_SCOPES,
   EVENT_TYPES,
   type EventType,
   isTaskEventType,
@@ -12,6 +16,7 @@ import {
   TASK_EVENT_RULES,
   TASK_STATUSES,
   type TaskStatus,
+  withDeliverableDefaults,
 } from '../src/index.ts'
 
 const ts = '2026-10-24T08:00:00.000Z'
@@ -19,6 +24,52 @@ const contract = { goal: 'g', workspace: 'ws/product-res', role: 'developer', ex
 const result = { summary: 's', executor: 'fake', node_id: 'n1' }
 const task = { workspace: 'ws/product-res', task_id: 't_1' }
 const sha = 'a'.repeat(64)
+
+// 交付任务：固定副本、领取、结果单与检查结果（add-delivery-tasks D2、D4、D5）。
+const spec = withDeliverableDefaults({
+  title: '通用交付',
+  fields: [
+    { name: 'output', label: '产出在哪', type: 'text' },
+    { name: 'evidence', label: '证据线索', type: 'evidence' },
+  ],
+  checks: [
+    { checker: 'required_fields', params: { fields: ['output'] } },
+    { checker: 'human_confirm', params: {} },
+  ],
+  observation: null,
+})
+const pinned = { name: 'general', version: deliverableVersion(spec), spec }
+const deliveryContract = {
+  kind: 'delivery',
+  goal: '整理对比',
+  workspace: 'ws/product-res',
+  owner: 'user',
+  deliverable: 'general',
+}
+const claim_id = 'c-0123456789abcdef'
+const submission_id = 's-0123456789abcdef'
+const submitted = {
+  submission_id,
+  claim_id,
+  submit_key: `d:${sha}`,
+  digest: sha,
+  summary: '对比表已整理好',
+  fields: [
+    { name: 'output', type: 'text', text: 'docs/compare.md' },
+    { name: 'evidence', type: 'evidence', refs: [{ kind: 'path', ref: 'docs/compare.md' }] },
+  ],
+  deliverable_version: pinned.version,
+}
+const checkResults = [
+  { index: 0, checker: 'required_fields', phase: 'intake', outcome: 'pass' },
+  {
+    index: 1,
+    checker: 'human_confirm',
+    phase: 'review',
+    outcome: 'needs_human',
+    prompt: '对照任务目标，看一眼产出是否符合',
+  },
+]
 
 /** 每种事件一个合法样例（只写 type 之外的信封字段与载荷）与一个非法样例。 */
 const samples: Record<
@@ -60,6 +111,32 @@ const samples: Record<
   'task.attempt_ended': {
     valid: { ...task, payload: { attempt: 1, reason: 'failed', last_report: '执行器退出' } },
     invalid: { ...task, payload: { attempt: 1, reason: 'unknown' } },
+  },
+  'task.claimed': {
+    valid: {
+      ...task,
+      payload: { claim_id, claimant: 'user', credential: { kind: 'user' }, due_at: null },
+    },
+    invalid: {
+      ...task,
+      payload: { claim_id: 'c-1', claimant: 'user', credential: { kind: 'user' }, due_at: null },
+    },
+  },
+  'task.submitted': {
+    valid: { ...task, payload: submitted },
+    invalid: { ...task, payload: { ...submitted, submit_key: 'plain-key' } },
+  },
+  'task.checked': {
+    valid: { ...task, payload: { submission_id, results: checkResults } },
+    invalid: { ...task, payload: { submission_id, results: [] } },
+  },
+  'task.accepted': {
+    valid: { ...task, payload: { submission_id, self_confirmed: true, note: '看过了' } },
+    invalid: { ...task, payload: { submission_id } },
+  },
+  'task.returned': {
+    valid: { ...task, payload: { submission_id, reason: '缺少价格一栏' } },
+    invalid: { ...task, payload: { submission_id, reason: '' } },
   },
   'task.verifying': {
     valid: { ...task, payload: { node_id: 'n1' } },
@@ -582,6 +659,119 @@ describe('事件 schema', () => {
     expect(r.ok && r.data.type === 'task.created' && r.data.payload.contract.kind).toBe('managed')
   })
 
+  test('task.created 可带固定的约定副本', () => {
+    const created = (payload: Record<string, unknown>) =>
+      ledgerEvent.safeParse(envelope('task.created', { ...task, payload }))
+    const r = created({ contract: deliveryContract, deliverable: pinned })
+    if (!r.success) throw new Error(r.error.message)
+    expect(r.data.type === 'task.created' && 'deliverable' in r.data.payload).toBe(true)
+    expect((r.data.payload as { deliverable?: unknown }).deliverable).toEqual(pinned)
+    // 版本必须是 16 位十六进制，副本里的约定按 strict 全文校验。
+    expect(
+      created({ contract: deliveryContract, deliverable: { ...pinned, version: 'v1' } }).success,
+    ).toBe(false)
+    expect(
+      created({
+        contract: deliveryContract,
+        deliverable: { ...pinned, spec: { ...spec, extra: 1 } },
+      }).success,
+    ).toBe(false)
+  })
+
+  test('交付事件的载荷：领取、提交键、检查结果与决定', () => {
+    const parse = (type: EventType, payload: Record<string, unknown>) =>
+      ledgerEvent.safeParse(envelope(type, { ...task, actor: 'user', payload }))
+    const claimed = samples['task.claimed'].valid.payload as Record<string, unknown>
+    // 凭据本期只有 { kind: user }；截止时间是时间或 null，不能省略。
+    expect(parse('task.claimed', { ...claimed, credential: { kind: 'role' } }).success).toBe(false)
+    expect(parse('task.claimed', { ...claimed, due_at: undefined }).success).toBe(false)
+    expect(parse('task.claimed', { ...claimed, due_at: ts }).success).toBe(true)
+    expect(parse('task.claimed', { ...claimed, extra: 1 }).success).toBe(false)
+    // 提交键两类分开编码；摘要是 64 位小写十六进制。
+    expect(parse('task.submitted', { ...submitted, submit_key: `k:${sha}` }).success).toBe(true)
+    expect(parse('task.submitted', { ...submitted, submit_key: sha }).success).toBe(false)
+    expect(parse('task.submitted', { ...submitted, digest: 'A'.repeat(64) }).success).toBe(false)
+    expect(parse('task.submitted', { ...submitted, summary: '' }).success).toBe(false)
+    expect(parse('task.submitted', { ...submitted, summary: 'x'.repeat(2001) }).success).toBe(false)
+    expect(parse('task.submitted', { ...submitted, deliverable_version: 'v1' }).success).toBe(false)
+    expect(
+      parse('task.submitted', {
+        ...submitted,
+        fields: [{ name: 'evidence', type: 'evidence', refs: [{ kind: 'path', ref: '/etc' }] }],
+      }).success,
+    ).toBe(false)
+    // 只有 intake 会不通过，只有 review 会要人看。
+    const review = checkResults[1] as Record<string, unknown>
+    expect(
+      parse('task.checked', {
+        submission_id,
+        results: [{ ...review, outcome: 'fail', problems: [] }],
+      }).success,
+    ).toBe(false)
+    expect(
+      parse('task.checked', {
+        submission_id,
+        results: [
+          {
+            index: 0,
+            checker: 'required_fields',
+            phase: 'intake',
+            outcome: 'needs_human',
+            prompt: 'x',
+          },
+        ],
+      }).success,
+    ).toBe(false)
+    expect(
+      parse('task.checked', {
+        submission_id,
+        results: Array.from({ length: 11 }, (_, index) => ({ ...review, index })),
+      }).success,
+    ).toBe(false)
+    expect(parse('task.accepted', { submission_id, self_confirmed: true }).success).toBe(true)
+    expect(
+      parse('task.accepted', { submission_id, self_confirmed: true, note: 'x'.repeat(2001) })
+        .success,
+    ).toBe(false)
+    expect(parse('task.returned', { submission_id: 'bad', reason: '缺项' }).success).toBe(false)
+    expect(parse('task.returned', { submission_id, reason: 'x'.repeat(2001) }).success).toBe(false)
+  })
+
+  test('交付任务允许的事件名单只含作用域为 task 的事件', () => {
+    expect([...DELIVERY_ONLY_EVENT_TYPES]).toEqual([
+      'task.claimed',
+      'task.submitted',
+      'task.checked',
+      'task.accepted',
+      'task.returned',
+    ])
+    expect([...DELIVERY_TASK_EVENT_TYPES].sort() as string[]).toEqual(
+      [
+        ...DELIVERY_ONLY_EVENT_TYPES,
+        'task.blocked',
+        'task.replied',
+        'task.unblocked',
+        'task.failed',
+        'task.cancelled',
+        'task.requeued',
+      ].sort(),
+    )
+    for (const type of DELIVERY_TASK_EVENT_TYPES) expect(EVENT_SCOPES[type]).toBe('task')
+    // 带任务编号但作用域为 none 的收件箱事件不在名单里，store 不按种类拦它们。
+    expect(EVENT_SCOPES['inbox.item_created']).toBe('none')
+    expect(EVENT_SCOPES['inbox.item_closed']).toBe('none')
+    expect(DELIVERY_TASK_EVENT_TYPES as readonly string[]).not.toContain('inbox.item_created')
+    // 托管派工专用的事件不在名单里。
+    for (const type of [
+      'task.started',
+      'lease.granted',
+      'task.verifying',
+      'task.done',
+      'task.reported',
+    ])
+      expect(DELIVERY_TASK_EVENT_TYPES as readonly string[]).not.toContain(type)
+  })
+
   test('parse 辅助函数返回 invalid_event', () => {
     const r = parseLedgerEventDraft({ type: 'task.done', actor: 'hub', payload: {} })
     expect(r.ok).toBe(false)
@@ -602,6 +792,12 @@ describe('事件触发的状态转换', () => {
     'task.started': [['queued', 'running']],
     'task.attempt_ended': TASK_STATUSES.map((status) => [status, status]),
     'lease.granted': [['running', 'running']],
+    // 交付任务（add-delivery-tasks D9）。
+    'task.claimed': [['queued', 'running']],
+    'task.submitted': [['running', 'verifying']],
+    'task.checked': [['verifying', 'verifying']],
+    'task.accepted': [['verifying', 'done']],
+    'task.returned': [['verifying', 'running']],
     'task.reported': [['running', 'running']],
     'task.report_consumed': [
       ['running', 'running'],
@@ -717,6 +913,26 @@ describe('事件触发的状态转换', () => {
       expect(r.ok).toBe(false)
       if (!r.ok) expect(r.error.code).toBe('invalid_transition')
     }
+  })
+
+  test('verifying → running 只能由 task.returned 触发', () => {
+    for (const type of EVENT_TYPES.filter(isTaskEventType)) {
+      const r = checkTaskEvent('verifying', {
+        type,
+        payload: payloadFor(type, 'verifying'),
+      } as never)
+      if (r.ok && r.data === 'running') expect(type).toBe('task.returned')
+    }
+    expect(
+      checkTaskEvent('verifying', {
+        type: 'task.returned',
+        payload: { submission_id, reason: '缺少价格一栏' },
+      }),
+    ).toEqual({ ok: true, data: 'running' })
+    // 托管任务验收中报失败照常（交付任务的拒绝在 store 按种类判断）。
+    expect(
+      checkTaskEvent('verifying', { type: 'task.failed', payload: { message: '放弃' } } as never),
+    ).toEqual({ ok: true, data: 'failed' })
   })
 
   test('已完成的任务不能再运行（task-ledger 场景）', () => {

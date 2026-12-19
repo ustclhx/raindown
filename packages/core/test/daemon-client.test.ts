@@ -142,6 +142,7 @@ async function taskClient(events: unknown[]) {
           },
           events,
           replies: [],
+          delivery: null,
         },
       }),
   })

@@ -1,108 +1,231 @@
 {
   "$id": "https://raindown.local/schemas/protocol/tasks-report.request.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "type": "object",
-  "properties": {
-    "status": {
-      "type": "string",
-      "enum": [
-        "progress",
-        "question",
-        "ready",
-        "blocked",
-        "failed",
-        "dropped"
-      ]
-    },
-    "summary": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 8192
-    },
-    "question": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 8192
-    },
-    "options": {
-      "minItems": 2,
-      "maxItems": 8,
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "label": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "description": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 8192
-          }
-        },
-        "required": [
-          "label",
-          "description"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "recommended": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 100
-    },
-    "deliverables": {
-      "minItems": 1,
-      "maxItems": 5,
-      "type": "array",
-      "items": {
-        "type": "string",
-        "maxLength": 2048,
-        "format": "uri"
-      }
-    },
-    "missing": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 8192
-    },
-    "tried": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 8192
-    },
-    "reason": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 8192
-    },
-    "handback": {
+  "anyOf": [
+    {
       "type": "object",
       "properties": {
-        "pr_event_seq": {
-          "type": "integer",
-          "exclusiveMinimum": 0,
-          "maximum": 9007199254740991
+        "status": {
+          "type": "string",
+          "enum": [
+            "progress",
+            "question",
+            "ready",
+            "blocked",
+            "failed",
+            "dropped"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "options": {
+          "minItems": 2,
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8192
+              }
+            },
+            "required": [
+              "label",
+              "description"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "recommended": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "deliverables": {
+          "minItems": 1,
+          "maxItems": 5,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 2048,
+            "format": "uri"
+          }
+        },
+        "missing": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "tried": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
         },
         "reason": {
           "type": "string",
           "minLength": 1,
           "maxLength": 8192
+        },
+        "handback": {
+          "type": "object",
+          "properties": {
+            "pr_event_seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8192
+            }
+          },
+          "required": [
+            "pr_event_seq",
+            "reason"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
-        "pr_event_seq",
-        "reason"
+        "status",
+        "summary"
       ],
       "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "claim_id": {
+          "type": "string",
+          "pattern": "^c-[0-9a-f]{16}$",
+          "description": "领取编号，由中枢在领取时生成"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "progress",
+            "question",
+            "ready",
+            "blocked",
+            "failed",
+            "dropped"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "ready 时是结论；其他状态是一句话说明"
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "options": {
+          "minItems": 2,
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8192
+              }
+            },
+            "required": [
+              "label",
+              "description"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "recommended": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "description": "结果单字段：键是约定里的字段名"
+        },
+        "idempotency_key": {
+          "description": "交结果的幂等键；同一领取下同键同内容返回原回执，同键不同内容报冲突",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "missing": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "tried": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "deliverables": {
+          "description": "交付任务不接受，改用结果单字段 fields",
+          "not": {}
+        },
+        "handback": {
+          "description": "交付任务不接受，改用结果单字段 fields",
+          "not": {}
+        }
+      },
+      "required": [
+        "claim_id",
+        "status",
+        "summary"
+      ],
+      "additionalProperties": false,
+      "title": "Delivery task report",
+      "description": "交付任务的结果单、提问、卡住与失败"
     }
-  },
-  "required": [
-    "status",
-    "summary"
-  ],
-  "additionalProperties": false
+  ]
 }
