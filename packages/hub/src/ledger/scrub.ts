@@ -205,6 +205,23 @@ export const knownSecretMatcher = (extra?: (text: string) => string) => {
 }
 
 /**
+ * 交付任务的自由文本（D10）与它们的 schema 一样按 Unicode 码点限长：按 UTF-16 单元截断会把
+ * 合法的表情、生僻字文本截短，还可能切断一个字符。
+ */
+const CODE_POINT_LIMITED: ReadonlySet<string> = new Set([
+  'task.submitted',
+  'task.returned',
+  'task.accepted',
+])
+
+/** 按码点截到 max 个字符以内（不切断字符）；未超限时原样返回。 */
+export function clipCodePoints(text: string, max: number): string {
+  if (text.length <= max) return text
+  const points = Array.from(text)
+  return points.length <= max ? text : points.slice(0, max).join('')
+}
+
+/**
  * 返回脱敏后的载荷：先对全部字符串做名单替换（本账本的 extra 名单 + core 中注册的名单），
  * 再对该事件类型的自由文本字段做正则兜底。
  */
@@ -227,7 +244,9 @@ export function scrubPayload(
         ? (s) => clipText(sanitizeText(s, PROTOCOL_MESSAGE_MAX), 2000)
         : max === undefined
           ? redactSecrets
-          : (s) => clipText(redactSecrets(clipText(s, max)), max),
+          : CODE_POINT_LIMITED.has(type)
+            ? (s) => clipCodePoints(redactSecrets(clipCodePoints(s, max)), max)
+            : (s) => clipText(redactSecrets(clipText(s, max)), max),
     )
   }
   return out

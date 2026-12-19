@@ -845,6 +845,43 @@ describe('脱敏', () => {
     expect(JSON.stringify(store.taskSubmissions('t_d'))).not.toContain(SECRET)
   })
 
+  test('合法、无密钥的长文本原样入账：按码点限长，4000 个表情的文本字段与 2000 个表情的结论不被截短', async () => {
+    const { store } = await ledger()
+    const d = claimed(store)
+    const s = d['task.submitted']
+    const text = '😀'.repeat(4000)
+    const summary = '𠀀'.repeat(2000)
+    must(
+      store.appendMany(
+        [
+          {
+            ...s,
+            payload: {
+              ...s.payload,
+              summary,
+              fields: [{ name: 'output', type: 'text', text }, ...s.payload.fields.slice(1)],
+            },
+          },
+          d['task.checked'],
+        ],
+        { actor: 'user', actors: ['user', 'hub'] },
+      ),
+    )
+    const reason = '😀'.repeat(2000)
+    must(
+      store.append(
+        { ...d['task.returned'], payload: { ...d['task.returned'].payload, reason } },
+        user,
+      ),
+    )
+    const [sub] = store.taskSubmissions('t_d')
+    expect(sub?.summary).toBe(summary)
+    expect(sub?.fields[0]).toEqual({ name: 'output', type: 'text', text })
+    expect(sub?.decision?.text).toBe(reason)
+    const submitted = store.taskEvents('t_d').find((e) => e.type === 'task.submitted')
+    expect(submitted?.type === 'task.submitted' && submitted.payload.summary).toBe(summary)
+  })
+
   test('约定副本里出现已登记值时，名单替换改动了副本，版本对不上而被拒', async () => {
     const names = new SecretRedactor()
     names.add('secrets.demo', SECRET)
