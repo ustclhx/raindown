@@ -130,7 +130,8 @@ describe('策略配置', () => {
       'raindown.*',
       'task.create',
     ])
-    for (const tool of ['mcp__flow__task_create', 'mcp__raindown__task_create']) {
+    // 配置保留改名前的原文；托管建任务工具改名为 task_create_managed 后，旧名限制照常生效（D0）。
+    for (const tool of ['mcp__flow__task_create_managed', 'mcp__raindown__task_create_managed']) {
       expect(decide(loaded.rules, { ...request, actions: classifyAction({ tool }) }).level).toBe(
         'notify',
       )
@@ -159,12 +160,108 @@ describe('策略配置', () => {
     expect(loaded.rules[0]?.legacy_tool_action).toBe(legacy)
     const result = decide(loaded.rules, {
       scope: { workspace: 'ws/xuanxue-saas', role: 'supervisor' },
-      actions: classifyAction({ tool: 'mcp__raindown__task_create' }),
+      actions: classifyAction({ tool: 'mcp__raindown__task_create_managed' }),
     })
     expect(result.level).toBe(level)
     expect(result.actions.find(({ action }) => action.startsWith('tool:'))?.level).toBe(
       legacy ? 'notify' : 'skipped',
     )
+  })
+
+  describe('托管建任务工具改名后旧名限制继续生效（D0）', () => {
+    const managed = classifyAction({ tool: 'mcp__raindown__task_create_managed' })
+    const load = async (rules: PolicyRule[]) => {
+      const root = home()
+      writeText(join(root, 'config/policies.yaml'), stringify(rules))
+      return data(await loadPoliciesConfig(root))
+    }
+
+    test('旧名 notify 加同角色 task.create 精确 auto：改名前后都是 notify', async () => {
+      const loaded = await load([
+        rule('dev', 'task.create', 'auto'),
+        rule('dev', 'tool:mcp__flow__task_create', 'notify'),
+      ])
+      // 规则索引与迁移警告不变，配置不被改写成新工具名。
+      expect(
+        loaded.rules.map(({ rule_index, rule, legacy_tool_action }) => [
+          rule_index,
+          rule.action,
+          legacy_tool_action,
+        ]),
+      ).toEqual([
+        [0, 'task.create', undefined],
+        [1, 'tool:mcp__raindown__task_create', true],
+      ])
+      expect(loaded.warnings).toMatchObject([
+        { rule_index: 1, field: 'action', code: 'legacy_policy_action' },
+      ])
+      const before = decide(loaded.rules, {
+        ...request,
+        actions: ['tool:mcp__raindown__task_create', 'task.create'],
+      })
+      const after = decide(loaded.rules, { ...request, actions: managed })
+      expect(before.level).toBe('notify')
+      expect(after.level).toBe('notify')
+      expect(after.actions).toMatchObject([
+        {
+          action: 'tool:mcp__raindown__task_create_managed',
+          level: 'notify',
+          matched_rules: [{ rule_index: 1, legacy_tool_action: true }],
+        },
+        { action: 'task.create', level: 'auto', matched_rules: [{ rule_index: 0 }] },
+      ])
+      expect(after.matched_rules.map(({ rule_index }) => rule_index).sort()).toEqual([0, 1])
+      // 别的角色不受 dev 的旧名限制。
+      expect(
+        decide(loaded.rules, {
+          ...request,
+          scope: { ...request.scope, role: 'ops' },
+          actions: managed,
+        }).level,
+      ).toBe('user')
+    })
+
+    test('只有精确 task.create auto：task_create_managed 可自动放行', async () => {
+      const loaded = await load([rule('dev', 'task.create', 'auto')])
+      expect(loaded.warnings).toEqual([])
+      const result = decide(loaded.rules, { ...request, actions: managed })
+      expect(result.level).toBe('auto')
+      expect(result.actions[0]).toMatchObject({ level: 'skipped', matched_rules: [] })
+    })
+
+    test('旧通配限制照旧限制', async () => {
+      const loaded = await load([
+        rule('dev', 'tool:mcp__flow__*', 'draft-approve'),
+        rule('dev', 'task.create', 'auto'),
+      ])
+      expect(loaded.warnings).toMatchObject([{ rule_index: 0, code: 'legacy_policy_action' }])
+      const result = decide(loaded.rules, { ...request, actions: managed })
+      expect(result.level).toBe('draft-approve')
+      expect(result.actions[0]).toMatchObject({
+        level: 'draft-approve',
+        matched_rules: [{ rule_index: 0, legacy_tool_action: true }],
+      })
+    })
+
+    test('旧名只用于限制：自动档位的旧名规则不放行，也不波及其他工具', async () => {
+      const loaded = await load([rule('dev', 'tool:mcp__flow__task_create', 'auto')])
+      // 改名前这条旧名 auto 规则在有具体动作时同样不起作用。
+      expect(decide(loaded.rules, { ...request, actions: managed }).level).toBe('user')
+      const notify = await load([
+        rule('dev', 'tool:mcp__flow__task_create', 'notify'),
+        rule('dev', 'task.cancel', 'auto'),
+      ])
+      expect(
+        decide(notify.rules, {
+          ...request,
+          actions: classifyAction({ tool: 'mcp__raindown__task_cancel' }),
+        }).level,
+      ).toBe('auto')
+      // 旧工具名不再识别为 task.create：不是别名。
+      expect(classifyAction({ tool: 'mcp__raindown__task_create' })).toEqual([
+        'tool:mcp__raindown__task_create',
+      ])
+    })
   })
 
   test('旧名通配规则安全规范化，歧义前缀保留原文并警告', async () => {
@@ -791,9 +888,9 @@ describe('受保护的工具与配置写入（PR #29 审查的对抗用例）', 
     [rule('ws/xuanxue-saas', '*')],
   ]
 
-  test('mcp__raindown__task_create：识别为 task.create，tool:* 不能放行；显式 task.create 规则可以', () => {
-    const req = { tool: 'mcp__raindown__task_create' }
-    expect(classifyAction(req)).toEqual(['tool:mcp__raindown__task_create', 'task.create'])
+  test('mcp__raindown__task_create_managed：识别为 task.create，tool:* 不能放行；显式 task.create 规则可以', () => {
+    const req = { tool: 'mcp__raindown__task_create_managed' }
+    expect(classifyAction(req)).toEqual(['tool:mcp__raindown__task_create_managed', 'task.create'])
     for (const rules of [...WILDCARDS, [rule('dev', 'tool:mcp__*')], [rule('*', 'task.create')]]) {
       expect(judge(rules, req).level).not.toMatch(/^auto/)
     }
@@ -801,7 +898,7 @@ describe('受保护的工具与配置写入（PR #29 审查的对抗用例）', 
     expect(judge([rule('dev', 'tool:*')], req).level).toBe('user')
     expect(judge([rule('dev', '*')], req).level).toBe('draft-approve')
     expect(judge([rule('dev', 'task.create')], req).level).toBe('auto')
-    expect(judge([rule('dev', 'tool:mcp__raindown__task_create')], req).level).toBe('user')
+    expect(judge([rule('dev', 'tool:mcp__raindown__task_create_managed')], req).level).toBe('user')
   })
 
   test('其他会扩大权限的 raindown 工具同样识别为具体动作', () => {

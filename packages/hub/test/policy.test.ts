@@ -119,11 +119,50 @@ test('具体规则优先：合同 scope 决定 draft-approve，事件可查询�
 })
 
 test('通配规则不能放行合并；角色与 workspace 的显式规则可自动放行', async () => {
-  const { user, request, policies } = await setup([{ scope: '*', action: '*', level: 'auto' }])
+  const { home, user, task, request, policies } = await setup([
+    { scope: '*', action: '*', level: 'auto' },
+  ])
   const merge = { ...request, command: 'gh pr merge 42' }
   const guarded = must(await user.checkPolicy(merge))
   expect(guarded.level).toBe('draft-approve')
   expect(guarded.actions.find((a) => a.action === 'pr.merge')?.guarded).toBe(true)
+  // 交给用户：节点按判定把任务报为等授权，收件箱随之生成待批条目。
+  const nodeToken = must(await user.issueToken({ actor: 'node:n1' })).secret
+  const node = new HubClient({ home, actor: 'node:n1', token: nodeToken })
+  must(
+    await node.request('nodes-register', {
+      node_id: 'n1',
+      hostname: 'test',
+      version: '0',
+      capabilities: ['executor:fake'],
+    }),
+  )
+  const lease = must(
+    await node.request('leases-acquire', {
+      node_id: 'n1',
+      capabilities: ['executor:fake'],
+      wait_s: 0,
+    }),
+  ).lease
+  if (!lease || lease.task_id !== task.id) throw new Error('未领取到任务的租约')
+  must(
+    await node.request(
+      'leases-renew',
+      {
+        lease_token: lease.lease_token,
+        blocked: { reason: 'awaiting_approval', message: '策略判定为待批：gh pr merge 42' },
+      },
+      lease.lease_id,
+    ),
+  )
+  let items: { task_id?: string | null; reason?: string; state?: string }[] = []
+  for (let i = 0; i < 100 && !items.some((it) => it.task_id === task.id); i++) {
+    items = must(await user.request('inbox-list', {})).items as typeof items
+    if (!items.some((it) => it.task_id === task.id)) await new Promise((r) => setTimeout(r, 20))
+  }
+  expect(items.filter((it) => it.task_id === task.id)).toMatchObject([
+    { reason: 'awaiting_approval', state: 'open' },
+  ])
   for (const scope of ['dev', 'ws/xuanxue-saas']) {
     policies([{ scope, action: 'pr.merge', level: 'auto-report' }])
     expect(must(await user.checkPolicy(merge)).level).toBe('auto-report')

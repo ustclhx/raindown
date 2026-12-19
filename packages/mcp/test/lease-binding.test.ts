@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { operations } from '@raindown/core'
 import { serve } from '../../hub/src/serve.ts'
 import { resolveLeaseMcpOptions } from '../src/server.ts'
-import { callJson, connect } from './helpers.ts'
+import { callJson, connect, initTempHome } from './helpers.ts'
 
 const roots: string[] = []
 const originalTokenFile = process.env.RAINDOWN_LEASE_TOKEN_FILE
@@ -31,7 +31,7 @@ test('任务绑定只列只读知识、本任务详情与上报；隐藏操作�
       'task_show',
     ])
     for (const name of [
-      'task_create',
+      'task_create_managed',
       'task_respond',
       'inbox_act',
       'kb_journal',
@@ -54,6 +54,46 @@ test('任务绑定只列只读知识、本任务详情与上报；隐藏操作�
     }
   } finally {
     await client.close()
+  }
+})
+
+test('worker 写 journal：非派工会话写入记下实际角色；派工会话按名调用被拒、工具列表不变', async () => {
+  const home = await initTempHome('raindown-mcp-journal-')
+  roots.push(join(home, '..'))
+  const reviewer = await connect({ actor: 'reviewer', home })
+  const worker = await connect({
+    actor: 'reviewer',
+    home,
+    binding: { kind: 'task', workspace: 'ws/demo', task: 'task-a' },
+  })
+  try {
+    const written = await callJson(reviewer, 'kb_journal', {
+      text: '审查结论已整理',
+      workspace: 'ws/product-res',
+    })
+    expect(written.isError).toBe(false)
+    const { file } = written.doc.data as { file: string }
+    const text = await readFile(join(home, file), 'utf8')
+    expect(text).toMatch(/^## \d{2}:\d{2}:\d{2} · reviewer · ws\/product-res$/m)
+    expect(text).toContain('审查结论已整理')
+    expect(
+      await callJson(worker, 'kb_journal', { text: '不应写入', workspace: 'ws/demo' }),
+    ).toMatchObject({
+      isError: true,
+      doc: { ok: false, error: { code: 'unknown_tool' } },
+    })
+    expect(await readFile(join(home, file), 'utf8')).toBe(text)
+    expect((await worker.listTools()).tools.map((tool) => tool.name).sort()).toEqual([
+      'event_get',
+      'kb_get',
+      'kb_query',
+      'kb_search',
+      'raindown_report',
+      'task_show',
+    ])
+  } finally {
+    await reviewer.close()
+    await worker.close()
   }
 })
 

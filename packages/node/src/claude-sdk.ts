@@ -30,6 +30,7 @@ import {
   loadWorkspaces,
   normalizeBindingWorkspace,
   ok,
+  RENAMED_RAINDOWN_TOOLS,
   type Result,
   type ReviewOutput,
   type Role,
@@ -152,7 +153,7 @@ export const DEFAULT_APPROVAL_TIMEOUT_MINUTES = 24 * 60
  * 只放行读知识库、写 journal / capture、提交提案（提案仍需用户接受）和只读查看任务：
  * 这些操作都落在 AI 写入边界之内，不会让 worker 获得比自身角色更大的权限。
  * 其余工具一律走 canUseTool 审批，尤其是：
- * - `task_create`：只读的 reviewer 可以借此创建一个 `role: dev`（codex-orca + danger-full-access）的任务，等于提权；
+ * - `task_create_managed`：只读的 reviewer 可以借此创建一个 `role: dev`（codex-orca + danger-full-access）的任务，等于提权；
  * - `task_cancel`、`task_reply`：可以干预其他任务（包括替用户答复审批）；
  * - `kb_proposals_accept` / `reject`、`resource_transfer`：属于用户的决定；
  * - 以后新增的 raindown 工具：默认不在清单里，需要审批，评估后再加入。
@@ -195,7 +196,7 @@ const WORKER_REPORT_CONVENTION =
  * `ask_user`、`task_propose`、`decision_review` 只产生等待用户处理的内容；`patrol_report` 只写 journal 与
  * Digest 条目（中枢只接受巡检唤醒，D13）；`task_respond` 的权限由中枢按
  * D15 核对（不再经策略审批，否则会自我阻塞）。其他角色不放行它们（readRoleMayUse 也不认），
- * `task_create`、`pr_merge_request` 对 supervisor 仍走策略。
+ * `task_create_managed`、`pr_merge_request` 对 supervisor 仍走策略。
  */
 export const SUPERVISOR_MCP_AUTO_ALLOWED = [
   'ask_user',
@@ -218,6 +219,20 @@ export const RAINDOWN_MCP_TOOL_PREFIX = CORE_RAINDOWN_MCP_TOOL_PREFIX
  */
 export const READ_ROLE_TOOLS = ['Read', 'Grep', 'Glob', 'ToolSearch', 'WaitForMcpServers'] as const
 export const STRUCTURED_OUTPUT_TOOL = 'StructuredOutput'
+
+/**
+ * 角色按改名前的工具名精确禁用时（D0），在内存里补上新名，保留原项、去重；不写回角色文件。
+ * 只补禁用，允许名单不做这种对应。
+ */
+export function withRenamedDisallowed(disallowed: readonly string[]): string[] {
+  const out = [...disallowed]
+  for (const [name, former] of Object.entries(RENAMED_RAINDOWN_TOOLS)) {
+    const renamed = `${RAINDOWN_MCP_TOOL_PREFIX}${name}`
+    if (out.includes(`${RAINDOWN_MCP_TOOL_PREFIX}${former}`) && !out.includes(renamed))
+      out.push(renamed)
+  }
+  return out
+}
 
 /** 只读角色能否使用该工具：白名单内置工具、结构化输出（已配置时）与自动放行的 Raindown MCP 工具。 */
 export function readRoleMayUse(
@@ -1562,7 +1577,7 @@ interface BuildOptionsInput {
 export function buildOptions(i: BuildOptionsInput): Options & { model: string } {
   const [command = 'raindown', ...prefix] = i.raindownCommand
   const sup = i.supervisor
-  // supervisor 会话：MCP 绑定 workspace 与唤醒任务（写类只作用于该 workspace、task_create 自动填 parent），
+  // supervisor 会话：MCP 绑定 workspace 与唤醒任务（写类只作用于该 workspace、task_create_managed 自动填 parent），
   // MCP 进程经 RAINDOWN_HUB_TOKEN_FILE 读取唤醒 token：token 不进 argv（--mcp-config）与任何 env（D6）。
   const raindownMcp: McpStdioServerConfig = {
     type: 'stdio',
@@ -1680,7 +1695,7 @@ export function buildOptions(i: BuildOptionsInput): Options & { model: string } 
     ...(lockedDown ? { tools: [...READ_ROLE_TOOLS] } : {}),
     ...(i.outputFormat ? { outputFormat: i.outputFormat } : {}),
     allowedTools,
-    disallowedTools: i.perms.disallowedTools,
+    disallowedTools: withRenamedDisallowed(i.perms.disallowedTools),
     // 外层 seatbelt（4.4）：包裹 Claude Code 原生进程；bash 沙箱在外层 seatbelt 内嵌套会失败（退出码 71），
     // 用 sandbox 选项（flag settings 层）强制关闭，覆盖 project / user 设置中的 sandbox.enabled。
     ...(i.seatbelt

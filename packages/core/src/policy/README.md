@@ -104,7 +104,7 @@ core 不访问文件系统或解析符号链接；节点在预检前对每个路
 最近的已存在祖先目录做 realpath 再拼回其余部分），原路径与解析后的路径都送去判定。
 
 raindown MCP 工具（`mcp__raindown__<操作名>`）中会扩大权限或替用户做决定的操作额外识别为具体
-动作（`RAINDOWN_TOOL_ACTIONS`）：`task_create` → `task.create`、`task_cancel` → `task.cancel`、`task_retry` → `task.retry`、
+动作（`RAINDOWN_TOOL_ACTIONS`）：`task_create_managed` → `task.create`、`task_cancel` → `task.cancel`、`task_retry` → `task.retry`、
 `task_reply` → `task.reply`、`task_respond` → `task.respond`、`kb_proposals_accept` / `kb_proposals_reject` → `proposal.decide`、
 `resource_transfer` → `resource.transfer`。Bash 调 raindown CLI 时识别为同样的动作
 （`raindown task create|cancel|retry|reply|respond`、`raindown kb proposals accept|reject`、`raindown resource transfer`）；

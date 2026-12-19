@@ -301,12 +301,12 @@ failed 引用走 task.failed。报告的自由文本原因保留在 `result.repo
 如果只读的 reviewer / triage 能创建 `role: dev` 的任务，就等于借 dev 提权。所以中枢在**创建任务时**按身份校验角色：
 
 - `user` 永远可以创建任何角色的任务，`creatable_by` 不影响 user；中枢也沿用原来的做法，不替 user 校验角色是否存在
-  （`raindown task create` 与 MCP 的 `task_create` 在本机先查角色，未定义时返回 `unknown_role`）。
+  （`raindown task create` 与 MCP 的 `task_create_managed` 在本机先查角色，未定义时返回 `unknown_role`）。
 - 其他身份（实际能到达这个接口的是 user token 降级的 AI 身份）：角色必须已定义且加载成功，否则 422 `unknown_role`
   （语法或字段有错、未能加载的角色文件同样视为未定义，`raindown doctor` 会报出错误）；身份必须匹配该角色的 `creatable_by`，
   否则 403 `role_not_allowed`，信息中写明角色与身份，`details` 为 `{ field: "role", role, actor }`。拒绝时不产生事件。
 - `creatable_by` 缺省或为 `[]`：只有 user 可以创建（默认拒绝 AI 与节点）。
-- 用户在收件箱批准 AI 的 `task_create`（策略审批）不能覆盖 `creatable_by`；身份不匹配时，中枢仍返回 `role_not_allowed`。
+- 用户在收件箱批准 AI 的 `task_create_managed`（策略审批）不能覆盖 `creatable_by`；身份不匹配时，中枢仍返回 `role_not_allowed`。
 - 模式：精确值（`reviewer`、`agent:claude`、`remote:grok`、`node:n-abc`，区分大小写），`<前缀>:*`（`node:*`、`remote:*`，
   匹配以 `<前缀>:` 开头且后面非空的身份），以及 `*`（任意身份）。写在列表中的 `user` 没有额外作用。
 - 校验在幂等键查找之前：被拒绝的身份不能凭幂等键拿到已有任务。

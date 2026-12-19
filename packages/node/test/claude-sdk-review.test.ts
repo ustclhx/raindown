@@ -675,7 +675,7 @@ describe('只读角色由执行器强制（5.7）', () => {
           'Write',
           'WebFetch',
           'Agent',
-          'mcp__raindown__task_create',
+          'mcp__raindown__task_create_managed',
           'mcp__raindown__task_reply',
           'mcp__other__x',
           'StructuredOutput',
@@ -707,7 +707,12 @@ describe('只读角色由执行器强制（5.7）', () => {
       prompt: '只读',
       permissions: {
         setting_sources: [],
-        allowedTools: ['Read', 'Grep(src/**)', 'mcp__raindown__task_create', 'mcp__other__write'],
+        allowedTools: [
+          'Read',
+          'Grep(src/**)',
+          'mcp__raindown__task_create_managed',
+          'mcp__other__write',
+        ],
         disallowedTools: ['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'],
       },
     }
@@ -716,7 +721,7 @@ describe('只读角色由执行器强制（5.7）', () => {
       r,
       async function* (io) {
         for (const [tool, mcp] of [
-          ['mcp__raindown__task_create', { name: 'raindown', source: 'dynamic' }],
+          ['mcp__raindown__task_create_managed', { name: 'raindown', source: 'dynamic' }],
           ['mcp__other__write', { name: 'other', source: 'project' }],
           ['mcp__raindown__kb_search', { name: 'raindown', source: 'dynamic' }],
           ['Bash', undefined],
@@ -737,12 +742,12 @@ describe('只读角色由执行器强制（5.7）', () => {
     const o = calls[0]
     expect(o?.allowedTools).toContain('Read')
     expect(o?.allowedTools).toContain('Grep(src/**)')
-    expect(o?.allowedTools).not.toContain('mcp__raindown__task_create')
+    expect(o?.allowedTools).not.toContain('mcp__raindown__task_create_managed')
     expect(o?.allowedTools).not.toContain('mcp__other__write')
     expect(o?.strictMcpConfig).toBe(true)
     expect(o?.env?.ENABLE_CLAUDEAI_MCP_SERVERS).toBe('false')
     expect(decisions).toEqual({
-      mcp__raindown__task_create: 'deny',
+      mcp__raindown__task_create_managed: 'deny',
       mcp__other__write: 'deny',
       mcp__raindown__kb_search: 'pass',
       Bash: 'deny',
@@ -784,7 +789,7 @@ describe('只读角色由执行器强制（5.7）', () => {
     expect(
       readRoleMayUse('mcp__raindown__kb_search', false, { name: 'raindown', source: 'project' }),
     ).toBe(false)
-    expect(readRoleMayUse('mcp__raindown__task_create', false)).toBe(false)
+    expect(readRoleMayUse('mcp__raindown__task_create_managed', false)).toBe(false)
     expect(readRoleMayUse('Bash', true)).toBe(false)
   })
 })

@@ -239,7 +239,7 @@ export const supervisorReportCommand = defineCommand<SupervisorReportData>({
             )
           : '  没有卡住记录',
         '',
-        `observe 下未执行的自主动作：${w.observed_actions.total}（task_create ${w.observed_actions.task_create}，task_propose ${w.observed_actions.task_propose}，pr_merge_request ${w.observed_actions.pr_merge_request}）`,
+        `observe 下未执行的自主动作：${w.observed_actions.total}（建托管任务 ${w.observed_actions.task_create}，task_propose ${w.observed_actions.task_propose}，pr_merge_request ${w.observed_actions.pr_merge_request}）`,
       )
     }
     return out.join('\n')

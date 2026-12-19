@@ -7,7 +7,7 @@ import type { OpBinding, Operation } from './operation.ts'
  *
  * `raindown mcp --workspace <ws> --task <id>` 启动的会话：
  * - 写类操作只能作用于绑定的 workspace，否则 `workspace_mismatch`（各操作的 `bind` 负责）；
- * - `task_create` 未写 `parent` 时自动以绑定的任务为 parent（MCP 填写，中枢不代填）；
+ * - `task_create_managed` 未写 `parent` 时自动以绑定的任务为 parent（MCP 填写，中枢不代填）；
  * - reply 唤醒（`replyOnly`）只放行只读操作与 `replyAllowed` 的操作，其余 `reply_only_wake`。
  *
  * 这里只是本地预检：经中枢的写由中枢按唤醒绑定 token 独立校验；本地执行的 `kb_journal`

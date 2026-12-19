@@ -65,7 +65,7 @@ CI 设置 `RAINDOWN_REQUIRE_SOPS_TESTS=1`，未安装 sops 时直接失败，防
   3. 中枢日志：`redactingLogger` 包装所有 logger（消息、details、Error）；
   4. HTTP 500 错误信息；
   5. 渠道外发（任务 4.1）：调用 `redactSecrets` 即同时得到名单与正则脱敏。
-- **创建任务时的检查**：中枢 `POST /v1/tasks` 与 `task_create` 操作都用 `checkContractSecrets`
+- **创建任务时的检查**：中枢 `POST /v1/tasks` 与 `task_create_managed` 操作都用 `checkContractSecrets`
   检查合同，命中**高置信度**规则（ghp_/gho_/github_pat_、sk-ant-、AKIA、xoxb-/xoxp-、glpat-、
   npm_、hf_、fht_、JWT、完整的 PEM 私钥块）时拒绝创建，返回 `secret_suspected`（400），提示改用
   `secret://` 引用；错误信息只含字段路径与规则 id。assignment、cli-flag、url-credentials、bearer

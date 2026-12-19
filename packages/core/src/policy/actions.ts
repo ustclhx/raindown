@@ -55,8 +55,15 @@ export const normalizePolicyAction = (action: string): string =>
 /** 不完整的旧工具名前缀不能安全改写，仍须提示用户检查通配规则。 */
 export const hasLegacyPolicyAction = (action: string): boolean =>
   /^flow(?:[.*]|$)/.test(action) || /^(?:tool:)?mcp__(?:flow(?:__|\*|$)|flo\*|fl\*)/.test(action)
+/**
+ * 改过名的 raindown MCP 操作：新名 → 改名前的名字（add-delivery-tasks D0）。只用于让使用者按旧名写的
+ * 限制继续约束新工具（策略旧名规则、角色的 disallowedTools）；不是可调用的别名，也不能用于放行。
+ */
+export const RENAMED_RAINDOWN_TOOLS: Readonly<Record<string, string>> = {
+  task_create_managed: 'task_create',
+}
 export const RAINDOWN_TOOL_ACTIONS: Readonly<Record<string, string>> = {
-  task_create: 'task.create',
+  task_create_managed: 'task.create',
   task_cancel: 'task.cancel',
   task_retry: 'task.retry',
   task_reply: 'task.reply',

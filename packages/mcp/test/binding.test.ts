@@ -93,7 +93,7 @@ describe('绑定参数', () => {
   })
 })
 
-describe('task_create', () => {
+describe('task_create_managed', () => {
   test('绑定 --task t-1 的会话未写 parent：请求以 parent: t-1 发送', async () => {
     const h = await home()
     const requests = await recordingHub(h)
@@ -102,7 +102,7 @@ describe('task_create', () => {
       home: h,
       binding: { workspace: 'ws/product-res', task: 't-1' },
     })
-    await callJson(client, 'task_create', contract())
+    await callJson(client, 'task_create_managed', contract())
     expect(requests).toHaveLength(1)
     expect(requests[0]).toMatchObject({ method: 'POST', url: '/v1/tasks' })
     expect(parentOf(requests)).toBe('t-1')
@@ -116,7 +116,7 @@ describe('task_create', () => {
       home: h,
       binding: { workspace: 'ws/product-res', task: 't-1' },
     })
-    await callJson(client, 'task_create', contract({ parent: 't-9' }))
+    await callJson(client, 'task_create_managed', contract({ parent: 't-9' }))
     expect(parentOf(requests)).toBe('t-9')
   })
 
@@ -130,7 +130,7 @@ describe('task_create', () => {
     })
     const { isError, doc } = await callJson(
       client,
-      'task_create',
+      'task_create_managed',
       contract({ workspace: 'ws/xuanxue-saas' }),
     )
     expect(isError).toBe(true)
@@ -142,8 +142,25 @@ describe('task_create', () => {
     const h = await home()
     const requests = await recordingHub(h)
     const client = await connect({ actor: 'reviewer', home: h })
-    await callJson(client, 'task_create', contract())
+    await callJson(client, 'task_create_managed', contract())
     expect(parentOf(requests)).toBeUndefined()
+  })
+
+  test('改名前的 task_create 不再存在：不列出，调用返回 unknown_tool，不发请求（D0）', async () => {
+    const h = await home()
+    const requests = await recordingHub(h)
+    const client = await connect({
+      actor: 'supervisor',
+      home: h,
+      binding: { workspace: 'ws/product-res', task: 't-1' },
+    })
+    const names = (await client.listTools()).tools.map((t) => t.name)
+    expect(names).toContain('task_create_managed')
+    expect(names).not.toContain('task_create')
+    const { isError, doc } = await callJson(client, 'task_create', contract())
+    expect(isError).toBe(true)
+    expect(doc).toMatchObject({ ok: false, error: { code: 'unknown_tool' } })
+    expect(requests).toHaveLength(0)
   })
 })
 
@@ -237,7 +254,7 @@ describe('reply 唤醒（--reply-only）', () => {
     for (const [name, args] of [
       ['kb_journal', { text: 'x' }],
       ['capture', { text: 'x' }],
-      ['task_create', contract()],
+      ['task_create_managed', contract()],
       ['brief_update', { workspace: 'ws/product-res', text: 'x', base_hash: '0'.repeat(64) }],
     ] as const) {
       const { doc } = await callJson(client, name, args)
@@ -283,10 +300,10 @@ describe('RAINDOWN_HUB_TOKEN_FILE（add-m1-supervisor D6）', () => {
       process.env.RAINDOWN_HUB_TOKEN_FILE = file
       process.env.RAINDOWN_HUB_TOKEN = 'e'.repeat(43)
       const client = await connect({ actor: 'supervisor', home: h })
-      await callJson(client, 'task_create', contract())
+      await callJson(client, 'task_create_managed', contract())
       expect(requests.at(-1)?.auth).toBe(`Bearer ${'f'.repeat(43)}`)
       rmSync(file)
-      const { doc } = await callJson(client, 'task_create', contract())
+      const { doc } = await callJson(client, 'task_create_managed', contract())
       expect(doc).toMatchObject({ ok: false, error: { code: 'token_file_missing' } })
       expect(requests).toHaveLength(1)
     } finally {

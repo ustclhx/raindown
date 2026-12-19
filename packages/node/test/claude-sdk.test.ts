@@ -18,7 +18,9 @@ import type {
   SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk'
 import {
+  classifyAction,
   type DeliveredReply,
+  decide,
   ok,
   operations,
   type Result,
@@ -511,7 +513,12 @@ describe('注入 Raindown MCP', () => {
     // 不再整体放行 raindown 服务；创建、取消任务等不在清单里。
     expect(allowed).not.toContain('mcp__raindown')
     expect(allowed).not.toContain('mcp__raindown__event_get')
-    for (const tool of ['task_create', 'task_cancel', 'task_reply', 'kb_proposals_accept']) {
+    for (const tool of [
+      'task_create_managed',
+      'task_cancel',
+      'task_reply',
+      'kb_proposals_accept',
+    ]) {
       expect(allowed).not.toContain(`mcp__raindown__${tool}`)
     }
   })
@@ -552,7 +559,7 @@ describe('注入 Raindown MCP', () => {
       expect(RAINDOWN_MCP_AUTO_ALLOWED as readonly string[]).not.toContain(n)
       expect(readRoleMayUse(`mcp__raindown__${n}`, false)).toBe(false)
     }
-    for (const n of ['task_create', 'pr_merge_request']) {
+    for (const n of ['task_create_managed', 'pr_merge_request']) {
       // 4.8：pr_merge_request 已是真实工具，但不自动放行，supervisor 调用时仍走策略审批。
       expect(names.has(n)).toBe(true)
       expect(RAINDOWN_MCP_AUTO_ALLOWED as readonly string[]).not.toContain(n)
@@ -560,21 +567,46 @@ describe('注入 Raindown MCP', () => {
     }
   })
 
-  test('worker 创建任务需要审批：task_create 进 canUseTool，批准前不创建', async () => {
+  test('worker 创建任务需要审批：task_create_managed 进 canUseTool，批准前不创建', async () => {
+    // 走执行器自己的 canUseTool（不替换审批回调），核对批准前账本里没有新任务。
     const { b, state, create } = await sdkBench(async function* (io) {
       await io.nextUser()
-      const r = await io.ask('mcp__raindown__task_create', { role: 'dev', goal: '改 main' })
+      const r = await io.ask('mcp__raindown__task_create_managed', { role: 'dev', goal: '改 main' })
       yield say(r?.behavior === 'allow' ? '已创建' : '未创建')
+      yield result()
+    })
+    const id = await create()
+    const before = b.ledger.listTasks({ limit: -1 }).map((t) => t.id)
+    const t = await b.until(id, (t) => t.status === 'blocked')
+    expect(t.blocked?.reason).toBe('awaiting_approval')
+    expect(t.blocked?.message).toContain('mcp__raindown__task_create_managed')
+    // 审批回调已被调用但尚未返回：工具没有执行，账本里没有新任务。
+    expect(state.permissions).toEqual([])
+    expect(state.executed).toEqual([])
+    expect(b.ledger.listTasks({ limit: -1 }).map((t) => t.id)).toEqual(before)
+    await reply(b, id, { kind: 'deny', text: '不允许' })
+    const done = await b.until(id, (t) => t.status === 'done')
+    expect(done.result?.summary).toBe('未创建')
+    expect(state.permissions).toMatchObject([{ behavior: 'deny' }])
+    expect(b.ledger.listTasks({ limit: -1 }).map((t) => t.id)).toEqual(before)
+  })
+
+  test('worker 创建任务需要审批：用户批准后回调才放行 task_create_managed', async () => {
+    const { b, state, create } = await sdkBench(async function* (io) {
+      await io.nextUser()
+      const r = await io.ask('mcp__raindown__task_create_managed', { role: 'dev', goal: '改 main' })
+      yield say(r?.behavior === 'allow' ? '已放行' : '未放行')
       yield result()
     })
     const id = await create()
     const t = await b.until(id, (t) => t.status === 'blocked')
     expect(t.blocked?.reason).toBe('awaiting_approval')
-    expect(t.blocked?.message).toContain('mcp__raindown__task_create')
     expect(state.executed).toEqual([])
-    await reply(b, id, { kind: 'deny', text: '不允许' })
+    await reply(b, id, { kind: 'approve' })
     const done = await b.until(id, (t) => t.status === 'done')
-    expect(done.result?.summary).toBe('未创建')
+    expect(done.result?.summary).toBe('已放行')
+    expect(state.permissions).toMatchObject([{ behavior: 'allow' }])
+    expect(state.executed).toEqual(['mcp__raindown__task_create_managed'])
   })
 })
 
@@ -1842,12 +1874,12 @@ describe('supervisor 会话绑定', () => {
         done,
       ])
       expect(visible).not.toContain('fwk_')
-      // supervisor 专属工具只在这里自动放行；task_create 仍走审批。
+      // supervisor 专属工具只在这里自动放行；task_create_managed 仍走审批。
       for (const n of SUPERVISOR_MCP_AUTO_ALLOWED)
         expect(o?.allowedTools).toContain(`mcp__raindown__${n}`)
       expect(o?.allowedTools).toContain('mcp__raindown__brief_update')
       expect(o?.allowedTools).toContain('mcp__raindown__event_get')
-      expect(o?.allowedTools).not.toContain('mcp__raindown__task_create')
+      expect(o?.allowedTools).not.toContain('mcp__raindown__task_create_managed')
     } finally {
       f.done()
     }
@@ -1885,6 +1917,90 @@ describe('supervisor 会话绑定', () => {
     } finally {
       f.done()
     }
+  })
+
+  // 托管建任务工具改名（D0）后，角色按旧名精确禁用仍然有效；未禁用时显式 task.create auto 照常放行。
+  const managedCreateTool = () => {
+    const op = operations.find((o) => o.cli === 'task create')
+    if (!op) throw new Error('操作表里没有 task create')
+    return `mcp__raindown__${op.name}`
+  }
+  const supervisorRun = async (permissions: Record<string, unknown>) => {
+    const f = files()
+    try {
+      let decision: PermissionResult | null | undefined
+      const { query, state } = mockSdk(async function* (io) {
+        await io.nextUser()
+        const canUseTool = io.options.canUseTool
+        if (!canUseTool) throw new Error('没有 canUseTool')
+        decision = await canUseTool(
+          managedCreateTool(),
+          { goal: '拆子任务', workspace: 'ws/product-res', role: 'triage' },
+          {
+            signal: new AbortController().signal,
+            toolUseID: 'tu-create',
+            requestId: 'rq-create',
+            mcpServer: { name: 'raindown', source: 'dynamic' },
+          } as never,
+        )
+        yield result()
+      })
+      const rules = [
+        {
+          rule_index: 0,
+          rule: { scope: 'supervisor', action: 'task.create', level: 'auto' as const },
+        },
+      ]
+      const ex = createClaudeSdkExecutor({
+        home: f.home,
+        query,
+        resolveRole: roleResolver(supervisorRole(permissions)),
+      })
+      const r = await ex.run(wakeContract(), {
+        ...ctx({
+          taskId: 't-1',
+          cwd: f.repo,
+          // 按真实判定函数给出档位：supervisor 的显式 task.create auto。
+          precheck: async (req: { tool: string }) => {
+            const actions = classifyAction({ tool: req.tool })
+            const d = decide(rules, {
+              scope: { workspace: 'ws/product-res', role: 'supervisor' },
+              actions,
+            })
+            return d.level === 'auto'
+              ? { allow: true as const, level: 'auto' as const, actions }
+              : { allow: false as const, level: d.level }
+          },
+        }),
+        wakeTokenFile: f.tokenFile,
+      }).done
+      expect(r.ok && r.data.outcome).toBe('done')
+      return { options: state.calls[0], decision }
+    } finally {
+      f.done()
+    }
+  }
+
+  test('角色按旧名精确禁用 mcp__raindown__task_create：传给 SDK 的禁用名单同时包含改名后的工具', async () => {
+    const tool = managedCreateTool()
+    expect(tool).toBe('mcp__raindown__task_create_managed')
+    const disallowed = [...SUP_PERMS.disallowedTools, 'mcp__raindown__task_create']
+    const { options } = await supervisorRun({ ...SUP_PERMS, disallowedTools: disallowed })
+    expect(options?.disallowedTools).toContain(tool)
+    expect(options?.disallowedTools).toEqual([...disallowed, tool])
+    // 只补禁用，不把新名加进允许名单。
+    expect(options?.allowedTools).not.toContain(tool)
+    // 已同时写了新名时不重复。
+    const both = await supervisorRun({ ...SUP_PERMS, disallowedTools: [...disallowed, tool] })
+    expect(both.options?.disallowedTools).toEqual([...disallowed, tool])
+  })
+
+  test('没设禁用时：显式 supervisor task.create auto 仍放行 task_create_managed', async () => {
+    const tool = managedCreateTool()
+    const { options, decision } = await supervisorRun(SUP_PERMS)
+    expect(options?.disallowedTools).toEqual(SUP_PERMS.disallowedTools)
+    expect(options?.disallowedTools).not.toContain(tool)
+    expect(decision).toMatchObject({ behavior: 'allow' })
   })
 
   test('注入前的核对：不满足时任务 failed，不启动 SDK', async () => {

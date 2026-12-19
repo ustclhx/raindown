@@ -174,7 +174,7 @@ codex-orca 在 `gh pr list` 等查询中改在登记仓库目录执行，worktre
 任务绑定的 MCP 只列出六个工具（`taskBindingAllows`，`packages/core/src/ops/binding.ts`）：`raindown_report`、`task_show`、`event_get`、
 `kb_search`、`kb_get`、`kb_query`。`task_show` 与 `raindown_report` 只能针对本任务；`event_get` 由中枢限制为本任务、同 workspace 的事件，
 以及直通给本任务的 PR 事件，越界与不存在都返回 `not_found`。observe 判断、未执行的自主动作与 `inbox.*` 事件对 worker 不可见。
-没有 `task_create`、`task_reply`、知识写入或其他写类工具；未绑定的 CLI 会话和 supervisor 唤醒会话沿用各自的工具清单，不列出 `raindown_report`。
+没有 `task_create_managed`、`task_reply`、知识写入或其他写类工具；未绑定的 CLI 会话和 supervisor 唤醒会话沿用各自的工具清单，不列出 `raindown_report`。
 工具全名带 `mcp__raindown__` 前缀。
 
 审批：Codex 的 Raindown 服务器设 `default_tools_approval_mode = "approve"`，整体免审批；claude-sdk 的 worker 会话自动放行
@@ -454,7 +454,7 @@ creatable_by:
   任何非 user 身份都可以拆出审查、分诊子任务。
 - 本机 AI 的身份由执行器设置的 `RAINDOWN_ACTOR=<角色名>` 声明（受管 MCP 同样以 `--actor <角色名>` 启动）：reviewer 执行器的身份是 `reviewer`，不是 `node:*`。
   要只放开某个执行器，写它的角色名，例如 `creatable_by: [reviewer]`。
-  任务绑定的 MCP 不提供 `task_create`（见上文「派工令牌与任务绑定工具」），worker 不能经受管 MCP 建任务；
+  任务绑定的 MCP 不提供 `task_create_managed`（见上文「派工令牌与任务绑定工具」），worker 不能经受管 MCP 建任务；
   `creatable_by` 约束的是 supervisor，以及经 CLI 或未绑定 MCP 声明 AI 身份的调用方。
 - 节点 token 和 remote token 在本机端口都不能创建任务（`scope_denied`、`remote_not_allowed`），`*` 不会放开它们。
 - `raindown init` 不覆盖已有角色文件，升级前创建的 reviewer、triage 没有这个字段（只有 user 能创建），
@@ -656,11 +656,11 @@ SDK 0.3.310（随包 Claude Code 2.1.310）的本地 `sdk.d.ts` 将两组工具�
 
 执行器自动注入任务绑定的 `raindown mcp --actor reviewer --task <id>`（其他角色用各自名字），工具清单与放行规则见上文
 「派工令牌与任务绑定工具」：worker 会话只有 `raindown_report`、`task_show`、`event_get`、`kb_search`、`kb_get`、`kb_query`，
-没有知识写入、`task_create`、`task_cancel`、`task_reply` 等写类工具。
+没有知识写入、`task_create_managed`、`task_cancel`、`task_reply` 等写类工具。
 
 supervisor 唤醒会话使用唤醒绑定，自动放行的 Raindown 工具为 `kb_search`、`kb_get`、`kb_query`、`kb_journal`、`capture`、`kb_propose`、
 `ws_brief`、`brief_update`、`task_list`、`task_show`、`event_get`，以及 supervisor 专用的 `ask_user`、`task_propose`、`decision_review`、
-`patrol_report`、`task_respond`；`task_create`、`pr_merge_request` 仍走策略。这些写入受 AI 写入边界限制，提交提案不等于接受提案；
+`patrol_report`、`task_respond`；`task_create_managed`、`pr_merge_request` 仍走策略。这些写入受 AI 写入边界限制，提交提案不等于接受提案；
 `brief_update` 只写 supervisor 自己的简报笔记，身份、workspace 与 `base_hash` 由中枢核对。不要用宽泛的 allowedTools 绕过这层审批。
 `task_reply` 另有用户身份限制：AI 不能代替用户批准自己。
 
@@ -711,7 +711,7 @@ supervisor 唤醒会话使用唤醒绑定，自动放行的 Raindown 工具为 `
 有效类别（D9，doctor 显示）只是配置层判断，执行器另外强制：
 
 - claude-sdk：SDK `tools` 选项只提供 Read、Grep、Glob、ToolSearch、WaitForMcpServers（Raindown MCP 不受 `tools` 影响）；
-  `allowedTools` 只保留 `readRoleMayUse` 为真的条目（规则取括号前的工具名），写工具、Bash 与 `mcp__raindown__task_create` 之类的
+  `allowedTools` 只保留 `readRoleMayUse` 为真的条目（规则取括号前的工具名），写工具、Bash 与 `mcp__raindown__task_create_managed` 之类的
   MCP 写操作即使写在 `allowedTools` 中也被滤掉；始终安装（不论有没有 `read_scope`）省略 matcher 的 PreToolUse 钩子，对
   `readRoleMayUse` 为假的调用直接拒绝；`canUseTool` 同样拒绝、不做策略预检、不进审批。允许的 Raindown 工具只有自动放行清单中的那些；
   StructuredOutput 只在配置了结构化输出时可用。会话设 `strictMcpConfig: true` 与 `ENABLE_CLAUDEAI_MCP_SERVERS=false`：
@@ -801,7 +801,7 @@ pass / skipping 就不合并（进行中为 pending，其余为失败，都是 `
 请确认默认分支最新提交的流水线）；30 分钟仍未结束 → `failed(pipeline_timeout)`，附 run 链接；合并后 2 分钟内一直没有任何 run →
 `done`，注明未发现发布流水线（查询失败不算"没有 run"）。合并后被取消时，cancelled 的结果带合并提交与 artifacts。
 
-**谁建 merger**（D10 第 4 步，tasks 4.8）：supervisor 不能直接建（`task_create` 返回 `role_not_allowed`），只能调用
+**谁建 merger**（D10 第 4 步，tasks 4.8）：supervisor 不能直接建（`task_create_managed` 返回 `role_not_allowed`），只能调用
 `pr_merge_request{pr, review_task}`。中枢按账本核对资格，任一项拿不准即 403 `merge_not_eligible`（`details.reasons` 列出原因）：
 PR 是本 workspace 内某个已 done、origin 为 instruction、有效类别恰为 write、上报过任务分支的任务的 `kind: pr` 产物（唤醒、审查、合并任务的产物不算）；
 PR 的 owner/repo 等于开出 PR 的任务在 worker 启动前采集的 `repo_snapshot.remote_url` 的仓库（worker 可能改写 remote，只认快照），且等于登记仓库当前 `remote.origin.url` 的仓库；

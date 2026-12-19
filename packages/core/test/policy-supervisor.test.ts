@@ -560,10 +560,12 @@ describe('policies.yaml 模板的代回复白名单', () => {
   })
 
   test('supervisor 建任务模板：只对 supervisor 角色自动放行', () => {
-    expect(check(rules, 'mcp__raindown__task_create', undefined, {}, 'supervisor').level).toBe(
-      'auto',
+    expect(
+      check(rules, 'mcp__raindown__task_create_managed', undefined, {}, 'supervisor').level,
+    ).toBe('auto')
+    expect(check(rules, 'mcp__raindown__task_create_managed', undefined, {}, 'dev').level).toBe(
+      'user',
     )
-    expect(check(rules, 'mcp__raindown__task_create', undefined, {}, 'dev').level).toBe('user')
     expect(check(rules, 'Bash', 'raindown task create --role dev x', {}, 'dev').level).toBe('user')
   })
 

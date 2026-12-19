@@ -150,7 +150,7 @@ supervisor 转述用户的话可能走样，所以 worker 直接看到用户原�
 | 同一 PR 的 `changes_requested` 轮数 | 2 | 再建 write 任务返回 `review_rounds_exceeded` |
 | 同一 workspace 未回答的提问 | 3 | `too_many_questions` |
 
-supervisor 建任务（`task_create`）时，中枢依次检查：
+supervisor 建任务（`task_create_managed`）时，中枢依次检查：
 
 1. reply 唤醒一律拒绝（`reply_only_wake`）；
 2. `parent` 必须是本 workspace 未结束的普通唤醒任务（`parent_required`）；
@@ -398,7 +398,7 @@ supervisor:
   `forced: config_unavailable`、转交原因 `config_unavailable`，条目不显示"supervisor 会"，report 单独计数、不计入一致率。
 - supervisor 自己判断要转交（`escalate`）的也会记录，但不计入一致率。
 
-**自主工作处于 observe 时**：只影响 autonomous 唤醒（巡检、决策回看）。其中的 `task_create`、`task_propose`、
+**自主工作处于 observe 时**：只影响 autonomous 唤醒（巡检、决策回看）。其中的 `task_create_managed`、`task_propose`、
 `pr_merge_request` 在各自的核对全部通过后不执行，只记录 `supervisor.observed_action{action, 参数摘要, reason}`
 （参数摘要遮蔽疑似密钥、最多 1000 字符），supervisor 收到错误码 `observe_not_executed`，说明以"observe：未执行"开头。
 instruction 与 reply 唤醒不受影响。autonomous observe **只覆盖这三个动作**；其他写类操作（`ask_user`、`decision_review`、
