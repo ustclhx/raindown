@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -54,6 +54,9 @@ import {
 } from '../src/index.ts'
 import { must, tempLedger } from './ledger-helpers.ts'
 import { FakeClock, testToken } from './server-fixtures.ts'
+
+// 这里的用例每条都要建临时仓库并多次 git 提交，流水线机器上偶尔超过默认的 5 秒。
+setDefaultTimeout(20_000)
 
 /**
  * supervisor 的提问、任务提案与决策回看（add-m1-supervisor D11；tasks 4.4–4.7）：
