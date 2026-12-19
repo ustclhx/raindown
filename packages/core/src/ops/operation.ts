@@ -94,7 +94,7 @@ export function requireUser(ctx: Pick<OpContext, 'actor' | 'via'>): Result<void>
   return fail(
     'failure',
     'user_only',
-    `这个操作只能由使用者本人在命令行执行，当前为 ${ctx.actor}（${ctx.via}）`,
+    `这个操作只能由使用者本人执行，当前为 ${ctx.actor}（${ctx.via}）`,
     { actor: ctx.actor, via: ctx.via },
   )
 }
