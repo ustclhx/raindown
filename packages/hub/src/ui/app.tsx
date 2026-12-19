@@ -24,6 +24,7 @@ import { proposalOf } from '../supervisor-tools/task-proposals.ts'
 import { APP_CSS, APP_JS, ICON_SVG } from './assets.ts'
 import { Board, type BoardModel, BoardPage, LoginPage, type UiItem } from './page.tsx'
 import { SESSION_TTL_MS, type UiSessions } from './sessions.ts'
+import { mountTaskPages, type TaskPagesDeps } from './task-routes.tsx'
 
 /**
  * "需要我的"页面（add-m1-inbox 6.1，design D5；inbox-web spec）。
@@ -61,6 +62,11 @@ export interface UiAppDeps {
   /** 操作完成后等收件箱反应器处理完，使随后的刷新看到最新状态。 */
   settle?: () => Promise<void>
   now?: () => number
+  /**
+   * 看板、新建任务页与任务页（add-delivery-tasks 7B）：交付服务与写账同一份登记值名单。
+   * 未提供时这些页面不挂载。账本、任务服务与数据目录沿用 `inbox` 里的同一份。
+   */
+  delivery?: Pick<TaskPagesDeps, 'delivery' | 'registeredSecrets'>
 }
 
 const uiActRequest = z.strictObject({
@@ -198,11 +204,14 @@ export function createUiApp(deps: UiAppDeps): Hono {
     return c.redirect('/ui', 303)
   })
 
+  /** 没有有效会话：清掉失效的 cookie，只提示登录，不含任何条目或任务内容。 */
+  const login = (c: Context) => {
+    if (session(c) !== undefined) deleteCookie(c, SESSION_COOKIE, { path: '/ui' })
+    return c.html(page(<LoginPage reason="missing" />), 401)
+  }
+
   app.get('/', (c) => {
-    if (!authed(c)) {
-      if (session(c) !== undefined) deleteCookie(c, SESSION_COOKIE, { path: '/ui' })
-      return c.html(page(<LoginPage reason="missing" />), 401)
-    }
+    if (!authed(c)) return login(c)
     return c.html(page(<BoardPage model={boardModel(deps.inbox, now())} />))
   })
 
@@ -237,6 +246,28 @@ export function createUiApp(deps: UiAppDeps): Hono {
     const fresh = result.ok ? (deps.inbox.ledger.getInboxItem(result.data.item.id) ?? null) : null
     return respond(c, result.ok ? ok({ item: fresh ?? result.data.item }) : result, inboxActData)
   })
+
+  if (deps.delivery) {
+    mountTaskPages(
+      app,
+      {
+        ...deps.delivery,
+        ledger: deps.inbox.ledger,
+        tasks: deps.inbox.tasks,
+        home: deps.inbox.home,
+        ...(deps.settle ? { settle: deps.settle } : {}),
+        now,
+      },
+      {
+        authed,
+        sameOrigin: (c) => {
+          const port = deps.port()
+          return port !== undefined && sameOrigin(c, port)
+        },
+        login,
+      },
+    )
+  }
 
   app.post('/logout', (c) => {
     const port = deps.port()

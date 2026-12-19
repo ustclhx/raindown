@@ -43,7 +43,7 @@ export interface TaskRoutesDeps {
 }
 
 /** 协议错误码对应的 HTTP 状态；不在 PROTOCOL_ERRORS 中的码按类别回退。 */
-function statusOf(code: string, kind: string): number {
+export function statusOf(code: string, kind: string): number {
   if (code in PROTOCOL_ERRORS) return PROTOCOL_ERRORS[code as keyof typeof PROTOCOL_ERRORS].status
   return kind === 'usage' ? 400 : kind === 'retryable' ? 503 : 500
 }
