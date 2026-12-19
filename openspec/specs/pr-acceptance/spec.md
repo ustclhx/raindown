@@ -45,7 +45,7 @@ supervisor SHALL 用 `pr_merge_request{pr, review_task}` 请求合并。中枢 M
 - **THEN** merger `failed(head_branch_mismatch)`，PR 未合并
 
 ### Requirement: 合并请求按开关分流
-资格通过后，workspace `supervisor.auto_merge` 为 true **且请求来自 instruction 唤醒**时中枢 SHALL 以 hub 身份直接创建 merger 任务；否则（默认，以及 autonomous 唤醒的请求）生成 `source: merge_request` 的 Decide 条目，用户批准后中枢以 hub 身份创建 merger 任务并记录批准者（批准事件与 merger 的创建 MUST 在同一事务中写入），驳回则唤醒 supervisor（origin 取请求所在唤醒的 origin）。merger 任务的 `parent` MUST 是审查任务，origin MUST 取自开出该 PR 的任务。`kind: merge` 的任务 MUST 只能由 hub 与 user 创建。
+资格通过后，workspace `supervisor.auto_merge` 为 true **且请求来自 instruction 唤醒**时中枢 SHALL 以 hub 身份直接创建 merger 任务；否则（默认，以及 autonomous 唤醒的请求）生成 `source: merge_request` 的 Decide 条目，用户批准后中枢以 hub 身份创建 merger 任务并记录批准者（批准事件与 merger 的创建 MUST 在同一事务中写入），驳回则唤醒 supervisor（origin 取请求所在唤醒的 origin）。merger 任务的 `parent` MUST 是审查任务，origin MUST 取自开出该 PR 的任务。角色 kind 为 merge 的托管任务 MUST 只能由 hub 与 user 创建。
 
 #### Scenario: 默认需要批准
 - **WHEN** `auto_merge` 未配置，supervisor 请求合并
@@ -72,7 +72,7 @@ supervisor SHALL 用 `pr_merge_request{pr, review_task}` 请求合并。中枢 M
 - **THEN** merger 任务的 `parent` 为审查任务、origin 为 instruction，其结束会唤醒 supervisor
 
 #### Scenario: supervisor 直接建合并任务
-- **WHEN** supervisor 调用 `task_create` 创建 merger 任务
+- **WHEN** supervisor 调用 `task_create_managed` 创建 merger 任务
 - **THEN** 返回 403 `role_not_allowed`
 
 ### Requirement: 合并前的条件核对

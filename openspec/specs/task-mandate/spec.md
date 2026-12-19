@@ -13,11 +13,15 @@
 - **THEN** 能看到它来自哪次唤醒、哪条用户指令，以及创建时的策略版本
 
 ### Requirement: 策略变化通知
-`policies.yaml` 的版本哈希变化时，系统 SHALL 为每个运行中或卡住、且授权依据或进行中的代批依赖的规则已改变或删除的任务记录一条策略变化事件，并把变化摘要作为输入送给该任务；不受影响的任务不通知。策略变化 MUST NOT 自动取消任务。
+`policies.yaml` 的版本哈希变化时，系统 SHALL 为每个运行中（`running`、`verifying`）或卡住（`blocked`）、且授权依据或进行中的代批依赖的规则已改变或删除的托管任务记录一条策略变化事件，并把变化摘要作为输入送给该任务；不受影响的任务不通知。交付任务不由执行器运行，MUST NOT 被扫描或写入策略变化事件，它的授权依据仍在创建时固化。策略变化 MUST NOT 自动取消任务。
 
 #### Scenario: 删除了一条代批规则
 - **WHEN** 用户删除了 `pnpm check` 的 supervisor 代批规则，此时有一个任务的该类授权正由 supervisor 代批
 - **THEN** 该代批转交用户，任务收到策略变化输入，其他任务不受影响
+
+#### Scenario: 交付任务不收策略变化
+- **WHEN** 有一张 `running` 的交付任务和一张受影响的 `running` 托管任务时修改 `policies.yaml`
+- **THEN** 只有托管任务得到 `task.policy_changed`，交付任务的事件不变；`verifying`、`blocked` 的受影响托管任务照常收到
 
 ### Requirement: 恢复前重新校验
 已结束的任务因新输入（例如 PR 上的人类评论）恢复前，系统 MUST 按当前策略重新校验：创建者为 supervisor 时 workspace 的 supervisor 仍启用且该任务角色仍允许 supervisor 创建；不满足时任务保持结束，输入改为唤醒 supervisor 或进入收件箱。
