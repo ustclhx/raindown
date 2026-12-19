@@ -1,0 +1,23 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: 送达与恢复
+托管任务的回复 SHALL 由节点在下一次续约时取得，交给执行器处理。执行器确认送达后，节点上报 `task.unblocked`，任务回到 `running`。如果节点已经不再持有该托管任务（例如任务以 `blocked(question)` 结束了执行，或节点掉线），中枢 MUST 把任务重新排队，并把回复附在合同上，由下一次执行带上。交付任务的回复不经节点、不重新排队，见"交付任务的回复"。
+
+#### Scenario: 交互式任务的回复
+- **WHEN** 用户回复一个由节点持有的 `blocked(question)` codex-orca 任务
+- **THEN** 回复在下一次续约时送进终端，账本依次记录 `task.replied` 与 `task.unblocked`
+
+#### Scenario: 无头任务的回复
+- **WHEN** 用户回复一个已经结束执行的 `blocked(question)` codex-exec 任务
+- **THEN** 任务重新排队，下一次执行时以该会话 id 和回复恢复
+
+## ADDED Requirements
+
+### Requirement: 交付任务的回复
+使用者回复卡住的交付任务时，中枢 SHALL 在同一批里写 `task.replied` 与带 `reply_id` 的 `task.unblocked`，任务直接回到 `running`，领取不变，回复随即视为已送达；MUST NOT 重新排队或产生派工。领取人经 `task show` 看到问题与回答。只有使用者本人能回复。
+
+#### Scenario: 回答交付任务的提问
+- **WHEN** 交付任务的领取人带 A、B 两个选项提问，使用者回复 A
+- **THEN** 账本同一批写入 `task.replied` 与 `task.unblocked`，任务回到 `running`，领取编号不变，没有 `task.requeued`，`task show` 显示问题、选项与回答，对应收件箱条目关闭
