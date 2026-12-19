@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -278,6 +280,8 @@ describe('默认交付约定', () => {
     expect(readFileSync(file, 'utf8')).toMatch(/^# 通用交付约定/)
     const loaded = loadDeliverable(home, 'general', { registeredSecrets: NO_REGISTERED_SECRETS })
     if (!loaded.ok) throw new Error(loaded.error.message)
+    // 默认约定的版本固定：模板被改动时这里会提醒同步设计文档 D2。
+    expect(loaded.data.version).toBe('9346826a13aaf556')
     const spec = loaded.data.spec
     expect(spec.fields.map((f) => f.name)).toEqual(['output', 'evidence'])
     const required = spec.checks.find((c) => c.checker === 'required_fields')
@@ -314,7 +318,8 @@ describe('默认交付约定', () => {
     symlinkSync(outside, join(home, 'config/deliverables'))
     const r = await init(home)
     expect(readdirSync(outside)).toEqual([])
-    expect(statSync(join(home, 'config/deliverables'), { throwIfNoEntry: false })).toBeDefined()
+    expect(lstatSync(join(home, 'config/deliverables')).isSymbolicLink()).toBe(true)
+    expect(readlinkSync(join(home, 'config/deliverables'))).toBe(outside)
     expect(r.created).not.toContain('config/deliverables/general.yaml')
     expect(r.skipped).toHaveLength(1)
     expect(r.skipped[0]?.path).toBe(join(home, 'config/deliverables'))
@@ -333,4 +338,32 @@ describe('默认交付约定', () => {
     expect(r.skipped).toEqual([])
     expect(readFileSync(join(home, 'config/deliverables/general.yaml'), 'utf8')).toBe('原有内容\n')
   })
+})
+
+describe('config 本身是链接', () => {
+  const cases: [string, (home: string, outside: string) => string][] = [
+    ['指向外部空目录', (_home, outside) => outside],
+    ['悬空', (_home, outside) => join(outside, 'not-there')],
+    ['自环', (home) => join(home, 'config')],
+  ]
+  for (const [name, target] of cases) {
+    test(`${name}：整个初始化直接失败，什么都不创建，链接和目标都不变`, async () => {
+      const home = tempHome('raindown-init-cfglink-')
+      const outside = tempHome('raindown-init-outside-')
+      mkdirSync(outside, { recursive: true })
+      mkdirSync(home, { recursive: true })
+      const to = target(home, outside)
+      symlinkSync(to, join(home, 'config'))
+      const r = await initRaindownHome(home)
+      expect(r.ok).toBe(false)
+      if (r.ok) return
+      expect(r.error.code).toBe('config_is_symlink')
+      expect(r.error.message).toContain(join(home, 'config'))
+      expect(r.error.message).toContain('普通文件夹')
+      expect(lstatSync(join(home, 'config')).isSymbolicLink()).toBe(true)
+      expect(readlinkSync(join(home, 'config'))).toBe(to)
+      expect(readdirSync(outside)).toEqual([])
+      expect(readdirSync(home)).toEqual(['config'])
+    })
+  }
 })

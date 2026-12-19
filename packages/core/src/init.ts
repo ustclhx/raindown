@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { chmod, mkdir, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, sep } from 'node:path'
 import { inspectDeliverablesDir } from './deliverables/load.ts'
 import {
@@ -127,6 +127,23 @@ export async function initRaindownHome(
   const committed: RepoName[] = []
   const skipped: InitReport['skipped'] = []
   const rel = (p: string) => toPosix(relative(home, p))
+
+  // config 本身是链接（指向外部目录、悬空、自环都算）时，在创建任何东西之前整体拒绝：
+  // 否则后面的建目录、git init、写模板都会沿链接写到数据目录之外。
+  try {
+    if ((await lstat(paths.config)).isSymbolicLink()) {
+      return fail(
+        'failure',
+        'config_is_symlink',
+        `${paths.config} 是一个符号链接，没有做任何初始化。config 必须是数据目录里的普通文件夹；这个链接和它指向的地方都没有被改动。请把它换成普通文件夹后再运行 raindown init。`,
+        { path: paths.config },
+      )
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      return fail('failure', 'init_failed', `初始化失败：${(err as Error).message}`)
+    }
+  }
 
   try {
     await mkdir(home, { recursive: true })
