@@ -3,7 +3,7 @@
 这份文档记录 Claude Code、Codex、Antigravity 三种本机工具接入 `raindown mcp`（标准输入输出方式）的实测结果，供 `add-role-claims` 的接入向导生成配置片段时参考。
 
 - 实测日期 2026-12-19。版本：Claude Code 2.1.340、codex-cli 0.177.4、Antigravity（agy）1.6.1、Bun 1.4.2。
-- 本文的结论都来自第二轮复测。这一轮只用临时目录、临时 `RAINDOWN_HOME`、各工具的项目级配置或命令行临时参数，没有改任何工具的全局配置。第一轮越界的做法和它的影响写在文末"第一轮测试越过全局配置边界"一节。
+- 以下以第二轮复测为主，首轮观察、官方资料和代码推断另行标明。这一轮只用临时目录、临时 `RAINDOWN_HOME`、各工具的项目级配置或命令行临时参数，没有改任何工具的全局配置。第一轮越界的做法和它的影响写在文末"第一轮测试越过全局配置边界"一节。
 - 标"未核实"的结论这一轮没有拿到证据，向导不要依赖它们。网络方式一节来自官方文档，单独标了"文档所述，未实测"。
 - 路径写成占位符：`<工作树>` 是本仓库的检出目录，`<临时目录>` 是本轮用的临时目录。下文命令里的路径如果含空格，要加引号。
 
@@ -37,7 +37,7 @@ notes/demo-deploy — 演示站部署流程：演示站每次发布前先跑检�
   …布前要先跑全部检查，通过后再部署到预览环境，核对无误后切到正式环境。暗号：紫藤萝。
 ```
 
-凭据文件的说明：现在的中枢只能签发 `node:<id>` 身份或带远程标注的令牌，远程令牌连本机端口会被拒（实测 `{"code":"remote_not_allowed","message":"远程 token 只能用于远程入口，不能访问本机端口"}`）。所以本轮没有"角色令牌"可用，凭据文件里放的是使用者令牌。它只证明 MCP 进程能从文件读到凭据，不证明按角色隔离。
+凭据文件的说明：现在的中枢只能签发 `node:<id>` 身份或带远程标注的令牌，远程令牌连本机端口会被拒（实测 `{"code":"remote_not_allowed","message":"远程 token 只能用于远程入口，不能访问本机端口"}`）。所以本轮没有"角色令牌"可用，凭据文件里放的是使用者令牌。三家均在配置 0600 文件路径后调通了 `task_list`。文件优先级与缺失时报错另由直连对照验证。未在每家分别排除默认回退，也未测角色隔离。
 
 每个工具登记的条目：
 
@@ -48,6 +48,8 @@ notes/demo-deploy — 演示站部署流程：演示站每次发布前先跑检�
 | `raindown_demo` | `<临时目录>/nonexistent-home2` | 和 `raindown-demo` 只差一个字符，看各家怎么区分 |
 | `raindown-badcred` | `<临时目录>/home`，另设 `RAINDOWN_LEASE_TOKEN_FILE=<不存在的文件>` | 看"服务起不来"时模型看到什么 |
 | `probe` | — | 探针，见下 |
+
+下面各节摘录关键参数和输出。带省略号的条目需按表补全，探针和 ACP 客户端需自行准备。
 
 探针 `probe` 是一个基于 `@modelcontextprotocol/sdk` 的几十行服务，提供 7 个工具：`echo_env`（回显工作目录、`PROBE_VALUE`、`PROBE_TOKEN_FILE`、`PARENT_ONLY_VAR`、`BLANKED_VAR` 和环境变量总数）、名字长 60/64/80 的三个工具、`probe.dot`、`中文名`、说明 4012 个字符且以 `TAILMARK_END` 结尾的 `long_desc`。服务说明（instructions）是 `PROBE_INSTRUCTIONS_MARK`。启动各工具时外层 shell 设置了 `PARENT_ONLY_VAR=parent`、`BLANKED_VAR=parent`、`PROBE_TOKEN_FILE=<临时目录>/forwarded.token`，用来看哪些变量会被继承。
 
@@ -129,7 +131,7 @@ claude -p --no-session-persistence --model haiku --output-format stream-json --v
 21.92 mcp__raindown-demo__kb_get {"id":"notes/does-not-exist"}
 21.96 → is_error=true {"ok":false,"error":{"kind":"failure","code":"not_found","message":"未找到条目：notes/does-not-exist","retryable":false}}
 23.01 mcp__raindown-demo__task_list {}
-23.05 → {"ok":true,"data":{"tasks":[]}}          # 经中枢，凭据从 0600 文件读取
+23.05 → {"ok":true,"data":{"tasks":[]}}          # 经中枢，已配置 0600 文件
 41.64 结束，共 42.0 秒，11 轮
 短运行：
 10.56 mcp__raindown__kb_search → is_error=true {"ok":false,"error":{"kind":"failure","code":"not_initialized","message":"未找到 brain，请先运行 raindown init","retryable":false}}
@@ -214,7 +216,7 @@ codex exec --ephemeral --ignore-user-config --json -s read-only -C <临时目录
       {"ok":true,"data":{"results":[{"id":"notes/demo-deploy",…,"snippet":"…暗号：紫藤萝。"}]}}
 43.58 raindown-demo kb_get {"id":"notes/does-not-exist"} failed
       {"content":[{"type":"text","text":"{\"ok\":false,\"error\":{…\"code\":\"not_found\"…}}"}],"isError":true}
-46.03 raindown-demo task_list {} completed {"ok":true,"data":{"tasks":[]}}      # 凭据从 0600 文件读取
+46.03 raindown-demo task_list {} completed {"ok":true,"data":{"tasks":[]}}      # 已配置 0600 文件
 总 102.2 秒
 ```
 
@@ -292,7 +294,7 @@ warning: Untrusted project-local configuration is disabled. Run `codex exec --tr
 
 ### 步骤
 
-写了一个几十行的 Python 客户端：`initialize` → `session/new`（在 `mcpServers` 里临时传入服务，不写任何配置文件）→ `session/prompt`。收到 `session/request_permission` 时，只对事先列出的"服务/工具"组合回答 `allow_once`，其他一律 `reject_once`。
+写了一个几十行的 Python 客户端：`initialize` → `session/new`（在 `mcpServers` 里临时传入服务，不写任何配置文件）→ `session/prompt`。收到权限请求后，名单内选 `kind=allow_once`，其余选 `kind=reject_once`，回传请求中相应的 `optionId`。下文的 allow 和 deny 表示这次选择。
 
 ```json
 {"method": "session/new", "params": {"cwd": "<临时目录>/proj-agy", "mcpServers": [
@@ -324,7 +326,7 @@ warning: Untrusted project-local configuration is disabled. Run `codex exec --tr
 31.57 request_permission raindown-demo/kb_get → allow
 31.58 failed {"ok":false,"error":{"kind":"failure","code":"not_found","message":"未找到条目：notes/does-not-exist","retryable":false}}
 37.07 request_permission raindown-demo/task_list → allow
-37.09 completed {"ok":true,"data":{"tasks":[]}}                     # 凭据从 0600 文件读取
+37.09 completed {"ok":true,"data":{"tasks":[]}}                     # 已配置 0600 文件
 43.05 request_permission raindown-demo/capture → deny
 43.05 failed "permission check failed for mcp \"raindown-demo/capture\": user denied permission for mcp(raindown-demo/capture)\nDo not attempt to circumvent this denial …"
 43.05 会话结束 stopReason=end_turn（拒绝之后模型没有继续后面的步骤）
@@ -335,7 +337,7 @@ warning: Untrusted project-local configuration is disabled. Run `codex exec --tr
 ```text
 3.05  session/new
 模型列出：raindown-demo 30 个、raindown 30 个、raindown_demo 30 个、raindown-badcred 0 个（不在可用列表中）、
-          probe 2 个（echo_env、long_desc）；另有 1 个使用者自己全局配置里的服务
+          probe 2 个（echo_env、long_desc）
 19.55 raindown/kb_search → failed {"ok":false,"error":{…"code":"not_initialized"…}}
 25.01 raindown_demo/kb_search → failed，同上 not_initialized
 32.49 probe/echo_env → completed（见环境变量）
@@ -421,26 +423,26 @@ RAINDOWN_HUB_TOKEN_FILE=<0600 文件> + RAINDOWN_LEASE_TOKEN_FILE="" + FLOW_LEAS
 
 ## 三家对照
 
-每一格都对应上文某一节的命令和输出；"未核实"的格子说明缺什么。
+以下以本轮复测为主，首轮观察、官方资料和代码推断另行标明；"未核实"的格子说明缺什么。
 
 | | Claude Code 2.1.340 | Codex 0.177.4 | Antigravity 1.6.1 |
 |---|---|---|---|
 | 本轮用的非交互方式 | `claude -p` + `--mcp-config --strict-mcp-config` | `codex exec -c …` + `--ignore-user-config` | `agy acp` + `session/new` 传服务（`agy -p` 账号资格检查未通过） |
 | 项目级配置 | `.mcp.json`：交互模式待批准，`-p` 直接连上 | `.codex/config.toml`：未信任时被忽略；信任后未核实 | `.agents/mcp_config.json`：ACP 下未信任也生效 |
 | 全局配置位置（文档所述，本轮未写） | `~/.claude.json`（local、user 范围） | `~/.codex/config.toml` | `~/.gemini/config/mcp_config.json` |
-| 工具放行 | `--allowedTools` 按工具或按服务（`mcp__probe`） | 默认拒绝；`tools.<工具>.approval_mode="approve"` 按工具放行，没放行的照样被拒 | 每次调用都发权限请求，由客户端按工具决定 |
+| 工具放行 | `--allowedTools` 按工具或按服务（`mcp__probe`） | 默认拒绝；`tools.<工具>.approval_mode="approve"` 按工具放行，没放行的照样被拒 | 首次会话列出的四次调用都请求了权限，由客户端按工具决定 |
 | 外层环境继承 | 继承 | 不继承，用 `env_vars` 白名单 | 继承 |
 | `env` 写空串 | 盖住继承的同名变量 | 空串原样传入（不继承，无需用它挡） | 盖住继承的同名变量 |
 | `env` 里的 `${VAR}` | 展开，支持 `:-默认值` | 原样 | 原样 |
 | 模型侧工具名 | `mcp__raindown-demo__kb_search` | 单独登记 `mcp__raindown_demo__kb_search`；和 `raindown_demo` 同时登记时两者都带后缀 | 无前缀，`call_mcp_tool` 带 `ServerName`、`ToolName` |
 | 点、中文名（只测了这两种） | 换成下划线，可调用 | 换成下划线，可调用 | 工具被丢掉 |
 | 64、80 字符工具名 | 可调用 | 可调用 | `mcp_<服务>_<工具>` 超过 64 就被丢掉 |
-| 4012 字符说明 | 尾标可见（模型报告） | 尾标可见（模型报告），服务说明接在后面 | 缓存文件完整 |
+| 4012 字符说明 | 尾标可见（模型报告） | 首轮尾标可见，本轮 `long_desc` 末尾可见服务说明 | 缓存文件完整 |
 | 工具调用失败 | `is_error=true`，原文 | `isError:true`，原文 | 原文前加 `Encountered error in tool execution: ` |
 | 服务起不来 | 状态 `failed`，模型只知道"连接失败" | 工具数 0，事件和标准错误里都没有记录 | 调用时把标准错误转给模型 |
 | 一次运行耗时（括号里是 MCP 工具调用次数） | 14.3 秒（2 次）、42.0 秒（8 次） | 27.5 秒（2 次）、44.1 秒（7 次）、102.2 秒（4 次，模型中途反问） | 27.1 秒（2 次）、43.0 秒（4 次） |
 
-`raindown mcp` 自身启动约 0.11 秒，时间几乎都花在模型上。三家在同一次运行里都把 `raindown-demo` 和指向不存在目录的条目区分开了：一个返回检索结果，一个返回 `not_initialized`。
+直连时 `raindown mcp` 初始化约 0.11 秒。三家都同时登记了多个条目，主条目检索命中 `notes/demo-deploy`，指向未初始化目录的条目返回 `not_initialized`。部分调用分两次运行完成。
 
 ## 网络方式（Streamable HTTP）：文档所述，未实测
 
@@ -460,7 +462,7 @@ RAINDOWN_HUB_TOKEN_FILE=<0600 文件> + RAINDOWN_LEASE_TOKEN_FILE="" + FLOW_LEAS
 ### 工具名和说明
 
 - 加一条检查：所有操作名必须匹配 `^[a-z][a-z0-9_]{0,31}$`（现有 30 个都满足）。本轮只测了点和中文，其他字符的行为不外推；守住这条规则就不用关心。
-- 本轮看到的说明长度没有问题（4012 个字符尾标可见，或缓存完整）。但 Codex 会把服务说明接在每个工具说明后面，服务说明要短，工具说明保持一两句话。
+- Claude Code 报告看到了尾标，Antigravity 缓存完整。Codex 的 `long_desc` 末尾还出现了服务说明，建议服务说明保持简短，工具说明保持一两句话。
 - 本轮观察到的工具调用失败（`not_found`、`not_initialized`），三家都把 `{"ok":false,"error":{…}}` 原文交给了模型（Antigravity 加一句前缀），现在的错误格式不用改。**服务起不来时情况不同**，见下面"凭据"。
 
 ### 放行
@@ -474,6 +476,8 @@ RAINDOWN_HUB_TOKEN_FILE=<0600 文件> + RAINDOWN_LEASE_TOKEN_FILE="" + FLOW_LEAS
 
 下面的 `<凭据文件>` 是一个权限 0600 的文件。把两个派工变量写成空串，是为了挡住从外层继承来的派工凭据，原因见"凭据"一节。
 
+路径请填绝对路径。`<角色标识>` 填与凭据对应、通过 `checkMcpActor` 校验的标识，例如 `reviewer`。不要直接填中文显示名或 `user` 等保留身份。
+
 **Claude Code**：项目根目录的 `.mcp.json`，或 `claude --mcp-config <文件>` 用的文件（本轮实测格式）。交互模式第一次要批准一次。
 
 ```json
@@ -482,7 +486,7 @@ RAINDOWN_HUB_TOKEN_FILE=<0600 文件> + RAINDOWN_LEASE_TOKEN_FILE="" + FLOW_LEAS
     "raindown": {
       "type": "stdio",
       "command": "bun",
-      "args": ["<raindown 安装目录>/packages/cli/src/main.ts", "mcp", "--actor", "<角色>"],
+      "args": ["<raindown 安装目录>/packages/cli/src/main.ts", "mcp", "--actor", "<角色标识>"],
       "env": {
         "RAINDOWN_HOME": "<数据目录>",
         "RAINDOWN_HUB_TOKEN_FILE": "<凭据文件>",
@@ -494,14 +498,14 @@ RAINDOWN_HUB_TOKEN_FILE=<0600 文件> + RAINDOWN_LEASE_TOKEN_FILE="" + FLOW_LEAS
 }
 ```
 
-用命令登记到 user 范围是 `claude mcp add -s user raindown -e RAINDOWN_HOME=<数据目录> -e RAINDOWN_HUB_TOKEN_FILE=<凭据文件> -- bun <…>/main.ts mcp --actor <角色>`；用 `-e KEY=` 写空串本轮没有测，需要空串时建议给 JSON 片段。
+Claude Code 会继承派工凭据。向导请生成上面的 JSON，保留两个空串。若只登记到项目，可用 `claude mcp add -s project raindown -e RAINDOWN_HOME="<数据目录>" -e RAINDOWN_HUB_TOKEN_FILE="<凭据文件>" -e RAINDOWN_LEASE_TOKEN_FILE= -e FLOW_LEASE_TOKEN_FILE= -- bun "<安装目录>/packages/cli/src/main.ts" mcp --actor "<角色标识>"`。使用者范围的登记本轮未测。
 
 **Codex**：粘贴进 `~/.codex/config.toml`（键名与本轮 `-c` 实测一致；写进这个文件的效果本轮没测）。Codex 不继承外层环境，不需要写空串。
 
 ```toml
 [mcp_servers.raindown]
 command = "bun"
-args = ["<raindown 安装目录>/packages/cli/src/main.ts", "mcp", "--actor", "<角色>"]
+args = ["<raindown 安装目录>/packages/cli/src/main.ts", "mcp", "--actor", "<角色标识>"]
 env = { RAINDOWN_HOME = "<数据目录>", RAINDOWN_HUB_TOKEN_FILE = "<凭据文件>" }
 tools.kb_search.approval_mode = "approve"
 tools.kb_get.approval_mode = "approve"
@@ -517,7 +521,7 @@ tools.kb_get.approval_mode = "approve"
   "mcpServers": {
     "raindown": {
       "command": "bun",
-      "args": ["<raindown 安装目录>/packages/cli/src/main.ts", "mcp", "--actor", "<角色>"],
+      "args": ["<raindown 安装目录>/packages/cli/src/main.ts", "mcp", "--actor", "<角色标识>"],
       "env": {
         "RAINDOWN_HOME": "<数据目录>",
         "RAINDOWN_HUB_TOKEN_FILE": "<凭据文件>",
@@ -529,7 +533,7 @@ tools.kb_get.approval_mode = "approve"
 }
 ```
 
-命令形式按 `agy mcp add --help`：选项写在服务名前，命令参数里有以 `-` 开头的（`--actor`），就在服务名后加 `--`：`agy mcp add -e RAINDOWN_HOME=<数据目录> -e RAINDOWN_HUB_TOKEN_FILE=<凭据文件> raindown -- bun <…>/main.ts mcp --actor <角色>`。这条命令写全局配置，本轮没有执行。新服务在会话里看不到时，可以先重开一次会话再排查。
+`agy mcp add` 会写全局配置。按帮助，选项放在服务名前，带 `--actor` 时在服务名后加 `--`。本轮未验证命令行能否保留两个空值，向导请生成上面的 JSON。新服务不可见时，可先重开会话排查。
 
 ### 凭据
 
