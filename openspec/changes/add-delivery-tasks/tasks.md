@@ -108,7 +108,7 @@
 **完成标准**
 - `core/test/ledger-events.test.ts:510–515,591–601,682` 的事件全集补上五个新事件，各有合法样本；`core/test/ledger-task.test.ts:182–219` 的全状态矩阵更新：保留托管 `verifying → failed`，新增 `verifying → running` 只能由 `task.returned` 触发（交付任务在 `verifying` 报失败的拒绝在第 2 节按种类验证，本节不全局拒绝）。
 - `core/test/task-stage.test.ts:101` 的阶段精确列表与标签加上 `unclaimed`。
-- worker-report "托管任务带结果单字段"在解析层：托管格式对只带 `fields`、`fields` 与 `deliverables` 都带、两者都没带的 `ready` 都拒收；交付格式在所有状态拒收 `deliverables` 与 `handback`，`fields`、`idempotency_key` 只在 `ready` 可用；扁平提问转换后能通过 `reportQuestion` 校验，用缺推荐项、推荐项不是任何选项的标签、合法标签三种输入验证：前两种 `invalid_arguments`，第三种转换成功。
+- worker-report "托管任务带结果单字段"在解析层：托管格式对只带 `fields`、`fields` 与 `deliverables` 都带、两者都没带的 `ready` 都拒收；交付格式在所有状态拒收 `deliverables` 与 `handback`，`fields`、`idempotency_key` 只在 `ready` 可用；扁平提问转换后能通过 `reportQuestion` 校验，用缺推荐项、推荐项不是任何选项的标签、合法标签三种输入验证：前两种 `invalid_arguments`，第三种转换成功。（worker-report "交付任务提问缺推荐项""交付任务提问带合法推荐项"的解析层；写入账本的部分在第 4 节验）
 - 响应 schema 层面：托管 `{ seq, attempt }`、交付新提交 `{ seq: 正整数, submission }`、重复 `{ seq: null, submission }` 各有合法样本；托管格式仍拒绝空 `seq`。
 - 加了 `userOnly` 的 `EndpointDef` 通过类型检查；旧路由与节点行为不变（现有 worker-report 测试全过）。
 
@@ -212,7 +212,7 @@
 - 大小：中文长文本在限额内能交；长证据组合整体超限返回 `submission_rejected` 且无事件。
 - task-ledger "缺少 workspace""workspace 未定义"补交付入口与无事件（`ledger-tasks.test.ts:116,149` 已验托管）；"交付任务带执行器"接口层拒收，并用真实 store 追加带 `executor` 的交付 `task.created` 被拒；"两种任务同一账本"接口列表与种类过滤；"重复提交"保留托管原例（`ledger-tasks.test.ts:183–212`）；"跨 workspace 重复"冲突。
 - 其他能力：task-interaction "回答交付任务的提问"（同批、无重排、show、条目关闭）；task-assignment "卡住的交付任务不能重试"；task-mandate "交付任务不收策略变化"（用同一条受影响的规则，只通知托管；现有"删除了一条代批规则"照常，保留 `verifying`，`hub/test/policy-service.test.ts:215–249`）；hub-daemon "冒用身份签收"（接口与网页两入口在 7B 补网页）、"AI 批准自己的审批请求"（明确 user token 降级与真实 403，`hub/test/replies.test.ts:415`）。
-- worker-report："为别的任务上报"补 `forbidden` 码；"普通进展"启动反应器后无唤醒、无收件箱条目；"用派工令牌上报交付任务"；"无需处理"（托管）照常；"托管任务带结果单字段"路由层三种非法输入都 `invalid_arguments`、无事件、假 GitHub 客户端零次调用；"有效的托管交付物仍被核对"照常；"交付任务带网址交付物"。
+- worker-report："为别的任务上报"补 `forbidden` 码；"普通进展"启动反应器后无唤醒、无收件箱条目；"用派工令牌上报交付任务"；"无需处理"（托管）照常；"托管任务带结果单字段"路由层三种非法输入都 `invalid_arguments`、无事件、假 GitHub 客户端零次调用；"有效的托管交付物仍被核对"照常；"交付任务带网址交付物"；"交付任务提问缺推荐项"无事件、仍 `running`；"交付任务提问带合法推荐项"账本里问题、选项、推荐项原样。
 - 主管："启用代答的项目里交付任务提问"同项目混合时交付条目直接推送、无 `task.reply_delegated`、无唤醒，托管照旧委托；"交付任务不进主管统计"同项目报告与投影不计交付；"reply 唤醒不能建交付任务"的直连 HTTP 部分 `reply_only_wake` 先于 `user_only`（经绑定工具的部分在 5B）。
 - 收件箱："卡住条目写明缺什么"实际推送与条目正文都含缺失与尝试；"失败重试后签收不留提醒"普通情况下即时关闭，另在重启前故意让反应器漏消费签收事件，重启补偿后关闭。
 - inbox "交付任务的提问推到手机"：条目来源"领取人上报"、阶段、A/B 两个按钮；托管的"结构化提问推到手机"照常（`hub/test/inbox-reactor.test.ts:93–121`），条目来源仍为 `basis`。
