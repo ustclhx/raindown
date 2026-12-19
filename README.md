@@ -30,4 +30,6 @@ bun run schemas:check # 检查 schemas/ 是否与定义一致（不一致则非�
 
 用户数据位于 `~/raindown-home`（可用 `RAINDOWN_HOME` 覆盖），不进入本仓库。
 
+想先试一试或做验收：`bun run demo init && bun run demo start` 起一套不含真实资料、可随时清空的演示环境，见 [docs/demo.md](docs/demo.md)。
+
 从旧安装升级见 [从 Flow 迁移](docs/daemon.md#从-flow-迁移)。

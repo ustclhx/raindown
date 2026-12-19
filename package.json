@@ -11,7 +11,8 @@
     "format": "biome check --write .",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "schemas:gen": "bun scripts/gen-schemas.ts",
-    "schemas:check": "bun scripts/gen-schemas.ts --check"
+    "schemas:check": "bun scripts/gen-schemas.ts --check",
+    "demo": "bun scripts/demo.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.2.0",
