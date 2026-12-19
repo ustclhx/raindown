@@ -1,22 +1,10 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import { canonicalJson } from '../deliverables/version.ts'
 import type { IndexedPolicyRule } from './config.ts'
 
 export const policyVersionSchema = z.string().regex(/^[0-9a-f]{12}$/)
 export const policyRuleHashSchema = z.string().regex(/^[0-9a-f]{64}$/)
-
-/** 对象键排序，数组保留顺序；输入只来自已校验并归一的有效规则。 */
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
-  if (value !== null && typeof value === 'object') {
-    return `{${Object.entries(value)
-      .filter(([, entry]) => entry !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`)
-      .join(',')}}`
-  }
-  return JSON.stringify(value) as string
-}
 
 /** 原始索引不影响行为；旧工具来源标记会改变保守合并语义，必须计入。 */
 function ruleContent(rule: IndexedPolicyRule) {

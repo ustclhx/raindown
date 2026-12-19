@@ -67,10 +67,10 @@
 
 ## 1A. 基础类型（难）
 
-- [ ] 1A.1 新目录 `packages/core/src/deliverables/`：`schema.ts`（约定名、四种字段、检查条目、观察期、strict 全文 schema；`title`、`description`、`label`、`help`、`human_confirm.prompt` 的长度约束与缺省值在这里统一给出，见 D2；短文本上限合计 ≤20000）；`version.ts`（补缺省值、键排序规范 JSON、SHA-256 前 16 位）；`types.ts`（`CheckerDef`、`CheckOutcome`、`SheetProblem`、`PinnedDeliverable`，见 D3）；`index.ts` 子入口只导出这三个已存在的文件。
-- [ ] 1A.2 `packages/core/src/index.ts` 只加一行导出 `deliverables/index.ts`（`core/package.json:6–8` 只公开包入口，不提前导出不存在的文件，也不写空实现）；之后 3A 独占这个子入口追加实际实现。
-- [ ] 1A.3 新文件 `packages/core/src/ledger/delivery.ts`：`claimId`、`credential`（本期只有 `{ kind: 'user' }`）、`claimView`、证据引用文法、`NormalizedField`、检查结果、`submissionView`、`submissionReceipt`（不含 `submit_key`、`digest`）（D4、D5）。
-- [ ] 1A.4 约定文件的 JSON Schema 登记进 `core/schema/index.ts:34–65`（生成脚本不会自动发现新文件），本节生成 `schemas/config/` 并提交。
+- [x] 1A.1 新目录 `packages/core/src/deliverables/`：`schema.ts`（约定名、四种字段、检查条目、观察期、strict 全文 schema；`title`、`description`、`label`、`help`、`human_confirm.prompt` 的长度约束与缺省值在这里统一给出，见 D2；短文本上限合计 ≤20000）；`version.ts`（补缺省值、键排序规范 JSON、SHA-256 前 16 位）；`types.ts`（`CheckerDef`、`CheckOutcome`、`SheetProblem`、`PinnedDeliverable`，见 D3）；`index.ts` 子入口只导出这三个已存在的文件。
+- [x] 1A.2 `packages/core/src/index.ts` 只加一行导出 `deliverables/index.ts`（`core/package.json:6–8` 只公开包入口，不提前导出不存在的文件，也不写空实现）；之后 3A 独占这个子入口追加实际实现。
+- [x] 1A.3 新文件 `packages/core/src/ledger/delivery.ts`：`claimId`、`credential`（本期只有 `{ kind: 'user' }`）、`claimView`、证据引用文法、`NormalizedField`、检查结果、`submissionView`、`submissionReceipt`（不含 `submit_key`、`digest`）（D4、D5）。
+- [x] 1A.4 约定文件的 JSON Schema 登记进 `core/schema/index.ts:34–65`（生成脚本不会自动发现新文件），本节生成 `schemas/config/` 并提交。
 
 **完成标准**
 - 单元测试：键顺序不同、内容相同的两份约定版本相同，内容不同版本不同；schema 拒收 `type: script`（问题含字段路径）、未知键、不合法的约定名与字段名、短文本上限合计超过 20000；字段可以叫 `summary`、`idempotency_key`；缺省的说明与提示语按 schema 补齐，超长的标题、说明、提示语被拒而不是被截断。
