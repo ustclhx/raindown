@@ -58,17 +58,17 @@ function expectRejected(
   expect(store.getTask(id)?.status).toBe(status)
 }
 
-/** 建一个交付任务并让本人领取。 */
-function claimed(store: LedgerStore, id = 't_d') {
+/** 建一个交付任务并让本人领取；同一账本里多个任务用不同的 n 区分领取与提交编号。 */
+function claimed(store: LedgerStore, id = 't_d', n = 1) {
   createDelivery(store, id)
-  const d = deliveryDrafts(id)
+  const d = deliveryDrafts(id, { claim: claimIdOf(n), submission: submissionIdOf(n) })
   must(store.append(d['task.claimed'], user))
   return d
 }
 
 /** 领取并交一份结果单（submitted + checked 同批）。 */
-function verifying(store: LedgerStore, id = 't_d') {
-  const d = claimed(store, id)
+function verifying(store: LedgerStore, id = 't_d', n = 1) {
+  const d = claimed(store, id, n)
   must(
     store.appendMany([d['task.submitted'], d['task.checked']], {
       actor: 'user',
@@ -899,6 +899,254 @@ describe('脱敏', () => {
       } as EventInput,
       user,
     )
+    expect(codeOf(r)).toBe('invalid_event')
+    expect(store.seq()).toBe(0)
+  })
+})
+
+describe('验收修正', () => {
+  /** 用另一个连接直接改账本文件（故障夹具）。 */
+  async function tamper(path: string, sql: string, ...params: (string | number)[]) {
+    const db = await openDatabase(path)
+    db.prepare(sql).run(...params)
+    db.close()
+  }
+  const endClaims = (path: string) =>
+    tamper(path, "UPDATE task_claims SET state = 'ended', end_reason = 'cancelled'")
+
+  /** 写入被拒，且序号与全部投影都不变。 */
+  function expectUntouched(
+    store: LedgerStore,
+    write: () => { ok: boolean; error?: { code: string } },
+    code: string,
+  ) {
+    const seq = store.seq()
+    const before = store.snapshot()
+    const r = write()
+    expect(codeOf(r)).toBe(code)
+    expect(store.seq()).toBe(seq)
+    expect(store.snapshot()).toEqual(before)
+  }
+
+  test('本人经 cli、web、telegram 回复：同批送达、渠道保留、重建一致；冒用主管渠道整批回滚', async () => {
+    const { store } = await ledger()
+    for (const [i, via] of (['cli', 'web', 'telegram'] as const).entries()) {
+      const id = `t_${via}`
+      const d = claimed(store, id, i + 1)
+      must(store.append(d['task.blocked:question'], user))
+      must(
+        store.appendMany(
+          [
+            { ...d['task.replied'], payload: { ...d['task.replied'].payload, via } },
+            d['task.unblocked'],
+          ],
+          user,
+        ),
+      )
+      expect(store.getTask(id)?.status).toBe('running')
+      expect(store.taskReplies(id)).toMatchObject([{ state: 'delivered' }])
+      const replied = store.taskEvents(id).find((e) => e.type === 'task.replied')
+      expect(replied?.type === 'task.replied' && replied.payload.via).toBe(via)
+    }
+    const before = store.snapshot({ includeSoft: false })
+    must(store.rebuild())
+    expect(store.snapshot({ includeSoft: false })).toEqual(before)
+
+    const d = claimed(store, 't_sup', 9)
+    must(store.append(d['task.blocked:question'], user))
+    const sup = {
+      ...d['task.replied'],
+      payload: { ...d['task.replied'].payload, via: 'supervisor' },
+    }
+    for (const actor of ['user', 'supervisor']) {
+      expectUntouched(
+        store,
+        () => store.appendMany([sup as EventInput, d['task.unblocked']], { actor }),
+        actor === 'user' ? 'invalid_event' : 'actor_mismatch',
+      )
+    }
+    expect(store.getTask('t_sup')?.status).toBe('blocked')
+  })
+
+  test('领取失效后不能退回、检查、回复（不能留下无人持有的进行中、验收中、卡住），正常取消仍可用', async () => {
+    // 已交且已检查：退回被拒。
+    const a = await ledger()
+    const da = verifying(a.store, 't_a')
+    await endClaims(a.path)
+    expectUntouched(a.store, () => a.store.append(da['task.returned'], user), 'invalid_transition')
+    must(a.store.append(da['task.cancelled'], user))
+    expect(a.store.getTask('t_a')?.status).toBe('cancelled')
+
+    // 已交未检查：检查被拒。
+    const b = await ledger()
+    const db = claimed(b.store, 't_b')
+    must(b.store.append(db['task.submitted'], user))
+    await endClaims(b.path)
+    expectUntouched(b.store, () => b.store.append(db['task.checked'], hub), 'invalid_transition')
+    must(b.store.append(db['task.cancelled'], user))
+
+    // 提问后：回复被拒。
+    const c = await ledger()
+    const dc = claimed(c.store, 't_c')
+    must(c.store.append(dc['task.blocked:question'], user))
+    await endClaims(c.path)
+    expectUntouched(c.store, () => c.store.append(dc['task.replied'], user), 'invalid_transition')
+    must(c.store.append(dc['task.cancelled'], user))
+    expect(c.store.getTask('t_c')?.status).toBe('cancelled')
+  })
+
+  test('从排队同批先合法领取再冒名提交：actor_mismatch，序号与全部投影不变', async () => {
+    const { store } = await ledger()
+    createDelivery(store, 't_d')
+    const d = deliveryDrafts('t_d')
+    expectUntouched(
+      store,
+      () =>
+        store.appendMany([d['task.claimed'], d['task.submitted']], {
+          actor: 'user',
+          actors: ['user', 'agent:claude'],
+        }),
+      'actor_mismatch',
+    )
+    expect(store.getTask('t_d')).toMatchObject({ status: 'queued', claim: null })
+  })
+
+  describe('重建拒绝正常写入会拒绝的交付历史', () => {
+    /** 在合法历史后直接插入一条事件（绕过写入校验），重建必须失败并保留原投影与序号。 */
+    async function injectAndRebuild(
+      prepare: (store: LedgerStore) => void,
+      row: { type: string; task_id: string; actor: string; payload: unknown },
+    ) {
+      const { store, path } = await ledger()
+      prepare(store)
+      const before = store.snapshot()
+      await tamper(
+        path,
+        'INSERT INTO events (ts, type, workspace, task_id, actor, payload_json) VALUES (?, ?, ?, ?, ?, ?)',
+        '2026-10-24T09:00:00.000Z',
+        row.type,
+        WS,
+        row.task_id,
+        row.actor,
+        JSON.stringify(row.payload),
+      )
+      const seq = store.seq()
+      const r = store.rebuild()
+      expect(codeOf(r)).toBe('ledger_inconsistent')
+      expect(!r.ok && (r.error.details as { seq?: number }).seq).toBe(seq)
+      expect(store.seq()).toBe(seq)
+      expect(store.snapshot()).toEqual(before)
+    }
+    const d = deliveryDrafts('t_d')
+
+    test('结构不合法：凭据带多余字段的领取', async () => {
+      await injectAndRebuild((s) => createDelivery(s, 't_d'), {
+        type: 'task.claimed',
+        task_id: 't_d',
+        actor: 'user',
+        payload: { ...d['task.claimed'].payload, credential: { kind: 'user', role: 'x' } },
+      })
+    })
+
+    test('结构不合法：摘要格式不对的提交', async () => {
+      await injectAndRebuild((s) => claimed(s), {
+        type: 'task.submitted',
+        task_id: 't_d',
+        actor: 'user',
+        payload: { ...d['task.submitted'].payload, digest: 'bad' },
+      })
+    })
+
+    test('结构不合法：交付建任务的副本带多余字段', async () => {
+      await injectAndRebuild(() => {}, {
+        type: 'task.created',
+        task_id: 't_d',
+        actor: 'user',
+        payload: { ...d['task.created'].payload, deliverable: { ...pinnedGeneral, extra: 1 } },
+      })
+    })
+
+    test('错种类：交付任务上的派工', async () => {
+      await injectAndRebuild((s) => createDelivery(s, 't_d'), {
+        type: 'task.started',
+        task_id: 't_d',
+        actor: 'hub',
+        payload: drafts('t_d')['task.started'].payload,
+      })
+    })
+
+    test('冒名：非领取人的提交', async () => {
+      await injectAndRebuild((s) => claimed(s), {
+        type: 'task.submitted',
+        task_id: 't_d',
+        actor: 'agent:claude',
+        payload: d['task.submitted'].payload,
+      })
+    })
+  })
+
+  test('终态的交付任务收到 task.input_added：单写与批写都得 wrong_task_kind', async () => {
+    const { store } = await ledger()
+    const failed = claimed(store, 't_f')
+    must(store.append(failed['task.failed'], user))
+    const done = verifying(store, 't_ok', 2)
+    must(store.append(done['task.accepted'], user))
+    for (const id of ['t_f', 't_ok']) {
+      const input = {
+        type: 'task.input_added',
+        task_id: id,
+        workspace: WS,
+        payload: { source: 'pr', pr_event_seq: 1 },
+      } as const
+      expectUntouched(store, () => store.append(input, hub), 'wrong_task_kind')
+      const note = {
+        type: 'inbox.item_created',
+        task_id: id,
+        workspace: WS,
+        payload: {
+          item_id: `blk.${id}`,
+          level: 'digest',
+          source: 'task',
+          source_ref: id,
+          title: '记一笔',
+          body: '',
+          actions: [],
+        },
+      } as EventInput
+      expectUntouched(store, () => store.appendMany([note, input], hub), 'wrong_task_kind')
+    }
+  })
+
+  test('约定副本的人工确认参数类型不对：invalid_event，不抛异常、不回显值', async () => {
+    const { store } = await ledger()
+    const created = deliveryDrafts('t_d')['task.created']
+    const spec = {
+      ...pinnedGeneral.spec,
+      checks: [
+        pinnedGeneral.spec.checks[0],
+        { checker: 'human_confirm', params: { prompt: 98765 } },
+      ],
+    }
+    const r = store.append(
+      {
+        ...created,
+        payload: { ...created.payload, deliverable: { ...pinnedGeneral, spec } },
+      } as EventInput,
+      user,
+    )
+    expect(codeOf(r)).toBe('invalid_event')
+    expect(r.ok ? '' : r.error.message).not.toContain('98765')
+    expect(store.seq()).toBe(0)
+  })
+
+  test('约定副本检查参数里的 __proto__ 自有键经过 store 也被拒绝', async () => {
+    const { store } = await ledger()
+    const text = JSON.stringify(deliveryDrafts('t_d')['task.created']).replace(
+      '"params":{"fields":["output"]}',
+      '"params":{"__proto__":{"x":1},"fields":["output"]}',
+    )
+    expect(text).toContain('"__proto__"')
+    const r = store.append(JSON.parse(text) as EventInput, user)
     expect(codeOf(r)).toBe('invalid_event')
     expect(store.seq()).toBe(0)
   })

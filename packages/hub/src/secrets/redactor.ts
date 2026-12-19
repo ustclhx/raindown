@@ -58,7 +58,16 @@ export function redactDeep<T>(value: T, redact: (text: string) => string): T {
     const proto = Object.getPrototypeOf(value)
     if (proto !== Object.prototype && proto !== null) return value
     const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value)) out[k] = redactDeep(v, redact)
+    // 用 defineProperty 保留 `__proto__` 这类自有键：普通赋值会改原型、把键丢掉，
+    // 下游的严格校验就看不到它了。
+    for (const [k, v] of Object.entries(value)) {
+      Object.defineProperty(out, k, {
+        value: redactDeep(v, redact),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+    }
     return out as T
   }
   return value

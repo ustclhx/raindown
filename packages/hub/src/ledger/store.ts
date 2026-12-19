@@ -1288,7 +1288,14 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     if (pinned.name !== c.deliverable) {
       return invalidEvent('约定副本的名字必须与合同里的约定名一致')
     }
-    if (deliverableVersion(pinned.spec) !== pinned.version) {
+    let version: string
+    try {
+      version = deliverableVersion(pinned.spec)
+    } catch {
+      // 补缺省值时按检查器参数校验（例如人工确认的提示语不是文字）；不回显参数值。
+      return invalidEvent('约定副本的检查参数不合法')
+    }
+    if (version !== pinned.version) {
       return invalidEvent('约定副本的内容与记录的版本不符')
     }
     return ok(null)
@@ -1452,12 +1459,14 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
         if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
         if (draft.payload.kind !== 'text') return invalidEvent('交付任务只接受文字回复')
         const p = draft.payload
+        // 本人渠道（cli、web、telegram）照常记录；只拒绝主管代答及策略、代答专用字段。
         if (
-          p.via !== undefined ||
+          p.via === 'supervisor' ||
           p.matched_rules !== undefined ||
-          p.policy_version !== undefined
+          p.policy_version !== undefined ||
+          p.reason !== undefined
         ) {
-          return invalidEvent('交付任务的回复不能带代答字段')
+          return invalidEvent('交付任务的回复不能由主管代答，也不能带代答字段')
         }
         if (get('SELECT 1 FROM replies WHERE id = ?', p.reply_id)) {
           return invalidEvent(`回复 ${p.reply_id} 已存在`)
@@ -1581,7 +1590,23 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       EVENT_SCOPES[draft.type] === 'task' &&
       isDeliveryTaskEventType(draft.type)
     ) {
-      return validateDelivery(draft as DeliveryDraft, draft.task_id, task.status)
+      const valid = validateDelivery(draft as DeliveryDraft, draft.task_id, task.status)
+      if (!valid.ok) return valid
+      // 持有者不变式（D4、D9）：交付任务进入或停留在进行中、验收中、卡住时必须有有效领取；
+      // 建立领取的 task.claimed 本身除外。身份等校验在前，原有错误码不变。
+      const next = checked.data
+      if (
+        draft.type !== 'task.claimed' &&
+        (next === 'running' || next === 'verifying' || next === 'blocked') &&
+        !activeClaimRow(draft.task_id)
+      ) {
+        return noLease(
+          task.status,
+          draft.type,
+          '交付任务没有有效领取，不能停留在进行中、验收中或卡住',
+        )
+      }
+      return ok(null)
     }
     switch (draft.type) {
       case 'task.done': {
@@ -2245,8 +2270,10 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       }
       return drafts.map((d, i) => {
         // 已结束任务上的输入只能与恢复同一事务写入，并紧跟 task.requeued{reason: input}。
+        // 只对托管任务：交付任务收到它时由种类检查统一返回 wrong_task_kind。
         if (d.type === 'task.input_added' && d.task_id !== undefined) {
-          const status = taskState(d.task_id)?.status
+          const state = taskState(d.task_id)
+          const status = state?.kind === 'managed' ? state.status : undefined
           const next = drafts[i + 1]
           if (
             (status === 'done' || status === 'failed') &&
@@ -2288,6 +2315,19 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     ).map(rowToEvent)
   }
 
+  /** 重放时是否属于交付任务：交付任务的 task.created，或已存在的交付任务上作用域为 task 的事件。 */
+  function isDeliveryHistory(event: LedgerEvent): boolean {
+    if (event.type === 'task.created') {
+      const c = (event.payload as { contract?: { kind?: unknown } } | undefined)?.contract
+      return c?.kind === 'delivery'
+    }
+    return (
+      event.task_id !== undefined &&
+      EVENT_SCOPES[event.type] === 'task' &&
+      taskState(event.task_id)?.kind === 'delivery'
+    )
+  }
+
   function rebuild(o: RebuildOptions = {}): Result<RebuildData> {
     const started = nowMs()
     let replayed: LedgerEvent[] = []
@@ -2302,19 +2342,28 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
           for (const event of batch) {
             // 新版本写入的事件保留在账本中，旧版本不校验、不折叠未知类型。
             if (!Object.hasOwn(eventPayloads, event.type)) continue
-            // 重放时同样校验，账本自相矛盾时整体回滚，保留原投影。
-            const valid = validate(event)
-            if (!valid.ok) {
-              throw new Abort(
+            const inconsistent = (error: { message: string }) =>
+              new Abort(
                 fail(
                   'failure',
                   'ledger_inconsistent',
-                  `重放到 seq ${event.seq}（${event.type}）时校验失败：${valid.error.message}`,
-                  { seq: event.seq, error: valid.error },
+                  `重放到 seq ${event.seq}（${event.type}）时校验失败：${error.message}`,
+                  { seq: event.seq, error },
                 ),
               )
+            // 交付任务的事件（建任务及其任务事件）重放前按写入时同样的严格结构解析；
+            // 只解析、不按今天的名单重新脱敏。托管历史保持原样重放。
+            let replay = event
+            if (isDeliveryHistory(event)) {
+              const { seq: _seq, ts: _ts, ...draft } = event
+              const parsed = parseLedgerEventDraft(draft)
+              if (!parsed.ok) throw inconsistent(parsed.error)
+              replay = { ...parsed.data, seq: event.seq, ts: event.ts } as LedgerEvent
             }
-            apply(event)
+            // 重放时同样校验，账本自相矛盾时整体回滚，保留原投影。
+            const valid = validate(replay)
+            if (!valid.ok) throw inconsistent(valid.error)
+            apply(replay)
           }
           count += batch.length
           after = batch[batch.length - 1]?.seq ?? after
