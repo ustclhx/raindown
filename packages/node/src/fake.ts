@@ -6,9 +6,9 @@ import {
   type FakeStep,
   fakeInputs,
   fakeResumeInputs,
+  type ManagedContract,
   ok,
   type Result,
-  type TaskContract,
   type TaskResult,
 } from '@raindown/core'
 import { type NodeClock, systemClock } from './clock.ts'
@@ -83,7 +83,7 @@ export function createFakeExecutor(options: FakeExecutorOptions = {}): ExecutorP
       credential_isolation: { layers: {}, enforced: false },
     },
     classify: classifyFake,
-    run(contract: TaskContract, ctx: ExecutorContext): ExecutorRun {
+    run(contract: ManagedContract, ctx: ExecutorContext): ExecutorRun {
       const queue = new ActivityQueue()
       const cancels: Array<() => void> = []
       let settle: (r: Result<ExecutorOutcome>) => void = () => {}

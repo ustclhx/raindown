@@ -15,10 +15,12 @@ import {
 } from '../src/index.ts'
 import {
   anyRole,
+  asManaged,
   contract,
   contractInput,
   drafts,
   must,
+  proposalDraft,
   startTask,
   sys,
   tempLedger,
@@ -231,7 +233,7 @@ describe('task.blocked 的代回复字段', () => {
     const { store, newTask } = await setup()
     const t = await newTask()
     startTask(store, t.id)
-    const task = store.getTask(t.id)
+    const task = store.getManagedTask(t.id)
     const lease = store.activeLease(t.id)
     if (!task || !lease) throw new Error('缺少任务或租约')
     const [blocked] = completionDrafts(task, lease, {
@@ -905,7 +907,7 @@ describe('新事件的身份白名单', () => {
       payload: {
         proposal_id: 'tp-1',
         wake_task_id: 't-w',
-        draft: contract(),
+        draft: proposalDraft(),
       },
     },
     {
@@ -965,7 +967,7 @@ describe('scrub', () => {
           payload: {
             proposal_id: 'tp-9',
             wake_task_id: 't-w',
-            draft: contract({ goal: `用 ${fake} 推送` }),
+            draft: proposalDraft({ goal: `用 ${fake} 推送` }),
           },
         },
         sys,
@@ -1179,7 +1181,9 @@ describe('createTask 的 withCreated（与 task.created 同一次写入）', () 
     // 附带事件不合法时整体不写
     const bad = await tasks.createTask(input, { actor: 'hub', withCreated: (id) => [wake(id, 1)] })
     expect(code(bad)).toBe('duplicate_wake')
-    expect(store.listTasks({}).filter((x) => x.contract.role === 'supervisor')).toHaveLength(1)
+    expect(
+      store.listTasks({}).filter((x) => asManaged(x).contract.role === 'supervisor'),
+    ).toHaveLength(1)
   })
 
   test('并发的领取 drain 拿不到"有任务、没有 wake_started"的窗口', async () => {

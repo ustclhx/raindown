@@ -34,7 +34,8 @@ export function subscriptionCandidates(
   const urls: string[] = []
   let role: PrSubscriptionRole = 'author'
   if (event.type === 'task.created') {
-    const review = event.payload.contract.inputs?.review?.pr
+    const contract = event.payload.contract
+    const review = contract.kind === 'managed' ? contract.inputs?.review?.pr : undefined
     if (review) {
       urls.push(review)
       role = 'reviewer'

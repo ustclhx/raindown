@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { TAIL_LINE_MAX, TAIL_TOTAL_MAX_BYTES, taskContract } from '@raindown/core'
+import { managedContract, TAIL_LINE_MAX, TAIL_TOTAL_MAX_BYTES } from '@raindown/core'
 import { type Bench, bench, fake } from './harness.ts'
 import { processStopped } from './process.ts'
 import { waitFor as waitForCondition } from './wait.ts'
@@ -332,7 +332,8 @@ test('命令无法启动：记录诊断并以 verify_failed 结束', async () =>
 
 test('验收超时字段拒绝非正数', () => {
   expect(
-    taskContract.safeParse({
+    managedContract.safeParse({
+      kind: 'managed',
       goal: '验收',
       workspace: 'ws/demo',
       role: 'dev',

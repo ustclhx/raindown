@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test'
-import { type ShowTaskData, taskContract } from '@raindown/core'
+import { managedContract, type ShowTaskData } from '@raindown/core'
 import { createNodeHubClient } from '../src/client.ts'
 
 const timestamp = '2026-10-24T00:00:00.000Z'
-const contract = taskContract.parse({
+const contract = managedContract.parse({
+  kind: 'managed',
   goal: '读取任务',
   workspace: 'ws/demo',
   role: 'developer',
@@ -32,6 +33,8 @@ function client(events: unknown[]) {
             workspace: 'ws/demo',
             status: 'queued',
             contract,
+            deliverable: null,
+            claim: null,
             attempt: 0,
             created_at: timestamp,
             updated_at: timestamp,

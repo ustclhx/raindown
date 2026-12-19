@@ -80,14 +80,14 @@
 
 ## 1B. 合同、托管入口与旧账本保护（难）
 
-- [ ] 1B.1 `core/ledger/task.ts`：从同一个**不带 `kind`、不带跨字段校验**的 `managedContractBase` 派生 `managedContract`（+ `kind: 'managed'` + `task.ts:709–717,776–785` 的跨字段校验与 fake 限制）、`deliveryContract`（strict）、按 `kind` 的联合 `taskContract`。导出 `isManagedTask`、`ManagedTaskView`。不对带校验的 schema 用 `.omit()`。
-- [ ] 1B.2 `core/ledger/protocol.ts:498–512`：`createTaskRequest` 从 base 派生，保留"允许 `instruction_seq`，禁 `origin_instruction`，`cwd` 可省略，否则是绝对路径或 `~/` 开头"；新增 strict 的 `createDeliveryTaskRequest`（拒收 `executor`、`role` 等托管字段与 `deliverable` 副本）。
-- [ ] 1B.3 任务提案：新增不带 `kind` 的 `taskProposalDraft`，`events.ts:672–682` 改用它；提案 HTTP 外层仍用受限请求（`protocol.ts:499–511,1230`），保留 `hub/supervisor-tools/task-proposals.ts:189–200` 的转换，外部不能伪造来源；提交、接受、重建、再次接受都走它，接受时中枢补 `kind: 'managed'`。
-- [ ] 1B.4 节点：`protocol.ts:859–889` 的 `leaseGrant.contract` 收窄为 `managedContract`；`node/src/executor.ts:149,242` 等参数同步收窄。
-- [ ] 1B.5 `hub/ledger/schema.ts` 的 `tasks` 表加 `kind TEXT NOT NULL`、`deliverable_json TEXT`；`apply` 的 `task.created` 写入；`hub/ledger/store.ts:558` 的 `rowToTask` 返回 `deliverable` 与 `claim`（本节都为 `null`）；store 新增 `getManagedTask`、`queuedManagedTasks`。中枢建托管任务时补 `kind: 'managed'`。
-- [ ] 1B.6 旧账本保护（D10）：1B 在取得单实例锁后、初始化令牌和默认打开数据库前，检查已存在账本。探测用 core 的只读、不创建、不切日志模式的连接（在 `core/sqlite.ts` 增加这种打开方式），检查表存在后再查列和 payload_json 的 $.contract.kind。拒绝时保留 ledger_incompatible 并释放锁。直接打开账本也不能绕过检查。无库的 doctor 不建库。改 `hub/server/start.ts:101–118,148–150` 的顺序，`ledger_incompatible` 不能变成 `hub_start_failed`；检查函数从 `core/ledger/index.ts` 导出，3B 的体检复用。
-- [ ] 1B.7 机械收窄：读取托管专有字段的源码（31 个文件，`git grep -nE "contract\??\.(executor|role|requires|verify|inputs|cwd|timeout_s|retry|no_progress_minutes|origin_instruction)" -- packages`）改用 `getManagedTask` / `queuedManagedTasks` / `isManagedTask`；节点分配（`hub/nodes/service.ts:796–803,854–863`）改用 `queuedManagedTasks()`。测试夹具：18 只是读取专有字段命中的测试文件数，构造合同的夹具另按 `task.created` 字面量与公共工厂查全，补 `kind: 'managed'`。
-- [ ] 1B.8 `core/ledger/index.ts:35–57` 输出的视图、事件、节点响应等快照由本节自己更新；本节改动的 schema 本节生成并提交。
+- [x] 1B.1 `core/ledger/task.ts`：从同一个**不带 `kind`、不带跨字段校验**的 `managedContractBase` 派生 `managedContract`（+ `kind: 'managed'` + `task.ts:709–717,776–785` 的跨字段校验与 fake 限制）、`deliveryContract`（strict）、按 `kind` 的联合 `taskContract`。导出 `isManagedTask`、`ManagedTaskView`。不对带校验的 schema 用 `.omit()`。
+- [x] 1B.2 `core/ledger/protocol.ts:498–512`：`createTaskRequest` 从 base 派生，保留"允许 `instruction_seq`，禁 `origin_instruction`，`cwd` 可省略，否则是绝对路径或 `~/` 开头"；新增 strict 的 `createDeliveryTaskRequest`（拒收 `executor`、`role` 等托管字段与 `deliverable` 副本）。
+- [x] 1B.3 任务提案：新增不带 `kind` 的 `taskProposalDraft`，`events.ts:672–682` 改用它；提案 HTTP 外层仍用受限请求（`protocol.ts:499–511,1230`），保留 `hub/supervisor-tools/task-proposals.ts:189–200` 的转换，外部不能伪造来源；提交、接受、重建、再次接受都走它，接受时中枢补 `kind: 'managed'`。
+- [x] 1B.4 节点：`protocol.ts:859–889` 的 `leaseGrant.contract` 收窄为 `managedContract`；`node/src/executor.ts:149,242` 等参数同步收窄。
+- [x] 1B.5 `hub/ledger/schema.ts` 的 `tasks` 表加 `kind TEXT NOT NULL`、`deliverable_json TEXT`；`apply` 的 `task.created` 写入；`hub/ledger/store.ts:558` 的 `rowToTask` 返回 `deliverable` 与 `claim`（本节都为 `null`）；store 新增 `getManagedTask`、`queuedManagedTasks`。中枢建托管任务时补 `kind: 'managed'`。
+- [x] 1B.6 旧账本保护（D10）：1B 在取得单实例锁后、初始化令牌和默认打开数据库前，检查已存在账本。探测用 core 的只读、不创建、不切日志模式的连接（在 `core/sqlite.ts` 增加这种打开方式），检查表存在后再查列和 payload_json 的 $.contract.kind。拒绝时保留 ledger_incompatible 并释放锁。直接打开账本也不能绕过检查。无库的 doctor 不建库。改 `hub/server/start.ts:101–118,148–150` 的顺序，`ledger_incompatible` 不能变成 `hub_start_failed`；检查函数从 `core/ledger/index.ts` 导出，3B 的体检复用。
+- [x] 1B.7 机械收窄：读取托管专有字段的源码（31 个文件，`git grep -nE "contract\??\.(executor|role|requires|verify|inputs|cwd|timeout_s|retry|no_progress_minutes|origin_instruction)" -- packages`）改用 `getManagedTask` / `queuedManagedTasks` / `isManagedTask`；节点分配（`hub/nodes/service.ts:796–803,854–863`）改用 `queuedManagedTasks()`。测试夹具：18 只是读取专有字段命中的测试文件数，构造合同的夹具另按 `task.created` 字面量与公共工厂查全，补 `kind: 'managed'`。
+- [x] 1B.8 `core/ledger/index.ts:35–57` 输出的视图、事件、节点响应等快照由本节自己更新；本节改动的 schema 本节生成并提交。
 
 **完成标准**
 - 四项检查全过，现有测试全过（含 `hub/test/ledger-tasks.test.ts:365` "已完成的任务不能再运行"，保留现有相对 `cwd` 合同测试）。

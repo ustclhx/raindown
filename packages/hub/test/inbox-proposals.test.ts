@@ -219,7 +219,13 @@ describe('runHub 挂载收件箱', () => {
           ...base,
           type: 'task.created',
           payload: {
-            contract: { goal: '修复', workspace: 'ws/demo', role: 'developer', executor: 'fake' },
+            contract: {
+              kind: 'managed',
+              goal: '修复',
+              workspace: 'ws/demo',
+              role: 'developer',
+              executor: 'fake',
+            },
           },
         },
         { actor: 'user' },

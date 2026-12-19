@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { taskContract } from '@raindown/core'
+import { managedContract } from '@raindown/core'
 import {
   analyzeTail,
   approvalExecutionLines,
@@ -18,7 +18,8 @@ import { TUI_FIXTURES, tuiFixture } from './codex-orca-helpers.ts'
  * Codex 0.164.0 在 Orca 1.4.218 终端中的真实片段（`orca terminal read --json` 的完整输出，已脱敏）。
  */
 
-const contract = taskContract.parse({
+const contract = managedContract.parse({
+  kind: 'managed',
   goal: 'g',
   workspace: 'ws/product-res',
   role: 'dev',

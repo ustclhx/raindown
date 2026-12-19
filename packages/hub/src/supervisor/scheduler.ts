@@ -1,11 +1,13 @@
 import { existsSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import {
+  type CreateTaskRequest,
   clipText,
   eventReadPointer,
   fail,
   foldTaskAttempts,
   type InboxVia,
+  isManagedTask,
   type LedgerEvent,
   loadWorkspaces,
   MANUAL_WAKE_TEXT,
@@ -20,7 +22,6 @@ import {
   type SupervisorStatusData,
   type SupervisorWakeData,
   type SupervisorWorkspaceStatus,
-  type TaskContractInput,
   type TaskOrigin,
   taskReadPointer,
   WAKE_EVENT_SUMMARY_MAX,
@@ -515,7 +516,7 @@ export function createWakeScheduler(o: WakeSchedulerOptions): WakeScheduler {
   const eventAt = (seq: number): LedgerEvent | null => ledger.eventsAfter(seq - 1, {}, 1)[0] ?? null
 
   function describe(ev: LedgerEvent): Omit<WakeEventInput, 'seq' | 'type' | 'ts'> {
-    const task = ev.task_id === undefined ? null : ledger.getTask(ev.task_id)
+    const task = ev.task_id === undefined ? null : ledger.getManagedTask(ev.task_id)
     const who = task ? `任务 ${task.id}（${task.contract.role}）` : `任务 ${ev.task_id ?? '?'}`
     const base = ev.task_id === undefined ? {} : { task_id: ev.task_id }
     switch (ev.type) {
@@ -658,7 +659,7 @@ export function createWakeScheduler(o: WakeSchedulerOptions): WakeScheduler {
   /** D15 "上下文"：卡住说明、终端末尾、请求的命令与理由、任务目标与角色、diff_stat。 */
   function describeDelegation(ev: Extract<LedgerEvent, { type: 'task.reply_delegated' }>) {
     const p = ev.payload
-    const task = ledger.getTask(p.task_id)
+    const task = ledger.getManagedTask(p.task_id)
     const blocked = eventAt(p.block_seq)
     const b = blocked?.type === 'task.blocked' ? blocked.payload : null
     const decision = p.decision_id === undefined ? null : eventAt(p.decision_id)
@@ -755,7 +756,7 @@ export function createWakeScheduler(o: WakeSchedulerOptions): WakeScheduler {
     const involvedPrs = new Map<string, string>()
     const eventInputs = events.map((q) => {
       const ev = eventAt(q.seq)
-      const task = q.task_id === undefined ? null : ledger.getTask(q.task_id)
+      const task = q.task_id === undefined ? null : ledger.getManagedTask(q.task_id)
       if (!bare && task && !tasks.has(task.id)) {
         const attempts = foldTaskAttempts(task, ledger.taskEvents(task.id))
         const prs = ledger.taskPrs(task.id)
@@ -843,11 +844,14 @@ export function createWakeScheduler(o: WakeSchedulerOptions): WakeScheduler {
       return {
         pr: /\/pull\/(\d+)$/.test(url) ? Number(url.split('/').at(-1)) : url,
         url,
-        tasks: ledger.tasksForPr(workspace, url, 20).map((task) => ({
-          id: task.id,
-          role: task.contract.role,
-          status: task.status,
-        })),
+        tasks: ledger
+          .tasksForPr(workspace, url, 20)
+          .filter(isManagedTask)
+          .map((task) => ({
+            id: task.id,
+            role: task.contract.role,
+            status: task.status,
+          })),
         chars: summary.chars,
         ...prTasksReadPointer(workspace, url),
       }
@@ -881,7 +885,7 @@ export function createWakeScheduler(o: WakeSchedulerOptions): WakeScheduler {
         .filter(Boolean)
         .join('\n')
     }
-    const contract = (): TaskContractInput => ({
+    const contract = (): CreateTaskRequest => ({
       goal:
         origin === 'reply'
           ? `supervisor 代回复唤醒（第 ${generation} 代）：只处理 inputs.wake 中委托给你的 ${events.length} 次卡住，只能用 task_respond 与只读操作。`

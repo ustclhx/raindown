@@ -27,6 +27,8 @@ import { tempHome, writeText } from './helpers.ts'
 
 const ts = '2026-10-26T08:00:00.000Z'
 const contract = { goal: 'g', workspace: 'ws/product-res', role: 'supervisor', executor: 'fake' }
+/** 入账的合同带种类。 */
+const stored = { kind: 'managed', ...contract }
 const result = { summary: 's', executor: 'claude-sdk', node_id: 'n1' }
 const head = 'c'.repeat(40)
 const task = { workspace: 'ws/product-res', task_id: 't_1' }
@@ -130,13 +132,15 @@ describe('账本事件与协议字段（1.1、1.6）', () => {
   })
 
   test('task.created 的 origin 只能是 instruction 或 autonomous', () => {
-    expect(event('task.created', { ...task, payload: { contract } }).success).toBe(true)
+    expect(event('task.created', { ...task, payload: { contract: stored } }).success).toBe(true)
     for (const origin of ['instruction', 'autonomous']) {
-      expect(event('task.created', { ...task, payload: { contract, origin } }).success).toBe(true)
+      expect(
+        event('task.created', { ...task, payload: { contract: stored, origin } }).success,
+      ).toBe(true)
     }
-    expect(event('task.created', { ...task, payload: { contract, origin: 'reply' } }).success).toBe(
-      false,
-    )
+    expect(
+      event('task.created', { ...task, payload: { contract: stored, origin: 'reply' } }).success,
+    ).toBe(false)
   })
 
   test('task.blocked 的 decision_id、diff_stat、no_delegate 可选；diff_stat 最多 2000 字符', () => {
@@ -263,7 +267,9 @@ describe('账本事件与协议字段（1.1、1.6）', () => {
       id: 't_1',
       workspace: 'ws/product-res',
       status: 'queued',
-      contract,
+      contract: stored,
+      deliverable: null,
+      claim: null,
       attempt: 0,
       created_at: ts,
       updated_at: ts,

@@ -39,7 +39,7 @@ import {
 } from '../src/index.ts'
 import type { RoleForKind } from '../src/ledger/supervisor-checks.ts'
 import { createExistingPrReactor } from '../src/nodes/existing-pr.ts'
-import { must, SHA, tempLedger } from './ledger-helpers.ts'
+import { asManaged, must, SHA, tempLedger } from './ledger-helpers.ts'
 import { FakeClock, testToken } from './server-fixtures.ts'
 
 /**
@@ -238,7 +238,14 @@ async function setup(o: { supervisor?: Partial<SupervisorConfig> } = {}) {
           task_id: id,
           workspace: ws,
           payload: {
-            contract: { goal: 'g', workspace: ws, requires: [], timeout_s: 60, ...contract },
+            contract: {
+              kind: 'managed',
+              goal: 'g',
+              workspace: ws,
+              requires: [],
+              timeout_s: 60,
+              ...contract,
+            },
             ...(opts.origin ? { origin: opts.origin } : {}),
             ...(opts.mandateWake || opts.prSourced
               ? {
@@ -666,7 +673,7 @@ describe('合并请求的资格（D10 第 4 步）', () => {
     const approved = must(await s.request(w.token, rv))
     expect(approved.mode).toBe('approval')
     expect(
-      s.ledger.prRelatedTasks(WS, 7, 100).filter((t) => t.contract.inputs?.review),
+      s.ledger.prRelatedTasks(WS, 7, 100).filter((t) => asManaged(t).contract.inputs?.review),
     ).toHaveLength(1)
     expect(s.ledger.getTask(rv)?.attempt).toBe(2)
     must(s.ledger.rebuild())
@@ -906,7 +913,9 @@ describe('批准与驳回（只有 user）', () => {
         inputs: { merge: { pr: PR, review_task: rv, branch: BRANCH } },
       },
     })
-    expect(merger?.contract.timeout_s).toBeGreaterThanOrEqual(MIN_MERGER_TIMEOUT_S)
+    expect(merger && asManaged(merger).contract.timeout_s).toBeGreaterThanOrEqual(
+      MIN_MERGER_TIMEOUT_S,
+    )
     expect(MIN_MERGER_TIMEOUT_S).toBe(2400)
     // 批准事件早于 merger 的创建
     expect(approved?.seq).toBeLessThan(s.events('task.created').at(-1)?.seq ?? 0)
@@ -1096,6 +1105,7 @@ describe('批准与驳回（只有 user）', () => {
           workspace: WS,
           payload: {
             contract: {
+              kind: 'managed',
               goal: 'x',
               workspace: WS,
               role: 'merger',

@@ -28,6 +28,7 @@ import {
   HUB_TOKEN_FILE_ENV,
   loadRoles,
   loadWorkspaces,
+  type ManagedContract,
   normalizeBindingWorkspace,
   ok,
   RENAMED_RAINDOWN_TOOLS,
@@ -47,7 +48,6 @@ import {
   SUPERVISOR_ACTOR,
   type SupervisorConfig,
   supervisorRoleProblem,
-  type TaskContract,
   type TaskCost,
   type TaskResult,
   writablePaths,
@@ -473,7 +473,7 @@ export function classifyClaudeSdk(snapshot: StuckSnapshot): StuckVerdict | null 
 }
 
 /** 首条用户消息：任务说明。 */
-export function renderTaskPrompt(contract: TaskContract, cwd: string, taskId?: string): string {
+export function renderTaskPrompt(contract: ManagedContract, cwd: string, taskId?: string): string {
   const lines = ['# 任务', '', renderWorkerTaskPrompt(contract, taskId), '', `工作目录：${cwd}`]
   if (contract.context?.length) {
     lines.push('', '## 上下文引用', ...contract.context.map((c) => `- ${c}`))
@@ -650,7 +650,7 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
     classify: classifyClaudeSdk,
     // 节点启动时清理本节点残留的审查 worktree 与私有目录（D10）。
     prepare: ({ nodeId }) => cleanupStaleReviews(options.home, nodeId, options.git),
-    run(contract: TaskContract, ctx: ExecutorContext): ExecutorRun {
+    run(contract: ManagedContract, ctx: ExecutorContext): ExecutorRun {
       const queue = new ActivityQueue()
       const input = new InputStream()
       const abortController = new AbortController()
@@ -1497,7 +1497,7 @@ async function isWithin(child: string, parent: string): Promise<boolean> {
  */
 export async function supervisorSession(
   role: Role,
-  contract: TaskContract,
+  contract: ManagedContract,
   ctx: Pick<ExecutorContext, 'taskId' | 'cwd' | 'wakeTokenFile' | 'readScope'>,
 ): Promise<Result<SupervisorSession | undefined>> {
   if (role.kind !== 'supervisor') {

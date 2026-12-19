@@ -7,6 +7,7 @@ import {
   createTaskRequest,
   fakeInputs,
   isTerminalStatus,
+  managedContract,
   requiredCapabilities,
   TASK_STATUSES,
   type TaskStatus,
@@ -17,6 +18,7 @@ import {
 } from '../src/index.ts'
 
 const contract = {
+  kind: 'managed' as const,
   goal: '修复登录页的 bug',
   workspace: 'ws/product-res',
   role: 'developer',
@@ -28,14 +30,14 @@ const issuePaths = (r: { success: boolean; error?: { issues: { path: PropertyKey
 
 describe('任务合同', () => {
   test('最小合同补齐默认值', () => {
-    const c = taskContract.parse(contract)
+    const c = managedContract.parse(contract)
     expect(c.timeout_s).toBe(3600)
     expect(c.requires).toEqual([])
     expect(c.retry).toBeUndefined()
   })
 
   test('完整合同（含 verify、retry、fake inputs）合法', () => {
-    const c = taskContract.parse({
+    const c = managedContract.parse({
       ...contract,
       executor: 'fake',
       requires: ['repo:/Users/hxlee/workspace/product-res', 'browser'],
@@ -79,7 +81,7 @@ describe('任务合同', () => {
   })
 
   test('其他执行器的 inputs 原样保留', () => {
-    const c = taskContract.parse({ ...contract, inputs: { orca: { model: 'gpt-5' } } })
+    const c = managedContract.parse({ ...contract, inputs: { orca: { model: 'gpt-5' } } })
     expect(c.inputs).toEqual({ orca: { model: 'gpt-5' } })
   })
 })
@@ -106,7 +108,7 @@ describe('fake 执行器指令', () => {
 
 describe('能力匹配', () => {
   test('executor:<executor> 隐含必需', () => {
-    const c = taskContract.parse({ ...contract, requires: ['browser'] })
+    const c = managedContract.parse({ ...contract, requires: ['browser'] })
     expect(requiredCapabilities(c)).toEqual(['browser', 'executor:codex-orca'])
     expect(capabilitiesSatisfy(['browser', 'executor:codex-orca', 'x'], c)).toBe(true)
     expect(capabilitiesSatisfy(['browser'], c)).toBe(false)
@@ -231,7 +233,9 @@ describe('任务视图', () => {
     id: 't_1',
     workspace: 'ws/product-res',
     status: 'blocked',
-    contract: taskContract.parse(contract),
+    contract: managedContract.parse(contract),
+    deliverable: null,
+    claim: null,
     attempt: 1,
     created_at: '2026-10-24T08:00:00.000Z',
     updated_at: '2026-10-24T08:01:00.000Z',
@@ -254,10 +258,12 @@ describe('任务视图', () => {
 })
 
 test('创建合同 cwd 只接受绝对路径或 ~/ 开头，保留路径供节点展开', () => {
+  // 建任务请求不带种类（中枢写入时补 kind）。
+  const { kind: _kind, ...request } = contract
   for (const cwd of ['.', './repo', '../repo', 'repo', '~', '~other/repo']) {
-    expect(issuePaths(createTaskRequest.safeParse({ ...contract, cwd }))).toEqual(['cwd'])
+    expect(issuePaths(createTaskRequest.safeParse({ ...request, cwd }))).toEqual(['cwd'])
   }
   for (const cwd of ['/', '/tmp/repo', '~/repo']) {
-    expect(createTaskRequest.parse({ ...contract, cwd }).cwd).toBe(cwd)
+    expect(createTaskRequest.parse({ ...request, cwd }).cwd).toBe(cwd)
   }
 })

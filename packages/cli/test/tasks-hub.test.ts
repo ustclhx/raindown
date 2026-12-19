@@ -234,7 +234,7 @@ describe('任务操作与真实中枢', () => {
         { ...ctx(), actor: 'user' },
       ),
     )
-    expect(created.task.contract.executor).toBe('fake')
+    expect(created.task.contract).toMatchObject({ kind: 'managed', executor: 'fake' })
     await writeFile(join(home, 'config/roles/dev.yaml'), 'name: dev\nexecutor: fake\n')
     expect(await invokeOperation(taskCreateOp, { ...contract, role: 'dev' }, ctx())).toMatchObject({
       ok: false,

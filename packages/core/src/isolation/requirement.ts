@@ -5,7 +5,7 @@ import {
   PROBE_MAX_AGE_MS,
   probeRunPassed,
 } from '../ledger/isolation-probe.ts'
-import type { TaskContract } from '../ledger/task.ts'
+import type { ManagedContract } from '../ledger/task.ts'
 import { type Role, type RoleIsolation, roleIsolationOf } from '../roles.ts'
 import {
   type CredentialIsolationView,
@@ -50,7 +50,7 @@ export function roleIsolationTarget(
     | (Pick<Role, 'name' | 'executor' | 'permissions'> & Partial<Pick<Role, 'kind' | 'isolation'>>)
     | null
     | undefined,
-  contract: Pick<TaskContract, 'executor'>,
+  contract: Pick<ManagedContract, 'executor'>,
 ): RoleIsolationTarget | undefined {
   if (!role) return undefined
   return {

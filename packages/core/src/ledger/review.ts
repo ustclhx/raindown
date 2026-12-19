@@ -43,7 +43,11 @@ export function samePrUrl(a: string, b: string): boolean {
 
 /** 合同是否可能产出审查结论（不看角色；角色由 `trustedReview` 按 workspace 配置判断）。 */
 export function mayCarryReview(contract: TaskView['contract']): boolean {
-  return contract.executor === REVIEW_EXECUTOR && contract.inputs?.review !== undefined
+  return (
+    contract.kind === 'managed' &&
+    contract.executor === REVIEW_EXECUTOR &&
+    contract.inputs?.review !== undefined
+  )
 }
 
 /**
@@ -71,12 +75,14 @@ export function trustedReview(
   task: Pick<TaskView, 'status' | 'contract' | 'result' | 'workspace'>,
   supervisor: Pick<SupervisorConfig, 'reviewer_roles'>,
 ): TrustedReview {
-  const pr = task.contract.inputs?.review?.pr
+  const contract = task.contract
+  if (contract.kind !== 'managed') return { ok: false, reason: '交付任务没有审查结论' }
+  const pr = contract.inputs?.review?.pr
   if (pr === undefined) return { ok: false, reason: '任务没有 inputs.review' }
-  if (task.contract.executor !== REVIEW_EXECUTOR)
-    return { ok: false, reason: `执行器 ${task.contract.executor} 不是 ${REVIEW_EXECUTOR}` }
-  if (!supervisor.reviewer_roles.includes(task.contract.role))
-    return { ok: false, reason: `角色 ${task.contract.role} 不在 supervisor.reviewer_roles 中` }
+  if (contract.executor !== REVIEW_EXECUTOR)
+    return { ok: false, reason: `执行器 ${contract.executor} 不是 ${REVIEW_EXECUTOR}` }
+  if (!supervisor.reviewer_roles.includes(contract.role))
+    return { ok: false, reason: `角色 ${contract.role} 不在 supervisor.reviewer_roles 中` }
   if (task.status !== 'done')
     return { ok: false, reason: `审查任务状态为 ${task.status}，不是 done` }
   const parsed = reviewResult.safeParse(task.result?.review)

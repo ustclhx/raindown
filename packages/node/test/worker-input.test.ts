@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { renderWorkerTaskPrompt, taskContract } from '@raindown/core'
+import { managedContract, renderWorkerTaskPrompt } from '@raindown/core'
 import { renderTaskPrompt } from '../src/claude-sdk.ts'
 import { renderTaskSpec } from '../src/codex-orca/spec.ts'
 
 describe('worker 输入适配', () => {
-  const contract = taskContract.parse({
+  const contract = managedContract.parse({
+    kind: 'managed',
     goal: 'supervisor 补充验收条件',
     workspace: 'ws/demo',
     role: 'dev',

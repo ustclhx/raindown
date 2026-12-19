@@ -5,8 +5,7 @@ import {
   deliverableVersionSchema,
   sheetProblem,
 } from '../deliverables/schema.ts'
-import { actor, taskId, timestamp } from './common.ts'
-import { taskStatus } from './task.ts'
+import { actor, taskId, taskStatus, timestamp } from './common.ts'
 
 /**
  * 交付任务的领取与结果单（add-delivery-tasks D4、D5）：编号、凭据、证据引用写法、

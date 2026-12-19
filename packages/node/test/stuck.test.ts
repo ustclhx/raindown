@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { taskContract } from '@raindown/core'
+import { managedContract } from '@raindown/core'
 import { classifyFake, noProgressMs, STUCK_TAIL_LINES } from '../src/index.ts'
 import { type Bench, bench, fake } from './harness.ts'
 
@@ -82,7 +82,8 @@ describe('卡住的原因分类', () => {
   })
 
   test('fake 的识别规则', () => {
-    const contract = taskContract.parse({
+    const contract = managedContract.parse({
+      kind: 'managed',
       goal: 'x',
       workspace: 'ws/a',
       role: 'dev',
@@ -133,7 +134,14 @@ describe('无进展超时', () => {
 
   test('阈值：合同的 no_progress_minutes 优先，其次角色设定，最后默认 15 分钟', async () => {
     const parse = (over: Record<string, unknown> = {}) =>
-      taskContract.parse({ goal: 'x', workspace: 'ws/a', role: 'dev', executor: 'fake', ...over })
+      managedContract.parse({
+        kind: 'managed',
+        goal: 'x',
+        workspace: 'ws/a',
+        role: 'dev',
+        executor: 'fake',
+        ...over,
+      })
     expect(noProgressMs(parse())).toBe(15 * MIN)
     expect(noProgressMs(parse(), (c) => (c.role === 'dev' ? 30 : undefined))).toBe(30 * MIN)
     expect(noProgressMs(parse({ no_progress_minutes: 2 }), () => 30)).toBe(2 * MIN)

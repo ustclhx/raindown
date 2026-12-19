@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { defaultSupervisorConfig, ok } from '@raindown/core'
 import { createTaskService } from '../src/index.ts'
 import { wakeSourceFromEvents } from '../src/supervisor/observe.ts'
-import { contractInput, must, tempLedger, WS } from './ledger-helpers.ts'
+import { asManaged, contractInput, must, tempLedger, WS } from './ledger-helpers.ts'
 
 const cleanups: (() => void)[] = []
 afterEach(() => {
@@ -99,13 +99,13 @@ test('唯一指令从账本附加，原始指令和授权依据重建后保持�
   const s = await setup()
   const seq = s.instruction('用户要求保留这句话')
   const wake = await s.wake([seq])
-  const task = must(await s.create(wake, { goal: 'supervisor 的补充要求' })).task
+  const task = asManaged(must(await s.create(wake, { goal: 'supervisor 的补充要求' })).task)
   expect(task.contract.origin_instruction).toEqual({ seq, text: '用户要求保留这句话' })
   expect(task.contract.goal).toBe('supervisor 的补充要求')
   expect(task.mandate?.instruction_seq).toBe(seq)
   expect('instruction_seq' in task.contract).toBe(false)
   must(s.ledger.rebuild())
-  expect(s.ledger.getTask(task.id)?.contract.origin_instruction).toEqual(
+  expect(s.ledger.getManagedTask(task.id)?.contract.origin_instruction).toEqual(
     task.contract.origin_instruction,
   )
 })
@@ -125,7 +125,7 @@ test('多条指令必须显式选择本次唤醒的指令，拒绝外来序号�
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.error).toMatchObject({ kind: 'usage', code: 'invalid_arguments' })
   }
-  const task = must(await s.create(wake, { instruction_seq: second })).task
+  const task = asManaged(must(await s.create(wake, { instruction_seq: second })).task)
   expect(task.contract.origin_instruction).toEqual({ seq: second, text: '第二条' })
   expect(task.mandate?.instruction_seq).toBe(second)
 })
@@ -136,7 +136,7 @@ test('长指令附原始长度和读取指针，中枢审查从开发任务继�
   const other = s.instruction('同次唤醒中的另一条指令')
   const seq = s.instruction(text)
   const wake = await s.wake([other, seq])
-  const dev = must(await s.create(wake, { instruction_seq: seq })).task
+  const dev = asManaged(must(await s.create(wake, { instruction_seq: seq })).task)
   expect(dev.contract.origin_instruction).toEqual({
     seq,
     text: text.slice(0, 4000),
@@ -149,7 +149,9 @@ test('长指令附原始长度和读取指针，中枢审查从开发任务继�
       { actor: 'hub', mandateSourceTask: dev.id },
     ),
   ).task
-  expect(review.contract.origin_instruction).toEqual(dev.contract.origin_instruction)
+  expect(asManaged(review).contract.origin_instruction).toEqual(
+    asManaged(dev).contract.origin_instruction,
+  )
   expect(review.mandate?.instruction_seq).toBe(seq)
 })
 
@@ -157,7 +159,7 @@ test('自主唤醒没有用户原文，显式选择也不能借其他指令建�
   const s = await setup()
   const seq = s.instruction('历史指令')
   const wake = await s.wake([seq], 'autonomous')
-  const task = must(await s.create(wake)).task
+  const task = asManaged(must(await s.create(wake)).task)
   expect(task.contract.origin_instruction).toBeUndefined()
   expect(task.mandate?.instruction_seq).toBeUndefined()
   const result = await s.create(wake, { instruction_seq: seq })
@@ -169,7 +171,7 @@ test('原文沿合同送给worker时沿用event_get的疑似密钥遮蔽', async
   const s = await setup()
   const seq = s.instruction(`排查 Bearer ${'a'.repeat(30)} 的请求`)
   const wake = await s.wake([seq])
-  const task = must(await s.create(wake)).task
+  const task = asManaged(must(await s.create(wake)).task)
   expect(task.contract.origin_instruction).toEqual({
     seq,
     text: '排查 Bearer [REDACTED:bearer] 的请求',
@@ -205,7 +207,7 @@ test('真实第二次唤醒从开发完成事件为审查和普通后续任务�
   const done = await complete(s, dev.id, pr)
   const second = await s.wake([done])
   for (const extra of [{ role: 'pr-reviewer', inputs: { review: { pr } } }, {}]) {
-    const task = must(await s.create(second, extra)).task
+    const task = asManaged(must(await s.create(second, extra)).task)
     expect(task.contract.origin_instruction).toEqual({ seq, text: '实现缓存并审查' })
     expect(task.mandate?.instruction_seq).toBe(seq)
   }
@@ -226,7 +228,7 @@ test('多个任务对应不同指令时不继承并记录原因，相同指令�
   const three = must(await s.create(otherWake)).task
   const threeDone = await complete(s, three.id)
   const ambiguous = await s.wake([oneDone, threeDone])
-  const task = must(await s.create(ambiguous)).task
+  const task = asManaged(must(await s.create(ambiguous)).task)
   expect(task.contract.origin_instruction).toBeUndefined()
   expect(task.mandate?.instruction_seq).toBeUndefined()
   expect(task.mandate?.instruction_note).toContain('多条不同用户指令')
@@ -242,7 +244,7 @@ test('原始指令回溯拒绝跨workspace任务与不匹配的PR产物', async 
   const unrelated = must(
     await s.create(second, { inputs: { review: { pr: 'https://github.com/acme/repo/pull/2' } } }),
   ).task
-  expect(unrelated.contract.origin_instruction).toBeUndefined()
+  expect(asManaged(unrelated).contract.origin_instruction).toBeUndefined()
   const other = must(
     await s.tasks.createTask(contractInput({ workspace: 'ws/other' }), { actor: 'user' }),
   ).task
@@ -251,7 +253,9 @@ test('原始指令回溯拒绝跨workspace任务与不匹配的PR产物', async 
   must(s.ledger.appendMany([foreign['task.started'], foreign['lease.granted']], sys))
   const event = must(s.ledger.append(drafts(other.id, { ws: 'ws/other' })['task.done'], sys))
   const foreignWake = await s.wake([event.seq])
-  expect(must(await s.create(foreignWake)).task.contract.origin_instruction).toBeUndefined()
+  expect(
+    asManaged(must(await s.create(foreignWake)).task).contract.origin_instruction,
+  ).toBeUndefined()
 })
 
 test('开发任务重试清空当前结果后，审查仍沿历史PR产物继承指令', async () => {
@@ -284,7 +288,10 @@ test('开发任务重试清空当前结果后，审查仍沿历史PR产物继承
   const review = must(
     await s.create(second, { role: 'pr-reviewer', inputs: { review: { pr } } }),
   ).task
-  expect(review.contract.origin_instruction).toEqual({ seq, text: '保留已有PR并继续审查' })
+  expect(asManaged(review).contract.origin_instruction).toEqual({
+    seq,
+    text: '保留已有PR并继续审查',
+  })
   expect(review.mandate?.instruction_seq).toBe(seq)
 })
 
@@ -334,7 +341,7 @@ test('PR 评论引起的唤醒（source: pr）建的任务不继承来源任务�
   expect(must(await s.create(plain)).task.mandate?.instruction_seq).toBe(seq)
   const fromPr = await s.wake([wakeEvent(2)], 'instruction', 'pr')
   expect(s.ledger.wakeOf(fromPr)?.source).toBe('pr')
-  const task = must(await s.create(fromPr)).task
+  const task = asManaged(must(await s.create(fromPr)).task)
   expect(task.contract.origin_instruction).toBeUndefined()
   expect(task.mandate?.instruction_seq).toBeUndefined()
   expect(task.mandate?.instruction_note).toContain('PR 评论')
@@ -393,7 +400,7 @@ test('用户接受 PR 来源唤醒的提案不清除污染：D → W2 → D2 仍
   // 用户接受提案：以 user 身份建任务，来源指令属于 PR 来源唤醒。
   const d = must(
     await s.tasks.createTask(
-      contractInput({ cwd: s.ledger.getTask(prWake)?.contract.cwd, executor: 'claude-sdk' }),
+      contractInput({ cwd: s.ledger.getManagedTask(prWake)?.contract.cwd, executor: 'claude-sdk' }),
       { actor: 'user', instructionSource: { seq, wake: prWake } },
     ),
   ).task
@@ -480,7 +487,7 @@ test('父任务就是 PR 来源唤醒：直接建在其下的任务带污染', a
     await s.tasks.createTask(
       contractInput({
         parent: prWake,
-        cwd: s.ledger.getTask(prWake)?.contract.cwd,
+        cwd: s.ledger.getManagedTask(prWake)?.contract.cwd,
         executor: 'claude-sdk',
       }),
       { actor: 'user' },

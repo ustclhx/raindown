@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { taskContract } from '@raindown/core'
+import { managedContract } from '@raindown/core'
 import { buildCodexCommand, resolveTaskRepo } from '../src/codex-orca/executor.ts'
 import { createGhCli, createOrcaCli, execRunner, orcaErrorCode } from '../src/codex-orca/orca.ts'
 import { CHILD_ENV_DENYLIST } from '../src/env.ts'
@@ -352,7 +352,8 @@ describe('gh 封装', () => {
 
 describe('仓库必须属于已定义的 workspace', () => {
   const contract = (over: Record<string, unknown> = {}) =>
-    taskContract.parse({
+    managedContract.parse({
+      kind: 'managed',
       goal: 'g',
       workspace: 'ws/product-res',
       role: 'dev',

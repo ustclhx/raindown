@@ -1,11 +1,11 @@
 import { join } from 'node:path'
 import {
+  type CreateTaskRequest,
   defaultSupervisorConfig,
   fail,
   type GithubConfig,
   ok,
   type Result,
-  type TaskContractInput,
 } from '@raindown/core'
 import type { WorkspaceInfo } from '../src/ledger/tasks.ts'
 import type { GhApi } from '../src/pr/github.ts'
@@ -136,7 +136,7 @@ export class FakeGitHub {
 export interface PrSetupOptions {
   github?: GithubConfig | undefined
   origin?: string | undefined
-  contract?: Partial<TaskContractInput>
+  contract?: Partial<CreateTaskRequest>
 }
 
 /** 建临时账本、一个已开始的 codex-orca 开发任务，以及订阅反应器与 pr-watcher（均未启动）。 */

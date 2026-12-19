@@ -1,7 +1,17 @@
 import { afterEach, expect, test } from 'bun:test'
 import { openDatabase } from '@raindown/core'
 import { openLedger } from '../src/index.ts'
-import { contract, drafts, must, result, startTask, sys, tempLedger, WS } from './ledger-helpers.ts'
+import {
+  asManaged,
+  contract,
+  drafts,
+  must,
+  result,
+  startTask,
+  sys,
+  tempLedger,
+  WS,
+} from './ledger-helpers.ts'
 
 const cleanups: (() => void)[] = []
 afterEach(() => {
@@ -64,7 +74,7 @@ test('PR索引覆盖合同与历史终态产物，重试、重放与旧库初始
   expect(store.taskPrs('developer')).toEqual([PR])
   const summaries = store
     .tasksForPr(WS, PR)
-    .map((task) => ({ id: task.id, role: task.contract.role, status: task.status }))
+    .map((task) => ({ id: task.id, role: asManaged(task).contract.role, status: task.status }))
   expect(store.prTasksSummary(WS, PR)).toEqual({
     count: 3,
     chars: JSON.stringify(summaries).length,

@@ -4,11 +4,11 @@ import { dirname, join } from 'node:path'
 import {
   fail,
   gitSha,
+  type ManagedContract,
   ok,
   type Result,
   raindownPaths,
   runTasksDir,
-  type TaskContract,
   taskRunDir,
 } from '@raindown/core'
 import {
@@ -309,4 +309,4 @@ export function reviewPromptSection(review: PreparedReview): string {
 }
 
 /** 合同中的审查 PR（未声明时 undefined）。 */
-export const reviewPr = (contract: TaskContract) => contract.inputs?.review?.pr
+export const reviewPr = (contract: ManagedContract) => contract.inputs?.review?.pr

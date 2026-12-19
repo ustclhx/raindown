@@ -4,6 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  type CreateTaskRequest,
   decideVerifySteps,
   defaultSupervisorConfig,
   issueTokenRequest,
@@ -14,7 +15,6 @@ import {
   type Role,
   reviewTaskGoal,
   type SupervisorConfig,
-  type TaskContractInput,
   type WakeOrigin,
 } from '@raindown/core'
 import {
@@ -237,11 +237,7 @@ async function setup(
   }
 
   /** supervisor 经唤醒 token 建任务。 */
-  const supCreate = (
-    token: string,
-    contract: Partial<TaskContractInput> & { instruction_seq?: number },
-    actor?: string,
-  ) =>
+  const supCreate = (token: string, contract: Partial<CreateTaskRequest>, actor?: string) =>
     call('POST', '/v1/tasks', {
       token,
       ...(actor === undefined ? {} : { actor }),
@@ -255,7 +251,7 @@ async function setup(
       },
     })
 
-  const userTask = async (over: Partial<TaskContractInput> = {}, actor = 'user') =>
+  const userTask = async (over: Partial<CreateTaskRequest> = {}, actor = 'user') =>
     tasks.createTask(
       { goal: '用户任务', workspace: WS, role: 'triage', executor: 'claude-sdk', ...over },
       { actor },
@@ -306,7 +302,14 @@ function finishedTask(
         task_id: id,
         workspace: WS,
         payload: {
-          contract: { goal: 'g', workspace: WS, requires: [], timeout_s: 60, ...contract },
+          contract: {
+            kind: 'managed',
+            goal: 'g',
+            workspace: WS,
+            requires: [],
+            timeout_s: 60,
+            ...contract,
+          },
         },
       } as unknown as EventInput,
       { actor: 'user' },
@@ -758,7 +761,7 @@ describe('supervisor 建任务的检查（2.4，D5）', () => {
   test('第 4 步：cwd / inputs.repo 必须在登记仓库内（realpath）', async () => {
     const s = await setup({ verifyRules: [verifyRule('true')] })
     const w = await s.wake('instruction')
-    const go = (c: Partial<TaskContractInput>) => s.supCreate(w.token, { parent: w.id, ...c })
+    const go = (c: Partial<CreateTaskRequest>) => s.supCreate(w.token, { parent: w.id, ...c })
     expect((await go({ cwd: s.repo })).code).toBe('ok')
     expect((await go({ cwd: join(s.repo, 'packages', 'a') })).code).toBe('ok')
     expect((await go({ cwd: s.raindownHome })).code).toBe('repo_not_in_workspace')
@@ -1105,7 +1108,7 @@ describe('复核修复：并发、origin、写类路由与路径', () => {
   test('路径：先词法 resolve 再 realpath，并把规范化路径写回合同', async () => {
     const s = await setup()
     const w = await s.wake('instruction')
-    const go = (c: Partial<TaskContractInput>) => s.supCreate(w.token, { parent: w.id, ...c })
+    const go = (c: Partial<CreateTaskRequest>) => s.supCreate(w.token, { parent: w.id, ...c })
     // 符号链接加 ..：节点按字面解析会落到仓库外，必须拒绝
     mkdirSync(join(s.repo, 'x', 'y', 'z'), { recursive: true })
     symlinkSync('x/y/z', join(s.repo, 'l'))
@@ -1117,7 +1120,7 @@ describe('复核修复：并发、origin、写类路由与路径', () => {
     const dotted = await go({ cwd: `${s.repo}/packages/../packages/a/` })
     expect(dotted.body.data?.task?.contract.cwd).toBe(join(s.repo, 'packages', 'a'))
     // inputs.repo 同样写回；相对的 inputs.repo 拒绝
-    const t = s.store.getTask(
+    const t = s.store.getManagedTask(
       (await go({ inputs: { repo: `${s.repo}/packages/..` } })).body.data?.task?.id as string,
     )
     expect(t?.contract.inputs?.repo).toBe(s.repo)

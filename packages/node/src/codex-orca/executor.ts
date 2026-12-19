@@ -10,6 +10,7 @@ import {
   effectiveRoleKind,
   fail,
   loadRoles,
+  type ManagedContract,
   ok,
   type Result,
   type Role,
@@ -20,7 +21,6 @@ import {
   roleCodexNetwork,
   roleSandboxSetting,
   SUPERVISOR_ACTOR,
-  type TaskContract,
   type TaskResult,
 } from '@raindown/core'
 import { z } from 'zod'
@@ -262,7 +262,7 @@ const quote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/
  */
 export async function resolveTaskRepo(
   home: string,
-  contract: TaskContract,
+  contract: ManagedContract,
 ): Promise<Result<string>> {
   const inputs = codexOrcaInputs.safeParse(contract.inputs ?? {})
   if (!inputs.success) {
@@ -568,7 +568,7 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
         }
       }
     },
-    run(contract: TaskContract, ctx: ExecutorContext): ExecutorRun {
+    run(contract: ManagedContract, ctx: ExecutorContext): ExecutorRun {
       const queue = new ActivityQueue()
       let settle: (r: Result<ExecutorOutcome>) => void = () => {}
       const done = new Promise<Result<ExecutorOutcome>>((r) => {

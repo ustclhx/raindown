@@ -1,6 +1,14 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { fail, loadHubConfig, ok, type Result, raindownPaths } from '@raindown/core'
+import {
+  checkLedgerCompatible,
+  fail,
+  LedgerIncompatibleError,
+  loadHubConfig,
+  ok,
+  type Result,
+  raindownPaths,
+} from '@raindown/core'
 import { createHubApp, type HubDeps } from '../app.ts'
 import type { LedgerMaintenance, LedgerReader } from '../ledger/port.ts'
 import { type RunningServer, type Runtime, serve } from '../serve.ts'
@@ -38,7 +46,7 @@ export interface RunningHub {
   stop(): Promise<void>
 }
 
-/** 锁 → token / 配置 → 打开账本 → 路由 → 监听 → 定时维护。 */
+/** 锁 → 旧账本检查 → token / 配置 → 打开账本 → 路由 → 监听 → 定时维护。 */
 export async function startHub(options: StartHubOptions): Promise<Result<RunningHub>> {
   const acquired = await acquireHubLock(options.home)
   if (!acquired.ok) return acquired
@@ -98,6 +106,12 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
         `发现旧账本 ${legacyDb}，拒绝创建空账本。先停止全部 hub/node（launchd 用户运行 raindown daemon uninstall），确认服务已停止后执行：\nmv ${oldPath} ${newPath}\nfor suffix in -wal -shm; do if [ -e ${oldPath}"$suffix" ]; then mv ${oldPath}"$suffix" ${newPath}"$suffix"; fi; done\n迁移完成后运行 raindown daemon install 或 raindown hub start。`,
       )
     }
+    // 旧账本（D10）：在初始化令牌、默认方式打开数据库之前，用只读连接识别；拒绝时不改动任何文件。
+    const compatible = await checkLedgerCompatible(paths.ledgerDb)
+    if (!compatible.ok) {
+      await stop()
+      return compatible
+    }
     const token = await ensureHubToken(options.home)
     if (!token.ok) {
       await stop()
@@ -147,6 +161,7 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
     return ok({ url: server.url, port: server.port, stop })
   } catch (err) {
     await stop()
+    if (err instanceof LedgerIncompatibleError) return { ok: false, error: err.error }
     return fail('failure', 'hub_start_failed', `无法启动中枢：${(err as Error).message}`)
   }
 }

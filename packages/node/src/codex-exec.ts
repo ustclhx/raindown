@@ -9,6 +9,7 @@ import {
   effectiveRoleKind,
   fail,
   loadRoles,
+  type ManagedContract,
   ok,
   type Result,
   type Role,
@@ -18,7 +19,6 @@ import {
   renderWorkerTaskPrompt,
   roleCodexNetwork,
   roleSandboxSetting,
-  type TaskContract,
   type TaskCost,
   type TaskResult,
   type TaskResume,
@@ -138,7 +138,7 @@ const replyPrompt = (resume: TaskResume) =>
 async function taskPrompt(
   home: string,
   role: Role,
-  contract: TaskContract,
+  contract: ManagedContract,
   taskId: string,
   resume?: TaskResume,
 ) {

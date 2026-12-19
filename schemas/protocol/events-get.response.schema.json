@@ -518,431 +518,186 @@
                       "type": "object",
                       "properties": {
                         "contract": {
-                          "type": "object",
-                          "properties": {
-                            "goal": {
-                              "type": "string",
-                              "minLength": 1,
-                              "description": "任务目标"
-                            },
-                            "origin_instruction": {
-                              "description": "中枢附加的用户原始指令；goal 是 supervisor 的目标与补充要求",
+                          "oneOf": [
+                            {
                               "type": "object",
                               "properties": {
-                                "seq": {
-                                  "type": "integer",
-                                  "minimum": 1,
-                                  "maximum": 9007199254740991
-                                },
-                                "text": {
+                                "goal": {
                                   "type": "string",
-                                  "maxLength": 4000
+                                  "minLength": 1,
+                                  "description": "任务目标"
                                 },
-                                "chars": {
-                                  "type": "integer",
-                                  "minimum": 0,
-                                  "maximum": 9007199254740991
-                                },
-                                "read": {
+                                "origin_instruction": {
+                                  "description": "中枢附加的用户原始指令；goal 是 supervisor 的目标与补充要求",
                                   "type": "object",
                                   "properties": {
-                                    "op": {
-                                      "type": "string",
-                                      "const": "event_get"
+                                    "seq": {
+                                      "type": "integer",
+                                      "minimum": 1,
+                                      "maximum": 9007199254740991
                                     },
-                                    "args": {
+                                    "text": {
+                                      "type": "string",
+                                      "maxLength": 4000
+                                    },
+                                    "chars": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "read": {
                                       "type": "object",
                                       "properties": {
-                                        "seq": {
-                                          "type": "integer",
-                                          "minimum": 1,
-                                          "maximum": 9007199254740991
+                                        "op": {
+                                          "type": "string",
+                                          "const": "event_get"
+                                        },
+                                        "args": {
+                                          "type": "object",
+                                          "properties": {
+                                            "seq": {
+                                              "type": "integer",
+                                              "minimum": 1,
+                                              "maximum": 9007199254740991
+                                            }
+                                          },
+                                          "required": [
+                                            "seq"
+                                          ],
+                                          "additionalProperties": false
                                         }
                                       },
                                       "required": [
-                                        "seq"
+                                        "op",
+                                        "args"
                                       ],
                                       "additionalProperties": false
                                     }
                                   },
                                   "required": [
-                                    "op",
-                                    "args"
+                                    "seq",
+                                    "text"
                                   ],
                                   "additionalProperties": false
-                                }
-                              },
-                              "required": [
-                                "seq",
-                                "text"
-                              ],
-                              "additionalProperties": false
-                            },
-                            "workspace": {
-                              "type": "string",
-                              "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-                              "description": "workspace 标识，形如 ws/<id>"
-                            },
-                            "role": {
-                              "type": "string",
-                              "minLength": 1,
-                              "description": "角色，例如 developer、reviewer、triage"
-                            },
-                            "executor": {
-                              "type": "string",
-                              "pattern": "^[a-z][a-z0-9-]{0,63}$",
-                              "description": "执行器类型，例如 fake、codex-orca、claude-sdk、codex-exec"
-                            },
-                            "requires": {
-                              "default": [],
-                              "description": "所需节点能力；匹配时 executor:<executor> 视为隐含必需，不必重复写出",
-                              "type": "array",
-                              "items": {
-                                "type": "string",
-                                "maxLength": 512,
-                                "pattern": "^[a-z][a-z0-9_-]*(:.+)?$",
-                                "description": "节点能力，例如 browser、executor:fake、repo:/path/to/repo"
-                              }
-                            },
-                            "cwd": {
-                              "description": "工作目录（兼容历史合同的路径）",
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            "context": {
-                              "description": "上下文引用：brain 条目 id 或文件路径",
-                              "type": "array",
-                              "items": {
-                                "type": "string",
-                                "minLength": 1
-                              }
-                            },
-                            "verify": {
-                              "description": "验收命令，按顺序执行",
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "cmd": {
-                                    "minItems": 1,
-                                    "type": "array",
-                                    "items": {
-                                      "type": "string"
-                                    },
-                                    "description": "命令 argv 数组（不经 shell），例如 [\"bun\", \"test\"]"
-                                  },
-                                  "cwd": {
-                                    "description": "工作目录；缺省为任务的 cwd",
+                                },
+                                "workspace": {
+                                  "type": "string",
+                                  "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                                  "description": "workspace 标识，形如 ws/<id>"
+                                },
+                                "role": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "description": "角色，例如 developer、reviewer、triage"
+                                },
+                                "executor": {
+                                  "type": "string",
+                                  "pattern": "^[a-z][a-z0-9-]{0,63}$",
+                                  "description": "执行器类型，例如 fake、codex-orca、claude-sdk、codex-exec"
+                                },
+                                "requires": {
+                                  "default": [],
+                                  "description": "所需节点能力；匹配时 executor:<executor> 视为隐含必需，不必重复写出",
+                                  "type": "array",
+                                  "items": {
                                     "type": "string",
-                                    "minLength": 1
-                                  },
-                                  "timeout_s": {
-                                    "description": "单条命令超时秒数，缺省为 600（10 分钟）",
-                                    "type": "integer",
-                                    "exclusiveMinimum": 0,
-                                    "maximum": 9007199254740991
+                                    "maxLength": 512,
+                                    "pattern": "^[a-z][a-z0-9_-]*(:.+)?$",
+                                    "description": "节点能力，例如 browser、executor:fake、repo:/path/to/repo"
                                   }
                                 },
-                                "required": [
-                                  "cmd"
-                                ],
-                                "additionalProperties": false,
-                                "title": "Verify step",
-                                "description": "一条验收命令"
-                              }
-                            },
-                            "timeout_s": {
-                              "default": 3600,
-                              "description": "单次尝试的超时秒数，默认 3600",
-                              "type": "integer",
-                              "exclusiveMinimum": 0,
-                              "maximum": 9007199254740991
-                            },
-                            "no_progress_minutes": {
-                              "description": "无进展阈值（分钟）：执行器这么久没有任何新活动即上报 blocked(no_progress)；缺省取角色设置，再缺省为 15",
-                              "type": "number",
-                              "exclusiveMinimum": 0,
-                              "maximum": 10080
-                            },
-                            "retry": {
-                              "description": "重试策略；缺省为不重试（执行器可能已有副作用）",
-                              "type": "object",
-                              "properties": {
-                                "max_attempts": {
+                                "cwd": {
+                                  "description": "工作目录（兼容历史合同的路径）",
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "context": {
+                                  "description": "上下文引用：brain 条目 id 或文件路径",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "verify": {
+                                  "description": "验收命令，按顺序执行",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "cmd": {
+                                        "minItems": 1,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "description": "命令 argv 数组（不经 shell），例如 [\"bun\", \"test\"]"
+                                      },
+                                      "cwd": {
+                                        "description": "工作目录；缺省为任务的 cwd",
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "timeout_s": {
+                                        "description": "单条命令超时秒数，缺省为 600（10 分钟）",
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      }
+                                    },
+                                    "required": [
+                                      "cmd"
+                                    ],
+                                    "additionalProperties": false,
+                                    "title": "Verify step",
+                                    "description": "一条验收命令"
+                                  }
+                                },
+                                "timeout_s": {
+                                  "default": 3600,
+                                  "description": "单次尝试的超时秒数，默认 3600",
                                   "type": "integer",
-                                  "minimum": 1,
-                                  "maximum": 100,
-                                  "description": "最多尝试次数（含第一次）；1 等同于不重试"
-                                }
-                              },
-                              "required": [
-                                "max_attempts"
-                              ],
-                              "additionalProperties": false
-                            },
-                            "parent": {
-                              "description": "父任务 id",
-                              "type": "string",
-                              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
-                            },
-                            "idempotency_key": {
-                              "description": "幂等键：同一个键再次提交时返回已有任务",
-                              "type": "string",
-                              "minLength": 1,
-                              "maxLength": 200
-                            },
-                            "inputs": {
-                              "description": "执行器专用输入，按执行器类型取用；inputs.fake 仅 executor=fake 可用；inputs.wake、inputs.review、inputs.merge 见 supervisor",
-                              "type": "object",
-                              "properties": {
-                                "fake": {
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "no_progress_minutes": {
+                                  "description": "无进展阈值（分钟）：执行器这么久没有任何新活动即上报 blocked(no_progress)；缺省取角色设置，再缺省为 15",
+                                  "type": "number",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 10080
+                                },
+                                "retry": {
+                                  "description": "重试策略；缺省为不重试（执行器可能已有副作用）",
                                   "type": "object",
                                   "properties": {
-                                    "outcome": {
-                                      "default": "done",
-                                      "description": "模拟的结束方式",
-                                      "type": "string",
-                                      "enum": [
-                                        "done",
-                                        "failed",
-                                        "blocked"
-                                      ]
-                                    },
-                                    "delay_ms": {
-                                      "default": 0,
-                                      "description": "结束前等待的毫秒数，用于模拟长时间运行",
+                                    "max_attempts": {
                                       "type": "integer",
-                                      "minimum": 0,
-                                      "maximum": 86400000
-                                    },
-                                    "blocked_reason": {
-                                      "description": "outcome=blocked 时必填的卡住原因",
-                                      "type": "string",
-                                      "enum": [
-                                        "awaiting_approval",
-                                        "question",
-                                        "no_progress",
-                                        "crashed",
-                                        "workdir_missing",
-                                        "node_lost",
-                                        "other"
-                                      ]
-                                    },
-                                    "message": {
-                                      "description": "卡住或失败时的说明；done 时作为结果摘要",
-                                      "type": "string",
-                                      "minLength": 1
-                                    },
-                                    "activity": {
-                                      "default": [],
-                                      "description": "执行期间依次上报的输出片段（kind=output）",
-                                      "maxItems": 1000,
-                                      "type": "array",
-                                      "items": {
-                                        "type": "string"
-                                      }
-                                    },
-                                    "script": {
-                                      "description": "在 activity / delay_ms 之前依次执行的脚本步骤",
-                                      "maxItems": 1000,
-                                      "type": "array",
-                                      "items": {
-                                        "oneOf": [
-                                          {
-                                            "type": "object",
-                                            "properties": {
-                                              "do": {
-                                                "type": "string",
-                                                "const": "output"
-                                              },
-                                              "text": {
-                                                "type": "string"
-                                              }
-                                            },
-                                            "required": [
-                                              "do",
-                                              "text"
-                                            ],
-                                            "additionalProperties": false
-                                          },
-                                          {
-                                            "type": "object",
-                                            "properties": {
-                                              "do": {
-                                                "type": "string",
-                                                "const": "wait"
-                                              },
-                                              "ms": {
-                                                "type": "integer",
-                                                "minimum": 0,
-                                                "maximum": 86400000
-                                              }
-                                            },
-                                            "required": [
-                                              "do",
-                                              "ms"
-                                            ],
-                                            "additionalProperties": false
-                                          },
-                                          {
-                                            "type": "object",
-                                            "properties": {
-                                              "do": {
-                                                "type": "string",
-                                                "const": "idle"
-                                              },
-                                              "hint": {
-                                                "description": "随 idle 信号附带的结构化信息，交给 classify",
-                                                "type": "object",
-                                                "propertyNames": {
-                                                  "type": "string"
-                                                },
-                                                "additionalProperties": {}
-                                              }
-                                            },
-                                            "required": [
-                                              "do"
-                                            ],
-                                            "additionalProperties": false
-                                          },
-                                          {
-                                            "type": "object",
-                                            "properties": {
-                                              "do": {
-                                                "type": "string",
-                                                "const": "await_reply"
-                                              }
-                                            },
-                                            "required": [
-                                              "do"
-                                            ],
-                                            "additionalProperties": false
-                                          },
-                                          {
-                                            "type": "object",
-                                            "properties": {
-                                              "do": {
-                                                "type": "string",
-                                                "const": "resumed"
-                                              }
-                                            },
-                                            "required": [
-                                              "do"
-                                            ],
-                                            "additionalProperties": false
-                                          },
-                                          {
-                                            "type": "object",
-                                            "properties": {
-                                              "do": {
-                                                "type": "string",
-                                                "const": "exit"
-                                              },
-                                              "code": {
-                                                "anyOf": [
-                                                  {
-                                                    "type": "integer",
-                                                    "minimum": -9007199254740991,
-                                                    "maximum": 9007199254740991
-                                                  },
-                                                  {
-                                                    "type": "null"
-                                                  }
-                                                ],
-                                                "description": "退出码；被信号终止时为 null"
-                                              },
-                                              "signal": {
-                                                "type": "string",
-                                                "minLength": 1
-                                              }
-                                            },
-                                            "required": [
-                                              "do",
-                                              "code"
-                                            ],
-                                            "additionalProperties": false
-                                          },
-                                          {
-                                            "type": "object",
-                                            "properties": {
-                                              "do": {
-                                                "type": "string",
-                                                "const": "hang"
-                                              },
-                                              "ignore_cancel": {
-                                                "default": false,
-                                                "type": "boolean"
-                                              }
-                                            },
-                                            "required": [
-                                              "do",
-                                              "ignore_cancel"
-                                            ],
-                                            "additionalProperties": false
-                                          },
-                                          {
-                                            "type": "object",
-                                            "properties": {
-                                              "do": {
-                                                "type": "string",
-                                                "const": "approval"
-                                              },
-                                              "tool": {
-                                                "type": "string",
-                                                "minLength": 1,
-                                                "maxLength": 128,
-                                                "description": "请求审批的工具名，例如 Bash"
-                                              },
-                                              "command": {
-                                                "description": "命令文本",
-                                                "type": "string",
-                                                "minLength": 1
-                                              },
-                                              "paths": {
-                                                "description": "涉及的路径",
-                                                "maxItems": 200,
-                                                "type": "array",
-                                                "items": {
-                                                  "type": "string",
-                                                  "minLength": 1
-                                                }
-                                              }
-                                            },
-                                            "required": [
-                                              "do",
-                                              "tool"
-                                            ],
-                                            "additionalProperties": false
-                                          }
-                                        ],
-                                        "title": "Fake executor step"
-                                      }
-                                    },
-                                    "session": {
-                                      "description": "以 blocked 结束时上报的会话 id（模拟无头执行器的 resume）",
-                                      "type": "string",
-                                      "minLength": 1
-                                    },
-                                    "deliver_failures": {
-                                      "description": "deliver 前 N 次抛出异常（模拟临时送达失败）",
-                                      "type": "integer",
-                                      "minimum": 0,
-                                      "maximum": 1000000
-                                    },
-                                    "deliver_hangs": {
-                                      "description": "deliver 前 N 次永不返回（模拟卡死的送达）",
-                                      "type": "integer",
-                                      "minimum": 0,
-                                      "maximum": 1000000
-                                    },
-                                    "deliver_delay_ms": {
-                                      "description": "deliver 耗时（毫秒），模拟缓慢的送达",
-                                      "type": "integer",
-                                      "minimum": 0,
-                                      "maximum": 86400000
-                                    },
-                                    "resume": {
-                                      "description": "任务带着回复重新排队后，下一次执行改按这里的指令",
+                                      "minimum": 1,
+                                      "maximum": 100,
+                                      "description": "最多尝试次数（含第一次）；1 等同于不重试"
+                                    }
+                                  },
+                                  "required": [
+                                    "max_attempts"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "parent": {
+                                  "description": "父任务 id",
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                                },
+                                "idempotency_key": {
+                                  "description": "幂等键：同一个键再次提交时返回已有任务",
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "inputs": {
+                                  "description": "执行器专用输入，按执行器类型取用；inputs.fake 仅 executor=fake 可用；inputs.wake、inputs.review、inputs.merge 见 supervisor",
+                                  "type": "object",
+                                  "properties": {
+                                    "fake": {
                                       "type": "object",
                                       "properties": {
                                         "outcome": {
@@ -1187,6 +942,262 @@
                                           "type": "integer",
                                           "minimum": 0,
                                           "maximum": 86400000
+                                        },
+                                        "resume": {
+                                          "description": "任务带着回复重新排队后，下一次执行改按这里的指令",
+                                          "type": "object",
+                                          "properties": {
+                                            "outcome": {
+                                              "default": "done",
+                                              "description": "模拟的结束方式",
+                                              "type": "string",
+                                              "enum": [
+                                                "done",
+                                                "failed",
+                                                "blocked"
+                                              ]
+                                            },
+                                            "delay_ms": {
+                                              "default": 0,
+                                              "description": "结束前等待的毫秒数，用于模拟长时间运行",
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 86400000
+                                            },
+                                            "blocked_reason": {
+                                              "description": "outcome=blocked 时必填的卡住原因",
+                                              "type": "string",
+                                              "enum": [
+                                                "awaiting_approval",
+                                                "question",
+                                                "no_progress",
+                                                "crashed",
+                                                "workdir_missing",
+                                                "node_lost",
+                                                "other"
+                                              ]
+                                            },
+                                            "message": {
+                                              "description": "卡住或失败时的说明；done 时作为结果摘要",
+                                              "type": "string",
+                                              "minLength": 1
+                                            },
+                                            "activity": {
+                                              "default": [],
+                                              "description": "执行期间依次上报的输出片段（kind=output）",
+                                              "maxItems": 1000,
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "script": {
+                                              "description": "在 activity / delay_ms 之前依次执行的脚本步骤",
+                                              "maxItems": 1000,
+                                              "type": "array",
+                                              "items": {
+                                                "oneOf": [
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "do": {
+                                                        "type": "string",
+                                                        "const": "output"
+                                                      },
+                                                      "text": {
+                                                        "type": "string"
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "do",
+                                                      "text"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "do": {
+                                                        "type": "string",
+                                                        "const": "wait"
+                                                      },
+                                                      "ms": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "maximum": 86400000
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "do",
+                                                      "ms"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "do": {
+                                                        "type": "string",
+                                                        "const": "idle"
+                                                      },
+                                                      "hint": {
+                                                        "description": "随 idle 信号附带的结构化信息，交给 classify",
+                                                        "type": "object",
+                                                        "propertyNames": {
+                                                          "type": "string"
+                                                        },
+                                                        "additionalProperties": {}
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "do"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "do": {
+                                                        "type": "string",
+                                                        "const": "await_reply"
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "do"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "do": {
+                                                        "type": "string",
+                                                        "const": "resumed"
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "do"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "do": {
+                                                        "type": "string",
+                                                        "const": "exit"
+                                                      },
+                                                      "code": {
+                                                        "anyOf": [
+                                                          {
+                                                            "type": "integer",
+                                                            "minimum": -9007199254740991,
+                                                            "maximum": 9007199254740991
+                                                          },
+                                                          {
+                                                            "type": "null"
+                                                          }
+                                                        ],
+                                                        "description": "退出码；被信号终止时为 null"
+                                                      },
+                                                      "signal": {
+                                                        "type": "string",
+                                                        "minLength": 1
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "do",
+                                                      "code"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "do": {
+                                                        "type": "string",
+                                                        "const": "hang"
+                                                      },
+                                                      "ignore_cancel": {
+                                                        "default": false,
+                                                        "type": "boolean"
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "do",
+                                                      "ignore_cancel"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "do": {
+                                                        "type": "string",
+                                                        "const": "approval"
+                                                      },
+                                                      "tool": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 128,
+                                                        "description": "请求审批的工具名，例如 Bash"
+                                                      },
+                                                      "command": {
+                                                        "description": "命令文本",
+                                                        "type": "string",
+                                                        "minLength": 1
+                                                      },
+                                                      "paths": {
+                                                        "description": "涉及的路径",
+                                                        "maxItems": 200,
+                                                        "type": "array",
+                                                        "items": {
+                                                          "type": "string",
+                                                          "minLength": 1
+                                                        }
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "do",
+                                                      "tool"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  }
+                                                ],
+                                                "title": "Fake executor step"
+                                              }
+                                            },
+                                            "session": {
+                                              "description": "以 blocked 结束时上报的会话 id（模拟无头执行器的 resume）",
+                                              "type": "string",
+                                              "minLength": 1
+                                            },
+                                            "deliver_failures": {
+                                              "description": "deliver 前 N 次抛出异常（模拟临时送达失败）",
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 1000000
+                                            },
+                                            "deliver_hangs": {
+                                              "description": "deliver 前 N 次永不返回（模拟卡死的送达）",
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 1000000
+                                            },
+                                            "deliver_delay_ms": {
+                                              "description": "deliver 耗时（毫秒），模拟缓慢的送达",
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 86400000
+                                            }
+                                          },
+                                          "required": [
+                                            "outcome",
+                                            "delay_ms",
+                                            "activity"
+                                          ],
+                                          "additionalProperties": false,
+                                          "title": "Fake executor resume inputs"
                                         }
                                       },
                                       "required": [
@@ -1195,355 +1206,365 @@
                                         "activity"
                                       ],
                                       "additionalProperties": false,
-                                      "title": "Fake executor resume inputs"
-                                    }
-                                  },
-                                  "required": [
-                                    "outcome",
-                                    "delay_ms",
-                                    "activity"
-                                  ],
-                                  "additionalProperties": false,
-                                  "title": "Fake executor inputs"
-                                },
-                                "wake": {
-                                  "description": "supervisor 唤醒任务的唤醒原因与事件（只供提示词，不作为权限依据）",
-                                  "type": "object",
-                                  "properties": {
-                                    "origin": {
-                                      "type": "string",
-                                      "enum": [
-                                        "instruction",
-                                        "autonomous",
-                                        "reply"
-                                      ],
-                                      "description": "唤醒来源：instruction、autonomous，或只能代回复卡住的 reply"
+                                      "title": "Fake executor inputs"
                                     },
-                                    "generation": {
-                                      "type": "integer",
-                                      "minimum": 1,
-                                      "maximum": 9007199254740991,
-                                      "description": "唤醒代数，从 1 开始"
-                                    },
-                                    "events": {
-                                      "default": [],
-                                      "maxItems": 200,
-                                      "type": "array",
-                                      "items": {
-                                        "type": "object",
-                                        "properties": {
-                                          "seq": {
-                                            "type": "integer",
-                                            "minimum": 1,
-                                            "maximum": 9007199254740991,
-                                            "description": "账本事件的 seq"
-                                          },
-                                          "type": {
-                                            "type": "string",
-                                            "minLength": 1,
-                                            "maxLength": 64,
-                                            "description": "事件类型，例如 user.instruction"
-                                          },
-                                          "ts": {
-                                            "type": "string",
-                                            "format": "date-time",
-                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-                                            "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-                                          },
-                                          "task_id": {
-                                            "description": "相关任务",
-                                            "type": "string",
-                                            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
-                                          },
-                                          "summary": {
-                                            "description": "中枢生成的事件说明，例如指令原文、任务结果摘要、卡住说明",
-                                            "type": "string",
-                                            "maxLength": 4000
-                                          },
-                                          "chars": {
-                                            "type": "integer",
-                                            "minimum": 0,
-                                            "maximum": 9007199254740991
-                                          },
-                                          "read": {
-                                            "oneOf": [
-                                              {
-                                                "type": "object",
-                                                "properties": {
-                                                  "op": {
-                                                    "type": "string",
-                                                    "const": "task_list"
-                                                  },
-                                                  "args": {
-                                                    "type": "object",
-                                                    "properties": {
-                                                      "workspace": {
-                                                        "type": "string",
-                                                        "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-                                                        "description": "workspace 标识，形如 ws/<id>"
-                                                      },
-                                                      "pr": {
-                                                        "type": "string",
-                                                        "format": "uri"
-                                                      },
-                                                      "offset": {
-                                                        "type": "integer",
-                                                        "minimum": 0,
-                                                        "maximum": 9007199254740991
-                                                      },
-                                                      "limit": {
-                                                        "type": "integer",
-                                                        "minimum": 1,
-                                                        "maximum": 1000
-                                                      }
-                                                    },
-                                                    "required": [
-                                                      "workspace",
-                                                      "pr"
-                                                    ],
-                                                    "additionalProperties": false
-                                                  }
-                                                },
-                                                "required": [
-                                                  "op",
-                                                  "args"
-                                                ],
-                                                "additionalProperties": false
-                                              },
-                                              {
-                                                "type": "object",
-                                                "properties": {
-                                                  "op": {
-                                                    "type": "string",
-                                                    "const": "event_get"
-                                                  },
-                                                  "args": {
-                                                    "type": "object",
-                                                    "properties": {
-                                                      "seq": {
-                                                        "type": "integer",
-                                                        "exclusiveMinimum": 0,
-                                                        "maximum": 9007199254740991
-                                                      }
-                                                    },
-                                                    "required": [
-                                                      "seq"
-                                                    ],
-                                                    "additionalProperties": false
-                                                  }
-                                                },
-                                                "required": [
-                                                  "op",
-                                                  "args"
-                                                ],
-                                                "additionalProperties": false
-                                              },
-                                              {
-                                                "type": "object",
-                                                "properties": {
-                                                  "op": {
-                                                    "type": "string",
-                                                    "const": "task_show"
-                                                  },
-                                                  "args": {
-                                                    "type": "object",
-                                                    "properties": {
-                                                      "id": {
-                                                        "type": "string",
-                                                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-                                                        "description": "任务 id，由中枢在创建时分配"
-                                                      },
-                                                      "section": {
-                                                        "type": "string",
-                                                        "enum": [
-                                                          "summary",
-                                                          "events",
-                                                          "tail",
-                                                          "attempts",
-                                                          "replies",
-                                                          "instruction"
-                                                        ]
-                                                      },
-                                                      "offset": {
-                                                        "type": "integer",
-                                                        "minimum": 0,
-                                                        "maximum": 9007199254740991
-                                                      },
-                                                      "limit": {
-                                                        "type": "integer",
-                                                        "minimum": 1,
-                                                        "maximum": 1000
-                                                      }
-                                                    },
-                                                    "required": [
-                                                      "id"
-                                                    ],
-                                                    "additionalProperties": false
-                                                  }
-                                                },
-                                                "required": [
-                                                  "op",
-                                                  "args"
-                                                ],
-                                                "additionalProperties": false
-                                              }
-                                            ]
-                                          },
-                                          "task": {
-                                            "description": "中枢生成的关联任务快照；省略内容附 chars 与读取指针",
+                                    "wake": {
+                                      "description": "supervisor 唤醒任务的唤醒原因与事件（只供提示词，不作为权限依据）",
+                                      "type": "object",
+                                      "properties": {
+                                        "origin": {
+                                          "type": "string",
+                                          "enum": [
+                                            "instruction",
+                                            "autonomous",
+                                            "reply"
+                                          ],
+                                          "description": "唤醒来源：instruction、autonomous，或只能代回复卡住的 reply"
+                                        },
+                                        "generation": {
+                                          "type": "integer",
+                                          "minimum": 1,
+                                          "maximum": 9007199254740991,
+                                          "description": "唤醒代数，从 1 开始"
+                                        },
+                                        "events": {
+                                          "default": [],
+                                          "maxItems": 200,
+                                          "type": "array",
+                                          "items": {
                                             "type": "object",
-                                            "propertyNames": {
-                                              "type": "string"
-                                            },
-                                            "additionalProperties": {}
-                                          },
-                                          "sources": {
-                                            "type": "array",
-                                            "items": {
-                                              "type": "object",
-                                              "properties": {
-                                                "field": {
+                                            "properties": {
+                                              "seq": {
+                                                "type": "integer",
+                                                "minimum": 1,
+                                                "maximum": 9007199254740991,
+                                                "description": "账本事件的 seq"
+                                              },
+                                              "type": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 64,
+                                                "description": "事件类型，例如 user.instruction"
+                                              },
+                                              "ts": {
+                                                "type": "string",
+                                                "format": "date-time",
+                                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                                                "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                                              },
+                                              "task_id": {
+                                                "description": "相关任务",
+                                                "type": "string",
+                                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                                              },
+                                              "summary": {
+                                                "description": "中枢生成的事件说明，例如指令原文、任务结果摘要、卡住说明",
+                                                "type": "string",
+                                                "maxLength": 4000
+                                              },
+                                              "chars": {
+                                                "type": "integer",
+                                                "minimum": 0,
+                                                "maximum": 9007199254740991
+                                              },
+                                              "read": {
+                                                "oneOf": [
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "op": {
+                                                        "type": "string",
+                                                        "const": "task_list"
+                                                      },
+                                                      "args": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                          "workspace": {
+                                                            "type": "string",
+                                                            "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                                                            "description": "workspace 标识，形如 ws/<id>"
+                                                          },
+                                                          "pr": {
+                                                            "type": "string",
+                                                            "format": "uri"
+                                                          },
+                                                          "offset": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                          },
+                                                          "limit": {
+                                                            "type": "integer",
+                                                            "minimum": 1,
+                                                            "maximum": 1000
+                                                          }
+                                                        },
+                                                        "required": [
+                                                          "workspace",
+                                                          "pr"
+                                                        ],
+                                                        "additionalProperties": false
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "op",
+                                                      "args"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "op": {
+                                                        "type": "string",
+                                                        "const": "event_get"
+                                                      },
+                                                      "args": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                          "seq": {
+                                                            "type": "integer",
+                                                            "exclusiveMinimum": 0,
+                                                            "maximum": 9007199254740991
+                                                          }
+                                                        },
+                                                        "required": [
+                                                          "seq"
+                                                        ],
+                                                        "additionalProperties": false
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "op",
+                                                      "args"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "op": {
+                                                        "type": "string",
+                                                        "const": "task_show"
+                                                      },
+                                                      "args": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                          "id": {
+                                                            "type": "string",
+                                                            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                                                            "description": "任务 id，由中枢在创建时分配"
+                                                          },
+                                                          "section": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                              "summary",
+                                                              "events",
+                                                              "tail",
+                                                              "attempts",
+                                                              "replies",
+                                                              "instruction"
+                                                            ]
+                                                          },
+                                                          "offset": {
+                                                            "type": "integer",
+                                                            "minimum": 0,
+                                                            "maximum": 9007199254740991
+                                                          },
+                                                          "limit": {
+                                                            "type": "integer",
+                                                            "minimum": 1,
+                                                            "maximum": 1000
+                                                          }
+                                                        },
+                                                        "required": [
+                                                          "id"
+                                                        ],
+                                                        "additionalProperties": false
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "op",
+                                                      "args"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  }
+                                                ]
+                                              },
+                                              "task": {
+                                                "description": "中枢生成的关联任务快照；省略内容附 chars 与读取指针",
+                                                "type": "object",
+                                                "propertyNames": {
                                                   "type": "string"
                                                 },
-                                                "chars": {
-                                                  "type": "integer",
-                                                  "minimum": 0,
-                                                  "maximum": 9007199254740991
-                                                },
-                                                "read": {
-                                                  "oneOf": [
-                                                    {
-                                                      "type": "object",
-                                                      "properties": {
-                                                        "op": {
-                                                          "type": "string",
-                                                          "const": "task_list"
-                                                        },
-                                                        "args": {
-                                                          "type": "object",
-                                                          "properties": {
-                                                            "workspace": {
-                                                              "type": "string",
-                                                              "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-                                                              "description": "workspace 标识，形如 ws/<id>"
-                                                            },
-                                                            "pr": {
-                                                              "type": "string",
-                                                              "format": "uri"
-                                                            },
-                                                            "offset": {
-                                                              "type": "integer",
-                                                              "minimum": 0,
-                                                              "maximum": 9007199254740991
-                                                            },
-                                                            "limit": {
-                                                              "type": "integer",
-                                                              "minimum": 1,
-                                                              "maximum": 1000
-                                                            }
-                                                          },
-                                                          "required": [
-                                                            "workspace",
-                                                            "pr"
-                                                          ],
-                                                          "additionalProperties": false
-                                                        }
-                                                      },
-                                                      "required": [
-                                                        "op",
-                                                        "args"
-                                                      ],
-                                                      "additionalProperties": false
+                                                "additionalProperties": {}
+                                              },
+                                              "sources": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "field": {
+                                                      "type": "string"
                                                     },
-                                                    {
-                                                      "type": "object",
-                                                      "properties": {
-                                                        "op": {
-                                                          "type": "string",
-                                                          "const": "event_get"
-                                                        },
-                                                        "args": {
-                                                          "type": "object",
-                                                          "properties": {
-                                                            "seq": {
-                                                              "type": "integer",
-                                                              "exclusiveMinimum": 0,
-                                                              "maximum": 9007199254740991
-                                                            }
-                                                          },
-                                                          "required": [
-                                                            "seq"
-                                                          ],
-                                                          "additionalProperties": false
-                                                        }
-                                                      },
-                                                      "required": [
-                                                        "op",
-                                                        "args"
-                                                      ],
-                                                      "additionalProperties": false
+                                                    "chars": {
+                                                      "type": "integer",
+                                                      "minimum": 0,
+                                                      "maximum": 9007199254740991
                                                     },
-                                                    {
-                                                      "type": "object",
-                                                      "properties": {
-                                                        "op": {
-                                                          "type": "string",
-                                                          "const": "task_show"
-                                                        },
-                                                        "args": {
+                                                    "read": {
+                                                      "oneOf": [
+                                                        {
                                                           "type": "object",
                                                           "properties": {
-                                                            "id": {
+                                                            "op": {
                                                               "type": "string",
-                                                              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-                                                              "description": "任务 id，由中枢在创建时分配"
+                                                              "const": "task_list"
                                                             },
-                                                            "section": {
-                                                              "type": "string",
-                                                              "enum": [
-                                                                "summary",
-                                                                "events",
-                                                                "tail",
-                                                                "attempts",
-                                                                "replies",
-                                                                "instruction"
-                                                              ]
-                                                            },
-                                                            "offset": {
-                                                              "type": "integer",
-                                                              "minimum": 0,
-                                                              "maximum": 9007199254740991
-                                                            },
-                                                            "limit": {
-                                                              "type": "integer",
-                                                              "minimum": 1,
-                                                              "maximum": 1000
+                                                            "args": {
+                                                              "type": "object",
+                                                              "properties": {
+                                                                "workspace": {
+                                                                  "type": "string",
+                                                                  "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                                                                  "description": "workspace 标识，形如 ws/<id>"
+                                                                },
+                                                                "pr": {
+                                                                  "type": "string",
+                                                                  "format": "uri"
+                                                                },
+                                                                "offset": {
+                                                                  "type": "integer",
+                                                                  "minimum": 0,
+                                                                  "maximum": 9007199254740991
+                                                                },
+                                                                "limit": {
+                                                                  "type": "integer",
+                                                                  "minimum": 1,
+                                                                  "maximum": 1000
+                                                                }
+                                                              },
+                                                              "required": [
+                                                                "workspace",
+                                                                "pr"
+                                                              ],
+                                                              "additionalProperties": false
                                                             }
                                                           },
                                                           "required": [
-                                                            "id"
+                                                            "op",
+                                                            "args"
+                                                          ],
+                                                          "additionalProperties": false
+                                                        },
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "op": {
+                                                              "type": "string",
+                                                              "const": "event_get"
+                                                            },
+                                                            "args": {
+                                                              "type": "object",
+                                                              "properties": {
+                                                                "seq": {
+                                                                  "type": "integer",
+                                                                  "exclusiveMinimum": 0,
+                                                                  "maximum": 9007199254740991
+                                                                }
+                                                              },
+                                                              "required": [
+                                                                "seq"
+                                                              ],
+                                                              "additionalProperties": false
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "op",
+                                                            "args"
+                                                          ],
+                                                          "additionalProperties": false
+                                                        },
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "op": {
+                                                              "type": "string",
+                                                              "const": "task_show"
+                                                            },
+                                                            "args": {
+                                                              "type": "object",
+                                                              "properties": {
+                                                                "id": {
+                                                                  "type": "string",
+                                                                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                                                                  "description": "任务 id，由中枢在创建时分配"
+                                                                },
+                                                                "section": {
+                                                                  "type": "string",
+                                                                  "enum": [
+                                                                    "summary",
+                                                                    "events",
+                                                                    "tail",
+                                                                    "attempts",
+                                                                    "replies",
+                                                                    "instruction"
+                                                                  ]
+                                                                },
+                                                                "offset": {
+                                                                  "type": "integer",
+                                                                  "minimum": 0,
+                                                                  "maximum": 9007199254740991
+                                                                },
+                                                                "limit": {
+                                                                  "type": "integer",
+                                                                  "minimum": 1,
+                                                                  "maximum": 1000
+                                                                }
+                                                              },
+                                                              "required": [
+                                                                "id"
+                                                              ],
+                                                              "additionalProperties": false
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "op",
+                                                            "args"
                                                           ],
                                                           "additionalProperties": false
                                                         }
-                                                      },
-                                                      "required": [
-                                                        "op",
-                                                        "args"
-                                                      ],
-                                                      "additionalProperties": false
+                                                      ]
                                                     }
-                                                  ]
+                                                  },
+                                                  "required": [
+                                                    "chars",
+                                                    "read"
+                                                  ],
+                                                  "additionalProperties": false
                                                 }
                                               },
-                                              "required": [
-                                                "chars",
-                                                "read"
-                                              ],
-                                              "additionalProperties": false
-                                            }
-                                          },
-                                          "data": {
-                                            "description": "中枢附上的结构化上下文，例如代回复时的 block_seq、请求的命令、终端末尾、diff_stat、目标与角色",
+                                              "data": {
+                                                "description": "中枢附上的结构化上下文，例如代回复时的 block_seq、请求的命令、终端末尾、diff_stat、目标与角色",
+                                                "type": "object",
+                                                "propertyNames": {
+                                                  "type": "string"
+                                                },
+                                                "additionalProperties": {}
+                                              }
+                                            },
+                                            "required": [
+                                              "seq",
+                                              "type"
+                                            ],
+                                            "additionalProperties": false,
+                                            "title": "Wake event",
+                                            "description": "唤醒合并的一条账本事件"
+                                          }
+                                        },
+                                        "tasks": {
+                                          "type": "array",
+                                          "items": {
                                             "type": "object",
                                             "propertyNames": {
                                               "type": "string"
@@ -1551,263 +1572,316 @@
                                             "additionalProperties": {}
                                           }
                                         },
-                                        "required": [
-                                          "seq",
-                                          "type"
-                                        ],
-                                        "additionalProperties": false,
-                                        "title": "Wake event",
-                                        "description": "唤醒合并的一条账本事件"
-                                      }
-                                    },
-                                    "tasks": {
-                                      "type": "array",
-                                      "items": {
-                                        "type": "object",
-                                        "propertyNames": {
-                                          "type": "string"
-                                        },
-                                        "additionalProperties": {}
-                                      }
-                                    },
-                                    "prs": {
-                                      "type": "array",
-                                      "items": {
-                                        "type": "object",
-                                        "propertyNames": {
-                                          "type": "string"
-                                        },
-                                        "additionalProperties": {}
-                                      }
-                                    },
-                                    "overflow": {
-                                      "type": "object",
-                                      "properties": {
-                                        "chars": {
-                                          "type": "integer",
-                                          "minimum": 0,
-                                          "maximum": 9007199254740991
-                                        },
-                                        "read": {
-                                          "oneOf": [
-                                            {
-                                              "type": "object",
-                                              "properties": {
-                                                "op": {
-                                                  "type": "string",
-                                                  "const": "task_list"
-                                                },
-                                                "args": {
-                                                  "type": "object",
-                                                  "properties": {
-                                                    "workspace": {
-                                                      "type": "string",
-                                                      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-                                                      "description": "workspace 标识，形如 ws/<id>"
-                                                    },
-                                                    "pr": {
-                                                      "type": "string",
-                                                      "format": "uri"
-                                                    },
-                                                    "offset": {
-                                                      "type": "integer",
-                                                      "minimum": 0,
-                                                      "maximum": 9007199254740991
-                                                    },
-                                                    "limit": {
-                                                      "type": "integer",
-                                                      "minimum": 1,
-                                                      "maximum": 1000
-                                                    }
-                                                  },
-                                                  "required": [
-                                                    "workspace",
-                                                    "pr"
-                                                  ],
-                                                  "additionalProperties": false
-                                                }
-                                              },
-                                              "required": [
-                                                "op",
-                                                "args"
-                                              ],
-                                              "additionalProperties": false
+                                        "prs": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "propertyNames": {
+                                              "type": "string"
                                             },
-                                            {
-                                              "type": "object",
-                                              "properties": {
-                                                "op": {
-                                                  "type": "string",
-                                                  "const": "event_get"
-                                                },
-                                                "args": {
-                                                  "type": "object",
-                                                  "properties": {
-                                                    "seq": {
-                                                      "type": "integer",
-                                                      "exclusiveMinimum": 0,
-                                                      "maximum": 9007199254740991
-                                                    }
-                                                  },
-                                                  "required": [
-                                                    "seq"
-                                                  ],
-                                                  "additionalProperties": false
-                                                }
-                                              },
-                                              "required": [
-                                                "op",
-                                                "args"
-                                              ],
-                                              "additionalProperties": false
+                                            "additionalProperties": {}
+                                          }
+                                        },
+                                        "overflow": {
+                                          "type": "object",
+                                          "properties": {
+                                            "chars": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
                                             },
-                                            {
-                                              "type": "object",
-                                              "properties": {
-                                                "op": {
-                                                  "type": "string",
-                                                  "const": "task_show"
-                                                },
-                                                "args": {
+                                            "read": {
+                                              "oneOf": [
+                                                {
                                                   "type": "object",
                                                   "properties": {
-                                                    "id": {
+                                                    "op": {
                                                       "type": "string",
-                                                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-                                                      "description": "任务 id，由中枢在创建时分配"
+                                                      "const": "task_list"
                                                     },
-                                                    "section": {
-                                                      "type": "string",
-                                                      "enum": [
-                                                        "summary",
-                                                        "events",
-                                                        "tail",
-                                                        "attempts",
-                                                        "replies",
-                                                        "instruction"
-                                                      ]
-                                                    },
-                                                    "offset": {
-                                                      "type": "integer",
-                                                      "minimum": 0,
-                                                      "maximum": 9007199254740991
-                                                    },
-                                                    "limit": {
-                                                      "type": "integer",
-                                                      "minimum": 1,
-                                                      "maximum": 1000
+                                                    "args": {
+                                                      "type": "object",
+                                                      "properties": {
+                                                        "workspace": {
+                                                          "type": "string",
+                                                          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                                                          "description": "workspace 标识，形如 ws/<id>"
+                                                        },
+                                                        "pr": {
+                                                          "type": "string",
+                                                          "format": "uri"
+                                                        },
+                                                        "offset": {
+                                                          "type": "integer",
+                                                          "minimum": 0,
+                                                          "maximum": 9007199254740991
+                                                        },
+                                                        "limit": {
+                                                          "type": "integer",
+                                                          "minimum": 1,
+                                                          "maximum": 1000
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "workspace",
+                                                        "pr"
+                                                      ],
+                                                      "additionalProperties": false
                                                     }
                                                   },
                                                   "required": [
-                                                    "id"
+                                                    "op",
+                                                    "args"
+                                                  ],
+                                                  "additionalProperties": false
+                                                },
+                                                {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "op": {
+                                                      "type": "string",
+                                                      "const": "event_get"
+                                                    },
+                                                    "args": {
+                                                      "type": "object",
+                                                      "properties": {
+                                                        "seq": {
+                                                          "type": "integer",
+                                                          "exclusiveMinimum": 0,
+                                                          "maximum": 9007199254740991
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "seq"
+                                                      ],
+                                                      "additionalProperties": false
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "op",
+                                                    "args"
+                                                  ],
+                                                  "additionalProperties": false
+                                                },
+                                                {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "op": {
+                                                      "type": "string",
+                                                      "const": "task_show"
+                                                    },
+                                                    "args": {
+                                                      "type": "object",
+                                                      "properties": {
+                                                        "id": {
+                                                          "type": "string",
+                                                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                                                          "description": "任务 id，由中枢在创建时分配"
+                                                        },
+                                                        "section": {
+                                                          "type": "string",
+                                                          "enum": [
+                                                            "summary",
+                                                            "events",
+                                                            "tail",
+                                                            "attempts",
+                                                            "replies",
+                                                            "instruction"
+                                                          ]
+                                                        },
+                                                        "offset": {
+                                                          "type": "integer",
+                                                          "minimum": 0,
+                                                          "maximum": 9007199254740991
+                                                        },
+                                                        "limit": {
+                                                          "type": "integer",
+                                                          "minimum": 1,
+                                                          "maximum": 1000
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "id"
+                                                      ],
+                                                      "additionalProperties": false
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "op",
+                                                    "args"
                                                   ],
                                                   "additionalProperties": false
                                                 }
-                                              },
-                                              "required": [
-                                                "op",
-                                                "args"
-                                              ],
-                                              "additionalProperties": false
+                                              ]
                                             }
-                                          ]
+                                          },
+                                          "required": [
+                                            "chars",
+                                            "read"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        "note": {
+                                          "description": "附加说明，例如手动放行队列时的提示",
+                                          "type": "string",
+                                          "maxLength": 4000
                                         }
                                       },
                                       "required": [
-                                        "chars",
-                                        "read"
+                                        "origin",
+                                        "generation",
+                                        "events"
                                       ],
-                                      "additionalProperties": false
+                                      "additionalProperties": false,
+                                      "title": "Wake inputs"
                                     },
-                                    "note": {
-                                      "description": "附加说明，例如手动放行队列时的提示",
-                                      "type": "string",
-                                      "maxLength": 4000
-                                    }
-                                  },
-                                  "required": [
-                                    "origin",
-                                    "generation",
-                                    "events"
-                                  ],
-                                  "additionalProperties": false,
-                                  "title": "Wake inputs"
-                                },
-                                "review": {
-                                  "description": "审查任务要审查的 PR 与补充关注点",
-                                  "type": "object",
-                                  "properties": {
+                                    "review": {
+                                      "description": "审查任务要审查的 PR 与补充关注点",
+                                      "type": "object",
+                                      "properties": {
+                                        "pr": {
+                                          "type": "string",
+                                          "maxLength": 512,
+                                          "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::\\d+)?\\/[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+\\/pull\\/[1-9]\\d*$",
+                                          "description": "PR 链接，例如 https://github.com/owner/repo/pull/12"
+                                        },
+                                        "focus": {
+                                          "description": "补充关注点（不超过 500 字），不改变判定标准",
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 500
+                                        }
+                                      },
+                                      "required": [
+                                        "pr"
+                                      ],
+                                      "additionalProperties": false,
+                                      "title": "Review inputs"
+                                    },
                                     "pr": {
+                                      "description": "写类任务针对的 PR（例如按审查意见修改）；中枢据此统计同一 PR 的修改轮数（D4）",
                                       "type": "string",
                                       "maxLength": 512,
-                                      "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::\\d+)?\\/[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+\\/pull\\/[1-9]\\d*$",
-                                      "description": "PR 链接，例如 https://github.com/owner/repo/pull/12"
+                                      "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::\\d+)?\\/[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+\\/pull\\/[1-9]\\d*$"
                                     },
-                                    "focus": {
-                                      "description": "补充关注点（不超过 500 字），不改变判定标准",
-                                      "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 500
+                                    "merge": {
+                                      "description": "merger 任务要合并的 PR 与审查任务（pr-merge 执行器会重新核对）",
+                                      "type": "object",
+                                      "properties": {
+                                        "pr": {
+                                          "type": "string",
+                                          "maxLength": 512,
+                                          "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::\\d+)?\\/[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+\\/pull\\/[1-9]\\d*$",
+                                          "description": "PR 链接，例如 https://github.com/owner/repo/pull/12"
+                                        },
+                                        "review_task": {
+                                          "type": "string",
+                                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                                          "description": "给出 approve 结论的审查任务（merger 的 parent）"
+                                        },
+                                        "branch": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 255,
+                                          "pattern": "^[A-Za-z0-9_][A-Za-z0-9._/-]*$",
+                                          "description": "开出该 PR 的任务上报的任务分支（中枢取自投影）：pr-merge 要求 PR 的 headRefName 等于它且不是 fork PR"
+                                        }
+                                      },
+                                      "required": [
+                                        "pr",
+                                        "review_task",
+                                        "branch"
+                                      ],
+                                      "additionalProperties": false,
+                                      "title": "Merge inputs"
                                     }
                                   },
-                                  "required": [
-                                    "pr"
-                                  ],
-                                  "additionalProperties": false,
-                                  "title": "Review inputs"
+                                  "additionalProperties": {}
                                 },
-                                "pr": {
-                                  "description": "写类任务针对的 PR（例如按审查意见修改）；中枢据此统计同一 PR 的修改轮数（D4）",
+                                "kind": {
                                   "type": "string",
-                                  "maxLength": 512,
-                                  "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::\\d+)?\\/[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+\\/pull\\/[1-9]\\d*$"
-                                },
-                                "merge": {
-                                  "description": "merger 任务要合并的 PR 与审查任务（pr-merge 执行器会重新核对）",
-                                  "type": "object",
-                                  "properties": {
-                                    "pr": {
-                                      "type": "string",
-                                      "maxLength": 512,
-                                      "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::\\d+)?\\/[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+\\/pull\\/[1-9]\\d*$",
-                                      "description": "PR 链接，例如 https://github.com/owner/repo/pull/12"
-                                    },
-                                    "review_task": {
-                                      "type": "string",
-                                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-                                      "description": "给出 approve 结论的审查任务（merger 的 parent）"
-                                    },
-                                    "branch": {
-                                      "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 255,
-                                      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._/-]*$",
-                                      "description": "开出该 PR 的任务上报的任务分支（中枢取自投影）：pr-merge 要求 PR 的 headRefName 等于它且不是 fork PR"
-                                    }
-                                  },
-                                  "required": [
-                                    "pr",
-                                    "review_task",
-                                    "branch"
-                                  ],
-                                  "additionalProperties": false,
-                                  "title": "Merge inputs"
+                                  "const": "managed",
+                                  "description": "任务种类：托管任务"
                                 }
                               },
-                              "additionalProperties": {}
+                              "required": [
+                                "goal",
+                                "workspace",
+                                "role",
+                                "executor",
+                                "requires",
+                                "timeout_s",
+                                "kind"
+                              ],
+                              "additionalProperties": false,
+                              "title": "Raindown managed task contract",
+                              "description": "托管任务的合同（节点执行）"
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "const": "delivery",
+                                  "description": "任务种类：交付任务"
+                                },
+                                "goal": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 4000,
+                                  "description": "任务目标"
+                                },
+                                "workspace": {
+                                  "type": "string",
+                                  "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                                  "description": "workspace 标识，形如 ws/<id>"
+                                },
+                                "owner": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                                  "description": "负责人：签收或退回结果的人；本期只能是 user，其他值由中枢拒绝（owner_not_allowed）"
+                                },
+                                "deliverable": {
+                                  "type": "string",
+                                  "pattern": "^[a-z][a-z0-9-]{0,47}$",
+                                  "description": "交付约定名；副本与版本由中枢固定进任务"
+                                },
+                                "context": {
+                                  "description": "上下文引用：brain 条目 id、文件路径或网址",
+                                  "maxItems": 20,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 512
+                                  }
+                                },
+                                "parent": {
+                                  "description": "父任务 id",
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                                },
+                                "idempotency_key": {
+                                  "description": "幂等键：同一个键再次提交时返回已有任务",
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "goal",
+                                "workspace",
+                                "owner",
+                                "deliverable"
+                              ],
+                              "additionalProperties": false,
+                              "title": "Raindown delivery task contract",
+                              "description": "交付任务的合同（人或角色领取）"
                             }
-                          },
-                          "required": [
-                            "goal",
-                            "workspace",
-                            "role",
-                            "executor",
-                            "requires",
-                            "timeout_s"
                           ],
-                          "additionalProperties": false,
                           "title": "Raindown task contract",
-                          "description": "创建任务时提交的合同"
+                          "description": "任务合同：托管或交付"
                         },
                         "mandate": {
                           "type": "object",
@@ -8514,8 +8588,7 @@
                             "timeout_s"
                           ],
                           "additionalProperties": false,
-                          "title": "Raindown task contract",
-                          "description": "创建任务时提交的合同"
+                          "description": "任务提案的合同草稿（托管任务，不带种类）"
                         },
                         "decision": {
                           "type": "object",

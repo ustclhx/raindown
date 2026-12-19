@@ -3,9 +3,11 @@ import {
   clipText,
   fail,
   gitSha,
+  isManagedTask,
   latestTrustedReview,
   loadRoles,
   loadWorkspaces,
+  type ManagedContract,
   mergeInputs,
   NO_ADAPTER_CAPABILITIES,
   ok,
@@ -15,7 +17,6 @@ import {
   reviewApproves,
   type SupervisorConfig,
   samePrUrl,
-  type TaskContract,
   type TaskResult,
   type TaskView,
   taskKind,
@@ -195,7 +196,7 @@ export function createPrMergeExecutor(options: PrMergeOptions): ExecutorPlugin {
     },
     taskInputs: false,
     classify: () => null,
-    run(contract: TaskContract, ctx: ExecutorContext) {
+    run(contract: ManagedContract, ctx: ExecutorContext) {
       const queue = new ActivityQueue()
       const abort = new AbortController()
       const signal = AbortSignal.any([ctx.signal, abort.signal])
@@ -313,6 +314,7 @@ export function createPrMergeExecutor(options: PrMergeOptions): ExecutorPlugin {
           const other = pending.data.tasks.find(
             (t) =>
               t.id !== reviewTaskId &&
+              isManagedTask(t) &&
               samePrUrlOpt(t.contract.inputs?.review?.pr, pr.url) &&
               supervisor.reviewer_roles.includes(t.contract.role),
           )
@@ -589,6 +591,7 @@ export function devSnapshotProblem(
   roles: readonly Role[],
 ): string | null {
   const devs = done.filter((t) => {
+    if (!isManagedTask(t)) return false
     if (t.status !== 'done' || t.origin !== 'instruction' || t.branch !== branch) return false
     if (!(t.result?.artifacts ?? []).some((a) => a.kind === 'pr' && samePrUrl(a.ref, pr.url)))
       return false
@@ -607,7 +610,12 @@ export function devSnapshotProblem(
 }
 
 /** 本任务的资格：由 hub 或 user 创建、origin 为 instruction、parent 为审查任务。返回不满足的原因。 */
-function checkSelf(task: TaskView, contract: TaskContract, reviewTask: string): string | undefined {
+function checkSelf(
+  task: TaskView,
+  contract: ManagedContract,
+  reviewTask: string,
+): string | undefined {
+  if (!isManagedTask(task)) return '本任务不是托管任务'
   if (task.workspace !== contract.workspace) return `本任务属于 ${task.workspace}`
   if (!MERGE_ACTORS.has(task.created_by))
     return `merger 任务由 ${task.created_by} 创建，只接受 hub 或 user`

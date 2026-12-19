@@ -303,6 +303,8 @@ test('输入逐条宽松解析：单条格式错误不让整批丢失', () => {
     task_id: 't1',
     workspace: WS,
     contract: contract(),
+    deliverable: null,
+    claim: null,
     attempt: 1,
     ttl_s: 60,
     expires_at: '2026-10-24T00:01:00.000Z',

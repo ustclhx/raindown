@@ -19,6 +19,7 @@ import {
   listTasksQuery,
   loadHubConfig,
   loadNodeConfig,
+  managedContract,
   NO_ADAPTER_CAPABILITIES,
   okBody,
   PROTOCOL_ERRORS,
@@ -26,7 +27,6 @@ import {
   renewLeaseData,
   renewLeaseRequest,
   resolveHubUrl,
-  taskContract,
   toJsonDocument,
 } from '../src/index.ts'
 import { tempHome } from './helpers.ts'
@@ -34,7 +34,8 @@ import { tempHome } from './helpers.ts'
 const ts = '2026-10-24T08:00:00.000Z'
 const token = 'x'.repeat(24)
 const result = { summary: 's', executor: 'fake', node_id: 'n1' }
-const contract = taskContract.parse({
+const contract = managedContract.parse({
+  kind: 'managed',
   goal: 'g',
   workspace: 'ws/global',
   role: 'r',
@@ -45,6 +46,8 @@ const view = {
   workspace: 'ws/global',
   status: 'queued',
   contract,
+  deliverable: null,
+  claim: null,
   attempt: 0,
   created_at: ts,
   updated_at: ts,
@@ -243,6 +246,8 @@ describe('响应体', () => {
       task_id: 't_1',
       workspace: 'ws/global',
       contract,
+      deliverable: null,
+      claim: null,
       attempt: 1,
       ttl_s: 60,
       expires_at: ts,

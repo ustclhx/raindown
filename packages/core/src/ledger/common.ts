@@ -59,3 +59,16 @@ export const capability = z
 
 /** 执行器自动贡献、任务按执行器隐含要求的能力。 */
 export const executorCapability = (executor: string): string => `executor:${executor}`
+
+/** 任务状态（task-ledger spec）。定义在这里，task.ts 与 delivery.ts 都从这里引用，避免循环引用。 */
+export const TASK_STATUSES = [
+  'queued',
+  'running',
+  'verifying',
+  'done',
+  'failed',
+  'blocked',
+  'cancelled',
+] as const
+export type TaskStatus = (typeof TASK_STATUSES)[number]
+export const taskStatus = z.enum(TASK_STATUSES).meta({ description: '任务状态' })

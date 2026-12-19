@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  type CreateTaskRequest,
   initRaindownHome,
   type LedgerEvent,
   type NodeView,
   raindownPaths,
-  type TaskContractInput,
   type TaskView,
 } from '@raindown/core'
 import { type RunningHub, runHub } from '@raindown/hub'
@@ -82,7 +82,7 @@ async function api<T>(method: string, path: string, body?: unknown): Promise<T> 
   return json.data
 }
 
-const create = async (over: Partial<TaskContractInput>) =>
+const create = async (over: Partial<CreateTaskRequest>) =>
   (
     await api<{ task: TaskView }>('POST', '/v1/tasks', {
       goal: '端到端',

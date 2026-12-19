@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   defaultSupervisorConfig,
   latestTrustedReview,
+  managedContract,
   mayCarryReview,
   normalizePrUrl,
   reviewApproves,
@@ -10,7 +11,6 @@ import {
   samePrUrl,
   stripUntrustedReview,
   type TaskView,
-  taskContract,
   taskResult,
   trustedReview,
 } from '../src/index.ts'
@@ -25,7 +25,8 @@ const reviewTask = (over: Record<string, unknown> = {}, result: Record<string, u
   ({
     workspace: 'ws/demo',
     status: 'done',
-    contract: taskContract.parse({
+    contract: managedContract.parse({
+      kind: 'managed',
       goal: '审查',
       workspace: 'ws/demo',
       role: 'pr-reviewer',

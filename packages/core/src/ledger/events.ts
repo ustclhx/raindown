@@ -44,6 +44,7 @@ import {
   taskContract,
   taskMandate,
   taskOrigin,
+  taskProposalDraft,
   taskResult,
   taskWorktree,
   wakeGeneration,
@@ -678,7 +679,7 @@ export const eventPayloads = {
       .positive()
       .optional()
       .meta({ description: '经中枢校验的提案原始指令序号' }),
-    draft: taskContract,
+    draft: taskProposalDraft,
     decision: taskProposalDecision.optional(),
     decision_path: decisionPath.optional().meta({
       description: '带决策时，接受后写入的决策条目路径（提交时由中枢确定，接受与重试都用它）',

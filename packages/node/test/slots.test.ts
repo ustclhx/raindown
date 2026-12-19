@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import type { TaskContractInput, WakeOrigin } from '@raindown/core'
+import type { CreateTaskRequest, WakeOrigin } from '@raindown/core'
 import { rejectsField } from '../src/node.ts'
 import { type Bench, bench, fake, type Intercept } from './harness.ts'
 
@@ -31,7 +31,7 @@ async function wake(
   b: Bench,
   origin: WakeOrigin,
   workspace = 'ws/demo',
-  over: Partial<TaskContractInput> = {},
+  over: Partial<CreateTaskRequest> = {},
 ): Promise<string> {
   const generation = (generations.get(workspace) ?? 0) + 1
   generations.set(workspace, generation)

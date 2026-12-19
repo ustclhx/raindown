@@ -3,11 +3,12 @@ import { homedir as osHomedir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
   fail,
+  isManagedTask,
+  type ManagedContract,
   ok,
   PR_URL_RE,
   type Result,
   type SupervisorConfig,
-  type TaskContract,
   type TaskOrigin,
   type TaskView,
   USER_ACTOR,
@@ -114,7 +115,7 @@ export function wakePrs(
   const out = new Set<string>()
   for (const id of ledger.eventTaskIds(wake.events)) {
     const t = ledger.getTask(id)
-    if (!t) continue
+    if (!t || !isManagedTask(t)) continue
     const review = t.contract.inputs?.review?.pr
     if (review) out.add(normalizePr(review))
     const pr = t.contract.inputs?.pr
@@ -130,7 +131,10 @@ export function wakePrs(
  * 新写类任务计入的 PR：本次唤醒涉及的全部 PR，加上合同结构化的 `inputs.pr`。
  * 不再按合同全文的链接匹配（调用方不写链接就能绕过，不能作为依据）。
  */
-export function prsForNewTask(contract: TaskContract, fromWake: readonly string[]): string[] {
+export function prsForNewTask(
+  contract: Pick<ManagedContract, 'inputs'>,
+  fromWake: readonly string[],
+): string[] {
   const out = new Set(fromWake.map(normalizePr))
   const pr = contract.inputs?.pr
   if (typeof pr === 'string') out.add(normalizePr(pr))
@@ -175,7 +179,7 @@ export interface CheckedRepoPaths {
  * 节点在执行前仍须再核对一次 realpath（tasks 5.6），这里只能保证创建时刻的状态。
  */
 export async function checkRepoInWorkspace(
-  contract: TaskContract,
+  contract: Pick<ManagedContract, 'cwd' | 'inputs' | 'executor' | 'verify'>,
   workspace: { ref: string; repos: readonly string[] },
   opts: RepoCheckOptions = {},
 ): Promise<Result<CheckedRepoPaths>> {
@@ -244,6 +248,6 @@ export async function checkRepoInWorkspace(
 
 /** 审查任务的目标是否由中枢模板重写（D10 第 2 步）：角色在 reviewer_roles 中且带 inputs.review。 */
 export const isReviewTask = (
-  contract: Pick<TaskContract, 'role' | 'inputs'>,
+  contract: Pick<ManagedContract, 'role' | 'inputs'>,
   supervisor: Pick<SupervisorConfig, 'reviewer_roles'>,
 ) => contract.inputs?.review !== undefined && supervisor.reviewer_roles.includes(contract.role)

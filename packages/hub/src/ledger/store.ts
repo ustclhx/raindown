@@ -3,6 +3,7 @@ import {
   type ActiveDelegation,
   type Activity,
   activeDelegation,
+  assertLedgerCompatible,
   checkTaskEvent,
   type Database,
   DELEGATION_ENDING_EVENTS,
@@ -18,9 +19,11 @@ import {
   inboxShortId,
   isAllowedHumanPrEvent,
   isIsolationUnavailable,
+  isManagedTask,
   type LedgerEvent,
   type LedgerEventDraft,
   type ListTasksQuery,
+  type ManagedTaskView,
   type NodeView,
   normalizePrUrl,
   ok,
@@ -35,6 +38,7 @@ import {
   redactKnownSecrets,
   type SqlValue,
   sanitizeText,
+  type TaskKind,
   type TaskResume,
   type TaskStatus,
   type TaskView,
@@ -182,6 +186,8 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   eventsByPayload(type: EventType, key: string, value: string): LedgerEvent[]
 
   getTask(id: string): TaskView | null
+  /** 托管任务；不存在或是交付任务时为 null。读执行器、角色等托管专有字段的路径用它。 */
+  getManagedTask(id: string): ManagedTaskView | null
   /**
    * `open_only`：只取未结束（非 done / failed / cancelled）的任务；`exclude_ids`：排除这些任务；
    * `limit: -1` 不截取。
@@ -219,8 +225,8 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   prTasksSummary(workspace: string, pr: string): { count: number; chars: number }
   /** 某 workspace 未结束（非 done / failed / cancelled）的任务，按更新时间倒序，最多 limit 条。 */
   openTasks(workspace: string, limit: number): TaskView[]
-  /** 全部 queued 任务，按创建先后（created_seq 升序），供租约分配使用。 */
-  queuedTasks(): TaskView[]
+  /** 全部 queued 托管任务，按创建先后（created_seq 升序），供租约分配使用；交付任务不派工。 */
+  queuedManagedTasks(): ManagedTaskView[]
   findTaskByIdempotencyKey(key: string): TaskView | null
   /**
    * 该任务是否是 supervisor 唤醒任务（D1：以账本中的 `supervisor.wake_started` 为准，不看角色名或 inputs），
@@ -333,8 +339,12 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   snapshot(opts?: { includeSoft?: boolean }): ProjectionSnapshot
 }
 
-/** 打开（必要时创建）账本数据库并建表。 */
+/**
+ * 打开（必要时创建）账本数据库并建表。
+ * 先用只读连接识别旧版本建的账本（D10），识别到时抛出 `LedgerIncompatibleError`，不改动文件。
+ */
 export async function openLedger(path: string, opts: OpenLedgerOptions = {}): Promise<LedgerStore> {
+  await assertLedgerCompatible(path)
   const db = await openDatabase(path)
   const hadPrIndex = db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'task_prs'")
@@ -388,7 +398,9 @@ interface TaskRow {
   id: string
   workspace: string
   status: TaskStatus
+  kind: TaskKind
   contract_json: string
+  deliverable_json: string | null
   attempt: number
   created_at: string
   updated_at: string
@@ -561,6 +573,9 @@ function rowToTask(r: TaskRow): TaskView {
     workspace: r.workspace,
     status: r.status,
     contract: JSON.parse(r.contract_json),
+    deliverable: r.deliverable_json === null ? null : JSON.parse(r.deliverable_json),
+    // 有效领取由领取投影给出（add-delivery-tasks 第 2 节）；托管任务恒为 null。
+    claim: null,
     attempt: r.attempt,
     created_at: r.created_at,
     updated_at: r.updated_at,
@@ -1904,6 +1919,11 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       const r = get<TaskRow>(`${TASK_SELECT} WHERE t.id = ?`, id)
       return r ? rowToTask(r) : null
     },
+    getManagedTask(id) {
+      const r = get<TaskRow>(`${TASK_SELECT} WHERE t.id = ? AND t.kind = 'managed'`, id)
+      const task = r ? rowToTask(r) : null
+      return task && isManagedTask(task) ? task : null
+    },
     listTasks(filter = {}) {
       const where: string[] = []
       const params: SqlValue[] = []
@@ -1946,10 +1966,12 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
         limit,
       ).map(rowToTask)
     },
-    queuedTasks() {
+    queuedManagedTasks() {
       return all<TaskRow>(
-        `${TASK_SELECT} WHERE t.status = 'queued' ORDER BY t.created_seq ASC`,
-      ).map(rowToTask)
+        `${TASK_SELECT} WHERE t.status = 'queued' AND t.kind = 'managed' ORDER BY t.created_seq ASC`,
+      )
+        .map(rowToTask)
+        .filter(isManagedTask)
     },
     findTaskByIdempotencyKey(key) {
       const r = get<TaskRow>(`${TASK_SELECT} WHERE t.idempotency_key = ?`, key)

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import type { LeaseSlots, TaskContractInput, WakeOrigin } from '@raindown/core'
+import type { CreateTaskRequest, LeaseSlots, WakeOrigin } from '@raindown/core'
 import {
   createNodeProtocol,
   createTaskService,
@@ -17,8 +17,8 @@ import { FakeClock, tick } from './server-fixtures.ts'
 interface Ctx {
   ledger: LedgerStore
   protocol: NodeProtocol
-  dev(over?: Partial<TaskContractInput>, actor?: string): Promise<string>
-  wake(origin: WakeOrigin, workspace?: string, over?: Partial<TaskContractInput>): Promise<string>
+  dev(over?: Partial<CreateTaskRequest>, actor?: string): Promise<string>
+  wake(origin: WakeOrigin, workspace?: string, over?: Partial<CreateTaskRequest>): Promise<string>
   acquire(slots?: LeaseSlots, waitS?: number): Promise<string | null>
 }
 

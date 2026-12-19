@@ -3,12 +3,13 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   fail,
+  type ManagedContract,
+  type ManagedTaskView,
+  managedContract,
   ok,
   type Result,
   type ShowTaskData,
-  type TaskContract,
   type TaskView,
-  taskContract,
   taskResult,
 } from '@raindown/core'
 import { DEFAULT_ROLE_FILES } from '../../core/src/role-templates.ts'
@@ -68,12 +69,14 @@ afterEach(() => {
 })
 
 const TS = '2026-10-26T08:00:00.000Z'
-function view(contract: TaskContract, over: Partial<TaskView> = {}): TaskView {
+function view(contract: ManagedContract, over: Partial<ManagedTaskView> = {}): ManagedTaskView {
   return {
     id: 't-x',
     workspace: contract.workspace,
     status: 'done',
     contract,
+    deliverable: null,
+    claim: null,
     attempt: 1,
     created_at: TS,
     updated_at: TS,
@@ -94,19 +97,23 @@ function view(contract: TaskContract, over: Partial<TaskView> = {}): TaskView {
 interface Setup {
   r: TempRepo
   gh: ReturnType<typeof fakeGh>
-  contract: TaskContract
-  self: TaskView
-  review: TaskView
+  contract: ManagedContract
+  self: ManagedTaskView
+  review: ManagedTaskView
   hubCalls: string[]
   hubDown: boolean
   /** 列表中额外出现的任务（例如同一 PR 更新的审查）。 */
-  others: TaskView[]
+  others: ManagedTaskView[]
   /** 开出 PR 的 dev 任务（已 done、带任务分支与启动前的仓库快照）。 */
-  dev: TaskView
+  dev: ManagedTaskView
 }
 
 function setup(
-  opts: { workspaceExtra?: string; gh?: Partial<FakeGhState>; review?: Partial<TaskView> } = {},
+  opts: {
+    workspaceExtra?: string
+    gh?: Partial<FakeGhState>
+    review?: Partial<ManagedTaskView>
+  } = {},
 ): Setup {
   const r = tempRepo(opts.workspaceExtra ?? '')
   repos.push(r)
@@ -115,7 +122,8 @@ function setup(
   for (const [name, text] of Object.entries(DEFAULT_ROLE_FILES)) {
     writeFileSync(join(r.home, 'config', 'roles', name), text)
   }
-  const contract = taskContract.parse({
+  const contract = managedContract.parse({
+    kind: 'managed',
     goal: '合并已审查的 PR',
     workspace: 'ws/demo',
     role: 'merger',
@@ -124,7 +132,8 @@ function setup(
     parent: 't-review',
     inputs: { merge: { pr: PR_URL, review_task: 't-review', branch: TASK_BRANCH } },
   })
-  const reviewContract = taskContract.parse({
+  const reviewContract = managedContract.parse({
+    kind: 'managed',
     goal: '审查 PR',
     workspace: 'ws/demo',
     role: 'pr-reviewer',
@@ -157,7 +166,8 @@ function setup(
     hubDown: false,
     others: [],
     dev: view(
-      taskContract.parse({
+      managedContract.parse({
+        kind: 'managed',
         goal: '实现功能',
         workspace: 'ws/demo',
         role: 'dev',
@@ -438,7 +448,7 @@ describe('合并前的条件核对', () => {
   })
 
   test('审查结论不被采信或不是 approve：failed(review_not_approved)', async () => {
-    const cases: Array<Partial<TaskView> | ((s: Setup) => void)> = [
+    const cases: Array<Partial<ManagedTaskView> | ((s: Setup) => void)> = [
       (s) => {
         s.review = {
           ...s.review,
@@ -877,7 +887,12 @@ describe('经节点运行：等待流水线期间不被判为无进展', () => {
     target = b.clock
     try {
       // 中枢校验 parent 存在：测试台中不建审查任务，parent 的核对由注入的假中枢（本任务视图）完成。
-      const { parent: _parent, ...withoutParent } = s.contract
+      const {
+        parent: _parent,
+        kind: _kind,
+        origin_instruction: _origin,
+        ...withoutParent
+      } = s.contract
       const id = await b.create({ ...withoutParent, cwd: s.r.repo })
       await waitFor(() => polling, '开始等待流水线')
       for (let i = 0; i < 20; i++) await b.clock.advance(60_000)

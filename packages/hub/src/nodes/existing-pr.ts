@@ -106,7 +106,7 @@ export function createExistingPrReactor(o: ExistingPrReactorOptions) {
   const latestBlocked = (id: string) =>
     ledger.taskEvents(id).findLast((e) => e.type === 'task.blocked')
   const current = (event: EventOf<'task.blocked'>) => {
-    const task = ledger.getTask(event.task_id ?? '')
+    const task = ledger.getManagedTask(event.task_id ?? '')
     return task?.status === 'blocked' &&
       !task.cancel_requested &&
       latestBlocked(task.id)?.seq === event.seq

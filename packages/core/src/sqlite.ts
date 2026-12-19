@@ -25,17 +25,23 @@ export interface OpenDatabaseOptions {
   wal?: boolean
   /** 等待其他连接释放锁的毫秒数，默认 5000；0 表示遇到锁立即返回 SQLITE_BUSY。 */
   busyTimeoutMs?: number
+  /**
+   * 只读探测：文件不存在时报错而不创建，不切换日志模式、不写入（`wal` 被忽略）。
+   * 用于在默认打开之前检查已有数据库（例如识别旧账本），保证被检查的文件逐字节不变。
+   */
+  readonly?: boolean
 }
 
 export async function openDatabase(
   path: string,
   options: OpenDatabaseOptions = {},
 ): Promise<Database> {
-  const db = isBun ? await openBun(path) : await openNode(path)
+  const readonly = options.readonly ?? false
+  const db = isBun ? await openBun(path, readonly) : await openNode(path, readonly)
   try {
     // 先设置 busy_timeout：切换 WAL 需要读库，若库被他人锁住，应按调用方给的超时等待。
     db.exec(`PRAGMA busy_timeout = ${Math.max(0, Math.trunc(options.busyTimeoutMs ?? 5000))}`)
-    if (options.wal ?? true) db.exec('PRAGMA journal_mode = WAL')
+    if (!readonly && (options.wal ?? true)) db.exec('PRAGMA journal_mode = WAL')
   } catch (err) {
     db.close()
     throw err
@@ -53,9 +59,9 @@ export function isSqliteBusy(err: unknown): boolean {
   return false
 }
 
-async function openBun(path: string): Promise<Database> {
+async function openBun(path: string, readonly: boolean): Promise<Database> {
   const { Database: BunDatabase } = await import('bun:sqlite')
-  const db = new BunDatabase(path, { create: true })
+  const db = new BunDatabase(path, readonly ? { readonly: true } : { create: true })
   return {
     exec: (sql) => db.run(sql),
     prepare: (sql) => {
@@ -73,7 +79,7 @@ async function openBun(path: string): Promise<Database> {
   }
 }
 
-async function openNode(path: string): Promise<Database> {
+async function openNode(path: string, readonly: boolean): Promise<Database> {
   // node:sqlite 在 Node 22.5+ 可用；类型按最小接口声明，避免引入 @types/node 依赖。
   type NodeStmt = {
     all(...p: unknown[]): unknown[]
@@ -82,9 +88,9 @@ async function openNode(path: string): Promise<Database> {
   }
   type NodeDb = { exec(sql: string): void; prepare(sql: string): NodeStmt; close(): void }
   const mod = (await import('node:sqlite' as string)) as {
-    DatabaseSync: new (path: string) => NodeDb
+    DatabaseSync: new (path: string, options?: { readOnly?: boolean }) => NodeDb
   }
-  const db = new mod.DatabaseSync(path)
+  const db = new mod.DatabaseSync(path, readonly ? { readOnly: true } : undefined)
   return {
     exec: (sql) => db.exec(sql),
     prepare: (sql) => {

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, relative } from 'node:path'
-import { NO_ADAPTER_CAPABILITIES, ok, taskContract } from '@raindown/core'
+import { managedContract, NO_ADAPTER_CAPABILITIES, ok } from '@raindown/core'
 import { ActivityQueue, type ExecutorContext, type ExecutorPlugin } from '../src/executor.ts'
 import { resolveContractCwd } from '../src/workdir.ts'
 import { type Bench, bench } from './harness.ts'
@@ -187,7 +187,8 @@ test('inputs.repo 与显式 cwd 的 ~/ 路径在节点展开；根目录保持�
   const { b } = await setup()
   const repo = join(b.home, '..', 'repo')
   workspace(b, [repo, '/'])
-  const base = taskContract.parse({
+  const base = managedContract.parse({
+    kind: 'managed',
     goal: '目录测试',
     workspace: 'ws/demo',
     role: 'triage',

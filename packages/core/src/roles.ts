@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { raindownPaths } from './home.ts'
 import { executorType } from './ledger/common.ts'
 import { isDeclarableActor } from './ledger/protocol.ts'
-import type { TaskContract } from './ledger/task.ts'
+import type { ManagedContract } from './ledger/task.ts'
 import { fail, ok, type Result } from './result.ts'
 import { formatZodIssues, type ValidationIssue } from './validation-issue.ts'
 import { isValidActor, USER_ACTOR } from './write/policy.ts'
@@ -449,7 +449,7 @@ export type RoleForKind = Pick<Role, 'name'> &
  */
 export function taskKind(
   role: RoleForKind | null,
-  contract: Pick<TaskContract, 'executor'> & Partial<Pick<TaskContract, 'verify'>>,
+  contract: Pick<ManagedContract, 'executor'> & Partial<Pick<ManagedContract, 'verify'>>,
   opts: { actor?: string } = {},
 ): RoleKind {
   const viaContract = inferRoleKind({

@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { taskContract } from '../src/ledger/task.ts'
+import { managedContract } from '../src/ledger/task.ts'
 import { renderWorkerTaskPrompt } from '../src/ledger/worker-input.ts'
 
-const contract = taskContract.parse({
+const contract = managedContract.parse({
+  kind: 'managed',
   goal: 'supervisor 补充：仅修改 README',
   workspace: 'ws/demo',
   role: 'dev',

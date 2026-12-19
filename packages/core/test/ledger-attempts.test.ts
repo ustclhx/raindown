@@ -3,13 +3,14 @@ import {
   foldTaskAttempts,
   type LedgerEvent,
   ledgerEvent,
+  managedContract,
   taskAttempt,
-  taskContract,
 } from '../src/index.ts'
 
 const task = {
   id: 't_1',
-  contract: taskContract.parse({
+  contract: managedContract.parse({
+    kind: 'managed',
     goal: '复查 PR',
     workspace: 'ws/product-res',
     role: 'reviewer',

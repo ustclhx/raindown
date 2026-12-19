@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from 'bun:test'
 import {
+  type CreateTaskRequest,
   NO_ADAPTER_CAPABILITIES,
   ok,
   type Result,
-  type TaskContractInput,
   type WorkerReport,
 } from '@raindown/core'
 import {
@@ -32,7 +32,7 @@ const question: WorkerReport = {
   recommended: 'A',
 }
 
-async function setup(intercept?: Intercept, over: Partial<TaskContractInput> = {}) {
+async function setup(intercept?: Intercept, over: Partial<CreateTaskRequest> = {}) {
   const activity = new ActivityQueue()
   let finish: (result: Result<ExecutorOutcome>) => void = () => {}
   let cancelled = 0

@@ -148,7 +148,7 @@ test('交回的评论唤醒 supervisor（instruction），输入里有评论与 
   await s.scheduler.idle()
   const [wake] = s.wakes()
   expect(wake).toMatchObject({ origin: 'instruction', events: [handback.seq] })
-  const input = s.store.getTask(wake?.task_id ?? '')?.contract.inputs?.wake?.events[0]
+  const input = s.store.getManagedTask(wake?.task_id ?? '')?.contract.inputs?.wake?.events[0]
   expect(input).toMatchObject({
     type: 'pr.wake_requested',
     task_id: 'dev',
@@ -168,7 +168,7 @@ test('交回的评论唤醒 supervisor（instruction），输入里有评论与 
   )
   // 来源 instruction:pr：保留 instruction 队列，但唤醒标记为 PR 来源。
   expect(s.store.wakeOf(wake?.task_id ?? '')?.source).toBe('pr')
-  expect(s.store.getTask(wake?.task_id ?? '')?.contract.inputs?.wake?.note).toContain(
+  expect(s.store.getManagedTask(wake?.task_id ?? '')?.contract.inputs?.wake?.note).toContain(
     '来源 instruction:pr',
   )
 })

@@ -98,12 +98,14 @@ export function createApplier(db: Database): Applier {
       case 'task.created': {
         const c = e.payload.contract
         stmt(
-          `INSERT INTO tasks (id, workspace, status, contract_json, idempotency_key, parent,
-             attempt, created_seq, last_seq, created_at, updated_at, created_by, origin, mandate_json)
-           VALUES (?, ?, 'queued', ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO tasks (id, workspace, status, kind, contract_json, deliverable_json,
+             idempotency_key, parent, attempt, created_seq, last_seq, created_at, updated_at,
+             created_by, origin, mandate_json)
+           VALUES (?, ?, 'queued', ?, ?, NULL, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           e.task_id ?? null,
           e.workspace ?? null,
+          c.kind,
           JSON.stringify(c),
           c.idempotency_key ?? null,
           c.parent ?? null,

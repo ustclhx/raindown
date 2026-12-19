@@ -27,6 +27,8 @@ import {
   type LeaseSlots,
   type LedgerEvent,
   leaseSlotFor,
+  type ManagedContract,
+  type ManagedTaskView,
   type NodeView,
   normalizeProbeReport,
   ok,
@@ -47,7 +49,6 @@ import {
   sanitizeMessage,
   sanitizeTail,
   stripUntrustedReview,
-  type TaskContract,
   type TaskView,
   type WakeOrigin,
 } from '@raindown/core'
@@ -128,7 +129,7 @@ export interface NodeServiceOptions extends NodeProtocolConfig {
  */
 export interface RoleIsolationSource {
   /** 找不到角色时返回 undefined：该任务本轮不派送（fail closed）。 */
-  lookup(contract: TaskContract): RoleIsolationTarget | undefined
+  lookup(contract: ManagedContract): RoleIsolationTarget | undefined
   /** `force`：忽略缓存有效期立即重新读取（队列中有角色不在缓存里时）。 */
   refresh?(opts?: { force?: boolean }): Promise<void>
   /** 角色找不到时的原因（该角色文件的加载错误、读取失败）；没有可说明的原因时 undefined。 */
@@ -246,7 +247,7 @@ function delegationFields(b: {
  * 回复不会被静默丢弃（PR #16 审查第 5 条）。末尾输出与说明入账前脱敏、限长（第 7 条）。
  */
 export function completionDrafts(
-  task: TaskView,
+  task: ManagedTaskView,
   lease: LeaseRecord,
   req: CompleteLeaseRequest,
   pendingReply: ReplyView | null = null,
@@ -342,7 +343,7 @@ export function completionDrafts(
  * blocked（lease_held）任务的过期见文件头；`pendingReply` 为该任务待送达的回复。
  */
 export function expiryDrafts(
-  task: TaskView,
+  task: ManagedTaskView,
   lease: LeaseRecord,
   pendingReply: ReplyView | null = null,
 ): EventInput[] {
@@ -486,16 +487,16 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
     })
   }
 
-  const executorOf = (nodeId: string, task: TaskView) =>
+  const executorOf = (nodeId: string, task: ManagedTaskView) =>
     ledger.getNode(nodeId)?.executors.find((e) => e.type === task.contract.executor)
 
   /** 节点为该任务注册的执行器能否在运行中注入输入；不能时输入排队到下一次派工。 */
-  function injectsWhileRunning(nodeId: string, task: TaskView): boolean {
+  function injectsWhileRunning(nodeId: string, task: ManagedTaskView): boolean {
     return executorOf(nodeId, task)?.adapter_capabilities.inject_while_running === true
   }
 
   /** 节点是否声明会处理派工的 inputs 并确认；旧节点不下发，输入保持待送达。 */
-  function acceptsDispatchInputs(nodeId: string, task: TaskView): boolean {
+  function acceptsDispatchInputs(nodeId: string, task: ManagedTaskView): boolean {
     return executorOf(nodeId, task)?.task_inputs === true
   }
 
@@ -514,7 +515,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
   }
 
   /** 节点上合同执行器 × 沙箱设置的隔离判定；旧节点不上报执行器信息时按未上报（none）。 */
-  function assessNode(node: NodeView | null, task: TaskView, target: RoleIsolationTarget) {
+  function assessNode(node: NodeView | null, task: ManagedTaskView, target: RoleIsolationTarget) {
     const info = node?.executors.find((e) => e.type === task.contract.executor)
     return assessIsolation({
       capabilities: info?.adapter_capabilities ?? {},
@@ -547,7 +548,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
 
   /** 未隔离组合（节点 × 执行器 × 沙箱设置）最近一次提示的原因指纹；null 表示其后观察到已隔离（审查第一轮 M1）。 */
   const unisolatedPrompts = new Map<string, string | null>()
-  const unisolatedKey = (nodeId: string, task: TaskView, target: RoleIsolationTarget) =>
+  const unisolatedKey = (nodeId: string, task: ManagedTaskView, target: RoleIsolationTarget) =>
     `${nodeId}/${task.contract.executor}/${target.setting ?? 'unknown'}`
   const fingerprintOf = (missing: readonly string[]) =>
     createHash('sha256').update(missing.join('\n')).digest('hex').slice(0, 12)
@@ -565,7 +566,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
    *   `task.blocked(other)`（`isolation_unavailable`，不经节点、不启动 harness），返回不派送。
    */
   function isolationDecision(
-    task: TaskView,
+    task: ManagedTaskView,
     nodeId: string,
   ):
     | { grant: false }
@@ -626,7 +627,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
   }
 
   /** 中枢把排队中的任务写成 `blocked(other)`（`isolation_unavailable`，不带租约、不委托）。 */
-  function blockUnavailable(task: TaskView, text: string) {
+  function blockUnavailable(task: ManagedTaskView, text: string) {
     const message = clipText(text, PROTOCOL_MESSAGE_MAX)
     const r = ledger.append(
       {
@@ -659,7 +660,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
    * 同一组合只在评估结果变化时新建一条 Digest：首次未隔离、其间观察到已隔离后又变为未隔离、或原因（指纹）变化。
    * 正文列出原因与触发提示的任务 id。
    */
-  function notifyUnisolated(task: TaskView, u: { key: string; missing: string[] }) {
+  function notifyUnisolated(task: ManagedTaskView, u: { key: string; missing: string[] }) {
     const fingerprint = fingerprintOf(u.missing)
     const previous = unisolatedPrompts.has(u.key)
       ? unisolatedPrompts.get(u.key)
@@ -699,7 +700,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
 
   /** 在同一事务写 `task.started` + `lease.granted`；被其他请求抢先时返回 null。 */
   function grantTask(
-    task: TaskView,
+    task: ManagedTaskView,
     nodeId: string,
     unisolated?: { note: string; key: string; missing: string[] },
   ): LeaseGrant | null {
@@ -773,7 +774,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
    * 唤醒落到普通空位之前先交给它，避免挤占普通槽。
    */
   function reservedWaiterFor(
-    task: TaskView,
+    task: ManagedTaskView,
     wake: WakeOrigin | null,
     nodeId: string,
     self: Waiter | undefined,
@@ -800,7 +801,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
     self?: Waiter,
   ): LeaseGrant | null {
     const general = !slots || slots.general > 0
-    for (const task of ledger.queuedTasks()) {
+    for (const task of ledger.queuedManagedTasks()) {
       if (!capabilitiesSatisfy(capabilities, task.contract)) continue
       const decision = isolationDecision(task, nodeId)
       if (!decision.grant) continue
@@ -860,7 +861,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
       // 这类任务在派送时被卡住，或在 TTL 刷新中找到角色后恢复。
       const missing = new Set(
         ledger
-          .queuedTasks()
+          .queuedManagedTasks()
           .filter((t) => !source.lookup(t.contract))
           .map((t) => t.contract.role),
       )
@@ -885,13 +886,13 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
   function authorize(
     leaseId: string,
     token: string,
-  ): Result<{ lease: LeaseRecord; task: TaskView }> {
+  ): Result<{ lease: LeaseRecord; task: ManagedTaskView }> {
     const lease = ledger.getLease(leaseId)
     if (!lease) return fail('failure', 'lease_not_found', `没有租约 ${leaseId}`)
     if (!tokenMatches(token, lease.token_sha256)) {
       return fail('failure', 'invalid_lease_token', '租约令牌不正确')
     }
-    const task = ledger.getTask(lease.task_id)
+    const task = ledger.getManagedTask(lease.task_id)
     if (lease.state !== 'active' || !task) {
       return fail(
         'failure',
@@ -981,7 +982,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
     isolationNotice(nodeId, body) {
       const req = parse(isolationNoticeRequest, body, '隔离事实上报')
       if (!req.ok) return req
-      const task = ledger.getTask(req.data.task_id)
+      const task = ledger.getManagedTask(req.data.task_id)
       // 只接受该节点曾经领取过租约的任务：节点不能给其他节点的任务写事件。
       const events = task ? ledger.taskEvents(task.id) : []
       const held = events.some((e) => e.type === 'lease.granted' && e.payload.node_id === nodeId)
@@ -1104,9 +1105,9 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
       ledger.touchNode(lease.node_id)
       // 任务分支在续约生效之后写入：无论结果如何都不影响续约，结果随响应返回。
       const branchReport = req.data.branch
-        ? reportBranch(ledger.getTask(task.id) ?? task, lease, req.data.branch)
+        ? reportBranch(ledger.getManagedTask(task.id) ?? task, lease, req.data.branch)
         : undefined
-      const after = ledger.getTask(task.id) ?? task
+      const after = ledger.getManagedTask(task.id) ?? task
       // 已请求取消的任务不再送达回复。
       const pending =
         after.status === 'blocked' && !after.cancel_requested ? ledger.pendingReply(task.id) : null
@@ -1217,7 +1218,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
         )
         if (!written.ok) return written
         ledger.touchNode(lease.node_id)
-        return ok({ task: ledger.getTask(task.id) ?? task })
+        return ok({ task: ledger.getManagedTask(task.id) ?? task })
       }
       if (
         reply.state === 'dropped' &&
@@ -1254,7 +1255,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
           )
           if (!written.ok) return written
           ledger.touchNode(lease.node_id)
-          const after = ledger.getTask(task.id)
+          const after = ledger.getManagedTask(task.id)
           return after ? ok({ task: after }) : fail('failure', 'internal_error', '任务不可见')
         }
       }
@@ -1328,7 +1329,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
       const written = ledger.appendMany(drafts, { actor: `node:${lease.node_id}` })
       if (!written.ok) return written
       ledger.touchNode(lease.node_id)
-      const after = ledger.getTask(task.id)
+      const after = ledger.getManagedTask(task.id)
       return after ? ok({ task: after }) : fail('failure', 'internal_error', '任务不可见')
     },
 
@@ -1368,7 +1369,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
       )
       if (!written.ok) return written
       ledger.touchNode(lease.node_id)
-      const after = ledger.getTask(task.id)
+      const after = ledger.getManagedTask(task.id)
       return after ? ok({ task: after }) : fail('failure', 'internal_error', '任务不可见')
     },
 
@@ -1378,7 +1379,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
       for (const lease of ledger.activeLeases()) {
         // activeLeases 按 expires_at 升序。
         if (Date.parse(lease.expires_at) > now) break
-        const task = ledger.getTask(lease.task_id)
+        const task = ledger.getManagedTask(lease.task_id)
         if (!task) continue
         const pending = task.status === 'blocked' ? ledger.pendingReply(task.id) : null
         const written = ledger.appendMany(expiryDrafts(task, lease, pending), { actor: 'hub' })
@@ -1400,13 +1401,13 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
     },
   }
 
-  function reportFor(task: TaskView, lease: LeaseRecord, seq: number) {
+  function reportFor(task: ManagedTaskView, lease: LeaseRecord, seq: number) {
     return ledger.workerReport(task.id, lease.lease_id, lease.attempt, seq)
   }
 
   /** 消费以 seq 作水位，确认较新的上报后不再重新投递旧上报；重复确认幂等。 */
   function reportConsumption(
-    task: TaskView,
+    task: ManagedTaskView,
     lease: LeaseRecord,
     seq?: number,
   ): Result<EventInput | null> {
@@ -1422,7 +1423,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
     })
   }
 
-  function pendingReport(task: TaskView, lease: LeaseRecord) {
+  function pendingReport(task: ManagedTaskView, lease: LeaseRecord) {
     const consumed = ledger.workerReportWatermark(task.id, lease.lease_id, lease.attempt)
     const event = ledger.latestWorkerReport(task.id, lease.lease_id, lease.attempt)
     if (!event || event.seq <= consumed) return {}
@@ -1432,7 +1433,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
 
   /** 节点只引用上报：中枢从账本取回实际内容，防止结果与被引用的上报不一致。 */
   function reportedCompletion(
-    task: TaskView,
+    task: ManagedTaskView,
     lease: LeaseRecord,
     req: CompleteLeaseRequest,
   ): Result<CompleteLeaseRequest> {
@@ -1499,7 +1500,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
    * push_to 恒不满足。
    */
   function reportBranch(
-    task: TaskView,
+    task: ManagedTaskView,
     lease: LeaseRecord,
     b: NonNullable<RenewLeaseRequest['branch']>,
   ): 'recorded' | 'ignored' | 'retry' {
@@ -1532,7 +1533,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
 
   /** 续约附带事件与消费确认在同一事务入账。 */
   function renewSteps(
-    task: TaskView,
+    task: ManagedTaskView,
     lease: LeaseRecord,
     req: RenewLeaseRequest,
     consumed: EventInput | null,

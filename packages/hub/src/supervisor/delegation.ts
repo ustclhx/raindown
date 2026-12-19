@@ -7,6 +7,7 @@ import {
   fail,
   type InboxItemView,
   type IndexedPolicyRule,
+  isManagedTask,
   type LedgerEvent,
   observeFor,
   ok,
@@ -277,6 +278,8 @@ export function createDelegationService(o: DelegationServiceOptions): Delegation
     const taskId = e.task_id as string
     const task = ledger.getTask(taskId)
     if (!task) return no('任务不存在')
+    // 交付任务的提问直达使用者，不由 supervisor 代答（D7）。
+    if (!isManagedTask(task)) return no('交付任务')
     if (ledger.wakeOf(taskId)) return no('唤醒任务自身')
     const ws = await o.workspaces(task.workspace)
     if (!ws) return no('workspace 未定义或配置无法加载')

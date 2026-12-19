@@ -3,6 +3,7 @@ import { homedir as osHomedir } from 'node:os'
 import { join } from 'node:path'
 import {
   clipText,
+  createTaskRequest,
   type EventOf,
   effectiveRoleKind,
   fail,
@@ -11,12 +12,15 @@ import {
   INBOX_TITLE_MAX,
   type InboxItemView,
   type InboxVia,
+  isManagedTask,
   latestTrustedReview,
   loadRoles,
+  type ManagedTaskView,
   type MergeRequestData,
   type MergeRequestRequest,
   normalizePrUrl,
   ok,
+  type ParsedCreateTaskRequest,
   parseRemoteUrl,
   prRepoOf,
   type RepoRef,
@@ -28,9 +32,7 @@ import {
   type SupervisorConfig,
   samePrUrl,
   sameRepo,
-  type TaskContract,
   type TaskView,
-  taskContract,
 } from '@raindown/core'
 import type { EventInput } from '../ledger/store.ts'
 import {
@@ -109,10 +111,10 @@ export interface MergeEligibility {
   workspace: WorkspaceInfo
   /** 规范化的 PR 链接（`normalizePrUrl`）。 */
   pr: string
-  review: TaskView
+  review: ManagedTaskView
   verdict: ReviewResult
   reviewed_sha: string
-  dev: TaskView
+  dev: ManagedTaskView
   /** 开出 PR 的任务上报的任务分支（投影 `branch`），写入 `inputs.merge.branch`。 */
   branch: string
   /** merger 的工作目录：登记仓库（登记时的写法）。 */
@@ -158,11 +160,13 @@ export function mergeRolesFromHome(home: string): () => Promise<Result<RoleForKi
 /** 开出该 PR 的任务（D10 第 4 步前半）。多个时取最早创建的；没有时返回原因。 */
 async function findDevTask(
   deps: SupervisorToolsDeps,
-  candidates: readonly TaskView[],
+  candidates: readonly ManagedTaskView[],
   pr: string,
-): Promise<{ ok: true; task: TaskView; all: TaskView[] } | { ok: false; reasons: string[] }> {
+): Promise<
+  { ok: true; task: ManagedTaskView; all: ManagedTaskView[] } | { ok: false; reasons: string[] }
+> {
   const reasons: string[] = []
-  const hits: TaskView[] = []
+  const hits: ManagedTaskView[] = []
   for (const t of candidates) {
     if (!(t.result?.artifacts ?? []).some((a) => a.kind === 'pr' && samePrUrl(a.ref, pr))) continue
     const why = await devTaskProblem(deps, t)
@@ -188,12 +192,12 @@ async function findDevTask(
   }
   const first = [...hits].sort((a, b) =>
     a.created_at === b.created_at ? (a.id < b.id ? -1 : 1) : a.created_at < b.created_at ? -1 : 1,
-  )[0] as TaskView
+  )[0] as ManagedTaskView
   return { ok: true, task: first, all: hits }
 }
 
 /** 开出 PR 的任务（全部候选）的仓库快照核对；不满足时返回原因。 */
-function devSnapshotsProblem(devs: readonly TaskView[], prRepo: RepoRef): string | null {
+function devSnapshotsProblem(devs: readonly ManagedTaskView[], prRepo: RepoRef): string | null {
   for (const t of devs) {
     const snap = t.repo_snapshot ? parseRemoteUrl(t.repo_snapshot.remote_url) : undefined
     if (!snap) {
@@ -207,7 +211,10 @@ function devSnapshotsProblem(devs: readonly TaskView[], prRepo: RepoRef): string
 }
 
 /** 某个产出了该 PR 的任务不能作为"开出 PR 的 dev 任务"的原因；可以时返回 null。 */
-async function devTaskProblem(deps: SupervisorToolsDeps, t: TaskView): Promise<string | null> {
+async function devTaskProblem(
+  deps: SupervisorToolsDeps,
+  t: ManagedTaskView,
+): Promise<string | null> {
   if (t.status !== 'done') return `状态为 ${t.status}，不是 done`
   if (t.origin !== 'instruction') return `origin 为 ${t.origin ?? '空'}，不是 instruction`
   if (deps.ledger.wakeOf(t.id)) return '是唤醒任务'
@@ -225,7 +232,7 @@ async function devTaskProblem(deps: SupervisorToolsDeps, t: TaskView): Promise<s
 async function mergerRepo(
   deps: SupervisorToolsDeps,
   ws: WorkspaceInfo,
-  dev: TaskView,
+  dev: ManagedTaskView,
 ): Promise<{ ok: true; repo: string } | { ok: false; reason: string }> {
   const raw = typeof dev.contract.inputs?.repo === 'string' ? dev.contract.inputs.repo : undefined
   const candidate = raw ?? dev.contract.cwd
@@ -237,13 +244,7 @@ async function mergerRepo(
           reason: `开出 PR 的任务没有 cwd / inputs.repo，且 ${ws.ref} 没有唯一的登记仓库`,
         }
   }
-  const probe = taskContract.parse({
-    goal: 'probe',
-    workspace: ws.ref,
-    role: 'probe',
-    executor: MERGE_EXECUTOR,
-    cwd: candidate,
-  })
+  const probe = { executor: MERGE_EXECUTOR, cwd: candidate }
   const matched: string[] = []
   for (const r of ws.repos) {
     const inside = await checkRepoInWorkspace(probe, { ref: ws.ref, repos: [r] }, deps.repoCheck)
@@ -285,7 +286,7 @@ export async function checkMergeEligibility(
   const reasons: string[] = []
 
   // ---- 审查任务 ----
-  const review = deps.ledger.getTask(input.review_task)
+  const review = deps.ledger.getManagedTask(input.review_task)
   let verdict: ReviewResult | undefined
   let reviewedSha: string | undefined
   if (!review) {
@@ -318,7 +319,9 @@ export async function checkMergeEligibility(
   if (related.length >= PR_RELATED_LIMIT) {
     return notEligible([`同一 PR 号的相关任务超过 ${PR_RELATED_LIMIT} 个，无法确认`], { pr })
   }
-  const pendingReviews = related.filter(
+  // 交付任务不参与审查与合并。
+  const managedRelated = related.filter(isManagedTask)
+  const pendingReviews = managedRelated.filter(
     (t) =>
       !isTerminal(t) &&
       typeof t.contract.inputs?.review?.pr === 'string' &&
@@ -343,7 +346,7 @@ export async function checkMergeEligibility(
   }
 
   // ---- 开出 PR 的任务与仓库 ----
-  const dev = await findDevTask(deps, related, pr)
+  const dev = await findDevTask(deps, managedRelated, pr)
   let repo: string | undefined
   if (!dev.ok) reasons.push(...dev.reasons)
   else {
@@ -422,8 +425,8 @@ async function mergeRole(deps: SupervisorToolsDeps): Promise<Result<RoleForKind>
 }
 
 /** merger 任务合同（D10）：parent 为审查任务、inputs.merge、cwd 为登记仓库、timeout_s ≥ 2400。 */
-function mergerContract(e: MergeEligibility, role: string): TaskContract {
-  return taskContract.parse({
+function mergerContract(e: MergeEligibility, role: string): ParsedCreateTaskRequest {
+  return createTaskRequest.parse({
     goal: `合并 PR ${e.pr}：审查任务 ${e.review.id} 的结论为 approve（reviewed_sha ${e.reviewed_sha}）。pr-merge 执行器核对条件后合并，并确认默认分支的发布流水线。`,
     workspace: e.workspace.ref,
     role,
@@ -438,6 +441,7 @@ function mergerContract(e: MergeEligibility, role: string): TaskContract {
 
 /** 已有的 merger 是否就是本审查的 merger（幂等命中时核对，不在别人的任务上继续）。 */
 function sameMerger(task: TaskView, e: MergeEligibility): string | null {
+  if (!isManagedTask(task)) return '不是托管任务'
   if (task.created_by !== HUB_ACTOR) return `创建者为 ${task.created_by}`
   if (task.workspace !== e.workspace.ref) return `属于 ${task.workspace}`
   if (task.contract.parent !== e.review.id) return 'parent 不是审查任务'
@@ -452,7 +456,7 @@ function sameMerger(task: TaskView, e: MergeEligibility): string | null {
 async function prepareMerger(
   deps: SupervisorToolsDeps,
   e: MergeEligibility,
-): Promise<Result<TaskContract>> {
+): Promise<Result<ParsedCreateTaskRequest>> {
   const role = await mergeRole(deps)
   if (!role.ok) return role
   try {
@@ -469,7 +473,7 @@ async function prepareMerger(
 async function createMerger(
   deps: SupervisorToolsDeps,
   e: MergeEligibility,
-  contract: TaskContract,
+  contract: ParsedCreateTaskRequest,
   o: {
     allowExisting: boolean
     withCreated?: (taskId: string) => EventInput[]

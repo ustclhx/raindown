@@ -1658,7 +1658,7 @@ describe('端到端：提问委托 → reply 唤醒 → answer → 节点继续�
     expect(caller.task_id).not.toBe(normal.task_id)
     const wake = env.store.wakeOf(caller.task_id)
     expect(wake?.events).toEqual([delegationsOf(env, id)[0]?.seq ?? -1])
-    const inputs = env.store.getTask(caller.task_id)?.contract.inputs?.wake
+    const inputs = env.store.getManagedTask(caller.task_id)?.contract.inputs?.wake
     expect(inputs?.events[0]).toMatchObject({
       type: 'task.reply_delegated',
       task_id: id,
