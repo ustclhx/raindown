@@ -120,6 +120,26 @@ describe('检查结果、提交视图与回执', () => {
 
   test('检查结果按结论区分', () => {
     for (const c of checks) expect(checkResult.safeParse(c).success).toBe(true)
+    // 不可能的组合：review 不通过、intake 要人看。
+    expect(
+      checkResult.safeParse({
+        index: 1,
+        checker: 'human_confirm',
+        phase: 'review',
+        outcome: 'fail',
+        problems: [{ target: 'sheet', field: null, label: '整份', code: 'invalid', message: 'x' }],
+      }).success,
+    ).toBe(false)
+    expect(
+      checkResult.safeParse({
+        index: 0,
+        checker: 'required_fields',
+        phase: 'intake',
+        outcome: 'needs_human',
+        prompt: '看',
+      }).success,
+    ).toBe(false)
+    expect(checkResult.safeParse({ ...checks[0], phase: 'review' }).success).toBe(true)
     expect(checkResult.safeParse({ ...checks[1], prompt: undefined }).success).toBe(false)
     expect(
       checkResult.safeParse({

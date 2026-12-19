@@ -150,7 +150,17 @@ export const deliverableCheckSpec = z.strictObject({
     .regex(CHECKER_ID_RE, '检查器名只能由小写字母开头，包含小写字母、数字和 `_`')
     .meta({ description: '检查器登记名：required_fields 或 human_confirm' }),
   params: z
-    .record(z.string(), z.unknown())
+    .preprocess(
+      (raw, ctx) => {
+        // YAML 会把 `__proto__` 读成自有键，而 record 解析时会静默丢掉它；
+        // 必须在 record 之前拒绝，否则后面的严格参数校验看不到这个未知键。不回显原值。
+        if (raw !== null && typeof raw === 'object' && Object.hasOwn(raw, '__proto__')) {
+          ctx.addIssue({ code: 'custom', path: ['__proto__'], message: '未知参数 __proto__' })
+        }
+        return raw
+      },
+      z.record(z.string(), z.unknown()),
+    )
     .default({})
     .meta({ description: '检查器参数，按该检查器的要求填写；缺省为空' }),
 })
@@ -214,7 +224,7 @@ export const deliverableSpec = z
         ctx.addIssue({
           code: 'custom',
           path: ['fields', i, 'name'],
-          message: `字段名 ${field.name} 重复`,
+          message: '字段名重复',
         })
       }
       seen.add(field.name)

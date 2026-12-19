@@ -205,7 +205,6 @@
             "description": "检查器登记名：required_fields 或 human_confirm"
           },
           "params": {
-            "default": {},
             "description": "检查器参数，按该检查器的要求填写；缺省为空",
             "type": "object",
             "propertyNames": {

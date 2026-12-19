@@ -11,6 +11,7 @@ import {
   humanConfirmParams,
   pinnedDeliverable,
   requiredFieldsParams,
+  withDeliverableDefaults,
 } from '../src/index.ts'
 
 /** design D2 里 `raindown init` 写入的默认约定，原文照抄。 */
@@ -115,6 +116,37 @@ describe('交付约定 schema', () => {
       ],
     }
     expect(issuePaths(spec)).toContain('fields.1.name')
+    // 报错不带字段名本身：字段名可能恰好是已登记的密钥值，结构校验早于密钥检查。
+    const r = deliverableSpec.safeParse(spec)
+    const dup = r.success
+      ? undefined
+      : r.error.issues.find((i) => i.path.join('.') === 'fields.1.name')
+    expect(dup?.message).toBe('字段名重复')
+    expect(JSON.stringify(r.success ? null : r.error.issues)).not.toContain('output')
+  })
+
+  test('检查器参数里 YAML 的 __proto__ 自有键被拒，不被静默丢掉，也不回显原值', () => {
+    for (const checker of ['human_confirm', 'required_fields']) {
+      const raw = parse(
+        `title: 示例\nfields: []\nchecks:\n  - checker: ${checker}\n    params: { __proto__: unexpected-secret-value }\n`,
+      )
+      expect(Object.hasOwn(raw.checks[0].params, '__proto__')).toBe(true)
+      const r = deliverableSpec.safeParse(raw)
+      expect(r.success).toBe(false)
+      if (r.success) continue
+      expect(r.error.issues.map((i) => i.path.map(String).join('.'))).toContain(
+        'checks.0.params.__proto__',
+      )
+      expect(JSON.stringify(r.error.issues)).not.toContain('unexpected-secret-value')
+    }
+    // 普通参数与省略参数照常通过。
+    expect(
+      deliverableSpec.safeParse(
+        parse(
+          'title: 示例\nfields: []\nchecks:\n  - checker: human_confirm\n    params: { prompt: 看一眼 }\n',
+        ),
+      ).success,
+    ).toBe(true)
   })
 
   test('短文本上限合计：等于 20000 通过，超过被拒', () => {
@@ -264,6 +296,31 @@ describe('约定版本', () => {
     const v = deliverableVersion(a)
     expect(v).toMatch(/^[0-9a-f]{16}$/)
     expect(deliverableVersion(reordered as DeliverableSpecInput)).toBe(v)
+  })
+
+  test('人工确认提示语：省略、写空对象、写明默认提示语版本相同，改提示语版本不同', () => {
+    const withParams = (params?: Record<string, unknown>) =>
+      ({
+        title: '通用交付',
+        fields: [],
+        checks: [
+          params === undefined
+            ? { checker: 'human_confirm' }
+            : { checker: 'human_confirm', params },
+        ],
+      }) as DeliverableSpecInput
+    const omitted = deliverableVersion(withParams())
+    expect(deliverableVersion(withParams({}))).toBe(omitted)
+    expect(deliverableVersion(withParams({ prompt: HUMAN_CONFIRM_DEFAULT_PROMPT }))).toBe(omitted)
+    expect(deliverableVersion(withParams({ prompt: '请核对' }))).not.toBe(omitted)
+    // 与审核时独立计算的值一致。
+    expect(omitted).toBe('bfc8f3d00b402482')
+    expect(deliverableVersion(withParams({ prompt: '请核对' }))).toBe('22ec69b4a673563c')
+    // 补全后的副本再算一次，版本不变。
+    const filled = withDeliverableDefaults(withParams())
+    expect(filled.checks[0]?.params).toEqual({ prompt: HUMAN_CONFIRM_DEFAULT_PROMPT })
+    expect(deliverableVersion(filled)).toBe(omitted)
+    expect(withDeliverableDefaults(filled)).toEqual(filled)
   })
 
   test('写出缺省值与省略缺省值的版本相同', () => {

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { deliverableSpec } from './schema.ts'
+import { deliverableSpec, humanConfirmParams } from './schema.ts'
 import type { DeliverableSpec, DeliverableSpecInput } from './types.ts'
 
 /**
@@ -19,13 +19,24 @@ export function canonicalJson(value: unknown): string {
 }
 
 /**
- * 补齐约定全文的缺省值（说明、字段提示、长度上限等）。不合法时抛出 zod 错误：
- * 调用方应先用 `deliverableSpec.safeParse` 校验并报告问题。检查器参数的缺省值
- * （例如人工确认的提示语）由加载按登记表解析参数时补齐，这里原样保留。
+ * 补齐约定全文的缺省值（说明、字段提示、长度上限、人工确认的提示语等）。不合法时抛出
+ * zod 错误：调用方应先校验并报告问题。人工确认的参数在这里按 `humanConfirmParams` 补齐，
+ * 使省略提示语与写明默认提示语得到同一个版本；其余检查器的参数原样保留，
+ * 登记与参数校验仍由加载按登记表完成。
  */
 export const withDeliverableDefaults = (
   spec: DeliverableSpecInput | DeliverableSpec,
-): DeliverableSpec => deliverableSpec.parse(spec)
+): DeliverableSpec => {
+  const parsed = deliverableSpec.parse(spec)
+  return {
+    ...parsed,
+    checks: parsed.checks.map((check) =>
+      check.checker === 'human_confirm'
+        ? { ...check, params: humanConfirmParams.parse(check.params) }
+        : check,
+    ),
+  }
+}
 
 /** 约定版本：补齐缺省值后的规范 JSON 的 SHA-256 前 16 位十六进制。不用手写版本号。 */
 export const deliverableVersion = (spec: DeliverableSpecInput | DeliverableSpec): string =>

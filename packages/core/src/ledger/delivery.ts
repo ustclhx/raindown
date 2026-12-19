@@ -155,19 +155,25 @@ export type NormalizedField = z.infer<typeof normalizedField>
 const checkResultBase = {
   index: z.number().int().min(0).meta({ description: '对应固定副本里第几条检查（从 0 开始）' }),
   checker: z.string().meta({ description: '检查器登记名' }),
-  phase: checkerPhase,
 }
 
 /** `task.checked.results` 的一项：与固定副本的检查逐条对应。 */
 export const checkResult = z
   .discriminatedUnion('outcome', [
-    z.strictObject({ ...checkResultBase, outcome: z.literal('pass') }),
+    z.strictObject({ ...checkResultBase, phase: checkerPhase, outcome: z.literal('pass') }),
+    // 只有 intake 检查器会不通过，只有 review 检查器会要人看；另外两种组合不可能出现。
     z.strictObject({
       ...checkResultBase,
+      phase: z.literal('intake'),
       outcome: z.literal('fail'),
       problems: z.array(sheetProblem).min(1),
     }),
-    z.strictObject({ ...checkResultBase, outcome: z.literal('needs_human'), prompt: z.string() }),
+    z.strictObject({
+      ...checkResultBase,
+      phase: z.literal('review'),
+      outcome: z.literal('needs_human'),
+      prompt: z.string(),
+    }),
   ])
   .meta({ description: '一条检查的结果：pass 通过、fail 不通过、needs_human 需要人看' })
 export type CheckResult = z.infer<typeof checkResult>
