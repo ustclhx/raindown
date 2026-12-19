@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { readRaindownEnv } from '../env.ts'
 import { raindownPaths } from '../home.ts'
 import type { InboxActRequest, inboxListQuery } from '../inbox/schema.ts'
+import { fillPath, pathParamNames } from '../ledger/common.ts'
 import type { UnsubscribeTaskRequest } from '../ledger/pr-subscription.ts'
 import {
   type AskUserRequest,
@@ -104,18 +105,27 @@ const isMissing = (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENO
 export class HubClient {
   constructor(private readonly options: HubClientOptions) {}
 
+  /**
+   * `params` 是路径参数：字符串表示唯一的 `:id`，多个参数传对象（例如 `{ id, run }`），值会做 URL 编码。
+   */
   async request<N extends JsonEndpoint>(
     name: N,
     input?: unknown,
-    id?: string,
+    params?: string | Readonly<Record<string, string>>,
   ): Promise<Result<ResponseData<N>>> {
+    const endpoint = ENDPOINTS[name]
+    // 字符串形式沿用原语义：省略编号时请求空路径段，由中枢返回失败。对象形式缺参属于用法错误，不发请求。
+    const pathParams = typeof params === 'object' ? params : { id: params ?? '' }
+    const missing = pathParamNames(endpoint.path).filter((key) => !Object.hasOwn(pathParams, key))
+    if (missing.length > 0) {
+      return fail('usage', 'invalid_arguments', `接口路径缺少参数：${missing.join('、')}`)
+    }
     let base = leaseHubUrl()
     if (base === undefined) {
       const config = await loadHubConfig(this.options.home)
       if (!config.ok) return config
       base = resolveHubUrl(config.data)
     }
-    const endpoint = ENDPOINTS[name]
     let token: string | undefined
     if (endpoint.auth) {
       token = this.options.token?.trim() || undefined
@@ -142,7 +152,7 @@ export class HubClient {
       }
       if (!token) return unavailable()
     }
-    const url = new URL(endpoint.path.replace(':id', encodeURIComponent(id ?? '')), base)
+    const url = new URL(fillPath(endpoint.path, pathParams), base)
     if (endpoint.method === 'GET' && input) {
       for (const [key, value] of Object.entries(input)) {
         if (value !== undefined) url.searchParams.set(key, String(value))

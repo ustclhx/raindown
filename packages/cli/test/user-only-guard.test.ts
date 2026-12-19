@@ -6,6 +6,7 @@ import {
   ENDPOINTS,
   type EndpointDef,
   type EndpointName,
+  matchPath,
   type OpBinding,
   type Operation,
   operations,
@@ -116,8 +117,7 @@ async function setup(): Promise<{ home: string; requests: Recorded[] }> {
 function endpointOf({ method, url }: Recorded): string {
   const path = new URL(url, 'http://hub').pathname
   for (const [name, def] of Object.entries(ENDPOINTS)) {
-    const re = new RegExp(`^${def.path.replace(/:id/g, '[^/]+')}$`)
-    if (def.method === method && re.test(path)) return name
+    if (def.method === method && matchPath(def.path, path)) return name
   }
   return `${method} ${path}`
 }

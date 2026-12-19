@@ -9,6 +9,7 @@ import {
 import { createHubApp, type HubDeps } from '../app.ts'
 import type { LedgerMaintenance, LedgerReader } from '../ledger/port.ts'
 import { type RunningServer, type Runtime, serve } from '../serve.ts'
+import { type MountedRoute, mountedRoutes } from './auth.ts'
 import { systemClock } from './clock.ts'
 import { acquireHubLock } from './lock.ts'
 import { type MaintenanceOptions, startMaintenance } from './maintenance.ts'
@@ -39,6 +40,8 @@ export interface StartHubOptions
 export interface RunningHub {
   url: string
   port: number
+  /** 实际挂载后的路由只读快照（方法、原始路径、是否中间件），挂载守卫用（add-role-claims 0A.7）。 */
+  routes: readonly MountedRoute[]
   /** 取消定时任务和订阅，关闭 HTTP 与账本，最后释放单实例锁；可重复调用。 */
   stop(): Promise<void>
 }
@@ -141,7 +144,7 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
     })
     process.once('SIGINT', onSignal)
     process.once('SIGTERM', onSignal)
-    return ok({ url: server.url, port: server.port, stop })
+    return ok({ url: server.url, port: server.port, routes: mountedRoutes(app.routes), stop })
   } catch (err) {
     await stop()
     return fail('failure', 'hub_start_failed', `无法启动中枢：${(err as Error).message}`)

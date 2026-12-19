@@ -5,6 +5,7 @@ import { inboxConfigSchema } from '../inbox/config.ts'
 import { inboxItemView } from '../inbox/schema.ts'
 import { ledgerSchemaEntries } from '../ledger/index.ts'
 import { policiesConfigSchema } from '../policy/config.ts'
+import { principalFile } from '../principals/types.ts'
 import { proposalSchema } from '../proposals/schema.ts'
 import { roleSchema } from '../roles.ts'
 import { baseShape, ENTRY_TYPES, entrySchema, entrySchemas } from './entries.ts'
@@ -56,6 +57,8 @@ export function jsonSchemas(): Record<string, JsonSchema> {
       'config/deliverable.schema.json',
       'input',
     ),
+    // 角色文件 config/principals/<标识>.yaml（add-role-claims D2）：input 形态，领取时长可省略。
+    'config/principal.schema.json': toJson(principalFile, 'config/principal.schema.json', 'input'),
     'inbox/item.schema.json': toJson(inboxItemView, 'inbox/item.schema.json'),
   }
   for (const type of ENTRY_TYPES) {

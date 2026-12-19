@@ -107,6 +107,7 @@ const delegation: ActiveDelegation = {
 describe('任务阶段', () => {
   test('阶段 schema、中文名称与等人筛选共用同一组阶段', () => {
     expect(TASK_STAGE_LABELS).toEqual({
+      'waiting-human-reassign': '等你安排',
       'waiting-human-approval': '等人授权',
       'waiting-human-answer': '等人回答',
       'waiting-supervisor': '等 supervisor',
@@ -121,6 +122,8 @@ describe('任务阶段', () => {
     expect(taskStageFilter.parse('unclaimed')).toBe('unclaimed')
     expect(taskStageFilter.parse('waiting-human')).toBe('waiting-human')
     expect(taskStageFilter.safeParse('running').success).toBe(false)
+    // "等你安排"只是输出的阶段，筛选到第 7 节才开放。
+    expect(taskStageFilter.safeParse('waiting-human-reassign').success).toBe(false)
     expect(taskStageSchema.options.filter(isWaitingHumanStage)).toEqual([
       'waiting-human-approval',
       'waiting-human-answer',

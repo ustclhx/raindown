@@ -27,7 +27,7 @@ import { type Context, Hono, type MiddlewareHandler } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { z } from 'zod'
 import { redactDeep } from '../secrets/redactor.ts'
-import { userOnly } from '../server/auth.ts'
+import { asMiddleware, userOnly } from '../server/auth.ts'
 import type { LedgerStore } from './store.ts'
 import { fieldIssues, type TaskService } from './tasks.ts'
 
@@ -71,14 +71,17 @@ const USER_ONLY_WHAT: Partial<Record<EndpointName, string>> = {
   'tasks-unsubscribe': '取消 PR 订阅',
 }
 
-/** 接口定义带 `userOnly: true` 时挂 `userOnly()`（D12），否则直接放行；新增只给本人的接口只需在定义里加标记。 */
+/**
+ * 接口定义带 `userOnly: true` 时挂 `userOnly()`（D12），否则直接放行；新增只给本人的接口只需在定义里加标记。
+ * 返回的都是中间件，按处理器身份登记（asMiddleware），挂载守卫不会把它当成接口的业务处理。
+ */
 export function endpointGuard(name: EndpointName): MiddlewareHandler {
   const def = ENDPOINTS[name] as { userOnly?: true }
   return def.userOnly
     ? userOnly(USER_ONLY_WHAT[name] ?? '调用这个接口')
-    : async (_c, next) => {
+    : asMiddleware(async (_c, next) => {
         await next()
-      }
+      })
 }
 
 const usage = (message: string, details?: unknown) =>

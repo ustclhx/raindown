@@ -12,7 +12,7 @@ import type { Context } from 'hono'
 import { Hono } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { LedgerReader } from './ledger/port.ts'
-import { hubAuth } from './server/auth.ts'
+import { asMiddleware, hubAuth } from './server/auth.ts'
 import type { HubClock } from './server/clock.ts'
 import { createEventsApp } from './server/events.ts'
 import type { TaskTokenAuthority } from './server/lease-tokens.ts'
@@ -70,15 +70,18 @@ export function createHubApp(deps: HubDeps = {}): Hono {
   const ledgerSeq = ledger ? () => ledger.seq() : (deps.ledgerSeq ?? (() => 0))
 
   const app = new Hono()
+  // 中间件按处理器身份登记（asMiddleware），挂载守卫与角色鉴权据此把它从路由里去掉。
   app.use(
     '/v1/*',
-    hubAuth({
-      ...(deps.token === undefined ? {} : { token: deps.token }),
-      ...(deps.tokens ? { tokens: deps.tokens } : {}),
-      ...(deps.wakeTokens ? { wakeTokens: deps.wakeTokens } : {}),
-      ...(deps.taskTokens ? { taskTokens: deps.taskTokens } : {}),
-      ...(deps.leaseHolders ? { leaseHolders: deps.leaseHolders } : {}),
-    }),
+    asMiddleware(
+      hubAuth({
+        ...(deps.token === undefined ? {} : { token: deps.token }),
+        ...(deps.tokens ? { tokens: deps.tokens } : {}),
+        ...(deps.wakeTokens ? { wakeTokens: deps.wakeTokens } : {}),
+        ...(deps.taskTokens ? { taskTokens: deps.taskTokens } : {}),
+        ...(deps.leaseHolders ? { leaseHolders: deps.leaseHolders } : {}),
+      }),
+    ),
   )
   app.get('/v1/binding', (c) => c.json({ ok: true as const, data: c.get('auth') }))
   if (deps.tokens) app.route('/', createTokenRoutes(deps.tokens))

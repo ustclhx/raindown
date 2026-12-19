@@ -21,13 +21,25 @@ import {
   kbSearchRequest,
 } from '../schema/search.ts'
 import { taskAttempt } from './attempts.ts'
-import { actor, capability, leaseId, nodeId, taskId, timestamp } from './common.ts'
+import {
+  actor,
+  capability,
+  HUB_ISSUED_ACTORS,
+  leaseId,
+  nodeId,
+  RESERVED_ACTORS,
+  taskId,
+  timestamp,
+} from './common.ts'
 import { claimView, DECISION_TEXT_MAX, submissionId, submissionView } from './delivery.ts'
 import {
   decisionPath,
+  type EventOf,
+  eventPayloads,
   executorInfo,
   filterUnknownEventTypes,
   isKnownEventType,
+  type LedgerEvent,
   ledgerEvent,
   mergeRequestId,
   REPLY_REASON_MAX,
@@ -218,6 +230,27 @@ export const PROTOCOL_ERRORS = {
   not_verifying: { status: 409, kind: 'failure' },
   stale_submission: { status: 409, kind: 'failure' },
   idempotency_conflict: { status: 409, kind: 'failure' },
+  // 角色领取（add-role-claims D17）。claim_inactive 沿用，details.reason 为结束原因；
+  // 错误说明不回显请求里的键和值。
+  /** 角色已被删除、配置有误，或凭据记录的类别与角色文件不一致（D2、D3）。 */
+  role_unavailable: { status: 403, kind: 'failure' },
+  /** 凭据不属于请求声明的预期角色，或普通凭据带了预期角色头（D4）。 */
+  role_mismatch: { status: 403, kind: 'failure' },
+  role_not_found: { status: 404, kind: 'failure' },
+  role_exists: { status: 409, kind: 'failure' },
+  /** 角色文件或请求不合法；details.problems 逐条列出（D2）。 */
+  invalid_role: { status: 422, kind: 'failure' },
+  /** 类别已有依据（签发记录或账本里的角色凭据写入），不能再改（D2）。 */
+  role_kind_immutable: { status: 409, kind: 'failure' },
+  /** 指派、转交的目标角色不能进这个项目（D9、D11）。 */
+  role_not_authorized: { status: 409, kind: 'failure' },
+  /** 任务指给了别的角色（D9）。 */
+  assigned_elsewhere: { status: 409, kind: 'failure' },
+  not_handoffable: { status: 409, kind: 'failure' },
+  /** 换手需要先确认上一位已经停手（D11）。 */
+  stop_unconfirmed: { status: 409, kind: 'failure' },
+  /** 换手依据的领取或结果单已不是最新的（D11）。 */
+  handoff_stale: { status: 409, kind: 'failure' },
   ledger_incompatible: { status: 500, kind: 'failure' },
   internal_error: { status: 500, kind: 'failure' },
 } as const satisfies Record<string, { status: number; kind: 'usage' | 'failure' | 'retryable' }>
@@ -225,6 +258,14 @@ export type ProtocolErrorCode = keyof typeof PROTOCOL_ERRORS
 
 /** 客户端侧（HubClient）专用：连接被拒绝或超时，不会出现在中枢响应中。 */
 export const HUB_UNAVAILABLE = 'hub_unavailable'
+
+/**
+ * 客户端侧（角色会话）专用，只在本机产生、不分配 HTTP 状态（add-role-claims D7）：
+ * 角色凭据文件没配、读不到或内容不是角色凭据。此时不发请求，也不改用使用者本人的权限。
+ */
+export const CREDENTIAL_MISSING = 'credential_missing'
+export const CREDENTIAL_MISSING_MESSAGE =
+  '这个角色会话没有配置角色凭据文件，或文件读不到、内容不是角色凭据；不会改用使用者本人的权限。请到角色页重新签发并按向导填写 RAINDOWN_HUB_TOKEN_FILE'
 
 export const errorBody = z
   .object({
@@ -368,12 +409,8 @@ export type HubStatusData = z.infer<typeof hubStatusData>
 // hub tokens（design D9：按 token 绑定操作者身份）
 // ---------------------------------------------------------------------------
 
-/**
- * 保留身份（比较时不区分大小写）：`user` 只属于 `state/hub.token`；`hub`、`scheduler`、`policy`
- * 是中枢内部写事件用的身份，`unknown` 是历史上缺省的占位。`node:*` 只由中枢在节点注册流程中设置，
- * 或由签发给 `node:<id>` 的绑定 token 使用。
- */
-export const RESERVED_ACTORS = ['user', 'hub', 'scheduler', 'policy', 'unknown'] as const
+/** 保留身份定义在 common.ts（避免与角色模式循环依赖），这里照旧导出。 */
+export { HUB_ISSUED_ACTORS, RESERVED_ACTORS }
 
 /** 名字（不区分大小写）属于保留身份。 */
 export const isReservedName = (a: string) =>
@@ -388,12 +425,6 @@ export const isNodeActor = (a: string) => a.toLowerCase().startsWith('node:')
 export const isDeclarableActor = (a: string) =>
   a === 'user' || (!isReservedName(a) && !isNodeActor(a))
 
-/**
- * 只由中枢按租约签发唤醒绑定 token 认定的身份（add-m1-supervisor D6）：`supervisor`（不区分大小写）。
- * 它仍是合法的角色名与 `raindown mcp --actor`（本机第一道防线不变），但在中枢 HTTP 鉴权中
- * user token 不能用 `X-Raindown-Actor` 降级声明它，也不能签发为绑定 token。
- */
-export const HUB_ISSUED_ACTORS = ['supervisor'] as const
 export const isHubIssuedActor = (a: string) =>
   (HUB_ISSUED_ACTORS as readonly string[]).includes(a.toLowerCase())
 
@@ -757,6 +788,37 @@ export const compatibleTaskShowResponse = z.preprocess((value) => {
   if (typeof value !== 'object' || value === null || !('events' in value)) return value
   return { ...value, events: filterUnknownEventTypes(value.events) }
 }, taskShowResponse)
+
+/**
+ * 事件的读出形态（add-role-claims D6）：与落账模式 `ledgerEvent` 分开，`task.submitted` 的
+ * 提交键 `submit_key` 与摘要 `digest` 可以缺省（只有本人读到这两项），其余事件与落账模式相同。
+ * 详情、分页、单条事件、事件流的响应和 HubClient 的解码改用它（第 4 节）。
+ */
+type SubmittedEvent = EventOf<'task.submitted'>
+export type TaskEventOut =
+  | Exclude<LedgerEvent, SubmittedEvent>
+  | (Omit<SubmittedEvent, 'payload'> & {
+      payload: Omit<SubmittedEvent['payload'], 'submit_key' | 'digest'> &
+        Partial<Pick<SubmittedEvent['payload'], 'submit_key' | 'digest'>>
+    })
+
+/** 动态拼出的联合只留在模块内；导出时把类型边界放在最终模式上，推导出的类型就是 `TaskEventOut`。 */
+const readEventUnion = z
+  .discriminatedUnion(
+    'type',
+    ledgerEvent.options.map((variant) =>
+      variant.shape.type.value === 'task.submitted'
+        ? variant.extend({
+            payload: eventPayloads['task.submitted'].partial({ submit_key: true, digest: true }),
+          })
+        : variant,
+    ) as unknown as [
+      (typeof ledgerEvent.options)[number],
+      ...(typeof ledgerEvent.options)[number][],
+    ],
+  )
+  .meta({ title: 'Raindown ledger event (read)', description: '读出的账本事件；按 type 区分载荷' })
+export const taskEventOut = readEventUnion as unknown as z.ZodType<TaskEventOut, TaskEventOut>
 
 export const eventGetQuery = z.strictObject({ seq: z.coerce.number().int().positive() })
 /** 未知类型保留原始 JSON；已知类型仍执行对应事件的严格校验。 */
@@ -1473,7 +1535,15 @@ export interface EndpointDef {
    * 新增只给本人的接口，在定义里加 `userOnly: true`。
    */
   userOnly?: true
+  /**
+   * 角色凭据能否调用（add-role-claims D4，必填）：`deny` 一律 403 `forbidden`；`scoped` 放行，
+   * 再由路由按角色的项目范围和能力判定。新接口必须声明，漏填过不了类型检查。
+   */
+  role: EndpointRoleAccess
 }
+
+export const ENDPOINT_ROLE_ACCESS = ['deny', 'scoped'] as const
+export type EndpointRoleAccess = (typeof ENDPOINT_ROLE_ACCESS)[number]
 
 export const sessionBindingData = z.discriminatedUnion('kind', [
   z.object({
@@ -1508,12 +1578,14 @@ export const ENDPOINTS = {
     method: 'GET',
     path: '/v1/binding',
     auth: true,
+    role: 'scoped',
     response: sessionBindingData,
   },
   'tasks-report': {
     method: 'POST',
     path: '/v1/tasks/:id/report',
     auth: true,
+    role: 'scoped',
     request: taskReportRequest,
     response: taskReportData,
   },
@@ -1521,6 +1593,7 @@ export const ENDPOINTS = {
     method: 'GET',
     path: '/v1/inbox',
     auth: true,
+    role: 'deny',
     request: inboxListQuery,
     response: inboxListData,
   },
@@ -1528,6 +1601,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/inbox/:id/act',
     auth: true,
+    role: 'deny',
     request: inboxActRequest,
     response: inboxActData,
   },
@@ -1535,16 +1609,30 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/policy/check',
     auth: true,
+    role: 'deny',
     request: policyCheckRequest,
     response: policyCheckData,
   },
-  health: { method: 'GET', path: '/v1/health', auth: false, response: healthData },
-  'hub-status': { method: 'GET', path: '/v1/hub/status', auth: true, response: hubStatusData },
-  'hub-rebuild': { method: 'POST', path: '/v1/hub/rebuild', auth: true, response: rebuildData },
+  health: { method: 'GET', path: '/v1/health', auth: false, role: 'deny', response: healthData },
+  'hub-status': {
+    method: 'GET',
+    path: '/v1/hub/status',
+    auth: true,
+    role: 'deny',
+    response: hubStatusData,
+  },
+  'hub-rebuild': {
+    method: 'POST',
+    path: '/v1/hub/rebuild',
+    auth: true,
+    role: 'deny',
+    response: rebuildData,
+  },
   'hub-tokens-issue': {
     method: 'POST',
     path: '/v1/hub/tokens',
     auth: true,
+    role: 'deny',
     request: issueTokenRequest,
     response: issueTokenData,
   },
@@ -1552,24 +1640,28 @@ export const ENDPOINTS = {
     method: 'GET',
     path: '/v1/hub/tokens',
     auth: true,
+    role: 'deny',
     response: listTokensData,
   },
   'hub-tokens-revoke': {
     method: 'POST',
     path: '/v1/hub/tokens/:id/revoke',
     auth: true,
+    role: 'deny',
     response: revokeTokenData,
   },
   'ui-login-code': {
     method: 'POST',
     path: '/v1/ui/login-code',
     auth: true,
+    role: 'deny',
     response: uiLoginCodeData,
   },
   'telegram-link-code': {
     method: 'POST',
     path: '/v1/telegram/link-code',
     auth: true,
+    role: 'deny',
     request: telegramLinkCodeRequest,
     response: telegramLinkCodeData,
   },
@@ -1577,6 +1669,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/telegram/unlink',
     auth: true,
+    role: 'deny',
     response: telegramUnlinkData,
   },
   // supervisor 唤醒调度的用户接口（add-m1-supervisor 3.4，仅 user）。
@@ -1584,6 +1677,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/supervisor/wake',
     auth: true,
+    role: 'deny',
     request: supervisorWakeRequest,
     response: supervisorWakeData,
   },
@@ -1591,6 +1685,7 @@ export const ENDPOINTS = {
     method: 'GET',
     path: '/v1/supervisor/status',
     auth: true,
+    role: 'deny',
     request: supervisorStatusQuery,
     response: supervisorStatusData,
   },
@@ -1598,6 +1693,7 @@ export const ENDPOINTS = {
     method: 'GET',
     path: '/v1/supervisor/report',
     auth: true,
+    role: 'deny',
     request: supervisorReportQuery,
     response: supervisorReportData,
   },
@@ -1605,6 +1701,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/tasks',
     auth: true,
+    role: 'deny',
     request: createTaskRequest,
     response: createTaskData,
   },
@@ -1612,6 +1709,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/delivery-tasks',
     auth: true,
+    role: 'scoped',
     request: createDeliveryTaskRequest,
     response: createTaskData,
   },
@@ -1619,6 +1717,7 @@ export const ENDPOINTS = {
     method: 'GET',
     path: '/v1/tasks',
     auth: true,
+    role: 'scoped',
     request: listTasksQuery,
     response: listTasksData,
   },
@@ -1626,6 +1725,7 @@ export const ENDPOINTS = {
     method: 'GET',
     path: '/v1/tasks/:id',
     auth: true,
+    role: 'scoped',
     request: showTaskQuery,
     response: taskShowResponse,
   },
@@ -1633,6 +1733,7 @@ export const ENDPOINTS = {
     method: 'GET',
     path: '/v1/events/:id',
     auth: true,
+    role: 'deny',
     response: eventGetData,
   },
   // 任务绑定的知识读取（add-worker-credential-isolation D3）：只接受任务绑定令牌，按任务所属 workspace 过滤。
@@ -1641,6 +1742,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/kb/search',
     auth: true,
+    role: 'scoped',
     request: kbSearchRequest,
     response: kbSearchOutput,
   },
@@ -1648,6 +1750,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/kb/get',
     auth: true,
+    role: 'scoped',
     request: kbGetRequest,
     response: kbGetOutput,
   },
@@ -1655,6 +1758,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/kb/query',
     auth: true,
+    role: 'deny',
     request: kbQueryRequest,
     response: kbQueryOutput,
   },
@@ -1662,6 +1766,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/tasks/:id/cancel',
     auth: true,
+    role: 'deny',
     request: cancelTaskRequest,
     response: cancelTaskData,
   },
@@ -1669,6 +1774,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/tasks/:id/unsubscribe',
     auth: true,
+    role: 'deny',
     request: unsubscribeTaskRequest,
     response: unsubscribeTaskData,
     userOnly: true,
@@ -1677,6 +1783,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/tasks/:id/retry',
     auth: true,
+    role: 'deny',
     request: retryTaskRequest,
     response: retryTaskData,
   },
@@ -1684,6 +1791,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/tasks/:id/reply',
     auth: true,
+    role: 'deny',
     request: replyTaskRequest,
     response: replyTaskData,
     userOnly: true,
@@ -1692,6 +1800,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/tasks/:id/claim',
     auth: true,
+    role: 'scoped',
     request: claimTaskRequest,
     response: claimTaskData,
   },
@@ -1699,6 +1808,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/tasks/:id/accept',
     auth: true,
+    role: 'deny',
     request: acceptTaskRequest,
     response: decideTaskData,
     userOnly: true,
@@ -1707,6 +1817,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/tasks/:id/return',
     auth: true,
+    role: 'deny',
     request: returnTaskRequest,
     response: decideTaskData,
     userOnly: true,
@@ -1715,6 +1826,7 @@ export const ENDPOINTS = {
     method: 'GET',
     path: '/v1/events',
     auth: true,
+    role: 'deny',
     request: eventsQuery,
     response: ledgerEvent,
     stream: 'sse',
@@ -1723,14 +1835,22 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/nodes',
     auth: true,
+    role: 'deny',
     request: registerNodeRequest,
     response: registerNodeData,
   },
-  'nodes-list': { method: 'GET', path: '/v1/nodes', auth: true, response: listNodesData },
+  'nodes-list': {
+    method: 'GET',
+    path: '/v1/nodes',
+    auth: true,
+    role: 'deny',
+    response: listNodesData,
+  },
   'nodes-isolation-notice': {
     method: 'POST',
     path: '/v1/nodes/:id/isolation-notices',
     auth: true,
+    role: 'deny',
     request: isolationNoticeRequest,
     response: isolationNoticeData,
   },
@@ -1738,6 +1858,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/leases',
     auth: true,
+    role: 'deny',
     request: acquireLeaseRequest,
     response: acquireLeaseData,
   },
@@ -1745,6 +1866,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/leases/:id/renew',
     auth: true,
+    role: 'deny',
     request: renewLeaseRequest,
     response: renewLeaseData,
   },
@@ -1752,6 +1874,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/leases/:id/complete',
     auth: true,
+    role: 'deny',
     request: completeLeaseRequest,
     response: completeLeaseData,
   },
@@ -1759,6 +1882,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/briefs',
     auth: true,
+    role: 'deny',
     request: briefUpdateRequest,
     response: briefUpdateData,
   },
@@ -1766,6 +1890,7 @@ export const ENDPOINTS = {
     method: 'GET',
     path: '/v1/briefs/context',
     auth: true,
+    role: 'deny',
     request: briefContextQuery,
     response: briefContextData,
   },
@@ -1773,6 +1898,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/supervisor/questions',
     auth: true,
+    role: 'deny',
     request: askUserRequest,
     response: askUserData,
   },
@@ -1780,6 +1906,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/supervisor/patrol-report',
     auth: true,
+    role: 'deny',
     request: patrolReportRequest,
     response: patrolReportData,
   },
@@ -1787,6 +1914,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/task-proposals',
     auth: true,
+    role: 'deny',
     request: taskProposeRequest,
     response: taskProposeData,
   },
@@ -1794,6 +1922,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/decisions/review',
     auth: true,
+    role: 'deny',
     request: decisionReviewRequest,
     response: decisionReviewData,
   },
@@ -1801,6 +1930,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/merge-requests',
     auth: true,
+    role: 'deny',
     request: mergeRequestRequest,
     response: mergeRequestData,
   },
@@ -1808,6 +1938,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/supervisor/respond',
     auth: true,
+    role: 'deny',
     request: taskRespondRequest,
     response: taskRespondData,
   },
@@ -1815,6 +1946,7 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/leases/:id/ack-reply',
     auth: true,
+    role: 'deny',
     request: ackReplyRequest,
     response: ackReplyData,
   },

@@ -75,6 +75,7 @@
                           {
                             "type": "string",
                             "enum": [
+                              "waiting-human-reassign",
                               "waiting-human-approval",
                               "waiting-human-answer",
                               "waiting-supervisor",
@@ -178,6 +179,7 @@
                           {
                             "type": "string",
                             "enum": [
+                              "waiting-human-reassign",
                               "waiting-human-approval",
                               "waiting-human-answer",
                               "waiting-supervisor",
@@ -455,6 +457,7 @@
                           {
                             "type": "string",
                             "enum": [
+                              "waiting-human-reassign",
                               "waiting-human-approval",
                               "waiting-human-answer",
                               "waiting-supervisor",

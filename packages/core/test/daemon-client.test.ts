@@ -168,3 +168,39 @@ test('CLI HubClient 任务详情仍拒绝已知事件的错误载荷', async () 
     error: { code: 'invalid_hub_response' },
   })
 })
+
+test('HubClient 路径参数：省略编号照旧请求并返回失败；对象形式缺参返回用法错误、不发请求（add-role-claims 0A.6）', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'raindown-client-'))
+  roots.push(home)
+  const urls: string[] = []
+  const client = new HubClient({
+    home,
+    actor: 'user',
+    token: 'fixture',
+    fetch: async (request) => {
+      urls.push(new URL(request.url).pathname)
+      return Response.json(
+        {
+          ok: false,
+          error: { kind: 'failure', code: 'not_found', message: '没有这个接口', retryable: false },
+        },
+        { status: 404 },
+      )
+    },
+  })
+  // 省略编号：与原来一样请求空路径段，返回中枢的失败而不是抛异常。
+  const omitted = await client.request('tasks-show')
+  expect(omitted).toMatchObject({ ok: false, error: { code: 'not_found' } })
+  expect(urls).toEqual(['/v1/tasks/'])
+  // 字符串与对象两种写法请求同一路径，参数值做 URL 编码。
+  await client.request('tasks-show', undefined, 'a b')
+  await client.request('tasks-show', undefined, { id: 'a b' })
+  expect(urls.slice(1)).toEqual(['/v1/tasks/a%20b', '/v1/tasks/a%20b'])
+  // 对象形式缺少模板参数：用法错误，不发请求，也不误报中枢离线。
+  const missing = await client.request('tasks-show', undefined, { task: 't_1' })
+  expect(missing).toMatchObject({
+    ok: false,
+    error: { kind: 'usage', code: 'invalid_arguments', message: '接口路径缺少参数：id' },
+  })
+  expect(urls).toHaveLength(3)
+})
