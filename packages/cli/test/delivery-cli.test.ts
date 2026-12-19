@@ -396,6 +396,11 @@ describe('失败、重试与重新领取', () => {
     // 旧领取编号的上报一律 claim_inactive。
     const late = await report(ready(id, firstClaim))
     expect(late.doc.error?.code).toBe('claim_inactive')
+    // 命令行告诉人重新领取，不提示改内容。
+    const lateText = await human('report', '--file', reportFile(ready(id, firstClaim)))
+    expect(lateText.exitCode).toBe(1)
+    expect(lateText.stderr).toContain(`raindown task claim ${id}`)
+    expect(lateText.stderr).toContain('结果单内容不用改')
 
     const json = await cli('task', 'show', id)
     expect(json.doc.data.task.attempt).toBe(0)

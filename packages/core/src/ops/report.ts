@@ -20,7 +20,17 @@ export const raindownReportOp = defineOperation({
     const task = id ?? (ctx.binding?.kind === 'task' ? ctx.binding.task : undefined)
     if (!task)
       return fail('failure', 'forbidden', '上报需要写明任务编号（id），或绑定当前派工的任务')
-    return new HubClient(ctx).request('tasks-report', report, task)
+    const sent = await new HubClient(ctx).request('tasks-report', report, task)
+    // 领取已失效时，问题出在领取编号上，不在结果单内容：告诉人重新领取，而不是去改内容。
+    if (!sent.ok && sent.error.code === 'claim_inactive') {
+      return fail(
+        'failure',
+        'claim_inactive',
+        `${sent.error.message}\n结果单内容不用改：如果任务已经重试、回到待领，先用 raindown task claim ${task} 重新领取，换上新的领取编号再交。`,
+        sent.error.details,
+      )
+    }
+    return sent
   },
   human: (data) => {
     if (!('submission' in data)) return `已上报（序号 ${data.seq}）`
