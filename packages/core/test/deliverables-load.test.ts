@@ -6,6 +6,7 @@ import {
   CHECKERS,
   type CheckerRegistry,
   checkDeliverableSpec,
+  createDeliveryTaskRequest,
   DELIVERABLE_FILE_MAX_BYTES,
   type DeliverableSpecInput,
   deliverableVersion,
@@ -420,5 +421,35 @@ describe('验收补充', () => {
     expect(problems.length).toBeGreaterThan(0)
     expect(problems[0]?.message).toMatch(/第 \d+ 行第 \d+ 列/)
     expect(JSON.stringify(problems)).not.toContain(REGISTERED)
+  })
+})
+
+describe('第二轮验收：列表里的名字能直接用来建任务', () => {
+  test('两份名字只命中低置信规则的合法约定：各自列出真实名字，通过建任务校验并能按名重新加载', () => {
+    const names: [string, string] = [
+      'sk-learn-classification-report',
+      'sk-learn-classification-review',
+    ]
+    write(`${names[0]}.yaml`, GENERAL_YAML)
+    write(`${names[1]}.yaml`, GENERAL_YAML.replace('title: 通用交付', 'title: 评审交付'))
+    const { entries } = listDeliverables(home, opts)
+    expect(entries.map((e): [string | null, boolean] => [e.name, e.ok])).toEqual([
+      [names[0], true],
+      [names[1], true],
+    ])
+    for (const entry of entries) {
+      const name = entry.name as string
+      expect(
+        createDeliveryTaskRequest.safeParse({
+          goal: '测试',
+          workspace: 'ws/demo',
+          deliverable: name,
+        }).success,
+      ).toBe(true)
+      const reloaded = loadDeliverable(home, name, opts)
+      expect(reloaded.ok && reloaded.data.name).toBe(name)
+      expect(entry.ok && reloaded.ok && reloaded.data.spec.title).toBe(entry.ok ? entry.title : '')
+    }
+    expect(entries.map((e) => (e.ok ? e.title : ''))).toEqual(['通用交付', '评审交付'])
   })
 })

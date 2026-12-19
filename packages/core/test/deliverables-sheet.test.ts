@@ -557,3 +557,32 @@ describe('证据路径的盘符', () => {
     }
   })
 })
+
+describe('第二轮验收：字段名只命中低置信规则时照常填写', () => {
+  const NAME = 'sk_test_classificationreport'
+  const s = makeSpec({
+    fields: [{ name: NAME, label: '准确率', type: 'number' }],
+    checks: [
+      { checker: 'required_fields', params: { fields: [NAME] } },
+      { checker: 'human_confirm' },
+    ],
+  })
+
+  test('同一副本：未登记时能填且必填通过，登记该字段名后再填才拒收且不回显', () => {
+    const before = normalizeSheet(
+      s,
+      { summary: '好', fields: { [NAME]: 0.96 } },
+      { registeredSecrets: (t) => t },
+    )
+    expect(before.valid).toBe(true)
+    expect(before.sheet.fields).toEqual([{ name: NAME, type: 'number', number: 0.96 }])
+    expect(runChecks('intake', s, before.sheet)[0]?.outcome).toBe('pass')
+
+    const late = { registeredSecrets: (t: string) => t.replaceAll(NAME, '[secret:m]') }
+    const after = normalizeSheet(s, { summary: '好', fields: { [NAME]: 0.96 } }, late)
+    expect(after.valid).toBe(false)
+    const problems = collectProblems(after, runChecks('intake', s, after.sheet), s, late)
+    expect(problems.map((p) => [p.field, p.code])).toEqual([['[第 1 个字段]', 'secret_suspected']])
+    expect(JSON.stringify(problems)).not.toContain(NAME)
+  })
+})

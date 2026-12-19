@@ -6,7 +6,12 @@ import {
   parseEvidenceRef,
   SUBMISSION_SUMMARY_MAX,
 } from '../ledger/delivery.ts'
-import { containsSheetSecret, hideSecrets, type RegisteredSecrets } from './secrets.ts'
+import {
+  containsSheetSecret,
+  containsSpecSecret,
+  hideSecrets,
+  type RegisteredSecrets,
+} from './secrets.ts'
 import { sheetSizeProblem } from './size.ts'
 import type {
   DeliverableFieldSpec,
@@ -119,7 +124,8 @@ function checkField(
 ): FieldCheck {
   const { name } = spec
   // 字段名本身是固定副本之后才登记的值：这一项不能入账（账本写入会改掉名字），整项拒收。
-  if (containsSheetSecret(name, registered)) {
+  // 判定与约定加载（D2）相同：登记值或高置信规则。只命中低置信规则的名字已经通过约定校验，照常填写。
+  if (containsSpecSecret(name, registered)) {
     return secret('这个字段的名字疑似含有密钥，暂时不能填写，请联系任务负责人')
   }
   if (spec.type !== 'text') {

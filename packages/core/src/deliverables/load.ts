@@ -423,7 +423,9 @@ export function listDeliverables(
     if (loaded.ok) {
       entries.push({
         file: shown,
-        name: shownName,
+        // 成功项返回真实约定名：建任务和重新加载都按它查找。名字已在加载时查过登记值与高置信密钥，
+        // 只命中低置信规则的普通名字（例如 sk-learn-…）不能被遮蔽成查不回去的标记。
+        name: loaded.data.name,
         ok: true,
         version: loaded.data.version,
         title: loaded.data.spec.title,
