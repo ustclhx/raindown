@@ -7,6 +7,11 @@ import {
   isHttpDeclarableActor,
   isHubIssuedActor,
   isNodeActor,
+  matchPath,
+  type PathMatch,
+  type Principal,
+  type RoleCredential,
+  routeKey,
   USER_ACTOR,
 } from '@raindown/core'
 import type { Context, MiddlewareHandler } from 'hono'
@@ -15,10 +20,14 @@ import type { TaskCaller, TaskTokenAuthority } from './lease-tokens.ts'
 import type { BoundTokenLookup } from './tokens.ts'
 import type { WakeCaller, WakeTokenAuthority } from './wake-tokens.ts'
 
-/** 请求的认证方式：user token（`state/hub.token`）、绑定 token 或唤醒绑定 token（D6）。 */
+/**
+ * 请求的认证方式：user token（`state/hub.token`）、绑定 token、唤醒绑定 token（D6）、派工凭证，
+ * 以及角色凭据（add-role-claims D4：认出带 `role` 的登记记录后，现读角色文件得到的角色与凭据）。
+ */
 export type AuthInfo =
   | { kind: 'user' }
   | { kind: 'bound'; token_id: string; remote: boolean }
+  | { kind: 'role'; principal: Principal; credential: RoleCredential }
   | { kind: 'wake'; wake: WakeCaller }
   | { kind: 'task'; task: TaskCaller }
   | { kind: 'none' }
@@ -29,6 +38,37 @@ declare module 'hono' {
     actor: string
     auth: AuthInfo
   }
+}
+
+/**
+ * 用 `app.use(...)` 注册的中间件，按处理器身份登记在这里（add-role-claims D4）。
+ * 挂载守卫（`test/route-registry.test.ts`）和角色鉴权都靠它从实际挂载或实际匹配的路由里去掉中间件，
+ * 不按 ALL、通配路径或子应用整类忽略：没登记的 `use` 会作为一条没归类的路由被守卫拦下。
+ * 与接口同方法同路径的路由级中间件（`app.post(path, userOnly(...), handler)`）不必登记，按模板去重即可。
+ */
+const MIDDLEWARE = new WeakSet<object>()
+
+/** 登记一个中间件并原样返回：`app.use(path, asMiddleware(handler))`。 */
+export function asMiddleware<T extends MiddlewareHandler>(handler: T): T {
+  MIDDLEWARE.add(handler)
+  return handler
+}
+
+export const isMiddleware = (handler: unknown): boolean =>
+  typeof handler === 'function' && MIDDLEWARE.has(handler)
+
+/**
+ * 一组路由（`app.routes` 或 `matchedRoutes(c)`）去掉中间件后、按方法和统一参数名的模板去重的结果，
+ * 形如 `GET /v1/tasks/:`（`routeKey`）。同一模板分层注册的处理器只算一次。
+ */
+export function routeTemplates(
+  routes: readonly { method: string; path: string; handler: unknown }[],
+): string[] {
+  const keys = new Set<string>()
+  for (const route of routes) {
+    if (!isMiddleware(route.handler)) keys.add(routeKey(route.method, route.path))
+  }
+  return [...keys]
 }
 
 const digest = (value: string) => createHash('sha256').update(value).digest()
@@ -56,13 +96,15 @@ const NODE_ENDPOINTS: readonly EndpointName[] = [
   'leases-ack-reply',
 ]
 
+/** 接口的路径匹配（共用的多参数匹配，参数值已解码）。 */
 const matcher = (name: EndpointName) => {
   const { method, path } = ENDPOINTS[name]
-  const re = new RegExp(`^${path.replace(/:id/g, '([^/]+)')}$`)
-  return (c: Context) => (c.req.method === method ? re.exec(c.req.path) : null)
+  return (c: Context): PathMatch | null =>
+    c.req.method === method ? matchPath(path, c.req.path) : null
 }
 const nodeMatchers = NODE_ENDPOINTS.map((n) => ({ name: n, match: matcher(n) }))
 const taskShow = matcher('tasks-show')
+const taskReport = matcher('tasks-report')
 const eventGet = matcher('events-get')
 const policyCheck = matcher('policy-check')
 /** 任务绑定的知识读取（add-worker-credential-isolation D3）：范围由路由按凭证的 workspace 计算。 */
@@ -110,27 +152,17 @@ async function checkNodeScope(
     // 隔离事实上报：路径中的节点必须是本身份。
     if (hit.name === 'nodes-isolation-notice') {
       const m = hit.match(c)
-      let pathNode: string | undefined
-      try {
-        pathNode = decodeURIComponent(m?.[1] ?? '')
-      } catch {
-        // 不合法的百分号编码：按身份不符拒绝（审查第二轮：不能是 500）。
-        pathNode = undefined
-      }
+      // 不合法的百分号编码：按身份不符拒绝（审查第二轮：不能是 500）。
+      const pathNode = m?.ok ? m.params.id : undefined
       if (pathNode !== nodeId)
         return errorResponse(c, 'scope_denied', `节点身份 ${actor} 只能以自己的节点 id 上报`)
     }
     return null
   }
   const show = taskShow(c)
-  if (show?.[1]) {
-    let taskId: string
-    try {
-      taskId = decodeURIComponent(show[1])
-    } catch {
-      return errorResponse(c, 'invalid_arguments', '任务路径编码不合法')
-    }
-    return checkTaskScope(c, taskId, leaseHolders)
+  if (show) {
+    if (!show.ok) return errorResponse(c, 'invalid_arguments', '任务路径编码不合法')
+    return checkTaskScope(c, show.params.id as string, leaseHolders)
   }
   return denied()
 }
@@ -237,9 +269,7 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
     c.set('actor', actor)
     if (c.get('auth').kind === 'task') {
       // 身份与 scope 来自凭证，任何自报 task id 或 actor 都不能扩权。默认拒绝未来新增接口。
-      const show = taskShow(c)
-      const report =
-        c.req.method === 'POST' ? /^\/v1\/tasks\/([^/]+)\/report$/.exec(c.req.path) : null
+      const target = taskShow(c) ?? taskReport(c)
       // 事件范围由路由读取事件后按凭证的任务与 workspace 校验。
       // 知识读取的可见范围由路由按凭证绑定的 workspace 过滤。
       if (
@@ -250,13 +280,8 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
         await next()
         return
       }
-      const id = show?.[1] ?? report?.[1]
-      let decoded: string | undefined
-      try {
-        decoded = id === undefined ? undefined : decodeURIComponent(id)
-      } catch {
-        return errorResponse(c, 'invalid_arguments', '任务路径编码不合法')
-      }
+      if (target && !target.ok) return errorResponse(c, 'invalid_arguments', '任务路径编码不合法')
+      const decoded = target?.ok ? target.params.id : undefined
       if (!decoded || decoded !== task?.task_id) {
         return errorResponse(c, 'forbidden', '派工凭证只能读取与上报当前任务')
       }

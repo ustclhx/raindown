@@ -6,6 +6,7 @@ import {
   type Result,
   raindownPaths,
 } from '@raindown/core'
+import type { Hono } from 'hono'
 import { createHubApp, type HubDeps } from '../app.ts'
 import type { LedgerMaintenance, LedgerReader } from '../ledger/port.ts'
 import { type RunningServer, type Runtime, serve } from '../serve.ts'
@@ -39,6 +40,8 @@ export interface StartHubOptions
 export interface RunningHub {
   url: string
   port: number
+  /** 实际挂载后的应用（只读用途：挂载守卫取全部路由，add-role-claims 0A.7）。 */
+  app: Hono
   /** 取消定时任务和订阅，关闭 HTTP 与账本，最后释放单实例锁；可重复调用。 */
   stop(): Promise<void>
 }
@@ -141,7 +144,7 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
     })
     process.once('SIGINT', onSignal)
     process.once('SIGTERM', onSignal)
-    return ok({ url: server.url, port: server.port, stop })
+    return ok({ url: server.url, port: server.port, app, stop })
   } catch (err) {
     await stop()
     return fail('failure', 'hub_start_failed', `无法启动中枢：${(err as Error).message}`)

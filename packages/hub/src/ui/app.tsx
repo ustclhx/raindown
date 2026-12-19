@@ -19,7 +19,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { z } from 'zod'
 import { actOnInbox, type InboxActionDeps } from '../inbox/actions.ts'
 import { respond } from '../ledger/routes.ts'
-import { userOnly } from '../server/auth.ts'
+import { asMiddleware, userOnly } from '../server/auth.ts'
 import { proposalOf } from '../supervisor-tools/task-proposals.ts'
 import { APP_CSS, APP_JS, ICON_SVG } from './assets.ts'
 import { Board, type BoardModel, BoardPage, LoginPage, type UiItem } from './page.tsx'
@@ -171,7 +171,8 @@ const page = (node: unknown) => html`<!doctype html>${node}`
 export function createUiApp(deps: UiAppDeps): Hono {
   const now = deps.now ?? Date.now
   const app = new Hono().basePath('/ui')
-  app.use('*', guard(deps.port))
+  // 用 use 注册的中间件按处理器身份登记，挂载守卫据此去掉它；网页路由逐条登记在守卫的网页路由表里。
+  app.use('*', asMiddleware(guard(deps.port)))
 
   const session = (c: Context) => getCookie(c, SESSION_COOKIE)
   const authed = (c: Context) => deps.sessions.valid(session(c))

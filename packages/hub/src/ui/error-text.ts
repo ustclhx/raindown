@@ -29,6 +29,20 @@ const BY_CODE: Record<string, (e: ErrorLike) => string> = {
   already_claimed: () => '这张任务已经被别人领取了。',
   parent_not_found: () => '填的上级任务不存在，请核对任务编号，或者留空。',
   origin_denied: () => '为了安全，这次操作没有生效。请回到页面刷新后再试。',
+  // 角色与换手（add-role-claims D17）。只给角色凭据的错误（角色不可用、角色不符）不会出现在网页上。
+  role_not_found: () => '这个角色不存在，可能已经被删除了。请回到角色列表看看现在有哪些角色。',
+  role_exists: () => '已经有一个同样标识的角色了。请换一个标识，或者去修改已有的那个角色。',
+  invalid_role: (e) => {
+    const n = (e.details as { problems?: unknown[] } | undefined)?.problems?.length
+    return n ? `角色设置有 ${n} 个问题，还没有保存。请按下面的红字改好后再保存。` : e.message
+  },
+  role_kind_immutable: () =>
+    '这个角色已经发过凭据或用凭据做过任务，类别不能再改。要换类别，请另建一个角色。',
+  role_not_authorized: () =>
+    '这个角色不能进这张任务所在的项目，所以不能把任务交给它。请先在角色页给它加上这个项目，或者换一个角色。',
+  not_handoffable: () => '这张任务现在不能换人处理。请看下面的最新状态。',
+  stop_unconfirmed: () => '上一位可能还在做这张任务。请先确认它已经停下，勾选停手确认后再提交。',
+  handoff_stale: () => '这张任务在你打开页面之后变了，请刷新后重新确认。',
 }
 
 /** 返回中文说明；这个错误码没有登记时返回 null，由调用方沿用服务返回的说明。 */

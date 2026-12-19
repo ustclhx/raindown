@@ -5,6 +5,8 @@ import type { LedgerEvent } from './events.ts'
 import { isTerminalStatus, type TaskView } from './task.ts'
 
 export const taskStageSchema = z.enum([
+  // 角色的领取到期，等使用者换手或取消（add-role-claims D10；派生规则在第 7 节）。
+  'waiting-human-reassign',
   'waiting-human-approval',
   'waiting-human-answer',
   'waiting-supervisor',
@@ -19,6 +21,7 @@ export type TaskStage = z.infer<typeof taskStageSchema>
 export const taskStageFilter = z.enum([...taskStageSchema.options, 'waiting-human'])
 
 export const TASK_STAGE_LABELS: Readonly<Record<TaskStage, string>> = {
+  'waiting-human-reassign': '等你安排',
   'waiting-human-approval': '等人授权',
   'waiting-human-answer': '等人回答',
   'waiting-supervisor': '等 supervisor',

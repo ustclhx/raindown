@@ -107,6 +107,7 @@ const delegation: ActiveDelegation = {
 describe('任务阶段', () => {
   test('阶段 schema、中文名称与等人筛选共用同一组阶段', () => {
     expect(TASK_STAGE_LABELS).toEqual({
+      'waiting-human-reassign': '等你安排',
       'waiting-human-approval': '等人授权',
       'waiting-human-answer': '等人回答',
       'waiting-supervisor': '等 supervisor',

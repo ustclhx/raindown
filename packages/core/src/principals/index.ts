@@ -1,0 +1,8 @@
+/**
+ * 角色：能领任务的身份（add-role-claims D1）。界面、文档、命令行和接口路径里的"角色"都指它；
+ * 代码里叫 principal，文件在 `config/principals/<标识>.yaml`，账本身份写成 `role:<标识>`。
+ *
+ * 托管任务用的执行配置（界面上叫"执行配置"）是另一回事，在 `roles.ts`、`role-templates.ts`，
+ * 文件在 `config/roles/`。
+ */
+export * from './types.ts'

@@ -5,21 +5,26 @@ import {
   acquireLeaseData,
   acquireLeaseRequest,
   adapterCapabilities,
+  CREDENTIAL_MISSING,
   cancelTaskRequest,
   completeLeaseRequest,
   createTaskData,
+  ENDPOINT_ROLE_ACCESS,
   ENDPOINTS,
   type EndpointName,
   errorBody,
   eventsQuery,
   fail,
+  fillPath,
   healthData,
   jsonSchemas,
   leaseSlotFor,
+  ledgerEvent as ledgerEventSchema,
   listTasksQuery,
   loadHubConfig,
   loadNodeConfig,
   managedContract,
+  matchPath,
   NO_ADAPTER_CAPABILITIES,
   okBody,
   PROTOCOL_ERRORS,
@@ -27,6 +32,8 @@ import {
   renewLeaseData,
   renewLeaseRequest,
   resolveHubUrl,
+  routeKey,
+  taskEventOut,
   toJsonDocument,
 } from '../src/index.ts'
 import { tempHome } from './helpers.ts'
@@ -286,6 +293,112 @@ describe('响应体', () => {
     expect(PROTOCOL_ERRORS.invalid_transition.status).toBe(409)
     expect(PROTOCOL_ERRORS.lease_expired.status).toBe(409)
   })
+  test('角色领取的错误码（add-role-claims D17）：十一个登记了 HTTP 状态，credential_missing 只在本机产生', () => {
+    const added = Object.fromEntries(
+      [
+        'role_unavailable',
+        'role_mismatch',
+        'role_not_found',
+        'role_exists',
+        'invalid_role',
+        'role_kind_immutable',
+        'role_not_authorized',
+        'assigned_elsewhere',
+        'not_handoffable',
+        'stop_unconfirmed',
+        'handoff_stale',
+      ].map((code) => [code, PROTOCOL_ERRORS[code as keyof typeof PROTOCOL_ERRORS]]),
+    )
+    expect(added).toEqual({
+      role_unavailable: { status: 403, kind: 'failure' },
+      role_mismatch: { status: 403, kind: 'failure' },
+      role_not_found: { status: 404, kind: 'failure' },
+      role_exists: { status: 409, kind: 'failure' },
+      invalid_role: { status: 422, kind: 'failure' },
+      role_kind_immutable: { status: 409, kind: 'failure' },
+      role_not_authorized: { status: 409, kind: 'failure' },
+      assigned_elsewhere: { status: 409, kind: 'failure' },
+      not_handoffable: { status: 409, kind: 'failure' },
+      stop_unconfirmed: { status: 409, kind: 'failure' },
+      handoff_stale: { status: 409, kind: 'failure' },
+    })
+    expect(CREDENTIAL_MISSING).toBe('credential_missing')
+    expect(Object.hasOwn(PROTOCOL_ERRORS, CREDENTIAL_MISSING)).toBe(false)
+    // 沿用的码不变。
+    expect(PROTOCOL_ERRORS.claim_inactive).toEqual({ status: 409, kind: 'failure' })
+  })
+})
+
+describe('读出的事件（add-role-claims D6）', () => {
+  const submitted = {
+    seq: 5,
+    ts,
+    type: 'task.submitted',
+    workspace: 'ws/demo',
+    task_id: 't_1',
+    actor: 'user',
+    payload: {
+      submission_id: 's-0123456789abcdef',
+      claim_id: 'c-0123456789abcdef',
+      submit_key: `k:${'b'.repeat(64)}`,
+      digest: 'a'.repeat(64),
+      summary: '做完了',
+      fields: [],
+      deliverable_version: 'c'.repeat(16),
+    },
+  }
+  test('task.submitted 的提交键与摘要在读出形态里可以缺省，落账形态仍然必填', () => {
+    const { submit_key: _k, digest: _d, ...rest } = submitted.payload
+    const stripped = { ...submitted, payload: rest }
+    expect(ledgerEventSchema.safeParse(submitted).success).toBe(true)
+    expect(taskEventOut.safeParse(submitted).success).toBe(true)
+    expect(taskEventOut.safeParse(stripped).success).toBe(true)
+    expect(ledgerEventSchema.safeParse(stripped).success).toBe(false)
+    // 其余字段照样严格：未知键仍被拒。
+    expect(taskEventOut.safeParse({ ...stripped, payload: { ...rest, extra: 1 } }).success).toBe(
+      false,
+    )
+  })
+  test('其他事件与落账形态相同', () => {
+    const created = {
+      seq: 1,
+      ts,
+      type: 'task.created',
+      workspace: 'ws/global',
+      task_id: 't_1',
+      actor: 'user',
+      payload: { contract },
+    }
+    expect(taskEventOut.safeParse(created).success).toBe(
+      ledgerEventSchema.safeParse(created).success,
+    )
+    expect(taskEventOut.options.length).toBe(ledgerEventSchema.options.length)
+  })
+})
+
+describe('接口路径匹配（多参数，add-role-claims D4）', () => {
+  test('任意个参数，按 URL 编码填入与解码', () => {
+    const template = '/v1/roles/:id/trials/:run'
+    expect(fillPath(template, { id: 'bot-a', run: 'r 1/2' })).toBe(
+      '/v1/roles/bot-a/trials/r%201%2F2',
+    )
+    expect(matchPath(template, '/v1/roles/bot-a/trials/r%201%2F2')).toEqual({
+      ok: true,
+      params: { id: 'bot-a', run: 'r 1/2' },
+    })
+    expect(matchPath(template, '/v1/roles/bot-a/trials')).toBeNull()
+    expect(matchPath(template, '/v1/roles/bot-a/trials/r1/extra')).toBeNull()
+    expect(matchPath(template, '/v1/roles/%E0%A4%A/trials/r1')).toEqual({ ok: false })
+    expect(() => fillPath(template, { id: 'bot-a' })).toThrow('缺少参数 run')
+    expect(fillPath('/v1/tasks', {})).toBe('/v1/tasks')
+    expect(matchPath('/v1/tasks/:id', '/v1/tasks/t_1')).toEqual({ ok: true, params: { id: 't_1' } })
+    // 模板里的固定部分按字面比较。
+    expect(matchPath('/v1/a.b', '/v1/aXb')).toBeNull()
+  })
+  test('统一参数名后比较模板', () => {
+    expect(routeKey('get', '/v1/roles/:id/trials/:run')).toBe('GET /v1/roles/:/trials/:')
+    expect(routeKey('GET', '/v1/tasks/:task')).toBe(routeKey('GET', '/v1/tasks/:id'))
+  })
 })
 
 describe('端点清单与 JSON Schema 导出', () => {
@@ -344,6 +457,27 @@ describe('端点清单与 JSON Schema 导出', () => {
     expect(Object.values(ENDPOINTS).filter((d) => !d.auth)).toHaveLength(1)
   })
 
+  test('每个接口都声明角色凭据能否调用；按范围放行的只有八个（add-role-claims D4）', () => {
+    for (const def of Object.values(ENDPOINTS)) {
+      expect(ENDPOINT_ROLE_ACCESS).toContain(def.role)
+    }
+    const scoped = Object.entries(ENDPOINTS)
+      .filter(([, def]) => def.role === 'scoped')
+      .map(([name]) => name)
+    expect(scoped.sort()).toEqual(
+      [
+        'session-binding',
+        'tasks-list',
+        'tasks-show',
+        'tasks-claim',
+        'tasks-report',
+        'delivery-tasks-create',
+        'kb-search',
+        'kb-get',
+      ].sort(),
+    )
+  })
+
   test('schemas/ 下包含 tasks、events、protocol、config', () => {
     const files = Object.keys(jsonSchemas())
     for (const f of [
@@ -355,6 +489,7 @@ describe('端点清单与 JSON Schema 导出', () => {
       'protocol/leases-complete.request.schema.json',
       'config/hub.schema.json',
       'config/node.schema.json',
+      'config/principal.schema.json',
     ]) {
       expect(files).toContain(f)
     }

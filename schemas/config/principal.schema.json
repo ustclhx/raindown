@@ -1,0 +1,62 @@
+{
+  "$id": "https://raindown.local/schemas/config/principal.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "显示名，1–40 个字"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "human",
+        "automated"
+      ],
+      "description": "human：人带着的 agent；automated：自动化。一经签发凭据或用角色凭据写进账本就不能再变"
+    },
+    "owner": {
+      "type": "string",
+      "const": "user",
+      "description": "负责人；本期只能是 user（使用者本人）"
+    },
+    "workspaces": {
+      "minItems": 1,
+      "maxItems": 64,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+        "description": "workspace 标识，形如 ws/<id>"
+      },
+      "description": "能进哪些项目，1–64 个，不重复"
+    },
+    "can": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "task_create"
+        ]
+      },
+      "description": "另开的能力；本期只能写 task_create"
+    },
+    "claim_minutes": {
+      "default": 120,
+      "description": "领取时长（分钟），5–10080，缺省 120",
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 10080
+    }
+  },
+  "required": [
+    "name",
+    "kind",
+    "owner",
+    "workspaces",
+    "can"
+  ],
+  "additionalProperties": false,
+  "title": "角色文件",
+  "description": "能领任务的身份：config/principals/<标识>.yaml。改这个文件立即生效"
+}

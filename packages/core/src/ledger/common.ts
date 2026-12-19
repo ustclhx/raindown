@@ -72,3 +72,76 @@ export const TASK_STATUSES = [
 ] as const
 export type TaskStatus = (typeof TASK_STATUSES)[number]
 export const taskStatus = z.enum(TASK_STATUSES).meta({ description: '任务状态' })
+
+// ---------------------------------------------------------------------------
+// 接口路径模板（add-role-claims D4）：中枢鉴权、HubClient 与守卫测试共用，支持任意个 `:参数`。
+// ---------------------------------------------------------------------------
+
+/** 路径模板中的参数，例如 `/v1/roles/:id/trials/:run` 里的 `:id`、`:run`。 */
+const PATH_PARAM_RE = /:([A-Za-z_][A-Za-z0-9_]*)/g
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** 模板里的参数名，按出现顺序。 */
+export function pathParamNames(template: string): string[] {
+  return [...template.matchAll(PATH_PARAM_RE)].map((m) => m[1] as string)
+}
+
+/**
+ * 统一参数名后的模板，用来比较"是不是同一个路由"：`/v1/tasks/:id` 与 `/v1/tasks/:task` 相同。
+ * 比较时连同方法一起用 `routeKey`。
+ */
+export function normalizeRouteTemplate(template: string): string {
+  return template.replace(PATH_PARAM_RE, ':')
+}
+
+/** 方法加统一参数名后的模板，例如 `GET /v1/tasks/:`。 */
+export function routeKey(method: string, template: string): string {
+  return `${method.toUpperCase()} ${normalizeRouteTemplate(template)}`
+}
+
+/** 按模板填入参数，参数值做 URL 编码；模板里的参数缺值时抛错（调用方写错了接口）。 */
+export function fillPath(template: string, params: Readonly<Record<string, string>> = {}): string {
+  return template.replace(PATH_PARAM_RE, (_, name: string) => {
+    const value = Object.hasOwn(params, name) ? params[name] : undefined
+    if (value === undefined) throw new Error(`路径 ${template} 缺少参数 ${name}`)
+    return encodeURIComponent(value)
+  })
+}
+
+/**
+ * 路径与模板的匹配结果：不匹配为 null；匹配但某个参数的百分号编码不合法为 `{ ok: false }`；
+ * 否则 `params` 是解码后的参数值。每个参数匹配一段（不含 `/`），与 Hono 的缺省规则一致。
+ */
+export type PathMatch = { ok: true; params: Record<string, string> } | { ok: false }
+
+const patternCache = new Map<string, { re: RegExp; names: string[] }>()
+
+function pathPattern(template: string): { re: RegExp; names: string[] } {
+  let hit = patternCache.get(template)
+  if (!hit) {
+    const names = pathParamNames(template)
+    const source = template
+      .split(PATH_PARAM_RE)
+      .map((part, i) => (i % 2 === 1 ? '([^/]+)' : escapeRegExp(part)))
+      .join('')
+    hit = { re: new RegExp(`^${source}$`), names }
+    patternCache.set(template, hit)
+  }
+  return hit
+}
+
+export function matchPath(template: string, path: string): PathMatch | null {
+  const { re, names } = pathPattern(template)
+  const m = re.exec(path)
+  if (!m) return null
+  const params: Record<string, string> = {}
+  for (const [i, name] of names.entries()) {
+    try {
+      params[name] = decodeURIComponent(m[i + 1] as string)
+    } catch {
+      return { ok: false }
+    }
+  }
+  return { ok: true, params }
+}

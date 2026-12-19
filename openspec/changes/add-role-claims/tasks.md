@@ -55,15 +55,15 @@
 
 目标：后面各节只填实现，不再改类型；路由守卫从第一天起就按实际挂载的路由核对。本节不改任何行为。
 
-- [ ] 0A.1 `core/src/principals/types.ts`：`Principal`（`id`、`name`、`kind: 'human' | 'automated'`、`owner: 'user'`、`workspaces: string[]`、`can: ('task_create')[]`、`claim_minutes: number`）与 zod 模式 `principalFile`（strict，范围按 D2：标识 `^[a-z][a-z0-9-]{1,23}$`、不等于保留身份和子命令名、名字 1–40 字、项目 1–64 个不重复、领取时长 5–10080 缺省 120）；`roleActor`、`parseRoleActor`；`Caller` 联合类型（D5，`role` 分支带凭据 `{ id, kind, delegate }`；账本里的凭据快照另由 `Caller.principal.id` 补 `role_id`，见第 1 节）；`AuthInfo` 的 `role` 分支（D4）；`ROLE_TOKEN_PREFIX = 'fhr_'`；`principals/index.ts` 文件头写明"这里的角色是能领任务的身份；托管任务的执行配置在 `roles.ts`"（D1）。
-- [ ] 0A.2 读出模式 `TaskEventOut`（D6）：与落账模式分开，`task.submitted` 的提交键与摘要可缺省；本节只定义类型与模式，路由改用它在第 4 节。
-- [ ] 0A.3 D17 的错误码：前十一个带 HTTP 状态的错误登记进 `PROTOCOL_ERRORS`，`credential_missing` 是本地 failure，沿用本地错误常量的做法，不分配 HTTP 状态。说明表按适用端补齐：`hub/src/ui/error-text.ts` 与命令行错误说明各写正式中文（发生了什么、接下来做什么）；`ledger-protocol.test.ts` 的完整清单同步。
-- [ ] 0A.4 阶段枚举加 `waiting-human-reassign`（显示"等你安排"），只加枚举与显示文字；派生规则在第 7 节。
-- [ ] 0A.5 `EndpointDef` 加**必填** `role: 'deny' | 'scoped'`，给现有 48 项填值（`scoped` 只有 `session-binding`、`tasks-list`、`tasks-show`、`tasks-claim`、`tasks-report`、`delivery-tasks-create`、`kb-search`、`kb-get`）；新接口不在本节加，随各自的操作在 2、5、6、9B 加。类型测试用 `// @ts-expect-error` 证明漏填 `role` 过不了检查。
-- [ ] 0A.6 共用多参数路径匹配（`core/src/ledger/common.ts`）：支持任意个 `:param`、按 URL 编码处理参数值；`auth.ts`、`core/src/daemon/client.ts`、`cli/test/user-only-guard.test.ts` 改用它。
-- [ ] 0A.7 挂载路由守卫 `route-registry.test.ts`：取实际挂载后的应用里的全部方法与路径（去掉中间件、统一参数名），与 `ENDPOINTS` 加"公开与网页路由表"（健康检查、逐条登记的 `/ui/...` 网页路由、静态资源；不用 `/ui/*` 兜住未知新路由）双向比较；这只是静态归类，不代替第 2 节请求到达时的判定；任何一边多出来都失败，报错写"新路由 <方法 路径> 没有归类：中枢接口登记进 ENDPOINTS 并声明 role，网页路由登记进公开与网页路由表"。
-- [ ] 0A.8 操作名守卫 `op-names.test.ts`：遍历 `operations`，名字都匹配 `^[a-z][a-z0-9_]{0,31}$`；不匹配时报"操作名 <名字> 会成为 MCP 工具名，只能用小写字母、数字和下划线，以字母开头，不超过 32 个字符"。
-- [ ] 0A.9 `core/src/schema/index.ts` 登记角色文件模式；`bun run schemas:gen`。
+- [x] 0A.1 `core/src/principals/types.ts`：`Principal`（`id`、`name`、`kind: 'human' | 'automated'`、`owner: 'user'`、`workspaces: string[]`、`can: ('task_create')[]`、`claim_minutes: number`）与 zod 模式 `principalFile`（strict，范围按 D2：标识 `^[a-z][a-z0-9-]{1,23}$`、不等于保留身份和子命令名、名字 1–40 字、项目 1–64 个不重复、领取时长 5–10080 缺省 120）；`roleActor`、`parseRoleActor`；`Caller` 联合类型（D5，`role` 分支带凭据 `{ id, kind, delegate }`；账本里的凭据快照另由 `Caller.principal.id` 补 `role_id`，见第 1 节）；`AuthInfo` 的 `role` 分支（D4）；`ROLE_TOKEN_PREFIX = 'fhr_'`；`principals/index.ts` 文件头写明"这里的角色是能领任务的身份；托管任务的执行配置在 `roles.ts`"（D1）。
+- [x] 0A.2 读出模式 `TaskEventOut`（D6）：与落账模式分开，`task.submitted` 的提交键与摘要可缺省；本节只定义类型与模式，路由改用它在第 4 节。
+- [x] 0A.3 D17 的错误码：前十一个带 HTTP 状态的错误登记进 `PROTOCOL_ERRORS`，`credential_missing` 是本地 failure，沿用本地错误常量的做法，不分配 HTTP 状态。说明表按适用端补齐：`hub/src/ui/error-text.ts` 与命令行错误说明各写正式中文（发生了什么、接下来做什么）；`ledger-protocol.test.ts` 的完整清单同步。
+- [x] 0A.4 阶段枚举加 `waiting-human-reassign`（显示"等你安排"），只加枚举与显示文字；派生规则在第 7 节。
+- [x] 0A.5 `EndpointDef` 加**必填** `role: 'deny' | 'scoped'`，给现有 48 项填值（`scoped` 只有 `session-binding`、`tasks-list`、`tasks-show`、`tasks-claim`、`tasks-report`、`delivery-tasks-create`、`kb-search`、`kb-get`）；新接口不在本节加，随各自的操作在 2、5、6、9B 加。类型测试用 `// @ts-expect-error` 证明漏填 `role` 过不了检查。
+- [x] 0A.6 共用多参数路径匹配（`core/src/ledger/common.ts`）：支持任意个 `:param`、按 URL 编码处理参数值；`auth.ts`、`core/src/daemon/client.ts`、`cli/test/user-only-guard.test.ts` 改用它。
+- [x] 0A.7 挂载路由守卫 `route-registry.test.ts`：取实际挂载后的应用里的全部方法与路径（去掉中间件、统一参数名），与 `ENDPOINTS` 加"公开与网页路由表"（健康检查、逐条登记的 `/ui/...` 网页路由、静态资源；不用 `/ui/*` 兜住未知新路由）双向比较；这只是静态归类，不代替第 2 节请求到达时的判定；任何一边多出来都失败，报错写"新路由 <方法 路径> 没有归类：中枢接口登记进 ENDPOINTS 并声明 role，网页路由登记进公开与网页路由表"。
+- [x] 0A.8 操作名守卫 `op-names.test.ts`：遍历 `operations`，名字都匹配 `^[a-z][a-z0-9_]{0,31}$`；不匹配时报"操作名 <名字> 会成为 MCP 工具名，只能用小写字母、数字和下划线，以字母开头，不超过 32 个字符"。
+- [x] 0A.9 `core/src/schema/index.ts` 登记角色文件模式；`bun run schemas:gen`。
 
 **完成标准**
 - 四项检查全过；现有测试不改断言全过。

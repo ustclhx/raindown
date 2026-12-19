@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { readRaindownEnv } from '../env.ts'
 import { raindownPaths } from '../home.ts'
 import type { InboxActRequest, inboxListQuery } from '../inbox/schema.ts'
+import { fillPath } from '../ledger/common.ts'
 import type { UnsubscribeTaskRequest } from '../ledger/pr-subscription.ts'
 import {
   type AskUserRequest,
@@ -104,10 +105,13 @@ const isMissing = (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENO
 export class HubClient {
   constructor(private readonly options: HubClientOptions) {}
 
+  /**
+   * `params` 是路径参数：字符串表示唯一的 `:id`，多个参数传对象（例如 `{ id, run }`），值会做 URL 编码。
+   */
   async request<N extends JsonEndpoint>(
     name: N,
     input?: unknown,
-    id?: string,
+    params?: string | Readonly<Record<string, string>>,
   ): Promise<Result<ResponseData<N>>> {
     let base = leaseHubUrl()
     if (base === undefined) {
@@ -142,7 +146,10 @@ export class HubClient {
       }
       if (!token) return unavailable()
     }
-    const url = new URL(endpoint.path.replace(':id', encodeURIComponent(id ?? '')), base)
+    const url = new URL(
+      fillPath(endpoint.path, typeof params === 'string' ? { id: params } : params),
+      base,
+    )
     if (endpoint.method === 'GET' && input) {
       for (const [key, value] of Object.entries(input)) {
         if (value !== undefined) url.searchParams.set(key, String(value))
