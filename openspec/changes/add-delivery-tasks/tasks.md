@@ -99,12 +99,12 @@
 
 ## 1C. 事件、接口协议与标记（难）
 
-- [ ] 1C.1 `core/ledger/events.ts`：新增 `task.claimed`、`task.submitted`、`task.checked`、`task.accepted`、`task.returned` 的载荷与规则（D5、D9）；`task.created` 加可选 `deliverable`；`TASK_TRANSITIONS.verifying` 加 `running`，只有 `task.returned` 能走；导出交付任务允许的事件集合常量（只含作用域为 task 的事件）供 store 使用。`task.blocked` 的 `no_delegate` 已在 `task.ts:621–630`，不新增字段。
-- [ ] 1C.2 `core/ledger/worker-report.ts`：现有 `workerReportRequest` 保持严格不变（托管路由、`task.reported`、节点待消费报告继续用它）；新增 `deliveryReportRequest`（D6，含扁平 `question`、`options`、`recommended` 到完整 `reportQuestion` 的转换函数；`question` 状态三者必填，`recommended` 必须是某个选项的标签）；定义 `raindown_report` 的合并输入（顶层仍为对象），现有 `workerReportInput` 保留严格托管语义，或把 `packages/hub/test/worker-report.test.ts:128–147` 的原断言等强迁到严格解析器。操作本身在 5B 接线。
-- [ ] 1C.3 `core/ledger/protocol.ts`：tasks-report 的公开请求与成功响应各为托管、交付严格格式的联合，路由按可信任务种类选对应分支，托管事件和节点只用原格式。交付请求体不含 id，由操作从文件取 id 放路径。交付新提交返回正整数 seq 与回执，重复返回 null 与回执。经真实 HubClient 核对两种响应（在第 4 节有路由后做），生成请求和响应 schema。另：交付建任务、领取、签收、退回的请求与返回；`EndpointDef`（`protocol.ts:1346–1355,1668`）加 `userOnly?` 字段，签收、退回、回复、取消订阅四个接口带 `userOnly: true`；D13 的 16 个错误码及 HTTP 状态（`idempotency_conflict` 不再落到 500；不存在或不可见沿用 `not_found`，不新造 `task_not_found`；`secret_suspected` 只作问题代码）；`showTaskData` 加 `delivery` 段，`hub/ledger/tasks.ts:351–359` 同步给出 `delivery: null`；`listTasksQuery` 加 `kind`。此时新接口只登记，旧路由保持原校验。
-- [ ] 1C.4 `core/ledger/stage.ts`：`taskStageSchema` 加 `unclaimed`，阶段标签同步；新增 `BoardColumn` 类型与列名常量（派生逻辑在第 6 节）。
-- [ ] 1C.5 `core/ops/operation.ts`：`Operation` 加 `userOnly?: true`，新增 `requireUser(ctx)`（效果在 5A）。
-- [ ] 1C.6 本节改动的 schema 与 `core/ledger/index.ts` 快照本节生成并提交。
+- [x] 1C.1 `core/ledger/events.ts`：新增 `task.claimed`、`task.submitted`、`task.checked`、`task.accepted`、`task.returned` 的载荷与规则（D5、D9）；`task.created` 加可选 `deliverable`；`TASK_TRANSITIONS.verifying` 加 `running`，只有 `task.returned` 能走；导出交付任务允许的事件集合常量（只含作用域为 task 的事件）供 store 使用。`task.blocked` 的 `no_delegate` 已在 `task.ts:621–630`，不新增字段。
+- [x] 1C.2 `core/ledger/worker-report.ts`：现有 `workerReportRequest` 保持严格不变（托管路由、`task.reported`、节点待消费报告继续用它）；新增 `deliveryReportRequest`（D6，含扁平 `question`、`options`、`recommended` 到完整 `reportQuestion` 的转换函数；`question` 状态三者必填，`recommended` 必须是某个选项的标签）；定义 `raindown_report` 的合并输入（顶层仍为对象），现有 `workerReportInput` 保留严格托管语义，或把 `packages/hub/test/worker-report.test.ts:128–147` 的原断言等强迁到严格解析器。操作本身在 5B 接线。
+- [x] 1C.3 `core/ledger/protocol.ts`：tasks-report 的公开请求与成功响应各为托管、交付严格格式的联合，路由按可信任务种类选对应分支，托管事件和节点只用原格式。交付请求体不含 id，由操作从文件取 id 放路径。交付新提交返回正整数 seq 与回执，重复返回 null 与回执。经真实 HubClient 核对两种响应（在第 4 节有路由后做），生成请求和响应 schema。另：交付建任务、领取、签收、退回的请求与返回；`EndpointDef`（`protocol.ts:1346–1355,1668`）加 `userOnly?` 字段，签收、退回、回复、取消订阅四个接口带 `userOnly: true`；D13 的 16 个错误码及 HTTP 状态（`idempotency_conflict` 不再落到 500；不存在或不可见沿用 `not_found`，不新造 `task_not_found`；`secret_suspected` 只作问题代码）；`showTaskData` 加 `delivery` 段，`hub/ledger/tasks.ts:351–359` 同步给出 `delivery: null`；`listTasksQuery` 加 `kind`。此时新接口只登记，旧路由保持原校验。
+- [x] 1C.4 `core/ledger/stage.ts`：`taskStageSchema` 加 `unclaimed`，阶段标签同步；新增 `BoardColumn` 类型与列名常量（派生逻辑在第 6 节）。
+- [x] 1C.5 `core/ops/operation.ts`：`Operation` 加 `userOnly?: true`，新增 `requireUser(ctx)`（效果在 5A）。
+- [x] 1C.6 本节改动的 schema 与 `core/ledger/index.ts` 快照本节生成并提交。
 
 **完成标准**
 - `core/test/ledger-events.test.ts:510–515,591–601,682` 的事件全集补上五个新事件，各有合法样本；`core/test/ledger-task.test.ts:182–219` 的全状态矩阵更新：保留托管 `verifying → failed`，新增 `verifying → running` 只能由 `task.returned` 触发（交付任务在 `verifying` 报失败的拒绝在第 2 节按种类验证，本节不全局拒绝）。

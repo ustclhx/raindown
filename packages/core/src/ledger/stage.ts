@@ -10,6 +10,7 @@ export const taskStageSchema = z.enum([
   'waiting-supervisor',
   'waiting-human-review',
   'stalled',
+  'unclaimed',
   'queued',
   'idle',
   'working',
@@ -23,9 +24,25 @@ export const TASK_STAGE_LABELS: Readonly<Record<TaskStage, string>> = {
   'waiting-supervisor': '等 supervisor',
   'waiting-human-review': '等人审阅',
   stalled: '受阻',
+  unclaimed: '待领',
   queued: '排队',
   idle: '空闲',
   working: '工作中',
+}
+
+/**
+ * 看板的四列（add-delivery-tasks D11）：等你（等人授权、回答、审阅）、待领（待领与排队）、
+ * 进行中（其他未结束的阶段）、完成（done、failed、cancelled）。由阶段与状态派生，不另存。
+ */
+export const BOARD_COLUMNS = ['waiting_you', 'todo', 'doing', 'done'] as const
+export type BoardColumn = (typeof BOARD_COLUMNS)[number]
+export const boardColumnSchema = z.enum(BOARD_COLUMNS)
+
+export const BOARD_COLUMN_LABELS: Readonly<Record<BoardColumn, string>> = {
+  waiting_you: '等你',
+  todo: '待领',
+  doing: '进行中',
+  done: '完成',
 }
 
 export function isWaitingHumanStage(stage: TaskStage | null): boolean {

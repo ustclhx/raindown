@@ -1,5 +1,5 @@
 import type { z } from 'zod'
-import type { Result } from '../result.ts'
+import { fail, ok, type Result } from '../result.ts'
 
 /**
  * 知识访问操作的唯一定义处（design D1）。CLI 子命令与 MCP 工具都由这里的定义自动生成，
@@ -56,6 +56,12 @@ export interface Operation<I = Record<string, unknown>, O = unknown> {
   /** reply 唤醒也可调用的写类操作（例如以后的 `task_respond`）。 */
   replyAllowed?: boolean
   /**
+   * 只给使用者本人（add-delivery-tasks D12）：MCP 不列出、不能按名调用；命令行在 `run` 开头
+   * 调用 `requireUser(ctx)`；有中枢路由的由接口定义上的 `userOnly: true` 再拦一次。
+   * 新增只给本人的操作，在定义里加 `userOnly: true`。
+   */
+  userOnly?: true
+  /**
    * 会话绑定 workspace 时对输入的本地检查与改写（输入已通过 schema 校验）：
    * 例如写别的 workspace 返回 `workspace_mismatch`、`task_create_managed` 自动填 parent。
    * 没有它的写类操作在本地不做 workspace 检查，由中枢按 token 裁决。
@@ -67,3 +73,17 @@ export interface Operation<I = Record<string, unknown>, O = unknown> {
 }
 
 export const defineOperation = <I, O>(op: Operation<I, O>): Operation<I, O> => op
+
+/**
+ * 只给使用者本人的操作在 `run` 开头调用：只有本人经命令行（`via === 'cli'` 且 `actor === 'user'`）
+ * 可以继续，否则返回 `user_only`。
+ */
+export function requireUser(ctx: Pick<OpContext, 'actor' | 'via'>): Result<void> {
+  if (ctx.via === 'cli' && ctx.actor === 'user') return ok(undefined)
+  return fail(
+    'failure',
+    'user_only',
+    `这个操作只能由使用者本人在命令行执行，当前为 ${ctx.actor}（${ctx.via}）`,
+    { actor: ctx.actor, via: ctx.via },
+  )
+}

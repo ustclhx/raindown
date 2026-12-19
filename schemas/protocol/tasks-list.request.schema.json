@@ -29,6 +29,7 @@
         "waiting-supervisor",
         "waiting-human-review",
         "stalled",
+        "unclaimed",
         "queued",
         "idle",
         "working",
@@ -45,6 +46,14 @@
       "maxLength": 512,
       "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::\\d+)?\\/[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+\\/pull\\/[1-9]\\d*$",
       "description": "PR 链接，例如 https://github.com/owner/repo/pull/12"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "managed",
+        "delivery"
+      ],
+      "description": "任务种类：托管 managed、交付 delivery"
     },
     "offset": {
       "type": "integer",

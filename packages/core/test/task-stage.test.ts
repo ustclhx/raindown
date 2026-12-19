@@ -2,6 +2,9 @@ import { describe, expect, test } from 'bun:test'
 import {
   type ActiveDelegation,
   activeDelegation,
+  BOARD_COLUMN_LABELS,
+  BOARD_COLUMNS,
+  boardColumnSchema,
   isWaitingHumanStage,
   type LedgerEvent,
   ledgerEvent,
@@ -101,7 +104,19 @@ const delegation: ActiveDelegation = {
 
 describe('任务阶段', () => {
   test('阶段 schema、中文名称与等人筛选共用同一组阶段', () => {
+    expect(TASK_STAGE_LABELS).toEqual({
+      'waiting-human-approval': '等人授权',
+      'waiting-human-answer': '等人回答',
+      'waiting-supervisor': '等 supervisor',
+      'waiting-human-review': '等人审阅',
+      stalled: '受阻',
+      unclaimed: '待领',
+      queued: '排队',
+      idle: '空闲',
+      working: '工作中',
+    })
     expect(Object.keys(TASK_STAGE_LABELS)).toEqual(taskStageSchema.options)
+    expect(taskStageFilter.parse('unclaimed')).toBe('unclaimed')
     expect(taskStageFilter.parse('waiting-human')).toBe('waiting-human')
     expect(taskStageFilter.safeParse('running').success).toBe(false)
     expect(taskStageSchema.options.filter(isWaitingHumanStage)).toEqual([
@@ -110,6 +125,17 @@ describe('任务阶段', () => {
       'waiting-human-review',
     ])
     expect(isWaitingHumanStage(null)).toBe(false)
+  })
+
+  test('看板四列与列名（派生逻辑在第 6 节）', () => {
+    expect([...BOARD_COLUMNS]).toEqual(['waiting_you', 'todo', 'doing', 'done'])
+    expect(BOARD_COLUMN_LABELS).toEqual({
+      waiting_you: '等你',
+      todo: '待领',
+      doing: '进行中',
+      done: '完成',
+    })
+    expect(boardColumnSchema.options).toEqual([...BOARD_COLUMNS])
   })
 
   test.each(['done', 'failed', 'cancelled'] as const)('终态 %s 没有阶段', (status) => {

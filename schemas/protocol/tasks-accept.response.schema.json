@@ -1,0 +1,3060 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/tasks-accept.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+              "description": "任务 id，由中枢在创建时分配"
+            },
+            "workspace": {
+              "type": "string",
+              "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+              "description": "workspace 标识，形如 ws/<id>"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "queued",
+                "running",
+                "verifying",
+                "done",
+                "failed",
+                "blocked",
+                "cancelled"
+              ],
+              "description": "任务状态"
+            },
+            "contract": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "goal": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "任务目标"
+                    },
+                    "origin_instruction": {
+                      "description": "中枢附加的用户原始指令；goal 是 supervisor 的目标与补充要求",
+                      "type": "object",
+                      "properties": {
+                        "seq": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "text": {
+                          "type": "string",
+                          "maxLength": 4000
+                        },
+                        "chars": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "read": {
+                          "type": "object",
+                          "properties": {
+                            "op": {
+                              "type": "string",
+                              "const": "event_get"
+                            },
+                            "args": {
+                              "type": "object",
+                              "properties": {
+                                "seq": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "seq"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "op",
+                            "args"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "seq",
+                        "text"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "workspace": {
+                      "type": "string",
+                      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                      "description": "workspace 标识，形如 ws/<id>"
+                    },
+                    "role": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "角色，例如 developer、reviewer、triage"
+                    },
+                    "executor": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,63}$",
+                      "description": "执行器类型，例如 fake、codex-orca、claude-sdk、codex-exec"
+                    },
+                    "requires": {
+                      "default": [],
+                      "description": "所需节点能力；匹配时 executor:<executor> 视为隐含必需，不必重复写出",
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "maxLength": 512,
+                        "pattern": "^[a-z][a-z0-9_-]*(:.+)?$",
+                        "description": "节点能力，例如 browser、executor:fake、repo:/path/to/repo"
+                      }
+                    },
+                    "cwd": {
+                      "description": "工作目录（兼容历史合同的路径）",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "context": {
+                      "description": "上下文引用：brain 条目 id 或文件路径",
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "verify": {
+                      "description": "验收命令，按顺序执行",
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "cmd": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "命令 argv 数组（不经 shell），例如 [\"bun\", \"test\"]"
+                          },
+                          "cwd": {
+                            "description": "工作目录；缺省为任务的 cwd",
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "timeout_s": {
+                            "description": "单条命令超时秒数，缺省为 600（10 分钟）",
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "cmd"
+                        ],
+                        "additionalProperties": false,
+                        "title": "Verify step",
+                        "description": "一条验收命令"
+                      }
+                    },
+                    "timeout_s": {
+                      "default": 3600,
+                      "description": "单次尝试的超时秒数，默认 3600",
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "no_progress_minutes": {
+                      "description": "无进展阈值（分钟）：执行器这么久没有任何新活动即上报 blocked(no_progress)；缺省取角色设置，再缺省为 15",
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 10080
+                    },
+                    "retry": {
+                      "description": "重试策略；缺省为不重试（执行器可能已有副作用）",
+                      "type": "object",
+                      "properties": {
+                        "max_attempts": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100,
+                          "description": "最多尝试次数（含第一次）；1 等同于不重试"
+                        }
+                      },
+                      "required": [
+                        "max_attempts"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "parent": {
+                      "description": "父任务 id",
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                    },
+                    "idempotency_key": {
+                      "description": "幂等键：同一个键再次提交时返回已有任务",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "inputs": {
+                      "description": "执行器专用输入，按执行器类型取用；inputs.fake 仅 executor=fake 可用；inputs.wake、inputs.review、inputs.merge 见 supervisor",
+                      "type": "object",
+                      "properties": {
+                        "fake": {
+                          "type": "object",
+                          "properties": {
+                            "outcome": {
+                              "default": "done",
+                              "description": "模拟的结束方式",
+                              "type": "string",
+                              "enum": [
+                                "done",
+                                "failed",
+                                "blocked"
+                              ]
+                            },
+                            "delay_ms": {
+                              "default": 0,
+                              "description": "结束前等待的毫秒数，用于模拟长时间运行",
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 86400000
+                            },
+                            "blocked_reason": {
+                              "description": "outcome=blocked 时必填的卡住原因",
+                              "type": "string",
+                              "enum": [
+                                "awaiting_approval",
+                                "question",
+                                "no_progress",
+                                "crashed",
+                                "workdir_missing",
+                                "node_lost",
+                                "other"
+                              ]
+                            },
+                            "message": {
+                              "description": "卡住或失败时的说明；done 时作为结果摘要",
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "activity": {
+                              "default": [],
+                              "description": "执行期间依次上报的输出片段（kind=output）",
+                              "maxItems": 1000,
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "script": {
+                              "description": "在 activity / delay_ms 之前依次执行的脚本步骤",
+                              "maxItems": 1000,
+                              "type": "array",
+                              "items": {
+                                "oneOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "do": {
+                                        "type": "string",
+                                        "const": "output"
+                                      },
+                                      "text": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "do",
+                                      "text"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "do": {
+                                        "type": "string",
+                                        "const": "wait"
+                                      },
+                                      "ms": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 86400000
+                                      }
+                                    },
+                                    "required": [
+                                      "do",
+                                      "ms"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "do": {
+                                        "type": "string",
+                                        "const": "idle"
+                                      },
+                                      "hint": {
+                                        "description": "随 idle 信号附带的结构化信息，交给 classify",
+                                        "type": "object",
+                                        "propertyNames": {
+                                          "type": "string"
+                                        },
+                                        "additionalProperties": {}
+                                      }
+                                    },
+                                    "required": [
+                                      "do"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "do": {
+                                        "type": "string",
+                                        "const": "await_reply"
+                                      }
+                                    },
+                                    "required": [
+                                      "do"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "do": {
+                                        "type": "string",
+                                        "const": "resumed"
+                                      }
+                                    },
+                                    "required": [
+                                      "do"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "do": {
+                                        "type": "string",
+                                        "const": "exit"
+                                      },
+                                      "code": {
+                                        "anyOf": [
+                                          {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ],
+                                        "description": "退出码；被信号终止时为 null"
+                                      },
+                                      "signal": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      }
+                                    },
+                                    "required": [
+                                      "do",
+                                      "code"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "do": {
+                                        "type": "string",
+                                        "const": "hang"
+                                      },
+                                      "ignore_cancel": {
+                                        "default": false,
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": [
+                                      "do",
+                                      "ignore_cancel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "do": {
+                                        "type": "string",
+                                        "const": "approval"
+                                      },
+                                      "tool": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 128,
+                                        "description": "请求审批的工具名，例如 Bash"
+                                      },
+                                      "command": {
+                                        "description": "命令文本",
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "paths": {
+                                        "description": "涉及的路径",
+                                        "maxItems": 200,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "do",
+                                      "tool"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                ],
+                                "title": "Fake executor step"
+                              }
+                            },
+                            "session": {
+                              "description": "以 blocked 结束时上报的会话 id（模拟无头执行器的 resume）",
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "deliver_failures": {
+                              "description": "deliver 前 N 次抛出异常（模拟临时送达失败）",
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 1000000
+                            },
+                            "deliver_hangs": {
+                              "description": "deliver 前 N 次永不返回（模拟卡死的送达）",
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 1000000
+                            },
+                            "deliver_delay_ms": {
+                              "description": "deliver 耗时（毫秒），模拟缓慢的送达",
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 86400000
+                            },
+                            "resume": {
+                              "description": "任务带着回复重新排队后，下一次执行改按这里的指令",
+                              "type": "object",
+                              "properties": {
+                                "outcome": {
+                                  "default": "done",
+                                  "description": "模拟的结束方式",
+                                  "type": "string",
+                                  "enum": [
+                                    "done",
+                                    "failed",
+                                    "blocked"
+                                  ]
+                                },
+                                "delay_ms": {
+                                  "default": 0,
+                                  "description": "结束前等待的毫秒数，用于模拟长时间运行",
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 86400000
+                                },
+                                "blocked_reason": {
+                                  "description": "outcome=blocked 时必填的卡住原因",
+                                  "type": "string",
+                                  "enum": [
+                                    "awaiting_approval",
+                                    "question",
+                                    "no_progress",
+                                    "crashed",
+                                    "workdir_missing",
+                                    "node_lost",
+                                    "other"
+                                  ]
+                                },
+                                "message": {
+                                  "description": "卡住或失败时的说明；done 时作为结果摘要",
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "activity": {
+                                  "default": [],
+                                  "description": "执行期间依次上报的输出片段（kind=output）",
+                                  "maxItems": 1000,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "script": {
+                                  "description": "在 activity / delay_ms 之前依次执行的脚本步骤",
+                                  "maxItems": 1000,
+                                  "type": "array",
+                                  "items": {
+                                    "oneOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "do": {
+                                            "type": "string",
+                                            "const": "output"
+                                          },
+                                          "text": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "do",
+                                          "text"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "do": {
+                                            "type": "string",
+                                            "const": "wait"
+                                          },
+                                          "ms": {
+                                            "type": "integer",
+                                            "minimum": 0,
+                                            "maximum": 86400000
+                                          }
+                                        },
+                                        "required": [
+                                          "do",
+                                          "ms"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "do": {
+                                            "type": "string",
+                                            "const": "idle"
+                                          },
+                                          "hint": {
+                                            "description": "随 idle 信号附带的结构化信息，交给 classify",
+                                            "type": "object",
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "additionalProperties": {}
+                                          }
+                                        },
+                                        "required": [
+                                          "do"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "do": {
+                                            "type": "string",
+                                            "const": "await_reply"
+                                          }
+                                        },
+                                        "required": [
+                                          "do"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "do": {
+                                            "type": "string",
+                                            "const": "resumed"
+                                          }
+                                        },
+                                        "required": [
+                                          "do"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "do": {
+                                            "type": "string",
+                                            "const": "exit"
+                                          },
+                                          "code": {
+                                            "anyOf": [
+                                              {
+                                                "type": "integer",
+                                                "minimum": -9007199254740991,
+                                                "maximum": 9007199254740991
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ],
+                                            "description": "退出码；被信号终止时为 null"
+                                          },
+                                          "signal": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          }
+                                        },
+                                        "required": [
+                                          "do",
+                                          "code"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "do": {
+                                            "type": "string",
+                                            "const": "hang"
+                                          },
+                                          "ignore_cancel": {
+                                            "default": false,
+                                            "type": "boolean"
+                                          }
+                                        },
+                                        "required": [
+                                          "do",
+                                          "ignore_cancel"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "do": {
+                                            "type": "string",
+                                            "const": "approval"
+                                          },
+                                          "tool": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 128,
+                                            "description": "请求审批的工具名，例如 Bash"
+                                          },
+                                          "command": {
+                                            "description": "命令文本",
+                                            "type": "string",
+                                            "minLength": 1
+                                          },
+                                          "paths": {
+                                            "description": "涉及的路径",
+                                            "maxItems": 200,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string",
+                                              "minLength": 1
+                                            }
+                                          }
+                                        },
+                                        "required": [
+                                          "do",
+                                          "tool"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    ],
+                                    "title": "Fake executor step"
+                                  }
+                                },
+                                "session": {
+                                  "description": "以 blocked 结束时上报的会话 id（模拟无头执行器的 resume）",
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "deliver_failures": {
+                                  "description": "deliver 前 N 次抛出异常（模拟临时送达失败）",
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 1000000
+                                },
+                                "deliver_hangs": {
+                                  "description": "deliver 前 N 次永不返回（模拟卡死的送达）",
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 1000000
+                                },
+                                "deliver_delay_ms": {
+                                  "description": "deliver 耗时（毫秒），模拟缓慢的送达",
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 86400000
+                                }
+                              },
+                              "required": [
+                                "outcome",
+                                "delay_ms",
+                                "activity"
+                              ],
+                              "additionalProperties": false,
+                              "title": "Fake executor resume inputs"
+                            }
+                          },
+                          "required": [
+                            "outcome",
+                            "delay_ms",
+                            "activity"
+                          ],
+                          "additionalProperties": false,
+                          "title": "Fake executor inputs"
+                        },
+                        "wake": {
+                          "description": "supervisor 唤醒任务的唤醒原因与事件（只供提示词，不作为权限依据）",
+                          "type": "object",
+                          "properties": {
+                            "origin": {
+                              "type": "string",
+                              "enum": [
+                                "instruction",
+                                "autonomous",
+                                "reply"
+                              ],
+                              "description": "唤醒来源：instruction、autonomous，或只能代回复卡住的 reply"
+                            },
+                            "generation": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 9007199254740991,
+                              "description": "唤醒代数，从 1 开始"
+                            },
+                            "events": {
+                              "default": [],
+                              "maxItems": 200,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "seq": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 9007199254740991,
+                                    "description": "账本事件的 seq"
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 64,
+                                    "description": "事件类型，例如 user.instruction"
+                                  },
+                                  "ts": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                                    "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                                  },
+                                  "task_id": {
+                                    "description": "相关任务",
+                                    "type": "string",
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                                  },
+                                  "summary": {
+                                    "description": "中枢生成的事件说明，例如指令原文、任务结果摘要、卡住说明",
+                                    "type": "string",
+                                    "maxLength": 4000
+                                  },
+                                  "chars": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "read": {
+                                    "oneOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "op": {
+                                            "type": "string",
+                                            "const": "task_list"
+                                          },
+                                          "args": {
+                                            "type": "object",
+                                            "properties": {
+                                              "workspace": {
+                                                "type": "string",
+                                                "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                                                "description": "workspace 标识，形如 ws/<id>"
+                                              },
+                                              "pr": {
+                                                "type": "string",
+                                                "format": "uri"
+                                              },
+                                              "offset": {
+                                                "type": "integer",
+                                                "minimum": 0,
+                                                "maximum": 9007199254740991
+                                              },
+                                              "limit": {
+                                                "type": "integer",
+                                                "minimum": 1,
+                                                "maximum": 1000
+                                              }
+                                            },
+                                            "required": [
+                                              "workspace",
+                                              "pr"
+                                            ],
+                                            "additionalProperties": false
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "args"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "op": {
+                                            "type": "string",
+                                            "const": "event_get"
+                                          },
+                                          "args": {
+                                            "type": "object",
+                                            "properties": {
+                                              "seq": {
+                                                "type": "integer",
+                                                "exclusiveMinimum": 0,
+                                                "maximum": 9007199254740991
+                                              }
+                                            },
+                                            "required": [
+                                              "seq"
+                                            ],
+                                            "additionalProperties": false
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "args"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "op": {
+                                            "type": "string",
+                                            "const": "task_show"
+                                          },
+                                          "args": {
+                                            "type": "object",
+                                            "properties": {
+                                              "id": {
+                                                "type": "string",
+                                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                                                "description": "任务 id，由中枢在创建时分配"
+                                              },
+                                              "section": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "summary",
+                                                  "events",
+                                                  "tail",
+                                                  "attempts",
+                                                  "replies",
+                                                  "instruction"
+                                                ]
+                                              },
+                                              "offset": {
+                                                "type": "integer",
+                                                "minimum": 0,
+                                                "maximum": 9007199254740991
+                                              },
+                                              "limit": {
+                                                "type": "integer",
+                                                "minimum": 1,
+                                                "maximum": 1000
+                                              }
+                                            },
+                                            "required": [
+                                              "id"
+                                            ],
+                                            "additionalProperties": false
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "args"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    ]
+                                  },
+                                  "task": {
+                                    "description": "中枢生成的关联任务快照；省略内容附 chars 与读取指针",
+                                    "type": "object",
+                                    "propertyNames": {
+                                      "type": "string"
+                                    },
+                                    "additionalProperties": {}
+                                  },
+                                  "sources": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "field": {
+                                          "type": "string"
+                                        },
+                                        "chars": {
+                                          "type": "integer",
+                                          "minimum": 0,
+                                          "maximum": 9007199254740991
+                                        },
+                                        "read": {
+                                          "oneOf": [
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "op": {
+                                                  "type": "string",
+                                                  "const": "task_list"
+                                                },
+                                                "args": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "workspace": {
+                                                      "type": "string",
+                                                      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                                                      "description": "workspace 标识，形如 ws/<id>"
+                                                    },
+                                                    "pr": {
+                                                      "type": "string",
+                                                      "format": "uri"
+                                                    },
+                                                    "offset": {
+                                                      "type": "integer",
+                                                      "minimum": 0,
+                                                      "maximum": 9007199254740991
+                                                    },
+                                                    "limit": {
+                                                      "type": "integer",
+                                                      "minimum": 1,
+                                                      "maximum": 1000
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "workspace",
+                                                    "pr"
+                                                  ],
+                                                  "additionalProperties": false
+                                                }
+                                              },
+                                              "required": [
+                                                "op",
+                                                "args"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "op": {
+                                                  "type": "string",
+                                                  "const": "event_get"
+                                                },
+                                                "args": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "seq": {
+                                                      "type": "integer",
+                                                      "exclusiveMinimum": 0,
+                                                      "maximum": 9007199254740991
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "seq"
+                                                  ],
+                                                  "additionalProperties": false
+                                                }
+                                              },
+                                              "required": [
+                                                "op",
+                                                "args"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "op": {
+                                                  "type": "string",
+                                                  "const": "task_show"
+                                                },
+                                                "args": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "id": {
+                                                      "type": "string",
+                                                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                                                      "description": "任务 id，由中枢在创建时分配"
+                                                    },
+                                                    "section": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "summary",
+                                                        "events",
+                                                        "tail",
+                                                        "attempts",
+                                                        "replies",
+                                                        "instruction"
+                                                      ]
+                                                    },
+                                                    "offset": {
+                                                      "type": "integer",
+                                                      "minimum": 0,
+                                                      "maximum": 9007199254740991
+                                                    },
+                                                    "limit": {
+                                                      "type": "integer",
+                                                      "minimum": 1,
+                                                      "maximum": 1000
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "id"
+                                                  ],
+                                                  "additionalProperties": false
+                                                }
+                                              },
+                                              "required": [
+                                                "op",
+                                                "args"
+                                              ],
+                                              "additionalProperties": false
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "chars",
+                                        "read"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "data": {
+                                    "description": "中枢附上的结构化上下文，例如代回复时的 block_seq、请求的命令、终端末尾、diff_stat、目标与角色",
+                                    "type": "object",
+                                    "propertyNames": {
+                                      "type": "string"
+                                    },
+                                    "additionalProperties": {}
+                                  }
+                                },
+                                "required": [
+                                  "seq",
+                                  "type"
+                                ],
+                                "additionalProperties": false,
+                                "title": "Wake event",
+                                "description": "唤醒合并的一条账本事件"
+                              }
+                            },
+                            "tasks": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "propertyNames": {
+                                  "type": "string"
+                                },
+                                "additionalProperties": {}
+                              }
+                            },
+                            "prs": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "propertyNames": {
+                                  "type": "string"
+                                },
+                                "additionalProperties": {}
+                              }
+                            },
+                            "overflow": {
+                              "type": "object",
+                              "properties": {
+                                "chars": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "read": {
+                                  "oneOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "op": {
+                                          "type": "string",
+                                          "const": "task_list"
+                                        },
+                                        "args": {
+                                          "type": "object",
+                                          "properties": {
+                                            "workspace": {
+                                              "type": "string",
+                                              "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                                              "description": "workspace 标识，形如 ws/<id>"
+                                            },
+                                            "pr": {
+                                              "type": "string",
+                                              "format": "uri"
+                                            },
+                                            "offset": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "limit": {
+                                              "type": "integer",
+                                              "minimum": 1,
+                                              "maximum": 1000
+                                            }
+                                          },
+                                          "required": [
+                                            "workspace",
+                                            "pr"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      },
+                                      "required": [
+                                        "op",
+                                        "args"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "op": {
+                                          "type": "string",
+                                          "const": "event_get"
+                                        },
+                                        "args": {
+                                          "type": "object",
+                                          "properties": {
+                                            "seq": {
+                                              "type": "integer",
+                                              "exclusiveMinimum": 0,
+                                              "maximum": 9007199254740991
+                                            }
+                                          },
+                                          "required": [
+                                            "seq"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      },
+                                      "required": [
+                                        "op",
+                                        "args"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "op": {
+                                          "type": "string",
+                                          "const": "task_show"
+                                        },
+                                        "args": {
+                                          "type": "object",
+                                          "properties": {
+                                            "id": {
+                                              "type": "string",
+                                              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                                              "description": "任务 id，由中枢在创建时分配"
+                                            },
+                                            "section": {
+                                              "type": "string",
+                                              "enum": [
+                                                "summary",
+                                                "events",
+                                                "tail",
+                                                "attempts",
+                                                "replies",
+                                                "instruction"
+                                              ]
+                                            },
+                                            "offset": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "limit": {
+                                              "type": "integer",
+                                              "minimum": 1,
+                                              "maximum": 1000
+                                            }
+                                          },
+                                          "required": [
+                                            "id"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      },
+                                      "required": [
+                                        "op",
+                                        "args"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "chars",
+                                "read"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "note": {
+                              "description": "附加说明，例如手动放行队列时的提示",
+                              "type": "string",
+                              "maxLength": 4000
+                            }
+                          },
+                          "required": [
+                            "origin",
+                            "generation",
+                            "events"
+                          ],
+                          "additionalProperties": false,
+                          "title": "Wake inputs"
+                        },
+                        "review": {
+                          "description": "审查任务要审查的 PR 与补充关注点",
+                          "type": "object",
+                          "properties": {
+                            "pr": {
+                              "type": "string",
+                              "maxLength": 512,
+                              "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::\\d+)?\\/[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+\\/pull\\/[1-9]\\d*$",
+                              "description": "PR 链接，例如 https://github.com/owner/repo/pull/12"
+                            },
+                            "focus": {
+                              "description": "补充关注点（不超过 500 字），不改变判定标准",
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            }
+                          },
+                          "required": [
+                            "pr"
+                          ],
+                          "additionalProperties": false,
+                          "title": "Review inputs"
+                        },
+                        "pr": {
+                          "description": "写类任务针对的 PR（例如按审查意见修改）；中枢据此统计同一 PR 的修改轮数（D4）",
+                          "type": "string",
+                          "maxLength": 512,
+                          "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::\\d+)?\\/[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+\\/pull\\/[1-9]\\d*$"
+                        },
+                        "merge": {
+                          "description": "merger 任务要合并的 PR 与审查任务（pr-merge 执行器会重新核对）",
+                          "type": "object",
+                          "properties": {
+                            "pr": {
+                              "type": "string",
+                              "maxLength": 512,
+                              "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::\\d+)?\\/[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+\\/pull\\/[1-9]\\d*$",
+                              "description": "PR 链接，例如 https://github.com/owner/repo/pull/12"
+                            },
+                            "review_task": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                              "description": "给出 approve 结论的审查任务（merger 的 parent）"
+                            },
+                            "branch": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 255,
+                              "pattern": "^[A-Za-z0-9_][A-Za-z0-9._/-]*$",
+                              "description": "开出该 PR 的任务上报的任务分支（中枢取自投影）：pr-merge 要求 PR 的 headRefName 等于它且不是 fork PR"
+                            }
+                          },
+                          "required": [
+                            "pr",
+                            "review_task",
+                            "branch"
+                          ],
+                          "additionalProperties": false,
+                          "title": "Merge inputs"
+                        }
+                      },
+                      "additionalProperties": {}
+                    },
+                    "kind": {
+                      "type": "string",
+                      "const": "managed",
+                      "description": "任务种类：托管任务"
+                    }
+                  },
+                  "required": [
+                    "goal",
+                    "workspace",
+                    "role",
+                    "executor",
+                    "requires",
+                    "timeout_s",
+                    "kind"
+                  ],
+                  "additionalProperties": false,
+                  "title": "Raindown managed task contract",
+                  "description": "托管任务的合同（节点执行）"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "delivery",
+                      "description": "任务种类：交付任务"
+                    },
+                    "goal": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4000,
+                      "description": "任务目标"
+                    },
+                    "workspace": {
+                      "type": "string",
+                      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                      "description": "workspace 标识，形如 ws/<id>"
+                    },
+                    "owner": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                      "description": "负责人：签收或退回结果的人；本期只能是 user，其他值由中枢拒绝（owner_not_allowed）"
+                    },
+                    "deliverable": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,47}$",
+                      "description": "交付约定名；副本与版本由中枢固定进任务"
+                    },
+                    "context": {
+                      "description": "上下文引用：brain 条目 id、文件路径或网址",
+                      "maxItems": 20,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512
+                      }
+                    },
+                    "parent": {
+                      "description": "父任务 id",
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                    },
+                    "idempotency_key": {
+                      "description": "幂等键：同一个键再次提交时返回已有任务",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "goal",
+                    "workspace",
+                    "owner",
+                    "deliverable"
+                  ],
+                  "additionalProperties": false,
+                  "title": "Raindown delivery task contract",
+                  "description": "交付任务的合同（人或角色领取）"
+                }
+              ],
+              "title": "Raindown task contract",
+              "description": "任务合同：托管或交付"
+            },
+            "deliverable": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,47}$",
+                      "description": "交付约定名，对应 config/deliverables/<名字>.yaml"
+                    },
+                    "version": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{16}$",
+                      "description": "约定版本：补齐缺省值后内容的 SHA-256 前 16 位"
+                    },
+                    "spec": {
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 60,
+                          "description": "约定标题，1–60 字"
+                        },
+                        "description": {
+                          "default": "",
+                          "description": "约定说明，不超过 500 字；缺省为空",
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        "fields": {
+                          "maxItems": 20,
+                          "type": "array",
+                          "items": {
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                    "description": "结果单字段名"
+                                  },
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 60,
+                                    "description": "表单上显示的字段名，1–60 字"
+                                  },
+                                  "help": {
+                                    "default": "",
+                                    "description": "填写提示，不超过 200 字；缺省为空",
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "const": "text"
+                                  },
+                                  "max_length": {
+                                    "default": 2000,
+                                    "description": "最多多少字，1–4000，缺省 2000",
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 4000
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "label",
+                                  "help",
+                                  "type",
+                                  "max_length"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                    "description": "结果单字段名"
+                                  },
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 60,
+                                    "description": "表单上显示的字段名，1–60 字"
+                                  },
+                                  "help": {
+                                    "default": "",
+                                    "description": "填写提示，不超过 200 字；缺省为空",
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "const": "choice"
+                                  },
+                                  "options": {
+                                    "minItems": 2,
+                                    "maxItems": 20,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 100
+                                    },
+                                    "description": "可选的值，2–20 个，不重复，每个 1–100 字"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "label",
+                                  "help",
+                                  "type",
+                                  "options"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                    "description": "结果单字段名"
+                                  },
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 60,
+                                    "description": "表单上显示的字段名，1–60 字"
+                                  },
+                                  "help": {
+                                    "default": "",
+                                    "description": "填写提示，不超过 200 字；缺省为空",
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "const": "number"
+                                  },
+                                  "min": {
+                                    "description": "最小值（含）",
+                                    "type": "number"
+                                  },
+                                  "max": {
+                                    "description": "最大值（含）",
+                                    "type": "number"
+                                  },
+                                  "integer": {
+                                    "default": false,
+                                    "description": "是否只能填整数，缺省 false",
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "label",
+                                  "help",
+                                  "type",
+                                  "integer"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                    "description": "结果单字段名"
+                                  },
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 60,
+                                    "description": "表单上显示的字段名，1–60 字"
+                                  },
+                                  "help": {
+                                    "default": "",
+                                    "description": "填写提示，不超过 200 字；缺省为空",
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "const": "evidence"
+                                  },
+                                  "max_items": {
+                                    "default": 5,
+                                    "description": "最多几条证据线索，1–10，缺省 5",
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 10
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "label",
+                                  "help",
+                                  "type",
+                                  "max_items"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ],
+                            "description": "结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索"
+                          },
+                          "description": "结果单字段，0–20 个，名字不重复"
+                        },
+                        "checks": {
+                          "minItems": 1,
+                          "maxItems": 10,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "checker": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9_]{0,63}$",
+                                "description": "检查器登记名：required_fields 或 human_confirm"
+                              },
+                              "params": {
+                                "default": {},
+                                "description": "检查器参数，按该检查器的要求填写；缺省为空",
+                                "type": "object",
+                                "propertyNames": {
+                                  "type": "string"
+                                },
+                                "additionalProperties": {}
+                              }
+                            },
+                            "required": [
+                              "checker",
+                              "params"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "检查，1–10 条；至少一条验收检查"
+                        },
+                        "observation": {
+                          "default": null,
+                          "description": "观察期天数（1–90）；本版本只保存、显示，不影响签收",
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "days": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 90
+                                }
+                              },
+                              "required": [
+                                "days"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "title",
+                        "description",
+                        "fields",
+                        "checks",
+                        "observation"
+                      ],
+                      "additionalProperties": false,
+                      "description": "交付约定：交结果时要填什么、谁来验收"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "version",
+                    "spec"
+                  ],
+                  "additionalProperties": false,
+                  "description": "建任务时固定的交付约定副本"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "交付任务建任务时固定的约定副本；托管任务为 null"
+            },
+            "claim": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "claim_id": {
+                      "type": "string",
+                      "pattern": "^c-[0-9a-f]{16}$",
+                      "description": "领取编号，由中枢在领取时生成"
+                    },
+                    "task_id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                      "description": "任务 id，由中枢在创建时分配"
+                    },
+                    "claimant": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                      "description": "领取人"
+                    },
+                    "credential": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "user"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ],
+                      "description": "领取用的凭据；本期只有 { kind: user }"
+                    },
+                    "due_at": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "截止时间；本期恒为 null"
+                    },
+                    "claimed_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                      "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "active",
+                        "ended"
+                      ],
+                      "description": "领取状态：有效或已结束"
+                    },
+                    "ended_at": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "end_reason": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "done",
+                            "failed",
+                            "cancelled"
+                          ],
+                          "description": "领取结束的原因：done 签收完成、failed 失败、cancelled 取消"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "claim_id",
+                    "task_id",
+                    "claimant",
+                    "credential",
+                    "due_at",
+                    "claimed_at",
+                    "state",
+                    "ended_at",
+                    "end_reason"
+                  ],
+                  "additionalProperties": false,
+                  "description": "交付任务的一次领取"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "交付任务当前的有效领取；没有或托管任务为 null"
+            },
+            "attempt": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "已开始的尝试次数（task.started 次数）"
+            },
+            "created_at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+            },
+            "updated_at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+            },
+            "started_at": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                  "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "最近一次开始执行的时间"
+            },
+            "finished_at": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                  "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "进入终态的时间"
+            },
+            "cancel_requested": {
+              "type": "boolean"
+            },
+            "blocked": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "awaiting_approval",
+                        "question",
+                        "no_progress",
+                        "crashed",
+                        "workdir_missing",
+                        "node_lost",
+                        "other"
+                      ],
+                      "description": "卡住原因：awaiting_approval 等审批、question 提问、no_progress 无进展、crashed 崩溃、workdir_missing 工作目录或会话丢失、node_lost 节点掉线（租约过期）、other 其他"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "tail": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "session": {
+                      "description": "执行器上报的会话 id（用于恢复）",
+                      "type": "string"
+                    },
+                    "prior_reason": {
+                      "description": "node_lost 之前的卡住原因",
+                      "type": "string",
+                      "enum": [
+                        "awaiting_approval",
+                        "question",
+                        "no_progress",
+                        "crashed",
+                        "workdir_missing",
+                        "node_lost",
+                        "other"
+                      ]
+                    },
+                    "basis": {
+                      "type": "string",
+                      "enum": [
+                        "reported",
+                        "inferred"
+                      ]
+                    },
+                    "question": {
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 8192
+                        },
+                        "options": {
+                          "minItems": 2,
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "label": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 100
+                              },
+                              "description": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 8192
+                              }
+                            },
+                            "required": [
+                              "label",
+                              "description"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "recommended": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
+                        }
+                      },
+                      "required": [
+                        "text",
+                        "options",
+                        "recommended"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "missing": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 8192
+                    },
+                    "tried": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 8192
+                    },
+                    "decision_id": {
+                      "description": "策略判定为 supervisor 档位时，这次卡住对应的 policy.decided seq",
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "request": {
+                      "description": "带 decision_id 时：判定所针对的请求（工具、命令与理由）",
+                      "type": "object",
+                      "properties": {
+                        "tool": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128
+                        },
+                        "command": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2000
+                        },
+                        "paths": {
+                          "description": "请求涉及的路径（与预检时送去判定的路径相同）",
+                          "maxItems": 200,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2000
+                          }
+                        },
+                        "reason": {
+                          "description": "执行器给出的请求理由（例如 Codex 弹窗的 Reason 一行）",
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2000
+                        }
+                      },
+                      "required": [
+                        "tool"
+                      ],
+                      "additionalProperties": false,
+                      "title": "Blocked request"
+                    },
+                    "no_delegate": {
+                      "description": "true：这次卡住不得委托给 supervisor（例如 supervisor 的批准因请求已变而被丢弃）",
+                      "type": "boolean"
+                    },
+                    "diff_stat": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000,
+                      "description": "相对任务基点的 git diff --stat 与未提交改动（最多 2000 字符，超出截断并以 … 结尾）"
+                    },
+                    "lease_held": {
+                      "type": "boolean",
+                      "description": "true 表示节点仍持有租约、worker 还活着（交互式执行器，D7a）"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "message",
+                    "lease_held"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "当前处于 blocked 时的原因与说明"
+            },
+            "lease": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "lease_id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                      "description": "租约 id，由中枢在分配任务时生成"
+                    },
+                    "node_id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                      "description": "节点 id，节点首次启动时生成并保存在 state/node-id"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                      "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                    }
+                  },
+                  "required": [
+                    "lease_id",
+                    "node_id",
+                    "expires_at"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "当前有效的租约"
+            },
+            "result": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "summary": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "结果摘要"
+                    },
+                    "completed_via": {
+                      "description": "工作目录丢失或崩溃后，中枢依据本任务已存在的 PR 判定完成",
+                      "type": "string",
+                      "const": "existing_pr"
+                    },
+                    "prs": {
+                      "description": "已存在 PR 判定所依据的 PR",
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "maxLength": 512,
+                        "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::\\d+)?\\/[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+\\/pull\\/[1-9]\\d*$",
+                        "description": "PR 链接，例如 https://github.com/owner/repo/pull/12"
+                      }
+                    },
+                    "artifacts": {
+                      "default": [],
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "file",
+                              "pr",
+                              "commit",
+                              "url",
+                              "other"
+                            ]
+                          },
+                          "ref": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "文件路径、PR 链接、提交 sha 或 URL"
+                          },
+                          "note": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "ref"
+                        ],
+                        "additionalProperties": false,
+                        "title": "Task artifact"
+                      }
+                    },
+                    "verify": {
+                      "default": [],
+                      "description": "每条验收命令的结果",
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "cmd": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "执行的 argv"
+                          },
+                          "cwd": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "exit_code": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "退出码；被信号终止或超时时为 null"
+                          },
+                          "duration_ms": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "timed_out": {
+                            "default": false,
+                            "type": "boolean"
+                          },
+                          "output_tail": {
+                            "default": [],
+                            "description": "合并 stdout/stderr 后的末尾若干行",
+                            "maxItems": 200,
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "cmd",
+                          "exit_code",
+                          "duration_ms",
+                          "timed_out",
+                          "output_tail"
+                        ],
+                        "additionalProperties": false,
+                        "title": "Verify outcome",
+                        "description": "一条验收命令的执行结果"
+                      }
+                    },
+                    "executor": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,63}$",
+                      "description": "执行器类型，例如 fake、codex-orca、claude-sdk、codex-exec"
+                    },
+                    "node_id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                      "description": "节点 id，节点首次启动时生成并保存在 state/node-id"
+                    },
+                    "reason": {
+                      "description": "失败原因的机器可读码，例如 timeout（超过 timeout_s 被停止）",
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]*$"
+                    },
+                    "session": {
+                      "description": "执行器会话 id（例如 Claude Agent SDK 的 session_id），便于事后查看或恢复",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "cost": {
+                      "type": "object",
+                      "properties": {
+                        "usd": {
+                          "description": "估算费用（美元）；未报告时省略",
+                          "type": "number",
+                          "minimum": 0
+                        },
+                        "turns": {
+                          "description": "模型往返轮数",
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "duration_ms": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "input_tokens": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "output_tokens": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "additionalProperties": false,
+                      "title": "Task cost",
+                      "description": "执行器上报的费用与用量（估算）"
+                    },
+                    "reported_reason": {
+                      "description": "worker 上报的失败或无需处理原因原文",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 8192
+                    },
+                    "dropped": {
+                      "description": "经核实无需处理，不推送通知",
+                      "type": "boolean"
+                    },
+                    "review": {
+                      "description": "审查任务的结论；只有 reviewer_roles 角色的 claude-sdk 任务会被中枢采信",
+                      "type": "object",
+                      "properties": {
+                        "verdict": {
+                          "type": "string",
+                          "enum": [
+                            "approve",
+                            "changes_requested"
+                          ],
+                          "description": "approve 没有阻塞问题；changes_requested 需要修改"
+                        },
+                        "blocking": {
+                          "default": [],
+                          "maxItems": 50,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2000
+                          }
+                        },
+                        "notes": {
+                          "default": "",
+                          "type": "string",
+                          "maxLength": 16384
+                        },
+                        "reviewed_sha": {
+                          "type": "string",
+                          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
+                          "description": "审查时 PR 的 head（执行器记录）"
+                        }
+                      },
+                      "required": [
+                        "verdict",
+                        "blocking",
+                        "notes",
+                        "reviewed_sha"
+                      ],
+                      "additionalProperties": false,
+                      "title": "Review result"
+                    }
+                  },
+                  "required": [
+                    "summary",
+                    "artifacts",
+                    "verify",
+                    "executor",
+                    "node_id"
+                  ],
+                  "additionalProperties": false,
+                  "title": "Raindown task result",
+                  "description": "任务结束（done / failed）时的结果"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "created_by": {
+              "type": "string",
+              "description": "创建者（task.created 的 actor）"
+            },
+            "mandate": {
+              "description": "创建时固化的授权依据；旧任务可缺省",
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "created_by": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "origin": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "创建来源，例如 user、supervisor、schedule"
+                    },
+                    "wake_task": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                      "description": "任务 id，由中枢在创建时分配"
+                    },
+                    "instruction_seq": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "instruction_note": {
+                      "description": "未能确定原始指令的中枢说明",
+                      "type": "string",
+                      "maxLength": 2000
+                    },
+                    "policy_version": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{12}$"
+                    },
+                    "matched_rules": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "rule_index": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "rule": {
+                            "type": "object",
+                            "properties": {
+                              "scope": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "const": "*"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                                    "description": "workspace 标识，形如 ws/<id>"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "pattern": "^[^\\s/*]+$"
+                                  }
+                                ]
+                              },
+                              "action": {
+                                "type": "string",
+                                "pattern": "^[^\\s]+$"
+                              },
+                              "level": {
+                                "type": "string",
+                                "enum": [
+                                  "notify",
+                                  "draft-approve",
+                                  "supervisor",
+                                  "auto-report",
+                                  "auto"
+                                ]
+                              },
+                              "when": {
+                                "type": "object",
+                                "properties": {
+                                  "command_prefix": {
+                                    "description": "按原始命令词严格匹配前缀（不消去环境变量赋值、包装命令或执行文件路径，只接受空格与可见 ASCII）；串联请求的每段命令都必须满足",
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "paths": {
+                                    "description": "每个请求路径都须匹配至少一个模式；支持 *、**、?，路径使用 /",
+                                    "minItems": 1,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    }
+                                  },
+                                  "push_to": {
+                                    "description": "只用于 git.push：单段 git push 推到执行器上报的任务分支（非默认分支），节点上报 push_env_ok，命令在任务 worktree 中执行；任何不确定都不满足",
+                                    "type": "string",
+                                    "const": "task_branch"
+                                  },
+                                  "gh_scope": {
+                                    "description": "用于 gh pr create|view|diff：不带 -R/--repo 与 --body-file、无环境变量前缀、--head 只能是任务分支、节点上报 gh_env_ok，命令在任务 worktree 中执行",
+                                    "type": "string",
+                                    "const": "workspace_repo"
+                                  }
+                                },
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "scope",
+                              "action",
+                              "level"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "legacy_tool_action": {
+                            "type": "boolean",
+                            "const": true
+                          },
+                          "rule_hash": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{64}$"
+                          }
+                        },
+                        "required": [
+                          "rule_index",
+                          "rule"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "pr_sourced": {
+                      "description": "中枢计算：任务源自 PR 评论引起的唤醒，或其唤醒链上游任务带此标记（向下传递）；自动合并与直接建写类任务都据此拦截",
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "created_by",
+                    "origin",
+                    "policy_version"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "origin": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "instruction",
+                    "autonomous"
+                  ],
+                  "description": "任务来源（中枢计算并固化）：instruction 用户指令链；autonomous 巡检、回看等自发工作"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "中枢在创建时写入的来源；不在 supervisor 链上的任务为 null"
+            },
+            "branch": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255,
+                  "pattern": "^[A-Za-z0-9_][A-Za-z0-9._/-]*$",
+                  "description": "执行器创建的任务分支，例如 ustclhx/t-1"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "执行器上报的任务分支（task.branch_reported）；没有上报时为 null"
+            },
+            "repo_snapshot": {
+              "description": "租约开始、worker 启动前节点对登记仓库的快照（随任务分支上报，之后不变）；没有上报时为 null",
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "remote_url": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048,
+                      "pattern": "^[\\x21-\\x7e]+$",
+                      "description": "登记仓库 origin 的地址（只接受 github.com）"
+                    },
+                    "default_branch": {
+                      "description": "登记仓库的默认分支；取不到时省略（push_to 随之不满足）",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._/-]*$"
+                    }
+                  },
+                  "required": [
+                    "remote_url"
+                  ],
+                  "additionalProperties": false,
+                  "title": "Repo snapshot"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "worktree": {
+              "description": "执行器随任务分支上报的任务 worktree（节点侧 realpath）；没有上报时为 null。旧版中枢的响应没有该字段",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 4096,
+                  "pattern": "^\\/[^\\0\\n\\r]*$",
+                  "description": "节点上解析符号链接后的绝对路径"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "last_activity_at": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                  "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "最近一次活动（续约上报）时间；非事件派生，重建后为 null"
+            }
+          },
+          "required": [
+            "id",
+            "workspace",
+            "status",
+            "contract",
+            "deliverable",
+            "claim",
+            "attempt",
+            "created_at",
+            "updated_at",
+            "started_at",
+            "finished_at",
+            "cancel_requested",
+            "blocked",
+            "lease",
+            "result",
+            "created_by",
+            "origin",
+            "branch",
+            "last_activity_at"
+          ],
+          "additionalProperties": false,
+          "title": "Raindown task",
+          "description": "任务的当前状态（由事件投影得到）"
+        },
+        "submission": {
+          "type": "object",
+          "properties": {
+            "submission_id": {
+              "type": "string",
+              "pattern": "^s-[0-9a-f]{16}$",
+              "description": "结果单的提交编号，由中枢在交结果时生成"
+            },
+            "task_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+              "description": "任务 id，由中枢在创建时分配"
+            },
+            "claim_id": {
+              "type": "string",
+              "pattern": "^c-[0-9a-f]{16}$",
+              "description": "领取编号，由中枢在领取时生成"
+            },
+            "submitted_by": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+              "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+            },
+            "summary": {
+              "type": "string",
+              "description": "结论"
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                        "description": "结果单字段名"
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "text"
+                      },
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "type",
+                      "text"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                        "description": "结果单字段名"
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "choice"
+                      },
+                      "choice": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "type",
+                      "choice"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                        "description": "结果单字段名"
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "number"
+                      },
+                      "number": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "type",
+                      "number"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                        "description": "结果单字段名"
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "evidence"
+                      },
+                      "refs": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "url",
+                                "commit",
+                                "path"
+                              ]
+                            },
+                            "ref": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "ref"
+                          ],
+                          "additionalProperties": false,
+                          "description": "证据线索：url 网址、commit 提交编号、path 相对路径（中枢不去取）"
+                        }
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "type",
+                      "refs"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "description": "规范化后的结果单字段"
+              }
+            },
+            "deliverable_version": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$",
+              "description": "约定版本：补齐缺省值后内容的 SHA-256 前 16 位"
+            },
+            "submitted_at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+            },
+            "checks": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "index": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991,
+                            "description": "对应固定副本里第几条检查（从 0 开始）"
+                          },
+                          "checker": {
+                            "type": "string",
+                            "description": "检查器登记名"
+                          },
+                          "phase": {
+                            "type": "string",
+                            "enum": [
+                              "intake",
+                              "review"
+                            ],
+                            "description": "检查阶段：intake 交结果当场执行，不过就拒收；review 结果单入账后执行"
+                          },
+                          "outcome": {
+                            "type": "string",
+                            "const": "pass"
+                          }
+                        },
+                        "required": [
+                          "index",
+                          "checker",
+                          "phase",
+                          "outcome"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "index": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991,
+                            "description": "对应固定副本里第几条检查（从 0 开始）"
+                          },
+                          "checker": {
+                            "type": "string",
+                            "description": "检查器登记名"
+                          },
+                          "phase": {
+                            "type": "string",
+                            "const": "intake"
+                          },
+                          "outcome": {
+                            "type": "string",
+                            "const": "fail"
+                          },
+                          "problems": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "target": {
+                                      "type": "string",
+                                      "const": "field"
+                                    },
+                                    "field": {
+                                      "type": "string"
+                                    },
+                                    "label": {
+                                      "type": "string"
+                                    },
+                                    "code": {
+                                      "type": "string",
+                                      "enum": [
+                                        "missing",
+                                        "invalid",
+                                        "unknown_field",
+                                        "secret_suspected"
+                                      ]
+                                    },
+                                    "message": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "target",
+                                    "field",
+                                    "label",
+                                    "code",
+                                    "message"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "target": {
+                                      "type": "string",
+                                      "const": "summary"
+                                    },
+                                    "field": {
+                                      "type": "null"
+                                    },
+                                    "label": {
+                                      "type": "string"
+                                    },
+                                    "code": {
+                                      "type": "string",
+                                      "enum": [
+                                        "missing",
+                                        "invalid",
+                                        "unknown_field",
+                                        "secret_suspected"
+                                      ]
+                                    },
+                                    "message": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "target",
+                                    "field",
+                                    "label",
+                                    "code",
+                                    "message"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "target": {
+                                      "type": "string",
+                                      "const": "sheet"
+                                    },
+                                    "field": {
+                                      "type": "null"
+                                    },
+                                    "label": {
+                                      "type": "string"
+                                    },
+                                    "code": {
+                                      "type": "string",
+                                      "enum": [
+                                        "missing",
+                                        "invalid",
+                                        "unknown_field",
+                                        "secret_suspected"
+                                      ]
+                                    },
+                                    "message": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "target",
+                                    "field",
+                                    "label",
+                                    "code",
+                                    "message"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "index",
+                          "checker",
+                          "phase",
+                          "outcome",
+                          "problems"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "index": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991,
+                            "description": "对应固定副本里第几条检查（从 0 开始）"
+                          },
+                          "checker": {
+                            "type": "string",
+                            "description": "检查器登记名"
+                          },
+                          "phase": {
+                            "type": "string",
+                            "const": "review"
+                          },
+                          "outcome": {
+                            "type": "string",
+                            "const": "needs_human"
+                          },
+                          "prompt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "index",
+                          "checker",
+                          "phase",
+                          "outcome",
+                          "prompt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ],
+                    "description": "一条检查的结果：pass 通过、fail 不通过、needs_human 需要人看"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "检查结果；task.checked 入账前为 null"
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "accepted",
+                "returned",
+                "void"
+              ],
+              "description": "结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 任务取消作废"
+            },
+            "decision": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "by": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                      "description": "签收或退回的人"
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                      "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                    },
+                    "self_confirmed": {
+                      "description": "签收时：提交人与签收人是否同一人（本人确认）",
+                      "type": "boolean"
+                    },
+                    "text": {
+                      "description": "签收备注或退回原因",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "by",
+                    "at"
+                  ],
+                  "additionalProperties": false,
+                  "description": "对结果单的签收或退回"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "submission_id",
+            "task_id",
+            "claim_id",
+            "submitted_by",
+            "summary",
+            "fields",
+            "deliverable_version",
+            "submitted_at",
+            "checks",
+            "state",
+            "decision"
+          ],
+          "additionalProperties": false,
+          "description": "交付任务的一份结果单"
+        }
+      },
+      "required": [
+        "task",
+        "submission"
+      ],
+      "additionalProperties": false,
+      "title": "POST /v1/tasks/:id/accept、/return 响应"
+    }
+  },
+  "required": [
+    "ok",
+    "data"
+  ],
+  "additionalProperties": false
+}

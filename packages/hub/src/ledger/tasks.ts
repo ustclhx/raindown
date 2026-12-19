@@ -362,6 +362,8 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         replies: ledger.taskReplies(id),
         attempts: foldTaskAttempts(task, events),
         subscriptions: ledger.prSubscriptions(id),
+        // 交付段由第 4 节的交付服务填写；在那之前任务视图里没有交付任务的领取与结果单。
+        delivery: null,
       })
     }
     const pagination = (total: number) => {

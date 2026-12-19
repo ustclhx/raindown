@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import {
+  DELIVERABLE_CHECKS_MAX,
+  deliverableVersionSchema,
+  pinnedDeliverable,
+} from '../deliverables/schema.ts'
+import {
   channelId,
   channelMessageKind,
   channelRef,
@@ -23,6 +28,15 @@ import { fail, ok, type Result } from '../result.ts'
 import { dateString, workspaceRef } from '../schema/common.ts'
 import { adapterCapabilities, NO_ADAPTER_CAPABILITIES, readAdapterCapabilities } from './adapter.ts'
 import { actor, capability, executorType, leaseId, nodeId, taskId, timestamp } from './common.ts'
+import {
+  checkResult,
+  claimId,
+  credential,
+  DECISION_TEXT_MAX,
+  normalizedField,
+  SUBMISSION_SUMMARY_MAX,
+  submissionId,
+} from './delivery.ts'
 import { isolationProbeReport } from './isolation-probe.ts'
 import { prEventPayload, prSubscriptionRole, prUnsubscribeReason } from './pr-subscription.ts'
 import { PROTOCOL_MESSAGE_MAX } from './redact.ts'
@@ -195,6 +209,18 @@ export const taskProposalDecision = z
   })
   .meta({ title: 'Task proposal decision' })
 
+const sha256Hex = z.string().regex(/^[0-9a-f]{64}$/, '应为 64 位小写十六进制 SHA-256')
+
+/**
+ * 交结果的提交键（D5）：带幂等键时 `k:` + sha256(幂等键)，不带时 `d:` + 内容摘要。
+ * 两类分开编码，存的都是摘要，不存原始键。
+ */
+export const SUBMIT_KEY_RE = /^[kd]:[0-9a-f]{64}$/
+export const submitKey = z
+  .string()
+  .regex(SUBMIT_KEY_RE, '提交键应为 k: 或 d: 加 64 位小写十六进制')
+  .meta({ description: '提交键：k: 幂等键摘要，d: 内容摘要' })
+
 export const eventPayloads = {
   'policy.changed': z.strictObject({
     from: policyVersionSchema.nullable(),
@@ -229,6 +255,10 @@ export const eventPayloads = {
     origin: taskOrigin.optional().meta({
       description: '中枢计算的来源（D2），创建时写入、之后不变；不在 supervisor 链上的任务省略',
     }),
+    deliverable: pinnedDeliverable.optional().meta({
+      description:
+        '交付任务建任务时由中枢固定的约定副本（add-delivery-tasks D2）；调用方不能提供，托管任务没有',
+    }),
   }),
   'task.policy_changed': z.strictObject({
     policy_seq: z.number().int().min(1),
@@ -248,6 +278,43 @@ export const eventPayloads = {
     attempt: z.number().int().min(1),
     reason: taskAttemptEndReason,
     last_report: z.string().max(16_384).optional().meta({ description: '派工最后一次上报的摘要' }),
+  }),
+  // ---- 交付任务专用（add-delivery-tasks D4、D5、D8） ----
+  'task.claimed': z.strictObject({
+    claim_id: claimId,
+    claimant: actor.meta({ description: '领取人身份；事件的 actor 必须与之相同' }),
+    credential,
+    due_at: timestamp.nullable().meta({ description: '截止时间；本期恒为 null' }),
+  }),
+  'task.submitted': z.strictObject({
+    submission_id: submissionId,
+    claim_id: claimId,
+    submit_key: submitKey,
+    digest: sha256Hex.meta({ description: '规范 JSON {summary, fields} 的 SHA-256（脱敏前计算）' }),
+    summary: z.string().min(1).max(SUBMISSION_SUMMARY_MAX).meta({ description: '结论' }),
+    fields: z
+      .array(normalizedField)
+      .meta({ description: '按固定副本字段顺序规范化的结果单字段，没填的不出现' }),
+    deliverable_version: deliverableVersionSchema,
+  }),
+  'task.checked': z.strictObject({
+    submission_id: submissionId,
+    results: z
+      .array(checkResult)
+      .min(1)
+      .max(DELIVERABLE_CHECKS_MAX)
+      .meta({ description: '全部检查的结果，与固定副本的检查逐条对应' }),
+  }),
+  'task.accepted': z.strictObject({
+    submission_id: submissionId,
+    self_confirmed: z
+      .boolean()
+      .meta({ description: '提交人与签收人是否同一人（中枢推导，本期总是本人确认）' }),
+    note: z.string().min(1).max(DECISION_TEXT_MAX).optional().meta({ description: '签收备注' }),
+  }),
+  'task.returned': z.strictObject({
+    submission_id: submissionId,
+    reason: z.string().min(1).max(DECISION_TEXT_MAX).meta({ description: '退回原因' }),
   }),
   'task.verifying': z.strictObject({ node_id: nodeId }),
   'task.done': z.strictObject({ result: taskResult }),
@@ -833,6 +900,11 @@ export const EVENT_SCOPES: Record<EventType, Scope> = {
   'task.policy_changed': 'task',
   'task.started': 'task',
   'task.attempt_ended': 'task',
+  'task.claimed': 'task',
+  'task.submitted': 'task',
+  'task.checked': 'task',
+  'task.accepted': 'task',
+  'task.returned': 'task',
   'task.verifying': 'task',
   'task.done': 'task',
   'task.failed': 'task',
@@ -1013,6 +1085,12 @@ export const TASK_EVENT_RULES: Readonly<
     to: 'unchanged',
   },
   'lease.granted': { from: ['running'], to: 'unchanged' },
+  // 交付任务（D9）：领取、交结果、检查、签收、退回；verifying → running 只能由 task.returned 触发。
+  'task.claimed': { from: ['queued'], to: 'running' },
+  'task.submitted': { from: ['running'], to: 'verifying' },
+  'task.checked': { from: ['verifying'], to: 'unchanged' },
+  'task.accepted': { from: ['verifying'], to: 'done' },
+  'task.returned': { from: ['verifying'], to: 'running' },
   'task.verifying': { from: ['running'], to: 'verifying' },
   'task.done': { from: ['running', 'verifying', 'blocked'], to: 'done' },
   'task.failed': { from: ['running', 'verifying', 'blocked'], to: 'failed' },
@@ -1057,6 +1135,34 @@ export const TASK_EVENT_RULES: Readonly<
 export const isTaskEventType = (type: EventType): type is keyof typeof TASK_EVENT_RULES =>
   type in TASK_EVENT_RULES
 
+/** 只能作用于交付任务的五个事件；托管任务遇到它们一律 `wrong_task_kind`（D9）。 */
+export const DELIVERY_ONLY_EVENT_TYPES = [
+  'task.claimed',
+  'task.submitted',
+  'task.checked',
+  'task.accepted',
+  'task.returned',
+] as const satisfies readonly EventType[]
+
+/**
+ * 已存在的交付任务可以接受的事件（D9）。只含作用域为 task 的事件：store 先核种类再判状态，
+ * 作用域为 task、不在名单里的事件对交付任务一律 `wrong_task_kind`；
+ * `inbox.item_created / closed` 等作用域为 none 的事件即使带任务编号也不按此名单核对。
+ * 名单内共用事件的载荷与身份限制（例如 `task.blocked` 只从 running、必须 `no_delegate: true`）由 store 另行校验。
+ */
+export const DELIVERY_TASK_EVENT_TYPES = [
+  ...DELIVERY_ONLY_EVENT_TYPES,
+  'task.blocked',
+  'task.replied',
+  'task.unblocked',
+  'task.failed',
+  'task.cancelled',
+  'task.requeued',
+] as const satisfies readonly EventType[]
+export type DeliveryTaskEventType = (typeof DELIVERY_TASK_EVENT_TYPES)[number]
+export const isDeliveryTaskEventType = (type: EventType): type is DeliveryTaskEventType =>
+  (DELIVERY_TASK_EVENT_TYPES as readonly EventType[]).includes(type)
+
 /**
  * 检查一个事件能否作用于处于 `current` 状态的任务（`null` 表示任务不存在），
  * 返回事件之后的状态。不合法时返回 `invalid_transition`，此时不得写入事件。
@@ -1074,6 +1180,10 @@ export function checkTaskEvent(
       type: event.type,
     })
   if (!rule.from.includes(current)) return reject(`不能接受 ${event.type}`)
+  // 验收中回到运行只有一种原因：负责人退回了结果单（D9）。
+  if (current === 'verifying' && rule.to === 'running' && event.type !== 'task.returned') {
+    return reject('只有退回结果单（task.returned）能让验收中的任务回到运行')
+  }
   if (event.type === 'task.done' && current === 'blocked') {
     const result = (event.payload as EventPayload<'task.done'>).result
     if (result.completed_via !== 'existing_pr' || !result.prs?.length) {

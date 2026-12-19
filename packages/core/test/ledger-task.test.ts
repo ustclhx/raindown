@@ -190,6 +190,9 @@ describe('状态与状态机', () => {
     'running>failed',
     'running>blocked',
     'verifying>done',
+    // add-delivery-tasks D9：交付任务的结果单被退回后回到运行，只能由 task.returned 触发（见 ledger-events）。
+    'verifying>running',
+    // 托管任务验收中报失败照常保留（交付任务的拒绝在 store 按种类判断）。
     'verifying>failed',
     'verifying>blocked',
     'blocked>queued',

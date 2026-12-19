@@ -51,6 +51,7 @@ function client(events: unknown[]) {
           },
           events,
           replies: [],
+          delivery: null,
         },
       }),
   })

@@ -1,0 +1,24 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/tasks-return.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "submission_id": {
+      "type": "string",
+      "pattern": "^s-[0-9a-f]{16}$",
+      "description": "结果单的提交编号，由中枢在交结果时生成"
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000,
+      "description": "退回原因"
+    }
+  },
+  "required": [
+    "submission_id",
+    "reason"
+  ],
+  "additionalProperties": false,
+  "title": "POST /v1/tasks/:id/return"
+}

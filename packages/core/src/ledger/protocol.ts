@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { scheduleErrorSchema } from '../daemon/schedule-schema.ts'
+import { pinnedDeliverable } from '../deliverables/schema.ts'
 import {
   inboxActData,
   inboxActRequest,
@@ -21,6 +22,7 @@ import {
 } from '../schema/search.ts'
 import { taskAttempt } from './attempts.ts'
 import { actor, capability, leaseId, nodeId, taskId, timestamp } from './common.ts'
+import { claimView, DECISION_TEXT_MAX, submissionId, submissionView } from './delivery.ts'
 import {
   decisionPath,
   executorInfo,
@@ -71,6 +73,7 @@ import {
   replyView,
   repoSnapshot,
   taskBranch,
+  taskKindSchema,
   taskResult,
   taskResume,
   taskStatus,
@@ -78,7 +81,13 @@ import {
   taskWorktree,
   type WakeOrigin,
 } from './task.ts'
-import { pendingWorkerReport, workerReportData, workerReportRequest } from './worker-report.ts'
+import {
+  deliveryReportData,
+  deliveryReportRequest,
+  pendingWorkerReport,
+  workerReportData,
+  workerReportRequest,
+} from './worker-report.ts'
 
 /**
  * 中枢 HTTP 协议（hub-daemon、node-protocol spec；design D3、D4）。
@@ -192,6 +201,24 @@ export const PROTOCOL_ERRORS = {
   duplicate_subscription: { status: 409, kind: 'failure' },
   /** handback 的 pr_event_seq 不是本任务收到过的名单内人类评论（harness-neutral 8.6）。 */
   handback_invalid: { status: 422, kind: 'failure' },
+  // 交付任务（add-delivery-tasks D13）。任务不存在或不可见沿用 not_found；
+  // secret_suspected 只作为交结果问题里的 code，不作为交结果的顶层错误码。
+  unknown_deliverable: { status: 404, kind: 'failure' },
+  invalid_deliverable: { status: 422, kind: 'failure' },
+  owner_not_allowed: { status: 403, kind: 'failure' },
+  wrong_task_kind: { status: 409, kind: 'failure' },
+  not_claimable: { status: 409, kind: 'failure' },
+  already_claimed: { status: 409, kind: 'failure' },
+  claim_not_found: { status: 404, kind: 'failure' },
+  not_claimant: { status: 403, kind: 'failure' },
+  claim_inactive: { status: 409, kind: 'failure' },
+  submission_rejected: { status: 422, kind: 'failure' },
+  submission_conflict: { status: 409, kind: 'failure' },
+  report_status_unsupported: { status: 422, kind: 'failure' },
+  not_verifying: { status: 409, kind: 'failure' },
+  stale_submission: { status: 409, kind: 'failure' },
+  idempotency_conflict: { status: 409, kind: 'failure' },
+  ledger_incompatible: { status: 500, kind: 'failure' },
   internal_error: { status: 500, kind: 'failure' },
 } as const satisfies Record<string, { status: number; kind: 'usage' | 'failure' | 'retryable' }>
 export type ProtocolErrorCode = keyof typeof PROTOCOL_ERRORS
@@ -541,6 +568,62 @@ export const createTaskData = z
   .meta({ title: 'POST /v1/tasks' })
 export type CreateTaskData = z.infer<typeof createTaskData>
 
+// ---------------------------------------------------------------------------
+// 交付任务：领取、签收、退回（add-delivery-tasks D4、D8、D13）
+// ---------------------------------------------------------------------------
+
+/** `POST /v1/tasks/:id/claim`：任务由路径指明，领取人取自 token。 */
+export const claimTaskRequest = z.strictObject({}).meta({ title: 'POST /v1/tasks/:id/claim' })
+export type ClaimTaskRequest = z.infer<typeof claimTaskRequest>
+export const claimTaskData = z
+  .object({
+    task: taskView,
+    claim: claimView,
+    claimed: z
+      .boolean()
+      .meta({ description: 'false 表示本人已持有这张任务，返回的是现有领取，没有写事件' }),
+  })
+  .meta({ title: 'POST /v1/tasks/:id/claim 响应' })
+export type ClaimTaskData = z.infer<typeof claimTaskData>
+
+/** 签收与退回都必须指明结果单：不是当前待验收的那份返回 `stale_submission`。 */
+export const acceptTaskRequest = z
+  .strictObject({
+    submission_id: submissionId,
+    note: z.string().trim().min(1).max(DECISION_TEXT_MAX).optional().meta({
+      description: '签收备注',
+    }),
+  })
+  .meta({ title: 'POST /v1/tasks/:id/accept' })
+export type AcceptTaskRequest = z.infer<typeof acceptTaskRequest>
+export const returnTaskRequest = z
+  .strictObject({
+    submission_id: submissionId,
+    reason: z.string().trim().min(1).max(DECISION_TEXT_MAX).meta({ description: '退回原因' }),
+  })
+  .meta({ title: 'POST /v1/tasks/:id/return' })
+export type ReturnTaskRequest = z.infer<typeof returnTaskRequest>
+export const decideTaskData = z
+  .object({ task: taskView, submission: submissionView })
+  .meta({ title: 'POST /v1/tasks/:id/accept、/return 响应' })
+export type DecideTaskData = z.infer<typeof decideTaskData>
+
+/** `task show` 的交付段：固定副本、全部领取与全部结果单（不含提交键与摘要）。托管任务为 null。 */
+export const taskDeliveryDetail = z
+  .object({
+    deliverable: pinnedDeliverable,
+    claims: z.array(claimView).meta({ description: '按领取先后排列的全部领取' }),
+    submissions: z.array(submissionView).meta({ description: '按提交先后排列的全部结果单' }),
+  })
+  .meta({ description: '交付任务的约定副本、领取记录与结果单' })
+export type TaskDeliveryDetail = z.infer<typeof taskDeliveryDetail>
+
+/** tasks-report 的公开请求：托管、交付两种严格格式的联合，中枢按可信的任务种类选分支（D6）。 */
+export const taskReportRequest = z.union([workerReportRequest, deliveryReportRequest])
+/** tasks-report 的成功响应：托管 `{ seq, attempt }` 在前，交付格式在后（D6）。 */
+export const taskReportData = z.union([workerReportData, deliveryReportData])
+export type TaskReportData = z.infer<typeof taskReportData>
+
 /** scope 只能来自任务合同，不能由请求方覆盖。超长输入拒绝，不能截断后参与判定。 */
 export const policyCheckRequest = z
   .strictObject({
@@ -591,6 +674,7 @@ export const listTasksQuery = z
     stage: taskStageFilter.optional(),
     parent: taskId.optional(),
     pr: prUrl.optional(),
+    kind: taskKindSchema.optional(),
     offset: z.coerce.number().int().nonnegative().optional(),
     limit: limit.default(50),
   })
@@ -617,6 +701,9 @@ export const showTaskData = z
       .array(prSubscriptionView)
       .default([])
       .meta({ description: '任务的 PR 订阅（含已结束的）；旧版中枢的响应没有该字段' }),
+    delivery: taskDeliveryDetail
+      .nullable()
+      .meta({ description: '交付任务的交付段；托管任务为 null' }),
   })
   .meta({ title: 'GET /v1/tasks/:id' })
 export type ShowTaskData = z.infer<typeof showTaskData>
@@ -1375,6 +1462,11 @@ export interface EndpointDef {
   /** 成功响应的 data；SSE 端点为单条消息的 data。 */
   response: z.ZodType
   stream?: 'sse'
+  /**
+   * 只给使用者本人（add-delivery-tasks D12）：中枢路由统一挂 `userOnly()`，非本人返回 403 `user_only`。
+   * 新增只给本人的接口，在定义里加 `userOnly: true`。
+   */
+  userOnly?: true
 }
 
 export const sessionBindingData = z.discriminatedUnion('kind', [
@@ -1416,8 +1508,8 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/v1/tasks/:id/report',
     auth: true,
-    request: workerReportRequest,
-    response: workerReportData,
+    request: taskReportRequest,
+    response: taskReportData,
   },
   'inbox-list': {
     method: 'GET',
@@ -1510,6 +1602,13 @@ export const ENDPOINTS = {
     request: createTaskRequest,
     response: createTaskData,
   },
+  'delivery-tasks-create': {
+    method: 'POST',
+    path: '/v1/delivery-tasks',
+    auth: true,
+    request: createDeliveryTaskRequest,
+    response: createTaskData,
+  },
   'tasks-list': {
     method: 'GET',
     path: '/v1/tasks',
@@ -1566,6 +1665,7 @@ export const ENDPOINTS = {
     auth: true,
     request: unsubscribeTaskRequest,
     response: unsubscribeTaskData,
+    userOnly: true,
   },
   'tasks-retry': {
     method: 'POST',
@@ -1580,6 +1680,30 @@ export const ENDPOINTS = {
     auth: true,
     request: replyTaskRequest,
     response: replyTaskData,
+    userOnly: true,
+  },
+  'tasks-claim': {
+    method: 'POST',
+    path: '/v1/tasks/:id/claim',
+    auth: true,
+    request: claimTaskRequest,
+    response: claimTaskData,
+  },
+  'tasks-accept': {
+    method: 'POST',
+    path: '/v1/tasks/:id/accept',
+    auth: true,
+    request: acceptTaskRequest,
+    response: decideTaskData,
+    userOnly: true,
+  },
+  'tasks-return': {
+    method: 'POST',
+    path: '/v1/tasks/:id/return',
+    auth: true,
+    request: returnTaskRequest,
+    response: decideTaskData,
+    userOnly: true,
   },
   events: {
     method: 'GET',
