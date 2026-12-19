@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import {
   existsSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -95,6 +96,16 @@ async function freshHome(): Promise<string> {
 
 /** 起中枢；`port` 不给时取空闲端口，并写进 `config/hub.yaml` 供命令行找到它。 */
 async function startHub(port = 0): Promise<RunningHub> {
+  // 预置今天和明天的备份文件（仿 actor-tokens.test.ts）：中枢不补做每日备份，
+  // 不会在"没有写入"的断言之间插进 hub.backup_done。
+  const backups = raindownPaths(home).backups
+  mkdirSync(backups, { recursive: true })
+  for (const offset of [0, 1]) {
+    const d = new Date(Date.now() + offset * 86_400_000)
+    const p2 = (n: number) => String(n).padStart(2, '0')
+    const stamp = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}`
+    writeFileSync(join(backups, `raindown-${stamp}-000000.db`), '')
+  }
   const started = await runHub({ home, port, logger: quiet, secrets: { watch: false } })
   if (!started.ok) throw new Error(started.error.message)
   hub = started.data
@@ -445,7 +456,14 @@ async function deliveryFlow(id: string, web: Awaited<ReturnType<typeof browser>>
   const again = await report({}, first.file)
   expect(again.exit).toBe(0)
   expect(again.doc.data.seq).toBeNull()
-  expect(again.doc.data.submission).toMatchObject({ duplicate: true, submission_id: s1 })
+  expect(again.doc.data.submission).toMatchObject({
+    duplicate: true,
+    submission_id: s1,
+    claim_id: claimId,
+    state: 'returned',
+    status: 'running',
+    decision: { by: 'user', text: REASON },
+  })
   expect(
     store()
       .taskSubmissions(id)
@@ -474,6 +492,9 @@ async function deliveryFlow(id: string, web: Awaited<ReturnType<typeof browser>>
   const accepted = await web.submit(taskPage, `/ui/tasks/${id}/accept`)
   expect(accepted.posted).toBe(303)
   expect(accepted.url.pathname).toBe(`/ui/tasks/${id}`)
+  expect(accepted.status).toBe(200)
+  expect(accepted.html).toContain('本人确认')
+  expect(accepted.html).toContain('data-status="done"')
   expect(status(id)).toBe('done')
   const decision = store()
     .taskEvents(id)
@@ -483,8 +504,8 @@ async function deliveryFlow(id: string, web: Awaited<ReturnType<typeof browser>>
     payload: { submission_id: s2, self_confirmed: true },
   })
   const shown = (await human('task', 'show', id)).stdout
-  for (const s of [GOAL, OUTPUT, REASON, '本人确认']) expect(shown).toContain(s)
-  return { claimId, s1, s2 }
+  for (const s of [GOAL, QUESTION, OUTPUT, REASON, '本人确认']) expect(shown).toContain(s)
+  return { claimId, s1, s2, files: [first.file, second.file] as const }
 }
 
 // ---------- 8.1 ----------
@@ -568,6 +589,50 @@ async function record(ids: string[]) {
   return out
 }
 
+/**
+ * 交单人用命令行原样重交主流程里的两份文件取回执：都不写事件、序号为空、是重复，
+ * 原领取与提交编号；一份已退回并带原因，一份已签收且本人确认。返回两份完整回执。
+ */
+async function resubmitted(
+  id: string,
+  flow: Awaited<ReturnType<typeof deliveryFlow>>,
+): Promise<Json[]> {
+  const seq = lastSeq()
+  const out: Json[] = []
+  for (const file of flow.files) {
+    const r = await report({}, file)
+    expect(r.exit).toBe(0)
+    expect(r.doc.data.seq).toBeNull()
+    out.push(r.doc.data.submission)
+  }
+  const [returned, accepted] = out as [Json, Json]
+  expect(returned).toMatchObject({
+    task_id: id,
+    claim_id: flow.claimId,
+    submission_id: flow.s1,
+    duplicate: true,
+    status: 'done',
+    state: 'returned',
+    decision: { by: 'user', text: REASON },
+  })
+  expect(accepted).toMatchObject({
+    task_id: id,
+    claim_id: flow.claimId,
+    submission_id: flow.s2,
+    duplicate: true,
+    status: 'done',
+    state: 'accepted',
+    decision: { by: 'user', self_confirmed: true },
+  })
+  for (const r of out) {
+    expect(r.checks.length).toBeGreaterThan(0)
+    expect(typeof r.decision.at).toBe('string')
+  }
+  expect(lastSeq()).toBe(seq)
+  expect(status(id)).toBe('done')
+  return out
+}
+
 describe('8.3 混合账本、重启与重建', () => {
   test('交付任务与 fake 托管任务同在一个中枢：节点只跑托管；重启、在线重建后两种任务不变，建任务重试返回原任务', async () => {
     await freshHome()
@@ -614,8 +679,9 @@ describe('8.3 混合账本、重启与重建', () => {
       expect(store().activeLease(id)).toBeNull()
     }
 
-    // 同一个账本里走完交付主流程。
-    await deliveryFlow(delivery, web)
+    // 同一个账本里走完交付主流程；签收后原样重交两份文件取回执作基线。
+    const flow = await deliveryFlow(delivery, web)
+    const receipts = await resubmitted(delivery, flow)
 
     const ids = [delivery, managed, webTask]
     const before = await record(ids)
@@ -626,6 +692,7 @@ describe('8.3 混合账本、重启与重建', () => {
     await stopHub()
     await startHub(port)
     expect(await record(ids)).toEqual(before)
+    expect(await resubmitted(delivery, flow)).toEqual(receipts)
 
     // 在线重建：事件派生的列逐表一致（软状态列除外），show 也不变。
     const projections = store().snapshot({ includeSoft: false })
@@ -635,6 +702,7 @@ describe('8.3 混合账本、重启与重建', () => {
     expect(rebuilt.doc.data.events_replayed).toBeGreaterThanOrEqual(seq)
     expect(store().snapshot({ includeSoft: false })).toEqual(projections)
     expect(await record(ids)).toEqual(before)
+    expect(await resubmitted(delivery, flow)).toEqual(receipts)
 
     // 两个入口的建任务重试仍返回原任务，不新建。
     const count = store().listTasks({ limit: -1 }).length
@@ -793,28 +861,41 @@ describe('非本人身份在三种入口都不能签收、退回', () => {
     // 命令行：降级身份（环境变量、--actor）、派工令牌文件、唤醒令牌文件。
     const dispatchFile = tempFile('dispatch.token', dispatch)
     const wakeFile = tempFile('wake.token', wake)
-    const cliCases: [string, Record<string, string>, string[]][] = [
-      ['RAINDOWN_ACTOR=claude', { RAINDOWN_ACTOR: 'claude' }, []],
-      ['--actor codex', {}, ['--actor', 'codex']],
-      ['派工令牌', { RAINDOWN_LEASE_TOKEN_FILE: dispatchFile, RAINDOWN_HUB_URL: hubUrl() }, []],
-      ['唤醒令牌', { RAINDOWN_HUB_TOKEN_FILE: wakeFile }, []],
+    const cliCases: [string, Record<string, string>, string[], string][] = [
+      ['RAINDOWN_ACTOR=claude', { RAINDOWN_ACTOR: 'claude' }, [], 'user_only'],
+      ['--actor codex', {}, ['--actor', 'codex'], 'user_only'],
+      [
+        '派工令牌',
+        { RAINDOWN_LEASE_TOKEN_FILE: dispatchFile, RAINDOWN_HUB_URL: hubUrl() },
+        [],
+        'actor_mismatch',
+      ],
+      ['唤醒令牌', { RAINDOWN_HUB_TOKEN_FILE: wakeFile }, [], 'actor_mismatch'],
     ]
-    for (const [name, env, extra] of cliCases) {
+    for (const [name, env, extra, code] of cliCases) {
       for (const args of decide) {
         const r = await withEnv(env, () => cli(...args, ...extra))
-        expect({ name, exit: r.exit, ok: r.doc.ok }).toEqual({ name, exit: 1, ok: false })
-        expect(['user_only', 'actor_mismatch', 'unauthorized']).toContain(r.doc.error.code)
+        expect({ name, exit: r.exit, ok: r.doc.ok, code: r.doc.error?.code }).toEqual({
+          name,
+          exit: 1,
+          ok: false,
+          code,
+        })
         unchanged()
       }
     }
 
     // 接口：user token 带降级的身份头、派工令牌、唤醒令牌。
-    const apiCases: [string, Record<string, string>][] = [
-      ['身份头', { Authorization: `Bearer ${userToken}`, 'X-Raindown-Actor': 'claude' }],
-      ['派工令牌', { Authorization: `Bearer ${dispatch}` }],
-      ['唤醒令牌', { Authorization: `Bearer ${wake}` }],
+    const apiCases: [string, Record<string, string>, string][] = [
+      [
+        '身份头',
+        { Authorization: `Bearer ${userToken}`, 'X-Raindown-Actor': 'claude' },
+        'user_only',
+      ],
+      ['派工令牌', { Authorization: `Bearer ${dispatch}` }, 'forbidden'],
+      ['唤醒令牌', { Authorization: `Bearer ${wake}` }, 'user_only'],
     ]
-    for (const [name, headers] of apiCases) {
+    for (const [name, headers, code] of apiCases) {
       for (const [path, body] of [
         [`/v1/tasks/${id}/accept`, { submission_id: sid }],
         [`/v1/tasks/${id}/return`, { submission_id: sid, reason: REASON }],
@@ -825,8 +906,13 @@ describe('非本人身份在三种入口都不能签收、退回', () => {
           body: JSON.stringify(body),
         })
         const doc = (await res.json()) as Json
-        expect({ name, path, ok: doc.ok }).toEqual({ name, path, ok: false })
-        expect([401, 403, 404]).toContain(res.status)
+        expect({ name, path, status: res.status, ok: doc.ok, code: doc.error?.code }).toEqual({
+          name,
+          path,
+          status: 403,
+          ok: false,
+          code,
+        })
         unchanged()
       }
     }
@@ -848,7 +934,10 @@ describe('非本人身份在三种入口都不能签收、退回', () => {
         })
         const html = await res.text()
         expect({ name, path, status: res.status }).toEqual({ name, path, status: 401 })
+        // 登录提示页不带任务内容：原样的和转义后的目标都不出现。
         expect(html).not.toContain(GOAL.slice(0, 8))
+        expect(html).not.toContain(escaped(GOAL).slice(0, 12))
+        expect(html).not.toContain('整理反馈')
         unchanged()
       }
     }
@@ -899,9 +988,11 @@ describe('8.6 旧数据目录', () => {
     expect(out.stderr).toContain('raindown.db')
     expect(out.stderr).toContain('raindown.db-wal')
     expect(out.stderr).toContain('RAINDOWN_HOME')
+    expect(out.stderr).toContain('请换一个新的数据目录')
     const json = await cli('hub', 'start')
     expect(json.exit).toBe(1)
     expect(json.doc.error.code).toBe(LEDGER_INCOMPATIBLE)
+    expect(json.doc.error.details.files).toEqual(['raindown.db', 'raindown.db-wal'])
     const paths = raindownPaths(home)
     expect(existsSync(paths.hubToken)).toBe(false)
     expect(existsSync(hubTokensPath(home))).toBe(false)
@@ -927,8 +1018,7 @@ describe('8.6 旧数据目录', () => {
     await expectRejected()
     const after = snapshotTree(home)
     const added = Object.keys(after).filter((k) => !(k in before))
-    expect(added.every((k) => k.startsWith('state/hub.lock'))).toBe(true)
-    expect(added.length).toBeGreaterThan(0)
+    expect(added).toEqual(['state/hub.lock'])
     for (const k of added) delete after[k]
     expect(after).toEqual(before)
     expect(
