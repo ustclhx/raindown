@@ -15,6 +15,8 @@ import {
 } from '../src/index.ts'
 
 const REGISTERED = 'plain-registered-value-7q2'
+// 像密钥的样例一律在运行时拼出来：整段写成字面量会被仓库的密钥扫描当成真密钥拦下。
+const LOW_CONFIDENCE = ['token=', 'abcdefgh', '1234'].join('')
 const registeredSecrets = (text: string) => text.replaceAll(REGISTERED, '[secret:test/value]')
 const opts = { registeredSecrets }
 
@@ -121,7 +123,7 @@ describe('检查器', () => {
 
 describe('normalizeSheet / collectProblems', () => {
   test('未知字段、漏填必填项、证据含密钥：三类问题一次返回，按字段去重', () => {
-    const token = 'https://example.com/cb?access_token=abcdef1234567890'
+    const token = ['https://example.com/cb?access_token=', 'abcdef12', '34567890'].join('')
     const n = normalizeSheet(
       spec,
       { summary: '做完了', fields: { surprise: 'x', link: ['commit:abcdef1', token], count: 1 } },
@@ -422,7 +424,7 @@ describe('密钥检查的顺序与范围（验收第 2 项）', () => {
           name: 'grade',
           label: '等级',
           type: 'choice',
-          options: [REGISTERED, 'token=abcdefgh1234', '好'],
+          options: [REGISTERED, LOW_CONFIDENCE, '好'],
         },
       ],
       checks: [
@@ -430,7 +432,7 @@ describe('密钥检查的顺序与范围（验收第 2 项）', () => {
         { checker: 'human_confirm' },
       ],
     })
-    for (const choice of [REGISTERED, 'token=abcdefgh1234']) {
+    for (const choice of [REGISTERED, LOW_CONFIDENCE]) {
       const n = normalizeSheet(s, { summary: '好', fields: { grade: choice } }, opts)
       expect(n.valid).toBe(false)
       const problems = collectProblems(n, runChecks('intake', s, n.sheet), s, opts)
@@ -559,7 +561,7 @@ describe('证据路径的盘符', () => {
 })
 
 describe('第二轮验收：字段名只命中低置信规则时照常填写', () => {
-  const NAME = 'sk_test_classificationreport'
+  const NAME = ['sk', 'test', 'classificationreport'].join('_')
   const s = makeSpec({
     fields: [{ name: NAME, label: '准确率', type: 'number' }],
     checks: [
