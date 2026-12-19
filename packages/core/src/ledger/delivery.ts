@@ -74,6 +74,8 @@ const COMMIT_RE = /^[0-9a-fA-F]{7,64}$/
 // 控制字符（含换行、制表）不能出现在路径里。
 // biome-ignore lint/suspicious/noControlCharactersInRegex: 正是要拒绝控制字符
 const CONTROL_RE = /[\u0000-\u001f\u007f]/
+/** Windows 的绝对路径：`C:\…`、`C:/…`、`\\server\…`、`\…`；`a:b`、`C:notes` 这类不算。 */
+const WINDOWS_ABSOLUTE_RE = /^(?:[A-Za-z]:[\\/]|\\)/
 
 export type EvidenceRef = { kind: EvidenceKind; ref: string }
 
@@ -82,6 +84,7 @@ export function evidenceRefProblem(kind: EvidenceKind, ref: string): string | nu
   switch (kind) {
     case 'url':
       if (ref.length > EVIDENCE_URL_MAX) return `网址不能超过 ${EVIDENCE_URL_MAX} 个字符`
+      if (CONTROL_RE.test(ref)) return '网址不能包含换行等控制字符'
       return URL_RE.test(ref) && URL.canParse(ref) ? null : '网址应以 http:// 或 https:// 开头'
     case 'commit':
       return COMMIT_RE.test(ref) ? null : '提交编号应为 7–64 位十六进制'
@@ -89,6 +92,7 @@ export function evidenceRefProblem(kind: EvidenceKind, ref: string): string | nu
       if (ref.length === 0) return '路径不能为空'
       if (ref.length > EVIDENCE_PATH_MAX) return `路径不能超过 ${EVIDENCE_PATH_MAX} 个字符`
       if (ref.startsWith('/')) return '路径应为相对路径，不能以 / 开头'
+      if (WINDOWS_ABSOLUTE_RE.test(ref)) return '路径应为相对路径，不能以盘符或 \\ 开头'
       if (ref.includes('..')) return '路径不能包含 ..'
       if (CONTROL_RE.test(ref)) return '路径不能包含换行等控制字符'
       return null
