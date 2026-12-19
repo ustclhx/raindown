@@ -214,12 +214,20 @@ export async function bench(
     events: (id) => ledger.taskEvents(id),
     types: (id) => ledger.taskEvents(id).map((e) => e.type),
     async until(id, pred, maxMs = 3_600_000) {
-      for (let waited = 0; ; waited += 1000) {
+      for (let waited = 0; waited < maxMs; waited += 1000) {
         const t = b.task(id)
         if (pred(t)) return t
-        if (waited >= maxMs) {
+        await clock.advance(1000)
+      }
+      // 虚拟时间在几十毫秒内就能走完，而被测代码里真实的文件和子进程操作在负载高的机器上
+      // 可能还没做完（主分支流水线上出现过）。虚拟时间用完后再给最多 5 秒真实时间，期间继续拨动时钟。
+      for (const start = performance.now(); ; ) {
+        const t = b.task(id)
+        if (pred(t)) return t
+        if (performance.now() - start >= 5000) {
           throw new Error(`等待超时：${t.status} ${b.types(id).join(',')}`)
         }
+        await new Promise<void>((r) => setTimeout(r, 10))
         await clock.advance(1000)
       }
     },
