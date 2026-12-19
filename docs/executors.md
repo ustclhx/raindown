@@ -174,7 +174,7 @@ codex-orca 在 `gh pr list` 等查询中改在登记仓库目录执行，worktre
 任务绑定的 MCP 只列出六个工具（`taskBindingAllows`，`packages/core/src/ops/binding.ts`）：`raindown_report`、`task_show`、`event_get`、
 `kb_search`、`kb_get`、`kb_query`。`task_show` 与 `raindown_report` 只能针对本任务；`event_get` 由中枢限制为本任务、同 workspace 的事件，
 以及直通给本任务的 PR 事件，越界与不存在都返回 `not_found`。observe 判断、未执行的自主动作与 `inbox.*` 事件对 worker 不可见。
-没有 `task_create_managed`、`task_reply`、知识写入或其他写类工具；未绑定的 CLI 会话和 supervisor 唤醒会话沿用各自的工具清单，不列出 `raindown_report`。
+没有 `task_create_managed`、`task_create`、`task_claim`、`task_reply`、知识写入或其他写类工具；未绑定的 CLI 会话和 supervisor 唤醒会话沿用各自的工具清单，不列出 `raindown_report`。
 工具全名带 `mcp__raindown__` 前缀。
 
 审批：Codex 的 Raindown 服务器设 `default_tools_approval_mode = "approve"`，整体免审批；claude-sdk 的 worker 会话自动放行
@@ -454,7 +454,7 @@ creatable_by:
   任何非 user 身份都可以拆出审查、分诊子任务。
 - 本机 AI 的身份由执行器设置的 `RAINDOWN_ACTOR=<角色名>` 声明（受管 MCP 同样以 `--actor <角色名>` 启动）：reviewer 执行器的身份是 `reviewer`，不是 `node:*`。
   要只放开某个执行器，写它的角色名，例如 `creatable_by: [reviewer]`。
-  任务绑定的 MCP 不提供 `task_create_managed`（见上文「派工令牌与任务绑定工具」），worker 不能经受管 MCP 建任务；
+  任务绑定的 MCP 不提供 `task_create_managed` 与 `task_create`（见上文「派工令牌与任务绑定工具」），worker 不能经受管 MCP 建任务；
   `creatable_by` 约束的是 supervisor，以及经 CLI 或未绑定 MCP 声明 AI 身份的调用方。
 - 节点 token 和 remote token 在本机端口都不能创建任务（`scope_denied`、`remote_not_allowed`），`*` 不会放开它们。
 - `raindown init` 不覆盖已有角色文件，升级前创建的 reviewer、triage 没有这个字段（只有 user 能创建），
@@ -656,13 +656,13 @@ SDK 0.3.310（随包 Claude Code 2.1.310）的本地 `sdk.d.ts` 将两组工具�
 
 执行器自动注入任务绑定的 `raindown mcp --actor reviewer --task <id>`（其他角色用各自名字），工具清单与放行规则见上文
 「派工令牌与任务绑定工具」：worker 会话只有 `raindown_report`、`task_show`、`event_get`、`kb_search`、`kb_get`、`kb_query`，
-没有知识写入、`task_create_managed`、`task_cancel`、`task_reply` 等写类工具。
+没有知识写入、`task_create_managed`、`task_create`、`task_claim`、`task_cancel`、`task_reply` 等写类工具。
 
 supervisor 唤醒会话使用唤醒绑定，自动放行的 Raindown 工具为 `kb_search`、`kb_get`、`kb_query`、`kb_journal`、`capture`、`kb_propose`、
 `ws_brief`、`brief_update`、`task_list`、`task_show`、`event_get`，以及 supervisor 专用的 `ask_user`、`task_propose`、`decision_review`、
-`patrol_report`、`task_respond`；`task_create_managed`、`pr_merge_request` 仍走策略。这些写入受 AI 写入边界限制，提交提案不等于接受提案；
+`patrol_report`、`task_respond`；`task_create_managed`、`pr_merge_request` 仍走策略，建交付任务的 `task_create` 与领取的 `task_claim` 也不自动放行（本期中枢只接受使用者本人，见 [delivery-tasks.md](delivery-tasks.md)）。角色文件里旧的 `mcp__raindown__task_create` 允许项（含带参数的写法）不再生效：这个名字现在指交付任务，执行器组装允许名单时会去掉它，也不转给托管工具；需要免询问建托管任务的，改写成 `mcp__raindown__task_create_managed`。这些写入受 AI 写入边界限制，提交提案不等于接受提案；
 `brief_update` 只写 supervisor 自己的简报笔记，身份、workspace 与 `base_hash` 由中枢核对。不要用宽泛的 allowedTools 绕过这层审批。
-只给本人的操作（`task_reply`、`task_unsubscribe`、`kb_proposals_accept`、`kb_proposals_reject`、`resource_transfer`）不出现在任何 MCP 会话里，按名调用返回 `unknown_tool`，只能由本人在命令行执行：AI 不能代替用户批准自己。
+只给本人的操作（`task_accept`、`task_return`、`task_reply`、`task_unsubscribe`、`kb_proposals_accept`、`kb_proposals_reject`、`resource_transfer`）不出现在任何 MCP 会话里，按名调用返回 `unknown_tool`，只能由本人执行（命令行；签收、退回与回复也可以在网页上）：AI 不能代替用户批准自己。
 
 ### pr-reviewer：审查准备与结构化输出（add-m1-supervisor D10）
 

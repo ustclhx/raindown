@@ -1,0 +1,435 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { raindownPaths } from '@raindown/core'
+import { type LedgerStore, openLedger, type RunningHub, runHub } from '@raindown/hub'
+import { callJson, connect, initTempHome } from '../../mcp/test/helpers.ts'
+import { commands } from '../src/commands/index.ts'
+import { runCli } from '../src/run.ts'
+import { useIsolatedEnv } from './isolated-env.ts'
+
+// 清空并还原派工环境（身份、中枢地址、令牌），测试只用临时数据目录和临时中枢。
+useIsolatedEnv()
+
+/**
+ * 交付任务经命令行与 MCP 的联测（add-delivery-tasks 第 5B 节）：真实中枢（临时数据目录、临时端口）、
+ * 真实命令行入口与真实 MCP 服务。命令行默认身份是使用者本人；MCP 会话用 agent 身份，
+ * 中枢按身份拒绝（本期交付任务只有本人能建、领、交、签）。
+ */
+
+const WS = 'ws/product-res'
+
+/** 要求两项都填的约定，带观察期（本版本只记录、不生效）。 */
+const TWO_FIELDS_YAML = `title: 两项必填
+fields:
+  - name: output
+    label: 产出在哪
+    type: text
+  - name: link
+    label: 链接
+    type: text
+checks:
+  - checker: required_fields
+    params:
+      fields: [output, link]
+  - checker: human_confirm
+observation:
+  days: 7
+`
+
+/** 疑似密钥的证据网址：运行时拼出来，避免密钥扫描误报。 */
+const tokenUrl = () =>
+  `https://example.com/report?${['access', 'token'].join('_')}=${'Zx9'.repeat(12)}`
+
+// biome-ignore lint/suspicious/noExplicitAny: 命令行 JSON 输出的形状随命令而变，测试里逐层读取并断言
+type Doc = { ok: boolean; data?: any; error?: { code: string; message: string; details?: any } }
+
+let home: string
+let hub: RunningHub | undefined
+let ledger: LedgerStore | undefined
+let savedHome: string | undefined
+const temp: string[] = []
+
+beforeEach(async () => {
+  home = await initTempHome('raindown-delivery-cli-')
+  await writeFile(join(home, 'config/deliverables/two.yaml'), TWO_FIELDS_YAML)
+  savedHome = process.env.RAINDOWN_HOME
+  process.env.RAINDOWN_HOME = home
+  const started = await runHub({
+    home,
+    port: 0,
+    logger: { info() {}, warn() {}, error() {} } as never,
+  })
+  if (!started.ok) throw new Error(started.error.message)
+  hub = started.data
+  await writeFile(raindownPaths(home).hubConfig, `port: ${hub.port}\n`)
+  ledger = await openLedger(raindownPaths(home).ledgerDb)
+})
+afterEach(async () => {
+  ledger?.close()
+  ledger = undefined
+  await hub?.stop()
+  hub = undefined
+  if (savedHome === undefined) delete process.env.RAINDOWN_HOME
+  else process.env.RAINDOWN_HOME = savedHome
+  rmSync(join(home, '..'), { recursive: true, force: true })
+  for (const dir of temp.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+const store = () => ledger as LedgerStore
+const lastSeq = () => store().latestEvent()?.seq ?? 0
+const status = (id: string) => store().getTask(id)?.status
+
+/** 以 `--json` 运行命令行，返回退出码与 JSON 文档。 */
+async function cli(...args: string[]): Promise<{ exit: number; doc: Doc; stderr: string }> {
+  const out = await runCli([...args, '--json'], commands)
+  return { exit: out.exitCode, doc: JSON.parse(out.stdout), stderr: out.stderr }
+}
+/** 给人看的输出。 */
+const human = (...args: string[]) => runCli(args, commands)
+
+async function newTask(goal = '整理周报', ...extra: string[]): Promise<string> {
+  const r = await cli('task', 'new', goal, '--workspace', WS, ...extra)
+  expect(r.exit).toBe(0)
+  return r.doc.data.task.id
+}
+async function claim(id: string): Promise<string> {
+  const r = await cli('task', 'claim', id)
+  expect(r.exit).toBe(0)
+  return r.doc.data.claim.claim_id
+}
+/** 把上报内容写成文件，经 `raindown report --file` 交上去。 */
+function reportFile(body: Record<string, unknown>): string {
+  const dir = mkdtempSync(join(tmpdir(), 'raindown-report-'))
+  temp.push(dir)
+  const file = join(dir, 'result.json')
+  writeFileSync(file, JSON.stringify(body))
+  return file
+}
+const report = (body: Record<string, unknown>) => cli('report', '--file', reportFile(body))
+const ready = (id: string, claimId: string, over: Record<string, unknown> = {}) => ({
+  id,
+  claim_id: claimId,
+  status: 'ready',
+  summary: '周报整理好了',
+  fields: { output: 'docs/weekly.md', evidence: ['commit:abc1234'] },
+  ...over,
+})
+async function submitted(id: string, claimId: string, over: Record<string, unknown> = {}) {
+  const r = await report(ready(id, claimId, over))
+  expect(r.exit).toBe(0)
+  return r.doc.data.submission.submission_id as string
+}
+
+describe('建任务与领取', () => {
+  test('使用者建任务、领取；agent 能看到工具但建、领、取消都得 user_only，不写事件', async () => {
+    const out = await human('task', 'new', '整理', '本周', '周报', '--workspace', WS)
+    expect(out.exitCode).toBe(0)
+    expect(out.stdout).toContain('已建好交付任务')
+    expect(out.stdout).toContain('目标：整理 本周 周报')
+    expect(out.stdout).toContain('交付约定：通用交付（general）')
+    const id = store().listTasks({ limit: -1 })[0]?.id as string
+    expect(out.stdout).toContain(`raindown task claim ${id}`)
+    expect(store().getTask(id)).toMatchObject({
+      status: 'queued',
+      created_by: 'user',
+      contract: { kind: 'delivery', owner: 'user', deliverable: 'general' },
+    })
+
+    // agent 建任务：claude 会话能看到 task_create，调用得 user_only，没有新事件、没有新任务。
+    const claude = await connect({ actor: 'claude', home })
+    const codex = await connect({ actor: 'codex', home })
+    try {
+      expect((await claude.listTools()).tools.map((t) => t.name)).toEqual(
+        expect.arrayContaining(['task_create', 'task_claim', 'task_create_managed']),
+      )
+      let seq = lastSeq()
+      const made = await callJson(claude, 'task_create', { goal: 'agent 建的', workspace: WS })
+      expect(made.doc).toMatchObject({ ok: false, error: { code: 'user_only' } })
+      expect(lastSeq()).toBe(seq)
+      expect(store().listTasks({ limit: -1 })).toHaveLength(1)
+
+      // agent 领取：codex 会话 task_claim 得 user_only，任务仍待领。
+      const taken = await callJson(codex, 'task_claim', { id })
+      expect(taken.doc).toMatchObject({ ok: false, error: { code: 'user_only' } })
+      expect(status(id)).toBe('queued')
+      expect(lastSeq()).toBe(seq)
+
+      // 使用者领取。
+      const claimed = await human('task', 'claim', id)
+      expect(claimed.exitCode).toBe(0)
+      expect(claimed.stdout).toContain('已领取')
+      const active = store().activeClaim(id)
+      expect(active).toMatchObject({ claimant: 'user', state: 'active' })
+      expect(claimed.stdout).toContain(`领取编号：${active?.claim_id}`)
+      expect(status(id)).toBe('running')
+      // 再领一次：返回现有领取，不写事件。
+      seq = lastSeq()
+      const again = await cli('task', 'claim', id)
+      expect(again.doc.data).toMatchObject({
+        claimed: false,
+        claim: { claim_id: active?.claim_id },
+      })
+      expect(lastSeq()).toBe(seq)
+
+      // agent 取消交付任务：user_only，任务照旧进行。
+      const cancelled = await callJson(claude, 'task_cancel', { id })
+      expect(cancelled.doc).toMatchObject({ ok: false, error: { code: 'user_only' } })
+      expect(status(id)).toBe('running')
+      expect(lastSeq()).toBe(seq)
+    } finally {
+      await claude.close()
+      await codex.close()
+    }
+  }, 30_000)
+})
+
+describe('交结果单', () => {
+  test('缺两项：退出码 1，逐行列出两个问题，状态不变；--json 有结构化问题', async () => {
+    const id = await newTask('两项都要填', '--deliverable', 'two')
+    const claimId = await claim(id)
+    const seq = lastSeq()
+    const body = { id, claim_id: claimId, status: 'ready', summary: '交了', fields: {} }
+    const out = await human('report', '--file', reportFile(body))
+    expect(out.exitCode).toBe(1)
+    const lines = out.stderr.trim().split('\n')
+    expect(lines[0]).toContain('error[submission_rejected]')
+    expect(lines[0]).toContain('结果单有 2 个问题')
+    expect(lines.slice(1)).toEqual([
+      expect.stringMatching(/^output：.*产出在哪/),
+      expect.stringMatching(/^link：.*链接/),
+    ])
+    const json = await report(body)
+    expect(json.exit).toBe(1)
+    expect(json.doc.error?.code).toBe('submission_rejected')
+    expect(
+      json.doc.error?.details.problems.map((p: { field: string; code: string }) => [
+        p.field,
+        p.code,
+      ]),
+    ).toEqual([
+      ['output', 'missing'],
+      ['link', 'missing'],
+    ])
+    expect(status(id)).toBe('running')
+    expect(lastSeq()).toBe(seq)
+  }, 30_000)
+
+  test('一单多种问题：未知字段、漏填、证据含密钥一次列全，键与已退回的提交相同也不返回旧回执', async () => {
+    const id = await newTask()
+    const claimId = await claim(id)
+    const old = await submitted(id, claimId, { idempotency_key: 'k1' })
+    expect((await cli('task', 'return', id, '缺截图', '--submission-id', old)).exit).toBe(0)
+    const seq = lastSeq()
+    const bad = ready(id, claimId, {
+      idempotency_key: 'k1',
+      fields: { extra: '多出来的', evidence: [tokenUrl()] },
+    })
+    const out = await human('report', '--file', reportFile(bad))
+    expect(out.exitCode).toBe(1)
+    const lines = out.stderr.trim().split('\n').slice(1)
+    expect(lines.map((line) => line.split('：')[0]).sort()).toEqual(['evidence', 'extra', 'output'])
+    expect(out.stderr).not.toContain(old)
+    expect(out.stderr).not.toContain('Zx9Zx9')
+    expect(out.stdout).toBe('')
+    expect(status(id)).toBe('running')
+    expect(lastSeq()).toBe(seq)
+  }, 30_000)
+
+  test('交付重复提交的响应：同一份结果单交两次都成功退出，第二次序号为空、提交编号相同', async () => {
+    const id = await newTask()
+    const claimId = await claim(id)
+    const file = reportFile(ready(id, claimId, { idempotency_key: 'net' }))
+    const first = await cli('report', '--file', file)
+    const second = await cli('report', '--file', file)
+    expect([first.exit, second.exit]).toEqual([0, 0])
+    expect(first.doc.data.seq).toBeGreaterThan(0)
+    expect(first.doc.data.submission).toMatchObject({ duplicate: false, status: 'verifying' })
+    expect(second.doc.data.seq).toBeNull()
+    expect(second.doc.data.submission).toMatchObject({
+      duplicate: true,
+      submission_id: first.doc.data.submission.submission_id,
+    })
+    // 交付请求体不含 id：任务由文件里的 id 放进路径。
+    const text = await human('report', '--file', file)
+    expect(text.exitCode).toBe(0)
+    expect(text.stdout).toContain('之前已经交过')
+    expect(store().taskSubmissions(id)).toHaveLength(1)
+  }, 30_000)
+})
+
+describe('提问与回答', () => {
+  test('提问后经 task reply 回答：输出"回复已送达，任务继续进行"，回到 running、不重排，show 看得到问答', async () => {
+    const id = await newTask()
+    const claimId = await claim(id)
+    const asked = await report({
+      id,
+      claim_id: claimId,
+      status: 'question',
+      summary: '标题拿不准',
+      question: '标题用哪个',
+      options: [
+        { label: 'A', description: '本周进展' },
+        { label: 'B', description: '周报' },
+      ],
+      recommended: 'A',
+    })
+    expect(asked.exit).toBe(0)
+    expect(store().getTask(id)?.blocked?.reason).toBe('question')
+    const out = await human('task', 'reply', id, 'A')
+    expect(out.exitCode).toBe(0)
+    expect(out.stdout).toContain('回复已送达，任务继续进行')
+    expect(out.stdout).not.toContain('重新排队')
+    expect(status(id)).toBe('running')
+    expect(store().activeClaim(id)?.claim_id).toBe(claimId)
+    const types = store()
+      .taskEvents(id)
+      .map((e) => e.type)
+    expect(types).not.toContain('task.requeued')
+    expect(types).not.toContain('task.requeued_with_reply')
+    const shown = await human('task', 'show', id)
+    expect(shown.stdout).toContain('问题与回答：')
+    expect(shown.stdout).toContain('提问')
+    expect(shown.stdout).toContain('标题用哪个')
+    expect(shown.stdout).toContain('A（推荐）：本周进展')
+    expect(shown.stdout).toMatch(/- 回答（user，[^）]+）：A/)
+  }, 30_000)
+})
+
+describe('签收与退回', () => {
+  test('退回再补交再签收，自己交自己签：show 列出两份结果单、检查、退回人与签收人，注明本人确认', async () => {
+    const id = await newTask()
+    const claimId = await claim(id)
+    const first = await submitted(id, claimId)
+    expect(status(id)).toBe('verifying')
+    const returned = await human('task', 'return', id, '缺少', '截图', '--submission-id', first)
+    expect(returned.exitCode).toBe(0)
+    expect(returned.stdout).toContain(`已退回结果单 ${first}`)
+    expect(status(id)).toBe('running')
+    const second = await submitted(id, claimId, { summary: '补上了截图' })
+    expect(status(id)).toBe('verifying')
+    // 对着旧编号签收：stale_submission，第二份仍待验收。
+    const seq = lastSeq()
+    const stale = await cli('task', 'accept', id, '--submission-id', first)
+    expect(stale.doc.error?.code).toBe('stale_submission')
+    expect(lastSeq()).toBe(seq)
+    const accepted = await human('task', 'accept', id, '--submission-id', second, '--note', '可以')
+    expect(accepted.exitCode).toBe(0)
+    expect(accepted.stdout).toContain('已签收')
+    expect(accepted.stdout).toContain('本人确认')
+    expect(status(id)).toBe('done')
+
+    const json = await cli('task', 'show', id)
+    expect(json.doc.data.delivery.submissions).toMatchObject([
+      {
+        submission_id: first,
+        state: 'returned',
+        decision: { by: 'user', text: '缺少 截图' },
+      },
+      {
+        submission_id: second,
+        state: 'accepted',
+        decision: { by: 'user', self_confirmed: true, text: '可以' },
+      },
+    ])
+    const shown = (await human('task', 'show', id)).stdout
+    for (const text of [
+      '种类：交付',
+      '交付约定：通用交付（general，版本',
+      `第 1 份 ${first}：已退回`,
+      '退回：user',
+      '原因：缺少 截图',
+      `第 2 份 ${second}：已签收`,
+      '签收：user',
+      '本人确认',
+      '备注：可以',
+      '产出在哪：docs/weekly.md',
+      '证据线索：commit:abc1234',
+      '必填项：通过',
+      '人工确认：需要人看 — 对照任务目标，看一眼产出是否符合',
+    ]) {
+      expect(shown).toContain(text)
+    }
+    // 交付任务没有派工：不显示空的派工表。
+    expect(shown).not.toContain('派工：')
+  }, 30_000)
+
+  test('退回不写原因、不带提交编号：用法错误退出码 2，任务仍 verifying，不写事件', async () => {
+    const id = await newTask()
+    const claimId = await claim(id)
+    const sid = await submitted(id, claimId)
+    const seq = lastSeq()
+    for (const args of [
+      ['task', 'return', id, '--submission-id', sid],
+      ['task', 'return', id, '   ', '--submission-id', sid],
+      ['task', 'return', id, '缺少截图'],
+      ['task', 'accept', id],
+    ]) {
+      const r = await cli(...args)
+      expect(r.exit).toBe(2)
+      expect(r.doc.error?.code).toBe('invalid_arguments')
+    }
+    expect(status(id)).toBe('verifying')
+    expect(lastSeq()).toBe(seq)
+    // 提交编号格式不对也是用法错误。
+    expect((await cli('task', 'accept', id, '--submission-id', 'nope')).exit).toBe(2)
+    expect(status(id)).toBe('verifying')
+  }, 30_000)
+})
+
+describe('失败、重试与重新领取', () => {
+  test('交付任务没有派工：领、失败、重试、再领后 show 列出两条领取，没有派工表，attempt 不变', async () => {
+    const id = await newTask()
+    const firstClaim = await claim(id)
+    const failed = await report({
+      id,
+      claim_id: firstClaim,
+      status: 'failed',
+      summary: '做不了',
+      reason: '资料缺失',
+    })
+    expect(failed.exit).toBe(0)
+    expect(status(id)).toBe('failed')
+    const retried = await cli('task', 'retry', id)
+    expect(retried.exit).toBe(0)
+    expect(status(id)).toBe('queued')
+    const secondClaim = await claim(id)
+    expect(secondClaim).not.toBe(firstClaim)
+    // 旧领取编号的上报一律 claim_inactive。
+    const late = await report(ready(id, firstClaim))
+    expect(late.doc.error?.code).toBe('claim_inactive')
+    // 命令行告诉人重新领取，不提示改内容。
+    const lateText = await human('report', '--file', reportFile(ready(id, firstClaim)))
+    expect(lateText.exitCode).toBe(1)
+    expect(lateText.stderr).toContain(`raindown task claim ${id}`)
+    expect(lateText.stderr).toContain('结果单内容不用改')
+
+    const json = await cli('task', 'show', id)
+    expect(json.doc.data.task.attempt).toBe(0)
+    expect(json.doc.data.attempts).toEqual([])
+    expect(json.doc.data.delivery.claims).toMatchObject([
+      { claim_id: firstClaim, state: 'ended', end_reason: 'failed' },
+      { claim_id: secondClaim, state: 'active' },
+    ])
+    const shown = (await human('task', 'show', id)).stdout
+    expect(shown).toContain(`${firstClaim}：user 领于`)
+    expect(shown).toContain('（任务失败）')
+    expect(shown).toContain(`${secondClaim}：user 领于`)
+    expect(shown).not.toContain('派工：')
+  }, 30_000)
+})
+
+describe('约定', () => {
+  test('带观察期的约定：task show 注明本版本不生效', async () => {
+    const id = await newTask('看观察期', '--deliverable', 'two')
+    const shown = (await human('task', 'show', id)).stdout
+    expect(shown).toContain('交付约定：两项必填（two，版本')
+    expect(shown).toContain('观察期：7 天（本版本不生效')
+    expect(shown).toContain('领取：还没有人领取')
+    expect(shown).toContain('结果单：还没有交')
+    const general = await newTask('通用约定')
+    expect((await human('task', 'show', general)).stdout).not.toContain('观察期')
+  }, 30_000)
+})

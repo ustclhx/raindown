@@ -21,8 +21,8 @@ import {
   deliveryReportRequest,
   fail,
   hideSecrets,
+  invalidArgumentsFailure,
   loadDeliverable,
-  managedContractBase,
   normalizeSheet,
   ok,
   type PinnedDeliverable,
@@ -187,61 +187,6 @@ const wrongKind = (id: string) =>
 
 type Issue = z.core.$ZodIssue
 
-/** 不认识的键里可以点名的：托管任务合同的字段名（固定词表，不是请求里的原文）。 */
-const PROTOCOL_FIELDS: ReadonlySet<string> = new Set(Object.keys(managedContractBase.shape))
-
-/**
- * 校验失败的说明（交付服务唯一的出口）：不回显请求里的值。
- * - 不认识的键只报个数，不写键名原文；
- * - 路径的每一段与说明都先用写账同一份登记值和 `hideSecrets` 处理，再拼总说明；
- * - 类型错误只写期望的类型，不写收到的值；schema 自定义的说明（例如"请把产出写进结果单字段 fields"）保留。
- */
-function issueFields(
-  issues: readonly Issue[],
-  data: unknown,
-  registered: RegisteredSecrets,
-  allowed: readonly string[],
-) {
-  const hide = (text: string) => hideSecrets(text, registered)
-  return issues.map((issue) => {
-    const field = issue.path.map((segment) => hide(String(segment))).join('.')
-    let detail: string
-    if (issue.code === 'unrecognized_keys') {
-      // 只点名协议里另有含义的字段（例如托管任务的 executor），其余只报个数。
-      const known = issue.keys.filter((k) => PROTOCOL_FIELDS.has(k))
-      const others = issue.keys.length - known.length
-      detail = [
-        ...(known.length > 0 ? [`${known.join('、')} 不是这里的字段`] : []),
-        ...(others > 0 ? [`另有 ${others} 个不认识的字段`] : []),
-      ]
-        .join('；')
-        .concat('，请删掉')
-        // 顶层写错时附上这个操作可以填写的字段名（来自请求 schema 的固定键），方便找到拼错的位置。
-        .concat(
-          issue.path.length === 0 && allowed.length > 0 ? `；可以填写：${allowed.join('、')}` : '',
-        )
-    } else if (issue.code === 'invalid_type' && valueAt(data, issue.path) === undefined) {
-      return { field, code: 'missing_field', message: `缺少必填字段 ${field}` }
-    } else if (issue.code === 'invalid_type' && issue.expected !== 'never') {
-      detail = `类型错误，应为 ${issue.expected}`
-    } else if (issue.code === 'invalid_value') {
-      detail = `取值无效，应为 ${issue.values.map((v) => JSON.stringify(v)).join(' | ')}`
-    } else {
-      detail = hide(issue.message)
-    }
-    return { field, code: 'invalid_field', message: field ? `${field}：${detail}` : detail }
-  })
-}
-
-function valueAt(data: unknown, path: readonly PropertyKey[]): unknown {
-  let node = data
-  for (const segment of path) {
-    if (node === null || typeof node !== 'object') return undefined
-    node = (node as Record<PropertyKey, unknown>)[segment]
-  }
-  return node
-}
-
 /** 把失败结果里的说明与详情中的字符串都用登记值和 `hideSecrets` 处理（服务所有失败返回前经过这里）。 */
 function hiddenFailure<T>(r: Result<T>, registered: RegisteredSecrets): Result<T> {
   if (r.ok) return r
@@ -309,15 +254,12 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     issues: readonly Issue[],
     data: unknown,
     allowed: readonly string[] = [],
-  ) => {
-    const fields = issueFields(issues, data, registeredSecrets, allowed)
-    return fail(
-      'usage',
-      'invalid_arguments',
-      `${what}不合法：${fields.map((f) => f.message).join('；')}`,
-      fields,
-    )
-  }
+  ) =>
+    // 与本地操作出口共用 core 的 invalidArgumentsFailure：不回显请求里的键和值，路径与说明经登记值处理。
+    invalidArgumentsFailure(what, issues, data, {
+      hide: (text) => hideSecrets(text, registeredSecrets),
+      allowed,
+    })
 
   /** 交付任务（存在且是交付种类）；不存在返回 not_found，托管返回 wrong_task_kind。 */
   const deliveryTask = (id: string): Result<DeliveryTaskView> => {

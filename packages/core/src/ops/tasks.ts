@@ -10,17 +10,20 @@ import {
   listTasksQuery,
   type ReplyTaskRequest,
   retryTaskRequest,
+  type ShowTaskData,
   showTaskQuery,
 } from '../ledger/protocol.ts'
 import { checkContractSecrets } from '../ledger/redact.ts'
 import { TASK_STAGE_LABELS } from '../ledger/stage.ts'
-import { RETRYABLE_BLOCKED_REASONS, type TaskView } from '../ledger/task.ts'
+import { RETRYABLE_BLOCKED_REASONS, type TaskKind, type TaskView } from '../ledger/task.ts'
 import { fail, ok } from '../result.ts'
 import { loadRoles } from '../roles.ts'
 import { checkBoundWorkspace } from './binding.ts'
+import { describeDelivery } from './delivery.ts'
 import { defineOperation, type OpContext, requireUser } from './operation.ts'
 
 const client = (ctx: OpContext) => new HubClient(ctx)
+const TASK_KIND_LABEL: Record<TaskKind, string> = { managed: '托管', delivery: '交付' }
 const taskSummary = (task: TaskView) =>
   `${task.id} — ${task.status}\n目标：${task.contract.goal}\nWorkspace：${task.workspace}`
 
@@ -63,13 +66,15 @@ export const taskListOp = defineOperation({
   name: 'task_list',
   access: 'read',
   cli: 'task list',
-  summary: '按 workspace、状态和阶段列出任务',
+  summary:
+    '按 workspace、种类、状态和阶段列出任务（--kind delivery 只看交付任务，--kind managed 只看托管任务）',
   input: listTasksQuery,
   run: (input: z.input<typeof listTasksQuery>, ctx) => client(ctx).listTasks(input),
   human: ({ tasks }) =>
     renderTable(tasks, [
       { header: 'ID', value: (t) => t.id },
       { header: 'Workspace', value: (t) => t.workspace },
+      { header: '种类', value: (t) => TASK_KIND_LABEL[t.contract.kind] },
       { header: '状态', value: (t) => t.status },
       { header: '阶段', value: (t) => (t.stage ? TASK_STAGE_LABELS[t.stage] : '—') },
       { header: '目标', value: (t) => t.contract.goal, max: 60 },
@@ -89,9 +94,10 @@ export const taskShowOp = defineOperation({
   },
   human: (data) => {
     if ('section' in data) return JSON.stringify(data, null, 2)
-    const { task, events, attempts, subscriptions } = data
+    const { task, events, attempts, subscriptions, replies, delivery } = data
     return [
       taskSummary(task),
+      `种类：${TASK_KIND_LABEL[task.contract.kind]}`,
       `阶段：${task.stage ? TASK_STAGE_LABELS[task.stage] : '—'}`,
       `合同：${JSON.stringify(task.contract, null, 2)}`,
       `授权依据：${task.mandate ? JSON.stringify(task.mandate, null, 2) : '未记录（旧任务）'}`,
@@ -103,23 +109,27 @@ export const taskShowOp = defineOperation({
             ...task.result.verify.map((v) => `验收：${v.cmd.join(' ')} → 退出码 ${v.exit_code}`),
           ]
         : []),
-      '派工：',
-      renderTable(attempts, [
-        { header: '派工', value: (a) => String(a.attempt) },
-        { header: '执行器', value: (a) => a.executor },
-        { header: '节点', value: (a) => a.node_id },
-        { header: '策略版本', value: (a) => a.policy_version ?? '—' },
-        { header: '开始', value: (a) => a.started_at },
-        { header: '结束', value: (a) => a.ended_at ?? '—' },
-        { header: '结束原因', value: (a) => a.reason ?? '—' },
-        { header: '最后上报', value: (a) => a.last_report ?? '—', max: 80 },
-      ]),
+      ...(delivery ? describeDelivery(delivery, events, replies) : []),
+      // 交付任务由人领取，没有派工；派工表只给托管任务，或确有派工记录时显示。
+      ...(delivery && attempts.length === 0 ? [] : ['派工：', renderAttempts(attempts)]),
       `PR 订阅：${subscriptions.length ? '' : '（无）'}`,
       ...subscriptions.map(describeSubscription),
       `事件：${JSON.stringify(events, null, 2)}`,
     ].join('\n')
   },
 })
+
+const renderAttempts = (attempts: ShowTaskData['attempts']) =>
+  renderTable(attempts, [
+    { header: '派工', value: (a) => String(a.attempt) },
+    { header: '执行器', value: (a) => a.executor },
+    { header: '节点', value: (a) => a.node_id },
+    { header: '策略版本', value: (a) => a.policy_version ?? '—' },
+    { header: '开始', value: (a) => a.started_at },
+    { header: '结束', value: (a) => a.ended_at ?? '—' },
+    { header: '结束原因', value: (a) => a.reason ?? '—' },
+    { header: '最后上报', value: (a) => a.last_report ?? '—', max: 80 },
+  ])
 
 const SUBSCRIPTION_ROLE_LABEL = { author: '开出', reviewer: '审查' } as const
 const UNSUBSCRIBE_REASON_LABEL = {
@@ -153,7 +163,7 @@ export const taskCancelOp = defineOperation({
 export const taskRetryOp = defineOperation({
   name: 'task_retry',
   cli: 'task retry',
-  summary: `重试 failed 或 blocked(${RETRYABLE_BLOCKED_REASONS.join('/')}) 的原任务；租约必须已释放，取消请求中的任务与唤醒任务本身不可重试。用户可重试，reason 可选；supervisor 必须提供非空 reason，说明重试依据，且仅限本 workspace 唤醒链派生且每一级均由 supervisor 或 hub 创建的任务，不可重试 merge/supervisor 类任务，reply 唤醒不可用；自主唤醒中写类任务只能提案，指令唤醒可重试写类任务`,
+  summary: `重试任务。交付任务只允许本人重试失败的任务，重试后回到待领，需要重新领取（领取编号会换新）。托管任务：重试 failed 或 blocked(${RETRYABLE_BLOCKED_REASONS.join('/')}) 的原任务；租约必须已释放，取消请求中的任务与唤醒任务本身不可重试。用户可重试，reason 可选；supervisor 必须提供非空 reason，说明重试依据，且仅限本 workspace 唤醒链派生且每一级均由 supervisor 或 hub 创建的任务，不可重试 merge/supervisor 类任务，reply 唤醒不可用；自主唤醒中写类任务只能提案，指令唤醒可重试写类任务`,
   input: retryTaskRequest.extend({ id: taskId }),
   positional: ['id'],
   run: (input: { id: string; reason?: string }, ctx) => {
@@ -236,6 +246,11 @@ export const taskReplyOp = defineOperation({
   human: ({ task, reply, requeued }) =>
     [
       `已回复（${reply.kind === 'approve' ? '批准' : reply.kind === 'deny' ? '拒绝' : '文字'}）：${taskSummary(task)}`,
-      requeued ? '没有节点持有该任务，已带着回复重新排队。' : '回复将在节点下一次续约时送达。',
+      // 交付任务由人领取：回复当场送达，任务直接回到进行中，不重新排队（D7）。
+      task.contract.kind === 'delivery'
+        ? '回复已送达，任务继续进行。'
+        : requeued
+          ? '没有节点持有该任务，已带着回复重新排队。'
+          : '回复将在节点下一次续约时送达。',
     ].join('\n'),
 })

@@ -32,6 +32,10 @@ import {
 import { callJson, connect, initTempHome } from '../../mcp/test/helpers.ts'
 import { commands } from '../src/commands/index.ts'
 import { runCli } from '../src/run.ts'
+import { useIsolatedEnv } from './isolated-env.ts'
+
+// 清空并还原派工环境（身份、中枢地址、令牌），测试只用临时数据目录和临时中枢。
+useIsolatedEnv()
 
 const contract = {
   goal: '验证任务操作',
@@ -197,6 +201,230 @@ describe('任务操作与真实中枢', () => {
     expect(
       (await runCli(['task', 'list', '--stage', 'unknown', '--json'], commands)).exitCode,
     ).toBe(2)
+  })
+
+  test('两种任务同一账本：task list 两类都有并列出种类，--kind 只看一种', async () => {
+    await start()
+    const managed = data(await client().createTask(contract)).task
+    const made = await runCli(
+      ['task', 'new', '整理周报', '--workspace', contract.workspace, '--json'],
+      commands,
+    )
+    expect(made.exitCode).toBe(0)
+    const delivery = JSON.parse(made.stdout).data.task.id as string
+    const list = async (...args: string[]) => {
+      const out = await runCli(['task', 'list', ...args, '--json'], commands)
+      expect(out.exitCode).toBe(0)
+      return JSON.parse(out.stdout).data.tasks.map(
+        (t: { id: string; contract: { kind: string } }) => [t.id, t.contract.kind],
+      )
+    }
+    expect(await list()).toEqual([
+      [delivery, 'delivery'],
+      [managed.id, 'managed'],
+    ])
+    expect(await list('--kind', 'delivery')).toEqual([[delivery, 'delivery']])
+    expect(await list('--kind', 'managed')).toEqual([[managed.id, 'managed']])
+    const table = (await runCli(['task', 'list'], commands)).stdout
+    const row = (id: string) => table.split('\n').find((line) => line.includes(id)) ?? ''
+    expect(table).toContain('种类')
+    expect(row(delivery)).toContain('交付')
+    expect(row(managed.id)).toContain('托管')
+    expect((await runCli(['task', 'list', '--kind', 'nope', '--json'], commands)).exitCode).toBe(2)
+  })
+
+  test('只看等我的任务与待领的任务：交付与托管混排、可分页；--stage unclaimed 只列交付待领', async () => {
+    await start()
+    const ledger = await openLedger(raindownPaths(home).ledgerDb)
+    const managed = {} as Record<'review' | 'answer' | 'approval' | 'queued', string>
+    try {
+      for (const kind of ['review', 'answer', 'approval', 'queued'] as const) {
+        const task = data(await client().createTask({ ...contract, goal: `托管 ${kind}` })).task
+        managed[kind] = task.id
+        if (kind === 'queued') continue
+        const base = { task_id: task.id, workspace: task.workspace }
+        const lease_id = `lease-${kind}`
+        data(
+          ledger.appendMany(
+            [
+              {
+                ...base,
+                type: 'task.started',
+                payload: { node_id: 'n-mix', lease_id, attempt: 1 },
+              },
+              {
+                ...base,
+                type: 'lease.granted',
+                payload: {
+                  lease_id,
+                  node_id: 'n-mix',
+                  token_sha256: 'ab'.repeat(32),
+                  ttl_s: 60,
+                  expires_at: '2100-01-01T00:00:00.000Z',
+                },
+              },
+            ],
+            { actor: 'hub' },
+          ),
+        )
+        data(
+          kind === 'review'
+            ? ledger.append(
+                {
+                  ...base,
+                  type: 'task.reported',
+                  payload: {
+                    attempt: 1,
+                    lease_id,
+                    status: 'ready',
+                    summary: '交付物待审',
+                    deliverables: ['https://github.com/example/repo/pull/1'],
+                  },
+                },
+                { actor: 'developer' },
+              )
+            : ledger.append(
+                {
+                  ...base,
+                  type: 'task.blocked',
+                  payload: {
+                    reason: kind === 'answer' ? 'question' : 'awaiting_approval',
+                    message: '需要处理',
+                  },
+                },
+                { actor: 'hub' },
+              ),
+        )
+      }
+    } finally {
+      ledger.close()
+    }
+    // 交付任务经命令行：待验收、等回答、待领各一张，建得比托管任务晚。
+    const cli = async (...args: string[]) => {
+      const out = await runCli([...args, '--json'], commands)
+      expect(out.exitCode).toBe(0)
+      return JSON.parse(out.stdout).data
+    }
+    const delivery = {} as Record<'review' | 'answer' | 'unclaimed', string>
+    for (const kind of ['review', 'answer', 'unclaimed'] as const) {
+      const id = (await cli('task', 'new', `交付 ${kind}`, '--workspace', contract.workspace)).task
+        .id as string
+      delivery[kind] = id
+      if (kind === 'unclaimed') continue
+      const claimId = (await cli('task', 'claim', id)).claim.claim_id as string
+      const file = join(home, `${kind}.json`)
+      await writeFile(
+        file,
+        JSON.stringify(
+          kind === 'review'
+            ? {
+                id,
+                claim_id: claimId,
+                status: 'ready',
+                summary: '做好了',
+                fields: { output: 'docs/a.md' },
+              }
+            : {
+                id,
+                claim_id: claimId,
+                status: 'question',
+                summary: '拿不准',
+                question: '用哪个',
+                options: [
+                  { label: 'A', description: '甲' },
+                  { label: 'B', description: '乙' },
+                ],
+                recommended: 'A',
+              },
+        ),
+      )
+      await cli('report', '--file', file)
+    }
+    const ids = async (...args: string[]) =>
+      (await cli('task', 'list', ...args)).tasks.map((t: { id: string }) => t.id)
+    // 等人的任务按创建倒序，交付与托管混在一起排。
+    const waiting = [
+      delivery.answer,
+      delivery.review,
+      managed.approval,
+      managed.answer,
+      managed.review,
+    ]
+    expect(await ids('--stage', 'waiting-human')).toEqual(waiting)
+    expect(await ids('--stage', 'waiting-human', '--limit', '2')).toEqual(waiting.slice(0, 2))
+    expect(await ids('--stage', 'waiting-human', '--offset', '2', '--limit', '2')).toEqual(
+      waiting.slice(2, 4),
+    )
+    expect(await ids('--stage', 'waiting-human', '--offset', '4', '--limit', '2')).toEqual(
+      waiting.slice(4),
+    )
+    expect(await ids('--stage', 'waiting-human-review')).toEqual([delivery.review, managed.review])
+    expect(await ids('--stage', 'waiting-human-answer')).toEqual([delivery.answer, managed.answer])
+    // 待领只有交付任务；托管的排队任务不算待领。
+    expect(await ids('--stage', 'unclaimed')).toEqual([delivery.unclaimed])
+    expect(await ids('--stage', 'queued')).toEqual([managed.queued])
+    const table = (await runCli(['task', 'list', '--stage', 'unclaimed'], commands)).stdout
+    expect(table).toContain('待领')
+    expect(table).toContain('交付')
+  })
+
+  test('查看已完成任务的结果：task show 打印结论、产物与每条验收命令的退出码', async () => {
+    await start()
+    const task = data(await client().createTask(contract)).task
+    const ledger = await openLedger(raindownPaths(home).ledgerDb)
+    const base = { task_id: task.id, workspace: task.workspace }
+    try {
+      data(
+        ledger.appendMany(
+          [
+            {
+              ...base,
+              type: 'task.started',
+              payload: { node_id: 'n1', lease_id: 'l1', attempt: 1 },
+            },
+            {
+              ...base,
+              type: 'lease.granted',
+              payload: {
+                lease_id: 'l1',
+                node_id: 'n1',
+                token_sha256: 'cd'.repeat(32),
+                ttl_s: 60,
+                expires_at: '2100-01-01T00:00:00.000Z',
+              },
+            },
+            {
+              ...base,
+              type: 'task.done',
+              payload: {
+                result: {
+                  summary: '已完成',
+                  executor: 'fake',
+                  node_id: 'n1',
+                  artifacts: [{ kind: 'pr', ref: 'https://github.com/x/y/pull/1' }],
+                  verify: [
+                    { cmd: ['bun', 'test'], exit_code: 0, duration_ms: 1200 },
+                    { cmd: ['bun', 'run', 'lint'], exit_code: 1, duration_ms: 300 },
+                  ],
+                },
+              },
+            },
+          ],
+          { actor: 'hub' },
+        ),
+      )
+    } finally {
+      ledger.close()
+    }
+    const shown = await runCli(['task', 'show', task.id], commands)
+    expect(shown.exitCode).toBe(0)
+    expect(shown.stdout).toContain('种类：托管')
+    expect(shown.stdout).toContain('结果：已完成')
+    expect(shown.stdout).toContain('产物：https://github.com/x/y/pull/1')
+    expect(shown.stdout).toContain('验收：bun test → 退出码 0')
+    expect(shown.stdout).toContain('验收：bun run lint → 退出码 1')
+    // 托管任务照旧显示派工表。
+    expect(shown.stdout).toContain('派工：')
   })
 
   test('引用未定义角色：CLI 与 MCP 均返回 unknown_role，退出码 1，账本不新增任务', async () => {

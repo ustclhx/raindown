@@ -222,12 +222,12 @@
 
 ## 5B. 操作、命令行与说明（难）
 
-- [ ] 5B.1 `core/ops/delivery.ts`：`task_create`（命令 `task new <goal>`）、`task_claim`、`task_accept`（`userOnly`，`--submission-id` 必填）、`task_return`（`userOnly`，位置参数 `id reason`，`--submission-id` 必填），加入 `ops/index.ts`；只使用 1C/5A 定好的权限与格式。
-- [ ] 5B.2 旧载荷改名提示：`core/interface.ts:26–49` 会先验输入，带 `role`、`executor` 的托管合同发给 `task_create` 时，在解析错误处给出"改用 `task_create_managed`"的提示（不能只放在 `run` 里）。
-- [ ] 5B.3 `raindown_report`：接上 1C 的合并输入；`report --file result.json` 时操作从文件取 `id` 放进路径，交付请求体不含 `id`；`core/ops/report.ts:6–18` 说明改为"向中枢上报托管任务的进展，或交付任务的结果单、提问、卡住与失败"；被拒收时错误 `message` 逐行列出"字段名：问题"（失败时 `human` 不运行，`cli/output.ts:23–35`），`--json` 保留 `details.problems`。
-- [ ] 5B.4 `core/ops/tasks.ts`（5A 交接后）：`task_show` 交付段（约定名与版本、观察期"本版本不生效"、领取、结果单、检查、决定与"本人确认"、问题与回答），交付任务隐藏空派工表；`task_list` 加 `--kind`，`ops/tasks.ts:64–79` 的列表列加种类；`ops/tasks.ts:157` 的重试帮助写清"交付只允许本人重试失败的任务，重试后需重新领取"；`ops/tasks.ts:252–255` 的回复输出按种类分支：交付输出"回复已送达，任务继续进行"，托管保留两种。
-- [ ] 5B.5 守卫补全：决定类映射核新增的 `task_accept`、`task_return`；四个本人专用接口（签收、退回、回复、取消订阅）都必须被实际命中。
-- [ ] 5B.6 新增 `docs/delivery-tasks.md`（D13），写给不懂技术的人；`raindown task --help` 的说明同样。
+- [x] 5B.1 `core/ops/delivery.ts`：`task_create`（命令 `task new <goal>`）、`task_claim`、`task_accept`（`userOnly`，`--submission-id` 必填）、`task_return`（`userOnly`，位置参数 `id reason`，`--submission-id` 必填），加入 `ops/index.ts`；只使用 1C/5A 定好的权限与格式。
+- [x] 5B.2 旧载荷改名提示：`core/interface.ts:26–49` 会先验输入，带 `role`、`executor` 的托管合同发给 `task_create` 时，在解析错误处给出"改用 `task_create_managed`"的提示（不能只放在 `run` 里）。
+- [x] 5B.3 `raindown_report`：接上 1C 的合并输入；`report --file result.json` 时操作从文件取 `id` 放进路径，交付请求体不含 `id`；`core/ops/report.ts:6–18` 说明改为"向中枢上报托管任务的进展，或交付任务的结果单、提问、卡住与失败"；被拒收时错误 `message` 逐行列出"字段名：问题"（失败时 `human` 不运行，`cli/output.ts:23–35`），`--json` 保留 `details.problems`。
+- [x] 5B.4 `core/ops/tasks.ts`（5A 交接后）：`task_show` 交付段（约定名与版本、观察期"本版本不生效"、领取、结果单、检查、决定与"本人确认"、问题与回答），交付任务隐藏空派工表；`task_list` 加 `--kind`，`ops/tasks.ts:64–79` 的列表列加种类；`ops/tasks.ts:157` 的重试帮助写清"交付只允许本人重试失败的任务，重试后需重新领取"；`ops/tasks.ts:252–255` 的回复输出按种类分支：交付输出"回复已送达，任务继续进行"，托管保留两种。
+- [x] 5B.5 守卫补全：决定类映射核新增的 `task_accept`、`task_return`；四个本人专用接口（签收、退回、回复、取消订阅）都必须被实际命中。
+- [x] 5B.6 新增 `docs/delivery-tasks.md`（D13），写给不懂技术的人；`raindown task --help` 的说明同样。
 
 **完成标准**（经临时中枢的命令行与 MCP 联测）
 - delivery-tasks "使用者建任务"经 `raindown task new`；"agent 建任务"：`claude` 会话能看到 `task_create`，调用得 `user_only`、无事件；"使用者领取"经命令行；"agent 领取"：`codex` 会话 `task_claim` 得 `user_only`，仍 `queued`；"缺两项"：`raindown report --file result.json` 退出码 1、两行问题、状态不变，`--json` 有结构化问题；"一单多种问题"命令行一次列全；"提问后得到回答"经 `raindown task reply`，核输出文字"回复已送达，任务继续进行"、状态 `running`、无重排；"退回再补交再签收"经命令行；"退回不写原因"：缺参数退出码 2、空白原因被拒；"不带提交编号"：`task accept` 与 `task return` 缺编号都退出码 2、任务仍 `verifying`；"自己交自己签" show 显示"本人确认"；"列出工具"：三类会话列表与按名调用七个本人专用操作都不可用，派工精确名单不变；executor-claude-sdk "派工会话的工具名单"（`node/test/claude-sdk.test.ts`）：派工会话的 raindown 工具只有受限名单（`raindown_report`、`task_show`、`kb_search`、`kb_get`、`kb_query` 与限定本任务的 `event_get`），没有 `kb_journal`、`task_create_managed`、`task_create`；"agent 取消交付任务"：`claude` 会话 `task_cancel` 得 `user_only`。

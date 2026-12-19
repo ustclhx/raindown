@@ -1299,6 +1299,7 @@ describe('task_respond（4.9）', () => {
     const lease = await grant(env, 'fake')
     const { blockSeq } = blockApproval(env, lease, { level: 'user' })
     await env.settle()
+    const before = env.store.latestEvent()?.seq
     expect(
       code(
         respond(env, caller, {
@@ -1310,6 +1311,8 @@ describe('task_respond（4.9）', () => {
       ),
     ).toBe('not_delegated')
     expect(env.store.getTask(id)?.status).toBe('blocked')
+    // 被拒的回复不写任何事件。
+    expect(env.store.latestEvent()?.seq).toBe(before)
   })
 
   test('block_seq 不是当前卡住：stale_block', async () => {
