@@ -397,6 +397,11 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
               await inbox?.idle()
             },
             now: () => clock.now(),
+            // 看板与任务页（add-delivery-tasks 7B）：与接口共用同一个交付服务与登记值名单。
+            delivery: {
+              delivery,
+              registeredSecrets: knownSecretRedactor(redactor.redact),
+            },
           }),
         },
         {

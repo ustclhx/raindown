@@ -1,0 +1,173 @@
+import { randomUUID } from 'node:crypto'
+import { type DeliverableSpec, fail, ok, type Result, SUBMISSION_MAX_BYTES } from '@raindown/core'
+import type { Context } from 'hono'
+
+/**
+ * 网页表单的读取与转换（add-delivery-tasks D14）。
+ *
+ * - 读取前先看 Content-Length，再边读边按实际字节计数，超过硬上限立即停止，不解析；
+ * - 交结果表单里结果单字段一律叫 `field.<字段名>`，控制字段是 `_summary`、`_key`、`_claim`、
+ *   `_submission`、`_reason`，两者不会冲突，约定字段可以叫任何合法名字（包括 `summary`、`idempotency_key`）；
+ * - 结果单整体的 128 KiB 限额由交付服务按规范 JSON 字节数判定，这里只限传输大小。
+ */
+
+/** 结果单字段在表单里的名字前缀。 */
+export const FIELD_PREFIX = 'field.'
+
+/**
+ * 交结果表单的硬上限：结果单整体限额（128 KiB）再加 64 KiB 传输开销（分隔线、各段的头、控制字段）。
+ * `multipart/form-data` 按原始 UTF-8 传输，中文不会像百分号编码那样膨胀三倍。
+ */
+export const SUBMIT_FORM_MAX_BYTES = SUBMISSION_MAX_BYTES + 64 * 1024
+/** 其他表单（建任务、回答、签收、退回、领取、取消）的硬上限。 */
+export const SMALL_FORM_MAX_BYTES = 96 * 1024
+/** 一张表单最多多少项：约定最多 20 个字段，加上控制字段与提交按钮还很宽裕。 */
+const FORM_PARTS_MAX = 64
+
+/** 每次渲染表单时生成的新提交键：同一张表单重复提交得到同一份回执，重新打开的表单是另一次提交。 */
+export const newFormKey = (): string => `web-${randomUUID()}`
+
+/** 表单里的一项：只接受文字，同名多项按出现顺序保留。 */
+export type FormValues = Map<string, string[]>
+
+/** 超过硬上限：错误码与 JSON 接口一致（`invalid_arguments`），路由按 `TOO_LARGE` 标记返回 413。 */
+export const TOO_LARGE = 'too_large'
+const tooLarge = (max: number) =>
+  fail(
+    'usage',
+    'invalid_arguments',
+    `提交的内容太大（超过 ${Math.floor(max / 1024)} KiB），没有处理`,
+    {
+      reason: TOO_LARGE,
+    },
+  )
+const badForm = () => fail('usage', 'invalid_arguments', '表单内容不合法，请刷新页面后重新填写')
+
+/** 读取有硬上限的表单（multipart 或普通编码），在解析前限制内存；文件一律拒收。 */
+export async function readLimitedForm(c: Context, max: number): Promise<Result<FormValues>> {
+  const type = c.req.header('content-type') ?? ''
+  if (!/^(multipart\/form-data|application\/x-www-form-urlencoded)\b/i.test(type)) return badForm()
+  const length = c.req.header('content-length')
+  if (length !== undefined && (!/^\d+$/.test(length) || Number(length) > max)) return tooLarge(max)
+  const reader = c.req.raw.body?.getReader()
+  if (!reader) return badForm()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > max) {
+        await reader.cancel()
+        return tooLarge(max)
+      }
+      chunks.push(value)
+    }
+  } catch {
+    return badForm()
+  } finally {
+    reader.releaseLock()
+  }
+  const bytes = new Uint8Array(size)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  let entries: [string, unknown][]
+  try {
+    const form = await new Response(bytes, { headers: { 'Content-Type': type } }).formData()
+    entries = [...(form as unknown as Iterable<[string, unknown]>)]
+  } catch {
+    return badForm()
+  }
+  const values: FormValues = new Map()
+  let parts = 0
+  for (const [name, value] of entries) {
+    if (++parts > FORM_PARTS_MAX || typeof value !== 'string') return badForm()
+    const list = values.get(name) ?? []
+    // 浏览器提交多行文本时换行是 CRLF，统一成 LF，与命令行交的内容一致。
+    list.push(value.replace(/\r\n?/g, '\n'))
+    values.set(name, list)
+  }
+  return ok(values)
+}
+
+/** 取一个控制字段（同名多项取第一项）；没有时为 undefined。 */
+export const formValue = (form: FormValues, name: string): string | undefined => form.get(name)?.[0]
+
+/** 一行一条的多行文本：去掉每行首尾空白，丢掉空行。 */
+export const formLines = (text: string | undefined): string[] =>
+  (text ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+
+const NUMBER_RE = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/
+
+/**
+ * 把交结果表单转成交付上报的请求体（`status: 'ready'`）。按固定副本的字段类型转换：
+ * 短文本、选项原样；数值去掉空白后能读成有限数的转成数字，读不成的原样交给服务报错，空的不填；
+ * 证据一行一条。`field.` 开头但约定里没有的字段原样带上，由服务报"约定里没有这个字段"；
+ * 其他不认识的项忽略。是否合法、是否疑似密钥全部由交付服务判定，这里不另做一套校验。
+ */
+export function sheetRequestFromForm(
+  form: FormValues,
+  spec: DeliverableSpec,
+): Record<string, unknown> {
+  const types = new Map(spec.fields.map((f) => [f.name, f.type]))
+  // 没有原型的对象：字段名可以是 `__proto__`、`constructor` 这类自有键。
+  const fields: Record<string, unknown> = Object.create(null)
+  const put = (name: string, value: unknown) =>
+    Object.defineProperty(fields, name, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+  for (const [key, list] of form) {
+    if (!key.startsWith(FIELD_PREFIX)) continue
+    const name = key.slice(FIELD_PREFIX.length)
+    const raw = list.length === 1 ? (list[0] as string) : list
+    const type = types.get(name)
+    if (typeof raw !== 'string' || type === undefined || type === 'text' || type === 'choice') {
+      put(name, raw)
+    } else if (type === 'number') {
+      const trimmed = raw.trim()
+      if (trimmed.length === 0) continue
+      // 只把能读成有限数的转成数字（例如 1e309 会变成无穷大），其余原样交给服务，提示出现在字段旁。
+      const n = NUMBER_RE.test(trimmed) ? Number(trimmed) : Number.NaN
+      put(name, Number.isFinite(n) ? n : raw)
+    } else {
+      put(name, formLines(raw))
+    }
+  }
+  const key = formValue(form, '_key')
+  return {
+    claim_id: formValue(form, '_claim') ?? '',
+    status: 'ready',
+    summary: formValue(form, '_summary') ?? '',
+    fields,
+    ...(key ? { idempotency_key: key } : {}),
+  }
+}
+
+/** 看板的三种排列（D14）。 */
+export const BOARD_LAYOUTS = ['list', 'columns', 'projects'] as const
+export type BoardLayout = (typeof BOARD_LAYOUTS)[number]
+export const BOARD_LAYOUT_COOKIE = 'rd_board_layout'
+export const isBoardLayout = (value: string | undefined): value is BoardLayout =>
+  value !== undefined && (BOARD_LAYOUTS as readonly string[]).includes(value)
+
+/**
+ * 决定这次用哪种排列：合法的参数优先（并要求记住），其次是已记住的 cookie，都没有或不合法时用清单。
+ * 不合法的参数不报错、不记住。
+ */
+export function resolveBoardLayout(
+  param: string | undefined,
+  cookie: string | undefined,
+): { layout: BoardLayout; remember: boolean } {
+  if (isBoardLayout(param)) return { layout: param, remember: true }
+  return { layout: isBoardLayout(cookie) ? cookie : 'list', remember: false }
+}

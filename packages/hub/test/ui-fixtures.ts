@@ -1,0 +1,146 @@
+import { expect } from 'bun:test'
+import {
+  createHubApp,
+  createUiApp,
+  createUiLoginCodeRoutes,
+  createUiSessions,
+} from '../src/index.ts'
+import { deliveryEnv, type Env } from './delivery-fixtures.ts'
+import { testToken } from './server-fixtures.ts'
+
+/**
+ * 看板与任务页测试的环境（add-delivery-tasks 第 7B 节）：在第 4 节的交付环境上另挂一个只有 `/ui`
+ * 的中枢应用，与接口共用同一个账本、交付服务、任务服务和登记值名单；带会话 cookie 与 Origin 发请求。
+ */
+
+export const PORT = 47_321
+export const HOST = `127.0.0.1:${PORT}`
+export const ORIGIN = `http://${HOST}`
+
+export type UiEnv = Awaited<ReturnType<typeof uiEnv>>
+
+export async function uiEnv(opts: Parameters<typeof deliveryEnv>[0] = {}) {
+  const e: Env = await deliveryEnv({ reactor: true, ...opts })
+  const sessions = createUiSessions()
+  const ui = createHubApp({
+    token: testToken,
+    mount: [
+      { path: '/', app: createUiLoginCodeRoutes(sessions) },
+      {
+        path: '/',
+        app: createUiApp({
+          sessions,
+          inbox: e.inboxDeps,
+          port: () => PORT,
+          settle: async () => {
+            await e.reactor?.idle()
+          },
+          delivery: { delivery: e.delivery, registeredSecrets: e.registeredSecrets },
+        }),
+      },
+    ],
+  })
+
+  const issued = await ui.request('/v1/ui/login-code', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${testToken}`, 'Content-Type': 'application/json' },
+    body: '{}',
+  })
+  const { data } = (await issued.json()) as { data: { login_path: string } }
+  const login = await ui.request(data.login_path, { headers: { Host: HOST } })
+  const value = /raindown_ui_session=([^;]+)/.exec(login.headers.get('set-cookie') ?? '')?.[1]
+  if (!value) throw new Error('没有会话 cookie')
+  const session = `raindown_ui_session=${value}`
+
+  /** GET 一个页面；`cookie: null` 表示不带会话。 */
+  async function get(path: string, o: { cookie?: string | null; extra?: string } = {}) {
+    const cookies = [o.cookie === null ? null : (o.cookie ?? session), o.extra].filter(Boolean)
+    const res = await ui.request(path, {
+      headers: { Host: HOST, ...(cookies.length > 0 ? { Cookie: cookies.join('; ') } : {}) },
+    })
+    return { res, status: res.status, html: await res.text() }
+  }
+
+  /** 以 multipart 表单 POST；`origin: null` 不带 Origin，`cookie: null` 不带会话。 */
+  async function post(
+    path: string,
+    fields: Record<string, string | string[]> = {},
+    o: { origin?: string | null; cookie?: string | null; headers?: Record<string, string> } = {},
+  ) {
+    const form = new FormData()
+    for (const [k, v] of Object.entries(fields)) {
+      for (const one of Array.isArray(v) ? v : [v]) form.append(k, one)
+    }
+    const headers: Record<string, string> = { Host: HOST, ...o.headers }
+    const origin = o.origin === undefined ? ORIGIN : o.origin
+    if (origin !== null) headers.Origin = origin
+    const cookie = o.cookie === undefined ? session : o.cookie
+    if (cookie !== null) headers.Cookie = cookie
+    const res = await ui.request(path, { method: 'POST', headers, body: form })
+    return {
+      res,
+      status: res.status,
+      html: await res.text(),
+      location: res.headers.get('location'),
+    }
+  }
+
+  /** 账本里全部事件的条数（写入口被拒时不应变化）。 */
+  const eventCount = () => e.store.eventsAfter(0, {}, 1_000_000).length
+
+  /** 页面里某个隐藏字段的值。 */
+  const hidden = (html: string, name: string) => {
+    const v = new RegExp(`name="${name}" value="([^"]*)"`).exec(html)?.[1]
+    if (v === undefined) throw new Error(`页面里没有 ${name}`)
+    return v
+  }
+
+  /** 打开任务页，取交结果表单的领取编号与提交键。 */
+  async function submitForm(id: string) {
+    const page = await get(`/ui/tasks/${id}`)
+    expect(page.status).toBe(200)
+    return { _claim: hidden(page.html, '_claim'), _key: hidden(page.html, '_key'), html: page.html }
+  }
+
+  /** 经网页交一份结果单（默认约定 general）；返回响应。 */
+  async function webSubmit(id: string, fields: Record<string, string | string[]> = {}) {
+    const form = await submitForm(id)
+    return post(`/ui/tasks/${id}/submit`, {
+      _claim: form._claim,
+      _key: form._key,
+      _summary: '整理好了',
+      'field.output': '见共享文档第三节',
+      ...fields,
+    })
+  }
+
+  return { ...e, e, ui, session, get, post, eventCount, hidden, submitForm, webSubmit }
+}
+
+/** 看板上的卡片：任务编号、所在分组、项目，按页面顺序。 */
+export function boardCards(html: string): { id: string; column: string; workspace: string }[] {
+  const re =
+    /<article class="task-card[^"]*" data-task-id="([^"]+)" data-column="([^"]+)" data-workspace="([^"]+)"/g
+  return [...html.matchAll(re)].map((m) => ({
+    id: m[1] as string,
+    column: m[2] as string,
+    workspace: (m[3] as string).replaceAll('&#47;', '/'),
+  }))
+}
+
+/** 一张卡片的 HTML 片段（到 `</article>` 为止）。 */
+export function cardHtml(html: string, id: string): string {
+  const start = html.indexOf(`data-task-id="${id}"`)
+  if (start < 0) throw new Error(`看板上没有 ${id}`)
+  return html.slice(start, html.indexOf('</article>', start))
+}
+
+/** 交结果表单里某个字段的片段（`data-field` 所在的块）。 */
+export function fieldHtml(html: string, name: string): string {
+  const start = html.indexOf(`data-field="${name}"`)
+  if (start < 0) throw new Error(`表单里没有字段 ${name}`)
+  const next = html.indexOf('data-field=', start + 1)
+  return html.slice(start, next < 0 ? html.indexOf('</form>', start) : next)
+}
+
+export const LAYOUTS = ['list', 'columns', 'projects'] as const

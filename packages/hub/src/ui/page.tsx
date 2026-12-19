@@ -98,7 +98,7 @@ function relativeTime(iso: string, now: number): string {
   return `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-const Time: FC<{ iso: string; now: number }> = ({ iso, now }) => (
+export const Time: FC<{ iso: string; now: number }> = ({ iso, now }) => (
   <time datetime={iso} title={absoluteTime(iso)}>
     {relativeTime(iso, now)}
   </time>
@@ -273,7 +273,7 @@ export const Board: FC<{ model: BoardModel }> = ({ model }) => {
   )
 }
 
-const Shell: FC<{ title: string; children?: Child }> = ({ title, children }) => (
+export const Shell: FC<{ title: string; children?: Child }> = ({ title, children }) => (
   <html lang="zh-CN">
     <head>
       <meta charset="utf-8" />
