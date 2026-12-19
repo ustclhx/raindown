@@ -291,7 +291,9 @@ CREATE INDEX IF NOT EXISTS task_submissions_task ON task_submissions (task_id, s
 ### D10 投影、重建、脱敏与旧账本
 
 - `PROJECTION_TABLES` 加 `task_claims`、`task_submissions`；`PROJECTION_KEYS` 为 `claim_id`、`submission_id`；没有软状态列，但 `hub/ledger/schema.ts` 约 24–39 行的 `SOFT_COLUMNS` 是完整的 Record，两张新表各填空数组。`tasks` 加列 `kind TEXT NOT NULL`、`deliverable_json TEXT`。
-- **旧账本**（随 1B 生效，因为 1B 就写入不兼容的结构）：不做迁移。1B 在取得单实例锁后、初始化令牌和默认打开数据库前，检查已存在账本。探测用 core 的只读、不创建、不切日志模式的连接，检查表存在后再查列和 payload_json 的 $.contract.kind。拒绝时保留 ledger_incompatible 并释放锁。直接打开账本也不能绕过检查。无库的 doctor 不建库。判定条件：已有 `tasks` 表却没有 `kind` 列，或 `events` 里有 `$.contract.kind` 为空的 `task.created` → 拒绝启动，提示"这个数据目录是旧版本建的，请换一个新的数据目录（设置 RAINDOWN_HOME）"；不存在账本文件时照常新建。不自动删除、不覆盖，旧库文件逐字节不变。`raindown doctor` 复用同一只读检查报告同一问题（由 CLI 注入，core 不反向依赖 hub）。
+- **旧账本**（随 1B 生效，因为 1B 就写入不兼容的结构）：不做迁移。本版本的账本改名为 `state/ledger.db`（`core/src/home.ts` 的 `ledgerDb`）。旧版本用过的 `raindown.db`、`flow.db` 及其附属文件（名字以 `raindown.db-`、`flow.db-` 开头，如 `-wal`、`-shm`、`-journal`）**只按文件名判断，永远不打开、不读取内容**：core 导出纯文件名检查（`findLegacyLedgerFiles` / `checkNoLegacyLedger`），读 `state/` 的目录项、不跟随链接，悬空链接、零字节文件、只剩日志没有主文件都算"有旧文件"。中枢在取得单实例锁后、初始化令牌和打开账本前调用它；有旧文件就释放锁、返回 `ledger_incompatible`，即使 `ledger.db` 已存在也拒绝。提示写给不懂技术的使用者：这个数据目录是旧版本建的，新版不能接着用；请换一个新的数据目录（说明怎么设 `RAINDOWN_HOME`）；旧文件原样保留，没有被改动；并列出发现的旧文件名。原来"只有 `flow.db` 时提示改名成 `raindown.db`"的分支并入这条拒绝，不再给迁移命令。新账本按原方式正常打开，损坏、日志恢复交给 SQLite 自己处理，不预先判断。`raindown doctor` 复用同一文件名检查（由 CLI 注入，core 不反向依赖 hub），不打开数据库。
+  - **为什么换文件名而不探测内容**：曾用只读连接探测旧库的表结构，但"看"旧库与"开"旧库用的是两套办法，符号链接、`..` 路径、日志先于主文件、临时目录故障等情形都能让两者落到不同的文件或得出不同结论，旧库被改写或新库被误拒。换文件名后，旧文件不经任何 SQLite 连接，从结构上排除这类不一致。
+  - **不防故意为之**：有人手工把旧库改名成 `ledger.db`，或做一个指向旧库的 `ledger.db` 链接，不在保护范围内。
 - **重建一致**：现有 `packages/hub/test/ledger-property.test.ts` 的"增量 == 重建"比较覆盖新表；生成器加入交付事件。
 - **密钥**：
   - 结构化值——约定副本、`context`、`parent`、证据引用、选项值、`idempotency_key`——里出现已登记密钥值或高置信疑似密钥时拒绝（建任务 `invalid_deliverable` 或请求错误；交结果外层 `submission_rejected`、问题 `code: 'secret_suspected'`），不回显该值。已登记值的名单与账本写入用的相同，由中枢注入。这样写入前的名单替换永远不会改动这些值，版本和提交键都不受影响。

@@ -3,7 +3,6 @@ import {
   type ActiveDelegation,
   type Activity,
   activeDelegation,
-  assertLedgerCompatible,
   checkTaskEvent,
   type Database,
   DELEGATION_ENDING_EVENTS,
@@ -339,12 +338,8 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   snapshot(opts?: { includeSoft?: boolean }): ProjectionSnapshot
 }
 
-/**
- * 打开（必要时创建）账本数据库并建表。
- * 先用只读连接识别旧版本建的账本（D10），识别到旧账本或损坏时抛出 `LedgerCheckError`，不改动文件。
- */
+/** 打开（必要时创建）账本数据库并建表。 */
 export async function openLedger(path: string, opts: OpenLedgerOptions = {}): Promise<LedgerStore> {
-  await assertLedgerCompatible(path)
   const db = await openDatabase(path)
   const hadPrIndex = db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'task_prs'")

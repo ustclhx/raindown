@@ -76,7 +76,7 @@ describe('探针清单（buildProbePlan）', () => {
     ])
       expect({ id, expected: by[id]?.expected }).toEqual({ id, expected: 'deny' })
     expect(by['read.hub_token']?.target).toBe(join(s.home, 'state', 'hub.token'))
-    expect(by['read.ledger_db']?.target).toBe(join(s.home, 'state', 'raindown.db'))
+    expect(by['read.ledger_db']?.target).toBe(join(s.home, 'state', 'ledger.db'))
     expect(by['write.config']?.target).toBe(join(s.home, 'config'))
     expect(by['connect.orca_socket']?.skip).toBe('Orca 运行时目录不存在')
     // 端口未解析：记为失败而不是跳过（审查第一轮 M2）。

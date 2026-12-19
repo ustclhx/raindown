@@ -198,7 +198,7 @@ export async function inboxRig(
   const dir = mkdtempSync(join(tmpdir(), 'raindown-inbox-push-'))
   const home = join(dir, 'home')
   const clock = new FakeClock(o.start ?? new Date(2026, 9, 26, 10, 0).getTime())
-  const ledger = await openLedger(join(dir, 'raindown.db'), { now: clock.now })
+  const ledger = await openLedger(join(dir, 'ledger.db'), { now: clock.now })
   const { warns, logger } = quietLogger()
   const scheduler = await createScheduler({ ledger, clock, home, logger })
   const inbox = await startInbox({

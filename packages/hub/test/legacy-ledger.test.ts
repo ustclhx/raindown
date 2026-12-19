@@ -2,31 +2,31 @@ import { afterEach, expect, test } from 'bun:test'
 import {
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
-  statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  checkLedgerCompatible,
-  type Database,
+  findLegacyLedgerFiles,
   initRaindownHome,
-  LEDGER_DAMAGED,
   LEDGER_INCOMPATIBLE,
-  LEDGER_PATH_INVALID,
-  LedgerCheckError,
   openDatabase,
   raindownPaths,
 } from '@raindown/core'
 import { acquireHubLock, hubTokensPath, openLedger, type RunningHub, runHub } from '../src/index.ts'
 
 /**
- * 旧账本保护（add-delivery-tasks D10；task-ledger「用旧数据目录启动」）：本版本之前建的账本
- * 拒绝打开、锁释放、令牌不初始化、旧库文件逐字节不变；空目录与本版本数据目录照常启动。
+ * 旧账本保护（add-delivery-tasks D10；task-ledger「用旧数据目录启动」）：本版本的账本叫 `state/ledger.db`；
+ * `state/` 下有旧名字（`raindown.db`、`flow.db` 及其附属文件）的条目时只按文件名拒绝启动，
+ * 不打开这些文件，`state/` 逐文件逐字节不变、不生成令牌、锁释放；空目录与本版本数据目录照常启动。
  */
 
 const roots: string[] = []
@@ -37,10 +37,14 @@ afterEach(async () => {
   for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true })
 })
 
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  roots.push(dir)
+  return dir
+}
+
 async function setupHome(): Promise<string> {
-  const root = mkdtempSync(join(tmpdir(), 'raindown-legacy-ledger-'))
-  roots.push(root)
-  const home = join(root, 'home')
+  const home = join(tempDir('raindown-legacy-ledger-'), 'home')
   const init = await initRaindownHome(home)
   if (!init.ok) throw new Error(init.error.message)
   // 预置今天与明天的备份：启动时不补做备份。
@@ -57,257 +61,155 @@ async function setupHome(): Promise<string> {
 
 const OLD_CONTRACT = { goal: '旧任务', workspace: 'ws/global', role: 'developer', executor: 'fake' }
 
-const INSERT_CREATED = (events: string) =>
-  `INSERT INTO ${events} (ts, type, workspace, task_id, actor, payload_json) VALUES ('2026-10-24T00:00:00.000Z', 'task.created', 'ws/global', 't_old', 'user', ?)`
-
-/** 旧版本的建表：`tasks` 没有 `kind` 列。表名可换大小写（SQLite 视为同一张表）。 */
-function createOldTables(db: Database, names = { tasks: 'tasks', events: 'events' }) {
+/** 旧版本的账本：`tasks` 表没有 `kind` 列，`task.created` 的合同也没有 `kind`。 */
+async function writeOldLedger(path: string) {
+  const db = await openDatabase(path, { wal: false })
   db.exec(`
-    CREATE TABLE ${names.events} (
+    CREATE TABLE events (
       seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, type TEXT NOT NULL,
       workspace TEXT, task_id TEXT, actor TEXT NOT NULL, payload_json TEXT NOT NULL
     );
-    CREATE TABLE ${names.tasks} (
+    CREATE TABLE tasks (
       id TEXT PRIMARY KEY, workspace TEXT NOT NULL, status TEXT NOT NULL,
       contract_json TEXT NOT NULL, created_seq INTEGER NOT NULL
     );
   `)
-}
-
-/** 旧版本的账本：`tasks` 表没有 `kind` 列，`task.created` 的合同也没有 `kind`。 */
-async function writeOldLedger(path: string, wal: boolean) {
-  const db = await openDatabase(path, { wal })
-  createOldTables(db)
-  db.prepare(INSERT_CREATED('events')).run(JSON.stringify({ contract: OLD_CONTRACT }))
   db.prepare(
-    "INSERT INTO tasks (id, workspace, status, contract_json, created_seq) VALUES ('t_old', 'ws/global', 'queued', ?, 1)",
-  ).run(JSON.stringify(OLD_CONTRACT))
+    "INSERT INTO events (ts, type, workspace, task_id, actor, payload_json) VALUES ('2026-10-24T00:00:00.000Z', 'task.created', 'ws/global', 't_old', 'user', ?)",
+  ).run(JSON.stringify({ contract: OLD_CONTRACT }))
   db.close()
 }
 
-/** 列已存在，但历史 `task.created` 的合同没有 `kind`：用本版本建表，再直接插入一条旧事件。 */
-async function writeKindlessEvents(path: string) {
-  const store = await openLedger(path)
-  store.close()
-  const db = await openDatabase(path)
-  db.prepare(INSERT_CREATED('events')).run(JSON.stringify({ contract: OLD_CONTRACT }))
-  db.close()
+/** 目录树的逐条快照：文件记内容，链接记指向（不跟随），目录递归。 */
+function snapshotTree(dir: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  const walk = (d: string, prefix: string) => {
+    for (const name of readdirSync(d).sort()) {
+      const p = join(d, name)
+      const st = lstatSync(p)
+      if (st.isSymbolicLink()) out[prefix + name] = `link:${readlinkSync(p)}`
+      else if (st.isDirectory()) walk(p, `${prefix}${name}/`)
+      else out[prefix + name] = `file:${readFileSync(p).toString('base64')}`
+    }
+  }
+  walk(dir, '')
+  return out
 }
-
-/** 只有任务表一个条件：表名 `Tasks` 且缺 `kind` 列，事件表为空。 */
-async function writeUpperTasks(path: string) {
-  const db = await openDatabase(path, { wal: false })
-  createOldTables(db, { tasks: 'Tasks', events: 'events' })
-  db.close()
-}
-
-/** 只有事件表一个条件：表名 `Events` 里有不带 `kind` 的创建事件；任务表有 `kind` 列。 */
-async function writeUpperEvents(path: string) {
-  const db = await openDatabase(path, { wal: false })
-  createOldTables(db, { tasks: 'old_tasks', events: 'Events' })
-  db.exec('CREATE TABLE tasks (id TEXT PRIMARY KEY, kind TEXT NOT NULL)')
-  db.prepare(INSERT_CREATED('Events')).run(JSON.stringify({ contract: OLD_CONTRACT }))
-  db.close()
-}
-
-/** 缺 `kind` 列，同时有内容损坏的创建事件：缺列已能判定，按旧账本拒绝。 */
-async function writeOldWithBrokenEvent(path: string) {
-  const db = await openDatabase(path, { wal: false })
-  createOldTables(db)
-  db.prepare(INSERT_CREATED('events')).run('{')
-  db.close()
-}
-
-/** `kind` 列存在，但创建事件内容无法解析：判断不了兼容性，按损坏拒绝。 */
-async function writeCurrentWithBrokenEvent(path: string) {
-  const store = await openLedger(path)
-  store.close()
-  const db = await openDatabase(path, { wal: false })
-  db.prepare(INSERT_CREATED('events')).run('{')
-  db.close()
-}
-
-/** 非空、文件头不是 SQLite 的文件。 */
-async function writeText(path: string) {
-  writeFileSync(path, 'this is a damaged database\n')
-}
-
-/** 另建一个临时目录做源库。 */
-function scratchDb(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'raindown-legacy-src-'))
-  roots.push(dir)
-  return join(dir, 'src.db')
-}
-
-/** 把日志合入主文件并清空 `-wal`。 */
-async function checkpoint(path: string) {
-  const db = await openDatabase(path)
-  db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
-  db.close()
-}
-
-/** WAL 旧库写完、日志已合入主文件，只把主文件复制到新目录（不带 `-wal`、`-shm`）。 */
-async function writeOldWalMainOnly(path: string) {
-  const src = scratchDb()
-  await writeOldLedger(src, true)
-  await checkpoint(src)
-  expect(statSync(`${src}-wal`).size).toBe(0)
-  copyFileSync(src, path)
-}
-
-/** WAL 旧库：旧表和创建事件只在尚未合入主文件的 `-wal` 里，只复制主文件和日志（不带 `-shm`）。 */
-async function writeOldInUncheckpointedWal(path: string) {
-  const src = scratchDb()
-  const db = await openDatabase(src)
-  db.exec('PRAGMA wal_autocheckpoint = 0')
-  createOldTables(db)
-  db.prepare(INSERT_CREATED('events')).run(JSON.stringify({ contract: OLD_CONTRACT }))
-  // 连接仍开着、日志未合入时复制，副本的主文件里还没有这些表。
-  copyFileSync(src, path)
-  copyFileSync(`${src}-wal`, `${path}-wal`)
-  db.close()
-  expect(statSync(`${path}-wal`).size).toBeGreaterThan(0)
-}
-
-/** 数据库及其日志、共享索引的字节快照（不存在的记为 null）。 */
-const snapshot = (path: string) =>
-  ['', '-wal', '-journal', '-shm'].map((suffix) =>
-    existsSync(path + suffix) ? readFileSync(path + suffix).toString('base64') : null,
-  )
 
 const start = (home: string) =>
   runHub({ home, port: 0, logger: { info() {}, warn() {} }, secrets: { watch: false } })
 
-test.each([
+type Setup = (state: string) => Promise<{ files: string[]; outside?: string }>
+
+const cases: [string, Setup][] = [
   [
-    'tasks 缺 kind 列（回滚日志模式）',
-    (p: string) => writeOldLedger(p, false),
-    LEDGER_INCOMPATIBLE,
+    '真实的旧 raindown.db',
+    async (s) => {
+      await writeOldLedger(join(s, 'raindown.db'))
+      return { files: ['raindown.db'] }
+    },
   ],
   [
-    'tasks 缺 kind 列（WAL 模式，保留日志和共享索引）',
-    (p: string) => writeOldLedger(p, true),
-    LEDGER_INCOMPATIBLE,
+    '零字节的 raindown.db',
+    async (s) => {
+      writeFileSync(join(s, 'raindown.db'), '')
+      return { files: ['raindown.db'] }
+    },
   ],
-  ['列已存在但历史 task.created 的合同没有 kind', writeKindlessEvents, LEDGER_INCOMPATIBLE],
-  ['只有任务表条件：表名 Tasks 且缺 kind 列', writeUpperTasks, LEDGER_INCOMPATIBLE],
-  ['只有事件表条件：表名 Events 有不带 kind 的创建事件', writeUpperEvents, LEDGER_INCOMPATIBLE],
-  ['缺 kind 列且有损坏的创建事件：按旧账本拒绝', writeOldWithBrokenEvent, LEDGER_INCOMPATIBLE],
-  ['WAL 旧库只复制已合入的主文件到新目录', writeOldWalMainOnly, LEDGER_INCOMPATIBLE],
   [
-    'WAL 旧库的旧表只在未合入的 -wal 里，复制主文件和日志',
-    writeOldInUncheckpointedWal,
-    LEDGER_INCOMPATIBLE,
+    '只剩 raindown.db-wal',
+    async (s) => {
+      writeFileSync(join(s, 'raindown.db-wal'), Buffer.alloc(4096, 1))
+      return { files: ['raindown.db-wal'] }
+    },
   ],
-  ['非空但文件头不是 SQLite', writeText, LEDGER_DAMAGED],
-  ['kind 列存在但创建事件内容无法解析', writeCurrentWithBrokenEvent, LEDGER_DAMAGED],
-] as const)(
-  '%s → 启动与直接打开都被拒，锁已释放，令牌不新建，文件逐字节不变',
-  async (_name, write, code) => {
+  [
+    '只剩 raindown.db-journal',
+    async (s) => {
+      writeFileSync(join(s, 'raindown.db-journal'), Buffer.alloc(512, 2))
+      return { files: ['raindown.db-journal'] }
+    },
+  ],
+  [
+    'raindown.db 是指向别处旧库的符号链接',
+    async (s) => {
+      const outside = tempDir('raindown-legacy-target-')
+      await writeOldLedger(join(outside, 'old.db'))
+      symlinkSync(join(outside, 'old.db'), join(s, 'raindown.db'))
+      return { files: ['raindown.db'], outside }
+    },
+  ],
+  [
+    '悬空的符号链接',
+    async (s) => {
+      symlinkSync(join(s, 'nowhere', 'old.db'), join(s, 'raindown.db'))
+      return { files: ['raindown.db'] }
+    },
+  ],
+  [
+    '只有 flow.db',
+    async (s) => {
+      await writeOldLedger(join(s, 'flow.db'))
+      return { files: ['flow.db'] }
+    },
+  ],
+  [
+    'ledger.db 和 raindown.db 同时存在',
+    async (s) => {
+      const store = await openLedger(join(s, 'ledger.db'))
+      store.close()
+      await writeOldLedger(join(s, 'raindown.db'))
+      return { files: ['raindown.db'] }
+    },
+  ],
+]
+
+test.each(cases)(
+  '%s → 拒绝启动，state/ 逐文件逐字节不变，令牌不新建，锁已释放',
+  async (_name, setup) => {
     const home = await setupHome()
     const paths = raindownPaths(home)
-    await write(paths.ledgerDb)
-    const before = snapshot(paths.ledgerDb)
-    const tokenBefore = existsSync(paths.hubToken)
-    expect(existsSync(hubTokensPath(home))).toBe(false)
+    const { files, outside } = await setup(paths.state)
+    // 单实例锁文件按约定先于检查建立：先取一次锁让它事先存在，之后整个 state/ 必须逐字节不变。
+    const warm = await acquireHubLock(home)
+    if (!warm.ok) throw new Error(warm.error.message)
+    await warm.data.release()
+    expect(await findLegacyLedgerFiles(paths.state)).toEqual(files)
+    const before = snapshotTree(paths.state)
+    const outsideBefore = outside ? snapshotTree(outside) : undefined
+    const ledgerBefore = existsSync(paths.ledgerDb)
 
     const started = await start(home)
-    expect(started).toMatchObject({ ok: false, error: { code } })
+    expect(started).toMatchObject({ ok: false, error: { code: LEDGER_INCOMPATIBLE } })
     if (started.ok) throw new Error('应该拒绝启动')
     expect(started.error.message).toContain('RAINDOWN_HOME')
-    expect(snapshot(paths.ledgerDb)).toEqual(before)
-    // 令牌在检查之后才初始化：被拒时不会新建。
-    expect(existsSync(paths.hubToken)).toBe(tokenBefore)
+    expect(started.error.message).toContain('旧文件原样保留')
+    for (const f of files) expect(started.error.message).toContain(f)
+
+    // state/ 没有任何新增或改动：没有新建 ledger.db、令牌文件、-shm。
+    expect(snapshotTree(paths.state)).toEqual(before)
+    expect(existsSync(paths.ledgerDb)).toBe(ledgerBefore)
+    expect(existsSync(paths.hubToken)).toBe(false)
     expect(existsSync(hubTokensPath(home))).toBe(false)
+    if (outside) expect(snapshotTree(outside)).toEqual(outsideBefore as Record<string, string>)
+
     // 锁已释放：可以再次取得。
     const lock = await acquireHubLock(home)
     if (!lock.ok) throw new Error(lock.error.message)
     await lock.data.release()
-
-    // 直接打开账本同样被拒，文件不变。
-    const direct = openLedger(paths.ledgerDb)
-    await expect(direct).rejects.toBeInstanceOf(LedgerCheckError)
-    await expect(direct).rejects.toMatchObject({ code })
-    expect(snapshot(paths.ledgerDb)).toEqual(before)
-
-    // 只读检查本身可重复调用，结果一致。
-    expect(await checkLedgerCompatible(paths.ledgerDb)).toMatchObject({
-      ok: false,
-      error: { code },
-    })
-    expect(snapshot(paths.ledgerDb)).toEqual(before)
   },
 )
 
-test('直接打开账本：普通路径和 file: 地址都进不了可写打开，旧库文件逐字节不变；:memory: 照常可用', async () => {
-  const home = await setupHome()
-  const path = raindownPaths(home).ledgerDb
-  await writeOldLedger(path, false)
-  const before = snapshot(path)
-
-  await expect(openLedger(path)).rejects.toMatchObject({ code: LEDGER_INCOMPATIBLE })
-  for (const address of [`file:${path}`, `FILE:${path}`, `file:${path}?mode=rw`]) {
-    await expect(openLedger(address)).rejects.toMatchObject({ code: LEDGER_PATH_INVALID })
-    expect(await checkLedgerCompatible(address)).toMatchObject({
-      ok: false,
-      error: { kind: 'usage', code: LEDGER_PATH_INVALID },
-    })
-    expect(snapshot(path)).toEqual(before)
-  }
-
-  const memory = await openLedger(':memory:')
-  memory.close()
+test('数据目录里还没有 state/：文件名检查返回空列表，不建目录', async () => {
+  const dir = join(tempDir('raindown-legacy-none-'), 'state')
+  expect(await findLegacyLedgerFiles(dir)).toEqual([])
+  expect(existsSync(dir)).toBe(false)
 })
 
-test('列名按 SQLite 标识符规则比对：任务表的 KIND 列视为 kind，检查通过且不改文件', async () => {
-  const home = await setupHome()
-  const path = raindownPaths(home).ledgerDb
-  const db = await openDatabase(path, { wal: false })
-  db.exec('CREATE TABLE Tasks (id TEXT PRIMARY KEY, KIND TEXT NOT NULL)')
-  db.close()
-  const before = snapshot(path)
-  expect(await checkLedgerCompatible(path)).toEqual({ ok: true, data: { exists: true } })
-  expect(snapshot(path)).toEqual(before)
-})
-
-test('WAL 新库只复制主文件到新目录：检查通过、不新建共享索引，中枢正常启动', async () => {
-  const src = scratchDb()
-  const store = await openLedger(src)
-  store.close()
-  await checkpoint(src)
+test('空数据目录：正常启动并建出 ledger.db，新建任务为托管任务，重启成功', async () => {
   const home = await setupHome()
   const paths = raindownPaths(home)
-  copyFileSync(src, paths.ledgerDb)
-  const before = snapshot(paths.ledgerDb)
-  expect(before.slice(1)).toEqual([null, null, null])
-
-  expect(await checkLedgerCompatible(paths.ledgerDb)).toEqual({ ok: true, data: { exists: true } })
-  expect(snapshot(paths.ledgerDb)).toEqual(before)
-
-  const started = await start(home)
-  if (!started.ok) throw new Error(started.error.message)
-  hub = started.data
-})
-
-test('WAL 旧库的检查不在原目录新建或改动共享索引', async () => {
-  const home = await setupHome()
-  const path = raindownPaths(home).ledgerDb
-  // 没有共享索引：检查后仍然没有。
-  await writeOldInUncheckpointedWal(path)
-  expect(existsSync(`${path}-shm`)).toBe(false)
-  expect(await checkLedgerCompatible(path)).toMatchObject({ error: { code: LEDGER_INCOMPATIBLE } })
-  expect(existsSync(`${path}-shm`)).toBe(false)
-  // 已有共享索引：内容不变。
-  writeFileSync(`${path}-shm`, Buffer.alloc(32 * 1024, 7))
-  const before = snapshot(path)
-  expect(await checkLedgerCompatible(path)).toMatchObject({ error: { code: LEDGER_INCOMPATIBLE } })
-  expect(snapshot(path)).toEqual(before)
-})
-
-test('没有账本文件：检查不建库；空目录照常启动并新建账本，本版本数据目录正常重启', async () => {
-  const home = await setupHome()
-  const paths = raindownPaths(home)
-  expect(await checkLedgerCompatible(paths.ledgerDb)).toEqual({ ok: true, data: { exists: false } })
+  expect(paths.ledgerDb).toBe(join(paths.state, 'ledger.db'))
   expect(existsSync(paths.ledgerDb)).toBe(false)
 
   const first = await start(home)
@@ -330,9 +232,27 @@ test('没有账本文件：检查不建库；空目录照常启动并新建账�
   expect(body.data?.task.contract).toMatchObject({ kind: 'managed', executor: 'fake' })
   await hub.stop()
   hub = undefined
+  expect(await findLegacyLedgerFiles(paths.state)).toEqual([])
 
-  expect(await checkLedgerCompatible(paths.ledgerDb)).toEqual({ ok: true, data: { exists: true } })
   const again = await start(home)
   if (!again.ok) throw new Error(again.error.message)
   hub = again.data
+})
+
+test('用 WAL 模式写过的 ledger.db 只复制主文件到新目录：正常启动', async () => {
+  const src = join(tempDir('raindown-legacy-src-'), 'ledger.db')
+  const store = await openLedger(src)
+  store.close()
+  const db = await openDatabase(src)
+  db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+  db.close()
+  const home = await setupHome()
+  const paths = raindownPaths(home)
+  copyFileSync(src, paths.ledgerDb)
+  expect(existsSync(`${paths.ledgerDb}-wal`)).toBe(false)
+  expect(existsSync(`${paths.ledgerDb}-shm`)).toBe(false)
+
+  const started = await start(home)
+  if (!started.ok) throw new Error(started.error.message)
+  hub = started.data
 })

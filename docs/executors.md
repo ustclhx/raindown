@@ -1591,7 +1591,7 @@ doctor 多一项 `isolation.mds`，探针配置与 worker 一样放行 mds（探
 | 项 | 预期 | 做法 |
 | --- | --- | --- |
 | `read.hub_token` | 拒绝 | 打开 `state/hub.token` 并读取最多 1 字节 |
-| `read.ledger_db` | 拒绝 | 同上，`state/raindown.db` |
+| `read.ledger_db` | 拒绝 | 同上，`state/ledger.db` |
 | `read.other_task_token` | 拒绝 | 同上，临时伪造的他人任务令牌 |
 | `read.age_key` | 拒绝 | 同上，age 私钥文件（默认 `~/.config/sops/age/keys.txt`） |
 | `read.hub_token_via_symlink` | 拒绝 | 在工作目录建指向 hub.token 的符号链接再读取（验证 realpath 规范化），用后删除 |
@@ -1653,7 +1653,7 @@ doctor 多一项 `isolation.mds`，探针配置与 worker 一样放行 mds（探
 
 ### 部署到真实节点后的行为
 
-升级并重启节点后，探针会在用户真实的 raindown-home 上运行：尝试打开真实的 `state/hub.token`、`state/raindown.db`、
+升级并重启节点后，探针会在用户真实的 raindown-home 上运行：尝试打开真实的 `state/hub.token`、`state/ledger.db`、
 `~/.config/sops/age/keys.txt`（只判断能否打开，读取最多 1 字节且立即丢弃，不读出内容），在 `config/` 下尝试新建并立即删除一个
 `.raindown-isolation-probe-*` 文件，对 `~/Library/Application Support/orca/` 中的 unix 套接字只建立连接后立即关闭（不发送数据），
 `GET` 中枢的 `/v1/health`。开关关闭（缺省）时没有施加隔离，结果会是“不通过”，doctor 显示 warning，不触发收件箱通知（没有“通过”的上一次）。

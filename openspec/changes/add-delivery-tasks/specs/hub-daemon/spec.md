@@ -12,3 +12,17 @@
 #### Scenario: 冒用身份签收
 - **WHEN** 用户 token 带 `X-Raindown-Actor: claude` 调用 `POST /v1/tasks/<id>/accept` 或 `/return`
 - **THEN** 都返回 403 `user_only`，账本不新增事件
+
+### Requirement: 账本备份
+中枢 SHALL 每天对 `state/ledger.db` 做一次在线一致性备份，保存到 `state/backups/`，保留最近 14 份（可配置）。备份过程中 MUST NOT 阻塞 API 写入超过 1 秒。
+
+#### Scenario: 备份可恢复
+- **WHEN** 把一份备份复制回 `state/ledger.db` 后启动中枢
+- **THEN** 中枢正常启动，任务状态与备份时刻一致
+
+### Requirement: 改名兼容与显式账本迁移
+中枢 SHALL 只打开 `state/ledger.db`。`state/` 下存在旧版本的账本文件（`raindown.db`、`flow.db` 或以它们加 `-` 开头的附属文件）时，MUST 按 task-ledger "旧账本拒绝启动"以 `ledger_incompatible` 拒绝，只按文件名判断、不打开这些文件，不提供改名迁移。新备份使用 `raindown-*.db`，列出和轮转 MUST 同时识别旧 `flow-*.db`。
+
+#### Scenario: 仅存在旧账本
+- **WHEN** 启动时 `state/` 下只有旧的 `flow.db`
+- **THEN** 启动失败，不创建新账本、不生成令牌，错误提示换一个新的数据目录并列出旧文件，不给改名步骤

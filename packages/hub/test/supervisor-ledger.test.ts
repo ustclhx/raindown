@@ -992,7 +992,7 @@ describe('旧账本迁移：origin、branch、mandate 与 fetched_at 列', () =>
   test('有 resume_json 的旧库打开后补列，可写入 origin、分支与授权依据', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'raindown-ledger-migrate-sup-'))
     try {
-      const path = join(dir, 'raindown.db')
+      const path = join(dir, 'ledger.db')
       const db = await openDatabase(path)
       db.exec(
         LEDGER_DDL.replace(

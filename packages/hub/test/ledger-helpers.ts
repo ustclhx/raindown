@@ -57,7 +57,7 @@ export function stepClock(start = Date.parse('2026-10-24T00:00:00.000Z'), step =
 
 export async function tempLedger(opts: OpenLedgerOptions = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'raindown-ledger-'))
-  const path = join(dir, 'raindown.db')
+  const path = join(dir, 'ledger.db')
   const store = await openLedger(path, { now: stepClock(), ...opts })
   return {
     dir,
