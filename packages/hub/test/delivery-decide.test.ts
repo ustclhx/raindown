@@ -1,11 +1,37 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import type { InboxItemData, LedgerEvent, SubmissionView } from '@raindown/core'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import {
+  fail,
+  INBOX_BODY_MAX,
+  type InboxItemData,
+  type LedgerEvent,
+  ok,
+  policyVersion,
+  type SubmissionView,
+} from '@raindown/core'
+import { TELEGRAM_BATCH_TEXT_MAX, TELEGRAM_ITEM_TEXT_MAX } from '../src/channels/telegram/render.ts'
+import { BLOCKED_ITEM_MAX } from '../src/inbox/blocked.ts'
 import { createInboxReactor, retryItemId } from '../src/inbox/reactor.ts'
-import { createHubApp, renderTelegramMessage, toOutbound } from '../src/index.ts'
+import {
+  createHubApp,
+  createUiApp,
+  createUiLoginCodeRoutes,
+  createUiSessions,
+  renderTelegramMessage,
+  toOutbound,
+} from '../src/index.ts'
 import { WakeProjection } from '../src/supervisor/projection.ts'
 import { supervisorReport } from '../src/supervisor/report.ts'
 import { createWorkerReportRoutes } from '../src/worker-report/routes.ts'
-import { deliveryEnv, type Env, WS } from './delivery-fixtures.ts'
+import {
+  deliveryEnv,
+  deliveryQuestion,
+  type Env,
+  expectAnsweredVia,
+  OTHER_WS,
+  WS,
+} from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 import { testToken } from './server-fixtures.ts'
 
@@ -174,6 +200,19 @@ describe('签收与退回', () => {
     }
   })
 
+  test('同时签收两次：一次 200、一次 409 not_verifying，只写一条 task.accepted', async () => {
+    const e = await setup()
+    const { task, submissionId } = await e.verifying()
+    const seq = e.store.seq()
+    const results = await Promise.all([
+      e.post(`/v1/tasks/${task.id}/accept`, { submission_id: submissionId }),
+      e.post(`/v1/tasks/${task.id}/accept`, { submission_id: submissionId }),
+    ])
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409])
+    expect(results.find((r) => r.status === 409)?.body.error.code).toBe('not_verifying')
+    expect(e.store.eventsAfter(seq).map((ev) => ev.type)).toEqual(['task.accepted'])
+  })
+
   test('自己交自己签：事件与 show 里都标明本人确认', async () => {
     const e = await setup()
     const { task, submissionId } = await e.verifying()
@@ -327,8 +366,16 @@ describe('取消与重试', () => {
     expect(r.body.error.code).toBe('invalid_transition')
   })
 
-  test('重试交付任务只认本人：AI 身份 user_only，supervisor 普通唤醒 user_only，reply 唤醒 reply_only_wake', async () => {
-    const e = await setup()
+  test('重试交付任务只认本人：先核唤醒作用域再限本人，不带理由也一样；拒绝路径不加载策略、不写账', async () => {
+    let loads = 0
+    const e = await setup({
+      policy: {
+        load: async () => {
+          loads++
+          return ok({ rules: [], version: policyVersion([]), errors: [], warnings: [] })
+        },
+      },
+    })
     const task = await e.create()
     const claimId = await e.claim(task.id)
     await okData(
@@ -339,30 +386,32 @@ describe('取消与重试', () => {
         reason: '缺权限',
       }),
     )
-    const ai = await unchanged(e, task.id, () => e.post(`/v1/tasks/${task.id}/retry`, {}, 'claude'))
-    expect(ai.status).toBe(403)
-    expect(ai.body.error.code).toBe('user_only')
+    const same = await e.wakeToken('instruction')
+    const other = await e.wakeToken('instruction', OTHER_WS)
     const reply = await e.wakeToken('reply')
-    const byReply = await unchanged(e, task.id, () =>
-      e.call(
-        'POST',
-        `/v1/tasks/${task.id}/retry`,
-        { reason: '再试一次' },
-        { Authorization: `Bearer ${reply.token}` },
-      ),
-    )
-    expect(byReply.body.error.code).toBe('reply_only_wake')
-    const normal = await e.wakeToken('instruction')
-    const byWake = await unchanged(e, task.id, () =>
-      e.call(
-        'POST',
-        `/v1/tasks/${task.id}/retry`,
-        { reason: '再试一次' },
-        { Authorization: `Bearer ${normal.token}` },
-      ),
-    )
-    expect(byWake.status).toBe(403)
-    expect(byWake.body.error.code).toBe('user_only')
+    // 建唤醒任务本身会加载策略；从这里开始计数。
+    const before = loads
+    const viaToken = (token: string, body: Record<string, unknown>) =>
+      e.call('POST', `/v1/tasks/${task.id}/retry`, body, { Authorization: `Bearer ${token}` })
+    for (const body of [{}, { reason: '再试一次' }]) {
+      const ai = await unchanged(e, task.id, () =>
+        e.post(`/v1/tasks/${task.id}/retry`, body, 'claude'),
+      )
+      expect(ai.status).toBe(403)
+      expect(ai.body.error.code).toBe('user_only')
+      const bySame = await unchanged(e, task.id, () => viaToken(same.token, body))
+      expect(bySame.status).toBe(403)
+      expect(bySame.body.error.code).toBe('user_only')
+      const byOther = await unchanged(e, task.id, () => viaToken(other.token, body))
+      expect(byOther.body.error.code).toBe('workspace_mismatch')
+      const byReply = await unchanged(e, task.id, () => viaToken(reply.token, body))
+      expect(byReply.body.error.code).toBe('reply_only_wake')
+    }
+    expect(loads).toBe(before)
+    // 本人重试照常，也不加载策略。
+    await okData(e.post(`/v1/tasks/${task.id}/retry`))
+    expect(loads).toBe(before)
+    expect(e.store.getTask(task.id)?.status).toBe('queued')
   })
 
   test('重试失败的交付任务：回到待领，写 task.requeued{manual}，不结束派工、不带策略版本', async () => {
@@ -415,20 +464,55 @@ describe('收件箱', () => {
     expect((await e.submit(task.id, claimId)).body.ok).toBe(true)
   })
 
-  test.each(['cli', 'web', 'telegram'] as const)(
-    '答复交付任务的提问保留来源渠道（via=%s）',
-    async (via) => {
-      const e = await setup({ reactor: true })
-      const { task } = await question(e)
-      await e.reactor?.idle()
-      const item = openItems(e, task.id)[0]
-      await okData(e.post(`/v1/inbox/${item?.id}/act`, { action: 'reply', text: 'B', via }))
-      expect(e.events(task.id).find((ev) => ev.type === 'task.replied')?.payload).toMatchObject({
-        via,
-        text: 'B',
-      })
-    },
-  )
+  test('经命令行入口（task reply 用的回复接口）答复交付提问：来源与条目关闭都记为 cli', async () => {
+    const e = await setup({ reactor: true })
+    const q = await deliveryQuestion(e)
+    await okData(e.post(`/v1/tasks/${q.task.id}/reply`, { kind: 'text', text: 'B' }))
+    await expectAnsweredVia(e, q, 'cli', 'B')
+  })
+
+  test('经网页入口（登录后的 /ui/items/:id/act）答复交付提问：来源与条目关闭都记为 web', async () => {
+    const e = await setup({ reactor: true })
+    const q = await deliveryQuestion(e)
+    const PORT = 47_125
+    const HOST = `127.0.0.1:${PORT}`
+    const sessions = createUiSessions()
+    const ui = createHubApp({
+      token: testToken,
+      mount: [
+        { path: '/', app: createUiLoginCodeRoutes(sessions) },
+        {
+          path: '/',
+          app: createUiApp({
+            sessions,
+            inbox: e.inboxDeps,
+            port: () => PORT,
+            settle: async () => e.reactor?.idle(),
+          }),
+        },
+      ],
+    })
+    const issued = await ui.request('/v1/ui/login-code', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${testToken}`, 'Content-Type': 'application/json' },
+      body: '{}',
+    })
+    const { data } = (await issued.json()) as { data: { login_path: string } }
+    const login = await ui.request(data.login_path, { headers: { Host: HOST } })
+    const cookie = /raindown_ui_session=([^;]+)/.exec(login.headers.get('set-cookie') ?? '')?.[1]
+    const res = await ui.request(`/ui/items/${encodeURIComponent(q.item.id)}/act`, {
+      method: 'POST',
+      headers: {
+        Host: HOST,
+        Cookie: `raindown_ui_session=${cookie}`,
+        Origin: `http://${HOST}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ action: 'reply', text: 'B' }),
+    })
+    expect(res.status).toBe(200)
+    await expectAnsweredVia(e, q, 'web', 'B')
+  })
 
   test('卡住条目写明缺什么：条目正文与推送文字都含来源"领取人上报"、缺什么、试过什么，不提角色、执行器、节点', async () => {
     const e = await setup({ reactor: true })
@@ -456,6 +540,48 @@ describe('收件箱', () => {
       }
     }
   })
+
+  test('卡住说明的长度守卫：缺什么、试过什么的上限加上来源与标签，小于收件箱、手机单条与合并推送里最短的上限', () => {
+    const overhead = ['来源：领取人上报', '缺什么：', '试过什么：'].join('\n').length + 2
+    expect(2 * BLOCKED_ITEM_MAX + overhead).toBeLessThan(
+      Math.min(INBOX_BODY_MAX, TELEGRAM_ITEM_TEXT_MAX, TELEGRAM_BATCH_TEXT_MAX),
+    )
+  })
+
+  test.each([
+    ['缺失 4100 字', '登录不了', `账号${'甲'.repeat(4100)}`, '重置密码'],
+    ['概述 1600 字', '乙'.repeat(1600), '账号', '重置密码'],
+  ])(
+    '长上报不截掉缺什么、试过什么（%s）：条目标题、正文与最终渠道消息里三项都在',
+    async (_, summary, missing, tried) => {
+      const e = await setup({ reactor: true })
+      const task = await e.create()
+      const claimId = await e.claim(task.id)
+      await okData(
+        e.report(task.id, { claim_id: claimId, status: 'blocked', summary, missing, tried }),
+      )
+      await e.reactor?.idle()
+      const item = openItems(e, task.id)[0]
+      if (!item) throw new Error('没有卡住条目')
+      expect(item.title).toBe(`[${WS}] 卡住：整理上周的反馈`)
+      const out = toOutbound(item, { ledger: e.store, snippetMax: 0 })
+      const messages = [
+        item.body,
+        out.text,
+        renderTelegramMessage({ kind: 'item', item: out }, (t) => t).text,
+        renderTelegramMessage({ kind: 'batch', items: [out] }, (t) => t).text,
+      ]
+      for (const text of messages) {
+        expect(text).toContain('领取人上报')
+        expect(text).toContain('缺什么：账号')
+        expect(text).toContain('试过什么：重置密码')
+      }
+      if (missing.length > BLOCKED_ITEM_MAX) expect(item.body).toContain('已省略')
+      // 完整内容仍在任务详情。
+      const blocked = e.events(task.id).findLast((ev) => ev.type === 'task.blocked')
+      expect(blocked?.payload).toMatchObject({ missing, tried, message: summary })
+    },
+  )
 
   test('交付任务的提问推到手机：来源"领取人上报"、阶段、A/B 两个按钮', async () => {
     const e = await setup({ reactor: true })
@@ -510,35 +636,23 @@ describe('收件箱', () => {
     return { task, requeued, submissionId }
   }
 
-  test('失败重试后签收不留提醒：重试不产生派工提醒，签收后任务没有未关闭的条目', async () => {
-    const e = await setup({ reactor: true })
-    const { task, submissionId } = await failRetryAccept(e)
-    await e.reactor?.idle()
-    expect(e.store.listInboxItems({ task_id: task.id, source: 'task_retry' })).toHaveLength(0)
-    await okData(e.post(`/v1/tasks/${task.id}/accept`, { submission_id: submissionId }))
-    await e.reactor?.idle()
-    expect(openItems(e, task.id)).toHaveLength(0)
-  })
-
-  test('失败重试后签收不留提醒：反应器漏消费签收事件，重启补偿后关闭遗留的重试提醒', async () => {
-    const e = await setup({ reactor: true })
-    const { task, requeued, submissionId } = await failRetryAccept(e)
-    await e.reactor?.idle()
-    // 早先版本可能留下的重试提醒：按源事件直接建一条。
+  /** 早先版本可能留下的重试提醒：按重试事件直接建一条（交付任务的重试本身不再产生它）。 */
+  function leftoverRetryItem(e: Env, taskId: string, requeuedSeq: number) {
+    const id = retryItemId(requeuedSeq)
     must(
       e.store.append(
         {
           type: 'inbox.item_created',
-          task_id: task.id,
+          task_id: taskId,
           workspace: WS,
           payload: {
-            item_id: retryItemId(requeued?.seq ?? 0),
+            item_id: id,
             source: 'task_retry',
-            source_ref: task.id,
-            source_seq: requeued?.seq ?? 0,
+            source_ref: taskId,
+            source_seq: requeuedSeq,
             reason: 'user',
             level: 'digest',
-            title: `任务 ${task.id} 被重试`,
+            title: `任务 ${taskId} 被重试`,
             body: '已重新排队',
             actions: [],
           },
@@ -546,22 +660,54 @@ describe('收件箱', () => {
         { actor: 'hub' },
       ),
     )
+    return id
+  }
+
+  test('失败重试后签收不留提醒：重试不产生派工提醒；遗留的提醒在签收时即时关闭', async () => {
+    const e = await setup({ reactor: true })
+    const { task, requeued, submissionId } = await failRetryAccept(e)
+    await e.reactor?.idle()
+    expect(e.store.listInboxItems({ task_id: task.id, source: 'task_retry' })).toHaveLength(0)
+    const id = leftoverRetryItem(e, task.id, requeued?.seq ?? 0)
+    await e.reactor?.idle()
+    expect(e.store.getInboxItem(id)?.state).toBe('open')
+    await okData(e.post(`/v1/tasks/${task.id}/accept`, { submission_id: submissionId }))
+    await e.reactor?.idle()
+    expect(e.store.getInboxItem(id)?.closed?.reason).toBe('task_done')
+    expect(openItems(e, task.id)).toHaveLength(0)
+  })
+
+  test('失败重试后签收不留提醒：反应器漏消费签收事件、消费位置已越过签收，重启补偿后关闭遗留的提醒', async () => {
+    const e = await setup({ reactor: true })
+    const { task, requeued, submissionId } = await failRetryAccept(e)
+    await e.reactor?.idle()
+    const id = leftoverRetryItem(e, task.id, requeued?.seq ?? 0)
+    await e.reactor?.idle()
     e.reactor?.stop()
     await okData(e.post(`/v1/tasks/${task.id}/accept`, { submission_id: submissionId }))
-    expect(openItems(e, task.id)).toHaveLength(1)
-    const restarted = createInboxReactor({ ledger: e.store })
+    expect(e.store.getInboxItem(id)?.state).toBe('open')
+    // 消费位置推进到签收之后：重启的反应器不会重放签收事件，只能靠核对补偿。
+    const cursorPath = join(e.dir, 'inbox-reactor.json')
+    writeFileSync(cursorPath, `${JSON.stringify({ seq: e.store.seq() })}\n`)
+    const restarted = createInboxReactor({ ledger: e.store, cursorPath })
     restarted.start()
     await restarted.idle()
     restarted.stop()
+    expect(e.store.getInboxItem(id)?.closed?.reason).toBe('task_done')
     expect(openItems(e, task.id)).toHaveLength(0)
-    expect(
-      e.store.listInboxItems({ task_id: task.id, source: 'task_retry', state: 'closed' })[0]?.closed
-        ?.reason,
-    ).toBe('task_done')
   })
 })
 
 describe('主管与托管上报', () => {
+  test('只有交付任务的项目：未指定项目的报告不出现全零行；显式指定该项目时保留空行', async () => {
+    const e = await setup()
+    await question(e)
+    const range = { since: '2000-01-01T00:00:00Z', until: '2100-01-01T00:00:00Z' }
+    expect(supervisorReport(e.store, range, Date.now()).workspaces).toEqual([])
+    const explicit = supervisorReport(e.store, { ...range, workspace: WS }, Date.now())
+    expect(explicit.workspaces.map((w) => [w.workspace, w.stuck_basis])).toEqual([[WS, []]])
+  })
+
   test('交付任务不进主管统计：同项目的卡住按执行器统计只计托管', async () => {
     const e = await setup()
     const managed = await e.managedLease()
@@ -618,19 +764,39 @@ describe('主管与托管上报', () => {
     const after = e.store.eventsAfter(before).map((ev) => ev.type)
     expect(after).toEqual(['task.reported'])
     expect(openItems(e, managed.task.id)).toHaveLength(0)
+    // 唤醒投影：进展上报不进任何唤醒队列（即使托管任务有来源）。
+    const p = new WakeProjection({ item: () => null })
+    for (const ev of e.store.eventsAfter(0, {}, 10_000)) p.apply(ev)
+    const reported = e.store.eventsAfter(before)[0]
+    expect(reported && p.classify(reported)).toBeNull()
   })
 
-  test('托管任务带结果单字段：路由层非法输入都 invalid_arguments、无事件、不核对交付物', async () => {
+  test('托管任务带结果单字段：挂了交付服务的同一路由上，非法输入都 invalid_arguments、无事件、不核对；合法交付物照常核对', async () => {
     let verified = 0
+    let verdict: 'pass' | 'mismatch' = 'pass'
     const e = await setup()
-    const managed = await e.managedLease()
+    // 只有会建任务分支的执行器能登记分支；托管 ready 要先有分支才核对交付物。
+    const managed = await e.managedLease('codex-orca')
+    must(
+      e.store.append(
+        {
+          type: 'task.branch_reported',
+          task_id: managed.task.id,
+          workspace: WS,
+          payload: { branch: 'task/report' },
+        },
+        { actor: 'node:n1' },
+      ),
+    )
     // 用计数的核对函数替换默认的 GitHub 核对：非法输入不应走到核对。
     const routes = createWorkerReportRoutes({
       ledger: e.store,
       delivery: e.delivery,
       verifyDeliverable: async () => {
         verified++
-        return { ok: true, data: null }
+        return verdict === 'pass'
+          ? { ok: true, data: null }
+          : fail('failure', 'deliverable_branch_mismatch', 'PR 分支与任务分支不一致')
       },
     })
     const app = createHubApp({
@@ -660,5 +826,28 @@ describe('主管与托管上报', () => {
       expect(e.store.seq()).toBe(seq)
     }
     expect(verified).toBe(0)
+    const post = (body: unknown) =>
+      app.request(`/v1/tasks/${managed.task.id}/report`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${managed.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    const valid = { status: 'ready', summary: '好了', deliverables: [pr] }
+    // 反例：核对不通过（分支不符）时原样返回核对错误，不写事件。
+    verdict = 'mismatch'
+    const seq = e.store.seq()
+    const mismatch = await post(valid)
+    expect(((await mismatch.json()) as { error: { code: string } }).error.code).toBe(
+      'deliverable_branch_mismatch',
+    )
+    expect(e.store.seq()).toBe(seq)
+    expect(verified).toBe(1)
+    // 正例：核对通过时只写一条上报。
+    verdict = 'pass'
+    const passed = await post(valid)
+    expect(passed.status).toBe(200)
+    expect(((await passed.json()) as { data: { attempt: number } }).data.attempt).toBe(1)
+    expect(verified).toBe(2)
+    expect(e.store.eventsAfter(seq).map((ev) => ev.type)).toEqual(['task.reported'])
   })
 })

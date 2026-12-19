@@ -119,7 +119,11 @@ export function createWorkerReportRoutes({
     // 再读硬上限内的请求体交给交付服务，托管任务仍只接受本任务的派工令牌。
     if (auth?.kind !== 'task' && delivery) {
       const id = c.req.param('id')
-      const target = ledger.getTask(id)
+      const found = ledger.getTask(id)
+      // 唤醒只看得见所绑定项目的任务：范围外的任务与不存在的任务走同一分支、得到同一响应，
+      // 不能按隐藏任务的种类选错误码（否则可以借上报区分别的项目里有没有某个编号）。
+      const target =
+        found && (auth?.kind !== 'wake' || found.workspace === auth.wake.workspace) ? found : null
       if (!target || target.contract.kind === 'delivery') {
         const actor = c.get('actor') ?? 'unknown'
         const who = actorPolicy(actor, '为交付任务上报')

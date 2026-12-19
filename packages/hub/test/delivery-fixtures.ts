@@ -1,3 +1,4 @@
+import { expect } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -14,6 +15,7 @@ import {
   createWakeTokenAuthority,
   type LedgerStore,
   openLedger,
+  type TaskServiceOptions,
   workspaceCheckFromHome,
   workspaceLookupFromHome,
 } from '../src/index.ts'
@@ -45,7 +47,12 @@ export type ResponseJson = Record<string, any>
 export type Env = Awaited<ReturnType<typeof deliveryEnv>>
 
 export async function deliveryEnv(
-  opts: { reactor?: boolean; service?: Partial<DeliveryServiceOptions> } = {},
+  opts: {
+    reactor?: boolean
+    service?: Partial<DeliveryServiceOptions>
+    /** 任务服务的策略加载器（托管建任务与重试用）。 */
+    policy?: TaskServiceOptions['policy']
+  } = {},
 ) {
   const home = await initTempHome('raindown-delivery-')
   const dir = mkdtempSync(join(tmpdir(), 'raindown-delivery-ledger-'))
@@ -61,6 +68,7 @@ export async function deliveryEnv(
     workspaces: workspaceLookupFromHome(home),
     roles: anyRole,
     now: clock,
+    ...(opts.policy ? { policy: opts.policy } : {}),
   })
   const delivery = createDeliveryService({
     ledger: store,
@@ -77,6 +85,8 @@ export async function deliveryEnv(
   const taskTokens = createTaskTokenAuthority({ ledger: () => store })
   const reactor = opts.reactor ? createInboxReactor({ ledger: store }) : undefined
   reactor?.start()
+  /** 收件箱操作的依赖（路由、网页与渠道入口共用）。 */
+  const inboxDeps = { ledger: store, home, tasks, scanProposals: async () => {} }
   const app = createHubApp({
     token: testToken,
     ledger: store,
@@ -86,10 +96,7 @@ export async function deliveryEnv(
       { path: '/', app: createTaskRoutes({ ledger: store, tasks }) },
       { path: '/', app: createDeliveryRoutes(delivery) },
       { path: '/', app: createWorkerReportRoutes({ ledger: store, delivery }) },
-      {
-        path: '/',
-        app: createInboxRoutes({ ledger: store, home, tasks, scanProposals: async () => {} }),
-      },
+      { path: '/', app: createInboxRoutes(inboxDeps) },
     ],
   })
   const client = (actor = 'user') =>
@@ -241,6 +248,7 @@ export async function deliveryEnv(
     wakeTokens,
     taskTokens,
     reactor,
+    inboxDeps,
     app,
     clock,
     client,
@@ -261,4 +269,64 @@ export async function deliveryEnv(
     cleanup,
     must,
   }
+}
+
+/** 交付提问的两个选项（推荐 A）。 */
+export const QUESTION_OPTIONS = [
+  { label: 'A', description: '简短标题' },
+  { label: 'B', description: '详细标题' },
+]
+
+/** 建、领一张交付任务并卡在提问；等收件箱反应器开好条目，返回任务与条目。 */
+export async function deliveryQuestion(e: Env) {
+  const task = await e.create()
+  const claimId = await e.claim(task.id)
+  const r = await e.report(task.id, {
+    claim_id: claimId,
+    status: 'question',
+    summary: '需要选定标题',
+    question: '标题用哪个？',
+    options: QUESTION_OPTIONS,
+    recommended: 'A',
+  })
+  if (!r.body.ok) throw new Error(JSON.stringify(r.body))
+  await e.reactor?.idle()
+  const item = e.store.listInboxItems({ task_id: task.id, state: 'open' })[0]
+  if (!item) throw new Error('没有提问条目')
+  return { task, claimId, item }
+}
+
+/**
+ * 经某个入口答复交付提问之后的账本：回复与解除卡住相邻、解除卡住指向这条回复、
+ * 回复与条目关闭都记下来源渠道、回复有送达时间，任务回到进行中且领取不变。
+ */
+export async function expectAnsweredVia(
+  e: Env,
+  q: Awaited<ReturnType<typeof deliveryQuestion>>,
+  via: 'cli' | 'web' | 'telegram',
+  text: string,
+) {
+  await e.reactor?.idle()
+  const events = e.events(q.task.id)
+  const replied = events.find((ev) => ev.type === 'task.replied')
+  const unblocked = events.find((ev) => ev.type === 'task.unblocked')
+  if (replied?.type !== 'task.replied' || unblocked?.type !== 'task.unblocked') {
+    throw new Error('没有回复或解除卡住')
+  }
+  expect(unblocked.seq - replied.seq).toBe(1)
+  expect(replied.payload).toMatchObject({ via, text })
+  expect(unblocked.payload.reply_id).toBe(replied.payload.reply_id)
+  expect(events.map((ev) => ev.type)).not.toContain('task.requeued')
+  // 卡住事件里问题、选项与推荐项原样保留。
+  expect(events.find((ev) => ev.type === 'task.blocked')?.payload).toMatchObject({
+    question: { text: '标题用哪个？', options: QUESTION_OPTIONS, recommended: 'A' },
+    no_delegate: true,
+  })
+  const task = e.store.getTask(q.task.id)
+  expect(task?.status).toBe('running')
+  expect(e.store.activeClaim(q.task.id)?.claim_id).toBe(q.claimId)
+  expect(e.store.getReply(replied.payload.reply_id)?.delivered_at).not.toBeNull()
+  const closed = e.store.getInboxItem(q.item.id)
+  expect(closed?.state).toBe('closed')
+  expect(closed?.closed?.via).toBe(via)
 }

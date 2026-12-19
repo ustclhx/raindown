@@ -7,6 +7,7 @@ import {
   type InboxItemAction,
   ok,
 } from '@raindown/core'
+import { actOnInbox } from '../src/inbox/actions.ts'
 import {
   ChannelError,
   type ChannelMessage,
@@ -21,8 +22,10 @@ import {
   type TelegramDeps,
   type TelegramStatusSnapshot,
   TOKEN_RETRY_MS,
+  toOutbound,
 } from '../src/index.ts'
 import { createItem } from './channel-fixtures.ts'
+import { deliveryEnv, deliveryQuestion, expectAnsweredVia } from './delivery-fixtures.ts'
 import { must, tempLedger } from './ledger-helpers.ts'
 import {
   BOT_ID,
@@ -77,7 +80,7 @@ interface RigOptions {
   fake?: FakeTelegram
   statePath?: string
   ledger?: LedgerStore
-  act?: (req: InboundAction) => InboundResult
+  act?: (req: InboundAction) => InboundResult | Promise<InboundResult>
   now?: () => number
   sleep?: TelegramDeps['sleep']
   token?: string
@@ -849,5 +852,48 @@ describe('审查补充：绑定码限流、改绑、token 泄露迹象、入站�
       '请直接输入指令，不要转发',
       '请直接输入指令，不要转发',
     ])
+  })
+})
+
+describe('交付任务的提问（add-delivery-tasks 第 4 节）', () => {
+  test('手机上点推荐以外的选项 B：经真实收件箱操作答复，回复与条目关闭都记为 telegram', async () => {
+    const e = await deliveryEnv({ reactor: true })
+    cleanups.push(() => e.cleanup())
+    const q = await deliveryQuestion(e)
+    // 与中枢组装渠道时相同：按条目 id 或短 id 找到条目，以 user 身份执行并记下渠道（server/run.ts）。
+    const r = await rig({
+      ledger: e.store,
+      statePath: join(e.dir, 'telegram.json'),
+      act: async (req) => {
+        const item = e.store.getInboxItem(req.item) ?? e.store.getInboxItemByShortId(req.item)
+        if (!item) return fail('failure', 'not_found', '条目不存在')
+        const done = await actOnInbox(
+          e.inboxDeps,
+          item.id,
+          { action: req.action, ...(req.text ? { text: req.text } : {}), via: 'telegram' },
+          'user',
+        )
+        return done.ok ? ok({ item_id: item.id }) : done
+      },
+    })
+    const out = toOutbound(q.item, { ledger: e.store, snippetMax: 0 })
+    const ref = await r.plugin.send(
+      { kind: 'item', item: out },
+      { signal: new AbortController().signal },
+    )
+    must(
+      e.store.append(
+        { type: 'inbox.pushed', payload: { channel: 'telegram', ref, item_ids: [q.item.id] } },
+        { actor: 'hub' },
+      ),
+    )
+    const sent = r.fake.sent.at(-1)
+    expect(sent?.text).toContain('领取人上报')
+    const buttons = sent?.reply_markup?.inline_keyboard.flat() ?? []
+    const b = buttons.find((x) => x.callback_data === `i:${q.item.short_id}:o1`)
+    expect(b?.text).toContain('B')
+    await r.processed(r.fake.press(Number(ref.split(':')[1]), `i:${q.item.short_id}:o1`))
+    expect(r.fake.answers.at(-1)?.text).toBe('已回复')
+    await expectAnsweredVia(e, q, 'telegram', 'B')
   })
 })

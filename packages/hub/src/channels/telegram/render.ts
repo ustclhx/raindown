@@ -15,6 +15,10 @@ import type { InlineButton, ReplyMarkup } from './api.ts'
  */
 
 export const TELEGRAM_TEXT_MAX = 4096
+/** 单条消息里条目正文的上限（再按整条消息长度等比缩小）。 */
+export const TELEGRAM_ITEM_TEXT_MAX = 1500
+/** 合并推送里全部条目正文共享的上限。 */
+export const TELEGRAM_BATCH_TEXT_MAX = 2400
 export const CALLBACK_DATA_MAX = 64
 /** 一条消息里内联按钮的上限（Telegram 限制为 100）。 */
 const BUTTON_MAX = 100
@@ -142,7 +146,7 @@ function renderItem(item: OutboundItem, scale: number, r: Redact): string {
   const lines = [top.join(' · ')]
   if (item.closed) lines.push(`✅ <b>${escapeHtml(r(item.closed.label))}</b>`)
   lines.push(`<b>${escapeHtml(clip(r(item.title), 200))}</b>`)
-  const text = clip(r(item.text), Math.floor(1500 * scale))
+  const text = clip(r(item.text), Math.floor(TELEGRAM_ITEM_TEXT_MAX * scale))
   if (text.trim()) lines.push(escapeHtml(text))
   if (item.state === 'open' && item.snippet) {
     const snippet = clipTail(r(item.snippet), Math.floor(1500 * scale))
@@ -168,7 +172,10 @@ function renderBatch(items: OutboundItem[], scale: number, r: Redact): string {
   const lines = [
     `<b>${escapeHtml(LEVEL.decide)} · ${items.length} 条</b>${open < items.length ? `（${open} 条待处理）` : ''}`,
   ]
-  const per = Math.max(60, Math.floor((2400 * scale) / Math.max(1, items.length)))
+  const per = Math.max(
+    60,
+    Math.floor((TELEGRAM_BATCH_TEXT_MAX * scale) / Math.max(1, items.length)),
+  )
   items.forEach((item, index) => {
     const ws = item.workspace ? ` · <code>${escapeHtml(r(item.workspace))}</code>` : ''
     const parts = [

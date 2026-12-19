@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { taskReportData } from '@raindown/core'
+import {
+  type DeliverableSpec,
+  normalizeSheet,
+  SUBMISSION_MAX_BYTES,
+  sheetBytes,
+  taskReportData,
+} from '@raindown/core'
 import { claimPolicy, createDeliveryService, type DeliveryLedger } from '../src/delivery/service.ts'
 import { deliveryEnv, type Env, REGISTERED, WS } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
@@ -798,5 +804,76 @@ describe('大小', () => {
     expect(r.body.error.details.problems).toEqual([
       expect.objectContaining({ target: 'sheet', code: 'invalid' }),
     ])
+  })
+
+  test('整体大小的边界：规范 JSON 正好 131072 字节能交（写提交与检查两条），131073 字节拒收且无事件', async () => {
+    const e = await setup()
+    const evidence = Array.from({ length: 8 }, (_, i) =>
+      [`  - name: e${i}`, `    label: 证据${i}`, '    type: evidence', '    max_items: 10'].join(
+        '\n',
+      ),
+    )
+    writeDeliverable(
+      e,
+      'edge',
+      ['title: 边界', 'fields:', ...evidence, 'checks:', '  - checker: human_confirm'].join('\n'),
+    )
+    /** 8 个证据字段各 10 个网址，最后一个网址加长 `extra` 个字符。 */
+    const fieldsWith = (extra: number) =>
+      Object.fromEntries(
+        Array.from({ length: 8 }, (_, i) => [
+          `e${i}`,
+          Array.from({ length: 10 }, (_, j) => {
+            const head = `https://example.com/${i}/${j}/`
+            const len = 1605 + (i === 7 && j === 9 ? extra : 0)
+            return head + 'x'.repeat(len - head.length)
+          }),
+        ]),
+      )
+    const sizeOf = (spec: DeliverableSpec, fields: Record<string, string[]>) => {
+      const n = normalizeSheet(
+        spec,
+        { summary: '边界', fields },
+        { registeredSecrets: e.registeredSecrets },
+      )
+      // 超限时结构仍规范化完毕（只多一条整体大小问题）。
+      expect(n.problems.filter((p) => p.target !== 'sheet')).toEqual([])
+      return sheetBytes(n.sheet)
+    }
+    for (const [target, accepted] of [
+      [SUBMISSION_MAX_BYTES, true],
+      [SUBMISSION_MAX_BYTES + 1, false],
+    ] as const) {
+      const task = await e.create({ deliverable: 'edge' })
+      const claimId = await e.claim(task.id)
+      const spec = e.store.getTask(task.id)?.deliverable?.spec
+      if (!spec) throw new Error('没有固定副本')
+      const extra = target - sizeOf(spec, fieldsWith(0))
+      expect(extra).toBeGreaterThan(0)
+      expect(1605 + extra).toBeLessThanOrEqual(2048)
+      const fields = fieldsWith(extra)
+      expect(sizeOf(spec, fields)).toBe(target)
+      const seq = e.store.seq()
+      const r = await e.report(task.id, {
+        claim_id: claimId,
+        status: 'ready',
+        summary: '边界',
+        fields,
+      })
+      if (accepted) {
+        expect(r.status).toBe(200)
+        expect(e.store.eventsAfter(seq).map((ev) => ev.type)).toEqual([
+          'task.submitted',
+          'task.checked',
+        ])
+      } else {
+        expect(r.status).toBe(422)
+        expect(r.body.error.code).toBe('submission_rejected')
+        expect(r.body.error.details.problems).toEqual([
+          expect.objectContaining({ target: 'sheet', code: 'invalid' }),
+        ])
+        expect(e.store.seq()).toBe(seq)
+      }
+    }
   })
 })

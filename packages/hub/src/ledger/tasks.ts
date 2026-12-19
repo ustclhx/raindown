@@ -61,7 +61,7 @@ import {
   prSourcedWake,
   recordObservedAction,
 } from '../supervisor/observe.ts'
-import type { EventInput, LedgerStore } from './store.ts'
+import type { EventInput, LedgerStore, WakeRecord } from './store.ts'
 import {
   chainDepth,
   checkRepoInWorkspace,
@@ -435,6 +435,73 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         return ok({ ...pagination(tail.length), section, tail: tail.slice(offset, offset + limit) })
       }
     }
+  }
+
+  /** supervisor 重试的作用域（两种任务共用）：唤醒有效、不是代答唤醒、项目一致。 */
+  function retryWakeScope(task: TaskView, binding: RetryTaskOptions['wake']): Result<WakeRecord> {
+    const wake = binding ? ledger.wakeOf(binding.task_id) : null
+    const caller = wake ? ledger.getTask(wake.task_id) : null
+    if (!wake || !caller || isTerminal(caller)) {
+      return fail('failure', 'scope_denied', 'supervisor 只能经有效唤醒绑定 token 重试任务')
+    }
+    if (wake.origin === 'reply') {
+      return fail('failure', 'reply_only_wake', 'reply 唤醒只能调用 task_respond 与只读操作')
+    }
+    if (task.workspace !== wake.workspace) {
+      return fail(
+        'failure',
+        'workspace_mismatch',
+        `本次唤醒绑定 ${wake.workspace}，不能重试 ${task.workspace} 的任务`,
+      )
+    }
+    return ok(wake)
+  }
+
+  /**
+   * 交付任务的重试（D7）：supervisor 先过与托管相同的作用域校验，再限本人；
+   * 本人只能重试失败的任务，写 task.requeued{manual} 回到待领，不读角色与策略，也不结束派工。
+   */
+  function retryDelivery(task: TaskView, opts: RetryTaskOptions): Result<RetryTaskData> {
+    if (opts.actor === SUPERVISOR_ACTOR) {
+      const scoped = retryWakeScope(task, opts.wake)
+      if (!scoped.ok) return scoped
+    }
+    const who = actorPolicy(opts.actor, '重试交付任务')
+    if (!who.ok) return who
+    const input = retryTaskRequest.safeParse({ reason: opts.reason })
+    if (!input.success) {
+      return fail(
+        'usage',
+        'invalid_arguments',
+        '重试理由 reason 必须为非空且不超过 8192 字符的文字',
+        { field: 'reason' },
+      )
+    }
+    const reason = input.data.reason
+    if (task.status !== 'failed') {
+      return fail(
+        'failure',
+        'invalid_transition',
+        `交付任务状态 ${task.status}${task.blocked ? `(${task.blocked.reason})` : ''} 不允许重试；只有失败的交付任务可以重试`,
+        { from: task.status, type: 'task.requeued' },
+      )
+    }
+    const written = ledger.append(
+      {
+        task_id: task.id,
+        workspace: task.workspace,
+        type: 'task.requeued',
+        payload: {
+          reason: 'manual',
+          requested_by: USER_ACTOR,
+          ...(reason === undefined ? {} : { retry_reason: reason, note: reason }),
+        },
+      },
+      { actor: opts.actor },
+    )
+    if (!written.ok) return written
+    const after = ledger.getTask(task.id)
+    return after ? ok({ task: after }) : notFound(task.id)
   }
 
   return {
@@ -1182,6 +1249,10 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       if (opts.wake && opts.actor !== SUPERVISOR_ACTOR) {
         return fail('failure', 'actor_mismatch', '唤醒绑定只能用于 supervisor 身份')
       }
+      // 交付任务（D7）先按种类分开：唤醒的有效性、代答限制与项目照常先核，再限本人；
+      // 主管必填理由、读角色与加载策略都只属于托管分支，交付任务的拒绝路径不碰它们。
+      const target = ledger.getTask(id)
+      if (target?.contract.kind === 'delivery') return retryDelivery(target, opts)
       const input = retryTaskRequest.safeParse({ reason: opts.reason })
       if (!input.success || (opts.actor === SUPERVISOR_ACTOR && !input.data.reason)) {
         return fail(
@@ -1196,34 +1267,6 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       const reason = input.data.reason
       const before = ledger.getTask(id)
       if (!before) return notFound(id)
-      // 交付任务（D7）：supervisor 先过下面托管分支同样的作用域校验；本人只能重试失败的任务，
-      // 写 task.requeued{manual} 回到待领，不读角色与策略，也不结束派工（交付任务没有派工）。
-      if (before.contract.kind === 'delivery' && opts.actor === USER_ACTOR) {
-        if (before.status !== 'failed') {
-          return fail(
-            'failure',
-            'invalid_transition',
-            `交付任务状态 ${before.status}${before.blocked ? `(${before.blocked.reason})` : ''} 不允许重试；只有失败的交付任务可以重试`,
-            { from: before.status, type: 'task.requeued' },
-          )
-        }
-        const written = ledger.append(
-          {
-            task_id: id,
-            workspace: before.workspace,
-            type: 'task.requeued',
-            payload: {
-              reason: 'manual',
-              requested_by: USER_ACTOR,
-              ...(reason === undefined ? {} : { retry_reason: reason, note: reason }),
-            },
-          },
-          { actor: opts.actor },
-        )
-        if (!written.ok) return written
-        const after = ledger.getTask(id)
-        return after ? ok({ task: after }) : notFound(id)
-      }
       let role: RoleForKind | null = null
       if (opts.actor === SUPERVISOR_ACTOR && isManagedTask(before)) {
         const found = await o.roles(before.contract.role)
@@ -1253,22 +1296,10 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         return fail('failure', 'lease_active', '任务仍持有活动租约，不能重试')
       }
       if (opts.actor === SUPERVISOR_ACTOR) {
-        const wake = opts.wake ? ledger.wakeOf(opts.wake.task_id) : null
-        const caller = wake ? ledger.getTask(wake.task_id) : null
-        if (!wake || !caller || isTerminal(caller)) {
-          return fail('failure', 'scope_denied', 'supervisor 只能经有效唤醒绑定 token 重试任务')
-        }
-        if (wake.origin === 'reply') {
-          return fail('failure', 'reply_only_wake', 'reply 唤醒只能调用 task_respond 与只读操作')
-        }
-        if (task.workspace !== wake.workspace) {
-          return fail(
-            'failure',
-            'workspace_mismatch',
-            `本次唤醒绑定 ${wake.workspace}，不能重试 ${task.workspace} 的任务`,
-          )
-        }
-        // 交付任务只能由使用者本人重试（D7）；角色与类别限制只对托管任务。
+        const scoped = retryWakeScope(task, opts.wake)
+        if (!scoped.ok) return scoped
+        const wake = scoped.data
+        // 交付任务在入口已分流；这里只剩托管任务的角色与类别限制。
         if (!isManagedTask(task)) return actorPolicy(opts.actor, '重试交付任务') as Result<never>
         const kind = taskKind(role, task.contract, { actor: opts.actor })
         if (kind === 'merge' || kind === 'supervisor') {

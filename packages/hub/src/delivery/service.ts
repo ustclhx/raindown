@@ -8,6 +8,7 @@ import {
   type ClaimView,
   type CreateTaskData,
   checkContractSecrets,
+  claimId as claimIdSchema,
   claimTaskRequest,
   collectProblems,
   containsSpecSecret,
@@ -18,7 +19,9 @@ import {
   decide,
   deliveryReportRequest,
   fail,
+  hideSecrets,
   loadDeliverable,
+  managedContractBase,
   normalizeSheet,
   ok,
   type PinnedDeliverable,
@@ -42,7 +45,7 @@ import type { z } from 'zod'
 import { knownSecretRedactor } from '../ledger/scrub.ts'
 import type { EventInput, LedgerStore, SubmissionRecord } from '../ledger/store.ts'
 import { isReservedIdempotencyKey } from '../ledger/supervisor-checks.ts'
-import { fieldIssues, generateTaskId, type WorkspaceCheck } from '../ledger/tasks.ts'
+import { generateTaskId, type WorkspaceCheck } from '../ledger/tasks.ts'
 import { auditRules } from '../policy/service.ts'
 
 /**
@@ -181,18 +184,75 @@ const notFound = (id: string) => fail('failure', 'not_found', `没有任务 ${id
 const wrongKind = (id: string) =>
   fail('failure', 'wrong_task_kind', `任务 ${id} 是托管任务，不能这样操作；这个操作只用于交付任务`)
 
-const invalidArguments = (
-  what: string,
-  issues: Parameters<typeof fieldIssues>[0],
-  data: unknown,
-) => {
-  const fields = fieldIssues(issues, data)
-  return fail(
-    'usage',
-    'invalid_arguments',
-    `${what}不合法：${fields.map((f) => f.message).join('；')}`,
-    fields,
-  )
+type Issue = z.core.$ZodIssue
+
+/** 不认识的键里可以点名的：托管任务合同的字段名（固定词表，不是请求里的原文）。 */
+const PROTOCOL_FIELDS: ReadonlySet<string> = new Set(Object.keys(managedContractBase.shape))
+
+/**
+ * 校验失败的说明（交付服务唯一的出口）：不回显请求里的值。
+ * - 不认识的键只报个数，不写键名原文；
+ * - 路径的每一段与说明都先用写账同一份登记值和 `hideSecrets` 处理，再拼总说明；
+ * - 类型错误只写期望的类型，不写收到的值；schema 自定义的说明（例如"请把产出写进结果单字段 fields"）保留。
+ */
+function issueFields(issues: readonly Issue[], data: unknown, registered: RegisteredSecrets) {
+  const hide = (text: string) => hideSecrets(text, registered)
+  return issues.map((issue) => {
+    const field = issue.path.map((segment) => hide(String(segment))).join('.')
+    let detail: string
+    if (issue.code === 'unrecognized_keys') {
+      // 只点名协议里另有含义的字段（例如托管任务的 executor），其余只报个数。
+      const known = issue.keys.filter((k) => PROTOCOL_FIELDS.has(k))
+      const others = issue.keys.length - known.length
+      detail = [
+        ...(known.length > 0 ? [`${known.join('、')} 不是这里的字段`] : []),
+        ...(others > 0 ? [`另有 ${others} 个不认识的字段`] : []),
+      ]
+        .join('；')
+        .concat('，请删掉')
+    } else if (issue.code === 'invalid_type' && valueAt(data, issue.path) === undefined) {
+      return { field, code: 'missing_field', message: `缺少必填字段 ${field}` }
+    } else if (issue.code === 'invalid_type' && issue.expected !== 'never') {
+      detail = `类型错误，应为 ${issue.expected}`
+    } else if (issue.code === 'invalid_value') {
+      detail = `取值无效，应为 ${issue.values.map((v) => JSON.stringify(v)).join(' | ')}`
+    } else {
+      detail = hide(issue.message)
+    }
+    return { field, code: 'invalid_field', message: field ? `${field}：${detail}` : detail }
+  })
+}
+
+function valueAt(data: unknown, path: readonly PropertyKey[]): unknown {
+  let node = data
+  for (const segment of path) {
+    if (node === null || typeof node !== 'object') return undefined
+    node = (node as Record<PropertyKey, unknown>)[segment]
+  }
+  return node
+}
+
+/** 把失败结果里的说明与详情中的字符串都用登记值和 `hideSecrets` 处理（服务所有失败返回前经过这里）。 */
+function hiddenFailure<T>(r: Result<T>, registered: RegisteredSecrets): Result<T> {
+  if (r.ok) return r
+  const hide = (v: unknown): unknown =>
+    typeof v === 'string'
+      ? hideSecrets(v, registered)
+      : Array.isArray(v)
+        ? v.map(hide)
+        : v !== null && typeof v === 'object'
+          ? Object.fromEntries(
+              Object.entries(v).map(([k, x]) => [hideSecrets(k, registered), hide(x)]),
+            )
+          : v
+  return {
+    ...r,
+    error: {
+      ...r.error,
+      message: hideSecrets(r.error.message, registered),
+      ...(r.error.details === undefined ? {} : { details: hide(r.error.details) }),
+    },
+  }
 }
 
 /** 回执：不含提交键与摘要。 */
@@ -234,6 +294,15 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
   const newSubmissionId = o.newSubmissionId ?? generateSubmissionId
   const registeredSecrets = o.registeredSecrets ?? knownSecretRedactor()
   const registry = o.registry ?? CHECKERS
+  const invalidArguments = (what: string, issues: readonly Issue[], data: unknown) => {
+    const fields = issueFields(issues, data, registeredSecrets)
+    return fail(
+      'usage',
+      'invalid_arguments',
+      `${what}不合法：${fields.map((f) => f.message).join('；')}`,
+      fields,
+    )
+  }
 
   /** 交付任务（存在且是交付种类）；不存在返回 not_found，托管返回 wrong_task_kind。 */
   const deliveryTask = (id: string): Result<DeliveryTaskView> => {
@@ -288,7 +357,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       : fail('failure', 'internal_error', '签收或退回写入后不可见')
   }
 
-  return {
+  const service: DeliveryService = {
     async createTask(body, opts) {
       const parsed = createDeliveryTaskRequest.safeParse(body)
       if (!parsed.success) return invalidArguments('交付任务请求', parsed.error.issues, body)
@@ -316,12 +385,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const who = actorPolicy(opts.actor, '建交付任务')
       if (!who.ok) return who
       if (request.owner !== USER_ACTOR) {
-        return fail(
-          'failure',
-          'owner_not_allowed',
-          `本期交付任务的负责人只能是使用者本人（user），不能是 ${request.owner}`,
-          { field: 'owner' },
-        )
+        return fail('failure', 'owner_not_allowed', '本期交付任务的负责人必须是使用者本人 user', {
+          field: 'owner',
+        })
       }
       const contract: DeliveryContract = { kind: 'delivery', ...request }
       // 结构化值（上下文、父任务、幂等键）含已登记值或高置信疑似密钥时拒绝；目标等走现有的合同检查。
@@ -478,30 +544,24 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const task = ledger.getTask(id)
       if (!task) return notFound(id)
       if (task.contract.kind !== 'delivery' || !task.deliverable) return wrongKind(id)
-      const parsed = deliveryReportRequest.safeParse(body)
-      if (!parsed.success) {
-        // 保留 schema 里写给上报者的说明（例如"请把产出写进结果单字段 fields"），不换成通用的类型错误。
-        const fields = parsed.error.issues.map((i) => {
-          const field = i.path.map(String).join('.')
-          return {
-            field,
-            code: 'invalid_field',
-            message: field ? `${field}：${i.message}` : i.message,
-          }
-        })
-        return fail(
-          'usage',
-          'invalid_arguments',
-          `交付上报不合法：${fields.map((f) => f.message).join('；')}`,
-          fields,
+      // D5 第 2 步：先只取领取编号（缺失或格式不对仍是 400），核对领取归属与是否失效之后才解析整份上报，
+      // 让"该换领取"在任何字段问题之前被识别，也不对别人的或失效的领取透露字段要求。
+      const rawClaim =
+        body !== null && typeof body === 'object' && !Array.isArray(body)
+          ? (body as Record<string, unknown>).claim_id
+          : undefined
+      const claimParsed = claimIdSchema.safeParse(rawClaim)
+      if (!claimParsed.success) {
+        return invalidArguments(
+          '交付上报',
+          claimParsed.error.issues.map((i) => ({ ...i, path: ['claim_id', ...i.path] })),
+          { claim_id: rawClaim },
         )
       }
-      const report = parsed.data
-
-      // D5 第 2 步：确定领取。只有仍有效与正常签收结束的领取继续。
-      const claim = ledger.taskClaims(id).find((c) => c.claim_id === report.claim_id)
+      const claimId = claimParsed.data
+      const claim = ledger.taskClaims(id).find((c) => c.claim_id === claimId)
       if (!claim) {
-        return fail('failure', 'claim_not_found', `领取 ${report.claim_id} 不属于任务 ${id}`)
+        return fail('failure', 'claim_not_found', `领取 ${claimId} 不属于任务 ${id}`)
       }
       if (claim.claimant !== opts.actor || claim.credential.kind !== 'user') {
         return fail('failure', 'not_claimant', `领取 ${claim.claim_id} 不是你的领取`)
@@ -513,6 +573,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           `领取 ${claim.claim_id} 已经失效（${claim.end_reason === 'failed' ? '任务失败' : '任务取消'}）；请用 task show 查看当前领取`,
         )
       }
+      const parsed = deliveryReportRequest.safeParse(body)
+      if (!parsed.success) return invalidArguments('交付上报', parsed.error.issues, body)
+      const report = parsed.data
+
       if (report.status === 'progress' || report.status === 'dropped') {
         return fail(
           'failure',
@@ -687,5 +751,14 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       if (!written.ok) return written
       return decided(id, pending.submission_id)
     },
+  }
+  // 所有失败都经同一个出口：说明与详情里的登记值和疑似密钥换成标记后再返回。
+  const hide = <T>(r: Result<T>) => hiddenFailure(r, registeredSecrets)
+  return {
+    createTask: async (body, opts) => hide(await service.createTask(body, opts)),
+    claimTask: (id, body, opts) => hide(service.claimTask(id, body, opts)),
+    report: (id, body, opts) => hide(service.report(id, body, opts)),
+    acceptTask: (id, body, opts) => hide(service.acceptTask(id, body, opts)),
+    returnTask: (id, body, opts) => hide(service.returnTask(id, body, opts)),
   }
 }
