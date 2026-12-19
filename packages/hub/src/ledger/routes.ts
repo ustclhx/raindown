@@ -3,6 +3,7 @@ import {
   cancelTaskRequest,
   createTaskData,
   ENDPOINTS,
+  type EndpointName,
   eventGetData,
   eventGetQuery,
   fail,
@@ -22,7 +23,7 @@ import {
   USER_ACTOR,
   unsubscribeTaskData,
 } from '@raindown/core'
-import { type Context, Hono } from 'hono'
+import { type Context, Hono, type MiddlewareHandler } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { z } from 'zod'
 import { redactDeep } from '../secrets/redactor.ts'
@@ -61,6 +62,23 @@ export function respond<T>(
   }
   // 响应 data 也按协议 schema 校验；不符合时抛出，由 onError 转为 internal_error。
   return c.json({ ok: true as const, data: schema.parse(result.data) }, okStatus)
+}
+
+const USER_ONLY_WHAT: Partial<Record<EndpointName, string>> = {
+  'tasks-accept': '签收结果单',
+  'tasks-return': '退回结果单',
+  'tasks-reply': '回复卡住的任务',
+  'tasks-unsubscribe': '取消 PR 订阅',
+}
+
+/** 接口定义带 `userOnly: true` 时挂 `userOnly()`（D12），否则直接放行；新增只给本人的接口只需在定义里加标记。 */
+export function endpointGuard(name: EndpointName): MiddlewareHandler {
+  const def = ENDPOINTS[name] as { userOnly?: true }
+  return def.userOnly
+    ? userOnly(USER_ONLY_WHAT[name] ?? '调用这个接口')
+    : async (_c, next) => {
+        await next()
+      }
 }
 
 const usage = (message: string, details?: unknown) =>
@@ -242,7 +260,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
   })
 
   // 回复卡住的任务只有用户能做：在读取请求体之前按身份拒绝，不产生任何事件。
-  app.post(ENDPOINTS['tasks-reply'].path, userOnly('回复卡住的任务'), async (c) => {
+  app.post(ENDPOINTS['tasks-reply'].path, endpointGuard('tasks-reply'), async (c) => {
     const actor = actorOf(c)
     if (!actor.ok) return respond(c, actor, replyTaskData)
     const body = await jsonBody(c, false)
@@ -255,7 +273,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
   })
 
   // 取消 PR 订阅只有用户能做（harness-neutral 8.1）：在读取请求体之前按身份拒绝。
-  app.post(ENDPOINTS['tasks-unsubscribe'].path, userOnly('取消 PR 订阅'), async (c) => {
+  app.post(ENDPOINTS['tasks-unsubscribe'].path, endpointGuard('tasks-unsubscribe'), async (c) => {
     const actor = actorOf(c)
     if (!actor.ok) return respond(c, actor, unsubscribeTaskData)
     const body = await jsonBody(c, false)

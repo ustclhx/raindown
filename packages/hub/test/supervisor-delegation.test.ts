@@ -44,7 +44,7 @@ import {
 } from '../src/index.ts'
 import { createPolicyService } from '../src/policy/service.ts'
 import { createItem, MemoryChannel, specOf } from './channel-fixtures.ts'
-import { contractInput, must, tempLedger } from './ledger-helpers.ts'
+import { contractInput, deliveryDrafts, must, tempLedger } from './ledger-helpers.ts'
 import { authHeaders, FakeClock, testToken, tick } from './server-fixtures.ts'
 
 /**
@@ -2071,5 +2071,58 @@ describe('纵深防御（审查后补充）', () => {
     const r = await actOnInbox(deps, `blk.${blockSeq}`, { action: 'dismiss', via: 'cli' }, 'user')
     expect(code(r)).toBe('reply_pending')
     expect(env.store.getInboxItem(`blk.${blockSeq}`)?.state).toBe('open')
+  })
+})
+
+describe('交付任务不进代答（add-delivery-tasks D7）', () => {
+  test('启用代答的项目里交付任务提问：条目不挡、无 task.reply_delegated、无唤醒；同项目托管照旧委托', async () => {
+    const env = await setup()
+    const d = deliveryDrafts('t-delivery', { ws: WS })
+    must(env.store.append(d['task.created'], { actor: 'user' }))
+    must(env.store.append(d['task.claimed'], { actor: 'user' }))
+    const seqBefore = env.store.seq()
+    const blocked = must(
+      env.store.append(
+        {
+          task_id: 't-delivery',
+          workspace: WS,
+          type: 'task.blocked',
+          payload: {
+            reason: 'question',
+            message: '需要选定标题',
+            question: {
+              text: '标题用哪个？',
+              options: [
+                { label: 'A', description: '简短' },
+                { label: 'B', description: '详细' },
+              ],
+              recommended: 'A',
+            },
+            basis: 'reported',
+            no_delegate: true,
+            lease_held: false,
+          },
+        },
+        { actor: 'user' },
+      ),
+    )
+    expect(
+      env.delegation.held({ id: `blk.${blocked.seq}`, source: 'task', task_id: 't-delivery' }),
+    ).toBe(false)
+    // 托管任务在同一项目卡在提问：照旧委托。
+    const id = await create(env)
+    const lease = await grant(env, 'fake')
+    blockQuestion(env, lease)
+    await env.settle()
+    expect(delegationsOf(env, 't-delivery')).toHaveLength(0)
+    expect(env.store.activeDelegation('t-delivery')).toBeNull()
+    expect(delegationsOf(env, id)).toHaveLength(1)
+    // 唯一的唤醒来自托管任务的委托（reply 队列），交付任务没有触发任何唤醒。
+    const wakes = env.store
+      .eventsAfter(seqBefore, {}, 10_000)
+      .filter((e) => e.type === 'supervisor.wake_started')
+    expect(wakes).toHaveLength(1)
+    expect(wakes[0]?.payload).toMatchObject({ origin: 'reply' })
+    expect(JSON.stringify(wakes[0]?.payload)).not.toContain('t-delivery')
   })
 })

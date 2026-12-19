@@ -270,7 +270,11 @@ export function createDelegationService(o: DelegationServiceOptions): Delegation
     ) {
       return false
     }
-    return e.task_id !== undefined && ledger.wakeOf(e.task_id) === null
+    // 交付任务的提问直达使用者（D7）：卡住事件已带 no_delegate，这里再按种类显式排除一次。
+    if (e.task_id === undefined || ledger.getTask(e.task_id)?.contract.kind !== 'managed') {
+      return false
+    }
+    return ledger.wakeOf(e.task_id) === null
   }
 
   async function evaluate(e: EventOf<'task.blocked'>): Promise<Verdict> {

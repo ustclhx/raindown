@@ -197,14 +197,14 @@
 
 ## 4. 交付服务与中枢接口（难）
 
-- [ ] 4.1 `hub/delivery/service.ts`：建任务（上游检查 → `actorPolicy` → 创建防重 → 项目、父任务、保留前缀 → 读约定（注入登记值名单）→ 同步复查键与父任务 → 写，D13）、领取（`claimPolicy`）、交结果（D5 四步：先核身份、种类与领取归属，失败或取消的领取在查键前 `claim_inactive`，结构问题禁止查键，问题一次列全）、提问 / 卡住 / 失败（D6，扁平提问转完整 `reportQuestion`）、签收与退回（D8）。"只有 user"集中在 `actorPolicy`、`claimPolicy`；读、判、写之间不 `await`。
-- [ ] 4.2 路由：`POST /v1/delivery-tasks`、`/v1/tasks/:id/claim`、`/accept`、`/return`；`ENDPOINTS` 上带 `userOnly` 的统一挂 `userOnly()`；`hub/worker-report/routes.ts` 先认证、读种类再选格式，交付分支先过解析前硬上限再按规范 JSON 字节判 128 KiB，托管分支不改，派工令牌访问交付任务 `forbidden`；交付响应按 1C 的联合格式返回。在 `hub/app.ts` 挂载。
-- [ ] 4.3 托管建任务入口（`hub/ledger/tasks.ts:477–493,575–592,910–914,925–963`）：同键命中时核可见范围、项目与种类，跨种类或跨项目 `idempotency_conflict`，不返回原任务。
-- [ ] 4.4 `hub/ledger/tasks.ts`：`replyTask`（交付同批 `replied` + `unblocked`）、`cancelTask`、`retryTask` 按 D7 分流——重试先保留作用域校验，再分种类，`tasks.ts:1136–1165,1185–1199` 的托管角色和主管原因限制留在托管分支；`getTask` 给出 `delivery` 段；`listTasks` 的 `kind` 贯通到 store。
-- [ ] 4.5 收件箱（`hub/inbox/reactor.ts:387–411,501–503,647–649,715–716,751–771`、`blocked.ts:4–14`）：交付任务重试不产生派工提醒；关闭表与即时、重启两处补偿都认 `task.accepted`；交付卡住条目来源写"领取人上报"，`other` 列出缺什么、试过什么，不引用角色、执行器、节点。
-- [ ] 4.6 主管（D7，限于代答候选、唤醒输入、统计和报告）：`hub/supervisor/delegation.ts:262–291` 候选排除交付任务，`projection.ts:219–234,271–274` 只统计托管，`report.ts:165` 不把交付任务归为"未知执行器"。
-- [ ] 4.7 `hub/policy/service.ts:111–118,167–188` 只扫描托管任务。
-- [ ] 4.8 `hub/server/run.ts:219–230,339–383` 组装交付服务。
+- [x] 4.1 `hub/delivery/service.ts`：建任务（上游检查 → `actorPolicy` → 创建防重 → 项目、父任务、保留前缀 → 读约定（注入登记值名单）→ 同步复查键与父任务 → 写，D13）、领取（`claimPolicy`）、交结果（D5 四步：先核身份、种类与领取归属，失败或取消的领取在查键前 `claim_inactive`，结构问题禁止查键，问题一次列全）、提问 / 卡住 / 失败（D6，扁平提问转完整 `reportQuestion`）、签收与退回（D8）。"只有 user"集中在 `actorPolicy`、`claimPolicy`；读、判、写之间不 `await`。
+- [x] 4.2 路由：`POST /v1/delivery-tasks`、`/v1/tasks/:id/claim`、`/accept`、`/return`；`ENDPOINTS` 上带 `userOnly` 的统一挂 `userOnly()`；`hub/worker-report/routes.ts` 先认证、读种类再选格式，交付分支先过解析前硬上限再按规范 JSON 字节判 128 KiB，托管分支不改，派工令牌访问交付任务 `forbidden`；交付响应按 1C 的联合格式返回。在 `hub/app.ts` 挂载。
+- [x] 4.3 托管建任务入口（`hub/ledger/tasks.ts:477–493,575–592,910–914,925–963`）：同键命中时核可见范围、项目与种类，跨种类或跨项目 `idempotency_conflict`，不返回原任务。
+- [x] 4.4 `hub/ledger/tasks.ts`：`replyTask`（交付同批 `replied` + `unblocked`）、`cancelTask`、`retryTask` 按 D7 分流——重试先保留作用域校验，再分种类，`tasks.ts:1136–1165,1185–1199` 的托管角色和主管原因限制留在托管分支；`getTask` 给出 `delivery` 段；`listTasks` 的 `kind` 贯通到 store。
+- [x] 4.5 收件箱（`hub/inbox/reactor.ts:387–411,501–503,647–649,715–716,751–771`、`blocked.ts:4–14`）：交付任务重试不产生派工提醒；关闭表与即时、重启两处补偿都认 `task.accepted`；交付卡住条目来源写"领取人上报"，`other` 列出缺什么、试过什么，不引用角色、执行器、节点。
+- [x] 4.6 主管（D7，限于代答候选、唤醒输入、统计和报告）：`hub/supervisor/delegation.ts:262–291` 候选排除交付任务，`projection.ts:219–234,271–274` 只统计托管，`report.ts:165` 不把交付任务归为"未知执行器"。
+- [x] 4.7 `hub/policy/service.ts:111–118,167–188` 只扫描托管任务。
+- [x] 4.8 `hub/server/run.ts:219–230,339–383` 组装交付服务。
 
 **完成标准**（新测试放在 `packages/hub/test/delivery-*.test.ts`；身份用 user token，冒用身份用 `X-Raindown-Actor`；新数据目录一律经 `raindown init`（3B）建立，不手造文件冒充初始化）
 - 接口协议：经真实 HubClient（`core/daemon/client.ts`）核对托管与交付两种成功响应都被客户端接受，交付重复提交的 `seq` 为 `null`（worker-report "交付重复提交的响应"的中枢部分）。

@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import {
+  deliveryReportData,
   ENDPOINTS,
   fail,
   isAllowedHumanPrEvent,
@@ -17,6 +18,7 @@ import {
 } from '@raindown/core'
 import { type Context, Hono } from 'hono'
 import { z } from 'zod'
+import { actorPolicy, type DeliveryService } from '../delivery/service.ts'
 import { respond } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { readLimitedJson } from '../server/body.ts'
@@ -86,8 +88,16 @@ const REPORT_ATTEMPT_MAX = 200
 const reportBody = (c: Context): Promise<Result<unknown>> =>
   readLimitedJson(c, REPORT_BODY_MAX, '上报请求体不合法或超过 32 KiB')
 
+/**
+ * 交付上报请求体在解析前的硬上限（D5）。结果单的 128 KiB 整体限额按规范 JSON 字节数另判；
+ * 请求体里的转义（例如 \uXXXX）会让同一份内容变长，所以这里留出余量。
+ */
+const DELIVERY_REPORT_BODY_MAX = 1024 * 1024
+
 export interface WorkerReportRoutesDeps {
   ledger: LedgerStore
+  /** 交付任务的上报（D6）：认证后按可信的任务种类分流到交付服务；未提供时交付任务一律拒绝。 */
+  delivery?: DeliveryService
   verifyDeliverable?: (ref: string, task: TaskView) => Promise<Result<null>>
   now?: () => number
 }
@@ -95,6 +105,7 @@ export interface WorkerReportRoutesDeps {
 /** 这里只记录 worker 的事实；状态转换由节点消费上报后通过续约/完成协议提交。 */
 export function createWorkerReportRoutes({
   ledger,
+  delivery,
   verifyDeliverable = verifyReportDeliverable,
   now = Date.now,
 }: WorkerReportRoutesDeps): Hono {
@@ -104,6 +115,24 @@ export function createWorkerReportRoutes({
   const failures = new Map<string, { total: number; times: number[] }>()
   app.post(ENDPOINTS['tasks-report'].path, async (c) => {
     const auth = c.get('auth')
+    // 交付任务（D6）：派工令牌一律 forbidden（下面的托管分支）；其他身份先过本人检查，
+    // 再读硬上限内的请求体交给交付服务，托管任务仍只接受本任务的派工令牌。
+    if (auth?.kind !== 'task' && delivery) {
+      const id = c.req.param('id')
+      const target = ledger.getTask(id)
+      if (!target || target.contract.kind === 'delivery') {
+        const actor = c.get('actor') ?? 'unknown'
+        const who = actorPolicy(actor, '为交付任务上报')
+        if (!who.ok) return respond(c, who, deliveryReportData)
+        const body = await readLimitedJson(
+          c,
+          DELIVERY_REPORT_BODY_MAX,
+          `上报请求体不合法或超过 ${DELIVERY_REPORT_BODY_MAX / 1024} KiB`,
+        )
+        if (!body.ok) return respond(c, body, deliveryReportData)
+        return respond(c, delivery.report(id, body.data, { actor }), deliveryReportData)
+      }
+    }
     if (auth?.kind !== 'task' || auth.task.task_id !== c.req.param('id'))
       return respond(
         c,
