@@ -29,6 +29,7 @@ import {
   loadHubConfig,
   loadNodeConfig,
   loadRoles,
+  type ManagedContract,
   type OutOfBandSignal,
   ok,
   outOfBandSignal,
@@ -44,7 +45,6 @@ import {
   redactLines,
   resolveHubUrl,
   roleIsolationTarget,
-  type TaskContract,
   taskBranch,
   VERSION,
 } from '@raindown/core'
@@ -306,13 +306,13 @@ interface Env {
 }
 
 /** 按合同（通常按角色）给出无进展阈值分钟数；返回 undefined 表示没有设定。 */
-export type NoProgressResolver = (contract: TaskContract) => number | undefined
+export type NoProgressResolver = (contract: ManagedContract) => number | undefined
 
 /**
  * 无进展阈值（stuck-detection "无进展超时"）：合同的 `no_progress_minutes` 优先，
  * 其次是角色设定（`resolver`，由角色配置提供），最后是默认的 15 分钟。返回毫秒。
  */
-export function noProgressMs(contract: TaskContract, resolver?: NoProgressResolver): number {
+export function noProgressMs(contract: ManagedContract, resolver?: NoProgressResolver): number {
   const minutes =
     contract.no_progress_minutes ?? resolver?.(contract) ?? DEFAULT_NO_PROGRESS_MINUTES
   return Math.max(1, Math.round(minutes * 60_000))
@@ -1993,7 +1993,7 @@ async function startNodeLocked(options: StartNodeOptions): Promise<Result<Runnin
    *   不满足时给出卡住消息（不启动 harness）。读取失败或找不到角色时同样卡住（fail closed）。
    */
   const roleContext = async (
-    contract: TaskContract,
+    contract: ManagedContract,
   ): Promise<{
     resolver: NoProgressResolver | undefined
     isolationBlock?: string
@@ -2018,7 +2018,7 @@ async function startNodeLocked(options: StartNodeOptions): Promise<Result<Runnin
     const role = loaded.data
     const resolver: NoProgressResolver =
       options.noProgressMinutes ??
-      ((c: TaskContract) => (c.role === role.name ? role.no_progress_minutes : undefined))
+      ((c: ManagedContract) => (c.role === role.name ? role.no_progress_minutes : undefined))
     const target = roleIsolationTarget(role, contract)
     if (target?.requirement !== 'required') return { resolver }
     const info = registry.info().find((e) => e.type === contract.executor)

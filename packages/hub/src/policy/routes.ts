@@ -128,7 +128,8 @@ export function createPolicyRoutes(deps: {
       ...(command === undefined ? {} : { command }),
       ...(paths === undefined ? {} : { paths }),
     }
-    const task = deps.ledger.getTask(task_id)
+    // 节点策略检查只针对托管任务（交付任务没有节点与租约）。
+    const task = deps.ledger.getManagedTask(task_id)
     if (!task) return errorResponse(c, 'not_found', `任务 ${task_id} 不存在`)
     const denied = checkTaskScope(c, task_id, deps.leaseHolders)
     if (denied) return denied

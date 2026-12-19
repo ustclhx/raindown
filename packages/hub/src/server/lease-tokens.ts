@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { isManagedTask } from '@raindown/core'
 import type { LedgerStore } from '../ledger/store.ts'
 
 /** 派工凭证与节点续约用的 lease_token 相互独立，仅授予 worker 本任务的读取与上报权限。 */
@@ -45,7 +46,8 @@ export function createTaskTokenAuthority(o: TaskTokenOptions): TaskTokenAuthorit
     const ledger = o.ledger()
     if (!ledger) return false
     const lease = ledger.getLease(caller.lease_id)
-    const task = ledger.getTask(caller.task_id)
+    const found = ledger.getTask(caller.task_id)
+    const task = found && isManagedTask(found) ? found : null
     // 到期由清扫器裁定；只要仍 active，就与节点续约保持一致（含清扫宽限期）。
     return !!(
       lease?.state === 'active' &&
@@ -70,7 +72,8 @@ export function createTaskTokenAuthority(o: TaskTokenOptions): TaskTokenAuthorit
     const ledger = o.ledger()
     if (!ledger || ledger.wakeOf(grant.task_id)) return undefined
     const lease = ledger.getLease(grant.lease_id)
-    const task = ledger.getTask(grant.task_id)
+    const found = ledger.getTask(grant.task_id)
+    const task = found && isManagedTask(found) ? found : null
     if (!lease || !task) return undefined
     const caller: TaskCaller = {
       actor: task.contract.role,

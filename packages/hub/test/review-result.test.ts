@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { type TaskView, taskContract } from '@raindown/core'
+import { type ManagedTaskView, managedContract } from '@raindown/core'
 import { completionDrafts, type LeaseRecord } from '../src/index.ts'
 
 /** 中枢入账前丢弃不可能是审查结论的 result.review（add-m1-supervisor D10）。 */
@@ -20,14 +20,21 @@ const result = {
 }
 const PR = 'https://github.com/acme/demo/pull/7'
 
-function task(inputs: Record<string, unknown>, executor = 'claude-sdk'): TaskView {
+function task(inputs: Record<string, unknown>, executor = 'claude-sdk'): ManagedTaskView {
   return {
     id: 't-1',
     workspace: 'ws/demo',
     status: 'running',
-    contract: taskContract.parse({ goal: 'x', workspace: 'ws/demo', role: 'r', executor, inputs }),
+    contract: managedContract.parse({
+      kind: 'managed',
+      goal: 'x',
+      workspace: 'ws/demo',
+      role: 'r',
+      executor,
+      inputs,
+    }),
     cancel_requested: false,
-  } as unknown as TaskView
+  } as unknown as ManagedTaskView
 }
 const lease = { lease_id: 'l-1', node_id: 'n-1' } as unknown as LeaseRecord
 const resultOf = (drafts: ReturnType<typeof completionDrafts>) =>
@@ -59,7 +66,7 @@ test('failed 与 cancelled 一律剥离 review（即使是审查任务）', () =
   )
   expect(failed).not.toHaveProperty('review')
   expect(failed?.summary).toBe('好')
-  const t = { ...task({ review: { pr: PR } }), cancel_requested: true } as TaskView
+  const t = { ...task({ review: { pr: PR } }), cancel_requested: true } as ManagedTaskView
   const cancelled = resultOf(
     completionDrafts(t, lease, { lease_token: 'x'.repeat(16), outcome: 'cancelled', result }),
   )

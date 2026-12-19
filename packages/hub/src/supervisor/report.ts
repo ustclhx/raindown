@@ -4,6 +4,7 @@ import type {
   SupervisorReportData,
   SupervisorReportWorkspace,
 } from '@raindown/core'
+import { isManagedTask } from '@raindown/core'
 import type { LedgerStore } from '../ledger/store.ts'
 
 /**
@@ -162,7 +163,10 @@ export function supervisorReport(
   for (const e of eventsIn(ledger, 'task.blocked', since, until)) {
     if (e.type !== 'task.blocked' || e.task_id === undefined) continue
     if (!row(e.workspace)) continue
-    const executor = ledger.getTask(e.task_id)?.contract.executor ?? '（未知）'
+    // 交付任务没有执行器，不计入按执行器分组的统计（D7）。
+    const task = ledger.getTask(e.task_id)
+    if (task && !isManagedTask(task)) continue
+    const executor = task?.contract.executor ?? '（未知）'
     const ws = e.workspace as string
     const byExec = basis.get(ws) ?? new Map()
     basis.set(ws, byExec)

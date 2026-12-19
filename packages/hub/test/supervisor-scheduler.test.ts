@@ -36,7 +36,7 @@ import {
   workspaceLookupFromHome,
   workspaceStateFromHome,
 } from '../src/index.ts'
-import { contract, must, result, tempLedger } from './ledger-helpers.ts'
+import { contract, contractInput, must, result, tempLedger } from './ledger-helpers.ts'
 import { FakeClock, testToken } from './server-fixtures.ts'
 
 /**
@@ -260,7 +260,7 @@ describe('唤醒事件识别（3.1）', () => {
     await env.settle()
     const [w] = env.wakes()
     expect(w).toMatchObject({ origin: 'instruction', events: [seq], generation: 1 })
-    const task = env.store.getTask(w?.task_id ?? '')
+    const task = env.store.getManagedTask(w?.task_id ?? '')
     expect(task).toMatchObject({
       created_by: 'hub',
       origin: 'instruction',
@@ -513,7 +513,7 @@ describe('队列、合并与串行（3.2）', () => {
       roles,
     })
     const r = await tasks.createTask(
-      { ...contract(), idempotency_key: `supervisor:${WS}:1` },
+      { ...contractInput(), idempotency_key: `supervisor:${WS}:1` },
       { actor: 'user' },
     )
     expect(r).toMatchObject({ ok: false, error: { code: 'reserved_idempotency_key' } })
@@ -688,7 +688,7 @@ describe('reply 队列骨架（3.2，D15）', () => {
     await env.settle()
     const reply = env.wakes()[1]
     expect(reply).toMatchObject({ origin: 'reply', events: [d], generation: 2 })
-    const task = env.store.getTask(reply?.task_id ?? '')
+    const task = env.store.getManagedTask(reply?.task_id ?? '')
     expect(task?.origin).toBeNull()
     expect(task?.contract.retry).toBeUndefined()
     expect(task?.contract.inputs?.wake?.events[0]).toMatchObject({
@@ -945,7 +945,7 @@ describe('积压丢弃与合并上限（G10 审查）', () => {
     const w = env.wakes()[1]
     if (!w) throw new Error('预期第二次唤醒')
     expect(w.events).toEqual(seqs.slice(-200))
-    const wake = env.store.getTask(w?.task_id ?? '')?.contract.inputs?.wake
+    const wake = env.store.getManagedTask(w?.task_id ?? '')?.contract.inputs?.wake
     const events = wake?.events ?? []
     expect(JSON.stringify(wake).length).toBeLessThanOrEqual(16_000)
     expect(events.length).toBeLessThan(200)
@@ -1188,7 +1188,7 @@ describe('第二轮审查', () => {
     finish(env.store, env.wakes()[0]?.task_id ?? '')
     await env.settle()
     const events =
-      env.store.getTask(env.wakes()[1]?.task_id ?? '')?.contract.inputs?.wake?.events ?? []
+      env.store.getManagedTask(env.wakes()[1]?.task_id ?? '')?.contract.inputs?.wake?.events ?? []
     expect(events).toHaveLength(5)
     const withText = events.filter((e) => e.summary !== undefined)
     expect(withText.length).toBeGreaterThanOrEqual(3)
@@ -1429,7 +1429,8 @@ describe('第三轮审查', () => {
     expect(env.wakes()).toHaveLength(2)
     expect(env.wakes()[1]).toMatchObject({ origin: 'autonomous', events: [expired] })
     expect(env.wakes()[1]?.events).not.toContain(other)
-    const ev = env.store.getTask(env.wakes()[1]?.task_id ?? '')?.contract.inputs?.wake?.events[0]
+    const ev = env.store.getManagedTask(env.wakes()[1]?.task_id ?? '')?.contract.inputs?.wake
+      ?.events[0]
     expect(ev?.summary).toContain('已过期')
   })
 })
@@ -1554,7 +1555,7 @@ describe('巡检唤醒与今日花费（D13；tasks 6.2）', () => {
     await env.settle()
     const [w] = env.wakes()
     expect(w).toMatchObject({ origin: 'autonomous', events: [seq] })
-    const inputs = env.store.getTask(w?.task_id ?? '')?.contract.inputs?.wake
+    const inputs = env.store.getManagedTask(w?.task_id ?? '')?.contract.inputs?.wake
     expect(inputs?.events[0]).toMatchObject({ seq, type: 'schedule.fired' })
     expect(inputs?.events[0]?.summary).toContain('定时巡检（规则 patrol')
   })
@@ -1630,7 +1631,7 @@ describe('读取指针与关联任务（6.3）', () => {
     finish(env.store, env.wakes()[0]?.task_id ?? '')
     await env.settle()
     const wake = env.wakes()[1]
-    const input = env.store.getTask(wake?.task_id ?? '')?.contract.inputs?.wake?.events[0]
+    const input = env.store.getManagedTask(wake?.task_id ?? '')?.contract.inputs?.wake?.events[0]
     expect(input?.data).toBeUndefined()
     expect(input?.read).toEqual({ op: 'event_get', args: { seq: event.seq } })
     expect(input?.sources).toContainEqual({
@@ -1655,7 +1656,7 @@ describe('读取指针与关联任务（6.3）', () => {
       payload: { tail },
     })
     const taskPointer = env.store
-      .getTask(wake?.task_id ?? '')
+      .getManagedTask(wake?.task_id ?? '')
       ?.contract.inputs?.wake?.tasks?.find((task) => task.id === 'long-tail')?.read as {
       op: string
       args: { id: string }
@@ -1702,7 +1703,7 @@ describe('读取指针与关联任务（6.3）', () => {
     const seq = instruction(env.store, `用户指令包含 ${secret}`)
     finish(env.store, env.wakes()[0]?.task_id ?? '')
     await env.settle()
-    const wake = env.store.getTask(env.wakes()[1]?.task_id ?? '')?.contract.inputs?.wake
+    const wake = env.store.getManagedTask(env.wakes()[1]?.task_id ?? '')?.contract.inputs?.wake
     expect(env.wakes()[1]?.events).toHaveLength(200)
     expect(JSON.stringify(wake).length).toBeLessThanOrEqual(16_000)
     expect(JSON.stringify(wake)).not.toContain(secret)
@@ -1757,7 +1758,7 @@ describe('读取指针与关联任务（6.3）', () => {
     )
     finish(env.store, parent)
     await env.settle()
-    const wake = env.store.getTask(env.wakes()[1]?.task_id ?? '')?.contract.inputs?.wake
+    const wake = env.store.getManagedTask(env.wakes()[1]?.task_id ?? '')?.contract.inputs?.wake
     expect(wake?.tasks?.filter((task) => task.id === 'history-0')).toHaveLength(1)
     expect(wake?.events.every((event) => event.task === undefined)).toBe(true)
     expect(wake?.prs).toHaveLength(1)
@@ -1811,7 +1812,7 @@ describe('读取指针与关联任务（6.3）', () => {
     }
     finish(env.store, env.wakes()[1]?.task_id ?? '')
     await env.settle()
-    const large = env.store.getTask(env.wakes()[2]?.task_id ?? '')?.contract.inputs?.wake
+    const large = env.store.getManagedTask(env.wakes()[2]?.task_id ?? '')?.contract.inputs?.wake
     expect(env.wakes()[2]?.events).toHaveLength(200)
     expect(JSON.stringify(large).length).toBeLessThanOrEqual(16_000)
     expect(large?.overflow?.read.op).toBe('task_show')
@@ -1856,7 +1857,7 @@ describe('读取指针与关联任务（6.3）', () => {
     )
     finish(env.store, parent)
     await env.settle()
-    const wake = env.store.getTask(env.wakes()[1]?.task_id ?? '')?.contract.inputs?.wake
+    const wake = env.store.getManagedTask(env.wakes()[1]?.task_id ?? '')?.contract.inputs?.wake
     const input = wake?.events.find((e) => e.seq === event.seq)
     expect(input?.task).toBeUndefined()
     expect(wake?.tasks?.find((task) => task.id === 'review-new')).toMatchObject({

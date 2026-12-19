@@ -43,6 +43,7 @@ test('合同中的 tokenizer:、sk-learn-…、--token= 原样入账，验收命
   await waitFor(b, () => ['done', 'failed'].includes(b.task(id).status))
   const t = b.task(id)
   expect(t.status).toBe('done')
+  if (t.contract.kind !== 'managed') throw new Error('应为托管任务')
   expect(t.contract.goal).toBe(goal)
   expect(t.contract.inputs).toMatchObject({ model })
   expect(t.contract.verify?.[0]?.cmd).toEqual(cmd)

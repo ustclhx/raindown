@@ -120,7 +120,13 @@ describe('授权依据与旧事件兼容', () => {
       expect(schema.parse({ ...payload, ...provenance })).toMatchObject(provenance)
       expect(schema.safeParse({ ...payload, policy_version: 'invalid' }).success).toBe(false)
     }
-    const contract = { goal: 'g', workspace: 'ws/product', role: 'dev', executor: 'fake' }
+    const contract = {
+      kind: 'managed',
+      goal: 'g',
+      workspace: 'ws/product',
+      role: 'dev',
+      executor: 'fake',
+    }
     expect(eventPayloads['task.created'].parse({ contract, mandate })).toMatchObject({ mandate })
     expect(eventPayloads['task.created'].safeParse({ contract }).success).toBe(true)
     expect(taskMandate.safeParse({ ...mandate, instruction_seq: 0 }).success).toBe(false)

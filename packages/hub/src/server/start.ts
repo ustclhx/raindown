@@ -1,6 +1,11 @@
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
-import { fail, loadHubConfig, ok, type Result, raindownPaths } from '@raindown/core'
+import {
+  checkNoLegacyLedger,
+  fail,
+  loadHubConfig,
+  ok,
+  type Result,
+  raindownPaths,
+} from '@raindown/core'
 import { createHubApp, type HubDeps } from '../app.ts'
 import type { LedgerMaintenance, LedgerReader } from '../ledger/port.ts'
 import { type RunningServer, type Runtime, serve } from '../serve.ts'
@@ -38,7 +43,7 @@ export interface RunningHub {
   stop(): Promise<void>
 }
 
-/** 锁 → token / 配置 → 打开账本 → 路由 → 监听 → 定时维护。 */
+/** 锁 → 旧账本检查 → token / 配置 → 打开账本 → 路由 → 监听 → 定时维护。 */
 export async function startHub(options: StartHubOptions): Promise<Result<RunningHub>> {
   const acquired = await acquireHubLock(options.home)
   if (!acquired.ok) return acquired
@@ -84,19 +89,11 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
     return stopping
   }
   try {
-    const paths = raindownPaths(options.home)
-    const legacyDb = join(paths.state, 'flow.db')
-    if (!existsSync(paths.ledgerDb) && existsSync(legacyDb)) {
+    // 旧账本（D10）：在初始化令牌、打开账本之前，只按文件名判断，不打开旧文件；拒绝时不改动任何文件。
+    const legacy = await checkNoLegacyLedger(raindownPaths(options.home).state)
+    if (!legacy.ok) {
       await stop()
-      // shell 单引号转义确保含空格或引号的 home 仍可直接使用迁移命令。
-      const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
-      const oldPath = quote(legacyDb)
-      const newPath = quote(paths.ledgerDb)
-      return fail(
-        'failure',
-        'legacy_database_migration_required',
-        `发现旧账本 ${legacyDb}，拒绝创建空账本。先停止全部 hub/node（launchd 用户运行 raindown daemon uninstall），确认服务已停止后执行：\nmv ${oldPath} ${newPath}\nfor suffix in -wal -shm; do if [ -e ${oldPath}"$suffix" ]; then mv ${oldPath}"$suffix" ${newPath}"$suffix"; fi; done\n迁移完成后运行 raindown daemon install 或 raindown hub start。`,
-      )
+      return legacy
     }
     const token = await ensureHubToken(options.home)
     if (!token.ok) {

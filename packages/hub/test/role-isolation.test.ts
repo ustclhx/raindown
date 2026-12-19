@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  type CreateTaskRequest,
   type ExecutorInfo,
   HubClient,
   ISOLATION_UNAVAILABLE,
@@ -14,7 +15,6 @@ import {
   type RoleIsolation,
   raindownPaths,
   roleIsolationTarget,
-  type TaskContractInput,
 } from '@raindown/core'
 import {
   createNodeProtocol,
@@ -78,7 +78,7 @@ interface Ctx {
   clock: FakeClock
   level: { value: RoleIsolation }
   register(nodeId: string, kind: NodeKind): void
-  create(over?: Partial<TaskContractInput>): Promise<string>
+  create(over?: Partial<CreateTaskRequest>): Promise<string>
   acquire(nodeId: string, capabilities?: string[]): Promise<string | null>
   retry(id: string): Promise<void>
 }

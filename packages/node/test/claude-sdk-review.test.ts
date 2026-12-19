@@ -8,7 +8,7 @@ import type {
   SDKMessage,
   SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk'
-import { ok, type Result, type Role, type TaskContract, taskResult } from '@raindown/core'
+import { type ManagedContract, ok, type Result, type Role, taskResult } from '@raindown/core'
 import {
   type ClaudeQueryFn,
   type ClaudeSdkExecutorOptions,
@@ -141,7 +141,8 @@ function setup(workspaceExtra = '') {
   return r
 }
 
-const contract = (r: TempRepo, over: Partial<TaskContract> = {}): TaskContract => ({
+const contract = (r: TempRepo, over: Partial<ManagedContract> = {}): ManagedContract => ({
+  kind: 'managed',
   goal: '审查 PR',
   workspace: 'ws/demo',
   role: 'pr-reviewer',
@@ -165,7 +166,7 @@ async function runOnce(
   r: TempRepo,
   script: Script,
   opts: Partial<ClaudeSdkExecutorOptions> = {},
-  c: TaskContract = contract(r),
+  c: ManagedContract = contract(r),
   context: ExecutorContext = ctx(r),
 ) {
   const { query, calls } = mockQuery(script)

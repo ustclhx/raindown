@@ -5,8 +5,8 @@ import type {
   DeliveredInput,
   DeliveredReply,
   ExecutorInfo,
+  ManagedContract,
   Result,
-  TaskContract,
   TaskRecovery,
   TaskResult,
   TaskResume,
@@ -146,7 +146,7 @@ export interface StuckSnapshot {
   idle_ms: number
   /** idle 信号附带的 `data.hint`。 */
   hint?: Record<string, unknown>
-  contract: TaskContract
+  contract: ManagedContract
 }
 
 /** `classify` 的判定：卡住原因与一句话说明。 */
@@ -239,7 +239,7 @@ export interface ExecutorPlugin {
   taskInputs?: boolean
   /** 执行器额外要求节点具备的能力（例如 `browser`）。 */
   requires?: readonly string[]
-  run(contract: TaskContract, ctx: ExecutorContext): ExecutorRun
+  run(contract: ManagedContract, ctx: ExecutorContext): ExecutorRun
   /** 执行器自己的卡住识别规则；无法识别时返回 null（节点归为 other 或 no_progress）。 */
   classify?(snapshot: StuckSnapshot): StuckVerdict | null
   /**

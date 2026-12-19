@@ -2,6 +2,7 @@ import {
   decide,
   type EventOf,
   type IndexedPolicyRule,
+  isManagedTask,
   policyRuleHash,
   type TaskView,
 } from '@raindown/core'
@@ -13,6 +14,8 @@ export function approvalAuthorization(
   task: TaskView,
   decision: EventOf<'policy.decided'>,
 ): { allowed: boolean; matched_rules: IndexedPolicyRule[] } {
+  // 授权请求只出现在托管任务（节点上的 worker）；交付任务没有可代批的审批。
+  if (!isManagedTask(task)) return { allowed: false, matched_rules: [] }
   const available = new Set(rules.map(policyRuleHash))
   const originalRulesPresent = decision.payload.matched_rules.every((rule) =>
     available.has(rule.rule_hash ?? policyRuleHash(rule)),

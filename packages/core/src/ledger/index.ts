@@ -8,6 +8,7 @@ import { activity, reviewOutput, taskResult, taskStatus, taskView } from './task
 export * from './adapter.ts'
 export * from './attempts.ts'
 export * from './common.ts'
+export * from './compat.ts'
 export * from './delegation.ts'
 export * from './delivery.ts'
 export * from './events.ts'

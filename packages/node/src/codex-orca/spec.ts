@@ -3,12 +3,12 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, normalize } from 'node:path'
 import {
   type DeliveredInput,
+  type ManagedContract,
   parseFrontmatter,
   raindownPaths,
   renderRecoveryPrompt,
   renderTaskInputs,
   renderWorkerTaskPrompt,
-  type TaskContract,
   type TaskRecovery,
   type TaskResume,
 } from '@raindown/core'
@@ -32,7 +32,7 @@ export interface ContextItem {
 
 export interface TaskSpecInput {
   taskId: string
-  contract: TaskContract
+  contract: ManagedContract
   role: { name: string; prompt: string }
   worktree: { path: string; branch: string }
   /** worktree 的基准，例如 `origin/main`；PR 的 base 取其分支名。 */

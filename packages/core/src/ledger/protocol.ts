@@ -55,18 +55,22 @@ import {
   activity,
   approvalFingerprint,
   blockedReason,
+  DEFAULT_DELIVERABLE_NAME,
   deliveredReply,
+  deliveryContractShape,
+  managedContract,
+  managedContractBase,
   mdsResetSignal,
   outOfBandSignal,
   policyDecisionId,
   protocolBlockedDelegationShape,
   prUrl,
+  refineManagedContract,
   replyId,
   replyKind,
   replyView,
   repoSnapshot,
   taskBranch,
-  taskContract,
   taskResult,
   taskResume,
   taskStatus,
@@ -495,8 +499,11 @@ export type RebuildData = z.infer<typeof rebuildData>
 // tasks
 // ---------------------------------------------------------------------------
 
-/** 创建入口要求绝对 cwd；读路径的 taskContract 兼容历史合同。 */
-export const createTaskRequest = taskContract
+/**
+ * 托管建任务请求（D1）：从托管基础字段派生，不带 `kind`，中枢写入时补 `kind: 'managed'`。
+ * 创建入口要求绝对 cwd；读路径的存储合同兼容历史合同。
+ */
+export const createTaskRequest = managedContractBase
   .safeExtend({
     origin_instruction: z.never().optional(),
     instruction_seq: z.number().int().positive().optional().meta({
@@ -508,8 +515,24 @@ export const createTaskRequest = taskContract
       .optional()
       .meta({ description: '工作目录（节点上的绝对路径，允许 ~/ 开头并由节点展开）' }),
   })
+  .superRefine(refineManagedContract)
   .meta({ title: 'Raindown task contract', description: '创建任务时提交的合同' })
 export type CreateTaskRequest = z.input<typeof createTaskRequest>
+/** 托管建任务请求（已补默认值），中枢内部构造请求时用。 */
+export type ParsedCreateTaskRequest = z.output<typeof createTaskRequest>
+
+/**
+ * 建交付任务的请求：交付合同去掉 `kind`（strict，拒收 executor、role 等托管字段与约定副本）。
+ * `owner` 缺省 `user`，`deliverable` 缺省 `general`。
+ */
+export const createDeliveryTaskRequest = z
+  .strictObject({
+    ...deliveryContractShape,
+    owner: deliveryContractShape.owner.default('user'),
+    deliverable: deliveryContractShape.deliverable.default(DEFAULT_DELIVERABLE_NAME),
+  })
+  .meta({ title: 'Raindown delivery task request', description: '建交付任务时提交的请求' })
+export type CreateDeliveryTaskRequest = z.input<typeof createDeliveryTaskRequest>
 export const createTaskData = z
   .object({
     task: taskView,
@@ -862,7 +885,7 @@ export const leaseGrant = z
     lease_token: z.string().min(16).meta({ description: '租约令牌；续约与提交时必须携带' }),
     task_id: taskId,
     workspace: workspaceRef,
-    contract: taskContract,
+    contract: managedContract.meta({ description: '托管合同；节点只会领到托管任务' }),
     attempt: z.number().int().min(1),
     ttl_s: z.number().int().positive(),
     expires_at: timestamp,
@@ -1139,7 +1162,7 @@ export const briefContextData = z
       .array(
         z.object({
           id: taskId,
-          role: z.string(),
+          role: z.string().nullable().meta({ description: '托管任务的角色；交付任务为 null' }),
           status: taskStatus,
           goal: z.string().meta({ description: '截断后的任务目标' }),
           blocked_reason: blockedReason.nullable(),

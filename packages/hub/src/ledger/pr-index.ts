@@ -1,11 +1,13 @@
-import { type Database, type LedgerEvent, normalizePrUrl } from '@raindown/core'
+import { type Database, type LedgerEvent, normalizePrUrl, type TaskContract } from '@raindown/core'
 
 /** PR 关联只追加，任务重试后仍能沿索引找回历史产物与审查。 */
 export function indexTaskPrs(db: Database, event: LedgerEvent): void {
   if (!event.task_id || !event.workspace) return
   let urls: string[] = []
   if (event.type === 'task.created') {
-    const inputs = event.payload.contract.inputs
+    // 交付任务的合同没有 PR 输入。
+    const created = event.payload.contract
+    const inputs = created.kind === 'managed' ? created.inputs : undefined
     urls = [inputs?.pr, inputs?.review?.pr].filter((url): url is string => !!url)
   } else if (
     event.type === 'task.done' ||
@@ -26,9 +28,10 @@ export function indexTaskPrs(db: Database, event: LedgerEvent): void {
               contract_json: string
             }
           ).contract_json,
-        ) as { role: string })
+        ) as TaskContract)
+  const role = contract.kind === 'managed' ? contract.role : ''
   // JSON 长度在 JS 中计算，保留 emoji 等非 BMP 角色名的 UTF-16 字符计数。
-  const summaryChars = JSON.stringify({ id: event.task_id, role: contract.role, status: '' }).length
+  const summaryChars = JSON.stringify({ id: event.task_id, role, status: '' }).length
   for (const url of urls) {
     const pr = normalizePrUrl(url)
     if (!pr) continue

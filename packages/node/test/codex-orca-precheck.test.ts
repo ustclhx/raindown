@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type Activity, fail, ok, type Result, taskContract } from '@raindown/core'
+import { type Activity, fail, managedContract, ok, type Result } from '@raindown/core'
 import {
   approvalForPrecheck,
   CODEX_ORCA_PRECHECK_TOOL,
@@ -96,7 +96,8 @@ async function start(
         }
       : {}),
   })
-  const contract = taskContract.parse({
+  const contract = managedContract.parse({
+    kind: 'managed',
     goal: '修正 README',
     workspace: 'ws/product-res',
     role: 'dev',
@@ -720,7 +721,8 @@ describe('native：批准即解除本次命令的隔离（worker-credential-isol
       tail: [],
       idle_ms: 0,
       hint,
-      contract: taskContract.parse({
+      contract: managedContract.parse({
+        kind: 'managed',
         goal: 'x',
         workspace: 'ws/product-res',
         role: 'dev',

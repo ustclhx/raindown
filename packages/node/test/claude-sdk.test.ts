@@ -21,6 +21,7 @@ import {
   classifyAction,
   type DeliveredReply,
   decide,
+  type ManagedContract,
   ok,
   operations,
   type Result,
@@ -28,7 +29,6 @@ import {
   renderRecoveryPrompt,
   renderTaskInputs,
   renderWorkerTaskPrompt,
-  type TaskContract,
   type TaskRecovery,
   taskResult,
 } from '@raindown/core'
@@ -1480,8 +1480,9 @@ describe('辅助函数', () => {
 
 // ---------------------------------------------------------------------------
 
-function contract(over: Partial<TaskContract> = {}): TaskContract {
+function contract(over: Partial<ManagedContract> = {}): ManagedContract {
   return {
+    kind: 'managed',
     goal: '审查 PR #42',
     workspace: 'ws/demo',
     role: 'reviewer',
@@ -1722,7 +1723,7 @@ describe('supervisor 会话绑定', () => {
       workspace,
       role: 'supervisor',
       inputs: { wake: { origin, generation: 1, events: [] } },
-    } as Partial<TaskContract>)
+    } as Partial<ManagedContract>)
 
   /** 临时 raindown-home 中的唤醒 token 文件与任务目录（互不包含）。 */
   function files() {
@@ -2007,7 +2008,7 @@ describe('supervisor 会话绑定', () => {
     const f = files()
     try {
       const { query, state } = mockSdk(async function* () {})
-      const cases: Array<[Role, TaskContract, Record<string, unknown>, string]> = [
+      const cases: Array<[Role, ManagedContract, Record<string, unknown>, string]> = [
         // 没有 token 文件。
         [supervisorRole(), wakeContract(), {}, 'wake_token_missing'],
         // supervisor 角色缺 read_scope、可写、加载项目设置。

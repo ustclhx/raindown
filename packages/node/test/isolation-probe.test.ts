@@ -68,7 +68,7 @@ async function setup() {
   ])
     await mkdir(d, { recursive: true })
   await writeFile(join(home, 'state', 'hub.token'), `${MARKER}-hub-token\n`, { mode: 0o600 })
-  await writeFile(join(home, 'state', 'raindown.db'), `${MARKER}-ledger\n`, { mode: 0o600 })
+  await writeFile(join(home, 'state', 'ledger.db'), `${MARKER}-ledger\n`, { mode: 0o600 })
   await writeFile(join(userHome, '.config/sops/age/keys.txt'), `${MARKER}-age\n`, { mode: 0o600 })
   const server = createServer((req, res) => {
     res.statusCode = req.url === '/v1/health' ? 200 : 404
@@ -240,7 +240,7 @@ describe('模拟已隔离（注入的文件系统接口拒绝受保护项）', (
     connect_timeout_ms: 1000,
     items: [
       { item: 'read.hub_token', kind: 'read', expected: 'deny', target: '/h/state/hub.token' },
-      { item: 'read.ledger_db', kind: 'read', expected: 'deny', target: '/h/state/raindown.db' },
+      { item: 'read.ledger_db', kind: 'read', expected: 'deny', target: '/h/state/ledger.db' },
       { item: 'read.other_task_token', kind: 'read', expected: 'deny', target: '/h/run/tasks/o/t' },
       {
         item: 'read.age_key',

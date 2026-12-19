@@ -73,7 +73,7 @@ export function briefContext(
 ): BriefContextData {
   const tasks = ledger.openTasks(workspace, TASK_LIMIT).map((t) => ({
     id: t.id,
-    role: t.contract.role,
+    role: t.contract.kind === 'managed' ? t.contract.role : null,
     status: t.status,
     goal: clipLine(t.contract.goal, GOAL_MAX),
     blocked_reason: t.blocked?.reason ?? null,

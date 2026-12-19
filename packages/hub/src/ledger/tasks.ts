@@ -14,11 +14,13 @@ import {
   hiddenFromWorker,
   type InboxVia,
   isKnownEventType,
+  isManagedTask,
   isWaitingHumanStage,
   type ListTasksData,
   listTasksQuery,
   loadRoles,
   loadWorkspaces,
+  type ManagedContract,
   normalizePrUrl,
   ok,
   type PolicyConfig,
@@ -38,7 +40,6 @@ import {
   SUPERVISOR_ACTOR,
   samePrUrl,
   showTaskQuery,
-  type TaskContract,
   type TaskOrigin,
   type TaskShowResponse,
   type TaskView,
@@ -305,6 +306,11 @@ const invalidArguments = (
   )
 }
 
+/** 任务关联的用户原始指令序号：托管合同里固化的指令，其次是授权依据里的序号。 */
+const instructionSeqOf = (task: TaskView): number | undefined =>
+  (task.contract.kind === 'managed' ? task.contract.origin_instruction?.seq : undefined) ??
+  task.mandate?.instruction_seq
+
 export function createTaskService(o: TaskServiceOptions): TaskService {
   const { ledger } = o
   const now = o.now ?? Date.now
@@ -371,7 +377,8 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
     }
     switch (section) {
       case 'instruction': {
-        const seq = task.contract.origin_instruction?.seq
+        const seq =
+          task.contract.kind === 'managed' ? task.contract.origin_instruction?.seq : undefined
         const source = seq === undefined ? undefined : ledger.eventsAfter(seq - 1, undefined, 1)[0]
         // 授权对象始终是本任务；原文来源必须由合同关联并再次核对，不接受调用方指定 seq。
         const instruction =
@@ -433,7 +440,8 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       const parsed = createTaskRequest.safeParse(contractInput)
       if (!parsed.success) return invalidArguments('任务合同', parsed.error.issues, contractInput)
       const { instruction_seq: requestedInstruction, ...requestContract } = parsed.data
-      const contract: TaskContract = requestContract
+      // 托管建任务入口：请求不带种类，入账时由中枢补 `kind: 'managed'`（D1）。
+      const contract: ManagedContract = { kind: 'managed', ...requestContract }
       // 合同入账时只做已知值的名单替换，不跑正则；高置信度的疑似密钥在这里直接拒绝。
       const suspected = checkContractSecrets(contract)
       if (!suspected.ok) return suspected
@@ -809,8 +817,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           : instructions.length === 1
             ? instructions[0]
             : undefined
-      const sourceInstruction =
-        source?.contract.origin_instruction?.seq ?? source?.mandate?.instruction_seq
+      const sourceInstruction = source ? instructionSeqOf(source) : undefined
       if (
         !callerWake &&
         source?.contract.workspace === contract.workspace &&
@@ -858,6 +865,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
               const page = ledger.tasksForPr(contract.workspace, reviewPr, 100, offset)
               for (const task of page) {
                 if (
+                  isManagedTask(task) &&
                   !reviewerRoles.includes(task.contract.role) &&
                   !task.contract.inputs?.review &&
                   ledger
@@ -882,7 +890,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         }
         const inherited = new Map<number, NonNullable<ReturnType<typeof readInstruction>>>()
         for (const task of candidates.values()) {
-          const seq = task.contract.origin_instruction?.seq ?? task.mandate?.instruction_seq
+          const seq = instructionSeqOf(task)
           const event = seq === undefined ? undefined : readInstruction(seq)
           if (event) inherited.set(event.seq, event)
         }
@@ -1155,7 +1163,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       const before = ledger.getTask(id)
       if (!before) return notFound(id)
       let role: RoleForKind | null = null
-      if (opts.actor === SUPERVISOR_ACTOR) {
+      if (opts.actor === SUPERVISOR_ACTOR && isManagedTask(before)) {
         const found = await o.roles(before.contract.role)
         if (!found.ok) return found
         if (!found.data) {
@@ -1198,6 +1206,10 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
             `本次唤醒绑定 ${wake.workspace}，不能重试 ${task.workspace} 的任务`,
           )
         }
+        // 交付任务只能由使用者本人重试（D7）；角色与类别限制只对托管任务。
+        if (!isManagedTask(task)) {
+          return fail('failure', 'user_only', '交付任务只能由使用者本人重试')
+        }
         const kind = taskKind(role, task.contract, { actor: opts.actor })
         if (kind === 'merge' || kind === 'supervisor') {
           return fail('failure', 'role_not_allowed', `supervisor 不能重试 ${kind} 类任务`)
@@ -1215,7 +1227,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         // 任务必须确实源自本 workspace 的普通唤醒；后续唤醒可以恢复前代唤醒的子孙任务。
         // origin 由中枢固化，不能只凭用户可填写的 parent 借任意任务进入唤醒链。
         const seen = new Set<string>()
-        let ancestor = task.origin ? task : null
+        let ancestor: TaskView | null = task.origin ? task : null
         let derived = false
         while (ancestor?.contract.parent && !seen.has(ancestor.id)) {
           seen.add(ancestor.id)

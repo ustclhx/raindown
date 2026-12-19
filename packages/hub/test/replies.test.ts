@@ -629,7 +629,7 @@ describe('旧账本迁移', () => {
   test('缺少 resume_json 列的旧库打开时补列', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'raindown-ledger-migrate-'))
     try {
-      const path = join(dir, 'raindown.db')
+      const path = join(dir, 'ledger.db')
       const db = await openDatabase(path)
       // 旧版 DDL：去掉 resume_json（以及 ④ 的 origin、branch、worktree）列与 replies 表。
       db.exec(

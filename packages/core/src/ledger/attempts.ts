@@ -30,6 +30,9 @@ export function foldTaskAttempts(
   events: readonly LedgerEvent[],
 ): TaskAttempt[] {
   const attempts: TaskAttempt[] = []
+  // 交付任务由人领取，没有派工。
+  const contract = task.contract
+  if (contract.kind !== 'managed') return attempts
   const byAttempt = new Map<number, TaskAttempt>()
   const explicitEnds = new Set<number>()
   let current: TaskAttempt | undefined
@@ -47,7 +50,7 @@ export function foldTaskAttempts(
         inferEnd(event.ts)
         current = {
           attempt: event.payload.attempt,
-          executor: task.contract.executor,
+          executor: contract.executor,
           node_id: event.payload.node_id,
           started_at: event.ts,
           ...(policyVersion === undefined ? {} : { policy_version: policyVersion }),

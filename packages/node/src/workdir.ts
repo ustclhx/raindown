@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { fail, loadWorkspaces, ok, type Result, type TaskContract } from '@raindown/core'
+import { fail, loadWorkspaces, type ManagedContract, ok, type Result } from '@raindown/core'
 import { z } from 'zod'
 
 const workdirInputs = z.looseObject({ repo: z.string().min(1).optional() })
@@ -30,7 +30,7 @@ const normalizeRepo = (path: string) => {
  */
 export async function resolveContractCwd(
   home: string,
-  contract: TaskContract,
+  contract: ManagedContract,
   requireWorkspaceRepo = false,
 ): Promise<Result<string>> {
   if (contract.cwd !== undefined && !requireWorkspaceRepo) return ok(normalizeRepo(contract.cwd))

@@ -1342,8 +1342,7 @@
             "timeout_s"
           ],
           "additionalProperties": false,
-          "title": "Raindown task contract",
-          "description": "创建任务时提交的合同"
+          "description": "任务提案的合同草稿（托管任务，不带种类）"
         },
         "decision": {
           "type": "object",

@@ -1,8 +1,8 @@
 import { taskReadPointer } from './read-pointer.ts'
-import type { TaskContract } from './task.ts'
+import type { ManagedContract } from './task.ts'
 
 /** 各 harness 共用的任务来源说明；适配器继续附加自己的上下文与执行约定。 */
-export function renderWorkerTaskPrompt(contract: TaskContract, taskId?: string): string {
+export function renderWorkerTaskPrompt(contract: ManagedContract, taskId?: string): string {
   const source = contract.origin_instruction
   const origin =
     source?.read && taskId

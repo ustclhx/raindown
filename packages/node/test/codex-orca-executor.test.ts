@@ -16,6 +16,7 @@ import {
   type Activity,
   type DeliveredInput,
   fail,
+  managedContract,
   NO_ADAPTER_CAPABILITIES,
   ok,
   type Result,
@@ -23,7 +24,6 @@ import {
   renderTaskInputs,
   type TaskRecovery,
   type TaskResume,
-  taskContract,
 } from '@raindown/core'
 import { analyzeTail, approvalForPrecheck } from '../src/codex-orca/classify.ts'
 import { createCodexOrcaExecutor } from '../src/codex-orca/executor.ts'
@@ -114,7 +114,8 @@ async function start(
     ...(extra.nativeProfileName ? { nativeProfileName: extra.nativeProfileName } : {}),
     ...(extra.codexBin ? { codexBin: extra.codexBin } : {}),
   })
-  const contract = taskContract.parse({
+  const contract = managedContract.parse({
+    kind: 'managed',
     goal: '修正 README',
     workspace: 'ws/product-res',
     role: 'dev',
@@ -684,7 +685,8 @@ describe('监控循环', () => {
       tail: [],
       idle_ms: 0,
       hint,
-      contract: taskContract.parse({
+      contract: managedContract.parse({
+        kind: 'managed',
         goal: 'g',
         workspace: 'ws/product-res',
         role: 'dev',

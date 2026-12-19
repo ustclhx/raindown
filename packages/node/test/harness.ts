@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { LedgerEvent, TaskContractInput, TaskView } from '@raindown/core'
+import type { CreateTaskRequest, LedgerEvent, TaskView } from '@raindown/core'
 import {
   createHubApp,
   createNodeProtocol,
@@ -74,7 +74,7 @@ export interface Bench {
   hubFetch(input: string, init?: RequestInit): Promise<Response>
   /** 经 HTTP 调用中枢（与节点同一个应用）。 */
   api<T>(method: string, path: string, body?: unknown, actor?: string): Promise<T>
-  create(over?: Partial<TaskContractInput>): Promise<string>
+  create(over?: Partial<CreateTaskRequest>): Promise<string>
   task(id: string): TaskView
   events(id: string): LedgerEvent[]
   types(id: string): string[]

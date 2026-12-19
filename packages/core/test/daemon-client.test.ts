@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { HubClient } from '../src/daemon/client.ts'
 import type { ShowTaskData } from '../src/ledger/protocol.ts'
-import { taskContract } from '../src/ledger/task.ts'
+import { managedContract } from '../src/ledger/task.ts'
 
 const keys = [
   'RAINDOWN_HUB_TOKEN',
@@ -91,7 +91,8 @@ test('派工 token 文件优先于 wake 与 user 凭证，丢失时不降级', a
 })
 
 const timestamp = '2026-10-24T00:00:00.000Z'
-const contract = taskContract.parse({
+const contract = managedContract.parse({
+  kind: 'managed',
   goal: '读取任务',
   workspace: 'ws/demo',
   role: 'developer',
@@ -123,6 +124,8 @@ async function taskClient(events: unknown[]) {
             workspace: 'ws/demo',
             status: 'queued',
             contract,
+            deliverable: null,
+            claim: null,
             attempt: 0,
             created_at: timestamp,
             updated_at: timestamp,

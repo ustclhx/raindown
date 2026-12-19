@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
+  type CreateTaskRequest,
   defaultSupervisorConfig,
   type EventOf,
   type LeaseGrant,
   NO_ADAPTER_CAPABILITIES,
   ok,
   type PrEventPayload,
-  type TaskContractInput,
 } from '@raindown/core'
 import { Hono } from 'hono'
 import { createTaskRoutes } from '../src/ledger/routes.ts'
@@ -106,7 +106,7 @@ async function setup(o: Options = {}) {
   /** 建任务（默认用户创建；creator 为 supervisor 时带 supervisor 的授权依据）并订阅 PR。 */
   const create = (
     creator: 'user' | 'supervisor' = 'user',
-    over: Partial<TaskContractInput> = {},
+    over: Partial<CreateTaskRequest> = {},
   ) => {
     const id = `t-${++n}`
     must(
@@ -116,7 +116,7 @@ async function setup(o: Options = {}) {
           task_id: id,
           workspace: WS,
           payload: {
-            contract: contractInput(over) as never,
+            contract: { kind: 'managed', ...contractInput(over) } as never,
             ...(creator === 'supervisor'
               ? {
                   origin: 'instruction' as const,

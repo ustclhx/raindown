@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import type { TaskContractInput } from '@raindown/core'
+import type { CreateTaskRequest } from '@raindown/core'
 import {
   createNodeProtocol,
   createTaskService,
@@ -31,7 +31,7 @@ interface Ctx {
   ledger: LedgerStore
   clock: SleepyClock
   protocol: NodeProtocol
-  create(over?: Partial<TaskContractInput>): Promise<string>
+  create(over?: Partial<CreateTaskRequest>): Promise<string>
   register(nodeId: string, caps?: string[]): void
 }
 
@@ -111,6 +111,47 @@ describe('注册与领取', () => {
     const ctx = await setup()
     const r = await acquire(ctx, 'ghost')
     expect(!r.ok && r.error.code).toBe('node_not_registered')
+  })
+
+  test('节点领取只拿到托管任务：排在前面的交付任务不派工，领取结果的合同是托管合同', async () => {
+    const ctx = await setup()
+    ctx.register('n1')
+    // 交付任务没有建任务入口之前，直接写合法的 task.created。
+    const delivery = ctx.ledger.append(
+      {
+        type: 'task.created',
+        task_id: 't_delivery',
+        workspace: WS,
+        payload: {
+          contract: {
+            kind: 'delivery',
+            goal: '整理对比',
+            workspace: WS,
+            owner: 'user',
+            deliverable: 'general',
+          },
+        },
+      },
+      { actor: 'user' },
+    )
+    if (!delivery.ok) throw new Error(delivery.error.message)
+    const managed = await ctx.create()
+    expect(ctx.ledger.getTask('t_delivery')).toMatchObject({
+      status: 'queued',
+      contract: { kind: 'delivery' },
+      deliverable: null,
+      claim: null,
+    })
+    expect(ctx.ledger.getManagedTask('t_delivery')).toBeNull()
+    expect(ctx.ledger.queuedManagedTasks().map((t) => t.id)).toEqual([managed])
+
+    const lease = await grant(ctx)
+    expect(lease.task_id).toBe(managed)
+    expect(lease.contract.kind).toBe('managed')
+    const next = await acquire(ctx, 'n1')
+    expect(next.ok && next.data.lease).toBeNull()
+    expect(ctx.ledger.getTask('t_delivery')?.status).toBe('queued')
+    expect(types(ctx, 't_delivery')).toEqual(['task.created'])
   })
 
   test('领取：同事务写 task.started + lease.granted，令牌只存摘要', async () => {

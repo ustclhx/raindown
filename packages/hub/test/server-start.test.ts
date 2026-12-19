@@ -119,7 +119,7 @@ test('监听失败时关闭已打开账本并释放该 home 的锁', async () =>
   await expect(stat(raindownPaths(secondHome).hubPid)).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
-test('只有旧 flow.db 时拒绝启动，保留全部数据库文件且不打开空账本', async () => {
+test('只有旧 flow.db 时拒绝启动：提示换新数据目录、不给改名步骤，旧文件不动，不打开也不新建账本', async () => {
   const paths = raindownPaths(home)
   await mkdir(paths.state, { recursive: true })
   for (const suffix of ['', '-wal', '-shm'])
@@ -132,19 +132,15 @@ test('只有旧 flow.db 时拒绝启动，保留全部数据库文件且不打�
       throw new Error('不应打开')
     },
   })
-  expect(result).toMatchObject({ ok: false, error: { code: 'legacy_database_migration_required' } })
+  expect(result).toMatchObject({ ok: false, error: { code: 'ledger_incompatible' } })
   if (result.ok) throw new Error('应该拒绝启动')
-  expect(result.error.message).toContain('raindown daemon uninstall')
-  expect(result.error.message).toContain('mv ')
-  expect(result.error.message).toContain('-wal -shm')
+  expect(result.error.message).toContain('RAINDOWN_HOME')
+  expect(result.error.message).toContain('flow.db、flow.db-shm、flow.db-wal')
+  expect(result.error.message).not.toContain('mv ')
   expect(opened).toBe(false)
   await expect(stat(paths.ledgerDb)).rejects.toMatchObject({ code: 'ENOENT' })
   await expect(stat(paths.hubPid)).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(stat(paths.hubToken)).rejects.toMatchObject({ code: 'ENOENT' })
   for (const suffix of ['', '-wal', '-shm'])
     expect(await readFile(join(paths.state, `flow.db${suffix}`), 'utf8')).toBe(`old${suffix}`)
-  // 显式完成迁移后允许启动；同时存在旧文件时使用新账本。
-  await writeFile(paths.ledgerDb, 'migrated')
-  const started = await startHub({ home, port: 0 })
-  if (!started.ok) throw new Error(started.error.message)
-  hub = started.data
 })

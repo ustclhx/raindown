@@ -20,7 +20,7 @@ import {
   renderDecision,
   resolveInboxLevel,
   SUPERVISOR_ACTOR,
-  type TaskContract,
+  type TaskProposalDraft,
   type TaskProposeRequest,
   type TaskView,
   writeEntry,
@@ -66,8 +66,8 @@ const addDays = (date: string, days: number) => {
 /** 合同的有效类别与仓库检查（提交与接受时各做一次）；通过时返回规范化后的合同。 */
 async function checkDraft(
   deps: SupervisorToolsDeps,
-  draft: TaskContract,
-): Promise<Result<TaskContract>> {
+  draft: TaskProposalDraft,
+): Promise<Result<TaskProposalDraft>> {
   const found = await deps.roles(draft.role)
   if (!found.ok) return found
   const role = found.data
@@ -94,14 +94,17 @@ async function checkDraft(
   }
   const repo = await checkRepoInWorkspace(draft, ws, deps.repoCheck)
   if (!repo.ok) return repo
-  const out: TaskContract = { ...draft }
+  const out: TaskProposalDraft = { ...draft }
   if (repo.data.cwd !== undefined) out.cwd = repo.data.cwd
   if (repo.data.repo !== undefined) out.inputs = { ...out.inputs, repo: repo.data.repo }
   return ok(out)
 }
 
 /** 验收命令按非 user 身份的规则预判（D5 第 5 步）。 */
-async function checkVerify(deps: SupervisorToolsDeps, draft: TaskContract): Promise<Result<null>> {
+async function checkVerify(
+  deps: SupervisorToolsDeps,
+  draft: TaskProposalDraft,
+): Promise<Result<null>> {
   const steps = draft.verify ?? []
   if (steps.length === 0) return ok(null)
   const verdicts = await deps.verifyPolicy({ workspace: draft.workspace, role: draft.role }, steps)
@@ -120,7 +123,7 @@ async function checkVerify(deps: SupervisorToolsDeps, draft: TaskContract): Prom
 
 /** 条目正文：角色、执行器、仓库与 cwd、验收命令、目标全文、理由、决策字段（Web 链接由渠道渲染时生成）。 */
 function proposalBody(
-  draft: TaskContract,
+  draft: TaskProposalDraft,
   input: Pick<TaskProposeRequest, 'reason' | 'decision'>,
 ): string {
   const verify = draft.verify ?? []
@@ -339,7 +342,7 @@ export async function acceptTaskProposal(
   // 接受时再核对一次：角色、仓库配置可能在提案之后改动过。
   const checked = await checkDraft(deps, p.draft)
   if (!checked.ok) return checked
-  const draft: TaskContract = {
+  const draft: TaskProposalDraft = {
     ...checked.data,
     ...(goal ? { goal } : {}),
     parent: p.wake_task_id,

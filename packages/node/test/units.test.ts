@@ -5,9 +5,9 @@ import { join } from 'node:path'
 import {
   type Activity,
   LEDGER_ID_RE,
+  managedContract,
   raindownPaths,
   registerNodeRequest,
-  taskContract,
 } from '@raindown/core'
 import {
   createExecutorRegistry,
@@ -58,7 +58,8 @@ const ctx = (signal = new AbortController().signal) => ({
 })
 
 const contract = (fake: Record<string, unknown>) =>
-  taskContract.parse({
+  managedContract.parse({
+    kind: 'managed',
     goal: 'g',
     workspace: 'ws/demo',
     role: 'dev',

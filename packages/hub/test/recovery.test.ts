@@ -8,7 +8,7 @@ import { createTaskService } from '../src/ledger/tasks.ts'
 import { recoveryForTask } from '../src/nodes/recovery.ts'
 import { createNodeService } from '../src/nodes/service.ts'
 import { createTaskTokenAuthority } from '../src/server/lease-tokens.ts'
-import { anyRole, contractInput, must } from './ledger-helpers.ts'
+import { anyRole, asManaged, contractInput, must } from './ledger-helpers.ts'
 import { FakeClock } from './server-fixtures.ts'
 
 let home: string
@@ -130,7 +130,7 @@ test('重试租约同时保留恢复事实与新派工凭证，旧派工凭证�
           lease_id: first.lease_id,
         },
       },
-      { actor: ctx.task.contract.role },
+      { actor: asManaged(ctx.task).contract.role },
     ),
   )
   must(

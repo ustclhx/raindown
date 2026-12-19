@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { BLOCKED_REASONS, type TaskStatus } from '@raindown/core'
 import { type EventInput, type LedgerStore, openLedger } from '../src/index.ts'
-import { contract, result, SHA, stepClock } from './ledger-helpers.ts'
+import { asManaged, contract, result, SHA, stepClock } from './ledger-helpers.ts'
 
 /**
  * 性质测试（tasks.md 2.2）：随机生成合法事件序列，断言
@@ -390,7 +390,7 @@ async function runSeed(seed: number) {
                 attempt: lease.attempt,
               },
             } as const
-            const max = task?.contract.retry?.max_attempts ?? 1
+            const max = (task && asManaged(task).contract.retry?.max_attempts) ?? 1
             if ((task?.attempt ?? 0) < max) {
               write('task.lease_expired+task.requeued', [
                 expired,

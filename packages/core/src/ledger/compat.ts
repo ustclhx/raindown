@@ -1,0 +1,47 @@
+import { readdir } from 'node:fs/promises'
+import { fail, ok, type Result } from '../result.ts'
+
+/**
+ * 旧账本识别（add-delivery-tasks D10）。本版本的账本叫 `state/ledger.db`；之前版本用过的
+ * `raindown.db`、`flow.db` 及其附属文件（`-wal`、`-shm`、`-journal` 等）只按文件名判断，
+ * 永远不打开、不读取内容，因此判断和打开不会落到不同的文件上，旧文件也不会被改动。
+ * 中枢启动（取得单实例锁后、初始化令牌前）和第 3B 节体检共用这一个检查。
+ */
+
+export const LEDGER_INCOMPATIBLE = 'ledger_incompatible'
+
+const LEGACY_LEDGER_NAMES = ['raindown.db', 'flow.db'] as const
+
+const isLegacyLedgerName = (name: string) =>
+  LEGACY_LEDGER_NAMES.some((base) => name === base || name.startsWith(`${base}-`))
+
+/**
+ * 列出 `stateDir` 下旧版本账本留下的条目名（排好序）。只读目录项，不跟随链接：
+ * 悬空链接、零字节文件、只剩日志没有主文件都算。目录不存在时返回空列表。
+ */
+export async function findLegacyLedgerFiles(stateDir: string): Promise<string[]> {
+  let names: string[]
+  try {
+    names = await readdir(stateDir)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw err
+  }
+  return names.filter(isLegacyLedgerName).sort()
+}
+
+/** 有旧账本文件时返回 `ledger_incompatible`，提示写给不懂技术的使用者。 */
+export async function checkNoLegacyLedger(stateDir: string): Promise<Result<void>> {
+  const files = await findLegacyLedgerFiles(stateDir)
+  if (files.length === 0) return ok(undefined)
+  return fail(
+    'failure',
+    LEDGER_INCOMPATIBLE,
+    [
+      '这个数据目录是旧版本建的，新版不能接着用。',
+      '请换一个新的数据目录：启动前把环境变量 RAINDOWN_HOME 设成一个新的空文件夹，例如 export RAINDOWN_HOME="$HOME/raindown-home-new"，再重新启动。',
+      `旧文件原样保留，没有被改动：${files.join('、')}（在 ${stateDir}）。`,
+    ].join('\n'),
+    { stateDir, files },
+  )
+}

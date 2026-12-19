@@ -1,7 +1,15 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ok, type TaskContractInput, taskContract } from '@raindown/core'
+import {
+  type CreateTaskRequest,
+  isManagedTask,
+  type ManagedTaskView,
+  managedContract,
+  ok,
+  type TaskView,
+  taskProposalDraft,
+} from '@raindown/core'
 import {
   type EventInput,
   type LedgerStore,
@@ -17,12 +25,18 @@ export const anyRole: RoleLookup = async (name) => ok({ name, creatable_by: ['*'
 /** 不像密钥的 SHA-256 占位值。 */
 export const SHA = 'ab'.repeat(32)
 
-export function contractInput(over: Partial<TaskContractInput> = {}): TaskContractInput {
+/** 托管建任务请求（不带种类）。 */
+export function contractInput(over: Partial<CreateTaskRequest> = {}): CreateTaskRequest {
   return { goal: '写一个测试', workspace: WS, role: 'developer', executor: 'fake', ...over }
 }
 
-export const contract = (over: Partial<TaskContractInput> = {}) =>
-  taskContract.parse(contractInput(over))
+/** 任务提案草稿（`task_proposal.created` 载荷用，不带种类）。 */
+export const proposalDraft = (over: Partial<CreateTaskRequest> = {}) =>
+  taskProposalDraft.parse(contractInput(over))
+
+/** 入账的托管合同（`task.created` 载荷用，带 `kind: 'managed'`）。 */
+export const contract = (over: Partial<CreateTaskRequest> = {}) =>
+  managedContract.parse({ kind: 'managed', ...contractInput(over) })
 
 export const result = (node = 'n1') => ({ summary: '完成', executor: 'fake', node_id: node })
 
@@ -43,7 +57,7 @@ export function stepClock(start = Date.parse('2026-10-24T00:00:00.000Z'), step =
 
 export async function tempLedger(opts: OpenLedgerOptions = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'raindown-ledger-'))
-  const path = join(dir, 'raindown.db')
+  const path = join(dir, 'ledger.db')
   const store = await openLedger(path, { now: stepClock(), ...opts })
   return {
     dir,
@@ -136,4 +150,10 @@ export function startTask(store: LedgerStore, id: string, attempt = 1) {
   const d = drafts(id, { attempt })
   must(store.appendMany([d['task.started'], d['lease.granted']], sys))
   return d
+}
+
+/** 测试里读托管专有字段前收窄：不是托管任务就直接失败。 */
+export function asManaged(task: TaskView): ManagedTaskView {
+  if (!isManagedTask(task)) throw new Error(`任务 ${task.id} 不是托管任务`)
+  return task
 }

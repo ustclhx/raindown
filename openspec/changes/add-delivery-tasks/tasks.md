@@ -29,7 +29,7 @@
 |---|---|
 | 0 | `packages/core/src/policy/decide.ts`、改名涉及的文件（见 0.1–0.6）、`schemas/workspace.schema.json` |
 | 1A | `packages/core/src/deliverables/{index,schema,version,types}.ts`（建立子入口）、`packages/core/src/index.ts` 中对 `deliverables/index.ts` 的一行导出、`packages/core/src/ledger/delivery.ts` |
-| 1B | `packages/core/src/sqlite.ts`（只读探测）、`packages/hub/src/server/start.ts`、`packages/core/src/ledger/index.ts` 的导出与快照、`packages/core/src/ledger/{task,protocol}.ts` 的合同部分、旧账本检查函数 |
+| 1B | `packages/core/src/home.ts`（账本改名）、`packages/hub/src/server/start.ts`、`packages/core/src/ledger/index.ts` 的导出与快照、`packages/core/src/ledger/{task,protocol}.ts` 的合同部分、旧账本检查函数 |
 | 1C | `packages/core/src/ledger/{events,worker-report,protocol,stage}.ts`、`core/ops/operation.ts` 的类型、`packages/core/test/{ledger-events,ledger-task,task-stage}.test.ts` |
 | 2 | `packages/hub/src/ledger/{schema,apply,store,scrub}.ts`、`packages/hub/test/ledger-*.test.ts`、`packages/hub/test/role-isolation.test.ts`、节点领取测试 |
 | 3A | `packages/core/src/deliverables/` 下的子入口（接手 `index.ts`）与 `{checkers,load,sheet,secrets,size}.ts`、`packages/core/test/deliverables-*.test.ts` |
@@ -80,19 +80,19 @@
 
 ## 1B. 合同、托管入口与旧账本保护（难）
 
-- [ ] 1B.1 `core/ledger/task.ts`：从同一个**不带 `kind`、不带跨字段校验**的 `managedContractBase` 派生 `managedContract`（+ `kind: 'managed'` + `task.ts:709–717,776–785` 的跨字段校验与 fake 限制）、`deliveryContract`（strict）、按 `kind` 的联合 `taskContract`。导出 `isManagedTask`、`ManagedTaskView`。不对带校验的 schema 用 `.omit()`。
-- [ ] 1B.2 `core/ledger/protocol.ts:498–512`：`createTaskRequest` 从 base 派生，保留"允许 `instruction_seq`，禁 `origin_instruction`，`cwd` 可省略，否则是绝对路径或 `~/` 开头"；新增 strict 的 `createDeliveryTaskRequest`（拒收 `executor`、`role` 等托管字段与 `deliverable` 副本）。
-- [ ] 1B.3 任务提案：新增不带 `kind` 的 `taskProposalDraft`，`events.ts:672–682` 改用它；提案 HTTP 外层仍用受限请求（`protocol.ts:499–511,1230`），保留 `hub/supervisor-tools/task-proposals.ts:189–200` 的转换，外部不能伪造来源；提交、接受、重建、再次接受都走它，接受时中枢补 `kind: 'managed'`。
-- [ ] 1B.4 节点：`protocol.ts:859–889` 的 `leaseGrant.contract` 收窄为 `managedContract`；`node/src/executor.ts:149,242` 等参数同步收窄。
-- [ ] 1B.5 `hub/ledger/schema.ts` 的 `tasks` 表加 `kind TEXT NOT NULL`、`deliverable_json TEXT`；`apply` 的 `task.created` 写入；`hub/ledger/store.ts:558` 的 `rowToTask` 返回 `deliverable` 与 `claim`（本节都为 `null`）；store 新增 `getManagedTask`、`queuedManagedTasks`。中枢建托管任务时补 `kind: 'managed'`。
-- [ ] 1B.6 旧账本保护（D10）：1B 在取得单实例锁后、初始化令牌和默认打开数据库前，检查已存在账本。探测用 core 的只读、不创建、不切日志模式的连接（在 `core/sqlite.ts` 增加这种打开方式），检查表存在后再查列和 payload_json 的 $.contract.kind。拒绝时保留 ledger_incompatible 并释放锁。直接打开账本也不能绕过检查。无库的 doctor 不建库。改 `hub/server/start.ts:101–118,148–150` 的顺序，`ledger_incompatible` 不能变成 `hub_start_failed`；检查函数从 `core/ledger/index.ts` 导出，3B 的体检复用。
-- [ ] 1B.7 机械收窄：读取托管专有字段的源码（31 个文件，`git grep -nE "contract\??\.(executor|role|requires|verify|inputs|cwd|timeout_s|retry|no_progress_minutes|origin_instruction)" -- packages`）改用 `getManagedTask` / `queuedManagedTasks` / `isManagedTask`；节点分配（`hub/nodes/service.ts:796–803,854–863`）改用 `queuedManagedTasks()`。测试夹具：18 只是读取专有字段命中的测试文件数，构造合同的夹具另按 `task.created` 字面量与公共工厂查全，补 `kind: 'managed'`。
-- [ ] 1B.8 `core/ledger/index.ts:35–57` 输出的视图、事件、节点响应等快照由本节自己更新；本节改动的 schema 本节生成并提交。
+- [x] 1B.1 `core/ledger/task.ts`：从同一个**不带 `kind`、不带跨字段校验**的 `managedContractBase` 派生 `managedContract`（+ `kind: 'managed'` + `task.ts:709–717,776–785` 的跨字段校验与 fake 限制）、`deliveryContract`（strict）、按 `kind` 的联合 `taskContract`。导出 `isManagedTask`、`ManagedTaskView`。不对带校验的 schema 用 `.omit()`。
+- [x] 1B.2 `core/ledger/protocol.ts:498–512`：`createTaskRequest` 从 base 派生，保留"允许 `instruction_seq`，禁 `origin_instruction`，`cwd` 可省略，否则是绝对路径或 `~/` 开头"；新增 strict 的 `createDeliveryTaskRequest`（拒收 `executor`、`role` 等托管字段与 `deliverable` 副本）。
+- [x] 1B.3 任务提案：新增不带 `kind` 的 `taskProposalDraft`，`events.ts:672–682` 改用它；提案 HTTP 外层仍用受限请求（`protocol.ts:499–511,1230`），保留 `hub/supervisor-tools/task-proposals.ts:189–200` 的转换，外部不能伪造来源；提交、接受、重建、再次接受都走它，接受时中枢补 `kind: 'managed'`。
+- [x] 1B.4 节点：`protocol.ts:859–889` 的 `leaseGrant.contract` 收窄为 `managedContract`；`node/src/executor.ts:149,242` 等参数同步收窄。
+- [x] 1B.5 `hub/ledger/schema.ts` 的 `tasks` 表加 `kind TEXT NOT NULL`、`deliverable_json TEXT`；`apply` 的 `task.created` 写入；`hub/ledger/store.ts:558` 的 `rowToTask` 返回 `deliverable` 与 `claim`（本节都为 `null`）；store 新增 `getManagedTask`、`queuedManagedTasks`。中枢建托管任务时补 `kind: 'managed'`。
+- [x] 1B.6 旧账本保护（D10）：账本改名为 `state/ledger.db`；core 导出纯文件名检查（`state/` 下的 `raindown.db`、`flow.db` 及以 `raindown.db-`、`flow.db-` 开头的条目，读目录项、不跟随链接、不打开不读取内容）。`hub/server/start.ts` 在取得单实例锁后、初始化令牌前调用，有旧文件就释放锁并返回 `ledger_incompatible`（即使 `ledger.db` 已存在），原"只有 flow.db 时提示改名"的分支并入这条拒绝；`docs/daemon.md` 的改名迁移说明同步删掉。检查函数从 `core/ledger/index.ts` 导出，3B 的体检复用。
+- [x] 1B.7 机械收窄：读取托管专有字段的源码（31 个文件，`git grep -nE "contract\??\.(executor|role|requires|verify|inputs|cwd|timeout_s|retry|no_progress_minutes|origin_instruction)" -- packages`）改用 `getManagedTask` / `queuedManagedTasks` / `isManagedTask`；节点分配（`hub/nodes/service.ts:796–803,854–863`）改用 `queuedManagedTasks()`。测试夹具：18 只是读取专有字段命中的测试文件数，构造合同的夹具另按 `task.created` 字面量与公共工厂查全，补 `kind: 'managed'`。
+- [x] 1B.8 `core/ledger/index.ts:35–57` 输出的视图、事件、节点响应等快照由本节自己更新；本节改动的 schema 本节生成并提交。
 
 **完成标准**
 - 四项检查全过，现有测试全过（含 `hub/test/ledger-tasks.test.ts:365` "已完成的任务不能再运行"，保留现有相对 `cwd` 合同测试）。
 - 存储合同与创建请求对"相对 `cwd`、`instruction_seq`、`origin_instruction`"的接受结果与改前一致；task-ledger "交付任务带执行器"在请求 schema 与存储合同两层分别拒收，错误含字段名；任务提案提交 → 接受 → 重建 → 再次接受都成功；外部提交带伪造来源的提案被拒；节点领取结果只含托管合同。
-- 旧账本（task-ledger "用旧数据目录启动"的保护部分）：在临时目录分别造"`tasks` 缺 `kind` 列"（含回滚日志模式的旧库）、"列已存在但历史 `task.created` 的合同没有 `kind`"两种旧库，启动中枢都得到 `ledger_incompatible`、锁已释放、旧库文件逐字节不变；直接调用打开账本的函数同样被拒；空目录正常新建；本版本数据目录正常重启。
+- 旧账本（task-ledger "用旧数据目录启动"的保护部分）：下面每种情况单独出现时，启动中枢都得到 `ledger_incompatible`，`state/` 目录启动前后逐文件逐字节相同（不新增 `ledger.db`、令牌文件、`-shm`），锁能重新取得：真实的旧 `raindown.db`、零字节的 `raindown.db`、只剩 `raindown.db-wal`、只剩 `raindown.db-journal`、`raindown.db` 是指向别处旧库的符号链接（目标也不变）、悬空的符号链接、只有 `flow.db`、`ledger.db` 与 `raindown.db` 同时存在；空目录正常新建 `ledger.db` 并重启；WAL 模式写过的 `ledger.db` 只复制主文件到新目录也能正常启动。
 - 合并请求说明列出改动过的主管相关文件，说明只是取任务方式的替换。
 
 ---
@@ -155,14 +155,14 @@
 ## 3B. 初始化与体检显示（易）
 
 - [ ] 3B.1 `core/init.ts`：`REPO_FILES.config` 加 `deliverables/general.yaml`，内容逐字取 D2 的默认文件；已有同名文件不覆盖，补写时在报告里列出。补写前复用 3A 的目录检查：正常缺失的目录可创建；`config/deliverables` 是符号链接，或真实位置越出本数据目录的 `config/` 时，拒绝补写并说明路径，保留链接，不在目标中创建或改动任何文件。
-- [ ] 3B.2 `core/src/doctor.ts:78–97` 加两项报告：逐个加载约定（坏文件报文件名与原因，好文件列为合法）；旧账本——由 `cli/src/commands/doctor.ts:10–29` 注入 1B 的只读检查，core 不反向依赖 hub；没有账本时报"尚未建立"，不建库。体检报告格式与相应测试同步。
+- [ ] 3B.2 `core/src/doctor.ts:78–97` 加两项报告：逐个加载约定（坏文件报文件名与原因，好文件列为合法）；旧账本——由 `cli/src/commands/doctor.ts:10–29` 注入 1B 的文件名检查（只看 `state/` 下的文件名，不打开数据库），core 不反向依赖 hub；没有 `ledger.db` 也没有旧文件时报"尚未建立"，不建库。体检报告格式与相应测试同步。
 
 **完成标准**
 - raindown-home "首次初始化"：在 `core/test/init.test.ts:20,55,68` 的基础上补 `general.yaml` 存在、能被 `loadDeliverable` 加载、两个字段且 `output` 必填。
 - raindown-home "已有数据目录补齐默认约定"：在 `init.test.ts:187` 的基础上补缺失文件被补写并报告、已有约定与其他文件不变。
 - raindown-home "约定目录是指向别处的链接"：临时目录中用外部空目录作链接目标，执行 init 后目标仍为空、链接保留、报告说明路径；普通目录已有的同名文件仍不覆盖。
 - deliverable-spec "一份约定写错"：一好一坏，doctor 同时给出坏文件名与原因、好文件合法。
-- doctor 对旧数据目录报"请换一个新的数据目录"且文件逐字节不变；对没有账本的目录不建库。
+- doctor 对旧数据目录报"请换一个新的数据目录"并列出旧文件，文件逐字节不变；对没有账本的目录报"尚未建立"、不建库。
 - 手工：临时数据目录 `raindown init` 后打开 `general.yaml`，注释是中文、读得懂。
 
 ---
@@ -280,7 +280,7 @@
 - [ ] 8.3 混合账本、重启与重建：同一中枢里排一张交付任务和一张 `executor:fake` 托管任务，模拟节点（`hub/test/nodes.test.ts` 的做法）领到托管任务并跑到 `done`，交付任务始终 `queued`、无 `task.started`；之后在同一个账本完成 8.1 的交付流程。记下两种任务的 `task show`、领取与回执 → 停止中枢 → 用同一目录重启 → 核对两种 show、领取与回执不变 → 在线执行 `raindown hub rebuild`（`cli/src/commands/hub.ts:140–142`）→ 逐表比较事件派生的列（排除心跳等软状态，见 `hub/ledger/store.ts:1798–1819,2369–2377`、`ledger-property.test.ts:527–535`）→ 两个入口的建任务重试仍返回原任务。重建不能代替重启。
 - [ ] 8.4 节点只领托管任务：只有交付任务在队列时，模拟节点领取等待后为空，无租约、无 `task.started`。
 - [ ] 8.5 两个入口等价：两张同条件交付任务，一张命令行签收、一张网页签收，比较两条 `task.accepted` 事件里的身份与本人确认（knowledge-access "命令行由本人调用"）。
-- [ ] 8.6 旧数据目录：用旧版本的建表语句造一个数据目录，经命令行起中枢时退出并提示换新目录，账本文件逐字节不变。
+- [ ] 8.6 旧数据目录：在 `state/` 下放旧版本的账本文件（`raindown.db` 及其日志），经命令行起中枢时退出并提示换新目录、列出旧文件，`state/` 逐文件逐字节不变、不生成令牌。
 - [ ] 8.7 内核不依赖模型：`packages/core`、`packages/hub`、`packages/mcp` 的 `package.json` 依赖里没有模型开发包（已有同类检查则复用）。
 
 **完成标准**

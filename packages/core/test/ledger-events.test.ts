@@ -43,8 +43,11 @@ const samples: Record<
     invalid: { ...task, payload: { level: 'always' } },
   },
   'task.created': {
-    valid: { ...task, payload: { contract } },
-    invalid: { ...task, payload: { contract: { ...contract, workspace: undefined } } },
+    valid: { ...task, payload: { contract: { kind: 'managed', ...contract } } },
+    invalid: {
+      ...task,
+      payload: { contract: { kind: 'managed', ...contract, workspace: undefined } },
+    },
   },
   'task.policy_changed': {
     valid: { ...task, payload: { policy_seq: 10, rules: [sha] } },
@@ -574,7 +577,9 @@ describe('事件 schema', () => {
   test('task.created 的合同补齐默认值', () => {
     const r = parseLedgerEvent(envelope('task.created', samples['task.created'].valid))
     expect(r.ok).toBe(true)
-    if (r.ok && r.data.type === 'task.created') expect(r.data.payload.contract.timeout_s).toBe(3600)
+    if (r.ok && r.data.type === 'task.created' && r.data.payload.contract.kind === 'managed')
+      expect(r.data.payload.contract.timeout_s).toBe(3600)
+    expect(r.ok && r.data.type === 'task.created' && r.data.payload.contract.kind).toBe('managed')
   })
 
   test('parse 辅助函数返回 invalid_event', () => {

@@ -53,7 +53,7 @@ export interface RaindownPaths {
   channelsConfig: string
   /** `state/telegram.json`：Telegram 长轮询的处理进度（offset）。 */
   telegramState: string
-  /** 任务账本 `state/raindown.db`，只由中枢打开（design D1）。 */
+  /** 任务账本 `state/ledger.db`，只由中枢打开（design D1）。旧版本的账本名见 `findLegacyLedgerFiles`。 */
   ledgerDb: string
   /** 中枢 token（0600）。 */
   hubToken: string
@@ -103,7 +103,7 @@ export function raindownPaths(home: string): RaindownPaths {
     inboxConfig: join(config, 'inbox.yaml'),
     channelsConfig: join(config, 'channels.yaml'),
     telegramState: join(state, 'telegram.json'),
-    ledgerDb: join(state, 'raindown.db'),
+    ledgerDb: join(state, 'ledger.db'),
     hubToken: join(state, 'hub.token'),
     hubLock: join(state, 'hub.lock'),
     hubPid: join(state, 'hub.pid'),

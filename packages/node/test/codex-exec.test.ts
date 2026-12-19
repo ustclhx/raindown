@@ -15,13 +15,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   type Activity,
+  managedContract,
   ok,
   type Role,
   renderRecoveryPrompt,
   renderTaskInputs,
   renderWorkerTaskPrompt,
   type TaskRecovery,
-  taskContract,
   taskResult,
 } from '@raindown/core'
 import { codexTaskMcpConfig } from '../src/codex-home.ts'
@@ -90,7 +90,8 @@ ${body}
       RAINDOWN_ACTOR: 'user',
     },
   }
-  const contract = taskContract.parse({
+  const contract = managedContract.parse({
+    kind: 'managed',
     goal: '只读分诊',
     workspace: 'ws/demo',
     role: 'triage',

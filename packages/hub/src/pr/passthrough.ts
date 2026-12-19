@@ -4,8 +4,10 @@ import {
   DEFAULT_RESUME_PER_DAY,
   type EventOf,
   isAllowedHumanPrEvent,
+  isManagedTask,
   isTerminalStatus,
   type LedgerEvent,
+  type ManagedTaskView,
   type Result,
   samePrUrl,
   type TaskView,
@@ -73,7 +75,7 @@ export function createPrPassthrough(o: PrPassthroughOptions) {
     return r.ok
   }
 
-  async function mandateCheck(task: TaskView): Promise<Result<void>> {
+  async function mandateCheck(task: ManagedTaskView): Promise<Result<void>> {
     const role = await o.roles(task.contract.role)
     const ws = await o.workspaces(task.workspace)
     const active = ws ? await o.supervisorActive(task.workspace) : false
@@ -97,13 +99,14 @@ export function createPrPassthrough(o: PrPassthroughOptions) {
       .some(
         (t) =>
           !isTerminalStatus(t.status) &&
+          isManagedTask(t) &&
           t.contract.inputs?.merge?.pr !== undefined &&
           samePrUrl(t.contract.inputs.merge.pr, pr),
       )
   }
 
   /** 恢复前的全部核对；不通过时给出原因与去向（budget 超限只进收件箱）。 */
-  async function resumeCheck(task: TaskView, event: EventOf<'pr.event'>): Promise<Check> {
+  async function resumeCheck(task: ManagedTaskView, event: EventOf<'pr.event'>): Promise<Check> {
     const p = event.payload
     const no = (message: string, inboxOnly = false): Check => ({ ok: false, message, inboxOnly })
     if (p.pr_state !== undefined && p.pr_state !== 'open') {
@@ -210,7 +213,8 @@ export function createPrPassthrough(o: PrPassthroughOptions) {
       // 只送给事件之前就已订阅的任务。
       if (sub.subscribed_seq === undefined || sub.subscribed_seq >= event.seq) continue
       seen.add(sub.task_id)
-      const task = ledger.getTask(sub.task_id)
+      // PR 订阅只属于托管任务。
+      const task = ledger.getManagedTask(sub.task_id)
       if (!task || task.cancel_requested || ledger.wakeOf(task.id)) continue
       if (hasInput(task.id, event.seq)) {
         taken = true

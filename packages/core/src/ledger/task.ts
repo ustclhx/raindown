@@ -1,16 +1,21 @@
 import { z } from 'zod'
+import { deliverableName, pinnedDeliverable } from '../deliverables/schema.ts'
 import { indexedPolicyRuleSchema } from '../policy/decide.ts'
 import { policyVersionSchema } from '../policy/version.ts'
 import { workspaceRef } from '../schema/common.ts'
 import {
+  actor,
   capability,
   executorCapability,
   executorType,
   leaseId,
   nodeId,
+  type TaskStatus,
   taskId,
+  taskStatus,
   timestamp,
 } from './common.ts'
+import { claimView } from './delivery.ts'
 import { readOperation } from './read-pointer.ts'
 import { clipText, PROTOCOL_MESSAGE_MAX } from './redact.ts'
 import { reportQuestion } from './worker-report.ts'
@@ -23,17 +28,8 @@ import { reportQuestion } from './worker-report.ts'
 // 状态与卡住原因
 // ---------------------------------------------------------------------------
 
-export const TASK_STATUSES = [
-  'queued',
-  'running',
-  'verifying',
-  'done',
-  'failed',
-  'blocked',
-  'cancelled',
-] as const
-export type TaskStatus = (typeof TASK_STATUSES)[number]
-export const taskStatus = z.enum(TASK_STATUSES).meta({ description: '任务状态' })
+// 状态定义在 common.ts（delivery.ts 与本文件都要用，放在这里会形成循环引用）。
+export { TASK_STATUSES, type TaskStatus, taskStatus } from './common.ts'
 
 /** 终态：failed 仅允许通过手动重试重新排队。 */
 export const TERMINAL_STATUSES = ['done', 'failed', 'cancelled'] as const satisfies TaskStatus[]
@@ -706,98 +702,171 @@ export const originInstruction = z.strictObject({
 })
 export type OriginInstruction = z.infer<typeof originInstruction>
 
-export const taskContract = z
-  .strictObject({
-    goal: z.string().trim().min(1).meta({ description: '任务目标' }),
-    origin_instruction: originInstruction.optional().meta({
-      description: '中枢附加的用户原始指令；goal 是 supervisor 的目标与补充要求',
-    }),
-    workspace: workspaceRef,
-    role: z.string().min(1).meta({ description: '角色，例如 developer、reviewer、triage' }),
-    executor: executorType,
-    requires: z.array(capability).default([]).meta({
-      description: '所需节点能力；匹配时 executor:<executor> 视为隐含必需，不必重复写出',
-    }),
-    cwd: z.string().min(1).optional().meta({ description: '工作目录（兼容历史合同的路径）' }),
-    context: z
-      .array(z.string().min(1))
-      .optional()
-      .meta({ description: '上下文引用：brain 条目 id 或文件路径' }),
-    verify: z.array(verifyStep).optional().meta({ description: '验收命令，按顺序执行' }),
-    timeout_s: z
-      .number()
-      .int()
-      .positive()
-      .default(DEFAULT_TIMEOUT_S)
-      .meta({ description: '单次尝试的超时秒数，默认 3600' }),
-    no_progress_minutes: z.number().positive().max(10_080).optional().meta({
-      description:
-        '无进展阈值（分钟）：执行器这么久没有任何新活动即上报 blocked(no_progress)；缺省取角色设置，再缺省为 15',
-    }),
-    retry: z
-      .strictObject({
-        max_attempts: z
-          .number()
-          .int()
-          .min(1)
-          .max(100)
-          .meta({ description: '最多尝试次数（含第一次）；1 等同于不重试' }),
-      })
-      .optional()
-      .meta({ description: '重试策略；缺省为不重试（执行器可能已有副作用）' }),
-    parent: taskId.optional().meta({ description: '父任务 id' }),
-    idempotency_key: z
-      .string()
-      .min(1)
-      .max(200)
-      .optional()
-      .meta({ description: '幂等键：同一个键再次提交时返回已有任务' }),
-    inputs: z
-      .looseObject({
-        fake: fakeInputs.optional(),
-        wake: wakeInputs.optional().meta({
-          description: 'supervisor 唤醒任务的唤醒原因与事件（只供提示词，不作为权限依据）',
-        }),
-        review: reviewInputs.optional().meta({ description: '审查任务要审查的 PR 与补充关注点' }),
-        pr: prUrl.optional().meta({
-          description:
-            '写类任务针对的 PR（例如按审查意见修改）；中枢据此统计同一 PR 的修改轮数（D4）',
-        }),
-        merge: mergeInputs.optional().meta({
-          description: 'merger 任务要合并的 PR 与审查任务（pr-merge 执行器会重新核对）',
-        }),
-      })
-      .optional()
-      .meta({
-        description:
-          '执行器专用输入，按执行器类型取用；inputs.fake 仅 executor=fake 可用；inputs.wake、inputs.review、inputs.merge 见 supervisor',
+/**
+ * 托管合同的全部字段：不带 `kind`、不带跨字段校验（D1）。
+ * 存储合同、托管建任务请求、任务提案草稿都从它派生；带校验的 schema 不能再 `.omit()`。
+ */
+export const managedContractBase = z.strictObject({
+  goal: z.string().trim().min(1).meta({ description: '任务目标' }),
+  origin_instruction: originInstruction.optional().meta({
+    description: '中枢附加的用户原始指令；goal 是 supervisor 的目标与补充要求',
+  }),
+  workspace: workspaceRef,
+  role: z.string().min(1).meta({ description: '角色，例如 developer、reviewer、triage' }),
+  executor: executorType,
+  requires: z.array(capability).default([]).meta({
+    description: '所需节点能力；匹配时 executor:<executor> 视为隐含必需，不必重复写出',
+  }),
+  cwd: z.string().min(1).optional().meta({ description: '工作目录（兼容历史合同的路径）' }),
+  context: z
+    .array(z.string().min(1))
+    .optional()
+    .meta({ description: '上下文引用：brain 条目 id 或文件路径' }),
+  verify: z.array(verifyStep).optional().meta({ description: '验收命令，按顺序执行' }),
+  timeout_s: z
+    .number()
+    .int()
+    .positive()
+    .default(DEFAULT_TIMEOUT_S)
+    .meta({ description: '单次尝试的超时秒数，默认 3600' }),
+  no_progress_minutes: z.number().positive().max(10_080).optional().meta({
+    description:
+      '无进展阈值（分钟）：执行器这么久没有任何新活动即上报 blocked(no_progress)；缺省取角色设置，再缺省为 15',
+  }),
+  retry: z
+    .strictObject({
+      max_attempts: z
+        .number()
+        .int()
+        .min(1)
+        .max(100)
+        .meta({ description: '最多尝试次数（含第一次）；1 等同于不重试' }),
+    })
+    .optional()
+    .meta({ description: '重试策略；缺省为不重试（执行器可能已有副作用）' }),
+  parent: taskId.optional().meta({ description: '父任务 id' }),
+  idempotency_key: z
+    .string()
+    .min(1)
+    .max(200)
+    .optional()
+    .meta({ description: '幂等键：同一个键再次提交时返回已有任务' }),
+  inputs: z
+    .looseObject({
+      fake: fakeInputs.optional(),
+      wake: wakeInputs.optional().meta({
+        description: 'supervisor 唤醒任务的唤醒原因与事件（只供提示词，不作为权限依据）',
       }),
-  })
-  .superRefine((c, ctx) => {
-    if (c.inputs?.fake !== undefined && c.executor !== 'fake') {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['inputs', 'fake'],
-        message: 'inputs.fake 只允许在 executor 为 fake 时使用',
-      })
-    }
-  })
-  .meta({ title: 'Raindown task contract', description: '创建任务时提交的合同' })
+      review: reviewInputs.optional().meta({ description: '审查任务要审查的 PR 与补充关注点' }),
+      pr: prUrl.optional().meta({
+        description:
+          '写类任务针对的 PR（例如按审查意见修改）；中枢据此统计同一 PR 的修改轮数（D4）',
+      }),
+      merge: mergeInputs.optional().meta({
+        description: 'merger 任务要合并的 PR 与审查任务（pr-merge 执行器会重新核对）',
+      }),
+    })
+    .optional()
+    .meta({
+      description:
+        '执行器专用输入，按执行器类型取用；inputs.fake 仅 executor=fake 可用；inputs.wake、inputs.review、inputs.merge 见 supervisor',
+    }),
+})
 
-/** 合同（已补默认值）。 */
+/** 托管合同的跨字段校验：inputs.fake 只给 executor=fake。三个派生 schema 共用。 */
+export function refineManagedContract(
+  c: { executor: string; inputs?: { fake?: unknown } | undefined },
+  ctx: z.RefinementCtx,
+): void {
+  if (c.inputs?.fake !== undefined && c.executor !== 'fake') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['inputs', 'fake'],
+      message: 'inputs.fake 只允许在 executor 为 fake 时使用',
+    })
+  }
+}
+
+/** 托管合同（存储与视图用）：基础字段 + `kind: 'managed'` + 跨字段校验。 */
+export const managedContract = managedContractBase
+  .safeExtend({ kind: z.literal('managed').meta({ description: '任务种类：托管任务' }) })
+  .superRefine(refineManagedContract)
+  .meta({ title: 'Raindown managed task contract', description: '托管任务的合同（节点执行）' })
+export type ManagedContract = z.infer<typeof managedContract>
+export type ManagedContractInput = z.input<typeof managedContract>
+
+/**
+ * 任务提案草稿（`task_proposal.created.draft`）：托管基础字段 + 跨字段校验，不带 `kind`。
+ * 提交、接受、重建、再次接受都用它；接受时经托管建任务入口，由中枢补 `kind: 'managed'`。
+ */
+export const taskProposalDraft = managedContractBase
+  .superRefine(refineManagedContract)
+  .meta({ description: '任务提案的合同草稿（托管任务，不带种类）' })
+export type TaskProposalDraft = z.infer<typeof taskProposalDraft>
+
+export const DELIVERY_GOAL_MAX = 4000
+export const DELIVERY_CONTEXT_MAX_ITEMS = 20
+export const DELIVERY_CONTEXT_ITEM_MAX = 512
+/** 建交付任务时不指定约定名就用它。 */
+export const DEFAULT_DELIVERABLE_NAME = 'general'
+
+/** 交付合同除 `kind` 外的字段；建交付任务请求（protocol.ts）从它派生。 */
+export const deliveryContractShape = {
+  goal: z.string().trim().min(1).max(DELIVERY_GOAL_MAX).meta({ description: '任务目标' }),
+  workspace: workspaceRef,
+  owner: actor.meta({
+    description:
+      '负责人：签收或退回结果的人；本期只能是 user，其他值由中枢拒绝（owner_not_allowed）',
+  }),
+  deliverable: deliverableName.meta({ description: '交付约定名；副本与版本由中枢固定进任务' }),
+  context: z
+    .array(z.string().min(1).max(DELIVERY_CONTEXT_ITEM_MAX))
+    .max(DELIVERY_CONTEXT_MAX_ITEMS)
+    .optional()
+    .meta({ description: '上下文引用：brain 条目 id、文件路径或网址' }),
+  parent: taskId.optional().meta({ description: '父任务 id' }),
+  idempotency_key: z
+    .string()
+    .min(1)
+    .max(200)
+    .optional()
+    .meta({ description: '幂等键：同一个键再次提交时返回已有任务' }),
+}
+
+/** 交付合同（存储与视图用，strict）：不指定角色和执行器，由人领取（D1）。 */
+export const deliveryContract = z
+  .strictObject({
+    kind: z.literal('delivery').meta({ description: '任务种类：交付任务' }),
+    ...deliveryContractShape,
+  })
+  .meta({ title: 'Raindown delivery task contract', description: '交付任务的合同（人或角色领取）' })
+export type DeliveryContract = z.infer<typeof deliveryContract>
+
+export const TASK_KINDS = ['managed', 'delivery'] as const
+export type TaskKind = (typeof TASK_KINDS)[number]
+export const taskKindSchema = z
+  .enum(TASK_KINDS)
+  .meta({ description: '任务种类：托管 managed、交付 delivery' })
+
+/** 存储合同：按 `kind` 区分的联合（D1）。 */
+export const taskContract = z
+  .discriminatedUnion('kind', [managedContract, deliveryContract])
+  .meta({ title: 'Raindown task contract', description: '任务合同：托管或交付' })
+
+/** 合同（已补默认值）：托管或交付。 */
 export type TaskContract = z.infer<typeof taskContract>
 /** 合同（调用方提交的形态，默认值字段可省略）。 */
 export type TaskContractInput = z.input<typeof taskContract>
 
 /** 合同要求的全部能力：显式 requires 加上隐含的 `executor:<executor>`，去重后排序。 */
-export function requiredCapabilities(contract: Pick<TaskContract, 'executor' | 'requires'>) {
+export function requiredCapabilities(contract: Pick<ManagedContract, 'executor' | 'requires'>) {
   return [...new Set([...contract.requires, executorCapability(contract.executor)])].sort()
 }
 
 /** 节点能力是否满足合同：所需能力必须是节点能力的子集（node-protocol spec）。 */
 export function capabilitiesSatisfy(
   nodeCapabilities: readonly string[],
-  contract: Pick<TaskContract, 'executor' | 'requires'>,
+  contract: Pick<ManagedContract, 'executor' | 'requires'>,
 ): boolean {
   const have = new Set(nodeCapabilities)
   return requiredCapabilities(contract).every((c) => have.has(c))
@@ -964,6 +1033,12 @@ export const taskView = z
     workspace: workspaceRef,
     status: taskStatus,
     contract: taskContract,
+    deliverable: pinnedDeliverable.nullable().meta({
+      description: '交付任务建任务时固定的约定副本；托管任务为 null',
+    }),
+    claim: claimView
+      .nullable()
+      .meta({ description: '交付任务当前的有效领取；没有或托管任务为 null' }),
     attempt: z.number().int().min(0).meta({ description: '已开始的尝试次数（task.started 次数）' }),
     created_at: timestamp,
     updated_at: timestamp,
@@ -1014,3 +1089,11 @@ export const taskView = z
   })
   .meta({ title: 'Raindown task', description: '任务的当前状态（由事件投影得到）' })
 export type TaskView = z.infer<typeof taskView>
+
+/** 托管任务的视图：合同收窄为托管合同（D1）。 */
+export type ManagedTaskView = TaskView & { contract: ManagedContract }
+
+/** 是否托管任务；读托管专有字段（执行器、角色、能力……）前先用它收窄。 */
+export function isManagedTask(task: TaskView): task is ManagedTaskView {
+  return task.contract.kind === 'managed'
+}

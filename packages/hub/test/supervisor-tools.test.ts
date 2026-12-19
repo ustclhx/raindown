@@ -621,9 +621,63 @@ describe('task_propose 与收件箱接受 / 驳回（4.5、4.6）', () => {
       proposed.proposal_id,
     )[0]
     if (accepted?.type !== 'task_proposal.accepted') throw new Error('缺少接受事件')
-    const task = ledger.getTask(accepted.payload.task_id)
+    const task = ledger.getManagedTask(accepted.payload.task_id)
     expect(task?.contract.origin_instruction).toEqual({ seq: second.seq, text: '第二条' })
     expect(task?.mandate?.instruction_seq).toBe(second.seq)
+  })
+
+  test('提案草稿不带种类：提交 → 接受 → 重建 → 再次接受都成功；外部伪造来源或种类被拒', async () => {
+    const { ledger, inbox, repo, wake, ctx, post } = await setup()
+    const w = await wake('autonomous')
+    // HTTP 外层仍是受限的托管建任务请求：不能自带原始指令（伪造来源），也不能带种类。
+    for (const extra of [
+      { origin_instruction: { seq: 1, text: '伪造的用户原话' } },
+      { kind: 'managed' },
+    ]) {
+      const res = await post('/v1/task-proposals', { draft: draft(repo, extra) }, w.token)
+      expect(res.status).toBe(400)
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
+        'invalid_arguments',
+      )
+    }
+    expect(ledger.eventsAfter(0).filter((e) => e.type === 'task_proposal.created')).toHaveLength(0)
+
+    const { proposal_id, item } = must(
+      await taskProposeOp.run({ draft: draft(repo) as never }, ctx(w.token)),
+    )
+    const created = ledger.eventsByPayload('task_proposal.created', 'proposal_id', proposal_id)[0]
+    if (created?.type !== 'task_proposal.created') throw new Error('缺少提案事件')
+    expect('kind' in created.payload.draft).toBe(false)
+
+    must(await actOnInbox(inbox, item.id, { action: 'accept', via: 'cli' }, 'user'))
+    const accepted = ledger.eventsByPayload('task_proposal.accepted', 'proposal_id', proposal_id)[0]
+    if (accepted?.type !== 'task_proposal.accepted') throw new Error('缺少接受事件')
+    const taskId = accepted.payload.task_id
+    // 接受时中枢补上种类，建出的是托管任务。
+    expect(ledger.getTask(taskId)?.contract).toMatchObject({ kind: 'managed', role: 'dev' })
+
+    // 重建时提案事件按同一个草稿 schema 重放；之后再提交、再接受照常。
+    must(ledger.rebuild())
+    expect(ledger.getManagedTask(taskId)?.contract.kind).toBe('managed')
+    const second = must(
+      await taskProposeOp.run(
+        { draft: draft(repo, { goal: '再做一件事' }) as never },
+        ctx(w.token),
+      ),
+    )
+    must(await actOnInbox(inbox, second.item.id, { action: 'accept', via: 'cli' }, 'user'))
+    const acceptedAgain = ledger.eventsByPayload(
+      'task_proposal.accepted',
+      'proposal_id',
+      second.proposal_id,
+    )[0]
+    if (acceptedAgain?.type !== 'task_proposal.accepted') throw new Error('缺少第二次接受事件')
+    expect(ledger.getTask(acceptedAgain.payload.task_id)?.contract).toMatchObject({
+      kind: 'managed',
+      goal: '再做一件事',
+    })
+    must(ledger.rebuild())
+    expect(ledger.listTasks({ limit: -1 }).filter((t) => t.id !== w.id)).toHaveLength(2)
   })
 
   test('Web 上修改目标后接受：任务用新目标，accepted 记录新目标', async () => {

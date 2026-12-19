@@ -1313,6 +1313,11 @@
                         }
                       },
                       "additionalProperties": {}
+                    },
+                    "kind": {
+                      "type": "string",
+                      "const": "managed",
+                      "description": "任务种类：托管任务"
                     }
                   },
                   "required": [
@@ -1321,11 +1326,12 @@
                     "role",
                     "executor",
                     "requires",
-                    "timeout_s"
+                    "timeout_s",
+                    "kind"
                   ],
                   "additionalProperties": false,
-                  "title": "Raindown task contract",
-                  "description": "创建任务时提交的合同"
+                  "title": "Raindown managed task contract",
+                  "description": "托管合同；节点只会领到托管任务"
                 },
                 "attempt": {
                   "type": "integer",

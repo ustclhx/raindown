@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 import { join } from 'node:path'
-import { defaultSupervisorConfig, fail, ok, type TaskContractInput } from '@raindown/core'
+import { type CreateTaskRequest, defaultSupervisorConfig, fail, ok } from '@raindown/core'
 import { createInboxReactor } from '../src/inbox/reactor.ts'
 import {
   createExistingPrReactor,
@@ -28,7 +28,7 @@ const pr = (over: Partial<ExistingPr> = {}): ExistingPr => ({
 
 async function setup(
   query: ExistingPrLookup = async () => ok([pr()]),
-  over: Partial<TaskContractInput> = {},
+  over: Partial<CreateTaskRequest> = {},
 ) {
   const clock = new FakeClock(Date.parse('2026-10-24T00:00:00Z'))
   const l = await tempLedger({ now: clock.now })
@@ -207,7 +207,7 @@ test.each([
   { role: 'pr-reviewer' },
   { inputs: { review: { pr: PR } } },
   { inputs: { merge: { pr: PR, review_task: 'review', branch: BRANCH } } },
-] as Partial<TaskContractInput>[])('审查或合并任务不自动完成：%j', async (over) => {
+] as Partial<CreateTaskRequest>[])('审查或合并任务不自动完成：%j', async (over) => {
   let calls = 0
   const s = await setup(async () => {
     calls++
