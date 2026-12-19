@@ -2,7 +2,8 @@
  * 账本表结构（design D2）。
  *
  * - `events`：只追加。用触发器禁止 UPDATE / DELETE，保证已写入的事件不可修改。
- * - 投影表：`tasks`、`nodes`、`leases`、`schedule_fires`、`replies`、`inbox_items`、`channel_messages`，全部由 `apply(event)` 维护，
+ * - 投影表：`tasks`、`nodes`、`leases`、`schedule_fires`、`replies`、`inbox_items`、`channel_messages`，
+ *   以及交付任务的 `task_claims`、`task_submissions`（add-delivery-tasks D4、D5），全部由 `apply(event)` 维护，
  *   可随时清空后按 seq 重放得到（`rebuild()`）。
  * - 软状态列（不由事件派生，重建时按 D2 重置，见 `SOFT_COLUMNS`）：
  *   `tasks.last_activity_at`、`tasks.activity_json`、`nodes.last_seen_at`、`leases.expires_at`。
@@ -20,6 +21,8 @@ export const PROJECTION_TABLES = [
   'pr_subscriptions',
   'pr_cursors',
   'task_inputs',
+  'task_claims',
+  'task_submissions',
 ] as const
 export type ProjectionTable = (typeof PROJECTION_TABLES)[number]
 
@@ -36,6 +39,8 @@ export const SOFT_COLUMNS: Readonly<Record<ProjectionTable, readonly string[]>> 
   pr_subscriptions: [],
   pr_cursors: [],
   task_inputs: [],
+  task_claims: [],
+  task_submissions: [],
 }
 
 /** 每张投影表的主键（快照排序用）。 */
@@ -51,6 +56,8 @@ export const PROJECTION_KEYS: Readonly<Record<ProjectionTable, string>> = {
   pr_subscriptions: 'subscribed_seq',
   pr_cursors: 'workspace, pr, kind',
   task_inputs: 'seq',
+  task_claims: 'claim_id',
+  task_submissions: 'submission_id',
 }
 
 export const LEDGER_DDL = `
@@ -294,6 +301,51 @@ CREATE TABLE IF NOT EXISTS task_inputs (
 );
 CREATE INDEX IF NOT EXISTS task_inputs_task ON task_inputs (task_id, state, seq);
 CREATE INDEX IF NOT EXISTS task_inputs_event ON task_inputs (task_id, pr_event_seq);
+
+-- 交付任务的领取（add-delivery-tasks D4；由 task.claimed 派生，任务进入终态时结束）。
+-- 同一任务同时只有一条有效领取，由唯一部分索引保证。
+CREATE TABLE IF NOT EXISTS task_claims (
+  claim_id        TEXT PRIMARY KEY,
+  task_id         TEXT NOT NULL,
+  claimant        TEXT NOT NULL,
+  credential_json TEXT NOT NULL,
+  due_at          TEXT,
+  claimed_at      TEXT NOT NULL,
+  claimed_seq     INTEGER NOT NULL,
+  state           TEXT NOT NULL CHECK (state IN ('active', 'ended')),
+  ended_at        TEXT,
+  ended_seq       INTEGER,
+  end_reason      TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS task_claims_active ON task_claims (task_id) WHERE state = 'active';
+CREATE INDEX IF NOT EXISTS task_claims_task ON task_claims (task_id, claimed_seq);
+
+-- 交付任务的结果单（add-delivery-tasks D5；由 task.submitted / checked / accepted / returned /
+-- cancelled 派生）。同一次领取里一个提交键只对应一份结果单；提交键与摘要只供查重，不对外显示。
+CREATE TABLE IF NOT EXISTS task_submissions (
+  submission_id       TEXT PRIMARY KEY,
+  task_id             TEXT NOT NULL,
+  claim_id            TEXT NOT NULL,
+  submitted_by        TEXT NOT NULL,
+  submit_key          TEXT NOT NULL,
+  digest              TEXT NOT NULL,
+  summary             TEXT NOT NULL,
+  fields_json         TEXT NOT NULL,
+  deliverable_version TEXT NOT NULL,
+  submitted_at        TEXT NOT NULL,
+  submitted_seq       INTEGER NOT NULL,
+  checks_json         TEXT,
+  state               TEXT NOT NULL CHECK (state IN ('pending', 'accepted', 'returned', 'void')),
+  decided_by          TEXT,
+  decided_at          TEXT,
+  decided_seq         INTEGER,
+  self_confirmed      INTEGER,
+  decision_text       TEXT,
+  UNIQUE (task_id, claim_id, submit_key)
+);
+CREATE INDEX IF NOT EXISTS task_submissions_task ON task_submissions (task_id, submitted_seq);
+-- 看板完成列（D11）：按结束时间倒序取最近结束的任务。
+CREATE INDEX IF NOT EXISTS tasks_finished ON tasks (workspace, finished_at);
 `
 
 /**

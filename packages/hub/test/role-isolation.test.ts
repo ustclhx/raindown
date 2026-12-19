@@ -25,7 +25,7 @@ import {
   roleIsolationFromHome,
   runHub,
 } from '../src/index.ts'
-import { anyRole, contractInput, tempLedger } from './ledger-helpers.ts'
+import { anyRole, contractInput, createDelivery, tempLedger, WS } from './ledger-helpers.ts'
 import { FakeClock, tick } from './server-fixtures.ts'
 
 /** 角色隔离要求的派送（add-worker-credential-isolation 6.1）。 */
@@ -360,6 +360,29 @@ describe('派送：细节', () => {
     expect(c.ledger.append(draft(`${ISOLATION_UNAVAILABLE}：x`), { actor: 'user' }).ok).toBe(false)
     expect(c.ledger.append(draft('其他原因'), { actor: 'hub' }).ok).toBe(false)
     expect(c.ledger.append(draft(`${ISOLATION_UNAVAILABLE}：x`), { actor: 'hub' }).ok).toBe(true)
+  })
+
+  test('排队中的交付任务连中枢以 isolation_unavailable 卡住也被拒绝', async () => {
+    const c = await setup()
+    createDelivery(c.ledger, 't_delivery')
+    const before = c.ledger.seq()
+    const draft = {
+      task_id: 't_delivery',
+      workspace: WS,
+      type: 'task.blocked' as const,
+      payload: {
+        reason: 'other' as const,
+        message: `${ISOLATION_UNAVAILABLE}：x`,
+        lease_held: false,
+        no_delegate: true,
+      },
+    }
+    for (const actor of ['hub', 'user']) {
+      const r = c.ledger.append(draft, { actor })
+      expect(r.ok ? null : r.error.code).toBe('invalid_transition')
+    }
+    expect(c.ledger.getTask('t_delivery')?.status).toBe('queued')
+    expect(c.ledger.seq()).toBe(before)
   })
 
   test('未配置角色隔离来源时不检查（等同 off）', async () => {
