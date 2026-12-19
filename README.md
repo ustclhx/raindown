@@ -1,6 +1,6 @@
 # Raindown
 
-个人 AI 运营中心：把不同的模型和 harness 串联起来，让已上线的服务自己运转。
+给个人和中小团队用的人机协同工具：任务看板、角色与权限、分级知识库、数据与成效判定。Raindown 不运行 agent，任何能讲 MCP 的 agent 或 bot 都能进来领活、交结果。
 产品定义见 [docs/prd.md](docs/prd.md)，当前变更见 `openspec/changes/`。
 
 ## 依赖

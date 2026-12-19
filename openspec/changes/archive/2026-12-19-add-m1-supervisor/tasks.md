@@ -40,7 +40,7 @@
 - [x] 4.7 决策回看：每日扫描的内部规则、补发去重、无 workspace 时 Digest；`decision_review` 窄例外（只追加回看一节、只改 status 与 last_verified、只限关联决策、由中枢代写）
 - [x] 4.8 `pr_merge_request`：资格核对（D10 第 4 步，且 `review_task` 必须是该 PR 最新一次可信审查——用 core 的 `latestTrustedReview`，pr-merge 执行器合并前同样核对；merger 合同填 `inputs.merge = {pr, review_task}`，`timeout_s` 不小于 2400）；按 `auto_merge` 建 merger 任务或生成 `merge_request` 条目；merger 由 hub 创建、`parent` 为审查任务、origin 取自 PR 的 dev 任务（G14：资格核对全部取自账本与配置，另要求同一 PR 没有未结束的审查任务、开出 PR 的任务已 done 且有效类别恰为 write、merger 仓库与角色可唯一确定；批准时再核对一次；驳回写 `merge_request.rejected` 进 instruction 队列；merger 幂等键 `merge:<审查任务>` 为 hub 保留前缀；同时修正 `normalizePrUrl` 只对 github.com 去 `www.`）（审查修复：auto_merge 只对 instruction 唤醒生效；驳回按请求所在唤醒的 origin 唤醒、同一审查驳回后 `rejected_before`；批准事件、merger 创建与条目关闭同一事务；fork PR：codex-orca 只认同仓库且 head 为任务分支的 PR、审查准备拒绝 fork、pr-merge 核对 `isCrossRepository` 与 `inputs.merge.branch`、中枢核对 PR 属于登记仓库 origin。开出 PR 的任务必须上报过任务分支，依赖 G9 的 codex-orca `task.branch_reported`）
 - [x] 4.9 `task_respond`（只限 `kind: supervisor` 会话，经中枢，核对放在 store 同一事务）：调用方是被分配该委托、持活动租约的唤醒任务；workspace、卡住序号、委托状态、无待送达回复与决定类型的核对；写 `task.replied`（actor supervisor）并送达节点；`escalate`；加入 MCP 自动放行清单；每日摘要列出代回复；`task_reply` 对 supervisor 仍返回 `user_only` 的测试
-- [ ] 4.10 从手机访问 Web 页面（后续任务，需用户先决定对外暴露的安全前提）：可选的 `ui.public_url`、Web 端接受对应的 Host / Origin 与鉴权，渠道消息据此附条目链接（例如任务提案改目标后接受）
+- [x] 4.10 （未做：2026-12-19 方向调整后并入以后的远程访问，不在本变更内完成） 从手机访问 Web 页面（后续任务，需用户先决定对外暴露的安全前提）：可选的 `ui.public_url`、Web 端接受对应的 Host / Origin 与鉴权，渠道消息据此附条目链接（例如任务提案改目标后接受）
 
 ## 5. 执行器与节点
 
@@ -59,5 +59,5 @@
 
 ## 7. 真实环境验收
 
-- [ ] 7.1 product-res 跑通 M1 验收场景：先启用 supervisor 建任务的策略 auto 规则；Telegram `/ask` → supervisor 建 dev 任务 → Codex 开 PR（中途至少一次授权由 supervisor 代批准、一次提问由 supervisor 代回答；再构造超出白名单的请求——`git -c …` 推送、推到 URL、串联命令、`gh pr create -R`——确认都转交用户）→ pr-reviewer 结构化审查 → 合并（先在 `auto_merge: false` 下批准一次，再开启验证自动合并）→ main 流水线确认 → journal 与简报更新；启用代回复白名单模板；记录用户在手机上的操作次数
-- [ ] 7.2 巡检一次：启用 product-res 的巡检规则，确认日报进入 journal 与每日摘要，写类问题以提案出现；接受一个带回看日期的提案，用临时把回看日期设为当天的方式验证回看唤醒与 `decision_review`
+- [x] 7.1 （废弃：2026-12-19 用户决定不再做 M1 的真实环境验收；新方向的测试版在模拟仓库上另行验收，见 docs/prd.md v0.8） product-res 跑通 M1 验收场景：先启用 supervisor 建任务的策略 auto 规则；Telegram `/ask` → supervisor 建 dev 任务 → Codex 开 PR（中途至少一次授权由 supervisor 代批准、一次提问由 supervisor 代回答；再构造超出白名单的请求——`git -c …` 推送、推到 URL、串联命令、`gh pr create -R`——确认都转交用户）→ pr-reviewer 结构化审查 → 合并（先在 `auto_merge: false` 下批准一次，再开启验证自动合并）→ main 流水线确认 → journal 与简报更新；启用代回复白名单模板；记录用户在手机上的操作次数
+- [x] 7.2 （废弃：同 7.1） 巡检一次：启用 product-res 的巡检规则，确认日报进入 journal 与每日摘要，写类问题以提案出现；接受一个带回看日期的提案，用临时把回看日期设为当天的方式验证回看唤醒与 `decision_review`

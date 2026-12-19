@@ -4,9 +4,10 @@ context: |
   Language: zh
   All artifacts must be written in zh.
   Keep OpenSpec structural headings and SHALL/MUST keywords in English.
-  产品需求来源是 docs/prd.md；MVP 范围与里程碑见 docs/prd.md §16。
-  平台代码（本仓库）与用户数据严格分离：用户数据位于 ~/raindown-home（config/、brain/、raw/、state/），不进入本仓库。
-  单用户、不做多租户；以可开源、可被他人自行部署为设计约束。
+  产品需求来源是 docs/prd.md（v0.8）；范围与里程碑见 docs/prd.md §14，轻量预算见 §3。
+  平台代码（本仓库）与用户数据严格分离：用户数据位于数据目录（默认 ~/raindown-home；config/、brain/、raw/、state/），不进入本仓库。
+  先做单机单人；一套中枢是一个团队的边界，不在一套中枢里做多家隔离。以可开源、可被他人自行部署为设计约束。
+  内核（core、hub、mcp）不调用模型；每加一个对象、表、服务或概念，proposal 里要写明不加会坏什么。
 
 # Per-artifact rules (optional)
 # Add custom rules for specific artifacts.
