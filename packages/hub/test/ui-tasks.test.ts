@@ -105,7 +105,7 @@ describe('任务页', () => {
     expect(page.html).toContain('<title>整理上周的反馈 · Raindown</title>')
   })
 
-  test('带观察期的约定：页面注明本版本不生效', async () => {
+  test('带观察期的约定：页面注明观察期现在还不生效', async () => {
     const e = await setup()
     writeFileSync(
       deliverableFile(e, 'watched'),
@@ -122,7 +122,7 @@ describe('任务页', () => {
     const task = await e.create({ deliverable: 'watched' })
     const page = await e.get(`/ui/tasks/${task.id}`)
     expect(page.html).toContain('data-observation="7"')
-    expect(page.html).toContain('本版本不生效')
+    expect(page.html).toContain('现在还不生效')
   })
 
   test('查看已签收的任务：两份结果单、退回原因、签收人与本人确认，终态没有任何动作按钮', async () => {

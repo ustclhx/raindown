@@ -64,9 +64,6 @@ const ErrorBanner: FC<{ error: PageError | null | undefined }> = ({ error }) =>
           ))}
         </ul>
       ) : null}
-      <p class="error-code">
-        错误码 <code>{error.code}</code>
-      </p>
     </div>
   ) : null
 
@@ -80,12 +77,12 @@ const EVIDENCE_KIND_LABEL: Record<EvidenceKind, string> = {
   commit: '提交记录',
 }
 
-const TopBar: FC<{ title: string; current: SiteSection }> = ({ title, current }) => (
+const TopBar: FC<{ current?: SiteSection | undefined }> = ({ current }) => (
   <header class="top">
-    <div class="brand">
+    <a class="brand" href="/ui/board">
       <span class="logo" aria-hidden="true" />
-      <h1>{title}</h1>
-    </div>
+      <span class="brand-name">Raindown</span>
+    </a>
     <SiteNav current={current} />
     <div class="tools">
       <form method="post" action="/ui/logout">
@@ -141,11 +138,7 @@ const boardHref = (params: { layout?: BoardLayout; workspace?: string | null }) 
   return s ? `/ui/board?${s}` : '/ui/board'
 }
 
-const TaskCard: FC<{ card: BoardCard; now: number; layout: BoardLayout }> = ({
-  card,
-  now,
-  layout,
-}) => (
+const TaskCard: FC<{ card: BoardCard; now: number }> = ({ card, now }) => (
   <article
     class={`task-card col-${card.column} kind-${card.kind}`}
     data-task-id={card.id}
@@ -161,10 +154,15 @@ const TaskCard: FC<{ card: BoardCard; now: number; layout: BoardLayout }> = ({
       <span class="stage">
         {card.stage ? TASK_STAGE_LABELS[card.stage] : STATUS_LABEL[card.status]}
       </span>
-      {card.who ? <span class="who">{card.who}</span> : null}
+      {card.who ? (
+        <span class="who">
+          {card.kind === 'delivery' ? '领取人 ' : ''}
+          {card.who}
+        </span>
+      ) : null}
       <Time iso={card.updated_at} now={now} />
     </div>
-    {layout === 'list' && card.column === 'waiting_you' ? (
+    {card.column === 'waiting_you' ? (
       <a class="btn primary small" href={`${taskHref(card.id)}#actions`}>
         去处理
       </a>
@@ -172,11 +170,10 @@ const TaskCard: FC<{ card: BoardCard; now: number; layout: BoardLayout }> = ({
   </article>
 )
 
-const Group: FC<{ column: BoardColumn; cards: BoardCard[]; now: number; layout: BoardLayout }> = ({
+const Group: FC<{ column: BoardColumn; cards: BoardCard[]; now: number }> = ({
   column,
   cards,
   now,
-  layout,
 }) => (
   <section class={`board-group col-${column}`} data-group={column}>
     <h2>
@@ -185,7 +182,7 @@ const Group: FC<{ column: BoardColumn; cards: BoardCard[]; now: number; layout: 
     </h2>
     {cards.length === 0 ? <p class="empty-note">没有任务</p> : null}
     {cards.map((card) => (
-      <TaskCard card={card} now={now} layout={layout} />
+      <TaskCard card={card} now={now} />
     ))}
   </section>
 )
@@ -200,7 +197,7 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
   return (
     <Shell title={waiting > 0 ? `(${waiting}) 看板 · Raindown` : '看板 · Raindown'}>
       <body class="wide">
-        <TopBar title="看板" current="board" />
+        <TopBar current="board" />
         <div class="board-tools">
           <nav class="layout-switch" aria-label="排列">
             {BOARD_LAYOUTS.map((l) => (
@@ -228,6 +225,11 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
           </nav>
         </div>
         <main class={`board-tasks layout-${layout}`} data-layout={layout}>
+          {cards.length === 0 ? (
+            <p class="empty-note board-empty">
+              {model.workspace === null ? '还没有任务' : '这个项目下还没有任务'}
+            </p>
+          ) : null}
           {layout === 'projects'
             ? projects.map((ws) => {
                 const row = cards.filter((c) => c.workspace === ws)
@@ -236,18 +238,15 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
                     <h2 class="project-name">{ws}</h2>
                     <div class="project-groups">
                       {BOARD_COLUMNS.map((col) => (
-                        <Group column={col} cards={byColumn(row, col)} now={now} layout={layout} />
+                        <Group column={col} cards={byColumn(row, col)} now={now} />
                       ))}
                     </div>
                   </section>
                 )
               })
             : (layout === 'list' ? LIST_ORDER : BOARD_COLUMNS).map((col) => (
-                <Group column={col} cards={byColumn(cards, col)} now={now} layout={layout} />
+                <Group column={col} cards={byColumn(cards, col)} now={now} />
               ))}
-          {layout === 'projects' && projects.length === 0 ? (
-            <p class="empty-note">没有任务</p>
-          ) : null}
         </main>
       </body>
     </Shell>
@@ -310,7 +309,7 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
   return (
     <Shell title="新建任务 · Raindown">
       <body>
-        <TopBar title="新建任务" current="new" />
+        <TopBar current="new" />
         <main class="task-page">
           <ErrorBanner error={model.error} />
           <form
@@ -321,7 +320,7 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
             data-form="create"
           >
             <input type="hidden" name="_key" value={model.key} />
-            <label for="nt-workspace">项目</label>
+            <label for="nt-workspace">项目（必填）</label>
             <Choice
               id="nt-workspace"
               name="workspace"
@@ -330,11 +329,18 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
               selected={v.workspace}
               submitted={model.submitted === true}
             />
-            <label for="nt-goal">目标</label>
-            <textarea id="nt-goal" name="goal" rows={4} maxlength={4000}>
+            <label for="nt-goal">目标（必填）</label>
+            <textarea
+              id="nt-goal"
+              name="goal"
+              rows={4}
+              maxlength={4000}
+              required
+              placeholder="写清楚要做成什么"
+            >
               {v.goal}
             </textarea>
-            <label for="nt-deliverable">交付约定</label>
+            <label for="nt-deliverable">交付约定（必填）</label>
             <Choice
               id="nt-deliverable"
               name="deliverable"
@@ -346,14 +352,19 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
               selected={v.deliverable}
               submitted={model.submitted === true}
             />
-            <label for="nt-context">上下文引用（一行一条，可不填）</label>
-            <textarea id="nt-context" name="context" rows={3}>
+            <label for="nt-context">参考资料（一行一条，可不填）</label>
+            <textarea
+              id="nt-context"
+              name="context"
+              rows={3}
+              placeholder="例如网页地址、文件路径或笔记编号"
+            >
               {v.context}
             </textarea>
-            <label for="nt-parent">父任务（可不填）</label>
-            <input id="nt-parent" name="parent" value={v.parent} />
+            <label for="nt-parent">上级任务（可不填）</label>
+            <input id="nt-parent" name="parent" value={v.parent} placeholder="填任务编号" />
             <button type="submit" class="btn primary">
-              建任务
+              创建任务
             </button>
           </form>
         </main>
@@ -411,13 +422,6 @@ export interface TaskPageModel {
   now: number
 }
 
-const FIELD_TYPE_LABEL: Record<DeliverableFieldSpec['type'], string> = {
-  text: '短文本',
-  choice: '选项',
-  number: '数值',
-  evidence: '证据线索',
-}
-
 /** 约定副本里由必填检查要求的字段名。 */
 export function requiredFieldNames(spec: DeliverableSpec): Set<string> {
   const names = new Set<string>()
@@ -455,12 +459,16 @@ const FieldValue: FC<{ field: NormalizedField }> = ({ field }) => {
 
 const CheckLine: FC<{ result: CheckResult }> = ({ result }) => (
   <li data-check={result.checker} data-outcome={result.outcome}>
-    {checkerLabel(result.checker)}：
-    {result.outcome === 'pass'
-      ? '通过'
-      : result.outcome === 'needs_human'
-        ? `需要人看——${result.prompt}`
-        : `不通过（${result.problems.map((p) => p.message).join('；')}）`}
+    {result.outcome === 'needs_human' ? (
+      `要本人确认：${result.prompt}`
+    ) : (
+      <>
+        {checkerLabel(result.checker)}：
+        {result.outcome === 'pass'
+          ? '通过'
+          : `不通过（${result.problems.map((p) => p.message).join('；')}）`}
+      </>
+    )}
   </li>
 )
 
@@ -471,23 +479,35 @@ const SUBMISSION_STATE_LABEL: Record<SubmissionView['state'], string> = {
   void: '已作废',
 }
 
-const Submission: FC<{ sub: SubmissionView; spec: DeliverableSpec; now: number }> = ({
-  sub,
-  spec,
-  now,
-}) => {
+const Submission: FC<{
+  sub: SubmissionView
+  spec: DeliverableSpec
+  now: number
+  nth: number
+  /** 页面里 `#actions` 的落点：看板"去处理"先带人看到最新一份结果单。 */
+  anchor?: boolean
+}> = ({ sub, spec, now, nth, anchor }) => {
   const labels = new Map(spec.fields.map((f) => [f.name, f.label]))
   return (
-    <article class="submission" data-submission-id={sub.submission_id} data-state={sub.state}>
+    <article
+      class="submission"
+      id={anchor ? 'actions' : undefined}
+      data-submission-id={sub.submission_id}
+      data-state={sub.state}
+    >
       <h3>
-        结果单 <code>{sub.submission_id}</code> · {SUBMISSION_STATE_LABEL[sub.state]}
+        第 {nth} 份结果单 · {SUBMISSION_STATE_LABEL[sub.state]}
+        <small class="sid">
+          <code>{sub.submission_id}</code>
+        </small>
       </h3>
       <p class="meta">
         交付人 <span class="who">{personLabel(sub.submitted_by)}</span> ·{' '}
         <Time iso={sub.submitted_at} now={now} />
       </p>
-      <p class="summary">{sub.summary}</p>
       <dl class="fields">
+        <dt>结论</dt>
+        <dd>{sub.summary}</dd>
         {sub.fields.map((f) => (
           <>
             <dt>{labels.get(f.name) ?? f.name}</dt>
@@ -521,6 +541,17 @@ const Submission: FC<{ sub: SubmissionView; spec: DeliverableSpec; now: number }
   )
 }
 
+/** 约定里一条检查在页面上的整句说明：什么时候查、查什么。 */
+const checkSentence = (ch: DeliverableSpec['checks'][number]): string => {
+  const when = Object.hasOwn(CHECKERS, ch.checker)
+    ? CHECKERS[ch.checker as keyof typeof CHECKERS].phase
+    : 'intake'
+  const prompt = typeof ch.params.prompt === 'string' ? ch.params.prompt : ''
+  if (ch.checker === 'required_fields') return '交的时候：必填项要填齐'
+  if (ch.checker === 'human_confirm') return `验收时：要本人${prompt}`
+  return `${when === 'review' ? '验收时' : '交的时候'}：${checkerLabel(ch.checker)}`
+}
+
 const Deliverable: FC<{ task: TaskView }> = ({ task }) => {
   const d = task.deliverable
   if (!d) return null
@@ -535,24 +566,20 @@ const Deliverable: FC<{ task: TaskView }> = ({ task }) => {
       <ul class="spec-fields">
         {d.spec.fields.map((f) => (
           <li data-spec-field={f.name}>
-            {f.label}（{FIELD_TYPE_LABEL[f.type]}）{required.has(f.name) ? ' · 必填' : ''}
+            {f.label}
+            {required.has(f.name) ? ' · 必填' : ''}
             {f.help ? ` · ${f.help}` : ''}
           </li>
         ))}
       </ul>
       <ul class="spec-checks">
         {d.spec.checks.map((ch) => (
-          <li>
-            {checkerLabel(ch.checker)}
-            {ch.checker === 'human_confirm' && typeof ch.params.prompt === 'string'
-              ? `：${ch.params.prompt}`
-              : ''}
-          </li>
+          <li>{checkSentence(ch)}</li>
         ))}
       </ul>
       {d.spec.observation ? (
         <p class="observation" data-observation={String(d.spec.observation.days)}>
-          观察期 {d.spec.observation.days} 天（本版本不生效：签收后任务直接完成）
+          观察期 {d.spec.observation.days} 天（现在还不生效，签收后任务直接完成）
         </p>
       ) : null}
     </section>
@@ -649,15 +676,25 @@ const SubmitForm: FC<{ task: TaskView; form: SubmitFormModel }> = ({ task, form 
       class="task-form"
       data-form="submit"
     >
-      <h3>交结果</h3>
       <input type="hidden" name="_claim" value={form.claim_id} />
       <input type="hidden" name="_key" value={form.key} />
       <Problems list={form.problems.other} />
-      <div class="form-field" data-field="_summary" data-required="true">
+      <div
+        class={`form-field${form.problems.summary.length > 0 ? ' has-problem' : ''}`}
+        data-field="_summary"
+        data-required="true"
+      >
         <label for="f-_summary">
           结论<span class="required">（必填）</span>
         </label>
-        <textarea id="f-_summary" name="_summary" rows={3} maxlength={2000} aria-required="true">
+        <textarea
+          id="f-_summary"
+          name="_summary"
+          rows={3}
+          maxlength={2000}
+          aria-required="true"
+          aria-invalid={form.problems.summary.length > 0 ? 'true' : undefined}
+        >
           {form.summary}
         </textarea>
         <Problems list={form.problems.summary} />
@@ -695,16 +732,28 @@ const ActionButton: FC<{ task: TaskView; action: string; label: string; tone?: s
   </form>
 )
 
-const Actions: FC<{ model: TaskPageModel }> = ({ model }) => {
+/** 操作区的标题：直接说当前这一步。 */
+function actionsTitle(model: TaskPageModel): string | null {
+  const { task } = model
+  if (task.status === 'queued') return '领取'
+  if (task.status === 'blocked') return '回答问题'
+  if (model.pending) return '验收'
+  if (model.submit) return '交结果'
+  return null
+}
+
+const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor }) => {
   const { task } = model
   if (task.contract.kind !== 'delivery') return null
   const terminal = task.status === 'done' || task.status === 'failed' || task.status === 'cancelled'
   if (terminal) return null
   const accept = model.decision?.kind === 'accept' ? model.decision : null
   const ret = model.decision?.kind === 'return' ? model.decision : null
+  const title = actionsTitle(model)
+  const options = model.blocked?.question?.options ?? []
   return (
-    <section class="actions" id="actions" data-section="actions">
-      <h2>可以做的事</h2>
+    <section class="actions" id={anchor ? 'actions' : undefined} data-section="actions">
+      {title ? <h2>{title}</h2> : null}
       {task.status === 'queued' ? (
         <ActionButton task={task} action="claim" label="领取" tone="primary" />
       ) : null}
@@ -717,7 +766,6 @@ const Actions: FC<{ model: TaskPageModel }> = ({ model }) => {
           class="task-form"
           data-form="reply"
         >
-          <h3>回答</h3>
           {model.blocked?.question
             ? model.blocked.question.options.map((o) => (
                 <button type="submit" name="_option" value={o.label} class="btn secondary">
@@ -726,7 +774,7 @@ const Actions: FC<{ model: TaskPageModel }> = ({ model }) => {
                 </button>
               ))
             : null}
-          <label for="f-reply">回复内容</label>
+          <label for="f-reply">{options.length > 0 ? '或者写别的回答' : '回复内容'}</label>
           <textarea id="f-reply" name="_text" rows={3} maxlength={16384} />
           <button type="submit" class="btn primary">
             发送回复
@@ -744,7 +792,13 @@ const Actions: FC<{ model: TaskPageModel }> = ({ model }) => {
           >
             <input type="hidden" name="_submission" value={model.pending} />
             <label for="f-note">签收备注（可不填，最多 {DECISION_TEXT_MAX} 字）</label>
-            <textarea id="f-note" name="_note" rows={2} maxlength={DECISION_TEXT_MAX}>
+            <textarea
+              id="f-note"
+              name="_note"
+              rows={1}
+              maxlength={DECISION_TEXT_MAX}
+              placeholder="可以不写，直接签收"
+            >
               {accept?.text ?? ''}
             </textarea>
             <Problems list={accept?.problem ? [accept.problem] : undefined} />
@@ -771,7 +825,11 @@ const Actions: FC<{ model: TaskPageModel }> = ({ model }) => {
           </form>
         </>
       ) : null}
-      <ActionButton task={task} action="cancel" label="取消任务" tone="ghost" />
+      <details class="cancel-task">
+        <summary>取消任务</summary>
+        <p>取消后任务就结束了，不能恢复。</p>
+        <ActionButton task={task} action="cancel" label="确认取消" tone="danger" />
+      </details>
     </section>
   )
 }
@@ -781,16 +839,15 @@ const Contract: FC<{ model: TaskPageModel }> = ({ model }) => {
   const c = task.contract
   return (
     <section class="contract" data-section="contract">
-      <h2>合同</h2>
+      <h2>基本信息</h2>
       <dl>
         <dt>项目</dt>
         <dd>{task.workspace}</dd>
-        <dt>种类</dt>
+        <dt>类型</dt>
         <dd>{KIND_LABEL[c.kind]}</dd>
         <dt>状态</dt>
         <dd data-status={task.status}>
-          {STATUS_LABEL[task.status]}
-          {model.stage ? ` · ${TASK_STAGE_LABELS[model.stage]}` : ''}
+          {model.stage ? TASK_STAGE_LABELS[model.stage] : STATUS_LABEL[task.status]}
         </dd>
         {c.kind === 'delivery' ? (
           <>
@@ -807,7 +864,7 @@ const Contract: FC<{ model: TaskPageModel }> = ({ model }) => {
         )}
         {c.context && c.context.length > 0 ? (
           <>
-            <dt>上下文</dt>
+            <dt>参考资料</dt>
             <dd>
               <ul>
                 {c.context.map((ref) => (
@@ -819,13 +876,13 @@ const Contract: FC<{ model: TaskPageModel }> = ({ model }) => {
         ) : null}
         {c.parent ? (
           <>
-            <dt>父任务</dt>
+            <dt>上级任务</dt>
             <dd>
               <a href={taskHref(c.parent)}>{c.parent}</a>
             </dd>
           </>
         ) : null}
-        <dt>建立</dt>
+        <dt>创建</dt>
         <dd>
           {personLabel(task.created_by)} · <Time iso={task.created_at} now={model.now} />
         </dd>
@@ -845,14 +902,65 @@ const Blocked: FC<{ info: BlockedInfo | null }> = ({ info }) =>
     </section>
   ) : null
 
+const Claims: FC<{ model: TaskPageModel }> = ({ model }) => (
+  <section class="claims" data-section="claims">
+    <h2>领取记录</h2>
+    {model.claims.length === 0 ? <p class="empty-note">还没有人领取</p> : null}
+    <ul>
+      {model.claims.map((cl) => (
+        <li data-claim-id={cl.claim_id} data-state={cl.state}>
+          领取人 <span class="who">{personLabel(cl.claimant)}</span> ·{' '}
+          <Time iso={cl.claimed_at} now={model.now} /> ·{' '}
+          {cl.state === 'active'
+            ? '进行中'
+            : cl.end_reason === 'done'
+              ? '已完成'
+              : cl.end_reason === 'failed'
+                ? '任务失败'
+                : '任务取消'}
+        </li>
+      ))}
+    </ul>
+  </section>
+)
+
+const Submissions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor }) => {
+  const spec = model.task.deliverable?.spec
+  const last = model.submissions.length - 1
+  return (
+    <section class="submissions" data-section="submissions">
+      <h2>结果单</h2>
+      {model.submissions.length === 0 ? <p class="empty-note">还没有交结果</p> : null}
+      {spec
+        ? model.submissions.map((sub, i) => (
+            <Submission
+              sub={sub}
+              spec={spec}
+              now={model.now}
+              nth={i + 1}
+              anchor={anchor && i === last}
+            />
+          ))
+        : null}
+    </section>
+  )
+}
+
 export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
   const { task, now } = model
   const goal = task.contract.goal
   const short = [...goal].length > 40 ? `${[...goal].slice(0, 40).join('')}…` : goal
+  const delivery = task.contract.kind === 'delivery'
+  // 等验收，或退回后正在补交：先让人看到交了什么（含退回原因），再看到签收、退回或交结果的表单；
+  // 约定和领取记录只是参考，放在操作区下面。看板"去处理"的定位落在最新一份结果单的开头。
+  const reviewFirst =
+    delivery &&
+    model.submissions.length > 0 &&
+    (model.pending !== null || (task.status === 'running' && model.submit !== null))
   return (
     <Shell title={`${short} · Raindown`}>
       <body>
-        <TopBar title="任务" current="board" />
+        <TopBar />
         <main class="task-page" data-task-id={task.id} data-kind={task.contract.kind}>
           <ErrorBanner error={model.error} />
           <h2 class="goal">{goal}</h2>
@@ -861,43 +969,22 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
           </p>
           <Contract model={model} />
           <Blocked info={model.blocked} />
-          <Actions model={model} />
-          {task.contract.kind === 'delivery' ? (
-            <>
-              <Deliverable task={task} />
-              <section class="claims" data-section="claims">
-                <h2>领取记录</h2>
-                {model.claims.length === 0 ? <p class="empty-note">还没有人领取</p> : null}
-                <ul>
-                  {model.claims.map((cl) => (
-                    <li data-claim-id={cl.claim_id} data-state={cl.state}>
-                      领取人 <span class="who">{personLabel(cl.claimant)}</span> ·{' '}
-                      <Time iso={cl.claimed_at} now={now} /> ·{' '}
-                      {cl.state === 'active'
-                        ? '进行中'
-                        : cl.end_reason === 'done'
-                          ? '已完成'
-                          : cl.end_reason === 'failed'
-                            ? '任务失败'
-                            : '任务取消'}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-              <section class="submissions" data-section="submissions">
-                <h2>结果单</h2>
-                {model.submissions.length === 0 ? <p class="empty-note">还没有交结果</p> : null}
-                {task.deliverable
-                  ? model.submissions.map((sub) => (
-                      <Submission
-                        sub={sub}
-                        spec={task.deliverable?.spec as DeliverableSpec}
-                        now={now}
-                      />
-                    ))
-                  : null}
-              </section>
-            </>
+          {delivery ? (
+            reviewFirst ? (
+              <>
+                <Submissions model={model} anchor />
+                <Actions model={model} anchor={false} />
+                <Deliverable task={task} />
+                <Claims model={model} />
+              </>
+            ) : (
+              <>
+                <Actions model={model} anchor />
+                <Deliverable task={task} />
+                <Claims model={model} />
+                <Submissions model={model} anchor={false} />
+              </>
+            )
           ) : (
             <section class="attempts" data-section="attempts">
               <h2>派工</h2>

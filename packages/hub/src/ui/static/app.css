@@ -120,7 +120,12 @@ textarea {
   gap: 10px;
 }
 
-.brand h1 {
+.brand {
+  color: inherit;
+  text-decoration: none;
+}
+
+.brand-name {
   margin: 0;
   font-size: 20px;
   font-weight: 650;
@@ -1390,6 +1395,63 @@ a.btn {
   color: var(--accent-text);
 }
 
+/* 卡片标题最多三行；卡片上的"去处理" */
+
+.board-tasks .task-card .title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.task-card > a.btn {
+  margin-top: 8px;
+}
+
+.board-tasks.layout-list .task-card > a.btn {
+  margin-top: 0;
+}
+
+.board-empty {
+  padding: 4px 0 14px;
+  font-size: 14px;
+}
+
+/* 取消任务：折叠起来，点开才出现确认按钮 */
+
+.task-page details.cancel-task {
+  margin-top: 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.cancel-task summary {
+  display: inline-block;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.cancel-task summary:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.cancel-task p {
+  margin: 8px 0;
+}
+
+.task-page h3 .sid {
+  margin-left: 8px;
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+.task-page .submission .fields {
+  margin: 8px 0;
+}
+
 /* 键盘焦点 */
 
 .site-nav a:focus-visible,
@@ -1464,7 +1526,7 @@ a.btn {
     padding-right: 14px;
   }
 
-  .brand h1 {
+  .brand-name {
     font-size: 18px;
   }
 

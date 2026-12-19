@@ -22,6 +22,7 @@ import type { LedgerStore } from '../ledger/store.ts'
 import { readTaskStage, stageFromEvents } from '../ledger/task-stage.ts'
 import type { TaskService } from '../ledger/tasks.ts'
 import { redactDeep } from '../secrets/redactor.ts'
+import { friendlyMessage } from './error-text.ts'
 import {
   BOARD_LAYOUT_COOKIE,
   FIELD_PREFIX,
@@ -142,7 +143,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     })
     return {
       code: error.code,
-      message: hide(leadOf(error.message, problems)),
+      message: hide(friendlyMessage(error) ?? leadOf(error.message, problems)),
       problems: problems.map(hide),
     }
   }
@@ -150,10 +151,10 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   const messagePage = (c: Context, status: number, title: string, error: PageError) =>
     c.html(page(<MessagePage title={title} error={error} />), status as ContentfulStatusCode)
 
-  const notFound = (c: Context, id: string) =>
-    messagePage(c, 404, '找不到任务', {
+  const notFound = (c: Context) =>
+    messagePage(c, 404, '找不到这张任务', {
       code: 'not_found',
-      message: hide(`没有任务 ${id}`),
+      message: '任务编号可能有误。',
       problems: [],
     })
 
@@ -350,7 +351,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     if (!gate.authed(c)) return gate.login(c)
     const id = c.req.param('id')
     const task = ledger.getTask(id)
-    return task ? renderTask(c, task) : notFound(c, id)
+    return task ? renderTask(c, task) : notFound(c)
   })
 
   // ---------- 写入口 ----------
@@ -366,9 +367,9 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   ) =>
     app.post(path, async (c) => {
       if (!gate.sameOrigin(c)) {
-        return messagePage(c, 403, '请求来源不被允许', {
+        return messagePage(c, 403, '这次操作没有生效', {
           code: 'origin_denied',
-          message: '请求来源不被允许',
+          message: friendlyMessage({ code: 'origin_denied', message: '' }) ?? '',
           problems: [],
         })
       }
@@ -391,7 +392,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   /** 写入失败：重渲染任务页并显示原因；任务已不存在时 404。 */
   const failed = (c: Context, id: string, error: Failure) => {
     const task = ledger.getTask(id)
-    if (!task) return notFound(c, id)
+    if (!task) return notFound(c)
     return renderTask(c, task, failureStatus(error), { error: pageError(error) })
   }
 
@@ -408,7 +409,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     text: string,
   ) => {
     const task = ledger.getTask(id)
-    if (!task) return notFound(c, id)
+    if (!task) return notFound(c)
     const textProblem = error.code === 'invalid_arguments'
     const hint = textProblem ? decisionHint(kind, text) : null
     return renderTask(c, task, failureStatus(error), {
@@ -425,7 +426,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     | { task?: undefined; res: Response | Promise<Response> } => {
     const id = c.req.param('id') ?? ''
     const task = ledger.getTask(id)
-    if (!task) return { res: notFound(c, id) }
+    if (!task) return { res: notFound(c) }
     if (task.contract.kind !== 'delivery') {
       return {
         res: renderTask(c, task, 409, {
@@ -453,6 +454,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     // 项目与约定必须由使用者选定：空值按缺字段拒绝，不能落到接口的缺省约定 general 上。
     const missing = [
       ...(values.workspace.trim() ? [] : ['请选择项目']),
+      ...(values.goal.trim() ? [] : ['请填写目标']),
       ...(values.deliverable.trim() ? [] : ['请选择交付约定']),
     ]
     if (missing.length > 0) {
@@ -493,7 +495,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     const { task, res } = deliveryTaskOr404(c)
     if (!task) return res
     const spec = task.deliverable?.spec
-    if (!spec) return notFound(c, task.id)
+    if (!spec) return notFound(c)
     const r = deps.delivery.report(task.id, sheetRequestFromForm(form, spec), { actor: WEB_ACTOR })
     if (r.ok) return done(c, task.id)
     const error = r.error
@@ -531,7 +533,9 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     return renderTask(c, fresh, status, {
       error: {
         ...banner,
-        message: hide((error.message.split('\n')[0] ?? '').replace(/：$/, '。')),
+        message: hide(
+          friendlyMessage(error) ?? (error.message.split('\n')[0] ?? '').replace(/：$/, '。'),
+        ),
         problems: [],
       },
       submit: { summary: formValue(form, '_summary') ?? '', values, problems },

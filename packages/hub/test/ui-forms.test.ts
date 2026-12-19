@@ -319,7 +319,7 @@ describe('表单转换', () => {
   })
 })
 
-test('显示给人看的文字：本人、证据种类用中文，错误码放在次要位置且总说明不重复逐项问题', async () => {
+test('显示给人看的文字：本人、证据种类用中文，错误码只留在标记上、不显示给人，总说明不重复逐项问题', async () => {
   const e = await setup()
   const task = await e.create()
   await e.claim(task.id)
@@ -350,7 +350,11 @@ test('显示给人看的文字：本人、证据种类用中文，错误码放�
   expect(r.status).toBe(422)
   const start = r.html.indexOf('class="page-error"')
   const banner = r.html.slice(start, r.html.indexOf('</div>', start))
-  expect(banner).toContain('<p>交付约定 general 不合法</p>')
+  expect(banner).toContain(
+    '<p>所选的交付约定写得有问题，暂时不能用。请换一个，或先改好约定文件。</p>',
+  )
+  expect(banner).not.toContain('general')
   expect(banner.match(/至少要有 1 项/g)).toHaveLength(1)
-  expect(banner).toContain('<p class="error-code">错误码 <code>invalid_deliverable</code></p>')
+  expect(banner).toContain('data-error-code="invalid_deliverable"')
+  expect(banner).not.toContain('错误码')
 })

@@ -52,7 +52,7 @@ describe.each(LAYOUTS)('看板（%s 排列）', (layout) => {
     const page = await board(e, layout)
     expect(boardCards(page.html)).toEqual([{ id: task.id, column: 'doing', workspace: WS }])
     const html = cardHtml(page.html, task.id)
-    expect(html).toContain('<span class="who">本人</span>')
+    expect(html).toContain('<span class="who">领取人 本人</span>')
     expect(html).not.toContain('节点')
     expect(html).not.toContain('fake')
   })
@@ -249,13 +249,13 @@ describe('页头导航与排列入口（第 7A 节）', () => {
       ['/ui/board', '看板'],
       ['/ui', '需要我的'],
       ['/ui/tasks/new', '新建任务'],
-      [`/ui/tasks/${task.id}`, '看板'],
+      [`/ui/tasks/${task.id}`, null],
     ] as const) {
       const page = await e.get(path)
       expect(page.status).toBe(200)
       for (const label of ['看板', '需要我的', '新建任务'])
         expect(page.html).toContain(`>${label}</a>`)
-      expect(current(page.html)).toEqual([name])
+      expect(current(page.html)).toEqual(name === null ? [] : [name])
     }
   })
 
