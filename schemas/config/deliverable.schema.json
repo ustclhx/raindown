@@ -1,0 +1,254 @@
+{
+  "$id": "https://raindown.local/schemas/config/deliverable.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "约定标题，1–60 字"
+    },
+    "description": {
+      "default": "",
+      "description": "约定说明，不超过 500 字；缺省为空",
+      "type": "string",
+      "maxLength": 500
+    },
+    "fields": {
+      "maxItems": 20,
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                "description": "结果单字段名"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "description": "表单上显示的字段名，1–60 字"
+              },
+              "help": {
+                "default": "",
+                "description": "填写提示，不超过 200 字；缺省为空",
+                "type": "string",
+                "maxLength": 200
+              },
+              "type": {
+                "type": "string",
+                "const": "text"
+              },
+              "max_length": {
+                "default": 2000,
+                "description": "最多多少字，1–4000，缺省 2000",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4000
+              }
+            },
+            "required": [
+              "name",
+              "label",
+              "type"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                "description": "结果单字段名"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "description": "表单上显示的字段名，1–60 字"
+              },
+              "help": {
+                "default": "",
+                "description": "填写提示，不超过 200 字；缺省为空",
+                "type": "string",
+                "maxLength": 200
+              },
+              "type": {
+                "type": "string",
+                "const": "choice"
+              },
+              "options": {
+                "minItems": 2,
+                "maxItems": 20,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "description": "可选的值，2–20 个，不重复，每个 1–100 字"
+              }
+            },
+            "required": [
+              "name",
+              "label",
+              "type",
+              "options"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                "description": "结果单字段名"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "description": "表单上显示的字段名，1–60 字"
+              },
+              "help": {
+                "default": "",
+                "description": "填写提示，不超过 200 字；缺省为空",
+                "type": "string",
+                "maxLength": 200
+              },
+              "type": {
+                "type": "string",
+                "const": "number"
+              },
+              "min": {
+                "description": "最小值（含）",
+                "type": "number"
+              },
+              "max": {
+                "description": "最大值（含）",
+                "type": "number"
+              },
+              "integer": {
+                "default": false,
+                "description": "是否只能填整数，缺省 false",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "label",
+              "type"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                "description": "结果单字段名"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "description": "表单上显示的字段名，1–60 字"
+              },
+              "help": {
+                "default": "",
+                "description": "填写提示，不超过 200 字；缺省为空",
+                "type": "string",
+                "maxLength": 200
+              },
+              "type": {
+                "type": "string",
+                "const": "evidence"
+              },
+              "max_items": {
+                "default": 5,
+                "description": "最多几条证据线索，1–10，缺省 5",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10
+              }
+            },
+            "required": [
+              "name",
+              "label",
+              "type"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "description": "结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索"
+      },
+      "description": "结果单字段，0–20 个，名字不重复"
+    },
+    "checks": {
+      "minItems": 1,
+      "maxItems": 10,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "checker": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "description": "检查器登记名：required_fields 或 human_confirm"
+          },
+          "params": {
+            "description": "检查器参数，按该检查器的要求填写；缺省为空",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "checker"
+        ],
+        "additionalProperties": false
+      },
+      "description": "检查，1–10 条；至少一条验收检查"
+    },
+    "observation": {
+      "default": null,
+      "description": "观察期天数（1–90）；本版本只保存、显示，不影响签收",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "days": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90
+            }
+          },
+          "required": [
+            "days"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "title",
+    "fields",
+    "checks"
+  ],
+  "additionalProperties": false,
+  "description": "交付约定：交结果时要填什么、谁来验收"
+}
