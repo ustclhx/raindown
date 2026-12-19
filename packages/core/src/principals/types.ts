@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { HUB_ISSUED_ACTORS, RESERVED_ACTORS } from '../ledger/protocol.ts'
+import { HUB_ISSUED_ACTORS, RESERVED_ACTORS } from '../ledger/common.ts'
 import { workspaceRef } from '../schema/common.ts'
 
 /**
@@ -62,7 +62,12 @@ export const principalFile = z
       .refine((name) => codePoints(name) >= 1 && codePoints(name) <= PRINCIPAL_NAME_MAX, {
         message: `显示名要 1–${PRINCIPAL_NAME_MAX} 个字`,
       })
-      .meta({ description: `显示名，1–${PRINCIPAL_NAME_MAX} 个字` }),
+      // 运行时按码点计数；导出的 JSON Schema 另写上同样的长度限制。
+      .meta({
+        description: `显示名，1–${PRINCIPAL_NAME_MAX} 个字`,
+        minLength: 1,
+        maxLength: PRINCIPAL_NAME_MAX,
+      }),
     kind: z.enum(PRINCIPAL_KINDS).meta({
       description:
         'human：人带着的 agent；automated：自动化。一经签发凭据或用角色凭据写进账本就不能再变',
@@ -73,11 +78,14 @@ export const principalFile = z
       .min(1, '至少要能进一个项目')
       .max(PRINCIPAL_WORKSPACES_MAX, `最多 ${PRINCIPAL_WORKSPACES_MAX} 个项目`)
       .refine(unique, { message: '项目不能重复' })
-      .meta({ description: `能进哪些项目，1–${PRINCIPAL_WORKSPACES_MAX} 个，不重复` }),
+      .meta({
+        description: `能进哪些项目，1–${PRINCIPAL_WORKSPACES_MAX} 个，不重复`,
+        uniqueItems: true,
+      }),
     can: z
       .array(z.enum(PRINCIPAL_CAPABILITIES))
       .refine(unique, { message: '能力不能重复' })
-      .meta({ description: '另开的能力；本期只能写 task_create' }),
+      .meta({ description: '另开的能力；本期只能写 task_create', uniqueItems: true }),
     claim_minutes: z
       .number()
       .int('领取时长要是整数分钟')

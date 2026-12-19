@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { z } from 'zod'
 import {
   acquireLeaseData,
   acquireLeaseRequest,
@@ -372,7 +373,13 @@ describe('读出的事件（add-role-claims D6）', () => {
     expect(taskEventOut.safeParse(created).success).toBe(
       ledgerEventSchema.safeParse(created).success,
     )
-    expect(taskEventOut.options.length).toBe(ledgerEventSchema.options.length)
+    type Variant = { properties: { type: { const: string } } }
+    const typesOf = (schema: z.ZodType) =>
+      (((z.toJSONSchema(schema) as unknown as { oneOf?: Variant[] }).oneOf ?? []) as Variant[]).map(
+        (v) => v.properties.type.const,
+      )
+    expect(typesOf(taskEventOut)).toEqual(typesOf(ledgerEventSchema))
+    expect(typesOf(taskEventOut).length).toBeGreaterThan(1)
   })
 })
 

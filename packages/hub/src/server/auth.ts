@@ -15,6 +15,7 @@ import {
   USER_ACTOR,
 } from '@raindown/core'
 import type { Context, MiddlewareHandler } from 'hono'
+import { COMPOSED_HANDLER } from 'hono/utils/constants'
 import { errorResponse } from '../app.ts'
 import type { TaskCaller, TaskTokenAuthority } from './lease-tokens.ts'
 import type { BoundTokenLookup } from './tokens.ts'
@@ -41,10 +42,10 @@ declare module 'hono' {
 }
 
 /**
- * 用 `app.use(...)` 注册的中间件，按处理器身份登记在这里（add-role-claims D4）。
- * 挂载守卫（`test/route-registry.test.ts`）和角色鉴权都靠它从实际挂载或实际匹配的路由里去掉中间件，
- * 不按 ALL、通配路径或子应用整类忽略：没登记的 `use` 会作为一条没归类的路由被守卫拦下。
- * 与接口同方法同路径的路由级中间件（`app.post(path, userOnly(...), handler)`）不必登记，按模板去重即可。
+ * 中间件按处理器身份登记在这里（add-role-claims D4）：`app.use(...)` 注册时包一层 `asMiddleware`，
+ * `userOnly()` 与 `endpointGuard()` 工厂返回前自己登记。挂载守卫（`test/route-registry.test.ts`）
+ * 和第 2 节请求到达时的角色鉴权都靠它从路由里去掉中间件，不按 ALL、通配路径或子应用整类忽略：
+ * 没登记的 `use` 会作为一条没归类的路由被守卫拦下。
  */
 const MIDDLEWARE = new WeakSet<object>()
 
@@ -54,19 +55,42 @@ export function asMiddleware<T extends MiddlewareHandler>(handler: T): T {
   return handler
 }
 
-export const isMiddleware = (handler: unknown): boolean =>
-  typeof handler === 'function' && MIDDLEWARE.has(handler)
+/**
+ * 子应用设了 `onError` 时，Hono 挂载它的路由会把处理器包一层，原处理器放在 `COMPOSED_HANDLER` 上
+ * （任务、节点、主管路由都是这样），所以先取出原处理器再判定。
+ */
+export function isMiddleware(handler: unknown): boolean {
+  if (typeof handler !== 'function') return false
+  const inner = (handler as unknown as Record<string, unknown>)[COMPOSED_HANDLER]
+  return MIDDLEWARE.has(handler) || (inner !== undefined && isMiddleware(inner))
+}
+
+/** 已挂载路由的只读快照：方法、原始路径模板、是不是登记过的中间件。不含处理器本身。 */
+export interface MountedRoute {
+  readonly method: string
+  readonly path: string
+  readonly middleware: boolean
+}
+
+export function mountedRoutes(
+  routes: readonly { method: string; path: string; handler: unknown }[],
+): readonly MountedRoute[] {
+  return Object.freeze(
+    routes.map((r) =>
+      Object.freeze({ method: r.method, path: r.path, middleware: isMiddleware(r.handler) }),
+    ),
+  )
+}
 
 /**
- * 一组路由（`app.routes` 或 `matchedRoutes(c)`）去掉中间件后、按方法和统一参数名的模板去重的结果，
- * 形如 `GET /v1/tasks/:`（`routeKey`）。同一模板分层注册的处理器只算一次。
+ * **只给挂载守卫的静态核对用**：去掉中间件后按方法和统一参数名的模板（`routeKey`，如 `GET /v1/tasks/:`）去重，
+ * 用来和登记表比"有没有这条路由"。请求到达时的角色鉴权（第 2 节）不能用它：那里要先按处理器去掉中间件，
+ * 再按原始方法和原始模板去重，`/v1/tasks/:id` 与 `/v1/tasks/:task` 同时命中时算两个模板、一律拒绝。
  */
-export function routeTemplates(
-  routes: readonly { method: string; path: string; handler: unknown }[],
-): string[] {
+export function staticRouteKeys(routes: readonly MountedRoute[]): string[] {
   const keys = new Set<string>()
   for (const route of routes) {
-    if (!isMiddleware(route.handler)) keys.add(routeKey(route.method, route.path))
+    if (!route.middleware) keys.add(routeKey(route.method, route.path))
   }
   return [...keys]
 }
@@ -310,11 +334,11 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
  * 在读取请求体和调用服务之前拒绝，因此不会产生任何事件。
  */
 export function userOnly(what: string): MiddlewareHandler {
-  return async (c, next) => {
+  return asMiddleware(async (c, next) => {
     const who = c.get('actor')
     if (who !== USER_ACTOR) {
       return errorResponse(c, 'user_only', `只有用户本人可以${what}，当前身份为 ${who}`)
     }
     await next()
-  }
+  })
 }

@@ -55,8 +55,19 @@ describe('角色文件模式', () => {
   })
 
   test('导出为 schemas/config/principal.schema.json（input 形态，领取时长可省略）', () => {
-    const schema = jsonSchemas()['config/principal.schema.json'] as { required?: string[] }
+    const schema = jsonSchemas()['config/principal.schema.json'] as {
+      required?: string[]
+      properties: Record<string, Record<string, unknown>>
+    }
     expect(schema.required?.sort()).toEqual(['can', 'kind', 'name', 'owner', 'workspaces'])
+    // 运行时的自定义校验在导出的模式里也有机器可检查的限制。
+    expect(schema.properties.name).toMatchObject({ minLength: 1, maxLength: 40 })
+    expect(schema.properties.workspaces).toMatchObject({
+      minItems: 1,
+      maxItems: 64,
+      uniqueItems: true,
+    })
+    expect(schema.properties.can).toMatchObject({ uniqueItems: true })
   })
 })
 

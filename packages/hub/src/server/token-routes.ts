@@ -11,14 +11,14 @@ import {
 import { Hono } from 'hono'
 import { jsonBody, respond } from '../ledger/routes.ts'
 import { fieldIssues } from '../ledger/tasks.ts'
-import { asMiddleware, userOnly } from './auth.ts'
+import { userOnly } from './auth.ts'
 import type { HubTokenStore } from './tokens.ts'
 
 /** `raindown hub token issue|list|revoke` 对应的路由；三个都只允许 user（design D9）。 */
 export function createTokenRoutes(store: HubTokenStore): Hono {
   const app = new Hono()
-  // 用 use 注册的中间件按处理器身份登记，挂载守卫与角色鉴权据此去掉它。
-  const guard = asMiddleware(userOnly('管理中枢 token'))
+  // userOnly() 返回的中间件已按处理器身份登记，挂载守卫与角色鉴权据此去掉它。
+  const guard = userOnly('管理中枢 token')
   app.use('/v1/hub/tokens', guard)
   app.use('/v1/hub/tokens/*', guard)
 

@@ -122,6 +122,8 @@ describe('任务阶段', () => {
     expect(taskStageFilter.parse('unclaimed')).toBe('unclaimed')
     expect(taskStageFilter.parse('waiting-human')).toBe('waiting-human')
     expect(taskStageFilter.safeParse('running').success).toBe(false)
+    // "等你安排"只是输出的阶段，筛选到第 7 节才开放。
+    expect(taskStageFilter.safeParse('waiting-human-reassign').success).toBe(false)
     expect(taskStageSchema.options.filter(isWaitingHumanStage)).toEqual([
       'waiting-human-approval',
       'waiting-human-answer',

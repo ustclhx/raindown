@@ -18,7 +18,11 @@ export const taskStageSchema = z.enum([
   'working',
 ])
 export type TaskStage = z.infer<typeof taskStageSchema>
-export const taskStageFilter = z.enum([...taskStageSchema.options, 'waiting-human'])
+/** 列表的阶段筛选。"等你安排"要到第 7 节有了派生规则才开放筛选（add-role-claims 7.x），现在照旧拒绝。 */
+export const taskStageFilter = z.enum([
+  ...taskStageSchema.exclude(['waiting-human-reassign']).options,
+  'waiting-human',
+])
 
 export const TASK_STAGE_LABELS: Readonly<Record<TaskStage, string>> = {
   'waiting-human-reassign': '等你安排',

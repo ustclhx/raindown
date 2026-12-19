@@ -32,6 +32,21 @@ export const actor = z
   .regex(ACTOR_RE, '操作者标识格式不合法')
   .meta({ description: '操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler' })
 
+// 保留身份放在这里而不是 protocol.ts：角色模式要引用它们，协议又依赖合同与事件，放在协议里会循环依赖。
+/**
+ * 保留身份（比较时不区分大小写）：`user` 只属于 `state/hub.token`；`hub`、`scheduler`、`policy`
+ * 是中枢内部写事件用的身份，`unknown` 是历史上缺省的占位。`node:*` 只由中枢在节点注册流程中设置，
+ * 或由签发给 `node:<id>` 的绑定 token 使用。
+ */
+export const RESERVED_ACTORS = ['user', 'hub', 'scheduler', 'policy', 'unknown'] as const
+
+/**
+ * 只由中枢按租约签发唤醒绑定 token 认定的身份（add-m1-supervisor D6）：`supervisor`（不区分大小写）。
+ * 它仍是合法的角色名与 `raindown mcp --actor`（本机第一道防线不变），但在中枢 HTTP 鉴权中
+ * user token 不能用 `X-Raindown-Actor` 降级声明它，也不能签发为绑定 token。
+ */
+export const HUB_ISSUED_ACTORS = ['supervisor'] as const
+
 /** ISO 8601 时间（带时区偏移，账本内统一写 UTC 的 `Z`）。 */
 export const timestamp = z.iso
   .datetime({ offset: true })

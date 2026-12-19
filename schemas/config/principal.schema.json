@@ -5,7 +5,9 @@
   "properties": {
     "name": {
       "type": "string",
-      "description": "显示名，1–40 个字"
+      "description": "显示名，1–40 个字",
+      "minLength": 1,
+      "maxLength": 40
     },
     "kind": {
       "type": "string",
@@ -29,7 +31,8 @@
         "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
         "description": "workspace 标识，形如 ws/<id>"
       },
-      "description": "能进哪些项目，1–64 个，不重复"
+      "description": "能进哪些项目，1–64 个，不重复",
+      "uniqueItems": true
     },
     "can": {
       "type": "array",
@@ -39,7 +42,8 @@
           "task_create"
         ]
       },
-      "description": "另开的能力；本期只能写 task_create"
+      "description": "另开的能力；本期只能写 task_create",
+      "uniqueItems": true
     },
     "claim_minutes": {
       "default": 120,

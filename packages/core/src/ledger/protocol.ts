@@ -21,7 +21,16 @@ import {
   kbSearchRequest,
 } from '../schema/search.ts'
 import { taskAttempt } from './attempts.ts'
-import { actor, capability, leaseId, nodeId, taskId, timestamp } from './common.ts'
+import {
+  actor,
+  capability,
+  HUB_ISSUED_ACTORS,
+  leaseId,
+  nodeId,
+  RESERVED_ACTORS,
+  taskId,
+  timestamp,
+} from './common.ts'
 import { claimView, DECISION_TEXT_MAX, submissionId, submissionView } from './delivery.ts'
 import {
   decisionPath,
@@ -400,12 +409,8 @@ export type HubStatusData = z.infer<typeof hubStatusData>
 // hub tokens（design D9：按 token 绑定操作者身份）
 // ---------------------------------------------------------------------------
 
-/**
- * 保留身份（比较时不区分大小写）：`user` 只属于 `state/hub.token`；`hub`、`scheduler`、`policy`
- * 是中枢内部写事件用的身份，`unknown` 是历史上缺省的占位。`node:*` 只由中枢在节点注册流程中设置，
- * 或由签发给 `node:<id>` 的绑定 token 使用。
- */
-export const RESERVED_ACTORS = ['user', 'hub', 'scheduler', 'policy', 'unknown'] as const
+/** 保留身份定义在 common.ts（避免与角色模式循环依赖），这里照旧导出。 */
+export { HUB_ISSUED_ACTORS, RESERVED_ACTORS }
 
 /** 名字（不区分大小写）属于保留身份。 */
 export const isReservedName = (a: string) =>
@@ -420,12 +425,6 @@ export const isNodeActor = (a: string) => a.toLowerCase().startsWith('node:')
 export const isDeclarableActor = (a: string) =>
   a === 'user' || (!isReservedName(a) && !isNodeActor(a))
 
-/**
- * 只由中枢按租约签发唤醒绑定 token 认定的身份（add-m1-supervisor D6）：`supervisor`（不区分大小写）。
- * 它仍是合法的角色名与 `raindown mcp --actor`（本机第一道防线不变），但在中枢 HTTP 鉴权中
- * user token 不能用 `X-Raindown-Actor` 降级声明它，也不能签发为绑定 token。
- */
-export const HUB_ISSUED_ACTORS = ['supervisor'] as const
 export const isHubIssuedActor = (a: string) =>
   (HUB_ISSUED_ACTORS as readonly string[]).includes(a.toLowerCase())
 
@@ -795,7 +794,16 @@ export const compatibleTaskShowResponse = z.preprocess((value) => {
  * 提交键 `submit_key` 与摘要 `digest` 可以缺省（只有本人读到这两项），其余事件与落账模式相同。
  * 详情、分页、单条事件、事件流的响应和 HubClient 的解码改用它（第 4 节）。
  */
-export const taskEventOut = z
+type SubmittedEvent = EventOf<'task.submitted'>
+export type TaskEventOut =
+  | Exclude<LedgerEvent, SubmittedEvent>
+  | (Omit<SubmittedEvent, 'payload'> & {
+      payload: Omit<SubmittedEvent['payload'], 'submit_key' | 'digest'> &
+        Partial<Pick<SubmittedEvent['payload'], 'submit_key' | 'digest'>>
+    })
+
+/** 动态拼出的联合只留在模块内；导出时把类型边界放在最终模式上，推导出的类型就是 `TaskEventOut`。 */
+const readEventUnion = z
   .discriminatedUnion(
     'type',
     ledgerEvent.options.map((variant) =>
@@ -810,14 +818,7 @@ export const taskEventOut = z
     ],
   )
   .meta({ title: 'Raindown ledger event (read)', description: '读出的账本事件；按 type 区分载荷' })
-
-type SubmittedEvent = EventOf<'task.submitted'>
-export type TaskEventOut =
-  | Exclude<LedgerEvent, SubmittedEvent>
-  | (Omit<SubmittedEvent, 'payload'> & {
-      payload: Omit<SubmittedEvent['payload'], 'submit_key' | 'digest'> &
-        Partial<Pick<SubmittedEvent['payload'], 'submit_key' | 'digest'>>
-    })
+export const taskEventOut = readEventUnion as unknown as z.ZodType<TaskEventOut, TaskEventOut>
 
 export const eventGetQuery = z.strictObject({ seq: z.coerce.number().int().positive() })
 /** 未知类型保留原始 JSON；已知类型仍执行对应事件的严格校验。 */
