@@ -146,7 +146,7 @@ describe('task_create_managed', () => {
     expect(parentOf(requests)).toBeUndefined()
   })
 
-  test('改名前的 task_create 不再存在：不列出，调用返回 unknown_tool，不发请求（D0）', async () => {
+  test('task_create 交给交付任务：旧的托管载荷发给它得 invalid_arguments，错误消息给出新托管名，不发请求（D0、D13）', async () => {
     const h = await home()
     const requests = await recordingHub(h)
     const client = await connect({
@@ -156,11 +156,22 @@ describe('task_create_managed', () => {
     })
     const names = (await client.listTools()).tools.map((t) => t.name)
     expect(names).toContain('task_create_managed')
-    expect(names).not.toContain('task_create')
+    expect(names).toContain('task_create')
     const { isError, doc } = await callJson(client, 'task_create', contract())
     expect(isError).toBe(true)
-    expect(doc).toMatchObject({ ok: false, error: { code: 'unknown_tool' } })
-    expect(requests).toHaveLength(0)
+    expect(doc).toMatchObject({ ok: false, error: { code: 'invalid_arguments' } })
+    expect(JSON.stringify(doc.error)).toContain('task_create_managed')
+    // 只带 role 或只带 executor 也给出同样的提示。
+    for (const key of ['role', 'executor']) {
+      const { role: _r, executor: _e, ...rest } = contract()
+      const one = await callJson(client, 'task_create', { ...rest, [key]: 'dev' })
+      expect(JSON.stringify(one.doc.error)).toContain('task_create_managed')
+    }
+    // 合法的交付请求没有这句提示，照常发给中枢。
+    const { role: _r, executor: _e, ...delivery } = contract()
+    const sent = await callJson(client, 'task_create', delivery)
+    expect(JSON.stringify(sent.doc)).not.toContain('task_create_managed')
+    expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual(['POST /v1/delivery-tasks'])
   })
 })
 

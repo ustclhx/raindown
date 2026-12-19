@@ -1,4 +1,5 @@
 import { briefUpdateOp } from './brief.ts'
+import { taskAcceptOp, taskClaimOp, taskCreateDeliveryOp, taskReturnOp } from './delivery.ts'
 import { eventGetOp } from './events.ts'
 import { inboxActOp, inboxListOp } from './inbox.ts'
 import { captureOp, kbJournalOp } from './journal.ts'
@@ -33,6 +34,7 @@ import { resourceTransferOp, wsBriefOp, wsListOp, wsResourcesOp } from './worksp
 
 export * from './binding.ts'
 export * from './brief.ts'
+export * from './delivery.ts'
 export * from './events.ts'
 export * from './inbox.ts'
 export * from './journal.ts'
@@ -53,6 +55,10 @@ export const operations = [
   inboxListOp,
   inboxActOp,
   taskCreateOp,
+  taskCreateDeliveryOp,
+  taskClaimOp,
+  taskAcceptOp,
+  taskReturnOp,
   taskListOp,
   taskShowOp,
   eventGetOp,
@@ -82,3 +88,19 @@ export const operations = [
   prMergeRequestOp,
   taskRespondOp,
 ] as Operation<never, unknown>[]
+
+/**
+ * 命令组的说明（`raindown <组> --help` 显示在命令列表前）。写给不懂技术的人。
+ */
+export const COMMAND_GROUP_HELP: Readonly<Record<string, string>> = {
+  task: [
+    '任务有两种：',
+    '- 交付任务：你写清要做成什么，有人领取、做完交一份结果单，再由你签收或退回。',
+    '  用 task new 建，task claim 领，report --file 交结果单，task show 看结果单，',
+    '  task accept 签收、task return 退回（都要写上结果单的提交编号）。',
+    '  交结果单要填什么、怎么验收，写在数据目录的 config/deliverables/ 下（默认是 general.yaml）。',
+    '  现阶段建、领、交、签都只能由你本人在命令行做，agent 还做不了。',
+    '- 托管任务：交给某个角色由机器自动执行，用 task create --file 建。',
+    '详细说明见 docs/delivery-tasks.md。',
+  ].join('\n'),
+}

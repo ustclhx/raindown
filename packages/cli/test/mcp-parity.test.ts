@@ -32,6 +32,12 @@ const SAMPLE_INPUTS: Record<string, Json> = {
     role: 'dev',
     executor: 'fake',
   },
+  // 交付任务（D13）：任务 id、提交编号带正则，schema 采样器构造不出。中枢未运行，两端同为 hub_unavailable；
+  // 签收与退回只给本人：命令行非本人 user_only，MCP 不提供。
+  task_create: { goal: '一致性交付', workspace: 'ws/product-res' },
+  task_claim: { id: 't-parity' },
+  task_accept: { id: 't-parity', submission_id: 's-0123456789abcdef', note: '核对过' },
+  task_return: { id: 't-parity', reason: '证据不全', submission_id: 's-0123456789abcdef' },
   // text / approve / deny 三选一，schema 采样器无法推断。
   task_reply: { id: 't-parity', text: '好的' },
   // PR 链接带正则；只给本人：命令行非本人 user_only，MCP 不提供。
@@ -254,6 +260,33 @@ describe('CLI 与 MCP 结果一致', () => {
     )
     expect(ids(mcpDoc)).toEqual(ids(cliDoc))
     expect(mcpDoc).toEqual(cliDoc)
+  })
+
+  test('中枢未运行时建任务：task_create 与 task_create_managed 两端都 hub_unavailable 且可重试', async () => {
+    const home = await initTempHome('raindown-parity-nohub-')
+    process.env.RAINDOWN_HOME = home
+    const client = await connect({ actor: ACTOR, home })
+    // 托管那次用合法的托管角色，避免先被本地 unknown_role 拒绝。
+    const cases: Array<[string, Json]> = [
+      ['task_create', { goal: '中枢没开', workspace: 'ws/product-res' }],
+      [
+        'task_create_managed',
+        { goal: '中枢没开', workspace: 'ws/product-res', role: 'dev', executor: 'fake' },
+      ],
+    ]
+    for (const [name, input] of cases) {
+      const op = operations.find((o) => o.name === name) as Operation<never, unknown>
+      const out = await runCli(toArgv(op, input), commands)
+      expect(out.exitCode).toBe(3)
+      const cliDoc = JSON.parse(out.stdout)
+      expect(cliDoc).toMatchObject({
+        ok: false,
+        error: { code: 'hub_unavailable', retryable: true },
+      })
+      const { isError, doc } = await callJson(client, name, input)
+      expect(isError).toBe(true)
+      expect(doc).toEqual(cliDoc)
+    }
   })
 
   test('非法输入在两端得到同一个用法错误', async () => {

@@ -24,7 +24,7 @@ export function toJsonDocument(result: Result<unknown>): JsonDocument {
 
 /** 用操作的 zod schema 校验原始输入；不通过时返回用法错误 `invalid_arguments`。 */
 export function parseOperationInput<I>(
-  op: Pick<Operation<I, unknown>, 'input'>,
+  op: Pick<Operation<I, unknown>, 'input' | 'inputHint'>,
   raw: unknown,
 ): Result<I> {
   const parsed = op.input.safeParse(raw)
@@ -32,7 +32,13 @@ export function parseOperationInput<I>(
   const detail = parsed.error.issues
     .map((i) => `${i.path.join('.') || '(input)'}: ${i.message}`)
     .join('；')
-  return fail('usage', 'invalid_arguments', `参数不合法：${detail}`, parsed.error.issues)
+  const hint = op.inputHint?.(raw)
+  return fail(
+    'usage',
+    'invalid_arguments',
+    `参数不合法：${detail}${hint ? `\n${hint}` : ''}`,
+    parsed.error.issues,
+  )
 }
 
 /** 校验输入并执行操作；操作抛出的异常转为 `internal_error`，与 CLI 的处理一致。 */

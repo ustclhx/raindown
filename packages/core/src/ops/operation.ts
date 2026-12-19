@@ -46,6 +46,11 @@ export interface Operation<I = Record<string, unknown>, O = unknown> {
    * 若为字符串则把剩余参数以空格连接（便于 `raindown capture 一句话不用加引号`）。
    */
   positional?: readonly string[]
+  /**
+   * 输入没通过校验时，按原始输入补一句怎么改（例如旧的托管载荷发给 `task_create` 时提示改用新名字）。
+   * 两个入口都在解析错误处调用，不放在 `run` 里。
+   */
+  inputHint?(raw: unknown): string | undefined
   /** CLI 可从 --file 读取完整 JSON 输入；不改变 MCP 输入合同。 */
   fileInput?: boolean
   /**

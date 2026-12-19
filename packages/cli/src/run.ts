@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util'
-import { fail, ok, type Result, VERSION } from '@raindown/core'
+import { COMMAND_GROUP_HELP, fail, ok, type Result, VERSION } from '@raindown/core'
 import type { Command, OptionSpec } from './command.ts'
 import { type Rendered, render } from './output.ts'
 
@@ -25,7 +25,7 @@ export async function runCli(
       return render(ok({ version: VERSION }), { json, human: (d) => d.version })
     }
     if (positionals.length === 0 || argv.includes('--help') || argv.includes('-h')) {
-      return render(ok(helpText(commands)), { json, human: (d) => d })
+      return render(ok(helpText(commands, positionals)), { json, human: (d) => d })
     }
     return render(fail('usage', 'unknown_command', `未知命令：${positionals.join(' ')}`), {
       json,
@@ -95,7 +95,12 @@ function matchCommand(positionals: string[], commands: Command<unknown>[]) {
   return best
 }
 
-function helpText(commands: Command<unknown>[]): string {
+/** 总帮助；`raindown task --help` 这类命令组的帮助只列这一组的命令，并附上这一组的说明。 */
+function helpText(all: Command<unknown>[], positionals: string[] = []): string {
+  const prefix = positionals.join(' ')
+  const group = prefix ? all.filter((c) => c.name.startsWith(`${prefix} `)) : []
+  const commands = group.length ? group : all
+  const intro = group.length ? COMMAND_GROUP_HELP[prefix] : undefined
   const width = Math.max(0, ...commands.map((c) => c.name.length))
   const lines = commands
     .slice()
@@ -104,8 +109,9 @@ function helpText(commands: Command<unknown>[]): string {
   return [
     `raindown ${VERSION}`,
     '',
-    '用法：raindown <命令> [选项]',
+    group.length ? `用法：raindown ${prefix} <命令> [选项]` : '用法：raindown <命令> [选项]',
     '',
+    ...(intro ? [intro, ''] : []),
     '命令：',
     ...lines,
     '',

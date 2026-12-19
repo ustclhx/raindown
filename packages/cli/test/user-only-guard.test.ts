@@ -34,15 +34,10 @@ const DECISION_ACTIONS = new Set([
   'delivery.decide',
 ])
 
-/**
- * 交付任务的签收、退回由第 5B 节定义（带 `userOnly`）。5B 合并时从这两张表里删掉它们，
- * 四个接口就都必须被实际命中，两个工具也必须已注册为本人专用操作。
- */
-const PENDING_ENDPOINTS: ReadonlySet<string> = new Set(['tasks-accept', 'tasks-return'])
-const PENDING_TOOLS: ReadonlySet<string> = new Set(['task_accept', 'task_return'])
-
-/** 每个本人专用操作的一份合法输入（字段顺序即命令行位置参数顺序）。 */
+/** 每个本人专用操作的一份合法输入（位置参数按操作定义的顺序，其余字段作为选项）。 */
 const SAMPLES: Record<string, Record<string, string>> = {
+  task_accept: { id: 't-guard', submission_id: 's-0123456789abcdef' },
+  task_return: { id: 't-guard', reason: '证据不全', submission_id: 's-0123456789abcdef' },
   task_reply: { id: 't-guard', text: '好的' },
   task_unsubscribe: { id: 't-guard', pr: 'https://github.com/acme/demo/pull/7' },
   kb_proposals_accept: { ids: 'p-guard' },
@@ -59,13 +54,18 @@ function sampleOf(op: Operation<never, unknown>): Record<string, string> {
   return input
 }
 
-/** 按位置参数还原命令行。 */
+const kebab = (key: string) => key.replaceAll('_', '-')
+
+/** 按位置参数与选项还原命令行。 */
 function argvOf(op: Operation<never, unknown>): string[] {
   const input = sampleOf(op)
   const positional = op.positional ?? []
-  const extra = Object.keys(input).filter((key) => !positional.includes(key))
-  if (extra.length) throw new Error(`${op.name} 的样例只能用位置参数：${extra.join(', ')}`)
-  return [...op.cli.split(' '), ...positional.flatMap((key) => input[key] ?? [])]
+  const options = Object.keys(input).filter((key) => !positional.includes(key))
+  return [
+    ...op.cli.split(' '),
+    ...positional.flatMap((key) => input[key] ?? []),
+    ...options.flatMap((key) => [`--${kebab(key)}`, input[key] as string]),
+  ]
 }
 
 /** MCP 调用用的输入（数组字段按 schema 包成数组）。 */
@@ -81,13 +81,25 @@ interface Recorded {
 }
 
 const cleanups: (() => void | Promise<void>)[] = []
-let savedHome: string | undefined
+/**
+ * 测试期间清空的环境变量：数据目录，以及会把请求改发到别处或换掉身份的派工环境
+ * （身份、中枢地址、各种令牌），新旧两套前缀都清，结束后逐项还原。
+ */
+const ISOLATED_ENV = ['RAINDOWN', 'FLOW'].flatMap((prefix) =>
+  ['HOME', 'ACTOR', 'HUB_URL', 'LEASE_TOKEN_FILE', 'HUB_TOKEN_FILE', 'HUB_TOKEN'].map(
+    (name) => `${prefix}_${name}`,
+  ),
+)
+let savedEnv: Record<string, string | undefined> = {}
 beforeEach(() => {
-  savedHome = process.env.RAINDOWN_HOME
+  savedEnv = Object.fromEntries(ISOLATED_ENV.map((name) => [name, process.env[name]]))
+  for (const name of ISOLATED_ENV) delete process.env[name]
 })
 afterEach(async () => {
-  if (savedHome === undefined) delete process.env.RAINDOWN_HOME
-  else process.env.RAINDOWN_HOME = savedHome
+  for (const [name, value] of Object.entries(savedEnv)) {
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+  }
   for (const c of cleanups.splice(0).reverse()) await c()
 })
 
@@ -154,19 +166,14 @@ function guardProblems(
     }
   }
   for (const name of flagged(endpoints)) {
-    if (PENDING_ENDPOINTS.has(name)) {
-      if (hit.has(name)) problems.push(`接口 ${name} 已被命中，请从 PENDING_ENDPOINTS 删除`)
-    } else if (!hit.has(name)) {
-      problems.push(`接口 ${name} 只给本人，但没有本人专用操作调用它；${FIX}`)
-    }
+    if (!hit.has(name)) problems.push(`接口 ${name} 只给本人，但没有本人专用操作调用它；${FIX}`)
   }
   for (const [tool, action] of Object.entries(toolActions)) {
     if (!DECISION_ACTIONS.has(action)) continue
-    if (PENDING_TOOLS.has(tool)) {
-      if (registered.has(tool)) problems.push(`操作 ${tool} 已注册，请从 PENDING_TOOLS 删除`)
-    } else if (!userOnly.has(tool)) {
+    if (!registered.has(tool))
+      problems.push(`工具 ${tool} 替人做决定（${action}），但没有注册为操作`)
+    else if (!userOnly.has(tool))
       problems.push(`工具 ${tool} 替人做决定（${action}），但不是本人专用操作；${FIX}`)
-    }
   }
   return problems
 }
@@ -204,8 +211,10 @@ describe('本人专用守卫', () => {
     const hits = await collectHits()
     // 先报守卫发现的问题（带修改方法），再核对具体命中。
     expect(guardProblems(operations, ENDPOINTS, hits, RAINDOWN_TOOL_ACTIONS)).toEqual([])
-    // 本节已注册的是回复与取消订阅；签收、退回随 5B 的操作补上。
-    expect(hits).toMatchObject({
+    // 签收、退回、回复、取消订阅四个接口都被实际命中；本地操作不发请求。
+    expect(hits).toEqual({
+      task_accept: ['tasks-accept'],
+      task_return: ['tasks-return'],
       task_reply: ['tasks-reply'],
       task_unsubscribe: ['tasks-unsubscribe'],
       kb_proposals_accept: [],
@@ -213,14 +222,18 @@ describe('本人专用守卫', () => {
       resource_transfer: [],
     })
     const hit = new Set(Object.values(hits).flat())
-    expect(flagged(ENDPOINTS).filter((name) => !PENDING_ENDPOINTS.has(name))).toEqual(
-      flagged(ENDPOINTS).filter((name) => hit.has(name)),
+    expect(flagged(ENDPOINTS).sort()).toEqual(
+      ['tasks-accept', 'tasks-reply', 'tasks-return', 'tasks-unsubscribe'].sort(),
     )
-    for (const name of PENDING_ENDPOINTS)
-      expect((ENDPOINTS[name as EndpointName] as EndpointDef).userOnly).toBe(true)
+    expect(flagged(ENDPOINTS).filter((name) => hit.has(name))).toEqual(flagged(ENDPOINTS))
+    // 决定类映射里的新工具（签收、退回）也已注册为本人专用操作。
+    for (const tool of ['task_accept', 'task_return']) {
+      expect(RAINDOWN_TOOL_ACTIONS[tool]).toBe('delivery.decide')
+      expect(operations.find((op) => op.name === tool)?.userOnly).toBe(true)
+    }
   }, 30_000)
 
-  test('删掉任一操作或接口上的 userOnly，守卫都会失败，并写明怎么改', async () => {
+  test('删掉任一操作（含 task_accept、task_return）或接口上的 userOnly，守卫都会失败，并写明怎么改', async () => {
     const hits = await collectHits()
     for (const op of userOnlyOps()) {
       const ops = operations.map((o) => (o.name === op.name ? { name: o.name } : o))
@@ -228,6 +241,9 @@ describe('本人专用守卫', () => {
       expect(problems.length).toBeGreaterThan(0)
       expect(problems.join('\n')).toContain(FIX)
     }
+    expect(userOnlyOps().map((op) => op.name)).toEqual(
+      expect.arrayContaining(['task_accept', 'task_return']),
+    )
     for (const name of new Set(Object.values(hits).flat())) {
       const { userOnly: _drop, ...rest }: EndpointDef = ENDPOINTS[name as EndpointName]
       const problems = guardProblems(
