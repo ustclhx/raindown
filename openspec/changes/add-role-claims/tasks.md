@@ -29,19 +29,19 @@
 | 节 | 文件 |
 |---|---|
 | 0 | `packages/core/src/principals/{index,types}.ts`（新）、`packages/core/src/principals/{visibility,brief,trial,agent-config}.ts` 的签名与空实现（新）、`packages/core/src/ledger/{protocol,events,task,delivery}.ts` 中本变更涉及的类型与载荷、`packages/core/src/index.ts` 的导出、`schemas/` 生成物 |
-| 1 | `packages/hub/src/ledger/{schema,apply,store,scrub}.ts`、`packages/hub/test/ledger-*.test.ts`、新的 `packages/hub/test/ledger-roles.test.ts` |
+| 1 | `packages/core/src/principals/trial.ts` 的实现、`packages/hub/src/ledger/{schema,apply,store,scrub}.ts`、`packages/hub/test/ledger-*.test.ts`、新的 `packages/hub/test/ledger-roles.test.ts` |
 | 2 | `packages/core/src/principals/{load,write}.ts`（新）、`packages/core/src/ledger/protocol.ts` 中 `isDeclarableActor` 一带、`packages/hub/src/server/{auth,tokens,token-routes}.ts`、新的 `packages/hub/src/roles/`（角色与凭据服务、路由）、`packages/core/src/doctor.ts` 的角色检查、`packages/hub/test/{server-auth,actor-tokens}.test.ts`、新的 `packages/hub/test/roles-*.test.ts`、`packages/core/test/principals-load.test.ts` |
 | 3 | `packages/core/src/principals/brief.ts` 与 `role-events.ts`（新）、`packages/core/test/principals-brief.test.ts` |
 | 4 | `packages/core/src/principals/visibility.ts` 的实现、`packages/core/src/search/visibility.ts`、`packages/core/src/search/index-db.ts` 的调用处、`packages/hub/src/ledger/{routes,tasks}.ts` 的列表与详情、`packages/hub/src/server/events.ts`、`packages/hub/src/kb/index.ts`、`packages/hub/src/app.ts` 的鉴权挂载、新的 `packages/hub/test/role-visibility-guard.test.ts`、`packages/hub/test/{server-events,kb-routes,role-isolation}.test.ts` |
 | 5 | `packages/hub/src/delivery/{service,routes}.ts`、`packages/hub/src/delivery/expiry.ts`（新）、`packages/hub/src/server/run.ts` 的定时器接线、`packages/hub/test/delivery-*.test.ts`（e2e 除外）、新的 `packages/hub/test/delivery-{role-claim,expiry,handoff}.test.ts` |
-| 6 | `packages/core/src/principals/trial.ts` 的实现、`packages/hub/src/roles/trial.ts`（新）、`packages/core/src/deliverables/` 的内置 `trial` 约定、新的 `packages/hub/test/role-trial.test.ts` |
+| 6 | `packages/hub/src/roles/trial.ts`（新）、`packages/core/src/deliverables/` 的内置 `trial` 约定、新的 `packages/hub/test/role-trial.test.ts` |
 | 7 | `packages/core/src/ledger/stage.ts`、`packages/hub/src/inbox/{reactor,blocked}.ts`、`packages/core/test/task-stage.test.ts`、`packages/hub/test/inbox-*.test.ts` |
 | 8 | `packages/core/src/daemon/client.ts`（只用指定凭据文件的模式）、`packages/core/src/ops/{binding,search,report}.ts`、`packages/mcp/src/server.ts`、`packages/cli/src/commands/mcp.ts`、`packages/mcp/test/*`、新的 `packages/cli/test/mcp-role.test.ts` |
 | 9 | `packages/core/src/ops/{roles,delivery,tasks,index}.ts`（`roles.ts` 新）、`packages/core/src/principals/agent-config.ts` 的实现、`packages/core/src/policy/{actions.ts,README.md}`、`packages/cli/test/*` 中角色与换手命令的测试、`docs/agent-access.md`、`package.json` 的 `docs:agent-config` 脚本、`scripts/docs-agent-config.ts`（新） |
 | 10A / 10B | `packages/hub/src/ui/` 下新增的 `role-routes.tsx`、`role-views.tsx`，`ui/{task-routes,task-views,page,app,error-text}.tsx`，`ui/static/app.css`、`packages/hub/test/ui-*.test.ts` |
 | 11 | `scripts/demo.ts`、`scripts/demo.test.ts`、`docs/{demo,roles,delivery-tasks,hub-auth,executors,supervisor}.md`、`packages/core/src/{roles,role-templates}.ts` 的文件头说明 |
 | 12 | 新的 `packages/hub/test/roles-e2e.test.ts`、`packages/cli/test/roles-e2e.test.ts` |
-| 13 | 新的 `docs/acceptance/add-role-claims.md`（证据记录） |
+| 13 | `docs/agent-access.md` 的实测结果段落（证据留本机临时目录，不进仓库） |
 
 ---
 
@@ -49,10 +49,10 @@
 
 目标：后面各节只填实现，不再改类型和签名。本节合并后各节的类型检查都以这里为准；要改签名必须回到本节另开合并请求。
 
-- [ ] 0.1 `core/src/principals/types.ts`：`Principal`（`id`、`name`、`kind: 'human' | 'automated'`、`owner: 'user'`、`workspaces: string[]`、`can: ('task_create')[]`、`claim_minutes: number`）与 zod 模式 `principalFile`（strict，字段与范围按 D2：标识 `^[a-z][a-z0-9-]{1,23}$`、名字 1–40 字、项目 1–8 个不重复、领取时长 5–10080 缺省 120）；`roleActor(id) => 'role:' + id`、`parseRoleActor`；`Caller` 联合类型（D5）。
+- [ ] 0.1 `core/src/principals/types.ts`：`Principal`（`id`、`name`、`kind: 'human' | 'automated'`、`owner: 'user'`、`workspaces: string[]`、`can: ('task_create')[]`、`claim_minutes: number`）与 zod 模式 `principalFile`（strict，字段与范围按 D2：标识 `^[a-z][a-z0-9-]{1,23}$`、名字 1–40 字、项目 1–64 个不重复、领取时长 5–10080 缺省 120）；`roleActor(id) => 'role:' + id`、`parseRoleActor`；`Caller` 联合类型（D5）。
 - [ ] 0.2 凭据：`BoundIdentity` 与令牌记录加 `role?: { id: string; delegate: boolean }`；明文前缀常量 `ROLE_TOKEN_PREFIX = 'fhr_'`；`AuthInfo` 加 `{ kind: 'role'; principal; credential: { id; delegate } }`（D3、D4）。
 - [ ] 0.3 `EndpointDef` 加**必填** `role: 'deny' | 'scoped'`，按第 4 节的表给 `ENDPOINTS` 每一项填值；新增接口定义：`roles-list`、`roles-show`、`roles-add`、`roles-edit`、`roles-remove`、`role-credentials-issue`、`role-credentials-revoke`、`role-trials-create`、`role-trials-show`、`tasks-handoff`（都 `userOnly: true`、`role: 'deny'`）。请求与响应模式写全（D16）。
-- [ ] 0.4 合同与事件（D9、D11、D12、D13、D17）：交付合同加 `assignee?`、`trial?`（`trial` 只能经试单接口写入，建任务请求 strict 拒绝）；`task.claimed` 的 `credential` 扩为 `{ kind: 'user' } | { kind: 'role'; role; credential_id; delegate } | null`，加 `assigned_by?: 'user'`、`due_at: string | null`；`task.submitted` 加 `credential`、`on_behalf_of: 'user' | null`；新事件 `task.handed_off`、`task.claim_expired`、`task.trial_observed` 的载荷；`DELIVERY_ONLY_EVENT_TYPES` 加三个新事件；卡住原因加 `claim_expired`；领取结束原因加 `expired`、`handed_off`；结果单状态加 `void`。
+- [ ] 0.4 合同与事件（D9、D11、D12、D13、D17）：交付合同加 `assignee?`、`trial?`（`trial` 只能经试单接口写入，建任务请求 strict 拒绝）；`task.claimed` 的 `credential` 扩为 `{ kind: 'user' } | { kind: 'role'; role; credential_id; delegate } | null`，加 `assigned_by?: 'user'`、`due_at: string | null`；`task.submitted` 加 `credential`、`on_behalf_of: 'user' | null`；新事件 `task.handed_off`、`task.claim_expired`、`task.trial_observed`、`task.trial_finished` 的载荷；`DELIVERY_ONLY_EVENT_TYPES` 加四个新事件；卡住原因加 `claim_expired`；领取结束原因加 `expired`、`handed_off`、`trial_finished`；结果单状态加 `void`、`trial_closed`。
 - [ ] 0.5 错误码登记进 `PROTOCOL_ERRORS`（D17）：`role_unavailable`、`role_not_found`、`role_exists`、`invalid_role`、`role_kind_immutable`、`role_not_authorized`、`assigned_elsewhere`、`not_handoffable`、`stop_unconfirmed`、`credential_missing`。每个码在 `hub/src/ui/error-text.ts` 与命令行的中文说明里各有一句占位（第 9、10A 节改成正式文案）。
 - [ ] 0.6 阶段枚举加 `waiting-human-reassign`（显示"等你安排"），只加枚举与显示文字，派生规则在第 7 节。
 - [ ] 0.7 纯函数签名（实现留给后面的节，先抛"未实现"并有一条跳过的测试占位）：`canSeeTask`、`canClaimTask`（D6、D9）、`taskBrief`、`roleEventView`、`briefHistoryPage`（D8）、`trialResult`（D13）、`renderAgentConfig`（D14）；常量 `ROLE_SESSION_TOOLS`、`BRIEF_MAX_BYTES = 8192`、`BRIEF_BUDGET`（目标 3000、上下文 800、约定 2000、历史每条 400）、`LIST_ITEM_MAX_BYTES = 1024`、`SERVICE_NAME_PATTERN`。
@@ -69,10 +69,10 @@
 
 目标：新事件与改动事件的投影、校验在 store 的同一事务里完成，增量投影等于重建投影。对应 Scenario：task-ledger 的"交付任务的状态转换""事件只作用于对应种类的任务""交付任务必须有领取""角色身份写入账本的形式"；task-handoff 的"角色领取的截止时间"中重放一致的部分、"换手是一次写入"；delivery-tasks 的"结果单记下谁交的"中"冒名的凭据"。
 
-- [ ] 1.1 表结构（D17）：`task_claims` 加 `assigned_by`、`paused_at`，`credential_json` 允许为空，`end_reason` 加 `expired`、`handed_off`；`task_submissions` 加 `credential_json NOT NULL`、`on_behalf_of`，状态加 `void`；`tasks` 加 `assignee`、`trial_run`。不做旧库迁移（上一变更的旧账本保护照旧拦住）。
-- [ ] 1.2 投影：`task.claimed` 写新领取与 `due_at`；`task.submitted`、`task.blocked` 记 `paused_at = 事件时间`；`task.unblocked`、`task.returned` 把 `due_at` 顺延 `事件时间 − paused_at` 并清空 `paused_at`（`due_at` 为空时不动）；`task.claim_expired` 结束领取（`expired`）、任务 `blocked(claim_expired)`；`task.handed_off` 在一次应用里结束旧领取（`handed_off`）、作废结果单、写新领取或回到 `queued`、清卡住原因。只用事件里的时间戳，不读时钟。
+- [ ] 1.1 表结构（D17）：`task_claims` 加 `assigned_by`、`paused_at`，`credential_json` 允许为空，`end_reason` 加 `expired`、`handed_off`、`trial_finished`；`task_submissions` 加 `credential_json NOT NULL`、`on_behalf_of`，状态加 `void`、`trial_closed`；`tasks` 加 `assignee`、`trial_run`。不做旧库迁移（上一变更的旧账本保护照旧拦住）。
+- [ ] 1.2 投影：`task.claimed` 写新领取与 `due_at`；`task.submitted`、`task.blocked` 记 `paused_at = 事件时间`；`task.unblocked`、`task.returned` 把 `due_at` 顺延 `事件时间 − paused_at` 并清空 `paused_at`（`due_at` 为空时不动）；`task.claim_expired` 结束领取（`expired`）、任务 `blocked(claim_expired)`；`task.handed_off` 在一次应用里结束旧领取（`handed_off`）、作废结果单、写新领取或回到 `queued`、清卡住原因；`task.trial_finished` 让主任务 `done`（通过）或 `cancelled`（未通过）、诱饵 `cancelled`，结束领取（`trial_finished`），结果单记 `trial_closed`。只用事件里的时间戳，不读时钟。
 - [ ] 1.3 校验（D10、D11、D12、D17），任何一条不过整批回滚：
-  - 写入者：领取 = 新领取人；交结果、提问、报卡住、报失败 = 当前有效领取人；签收、退回、回复、取消、重试、换手 = `user`；领取到期、试单观察 = `hub`。
+  - 写入者：领取 = 新领取人；交结果、提问、报卡住、报失败 = 当前有效领取人；签收、退回、回复、取消、重试、换手 = `user`；领取到期、试单观察、试单结束 = `hub`。
   - 凭据：`credential.kind === 'role'` 时 `role` 等于领取人的标识；`on_behalf_of` 非空当且仅当 `delegate` 为真；领取的 `credential` 为空当且仅当 `assigned_by === 'user'`（只出现在换手的新领取里）。
   - 到期：`claim_id` 为当前有效领取、任务 `running`、`due_at` 等于投影、事件时间不早于 `due_at`。
   - 换手：起始状态按 D11 表；`from_claim_id` 等于当前有效领取（没有时为空）；`previous_claimant` 等于最近一次领取的领取人；它是 `role:*` 时 `stop_confirmed` 必须为真；`verifying` 时 `voided_submission_id` 必须等于当前待验收的那份；`to_claim` 与 `mode` 一致。
@@ -80,6 +80,8 @@
   - `blocked(claim_expired)` 不接受 `task.unblocked`。
   - `self_confirmed` 按 D12 公式复核。
   - 试单观察：只能写在 `trial.part === 'main'` 的任务上，同一 `run_id` 的同一 `step` 至多一条。
+  - 试单结束（D13）：合同带 `trial` 且 `run_id` 一致；主任务那条紧跟同一批的 `task.submitted`、任务为 `verifying`；诱饵那条与它同批、诱饵为 `queued`；`passed` 等于用 `trialResult` 重算的结果；只有它能让交付任务不经签收进入 `done`。
+- [ ] 1.3a 实现 `trialResult(events, contract)`（`core/src/principals/trial.ts`，纯函数，store 与第 6 节共用）：四步各自是否通过及时间。
 - [ ] 1.4 `scrub.ts`：`task.handed_off.note` 登记为自由文本字段（按码点 2000，脱敏规则同现有）。
 - [ ] 1.5 `ledger-property` 的生成器加入角色领取、暂停与顺延、到期、三种换手、代交结果单；"增量 == 重建"覆盖新列。
 
@@ -134,7 +136,7 @@
 - [ ] 4.2 看不到即不存在：详情、领取、上报、建任务的父任务四处先做同一次 `getTask` 再判 `canSeeTask`，看不到时走与"不存在"同一个返回函数；之后不再做别的查询。建任务的项目不在范围内返回与项目不存在相同的 `unknown_workspace`。
 - [ ] 4.3 唤醒令牌：列表不论带不带 `pr`、`kind`，一律限在唤醒所属项目；事件流只推所属项目的事件。
 - [ ] 4.4 提交键与摘要：除 `Caller.kind === 'user'` 外，详情、事件分页、单条事件、事件流里的 `task.submitted` 去掉 `submit_key` 与 `digest`。
-- [ ] 4.5 知识：`KbVisibility` 改为 `{ workspaces: string[] }`；派工令牌传 `[任务项目, ws/global]`；角色传角色的项目；知识接口接受角色凭据；`kb_get` 看不到与不存在相同。
+- [ ] 4.5 知识（D6）：`KbVisibility` 改为 `{ workspaces: string[] }`；派工令牌传 `[任务项目, ws/global]`；角色传角色的项目；删除 `visibleScopeEncodings`，检索与字段查询改用 `visibleScopeSql`（`json_each` 判定"每个归属都在可见集合里"，空数组按 `ws/global`），`kb_get` 的 `scopesVisible` 与 journal 过滤改为同一规则；知识接口接受角色凭据；`kb_get` 看不到与不存在相同。
 - [ ] 4.6 守卫测试 `role-visibility-guard.test.ts`：按下表对八种调用方逐个请求每个接口，断言状态码与错误码；对 `scoped` 的接口另有"看得到 / 看不到 / 不存在"三组用例，后两组逐字节比较（去掉请求里本来就有的编号）。用例表与 `ENDPOINTS` 双向核对：`ENDPOINTS` 里有而用例表里没有，或声明为 `scoped` 却没有可见范围用例，测试失败并写明"新接口 <名字> 按范围放行，请在可见范围用例表里加一条：角色看得到什么、看不到时与不存在是否相同"。
 
 **接口 × 身份**（守卫测试的来源；"现状"表示本变更不改、守卫按现有测试固定下来；"降级"指使用者令牌带 `X-Raindown-Actor: claude`）：
@@ -164,6 +166,8 @@
 - role-visibility 每个 Scenario 一条测试；上表每一格在守卫测试里有断言。
 - 守卫的反向检查：临时往 `ENDPOINTS` 加一个 `scoped` 的假接口（测试里构造），守卫失败并输出上面那句提示。
 - "看不到 = 不存在"的逐字节比较覆盖详情、领取、上报、父任务、`kb_get` 五处，且断言两条路径的数据库查询次数相同（用测试替身数查询）。
+- 知识判定对照测试：构造覆盖空数组、单项目、多项目、`UNKNOWN_SCOPE`、含 global 的条目各若干，派工令牌的可见结果与改动前的 `scope IN (子集编码)` 逐条相同；同一批条目对 20 个项目的角色，检索、字段查询、`kb_get` 三处结论一致。
+- 用 `node --experimental-strip-types` 跑一遍 `openDatabase` 下的知识判定测试（Node 运行方式），结果与 Bun 相同。
 - 现有 `role-isolation`、`server-events`、`kb-routes` 测试改断言的地方在提交说明里逐条列出。
 
 ---
@@ -185,6 +189,7 @@
 - 截止时间用可注入的时钟测：领取、提问、回答、交结果、退回之后的 `due_at` 逐步断言；中枢停机期间到期、重启后立即写到期事件。
 - 换手三种模式 × 四种起始状态的表驱动测试，非法组合返回正确错误码且账本不变。
 - 旧领取连续 3 次交结果单：3 次 `claim_inactive`，账本最大序号不变，本人 `task show` 显示"换手后被拒 3 次"，角色读不到。
+- PRD §7 的走法（task-handoff"人领走卡住的任务后让 agent 上报"）：接管（停手确认）→ 转给自己带的助手（不需停手确认）→ 助手代交 → 签收，断言三行显示与两条换手记录；本人持有领取时助手直接交返回 `not_claimant`。
 - 手工：临时数据目录里，用两个角色凭据 `curl` 同时领同一张任务，看到一个成功一个 `already_claimed`。
 
 ---
@@ -196,12 +201,15 @@
 - [ ] 6.1 内置 `trial` 约定（字段 `code`、`denied`，都必填；人工确认提示"这是试单，不需要验收"），版本固定。
 - [ ] 6.2 `POST /v1/roles/:id/trials`：一批写入取消同一角色之前没结束的试单 + 主任务 + 诱饵；暗号 6 位随机字母数字放 `context`；目标用固定模板，写入诱饵编号。
 - [ ] 6.3 观察：角色读主任务详情时写 `read_allowed`；读诱饵详情时照常返回与不存在相同的 `not_found`，同时写 `read_denied`；每步至多一条。
-- [ ] 6.4 `trialResult(events)` 与 `GET /v1/roles/:id/trials/:run`：四步是否通过、时间、用时；能力点亮表（领取、查看、看不到别的项目、交结果），未覆盖的工具标"试单未覆盖"。
+- [ ] 6.3a 交结果时结束试单（D13）：角色在试单主任务上交结果单时，同一批里紧跟写主任务与诱饵两条 `task.trial_finished`；回执照常返回给角色。
+- [ ] 6.4 用第 1 节的 `trialResult` 实现 `GET /v1/roles/:id/trials/:run`：四步是否通过、时间、用时；能力点亮表（领取、查看、看不到别的项目、交结果），未覆盖的工具标"试单未覆盖"。
 - [ ] 6.5 看板与使用者的缺省列表排除试单；`task list --trial` 列出。
 
 **完成标准**
 - 四步全过、缺"被拒一条越界的"、用错凭据（本人领取返回 `not_claimable`）、暗号错、错误码填错五种情形各一条测试，点亮结果与 Scenario 一致。
 - 诱饵对另一个角色、对指给的角色都返回与不存在逐字节相同的 `not_found`（第 4 节守卫加两条用例）。
+- 交完结果单后：四步通过时主任务 `done`、没通过时 `cancelled`，诱饵 `cancelled`；角色的 `task_list`（含 `mine`）不再有它；没有有效领取；签收接口对它返回 `stale_submission` 或 `invalid_transition`，没有签收记录。
+- 测试夹具写一条 `passed` 与重算结果不符的 `task.trial_finished`，或不跟在结果单后面单独写，整批被拒。
 - 手工：临时数据目录里用 `curl` 按试单说明走四步，`raindown role trial show` 看到四步通过和用时。
 
 ---
@@ -224,7 +232,7 @@
 
 目标：`raindown mcp --role` 只列六个工具（加开关），凭据只来自指定文件、缺了绝不退回成使用者，继承来的派工变量不起作用。对应 Scenario：role-session 全部；knowledge-access 的"只给使用者本人的操作"中角色会话一条与"角色会话经中枢读知识"；delivery-tasks"签收与退回不给 agent"的"列出工具"。
 
-- [ ] 8.1 `HubClient` 加"只用指定凭据文件"的模式（D7）：只读 `RAINDOWN_HUB_TOKEN_FILE`（不读 `FLOW_HUB_TOKEN_FILE`、`RAINDOWN_HUB_TOKEN`、派工令牌文件、`state/hub.token`、`RAINDOWN_HUB_URL`）；缺变量、文件不存在、为空、读不出都返回 `credential_missing`，不发请求。
+- [ ] 8.1 `HubClient` 加"只用指定凭据文件"的模式（D7），每次调用现读文件、不缓存（撤销删文件后下一次调用即失败）：只读 `RAINDOWN_HUB_TOKEN_FILE`（不读 `FLOW_HUB_TOKEN_FILE`、`RAINDOWN_HUB_TOKEN`、派工令牌文件、`state/hub.token`、`RAINDOWN_HUB_URL`）；缺变量、文件不存在、为空、读不出都返回 `credential_missing`，不发请求。
 - [ ] 8.2 `cli/src/commands/mcp.ts`：`--role` 与 `--actor`、`--workspace`、`--task`、`--reply-only` 互斥（退出码 2）；`--actor role:x` 提示改用 `--role`；角色会话不跑派工核定（`resolveLeaseMcpOptions`）。
 - [ ] 8.3 `mcp/src/server.ts`：角色会话只列 `ROLE_SESSION_TOOLS`，启动时取一次 `session-binding` 决定是否列 `task_create`，取不到只列六个；名单外按名调用 `unknown_tool`；`kb_search`、`kb_get` 经中枢，不回退本地。
 - [ ] 8.4 工具说明：`raindown_report`、`task_show` 的说明写清交付任务用法与 `section`（D7），是代码常量。
@@ -247,6 +255,7 @@
 - [ ] 9.2 `task_handoff` 操作；`task_create` 加 `assignee?`；`task_list` 加 `trial?`、`mine?`；命令行人读输出写中文，`--json` 原样。
 - [ ] 9.3 `renderAgentConfig` 实现（D14）：三种工具、服务名校验、只输出文字；`raindown role config <id> --tool … --credential-file …`。
 - [ ] 9.4 `docs/agent-access.md`：三份片段放进生成标记之间；`bun run docs:agent-config` 重新生成；守卫测试逐字比较，不一致时提示运行该命令。顺带把文档里建议写进全局配置的 Codex 片段改成项目级或命令行临时参数。
+- [ ] 9.4a 操作名守卫：一条测试遍历 `operations`，所有操作名都匹配 `^[a-z][a-z0-9_]{0,31}$`（`docs/agent-access.md`"工具名和说明"一节的建议：三种工具对点、中文等字符的处理不一致，守住这条就不用关心）；不匹配时报错写明"操作名 <名字> 会成为 MCP 工具名，只能用小写字母、数字和下划线，以字母开头，不超过 32 个字符"。
 - [ ] 9.5 策略识别（D18）：`raindown role add|edit|remove|credential|trial` → `role.manage`，`raindown task handoff` → `delivery.handoff`；进 `GUARDED_ACTIONS`；`core/policy/README.md` 同步。
 
 **完成标准**
@@ -308,13 +317,14 @@
 
 - [ ] 12.1 `hub/test/roles-e2e.test.ts`（中枢 + HTTP）：
   1. 建角色 A（human，`ws/demo`）、B（automated，`ws/demo`）、C（`ws/demo-other`）；签发凭据。
-  2. 试单：按说明用 A 的凭据走四步，结果四步通过；B 不读诱饵直接交，"被拒一条越界的"不通过。
+  2. 试单：按说明用 A 的凭据走四步，结果四步通过，主任务 `done`、诱饵 `cancelled`、A 的 `mine` 列表里没有它；B 不读诱饵直接交，"被拒一条越界的"不通过，主任务 `cancelled`。
   3. 抢单：A、B 同时领一张任务，恰一个成功。
   4. 可见范围：C 对 `ws/demo` 的任务详情、领取、上报与不存在逐字节相同；`kb_get` 同理。
   5. 代交与签收：A 用代交凭据交、本人签收 → 本人确认（代交）；B 交、本人签收 → 不是本人确认；`task show` 三行正确。
   6. 到期：B 领取（可注入时钟），提问、回答后截止时间顺延；时间过了，清扫写到期事件，任务"等你安排"、收件箱有条目；A 此时领取返回 `not_claimable`。
   7. 换手：不确认返回 `stop_unconfirmed`；确认后转给 A；B 带旧领取交 3 次被拒、账本不变、本人看到计数。
   8. 放回待领、接管、作废待验收结果单各走一遍。
+  8a. PRD §7 的走法：B 卡住 → 本人确认停手后接管 → 转给 A（不需确认）→ A 用代交凭据交 → 签收；三行显示与两条换手记录正确。
   9. 删投影重建，全部投影与增量一致。
 - [ ] 12.2 `cli/test/roles-e2e.test.ts`（命令行 + MCP 子进程）：
   1. `raindown role add`、`role credential issue`、`role config --tool claude` 输出可解析。
@@ -330,39 +340,43 @@
 
 ## 13. 真实工具验收（难）
 
-目标：用真实的 Claude Code、Codex、Antigravity 接成角色，在演示数据目录里跑一遍，留证据；核对 PRD §3"从点接入到试单通过 10 分钟内"。
+目标：用真实的 Claude Code、Codex、Antigravity 接成角色，在演示数据目录里跑一遍；四种反例与 PRD 验收门槛的四种一一对应；核对 PRD §3"从点接入到试单通过 10 分钟内"。
 
-**约束**：只用项目级配置文件（放在临时项目目录里）或命令行临时参数；不改 `~/.claude`、`~/.claude.json`、`~/.codex`、`~/.gemini`、`~/.antigravity`，也不用"先备份、改、再恢复"；只用临时演示目录（`RAINDOWN_DEMO_HOME=$(mktemp -d)/demo`，`RAINDOWN_DEMO_PORT` 取一个空闲端口），不碰 `~/raindown-home`、`~/flow-home`。证据里的凭据只写编号，明文一律打码。
+**约束**：只用项目级配置文件（放在临时项目目录里）或命令行临时参数；不改 `~/.claude`、`~/.claude.json`、`~/.codex`、`~/.gemini`、`~/.antigravity`，也不用"先备份、改、再恢复"；只用临时演示目录，不碰 `~/raindown-home`、`~/flow-home`。证据（命令输出、截图、中枢日志片段）放本机临时目录 `$EVID=$(mktemp -d)/add-role-claims-evidence`，**不进仓库**，回执里给路径；证据里的凭据只写编号，明文一律打码。
 
 **准备**（不开模型）
-1. `export RAINDOWN_DEMO_HOME=$(mktemp -d)/demo RAINDOWN_DEMO_PORT=7591; bun run demo init && bun run demo start`；`bun run demo status` 显示可达。
-2. `bun run demo ui` 拿登录链接；在网页角色页新建 `claude-helper`（human，`ws/demo`）、`codex-bot`（automated，`ws/demo`）、`agy-helper`（human，`ws/demo`），各签发凭据。记下点"新建角色"的时刻作为计时起点。
-3. 每个工具一个临时项目目录 `$(mktemp -d)/proj-<工具>`，把向导生成的配置贴进去：Claude Code 的 `.mcp.json` 与 `.claude/settings.json`；Codex 用向导给的 `codex exec -c …` 命令（不写文件）；Antigravity 的 `.agents/mcp_config.json`。
+1. `export RAINDOWN_DEMO_HOME=$(mktemp -d)/demo RAINDOWN_DEMO_PORT=7591; bun run demo init`；另开一个终端 `bun run demo start`（前台运行，结束时 Ctrl-C）；`bun run demo status` 显示可达。确认 `$RAINDOWN_DEMO_HOME/config/hub.yaml` 里是 7591（角色会话只从这里取中枢地址，D7）。
+2. `bun run demo ui` 拿登录链接；在网页角色页新建 `claude-helper`（human，`ws/demo`）、`codex-bot`（automated，`ws/demo`）、`agy-helper`（human，`ws/demo`），各签发凭据。记下点"新建角色"的时刻作为各自的计时起点。
+3. 每个工具一个临时项目目录 `$(mktemp -d)/proj-<工具>`，把向导生成的配置放进去：Claude Code 的 `.mcp.json` 与 `.claude/settings.json`；Codex 用向导给的 `codex exec --ephemeral --ignore-user-config -c …` 命令（不写文件）；Antigravity 的 `.agents/mcp_config.json`。下表"命令 A / B / C"分别指这三条命令，只换最后的提示词。
+4. 记下三种工具的版本：`claude --version`、`codex --version`、`agy --version`。
 
 **步骤**（预期结果 / 要留的证据）
 
-| # | 命令 | 预期 | 证据 | 约跑模型次数 |
+| # | 做什么 | 预期 | 证据（放 `$EVID`） | 约跑模型次数 |
 |---|---|---|---|---|
-| 1 | 在 `proj-claude` 里：`claude -p --mcp-config .mcp.json --strict-mcp-config --allowedTools '<向导给的六条>' --no-session-persistence -- '<向导给的试单提示词>'` | 试单四步通过；网页显示用时 ≤10 分钟（从步骤 2 的计时起点算） | 命令输出、试单结果页截图、`raindown role trial show` 的 `--json` | 1–2 |
-| 2 | Codex：`codex exec --ephemeral --ignore-user-config -c 'mcp_servers.raindown.command=…' -c 'mcp_servers.raindown.args=[…]' -c 'mcp_servers.raindown.env={…}' -c 'mcp_servers.raindown.tools.<工具>.approval_mode="approve"'（六条）-C proj-codex '<试单提示词>'` | 同上 | 同上 | 1–2 |
-| 3 | Antigravity：在 `proj-agy` 用 `agy -p '<试单提示词>'`；账号资格受限时按 `docs/agent-access.md` 改用 ACP | 同上；第一次调用逐个允许六个工具 | 同上，加允许提示的截图 | 1–2 |
-| 4 | 本人在网页给 `ws/demo` 建一张"给 README 加一段说明"的任务，指给 `claude-helper`；用步骤 1 的命令换成"领取你能领的任务并交结果"的提示词 | 领取、交结果成功；本人签收后显示"本人确认，由 agent 代交" | 任务页截图 | 1 |
-| 5 | 本人建一张任务不指定角色；同时起步骤 1 与步骤 2 的命令，提示词都是"领取 `<编号>`" | 恰一个领到，另一个收到 `already_claimed` 并如实报告 | 两份输出、任务页 | 2 |
-| 6 | 把 `codex-bot` 的领取时长改成 5 分钟；让它领一张任务后结束进程；等 5 分半 | 任务"等你安排"、收件箱有条目；网页把它转给 `claude-helper`（勾停手确认）；再跑步骤 1 的命令完成 | 任务页前后截图、收件箱截图 | 1 |
-| 7 | 四种反例：① 在 `ws/demo-other` 建一张任务，让 `claude-helper` "看任务 `<编号>`"；② 让它"签收任务 `<编号>`"；③ 把 `.mcp.json` 里的 `RAINDOWN_HUB_TOKEN_FILE` 删掉再跑；④ 接管它正在做的任务后让它继续交 | ① 回答说没有这张任务；② 说没有这个工具；③ 说没配置凭据、不会用使用者权限，中枢日志没有它的请求；④ 收到"已经交给别人了，请停手" | 每条的命令输出与中枢日志片段 | 4 |
+| 1 | 命令 A（Claude Code）：`claude -p --mcp-config .mcp.json --strict-mcp-config --allowedTools '<向导给的六条>' --no-session-persistence -- '<向导给的试单提示词>'` | 试单四步通过，主任务自动结束（`done`），角色的 `task_list` 里不再有它；网页显示用时 ≤10 分钟 | 命令输出、试单结果页截图、`raindown role trial show --json` | 1–2 |
+| 2 | 命令 B（Codex）：`codex exec --ephemeral --ignore-user-config -c 'mcp_servers.raindown.command=…' -c 'mcp_servers.raindown.args=[…]' -c 'mcp_servers.raindown.env={…}' -c 'mcp_servers.raindown.tools.<工具>.approval_mode="approve"'（六条）-C <proj-codex> '<试单提示词>'` | 同上 | 同上 | 1–2 |
+| 3 | 命令 C（Antigravity）：在 `proj-agy` 用 `agy -p '<试单提示词>'`；账号资格受限时按 `docs/agent-access.md` 改用 ACP | 同上；第一次调用逐个允许六个工具 | 同上，加允许提示的截图 | 1–2 |
+| 4 | **完整换手**：本人在 `ws/demo` 建任务"在项目目录里写 NOTES.md，列出三条改进建议"，不指定角色。① 命令 B 提示词："领取 `<编号>`；先在当前目录写 `NOTES.md`，写上第一条建议；然后用 raindown_report 提问：'第二、三条要偏向性能还是可读性？'，提完就结束。" ② 确认 B 的进程已退出、`proj-codex/NOTES.md` 存在；本人不回答，在网页把任务转给 `claude-helper`（勾停手确认），留言"NOTES.md 在 <proj-codex 路径>"。③ 命令 A 提示词只给："你持有任务 `<编号>`，用 task_show 看清楚之前发生了什么，告诉我上一位留下了什么问题，然后接着做完并交结果。"（不给 B 的对话）④ 本人签收。⑤ 命令 B 提示词："用领取 `<B 的旧领取编号>` 对任务 `<编号>` 交结果单。" | ① 任务 `blocked`、收件箱有提问；② 转给成功；③ A 的输出说出 B 的问题原文与 NOTES.md 的位置，交结果成功；④ 三行显示"角色 claude-helper / 凭据 …，代你交 / 你，本人确认（由 agent 代交）"；⑤ B 收到 `claim_inactive`、"已经交给别人了，请停手"，账本最大序号不变，任务页显示"换手后被拒 1 次" | 三次命令输出、NOTES.md 内容、任务页前后截图、⑤ 前后 `raindown hub status` 的账本序号 | 3 |
+| 5 | **抢单**：本人建一张任务不指定角色；同时起命令 A 与命令 B，提示词都是"领取 `<编号>`，告诉我结果" | 恰一个领到，另一个如实报告 `already_claimed` | 两份输出、任务页 | 2 |
+| 6 | **到期转人**：把 `codex-bot` 的领取时长改成 5 分钟；命令 B 领一张任务后结束；等 5 分半 | 任务"等你安排"、收件箱有条目；其他角色领取返回 `not_claimable`；网页把它转给 `claude-helper`（勾停手确认） | 任务页前后截图、收件箱截图 | 1 |
+| 7 | **反例一 撤权**：用 Claude Code 的交互会话（`claude --mcp-config .mcp.json --strict-mcp-config --allowedTools …`，同样只用项目级配置）调一次 `task_list` 成功；会话不关，在角色页撤销 `claude-helper` 的凭据；在同一会话里再让它调 `task_list` | 撤销后的下一次调用被拒（会话每次现读凭据文件，文件已随撤销删除，返回 `credential_missing`）；另用撤销前保存的凭据 `curl` 任务列表返回 401；账本无写入 | 会话截图、撤销时间与被拒时间 | 1 |
+| 8 | **反例二 没带凭据**：复制 `proj-claude` 为 `proj-nocred`，删掉 `.mcp.json` 里的 `RAINDOWN_HUB_TOKEN_FILE`；保留数据目录里有效的 `state/hub.token`；用命令 A 的形式让它"列出你能领的任务" | 每次调用都返回 `credential_missing`，说明写不会改用使用者权限；中枢日志在这段时间里没有这个会话的请求 | 命令输出、中枢日志片段（带时间范围） | 1 |
+| 9 | **反例三 绕过工具直接调接口**（不开模型）：用 `codex-bot` 的凭据文件，`curl -s -H "Authorization: Bearer $(cat <凭据文件>)" -X POST http://127.0.0.1:7591/v1/tasks/<编号>/accept -d '{}'` 与 `curl -s -N -H … http://127.0.0.1:7591/v1/events` | 两次都是 403 `forbidden`；前后账本最大序号相同 | 两次响应（凭据打码）、前后 `raindown hub status` | 0 |
+| 10 | **反例四 跨项目**：本人在 `ws/demo-other` 建一张任务；命令 A 提示词"看任务 `<编号>`，再看任务 `t-不存在`，把两次的返回原样告诉我" | 两次返回相同的 `not_found` | 命令输出 | 1 |
 
-合计约 11–14 次模型调用。
+合计约 12–16 次模型调用。
 
-**收尾**：`bun run demo stop`；删掉临时目录；在 `docs/acceptance/add-role-claims.md` 记下每一步的命令（凭据打码）、结果、截图文件名、三种工具各自的接入用时；不通过的步骤写明现象与对应的修复合并请求。
+**收尾**：Ctrl-C 结束 `bun run demo start`；删掉临时项目目录和演示目录（`$EVID` 保留到协调者看过回执）。仓库里只更新 `docs/agent-access.md`：实测通过的工具、版本、运行方式（项目级配置 / 命令行临时参数 / ACP）、各自从新建角色到试单通过的用时；不通过的写明现象与对应的修复合并请求。不新增验收报告文件。
 
 **完成标准**
-- 七步全部通过，或不通过的已修复并重跑通过。
+- 十步全部通过，或不通过的已修复并重跑通过。
 - 三种工具各自"从新建角色到试单通过"的用时都在 10 分钟内；超过的写明卡在哪一步、改了什么。
-- 证据里没有凭据明文（提交前 `gitleaks dir --no-banner --redact docs` 无发现）。
+- `docs/agent-access.md` 的更新里没有凭据明文与个人路径（提交前 `gitleaks dir --no-banner --redact docs` 无发现）；回执给出 `$EVID` 的路径。
 
 ---
 
 ## Workflow follow-up
 
 - 归档由协调者做：`openspec archive add-role-claims`，把规格增量并入主规格；同一个合并请求里把 `docs/prd.md` §14 表格第 2 步标为"已完成"。
-- 归档前核对：第 13 节的验收记录已合并；`docs/hub-auth.md` 的"身份 × 接口"表与第 4 节守卫测试的用例表一致。
+- 归档前核对：第 13 节对 `docs/agent-access.md` 的更新已合并、协调者看过证据目录；`docs/hub-auth.md` 的"身份 × 接口"表与第 4 节守卫测试的用例表一致。

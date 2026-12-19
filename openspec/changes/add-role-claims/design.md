@@ -58,7 +58,7 @@
 name: 评审助手          # 显示名，1–40 字
 kind: human            # human：人带着的 agent；automated：自动化
 owner: user            # 负责人（human 时也是它代表的人）；本期只能是 user
-workspaces: [ws/demo]  # 能进哪些项目，1–8 个，不重复；ws/global 只在写出时才算
+workspaces: [ws/demo]  # 能进哪些项目，1–64 个，不重复；ws/global 只在写出时才算
 can: []                # 另开的能力；本期只能写 task_create
 claim_minutes: 120     # 领取时长（分钟），5–10080，缺省 120
 ```
@@ -145,7 +145,20 @@ canClaimTask(p: Principal, task: TaskView, active: ClaimView | null): ClaimDecis
 
 **提交键与摘要**：只有真正的本人（`Caller.kind === 'user'`）读到的原始事件保留 `submit_key`、`digest`；其余身份经任何接口读到的 `task.submitted` 都去掉这两项。
 
-**知识范围**：`KbVisibility` 改为 `{ workspaces: string[] }`。派工令牌传 `[任务项目, ws/global]`（行为不变）；角色传角色的项目列表，`ws/global` 只在写出时包含。`visibleScopeEncodings` 对最多 9 个项目的子集编码（512 个），可以接受；角色最多 8 个项目即由此而来。
+**知识范围**：`KbVisibility` 改为 `{ workspaces: string[] }`。派工令牌传 `[任务项目, ws/global]`（行为不变）；角色传角色的项目列表，`ws/global` 只在写出时包含。
+
+判定不再枚举子集（现在的 `visibleScopeEncodings` 对 n 个项目要生成 2ⁿ 个编码，会逼出一个与产品无关的项目数上限），改为在查询里直接按归属列表过滤。索引里的 `entries.scope` 是排序去重后的 JSON 数组（`encodeScopes`），条件写成：
+
+```sql
+NOT EXISTS (
+  SELECT 1 FROM json_each(CASE WHEN e.scope = '[]' THEN '["ws/global"]' ELSE e.scope END) j
+  WHERE j.value NOT IN (SELECT value FROM json_each(?))   -- 参数：可见项目的 JSON 数组
+)
+```
+
+即"每个归属都在可见集合里"，空数组按 `ws/global` 处理，无法判定的归属（`UNKNOWN_SCOPE`）永远不在可见集合里。检索、字段查询共用这一段 SQL（`visibleScopeSql(visibility)` 返回条件与参数）；`kb_get` 的内存判定 `scopesVisible` 改为同一规则（空列表按 global、每个归属 ∈ 可见集合）；journal 的逐条过滤 `filterJournalBody` 改为按集合判断。派工令牌的可见集合是 `[任务项目, ws/global]`，按新规则得到的结果与现在逐条相同（第 4 节加一条对照测试：同一批条目，新旧两种判定对派工令牌给出相同结果）。删除 `visibleScopeEncodings`。
+
+**核实**（2026-12-20，本机）：`json_each` 与 `json_array_length` 经 `openDatabase` 在 Bun（`bun:sqlite`，SQLite 3.54.0）和 Node v26.12.1（`node:sqlite`，SQLite 3.54.1）下都可用，同一组数据与参数两边结果相同（含空数组按 global、多项目条目、范围外条目）。因此角色的项目数上限放宽为 64，只为挡住误填（例如粘贴了整份项目清单），与查询实现无关。
 
 不加会坏什么：只在回执上做保护，角色照样能从列表、详情、事件、事件流看到别的项目的任务和提交键；唤醒令牌的老缺口会一并开放给角色。
 
@@ -160,7 +173,7 @@ canClaimTask(p: Principal, task: TaskView, active: ClaimView | null): ClaimDecis
 | 唤醒 | 没有 `--role`，带 `--workspace` | 不变 |
 | 未绑定 | 其余 | 不变 |
 
-**凭据只从一个地方来，缺了就报错，不退回**：角色会话**只**读 `RAINDOWN_HUB_TOKEN_FILE`（精确这个名字，不读 `FLOW_HUB_TOKEN_FILE`），不读 `RAINDOWN_HUB_TOKEN`、派工令牌文件、`state/hub.token`；中枢地址只取数据目录的 `config/hub.yaml`，不读 `RAINDOWN_HUB_URL`。实现上 `HubClient` 加一个只用指定凭据文件、不做任何回退的模式，角色会话的所有调用都走它。变量没设、文件不存在、文件为空或读不出，每次工具调用都返回 `credential_missing`（`isError`，说明"这个角色会话没有配置凭据文件，或文件读不到；不会改用使用者本人的权限。请到角色页重新签发并按向导填写 RAINDOWN_HUB_TOKEN_FILE"），**中枢收不到任何请求**。继承来的派工变量在角色会话里不起作用：既不影响凭据，也不触发启动时的派工核定（`resolveLeaseMcpOptions` 只在非角色会话运行）。
+**凭据只从一个地方来，缺了就报错，不退回**：角色会话**只**读 `RAINDOWN_HUB_TOKEN_FILE`（精确这个名字，不读 `FLOW_HUB_TOKEN_FILE`），不读 `RAINDOWN_HUB_TOKEN`、派工令牌文件、`state/hub.token`；中枢地址只取数据目录的 `config/hub.yaml`，不读 `RAINDOWN_HUB_URL`。实现上 `HubClient` 加一个只用指定凭据文件、不做任何回退的模式，角色会话的所有调用都走它；每次调用现读这个文件、不缓存，所以撤销（删文件）后连着的会话下一次调用就失败。变量没设、文件不存在、文件为空或读不出，每次工具调用都返回 `credential_missing`（`isError`，说明"这个角色会话没有配置凭据文件，或文件读不到；不会改用使用者本人的权限。请到角色页重新签发并按向导填写 RAINDOWN_HUB_TOKEN_FILE"），**中枢收不到任何请求**。继承来的派工变量在角色会话里不起作用：既不影响凭据，也不触发启动时的派工核定（`resolveLeaseMcpOptions` 只在非角色会话运行）。
 
 **启动时不因凭据问题失败**：服务照常启动，启动时向中枢取一次 `GET /v1/binding` 决定是否列出 `task_create`；取不到（中枢没开、凭据无效、被撤销）时只列六个基础工具，每次调用把具体原因原样返回。理由：`docs/agent-access.md` 实测，服务起不来时 Claude Code 只告诉模型"连接失败"、Codex 什么提示都没有；让服务起来、在调用里说清原因，使用者和模型都能看到。
 
@@ -258,10 +271,11 @@ PRD §3：普通接单的角色只有 6 个工具，领到的任务说明不超�
 
 ### D12 谁处理、谁代交、谁签收
 
-- **领取记录**（`task_claims`）：`claimant`（谁处理：`user` 或 `role:<标识>`）、`credential_json`（领取时用的凭据，可为空——使用者指派时为空）、`assigned_by`（`'user'` 或空）、`due_at`、`paused_at`、`end_reason`（加 `expired`、`handed_off`）。
+- **领取记录**（`task_claims`）：`claimant`（谁处理：`user` 或 `role:<标识>`）、`credential_json`（领取时用的凭据，可为空——使用者指派时为空）、`assigned_by`（`'user'` 或空）、`due_at`、`paused_at`、`end_reason`（加 `expired`、`handed_off`、`trial_finished`）。
 - **结果单**（`task.submitted` 与 `task_submissions`）：写入者 = 领取人（谁处理）；新增 `credential`（这一次用哪份凭据交：`{ kind: 'user' }` 或 `{ kind: 'role', role, credential_id, delegate }`）与 `on_behalf_of`（代交凭据时为 `'user'`，否则为空）。store 核对：写入者等于有效领取的领取人；`credential` 是角色凭据时它的 `role` 等于领取人的标识；`on_behalf_of` 非空当且仅当 `delegate` 为真。同一角色的任何有效凭据都能在这个角色的领取上交。
 - **签收**：签收人只能是负责人（本期即本人，上一变更 D8 不变）。**"本人确认"的推导**：`self_confirmed = 提交人 === 签收人 || on_behalf_of === 签收人`。即：本人交本人签 → 本人确认；人带的 agent 代交、本人签 → 本人确认（界面标"本人确认，由 agent 代交"），因为做事的和验收的是同一个人；自动化角色交、本人签 → **不是**本人确认，是独立签收。store 按同一公式复核。
 - **显示**：任务页、`task show`（命令行与接口）、角色的任务说明都分三行：谁处理（"你本人" / "角色 评审助手"）、谁交的（"你本人" / "凭据 tok_… ，角色自己交" / "凭据 tok_… ，代你交"）、谁签收（"你，本人确认" / "你"）。
+- **"人领走卡住的任务，解决后让 agent 上报"（PRD §7）怎么走**：本人接管（`takeover`；上一位是角色时要停手确认）→ 本人做完 → 本人把任务转给自己带的助手角色（`reassign`，上一位是本人，不需要停手确认；新领取由使用者指派、领取人是助手、截止时间按助手起算）→ 助手用它的代交凭据交结果单 → 本人签收。记录里的三行：谁处理 = "角色 <助手名>"（当前领取的领取人）；谁交的 = "凭据 tok_…，代你交"；谁签收 = "你，本人确认（由 agent 代交）"。本人实际做过的部分不在这三行里，而在历史里：一条"你接管"的换手记录和一条"你转给 <助手名>"的换手记录（含留言），任务页和助手的任务说明都看得到。**不加**"本人的领取允许助手直接代交"的开关：那会让一条领取同时属于两个身份，"写入者等于领取人"这条账本校验就守不住了；多一次转给的代价只是一次点击。
 
 ### D13 试单
 
@@ -282,11 +296,20 @@ PRD §3：普通接单的角色只有 6 个工具，领到的任务说明不超�
 
 `task.trial_observed`（写入者 `hub`，只能写在试单主任务上，每一步至多一条）是唯一在读请求里写账本的地方，只发生在试单上。诱饵那一次的"不存在"多了一次写入，耗时与真正不存在的任务不同；诱饵本来就是告诉这个角色的，不泄露任何东西。
 
-**结果**：`GET /v1/roles/:id/trials/:run`（本人专用）返回四步各自是否通过及时间、从建试单到交结果的用时。角色页**只点亮实测通过的能力**：领取任务（`task_claim`）、查看任务（`task_show`）、看不到别的项目（可见范围）、交结果（`raindown_report`）；`task_list`、`kb_search`、`kb_get`、`task_create` 标"试单未覆盖"，不点亮。试单任务留在 `verifying`，不需要使用者验收。
+**结果**：`GET /v1/roles/:id/trials/:run`（本人专用）返回四步各自是否通过及时间、从建试单到交结果的用时。角色页**只点亮实测通过的能力**：领取任务（`task_claim`）、查看任务（`task_show`）、看不到别的项目（可见范围）、交结果（`raindown_report`）；`task_list`、`kb_search`、`kb_get`、`task_create` 标"试单未覆盖"，不点亮。
+
+**试单怎么结束**：角色在试单主任务上交结果单时，中枢在**同一批**里紧跟着写两条 `task.trial_finished`（写入者 `hub`）——主任务一条、诱饵一条，载荷 `{ run_id, part, passed }`，`passed` 是把这份结果单算进去之后 `trialResult` 的结论。效果：
+- 主任务：通过 → `verifying → done`；没通过（暗号错、错误码错、或之前缺了"被拒一条越界的"）→ `verifying → cancelled`。有效领取结束（`end_reason: 'trial_finished'`），结果单状态记为 `trial_closed`（不是签收，任务页写"试单自动结束，不需要验收"）。
+- 诱饵：`queued → cancelled`。
+- 结束后这个角色的 `task_list`（含"我持有的"）里不再有它；领取已结束，不留一条一直有效的领取。
+
+不破坏"只有负责人能签收"：`task.trial_finished` 不是签收，不写签收人，不算"本人确认"；账本里只有它能让交付任务不经签收进入 `done`，且只对 `trial` 主任务。**账本校验**（store 在事务内）：写入者是 `hub`；任务合同带 `trial` 且 `run_id` 一致；主任务那条必须紧跟在同一批的 `task.submitted` 之后、任务此刻为 `verifying`；`passed` 必须等于 store 用同一个纯函数 `trialResult`（只读这次试单两张任务上的事件与合同里的暗号）重算的结果；诱饵那条必须与主任务那条在同一批、诱饵此刻为 `queued`。重放时同样重算，结果一致。
+
+没走完的试单（没交结果单）照旧：同一角色再跑一次试单时，同一批里取消之前没结束的两张。
 
 **会不会混进正常看板和历史**：看板不显示试单（取数时排除 `trial`）；使用者的任务列表缺省不列（`task list --trial` 才列）；收件箱照常（试单里 agent 提问，使用者照样要回答）；账本里如实保留（是一次真实的接入记录）。
 
-不加会坏什么：不加标记，试单任务会出现在看板"等你"一列且永远不签；不用真实任务，试单验不到真实的领取、可见范围和交结果路径；不加诱饵，"被拒一条越界的"只能用一个不存在的编号，验不到可见范围判定本身。
+不加会坏什么：不加标记，试单任务会出现在看板"等你"一列；不自动结束，试单会永远停在等验收、留一条一直有效的领取，并一直出现在这个角色"我持有的"列表里；不用真实任务，试单验不到真实的领取、可见范围和交结果路径；不加诱饵，"被拒一条越界的"只能用一个不存在的编号，验不到可见范围判定本身。
 
 ### D14 接入向导与配置生成
 
@@ -357,12 +380,13 @@ PRD §3：普通接单的角色只有 6 个工具，领到的任务说明不超�
 | `task.returned`、`task.unblocked`、`task.blocked`（改投影） | 不变 | 不变 | 不变 | 截止时间暂停与顺延 |
 | `task.handed_off`（新） | 见 D11 | `user` | 见 D11 | 结束旧领取、作废结果单、新领取、清卡住 |
 | `task.claim_expired`（新） | `claim_id`、`due_at` | `hub` | `running → blocked(claim_expired)` | 结束领取 `expired` |
+| `task.trial_finished`（新） | `run_id`、`part`、`passed` | `hub` | 主任务 `verifying → done`（通过）或 `→ cancelled`（未通过）；诱饵 `queued → cancelled` | 结束领取 `trial_finished`；结果单 `trial_closed` |
 | `task.trial_observed`（新） | `run_id`、`step: 'read_allowed' | 'read_denied'`、`credential_id` | `hub` | 不变 | 无（试单结果直接读事件） |
 | `task.created`（改校验） | 交付合同加 `assignee?`、`trial?` | 建任务的人 | 不变 | `tasks` 加列 `trial_run`、`assignee`（看板与列表筛选用） |
 
-交付任务允许的事件集合加上三个新事件；托管任务对它们一律 `wrong_task_kind`。`TASK_TRANSITIONS` 不需要新边（`blocked → running/queued`、`verifying → queued`、`queued → running`、`running → blocked` 都已在表里），**按事件约束**：`verifying → running` 允许 `task.returned` 与 `task.handed_off`；`verifying → queued`、`running → queued`、`blocked → queued` 对交付任务只允许 `task.handed_off`（与托管任务的现有边共存，按种类核）。七个状态不变。卡住原因加 `claim_expired`（只给交付任务、只由 `task.claim_expired` 产生）。
+交付任务允许的事件集合加上四个新事件；托管任务对它们一律 `wrong_task_kind`。`TASK_TRANSITIONS` 不需要新边（`blocked → running/queued`、`verifying → queued`、`queued → running`、`running → blocked` 都已在表里），**按事件约束**：`verifying → running` 允许 `task.returned` 与 `task.handed_off`；`verifying → queued`、`running → queued`、`blocked → queued` 对交付任务只允许 `task.handed_off`（与托管任务的现有边共存，按种类核）；交付任务的 `verifying → done` 只允许 `task.accepted` 与（只对试单主任务的）`task.trial_finished`，`verifying → cancelled`、`queued → cancelled` 允许 `task.cancelled` 与（只对试单的）`task.trial_finished`。七个状态不变。卡住原因加 `claim_expired`（只给交付任务、只由 `task.claim_expired` 产生）。
 
-**列**：`task_claims` 加 `assigned_by TEXT`、`paused_at TEXT`，`credential_json` 允许为空，`end_reason` 加 `expired`、`handed_off`；`task_submissions` 加 `credential_json TEXT NOT NULL`、`on_behalf_of TEXT`；`tasks` 加 `assignee TEXT`、`trial_run TEXT`。不做迁移（不兼容旧账本，使用者已确认）。`ledger-property` 的"增量 == 重建"生成器加入新事件。
+**列**：`task_claims` 加 `assigned_by TEXT`、`paused_at TEXT`，`credential_json` 允许为空，`end_reason` 加 `expired`、`handed_off`、`trial_finished`；`task_submissions` 状态加 `void`、`trial_closed`，加 `credential_json TEXT NOT NULL`、`on_behalf_of TEXT`；`tasks` 加 `assignee TEXT`、`trial_run TEXT`。不做迁移（不兼容旧账本，使用者已确认）。`ledger-property` 的"增量 == 重建"生成器加入新事件。
 
 **自由文本**：`task.handed_off.note` 登记进 `hub/src/ledger/scrub.ts` 的自由文本字段与长度表（按码点 2000）。
 
@@ -377,6 +401,7 @@ PRD §3：普通接单的角色只有 6 个工具，领到的任务说明不超�
 ### D19 演示环境与文档
 
 - `bun run demo init` 多建一个项目 `ws/demo-other`（含一张交付任务的建法写在文档里，不预置任务），用来演示跨项目被拒。
+- 演示目录的 `config/hub.yaml` 已由 `demo init` 写入演示端口（`scripts/demo.ts` 的 `writeIfMissing(paths.hubConfig, …)`，`demo start` 也以它为准），角色会话按 D7 只从这里取中枢地址即可连上演示中枢，不需要改 D7 或演示脚本。
 - `bun run demo env` 改为输出数据目录、端口和"到角色页接入"的说明及 `raindown mcp --role <标识>` 的形式；不再给 `--actor` 的启动命令。
 - `docs/demo.md` 加"当场演示"一节，逐条照 proposal 的六条走：两种工具接入与试单、换手、抢单、超时转人、四种反例、谁处理谁代交谁签收。
 - `docs/roles.md`（新）：写给使用者的角色、凭据、接入、换手、到期说明；§11.2 的边界。
