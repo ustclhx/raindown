@@ -14,7 +14,7 @@
 - **THEN** 输出列出两条领取记录，没有派工，`attempt` 不因领取增加
 
 ### Requirement: 重试
-系统 SHALL 提供 `task_retry` 操作。托管任务：只有 `blocked`（原因为 `crashed`、`node_lost`、`workdir_missing`、`other`）或 `failed` 的任务可以重试；重试结束当前派工并新建派工，沿用原任务的工作目录、分支与 PR；用户总可以重试，supervisor 只能重试本 workspace 中由它的唤醒链派生的任务。交付任务：只有 `failed` 的可以重试，只有使用者本人可以重试；重试让任务回到 `queued`，不产生派工，需要重新领取。
+系统 SHALL 提供 `task_retry` 操作。托管任务：只有 `blocked`（原因为 `crashed`、`node_lost`、`workdir_missing`、`other`）或 `failed` 的任务可以重试；重试结束当前派工并新建派工，沿用原任务的工作目录、分支与 PR；满足原重试条件时用户总可以重试，supervisor 只能重试本 workspace 中由它的唤醒链派生的任务。交付任务：只有 `failed` 的可以重试，只有使用者本人可以重试；重试让任务回到 `queued`，不产生派工，需要重新领取。
 
 #### Scenario: 重跑崩溃的审查
 - **WHEN** 审查任务因执行器崩溃处于 `blocked(crashed)`，supervisor 调用 `task_retry`

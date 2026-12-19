@@ -6,7 +6,7 @@
 
 - 任务合同强制写角色和执行器（`packages/core/src/ledger/task.ts` 的 `taskContract`），任务只能由节点按能力领走、由执行器跑完；没有"人来领、人来交"的任务。
 - 交结果只认派工令牌、交付物只能是网址，状态靠节点在续约时推进（`packages/hub/src/worker-report/routes.ts`）；没有"交什么才算数"的事先约定，缺项也无从判断。
-- 结束只有执行器写的 `task.done`，没有"谁签收、是不是本人确认"的记录。
+- 已有完成事件记录托管执行结果，缺少交付签收人和本人确认。
 - "在等谁"的推导建立在派工、卡住和上报上（`packages/core/src/ledger/stage.ts`），一张没人领的任务分不出"待领"。
 - 网页只有收件箱一页（`packages/hub/src/ui/`），没有看板和任务页。
 
@@ -25,8 +25,8 @@
 - **看板**：新增阶段"待领"；按等你、待领、进行中、完成分列。
 - **最小网页**：看板、新建任务、任务页、按约定生成的交结果表单、签收与退回。沿用现有登录、Host、Origin 检查。
 - **"只给本人"的标记**：带标记的操作不生成 MCP 工具。除签收、退回外，现有的回复卡住任务、取消 PR 订阅、接受与拒绝修改提案、转移资源一并标上（处理收件箱条目按动作授权，不整项标）。
-- **策略识别**：新命令和新工具识别为受保护动作。
-- **旧账本**：检测到旧版本建的账本时拒绝启动并提示换新数据目录，不迁移、不删除。
+- **策略识别**：新命令和新工具识别为受保护动作；改名后，旧名 `tool:mcp__flow__task_create` 上的人工限制对托管新工具继续生效。
+- **旧账本**：启动时先用只读连接检测，检测到旧版本建的账本时拒绝启动并提示换新数据目录，不迁移、不删除，旧库文件一个字节都不改。
 
 ## 不做
 
@@ -63,7 +63,7 @@
 
 ## Impact
 
-- 代码：`packages/core/src/ledger/`（合同、事件、上报解析器、领取与结果单、阶段）、新目录 `packages/core/src/deliverables/`、`packages/core/src/ops/`（改名、新操作、`userOnly`）、`packages/core/src/policy/actions.ts`、`packages/core/src/role-templates.ts`、`packages/core/src/init.ts`；`packages/hub/src/ledger/`、新目录 `packages/hub/src/delivery/`、`packages/hub/src/worker-report/routes.ts`、`packages/hub/src/nodes/service.ts`、`packages/hub/src/inbox/`、`packages/hub/src/supervisor/`（只限制到托管任务）、`packages/hub/src/policy/service.ts`、`packages/hub/src/ui/`、`packages/hub/src/server/run.ts`；`packages/mcp/src/server.ts`；`packages/node/src/`（合同参数收窄、工具许可名单）；`packages/cli` 的 `doctor`。
+- 代码：`packages/core/src/ledger/`（合同、事件、上报解析器、领取与结果单、阶段）、新目录 `packages/core/src/deliverables/`、`packages/core/src/ops/`（改名、新操作、`userOnly`）、`packages/core/src/policy/{actions,decide}.ts`、`packages/core/src/sqlite.ts`（只读探测）、`packages/core/src/role-templates.ts`、`packages/core/src/init.ts`；`packages/hub/src/ledger/`、新目录 `packages/hub/src/delivery/`、`packages/hub/src/worker-report/routes.ts`、`packages/hub/src/nodes/service.ts`、`packages/hub/src/inbox/`、`packages/hub/src/supervisor/`（只限制到托管任务）、`packages/hub/src/policy/service.ts`、`packages/hub/src/ui/`、`packages/hub/src/server/{run,start}.ts`；`packages/mcp/src/server.ts`；`packages/node/src/`（合同参数收窄、工具许可名单）；`packages/cli` 的 `doctor`。
 - 合同拆分让 31 个源码文件、18 个测试文件里读托管专有字段的代码需要收窄；改名涉及 15 个源码文件、15 个测试文件。
 - 文档：新增 `docs/delivery-tasks.md`；改名同步 `docs/hub-auth.md`、`docs/executors.md`、`docs/secrets.md`、`docs/supervisor.md`。
 - `schemas/`：新增事件、约定、操作的 JSON Schema。

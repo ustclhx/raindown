@@ -34,16 +34,19 @@
 ## ADDED Requirements
 
 ### Requirement: 只给使用者本人的操作
-操作定义 SHALL 能标明"只给使用者本人"。带此标明的操作 MUST NOT 出现在任何 MCP 会话（未绑定、唤醒绑定、任务绑定）的工具列表中，按名字调用返回 `unknown_tool`；经命令行调用时只接受使用者本人（`actor=user`，经 CLI），否则返回 `user_only`；有中枢接口的，接口对非使用者本人的身份返回 403 `user_only`。下列七个操作 MUST 带此标明：签收（`task_accept`）、退回（`task_return`）、回复卡住的任务（`task_reply`）、取消 PR 订阅（`task_unsubscribe`）、接受与拒绝修改提案（`kb_proposals_accept`、`kb_proposals_reject`）、转移资源（`resource_transfer`）。处理收件箱条目（`inbox_act`）按动作授权，不带此标明：他人仍不能替使用者做决定，但可以忽略自己发起的条目，supervisor 可以撤回本项目的提问。
+操作定义 SHALL 能标明"只给使用者本人"。三类 MCP 会话（未绑定、唤醒绑定、派工绑定）都 MUST NOT 列出且不能按名调用带此标明的操作，直接调用返回 `unknown_tool`；经命令行调用时只接受使用者本人（`actor=user`，经 CLI），否则返回 `user_only`；有中枢接口的，接口对非使用者本人的身份返回 403 `user_only`。下列七个操作 MUST 带此标明：签收（`task_accept`）、退回（`task_return`）、回复卡住的任务（`task_reply`）、取消 PR 订阅（`task_unsubscribe`）、接受与拒绝修改提案（`kb_proposals_accept`、`kb_proposals_reject`）、转移资源（`resource_transfer`）。
 
 #### Scenario: MCP 会话看不到本人专用操作
 - **WHEN** 分别以未绑定、唤醒绑定、任务绑定三种方式启动的 MCP 会话列出工具，并按名字调用 `task_accept`
-- **THEN** 三种会话的列表中都没有上面列出的七个操作，按名字调用都返回 `unknown_tool`；`inbox_act` 仍在列表中
-
-#### Scenario: 收件箱按动作授权
-- **WHEN** 以 `claude` 身份调用 `inbox_act` 批准别人的条目，再忽略自己发起的条目
-- **THEN** 前者返回 `user_only` 且不产生事件，后者成功
+- **THEN** 三类会话都不列出且不能按名调用本人专用操作。未绑定和普通唤醒仍列出 inbox_act，派工绑定仍不列出，直接调用返回 unknown_tool。reply 唤醒仍受写操作限制。
 
 #### Scenario: 命令行由本人调用
 - **WHEN** 两张条件相同的交付任务，一张由使用者在命令行执行 `raindown task accept <id> --submission-id <sid>`，另一张在网页上签收
 - **THEN** 两张任务都签收成功，记录的决定人与"本人确认"一致
+
+### Requirement: 收件箱条目按动作授权
+处理收件箱条目（`inbox_act`）SHALL 按动作授权，不带"只给使用者本人"的标明：他人仍不能替使用者做决定，但可以忽略自己发起的条目，非 reply 唤醒的 supervisor 可以撤回本项目的提问。未绑定和普通唤醒会话仍列出 `inbox_act`，派工绑定仍不列出；reply 唤醒仍受写操作限制。
+
+#### Scenario: 收件箱按动作授权
+- **WHEN** 以 `claude` 身份调用 `inbox_act` 批准别人的条目，再忽略自己发起的条目
+- **THEN** 前者返回 `user_only` 且不产生事件，后者成功

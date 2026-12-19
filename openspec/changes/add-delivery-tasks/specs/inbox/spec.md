@@ -1,5 +1,19 @@
 # Spec Delta
 
+## MODIFIED Requirements
+
+### Requirement: 条目标明来源与阶段
+来自任务卡住的条目 SHALL 显示卡住的来源与任务当前阶段：托管任务的来源为 `basis`（worker 上报或推断），交付任务的来源为"领取人上报"；推断出的提问 MUST 标明"由终端推断"，提醒用户核对原始输出。结构化提问的选项 SHALL 作为条目的回复选项给出，Telegram 上以按钮呈现。
+
+#### Scenario: 结构化提问推到手机
+- **WHEN** worker 上报带 A、B 两个选项的提问且转给用户
+- **THEN** Telegram 消息带 A、B 两个按钮，点按即回复对应选项
+
+
+#### Scenario: 交付任务的提问推到手机
+- **WHEN** 交付任务的领取人上报带 A、B 两个选项的提问
+- **THEN** 条目来源显示"领取人上报"与阶段"等人回答"，Telegram 消息带 A、B 两个按钮
+
 ## ADDED Requirements
 
 ### Requirement: 交付任务的条目

@@ -38,11 +38,11 @@
 - **THEN** 判定为 `draft-approve`，交给用户
 
 ### Requirement: 项目改名期间的策略兼容
-加载策略 SHALL 将 `tool:mcp__flow__<操作>` 规范化为 `tool:mcp__raindown__<操作>`，将 `flow.admin` 规范化为 `raindown.admin`；保留规则档位和原始索引，并在 hub status 与 doctor 中报告迁移 warning，不作为无效规则排除。受保护命令识别 SHALL 将 raindown 与 flow 两个可执行前缀视为同一动作；新旧 home 的配置路径同样受保护。
+加载策略 SHALL 将 `tool:mcp__flow__<操作>` 规范化为 `tool:mcp__raindown__<操作>`，将 `flow.admin` 规范化为 `raindown.admin`；保留规则档位和原始索引，并在 hub status 与 doctor 中报告迁移 warning，不作为无效规则排除。带旧名标记的非自动规则匹配改名后的托管工具 `task_create_managed` 时，SHALL 亦按改名前的工具名 `task_create` 检查限制并保守合并；这不授予自动权限、不注册工具别名、不改写用户配置。受保护命令识别 SHALL 将 raindown 与 flow 两个可执行前缀视为同一动作；新旧 home 的配置路径同样受保护。
 
 #### Scenario: 旧 MCP 限制继续生效
-- **WHEN** 旧工具名规则要求人工处理 task_create，分别调用新 `mcp__raindown__task_create` 与 `mcp__raindown__task_create_managed`
-- **THEN** 两次都不会被自动放行（前者由归一后的旧规则拦住，后者是受保护的 `task.create`），并报告旧名迁移 warning
+- **WHEN** dev 角色有一条 `tool:mcp__flow__task_create` 的 notify 规则，同角色另有 `task.create` 的精确 auto 规则，dev 角色分别调用 `mcp__raindown__task_create_managed` 与 `mcp__raindown__task_create`
+- **THEN** 两次都判为 notify、不自动放行（与改名前相同），规则索引不变，并报告旧名迁移 warning；只有 `task.create` 精确 auto 规则、没有旧名规则时，`task_create_managed` 仍可自动放行
 
 #### Scenario: 别名不能绕过受保护动作
 - **WHEN** 执行 `raindown secrets get` 或 `flow secrets get`，或两种前缀的 hub 管理命令
@@ -55,7 +55,7 @@
 
 #### Scenario: 通配 MCP 规则不能放行领取
 - **WHEN** 只有一条 `scope: dev action: tool:mcp__* level: auto` 规则，dev 角色的 Claude 调用 `mcp__raindown__task_claim`
-- **THEN** 判定为 `draft-approve`，交给用户
+- **THEN** 判定为 user，交给用户，不自动放行
 
 ### Requirement: 受保护动作的命令与路径识别
 经 Bash 调用 raindown CLI 完成同样的操作时 MUST 识别为同样的动作，raindown 的管理命令（hub、policy、daemon 等）识别为受保护的 `raindown.admin`；命令直接访问中枢端口时 MUST 按无法确定处理。
@@ -64,5 +64,5 @@
 
 #### Scenario: 经命令行签收
 - **WHEN** 只有一条 `scope: * action: tool:Bash level: auto` 规则，任务请求执行 `raindown task accept t-1 --submission-id s-1`
-- **THEN** 请求被识别为受保护的 `delivery.decide`，交给用户
+- **THEN** 请求被识别为受保护的 `delivery.decide`，判定不是自动档位，交给用户
 

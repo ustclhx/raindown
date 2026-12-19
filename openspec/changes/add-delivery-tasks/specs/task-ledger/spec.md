@@ -87,21 +87,21 @@
 ## ADDED Requirements
 
 ### Requirement: 托管任务的条件转换
-以下托管任务的转换 SHALL 只由指定事件触发：`queued → blocked` 仅由中枢写入，用于 `isolation: required` 的任务没有可用的已隔离节点（`blocked(other)`，消息以 `isolation_unavailable：` 开头，不带租约）；`running | verifying → queued` 仅当允许重试的任务租约过期、且未超过最大尝试次数时；`blocked → done` 仅依据本任务已存在的 PR 判定完成；`failed → queued` 由手动重试或名单内用户的 PR 评论恢复；`done → queued` 仅由名单内用户的 PR 评论恢复。
+以下托管任务的转换 SHALL 只由指定事件触发：`queued → blocked` 仅由中枢写入，用于 `isolation: required` 的任务没有可用的已隔离节点（`blocked(other)`，消息以 `isolation_unavailable：` 开头，不带租约）；`running | verifying → queued` 仅当允许重试的任务租约过期、且未超过最大尝试次数时；`blocked → done` 仅依据本任务已存在的 PR 判定完成；`failed → queued` 由手动重试或 PR 评论恢复；`done → queued` 仅由 PR 评论恢复。PR 评论恢复要求有可恢复订阅、属于可直通人类评论且授权与资格复核通过；关闭了主管、角色被撤权、已有合并任务等情况不恢复。托管任务允许 `verifying → failed`。
 
 #### Scenario: 已完成任务被评论恢复
-- **WHEN** 名单内用户在一个 `done` 托管任务开出的 PR 上评论
-- **THEN** 任务以 `task.requeued(input)` 回到 `queued`；用 `manual` 原因写入则被拒绝
+- **WHEN** 一个 `done` 托管任务有可恢复的 PR 订阅，名单内用户在它开出的 PR 上发了可直通的人类评论，授权与资格复核通过
+- **THEN** 任务以 `task.requeued(input)` 回到 `queued`；用 `manual` 原因写入则被拒绝；同一评论在已有合并任务或角色已撤权时不恢复
 
 ### Requirement: 交付任务的状态转换
 交付任务 SHALL 只按以下事件转换：领取 `queued → running`；提交结果单 `running → verifying`；签收 `verifying → done`；退回 `verifying → running`；提问或报卡住 `running → blocked`；回答 `blocked → running`；报失败 `running → failed`；取消 任何非终态 `→ cancelled`；手动重试 `failed → queued`。`verifying → running` MUST 只能由退回触发。
 
 #### Scenario: 等验收时报失败
 - **WHEN** 交付任务处于 `verifying`，写入 `task.failed`
-- **THEN** 写入被拒绝，任务保持 `verifying`
+- **THEN** 写入被拒绝，任务保持 `verifying`；托管任务在 `verifying` 写入 `task.failed` 照常成功
 
 ### Requirement: 事件只作用于对应种类的任务
-对已存在的任务，系统 SHALL 先核对事件是否适用于该任务的种类，再判断状态转换。托管任务专用的事件（派工、租约、节点上报与续约、带回复重排、请求取消、分支上报、策略变化通知、PR 订阅与输入、委托与代答等）作用于交付任务，或交付任务专用的事件（领取、提交、检查、签收、退回）作用于托管任务时，MUST 被拒绝，错误码为 `wrong_task_kind`，不写入事件。
+对已存在的任务，系统 SHALL 先核对作用域为任务的事件是否适用于该任务的种类，再判断状态转换；作用域不是任务的事件（例如收件箱条目的开启与关闭）即使带任务编号也不受此限。托管任务专用的事件（派工、租约、节点上报与续约、带回复重排、请求取消、分支上报、策略变化通知、PR 订阅与输入、委托与代答等）作用于交付任务，或交付任务专用的事件（领取、提交、检查、签收、退回）作用于托管任务时，MUST 被拒绝，错误码为 `wrong_task_kind`，不写入事件。
 
 #### Scenario: 交付任务不能被派工
 - **WHEN** 分别对一张 `queued` 的交付任务写入 `task.started` 与 `lease.granted`
@@ -111,8 +111,12 @@
 - **WHEN** 对一张 `verifying` 的托管任务写入 `task.returned`
 - **THEN** 写入被拒绝，错误码为 `wrong_task_kind`
 
+#### Scenario: 交付任务的收件箱条目照常开关
+- **WHEN** 交付任务提问后被回答，收件箱写入带该任务编号的 `inbox.item_created` 与 `inbox.item_closed`，之后重建投影
+- **THEN** 两条事件都写入成功，条目先开后关，重建成功且结果一致
+
 ### Requirement: 交付任务必须有领取
-处于 `running`、`verifying`、`blocked` 的交付任务 MUST 有且只有一条有效领取；会使交付任务处于这些状态却没有有效领取的事件 MUST 被拒绝。领取、提交与签收事件的写入者 MUST 与记录的领取人、提交人、负责人一致。一批事件中任何一条不合法时，整批 MUST 回滚。托管任务的持有规则不变：只有解除卡住回到运行时要求活动租约。
+处于 `running`、`verifying`、`blocked` 的交付任务 MUST 有且只有一条有效领取；会使交付任务处于这些状态却没有有效领取的事件 MUST 被拒绝。交付任务的负责人、领取人与凭据本版本只能是使用者本人；领取、交结果、提问、报卡住、报失败事件的写入者 MUST 是当前有效领取的领取人，签收与退回的写入者 MUST 是负责人，回复、取消与手动重试的写入者 MUST 是使用者本人，按这些固定值核对，不只比对事件里自报的字段。检查结果 MUST 与固定约定的检查逐条对应。一批事件中任何一条不合法时，整批 MUST 回滚。托管任务的持有规则不变：只有解除卡住回到运行时要求活动租约。
 
 #### Scenario: 没有领取的交付任务不能解除卡住
 - **WHEN** 测试夹具让一张 `blocked` 交付任务的领取失效，此时写入 `task.unblocked`
@@ -120,7 +124,7 @@
 
 #### Scenario: 冒名提交整批回滚
 - **WHEN** 一批事件先写合法的 `task.claimed`，再写一条写入者不是领取人的 `task.submitted`
-- **THEN** 整批被拒绝，任务仍为 `queued`，账本没有新增事件
+- **THEN** 整批被拒绝，任务仍为 `queued`，账本没有新增事件；领取人与自报的 `claimant` 都写成 `claude`、或检查结果为空或与约定不对应时，同样整批回滚
 
 ### Requirement: 两种任务混合重放
 账本中同时有托管任务与交付任务的事件时，从事件重建得到的全部投影（含领取记录与结果单）MUST 与增量维护的结果一致。
@@ -130,8 +134,8 @@
 - **THEN** 两张任务的状态、时间戳、领取记录、结果单、检查结果与签收记录与重建前完全一致
 
 ### Requirement: 旧账本拒绝启动
-中枢打开账本、写入任何内容之前 SHALL 识别本版本之前建的账本；识别到时 MUST 拒绝启动，错误码为 `ledger_incompatible`，提示换一个新的数据目录，且 MUST NOT 删除或改写已有数据。
+中枢 SHALL 在取得单实例锁后、初始化令牌和用默认方式打开数据库之前，以只读、不创建、不切换日志模式的连接识别本版本之前建的账本；识别到时 MUST 拒绝启动并释放锁，错误码为 `ledger_incompatible`，提示换一个新的数据目录，且 MUST NOT 删除或改写已有数据（旧库文件逐字节不变）。直接打开账本也 MUST 经过同一检查；数据目录里还没有账本时照常新建，`raindown doctor` 不为检查而建库。
 
 #### Scenario: 用旧数据目录启动
-- **WHEN** 用本版本的中枢打开一个旧版本建的数据目录
-- **THEN** 中枢退出并提示换新的数据目录，账本文件内容不变
+- **WHEN** 用本版本的中枢打开一个旧版本建的数据目录（`tasks` 表缺 `kind` 列，或列已存在但历史 `task.created` 的合同没有 `kind`）
+- **THEN** 中枢退出并提示换新的数据目录，账本文件逐字节不变；空目录与本版本数据目录的正常重启不受影响
