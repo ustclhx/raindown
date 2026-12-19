@@ -105,14 +105,20 @@ test.each([undefined, { workspace: 'ws/demo', task: 'wake-a', replyOnly: true }]
       ...(binding ? { binding } : {}),
     })
     try {
-      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(
+      const names = (await client.listTools()).tools.map((tool) => tool.name)
+      // 只给本人的操作在任何会话都不列出（D12）；inbox_act 按动作授权，照常列出。
+      expect(names).toEqual(
         operations
           .filter(
             (op) =>
-              op.name !== 'raindown_report' && (op.name !== 'event_get' || binding !== undefined),
+              !op.userOnly &&
+              op.name !== 'raindown_report' &&
+              (op.name !== 'event_get' || binding !== undefined),
           )
           .map((op) => op.name),
       )
+      expect(names).toContain('inbox_act')
+      expect(names).not.toContain('task_reply')
       if (!binding)
         expect(await callJson(client, 'event_get', { seq: 1 })).toMatchObject({
           isError: true,

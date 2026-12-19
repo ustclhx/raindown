@@ -29,7 +29,7 @@ describe('raindown mcp（真实进程）', () => {
       const { tools } = await client.listTools()
       expect(tools.map((t) => t.name)).toEqual(
         operations
-          .filter((op) => !['raindown_report', 'event_get'].includes(op.name))
+          .filter((op) => !op.userOnly && !['raindown_report', 'event_get'].includes(op.name))
           .map((op) => op.name),
       )
       const res = await client.callTool({ name: 'kb_journal', arguments: { text: 'stdio 日志' } })

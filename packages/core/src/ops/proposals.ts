@@ -9,7 +9,7 @@ import {
   type ProposeInput,
   rejectProposals,
 } from '../proposals/index.ts'
-import { defineOperation } from './operation.ts'
+import { defineOperation, requireUser } from './operation.ts'
 
 export const kbProposeOp = defineOperation({
   name: 'kb_propose',
@@ -83,7 +83,12 @@ export const kbProposalsAcceptOp = defineOperation({
   summary: '用户接受提案，逐个检测冲突并合入',
   input: z.object(selectionShape),
   positional: ['ids'],
-  run: (input: ProposalSelection, ctx) => acceptProposals(ctx.home, input, { actor: ctx.actor }),
+  userOnly: true,
+  run: async (input: ProposalSelection, ctx) => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    return acceptProposals(ctx.home, input, { actor: ctx.actor })
+  },
 })
 
 export const kbProposalsRejectOp = defineOperation({
@@ -92,6 +97,10 @@ export const kbProposalsRejectOp = defineOperation({
   summary: '用户拒绝提案并归档理由',
   input: z.object({ ...selectionShape, reason: z.string().optional().describe('拒绝理由') }),
   positional: ['ids'],
-  run: (input: ProposalSelection & { reason?: string | undefined }, ctx) =>
-    rejectProposals(ctx.home, input, { actor: ctx.actor }),
+  userOnly: true,
+  run: async (input: ProposalSelection & { reason?: string | undefined }, ctx) => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    return rejectProposals(ctx.home, input, { actor: ctx.actor })
+  },
 })

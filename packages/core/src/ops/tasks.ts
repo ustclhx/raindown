@@ -17,9 +17,8 @@ import { TASK_STAGE_LABELS } from '../ledger/stage.ts'
 import { RETRYABLE_BLOCKED_REASONS, type TaskView } from '../ledger/task.ts'
 import { fail, ok } from '../result.ts'
 import { loadRoles } from '../roles.ts'
-import { USER_ACTOR } from '../write/policy.ts'
 import { checkBoundWorkspace } from './binding.ts'
-import { defineOperation, type OpContext } from './operation.ts'
+import { defineOperation, type OpContext, requireUser } from './operation.ts'
 
 const client = (ctx: OpContext) => new HubClient(ctx)
 const taskSummary = (task: TaskView) =>
@@ -210,31 +209,16 @@ export const taskUnsubscribeOp = defineOperation({
     '取消任务对某个 PR 的订阅（只限用户本人经 CLI）；之后该 PR 的 CI、审查与评论不再送到该任务',
   input: unsubscribeTaskRequest.extend({ id: taskId }),
   positional: ['id', 'pr'],
+  userOnly: true,
   run: async (input: { id: string; pr: string }, ctx) => {
-    // 订阅决定 PR 上的请求能否到达任务：只允许人取消，AI harness 经 MCP 调用一律拒绝。
-    if (ctx.via !== 'cli' || ctx.actor !== USER_ACTOR) {
-      return fail(
-        'failure',
-        'user_only',
-        `只有用户本人（actor=user，经 CLI）可以取消 PR 订阅，当前为 ${ctx.actor}`,
-        { actor: ctx.actor },
-      )
-    }
+    // 订阅决定 PR 上的请求能否到达任务：只允许本人取消。
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
     return client(ctx).unsubscribeTask(input.id, { pr: input.pr })
   },
   human: ({ subscription, changed }) =>
     `${changed ? '已取消订阅' : '订阅原本就已结束'}：\n${describeSubscription(subscription)}`,
 })
-
-const userOnly = (actor: string) =>
-  fail(
-    'failure',
-    'user_only',
-    `只有用户本人（actor=user，经 CLI）可以回复卡住的任务，当前为 ${actor}`,
-    {
-      actor,
-    },
-  )
 
 export const taskReplyOp = defineOperation({
   name: 'task_reply',
@@ -242,11 +226,11 @@ export const taskReplyOp = defineOperation({
   summary: '回复卡住的任务：文字、--approve 或 --deny（可附理由）',
   input: taskReplyInput,
   positional: ['id', 'text'],
+  userOnly: true,
   run: async (input: TaskReplyInput, ctx) => {
-    // 防止 AI 自批：回复与审批只允许人（actor=user，经 CLI）。MCP 的调用方一定是 AI harness，
-    // worker 可能借此批准自己的授权请求，所以一律拒绝。supervisor 代为答复留到变更 ④ 再放开
-    // （届时由策略引擎决定哪些请求可以由 supervisor 答复）。中枢 /v1/tasks/:id/reply 同样校验 actor。
-    if (ctx.via !== 'cli' || ctx.actor !== USER_ACTOR) return userOnly(ctx.actor)
+    // 防止 AI 自批：回复与审批只给本人；中枢 /v1/tasks/:id/reply 同样校验身份。
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
     return client(ctx).replyTask(input.id, replyRequestOf(input))
   },
   human: ({ task, reply, requeued }) =>

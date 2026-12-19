@@ -106,8 +106,9 @@ core 不访问文件系统或解析符号链接；节点在预检前对每个路
 raindown MCP 工具（`mcp__raindown__<操作名>`）中会扩大权限或替用户做决定的操作额外识别为具体
 动作（`RAINDOWN_TOOL_ACTIONS`）：`task_create_managed` → `task.create`、`task_cancel` → `task.cancel`、`task_retry` → `task.retry`、
 `task_reply` → `task.reply`、`task_respond` → `task.respond`、`kb_proposals_accept` / `kb_proposals_reject` → `proposal.decide`、
-`resource_transfer` → `resource.transfer`。Bash 调 raindown CLI 时识别为同样的动作
-（`raindown task create|cancel|retry|reply|respond`、`raindown kb proposals accept|reject`、`raindown resource transfer`）；
+`resource_transfer` → `resource.transfer`；交付任务的 `task_create` → `delivery.create`、`task_claim` → `delivery.claim`、
+`task_accept` / `task_return` → `delivery.decide`。Bash 调 raindown CLI 时识别为同样的动作
+（`raindown task create|cancel|retry|reply|respond`、`raindown task new|claim|accept|return`、`raindown kb proposals accept|reject`、`raindown resource transfer`）；
 `raindown hub`、`raindown policy`、`raindown daemon`、`raindown mcp`、`raindown node`、`raindown init` 识别为
 `raindown.admin`，`raindown secrets` 识别为 `secrets`。raindown 可执行文件按 basename 识别
 （`/Users/x/.bun/bin/raindown`），`bunx|npx|pnpx raindown`、`bun x raindown`、`bun [run] <脚本>.ts`、

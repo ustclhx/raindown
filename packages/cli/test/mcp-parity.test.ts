@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { type Operation, operations } from '@raindown/core'
 import { toolInputSchema } from '@raindown/mcp'
 import { writeEntry } from '../../core/test/helpers.ts'
@@ -34,7 +34,7 @@ const SAMPLE_INPUTS: Record<string, Json> = {
   },
   // text / approve / deny 三选一，schema 采样器无法推断。
   task_reply: { id: 't-parity', text: '好的' },
-  // PR 链接带正则；MCP actor 不是 user，两端同为 user_only。
+  // PR 链接带正则；只给本人：命令行非本人 user_only，MCP 不提供。
   task_unsubscribe: { id: 't-parity', pr: 'https://github.com/acme/demo/pull/7' },
   kb_journal: { text: '一致性测试日志', workspace: 'ws/product-res' },
   // base_hash 是 sha256 十六进制，schema 采样器构造不出；MCP actor 不是 supervisor，两端同为 role_not_allowed。
@@ -55,6 +55,20 @@ const SAMPLE_INPUTS: Record<string, Json> = {
 }
 
 const ACTOR = 'parity-agent'
+
+/** 整个 home 的文件与内容，用来确认被拒绝的调用没有写入。 */
+function snapshot(root: string): Record<string, string> {
+  const files: Record<string, string> = {}
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name)
+      if (entry.isDirectory()) walk(path)
+      else files[relative(root, path)] = readFileSync(path, 'utf8')
+    }
+  }
+  walk(root)
+  return files
+}
 
 /** 由 JSON Schema 构造一个最小样例值：只填必填字段。 */
 function sample(schema: Json): unknown {
@@ -167,10 +181,12 @@ describe('CLI 与 MCP 结果一致', () => {
 
       const cliHome = await initTempHome('raindown-parity-cli-')
       process.env.RAINDOWN_HOME = cliHome
+      const cliBefore = snapshot(cliHome)
       const out = await runCli(toArgv(op, input), commands)
       const cliDoc = JSON.parse(out.stdout)
 
       const mcpHome = await initTempHome('raindown-parity-mcp-')
+      const mcpBefore = snapshot(mcpHome)
       const client = await connect({
         actor: ACTOR,
         home: mcpHome,
@@ -183,6 +199,16 @@ describe('CLI 与 MCP 结果一致', () => {
       })
       const { isError, doc: mcpDoc } = await callJson(client, op.name, input)
 
+      if (op.userOnly) {
+        // 只给本人的操作（D12）：MCP 不提供这个工具；命令行以非本人身份被拒，两端都不写入。
+        expect(cliDoc).toMatchObject({ ok: false, error: { code: 'user_only' } })
+        expect(out.exitCode).toBe(1)
+        expect(mcpDoc).toMatchObject({ ok: false, error: { code: 'unknown_tool' } })
+        expect(isError).toBe(true)
+        expect(snapshot(cliHome)).toEqual(cliBefore)
+        expect(snapshot(mcpHome)).toEqual(mcpBefore)
+        return
+      }
       expect(isError).toBe(!cliDoc.ok)
       expect(out.exitCode === 0).toBe(cliDoc.ok)
       expect(normalize(mcpDoc)).toEqual(normalize(cliDoc))
