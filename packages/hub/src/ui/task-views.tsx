@@ -6,8 +6,10 @@ import {
   CHECKERS,
   type CheckResult,
   type ClaimView,
+  DECISION_TEXT_MAX,
   type DeliverableFieldSpec,
   type DeliverableSpec,
+  type EvidenceKind,
   type NormalizedField,
   type ReportQuestion,
   type SubmissionView,
@@ -15,6 +17,7 @@ import {
   type TaskAttempt,
   type TaskStage,
   type TaskView,
+  USER_ACTOR,
 } from '@raindown/core'
 import type { Child, FC } from 'hono/jsx'
 import { BOARD_LAYOUTS, type BoardLayout, FIELD_PREFIX } from './forms.ts'
@@ -53,9 +56,7 @@ export interface PageError {
 const ErrorBanner: FC<{ error: PageError | null | undefined }> = ({ error }) =>
   error ? (
     <div class="page-error" role="alert" data-error-code={error.code}>
-      <p>
-        <code>{error.code}</code> {error.message}
-      </p>
+      <p>{error.message}</p>
       {error.problems.length > 0 ? (
         <ul>
           {error.problems.map((p) => (
@@ -63,8 +64,21 @@ const ErrorBanner: FC<{ error: PageError | null | undefined }> = ({ error }) =>
           ))}
         </ul>
       ) : null}
+      <p class="error-code">
+        错误码 <code>{error.code}</code>
+      </p>
     </div>
   ) : null
+
+/** 页面上显示的人：本人显示为"本人"，其他身份原样。 */
+export const personLabel = (actor: string): string => (actor === USER_ACTOR ? '本人' : actor)
+
+/** 证据线索的种类，只改显示，表单里的写法不变。 */
+const EVIDENCE_KIND_LABEL: Record<EvidenceKind, string> = {
+  url: '网页地址',
+  path: '文件路径',
+  commit: '提交记录',
+}
 
 const TopBar: FC<{ title: string; children?: Child }> = ({ title, children }) => (
   <header class="top">
@@ -251,6 +265,45 @@ export interface NewTaskModel {
   /** 每次渲染新生成的幂等键：重复提交同一张表单只建一张任务。 */
   key: string
   error?: PageError | null
+  /** 是提交被拒后的重渲染：原来选的项目或约定不在列表里时提示它现在不可用。 */
+  submitted?: boolean
+}
+
+/**
+ * 项目与约定的下拉框：原来的选择不在可选项里时，放一个选中、禁用的占位项，
+ * 浏览器不会默认改选第一项，必须重新选择；禁用的项不会被提交，服务端按缺字段拒绝。
+ */
+const Choice: FC<{
+  id: string
+  name: string
+  what: string
+  options: { value: string; label: string }[]
+  selected: string
+  submitted: boolean
+}> = ({ id, name, what, options, selected, submitted }) => {
+  const known = options.some((o) => o.value === selected)
+  return (
+    <>
+      <select id={id} name={name} required>
+        {known ? null : (
+          <option value="" selected disabled>
+            {submitted ? '请重新选择' : '请选择'}
+            {what}
+          </option>
+        )}
+        {options.map((o) => (
+          <option value={o.value} selected={known && o.value === selected}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      {!known && submitted && selected ? (
+        <p class="field-problems" role="alert" data-unavailable={name}>
+          原来选的{what}「{selected}」现在不可用，请重新选择
+        </p>
+      ) : null}
+    </>
+  )
 }
 
 export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
@@ -270,25 +323,30 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
           >
             <input type="hidden" name="_key" value={model.key} />
             <label for="nt-workspace">项目</label>
-            <select id="nt-workspace" name="workspace">
-              {model.workspaces.map((ws) => (
-                <option value={ws} selected={ws === v.workspace}>
-                  {ws}
-                </option>
-              ))}
-            </select>
+            <Choice
+              id="nt-workspace"
+              name="workspace"
+              what="项目"
+              options={model.workspaces.map((ws) => ({ value: ws, label: ws }))}
+              selected={v.workspace}
+              submitted={model.submitted === true}
+            />
             <label for="nt-goal">目标</label>
             <textarea id="nt-goal" name="goal" rows={4} maxlength={4000}>
               {v.goal}
             </textarea>
             <label for="nt-deliverable">交付约定</label>
-            <select id="nt-deliverable" name="deliverable">
-              {model.deliverables.map((d) => (
-                <option value={d.name} selected={d.name === v.deliverable}>
-                  {d.title}（{d.name} · 版本 {d.version}）
-                </option>
-              ))}
-            </select>
+            <Choice
+              id="nt-deliverable"
+              name="deliverable"
+              what="交付约定"
+              options={model.deliverables.map((d) => ({
+                value: d.name,
+                label: `${d.title}（${d.name} · 版本 ${d.version}）`,
+              }))}
+              selected={v.deliverable}
+              submitted={model.submitted === true}
+            />
             <label for="nt-context">上下文引用（一行一条，可不填）</label>
             <textarea id="nt-context" name="context" rows={3}>
               {v.context}
@@ -312,9 +370,20 @@ export interface SubmitFormModel {
   claim_id: string
   key: string
   summary: string
-  /** 按字段名保留的输入（证据为一行一条的文字）。 */
-  values: Record<string, string>
-  problems: { summary: string[]; fields: Record<string, string[]>; other: string[] }
+  /**
+   * 按字段名保留的输入（证据为一行一条的文字）。按字段名查的表一律用 Map：约定字段可以叫
+   * constructor 这类名字，普通对象会读到继承的属性。
+   */
+  values: Map<string, string>
+  problems: { summary: string[]; fields: Map<string, string[]>; other: string[] }
+}
+
+/** 签收、退回没通过时回填的文字与框旁的提示；只针对当时待验收的那份结果单。 */
+export interface DecisionDraft {
+  kind: 'accept' | 'return'
+  submission_id: string
+  text: string
+  problem: string | null
 }
 
 export interface BlockedInfo {
@@ -337,6 +406,8 @@ export interface TaskPageModel {
   submit: SubmitFormModel | null
   /** 当前待验收的结果单（签收、退回针对它）。 */
   pending: string | null
+  /** 签收或退回失败后回填的文字（同一份待验收单才有）。 */
+  decision: DecisionDraft | null
   error?: PageError | null
   now: number
 }
@@ -375,7 +446,7 @@ const FieldValue: FC<{ field: NormalizedField }> = ({ field }) => {
         <ul class="evidence">
           {field.refs.map((r) => (
             <li>
-              {r.kind}：{r.ref}
+              {EVIDENCE_KIND_LABEL[r.kind]}：{r.ref}
             </li>
           ))}
         </ul>
@@ -413,7 +484,7 @@ const Submission: FC<{ sub: SubmissionView; spec: DeliverableSpec; now: number }
         结果单 <code>{sub.submission_id}</code> · {SUBMISSION_STATE_LABEL[sub.state]}
       </h3>
       <p class="meta">
-        交付人 <span class="who">{sub.submitted_by}</span> ·{' '}
+        交付人 <span class="who">{personLabel(sub.submitted_by)}</span> ·{' '}
         <Time iso={sub.submitted_at} now={now} />
       </p>
       <p class="summary">{sub.summary}</p>
@@ -436,14 +507,15 @@ const Submission: FC<{ sub: SubmissionView; spec: DeliverableSpec; now: number }
       ) : null}
       {sub.decision && sub.state === 'accepted' ? (
         <p class="decision" data-decision="accepted">
-          签收人 <span class="who">{sub.decision.by}</span>
+          签收人 <span class="who">{personLabel(sub.decision.by)}</span>
           {sub.decision.self_confirmed ? '（本人确认）' : ''}
           {sub.decision.text ? `：${sub.decision.text}` : ''}
         </p>
       ) : null}
       {sub.decision && sub.state === 'returned' ? (
         <p class="decision" data-decision="returned">
-          由 <span class="who">{sub.decision.by}</span> 退回，原因：{sub.decision.text ?? ''}
+          由 <span class="who">{personLabel(sub.decision.by)}</span> 退回，原因：
+          {sub.decision.text ?? ''}
         </p>
       ) : null}
     </article>
@@ -594,9 +666,9 @@ const SubmitForm: FC<{ task: TaskView; form: SubmitFormModel }> = ({ task, form 
       {spec.fields.map((f) => (
         <FieldInput
           field={f}
-          value={form.values[f.name] ?? ''}
+          value={form.values.get(f.name) ?? ''}
           required={required.has(f.name)}
-          problems={form.problems.fields[f.name]}
+          problems={form.problems.fields.get(f.name)}
         />
       ))}
       <button type="submit" class="btn primary">
@@ -629,6 +701,8 @@ const Actions: FC<{ model: TaskPageModel }> = ({ model }) => {
   if (task.contract.kind !== 'delivery') return null
   const terminal = task.status === 'done' || task.status === 'failed' || task.status === 'cancelled'
   if (terminal) return null
+  const accept = model.decision?.kind === 'accept' ? model.decision : null
+  const ret = model.decision?.kind === 'return' ? model.decision : null
   return (
     <section class="actions" id="actions" data-section="actions">
       <h2>可以做的事</h2>
@@ -670,6 +744,11 @@ const Actions: FC<{ model: TaskPageModel }> = ({ model }) => {
             data-form="accept"
           >
             <input type="hidden" name="_submission" value={model.pending} />
+            <label for="f-note">签收备注（可不填，最多 {DECISION_TEXT_MAX} 字）</label>
+            <textarea id="f-note" name="_note" rows={2} maxlength={DECISION_TEXT_MAX}>
+              {accept?.text ?? ''}
+            </textarea>
+            <Problems list={accept?.problem ? [accept.problem] : undefined} />
             <button type="submit" class="btn primary">
               签收
             </button>
@@ -682,8 +761,11 @@ const Actions: FC<{ model: TaskPageModel }> = ({ model }) => {
             data-form="return"
           >
             <input type="hidden" name="_submission" value={model.pending} />
-            <label for="f-reason">退回原因（必填）</label>
-            <textarea id="f-reason" name="_reason" rows={3} maxlength={4000} />
+            <label for="f-reason">退回原因（必填，最多 {DECISION_TEXT_MAX} 字）</label>
+            <textarea id="f-reason" name="_reason" rows={3} maxlength={DECISION_TEXT_MAX}>
+              {ret?.text ?? ''}
+            </textarea>
+            <Problems list={ret?.problem ? [ret.problem] : undefined} />
             <button type="submit" class="btn danger">
               退回
             </button>
@@ -714,7 +796,7 @@ const Contract: FC<{ model: TaskPageModel }> = ({ model }) => {
         {c.kind === 'delivery' ? (
           <>
             <dt>负责人</dt>
-            <dd>{c.owner}</dd>
+            <dd>{personLabel(c.owner)}</dd>
           </>
         ) : (
           <>
@@ -746,7 +828,7 @@ const Contract: FC<{ model: TaskPageModel }> = ({ model }) => {
         ) : null}
         <dt>建立</dt>
         <dd>
-          {task.created_by} · <Time iso={task.created_at} now={model.now} />
+          {personLabel(task.created_by)} · <Time iso={task.created_at} now={model.now} />
         </dd>
       </dl>
     </section>
@@ -790,7 +872,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
                 <ul>
                   {model.claims.map((cl) => (
                     <li data-claim-id={cl.claim_id} data-state={cl.state}>
-                      领取人 <span class="who">{cl.claimant}</span> ·{' '}
+                      领取人 <span class="who">{personLabel(cl.claimant)}</span> ·{' '}
                       <Time iso={cl.claimed_at} now={now} /> ·{' '}
                       {cl.state === 'active'
                         ? '进行中'

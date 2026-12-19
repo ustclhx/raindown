@@ -2,6 +2,7 @@
 import {
   boardColumn,
   CHECKERS,
+  DECISION_TEXT_MAX,
   foldTaskAttempts,
   hideSecrets,
   listDeliverables,
@@ -39,10 +40,12 @@ import {
   type BlockedInfo,
   type BoardCard,
   BoardPage,
+  type DecisionDraft,
   MessagePage,
   type NewTaskModel,
   NewTaskPage,
   type PageError,
+  personLabel,
   type SubmitFormModel,
   TaskPage,
   type TaskPageModel,
@@ -90,6 +93,31 @@ const page = (node: unknown) => html`<!doctype html>${node}`
 
 type Failure = Extract<Result<unknown>, { ok: false }>['error']
 
+/**
+ * 有逐项问题时，总说明只留开头那句：服务的说明往往把各项问题再拼一遍（例如
+ * "交付约定 x 不合法：checks：……"、多行的"结果单有 N 个问题……"），页面上不重复显示。
+ */
+function leadOf(message: string, problems: readonly string[]): string {
+  if (problems.length === 0) return message
+  let lead = message.split('\n')[0] ?? message
+  for (const p of problems) {
+    const at = lead.indexOf(p)
+    if (at > 0) lead = lead.slice(0, at)
+  }
+  return lead.replace(/[：:；;，,\s]+$/u, '')
+}
+
+/** 签收备注与退回原因在框旁的中文提示（与服务的校验一致：去掉首尾空白后 1–2000 字）。 */
+function decisionHint(kind: 'accept' | 'return', text: string): string | null {
+  const what = kind === 'return' ? '退回原因' : '签收备注'
+  const n = text.trim().length
+  // 签收备注可以不写（空的不会发给服务），所以空备注不是出错的原因。
+  if (n === 0) return kind === 'return' ? `请写明${what}` : null
+  if (n > DECISION_TEXT_MAX)
+    return `${what}最多 ${DECISION_TEXT_MAX} 字，现在 ${n} 字，请删减后再提交`
+  return `${what}没有通过检查，请修改后再提交`
+}
+
 export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): void {
   const { ledger } = deps
   const hide = (text: string) => hideSecrets(text, deps.registeredSecrets)
@@ -112,7 +140,11 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       if (message === null) return []
       return [typeof o.path === 'string' && o.path ? `${o.path}：${message}` : message]
     })
-    return { code: error.code, message: hide(error.message), problems: problems.map(hide) }
+    return {
+      code: error.code,
+      message: hide(leadOf(error.message, problems)),
+      problems: problems.map(hide),
+    }
   }
 
   const messagePage = (c: Context, status: number, title: string, error: PageError) =>
@@ -146,7 +178,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       status: task.status,
       stage,
       column: boardColumn(task, stage),
-      who,
+      who: who === null ? null : personLabel(who),
       updated_at: task.updated_at,
     }
   }
@@ -194,6 +226,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   const newTaskModel = async (
     values: NewTaskModel['values'],
     error: PageError | null = null,
+    submitted = false,
   ): Promise<NewTaskModel> => {
     const listed = listDeliverables(deps.home, {
       registry: CHECKERS,
@@ -208,6 +241,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       values: hideDeep(values),
       key: newFormKey(),
       error,
+      submitted,
     }
   }
 
@@ -215,7 +249,8 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   app.get('/tasks/new', async (c) => {
     if (!gate.authed(c)) return gate.login(c)
     const model = await newTaskModel({
-      workspace: c.req.query('workspace') ?? '',
+      // 没指定项目时预选第一个，和浏览器原本的默认一致；约定预选 general。
+      workspace: c.req.query('workspace') ?? (await workspaceRefs())[0] ?? '',
       goal: '',
       deliverable: 'general',
       context: '',
@@ -226,7 +261,11 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
 
   // ---------- 任务页 ----------
 
-  const emptyProblems = (): SubmitFormModel['problems'] => ({ summary: [], fields: {}, other: [] })
+  const emptyProblems = (): SubmitFormModel['problems'] => ({
+    summary: [],
+    fields: new Map(),
+    other: [],
+  })
 
   /** 读取任务页模型；`submit` 给出时用它代替空白的交结果表单（失败后保留输入）。 */
   const taskModel = (
@@ -234,6 +273,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     extra: {
       error?: PageError | null
       submit?: Omit<SubmitFormModel, 'claim_id' | 'key'> | null
+      decision?: DecisionDraft | null
     } = {},
   ): TaskPageModel => {
     const events = ledger.taskEvents(task.id)
@@ -255,15 +295,18 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     const claim = task.claim
     const canSubmit =
       delivery && task.status === 'running' && claim !== null && claim.claimant === WEB_ACTOR
-    const submitBase = extra.submit ?? { summary: '', values: {}, problems: emptyProblems() }
-    const model: TaskPageModel = hideDeep({
+    const submitBase = extra.submit ?? {
+      summary: '',
+      values: new Map<string, string>(),
+      problems: emptyProblems(),
+    }
+    const model: Omit<TaskPageModel, 'submit' | 'decision'> = hideDeep({
       task,
       stage,
       claims: delivery ? ledger.taskClaims(task.id) : [],
       submissions: delivery ? ledger.taskSubmissions(task.id) : [],
       blocked,
       attempts: foldTaskAttempts(task, events),
-      submit: canSubmit && claim ? { claim_id: claim.claim_id, key: '', ...submitBase } : null,
       pending:
         delivery && task.status === 'verifying'
           ? (ledger.pendingSubmission(task.id)?.submission_id ?? null)
@@ -271,9 +314,29 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       error: extra.error ?? null,
       now: deps.now(),
     })
-    // 提交键在遮蔽之后生成：它是随机值，每次渲染都换一个新的。
-    if (model.submit) model.submit.key = newFormKey()
-    return model
+    // 按字段名查的两张表用 Map：字段名可以叫 constructor 这类名字，普通对象会读到继承的属性。
+    // 深度遮蔽不进 Map，这里逐项遮蔽键和值（键与同样遮蔽过的约定字段名一致）。
+    const hiddenMap = <V,>(m: Map<string, V>, f: (v: V) => V) =>
+      new Map([...m].map(([k, v]) => [hide(k), f(v)] as const))
+    const submit: SubmitFormModel | null =
+      canSubmit && claim
+        ? {
+            claim_id: hide(claim.claim_id),
+            // 提交键在遮蔽之外生成：它是随机值，每次渲染都换一个新的。
+            key: newFormKey(),
+            summary: hide(submitBase.summary),
+            values: hiddenMap(submitBase.values, hide),
+            problems: {
+              summary: submitBase.problems.summary.map(hide),
+              fields: hiddenMap(submitBase.problems.fields, (l) => l.map(hide)),
+              other: submitBase.problems.other.map(hide),
+            },
+          }
+        : null
+    // 签收、退回失败时回填的文字只对同一份待验收单有效。
+    const draft = extra.decision ?? null
+    const decision = draft && draft.submission_id === model.pending ? hideDeep(draft) : null
+    return { ...model, submit, decision }
   }
 
   const renderTask = (
@@ -332,6 +395,28 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     return renderTask(c, task, failureStatus(error), { error: pageError(error) })
   }
 
+  /**
+   * 签收、退回失败：文字没通过检查时经遮蔽回填，并在框旁用中文说明怎么改；
+   * 针对的结果单已不是当前待验收的那份（例如 stale_submission）时不回填，旧意见不带到新单上。
+   */
+  const decisionFailed = (
+    c: Context,
+    id: string,
+    error: Failure,
+    kind: 'accept' | 'return',
+    submissionId: string,
+    text: string,
+  ) => {
+    const task = ledger.getTask(id)
+    if (!task) return notFound(c, id)
+    const textProblem = error.code === 'invalid_arguments'
+    const hint = textProblem ? decisionHint(kind, text) : null
+    return renderTask(c, task, failureStatus(error), {
+      error: hint ? { code: error.code, message: hint, problems: [] } : pageError(error),
+      decision: { kind, submission_id: submissionId, text, problem: hint },
+    })
+  }
+
   /** 只有交付任务有网页上的写入口；托管任务的任务页只读。 */
   const deliveryTaskOr404 = (
     c: Context,
@@ -365,11 +450,24 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     }
     const context = formLines(values.context)
     const key = formValue(form, '_key')
+    // 项目与约定必须由使用者选定：空值按缺字段拒绝，不能落到接口的缺省约定 general 上。
+    const missing = [
+      ...(values.workspace.trim() ? [] : ['请选择项目']),
+      ...(values.deliverable.trim() ? [] : ['请选择交付约定']),
+    ]
+    if (missing.length > 0) {
+      const model = await newTaskModel(
+        values,
+        { code: 'invalid_arguments', message: missing.join('；'), problems: [] },
+        true,
+      )
+      return c.html(page(<NewTaskPage model={model} />), 400)
+    }
     const r = await deps.delivery.createTask(
       {
         workspace: values.workspace,
         goal: values.goal,
-        ...(values.deliverable ? { deliverable: values.deliverable } : {}),
+        deliverable: values.deliverable,
         ...(context.length > 0 ? { context } : {}),
         ...(values.parent ? { parent: values.parent } : {}),
         ...(key ? { idempotency_key: key } : {}),
@@ -377,7 +475,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       { actor: WEB_ACTOR },
     )
     if (r.ok) return done(c, r.data.task.id)
-    const model = await newTaskModel(values, pageError(r.error))
+    const model = await newTaskModel(values, pageError(r.error), true)
     return c.html(
       page(<NewTaskPage model={model} />),
       failureStatus(r.error) as ContentfulStatusCode,
@@ -408,7 +506,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
         const text = p.message
         if (p.target === 'summary') problems.summary.push(text)
         else if (p.target === 'field' && spec.fields.some((f) => f.name === p.field)) {
-          problems.fields[p.field] = [...(problems.fields[p.field] ?? []), text]
+          problems.fields.set(p.field, [...(problems.fields.get(p.field) ?? []), text])
           if (p.code === 'secret_suspected') secretFields.add(p.field)
         } else problems.other.push(text)
       }
@@ -420,16 +518,18 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       }
     }
     // 保留已填内容；被判为疑似密钥的字段清空，不写回页面。其余文字渲染前仍会再遮蔽一遍。
-    const values: Record<string, string> = {}
+    const values = new Map<string, string>()
     for (const f of spec.fields) {
       const raw = form.get(`${FIELD_PREFIX}${f.name}`)
       if (raw === undefined || secretFields.has(f.name)) continue
-      values[f.name] = raw.join('\n')
+      values.set(f.name, raw.join('\n'))
     }
     const status = rejected ? 422 : failureStatus(error)
     const fresh = ledger.getTask(task.id) ?? task
+    // 逐项问题已经标在字段旁和表单顶部，错误区只留总说明。
+    const banner = pageError(error)
     return renderTask(c, fresh, status, {
-      error: pageError(error),
+      error: { ...banner, message: hide(error.message.split('\n')[0] ?? ''), problems: [] },
       submit: { summary: formValue(form, '_summary') ?? '', values, problems },
     })
   })
@@ -450,26 +550,31 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   write('/tasks/:id/accept', SMALL_FORM_MAX_BYTES, async (c, form) => {
     const { task, res } = deliveryTaskOr404(c)
     if (!task) return res
+    const submissionId = formValue(form, '_submission') ?? ''
+    const note = formValue(form, '_note') ?? ''
     const r = deps.delivery.acceptTask(
       task.id,
-      { submission_id: formValue(form, '_submission') ?? '' },
+      { submission_id: submissionId, ...(note.trim() ? { note } : {}) },
       { actor: WEB_ACTOR },
     )
-    return r.ok ? done(c, task.id) : failed(c, task.id, r.error)
+    return r.ok
+      ? done(c, task.id)
+      : decisionFailed(c, task.id, r.error, 'accept', submissionId, note)
   })
 
   write('/tasks/:id/return', SMALL_FORM_MAX_BYTES, async (c, form) => {
     const { task, res } = deliveryTaskOr404(c)
     if (!task) return res
+    const submissionId = formValue(form, '_submission') ?? ''
+    const reason = formValue(form, '_reason') ?? ''
     const r = deps.delivery.returnTask(
       task.id,
-      {
-        submission_id: formValue(form, '_submission') ?? '',
-        reason: formValue(form, '_reason') ?? '',
-      },
+      { submission_id: submissionId, reason },
       { actor: WEB_ACTOR },
     )
-    return r.ok ? done(c, task.id) : failed(c, task.id, r.error)
+    return r.ok
+      ? done(c, task.id)
+      : decisionFailed(c, task.id, r.error, 'return', submissionId, reason)
   })
 
   write('/tasks/:id/cancel', SMALL_FORM_MAX_BYTES, async (c) => {

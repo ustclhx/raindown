@@ -108,7 +108,7 @@ const NUMBER_RE = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/
 
 /**
  * 把交结果表单转成交付上报的请求体（`status: 'ready'`）。按固定副本的字段类型转换：
- * 短文本、选项原样；数值去掉空白后能读成数字的转成数字，读不成的原样交给服务报错，空的不填；
+ * 短文本、选项原样；数值去掉空白后能读成有限数的转成数字，读不成的原样交给服务报错，空的不填；
  * 证据一行一条。`field.` 开头但约定里没有的字段原样带上，由服务报"约定里没有这个字段"；
  * 其他不认识的项忽略。是否合法、是否疑似密钥全部由交付服务判定，这里不另做一套校验。
  */
@@ -136,7 +136,9 @@ export function sheetRequestFromForm(
     } else if (type === 'number') {
       const trimmed = raw.trim()
       if (trimmed.length === 0) continue
-      put(name, NUMBER_RE.test(trimmed) ? Number(trimmed) : raw)
+      // 只把能读成有限数的转成数字（例如 1e309 会变成无穷大），其余原样交给服务，提示出现在字段旁。
+      const n = NUMBER_RE.test(trimmed) ? Number(trimmed) : Number.NaN
+      put(name, Number.isFinite(n) ? n : raw)
     } else {
       put(name, formLines(raw))
     }
