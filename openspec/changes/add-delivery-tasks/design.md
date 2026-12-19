@@ -33,7 +33,7 @@
 - 为 `add-role-claims` 留好位置（D15），但本期不做角色功能。
 
 **Non-Goals**
-- 角色凭据、抢单、超时转人、换手；"必填项""人工确认"以外的检查器与中枢自动决定；观察期判定；网页编辑约定；看板视觉；删除主管。
+- 角色凭据、抢单、超时转人、换手；"必填项""人工确认"以外的检查器与中枢自动决定；观察期判定；网页编辑约定；删除主管。
 
 ## Decisions
 
@@ -355,7 +355,15 @@ CREATE INDEX IF NOT EXISTS task_submissions_task ON task_submissions (task_id, s
 | `POST /ui/tasks/:id/accept`、`/return` | 签收、退回（原因必填）；隐藏 `_submission` |
 | `POST /ui/tasks/:id/cancel` | 取消 |
 
-页头加"看板""需要我的"（现有 `/ui`）。只在 `app.css` 加分列布局的类；不写内联脚本和样式；动态文字走 JSX 转义并先 `redactSecrets`。
+页头加"看板""需要我的"（现有 `/ui`）。不写内联脚本和样式；动态文字走 JSX 转义并先 `redactSecrets`。
+
+**看板的三种排列**（使用者定：三种都做，按喜好切换）。分组始终是 D11 的四组（等你、待领、进行中、完成），取数相同，只是摆法不同：
+
+- `list`（缺省）：要使用者处理的置顶，每张卡片带直达任务页对应动作的入口；其余按 进行中、待领、完成 排成一行一条的清单。手机上原样可用。
+- `columns`：四组并排成四列；窄屏时横向滚动。
+- `projects`：一个项目一行，行内四组并排；没有任务的项目不出现。
+
+切换与记忆：看板页头有三个切换链接，指向 `/ui/board?layout=<值>`（保留当前的项目筛选）。带合法 `layout` 的请求按它渲染，并写一个只记排列的 cookie（`rd_board_layout`，`Path=/ui`、`SameSite=Lax`、`HttpOnly`、一年）；不带参数时读 cookie；都没有或值不合法时用 `list`，不合法的值不写 cookie、不报错。排列只是显示偏好，不进账本、不进配置文件。三种排列都由服务端渲染，只用 `app.css` 里的类，不引入脚本。
 
 ### D15 留给下个变更（`add-role-claims`）的边界
 
