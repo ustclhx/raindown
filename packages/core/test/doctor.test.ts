@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { generatePlist } from '../src/daemon/plist.ts'
@@ -17,7 +25,7 @@ import { initRaindownHome } from '../src/init.ts'
 import { loadPoliciesConfig } from '../src/policy/config.ts'
 import { policyVersion } from '../src/policy/version.ts'
 import { doctorOptions } from './doctor-helpers.ts'
-import { tempHome, writeText } from './helpers.ts'
+import { snapshot, tempHome, writeText } from './helpers.ts'
 
 /** 只包含 git 的 PATH，用来模拟未安装 gitleaks。 */
 function pathWithoutGitleaks(): string {
@@ -493,4 +501,65 @@ test('旧目录、旧策略与旧 launchd 只给迁移警告，并显示四种�
   ] as const) {
     expect(formatDoctorReport({ ...report, homeSource })).toContain(`来源：${source}`)
   }
+})
+
+describe('交付约定与账本体检', () => {
+  test('一好一坏：同时给出坏文件名与原因，好文件合法', async () => {
+    const home = tempHome('raindown-doctor-deliv-')
+    await initRaindownHome(home)
+    writeText(join(home, 'config/deliverables/broken.yaml'), 'title: 坏的\nunknown_key: 1\n')
+    const report = reportOf(await runDoctor(home, 'RAINDOWN_HOME'))
+    const good = report.checks.find((c) => c.id === 'deliverable.general')
+    expect(good).toMatchObject({ ok: true })
+    expect(good?.message).toContain('general.yaml')
+    const bad = report.checks.find((c) => c.id === 'deliverable.broken')
+    expect(bad).toMatchObject({ ok: false, severity: 'error' })
+    expect(bad?.message).toContain('broken.yaml')
+    expect(formatDoctorReport(report)).toContain('broken.yaml')
+  })
+
+  test('约定目录是链接：报告不能用，不读目标', async () => {
+    const home = tempHome('raindown-doctor-deliv-')
+    await initRaindownHome(home)
+    const outside = tempHome('raindown-doctor-outside-')
+    mkdirSync(outside, { recursive: true })
+    writeText(join(outside, 'x.yaml'), 'title: x\n')
+    rmSync(join(home, 'config/deliverables'), { recursive: true })
+    symlinkSync(outside, join(home, 'config/deliverables'))
+    const report = reportOf(await runDoctor(home, 'RAINDOWN_HOME'))
+    expect(report.checks.find((c) => c.id === 'deliverables.dir')).toMatchObject({ ok: false })
+    expect(report.checks.some((c) => c.id.startsWith('deliverable.'))).toBe(false)
+  })
+
+  test('旧数据目录：报"请换一个新的数据目录"并列出旧文件，文件逐字节不变，不再建议搬目录', async () => {
+    const home = tempHome('raindown-doctor-ledger-')
+    await initRaindownHome(home)
+    writeText(join(home, 'state/raindown.db'), 'old-bytes')
+    writeText(join(home, 'state/raindown.db-wal'), 'old-wal')
+    // 即使已有新账本，也先提示换目录。
+    writeText(join(home, 'state/ledger.db'), 'new')
+    const before = snapshot(join(home, 'state'))
+    const report = reportOf(await runDoctor(home, 'FLOW_HOME'))
+    const ledger = report.checks.find((c) => c.id === 'ledger')
+    expect(ledger).toMatchObject({ ok: false, severity: 'error' })
+    expect(ledger?.message).toContain('raindown.db')
+    expect(ledger?.message).toContain('raindown.db-wal')
+    expect(ledger?.hint).toContain('换一个新的数据目录')
+    const legacyHome = report.checks.find((c) => c.id === 'home.legacy')
+    expect(legacyHome?.hint).toContain('换一个新的数据目录')
+    expect(legacyHome?.hint).not.toContain('手动迁移')
+    const after = snapshot(join(home, 'state'))
+    expect([...after.keys()].sort()).toEqual([...before.keys()].sort())
+    for (const [file, v] of before) expect(after.get(file)).toEqual(v)
+  })
+
+  test('没有账本的目录：报"尚未建立"，不建库', async () => {
+    const home = tempHome('raindown-doctor-ledger-')
+    await initRaindownHome(home)
+    const report = reportOf(await runDoctor(home, 'RAINDOWN_HOME'))
+    const ledger = report.checks.find((c) => c.id === 'ledger')
+    expect(ledger).toMatchObject({ ok: false, severity: 'info' })
+    expect(ledger?.message).toContain('尚未建立')
+    expect(readdirSync(join(home, 'state'))).toEqual([])
+  })
 })

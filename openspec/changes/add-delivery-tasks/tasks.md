@@ -154,8 +154,8 @@
 
 ## 3B. 初始化与体检显示（易）
 
-- [ ] 3B.1 `core/init.ts`：`REPO_FILES.config` 加 `deliverables/general.yaml`，内容逐字取 D2 的默认文件；已有同名文件不覆盖，补写时在报告里列出。补写前复用 3A 的目录检查：正常缺失的目录可创建；`config/deliverables` 是符号链接，或真实位置越出本数据目录的 `config/` 时，拒绝补写并说明路径，保留链接，不在目标中创建或改动任何文件。
-- [ ] 3B.2 `core/src/doctor.ts:78–97` 加两项报告：逐个加载约定（坏文件报文件名与原因，好文件列为合法）；旧账本——由 `cli/src/commands/doctor.ts:10–29` 注入 1B 的文件名检查（只看 `state/` 下的文件名，不打开数据库），core 不反向依赖 hub；没有 `ledger.db` 也没有旧文件时报"尚未建立"，不建库。体检报告格式与相应测试同步。
+- [x] 3B.1 `core/init.ts`：`REPO_FILES.config` 加 `deliverables/general.yaml`，内容逐字取 D2 的默认文件；已有同名文件不覆盖，补写时在报告里列出。补写前复用 3A 的目录检查：正常缺失的目录可创建；`config/deliverables` 是符号链接，或真实位置越出本数据目录的 `config/` 时，拒绝补写并说明路径，保留链接，不在目标中创建或改动任何文件。
+- [x] 3B.2 `core/src/doctor.ts:78–97` 加两项报告：逐个加载约定（坏文件报文件名与原因，好文件列为合法）；旧账本——由 `cli/src/commands/doctor.ts:10–29` 注入 1B 的文件名检查（只看 `state/` 下的文件名，不打开数据库），core 不反向依赖 hub；没有 `ledger.db` 也没有旧文件时报"尚未建立"，不建库。体检报告格式与相应测试同步。
 
 **完成标准**
 - raindown-home "首次初始化"：在 `core/test/init.test.ts:20,55,68` 的基础上补 `general.yaml` 存在、能被 `loadDeliverable` 加载、两个字段且 `output` 必填。

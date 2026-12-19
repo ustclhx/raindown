@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { chmod, mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, sep } from 'node:path'
+import { inspectDeliverablesDir } from './deliverables/load.ts'
 import {
   type GitOptions,
   git,
@@ -30,8 +31,10 @@ export interface InitReport {
   created: string[]
   /** 本次产生了提交的仓库。 */
   committed: RepoName[]
-  /** 没有任何缺失项。 */
+  /** 没有任何缺失项（被拒绝补写的项不算补齐，见 `skipped`）。 */
   complete: boolean
+  /** 因目录不安全而拒绝补写的项，写明路径与原因；保留原状，不在链接目标里创建或改动任何文件。 */
+  skipped: { path: string; reason: string }[]
 }
 
 interface RepoFile {
@@ -40,12 +43,39 @@ interface RepoFile {
   content: () => string
 }
 
+/** 默认交付约定（add-delivery-tasks D2），与设计文档里的默认文件逐字一致，可直接被 `loadDeliverable` 加载。 */
+const GENERAL_DELIVERABLE_YAML = `# 通用交付约定：交结果时要填什么、谁来验收。
+# 改这个文件只影响之后新建的任务，已经建好的任务用建任务时固定的那一份。
+title: 通用交付
+description: 适合大多数一次性的工作，交的时候说清产出在哪，验收的人看一眼。
+fields:
+  - name: output
+    label: 产出在哪
+    help: 例如文件位置、页面地址或提交编号，写一句话说清楚
+    type: text
+    max_length: 2000
+  - name: evidence
+    label: 证据线索
+    help: 能帮验收的人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>
+    type: evidence
+    max_items: 5
+checks:
+  - checker: required_fields
+    params:
+      fields: [output]
+  - checker: human_confirm
+    params:
+      prompt: 对照任务目标，看一眼产出是否符合
+observation: null
+`
+
 const REPO_FILES: Record<RepoName, RepoFile[]> = {
   config: [
     { path: '.gitleaks.toml', content: () => CONFIG_GITLEAKS_TOML },
     { path: 'policies.yaml', content: () => POLICIES_YAML },
     // 只有注释掉的巡检示例（D13）；已有 schedules.yaml 不覆盖。
     { path: 'schedules.yaml', content: () => SCHEDULES_YAML },
+    { path: 'deliverables/general.yaml', content: () => GENERAL_DELIVERABLE_YAML },
     ...Object.entries(DEFAULT_ROLE_FILES).map(([name, content]) => ({
       path: `roles/${name}`,
       content: () => content,
@@ -95,6 +125,7 @@ export async function initRaindownHome(
   const paths = raindownPaths(home)
   const created: string[] = []
   const committed: RepoName[] = []
+  const skipped: InitReport['skipped'] = []
   const rel = (p: string) => toPosix(relative(home, p))
 
   try {
@@ -113,6 +144,16 @@ export async function initRaindownHome(
 
       const newFiles: string[] = []
       for (const f of REPO_FILES[repo]) {
+        // 约定目录是链接或越出数据目录时拒绝补写：不创建、不改动链接目标里的任何东西。
+        if (repo === 'config' && f.path.startsWith('deliverables/')) {
+          const state = inspectDeliverablesDir(home)
+          if (state.state === 'unsafe') {
+            if (!skipped.some((s) => s.path === state.path)) {
+              skipped.push({ path: state.path, reason: state.reason })
+            }
+            continue
+          }
+        }
         if (await createIfMissing(join(dir, f.path), f.content())) newFiles.push(f.path)
       }
       created.push(...newFiles.map((f) => `${repo}/${f}`))
@@ -147,12 +188,26 @@ export async function initRaindownHome(
     return fail('failure', 'init_failed', `初始化失败：${(err as Error).message}`)
   }
 
-  return ok({ home, created, committed, complete: created.length === 0 })
+  return ok({
+    home,
+    created,
+    committed,
+    complete: created.length === 0 && skipped.length === 0,
+    skipped,
+  })
 }
 
 export function formatInitReport(r: InitReport): string {
   if (r.complete) return `raindown-home：${r.home}\n无缺失项`
-  return [`raindown-home：${r.home}`, '补齐了以下项：', ...r.created.map((c) => `  + ${c}`)].join(
-    '\n',
-  )
+  const lines = [`raindown-home：${r.home}`]
+  if (r.created.length > 0) lines.push('补齐了以下项：', ...r.created.map((c) => `  + ${c}`))
+  if (r.skipped.length > 0) {
+    lines.push(
+      '没有补写以下项（为了不碰数据目录以外的东西，已原样保留）：',
+      ...r.skipped.map(
+        (s) => `  ! ${s.path}：${s.reason}。请先处理这个目录，再重新运行 raindown init`,
+      ),
+    )
+  }
+  return lines.join('\n')
 }
