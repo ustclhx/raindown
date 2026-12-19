@@ -38,10 +38,23 @@ export function visibleLength(html: string): number {
   return html.replace(/<[^>]*>/g, '').replace(/&(amp|lt|gt|quot);/g, '_').length
 }
 
-const clip = (s: string, max: number) =>
-  max <= 0 ? '' : s.length > max ? `${s.slice(0, Math.max(0, max - 1))}…` : s
-const clipTail = (s: string, max: number) =>
-  max <= 0 ? '' : s.length > max ? `…${s.slice(s.length - (max - 1))}` : s
+/** 截断位置若落在代理对中间，退到完整字符边界（不留半个字符）。 */
+const isHigh = (code: number) => code >= 0xd800 && code <= 0xdbff
+const isLow = (code: number) => code >= 0xdc00 && code <= 0xdfff
+const clip = (s: string, max: number) => {
+  if (max <= 0) return ''
+  if (s.length <= max) return s
+  let end = Math.max(0, max - 1)
+  if (end > 0 && isHigh(s.charCodeAt(end - 1))) end--
+  return `${s.slice(0, end)}…`
+}
+const clipTail = (s: string, max: number) => {
+  if (max <= 0) return ''
+  if (s.length <= max) return s
+  let start = s.length - (max - 1)
+  if (start < s.length && isLow(s.charCodeAt(start))) start++
+  return `…${s.slice(start)}`
+}
 
 const LEVEL: Readonly<Record<InboxLevel, string>> = {
   interrupt: '🔴 需要你处理',

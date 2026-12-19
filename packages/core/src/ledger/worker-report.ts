@@ -189,6 +189,8 @@ const deliveryReportShape = {
   deliverables: noUrlDeliverables('deliverables'),
   handback: noUrlDeliverables('handback'),
 }
+/** 交付上报一律拒收的键（托管任务的网址交付物与 PR 交回）。 */
+const DELIVERY_REJECTED_KEYS: readonly string[] = ['deliverables', 'handback']
 
 type DeliveryReportShape = z.infer<z.ZodObject<typeof deliveryReportShape>>
 type DeliveryReportKey =
@@ -216,6 +218,21 @@ const DELIVERY_REPORT_FIELDS: Record<
   failed: { allowed: ['reason'], required: ['reason'] },
   // 不要求原因：解析通过后由中枢返回 report_status_unsupported，让上报者看到真正的原因。
   dropped: { allowed: ['reason'], required: [] },
+}
+
+/**
+ * 某个上报状态可以填写的字段名（未知字段的提示用）：所有状态共有的字段，加上该状态允许的字段；
+ * 状态不认识时只给共有字段。全部取自上面的字段表与 schema 键。
+ */
+export function deliveryReportKeys(status: unknown): string[] {
+  const perStatus = new Set<string>(Object.values(DELIVERY_REPORT_FIELDS).flatMap((f) => f.allowed))
+  const common = Object.keys(deliveryReportShape).filter(
+    (key) => !perStatus.has(key) && !DELIVERY_REJECTED_KEYS.includes(key),
+  )
+  const fields = Object.hasOwn(DELIVERY_REPORT_FIELDS, String(status))
+    ? DELIVERY_REPORT_FIELDS[status as DeliveryReportShape['status']].allowed
+    : []
+  return [...common, ...fields]
 }
 
 function validateDeliveryReport(r: DeliveryReportShape, ctx: z.RefinementCtx) {

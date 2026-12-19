@@ -17,6 +17,7 @@ import {
   type DeliveryContract,
   type DeliveryReportData,
   decide,
+  deliveryReportKeys,
   deliveryReportRequest,
   fail,
   hideSecrets,
@@ -195,7 +196,12 @@ const PROTOCOL_FIELDS: ReadonlySet<string> = new Set(Object.keys(managedContract
  * - 路径的每一段与说明都先用写账同一份登记值和 `hideSecrets` 处理，再拼总说明；
  * - 类型错误只写期望的类型，不写收到的值；schema 自定义的说明（例如"请把产出写进结果单字段 fields"）保留。
  */
-function issueFields(issues: readonly Issue[], data: unknown, registered: RegisteredSecrets) {
+function issueFields(
+  issues: readonly Issue[],
+  data: unknown,
+  registered: RegisteredSecrets,
+  allowed: readonly string[],
+) {
   const hide = (text: string) => hideSecrets(text, registered)
   return issues.map((issue) => {
     const field = issue.path.map((segment) => hide(String(segment))).join('.')
@@ -210,6 +216,10 @@ function issueFields(issues: readonly Issue[], data: unknown, registered: Regist
       ]
         .join('；')
         .concat('，请删掉')
+        // 顶层写错时附上这个操作可以填写的字段名（来自请求 schema 的固定键），方便找到拼错的位置。
+        .concat(
+          issue.path.length === 0 && allowed.length > 0 ? `；可以填写：${allowed.join('、')}` : '',
+        )
     } else if (issue.code === 'invalid_type' && valueAt(data, issue.path) === undefined) {
       return { field, code: 'missing_field', message: `缺少必填字段 ${field}` }
     } else if (issue.code === 'invalid_type' && issue.expected !== 'never') {
@@ -294,8 +304,13 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
   const newSubmissionId = o.newSubmissionId ?? generateSubmissionId
   const registeredSecrets = o.registeredSecrets ?? knownSecretRedactor()
   const registry = o.registry ?? CHECKERS
-  const invalidArguments = (what: string, issues: readonly Issue[], data: unknown) => {
-    const fields = issueFields(issues, data, registeredSecrets)
+  const invalidArguments = (
+    what: string,
+    issues: readonly Issue[],
+    data: unknown,
+    allowed: readonly string[] = [],
+  ) => {
+    const fields = issueFields(issues, data, registeredSecrets, allowed)
     return fail(
       'usage',
       'invalid_arguments',
@@ -318,13 +333,15 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     id: string,
     body: unknown,
     opts: { actor: string },
-    schema: z.ZodType<T>,
+    schema: z.ZodObject & z.ZodType<T>,
     what: string,
   ): Result<{ task: DeliveryTaskView; pending: SubmissionView; input: T }> {
     const who = actorPolicy(opts.actor, what)
     if (!who.ok) return who
     const parsed = schema.safeParse(body)
-    if (!parsed.success) return invalidArguments(`${what}请求`, parsed.error.issues, body)
+    if (!parsed.success) {
+      return invalidArguments(`${what}请求`, parsed.error.issues, body, Object.keys(schema.shape))
+    }
     const input = parsed.data
     const found = deliveryTask(id)
     if (!found.ok) return found
@@ -360,7 +377,14 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
   const service: DeliveryService = {
     async createTask(body, opts) {
       const parsed = createDeliveryTaskRequest.safeParse(body)
-      if (!parsed.success) return invalidArguments('交付任务请求', parsed.error.issues, body)
+      if (!parsed.success) {
+        return invalidArguments(
+          '交付任务请求',
+          parsed.error.issues,
+          body,
+          Object.keys(createDeliveryTaskRequest.shape),
+        )
+      }
       const request = parsed.data
       // 上游检查与托管入口相同（D13）：reply 唤醒只能回复，唤醒绑定的项目必须一致。
       if (opts.wake !== undefined) {
@@ -507,7 +531,14 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const who = actorPolicy(opts.actor, '领取交付任务')
       if (!who.ok) return who
       const parsed = claimTaskRequest.safeParse(body)
-      if (!parsed.success) return invalidArguments('领取请求', parsed.error.issues, body)
+      if (!parsed.success) {
+        return invalidArguments(
+          '领取请求',
+          parsed.error.issues,
+          body,
+          Object.keys(claimTaskRequest.shape),
+        )
+      }
       const found = deliveryTask(id)
       if (!found.ok) return found
       const task = found.data
@@ -574,7 +605,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         )
       }
       const parsed = deliveryReportRequest.safeParse(body)
-      if (!parsed.success) return invalidArguments('交付上报', parsed.error.issues, body)
+      if (!parsed.success) {
+        const status = (body as Record<string, unknown>).status
+        return invalidArguments('交付上报', parsed.error.issues, body, deliveryReportKeys(status))
+      }
       const report = parsed.data
 
       if (report.status === 'progress' || report.status === 'dropped') {

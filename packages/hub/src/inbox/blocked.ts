@@ -1,19 +1,26 @@
 import type { EventOf, TaskKind } from '@raindown/core'
 
 /**
- * 交付卡住说明里"缺什么""试过什么"各自的上限（码点）。两项加上来源行与标签的总长要小于最短的渠道上限：
- * 收件箱条目正文 `INBOX_BODY_MAX`（4000）、Telegram 单条正文（1500）、合并推送（2400），
- * 由 `test/delivery-decide.test.ts` 的守卫测试核对。超出时截短并标明已省略，完整内容在任务详情。
+ * 交付卡住说明里"缺什么""试过什么"各自的上限，按 UTF-16 长度计（与渠道截断同一种计量），省略提示含在内。
+ * 来源行、两个标签、两项上限与换行的总长不大于：收件箱条目正文上限、Telegram 单条正文上限，以及
+ * 默认提前发送条数（5 条）的合并推送里每条分到的长度（2400 / 5 = 480），由 `test/delivery-decide.test.ts`
+ * 的守卫测试核对。所以收件箱条目、单条推送和不超过 5 条的合并推送里三项都完整可见；
+ * 更大的合并推送每条只显示开头，完整内容看收件箱条目或任务详情。
  */
-export const BLOCKED_ITEM_MAX = 400
+export const BLOCKED_ITEM_MAX = 180
 
 const OMITTED = '…（已省略，完整内容见任务详情）'
 
-/** 按码点截短到 `max`（含省略标记）。 */
+/** 按 UTF-16 长度截短到 `max`（含省略提示），截断落在完整字符上，不切开代理对。 */
 export function clipChars(text: string, max: number): string {
-  const chars = [...text]
-  if (chars.length <= max) return text
-  return `${chars.slice(0, max - [...OMITTED].length).join('')}${OMITTED}`
+  if (text.length <= max) return text
+  const budget = max - OMITTED.length
+  let out = ''
+  for (const ch of text) {
+    if (out.length + ch.length > budget) break
+    out += ch
+  }
+  return `${out}${OMITTED}`
 }
 
 /**

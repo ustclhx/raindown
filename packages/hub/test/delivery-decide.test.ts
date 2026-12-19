@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  DEFAULT_INBOX_CADENCE,
   fail,
   INBOX_BODY_MAX,
   type InboxItemData,
@@ -10,7 +11,11 @@ import {
   policyVersion,
   type SubmissionView,
 } from '@raindown/core'
-import { TELEGRAM_BATCH_TEXT_MAX, TELEGRAM_ITEM_TEXT_MAX } from '../src/channels/telegram/render.ts'
+import {
+  TELEGRAM_BATCH_TEXT_MAX,
+  TELEGRAM_ITEM_TEXT_MAX,
+  TELEGRAM_TEXT_MAX,
+} from '../src/channels/telegram/render.ts'
 import { BLOCKED_ITEM_MAX } from '../src/inbox/blocked.ts'
 import { createInboxReactor, retryItemId } from '../src/inbox/reactor.ts'
 import {
@@ -30,6 +35,7 @@ import {
   type Env,
   expectAnsweredVia,
   OTHER_WS,
+  REGISTERED,
   WS,
 } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
@@ -541,11 +547,16 @@ describe('收件箱', () => {
     }
   })
 
-  test('卡住说明的长度守卫：缺什么、试过什么的上限加上来源与标签，小于收件箱、手机单条与合并推送里最短的上限', () => {
-    const overhead = ['来源：领取人上报', '缺什么：', '试过什么：'].join('\n').length + 2
-    expect(2 * BLOCKED_ITEM_MAX + overhead).toBeLessThan(
-      Math.min(INBOX_BODY_MAX, TELEGRAM_ITEM_TEXT_MAX, TELEGRAM_BATCH_TEXT_MAX),
-    )
+  test('卡住说明的长度守卫：按最坏情况，来源、两个标签、两项上限与换行的 UTF-16 总长不超过默认合并条数每条分到的长度、单条与收件箱上限', () => {
+    const worst = [
+      '来源：领取人上报',
+      `缺什么：${'x'.repeat(BLOCKED_ITEM_MAX)}`,
+      `试过什么：${'x'.repeat(BLOCKED_ITEM_MAX)}`,
+    ].join('\n').length
+    const perInBatch = Math.floor(TELEGRAM_BATCH_TEXT_MAX / DEFAULT_INBOX_CADENCE.decide_threshold)
+    expect(worst).toBeLessThanOrEqual(perInBatch)
+    expect(worst).toBeLessThanOrEqual(TELEGRAM_ITEM_TEXT_MAX)
+    expect(worst).toBeLessThanOrEqual(INBOX_BODY_MAX)
   })
 
   test.each([
@@ -582,6 +593,120 @@ describe('收件箱', () => {
       expect(blocked?.payload).toMatchObject({ missing, tried, message: summary })
     },
   )
+
+  /** 建、领、报卡住，返回推送用的条目。 */
+  async function blockedOut(e: Env, summary: string, missing: string, tried: string) {
+    const task = await e.create()
+    const claimId = await e.claim(task.id)
+    await okData(
+      e.report(task.id, { claim_id: claimId, status: 'blocked', summary, missing, tried }),
+    )
+    await e.reactor?.idle()
+    const item = openItems(e, task.id)[0]
+    if (!item) throw new Error('没有卡住条目')
+    return toOutbound(item, { ledger: e.store, snippetMax: 0 })
+  }
+  /** 合并消息里某条目的正文（标题行之后、答复提示之前）。 */
+  function segmentText(message: string, shortIds: string[], index: number): string {
+    const start = message.indexOf(`${index + 1}. <code>#${shortIds[index]}</code>`)
+    const next = shortIds[index + 1]
+    const end =
+      next === undefined ? message.length : message.indexOf(`${index + 2}. <code>#${next}</code>`)
+    expect(start).toBeGreaterThanOrEqual(0)
+    return message
+      .slice(start, end)
+      .trim()
+      .split('\n')
+      .slice(1)
+      .filter((line) => !line.startsWith('<i>'))
+      .join('\n')
+  }
+  const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+  const OMITTED_HINT = '…（已省略，完整内容见任务详情）'
+  const EMOJI = '😀'.repeat(500)
+
+  test('合并推送默认提前发送的 5 条：每段里来源、缺什么、试过什么都在，省略提示完整，登记值不回显，消息不超长', async () => {
+    const e = await setup({ reactor: true })
+    const outs = [
+      await blockedOut(e, '登录不了', `账号${'甲'.repeat(4100)}`, '重置密码1'),
+      await blockedOut(e, '乙'.repeat(1600), '账号', '重置密码2'),
+      await blockedOut(e, `用的是 ${REGISTERED}`, EMOJI, EMOJI),
+      await blockedOut(e, '短概述', '测试数据', '重置密码4'),
+      await blockedOut(e, '短概述', '测试账号', '重置密码5'),
+    ]
+    expect(outs).toHaveLength(DEFAULT_INBOX_CADENCE.decide_threshold)
+    const message = renderTelegramMessage({ kind: 'batch', items: outs }, (t) => t).text
+    expect(message.length).toBeLessThanOrEqual(TELEGRAM_TEXT_MAX)
+    expect(message).not.toContain(REGISTERED)
+    expect(message).not.toMatch(LONE_SURROGATE)
+    const ids = outs.map((o) => o.short_id)
+    const segments = ids.map((_, i) => segmentText(message, ids, i))
+    for (const [i, seg] of segments.entries()) {
+      expect(seg.startsWith('来源：领取人上报\n缺什么：')).toBe(true)
+      expect(seg).toContain('\n试过什么：')
+      if (i !== 2) expect(seg).toContain(`重置密码${i + 1}`)
+    }
+    expect(segments[0]).toContain(OMITTED_HINT)
+    expect(segments[0]).toContain('缺什么：账号甲')
+    expect(segments[1]).toContain('缺什么：账号\n试过什么：重置密码2')
+    // 表情两项各被截短：两个省略提示都完整。
+    expect(segments[2]?.split(OMITTED_HINT)).toHaveLength(3)
+  })
+
+  test('合并 5 条、每条缺什么为"账号"加 2000 个表情：每段三项齐全，试过什么各自可见，省略提示完整', async () => {
+    const e = await setup({ reactor: true })
+    const outs = []
+    for (let i = 1; i <= 5; i++) {
+      outs.push(await blockedOut(e, '登录不了', `账号${'😀'.repeat(2000)}`, `重置密码${i}`))
+    }
+    const message = renderTelegramMessage({ kind: 'batch', items: outs }, (t) => t).text
+    expect(message.length).toBeLessThanOrEqual(TELEGRAM_TEXT_MAX)
+    expect(message).not.toMatch(LONE_SURROGATE)
+    const ids = outs.map((o) => o.short_id)
+    for (const i of ids.keys()) {
+      const seg = segmentText(message, ids, i)
+      expect(seg.startsWith('来源：领取人上报\n缺什么：账号😀')).toBe(true)
+      expect(seg).toContain(OMITTED_HINT)
+      expect(seg).toContain(`\n试过什么：重置密码${i + 1}`)
+    }
+  })
+
+  test('单条推送：缺什么、试过什么各 500 个表情时三项与两个省略提示都完整，不留半个字符', async () => {
+    const e = await setup({ reactor: true })
+    const out = await blockedOut(e, '短概述', EMOJI, EMOJI)
+    const message = renderTelegramMessage({ kind: 'item', item: out }, (t) => t).text
+    expect(message).toContain('来源：领取人上报')
+    expect(message).toContain('缺什么：😀')
+    expect(message).toContain('试过什么：😀')
+    expect(message.split(OMITTED_HINT)).toHaveLength(3)
+    expect(message).not.toMatch(LONE_SURROGATE)
+  })
+
+  test('超过 5 条的合并推送（6 条）：每条以来源开头，被截的条目以省略号结尾，没有半个字符', async () => {
+    const e = await setup({ reactor: true })
+    const outs = [
+      await blockedOut(e, '登录不了', `账号${'甲'.repeat(4100)}`, '重置密码'),
+      await blockedOut(e, '乙'.repeat(1600), '账号', '重置密码'),
+      await blockedOut(e, '短概述', EMOJI, EMOJI),
+      await blockedOut(e, '短概述', '测试数据', '重置密码'),
+      await blockedOut(e, '短概述', '测试账号', '重置密码'),
+      await blockedOut(e, '😀'.repeat(300), '😀'.repeat(170), '😀'.repeat(170)),
+    ]
+    const message = renderTelegramMessage({ kind: 'batch', items: outs }, (t) => t).text
+    expect(message.length).toBeLessThanOrEqual(TELEGRAM_TEXT_MAX)
+    expect(message).not.toMatch(LONE_SURROGATE)
+    const ids = outs.map((o) => o.short_id)
+    let clipped = 0
+    for (const [i, out] of outs.entries()) {
+      const seg = segmentText(message, ids, i)
+      expect(seg.startsWith('来源：领取人上报')).toBe(true)
+      if (seg.length < out.text.length) {
+        clipped++
+        expect(seg.endsWith('…')).toBe(true)
+      }
+    }
+    expect(clipped).toBeGreaterThanOrEqual(2)
+  })
 
   test('交付任务的提问推到手机：来源"领取人上报"、阶段、A/B 两个按钮', async () => {
     const e = await setup({ reactor: true })
@@ -764,11 +889,22 @@ describe('主管与托管上报', () => {
     const after = e.store.eventsAfter(before).map((ev) => ev.type)
     expect(after).toEqual(['task.reported'])
     expect(openItems(e, managed.task.id)).toHaveLength(0)
-    // 唤醒投影：进展上报不进任何唤醒队列（即使托管任务有来源）。
+    // 唤醒投影：把托管任务的创建事件换成带来源（autonomous）的副本，进展上报仍不进任何唤醒队列。
     const p = new WakeProjection({ item: () => null })
-    for (const ev of e.store.eventsAfter(0, {}, 10_000)) p.apply(ev)
+    for (const ev of e.store.eventsAfter(0, {}, 10_000)) {
+      p.apply(
+        ev.type === 'task.created' && ev.task_id === managed.task.id
+          ? ({ ...ev, payload: { ...ev.payload, origin: 'autonomous' } } as LedgerEvent)
+          : ev,
+      )
+    }
     const reported = e.store.eventsAfter(before)[0]
     expect(reported && p.classify(reported)).toBeNull()
+    const queues = Object.values(p.workspace(WS).queues)
+    expect(queues.map((q) => q.pending.size)).toEqual([0, 0, 0])
+    // 对照：同一来源下的失败事件会进 autonomous 队列，说明来源确实生效。
+    const failedCopy = { ...reported, type: 'task.failed', payload: { message: '失败' } }
+    expect(p.classify(failedCopy as LedgerEvent)).toBe('autonomous')
   })
 
   test('托管任务带结果单字段：挂了交付服务的同一路由上，非法输入都 invalid_arguments、无事件、不核对；合法交付物照常核对', async () => {

@@ -325,7 +325,9 @@ export async function expectAnsweredVia(
   const task = e.store.getTask(q.task.id)
   expect(task?.status).toBe('running')
   expect(e.store.activeClaim(q.task.id)?.claim_id).toBe(q.claimId)
-  expect(e.store.getReply(replied.payload.reply_id)?.delivered_at).not.toBeNull()
+  const deliveredAt = e.store.getReply(replied.payload.reply_id)?.delivered_at
+  expect(typeof deliveredAt).toBe('string')
+  expect(deliveredAt).not.toBe('')
   const closed = e.store.getInboxItem(q.item.id)
   expect(closed?.state).toBe('closed')
   expect(closed?.closed?.via).toBe(via)

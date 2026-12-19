@@ -57,6 +57,59 @@ describe('错误响应不回显请求里的值', () => {
     expect(executor.body.error.message).toContain('executor')
   })
 
+  test('可选字段拼错：提示附上这个操作（或这个上报状态）可以填写的字段名，整个响应不含写错的键名，无写入', async () => {
+    const e = await setup()
+    const { task, claimId, submissionId } = await e.verifying()
+    const t2 = await e.create()
+    const c2 = await e.claim(t2.id)
+    const cases: [string, Record<string, unknown>, string, string[]][] = [
+      [
+        '/v1/delivery-tasks',
+        { goal: '整理反馈', workspace: WS, deliverble: 'general' },
+        'deliverble',
+        ['deliverable', 'idempotency_key'],
+      ],
+      [
+        `/v1/tasks/${t2.id}/report`,
+        {
+          claim_id: c2,
+          status: 'ready',
+          summary: '好了',
+          fields: { output: 'x' },
+          idempotency_kye: 'k',
+        },
+        'idempotency_kye',
+        ['idempotency_key', 'fields', 'claim_id'],
+      ],
+      [
+        `/v1/tasks/${task.id}/accept`,
+        { submission_id: submissionId, comments: '可以' },
+        'comments',
+        ['note', 'submission_id'],
+      ],
+    ]
+    for (const [path, body, typo, hints] of cases) {
+      const seq = e.store.seq()
+      const r = await e.post(path, body)
+      expect(e.store.seq()).toBe(seq)
+      expect(r.status).toBe(400)
+      expect(r.body.error.code).toBe('invalid_arguments')
+      for (const hint of hints) expect(r.body.error.message).toContain(hint)
+      expect(JSON.stringify(r.body)).not.toContain(typo)
+    }
+    // 上报状态决定可填的字段：failed 的提示里有 reason，没有 fields。
+    const failed = await e.report(task.id, {
+      claim_id: claimId,
+      status: 'failed',
+      summary: '做不了',
+      reson: '缺',
+    })
+    expect(failed.status).toBe(400)
+    expect(failed.body.error.message).toContain('reason')
+    expect(failed.body.error.message).not.toContain('fields')
+    expect(JSON.stringify(failed.body)).not.toContain('reson')
+  })
+
   test('结果单字段用样本作键且值类型错误：400，路径与说明都不含样本，字段提示还在，无写入', async () => {
     const e = await setup()
     const task = await e.create()
