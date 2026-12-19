@@ -6,16 +6,16 @@
 除健康检查外，所有 API 都 MUST 携带 `Authorization: Bearer <token>`。认证失败返回 401，且不泄露任何账本内容。请求的操作者身份 SHALL 由 token 决定：
 - `state/hub.token`（首次启动时生成，权限 0600）是 `user` 的 token；持有者可以用 `X-Raindown-Actor` 声明一个非 `user` 的身份，不声明时身份为 `user`；
 - `raindown hub token issue <actor>` 签发的 token 绑定一个非 `user` 的操作者，中枢只保存其摘要；使用这类 token 时身份固定为绑定的操作者，`X-Raindown-Actor` 与之不一致时 MUST 返回 403，错误码为 `actor_mismatch`；
-- `raindown role credential issue <标识>` 签发的角色凭据绑定一个角色，令牌登记表只保存它的摘要和类别，明文另写进本机的凭据文件；使用它时身份固定为 `role:<标识>`，声明别的身份 MUST 返回 403 `actor_mismatch`；角色文件不在、不合法或类别与登记的不一致时返回 403 `role_unavailable`；经角色页或命令行删除角色时它的凭据全部撤销；
-- 被 `raindown hub token revoke` 或 `raindown role credential revoke` 撤销的 token MUST 立即失效：两个入口走同一个撤销处理，撤销角色凭据时同时删除它的凭据文件。之后直接带旧值请求返回 401 `unauthorized`；本机角色会话因凭据文件已删除，在本地报 `credential_missing`、不发请求。
+- `raindown role credential issue <标识>` 签发的角色凭据绑定一个角色，令牌登记表只保存它的摘要和类别，明文另写进本机的凭据文件；使用它时身份固定为 `role:<标识>`，声明别的身份 MUST 返回 403 `actor_mismatch`；请求带的预期角色头与凭据所属角色不同，或非角色凭据带了预期角色头，MUST 返回 403 `role_mismatch`；角色文件不在、不合法或类别与登记的不一致时返回 403 `role_unavailable`；经角色页或命令行删除角色时，先让它的凭据全部失效并写进登记表，成功后才删角色文件；
+- 被 `raindown hub token revoke` 或 `raindown role credential revoke` 撤销的 token MUST 立即失效：两个入口走同一个撤销处理，撤销角色凭据时随后删除它的凭据文件。之后直接带旧值请求返回 401 `unauthorized`；凭据文件已删除时，本机角色会话在本地报 `credential_missing`、不发请求；文件没删掉时，会话照常读到旧值，请求被中枢以 401 拒绝。
 
 #### Scenario: 缺少 token
 - **WHEN** 不带 token 请求 `GET /v1/tasks`
 - **THEN** 返回 401，错误码为 `unauthorized`
 
 #### Scenario: 绑定 token 冒充用户
-- **WHEN** 使用一份合法的绑定 token（测试夹具按现行签发规则建立的本机绑定，或带 remote 的绑定）请求，并在请求头中声明 `X-Raindown-Actor: user`
-- **THEN** 返回 403，错误码为 `actor_mismatch`，不产生任何事件
+- **WHEN** 使用一份绑定 token 请求，并在请求头中声明 `X-Raindown-Actor: user`：一份是测试夹具直接写入登记表的普通本机绑定（历史记录，现行签发已不能生成），一份是现行签发能生成的带 remote 的绑定
+- **THEN** 两次都返回 403 `actor_mismatch`，不产生任何事件：身份冲突先于"远程令牌不能用本机端口"判定
 
 #### Scenario: 撤销后失效
 - **WHEN** 用户运行 `raindown hub token revoke <id>` 之后，再用该 token 请求 `GET /v1/tasks`
@@ -23,7 +23,7 @@
 
 #### Scenario: 用旧的令牌命令撤销角色凭据
 - **WHEN** 用户对一份角色凭据运行 `raindown hub token revoke <id>`
-- **THEN** 结果与 `raindown role credential revoke` 相同：登记表里这份凭据失效，凭据文件被删除，角色页不再列它
+- **THEN** 结果与 `raindown role credential revoke` 相同：登记表里这份凭据失效，凭据文件被删除；打开真实的角色详情页，这份凭据显示为已撤销、没有撤销按钮，有效凭据数减一
 
 #### Scenario: 角色凭据冒充用户
 - **WHEN** 用角色凭据请求任务列表并声明 `X-Raindown-Actor: user`
@@ -72,7 +72,14 @@
 
 #### Scenario: 上一版的账本
 - **WHEN** 分别用上一版建的空数据目录和有任务的数据目录启动中枢、运行 `raindown doctor`
-- **THEN** 都以 `ledger_incompatible` 拒绝，提示另建数据目录；`state/ledger.db` 及其附属文件逐字节不变，没有生成 `ledger-v2.db`
+- **THEN** 都以 `ledger_incompatible` 拒绝，提示另建数据目录；`state/ledger.db` 及其附属文件逐字节不变，`state/` 下没有生成 `ledger-v2.db` 及其附属文件，也没有生成令牌文件
+
+### Requirement: 账本备份
+中枢 SHALL 每天对 `state/ledger-v2.db` 做一次在线一致性备份，保存到 `state/backups/`，保留最近 14 份（可配置）。备份过程中 MUST NOT 阻塞 API 写入超过 1 秒。只有本版本的备份能按本版本路径还原；把上一版的账本或备份改名放到 `state/ledger-v2.db` 不会让格式兼容，中枢 MUST NOT 为此做迁移。
+
+#### Scenario: 备份可恢复
+- **WHEN** 把一份本版本的备份复制回 `state/ledger-v2.db` 后启动中枢
+- **THEN** 中枢正常启动，任务状态与备份时刻一致
 
 ## ADDED Requirements
 

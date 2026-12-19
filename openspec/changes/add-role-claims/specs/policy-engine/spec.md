@@ -18,9 +18,32 @@
 - **THEN** 依次被识别为 `tool:Bash` 加 `delivery.create`、`delivery.claim`、`delivery.decide`；`raindown task create --file c.json` 仍识别为 `task.create`
 
 #### Scenario: 角色管理与换手的命令
-- **WHEN** Claude 分别请求执行 `raindown role credential issue helper`、`raindown task handoff t-1 --mode takeover --confirm-stopped`
+- **WHEN** Claude 分别请求执行 `raindown role credential issue helper`、`raindown task handoff t-1 --mode takeover --seen-claim c-1 --confirm-stopped`
 - **THEN** 依次被识别为 `tool:Bash` 加 `role.manage`、`delivery.handoff`
 
 #### Scenario: 换手与角色管理的放行判定
-- **WHEN** 只有一条 `scope: * action: * level: auto` 规则时，Claude 请求执行上面两条命令；之后改为显式规则 `scope: dev action: delivery.handoff level: auto`，dev 执行配置的 Claude 再请求执行换手命令
-- **THEN** 前两次都交给使用者、收件箱生成条目；改成显式规则后换手命令自动放行，`role.manage` 仍交给使用者
+- **WHEN** 只有一条 `scope: * action: * level: auto` 规则时，dev 执行配置的 Claude 请求执行上面两条命令；之后在这条规则之外加显式规则 `scope: dev action: delivery.handoff level: auto`，再请求执行同样两条命令
+- **THEN** 前两次都交给使用者、收件箱各生成一条；加了显式规则后换手命令自动放行、没有新条目，`role.manage` 仍交给使用者、收件箱再多一条；其他规则不变时两次判定的结果只差这一处
+
+### Requirement: 不可自动放行的动作
+`pr.merge`、`deploy`、`secrets`、`shell.opaque`、策略文件的修改（`policy.edit`）、raindown-home `config/` 下任何文件的修改（`config.edit`），以及 raindown MCP 中会扩大权限或替人做决定的操作（`task.create`、`delivery.create`、`delivery.claim`、`delivery.decide`、`delivery.handoff`、`role.manage`、`task.cancel`、`task.reply`、`task.respond`、`proposal.decide`、`resource.transfer`），在用户没有显式配置时 SHALL 一律交给用户；即使命中了 `scope: *` 或通配 action 的 `auto` 规则，也 MUST 只有 scope 为具体 workspace 或角色、且 action 不含通配符的规则才能自动放行它们。这些动作 MUST NOT 被判为 `supervisor`：命中 `supervisor` 规则时提升为 `draft-approve` 并标 `guarded`；在受保护判定中 `supervisor` 与 `auto`、`auto-report` 同属自动档位。
+
+#### Scenario: 通配规则不能放行合并
+- **WHEN** 只有一条 `scope: * action: * level: auto` 规则，此时某任务请求 `gh pr merge`
+- **THEN** 请求交给用户，收件箱生成条目
+
+#### Scenario: 通配规则不能放行受保护的工具
+- **WHEN** 只有一条 `scope: dev action: tool:* level: auto` 规则，此时 dev 角色的 Claude 调用 `mcp__raindown__task_create_managed` 或 `mcp__raindown__task_create`，或 Codex 请求越出沙箱执行 `rm -rf ~`
+- **THEN** 这些请求都交给用户；改为显式规则 `scope: dev action: task.create level: auto`（只放行建托管任务）、`scope: dev action: delivery.create level: auto`（只放行建交付任务）或 `scope: ws/a action: tool:CodexCommand level: auto` 后，对应请求才可自动放行
+
+#### Scenario: 策略文件的变体写法
+- **WHEN** 只有 `scope: * action: tool:* level: auto` 规则，请求的命令为 `sed -i … ~/raindown-home/config/polic*.yaml`，或写入 `~/raindown-home/CONFIG/Policies.yaml`，或编辑一个指向策略文件的符号链接
+- **THEN** 请求被识别为 `policy.edit`，交给用户
+
+#### Scenario: 合并永远不委托
+- **WHEN** 有一条 `scope: ws/product-res action: pr.merge level: supervisor` 规则，此时任务请求 `gh pr merge 29`
+- **THEN** 判定为 `draft-approve`，交给用户
+
+#### Scenario: 换手不委托
+- **WHEN** 有一条 `scope: ws/demo action: delivery.handoff level: supervisor` 规则，此时任务请求执行 `raindown task handoff t-1 --mode release --seen-claim c-1`
+- **THEN** 判定为 `draft-approve`，交给用户
