@@ -620,8 +620,14 @@ export type TaskDeliveryDetail = z.infer<typeof taskDeliveryDetail>
 
 /** tasks-report 的公开请求：托管、交付两种严格格式的联合，中枢按可信的任务种类选分支（D6）。 */
 export const taskReportRequest = z.union([workerReportRequest, deliveryReportRequest])
-/** tasks-report 的成功响应：托管 `{ seq, attempt }` 在前，交付格式在后（D6）。 */
-export const taskReportData = z.union([workerReportData, deliveryReportData])
+/**
+ * tasks-report 的成功响应：托管、交付两种严格格式的联合（D6）。托管分支在这里用 strict 副本，
+ * 带回执或其他多余字段的响应不能被托管分支截成 `{ seq, attempt }`；中枢托管路由仍用原来的 `workerReportData`。
+ */
+export const taskReportData = z.union([
+  z.strictObject(workerReportData.shape).meta({ description: '托管任务上报已入账' }),
+  deliveryReportData,
+])
 export type TaskReportData = z.infer<typeof taskReportData>
 
 /** scope 只能来自任务合同，不能由请求方覆盖。超长输入拒绝，不能截断后参与判定。 */

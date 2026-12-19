@@ -114,9 +114,58 @@ export const DELIVERY_REPORT_STATUSES = reportShape.status.options
 const deliverySummary = z.string().trim().min(1).max(SUBMISSION_SUMMARY_MAX)
 /** 结果单字段的原始值：文本、选项为字符串，数值为数字，证据为字符串数组；按固定副本规范化。 */
 export const deliveryFieldValue = z.union([z.string(), z.number(), z.array(z.string())])
+export type DeliveryFieldValue = z.infer<typeof deliveryFieldValue>
+export type DeliveryFields = Record<string, DeliveryFieldValue>
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/**
+ * 逐项复制全部自有键到没有原型的对象：`__proto__` 这类键原样保留为普通字段，
+ * 交给按固定副本的规范化报告 `unknown_field`（D5：有未知字段时禁止查键）。
+ * 不能用 `z.record`：它把结果写进普通对象，`__proto__` 会被当成原型而静默丢掉。
+ */
+function copyOwnFields(value: unknown): unknown {
+  if (!isPlainRecord(value)) return value
+  const out: Record<string, unknown> = Object.create(null)
+  for (const key of Object.keys(value)) {
+    Object.defineProperty(out, key, {
+      value: value[key],
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+  }
+  return out
+}
+
+const { $schema: _, ...fieldValueJsonSchema } = z.toJSONSchema(deliveryFieldValue)
+
+/** 结果单字段（合并输入与交付请求共用）：键不限于约定里的字段，是否认识由规范化判断。 */
 export const deliveryFields = z
-  .record(z.string(), deliveryFieldValue)
-  .meta({ description: '结果单字段：键是约定里的字段名' })
+  .preprocess(
+    copyOwnFields,
+    z.unknown().superRefine((value, ctx) => {
+      if (!isPlainRecord(value)) {
+        ctx.addIssue({ code: 'custom', message: '结果单字段应为对象：键是字段名' })
+        return
+      }
+      for (const key of Object.keys(value)) {
+        const parsed = deliveryFieldValue.safeParse(value[key])
+        if (!parsed.success)
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: '字段值应为文本、数字或文本列表',
+          })
+      }
+    }),
+  )
+  .meta({
+    type: 'object',
+    additionalProperties: fieldValueJsonSchema,
+    description: '结果单字段：键是约定里的字段名',
+  }) as unknown as z.ZodType<DeliveryFields>
 const noUrlDeliverables = (key: string) =>
   z
     .never({ error: `交付任务不接受 ${key}，请把产出写进结果单字段 fields` })
@@ -247,13 +296,22 @@ export const raindownReportInput = z.strictObject({
 })
 export type RaindownReportInput = z.infer<typeof raindownReportInput>
 
-/** 交付上报的成功响应（D6）：新提交带正整数序号与回执，重复提交序号为空，提问、卡住、失败只有序号。 */
+/**
+ * 交付上报的成功响应（D6）：新提交带正整数序号与 `duplicate: false` 的回执；重复提交序号为空、
+ * 回执 `duplicate: true`；提问、卡住、失败只有序号。三条分支都 strict，序号与重复标记不能互相矛盾。
+ */
 export const deliveryReportData = z.union([
   z
-    .strictObject({ seq: z.number().int().positive(), submission: submissionReceipt })
+    .strictObject({
+      seq: z.number().int().positive(),
+      submission: submissionReceipt.extend({ duplicate: z.literal(false) }),
+    })
     .meta({ description: '新的结果单已入账' }),
   z
-    .strictObject({ seq: z.null(), submission: submissionReceipt })
+    .strictObject({
+      seq: z.null(),
+      submission: submissionReceipt.extend({ duplicate: z.literal(true) }),
+    })
     .meta({ description: '重复提交：没有写事件，返回原来那份结果单的回执' }),
   z
     .strictObject({ seq: z.number().int().positive() })

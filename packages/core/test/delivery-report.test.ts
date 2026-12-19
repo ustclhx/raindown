@@ -54,6 +54,14 @@ const receipt: Record<string, unknown> = {
   ],
 }
 
+/** 自相矛盾或混写的上报响应：托管与回执混写、空序号配新提交、正数序号配重复标记。 */
+const mismatched: Record<string, unknown>[] = [
+  { seq: 1, attempt: 1, submission: receipt },
+  { seq: 1, attempt: 1, submission: null },
+  { seq: null, submission: receipt },
+  { seq: 4, submission: { ...receipt, duplicate: true } },
+]
+
 /** 交付格式各状态的最小合法请求。 */
 const deliveryBodies = {
   progress: { claim_id, status: 'progress', summary: '进行中' },
@@ -137,6 +145,40 @@ describe('交付上报格式（D6）', () => {
     expect(ok(deliveryReportRequest, { ...noFields, fields: { b: true } })).toBe(false)
   })
 
+  test('结果单字段保留 __proto__ 这类自有键，交给规范化报告未知字段（JSON 文本构造）', () => {
+    const raw = '{"output":"ok","__proto__":"extra","constructor":"c"}'
+    const body = { ...deliveryBodies.ready, fields: JSON.parse(raw) }
+    const keysOf = (r: { success: boolean; data?: unknown }) => {
+      expect(r.success).toBe(true)
+      const fields = (r.data as { fields?: object }).fields as object
+      expect(Object.hasOwn(fields, '__proto__')).toBe(true)
+      expect(Object.getPrototypeOf(fields)).toBeNull()
+      return Object.keys(fields)
+    }
+    expect(keysOf(deliveryReportRequest.safeParse(body))).toEqual([
+      'output',
+      '__proto__',
+      'constructor',
+    ])
+    expect(keysOf(raindownReportInput.safeParse({ id: 't_1', ...body }))).toEqual([
+      'output',
+      '__proto__',
+      'constructor',
+    ])
+    expect(keysOf(taskReportRequest.safeParse(body))).toEqual([
+      'output',
+      '__proto__',
+      'constructor',
+    ])
+    // 自有键 __proto__ 的值同样要合法。
+    const badProto = { ...deliveryBodies.ready, fields: JSON.parse('{"__proto__":{"x":1}}') }
+    const r = deliveryReportRequest.safeParse(badProto)
+    expect(r.success).toBe(false)
+    if (!r.success)
+      expect(r.error.issues.map((i) => i.path)).toContainEqual(['fields', '__proto__'])
+    expect(ok(deliveryReportRequest, { ...deliveryBodies.ready, fields: [] })).toBe(false)
+  })
+
   test('各状态的必填与不接受的字段', () => {
     const { missing: _m, ...noMissing } = deliveryBodies.blocked
     expect(ok(deliveryReportRequest, noMissing)).toBe(false)
@@ -214,6 +256,8 @@ describe('tasks-report 的请求与响应（D6）', () => {
     expect(ok(taskReportData, { seq: null, attempt: 1 })).toBe(false)
     expect(ok(deliveryReportData, { seq: 0, submission: receipt })).toBe(false)
     expect(ok(deliveryReportData, { seq: null })).toBe(false)
+    // 托管格式与回执混写不能被截成托管响应；序号与重复标记不能互相矛盾。
+    for (const bad of mismatched) expect([bad, ok(taskReportData, bad)]).toEqual([bad, false])
     // 回执不带提交键与摘要。
     expect(
       ok(deliveryReportData, {
@@ -246,6 +290,20 @@ describe('tasks-report 的请求与响应（D6）', () => {
         ok: true,
         data,
       } as never)
+    })
+    test.each(mismatched)('拒绝 %j', async (data) => {
+      const home = await mkdtemp(join(tmpdir(), 'raindown-report-'))
+      roots.push(home)
+      const client = new HubClient({
+        home,
+        actor: 'user',
+        token: 'fixture',
+        fetch: async () => Response.json({ ok: true, data }),
+      })
+      expect(await client.request('tasks-report', deliveryBodies.ready, 't_1')).toMatchObject({
+        ok: false,
+        error: { code: 'invalid_hub_response' },
+      })
     })
   })
 })

@@ -1922,7 +1922,8 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     listTasks(filter = {}) {
       const where: string[] = []
       const params: SqlValue[] = []
-      for (const key of ['workspace', 'status', 'parent'] as const) {
+      // 种类筛选与其余等值条件一样在排序、分页之前生效（add-delivery-tasks 1C.3）。
+      for (const key of ['workspace', 'status', 'parent', 'kind'] as const) {
         const v = filter[key]
         if (v !== undefined) {
           where.push(`t.${key} = ?`)

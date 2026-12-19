@@ -27,7 +27,8 @@
             "seq",
             "attempt"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "description": "托管任务上报已入账"
         },
         {
           "anyOf": [
@@ -68,7 +69,8 @@
                       "description": "结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 任务取消作废"
                     },
                     "duplicate": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "const": false
                     },
                     "status": {
                       "type": "string",
@@ -343,8 +345,7 @@
                     "status",
                     "checks"
                   ],
-                  "additionalProperties": false,
-                  "description": "交结果的回执"
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -389,7 +390,8 @@
                       "description": "结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 任务取消作废"
                     },
                     "duplicate": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "const": true
                     },
                     "status": {
                       "type": "string",
@@ -664,8 +666,7 @@
                     "status",
                     "checks"
                   ],
-                  "additionalProperties": false,
-                  "description": "交结果的回执"
+                  "additionalProperties": false
                 }
               },
               "required": [

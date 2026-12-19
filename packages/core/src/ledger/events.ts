@@ -216,7 +216,7 @@ const sha256Hex = z.string().regex(/^[0-9a-f]{64}$/, '应为 64 位小写十六�
  * 两类分开编码，存的都是摘要，不存原始键。
  */
 export const SUBMIT_KEY_RE = /^[kd]:[0-9a-f]{64}$/
-export const submitKey = z
+export const submitKeySchema = z
   .string()
   .regex(SUBMIT_KEY_RE, '提交键应为 k: 或 d: 加 64 位小写十六进制')
   .meta({ description: '提交键：k: 幂等键摘要，d: 内容摘要' })
@@ -289,7 +289,7 @@ export const eventPayloads = {
   'task.submitted': z.strictObject({
     submission_id: submissionId,
     claim_id: claimId,
-    submit_key: submitKey,
+    submit_key: submitKeySchema,
     digest: sha256Hex.meta({ description: '规范 JSON {summary, fields} 的 SHA-256（脱敏前计算）' }),
     summary: z.string().min(1).max(SUBMISSION_SUMMARY_MAX).meta({ description: '结论' }),
     fields: z

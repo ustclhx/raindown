@@ -170,9 +170,6 @@
         },
         "fields": {
           "type": "object",
-          "propertyNames": {
-            "type": "string"
-          },
           "additionalProperties": {
             "anyOf": [
               {
