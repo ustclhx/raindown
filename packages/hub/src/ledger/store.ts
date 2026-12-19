@@ -341,7 +341,7 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
 
 /**
  * 打开（必要时创建）账本数据库并建表。
- * 先用只读连接识别旧版本建的账本（D10），识别到时抛出 `LedgerIncompatibleError`，不改动文件。
+ * 先用只读连接识别旧版本建的账本（D10），识别到旧账本或损坏时抛出 `LedgerCheckError`，不改动文件。
  */
 export async function openLedger(path: string, opts: OpenLedgerOptions = {}): Promise<LedgerStore> {
   await assertLedgerCompatible(path)

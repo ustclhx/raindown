@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { healthData, okBody, raindownPaths } from '@raindown/core'
 import { Hono } from 'hono'
-import { acquireHubLock, type RunningHub, startHub } from '../src/index.ts'
+import { acquireHubLock, openLedger, type RunningHub, startHub } from '../src/index.ts'
 import { event, FakeClock, MemoryLedger, sseReader } from './server-fixtures.ts'
 
 let home: string
@@ -143,7 +143,9 @@ test('只有旧 flow.db 时拒绝启动，保留全部数据库文件且不打�
   for (const suffix of ['', '-wal', '-shm'])
     expect(await readFile(join(paths.state, `flow.db${suffix}`), 'utf8')).toBe(`old${suffix}`)
   // 显式完成迁移后允许启动；同时存在旧文件时使用新账本。
-  await writeFile(paths.ledgerDb, 'migrated')
+  // 用真实的本版本账本模拟迁移完成（文本文件会被当作损坏的账本拒绝）。
+  const migrated = await openLedger(paths.ledgerDb)
+  migrated.close()
   const started = await startHub({ home, port: 0 })
   if (!started.ok) throw new Error(started.error.message)
   hub = started.data

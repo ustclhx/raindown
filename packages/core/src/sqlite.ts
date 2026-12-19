@@ -3,6 +3,8 @@
  * 以便必要时切换到 Node 的 `node:sqlite` 运行（design D12）。
  */
 
+import { pathToFileURL } from 'node:url'
+
 export type SqlValue = string | number | bigint | boolean | null | Uint8Array
 
 export interface Statement {
@@ -30,6 +32,11 @@ export interface OpenDatabaseOptions {
    * 用于在默认打开之前检查已有数据库（例如识别旧账本），保证被检查的文件逐字节不变。
    */
   readonly?: boolean
+  /**
+   * 与 `readonly` 一起用：按 SQLite 的 `immutable=1` 打开，不读写 `-wal` / `-shm`、不加锁。
+   * 只用于确认没有待恢复日志、且不会被并发写入的文件；地址由这里从本地路径编码，调用方只传普通路径。
+   */
+  immutable?: boolean
 }
 
 export async function openDatabase(
@@ -37,7 +44,9 @@ export async function openDatabase(
   options: OpenDatabaseOptions = {},
 ): Promise<Database> {
   const readonly = options.readonly ?? false
-  const db = isBun ? await openBun(path, readonly) : await openNode(path, readonly)
+  if (options.immutable && !readonly) throw new Error('immutable 只能与 readonly 一起使用')
+  const target = options.immutable ? `${pathToFileURL(path).href}?immutable=1` : path
+  const db = isBun ? await openBun(target, readonly) : await openNode(target, readonly)
   try {
     // 先设置 busy_timeout：切换 WAL 需要读库，若库被他人锁住，应按调用方给的超时等待。
     db.exec(`PRAGMA busy_timeout = ${Math.max(0, Math.trunc(options.busyTimeoutMs ?? 5000))}`)
@@ -90,7 +99,8 @@ async function openNode(path: string, readonly: boolean): Promise<Database> {
   const mod = (await import('node:sqlite' as string)) as {
     DatabaseSync: new (path: string, options?: { readOnly?: boolean }) => NodeDb
   }
-  const db = new mod.DatabaseSync(path, readonly ? { readOnly: true } : undefined)
+  // 不能显式传第二个参数 undefined：node:sqlite 会报 "The "options" argument must be an object."
+  const db = readonly ? new mod.DatabaseSync(path, { readOnly: true }) : new mod.DatabaseSync(path)
   return {
     exec: (sql) => db.exec(sql),
     prepare: (sql) => {

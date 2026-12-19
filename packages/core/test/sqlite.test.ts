@@ -52,3 +52,43 @@ test('FTS5 trigram 分词器可用（design D2 依赖）', async () => {
   expect(db.prepare('SELECT body FROM f WHERE f MATCH \'"干支日"\'').all()).toHaveLength(1)
   db.close()
 })
+
+test('Node.js 子进程：默认建库、关闭 WAL、只读查询；只读不能写入也不新建文件', async () => {
+  const { spawnSync } = await import('node:child_process')
+  const { existsSync, readdirSync } = await import('node:fs')
+  const { pathToFileURL } = await import('node:url')
+  const dir = mkdtempSync(join(tmpdir(), 'raindown-sqlite-node-'))
+  const mod = pathToFileURL(join(import.meta.dir, '../src/sqlite.ts')).href
+  const script = `
+    const { openDatabase } = await import(${JSON.stringify(mod)})
+    const dir = ${JSON.stringify(dir)}
+    const out = {}
+    const a = await openDatabase(dir + '/default.db')
+    a.exec('CREATE TABLE t (v INTEGER)')
+    a.prepare('INSERT INTO t VALUES (?)').run(1)
+    out.defaultMode = a.prepare('PRAGMA journal_mode').get().journal_mode
+    a.close()
+    const b = await openDatabase(dir + '/plain.db', { wal: false })
+    b.exec('CREATE TABLE t (v INTEGER)')
+    out.plainMode = b.prepare('PRAGMA journal_mode').get().journal_mode
+    b.close()
+    const r = await openDatabase(dir + '/default.db', { readonly: true })
+    out.read = r.prepare('SELECT v FROM t').all().map((x) => x.v)
+    try { r.exec('INSERT INTO t VALUES (2)'); out.write = 'allowed' } catch { out.write = 'rejected' }
+    r.close()
+    try { (await openDatabase(dir + '/missing.db', { readonly: true })).close(); out.missing = 'opened' } catch { out.missing = 'rejected' }
+    console.log(JSON.stringify(out))
+  `
+  const res = spawnSync('node', ['--input-type=module', '-e', script], { encoding: 'utf8' })
+  expect(res.error).toBeUndefined()
+  expect(res.status, res.stderr).toBe(0)
+  expect(JSON.parse(res.stdout.trim())).toEqual({
+    defaultMode: 'wal',
+    plainMode: 'delete',
+    read: [1],
+    write: 'rejected',
+    missing: 'rejected',
+  })
+  expect(existsSync(join(dir, 'missing.db'))).toBe(false)
+  expect(readdirSync(dir).filter((f) => f.startsWith('missing'))).toEqual([])
+})

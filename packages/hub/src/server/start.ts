@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import {
   checkLedgerCompatible,
   fail,
-  LedgerIncompatibleError,
+  LedgerCheckError,
   loadHubConfig,
   ok,
   type Result,
@@ -161,7 +161,7 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
     return ok({ url: server.url, port: server.port, stop })
   } catch (err) {
     await stop()
-    if (err instanceof LedgerIncompatibleError) return { ok: false, error: err.error }
+    if (err instanceof LedgerCheckError) return { ok: false, error: err.error }
     return fail('failure', 'hub_start_failed', `无法启动中枢：${(err as Error).message}`)
   }
 }
