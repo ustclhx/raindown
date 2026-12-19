@@ -1,0 +1,303 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import { join, relative } from 'node:path'
+import {
+  ENDPOINTS,
+  type EndpointDef,
+  type EndpointName,
+  type OpBinding,
+  type Operation,
+  operations,
+  RAINDOWN_TOOL_ACTIONS,
+  raindownPaths,
+} from '@raindown/core'
+import { callJson, connect, initTempHome } from '../../mcp/test/helpers.ts'
+import { commands } from '../src/commands/index.ts'
+import { runCli } from '../src/run.ts'
+
+/**
+ * "只给使用者本人"的守卫（add-delivery-tasks D12，tasks 5A.4）。不靠两张人工名单互相核对：
+ * - 用合法的本人命令行输入逐个运行带 `userOnly` 的操作，由记录请求的临时中枢得到实际命中的接口，
+ *   核对命中的接口都带 `userOnly`，且带标记的接口全部被命中；
+ * - 另从 `RAINDOWN_TOOL_ACTIONS` 独立核对替人做决定的工具都是本人专用操作；
+ * - 非本人的命令行与三类 MCP 会话都被拒绝，且不发请求、不写文件。
+ */
+
+const FIX = '新增只给本人的操作，在定义里加 `userOnly: true`'
+
+/** 替人做决定的策略动作：映射到它们的工具必须只给本人（D12）。 */
+const DECISION_ACTIONS = new Set([
+  'task.reply',
+  'proposal.decide',
+  'resource.transfer',
+  'delivery.decide',
+])
+
+/**
+ * 交付任务的签收、退回由第 5B 节定义（带 `userOnly`）。5B 合并时从这两张表里删掉它们，
+ * 四个接口就都必须被实际命中，两个工具也必须已注册为本人专用操作。
+ */
+const PENDING_ENDPOINTS: ReadonlySet<string> = new Set(['tasks-accept', 'tasks-return'])
+const PENDING_TOOLS: ReadonlySet<string> = new Set(['task_accept', 'task_return'])
+
+/** 每个本人专用操作的一份合法输入（字段顺序即命令行位置参数顺序）。 */
+const SAMPLES: Record<string, Record<string, string>> = {
+  task_reply: { id: 't-guard', text: '好的' },
+  task_unsubscribe: { id: 't-guard', pr: 'https://github.com/acme/demo/pull/7' },
+  kb_proposals_accept: { ids: 'p-guard' },
+  kb_proposals_reject: { ids: 'p-guard' },
+  resource_transfer: { resource: 'domains/a', workspace: 'product-res' },
+}
+
+const userOnlyOps = (ops: readonly Operation<never, unknown>[] = operations) =>
+  ops.filter((op) => op.userOnly)
+
+function sampleOf(op: Operation<never, unknown>): Record<string, string> {
+  const input = SAMPLES[op.name]
+  if (!input) throw new Error(`本人专用操作 ${op.name} 缺少样例输入，请在 SAMPLES 中补充`)
+  return input
+}
+
+/** 按位置参数还原命令行。 */
+function argvOf(op: Operation<never, unknown>): string[] {
+  const input = sampleOf(op)
+  const positional = op.positional ?? []
+  const extra = Object.keys(input).filter((key) => !positional.includes(key))
+  if (extra.length) throw new Error(`${op.name} 的样例只能用位置参数：${extra.join(', ')}`)
+  return [...op.cli.split(' '), ...positional.flatMap((key) => input[key] ?? [])]
+}
+
+/** MCP 调用用的输入（数组字段按 schema 包成数组）。 */
+function mcpInputOf(op: Operation<never, unknown>): Record<string, unknown> {
+  const input: Record<string, unknown> = { ...sampleOf(op) }
+  if ('ids' in input) input.ids = [input.ids]
+  return input
+}
+
+interface Recorded {
+  method: string
+  url: string
+}
+
+const cleanups: (() => void | Promise<void>)[] = []
+let savedHome: string | undefined
+beforeEach(() => {
+  savedHome = process.env.RAINDOWN_HOME
+})
+afterEach(async () => {
+  if (savedHome === undefined) delete process.env.RAINDOWN_HOME
+  else process.env.RAINDOWN_HOME = savedHome
+  for (const c of cleanups.splice(0).reverse()) await c()
+})
+
+/** 临时 home 加一个记录请求的假中枢（一律回 403 错误体，只看请求打到了哪个接口）。 */
+async function setup(): Promise<{ home: string; requests: Recorded[] }> {
+  const home = await initTempHome('raindown-user-only-')
+  cleanups.push(() => rmSync(join(home, '..'), { recursive: true, force: true }))
+  const requests: Recorded[] = []
+  const server: Server = createServer((req, res) => {
+    req.resume()
+    req.on('end', () => {
+      requests.push({ method: req.method ?? '', url: req.url ?? '' })
+      res.writeHead(403, { 'Content-Type': 'application/json' })
+      res.end(
+        JSON.stringify({ ok: false, error: { kind: 'failure', code: 'stub', message: 'stub' } }),
+      )
+    })
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  cleanups.push(() => new Promise<void>((r) => server.close(() => r())))
+  const paths = raindownPaths(home)
+  writeFileSync(paths.hubConfig, `port: ${(server.address() as { port: number }).port}\n`)
+  mkdirSync(paths.state, { recursive: true })
+  writeFileSync(paths.hubToken, `${'t'.repeat(43)}\n`)
+  process.env.RAINDOWN_HOME = home
+  return { home, requests }
+}
+
+/** 请求对应的接口名；对不上任何接口时原样返回，便于报错。 */
+function endpointOf({ method, url }: Recorded): string {
+  const path = new URL(url, 'http://hub').pathname
+  for (const [name, def] of Object.entries(ENDPOINTS)) {
+    const re = new RegExp(`^${def.path.replace(/:id/g, '[^/]+')}$`)
+    if (def.method === method && re.test(path)) return name
+  }
+  return `${method} ${path}`
+}
+
+const flagged = (endpoints: Readonly<Record<string, EndpointDef>>) =>
+  Object.entries(endpoints)
+    .filter(([, def]) => def.userOnly)
+    .map(([name]) => name)
+
+/**
+ * 守卫的判定：`hits` 是每个操作实际命中的接口。返回发现的问题（空数组表示通过）。
+ * 单独成函数，以便验证"删掉任一标记时守卫失败"。
+ */
+function guardProblems(
+  ops: readonly { name: string; userOnly?: true }[],
+  endpoints: Readonly<Record<string, EndpointDef>>,
+  hits: Record<string, readonly string[]>,
+  toolActions: Readonly<Record<string, string>>,
+): string[] {
+  const problems: string[] = []
+  const userOnly = new Set(ops.filter((op) => op.userOnly).map((op) => op.name))
+  const registered = new Set(ops.map((op) => op.name))
+  const hit = new Set<string>()
+  for (const [op, names] of Object.entries(hits)) {
+    if (!userOnly.has(op)) continue
+    for (const name of names) {
+      hit.add(name)
+      if (!endpoints[name]?.userOnly)
+        problems.push(`本人专用操作 ${op} 调用的接口 ${name} 没有 userOnly；${FIX}`)
+    }
+  }
+  for (const name of flagged(endpoints)) {
+    if (PENDING_ENDPOINTS.has(name)) {
+      if (hit.has(name)) problems.push(`接口 ${name} 已被命中，请从 PENDING_ENDPOINTS 删除`)
+    } else if (!hit.has(name)) {
+      problems.push(`接口 ${name} 只给本人，但没有本人专用操作调用它；${FIX}`)
+    }
+  }
+  for (const [tool, action] of Object.entries(toolActions)) {
+    if (!DECISION_ACTIONS.has(action)) continue
+    if (PENDING_TOOLS.has(tool)) {
+      if (registered.has(tool)) problems.push(`操作 ${tool} 已注册，请从 PENDING_TOOLS 删除`)
+    } else if (!userOnly.has(tool)) {
+      problems.push(`工具 ${tool} 替人做决定（${action}），但不是本人专用操作；${FIX}`)
+    }
+  }
+  return problems
+}
+
+/** 整个 home 的文件与内容。 */
+function snapshot(root: string): Record<string, string> {
+  const files: Record<string, string> = {}
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name)
+      if (entry.isDirectory()) walk(path)
+      else files[relative(root, path)] = readFileSync(path, 'utf8')
+    }
+  }
+  walk(root)
+  return files
+}
+
+/** 用本人命令行逐个运行本人专用操作，记下每个操作实际命中的接口。 */
+async function collectHits(): Promise<Record<string, string[]>> {
+  const { requests } = await setup()
+  const hits: Record<string, string[]> = {}
+  for (const op of userOnlyOps()) {
+    const from = requests.length
+    const out = await runCli([...argvOf(op), '--json'], commands)
+    // 本人通过了操作自己的检查：要么发到了中枢（假中枢回 stub），要么是本地操作的业务错误。
+    expect(JSON.parse(out.stdout).error?.code).not.toBe('user_only')
+    hits[op.name] = requests.slice(from).map(endpointOf)
+  }
+  return hits
+}
+
+describe('本人专用守卫', () => {
+  test('本人命令行实际命中的接口都带 userOnly，带标记的接口都被命中；决定类工具都是本人专用', async () => {
+    const hits = await collectHits()
+    // 先报守卫发现的问题（带修改方法），再核对具体命中。
+    expect(guardProblems(operations, ENDPOINTS, hits, RAINDOWN_TOOL_ACTIONS)).toEqual([])
+    // 本节已注册的是回复与取消订阅；签收、退回随 5B 的操作补上。
+    expect(hits).toMatchObject({
+      task_reply: ['tasks-reply'],
+      task_unsubscribe: ['tasks-unsubscribe'],
+      kb_proposals_accept: [],
+      kb_proposals_reject: [],
+      resource_transfer: [],
+    })
+    const hit = new Set(Object.values(hits).flat())
+    expect(flagged(ENDPOINTS).filter((name) => !PENDING_ENDPOINTS.has(name))).toEqual(
+      flagged(ENDPOINTS).filter((name) => hit.has(name)),
+    )
+    for (const name of PENDING_ENDPOINTS)
+      expect((ENDPOINTS[name as EndpointName] as EndpointDef).userOnly).toBe(true)
+  }, 30_000)
+
+  test('删掉任一操作或接口上的 userOnly，守卫都会失败，并写明怎么改', async () => {
+    const hits = await collectHits()
+    for (const op of userOnlyOps()) {
+      const ops = operations.map((o) => (o.name === op.name ? { name: o.name } : o))
+      const problems = guardProblems(ops, ENDPOINTS, hits, RAINDOWN_TOOL_ACTIONS)
+      expect(problems.length).toBeGreaterThan(0)
+      expect(problems.join('\n')).toContain(FIX)
+    }
+    for (const name of new Set(Object.values(hits).flat())) {
+      const { userOnly: _drop, ...rest }: EndpointDef = ENDPOINTS[name as EndpointName]
+      const problems = guardProblems(
+        operations,
+        { ...ENDPOINTS, [name]: rest },
+        hits,
+        RAINDOWN_TOOL_ACTIONS,
+      )
+      expect(problems.join('\n')).toContain(FIX)
+    }
+  }, 30_000)
+
+  test('非本人经命令行：user_only，退出码 1，不发请求、不写文件', async () => {
+    const { home, requests } = await setup()
+    for (const op of userOnlyOps()) {
+      const before = snapshot(home)
+      for (const actor of ['claude', 'supervisor']) {
+        const out = await runCli([...argvOf(op), '--json', '--actor', actor], commands)
+        expect(out.exitCode).toBe(1)
+        expect(JSON.parse(out.stdout)).toMatchObject({ ok: false, error: { code: 'user_only' } })
+      }
+      expect(requests).toEqual([])
+      expect(snapshot(home)).toEqual(before)
+    }
+  }, 30_000)
+
+  const SESSIONS: Array<[string, OpBinding | undefined, 'listed' | 'reply_only_wake' | 'hidden']> =
+    [
+      ['未绑定', undefined, 'listed'],
+      ['唤醒绑定', { kind: 'wake', workspace: 'ws/product-res', task: 't-wake' }, 'listed'],
+      [
+        'reply 唤醒',
+        { kind: 'wake', workspace: 'ws/product-res', task: 't-wake', replyOnly: true },
+        'reply_only_wake',
+      ],
+      ['派工绑定', { kind: 'task', workspace: 'ws/product-res', task: 't-work' }, 'hidden'],
+    ]
+
+  test.each(SESSIONS)(
+    'MCP 会话（%s）：不列出本人专用操作，按名调用 unknown_tool，不发请求、不写文件',
+    async (_name, binding, inbox) => {
+      const { home, requests } = await setup()
+      const client = await connect({ actor: 'claude', home, ...(binding ? { binding } : {}) })
+      try {
+        const before = snapshot(home)
+        const names = (await client.listTools()).tools.map((t) => t.name)
+        for (const op of userOnlyOps()) {
+          expect(names).not.toContain(op.name)
+          expect(await callJson(client, op.name, mcpInputOf(op))).toMatchObject({
+            isError: true,
+            doc: { ok: false, error: { code: 'unknown_tool' } },
+          })
+        }
+        // inbox_act 不是本人专用：未绑定与唤醒绑定照常列出；reply 唤醒仍受写操作限制；派工绑定不列出。
+        const act = await callJson(client, 'inbox_act', { id: 'blk.42', action: 'dismiss' })
+        if (inbox === 'hidden') {
+          expect(names).not.toContain('inbox_act')
+          expect(act.doc).toMatchObject({ ok: false, error: { code: 'unknown_tool' } })
+        } else {
+          expect(names).toContain('inbox_act')
+          if (inbox === 'reply_only_wake') {
+            expect(act.doc).toMatchObject({ ok: false, error: { code: 'reply_only_wake' } })
+          }
+        }
+        if (inbox !== 'listed') expect(requests).toEqual([])
+        else expect(requests.map(endpointOf)).toEqual(['inbox-act'])
+        expect(snapshot(home)).toEqual(before)
+      } finally {
+        await client.close()
+      }
+    },
+  )
+})

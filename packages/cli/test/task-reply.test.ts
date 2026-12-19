@@ -150,7 +150,7 @@ describe('task_reply', () => {
     }
   })
 
-  test('防止 AI 自批：MCP 一律 user_only，CLI 的 --actor 非 user 也拒绝，中枢同样校验（审查第 2 条）', async () => {
+  test('防止 AI 自批：MCP 不提供 task_reply，CLI 的 --actor 非 user 拒绝，中枢同样校验（审查第 2 条）', async () => {
     const id = await create([
       { do: 'output', text: 'Allow command `git push`? [y/n]' },
       { do: 'idle' },
@@ -160,8 +160,10 @@ describe('task_reply', () => {
     const before = data(await client().showTask(id)).events.length
     const mcp = await connect({ home, actor: 'agent:worker' })
     try {
+      // 只给本人的操作（D12）：不列出，按名调用是 unknown_tool。
+      expect((await mcp.listTools()).tools.map((t) => t.name)).not.toContain('task_reply')
       const r = await callJson(mcp, 'task_reply', { id, approve: true })
-      expect(r.doc).toMatchObject({ ok: false, error: { code: 'user_only' } })
+      expect(r.doc).toMatchObject({ ok: false, error: { code: 'unknown_tool' } })
     } finally {
       await mcp.close()
     }

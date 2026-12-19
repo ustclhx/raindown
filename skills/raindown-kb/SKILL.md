@@ -58,7 +58,7 @@ Raindown 把用户的长期知识放在 raindown-home 里（`brain/` 是整理�
 | `raindown capture <内容> --json --actor pi` | `capture` | 随手记，写进 `raw/inbox/`，不进 brain |
 | `raindown kb propose ... --json --actor pi` | `kb_propose` | 对事实类条目提交修改提案（目标条目、完整新内容、理由、出处），等用户确认；具体参数看 `raindown kb propose --help` |
 
-只有用户能做的（你不要调用，需要时请用户自己跑）：`raindown kb proposals accept|reject`（`kb_proposals_accept` / `kb_proposals_reject`）、`raindown resource transfer <资源> <目标 workspace>`（`resource_transfer`，改资源归属）。`raindown kb proposals diff` 可以用来给用户展示差异。
+只有用户能做的（MCP 里没有这些工具，你也不要用命令行代跑，需要时请用户自己跑）：`raindown kb proposals accept|reject`、`raindown resource transfer <资源> <目标 workspace>`（改资源归属）。`raindown kb proposals diff` 可以用来给用户展示差异。
 
 ## 写入规则（AI 写入边界）
 

@@ -15,6 +15,11 @@ export const COMMAND_ACTION_MAPPINGS: readonly CommandActionMapping[] = [
   { prefix: ['raindown', 'secrets'], action: 'secrets' },
   // raindown CLI 与 raindown MCP 工具等价（RAINDOWN_TOOL_ACTIONS）：Bash 调 CLI 不能绕过受保护的动作。
   { prefix: ['raindown', 'task', 'create'], action: 'task.create' },
+  // 交付任务（add-delivery-tasks D13）：建、领、签收或退回。
+  { prefix: ['raindown', 'task', 'new'], action: 'delivery.create' },
+  { prefix: ['raindown', 'task', 'claim'], action: 'delivery.claim' },
+  { prefix: ['raindown', 'task', 'accept'], action: 'delivery.decide' },
+  { prefix: ['raindown', 'task', 'return'], action: 'delivery.decide' },
   { prefix: ['raindown', 'task', 'cancel'], action: 'task.cancel' },
   { prefix: ['raindown', 'task', 'retry'], action: 'task.retry' },
   { prefix: ['raindown', 'task', 'reply'], action: 'task.reply' },
@@ -63,6 +68,11 @@ export const RENAMED_RAINDOWN_TOOLS: Readonly<Record<string, string>> = {
   task_create_managed: 'task_create',
 }
 export const RAINDOWN_TOOL_ACTIONS: Readonly<Record<string, string>> = {
+  // 交付任务（add-delivery-tasks D13）：task_create 是交付任务，托管任务是 task_create_managed。
+  task_create: 'delivery.create',
+  task_claim: 'delivery.claim',
+  task_accept: 'delivery.decide',
+  task_return: 'delivery.decide',
   task_create_managed: 'task.create',
   task_cancel: 'task.cancel',
   task_retry: 'task.retry',
