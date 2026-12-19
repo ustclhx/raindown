@@ -17,11 +17,19 @@
 - **THEN** 系统在 `/tmp/fh` 下创建数据目录，`~/raindown-home` 不受影响
 
 ### Requirement: 初始化布局
-`raindown init` SHALL 创建 `config/`、`brain/`、`raw/`、`state/` 四个子目录。其中 `config/`、`brain/`、`raw/` MUST 各自初始化为独立的 git 仓库；`state/` MUST NOT 被纳入任何 git 仓库。`brain/` SHALL 包含一份描述知识条目约定的 `AGENTS.md`，以及初始的 `index.md` 和 `log.md`。
+`raindown init` SHALL 创建 `config/`、`brain/`、`raw/`、`state/` 四个子目录。其中 `config/`、`brain/`、`raw/` MUST 各自初始化为独立的 git 仓库；`state/` MUST NOT 被纳入任何 git 仓库。`brain/` SHALL 包含一份描述知识条目约定的 `AGENTS.md`，以及初始的 `index.md` 和 `log.md`。`config/` SHALL 包含默认交付约定 `deliverables/general.yaml`（见 deliverable-spec）。
 
 #### Scenario: 首次初始化
 - **WHEN** 数据目录不存在时运行 `raindown init`
-- **THEN** 四个子目录被创建，三个 git 仓库各有一次初始提交，`brain/AGENTS.md`、`brain/index.md`、`brain/log.md` 存在
+- **THEN** 四个子目录被创建，三个 git 仓库各有一次初始提交，`brain/AGENTS.md`、`brain/index.md`、`brain/log.md`、`config/deliverables/general.yaml` 存在
+
+#### Scenario: 已有数据目录补齐默认约定
+- **WHEN** 已初始化、但没有 `config/deliverables/general.yaml` 的数据目录再次运行 `raindown init`
+- **THEN** 补写 `config/deliverables/general.yaml` 并在报告中列出，其他已有文件不变
+
+#### Scenario: 约定目录是指向别处的链接
+- **WHEN** 数据目录里的 `config/deliverables` 是一个指向数据目录之外空目录的符号链接，运行 `raindown init`
+- **THEN** 初始化拒绝补写默认约定并说明路径，链接保留，链接指向的目录仍为空
 
 ### Requirement: 初始化幂等
 对已存在的数据目录再次运行 `raindown init`，系统 MUST NOT 覆盖或删除任何已有文件，SHALL 只补齐缺失的目录和文件，并报告补齐了哪些项。
@@ -36,7 +44,6 @@
 #### Scenario: 缺少密钥扫描工具
 - **WHEN** 系统中未安装密钥扫描工具时运行 `raindown doctor`
 - **THEN** 输出指出缺失的工具和安装方式，命令以非零状态退出
-
 
 ### Requirement: 旧安装迁移诊断
 `raindown doctor` SHALL 显示 home 来源（RAINDOWN_HOME、FLOW_HOME、默认或旧默认目录），使用旧名来源时给出迁移警告，MUST NOT 自动移动用户数据。
