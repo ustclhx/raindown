@@ -48,7 +48,7 @@
           "description": "领取人身份；事件的 actor 必须与之相同"
         },
         "credential": {
-          "oneOf": [
+          "anyOf": [
             {
               "type": "object",
               "properties": {
@@ -60,10 +60,45 @@
               "required": [
                 "kind"
               ],
-              "additionalProperties": false
+              "additionalProperties": false,
+              "description": "本人凭据：使用者令牌或网页会话"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^tok_[0-9a-f]{12}$"
+                },
+                "role_id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                  "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "human",
+                    "automated"
+                  ],
+                  "description": "签发时角色的类别"
+                },
+                "delegate": {
+                  "type": "boolean",
+                  "description": "是否代交凭据（人参与的角色才是）"
+                }
+              },
+              "required": [
+                "id",
+                "role_id",
+                "kind",
+                "delegate"
+              ],
+              "additionalProperties": false,
+              "description": "角色凭据快照：编号、所属角色、签发时的类别、是否代交"
             }
           ],
-          "description": "领取用的凭据；本期只有 { kind: user }"
+          "description": "领取用的凭据：本人凭据或角色凭据快照（不能为空，D9）"
         },
         "due_at": {
           "anyOf": [
@@ -77,7 +112,7 @@
               "type": "null"
             }
           ],
-          "description": "截止时间；本期恒为 null"
+          "description": "截止时间：角色领取必填（试单为空），本人领取为空"
         }
       },
       "required": [

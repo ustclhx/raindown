@@ -477,6 +477,7 @@ const SUBMISSION_STATE_LABEL: Record<SubmissionView['state'], string> = {
   accepted: '已签收',
   returned: '已退回',
   void: '已作废',
+  trial_closed: '试单自动结束，不需要验收',
 }
 
 const Submission: FC<{

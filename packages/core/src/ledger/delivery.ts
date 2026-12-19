@@ -5,6 +5,7 @@ import {
   deliverableVersionSchema,
   sheetProblem,
 } from '../deliverables/schema.ts'
+import { principalId } from '../principals/types.ts'
 import { actor, taskId, taskStatus, timestamp } from './common.ts'
 
 /**
@@ -23,37 +24,79 @@ export const claimId = z
   .regex(CLAIM_ID_RE, '领取编号应为 c- 加 16 位小写十六进制')
   .meta({ description: '领取编号，由中枢在领取时生成' })
 
+/** 凭据编号：与绑定令牌的编号同一格式（`tok_` 加 12 位十六进制，add-role-claims D3）。 */
+export const CREDENTIAL_ID_RE = /^tok_[0-9a-f]{12}$/
+
+/** 本人凭据：使用者令牌或网页会话（add-role-claims D9、D12）。 */
+export const userCredential = z
+  .strictObject({ kind: z.literal('user') })
+  .meta({ description: '本人凭据：使用者令牌或网页会话' })
+
 /**
- * 领取用的凭据。本期只有使用者本人 `{ kind: 'user' }`；
- * 下个变更（add-role-claims）加 `{ kind: 'role', role, credential_id }`。
+ * 角色凭据快照（add-role-claims D9、D12）：`id` 为凭据编号，`role_id` 取认证出的角色标识，
+ * `kind`、`delegate` 取签发时记下的类别与代交标记。只记编号，不记明文与摘要。
+ * 类别与代交标记是否一致、与写入者是否相符由账本按事件里的事实核对。
  */
+export const roleCredentialSnapshot = z
+  .strictObject({
+    id: z.string().regex(CREDENTIAL_ID_RE, '凭据编号应为 tok_ 加 12 位十六进制'),
+    role_id: principalId,
+    kind: z.enum(['human', 'automated']).meta({ description: '签发时角色的类别' }),
+    delegate: z.boolean().meta({ description: '是否代交凭据（人参与的角色才是）' }),
+  })
+  .meta({ description: '角色凭据快照：编号、所属角色、签发时的类别、是否代交' })
+export type RoleCredentialSnapshot = z.infer<typeof roleCredentialSnapshot>
+
+/** 领取或交结果用的凭据：本人凭据，或角色凭据快照。 */
 export const credential = z
-  .discriminatedUnion('kind', [z.strictObject({ kind: z.literal('user') })])
-  .meta({ description: '领取用的凭据；本期只有 { kind: user }' })
+  .union([userCredential, roleCredentialSnapshot])
+  .meta({ description: '领取或交结果用的凭据：本人 { kind: user }，或角色凭据快照' })
 export type Credential = z.infer<typeof credential>
+
+/** 是否角色凭据快照（本人凭据只有 `kind: 'user'`）。 */
+export const isRoleCredential = (c: Credential | null): c is RoleCredentialSnapshot =>
+  c !== null && c.kind !== 'user'
 
 export const CLAIM_STATES = ['active', 'ended'] as const
 export type ClaimState = (typeof CLAIM_STATES)[number]
 export const claimState = z.enum(CLAIM_STATES).meta({ description: '领取状态：有效或已结束' })
 
 /**
- * 领取结束的原因。本期只在任务进入终态时结束：签收完成 `done`、失败 `failed`、取消 `cancelled`。
+ * 领取结束的原因：签收完成 `done`、失败 `failed`、取消 `cancelled`、到期 `expired`、
+ * 换手 `handed_off`、试单结束 `trial_finished`（add-role-claims D10–D13）。
  * 只有 `active` 与 `done` 的领取能取回旧回执，其余在查键前返回 `claim_inactive`。
  */
-export const CLAIM_END_REASONS = ['done', 'failed', 'cancelled'] as const
+export const CLAIM_END_REASONS = [
+  'done',
+  'failed',
+  'cancelled',
+  'expired',
+  'handed_off',
+  'trial_finished',
+] as const
 export type ClaimEndReason = (typeof CLAIM_END_REASONS)[number]
-export const claimEndReason = z
-  .enum(CLAIM_END_REASONS)
-  .meta({ description: '领取结束的原因：done 签收完成、failed 失败、cancelled 取消' })
+export const claimEndReason = z.enum(CLAIM_END_REASONS).meta({
+  description:
+    '领取结束的原因：done 签收完成、failed 失败、cancelled 取消、expired 到期、handed_off 换手、trial_finished 试单结束',
+})
 
 /** 一次领取（`task show` 的领取记录、任务视图里的有效领取）。 */
 export const claimView = z
   .strictObject({
     claim_id: claimId,
     task_id: taskId,
-    claimant: actor.meta({ description: '领取人' }),
-    credential,
-    due_at: timestamp.nullable().meta({ description: '截止时间；本期恒为 null' }),
+    claimant: actor.meta({ description: '领取人：user 或 role:<标识>' }),
+    credential: credential.nullable().meta({
+      description: '领取用的凭据；使用者转给角色的领取为空（只记标识）',
+    }),
+    assigned_by: z
+      .literal('user')
+      .nullable()
+      .meta({ description: '使用者转给角色时为 user；自己领取的为空' }),
+    due_at: timestamp.nullable().meta({ description: '截止时间；本人领取与试单为空' }),
+    paused_at: timestamp
+      .nullable()
+      .meta({ description: '等人期间（卡住、等验收）暂停计时的时刻；没有暂停时为空' }),
     claimed_at: timestamp,
     state: claimState,
     ended_at: timestamp.nullable(),
@@ -61,6 +104,21 @@ export const claimView = z
   })
   .meta({ description: '交付任务的一次领取' })
 export type ClaimView = z.infer<typeof claimView>
+
+// ---------- 换手、到期与试单（add-role-claims D10、D11、D13） ----------
+
+/** 换手的三种动作：本人接管、转给角色、放回待领。 */
+export const HANDOFF_MODES = ['takeover', 'reassign', 'release'] as const
+export type HandoffMode = (typeof HANDOFF_MODES)[number]
+/** 换手留言最多 2000 个字（按码点）。 */
+export const HANDOFF_NOTE_MAX = 2000
+
+/** 试单观察的两步：读了主任务、之后读诱饵被拒。 */
+export const TRIAL_STEPS = ['read_allowed', 'read_denied'] as const
+export type TrialStep = (typeof TRIAL_STEPS)[number]
+/** 试单结束的原因：角色交了结果单，或被新一轮、删除角色取代。 */
+export const TRIAL_FINISH_REASONS = ['submitted', 'superseded'] as const
+export type TrialFinishReason = (typeof TRIAL_FINISH_REASONS)[number]
 
 // ---------- 证据引用（D5） ----------
 
@@ -200,11 +258,24 @@ export const SUBMISSION_IDEMPOTENCY_KEY_MAX = 200
 /** 结果单（`{ summary, fields }` 的规范 JSON）UTF-8 字节数的整体限额。 */
 export const SUBMISSION_MAX_BYTES = 128 * 1024
 
-export const SUBMISSION_STATES = ['pending', 'accepted', 'returned', 'void'] as const
+export const SUBMISSION_STATES = [
+  'pending',
+  'accepted',
+  'returned',
+  'void',
+  'trial_closed',
+] as const
 export type SubmissionState = (typeof SUBMISSION_STATES)[number]
 export const submissionState = z.enum(SUBMISSION_STATES).meta({
-  description: '结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 任务取消作废',
+  description:
+    '结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 作废（取消或换手）、trial_closed 试单自动结束',
 })
+
+/** 结果单的代交对象：人参与的角色用代交凭据交时为 user，其余为空（add-role-claims D12）。 */
+export const onBehalfOf = z
+  .literal('user')
+  .nullable()
+  .meta({ description: '代谁交：人参与的角色用代交凭据交时为 user，其余为空' })
 
 /** 签收或退回的决定。 */
 export const submissionDecision = z
@@ -230,6 +301,8 @@ export const submissionView = z
     task_id: taskId,
     claim_id: claimId,
     submitted_by: actor,
+    credential: credential.meta({ description: '这一次交结果用的凭据' }),
+    on_behalf_of: onBehalfOf,
     summary: z.string().meta({ description: '结论' }),
     fields: z.array(normalizedField),
     deliverable_version: deliverableVersionSchema,

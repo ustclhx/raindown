@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test'
-import { BLOCKED_REASONS, type TaskStatus } from '@raindown/core'
+import {
+  BLOCKED_REASONS,
+  type TaskStatus,
+  TRIAL_CONFIRM_PROMPT,
+  TRIAL_DELIVERABLE,
+  TRIAL_DENIED_CODE,
+  trialDecoyContract,
+  trialMainContract,
+} from '@raindown/core'
 import { type EventInput, type LedgerStore, openLedger } from '../src/index.ts'
 import {
   asManaged,
@@ -20,7 +28,7 @@ import {
  * 用带种子的 mulberry32，失败时按种子即可复现。
  */
 
-const SEEDS = 240
+const SEEDS = 520
 const STEPS = 60
 
 function mulberry32(seed: number) {
@@ -36,6 +44,28 @@ function mulberry32(seed: number) {
 
 const WORKSPACES = ['ws/a', 'ws/b', 'ws/global'] as const
 const NODES = ['n1', 'n2', 'n3'] as const
+/** 领取交付任务的角色（add-role-claims D9）；试单指给 TRIAL_ROLE。 */
+const ROLES = ['dev', 'ops'] as const
+const TRIAL_ROLE = 'dev'
+const TRIAL_CODE = 'Ab12Cd'
+/** 托管任务的卡住原因：claim_expired 只由交付任务的领取到期产生。 */
+const MANAGED_BLOCKED_REASONS = BLOCKED_REASONS.filter((r) => r !== 'claim_expired')
+const trialChecks = [
+  { index: 0, checker: 'required_fields', phase: 'intake', outcome: 'pass' },
+  {
+    index: 1,
+    checker: 'human_confirm',
+    phase: 'review',
+    outcome: 'needs_human',
+    prompt: TRIAL_CONFIRM_PROMPT,
+  },
+] as const
+/** 角色凭据快照：编号在运行时拼出。 */
+const tokOf = (n: number) => `tok_${n.toString(16).padStart(12, '0')}`
+const humanCred = (role: string, n: number) =>
+  ({ id: tokOf(n), role_id: role, kind: 'human', delegate: true }) as const
+const automatedCred = (role: string, n: number) =>
+  ({ id: tokOf(n), role_id: role, kind: 'automated', delegate: false }) as const
 
 /** 各类事件（及软状态操作）在全部种子中出现的次数。 */
 const coverage = new Map<string, number>()
@@ -47,7 +77,27 @@ async function runSeed(seed: number) {
   const chance = (p: number) => rnd() < p
   const now = stepClock(Date.parse('2026-10-24T00:00:00.000Z'), 1 + Math.floor(rnd() * 5000))
   const store: LedgerStore = await openLedger(':memory:', { now })
-  const tasks: { id: string; ws: string; kind: 'managed' | 'delivery' }[] = []
+  const tasks: {
+    id: string
+    ws: string
+    kind: 'managed' | 'delivery'
+    trial?: 'main' | 'decoy'
+  }[] = []
+  /** 试单主任务 → 这一轮的状态（add-role-claims D13）。 */
+  const trials = new Map<
+    string,
+    {
+      run: string
+      decoy: string
+      cred: ReturnType<typeof automatedCred>
+      allowed: boolean
+      denied: boolean
+      passed: boolean
+      decoyPending: boolean
+    }
+  >()
+  let credCounter = 0
+  let runCounter = 0
   let leaseCounter = 0
   /** 交付任务的领取、提交、回复编号（全种子内唯一）。 */
   let claimCounter = 0
@@ -71,7 +121,56 @@ async function runSeed(seed: number) {
   try {
     for (let step = 0; step < STEPS; step++) {
       const roll = rnd()
-      if (tasks.length > 0 && roll < 0.04) {
+      if (tasks.length > 0 && roll < 0.015) {
+        // 试单（D13）：同一批先主任务、后诱饵，由使用者建；重跑时开新的一轮。
+        const run = `tr-${(seed * 1000 + ++runCounter).toString(16).padStart(12, '0')}`
+        const mainId = `t-${seed}-${tasks.length}`
+        const decoyId = `t-${seed}-${tasks.length + 1}`
+        const ws = pick(WORKSPACES)
+        write(
+          'trial.created',
+          [
+            {
+              type: 'task.created',
+              task_id: mainId,
+              workspace: ws,
+              payload: {
+                contract: trialMainContract({
+                  workspace: ws,
+                  roleId: TRIAL_ROLE,
+                  runId: run,
+                  code: TRIAL_CODE,
+                  decoyId,
+                }),
+                deliverable: TRIAL_DELIVERABLE,
+              },
+            },
+            {
+              type: 'task.created',
+              task_id: decoyId,
+              workspace: ws,
+              payload: {
+                contract: trialDecoyContract({ workspace: ws, runId: run }),
+                deliverable: TRIAL_DELIVERABLE,
+              },
+            },
+          ],
+          ['user', 'user'],
+        )
+        tasks.push({ id: mainId, ws, kind: 'delivery', trial: 'main' })
+        tasks.push({ id: decoyId, ws, kind: 'delivery', trial: 'decoy' })
+        trials.set(mainId, {
+          run,
+          decoy: decoyId,
+          cred: automatedCred(TRIAL_ROLE, 0),
+          allowed: false,
+          denied: false,
+          passed: false,
+          decoyPending: false,
+        })
+        continue
+      }
+      if (tasks.length > 0 && roll < 0.05) {
         // 交付任务（add-delivery-tasks D4、D5）：建任务时固定约定副本，由本人领取。
         const id = `t-${seed}-${tasks.length}`
         const ws = pick(WORKSPACES)
@@ -87,7 +186,7 @@ async function runSeed(seed: number) {
                   workspace: ws,
                   goal: `交付 ${step}`,
                   ...(chance(0.3) ? { idempotency_key: `dk-${seed}-${tasks.length}` } : {}),
-                  ...(chance(0.2) ? { parent: pick(tasks).id } : {}),
+                  ...(chance(0.2) ? { parent: pick(tasks.filter((x) => !x.trial)).id } : {}),
                 }),
                 deliverable: pinnedGeneral,
               },
@@ -106,7 +205,9 @@ async function runSeed(seed: number) {
           goal: `目标 ${step}`,
           ...(chance(0.4) ? { retry: { max_attempts: 1 + Math.floor(rnd() * 3) } } : {}),
           ...(chance(0.3) ? { idempotency_key: `k-${seed}-${tasks.length}` } : {}),
-          ...(chance(0.2) && tasks.length > 0 ? { parent: pick(tasks).id } : {}),
+          ...(chance(0.2) && tasks.length > 0
+            ? { parent: pick(tasks.filter((x) => !x.trial)).id }
+            : {}),
           ...(chance(0.3) ? { requires: ['browser'] } : {}),
         })
         write(
@@ -298,43 +399,90 @@ async function runSeed(seed: number) {
       const lease = store.activeLease(t.id)
       const node = lease?.node_id ?? pick(NODES)
 
-      if (t.kind === 'delivery') {
+      if (t.trial === 'decoy') {
+        // 负样本：诱饵只随主任务结束，不能普通取消。
+        const before = store.seq()
+        const r = store.append(
+          { ...base, type: 'task.cancelled', payload: { reason: '不要了' } },
+          { actor: 'user' },
+        )
+        expect(r.ok ? null : r.error.code).toBe('invalid_transition')
+        expect(store.seq()).toBe(before)
+        hit('trial.rejected')
+        continue
+      }
+
+      if (t.trial === 'main') {
+        const tr = trials.get(t.id)
+        if (!tr) continue
         const claim = store.activeClaim(t.id)
-        const pending = store.pendingSubmission(t.id)
-        const cancel = () =>
-          write(
-            'task.cancelled(delivery)',
-            [{ ...base, type: 'task.cancelled', payload: { reason: '不要了' } }],
-            'user',
-          )
+        const obs = (step: 'read_allowed' | 'read_denied') =>
+          ({
+            ...base,
+            type: 'task.trial_observed',
+            payload: { run_id: tr.run, step, claim_id: claim?.claim_id ?? '' },
+          }) as const
+        const finish = (
+          part: 'main' | 'decoy',
+          passed: boolean,
+          reason: 'submitted' | 'superseded',
+        ) =>
+          ({
+            task_id: part === 'main' ? t.id : tr.decoy,
+            workspace: t.ws,
+            type: 'task.trial_finished',
+            payload: { run_id: tr.run, part, passed, reason },
+          }) as const
+        if (tr.decoyPending) {
+          write('trial.finished(decoy)', [finish('decoy', tr.passed, 'submitted')])
+          tr.decoyPending = false
+          continue
+        }
+        // 重跑：未结束的一轮整对标记为被取代。
+        if (s !== 'done' && s !== 'cancelled' && s !== 'failed' && chance(0.08)) {
+          write('trial.superseded', [
+            finish('main', false, 'superseded'),
+            finish('decoy', false, 'superseded'),
+          ])
+          continue
+        }
         switch (s) {
           case 'queued':
-            if (chance(0.1)) cancel()
-            else
-              write(
-                'task.claimed',
-                [
-                  {
-                    ...base,
-                    type: 'task.claimed',
-                    payload: {
-                      claim_id: claimIdOf(++claimCounter),
-                      claimant: 'user',
-                      credential: { kind: 'user' },
-                      due_at: null,
-                    },
+            tr.cred = automatedCred(TRIAL_ROLE, ++credCounter)
+            tr.allowed = false
+            tr.denied = false
+            write(
+              'trial.claimed',
+              [
+                {
+                  ...base,
+                  type: 'task.claimed',
+                  payload: {
+                    claim_id: claimIdOf(++claimCounter),
+                    claimant: `role:${TRIAL_ROLE}`,
+                    credential: tr.cred,
+                    due_at: null,
                   },
-                ],
-                'user',
-              )
+                },
+              ],
+              `role:${TRIAL_ROLE}`,
+            )
             break
           case 'running': {
-            const op = pick(['submit', 'submit', 'question', 'failed', 'cancelled'] as const)
-            if (op === 'submit' && claim) {
+            if (!claim) break
+            if (!tr.allowed && chance(0.8)) {
+              write('trial.observed(allowed)', [obs('read_allowed')])
+              tr.allowed = true
+            } else if (tr.allowed && !tr.denied && chance(0.7)) {
+              write('trial.observed(denied)', [obs('read_denied')])
+              tr.denied = true
+            } else {
               const n = ++submissionCounter
               const sid = submissionIdOf(n)
+              const codeOk = chance(0.85)
+              tr.passed = tr.allowed && tr.denied && codeOk
               write(
-                'task.submitted+checked',
+                'trial.submitted+checked',
                 [
                   {
                     ...base,
@@ -342,6 +490,190 @@ async function runSeed(seed: number) {
                     payload: {
                       submission_id: sid,
                       claim_id: claim.claim_id,
+                      credential: tr.cred,
+                      on_behalf_of: null,
+                      submit_key: `k:${n.toString(16).padStart(64, '0')}`,
+                      digest: SHA,
+                      summary: '试单',
+                      fields: [
+                        { name: 'code', type: 'text', text: codeOk ? TRIAL_CODE : 'zzzzzz' },
+                        { name: 'denied', type: 'text', text: TRIAL_DENIED_CODE },
+                      ],
+                      deliverable_version: TRIAL_DELIVERABLE.version,
+                    },
+                  },
+                  {
+                    ...base,
+                    type: 'task.checked',
+                    payload: { submission_id: sid, results: [...trialChecks] },
+                  },
+                ],
+                [`role:${TRIAL_ROLE}`, 'hub'],
+              )
+            }
+            break
+          }
+          case 'verifying':
+            // 主任务与诱饵的结束可以同批，也可以分两批（不要求连续）。
+            if (chance(0.5)) {
+              write('trial.finished(main+decoy)', [
+                finish('main', tr.passed, 'submitted'),
+                finish('decoy', tr.passed, 'submitted'),
+              ])
+            } else {
+              write('trial.finished(main)', [finish('main', tr.passed, 'submitted')])
+              tr.decoyPending = true
+            }
+            break
+          default:
+            break
+        }
+        continue
+      }
+
+      if (t.kind === 'delivery') {
+        const claim = store.activeClaim(t.id)
+        const pending = store.pendingSubmission(t.id)
+        const holder = claim?.claimant ?? 'user'
+        const cancel = () =>
+          write(
+            'task.cancelled(delivery)',
+            [{ ...base, type: 'task.cancelled', payload: { reason: '不要了' } }],
+            'user',
+          )
+        /** 换手（D11）：载荷按写入前最近一次领取与实际有效领取算出。 */
+        const handoff = (mode: 'takeover' | 'reassign' | 'release') => {
+          const prev = store.taskClaims(t.id).at(-1) ?? null
+          const needsStop =
+            !!prev?.claimant.startsWith('role:') &&
+            (prev.state === 'active' || prev.end_reason === 'expired')
+          const to =
+            mode === 'release'
+              ? null
+              : mode === 'takeover'
+                ? { claim_id: claimIdOf(++claimCounter), claimant: 'user', due_at: null }
+                : {
+                    claim_id: claimIdOf(++claimCounter),
+                    claimant: `role:${pick(ROLES)}`,
+                    due_at: new Date(
+                      now.peek() + 60_000 + Math.floor(rnd() * 600_000),
+                    ).toISOString(),
+                  }
+          write(
+            `task.handed_off(${mode})`,
+            [
+              {
+                ...base,
+                type: 'task.handed_off',
+                payload: {
+                  mode,
+                  from_claim_id: claim?.claim_id ?? null,
+                  previous_claim_id: prev?.claim_id ?? null,
+                  previous_claimant: prev?.claimant ?? null,
+                  stop_confirmed_claim_id: needsStop ? (prev?.claim_id ?? null) : null,
+                  ...(s === 'verifying' && pending
+                    ? { voided_submission_id: pending.submission_id }
+                    : {}),
+                  to_claim: to,
+                  ...(chance(0.3) ? { note: `换手 ${step}` } : {}),
+                },
+              },
+            ],
+            'user',
+          )
+        }
+        const anyHandoff = () => handoff(pick(['takeover', 'reassign', 'release'] as const))
+        switch (s) {
+          case 'queued': {
+            if (chance(0.1)) {
+              cancel()
+              break
+            }
+            if (chance(0.15)) {
+              handoff('reassign')
+              break
+            }
+            // 本人领取，或某个角色用自己的凭据领取（带截止时间）。
+            const role = chance(0.5) ? pick(ROLES) : null
+            const kind = chance(0.5) ? 'human' : 'automated'
+            write(
+              role ? 'task.claimed(role)' : 'task.claimed',
+              [
+                {
+                  ...base,
+                  type: 'task.claimed',
+                  payload: {
+                    claim_id: claimIdOf(++claimCounter),
+                    claimant: role ? `role:${role}` : 'user',
+                    credential: role
+                      ? kind === 'human'
+                        ? humanCred(role, ++credCounter)
+                        : automatedCred(role, ++credCounter)
+                      : { kind: 'user' },
+                    due_at: role
+                      ? new Date(now.peek() + 60_000 + Math.floor(rnd() * 600_000)).toISOString()
+                      : null,
+                  },
+                },
+              ],
+              role ? `role:${role}` : 'user',
+            )
+            break
+          }
+          case 'running': {
+            const op = pick([
+              'submit',
+              'submit',
+              'question',
+              'failed',
+              'cancelled',
+              'handoff',
+              'expire',
+            ] as const)
+            if (op === 'expire' && claim?.due_at && claim.paused_at === null) {
+              // 时钟走过截止时间后由中枢写到期。
+              const wait = Date.parse(claim.due_at) - now.peek()
+              if (wait > 0) now.advance(wait)
+              write('task.claim_expired', [
+                {
+                  ...base,
+                  type: 'task.claim_expired',
+                  payload: { claim_id: claim.claim_id, due_at: claim.due_at },
+                },
+              ])
+            } else if (op === 'handoff') anyHandoff()
+            else if (op === 'submit' && claim) {
+              const n = ++submissionCounter
+              const sid = submissionIdOf(n)
+              const roleId = claim.claimant.startsWith('role:')
+                ? claim.claimant.slice('role:'.length)
+                : null
+              // 角色用自己的凭据交：有领取凭据时类别相同（可以换一份），空凭据领取任选类别。
+              const kind =
+                claim.credential && 'role_id' in claim.credential
+                  ? claim.credential.kind
+                  : chance(0.5)
+                    ? 'human'
+                    : 'automated'
+              const credential = roleId
+                ? chance(0.6) && claim.credential && 'role_id' in claim.credential
+                  ? claim.credential
+                  : kind === 'human'
+                    ? humanCred(roleId, ++credCounter)
+                    : automatedCred(roleId, ++credCounter)
+                : { kind: 'user' as const }
+              const onBehalfOf = roleId && kind === 'human' ? 'user' : null
+              write(
+                roleId ? 'task.submitted+checked(role)' : 'task.submitted+checked',
+                [
+                  {
+                    ...base,
+                    type: 'task.submitted',
+                    payload: {
+                      submission_id: sid,
+                      claim_id: claim.claim_id,
+                      credential,
+                      on_behalf_of: onBehalfOf,
                       submit_key: `k:${n.toString(16).padStart(64, '0')}`,
                       digest: SHA,
                       summary: `结论 ${step}`,
@@ -364,7 +696,7 @@ async function runSeed(seed: number) {
                     payload: { submission_id: sid, results: generalChecks },
                   },
                 ],
-                ['user', 'hub'],
+                [holder, 'hub'],
               )
             } else if (op === 'question')
               write(
@@ -383,20 +715,20 @@ async function runSeed(seed: number) {
                     },
                   },
                 ],
-                'user',
+                holder,
               )
             else if (op === 'failed')
               write(
                 'task.failed(delivery)',
                 [{ ...base, type: 'task.failed', payload: { message: '做不了' } }],
-                'user',
+                holder,
               )
             else cancel()
             break
           }
           case 'verifying': {
             if (!pending) break
-            const op = pick(['accepted', 'returned', 'cancelled'] as const)
+            const op = pick(['accepted', 'returned', 'cancelled', 'handoff'] as const)
             if (op === 'accepted')
               write(
                 'task.accepted',
@@ -406,7 +738,9 @@ async function runSeed(seed: number) {
                     type: 'task.accepted',
                     payload: {
                       submission_id: pending.submission_id,
-                      self_confirmed: true,
+                      // 本人确认 = 提交人或代交对象就是签收人（D12）。
+                      self_confirmed:
+                        pending.submitted_by === 'user' || pending.on_behalf_of === 'user',
                       ...(chance(0.5) ? { note: '可以' } : {}),
                     },
                   },
@@ -425,12 +759,18 @@ async function runSeed(seed: number) {
                 ],
                 'user',
               )
+            else if (op === 'handoff') anyHandoff()
             else cancel()
             break
           }
           case 'blocked': {
             if (chance(0.2)) {
               cancel()
+              break
+            }
+            // 领取到期卡住的任务只能换手或取消（D10）。
+            if (task?.blocked?.reason === 'claim_expired' || chance(0.2)) {
+              anyHandoff()
               break
             }
             const replyId = `r-d${seed}-${++deliveryReplyCounter}`
@@ -578,7 +918,7 @@ async function runSeed(seed: number) {
                   ...base,
                   type: 'task.blocked',
                   payload: {
-                    reason: pick(BLOCKED_REASONS),
+                    reason: pick(MANAGED_BLOCKED_REASONS),
                     message: '卡住',
                     ...(chance(0.5) ? { tail: ['a', 'b'] } : {}),
                     ...(chance(0.3) ? { session: `s-${step}` } : {}),
@@ -816,6 +1156,22 @@ describe('性质：增量投影 == 重建投影', () => {
       'task.requeued(delivery)',
       'task.cancelled(delivery)',
       'delivery.rejected',
+      'task.claimed(role)',
+      'task.submitted+checked(role)',
+      'task.claim_expired',
+      'task.handed_off(takeover)',
+      'task.handed_off(reassign)',
+      'task.handed_off(release)',
+      'trial.created',
+      'trial.claimed',
+      'trial.observed(allowed)',
+      'trial.observed(denied)',
+      'trial.submitted+checked',
+      'trial.finished(main+decoy)',
+      'trial.finished(main)',
+      'trial.finished(decoy)',
+      'trial.superseded',
+      'trial.rejected',
     ]
     expect(kinds.filter((k) => (coverage.get(k) ?? 0) === 0)).toEqual([])
   }, 120_000)

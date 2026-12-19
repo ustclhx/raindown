@@ -366,6 +366,8 @@ describe('任务阶段', () => {
       event(seq, 'task.submitted', {
         submission_id,
         claim_id: claimId,
+        credential: { kind: 'user' },
+        on_behalf_of: null,
         submit_key: `d:${sha}`,
         digest: sha,
         summary: '已整理',

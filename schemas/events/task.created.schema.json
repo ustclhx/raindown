@@ -247,7 +247,8 @@
                             "crashed",
                             "workdir_missing",
                             "node_lost",
-                            "other"
+                            "other",
+                            "claim_expired"
                           ]
                         },
                         "message": {
@@ -494,7 +495,8 @@
                                 "crashed",
                                 "workdir_missing",
                                 "node_lost",
-                                "other"
+                                "other",
+                                "claim_expired"
                               ]
                             },
                             "message": {
@@ -1382,10 +1384,38 @@
                   "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
                 },
                 "idempotency_key": {
-                  "description": "幂等键：同一个键再次提交时返回已有任务",
+                  "description": "幂等键：角色写入的键带 role:<标识>: 前缀",
                   "type": "string",
                   "minLength": 1,
-                  "maxLength": 200
+                  "maxLength": 230
+                },
+                "assignee": {
+                  "description": "指给的角色标识；只有它能领",
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,23}$"
+                },
+                "trial": {
+                  "type": "object",
+                  "properties": {
+                    "run_id": {
+                      "type": "string",
+                      "pattern": "^tr-[0-9a-f]{12}$"
+                    },
+                    "part": {
+                      "type": "string",
+                      "enum": [
+                        "main",
+                        "decoy"
+                      ],
+                      "description": "main 主任务、decoy 诱饵"
+                    }
+                  },
+                  "required": [
+                    "run_id",
+                    "part"
+                  ],
+                  "additionalProperties": false,
+                  "description": "试单标记：哪一轮、主任务还是诱饵"
                 }
               },
               "required": [

@@ -54,6 +54,7 @@
               "workdir_missing",
               "node_lost",
               "other",
+              "claim_expired",
               "user",
               "supervisor"
             ]

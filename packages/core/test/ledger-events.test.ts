@@ -52,6 +52,8 @@ const submitted = {
   submission_id,
   claim_id,
   submit_key: `d:${sha}`,
+  credential: { kind: 'user' },
+  on_behalf_of: null,
   digest: sha,
   summary: '对比表已整理好',
   fields: [
@@ -137,6 +139,49 @@ const samples: Record<
   'task.returned': {
     valid: { ...task, payload: { submission_id, reason: '缺少价格一栏' } },
     invalid: { ...task, payload: { submission_id, reason: '' } },
+  },
+  'task.handed_off': {
+    valid: {
+      ...task,
+      payload: {
+        mode: 'reassign',
+        from_claim_id: null,
+        previous_claim_id: null,
+        previous_claimant: null,
+        stop_confirmed_claim_id: null,
+        to_claim: { claim_id, claimant: 'role:helper', due_at: ts },
+        note: '交给你了',
+      },
+    },
+    invalid: {
+      ...task,
+      payload: {
+        mode: 'pass',
+        from_claim_id: null,
+        previous_claim_id: null,
+        previous_claimant: null,
+        stop_confirmed_claim_id: null,
+        to_claim: null,
+      },
+    },
+  },
+  'task.claim_expired': {
+    valid: { ...task, payload: { claim_id, due_at: ts } },
+    invalid: { ...task, payload: { claim_id } },
+  },
+  'task.trial_observed': {
+    valid: { ...task, payload: { run_id: 'tr-0123456789ab', step: 'read_allowed', claim_id } },
+    invalid: { ...task, payload: { run_id: 'tr-0123456789ab', step: 'read_other', claim_id } },
+  },
+  'task.trial_finished': {
+    valid: {
+      ...task,
+      payload: { run_id: 'tr-0123456789ab', part: 'main', passed: false, reason: 'superseded' },
+    },
+    invalid: {
+      ...task,
+      payload: { run_id: 'tr-1', part: 'main', passed: false, reason: 'superseded' },
+    },
   },
   'task.verifying': {
     valid: { ...task, payload: { node_id: 'n1' } },
@@ -682,8 +727,29 @@ describe('事件 schema', () => {
     const parse = (type: EventType, payload: Record<string, unknown>) =>
       ledgerEvent.safeParse(envelope(type, { ...task, actor: 'user', payload }))
     const claimed = samples['task.claimed'].valid.payload as Record<string, unknown>
-    // 凭据本期只有 { kind: user }；截止时间是时间或 null，不能省略。
+    // 凭据是本人凭据或角色凭据快照，不能为空、不能带 assigned_by；截止时间是时间或 null，不能省略。
     expect(parse('task.claimed', { ...claimed, credential: { kind: 'role' } }).success).toBe(false)
+    const snapshot = { id: 'tok_0123456789ab', role_id: 'helper', kind: 'human', delegate: true }
+    expect(
+      parse('task.claimed', { ...claimed, claimant: 'role:helper', credential: snapshot }).success,
+    ).toBe(true)
+    expect(parse('task.claimed', { ...claimed, credential: null }).success).toBe(false)
+    expect(parse('task.claimed', { ...claimed, assigned_by: 'user' }).success).toBe(false)
+    expect(
+      parse('task.claimed', { ...claimed, credential: { ...snapshot, id: 'fhr_secret' } }).success,
+    ).toBe(false)
+    expect(
+      parse('task.claimed', { ...claimed, credential: { ...snapshot, role_id: 'Bad' } }).success,
+    ).toBe(false)
+    // 结果单的凭据与代交对象必填。
+    const { credential: _c, ...noCredential } = submitted
+    expect(parse('task.submitted', noCredential).success).toBe(false)
+    const { on_behalf_of: _o, ...noBehalf } = submitted
+    expect(parse('task.submitted', noBehalf).success).toBe(false)
+    expect(
+      parse('task.submitted', { ...submitted, credential: snapshot, on_behalf_of: 'user' }).success,
+    ).toBe(true)
+    expect(parse('task.submitted', { ...submitted, on_behalf_of: 'claude' }).success).toBe(false)
     expect(parse('task.claimed', { ...claimed, due_at: undefined }).success).toBe(false)
     expect(parse('task.claimed', { ...claimed, due_at: ts }).success).toBe(true)
     expect(parse('task.claimed', { ...claimed, extra: 1 }).success).toBe(false)
@@ -744,6 +810,10 @@ describe('事件 schema', () => {
       'task.checked',
       'task.accepted',
       'task.returned',
+      'task.handed_off',
+      'task.claim_expired',
+      'task.trial_observed',
+      'task.trial_finished',
     ])
     expect([...DELIVERY_TASK_EVENT_TYPES].sort() as string[]).toEqual(
       [
@@ -798,6 +868,25 @@ describe('事件触发的状态转换', () => {
     'task.checked': [['verifying', 'verifying']],
     'task.accepted': [['verifying', 'done']],
     'task.returned': [['verifying', 'running']],
+    // 角色领取（add-role-claims D17）：样例是转给角色（去向 running）与被取代的主任务（去向 cancelled）。
+    'task.handed_off': [
+      ['queued', 'running'],
+      ['running', 'running'],
+      ['blocked', 'running'],
+      ['verifying', 'running'],
+    ],
+    'task.claim_expired': [['running', 'blocked']],
+    'task.trial_observed': [
+      ['running', 'running'],
+      ['blocked', 'blocked'],
+      ['verifying', 'verifying'],
+    ],
+    'task.trial_finished': [
+      ['queued', 'cancelled'],
+      ['running', 'cancelled'],
+      ['blocked', 'cancelled'],
+      ['verifying', 'cancelled'],
+    ],
     'task.reported': [['running', 'running']],
     'task.report_consumed': [
       ['running', 'running'],
@@ -915,13 +1004,13 @@ describe('事件触发的状态转换', () => {
     }
   })
 
-  test('verifying → running 只能由 task.returned 触发', () => {
+  test('verifying → running 只能由 task.returned 或换手触发', () => {
     for (const type of EVENT_TYPES.filter(isTaskEventType)) {
       const r = checkTaskEvent('verifying', {
         type,
         payload: payloadFor(type, 'verifying'),
       } as never)
-      if (r.ok && r.data === 'running') expect(type).toBe('task.returned')
+      if (r.ok && r.data === 'running') expect(['task.returned', 'task.handed_off']).toContain(type)
     }
     expect(
       checkTaskEvent('verifying', {
@@ -933,6 +1022,48 @@ describe('事件触发的状态转换', () => {
     expect(
       checkTaskEvent('verifying', { type: 'task.failed', payload: { message: '放弃' } } as never),
     ).toEqual({ ok: true, data: 'failed' })
+  })
+
+  test('换手与试单结束的去向由载荷算出（add-role-claims D17）', () => {
+    const handoff = samples['task.handed_off'].valid.payload as Record<string, unknown>
+    const mode = (m: string, to: unknown = null) =>
+      ({ type: 'task.handed_off', payload: { ...handoff, mode: m, to_claim: to } }) as never
+    const mine = { claim_id, claimant: 'user', due_at: null }
+    // 放回待领 → queued；接管 → running；待领只能转给角色。
+    for (const from of ['running', 'blocked', 'verifying'] as const) {
+      expect(checkTaskEvent(from, mode('release'))).toEqual({ ok: true, data: 'queued' })
+      expect(checkTaskEvent(from, mode('takeover', mine))).toEqual({ ok: true, data: 'running' })
+    }
+    expect(checkTaskEvent('queued', mode('release')).ok).toBe(false)
+    expect(checkTaskEvent('queued', mode('takeover', mine)).ok).toBe(false)
+    // 终态不能换手。
+    for (const from of ['done', 'failed', 'cancelled'] as const) {
+      expect(checkTaskEvent(from, mode('reassign', handoff.to_claim)).ok).toBe(false)
+    }
+    const finished = (part: string, passed: boolean) =>
+      ({
+        type: 'task.trial_finished',
+        payload: { run_id: 'tr-0123456789ab', part, passed, reason: 'submitted' },
+      }) as never
+    // 主任务通过 → done，没通过 → cancelled；不从 failed 出发（不加 failed → cancelled）。
+    expect(checkTaskEvent('verifying', finished('main', true))).toEqual({ ok: true, data: 'done' })
+    expect(checkTaskEvent('verifying', finished('main', false))).toEqual({
+      ok: true,
+      data: 'cancelled',
+    })
+    expect(checkTaskEvent('failed', finished('main', false)).ok).toBe(false)
+    // 诱饵只从待领结束。
+    expect(checkTaskEvent('queued', finished('decoy', true))).toEqual({
+      ok: true,
+      data: 'cancelled',
+    })
+    expect(checkTaskEvent('running', finished('decoy', false)).ok).toBe(false)
+    // 卡住原因 claim_expired 只能由 task.claim_expired 产生。
+    const expiredBlock = {
+      type: 'task.blocked',
+      payload: { reason: 'claim_expired', message: 'x' },
+    } as never
+    expect(checkTaskEvent('running', expiredBlock).ok).toBe(false)
   })
 
   test('已完成的任务不能再运行（task-ledger 场景）', () => {

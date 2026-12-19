@@ -32,6 +32,7 @@ describe('默认分级', () => {
       crashed: 'interrupt',
       workdir_missing: 'interrupt',
       node_lost: 'interrupt',
+      claim_expired: 'interrupt',
       no_progress: 'decide',
       other: 'decide',
     }

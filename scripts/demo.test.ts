@@ -287,6 +287,27 @@ describe('start', () => {
     expect(existsSync(h.demoHome)).toBe(false)
   })
 
+  test('上一版建的演示目录：提示另建演示目录，不启动中枢，旧账本逐字节不变', async () => {
+    const h = harness()
+    await main(['init'], h.deps)
+    const p = raindownPaths(h.demoHome)
+    // 上一版代码真实建出的账本（固化在 hub 的测试夹具里）。
+    const fixture = join(import.meta.dir, '../packages/hub/test/fixtures/ledger-v1/with-tasks')
+    mkdirSync(p.state, { recursive: true })
+    for (const name of readdirSync(fixture)) {
+      writeFileSync(join(p.state, name), readFileSync(join(fixture, name)))
+    }
+    const before = readFileSync(join(p.state, 'ledger.db'))
+    expect(await main(['start'], h.deps)).toBe(EXIT.failure)
+    expect(h.spawned).toEqual([])
+    const err = h.err.join('\n')
+    expect(err).toContain('上一版')
+    expect(err).toContain('ledger.db')
+    expect(err).toContain('RAINDOWN_DEMO_HOME')
+    expect(readFileSync(join(p.state, 'ledger.db')).equals(before)).toBe(true)
+    expect(existsSync(p.ledgerDb)).toBe(false)
+  })
+
   test('buildChildEnv 只保留与数据目录无关的变量', () => {
     const env = buildChildEnv(
       { PATH: '/bin', HOME: '/h', RAINDOWN_HUB_TOKEN: 't', FLOW_HOME: '/f', RAINDOWN_ACTOR: 'x' },

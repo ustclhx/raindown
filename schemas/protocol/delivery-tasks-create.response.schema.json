@@ -246,7 +246,8 @@
                                 "crashed",
                                 "workdir_missing",
                                 "node_lost",
-                                "other"
+                                "other",
+                                "claim_expired"
                               ]
                             },
                             "message": {
@@ -493,7 +494,8 @@
                                     "crashed",
                                     "workdir_missing",
                                     "node_lost",
-                                    "other"
+                                    "other",
+                                    "claim_expired"
                                   ]
                                 },
                                 "message": {
@@ -1381,10 +1383,38 @@
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
                     },
                     "idempotency_key": {
-                      "description": "幂等键：同一个键再次提交时返回已有任务",
+                      "description": "幂等键：角色写入的键带 role:<标识>: 前缀",
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 200
+                      "maxLength": 230
+                    },
+                    "assignee": {
+                      "description": "指给的角色标识；只有它能领",
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,23}$"
+                    },
+                    "trial": {
+                      "type": "object",
+                      "properties": {
+                        "run_id": {
+                          "type": "string",
+                          "pattern": "^tr-[0-9a-f]{12}$"
+                        },
+                        "part": {
+                          "type": "string",
+                          "enum": [
+                            "main",
+                            "decoy"
+                          ],
+                          "description": "main 主任务、decoy 诱饵"
+                        }
+                      },
+                      "required": [
+                        "run_id",
+                        "part"
+                      ],
+                      "additionalProperties": false,
+                      "description": "试单标记：哪一轮、主任务还是诱饵"
                     }
                   },
                   "required": [
@@ -1713,25 +1743,80 @@
                     "claimant": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "领取人"
+                      "description": "领取人：user 或 role:<标识>"
                     },
                     "credential": {
-                      "oneOf": [
+                      "anyOf": [
                         {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "type": "string",
-                              "const": "user"
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "const": "user"
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ],
+                              "additionalProperties": false,
+                              "description": "本人凭据：使用者令牌或网页会话"
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "pattern": "^tok_[0-9a-f]{12}$"
+                                },
+                                "role_id": {
+                                  "type": "string",
+                                  "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                                  "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                                },
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "human",
+                                    "automated"
+                                  ],
+                                  "description": "签发时角色的类别"
+                                },
+                                "delegate": {
+                                  "type": "boolean",
+                                  "description": "是否代交凭据（人参与的角色才是）"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "role_id",
+                                "kind",
+                                "delegate"
+                              ],
+                              "additionalProperties": false,
+                              "description": "角色凭据快照：编号、所属角色、签发时的类别、是否代交"
                             }
-                          },
-                          "required": [
-                            "kind"
                           ],
-                          "additionalProperties": false
+                          "description": "领取或交结果用的凭据：本人 { kind: user }，或角色凭据快照"
+                        },
+                        {
+                          "type": "null"
                         }
                       ],
-                      "description": "领取用的凭据；本期只有 { kind: user }"
+                      "description": "领取用的凭据；使用者转给角色的领取为空（只记标识）"
+                    },
+                    "assigned_by": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "const": "user"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "使用者转给角色时为 user；自己领取的为空"
                     },
                     "due_at": {
                       "anyOf": [
@@ -1745,7 +1830,21 @@
                           "type": "null"
                         }
                       ],
-                      "description": "截止时间；本期恒为 null"
+                      "description": "截止时间；本人领取与试单为空"
+                    },
+                    "paused_at": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "等人期间（卡住、等验收）暂停计时的时刻；没有暂停时为空"
                     },
                     "claimed_at": {
                       "type": "string",
@@ -1781,9 +1880,12 @@
                           "enum": [
                             "done",
                             "failed",
-                            "cancelled"
+                            "cancelled",
+                            "expired",
+                            "handed_off",
+                            "trial_finished"
                           ],
-                          "description": "领取结束的原因：done 签收完成、failed 失败、cancelled 取消"
+                          "description": "领取结束的原因：done 签收完成、failed 失败、cancelled 取消、expired 到期、handed_off 换手、trial_finished 试单结束"
                         },
                         {
                           "type": "null"
@@ -1796,7 +1898,9 @@
                     "task_id",
                     "claimant",
                     "credential",
+                    "assigned_by",
                     "due_at",
+                    "paused_at",
                     "claimed_at",
                     "state",
                     "ended_at",
@@ -1874,9 +1978,10 @@
                         "crashed",
                         "workdir_missing",
                         "node_lost",
-                        "other"
+                        "other",
+                        "claim_expired"
                       ],
-                      "description": "卡住原因：awaiting_approval 等审批、question 提问、no_progress 无进展、crashed 崩溃、workdir_missing 工作目录或会话丢失、node_lost 节点掉线（租约过期）、other 其他"
+                      "description": "卡住原因：awaiting_approval 等审批、question 提问、no_progress 无进展、crashed 崩溃、workdir_missing 工作目录或会话丢失、node_lost 节点掉线（租约过期）、other 其他、claim_expired 交付任务的领取到期（只由 task.claim_expired 产生）"
                     },
                     "message": {
                       "type": "string"
@@ -1901,7 +2006,8 @@
                         "crashed",
                         "workdir_missing",
                         "node_lost",
-                        "other"
+                        "other",
+                        "claim_expired"
                       ]
                     },
                     "basis": {

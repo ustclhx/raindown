@@ -341,6 +341,8 @@ describe('读出的事件（add-role-claims D6）', () => {
     payload: {
       submission_id: 's-0123456789abcdef',
       claim_id: 'c-0123456789abcdef',
+      credential: { kind: 'user' },
+      on_behalf_of: null,
       submit_key: `k:${'b'.repeat(64)}`,
       digest: 'a'.repeat(64),
       summary: '做完了',
@@ -380,6 +382,15 @@ describe('读出的事件（add-role-claims D6）', () => {
       )
     expect(typesOf(taskEventOut)).toEqual(typesOf(ledgerEventSchema))
     expect(typesOf(taskEventOut).length).toBeGreaterThan(1)
+    // add-role-claims 第 1 节的四种新事件在读出形态里同样可读。
+    for (const t of [
+      'task.handed_off',
+      'task.claim_expired',
+      'task.trial_observed',
+      'task.trial_finished',
+    ]) {
+      expect(typesOf(taskEventOut)).toContain(t)
+    }
   })
 })
 

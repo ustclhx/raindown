@@ -115,9 +115,10 @@
             "crashed",
             "workdir_missing",
             "node_lost",
-            "other"
+            "other",
+            "claim_expired"
           ],
-          "description": "卡住原因：awaiting_approval 等审批、question 提问、no_progress 无进展、crashed 崩溃、workdir_missing 工作目录或会话丢失、node_lost 节点掉线（租约过期）、other 其他"
+          "description": "卡住原因：awaiting_approval 等审批、question 提问、no_progress 无进展、crashed 崩溃、workdir_missing 工作目录或会话丢失、node_lost 节点掉线（租约过期）、other 其他、claim_expired 交付任务的领取到期（只由 task.claim_expired 产生）"
         },
         "message": {
           "type": "string",

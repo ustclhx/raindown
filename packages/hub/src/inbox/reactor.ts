@@ -79,6 +79,7 @@ const REASON_LABEL: Readonly<Record<BlockedReason, string>> = {
   workdir_missing: '工作目录或会话丢失',
   node_lost: '节点掉线',
   other: '卡住',
+  claim_expired: '领取到期',
 }
 
 /** 正文里末尾输出最多保留的行数（渠道发送时再按配置截断，notify-channel 默认 1500 字符）。 */

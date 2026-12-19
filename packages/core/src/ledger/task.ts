@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { deliverableName, pinnedDeliverable } from '../deliverables/schema.ts'
 import { indexedPolicyRuleSchema } from '../policy/decide.ts'
 import { policyVersionSchema } from '../policy/version.ts'
+import { principalId } from '../principals/types.ts'
 import { workspaceRef } from '../schema/common.ts'
 import {
   actor,
@@ -44,6 +45,7 @@ export const BLOCKED_REASONS = [
   'workdir_missing',
   'node_lost',
   'other',
+  'claim_expired',
 ] as const
 export type BlockedReason = (typeof BLOCKED_REASONS)[number]
 /** 手动重试可重新派工的卡住原因；提示与工具说明共用此列表。 */
@@ -55,7 +57,7 @@ export const RETRYABLE_BLOCKED_REASONS = [
 ] as const satisfies BlockedReason[]
 export const blockedReason = z.enum(BLOCKED_REASONS).meta({
   description:
-    '卡住原因：awaiting_approval 等审批、question 提问、no_progress 无进展、crashed 崩溃、workdir_missing 工作目录或会话丢失、node_lost 节点掉线（租约过期）、other 其他',
+    '卡住原因：awaiting_approval 等审批、question 提问、no_progress 无进展、crashed 崩溃、workdir_missing 工作目录或会话丢失、node_lost 节点掉线（租约过期）、other 其他、claim_expired 交付任务的领取到期（只由 task.claim_expired 产生）',
 })
 
 /**
@@ -133,7 +135,8 @@ export type TaskAttemptEndReason = z.infer<typeof taskAttemptEndReason>
  */
 export const TASK_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]>> = {
   queued: ['running', 'blocked', 'cancelled'],
-  running: ['verifying', 'done', 'failed', 'blocked', 'cancelled', 'queued'],
+  // running → running 只由交付任务的换手产生（add-role-claims D11）。
+  running: ['verifying', 'done', 'failed', 'blocked', 'cancelled', 'queued', 'running'],
   verifying: ['running', 'done', 'failed', 'blocked', 'cancelled', 'queued'],
   blocked: ['queued', 'running', 'cancelled', 'failed', 'done'],
   done: ['queued'],
@@ -833,11 +836,41 @@ export const deliveryContractShape = {
     .meta({ description: '幂等键：同一个键再次提交时返回已有任务' }),
 }
 
-/** 交付合同（存储与视图用，strict）：不指定角色和执行器，由人领取（D1）。 */
+/** 落账幂等键的长度上限：原键 200 加角色外层前缀（add-role-claims D9）。 */
+export const STORED_IDEMPOTENCY_KEY_MAX = 230
+
+/** 试单编号：`tr-` 加 12 位十六进制（add-role-claims D13）。 */
+export const TRIAL_RUN_ID_RE = /^tr-[0-9a-f]{12}$/
+export const TRIAL_PARTS = ['main', 'decoy'] as const
+export type TrialPart = (typeof TRIAL_PARTS)[number]
+
+/** 试单标记：只在账本的落账模式里有，任何建任务请求都不接受它（D13）。 */
+export const trialMark = z
+  .strictObject({
+    run_id: z.string().regex(TRIAL_RUN_ID_RE, '试单编号应为 tr- 加 12 位十六进制'),
+    part: z.enum(TRIAL_PARTS).meta({ description: 'main 主任务、decoy 诱饵' }),
+  })
+  .meta({ description: '试单标记：哪一轮、主任务还是诱饵' })
+export type TrialMark = z.infer<typeof trialMark>
+
+/**
+ * 交付合同（存储与视图用，strict）：不指定执行配置和执行器，由人或角色领取（D1）。
+ * 落账模式比建任务请求多两个字段：`assignee`（指给的角色，第 5 节才在请求里开放）与
+ * `trial`（试单标记，任何请求都不接受，add-role-claims D9、D13）。
+ */
 export const deliveryContract = z
   .strictObject({
     kind: z.literal('delivery').meta({ description: '任务种类：交付任务' }),
     ...deliveryContractShape,
+    // 落账的键可以带角色外层前缀 `role:<标识>:`，存储最多 230；请求原键仍为 1–200（D9）。
+    idempotency_key: z
+      .string()
+      .min(1)
+      .max(STORED_IDEMPOTENCY_KEY_MAX)
+      .optional()
+      .meta({ description: '幂等键：角色写入的键带 role:<标识>: 前缀' }),
+    assignee: principalId.optional().meta({ description: '指给的角色标识；只有它能领' }),
+    trial: trialMark.optional(),
   })
   .meta({ title: 'Raindown delivery task contract', description: '交付任务的合同（人或角色领取）' })
 export type DeliveryContract = z.infer<typeof deliveryContract>

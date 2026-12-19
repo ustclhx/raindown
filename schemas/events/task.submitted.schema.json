@@ -52,6 +52,71 @@
           "pattern": "^[kd]:[0-9a-f]{64}$",
           "description": "提交键：k: 幂等键摘要，d: 内容摘要"
         },
+        "credential": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "user"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "additionalProperties": false,
+              "description": "本人凭据：使用者令牌或网页会话"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^tok_[0-9a-f]{12}$"
+                },
+                "role_id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                  "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "human",
+                    "automated"
+                  ],
+                  "description": "签发时角色的类别"
+                },
+                "delegate": {
+                  "type": "boolean",
+                  "description": "是否代交凭据（人参与的角色才是）"
+                }
+              },
+              "required": [
+                "id",
+                "role_id",
+                "kind",
+                "delegate"
+              ],
+              "additionalProperties": false,
+              "description": "角色凭据快照：编号、所属角色、签发时的类别、是否代交"
+            }
+          ],
+          "description": "这一次交结果用的凭据（D12）"
+        },
+        "on_behalf_of": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "user"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "代谁交：人参与的角色用代交凭据交时为 user，其余为空"
+        },
         "digest": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
@@ -196,6 +261,8 @@
         "submission_id",
         "claim_id",
         "submit_key",
+        "credential",
+        "on_behalf_of",
         "digest",
         "summary",
         "fields",

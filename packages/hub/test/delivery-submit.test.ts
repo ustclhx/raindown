@@ -145,6 +145,8 @@ describe('领取', () => {
       claimant: 'claude',
       credential: { kind: 'user' as const },
       due_at: null,
+      assigned_by: null,
+      paused_at: null,
       claimed_at: task.created_at,
       state: 'active' as const,
       ended_at: null,

@@ -127,6 +127,9 @@ CREATE TABLE IF NOT EXISTS tasks (
   created_by       TEXT NOT NULL,
   last_activity_at TEXT,
   activity_json    TEXT NOT NULL DEFAULT '[]',
+  assignee         TEXT,
+  trial_run        TEXT,
+  trial_part       TEXT,
   resume_json      TEXT,
   origin           TEXT,
   mandate_json     TEXT,
@@ -302,20 +305,25 @@ CREATE TABLE IF NOT EXISTS task_inputs (
 CREATE INDEX IF NOT EXISTS task_inputs_task ON task_inputs (task_id, state, seq);
 CREATE INDEX IF NOT EXISTS task_inputs_event ON task_inputs (task_id, pr_event_seq);
 
--- 交付任务的领取（add-delivery-tasks D4；由 task.claimed 派生，任务进入终态时结束）。
--- 同一任务同时只有一条有效领取，由唯一部分索引保证。
+-- 交付任务的领取（add-delivery-tasks D4；add-role-claims D9–D12）：由 task.claimed 与
+-- task.handed_off（转给角色、本人接管）派生；签收、失败、取消、到期、换手、试单结束时结束。
+-- 同一任务同时只有一条有效领取，由唯一部分索引保证。凭据只在使用者转给角色时为空。
 CREATE TABLE IF NOT EXISTS task_claims (
   claim_id        TEXT PRIMARY KEY,
   task_id         TEXT NOT NULL,
   claimant        TEXT NOT NULL,
-  credential_json TEXT NOT NULL,
+  credential_json TEXT,
+  assigned_by     TEXT CHECK (assigned_by IS NULL OR assigned_by = 'user'),
   due_at          TEXT,
+  paused_at       TEXT,
   claimed_at      TEXT NOT NULL,
   claimed_seq     INTEGER NOT NULL,
   state           TEXT NOT NULL CHECK (state IN ('active', 'ended')),
   ended_at        TEXT,
   ended_seq       INTEGER,
-  end_reason      TEXT
+  end_reason      TEXT CHECK (end_reason IS NULL OR end_reason IN
+    ('done', 'failed', 'cancelled', 'expired', 'handed_off', 'trial_finished')),
+  CHECK ((credential_json IS NULL) = (assigned_by IS NOT NULL))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS task_claims_active ON task_claims (task_id) WHERE state = 'active';
 CREATE INDEX IF NOT EXISTS task_claims_task ON task_claims (task_id, claimed_seq);
@@ -327,6 +335,8 @@ CREATE TABLE IF NOT EXISTS task_submissions (
   task_id             TEXT NOT NULL,
   claim_id            TEXT NOT NULL,
   submitted_by        TEXT NOT NULL,
+  credential_json     TEXT NOT NULL,
+  on_behalf_of        TEXT CHECK (on_behalf_of IS NULL OR on_behalf_of = 'user'),
   submit_key          TEXT NOT NULL,
   digest              TEXT NOT NULL,
   summary             TEXT NOT NULL,
@@ -335,7 +345,8 @@ CREATE TABLE IF NOT EXISTS task_submissions (
   submitted_at        TEXT NOT NULL,
   submitted_seq       INTEGER NOT NULL,
   checks_json         TEXT,
-  state               TEXT NOT NULL CHECK (state IN ('pending', 'accepted', 'returned', 'void')),
+  state               TEXT NOT NULL
+    CHECK (state IN ('pending', 'accepted', 'returned', 'void', 'trial_closed')),
   decided_by          TEXT,
   decided_at          TEXT,
   decided_seq         INTEGER,

@@ -715,7 +715,8 @@
                                 "crashed",
                                 "workdir_missing",
                                 "node_lost",
-                                "other"
+                                "other",
+                                "claim_expired"
                               ]
                             },
                             "message": {
@@ -962,7 +963,8 @@
                                     "crashed",
                                     "workdir_missing",
                                     "node_lost",
-                                    "other"
+                                    "other",
+                                    "claim_expired"
                                   ]
                                 },
                                 "message": {
@@ -1850,10 +1852,38 @@
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
                     },
                     "idempotency_key": {
-                      "description": "幂等键：同一个键再次提交时返回已有任务",
+                      "description": "幂等键：角色写入的键带 role:<标识>: 前缀",
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 200
+                      "maxLength": 230
+                    },
+                    "assignee": {
+                      "description": "指给的角色标识；只有它能领",
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,23}$"
+                    },
+                    "trial": {
+                      "type": "object",
+                      "properties": {
+                        "run_id": {
+                          "type": "string",
+                          "pattern": "^tr-[0-9a-f]{12}$"
+                        },
+                        "part": {
+                          "type": "string",
+                          "enum": [
+                            "main",
+                            "decoy"
+                          ],
+                          "description": "main 主任务、decoy 诱饵"
+                        }
+                      },
+                      "required": [
+                        "run_id",
+                        "part"
+                      ],
+                      "additionalProperties": false,
+                      "description": "试单标记：哪一轮、主任务还是诱饵"
                     }
                   },
                   "required": [
@@ -2605,7 +2635,7 @@
               "description": "领取人身份；事件的 actor 必须与之相同"
             },
             "credential": {
-              "oneOf": [
+              "anyOf": [
                 {
                   "type": "object",
                   "properties": {
@@ -2617,10 +2647,45 @@
                   "required": [
                     "kind"
                   ],
-                  "additionalProperties": false
+                  "additionalProperties": false,
+                  "description": "本人凭据：使用者令牌或网页会话"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^tok_[0-9a-f]{12}$"
+                    },
+                    "role_id": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                      "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "human",
+                        "automated"
+                      ],
+                      "description": "签发时角色的类别"
+                    },
+                    "delegate": {
+                      "type": "boolean",
+                      "description": "是否代交凭据（人参与的角色才是）"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "role_id",
+                    "kind",
+                    "delegate"
+                  ],
+                  "additionalProperties": false,
+                  "description": "角色凭据快照：编号、所属角色、签发时的类别、是否代交"
                 }
               ],
-              "description": "领取用的凭据；本期只有 { kind: user }"
+              "description": "领取用的凭据：本人凭据或角色凭据快照（不能为空，D9）"
             },
             "due_at": {
               "anyOf": [
@@ -2634,7 +2699,7 @@
                   "type": "null"
                 }
               ],
-              "description": "截止时间；本期恒为 null"
+              "description": "截止时间：角色领取必填（试单为空），本人领取为空"
             }
           },
           "required": [
@@ -2709,6 +2774,71 @@
               "type": "string",
               "pattern": "^[kd]:[0-9a-f]{64}$",
               "description": "提交键：k: 幂等键摘要，d: 内容摘要"
+            },
+            "credential": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "user"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "additionalProperties": false,
+                  "description": "本人凭据：使用者令牌或网页会话"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^tok_[0-9a-f]{12}$"
+                    },
+                    "role_id": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                      "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "human",
+                        "automated"
+                      ],
+                      "description": "签发时角色的类别"
+                    },
+                    "delegate": {
+                      "type": "boolean",
+                      "description": "是否代交凭据（人参与的角色才是）"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "role_id",
+                    "kind",
+                    "delegate"
+                  ],
+                  "additionalProperties": false,
+                  "description": "角色凭据快照：编号、所属角色、签发时的类别、是否代交"
+                }
+              ],
+              "description": "这一次交结果用的凭据（D12）"
+            },
+            "on_behalf_of": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "user"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "代谁交：人参与的角色用代交凭据交时为 user，其余为空"
             },
             "digest": {
               "type": "string",
@@ -2854,6 +2984,8 @@
             "submission_id",
             "claim_id",
             "submit_key",
+            "credential",
+            "on_behalf_of",
             "digest",
             "summary",
             "fields",
@@ -3298,6 +3430,405 @@
       ],
       "additionalProperties": false,
       "title": "task.returned"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "账本序号，单调递增"
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+        },
+        "type": {
+          "type": "string",
+          "const": "task.handed_off"
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+          "description": "workspace 标识，形如 ws/<id>"
+        },
+        "task_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+          "description": "任务 id，由中枢在创建时分配"
+        },
+        "actor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "takeover",
+                "reassign",
+                "release"
+              ],
+              "description": "takeover 本人接管、reassign 转给角色、release 放回待领"
+            },
+            "from_claim_id": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^c-[0-9a-f]{16}$",
+                  "description": "领取编号，由中枢在领取时生成"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写入前实际的有效领取；没有有效领取时为空"
+            },
+            "previous_claim_id": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^c-[0-9a-f]{16}$",
+                  "description": "领取编号，由中枢在领取时生成"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "写入前最近一次领取（含已结束的）；从没被领过时为空"
+            },
+            "previous_claimant": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                  "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "最近一次领取的领取人"
+            },
+            "stop_confirmed_claim_id": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^c-[0-9a-f]{16}$",
+                  "description": "领取编号，由中枢在领取时生成"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "使用者确认已停手的那条领取；不需要确认时为空"
+            },
+            "voided_submission_id": {
+              "description": "任务在等验收时作废的那份结果单",
+              "type": "string",
+              "pattern": "^s-[0-9a-f]{16}$"
+            },
+            "to_claim": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "claim_id": {
+                      "type": "string",
+                      "pattern": "^c-[0-9a-f]{16}$",
+                      "description": "领取编号，由中枢在领取时生成"
+                    },
+                    "claimant": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                      "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                    },
+                    "due_at": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "claim_id",
+                    "claimant",
+                    "due_at"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "换手后的新领取；放回待领时为空。凭据与指派人不写进载荷，按 mode 推导"
+            },
+            "note": {
+              "description": "换手留言",
+              "maxLength": 2000,
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "mode",
+            "from_claim_id",
+            "previous_claim_id",
+            "previous_claimant",
+            "stop_confirmed_claim_id",
+            "to_claim"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "type",
+        "workspace",
+        "task_id",
+        "actor",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "title": "task.handed_off"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "账本序号，单调递增"
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+        },
+        "type": {
+          "type": "string",
+          "const": "task.claim_expired"
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+          "description": "workspace 标识，形如 ws/<id>"
+        },
+        "task_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+          "description": "任务 id，由中枢在创建时分配"
+        },
+        "actor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "claim_id": {
+              "type": "string",
+              "pattern": "^c-[0-9a-f]{16}$",
+              "description": "到期的领取，必须是当前有效领取"
+            },
+            "due_at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "description": "截止时间，必须等于投影里的值"
+            }
+          },
+          "required": [
+            "claim_id",
+            "due_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "type",
+        "workspace",
+        "task_id",
+        "actor",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "title": "task.claim_expired"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "账本序号，单调递增"
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+        },
+        "type": {
+          "type": "string",
+          "const": "task.trial_observed"
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+          "description": "workspace 标识，形如 ws/<id>"
+        },
+        "task_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+          "description": "任务 id，由中枢在创建时分配"
+        },
+        "actor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "run_id": {
+              "type": "string",
+              "pattern": "^tr-[0-9a-f]{12}$"
+            },
+            "step": {
+              "type": "string",
+              "enum": [
+                "read_allowed",
+                "read_denied"
+              ],
+              "description": "read_allowed 读了主任务；read_denied 之后读诱饵被拒"
+            },
+            "claim_id": {
+              "type": "string",
+              "pattern": "^c-[0-9a-f]{16}$",
+              "description": "当时主任务上的有效领取；凭据由它推出"
+            }
+          },
+          "required": [
+            "run_id",
+            "step",
+            "claim_id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "type",
+        "workspace",
+        "task_id",
+        "actor",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "title": "task.trial_observed"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "账本序号，单调递增"
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+        },
+        "type": {
+          "type": "string",
+          "const": "task.trial_finished"
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+          "description": "workspace 标识，形如 ws/<id>"
+        },
+        "task_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+          "description": "任务 id，由中枢在创建时分配"
+        },
+        "actor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "run_id": {
+              "type": "string",
+              "pattern": "^tr-[0-9a-f]{12}$"
+            },
+            "part": {
+              "type": "string",
+              "enum": [
+                "main",
+                "decoy"
+              ]
+            },
+            "passed": {
+              "type": "boolean"
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "submitted",
+                "superseded"
+              ],
+              "description": "submitted 角色交了结果单；superseded 重跑或删除角色时被取代"
+            }
+          },
+          "required": [
+            "run_id",
+            "part",
+            "passed",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "type",
+        "workspace",
+        "task_id",
+        "actor",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "title": "task.trial_finished"
     },
     {
       "type": "object",
@@ -4328,9 +4859,10 @@
                 "crashed",
                 "workdir_missing",
                 "node_lost",
-                "other"
+                "other",
+                "claim_expired"
               ],
-              "description": "卡住原因：awaiting_approval 等审批、question 提问、no_progress 无进展、crashed 崩溃、workdir_missing 工作目录或会话丢失、node_lost 节点掉线（租约过期）、other 其他"
+              "description": "卡住原因：awaiting_approval 等审批、question 提问、no_progress 无进展、crashed 崩溃、workdir_missing 工作目录或会话丢失、node_lost 节点掉线（租约过期）、other 其他、claim_expired 交付任务的领取到期（只由 task.claim_expired 产生）"
             },
             "message": {
               "type": "string",
@@ -4370,7 +4902,8 @@
                 "crashed",
                 "workdir_missing",
                 "node_lost",
-                "other"
+                "other",
+                "claim_expired"
               ]
             },
             "basis": {
@@ -8522,7 +9055,8 @@
                             "crashed",
                             "workdir_missing",
                             "node_lost",
-                            "other"
+                            "other",
+                            "claim_expired"
                           ]
                         },
                         "message": {
@@ -8769,7 +9303,8 @@
                                 "crashed",
                                 "workdir_missing",
                                 "node_lost",
-                                "other"
+                                "other",
+                                "claim_expired"
                               ]
                             },
                             "message": {

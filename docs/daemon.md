@@ -71,7 +71,7 @@ isolation:
 
 1. **停服务**：在旧安装下运行 `flow daemon uninstall`（或停止手动启动的中枢和节点）。确认两个进程都已退出，再处理 SQLite 文件，避免 WAL 中的数据丢失。
 2. **移动 home**（只适用于 `state/` 下没有旧账本文件的目录；有旧账本时跳到第 3 步换新目录，不要整体搬）：将 `~/flow-home` 移到 `~/raindown-home`。也可以暂时保留旧目录；解析顺序为 `RAINDOWN_HOME` → `FLOW_HOME` → 默认目录。如果新默认目录不存在而旧默认目录存在，系统继续使用旧目录，`raindown doctor` 会显示来源与迁移提示。环境变量的空串视为未设置。
-3. **换新的数据目录**：本版本的账本叫 `state/ledger.db`，和旧版本的账本结构不兼容，也不做迁移。数据目录的 `state/` 下只要还有旧版本的账本文件（`raindown.db`、`flow.db` 或它们的 `-wal`、`-shm`、`-journal` 等附属文件），中枢就拒绝启动，提示换一个新的数据目录并列出这些文件；它不会打开、改动或删除这些文件，也不会给改名步骤。把 `RAINDOWN_HOME` 设成一个新的空文件夹后再启动即可，旧目录可以留作查阅。旧 `flow-*.db` 备份继续参与列出和轮转，新备份使用 `raindown-*.db`。
+3. **换新的数据目录**：本版本的账本叫 `state/ledger-v2.db`，和旧版本的账本结构不兼容，也不做迁移。数据目录的 `state/` 下只要还有旧版本的账本文件（`raindown.db`、`flow.db`、上一版的 `ledger.db`，或它们的 `-wal`、`-shm`、`-journal` 等附属文件），中枢、`raindown doctor` 和 `bun run demo start` 都拒绝，提示换一个新的数据目录并列出这些文件；它们不会打开、改动或删除这些文件，也不会给改名步骤。把 `RAINDOWN_HOME` 设成一个新的空文件夹后再启动即可，旧目录可以留作查阅。旧 `flow-*.db` 备份继续参与列出和轮转，新备份使用 `raindown-*.db`。要从备份恢复，只能把本版本的备份复制回 `state/ledger-v2.db`；旧版本的账本或备份只能用旧版本还原，改名放进来不会让格式兼容。
 4. **更新配置和策略**：将环境变量 `FLOW_*` 改为 `RAINDOWN_*`，MCP 服务器键 `flow` 改为 `raindown`，工具名 `mcp__flow__<工具>` 改为 `mcp__raindown__<工具>`，策略动作 `flow.admin` 改为 `raindown.admin`。旧策略名加载时会规范化并给出 warning，拒绝规则继续生效。`hub status` 与 `doctor` 可检查剩余旧规则。身份变量是例外：两套 actor 中任一个非 user 都会保留限制，两个不同的非 user 身份会报用法错误。
 5. **重新安装 daemon**：运行 `raindown daemon install`。它会先 bootout 并删除检测到的旧 `dev.flow.hub` / `dev.flow.node` plist，再安装 `dev.raindown.hub` / `dev.raindown.node`，输出旧服务清理结果。`status` / `uninstall` 同时识别旧标签。
 6. **重新链接全局 CLI**：在仓库执行 `bun install`，然后在 `packages/cli` 执行 `bun link`。后续调用使用 `raindown`；过渡期 `flow` 仍指向同一入口，只在 stderr 输出一行改名提示，stdout 与退出码保持不变。最后运行 `raindown doctor` 和 `raindown daemon status`。
