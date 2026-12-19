@@ -272,4 +272,11 @@ describe('页头导航与排列入口（第 7A 节）', () => {
       expect(page.html).not.toContain(' style=')
     }
   })
+
+  test('清单里"等你"的卡片带到任务页操作区的链接', async () => {
+    const e = await setup()
+    const { task } = await e.verifying()
+    const page = await board(e, 'list')
+    expect(cardHtml(page.html, task.id)).toContain(`href="/ui/tasks/${task.id}#actions"`)
+  })
 })

@@ -196,6 +196,12 @@ describe('任务页', () => {
     expect(e.store.getTask(task.id)?.status).toBe('verifying')
     // 重渲染的页面针对的是当前待验收的第二份。
     expect(e.hidden(r.html, '_submission')).toBe(second ?? '')
+    // 表单的 action 不带片段：出错页停在页首，先看到唯一的错误提示，不会直接滚到新单的签收按钮。
+    const actions = [...r.html.matchAll(/<form[^>]*\saction="([^"]*)"/g)].map((m) => m[1] ?? '')
+    expect(actions.length).toBeGreaterThan(3)
+    for (const a of actions) expect(a).not.toContain('#')
+    for (const a of [...oldPage.html.matchAll(/<form[^>]*\saction="([^"]*)"/g)])
+      expect(a[1]).not.toContain('#')
   })
 
   test('托管任务的任务页只读：显示合同、状态与派工，没有动作，写入口拒绝', async () => {

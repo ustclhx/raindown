@@ -18,6 +18,7 @@
   --int-bg: #fff5f4;
   --int-border: #f2c9c4;
   --dec: #b26f12;
+  --dec-text: #8a560c;
   --dec-bg: #fffaf1;
   --dig: #6c7480;
   --ok: #1d8049;
@@ -50,6 +51,7 @@
     --int-bg: #22161a;
     --int-border: #4e2a2a;
     --dec: #e3a645;
+    --dec-text: #e3a645;
     --dec-bg: #1f1b13;
     --dig: #98a1ad;
     --ok: #4cc47f;
@@ -65,6 +67,7 @@
 }
 
 html {
+  scroll-padding-top: 72px;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
 }
@@ -812,7 +815,7 @@ body.wide .top {
 
 .empty-note {
   margin: 0;
-  color: var(--faint);
+  color: var(--muted);
   font-size: 12.5px;
 }
 
@@ -862,7 +865,7 @@ body.wide .top {
 }
 
 .task-card .meta .tag {
-  color: var(--faint);
+  color: var(--muted);
   font-weight: 400;
 }
 
@@ -877,6 +880,11 @@ body.wide .top {
 
 .task-card .meta time {
   margin-left: 0;
+  color: var(--muted);
+}
+
+.task-card.col-todo .meta .stage {
+  color: var(--dec-text);
 }
 
 .board-tasks .board-group h2 {
@@ -898,7 +906,7 @@ body.wide .top {
 }
 
 .board-tasks .board-group h2 .count {
-  color: var(--faint);
+  color: var(--muted);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
@@ -1117,7 +1125,7 @@ body:has(.layout-list) .top {
 
 .task-page .sid {
   margin: 0 0 16px;
-  color: var(--faint);
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -1241,6 +1249,7 @@ body:has(.layout-list) .top {
 
 .task-page .submission .meta time {
   margin-left: 0;
+  color: var(--muted);
 }
 
 .task-page .checks {
@@ -1391,13 +1400,17 @@ a.btn {
 .task-form select:focus-visible,
 .task-form input:focus-visible,
 .task-form textarea:focus-visible {
-  outline: 3px solid var(--focus);
+  outline: 3px solid var(--accent);
   outline-offset: 1px;
 }
 
 /* 手机宽度 */
 
 @media (max-width: 600px) {
+  html {
+    scroll-padding-top: 112px;
+  }
+
   .top {
     flex-wrap: wrap;
     row-gap: 6px;

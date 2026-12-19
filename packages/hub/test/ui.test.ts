@@ -460,6 +460,20 @@ describe('访问限制与安全头', () => {
     expect(ctx.store.getInboxItem(item.id)?.state).toBe('open')
   })
 
+  test('页面里的 referrer 声明与响应头的 Referrer-Policy 一致（都是 same-origin）', async () => {
+    const ctx = await setup()
+    const cookie = await ctx.login()
+    for (const [path, headers] of [
+      ['/ui', { Cookie: cookie }],
+      ['/ui', {}],
+    ] as const) {
+      const res = await ctx.get(path, { ...headers })
+      const meta = /<meta name="referrer" content="([^"]+)"/.exec(await res.text())?.[1]
+      expect(meta).toBe('same-origin')
+      expect(res.headers.get('referrer-policy')).toBe(meta ?? '')
+    }
+  })
+
   test('CSP 等安全头；页面只引用同源静态脚本与样式', async () => {
     const ctx = await setup()
     const cookie = await ctx.login()

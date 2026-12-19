@@ -644,7 +644,7 @@ const SubmitForm: FC<{ task: TaskView; form: SubmitFormModel }> = ({ task, form 
   return (
     <form
       method="post"
-      action={`${taskHref(task.id)}/submit#actions`}
+      action={`${taskHref(task.id)}/submit`}
       enctype="multipart/form-data"
       class="task-form"
       data-form="submit"
@@ -685,7 +685,7 @@ const ActionButton: FC<{ task: TaskView; action: string; label: string; tone?: s
 }) => (
   <form
     method="post"
-    action={`${taskHref(task.id)}/${action}#actions`}
+    action={`${taskHref(task.id)}/${action}`}
     enctype="multipart/form-data"
     data-form={action}
   >
@@ -712,7 +712,7 @@ const Actions: FC<{ model: TaskPageModel }> = ({ model }) => {
       {task.status === 'blocked' ? (
         <form
           method="post"
-          action={`${taskHref(task.id)}/reply#actions`}
+          action={`${taskHref(task.id)}/reply`}
           enctype="multipart/form-data"
           class="task-form"
           data-form="reply"
@@ -737,7 +737,7 @@ const Actions: FC<{ model: TaskPageModel }> = ({ model }) => {
         <>
           <form
             method="post"
-            action={`${taskHref(task.id)}/accept#actions`}
+            action={`${taskHref(task.id)}/accept`}
             enctype="multipart/form-data"
             class="task-form"
             data-form="accept"
@@ -754,7 +754,7 @@ const Actions: FC<{ model: TaskPageModel }> = ({ model }) => {
           </form>
           <form
             method="post"
-            action={`${taskHref(task.id)}/return#actions`}
+            action={`${taskHref(task.id)}/return`}
             enctype="multipart/form-data"
             class="task-form"
             data-form="return"
