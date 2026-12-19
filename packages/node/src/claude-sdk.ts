@@ -30,6 +30,7 @@ import {
   loadWorkspaces,
   normalizeBindingWorkspace,
   ok,
+  RENAMED_RAINDOWN_TOOLS,
   type Result,
   type ReviewOutput,
   type Role,
@@ -218,6 +219,20 @@ export const RAINDOWN_MCP_TOOL_PREFIX = CORE_RAINDOWN_MCP_TOOL_PREFIX
  */
 export const READ_ROLE_TOOLS = ['Read', 'Grep', 'Glob', 'ToolSearch', 'WaitForMcpServers'] as const
 export const STRUCTURED_OUTPUT_TOOL = 'StructuredOutput'
+
+/**
+ * 角色按改名前的工具名精确禁用时（D0），在内存里补上新名，保留原项、去重；不写回角色文件。
+ * 只补禁用，允许名单不做这种对应。
+ */
+export function withRenamedDisallowed(disallowed: readonly string[]): string[] {
+  const out = [...disallowed]
+  for (const [name, former] of Object.entries(RENAMED_RAINDOWN_TOOLS)) {
+    const renamed = `${RAINDOWN_MCP_TOOL_PREFIX}${name}`
+    if (out.includes(`${RAINDOWN_MCP_TOOL_PREFIX}${former}`) && !out.includes(renamed))
+      out.push(renamed)
+  }
+  return out
+}
 
 /** 只读角色能否使用该工具：白名单内置工具、结构化输出（已配置时）与自动放行的 Raindown MCP 工具。 */
 export function readRoleMayUse(
@@ -1680,7 +1695,7 @@ export function buildOptions(i: BuildOptionsInput): Options & { model: string } 
     ...(lockedDown ? { tools: [...READ_ROLE_TOOLS] } : {}),
     ...(i.outputFormat ? { outputFormat: i.outputFormat } : {}),
     allowedTools,
-    disallowedTools: i.perms.disallowedTools,
+    disallowedTools: withRenamedDisallowed(i.perms.disallowedTools),
     // 外层 seatbelt（4.4）：包裹 Claude Code 原生进程；bash 沙箱在外层 seatbelt 内嵌套会失败（退出码 71），
     // 用 sandbox 选项（flag settings 层）强制关闭，覆盖 project / user 设置中的 sandbox.enabled。
     ...(i.seatbelt

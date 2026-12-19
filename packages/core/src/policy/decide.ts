@@ -3,6 +3,8 @@ import {
   GUARDED_ACTIONS as GUARDED_ACTION_LIST,
   isGuardedTool,
   normalizePolicyPath,
+  RAINDOWN_MCP_TOOL_PREFIX,
+  RENAMED_RAINDOWN_TOOLS,
 } from './actions.ts'
 import { commandPrefixMatches, ghScopeWorkspaceRepo, pushToTaskBranch } from './conditions.ts'
 import {
@@ -94,12 +96,15 @@ const AUTOMATIC_LEVELS: ReadonlySet<PolicyDecisionLevel> = new Set([
 ])
 const GUARDED_ACTIONS: ReadonlySet<string> = new Set(GUARDED_ACTION_LIST)
 /**
- * 改过名的 raindown MCP 工具 → 改名前的工具动作（D0）。只用于让旧名迁移规则（legacy_tool_action）中
+ * 改过名的 raindown MCP 工具动作 → 改名前的工具动作（D0）。只用于让旧名迁移规则（legacy_tool_action）中
  * 的非自动限制继续约束新工具；不是可调用的工具别名，不参与放行，也不改写用户配置。
  */
-const FORMER_TOOL_ACTIONS: Readonly<Record<string, string>> = {
-  'tool:mcp__raindown__task_create_managed': 'tool:mcp__raindown__task_create',
-}
+const FORMER_TOOL_ACTIONS: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.entries(RENAMED_RAINDOWN_TOOLS).map(([name, former]) => [
+    `tool:${RAINDOWN_MCP_TOOL_PREFIX}${name}`,
+    `tool:${RAINDOWN_MCP_TOOL_PREFIX}${former}`,
+  ]),
+)
 
 /** 动作仅支持 *；路径还支持 **（跨目录）与 ?（单字符），其余字符按字面匹配。 */
 function globMatch(pattern: string, value: string, path = false): boolean {

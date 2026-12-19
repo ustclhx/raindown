@@ -56,9 +56,10 @@
 - [x] 0.7 文档：`docs/hub-auth.md:304,309`、`docs/executors.md:177,457,659,663,714,804`、`docs/secrets.md:68`、`docs/supervisor.md:153,401`。`docs/prd.md:85` 本来就把 `task_create` 列给交付任务，不改。
 
 **完成标准**
-- 旧名搜索 `git grep -nP 'task_create(?![a-z_])' packages docs` 只剩 0.5 的统计值、0.6 保留原文的测试、专门断言旧策略与"旧工具不存在"的测试字面量，以及 `docs/prd.md`。
+- 旧名搜索 `git grep -nP 'task_create(?![a-z_])' packages docs` 只剩 0.5 的统计值、0.6 保留原文的测试、专门断言旧策略与"旧工具不存在"的测试字面量、`docs/prd.md`，以及 `core/policy/actions.ts` 的改名对应表 `RENAMED_RAINDOWN_TOOLS`（只用于旧名限制：策略旧名规则匹配与角色 `disallowedTools` 补禁新名，不是别名、不用于放行）。
 - 主管经 MCP 调 `task_create_managed` 能建托管任务（`supervisor-wake-e2e.test.ts` 照常通过）；本节至 5B 之前，调 `task_create` 返回 `unknown_tool`（5B 换成新接口与旧载荷拒绝测试）。
 - 旧名限制（policy-engine "旧 MCP 限制继续生效"的托管部分）：三种配置——旧名 notify 加同角色 `task.create` 精确 auto（改名前后都是 notify，不能变成 auto）、只有精确 auto（`task_create_managed` 可自动放行）、旧通配限制（照旧限制）；规则索引不变、仍报迁移警告。
+- 角色禁用名单：`permissions.disallowedTools` 按旧名精确禁用 `mcp__raindown__task_create` 时，传给 SDK 的禁用名单保留原项并补入 `task_create_managed`（去重，不写回角色文件，不把允许规则照搬给新名）；未设禁用时显式 `task.create auto` 仍放行（`node/test/claude-sdk.test.ts` 主管用例）。
 - 执行器（executor-claude-sdk，托管部分）："worker 创建任务需要审批"：执行器收到 `task_create_managed` 不自动放行，独立验证审批回调被调用、批准前账本无新任务（不能只模拟回调）；"worker 写 journal"：派工会话的工具列表仍只有受限名单、不能写 journal，允许写 journal 的非派工会话写入后核对实际操作者。
 - 改名后原样保留的场景由改过名的现有测试守住：knowledge-access "自动填 parent"（`mcp/test/binding.test.ts:96–145`，唤醒绑定）、"CLI 与 MCP 结果一致"（`cli/test/mcp-parity.test.ts:157–188`，改用非空多项结果验次序）、"中枢未运行时检索知识库"（补未绑定 MCP 会话的真实查询）；pr-acceptance "默认需要批准""开启自动合并""自主唤醒不自动合并""驳回唤醒 supervisor""批准失败不留下批准记录""合并任务挂在审查任务下"（`hub/test/merge-requests.test.ts`）与"supervisor 直接建合并任务"（补用新工具名直调得 `role_not_allowed`）；policy-engine "命令映射""策略文件的变体写法""合并永远不委托""别名不能绕过受保护动作"、"通配规则不能放行合并"（补收件箱生成条目）、"通配规则不能放行受保护的工具"（托管工具部分）。
 
