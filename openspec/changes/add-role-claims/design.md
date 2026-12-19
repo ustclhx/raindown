@@ -303,6 +303,7 @@ PRD §3：普通接单的角色只有 6 个工具，领到的任务说明不超�
 { mode: 'takeover' | 'reassign' | 'release',
   to?: string,                        // reassign 时的目标角色标识
   seen_claim_id: ClaimId | null,      // 页面或命令行看到的"最近一次领取"（含已结束的）；从没被领过时明确传 null
+  seen_submission_id?: SubmissionId,  // 任务在 verifying 时页面看到的待验收结果单；不在 verifying 时不带
   stop_confirmed?: true,              // 需要停手确认时必须带
   note?: string }                     // ≤ 2000 字
 // 事件载荷
@@ -321,7 +322,7 @@ PRD §3：普通接单的角色只有 6 个工具，领到的任务说明不超�
 
 `to_claim` 的凭据与指派人不写进载荷，按 `mode` 推导（D9 的表）。
 
-**陈旧请求一律拒绝**：请求只带页面所见的最近一次领取编号。中枢在写入的同一事务里只核一件事——`seen_claim_id` 等于此刻的最近一次领取（含已结束的）；对不上返回 `handoff_stale`（409，"这张任务在你打开页面之后变了，请刷新后重新确认"），不写事件；网页重渲染时清掉旧勾选。这样：两个窗口都显示 A，第一个窗口确认后转给 B，第二个窗口再提交时最近领取已是 B 的，被拒；重复提交第一笔请求同样被拒（不会再建一次领取）；A→B→A、到期后再指回 A，每一步都要按最新的领取重新确认。**不承诺**"有效领取与所见相符"：A 的一个窗口放回待领后，另一个窗口拿同一个最近编号转给 B 是合法的（放回时已确认过停手，最近编号仍是 A 那条、已因换手结束，不需要再确认）。命令行 `raindown task handoff` 必须带 `--seen-claim <编号|none>`（`raindown task show` 显示它），对不上时报同样的话。
+**陈旧请求一律拒绝**：中枢在写入的同一事务里核两件事——`seen_claim_id` 等于此刻的最近一次领取（含已结束的）；此刻在 `verifying` 时 `seen_submission_id` 等于当前待验收的结果单，不在 `verifying` 时请求不带它。任何一项对不上返回 `handoff_stale`（409，"这张任务在你打开页面之后变了，请刷新后重新确认"），不写事件；网页重渲染时清掉旧勾选。这样：两个窗口都显示 A，第一个窗口确认后转给 B，第二个窗口再提交时最近领取已是 B 的，被拒；重复提交第一笔请求同样被拒（不会再建一次领取）；A→B→A、到期后再指回 A，每一步都要按最新的领取重新确认。结果单编号要单独核：同一条领取上退回再重交会换一份结果单而领取编号不变，只核领取编号时，旧页面（看到 s1）的接管会作废一份使用者没看过的 s2；带上 `seen_submission_id` 后这种请求被拒。**不承诺**"有效领取与所见相符"：A 的一个窗口放回待领后，另一个窗口拿同一个最近编号转给 B 是合法的（放回时已确认过停手，最近编号仍是 A 那条、已因换手结束，不需要再确认）。命令行 `raindown task handoff` 必须带 `--seen-claim <编号|none>`（`raindown task show` 显示它），对不上时报同样的话。
 
 **账本复核**：`previous_claim_id` 等于写入前最近一次领取的编号；`previous_claimant` 由这条领取推出；`from_claim_id` 等于写入前实际的有效领取编号，没有有效领取时为空；需要确认时 `stop_confirmed_claim_id = previous_claim_id`。
 
@@ -332,7 +333,7 @@ PRD §3：普通接单的角色只有 6 个工具，领到的任务说明不超�
 - **使用者看到什么**：换手区写明"上一位是角色 X，它最近一次调用中枢是 N 分钟前"（这个角色各凭据最近使用时间的最大值）、"换手前请先关掉它的会话；不确定它停没停，可以先在角色页撤销它的凭据"，以及需要确认时必勾的"我已确认它停下了"；保证文字也只在需要确认时显示。命令行加 `--confirm-stopped`。
 - **同一角色的两份凭据**：换手后旧领取编号失效，但如果又转回同一个角色或放回后被它再领，用这个角色另一份凭据的旧工具也能读到**新**的领取编号——中枢保证旧编号失效，不保证旧工具失去这个角色的权限。要把两个工具隔开，就给它们各建一个角色；页面和 `docs/roles.md` 写明。
 
-**结束旧领取与作废结果单**：旧领取 `end_reason: 'handed_off'`；任务在 `verifying` 时，写入时刻那份待验收结果单置为 `void`（请求里不带结果单编号：结果单只能由最近一次领取交，最近编号没变就说明是同一位领取人交的；页面打开后才到的结果单同样作废，换手结果页写明作废了哪一份）。换手不再用 `not_verifying`。
+**结束旧领取与作废结果单**：旧领取 `end_reason: 'handed_off'`；任务在 `verifying` 时，请求所带、经核对等于当前待验收的那份结果单置为 `void`，换手结果页写明作废了哪一份。页面打开后才到的结果单不会被作废：旧页面没带它的编号，按上面返回 `handoff_stale`。不在 `verifying` 却带了结果单编号同样是 `handoff_stale`（页面已陈旧），不用 `not_verifying`。
 
 **卡住**：从 `blocked` 换手时卡住解除，未回答的提问原样留在历史里（接手的人在任务说明的置顶区看到问题和换手留言），对应的收件箱条目关闭。
 
@@ -412,7 +413,7 @@ PRD §3：普通接单的角色只有 6 个工具，领到的任务说明不超�
 | `POST /ui/roles/:id/credentials` | 签发。**唯一不按 303 跳转的成功响应**：直接返回一次性结果页（`Cache-Control: no-store`），显示凭据文件路径与默认折叠的明文；明文不进任何跳转地址。表单带一次性随机值，同一个值再次提交（刷新、后退重发）不重新签发，只显示"这份凭据已签发，明文不再显示"；离开页面后再也看不到明文，详情页和错误响应里都没有 |
 | `POST /ui/roles/:id/credentials/:cid/revoke` | 撤销 |
 | `POST /ui/roles/:id/trials` | 跑试单；`GET /ui/roles/:id/trials/:run` 看结果（不自动刷新，给"刷新"链接） |
-| `GET /ui/tasks/:id` | 加：截止时间（与"已到期，等你安排"）、谁处理 / 谁交 / 谁签收三行与每份结果单的"谁交的"（D12）、换手区（D11：接管、转给某个能进这个项目的角色、放回待领、留言、停手确认、上一位最近调用时间、换手后被拒次数；表单只带隐藏的 `seen_claim_id`；勾选框只在需要停手确认时显示）；到期卡住时不显示回复框；重试区写明"它自己报了失败等于说已停手"的风险；取消区写明停手确认只管同一张任务。托管任务页的"角色与执行器"改为"执行配置与执行器" |
+| `GET /ui/tasks/:id` | 加：截止时间（与"已到期，等你安排"）、谁处理 / 谁交 / 谁签收三行与每份结果单的"谁交的"（D12）、换手区（D11：接管、转给某个能进这个项目的角色、放回待领、留言、停手确认、上一位最近调用时间、换手后被拒次数；表单带隐藏的 `seen_claim_id`，等验收时还带 `seen_submission_id`；勾选框只在需要停手确认时显示）；到期卡住时不显示回复框；重试区写明"它自己报了失败等于说已停手"的风险；取消区写明停手确认只管同一张任务。托管任务页的"角色与执行器"改为"执行配置与执行器" |
 | `POST /ui/tasks/:id/handoff` | 换手 |
 | `GET /ui/board` | 卡片"谁在做"对角色显示角色名（文件不在了显示标识）；排除试单 |
 
@@ -434,7 +435,7 @@ PRD §3：普通接单的角色只有 6 个工具，领到的任务说明不超�
 | `role_config` | `raindown role config <id> --tool claude|codex|agy [--service] --credential-file <路径>` | 无（先经 `GET /v1/roles/:id` 取已校验的角色，再交给纯渲染函数） | 是 | — |
 | `role_trial_start` | `raindown role trial start <id>` | `POST /v1/roles/:id/trials` | 是 | `role.manage` |
 | `role_trial_show` | `raindown role trial show <id> <run>` | `GET /v1/roles/:id/trials/:run` | 是 | — |
-| `task_handoff` | `raindown task handoff <id> --mode takeover|reassign|release --seen-claim <编号|none> [--to <角色>] [--note] [--confirm-stopped]` | `POST /v1/tasks/:id/handoff` | 是 | `delivery.handoff` |
+| `task_handoff` | `raindown task handoff <id> --mode takeover|reassign|release --seen-claim <编号|none> [--seen-submission <结果单编号>] [--to <角色>] [--note] [--confirm-stopped]` | `POST /v1/tasks/:id/handoff` | 是 | `delivery.handoff` |
 
 命令名：`trial` 下用 `start`、`show` 两个子命令，避免角色标识与子命令同名时被解析错（D2 另禁止用子命令名作标识）；交付任务的命令是 `raindown task new`，托管是 `raindown task create --file`，文档示例分开写。
 
