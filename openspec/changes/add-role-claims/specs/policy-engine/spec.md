@@ -7,7 +7,7 @@
 - 工具调用映射为 `tool:<工具名>`；
 - Bash 或 Codex 的命令再按前缀映射为更具体的动作，例如 `git push` 映射为 `git.push`，`gh pr create` 映射为 `pr.create`，`gh pr merge` 映射为 `pr.merge`，`wrangler deploy` 映射为 `deploy`；raindown 自己的命令同样按前缀映射，例如 `raindown task create` 映射为 `task.create`、`raindown task new` 映射为 `delivery.create`、`raindown task claim` 映射为 `delivery.claim`、`raindown task accept` 与 `raindown task return` 映射为 `delivery.decide`、`raindown task handoff` 映射为 `delivery.handoff`、`raindown role add|edit|remove|credential|trial` 映射为 `role.manage`。
 
-映射表 SHALL 可以扩展。`delivery.handoff` 与 `role.manage` MUST 属于不可自动放行的动作。
+映射表 SHALL 可以扩展。`delivery.handoff` 与 `role.manage` MUST 按"不可自动放行的动作"处理：命中 `scope: *` 或通配 action 的 `auto` 规则时交给使用者，只有 scope 为具体项目或执行配置、action 不含通配符的显式规则才能自动放行。
 
 #### Scenario: 命令映射
 - **WHEN** Claude 请求执行 `git push origin feat-x`
@@ -19,4 +19,8 @@
 
 #### Scenario: 角色管理与换手的命令
 - **WHEN** Claude 分别请求执行 `raindown role credential issue helper`、`raindown task handoff t-1 --mode takeover --confirm-stopped`
-- **THEN** 依次被识别为 `tool:Bash` 加 `role.manage`、`delivery.handoff`，即使策略里写了自动放行也要等人确认
+- **THEN** 依次被识别为 `tool:Bash` 加 `role.manage`、`delivery.handoff`
+
+#### Scenario: 换手与角色管理的放行判定
+- **WHEN** 只有一条 `scope: * action: * level: auto` 规则时，Claude 请求执行上面两条命令；之后改为显式规则 `scope: dev action: delivery.handoff level: auto`，dev 执行配置的 Claude 再请求执行换手命令
+- **THEN** 前两次都交给使用者、收件箱生成条目；改成显式规则后换手命令自动放行，`role.manage` 仍交给使用者
