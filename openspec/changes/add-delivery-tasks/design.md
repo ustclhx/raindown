@@ -2,130 +2,150 @@
 
 ## Context
 
-现状（路径相对仓库根）：
+现状（路径相对仓库根；`core`、`hub`、`cli`、`mcp`、`node` 指 `packages/<包>/src/`）：
 
-- **合同与状态机**：`packages/core/src/ledger/task.ts` 的 `taskContract` 只有一种形态，`role`、`executor` 必填；`TASK_TRANSITIONS` 中 `verifying` 只能去 `done / failed / blocked / cancelled / queued`。`taskResult` 要求 `executor`、`node_id`，`task.done` 的载荷就是它（`packages/core/src/ledger/events.ts`）。
-- **"进行中必须有人持有"**：`packages/hub/src/ledger/store.ts` 的 `validateAt` 对 `task.unblocked` 要求有活动租约（约 1176 行），否则"running 但无人持有"。这条不变式目前只认租约。
-- **节点领任务**：`packages/hub/src/nodes/service.ts` 的 `tryGrant` 遍历 `ledger.queuedTasks()`（约 803 行），按能力和隔离要求挑第一张；`refreshRoles` 也遍历它。
-- **上报**：`packages/core/src/ledger/worker-report.ts` 六种状态；`ready` 必须带 1–5 个网址。`packages/hub/src/worker-report/routes.ts` 只认派工令牌（`auth.kind === 'task'`），核对 GitHub PR 与任务分支，只写 `task.reported` 事实，状态由节点在续约时推进。
-- **幂等**：`tasks.idempotency_key` 是整张表唯一（`packages/hub/src/ledger/schema.ts`），只用于建任务。
-- **阶段**：`packages/core/src/ledger/stage.ts` 由派工（`foldTaskAttempts`）、卡住、上报派生；没有派工的未结束任务只会落到 `queued`，终态为 `null`。
-- **回复**：`packages/hub/src/ledger/tasks.ts` 的 `replyTask` 在没有活动租约时写 `task.requeued_with_reply` 把任务送回排队；收件箱反应器（`packages/hub/src/inbox/reactor.ts`）对 `task.blocked` 开条目，对 `task.unblocked`、终态等关闭条目。
-- **"只给本人"**：现在靠两处——操作的 `run` 里判断 `ctx.via === 'cli' && ctx.actor === 'user'`（如 `packages/core/src/ops/tasks.ts` 的 `task_reply`），以及中枢路由的 `userOnly()` 中间件（`packages/hub/src/server/auth.ts`）。MCP 服务（`packages/mcp/src/server.ts`）仍会把这些操作列成工具，调用时才返回 `user_only`。
-- **身份**：user token 可以用 `X-Raindown-Actor` 声明别的身份（MCP 会话就是 user token 加 `--actor claude` 之类）；只有不声明时身份才是 `user`。
-- **网页**：`packages/hub/src/ui/` 服务端渲染（Hono JSX），`/ui` 只有收件箱一页；会话 cookie、Host 白名单、写操作要求同源 Origin，CSP 不允许内联脚本。
-- **配置目录**：`raindown init`（`packages/core/src/init.ts`）在 `config/` 下用 `wx` 写入默认文件（策略、巡检、角色模板）并提交到 `config/` 的 git 仓库。
+- **合同**：`core/ledger/task.ts` 的 `taskContract` 只有一种，`role`、`executor` 必填，带跨字段校验（`inputs.fake` 只给 `executor: fake`）。建任务的请求 `createTaskRequest`（`core/ledger/protocol.ts` 约 498 行）在它之上另加限制：禁止调用方提交 `origin_instruction`、接受 `instruction_seq`、要求 `cwd` 为绝对路径。任务提案入账时 `task_proposal.created.draft` 直接引用 `taskContract`（`core/ledger/events.ts` 约 672 行），接受时由 `hub/supervisor-tools/task-proposals.ts` 再送进建任务入口。节点领取的是 `leaseGrant.contract`（`protocol.ts` 约 859 行）。
+- **状态机**：`core/ledger/task.ts` 的 `TASK_TRANSITIONS` 中 `verifying` 没有回到 `running` 的边；另有现行规格没写全的边：`blocked → done`（已有 PR 判定完成）、`done | failed → queued`（手动重试与名单内 PR 评论恢复）。`taskResult` 要求执行器和节点，`task.done` 的载荷就是它。
+- **账本校验**：`hub/ledger/store.ts` 的 `validateAt` 先判状态、再做个别事件的核对；`task.unblocked` 要求有活动租约（约 1176 行）。托管任务的租约在无头执行器卡住、崩溃、掉线时都会释放，`queued → blocked`（隔离不可用）也不带租约，所以"卡住必有租约"并不成立，只有"解除卡住回到运行必有租约"成立。节点领取时同一批先写 `task.started` 再写 `lease.granted`（`hub/nodes/service.ts` 约 700 行）。store 支持一批事件逐条身份、整体回滚（约 1707 行）；写入前先脱敏再解析（约 1660 行）。
+- **节点领任务**：`hub/nodes/service.ts` 的 `tryGrant`、`refreshRoles` 两处遍历 `ledger.queuedTasks()`。
+- **上报**：`core/ledger/worker-report.ts` 的请求、操作输入、节点待消费报告共用一组字段；`task.reported` 事件由请求 schema 扩展而来（`events.ts` 约 261 行）。`hub/worker-report/routes.ts` 只认派工令牌，`ready` 时逐个核对 `deliverables` 是否为本任务分支开出的 GitHub PR，请求体上限 32 KiB，只写事实，状态由节点推进。
+- **建任务防重**：`tasks.idempotency_key` 整表唯一（`hub/ledger/schema.ts`），`hub/ledger/tasks.ts` 按键命中就直接返回已有任务，不看种类和项目。store 已有 `idempotency_conflict`，但协议错误表没有登记，路由会回退成 500。
+- **阶段**：`core/ledger/stage.ts` 终态为 `null`；未结束时先判卡住、委托、审阅，再按派工判排队、空闲、工作中。
+- **回复**：`hub/ledger/tasks.ts` 的 `replyTask` 在没有活动租约时写 `task.requeued_with_reply`，任务回到排队。
+- **收件箱**：`hub/inbox/reactor.ts` 对 `task.blocked` 开条目，对 `task.unblocked`、重排、三种终态关闭；手动重试另开"第 N 次派工"提醒，即时关闭和重启补偿两处都只认 `task.done / failed / cancelled`。卡住正文由 `hub/inbox/blocked.ts` 生成，来源写"worker 上报"，普通卡住不显示缺什么、试过什么。
+- **主管**：`hub/supervisor/delegation.ts` 把 `basis: reported` 的提问列为代答候选并暂缓推送；`hub/supervisor/report.ts` 按执行器分类；`hub/policy/service.ts` 在策略变化时遍历全部运行中、卡住的任务写 `task.policy_changed`。
+- **身份**：`hub/server/auth.ts` 的判定表：user token 不声明身份或声明 `user` 时为 `user`，声明其他合法身份即降级为该身份；绑定 token、唤醒 token 各有身份；派工令牌对未列出的接口默认拒绝，**绑定 token 与唤醒 token 没有这种默认拒绝**，新路由必须自己核身份。`userOnly()` 中间件按身份拒绝。
+- **本人专用的现状**：`task_reply`、`task_unsubscribe` 在操作和中枢路由两处拒绝非本人；`kb_proposals_accept/reject`、`resource_transfer` 是本地操作，只在操作里拒绝 AI，没有中枢路由；`inbox_act` 按动作授权：非本人可以忽略自己发起的条目，普通主管唤醒还能撤回本项目的提问（`hub/inbox/actions.ts`）。MCP 服务会把这些都列成工具。
+- **策略识别**：`core/policy/actions.ts` 把 `raindown task create` 等命令和 `task_create` 等工具识别为受保护动作；没登记的命令只识别成 `tool:Bash`。
+- **命令行**：`cli/from-operation.ts` 的 `--file` 是完整输入，不能和位置参数混用；失败时操作的 `human` 不运行，只输出错误信息。
+- **网页**：`hub/ui/` 服务端渲染；全局中间件只做 Host 白名单和安全头，会话和 Origin 由各路由自己检查。
+- **数据目录**：新目录只隐含 `ws/global`（`core/workspaces.ts`）。`raindown init` 在 `config/` 下用排他写入默认文件并提交。
 
 ## Goals / Non-Goals
 
 **Goals**
-- 不开节点、不开模型：使用者在命令行和网页上完成 建 → 领 → 交（缺项被拒、补齐）→ 退回 → 补交 → 签收；提问和卡住能得到回答后继续。
-- 交付任务和托管任务同账本、同看板；托管任务的行为一字不变。
-- 新事件和新表可由事件重建，增量与重建结果一致。
-- 为 `add-role-claims` 留好位置：领取记录有凭据、截止时间、是否有效；"只给 user"的限制集中在一处，下个变更替换即可。
+- 不开节点、不开模型：使用者在命令行和网页上完成 建 → 领 → 交（缺项被拒、补齐）→ 退回 → 补交 → 签收；提问和卡住得到回答后继续。
+- 交付任务和托管任务同账本、同看板；托管任务的现有行为不变（工具改名除外，见 D0）。
+- 新事件和新表由事件重建，增量与重建结果一致。
+- 为 `add-role-claims` 留好位置（D15），但本期不做角色功能。
 
 **Non-Goals**
-- 角色凭据、抢单、超时转人、换手；其他检查器；观察期判定；网页编辑约定；看板视觉。
+- 角色凭据、抢单、超时转人、换手；"必填项""人工确认"以外的检查器与中枢自动决定；观察期判定；网页编辑约定；看板视觉；删除主管。
 
 ## Decisions
 
+### D0 工具改名：`task_create` 给交付任务
+
+产品定义把 `task_create` 列给有创建权限的接单角色（`docs/prd.md` §6.1），它将来建的是交付任务。现在就改名，避免新接入者依赖长名、或把托管创建能力误开给普通角色。
+
+| | 交付任务 | 托管任务 |
+|---|---|---|
+| MCP 工具 / 操作名 | `task_create` | `task_create_managed`（原 `task_create`，不留别名） |
+| 命令行 | `raindown task new <goal> --workspace <ws>` | `raindown task create --file contract.json`（不变） |
+| 接口 | `POST /v1/delivery-tasks` | `POST /v1/tasks`（不变） |
+| 受保护动作 | `delivery.create` | `task.create`（不变） |
+
+改名单独作为最前置的第 0 节：原 `task_create` 的定义、绑定检查（同项目、自动补父任务）、角色检查全部跟着 `task_create_managed` 走；角色模板与执行器的工具许可名单（`core/role-templates.ts`、`node/claude-sdk.ts`）、策略映射（`core/policy/actions.ts`）、MCP 与命令行测试、文档与规格同步改。**不改**主管"只看不做"与报告里的内部统计值（`hub/supervisor/observe.ts`、`hub/supervisor/report.ts` 里作为统计键的 `task_create` 字符串），那是历史口径，不是工具名。第 0 节结束时不存在名为 `task_create` 的工具，交付任务的 `task_create` 在 5B 加回。
+
 ### D1 合同拆成两种，按 `kind` 区分
 
-`taskContract` 改为 `z.discriminatedUnion('kind', [managedContract, deliveryContract])`：
+**托管合同从同一个不带 `kind` 的基础对象派生**（不能对带校验的 schema 做 `.omit()`，zod 会报错）：
 
-- `managedContract` = 现有字段原样 + `kind: z.literal('managed')`。
-- `deliveryContract`（strict）：
-  - `kind: 'delivery'`
-  - `goal`：trim 后 1–4000 字
-  - `workspace`：`workspaceRef`
-  - `owner`：负责人身份（`ACTOR_RE`）。决定卡住找谁、谁签收。本变更只能是 `user`，否则 `owner_not_allowed`
-  - `deliverable`：交付约定名（D2 的名字规则）
-  - `context?`：上下文引用，最多 20 条，每条 1–512 字
-  - `parent?`：`taskId`
-  - `idempotency_key?`：建任务的幂等键（与托管任务共用现有的全局唯一键）
+- `managedContractBase`：现有合同的全部字段，不带 `kind`、不带跨字段校验。
+- `managedContract` = `managedContractBase` + `kind: 'managed'` + fake 校验 —— 存储与视图用。
+- `createTaskRequest` = `managedContractBase` + 现有三条请求限制（禁 `origin_instruction`、`instruction_seq`、绝对 `cwd`）+ fake 校验 —— 托管建任务请求，形态与现在相同；中枢写入时补 `kind: 'managed'`。
+- `taskProposalDraft` = `managedContractBase` + fake 校验 —— `task_proposal.created.draft` 入账用（不带 `kind`）；提交、接受、重建、再次接受都用它，接受时照旧经托管建任务入口。
 
-**请求不带 `kind`，由入口决定。** `createTaskRequest`（托管）= `managedContract` 去掉 `kind`，保持现有形态，中枢写入时补 `kind: 'managed'`；新增 `createDeliveryTaskRequest` = `deliveryContract` 去掉 `kind`，`owner` 缺省 `user`。这样操作的输入仍是 `z.object`（CLI 生成选项、MCP 要求顶层是 object），主管、任务提案（`draft: createTaskRequest`）的输入不变。
+**交付合同**（strict）：`kind: 'delivery'`、`goal`（trim 后 1–4000 字）、`workspace`、`owner`（负责人；本期只能是 `user`，否则 `owner_not_allowed`）、`deliverable`（约定名）、`context?`（≤20 条，每条 1–512 字）、`parent?`、`idempotency_key?`。请求 `createDeliveryTaskRequest` = 交付合同去掉 `kind`（交付合同没有跨字段校验，可以直接派生），`owner` 缺省 `user`、`deliverable` 缺省 `general`。
 
-**任务视图**：`TaskView.contract` 成为联合类型；`TaskView` 加 `deliverable`（D2 的固定副本，托管任务为 `null`）和 `claim`（当前有效领取的摘要，见 D4，否则 `null`）。另导出 `ManagedTaskView`（`contract` 收窄为托管）和类型守卫 `isManagedTask`。中枢 store 新增 `getManagedTask(id)`（交付任务返回 `null`）与 `queuedManagedTasks()`。节点协议里发给节点的任务（领取结果）改用 `ManagedTaskView` 的 schema。
+`taskContract = z.discriminatedUnion('kind', [managedContract, deliveryContract])`。
 
-**现有代码的改法（机械）**：读取 `contract.executor / role / requires / verify / inputs / cwd / timeout_s / retry / no_progress_minutes / origin_instruction` 的地方（节点服务、主管、PR、策略、节点包等约 30 个文件），改用 `getManagedTask` 或先 `isManagedTask` 再读；交付任务在这些路径上等同"不存在"或"不适用"。只做类型收窄，不改行为。
+**视图与读取**：`TaskView.contract` 为联合类型；`TaskView` 加 `deliverable`（固定副本或 `null`）与 `claim`（有效领取的摘要或 `null`），两者都由 store 的 `rowToTask` 直接返回（1B 先对托管任务返回 `null`）。导出 `ManagedTaskView`、`isManagedTask`；store 加 `getManagedTask(id)`、`queuedManagedTasks()`。`leaseGrant.contract` 收窄为 `managedContract`，令牌、租约、恢复信息不变；`node/executor.ts` 等以合同为参数的函数同步收窄。
 
-不加会坏什么：没有第二种合同，就只能给"人来做"的任务填假的角色和执行器，节点会把它领走。用联合类型而不是"全部字段可选"，是让编译器拦住把交付任务传进节点路径的写法。
+**机械收窄**：读托管专有字段的代码（`rg "contract\??\.(executor|role|requires|verify|inputs|cwd|timeout_s|retry|no_progress_minutes|origin_instruction)"` 命中 31 个源码文件、18 个测试文件）改用上面的读取或守卫。主管直接命中的只有 `hub/supervisor/scheduler.ts`、`delegation.ts`、`report.ts`、`hub/supervisor-tools/merge-requests.ts` 与外围的 `hub/ledger/supervisor-checks.ts`。提案、代答、统计这几条路径不止是收窄，由 D1（提案草稿）与 D7（主管只看托管任务）单独规定。
+
+不加会坏什么：没有第二种合同，就只能给"人来做"的任务填假角色和执行器，节点会把它领走。联合类型让编译器拦住把交付任务传进节点路径的写法。
 
 ### D2 交付约定：文件、校验、版本、固定
 
-**位置与名字**：`config/deliverables/<名字>.yaml`，名字 `^[a-z][a-z0-9-]{0,47}$`，文件不超过 16 KiB。中枢每次建交付任务时现读文件，不缓存；改文件即对之后新建的任务生效。
+**位置**：`config/deliverables/<名字>.yaml`，名字 `^[a-z][a-z0-9-]{0,47}$`。只读该目录下直接存在的普通文件：用 `lstat` 判定，符号链接、目录、其他类型一律按"不存在"处理；文件不超过 16 KiB；YAML 解析禁用别名展开。中枢每次**新建**交付任务时现读文件，不缓存。
 
-**格式**（strict，未知键报错）：
+**格式**（strict，未知键报错）——这就是 `raindown init` 写入的默认文件，可以直接加载：
 
 ```yaml
-title: 通用交付            # 1–60 字
-description: …            # 可选，≤500 字
-fields:                   # 0–20 个，name 不重复
-  - name: output          # ^[a-z][a-z0-9_]{0,39}$
-    label: 产出在哪         # 1–60 字
-    help: …               # 可选，≤200 字
-    type: text            # text | choice | number | evidence
-    max_length: 2000      # text：1–4000，缺省 2000
-  # choice：options（2–20 个，不重复，每个 1–100 字）
-  # number：min?、max?、integer（缺省 false）
-  # evidence：max_items（1–10，缺省 5）
-checks:                   # 1–10 条
+# 通用交付约定：交结果时要填什么、谁来验收。
+# 改这个文件只影响之后新建的任务，已经建好的任务用建任务时固定的那一份。
+title: 通用交付
+description: 适合大多数一次性的工作，交的时候说清产出在哪，验收的人看一眼。
+fields:
+  - name: output
+    label: 产出在哪
+    help: 例如文件位置、页面地址或提交编号，写一句话说清楚
+    type: text
+    max_length: 2000
+  - name: evidence
+    label: 证据线索
+    help: 能帮验收的人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>
+    type: evidence
+    max_items: 5
+checks:
   - checker: required_fields
-    params: { fields: [output] }
+    params:
+      fields: [output]
   - checker: human_confirm
-    params: { prompt: 对照目标看一眼产出 }
-observation: null         # 可选：{ days: 1–90 }。本变更只保存和显示，不生效
+    params:
+      prompt: 对照任务目标，看一眼产出是否符合
+observation: null
 ```
 
-**加载校验**（`packages/core/src/deliverables/`）：schema → 每条检查的 `checker` 必须在登记表里（否则 `unknown_checker`）→ `params` 用该检查器的 schema 校验（`invalid_check_params`）→ 检查器的交叉校验（例如 `required_fields` 引用的字段必须存在）→ 至少有一条 `review` 阶段的检查（`no_review_check`：否则没人验收，违背"做事的不验收"）。任何一步失败，建任务返回 `invalid_deliverable`，`details` 是逐条问题；文件不存在返回 `unknown_deliverable`。
+字段类型：`text`（`max_length` 1–4000，缺省 2000）、`choice`（`options` 2–20 个、不重复、每个 1–100 字）、`number`（`min?`、`max?`、`integer` 缺省 false）、`evidence`（`max_items` 1–10，缺省 5）。字段 0–20 个，`name` 为 `^[a-z][a-z0-9_]{0,39}$` 且不重复（可以叫 `summary`、`idempotency_key`，与请求的控制字段互不冲突，见 D5、D14），`label` 1–60 字，`help` ≤200 字。检查 1–10 条。所有 `text` 字段的 `max_length` 之和不超过 20000（保证请求体上限够用，见 D5）。`observation`：`null` 或 `{ days: 1–90 }`，本期只保存、显示，不生效。
 
-**版本**：对校验并补齐缺省值后的内容做键排序的规范 JSON，取 SHA-256 前 16 位十六进制作为 `version`。不用人手写的版本号——忘了改号会让两份不同内容挂同一个版本。
+**加载校验**（`core/deliverables/`）：schema → 检查器名按自有键在登记表里查（`Object.hasOwn`，`constructor` 之类原型属性不算登记）→ 参数按该检查器的 schema 校验 → 检查器的交叉校验（`required_fields` 列的字段必须存在）→ 至少一条 `review` 阶段的检查（否则没人验收）→ 全部字符串里不能有已登记密钥值或高置信疑似密钥（不回显）。任一失败，建任务返回 `invalid_deliverable`，`details.problems` 逐条给出路径与说明；文件不存在返回 `unknown_deliverable`。
 
-**固定**：中枢建任务时把 `{ name, version, spec }`（`spec` 为补齐缺省值后的全文）写进 `task.created` 载荷的 `deliverable` 字段，调用方不能提供它；投影存入 `tasks.deliverable_json`。之后校验结果单、显示表单、跑检查都只用这份副本，与文件后来怎么改无关。
+**版本**：对补齐缺省值后的内容做键排序的规范 JSON，取 SHA-256 前 16 位十六进制。不用手写版本号——忘了改号会让两份不同内容挂同一个版本。
 
-**默认约定**：`raindown init` 用 `wx` 写入 `config/deliverables/general.yaml`（字段 `output` 文本必填、`evidence` 证据可选；检查为 `required_fields[output]` 与 `human_confirm`），已有文件不覆盖。`raindown doctor` 增加一项：逐个加载约定文件，报告不合法的文件与原因。
+**固定**：中枢把 `{ name, version, spec }` 写进 `task.created` 载荷的 `deliverable`，调用方不能提供；投影存入 `tasks.deliverable_json`。之后校验、表单、检查只用这份副本。因为加载时已拒绝含密钥值的约定，写入前的名单替换不会改动副本，版本与内容始终对得上；store 仍校验"交付任务的 `task.created` 必须带副本，且副本按同一算法算出的版本等于记录的版本"。
+
+**体检**：`raindown doctor` 逐个加载约定，报告不合法的文件名与原因，合法的照常列出。
 
 不加会坏什么：没有约定文件，"交什么才算数"只能写在目标里，缺项无从机器判断；不固定副本，改约定会让已经在做的任务突然多出必填项。
 
 ### D3 检查器登记表
 
-`packages/core/src/deliverables/checkers.ts`：
+`core/deliverables/checkers.ts`：
 
 ```ts
 interface CheckerDef<P> {
-  id: string                       // 登记名，约定文件里引用它
-  label: string                    // 页面上显示的名字
-  phase: 'intake' | 'review'       // intake：交结果当场跑，不过就拒收；review：入账后跑
-  params: z.ZodType<P>             // strict，只能是数据，不能有命令、脚本、地址
-  crossCheck?(params: P, spec: DeliverableSpec): string[]   // 加载约定时的交叉校验
+  id: string                    // 约定文件里引用的登记名
+  label: string                 // 页面上显示的名字
+  phase: 'intake' | 'review'    // intake：交结果当场跑，不过就拒收；review：入账后跑
+  params: z.ZodType<P>          // strict，只能是数据
+  crossCheck?(params: P, spec: DeliverableSpec): SpecProblem[]
   run(sheet: NormalizedSheet, params: P, spec: DeliverableSpec): CheckOutcome
 }
 type CheckOutcome =
   | { outcome: 'pass' }
-  | { outcome: 'fail'; problems: SheetProblem[] }
-  | { outcome: 'needs_human'; prompt: string }
-export const CHECKERS = { required_fields, human_confirm } as const
+  | { outcome: 'fail'; problems: SheetProblem[] }   // 只有 intake 检查器会给
+  | { outcome: 'needs_human'; prompt: string }       // 只有 review 检查器会给
+export const CHECKERS = { required_fields, human_confirm }
 ```
 
-- `required_fields`（intake）：`params.fields` 1–20 个字段名；空字符串（trim 后）、缺失、空证据列表都算缺。
-- `human_confirm`（review）：`params.prompt?` ≤200 字；永远返回 `needs_human`。
+- `required_fields`（intake）：`params.fields` 1–20 个字段名；字段缺失、文本 trim 后为空、证据列表为空都算缺；数值 `0` 是有效值。
+- `human_confirm`（review）：`params.prompt?` ≤200 字；总是 `needs_human`。
 
-本变更两个检查器都是同步纯函数，中枢在同一次写入里跑完。以后要访问外部的检查器（合并请求、固定地址）会是异步的，由它们的变更另加"稍后补记检查结果"的流程；这里不为它们写代码，只保证 `task.checked` 可以追加多次（D5）。
-
-中枢对 review 结果的处理规则一次定死：有 `fail` → 中枢写 `task.returned`（原因列出问题）；没有 `fail` 但有 `needs_human` → 留在 `verifying` 等人；全部 `pass` → 中枢写 `task.accepted`（`self_confirmed: false`）。由于 D2 要求至少一条 review 检查、而本变更唯一的 review 检查器总是 `needs_human`，后两条路径在本变更里只由测试用的假检查器触发（登记表可注入，见 tasks 3、4）。
+本期只登记这两个。review 结果只有"需要人看"，因此结果单入账后一律停在 `verifying` 等使用者签收或退回；**中枢自动签收、自动退回不在本期**，随第一个真实的自动检查器（例如合并请求状态）一起设计，届时再定中枢决定的授权与事件校验。
 
 不加会坏什么：检查写成任意命令或地址，约定文件就成了执行入口；不做登记表，后续每加一种检查都要改约定格式。
 
 ### D4 领取是独立的记录
 
-事件 `task.claimed`（只对交付任务；`queued → running`）：
+事件 `task.claimed`（只对交付任务；`queued → running`；写 `started_at`，不增加 `attempt`）：
 
 ```ts
-{ claim_id: string,            // 'c-' + 16 位十六进制，中枢生成
-  claimant: string,            // 领取人身份
+{ claim_id: string,             // 'c-' + 16 位十六进制，中枢生成
+  claimant: string,             // 领取人身份；事件的 actor 必须与之相同
   credential: { kind: 'user' }, // 用哪份凭据；add-role-claims 加 { kind: 'role', role, credential_id }
-  due_at: string | null }      // 截止时间；本变更恒为 null
+  due_at: string | null }       // 截止时间；本期恒为 null
 ```
 
 投影表：
@@ -148,48 +168,45 @@ CREATE UNIQUE INDEX IF NOT EXISTS task_claims_active ON task_claims (task_id) WH
 CREATE INDEX IF NOT EXISTS task_claims_task ON task_claims (task_id, claimed_seq);
 ```
 
-- **结束**：本变更里领取只在任务进入终态时结束——`apply` 在 `task.accepted`、`task.failed`、`task.cancelled` 时把该任务的活动领取置为 `ended`，`end_reason` 取 `done / failed / cancelled`（与现有"终态释放租约"同一做法）。`add-role-claims` 再加显式的 `task.claim_ended`（放弃、超时、被接手），届时不改表结构。
-- **"仍有效"** = `state = 'active'`。
-- **持有者不变式**：交付任务处于 `running / verifying / blocked` 时恰有一条活动领取。store 的校验里把现在的"有活动租约"判断换成"有持有者"：托管任务看租约，交付任务看领取（影响 `task.unblocked` 等现有检查）。
-- **本变更的领取规则**（在交付服务里，集中在一个函数 `claimPolicy`，下个变更替换）：只有身份 `user` 能领；任务须为 `queued`；同一人重复领取已由自己持有的任务，返回现有领取（`claimed: false`），不写事件；别人持有返回 `already_claimed`；其他状态返回 `not_claimable`。
+- **结束**：本期只在任务进入终态时结束——`apply` 在 `task.accepted`、`task.failed`、`task.cancelled` 时把该任务的有效领取置为 `ended`，`end_reason` 取 `done / failed / cancelled`。
+- **持有者不变式**（只对交付任务）：处于 `running / verifying / blocked` 时恰有一条有效领取。托管任务保持现有规则（只有"解除卡住回到运行"要求活动租约）。
+- **本期领取规则**（交付服务的 `claimPolicy`）：只有身份 `user` 能领；任务须为 `queued`；同一人对自己仍持有的任务重复领取，返回现有领取（`claimed: false`），不写事件；别人持有返回 `already_claimed`；其他状态返回 `not_claimable`。
 
-不加会坏什么：做成任务上的一个字段，就记不下"谁领过、哪次失效了"，下个变更的换手、超时只能覆盖历史；唯一部分索引让"同时领只有一个成功"由数据库保证，而不是靠代码里的先查后写。
+不加会坏什么：做成任务上的一个字段，就记不下"谁领过、哪次失效了"，下个变更的换手、超时只能覆盖历史；唯一部分索引让"同时领只有一个成功"由数据库保证。
 
-### D5 结果单、提交与回执
+### D5 结果单、提交顺序与回执
 
-**输入**（`raindown_report` 的 `ready`，交付任务）：
+**请求**（`raindown_report`，交付任务；任何状态都必须带 `claim_id`）：
 
 ```ts
-{ status: 'ready',
-  summary: string,                          // 结论，1–2000 字（交付任务比通用上限更严）
-  fields: Record<string, string | number | string[]>,  // 文本/选项为字符串，数值为数字，证据为字符串数组
-  idempotency_key?: string }                // 1–200
+{ id, claim_id,
+  status: 'ready',
+  summary: string,                                    // 结论，1–2000 字
+  fields: Record<string, string | number | string[]>, // 文本/选项为字符串，数值为数字，证据为字符串数组
+  idempotency_key?: string }                          // 1–200
 ```
 
-证据引用的写法（中枢不去取）：`http(s)://…`（≤2048）、`commit:<7–64 位十六进制>`、`path:<相对路径>`（不以 `/` 开头、不含 `..`，≤512）。
+证据引用写法（中枢不去取）：`http(s)://…`（≤2048）、`commit:<7–64 位十六进制>`、`path:<相对路径>`（不以 `/` 开头、不含 `..`，≤512）。
 
-**规范化**：按固定副本的字段顺序转成数组 `NormalizedField[]`，每项是 `{ name, type: 'text', text }`、`{ name, type: 'choice', choice }`、`{ name, type: 'number', number }`、`{ name, type: 'evidence', refs: { kind: 'url' | 'commit' | 'path', ref }[] }` 之一；没填的字段不出现。数组而不是对象，是为了脱敏路径能用现有的 `*` 通配（D10）。
+**规范化**：按固定副本的字段顺序转成数组 `NormalizedField[]`：`{ name, type: 'text', text }`、`{ name, type: 'choice', choice }`、`{ name, type: 'number', number }`、`{ name, type: 'evidence', refs: { kind: 'url' | 'commit' | 'path', ref }[] }`；没填的字段不出现。用数组是为了脱敏路径能用现有的 `*` 通配。
 
-**处理顺序**（中枢，读、判、写之间没有 `await`）：
+**处理顺序**（交付服务；读、判、写之间不 `await`）：
 
-1. 任务存在且是交付任务（否则走托管路径，见 D6）。
-2. 规范化与结构校验：未知字段 `unknown_field`、类型不符或超长、不在选项内、超出数值范围 `invalid`。
-3. 算 `digest = sha256(规范 JSON {summary, fields})`；`submit_key = idempotency_key ?? 'digest:' + digest`。
-4. 查本任务下同一 `submit_key` 的提交：内容摘要相同 → 原样返回那份回执（`duplicate: true`），不写事件，不管任务现在什么状态；摘要不同 → `submission_conflict`。
-5. 身份和状态：调用者必须是活动领取的持有人（`not_claimant`），任务必须 `running`（`not_running`）。
-6. 第 2 步的问题加上 intake 检查器的问题，任何一条存在 → `submission_rejected`，`details.problems` 逐条列出 `{ field, label, code: 'missing' | 'invalid' | 'unknown_field', message }`，**不写任何事件**。
-7. 跑 review 检查器。
-8. 一次 `appendMany` 写：`task.submitted`（`running → verifying`）、`task.checked`（全部检查的结果，含 intake 的 `pass`），再按 D3 规则视情况追加中枢身份的 `task.returned` 或 `task.accepted`。
-9. 返回回执。
+1. **认证与授权**：路由已拒绝派工令牌（`forbidden`）；本期只有身份 `user` 可以继续，其他一律 `user_only`（集中在 `actorPolicy`）。任务不存在或不可见返回同样的 `task_not_found`。授权通过之前不返回任何字段问题、版本、键是否存在等信息。
+2. **确定领取**：`claim_id` 必须是本任务的一条领取（否则 `claim_not_found`），其领取人和凭据必须与调用者一致（否则 `not_claimant`）。不能只看"同名领取人"：同一人失败后重领，上一轮延迟到达的请求带的是旧领取编号，会在第 4 步被拒，结束不了新一轮。
+3. **在这次领取内查重**：先按固定副本规范化并做结构校验——有任何结构问题直接 `submission_rejected`（无效字段不能被规范化丢掉后误命中旧单）；再算 `digest = sha256(规范 JSON {summary, fields})`，提交键 = 带键时 `'k:' + sha256(idempotency_key)`、不带键时 `'d:' + digest`（两类分开编码，存的都是摘要，不存原始键）。按 `(task_id, claim_id, submit_key)` 查：命中且 `digest` 相同 → 返回那份提交的回执（`duplicate: true`、当前决定），不写事件，不管任务现在是 `verifying`、`running`（已退回）还是 `done`；命中但 `digest` 不同 → `submission_conflict`。这次领取若被接手或撤销（下个变更才有），重取也被拒；正常签收后领取结束，原提交人仍可取回原回执。
+4. **新提交**：要求这次领取仍有效（否则 `claim_inactive`）、任务 `running`（否则 `not_running`）；跑 intake 检查器，结构问题与检查问题合在一起，任何一条存在 → `submission_rejected`（`details.problems` 逐条 `{ field, label, code: 'missing' | 'invalid' | 'unknown_field' | 'secret_suspected', message }`，含密钥的值不回显），**不写事件**；否则跑 review 检查器，一次 `appendMany` 写 `task.submitted`（`running → verifying`）与 `task.checked`（全部检查的结果），返回回执。
+
+**"同内容同回执"按提交键区分**：不带键时内容相同即同键；带键时按键。所以：两次都不带键、内容相同 → 同一份回执（包括已被退回的那份，回执里有退回原因）；换一个新键原样再送 → 算新提交，可以原样再送审。网页每次渲染表单生成一个新的隐藏键：双击只入账一次，退回后打开的新表单算新提交。不另做"跨键再按内容查一遍"。
 
 **事件**：
 
-| 事件 | 载荷 | 状态 |
-|---|---|---|
-| `task.submitted` | `submission_id`（`s-` + 16 位十六进制）、`claim_id`、`submit_key`、`digest`、`summary`、`fields: NormalizedField[]`、`deliverable_version` | `running → verifying` |
-| `task.checked` | `submission_id`、`results: { index, checker, phase, outcome, problems?, prompt? }[]` | `verifying` 不变，可追加多次 |
-| `task.accepted` | `submission_id`、`self_confirmed: boolean`、`note?`（≤2000） | `verifying → done` |
-| `task.returned` | `submission_id`、`reason`（1–2000） | `verifying → running` |
+| 事件 | 载荷 | 写入者 | 状态 |
+|---|---|---|---|
+| `task.submitted` | `submission_id`（`s-` + 16 位十六进制）、`claim_id`、`submit_key`、`digest`、`summary`、`fields`、`deliverable_version` | 领取人 | `running → verifying` |
+| `task.checked` | `submission_id`、`results: { index, checker, phase, outcome, problems?, prompt? }[]` | `hub` | 不变 |
+| `task.accepted` | `submission_id`、`self_confirmed`、`note?`（≤2000） | 负责人 | `verifying → done`，写 `finished_at` |
+| `task.returned` | `submission_id`、`reason`（1–2000） | 负责人 | `verifying → running` |
 
 **投影表**：
 
@@ -206,127 +223,143 @@ CREATE TABLE IF NOT EXISTS task_submissions (
   deliverable_version TEXT NOT NULL,
   submitted_at        TEXT NOT NULL,
   submitted_seq       INTEGER NOT NULL,
-  checks_json         TEXT NOT NULL DEFAULT '[]',
+  checks_json         TEXT,
   state               TEXT NOT NULL CHECK (state IN ('pending', 'accepted', 'returned', 'void')),
   decided_by          TEXT,
   decided_at          TEXT,
   decided_seq         INTEGER,
   self_confirmed      INTEGER,
   decision_text       TEXT,
-  UNIQUE (task_id, submit_key)
+  UNIQUE (task_id, claim_id, submit_key)
 );
 CREATE INDEX IF NOT EXISTS task_submissions_task ON task_submissions (task_id, submitted_seq);
 ```
 
-`task.checked` 追加到 `checks_json`；`task.accepted / task.returned` 写决定；任务在 `verifying` 时被取消，待定的提交置为 `void`。
+任务在 `verifying` 时被取消，待定提交置为 `void`。
 
-**回执**（`submissionReceipt`）：`{ task_id, submission_id, state, duplicate, status /* 任务当前状态 */, checks, decision?: { by, at, self_confirmed?, text? } }`。退回后再交一模一样的内容，拿到的是那份已退回的回执（含退回原因）——这正是要告诉对方的："这份已经被退回过了"。
+**回执**（`submissionReceipt`）：`{ task_id, claim_id, submission_id, state, duplicate, status /* 任务当前状态 */, checks, decision?: { by, at, self_confirmed?, text? } }`。对外响应不含 `submit_key` 与 `digest`。
 
-不加会坏什么：没有 `task_submissions`，"同一个键、不同内容报冲突"只能每次扫事件；不能用 `tasks.idempotency_key`，因为它整表唯一且只表示建任务，一张任务会有多次提交。
+**大小**：交付上报请求体上限 128 KiB（字段文本合计 ≤20000 字加结论 2000 字，按每字 3 字节仍有余量）；网页表单用同一个常量。托管上报的 32 KiB 不变。
 
-### D6 同一个上报入口按任务种类分流
+不加会坏什么：没有 `task_submissions`，"同一个键、不同内容报冲突"只能每次扫事件；不能用 `tasks.idempotency_key`，它整表唯一且只表示建任务，一张任务会有多次提交。
 
-`POST /v1/tasks/:id/report`（`raindown_report`）：
+### D6 同一个上报入口，两套解析器
 
-- 先读任务。是托管任务 → 现有路径一字不变（派工令牌、PR 核对、限额、`task.reported`）。是交付任务 → 交付服务；用派工令牌调用交付任务返回 `forbidden`。
-- `workerReportRequest` 的 schema 放宽：`ready` 的 `deliverables` 与新字段 `fields`、`idempotency_key` 都是可选的，"哪种任务要哪个"由中枢按种类判断（托管 `ready` 仍必须有 `deliverables`、不收 `fields`；交付 `ready` 必须有 `fields`——可以是空对象、不收 `deliverables` 和 `handback`）。
-- 交付任务的其他状态，调用者必须是活动领取的持有人、任务 `running`：
-  - `question` → `task.blocked{ reason: 'question', message: summary, question: {text, options, recommended}, basis: 'reported' }`
-  - `blocked` → `task.blocked{ reason: 'other', message: summary, missing, tried, basis: 'reported' }`
-  - `failed` → `task.failed{ message: reason }`（领取随之结束）
-  - `progress`、`dropped` → `report_status_unsupported`（PRD 不要求中途报进度；"无需处理"等于没交付也算完成，违背"做事的不验收"，应改报 `failed` 或请使用者取消）
-- 返回数据改为 `{ seq: number | null, attempt?: number, submission?: SubmissionReceipt }`：托管任务照旧带 `seq`、`attempt`；交付任务的重复提交 `seq` 为 `null`。
-- 交付任务不写 `task.reported`（它绑定租约），也不经节点消费：状态由中枢直接推进。
-- 本变更交付任务的调用者只能是 `user`；进入网页的交结果表单与命令行走同一个服务函数。
+- **托管解析器保持严格不变**：现有 `workerReportRequest`（`ready` 必须有 1–5 个网址、不认识 `claim_id` / `fields` / `idempotency_key`）继续用于托管路由、`task.reported` 事件和节点待消费报告。托管上报带 `fields`、只带 `fields`、两者都带、两者都没带，都在核对分支和 PR 之前 `invalid_arguments`，不写事件、不查 GitHub。有效的托管 `ready` 仍做分支核对与写入前的并发复查。
+- **交付解析器** `deliveryReportRequest`：所有状态必须带 `claim_id`；所有状态禁止 `handback` 与 `deliverables`（提示改用结果单字段）；`fields`、`idempotency_key` 只给 `ready`；`question` 要问题与选项；`blocked` 要 `missing`、`tried`；`failed` 要 `reason`；`progress`、`dropped` 解析通过但服务返回 `report_status_unsupported`（不要求中途报进度；"无需处理"等于没交付也算完成，违背"做事的不验收"，应改报失败或请使用者取消）。
+- **操作输入**：`raindown_report` 的操作输入是两者字段的并集、只做最基本的类型校验，原样送到中枢；中枢在认证后读出任务种类，再选对应解析器。
+- **路由**：先认证；派工令牌只能访问自己的托管任务（现有规则），对交付任务 `forbidden`；然后按种类分流。交付分支请求体上限 128 KiB、本期不做按领取的限额（只有本人能交）。
+- **其他状态的写入**（都要求本次领取有效、任务 `running`，`claim_id` 是旧领取一律 `claim_inactive`）：
+  - `question` → `task.blocked{ reason: 'question', message: summary, question, basis: 'reported', no_delegate: true }`
+  - `blocked` → `task.blocked{ reason: 'other', message: summary, missing, tried, basis: 'reported', no_delegate: true }`
+  - `failed` → `task.failed{ message: reason }`（只能从 `running`，所以不会留下待验收的结果单；领取随之结束）
+- **返回**：托管照旧 `{ seq, attempt }`；交付 `{ seq: number | null, submission? }`（重复提交 `seq` 为 `null`）。
 
-### D7 回复、取消、重试按种类分流
+### D7 回复、取消、重试、收件箱、主管与策略
 
-- **回复**（`replyTask`，含收件箱"回复"与网页）：交付任务在同一次写入里写 `task.replied` 与 `task.unblocked{ reply_id }`（`blocked → running`，持有者是领取），不会重新排队；回复随即标记为已送达，领取人在 `task_show` 里看到。只有使用者能回复，规则不变。
-- **取消**（`cancelTask`）：交付任务在任何非终态都直接写 `task.cancelled`，不走 `task.cancel_requested`（没有节点要通知）。
-- **重试**（`retryTask`）：`failed` 的交付任务可以手动重试，写 `task.requeued{ reason: 'manual' }` 回到 `queued`，需要重新领取；跳过托管任务的角色与策略读取。
-- **收件箱**：反应器的关闭表加 `task.accepted → task_done`；交付任务的卡住条目标题与正文不引用角色、执行器、节点。
+- **回复**（`replyTask`，含收件箱"回复"与网页）：交付任务在同一批里写 `task.replied` 与 `task.unblocked{ reply_id }`（`blocked → running`），不重新排队；回复随即标为已送达，领取人在 `task_show` 看到问题与回答。只有使用者能回复，规则不变。
+- **取消、重试的身份**：`task_cancel`、`task_retry` 仍是公开的工具。对交付任务，服务层统一要求真实的 `user`；已有的上游错误（唤醒绑定的项目不符、派工令牌作用域、节点作用域等）照旧优先返回，交付分支的本人检查在它们之后，返回 `user_only`。托管任务的权限照旧。
+- **取消**：交付任务在任何非终态直接写 `task.cancelled`（不带 `result`、`node_id`），不走 `task.cancel_requested`；待验收的结果单作废，卡住条目关闭。
+- **重试**：只允许 `failed` 的交付任务手动重试，写 `task.requeued{ reason: 'manual' }` 回 `queued`；跳过托管任务的角色与策略读取；需要重新领取（新领取编号不同，旧编号的请求一律 `claim_inactive`）。
+- **收件箱**：交付任务的手动重试**不产生**"第 N 次派工"提醒（`onRetry` 跳过交付任务）；关闭表加 `task.accepted → task_done`，重试提醒与卡住条目的两处补偿核对（即时与重启后）都把 `task.accepted` 认作终态。交付任务卡住条目的来源写"领取人上报"，`other` 时正文列出缺什么、试过什么；标题与正文不引用角色、执行器、节点。
+- **主管只看托管任务**：主管的代答候选、唤醒输入、投影统计、报告分类只处理托管任务；交付任务的卡住事件带 `no_delegate: true`，代答候选判定也显式排除交付任务（两道），`hub/supervisor/report.ts` 不把交付任务归为"未知执行器"。启用代答的项目里，交付任务的提问直达使用者，不触发主管唤醒、不代答；托管任务照旧可代答。主管本身的清理（唤醒、代答、合并代办等）等替代能力落地后另起变更，按能力拆，不按目录整删。
+- **策略变化**：`hub/policy/service.ts` 的扫描只看托管任务，`task.policy_changed` 只写给托管任务（规格同步限定）。交付任务的 `task.created` 仍固化授权依据（创建者、来源、策略版本），满足"授权依据"要求。
 
 ### D8 签收与退回
 
-- `POST /v1/tasks/:id/accept`、`POST /v1/tasks/:id/return`，路由挂 `userOnly()`。
-- 条件：交付任务、状态 `verifying`、存在待定提交。请求可带 `submission_id`，不带时取最新的待定提交；带了但不是最新待定的那份 → `stale_submission`（防止对着旧页面签收）。状态不对 → `not_verifying`。签收人必须是合同的负责人（本变更即 `user`）。
-- 签收写 `task.accepted{ submission_id, self_confirmed: 提交人 === 签收人, note? }`；退回写 `task.returned{ submission_id, reason }`，`reason` 必填。退回后任务回 `running`，领取不变，需要一份新的结果单。
-- 页面、`task_show` 在 `self_confirmed` 为真时显示"本人确认"。本变更里交和签都是使用者本人，所以总是"本人确认"——这是如实记录，不冒充独立验证。
+- `POST /v1/tasks/:id/accept`、`POST /v1/tasks/:id/return`，路由挂 `userOnly()`。命令行、网页、接口**都必须带 `submission_id`**（从 `task show` 或页面取得）：不是当前待验收的那份 → `stale_submission`；任务不在 `verifying` → `not_verifying`。这样对第一份的签收重试不会签掉没看过的第二份。
+- 签收人必须是合同的负责人（本期即 `user`）。被签收的提交必须已有 `task.checked` 记录。
+- 签收写 `task.accepted{ submission_id, self_confirmed, note? }`，`self_confirmed` 由中枢按"提交人 === 签收人"算出，store 复核；退回写 `task.returned{ submission_id, reason }`，`reason` trim 后必填。退回后任务回 `running`，领取不变，等一份新的结果单。
+- 本期交和签都是使用者本人，所以总是"本人确认"——如实记录，不冒充独立验证。
 
 ### D9 状态机与账本校验
 
-- `TASK_TRANSITIONS.verifying` 增加 `running`，只能由 `task.returned` 触发（`checkTaskEvent` 里校验）。七个状态不变。
-- `TASK_EVENT_RULES` 增加：`task.claimed {queued → running}`、`task.submitted {running → verifying}`、`task.checked {verifying, 不变}`、`task.accepted {verifying → done}`、`task.returned {verifying → running}`。
-- **按种类拒收**（store 的 `validateAt`，错误码 `wrong_task_kind`）：交付专用事件（上面五个）只接受交付任务；以下事件只接受托管任务：`task.started`、`lease.granted`、`task.verifying`、`task.done`、`task.reported`、`task.report_consumed`、`task.report_conflict`、`task.attempt_ended`、`task.requeued_with_reply`、`task.cancel_requested`、`task.branch_reported`、`task.lease_expired`、`task.input_added`、`task.input_delivered`、`task.policy_changed`、`policy.decided`、`pr.subscribed`。
-- 交付任务上共用事件的额外限制：`task.blocked` 只能从 `running` 来（不存在"排队中因隔离不可用而卡住"）；`task.requeued` 只能是 `manual` 且从 `failed` 来；`task.failed` 只带 `message`、不带 `result`。
-- store 额外校验：`task.claimed` 时该任务没有活动领取；`task.submitted` 的 `claim_id` 是活动领取且 `submit_key` 在本任务未用过；`task.checked / accepted / returned` 的 `submission_id` 是本任务的待定提交。
-- 并发：中枢的写入是单进程同步事务；服务层读、判、写之间不 `await`；上面的校验和唯一索引在事务内再拦一次。
+- **转换表**：`TASK_TRANSITIONS.verifying` 加 `running`；其他现有边（含 `blocked → done`、`done | failed → queued`）不变。七个状态不变。
+- **事件规则**：`task.claimed {queued → running}`、`task.submitted {running → verifying}`、`task.checked {verifying, 不变}`、`task.accepted {verifying → done}`、`task.returned {verifying → running}`。`verifying → running` 只能由 `task.returned` 触发。
+- **先核种类、再判状态**（store 的 `validateAt`，对已存在的任务）：交付任务**只接受**下列事件，其余一律 `wrong_task_kind`：`task.claimed`、`task.submitted`、`task.checked`、`task.accepted`、`task.returned`、`task.blocked`（只从 `running`；`reason` 为 `question` 或 `other`；必须 `basis: reported`、`no_delegate: true`；不带 `node_id`、`session`、`tail`、`lease_held`、`request_id`、`approval_fingerprint`、`decision_id`、`request`、`diff_stat`）、`task.replied`（`kind: text`）、`task.unblocked`（必须带 `reply_id`）、`task.failed`（只从 `running`；只带 `message`）、`task.cancelled`（不带 `result`、`node_id`）、`task.requeued`（`manual`，只从 `failed`）。托管任务对五个交付专用事件一律 `wrong_task_kind`。
+- **身份与关联**：`task.claimed` 的 actor 等于 `claimant`，且该任务没有有效领取；`task.submitted` 的 actor 等于该领取的领取人、`claim_id` 是本任务的有效领取、`deliverable_version` 等于固定副本的版本、`(claim_id, submit_key)` 未用过；`task.checked` 只能由 `hub` 写，`submission_id` 是本任务待定提交；`task.accepted / returned` 的 actor 等于负责人、`submission_id` 是本任务待定提交且已有检查记录，`self_confirmed` 与身份推导一致。
+- **持有者**：交付任务 `running / verifying / blocked` 必须有有效领取（`task.unblocked` 按种类核验：托管看租约，交付看领取）。
+- **并发与回滚**：中枢写入是单进程同步事务，服务层读、判、写之间不 `await`；上面的校验在事务内逐条执行，一批中任何一条不合法，整批回滚。
 
-### D10 投影、重建与脱敏
+### D10 投影、重建、脱敏与旧账本
 
-- `PROJECTION_TABLES` 加 `task_claims`、`task_submissions`；`PROJECTION_KEYS` 分别为 `claim_id`、`submission_id`；没有软状态列。
-- `tasks` 加列 `kind TEXT NOT NULL`、`deliverable_json TEXT`；直接写进建表语句，不写列迁移（不兼容旧账本，使用者已确认；旧数据目录请新建）。
-- 重建一致：现有 `packages/hub/test/ledger-property.test.ts` 的"增量 == 重建"比较自动覆盖新表；新增的混合用例见 tasks。
-- 脱敏（`packages/hub/src/ledger/scrub.ts` 的 `FREE_TEXT_FIELDS`）：`task.submitted` 的 `summary`、`fields.*.text`；`task.returned` 的 `reason`；`task.accepted` 的 `note`。交付合同的 `goal` 走现有的 `checkContractSecrets`。约定副本来自配置文件，只做名单替换。`digest` 在脱敏前计算，所以同样的原文重交仍能命中。
+- `PROJECTION_TABLES` 加 `task_claims`、`task_submissions`；`PROJECTION_KEYS` 为 `claim_id`、`submission_id`；没有软状态列。`tasks` 加列 `kind TEXT NOT NULL`、`deliverable_json TEXT`。
+- **旧账本**：不做迁移。打开账本、写入任何东西之前检查：已有 `tasks` 表却没有 `kind` 列，或 `events` 里有不带 `kind` 的 `task.created` → 拒绝启动，错误码 `ledger_incompatible`，提示"这个数据目录是旧版本建的，请换一个新的数据目录（设置 RAINDOWN_HOME）"。不自动删除、不覆盖。`raindown doctor` 报告同一问题。
+- **重建一致**：现有 `packages/hub/test/ledger-property.test.ts` 的"增量 == 重建"比较覆盖新表；生成器加入交付事件。
+- **密钥**：
+  - 结构化值——约定副本、`context`、`parent`、证据引用、选项值、`idempotency_key`——里出现已登记密钥值或高置信疑似密钥时拒绝（建任务 `invalid_deliverable` 或请求错误；交结果 `secret_suspected`），不回显该值。这样写入前的名单替换永远不会改动这些值，版本和提交键都不受影响。
+  - 自由文本——`task.submitted` 的 `summary` 与 `fields.*.text`、`task.returned.reason`、`task.accepted.note`——按现有做法脱敏（`hub/ledger/scrub.ts` 的 `FREE_TEXT_FIELDS`），并在同文件的长度表里登记上限；`digest` 在脱敏前计算，所以原文重交仍能命中。交付合同的 `goal` 走现有 `checkContractSecrets`。
+  - 测试核对原始事件、投影、失败回显与重试四处。
 
 ### D11 阶段与看板分列
 
 - `taskStageSchema` 加 `unclaimed`（"待领"）。
-- 交付任务的阶段（未结束时，取第一条满足的）：
-  1. `blocked`：`question` 与 `other` 都是 `waiting-human-answer`（本变更只有使用者能解开卡住，一律算等你）；
-  2. `queued` → `unclaimed`；
-  3. `verifying` 且最新提交有 `needs_human` 的检查、尚未决定 → `waiting-human-review`；
-  4. 其他（`running`、中枢检查中的 `verifying`）→ `working`。
-- 托管任务的阶段规则不变。
-- 新增纯函数 `boardColumn(task, stage)`：`waiting_you`（等人授权 / 回答 / 审阅）、`todo`（待领、排队）、`doing`（其他未结束）、`done`（`done / failed / cancelled`）。页面列名：等你、待领、进行中、完成。卡片上"谁在做"：交付任务取活动领取的领取人，托管任务取当前派工的节点与执行器。
+- 交付任务的阶段**在托管的派工折叠之前**判断（未结束时取第一条满足的）：`blocked` → `waiting-human-answer`（提问与其他卡住都由使用者解开）；`queued` → `unclaimed`；`verifying` 且最新提交待定、有 `needs_human` 检查 → `waiting-human-review`；其他 → `working`。只看最新一份提交，旧的已退回提交不影响。
+- 纯函数 `boardColumn(task, stage)`：`waiting_you`（等人授权 / 回答 / 审阅）、`todo`（待领、排队）、`doing`（其他未结束）、`done`（`done / failed / cancelled`）。列名：等你、待领、进行中、完成。
+- **看板取数**：未结束任务全部显示；完成列取最近 50 张，按 `finished_at` 倒序，项目筛选在截断之前做（store 加对应查询，不能用列表第一页凑）。卡片"谁在做"：交付取有效领取的领取人，托管取当前派工的节点与执行器。
 
 ### D12 "只给使用者本人"的操作
 
-- `Operation` 加 `userOnly?: true`。效果三处，缺一不可：
-  1. MCP 服务在任何会话（未绑定、唤醒绑定、任务绑定）都不列出、也不接受这类操作；
-  2. 操作的 `run` 开头调用共用的 `requireUser(ctx)`（`via === 'cli'` 且 `actor === 'user'`，否则 `user_only`）；
-  3. 中枢路由挂 `userOnly()`。
-- 带标记的操作：新的 `task_accept`、`task_return`；现有的 `task_reply`、`task_unsubscribe`、`kb_proposals_accept`、`kb_proposals_reject`、`resource_transfer`、`inbox_act`（它们今天已在运行时拒绝非本人，标记只是让 agent 根本看不到）。
-- 怎么测：守卫测试遍历 `operations`，在三种 MCP 会话下列工具，断言没有任何 `userOnly` 操作；另一条断言上面这份名单恰好等于带标记的集合（新增本人专用操作必须同时改名单，报错写明去哪里加标记）；中枢测试用 user token 声明 `X-Raindown-Actor: claude` 调用签收与退回，断言 403 `user_only`。
+- `Operation` 加 `userOnly?: true`。带标记的七个操作：`task_accept`、`task_return`、`task_reply`、`task_unsubscribe`、`kb_proposals_accept`、`kb_proposals_reject`、`resource_transfer`。`inbox_act` **不标**：它按动作授权（非本人可以忽略自己发起的条目，主管可以撤回本项目的提问），整项隐藏会改变主管行为。
+- **效果**：
+  1. MCP 服务在任何会话（未绑定、唤醒绑定、任务绑定）都先过滤掉带标记的操作，再建立按名查找表；按名调用返回 `unknown_tool`。
+  2. 命令行运行时 `run` 开头调用 `requireUser(ctx)`（`via === 'cli'` 且 `actor === 'user'`，否则 `user_only`），替换各自手写的判断。
+  3. 有中枢路由的（签收、退回、回复、取消订阅）由 `ENDPOINTS` 定义上的 `userOnly: true` 统一挂 `userOnly()`；本地操作（提案接受与拒绝、资源转移）不为此新造路由。
+- **守卫测试**（不靠两张人工名单互相核对）：
+  - 用记录调用的假中枢客户端，以 MCP 身份逐个调用所有操作：凡是会调用带 `userOnly` 的接口的操作，必须带 `userOnly` 标记；
+  - `RAINDOWN_TOOL_ACTIONS` 里映射到"替人做决定"动作（`task.reply`、`proposal.decide`、`resource.transfer`、`delivery.decide`）的工具，必须带 `userOnly` 标记（`task_unsubscribe` 现在没有策略动作，本期不新增，由上一条的接口核对守住）；
+  - 三种 MCP 会话列工具都没有带标记的操作，按名调用返回 `unknown_tool`；
+  - 中枢：user token 声明 `X-Raindown-Actor: claude` 调用签收、退回、回复，均 403 `user_only` 且不写事件；
+  - 保留现有"直接调用被拒、拒绝后无副作用"的断言（`packages/mcp/test/server.test.ts`、`packages/cli/test/mcp-parity.test.ts`、`task-reply.test.ts` 相应调整）。
+- 报错写明怎么改："新增只给本人的操作，在定义里加 `userOnly: true`"。
 
-### D13 操作、命令和接口
+### D13 操作、命令、接口、策略动作与错误码
 
-| 操作 | 命令 | 输入 | 输出 | 接口 | 本人专用 |
-|---|---|---|---|---|---|
-| `task_create_delivery` | `raindown task new <goal>` | `workspace`、`goal`、`deliverable`（缺省 `general`）、`owner?`、`context?`、`parent?`、`idempotency_key?` | `{ task, created }` | `POST /v1/delivery-tasks` | 否 |
-| `task_claim` | `raindown task claim <id>` | `id` | `{ task, claim, claimed }` | `POST /v1/tasks/:id/claim` | 否 |
-| `raindown_report` | `raindown report <status> <summary> --id <id>`；结果单用 `--file` | 加 `fields?`、`idempotency_key?` | `{ seq, attempt?, submission? }` | `POST /v1/tasks/:id/report` | 否 |
-| `task_accept` | `raindown task accept <id>` | `id`、`submission_id?`、`note?` | `{ task, submission }` | `POST /v1/tasks/:id/accept` | 是 |
-| `task_return` | `raindown task return <id> <reason>` | `id`、`reason`、`submission_id?` | `{ task, submission }` | `POST /v1/tasks/:id/return` | 是 |
-| `task_show` | 已有 | 已有 | 加 `delivery: { deliverable, claims[], submissions[] } \| null` | 已有 | 否 |
-| `task_list` | 已有 | 加 `kind?` | 列表项已有 `stage` | 已有 | 否 |
+| 操作 | 命令 | 输入 | 输出 | 接口 | 本人专用 | 策略动作 |
+|---|---|---|---|---|---|---|
+| `task_create` | `raindown task new <goal>` | `workspace`、`goal`、`deliverable?`、`owner?`、`context?`、`parent?`、`idempotency_key?` | `{ task, created }` | `POST /v1/delivery-tasks` | 否 | `delivery.create` |
+| `task_create_managed` | `raindown task create --file` | 现有托管合同 | 现有 | `POST /v1/tasks` | 否 | `task.create` |
+| `task_claim` | `raindown task claim <id>` | `id` | `{ task, claim, claimed }` | `POST /v1/tasks/:id/claim` | 否 | `delivery.claim` |
+| `raindown_report` | `raindown report --file result.json`（文件含 `id`、`claim_id`、`status`、`summary`、`fields` 等全部输入） | 两套字段的并集 | 托管 `{ seq, attempt }`；交付 `{ seq, submission? }` | `POST /v1/tasks/:id/report` | 否 | — |
+| `task_accept` | `raindown task accept <id> --submission-id <sid>` | `id`、`submission_id`、`note?` | `{ task, submission }` | `POST /v1/tasks/:id/accept` | 是 | `delivery.decide` |
+| `task_return` | `raindown task return <id> <reason> --submission-id <sid>` | `id`、`reason`、`submission_id` | `{ task, submission }` | `POST /v1/tasks/:id/return` | 是 | `delivery.decide` |
+| `task_show` | 已有 | 已有 | 加 `delivery: { deliverable, claims[], submissions[] } \| null` | 已有 | 否 | — |
+| `task_list` | 已有 | 加 `kind?` | 列表项已有 `stage` | 已有 | 否 | — |
 
-- `task_create_delivery`、`task_claim` 是给 agent 的能力（PRD §6.1），所以生成 MCP 工具；本变更中枢只接受 `user` 调用它们，判断放在交付服务的 `actorPolicy` 一处（返回 `user_only`），`add-role-claims` 替换这一处即可。
-- 新错误码（写进 `packages/core/src/ledger/protocol.ts` 的错误表，均为 `failure` 类，退出码 1）：`unknown_deliverable`(404)、`invalid_deliverable`(422)、`owner_not_allowed`(403)、`wrong_task_kind`(409)、`not_claimable`(409)、`already_claimed`(409)、`not_claimant`(403)、`submission_rejected`(422)、`submission_conflict`(409)、`report_status_unsupported`(422)、`not_verifying`(409)、`stale_submission`(409)。
-- 命令行的人类可读输出：`task show` 对交付任务显示约定（名字、版本、字段、检查、观察期"本版本不生效"）、领取记录、每份结果单（字段、检查结果、谁交谁签、"本人确认"）；`report ready` 被拒时逐行列出缺什么。
+- `task_create`（交付）、`task_claim` 是给 agent 的能力，生成 MCP 工具；本期中枢只接受 `user`（集中在交付服务的 `actorPolicy`）。它们没有本地绑定改写（绑定会话照旧由中枢裁决）。
+- **策略识别**（`core/policy/actions.ts`）：命令前缀 `raindown task new` → `delivery.create`、`raindown task claim` → `delivery.claim`、`raindown task accept` / `return` → `delivery.decide`；`raindown task create` 仍为 `task.create`。工具映射（`RAINDOWN_TOOL_ACTIONS`）：`task_create` → `delivery.create`、`task_create_managed` → `task.create`、`task_claim` → `delivery.claim`、`task_accept` / `task_return` → `delivery.decide`；三个新动作随之进入 `GUARDED_ACTIONS`。旧名规则 `tool:mcp__flow__task_create` 按现有归一规则指向新的 `task_create`（交付），只会更严，不会放宽托管创建：`task_create_managed` 仍是受保护的 MCP 工具，并识别为受保护的 `task.create`。人工验收仍由本人身份硬性限制，策略识别和隐藏工具都不能替代它。
+- **创建防重**（两个入口相同）：先核权限（交付入口先走与托管入口相同的上游检查——reply 唤醒返回 `reply_only_wake`、唤醒绑定的项目不符返回 `workspace_mismatch`——再由 `actorPolicy` 返回 `user_only`）；查到同一幂等键的已有任务时，核可见范围、项目与种类——同种、同项目 → 返回原任务（不重读约定文件，所以约定被删后重试仍成功）；跨种类或跨项目 → `idempotency_conflict`（409），不返回原任务。保留前缀（`supervisor:`、`task-proposal:`、`merge:`）不能用于交付任务。新建时核实项目存在（`unknown_workspace`）、父任务存在且同项目（`parent_not_found`、`workspace_mismatch`）、固化授权依据；异步读完约定后同步复查键和父任务再写。
+- **命令行错误输出**：失败时 `human` 不运行，所以 `submission_rejected` 的错误 `message` 本身逐行列出"字段名：问题"；`--json` 保留结构化的 `details.problems`。`report` 的说明文字改为"向中枢上报托管任务的进展，或交付任务的结果单、提问、卡住与失败"。
+- **新错误码**（登记进 `core/ledger/protocol.ts` 的错误表，均为 `failure`，退出码 1）：`unknown_deliverable`(404)、`invalid_deliverable`(422)、`owner_not_allowed`(403)、`wrong_task_kind`(409)、`not_claimable`(409)、`already_claimed`(409)、`claim_not_found`(404)、`not_claimant`(403)、`claim_inactive`(409)、`submission_rejected`(422)、`submission_conflict`(409)、`report_status_unsupported`(422)、`not_verifying`(409)、`stale_submission`(409)、`idempotency_conflict`(409)、`ledger_incompatible`(500)。缺少必填参数（如退回原因、提交编号）是用法错误，退出码 2。
+- **使用说明**：新增 `docs/delivery-tasks.md`，写给不懂技术的人：怎么建、领、交、签，默认约定在哪、怎么改、改了影响哪些任务，哪些操作 agent 现在做不了，观察期本版本不生效。
 
 ### D14 网页
 
-都在 `/ui` 之下，沿用现有会话、Host 白名单、安全头；所有 `POST` 要求同源 Origin 与有效会话，身份固定为 `user`、渠道 `web`。用普通 HTML 表单提交（不需要脚本），成功后 303 跳回任务页；失败时 422 重新渲染同一页，保留已填内容，问题显示在对应字段旁边。
+都在 `/ui` 之下。**每个路由自己**检查会话；每个 `POST` 先检查同源 Origin 与会话，通过后才读表单。身份固定为 `user`、渠道 `web`。用普通 HTML 表单（不需要脚本），成功 303 跳回任务页；失败 422 重渲染同一页，保留已填内容，问题标在对应字段旁。表单里结果单字段一律用 `field.<name>` 命名，控制字段用 `_summary`、`_key`、`_claim`、`_submission`、`_reason`，两者不会冲突。表单请求体上限与接口相同（128 KiB）。
 
 | 路径 | 内容 |
 |---|---|
-| `GET /ui/board?workspace=` | 四列：等你、待领、进行中、完成（完成只显示最近 50 张）；卡片：目标、项目、种类、阶段、谁在做、更新时间 |
-| `GET /ui/tasks/new` | 新建交付任务：项目（下拉）、目标、交付约定（下拉，显示标题与版本，只列合法的）、上下文引用（一行一条）、父任务 |
-| `POST /ui/tasks` | 建任务 |
-| `GET /ui/tasks/:id` | 任务页：合同、约定副本、领取记录、结果单与检查结果、谁领谁交谁签（"本人确认"）、可用的动作；托管任务只读显示合同、状态、派工 |
+| `GET /ui/board?workspace=` | 四列：等你、待领、进行中、完成（D11 的取数规则）；卡片：目标、项目、种类、阶段、谁在做、更新时间 |
+| `GET /ui/tasks/new` | 项目（下拉）、目标、交付约定（只列合法的，显示标题与版本）、上下文引用（一行一条）、父任务 |
+| `POST /ui/tasks` | 建交付任务 |
+| `GET /ui/tasks/:id` | 合同、约定副本（观察期旁注明"本版本不生效"）、领取记录、结果单与检查结果、谁领谁交谁签（"本人确认"）、当前可用的动作；托管任务只读显示合同、状态、派工 |
 | `POST /ui/tasks/:id/claim` | 领取 |
-| `POST /ui/tasks/:id/submit` | 交结果。表单按约定副本生成：短文本→文本框（带长度上限），选项→单选，数值→数字框，证据→多行文本框（一行一条）。表单带一个渲染时生成的 `idempotency_key`，重复点提交拿到同一份回执 |
+| `POST /ui/tasks/:id/submit` | 交结果；按副本生成：短文本→文本框（带长度上限），选项→单选，数值→数字框，证据→多行文本框（一行一条）；隐藏 `_claim` 与每次渲染新生成的 `_key` |
 | `POST /ui/tasks/:id/reply` | 回答提问或卡住 |
-| `POST /ui/tasks/:id/accept`、`/return` | 签收、退回（退回原因必填）；表单带 `submission_id` |
+| `POST /ui/tasks/:id/accept`、`/return` | 签收、退回（原因必填）；隐藏 `_submission` |
 | `POST /ui/tasks/:id/cancel` | 取消 |
 
-页头加两个链接：看板、需要我的（现有 `/ui`）。样式只在 `app.css` 里加分列布局所需的类，不改现有页面的样子；不写内联脚本和样式；动态文字一律走 JSX 转义并先 `redactSecrets`。
+页头加"看板""需要我的"（现有 `/ui`）。只在 `app.css` 加分列布局的类；不写内联脚本和样式；动态文字走 JSX 转义并先 `redactSecrets`。
+
+### D15 留给下个变更（`add-role-claims`）的边界
+
+- D4 的独立历史、唯一有效领取、编号、凭据、截止时间够用。换手要在同一事务内结束旧领取、决定旧待验收单的去向、重排或建新领取，不能在 `running` 时单独结束旧领取。超时按请求时刻判定，重放只用事件里记下的决定，不读当前时钟。代交时分别记录"谁处理"与"用了谁的凭据"，不把共同负责人当成同一提交人。
+- "只给 user"集中在 `actorPolicy`、`claimPolicy` 两处，但下个变更**不只是替换这两处**：MCP 对非派工会话隐藏 `raindown_report`、派工会话的名单没有 `task_list`、`task_claim`，角色会话要有自己的工具集合；列表、详情、历史事件与事件流都要按角色过滤，否则能绕开回执保护看到提交键和决定。本期对外响应已不含原始凭据和提交键。
 
 ## Risks / Trade-offs
 
-- **合同拆分的改动面大**（约 30 个文件、70 个测试文件里的合同字面量）→ 放在第一节一次做完，只做类型收窄和补 `kind`，用现有测试全过来证明行为不变。主管相关文件因此会出现在 diff 里，但只有取任务方式的机械替换。
-- **本人交、本人签总是"本人确认"** → 如实显示；独立验收要等下个变更有了角色。
-- **证据引用不去核实** → 本变更只记线索；取证属于后面的检查器。
-- **旧账本打不开** → 使用者已确认不需要兼容；演示环境可 `reset` 重建。
-- **观察期字段存在但不生效** → 页面和命令行在该字段旁写明"本版本不生效"。
+- **改名与合同拆分的改动面大**（31 个源码文件、18 个测试文件命中合同字段，15 个源码文件、15 个测试文件命中 `task_create`）→ 拆成第 0 节与 1A → 1B → 1C 顺序合并，每步四项检查全过、现有测试不删。
+- **本人交、本人签总是"本人确认"** → 如实显示；独立验收等下个变更有了角色。
+- **证据引用不去核实** → 本期只记线索；取证属于后面的检查器。
+- **旧账本打不开** → 使用者已确认不需要兼容；明确报错、不动数据。
+- **观察期字段存在但不生效** → 页面、命令行、使用说明都写明。
