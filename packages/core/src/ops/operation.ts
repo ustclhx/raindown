@@ -46,6 +46,17 @@ export interface Operation<I = Record<string, unknown>, O = unknown> {
    * 若为字符串则把剩余参数以空格连接（便于 `raindown capture 一句话不用加引号`）。
    */
   positional?: readonly string[]
+  /**
+   * 输入没通过校验时，按原始输入补一句怎么改（例如旧的托管载荷发给 `task_create` 时提示改用新名字）。
+   * 两个入口都在解析错误处调用，不放在 `run` 里。
+   */
+  inputHint?(raw: unknown): string | undefined
+  /**
+   * 本地校验失败时不回显输入里的键（交付相关操作，add-delivery-tasks D10）：说明与详情都按
+   * core 的 `invalidArgumentsFailure` 处理（与中枢交付服务同一份逻辑），未知键只报个数并附可填字段名，
+   * 结果单 `fields` 下使用者自定的字段名写成"第 N 个字段"，不把原始 issues 放进详情。
+   */
+  opaqueInput?: true
   /** CLI 可从 --file 读取完整 JSON 输入；不改变 MCP 输入合同。 */
   fileInput?: boolean
   /**
@@ -83,7 +94,7 @@ export function requireUser(ctx: Pick<OpContext, 'actor' | 'via'>): Result<void>
   return fail(
     'failure',
     'user_only',
-    `这个操作只能由使用者本人在命令行执行，当前为 ${ctx.actor}（${ctx.via}）`,
+    `这个操作只能由使用者本人执行，当前为 ${ctx.actor}（${ctx.via}）`,
     { actor: ctx.actor, via: ctx.via },
   )
 }
