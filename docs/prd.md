@@ -220,7 +220,7 @@ MCP 只管 agent 来了之后怎么干活，管不了它什么时候来。每个
 
 | 步 | 变更 | 做到什么 |
 |---|---|---|
-| 0 | `add-local-demo` | 一条命令起一套独立的演示环境；三种本机工具的接入方式摸底 |
+| 0 | `add-local-demo`（已完成） | 一条命令起一套独立的演示环境（用法见 `docs/demo.md`）；三种本机工具的接入方式摸底（记录见 `docs/agent-access.md`） |
 | 1 | `add-delivery-tasks` | 不开模型也不开节点，在网页上建任务、领、交、退回、签收 |
 | 2 | `add-role-claims` | 两类角色各有凭据；六个工具；试单；领取超时和换手。Claude Code、Codex、Antigravity 各自接入并能互相接手 |
 | 3 | `add-bot-access` | MCP 网络入口；通知叫醒。Grok bot、Orca bot 这类按通用方式接入 |
