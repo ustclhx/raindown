@@ -10,6 +10,7 @@ import { defineOperation } from './operation.ts'
  */
 export const raindownReportOp = defineOperation({
   name: 'raindown_report',
+  opaqueInput: true,
   cli: 'report',
   summary: '向中枢上报托管任务的进展，或交付任务的结果单、提问、卡住与失败',
   input: raindownReportInput,

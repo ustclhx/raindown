@@ -32,6 +32,10 @@ import {
 import { callJson, connect, initTempHome } from '../../mcp/test/helpers.ts'
 import { commands } from '../src/commands/index.ts'
 import { runCli } from '../src/run.ts'
+import { useIsolatedEnv } from './isolated-env.ts'
+
+// 清空并还原派工环境（身份、中枢地址、令牌），测试只用临时数据目录和临时中枢。
+useIsolatedEnv()
 
 const contract = {
   goal: '验证任务操作',

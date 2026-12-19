@@ -8,6 +8,10 @@ import { writeEntry } from '../../core/test/helpers.ts'
 import { callJson, connect, initTempHome } from '../../mcp/test/helpers.ts'
 import { commands } from '../src/commands/index.ts'
 import { runCli } from '../src/run.ts'
+import { useIsolatedEnv } from './isolated-env.ts'
+
+// 清空并还原派工环境（身份、中枢地址、令牌），测试只用临时数据目录和临时中枢。
+useIsolatedEnv()
 
 /**
  * CLI ≡ MCP 一致性（knowledge-access "两种接口等价"、tasks 5.1）：对 `operations` 中的**每一个**操作，

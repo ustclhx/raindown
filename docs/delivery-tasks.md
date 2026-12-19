@@ -5,20 +5,25 @@
 - **交付任务**：你写清要做成什么，有人领取，做完交一份**结果单**（说清产出在哪、附上能核对的线索），再由你**签收**或**退回**。
 - **托管任务**：交给某个角色，由机器自动执行（`raindown task create --file`）。本文不讲托管任务。
 
-现阶段建任务、领取、交结果单、签收都只能由你本人在命令行操作，agent 还做不了（见文末）。
+现阶段建任务、领取、交结果单、签收都只能由你本人来做，命令行和网页都可以；agent 还做不了（见文末）。下面用命令行举例。
 
 ## 一张交付任务怎么走完
+
+### 0. 开始之前
+
+- 先确认中枢已经在运行：`raindown daemon status`（还没装的话用 `raindown daemon install`，或者在另一个终端里 `raindown hub start`）。
+- 用 `raindown ws list` 看有哪些项目。刚初始化的数据目录只有 `ws/global`，第一次试用就用它。
 
 ### 1. 建任务
 
 ```sh
-raindown task new 整理上周的用户反馈 --workspace ws/product-res
+raindown task new 整理上周的用户反馈 --workspace ws/global
 ```
 
 - 目标直接写在 `task new` 后面，不用加引号。
-- `--workspace` 是这件事属于哪个项目。
+- `--workspace` 是这件事属于哪个项目（`raindown ws list` 里列出的名字）。
 - 不写 `--deliverable` 时用默认约定 `general`（下面讲约定是什么）。要用别的约定：`--deliverable <名字>`。
-- 想防止网络断开后重复建：加 `--idempotency-key <任意一段字>`，同一段字再建一次，返回的是原来那张任务。
+- 想防止网络断开后重复建：加 `--idempotency-key <任意一段字>`。同一段字在**同一个项目里再建交付任务**，返回的是原来那张任务；拿它去建别的项目的任务或托管任务，会被拒绝。
 
 建好后任务处于"待领"。
 
@@ -55,12 +60,13 @@ raindown report --file result.json
 
 - `summary` 是一句话结论；`fields` 里填约定要求的项目。默认约定要填"产出在哪"（`output`），"证据线索"（`evidence`）可选，一行一条：网址、`commit:<提交编号>` 或 `path:<相对路径>`。
 - 有问题时，结果单不会入账，命令会把问题**逐行列出来**（"字段名：问题"），一次列全。改好后直接再交。
+- 命令行会先检查文件格式（例如字段值写成了对象、多写了不认识的项目）。格式不对时退出码是 2，这时还没交到中枢，也不会去核对领取编号是否有效；格式改对后才会核对领取。
 - 同一份结果单因为网络原因交了两次，第二次会告诉你"之前已经交过"，不会重复入账。
 - 交上去之后任务进入"等你验收"，命令会给出这份结果单的**提交编号**（`s-` 开头）。
 
 做的过程中遇到拿不准的事，也用 `raindown report --file` 上报：
 
-- 提问（`"status": "question"`）：写上 `question`、两个以上的选项 `options`（每个有 `label` 和 `description`）和推荐项 `recommended`。任务进入"等回答"，问题会出现在收件箱。
+- 提问（`"status": "question"`）：写上 `question`、2 到 8 个选项 `options`（每个有 `label` 和 `description`，`label` 不能重复）和推荐项 `recommended`（填其中一个选项的 `label`）。任务进入"等回答"，问题会出现在收件箱。
 - 卡住（`"status": "blocked"`）：写上缺什么（`missing`）和试过什么（`tried`）。
 - 做不了（`"status": "failed"`）：写上原因（`reason`）。任务结束为失败。
 
@@ -108,7 +114,7 @@ raindown task retry <任务编号>
 
 重试后任务回到"待领"，需要重新领取，领取编号会换新；旧编号交上来的东西一律不收。
 
-不想做了可以随时取消：`raindown task cancel <任务编号>`。等验收的结果单会随之作废。
+还没结束的任务（没有签收、失败或取消）可以取消：`raindown task cancel <任务编号>`。等验收的结果单会随之作废。已经结束的任务不能取消。
 
 ## 查看任务
 
@@ -138,4 +144,5 @@ raindown task list --stage waiting-human   # 等你处理的（验收、回答�
 - agent 能看到"建交付任务"（`task_create`）和"领取"（`task_claim`）这两个工具，但现阶段调用会被拒绝（只有你本人能建和领），不会留下任何记录。
 - "签收"（`task_accept`）和"退回"（`task_return`）只给你本人用，agent 根本看不到这两个工具。回复任务、取消订阅、接受或驳回知识提案、转移资源也一样。
 - agent 也不能取消或重试交付任务。
+- 正在执行托管任务的 agent（派工会话）连"建交付任务"和"领取"这两个工具都看不到。
 - 以前给 agent 用的"建托管任务"工具已经改名为 `task_create_managed`。agent 如果还按旧方式（带角色、执行器）调 `task_create`，会收到提示让它改用新名字。

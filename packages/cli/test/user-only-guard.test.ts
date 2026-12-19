@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { join, relative } from 'node:path'
@@ -15,6 +15,7 @@ import {
 import { callJson, connect, initTempHome } from '../../mcp/test/helpers.ts'
 import { commands } from '../src/commands/index.ts'
 import { runCli } from '../src/run.ts'
+import { useIsolatedEnv } from './isolated-env.ts'
 
 /**
  * "只给使用者本人"的守卫（add-delivery-tasks D12，tasks 5A.4）。不靠两张人工名单互相核对：
@@ -81,25 +82,8 @@ interface Recorded {
 }
 
 const cleanups: (() => void | Promise<void>)[] = []
-/**
- * 测试期间清空的环境变量：数据目录，以及会把请求改发到别处或换掉身份的派工环境
- * （身份、中枢地址、各种令牌），新旧两套前缀都清，结束后逐项还原。
- */
-const ISOLATED_ENV = ['RAINDOWN', 'FLOW'].flatMap((prefix) =>
-  ['HOME', 'ACTOR', 'HUB_URL', 'LEASE_TOKEN_FILE', 'HUB_TOKEN_FILE', 'HUB_TOKEN'].map(
-    (name) => `${prefix}_${name}`,
-  ),
-)
-let savedEnv: Record<string, string | undefined> = {}
-beforeEach(() => {
-  savedEnv = Object.fromEntries(ISOLATED_ENV.map((name) => [name, process.env[name]]))
-  for (const name of ISOLATED_ENV) delete process.env[name]
-})
+useIsolatedEnv({ home: true })
 afterEach(async () => {
-  for (const [name, value] of Object.entries(savedEnv)) {
-    if (value === undefined) delete process.env[name]
-    else process.env[name] = value
-  }
   for (const c of cleanups.splice(0).reverse()) await c()
 })
 

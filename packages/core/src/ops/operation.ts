@@ -51,6 +51,12 @@ export interface Operation<I = Record<string, unknown>, O = unknown> {
    * 两个入口都在解析错误处调用，不放在 `run` 里。
    */
   inputHint?(raw: unknown): string | undefined
+  /**
+   * 本地校验失败时不回显输入里的键（交付相关操作，add-delivery-tasks D10）：说明与详情都按
+   * core 的 `invalidArgumentsFailure` 处理（与中枢交付服务同一份逻辑），未知键只报个数并附可填字段名，
+   * 结果单 `fields` 下使用者自定的字段名写成"第 N 个字段"，不把原始 issues 放进详情。
+   */
+  opaqueInput?: true
   /** CLI 可从 --file 读取完整 JSON 输入；不改变 MCP 输入合同。 */
   fileInput?: boolean
   /**

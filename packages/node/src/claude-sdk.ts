@@ -234,6 +234,18 @@ export function withRenamedDisallowed(disallowed: readonly string[]): string[] {
   return out
 }
 
+/**
+ * 角色允许项里改名前的工具名（D0）：旧名 `mcp__raindown__task_create` 指的是托管建任务，这个名字现在归交付任务。
+ * 旧允许项不能跟着套到新工具上，也不转给改名后的托管工具：精确旧名与带参数的同名规则（`旧名(...)`）一律去掉，
+ * 其余允许项原样保留。整套服务级的允许项（如 `mcp__raindown`）是使用者自己写的宽许可，不在这里处理。
+ */
+export function withoutFormerAllowed(allowed: readonly string[]): string[] {
+  const former = new Set(
+    Object.values(RENAMED_RAINDOWN_TOOLS).map((name) => `${RAINDOWN_MCP_TOOL_PREFIX}${name}`),
+  )
+  return allowed.filter((rule) => !former.has(rule.split('(', 1)[0]?.trim() ?? ''))
+}
+
 /** 只读角色能否使用该工具：白名单内置工具、结构化输出（已配置时）与自动放行的 Raindown MCP 工具。 */
 export function readRoleMayUse(
   toolName: string,
@@ -1624,8 +1636,10 @@ export function buildOptions(i: BuildOptionsInput): Options & { model: string } 
   const structured = i.outputFormat !== undefined
   // 有效类别为 read：allowedTools 只保留 readRoleMayUse 为真的条目（规则取括号前的工具名），
   // 写工具或 MCP 写操作不能借 allowedTools 跳过拦截。
+  // 所有角色类别都先去掉改名前的旧允许项（见 withoutFormerAllowed）。
+  const ownAllowed = withoutFormerAllowed(i.perms.allowedTools)
   const roleAllowed = readOnly
-    ? i.perms.allowedTools.filter((rule) =>
+    ? ownAllowed.filter((rule) =>
         readRoleMayUse(
           rule.split('(', 1)[0]?.trim() ?? '',
           structured,
@@ -1633,7 +1647,7 @@ export function buildOptions(i: BuildOptionsInput): Options & { model: string } 
           sup ? 'wake' : undefined,
         ),
       )
-    : i.perms.allowedTools
+    : ownAllowed
   // 只放行清单中的 raindown 工具（见 RAINDOWN_MCP_AUTO_ALLOWED），其余 raindown 工具走 canUseTool 审批。
   const allowedTools = [
     ...new Set([

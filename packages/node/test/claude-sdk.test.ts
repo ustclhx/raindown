@@ -2051,6 +2051,29 @@ describe('supervisor 会话绑定', () => {
     expect(both.options?.disallowedTools).toEqual([...disallowed, tool])
   })
 
+  test('角色文件里旧的 task_create 允许项不再生效：合法主管角色的免询问名单里没有交付建任务，也不转给托管新名', async () => {
+    const legacy = ['mcp__raindown__task_create', 'mcp__raindown__task_create(goal:*)']
+    const { options, decision } = await supervisorRun({
+      ...SUP_PERMS,
+      allowedTools: [...SUP_PERMS.allowedTools, ...legacy],
+    })
+    const allowed = options?.allowedTools ?? []
+    for (const rule of legacy) expect(allowed).not.toContain(rule)
+    expect(allowed.some((rule) => rule.split('(', 1)[0] === 'mcp__raindown__task_create')).toBe(
+      false,
+    )
+    expect(allowed).not.toContain('mcp__raindown__task_create_managed')
+    // 其他允许项与固定免审清单不变。
+    for (const rule of SUP_PERMS.allowedTools) expect(allowed).toContain(rule)
+    for (const n of SUPERVISOR_MCP_AUTO_ALLOWED) expect(allowed).toContain(`mcp__raindown__${n}`)
+    // 禁用名单与策略放行照旧：显式 task.create auto 仍放行托管建任务。
+    expect(options?.disallowedTools).toEqual(SUP_PERMS.disallowedTools)
+    expect(decision).toMatchObject({ behavior: 'allow' })
+    // 对照：默认主管同样没有交付建任务。
+    const plain = await supervisorRun(SUP_PERMS)
+    expect(plain.options?.allowedTools).not.toContain('mcp__raindown__task_create')
+  })
+
   test('没设禁用时：显式 supervisor task.create auto 仍放行 task_create_managed', async () => {
     const tool = managedCreateTool()
     const { options, decision } = await supervisorRun(SUP_PERMS)
@@ -2404,6 +2427,47 @@ describe('外层 seatbelt（worker-credential-isolation 4.4）', () => {
         { enforce: true, platform: 'darwin' },
       ),
     ).toBe(false)
+  })
+
+  test('buildOptions：写角色与只读角色的旧 task_create 允许项都被去掉，其余允许项和新名照常保留', () => {
+    const base = {
+      env: {},
+      role: reviewer(),
+      ctx: ctx(),
+      home: '/h',
+      raindownCommand: ['raindown'],
+      canUseTool: async () => ({ behavior: 'allow' as const, updatedInput: {} }),
+      abortController: new AbortController(),
+      stderr: () => {},
+      writtenFiles: new Set<string>(),
+    }
+    const perms = claudeSdkPermissions.parse({
+      allowedTools: [
+        'Read',
+        'Bash(git status:*)',
+        'mcp__raindown__task_create',
+        'mcp__raindown__task_create( goal:* )',
+        'mcp__raindown__task_create_managed',
+      ],
+      disallowedTools: ['mcp__raindown__task_create'],
+    })
+    const write = buildOptions({ ...base, perms, kind: 'write' })
+    expect(write.allowedTools).toEqual(
+      expect.arrayContaining(['Read', 'Bash(git status:*)', 'mcp__raindown__task_create_managed']),
+    )
+    expect(
+      write.allowedTools?.filter(
+        (rule) => rule.split('(', 1)[0]?.trim() === 'mcp__raindown__task_create',
+      ),
+    ).toEqual([])
+    // 旧名禁用照旧向托管新名补齐。
+    expect(write.disallowedTools).toEqual([
+      'mcp__raindown__task_create',
+      'mcp__raindown__task_create_managed',
+    ])
+    const read = buildOptions({ ...base, perms, kind: 'read' })
+    expect(read.allowedTools).toContain('Read')
+    expect(read.allowedTools).not.toContain('mcp__raindown__task_create')
   })
 
   test('buildOptions：给出前缀时才加 sandbox 与 spawnClaudeCodeProcess', () => {

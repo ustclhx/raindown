@@ -47,11 +47,15 @@ export function commandFromOperation(op: Operation<never, unknown>): Command<unk
         : `<${p}>`,
     ),
   ].join(' ')
+  // 能从文件读输入的操作：帮助里同时列出文件写法，并说明两种写法不能混用。
+  const fileUsage = op.fileInput
+    ? `\n或：raindown ${op.cli} --file <文件.json>（用文件时不能再写位置参数或字段选项）`
+    : ''
 
   return defineCommand({
     name: op.cli,
     summary: op.summary,
-    usage,
+    usage: `${usage}${fileUsage}`,
     options,
     run: async ({ args, options: values, actor }) => {
       let raw: Record<string, unknown> = {}

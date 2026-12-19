@@ -33,11 +33,19 @@ const client = (ctx: OpContext) => new HubClient(ctx)
 const head = (task: TaskView) =>
   `${task.id} — ${task.status}\n目标：${task.contract.goal}\n项目：${task.workspace}`
 
+/** 某个必填项没写或只有空白（只看是否存在，提示文字固定，不引用输入内容）。 */
+const missing = (raw: unknown, key: string): boolean => {
+  const value =
+    raw !== null && typeof raw === 'object' ? (raw as Record<string, unknown>)[key] : undefined
+  return value === undefined || (typeof value === 'string' && value.trim() === '')
+}
+
 /** 托管合同才有的字段：旧的托管载荷发给 `task_create` 时据此提示改用新名字。 */
 const MANAGED_ONLY_KEYS = ['role', 'executor'] as const
 
 export const taskCreateDeliveryOp = defineOperation({
   name: 'task_create',
+  opaqueInput: true,
   cli: 'task new',
   summary:
     '建一张交付任务：写清要做成什么，由人领取、交结果单、再由你签收；交给角色自动执行的任务另用 task_create_managed（命令行 task create）',
@@ -63,6 +71,7 @@ export const taskCreateDeliveryOp = defineOperation({
 
 export const taskClaimOp = defineOperation({
   name: 'task_claim',
+  opaqueInput: true,
   cli: 'task claim',
   summary: '领取一张待领的交付任务；领取后交结果单时要写上领取编号',
   input: z.strictObject({ id: taskId }),
@@ -78,11 +87,16 @@ export const taskClaimOp = defineOperation({
 
 export const taskAcceptOp = defineOperation({
   name: 'task_accept',
+  opaqueInput: true,
   cli: 'task accept',
-  summary: '签收交付任务的结果单（只限本人在命令行操作）；提交编号从 task show 里取',
+  summary: '签收交付任务的结果单（只限使用者本人，命令行和网页都可以）；提交编号从 task show 里取',
   input: acceptTaskRequest.extend({ id: taskId }),
   positional: ['id'],
   userOnly: true,
+  inputHint: (raw) =>
+    missing(raw, 'submission_id')
+      ? '签收要写提交编号：先运行 raindown task show <任务编号> 查看结果单的提交编号，再加 --submission-id <提交编号>'
+      : undefined,
   run: async (input: AcceptTaskRequest & { id: string }, ctx) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied
@@ -100,8 +114,10 @@ export const taskAcceptOp = defineOperation({
 
 export const taskReturnOp = defineOperation({
   name: 'task_return',
+  opaqueInput: true,
   cli: 'task return',
-  summary: '退回交付任务的结果单并写明原因（只限本人在命令行操作）；任务回到进行中，等补交',
+  summary:
+    '退回交付任务的结果单并写明原因（只限使用者本人，命令行和网页都可以）；任务回到进行中，等补交',
   input: z.strictObject({
     id: taskId,
     reason: z.string().trim().min(1).max(DECISION_TEXT_MAX).meta({ description: '退回原因' }),
@@ -109,6 +125,17 @@ export const taskReturnOp = defineOperation({
   }),
   positional: ['id', 'reason'],
   userOnly: true,
+  inputHint: (raw) =>
+    [
+      missing(raw, 'reason')
+        ? '退回要写原因：原因写在任务编号后面，例如 raindown task return <任务编号> 缺少截图 --submission-id <提交编号>'
+        : '',
+      missing(raw, 'submission_id')
+        ? '退回要写提交编号：先运行 raindown task show <任务编号> 查看结果单的提交编号，再加 --submission-id <提交编号>'
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n') || undefined,
   run: async (input: { id: string; reason: string; submission_id: string }, ctx) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied

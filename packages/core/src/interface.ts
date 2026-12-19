@@ -1,3 +1,4 @@
+import { invalidArgumentsFailure, userFieldSegment } from './ledger/issues.ts'
 import { applyBinding } from './ops/binding.ts'
 import type { OpContext, Operation } from './ops/operation.ts'
 import { fail, type Result } from './result.ts'
@@ -24,11 +25,20 @@ export function toJsonDocument(result: Result<unknown>): JsonDocument {
 
 /** 用操作的 zod schema 校验原始输入；不通过时返回用法错误 `invalid_arguments`。 */
 export function parseOperationInput<I>(
-  op: Pick<Operation<I, unknown>, 'input' | 'inputHint'>,
+  op: Pick<Operation<I, unknown>, 'input' | 'inputHint' | 'opaqueInput'>,
   raw: unknown,
 ): Result<I> {
   const parsed = op.input.safeParse(raw)
   if (parsed.success) return { ok: true, data: parsed.data as I }
+  if (op.opaqueInput) {
+    const failed = invalidArgumentsFailure('参数', parsed.error.issues, raw, {
+      allowed: Object.keys(op.input.shape),
+      segment: userFieldSegment,
+    })
+    const hint = op.inputHint?.(raw)
+    if (failed.ok || !hint) return failed
+    return { ...failed, error: { ...failed.error, message: `${failed.error.message}\n${hint}` } }
+  }
   const detail = parsed.error.issues
     .map((i) => `${i.path.join('.') || '(input)'}: ${i.message}`)
     .join('；')
