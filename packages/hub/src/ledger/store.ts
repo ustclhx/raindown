@@ -770,8 +770,9 @@ function taskListWhere(filter: TaskListFilter): { clause: string; params: SqlVal
     // 与 core 的 canSeeTask 同一规则（守卫测试逐条核对两边一致）。
     where.push(
       `t.kind = 'delivery' AND t.workspace IN (SELECT value FROM json_each(?))
-       AND (t.trial_run IS NULL OR (t.trial_part = 'main' AND t.assignee = ?
-            AND t.status NOT IN (${TERMINAL_STATUSES.map(() => '?').join(', ')})))`,
+       AND ((t.trial_run IS NULL AND t.trial_part IS NULL)
+         OR (t.trial_run IS NOT NULL AND t.trial_part = 'main' AND t.assignee = ?
+             AND t.status NOT IN (${TERMINAL_STATUSES.map(() => '?').join(', ')})))`,
     )
     params.push(JSON.stringify(filter.role.workspaces), filter.role.id, ...TERMINAL_STATUSES)
   }

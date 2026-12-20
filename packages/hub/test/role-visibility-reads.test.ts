@@ -319,7 +319,7 @@ describe('看不到 = 不存在：同一个编号在两套数据里各请求一�
     })
   }
 
-  test('看得到的任务：领取、上报照常走到交付服务（本节仍只给本人，第 5 节接上），路由里不再读一次任务', async () => {
+  test('可见任务领取进入交付服务、上报在本人检查处拒绝，两条路由均不重复取任务', async () => {
     const w = await world()
     createDelivery(w.store, ID)
     const claim = await w.call(`/v1/tasks/${ID}/claim`, { body: '{}' })
@@ -351,6 +351,44 @@ describe('看不到 = 不存在：同一个编号在两套数据里各请求一�
       const r = await w.call(`/v1/tasks/${ID}?${q}`)
       expect([q, r.status, r.calls]).toEqual([q, 400, ['roleTaskLookup']])
     }
+  })
+
+  test('诱饵的判定信息带同轮主任务的有效领取、凭据编号与已有观察（一次查询取出）', async () => {
+    const w = await world()
+    must(w.store.appendMany(trialPair('t_main', ID), { actor: 'user', actors: ['user', 'user'] }))
+    must(
+      w.store.append(
+        {
+          type: 'task.claimed',
+          task_id: 't_main',
+          workspace: 'ws/demo',
+          payload: {
+            claim_id: claimIdOf(1),
+            claimant: `role:${ROLE}`,
+            credential: { id: CRED, role_id: ROLE, kind: 'automated', delegate: false },
+            due_at: null,
+          },
+        } as EventInput,
+        { actor: `role:${ROLE}` },
+      ),
+    )
+    must(
+      w.store.append(
+        {
+          type: 'task.trial_observed',
+          task_id: 't_main',
+          workspace: 'ws/demo',
+          payload: { run_id: RUN, step: 'read_allowed', claim_id: claimIdOf(1) },
+        } as EventInput,
+        { actor: 'hub' },
+      ),
+    )
+    expect(w.store.roleTaskLookup(ID)?.decoy).toEqual({
+      main_task_id: 't_main',
+      main_claim_id: claimIdOf(1),
+      main_credential_id: CRED,
+      observed: ['read_allowed'],
+    })
   })
 
   test('判定信息只有判定字段：不含合同、约定、领取与结果', async () => {
@@ -1046,6 +1084,26 @@ describe('本机客户端解码角色读到的响应（HubClient.listRoleTasks /
     const events = joinHistory(items)
     expect(events.map((e) => e.seq)).toEqual([1, 2, 3])
     expect(JSON.stringify(events[0])).toContain(LONG_GOAL)
+    // 缺省说明请求收到合同响应：按请求的读法解码，不改用联合模式，得 invalid_hub_response。
+    const contractText = await (
+      await w.app.request(`/v1/tasks/${ID}?section=contract`, {
+        headers: { Authorization: `Bearer ${roleSecret(2)}` },
+      })
+    ).text()
+    const swappedHome = mkdtempSync(join(tmpdir(), 'raindown-role-client-'))
+    cleanups.push(() => rmSync(swappedHome, { recursive: true, force: true }))
+    const swapped = new HubClient({
+      home: swappedHome,
+      actor: `role:${ROLE}`,
+      token: roleSecret(2),
+      fetch: async () =>
+        new Response(contractText, {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    })
+    const mismatched = await swapped.showRoleTask(ID)
+    expect(mismatched.ok ? null : mismatched.error.code).toBe('invalid_hub_response')
     // 普通详情入口仍按普通详情模式解码，不按响应内容改用角色模式。
     const viaShow = await w.client.showTask(ID)
     expect(viaShow.ok ? null : viaShow.error.code).toBe('invalid_hub_response')
