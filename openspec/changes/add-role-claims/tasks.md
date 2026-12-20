@@ -275,10 +275,10 @@
 
 目标：已有操作只转发已定型的参数、显示和提示，第 8 节的会话直接用；角色分支、解码与按身份限 `section` 已由 4、5 完成（会话一侧在 8），身份判断仍归 4、5、8，本节不做身份判定，所以标易。对应 Scenario：role-session"角色会话的工具"中各工具的返回形状；worker-report"到期后上报"的提示部分；task-handoff 的命令行显示与提交。
 
-- [ ] 9A.1 `task_create` 输入加 `assignee?`；`task_list` 加 `trial?`（本人用）与 `mine?`（角色用）；`task_show` 的 `section` 对角色只认 `history`、`contract`；`task_claim` 对角色返回 `{ claim, claimed, brief }`。
-- [ ] 9A.2 `ops/report.ts`：`claim_inactive` 只有结束原因是失败或取消时才追加"重新领取再交"，换手或到期只给"请停手"；结束的试单对角色返回 `not_found`，不附结束原因和重领提示。
-- [ ] 9A.3 命令行人读输出写中文，`--json` 原样；`task show` 显示最近一次领取编号（给 `--seen-claim` 用）、等验收时的待验收结果单编号（给 `--seen-submission` 用）和需要停手确认时的提示；`task list --trial` 只列试单。
-- [ ] 9A.4 `core/src/ops/index.ts` 里"agent 还做不了"的说明改为现在的能力（本节独占）。
+- [x] 9A.1 已有操作转发 task_create 的 assignee、task_list 的 trial 与 mine、task_show 的 section 及 until_seq、seq、part。未填写的分页参数不发送。各身份可用的读法由中枢判定，角色返回见 8.4a。
+- [x] 9A.2 `ops/report.ts`：`claim_inactive` 只有结束原因是失败或取消时才追加"重新领取再交"，换手或到期只给"请停手"；结束的试单对角色返回 `not_found`，不附结束原因和重领提示。
+- [x] 9A.3 命令行人读输出写中文，`--json` 原样；`task show` 显示最近一次领取编号（给 `--seen-claim` 用）、等验收时的待验收结果单编号（给 `--seen-submission` 用）和需要停手确认时的提示；`task list --trial` 只列试单。
+- [x] 9A.4 `core/src/ops/index.ts` 里"agent 还做不了"的说明改为现在的能力（本节独占）。
 
 **完成标准**
 - 每项一条测试；`cli/test/tasks-hub.test.ts` 与 `delivery-cli.test.ts` 覆盖新参数；"`task show` 读出最近领取编号 → 用它 `task handoff` 成功"一条。
@@ -294,6 +294,7 @@
 - [ ] 8.2 `ops/operation.ts` 绑定类型加 `{ kind: 'role', role }`；`mcp/src/server.ts` 在普通身份校验与派工核定之前分出角色会话；启动时取一次 `session-binding` 决定是否列 `task_create`，取不到只列六个。
 - [ ] 8.3 `HubClient` 角色模式（D7）：放在显式令牌、派工地址和配置解析之前；直接读 `process.env.RAINDOWN_HUB_TOKEN_FILE`，每次调用现读；内容不以 `fhr_` 开头、缺变量、缺文件、空文件、读不出都本地 `credential_missing`；中枢地址只取 `config/hub.yaml`；每个请求只带 `X-Raindown-Expect-Role`、不带 `X-Raindown-Actor`；缺凭据先于离线。`ops/{tasks,delivery,report,search}.ts` 每处新建 `HubClient` 都传会话上下文。
 - [ ] 8.4 工具：只列 `ROLE_SESSION_TOOLS`（写在 `ops/binding.ts`）；名单外按名调用 `unknown_tool`；`kb_search`、`kb_get` 经中枢、不回退本地；`raindown_report`、`task_show` 的说明是代码常量。
+- [ ] 8.4a 由角色会话绑定选择 createRoleDeliveryTask、claimRoleTask、listRoleTasks、showRoleTask。用真实标准输入输出会话验建任务与重试，首领、重复领取返回 { claim, claimed, brief } 且只写一次，brief 为空时原样返回 brief_error，空与非空列表保留分页，未指定限额默认 20。详情默认读任务说明，另读 contract 与 history，以 historyCursorQuery 连读两页还原原文，其他读法保留中枢错误。普通会话结果不变。
 
 **完成标准**
 - 每个 Scenario 一条测试，用真 stdio 子进程跑。

@@ -22,8 +22,11 @@ export const raindownReportOp = defineOperation({
     if (!task)
       return fail('failure', 'forbidden', '上报需要写明任务编号（id），或绑定当前派工的任务')
     const sent = await new HubClient(ctx).request('tasks-report', report, task)
-    // 领取已失效时，问题出在领取编号上，不在结果单内容：告诉人重新领取，而不是去改内容。
+    // 领取已失效时，问题出在领取编号上，不在结果单内容。只有任务失败或被取消（可能已重试、回到待领）
+    // 才提示重新领取；换手、到期或其他原因只有中枢那句"请停手"，不鼓励再领（add-role-claims D17）。
     if (!sent.ok && sent.error.code === 'claim_inactive') {
+      const reason = (sent.error.details as { reason?: unknown } | undefined)?.reason
+      if (reason !== 'failed' && reason !== 'cancelled') return sent
       return fail(
         'failure',
         'claim_inactive',
