@@ -308,7 +308,8 @@ export interface TaskService {
    * 角色读一张**已判为可见**的任务（D6、D8）：不带 section 是任务说明，`history` 是净化后的历史分页，
    * `contract` 是目标、上下文与约定副本。调用方先按编号判可见，看不到与不存在走同一个出口。
    */
-  roleShowTask(principal: Principal, task: TaskView, query: unknown): Result<RoleTaskShowData>
+  /** 调用方已判定这张任务看得到（D6）；这里先校验查询参数，再读一次完整任务。 */
+  roleShowTask(principal: Principal, id: string, query: unknown): Result<RoleTaskShowData>
   getTask(id: string): Result<ShowTaskData>
   getTask(id: string, query: ShowTaskQuery, opts?: GetTaskOptions): Result<TaskShowResponse>
   cancelTask(id: string, opts: CancelTaskOptions): Result<CancelTaskData>
@@ -1252,7 +1253,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       })
     },
 
-    roleShowTask(principal, task, query) {
+    roleShowTask(principal, id, query) {
       const raw = (query ?? {}) as Record<string, unknown>
       const parsed = showTaskQuery.safeParse(raw)
       if (!parsed.success) return invalidArguments('查询参数', parsed.error.issues, raw)
@@ -1271,6 +1272,19 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           '角色读历史用 until_seq、seq、part 翻页，不用 offset、limit',
         )
       }
+      // 游标只属于 history：其他读法带了任何一项都报错，不悄悄忽略（D8）。
+      if (section !== 'history' && ['until_seq', 'seq', 'part'].some((k) => k in raw)) {
+        return fail(
+          'usage',
+          'invalid_arguments',
+          'until_seq、seq、part 只用于 section=history 的翻页',
+        )
+      }
+      const cursor = historyCursorFromQuery(parsed.data)
+      if (!cursor.ok) return cursor
+      // 判为看得到之后才读完整任务，只读一次；合同不读历史。
+      const task = ledger.getTask(id)
+      if (!task) return notFound(id)
       if (section === 'contract') return ok(roleContractOf(task))
       // 只取这一张任务的事件，去掉提交键与摘要、遮蔽疑似密钥后再交给净化（D6、D8）。
       const all = ledger.taskEvents(task.id)
@@ -1280,11 +1294,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           false,
         ),
       )
-      if (section === 'history') {
-        const cursor = historyCursorFromQuery(parsed.data)
-        if (!cursor.ok) return cursor
-        return briefHistoryPage(events, cursor.data)
-      }
+      if (section === 'history') return briefHistoryPage(events, cursor.data)
       const stage = isTerminalStatus(task.status) ? null : stageFromEvents(task, all)
       return taskBrief({ ...task, stage }, events, principal)
     },

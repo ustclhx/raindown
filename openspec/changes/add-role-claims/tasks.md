@@ -175,14 +175,14 @@
 | `session-binding` | 200 | 200 | 200 | 403 `scope_denied` | 403 `remote_not_allowed` | 200 唤醒绑定 | 200 派工绑定 | 200 角色绑定 | 401 |
 | `tasks-list` | 200 全部（缺省不含试单） | 200 | 200 | 403 `scope_denied` | 403 `remote_not_allowed` | 200 **只含所属项目** | 403 `forbidden` | 200 只含可见的交付任务，精简项 | 401 |
 | `tasks-show` | 200 完整 | 200 **去提交键** | 200 **去提交键** | 租约内 200 **去提交键**，其余 403 `scope_denied` | 403 `remote_not_allowed` | 200 限所属项目，**去提交键** | 本任务 200 **去提交键**，其余 403 `forbidden` | 200 任务说明；看不到 = 不存在 | 401 |
-| `events-get` | 200 | 403 `forbidden`（现有拒绝，保持） | 基准 | 403 `scope_denied` | 403 `remote_not_allowed` | 200 限所属项目，**去提交键** | 200 限本任务 | 403 `forbidden` | 401 |
+| `events-get` | 200 | 403 `forbidden`（现有拒绝，保持） | 基准 | 403 `scope_denied` | 403 `remote_not_allowed` | 200 限所属项目，**去提交键** | 本任务的事件 200；别的任务的事件 404 `not_found` | 403 `forbidden` | 401 |
 | `events`（流） | 200 全部 | 200 **去提交键** | 200 **去提交键** | 403 `scope_denied` | 403 `remote_not_allowed` | 200 **只含所属项目，补发与实时都是，去提交键** | 403 `forbidden` | 403 `forbidden` | 401 |
 | `tasks-claim` | 200 | 403 `user_only` | 403 `user_only` | 403 `scope_denied` | 403 `remote_not_allowed` | 403 `user_only` | 403 `forbidden` | 按 D9；看不到 = 不存在 | 401 |
 | `tasks-report` | 200（交付） | 403 `user_only`（交付） | 403 `user_only`（交付） | 403 `scope_denied` | 403 `remote_not_allowed` | 403 `user_only`（交付） | 本任务照旧（托管） | 交付按领取；托管 = 不存在 | 401 |
 | `delivery-tasks-create` | 新建 201、复用 200 | 403 `user_only` | 403 `user_only` | 403 `scope_denied` | 403 `remote_not_allowed` | 403 `user_only` | 403 `forbidden` | 开了能力：新建 201、复用 200；没开 403 `forbidden` | 401 |
 | `kb-search`、`kb-get` | 403 `scope_denied`（本人在本地读） | 403 `scope_denied` | 403 `scope_denied` | 403 `scope_denied` | 403 `remote_not_allowed` | 403 `scope_denied` | 200 任务项目 + global（含日志） | 200 角色项目、无日志；看不到 = 不存在 | 401 |
 | `tasks-accept`、`tasks-return`、`tasks-reply`、`tasks-unsubscribe` | 200 | 403 `user_only` | 403 `user_only` | 403 `scope_denied` | 403 `remote_not_allowed` | 403 `user_only` | 403 `forbidden` | 403 `forbidden` | 401 |
-| `tasks-cancel`、`tasks-retry` | 200 | 交付任务 403 `user_only`，托管任务基准 | 同降级 | 403 `scope_denied` | 403 `remote_not_allowed` | 交付任务 403 `user_only`，托管任务基准 | 403 `forbidden` | 403 `forbidden` | 401 |
+| `tasks-cancel`、`tasks-retry` | 200 | 交付任务 403 `user_only`，托管任务基准 | 同降级 | 403 `scope_denied` | 403 `remote_not_allowed` | `tasks-cancel`：不是本次唤醒所建的任务先得 403 `scope_denied`，过了范围检查的交付任务才是 403 `user_only`；`tasks-retry` 交付任务 403 `user_only`；托管任务基准 | 403 `forbidden` | 403 `forbidden` | 401 |
 | `roles-*`、`role-credentials-revoke`（第 2 节加入） | 200 | 403 `user_only` | 403 `user_only` | 403 `scope_denied` | 403 `remote_not_allowed` | 403 `user_only` | 403 `forbidden` | 403 `forbidden` | 401 |
 | `inbox-*`、`tasks-create`（托管）、`kb-query`、`briefs-*`、`supervisor-*`、`task-proposals-create`、`decisions-review`、`merge-requests-create`、`policy-check`、`hub-*`、`ui-login-code`、`telegram-*` | 基准 | 基准 | 基准 | 基准 | 403 `remote_not_allowed` | 基准 | 基准 | 403 `forbidden` | 401 |
 | `nodes-list` | 200 | 基准 | 200 | 403（错误码取基准） | 403 `remote_not_allowed` | 基准 | 基准 | 403 `forbidden` | 401 |

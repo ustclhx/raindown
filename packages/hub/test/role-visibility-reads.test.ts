@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  type BriefHistoryPage,
   briefHistoryPageSchema,
   canSeeTask,
   fail,
@@ -34,8 +35,10 @@ import {
   deliveryContractOf,
   deliveryDrafts,
   drafts,
+  generalChecks,
   must,
   pinnedGeneral,
+  submissionIdOf,
   tempLedger,
 } from './ledger-helpers.ts'
 import { roleSecret } from './roles-fixtures.ts'
@@ -114,14 +117,16 @@ async function world(o: { principal?: Principal; tasks?: (s: LedgerStore) => Tas
     signal: shutdown.signal,
     tokens: {
       authenticate: (t: string) =>
-        t === roleSecret(2)
-          ? {
-              id: CRED,
-              actor: `role:${ROLE}`,
-              remote: false,
-              role: { id: ROLE, kind: 'automated', delegate: false },
-            }
-          : null,
+        t === BOUND_TOKEN
+          ? { id: 'tok_00000000b0b0', actor: 'codex', remote: false }
+          : t === roleSecret(2)
+            ? {
+                id: CRED,
+                actor: `role:${ROLE}`,
+                remote: false,
+                role: { id: ROLE, kind: 'automated', delegate: false },
+              }
+            : null,
     } as unknown as HubTokenStore,
     principals: async () => ok(o.principal ?? principal()),
     wakeTokens: {
@@ -146,7 +151,12 @@ async function world(o: { principal?: Principal; tasks?: (s: LedgerStore) => Tas
   const call = async (
     path: string,
     o2: { body?: string; token?: string; actor?: string; method?: string } = {},
-  ): Promise<{ status: number; text: string; calls: string[] }> => {
+  ): Promise<{
+    status: number
+    text: string
+    calls: string[]
+    headers: Record<string, string>
+  }> => {
     calls.length = 0
     const res = await app.request(path, {
       method: o2.method ?? (o2.body === undefined ? 'GET' : 'POST'),
@@ -157,12 +167,38 @@ async function world(o: { principal?: Principal; tasks?: (s: LedgerStore) => Tas
       },
       ...(o2.body === undefined ? {} : { body: o2.body }),
     })
-    return { status: res.status, text: await res.text(), calls: [...calls] }
+    // 与内容相关的响应头：类型、长度。
+    const headers = Object.fromEntries(
+      ['content-type', 'content-length'].map((h) => [h, res.headers.get(h) ?? '']),
+    )
+    return { status: res.status, text: await res.text(), calls: [...calls], headers }
   }
   return { store: l.store, call, hits, calls, app }
 }
 
 const RUN = 'tr-0123456789ab'
+/** 普通绑定令牌（非角色）的测试值，运行时拼出。 */
+const BOUND_TOKEN = `fht_${'b'.repeat(43)}`
+/** 足够长的目标：建任务那条事件超过一页，要切片。 */
+const LONG_GOAL = '目标'.repeat(1800)
+
+/** 把各页的片按 (seq, part) 拼回事件：整条的直接取，切片的按片号拼成 JSON 原文再解析。 */
+function joinHistory(items: BriefHistoryPage['items']): { seq: number; [k: string]: unknown }[] {
+  const out: { seq: number; [k: string]: unknown }[] = []
+  let text = ''
+  for (const item of items) {
+    if ('event' in item) {
+      out.push(item.event as { seq: number })
+      continue
+    }
+    text += item.chunk
+    if (item.part === item.parts - 1) {
+      out.push(JSON.parse(text))
+      text = ''
+    }
+  }
+  return out
+}
 const trialPair = (main: string, decoy: string, roleId = ROLE, runId = RUN): EventInput[] => [
   {
     type: 'task.created',
@@ -229,6 +265,9 @@ const HIDDEN: Record<string, (s: LedgerStore) => void> = {
 const REQUESTS: [string, string, string?][] = [
   ['详情', `/v1/tasks/${ID}`],
   ['详情 history', `/v1/tasks/${ID}?section=history`],
+  ['详情 contract', `/v1/tasks/${ID}?section=contract`],
+  ['详情 history 续页', `/v1/tasks/${ID}?section=history&until_seq=3&seq=1&part=0`],
+  ['详情 contract 带游标', `/v1/tasks/${ID}?section=contract&seq=1`],
   ['详情 不认识的 section', `/v1/tasks/${ID}?section=events`],
   ['领取', `/v1/tasks/${ID}/claim`, '{}'],
   ['领取 请求体格式错误', `/v1/tasks/${ID}/claim`, '{'],
@@ -258,7 +297,9 @@ describe('看不到 = 不存在：同一个编号在两套数据里各请求一�
       for (const [what, path, body] of REQUESTS) {
         const a = await hidden.call(path, body === undefined ? {} : { body })
         const b = await missing.call(path, body === undefined ? {} : { body })
-        expect([what, a.status, a.text]).toEqual([what, 404, b.text])
+        expect([what, a.status, b.status]).toEqual([what, 404, 404])
+        expect([what, a.text]).toEqual([what, b.text])
+        expect([what, a.headers]).toEqual([what, b.headers])
         expect(JSON.parse(a.text)).toEqual({
           ok: false,
           error: {
@@ -269,7 +310,7 @@ describe('看不到 = 不存在：同一个编号在两套数据里各请求一�
           },
         })
         expect([what, a.calls]).toEqual([what, b.calls])
-        // 只查一次判定信息。
+        // 只查一次判定信息：隐藏分支不读完整任务（getTask）、不读事件（taskEvents）。
         expect([what, a.calls]).toEqual([what, ['roleTaskLookup']])
       }
       expect(hidden.store.latestEvent()?.seq).toBe(before)
@@ -278,12 +319,57 @@ describe('看不到 = 不存在：同一个编号在两套数据里各请求一�
     })
   }
 
-  test('看得到的任务：领取、上报照常走到交付服务（本节仍只给本人，第 5 节接上）', async () => {
+  test('看得到的任务：领取、上报照常走到交付服务（本节仍只给本人，第 5 节接上），路由里不再读一次任务', async () => {
     const w = await world()
     createDelivery(w.store, ID)
-    expect((await w.call(`/v1/tasks/${ID}/claim`, { body: '{}' })).status).toBe(403)
-    expect((await w.call(`/v1/tasks/${ID}/report`, { body: '{}' })).status).toBe(403)
+    const claim = await w.call(`/v1/tasks/${ID}/claim`, { body: '{}' })
+    expect(claim.status).toBe(403)
+    expect(claim.calls).toEqual(['roleTaskLookup'])
+    const report = await w.call(`/v1/tasks/${ID}/report`, { body: '{}' })
+    expect(report.status).toBe(403)
+    expect(report.calls).toEqual(['roleTaskLookup'])
     expect(w.hits).toEqual(['claimTask'])
+  })
+
+  test('判为看得到之后才读完整任务，且只读一次；合同不读历史；查询参数不合法时不读', async () => {
+    const w = await world()
+    createDelivery(w.store, ID)
+    const contract = await w.call(`/v1/tasks/${ID}?section=contract`)
+    expect([contract.status, contract.calls]).toEqual([200, ['roleTaskLookup', 'getTask']])
+    const brief = await w.call(`/v1/tasks/${ID}`)
+    expect(brief.status).toBe(200)
+    expect(brief.calls.filter((c) => c === 'getTask')).toEqual(['getTask'])
+    expect(brief.calls.slice(0, 2)).toEqual(['roleTaskLookup', 'getTask'])
+    const history = await w.call(`/v1/tasks/${ID}?section=history`)
+    expect(history.calls).toEqual(['roleTaskLookup', 'getTask', 'taskEvents'])
+    for (const q of [
+      'section=events',
+      'section=history&until_seq=1',
+      'section=contract&part=1',
+      'offset=1',
+    ]) {
+      const r = await w.call(`/v1/tasks/${ID}?${q}`)
+      expect([q, r.status, r.calls]).toEqual([q, 400, ['roleTaskLookup']])
+    }
+  })
+
+  test('判定信息只有判定字段：不含合同、约定、领取与结果', async () => {
+    const w = await world()
+    createDelivery(w.store, ID)
+    must(w.store.append(deliveryDrafts(ID)['task.claimed'], user))
+    const found = w.store.roleTaskLookup(ID)
+    expect(found).toEqual({
+      task: {
+        id: ID,
+        kind: 'delivery',
+        workspace: 'ws/demo',
+        status: 'running',
+        assignee: null,
+        trial_run: null,
+        trial_part: null,
+      },
+      decoy: null,
+    })
   })
 })
 
@@ -296,6 +382,7 @@ describe('角色读详情', () => {
           ...deliveryDrafts(ID)['task.created'],
           payload: {
             contract: deliveryContractOf({
+              goal: LONG_GOAL,
               parent: 't_parent00001',
               idempotency_key: 'k-secret',
               context: ['资料 A'],
@@ -323,18 +410,25 @@ describe('角色读详情', () => {
       expect(text).not.toContain('k-secret')
     }
     // 历史：第一页不带游标；之后把上一页的 until_seq 与 next 拆成三个标量带回，直到 next 为空。
+    // 目标足够长，建任务那条事件要切成几片，第一页之后一定还有下一页。
     let page = briefHistoryPageSchema.parse(
       JSON.parse((await w.call(`/v1/tasks/${ID}?section=history`)).text).data,
     )
+    expect(page.next).not.toBeNull()
     const seen = [...page.items]
+    let pages = 1
     for (let q = historyCursorQuery(page); q !== null; q = historyCursorQuery(page)) {
       const r = await w.call(
         `/v1/tasks/${ID}?section=history&until_seq=${q.until_seq}&seq=${q.seq}&part=${q.part}`,
       )
       page = briefHistoryPageSchema.parse(JSON.parse(r.text).data)
       seen.push(...page.items)
+      pages++
     }
-    expect(seen.map((i) => i.seq)).toEqual([1, 2, 3])
+    expect(pages).toBeGreaterThanOrEqual(2)
+    const events = joinHistory(seen)
+    expect(events.map((e) => e.seq)).toEqual([1, 2, 3])
+    expect(JSON.stringify(events[0])).toContain(LONG_GOAL)
     expect(JSON.stringify(seen)).not.toContain('submit_key')
     // 只带一部分游标、带 offset 都是 invalid_arguments；不认识的 section 也是。
     for (const q of [
@@ -342,6 +436,13 @@ describe('角色读详情', () => {
       'section=history&offset=1',
       'section=events',
       'section=summary',
+      // 游标只属于 history：任务说明、合同带了任何一项都报错。
+      'part=1',
+      'until_seq=3',
+      'seq=1',
+      'until_seq=3&seq=1&part=0',
+      'section=contract&seq=1',
+      'section=contract&until_seq=3&seq=1&part=0',
     ]) {
       const r = await w.call(`/v1/tasks/${ID}?${q}`)
       expect([q, r.status, JSON.parse(r.text).error.code]).toEqual([q, 400, 'invalid_arguments'])
@@ -353,7 +454,7 @@ describe('角色读详情', () => {
       id: ID,
       workspace: 'ws/demo',
       section: 'contract',
-      goal: '整理对比',
+      goal: LONG_GOAL,
       context: ['资料 A'],
       deliverable: pinnedGeneral,
     })
@@ -406,9 +507,10 @@ describe('角色读详情', () => {
 describe('角色的列表', () => {
   test('看不到的任务占满第一页：仍列出可见的 3 张，没有下一页，总数为 3', async () => {
     const w = await world()
+    // 可见的先建、隐藏的后建：按新到旧排序时 60 张隐藏任务排在前面，占满第一页。
+    for (let i = 0; i < 3; i++) createDelivery(w.store, `t_mine0${String(i).padStart(7, '0')}`)
     for (let i = 0; i < 60; i++)
       createDelivery(w.store, `t_other${String(i).padStart(7, '0')}`, 'ws/demo-other')
-    for (let i = 0; i < 3; i++) createDelivery(w.store, `t_mine0${String(i).padStart(7, '0')}`)
     const data = roleTaskListData.parse(JSON.parse((await w.call('/v1/tasks')).text).data)
     expect(data.tasks.map((t) => t.id)).toEqual([
       't_mine00000002',
@@ -548,7 +650,7 @@ describe('角色的列表', () => {
 })
 
 describe('本人与唤醒令牌的列表', () => {
-  test('本人缺省不含试单，trial=true 只列试单，mine 是用法错误', async () => {
+  test('试单筛选只给本人：同项目一对主任务与诱饵，各身份的缺省与显式筛选', async () => {
     const w = await world()
     createDelivery(w.store, ID)
     must(
@@ -557,15 +659,33 @@ describe('本人与唤醒令牌的列表', () => {
         actors: ['user', 'user'],
       }),
     )
-    const ids = (q: string) =>
-      w.call(`/v1/tasks${q}`, { token: testToken }).then((r) =>
-        JSON.parse(r.text)
-          .data.tasks.map((t: { id: string }) => t.id)
-          .sort(),
-      )
-    expect(await ids('')).toEqual([ID])
-    expect(await ids('?trial=true')).toEqual(['t_decoy', 't_main'])
-    expect((await w.call('/v1/tasks?mine=true', { token: testToken })).status).toBe(400)
+    const list = async (q: string, o: { token?: string; actor?: string }) => {
+      const r = await w.call(`/v1/tasks${q}`, o)
+      const body = JSON.parse(r.text)
+      return r.status === 200
+        ? body.data.tasks.map((t: { id: string }) => t.id).sort()
+        : [r.status, body.error.code]
+    }
+    const callers: [string, { token?: string; actor?: string }][] = [
+      ['降级身份', { token: testToken, actor: 'claude' }],
+      ['普通绑定', { token: BOUND_TOKEN }],
+      ['同项目唤醒', { token: 'wake-token-fixture' }],
+    ]
+    // 本人：缺省看不到两张试单，显式筛选只得这两张；mine 是用法错误。
+    expect(await list('', { token: testToken })).toEqual([ID])
+    expect(await list('?trial=true', { token: testToken })).toEqual(['t_decoy', 't_main'])
+    expect(await list('?trial=false', { token: testToken })).toEqual([ID])
+    expect(await list('?mine=true', { token: testToken })).toEqual([400, 'invalid_arguments'])
+    // 其他身份：缺省排除两张，带 trial（不论真假）都是 400。
+    for (const [name, o] of callers) {
+      expect([name, await list('', o)]).toEqual([name, [ID]])
+      for (const q of ['?trial=true', '?trial=false']) {
+        expect([name, q, await list(q, o)]).toEqual([name, q, [400, 'invalid_arguments']])
+      }
+    }
+    // 角色：缺省只看得到指给自己、未结束的主任务（诱饵看不到）；带 trial 是 400。
+    expect(await list('', {})).toEqual([ID, 't_main'].sort())
+    expect(await list('?trial=true', {})).toEqual([400, 'invalid_arguments'])
   })
 
   test('唤醒令牌：不论带不带 pr、kind 一律限在所属项目；带别的项目返回空列表', async () => {
@@ -738,5 +858,196 @@ describe('唤醒令牌只看自己的项目', () => {
     expect(submitted?.payload).toBeDefined()
     expect(JSON.stringify(seen)).not.toContain('submit_key')
     expect(JSON.stringify(seen)).not.toContain('digest')
+  })
+})
+
+describe('角色看到的历史：真实的换手组合', () => {
+  test('A 领取并交结果单，使用者换手给 B，B 读历史：保留 A 的内容，不含提交键、摘要与收件箱事件', async () => {
+    const w = await world()
+    createDelivery(w.store, ID)
+    const base = { task_id: ID, workspace: 'ws/demo' }
+    const aCred = { id: 'tok_00000000000a', role_id: 'alice', kind: 'automated', delegate: false }
+    must(
+      w.store.append(
+        {
+          ...base,
+          type: 'task.claimed',
+          payload: {
+            claim_id: claimIdOf(1),
+            claimant: 'role:alice',
+            credential: aCred,
+            due_at: '2099-01-01T00:00:00.000Z',
+          },
+        } as EventInput,
+        { actor: 'role:alice' },
+      ),
+    )
+    must(
+      w.store.appendMany(
+        [
+          {
+            ...base,
+            type: 'task.submitted',
+            payload: {
+              submission_id: submissionIdOf(1),
+              claim_id: claimIdOf(1),
+              credential: aCred,
+              on_behalf_of: null,
+              submit_key: `k:${'a'.repeat(64)}`,
+              digest: 'cd'.repeat(32),
+              summary: 'A 的结论',
+              fields: [{ name: 'output', type: 'text', text: 'A 的产出' }],
+              deliverable_version: pinnedGeneral.version,
+            },
+          },
+          {
+            ...base,
+            type: 'task.checked',
+            payload: { submission_id: submissionIdOf(1), results: generalChecks },
+          },
+        ] as EventInput[],
+        { actor: 'role:alice', actors: ['role:alice', 'hub'] },
+      ),
+    )
+    // 收件箱事件（不属于任何任务的账本行）夹在中间。
+    must(
+      w.store.append(
+        {
+          type: 'inbox.item_created',
+          payload: {
+            item_id: `task.${ID}`,
+            level: 'decide',
+            source: 'task',
+            source_ref: ID,
+            title: '收件箱：等你验收',
+            body: '收件箱正文',
+            actions: [],
+          },
+        } as EventInput,
+        { actor: 'hub' },
+      ),
+    )
+    must(
+      w.store.append(
+        {
+          ...base,
+          type: 'task.handed_off',
+          payload: {
+            mode: 'reassign',
+            from_claim_id: claimIdOf(1),
+            previous_claim_id: claimIdOf(1),
+            previous_claimant: 'role:alice',
+            stop_confirmed_claim_id: claimIdOf(1),
+            voided_submission_id: submissionIdOf(1),
+            to_claim: {
+              claim_id: claimIdOf(2),
+              claimant: `role:${ROLE}`,
+              due_at: '2099-01-01T00:00:00.000Z',
+            },
+          },
+        } as EventInput,
+        user,
+      ),
+    )
+    const r = await w.call(`/v1/tasks/${ID}?section=history`)
+    expect(r.status).toBe(200)
+    const page = briefHistoryPageSchema.parse(JSON.parse(r.text).data)
+    expect(page.next).toBeNull()
+    const events = joinHistory(page.items)
+    expect(events.map((e) => (e as { kind?: string; type?: string }).kind ?? e.type)).not.toContain(
+      'inbox.item_created',
+    )
+    expect(r.text).toContain('A 的结论')
+    expect(r.text).toContain('A 的产出')
+    expect(r.text).toContain('role:alice')
+    for (const leak of ['submit_key', 'digest', '收件箱', 'inbox'])
+      expect(r.text).not.toContain(leak)
+    // 任务说明里的历史同样保留 A 的内容。
+    const brief = await w.call(`/v1/tasks/${ID}`)
+    expect(brief.status).toBe(200)
+    expect(brief.text).toContain('A 的结论')
+    expect(brief.text).not.toContain('收件箱')
+  })
+})
+
+describe('本机客户端解码角色读到的响应（HubClient.listRoleTasks / showRoleTask）', () => {
+  async function clientWorld() {
+    const w = await world()
+    const home = mkdtempSync(join(tmpdir(), 'raindown-role-client-'))
+    cleanups.push(() => rmSync(home, { recursive: true, force: true }))
+    const client = new HubClient({
+      home,
+      actor: `role:${ROLE}`,
+      token: roleSecret(2),
+      fetch: async (req) => w.app.request(req),
+    })
+    return { ...w, client }
+  }
+
+  test('空列表保留分页信息；非空列表按角色列表模式解码；普通列表入口不放宽', async () => {
+    const w = await clientWorld()
+    expect(must(await w.client.listRoleTasks())).toEqual({
+      tasks: [],
+      total: 0,
+      offset: 0,
+      limit: 20,
+      has_more: false,
+    })
+    for (let i = 0; i < 25; i++) createDelivery(w.store, `t_mine0${String(i).padStart(7, '0')}`)
+    const page = must(await w.client.listRoleTasks({ offset: 10, limit: 10 }))
+    expect([
+      page.tasks.length,
+      page.total,
+      page.offset,
+      page.limit,
+      page.has_more,
+      page.next_offset,
+    ]).toEqual([10, 25, 10, 10, true, 20])
+    expect(page.tasks[0]).toMatchObject({ workspace: 'ws/demo', claimant: null })
+    // 普通列表入口仍按普通任务视图解码，不按响应内容猜。
+    const plain = await w.client.listTasks()
+    expect(plain.ok ? null : plain.error.code).toBe('invalid_hub_response')
+  })
+
+  test('任务说明、合同、至少两页的历史（三个标量续页）', async () => {
+    const w = await clientWorld()
+    must(
+      w.store.append(
+        {
+          ...deliveryDrafts(ID)['task.created'],
+          payload: {
+            contract: deliveryContractOf({ goal: LONG_GOAL, context: ['资料 A'] }),
+            deliverable: pinnedGeneral,
+          },
+        } as EventInput,
+        user,
+      ),
+    )
+    must(w.store.append(deliveryDrafts(ID)['task.claimed'], user))
+    must(w.store.append(deliveryDrafts(ID)['task.submitted'], user))
+    const brief = must(await w.client.showRoleTask(ID))
+    expect(brief.id).toBe(ID)
+    const contract = must(await w.client.showRoleTask(ID, { section: 'contract' }))
+    expect(contract).toMatchObject({
+      id: ID,
+      section: 'contract',
+      goal: LONG_GOAL,
+      context: ['资料 A'],
+    })
+    let page = must(await w.client.showRoleTask(ID, { section: 'history' }))
+    const items = [...page.items]
+    let pages = 1
+    for (let q = historyCursorQuery(page); q !== null; q = historyCursorQuery(page)) {
+      page = must(await w.client.showRoleTask(ID, { section: 'history', ...q }))
+      items.push(...page.items)
+      pages++
+    }
+    expect(pages).toBeGreaterThanOrEqual(2)
+    const events = joinHistory(items)
+    expect(events.map((e) => e.seq)).toEqual([1, 2, 3])
+    expect(JSON.stringify(events[0])).toContain(LONG_GOAL)
+    // 普通详情入口仍按普通详情模式解码，不按响应内容改用角色模式。
+    const viaShow = await w.client.showTask(ID)
+    expect(viaShow.ok ? null : viaShow.error.code).toBe('invalid_hub_response')
   })
 })

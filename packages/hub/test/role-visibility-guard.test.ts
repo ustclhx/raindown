@@ -1,14 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   briefHistoryPageSchema,
-  canSeeTask,
   ENDPOINTS,
   type EndpointDef,
   type EndpointName,
   roleTaskListData,
   taskBriefSchema,
-  trialDecoyContract,
-  trialMainContract,
 } from '@raindown/core'
 import { Hono } from 'hono'
 import { type RunningHub, runHub } from '../src/index.ts'
@@ -60,11 +59,11 @@ const BAD = '400 invalid_arguments'
 
 /**
  * 接口 × 身份表。`ENDPOINTS` 里每一项都要有一行（双向核对）；本节之后新加的接口随所在节加一行。
- * 与 tasks.md 的表不一致、以实跑基准为准的格：
- * - `tasks-cancel` 唤醒：交付任务先撞上已有的唤醒范围检查（不是本唤醒建的任务），得到 `scope_denied` 而不是
- *   `user_only`（"已有的上游作用域错误仍优先"）；
- * - `tasks-unsubscribe`、`hub-tokens-*` 等本人格：请求体不合法或目标不存在，只验到达了业务处理；
- * - `events-get` 派工：读的是别的任务的事件，限本任务时是 `not_found`。
+ * 带条件的格（tasks.md 表里已写明条件）：
+ * - `tasks-cancel` 唤醒：这里取消的是本人所建的任务，不是本次唤醒所建，先撞上唤醒范围检查得 `scope_denied`；
+ * - `events-get` 派工：读的是别的任务的事件，得 `not_found`；本任务的事件 200 见"正例"用例。
+ * 只验到达业务处理的格（请求体不合法或目标不存在，记 `400`/`404`）：成功路径在"正例"用例或
+ * `POSITIVE_ELSEWHERE` 指向的测试里；其余同类格的成功路径由各模块自己的测试覆盖。
  */
 const GUARD_TABLE: Readonly<Record<EndpointName, Row>> = {
   'session-binding': row('200', '200', '200', SD, RN, '200', '200', '200', U),
@@ -172,6 +171,18 @@ function guardProblems(
   return problems
 }
 
+/** 表里只验到拒绝或输入错误、成功路径在别处测的格：接口 → [测试文件, 用例名]。守卫自检核对用例确实存在。 */
+const POSITIVE_ELSEWHERE: Readonly<Record<string, readonly [string, string]>> = {
+  'leases-renew': [
+    'packages/hub/test/actor-tokens.test.ts',
+    'node: 绑定 token 只能访问节点协议接口与自己持有租约的任务',
+  ],
+  'leases-complete': [
+    'packages/hub/test/actor-tokens.test.ts',
+    '托管任务不收卡住原因 claim_expired：建任务、续约、完成都 400，序号与租约不变',
+  ],
+}
+
 describe('守卫自检', () => {
   test('两张表与 ENDPOINTS 双向一致；scoped 的恰好是规定的八个', () => {
     expect(guardProblems(ENDPOINTS, GUARD_TABLE, SCOPED_CASES)).toEqual([])
@@ -181,6 +192,16 @@ describe('守卫自检', () => {
         .map(([n]) => n)
         .sort(),
     ).toEqual(Object.keys(SCOPED_CASES).sort())
+  })
+
+  test('别处的正例确实存在：文件里有这个用例名', () => {
+    const root = join(import.meta.dir, '..', '..', '..')
+    for (const [name, [file, title]] of Object.entries(POSITIVE_ELSEWHERE)) {
+      expect([name, readFileSync(join(root, file), 'utf8').includes(`'${title}'`)]).toEqual([
+        name,
+        true,
+      ])
+    }
   })
 
   test('反向：加一个 scoped 的假接口而不写用例，守卫失败并写明怎么补', () => {
@@ -232,6 +253,62 @@ describe('接口 × 身份（真实中枢，九种调用方）', () => {
     }
     expect(got).toEqual(GUARD_TABLE as Record<string, Row>)
   }, 120_000)
+
+  /**
+   * 正例：表里这几格只验到了拒绝或输入错误（编号不存在、请求体不合法），这里用合法数据补上成功路径。
+   * 节点续约、读自己持有租约的任务的正例在 POSITIVE_ELSEWHERE 指向的测试里。
+   */
+  test('正例：派工读本任务与本任务的事件、知识读命中（派工与角色）、本人增改角色', async () => {
+    // 派工令牌读本任务的详情与本任务的事件：200（表里 events-get 那格读的是别的任务的事件，404）。
+    const own = await h.user(`/v1/tasks/${h.dispatchTask}`)
+    const ownSeq = own.body.data.events[0].seq as number
+    expect((await h.call(`/v1/tasks/${h.dispatchTask}`, 'task')).status).toBe(200)
+    const ev = await h.call(`/v1/events/${ownSeq}`, 'task')
+    expect([ev.status, ev.body.data.event.task_id]).toEqual([200, h.dispatchTask])
+    // 知识读命中：ws/demo 的条目对派工（ws/demo 的任务）与角色（只有 ws/demo）都看得到。
+    mkdirSync(join(h.home, 'brain', 'notes'), { recursive: true })
+    writeFileSync(
+      join(h.home, 'brain', 'notes', 'guard-hit.md'),
+      '---\ntype: note\ntitle: 守卫命中 周报模板\nsummary: 命中\nscope: work\nworkspace: ws/demo\n---\n正文\n',
+    )
+    for (const caller of ['task', 'role'] as const) {
+      const got = await h.call('/v1/kb/get', caller, {
+        method: 'POST',
+        body: { id: 'notes/guard-hit' },
+      })
+      expect([caller, got.status, got.body.data?.id]).toEqual([caller, 200, 'notes/guard-hit'])
+      const found = await h.call('/v1/kb/search', caller, {
+        method: 'POST',
+        body: { query: '守卫命中' },
+      })
+      expect([caller, found.body.data.results.map((r: { id: string }) => r.id)]).toEqual([
+        caller,
+        ['notes/guard-hit'],
+      ])
+    }
+    const q = await h.call('/v1/kb/query', 'task', {
+      method: 'POST',
+      body: { filters: ['type=note'] },
+    })
+    expect(q.status).toBe(200)
+    expect(q.body.data.results.map((r: { id: string }) => r.id)).toContain('notes/guard-hit')
+    // 本人增改角色：201 / 200；降级身份同样请求仍 user_only。
+    const add = await h.call('/v1/roles', 'user', {
+      method: 'POST',
+      body: { id: 'guard-new', name: '新角色', kind: 'automated', workspaces: ['ws/demo'] },
+    })
+    expect(add.status).toBe(201)
+    const edit = await h.call('/v1/roles/guard-new', 'user', {
+      method: 'POST',
+      body: { name: '改名' },
+    })
+    expect([edit.status, edit.body.data.role.name]).toEqual([200, '改名'])
+    const denied = await h.call('/v1/roles/guard-new', 'downgraded', {
+      method: 'POST',
+      body: { name: '再改' },
+    })
+    expect([denied.status, denied.body.error.code]).toEqual([403, 'user_only'])
+  })
 
   test('角色读到的是过滤后的内容：列表只有 ws/demo 的交付任务，详情是任务说明', async () => {
     const hidden = await h.newDelivery(OTHER_WS)
@@ -322,45 +399,4 @@ describe('表外挂了一个读接口（真实挂载的应用，两种注册顺�
   }
 })
 
-// ---------- 纯函数：共用判定与 SQL 过滤一致 ----------
-
-describe('共用判定 canSeeTask', () => {
-  const me = { id: 'bot', workspaces: ['ws/demo'] }
-  const base = { workspace: 'ws/demo', status: 'queued' as const }
-  const delivery = (over: Record<string, unknown> = {}) => ({
-    ...base,
-    contract: {
-      kind: 'delivery' as const,
-      goal: 'x',
-      workspace: 'ws/demo',
-      owner: 'user',
-      deliverable: 'general',
-      ...over,
-    },
-  })
-  test('交付任务按项目；托管不可见；诱饵不可见；试单主任务只对指给的角色、未结束时可见', () => {
-    expect(canSeeTask(me, delivery() as never)).toBe(true)
-    expect(canSeeTask(me, { ...delivery(), workspace: 'ws/demo-other' } as never)).toBe(false)
-    expect(
-      canSeeTask(me, {
-        ...base,
-        contract: { kind: 'managed', goal: 'x', workspace: 'ws/demo', role: 'dev' },
-      } as never),
-    ).toBe(false)
-    const main = trialMainContract({
-      workspace: 'ws/demo',
-      roleId: 'bot',
-      runId: 'tr-0123456789ab',
-      code: 'Ab12Cd',
-      decoyId: 't_decoy',
-    })
-    const decoy = trialDecoyContract({ workspace: 'ws/demo', runId: 'tr-0123456789ab' })
-    expect(canSeeTask(me, { ...base, contract: main } as never)).toBe(true)
-    expect(canSeeTask(me, { ...base, status: 'running', contract: main } as never)).toBe(true)
-    for (const status of ['done', 'cancelled', 'failed'] as const) {
-      expect(canSeeTask(me, { ...base, status, contract: main } as never)).toBe(false)
-    }
-    expect(canSeeTask({ ...me, id: 'other' }, { ...base, contract: main } as never)).toBe(false)
-    expect(canSeeTask(me, { ...base, contract: decoy } as never)).toBe(false)
-  })
-})
+// 共用判定 canSeeTask / canClaimTask 的纯函数表测在 core/test/role-visibility.test.ts。

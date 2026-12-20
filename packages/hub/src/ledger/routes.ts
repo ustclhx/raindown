@@ -158,6 +158,14 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
     if (auth?.kind === 'role') {
       return respond(c, tasks.roleListTasks(auth.principal, query), roleTaskListData)
     }
+    // 试单筛选只给使用者本人（D13）：降级身份、普通绑定、唤醒令牌带 trial 都是用法错误。
+    if (query.trial !== undefined && !isUserCaller(c)) {
+      return respond(
+        c,
+        fail('usage', 'invalid_arguments', '只有使用者本人可以用 trial 筛选试单'),
+        listTasksData,
+      )
+    }
     // 唤醒令牌一律限在所属项目（D6）：不论带不带 pr、kind，带了别的项目返回空列表。
     return respond(
       c,
@@ -178,11 +186,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
       if (!found || !canSeeTask(auth.principal, found.task)) {
         return respond(c, taskNotFound(id), roleTaskShowData)
       }
-      return respond(
-        c,
-        tasks.roleShowTask(auth.principal, found.task, c.req.query()),
-        roleTaskShowData,
-      )
+      return respond(c, tasks.roleShowTask(auth.principal, id, c.req.query()), roleTaskShowData)
     }
     const parsed = showTaskQuery.safeParse(c.req.query())
     if (!parsed.success)

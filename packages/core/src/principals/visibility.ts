@@ -3,7 +3,7 @@ import { pinnedDeliverable } from '../deliverables/schema.ts'
 import { taskId } from '../ledger/common.ts'
 import type { ClaimView, TrialStep } from '../ledger/delivery.ts'
 import { ROLE_LIST_LIMIT_MAX } from '../ledger/protocol.ts'
-import { isTerminalStatus, type TaskView } from '../ledger/task.ts'
+import { isTerminalStatus, type TaskStatus, type TaskView } from '../ledger/task.ts'
 import { fail, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
 import { briefHistoryPageSchema, briefListItemSchema, taskBriefSchema } from './brief.ts'
@@ -17,15 +17,54 @@ import { type Principal, roleActor } from './types.ts'
  * （`not_found`、HTTP 404、同一句"没有任务 <编号>"、没有附加详情）。
  */
 
-/** 判定要用到的任务字段：种类、项目、状态、合同里的指派与试单标记。 */
-export type VisibilityTask = Pick<TaskView, 'workspace' | 'status' | 'contract'>
+/**
+ * 判定要用到的任务字段（D6）：只有编号、种类、项目、状态、指派与试单标记，不含合同正文、约定、领取与结果。
+ * 中枢按编号读判定信息时只取这几列（`roleTaskLookup`），完整任务等判为看得到之后再读。
+ */
+export interface VisibilityTask {
+  id: string
+  kind: string
+  workspace: string
+  status: TaskStatus
+  assignee: string | null
+  trial_run: string | null
+  trial_part: string | null
+}
+
+/** 同一个投影：账本行（列）与完整任务视图都经这里得到判定字段。 */
+export function visibilityTask(src: VisibilityTask): VisibilityTask {
+  return {
+    id: src.id,
+    kind: src.kind,
+    workspace: src.workspace,
+    status: src.status,
+    assignee: src.assignee,
+    trial_run: src.trial_run,
+    trial_part: src.trial_part,
+  }
+}
+
+/** 完整任务视图 → 判定字段（与账本行的列含义相同：指派与试单标记取自交付合同）。 */
+export function visibilityOfTask(task: TaskView): VisibilityTask {
+  const c = task.contract
+  return visibilityTask({
+    id: task.id,
+    kind: c.kind,
+    workspace: task.workspace,
+    status: task.status,
+    assignee: c.kind === 'delivery' ? (c.assignee ?? null) : null,
+    trial_run: c.kind === 'delivery' ? (c.trial?.run_id ?? null) : null,
+    trial_part: c.kind === 'delivery' ? (c.trial?.part ?? null) : null,
+  })
+}
 
 export function canSeeTask(p: Pick<Principal, 'id' | 'workspaces'>, task: VisibilityTask): boolean {
-  const c = task.contract
-  if (c.kind !== 'delivery') return false
+  if (task.kind !== 'delivery') return false
   if (!p.workspaces.includes(task.workspace)) return false
-  if (c.trial === undefined) return true
-  return c.trial.part === 'main' && c.assignee === p.id && !isTerminalStatus(task.status)
+  if (task.trial_run === null && task.trial_part === null) return true
+  // 试单标记不齐（只有编号或只有部位）不当普通任务：一律看不到。
+  if (task.trial_run === null || task.trial_part === null) return false
+  return task.trial_part === 'main' && task.assignee === p.id && !isTerminalStatus(task.status)
 }
 
 /**
@@ -36,11 +75,11 @@ export const taskNotFound = (id: string): Result<never> =>
   fail('failure', 'not_found', `没有任务 ${id}`)
 
 /**
- * 中枢按编号一次取出的判定信息（D6）：任务本身，加上诱饵所在一轮主任务的有效领取、那条领取的凭据编号
+ * 中枢按编号一次取出的判定信息（D6）：任务的判定字段（不含合同、约定、领取），加上诱饵所在一轮主任务的有效领取、那条领取的凭据编号
  * 与已有的观察。只在第 6 节判断"被拒一条看不到的"时用；普通隐藏对象不多查一次。
  */
 export interface RoleTaskLookup {
-  task: TaskView
+  task: VisibilityTask
   decoy: {
     main_task_id: string | null
     main_claim_id: string | null
@@ -79,7 +118,8 @@ export function canClaimTask(
   const { active, latest } = claims
   if (active && active.claimant === me) {
     const due = active.due_at
-    if (due !== null && active.paused_at === null && due <= now) {
+    // 按时间点比较：同一时刻的不同写法（Z、.000Z、+08:00）结论相同。
+    if (due !== null && active.paused_at === null && Date.parse(due) <= Date.parse(now)) {
       return { ok: false, code: 'claim_inactive', expire: true }
     }
     return { ok: true, existing: active }
@@ -89,8 +129,7 @@ export function canClaimTask(
   }
   if (active) return { ok: false, code: 'already_claimed' }
   if (task.status !== 'queued') return { ok: false, code: 'not_claimable' }
-  const c = task.contract
-  if (c.kind === 'delivery' && c.assignee !== undefined && c.assignee !== p.id) {
+  if (task.assignee !== null && task.assignee !== p.id) {
     return { ok: false, code: 'assigned_elsewhere' }
   }
   return { ok: true, existing: null }

@@ -476,7 +476,13 @@ describe('角色凭据（add-role-claims 4.5）', () => {
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     })
-    return { status: res.status, text: await res.text() }
+    return {
+      status: res.status,
+      text: await res.text(),
+      headers: Object.fromEntries(
+        ['content-type', 'content-length'].map((h) => [h, res.headers.get(h) ?? '']),
+      ),
+    }
   }
 
   test('检索按角色的项目过滤、不命中日志；请求里带 source 被忽略', async () => {
@@ -500,30 +506,70 @@ describe('角色凭据（add-role-claims 4.5）', () => {
     ).toEqual([])
   })
 
-  test('直接读：别的项目的条目、日志与不存在的编号，除编号外逐字节相同', async () => {
+  test('直接读：同一个编号在写入前（不存在）与写入后（看不到）各读一次，状态、正文、响应头相同', async () => {
     workspaces = ['ws/product-res', 'ws/global']
+    // 看得到的条目照常读到，内容与本地实现相同。
     const own = await roleCall('/v1/kb/get', { id: 'resources/repos/res' })
     expect(own.status).toBe(200)
     const local = await getEntry(home, 'resources/repos/res')
     expect(JSON.parse(own.text).data).toEqual(local.ok ? local.data : undefined)
-    const missing = await roleCall('/v1/kb/get', { id: 'notes/missing-x' })
-    expect(missing.status).toBe(404)
-    for (const id of [
-      'resources/repos/xuanxue',
-      'products/mixed',
-      'notes/bad-owner',
-      'journal/2026-11-01',
-      'journal/2026-11-02',
-    ]) {
-      const hidden = await roleCall('/v1/kb/get', { id })
-      expect([id, hidden.status, hidden.text.replaceAll(id, 'ID')]).toEqual([
+    const cases: [string, () => void][] = [
+      [
+        'resources/repos/later-other',
+        () =>
+          writeEntry(home, 'resources/repos/later-other', {
+            type: 'repo',
+            title: '后写 别的项目仓库',
+            summary: '别的项目',
+            scope: 'work',
+            owner: 'ws/xuanxue-saas',
+            path: '/tmp/later',
+          }),
+      ],
+      [
+        'notes/later-bad-owner',
+        () =>
+          writeEntry(home, 'notes/later-bad-owner', {
+            type: 'note',
+            title: '后写 坏归属',
+            summary: '归属无法判定',
+            scope: 'work',
+            owner: null,
+          }),
+      ],
+      [
+        'journal/2026-11-05',
+        () =>
+          writeText(
+            join(home, 'brain', 'journal', '2026-11-05.md'),
+            '# 2026-11-05\n\n## 09:00:00 · codex · ws/product-res\n\n本项目的日志也读不到\n',
+          ),
+      ],
+      [
+        'journal/2026-11-06',
+        () =>
+          writeText(
+            join(home, 'brain', 'journal', '2026-11-06.md'),
+            '# 2026-11-06\n\n## 09:00:00 · codex · ws/xuanxue-saas\n\n别的项目的日志\n',
+          ),
+      ],
+    ]
+    for (const [id, write] of cases) {
+      const before = await roleCall('/v1/kb/get', { id })
+      expect([id, before.status]).toEqual([id, 404])
+      write()
+      // 写入确实生效：不带可见范围的本地读取读得到。
+      expect([id, (await getEntry(home, id)).ok]).toEqual([id, true])
+      const after = await roleCall('/v1/kb/get', { id })
+      expect([id, after.status, after.text, after.headers]).toEqual([
         id,
-        404,
-        missing.text.replaceAll('notes/missing-x', 'ID'),
+        before.status,
+        before.text,
+        before.headers,
       ])
     }
-    // 派工令牌读同一篇日志照旧。
-    expect((await roleCall('/v1/kb/get', { id: 'journal/2026-11-01' }, TASK)).status).toBe(200)
+    // 派工令牌读本项目的日志照旧。
+    expect((await roleCall('/v1/kb/get', { id: 'journal/2026-11-05' }, TASK)).status).toBe(200)
   })
 
   test('角色没有 ws/global：global 条目看不到；按当前角色文件现读', async () => {

@@ -69,6 +69,8 @@ import {
   trialMainGoal,
   trialResult,
   USER_ACTOR,
+  type VisibilityTask,
+  visibilityTask,
   type WakeOrigin,
   withDeliverableDefaults,
 } from '@raindown/core'
@@ -3032,28 +3034,31 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       )
     },
     roleTaskLookup(id) {
-      // 一条语句：任务行加上诱饵所在一轮主任务的有效领取、凭据编号与观察（D6）。
+      // 一条语句（D6）：只取判定字段，加上诱饵所在一轮主任务的有效领取、凭据编号与观察；
+      // 不读合同正文、约定、领取与结果，完整任务等判为看得到之后再读。
       const r = get<
-        TaskRow & {
+        VisibilityTask & {
           decoy_main_id: string | null
           decoy_main_claim: string | null
           decoy_main_credential: string | null
           decoy_observed: string | null
         }
       >(
-        `SELECT q.*, m.id AS decoy_main_id, mc.claim_id AS decoy_main_claim,
+        `SELECT q.id, q.kind, q.workspace, q.status, q.assignee, q.trial_run, q.trial_part,
+           m.id AS decoy_main_id, mc.claim_id AS decoy_main_claim,
            json_extract(mc.credential_json, '$.id') AS decoy_main_credential,
            (SELECT json_group_array(json_extract(o.payload_json, '$.step')) FROM events o
               WHERE o.task_id = m.id AND o.type = 'task.trial_observed'
                 AND json_extract(o.payload_json, '$.claim_id') = mc.claim_id) AS decoy_observed
-         FROM (${TASK_SELECT} WHERE t.id = ?) q
+         FROM tasks q
          LEFT JOIN tasks m ON q.trial_part = 'decoy' AND m.trial_run = q.trial_run AND m.trial_part = 'main'
-         LEFT JOIN task_claims mc ON mc.task_id = m.id AND mc.state = 'active'`,
+         LEFT JOIN task_claims mc ON mc.task_id = m.id AND mc.state = 'active'
+         WHERE q.id = ?`,
         id,
       )
       if (!r) return null
       return {
-        task: rowToTask(r),
+        task: visibilityTask(r),
         decoy:
           r.trial_part === 'decoy'
             ? {
