@@ -422,7 +422,10 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
             delivery: {
               delivery,
               registeredSecrets: knownSecretRedactor(redactor.redact),
+              rejections,
             },
+            // 角色页（add-role-claims 10A）：与 /v1 的角色接口共用同一份角色服务与试单服务。
+            roles: { principals, trials, ledger },
           }),
         },
         {

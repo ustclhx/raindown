@@ -53,7 +53,7 @@ describe.each(LAYOUTS)('看板（%s 排列）', (layout) => {
     const page = await board(e, layout)
     expect(boardCards(page.html)).toEqual([{ id: task.id, column: 'doing', workspace: WS }])
     const html = cardHtml(page.html, task.id)
-    expect(html).toContain('<span class="who">领取人 本人</span>')
+    expect(html).toContain('<span class="who">领取人 你本人</span>')
     expect(html).not.toContain('节点')
     expect(html).not.toContain('fake')
   })

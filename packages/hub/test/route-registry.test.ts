@@ -45,6 +45,19 @@ const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   'POST /ui/tasks/:id/accept',
   'POST /ui/tasks/:id/return',
   'POST /ui/tasks/:id/cancel',
+  // 角色领取（add-role-claims 第 10A 节，D15）
+  'POST /ui/tasks/:id/retry',
+  'POST /ui/tasks/:id/handoff',
+  'GET /ui/roles',
+  'GET /ui/roles/new/start',
+  'POST /ui/roles',
+  'GET /ui/roles/:id',
+  'POST /ui/roles/:id',
+  'POST /ui/roles/:id/remove',
+  'POST /ui/roles/:id/credentials',
+  'POST /ui/roles/:id/credentials/:cid/revoke',
+  'POST /ui/roles/:id/trials',
+  'GET /ui/roles/:id/trials/:run',
 ]
 
 const unclassified = (route: string) =>

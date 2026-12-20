@@ -313,6 +313,8 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   trialRun(runId: string): { main: TaskView | null; decoy: TaskView | null }
   /** 指给这个角色、主任务或诱饵还没结束的试单编号（按建立先后）。 */
   roleOpenTrialRuns(roleId: string): string[]
+  /** 指给这个角色的最近一轮试单编号（含已结束的）；没跑过为 null。角色页显示"最近一次试单结果"用。 */
+  roleLatestTrialRun(roleId: string): string | null
   /**
    * 文本里是否含有已登记的密钥值（与账本写入时的名单替换用同一份名单，见 scrub.ts）。
    * 只回答是否命中，不暴露名单里的值；供交付约定加载与结果单检查注入（D2、D10）。
@@ -3201,6 +3203,15 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
         ...TERMINAL_STATUSES,
         ...TERMINAL_STATUSES,
       ).map((r) => r.run)
+    },
+    roleLatestTrialRun(roleId) {
+      const r = get<{ run: string }>(
+        `SELECT trial_run AS run FROM tasks
+           WHERE trial_part = 'main' AND assignee = ?
+           ORDER BY created_seq DESC LIMIT 1`,
+        roleId,
+      )
+      return r?.run ?? null
     },
     activeClaim(taskId) {
       const r = get<ClaimRow>(

@@ -120,6 +120,20 @@ export function roleSessionOperations<T extends Pick<Operation<never, unknown>, 
   })
 }
 
+/**
+ * 角色会话实际列出的工具名与说明（顺序同 `roleSessionToolNames`）：说明先取角色专用的
+ * `ROLE_SESSION_SUMMARIES`，没有的取操作的通用说明。MCP 角色会话列工具与网页向导的预览都用这一份。
+ */
+export function roleSessionToolDescriptions<
+  T extends Pick<Operation<never, unknown>, 'name' | 'summary'>,
+>(ops: readonly T[], can: readonly string[]): { op: T; name: string; description: string }[] {
+  return roleSessionOperations(ops, can).map((op) => ({
+    op,
+    name: op.name,
+    description: ROLE_SESSION_SUMMARIES[op.name] ?? op.summary,
+  }))
+}
+
 /** 按会话绑定检查并改写操作输入；没有绑定时原样返回。 */
 export function applyBinding<I>(
   op: Pick<Operation<I, unknown>, 'name' | 'access' | 'replyAllowed' | 'bind'>,

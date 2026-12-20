@@ -148,7 +148,7 @@ describe('任务页', () => {
       [second, 'accepted'],
     ])
     expect(page.html).toContain('退回，原因：缺少截图')
-    expect(page.html).toContain('签收人 <span class="who">本人</span>（本人确认）')
+    expect(page.html).toContain('签收人 <span class="who">你本人</span>（本人确认）')
     expect(page.html).not.toContain('data-form=')
     expect(page.html).not.toContain('data-section="actions"')
   })

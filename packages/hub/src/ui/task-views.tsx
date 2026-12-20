@@ -5,16 +5,20 @@ import {
   type BoardColumn,
   CHECKERS,
   type CheckResult,
+  type ClaimEndReason,
   type ClaimView,
   DECISION_TEXT_MAX,
   type DeliverableFieldSpec,
   type DeliverableSpec,
   type EvidenceKind,
+  HANDOFF_NOTE_MAX,
+  type HandoffMode,
   type NormalizedField,
   type ReportQuestion,
   type SubmissionView,
   TASK_STAGE_LABELS,
   type TaskAttempt,
+  type TaskDeliveryDetail,
   type TaskStage,
   type TaskView,
   USER_ACTOR,
@@ -33,7 +37,7 @@ import { Shell, SiteNav, type SiteSection, Time } from './page.tsx'
 
 // ---------- 公共部分 ----------
 
-const STATUS_LABEL: Record<TaskView['status'], string> = {
+export const STATUS_LABEL: Record<TaskView['status'], string> = {
   queued: '排队中',
   running: '进行中',
   blocked: '卡住了',
@@ -44,7 +48,7 @@ const STATUS_LABEL: Record<TaskView['status'], string> = {
 }
 const KIND_LABEL = { delivery: '交付任务', managed: '托管任务' } as const
 
-const taskHref = (id: string) => `/ui/tasks/${encodeURIComponent(id)}`
+export const taskHref = (id: string) => `/ui/tasks/${encodeURIComponent(id)}`
 
 /** 页面出错时的提示：错误码、说明与逐条问题。 */
 export interface PageError {
@@ -53,7 +57,7 @@ export interface PageError {
   problems: string[]
 }
 
-const ErrorBanner: FC<{ error: PageError | null | undefined }> = ({ error }) =>
+export const ErrorBanner: FC<{ error: PageError | null | undefined }> = ({ error }) =>
   error ? (
     <div class="page-error" role="alert" data-error-code={error.code}>
       <p>{error.message}</p>
@@ -67,8 +71,34 @@ const ErrorBanner: FC<{ error: PageError | null | undefined }> = ({ error }) =>
     </div>
   ) : null
 
-/** 页面上显示的人：本人显示为"本人"，其他身份原样。 */
-export const personLabel = (actor: string): string => (actor === USER_ACTOR ? '本人' : actor)
+/** 角色标识 → 显示名；角色文件不在了的没有这一项，显示标识。 */
+export type RoleNames = ReadonlyMap<string, string>
+
+/**
+ * 页面上显示的人（add-role-claims 9A 的人读规矩，与命令行一致）：本人写"你本人"，角色写"角色 <名字>"
+ * （角色文件不在了写标识），其他身份原样。
+ */
+export const personLabel = (actor: string, names?: RoleNames): string => {
+  if (actor === USER_ACTOR) return '你本人'
+  if (actor.startsWith('role:')) {
+    const id = actor.slice('role:'.length)
+    return `角色 ${names?.get(id) ?? id}`
+  }
+  return actor
+}
+
+/** 这份结果单是谁、用哪份凭据交的（D12）：本人，或"角色 X，凭据 <编号>，代你交 / 角色自己交"。 */
+export const submitterLabel = (
+  s: Pick<SubmissionView, 'submitted_by' | 'credential' | 'on_behalf_of'>,
+  names?: RoleNames,
+): string =>
+  s.credential.kind === 'user'
+    ? '你本人'
+    : `${personLabel(s.submitted_by, names)}，凭据 ${s.credential.id}，${s.on_behalf_of === 'user' ? '代你交' : '角色自己交'}`
+
+/** 本人确认只认中枢给的 `self_confirmed`；助手代交的写明，免得被读成"自己交自己签"。 */
+const confirmationLabel = (self: boolean | undefined, delegated: boolean) =>
+  self ? (delegated ? '（本人确认，由助手代交）' : '（本人确认）') : ''
 
 /** 证据线索的种类，只改显示，表单里的写法不变。 */
 const EVIDENCE_KIND_LABEL: Record<EvidenceKind, string> = {
@@ -77,7 +107,7 @@ const EVIDENCE_KIND_LABEL: Record<EvidenceKind, string> = {
   commit: '提交记录',
 }
 
-const TopBar: FC<{ current?: SiteSection | undefined }> = ({ current }) => (
+export const TopBar: FC<{ current?: SiteSection | undefined }> = ({ current }) => (
   <header class="top">
     <a class="brand" href="/ui/board">
       <span class="logo" aria-hidden="true" />
@@ -404,11 +434,41 @@ export interface BlockedInfo {
   tried: string | null
 }
 
+/** 换手区（D11）：只给本人；试单、托管任务、已结束的任务没有。 */
+export interface HandoffModel {
+  /** 能做的动作：待领只能转给，进行中、卡住、等验收三种都能做。 */
+  modes: HandoffMode[]
+  /** 页面看到的最近一次领取（含已结束的）；从没被领过为 null。作隐藏字段回传。 */
+  latest_claim_id: string | null
+  /** 等验收时页面看到的待验收结果单；作隐藏字段回传。 */
+  pending_submission_id: string | null
+  /** 中枢给的"要不要停手确认"，页面不再自己推。 */
+  stop_required: boolean
+  /** 能进这个项目的角色（转给的目标）。 */
+  roles: { id: string; name: string }[]
+  /** 最近一次领取的领取人；是角色时带它各凭据最近使用时间里最晚的那个。 */
+  previous: { label: string; role: boolean; last_used_at: string | null } | null
+  /** 换手或到期后旧领取被拒的次数（只在内存里，重启清零）。 */
+  rejected: TaskDeliveryDetail['rejected']
+  /** 换手失败后回填的留言与所选角色（勾选框一律不回填）。 */
+  note: string
+  to: string
+}
+
 export interface TaskPageModel {
   task: TaskView
   stage: TaskStage | null
   claims: ClaimView[]
   submissions: SubmissionView[]
+  /** 谁处理、谁交的、谁签收（中枢给的三行事实）；托管任务为 null。 */
+  record: TaskDeliveryDetail['record'] | null
+  /** 换手时作废的结果单编号。 */
+  voided_by_handoff: string[]
+  /** 刚换手作废的那份结果单（换手成功后的结果页写明）。 */
+  voided_now: string | null
+  handoff: HandoffModel | null
+  /** 角色标识 → 显示名。 */
+  names: RoleNames
   blocked: BlockedInfo | null
   /** 托管任务的派工；交付任务为空。 */
   attempts: TaskAttempt[]
@@ -485,10 +545,19 @@ const Submission: FC<{
   spec: DeliverableSpec
   now: number
   nth: number
+  names: RoleNames
+  /** 换手时作废的（不是取消时作废的）。 */
+  handedOff: boolean
   /** 页面里 `#actions` 的落点：看板"去处理"先带人看到最新一份结果单。 */
   anchor?: boolean
-}> = ({ sub, spec, now, nth, anchor }) => {
+}> = ({ sub, spec, now, nth, names, handedOff, anchor }) => {
   const labels = new Map(spec.fields.map((f) => [f.name, f.label]))
+  const state =
+    sub.state === 'void'
+      ? handedOff
+        ? '已作废（换手）'
+        : '已作废（任务取消）'
+      : SUBMISSION_STATE_LABEL[sub.state]
   return (
     <article
       class="submission"
@@ -497,14 +566,17 @@ const Submission: FC<{
       data-state={sub.state}
     >
       <h3>
-        第 {nth} 份结果单 · {SUBMISSION_STATE_LABEL[sub.state]}
+        第 {nth} 份结果单 · {state}
         <small class="sid">
           <code>{sub.submission_id}</code>
         </small>
       </h3>
       <p class="meta">
-        交付人 <span class="who">{personLabel(sub.submitted_by)}</span> ·{' '}
+        交付人 <span class="who">{personLabel(sub.submitted_by, names)}</span> ·{' '}
         <Time iso={sub.submitted_at} now={now} />
+      </p>
+      <p class="submitted-by" data-submitted-by={sub.submission_id}>
+        谁交的：{submitterLabel(sub, names)}
       </p>
       <dl class="fields">
         <dt>结论</dt>
@@ -527,14 +599,14 @@ const Submission: FC<{
       ) : null}
       {sub.decision && sub.state === 'accepted' ? (
         <p class="decision" data-decision="accepted">
-          签收人 <span class="who">{personLabel(sub.decision.by)}</span>
-          {sub.decision.self_confirmed ? '（本人确认）' : ''}
+          签收人 <span class="who">{personLabel(sub.decision.by, names)}</span>
+          {confirmationLabel(sub.decision.self_confirmed, sub.on_behalf_of === 'user')}
           {sub.decision.text ? `：${sub.decision.text}` : ''}
         </p>
       ) : null}
       {sub.decision && sub.state === 'returned' ? (
         <p class="decision" data-decision="returned">
-          由 <span class="who">{personLabel(sub.decision.by)}</span> 退回，原因：
+          由 <span class="who">{personLabel(sub.decision.by, names)}</span> 退回，原因：
           {sub.decision.text ?? ''}
         </p>
       ) : null}
@@ -733,9 +805,16 @@ const ActionButton: FC<{ task: TaskView; action: string; label: string; tone?: s
   </form>
 )
 
+const isTrialTask = (task: TaskView) =>
+  task.contract.kind === 'delivery' && task.contract.trial !== undefined
+
+/** 因领取到期而卡住（D10）：不接受回答，只能换手或取消。 */
+const expiredBlock = (model: TaskPageModel) => model.blocked?.reason === 'claim_expired'
+
 /** 操作区的标题：直接说当前这一步。 */
 function actionsTitle(model: TaskPageModel): string | null {
   const { task } = model
+  if (expiredBlock(model)) return '安排这张任务'
   if (task.status === 'queued') return '领取'
   if (task.status === 'blocked') return '回答问题'
   if (model.pending) return '验收'
@@ -743,14 +822,142 @@ function actionsTitle(model: TaskPageModel): string | null {
   return null
 }
 
+/** 换手的保证与不保证（D11）：只在需要停手确认时显示。 */
+const HandoffPromise: FC = () => (
+  <div class="handoff-promise" data-handoff-promise>
+    <p>
+      <strong>保证：</strong>
+      换手之后，旧的领取不能再往中枢写任何东西；你确认它停下之后，新接手的人才能写。
+    </p>
+    <p>
+      <strong>不保证：</strong>
+      中枢管不了对方电脑上已经在跑的程序，旧工具在本机改的文件、推的提交、发出的消息，中枢看不见也拦不住；
+      "已停下"是否属实，中枢没法核实；旧角色如果还能进这个项目，照样能读这张任务；
+      同一个角色的另一份凭据仍有这个角色的权限；不同任务之间不互斥。
+    </p>
+  </div>
+)
+
+const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ task, h, now }) => {
+  const queued = task.status === 'queued'
+  const canReassign = h.modes.includes('reassign')
+  return (
+    <div class="handoff" id="handoff" data-section="handoff">
+      <h3>{queued ? '改派给某个角色' : '换人处理'}</h3>
+      {h.previous?.role ? (
+        <p class="previous" data-previous-call>
+          上一位是{h.previous.label}，
+          {h.previous.last_used_at ? (
+            <>
+              它最近一次调用中枢是 <Time iso={h.previous.last_used_at} now={now} />。
+            </>
+          ) : (
+            '还没有它调用中枢的记录。'
+          )}
+        </p>
+      ) : null}
+      {h.rejected.map((r) => (
+        <p class="rejected" data-rejected={r.claim_id}>
+          {r.reason === 'expired' ? '到期后' : '换手后'}被拒 {r.count} 次，最近一次{' '}
+          <Time iso={r.last_at} now={now} />
+        </p>
+      ))}
+      {h.stop_required ? (
+        <>
+          <p class="stop-hint">
+            换手前请先关掉它的会话；不确定它停没停，可以先在角色页撤销它的凭据。
+          </p>
+          <HandoffPromise />
+        </>
+      ) : null}
+      {h.pending_submission_id ? <p class="void-hint">换手会作废现在等验收的这份结果单。</p> : null}
+      <form
+        method="post"
+        action={`${taskHref(task.id)}/handoff`}
+        enctype="multipart/form-data"
+        class="task-form"
+        data-form="handoff"
+      >
+        <input type="hidden" name="seen_claim_id" value={h.latest_claim_id ?? ''} />
+        {h.pending_submission_id ? (
+          <input type="hidden" name="seen_submission_id" value={h.pending_submission_id} />
+        ) : null}
+        {h.stop_required ? (
+          <label for="f-stop" class="check">
+            <input type="checkbox" id="f-stop" name="stop_confirmed" value="yes" />
+            我已确认它停下了
+          </label>
+        ) : null}
+        {canReassign ? (
+          h.roles.length > 0 ? (
+            <>
+              <label for="f-handoff-to">转给哪个角色</label>
+              <select id="f-handoff-to" name="to">
+                {h.roles.map((r) => (
+                  <option value={r.id} selected={r.id === h.to}>
+                    {r.name}（{r.id}）
+                  </option>
+                ))}
+              </select>
+            </>
+          ) : (
+            <p class="empty-note">
+              还没有能进这个项目的角色，可以先在角色页给某个角色加上这个项目。
+            </p>
+          )
+        ) : null}
+        <label for="f-handoff-note">
+          留言（可不填，最多 {HANDOFF_NOTE_MAX} 字，接手的一方能看到）
+        </label>
+        <textarea id="f-handoff-note" name="note" rows={2} maxlength={HANDOFF_NOTE_MAX}>
+          {h.note}
+        </textarea>
+        <div class="handoff-buttons">
+          {h.modes.includes('takeover') ? (
+            <button type="submit" name="mode" value="takeover" class="btn primary">
+              我来接管
+            </button>
+          ) : null}
+          {canReassign && h.roles.length > 0 ? (
+            <button type="submit" name="mode" value="reassign" class="btn secondary">
+              {queued ? '改派给所选角色' : '转给所选角色'}
+            </button>
+          ) : null}
+          {h.modes.includes('release') ? (
+            <button type="submit" name="mode" value="release" class="btn secondary">
+              放回待领
+            </button>
+          ) : null}
+        </div>
+      </form>
+      <p class="fine">
+        同一个角色的几份凭据共用这个角色的领取：要把两个工具隔开，请给它们各建一个角色。
+      </p>
+    </div>
+  )
+}
+
 const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor }) => {
   const { task } = model
   if (task.contract.kind !== 'delivery') return null
+  const trial = isTrialTask(task)
+  if (task.status === 'failed' && !trial) {
+    return (
+      <section class="actions" id={anchor ? 'actions' : undefined} data-section="actions">
+        <h2>重试</h2>
+        <p class="retry-note" data-retry-note>
+          它自己报了失败，等于说它已经停手；如果它实际上还在动，重试后两边可能同时改同一份产出。
+        </p>
+        <ActionButton task={task} action="retry" label="重试（放回待领）" tone="primary" />
+      </section>
+    )
+  }
   const terminal = task.status === 'done' || task.status === 'failed' || task.status === 'cancelled'
-  if (terminal) return null
+  if (terminal || trial) return null
   const accept = model.decision?.kind === 'accept' ? model.decision : null
   const ret = model.decision?.kind === 'return' ? model.decision : null
   const title = actionsTitle(model)
+  const expired = expiredBlock(model)
   const options = model.blocked?.question?.options ?? []
   return (
     <section class="actions" id={anchor ? 'actions' : undefined} data-section="actions">
@@ -759,7 +966,7 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
         <ActionButton task={task} action="claim" label="领取" tone="primary" />
       ) : null}
       {model.submit ? <SubmitForm task={task} form={model.submit} /> : null}
-      {task.status === 'blocked' ? (
+      {task.status === 'blocked' && !expired ? (
         <form
           method="post"
           action={`${taskHref(task.id)}/reply`}
@@ -826,9 +1033,13 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
           </form>
         </>
       ) : null}
+      {model.handoff ? <HandoffArea task={task} h={model.handoff} now={model.now} /> : null}
       <details class="cancel-task">
         <summary>取消任务</summary>
         <p>取消后任务就结束了，不能恢复。</p>
+        <p class="cancel-scope" data-cancel-scope>
+          取消后这张任务不会再被任何人写。停手确认只管这一张任务：取消后另建一张任务去改同一份产出时，中枢不会拦着两边同时改。
+        </p>
         <ActionButton task={task} action="cancel" label="确认取消" tone="danger" />
       </details>
     </section>
@@ -838,6 +1049,7 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
 const Contract: FC<{ model: TaskPageModel }> = ({ model }) => {
   const { task } = model
   const c = task.contract
+  const due = task.claim?.due_at ?? null
   return (
     <section class="contract" data-section="contract">
       <h2>基本信息</h2>
@@ -853,11 +1065,25 @@ const Contract: FC<{ model: TaskPageModel }> = ({ model }) => {
         {c.kind === 'delivery' ? (
           <>
             <dt>负责人</dt>
-            <dd>{personLabel(c.owner)}</dd>
+            <dd>{personLabel(c.owner, model.names)}</dd>
+            {c.assignee ? (
+              <>
+                <dt>指给</dt>
+                <dd>{personLabel(`role:${c.assignee}`, model.names)}</dd>
+              </>
+            ) : null}
+            {due ? (
+              <>
+                <dt>截止时间</dt>
+                <dd data-due-at={due}>
+                  <Time iso={due} now={model.now} />
+                </dd>
+              </>
+            ) : null}
           </>
         ) : (
           <>
-            <dt>角色与执行器</dt>
+            <dt>执行配置与执行器</dt>
             <dd>
               {c.role} · {c.executor}
             </dd>
@@ -885,8 +1111,53 @@ const Contract: FC<{ model: TaskPageModel }> = ({ model }) => {
         ) : null}
         <dt>创建</dt>
         <dd>
-          {personLabel(task.created_by)} · <Time iso={task.created_at} now={model.now} />
+          {personLabel(task.created_by, model.names)} ·{' '}
+          <Time iso={task.created_at} now={model.now} />
         </dd>
+      </dl>
+    </section>
+  )
+}
+
+/** 谁处理、谁交的、谁签收三行（D12）：只按中枢给的事实显示，不在页面里重算。 */
+const RecordRows: FC<{ model: TaskPageModel }> = ({ model }) => {
+  const r = model.record
+  if (!r) return null
+  const names = model.names
+  const subs = model.submissions
+  const noSign = subs.some((s) => s.state === 'trial_closed')
+    ? '已交试单，自动结束，无需签收'
+    : '交过的结果单均已作废，无需签收'
+  const handled =
+    r.handled_by === null
+      ? '还没有人领取'
+      : r.handled_active
+        ? personLabel(r.handled_by, names)
+        : `${personLabel(r.handled_by, names)}（最近一次领取，已经结束）`
+  const submitted =
+    r.submitted !== null
+      ? submitterLabel(r.submitted, names)
+      : subs.length === 0
+        ? '还没有结果单'
+        : noSign
+  const signed =
+    r.signed !== null
+      ? `${personLabel(r.signed.by, names)}${confirmationLabel(
+          r.signed.self_confirmed,
+          r.submitted?.on_behalf_of === 'user',
+        )}`
+      : r.submitted === null && subs.length > 0
+        ? '无需签收'
+        : '还没有签收'
+  return (
+    <section class="record" data-section="record">
+      <dl>
+        <dt>谁处理</dt>
+        <dd data-record="handled">{handled}</dd>
+        <dt>谁交的</dt>
+        <dd data-record="submitted">{submitted}</dd>
+        <dt>谁签收</dt>
+        <dd data-record="signed">{signed}</dd>
       </dl>
     </section>
   )
@@ -894,14 +1165,30 @@ const Contract: FC<{ model: TaskPageModel }> = ({ model }) => {
 
 const Blocked: FC<{ info: BlockedInfo | null }> = ({ info }) =>
   info ? (
-    <section class="blocked" data-section="blocked">
-      <h2>{info.question ? '等你回答' : '卡住了'}</h2>
-      <p>{info.question ? info.question.text : info.message}</p>
-      {info.question ? <p class="summary">{info.message}</p> : null}
-      {info.missing ? <p>缺什么：{info.missing}</p> : null}
-      {info.tried ? <p>试过什么：{info.tried}</p> : null}
-    </section>
+    info.reason === 'claim_expired' ? (
+      <section class="blocked expired" data-section="blocked" data-expired="true">
+        <h2>领取已到截止时间，等你安排</h2>
+        <p>它没在截止时间之前交结果。请在下面接管、转给别的角色或放回待领，也可以取消这张任务。</p>
+      </section>
+    ) : (
+      <section class="blocked" data-section="blocked">
+        <h2>{info.question ? '等你回答' : '卡住了'}</h2>
+        <p>{info.question ? info.question.text : info.message}</p>
+        {info.question ? <p class="summary">{info.message}</p> : null}
+        {info.missing ? <p>缺什么：{info.missing}</p> : null}
+        {info.tried ? <p>试过什么：{info.tried}</p> : null}
+      </section>
+    )
   ) : null
+
+const CLAIM_END_LABEL: Record<ClaimEndReason, string> = {
+  done: '已完成',
+  failed: '任务失败',
+  cancelled: '任务取消',
+  expired: '已到期',
+  handed_off: '已换人',
+  trial_finished: '试单结束',
+}
 
 const Claims: FC<{ model: TaskPageModel }> = ({ model }) => (
   <section class="claims" data-section="claims">
@@ -910,15 +1197,20 @@ const Claims: FC<{ model: TaskPageModel }> = ({ model }) => (
     <ul>
       {model.claims.map((cl) => (
         <li data-claim-id={cl.claim_id} data-state={cl.state}>
-          领取人 <span class="who">{personLabel(cl.claimant)}</span> ·{' '}
+          领取人 <span class="who">{personLabel(cl.claimant, model.names)}</span>
+          {cl.assigned_by === 'user' ? '（由你指派）' : ''} ·{' '}
           <Time iso={cl.claimed_at} now={model.now} /> ·{' '}
           {cl.state === 'active'
             ? '进行中'
-            : cl.end_reason === 'done'
-              ? '已完成'
-              : cl.end_reason === 'failed'
-                ? '任务失败'
-                : '任务取消'}
+            : cl.end_reason
+              ? CLAIM_END_LABEL[cl.end_reason]
+              : '已结束'}
+          {cl.due_at ? (
+            <>
+              {' '}
+              · 截止 <Time iso={cl.due_at} now={model.now} />
+            </>
+          ) : null}
         </li>
       ))}
     </ul>
@@ -939,6 +1231,8 @@ const Submissions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anc
               spec={spec}
               now={model.now}
               nth={i + 1}
+              names={model.names}
+              handedOff={model.voided_by_handoff.includes(sub.submission_id)}
               anchor={anchor && i === last}
             />
           ))
@@ -964,11 +1258,17 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
         <TopBar />
         <main class="task-page" data-task-id={task.id} data-kind={task.contract.kind}>
           <ErrorBanner error={model.error} />
+          {model.voided_now ? (
+            <p class="page-notice" role="status" data-voided={model.voided_now}>
+              已换手。原来等验收的结果单 {model.voided_now} 已作废，不能再签收或退回。
+            </p>
+          ) : null}
           <h1 class="goal">{goal}</h1>
           <p class="sid">
             <code>{task.id}</code>
           </p>
           <Contract model={model} />
+          <RecordRows model={model} />
           <Blocked info={model.blocked} />
           {delivery ? (
             reviewFirst ? (

@@ -19,11 +19,10 @@ import {
   type Operation,
   principalId,
   type RaindownError,
-  ROLE_SESSION_SUMMARIES,
   readRaindownEnv,
   resolveRaindownHome,
   roleActor,
-  roleSessionOperations,
+  roleSessionToolDescriptions,
   taskBindingAllows,
   taskId,
   toJsonDocument,
@@ -239,14 +238,12 @@ export function checkRoleId(role: string): RaindownError | null {
 export function createRoleMcpServer(opts: RoleMcpServerOptions): Server {
   const bad = checkRoleId(opts.role)
   if (bad) throw new RaindownMcpConfigError(bad)
-  const ops = roleSessionOperations(
+  const listed = roleSessionToolDescriptions(
     (opts.operations ?? allOperations).filter((op) => !op.userOnly),
     opts.can ?? [],
   )
-  const tools = ops.map((op) => ({
-    ...toolFromOperation(op),
-    description: ROLE_SESSION_SUMMARIES[op.name] ?? op.summary,
-  }))
+  const ops = listed.map((t) => t.op)
+  const tools = listed.map(({ op, description }) => ({ ...toolFromOperation(op), description }))
   return buildServer(ops, tools, opts.home, roleActor(opts.role), {
     kind: 'role',
     role: opts.role,

@@ -331,9 +331,9 @@ test('显示给人看的文字：本人、证据种类用中文，错误码只�
     ).status,
   ).toBe(303)
   const page = await e.get(`/ui/tasks/${task.id}`)
-  expect(page.html).toContain('<dd>本人</dd>')
-  expect(page.html).toContain('领取人 <span class="who">本人</span>')
-  expect(page.html).toContain('交付人 <span class="who">本人</span>')
+  expect(page.html).toContain('<dd>你本人</dd>')
+  expect(page.html).toContain('领取人 <span class="who">你本人</span>')
+  expect(page.html).toContain('交付人 <span class="who">你本人</span>')
   expect(page.html).toContain('网页地址：https://example.test/a')
   expect(page.html).toContain('提交记录：abc1234')
   expect(page.html).toContain('文件路径：docs/a.md')

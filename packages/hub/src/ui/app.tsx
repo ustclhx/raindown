@@ -23,6 +23,7 @@ import { asMiddleware, userOnly } from '../server/auth.ts'
 import { proposalOf } from '../supervisor-tools/task-proposals.ts'
 import { APP_CSS, APP_JS, ICON_SVG } from './assets.ts'
 import { Board, type BoardModel, BoardPage, LoginPage, type UiItem } from './page.tsx'
+import { mountRolePages, type RolePagesDeps } from './role-routes.tsx'
 import { SESSION_TTL_MS, type UiSessions } from './sessions.ts'
 import { mountTaskPages, type TaskPagesDeps } from './task-routes.tsx'
 
@@ -66,7 +67,12 @@ export interface UiAppDeps {
    * 看板、新建任务页与任务页（add-delivery-tasks 7B）：交付服务与写账同一份登记值名单。
    * 未提供时这些页面不挂载。账本、任务服务与数据目录沿用 `inbox` 里的同一份。
    */
-  delivery?: Pick<TaskPagesDeps, 'delivery' | 'registeredSecrets'>
+  delivery?: Pick<TaskPagesDeps, 'delivery' | 'registeredSecrets' | 'rejections'>
+  /**
+   * 角色页、向导、签发与试单（add-role-claims 第 10A 节）：与接口共用同一份角色服务与试单服务。
+   * 需要同时提供 `delivery`；未提供时角色页不挂载，任务页的换手区不显示上一位的最近调用时间。
+   */
+  roles?: Pick<RolePagesDeps, 'principals' | 'trials' | 'ledger'>
 }
 
 const uiActRequest = z.strictObject({
@@ -249,6 +255,14 @@ export function createUiApp(deps: UiAppDeps): Hono {
   })
 
   if (deps.delivery) {
+    const gate = {
+      authed,
+      sameOrigin: (c: Context) => {
+        const port = deps.port()
+        return port !== undefined && sameOrigin(c, port)
+      },
+      login,
+    }
     mountTaskPages(
       app,
       {
@@ -256,18 +270,25 @@ export function createUiApp(deps: UiAppDeps): Hono {
         ledger: deps.inbox.ledger,
         tasks: deps.inbox.tasks,
         home: deps.inbox.home,
+        ...(deps.roles ? { principals: deps.roles.principals } : {}),
         ...(deps.settle ? { settle: deps.settle } : {}),
         now,
       },
-      {
-        authed,
-        sameOrigin: (c) => {
-          const port = deps.port()
-          return port !== undefined && sameOrigin(c, port)
-        },
-        login,
-      },
+      gate,
     )
+    if (deps.roles) {
+      mountRolePages(
+        app,
+        {
+          ...deps.roles,
+          home: deps.inbox.home,
+          registeredSecrets: deps.delivery.registeredSecrets,
+          ...(deps.settle ? { settle: deps.settle } : {}),
+          now,
+        },
+        gate,
+      )
+    }
   }
 
   app.post('/logout', (c) => {
