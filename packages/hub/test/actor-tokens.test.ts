@@ -1,17 +1,20 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import {
   chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { initRaindownHome, raindownPaths } from '@raindown/core'
 import {
   BOUND_TOKEN_PREFIX,
@@ -222,9 +225,10 @@ describe('Token 认证（hub-daemon 增量）', () => {
       expect([name, started.error.code]).toEqual([name, 'invalid_hub_tokens'])
       expect([name, started.error.message.includes(hint)]).toEqual([name, true])
       // 拒绝启动不改动登记表、账本和使用者令牌。
-      expect(readFileSync(hubTokensPath(home), 'utf8')).toBe(registry)
-      expect(readFileSync(paths.ledgerDb).equals(ledgerBefore)).toBe(true)
-      expect(readFileSync(paths.hubToken, 'utf8')).toBe(userToken)
+      // 只比较布尔值，失败时不把登记表和使用者令牌的原文打进日志。
+      expect([name, readFileSync(hubTokensPath(home), 'utf8') === registry]).toEqual([name, true])
+      expect([name, readFileSync(paths.ledgerDb).equals(ledgerBefore)]).toEqual([name, true])
+      expect([name, readFileSync(paths.hubToken, 'utf8') === userToken]).toEqual([name, true])
     }
   })
 
@@ -280,7 +284,7 @@ describe('Token 认证（hub-daemon 增量）', () => {
     expect(listed.tokens).toHaveLength(1)
     expect(listed.tokens[0]?.revoked_at).not.toBeNull()
     expect(listed.tokens[0]?.last_used_at).not.toBeNull()
-    expect(JSON.stringify(listed)).not.toContain(secret)
+    expect(JSON.stringify(listed).includes(secret)).toBe(false)
   })
 
   test('token 文件：0600，只存摘要；重启后仍有效，撤销仍生效', async () => {
@@ -291,13 +295,14 @@ describe('Token 认证（hub-daemon 增量）', () => {
     const path = hubTokensPath(home)
     expect(statSync(path).mode & 0o777).toBe(0o600)
     const text = readFileSync(path, 'utf8')
-    for (const t of [a, b]) expect(text).not.toContain(t.secret)
-    expect(text).toContain(sha256Hex(a.secret))
+    expect([a, b].map((t) => text.includes(t.secret))).toEqual([false, false])
+    expect(text.includes(sha256Hex(a.secret))).toBe(true)
     const file = JSON.parse(text) as { tokens: Array<Record<string, unknown>> }
     expect(Object.keys(file.tokens[0] ?? {}).sort()).toEqual(
       ['actor', 'id', 'issued_at', 'last_used_at', 'note', 'revoked_at', 'sha256'].sort(),
     )
     expect(file.tokens.some((t) => 'remote' in t)).toBe(false)
+    expect(file.tokens.map((t) => Object.keys(t).length > 0)).toEqual([true, true])
     await hub?.stop()
     hub = undefined
     const again = await runHub({
@@ -342,21 +347,26 @@ describe('Token 认证（hub-daemon 增量）', () => {
     }
     expect(existsSync(hubTokensPath(home))).toBe(false)
     expect((await call('/v1/hub/tokens', { body: { actor: 'node:n1' } })).status).toBe(201)
-    expect(readFileSync(hubTokensPath(home), 'utf8')).not.toContain('remote')
+    const saved = JSON.parse(readFileSync(hubTokensPath(home), 'utf8')) as {
+      tokens: Record<string, unknown>[]
+    }
+    expect([saved.tokens.length, saved.tokens.some((t) => 'remote' in t)]).toEqual([1, false])
   })
 
   /**
    * 不再有远程令牌（add-bot-access D5；hub-daemon "登记表里有远程令牌""照说明恢复后旧凭据仍无效"）。
-   * 断言只比较状态码、错误码、编号与布尔值，不打印明文。
+   * 断言一律先算布尔值或只比较合法编号，失败时不把凭据、摘要、备注和登记表原文打进日志。
    */
   const remoteSecret = `${BOUND_TOKEN_PREFIX}${'r'.repeat(43)}`
   const remoteId = 'tok_00000000aaaa'
+  /** 每次运行不同的备注，用来确认诊断不回显记录里的自由文本。 */
+  const remoteNote = `备注-${randomBytes(6).toString('hex')}`
   const remoteRecord = (extra: Record<string, unknown>): Record<string, unknown> => ({
     id: remoteId,
     actor: 'grok',
     sha256: sha256Hex(remoteSecret),
     issued_at: '2026-10-24T00:00:00.000Z',
-    note: 'Grok Bot',
+    note: remoteNote,
     last_used_at: null,
     revoked_at: null,
     ...extra,
@@ -371,6 +381,20 @@ describe('Token 认证（hub-daemon 增量）', () => {
     last_used_at: null,
     revoked_at: null,
   }
+  const oddId = `<不是编号-${randomBytes(4).toString('hex')}>`
+  /** 整份错误（说明与 details）里不该出现的东西，各自是否出现。全为 false 才对。 */
+  const leaks = (error: unknown) => {
+    const text = JSON.stringify(error)
+    return [
+      remoteSecret,
+      nodeSecret,
+      sha256Hex(remoteSecret),
+      sha256Hex(nodeSecret),
+      remoteNote,
+      oddId,
+    ].map((v) => text.includes(v))
+  }
+  const NO_LEAKS = [false, false, false, false, false, false]
   const quiet = { info() {}, warn() {} }
   /** 已有账本和使用者令牌的数据目录（先正常启动、停下一次）。 */
   const usedHome = async () => {
@@ -380,26 +404,39 @@ describe('Token 认证（hub-daemon 增量）', () => {
     await first.data.stop()
     return home
   }
+  /** 数据目录下的全部文件（相对路径，排好序）。 */
+  const fileList = (dir: string): string[] =>
+    readdirSync(dir, { recursive: true, withFileTypes: true })
+      .filter((d) => d.isFile())
+      .map((d) => relative(dir, join(d.parentPath, d.name)))
+      .sort()
+  const GROUPS: [string, Record<string, unknown>][] = [
+    ['remote: true', { remote: true }],
+    ['remote: false', { remote: false }],
+    ['已撤销且带 remote', { remote: true, revoked_at: '2026-10-25T00:00:00.000Z' }],
+  ]
 
   test('登记表里有远程令牌：remote 为 true、false、已撤销带 remote 三组都拒绝启动，说明列出编号、要求备份后整条删掉，登记表逐字节不变', async () => {
-    const groups: [string, Record<string, unknown>][] = [
-      ['remote: true', { remote: true }],
-      ['remote: false', { remote: false }],
-      ['已撤销且带 remote', { remote: true, revoked_at: '2026-10-25T00:00:00.000Z' }],
-    ]
-    for (const [name, extra] of groups) {
+    for (const [name, extra] of GROUPS) {
       const home = await usedHome()
       const paths = raindownPaths(home)
       writeRegistry(home, [nodeRecord, remoteRecord(extra)])
       const registry = readFileSync(hubTokensPath(home))
       const ledgerBefore = readFileSync(paths.ledgerDb)
+      const userToken = readFileSync(paths.hubToken)
+      const files = fileList(home)
       const started = await runHub({ home, port: 0, logger: quiet, secrets: { watch: false } })
       if (started.ok) {
         hub = started.data
         throw new Error(`带 ${name} 的登记表不应能启动`)
       }
       const { code, message, details } = started.error
-      expect([name, code, details]).toEqual([name, 'invalid_hub_tokens', { records: [remoteId] }])
+      expect([name, code]).toEqual([name, 'invalid_hub_tokens'])
+      // details 只有合法编号（先比成布尔值，不把 details 原样送进断言）。
+      expect([name, JSON.stringify(details) === JSON.stringify({ records: [remoteId] })]).toEqual([
+        name,
+        true,
+      ])
       // 说明：列出这条记录的编号，不列无关的节点令牌；先备份、再整条删掉；不出现"只删字段"的说法。
       expect([
         name,
@@ -408,26 +445,78 @@ describe('Token 认证（hub-daemon 增量）', () => {
         message.includes('备份'),
         message.includes('整条删掉'),
         message.includes('重新签发'),
-        /删掉(这个|该)?字段|删除(这个|该)?字段/.test(message),
+        /字段|标注/.test(message),
       ]).toEqual([name, true, false, true, true, true, false])
-      // 拒绝启动：登记表、账本都逐字节不变。
-      expect([name, readFileSync(hubTokensPath(home)).equals(registry)]).toEqual([name, true])
-      expect([name, readFileSync(paths.ledgerDb).equals(ledgerBefore)]).toEqual([name, true])
+      expect([name, ...leaks(started.error)]).toEqual([name, ...NO_LEAKS])
+      // 拒绝启动：登记表、账本、使用者令牌都逐字节不变，没有新文件。
+      expect([
+        name,
+        readFileSync(hubTokensPath(home)).equals(registry),
+        readFileSync(paths.ledgerDb).equals(ledgerBefore),
+        readFileSync(paths.hubToken).equals(userToken),
+        JSON.stringify(fileList(home)) === JSON.stringify(files),
+      ]).toEqual([name, true, true, true, true])
     }
   })
 
-  test('编号不合法的远程令牌记录：说明按序号指出，不回显记录里的原文', async () => {
+  test('从没启动过、只放了登记表的数据目录：三组远程令牌记录都在拿锁之前拒绝启动，不留下锁文件和使用者令牌，登记表内容与权限不变', async () => {
+    for (const [name, extra] of GROUPS) {
+      const home = await setupHome()
+      const paths = raindownPaths(home)
+      writeRegistry(home, [nodeRecord, remoteRecord(extra)])
+      chmodSync(hubTokensPath(home), 0o644)
+      const registry = readFileSync(hubTokensPath(home))
+      const files = fileList(home)
+      // 先验前提：确实还没有使用者令牌和锁文件。
+      expect([name, existsSync(paths.hubToken), files.includes('state/hub.lock')]).toEqual([
+        name,
+        false,
+        false,
+      ])
+      const started = await runHub({ home, port: 0, logger: quiet, secrets: { watch: false } })
+      if (started.ok) {
+        hub = started.data
+        throw new Error(`带 ${name} 的登记表不应能启动`)
+      }
+      expect([name, started.error.code, ...leaks(started.error)]).toEqual([
+        name,
+        'invalid_hub_tokens',
+        ...NO_LEAKS,
+      ])
+      expect([
+        name,
+        JSON.stringify(fileList(home)) === JSON.stringify(files),
+        readFileSync(hubTokensPath(home)).equals(registry),
+        existsSync(paths.hubToken),
+        statSync(hubTokensPath(home)).mode & 0o777,
+      ]).toEqual([name, true, true, false, 0o644])
+    }
+    // 正向对照：同样的目录放一份合规的登记表，启动成功并照常生成使用者令牌、收紧登记表权限。
     const home = await setupHome()
-    const odd = '<不是编号>'
-    writeRegistry(home, [nodeRecord, { ...remoteRecord({ remote: true }), id: odd }])
+    writeRegistry(home, [nodeRecord])
+    chmodSync(hubTokensPath(home), 0o644)
+    const started = await runHub({ home, port: 0, logger: quiet, secrets: { watch: false } })
+    if (!started.ok) throw new Error(started.error.code)
+    hub = started.data
+    expect([
+      existsSync(raindownPaths(home).hubToken),
+      statSync(hubTokensPath(home)).mode & 0o777,
+    ]).toEqual([true, 0o600])
+  })
+
+  test('编号不合法的远程令牌记录：说明按序号指出，整份错误不回显记录里的原文', async () => {
+    const home = await setupHome()
+    writeRegistry(home, [nodeRecord, { ...remoteRecord({ remote: true }), id: oddId }])
     const r = await runHub({ home, port: 0, logger: quiet, secrets: { watch: false } })
     if (r.ok) {
       hub = r.data
       throw new Error('不应能启动')
     }
-    expect(r.error.code).toBe('invalid_hub_tokens')
-    expect(r.error.message.includes('第 2 条')).toBe(true)
-    expect(r.error.message.includes(odd)).toBe(false)
+    expect([r.error.code, r.error.message.includes('第 2 条'), ...leaks(r.error)]).toEqual([
+      'invalid_hub_tokens',
+      true,
+      ...NO_LEAKS,
+    ])
   })
 
   test('照说明恢复后旧凭据仍无效：备份并整条删掉远程令牌记录后启动成功，原来的值 401，无关的节点令牌照常可用', async () => {
@@ -439,7 +528,8 @@ describe('Token 认证（hub-daemon 增量）', () => {
       hub = refused.data
       throw new Error('不应能启动')
     }
-    expect(refused.error.details).toEqual({ records: [remoteId] })
+    const listed = (refused.error.details as { records: string[] }).records
+    expect(JSON.stringify(listed) === JSON.stringify([remoteId])).toBe(true)
     // 使用者照说明：先备份，再把说明里列出的记录整条删掉。
     const backup = `${hubTokensPath(home)}.bak`
     copyFileSync(hubTokensPath(home), backup)
@@ -447,13 +537,12 @@ describe('Token 认证（hub-daemon 增量）', () => {
       version: number
       tokens: { id: string }[]
     }
-    const listed = (refused.error.details as { records: string[] }).records
     writeFileSync(
       hubTokensPath(home),
       JSON.stringify({ ...parsed, tokens: parsed.tokens.filter((t) => !listed.includes(t.id)) }),
     )
     const started = await runHub({ home, port: 0, logger: quiet, secrets: { watch: false } })
-    if (!started.ok) throw new Error(started.error.message)
+    if (!started.ok) throw new Error(started.error.code)
     hub = started.data
     expect(readFileSync(backup).equals(original)).toBe(true)
     const send = (token: string, path: string, body?: unknown) =>
@@ -478,17 +567,46 @@ describe('Token 认证（hub-daemon 增量）', () => {
     expect(await codeOf(registered)).toEqual([200, null])
   })
 
-  test('反例：只删 remote 字段而不删整条，旧值会变成能用的本机令牌（说明不能这样写的原因）', async () => {
-    const home = await usedHome()
-    const { remote: _drop, ...fieldOnly } = remoteRecord({ remote: true })
-    writeRegistry(home, [fieldOnly, nodeRecord])
-    const started = await runHub({ home, port: 0, logger: quiet, secrets: { watch: false } })
-    if (!started.ok) throw new Error(started.error.message)
-    hub = started.data
-    const res = await fetch(`${started.data.url}/v1/tasks`, {
-      headers: { Authorization: `Bearer ${remoteSecret}` },
+  test('恢复指引：启动说明和文档都要求先备份、整条移除，都不出现只删字段或只去掉标注的做法', async () => {
+    const home = await setupHome()
+    writeRegistry(home, [remoteRecord({ remote: true })])
+    const r = await runHub({ home, port: 0, logger: quiet, secrets: { watch: false } })
+    if (r.ok) {
+      hub = r.data
+      throw new Error('不应能启动')
+    }
+    const doc = readFileSync(join(import.meta.dir, '..', '..', '..', 'docs', 'hub-auth.md'), 'utf8')
+    const start = doc.indexOf('**远程令牌已移除**')
+    expect(start).toBeGreaterThan(0)
+    const section = doc.slice(start, doc.indexOf('\n- ', start + 1))
+    const fieldOnly = /(删掉|删除|去掉|移除)(这个|该|那个)?(字段|标注)(后|再|即可|就)/
+    expect([
+      r.error.message.includes('备份'),
+      r.error.message.includes('整条删掉'),
+      fieldOnly.test(r.error.message),
+      section.includes('备份'),
+      section.includes('整条移除'),
+      fieldOnly.test(section),
+    ]).toEqual([true, true, false, true, true, false])
+  })
+
+  test('失败的断言不把凭据带进输出：故意失败的子进程夹具确实失败，两路输出里没有标记、明文和摘要', () => {
+    const marker = `probe${randomBytes(8).toString('hex')}`
+    const secret = `${BOUND_TOKEN_PREFIX}${marker}${'x'.repeat(43 - marker.length)}`
+    const fixture = join(import.meta.dir, 'fixtures', 'token-leak-probe.ts')
+    const r = spawnSync(process.execPath, [fixture], {
+      env: { ...process.env, RAINDOWN_LEAK_PROBE_MARKER: marker },
+      encoding: 'utf8',
+      timeout: 60_000,
     })
-    expect(res.status).toBe(200)
+    const out = `${r.stdout ?? ''}${r.stderr ?? ''}`
+    expect([
+      r.status !== 0,
+      out.includes('Expected'),
+      out.includes(marker),
+      out.includes(secret),
+      out.includes(sha256Hex(secret)),
+    ]).toEqual([true, true, false, false, false])
   })
 
   test('token 文件损坏时中枢拒绝启动', async () => {

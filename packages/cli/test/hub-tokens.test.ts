@@ -99,7 +99,7 @@ describe('raindown hub token', () => {
 
     const listed = await cli('hub', 'token', 'list')
     expect(listed.code).toBe(0)
-    expect(JSON.stringify(listed.doc)).not.toContain(secret)
+    expect(JSON.stringify(listed.doc).includes(secret)).toBe(false)
     expect(listed.doc.data.tokens).toHaveLength(before + 1)
 
     const revoked = await cli('hub', 'token', 'revoke', token.id)

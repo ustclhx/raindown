@@ -264,6 +264,35 @@ async function cleanCredentials(home: string, records: readonly TokenRecord[]): 
   }
 }
 
+/**
+ * 只读地读取并严格校验登记表（add-bot-access D5）：不存在返回 null；不合规返回与启动时相同的诊断。
+ * 不改权限、不清理凭据文件、不写任何东西。中枢在拿单实例锁之前先用它预检（见 `startHub`），
+ * 持锁后 `openTokenStore` 仍以当时的文件为准再读一次。
+ */
+export async function readTokenRegistry(home: string): Promise<Result<TokenRecord[] | null>> {
+  const path = hubTokensPath(home)
+  let text: string
+  try {
+    text = await readFile(path, 'utf8')
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? ok(null) : corrupt(path)
+  }
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return corrupt(path)
+  }
+  const parsed = fileSchema.safeParse(raw)
+  if (!parsed.success) {
+    const remote = remoteRecords(raw, parsed.error)
+    return remote.length > 0 ? remoteRecordsFound(path, remote) : corrupt(path)
+  }
+  const problems = parsed.data.tokens.map(recordProblem).filter((p) => p !== null)
+  if (problems.length > 0) return corrupt(path, problems.join('；'))
+  return ok(parsed.data.tokens)
+}
+
 export async function openTokenStore(
   home: string,
   opts: TokenStoreOptions = {},
@@ -272,21 +301,17 @@ export async function openTokenStore(
   const now = opts.now ?? Date.now
   const fs: TokenFs = { ...REAL_FS, ...opts.fs }
   const iso = () => new Date(now()).toISOString()
-  let records: TokenRecord[] = []
-  try {
-    const text = await readFile(path, 'utf8')
-    await chmod(path, 0o600)
-    const raw: unknown = JSON.parse(text)
-    const parsed = fileSchema.safeParse(raw)
-    if (!parsed.success) {
-      const remote = remoteRecords(raw, parsed.error)
-      return remote.length > 0 ? remoteRecordsFound(path, remote) : corrupt(path)
+  const read = await readTokenRegistry(home)
+  if (!read.ok) return read
+  const records0 = read.data
+  let records: TokenRecord[] = records0 ?? []
+  // 校验通过之后才收紧权限：拒绝启动时登记表的内容和权限都不变。
+  if (records0 !== null) {
+    try {
+      await chmod(path, 0o600)
+    } catch {
+      return corrupt(path)
     }
-    const problems = parsed.data.tokens.map(recordProblem).filter((p) => p !== null)
-    if (problems.length > 0) return corrupt(path, problems.join('；'))
-    records = parsed.data.tokens
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return corrupt(path)
   }
   await cleanCredentials(home, records)
 

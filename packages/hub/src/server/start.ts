@@ -15,7 +15,7 @@ import { systemClock } from './clock.ts'
 import { acquireHubLock } from './lock.ts'
 import { type MaintenanceOptions, startMaintenance } from './maintenance.ts'
 import { ensureHubToken } from './token.ts'
-import { type HubTokenStore, openTokenStore } from './tokens.ts'
+import { type HubTokenStore, openTokenStore, readTokenRegistry } from './tokens.ts'
 
 type HubLedger = LedgerReader & LedgerMaintenance
 
@@ -58,6 +58,12 @@ export interface RunningHub {
 
 /** 锁 → 旧账本检查 → token / 配置 → 打开账本 → 路由 → 监听 → 定时维护。 */
 export async function startHub(options: StartHubOptions): Promise<Result<RunningHub>> {
+  // 拿锁之前对已有的登记表做只读预检（add-bot-access D5）：不合规就拒绝启动，不留下锁文件和使用者令牌。
+  // 旧账本仍按原顺序先判：有旧账本时跳过预检，交给持锁后的原有检查，两种拒绝的先后不变。
+  if ((await checkNoLegacyLedger(raindownPaths(options.home).state)).ok) {
+    const registry = await readTokenRegistry(options.home)
+    if (!registry.ok) return registry
+  }
   const acquired = await acquireHubLock(options.home)
   if (!acquired.ok) return acquired
   const lock = acquired.data
