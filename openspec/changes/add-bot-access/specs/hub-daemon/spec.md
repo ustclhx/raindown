@@ -14,7 +14,7 @@
 ### Requirement: Token 认证
 除健康检查外，所有 API 都 MUST 携带 `Authorization: Bearer <token>`。认证失败返回 401，且不泄露任何账本内容。请求的操作者身份 SHALL 由 token 决定：
 - `state/hub.token`（首次启动时生成，权限 0600）是 `user` 的 token；持有者可以用 `X-Raindown-Actor` 声明一个非 `user` 的身份，不声明时身份为 `user`；
-- `raindown hub token issue <actor>` 签发的 token 绑定一个非 `user` 的操作者（现行只能签发节点令牌），中枢只保存其摘要；使用这类 token 时身份固定为绑定的操作者，`X-Raindown-Actor` 与之不一致时 MUST 返回 403，错误码为 `actor_mismatch`；不再有远程令牌：签发不接受 `--remote`，令牌登记表里出现带 `remote` 的记录时按登记表损坏处理、中枢拒绝启动，说明写出这几条记录的编号和"从 state/hub-tokens.json 删掉这几条记录再启动"；
+- `raindown hub token issue <actor>` 签发的 token 绑定一个非 `user` 的操作者（现行只能签发节点令牌），中枢只保存其摘要；使用这类 token 时身份固定为绑定的操作者，`X-Raindown-Actor` 与之不一致时 MUST 返回 403，错误码为 `actor_mismatch`；不再有远程令牌：签发不接受 `--remote`；令牌登记表的严格校验不再认识 `remote` 字段，带它的记录（不论值和是否已撤销）使校验失败、中枢拒绝启动，失败说明按问题位置指出这几条记录的编号，中枢不自动改写登记表；
 - `raindown role credential issue <标识>` 签发的角色凭据绑定一个角色，令牌登记表保存编号、身份、类别、代交标记、时间和摘要，不存明文，明文另写进本机的凭据文件；使用它时身份固定为 `role:<标识>`，声明别的身份 MUST 返回 403 `actor_mismatch`；请求带的预期角色头与凭据所属角色不同，或非角色凭据带了预期角色头，MUST 返回 403 `role_mismatch`；角色文件不在、不合法或类别与登记的不一致时返回 403 `role_unavailable`；经角色页或命令行删除角色时，先让它的凭据全部失效并写进登记表，成功后才删角色文件；同一份角色凭据既可配给本机角色会话（读凭据文件），也可配给网络客户端（放进请求头）；
 - 被 `raindown hub token revoke` 或 `raindown role credential revoke` 撤销的 token MUST 立即失效：两个入口走同一个撤销处理，撤销角色凭据时随后删除它的凭据文件。之后直接带旧值请求返回 401 `unauthorized`；凭据文件已删除时，本机角色会话在本地报 `credential_missing`、不发请求；文件没删掉时，会话照常读到旧值，请求被中枢以 401 拒绝；网络客户端的下一次请求返回 401 `unauthorized`（它启动时已读进请求头的旧值同样被拒）。
 
@@ -27,8 +27,8 @@
 - **THEN** 返回 403 `actor_mismatch`，不产生任何事件
 
 #### Scenario: 登记表里有远程令牌
-- **WHEN** 令牌登记表里有一条带 `remote: true` 的记录，启动中枢
-- **THEN** 中枢拒绝启动，错误码 `invalid_hub_tokens`，说明列出这条记录的编号并写明删掉它再启动；登记表文件逐字节不变
+- **WHEN** 三组登记表分别有一条 `remote: true`、一条 `remote: false`、一条已撤销且带 `remote` 的记录，启动中枢
+- **THEN** 三组都拒绝启动，错误码 `invalid_hub_tokens`，说明列出那条记录的编号；登记表文件逐字节不变；正向对照：删掉这个字段后启动成功
 
 #### Scenario: 不能再签远程令牌
 - **WHEN** 执行 `raindown hub token issue node:mac2 --remote`
@@ -49,8 +49,8 @@
 ## ADDED Requirements
 
 ### Requirement: 叫醒与没人来领的定时工作
-中枢 SHALL 订阅账本提交来决定叫醒，并在现有的 30 秒领取到期清扫里检查待领任务是否没人来领（启动时先扫一次）。中枢停止时 MUST 结束还在运行的叫醒命令，不等待在途的地址请求。叫醒不增加进程、端口、数据库或队列。
+中枢 SHALL 订阅账本提交来决定叫醒，并在现有的领取到期清扫里检查没人来领（启动立即、之后每 30 秒）。两者在同一个版本里启用。中枢停止时 MUST 按顺序：停止订阅与取新待发、丢弃待发、取消在途地址请求、整组结束在途叫醒命令（2 秒内没结束就强制结束并核实组内无残留），然后关闭账本。叫醒不增加进程、端口、数据库或队列。
 
 #### Scenario: 停止时有叫醒命令在跑
-- **WHEN** 一条叫醒命令运行中，使用者停止中枢
-- **THEN** 这条命令的整组进程被结束；中枢正常退出
+- **WHEN** 一条忽略 SIGTERM、并起了子进程的叫醒命令运行中，另有一条待发，使用者停止中枢
+- **THEN** 这条命令和它的子进程都被结束；待发的那条没有发出；中枢正常退出

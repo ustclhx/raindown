@@ -8,8 +8,8 @@
 - **THEN** 页面返回 422，显示该约定不能用的说明与具体问题（错误码只作为页面上的标记，不显示给使用者），已填的目标仍在表单中，没有创建任务
 
 #### Scenario: 指给一个收通知的角色
-- **WHEN** 项目 `ws/demo` 有收通知的角色 a 和自己来的角色 c，使用者在新建任务页选 `ws/demo`、在"指给谁"里选 a 提交
-- **THEN** "指给谁"列出 a 和 c，a 旁标"会收到通知"；新任务的 `assignee` 是 a，a 收到一次通知；不选时新任务没有 `assignee`，没有任何通知
+- **WHEN** 项目 `ws/demo` 有收通知的角色 aa 和自己来的角色 cc，使用者在新建任务页选 `ws/demo`、在"指给谁"里选 aa 提交
+- **THEN** "指给谁"列出 aa 和 cc，aa 旁标"会收到通知"；新任务的 `assignee` 是 aa，aa 收到一次通知；不选时新任务没有 `assignee`，没有任何通知
 
 #### Scenario: 指给看不到这个项目的角色
 - **WHEN** 使用者改写表单，把"指给谁"设成不能进所选项目的角色后提交
@@ -21,5 +21,5 @@
 角色页的全部写表单（含能写叫醒命令的编辑表单）SHALL 只接受带网页登录会话、且通过同源检查（`Origin` 存在且等于中枢自己的本机地址，`Sec-Fetch-Site` 存在时为 `same-origin`）的提交；登录会话 Cookie 为 `httpOnly`、`SameSite=Strict`。跨站提交 MUST 返回 403 `origin_denied`，角色文件和 `config/` 提交历史不变。
 
 #### Scenario: 跨站提交叫醒命令
-- **WHEN** 带有效登录会话，以 `Origin: http://evil.example`、`Sec-Fetch-Site: cross-site` 提交角色编辑表单，内容是把 `wake.command` 改成一条测试命令；再不带 `Origin` 提交一次
-- **THEN** 两次都返回 403 `origin_denied`，角色文件逐字节不变，`config/` 没有新提交；正向对照：同一表单以同源提交，角色文件里出现这条命令
+- **WHEN** 带有效登录会话提交角色编辑表单，内容是把 `wake.command` 改成一条测试命令，分别：`Origin: http://evil.example`；不带 `Origin`；`Origin` 正确但 `Sec-Fetch-Site: cross-site`；同源但没有会话。另以跨站方式提交"试一次叫醒"
+- **THEN** 前三次 403 `origin_denied`，没有会话的被拒；跨站的试一次叫醒也被拒、命令没有运行；角色文件逐字节不变，`config/` 没有新提交；正向对照：带会话的同源提交，角色文件里出现这条命令

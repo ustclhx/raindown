@@ -1,78 +1,113 @@
 ## ADDED Requirements
 
 ### Requirement: 网络入口的路径与传输
-中枢 SHALL 在现有端口上提供 `POST /v1/mcp`，按 MCP Streamable HTTP（规范 2025-11-25）工作：无状态（不发会话编号，每个请求独立处理）、只回 JSON（不开 SSE 流）、请求体上限 2 MiB。`GET /v1/mcp` 对角色凭据 MUST 返回 405 `method_not_allowed` 并带 `Allow: POST`。网络入口 MUST 落在 `/v1/*` 下，先经过现有的令牌认证、角色文件现读和按实际命中路由的默认拒绝，不另开端口、不另写认证。中枢仍只监听 `127.0.0.1`。
+中枢 SHALL 在现有端口上提供 `POST /v1/mcp`，按 MCP Streamable HTTP（规范 2025-11-25）工作：无状态（不发会话编号，每个请求新建服务与传输）、只回 JSON（不开 SSE 流）、只接受单条消息、请求体上限 2 MiB。`GET /v1/mcp` 对角色凭据 MUST 返回 405 `method_not_allowed` 并带 `Allow: POST`。网络入口 MUST 落在 `/v1/*` 下，先经过现有的令牌认证、角色文件现读和按实际命中路由的默认拒绝。中枢仍只有一个监听，地址 `127.0.0.1`。
 
 #### Scenario: 角色连上网络入口
-- **WHEN** 用一份有效角色凭据，按 Streamable HTTP 发 `initialize`、`notifications/initialized`、`tools/list`
-- **THEN** 依次得到 200 的 JSON 结果、202、200 的工具清单；响应头里没有会话编号；`Content-Type` 是 `application/json`
+- **WHEN** 在真实挂载、真实监听的中枢上，用一份有效角色凭据依次发 `initialize`、`notifications/initialized`、`tools/list`（带 `Accept: application/json, text/event-stream`）
+- **THEN** 依次得到 200 的 JSON 结果（`Content-Type: application/json`）、202 空体（无 `Content-Type`）、200 的非空工具清单；响应头里没有会话编号
 
 #### Scenario: 拉流
 - **WHEN** 用同一份角色凭据请求 `GET /v1/mcp`
-- **THEN** 返回 405 `method_not_allowed`，响应头 `Allow: POST`，账本序号不变
+- **THEN** 返回 405 `method_not_allowed`，响应头 `Allow: POST`
 
-#### Scenario: 请求体超限
-- **WHEN** 用角色凭据发一个 3 MiB 的请求体
-- **THEN** 返回 413，没有读完请求体，没有执行任何工具
+#### Scenario: 只有一个监听
+- **WHEN** 启动中枢后列出它的监听
+- **THEN** 只有 `127.0.0.1:<配置端口>` 一个；网络入口在这个端口上可用
+
+### Requirement: 网络入口自己检查请求格式
+网络入口 SHALL 在交给 MCP 开发包之前检查：`Content-Type` 为 `application/json`（否则 415 `unsupported_media_type`）；`Accept` 同时含 `application/json` 与 `text/event-stream`（否则 406 `not_acceptable`）；请求体不超过 2 MiB（否则 413 `body_too_large`，已知长度超限不读请求体，分块超限读到上限即停）；是合法 JSON 且是单个对象（批量数组、坏 JSON 为 400 `invalid_arguments`）；`jsonrpc` 为 `"2.0"`、`method` 为字符串、`id` 为字符串或整数或缺省（否则 400）；`MCP-Protocol-Version` 头存在时为支持的版本（否则 400）。这些错误返回与其他 `/v1` 接口相同的 `{ ok: false, error: { code, message } }`，说明是固定文字。
+
+#### Scenario: 各种格式错误
+- **WHEN** 用角色凭据分别发：`text/plain` 的请求体、只接受 JSON 的 `Accept`、声明长度 3 MiB、无声明长度分块 3 MiB、坏 JSON、批量数组、缺 `jsonrpc`、不支持的协议版本头（头值里带随机标记串）
+- **THEN** 依次是 415、406、413、413、400、400、400、400，机器码在 `error.code`；操作调用次数都是 0；已知长度超限时读取的请求体字节数为 0，分块超限时不超过上限加一个分块；响应里没有标记串
+
+#### Scenario: 合法边界
+- **WHEN** 发一个恰好 2 MiB 的合法 `tools/call` 请求
+- **THEN** 请求被处理，没有 413
+
+### Requirement: 出错格式与不回显
+入口与认证产生的 HTTP 错误 SHALL 用 `/v1` 的信封，机器码在 `error.code`；协议层错误（方法不存在等）返回 HTTP 200 与 JSON-RPC `error` 对象，`error.code` 是规范的数字码，`error.message` 是固定文字，并带回请求的 `id`；工具错误返回 `isError: true` 的结果，机器码在结果文档的 `error.code`。错误说明和日志 MUST 不含请求里的任何内容；未知工具的错误文字是固定的"没有这个工具"（本机会话同样）。入口 MUST 接住开发包和内部调用的异常，返回固定的 500 `internal_error`。
+
+#### Scenario: 请求里带标记串
+- **WHEN** 分别发未知方法、未知工具名、参数错误的 `task_claim`，方法名、工具名和参数里都放同一个随机标记串，`id` 为 `"req-1"`
+- **THEN** 三个响应的错误说明里都没有标记串，都带回 `id: "req-1"`；未知方法的 `error.code` 是 -32601；未知工具和参数错误是 `isError: true`，机器码分别为 `unknown_tool` 与参数错误码；中枢日志里没有标记串
+
+#### Scenario: 开发包抛错
+- **WHEN** 测试让开发包的处理抛出一个消息里带标记串和凭据的异常
+- **THEN** 返回 500 `internal_error`，响应和日志里没有标记串、凭据明文和它的摘要
 
 ### Requirement: 网络入口只接受角色凭据
-网络入口 SHALL 只认 `Authorization: Bearer <角色凭据>`，不接受查询参数、Cookie 或请求体里的凭据，不另发"网络凭据"。其他调用方 MUST 在读请求体之前被拒：不带令牌、令牌不认识或已撤销 401 `unauthorized`；使用者令牌（含降级成 AI 身份）、普通绑定令牌、唤醒令牌、派工令牌 403 `forbidden`；节点令牌 403 `scope_denied`。角色文件不在或类别不符 403 `role_unavailable`；带了别的角色的预期角色头 403 `role_mismatch`；声明别的身份 403 `actor_mismatch`。被拒的请求 MUST 不执行任何工具、不写账本，绝不以使用者本人或任何非角色身份执行；网络入口 MUST 永远不返回本机会话的 `credential_missing`。
+网络入口 SHALL 只认 `Authorization: Bearer <角色凭据>`，不接受查询参数、Cookie 或请求体里的凭据。其他调用方 MUST 在读请求体之前被拒（GET 与 POST 都按认证出的身份种类判断）：不带令牌、令牌不认识或已撤销 401 `unauthorized`；使用者令牌（含降级成 AI 身份）、普通绑定令牌、唤醒令牌、派工令牌 403 `forbidden`；节点令牌 403 `scope_denied`。角色文件不在或类别不符 403 `role_unavailable`；带了别的角色的预期角色头 403 `role_mismatch`；声明别的身份 403 `actor_mismatch`。被拒的请求 MUST 不读请求体、不执行任何工具，绝不以使用者本人或任何非角色身份执行；网络入口 MUST 永远不返回本机会话的 `credential_missing`。
 
 #### Scenario: 拿使用者令牌来连
 - **WHEN** 用使用者令牌请求 `POST /v1/mcp`，请求体是合法的 `tools/call`（`task_list`）
-- **THEN** 返回 403 `forbidden`，说明是"网络入口只接受角色凭据"；账本序号不变；没有执行任何工具
+- **THEN** 返回 403 `forbidden`，说明是"网络入口只接受角色凭据"；读取的请求体字节数为 0；操作调用次数为 0
 
 #### Scenario: 不带凭据
 - **WHEN** 不带 `Authorization` 请求 `POST /v1/mcp`
-- **THEN** 返回 401 `unauthorized`，响应里不含请求体中的任何内容
+- **THEN** 返回 401 `unauthorized`；读取的请求体字节数为 0
 
 ### Requirement: 网络入口与本机会话是同一套工具
-网络入口的 `tools/list` SHALL 由与本机角色会话相同的函数、相同的操作列表、相同的说明生成；`tools/call` 与本机会话走同一个处理。同一个角色、同一份能力下，两边的工具清单 MUST 逐字节相同；对同一份数据调用同一个工具，返回的文字与是否出错 MUST 逐字节相同。区别只有一处：网络入口每次 `tools/list` 按这次认证时角色文件里的能力生成，本机会话在启动时定一次。
+网络入口的 `tools/list` SHALL 由与本机角色会话相同的函数、相同的操作列表、相同的说明生成，每次按读完请求后重新核对得到的最新能力；`tools/call` 与本机会话走同一个处理。同一个角色、同一份能力下，两边的工具清单 MUST 逐字节相同；稳定的读取和固定的错误 MUST 逐字节相同；成功的写在两份相同的数据上各做一次，MUST 得到同一裁决和同一事件类型序列。每一项另有期望值断言，不只比较两边相同。
 
 #### Scenario: 清单逐字相同
 - **WHEN** 同一个角色分别起本机角色会话和连网络入口，各拉一次工具清单
-- **THEN** 两份 `tools` 数组的 JSON 序列化逐字节相同，都只有六个基本工具（开了建任务能力时多 `task_create`）
+- **THEN** 两份都非空、都只有六个基本工具（开了建任务能力时多 `task_create`），JSON 序列化逐字节相同
 
-#### Scenario: 返回逐字相同
-- **WHEN** 对同一份数据经两边分别调 `task_list`、`task_show`（一次看得到、一次别的项目的编号）、`task_claim`（一次参数错误）
-- **THEN** 每一对返回的 `content[0].text` 与 `isError` 逐字节相同；别的项目的编号两边都是 `not_found`
+#### Scenario: 读取与错误逐字相同
+- **WHEN** 对同一份数据经两边分别调 `task_list`、`task_show`（一张看得到的、一张别的项目的、一个不存在的编号）、`kb_search`、`kb_get`、参数错误的 `task_claim`、对已失效领取的 `raindown_report`
+- **THEN** 每一对返回的 `content[0].text` 与 `isError` 逐字节相同；别的项目的任务与不存在的编号都是 `not_found`
 
 #### Scenario: 开了建任务能力
 - **WHEN** 网络客户端已连上，使用者给这个角色开了"建交付任务"能力，客户端再拉一次清单
 - **THEN** 新清单里有 `task_create`；不重连也能调用它
 
+#### Scenario: 两个角色同时连
+- **WHEN** 角色 aa、bb 同时经网络入口调用，期间收回 aa 的建任务能力、撤销 bb 的凭据
+- **THEN** aa 下一次拉清单没有 `task_create`，bb 下一次请求 401；两者的结果互不影响
+
 ### Requirement: 工具调用重走现有接口
-网络入口里的每一次工具调用 SHALL 经 `HubClient` 用这次请求的凭据和预期角色头，在中枢进程内重新请求对应的 `/v1` 接口，经过完整的认证、默认拒绝、可见范围和交付裁决；网络入口 MUST 不直接读写账本、知识、交付服务或角色服务。这一点 MUST 由检查网络入口模块导入的结构测试守住。网络通道下 `HubClient` MUST 不读凭据文件、不读环境变量、不读 `config/hub.yaml`。
+网络入口里的每一次工具调用 SHALL 经 `HubClient` 用这次请求的凭据和预期角色头，在中枢进程内重新请求对应的 `/v1` 接口；网络通道下 `HubClient` MUST 在任何读取之前使用通道，不读凭据文件、环境变量、`config/hub.yaml`。网络入口模块 MUST 不直接导入账本、知识、交付或角色服务模块。每个角色工具 SHALL 在一张期望表里登记它会请求的内部接口；运行测试逐个工具核对内部请求的接口、次数、凭据与预期角色是否一致，新增的角色工具没有登记时测试失败。
+
+#### Scenario: 按工具核对内部请求
+- **WHEN** 经网络入口逐个调用六个工具和开启能力后的 `task_create`，记录中枢收到的内部请求
+- **THEN** 每个工具的内部接口和次数与期望表一致；每个内部请求的凭据等于外层凭据、预期角色等于该角色
+
+#### Scenario: 内部请求被拒时不改走本地
+- **WHEN** 测试让 `task_list` 的内部请求返回 403，数据目录里没有凭据文件
+- **THEN** 工具返回 `forbidden`；没有读取任何本地凭据文件或账本文件
+
+#### Scenario: 知识越界
+- **WHEN** 允许的项目和不可见的项目各有一条带不同标记的知识，经网络入口检索两个标记，再读取不可见那条和一个不存在的编号
+- **THEN** 检索结果里没有不可见项目的标记；两次读取的返回逐字相同
 
 #### Scenario: 入口里直接查账本
 - **WHEN** 有人在网络入口目录下加了一个导入账本模块的文件
-- **THEN** 结构测试失败，报错写明"网络入口不能直接读写数据：工具调用一律经 HubClient 的网络通道重走 /v1 接口"
+- **THEN** 导入守卫失败，报错写明"网络入口不能直接读写数据：工具调用一律经 HubClient 的网络通道重走 /v1 接口"
 
-#### Scenario: 调用进行中撤销
-- **WHEN** 网络客户端调用 `raindown_report`，测试让它内部的第一次接口请求成功后、第二次之前撤销这份凭据
-- **THEN** 第二次内部请求返回 401，工具返回 `unauthorized`；之后同一条连接上的下一个 POST 返回 401
+#### Scenario: 新角色工具没登记
+- **WHEN** 测试夹具给角色会话加一个新工具，没有在期望表里登记
+- **THEN** 运行测试失败，写明"新角色工具 <名字> 要在网络入口路由表里登记它会请求哪些接口"
 
 ### Requirement: 撤销后下一次调用就被拒
-撤销一份角色凭据后，网络入口上用它的下一次请求 SHALL 返回 401 `unauthorized`，不论客户端是否保持着 HTTP 长连接。
+撤销一份角色凭据后，网络入口上用它的下一次请求 SHALL 返回 401 `unauthorized`，不论客户端是否复用同一个连接；在外层认证之后、内部请求之前撤销时，这次工具调用 MUST 返回 `unauthorized` 且不产生写入。已经成功的写入不因之后的撤销失效。
 
-#### Scenario: 长连接上撤销
-- **WHEN** 网络客户端在同一条 keep-alive 连接上调一次 `task_list` 成功，使用者撤销它的凭据，客户端在同一条连接上再调一次
-- **THEN** 第二次返回 401 `unauthorized`，账本序号不变
+#### Scenario: 同一连接上撤销
+- **WHEN** 网络客户端在同一个套接字上（以服务端看到的连接标识证明复用）调一次 `task_list` 成功，使用者撤销它的凭据，再在同一个套接字上调一次
+- **THEN** 第二次返回 401 `unauthorized`
+
+#### Scenario: 调用进行中撤销
+- **WHEN** 网络客户端调用 `raindown_report`，测试在外层认证通过、内部 `tasks-report` 请求发出之前撤销这份凭据
+- **THEN** 内部请求返回 401，工具返回 `unauthorized`，没有新结果单；另一组在内部请求读完请求体之后撤销，上报接口的复核同样拒绝
 
 ### Requirement: 网络入口拒绝浏览器来的请求
-网络入口 SHALL 在认证之前拒绝任何带 `Origin` 请求头的请求，返回 403 `origin_not_allowed`，不回任何 `Access-Control-*` 响应头。网络入口不检查 `Host`。
+网络入口 SHALL 在认证之前拒绝任何带 `Origin` 请求头（含空值）的请求，返回 403 `origin_not_allowed`，不回任何 `Access-Control-*` 响应头。这条检查只作用于 `/v1/mcp`。网络入口不检查 `Host`。
 
 #### Scenario: 带来源头的请求
-- **WHEN** 带有效角色凭据，分别带 `Origin: http://evil.example`、`Origin: null`、`Origin: http://127.0.0.1:<端口>` 请求 `POST /v1/mcp`
-- **THEN** 都返回 403 `origin_not_allowed`；账本序号不变；这份凭据的最近使用时间不变
+- **WHEN** 带有效角色凭据，分别带 `Origin: http://evil.example`、`Origin: null`、空的 `Origin`、`Origin: http://127.0.0.1:<端口>` 请求 `POST /v1/mcp`；测试推进时钟后再看凭据的最近使用时间
+- **THEN** 都返回 403 `origin_not_allowed`，没有 `Access-Control-*` 头；凭据的最近使用时间不变；同样的请求发到 `/v1/tasks` 行为与改动前相同
 
 #### Scenario: 网页会话不能当凭据
-- **WHEN** 带有效的网页登录 Cookie、不带 `Authorization` 请求 `POST /v1/mcp`
-- **THEN** 返回 401 `unauthorized`
-
-### Requirement: 网络入口的出错不回显
-JSON 解析失败、不是合法的 JSON-RPC、未知方法时，网络入口 SHALL 返回固定的错误文字，MUST 不包含请求里的任何内容；工具参数错误与本机会话逐字相同。网络入口不记录请求头，凭据明文和它的摘要 MUST 不出现在响应、日志或账本里。
-
-#### Scenario: 请求里带标记串
-- **WHEN** 分别发格式错误的 JSON、非法 JSON-RPC、未知方法、参数错误的 `task_claim`，每个请求里都放同一个随机标记串
-- **THEN** 四个响应里都找不到这个标记串；中枢日志里找不到这个标记串和凭据明文
+- **WHEN** 带有效的网页登录 Cookie、不带 `Authorization` 请求 `POST /v1/mcp`；再带同样的 Cookie 加有效角色凭据、不带 `Origin` 请求
+- **THEN** 第一次 401 `unauthorized`；第二次 200（正向对照）

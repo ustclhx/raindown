@@ -16,25 +16,28 @@
 - **THEN** 页面显示这一轮的主任务编号和一段固定模板的试单提示词，可以直接复制给工具
 
 #### Scenario: 选网络入口和叫醒方式
-- **WHEN** 使用者在向导里选"网络入口"、工具选 Codex，再选"收通知：地址"、填一个本机地址和 5 分钟，点"试一次叫醒"
-- **THEN** 页面显示网络入口地址和 Codex 的网络方式配置、上述网络方式的说明；角色文件写进 `wake`；试一次的结果显示在页面上
+- **WHEN** 使用者在向导里选"网络入口"、工具选 Codex，再选"收通知：地址"、填一个本机测试接收端的地址、选"不带鉴权"和 5 分钟，点"试一次叫醒"
+- **THEN** 页面显示网络入口地址和 Codex 的网络方式配置、上述网络方式的说明；角色文件写进 `wake`；测试接收端确实收到一次请求；页面显示方式、结果码和用时，没有对方的响应内容
 
 ## ADDED Requirements
 
 ### Requirement: 生成网络方式的配置
-配置生成 SHALL 支持网络方式：Claude Code（项目 `.mcp.json` 的 `type: "http"`、地址和 `Authorization: Bearer ${RAINDOWN_ROLE_TOKEN}`，试用命令在启动时从凭据文件读出这个变量，并带 `--strict-mcp-config`）、Codex（命令行临时参数和项目配置片段里的 `url` 与 `bearer_token_env_var`，试用命令带 `--ignore-user-config`）、Antigravity（工作区配置里的请求头占位，写明官方只给了字面请求头的写法、更稳妥的是经 ACP 传入）和一份通用说明（地址、只用 POST、无会话、只回 JSON、不带 `Origin`、凭据每次启动从凭据文件读、不写进配置和命令行参数；另有"bot 不在这台电脑上时"一段：凭据文件的内容由使用者自己放进 bot 平台保存密钥的位置，如连接器的请求头设置、平台的密钥变量，不要写进提示词、聊天或任务内容，撤销后重新签发要再放一次）。生成的配置 MUST 只用项目级配置或命令行临时参数，不改使用者的全局配置；MUST 不含凭据明文。`raindown role config <标识> --tool claude|codex|agy|generic [--network]` 输出同样内容；`generic` 不带 `--network` 是用法错误。
+配置生成 SHALL 支持网络方式（`--network`），`generic` 只出现在网络方式的工具里，本机方式的三种工具不变。Claude Code：项目 `.mcp.json` 的 `type: "http"`、地址和引用 `${RAINDOWN_ROLE_TOKEN}` 的 `Authorization` 头，试用命令先从凭据文件读出变量、读不到就停，再带 `--strict-mcp-config` 运行。Codex：项目配置片段与命令行临时参数里的 `url` 与 `bearer_token_env_var`，试用命令带 `--ephemeral --ignore-user-config`。Antigravity：只给请求头占位，写明填了真值的文件不要提交，另给 ACP `session/new` 的 HTTP 服务对象写法（`type`、`name`、`url`、名值对数组的 `headers`），标"网络方式未实测"。命令里的路径一律加引号转义。生成的配置 MUST 只用项目级配置或命令行临时参数，MUST 不含凭据明文。
 
 #### Scenario: 生成 Claude Code 的网络配置
-- **WHEN** 执行 `raindown role config helper --tool claude --network --credential-file <凭据文件>`
-- **THEN** 输出的 `.mcp.json` 是 `http` 类型、地址以 `/v1/mcp` 结尾、请求头引用 `${RAINDOWN_ROLE_TOKEN}`；试用命令从凭据文件读这个变量；输出里没有凭据明文
+- **WHEN** 执行 `raindown role config aa --tool claude --network --credential-file '/tmp/rd demo/aa.token'`
+- **THEN** 输出的 `.mcp.json` 是 `http` 类型、地址以 `/v1/mcp` 结尾、请求头引用 `${RAINDOWN_ROLE_TOKEN}`；试用命令里凭据文件路径带引号、读不到就停；输出里没有凭据明文
+
+#### Scenario: 本机方式不变
+- **WHEN** 执行 `raindown role config aa --tool generic --credential-file <凭据文件>`，再执行不带 `--network` 的 Claude Code 生成
+- **THEN** 前者用法错误、退出码 2；后者输出与改动前逐字相同
+
+### Requirement: 通用说明
+`--tool generic --network` SHALL 输出：地址；只用 POST；Streamable HTTP、无会话、只回 JSON、GET 回 405；必需的 `Authorization`、`Accept`、`Content-Type` 请求头；不要带 `Origin`；凭据每次启动从凭据文件读；一段直接从凭据文件构造请求头输入的自检示例（不依赖 `printf` 是内建命令）；以及"bot 不在这台电脑上时"的分步说明：换成私有网络地址、确认能通、把凭据文件内容存进 bot 平台的密钥栏、请求头引用那个变量、拉一次工具清单验证、撤销后换新值；没有保密存储的客户端不要粘贴；不要写进提示词、聊天或任务内容。说明里写明环境变量能被同用户的工具和子进程读到、不要开调试追踪。
 
 #### Scenario: 通用说明写明 bot 在别处时怎么放凭据
-- **WHEN** 执行 `raindown role config helper --tool generic --network`
-- **THEN** 输出里有"bot 不在这台电脑上时"一段，写明放进平台保存密钥的位置、不要写进提示词或任务内容、重新签发后要再放一次；输出里没有凭据明文
-
-#### Scenario: 通用说明不带网络
-- **WHEN** 执行 `raindown role config helper --tool generic`
-- **THEN** 用法错误，退出码 2
+- **WHEN** 执行 `raindown role config aa --tool generic --network --credential-file <凭据文件>`
+- **THEN** 输出里有上述各项和"bot 不在这台电脑上时"一段；输出里没有凭据明文
 
 ### Requirement: 网络方式配置的文档与变量
 `docs/agent-access.md` 里的网络方式配置 SHALL 与生成结果逐字一致，由文档守卫检查。配置里给客户端用的变量 `RAINDOWN_ROLE_TOKEN` 只属于客户端工具，Raindown 自己 MUST 在任何模式下都不读它。
@@ -44,16 +47,24 @@
 - **THEN** 文档守卫失败，报错写明哪一段与生成结果不同
 
 #### Scenario: 中枢不读客户端变量
-- **WHEN** 环境里设了 `RAINDOWN_ROLE_TOKEN`、没设 `RAINDOWN_HUB_TOKEN_FILE`，启动本机角色会话调 `task_list`
-- **THEN** 本地返回 `credential_missing`，没有发出请求
+- **WHEN** 环境里设了 `RAINDOWN_ROLE_TOKEN`、没设 `RAINDOWN_HUB_TOKEN_FILE`，启动本机角色会话调 `task_list`；正向对照：设了正确的 `RAINDOWN_HUB_TOKEN_FILE` 再调一次
+- **THEN** 第一次本地返回 `credential_missing`，中枢没有收到请求；第二次成功
 
-### Requirement: 试单测到收到通知后来领
-收通知的角色跑试单时，中枢 SHALL 按"有活"的规则叫醒它；试单结果多一项只读的叫醒情况：这一轮主任务触发的那次叫醒（时间、结果）和之后第一次领取的时间。能力多一项"收到通知后来领"：只有叫醒结果为成功、且这一轮主任务的领取晚于这次叫醒开始时才点亮；没测到写"这次试单没测到"，自己来的角色写"不适用"，中枢重启过看不到记录时写明请重跑试单。试单四步的判定不看通知；试单不计没人来领。
+### Requirement: 试单里的叫醒观察
+收通知的角色跑试单时，试单主任务的入队事件带叫醒计划，中枢 SHALL 按它叫醒角色。试单结果多一项只读的叫醒情况和一项观察"叫醒返回成功，之后有领取"：取最近记录里触发含本轮主任务的那次叫醒，结果为成功、且本轮主任务由该角色的有效领取晚于这次叫醒的开始时间才点亮。它只是一项观察，不证明领取是通知引起的。叫醒还在进行写"叫醒还在进行"；失败写结果码；记录被淘汰、设置改过、中枢重启过都写"没有这次的叫醒记录"；自己来的角色写"不适用"。试单四步的判定不看通知；试单不计没人来领。
 
 #### Scenario: 通知后来领
 - **WHEN** 一个登记了地址的角色跑试单，地址回 200，bot 随后经网络入口领走主任务并做完四步
-- **THEN** 试单通过，"收到通知后来领"点亮，叫醒情况显示结果成功与领取时间
+- **THEN** 试单通过，"叫醒返回成功，之后有领取"点亮，叫醒情况显示结果成功与领取时间
 
 #### Scenario: 没通知到但自己来了
 - **WHEN** 同样的角色，地址回 500，bot 自己按时来领并做完四步
-- **THEN** 试单通过，"收到通知后来领"显示"这次试单没测到"
+- **THEN** 试单通过，叫醒观察显示 `http_500`，不点亮
+
+#### Scenario: 记录不在了
+- **WHEN** 三组数据：试单后该角色又被叫醒 20 次；试单后改了叫醒地址；试单后重启中枢
+- **THEN** 三组的叫醒观察都写"没有这次的叫醒记录"；四步结论与之前相同
+
+#### Scenario: 结果晚于领取
+- **WHEN** 叫醒命令由测试控制结束，bot 在命令结束前就领走了主任务，之后命令以 0 退出
+- **THEN** 因为领取晚于叫醒开始，观察点亮；页面写明它不证明领取由通知引起

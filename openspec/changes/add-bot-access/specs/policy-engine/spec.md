@@ -24,5 +24,5 @@
 - **THEN** 前两次都交给使用者、收件箱各生成一条；加了显式规则后换手命令自动放行、没有新条目，`role.manage` 仍交给使用者、收件箱再多一条；其他规则不变时两次判定的结果只差这一处
 
 #### Scenario: 试一次叫醒的命令
-- **WHEN** Claude 请求执行 `raindown role wake helper`
-- **THEN** 被识别为 `tool:Bash` 加 `role.manage`，按不可自动放行的动作处理
+- **WHEN** 只有一条 `scope: * action: * level: auto` 规则时，Claude 请求执行 `raindown role wake aa`，另一次直接调用工具 `role_wake_test`
+- **THEN** 两次都被识别为 `role.manage`（前者另有 `tool:Bash`），都交给使用者、不自动放行
