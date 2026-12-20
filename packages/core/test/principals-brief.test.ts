@@ -986,7 +986,7 @@ describe('领到的任务说明不超过 8 KB（D8）', () => {
     })
     expect(b.record).toEqual({
       handled_by: '你（角色 beta）',
-      submitted_by: `凭据 ${tokId(1)}，你（角色 beta）自己交`,
+      submitted_by: `凭据 ${tokId(1)}，你（角色 beta），自己交`,
       signed_by: '使用者（退回了这份结果单）',
     })
     expect(b.goal_truncated).toBe(true)
@@ -1145,7 +1145,7 @@ describe('谁处理、谁交的、谁签收（D12）', () => {
     const b = brief(makeTask({ status: 'done' }), l.events, BETA)
     expect(b.record).toEqual({
       handled_by: '角色 alpha（领取已结束）',
-      submitted_by: `凭据 ${tokId(7)}，角色 alpha代使用者交`,
+      submitted_by: `凭据 ${tokId(7)}，角色 alpha，代使用者交`,
       signed_by: '使用者，本人确认（由 agent 代交）',
     })
     const none = brief(makeTask({ status: 'queued' }), [], ALPHA)
@@ -1185,7 +1185,7 @@ describe('谁处理、谁交的、谁签收（D12）', () => {
     l.cancelled()
     expect(brief(makeTask({ status: 'cancelled' }), l.events, BETA).record).toEqual({
       handled_by: '角色 alpha（领取已结束）',
-      submitted_by: `凭据 ${tokId(1)}，角色 alpha自己交`,
+      submitted_by: `凭据 ${tokId(1)}，角色 alpha，自己交`,
       signed_by: '使用者（退回了这份结果单）',
     })
   })
