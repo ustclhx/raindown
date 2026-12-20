@@ -171,7 +171,7 @@ describe('撤销与删除只成功了一部分', () => {
     const failed = await e.post(`/ui/roles/helper/credentials/${credential}/revoke`)
     expect(failed.status).toBeGreaterThanOrEqual(500)
     expect(failed.html).toContain(`data-revoke-retry="${credential}"`)
-    expect(failed.html).toContain('撤销还没保存进登记表')
+    expect(failed.html).toContain('撤销还没有保存成功')
     expect(failed.html).toContain(file)
     expect(failed.html).toContain(
       `action="/ui/roles/helper/credentials/${credential}/revoke" enctype="multipart/form-data" data-form="revoke-retry"`,
@@ -233,7 +233,7 @@ describe('只成功了一部分时它手里的任务', () => {
     const failed = await e.post('/ui/roles/bot2/credentials/tok_000000000003/revoke')
     expect(failed.status).toBeGreaterThanOrEqual(500)
     expect(failed.html).toContain('data-revoke-retry="tok_000000000003"')
-    expect(failed.html).toContain('撤销还没保存进登记表')
+    expect(failed.html).toContain('撤销还没有保存成功')
     expect(failed.html).toContain('<input type="hidden" name="retry" value="1"/>')
     const first = affectedItem(failed.html, task.id)
     expect(first).toContain(`任务编号 <code>${task.id}</code>`)

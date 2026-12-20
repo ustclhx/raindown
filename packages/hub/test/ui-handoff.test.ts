@@ -108,7 +108,7 @@ describe('到期的任务', () => {
     for (const role of ['bot', 'bot2', 'helper']) {
       expect(handoffForm(html)).toContain(`<option value="${role}"`)
     }
-    expect(html).toContain('上一位是角色 自动评审')
+    expect(html).toContain('上一位是角色 自动评审（bot）')
 
     const seq = e.store.seq()
     const unconfirmed = await submitHandoff(e, task.id, html, {
@@ -334,10 +334,10 @@ describe('三行记录与每份结果单各写谁交的', () => {
     const html = await page(e, task.id)
     const who = (sid: string) =>
       new RegExp(`data-submitted-by="${sid}">谁交的：([^<]+)<`).exec(html)?.[1]
-    expect(who(s1)).toBe(`角色 自动评审，凭据 ${credId(2)}，角色自己交`)
-    expect(who(s2)).toBe(`角色 写作助手，凭据 ${credId(1)}，代你交`)
+    expect(who(s1)).toBe(`角色 自动评审（bot），凭据 ${credId(2)}，角色自己交`)
+    expect(who(s2)).toBe(`角色 写作助手（helper），凭据 ${credId(1)}，代你交`)
     expect(html).toContain(`<dd data-record="submitted">${who(s2)}</dd>`)
-    expect(html).toMatch(/<dd data-record="handled">角色 写作助手/)
+    expect(html).toMatch(/<dd data-record="handled">角色 写作助手（helper）/)
     expect(html).toContain('<dd data-record="signed">你本人（本人确认，由助手代交）</dd>')
     for (const n of [1, 2]) {
       expect(html).not.toContain(roleSecret(n))
@@ -378,7 +378,7 @@ describe('三行记录与每份结果单各写谁交的', () => {
     }
     const after = await page(e, task.id)
     expect(after).toContain(`data-rejected="${claimId}"`)
-    expect(after).toContain('换手后被拒 3 次')
+    expect(after).toContain('换手后，旧的一方又来写了 3 次，都被拒收')
     expect(after).not.toContain('data-handoff-promise')
 
     const own = await e.create()

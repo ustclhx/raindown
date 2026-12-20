@@ -25,8 +25,8 @@ import { ErrorBanner, type PageError, STATUS_LABEL, TopBar, taskHref } from './t
 const roleHref = (id: string) => `/ui/roles/${encodeURIComponent(id)}`
 
 export const KIND_TEXT: Record<PrincipalKind, string> = {
-  human: '人带着的 agent（代你交结果）',
-  automated: '自动化（自己交结果）',
+  human: '人带着的 AI 工具（代你交结果）',
+  automated: '自动化的 AI 工具（自己交结果）',
 }
 const CAPABILITY_TEXT: Record<string, string> = { task_create: '建交付任务' }
 
@@ -41,8 +41,8 @@ const SameUserNotice: FC = () => (
   <section class="notice" data-section="same-user">
     <h2>先了解一件事</h2>
     <p>
-      同一台电脑、同一个系统用户下，本机程序读得到中枢的令牌文件和数据库。角色凭据挡得住误操作和被外部内容带偏的
-      agent，挡不住存心的本机程序。敏感的活请放进托管隔离。
+      同一台电脑、同一个系统用户下，本机上的程序读得到中枢的令牌文件和数据库。角色凭据能防误操作，也能防被外部内容带偏的
+      AI 工具；防不了存心作恶的本机程序。敏感的任务请放进托管隔离。
     </p>
   </section>
 )
@@ -90,8 +90,8 @@ const RoleFields: FC<{
         </div>
       ) : null}
       <div class="form-field" data-field="name">
-        <label for="r-name">名字</label>
-        <input id="r-name" name="name" value={values.name} required maxlength={40} />
+        <label for="r-name">名字（最多 40 个字）</label>
+        <input id="r-name" name="name" value={values.name} required />
         <Problems list={problems.get('name')} />
       </div>
       <fieldset class="form-field" data-field="kind">
@@ -140,7 +140,9 @@ const RoleFields: FC<{
           />
           {CAPABILITY_TEXT.task_create}
         </label>
-        <p class="help">改了能做什么之后，要把它的工具会话关掉重开才生效。</p>
+        {withId ? null : (
+          <p class="help">权限立即更新。要让工具清单跟着变，请关闭工具会话再打开。</p>
+        )}
         <Problems list={problems.get('can')} />
       </fieldset>
       <div class="form-field" data-field="claim_minutes">
@@ -272,20 +274,21 @@ export const RolesPage: FC<{ roles: RoleListItem[]; now: number }> = ({ roles, n
       <TopBar current="roles" />
       <main class="task-page roles-page">
         <h1>角色</h1>
-        <p>角色是能领交付任务的身份：给本机的一个 agent 工具接上一个角色，它就能领任务、交结果。</p>
+        <p>角色是能领交付任务的身份。给本机的一个 AI 工具接上一个角色，它就能领任务、交结果。</p>
         <p>
           <a class="btn primary" href="/ui/roles/new/start" data-action="wizard">
             接入一个新工具
           </a>
         </p>
-        {roles.length === 0 ? <p class="empty-note">还没有角色</p> : null}
+        {roles.length === 0 ? (
+          <p class="empty-note">还没有角色。点上面的按钮，接入第一个工具。</p>
+        ) : null}
         <ul class="role-list">
           {roles.map((r) => (
             <li data-role-id={r.id}>
               <a href={roleHref(r.id)}>{r.name ?? r.id}</a>
               <span class="meta">
-                {' '}
-                · {r.id}
+                标识 {r.id}
                 {r.kind ? ` · ${KIND_TEXT[r.kind]}` : ''}
                 {r.workspaces.length > 0 ? ` · 项目 ${r.workspaces.join('、')}` : ''} · 有效凭据{' '}
                 {r.active_credentials} 份 · 最近一次试单：
@@ -450,9 +453,7 @@ const CredentialList: FC<{ model: RoleDetailModel }> = ({ model }) => (
       <li data-credential-id={c.id} data-state={c.revoked_at === null ? 'active' : 'revoked'}>
         <code>{c.id}</code>
         <span class="meta">
-          {' '}
-          · {c.delegate ? '代交凭据' : '角色凭据'} · 签发于{' '}
-          <Time iso={c.issued_at} now={model.now} />
+          {c.delegate ? '代交凭据' : '角色凭据'} · 签发于 <Time iso={c.issued_at} now={model.now} />
           {c.note ? ` · 备注：${c.note}` : ''} · 最近使用：
           {c.last_used_at ? <Time iso={c.last_used_at} now={model.now} /> : '还没用过'} ·{' '}
           {c.revoked_at === null ? (
@@ -507,7 +508,7 @@ const CAPABILITY_LABEL: Record<TrialCapability, string> = {
 const CAPABILITY_STATE: Record<ShowRoleTrialData['capabilities'][number]['state'], string> = {
   passed: '已点亮（试单里实测通过）',
   not_passed: '没点亮（试单里这一步没通过）',
-  not_covered: '试单未覆盖',
+  not_covered: '这次试单没测到',
 }
 
 const minutesText = (ms: number) =>
@@ -520,7 +521,7 @@ export const TrialResult: FC<{ trial: ShowRoleTrialData; now: number }> = ({ tri
       这一轮的主任务 <code>{trial.main_task_id}</code> ·{' '}
       {trial.finished
         ? trial.finished.reason === 'superseded'
-          ? '已被新一轮取代'
+          ? '这一轮已结束'
           : trial.passed
             ? '四步全部通过'
             : '交了结果，但没有全部通过'
@@ -563,6 +564,7 @@ export const TrialResult: FC<{ trial: ShowRoleTrialData; now: number }> = ({ tri
         </li>
       ))}
     </ul>
+    <p class="fine">以上是打开页面这一刻的情况，不会自动更新。要看最新的，请刷新。</p>
   </div>
 )
 
@@ -633,7 +635,7 @@ const ConfigSection: FC<{ model: RoleDetailModel }> = ({ model }) => {
                   <li>{n}</li>
                 ))}
               </ul>
-              <p class="fine">这些只是文字，中枢不会替你写进任何工具的配置文件。</p>
+              <p class="fine">这里只是生成文字，中枢不会改任何工具的配置文件，请自己复制过去。</p>
             </div>
           ) : null}
         </>
@@ -655,7 +657,7 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
             <div class="page-error" role="alert" data-revoke-retry={model.revokeRetry.credential}>
               <p>
                 凭据 <code>{model.revokeRetry.credential}</code>{' '}
-                在这次运行里已经失效，但撤销还没保存进登记表：中枢重启后它可能恢复有效。请重试保存撤销。
+                现在已经不能用了，但撤销还没有保存成功：中枢重启后它可能又能用。请点下面的按钮重试保存。
               </p>
               {model.revokeRetry.file ? (
                 <p>
@@ -687,7 +689,7 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
           ) : null}
           {model.result?.kind === 'edited' ? (
             <p class="page-notice" role="status" data-edited>
-              已保存。它下一次调用中枢就按新的设置判定，不用重启。
+              已保存。权限立即更新。要让工具清单跟着变，请关闭工具会话再打开。
             </p>
           ) : null}
           {model.result ? <AffectedGroups affected={model.result.affected} /> : null}
@@ -742,9 +744,9 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
                     : '没有'}
                 </li>
                 <li>领取时长：{model.preview.claim_minutes} 分钟</li>
-                <li>看不到别的项目的任务和知识；读不到工作日志。</li>
+                <li>看不到别的项目的任务和知识，也看不到工作日志。</li>
               </ul>
-              <h3>它的工具会列出的工具</h3>
+              <h3>接好后它的工具会列出这些功能</h3>
               <ul class="preview-tools">
                 {model.preview.tools.map((t) => (
                   <li data-tool-name={t.name}>
@@ -757,7 +759,7 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
               {model.preview.brief !== null ? (
                 <>
                   <p data-brief-bytes={String(model.preview.bytes)}>
-                    它读一张任务时拿到的就是这样一份说明，这份样例 {model.preview.bytes} 字节（上限
+                    它读一张任务时拿到的就是下面这样一份说明（样例 {model.preview.bytes} 字节，上限
                     8192 字节）。样例只在这里显示，没有建任何任务。
                   </p>
                   <pre class="cmd" data-sample-brief>
@@ -773,7 +775,7 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
           <section class="credentials-section" data-section="credentials">
             <h2>③ 凭据</h2>
             <p>
-              工具用凭据文件来证明自己是这个角色。签发后明文只显示一次；同一个角色的几份凭据共用这个角色的权限和领取；试单要用领取时的同一份凭据交完。
+              工具靠凭据文件证明自己是这个角色。明文只在签发成功后显示一次，配置里只写文件的路径。同一个角色的几份凭据共用这个角色的权限和领取。
             </p>
             {model.credentials.length === 0 ? <p class="empty-note">还没有签发过凭据</p> : null}
             <CredentialList model={model} />
@@ -800,7 +802,7 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
           <section class="trials" data-section="trials">
             <h2>④ 试单 · ⑤ 结果</h2>
             <p>
-              试单会建一张指给它的任务和一张它看不到的任务，看它能不能按说明领取、查看、被拒、交结果。只点亮实测通过的能力。
+              试单会建两张任务：一张指给它，一张故意不让它看。看它能不能领取、查看、被拒绝、交结果；领取和交结果要用同一份凭据。只有实测通过的能力才会点亮。
             </p>
             {latest ? (
               <>
@@ -932,7 +934,7 @@ export const IssuedPage: FC<{
             </details>
           </>
         ) : (
-          <p>刷新或重新提交不会再签发一份。要看配置，请回到角色页。</p>
+          <p>刷新或重新提交不会再签发一份。</p>
         )}
         <p>
           <a

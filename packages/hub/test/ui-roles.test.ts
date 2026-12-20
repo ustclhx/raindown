@@ -76,9 +76,9 @@ describe('接入向导', () => {
     expect(wizard.status).toBe(200)
     expect(wizard.html).toContain('data-form="role-create"')
     expect(wizard.html).toContain(
-      '同一台电脑、同一个系统用户下，本机程序读得到中枢的令牌文件和数据库',
+      '同一台电脑、同一个系统用户下，本机上的程序读得到中枢的令牌文件和数据库',
     )
-    expect(wizard.html).toContain('敏感的活请放进托管隔离')
+    expect(wizard.html).toContain('敏感的任务请放进托管隔离')
     for (const ws of [WS, OTHER_WS]) expect(wizard.html).toContain(`value="${ws}"`)
     expect(wizard.html).not.toContain('<script')
     expect(wizard.html).not.toContain(' style=')
@@ -165,8 +165,8 @@ describe('预览实际会发给它的东西', () => {
     const bytes = Number(/data-brief-bytes="(\d+)"/.exec(page.html)?.[1])
     expect(bytes).toBeGreaterThan(0)
     expect(bytes).toBeLessThanOrEqual(8192)
-    expect(page.html).toContain(`这份样例 ${bytes} 字节`)
-    expect(page.html).toContain('看不到别的项目的任务和知识；读不到工作日志。')
+    expect(page.html).toContain(`样例 ${bytes} 字节`)
+    expect(page.html).toContain('看不到别的项目的任务和知识，也看不到工作日志。')
     expect(files()).toEqual(before)
 
     // 开了建任务能力的角色：多列出建任务的工具，仍与会话一致。
@@ -262,7 +262,7 @@ describe('签发凭据', () => {
       expect(html).not.toContain(digest)
     }
     const taskPage = pages[6] ?? ''
-    expect(taskPage).toContain(`角色 写作助手，凭据 ${credential}，代你交`)
+    expect(taskPage).toContain(`角色 写作助手（helper），凭据 ${credential}，代你交`)
   })
 })
 

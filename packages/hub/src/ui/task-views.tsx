@@ -82,7 +82,8 @@ export const personLabel = (actor: string, names?: RoleNames): string => {
   if (actor === USER_ACTOR) return '你本人'
   if (actor.startsWith('role:')) {
     const id = actor.slice('role:'.length)
-    return `角色 ${names?.get(id) ?? id}`
+    const name = names?.get(id)
+    return name && name !== id ? `角色 ${name}（${id}）` : `角色 ${id}`
   }
   return actor
 }
@@ -840,10 +841,11 @@ const HandoffPromise: FC = () => (
 
 const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ task, h, now }) => {
   const queued = task.status === 'queued'
+  const assigned = task.contract.kind === 'delivery' && Boolean(task.contract.assignee)
   const canReassign = h.modes.includes('reassign')
   return (
     <div class="handoff" id="handoff" data-section="handoff">
-      <h3>{queued ? '改派给某个角色' : '换人处理'}</h3>
+      <h3>{queued ? (assigned ? '改派给某个角色' : '指给某个角色') : '换人处理'}</h3>
       {h.previous?.role ? (
         <p class="previous" data-previous-call>
           上一位是{h.previous.label}，
@@ -858,8 +860,8 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
       ) : null}
       {h.rejected.map((r) => (
         <p class="rejected" data-rejected={r.claim_id}>
-          {r.reason === 'expired' ? '到期后' : '换手后'}被拒 {r.count} 次，最近一次{' '}
-          <Time iso={r.last_at} now={now} />
+          {r.reason === 'expired' ? '到期后' : '换手后'}，旧的一方又来写了 {r.count}{' '}
+          次，都被拒收，最近一次 <Time iso={r.last_at} now={now} />
         </p>
       ))}
       {h.stop_required ? (
@@ -920,7 +922,7 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
           ) : null}
           {canReassign && h.roles.length > 0 ? (
             <button type="submit" name="mode" value="reassign" class="btn secondary">
-              {queued ? '改派给所选角色' : '转给所选角色'}
+              {queued ? (assigned ? '改派给所选角色' : '指给所选角色') : '转给所选角色'}
             </button>
           ) : null}
           {h.modes.includes('release') ? (
