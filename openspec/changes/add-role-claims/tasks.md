@@ -379,7 +379,7 @@
 
 目标：可注入时钟的真中枢、两个真 stdio 角色进程和脚本代替 agent，把 PRD §14 第 2 步的验收场景从头到尾跑一遍，跨一次正常停启。全部在临时数据目录，不调用任何模型。角色标识用 `helper-a`（human，`ws/demo`）、`bot-b`（automated，`ws/demo`）、`other-c`（human，`ws/demo-other`）。角色进程只有六个工具，没有换手工具；换手一律由本人经命令行做，测试进程推进中枢的时钟。
 
-- [ ] 12.1 `hub/test/roles-e2e.test.ts`（中枢 + HTTP）：
+- [x] 12.1 `hub/test/roles-e2e.test.ts`（中枢 + HTTP）：
   1. 建三个角色，签发凭据。
   2. 试单：`helper-a` 按说明走四步，通过；主任务 `done`、诱饵 `cancelled`、`mine` 里没有它；`bot-b` 不读诱饵直接交，"看不到没开放给它的任务"不通过，主任务 `cancelled`。试单中提问后重跑、删除角色各一次，提问条目关闭，重启后不复活。删除试单用单独的临时角色，保留三个后续角色。
   3. 抢单：每轮新任务、两方同时发，20 轮。
@@ -389,7 +389,7 @@
   7. 换手：先带领取前的 `none`，得到 `handoff_stale`。再带到期前看到的同一个最近领取编号，未确认得到 `stop_unconfirmed`，确认后转给 helper-a。重发这笔请求得到 `handoff_stale`。bot-b 旧领取的四类写均被拒，账本不变，本人看到计数。
   8. 放回待领、接管、作废待验收结果单各一遍；PRD §7 的走法。同一领取先交 s1，退回再交 s2，带 s1 的旧页面被拒且 s2 不变，带 s2 才能作废。
   9. **正常停启**：停前留两张任务——一张到期后还没换手（仍等安排）、一张到期后已换手。停中枢再启动：历史、凭据、旧领取被拒都在；仍等安排的那张到期提醒还在，已换手那张的到期条目仍关闭；被拒计数清零；之后另起一次删投影重建，与增量一致（排除明确不持久的状态）。
-- [ ] 12.2 `cli/test/roles-e2e.test.ts`（命令行 + 两个 stdio 角色进程）：
+- [x] 12.2 `cli/test/roles-e2e.test.ts`（命令行 + 两个 stdio 角色进程）：
   1. `raindown role add`、`role credential issue`、`role config --tool claude` 输出可解析。
   2. `helper-a`、`bot-b` 各起一个 `raindown mcp --role` 子进程：各列出恰好六个工具；两边经工具抢单、上报、用旧编号重试；测试进程推进中枢时钟让领取到期；本人经 `raindown task handoff` 换手；两个角色进程按名调 `task_handoff` 都是 `unknown_tool`。
   3. 旧领取迟到的写（另列，先于撤权）：保留已换手的原进程和有效凭据，先测旧编号——换手后旧进程用原编号交 → `claim_inactive`、说明要求停手、账本不变。
