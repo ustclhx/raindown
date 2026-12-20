@@ -125,8 +125,10 @@ export const COMMAND_GROUP_HELP: Readonly<Record<string, string>> = {
     '  用 task new 建，task claim 领，report --file 交结果单，task show 看结果单，',
     '  task accept 签收、task return 退回（都要写上结果单的提交编号）。',
     '  交结果单要填什么、怎么验收，写在数据目录的 config/deliverables/ 下（默认是 general.yaml）。',
-    '  现阶段建、领、交、签都只能由你本人来做（命令行和网页都可以），agent 还做不了。',
-    '- 托管任务：交给某个角色由机器自动执行，用 task create --file 建。',
+    '  建、领、交由你本人或角色来做；签收、退回和换手只能你本人来做（命令行和网页都可以），agent 不能代签。',
+    '  建任务时用 --assignee 指给某个角色，只有它能领；换手用 task handoff，先用 task show 看最近一次领取编号。',
+    '  task list --trial 只列试单（试单用来检验角色接得对不对，只有你本人能这样列）。',
+    '- 托管任务：交给某个执行配置由机器自动执行，用 task create --file 建。',
     '详细说明见 docs/delivery-tasks.md。',
   ].join('\n'),
   role: [

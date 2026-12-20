@@ -540,6 +540,34 @@ describe('任务操作与真实中枢', () => {
     expect(taskCancelOp.human?.(cancelled)).toContain('已取消')
   })
 
+  test('9A.1：task_list 的 trial、mine 与 task_show 的 section 与游标原样交给中枢，由中枢判定', async () => {
+    await start()
+    const created = data(await client().createTask(contract))
+    // 本人带 trial：只列试单，没有试单就是空列表；本人带 mine 由中枢拒绝（不是操作自己判身份）。
+    const userCtx = { ...ctx(), actor: 'user' }
+    expect(data(await invokeOperation(taskListOp, { trial: true }, userCtx)).tasks).toEqual([])
+    // 非本人带 trial 同样由中枢拒绝。
+    const agentTrial = await invokeOperation(taskListOp, { trial: true }, ctx())
+    expect(toJsonDocument(agentTrial)).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_arguments' },
+    })
+    const mine = await invokeOperation(taskListOp, { mine: true }, userCtx)
+    expect(toJsonDocument(mine)).toMatchObject({ ok: false, error: { code: 'invalid_arguments' } })
+    // 历史与合同两段只给角色；本人带它们、带游标三个标量，都由中枢返回 invalid_arguments。
+    for (const query of [
+      { section: 'history' as const },
+      { section: 'history' as const, until_seq: 3, seq: 2, part: 0 },
+      { section: 'contract' as const },
+    ]) {
+      const shown = await invokeOperation(taskShowOp, { id: created.task.id, ...query }, ctx())
+      expect(toJsonDocument(shown)).toMatchObject({
+        ok: false,
+        error: { code: 'invalid_arguments' },
+      })
+    }
+  })
+
   test('task show 表格与 JSON、MCP 都列出原任务崩溃重试后的派工', async () => {
     await start()
     const task = data(await client().createTask(contract)).task

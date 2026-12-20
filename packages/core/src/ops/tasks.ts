@@ -67,8 +67,15 @@ export const taskListOp = defineOperation({
   access: 'read',
   cli: 'task list',
   summary:
-    '按 workspace、种类、状态和阶段列出任务（--kind delivery 只看交付任务，--kind managed 只看托管任务）',
-  input: listTasksQuery,
+    '按 workspace、种类、状态和阶段列出任务（--kind delivery 只看交付任务，--kind managed 只看托管任务）；--trial 只列试单（只限使用者本人），--mine 只列我能领的和我持有的（角色用）',
+  input: listTasksQuery.extend({
+    trial: z.boolean().optional().meta({
+      description: '只列试单（只限使用者本人）；缺省的列表不含试单',
+    }),
+    mine: z.boolean().optional().meta({
+      description: '只列我能领的和我持有的（角色用；使用者本人带它会被拒绝）',
+    }),
+  }),
   run: (input: z.input<typeof listTasksQuery>, ctx) => client(ctx).listTasks(input),
   human: ({ tasks }) =>
     renderTable(tasks, [
@@ -85,7 +92,8 @@ export const taskShowOp = defineOperation({
   name: 'task_show',
   access: 'read',
   cli: 'task show',
-  summary: '查看任务合同、结果、派工与事件',
+  summary:
+    '查看任务合同、结果、派工与事件；角色只能读 section=history（历史，翻页时带上页的 until_seq、seq、part）和 section=contract（目标与约定）',
   input: showTaskQuery.extend({ id: taskId }),
   positional: ['id'],
   run: (input: z.infer<typeof showTaskQuery> & { id: string }, ctx) => {
@@ -110,7 +118,7 @@ export const taskShowOp = defineOperation({
           ]
         : []),
       ...(delivery ? describeDelivery(delivery, events, replies) : []),
-      // 交付任务由人领取，没有派工；派工表只给托管任务，或确有派工记录时显示。
+      // 交付任务由人或角色领取，没有派工；派工表只给托管任务，或确有派工记录时显示。
       ...(delivery && attempts.length === 0 ? [] : ['派工：', renderAttempts(attempts)]),
       `PR 订阅：${subscriptions.length ? '' : '（无）'}`,
       ...subscriptions.map(describeSubscription),

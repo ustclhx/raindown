@@ -30,8 +30,8 @@ import { defineOperation, type OpContext, requireUser } from './operation.ts'
 
 /**
  * 交付任务的操作（add-delivery-tasks D13）：建任务、领取、签收、退回。
- * 权限与格式都以中枢为准：建任务和领取本期只接受使用者本人（中枢返回 `user_only`），
- * 签收与退回只给本人（`userOnly`），MCP 不提供。交结果单走 `raindown_report`。
+ * 权限与格式都以中枢为准：建任务、领取使用者本人和角色都可以（中枢按身份判），
+ * 签收、退回和换手只给本人（`userOnly`），MCP 不提供。交结果单走 `raindown_report`。
  */
 
 const client = (ctx: OpContext) => new HubClient(ctx)
@@ -53,14 +53,14 @@ export const taskCreateDeliveryOp = defineOperation({
   opaqueInput: true,
   cli: 'task new',
   summary:
-    '建一张交付任务：写清要做成什么，由人领取、交结果单、再由你签收；交给角色自动执行的任务另用 task_create_managed（命令行 task create）',
+    '建一张交付任务：写清要做成什么，由人或角色领取、交结果单、再由你签收；可用 assignee 指给某个角色，只有它能领。交给执行配置自动执行的任务另用 task_create_managed（命令行 task create）',
   input: createDeliveryTaskRequest,
   positional: ['goal'],
   inputHint: (raw) =>
     raw !== null &&
     typeof raw === 'object' &&
     MANAGED_ONLY_KEYS.some((key) => Object.hasOwn(raw, key))
-      ? '带 role、executor 的是交给角色自动执行的任务，请改用 task_create_managed（命令行 raindown task create --file）'
+      ? '带 role、executor 的是交给执行配置自动执行的任务，请改用 task_create_managed（命令行 raindown task create --file）'
       : undefined,
   run: (input: CreateDeliveryTaskRequest, ctx) =>
     client(ctx).request('delivery-tasks-create', input),
@@ -78,7 +78,8 @@ export const taskClaimOp = defineOperation({
   name: 'task_claim',
   opaqueInput: true,
   cli: 'task claim',
-  summary: '领取一张待领的交付任务；领取后交结果单时要写上领取编号',
+  summary:
+    '领取一张待领的交付任务；领取后交结果单时要写上领取编号。使用者本人领取返回任务和领取；角色领取返回领取、是否新领取和任务说明',
   input: z.strictObject({ id: taskId }),
   positional: ['id'],
   run: (input: { id: string }, ctx) => client(ctx).request('tasks-claim', {}, input.id),
@@ -260,6 +261,10 @@ const CHECK_OUTCOME_LABEL: Record<CheckResult['outcome'], string> = {
   needs_human: '需要人看',
 }
 
+/** 身份的显示：`user` 写"你本人"，`role:<标识>` 写"角色 <标识>"，其余原样。 */
+const who = (actor: string): string =>
+  actor === 'user' ? '你本人' : actor.startsWith('role:') ? `角色 ${actor.slice(5)}` : actor
+
 const indent = (text: string, prefix: string) =>
   text
     .split('\n')
@@ -294,7 +299,7 @@ function describeSubmission(
   labels: ReadonlyMap<string, string>,
 ): string[] {
   const lines = [
-    `- 第 ${n} 份 ${sub.submission_id}：${SUBMISSION_STATE_LABEL[sub.state]}（${sub.submitted_by} 交于 ${sub.submitted_at}，约定版本 ${sub.deliverable_version}）`,
+    `- 第 ${n} 份 ${sub.submission_id}：${SUBMISSION_STATE_LABEL[sub.state]}（${who(sub.submitted_by)}${sub.on_behalf_of === 'user' ? '代你' : ''}交于 ${sub.submitted_at}，约定版本 ${sub.deliverable_version}）`,
     indent(`结论：${sub.summary}`, '    '),
     ...sub.fields.map((f) => indent(`${labels.get(f.name) ?? f.name}：${fieldValue(f)}`, '    ')),
     `    检查：${sub.checks === null ? '还没出结果' : sub.checks.length ? '' : '（无）'}`,
@@ -369,5 +374,60 @@ export function describeDelivery(
     `结果单：${submissions.length ? '' : '还没有交'}`,
     ...submissions.flatMap((s, i) => describeSubmission(s, i + 1, labels)),
     ...(conversation.length ? ['问题与回答：', ...conversation] : []),
+    ...describeRecord(delivery.record),
+    ...describeHandoff(delivery),
   ]
+}
+
+/** 谁处理、谁交的、谁签收（D12）。 */
+function describeRecord(record: TaskDeliveryDetail['record']): string[] {
+  const { handled_by, handled_active, submitted, signed } = record
+  return [
+    `谁处理：${
+      handled_by === null
+        ? '还没有人领取'
+        : handled_active
+          ? who(handled_by)
+          : `${who(handled_by)}（最近一次领取，已经结束）`
+    }`,
+    `谁交的：${
+      submitted === null
+        ? '还没有结果单'
+        : `${who(submitted.submitted_by)}${submitted.on_behalf_of === 'user' ? '，代你交' : ''}（结果单 ${submitted.submission_id}）`
+    }`,
+    `谁签收：${
+      signed === null
+        ? '还没有签收'
+        : `${who(signed.by)}${signed.self_confirmed ? '（本人确认：交的人和签收的人是同一个人）' : ''}`
+    }`,
+  ]
+}
+
+/**
+ * 换手要用的编号与提示（只有本人读到 `handoff`）：最近一次领取编号给 `--seen-claim`、
+ * 待验收结果单编号给 `--seen-submission`，需要确认停手时提示 `--confirm-stopped`；
+ * 换手或到期后旧领取还在来写、被拒的次数。
+ */
+function describeHandoff(delivery: TaskDeliveryDetail): string[] {
+  const { handoff, rejected } = delivery
+  const lines: string[] = []
+  if (handoff) {
+    lines.push(
+      `换手用：最近一次领取编号 ${handoff.latest_claim_id ?? '无（从没被领过，写 none）'}（raindown task handoff 的 --seen-claim）`,
+    )
+    if (handoff.pending_submission_id)
+      lines.push(
+        `换手用：待验收的结果单 ${handoff.pending_submission_id}（--seen-submission；换手会作废它）`,
+      )
+    if (handoff.stop_required)
+      lines.push(
+        '换手前请先确认接手的角色已经停手：确认后在命令里加 --confirm-stopped（它之后再交的东西会被拒收）',
+      )
+  }
+  for (const r of rejected) {
+    lines.push(
+      `领取 ${r.claim_id} 已经${r.reason === 'expired' ? '到期' : '结束'}，旧的一方之后又来写了 ${r.count} 次，都被拒收（最近一次 ${r.last_at}）`,
+    )
+  }
+  return lines
 }

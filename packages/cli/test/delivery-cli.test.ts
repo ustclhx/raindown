@@ -1,9 +1,16 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { raindownPaths } from '@raindown/core'
+import {
+  invokeOperation,
+  raindownPaths,
+  raindownReportOp,
+  taskCreateDeliveryOp,
+  taskListOp,
+  taskShowOp,
+} from '@raindown/core'
 import { type LedgerStore, openLedger, type RunningHub, runHub } from '@raindown/hub'
 import { callJson, connect, initTempHome } from '../../mcp/test/helpers.ts'
 import { commands } from '../src/commands/index.ts'
@@ -55,6 +62,11 @@ const temp: string[] = []
 beforeEach(async () => {
   home = await initTempHome('raindown-delivery-cli-')
   await writeFile(join(home, 'config/deliverables/two.yaml'), TWO_FIELDS_YAML)
+  mkdirSync(join(raindownPaths(home).config, 'principals'), { recursive: true })
+  writeFileSync(
+    join(raindownPaths(home).config, 'principals/bot.yaml'),
+    `name: 自动评审\nkind: automated\nowner: user\nworkspaces: [${WS}]\ncan: []\n`,
+  )
   savedHome = process.env.RAINDOWN_HOME
   process.env.RAINDOWN_HOME = home
   const started = await runHub({
@@ -492,5 +504,292 @@ describe('换手（add-role-claims 第 5 节）', () => {
     expect(fresh.exitCode).toBe(0)
     expect(fresh.stdout).toContain(`作废了还没签收的结果单 ${s2}`)
     expect(status(id)).toBe('queued')
+  }, 30_000)
+})
+
+// ---------------------------------------------------------------------------
+// 第 9A 节：已有操作的参数、显示与提示
+// ---------------------------------------------------------------------------
+
+/** 经假的 fetch 发请求：记下实际发出的请求，再回一个固定的失败，用来核对操作原样转发。 */
+async function captured(run: (ctx: Record<string, unknown>) => Promise<unknown>) {
+  const seen: { method: string; url: URL; body: unknown }[] = []
+  const fetch = async (request: Request) => {
+    const text = await request.text()
+    seen.push({
+      method: request.method,
+      url: new URL(request.url),
+      body: text ? JSON.parse(text) : undefined,
+    })
+    return Response.json(
+      {
+        ok: false,
+        error: { kind: 'failure', code: 'not_found', message: '没有', retryable: false },
+      },
+      { status: 404 },
+    )
+  }
+  await run({ home, actor: 'user', via: 'cli', token: 'x'.repeat(8), fetch })
+  return seen
+}
+
+describe('9A.1 参数原样转发', () => {
+  test('task_create 的 assignee 原样进请求体；命令行 --assignee 指给角色后任务带着它', async () => {
+    const seen = await captured((ctx) =>
+      invokeOperation(
+        taskCreateDeliveryOp,
+        { goal: '整理', workspace: WS, assignee: 'bot' },
+        ctx as never,
+      ),
+    )
+    expect(seen[0]?.body).toMatchObject({ assignee: 'bot' })
+    const id = await newTask('指给 bot', '--assignee', 'bot')
+    expect(store().getTask(id)?.contract).toMatchObject({ assignee: 'bot' })
+    const bad = await cli('task', 'new', '指给没有的角色', '--workspace', WS, '--assignee', 'ghost')
+    expect(bad.doc.error?.code).toBe('role_not_authorized')
+  }, 30_000)
+
+  test('task_list 的 trial、mine 原样进查询串，本人带 mine 由中枢拒绝', async () => {
+    const seen = await captured((ctx) =>
+      invokeOperation(taskListOp, { trial: true, mine: true }, ctx as never),
+    )
+    expect(seen[0]?.url.searchParams.get('trial')).toBe('true')
+    expect(seen[0]?.url.searchParams.get('mine')).toBe('true')
+    const mine = await cli('task', 'list', '--mine')
+    expect(mine.exit).toBe(2)
+    expect(mine.doc.error?.code).toBe('invalid_arguments')
+  }, 30_000)
+
+  test('task show 的 section 与历史游标三个标量原样进查询串：首读不带、续页带齐', async () => {
+    const first = await captured((ctx) =>
+      invokeOperation(taskShowOp, { id: 'task-x', section: 'history' }, ctx as never),
+    )
+    expect([...(first[0]?.url.searchParams.keys() ?? [])].sort()).toEqual([
+      'limit',
+      'offset',
+      'section',
+    ])
+    const next = await captured((ctx) =>
+      invokeOperation(
+        taskShowOp,
+        { id: 'task-x', section: 'history', until_seq: 9, seq: 4, part: 1 },
+        ctx as never,
+      ),
+    )
+    const q = next[0]?.url.searchParams
+    expect([q?.get('section'), q?.get('until_seq'), q?.get('seq'), q?.get('part')]).toEqual([
+      'history',
+      '9',
+      '4',
+      '1',
+    ])
+  }, 30_000)
+
+  test('task list --trial 只列试单；缺省列表不含试单', async () => {
+    const ordinary = await newTask('普通任务')
+    const started = await cli('role', 'trial', 'start', 'bot')
+    expect(started.exit).toBe(0)
+    const main = started.doc.data.main_task_id as string
+    const trial = await cli('task', 'list', '--trial')
+    expect(trial.exit).toBe(0)
+    const ids = trial.doc.data.tasks.map((t: { id: string }) => t.id)
+    expect(ids).toContain(main)
+    expect(ids).not.toContain(ordinary)
+    const plain = await cli('task', 'list')
+    const plainIds = plain.doc.data.tasks.map((t: { id: string }) => t.id)
+    expect(plainIds).toContain(ordinary)
+    expect(plainIds).not.toContain(main)
+  }, 30_000)
+})
+
+describe('9A.2 上报被拒的提示', () => {
+  const inactive = async (reason: string, details = { reason }) => {
+    const fetch = async () =>
+      Response.json(
+        {
+          ok: false,
+          error: {
+            kind: 'failure',
+            code: 'claim_inactive',
+            message: '中枢的话',
+            details,
+            retryable: false,
+          },
+        },
+        { status: 409 },
+      )
+    return invokeOperation(
+      raindownReportOp,
+      {
+        id: 'task-x',
+        claim_id: 'c-0123456789abcdef',
+        status: 'ready',
+        summary: 's',
+        fields: {},
+      } as never,
+      { home, actor: 'user', via: 'cli', token: 'x'.repeat(8), fetch } as never,
+    )
+  }
+
+  test('换手、到期、完成：只有中枢那句话，不加"重新领取再交"；失败、取消才加', async () => {
+    for (const reason of ['handed_off', 'expired', 'done', 'trial_finished', 'ended']) {
+      const r = await inactive(reason)
+      expect(r.ok).toBe(false)
+      if (r.ok) continue
+      expect(r.error.message).toBe('中枢的话')
+    }
+    for (const reason of ['failed', 'cancelled']) {
+      const r = await inactive(reason)
+      if (r.ok) throw new Error('应失败')
+      expect(r.error.message).toContain('中枢的话')
+      expect(r.error.message).toContain('raindown task claim task-x')
+    }
+  })
+
+  test('真实换手后旧领取再交：被拒、提示里没有重新领取', async () => {
+    const id = await newTask()
+    const claimId = await claim(id)
+    const released = await cli(
+      'task',
+      'handoff',
+      id,
+      '--mode',
+      'release',
+      '--seen-claim',
+      claimId,
+      '--confirm-stopped',
+    )
+    expect(released.exit).toBe(0)
+    const late = await human('report', '--file', reportFile(ready(id, claimId)))
+    expect(late.exitCode).toBe(1)
+    expect(late.stderr).not.toContain('raindown task claim')
+  }, 30_000)
+
+  test('任务找不到（例如结束的试单）：原样 not_found，不附结束原因和重领提示', async () => {
+    const r = await invokeOperation(
+      raindownReportOp,
+      {
+        id: 'task-x',
+        claim_id: 'c-0123456789abcdef',
+        status: 'ready',
+        summary: 's',
+        fields: {},
+      } as never,
+      {
+        home,
+        actor: 'user',
+        via: 'cli',
+        token: 'x'.repeat(8),
+        fetch: async () =>
+          Response.json(
+            {
+              ok: false,
+              error: { kind: 'failure', code: 'not_found', message: '没有任务', retryable: false },
+            },
+            { status: 404 },
+          ),
+      } as never,
+    )
+    if (r.ok) throw new Error('应失败')
+    expect(r.error).toMatchObject({ code: 'not_found', message: '没有任务' })
+    expect(r.error.details).toBeUndefined()
+  })
+})
+
+describe('9A.3 task show 的人读输出', () => {
+  test('从人读输出里取最近领取编号，用它 task handoff 成功', async () => {
+    const id = await newTask()
+    const claimId = await claim(id)
+    const shown = (await human('task', 'show', id)).stdout
+    const seen = /最近一次领取编号 (c-[0-9a-f]{16})/.exec(shown)?.[1]
+    expect(seen).toBe(claimId)
+    expect(shown).toContain('--seen-claim')
+    const r = await cli('task', 'handoff', id, '--mode', 'release', '--seen-claim', seen as string)
+    expect(r.exit).toBe(0)
+    expect(status(id)).toBe('queued')
+  }, 30_000)
+
+  test('等验收时从人读输出取待验收结果单编号，带 --seen-submission 换手并作废它', async () => {
+    const id = await newTask()
+    const claimId = await claim(id)
+    const sid = await submitted(id, claimId)
+    const shown = (await human('task', 'show', id)).stdout
+    const pending = /待验收的结果单 (s-[0-9a-f]{16})/.exec(shown)?.[1]
+    expect(pending).toBe(sid)
+    const r = await human(
+      'task',
+      'handoff',
+      id,
+      '--mode',
+      'release',
+      '--seen-claim',
+      claimId,
+      '--seen-submission',
+      pending as string,
+    )
+    expect(r.exitCode).toBe(0)
+    expect(r.stdout).toContain(`作废了还没签收的结果单 ${sid}`)
+  }, 30_000)
+
+  test('谁处理、谁交的、谁签收三行；从没被领过写 none', async () => {
+    const id = await newTask()
+    const fresh = (await human('task', 'show', id)).stdout
+    expect(fresh).toContain('谁处理：还没有人领取')
+    expect(fresh).toContain('谁交的：还没有结果单')
+    expect(fresh).toContain('谁签收：还没有签收')
+    expect(fresh).toContain('从没被领过，写 none')
+    const claimId = await claim(id)
+    const sid = await submitted(id, claimId)
+    expect((await human('task', 'show', id)).stdout).toContain('谁处理：你本人')
+    const accepted = await cli('task', 'accept', id, '--submission-id', sid)
+    expect(accepted.exit).toBe(0)
+    const after = (await human('task', 'show', id)).stdout
+    expect(after).toContain('谁交的：你本人')
+    expect(after).toContain('谁签收：你本人')
+  }, 30_000)
+
+  test('角色领取、代交、换手后被拒：按真实 task show 数据改成角色场景渲染', async () => {
+    const id = await newTask()
+    const claimId = await claim(id)
+    const real = (await cli('task', 'show', id)).doc.data
+    const doc = {
+      ...real,
+      delivery: {
+        ...real.delivery,
+        record: {
+          handled_by: 'role:bot',
+          handled_active: true,
+          submitted: {
+            submission_id: 's-aaaaaaaaaaaaaaaa',
+            submitted_by: 'role:bot',
+            credential: { kind: 'user' },
+            on_behalf_of: 'user',
+          },
+          signed: { by: 'user', self_confirmed: true },
+        },
+        handoff: {
+          latest_claim_id: claimId,
+          pending_submission_id: 's-aaaaaaaaaaaaaaaa',
+          stop_required: true,
+        },
+        rejected: [
+          { claim_id: claimId, reason: 'handed_off', count: 3, last_at: '2026-12-20T01:00:00Z' },
+        ],
+      },
+    }
+    const text = taskShowOp.human?.(doc) ?? ''
+    expect(text).toContain('谁处理：角色 bot')
+    expect(text).toContain('谁交的：角色 bot，代你交（结果单 s-aaaaaaaaaaaaaaaa）')
+    expect(text).toContain('谁签收：你本人（本人确认')
+    expect(text).toContain('--confirm-stopped')
+    expect(text).toContain('待验收的结果单 s-aaaaaaaaaaaaaaaa')
+    expect(text).toContain('又来写了 3 次，都被拒收')
+    // 非本人读到的详情没有换手依据，也就不显示这些提示。
+    const other = taskShowOp.human?.({
+      ...doc,
+      delivery: { ...doc.delivery, handoff: null, rejected: [] },
+    })
+    expect(other).not.toContain('--confirm-stopped')
+    expect(other).not.toContain('换手用')
   }, 30_000)
 })

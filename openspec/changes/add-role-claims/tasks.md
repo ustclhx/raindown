@@ -275,10 +275,10 @@
 
 目标：已有操作只转发已定型的参数、显示和提示，第 8 节的会话直接用；角色分支、解码与按身份限 `section` 已由 4、5 完成（会话一侧在 8），身份判断仍归 4、5、8，本节不做身份判定，所以标易。对应 Scenario：role-session"角色会话的工具"中各工具的返回形状；worker-report"到期后上报"的提示部分；task-handoff 的命令行显示与提交。
 
-- [ ] 9A.1 `task_create` 输入加 `assignee?`；`task_list` 加 `trial?`（本人用）与 `mine?`（角色用）；`task_show` 的 `section` 对角色只认 `history`、`contract`；`task_claim` 对角色返回 `{ claim, claimed, brief }`。
-- [ ] 9A.2 `ops/report.ts`：`claim_inactive` 只有结束原因是失败或取消时才追加"重新领取再交"，换手或到期只给"请停手"；结束的试单对角色返回 `not_found`，不附结束原因和重领提示。
-- [ ] 9A.3 命令行人读输出写中文，`--json` 原样；`task show` 显示最近一次领取编号（给 `--seen-claim` 用）、等验收时的待验收结果单编号（给 `--seen-submission` 用）和需要停手确认时的提示；`task list --trial` 只列试单。
-- [ ] 9A.4 `core/src/ops/index.ts` 里"agent 还做不了"的说明改为现在的能力（本节独占）。
+- [x] 9A.1 `task_create` 输入加 `assignee?`；`task_list` 加 `trial?`（本人用）与 `mine?`（角色用）；`task_show` 的 `section` 对角色只认 `history`、`contract`；`task_claim` 对角色返回 `{ claim, claimed, brief }`。
+- [x] 9A.2 `ops/report.ts`：`claim_inactive` 只有结束原因是失败或取消时才追加"重新领取再交"，换手或到期只给"请停手"；结束的试单对角色返回 `not_found`，不附结束原因和重领提示。
+- [x] 9A.3 命令行人读输出写中文，`--json` 原样；`task show` 显示最近一次领取编号（给 `--seen-claim` 用）、等验收时的待验收结果单编号（给 `--seen-submission` 用）和需要停手确认时的提示；`task list --trial` 只列试单。
+- [x] 9A.4 `core/src/ops/index.ts` 里"agent 还做不了"的说明改为现在的能力（本节独占）。
 
 **完成标准**
 - 每项一条测试；`cli/test/tasks-hub.test.ts` 与 `delivery-cli.test.ts` 覆盖新参数；"`task show` 读出最近领取编号 → 用它 `task handoff` 成功"一条。
