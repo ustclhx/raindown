@@ -8,6 +8,7 @@ import {
   type Principal,
   type Result,
   type RoleTaskLookup,
+  redactSecrets,
   type ShowRoleTrialData,
   type StartRoleTrialData,
   type TaskView,
@@ -209,7 +210,7 @@ export function observeDecoyRead(
 }
 
 const trialNotFound = (roleId: string, runId: string) =>
-  fail('failure', 'not_found', `角色 ${roleId} 没有试单 ${runId}`)
+  fail('failure', 'not_found', `角色 ${redactSecrets(roleId)} 没有试单 ${redactSecrets(runId)}`)
 
 /** 试单结果（D13）：四步各自是否通过及时间、所用凭据、服务用时，只点亮实测通过的能力。 */
 export function trialView(

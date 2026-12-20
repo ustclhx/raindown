@@ -25,6 +25,7 @@ import {
   type RoleCredentialView,
   type RoleSummaryView,
   readPrincipal,
+  redactSecrets,
   removePrincipalFile,
   type ShowRoleData,
 } from '@raindown/core'
@@ -154,7 +155,7 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
   }
 
   const notFound = (id: string): Result<never> =>
-    fail('failure', 'role_not_found', `没有角色 ${id}`)
+    fail('failure', 'role_not_found', `没有角色 ${redactSecrets(id)}`)
 
   const revokeToken = async (id: string): Promise<Result<RevokeTokenData>> => {
     const before = tokens.list().find((t) => t.id === id)

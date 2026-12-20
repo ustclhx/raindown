@@ -19,7 +19,7 @@ import {
   principalOf,
   workspaceRefs,
 } from './load.ts'
-import { type Principal, type PrincipalKind, principalFile } from './types.ts'
+import { PRINCIPAL_NAME_MAX, type Principal, type PrincipalKind, principalFile } from './types.ts'
 
 /**
  * 角色文件的写入（add-role-claims D2）：只经中枢的角色管理（网页角色页与 `raindown role add|edit|remove`）。
@@ -51,11 +51,15 @@ export type KindEvidence = (id: string) => PrincipalKind | null
 
 const HEADER = '# 角色：能领任务的身份。改这个文件立即生效。\n'
 
+/** 显示名被遮蔽后长度不合格时的说明（不附原名）。 */
+const REDACTED_NAME_MESSAGE =
+  '显示名中疑似密钥的部分已被遮蔽，处理后须为 1–40 个字。请换一个不含密钥的名字。'
+
 const invalid = (id: string, problems: PrincipalProblem[]): Result<never> =>
   fail(
     'failure',
     'invalid_role',
-    `角色 ${id} 写得不对：${problems.map((p) => (p.path ? `${p.path}：${p.message}` : p.message)).join('；')}`,
+    `角色 ${redactSecrets(id)} 写得不对：${problems.map((p) => (p.path ? `${p.path}：${p.message}` : p.message)).join('；')}`,
     { problems },
   )
 
@@ -100,12 +104,26 @@ async function prepare(
   const raw: Record<string, unknown> = { owner: 'user', can: [], ...base }
   for (const [key, value] of Object.entries(input)) if (value !== undefined) raw[key] = value
   // 显示名是自由文本：写进角色文件前遮蔽疑似密钥（与凭据备注同一套规则），再按长度核对。
-  if (typeof input.name === 'string') raw.name = redactSecrets(input.name)
+  // 处理合并后的值：修改时没给名字，原文件里手写、还没遮蔽的名字也不会原样写回。
+  let nameRedacted = false
+  if (typeof raw.name === 'string') {
+    const redacted = redactSecrets(raw.name)
+    // 只有原名长度合格、遮蔽之后才不合格时，才换成说明遮蔽的提示（不附原名）。
+    const before = Array.from(raw.name).length
+    nameRedacted = redacted !== raw.name && before >= 1 && before <= PRINCIPAL_NAME_MAX
+    raw.name = redacted
+  }
   const parsed = principalFile.safeParse(raw)
   if (!parsed.success) {
     // 格式问题按字段逐条报告；项目是否存在另按 unknown_workspace 报。
     const checked = checkPrincipalFile(raw, [])
-    return invalid(id, checked.ok ? [] : checked.problems)
+    const problems = checked.ok ? [] : checked.problems
+    return invalid(
+      id,
+      nameRedacted
+        ? problems.map((p) => (p.path === 'name' ? { ...p, message: REDACTED_NAME_MESSAGE } : p))
+        : problems,
+    )
   }
   const refs = await workspaceRefs(home)
   const missing = parsed.data.workspaces.filter((ref) => !refs.includes(ref))
@@ -282,7 +300,7 @@ export async function editPrincipal(
     const read = principalIdProblems(id).length > 0 ? ok(null) : rawOf(id, abs)
     if (!read.ok) return read
     const current = read.data
-    if (!current) return fail('failure', 'role_not_found', `没有角色 ${id}`)
+    if (!current) return fail('failure', 'role_not_found', `没有角色 ${redactSecrets(id)}`)
     const before = principalFile.safeParse(current.value)
     const prepared = await prepare(home, id, current.value, input, evidence)
     if (!prepared.ok) return prepared

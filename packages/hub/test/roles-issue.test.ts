@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import {
@@ -556,6 +557,79 @@ describe('登记表与角色接口的自由文本（D3）', () => {
     expect(readFileSync(file, 'utf8')).not.toContain('周报工具标记')
     must(await svc.edit('weekly', { name: '周报机器人' }))
     expect(must(await svc.show('weekly')).role.role?.name).toBe('周报机器人')
+  })
+
+  test('手写的角色文件经中枢只改领取时长：合并后的显示名也遮蔽，修改结果、工作区文件、提交内容、再次查看都是替换后的值', async () => {
+    withPlaceholder()
+    const home = await seeded()
+    // 手写、还没提交的角色文件。
+    writePrincipal(home, 'scribe', { name: '周报工具标记', kind: 'automated' })
+    const { svc } = await service(home)
+    const edited = must(await svc.edit('scribe', { claim_minutes: 60 }))
+    expect(edited.role).toMatchObject({ name: '占位', claim_minutes: 60 })
+    const config = raindownPaths(home).config
+    const file = join(config, 'principals', 'scribe.yaml')
+    const committed = execFileSync('git', ['show', 'HEAD:principals/scribe.yaml'], {
+      cwd: config,
+      encoding: 'utf8',
+    })
+    for (const text of [readFileSync(file, 'utf8'), committed]) {
+      expect(text).toContain('name: 占位')
+      expect(text).not.toContain('周报工具标记')
+    }
+    expect(must(await svc.show('scribe')).role.role?.name).toBe('占位')
+  })
+
+  test('错误文字里回显的角色标识按展示文本遮蔽：查看、签发、新建三次错误都是替换后的内容', async () => {
+    withPlaceholder()
+    const home = await seeded()
+    const { svc } = await service(home)
+    const errors = [
+      await svc.show('周报工具标记'),
+      await svc.issueCredential('周报工具标记', {}),
+      await svc.add({ id: '周报工具标记', name: '助手', kind: 'human', workspaces: ['ws/demo'] }),
+    ]
+    expect(errors.map((r) => (r.ok ? 'ok' : r.error.code))).toEqual([
+      'role_not_found',
+      'role_not_found',
+      'invalid_role',
+    ])
+    for (const r of errors) {
+      if (r.ok) continue
+      expect(r.error.message).toContain('占位')
+      expect(r.error.message).not.toContain('周报工具标记')
+    }
+  })
+
+  test('显示名遮蔽后长度不合格：说明是遮蔽造成的、不附原名；本来就超长的名字沿用原提示', async () => {
+    // 把"标记"换成很长的替换文字，使 4 个字的名字遮蔽后超过 40 个字。
+    cleanups.push(registerKnownSecrets((t) => t.replaceAll('标记', '替'.repeat(60))))
+    const home = await seeded()
+    const { svc } = await service(home)
+    const r = await svc.add({
+      id: 'long',
+      name: '周报标记',
+      kind: 'human',
+      workspaces: ['ws/demo'],
+    })
+    expect(r).toMatchObject({ ok: false, error: { code: 'invalid_role' } })
+    if (!r.ok) {
+      expect(r.error.message).toContain(
+        '显示名中疑似密钥的部分已被遮蔽，处理后须为 1–40 个字。请换一个不含密钥的名字。',
+      )
+      expect(r.error.message).not.toContain('周报标记')
+    }
+    const plain = await svc.add({
+      id: 'long',
+      name: '长'.repeat(41),
+      kind: 'human',
+      workspaces: ['ws/demo'],
+    })
+    expect(plain).toMatchObject({ ok: false, error: { code: 'invalid_role' } })
+    if (!plain.ok) {
+      expect(plain.error.message).toContain('显示名要 1–40 个字')
+      expect(plain.error.message).not.toContain('已被遮蔽')
+    }
   })
 
   test('普通令牌（hub token issue）的备注同样处理', async () => {

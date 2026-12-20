@@ -8,6 +8,7 @@ import {
   readRegularFile,
 } from '../deliverables/load.ts'
 import type { SpecProblem } from '../deliverables/types.ts'
+import { redactSecrets } from '../ledger/redact.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { loadWorkspaces } from '../workspaces.ts'
 import { type Principal, type PrincipalFile, principalFile, principalId } from './types.ts'
@@ -120,7 +121,9 @@ export async function loadPrincipal(home: string, id: string): Promise<Result<Pr
   const read = await readPrincipal(home, id)
   if (read.state === 'ok') return ok(read.principal)
   if (read.state === 'absent') {
-    return fail('failure', 'role_not_found', `没有角色 ${id}（${principalFilePath(id)}）`)
+    // 标识可能是请求里随手填的文字：错误说明按展示文本遮蔽（查询仍用原标识）。
+    const shown = redactSecrets(id)
+    return fail('failure', 'role_not_found', `没有角色 ${shown}（${principalFilePath(shown)}）`)
   }
   return fail(
     'failure',
