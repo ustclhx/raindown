@@ -384,7 +384,7 @@ describe('上报与代交', () => {
     expect(a3.body.data.submission.decision.self_confirmed).toBe(true)
   })
 
-  test('同类别同名重建：新凭据续交旧领取成功；角色失去项目权限后看不到、领取到期后 claim_inactive', async () => {
+  test('同类别同名重建：新凭据续交旧领取成功；角色失去项目权限后看不到（到期见 delivery-expiry）', async () => {
     const e = await setup()
     const task = await e.create()
     const c = (await claim(e, 1, task.id)).body.data.claim.claim_id
@@ -423,7 +423,7 @@ describe('上报与代交', () => {
     expect([a.store.seq(), b.store.seq()]).toEqual(seqs)
   })
 
-  test('使用者令牌声明 claude 经真实交付入口：领取、上报、建任务、换手都是 user_only，且没有事件', async () => {
+  test('使用者令牌声明 claude 经真实交付入口：领取、上报、换手都是 user_only，且没有事件', async () => {
     const e = await setup()
     const task = await e.create()
     const c = await e.claim(task.id)
