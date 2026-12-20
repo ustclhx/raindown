@@ -98,6 +98,27 @@ test('配置不合法时返回 failure 并释放锁，不打开账本', async ()
   await expect(stat(raindownPaths(home).hubPid)).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
+test('配置不合法时不生成使用者令牌，也不清理凭据文件、不改登记表权限', async () => {
+  const paths = raindownPaths(home)
+  await mkdir(paths.config, { recursive: true })
+  await writeFile(paths.hubConfig, 'port: broken')
+  // 只恢复了一部分数据目录：凭据文件在，登记表里没有对应记录。
+  const credentials = join(paths.state, 'credentials')
+  await mkdir(credentials, { recursive: true })
+  const orphan = join(credentials, `tok_${'ab'.repeat(6)}.token`)
+  await writeFile(orphan, 'x', { mode: 0o600 })
+  const registry = join(paths.state, 'hub-tokens.json')
+  await writeFile(registry, JSON.stringify({ version: 1, tokens: [] }), { mode: 0o644 })
+  const before = await readFile(registry)
+
+  const result = await startHub({ home })
+  expect(result).toMatchObject({ ok: false, error: { code: 'invalid_config' } })
+  await expect(stat(join(paths.state, 'hub.token'))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect((await stat(orphan)).isFile()).toBe(true)
+  expect((await readFile(registry)).equals(before)).toBe(true)
+  expect((await stat(registry)).mode & 0o777).toBe(0o644)
+})
+
 test('监听失败时关闭已打开账本并释放该 home 的锁', async () => {
   const result = await startHub({ home, port: 0 })
   if (!result.ok) throw new Error(result.error.message)
