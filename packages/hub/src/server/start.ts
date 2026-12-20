@@ -60,7 +60,9 @@ export interface RunningHub {
 export async function startHub(options: StartHubOptions): Promise<Result<RunningHub>> {
   // 拿锁之前对已有的登记表做只读预检（add-bot-access D5）：不合规就拒绝启动，不留下锁文件和使用者令牌。
   // 旧账本仍按原顺序先判：有旧账本时跳过预检，交给持锁后的原有检查，两种拒绝的先后不变。
-  if ((await checkNoLegacyLedger(raindownPaths(options.home).state)).ok) {
+  // 预检无法列目录时，由下面的拿锁和持锁检查按原顺序报告错误。
+  const preflight = await checkNoLegacyLedger(raindownPaths(options.home).state).catch(() => null)
+  if (preflight?.ok) {
     const registry = await readTokenRegistry(options.home)
     if (!registry.ok) return registry
   }

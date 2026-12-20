@@ -144,3 +144,9 @@ test('只有旧 flow.db 时拒绝启动：提示换新数据目录、不给改�
   for (const suffix of ['', '-wal', '-shm'])
     expect(await readFile(join(paths.state, `flow.db${suffix}`), 'utf8')).toBe(`old${suffix}`)
 })
+
+test('state 是普通文件时，启动仍返回拿锁失败', async () => {
+  await writeFile(raindownPaths(home).state, 'x')
+  const result = await startHub({ home, port: 0 })
+  expect(result).toMatchObject({ ok: false, error: { code: 'hub_lock_failed' } })
+})
