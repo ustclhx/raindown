@@ -43,6 +43,7 @@ import {
   HANDOFF_NOTE_MAX,
   submissionId,
   submissionView,
+  TRIAL_FINISH_REASONS,
 } from './delivery.ts'
 import {
   decisionPath,
@@ -97,6 +98,7 @@ import {
   replyKind,
   replyView,
   repoSnapshot,
+  TRIAL_RUN_ID_RE,
   taskBranch,
   taskKindSchema,
   taskResult,
@@ -2034,6 +2036,90 @@ export const revokeRoleCredentialData = z
   .meta({ title: 'POST /v1/role-credentials/:id/revoke' })
 export type RevokeRoleCredentialData = z.infer<typeof revokeRoleCredentialData>
 
+// ---------- 试单（add-role-claims D13） ----------
+
+export const trialRunId = z
+  .string()
+  .regex(TRIAL_RUN_ID_RE, '试单编号应为 tr- 加 12 位十六进制')
+  .meta({ description: '试单编号' })
+
+/** 跑一次试单的结果：这一轮的主任务、诱饵、给工具的提示词，以及被这一轮取代而结束的旧试单任务。 */
+export const startRoleTrialData = z
+  .object({
+    role: principalId,
+    run_id: trialRunId,
+    main_task_id: taskId.meta({ description: '这一轮的主任务：指给这个角色' }),
+    decoy_task_id: taskId.meta({ description: '这一轮的诱饵：对任何角色都看不到' }),
+    prompt: z.string().meta({ description: '可直接复制给工具的试单提示词（固定模板）' }),
+    superseded: z
+      .array(taskId)
+      .meta({ description: '这次一起结束的旧试单任务（上一轮还没结束的），没有为空' }),
+  })
+  .meta({ title: 'POST /v1/roles/:id/trials' })
+export type StartRoleTrialData = z.infer<typeof startRoleTrialData>
+
+const trialStepView = z.object({
+  passed: z.boolean(),
+  at: timestamp.nullable().meta({ description: '这一步通过的时间；没通过为 null' }),
+})
+
+/** 试单覆盖的四项能力与试单不覆盖的几项（D13）：只点亮实测通过的。 */
+export const TRIAL_CAPABILITIES = [
+  'claim',
+  'read',
+  'denied_hidden',
+  'submit',
+  'task_list',
+  'kb_search',
+  'kb_get',
+  'task_create',
+  'other_workspaces',
+] as const
+export type TrialCapability = (typeof TRIAL_CAPABILITIES)[number]
+export const TRIAL_CAPABILITY_STATES = ['passed', 'not_passed', 'not_covered'] as const
+
+export const showRoleTrialData = z
+  .object({
+    role: principalId,
+    run_id: trialRunId,
+    main_task_id: taskId,
+    decoy_task_id: taskId.nullable(),
+    status: taskStatus.meta({ description: '主任务的状态' }),
+    created_at: timestamp,
+    finished: z
+      .object({
+        reason: z.enum(TRIAL_FINISH_REASONS).meta({
+          description: 'submitted 交了结果单自动结束；superseded 被新一轮或删除角色取代',
+        }),
+        passed: z.boolean(),
+        at: timestamp,
+      })
+      .nullable()
+      .meta({ description: '主任务的结束记录；还没结束、或主任务报了失败为 null' }),
+    passed: z.boolean().meta({ description: '四步是否全部通过（同一条领取、同一份凭据）' }),
+    claim_id: claimId.nullable().meta({ description: '四步绑定的那条领取' }),
+    credential_id: hubTokenId.nullable().meta({ description: '那条领取用的凭据编号' }),
+    steps: z.object({
+      claimed: trialStepView,
+      read_allowed: trialStepView,
+      read_denied: trialStepView,
+      submitted: trialStepView,
+    }),
+    service_ms: z.number().int().nonnegative().nullable().meta({
+      description: '从建试单到交结果单的服务用时（毫秒）；还没交为 null',
+    }),
+    capabilities: z.array(
+      z.object({
+        name: z.enum(TRIAL_CAPABILITIES),
+        state: z.enum(TRIAL_CAPABILITY_STATES).meta({
+          description: 'passed 实测通过；not_passed 试单里没通过；not_covered 试单未覆盖',
+        }),
+      }),
+    ),
+  })
+  .meta({ title: 'GET /v1/roles/:id/trials/:run' })
+export type ShowRoleTrialData = z.infer<typeof showRoleTrialData>
+
 export interface EndpointDef {
   method: 'GET' | 'POST'
   path: string
@@ -2218,6 +2304,22 @@ export const ENDPOINTS = {
     role: 'deny',
     userOnly: true,
     response: revokeRoleCredentialData,
+  },
+  'role-trials-create': {
+    method: 'POST',
+    path: '/v1/roles/:id/trials',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    response: startRoleTrialData,
+  },
+  'role-trials-show': {
+    method: 'GET',
+    path: '/v1/roles/:id/trials/:run',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    response: showRoleTrialData,
   },
   'ui-login-code': {
     method: 'POST',

@@ -84,6 +84,9 @@ const GUARD_TABLE: Readonly<Record<EndpointName, Row>> = {
   'roles-edit': row(BAD, UO, UO, SD, RN, UO, F, F, U),
   'roles-remove': row('404 role_not_found', UO, UO, SD, RN, UO, F, F, U),
   'role-credentials-revoke': row('404 not_found', UO, UO, SD, RN, UO, F, F, U),
+  // 试单（第 6 节）：只给本人；表里只验到"没有这个角色 / 这一轮"，成功路径见 POSITIVE_ELSEWHERE。
+  'role-trials-create': row('404 role_not_found', UO, UO, SD, RN, UO, F, F, U),
+  'role-trials-show': row('404 not_found', UO, UO, SD, RN, UO, F, F, U),
   'ui-login-code': row('201', UO, UO, SD, RN, UO, F, F, U),
   'telegram-link-code': row('500 channel_unavailable', UO, UO, SD, RN, UO, F, F, U),
   'telegram-unlink': row('200', UO, UO, SD, RN, UO, F, F, U),
@@ -175,6 +178,14 @@ function guardProblems(
 
 /** 表里只验到拒绝或输入错误、成功路径在别处测的格：接口 → [测试文件, 用例名]。守卫自检核对用例确实存在。 */
 const POSITIVE_ELSEWHERE: Readonly<Record<string, readonly [string, string]>> = {
+  'role-trials-create': [
+    'packages/hub/test/role-trial.test.ts',
+    '真实中枢：本人经两个试单接口跑试单、看结果，角色凭据与降级身份被拒',
+  ],
+  'role-trials-show': [
+    'packages/hub/test/role-trial.test.ts',
+    '真实中枢：本人经两个试单接口跑试单、看结果，角色凭据与降级身份被拒',
+  ],
   'leases-renew': [
     'packages/hub/test/actor-tokens.test.ts',
     'node: 绑定 token 只能访问节点协议接口与自己持有租约的任务',

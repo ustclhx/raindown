@@ -30,7 +30,9 @@ import {
   handoffTaskRequest,
   hideSecrets,
   invalidArgumentsFailure,
+  isRoleCredential,
   isTerminalStatus,
+  type LedgerEvent,
   loadDeliverable,
   loadPrincipal,
   normalizeSheet,
@@ -56,6 +58,7 @@ import {
   type TaskView,
   taskNotFound,
   toReportQuestion,
+  trialResult,
   USER_ACTOR,
   visibilityOfTask,
 } from '@raindown/core'
@@ -96,6 +99,8 @@ export type DeliveryLedger = Pick<
   | 'submissionByKey'
   | 'pendingSubmission'
   | 'wakeOf'
+  | 'taskEvents'
+  | 'trialRun'
 >
 
 /**
@@ -562,6 +567,38 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     return loaded
   }
 
+  /**
+   * 交了结果单试单就结束（D13）：同一批里接着结果单与检查，依次写主任务与诱饵的 `task.trial_finished(submitted)`。
+   * 结论用 `trialResult` 对"这一份结果单之前的主任务事件 + 这一份结果单"算，账本写入时按同一规则重算核对。
+   * 不是试单主任务时没有要追加的事件。
+   */
+  function trialFinishDrafts(
+    task: DeliveryTaskView,
+    submitted: EventInput,
+    at: number,
+  ): EventInput[] {
+    const trial = task.contract.trial
+    if (trial?.part !== 'main') return []
+    const events = ledger.taskEvents(task.id)
+    const pending = {
+      ...submitted,
+      seq: (events.at(-1)?.seq ?? 0) + 1,
+      ts: new Date(at).toISOString(),
+    } as unknown as LedgerEvent
+    const passed = trialResult([...events, pending], task.contract).passed
+    const decoy = ledger.trialRun(trial.run_id).decoy
+    const finish = (t: TaskView, part: 'main' | 'decoy'): EventInput => ({
+      type: 'task.trial_finished',
+      task_id: t.id,
+      workspace: t.workspace,
+      payload: { run_id: trial.run_id, part, passed, reason: 'submitted' },
+    })
+    return [
+      finish(task, 'main'),
+      ...(decoy && !isTerminalStatus(decoy.status) ? [finish(decoy, 'decoy')] : []),
+    ]
+  }
+
   const service: DeliveryService = {
     async createTask(body, opts) {
       const { caller } = opts
@@ -859,6 +896,19 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           ? claim.claimant === actor
           : claim.claimant === USER_ACTOR && claim.credential?.kind === 'user'
       if (!mine) return fail('failure', 'not_claimant', `领取 ${claim.claim_id} 不是你的领取`)
+      // 试单的四步绑定在同一份凭据上（D13）：同一角色的另一份凭据也不是这条领取的持有人。
+      if (
+        isTrial(task) &&
+        (caller.kind !== 'role' ||
+          !isRoleCredential(claim.credential) ||
+          claim.credential.id !== caller.credential.id)
+      ) {
+        return fail(
+          'failure',
+          'not_claimant',
+          `领取 ${claim.claim_id} 不是用这份凭据领的；试单要用领取时的那份凭据交`,
+        )
+      }
       // 结束了的领取（签收完成除外）在查找提交之前拒绝；换手、到期后还来写的记次数（D11）。
       if (claim.state === 'ended' && claim.end_reason !== 'done') {
         if (claim.end_reason === 'handed_off' || claim.end_reason === 'expired') {
@@ -989,27 +1039,31 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         caller.kind === 'role' && caller.credential.kind === 'human' && caller.credential.delegate
           ? USER_ACTOR
           : null
-      const written = ledger.appendMany(
-        [
-          {
-            ...base,
-            type: 'task.submitted',
-            payload: {
-              submission_id: submissionId,
-              claim_id: claim.claim_id,
-              submit_key: key,
-              credential,
-              on_behalf_of: onBehalfOf,
-              digest,
-              summary: normalized.sheet.summary,
-              fields: normalized.sheet.fields,
-              deliverable_version: task.deliverable.version,
-            },
-          },
-          { ...base, type: 'task.checked', payload: { submission_id: submissionId, results } },
-        ],
-        { actor, actors: [actor, 'hub'], at },
-      )
+      const submitted: EventInput = {
+        ...base,
+        type: 'task.submitted',
+        payload: {
+          submission_id: submissionId,
+          claim_id: claim.claim_id,
+          submit_key: key,
+          credential,
+          on_behalf_of: onBehalfOf,
+          digest,
+          summary: normalized.sheet.summary,
+          fields: normalized.sheet.fields,
+          deliverable_version: task.deliverable.version,
+        },
+      }
+      const drafts: EventInput[] = [
+        submitted,
+        { ...base, type: 'task.checked', payload: { submission_id: submissionId, results } },
+        ...trialFinishDrafts(task, submitted, at),
+      ]
+      const written = ledger.appendMany(drafts, {
+        actor,
+        actors: [actor, ...drafts.slice(1).map(() => 'hub')],
+        at,
+      })
       if (!written.ok) return written
       const after = ledger.getTask(id)
       const sub = ledger.taskSubmissions(id).find((s) => s.submission_id === submissionId)

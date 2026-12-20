@@ -28,6 +28,7 @@ import {
 } from '@raindown/core'
 import type { LedgerStore } from '../ledger/store.ts'
 import type { HubTokenStore } from '../server/tokens.ts'
+import { closeRoleTrials, type TrialLedger } from './trial.ts'
 
 /**
  * 角色管理（add-role-claims D2、D3、D16）：建、改、删、列出角色，撤销角色凭据。都只给使用者本人，
@@ -35,13 +36,14 @@ import type { HubTokenStore } from '../server/tokens.ts'
  * 两个请求同时到达也不会撞上 config 仓库的索引锁。
  *
  * 删除、撤销最后一份凭据、缩小项目范围都不放回或改派它手里的任务，只按组列出来交给使用者处理。
- * 本节不签发凭据（签发入口在 9B）。
+ * 删除角色时按取代规则结束它没结束的试单（D13）；正常任务不动。本节不签发凭据（签发入口在 9B）。
  */
 
 export interface PrincipalServiceDeps {
   home: string
   tokens: HubTokenStore
-  ledger: Pick<LedgerStore, 'roleCredentialKind' | 'roleHeldTasks'>
+  ledger: Pick<LedgerStore, 'roleCredentialKind' | 'roleHeldTasks'> &
+    Pick<TrialLedger, 'appendMany' | 'trialRun' | 'roleOpenTrialRuns'>
 }
 
 export interface PrincipalService {
@@ -225,6 +227,16 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
         const left = batch.outcomes.flatMap((o) =>
           o.credential_file && !o.credential_file.removed ? [o.credential_file.path] : [],
         )
+        // D13：凭据撤销并落盘之后，在一笔账本事务里按取代规则结束它没结束的试单；成功才删角色文件。
+        const closed = closeRoleTrials(ledger, id)
+        if (!closed.ok) {
+          return fail(
+            closed.error.kind,
+            closed.error.code,
+            `角色 ${id} 没有删除：它的凭据已经全部撤销，但没能结束它还没结束的试单；角色文件还在，请重试删除${leftNotice(left)}`,
+            { revoked: active, files_not_removed: left },
+          )
+        }
         const list = affected(id)
         const removed = await removePrincipalFile(home, id)
         if (!removed.ok) {

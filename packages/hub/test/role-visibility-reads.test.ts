@@ -237,6 +237,30 @@ const HIDDEN: Record<string, (s: LedgerStore) => void> = {
   托管任务: (s) => must(s.append(drafts(ID)['task.created'], { actor: 'user' })),
   试单诱饵: (s) =>
     must(s.appendMany(trialPair('t_main', ID), { actor: 'user', actors: ['user', 'user'] })),
+  // 第 6 节：诱饵对另一个角色、对指给的角色（已用这份凭据领取主任务、还没读主任务）都与不存在相同。
+  别的角色那一轮试单的诱饵: (s) =>
+    must(
+      s.appendMany(trialPair('t_main', ID, 'other'), { actor: 'user', actors: ['user', 'user'] }),
+    ),
+  指给本角色且已领取的那一轮试单的诱饵: (s) => {
+    must(s.appendMany(trialPair('t_main', ID), { actor: 'user', actors: ['user', 'user'] }))
+    must(
+      s.append(
+        {
+          type: 'task.claimed',
+          task_id: 't_main',
+          workspace: 'ws/demo',
+          payload: {
+            claim_id: claimIdOf(9),
+            claimant: `role:${ROLE}`,
+            credential: { id: CRED, role_id: ROLE, kind: 'automated', delegate: false },
+            due_at: null,
+          },
+        } as EventInput,
+        { actor: `role:${ROLE}` },
+      ),
+    )
+  },
   指给别的角色的试单主任务: (s) =>
     must(
       s.appendMany(trialPair(ID, 't_decoy', 'other'), { actor: 'user', actors: ['user', 'user'] }),

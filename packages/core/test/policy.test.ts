@@ -1305,7 +1305,13 @@ describe('交付任务的策略识别（add-delivery-tasks D13）', () => {
       expect(classifyAction({ tool: 'Bash', command })).toEqual(['tool:Bash'])
     }
     expect(GUARDED_ACTIONS).toContain('role.manage')
-    for (const tool of ['role_add', 'role_edit', 'role_remove', 'role_credential_revoke']) {
+    for (const tool of [
+      'role_add',
+      'role_edit',
+      'role_remove',
+      'role_credential_revoke',
+      'role_trial_start',
+    ]) {
       expect(RAINDOWN_TOOL_ACTIONS[tool]).toBe('role.manage')
     }
     // supervisor 档位也不能委托。
@@ -1315,6 +1321,26 @@ describe('交付任务的策略识别（add-delivery-tasks D13）', () => {
         actions: ['role.manage'],
       }),
     ).toMatchObject({ level: 'draft-approve', actions: [{ guarded: true }] })
+  })
+
+  test('跑试单是受保护的 role.manage：命令与工具名都识别出来，通配 auto 交给使用者，精确规则才放行（add-role-claims 6.7）', () => {
+    const command = 'raindown role trial start bot-a'
+    const viaTool = { tool: 'mcp__raindown__role_trial_start' }
+    expect(classifyAction({ tool: 'Bash', command })).toEqual(['tool:Bash', 'role.manage'])
+    expect(classifyAction(viaTool)).toContain('role.manage')
+    for (const input of [{ tool: 'Bash', command }, viaTool]) {
+      expect(judge([rule('*', '*')], input).level).toBe('draft-approve')
+      expect(judge([rule('*', 'role.manage')], input).level).toBe('draft-approve')
+    }
+    expect(
+      judge([rule('dev', 'role.manage'), rule('dev', 'tool:Bash')], { tool: 'Bash', command })
+        .level,
+    ).toBe('auto')
+    // 看试单结果只读，同在 raindown role trial 下，按设计一并识别为 role.manage（D18 的命令前缀）。
+    expect(
+      classifyAction({ tool: 'Bash', command: 'raindown role trial show bot-a tr-0123456789ab' }),
+    ).toEqual(['tool:Bash', 'role.manage'])
+    expect(RAINDOWN_TOOL_ACTIONS.role_trial_show).toBeUndefined()
   })
 
   test('换手命令识别为受保护的 delivery.handoff：只有通配 auto 时交给使用者，精确规则才放行（add-role-claims 5.6）', () => {

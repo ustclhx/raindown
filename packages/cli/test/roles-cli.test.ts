@@ -305,7 +305,8 @@ describe('收回能力与输出（D2、D3）', () => {
 })
 
 describe('命令清单（本节没有签发命令）', () => {
-  test('角色与令牌相关的命令只有这九个', () => {
+  // 第 6 节加了试单的两个命令；签发命令仍然没有（9B 才加）。
+  test('角色与令牌相关的命令只有这十一个', () => {
     const names = commands
       .map((c) => c.name)
       .filter((n) => /^(role|hub token)\b/.test(n))
@@ -321,8 +322,10 @@ describe('命令清单（本节没有签发命令）', () => {
         'role list',
         'role remove',
         'role show',
+        'role trial show',
+        'role trial start',
       ].sort(),
     )
-    expect(commands.map((c) => c.name).filter((n) => /credential issue|trial/.test(n))).toEqual([])
+    expect(commands.map((c) => c.name).filter((n) => /credential issue/.test(n))).toEqual([])
   })
 })

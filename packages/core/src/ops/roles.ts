@@ -6,13 +6,15 @@ import type {
   PrincipalView,
   RoleCredentialView,
   RoleSummaryView,
+  ShowRoleTrialData,
+  TrialCapability,
 } from '../ledger/protocol.ts'
 import { hubTokenId } from '../ledger/protocol.ts'
 import { fail } from '../result.ts'
 import { defineOperation, type OpContext, requireUser } from './operation.ts'
 
 /**
- * 角色管理（add-role-claims D16）：列出、查看、新建、修改、删除角色，撤销角色凭据。
+ * 角色管理（add-role-claims D16）：列出、查看、新建、修改、删除角色，撤销角色凭据，跑试单、看试单结果。
  * "角色"是能领任务的身份（`config/principals/`）；托管任务用的执行配置不在这里。
  * 都只给使用者本人：MCP 不列出，命令行在 `run` 开头 `requireUser`，接口在定义上 `userOnly: true`。
  * 标识与各字段的取值由中枢逐字段核对（`invalid_role`），这里只核对类型。
@@ -265,4 +267,93 @@ export const roleCredentialRevokeOp = defineOperation({
     ]
       .filter(Boolean)
       .join('\n'),
+})
+
+export const roleTrialStartOp = defineOperation({
+  name: 'role_trial_start',
+  cli: 'role trial start',
+  summary:
+    '给一个角色跑试单：建一张指给它的试单任务和一张它不该看到的对照任务，给出可复制给工具的提示词；上一轮没结束的试单一起结束（只限使用者本人）',
+  input: z.strictObject({ id: roleId }),
+  positional: ['id'],
+  userOnly: true,
+  run: async (input: { id: string }, ctx) => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    return client(ctx).request('role-trials-create', {}, { id: input.id })
+  },
+  human: ({ role, run_id, main_task_id, prompt, superseded }) =>
+    [
+      `已给角色 ${role} 建好试单 ${run_id}，试单任务是 ${main_task_id}。`,
+      superseded.length > 0 ? `上一轮没结束的试单已一起结束：${superseded.join('、')}。` : '',
+      '把下面这段话原样复制给接入的工具：',
+      prompt,
+      `做完后用 raindown role trial show ${role} ${run_id} 看结果。`,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+})
+
+const CAPABILITY_LABEL: Record<TrialCapability, string> = {
+  claim: '领取任务',
+  read: '查看任务',
+  denied_hidden: '看不到没开放给它的任务',
+  submit: '交结果',
+  task_list: '列出任务（task_list）',
+  kb_search: '搜索知识（kb_search）',
+  kb_get: '读取知识（kb_get）',
+  task_create: '建任务（task_create）',
+  other_workspaces: '看不到别的项目',
+}
+const STEP_LABEL: Record<keyof ShowRoleTrialData['steps'], string> = {
+  claimed: '1. 领取',
+  read_allowed: '2. 查看这张任务',
+  read_denied: '3. 查看对照任务被拒绝',
+  submitted: '4. 交结果（暗号与错误码都对）',
+}
+
+function describeTrial(t: ShowRoleTrialData): string {
+  const status = t.finished
+    ? t.finished.reason === 'superseded'
+      ? '已被新一轮试单或删除角色取代'
+      : `已结束（${t.finished.passed ? '通过' : '没通过'}）`
+    : t.status === 'failed'
+      ? '角色报了失败'
+      : '还在进行中'
+  return [
+    `角色 ${t.role} 的试单 ${t.run_id}：${status}${t.passed ? '，四步全部通过' : ''}`,
+    `试单任务 ${t.main_task_id}，建于 ${t.created_at}`,
+    ...(Object.keys(STEP_LABEL) as (keyof typeof STEP_LABEL)[]).map(
+      (k) => `  ${STEP_LABEL[k]}：${t.steps[k].passed ? `通过（${t.steps[k].at}）` : '没通过'}`,
+    ),
+    t.credential_id ? `用的凭据：${t.credential_id}` : '还没有领取',
+    t.service_ms === null ? '' : `从建试单到交结果：${Math.round(t.service_ms / 1000)} 秒`,
+    '能力：',
+    ...t.capabilities.map(
+      (c) =>
+        `  ${CAPABILITY_LABEL[c.name]}：${c.state === 'passed' ? '已验证' : c.state === 'not_passed' ? '没通过' : '试单未覆盖'}`,
+    ),
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+export const roleTrialShowOp = defineOperation({
+  name: 'role_trial_show',
+  cli: 'role trial show',
+  summary:
+    '看一次试单的结果：四步是否通过、用的哪份凭据、用了多久，只点亮实测通过的能力（只限使用者本人）',
+  input: z.strictObject({
+    id: roleId,
+    run: z.string().max(200).meta({ description: '试单编号（tr- 开头）' }),
+  }),
+  positional: ['id', 'run'],
+  access: 'read',
+  userOnly: true,
+  run: async (input: { id: string; run: string }, ctx) => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    return client(ctx).request('role-trials-show', undefined, { id: input.id, run: input.run })
+  },
+  human: describeTrial,
 })

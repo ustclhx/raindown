@@ -235,14 +235,14 @@
 
 目标：试单只能经专用入口成对创建，四步绑定在同一条领取上，交了结果单就结束，只点亮通过的能力。对应 Scenario：role-onboarding 的"试单""试单的判定与只点亮通过的能力""交了结果单试单就结束"；task-ledger 的试单部分；task-board-web"试单不上看板"的取数部分；delivery-tasks"试单交完后回执丢了"。
 
-- [ ] 6.1 内置约定与落账模式已在第 1 节定义；本节只接到试单入口。
-- [ ] 6.2 交付建任务、托管建任务、命令行的请求带 `trial` 拒绝（未知字段）的测试；网页表单的同类测试由处理表单的 10A 做。
-- [ ] 6.3 `role-trials-create` 接口、`role_trial_start` 操作、`raindown role trial start <id>` 同节注册：一批写入"旧的一对写 `superseded` 结束 + 新主任务 + 新诱饵"；暗号放 `context`；目标用固定模板写入诱饵编号；关闭旧一轮的试单提问由第 7 节按事件处理。
-- [ ] 6.4 观察（D13，写入点在 `hub/src/ledger/routes.ts` 的详情入口）：只在当前持有主任务有效领取的那份凭据读时记；`read_allowed` = 读主任务详情（不带 `section`）；`read_denied` = 同一领取已有 `read_allowed` 之后读诱饵详情，照常返回与不存在相同的 `not_found`；用第 4 节那一次查询识别诱饵：同一查询取同轮主任务有效领取编号、该领取的凭据编号及已有观察，用认证的凭据编号比较，不再查第二次。只有符合条件时追加观察。普通隐藏对象查询次数不变；同一角色两份凭据的反例同时断言查询次数与事件数。
-- [ ] 6.5 交单结束（D13）：结果单凭据必须是领取那份（否则 `not_claimant`）；同一批依次写 `task.submitted`、`task.checked`、主任务 `task.trial_finished(submitted)`、诱饵 `task.trial_finished(submitted)`；回执照常返回；结束后角色再交返回 `not_found`。
-- [ ] 6.5b 删除角色时关闭试单（改第 2 节的删除函数）：试单新开、重跑与删除同角色串行。删除先撤销并成功保存登记表，再在一笔账本事务中按取代规则结束未结束的试单，成功才删除角色文件。关试单失败时保留角色文件并报告凭据已撤销、可重试。第 7 节由事件关闭提问。重跑时已 `failed` 的主任务不写结束、保持 `failed`。
-- [ ] 6.6 `role-trials-show` 接口、`role_trial_show` 操作、`raindown role trial show <id> <run> [--json]`：四步是否通过、时间、所用凭据编号、服务用时；点亮表（领取任务、查看任务、看不到没开放给它的任务、交结果），其余标"试单未覆盖"。
-- [ ] 6.7 策略：追加 `raindown role trial start` 的决策用例。
+- [x] 6.1 内置约定与落账模式已在第 1 节定义；本节只接到试单入口。
+- [x] 6.2 交付建任务、托管建任务、命令行的请求带 `trial` 拒绝（未知字段）的测试；网页表单的同类测试由处理表单的 10A 做。
+- [x] 6.3 `role-trials-create` 接口、`role_trial_start` 操作、`raindown role trial start <id>` 同节注册：一批写入"旧的一对写 `superseded` 结束 + 新主任务 + 新诱饵"；暗号放 `context`；目标用固定模板写入诱饵编号；关闭旧一轮的试单提问由第 7 节按事件处理。
+- [x] 6.4 观察（D13，写入点在 `hub/src/ledger/routes.ts` 的详情入口）：只在当前持有主任务有效领取的那份凭据读时记；`read_allowed` = 读主任务详情（不带 `section`）；`read_denied` = 同一领取已有 `read_allowed` 之后读诱饵详情，照常返回与不存在相同的 `not_found`；用第 4 节那一次查询识别诱饵：同一查询取同轮主任务有效领取编号、该领取的凭据编号及已有观察，用认证的凭据编号比较，不再查第二次。只有符合条件时追加观察。普通隐藏对象查询次数不变；同一角色两份凭据的反例同时断言查询次数与事件数。
+- [x] 6.5 交单结束（D13）：结果单凭据必须是领取那份（否则 `not_claimant`）；同一批依次写 `task.submitted`、`task.checked`、主任务 `task.trial_finished(submitted)`、诱饵 `task.trial_finished(submitted)`；回执照常返回；结束后角色再交返回 `not_found`。
+- [x] 6.5b 删除角色时关闭试单（改第 2 节的删除函数）：试单新开、重跑与删除同角色串行。删除先撤销并成功保存登记表，再在一笔账本事务中按取代规则结束未结束的试单，成功才删除角色文件。关试单失败时保留角色文件并报告凭据已撤销、可重试。第 7 节由事件关闭提问。重跑时已 `failed` 的主任务不写结束、保持 `failed`。
+- [x] 6.6 `role-trials-show` 接口、`role_trial_show` 操作、`raindown role trial show <id> <run> [--json]`：四步是否通过、时间、所用凭据编号、服务用时；点亮表（领取任务、查看任务、看不到没开放给它的任务、交结果），其余标"试单未覆盖"。
+- [x] 6.7 策略：追加 `raindown role trial start` 的决策用例。
 
 **完成标准**
 - 四步全过、缺"被拒"、先读诱饵后读主任务、两份凭据各做两步、甲领取读完乙用同一领取交（`not_claimant`）、暗号错、错误码填错、本人领取（`not_claimable`）各一条测试，点亮结果与 Scenario 一致。

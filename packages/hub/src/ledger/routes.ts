@@ -33,6 +33,7 @@ import { type Context, Hono, type MiddlewareHandler } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { z } from 'zod'
 import { callerFrom } from '../principals/caller.ts'
+import { observeDecoyRead, observeMainRead } from '../principals/trial.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import { asMiddleware, userOnly } from '../server/auth.ts'
 import type { LedgerStore } from './store.ts'
@@ -47,7 +48,15 @@ import { fieldIssues, type TaskService } from './tasks.ts'
 export interface TaskRoutesDeps {
   ledger: Pick<
     LedgerStore,
-    'rebuild' | 'eventsAfter' | 'getTask' | 'wakeOf' | 'taskHasPrInput' | 'roleTaskLookup'
+    | 'rebuild'
+    | 'eventsAfter'
+    | 'getTask'
+    | 'wakeOf'
+    | 'taskHasPrInput'
+    | 'roleTaskLookup'
+    | 'append'
+    | 'activeClaim'
+    | 'taskEvents'
   >
   tasks: TaskService
 }
@@ -183,11 +192,21 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
     const auth = c.get('auth')
     if (auth?.kind === 'role') {
       // 先一次取出判定信息、判可见，再解析查询参数；看不到与不存在走同一个出口（D6）。
+      // 试单观察（D13）只记读详情（GET、不带 section；HEAD 不算），写没写都不改变响应。
+      const reading = c.req.method === 'GET' && c.req.query('section') === undefined
       const found = ledger.roleTaskLookup(id)
       if (!found || !canSeeTask(auth.principal, found.task)) {
+        // 诱饵：只用这一次查询带出的信息判断要不要记"被拒一条看不到的"，不再查第二次。
+        if (reading) observeDecoyRead(ledger, found, auth.principal, auth.credential.id)
         return respond(c, taskNotFound(id), roleTaskShowData)
       }
-      return respond(c, tasks.roleShowTask(auth.principal, id, c.req.query()), roleTaskShowData)
+      const query = c.req.query()
+      const shown = tasks.roleShowTask(auth.principal, id, query)
+      // 读主任务详情（不带 section）成功：记"读一条允许的"。
+      if (shown.ok && reading) {
+        observeMainRead(ledger, found.task, auth.credential.id)
+      }
+      return respond(c, shown, roleTaskShowData)
     }
     const parsed = showTaskQuery.safeParse(c.req.query())
     if (!parsed.success)

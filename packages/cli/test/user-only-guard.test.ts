@@ -53,6 +53,8 @@ const SAMPLES: Record<string, Record<string, string>> = {
   role_edit: { id: 'bot-guard', name: '改名' },
   role_remove: { id: 'bot-guard' },
   role_credential_revoke: { id: 'tok_0123456789ab' },
+  role_trial_start: { id: 'bot-guard' },
+  role_trial_show: { id: 'bot-guard', run: 'tr-0123456789ab' },
 }
 
 const userOnlyOps = (ops: readonly Operation<never, unknown>[] = operations) =>
@@ -222,6 +224,9 @@ describe('本人专用守卫', () => {
       role_edit: ['roles-edit'],
       role_remove: ['roles-remove'],
       role_credential_revoke: ['role-credentials-revoke'],
+      // 试单（add-role-claims 第 6 节）：两个操作各命中自己的接口。
+      role_trial_start: ['role-trials-create'],
+      role_trial_show: ['role-trials-show'],
     })
     const hit = new Set(Object.values(hits).flat())
     expect(flagged(ENDPOINTS).sort()).toEqual(
@@ -237,6 +242,8 @@ describe('本人专用守卫', () => {
         'roles-edit',
         'roles-remove',
         'role-credentials-revoke',
+        'role-trials-create',
+        'role-trials-show',
       ].sort(),
     )
     expect(flagged(ENDPOINTS).filter((name) => hit.has(name))).toEqual(flagged(ENDPOINTS))

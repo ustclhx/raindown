@@ -25,6 +25,8 @@ import {
   roleListOp,
   roleRemoveOp,
   roleShowOp,
+  roleTrialShowOp,
+  roleTrialStartOp,
 } from './roles.ts'
 import { kbGetOp, kbQueryOp, kbSearchOp } from './search.ts'
 import {
@@ -109,6 +111,8 @@ export const operations = [
   roleEditOp,
   roleRemoveOp,
   roleCredentialRevokeOp,
+  roleTrialStartOp,
+  roleTrialShowOp,
 ] as Operation<never, unknown>[]
 
 /**
@@ -129,6 +133,8 @@ export const COMMAND_GROUP_HELP: Readonly<Record<string, string>> = {
     '角色是能领任务的身份：每个角色一个文件 config/principals/<标识>.yaml，改了下一次调用就生效。',
     '- 类别 human：人带着的 agent，它交的结果单记为"代你交"；automated：自动化。',
     '- 角色只能进自己名单里的项目；删除角色会先撤销它的全部凭据，但不会自动放回它手里的任务。',
+    '- 接好一个工具后用 role trial start 跑一次试单，确认它能领、能看、看不到不该看的、能交；',
+    '  用 role trial show 看结果。删除角色时它没做完的试单一起结束。',
     '托管任务用的执行配置（config/roles/）是另一回事，不在这里管理。',
   ].join('\n'),
 }

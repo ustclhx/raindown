@@ -65,6 +65,7 @@ import { createPrSubscriptionReactor } from '../pr/subscriptions.ts'
 import { createPrWatcher, type PrWatcher } from '../pr/watcher.ts'
 import { createPrincipalRoutes } from '../principals/routes.ts'
 import { createPrincipalService } from '../principals/service.ts'
+import { createTrialService } from '../principals/trial.ts'
 import { createScheduler, type Scheduler } from '../scheduler/index.ts'
 import { redactingLogger } from '../secrets/logger.ts'
 import { SecretRedactor } from '../secrets/redactor.ts'
@@ -360,9 +361,16 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       })
       // 角色管理（add-role-claims D2、D3、D16）：与登记表共用一条写入队列。
       const principals = createPrincipalService({ home: options.home, tokens, ledger })
+      // 试单（D13）：与删除角色排在同一条写入队列里，同一角色的新开、重跑与删除串行。
+      const trials = createTrialService({
+        home: options.home,
+        tokens,
+        ledger,
+        now: () => clock.now(),
+      })
       const mount = [
         { path: '/', app: status },
-        { path: '/', app: createPrincipalRoutes(principals) },
+        { path: '/', app: createPrincipalRoutes(principals, trials) },
         { path: '/', app: createTaskRoutes({ ledger, tasks }) },
         { path: '/', app: createDeliveryRoutes(delivery, ledger) },
         {
