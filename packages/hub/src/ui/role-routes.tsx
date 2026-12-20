@@ -18,6 +18,7 @@ import {
   policyVersion,
   type RegisteredSecrets,
   type Result,
+  type RoleSummaryView,
   raindownLaunch,
   readPrincipal,
   renderAgentConfig,
@@ -96,6 +97,7 @@ const RESULT_TTL_MS = 30 * 60_000
 const ONCE_MAX = 256
 
 /** 表单项 → 页面上的叫法（问题路径不原样显示英文字段名）。 */
+const KIND_MISMATCH_LIST_TEXT = '文件里的类别与已锁定的类别不一致，请打开角色页查看。'
 const KIND_ISSUE_TEXT = '这次没有签发凭据。请先把角色类别恢复为原来的类别。'
 const KIND_CHOICE_HINT = '请在两种类别里选一种。'
 const FIELD_KEYS = ['id', 'name', 'kind', 'workspaces', 'can', 'claim_minutes'] as const
@@ -172,6 +174,13 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       message: '这个角色不存在，可能已经被删除了。请回到角色列表看看现在有哪些角色。',
       problems: [],
     })
+
+  /** 列表与详情共用：类别按已锁定的显示；文件里的类别与锁定的不一致时标出冲突。 */
+  const kindDisplay = (summary: RoleSummaryView) => {
+    const lockedKind = deps.principals.kindEvidence(summary.id)
+    const mismatch = !!summary.role && lockedKind !== null && summary.role.kind !== lockedKind
+    return { lockedKind, mismatch, kind: lockedKind ?? summary.role?.kind ?? null }
+  }
 
   /** 失败结果转成页面提示：按错误码换成中文说明；查不到时沿用服务的说明（遮蔽后）。 */
   const pageError = (error: Failure): PageError => ({
@@ -288,16 +297,21 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     if (!gate.authed(c)) return gate.login(c)
     const listed = await deps.principals.list()
     const roles: RoleListItem[] = listed.ok
-      ? listed.data.roles.map((r) => ({
-          id: r.id,
-          name: r.role?.name ?? null,
-          kind: r.role?.kind ?? null,
-          workspaces: r.role?.workspaces ?? [],
-          problems: r.problems.map((p) => p.message),
-          active_credentials: r.active_credentials,
-          // 试单进度只看账本，角色文件有问题时也照实显示。
-          trial: trialSummary(r.id),
-        }))
+      ? listed.data.roles.map((r) => {
+          const shown = kindDisplay(r)
+          const problems = r.problems.map((p) => p.message)
+          if (shown.mismatch) problems.push(KIND_MISMATCH_LIST_TEXT)
+          return {
+            id: r.id,
+            name: r.role?.name ?? null,
+            kind: shown.kind,
+            workspaces: r.role?.workspaces ?? [],
+            problems,
+            active_credentials: r.active_credentials,
+            // 试单进度只看账本，角色文件有问题时也照实显示。
+            trial: trialSummary(r.id),
+          }
+        })
       : []
     return c.html(page(<RolesPage roles={hideAll(roles)} now={deps.now()} />))
   })
@@ -579,7 +593,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     const trial = latest?.ok ? latest.data : null
     const stored = recall(c.req.query('result'), id)
     // 已经签发过凭据或用凭据做过任务：类别不能再改，页面上把类别标成不可改。
-    const lockedKind = deps.principals.kindEvidence(id)
+    const { lockedKind, mismatch, kind: shownKind } = kindDisplay(summary)
     const typed: RoleFormValues = extra.values ?? {
       id,
       name: role?.name ?? '',
@@ -591,7 +605,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     // 类别锁定时，表单显示的就是实际会保存的那一个（提交端也按它补）。
     const values: RoleFormValues = lockedKind === null ? typed : { ...typed, kind: lockedKind }
     const problems = summary.problems.map((p) => p.message)
-    if (role && lockedKind !== null && role.kind !== lockedKind) {
+    if (mismatch) {
       problems.push(
         '文件里的类别与已锁定的类别不一致，凭据暂时不能用。保存会恢复为下方选中的类别。',
       )
@@ -604,7 +618,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       ...hideAll({
         id,
         name: role?.name ?? null,
-        kind: lockedKind ?? role?.kind ?? null,
+        kind: shownKind,
         problems,
         values,
         kindLocked: lockedKind !== null,
@@ -766,7 +780,8 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       return detail(c, id, 409, {
         error: {
           code: 'form_expired',
-          message: '这张签发表单已经过期，没有签发。请刷新角色页，再重新点“签发一份凭据”。',
+          message:
+            '这张签发表单已经过期，这次没有签发。请刷新角色页，先确认已有凭据和角色设置，再按需签发。',
           problems: [],
         },
       })

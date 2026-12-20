@@ -305,7 +305,9 @@ export const RolesPage: FC<{ roles: RoleListItem[]; now: number }> = ({ roles, n
                 {[
                   r.kind ? KIND_TEXT[r.kind] : null,
                   r.workspaces.length > 0 ? `项目 ${r.workspaces.join('、')}` : null,
-                  `有效凭据 ${r.active_credentials} 份`,
+                  r.problems.length > 0
+                    ? `未撤销凭据 ${r.active_credentials} 份`
+                    : `有效凭据 ${r.active_credentials} 份`,
                 ]
                   .filter((x) => x !== null)
                   .join(' · ')}
@@ -471,7 +473,9 @@ const CredentialList: FC<{ model: RoleDetailModel }> = ({ model }) => (
         <p class="cred-head">
           <code>{c.id}</code>{' '}
           {c.revoked_at === null ? (
-            <strong class="cred-state">有效</strong>
+            <strong class="cred-state">
+              {model.problems.length > 0 ? '未撤销，暂时不能用' : '有效'}
+            </strong>
           ) : (
             <strong class="cred-state">
               已撤销（

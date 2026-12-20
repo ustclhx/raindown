@@ -211,7 +211,7 @@ describe('撤销与删除只成功了一部分', () => {
     expect(failed.html).not.toContain('data-error-code=')
     expect(failed.html.match(/class="page-error"/g)?.length).toBe(1)
     const box = failed.html.slice(failed.html.indexOf('data-revoke-retry='))
-    expect(box).toContain(credential)
+    expect(box.slice(0, box.indexOf('</p>'))).toContain(`凭据 <code>${credential}</code>`)
     expect(box).toContain('重启后它可能又能用')
     expect(failed.html).not.toContain('登记表')
     expect(failed.html).toContain(file)

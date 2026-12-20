@@ -910,7 +910,21 @@ describe('第 10B 节：试单进行中不报"没通过"、向导高亮、类别
     expect(html).toContain(
       '文件里的类别与已锁定的类别不一致，凭据暂时不能用。保存会恢复为下方选中的类别。',
     )
-    expect(html).toContain('人带着')
+    expect(html).toContain(
+      '<p class="sid">角色标识 <code>helper</code> · 人带着的 AI 工具（代你交结果）</p>',
+    )
+    // 详情里凭据旁不再写"有效"。
+    expect(html).toContain('<strong class="cred-state">未撤销，暂时不能用</strong>')
+    expect(html).not.toContain('<strong class="cred-state">有效</strong>')
+    // 列表与详情说同一件事：同一个类别、同样的异常提示、不写"有效凭据"。
+    const row = (await e.get('/ui/roles')).html
+    const item = row.slice(row.indexOf('data-role-id="helper"'))
+    const li = item.slice(0, item.indexOf('</li>'))
+    expect(li).toContain('人带着的 AI 工具')
+    expect(li).not.toContain('自动化')
+    expect(li).toContain('文件里的类别与已锁定的类别不一致，请打开角色页查看。')
+    expect(li).toContain('未撤销凭据 ')
+    expect(li).not.toContain('有效凭据')
     const field = html.slice(
       html.indexOf('data-field="kind"'),
       html.indexOf('data-field="workspaces"'),

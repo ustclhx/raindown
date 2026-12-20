@@ -617,12 +617,14 @@ describe('换手区的选择与说明', () => {
       note: '请你接手',
     })
     expect(none.status).toBe(422)
-    expect(none.html).toContain('这次没有换手。请在下方选择要接手的角色，再提交。')
+    expect(none.html).toContain(
+      '这次没有换手。转给别人前，请先选好要接手的角色。请查看下方的任务状态和可用操作。',
+    )
     expect(none.html).not.toContain('在上面')
     const form = handoffForm(none.html) ?? ''
     expect(form).toContain('请你接手')
     expect(form).not.toContain('checked')
-    expect(none.html.indexOf('这次没有换手。请在下方')).toBeLessThan(
+    expect(none.html.indexOf('这次没有换手。转给别人前')).toBeLessThan(
       none.html.indexOf('data-form="handoff"'),
     )
     expect(e.store.seq()).toBe(seq)
@@ -640,7 +642,9 @@ describe('换手区的选择与说明', () => {
     const seq = e.store.seq()
     const none = await submitHandoff(e, task.id, html, { mode: 'reassign', to: '', note: '换人' })
     expect(none.status).toBe(422)
-    expect(none.html).toContain('这次没有换手。请在下方选择要接手的角色，再提交。')
+    expect(none.html).toContain(
+      '这次没有换手。转给别人前，请先选好要接手的角色。请查看下方的任务状态和可用操作。',
+    )
     expect(none.html).toContain('改派给所选角色')
     expect(none.html).not.toContain('指给所选角色')
     expect(handoffForm(none.html)).toContain('换人')
