@@ -63,26 +63,41 @@ export class E2eClock implements HubClock {
 /** 中枢写出的日志，逐条存成文字（扫明文与摘要时用）。 */
 export type LogLines = string[]
 
+/**
+ * 把日志逐条收成文字的记录器。details 里的 Error 连同 message 与 stack 一起记下
+ * （直接 `JSON.stringify(new Error())` 只得到 `{}`，扫描就看不到堆栈）。
+ */
+export function collectingLogger(lines: LogLines) {
+  const plain = (_key: string, value: unknown) =>
+    value instanceof Error
+      ? { name: value.name, message: value.message, stack: value.stack }
+      : value
+  const keep =
+    (level: string) =>
+    (message: string, details?: unknown): void => {
+      lines.push(
+        `${level} ${message} ${details === undefined ? '' : JSON.stringify(details, plain)}`,
+      )
+    }
+  return { info: keep('info'), warn: keep('warn'), error: keep('error') }
+}
+
 /** 起一个真实中枢：可推进的时钟、不监听配置、不开推送渠道；日志收进 `logs`。 */
 export async function startE2eHub(
   home: string,
   clock: E2eClock,
   logs: LogLines,
 ): Promise<RunningHub> {
-  const keep =
-    (level: string) =>
-    (message: string, details?: unknown): void => {
-      logs.push(`${level} ${message} ${details === undefined ? '' : JSON.stringify(details)}`)
-    }
   const started = await runHub({
     home,
     port: 0,
     clock,
-    logger: { info: keep('info'), warn: keep('warn'), error: keep('error') } as never,
+    logger: collectingLogger(logs) as never,
     secrets: { watch: false },
     inbox: { watch: false, channels: [] },
   })
-  if (!started.ok) throw new Error(started.error.message)
+  // 只带错误码，不把说明原文带进失败输出。
+  if (!started.ok) throw new Error(`中枢没起来：${started.error.code}`)
   return started.data
 }
 

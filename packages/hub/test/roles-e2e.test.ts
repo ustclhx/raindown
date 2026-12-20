@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { raindownPaths } from '@raindown/core'
+import { ROLE_TOKEN_PREFIX, raindownPaths, redactSecrets } from '@raindown/core'
 import { writeEntry } from '../../core/test/helpers.ts'
 import {
   credentialFilePath,
@@ -10,8 +10,10 @@ import {
   type LedgerStore,
   openLedger,
   type RunningHub,
+  redactingLogger,
 } from '../src/index.ts'
 import {
+  collectingLogger,
   E2eClock,
   httpCall,
   type LogLines,
@@ -30,6 +32,9 @@ import { sseReader } from './server-fixtures.ts'
  * 角色请求用签发返回的明文；换手、签收、退回、回答都由本人经接口或网页做；到期靠推进中枢时钟。
  * 本文件的用例按顺序共用同一个中枢与数据，前一步的结果是后一步的起点；用例名、注释写明对应的 Scenario。
  * 断言不依赖网页上的文字（网页文案在第 10B 节会改），网页只看状态码、表单字段、`data-` 属性与账本。
+ *
+ * 失败输出不带明文：凡是可能含凭据明文的值（文件内容、登记表全文、响应原文、请求头）一律先算成
+ * 布尔值、编号或数量再交给 expect，`ok()` 失败时只报状态码与错误码。
  */
 
 const WS = 'ws/demo'
@@ -70,10 +75,17 @@ const asToken = (token: string, path: string, body?: unknown) =>
 /** 账本最大序号（健康检查公开）。 */
 const seq = async () => (await httpCall(url(), '/v1/health', null)).body.data.ledger_seq as number
 
+/** 状态码对上就取出 data；对不上只报状态码与错误码（不带响应原文，免得把明文带进失败输出）。 */
 const ok = (r: Reply, status = 200) => {
-  if (r.status !== status) throw new Error(`期望 ${status}，实际 ${r.status}：${r.text}`)
+  if (r.status !== status) {
+    throw new Error(`期望 ${status}，实际 ${r.status}（${r.body.error?.code ?? '没有错误码'}）`)
+  }
   return r.body.data
 }
+
+/** 运行时拼出的样本凭据（格式与角色凭据相同，从没签发过）：放进留言与堆栈，核对遮蔽。 */
+const SAMPLE = `${ROLE_TOKEN_PREFIX}${'x'.repeat(43)}`
+const MASK = '[REDACTED:raindown-role-credential]'
 
 /** 被拒的断言：状态码、错误码、说明里该有的话，以及账本序号前后不变。 */
 async function rejected(
@@ -85,7 +97,7 @@ async function rejected(
   const before = await seq()
   const r = await call()
   expect([r.status, r.body.error?.code]).toEqual([status, code])
-  for (const s of says) expect(r.body.error.message).toContain(s)
+  for (const s of says) expect([s, String(r.body.error?.message).includes(s)]).toEqual([s, true])
   expect(await seq()).toBe(before)
   return r
 }
@@ -133,6 +145,8 @@ const inboxOf = async (taskId: string, state: 'open' | 'closed') =>
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const MINUTE = 60_000
+/** 换类别重建被拒的状态码。 */
+const ROLE_KIND_STATUS = 409
 
 /** 网页会话：真实登录码换 cookie，GET 页面、以 multipart 表单 POST（带同源 Origin）。 */
 async function browser() {
@@ -238,11 +252,11 @@ async function issue(id: string) {
   // 凭据文件就是签发返回的那份明文；登记表只有摘要。
   const file = data.credential.file as string
   expect(file).toBe(credentialFilePath(home, data.credential.id))
-  expect(readFileSync(file, 'utf8').trim()).toBe(secret)
+  expect(readFileSync(file, 'utf8').trim() === secret).toBe(true)
   expect(statSync(file).mode & 0o777).toBe(0o600)
   const registry = readFileSync(hubTokensPath(home), 'utf8')
-  expect(registry).toContain(sha(secret))
-  expect(registry).not.toContain(secret)
+  expect(registry.includes(sha(secret))).toBe(true)
+  expect(registry.includes(secret)).toBe(false)
   const entry = { id: data.credential.id as string, file, secret }
   creds[id] = [...(creds[id] ?? []), entry]
   return entry
@@ -277,14 +291,20 @@ describe('12.1 第 1 步：建三个角色，签发凭据', () => {
         },
       })
     }
-    // 列表与详情没有明文和摘要。
+    // 列表与详情没有明文和摘要（先确认读到的是正常的列表、详情）。
     const listed = await asUser('/v1/roles')
+    const listedIds = (ok(listed).roles as { id: string }[]).map((r) => r.id)
     for (const role of ['helper-a', 'bot-b', 'other-c']) {
-      expect(listed.text).not.toContain(secretOf(role))
-      expect(listed.text).not.toContain(sha(secretOf(role)))
+      expect(listedIds).toContain(role)
       const shown = await asUser(`/v1/roles/${role}`)
-      expect(shown.text).not.toContain(secretOf(role))
-      expect(shown.text).not.toContain(sha(secretOf(role)))
+      expect(ok(shown).role.id).toBe(role)
+      expect([
+        role,
+        listed.text.includes(secretOf(role)),
+        listed.text.includes(sha(secretOf(role))),
+        shown.text.includes(secretOf(role)),
+        shown.text.includes(sha(secretOf(role))),
+      ]).toEqual([role, false, false, false, false])
     }
   }, 20_000)
 
@@ -318,10 +338,12 @@ describe('12.1 第 1 步：建三个角色，签发凭据', () => {
       const r = await send(userToken, method, path)
       const got = code === null ? null : JSON.parse(r.text).error.code
       expect([method, path, r.status, got]).toEqual([method, path, status, code])
-      expect(r.text).not.toContain('"secret"')
+      // HEAD 没有响应体。
+      if (method === 'HEAD') expect(r.text.length).toBe(0)
+      expect(r.text.includes('"secret"')).toBe(false)
       expect(await seq()).toBe(before2)
     }
-    expect(registry()).toBe(before)
+    expect(registry() === before).toBe(true)
     expect(credFiles()).toEqual(files)
     // 角色凭据：规范写法与全部变体（含按 URL 规则等价的 %2D 编码）都 403 forbidden 或 404，没有一个签发。
     for (const [method, path] of [
@@ -334,15 +356,14 @@ describe('12.1 第 1 步：建三个角色，签发凭据', () => {
       // 现状逐个实测：角色凭据的每种写法都在默认拒绝处 403 forbidden（HEAD 没有响应体）。
       expect([method, path, r.status]).toEqual([method, path, 403])
       if (method !== 'HEAD') expect(JSON.parse(r.text).error.code).toBe('forbidden')
-      expect(r.text).not.toContain('"secret"')
+      else expect(r.text.length).toBe(0)
+      expect(r.text.includes('"secret"')).toBe(false)
       expect(await seq()).toBe(before2)
     }
-    expect(registry()).toBe(before)
+    expect(registry() === before).toBe(true)
     expect(credFiles()).toEqual(files)
     // 本人用 %2D 编码的连字符：按 URL 规则与规范路径等价，签发成功（与规范写法同一个接口）。
-    const encoded = await asUser('/v1/roles/helper%2Da/credentials', {})
-    expect(encoded.status).toBe(201)
-    const data = encoded.body.data
+    const data = ok(await asUser('/v1/roles/helper%2Da/credentials', {}), 201)
     creds['helper-a']?.push({
       id: data.credential.id,
       file: data.credential.file,
@@ -394,6 +415,13 @@ describe('12.1 第 2 步：试单', () => {
     const r = await trialResult('helper-a', t.run_id)
     expect(r.passed).toBe(true)
     expect(r.finished).toMatchObject({ reason: 'submitted', passed: true })
+    // 先核四步都在，再逐项通过（空对象上的 every 也为真）。
+    expect(Object.keys(r.steps).sort()).toEqual([
+      'claimed',
+      'read_allowed',
+      'read_denied',
+      'submitted',
+    ])
     expect(
       Object.values(r.steps as Record<string, { passed: boolean }>).every((s) => s.passed),
     ).toBe(true)
@@ -416,6 +444,12 @@ describe('12.1 第 2 步：试单', () => {
     )
     const r = await trialResult('bot-b', t.run_id)
     expect(r.passed).toBe(false)
+    expect(Object.keys(r.steps).sort()).toEqual([
+      'claimed',
+      'read_allowed',
+      'read_denied',
+      'submitted',
+    ])
     expect(r.steps.read_denied.passed).toBe(false)
     expect([r.steps.claimed.passed, r.steps.read_allowed.passed, r.steps.submitted.passed]).toEqual(
       [true, true, true],
@@ -429,7 +463,7 @@ describe('12.1 第 2 步：试单', () => {
     expect(await mineIds('bot-b')).toEqual([])
   })
 
-  test('inbox「试单里的提问」、role-onboarding「重跑时关掉旧提问」、role-identity「删除角色」：临时角色在试单里提问后重跑（网页同一张表连点两次）、再提问后删除角色；两轮提问条目都关闭、另一个角色的条目不受影响，重启后不复活', async () => {
+  test('inbox「试单里的提问」、role-onboarding「重跑时关掉旧提问」、role-identity「删除角色」：临时角色在试单里提问后重跑（网页上同一表单依次提交两次）、再提问后删除角色；两轮提问条目都关闭、另一个角色的条目不受影响，重启后不复活', async () => {
     await addRole('tmp-q', { name: '临时角色', kind: 'automated', workspaces: [WS] })
     await addRole('tmp-r', { name: '另一个临时角色', kind: 'human', workspaces: [WS] })
     const ask = async (role: string, main: string) => {
@@ -447,7 +481,7 @@ describe('12.1 第 2 步：试单', () => {
     // 第一轮提问。
     const first = await startTrial('tmp-q')
     const q1 = await ask('tmp-q', first.main_task_id)
-    // 经网页重跑：同一张表单连点两次（现状：两次都各开一轮，后一次把前一次取代；见回执）。
+    // 经网页重跑：读页后把同一表单依次提交两次（现状：两次都各开一轮，后一次把前一次取代；见回执）。
     const web = await browser()
     const page = await web.get('/ui/roles/tmp-q')
     expect(page.status).toBe(200)
@@ -475,7 +509,8 @@ describe('12.1 第 2 步：试单', () => {
     expect(removed.revoked).toEqual(creds['tmp-q']?.map((c) => c.id))
     expect(removed.files_not_removed).toEqual([])
     // 删除角色列出的受影响任务不含试单。
-    expect(JSON.stringify(removed.affected)).not.toContain(r3.main_task_id)
+    expect(Array.isArray(removed.affected)).toBe(true)
+    expect(JSON.stringify(removed.affected).includes(r3.main_task_id)).toBe(false)
     // 删除角色后，这一轮按"被取代"结束（试单结果仍可查）。
     expect((await trialResult('tmp-q', run3)).finished).toMatchObject({
       reason: 'superseded',
@@ -487,16 +522,22 @@ describe('12.1 第 2 步：试单', () => {
     expect((await inboxOf(r3.main_task_id, 'closed')).map((i) => i.id)).toEqual([q3])
     // 另一个角色的条目照样开着。
     expect((await inboxOf(other.main_task_id, 'open')).map((i) => i.id)).toEqual([otherItem])
-    // 删除后它的凭据直连 401。
-    const gone = await asToken(creds['tmp-q']?.[0]?.secret as string, '/v1/binding')
-    expect(gone.status).toBe(401)
+    // 删除后它的凭据直连 401 unauthorized，账本不变。
+    await rejected(
+      () => asToken(creds['tmp-q']?.[0]?.secret as string, '/v1/binding'),
+      401,
+      'unauthorized',
+    )
 
     // 正常停启：两轮的条目都不复活，另一个角色的条目还在且只有一条。
     await stop()
     await start()
-    for (const main of [first.main_task_id, r3.main_task_id]) {
+    for (const [main, item] of [
+      [first.main_task_id, q1],
+      [r3.main_task_id, q3],
+    ] as const) {
       expect(await inboxOf(main, 'open')).toEqual([])
-      expect((await inboxOf(main, 'closed')).length).toBe(1)
+      expect((await inboxOf(main, 'closed')).map((i) => i.id)).toEqual([item])
     }
     expect((await inboxOf(other.main_task_id, 'open')).map((i) => i.id)).toEqual([otherItem])
   }, 30_000)
@@ -511,11 +552,17 @@ function gatedClaim(role: string, id: string) {
   const gate = new Promise<void>((r) => {
     release = r
   })
+  // 第一次被拉取请求体时兑现：说明这个请求已经开始发送。
+  let started!: () => void
+  const reading = new Promise<void>((r) => {
+    started = r
+  })
   let sent = false
   const body = new ReadableStream<Uint8Array>(
     {
       async pull(ctrl) {
         if (sent) return ctrl.close()
+        started()
         await gate
         sent = true
         ctrl.enqueue(new TextEncoder().encode('{}'))
@@ -533,7 +580,7 @@ function gatedClaim(role: string, id: string) {
     const text = await res.text()
     return { status: res.status, text, body: JSON.parse(text) } as Reply
   })()
-  return { release, response }
+  return { release, reading, response }
 }
 
 /** 抢单时两方各自赢下的那张任务（第 5 步给两个角色各安排确定的签收任务）。 */
@@ -559,6 +606,7 @@ describe('12.1 第 3 步：抢单', () => {
     expect(d.claims).toHaveLength(1)
     expect(d.claims[0]).toMatchObject({ claimant: `role:${winner}`, state: 'active' })
     expect(await seq()).toBe(before + 1)
+    expect(typesAfter(before, id)).toEqual(['task.claimed'])
     return {
       winner: winner as 'helper-a' | 'bot-b',
       claimId: wr.body.data.claim.claim_id as string,
@@ -580,15 +628,15 @@ describe('12.1 第 3 步：抢单', () => {
     expect(tally['helper-a'] + tally['bot-b']).toBe(20)
   }, 30_000)
 
-  test('delivery-tasks「两个角色同时领」两种胜者：两方的领取都已在途，按请求体先到的一方落定——helper-a 胜一轮、bot-b 胜一轮', async () => {
+  test('delivery-tasks「两个角色同时领」两种胜者：两方都开始发送领取请求后，按请求体先到的一方落定——helper-a 胜一轮、bot-b 胜一轮', async () => {
     for (const first of ['helper-a', 'bot-b'] as const) {
       const id = await newTask({ goal: `${first} 先到的一轮` })
       const before = await seq()
       const a = gatedClaim('helper-a', id)
       const b = gatedClaim('bot-b', id)
       const [lead, tail] = first === 'helper-a' ? [a, b] : [b, a]
-      // 两个请求都在途：等一会儿，账本没有动。
-      await new Promise((r) => setTimeout(r, 50))
+      // 两方都已开始发送（请求体被拉取、还没交出）：账本没有动。
+      await Promise.all([a.reading, b.reading])
       expect(await seq()).toBe(before)
       lead.release()
       const leadReply = await lead.response
@@ -607,9 +655,61 @@ describe('12.1 第 4 步：可见范围', () => {
   const missingLike = (id: string) =>
     `${id.slice(0, -6)}${id.endsWith('000000') ? '111111' : '000000'}`
 
-  test('role-visibility「跨项目」：other-c 对 ws/demo 任务的详情、合同、历史、领取、上报与不存在的编号逐字相同（两套数据），账本不变；列表里没有', async () => {
+  /**
+   * 空的对照库：另起一个数据目录与中枢，同样两个项目、同样建并签发 other-c，但没有目标任务和知识。
+   * 两边用完全相同的编号、路径和请求体，看不到的那边与根本没有的这边逐字相同。
+   */
+  async function controlHub() {
+    const dir = await roleHome(roots, 'raindown-roles-e2e-control-')
+    const hubC = await startE2eHub(dir, new E2eClock(), [])
+    const user = userTokenOf(dir)
+    ok(
+      await httpCall(hubC.url, '/v1/roles', user, {
+        body: { id: 'other-c', name: '另一个项目的助手', kind: 'human', workspaces: [OTHER_WS] },
+      }),
+      201,
+    )
+    const secret = ok(
+      await httpCall(hubC.url, '/v1/roles/other-c/credentials', user, { body: { note: '对照' } }),
+      201,
+    ).secret as string
+    const seqC = async () =>
+      (await httpCall(hubC.url, '/v1/health', null)).body.data.ledger_seq as number
+    return {
+      stop: () => hubC.stop(),
+      /** 同一个调用分别打到主库（other-c）与对照库（对照库的 other-c），前后两边的账本序号都不变。 */
+      async pair(label: string, path: string, body?: unknown) {
+        const before = [await seq(), await seqC()]
+        const a = await asRole('other-c', path, body)
+        const b = await httpCall(hubC.url, path, secret, body === undefined ? {} : { body })
+        expect([label, await seq(), await seqC()]).toEqual([label, ...before])
+        expect([label, a.status, a.body.error?.code]).toEqual([label, 404, 'not_found'])
+        expect([label, b.status, b.body.error?.code]).toEqual([label, 404, 'not_found'])
+        expect([label, a.text]).toEqual([label, b.text])
+      },
+    }
+  }
+
+  test('role-visibility「跨项目」：other-c 对 ws/demo 的待领、已领两张任务做详情、合同、历史、领取、上报，与空对照库里同一编号逐字相同（两套数据），两边账本都不变；与本库不存在的编号也逐字相同；列表里没有', async () => {
     const unclaimed = await newTask({ goal: '另一个项目的人看不到' })
     const held = won['helper-a']?.id as string
+    const control = await controlHub()
+    try {
+      for (const real of [unclaimed, held]) {
+        const calls: [string, string, unknown][] = [
+          ['详情', `/v1/tasks/${real}`, undefined],
+          ['合同', `/v1/tasks/${real}?section=contract`, undefined],
+          ['历史', `/v1/tasks/${real}?section=history`, undefined],
+          ['领取', `/v1/tasks/${real}/claim`, {}],
+          ['上报', `/v1/tasks/${real}/report`, sheet(`c-${'0'.repeat(16)}`)],
+        ]
+        for (const [label, path, body] of calls) await control.pair(`${real} ${label}`, path, body)
+      }
+      await control.pair('知识', '/v1/kb/get', { id: 'concepts/release-demo' })
+    } finally {
+      await control.stop()
+    }
+    // 同一库里换成不存在的编号：除编号外逐字相同。
     for (const real of [unclaimed, held]) {
       const fake = missingLike(real)
       const calls: [string, (id: string) => Promise<Reply>][] = [
@@ -625,6 +725,7 @@ describe('12.1 第 4 步：可见范围', () => {
         const b = await call(fake)
         expect(await seq()).toBe(before)
         expect([label, a.status, a.body.error?.code]).toEqual([label, 404, 'not_found'])
+        expect([label, b.status, b.body.error?.code]).toEqual([label, 404, 'not_found'])
         expect([label, a.text.replaceAll(real, '<ID>')]).toEqual([
           label,
           b.text.replaceAll(fake, '<ID>'),
@@ -633,17 +734,20 @@ describe('12.1 第 4 步：可见范围', () => {
     }
     const listed = ok(await asRole('other-c', '/v1/tasks?limit=50'))
     expect(listed.tasks).toEqual([])
-  })
+  }, 30_000)
 
-  test('role-visibility「读别的项目的条目」、knowledge-access「角色会话经中枢读知识」：other-c 读 ws/demo 的知识条目与读不存在的条目逐字相同；helper-a 读得到', async () => {
+  test('role-visibility「读别的项目的条目」：other-c 读 ws/demo 的知识条目与读不存在的条目逐字相同，账本不变；helper-a 读得到', async () => {
     const pairs: [string, string][] = [
       ['concepts/release-demo', 'concepts/release-nope'],
       ['concepts/release-demo', 'concepts/zzzzzzzzzzzz'],
     ]
     for (const [real, fake] of pairs) {
+      const before = await seq()
       const a = await asRole('other-c', '/v1/kb/get', { id: real })
       const b = await asRole('other-c', '/v1/kb/get', { id: fake })
+      expect(await seq()).toBe(before)
       expect([a.status, a.body.error?.code]).toEqual([404, 'not_found'])
+      expect([b.status, b.body.error?.code]).toEqual([404, 'not_found'])
       expect(a.text.replaceAll(real, '<ID>')).toBe(b.text.replaceAll(fake, '<ID>'))
     }
     const mine = await asRole('helper-a', '/v1/kb/get', { id: 'concepts/release-demo' })
@@ -712,15 +816,19 @@ describe('12.1 交接：同类别重建接着交', () => {
     const id = await newTask({ goal: '角色重建后接着交' })
     const claimId = await claimAs('tmp-s', id)
     ok(await asUser('/v1/roles/tmp-s/remove', {}))
-    expect((await asToken(first.secret, '/v1/binding')).status).toBe(401)
-    // 换类别重建被拒（签发过就固定了类别）。
-    const flipped = await asUser('/v1/roles', {
-      id: 'tmp-s',
-      name: '会重建的助手',
-      kind: 'automated',
-      workspaces: [WS],
-    })
-    expect(flipped.body.error?.code).toBe('role_kind_immutable')
+    await rejected(() => asToken(first.secret, '/v1/binding'), 401, 'unauthorized')
+    // 换类别重建被拒（签发过就固定了类别），账本不变。
+    await rejected(
+      () =>
+        asUser('/v1/roles', {
+          id: 'tmp-s',
+          name: '会重建的助手',
+          kind: 'automated',
+          workspaces: [WS],
+        }),
+      ROLE_KIND_STATUS,
+      'role_kind_immutable',
+    )
     const second = await addRole('tmp-s', { name: '会重建的助手', kind: 'human', workspaces: [WS] })
     expect(second.id).not.toBe(first.id)
     const s = await submitAs('tmp-s', id, claimId)
@@ -749,7 +857,9 @@ describe('12.1 第 6 步：到期', () => {
     expect(pausedAt).not.toBeNull()
     // 越过原截止时间（推进时清扫照常跑）：等人回答期间不到期。
     await clock.advance(25 * MINUTE)
-    expect(await typesOf(id)).not.toContain('task.claim_expired')
+    const waitingTypes = await typesOf(id)
+    expect(waitingTypes).toContain('task.claimed')
+    expect(waitingTypes).not.toContain('task.claim_expired')
     expect(await status(id)).toBe('blocked')
     ok(await asUser(`/v1/tasks/${id}/reply`, { kind: 'text', text: '用 A' }))
     const after = await show(id)
@@ -768,11 +878,13 @@ describe('12.1 第 6 步：到期', () => {
 
   test('task-handoff「关掉的工具」、task-stage「领取到期」、inbox「领取到期的条目」：推进时钟越过截止时间，清扫写一条到期，任务"等你安排"，收件箱一条到期提醒', async () => {
     const e = expiring as NonNullable<typeof expiring>
+    // 到期前改显示名：提醒里的名字取自到期时现读的角色文件。
+    ok(await asUser('/v1/roles/bot-b', { name: '改名后的评审' }))
     const before = await seq()
     await clock.advance(Date.parse(e.due) - clock.now() + 1000)
     const types = await typesOf(e.id)
     expect(types.filter((t) => t === 'task.claim_expired')).toHaveLength(1)
-    // 这次推进只写了到期与它的收件箱条目。
+    // 这次推进只写了到期与它的收件箱条目（改名是角色文件，不进账本里的这张任务）。
     expect(typesAfter(before, e.id)).toEqual(['task.claim_expired', 'inbox.item_created'])
     const shown = await show(e.id)
     expect(shown.task.status).toBe('blocked')
@@ -785,10 +897,11 @@ describe('12.1 第 6 步：到期', () => {
     })
     const items = await inboxOf(e.id, 'open')
     expect(items.map((i) => i.reason)).toEqual(['claim_expired'])
-    // 条目里的角色名取自现读的角色文件（显示名）。
-    expect(items[0]?.body).toContain('自动评审')
-    // 再推进几轮清扫：不会再写第二条。
-    await clock.advance(2 * MINUTE)
+    // 条目里的角色名取自现读的角色文件（改过之后的显示名）。
+    expect(items[0]?.body).toContain('改名后的评审')
+    expect(items[0]?.body).not.toContain('自动评审')
+    // 再推进三轮清扫（每次推进跨过一个 30 秒的清扫周期）：不会再写第二条。
+    for (let round = 0; round < 3; round++) await clock.advance(MINUTE)
     expect((await typesOf(e.id)).filter((t) => t === 'task.claim_expired')).toHaveLength(1)
     expect(await inboxOf(e.id, 'open')).toHaveLength(1)
   })
@@ -891,7 +1004,7 @@ describe('12.1 第 7 步：换手', () => {
     expiring = { ...e, helperClaim: done.claim.claim_id }
   })
 
-  test('task-handoff「旧工具还在动」「其他写和旧键」、worker-report「到期后上报」：bot-b 旧领取的四类写（交、提问、报卡住、报失败）都 claim_inactive、要求停手，账本不变；本人看到计数，角色读不到', async () => {
+  test('task-handoff「旧工具还在动」、worker-report「到期后上报」：bot-b 旧领取的四类写（交、提问、报卡住、报失败）都 claim_inactive、要求停手，账本不变；本人看到计数，角色读不到', async () => {
     const e = expiring as NonNullable<typeof expiring>
     const writes = [
       sheet(e.claimId, { summary: '迟到的结果' }),
@@ -915,6 +1028,7 @@ describe('12.1 第 7 步：换手', () => {
     ])
     const asBot = await asRole('bot-b', `/v1/tasks/${e.id}`)
     expect(asBot.status).toBe(200)
+    expect(asBot.text.includes(e.id)).toBe(true)
     expect(asBot.text).not.toContain('"rejected"')
     expect(asBot.text).not.toContain('"stop_required"')
   })
@@ -945,7 +1059,9 @@ describe('12.1 第 8 步：放回待领、接管、作废待验收结果单（PR
     expect(stale.html).toContain('data-error-code="handoff_stale"')
     // 重渲染带上新的结果单编号，勾选框不回填。
     expect(inputValue(stale.html, 'seen_submission_id')).toBe(s2)
-    expect(stale.html).not.toMatch(/name="stop_confirmed"[^>]*checked/)
+    const check = stale.html.match(/<input\b[^>]*\bname="stop_confirmed"[^>]*>/)?.[0]
+    expect(check).toBeDefined()
+    expect(check).not.toMatch(/\schecked(?:\s|=|>|\/)/)
     expect(await seq()).toBe(before)
     expect((await show(id)).delivery.handoff.pending_submission_id).toBe(s2)
     const fresh = await web.post(`/ui/tasks/${id}/handoff`, {
@@ -984,6 +1100,7 @@ describe('12.1 第 8 步：放回待领、接管、作废待验收结果单（PR
     const id = await newTask({ goal: '没人领过的任务' })
     const web = await browser()
     const page = await web.get(`/ui/tasks/${id}`)
+    expect(page.status).toBe(200)
     expect(inputValue(page.html, 'seen_claim_id')).toBe('')
     expect(inputValue(page.html, 'stop_confirmed')).toBeUndefined()
     const before = await seq()
@@ -1007,7 +1124,7 @@ describe('12.1 第 8 步：放回待领、接管、作废待验收结果单（PR
     expect([again.claimed, again.claim.claim_id]).toEqual([false, d.claims[0].claim_id])
   })
 
-  test('task-handoff「接管后交给助手上报」「本人领取时助手直接交」：bot-b 报卡住 → 本人接管（确认）→ 助手直接交 not_claimant → 转给 helper-a（不需确认、带留言）→ helper-a 代交 → 本人签收：三行记录与两条换手', async () => {
+  test('task-handoff「接管后交给助手上报」「本人领取时助手直接交」、role-identity「明文在日志和自由文本里被遮住」：bot-b 报卡住 → 本人接管（确认）→ 助手直接交 not_claimant → 转给 helper-a（不需确认、留言里的凭据样本被遮住）→ helper-a 代交 → 本人签收：三行记录与两条换手', async () => {
     const id = await newTask({ goal: '卡住后人来接手' })
     const claimId = await claimAs('bot-b', id)
     ok(
@@ -1028,13 +1145,19 @@ describe('12.1 第 8 步：放回待领、接管、作废待验收结果单（PR
       403,
       'not_claimant',
     )
-    const note = '数据补上了，请按约定交结果'
+    // 留言里混进一段凭据样本：写进账本前遮住，角色读到的是原话加遮蔽标记。
+    const lead = '数据补上了，请按约定交结果，别用这个 '
     const gave = ok(
-      await handoff(id, { mode: 'reassign', to: 'helper-a', seen_claim_id: mine, note }),
+      await handoff(id, {
+        mode: 'reassign',
+        to: 'helper-a',
+        seen_claim_id: mine,
+        note: `${lead}${SAMPLE}`,
+      }),
     )
     const helperClaim = gave.claim.claim_id as string
     const brief = ok(await asRole('helper-a', `/v1/tasks/${id}/claim`, {}))
-    expect(brief.brief.pinned.last_handoff_note.text).toBe(note)
+    expect(brief.brief.pinned.last_handoff_note.text).toBe(`${lead}${MASK}`)
     const s = await submitAs('helper-a', id, helperClaim)
     ok(await asUser(`/v1/tasks/${id}/accept`, { submission_id: s }))
     const d = (await show(id)).delivery
@@ -1078,9 +1201,11 @@ describe('12.1 交接：缩小项目范围', () => {
       g.tasks.map((t) => t.id),
     ])
     expect(listed).toEqual([['running', [inDemo]]])
-    // 收回之后立即生效：看不到 ws/demo 里那张，另一张照常。
-    expect((await asRole('other-c', `/v1/tasks/${inDemo}`)).status).toBe(404)
-    expect((await asRole('other-c', `/v1/tasks/${inOther}`)).status).toBe(200)
+    // 收回之后立即生效：看不到 ws/demo 里那张（账本不变），另一张照常。
+    await rejected(() => asRole('other-c', `/v1/tasks/${inDemo}`), 404, 'not_found')
+    const stays = await asRole('other-c', `/v1/tasks/${inOther}`)
+    ok(stays)
+    expect(stays.text.includes(inOther)).toBe(true)
   })
 })
 
@@ -1095,7 +1220,7 @@ const kept: {
 } = {}
 
 describe('12.1 第 9 步：正常停启', () => {
-  test('停机前：留一张到期后还没换手的（仍等安排，提醒开着）、一张到期后已换手的（提醒已关）；两张都有被拒计数；网页上打开一张签发表单', async () => {
+  test('task-handoff「到期提示跨重启不重复」（停机前的准备）：留一张到期后还没换手的（仍等安排，提醒开着）、一张到期后已换手的（提醒已关）；两张都有被拒计数；网页上打开一张签发表单', async () => {
     const id = await newTask({ goal: '到期后等你安排' })
     const claimId = await claimAs('bot-b', id)
     const due = (await show(id)).delivery.claims[0].due_at as string
@@ -1107,6 +1232,7 @@ describe('12.1 第 9 步：正常停启', () => {
       () => asRole('bot-b', `/v1/tasks/${id}/report`, sheet(claimId)),
       409,
       'claim_inactive',
+      ['请停手'],
     )
     expect((await show(id)).delivery.rejected).toHaveLength(1)
     kept.waiting = { id, claimId, item: items[0]?.id as string }
@@ -1152,7 +1278,11 @@ describe('12.1 第 9 步：正常停启', () => {
     for (const role of ['helper-a', 'bot-b', 'other-c']) {
       expect([role, (await asRole(role, '/v1/binding')).status]).toEqual([role, 200])
     }
-    expect((await asToken(creds['tmp-q']?.[0]?.secret as string, '/v1/binding')).status).toBe(401)
+    await rejected(
+      () => asToken(creds['tmp-q']?.[0]?.secret as string, '/v1/binding'),
+      401,
+      'unauthorized',
+    )
     // 到期提醒：仍等安排的那张还开着同一条，已换手那张仍关闭，没有新开。
     expect((await inboxOf(w.id, 'open')).map((i) => i.id)).toEqual([w.item])
     expect(await inboxOf(moved.id, 'open')).toEqual([])
@@ -1187,14 +1317,16 @@ describe('12.1 第 9 步：正常停启', () => {
     const registry = readFileSync(hubTokensPath(home), 'utf8')
     const files = readdirSync(join(raindownPaths(home).state, 'credentials')).sort()
     const web = await browser()
+    const before = await seq()
     const r = await web.post('/ui/roles/helper-a/credentials', {
       _once: kept.once as string,
       note: '',
     })
     expect(r.status).toBe(409)
-    expect(r.html).toContain('data-error-code="form_expired"')
-    expect(r.html).not.toContain('data-issued=')
-    expect(readFileSync(hubTokensPath(home), 'utf8')).toBe(registry)
+    expect(r.html.includes('data-error-code="form_expired"')).toBe(true)
+    expect(r.html.includes('data-issued=')).toBe(false)
+    expect(await seq()).toBe(before)
+    expect(readFileSync(hubTokensPath(home), 'utf8') === registry).toBe(true)
     expect(readdirSync(join(raindownPaths(home).state, 'credentials')).sort()).toEqual(files)
   })
 
@@ -1226,15 +1358,68 @@ describe('12.1 收尾：明文与摘要不外漏', () => {
     return out
   }
 
-  test('role-identity「明文在日志和自由文本里被遮住」：用每次签发的实际明文与实际摘要扫数据目录全部文件、事件流、收件箱、角色与凭据列表、中枢日志——明文只在它自己的凭据文件里，摘要只在登记表里', async () => {
+  test('role-identity「明文在日志和自由文本里被遮住」、policy-engine 判定留痕：先让中枢真的写出策略判定与一条重载失败日志，再用每次签发的实际明文、实际摘要与样本凭据扫数据目录全部文件、事件流、收件箱、角色与凭据列表、中枢日志——明文只在它自己的凭据文件里，摘要只在登记表里，样本哪里都没有', async () => {
+    // 收集到的签发就是登记表里全部角色凭据（编号集合相等，一份不多一份不少）。
     const all = Object.values(creds).flat()
-    expect(all.length).toBeGreaterThanOrEqual(6)
+    const registryIds = (
+      JSON.parse(readFileSync(hubTokensPath(home), 'utf8')).tokens as {
+        id: string
+        role?: unknown
+      }[]
+    )
+      .filter((t) => t.role !== undefined)
+      .map((t) => t.id)
+      .sort()
+    expect(registryIds).toEqual(all.map((c) => c.id).sort())
+
+    // 策略判定：只让中枢判定动作，不执行命令；判定写成 policy.decided。
+    const managed = ok(
+      await asUser('/v1/tasks', { goal: '判定样本', workspace: WS, role: 'dev', executor: 'fake' }),
+      201,
+    ).task
+    const beforeDecision = await seq()
+    const decision = await asUser('/v1/policy/check', {
+      task_id: managed.id,
+      tool: 'Bash',
+      command: 'raindown role credential issue helper-a',
+    })
+    expect(decision.status).toBe(200)
+    expect(typesAfter(beforeDecision, managed.id)).toContain('policy.decided')
+    // 中枢日志：把策略文件写坏，推进到下一次检查，中枢真的写出一条重载失败；随后改回原样。
+    const policyFile = raindownPaths(home).policiesConfig
+    const good = readFileSync(policyFile)
+    try {
+      writeFileSync(policyFile, '[\n')
+      await clock.advance(61_000)
+      expect(logs.some((line) => line.includes('策略重新加载失败'))).toBe(true)
+    } finally {
+      writeFileSync(policyFile, good)
+    }
+    const hubLogs = logs.join('\n')
+    expect(hubLogs.length).toBeGreaterThan(0)
+
+    // 堆栈：同一个收集函数接在生产的脱敏日志外面，带样本的堆栈写出来已被遮住（与中枢日志分开计）。
+    const stackLines: LogLines = []
+    redactingLogger(collectingLogger(stackLines), redactSecrets).warn('堆栈样本', {
+      stack: new Error(`读凭据时出错：${SAMPLE}`).stack,
+    })
+    expect(stackLines).toHaveLength(1)
+    const stackText = stackLines.join('\n')
+    expect(stackText.includes('读凭据时出错')).toBe(true)
+    expect(stackText.includes(MASK)).toBe(true)
+    expect(stackText.includes(SAMPLE)).toBe(false)
+
+    // 数据目录全部文件（流程末尾的磁盘快照，按原始字节读，Git 对象不解压）。
     const files = allFiles(home)
     const registryPath = hubTokensPath(home)
+    const latinSample = Buffer.from(SAMPLE, 'utf8').toString('latin1')
+    for (const [path, text] of Object.entries(files)) {
+      expect([path, text.includes(latinSample)]).toEqual([path, false])
+    }
     for (const c of all) {
       const digest = sha(c.secret)
+      const latin = Buffer.from(c.secret, 'utf8').toString('latin1')
       for (const [path, text] of Object.entries(files)) {
-        const latin = Buffer.from(c.secret, 'utf8').toString('latin1')
         if (text.includes(latin)) expect([c.id, path]).toEqual([c.id, c.file])
         if (text.includes(digest)) expect([c.id, path]).toEqual([c.id, registryPath])
       }
@@ -1242,14 +1427,16 @@ describe('12.1 收尾：明文与摘要不外漏', () => {
     // 还有效的凭据文件里正是它的明文；删除角色时撤销的那份文件已经删掉。
     for (const c of creds['tmp-q'] ?? []) expect(existsSync(c.file)).toBe(false)
     expect(
-      readFileSync(credentialFilePath(home, creds['bot-b']?.[0]?.id as string), 'utf8').trim(),
-    ).toBe(secretOf('bot-b'))
+      readFileSync(credentialFilePath(home, creds['bot-b']?.[0]?.id as string), 'utf8').trim() ===
+        secretOf('bot-b'),
+    ).toBe(true)
 
     // 事件流（本人订阅，从头读到最新）。
     const last = await seq()
     const res = await fetch(`${url()}/v1/events?after=0`, {
       headers: { Authorization: `Bearer ${userToken}` },
     })
+    expect(res.status).toBe(200)
     const stream = sseReader(res)
     let text = ''
     for (;;) {
@@ -1259,18 +1446,42 @@ describe('12.1 收尾：明文与摘要不外漏', () => {
       if (id !== undefined && Number(id) >= last) break
     }
     await stream.cancel()
-    expect(text).toContain('task.claim_expired')
+    for (const type of ['task.claim_expired', 'task.handed_off', 'policy.decided']) {
+      expect([type, text.includes(type)]).toEqual([type, true])
+    }
+    // 换手留言里的样本：事件流里只有遮蔽标记。
+    expect(text.includes(MASK)).toBe(true)
+    expect(text.includes(SAMPLE)).toBe(false)
+
+    // 其余读接口：先核状态码和里面确有已知条目，再扫。
+    const read = async (path: string, known: string[]) => {
+      const r = await asUser(path)
+      ok(r)
+      for (const k of known) expect([path, k, r.text.includes(k)]).toEqual([path, k, true])
+      return r.text
+    }
+    const w = kept.waiting as NonNullable<typeof kept.waiting>
     const surfaces: Record<string, string> = {
       events: text,
-      inboxOpen: (await asUser('/v1/inbox?state=open')).text,
-      inboxClosed: (await asUser('/v1/inbox?state=closed')).text,
-      roles: (await asUser('/v1/roles')).text,
-      tokens: (await asUser('/v1/hub/tokens')).text,
-      status: (await asUser('/v1/hub/status')).text,
-      logs: logs.join('\n'),
+      inboxOpen: await read('/v1/inbox?state=open', [w.item]),
+      inboxClosed: await read('/v1/inbox?state=closed', [kept.movedItem as string]),
+      roles: await read('/v1/roles', ['helper-a', 'bot-b', 'other-c']),
+      tokens: await read(
+        '/v1/hub/tokens',
+        all.map((c) => c.id),
+      ),
+      status: await read('/v1/hub/status', []),
+      logs: hubLogs,
+      stack: stackText,
     }
     for (const role of ['helper-a', 'bot-b', 'other-c']) {
-      surfaces[`role:${role}`] = (await asUser(`/v1/roles/${role}`)).text
+      surfaces[`role:${role}`] = await read(
+        `/v1/roles/${role}`,
+        (creds[role] ?? []).map((c) => c.id),
+      )
+    }
+    for (const [label, body] of Object.entries(surfaces)) {
+      expect([label, body.includes(SAMPLE)]).toEqual([label, false])
     }
     for (const c of all) {
       for (const [label, body] of Object.entries(surfaces)) {
@@ -1278,5 +1489,5 @@ describe('12.1 收尾：明文与摘要不外漏', () => {
         expect([c.id, label, body.includes(sha(c.secret))]).toEqual([c.id, label, false])
       }
     }
-  }, 20_000)
+  }, 30_000)
 })

@@ -126,8 +126,11 @@ export type Doc = { ok: boolean; data?: any; error?: any }
 
 export interface Session {
   client: Client
-  /** 调用工具并解析成 JSON 文档。 */
-  call(name: string, args?: Record<string, unknown>): Promise<{ isError: boolean; doc: Doc }>
+  /** 调用工具：解析成 JSON 文档，同时保留工具返回的原始文字（逐字比较用）。 */
+  call(
+    name: string,
+    args?: Record<string, unknown>,
+  ): Promise<{ isError: boolean; doc: Doc; text: string }>
   tools(): Promise<{ name: string; description?: string | undefined; inputSchema: unknown }[]>
   /** 本地知识库替身被调用的记录（没加载替身时为空）。 */
   localKbCalls(): string
@@ -160,7 +163,8 @@ export async function roleSession(
     call: async (name, args = {}) => {
       const res = await client.callTool({ name, arguments: args })
       const content = res.content as { type: string; text: string }[]
-      return { isError: res.isError === true, doc: JSON.parse(content[0]?.text ?? '') }
+      const text = content[0]?.text ?? ''
+      return { isError: res.isError === true, doc: JSON.parse(text), text }
     },
     tools: async () => (await client.listTools()).tools,
     localKbCalls: () => (existsSync(mark) ? readFileSync(mark, 'utf8') : ''),
