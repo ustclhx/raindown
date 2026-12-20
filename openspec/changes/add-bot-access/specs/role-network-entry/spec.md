@@ -16,26 +16,38 @@
 - **THEN** 只有 `127.0.0.1:<配置端口>` 一个；网络入口在这个端口上可用
 
 ### Requirement: 网络入口自己检查请求格式
-网络入口 SHALL 在交给 MCP 开发包之前检查：`Content-Type` 为 `application/json`（否则 415 `unsupported_media_type`）；`Accept` 同时含 `application/json` 与 `text/event-stream`（否则 406 `not_acceptable`）；请求体不超过 2 MiB（否则 413 `body_too_large`，已知长度超限不读请求体，分块超限读到上限即停）；是合法 JSON 且是单个对象（批量数组、坏 JSON 为 400 `invalid_arguments`）；`jsonrpc` 为 `"2.0"`、`method` 为字符串、`id` 为字符串或整数或缺省（否则 400）；`MCP-Protocol-Version` 头存在时为支持的版本（否则 400）。这些错误返回与其他 `/v1` 接口相同的 `{ ok: false, error: { code, message } }`，说明是固定文字。
+网络入口 SHALL 在交给 MCP 开发包之前按顺序检查：`Content-Type` 为 `application/json`（否则 415 `unsupported_media_type`）；`Accept` 同时含 `application/json` 与 `text/event-stream`（否则 406 `not_acceptable`）；`MCP-Protocol-Version` 头存在时在开发包支持的版本里（否则 400）；请求体不超过 2 MiB（否则 413 `body_too_large`，已知长度超限不读请求体，分块超限读到上限即停）；是合法 JSON 且是单个对象（坏 JSON、批量数组为 400 `invalid_arguments`）；按开发包的 JSON-RPC 请求或通知模式是一条合法消息（`params` 不是对象、`id` 不是字符串或整数、缺 `jsonrpc` 等为 400 `invalid_arguments`）。以上错误返回与其他 `/v1` 接口相同的 `{ ok: false, error: { code, message } }`，说明是固定文字。信封合法之后：请求的方法不在 `initialize`、`ping`、`tools/list`、`tools/call` 之内 MUST 回 HTTP 200 的 JSON-RPC -32601；这四个方法的参数不符合开发包按方法的模式 MUST 回 HTTP 200 的 JSON-RPC -32602；两者都是固定文字并带回 `id`，不交给开发包。只有操作自己的参数错误走工具结果。
 
 #### Scenario: 各种格式错误
-- **WHEN** 用角色凭据分别发：`text/plain` 的请求体、只接受 JSON 的 `Accept`、声明长度 3 MiB、无声明长度分块 3 MiB、坏 JSON、批量数组、缺 `jsonrpc`、不支持的协议版本头（头值里带随机标记串）
-- **THEN** 依次是 415、406、413、413、400、400、400、400，机器码在 `error.code`；操作调用次数都是 0；已知长度超限时读取的请求体字节数为 0，分块超限时不超过上限加一个分块；响应里没有标记串
+- **WHEN** 用角色凭据分别发：`text/plain` 的请求体、只接受 JSON 的 `Accept`、声明长度 3 MiB、无声明长度分块 3 MiB、坏 JSON、批量数组、缺 `jsonrpc`、`tools/list` 的 `params` 为数组、`params` 为 `null`、不支持的协议版本头（头值里带随机标记串）
+- **THEN** 依次是 415、406、413、413、400、400、400、400、400、400，都是 `/v1` 信封、机器码在 `error.code`；操作调用次数都是 0；已知长度超限时读取的请求体字节数为 0，分块超限时不超过上限加一个分块；响应里没有标记串
+
+#### Scenario: 方法和方法参数不对
+- **WHEN** 用角色凭据分别发 `id` 为 `"req-1"` 的：未知方法（方法名里带标记串）、`tools/list` 的 `cursor` 为数字、`tools/call` 的 `name` 为数字
+- **THEN** 都是 HTTP 200 的 JSON-RPC 错误，带回 `id: "req-1"`；未知方法为 -32601，后两个为 -32602；说明是固定文字，没有开发包的校验详情，也没有标记串；操作调用次数为 0
+
+#### Scenario: 通知
+- **WHEN** 用角色凭据发没有 `id` 的 `notifications/initialized`
+- **THEN** 202，空体，没有 `Content-Type`
 
 #### Scenario: 合法边界
-- **WHEN** 发一个恰好 2 MiB 的合法 `tools/call` 请求
-- **THEN** 请求被处理，没有 413
+- **WHEN** 发一个用 JSON 允许的空白补到恰好 2 MiB 的合法 `tools/call`（`task_list`）
+- **THEN** `task_list` 操作恰好执行一次，返回预期的任务清单；没有 413
 
 ### Requirement: 出错格式与不回显
-入口与认证产生的 HTTP 错误 SHALL 用 `/v1` 的信封，机器码在 `error.code`；协议层错误（方法不存在等）返回 HTTP 200 与 JSON-RPC `error` 对象，`error.code` 是规范的数字码，`error.message` 是固定文字，并带回请求的 `id`；工具错误返回 `isError: true` 的结果，机器码在结果文档的 `error.code`。错误说明和日志 MUST 不含请求里的任何内容；未知工具的错误文字是固定的"没有这个工具"（本机会话同样）。入口 MUST 接住开发包和内部调用的异常，返回固定的 500 `internal_error`。
+出错分三种信封：入口与认证的 HTTP 错误用 `/v1` 的信封，机器码在 `error.code`；方法与方法参数错误是 HTTP 200 的 JSON-RPC `error` 对象，数字码、固定文字、带回 `id`；操作参数错误、未知工具、正常的业务拒绝是 `isError: true` 的工具结果，机器码在结果文档的 `error.code`。内部请求抛错或超过 5 秒 SHALL 变成工具结果 `hub_unavailable`，内部请求回 500 SHALL 变成工具结果 `internal_error`，二者都用固定文字、不转交内部说明；开发包或入口自己抛错 SHALL 返回 HTTP 500 `internal_error` 的 `/v1` 信封。错误说明和日志 MUST 不含请求里的任何内容和底层异常文字；未知工具的错误文字是固定的"没有这个工具"（本机会话同样）。超时之后内部处理稍后完成，MUST 不产生第二个响应、不重发内部请求。
 
 #### Scenario: 请求里带标记串
-- **WHEN** 分别发未知方法、未知工具名、参数错误的 `task_claim`，方法名、工具名和参数里都放同一个随机标记串，`id` 为 `"req-1"`
-- **THEN** 三个响应的错误说明里都没有标记串，都带回 `id: "req-1"`；未知方法的 `error.code` 是 -32601；未知工具和参数错误是 `isError: true`，机器码分别为 `unknown_tool` 与参数错误码；中枢日志里没有标记串
+- **WHEN** 分别发未知工具名、参数错误的 `task_claim`，工具名和参数里都放同一个随机标记串，`id` 为 `"req-1"`
+- **THEN** 两个都是 `isError: true` 的工具结果，带回 `id: "req-1"`，机器码分别为 `unknown_tool` 与参数错误码，说明里没有标记串；捕获的中枢日志里"含标记串"为假
 
-#### Scenario: 开发包抛错
-- **WHEN** 测试让开发包的处理抛出一个消息里带标记串和凭据的异常
-- **THEN** 返回 500 `internal_error`，响应和日志里没有标记串、凭据明文和它的摘要
+#### Scenario: 内部出错
+- **WHEN** 测试让一次工具调用的内部处理抛出消息里带标记串和凭据的异常（内部请求回 500）；另一次让开发包的处理抛出同样的异常
+- **THEN** 前者是工具结果 `internal_error`、后者是 HTTP 500 `internal_error`，说明都是固定文字；响应和捕获的日志里"含标记串""含凭据明文""含凭据摘要"都为假
+
+#### Scenario: 内部处理挂住
+- **WHEN** 测试让一次 `task_list` 的内部处理挂住，10 秒后再放行
+- **THEN** 外层在 5 秒左右收到一次工具结果 `hub_unavailable`；内部请求只发过一次；放行之后外层没有收到第二个响应
 
 ### Requirement: 网络入口只接受角色凭据
 网络入口 SHALL 只认 `Authorization: Bearer <角色凭据>`，不接受查询参数、Cookie 或请求体里的凭据。其他调用方 MUST 在读请求体之前被拒（GET 与 POST 都按认证出的身份种类判断）：不带令牌、令牌不认识或已撤销 401 `unauthorized`；使用者令牌（含降级成 AI 身份）、普通绑定令牌、唤醒令牌、派工令牌 403 `forbidden`；节点令牌 403 `scope_denied`。角色文件不在或类别不符 403 `role_unavailable`；带了别的角色的预期角色头 403 `role_mismatch`；声明别的身份 403 `actor_mismatch`。被拒的请求 MUST 不读请求体、不执行任何工具，绝不以使用者本人或任何非角色身份执行；网络入口 MUST 永远不返回本机会话的 `credential_missing`。

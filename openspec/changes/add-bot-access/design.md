@@ -50,8 +50,9 @@
 
 - `packages/mcp` 把角色会话拆成"建服务"和"接传输"两半：`createRoleMcpServer({ role, can, home, channel? })` 生成工具清单与调用处理；`connectStdio` 照旧；新增 `handleRoleMcpHttp(request, { role, can, home, channel, parsedBody })`，内部新建无状态、只回 JSON 的传输并调用 `handleRequest`；入口在调用前已做完 D4 的全部消息检查，开发包自己的大小、主机名、来源检查不依赖。`packages/hub` 新依赖仓库内的 `@raindown/mcp`。
 - `RoleBinding`（`core/src/ops/operation.ts`）加可选 `channel: { kind: 'network'; bearer: string; fetch: (request: Request) => Promise<Response> }`。`HubClient` 在**任何读取之前**先看 `channel`：有就用 `channel.bearer` 作凭据、经 `channel.fetch` 发出，基地址固定 `http://127.0.0.1`，只带 `X-Raindown-Expect-Role`，`home` 显式传入；不读 `RAINDOWN_HUB_TOKEN_FILE`、环境变量和 `config/hub.yaml`。`channel` 的类型与这段行为在同一次合并里加入（第 2 节），中间版本不会出现"接受 channel 却退回读本地凭据"。
-- `channel.fetch` 是包了一层的 `app.fetch`：请求不出进程，但完整经过 `hubAuth`、`roleRouteDecision`、路由、可见范围、交付服务和试单观察；每个外层请求建自己的闭包，不共享可变身份。内部请求有 `HubClient` 的 5 秒超时信号，但进程内不会自动中止 Hono 的处理：超时只让工具返回 `hub_busy` 一类的可重试错误，**不承诺**中枢侧写入已回滚，也不自动重发。
-- 入口路由（`hub/src/mcp-entry/route.ts`）在 `hubAuth` 之后：① `auth.kind !== 'role'` 时 403 `forbidden`（GET 与 POST 都按 `auth.kind` 判，不看 `actor`），不读请求体；② 按 D4 读请求体并检查消息；③ 读完后再用 `roleRecheck` 取最新的角色文件与 `can`（`tools/list` 不经内部请求，所以必须在这里取最新）；④ 调 `handleRoleMcpHttp`。入口接住开发包和内部调用抛出的异常，返回固定的 500 `internal_error`（不带原始异常文字）。
+- `channel.fetch` 是包了一层的 `app.fetch`：请求不出进程，但完整经过 `hubAuth`、`roleRouteDecision`、路由、可见范围、交付服务和试单观察；每个外层请求建自己的闭包，不共享可变身份。
+- **5 秒内一定返回**：`HubClient` 现在把超时信号放进 `Request`（`core/src/daemon/client.ts` 第 263 行起），真实网络下由 `fetch` 响应它，但进程内的 `app.fetch` 不看这个信号，挂住的处理会让工具一直不返回。所以网络通道里，`channel.fetch` 与"读响应体"两步都和同一个超时信号**竞速**：信号先到就立即按"中枢没有及时处理"返回（D4 的映射 ①），不等 Hono 那边结束；那边稍后完成的结果被丢弃，**不二次回复、不自动重发**；不承诺中枢侧写入已回滚（工具说明写"请先查任务状态再决定是否重做"）。测试用受控挂起的内部处理验证：外层只收到一次返回、内部请求只发一次、挂起结束后外层没有第二个响应。
+- 入口路由（`hub/src/mcp-entry/route.ts`）在 `hubAuth` 之后：① `auth.kind !== 'role'` 时 403 `forbidden`（GET 与 POST 都按 `auth.kind` 判，不看 `actor`），不读请求体；② 按 D4 读请求体并检查消息；③ 读完后再用 `roleRecheck` 取最新的角色文件与 `can`（`tools/list` 不经内部请求，所以必须在这里取最新）；④ 调 `handleRoleMcpHttp`。异常和内部错误按 D4 的"出错映射"处理，任何一类都不把底层文字带给客户端。
 - **两层检查**：
   - 小范围导入守卫（`hub/test/mcp-entry-imports.test.ts`）：`hub/src/mcp-entry/` 只许导入 `@raindown/mcp`、`hono`、本目录、`../server/auth.ts`、`../server/body.ts`；不许账本、交付、知识、角色服务模块。带违规夹具。
   - **按工具的运行测试**（主要证据）：给 `channel.fetch` 包一层记录器，逐个调用六个工具和开启能力后的 `task_create`，断言每个工具产生的内部请求的接口名、次数、`Authorization` 是否等于外层凭据（布尔）、预期角色头是否等于角色（布尔）都符合一张期望表；对内部请求注入 403，断言工具返回该错误、没有改走本地（本地凭据文件不存在、本地账本文件未被打开）。知识：在允许项目和不可见项目各放一条带标记的知识，断言检索结果里没有不可见项目的标记、读取不可见条目与读取不存在的编号返回逐字相同。另测任务说明 8192 字节上限和历史分页游标经网络入口同样生效。以后新增的角色工具没有期望行，这个测试失败并写明"新角色工具 <名字> 要在网络入口路由表里登记它会请求哪些接口"。
@@ -94,15 +95,48 @@
 | 浏览器带着凭据过来 | `hubAuth` 只认 Bearer，网页会话 Cookie 在 `/v1` 上无效 | 现状 | 带有效网页 Cookie、不带 Bearer：401；带 Cookie 且带有效 Bearer、不带 `Origin`：200（正向对照） |
 | 主机名伪造 | 不检查 `Host`：经私有网络转发时会变成转发方的名字；重绑定已由 `Origin` 拒绝挡住 | 同上 | 不同 `Host` 结果相同 |
 | 超大请求体 | 2 MiB 上限；`readLimitedJson` 改为保留失败原因（`too_large` / `invalid_json`），旧调用方仍按原规则映射成 `invalid_arguments`，网络入口把 `too_large` 映射成 413 `body_too_large` | 现状做法 | 已知长度超限、无长度分块超限、坏 JSON、恰好 2 MiB 的合法边界各一例；断言读取字节数和操作调用次数 |
-| 把"有效 JSON"当成有效协议 | 入口在交给开发包前自己检查：`Content-Type` 是 `application/json`（否则 415 `unsupported_media_type`）；`Accept` 同时含 `application/json` 和 `text/event-stream`（否则 406 `not_acceptable`）；请求体是单个对象（数组 400）；`jsonrpc` 为 `"2.0"`、`method` 为字符串、`id` 为字符串或整数或缺省；`MCP-Protocol-Version` 头存在时必须是开发包支持的版本之一，否则 400——都由入口回固定文字，不交给开发包，所以开发包回显头值的路径走不到 | 规范 Transports 与 Protocol Version Header | 每一种各一例 |
-| 出错时回显请求内容 | 见下面的出错格式；未知工具的错误文字改成固定的"没有这个工具"（本机会话一起改） | 上一步"出错说明不回显请求里的键和值" | 坏 JSON、非法消息、未知方法、未知工具、参数错误分别带随机标记串，响应的错误说明和中枢日志里都没有它；合法的 `id` 原样带回 |
+| 把"有效 JSON"当成有效协议 | 入口在交给开发包前按下面"消息检查"的顺序自己判，开发包只收到已确认合法的单条消息 | 规范 Transports 与 Protocol Version Header；开发包实测（下文） | 下文每一类各一例 |
+| 出错时回显请求内容 | 见下面的出错映射；未知工具的错误文字改成固定的"没有这个工具"（本机会话一起改） | 上一步"出错说明不回显请求里的键和值" | 三种信封各有一例带随机标记串（见下文），响应的错误说明里没有它；捕获的中枢日志只比较"是否含标记"的布尔值；合法的 `id` 原样带回 |
 | 凭据进日志或错误 | 入口不记录请求头和请求体；`channel.bearer` 只在这次请求的内存里；`fhr_` 已有高置信遮蔽规则 | 现状 | 让工具失败、内部请求失败、开发包抛错，在子进程里捕获全部输出（含异常栈），找不到凭据明文和它的摘要 |
 
-**出错格式**（实现与测试都按这张表）：
-- **入口与认证产生的 HTTP 错误**（400、401、403、405、406、413、415、500）：与 `/v1` 其他接口相同的信封 `{ ok: false, error: { code, message } }`，机器码在 `error.code`（字符串）。这一层没有可信的 JSON-RPC `id`，不造 JSON-RPC 错误。
-- **协议层错误**（消息合法、方法不存在等）：HTTP 200，JSON-RPC `error` 对象，`error.code` 是规范的数字码（如 -32601），`error.message` 固定文字，带回请求的 `id`。
-- **工具错误**：HTTP 200，`tools/call` 结果 `isError: true`，正文是与本机会话相同的 JSON 文档，机器码在其中的 `error.code`。
-- 守卫测试按这三种信封各自取码。"不回显"只约束错误说明和日志，不禁止带回协议的关联 `id`。
+**开发包实测**（仓库里的 `@modelcontextprotocol/sdk` 1.32.2，`WebStandardStreamableHTTPServerTransport`、无会话、只回 JSON、每次新建角色服务、读完请求体后传 `parsedBody`；规划时在临时目录里跑过）：
+
+| 消息 | 开发包自己回的 |
+|---|---|
+| `initialize` | 200 JSON |
+| `notifications/initialized`（无 `id`） | 202，空体，没有 `Content-Type` |
+| 未知方法，带 `id` | 200，JSON-RPC -32601 `Method not found`，带回 `id` |
+| `tools/list` 的 `params` 是数组或 `null` | **400**，JSON-RPC -32700，`id` 为 `null` |
+| `tools/list` 的 `cursor` 是数字、`tools/call` 的 `name` 是数字 | 200，JSON-RPC -32603，文字是开发包的校验详情 |
+| `task_claim` 缺 `id` 参数 | 200，工具结果 `invalid_arguments` |
+| 未知工具 | 200，工具结果，文字回显了工具名 |
+| 批量数组 | 接受并逐条处理 |
+| `MCP-Protocol-Version` 头不支持 | 400，JSON-RPC -32000，文字回显了头值 |
+
+这些都在开发包内部处理，入口外层的 `catch` 收不到，所以不能靠"开发包出错再改写"。开发包导出的 `JSONRPCRequestSchema` 对 `params` 为数组或 `null`、小数 `id` 判否，对 `cursor` 是数字判是（参数类型只有 `ListToolsRequestSchema`、`CallToolRequestSchema` 这类按方法的模式才判否）。
+
+**消息检查**（按顺序，前一步不过就不做后一步）：
+1. `Content-Type` 是 `application/json`，否则 415 `unsupported_media_type`；`Accept` 同时含 `application/json` 和 `text/event-stream`，否则 406 `not_acceptable`；`MCP-Protocol-Version` 头存在时必须在开发包的 `SUPPORTED_PROTOCOL_VERSIONS` 里，否则 400 `invalid_arguments`（入口自己判，开发包回显头值的路径走不到）。
+2. 读请求体（D4 上表的 2 MiB）；坏 JSON、不是单个对象（含批量数组）都是 400 `invalid_arguments`。
+3. **信封**：用开发包的 `JSONRPCRequestSchema` 或 `JSONRPCNotificationSchema` 判，二者都不符（缺 `jsonrpc`、`params` 不是对象、`id` 不是字符串或整数、是响应消息等）→ 400 `invalid_arguments`，固定文字"不是合法的 MCP 请求"。
+4. **方法**：请求的 `method` 只认 `initialize`、`ping`、`tools/list`、`tools/call`；别的方法由入口回 200 JSON-RPC -32601、固定文字"没有这个方法"、带回 `id`。通知只认 `notifications/initialized` 与 `notifications/cancelled`，其他通知照规范回 202 空体、不处理。
+5. **方法参数**：用开发包按方法的模式（`InitializeRequestSchema`、`PingRequestSchema`、`ListToolsRequestSchema`、`CallToolRequestSchema`）判，不符 → 200 JSON-RPC -32602、固定文字"参数格式不对"、带回 `id`；不交给开发包。
+6. 交给 `handleRoleMcpHttp`。只有**操作自己的参数**（`tools/call` 的 `arguments` 按操作的 zod 模式不符）走工具结果的 `invalid_arguments`，与本机会话一样；未知工具名是工具结果、固定文字"没有这个工具"。
+
+**出错映射**（实现与测试都按这张表；任何一类都不把底层异常文字、请求内容带给客户端）：
+
+| 来源 | 客户端看到的 |
+|---|---|
+| 入口与认证（上面第 1–3 步、401、403、405） | HTTP 错误码，`/v1` 信封 `{ ok: false, error: { code, message } }`，固定文字。这一层没有可信的 `id`，不造 JSON-RPC 错误 |
+| 消息合法但方法或方法参数不对（第 4、5 步） | HTTP 200，JSON-RPC `error`：数字码（-32601 / -32602）、固定文字、带回 `id` |
+| 操作参数错误、未知工具、正常的业务拒绝（内部请求回 4xx，如 `not_found`、`claim_stale`、`forbidden`） | HTTP 200，工具结果 `isError: true`，正文是与本机会话相同的 JSON 文档，机器码在 `error.code`，说明是服务原有的说明（这些说明本来就不回显请求） |
+| ① 内部请求抛错或超时（`HubClient` 吞掉抛错返回 `hub_unavailable`） | 工具结果 `isError: true`，`error.code` 为 `hub_unavailable`，固定文字"中枢这次没有及时处理，请先查任务状态再决定是否重做"（网络通道换掉本机那句"请运行 raindown daemon status"） |
+| ② 内部请求回 500（`hub/src/app.ts` 的 `onError` 把 `err.message` 遮蔽后放进说明） | 工具结果 `isError: true`，`error.code` 为 `internal_error`，固定文字"中枢内部出错"；网络通道不转交内部说明 |
+| ③ 开发包或入口自己抛错 | HTTP 500，`/v1` 信封 `internal_error`，固定文字 |
+
+守卫测试按这三种信封各自取码。"不回显"只约束错误说明和日志，不禁止带回协议的关联 `id`。
+
+**标记串测试**：三种信封各至少一例：信封层（坏 JSON、`params` 为数组、不支持的版本头）、JSON-RPC 层（未知方法、`cursor` 为数字）、工具层（未知工具名、操作参数错误、让内部处理抛出含标记的异常 ②、受控挂起 ①、让开发包抛出含标记的异常 ③），方法名、参数、头值、异常消息里放同一个随机标记串；断言响应里没有它，捕获的日志里"含标记"为假。另有成功对照：无 `id` 的 `notifications/initialized` 回 202 空体；恰好 2 MiB 的合法 `tools/call`（调 `task_list`，用 JSON 允许的空白把请求体补到恰好 2 MiB）**断言这个操作确实执行了一次、返回预期结果**，不只看"没有 413"。
 
 **不加**：主机名白名单、限流、会话、推送流、厂商标记头判断、CORS 响应头。
 
@@ -114,7 +148,13 @@
 - **不要用把服务发布到公网的功能**；
 - 地址怎么改进配置、怎么确认能通。
 
-**去掉 `remote` 标注（BREAKING）**：登记表的读取模式本来就是严格的（`tokens.ts`），删掉 `remote` 字段后带它的记录（`true`、`false`、已撤销的都算）自然校验失败、中枢拒绝启动。失败说明只在诊断时按问题路径取出已校验的记录编号，写"登记表里有已不再支持的 remote 字段：记录 <编号>…。请删掉这几条记录的 remote 字段（或整条记录）后再启动"；**不另写兼容解析，不自动改写登记表**，也不建议移走整个登记表。删除清单：
+**去掉 `remote` 标注（BREAKING）**：登记表的读取模式本来就是严格的（`tokens.ts`），删掉 `remote` 字段后带它的记录（`true`、`false`、已撤销的都算）自然校验失败、中枢拒绝启动。失败说明只在诊断时按问题路径取出已校验的记录编号，写"登记表里有已不再支持的远程令牌记录：<编号>…。请先备份登记表，再把这几条记录**整条**删掉后启动；确实还需要的，按现在的规则重新签发"；**不另写兼容解析，不自动改写登记表**，也不建议移走整个登记表。
+
+**为什么必须删整条、不能只删字段**：`tokens.ts` 第 413–432 行按摘要和撤销状态找记录，原来 `auth.ts` 第 388–396 行对 `remote: true` 的记录在本机端口一律回 `remote_not_allowed`。只删掉 `remote` 字段，这条没撤销的旧凭据就变成普通的本机绑定，原来在本机端口被拒的值从此能用。删整条记录则这个值彻底失效。
+
+测试（第 1A 节）：登记表里放一条原先因 `remote: true` 被拒的有效记录和一条无关的节点令牌记录，启动失败、文件逐字节不变；照说明备份并删掉那整条后启动成功，**原先被拒的值仍是 401**，节点令牌照常能用。`remote: false` 的记录、已撤销且带 `remote` 的记录也各验一次拒绝启动和文件不变。
+
+删除清单：
 - 代码：`core/src/ledger/protocol.ts` 的公开令牌视图与签发条件、`issueTokenRequest.remote`、错误码 `remote_not_allowed`、`AuthInfo.bound.remote`；`hub/src/server/tokens.ts` 的字段、公开视图、签发与列表；`hub/src/server/auth.ts` 的分支；`cli/src/commands/hub.ts` 的 `--remote` 与列表列；
 - 文档：`docs/hub-auth.md` 各处、`docs/executors.md` 的远程令牌说明、`docs/agent-access.md` 的历史实测记录（改为说明已移除）；`scripts/docs-hub-auth.test.ts` 的调用方列；
 - 测试：`cli/test/{hub-tokens,mcp-role,roles-cli}.test.ts`、`hub/test/{guard-harness.ts,actor-tokens,role-visibility-guard,role-visibility-reads,kb-routes,role-trial,roles-manage,supervisor-task-create}.test.ts` 逐处处理；过去靠 `remote` 造普通绑定的夹具改成直接写历史记录；保留"带 remote 的记录拒绝启动"的测试。
@@ -140,9 +180,9 @@ wake:                      # 不写：自己来。写了：收通知
 
 - `url`：`http:` 或 `https:`，不超过 2048 字符，不带用户名密码、不带片段。
 - `authorization`：只能和 `url` 一起写，值必须恰好是 `secret://<路径>`；写了它时 `url` 必须是 `https:`，或主机是**数字回环地址**（`127.0.0.0/8` 的点分十进制、`[::1]`）。`localhost` 和其他主机名都不算回环。判断和发送用同一个解析后的 URL 对象（D10）。
-- `command`：1–16 项，每项 1–512 字节（UTF-8）、不含 NUL 和换行，全部项合计不超过 4096 字节；第一项是绝对路径。上限按读取上限倒推：16 KiB 文件里，显示名（≤40 字）、64 个项目和其他字段约 5 KiB，命令在 YAML 转义后最多约 8 KiB，留出余量。不做任何占位符替换。
+- `command`：程序加**最多 15 个参数**（共 1–16 项），每项 1–512 字节（UTF-8）、不含 NUL 和换行，全部项合计不超过 4096 字节；第一项是绝对路径。不做任何占位符替换。**4096 字节只是输入上限，不推出文件大小**：规划时用仓库的 `yaml.stringify` 实测，程序 1 字节加 8 个各 500 字节的 U+0001 参数（输入 4001 字节，满足上面的字符和字节条件）序列化后 17319 字节，单这一个数组就超过 16 KiB；15 个由 `"\` 重复 130 次组成的参数（输入 3902 字节）序列化后 4021 字节。所以最终以下面的完整序列化检查为准。
 - `url` 与 `command` 恰好一个。
-- **写前按最终序列化的字节数校验**：`write.ts` 渲染出完整文件后，超过 16 KiB 就拒绝（`invalid_role`，说明哪一项太长），文件和 `config/` 提交都不变。
+- **写前按最终序列化的字节数校验**：`write.ts` 渲染出完整文件后，超过 16 KiB 就拒绝（`invalid_role`，说明"叫醒命令转义后太长"或哪一项太长），文件和 `config/` 提交都不变。测试各一次：普通上限（15 个参数、合计 4096 字节的可打印文字）写入后能读回且原样交给进程；上面那组控制字符参数输入合法但转义后超限，被拒、原文件和提交都不变。
 
 **读写约定**：`principalFile`、`load.ts` 的构造、`write.ts` 的 `render` 与 `prepare` 都加 `wake`，改其他字段时 `wake` 原样保留（测试：改名字、项目、能力、领取时长后 `wake` 仍在；上限样例写入后能读回；超限时文件与提交不变）。
 
@@ -151,9 +191,9 @@ wake:                      # 不写：自己来。写了：收通知
 - 显式选"自己来"（`--wake-self` / 网页选"自己来"）：清除 `wake`。
 - 只给 `pickup_minutes`：保留原目标，只改时长；原来是自己来则 `wake_not_configured`。
 - 给了地址或命令：**整体替换**目标；没给时长时沿用原时长（原来没有则 15）。
-- 给地址时必须同时明确鉴权：`--wake-auth secret://<路径>` 或 `--wake-no-auth`，二者恰好一个；地址变了**绝不**沿用旧的 `authorization`。
+- 给地址时必须同时明确鉴权：`--wake-auth=secret://<路径>` 或 `--wake-no-auth`，二者恰好一个；地址变了**绝不**沿用旧的 `authorization`。
 - 孤立或混用的参数（`--wake-arg` 没有 `--wake-command`、`--wake-auth` 没有 `--wake-url`、地址与命令同给、与 `--wake-self` 同给）一律用法错误。
-- 网页表单：显示当前设置（只读文字），输入框一律留空；选项是"保持不变 / 自己来 / 地址 / 命令 / 只改时长"，提交只带所选方式的字段，**不用隐藏字段带回旧地址或旧命令**；旧页面在别处改过之后再提交，也只会写入这次表单里明确填写的内容。表单部件上限加 21（方式、地址、鉴权、无鉴权、命令、16 个参数、时长）。
+- 网页表单：显示当前设置（只读文字），输入框一律留空；选项是"保持不变 / 自己来 / 地址 / 命令 / 只改时长"，提交只带所选方式的字段，**不用隐藏字段带回旧地址或旧命令**；旧页面在别处改过之后再提交，也只会写入这次表单里明确填写的内容。表单部件上限加 21（方式、地址、鉴权、无鉴权、命令、时长 6 个固定部件，加 15 个参数）；第 16 个参数明确拒绝（`invalid_role`，说明"命令最多 15 个参数"），不静默截断。
 
 **写入时查密钥**：对 `wake.url` 与 `wake.command` 每一项跑 `findHighConfidenceSecrets`（建任务拒绝疑似密钥的同一套高置信规则），命中 `invalid_role`，说明写"地址或命令里像是有密钥（<规则名>）。请改用 authorization 引用，或让你信任的脚本从安全的位置读取密钥"，不回显命中的值。这套规则只认带厂商前缀、格式明确的凭证，适合用来拒绝；**它不能保证发现**查询串或参数里没有前缀的自定义密钥，这部分靠向导提醒。`raindown doctor` 用同一套规则查手改的文件。
 
@@ -178,7 +218,31 @@ wake:                      # 不写：自己来。写了：收通知
 wake_plan?: { role: PrincipalId; pickup_minutes: number }   // 中枢计算，调用方不能提供
 ```
 
-只有同时满足时才写：① 任务有 `assignee`（`release` 时是回到的原指派）；② 该角色此刻文件合法且登记了 `wake`；③ **这条事件的写入者是使用者本人**（`user`）；④ 不是试单的对照任务。`pickup_minutes` 取当时文件里的值。没写的任务（没指派、指派给自己来的角色、角色自己写的入队事件）不叫醒、不计时。
+只有同时满足时才写：① 任务有 `assignee`（`release` 时是回到的原合同指派）；② 该角色此刻文件合法且登记了 `wake`；③ **这次写入的调用方经现有判定是使用者本人**；④ 不是试单的对照任务。`pickup_minutes` 取当时文件里的值。没写的任务（没指派、指派给自己来的角色、角色或其他身份写的入队事件）不叫醒、不计时。
+
+**"是不是本人"用现有的调用方判定，不猜**：`hub/src/principals/caller.ts` 第 13–27、52–75 行的 `callerFrom` 与 `delivery/service.ts` 第 191–210 行已经把调用方分成三类，直接用它的结果：
+- **本人**：网页会话（`USER_CALLER`）、没有降级的本人令牌（命令行与本机接口）；
+- **其他**：降级成 AI 身份的本人令牌、普通绑定、主管（派工令牌），一律不写计划；
+- **角色**：角色凭据，含"代你交"的代交凭据——仍是角色，不写计划。
+不看任务上的 `owner`、`requested_by`、提交渠道或凭据类别来推断。用本人令牌运行的程序仍被当作本人：这个条件只截断"角色建给角色"的链路，不证明有人亲自在操作，文档照实写。
+
+**写入点**（全部接上，各节文件清单按这张表）：
+
+| 写入点 | 位置 | 怎么接 |
+|---|---|---|
+| 普通建任务 | `hub/src/delivery/service.ts` 第 708–753 行 | 调用方由已有的 `Caller` 传入；草稿上带计划 |
+| 本人重试 | `hub/src/ledger/tasks.ts` 第 576–614 行（`retryDelivery`，同步事务） | 见下面"先读后写" |
+| 换手与放回（`release`） | `hub/src/delivery/service.ts` 第 1111–1227 行 | 见下面"先读后写"；`reassign`、`takeover` 不写计划 |
+| **试单** | `hub/src/principals/trial.ts` 第 282–333 行**自己调 `appendMany`**，两条都由 `user` 写，主任务有指派（`core/src/principals/trial.ts` 第 53–67 行） | 用试单开始时已加载的角色文件，**只给主任务**写计划；对照任务不写；试单主任务不计没人来领（D13）；上一轮试单的结束事件不触发叫醒 |
+| 提问被回答、结果单被退回 | `hub/src/ledger/tasks.ts` 第 1628–1684 行（同批 `replied`/`unblocked`）与退回处理 | 不是入队，不写计划；是否叫醒见下表，按同一判定只在本人操作时叫醒 |
+
+`EventInput` 草稿本身没有 `actor`（`ledger/store.ts` 第 2802–2857 行从批选项逐条赋值），所以算计划的函数**显式接收**已经确定的调用方或本条的 `actor`，不从草稿推断。
+
+三个外部请求模式（`core/src/ledger/protocol.ts` 第 644–654、740–775、1188–1191 行）都是 strict，保持不变，**不把 `wake_plan` 加进请求**；夹带它的建任务、重试、换手请求被拒、账本序号不变。试单接口（`principals/routes.ts` 第 95–96 行）不读请求体，外部传的值不起作用。
+
+**先读后写**（重试与放回）：`retryDelivery` 现在是同步事务，换手只为 `reassign` 异步加载目标角色。改成：事务外先按**原合同指派**异步读角色文件（只读这一个角色），读完后在同步事务里**重新取**任务、状态、所见领取与结果单，条件仍成立才一次写入；同步事务里不 `await`。读文件期间状态变了（别人先领了、先取消了）就按现有规则拒绝或跳过，不写半截。测试：原指派 `aa` → 本人转给 `bb` → 本人 `release` 回到 `aa`，计划用此刻 `aa` 文件里的时长；原来没有指派的任务放回后没有计划；读文件失败后再试一次成功；读文件期间任务被领走。
+
+**夹带与校验**（账本一侧，第 1C 节）：校验器只核对**可重放的历史事实**：`wake_plan` 只能在交付任务上、`role` 等于合同指派（`release` 时等于原合同指派）、写入者 `actor` 是 `user`、分钟是 1–1440 的整数、不是对照任务。分别验没有指派、`takeover`/`reassign` 带计划、托管任务、非本人写入、对照任务、分钟越界、角色不符都被拒。校验器不要求旧事件补这个字段，也不能凭历史证明当年文件里写的是什么——"该写却没写"由各写入点的场景测试抓。
 
 **叫醒谁**（纯函数 `wakeTargets(event, task, principals)`，`core/src/principals/wake.ts`）：
 
@@ -195,6 +259,8 @@ wake_plan?: { role: PrincipalId; pickup_minutes: number }   // 中枢计算，�
 **为什么只叫醒指派、只认使用者的动作**：
 - 没指派的任务会同时叫醒项目里所有 bot、谁快谁领，其余白跑一次（托管 bot 每次运行都计额度）；人打算自己做的任务也会被抢走。
 - **循环**：开了建任务能力的角色可以建任务指给别的角色。设想两个托管 bot aa、bb 都开了建任务能力，aa 的说明里写"做完给 bb 开一张复核任务"，bb 的写"发现问题给 aa 开一张修复任务"——若角色建的任务也叫醒对方，两者会互相触发、没有上限（Grok routine 每小时最多 300 次，每次计费）。合并（D12）只限制同一时刻并发，不限制总数；建任务能力默认关闭、只有使用者能开，挡不住使用者开了之后的循环。最小的做法就是上面的条件 ③：**只有使用者本人的动作才叫醒 bot**（PRD §7 的"一跳"）。角色建给别人的任务照常待领、对方自己来时能看到并领取，只是不叫醒、不计时；使用者想让它被叫醒，可以在任务页换手转给它。按次额度留给下一个变更。
+
+所以**角色建给别的角色的任务既不叫醒、也不会在没人来领时转给你**：任务页在这类待领任务上写"这是角色 <标识> 建的，不会通知对方，也不会到时转给你"，`docs/roles.md` 同样写明。现有角色没有换手权，按上面的入口正常操作，找不到能让两个角色互相叫醒的链路。测试：本人建单正例；降级身份和主管建单不写计划；代交凭据的角色获准建单但没有计划；`aa`、`bb` 轮流互建若干张，接收端零通知、没有一张计时；随后本人把其中一张转给 `bb`，`bb` 恰好被叫醒一次。
 
 判定集中在 `wakeTargets` 和写 `wake_plan` 的一个函数里，叫醒发送（D12）、超时检查（D13）都只读它们的结果。
 
@@ -230,7 +296,7 @@ wake_plan?: { role: PrincipalId; pickup_minutes: number }   // 中枢计算，�
 - **后台启动的工具**：要起长时间运行的 agent，命令必须自己让它脱离（新会话、关闭继承的标准输出和标准错误）后立即返回；否则子进程握着管道，中枢会等到 30 秒超时。文档给出写法。
 - 白名单只管显式传的环境；命令仍以使用者身份运行，有使用者的全部文件权限。所以"谁能登记"（只有本人）是唯一的闸门，文档提醒"只登记你信任的脚本"。
 
-测试覆盖：忽略 SIGTERM 的子进程、启动失败、正常非零退出、信号退出、大量输出、停止后不再补发、组长退出后残留子进程被清理。
+测试覆盖：忽略 SIGTERM 的子进程、启动失败、正常非零退出、信号退出、大量输出、停止后不再补发；**区分"组长退出"和"输出管道关闭"两个时刻**：组长已退出、但它起的子进程还握着标准输出，中枢仍要按时（30 秒内）结束整组并回收，不能因为管道没关一直等。
 
 ### D12 合并、最近记录、试一次叫醒
 
@@ -239,11 +305,13 @@ wake_plan?: { role: PrincipalId; pickup_minutes: number }   // 中枢计算，�
 **同一角色同一时间只有一次在发**（具体场景：使用者一次建十张指给同一个 bot 的任务，没有合并就会同时起十个进程、或对同一个托管触发地址连发十次）：
 - 每个角色一个同步占位：没有在途时同步占位、取走**当时**的整个待发集合，然后异步读角色文件并发送；
 - 发送结束（成功、失败或异常）时，同步地检查待发集合：非空就立即取走、开始下一轮；空就释放占位。不会在 `await` 之后清掉新来的触发；
-- 每一轮开始前，对取走的触发逐个重读任务：入队触发要求任务仍待领且仍是同一次入队，持有触发要求该角色仍是有效持有人且看得见；全部失效就跳过这一轮（记"已无需通知"不发）；
+- 每一轮开始前，对取走的触发逐个重读任务：入队触发按**它的入队事件序号**核对——任务仍待领且最近一次入队仍是这个序号；持有触发按**它的领取编号**核对——这个领取仍有效、持有人仍是该角色且看得见。同一角色放回后再领，新领取编号不同，旧轮次的触发因此失效、不会补发。全部失效就跳过这一轮（记"已无需通知"不发）；此刻角色文件已没有 `wake`、角色已删除也跳过发送——**已经记下的计时照旧**（D13 只看账本）；
 - 不同角色互不等待。只承诺"同一在途窗口里来的触发合并成随后一次"，不承诺任意批量恰好两次。
-- 测试用受控的完成信号：第一轮进行中、补发进行中、结束边界各来触发，最后一轮不丢；不同角色并发。
+- 测试用受控的完成信号，并且能分辨"没合并"：第一轮在途时放入**至少两张**有效任务，释放后断言**只补一轮**、这一轮的触发里两张都在；补发在途时再来一组、恰在结束边界再来一张；核对实际启动次数、最后一轮的触发集合和同一角色的最大并发（恒为 1）。逐张串行发也能通过的写法（每个窗口只来一张）不算。不同角色并发。
 
 **最近记录**：每角色内存里留最近 20 次：开始时间、用时、方式、结果码、触发的事件类型与任务编号（最多 10 个，超出记数量）。只给本人看（角色页、`raindown role show`）。不进账本、重启清空。
+
+**设置指纹**：每次发送开始时，对这次实际使用的叫醒设置（方式、地址或命令各项、鉴权引用）算一个指纹，只放在内存里的这条记录上，**不在任何响应里返回、不落盘**。它只用来回答"这条记录是不是按现在的设置发的"：文件手改、网页或命令行改、发送进行中被改，都会让之后读到的当前指纹不同。试单观察（D16）只认指纹与当前设置相同的记录，所以地址从 A 换成 B 之后，A 时代的成功不会给 B 点亮。
 
 **试一次叫醒**：`raindown role wake <标识>`、角色页按钮、接口 `POST /v1/roles/:id/wake-test`（本人专用，`role.manage`）。与自动发送**共用同一个占位**：有在途时返回 409 `wake_busy`；试发进行中来了真任务，记入待发、试发结束后补发。按当前文件发一次，等结束后返回**方式、结果码、用时和一句本机排查提示**（例如"命令以退出码 3 结束：请在本机终端直接运行这条命令查看输出"），**不返回命令的任何输出、不返回地址的响应**。没有登记 `wake` 返回 409 `wake_not_configured`。命令行请求这个接口时超时放宽到 45 秒。也记进最近记录。
 
@@ -257,6 +325,7 @@ wake_plan?: { role: PrincipalId; pickup_minutes: number }   // 中枢计算，�
 - 这次入队之后还没有过 `task.pickup_overdue`；
 - 事件时间不早于入队事件时间加 `wake_plan.pickup_minutes` 分钟（期限取入队事件上记的值）。
 - 重放不读角色文件。
+- **重放的上界要显式传**：`ledger/store.ts` 写入时（第 2763 行）和重建时（第 2925 行）都只给校验函数草稿和时间；重建时整张事件表已经在库里，按"任务的最近事件"去查会看到之后的事件。所以校验函数**多收一个序号上界**（写入时是即将分配的序号，重放时是这条事件自己的序号），"最近一次入队"和"这次入队之后有没有 `task.pickup_overdue`"**都只看上界之前**的事件；或者查重直接用已经重放到这一条为止的投影 `pickup_overdue_seq`。两种做法任选，测试相同。
 
 **检查**：并进现有的领取到期清扫（启动立即扫、之后每 30 秒）。每张候选任务：读投影找候选 → 在写入事务里按序号重取任务状态和最近入队事件、用事务内的当前时间判期限 → 写入。截止时刻到达即算到期；时钟回拨不提前写、不撤销已写的事件。演示里 1 分钟期限实际要等到期后的下一次扫描（最长再 30 秒）。
 
@@ -264,7 +333,7 @@ wake_plan?: { role: PrincipalId; pickup_minutes: number }   // 中枢计算，�
 
 **与领取到期的关系**：领取到期管"领走了没交"（任务变 `blocked`）；这里管"通知了没人领"（状态不变）。`reassign` 之后任务已是 `running`，沿用领取到期。
 
-**测试**：领取先提交与超时先提交两种次序、重复扫描、两次入队（第二次重新计时、第一次的不再写）、停机跨越期限后启动、待领期间改角色文件或删角色仍按时写、错角色、错写入者、托管任务、试单对照任务、没有 `wake_plan` 的任务都被拒。属性测试的生成器能产生非空的这种事件样本，并做两轮重放比较。角色看到的历史白名单（`core/src/principals/role-events.ts`）不展示这种事件，两个入口一致。
+**测试**：领取先提交与超时先提交两种次序、重复扫描、两次入队（第二次重新计时、第一次的不再写）、停机跨越期限后启动、待领期间改角色文件或删角色仍按时写、错角色、错写入者、托管任务、试单对照任务、没有 `wake_plan` 的任务都被拒。属性测试的生成器能产生非空的这种事件样本，并做两轮重放比较。**重放上界专测**：同一任务两轮超时（入队 → 超时 → 领取 → 放回 → 再超时 → 再领取），删掉角色文件后重建两次，逐条比对中间事件的校验结果和最终投影，断言重建期间角色文件读取次数与叫醒发送次数都是 0。角色看到的历史白名单（`core/src/principals/role-events.ts`）不展示这种事件，两个入口一致。
 
 ### D14 通知不影响裁决、不进账本
 
@@ -276,8 +345,11 @@ wake_plan?: { role: PrincipalId; pickup_minutes: number }   // 中枢计算，�
 - 来源 `pick`，条目编号 `pick.<task.pickup_overdue 的序号>`，关联任务；没有回复动作（换手、自己领、取消都在任务页做）；标题"没人来领：<目标前 60 字>"，正文写哪个角色、从什么时候起、等了多久，附任务页和角色页链接；正文只写账本事实。
 - 关闭原因复用现有枚举：被领走或被转手（任务变 `running`）→ `task_running`；取消 → `task_cancelled`；放回待领开始新一轮 → `superseded`。
 - 按序号精确识别，不影响同一任务的其他条目（提问、验收等）。
-- **重启补偿**：对每张任务，按投影里的 `pickup_overdue_seq`：这一轮的条目缺失就补开；已经关闭的不复活；旧轮次（序号不等于当前值）或任务已离开待领而仍开着的条目补关。现有"关掉非 `blocked` 的 `task` 来源条目"的补偿不碰 `pick` 来源。
-- 场景：开了以后重启仍开着；离开待领后还没关就停机，启动后补关；下一轮重新开新条目；取消、换手、放回待领各一例。
+- **重启补偿**（按轮次判，不只看最新状态——只看最新状态分不清"先领后完成"和"先领后放回"）：对每条 `task.pickup_overdue`（序号 N，任务 T）算出 `pick.N` 应有的样子：
+  - **当前轮**：N 等于 T 的 `pickup_overdue_seq` 且 T 仍待领 → 应开着。缺失就补开；**已经关闭的不复活**（即使任务还在待领）。
+  - **旧轮**：其余情况 → 应关闭，原因取 **N 之后这张任务上第一条结束这一轮的事件**：变成 `running`（领取、转手）→ `task_running`；取消 → `task_cancelled`；再次入队（重试、放回）→ `superseded`。仍开着就按这个原因补关；缺失就不补建（旧轮不需要再出现）。
+  - 现有"关掉非 `blocked` 的 `task` 来源条目"的补偿不碰 `pick` 来源；其他来源的条目不受影响。
+- 场景：开了以后重启仍开着；离开待领后还没关就停机，启动后补关；下一轮重新开新条目；取消、换手、放回待领各一例；**直接转手后漏关**；**取消后漏关**；**旧轮条目漏关、任务已进入新一轮**（旧的按结束它的那次领取补关为 `task_running`、新的补开）；**新旧两轮的条目同时缺失、同时残留**；**当前轮条目已关闭**后重启不复活（不能用"已离开待领"的情形代替）；**领取后完成**与**领取后放回再超时**两种历史里，旧轮都按结束它的领取补关为 `task_running`，后者另有新一轮开着（只看最新状态的写法会把后者的旧轮误判）。每例断言 `pick.<序号>` 的编号、关闭原因和条目数量；补偿连跑两次结果相同；其他来源的条目不变。
 - 试单不生成。
 
 ### D16 接入向导、配置生成、试单
@@ -285,25 +357,43 @@ wake_plan?: { role: PrincipalId; pickup_minutes: number }   // 中枢计算，�
 **向导**（六步）：① 起名、类别、项目、能力、领取时长 → ② 预览 → ③ 签发凭据，选连法（本机连接 / 网络入口），选工具、复制配置 → ④ 选叫醒方式（自己来 / 地址 / 本机命令；等多久转人；试一次叫醒）→ ⑤ 跑试单 → ⑥ 看结果。网络入口一段写明（§11.2）：凭据会放在 bot 所在的机器上，那台机器上的程序都能读到；撤销立即生效，但已经开始的远处运行中枢停不下来；入口只监听本机，别的机器要用请按私有网络说明转发，不要发布到公网。PRD §3 的十分钟预算从新建角色开始、到试单结果出来为止计时。
 
 **配置生成**（`core/src/principals/agent-config.ts`，纯函数）：输入加 `connect: 'local' | 'network'`、`url`；`generic` 只出现在网络方式的工具枚举里，本机方式的三项（及 `scripts/docs-agent-config.test.ts` 的本机三项）不变。所有命令里的路径用已有的 `shellQuote`。
-- **Claude Code**：项目 `.mcp.json` 的 `{"type":"http","url":"<地址>","headers":{"Authorization":"Bearer ${RAINDOWN_ROLE_TOKEN}"}}`，`.claude/settings.json` 逐个放行；试用命令先读凭据文件、读不到就停：`RAINDOWN_ROLE_TOKEN="$(cat <凭据文件>)" || exit 1` 之后 `claude -p --mcp-config .mcp.json --strict-mcp-config --allowedTools … -- <提示词>`（官方文档：`.mcp.json` 的 `headers` 支持 `${VAR}` 展开）。不用 `headersHelper`（项目范围要先信任文件夹）。
-- **Codex**：同样先读进变量，`codex exec --ephemeral --ignore-user-config -c 'mcp_servers.raindown.url="<地址>"' -c 'mcp_servers.raindown.bearer_token_env_var="RAINDOWN_ROLE_TOKEN"' -c …approval_mode… -- <提示词>`；项目 `.codex/config.toml` 片段写 `url` 与 `bearer_token_env_var`（官方文档）。
-- **变量的风险写明**：前置赋值不把值写进配置和普通参数，但同用户的工具、子进程和诊断输出能读到环境变量；不要开调试追踪。
+- **读凭据的固定写法**（Claude Code、Codex 的试用命令都以它开头，整段包在一个子 shell 里，失败只退出子 shell、不关掉使用者的终端）：
+  ```sh
+  (
+    set -eu
+    CRED=<凭据文件>
+    test -r "$CRED" && test -s "$CRED" || { echo '凭据文件不可读或为空' >&2; exit 1; }
+    RAINDOWN_ROLE_TOKEN="$(cat "$CRED")"
+    test -n "$RAINDOWN_ROLE_TOKEN" || exit 1
+    export RAINDOWN_ROLE_TOKEN
+    set +x
+    <客户端命令>
+  )
+  ```
+  规划时在 `zsh -f` 和 `bash` 里各跑过：文件正常时子进程读得到变量；文件为空或不存在时打印说明、退出码 1、不运行客户端命令。**两种看着像但不对的写法**：`RAINDOWN_ROLE_TOKEN="$(cat …)" || exit 1` 之后另起一行运行客户端——变量没有 `export`，干净的 zsh 里子进程 `printenv` 看不到它；`export RAINDOWN_ROLE_TOKEN="$(cat 不存在的文件)"`——`export` 自己返回 0，掩盖了读取失败。
+- **Claude Code**：项目 `.mcp.json` 的 `{"type":"http","url":"<地址>","headers":{"Authorization":"Bearer ${RAINDOWN_ROLE_TOKEN}"}}`，`.claude/settings.json` 逐个放行；客户端命令 `claude -p --mcp-config .mcp.json --strict-mcp-config --allowedTools … -- <提示词>`（官方文档：`.mcp.json` 的 `headers` 支持 `${VAR}` 展开）。不用 `headersHelper`（项目范围要先信任文件夹）。
+- **Codex**：客户端命令 `codex exec --ephemeral --ignore-user-config -c 'mcp_servers.raindown.url="<地址>"' -c 'mcp_servers.raindown.bearer_token_env_var="RAINDOWN_ROLE_TOKEN"' -c …approval_mode… -- <提示词>`；项目 `.codex/config.toml` 片段写 `url` 与 `bearer_token_env_var`（官方文档）。
+- **变量的风险写明**：变量不进配置和普通参数，但同用户的工具、子进程和诊断输出能读到环境变量；不要开调试追踪（写法里的 `set +x`）。
 - **Antigravity**：工作区 `.agents/mcp_config.json` 只给 `{"serverUrl":"<地址>","headers":{"Authorization":"Bearer <在这里填凭据>"}}` 的占位，写明"官方只给了字面请求头的写法，填了真值这个文件就含凭据，不要提交"，不推荐填真值。另给 ACP `session/new` 的 HTTP 服务对象写法（`type: "http"`、`name`、`url`、`headers` 为名值对数组），标"网络方式未实测"——现有记录只证明本机尝试和能力声明。
-- **通用说明**（`generic`）：地址；只用 POST；Streamable HTTP、无会话、只回 JSON、GET 回 405；请求头 `Authorization`、`Accept: application/json, text/event-stream`、`Content-Type: application/json`；不要带 `Origin`；凭据每次启动从凭据文件读；自检示例直接从文件构造请求头输入，不依赖 `printf` 是内建命令：`sed 's/^/Authorization: Bearer /' <凭据文件> | curl -sS -H @- -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' --data <initialize 请求> <地址>`。**"bot 不在这台电脑上时"**一段分步写：把地址换成私有网络地址；确认网络能通；把凭据文件内容保存在 bot 平台的密钥栏（连接器请求头设置、平台密钥变量）；请求头引用那个变量；拉一次工具清单验证；撤销后要换新值。没有保密存储的客户端不要粘贴凭据；不要写进提示词、聊天或任务内容。
+- **通用说明**（`generic`）：地址；只用 POST；Streamable HTTP、无会话、只回 JSON、GET 回 405；请求头 `Authorization`、`Accept: application/json, text/event-stream`、`Content-Type: application/json`；不要带 `Origin`；凭据每次启动从凭据文件读；自检示例先确认文件可读且非空，再直接从文件构造请求头输入（不依赖 `printf` 是内建命令，凭据不出现在参数里）：`test -r <凭据文件> && test -s <凭据文件> && sed 's/^/Authorization: Bearer /' <凭据文件> | curl -sS -H @- -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' --data <initialize 请求> <地址>`（规划时对现有 `/v1/tasks` 跑过同样的取头写法：带头 200、不带 401）。**"bot 不在这台电脑上时"**一段分步写：把地址换成私有网络地址；确认网络能通；把凭据文件内容保存在 bot 平台的密钥栏（连接器请求头设置、平台密钥变量）；请求头引用那个变量；拉一次工具清单验证；撤销后要换新值。没有保密存储的客户端不要粘贴凭据；不要写进提示词、聊天或任务内容。
 - `RAINDOWN_ROLE_TOKEN` 只属于客户端工具，Raindown 任何模式下都不读它。
 
-**命令行**：公开选项按显式定义，不靠字段名自动生成：`raindown role config <标识> --tool claude|codex|agy|generic [--network] --credential-file <路径>`；`raindown role add|edit <标识> [--wake-url <地址> (--wake-auth <secret://…> | --wake-no-auth)] [--wake-command <路径> [--wake-arg <参数>]…] [--wake-self] [--pickup-minutes <分钟>]`。操作输入是 `wake_url`、`wake_auth`、`wake_no_auth`、`wake_command`（字符串）、`wake_arg`（数组）、`wake_self`、`pickup_minutes`，由 `applyWakeEdit` 组装成唯一的文件格式。测试：带连字符、空格、引号的参数原样写进文件并原样交给进程。
+**命令行**：公开选项按显式定义，不靠字段名自动生成：`raindown role config <标识> --tool claude|codex|agy|generic [--network] --credential-file <路径>`；`raindown role add|edit <标识> [--wake-url=<地址> (--wake-auth=<secret://…> | --wake-no-auth)] [--wake-command=<路径> [--wake-arg=<参数>]…] [--wake-self] [--pickup-minutes <分钟>]`。操作输入是 `wake_url`、`wake_auth`、`wake_no_auth`、`wake_command`（字符串）、`wake_arg`（数组）、`wake_self`、`pickup_minutes`，由 `applyWakeEdit` 组装成唯一的文件格式。**示例和文档一律写成 `--wake-arg=<值>`**：命令行用 `cli/src/run.ts` 第 37–45 行的 `parseArgs`（strict），规划时用同样的设置实测：分开写的 `--wake-arg --mode=a` 和 `--wake-arg -v` 都报"Option '--wake-arg' argument is ambiguous"；`--wake-arg=--mode=a --wake-arg='two words' --wake-arg="it's"` 原样读到 `["--mode=a","two words","it's"]`。测试用真实命令行：以连字符开头、带空格、带单引号的参数原样写进文件并原样交给进程；分开写的形式报用法错误；地址切换时不写 `--wake-auth=…` 或 `--wake-no-auth` 报用法错误（反例），写了能保存（正例）。
 
 **试单**：收通知的角色跑试单时，试单主任务的 `task.created` 带 `wake_plan`，按 D8 叫醒它，bot 自己来做四步。试单结果多一个只读字段 `wake` 和一项观察"**叫醒返回成功，之后有领取**"：
-- 按本轮主任务、该角色的最近记录里一次触发含本轮主任务的叫醒，比较这次叫醒的**开始时间**与本轮主任务的有效领取时间；结果为成功且领取晚于开始才点亮；
-- 它只是一项观察，**不证明领取是通知引起的**（成功之后恰好手动领也会点亮）；
-- 发送中写"叫醒还在进行"，失败写结果码；记录被淘汰（超过 20 次或触发编号被截断）、设置改过、中枢重启过三种情况都写"没有这次的叫醒记录"；自己来的角色写"不适用"；
-- 试单四步的判定（`trialResult`）不变，不看通知。试单不计没人来领。
-- 测试：合并截断、同一毫秒的先后、叫醒结果晚于领取、重启后四步结论不变。
+按下面的顺序判，前一步成立就停：
+1. 自己来的角色：写"不适用"。
+2. 本轮主任务的 `task.created` **没有** `wake_plan`（例如试单开始时角色还是自己来）：写"这次试单没有叫醒"。
+3. 在该角色的最近记录里找触发含本轮主任务、且**设置指纹等于当前设置**的那次叫醒；找不到（超过 20 次被淘汰、触发编号被截断、中枢重启过、设置在那之后改过）：写"没有这次的叫醒记录"。
+4. 那次还在进行：写"叫醒还在进行"；失败：写结果码。
+5. 成功：比较这次叫醒的**开始时间**与本轮主任务的有效领取时间，领取**严格晚于**开始才点亮；领取早于响应返回也算（bot 收到请求就来了，触发方的响应还没结束）；同一毫秒不算"晚于"，不点亮。界面在这一项旁写"只说明叫醒成功之后有领取，不证明领取是通知引起的"。
+
+- 它只是一项观察（成功之后恰好手动领也会点亮）。试单四步的判定（`trialResult`）不变，不看通知，也不向账本写发送结果；试单不计没人来领。
+- 测试：上面五个分支各一例；地址从 A 换成 B 后 A 的成功记录不再点亮；发送进行中改设置；合并截断；同一毫秒；领取早于响应返回；重启后四步结论不变。
 
 ### D17 接口、操作、事件、表、错误码
 
-**接口**（`ENDPOINTS` 58 → 61；`scoped` 8 → 10）：`mcp`（`POST /v1/mcp`，`scoped`，第 2 节加）、`mcp-stream`（`GET /v1/mcp`，`scoped`，第 2 节加）、`role-wake-test`（`POST /v1/roles/:id/wake-test`，本人专用，`deny`，第 3B 节加）。`EndpointDef` 加可选 `envelope: 'mcp'`，`JsonEndpoint` 排除它，`schemas:check` 只导出指向 MCP 规范的说明。守卫表的期望结果写成**可解析的数据表**（保持 `scripts/docs-hub-auth.test.ts` 能逐行识别的格式），随接口一起加，后合的一节在新主分支上重生成文档表。
+**接口**（`ENDPOINTS` 58 → 61；`scoped` 8 → 10）：`mcp`（`POST /v1/mcp`，`scoped`，第 2 节加）、`mcp-stream`（`GET /v1/mcp`，`scoped`，第 2 节加）、`role-wake-test`（`POST /v1/roles/:id/wake-test`，本人专用，`deny`，第 3B-1 节加）。`EndpointDef` 加可选 `envelope: 'mcp'`，`JsonEndpoint` 排除它，`schemas:check` 只导出指向 MCP 规范的说明。守卫表的期望结果写成**可解析的数据表**（保持 `scripts/docs-hub-auth.test.ts` 能逐行识别的格式），随接口一起加，后合的一节在新主分支上重生成文档表。
 
 **操作**：`role_wake_test`（`userOnly`，`role.manage`；`cli/test/user-only-guard.test.ts` 加有效样例，与接口在同一节注册）；`role_add`、`role_edit` 的叫醒字段（D16）；`role_show` 输出加 `wake` 与 `recent_wakes`；`role_config` 加 `network` 与 `generic`。
 
@@ -322,7 +412,12 @@ wake_plan?: { role: PrincipalId; pickup_minutes: number }   // 中枢计算，�
 
 **策略**：`raindown role wake` → `role.manage`；`role_wake_test` 进工具名映射。按"不可自动放行的动作"处理：通配规则不能自动放行，只有显式规则可以。
 
-**密钥诊断**：缺失状态在查询时计算——用当前合法角色文件里的 `wake.authorization` 引用（只看这个字段，不把命令参数里像引用的文字当引用）对照密钥服务内存里的路径名单，不依赖文件监听。`raindown hub status`、角色页、`raindown doctor` 都报告；`doctor` 另接中枢状态，区分"中枢没运行（未知）""密钥库未初始化""缺少路径""解密失败（沿用上次成功的值）"。文案写"成功重新加载之后"生效，不写具体毫秒数。测试：先无引用再登记、补值、换值、删引用、重载失败沿用旧值，等待可观察的刷新结果，不用固定睡眠。
+**密钥诊断**（叫醒引用的密钥缺没缺）：
+- **共享状态不变**：`GET /v1/hub/status` 现在对降级身份和部分绑定身份也回 200（`docs/hub-auth.md` 第 133 行），`hub/src/server/run.ts` 第 316–333 行直接输出 `secrets.status()`。所以角色引用的缺失路径**不并进**共享的 `missing`，`secrets` 字段对所有调用方保持今天的样子。
+- **本人视图**：只有经 `callerFrom` 确认是本人的查询（网页会话、未降级的本人令牌）才在状态里多一个可选字段 `wake_secrets`：`{ library: 'initialized' | 'not_initialized', last_load: 'ok' | 'failed' | 'never', missing: [{ role, path }] }`。角色页、`raindown hub status`（本人）、`raindown doctor` 读它。其他调用方的响应里逐项断言没有这个字段、也没有任何角色引用路径；本人作正向对照。`secretsStatus` 模式（`core/src/ledger/protocol.ts` 第 325–332、393 行）与生成的 `schemas/` 由第 1B 节改。
+- **查询时计算**：用查询那一刻合法角色文件里的 `wake.authorization` 引用（只看这个字段，不把命令参数里像引用的文字当引用）对照密钥服务内存里的路径名单，不依赖文件监听（监听只看 `config/` 顶层，角色文件在子目录）。密钥服务现在只在"原扫描里有引用"时才把没有密钥库记为未初始化（`hub/src/secrets/service.ts` 第 140–151 行），`status` 是缓存快照（第 175–186 行），所以 `library` 要单独看密钥库文件在不在，`last_load` 取上次加载的结果；**首次加载就失败时没有旧值**，引用的路径全算缺失。
+- `raindown doctor` 另接中枢状态，区分"中枢没运行（未知）""密钥库未初始化""缺少路径""解密失败（沿用上次成功的值）"。文案写"成功重新加载之后"生效，不写具体毫秒数。
+- **测试要证明真的换了值**（只看 `missing` 证明不了：换值前后它都是空的）：保留引用，用临时接收端记录收到的 `Authorization` 与期望值**是否相等**（只断言布尔值）：初值 → 刷新后的新值 → 写一个解密不了的库，仍是最后一次成功的值 → 删掉引用后不再缺失也不再发送。另验只有角色引用、没有密钥库时报"未初始化"；首次加载失败时报缺失。等可观察的刷新结果，不用固定睡眠。
 
 ### D18 Grok bot、Orca bot 的真实形态
 
@@ -362,12 +457,12 @@ wake_plan?: { role: PrincipalId; pickup_minutes: number }   // 中枢计算，�
 
 - `bun run demo bot <角色标识> --credential-file <路径> [--listen <端口>] [--expect-auth-file <路径>] [--once] [--ignore]`（`scripts/demo-bot.ts`，MCP 开发包的 Streamable HTTP 客户端连 `http://127.0.0.1:<演示端口>/v1/mcp`）：
   - 每次被叫醒做一遍：分页取全 `task_list mine=true`，**只处理 `assignee` 是自己或自己是有效持有人的任务**（`mine=true` 也包含项目内未指派的任务，脚本不碰它们，免得领走人的任务），逐张领取、读、按约定交结果单；试单主任务按固定模板做四步。角色工具仍可手动领未指派任务，这只是脚本的选择。
-  - `--listen <端口>` 在本机端口收地址通知；给了 `--expect-auth-file` 时只接受 `Authorization` 等于 `Bearer ` 加该文件内容的请求，其余回 401（错值对照）。
+  - `--listen <端口>` 在本机端口收地址通知，端口开始监听后才打印一行固定的就绪文字（验收先等这一行再派单）；给了 `--expect-auth-file` 时只接受 `Authorization` 等于 `Bearer ` 加该文件内容的请求，其余回 401（错值对照）。
   - `--once` 做一遍就退出（登记成命令方式时用）；命令方式只有白名单环境和主目录，所以登记的命令必须写全：脚本绝对路径、演示目录、凭据文件绝对路径。
   - `--ignore` 收到通知什么也不做。
   - 凭据只从文件读进内存，不出现在参数里；拒绝默认数据目录。它不是产品代码，但它的监听和凭据保管交给安全复核（第 7 节标难）。
 - `bun run demo env` 多输出网络入口地址。
-- `docs/demo.md` 加"网络入口与叫醒"一节：顺序为接入与试单 → 派一张指给它的任务、它收到通知来领 → 另派一张没指派的（不叫醒）→ 跨项目读 → `--ignore` 时到期后的下一次扫描里任务"等你安排"、收件箱一条 → **最后**撤销，它的下一次调用 401。
+- `docs/demo.md` 加"网络入口与叫醒"一节，准备方式与 tasks.md 9.1 相同（临时 `RAINDOWN_DEMO_HOME`、`RAINDOWN_DEMO_PORT`、`bun run demo init/start`，用到密钥库时 `HOME` 指向临时目录）：顺序为接入与试单 → 派一张指给它的任务、它收到通知来领 → 另派一张没指派的（不叫醒）→ 跨项目读 → `--ignore` 时到期后的下一次扫描里任务"等你安排"、收件箱一条 → **最后**撤销，它的下一次调用 401。
 - 新增 `docs/private-network.md`（D5）；其余按 D19。
 - **真实工具验收**：Claude Code、Codex 必过；Antigravity 可选，只对实测的下结论。截图和证据留在本机，凭据结果页不上传。
 
@@ -380,7 +475,7 @@ PRD §3：**装起来**——不加进程、端口、数据库、队列。**接�
 | 接口 `POST /v1/mcp` | 不能在本机起进程的 bot 接不进来 |
 | 接口 `GET /v1/mcp`（405） | 客户端先试 GET 拉流，不登记就被角色默认拒绝成 403，看起来像凭据错 |
 | `Origin` 拒绝 | 恶意网页可经浏览器探测本机入口（规范 MUST） |
-| 入口自己的消息检查与四个新 HTTP 错误码 | 开发包会接受批量、跳过大小检查、回显版本头 |
+| 入口自己的消息检查、出错映射与四个新 HTTP 错误码 | 开发包会接受批量、把参数形状错误回成 400、把校验详情和工具名当说明、回显版本头；内部异常文字会带给客户端；进程内挂住时工具不返回 |
 | `RoleBinding.channel` 与 `HubClient` 网络通道 | 入口只能直接调服务层，成为旁路 |
 | 按工具的内部路由测试 | 操作函数改成本地读也不会被发现 |
 | 角色文件 `wake`（含 `pickup_minutes`、`authorization`） | 中枢不知道找谁、等多久；托管 bot 的触发要 Bearer |
@@ -396,7 +491,17 @@ PRD §3：**装起来**——不加进程、端口、数据库、队列。**接�
 
 ### D22 合并顺序与文件归属
 
-一个变更，按 tasks.md 的节合并，不建长期集成分支。顺序：1A → 1B → 1C；2、3A、4、5 并行开发，按 2 → 3A → 4 → 5 合并；然后 3B（叫醒与没人来领一起启用）→ 6 → 7 → 8 → 9。中间版本的安全性：1A–1C 合并后角色文件能写 `wake`、入队事件能带 `wake_plan`，但没有发送也没有计时——**1B 的写入入口（命令行、网页的叫醒选项）在 3B 才开放**，之前只有测试夹具能写；2 合并后网络入口只接受已有的角色凭据；3A 只是没接线的纯发送器；3B 在同一次合并里接上订阅发送和超时检查，不会出现"会通知但没人兜底"或"没人发却开始计时"。共改文件和后合者在 tasks.md 写明。
+一个变更，按 tasks.md 的节合并，不建长期集成分支。顺序：**1A → 1B → 1C → 2 → 3A → 4 → 5 → 3B → 6 → 7 → 8 → 9**；2、3A、4、5 可并行开发，按这个次序合并。3B 由两个人分做（3B-1：试一次叫醒接口、角色编辑与展示、策略与守卫；3B-2：全部入队写入点、试单、订阅、定时检查与停止），两人的分支按依赖先后集成、**在同一次合并里一起启用**。
+
+**中间版本**（每一节合并时都有断言证明）：
+- 1B 之后：角色文件模式认识 `wake`，手改的文件可以含它并能被读取、诊断；命令行和网页没有叫醒选项（在 3B-1 开放）。
+- 1C、4 之后：账本认识 `wake_plan` 与 `task.pickup_overdue`，只能由测试夹具写入；生产代码不写计划。
+- 2、3A、5 之后：网络入口只接受已有的角色凭据；发送器没接线；配置生成能输出网络方式（2 已合并，所以生成的配置可用）。
+- 1B 到 5 的每一节都带同一组断言：**用生产路径建一张指给已登记 `wake` 的角色的任务，账本里没有 `wake_plan`、接收端零请求、推进时钟后没有 `task.pickup_overdue`**。
+- 3B 合并时三件事（写计划、订阅发送、定时检查）一起打开，同一组断言反转为"有计划、恰好一次通知、到期写一条"。不会出现"会通知但没人兜底"或"没人发却开始计时"。
+- 6 再给网页加写入口。
+
+共改文件、每个文件由哪一节收口、接缝怎么交接，在 tasks.md 的表里写明，各节不自行判断。
 
 ## Risks / Trade-offs
 
