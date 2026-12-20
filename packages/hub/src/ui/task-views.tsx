@@ -82,7 +82,8 @@ export const personLabel = (actor: string, names?: RoleNames): string => {
   if (actor === USER_ACTOR) return '你本人'
   if (actor.startsWith('role:')) {
     const id = actor.slice('role:'.length)
-    return `角色 ${names?.get(id) ?? id}`
+    const name = names?.get(id)
+    return name && name !== id ? `角色 ${name}（${id}）` : `角色 ${id}`
   }
   return actor
 }
@@ -447,7 +448,13 @@ export interface HandoffModel {
   /** 能进这个项目的角色（转给的目标）。 */
   roles: { id: string; name: string }[]
   /** 最近一次领取的领取人；是角色时带它各凭据最近使用时间里最晚的那个。 */
-  previous: { label: string; role: boolean; last_used_at: string | null } | null
+  previous: {
+    label: string
+    role: boolean
+    /** 上一位角色的标识（角色还在时才有），用来做直达角色页的链接和下拉框里的标注。 */
+    role_id: string | null
+    last_used_at: string | null
+  } | null
   /** 换手或到期后旧领取被拒的次数（只在内存里，重启清零）。 */
   rejected: TaskDeliveryDetail['rejected']
   /** 换手失败后回填的留言与所选角色（勾选框一律不回填）。 */
@@ -571,12 +578,12 @@ const Submission: FC<{
           <code>{sub.submission_id}</code>
         </small>
       </h3>
-      <p class="meta">
-        交付人 <span class="who">{personLabel(sub.submitted_by, names)}</span> ·{' '}
-        <Time iso={sub.submitted_at} now={now} />
-      </p>
       <p class="submitted-by" data-submitted-by={sub.submission_id}>
         谁交的：{submitterLabel(sub, names)}
+        <span class="when">
+          {' '}
+          · <Time iso={sub.submitted_at} now={now} />
+        </span>
       </p>
       <dl class="fields">
         <dt>结论</dt>
@@ -826,46 +833,66 @@ function actionsTitle(model: TaskPageModel): string | null {
 const HandoffPromise: FC = () => (
   <div class="handoff-promise" data-handoff-promise>
     <p>
-      <strong>保证：</strong>
-      换手之后，旧的领取不能再往中枢写任何东西；你确认它停下之后，新接手的人才能写。
+      <strong>换手能保证的：</strong>
     </p>
+    <ul>
+      <li>旧的领取不能再往 Raindown 写任何东西；你确认它停下之后，新接手的人才能写。</li>
+    </ul>
     <p>
-      <strong>不保证：</strong>
-      中枢管不了对方电脑上已经在跑的程序，旧工具在本机改的文件、推的提交、发出的消息，中枢看不见也拦不住；
-      "已停下"是否属实，中枢没法核实；旧角色如果还能进这个项目，照样能读这张任务；
-      同一个角色的另一份凭据仍有这个角色的权限；不同任务之间不互斥。
+      <strong>换手不能保证的：</strong>
     </p>
+    <ul>
+      <li>
+        旧工具在本机上已经在跑的程序、改过的文件、推过的提交、发出的消息，Raindown
+        看不见，也拦不住。
+      </li>
+      <li>"已停下"是否属实，Raindown 没法核实。</li>
+      <li>旧角色如果还能进这个项目，照样能读这张任务。</li>
+      <li>同一个角色的另一份凭据，仍有这个角色的权限。</li>
+      <li>不同任务之间不互相拦：别的任务也在改同一份内容时，Raindown 不会拦着两边同时改。</li>
+    </ul>
   </div>
 )
 
 const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ task, h, now }) => {
   const queued = task.status === 'queued'
+  const assigned = task.contract.kind === 'delivery' && Boolean(task.contract.assignee)
   const canReassign = h.modes.includes('reassign')
   return (
     <div class="handoff" id="handoff" data-section="handoff">
-      <h3>{queued ? '改派给某个角色' : '换人处理'}</h3>
+      <h3>{queued ? (assigned ? '改派给某个角色' : '指给某个角色') : '换手'}</h3>
       {h.previous?.role ? (
         <p class="previous" data-previous-call>
-          上一位是{h.previous.label}，
+          上一位是{h.previous.label}。
           {h.previous.last_used_at ? (
             <>
-              它最近一次调用中枢是 <Time iso={h.previous.last_used_at} now={now} />。
+              它最近一次联系 Raindown：
+              <Time iso={h.previous.last_used_at} now={now} />。
             </>
           ) : (
-            '还没有它调用中枢的记录。'
+            '还没有它联系 Raindown 的记录。'
           )}
         </p>
       ) : null}
       {h.rejected.map((r) => (
         <p class="rejected" data-rejected={r.claim_id}>
-          {r.reason === 'expired' ? '到期后' : '换手后'}被拒 {r.count} 次，最近一次{' '}
-          <Time iso={r.last_at} now={now} />
+          {r.reason === 'expired' ? '到期后' : '换手后'}，旧的一方又来写了 {r.count}{' '}
+          次，都被拒绝（最近一次 <Time iso={r.last_at} now={now} />
+          ）。它可能还在运行，请检查并关掉它。
         </p>
       ))}
       {h.stop_required ? (
         <>
           <p class="stop-hint">
-            换手前请先关掉它的会话；不确定它停没停，可以先在角色页撤销它的凭据。
+            <strong>换手不会自动停掉正在运行的工具。</strong>
+            请先关掉它的会话。
+            {h.previous?.role_id ? (
+              <>
+                不确定它停没停，可以先到
+                <a href={`/ui/roles/${encodeURIComponent(h.previous.role_id)}`}>角色页</a>
+                撤销它的凭据。
+              </>
+            ) : null}
           </p>
           <HandoffPromise />
         </>
@@ -888,14 +915,26 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
             我已确认它停下了
           </label>
         ) : null}
+        <label for="f-handoff-note">
+          留言（可不填，最多 {HANDOFF_NOTE_MAX} 字，接手的一方能看到）
+        </label>
+        <textarea id="f-handoff-note" name="note" rows={2} maxlength={HANDOFF_NOTE_MAX}>
+          {h.note}
+        </textarea>
         {canReassign ? (
           h.roles.length > 0 ? (
             <>
-              <label for="f-handoff-to">转给哪个角色</label>
+              <label for="f-handoff-to">
+                {queued ? (assigned ? '改派给哪个角色' : '指给哪个角色') : '转给哪个角色'}
+              </label>
               <select id="f-handoff-to" name="to">
+                <option value="" selected={!h.roles.some((r) => r.id === h.to)}>
+                  请选择角色
+                </option>
                 {h.roles.map((r) => (
                   <option value={r.id} selected={r.id === h.to}>
-                    {r.name}（{r.id}）
+                    {r.name && r.name !== r.id ? `${r.name}（${r.id}）` : r.id}
+                    {r.id === h.previous?.role_id ? '（上一位）' : ''}
                   </option>
                 ))}
               </select>
@@ -906,12 +945,6 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
             </p>
           )
         ) : null}
-        <label for="f-handoff-note">
-          留言（可不填，最多 {HANDOFF_NOTE_MAX} 字，接手的一方能看到）
-        </label>
-        <textarea id="f-handoff-note" name="note" rows={2} maxlength={HANDOFF_NOTE_MAX}>
-          {h.note}
-        </textarea>
         <div class="handoff-buttons">
           {h.modes.includes('takeover') ? (
             <button type="submit" name="mode" value="takeover" class="btn primary">
@@ -920,7 +953,7 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
           ) : null}
           {canReassign && h.roles.length > 0 ? (
             <button type="submit" name="mode" value="reassign" class="btn secondary">
-              {queued ? '改派给所选角色' : '转给所选角色'}
+              {queued ? (assigned ? '改派给所选角色' : '指给所选角色') : '转给所选角色'}
             </button>
           ) : null}
           {h.modes.includes('release') ? (
@@ -946,7 +979,7 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
       <section class="actions" id={anchor ? 'actions' : undefined} data-section="actions">
         <h2>重试</h2>
         <p class="retry-note" data-retry-note>
-          它自己报了失败，等于说它已经停手；如果它实际上还在动，重试后两边可能同时改同一份产出。
+          它自己报了失败，通常表示它已经停下；但它如果其实还在运行，重试后可能和新的处理方同时改同一份内容。
         </p>
         <ActionButton task={task} action="retry" label="重试（放回待领）" tone="primary" />
       </section>
@@ -1038,7 +1071,9 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
         <summary>取消任务</summary>
         <p>取消后任务就结束了，不能恢复。</p>
         <p class="cancel-scope" data-cancel-scope>
-          取消后这张任务不会再被任何人写。停手确认只管这一张任务：取消后另建一张任务去改同一份产出时，中枢不会拦着两边同时改。
+          取消后这张任务不能再被更新，但 Raindown
+          不会停掉正在运行的工具。停手确认只管这一张任务。之后如果另建任务去改同一份内容，Raindown
+          不会拦着两边同时改。
         </p>
         <ActionButton task={task} action="cancel" label="确认取消" tone="danger" />
       </details>
@@ -1163,12 +1198,20 @@ const RecordRows: FC<{ model: TaskPageModel }> = ({ model }) => {
   )
 }
 
-const Blocked: FC<{ info: BlockedInfo | null }> = ({ info }) =>
+const Blocked: FC<{ info: BlockedInfo | null; dueAt: string | null }> = ({ info, dueAt }) =>
   info ? (
     info.reason === 'claim_expired' ? (
       <section class="blocked expired" data-section="blocked" data-expired="true">
         <h2>领取已到截止时间，等你安排</h2>
-        <p>它没在截止时间之前交结果。请在下面接管、转给别的角色或放回待领，也可以取消这张任务。</p>
+        <p>
+          它在截止时间
+          {dueAt ? (
+            <>
+              （<AbsoluteTime iso={dueAt} />）
+            </>
+          ) : null}
+          之前没有交结果。请在下面接管、转给别的角色或放回待领，也可以取消这张任务。
+        </p>
       </section>
     ) : (
       <section class="blocked" data-section="blocked">
@@ -1186,7 +1229,7 @@ const CLAIM_END_LABEL: Record<ClaimEndReason, string> = {
   failed: '任务失败',
   cancelled: '任务取消',
   expired: '已到期',
-  handed_off: '已换人',
+  handed_off: '已换手',
   trial_finished: '试单结束',
 }
 
@@ -1269,7 +1312,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
           </p>
           <Contract model={model} />
           <RecordRows model={model} />
-          <Blocked info={model.blocked} />
+          <Blocked info={model.blocked} dueAt={model.claims.at(-1)?.due_at ?? null} />
           {delivery ? (
             reviewFirst ? (
               <>

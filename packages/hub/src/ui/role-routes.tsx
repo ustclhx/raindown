@@ -18,6 +18,7 @@ import {
   policyVersion,
   type RegisteredSecrets,
   type Result,
+  type RoleSummaryView,
   raindownLaunch,
   readPrincipal,
   renderAgentConfig,
@@ -96,6 +97,9 @@ const RESULT_TTL_MS = 30 * 60_000
 const ONCE_MAX = 256
 
 /** 表单项 → 页面上的叫法（问题路径不原样显示英文字段名）。 */
+const KIND_MISMATCH_LIST_TEXT = '文件里的类别与已锁定的类别不一致，请打开角色页查看。'
+const KIND_ISSUE_TEXT = '这次没有签发凭据。请先把角色类别恢复为原来的类别。'
+const KIND_CHOICE_HINT = '请在两种类别里选一种。'
 const FIELD_KEYS = ['id', 'name', 'kind', 'workspaces', 'can', 'claim_minutes'] as const
 const ROLE_FORM_FIELDS = new Set<string>(FIELD_KEYS)
 /** 角色表单每个选中的项目单占一项：项目上限再留出标识、名字、类别、能力和领取时长。 */
@@ -171,6 +175,13 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       problems: [],
     })
 
+  /** 列表与详情共用：类别按已锁定的显示；文件里的类别与锁定的不一致时标出冲突。 */
+  const kindDisplay = (summary: RoleSummaryView) => {
+    const lockedKind = deps.principals.kindEvidence(summary.id)
+    const mismatch = !!summary.role && lockedKind !== null && summary.role.kind !== lockedKind
+    return { lockedKind, mismatch, kind: lockedKind ?? summary.role?.kind ?? null }
+  }
+
   /** 失败结果转成页面提示：按错误码换成中文说明；查不到时沿用服务的说明（遮蔽后）。 */
   const pageError = (error: Failure): PageError => ({
     code: error.code,
@@ -242,7 +253,14 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         if (typeof message !== 'string') continue
         const head = typeof path === 'string' ? (path.split(/[.[]/)[0] ?? '') : ''
         const key = (FIELD_KEYS as readonly string[]).includes(head) ? head : ''
-        add(key, key === 'claim_minutes' ? CLAIM_MINUTES_HINT : message)
+        add(
+          key,
+          key === 'claim_minutes'
+            ? CLAIM_MINUTES_HINT
+            : key === 'kind'
+              ? KIND_CHOICE_HINT
+              : message,
+        )
       }
     }
     return map
@@ -279,16 +297,21 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     if (!gate.authed(c)) return gate.login(c)
     const listed = await deps.principals.list()
     const roles: RoleListItem[] = listed.ok
-      ? listed.data.roles.map((r) => ({
-          id: r.id,
-          name: r.role?.name ?? null,
-          kind: r.role?.kind ?? null,
-          workspaces: r.role?.workspaces ?? [],
-          problems: r.problems.map((p) => p.message),
-          active_credentials: r.active_credentials,
-          // 试单进度只看账本，角色文件有问题时也照实显示。
-          trial: trialSummary(r.id),
-        }))
+      ? listed.data.roles.map((r) => {
+          const shown = kindDisplay(r)
+          const problems = r.problems.map((p) => p.message)
+          if (shown.mismatch) problems.push(KIND_MISMATCH_LIST_TEXT)
+          return {
+            id: r.id,
+            name: r.role?.name ?? null,
+            kind: shown.kind,
+            workspaces: r.role?.workspaces ?? [],
+            problems,
+            active_credentials: r.active_credentials,
+            // 试单进度只看账本，角色文件有问题时也照实显示。
+            trial: trialSummary(r.id),
+          }
+        })
       : []
     return c.html(page(<RolesPage roles={hideAll(roles)} now={deps.now()} />))
   })
@@ -460,6 +483,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       credential: chosen ? hide(chosen.id) : null,
       // 切换工具时带上地址里的那份（即使它已经失效，也不换成别的）。
       link_credential: named ? hide(askedCredential) : chosen ? hide(chosen.id) : null,
+      asked: named,
       credentials: active.map((a) => hide(a.id)),
       result: null,
     }
@@ -468,8 +492,8 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         ...base,
         error:
           askedCredential === ''
-            ? '还没有选凭据，没有生成配置。请在下面选一份凭据，再点"重新生成"。'
-            : '地址里的这份凭据已经撤销或不存在，没有生成配置。请在下面重新选一份凭据，再点"重新生成"。',
+            ? '还没有选凭据，没有生成配置。请在上面选一份凭据，再点“更新下面的配置”。'
+            : '所选的这份凭据已经撤销或不存在，没有生成配置。请在上面重新选一份有效的凭据，再点“更新下面的配置”。',
       }
     }
     if (!role || !chosen?.file) return { ...base, error: null }
@@ -486,7 +510,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       return {
         ...base,
         error:
-          '数据目录、凭据文件路径、启动命令、服务名或角色标识里有需要隐藏的内容，无法生成可复制的配置。请检查这些设置后再试。',
+          '数据目录、凭据文件路径、启动命令、服务名或角色标识里有看起来像密钥的内容，为防止泄露，没有生成配置。请把这些内容改掉后再试。',
       }
     }
     const rendered = renderAgentConfig({
@@ -503,17 +527,22 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       : { ...base, error: '没能生成配置，请刷新后再试。' }
   }
 
-  const STOPPED_TEXT: Record<
-    Exclude<TrialContinuation, { continuable: true }>['reason'],
-    string | null
-  > = {
-    finished: null,
-    credential_revoked:
-      '这一轮领取时用的那份凭据已经撤销，这一轮接不下去了（试单要同一份凭据走完全程）。请给工具配好一份有效的凭据，再点"重跑试单"开新的一轮。',
-    workspace_removed:
-      '这一轮试单所在的项目已经不在它的范围里，暂时接不下去。请先恢复这个项目的授权，再刷新查看能否继续；不打算恢复的话，点"重跑试单"开新的一轮。',
-    role_unavailable:
-      '角色文件现在有问题（读不出来，或类别和已签发的凭据对不上），暂时接不下去。请先修好角色文件，再刷新查看能否继续。',
+  /** 试单接不下去的说明；在角色页里"重跑试单"就在下面，在试单页上要先回角色页。 */
+  const stoppedText = (
+    reason: Exclude<TrialContinuation, { continuable: true }>['reason'],
+    place: 'role' | 'trial',
+  ): string | null => {
+    const rerun = place === 'role' ? '点下面的“重跑试单”' : '回到角色页点“重跑试单”'
+    switch (reason) {
+      case 'finished':
+        return null
+      case 'credential_revoked':
+        return `这一轮领取时用的那份凭据已经撤销，这一轮接不下去了（试单要同一份凭据走完全程）。请给工具配好一份有效的凭据，再${rerun}开新的一轮。`
+      case 'workspace_removed':
+        return `这一轮试单所在的项目已经不在它的范围里，暂时接不下去。请先在角色页“能进哪些项目”里把它重新勾上，再刷新查看能否继续；不打算恢复的话，${rerun}开新的一轮。`
+      case 'role_unavailable':
+        return '角色文件现在有问题（读不出来，或类别和已签发的凭据对不上），暂时接不下去。请先修好角色文件，再刷新查看能否继续。'
+    }
   }
 
   /**
@@ -523,12 +552,21 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
   const trialGuide = async (
     roleId: string,
     trial: ShowRoleTrialData,
-  ): Promise<{ prompt: string | null; stopped: string | null }> => {
+    place: 'role' | 'trial',
+  ): Promise<{ prompt: string | null; stopped: string | null; mustRerun: boolean }> => {
+    const none = { prompt: null, stopped: null, mustRerun: false }
     const cont = await deps.trials.continuation(roleId, trial.run_id)
-    if (!cont.ok) return { prompt: null, stopped: null }
-    if (!cont.data.continuable) return { prompt: null, stopped: STOPPED_TEXT[cont.data.reason] }
-    if (hide(trial.main_task_id) !== trial.main_task_id) return { prompt: null, stopped: null }
-    return { prompt: trialPrompt(trial.main_task_id), stopped: null }
+    if (!cont.ok) return none
+    if (!cont.data.continuable) {
+      // 领取用的凭据已撤销：这一轮不可能再接上，只能回角色页重跑。
+      return {
+        prompt: null,
+        stopped: stoppedText(cont.data.reason, place),
+        mustRerun: cont.data.reason === 'credential_revoked',
+      }
+    }
+    if (hide(trial.main_task_id) !== trial.main_task_id) return none
+    return { prompt: trialPrompt(trial.main_task_id), stopped: null, mustRerun: false }
   }
 
   const detail = async (
@@ -554,7 +592,9 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     const latest = latestRun ? deps.trials.show(id, latestRun) : null
     const trial = latest?.ok ? latest.data : null
     const stored = recall(c.req.query('result'), id)
-    const values: RoleFormValues = extra.values ?? {
+    // 已经签发过凭据或用凭据做过任务：类别不能再改，页面上把类别标成不可改。
+    const { lockedKind, mismatch, kind: shownKind } = kindDisplay(summary)
+    const typed: RoleFormValues = extra.values ?? {
       id,
       name: role?.name ?? '',
       kind: role?.kind ?? '',
@@ -562,15 +602,26 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       can: role?.can ?? [],
       claim_minutes: role ? String(role.claim_minutes) : '',
     }
+    // 类别锁定时，表单显示的就是实际会保存的那一个（提交端也按它补）。
+    const values: RoleFormValues = lockedKind === null ? typed : { ...typed, kind: lockedKind }
+    const problems = summary.problems.map((p) => p.message)
+    if (mismatch) {
+      problems.push(
+        '文件里的类别与已锁定的类别不一致，凭据暂时不能用。保存会恢复为下方选中的类别。',
+      )
+    }
     const active = credentials.filter((cr) => cr.revoked_at === null)
-    const guide = trial ? await trialGuide(id, trial) : { prompt: null, stopped: null }
+    const guide = trial
+      ? await trialGuide(id, trial, 'role')
+      : { prompt: null, stopped: null, mustRerun: false }
     const model: RoleDetailModel = {
       ...hideAll({
         id,
         name: role?.name ?? null,
-        kind: role?.kind ?? null,
-        problems: summary.problems.map((p) => p.message),
+        kind: shownKind,
+        problems,
         values,
+        kindLocked: lockedKind !== null,
         workspaces: await workspaceRefs(),
         credentials,
         preview: role ? await preview(role) : null,
@@ -616,6 +667,9 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     async (c, form) => {
       const id = c.req.param('id') ?? ''
       const values = { ...formOf(form), id }
+      // 类别已锁定时页面上的单选框是禁用的（禁用的不会随表单提交）：整个字段没带才沿用原来的类别。
+      const locked = deps.principals.kindEvidence(id)
+      if (locked !== null && !form.has('kind')) values.kind = locked
       const allowed = new Set([...ROLE_FORM_FIELDS].filter((k) => k !== 'id'))
       if (unknownFields(form, allowed).length > 0) {
         return detail(c, id, 400, { error: badForm(), values })
@@ -679,7 +733,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
               error={{
                 code: r.error.code,
                 message:
-                  '凭据已全部撤销，角色文件已删除，但删除记录没能保存到配置仓库。请先检查配置仓库。',
+                  '凭据已全部撤销，角色也已经删除，这个角色不能再用了。但删除这件事没有记录进数据目录的变更记录里。请在命令行运行 raindown doctor，检查数据目录的状态。',
                 problems: files.map((f) => `这份凭据文件没能删掉，请手动删除：${f}`),
               }}
             />,
@@ -687,7 +741,18 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
           status as ContentfulStatusCode,
         )
       }
-      return detail(c, id, status, { error: { ...pageError(r.error), problems: files } })
+      return detail(c, id, status, {
+        error: {
+          ...pageError(r.error),
+          ...(r.error.code === 'hub_tokens_write_failed'
+            ? {
+                message:
+                  '没有删除：这个角色的凭据已经暂时停用，但停用还没有保存下来，Raindown 重启后它们可能又能用；角色还在。请再点一次“确认删除这个角色”重试。',
+              }
+            : {}),
+          problems: files.map((f) => `这份凭据文件没能删掉，请手动删除：${f}`),
+        },
+      })
     }
     await deps.settle?.()
     const ticket = keep({
@@ -715,7 +780,8 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       return detail(c, id, 409, {
         error: {
           code: 'form_expired',
-          message: '这张签发表单已经过期，没有签发。请在下面重新点"签发一份凭据"。',
+          message:
+            '这张签发表单已经过期，这次没有签发。请刷新角色页，先确认已有凭据和角色设置，再按需签发。',
           problems: [],
         },
       })
@@ -746,7 +812,11 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         (r.error.details as { files_not_removed?: unknown } | undefined)?.files_not_removed,
       )
       return detail(c, id, statusOf(r.error.code, r.error.kind), {
-        error: { ...pageError(r.error), problems: files.map(hide) },
+        error: {
+          ...pageError(r.error),
+          ...(r.error.code === 'role_kind_immutable' ? { message: hide(KIND_ISSUE_TEXT) } : {}),
+          problems: files.map(hide),
+        },
         note,
       })
     }
@@ -850,14 +920,19 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       })
     }
     const trial = shown.data
-    const guide = await trialGuide(id, trial)
+    const guide = await trialGuide(id, trial, 'trial')
+    const shownRole = await deps.principals.show(id)
+    const roleName = shownRole.ok ? (shownRole.data.role.role?.name ?? null) : null
     return c.html(
       page(
         <TrialPage
           id={hide(id)}
+          name={roleName === null ? null : hide(roleName)}
+          roleFound={shownRole.ok}
           trial={hideAll(trial)}
           prompt={guide.prompt}
           stopped={guide.stopped}
+          mustRerun={guide.mustRerun}
           now={deps.now()}
         />,
       ),

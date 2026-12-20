@@ -37,13 +37,21 @@ const configBlocks = (html: string): string[] => {
     unescapeHtml(m[1] as string),
   )
 }
+/** 代码块后面的说明条目（解开 HTML 实体）。 */
+const configNotes = (html: string): string[] => {
+  const start = html.indexOf('class="config-notes"')
+  if (start < 0) return []
+  return [...html.slice(start, html.indexOf('</ul>', start)).matchAll(/<li>([\s\S]*?)<\/li>/g)].map(
+    (m) => unescapeHtml(m[1] as string),
+  )
+}
 /** 切换工具的链接（解开 HTML 实体）。 */
 const toolLink = (html: string, tool: AgentTool) => {
   const href = new RegExp(`<a href="([^"]+)" data-tool="${tool}"`).exec(html)?.[1]
   if (!href) throw new Error(`页面上没有 ${tool} 的链接`)
   return unescapeHtml(href)
 }
-const expected = (e: UiEnv, tool: AgentTool, file: string, service = 'raindown') => {
+const rendered = (e: UiEnv, tool: AgentTool, file: string, service = 'raindown') => {
   const r = renderAgentConfig({
     tool,
     role: 'helper',
@@ -54,8 +62,12 @@ const expected = (e: UiEnv, tool: AgentTool, file: string, service = 'raindown')
     launch: raindownLaunch(),
   })
   if (!r.ok) throw new Error(r.error.message)
-  return r.data.blocks.map((b) => b.text)
+  return r.data
 }
+const expected = (e: UiEnv, tool: AgentTool, file: string, service = 'raindown') =>
+  rendered(e, tool, file, service).blocks.map((b) => b.text)
+const expectedNotes = (e: UiEnv, tool: AgentTool, file: string, service = 'raindown') =>
+  rendered(e, tool, file, service).notes
 
 /** 签发一份，返回编号、明文、凭据文件与结果页"下一步"的链接。 */
 async function issued(e: UiEnv, note: string) {
@@ -80,6 +92,7 @@ describe('复制工具的配置', () => {
       expect(first.html).toContain(`<option value="${one.credential}" selected`)
       expect(first.html).toContain('data-config-tool="claude"')
       expect(configBlocks(first.html)).toEqual(expected(e, 'claude', one.file))
+      expect(configNotes(first.html)).toEqual(expectedNotes(e, 'claude', one.file))
       pages.push(first.html)
       for (const tool of TOOLS) {
         const link = toolLink(first.html, tool)
@@ -89,6 +102,8 @@ describe('复制工具的配置', () => {
         const blocks = configBlocks(page.html)
         expect(blocks.length).toBeGreaterThan(0)
         expect(blocks).toEqual(expected(e, tool, one.file))
+        expect(configNotes(page.html)).toEqual(expectedNotes(e, tool, one.file))
+        expect(configNotes(page.html).length).toBeGreaterThan(0)
         expect(page.html).not.toContain('[REDACTED')
         pages.push(page.html)
       }
@@ -98,7 +113,7 @@ describe('复制工具的配置', () => {
     expect((await e.post(`/ui/roles/helper/credentials/${a.credential}/revoke`)).status).toBe(303)
     const stale = await e.get(a.next.replace('#config', ''))
     expect(stale.html).toContain('data-config-error')
-    expect(stale.html).toContain('地址里的这份凭据已经撤销或不存在，没有生成配置')
+    expect(stale.html).toContain('所选的这份凭据已经撤销或不存在，没有生成配置')
     expect(configBlocks(stale.html)).toEqual([])
     expect(stale.html).toContain('<option value="" selected')
     expect(stale.html).not.toContain(`<option value="${b.credential}" selected`)
@@ -187,7 +202,7 @@ describe('复制工具的配置', () => {
     expect(page.status).toBe(200)
     expect(configBlocks(page.html)).toEqual([])
     expect(page.html).toContain('data-config-error')
-    expect(page.html).toContain('服务名或角色标识里有需要隐藏的内容，无法生成可复制的配置')
+    expect(page.html).toContain('服务名或角色标识里有看起来像密钥的内容，为防止泄露，没有生成配置')
     expect(page.html).not.toContain(svc)
     for (const tool of TOOLS) {
       const link = toolLink(page.html, tool)

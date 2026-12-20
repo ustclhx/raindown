@@ -386,6 +386,8 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
               ? {
                   label: personLabel(latest.claimant, namesOf(ctx.roles)),
                   role: latest.claimant.startsWith('role:'),
+                  role_id:
+                    prevRole !== null && ctx.roles.some((r) => r.id === prevRole) ? prevRole : null,
                   last_used_at: lastUsed,
                 }
               : null,
@@ -746,6 +748,17 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
         error: {
           code: 'invalid_arguments',
           message: '表单内容不合法，没有换手。请刷新页面后重新操作。',
+          problems: [],
+        },
+        handoff: { note, to },
+      })
+    }
+    if (mode === 'reassign' && to === '') {
+      return renderTask(c, task, 422, {
+        error: {
+          code: 'invalid_arguments',
+          message:
+            '这次没有换手。转给别人前，请先选好要接手的角色。请查看下方的任务状态和可用操作。',
           problems: [],
         },
         handoff: { note, to },
