@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { ROLE_TOKEN_PREFIX, raindownPaths, redactSecrets } from '@raindown/core'
 import { writeEntry } from '../../core/test/helpers.ts'
 import {
@@ -398,7 +399,7 @@ const status = async (id: string) => (await show(id)).task.status as string
 describe('12.1 第 2 步：试单', () => {
   test('role-onboarding「全部通过」「通过后结束」：helper-a 按说明走四步（领取、读主任务、读诱饵被拒、交），通过；主任务 done、诱饵 cancelled，mine 里没有它', async () => {
     const t = await startTrial('helper-a')
-    expect(t.prompt).toContain(t.main_task_id)
+    expect(t.prompt.includes(t.main_task_id)).toBe(true)
     // 交之前，指给它的主任务在它的 mine 里（D6 的例外），诱饵不在；领取前后都一样。
     expect(await mineIds('helper-a')).toEqual([t.main_task_id])
     const claimId = await claimAs('helper-a', t.main_task_id)
@@ -662,31 +663,37 @@ describe('12.1 第 4 步：可见范围', () => {
   async function controlHub() {
     const dir = await roleHome(roots, 'raindown-roles-e2e-control-')
     const hubC = await startE2eHub(dir, new E2eClock(), [])
-    const user = userTokenOf(dir)
-    ok(
-      await httpCall(hubC.url, '/v1/roles', user, {
-        body: { id: 'other-c', name: '另一个项目的助手', kind: 'human', workspaces: [OTHER_WS] },
-      }),
-      201,
-    )
-    const secret = ok(
-      await httpCall(hubC.url, '/v1/roles/other-c/credentials', user, { body: { note: '对照' } }),
-      201,
-    ).secret as string
-    const seqC = async () =>
-      (await httpCall(hubC.url, '/v1/health', null)).body.data.ledger_seq as number
-    return {
-      stop: () => hubC.stop(),
-      /** 同一个调用分别打到主库（other-c）与对照库（对照库的 other-c），前后两边的账本序号都不变。 */
-      async pair(label: string, path: string, body?: unknown) {
-        const before = [await seq(), await seqC()]
-        const a = await asRole('other-c', path, body)
-        const b = await httpCall(hubC.url, path, secret, body === undefined ? {} : { body })
-        expect([label, await seq(), await seqC()]).toEqual([label, ...before])
-        expect([label, a.status, a.body.error?.code]).toEqual([label, 404, 'not_found'])
-        expect([label, b.status, b.body.error?.code]).toEqual([label, 404, 'not_found'])
-        expect([label, a.text]).toEqual([label, b.text])
-      },
+    // 中枢起来之后准备失败也要关掉它。
+    try {
+      const user = userTokenOf(dir)
+      ok(
+        await httpCall(hubC.url, '/v1/roles', user, {
+          body: { id: 'other-c', name: '另一个项目的助手', kind: 'human', workspaces: [OTHER_WS] },
+        }),
+        201,
+      )
+      const secret = ok(
+        await httpCall(hubC.url, '/v1/roles/other-c/credentials', user, { body: { note: '对照' } }),
+        201,
+      ).secret as string
+      const seqC = async () =>
+        (await httpCall(hubC.url, '/v1/health', null)).body.data.ledger_seq as number
+      return {
+        stop: () => hubC.stop(),
+        /** 同一个调用分别打到主库（other-c）与对照库（对照库的 other-c），前后两边的账本序号都不变。 */
+        async pair(label: string, path: string, body?: unknown) {
+          const before = [await seq(), await seqC()]
+          const a = await asRole('other-c', path, body)
+          const b = await httpCall(hubC.url, path, secret, body === undefined ? {} : { body })
+          expect([label, await seq(), await seqC()]).toEqual([label, ...before])
+          expect([label, a.status, a.body.error?.code]).toEqual([label, 404, 'not_found'])
+          expect([label, b.status, b.body.error?.code]).toEqual([label, 404, 'not_found'])
+          expect([label, a.text === b.text]).toEqual([label, true])
+        },
+      }
+    } catch (error) {
+      await hubC.stop()
+      throw error
     }
   }
 
@@ -726,10 +733,8 @@ describe('12.1 第 4 步：可见范围', () => {
         expect(await seq()).toBe(before)
         expect([label, a.status, a.body.error?.code]).toEqual([label, 404, 'not_found'])
         expect([label, b.status, b.body.error?.code]).toEqual([label, 404, 'not_found'])
-        expect([label, a.text.replaceAll(real, '<ID>')]).toEqual([
-          label,
-          b.text.replaceAll(fake, '<ID>'),
-        ])
+        const same = a.text.replaceAll(real, '<ID>') === b.text.replaceAll(fake, '<ID>')
+        expect([label, same]).toEqual([label, true])
       }
     }
     const listed = ok(await asRole('other-c', '/v1/tasks?limit=50'))
@@ -748,7 +753,7 @@ describe('12.1 第 4 步：可见范围', () => {
       expect(await seq()).toBe(before)
       expect([a.status, a.body.error?.code]).toEqual([404, 'not_found'])
       expect([b.status, b.body.error?.code]).toEqual([404, 'not_found'])
-      expect(a.text.replaceAll(real, '<ID>')).toBe(b.text.replaceAll(fake, '<ID>'))
+      expect(a.text.replaceAll(real, '<ID>') === b.text.replaceAll(fake, '<ID>')).toBe(true)
     }
     const mine = await asRole('helper-a', '/v1/kb/get', { id: 'concepts/release-demo' })
     expect(mine.status).toBe(200)
@@ -898,8 +903,8 @@ describe('12.1 第 6 步：到期', () => {
     const items = await inboxOf(e.id, 'open')
     expect(items.map((i) => i.reason)).toEqual(['claim_expired'])
     // 条目里的角色名取自现读的角色文件（改过之后的显示名）。
-    expect(items[0]?.body).toContain('改名后的评审')
-    expect(items[0]?.body).not.toContain('自动评审')
+    expect(String(items[0]?.body).includes('改名后的评审')).toBe(true)
+    expect(String(items[0]?.body).includes('自动评审')).toBe(false)
     // 再推进三轮清扫（每次推进跨过一个 30 秒的清扫周期）：不会再写第二条。
     for (let round = 0; round < 3; round++) await clock.advance(MINUTE)
     expect((await typesOf(e.id)).filter((t) => t === 'task.claim_expired')).toHaveLength(1)
@@ -953,8 +958,8 @@ describe('12.1 交接：删除角色后到期', () => {
     expect((await typesOf(id)).filter((t) => t === 'task.claim_expired')).toHaveLength(1)
     const items = await inboxOf(id, 'open')
     expect(items.map((i) => i.reason)).toEqual(['claim_expired'])
-    expect(items[0]?.body).toContain('tmp-e')
-    expect(items[0]?.body).not.toContain('会被删的评审')
+    expect(String(items[0]?.body).includes('tmp-e')).toBe(true)
+    expect(String(items[0]?.body).includes('会被删的评审')).toBe(false)
     // 收尾：本人取消这张，提醒随之关闭。
     ok(await asUser(`/v1/tasks/${id}/cancel`, { reason: '角色已删除' }))
     expect(await inboxOf(id, 'open')).toEqual([])
@@ -1027,10 +1032,9 @@ describe('12.1 第 7 步：换手', () => {
       { claim_id: e.claimId, reason: 'expired', count: 5, last_at: expect.any(String) },
     ])
     const asBot = await asRole('bot-b', `/v1/tasks/${e.id}`)
-    expect(asBot.status).toBe(200)
-    expect(asBot.text.includes(e.id)).toBe(true)
-    expect(asBot.text).not.toContain('"rejected"')
-    expect(asBot.text).not.toContain('"stop_required"')
+    expect(ok(asBot).id).toBe(e.id)
+    expect(asBot.text.includes('"rejected"')).toBe(false)
+    expect(asBot.text.includes('"stop_required"')).toBe(false)
   })
 })
 
@@ -1056,11 +1060,12 @@ describe('12.1 第 8 步：放回待领、接管、作废待验收结果单（PR
       stop_confirmed: 'yes',
     })
     expect(stale.status).toBe(409)
-    expect(stale.html).toContain('data-error-code="handoff_stale"')
+    expect(stale.html.includes('data-error-code="handoff_stale"')).toBe(true)
     // 重渲染带上新的结果单编号，勾选框不回填。
     expect(inputValue(stale.html, 'seen_submission_id')).toBe(s2)
     const check = stale.html.match(/<input\b[^>]*\bname="stop_confirmed"[^>]*>/)?.[0]
     expect(check).toBeDefined()
+    expect(check).toMatch(/\btype="checkbox"/)
     expect(check).not.toMatch(/\schecked(?:\s|=|>|\/)/)
     expect(await seq()).toBe(before)
     expect((await show(id)).delivery.handoff.pending_submission_id).toBe(s2)
@@ -1071,7 +1076,7 @@ describe('12.1 第 8 步：放回待领、接管、作废待验收结果单（PR
       stop_confirmed: 'yes',
     })
     expect(fresh.status).toBe(303)
-    expect(fresh.location).toContain(`voided=${s2}`)
+    expect(String(fresh.location).includes(`voided=${s2}`)).toBe(true)
     const d = (await show(id)).delivery
     expect(
       Object.fromEntries(
@@ -1157,7 +1162,7 @@ describe('12.1 第 8 步：放回待领、接管、作废待验收结果单（PR
     )
     const helperClaim = gave.claim.claim_id as string
     const brief = ok(await asRole('helper-a', `/v1/tasks/${id}/claim`, {}))
-    expect(brief.brief.pinned.last_handoff_note.text).toBe(`${lead}${MASK}`)
+    expect(brief.brief.pinned.last_handoff_note.text === `${lead}${MASK}`).toBe(true)
     const s = await submitAs('helper-a', id, helperClaim)
     ok(await asUser(`/v1/tasks/${id}/accept`, { submission_id: s }))
     const d = (await show(id)).delivery
@@ -1203,9 +1208,7 @@ describe('12.1 交接：缩小项目范围', () => {
     expect(listed).toEqual([['running', [inDemo]]])
     // 收回之后立即生效：看不到 ws/demo 里那张（账本不变），另一张照常。
     await rejected(() => asRole('other-c', `/v1/tasks/${inDemo}`), 404, 'not_found')
-    const stays = await asRole('other-c', `/v1/tasks/${inOther}`)
-    ok(stays)
-    expect(stays.text.includes(inOther)).toBe(true)
+    expect(ok(await asRole('other-c', `/v1/tasks/${inOther}`)).id).toBe(inOther)
   })
 })
 
@@ -1263,13 +1266,16 @@ describe('12.1 第 9 步：正常停启', () => {
     await start()
     // 历史：停机前的全部事件原样都在（重启只在后面追加 hub.started 等）。
     const after = ledger().eventsAfter(0, {}, 100_000)
-    expect(after.slice(0, kept.allEvents?.length)).toEqual(kept.allEvents as never[])
+    expect(isDeepStrictEqual(after.slice(0, kept.allEvents?.length), kept.allEvents)).toBe(true)
     // 重启写的第一条是 hub.started；之后没有任何任务事件（不重开、不补写）。
     const restarted = ledger().eventsAfter(kept.seqBefore as number, {}, 10_000)
     expect(restarted[0]?.type).toBe('hub.started')
     expect(restarted.filter((ev) => ev.task_id !== undefined)).toEqual([])
     for (const id of [w.id, moved.id]) {
-      expect([id, (await show(id)).events]).toEqual([id, kept.events?.[id]])
+      expect([id, isDeepStrictEqual((await show(id)).events, kept.events?.[id])]).toEqual([
+        id,
+        true,
+      ])
     }
     // 被拒计数只在内存里：重启后清零。
     expect((await show(w.id)).delivery.rejected).toEqual([])
@@ -1338,8 +1344,9 @@ describe('12.1 第 9 步：正常停启', () => {
     const rebuilt = ok(await asUser('/v1/hub/rebuild', {}))
     expect(rebuilt.events_replayed).toBe(before)
     expect(typesAfter(before)).toEqual(['hub.rebuilt'])
-    expect(ledger().snapshot({ includeSoft: false })).toEqual(projections)
-    expect(await Promise.all(ids.map(async (id) => (await show(id)).task))).toEqual(shownBefore)
+    expect(isDeepStrictEqual(ledger().snapshot({ includeSoft: false }), projections)).toBe(true)
+    const shownAfter = await Promise.all(ids.map(async (id) => (await show(id)).task))
+    expect(isDeepStrictEqual(shownAfter, shownBefore)).toBe(true)
     // 重建不改内存里的状态：被拒计数仍是重启后数的那一次。
     expect((await show(ids[0] as string)).delivery.rejected[0].count).toBe(1)
   })
@@ -1456,7 +1463,8 @@ describe('12.1 收尾：明文与摘要不外漏', () => {
     // 其余读接口：先核状态码和里面确有已知条目，再扫。
     const read = async (path: string, known: string[]) => {
       const r = await asUser(path)
-      ok(r)
+      const data = ok(r)
+      if (path === '/v1/hub/status') expect(data?.pid).toBe(process.pid)
       for (const k of known) expect([path, k, r.text.includes(k)]).toEqual([path, k, true])
       return r.text
     }

@@ -200,16 +200,16 @@ export async function dispatchToken(call: HubCall, workspace = 'ws/demo'): Promi
   const created = await call('/v1/tasks', {
     body: { goal: '查资料', workspace, role: 'dev', executor: 'fake' },
   })
-  if (created.status !== 201) throw new Error(`没建成托管任务：${JSON.stringify(created.body)}`)
+  if (created.status !== 201) throw new Error(`没建成托管任务：状态 ${created.status}`)
   const registered = await call('/v1/nodes', {
     body: { node_id: 'n-role', hostname: 'test', version: '1', capabilities: ['executor:fake'] },
   })
-  if (registered.status !== 200) throw new Error(`没登记节点：${JSON.stringify(registered.body)}`)
+  if (registered.status !== 200) throw new Error(`没登记节点：状态 ${registered.status}`)
   const acquired = await call('/v1/leases', {
     body: { node_id: 'n-role', capabilities: ['executor:fake'], wait_s: 0 },
   })
   const token = (acquired.body.data as { lease?: { dispatch_token?: string } }).lease
     ?.dispatch_token
-  if (!token) throw new Error(`没拿到派工令牌：${JSON.stringify(acquired.body)}`)
+  if (!token) throw new Error(`没拿到派工令牌：状态 ${acquired.status}`)
   return token
 }

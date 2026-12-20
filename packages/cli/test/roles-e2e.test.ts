@@ -199,13 +199,17 @@ describe('12.2 第 1 步：命令行建角色、签发、生成配置', () => {
         cred.file,
       )
       expect(text.code).toBe(0)
-      expect(text.text).toContain(config.doc.data.blocks[0].text)
+      expect(text.text.includes(config.doc.data.blocks[0].text)).toBe(true)
     }
     // 人读的签发输出也能读出编号与文件路径。
     const noted = await cliText('role', 'credential', 'issue', 'other-c', '--note', '备用')
     expect(noted.code).toBe(0)
     const id = /tok_[0-9a-f]{12}/.exec(noted.text)?.[0] as string
-    expect(noted.text).toContain(join(raindownPaths(home).state, 'credentials', `${id}.token`))
+    expect(id).toBeDefined()
+    const file = join(raindownPaths(home).state, 'credentials', `${id}.token`)
+    expect(noted.text.includes(file)).toBe(true)
+    const value = readFileSync(file, 'utf8').trim()
+    expect(noted.text.includes(value)).toBe(false)
   }, 20_000)
 })
 
@@ -300,7 +304,7 @@ describe('12.2 第 2 步：两个角色进程', () => {
     const before = await seq()
     const late = await sess('bot-b').call('raindown_report', sheet(id, claimId))
     expect([late.isError, errorCode(late)]).toEqual([true, 'claim_inactive'])
-    expect(late.doc.error.message).toContain('请停手')
+    expect(String(late.doc.error?.message).includes('请停手')).toBe(true)
     expect(await seq()).toBe(before)
     // 本人换手：没加 --confirm-stopped 被拒（退出码 1、账本不变），加上后转给 helper-a。
     const args = [
@@ -376,7 +380,7 @@ describe('12.2 第 3 步：旧领取迟到的写（先于撤权）', () => {
     const before = await seq()
     const late = await sess('bot-b').call('raindown_report', sheet(id, claimId))
     expect([late.isError, errorCode(late)]).toEqual([true, 'claim_inactive'])
-    expect(late.doc.error.message).toContain('请停手')
+    expect(String(late.doc.error?.message).includes('请停手')).toBe(true)
     expect(late.doc.error.details.reason).toBe('handed_off')
     expect(await seq()).toBe(before)
     // 凭据仍有效：同一进程读列表照常。
@@ -440,9 +444,8 @@ describe('12.2 第 3 步：旧领取迟到的写（先于撤权）', () => {
     for (const event of expected) {
       const list = pieces.filter((p) => p.seq === event.seq)
       expect(list.map((p) => [p.part, p.parts])).toEqual(list.map((_, i) => [i, list.length]))
-      expect(list.map((p) => p.chunk ?? JSON.stringify(p.event)).join('')).toBe(
-        JSON.stringify(event),
-      )
+      const raw = list.map((p) => p.chunk ?? JSON.stringify(p.event)).join('')
+      expect([event.seq, raw === JSON.stringify(event)]).toEqual([event.seq, true])
     }
     expect(expected.map((e) => e.type)).toEqual(['task.created', 'task.claimed'])
     // 新交的那条要从头读才看得到。
@@ -452,17 +455,24 @@ describe('12.2 第 3 步：旧领取迟到的写（先于撤权）', () => {
     const before = await seq()
     const tail = await s.call('task_show', { id, section: 'tail' })
     expect([tail.isError, errorCode(tail)]).toEqual([true, 'invalid_arguments'])
-    expect(tail.doc.error.message).toContain('section=history')
-    expect(tail.doc.error.message).toContain('section=contract')
+    expect(String(tail.doc.error?.message).includes('section=history')).toBe(true)
+    expect(String(tail.doc.error?.message).includes('section=contract')).toBe(true)
     expect(await seq()).toBe(before)
   }, 20_000)
 })
 
 describe('12.2 第 4 步：四种反例（撤权放最后）', () => {
-  test('role-session「继承了身份变量」「继承了失效的派工凭据」：外层环境带着身份变量（RAINDOWN_ACTOR、FLOW_ACTOR）、环境令牌变量（唤醒会话从这里拿令牌）和指向不存在文件的两个派工文件变量，按生成的配置起 bot-b：照常是角色会话，只发绑定和列表两次请求，都用角色凭据、不带身份头', async () => {
+  test('role-session「继承了身份变量」「继承了失效的派工凭据」：外层环境带着身份变量（RAINDOWN_ACTOR、FLOW_ACTOR）、节点传给唤醒会话的项目与任务编号（两套前缀）、旧前缀的令牌文件变量、通用本人令牌变量和指向不存在文件的两个派工文件变量，按生成的配置起 bot-b：照常是角色会话，只发绑定和列表两次请求，都用角色凭据、不带身份头', async () => {
     const dir = tempDirIn(track, 'raindown-roles-e2e-inherit-')
+    const wakeTask = kept.handed?.id
+    if (!wakeTask) throw new Error('第 3 步没留下任务')
     counter.seen.length = 0
     const good = await startRole('bot-b', {
+      RAINDOWN_WORKSPACE: WS,
+      FLOW_WORKSPACE: WS,
+      RAINDOWN_TASK_ID: wakeTask,
+      FLOW_TASK_ID: wakeTask,
+      FLOW_HUB_TOKEN_FILE: join(dir, 'gone-wake.token'),
       RAINDOWN_ACTOR: 'claude',
       FLOW_ACTOR: 'codex',
       RAINDOWN_HUB_TOKEN: userToken,
@@ -558,7 +568,7 @@ describe('12.2 第 4 步：四种反例（撤权放最后）', () => {
             String(r.doc.error?.message).includes('不会改用使用者本人的权限'),
           ])
         }
-        expect(s.localKbCalls()).toBe('')
+        expect(s.localKbCalls().length).toBe(0)
         await s.client.close()
         return out
       }),
@@ -613,10 +623,8 @@ describe('12.2 第 4 步：四种反例（撤权放最后）', () => {
         const b = await other.call(name, args(fake))
         expect([name, a.isError, errorCode(a)]).toEqual([name, true, 'not_found'])
         expect([name, b.isError, errorCode(b)]).toEqual([name, true, 'not_found'])
-        expect([name, a.text.replaceAll(real, '<ID>')]).toEqual([
-          name,
-          b.text.replaceAll(fake, '<ID>'),
-        ])
+        const same = a.text.replaceAll(real, '<ID>') === b.text.replaceAll(fake, '<ID>')
+        expect([name, same]).toEqual([name, true])
       }
     }
     const listed = await other.call('task_list', {})
