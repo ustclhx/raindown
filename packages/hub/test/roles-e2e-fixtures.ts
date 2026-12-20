@@ -1,0 +1,126 @@
+import { readFileSync } from 'node:fs'
+import { raindownPaths } from '@raindown/core'
+import { type RunningHub, runHub } from '../src/index.ts'
+import type { HubClock } from '../src/server/clock.ts'
+
+/**
+ * 角色领取端到端测试（add-role-claims 第 12 节）共用的中枢夹具：真实的 `runHub`（真实端口、真实定时器），
+ * 墙钟可由测试推进。只给测试用。
+ *
+ * 时钟：`now()` 与 `monotonic()` 都是真实时间加上测试推进的偏移。每个定时器同时按真实延迟排一次、
+ * 按墙钟记一笔——`advance(ms)` 把偏移加上后，立即依次执行墙钟已到点的定时器（并取消它们的真实计时），
+ * 所以中枢每 30 秒一次的领取到期清扫在推进之后马上跑一轮，不用真等；
+ * 没推进时一切照真实时间走（事件流心跳、请求超时等不受影响）。
+ */
+export class E2eClock implements HubClock {
+  private offset = 0
+  private nextId = 0
+  private readonly timers = new Map<
+    number,
+    { at: number; callback: () => void | Promise<void>; cancelReal: () => void }
+  >()
+
+  now = () => Date.now() + this.offset
+  /** 单调时钟与墙钟一起推进（推进表示机器醒着过了这么久，不是睡眠），免得中枢把推进当成睡眠恢复。 */
+  monotonic = () => performance.now() + this.offset
+
+  setTimeout(callback: () => void | Promise<void>, delayMs: number) {
+    const id = ++this.nextId
+    const real = setTimeout(() => {
+      if (!this.timers.delete(id)) return
+      void callback()
+    }, delayMs)
+    this.timers.set(id, {
+      at: this.now() + delayMs,
+      callback,
+      cancelReal: () => clearTimeout(real),
+    })
+    return () => {
+      const t = this.timers.get(id)
+      if (!t) return
+      t.cancelReal()
+      this.timers.delete(id)
+    }
+  }
+
+  /** 推进墙钟，并按到点先后执行墙钟已到的定时器（执行中新排的、也已到点的接着执行）。 */
+  async advance(ms: number) {
+    this.offset += ms
+    for (;;) {
+      const now = this.now()
+      const due = [...this.timers].filter(([, t]) => t.at <= now).sort((a, b) => a[1].at - b[1].at)
+      const first = due[0]
+      if (!first) break
+      const [id, t] = first
+      this.timers.delete(id)
+      t.cancelReal()
+      await t.callback()
+    }
+    await new Promise<void>((r) => setImmediate(r))
+  }
+}
+
+/** 中枢写出的日志，逐条存成文字（扫明文与摘要时用）。 */
+export type LogLines = string[]
+
+/** 起一个真实中枢：可推进的时钟、不监听配置、不开推送渠道；日志收进 `logs`。 */
+export async function startE2eHub(
+  home: string,
+  clock: E2eClock,
+  logs: LogLines,
+): Promise<RunningHub> {
+  const keep =
+    (level: string) =>
+    (message: string, details?: unknown): void => {
+      logs.push(`${level} ${message} ${details === undefined ? '' : JSON.stringify(details)}`)
+    }
+  const started = await runHub({
+    home,
+    port: 0,
+    clock,
+    logger: { info: keep('info'), warn: keep('warn'), error: keep('error') } as never,
+    secrets: { watch: false },
+    inbox: { watch: false, channels: [] },
+  })
+  if (!started.ok) throw new Error(started.error.message)
+  return started.data
+}
+
+/** 数据目录里的本人令牌。 */
+export const userTokenOf = (home: string) =>
+  readFileSync(raindownPaths(home).hubToken, 'utf8').trim()
+
+/** 一次 HTTP 调用的结果：状态码、原始文字与解析后的响应体。 */
+export interface Reply {
+  status: number
+  text: string
+  // biome-ignore lint/suspicious/noExplicitAny: 响应体的形状随接口而变，测试里逐层读取并断言
+  body: Record<string, any>
+}
+
+/** 直接请求中枢：带令牌，POST 时带 JSON 请求体。 */
+export async function httpCall(
+  url: string,
+  path: string,
+  token: string | null,
+  o: { method?: string; body?: unknown; headers?: Record<string, string> } = {},
+): Promise<Reply> {
+  const method = o.method ?? (o.body === undefined ? 'GET' : 'POST')
+  const res = await fetch(`${url}${path}`, {
+    method,
+    headers: {
+      ...(token === null ? {} : { Authorization: `Bearer ${token}` }),
+      'Content-Type': 'application/json',
+      ...o.headers,
+    },
+    ...(method === 'POST' ? { body: JSON.stringify(o.body ?? {}) } : {}),
+  })
+  const text = await res.text()
+  let body: Reply['body'] = {}
+  try {
+    body = text ? JSON.parse(text) : {}
+  } catch {
+    body = {}
+  }
+  return { status: res.status, text, body }
+}

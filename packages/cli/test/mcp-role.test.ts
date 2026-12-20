@@ -1,15 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import {
   HEADERS,
   historyCursorQuery,
-  initRaindownHome,
   operations,
   ROLE_SESSION_TOOLS,
   raindownPaths,
@@ -29,6 +24,21 @@ import {
   writePrincipal,
   writeRegistry,
 } from '../../hub/test/roles-fixtures.ts'
+import {
+  baseEnv,
+  counterHome,
+  dispatchToken as dispatchTokenVia,
+  errorCode,
+  main,
+  roleSession,
+  type Seen,
+  type Session,
+  SIX,
+  SIX_CALLS,
+  startCounter,
+  type Track,
+  tempDirIn,
+} from './role-session-fixtures.ts'
 
 /**
  * MCP 角色会话（add-role-claims 第 8 节；role-session 全部 Scenario、knowledge-access 角色会话部分、
@@ -40,27 +50,15 @@ import {
  * 1 是 helper（human），2 是 bot（automated），3 是 maker（automated，能建任务），4 是 other（human）。
  */
 
-const main = fileURLToPath(new URL('../src/main.ts', import.meta.url))
-const STUB = fileURLToPath(new URL('./fixtures/kb-local-forbidden.ts', import.meta.url))
-
 const roots: string[] = []
 const closers: (() => Promise<unknown> | unknown)[] = []
+const track: Track = { roots, closers }
 afterEach(async () => {
   for (const close of closers.splice(0).reverse()) await close()
   cleanRoots(roots)
 })
 
-const tempDir = (prefix: string) => {
-  const dir = mkdtempSync(join(tmpdir(), prefix))
-  roots.push(dir)
-  return dir
-}
-
-interface Seen {
-  method: string
-  path: string
-  headers: Record<string, string>
-}
+const tempDir = (prefix: string) => tempDirIn(track, prefix)
 
 interface Env {
   hub: RunningHub
@@ -144,37 +142,7 @@ async function setup(): Promise<Env> {
   closers.push(stopHub)
   const userToken = readFileSync(raindownPaths(hubHome).hubToken, 'utf8').trim()
 
-  const seen: Seen[] = []
-  let override: ((path: string, body: string) => string | undefined) | undefined
-  const counter = Bun.serve({
-    port: 0,
-    hostname: '127.0.0.1',
-    async fetch(req) {
-      const url = new URL(req.url)
-      seen.push({
-        method: req.method,
-        path: url.pathname,
-        headers: Object.fromEntries(req.headers.entries()),
-      })
-      const forwarded = await fetch(`${hub.url}${url.pathname}${url.search}`, {
-        method: req.method,
-        headers: req.headers,
-        ...(req.method === 'POST' ? { body: await req.text() } : {}),
-      })
-      const text = await forwarded.text()
-      return new Response(override?.(url.pathname, text) ?? text, {
-        status: forwarded.status,
-        headers: { 'Content-Type': 'application/json' },
-      })
-    },
-  })
-  let counterStopped = false
-  const stopCounter = () => {
-    if (counterStopped) return
-    counterStopped = true
-    counter.stop(true)
-  }
-  closers.push(stopCounter)
+  const counter = startCounter(track, () => hub.url)
 
   const call: Env['call'] = async (path, o = {}) => {
     const method = o.method ?? (o.body === undefined ? 'GET' : 'POST')
@@ -196,35 +164,15 @@ async function setup(): Promise<Env> {
     hubHome,
     userToken,
     call,
-    seen,
-    counterPort: counter.port as number,
-    setOverride: (fn) => {
-      override = fn
-    },
-    stopCounter,
+    seen: counter.seen,
+    counterPort: counter.port,
+    setOverride: counter.setOverride,
+    stopCounter: counter.stop,
     ledgerSeq: async () => {
       const r = await fetch(`${hub.url}/v1/health`)
       return ((await r.json()) as { data: { ledger_seq: number } }).data.ledger_seq
     },
-    sessionHome: async (o = {}) => {
-      const home = join(tempDir('raindown-mcp-role-session-'), 'home')
-      if (o.brain) {
-        const init = await initRaindownHome(home)
-        if (!init.ok) throw new Error(init.error.message)
-        // 本机知识库放与中枢不同的内容：返回里出现它就说明读了本地。
-        writeEntry(home, 'concepts/local-only', {
-          type: 'concept',
-          title: '发布清单 本机专有',
-          summary: '只在会话本机的条目',
-          scope: 'work',
-        })
-      }
-      mkdirSync(join(home, 'config'), { recursive: true })
-      mkdirSync(join(home, 'state'), { recursive: true })
-      writeFileSync(join(home, 'config', 'hub.yaml'), `port: ${counter.port}\n`)
-      writeFileSync(raindownPaths(home).hubToken, `${userToken}\n`)
-      return home
-    },
+    sessionHome: (o = {}) => counterHome(track, counter.port, userToken, o),
     credFile: (content) => {
       credN += 1
       const path = join(credDir, `cred-${credN}.token`)
@@ -236,70 +184,10 @@ async function setup(): Promise<Env> {
   }
 }
 
-/** 测试进程自己的环境，去掉 RAINDOWN_*、FLOW_* 后再按用例加。 */
-const baseEnv = () =>
-  Object.fromEntries(
-    Object.entries(process.env).filter(
-      (e): e is [string, string] => e[1] !== undefined && !/^(RAINDOWN|FLOW)_/.test(e[0]),
-    ),
-  )
-
-/** 工具返回的 JSON 文档；形状随工具而变，测试里逐层读取并断言。 */
-// biome-ignore lint/suspicious/noExplicitAny: 工具返回的形状随工具而变
-type Doc = { ok: boolean; data?: any; error?: any }
-
-interface Session {
-  client: Client
-  /** 调用工具并解析成 JSON 文档。 */
-  call(name: string, args?: Record<string, unknown>): Promise<{ isError: boolean; doc: Doc }>
-  tools(): Promise<{ name: string; description?: string | undefined; inputSchema: unknown }[]>
-  /** 本地知识库替身被调用的记录（没加载替身时为空）。 */
-  localKbCalls(): string
-}
-
-async function session(
+const session = (
   home: string,
   o: { role?: string; env?: Record<string, string>; stub?: boolean } = {},
-): Promise<Session> {
-  const mark = join(tempDir('raindown-mcp-role-mark-'), 'kb-local.log')
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [...(o.stub ? ['--preload', STUB] : []), main, 'mcp', '--role', o.role ?? 'helper'],
-    env: { ...baseEnv(), RAINDOWN_HOME: home, KB_LOCAL_MARK: mark, ...o.env },
-    stderr: 'pipe',
-  })
-  const client = new Client({ name: 'raindown-role-test', version: '0.0.0' })
-  await client.connect(transport)
-  closers.push(() => client.close())
-  return {
-    client,
-    call: async (name, args = {}) => {
-      const res = await client.callTool({ name, arguments: args })
-      const content = res.content as { type: string; text: string }[]
-      return { isError: res.isError === true, doc: JSON.parse(content[0]?.text ?? '') }
-    },
-    tools: async () => (await client.listTools()).tools,
-    localKbCalls: () => (existsSync(mark) ? readFileSync(mark, 'utf8') : ''),
-  }
-}
-
-const errorCode = (r: { doc: { error?: { code?: string } } }) => r.doc.error?.code
-
-/** 角色会话调用六个工具各一次时用的参数。 */
-const SIX_CALLS: [string, Record<string, unknown>][] = [
-  ['task_list', {}],
-  ['task_claim', { id: 't-whatever' }],
-  ['task_show', { id: 't-whatever' }],
-  [
-    'raindown_report',
-    { id: 't-whatever', claim_id: `c-${'0'.repeat(16)}`, status: 'progress', summary: '在做' },
-  ],
-  ['kb_search', { query: '发布清单' }],
-  ['kb_get', { id: 'concepts/release' }],
-]
-
-/** 角色会话的六个基础工具：由本文件的调用清单独立固定，不从生产常量反算。 */
-const SIX: string[] = SIX_CALLS.map(([name]) => name)
+): Promise<Session> => roleSession(track, home, o)
 
 /** 本人建一张 ws/demo 的交付任务。 */
 async function newTask(env: Env, body: Record<string, unknown> = {}) {
@@ -311,23 +199,7 @@ async function newTask(env: Env, body: Record<string, unknown> = {}) {
 }
 
 /** 真实的派工令牌（托管任务派给节点时发给 worker 的那份）。 */
-async function dispatchToken(env: Env): Promise<string> {
-  const created = await env.call('/v1/tasks', {
-    body: { goal: '查资料', workspace: 'ws/demo', role: 'dev', executor: 'fake' },
-  })
-  expect(created.status).toBe(201)
-  const registered = await env.call('/v1/nodes', {
-    body: { node_id: 'n-role', hostname: 'test', version: '1', capabilities: ['executor:fake'] },
-  })
-  expect(registered.status).toBe(200)
-  const acquired = await env.call('/v1/leases', {
-    body: { node_id: 'n-role', capabilities: ['executor:fake'], wait_s: 0 },
-  })
-  const token = (acquired.body.data as { lease?: { dispatch_token?: string } }).lease
-    ?.dispatch_token
-  if (!token) throw new Error(`没拿到派工令牌：${JSON.stringify(acquired.body)}`)
-  return token
-}
+const dispatchToken = (env: Env) => dispatchTokenVia(env.call)
 
 describe('启动（role-session "角色会话的启动"）', () => {
   test('参数冲突：--role 与命令行上显式写的 --actor、--workspace、--task、--reply-only 一起用是用法错误，退出码 2', async () => {
