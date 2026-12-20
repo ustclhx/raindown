@@ -660,8 +660,19 @@ describe('类别依据（D2）', () => {
     })
     expect(tokens.roleCredentials('fresh')).toHaveLength(1)
     await tokens.close()
-    const { svc: svc2 } = await service(home)
+    // 重开登记表：身份快照不变，依据仍在；文件类别改回 automated 后再改成 human 仍被拒。
+    const { svc: svc2, tokens: reopened } = await service(home)
+    expect(reopened.authenticate(issued.secret)?.role).toEqual({
+      id: 'fresh',
+      kind: 'automated',
+      delegate: false,
+    })
     expect(svc2.kindEvidence('fresh')).toBe('automated')
+    writePrincipal(home, 'fresh', { kind: 'automated' })
+    expect(await svc2.edit('fresh', { kind: 'human' })).toMatchObject({
+      ok: false,
+      error: { code: 'role_kind_immutable' },
+    })
   })
 })
 

@@ -517,7 +517,11 @@ export type HubTokenView = z.infer<typeof hubTokenView>
 export const issueTokenRequest = z
   .strictObject({
     actor: boundActor,
-    note: z.string().max(200).optional(),
+    note: z
+      .string()
+      .max(200)
+      .optional()
+      .meta({ description: '备注；疑似密钥的部分写进登记表前会被遮蔽' }),
     remote: z.boolean().optional(),
   })
   // 目前只签发两类：本机以外的节点（node:<id>），或给变更 ⑤ 远程入口用的 remote token。
@@ -1945,7 +1949,7 @@ export type AffectedTasksView = z.infer<typeof affectedTasksView>
 
 /** 新建、修改角色时可填的字段：只核对类型，标识与取值由中枢逐字段核对后报 `invalid_role`。 */
 const roleFields = {
-  name: z.string().max(200).meta({ description: '显示名，1–40 字' }),
+  name: z.string().max(200).meta({ description: '显示名，1–40 字；疑似密钥的部分会被遮蔽' }),
   kind: z.string().max(40).meta({ description: 'human：人带着的 agent；automated：自动化' }),
   workspaces: z
     .array(z.string().max(200))
@@ -2042,7 +2046,11 @@ export type RevokeRoleCredentialData = z.infer<typeof revokeRoleCredentialData>
  */
 export const issueRoleCredentialRequest = z
   .strictObject({
-    note: z.string().max(200).optional().meta({ description: '备注，例如给哪个工具用' }),
+    note: z
+      .string()
+      .max(200)
+      .optional()
+      .meta({ description: '备注，例如给哪个工具用；疑似密钥的部分写进登记表前会被遮蔽' }),
   })
   .meta({ title: 'POST /v1/roles/:id/credentials 请求体' })
 export type IssueRoleCredentialRequest = z.infer<typeof issueRoleCredentialRequest>

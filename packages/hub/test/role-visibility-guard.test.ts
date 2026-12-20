@@ -330,7 +330,7 @@ describe('接口 × 身份（真实中枢，九种调用方）', () => {
     expect([denied.status, denied.body.error.code]).toEqual([403, 'user_only'])
   })
 
-  test('真实签发的角色凭据（第 9B 节）：本人经签发接口给 bot 签发，用它重跑角色那一列，每格与表一致；建任务、领取、上报的写入记在这份凭据上', async () => {
+  test('真实签发的角色凭据（第 9B 节）：本人经签发接口给 bot 签发，用它重跑角色那一列，每格与表一致；建任务记在这个角色名下，领取、上报记在这份凭据上', async () => {
     const issued = await h.user(`/v1/roles/${GUARD_ROLE}/credentials`, { note: '守卫全表' })
     expect(issued.status).toBe(201)
     const secret = issued.body.data.secret as string
@@ -353,13 +353,38 @@ describe('接口 × 身份（真实中枢，九种调用方）', () => {
       // 写入确实用的是这份凭据：会话绑定报它的编号；领取记在它名下。
       const binding = await h.call('/v1/binding', 'role')
       expect(binding.body.data.credential).toEqual({ id: credential, delegate: false })
+      type Ev = { type: string; actor: string; payload: Record<string, unknown> }
+      const eventsOf = async (task: string) =>
+        (await h.user(`/v1/tasks/${task}`)).body.data.events as Ev[]
+      // 建任务：事件没有凭据字段，写入者是这个角色。
+      const created = await h.call('/v1/delivery-tasks', 'role', {
+        method: 'POST',
+        body: { goal: '整理周报', workspace: 'ws/demo' },
+      })
+      const createdId = created.body.data.task.id as string
+      expect((await eventsOf(createdId)).find((e) => e.type === 'task.created')?.actor).toBe(
+        `role:${GUARD_ROLE}`,
+      )
+      // 领取、上报：事件里的凭据编号就是这份。
       const id = await h.newDelivery()
-      await h.roleClaim(id)
-      const detail = await h.user(`/v1/tasks/${id}`)
-      const claimed = (
-        detail.body.data.events as { type: string; payload: Record<string, unknown> }[]
-      ).find((e) => e.type === 'task.claimed')
-      expect(claimed?.payload.credential).toMatchObject({ id: credential, role_id: GUARD_ROLE })
+      const claim = await h.roleClaim(id)
+      const reported = await h.call(`/v1/tasks/${id}/report`, 'role', {
+        method: 'POST',
+        body: {
+          claim_id: claim,
+          status: 'ready',
+          summary: '整理好了',
+          fields: { output: '周报正文' },
+        },
+      })
+      expect(reported.status).toBe(200)
+      const events = await eventsOf(id)
+      for (const type of ['task.claimed', 'task.submitted']) {
+        expect([type, events.find((e) => e.type === type)?.payload.credential]).toMatchObject([
+          type,
+          { id: credential, role_id: GUARD_ROLE },
+        ])
+      }
     } finally {
       h.tokens.role = fixture
     }

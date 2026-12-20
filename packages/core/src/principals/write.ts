@@ -5,6 +5,7 @@ import { stringify } from 'yaml'
 import { parseYaml, readRegularFile } from '../deliverables/load.ts'
 import { git, gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
+import { redactSecrets } from '../ledger/redact.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { withWriteLock } from '../write/lock.ts'
 import {
@@ -98,6 +99,8 @@ async function prepare(
   if (idProblems.length > 0) return invalid(id, idProblems)
   const raw: Record<string, unknown> = { owner: 'user', can: [], ...base }
   for (const [key, value] of Object.entries(input)) if (value !== undefined) raw[key] = value
+  // 显示名是自由文本：写进角色文件前遮蔽疑似密钥（与凭据备注同一套规则），再按长度核对。
+  if (typeof input.name === 'string') raw.name = redactSecrets(input.name)
   const parsed = principalFile.safeParse(raw)
   if (!parsed.success) {
     // 格式问题按字段逐条报告；项目是否存在另按 unknown_workspace 报。

@@ -115,7 +115,7 @@ export function renderAgentConfig(input: AgentConfigInput): Result<AgentConfig> 
             text: json({ permissions: { allow: allowed } }),
           },
           {
-            title: '试用命令（在放了上面 `.mcp.json` 的项目目录里运行，不写任何文件）',
+            title: '在放有 `.mcp.json` 的项目里试用，无需改全局配置',
             language: 'sh',
             text: [
               'claude --mcp-config .mcp.json --strict-mcp-config \\',
@@ -138,7 +138,7 @@ export function renderAgentConfig(input: AgentConfigInput): Result<AgentConfig> 
         ...base,
         blocks: [
           {
-            title: '试用命令（只用命令行临时参数，不读也不改任何 Codex 配置）',
+            title: '用临时参数试用，忽略使用者配置',
             language: 'sh',
             text: [
               'codex exec --ephemeral --ignore-user-config \\',

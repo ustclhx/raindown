@@ -522,7 +522,7 @@ RAINDOWN_HUB_TOKEN_FILE=<0600 文件> + RAINDOWN_LEASE_TOKEN_FILE="" + FLOW_LEAS
 }
 ```
 
-试用命令（在放了上面 `.mcp.json` 的项目目录里运行，不写任何文件）：
+在放有 `.mcp.json` 的项目里试用，无需改全局配置：
 
 ```sh
 claude --mcp-config .mcp.json --strict-mcp-config \
@@ -543,7 +543,7 @@ claude --mcp-config .mcp.json --strict-mcp-config \
 
 <!-- generated:role-config:codex -->
 
-试用命令（只用命令行临时参数，不读也不改任何 Codex 配置）：
+用临时参数试用，忽略使用者配置：
 
 ```sh
 codex exec --ephemeral --ignore-user-config \

@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { rename as fsRename, writeFile as fsWrite } from 'node:fs/promises'
+import {
+  open as fsOpen,
+  rename as fsRename,
+  unlink as fsUnlink,
+  writeFile as fsWrite,
+} from 'node:fs/promises'
 import { join } from 'node:path'
-import { raindownPaths } from '@raindown/core'
+import { raindownPaths, registerKnownSecrets } from '@raindown/core'
 import {
   createPrincipalService,
   credentialFilePath,
@@ -75,6 +80,35 @@ const hang = () => new Promise<never>(() => {})
 const isCredTmp = (p: unknown) => /\/credentials\/\.tok_[0-9a-f]{12}\.tmp$/.test(String(p))
 const isRegistryTmp = (home: string) => (p: unknown) =>
   String(p).startsWith(`${hubTokensPath(home)}.`)
+
+/** 独占打开临时文件后，写了一半出错（临时文件已经在了）。 */
+const halfWrite = (async (p: string, ...rest: unknown[]) => {
+  const handle = await (fsOpen as (...a: unknown[]) => Promise<Awaited<ReturnType<typeof fsOpen>>>)(
+    p,
+    ...rest,
+  )
+  if (!isCredTmp(p)) return handle
+  return Object.assign(Object.create(handle), {
+    writeFile: async () => {
+      await handle.writeFile('half')
+      throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' })
+    },
+    close: () => handle.close(),
+  })
+}) as TokenFs['open']
+
+/** 删凭据目录里的文件一律失败（模拟目录暂时不能删文件）；返回被拒绝删除的路径。 */
+function stuckUnlink() {
+  const refused: string[] = []
+  const unlink = (async (p: string) => {
+    if (String(p).includes('/credentials/')) {
+      refused.push(String(p))
+      throw Object.assign(new Error('EACCES: permission denied, unlink'), { code: 'EACCES' })
+    }
+    return fsUnlink(p)
+  }) as TokenFs['unlink']
+  return { refused, unlink }
+}
 
 /** 等到条件成立（队列里的异步步骤推进到某一步）。 */
 async function until(pred: () => boolean) {
@@ -190,21 +224,34 @@ describe('签发（D3）', () => {
 
   test('第 2 步失败（测试替身：写临时文件出错）：凭据未签发，删掉本次的临时文件，没有记录', async () => {
     const home = await seeded()
-    const { svc, tokens } = await service(home, {
-      writeFile: (async (p: Parameters<typeof fsWrite>[0], ...rest: unknown[]) => {
-        if (isCredTmp(p)) {
-          // 写了一半出错：临时文件已经在了。
-          await (fsWrite as (...a: unknown[]) => Promise<void>)(p, 'half', ...rest.slice(1))
-          throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' })
-        }
-        return (fsWrite as (...a: unknown[]) => Promise<void>)(p, ...rest)
-      }) as typeof fsWrite,
-    })
+    const { svc, tokens } = await service(home, { open: halfWrite })
     const r = await svc.issueCredential('helper', {})
     expect(r).toMatchObject({ ok: false, error: { code: 'credential_not_issued' } })
+    if (!r.ok) expect(r.error.message).toContain('没有留下任何记录，可以直接重试')
     expect(tokens.list()).toEqual([])
     expect(registryRecords(home)).toEqual([])
     expect(credFiles(home)).toEqual([])
+  })
+
+  test('第 2 步独占创建失败（同名临时文件已经在了）：凭据未签发，那个文件不是这次创建的，原样保留', async () => {
+    const home = await seeded()
+    let taken = ''
+    const { svc, tokens } = await service(home, {
+      open: (async (p: string, ...rest: unknown[]) => {
+        if (isCredTmp(p)) {
+          // 别人先放了一个同名文件。
+          taken = p
+          writeFileSync(p, '占位')
+        }
+        return (fsOpen as (...a: unknown[]) => Promise<unknown>)(p, ...rest)
+      }) as TokenFs['open'],
+    })
+    const r = await svc.issueCredential('helper', {})
+    expect(r).toMatchObject({ ok: false, error: { code: 'credential_not_issued' } })
+    expect(taken).not.toBe('')
+    expect(readFileSync(taken, 'utf8')).toBe('占位')
+    expect(tokens.list()).toEqual([])
+    expect(registryRecords(home)).toEqual([])
   })
 
   test('第 3 步失败（测试替身：改名出错）：凭据未签发，删掉临时文件，没有正式文件、没有记录', async () => {
@@ -385,6 +432,147 @@ describe('签发中途停机后重启（D3）', () => {
     must(await svc2.revokeCredential(id))
     expect(restarted.authenticate(secret)).toBeNull()
     expect(existsSync(file)).toBe(false)
+  })
+})
+
+describe('签发失败后删不掉本次的文件（D3）', () => {
+  const cases: {
+    name: string
+    fs: (home: string) => Partial<TokenFs>
+    left: (home: string) => RegExp
+  }[] = [
+    {
+      name: '临时文件写了一半',
+      fs: () => ({ open: halfWrite }),
+      left: () => /\/credentials\/\.tok_[0-9a-f]{12}\.tmp$/,
+    },
+    {
+      name: '改名出错',
+      fs: () => ({
+        rename: (async (from: string, to: string) => {
+          if (isCredTmp(from)) throw Object.assign(new Error('EIO'), { code: 'EIO' })
+          return fsRename(from, to)
+        }) as typeof fsRename,
+      }),
+      left: () => /\/credentials\/\.tok_[0-9a-f]{12}\.tmp$/,
+    },
+    {
+      name: '登记表写入出错',
+      fs: (home) => ({
+        writeFile: (async (p: string, ...rest: unknown[]) => {
+          if (isRegistryTmp(home)(p)) throw Object.assign(new Error('EROFS'), { code: 'EROFS' })
+          return (fsWrite as (...a: unknown[]) => Promise<void>)(p, ...rest)
+        }) as typeof fsWrite,
+      }),
+      left: () => /\/credentials\/tok_[0-9a-f]{12}\.token$/,
+    },
+  ]
+  for (const c of cases) {
+    test(`${c.name}且删不掉：仍是 credential_not_issued，写明没删掉的准确路径、不带系统错误原文；恢复后重启清理干净`, async () => {
+      const home = await seeded()
+      const stuck = stuckUnlink()
+      const { svc, tokens } = await service(home, { ...c.fs(home), unlink: stuck.unlink })
+      const r = await svc.issueCredential('helper', {})
+      expect(stuck.refused).toHaveLength(1)
+      const path = stuck.refused[0] as string
+      expect(path).toMatch(c.left(home))
+      expect(r).toMatchObject({
+        ok: false,
+        error: { code: 'credential_not_issued', details: { files_not_removed: [path] } },
+      })
+      if (!r.ok) {
+        expect(r.error.message).toStartWith('凭据未签发')
+        expect(r.error.message).toContain(
+          `登记表没有新增记录。以下文件没能删除，请先手动删除，再重试。\n${path}`,
+        )
+        expect(r.error.message).not.toContain('可以直接重试')
+        expect(r.error.message).not.toContain('EACCES')
+        expect(r.error.message).not.toContain('permission denied')
+      }
+      expect(existsSync(path)).toBe(true)
+      expect(tokens.list()).toEqual([])
+      expect(registryRecords(home)).toEqual([])
+      // 遗留文件认不出；恢复后重启，启动清理把它删掉。
+      const secret = readFileSync(path, 'utf8').trim()
+      if (secret.startsWith('fhr_')) expect(tokens.authenticate(secret)).toBeNull()
+      const { tokens: restarted } = await service(home)
+      expect(credFiles(home)).toEqual([])
+      expect(restarted.list()).toEqual([])
+    })
+  }
+})
+
+describe('登记表与角色接口的自由文本（D3）', () => {
+  /** 带占位文字的备注：注册一个把"周报工具标记"换成"占位"的已知值替换。 */
+  function withPlaceholder() {
+    cleanups.push(registerKnownSecrets((t) => t.replaceAll('周报工具标记', '占位')))
+  }
+  const fakeRoleSecret = () => ['fhr', 'Q'.repeat(43)].join('_')
+
+  test('角色凭据：带占位文字与形如凭据的备注在登记表文件、签发结果、再次列出、重启后都是遮蔽后的值；普通备注原样', async () => {
+    withPlaceholder()
+    const home = await seeded()
+    const leaked = fakeRoleSecret()
+    const { svc } = await service(home)
+    const a = must(await svc.issueCredential('helper', { note: '给周报工具标记用' }))
+    const b = must(await svc.issueCredential('helper', { note: `误贴 ${leaked} 了` }))
+    const c = must(await svc.issueCredential('helper', { note: '给 claude 用' }))
+    expect(a.credential.note).toBe('给占位用')
+    expect(b.credential.note).toBe('误贴 [REDACTED:raindown-role-credential] 了')
+    expect(c.credential.note).toBe('给 claude 用')
+    const expected = ['给占位用', '误贴 [REDACTED:raindown-role-credential] 了', '给 claude 用']
+    expect(registryRecords(home).map((r) => r.note)).toEqual(expected)
+    expect(must(await svc.show('helper')).credentials.map((x) => x.note)).toEqual(expected)
+    const { svc: svc2, tokens: restarted } = await service(home)
+    expect(must(await svc2.show('helper')).credentials.map((x) => x.note)).toEqual(expected)
+    expect(restarted.list().map((x) => x.note)).toEqual(expected)
+    for (const text of [
+      registryText(home),
+      JSON.stringify([a, b, c]),
+      JSON.stringify(must(await svc2.show('helper'))),
+    ]) {
+      expect(text).not.toContain(leaked)
+      expect(text).not.toContain('周报工具标记')
+    }
+  })
+
+  test('角色显示名（新建、修改）同样处理：角色文件与列出都是遮蔽后的值，普通名字原样', async () => {
+    withPlaceholder()
+    const home = await seeded()
+    const { svc } = await service(home)
+    const added = must(
+      await svc.add({
+        id: 'weekly',
+        name: '周报工具标记',
+        kind: 'automated',
+        workspaces: ['ws/demo'],
+      }),
+    )
+    expect(added.role.name).toBe('占位')
+    const file = join(raindownPaths(home).config, 'principals', 'weekly.yaml')
+    expect(readFileSync(file, 'utf8')).toContain('name: 占位')
+    must(await svc.edit('weekly', { name: '周报工具标记二号' }))
+    expect(must(await svc.show('weekly')).role.role?.name).toBe('占位二号')
+    expect(readFileSync(file, 'utf8')).not.toContain('周报工具标记')
+    must(await svc.edit('weekly', { name: '周报机器人' }))
+    expect(must(await svc.show('weekly')).role.role?.name).toBe('周报机器人')
+  })
+
+  test('普通令牌（hub token issue）的备注同样处理', async () => {
+    withPlaceholder()
+    const home = await seeded()
+    const leaked = fakeRoleSecret()
+    const { tokens } = await service(home)
+    const a = must(await tokens.issue({ actor: 'node:mini', note: '周报工具标记' }))
+    const b = must(await tokens.issue({ actor: 'node:mini', note: leaked }))
+    const c = must(await tokens.issue({ actor: 'node:mini', note: '机房那台' }))
+    const expected = ['占位', '[REDACTED:raindown-role-credential]', '机房那台']
+    expect([a, b, c].map((x) => x.token.note)).toEqual(expected)
+    expect(registryRecords(home).map((r) => r.note)).toEqual(expected)
+    expect(tokens.list().map((x) => x.note)).toEqual(expected)
+    const { tokens: restarted } = await service(home)
+    expect(restarted.list().map((x) => x.note)).toEqual(expected)
+    expect(registryText(home)).not.toContain(leaked)
   })
 })
 

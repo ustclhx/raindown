@@ -443,6 +443,13 @@ describe('raindown role credential issue（D3）', () => {
       'utf8',
     ).trim()
     outputs.cliIssueJson = JSON.stringify((await cli('role', 'credential', 'issue', 'bot')).doc)
+    const viaJson = registry(home).at(-1) as unknown as { id: string; sha256: string }
+    const jsonSecret = readFileSync(
+      join(raindownPaths(home).state, 'credentials', `${viaJson.id}.token`),
+      'utf8',
+    ).trim()
+    expect([viaJson.sha256, sha256(jsonSecret)]).toEqual([sha256(jsonSecret), viaJson.sha256])
+    expect(outputs.cliIssueJson).toContain(viaJson.id)
     // 2) 经接口签发：这一次响应里有明文。
     const issued = await call('issue', '/v1/roles/helper/credentials', user, { note: '接口' })
     const secret = issued.data.secret as string
@@ -461,9 +468,19 @@ describe('raindown role credential issue（D3）', () => {
       headers: { Authorization: `Bearer ${secret}`, 'X-Raindown-Actor': 'user' },
     })
     outputs.mismatch = `${mismatch.status} ${await mismatch.text()}`
-    // 签发失败（角色文件有问题、类别不符）的报错。
+    // 签发失败的三种报错：类别不符、角色文件有问题、写盘失败（state 目录不可写，登记表写不进去）。
+    const botFile = readFileSync(principalPath(home, 'bot'), 'utf8')
+    writeFileSync(principalPath(home, 'bot'), botFile.replace('kind: automated', 'kind: human'))
+    outputs.kindMismatch = (await human('role', 'credential', 'issue', 'bot')).text
     writeFileSync(principalPath(home, 'bot'), 'name: x\nkind: robot\n')
     outputs.badRole = (await human('role', 'credential', 'issue', 'bot')).text
+    const state = raindownPaths(home).state
+    chmodSync(state, 0o500)
+    try {
+      outputs.writeFail = (await human('role', 'credential', 'issue', 'helper')).text
+    } finally {
+      chmodSync(state, 0o700)
+    }
     // 4) 各种列出与查看。
     outputs.show = (await human('role', 'show', 'helper')).text
     outputs.showJson = JSON.stringify((await cli('role', 'show', 'helper')).doc)
@@ -487,20 +504,24 @@ describe('raindown role credential issue（D3）', () => {
     for (const [label, out] of Object.entries(outputs)) {
       expect([label, out.includes(secret)]).toEqual([label, label === 'issue'])
       expect([label, out.includes(digest)]).toEqual([label, false])
-      expect([label, out.includes(cliSecret), out.includes(viaCli.sha256)]).toEqual([
-        label,
-        false,
-        false,
-      ])
+      for (const [s, d] of [
+        [cliSecret, viaCli.sha256],
+        [jsonSecret, viaJson.sha256],
+      ] as const) {
+        expect([label, out.includes(s), out.includes(d)]).toEqual([label, false, false])
+      }
     }
-    for (const s of [secret, digest, cliSecret, viaCli.sha256])
+    for (const s of [secret, digest, cliSecret, viaCli.sha256, jsonSecret, viaJson.sha256])
       expect(ledger.includes(s)).toBe(false)
     // 中枢确实收到并处理了这些请求（不是因为没调用才搜不到）。
     expect(outputs.claim).toStartWith('200 ')
     expect(outputs.denied).toStartWith('403 ')
     expect(outputs.mismatch).toStartWith('403 ')
     expect(outputs.detail).toContain(id)
+    expect(outputs.kindMismatch).toContain('role_kind_immutable')
     expect(outputs.badRole).toContain('invalid_role')
+    expect(outputs.writeFail).toContain('credential_not_issued')
+    expect(outputs.writeFail).toContain('没能写进登记表')
   }, 60_000)
 })
 
@@ -709,8 +730,7 @@ describe('raindown role config（D14）', () => {
       Object.fromEntries(
         Object.entries(t).filter(([p]) => p.includes('/config/') || p.includes('/credentials/')),
       )
-    const after = keyed(tree(home))
-    expect(Object.keys(after).filter((p) => !(p in keyed(before.data)))).toEqual([])
+    expect(keyed(tree(home))).toEqual(keyed(before.data))
   }, 60_000)
 
   test('服务名不合规：用法错误，不生成配置；非本人 user_only；角色文件有问题 invalid_role', async () => {
