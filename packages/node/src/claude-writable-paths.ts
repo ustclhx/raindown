@@ -75,6 +75,6 @@ export async function checkWritableTool(
     ? { behavior: 'allow', path }
     : {
         behavior: 'deny',
-        message: '角色 writable_paths 不允许此次文件写入（NotebookEdit 始终禁用）',
+        message: '执行配置 writable_paths 不允许此次文件写入（NotebookEdit 始终禁用）',
       }
 }

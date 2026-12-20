@@ -161,11 +161,11 @@ async function checkTool(
   if (roles?.length === 0) {
     return {
       bin: null,
-      check: { id, ok: false, severity: 'info', message: `${name} 没有角色引用，跳过检查` },
+      check: { id, ok: false, severity: 'info', message: `${name} 没有执行配置引用，跳过检查` },
     }
   }
   const bin = find(name, env)
-  const suffix = roles ? `（角色：${roles.join('、')}）` : ''
+  const suffix = roles ? `（执行配置：${roles.join('、')}）` : ''
   if (!bin) {
     return {
       bin,
@@ -226,7 +226,7 @@ function nodeServicePathChecks(
     if (usedBy.length === 0) continue
     const bin = find(tool.name, { PATH: envPath })
     const id = `daemon.${NODE_DAEMON_LABEL}.path.${tool.name}`
-    const roleList = `角色：${usedBy.join('、')}`
+    const roleList = `执行配置：${usedBy.join('、')}`
     checks.push(
       bin
         ? { id, ok: true, message: `节点服务的 PATH 中有 ${tool.name}（${bin}）` }
@@ -277,7 +277,7 @@ async function checkExecutors(
     id,
     ok: available,
     severity: !available && usedBy.length > 0 ? 'error' : 'info',
-    message: `${message}（${usedBy.length ? `角色：${usedBy.join('、')}` : '没有角色引用'}）`,
+    message: `${message}（${usedBy.length ? `执行配置：${usedBy.join('、')}` : '没有执行配置引用'}）`,
     ...(!available && hint ? { hint } : {}),
   })
   if (orca.bin) {
@@ -686,7 +686,7 @@ export async function runDoctor(
         id: `roles.config.${error.file}.${error.field ?? ''}`,
         ok: false,
         message: `${error.file}${error.field ? `：${error.field}` : ''}：${error.message}`,
-        hint: '修正角色配置后重新运行 raindown doctor',
+        hint: '修正执行配置后重新运行 raindown doctor',
       })
     }
     for (const role of roles.data.roles) {
@@ -704,7 +704,7 @@ export async function runDoctor(
           id: `role.${role.name}.creatable_by`,
           ok: false,
           severity: 'info',
-          message: `config/roles/${role.name}.yaml：creatable_by 缺省或为空，仅 user 可创建该角色的任务`,
+          message: `config/roles/${role.name}.yaml：creatable_by 缺省或为空，仅 user 可创建该执行配置的任务`,
           hint: '需要允许本机 AI 身份创建时，加上 creatable_by（例如 ["*"] 或 ["reviewer"]）；见 docs/executors.md',
         })
       }
@@ -883,7 +883,7 @@ export async function isolationSwitchChecks(
       id: 'isolation.enforce',
       ok: true,
       message:
-        'config/node.yaml 的 isolation.enforce 已打开：施加层为 seatbelt 的角色以 sandbox-exec 启动，写入为白名单（是否生效以隔离自检为准）',
+        'config/node.yaml 的 isolation.enforce 已打开：施加层为 seatbelt 的执行配置以 sandbox-exec 启动，写入为白名单（是否生效以隔离自检为准）',
     },
     cacheDir.ok
       ? {
@@ -954,7 +954,7 @@ export async function isolationProbeChecks(
                       row.run.items.some(
                         (i) => i.item.startsWith('connect.orca_port') && i.actual === 'allow',
                       )
-                    ? '角色打开了 sandbox_workspace_write.network_access：native（Codex permissions profile）挡不住本机 TCP，Orca 端口可达，按未施加处理；关闭该角色的网络或改用 danger-full-access（外层 seatbelt）'
+                    ? '执行配置打开了 sandbox_workspace_write.network_access：native（Codex permissions profile）挡不住本机 TCP，Orca 端口可达，按未施加处理；关闭该执行配置的网络或改用 danger-full-access（外层 seatbelt）'
                     : row.run.applied_layer === 'native'
                       ? '已施加 native（Codex permissions profile）但探针不通过，隔离可能失效：检查失败项、Codex 版本与 docs/executors.md「native」'
                       : '已施加隔离但探针不通过，隔离可能失效：检查失败项、macOS 更新与 seatbelt 配置'
@@ -979,11 +979,11 @@ export function describeSupervisorConfig(c: SupervisorConfig): string {
   if (!c.enabled) return '未启用'
   const l = c.limits
   return [
-    '启用（需要 kind: supervisor 角色才会唤醒）',
+    '启用（需要 kind: supervisor 执行配置才会唤醒）',
     `自动合并 ${c.auto_merge ? '开' : '关'}`,
     `合并方式 ${c.merge_method}`,
     `无检查时${c.allow_no_checks ? '允许' : '不允许'}合并`,
-    `审查角色 ${c.reviewer_roles.join('、')}`,
+    `审查执行配置 ${c.reviewer_roles.join('、')}`,
     `代回复 ${c.delegate_replies ? `开（超时 ${c.reply_timeout_s}s）` : '关'}`,
     `observe：代答 ${c.observe.replies ? '开' : '关'}、代批 ${c.observe.approvals ? '开' : '关'}、自主工作 ${c.observe.autonomous ? '开' : '关'}`,
     `上限：每次唤醒 ${l.tasks_per_wake} 个任务，每天 ${l.wakes_per_day} 次唤醒（autonomous ${l.autonomous_wakes_per_day}、reply ${l.reply_wakes_per_day}），链深 ${l.chain_depth}，审查 ${l.review_rounds} 轮，未答提问 ${l.open_questions}`,
@@ -1020,7 +1020,7 @@ async function checkWorkspaces(home: string, roles?: Role[]): Promise<DoctorChec
         ok: false,
         severity: 'error' as const,
         message: `${issue.file}：${issue.field}：${issue.message}`,
-        hint: `审查角色参考 raindown init 生成的 pr-reviewer.yaml（kind: read、setting_sources: []、read_scope: cwd）；${claudeReadHint}`,
+        hint: `审查执行配置参考 raindown init 生成的 pr-reviewer.yaml（kind: read、setting_sources: []、read_scope: cwd）；${claudeReadHint}`,
       }))
     : []
   const checks: DoctorCheck[] = loaded.data.issues.map((issue) => ({
@@ -1155,7 +1155,7 @@ function checkRoleKinds(roles: Role[]): DoctorCheck[] {
       message: `${supervisor.error.message}；中枢不会唤醒 supervisor`,
       hint: writable
         ? `supervisor 只应有 Read、Grep、Glob 与 Raindown MCP，并设 read_scope: cwd（参考 raindown init 生成的 supervisor.yaml）；${claudeReadHint}`
-        : '只保留一个 kind: supervisor 角色',
+        : '只保留一个 kind: supervisor 执行配置',
     })
     if (!writable) return checks
   }

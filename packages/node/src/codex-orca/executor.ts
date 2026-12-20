@@ -309,7 +309,11 @@ export function buildCodexCommand(input: {
   if (!env.ok) return env
   const perms = codexOrcaPermissions.safeParse(input.role.permissions ?? {})
   if (!perms.success) {
-    return fail('usage', 'invalid_permissions', `角色 permissions 不合法：${perms.error.message}`)
+    return fail(
+      'usage',
+      'invalid_permissions',
+      `执行配置 permissions 不合法：${perms.error.message}`,
+    )
   }
   const p = perms.data
   const argv = [input.codexBin]
@@ -1673,7 +1677,8 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
         const roles = await loadRoles(options.home)
         if (!roles.ok) return finish(roles)
         const role = roles.data.roles.find((r) => r.name === contract.role)
-        if (!role) return failed('unknown_role', `节点上没有角色 ${contract.role}（config/roles/）`)
+        if (!role)
+          return failed('unknown_role', `节点上没有执行配置 ${contract.role}（config/roles/）`)
         const actorEnv = executorRoleEnv(role.name, ctx.env)
         if (!actorEnv.ok) return failed(actorEnv.error.code, actorEnv.error.message)
         const repoR = await resolveTaskRepo(options.home, contract)

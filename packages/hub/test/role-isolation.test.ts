@@ -599,7 +599,7 @@ describe('审查修复（第二轮）', () => {
     expect(task?.blocked?.reason).toBe('other')
     expect(task?.blocked?.no_delegate).toBe(true)
     expect(task?.blocked?.message).toContain(
-      `${ISOLATION_UNAVAILABLE}：无法确认角色 developer 的隔离要求（config/roles/ 中未定义或文件有错，运行 raindown doctor）`,
+      `${ISOLATION_UNAVAILABLE}：无法确认执行配置 developer 的隔离要求（config/roles/ 中未定义或文件有错，运行 raindown doctor）`,
     )
     expect(c.ledger.getTask(other)?.status).toBe('queued')
     expect(counts.forced).toBe(1)

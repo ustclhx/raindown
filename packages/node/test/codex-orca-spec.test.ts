@@ -83,7 +83,7 @@ describe('renderTaskSpec', () => {
     const text = renderTaskSpec(base)
     for (const s of [
       '## 目标',
-      '## 角色要求',
+      '## 执行配置要求',
       '## 上下文',
       '## 范围',
       '## 验收命令',

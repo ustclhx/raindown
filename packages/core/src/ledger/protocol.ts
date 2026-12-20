@@ -646,9 +646,9 @@ export const createDeliveryTaskRequest = z
     ...deliveryContractShape,
     owner: deliveryContractShape.owner.default('user'),
     deliverable: deliveryContractShape.deliverable.default(DEFAULT_DELIVERABLE_NAME),
-    assignee: principalId
-      .optional()
-      .meta({ description: '指给的角色标识：只有它能领；要能进这个项目' }),
+    assignee: principalId.optional().meta({
+      description: '指给的角色标识：指给它后其他角色不能领，你本人仍能领；要能进这个项目',
+    }),
   })
   .meta({ title: 'Raindown delivery task request', description: '建交付任务时提交的请求' })
 export type CreateDeliveryTaskRequest = z.input<typeof createDeliveryTaskRequest>
@@ -1651,7 +1651,7 @@ export const briefContextData = z
       .array(
         z.object({
           id: taskId,
-          role: z.string().nullable().meta({ description: '托管任务的角色；交付任务为 null' }),
+          role: z.string().nullable().meta({ description: '托管任务的执行配置；交付任务为 null' }),
           status: taskStatus,
           goal: z.string().meta({ description: '截断后的任务目标' }),
           blocked_reason: blockedReason.nullable(),

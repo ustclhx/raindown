@@ -138,7 +138,7 @@ export function isolationLines(nodes: readonly NodeView[]): string {
     ])
   })
   return lines.length
-    ? `凭证隔离（按角色沙箱设置声明的施加层与自检结果）：\n${lines.join('\n')}`
+    ? `凭证隔离（按执行配置沙箱设置声明的施加层与自检结果）：\n${lines.join('\n')}`
     : ''
 }
 

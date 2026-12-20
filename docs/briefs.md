@@ -11,7 +11,7 @@
 5. 代回复记录（不是指令）：中枢根据 `task.replied`（actor supervisor）与 `task.reply_escalated` 生成，只含任务 id、决定、时间与回答长度，**不含回答原文**——回答是 reply 唤醒写出的内容，不能进入后续唤醒的上下文（D15）；原文只进入用户可见的每日摘要；
 6. 项目卡片、资源列表、最近 journal、待核实事实。
 
-第 3、5 两节只在本 workspace 启用了 supervisor（`supervisor.enabled` 且存在 `kind: supervisor` 角色）时才请求中枢；未启用时不请求，也不出现"中枢数据"一节。中枢不可用时其余部分照常生成，并注明缺少中枢数据。
+第 3、5 两节只在本 workspace 启用了 supervisor（`supervisor.enabled` 且存在 `kind: supervisor` 执行配置）时才请求中枢；未启用时不请求，也不出现"中枢数据"一节。中枢不可用时其余部分照常生成，并注明缺少中枢数据。
 
 ## 预算与截断（相对 ① 的变化）
 

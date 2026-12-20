@@ -198,7 +198,7 @@ describe('审查修复（第一轮）', () => {
     const t = await b.until(id, (t) => t.status === 'blocked')
     expect(t.blocked?.reason).toBe('other')
     expect(t.blocked?.message.startsWith(`${ISOLATION_UNAVAILABLE}：`)).toBe(true)
-    expect(t.blocked?.message).toContain('没有合法的角色 dev')
+    expect(t.blocked?.message).toContain('没有合法的执行配置 dev')
     expect(t.blocked?.no_delegate).toBe(true)
     expect(runs.count).toBe(0)
   })
@@ -210,7 +210,7 @@ describe('审查修复（第一轮）', () => {
       loadRole: async () => fail('failure', 'read_failed', '无法读取'),
     })
     const t = await b.until(id, (t) => t.status === 'blocked')
-    expect(t.blocked?.message).toContain('无法读取角色配置')
+    expect(t.blocked?.message).toContain('无法读取执行配置')
     expect(runs.count).toBe(0)
   })
 

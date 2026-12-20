@@ -100,7 +100,8 @@ export function assessIsolation(o: AssessIsolationInput): IsolationAssessment {
   const declared = caps.credential_isolation
   if (!declared)
     return { view, missing: [`执行器 ${o.executor} 未上报凭证隔离能力（旧节点，按 none 处理）`] }
-  if (o.setting === undefined) return { view, missing: ['无法确定角色的沙箱设置（按 none 处理）'] }
+  if (o.setting === undefined)
+    return { view, missing: ['无法确定执行配置的沙箱设置（按 none 处理）'] }
   const missing: string[] = []
   if (!declared.enforced) {
     missing.push(
@@ -115,7 +116,7 @@ export function assessIsolation(o: AssessIsolationInput): IsolationAssessment {
   if (declared.enforced && view.layer !== 'none') {
     if (!run || !o.probe)
       missing.push(
-        `${o.executor} × ${o.setting}${o.network ? '（联网角色）' : ''} 没有隔离自检结果（未探测）`,
+        `${o.executor} × ${o.setting}${o.network ? '（联网执行配置）' : ''} 没有隔离自检结果（未探测）`,
       )
     else {
       const ranAt = Date.parse(o.probe.ran_at)
@@ -140,7 +141,7 @@ export function isolationUnavailableMessage(
   details: readonly string[],
 ): string {
   return [
-    `${ISOLATION_UNAVAILABLE}：角色 ${target.role} 要求隔离（isolation: required），${executor} × ${target.setting ?? '未知沙箱设置'} 没有可用的已隔离节点，未启动 harness`,
+    `${ISOLATION_UNAVAILABLE}：执行配置 ${target.role} 要求隔离（isolation: required），${executor} × ${target.setting ?? '未知沙箱设置'} 没有可用的已隔离节点，未启动 harness`,
     ...details.map((d) => `- ${d}`),
     '恢复隔离（开关、平台、自检通过并重新注册）后重试任务（task_retry）',
   ].join('\n')

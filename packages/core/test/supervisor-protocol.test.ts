@@ -406,7 +406,7 @@ describe('workspace 的 supervisor 配置（1.2）', () => {
     const find = (id: string) => report.checks.find((c) => c.id === id)
     expect(find('workspace.on.supervisor')).toMatchObject({ ok: true, severity: 'info' })
     expect(find('workspace.on.supervisor')?.message).toContain('自动合并 关')
-    expect(find('workspace.on.supervisor')?.message).toContain('审查角色 pr-reviewer')
+    expect(find('workspace.on.supervisor')?.message).toContain('审查执行配置 pr-reviewer')
     expect(find('workspace.off.supervisor')?.message).toBe('ws/off supervisor：未启用')
     expect(
       find('workspaces.config.config/workspaces/bad.yaml.supervisor.limits.chain_depth'),

@@ -108,7 +108,7 @@
                 "role": {
                   "type": "string",
                   "minLength": 1,
-                  "description": "角色，例如 developer、reviewer、triage"
+                  "description": "执行配置，例如 developer、reviewer、triage"
                 },
                 "executor": {
                   "type": "string",
@@ -181,7 +181,7 @@
                   "maximum": 9007199254740991
                 },
                 "no_progress_minutes": {
-                  "description": "无进展阈值（分钟）：执行器这么久没有任何新活动即上报 blocked(no_progress)；缺省取角色设置，再缺省为 15",
+                  "description": "无进展阈值（分钟）：执行器这么久没有任何新活动即上报 blocked(no_progress)；缺省取执行配置设置，再缺省为 15",
                   "type": "number",
                   "exclusiveMinimum": 0,
                   "maximum": 10080
@@ -1065,7 +1065,7 @@
                                 }
                               },
                               "data": {
-                                "description": "中枢附上的结构化上下文，例如代回复时的 block_seq、请求的命令、终端末尾、diff_stat、目标与角色",
+                                "description": "中枢附上的结构化上下文，例如代回复时的 block_seq、请求的命令、终端末尾、diff_stat、目标与执行配置",
                                 "type": "object",
                                 "propertyNames": {
                                   "type": "string"
@@ -1388,7 +1388,7 @@
                   "maxLength": 230
                 },
                 "assignee": {
-                  "description": "指给的角色标识；只有它能领",
+                  "description": "指给的角色标识；指给它后其他角色不能领，你本人仍能领",
                   "type": "string",
                   "pattern": "^[a-z][a-z0-9-]{1,23}$"
                 },

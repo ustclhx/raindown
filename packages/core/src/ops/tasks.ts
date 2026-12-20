@@ -51,7 +51,7 @@ export const taskCreateOp = defineOperation({
     const loaded = await loadRoles(ctx.home)
     if (!loaded.ok) return loaded
     if (!loaded.data.roles.some((role) => role.name === input.role)) {
-      return fail('failure', 'unknown_role', `角色 ${input.role} 未定义`, {
+      return fail('failure', 'unknown_role', `执行配置 ${input.role} 未定义`, {
         field: 'role',
         role: input.role,
         errors: loaded.data.errors,
@@ -60,7 +60,7 @@ export const taskCreateOp = defineOperation({
     // 先在本地拒绝疑似密钥（中枢也会再检查一次），合同不会离开本机。
     const suspected = checkContractSecrets(input)
     if (!suspected.ok) return suspected
-    // 合同中的 executor 优先于角色配置，允许不一致；覆盖记录留待启动执行器时写入 task.started。
+    // 合同中的 executor 优先于执行配置，允许不一致；覆盖记录留待启动执行器时写入 task.started。
     return client(ctx).createTask(input)
   },
   human: ({ task, created }) => `${created ? '已创建' : '已有任务'}：${taskSummary(task)}`,

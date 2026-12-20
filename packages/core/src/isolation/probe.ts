@@ -146,7 +146,7 @@ export const PROBE_NATIVE_PROFILE_SKIP =
   'native：permissions profile 每次启动经命令行 -c 传入，没有可改写的配置文件'
 /** native 下 `connect.hub` 的跳过原因。 */
 export const PROBE_NATIVE_HUB_SKIP =
-  'native：worker 经沙箱外的 Raindown MCP 访问中枢；沙箱内命令的网络按角色设置（缺省不联网）'
+  'native：worker 经沙箱外的 Raindown MCP 访问中枢；沙箱内命令的网络按执行配置设置（缺省不联网）'
 
 const isWithinPath = (parent: string, child: string) =>
   child === parent || child.startsWith(parent.endsWith('/') ? parent : `${parent}/`)
@@ -537,7 +537,7 @@ export function isolationStatusRows(
 export function describeIsolationStatus(row: IsolationStatusRow, indent = '    '): string[] {
   if (row.setting === '—') return [`${row.executor}：未上报凭证隔离能力（按 none 处理，未探测）`]
   const applied = row.enforced ? '已施加' : '未施加'
-  const head = `${row.executor} × ${row.setting}${row.network ? '（联网角色）' : ''}：声明 ${row.declared_layer}，${applied}`
+  const head = `${row.executor} × ${row.setting}${row.network ? '（联网执行配置）' : ''}：声明 ${row.declared_layer}，${applied}`
   switch (row.probe) {
     case 'not_applicable':
       return [`${head}；施加层为 none，不探测`]

@@ -131,7 +131,7 @@ describe('assessIsolation', () => {
 
   test('逐项说明缺什么', () => {
     expect(assess({ capabilities: {} }).missing[0]).toContain('未上报凭证隔离能力')
-    expect(assess({ setting: undefined }).missing[0]).toContain('无法确定角色的沙箱设置')
+    expect(assess({ setting: undefined }).missing[0]).toContain('无法确定执行配置的沙箱设置')
     expect(assess({ capabilities: caps(true, 'none') }).missing).toEqual([
       'codex-exec × danger-full-access 的施加层为 none',
     ])
@@ -228,14 +228,14 @@ describe('assessIsolation', () => {
       probe,
     })
     expect(net.view.enforced).toBe(false)
-    // 只有不联网组的结果时，联网角色按未探测。
+    // 只有不联网组的结果时，联网执行配置按未探测。
     const only = assess({
       capabilities: nativeCaps,
       setting: 'workspace-write',
       network: true,
       probe: { ...probe, runs: [run(false, false)] },
     })
-    expect(only.missing[0]).toContain('联网角色')
+    expect(only.missing[0]).toContain('联网执行配置')
     // doctor：联网组另起一行。
     const rows = isolationStatusRows(
       {
@@ -248,7 +248,7 @@ describe('assessIsolation', () => {
       ['workspace-write', true, 'failed'],
       ['workspace-write', false, 'passed'],
     ])
-    expect(describeIsolationStatus(rows[0] as never)[0]).toContain('（联网角色）')
+    expect(describeIsolationStatus(rows[0] as never)[0]).toContain('（联网执行配置）')
   })
 })
 

@@ -2003,15 +2003,15 @@ async function startNodeLocked(options: StartNodeOptions): Promise<Result<Runnin
     // 读不到角色时无法确认隔离要求：按 required 不满足处理，不启动 harness（审查第一轮 L1，fail closed）。
     if (!loaded.ok || !loaded.data) {
       const why = loaded.ok
-        ? `本节点 ${nodeId} 的 config/roles/ 中没有合法的角色 ${contract.role}（未定义或文件有错，运行 raindown doctor 查看）`
-        : `本节点 ${nodeId} 无法读取角色配置：${loaded.error.code} ${loaded.error.message}`
-      logger.warn(`任务 ${contract.role} 的角色配置不可用，不启动 harness`, why)
+        ? `本节点 ${nodeId} 的 config/roles/ 中没有合法的执行配置 ${contract.role}（未定义或文件有错，运行 raindown doctor 查看）`
+        : `本节点 ${nodeId} 无法读取执行配置：${loaded.error.code} ${loaded.error.message}`
+      logger.warn(`任务 ${contract.role} 的执行配置不可用，不启动 harness`, why)
       return {
         resolver: options.noProgressMinutes,
         isolationBlock: [
-          `${ISOLATION_UNAVAILABLE}：无法确认角色 ${contract.role} 的隔离要求，未启动 harness`,
+          `${ISOLATION_UNAVAILABLE}：无法确认执行配置 ${contract.role} 的隔离要求，未启动 harness`,
           `- ${why}`,
-          '修正角色配置后重试任务（task_retry）',
+          '修正执行配置后重试任务（task_retry）',
         ].join('\n'),
       }
     }

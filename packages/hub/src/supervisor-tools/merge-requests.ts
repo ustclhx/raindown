@@ -221,7 +221,8 @@ async function devTaskProblem(
   if (t.contract.inputs?.review !== undefined) return '是审查任务'
   if (t.contract.inputs?.merge !== undefined) return '是合并任务'
   const found = await deps.roles(t.contract.role)
-  if (!found.ok || !found.data) return `角色 ${t.contract.role} 未定义或加载失败，无法确认有效类别`
+  if (!found.ok || !found.data)
+    return `执行配置 ${t.contract.role} 未定义或加载失败，无法确认有效类别`
   const kind = taskKind(found.data, t.contract, { actor: t.created_by })
   if (kind !== 'write') return `有效类别为 ${kind}，不是 write`
   if (!t.branch) return '没有上报任务分支（task.branch_reported），无法核对 PR 的 head 分支'
@@ -398,7 +399,7 @@ export async function checkMergeEligibility(
 /** 唯一的合并类角色（有效类别 merge、执行器 pr-merge）。 */
 async function mergeRole(deps: SupervisorToolsDeps): Promise<Result<RoleForKind>> {
   const listed = await (deps.mergeRoles ?? mergeRolesFromHome(deps.home))()
-  if (!listed.ok) return notEligible([`无法读取角色配置：${listed.error.message}`])
+  if (!listed.ok) return notEligible([`无法读取执行配置：${listed.error.message}`])
   const merges = listed.data.filter(
     (r) =>
       r.executor !== undefined &&
@@ -411,14 +412,14 @@ async function mergeRole(deps: SupervisorToolsDeps): Promise<Result<RoleForKind>
   if (merges.length !== 1) {
     return notEligible([
       merges.length === 0
-        ? '没有有效类别为 merge 的角色（运行 raindown init 补齐 merger 模板）'
-        : `有多个有效类别为 merge 的角色（${merges.map((r) => r.name).join('、')}），无法确定`,
+        ? '没有有效类别为 merge 的执行配置（运行 raindown init 补齐 merger 模板）'
+        : `有多个有效类别为 merge 的执行配置（${merges.map((r) => r.name).join('、')}），无法确定`,
     ])
   }
   const role = merges[0] as RoleForKind
   if (role.executor !== MERGE_EXECUTOR) {
     return notEligible([
-      `合并类角色 ${role.name} 的执行器为 ${role.executor}，不是 ${MERGE_EXECUTOR}`,
+      `合并类执行配置 ${role.name} 的执行器为 ${role.executor}，不是 ${MERGE_EXECUTOR}`,
     ])
   }
   return ok(role)

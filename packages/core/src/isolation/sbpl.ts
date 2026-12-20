@@ -181,7 +181,7 @@ export function renderSeatbeltProfile(spec: IsolationSpec): Result<string> {
           (p) => `(require-all (subpath ${sbplString(p)}) (require-not (vnode-type REGULAR-FILE)))`,
         ),
       ),
-      ';; 1b. 本任务独立 clone 的 .git（写类角色）；config、hooks、alternates 等在下面再次拒绝。登记仓库的 .git 整体只读',
+      ';; 1b. 本任务独立 clone 的 .git（写类执行配置）；config、hooks、alternates 等在下面再次拒绝。登记仓库的 .git 整体只读',
       ...rule('allow', 'file-write*', subpaths(spec.allow_write_git)),
       '',
       ';; 2. 受保护资源：读写拒绝（以目录为单位，新增文件自动覆盖）；写在白名单之后，白名单不能重新放开',
