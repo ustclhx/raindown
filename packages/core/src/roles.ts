@@ -4,7 +4,7 @@ import { parse } from 'yaml'
 import { z } from 'zod'
 import { raindownPaths } from './home.ts'
 import { executorType } from './ledger/common.ts'
-import { isDeclarableActor } from './ledger/protocol.ts'
+import { isDeclarableActor, isRoleActorName } from './ledger/protocol.ts'
 import type { ManagedContract } from './ledger/task.ts'
 import { fail, ok, type Result } from './result.ts'
 import { formatZodIssues, type ValidationIssue } from './validation-issue.ts'
@@ -116,8 +116,16 @@ export const roleSchema = z
     name: z
       .string()
       .min(1)
-      .refine((name) => name !== USER_ACTOR && isValidActor(name) && isDeclarableActor(name), {
-        message: '角色名必须是合法且可声明的 AI 身份，不能使用 user、保留身份或 node: 前缀',
+      .superRefine((name, ctx) => {
+        // role: 是能领任务的角色的保留前缀（add-role-claims D1、D4）：有意收紧，给专门的改名提示。
+        if (isRoleActorName(name)) {
+          ctx.addIssue({ code: 'custom', message: '执行配置名不能以 role: 开头，请改名' })
+        } else if (!(name !== USER_ACTOR && isValidActor(name) && isDeclarableActor(name))) {
+          ctx.addIssue({
+            code: 'custom',
+            message: '角色名必须是合法且可声明的 AI 身份，不能使用 user、保留身份或 node: 前缀',
+          })
+        }
       })
       .meta({ description: '可声明的 AI 角色名，与 YAML 文件名（不含扩展名）一致' }),
     executor: executorType,

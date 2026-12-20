@@ -1,0 +1,137 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/roles-remove.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,23}$",
+          "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+        },
+        "revoked": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^tok_[0-9a-f]{12}$",
+            "description": "绑定 token 的 id（不是 token 本身）"
+          },
+          "description": "这次从有效变为撤销的凭据"
+        },
+        "files_not_removed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "没能删掉的凭据文件（含上一次删除没清完的）；登记表里已撤销，需要使用者手动删除这些文件"
+        },
+        "affected": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "group": {
+                "type": "string",
+                "enum": [
+                  "running",
+                  "blocked",
+                  "verifying",
+                  "expired",
+                  "assigned"
+                ],
+                "description": "running 进行中；blocked 等回答或其他卡住；verifying 等验收；expired 已到期等你安排；assigned 指给它的待领"
+              },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "takeover",
+                    "reassign",
+                    "change_assignee"
+                  ]
+                }
+              },
+              "tasks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                      "description": "任务 id，由中枢在创建时分配"
+                    },
+                    "goal": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "queued",
+                        "running",
+                        "verifying",
+                        "done",
+                        "failed",
+                        "blocked",
+                        "cancelled"
+                      ],
+                      "description": "任务状态"
+                    },
+                    "due_at": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "goal",
+                    "status",
+                    "due_at"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "group",
+              "actions",
+              "tasks"
+            ],
+            "additionalProperties": false
+          },
+          "title": "受影响的任务",
+          "description": "按组列出，空组不出现"
+        }
+      },
+      "required": [
+        "id",
+        "revoked",
+        "files_not_removed",
+        "affected"
+      ],
+      "additionalProperties": false,
+      "title": "POST /v1/roles/:id/remove"
+    }
+  },
+  "required": [
+    "ok",
+    "data"
+  ],
+  "additionalProperties": false
+}

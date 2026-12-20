@@ -929,7 +929,7 @@ describe('HubClient 协议边界', () => {
           })
           return ledger
         },
-        routes: () => [{ path: '/', app: routes }],
+        routes: () => ({ mount: [{ path: '/', app: routes }] }),
       }),
     )
     await writeFile(raindownPaths(home).hubConfig, `port: ${hub.port}\n`)

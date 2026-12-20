@@ -9,13 +9,33 @@
 | user token | `state/hub.token`（0600，首次启动生成） | `user`；可用 `X-Raindown-Actor` 降级为 AI 身份 |
 | 绑定 token | `raindown hub token issue <actor>` 签发，`fht_` 前缀 | 固定为签发时绑定的 actor |
 | 唤醒绑定 token | 中枢在节点领到 supervisor 唤醒任务时签发，`fwk_` 前缀（见下文"唤醒绑定 token"） | 固定为 `supervisor`，绑定该次唤醒 |
+| 角色凭据 | 为角色（能领任务的身份，`config/principals/<标识>.yaml`）签发，`fhr_` 前缀 | 固定为 `role:<标识>` |
 
-绑定 token 的记录保存在 `state/hub-tokens.json`（0600），每条只有：
+绑定 token 与角色凭据的记录保存在登记表 `state/hub-tokens.json`（0600），每条只有：
 `id`（`tok_` + 12 位十六进制）、`actor`、`sha256`（token 的摘要）、`issued_at`、`note`（可选）、
-`last_used_at`、`revoked_at`、`remote`（可选）。token 明文只在签发时输出一次，中枢不保存。
+`last_used_at`、`revoked_at`、`remote`（可选），角色凭据另有 `role`（角色标识、签发时的类别、代交标记）。
+登记表只存编号、身份、类别、代交标记、时间与摘要，不存明文；普通 token 的明文只在签发时输出一次，
+角色凭据的明文另存在数据目录 `state/credentials/<编号>.token`（文件 0600、目录 0700）里，供本机工具配置引用。
 
-- 文件损坏时中枢拒绝启动（`invalid_hub_tokens`），不会静默清空记录。
-- 撤销先在内存中生效（立即拒绝），再写盘；签发只有写盘成功才生效，失败时只撤下这一条。
+- 文件损坏时中枢拒绝启动（`invalid_hub_tokens`），不会静默清空记录。下面几种记录也按损坏处理：
+  角色凭据的身份与所属角色不一致、代交标记与类别不一致、带了 `remote`；**没有角色字段、身份却是 `role:…`
+  的普通记录**（以前能签发，现在不允许）。遇到这种情况，从 `state/hub-tokens.json` 里删掉这几条记录
+  （或移走整个文件，之后重新签发需要的 token）再启动中枢。
+- 写登记表、角色文件与凭据文件的操作在同一条写入队列里依次执行，定时刷新最近使用时间也走这条队列。
+- 签发只有写盘成功才生效（才能用来认证）；写盘失败时这一条不存在。
+- 撤销（`raindown hub token revoke`、`raindown role credential revoke`、删除角色都走同一个撤销过程）：
+  先在内存中生效（带旧值请求立即 401），再写登记表，最后删掉角色凭据的凭据文件。写登记表失败时返回失败：
+  "已在本次运行中失效，但没能写进登记表，中枢重启后可能恢复，请重试撤销"。之后的定时刷新或中枢停止时的落盘
+  可能把撤销写进去，但这些写入同样可能失败，所以只能说"可能"：写入一直失败到中枢停止，重启后这份凭据又有效，
+  需要重新撤销。凭据文件删不掉时撤销照样成功，并写明文件路径，请手动删除（本机会话还能读到旧值，但直接请求
+  中枢一律 401）。撤掉的是某个角色最后一份有效凭据时，两个撤销命令都列出它手里还要你处理的任务。
+- 删除角色：先撤销它的全部凭据并写登记表（写不进就停下，角色文件保留，可重试）；上一次删除没清完的凭据文件
+  这次一并清理。没能删掉的凭据文件逐个列出，请手动删除。
+- 角色文件写在 `config/` 仓库里并提交，只提交这一个文件，其他文件的暂存内容不受影响。这个角色文件有已暂存的
+  改动时，新建、修改、删除都停下（409 `role_file_staged`），请先提交或取消暂存；仓库检查不了时报
+  `config_check_failed`，不改任何文件。保存的内容与已提交的一样时不增加提交。
+- 中枢启动时只删凭据目录里名字符合 `<编号>.token`、`.<编号>.tmp`、且登记表里没有对应有效记录的文件，
+  不碰目录里的其他内容。
 - 最近使用时间在内存中更新，最多每 30 秒、以及中枢停止时落盘。
 
 ### 能签发什么
@@ -58,12 +78,28 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | 绑定 token | 与绑定身份不一致（包括 `user`） | 403 `actor_mismatch` |
 | 绑定 token（remote） | 不带或一致 | 403 `remote_not_allowed` |
 | 绑定 token（`node:<id>`） | 不带或一致 | `node:<id>`，限节点权限范围 |
-| 绑定 token（身份为 `supervisor` 或 `role:*`） | 任意 | 403 `reserved_actor` |
+| 绑定 token（身份为 `supervisor`） | 任意 | 403 `reserved_actor` |
+| 角色凭据 | 与 `role:<标识>` 不一致（包括 `user`） | 403 `actor_mismatch` |
+| 角色凭据 | 不带或一致，但角色文件不在、不合法或类别与签发时不同 | 403 `role_unavailable` |
+| 角色凭据 | 带 `X-Raindown-Expect-Role` 且不是这个角色 | 403 `role_mismatch` |
+| 角色凭据 | 本次请求命中的接口不是唯一一个、或没有声明为按范围放行 | 403 `forbidden`（在读请求体之前） |
+| 角色凭据 | 其余 | `role:<标识>` |
+| 其他 token（user、绑定、唤醒、派工） | 带了 `X-Raindown-Expect-Role` | 403 `role_mismatch` |
 | 唤醒绑定 token（有效） | 不带或 `supervisor` | `supervisor`，绑定该次唤醒 |
 | 唤醒绑定 token（有效） | 其他（包括 `user`） | 403 `actor_mismatch` |
 | 唤醒绑定 token（租约或任务已结束、中枢已重启） | 任意 | 401 `unauthorized` |
 
 摘要比较为常数时间：user token 与每一条绑定记录都比较，不提前退出。
+
+身份为 `role:*` 的普通绑定记录在加载登记表时就拒绝启动（见上文），不会走到鉴权。
+
+**角色凭据默认拒绝**（add-role-claims D4）：每个中枢接口在 `ENDPOINTS` 里声明 `role: 'deny' | 'scoped'`。
+角色凭据的请求到达时，中枢取本次请求实际命中的全部路由，去掉中间件，按方法和原始路由模板去重；只有恰好
+剩下一个模板、它登记在 `ENDPOINTS` 里且为 `scoped` 时才放行，与路由的注册顺序无关。按范围放行的只有：
+会话绑定、任务列表、任务详情、领取、上报、建交付任务、知识检索、知识读取。每次认证都现读角色文件，
+改了文件下一次调用就生效。按角色的项目范围过滤任务和知识接通之前，除会话绑定以外的按范围放行接口（名单由
+`ENDPOINTS` 算出，以后新加的也包括在内）对角色凭据不分请求方法一律返回 403 `forbidden`，角色凭据读不到任何
+任务或知识。
 
 ## 身份 × 接口
 
@@ -88,6 +124,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `POST /v1/tasks/:id/reply` | ✓ | 403 `user_only` | 403 `scope_denied` | 403 |
 | `POST /v1/hub/rebuild` | ✓ | 403 `user_only` | 403 `scope_denied` | 403 |
 | `/v1/hub/tokens`（签发、列出、撤销） | ✓ | 403 `user_only` | 403 `scope_denied` | 403 |
+| `/v1/roles`、`/v1/roles/:id`、`/v1/roles/:id/remove`、`/v1/role-credentials/:id/revoke`（角色管理） | ✓ | 403 `user_only` | 403 `scope_denied` | 403 |
 | `POST /v1/ui/login-code`（`raindown ui` 申请 Web 登录码） | ✓ | 403 `user_only` | 403 `scope_denied` | 403 |
 | `POST /v1/kb/search`、`/v1/kb/get`、`/v1/kb/query`（任务绑定的 `kb_search`、`kb_get`、`kb_query`） | 403 `scope_denied` | 403 `scope_denied`（唤醒绑定 token 同样 403 `scope_denied`） | 403 `scope_denied` | 403 |
 

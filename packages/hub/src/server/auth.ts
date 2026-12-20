@@ -2,20 +2,22 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import {
   ACTOR_RE,
   ENDPOINTS,
+  type EndpointDef,
   type EndpointName,
   HEADERS,
   isHttpDeclarableActor,
   isHubIssuedActor,
   isNodeActor,
-  isRoleActorName,
   matchPath,
   type PathMatch,
   type Principal,
+  type Result,
   type RoleCredential,
   routeKey,
   USER_ACTOR,
 } from '@raindown/core'
 import type { Context, MiddlewareHandler } from 'hono'
+import { matchedRoutes } from 'hono/route'
 import { COMPOSED_HANDLER } from 'hono/utils/constants'
 import { errorResponse } from '../app.ts'
 import type { TaskCaller, TaskTokenAuthority } from './lease-tokens.ts'
@@ -96,6 +98,40 @@ export function staticRouteKeys(routes: readonly MountedRoute[]): string[] {
   return [...keys]
 }
 
+/** 接口按"方法 原始模板"索引（请求到达时的角色鉴权用，不统一参数名）。 */
+export type EndpointIndex = ReadonlyMap<string, { name: string; role: EndpointDef['role'] }>
+
+export function endpointIndex(
+  endpoints: Readonly<Record<string, Pick<EndpointDef, 'method' | 'path' | 'role'>>>,
+): EndpointIndex {
+  return new Map(
+    Object.entries(endpoints).map(([name, def]) => [
+      `${def.method} ${def.path}`,
+      { name, role: def.role },
+    ]),
+  )
+}
+const ENDPOINT_INDEX = endpointIndex(ENDPOINTS)
+
+/**
+ * 角色凭据在请求到达时、读请求体之前的放行判定（add-role-claims D4）：取本次请求实际匹配到的全部路由，
+ * 按处理器身份去掉中间件，再按**原始方法和原始模板**去重；只有恰好剩下一个模板、它登记在 `ENDPOINTS` 里
+ * 且为 `scoped` 时返回接口名，否则（没有候选、未登记、多个不同模板同时命中）返回 null。
+ * 只看模板集合，与注册顺序无关；同一模板分层注册的处理器只算一次。`index` 只在测试里换成别的接口表。
+ */
+export function roleRouteDecision(
+  c: Context,
+  index: EndpointIndex = ENDPOINT_INDEX,
+): string | null {
+  const templates = new Set<string>()
+  for (const route of matchedRoutes(c)) {
+    if (!isMiddleware(route.handler)) templates.add(`${route.method} ${route.path}`)
+  }
+  if (templates.size !== 1) return null
+  const hit = index.get([...templates][0] as string)
+  return hit?.role === 'scoped' ? hit.name : null
+}
+
 const digest = (value: string) => createHash('sha256').update(value).digest()
 
 export interface HubAuthOptions {
@@ -108,6 +144,11 @@ export interface HubAuthOptions {
   taskTokens?: Pick<TaskTokenAuthority, 'authenticate'>
   /** 某任务未过期的活动租约所属节点 id；用于任务详情与策略检查的 scope 校验。 */
   leaseHolders?: (taskId: string) => readonly string[]
+  /**
+   * 现读一个角色的文件（add-role-claims D2：每次用角色凭据认证都读，不缓存）。
+   * 不提供时角色凭据一律 403 `role_unavailable`。
+   */
+  principals?: (id: string) => Promise<Result<Principal>>
 }
 
 /** node:* 身份可以访问的接口；任务详情与策略检查还要校验任务级 scope。 */
@@ -207,13 +248,19 @@ async function checkNodeScope(
  * | 绑定 token（node:<id>） | 缺省或一致                       | node:<id>，限节点协议    |
  * | 唤醒绑定 token          | 缺省或 supervisor                | supervisor（绑定该唤醒）  |
  * | 唤醒绑定 token          | 其他                             | 403 actor_mismatch      |
+ * | 角色凭据               | 与 role:<标识> 不一致（含 user）  | 403 actor_mismatch      |
+ * | 角色凭据               | 缺省或一致，但角色文件不在、不合法或类别不符 | 403 role_unavailable |
+ * | 角色凭据               | 预期角色头不是这个角色            | 403 role_mismatch       |
+ * | 角色凭据               | 命中的接口不是唯一一个 scoped 接口 | 403 forbidden           |
+ * | 角色凭据               | 其余                             | role:<标识>（AuthInfo role） |
+ * | 非角色凭据             | 带了预期角色头                    | 403 role_mismatch       |
  *
  * `supervisor` 只能由唤醒绑定 token 认定（D6）：user token 声明它（不分大小写）返回 403 `reserved_actor`，
  * 绑定 token 的身份是它时同样拒绝。
  * 摘要用常数时间比较；错误响应不包含凭证或账本信息。健康检查不鉴权，身份记为 `unknown`。
  */
 export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
-  const { token, tokens, wakeTokens, taskTokens, leaseHolders } = options
+  const { token, tokens, wakeTokens, taskTokens, leaseHolders, principals } = options
   const expected = digest(token ?? '')
   return async (c, next) => {
     if (c.req.method === ENDPOINTS.health.method && c.req.path === ENDPOINTS.health.path) {
@@ -242,6 +289,48 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
     if (declared !== '' && !ACTOR_RE.test(declared)) {
       return errorResponse(c, 'invalid_arguments', '操作者标识格式不合法')
     }
+    const expectRole = c.req.header(HEADERS.expectRole)
+    // 角色凭据（add-role-claims D4）：身份头 → 现读角色文件 → 预期角色头 → 实际路由，都在读请求体之前。
+    // 要在普通绑定的保留名判断之前认出来。
+    if (!isUser && bound?.role) {
+      const role = bound.role
+      if (declared !== '' && declared !== bound.actor) {
+        return errorResponse(
+          c,
+          'actor_mismatch',
+          `这份角色凭据的身份是 ${bound.actor}，不能声明为 ${declared}`,
+        )
+      }
+      const loaded = principals ? await principals(role.id) : null
+      if (!loaded?.ok || loaded.data.kind !== role.kind) {
+        return errorResponse(
+          c,
+          'role_unavailable',
+          '这个角色已被删除或配置有误，请使用者在角色页检查',
+        )
+      }
+      if (expectRole !== undefined && expectRole !== role.id) {
+        return errorResponse(
+          c,
+          'role_mismatch',
+          '这份凭据不属于这个会话的角色，请换回这个角色自己的凭据文件',
+        )
+      }
+      if (roleRouteDecision(c) === null) {
+        return errorResponse(c, 'forbidden', '角色凭据不能调用这个接口')
+      }
+      c.set('actor', bound.actor)
+      c.set('auth', {
+        kind: 'role',
+        principal: loaded.data,
+        credential: { id: bound.id, kind: role.kind, delegate: role.delegate },
+      })
+      await next()
+      return
+    }
+    if (expectRole !== undefined) {
+      return errorResponse(c, 'role_mismatch', '只有角色凭据能带预期角色；这份凭据不是角色凭据')
+    }
     let actor: string
     if (isUser) {
       if (declared !== '' && !isHttpDeclarableActor(declared)) {
@@ -255,7 +344,8 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
       c.set('auth', { kind: 'user' })
     } else if (bound) {
       // supervisor 只能由唤醒绑定 token 认定；即使旧文件中有这样的记录也不接受。
-      if (isHubIssuedActor(bound.actor) || isRoleActorName(bound.actor)) {
+      // 身份为 role:* 的普通记录在加载登记表时就按文件损坏拒绝启动（D3），走不到这里。
+      if (isHubIssuedActor(bound.actor)) {
         return errorResponse(c, 'reserved_actor', `绑定 token 不能代表 ${bound.actor}`)
       }
       if (declared !== '' && declared !== bound.actor) {

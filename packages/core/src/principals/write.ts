@@ -1,0 +1,352 @@
+import { randomUUID } from 'node:crypto'
+import { mkdir, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { stringify } from 'yaml'
+import { parseYaml, readRegularFile } from '../deliverables/load.ts'
+import { git, gitCommit, raindownAuthor } from '../git.ts'
+import { raindownPaths } from '../home.ts'
+import { fail, ok, type Result } from '../result.ts'
+import { withWriteLock } from '../write/lock.ts'
+import {
+  checkPrincipalFile,
+  inspectPrincipalsDir,
+  PRINCIPAL_FILE_MAX_BYTES,
+  PRINCIPALS_SUBDIR,
+  type PrincipalProblem,
+  principalFilePath,
+  principalIdProblems,
+  principalOf,
+  workspaceRefs,
+} from './load.ts'
+import { type Principal, type PrincipalKind, principalFile } from './types.ts'
+
+/**
+ * 角色文件的写入（add-role-claims D2）：只经中枢的角色管理（网页角色页与 `raindown role add|edit|remove`）。
+ *
+ * - 新建排他写入；改写先写临时文件再改名；写完在 `config/` 仓库提交（与 `raindown init` 相同的提交方式，
+ *   提交失败时恢复原文件）；
+ * - 校验项目都存在（`unknown_workspace`）；
+ * - 类别只在与已有依据冲突时不能改（`role_kind_immutable`）。依据由调用方给出：登记表里这个标识的签发记录
+ *   （含已撤销的）与账本里用角色凭据写入的事实；不读今天的角色文件推断历史。
+ *
+ * 中枢内角色文件与凭据的写入在调用方的同一条写入队列里串行执行，这里不另加锁；
+ * 提交 `config/` 仓库沿用与其他配置写入相同的写锁。
+ *
+ * 不动使用者在 config 仓库里自己的改动：写入前这个角色文件有已暂存的改动就停下（`role_file_staged`），
+ * 提交只带这一个路径，其他文件的暂存内容保留；仓库检查不了时报 `config_check_failed`，不当成"没提交过"。
+ */
+
+/** 新建或修改角色时可填的内容（标识另给）。 */
+export interface PrincipalInput {
+  name?: string | undefined
+  kind?: string | undefined
+  workspaces?: string[] | undefined
+  can?: string[] | undefined
+  claim_minutes?: number | undefined
+}
+
+/** 这个标识已有依据固定下来的类别；没有依据时为 null。 */
+export type KindEvidence = (id: string) => PrincipalKind | null
+
+const HEADER = '# 角色：能领任务的身份。改这个文件立即生效。\n'
+
+const invalid = (id: string, problems: PrincipalProblem[]): Result<never> =>
+  fail(
+    'failure',
+    'invalid_role',
+    `角色 ${id} 写得不对：${problems.map((p) => (p.path ? `${p.path}：${p.message}` : p.message)).join('；')}`,
+    { problems },
+  )
+
+const kindImmutable = (id: string, fixed: PrincipalKind): Result<never> =>
+  fail(
+    'failure',
+    'role_kind_immutable',
+    `角色 ${id} 已经按"${fixed === 'human' ? '人带着的 agent' : '自动化'}"签发过凭据或用凭据写过记录，类别不能再改`,
+    { kind: fixed },
+  )
+
+const repoPath = (id: string) => `${PRINCIPALS_SUBDIR}/${id}.yaml`
+
+/** 按顺序写出文件内容（键的顺序与文档示例一致）。 */
+function render(principal: Principal): string {
+  return (
+    HEADER +
+    stringify({
+      name: principal.name,
+      kind: principal.kind,
+      owner: principal.owner,
+      workspaces: principal.workspaces,
+      can: principal.can,
+      claim_minutes: principal.claim_minutes,
+    })
+  )
+}
+
+/**
+ * 校验要写出的内容：标识 → 格式 → 项目存在 → 类别依据。通过时返回要写出的角色。
+ * `base` 是修改时现有文件的内容（可能本身不合法），新建时为空。
+ */
+async function prepare(
+  home: string,
+  id: string,
+  base: Record<string, unknown>,
+  input: PrincipalInput,
+  evidence: KindEvidence,
+): Promise<Result<Principal>> {
+  const idProblems = principalIdProblems(id)
+  if (idProblems.length > 0) return invalid(id, idProblems)
+  const raw: Record<string, unknown> = { owner: 'user', can: [], ...base }
+  for (const [key, value] of Object.entries(input)) if (value !== undefined) raw[key] = value
+  const parsed = principalFile.safeParse(raw)
+  if (!parsed.success) {
+    // 格式问题按字段逐条报告；项目是否存在另按 unknown_workspace 报。
+    const checked = checkPrincipalFile(raw, [])
+    return invalid(id, checked.ok ? [] : checked.problems)
+  }
+  const refs = await workspaceRefs(home)
+  const missing = parsed.data.workspaces.filter((ref) => !refs.includes(ref))
+  if (missing.length > 0) {
+    return fail('failure', 'unknown_workspace', `项目不存在：${missing.join('、')}`, {
+      workspaces: missing,
+    })
+  }
+  const fixed = evidence(id)
+  if (fixed !== null && fixed !== parsed.data.kind) return kindImmutable(id, fixed)
+  return ok(principalOf(id, parsed.data))
+}
+
+/** 在 config 仓库提交一个角色文件的变化（新增、修改或删除）。 */
+const commit = (home: string, id: string, message: string) =>
+  gitCommit(raindownPaths(home).config, {
+    paths: [repoPath(id)],
+    author: raindownAuthor('user'),
+    message,
+  })
+
+const config = (home: string) => raindownPaths(home).config
+
+const checkFailed = (id: string): Result<never> =>
+  fail(
+    'failure',
+    'config_check_failed',
+    `没能检查 config 仓库里角色 ${id} 的状态，没有改动任何文件；请运行 raindown doctor 检查后重试`,
+  )
+
+/**
+ * 写入前的仓库核对：这个角色文件有已暂存的改动时停下，免得写入或失败后的恢复把暂存内容覆盖掉。
+ * 写入后提交失败时用 `git reset -- <路径>` 恢复索引，正因为这里保证了写入前索引与 HEAD 一致。
+ */
+async function stagedGuard(home: string, id: string): Promise<Result<void>> {
+  // config 自己的仓库不可用时 Git 会向上找到别的仓库：先确认工作目录就是仓库根。
+  const root = await git(config(home), ['rev-parse', '--show-prefix'])
+  if (root.code !== 0 || root.stdout.trim() !== '') return checkFailed(id)
+  const r = await git(config(home), ['diff', '--cached', '--quiet', '--', repoPath(id)])
+  if (r.code === 0) return ok(undefined)
+  if (r.code === 1) {
+    return fail(
+      'failure',
+      'role_file_staged',
+      `这个角色文件有已暂存的改动，请先提交或取消暂存后再试（${principalFilePath(id)}）`,
+    )
+  }
+  return checkFailed(id)
+}
+
+/** 这个角色文件在 HEAD 里的内容；HEAD 里没有为 null。仓库检查失败返回错误，不当成"没提交过"。 */
+async function headContent(home: string, id: string): Promise<Result<string | null>> {
+  const listed = await git(config(home), ['ls-tree', '--name-only', 'HEAD', '--', repoPath(id)])
+  if (listed.code !== 0) return checkFailed(id)
+  if (listed.stdout.trim() === '') return ok(null)
+  const shown = await git(config(home), ['show', `HEAD:${repoPath(id)}`])
+  if (shown.code !== 0) return checkFailed(id)
+  return ok(shown.stdout)
+}
+
+/**
+ * 删除前能预先发现的冲突（D2：尽量在撤销凭据之前发现）：角色目录不能用、文件有已暂存的改动、仓库检查不了。
+ * 不加锁，删除时在写锁里还会再核对一次。
+ */
+export async function checkPrincipalRemovable(home: string, id: string): Promise<Result<void>> {
+  const dir = dirReady(home)
+  if (!dir.ok) return dir
+  const staged = await stagedGuard(home, id)
+  if (!staged.ok) return staged
+  const head = await headContent(home, id)
+  return head.ok ? ok(undefined) : head
+}
+
+/** 撤下没提交成功的改动：恢复原文件（新建时删掉），并把这一项的索引恢复成 HEAD（写入前已核对两者一致）。 */
+async function restore(home: string, id: string, abs: string, before: string | null) {
+  if (before === null) await rm(abs, { force: true })
+  else await writeFile(abs, before)
+  await git(raindownPaths(home).config, ['reset', '-q', '--', repoPath(id)])
+}
+
+const commitFailed = (id: string): Result<never> =>
+  fail(
+    'failure',
+    'config_commit_failed',
+    `角色 ${id} 没能提交到 config 仓库，已恢复原文件；请运行 raindown doctor 检查后重试`,
+  )
+
+function dirReady(home: string): Result<string> {
+  const dir = inspectPrincipalsDir(home)
+  if (dir.state === 'unsafe') {
+    return fail(
+      'failure',
+      'invalid_role',
+      `角色目录不能用：${dir.reason}；请把 config/${PRINCIPALS_SUBDIR} 改回普通文件夹`,
+      { problems: [{ path: '', message: dir.reason }] },
+    )
+  }
+  return ok(dir.path)
+}
+
+/** 新建角色：同名文件已存在返回 `role_exists`。 */
+export async function createPrincipal(
+  home: string,
+  id: string,
+  input: PrincipalInput,
+  evidence: KindEvidence,
+): Promise<Result<Principal>> {
+  const prepared = await prepare(home, id, {}, input, evidence)
+  if (!prepared.ok) return prepared
+  const dir = dirReady(home)
+  if (!dir.ok) return dir
+  return withWriteLock(home, async () => {
+    const staged = await stagedGuard(home, id)
+    if (!staged.ok) return staged
+    const head = await headContent(home, id)
+    if (!head.ok) return head
+    const text = render(prepared.data)
+    await mkdir(dir.data, { recursive: true })
+    const abs = join(dir.data, `${id}.yaml`)
+    try {
+      await writeFile(abs, text, { flag: 'wx' })
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
+        return fail('failure', 'role_exists', `角色 ${id} 已经存在（${principalFilePath(id)}）`)
+      }
+      return fail('failure', 'role_write_failed', `没能写入角色文件 ${principalFilePath(id)}`)
+    }
+    // 写入后与 HEAD 一致（例如恢复手动移走的原角色）：没有可提交的变化，直接成功。
+    if (head.data === text) return ok(prepared.data)
+    const committed = await commit(home, id, `role: 新建角色 ${id}`)
+    if (committed.ok) return ok(prepared.data)
+    await restore(home, id, abs, null)
+    return commitFailed(id)
+  })
+}
+
+/**
+ * 读现有文件的原始内容（YAML 对象）。与加载用同一套读法（普通文件、16 KiB 上限、UTF-8）；
+ * 能读出文本但 YAML 本身不合法时也尽量取出，让修改能把它改对。
+ */
+function rawOf(
+  id: string,
+  abs: string,
+): Result<{ text: string; value: Record<string, unknown> } | null> {
+  const file = readRegularFile(abs, PRINCIPAL_FILE_MAX_BYTES)
+  if (file.kind === 'absent') return ok(null)
+  if (file.kind !== 'text') {
+    const message =
+      file.kind === 'too_large'
+        ? `文件超过 ${PRINCIPAL_FILE_MAX_BYTES} 字节`
+        : '文件不是 UTF-8 文本'
+    return invalid(id, [{ path: '', message: `${message}，请手动修正 ${principalFilePath(id)}` }])
+  }
+  const text = file.text
+  const yaml = parseYaml(text, '角色文件')
+  const value =
+    yaml.ok && yaml.value !== null && typeof yaml.value === 'object' && !Array.isArray(yaml.value)
+      ? (yaml.value as Record<string, unknown>)
+      : {}
+  return ok({ text, value })
+}
+
+/** 修改角色：没有这个角色返回 `role_not_found`；返回修改前后的角色（修改前的文件不合法时为 null）。 */
+export async function editPrincipal(
+  home: string,
+  id: string,
+  input: PrincipalInput,
+  evidence: KindEvidence,
+): Promise<Result<{ before: Principal | null; after: Principal }>> {
+  const dir = dirReady(home)
+  if (!dir.ok) return dir
+  const abs = join(dir.data, `${id}.yaml`)
+  return withWriteLock(home, async () => {
+    const read = principalIdProblems(id).length > 0 ? ok(null) : rawOf(id, abs)
+    if (!read.ok) return read
+    const current = read.data
+    if (!current) return fail('failure', 'role_not_found', `没有角色 ${id}`)
+    const before = principalFile.safeParse(current.value)
+    const prepared = await prepare(home, id, current.value, input, evidence)
+    if (!prepared.ok) return prepared
+    const staged = await stagedGuard(home, id)
+    if (!staged.ok) return staged
+    const result = {
+      before: before.success ? principalOf(id, before.data) : null,
+      after: prepared.data,
+    }
+    const text = render(prepared.data)
+    // 区分"要不要写文件"和"要不要提交"：工作区和 HEAD 都已是目标内容时什么都不做；
+    // 目标等于 HEAD、工作区被手改过时写回文件，不提交（没有可提交的变化）。
+    const head = await headContent(home, id)
+    if (!head.ok) return head
+    if (text === current.text && head.data === text) return ok(result)
+    const tmp = join(dir.data, `.${id}.yaml.raindown-${randomUUID()}.tmp`)
+    try {
+      await writeFile(tmp, text, { flag: 'wx' })
+      await rename(tmp, abs)
+    } catch {
+      await unlink(tmp).catch(() => {})
+      return fail('failure', 'role_write_failed', `没能写入角色文件 ${principalFilePath(id)}`)
+    }
+    if (head.data === text) return ok(result)
+    const committed = await commit(home, id, `role: 修改角色 ${id}`)
+    if (!committed.ok) {
+      await restore(home, id, abs, current.text)
+      return commitFailed(id)
+    }
+    return ok(result)
+  })
+}
+
+/**
+ * 删除角色文件并提交。凭据必须已由调用方全部撤销并落盘（D2 的删除次序）；
+ * 这里失败时如实说明"凭据已全部撤销，角色文件还在 / 没提交"。
+ * HEAD 里没有、也没暂存的手写文件删掉后没有可提交的变化，只删文件；文件原本就不在但 HEAD 里有时照常提交删除。
+ */
+export async function removePrincipalFile(home: string, id: string): Promise<Result<void>> {
+  const dir = dirReady(home)
+  if (!dir.ok) return dir
+  const abs = join(dir.data, `${id}.yaml`)
+  const revokedButKept = (why: string): Result<never> =>
+    fail(
+      'failure',
+      'role_remove_failed',
+      `凭据已全部撤销，但角色文件还在（${principalFilePath(id)}）：${why}；处理后请重试删除`,
+    )
+  return withWriteLock(home, async () => {
+    const staged = await stagedGuard(home, id)
+    if (!staged.ok) return revokedButKept(staged.error.message)
+    const head = await headContent(home, id)
+    if (!head.ok) return revokedButKept(head.error.message)
+    try {
+      await unlink(abs)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return revokedButKept('没能删除')
+    }
+    if (head.data === null) return ok(undefined)
+    const committed = await commit(home, id, `role: 删除角色 ${id}`)
+    if (!committed.ok) {
+      return fail(
+        'failure',
+        'config_commit_failed',
+        `凭据已全部撤销，角色文件已删除，但没能提交到 config 仓库；请运行 raindown doctor 检查`,
+      )
+    }
+    return ok(undefined)
+  })
+}

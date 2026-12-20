@@ -64,7 +64,15 @@ export const deliverablesDir = (home: string): string =>
  * 本数据目录（真实位置）下的 `config/deliverables`——`config/` 本身是链接时同样不安全。
  */
 export function inspectDeliverablesDir(home: string): DeliverablesDirState {
-  const path = deliverablesDir(home)
+  return inspectConfigSubdir(home, 'deliverables')
+}
+
+/**
+ * 检查数据目录 `config/<sub>` 能不能读写（交付约定与角色文件共用，add-role-claims D2）：
+ * 这一级不是链接、是目录，且真实位置正好是本数据目录（真实位置）下的 `config/<sub>`。
+ */
+export function inspectConfigSubdir(home: string, sub: string): DeliverablesDirState {
+  const path = join(raindownPaths(home).config, sub)
   const configDir = raindownPaths(home).config
   let realHome: string
   try {
@@ -104,7 +112,7 @@ export function inspectDeliverablesDir(home: string): DeliverablesDirState {
   }
   if (stat.isSymbolicLink()) return unsafe(`${path} 是符号链接`)
   if (!stat.isDirectory()) return unsafe(`${path} 不是目录`)
-  if (realpathSync(path) !== join(expectedConfig, 'deliverables')) {
+  if (realpathSync(path) !== join(expectedConfig, sub)) {
     return unsafe(`${path} 的真实位置不在数据目录的 config/ 下`)
   }
   return { state: 'ok', path }
@@ -152,7 +160,7 @@ const valueAt = (data: unknown, path: readonly PropertyKey[]): unknown => {
 }
 
 /** zod 问题转成约定问题。未知键逐个列出路径；说明不含输入值。 */
-function issuesToProblems(
+export function issuesToProblems(
   issues: readonly z.core.$ZodIssue[],
   data: unknown,
   prefix: string[] = [],
@@ -237,9 +245,10 @@ export function checkDeliverableSpec(
   return { ok: true, spec: full }
 }
 
-/** 解析 YAML 文本：语法错误只报位置不带原文，出现别名直接拒绝。 */
-function parseYaml(
+/** 解析 YAML 文本：语法错误只报位置不带原文，出现别名直接拒绝。`what` 是出错说明里对文件的称呼。 */
+export function parseYaml(
   text: string,
+  what = '约定',
 ): { ok: true; value: unknown } | { ok: false; problems: SpecProblem[] } {
   const lineCounter = new LineCounter()
   const doc = parseDocument(text, { prettyErrors: false, lineCounter })
@@ -268,20 +277,20 @@ function parseYaml(
   if (aliases > 0) {
     return {
       ok: false,
-      problems: [problem('', '约定里不能使用 YAML 别名（*名字），请把内容直接写出来')],
+      problems: [problem('', `${what}里不能使用 YAML 别名（*名字），请把内容直接写出来`)],
     }
   }
   return { ok: true, value: doc.toJS({ maxAliasCount: 0 }) }
 }
 
-type FileRead =
+export type FileRead =
   | { kind: 'absent' }
   | { kind: 'too_large'; bytes: number }
   | { kind: 'text'; text: string }
   | { kind: 'not_utf8' }
 
-/** 只读普通文件：打开时不跟随链接，打开后再核对一次类型和大小。 */
-function readRegularFile(path: string): FileRead {
+/** 只读普通文件：打开时不跟随链接，打开后再核对一次类型和大小（缺省上限 16 KiB）。 */
+export function readRegularFile(path: string, max = DELIVERABLE_FILE_MAX_BYTES): FileRead {
   let stat: ReturnType<typeof lstatSync>
   try {
     stat = lstatSync(path)
@@ -290,7 +299,7 @@ function readRegularFile(path: string): FileRead {
     throw error
   }
   if (!stat.isFile()) return { kind: 'absent' }
-  if (stat.size > DELIVERABLE_FILE_MAX_BYTES) return { kind: 'too_large', bytes: stat.size }
+  if (stat.size > max) return { kind: 'too_large', bytes: stat.size }
   let fd: number
   try {
     fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
@@ -303,14 +312,14 @@ function readRegularFile(path: string): FileRead {
     const opened = fstatSync(fd)
     if (!opened.isFile()) return { kind: 'absent' }
     // 不信任文件报告的大小：最多读上限加一个字节，多出即按超限处理（文件在 lstat 之后被加长也一样）。
-    const buf = Buffer.alloc(DELIVERABLE_FILE_MAX_BYTES + 1)
+    const buf = Buffer.alloc(max + 1)
     let length = 0
     while (length < buf.length) {
       const n = readSync(fd, buf, length, buf.length - length, null)
       if (n === 0) break
       length += n
     }
-    if (length > DELIVERABLE_FILE_MAX_BYTES) return { kind: 'too_large', bytes: length }
+    if (length > max) return { kind: 'too_large', bytes: length }
     try {
       return {
         kind: 'text',

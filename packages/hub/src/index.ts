@@ -5,6 +5,12 @@ export * from './inbox/index.ts'
 export * from './ledger/index.ts'
 export * from './nodes/index.ts'
 export { verifyPolicyFromHome } from './policy/verify.ts'
+export { callerFrom } from './principals/caller.ts'
+export {
+  createPrincipalService,
+  type PrincipalService,
+  type PrincipalServiceDeps,
+} from './principals/service.ts'
 export * from './scheduler/index.ts'
 export * from './secrets/index.ts'
 export {
@@ -42,9 +48,12 @@ export {
   BOUND_TOKEN_PREFIX,
   type BoundIdentity,
   type BoundTokenLookup,
+  credentialFilePath,
+  credentialsDir,
   type HubTokenStore,
   hubTokensPath,
   openTokenStore,
+  type RevokeOutcome,
   sha256Hex,
 } from './server/tokens.ts'
 export {

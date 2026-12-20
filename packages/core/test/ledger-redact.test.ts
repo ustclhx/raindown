@@ -32,6 +32,7 @@ describe('高 / 低置信度规则与合同检查', () => {
     npm: `npm_${a(9)}`,
     hf: `hf_${a(9)}`,
     fht: `fht_${'z'.repeat(43)}`,
+    fhr: `fhr_${'z'.repeat(43)}`,
     jwt: `eyJ${a(3)}.eyJ${a(3)}.${a(3)}`,
     pem: pem(),
   }
@@ -79,6 +80,17 @@ describe('中枢绑定 token 与名单标签', () => {
     expect(redactSecrets('API_TOKEN=[secret:telegram/bot-token]')).toBe(
       'API_TOKEN=[secret:telegram/bot-token]',
     )
+  })
+
+  test('fhr_ 前缀的角色凭据被替换，命中高置信度规则（add-role-claims D3）', () => {
+    const role = `fhr_${randomBytes(32).toString('base64url')}`
+    expect(redactSecrets(`token ${role} end`)).toBe('token [REDACTED:raindown-role-credential] end')
+    expect(findHighConfidenceSecrets(`x ${role} y`)).toHaveLength(1)
+    expect(HIGH_CONFIDENCE_RULES).toContain('raindown-role-credential')
+    // 合同里带上也会被拦下，错误里不含明文。
+    const r = checkContractSecrets({ goal: `用 ${role} 登录` })
+    expect(r).toMatchObject({ ok: false, error: { code: 'secret_suspected' } })
+    expect(JSON.stringify(r)).not.toContain(role)
   })
 
   test('BEGIN/END 行已被上游替换成标记时，标记之前的私钥正文仍被去掉', () => {

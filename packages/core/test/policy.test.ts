@@ -6,6 +6,7 @@ import {
   COMMAND_ACTION_MAPPINGS,
   classifyAction,
   decide,
+  GUARDED_ACTIONS,
   type IndexedPolicyRule,
   loadPoliciesConfig,
   type PolicyLevel,
@@ -13,6 +14,7 @@ import {
   type PolicyRule,
   policiesConfigSchema,
   policyVersion,
+  RAINDOWN_TOOL_ACTIONS,
 } from '../src/policy/index.ts'
 import type { Result } from '../src/result.ts'
 import { jsonSchemas } from '../src/schema/index.ts'
@@ -1267,6 +1269,52 @@ describe('交付任务的策略识别（add-delivery-tasks D13）', () => {
         decide(indexed(rule('dev', action, 'supervisor')), { ...request, actions: [action] }),
       ).toMatchObject({ level: 'draft-approve', actions: [{ guarded: true }] })
     }
+  })
+
+  test('角色管理命令识别为受保护的 role.manage：通配 auto 交给使用者，精确规则才放行（add-role-claims D18）', () => {
+    const commands = [
+      'raindown role add bot-a --name 评审 --kind automated --workspace ws/global',
+      'raindown role edit bot-a --name 新名字',
+      'raindown role remove bot-a',
+      'raindown role credential revoke tok_000000000001',
+      'raindown role credential issue bot-a',
+      'raindown role trial start bot-a',
+      'npx raindown --actor user role add bot-a --name 评审 --kind automated --workspace ws/global',
+    ]
+    for (const command of commands) {
+      expect(classifyAction({ tool: 'Bash', command })).toEqual(['tool:Bash', 'role.manage'])
+      // 只有通配 Bash 的 auto：识别出的 role.manage 没有规则，交给使用者。
+      const wild = judge([rule('*', 'tool:Bash')], { tool: 'Bash', command })
+      expect(wild.level).toBe('user')
+      expect(wild.actions).toMatchObject([
+        { action: 'tool:Bash', level: 'skipped' },
+        { action: 'role.manage', level: 'user', matched_rules: [] },
+      ])
+      // 通配 action 或 scope 为 * 的 auto 都被拦下。
+      for (const rules of [[rule('*', '*')], [rule('dev', '*')], [rule('*', 'role.manage')]]) {
+        expect(judge(rules, { tool: 'Bash', command }).level).toBe('draft-approve')
+      }
+      // 具体 scope、精确写出 role.manage 的 auto 规则可以放行。
+      expect(
+        judge([rule('dev', 'role.manage'), rule('dev', 'tool:Bash')], { tool: 'Bash', command })
+          .level,
+      ).toBe('auto')
+    }
+    // 只读的 list、show 不是管理动作。
+    for (const command of ['raindown role list', 'raindown role show bot-a']) {
+      expect(classifyAction({ tool: 'Bash', command })).toEqual(['tool:Bash'])
+    }
+    expect(GUARDED_ACTIONS).toContain('role.manage')
+    for (const tool of ['role_add', 'role_edit', 'role_remove', 'role_credential_revoke']) {
+      expect(RAINDOWN_TOOL_ACTIONS[tool]).toBe('role.manage')
+    }
+    // supervisor 档位也不能委托。
+    expect(
+      decide(indexed(rule('dev', 'role.manage', 'supervisor')), {
+        ...request,
+        actions: ['role.manage'],
+      }),
+    ).toMatchObject({ level: 'draft-approve', actions: [{ guarded: true }] })
   })
 
   test('通配 MCP 规则不能放行领取：只有 `dev tool:mcp__* auto` 时判定为 user', () => {

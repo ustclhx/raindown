@@ -25,6 +25,7 @@ import { findLegacyLedgerFiles, LEDGER_INCOMPATIBLE } from './ledger/compat.ts'
 import type { NodeView } from './ledger/protocol.ts'
 import { loadPoliciesConfig } from './policy/config.ts'
 import { policyVersion } from './policy/version.ts'
+import { listPrincipals } from './principals/load.ts'
 import { fail, ok, type Result } from './result.ts'
 import {
   CLAUDE_READ_REQUIRED_DISALLOWED,
@@ -413,6 +414,42 @@ function deliverableChecks(home: string, registeredSecrets: RegisteredSecrets): 
   )
 }
 
+/**
+ * 角色（能领任务的身份，add-role-claims D2）：逐个加载 `config/principals/` 下的文件，坏文件报文件名与字段。
+ * 角色与执行配置（`config/roles/`）同名不算冲突，不检查。
+ */
+async function principalChecks(home: string): Promise<DoctorCheck[]> {
+  const { dir, entries } = await listPrincipals(home)
+  if (dir.state === 'unsafe') {
+    return [
+      {
+        id: 'principals.dir',
+        ok: false,
+        severity: 'error',
+        message: `角色目录不能用：${dir.reason}`,
+        hint: '角色目录必须是数据目录 config/ 下的普通文件夹；把它改回普通文件夹后再检查',
+      },
+    ]
+  }
+  return entries.map((e, i) =>
+    e.ok
+      ? {
+          id: `principal.${e.id}`,
+          ok: true,
+          message: `角色 ${e.file}：合法（${e.principal.name}）`,
+        }
+      : {
+          id: `principal.${e.id ?? `file-${i}`}`,
+          ok: false,
+          severity: 'error' as const,
+          message: `角色 config/principals/${e.file} 有问题：${e.problems
+            .map((p) => (p.path ? `${p.path} ${p.message}` : p.message))
+            .join('；')}`,
+          hint: '这个角色的凭据在改好之前都会被拒绝（role_unavailable）；改好文件后下一次调用就生效',
+        },
+  )
+}
+
 const fsReason = (error: unknown): string => {
   const code = (error as NodeJS.ErrnoException)?.code
   if (code === 'ENOTDIR') return '它不是文件夹'
@@ -566,6 +603,7 @@ export async function runDoctor(
   }
 
   checks.push(...deliverableChecks(home, opts.registeredSecrets ?? NO_REGISTERED_SECRETS))
+  checks.push(...(await principalChecks(home)))
   if (legacyLedger.length === 0) checks.push(ledger.check)
 
   for (const repo of GIT_REPOS) {
