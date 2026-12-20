@@ -1,11 +1,11 @@
 import {
-  BLOCKED_REASONS,
-  type BlockedReason,
   type DeliveredReply,
   type FakeResumeInputs,
   type FakeStep,
   fakeInputs,
   fakeResumeInputs,
+  MANAGED_BLOCKED_REASONS,
+  type ManagedBlockedReason,
   type ManagedContract,
   ok,
   type Result,
@@ -54,10 +54,13 @@ const QUESTION_RE = /[?？]\s*$/
  */
 export function classifyFake(snapshot: StuckSnapshot): StuckVerdict | null {
   const hinted = snapshot.hint?.reason
-  if (typeof hinted === 'string' && (BLOCKED_REASONS as readonly string[]).includes(hinted)) {
+  if (
+    typeof hinted === 'string' &&
+    (MANAGED_BLOCKED_REASONS as readonly string[]).includes(hinted)
+  ) {
     const message = snapshot.hint?.message
     return {
-      reason: hinted as BlockedReason,
+      reason: hinted as ManagedBlockedReason,
       message: typeof message === 'string' && message ? message : `fake 判定为 ${hinted}`,
     }
   }

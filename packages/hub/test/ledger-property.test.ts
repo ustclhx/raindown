@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   BLOCKED_REASONS,
+  MANAGED_BLOCKED_REASONS,
   type TaskStatus,
   TRIAL_CONFIRM_PROMPT,
   TRIAL_DELIVERABLE,
@@ -48,8 +49,6 @@ const NODES = ['n1', 'n2', 'n3'] as const
 const ROLES = ['dev', 'ops'] as const
 const TRIAL_ROLE = 'dev'
 const TRIAL_CODE = 'Ab12Cd'
-/** 托管任务的卡住原因：claim_expired 只由交付任务的领取到期产生。 */
-const MANAGED_BLOCKED_REASONS = BLOCKED_REASONS.filter((r) => r !== 'claim_expired')
 const trialChecks = [
   { index: 0, checker: 'required_fields', phase: 'intake', outcome: 'pass' },
   {

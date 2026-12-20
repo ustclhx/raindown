@@ -72,6 +72,7 @@ import {
   DEFAULT_DELIVERABLE_NAME,
   deliveredReply,
   deliveryContractShape,
+  managedBlockedReason,
   managedContract,
   managedContractBase,
   mdsResetSignal,
@@ -419,11 +420,17 @@ export const isReservedName = (a: string) =>
 export const isNodeActor = (a: string) => a.toLowerCase().startsWith('node:')
 
 /**
+ * 身份（不区分大小写）以 `role:` 开头：角色身份只由中枢按角色凭据认定（add-role-claims D9），
+ * 不能声明，也不能绑定到普通 token。
+ */
+export const isRoleActorName = (a: string) => a.toLowerCase().startsWith('role:')
+
+/**
  * user token 用 `X-Raindown-Actor` 降级时可以声明的身份：除精确的 `user` 外，
- * 不能是保留身份或其大小写变体，也不能是 `node:*`。
+ * 不能是保留身份或其大小写变体，也不能是 `node:*` 或 `role:*`。
  */
 export const isDeclarableActor = (a: string) =>
-  a === 'user' || (!isReservedName(a) && !isNodeActor(a))
+  a === 'user' || (!isReservedName(a) && !isNodeActor(a) && !isRoleActorName(a))
 
 export const isHubIssuedActor = (a: string) =>
   (HUB_ISSUED_ACTORS as readonly string[]).includes(a.toLowerCase())
@@ -448,6 +455,9 @@ export const boundActor = actor
   })
   .refine((a) => !isNodeActor(a) || NODE_ACTOR_RE.test(a), {
     message: '节点身份应为 node:<节点 id>（小写 node:）',
+  })
+  .refine((a) => !isRoleActorName(a), {
+    message: '角色身份 role:* 只由中枢按角色凭据认定，不能签发为绑定 token',
   })
 
 /** token 记录的公开视图：不含摘要。 */
@@ -1112,7 +1122,7 @@ export const renewLeaseRequest = z
       .strictObject({
         request_id: z.string().min(1).max(512).optional(),
         approval_fingerprint: approvalFingerprint.optional(),
-        reason: blockedReason,
+        reason: managedBlockedReason,
         message: blockedMessage,
         tail: blockedTail,
         session: z
@@ -1211,7 +1221,7 @@ export const completeLeaseRequest = z
     z.strictObject({
       ...token,
       outcome: z.literal('blocked'),
-      blocked_reason: blockedReason,
+      blocked_reason: managedBlockedReason,
       message: blockedMessage,
       tail: blockedTail,
       session: z

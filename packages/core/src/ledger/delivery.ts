@@ -285,7 +285,7 @@ export const submissionDecision = z
     self_confirmed: z
       .boolean()
       .optional()
-      .meta({ description: '签收时：提交人与签收人是否同一人（本人确认）' }),
+      .meta({ description: '签收时是否本人确认：提交人或代交对象是签收人时为真' }),
     text: z.string().optional().meta({ description: '签收备注或退回原因' }),
   })
   .meta({ description: '对结果单的签收或退回' })

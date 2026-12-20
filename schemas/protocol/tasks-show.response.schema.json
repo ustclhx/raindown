@@ -250,8 +250,7 @@
                                         "crashed",
                                         "workdir_missing",
                                         "node_lost",
-                                        "other",
-                                        "claim_expired"
+                                        "other"
                                       ]
                                     },
                                     "message": {
@@ -498,8 +497,7 @@
                                             "crashed",
                                             "workdir_missing",
                                             "node_lost",
-                                            "other",
-                                            "claim_expired"
+                                            "other"
                                           ]
                                         },
                                         "message": {
@@ -2951,8 +2949,7 @@
                                         "crashed",
                                         "workdir_missing",
                                         "node_lost",
-                                        "other",
-                                        "claim_expired"
+                                        "other"
                                       ]
                                     },
                                     "message": {
@@ -3199,8 +3196,7 @@
                                             "crashed",
                                             "workdir_missing",
                                             "node_lost",
-                                            "other",
-                                            "claim_expired"
+                                            "other"
                                           ]
                                         },
                                         "message": {
@@ -6146,8 +6142,7 @@
                                                   "crashed",
                                                   "workdir_missing",
                                                   "node_lost",
-                                                  "other",
-                                                  "claim_expired"
+                                                  "other"
                                                 ]
                                               },
                                               "message": {
@@ -6394,8 +6389,7 @@
                                                       "crashed",
                                                       "workdir_missing",
                                                       "node_lost",
-                                                      "other",
-                                                      "claim_expired"
+                                                      "other"
                                                     ]
                                                   },
                                                   "message": {
@@ -8766,7 +8760,7 @@
                               },
                               "self_confirmed": {
                                 "type": "boolean",
-                                "description": "提交人与签收人是否同一人（中枢推导，本期总是本人确认）"
+                                "description": "是否本人确认：提交人或代交对象是签收人时为真（中枢推导）"
                               },
                               "note": {
                                 "description": "签收备注",
@@ -14486,8 +14480,7 @@
                                               "crashed",
                                               "workdir_missing",
                                               "node_lost",
-                                              "other",
-                                              "claim_expired"
+                                              "other"
                                             ]
                                           },
                                           "message": {
@@ -14734,8 +14727,7 @@
                                                   "crashed",
                                                   "workdir_missing",
                                                   "node_lost",
-                                                  "other",
-                                                  "claim_expired"
+                                                  "other"
                                                 ]
                                               },
                                               "message": {
@@ -16980,8 +16972,7 @@
                                         "crashed",
                                         "workdir_missing",
                                         "node_lost",
-                                        "other",
-                                        "claim_expired"
+                                        "other"
                                       ]
                                     },
                                     "message": {
@@ -17228,8 +17219,7 @@
                                             "crashed",
                                             "workdir_missing",
                                             "node_lost",
-                                            "other",
-                                            "claim_expired"
+                                            "other"
                                           ]
                                         },
                                         "message": {
@@ -19712,8 +19702,7 @@
                                         "crashed",
                                         "workdir_missing",
                                         "node_lost",
-                                        "other",
-                                        "claim_expired"
+                                        "other"
                                       ]
                                     },
                                     "message": {
@@ -19960,8 +19949,7 @@
                                             "crashed",
                                             "workdir_missing",
                                             "node_lost",
-                                            "other",
-                                            "claim_expired"
+                                            "other"
                                           ]
                                         },
                                         "message": {
@@ -22449,8 +22437,7 @@
                                         "crashed",
                                         "workdir_missing",
                                         "node_lost",
-                                        "other",
-                                        "claim_expired"
+                                        "other"
                                       ]
                                     },
                                     "message": {
@@ -22697,8 +22684,7 @@
                                             "crashed",
                                             "workdir_missing",
                                             "node_lost",
-                                            "other",
-                                            "claim_expired"
+                                            "other"
                                           ]
                                         },
                                         "message": {
@@ -25250,8 +25236,7 @@
                                         "crashed",
                                         "workdir_missing",
                                         "node_lost",
-                                        "other",
-                                        "claim_expired"
+                                        "other"
                                       ]
                                     },
                                     "message": {
@@ -25498,8 +25483,7 @@
                                             "crashed",
                                             "workdir_missing",
                                             "node_lost",
-                                            "other",
-                                            "claim_expired"
+                                            "other"
                                           ]
                                         },
                                         "message": {
@@ -28072,8 +28056,7 @@
                                     "crashed",
                                     "workdir_missing",
                                     "node_lost",
-                                    "other",
-                                    "claim_expired"
+                                    "other"
                                   ]
                                 },
                                 "message": {
@@ -28320,8 +28303,7 @@
                                         "crashed",
                                         "workdir_missing",
                                         "node_lost",
-                                        "other",
-                                        "claim_expired"
+                                        "other"
                                       ]
                                     },
                                     "message": {
@@ -31260,8 +31242,7 @@
                                               "crashed",
                                               "workdir_missing",
                                               "node_lost",
-                                              "other",
-                                              "claim_expired"
+                                              "other"
                                             ]
                                           },
                                           "message": {
@@ -31508,8 +31489,7 @@
                                                   "crashed",
                                                   "workdir_missing",
                                                   "node_lost",
-                                                  "other",
-                                                  "claim_expired"
+                                                  "other"
                                                 ]
                                               },
                                               "message": {
@@ -33880,7 +33860,7 @@
                           },
                           "self_confirmed": {
                             "type": "boolean",
-                            "description": "提交人与签收人是否同一人（中枢推导，本期总是本人确认）"
+                            "description": "是否本人确认：提交人或代交对象是签收人时为真（中枢推导）"
                           },
                           "note": {
                             "description": "签收备注",
@@ -39600,8 +39580,7 @@
                                           "crashed",
                                           "workdir_missing",
                                           "node_lost",
-                                          "other",
-                                          "claim_expired"
+                                          "other"
                                         ]
                                       },
                                       "message": {
@@ -39848,8 +39827,7 @@
                                               "crashed",
                                               "workdir_missing",
                                               "node_lost",
-                                              "other",
-                                              "claim_expired"
+                                              "other"
                                             ]
                                           },
                                           "message": {
@@ -43055,7 +43033,7 @@
                                     "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
                                   },
                                   "self_confirmed": {
-                                    "description": "签收时：提交人与签收人是否同一人（本人确认）",
+                                    "description": "签收时是否本人确认：提交人或代交对象是签收人时为真",
                                     "type": "boolean"
                                   },
                                   "text": {

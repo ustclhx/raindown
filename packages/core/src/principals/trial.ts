@@ -108,6 +108,7 @@ const fieldText = (fields: readonly NormalizedField[], name: string) => {
  * - 领取：这条领取由指给的角色用角色凭据写下；
  * - 读一条允许的：这条领取上的 `read_allowed` 观察；
  * - 被拒一条看不到的：这条领取上、`read_allowed` 之后的 `read_denied` 观察；
+ * - 两条观察都要在结果单之前（还没交结果时不限）；
  * - 交结果：这条领取上用同一份凭据交的结果单，`code` 等于暗号、`denied` 等于 `not_found`。
  */
 export function trialResult(
@@ -141,7 +142,9 @@ export function trialResult(
         e.payload.step === s &&
         e.payload.claim_id === claimId &&
         e.payload.run_id === contract.trial?.run_id &&
-        e.seq > after,
+        e.seq > after &&
+        // 四步按顺序：只认交结果之前的观察；还没交时显示已做的观察。
+        (submitted === undefined || e.seq < submitted.seq),
     )
   const allowed = claimOk ? observed('read_allowed') : undefined
   const denied = allowed ? observed('read_denied', allowed.seq) : undefined

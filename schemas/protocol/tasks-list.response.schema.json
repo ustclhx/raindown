@@ -248,8 +248,7 @@
                                   "crashed",
                                   "workdir_missing",
                                   "node_lost",
-                                  "other",
-                                  "claim_expired"
+                                  "other"
                                 ]
                               },
                               "message": {
@@ -496,8 +495,7 @@
                                       "crashed",
                                       "workdir_missing",
                                       "node_lost",
-                                      "other",
-                                      "claim_expired"
+                                      "other"
                                     ]
                                   },
                                   "message": {

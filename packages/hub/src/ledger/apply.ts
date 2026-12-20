@@ -30,6 +30,7 @@ const RELEASING: ReadonlySet<LedgerEvent['type']> = new Set([
 /** 任务离开 blocked 的事件：尚未送达的回复不再有人等待，标记为 dropped。 */
 const DROPPING_REPLIES: ReadonlySet<LedgerEvent['type']> = new Set([
   'task.handed_off',
+  'task.trial_finished',
   'task.done',
   'task.failed',
   'task.unblocked',
@@ -319,7 +320,7 @@ export function createApplier(db: Database): Applier {
         )
         return
       case 'task.trial_observed':
-        touchTask(e, '')
+        // 观察只留在事件表里，不改任务投影（D17）。
         return
       case 'task.trial_finished': {
         // 试单结束（D13）：领取以 trial_finished 结束，待验收的结果单记为试单自动结束（不是签收）。

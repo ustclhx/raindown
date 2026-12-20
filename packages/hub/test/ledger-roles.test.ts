@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
   createDeliveryTaskRequest,
+  deliverableVersion,
   deliveryContract,
   openDatabase,
   TRIAL_CONFIRM_PROMPT,
@@ -107,6 +108,32 @@ function expectReplayEqual(store: LedgerStore) {
   const incremental = store.snapshot({ includeSoft: false })
   must(store.rebuild())
   expect(store.snapshot({ includeSoft: false })).toEqual(incremental)
+}
+
+/** 合法历史后直接置入一条事件（绕过写入校验）：重建必须失败，序号与原投影不变。 */
+async function injectRejected(
+  prepare: (store: LedgerStore) => void,
+  row: { type: string; task_id?: string; actor: string; payload: unknown },
+) {
+  const { store, path } = await ledger()
+  prepare(store)
+  const before = store.snapshot()
+  const db = await openDatabase(path)
+  db.prepare(
+    'INSERT INTO events (ts, type, workspace, task_id, actor, payload_json) VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(
+    '2026-10-24T09:00:00.000Z',
+    row.type,
+    WS,
+    row.task_id ?? 't_d',
+    row.actor,
+    JSON.stringify(row.payload),
+  )
+  db.close()
+  const seq = store.seq()
+  expect(codeOf(store.rebuild())).toBe('ledger_inconsistent')
+  expect(store.seq()).toBe(seq)
+  expect(store.snapshot()).toEqual(before)
 }
 
 const ev = (id: string, type: string, payload: unknown): EventInput =>
@@ -307,36 +334,64 @@ describe('凭据快照（D9、D12）', () => {
     writes(store, [deliveryDrafts('t_d')['task.failed']], [RA])
   })
 
-  describe('重建拒绝伪造的凭据', () => {
-    async function injectAndRebuild(
-      prepare: (store: LedgerStore) => void,
-      row: { type: string; actor: string; payload: unknown },
-    ) {
-      const { store, path } = await ledger()
-      prepare(store)
-      const before = store.snapshot()
-      const db = await openDatabase(path)
-      db.prepare(
-        'INSERT INTO events (ts, type, workspace, task_id, actor, payload_json) VALUES (?, ?, ?, ?, ?, ?)',
-      ).run('2026-10-24T09:00:00.000Z', row.type, WS, 't_d', row.actor, JSON.stringify(row.payload))
-      db.close()
-      const seq = store.seq()
-      const r = store.rebuild()
-      expect(codeOf(r)).toBe('ledger_inconsistent')
-      expect(store.seq()).toBe(seq)
-      expect(store.snapshot()).toEqual(before)
+  test('本人用角色凭据交结果单、本人用角色凭据领取，写入都被拒', async () => {
+    const { store } = await ledger()
+    createDelivery(store, 't_d')
+    rejects(
+      store,
+      [
+        ev('t_d', 'task.claimed', {
+          claim_id: claimIdOf(1),
+          claimant: 'user',
+          credential: human(1),
+          due_at: null,
+        }),
+      ],
+      ['user'],
+      'invalid_event',
+    )
+    writes(store, [userClaim('t_d', 1)], ['user'])
+    for (const [cred, onBehalf] of [
+      [human(1), 'user'],
+      [automated(1), null],
+    ] as const) {
+      rejects(
+        store,
+        [submitted('t_d', 1, 1, cred, onBehalf), checked('t_d', 1)],
+        ['user', 'hub'],
+        'invalid_event',
+      )
     }
+    expect(store.getTask('t_d')?.status).toBe('running')
+  })
 
+  describe('重建拒绝伪造的凭据与身份', () => {
     test('领取快照的角色换成另一个角色', async () => {
-      await injectAndRebuild((s) => createDelivery(s, 't_d'), {
+      await injectRejected((s) => createDelivery(s, 't_d'), {
         type: 'task.claimed',
         actor: RA,
         payload: roleClaim('t_d', 1, human(1, OTHER)).payload,
       })
     })
 
+    test('本人用角色凭据领取', async () => {
+      await injectRejected((s) => createDelivery(s, 't_d'), {
+        type: 'task.claimed',
+        actor: 'user',
+        payload: roleClaim('t_d', 1, human(1), null, 'user').payload,
+      })
+    })
+
+    test('角色用本人凭据领取', async () => {
+      await injectRejected((s) => createDelivery(s, 't_d'), {
+        type: 'task.claimed',
+        actor: RA,
+        payload: roleClaim('t_d', 1, { kind: 'user' }).payload,
+      })
+    })
+
     test('结果单快照的角色换成另一个角色', async () => {
-      await injectAndRebuild((s) => roleClaimed(s, 't_d', 1, human(1)), {
+      await injectRejected((s) => roleClaimed(s, 't_d', 1, human(1)), {
         type: 'task.submitted',
         actor: RA,
         payload: submitted('t_d', 1, 1, human(1, OTHER), 'user').payload,
@@ -344,11 +399,25 @@ describe('凭据快照（D9、D12）', () => {
     })
 
     test('结果单改成 automated 的样子', async () => {
-      await injectAndRebuild((s) => roleClaimed(s, 't_d', 1, human(1)), {
+      await injectRejected((s) => roleClaimed(s, 't_d', 1, human(1)), {
         type: 'task.submitted',
         actor: RA,
         payload: submitted('t_d', 1, 1, automated(1), null).payload,
       })
+    })
+
+    test('本人用角色凭据交结果单', async () => {
+      await injectRejected(
+        (s) => {
+          createDelivery(s, 't_d')
+          writes(s, [userClaim('t_d', 1)], ['user'])
+        },
+        {
+          type: 'task.submitted',
+          actor: 'user',
+          payload: submitted('t_d', 1, 1, human(1), 'user').payload,
+        },
+      )
     })
   })
 })
@@ -897,15 +966,35 @@ describe('到期、暂停与顺延（D10）', () => {
 })
 
 describe('持有规则在应用之后核对（D17）', () => {
-  test('应用之后卡住的任务没有有效领取时，这批整批回滚', async () => {
+  test('转给角色后新领取又被结束（应用之后才能看出）：这批整批回滚', async () => {
     const { store, path } = await ledger()
-    roleClaimed(store)
-    writes(store, [deliveryDrafts('t_d')['task.blocked:question']], [RA])
-    // 故障夹具：另一个连接把有效领取结束掉；回复本身不看领取，只有应用之后的持有规则能拦住。
+    createDelivery(store, 't_d')
+    // 故障夹具：新领取一插入就被结束，转交本身的前置条件都满足，只有应用之后的持有规则能拦住。
     const db = await openDatabase(path)
-    db.prepare("UPDATE task_claims SET state = 'ended', end_reason = 'cancelled'").run()
+    db.exec(
+      `CREATE TRIGGER end_new_claim AFTER INSERT ON task_claims BEGIN
+         UPDATE task_claims SET state = 'ended', end_reason = 'cancelled'
+         WHERE claim_id = NEW.claim_id;
+       END`,
+    )
     db.close()
-    rejects(store, [deliveryDrafts('t_d')['task.replied']], ['user'], 'invalid_transition')
+    const r = rejects(
+      store,
+      [
+        handedOff('t_d', {
+          mode: 'reassign',
+          from_claim_id: null,
+          previous_claim_id: null,
+          previous_claimant: null,
+          stop_confirmed_claim_id: null,
+          to_claim: { claim_id: claimIdOf(2), claimant: RA, due_at: DUE },
+        }),
+      ],
+      ['user'],
+      'invalid_transition',
+    )
+    expect(r.ok ? '' : r.error.message).toContain('恰有一条有效领取')
+    expect(store.getTask('t_d')).toMatchObject({ status: 'queued', claim: null })
   })
 
   test('到期卡住的任务没有有效领取，转给角色后恰有一条', async () => {
@@ -937,6 +1026,47 @@ describe('持有规则在应用之后核对（D17）', () => {
     expect(store.taskClaims('t_d').filter((c) => c.state === 'active')).toHaveLength(1)
     expectReplayEqual(store)
   })
+
+  test('交付任务的解除卡住只能由本人署名', async () => {
+    const { store } = await ledger()
+    roleClaimed(store)
+    writes(store, [deliveryDrafts('t_d')['task.blocked:question']], [RA])
+    const d = deliveryDrafts('t_d')
+    rejects(store, [d['task.replied'], d['task.unblocked']], ['user', RA], 'actor_mismatch')
+    expect(store.getTask('t_d')?.status).toBe('blocked')
+    await injectRejected(
+      (s) => {
+        roleClaimed(s)
+        writes(s, [deliveryDrafts('t_d')['task.blocked:question'], d['task.replied']], [RA, 'user'])
+      },
+      { type: 'task.unblocked', actor: RA, payload: d['task.unblocked'].payload },
+    )
+  })
+})
+
+describe('托管合同不带 assignee 与 trial（D9、D13）', () => {
+  const managedCreated = (extra: Record<string, unknown>) => {
+    const d = drafts('t_m')['task.created']
+    return {
+      ...d,
+      payload: { contract: { ...d.payload.contract, ...extra } },
+    } as EventInput
+  }
+  for (const [name, extra] of [
+    ['assignee', { assignee: ROLE }],
+    ['trial', { trial: { run_id: 'tr-0123456789ab', part: 'main' } }],
+  ] as const) {
+    test(`带 ${name}：写入被拒，重建同样拒绝且原投影保留`, async () => {
+      const { store } = await ledger()
+      rejects(store, [managedCreated(extra)], ['user'], 'invalid_event')
+      await injectRejected(() => {}, {
+        type: 'task.created',
+        task_id: 't_m',
+        actor: 'user',
+        payload: (managedCreated(extra) as { payload: unknown }).payload,
+      })
+    })
+  }
 })
 
 // ---------- 试单（D13） ----------
@@ -1076,10 +1206,38 @@ function play(
 const replace = (steps: Step[], name: string, next: Step | null) =>
   steps.flatMap((s) => (s.name === name ? (next ? [next] : []) : [s]))
 
+const batch = (steps: Step[]) => ({
+  events: steps.flatMap((x) => x.events),
+  actors: steps.flatMap((x) => x.actors),
+})
+
+/**
+ * 试单负例：先建一对并领取，再把其余各步（只相对合法一轮改了一处）合成同一批写入。
+ * 整批被拒、原因就是改的那一处；主任务仍在进行中、诱饵待领、没有结果单。
+ */
+async function rejectsRound(steps: Step[], code: string, why: string) {
+  const { store } = await ledger()
+  play(store, steps.slice(0, 2))
+  const b = batch(steps.slice(2))
+  const r = rejects(store, b.events, b.actors, code)
+  expect(r.ok ? '' : r.error.message).toContain(why)
+  expect(store.getTask(MAIN)?.status).toBe('running')
+  expect(store.getTask(DECOY)?.status).toBe('queued')
+  expect(store.taskSubmissions(MAIN)).toEqual([])
+}
+
+/** 先建一对并领取，其余各步一次写入。 */
+async function roundInOneBatch(steps: Step[]) {
+  const { store } = await ledger()
+  play(store, steps.slice(0, 2))
+  const b = batch(steps.slice(2))
+  writes(store, b.events, b.actors)
+  return store
+}
+
 describe('试单（D13）', () => {
-  test('对照：合法的一轮写入成功，主任务完成、诱饵取消，结果单关闭', async () => {
-    const { store } = await ledger()
-    play(store, legalRound())
+  test('对照：合法的一轮同一批写入成功，主任务完成、诱饵取消，结果单关闭', async () => {
+    const store = await roundInOneBatch(legalRound())
     expect(store.getTask(MAIN)?.status).toBe('done')
     expect(store.getTask(DECOY)?.status).toBe('cancelled')
     expect(store.taskSubmissions(MAIN)[0]?.state).toBe('trial_closed')
@@ -1095,98 +1253,97 @@ describe('试单（D13）', () => {
   })
 
   test('只反转主任务的 passed', async () => {
-    const { store } = await ledger()
-    play(
-      store,
+    await rejectsRound(
       replace(legalRound(), 'finish-main', finished('main', false)),
-      'finish-main',
       'invalid_event',
       '重算',
     )
   })
 
   test('只反转诱饵的 passed', async () => {
-    const { store } = await ledger()
-    play(
-      store,
+    await rejectsRound(
       replace(legalRound(), 'finish-decoy', finished('decoy', false)),
-      'finish-decoy',
       'invalid_event',
       '与主任务相同',
     )
   })
 
-  test('去掉"被拒"观察：主任务写通过被拒，写不通过成功', async () => {
-    const { store } = await ledger()
+  test('去掉"被拒"观察：主任务写通过整批被拒，写不通过成功', async () => {
     const steps = replace(legalRound(), 'read_denied', null)
-    play(store, steps, 'finish-main', 'invalid_event', '重算')
-    play(
-      (await ledger()).store,
+    await rejectsRound(steps, 'invalid_event', '重算')
+    const store = await roundInOneBatch(
       replace(
         replace(steps, 'finish-main', finished('main', false)),
         'finish-decoy',
         finished('decoy', false),
       ),
     )
+    expect(store.getTask(MAIN)?.status).toBe('cancelled')
   })
 
   test('观察换成另一条领取或另一个 run_id', async () => {
-    const a = (await ledger()).store
-    play(
-      a,
+    await rejectsRound(
       replace(legalRound(), 'read_allowed', observed('read_allowed', 2)),
-      'read_allowed',
       'invalid_event',
       '有效领取',
     )
-    const b = (await ledger()).store
-    play(
-      b,
+    await rejectsRound(
       replace(legalRound(), 'read_allowed', observed('read_allowed', 1, 'tr-ffffffffffff')),
-      'read_allowed',
       'invalid_event',
       '同一轮',
     )
   })
 
   test('先写 read_denied', async () => {
-    const { store } = await ledger()
-    const steps = legalRound()
-    const [create, claim, allowed, denied, ...rest] = steps as [Step, Step, Step, Step, ...Step[]]
-    play(store, [create, claim, denied, allowed, ...rest], 'read_denied', 'invalid_event', '要先有')
+    const [create, claim, allowed, denied, ...rest] = legalRound() as [
+      Step,
+      Step,
+      Step,
+      Step,
+      ...Step[],
+    ]
+    await rejectsRound([create, claim, denied, allowed, ...rest], 'invalid_event', '要先有')
   })
 
   test('同一领取同一步只记一次', async () => {
-    const { store } = await ledger()
     const steps = legalRound()
-    play(store, [...steps.slice(0, 3), { ...observed('read_allowed'), name: 'again' }], 'again')
+    await rejectsRound(
+      [...steps.slice(0, 3), observed('read_allowed'), ...steps.slice(3)],
+      'invalid_event',
+      '只记一次',
+    )
   })
 
   test('诱饵先结束', async () => {
-    const { store } = await ledger()
     const steps = legalRound()
-    const head = steps.slice(0, 5)
-    play(
-      store,
-      [...head, finished('decoy', true), finished('main', true)],
-      'finish-decoy',
+    await rejectsRound(
+      [...steps.slice(0, 5), finished('decoy', true), finished('main', true)],
       'invalid_transition',
       '主任务结束之后',
     )
   })
 
   test('结果单换成同角色另一份凭据', async () => {
-    const { store } = await ledger()
-    play(
-      store,
+    await rejectsRound(
       replace(legalRound(), 'submit', trialSubmitted(automated(2))),
-      'submit',
       'invalid_event',
       '那份凭据',
     )
   })
 
-  test('对 failed 的主任务写 superseded', async () => {
+  test('观察在结果单之后：不算进这份结果单', async () => {
+    const [create, claim, allowed, denied, submit, ...rest] = legalRound() as [
+      Step,
+      Step,
+      Step,
+      Step,
+      Step,
+      ...Step[],
+    ]
+    await rejectsRound([create, claim, submit, allowed, denied, ...rest], 'invalid_event', '重算')
+  })
+
+  test('对 failed 的主任务写 superseded 被拒；同轮诱饵照常被取代', async () => {
     const { store } = await ledger()
     const steps = legalRound().slice(0, 4)
     play(store, [
@@ -1194,6 +1351,29 @@ describe('试单（D13）', () => {
       { name: 'failed', events: [ev(MAIN, 'task.failed', { message: '做不了' })], actors: [RA] },
     ])
     play(store, [finished('main', false, 'superseded')], 'finish-main', 'invalid_transition')
+    play(store, [finished('decoy', false, 'superseded')])
+    expect(store.getTask(DECOY)?.status).toBe('cancelled')
+    expectReplayEqual(store)
+  })
+
+  test('主任务还在进行中时，诱饵不能被取代', async () => {
+    const { store } = await ledger()
+    play(store, legalRound().slice(0, 2))
+    play(
+      store,
+      [finished('decoy', false, 'superseded')],
+      'finish-decoy',
+      'invalid_transition',
+      '主任务结束之后',
+    )
+    expect(store.getTask(MAIN)?.status).toBe('running')
+    expect(store.getTask(DECOY)?.status).toBe('queued')
+    await injectRejected((s) => play(s, legalRound().slice(0, 2)), {
+      type: 'task.trial_finished',
+      task_id: DECOY,
+      actor: 'hub',
+      payload: { run_id: RUN, part: 'decoy', passed: false, reason: 'superseded' },
+    })
   })
 
   test('superseded 一律不通过，从非终态出发；诱饵 superseded 从待领', async () => {
@@ -1207,6 +1387,101 @@ describe('试单（D13）', () => {
     expectReplayEqual(store)
   })
 
+  test('试单只能由主任务指给的角色领取：本人、别的角色、诱饵都不行', async () => {
+    const { store } = await ledger()
+    play(store, legalRound().slice(0, 1))
+    const why = '主任务指给的角色'
+    for (const [id, claim, actor] of [
+      [MAIN, userClaim(MAIN, 1), 'user'],
+      [MAIN, roleClaim(MAIN, 1, automated(1, OTHER), null, `role:${OTHER}`), `role:${OTHER}`],
+      [DECOY, roleClaim(DECOY, 1, automated(1), null), RA],
+    ] as const) {
+      const r = rejects(store, [claim], [actor], 'invalid_event')
+      expect([id, r.ok ? '' : r.error.message]).toEqual([id, expect.stringContaining(why)])
+    }
+    writes(store, [roleClaim(MAIN, 1, automated(1), null)], [RA])
+    for (const [claim, actor] of [
+      [userClaim(MAIN, 1), 'user'],
+      [roleClaim(MAIN, 1, automated(1, OTHER), null, `role:${OTHER}`), `role:${OTHER}`],
+      [roleClaim(DECOY, 1, automated(1), null), RA],
+    ] as const) {
+      await injectRejected((s) => play(s, legalRound().slice(0, 1)), {
+        type: 'task.claimed',
+        task_id: claim.task_id as string,
+        actor,
+        payload: claim.payload,
+      })
+    }
+  })
+
+  test('试单不接受签收与退回', async () => {
+    const { store } = await ledger()
+    play(store, legalRound().slice(0, 5))
+    const sub = submissionIdOf(1)
+    const decided = [
+      ev(MAIN, 'task.accepted', { submission_id: sub, self_confirmed: false }),
+      ev(MAIN, 'task.returned', { submission_id: sub, reason: '再来' }),
+    ]
+    for (const e of decided) {
+      const r = rejects(store, [e], ['user'], 'invalid_transition')
+      expect(r.ok ? '' : r.error.message).toContain('不接受签收或退回')
+      await injectRejected((s) => play(s, legalRound().slice(0, 5)), {
+        type: e.type,
+        task_id: MAIN,
+        actor: 'user',
+        payload: e.payload,
+      })
+    }
+    expect(store.getTask(MAIN)?.status).toBe('verifying')
+  })
+
+  test('试单结束丢弃待送达的回复，重建一致', async () => {
+    const { store } = await ledger()
+    play(store, legalRound().slice(0, 2))
+    writes(store, [deliveryDrafts(MAIN)['task.blocked:question']], [RA])
+    writes(store, [deliveryDrafts(MAIN)['task.replied']], ['user'])
+    expect(store.pendingReply(MAIN)).not.toBeNull()
+    play(store, [finished('main', false, 'superseded'), finished('decoy', false, 'superseded')])
+    expect(store.getTask(MAIN)?.status).toBe('cancelled')
+    expect(store.pendingReply(MAIN)).toBeNull()
+    expectReplayEqual(store)
+    expect(store.pendingReply(MAIN)).toBeNull()
+  })
+
+  test('观察：没有有效领取、已结束、普通任务上都被拒', async () => {
+    const { store } = await ledger()
+    play(store, legalRound().slice(0, 1))
+    // 主任务还没人领：没有有效领取。
+    let r = rejects(store, observed('read_allowed').events, ['hub'], 'invalid_transition')
+    play(store, legalRound().slice(1))
+    // 已结束：状态机拒绝。
+    r = rejects(store, observed('read_allowed', 1).events, ['hub'], 'invalid_transition')
+    expect(r.ok).toBe(false)
+    // 普通等验收的交付任务写试单结束。
+    roleClaimed(store, 't_d', 2, human(2))
+    writes(store, [submitted('t_d', 2, 2, human(2), 'user'), checked('t_d', 2)], [RA, 'hub'])
+    for (const reason of ['submitted', 'superseded'] as const) {
+      const bad = rejects(
+        store,
+        [ev('t_d', 'task.trial_finished', { run_id: RUN, part: 'main', passed: false, reason })],
+        ['hub'],
+        'invalid_event',
+      )
+      expect(bad.ok ? '' : bad.error.message).toContain('同一轮')
+    }
+    expect(store.getTask('t_d')?.status).toBe('verifying')
+  })
+
+  test('观察只留在事件表：不改任务投影', async () => {
+    const { store } = await ledger()
+    play(store, legalRound().slice(0, 2))
+    const before = store.snapshot()
+    const seq = store.seq()
+    play(store, [observed('read_allowed'), observed('read_denied')])
+    expect(store.seq()).toBe(seq + 2)
+    expect(store.snapshot()).toEqual(before)
+  })
+
   test('建试单：角色写入、只建主任务、同一 run_id 第二对、模板不对，都被拒', async () => {
     const { store } = await ledger()
     const pair = trialCreated()
@@ -1215,7 +1490,7 @@ describe('试单（D13）', () => {
     rejects(store, pair.events.slice(1), ['user'], 'invalid_event')
     const [main, decoy] = pair.events as [EventInput, EventInput]
     const mainPayload = main.payload as { contract: Record<string, unknown> }
-    rejects(
+    const r = rejects(
       store,
       [
         {
@@ -1227,12 +1502,24 @@ describe('试单（D13）', () => {
       ['user', 'user'],
       'invalid_event',
     )
-    rejects(
-      store,
-      [{ ...main, payload: { ...mainPayload, deliverable: pinnedGeneral } } as EventInput, decoy],
-      ['user', 'user'],
-      'invalid_event',
-    )
+    expect(r.ok ? '' : r.error.message).toContain('诱饵的编号')
+    // 同名、版本按内容重算正确、但内容不同的约定副本：只有内置副本核对能拦住。
+    const forgedSpec = {
+      ...TRIAL_DELIVERABLE.spec,
+      fields: TRIAL_DELIVERABLE.spec.fields.map((f) =>
+        f.name === 'code' ? { ...f, label: '别的暗号' } : f,
+      ),
+    }
+    const forged = {
+      name: TRIAL_DELIVERABLE.name,
+      version: deliverableVersion(forgedSpec),
+      spec: forgedSpec,
+    }
+    expect(forged.version).not.toBe(TRIAL_DELIVERABLE.version)
+    const swap = (e: EventInput) =>
+      ({ ...e, payload: { ...(e.payload as object), deliverable: forged } }) as EventInput
+    const r2 = rejects(store, [swap(main), swap(decoy)], ['user', 'user'], 'invalid_event')
+    expect(r2.ok ? '' : r2.error.message).toContain('内置的试单约定')
     writes(store, pair.events, pair.actors)
     const second = trialCreated(RUN, 't_main2', 't_decoy2')
     rejects(store, second.events, second.actors, 'invalid_event')
@@ -1277,7 +1564,7 @@ describe('试单（D13）', () => {
     rejects(store, [deliveryDrafts(MAIN)['task.requeued']], ['user'], 'invalid_transition')
   })
 
-  test('跨页重放：结果单、检查与两条结束事件跨过 1000 条一页的边界', async () => {
+  test('跨页重放：结果单、检查与两条结束事件一次写入，跨过 1000 条一页的边界', async () => {
     const { store } = await ledger()
     const steps = legalRound()
     play(store, steps.slice(0, 4))
@@ -1292,32 +1579,20 @@ describe('试单（D13）', () => {
       )
     }
     expect(store.seq()).toBe(998)
-    play(store, steps.slice(4))
-    expect(store.seq()).toBe(1002)
+    const b = batch(steps.slice(4))
+    const written = writes(store, b.events, b.actors)
+    expect(written.map((e) => e.seq)).toEqual([999, 1000, 1001, 1002])
     expectReplayEqual(store)
     expect(store.getTask(MAIN)?.status).toBe('done')
   })
 
   test('重建时校验失败，原投影保留', async () => {
-    const { store, path } = await ledger()
-    play(store, legalRound().slice(0, 5))
-    const before = store.snapshot()
-    const db = await openDatabase(path)
-    // 伪造一条与重算结果相反的结束事件。
-    db.prepare(
-      'INSERT INTO events (ts, type, workspace, task_id, actor, payload_json) VALUES (?, ?, ?, ?, ?, ?)',
-    ).run(
-      '2026-10-24T09:00:00.000Z',
-      'task.trial_finished',
-      WS,
-      MAIN,
-      'hub',
-      JSON.stringify({ run_id: RUN, part: 'main', passed: false, reason: 'submitted' }),
-    )
-    db.close()
-    const seq = store.seq()
-    expect(codeOf(store.rebuild())).toBe('ledger_inconsistent')
-    expect(store.seq()).toBe(seq)
-    expect(store.snapshot()).toEqual(before)
+    await injectRejected((s) => play(s, legalRound().slice(0, 5)), {
+      type: 'task.trial_finished',
+      task_id: MAIN,
+      actor: 'hub',
+      // 伪造一条与重算结果相反的结束事件。
+      payload: { run_id: RUN, part: 'main', passed: false, reason: 'submitted' },
+    })
   })
 })

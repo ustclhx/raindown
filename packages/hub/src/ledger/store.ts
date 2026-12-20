@@ -1373,6 +1373,10 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     const c = draft.payload.contract
     const pinned = draft.payload.deliverable
     if (c.kind === 'managed') {
+      // 指给角色与试单标记只属于交付合同；托管旧字段的兼容不放宽这两项，写入与重建同样拒绝。
+      if (Object.hasOwn(c, 'assignee') || Object.hasOwn(c, 'trial')) {
+        return invalidEvent('托管合同不能带 assignee 或 trial')
+      }
       return pinned === undefined
         ? ok(null)
         : invalidEvent('托管任务的 task.created 不能带约定副本')
@@ -1484,6 +1488,15 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
         }
         const cred = credentialProblem(actorId, p.credential)
         if (cred !== null) return invalidEvent(cred)
+        // 试单只能由主任务指给的角色领取：本人、别的角色都不行，诱饵谁也不能领（D13）。
+        if (
+          trial &&
+          (meta?.trial_part !== 'main' ||
+            meta.assignee === null ||
+            parseRoleActor(actorId) !== meta.assignee)
+        ) {
+          return invalidEvent('试单只能由主任务指给的角色领取')
+        }
         // 截止时间：本人领取为空；角色领取必填，试单不计时（D9、D13）。
         if (actorId === USER_ACTOR || trial) {
           if (p.due_at !== null) return invalidEvent('本人领取与试单领取不设截止时间')
@@ -1564,6 +1577,7 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       }
       case 'task.accepted':
       case 'task.returned': {
+        if (trial) return noLease(status, draft.type, '试单自动结束，不接受签收或退回')
         const owner = ownerOf(taskId)
         if (actorId !== owner) {
           return fail(
@@ -1643,6 +1657,8 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
         return ok(null)
       }
       case 'task.unblocked': {
+        // 交付任务的解除卡住与回复一样由本人署名（托管任务的节点恢复不走这里）。
+        if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
         if (expiredBlock) return answered()
         if (draft.payload.reply_id === undefined) {
           return invalidEvent('交付任务只能因送达回复解除卡住（必须带 reply_id）')
@@ -1804,10 +1820,12 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       return invalidEvent('试单结束只能写在同一轮、同一角色（主任务或诱饵）的试单任务上')
     }
     const contract = JSON.parse(meta.contract_json) as DeliveryContract
-    if (p.reason === 'superseded') {
-      return p.passed ? invalidEvent('被取代的试单一律记为不通过') : ok(null)
+    if (p.reason === 'superseded' && p.passed) {
+      return invalidEvent('被取代的试单一律记为不通过')
     }
     if (p.part === 'main') {
+      // 主任务被取代：从任何非终态出发（终态由状态机拒绝）。
+      if (p.reason === 'superseded') return ok(null)
       const pending = get<{ claim_id: string }>(
         "SELECT claim_id FROM task_submissions WHERE task_id = ? AND state = 'pending'",
         taskId,
@@ -1818,7 +1836,7 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       const recomputed = trialResult(taskEventsOf(taskId, before), contract).passed
       return p.passed === recomputed ? ok(null) : invalidEvent('试单结论与按账本重算的结果不一致')
     }
-    // 诱饵：同一轮的主任务已在终态；交结果那条的结论等于主任务结束记录的结论。
+    // 诱饵：同一轮的主任务已在终态（交结果与被取代都一样）；交结果那条的结论等于主任务结束记录的结论。
     const main = get<{ id: string; status: TaskStatus }>(
       "SELECT id, status FROM tasks WHERE trial_run = ? AND trial_part = 'main'",
       p.run_id,
@@ -1826,6 +1844,8 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     if (!main || !(TERMINAL_STATUSES as readonly TaskStatus[]).includes(main.status)) {
       return noLease(status, 'task.trial_finished', '诱饵要在同一轮的主任务结束之后结束')
     }
+    // 诱饵被取代也要等主任务先结束；不核对结论。
+    if (p.reason === 'superseded') return ok(null)
     const finished = get<{ payload_json: string }>(
       `SELECT payload_json FROM events WHERE task_id = ? AND type = 'task.trial_finished'
          AND json_extract(payload_json, '$.reason') = 'submitted' AND seq < ?

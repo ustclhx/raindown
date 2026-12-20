@@ -8,7 +8,6 @@ import {
   approvalFingerprint,
   assessIsolation,
   BLOCKED_REQUEST_TEXT_MAX,
-  type BlockedReason,
   type BlockedRequest,
   type CompleteLeaseRequest,
   clipTail,
@@ -29,6 +28,7 @@ import {
   loadHubConfig,
   loadNodeConfig,
   loadRoles,
+  type ManagedBlockedReason,
   type ManagedContract,
   type OutOfBandSignal,
   ok,
@@ -324,7 +324,7 @@ interface BlockedSignal {
   question?: ReportQuestion
   missing?: string
   tried?: string
-  reason: BlockedReason
+  reason: ManagedBlockedReason
   message: string
   tail?: string[]
   session?: string
@@ -1107,7 +1107,7 @@ class LeaseRunner {
    * - 其他：不带。
    */
   private delegationFor(
-    reason: BlockedReason,
+    reason: ManagedBlockedReason,
     hint: Record<string, unknown> | undefined,
   ): Pick<BlockedSignal, 'decision_id' | 'request' | 'no_delegate'> {
     this.blockedDecision = undefined

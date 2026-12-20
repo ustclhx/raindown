@@ -37,7 +37,10 @@ export const TERMINAL_STATUSES = ['done', 'failed', 'cancelled'] as const satisf
 export const isTerminalStatus = (s: TaskStatus): boolean =>
   (TERMINAL_STATUSES as readonly TaskStatus[]).includes(s)
 
-export const BLOCKED_REASONS = [
+/**
+ * 托管任务（节点与执行器）能上报的卡住原因：托管合同、续约、完成与恢复字段只收这几项。
+ */
+export const MANAGED_BLOCKED_REASONS = [
   'awaiting_approval',
   'question',
   'no_progress',
@@ -45,9 +48,16 @@ export const BLOCKED_REASONS = [
   'workdir_missing',
   'node_lost',
   'other',
-  'claim_expired',
 ] as const
+export type ManagedBlockedReason = (typeof MANAGED_BLOCKED_REASONS)[number]
+/**
+ * 任务视图与收件箱用的全部卡住原因：另加交付任务的领取到期 `claim_expired`
+ * （只由 `task.claim_expired` 产生，add-role-claims D10）。
+ */
+export const BLOCKED_REASONS = [...MANAGED_BLOCKED_REASONS, 'claim_expired'] as const
 export type BlockedReason = (typeof BLOCKED_REASONS)[number]
+export const isManagedBlockedReason = (r: BlockedReason): r is ManagedBlockedReason =>
+  (MANAGED_BLOCKED_REASONS as readonly string[]).includes(r)
 /** 手动重试可重新派工的卡住原因；提示与工具说明共用此列表。 */
 export const RETRYABLE_BLOCKED_REASONS = [
   'crashed',
@@ -55,6 +65,11 @@ export const RETRYABLE_BLOCKED_REASONS = [
   'node_lost',
   'other',
 ] as const satisfies BlockedReason[]
+/** 托管任务的卡住原因（节点上报、fake 指令、恢复事实）。 */
+export const managedBlockedReason = z.enum(MANAGED_BLOCKED_REASONS).meta({
+  description:
+    '卡住原因：awaiting_approval 等审批、question 提问、no_progress 无进展、crashed 崩溃、workdir_missing 工作目录或会话丢失、node_lost 节点掉线（租约过期）、other 其他',
+})
 export const blockedReason = z.enum(BLOCKED_REASONS).meta({
   description:
     '卡住原因：awaiting_approval 等审批、question 提问、no_progress 无进展、crashed 崩溃、workdir_missing 工作目录或会话丢失、node_lost 节点掉线（租约过期）、other 其他、claim_expired 交付任务的领取到期（只由 task.claim_expired 产生）',
@@ -243,7 +258,7 @@ const fakeShape = {
     .max(86_400_000)
     .default(0)
     .meta({ description: '结束前等待的毫秒数，用于模拟长时间运行' }),
-  blocked_reason: blockedReason
+  blocked_reason: managedBlockedReason
     .optional()
     .meta({ description: 'outcome=blocked 时必填的卡住原因' }),
   message: z

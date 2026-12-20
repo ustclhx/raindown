@@ -7,6 +7,7 @@ import {
   isHttpDeclarableActor,
   isHubIssuedActor,
   isNodeActor,
+  isRoleActorName,
   matchPath,
   type PathMatch,
   type Principal,
@@ -247,14 +248,14 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
         return errorResponse(
           c,
           'reserved_actor',
-          `不能声明保留身份 ${declared}（user 之外的保留身份、node:* 与 supervisor 由中枢设置）`,
+          `不能声明保留身份 ${declared}（user 之外的保留身份、node:*、role:* 与 supervisor 由中枢设置）`,
         )
       }
       actor = declared === '' ? USER_ACTOR : declared
       c.set('auth', { kind: 'user' })
     } else if (bound) {
       // supervisor 只能由唤醒绑定 token 认定；即使旧文件中有这样的记录也不接受。
-      if (isHubIssuedActor(bound.actor)) {
+      if (isHubIssuedActor(bound.actor) || isRoleActorName(bound.actor)) {
         return errorResponse(c, 'reserved_actor', `绑定 token 不能代表 ${bound.actor}`)
       }
       if (declared !== '' && declared !== bound.actor) {

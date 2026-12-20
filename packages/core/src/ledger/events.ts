@@ -322,7 +322,7 @@ export const eventPayloads = {
     submission_id: submissionId,
     self_confirmed: z
       .boolean()
-      .meta({ description: '提交人与签收人是否同一人（中枢推导，本期总是本人确认）' }),
+      .meta({ description: '是否本人确认：提交人或代交对象是签收人时为真（中枢推导）' }),
     note: z.string().min(1).max(DECISION_TEXT_MAX).optional().meta({ description: '签收备注' }),
   }),
   'task.returned': z.strictObject({
