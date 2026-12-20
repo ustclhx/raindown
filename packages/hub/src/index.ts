@@ -52,9 +52,11 @@ export {
   credentialsDir,
   type HubTokenStore,
   hubTokensPath,
+  type IssuedRole,
   openTokenStore,
   type RevokeOutcome,
   sha256Hex,
+  type TokenFs,
 } from './server/tokens.ts'
 export {
   createWakeTokenAuthority,

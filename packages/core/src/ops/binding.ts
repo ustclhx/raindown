@@ -96,20 +96,24 @@ export function roleSessionAllows(op: Pick<Operation<never, unknown>, 'name'>): 
 }
 
 /**
- * 角色会话列出的操作：先按 `ROLE_SESSION_TOOLS` 的顺序，再按能力加上开关对应的工具。
- * 名单里的操作缺了是代码错误，直接抛出。
+ * 角色会话会列出的工具名：先按 `ROLE_SESSION_TOOLS` 的顺序，再按能力加上开关对应的工具。
+ * 会话列工具与生成接入配置（`renderAgentConfig` 的工具清单）都用这一份。
  */
-export function roleSessionOperations<T extends Pick<Operation<never, unknown>, 'name'>>(
-  ops: readonly T[],
-  can: readonly string[],
-): T[] {
-  const names: string[] = [
+export function roleSessionToolNames(can: readonly string[]): string[] {
+  return [
     ...ROLE_SESSION_TOOLS,
     ...Object.entries(ROLE_CAPABILITY_TOOLS)
       .filter(([capability]) => can.includes(capability))
       .map(([, tool]) => tool),
   ]
-  return names.map((name) => {
+}
+
+/** 角色会话列出的操作（顺序同 `roleSessionToolNames`）。名单里的操作缺了是代码错误，直接抛出。 */
+export function roleSessionOperations<T extends Pick<Operation<never, unknown>, 'name'>>(
+  ops: readonly T[],
+  can: readonly string[],
+): T[] {
+  return roleSessionToolNames(can).map((name) => {
     const op = ops.find((o) => o.name === name)
     if (!op) throw new Error(`角色会话的工具 ${name} 没有对应的操作`)
     return op

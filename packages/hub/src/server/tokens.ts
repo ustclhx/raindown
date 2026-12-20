@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { chmod, mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, open, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
   actor,
@@ -11,8 +11,10 @@ import {
   ok,
   type PrincipalKind,
   type Result,
+  ROLE_TOKEN_PREFIX,
   raindownPaths,
   roleActor,
+  sanitizeText,
   type TokenRoleRef,
   timestamp,
   tokenRoleRef,
@@ -22,25 +24,27 @@ import { z } from 'zod'
 /**
  * 绑定 token 与角色凭据的登记表（design D9；add-role-claims D3）：`state/hub-tokens.json`，权限 0600。
  *
- * - 登记表只存编号、身份、类别、代交标记、时间与摘要，不存明文；普通绑定 token 的明文只在签发时返回一次，
+ * - 登记表只存编号、身份、类别、代交标记、时间、摘要与备注，不存明文；备注是自由文本，写进去之前遮蔽疑似密钥；普通绑定 token 的明文只在签发时返回一次，
  *   角色凭据的明文另存在数据目录 `state/credentials/<编号>.token` 里，供本机工具配置引用；
  * - 校验时对**每一条**记录做常数时间比较，不提前退出；
  * - 写登记表、角色文件与凭据文件的操作都排在同一条写入队列里串行执行（`exclusive`），定时刷新最近使用时间
  *   也走这条队列，不会把已撤销的记录写回成有效；
- * - 签发只有落盘成功才加入可认证集合；撤销先在内存中生效（立即拒绝），再落盘、再删凭据文件；
+ * - 签发只有落盘成功才加入可认证集合；失败时只删本次创建的文件，删不掉就报告路径；撤销先在内存中生效（立即拒绝），再落盘、再删凭据文件；
  * - 文件损坏或记录不一致时中枢拒绝启动（不静默清空，避免已撤销的记录丢失后被覆盖）；
  * - 最近使用时间只在内存中更新，最多每 30 秒落盘一次，停止时再落盘；
  * - 启动时只删凭据目录里名字严格符合本功能格式、且登记表里没有对应有效记录的文件。
  */
 
 export const BOUND_TOKEN_PREFIX = 'fht_'
+/** 备注的长度上限（与协议的请求体一致）。 */
+const NOTE_MAX = 200
 
 const recordSchema = z.strictObject({
   id: hubTokenId,
   actor,
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
   issued_at: timestamp,
-  note: z.string().max(200).optional(),
+  note: z.string().max(NOTE_MAX).optional(),
   last_used_at: timestamp.nullable(),
   revoked_at: timestamp.nullable(),
   remote: z.boolean().optional(),
@@ -91,10 +95,23 @@ export interface RevokeOutcome {
 /** 队列内的操作：只能在 `exclusive` 的回调里用，自身不再排队。 */
 export interface TokenTx {
   /**
+   * 签发一份角色凭据（D3 的第 2–5 步；第 1 步"核对角色"由调用方在同一个队列回调里先做）：
+   * 排他写临时文件 → 改名成正式文件 → 登记表落盘 → **落盘成功后**才放进可认证集合并返回。
+   * 第 2–4 步任何一步失败都删掉本次创建的文件，登记表和内存里都没有这条记录，返回"凭据未签发"。
+   */
+  issueRole(req: { role: string; kind: PrincipalKind; note?: string }): Promise<Result<IssuedRole>>
+  /**
    * 撤销一组记录（D3 的同一个撤销过程）：内存 → 登记表 → 凭据文件。
    * `stopIfUnsaved` 时登记表落盘失败就不删凭据文件（删除角色按 D2 的次序停止）。
    */
   revoke(ids: readonly string[], opts?: { stopIfUnsaved?: boolean }): Promise<RevokeBatch>
+}
+
+/** 签发成功的结果：公开视图、凭据文件位置与仅这一次的明文。 */
+export interface IssuedRole {
+  token: HubTokenView
+  file: string
+  secret: string
 }
 
 export interface RevokeBatch {
@@ -124,6 +141,17 @@ export interface TokenStoreOptions {
   now?: () => number
   /** 最近使用时间的落盘间隔，默认 30 秒。 */
   flushMs?: number
+  /** 写登记表与凭据文件用的文件操作；测试替身用它让某一步失败或停在某一步（模拟停机）。 */
+  fs?: Partial<TokenFs>
+}
+
+/** 登记表与凭据文件的写入用到的文件操作。 */
+export interface TokenFs {
+  writeFile: typeof writeFile
+  open: typeof open
+  rename: typeof rename
+  chmod: typeof chmod
+  unlink: typeof unlink
 }
 
 export const sha256Hex = (value: string) => createHash('sha256').update(value).digest('hex')
@@ -147,19 +175,41 @@ export const credentialFilePath = (home: string, id: string) =>
 /** 本功能写进凭据目录的两种文件名：正式文件 `<编号>.token` 与临时文件 `.<编号>.tmp`。 */
 const CREDENTIAL_FILE_RE = /^(tok_[0-9a-f]{12})\.token$|^\.(tok_[0-9a-f]{12})\.tmp$/
 
-/** 先写 0600 临时文件再原子改名，最后再 chmod 一次（防止既有文件权限过宽）。 */
-async function writeAtomic(path: string, content: string): Promise<void> {
+const REAL_FS: TokenFs = { writeFile, open, rename, chmod, unlink }
+
+/**
+ * 先写 0600 临时文件再原子改名，最后再 chmod 一次（防止既有文件权限过宽）。改名成功就算落盘：
+ * 之后的 chmod 失败不报错（新文件本来就按 0600 创建），否则调用方会把已落盘的内容当成没写进去。
+ */
+async function writeAtomic(fs: TokenFs, path: string, content: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true })
   const tmp = `${path}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`
   try {
-    await writeFile(tmp, content, { flag: 'wx', mode: 0o600 })
-    await rename(tmp, path)
+    await fs.writeFile(tmp, content, { flag: 'wx', mode: 0o600 })
+    await fs.rename(tmp, path)
   } catch (err) {
-    await unlink(tmp).catch(() => {})
+    await fs.unlink(tmp).catch(() => {})
     throw err
   }
-  await chmod(path, 0o600)
+  await fs.chmod(path, 0o600).catch(() => {})
 }
+
+/** 签发失败的统一返回（D3）：写明凭据未签发；不带明文、摘要和底层错误原文。 */
+const notIssued = (why: string) =>
+  fail('failure', 'credential_not_issued', `凭据未签发：${why}。没有留下任何记录，可以直接重试`)
+
+/** 签发失败、本次写出的文件又没能删掉：如实报告文件路径，请使用者先删再重试（不带系统错误原文）。 */
+const notIssuedLeftover = (why: string, path: string) =>
+  fail(
+    'failure',
+    'credential_not_issued',
+    `凭据未签发（${why}），登记表没有新增记录。以下文件没能删除，请先手动删除，再重试。\n${path}`,
+    { files_not_removed: [path] },
+  )
+
+/** 备注是自由文本：写进登记表之前按自由文本规则遮蔽疑似密钥，长度上限不变（D3）。 */
+const cleanNote = (note: string | undefined) =>
+  note === undefined ? {} : { note: sanitizeText(note, NOTE_MAX) }
 
 const corrupt = (path: string, why?: string) =>
   fail(
@@ -192,6 +242,7 @@ export async function openTokenStore(
 ): Promise<Result<HubTokenStore>> {
   const path = hubTokensPath(home)
   const now = opts.now ?? Date.now
+  const fs: TokenFs = { ...REAL_FS, ...opts.fs }
   const iso = () => new Date(now()).toISOString()
   let records: TokenRecord[] = []
   try {
@@ -216,7 +267,7 @@ export async function openTokenStore(
   }
   /** 只在队列里调用：把给定的记录（缺省为内存中的最新状态）整体写盘。 */
   const writeNow = (list: readonly TokenRecord[] = records) =>
-    writeAtomic(path, `${JSON.stringify({ version: 1, tokens: list }, null, 2)}\n`)
+    writeAtomic(fs, path, `${JSON.stringify({ version: 1, tokens: list }, null, 2)}\n`)
   let dirty = false
   let timer: ReturnType<typeof setTimeout> | undefined
   const scheduleFlush = () => {
@@ -267,7 +318,88 @@ export async function openTokenStore(
     return { saved, outcomes }
   }
 
+  /** 新编号：登记表里没有的 `tok_` 加 12 位十六进制。 */
+  const freshId = () => {
+    let id: string
+    do id = `tok_${randomBytes(6).toString('hex')}`
+    while (records.some((r) => r.id === id))
+    return id
+  }
+
   const tx: TokenTx = {
+    async issueRole(req) {
+      const dir = credentialsDir(home)
+      const id = freshId()
+      const secret = `${ROLE_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
+      const tmp = join(dir, `.${id}.tmp`)
+      const file = credentialFilePath(home, id)
+      const dirProblem = `没能在 ${dir} 里写凭据文件，请检查这个目录的权限`
+      /** 本次创建、失败时要删掉的文件：独占创建成功后才有，改名后换成正式文件。 */
+      let owned: string | null = null
+      /** 失败收尾：删掉本次创建的文件；只有"已经不在"算删掉，删不掉就如实报告路径。 */
+      const abort = async (why: string) => {
+        if (owned === null) return notIssued(why)
+        try {
+          await fs.unlink(owned)
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return notIssuedLeftover(why, owned)
+        }
+        return notIssued(why)
+      }
+      // 第 2 步：目录 0700；明文排他写进临时文件（0600）。建目录、独占创建失败时还没有本次的文件，
+      // 同名文件（如果有）不是这次创建的，不删。
+      try {
+        await mkdir(dir, { recursive: true, mode: 0o700 })
+        await fs.chmod(dir, 0o700)
+      } catch {
+        return notIssued(dirProblem)
+      }
+      let handle: Awaited<ReturnType<typeof open>>
+      try {
+        handle = await fs.open(tmp, 'wx', 0o600)
+      } catch {
+        return notIssued(dirProblem)
+      }
+      owned = tmp
+      try {
+        await handle.writeFile(`${secret}\n`)
+      } catch {
+        await handle.close().catch(() => {})
+        return abort(dirProblem)
+      }
+      try {
+        await handle.close()
+      } catch {
+        return abort(dirProblem)
+      }
+      // 第 3 步：改名成正式文件。
+      try {
+        await fs.rename(tmp, file)
+      } catch {
+        return abort(dirProblem)
+      }
+      owned = file
+      const record: TokenRecord = {
+        id,
+        actor: roleActor(req.role),
+        sha256: sha256Hex(secret),
+        issued_at: iso(),
+        ...cleanNote(req.note),
+        last_used_at: null,
+        revoked_at: null,
+        role: { id: req.role, kind: req.kind, delegate: req.kind === 'human' },
+      }
+      // 第 4 步：登记表落盘（内存里的记录还没变）。
+      try {
+        await writeNow([...records, record])
+      } catch {
+        return abort('没能写进登记表')
+      }
+      // 第 5 步：落盘成功后才放进可认证集合。
+      records = [...records, record]
+      return ok({ token: view(record), file, secret })
+    },
+
     async revoke(ids, o = {}) {
       const found = records.filter((r) => ids.includes(r.id))
       markRevoked(found)
@@ -305,15 +437,13 @@ export async function openTokenStore(
     issue(req) {
       return enqueue(async () => {
         const secret = `${BOUND_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
-        let id: string
-        do id = `tok_${randomBytes(6).toString('hex')}`
-        while (records.some((r) => r.id === id))
+        const id = freshId()
         const record: TokenRecord = {
           id,
           actor: req.actor,
           sha256: sha256Hex(secret),
           issued_at: iso(),
-          ...(req.note === undefined ? {} : { note: req.note }),
+          ...cleanNote(req.note),
           last_used_at: null,
           revoked_at: null,
           ...(req.remote === undefined ? {} : { remote: req.remote }),

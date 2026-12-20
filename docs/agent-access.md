@@ -474,11 +474,13 @@ RAINDOWN_HUB_TOKEN_FILE=<0600 文件> + RAINDOWN_LEASE_TOKEN_FILE="" + FLOW_LEAS
 
 ### 每家可粘贴的配置
 
-下面的 `<凭据文件>` 是一个权限 0600 的文件。把两个派工变量写成空串，是为了挡住从外层继承来的派工凭据，原因见"凭据"一节。
+下面三段由 `raindown role config <角色标识> --tool claude|codex|agy --credential-file <凭据文件>` 生成：命令会填好数据目录、凭据文件、本机的启动命令和这个角色实际会列出的工具。这里用占位符，按没开额外能力的角色（六个工具）生成；开了建任务能力的角色多一个 `task_create`。`<凭据文件>` 是 `raindown role credential issue` 写出的、权限 0600 的文件。生成的配置只是文字，Raindown 不会替你写进任何工具的配置文件。
 
-路径请填绝对路径。`<角色标识>` 填与凭据对应、通过 `checkMcpActor` 校验的标识，例如 `reviewer`。不要直接填中文显示名或 `user` 等保留身份。
+**Claude Code**（`.mcp.json` 是本轮实测格式；交互模式第一次要批准一次）
 
-**Claude Code**：项目根目录的 `.mcp.json`，或 `claude --mcp-config <文件>` 用的文件（本轮实测格式）。交互模式第一次要批准一次。
+<!-- generated:role-config:claude -->
+
+项目根目录的 `.mcp.json`：
 
 ```json
 {
@@ -486,7 +488,12 @@ RAINDOWN_HUB_TOKEN_FILE=<0600 文件> + RAINDOWN_LEASE_TOKEN_FILE="" + FLOW_LEAS
     "raindown": {
       "type": "stdio",
       "command": "bun",
-      "args": ["<raindown 安装目录>/packages/cli/src/main.ts", "mcp", "--actor", "<角色标识>"],
+      "args": [
+        "<raindown 安装目录>/packages/cli/src/main.ts",
+        "mcp",
+        "--role",
+        "<角色标识>"
+      ],
       "env": {
         "RAINDOWN_HOME": "<数据目录>",
         "RAINDOWN_HUB_TOKEN_FILE": "<凭据文件>",
@@ -498,30 +505,100 @@ RAINDOWN_HUB_TOKEN_FILE=<0600 文件> + RAINDOWN_LEASE_TOKEN_FILE="" + FLOW_LEAS
 }
 ```
 
-Claude Code 会继承派工凭据。向导请生成上面的 JSON，保留两个空串。若只登记到项目，可用 `claude mcp add -s project raindown -e RAINDOWN_HOME="<数据目录>" -e RAINDOWN_HUB_TOKEN_FILE="<凭据文件>" -e RAINDOWN_LEASE_TOKEN_FILE= -e FLOW_LEASE_TOKEN_FILE= -- bun "<安装目录>/packages/cli/src/main.ts" mcp --actor "<角色标识>"`。使用者范围的登记本轮未测。
+项目的 `.claude/settings.json`：逐个放行这个角色的工具：
 
-**Codex**：粘贴进 `~/.codex/config.toml`（键名与本轮 `-c` 实测一致；写进这个文件的效果本轮没测）。Codex 不继承外层环境，不需要写空串。
+```json
+{
+  "permissions": {
+    "allow": [
+      "mcp__raindown__task_list",
+      "mcp__raindown__task_claim",
+      "mcp__raindown__task_show",
+      "mcp__raindown__raindown_report",
+      "mcp__raindown__kb_search",
+      "mcp__raindown__kb_get"
+    ]
+  }
+}
+```
+
+在放有 `.mcp.json` 的项目里试用，无需改全局配置：
+
+```sh
+claude --mcp-config .mcp.json --strict-mcp-config \
+  --allowedTools 'mcp__raindown__task_list,mcp__raindown__task_claim,mcp__raindown__task_show,mcp__raindown__raindown_report,mcp__raindown__kb_search,mcp__raindown__kb_get' \
+  -- '用 task_list 列出你能看到的任务'
+```
+
+- 交互模式第一次打开项目时，Claude Code 会问是否启用项目里的 `.mcp.json`，选允许。
+- 只放行上面列出的 6 个工具，不要只写 `mcp__raindown`（那等于放行整个服务）。
+- `--allowedTools` 后面可以跟多个值，所以提示词前面的 `--` 不能省。
+- `env` 里两个写成空串的变量用来挡住从外层继承来的派工凭据，请保留。
+
+<!-- /generated:role-config:claude -->
+
+若只登记到项目，也可以用 `claude mcp add -s project raindown -e RAINDOWN_HOME="<数据目录>" -e RAINDOWN_HUB_TOKEN_FILE="<凭据文件>" -e RAINDOWN_LEASE_TOKEN_FILE= -e FLOW_LEASE_TOKEN_FILE= -- bun "<安装目录>/packages/cli/src/main.ts" mcp --role "<角色标识>"`。使用者范围的登记本轮未测。
+
+**Codex**（键名与本轮 `-c` 实测一致；写进项目级配置文件的效果本轮没测）
+
+<!-- generated:role-config:codex -->
+
+用临时参数试用，忽略使用者配置：
+
+```sh
+codex exec --ephemeral --ignore-user-config \
+  -c 'mcp_servers.raindown.command="bun"' \
+  -c 'mcp_servers.raindown.args=["<raindown 安装目录>/packages/cli/src/main.ts", "mcp", "--role", "<角色标识>"]' \
+  -c 'mcp_servers.raindown.env={RAINDOWN_HOME="<数据目录>",RAINDOWN_HUB_TOKEN_FILE="<凭据文件>"}' \
+  -c 'mcp_servers.raindown.tools.task_list.approval_mode="approve"' \
+  -c 'mcp_servers.raindown.tools.task_claim.approval_mode="approve"' \
+  -c 'mcp_servers.raindown.tools.task_show.approval_mode="approve"' \
+  -c 'mcp_servers.raindown.tools.raindown_report.approval_mode="approve"' \
+  -c 'mcp_servers.raindown.tools.kb_search.approval_mode="approve"' \
+  -c 'mcp_servers.raindown.tools.kb_get.approval_mode="approve"' \
+  -- '用 task_list 列出你能看到的任务'
+```
+
+项目的 `.codex/config.toml` 片段（`[mcp_servers.raindown]`）：
 
 ```toml
 [mcp_servers.raindown]
 command = "bun"
-args = ["<raindown 安装目录>/packages/cli/src/main.ts", "mcp", "--actor", "<角色标识>"]
+args = ["<raindown 安装目录>/packages/cli/src/main.ts", "mcp", "--role", "<角色标识>"]
 env = { RAINDOWN_HOME = "<数据目录>", RAINDOWN_HUB_TOKEN_FILE = "<凭据文件>" }
+tools.task_list.approval_mode = "approve"
+tools.task_claim.approval_mode = "approve"
+tools.task_show.approval_mode = "approve"
+tools.raindown_report.approval_mode = "approve"
 tools.kb_search.approval_mode = "approve"
 tools.kb_get.approval_mode = "approve"
-# 这个角色要用的其他工具，逐个加一行
 ```
 
-`codex mcp add` 没有放行参数，所以给 TOML 片段而不是命令。项目级 `.codex/config.toml` 要求项目已被信任，向导不要默认走这条路。
+- 先用试用命令确认能用。要长期用，把片段写进项目的 `.codex/config.toml`：Codex 只在这个项目被信任之后才读它。不要写进 `~/.codex/config.toml`。
+- 每个工具单独一行 `approval_mode`；不要用 `default_tools_approval_mode`，它会放行这个服务下的全部工具，包括以后新增的。
+- Codex 不继承外层环境，不需要写空串的派工变量。
 
-**Antigravity**：粘贴进 `~/.gemini/config/mcp_config.json`（全局）或工作区的 `.agents/mcp_config.json`（工作区文件是本轮实测格式；全局文件格式按[官方文档](https://antigravity.google/docs/mcp)，两者结构相同）。
+<!-- /generated:role-config:codex -->
+
+`codex mcp add` 没有放行参数，所以给 TOML 片段而不是命令。
+
+**Antigravity**（工作区文件是本轮实测格式）
+
+<!-- generated:role-config:agy -->
+
+工作区的 `.agents/mcp_config.json`（放在你要让 Antigravity 打开的那个项目目录下）：
 
 ```json
 {
   "mcpServers": {
     "raindown": {
       "command": "bun",
-      "args": ["<raindown 安装目录>/packages/cli/src/main.ts", "mcp", "--actor", "<角色标识>"],
+      "args": [
+        "<raindown 安装目录>/packages/cli/src/main.ts",
+        "mcp",
+        "--role",
+        "<角色标识>"
+      ],
       "env": {
         "RAINDOWN_HOME": "<数据目录>",
         "RAINDOWN_HUB_TOKEN_FILE": "<凭据文件>",
@@ -533,7 +610,13 @@ tools.kb_get.approval_mode = "approve"
 }
 ```
 
-`agy mcp add` 会写全局配置。按帮助，选项放在服务名前，带 `--actor` 时在服务名后加 `--`。本轮未验证命令行能否保留两个空值，向导请生成上面的 JSON。新服务不可见时，可先重开会话排查。
+- 第一次调用时 Antigravity 会逐个问是否允许，只允许这 6 个工具：task_list、task_claim、task_show、raindown_report、kb_search、kb_get。
+- `agy -p` 受账号资格限制用不了时，可以改用 ACP（`agy acp`），做法见 `docs/agent-access.md` 的 Antigravity 一节。
+- 只写工作区的文件，不要写进 `~/.gemini` 下的全局配置。`env` 里两个写成空串的变量用来挡住继承来的派工凭据，请保留。
+
+<!-- /generated:role-config:agy -->
+
+`agy mcp add` 会写全局配置，本轮也未验证命令行能否保留两个空值，请用上面的工作区文件。新服务不可见时，可先重开会话排查。
 
 ### 凭据
 

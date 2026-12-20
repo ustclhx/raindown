@@ -52,7 +52,9 @@ const SAMPLES: Record<string, Record<string, string>> = {
   role_add: { id: 'bot-guard', name: '守卫角色', kind: 'agent', workspace: 'product-res' },
   role_edit: { id: 'bot-guard', name: '改名' },
   role_remove: { id: 'bot-guard' },
+  role_credential_issue: { id: 'bot-guard', note: '给 codex 用' },
   role_credential_revoke: { id: 'tok_0123456789ab' },
+  role_config: { id: 'bot-guard', tool: 'codex', credential_file: '/tmp/bot-guard.token' },
   role_trial_start: { id: 'bot-guard' },
   role_trial_show: { id: 'bot-guard', run: 'tr-0123456789ab' },
 }
@@ -153,7 +155,14 @@ function guardProblems(
   const registered = new Set(ops.map((op) => op.name))
   const hit = new Set<string>()
   for (const [op, names] of Object.entries(hits)) {
-    if (!userOnly.has(op)) continue
+    if (!userOnly.has(op)) {
+      // 调用只给本人的接口的操作自己也必须只给本人（如 role_config 只读 roles-show，再在本地生成配置）。
+      for (const name of names) {
+        if (endpoints[name]?.userOnly)
+          problems.push(`操作 ${op} 调用了只给本人的接口 ${name}，但自己没有 userOnly；${FIX}`)
+      }
+      continue
+    }
     for (const name of names) {
       hit.add(name)
       if (!endpoints[name]?.userOnly)
@@ -187,11 +196,15 @@ function snapshot(root: string): Record<string, string> {
   return files
 }
 
-/** 用本人命令行逐个运行本人专用操作，记下每个操作实际命中的接口。 */
+/**
+ * 用本人命令行逐个运行操作，记下每个操作实际命中的接口。范围是带 `userOnly` 的操作与 `SAMPLES` 里列出的
+ * 操作的并集：某个已有操作丢了标记时它仍被运行，守卫报的是"调用了只给本人的接口却没有 userOnly"及修法，
+ * 而不是命中清单少了一行。
+ */
 async function collectHits(): Promise<Record<string, string[]>> {
   const { requests } = await setup()
   const hits: Record<string, string[]> = {}
-  for (const op of userOnlyOps()) {
+  for (const op of operations.filter((o) => o.userOnly || o.name in SAMPLES)) {
     const from = requests.length
     const out = await runCli([...argvOf(op), '--json'], commands)
     // 本人通过了操作自己的检查：要么发到了中枢（假中枢回 stub），要么是本地操作的业务错误。
@@ -224,6 +237,9 @@ describe('本人专用守卫', () => {
       role_edit: ['roles-edit'],
       role_remove: ['roles-remove'],
       role_credential_revoke: ['role-credentials-revoke'],
+      // 签发与生成配置（第 9B 节）：签发命中自己的接口；生成配置先经 roles-show 取已校验的角色。
+      role_credential_issue: ['role-credentials-issue'],
+      role_config: ['roles-show'],
       // 试单（add-role-claims 第 6 节）：两个操作各命中自己的接口。
       role_trial_start: ['role-trials-create'],
       role_trial_show: ['role-trials-show'],
@@ -241,6 +257,7 @@ describe('本人专用守卫', () => {
         'roles-add',
         'roles-edit',
         'roles-remove',
+        'role-credentials-issue',
         'role-credentials-revoke',
         'role-trials-create',
         'role-trials-show',
@@ -262,7 +279,12 @@ describe('本人专用守卫', () => {
       const ops = operations.map((o) => (o.name === op.name ? { name: o.name } : o))
       const problems = guardProblems(ops, ENDPOINTS, hits, RAINDOWN_TOOL_ACTIONS)
       expect(problems.length).toBeGreaterThan(0)
-      expect(problems.join('\n')).toContain(FIX)
+      // 定向提示：点名丢了标记的操作，并写明怎么改。
+      expect(problems.find((p) => p.includes(op.name) && p.includes(FIX))).toBeDefined()
+    }
+    // SAMPLES 里的每个操作现在都是本人专用（丢了标记时上面的守卫先给出定向提示）。
+    for (const name of Object.keys(SAMPLES)) {
+      expect([name, operations.find((o) => o.name === name)?.userOnly]).toEqual([name, true])
     }
     expect(userOnlyOps().map((op) => op.name)).toEqual(
       expect.arrayContaining(['task_accept', 'task_return']),

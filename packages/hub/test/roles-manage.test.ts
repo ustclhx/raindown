@@ -630,27 +630,45 @@ describe('类别依据（D2）', () => {
     must(await svc.add({ id: 'helper', name: '助手', kind: 'automated', workspaces: ['ws/demo'] }))
   })
 
-  test('从没签发过：没有依据，类别可以改；手改类别后首次签发（夹具）认得出，之后类别固定', async () => {
+  test('从没签发过：没有依据，类别可以改；手改类别后首次签发（真实签发）按新类别出凭据，之后类别固定', async () => {
     const home = await roleHome(roots)
     writePrincipal(home, 'fresh')
     const { svc, tokens } = await service(home)
     expect(svc.kindEvidence('fresh')).toBeNull()
-    // 写夹具之前：没有依据，经服务改类别可以。
+    // 签发之前：没有依据，经服务改类别可以。
     must(await svc.edit('fresh', { kind: 'automated' }))
     must(await svc.edit('fresh', { kind: 'human' }))
+    // 手改文件把类别改成自动化，再首次签发：不被拒，出的是角色凭据（不是代交凭据）。
     writePrincipal(home, 'fresh', { kind: 'automated' })
-    expect((await svc.show('fresh')).ok).toBe(true)
-    await tokens.close()
-    // 手改类别后首次签发（夹具写入新类别的记录，签发入口在 9B）：认证照常认得出。
-    writeRegistry(home, [roleRecord(7, 'fresh', 'automated')])
-    const { tokens: reopened, svc: svc2 } = await service(home)
-    expect(reopened.authenticate(roleSecret(7))?.role).toEqual({
+    const issued = must(await svc.issueCredential('fresh', {}))
+    expect(issued.credential).toMatchObject({ kind: 'automated', delegate: false })
+    expect(tokens.authenticate(issued.secret)?.role).toEqual({
       id: 'fresh',
       kind: 'automated',
       delegate: false,
     })
-    // 写入后用重新打开的服务：类别已固定。
+    // 类别已固定：改类别、手改后再签发都 role_kind_immutable；重启后依据仍在。
+    expect(svc.kindEvidence('fresh')).toBe('automated')
+    expect(await svc.edit('fresh', { kind: 'human' })).toMatchObject({
+      ok: false,
+      error: { code: 'role_kind_immutable' },
+    })
+    writePrincipal(home, 'fresh', { kind: 'human' })
+    expect(await svc.issueCredential('fresh', {})).toMatchObject({
+      ok: false,
+      error: { code: 'role_kind_immutable' },
+    })
+    expect(tokens.roleCredentials('fresh')).toHaveLength(1)
+    await tokens.close()
+    // 重开登记表：身份快照不变，依据仍在；文件类别改回 automated 后再改成 human 仍被拒。
+    const { svc: svc2, tokens: reopened } = await service(home)
+    expect(reopened.authenticate(issued.secret)?.role).toEqual({
+      id: 'fresh',
+      kind: 'automated',
+      delegate: false,
+    })
     expect(svc2.kindEvidence('fresh')).toBe('automated')
+    writePrincipal(home, 'fresh', { kind: 'automated' })
     expect(await svc2.edit('fresh', { kind: 'human' })).toMatchObject({
       ok: false,
       error: { code: 'role_kind_immutable' },
@@ -821,26 +839,33 @@ describe('受影响任务按组列出（D2、D16）', () => {
   })
 })
 
-describe('普通签发不产生角色记录（本节无签发入口）', () => {
-  /** 响应里带明文凭据的接口：只有普通令牌的签发。 */
+describe('只有角色的签发入口能产生角色记录（第 9B 节起；第 2 节的保证改为"只有这一条入口"）', () => {
+  /** 响应里带明文凭据的接口：普通令牌的签发与角色凭据的签发。 */
   const issuing = Object.entries(ENDPOINTS)
     .filter(([, d]) =>
       /"secret"/.test(JSON.stringify(z.toJSONSchema(d.response, { unrepresentable: 'any' }))),
     )
     .map(([name]) => name)
 
-  test('遍历接口：会返回明文凭据的只有 hub-tokens-issue；操作里没有签发', () => {
-    expect(issuing).toEqual(['hub-tokens-issue'])
-    expect(operations.filter((op) => /\bissue\b/.test(op.cli)).map((op) => op.name)).toEqual([])
-    expect(operations.map((op) => op.name)).not.toContain('role_credential_issue')
-    expect(Object.keys(ENDPOINTS)).not.toContain('role-credentials-issue')
+  test('遍历接口与操作：会返回明文凭据的只有两个接口，签发角色凭据的操作只有 role_credential_issue', () => {
+    expect(issuing).toEqual(['hub-tokens-issue', 'role-credentials-issue'])
+    expect(operations.filter((op) => /\bissue\b/.test(op.cli)).map((op) => op.name)).toEqual([
+      'role_credential_issue',
+    ])
+    // 它是本人专用、只调这一个接口（user-only-guard.test.ts 实测命中）。
+    expect(operations.find((op) => op.name === 'role_credential_issue')?.userOnly).toBe(true)
+    expect(ENDPOINTS['role-credentials-issue']).toMatchObject({ role: 'deny', userOnly: true })
   })
 
-  test('实际调用签发入口与角色管理接口：role: 身份、带 role 字段都被拒；重启后登记表里没有角色记录', async () => {
+  test('实际调用签发入口与角色管理接口：普通签发对 role: 身份、带 role 字段都拒绝；角色签发不收类别等字段；重启后角色记录只有角色签发出的那一条', async () => {
     const home = await roleHome(roots)
+    writePrincipal(home, 'helper')
+    commitPrincipals(home)
     const { call } = await startHub(home)
     const role = { id: 'helper', kind: 'human', delegate: true }
-    for (const name of issuing) {
+    const plain = issuing.filter((name) => name !== 'role-credentials-issue')
+    expect(plain).toEqual(['hub-tokens-issue'])
+    for (const name of plain) {
       const def = ENDPOINTS[name as keyof typeof ENDPOINTS]
       for (const body of [
         { actor: 'role:helper' },
@@ -860,17 +885,40 @@ describe('普通签发不产生角色记录（本节无签发入口）', () => {
     ]) {
       expect((await call('/v1/roles', { body })).status).toBe(400)
     }
-    // 正常签发照旧。
+    // 角色签发只收备注：类别、代交标记、身份、remote 都不能由请求指定。
+    for (const body of [
+      { kind: 'automated' },
+      { delegate: false },
+      { role: { ...role, kind: 'automated', delegate: false } },
+      { actor: 'role:bot' },
+      { remote: true },
+      { secret: 'x' },
+    ]) {
+      const r = await call('/v1/roles/helper/credentials', { body })
+      expect([JSON.stringify(body), r.status, r.body.error?.code]).toEqual([
+        JSON.stringify(body),
+        400,
+        'invalid_arguments',
+      ])
+    }
+    expect(existsSync(credentialsDir(home))).toBe(false)
+    // 正常签发照旧；角色签发按角色文件的类别出代交凭据。
     const ok = await call('/v1/hub/tokens', { body: { actor: 'node:n1' } })
     expect(ok.status).toBe(201)
+    const issued = await call('/v1/roles/helper/credentials', { body: { note: '给 claude 用' } })
+    expect(issued.status).toBe(201)
+    const cred = (issued.body.data as { credential: { id: string } }).credential.id
     await hub?.stop()
     hub = undefined
     const reopened = must(await openTokenStore(home))
     cleanups.push(() => void reopened.close())
     expect(
-      reopened.list().filter((t) => t.role || t.actor.toLowerCase().startsWith('role:')),
-    ).toEqual([])
-    expect(existsSync(credentialsDir(home))).toBe(false)
+      reopened
+        .list()
+        .filter((t) => t.role || t.actor.toLowerCase().startsWith('role:'))
+        .map((t) => [t.id, t.actor, t.role]),
+    ).toEqual([[cred, 'role:helper', { id: 'helper', kind: 'human', delegate: true }]])
+    expect(readdirSync(credentialsDir(home))).toEqual([`${cred}.token`])
   })
 })
 

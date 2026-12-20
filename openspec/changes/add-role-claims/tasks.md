@@ -311,11 +311,11 @@
 
 目标：前面的守卫都合并之后，才让角色凭据真正能被签发。对应 Scenario：role-identity 的签发相关；role-onboarding"生成三种本机工具的配置"；policy-engine 全部；knowledge-access 的操作清单。
 
-- [ ] 9B.1 签发（D3 的五步次序与失败结果）：接口 `role-credentials-issue`、操作 `role_credential_issue`、命令 `raindown role credential issue <id>` 同节注册；签发时按 D2 的依据比对类别；明文只在这次响应里。第 2 节"没有入口能产生角色记录"的断言改为"只有这一条入口"，其余断言保留。
-- [ ] 9B.2 `renderAgentConfig`（D14）：输入由调用方先加载并校验的工具清单；三种工具；服务名校验；只输出文字。`role_config` 操作先经 `GET /v1/roles/:id` 取已校验的角色再渲染；命令 `raindown role config <id> --tool … --credential-file …`。
-- [ ] 9B.3 `docs/agent-access.md` 三份片段放进生成标记之间；`bun run docs:agent-config` 重新生成；守卫测试逐字比较，不一致时提示运行该命令；文档里建议写进全局配置的 Codex 片段改成项目级或命令行临时参数。
-- [ ] 9B.4 策略（D18）：两个动作已在第 2、5 节登记；本节追加 `raindown role credential issue` 的决策用例。
-- [ ] 9B.5 `user-only-guard.test.ts` 覆盖全部新本人接口都被操作实际调用；第 4 节的"接口 × 身份"全表在本节跑最终一遍。
+- [x] 9B.1 签发（D3 的五步次序与失败结果）：接口 `role-credentials-issue`、操作 `role_credential_issue`、命令 `raindown role credential issue <id>` 同节注册；签发时按 D2 的依据比对类别；明文只在这次响应里。第 2 节"没有入口能产生角色记录"的断言改为"只有这一条入口"，其余断言保留。
+- [x] 9B.2 `renderAgentConfig`（D14）：输入由调用方先加载并校验的工具清单；三种工具；服务名校验；只输出文字。`role_config` 操作先经 `GET /v1/roles/:id` 取已校验的角色再渲染；命令 `raindown role config <id> --tool … --credential-file …`。
+- [x] 9B.3 `docs/agent-access.md` 三份片段放进生成标记之间；`bun run docs:agent-config` 重新生成；守卫测试逐字比较，不一致时提示运行该命令；文档里建议写进全局配置的 Codex 片段改成项目级或命令行临时参数。
+- [x] 9B.4 策略（D18）：两个动作已在第 2、5 节登记；本节追加 `raindown role credential issue` 的决策用例。
+- [x] 9B.5 `user-only-guard.test.ts` 覆盖全部新本人接口都被操作实际调用；第 4 节的"接口 × 身份"全表在本节跑最终一遍。
 
 **完成标准**
 - 签发：登记表有编号、身份、类别、代交标记、时间与摘要，没有明文；凭据文件 0600、目录 0700；第 2、3、4 步失败各用测试替身测一次，结果与 D3 一致、删除本次创建的文件；正式文件发布后停机、登记表落盘后停机各测一次重启：前者遗留文件被清理、目录里其他文件不动，后者凭据有效且列表能找到路径和撤销入口；用实际明文和实际摘要值搜日志、失败页面、命令行输出和结构化返回都搜不到。列表显示编号、类别、代交标记、时间和状态，有效项还显示文件路径与撤销入口。只有签发成功时的一次性响应和结果页允许出现明文。其余响应、列表、命令行、日志、失败页均不含明文，任何对外输出都不含实际摘要。

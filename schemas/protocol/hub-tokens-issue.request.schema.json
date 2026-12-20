@@ -9,6 +9,7 @@
       "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
     },
     "note": {
+      "description": "备注；疑似密钥的部分写进登记表前会被遮蔽",
       "type": "string",
       "maxLength": 200
     },

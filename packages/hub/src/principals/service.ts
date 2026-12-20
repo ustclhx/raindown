@@ -10,6 +10,8 @@ import {
   editPrincipal,
   fail,
   type HubTokenView,
+  type IssueRoleCredentialData,
+  type IssueRoleCredentialRequest,
   type ListRolesData,
   listPrincipals,
   ok,
@@ -23,6 +25,7 @@ import {
   type RoleCredentialView,
   type RoleSummaryView,
   readPrincipal,
+  redactSecrets,
   removePrincipalFile,
   type ShowRoleData,
 } from '@raindown/core'
@@ -36,7 +39,8 @@ import { closeRoleTrials, type TrialLedger } from './trial.ts'
  * 两个请求同时到达也不会撞上 config 仓库的索引锁。
  *
  * 删除、撤销最后一份凭据、缩小项目范围都不放回或改派它手里的任务，只按组列出来交给使用者处理。
- * 删除角色时按取代规则结束它没结束的试单（D13）；正常任务不动。本节不签发凭据（签发入口在 9B）。
+ * 删除角色时按取代规则结束它没结束的试单（D13）；正常任务不动。
+ * 角色凭据只经 `issueCredential` 签发，明文只出现在那一次的返回里和凭据文件中。
  */
 
 export interface PrincipalServiceDeps {
@@ -52,6 +56,14 @@ export interface PrincipalService {
   add(req: AddRoleRequest): Promise<Result<AddRoleData>>
   edit(id: string, req: EditRoleRequest): Promise<Result<EditRoleData>>
   remove(id: string): Promise<Result<RemoveRoleData>>
+  /**
+   * 签发一份角色凭据（D3）：角色记录唯一的产生途径。在写入队列里先现读角色文件、按 D2 的依据核对类别
+   * （第 1 步），再由登记表完成第 2–5 步。`human` 只出代交凭据，`automated` 只出角色凭据。
+   */
+  issueCredential(
+    id: string,
+    req: IssueRoleCredentialRequest,
+  ): Promise<Result<IssueRoleCredentialData>>
   revokeCredential(id: string): Promise<Result<RevokeRoleCredentialData>>
   /**
    * 撤销一条登记记录并给角色凭据算出受影响的任务（D3 的同一个撤销过程）：`hub token revoke` 与
@@ -63,6 +75,11 @@ export interface PrincipalService {
    * 都没有时为 null，任何类别都允许。
    */
   kindEvidence(id: string): PrincipalKind | null
+}
+
+const KIND_TEXT: Record<PrincipalKind, string> = {
+  human: '人带着的 agent',
+  automated: '自动化',
 }
 
 const GROUP_ACTIONS: Record<AffectedGroup, AffectedTasksView[number]['actions']> = {
@@ -138,7 +155,7 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
   }
 
   const notFound = (id: string): Result<never> =>
-    fail('failure', 'role_not_found', `没有角色 ${id}`)
+    fail('failure', 'role_not_found', `没有角色 ${redactSecrets(id)}`)
 
   const revokeToken = async (id: string): Promise<Result<RevokeTokenData>> => {
     const before = tokens.list().find((t) => t.id === id)
@@ -252,6 +269,42 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
     },
 
     revokeToken,
+
+    issueCredential(id, req) {
+      return tokens.exclusive(async (tx) => {
+        // 第 1 步：现读角色文件，核对存在、合法，类别与已有依据一致。
+        const read = await readPrincipal(home, id)
+        if (read.state === 'absent') return notFound(id)
+        if (read.state === 'invalid') {
+          return fail(
+            'failure',
+            'invalid_role',
+            `角色 ${id} 的文件有问题，凭据未签发；请先改好角色文件`,
+            { problems: read.problems },
+          )
+        }
+        const { kind } = read.principal
+        const evidence = kindEvidence(id)
+        if (evidence !== null && evidence !== kind) {
+          return fail(
+            'failure',
+            'role_kind_immutable',
+            `角色 ${id} 以前按"${KIND_TEXT[evidence]}"签发过凭据或用凭据写过记录，现在文件里是"${KIND_TEXT[kind]}"，凭据未签发；请把角色文件的类别改回去，或换一个新标识`,
+          )
+        }
+        const issued = await tx.issueRole({
+          role: id,
+          kind,
+          ...(req.note === undefined ? {} : { note: req.note }),
+        })
+        if (!issued.ok) return issued
+        return ok({
+          role: id,
+          credential: credentialView(issued.data.token),
+          secret: issued.data.secret,
+        })
+      })
+    },
 
     async revokeCredential(credentialId) {
       const record = tokens.list().find((t) => t.id === credentialId && t.role)

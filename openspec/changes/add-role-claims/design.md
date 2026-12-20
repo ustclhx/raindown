@@ -386,7 +386,7 @@ PRD §3：普通接单的角色只有 6 个工具，领到的任务说明不超�
 
 **配置生成**（`core/src/principals/agent-config.ts`，纯函数，网页、命令行 `raindown role config`、文档守卫共用）：输入工具（`claude` / `codex` / `agy`）、**工具清单**（由调用方先加载并校验角色文件，按 `ROLE_SESSION_TOOLS` 加上它开了的能力算出，网页、命令行、预览和文档生成都这样传入；纯函数自己不读文件）、服务名（缺省 `raindown`，必须匹配 `^[a-z][a-z0-9_]{0,15}$`，同一个工具里接多个角色时由使用者换名）、数据目录、凭据文件、Raindown 的启动命令（中枢按自己所在的安装目录给出 `bun` 与 `packages/cli/src/main.ts` 的绝对路径）、角色标识。输出照 `docs/agent-access.md` 的实测：
 
-- **Claude Code**：项目根目录 `.mcp.json` 的片段（`type: stdio`，`args` 末尾 `mcp --role <标识>`，`env` 写 `RAINDOWN_HOME`、`RAINDOWN_HUB_TOKEN_FILE` 和两个空串 `RAINDOWN_LEASE_TOKEN_FILE`、`FLOW_LEASE_TOKEN_FILE`）；`.claude/settings.json` 的 `permissions.allow` 片段，逐个列 `mcp__<服务名>__<工具>`；以及不写任何文件的试用命令 `claude --mcp-config <文件> --strict-mcp-config --allowedTools '<逐个列出>' -- '<提示词>'`（`--` 不能省）。
+- **Claude Code**：项目根目录 `.mcp.json` 的片段（`type: stdio`，`args` 末尾 `mcp --role <标识>`，`env` 写 `RAINDOWN_HOME`、`RAINDOWN_HUB_TOKEN_FILE` 和两个空串 `RAINDOWN_LEASE_TOKEN_FILE`、`FLOW_LEASE_TOKEN_FILE`）；`.claude/settings.json` 的 `permissions.allow` 片段，逐个列 `mcp__<服务名>__<工具>`；以及无需改全局配置的试用命令 `claude --mcp-config <文件> --strict-mcp-config --allowedTools '<逐个列出>' -- '<提示词>'`（`--` 不能省）。
 - **Codex**：`[mcp_servers.<服务名>]` 的 TOML 片段（`command`、`args`、`env` 写 `RAINDOWN_HOME`、`RAINDOWN_HUB_TOKEN_FILE`；每个工具一行 `tools.<工具>.approval_mode = "approve"`，不用 `default_tools_approval_mode`）；以及等价的不改配置的 `codex exec --ignore-user-config -c …` 命令。说明项目级 `.codex/config.toml` 要先信任项目，向导不默认走这条路。
 - **Antigravity**：工作区 `.agents/mcp_config.json` 的片段（`env` 带两个空串）；说明第一次调用会逐个问是否允许，只允许这几个工具；说明 `agy -p` 受账号资格限制时可改用 ACP（见 `docs/agent-access.md`）。Antigravity 不是验收必过项（D19）。
 

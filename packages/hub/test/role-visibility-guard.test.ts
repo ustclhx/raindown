@@ -36,7 +36,8 @@ import {
  * 在真实中枢（`runHub`）上，九种调用方各拿真实凭据，逐个请求每个接口，断言状态码与错误码。
  * 表里标"基准"的格（tasks.md 第 4 节）在本节改行为之前先对原代码实跑，按实际结果写进来；之后任何改动都要改表。
  * 第 4 节验读取、默认拒绝和"看不到 = 不存在"；第 5 节放行角色的领取、上报、建任务（写成功与隐藏对照见
- * `delivery-role-claim.test.ts`），试单在第 6 节补，第 9B 节跑最终全表。
+ * `delivery-role-claim.test.ts`），试单在第 6 节补，第 9B 节跑最终全表：加了签发接口，并用真实签发出的凭据
+ * 重跑角色那一列。
  *
  * 每格的请求见 `guard-cells.ts`：会改动状态的接口每格各建一张新任务，本人那格按正常流程准备好。
  */
@@ -83,6 +84,8 @@ const GUARD_TABLE: Readonly<Record<EndpointName, Row>> = {
   'roles-add': row(BAD, UO, UO, SD, RN, UO, F, F, U),
   'roles-edit': row(BAD, UO, UO, SD, RN, UO, F, F, U),
   'roles-remove': row('404 role_not_found', UO, UO, SD, RN, UO, F, F, U),
+  // 签发（第 9B 节）：只给本人；表里只验到"没有这个角色"，成功路径与真实签发的角色凭据见下面的用例。
+  'role-credentials-issue': row('404 role_not_found', UO, UO, SD, RN, UO, F, F, U),
   'role-credentials-revoke': row('404 not_found', UO, UO, SD, RN, UO, F, F, U),
   // 试单（第 6 节）：只给本人；表里只验到"没有这个角色 / 这一轮"，成功路径见 POSITIVE_ELSEWHERE。
   'role-trials-create': row('404 role_not_found', UO, UO, SD, RN, UO, F, F, U),
@@ -178,6 +181,10 @@ function guardProblems(
 
 /** 表里只验到拒绝或输入错误、成功路径在别处测的格：接口 → [测试文件, 用例名]。守卫自检核对用例确实存在。 */
 const POSITIVE_ELSEWHERE: Readonly<Record<string, readonly [string, string]>> = {
+  'role-credentials-issue': [
+    'packages/hub/test/roles-issue.test.ts',
+    '经接口签发：201、只这一次带明文；文件 0600、目录 0700；登记表有编号、身份、类别、代交标记、时间与摘要，没有明文；明文能认证',
+  ],
   'role-trials-create': [
     'packages/hub/test/role-trial.test.ts',
     '真实中枢：本人经两个试单接口跑试单、看结果，角色凭据与降级身份被拒',
@@ -322,6 +329,66 @@ describe('接口 × 身份（真实中枢，九种调用方）', () => {
     })
     expect([denied.status, denied.body.error.code]).toEqual([403, 'user_only'])
   })
+
+  test('真实签发的角色凭据（第 9B 节）：本人经签发接口给 bot 签发，用它重跑角色那一列，每格与表一致；建任务记在这个角色名下，领取、上报记在这份凭据上', async () => {
+    const issued = await h.user(`/v1/roles/${GUARD_ROLE}/credentials`, { note: '守卫全表' })
+    expect(issued.status).toBe(201)
+    const secret = issued.body.data.secret as string
+    const credential = issued.body.data.credential.id as string
+    const fixture = h.tokens.role
+    h.tokens.role = secret
+    try {
+      const got: Record<string, Cell> = {}
+      const want: Record<string, Cell> = {}
+      for (const name of Object.keys(ENDPOINTS) as EndpointName[]) {
+        const req = await CELL_REQUESTS[name](h, 'role', shared)
+        const r = await h.call(req.path, 'role', {
+          method: req.method ?? 'GET',
+          ...(req.method === 'POST' ? { body: req.body } : {}),
+        })
+        got[name] = `${r.status}${r.body?.error?.code ? ` ${r.body.error.code}` : ''}`
+        want[name] = GUARD_TABLE[name].role
+      }
+      expect(got).toEqual(want)
+      // 写入确实用的是这份凭据：会话绑定报它的编号；领取记在它名下。
+      const binding = await h.call('/v1/binding', 'role')
+      expect(binding.body.data.credential).toEqual({ id: credential, delegate: false })
+      type Ev = { type: string; actor: string; payload: Record<string, unknown> }
+      const eventsOf = async (task: string) =>
+        (await h.user(`/v1/tasks/${task}`)).body.data.events as Ev[]
+      // 建任务：事件没有凭据字段，写入者是这个角色。
+      const created = await h.call('/v1/delivery-tasks', 'role', {
+        method: 'POST',
+        body: { goal: '整理周报', workspace: 'ws/demo' },
+      })
+      const createdId = created.body.data.task.id as string
+      expect((await eventsOf(createdId)).find((e) => e.type === 'task.created')?.actor).toBe(
+        `role:${GUARD_ROLE}`,
+      )
+      // 领取、上报：事件里的凭据编号就是这份。
+      const id = await h.newDelivery()
+      const claim = await h.roleClaim(id)
+      const reported = await h.call(`/v1/tasks/${id}/report`, 'role', {
+        method: 'POST',
+        body: {
+          claim_id: claim,
+          status: 'ready',
+          summary: '整理好了',
+          fields: { output: '周报正文' },
+        },
+      })
+      expect(reported.status).toBe(200)
+      const events = await eventsOf(id)
+      for (const type of ['task.claimed', 'task.submitted']) {
+        expect([type, events.find((e) => e.type === type)?.payload.credential]).toMatchObject([
+          type,
+          { id: credential, role_id: GUARD_ROLE },
+        ])
+      }
+    } finally {
+      h.tokens.role = fixture
+    }
+  }, 120_000)
 
   test('角色读到的是过滤后的内容：列表只有 ws/demo 的交付任务，详情是任务说明', async () => {
     const hidden = await h.newDelivery(OTHER_WS)

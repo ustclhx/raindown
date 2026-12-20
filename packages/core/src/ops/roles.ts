@@ -1,3 +1,5 @@
+import { isAbsolute, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import { HubClient } from '../daemon/client.ts'
 import type {
@@ -10,11 +12,20 @@ import type {
   TrialCapability,
 } from '../ledger/protocol.ts'
 import { hubTokenId } from '../ledger/protocol.ts'
-import { fail } from '../result.ts'
+import {
+  AGENT_TOOLS,
+  type AgentConfig,
+  type AgentTool,
+  agentConfigText,
+  renderAgentConfig,
+} from '../principals/agent-config.ts'
+import { fail, ok } from '../result.ts'
+import { roleSessionToolNames } from './binding.ts'
 import { defineOperation, type OpContext, requireUser } from './operation.ts'
 
 /**
- * 角色管理（add-role-claims D16）：列出、查看、新建、修改、删除角色，撤销角色凭据，跑试单、看试单结果。
+ * 角色管理（add-role-claims D16）：列出、查看、新建、修改、删除角色，签发、撤销角色凭据，生成接入配置，
+ * 跑试单、看试单结果。
  * "角色"是能领任务的身份（`config/principals/`）；托管任务用的执行配置不在这里。
  * 都只给使用者本人：MCP 不列出，命令行在 `run` 开头 `requireUser`，接口在定义上 `userOnly: true`。
  * 标识与各字段的取值由中枢逐字段核对（`invalid_role`），这里只核对类型。
@@ -245,6 +256,38 @@ export const roleRemoveOp = defineOperation({
       .join('\n'),
 })
 
+export const roleCredentialIssueOp = defineOperation({
+  name: 'role_credential_issue',
+  cli: 'role credential issue',
+  summary:
+    '给一个角色签发一份凭据，写进数据目录里的凭据文件（只限使用者本人；输出凭据编号和文件路径，不显示明文）',
+  input: z.strictObject({
+    id: roleId,
+    note: z.string().max(200).optional().meta({ description: '备注，例如给哪个工具用' }),
+  }),
+  positional: ['id'],
+  userOnly: true,
+  run: async (input: { id: string; note?: string }, ctx) => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    const issued = await client(ctx).request(
+      'role-credentials-issue',
+      input.note === undefined ? {} : { note: input.note },
+      { id: input.id },
+    )
+    if (!issued.ok) return issued
+    // 明文只留在中枢那一次响应和凭据文件里：命令行与结构化返回都只给编号和文件路径（D3）。
+    const { role, credential } = issued.data
+    return ok({ role, credential })
+  },
+  human: ({ role, credential }) =>
+    [
+      `已给角色 ${role} 签发${credential.delegate ? '代交凭据（代你交）' : '角色凭据'} ${credential.id}。`,
+      `凭据文件：${credential.file}`,
+      '配置工具时引用这个文件的路径，不要把里面的内容复制到别处。生成配置用 raindown role config。',
+    ].join('\n'),
+})
+
 export const roleCredentialRevokeOp = defineOperation({
   name: 'role_credential_revoke',
   cli: 'role credential revoke',
@@ -356,4 +399,69 @@ export const roleTrialShowOp = defineOperation({
     return client(ctx).request('role-trials-show', undefined, { id: input.id, run: input.run })
   },
   human: describeTrial,
+})
+
+/**
+ * 本机 Raindown 命令行的启动命令：当前的 bun 与本安装目录里 `packages/cli/src/main.ts` 的绝对路径（D14）。
+ * 只算路径，不读文件。
+ */
+function raindownLaunch(): { command: string; args: string[] } {
+  return {
+    command: process.versions.bun ? process.execPath : 'bun',
+    args: [fileURLToPath(new URL('../../../cli/src/main.ts', import.meta.url))],
+  }
+}
+
+export const roleConfigOp = defineOperation({
+  name: 'role_config',
+  cli: 'role config',
+  summary:
+    '生成把本机工具（claude、codex、agy）接成这个角色的配置，只输出文字，不写任何文件（只限使用者本人）',
+  input: z.strictObject({
+    id: roleId,
+    tool: z.enum(AGENT_TOOLS).meta({ description: '工具：claude、codex 或 agy' }),
+    service: z
+      .string()
+      .max(200)
+      .optional()
+      .meta({ description: '服务名，缺省 raindown；同一个工具里接多个角色时换一个' }),
+    credential_file: z
+      .string()
+      .min(1)
+      .max(4096)
+      .meta({ description: '这个角色的凭据文件（raindown role credential issue 输出的路径）' }),
+  }),
+  positional: ['id'],
+  access: 'read',
+  userOnly: true,
+  run: async (
+    input: { id: string; tool: AgentTool; service?: string; credential_file: string },
+    ctx,
+  ) => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    // 先经中枢取已校验的角色（D14），工具清单按它开了的能力算；这里不读角色文件。
+    const shown = await client(ctx).request('roles-show', undefined, { id: input.id })
+    if (!shown.ok) return shown
+    const role = shown.data.role.role
+    if (!role) {
+      return fail(
+        'failure',
+        'invalid_role',
+        `角色 ${input.id} 的文件有问题，先改好再生成配置：${shown.data.role.problems.map((p) => (p.path ? `${p.path} ${p.message}` : p.message)).join('；')}`,
+      )
+    }
+    return renderAgentConfig({
+      tool: input.tool,
+      role: role.id,
+      tools: roleSessionToolNames(role.can),
+      ...(input.service === undefined ? {} : { service: input.service }),
+      home: resolve(ctx.home),
+      credentialFile: isAbsolute(input.credential_file)
+        ? input.credential_file
+        : resolve(input.credential_file),
+      launch: raindownLaunch(),
+    })
+  },
+  human: (config: AgentConfig) => agentConfigText(config),
 })

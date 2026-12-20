@@ -1309,11 +1309,20 @@ describe('交付任务的策略识别（add-delivery-tasks D13）', () => {
       'role_add',
       'role_edit',
       'role_remove',
+      'role_credential_issue',
       'role_credential_revoke',
       'role_trial_start',
     ]) {
       expect(RAINDOWN_TOOL_ACTIONS[tool]).toBe('role.manage')
     }
+    // 生成配置只输出文字，不是管理动作；命令仍在 raindown role 下但不在 D18 的前缀里。
+    expect(RAINDOWN_TOOL_ACTIONS.role_config).toBeUndefined()
+    expect(
+      classifyAction({
+        tool: 'Bash',
+        command: 'raindown role config bot-a --tool claude --credential-file /tmp/c.token',
+      }),
+    ).toEqual(['tool:Bash'])
     // supervisor 档位也不能委托。
     expect(
       decide(indexed(rule('dev', 'role.manage', 'supervisor')), {
@@ -1378,6 +1387,29 @@ describe('交付任务的策略识别（add-delivery-tasks D13）', () => {
         actions: ['delivery.handoff'],
       }),
     ).toMatchObject({ level: 'draft-approve', actions: [{ guarded: true }] })
+  })
+
+  test('签发凭据与换手的放行判定（policy-engine "换手与角色管理的放行判定"，add-role-claims 9B.4）：只有通配 auto 时两条都交给使用者；加了精确规则 dev delivery.handoff 后只差换手这一处', () => {
+    const issue = { tool: 'Bash', command: 'raindown role credential issue helper' }
+    const handoff = {
+      tool: 'Bash',
+      command: 'raindown task handoff t-1 --mode takeover --seen-claim c-1 --confirm-stopped',
+    }
+    expect(classifyAction(issue)).toEqual(['tool:Bash', 'role.manage'])
+    expect(classifyAction(handoff)).toEqual(['tool:Bash', 'delivery.handoff'])
+    const wildcard = [rule('*', '*')]
+    const exact = [...wildcard, rule('dev', 'delivery.handoff')]
+    const before = [judge(wildcard, issue), judge(wildcard, handoff)]
+    expect(before.map((d) => d.level)).toEqual(['draft-approve', 'draft-approve'])
+    for (const d of before) expect(d.actions.find((a) => a.guarded)).toBeDefined()
+    const after = [judge(exact, issue), judge(exact, handoff)]
+    expect(after.map((d) => d.level)).toEqual(['draft-approve', 'auto'])
+    // 签发那条两次判定完全相同；换手那条只有 delivery.handoff 一项变了。
+    expect(after[0]).toEqual(before[0] as (typeof after)[0])
+    const changed = (after[1]?.actions ?? []).filter(
+      (a, i) => JSON.stringify(a) !== JSON.stringify(before[1]?.actions[i]),
+    )
+    expect(changed.map((a) => [a.action, a.level])).toEqual([['delivery.handoff', 'auto']])
   })
 
   test('通配 MCP 规则不能放行领取：只有 `dev tool:mcp__* auto` 时判定为 user', () => {

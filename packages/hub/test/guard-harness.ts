@@ -18,7 +18,7 @@ import {
  * - 绑定：普通本机绑定令牌，现在的签发不能生成，用登记表里的既有记录夹具；
  * - 节点、远程：经令牌签发接口真实签发；
  * - 唤醒、派工：节点真实领到的唤醒任务与托管任务的凭据；
- * - 角色：登记表夹具（签发入口在 9B）；
+ * - 角色：登记表夹具；第 9B 节另用真实签发出的凭据换掉它再跑一遍角色那一列（`tokens.role` 可替换）；
  * - 无令牌。
  */
 
@@ -64,7 +64,7 @@ export interface GuardHub {
   newManaged(ws?: string): Promise<string>
   /** 本人领取，返回领取编号。 */
   claim(id: string): Promise<string>
-  /** 角色 bot 领取，返回领取编号。 */
+  /** 角色 bot 用 `tokens.role` 当前那份凭据领取，返回领取编号。 */
   roleClaim(id: string): Promise<string>
   /** 本人领取并交一份结果单，返回提交编号。 */
   submitted(ws?: string): Promise<{ id: string; claim: string; submission: string }>
@@ -208,7 +208,7 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
   const claim = async (id: string) =>
     (await must(user(`/v1/tasks/${id}/claim`, {}))).claim.claim_id as string
   const roleClaim = async (id: string) =>
-    (await must(raw(`/v1/tasks/${id}/claim`, roleSecret(2), { body: {} }))).claim.claim_id as string
+    (await must(raw(`/v1/tasks/${id}/claim`, tokens.role, { body: {} }))).claim.claim_id as string
   const submitted = async (ws = GUARD_WS) => {
     const id = await newDelivery(ws)
     const c = await claim(id)

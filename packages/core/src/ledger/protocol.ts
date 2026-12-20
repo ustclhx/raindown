@@ -517,7 +517,11 @@ export type HubTokenView = z.infer<typeof hubTokenView>
 export const issueTokenRequest = z
   .strictObject({
     actor: boundActor,
-    note: z.string().max(200).optional(),
+    note: z
+      .string()
+      .max(200)
+      .optional()
+      .meta({ description: '备注；疑似密钥的部分写进登记表前会被遮蔽' }),
     remote: z.boolean().optional(),
   })
   // 目前只签发两类：本机以外的节点（node:<id>），或给变更 ⑤ 远程入口用的 remote token。
@@ -1945,7 +1949,7 @@ export type AffectedTasksView = z.infer<typeof affectedTasksView>
 
 /** 新建、修改角色时可填的字段：只核对类型，标识与取值由中枢逐字段核对后报 `invalid_role`。 */
 const roleFields = {
-  name: z.string().max(200).meta({ description: '显示名，1–40 字' }),
+  name: z.string().max(200).meta({ description: '显示名，1–40 字；疑似密钥的部分会被遮蔽' }),
   kind: z.string().max(40).meta({ description: 'human：人带着的 agent；automated：自动化' }),
   workspaces: z
     .array(z.string().max(200))
@@ -2036,6 +2040,33 @@ export const revokeRoleCredentialData = z
   })
   .meta({ title: 'POST /v1/role-credentials/:id/revoke' })
 export type RevokeRoleCredentialData = z.infer<typeof revokeRoleCredentialData>
+
+/**
+ * 签发角色凭据（D3）：请求只能写备注。类别、代交标记都由中枢按角色文件与类别依据决定，请求里不能指定。
+ */
+export const issueRoleCredentialRequest = z
+  .strictObject({
+    note: z
+      .string()
+      .max(200)
+      .optional()
+      .meta({ description: '备注，例如给哪个工具用；疑似密钥的部分写进登记表前会被遮蔽' }),
+  })
+  .meta({ title: 'POST /v1/roles/:id/credentials 请求体' })
+export type IssueRoleCredentialRequest = z.infer<typeof issueRoleCredentialRequest>
+
+export const issueRoleCredentialData = z
+  .object({
+    role: principalId,
+    credential: roleCredentialView.meta({
+      description: '新签发的凭据（不含明文和摘要）；`file` 是凭据文件的位置',
+    }),
+    secret: z.string().meta({
+      description: '凭据明文，只在这一次响应里出现；之后只能从凭据文件读到',
+    }),
+  })
+  .meta({ title: 'POST /v1/roles/:id/credentials' })
+export type IssueRoleCredentialData = z.infer<typeof issueRoleCredentialData>
 
 // ---------- 试单（add-role-claims D13） ----------
 
@@ -2297,6 +2328,16 @@ export const ENDPOINTS = {
     role: 'deny',
     userOnly: true,
     response: removeRoleData,
+  },
+  // 角色凭据唯一的签发入口（D3）：角色记录只能由这里产生。
+  'role-credentials-issue': {
+    method: 'POST',
+    path: '/v1/roles/:id/credentials',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: issueRoleCredentialRequest,
+    response: issueRoleCredentialData,
   },
   'role-credentials-revoke': {
     method: 'POST',
