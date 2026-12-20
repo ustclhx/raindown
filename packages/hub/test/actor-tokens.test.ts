@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
   chmodSync,
+  copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -19,6 +21,7 @@ import {
   runHub,
   sha256Hex,
 } from '../src/index.ts'
+import { boundRecord, boundSecret, writeRegistry } from './roles-fixtures.ts'
 
 const roots: string[] = []
 let hub: RunningHub | undefined
@@ -56,8 +59,9 @@ interface Reply {
   body: { ok: boolean; data?: Record<string, unknown>; error?: { code: string } }
 }
 
-async function start() {
+async function start(o: { registry?: readonly Record<string, unknown>[] } = {}) {
   const home = await setupHome()
+  if (o.registry) writeRegistry(home, o.registry)
   const started = await runHub({
     home,
     port: 0,
@@ -86,7 +90,7 @@ async function start() {
   }
   const seq = async () =>
     ((await call('/v1/health', { token: null })).body.data as { ledger_seq: number }).ledger_seq
-  const issue = async (actor: string, o: { note?: string; remote?: boolean } = {}) => {
+  const issue = async (actor: string, o: { note?: string } = {}) => {
     const r = await call('/v1/hub/tokens', { body: { actor, ...o } })
     expect(r.status).toBe(201)
     return r.body.data as { token: { id: string; actor: string }; secret: string }
@@ -169,13 +173,14 @@ describe('Token 认证（hub-daemon 增量）', () => {
   })
 
   test('历史里绑定到 role:* 的普通 token（含已撤销、本机、远程）：登记表按损坏处理，中枢拒绝启动，写明怎么改；账本与使用者令牌不变（add-role-claims D3）', async () => {
-    const samples: [string, Record<string, unknown>][] = [
-      ['有效', { revoked_at: null }],
-      ['已撤销', { revoked_at: '2026-10-25T00:00:00.000Z' }],
-      ['历史普通本机绑定（remote: false）', { revoked_at: null, remote: false }],
-      ['远程', { revoked_at: null, remote: true }],
+    // 带 remote 的两条（add-bot-access D5 起）按"已不再支持的远程令牌记录"说明：备份后整条删掉。
+    const samples: [string, Record<string, unknown>, string][] = [
+      ['有效', { revoked_at: null }, '删掉这些记录'],
+      ['已撤销', { revoked_at: '2026-10-25T00:00:00.000Z' }, '删掉这些记录'],
+      ['历史普通本机绑定（remote: false）', { revoked_at: null, remote: false }, '整条删掉'],
+      ['远程', { revoked_at: null, remote: true }, '整条删掉'],
     ]
-    for (const [name, extra] of samples) {
+    for (const [name, extra, hint] of samples) {
       const home = await setupHome()
       // 先正常启动、停下一次：已有账本和使用者令牌。
       const first = await runHub({
@@ -215,7 +220,7 @@ describe('Token 认证（hub-daemon 增量）', () => {
         throw new Error(`带 role:* 普通记录（${name}）的登记表不应能启动`)
       }
       expect([name, started.error.code]).toEqual([name, 'invalid_hub_tokens'])
-      expect(started.error.message).toContain('删掉这些记录')
+      expect([name, started.error.message.includes(hint)]).toEqual([name, true])
       // 拒绝启动不改动登记表、账本和使用者令牌。
       expect(readFileSync(hubTokensPath(home), 'utf8')).toBe(registry)
       expect(readFileSync(paths.ledgerDb).equals(ledgerBefore)).toBe(true)
@@ -227,10 +232,8 @@ describe('Token 认证（hub-daemon 增量）', () => {
     const { call, seq } = await start()
     const before = await seq()
     for (const actor of ['role:writer', 'ROLE:writer']) {
-      for (const remote of [true, false]) {
-        const r = await call('/v1/hub/tokens', { body: { actor, remote } })
-        expect(r).toMatchObject({ status: 400, body: { error: { code: 'invalid_arguments' } } })
-      }
+      const r = await call('/v1/hub/tokens', { body: { actor } })
+      expect(r).toMatchObject({ status: 400, body: { error: { code: 'invalid_arguments' } } })
     }
     const list = await call('/v1/hub/tokens')
     expect(JSON.stringify(list.body.data)).not.toContain('role:')
@@ -238,10 +241,17 @@ describe('Token 认证（hub-daemon 增量）', () => {
   })
 
   test('绑定 token 冒充用户：403 actor_mismatch，不产生任何事件', async () => {
-    const { call, seq, issue } = await start()
-    const { secret } = await issue('grok', { note: 'Grok Bot', remote: true })
+    // 普通本机绑定是登记表里的历史记录（现行签发已不能生成，add-bot-access D5）。
+    const { call, seq, issue } = await start({ registry: [boundRecord(1, 'grok')] })
+    const secret = boundSecret(1)
     expect(secret.startsWith(BOUND_TOKEN_PREFIX)).toBe(true)
     const node = (await issue('node:n9')).secret
+    // 正向对照：两份令牌不声明身份时都能认证（绑定的读任务列表 200，节点的被限在节点协议 403 scope_denied）。
+    expect((await call('/v1/tasks', { token: secret })).status).toBe(200)
+    expect(await call('/v1/tasks', { token: node })).toMatchObject({
+      status: 403,
+      body: { error: { code: 'scope_denied' } },
+    })
     const before = await seq()
     for (const [token, actor] of [
       [secret, 'user'],
@@ -251,22 +261,6 @@ describe('Token 认证（hub-daemon 增量）', () => {
     ] as const) {
       const r = await call('/v1/tasks', { token, actor, body: contract })
       expect(r).toMatchObject({ status: 403, body: { error: { code: 'actor_mismatch' } } })
-    }
-    expect(await seq()).toBe(before)
-  })
-
-  test('remote token 在本机端口一律 403 remote_not_allowed', async () => {
-    const { call, seq, issue } = await start()
-    const { secret } = await issue('grok', { remote: true })
-    const before = await seq()
-    for (const [path, body] of [
-      ['/v1/tasks', undefined],
-      ['/v1/tasks', contract],
-      ['/v1/events', undefined],
-      ['/v1/hub/tokens', undefined],
-    ] as const) {
-      const r = await call(path, { token: secret, ...(body ? { body } : {}) })
-      expect(r).toMatchObject({ status: 403, body: { error: { code: 'remote_not_allowed' } } })
     }
     expect(await seq()).toBe(before)
   })
@@ -293,18 +287,17 @@ describe('Token 认证（hub-daemon 增量）', () => {
     const { home, issue, call } = await start()
     const a = await issue('node:remote-1', { note: '备注' })
     const b = await issue('node:remote-2')
-    const c = await issue('grok', { remote: true })
     await call(`/v1/hub/tokens/${b.token.id}/revoke`, { body: {} })
     const path = hubTokensPath(home)
     expect(statSync(path).mode & 0o777).toBe(0o600)
     const text = readFileSync(path, 'utf8')
-    for (const t of [a, b, c]) expect(text).not.toContain(t.secret)
+    for (const t of [a, b]) expect(text).not.toContain(t.secret)
     expect(text).toContain(sha256Hex(a.secret))
     const file = JSON.parse(text) as { tokens: Array<Record<string, unknown>> }
     expect(Object.keys(file.tokens[0] ?? {}).sort()).toEqual(
       ['actor', 'id', 'issued_at', 'last_used_at', 'note', 'revoked_at', 'sha256'].sort(),
     )
-    expect(file.tokens[2]).toMatchObject({ actor: 'grok', remote: true })
+    expect(file.tokens.some((t) => 'remote' in t)).toBe(false)
     await hub?.stop()
     hub = undefined
     const again = await runHub({
@@ -324,29 +317,178 @@ describe('Token 认证（hub-daemon 增量）', () => {
     // 认证通过、在节点权限范围内（节点尚未注册，所以是 409）。
     expect((await acquire(a.secret)).status).toBe(409)
     expect((await acquire(b.secret)).status).toBe(401)
-    expect((await acquire(c.secret)).status).toBe(403)
   })
 
-  test('签发范围：只能是 node:<id> 或带 remote 标注；保留身份及其大小写变体被拒绝', async () => {
-    const { call } = await start()
+  test('签发范围：只能是 node:<id>；不再接受 remote；保留身份及其大小写变体被拒绝', async () => {
+    const { home, call } = await start()
     const bad = [
       { actor: 'grok' },
-      { actor: 'codex', remote: false },
-      { actor: 'user', remote: true },
-      { actor: 'User', remote: true },
-      { actor: 'HUB', remote: true },
-      { actor: 'policy', remote: true },
+      { actor: 'codex' },
+      { actor: 'user' },
+      { actor: 'User' },
+      { actor: 'HUB' },
+      { actor: 'policy' },
       { actor: 'Node:n1' },
       { actor: 'node:' },
-      { actor: 'bad actor', remote: true },
+      { actor: 'bad actor' },
+      // 不再有远程令牌（add-bot-access D5）：带 remote 的请求不论值都被拒。
+      { actor: 'grok', remote: true },
+      { actor: 'node:n2', remote: true },
+      { actor: 'node:n2', remote: false },
     ]
     for (const body of bad) {
       const r = await call('/v1/hub/tokens', { body })
-      expect(r).toMatchObject({ status: 400, body: { error: { code: 'invalid_arguments' } } })
+      expect([body, r.status, r.body.error?.code]).toEqual([body, 400, 'invalid_arguments'])
     }
-    for (const body of [{ actor: 'node:n1' }, { actor: 'grok', remote: true }]) {
-      expect((await call('/v1/hub/tokens', { body })).status).toBe(201)
+    expect(existsSync(hubTokensPath(home))).toBe(false)
+    expect((await call('/v1/hub/tokens', { body: { actor: 'node:n1' } })).status).toBe(201)
+    expect(readFileSync(hubTokensPath(home), 'utf8')).not.toContain('remote')
+  })
+
+  /**
+   * 不再有远程令牌（add-bot-access D5；hub-daemon "登记表里有远程令牌""照说明恢复后旧凭据仍无效"）。
+   * 断言只比较状态码、错误码、编号与布尔值，不打印明文。
+   */
+  const remoteSecret = `${BOUND_TOKEN_PREFIX}${'r'.repeat(43)}`
+  const remoteId = 'tok_00000000aaaa'
+  const remoteRecord = (extra: Record<string, unknown>): Record<string, unknown> => ({
+    id: remoteId,
+    actor: 'grok',
+    sha256: sha256Hex(remoteSecret),
+    issued_at: '2026-10-24T00:00:00.000Z',
+    note: 'Grok Bot',
+    last_used_at: null,
+    revoked_at: null,
+    ...extra,
+  })
+  const nodeSecret = `${BOUND_TOKEN_PREFIX}${'n'.repeat(43)}`
+  const nodeId = 'tok_00000000cccc'
+  const nodeRecord = {
+    id: nodeId,
+    actor: 'node:n-ok',
+    sha256: sha256Hex(nodeSecret),
+    issued_at: '2026-10-24T00:00:00.000Z',
+    last_used_at: null,
+    revoked_at: null,
+  }
+  const quiet = { info() {}, warn() {} }
+  /** 已有账本和使用者令牌的数据目录（先正常启动、停下一次）。 */
+  const usedHome = async () => {
+    const home = await setupHome()
+    const first = await runHub({ home, port: 0, logger: quiet, secrets: { watch: false } })
+    if (!first.ok) throw new Error(first.error.message)
+    await first.data.stop()
+    return home
+  }
+
+  test('登记表里有远程令牌：remote 为 true、false、已撤销带 remote 三组都拒绝启动，说明列出编号、要求备份后整条删掉，登记表逐字节不变', async () => {
+    const groups: [string, Record<string, unknown>][] = [
+      ['remote: true', { remote: true }],
+      ['remote: false', { remote: false }],
+      ['已撤销且带 remote', { remote: true, revoked_at: '2026-10-25T00:00:00.000Z' }],
+    ]
+    for (const [name, extra] of groups) {
+      const home = await usedHome()
+      const paths = raindownPaths(home)
+      writeRegistry(home, [nodeRecord, remoteRecord(extra)])
+      const registry = readFileSync(hubTokensPath(home))
+      const ledgerBefore = readFileSync(paths.ledgerDb)
+      const started = await runHub({ home, port: 0, logger: quiet, secrets: { watch: false } })
+      if (started.ok) {
+        hub = started.data
+        throw new Error(`带 ${name} 的登记表不应能启动`)
+      }
+      const { code, message, details } = started.error
+      expect([name, code, details]).toEqual([name, 'invalid_hub_tokens', { records: [remoteId] }])
+      // 说明：列出这条记录的编号，不列无关的节点令牌；先备份、再整条删掉；不出现"只删字段"的说法。
+      expect([
+        name,
+        message.includes(remoteId),
+        message.includes(nodeId),
+        message.includes('备份'),
+        message.includes('整条删掉'),
+        message.includes('重新签发'),
+        /删掉(这个|该)?字段|删除(这个|该)?字段/.test(message),
+      ]).toEqual([name, true, false, true, true, true, false])
+      // 拒绝启动：登记表、账本都逐字节不变。
+      expect([name, readFileSync(hubTokensPath(home)).equals(registry)]).toEqual([name, true])
+      expect([name, readFileSync(paths.ledgerDb).equals(ledgerBefore)]).toEqual([name, true])
     }
+  })
+
+  test('编号不合法的远程令牌记录：说明按序号指出，不回显记录里的原文', async () => {
+    const home = await setupHome()
+    const odd = '<不是编号>'
+    writeRegistry(home, [nodeRecord, { ...remoteRecord({ remote: true }), id: odd }])
+    const r = await runHub({ home, port: 0, logger: quiet, secrets: { watch: false } })
+    if (r.ok) {
+      hub = r.data
+      throw new Error('不应能启动')
+    }
+    expect(r.error.code).toBe('invalid_hub_tokens')
+    expect(r.error.message.includes('第 2 条')).toBe(true)
+    expect(r.error.message.includes(odd)).toBe(false)
+  })
+
+  test('照说明恢复后旧凭据仍无效：备份并整条删掉远程令牌记录后启动成功，原来的值 401，无关的节点令牌照常可用', async () => {
+    const home = await usedHome()
+    writeRegistry(home, [remoteRecord({ remote: true }), nodeRecord])
+    const original = readFileSync(hubTokensPath(home))
+    const refused = await runHub({ home, port: 0, logger: quiet, secrets: { watch: false } })
+    if (refused.ok) {
+      hub = refused.data
+      throw new Error('不应能启动')
+    }
+    expect(refused.error.details).toEqual({ records: [remoteId] })
+    // 使用者照说明：先备份，再把说明里列出的记录整条删掉。
+    const backup = `${hubTokensPath(home)}.bak`
+    copyFileSync(hubTokensPath(home), backup)
+    const parsed = JSON.parse(original.toString('utf8')) as {
+      version: number
+      tokens: { id: string }[]
+    }
+    const listed = (refused.error.details as { records: string[] }).records
+    writeFileSync(
+      hubTokensPath(home),
+      JSON.stringify({ ...parsed, tokens: parsed.tokens.filter((t) => !listed.includes(t.id)) }),
+    )
+    const started = await runHub({ home, port: 0, logger: quiet, secrets: { watch: false } })
+    if (!started.ok) throw new Error(started.error.message)
+    hub = started.data
+    expect(readFileSync(backup).equals(original)).toBe(true)
+    const send = (token: string, path: string, body?: unknown) =>
+      fetch(`${started.data.url}${path}`, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      })
+    const codeOf = async (res: Response) => {
+      const doc = (await res.json()) as { error?: { code: string } }
+      return [res.status, doc.error?.code ?? null] as const
+    }
+    // 原来因 remote 被拒的值：仍是 401。
+    expect(await codeOf(await send(remoteSecret, '/v1/tasks'))).toEqual([401, 'unauthorized'])
+    // 无关的节点令牌：在它本来允许的节点接口上照常成功（不是 scope_denied）。
+    const registered = await send(nodeSecret, '/v1/nodes', {
+      node_id: 'n-ok',
+      hostname: 'h',
+      version: '0',
+      capabilities: ['executor:fake'],
+    })
+    expect(await codeOf(registered)).toEqual([200, null])
+  })
+
+  test('反例：只删 remote 字段而不删整条，旧值会变成能用的本机令牌（说明不能这样写的原因）', async () => {
+    const home = await usedHome()
+    const { remote: _drop, ...fieldOnly } = remoteRecord({ remote: true })
+    writeRegistry(home, [fieldOnly, nodeRecord])
+    const started = await runHub({ home, port: 0, logger: quiet, secrets: { watch: false } })
+    if (!started.ok) throw new Error(started.error.message)
+    hub = started.data
+    const res = await fetch(`${started.data.url}/v1/tasks`, {
+      headers: { Authorization: `Bearer ${remoteSecret}` },
+    })
+    expect(res.status).toBe(200)
   })
 
   test('token 文件损坏时中枢拒绝启动', async () => {
@@ -366,7 +508,6 @@ describe('Token 认证（hub-daemon 增量）', () => {
     expect(opened.data.authenticate(issued.data.secret)).toEqual({
       id: issued.data.token.id,
       actor: 'node:n1',
-      remote: false,
     })
     expect(opened.data.authenticate(`${issued.data.secret}x`)).toBeNull()
     await opened.data.close()
@@ -558,19 +699,14 @@ describe('角色创建权限（config/roles 的 creatable_by）', () => {
     }
   })
 
-  test('节点 token 与 remote token 仍然不能创建任务（scope_denied / remote_not_allowed）', async () => {
+  test('节点 token 仍然不能创建任务（scope_denied）', async () => {
     const { call, issue, seq } = await start()
     const node = (await issue('node:n1')).secret
-    const remote = (await issue('remote:grok', { remote: true })).secret
     const before = await seq()
     for (const role of ['dev', 'reviewer']) {
       expect(await call('/v1/tasks', { token: node, body: body(role) })).toMatchObject({
         status: 403,
         body: { error: { code: 'scope_denied' } },
-      })
-      expect(await call('/v1/tasks', { token: remote, body: body(role) })).toMatchObject({
-        status: 403,
-        body: { error: { code: 'remote_not_allowed' } },
       })
     }
     expect(await seq()).toBe(before)

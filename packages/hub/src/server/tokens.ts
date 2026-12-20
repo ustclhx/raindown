@@ -47,7 +47,6 @@ const recordSchema = z.strictObject({
   note: z.string().max(NOTE_MAX).optional(),
   last_used_at: timestamp.nullable(),
   revoked_at: timestamp.nullable(),
-  remote: z.boolean().optional(),
   role: tokenRoleRef.optional(),
 })
 type TokenRecord = z.infer<typeof recordSchema>
@@ -57,7 +56,6 @@ function recordProblem(r: TokenRecord): string | null {
   if (r.role) {
     if (r.actor !== roleActor(r.role.id)) return `${r.id} 的身份与所属角色不一致`
     if (r.role.delegate !== (r.role.kind === 'human')) return `${r.id} 的代交标记与类别不一致`
-    if (r.remote !== undefined) return `${r.id} 是角色凭据，不能带 remote 标注`
     return null
   }
   if (isRoleActorName(r.actor)) return `${r.id} 是普通令牌，身份却是 ${r.actor}`
@@ -69,8 +67,6 @@ const fileSchema = z.strictObject({ version: z.literal(1), tokens: z.array(recor
 export interface BoundIdentity {
   id: string
   actor: string
-  /** 远程 token：只能用于变更 ⑤ 的远程入口，本机端口一律拒绝。 */
-  remote: boolean
   /** 角色凭据才有：所属角色、签发时的类别与代交标记（add-role-claims D3）。 */
   role?: TokenRoleRef
 }
@@ -163,7 +159,6 @@ const view = (r: TokenRecord): HubTokenView => ({
   ...(r.note === undefined ? {} : { note: r.note }),
   last_used_at: r.last_used_at,
   revoked_at: r.revoked_at,
-  ...(r.remote === undefined ? {} : { remote: r.remote }),
   ...(r.role === undefined ? {} : { role: { ...r.role } }),
 })
 
@@ -220,6 +215,39 @@ const corrupt = (path: string, why?: string) =>
       : `${path} 无法读取或格式不合法；请修复或移走该文件后再启动中枢`,
   )
 
+/**
+ * 已不再支持的远程令牌记录（add-bot-access D5）：登记表的严格校验不认识 `remote` 字段，带它的记录
+ * （不论值、是否已撤销）一律让校验失败。这里只在诊断时按问题路径（`tokens[<序号>]` 上多出的 `remote`）
+ * 取出那几条记录，只列出能通过编号校验的编号，其余按序号说明；不做兼容解析、不改写登记表。
+ *
+ * 必须删整条记录、不能只删字段：只删字段的话，原来在本机端口被拒的旧凭据会变成可用的普通令牌。
+ */
+function remoteRecords(raw: unknown, error: z.ZodError): string[] {
+  const tokens = (raw as { tokens?: unknown } | null)?.tokens
+  const found: string[] = []
+  for (const issue of error.issues) {
+    if (issue.code !== 'unrecognized_keys' || !issue.keys.includes('remote')) continue
+    const [top, index, ...rest] = issue.path
+    if (top !== 'tokens' || typeof index !== 'number' || rest.length > 0) continue
+    const record = Array.isArray(tokens)
+      ? (tokens[index] as { id?: unknown } | undefined)
+      : undefined
+    const id = hubTokenId.safeParse(record?.id)
+    const label = id.success ? id.data : `第 ${index + 1} 条（编号不合法）`
+    if (!found.includes(label)) found.push(label)
+  }
+  return found
+}
+
+const remoteRecordsFound = (path: string, labels: readonly string[]) =>
+  fail(
+    'failure',
+    'invalid_hub_tokens',
+    `${path} 里有已不再支持的远程令牌记录：${labels.join('、')}。中枢已不再支持远程令牌，这些记录不能再用，中枢没有改动这个文件。` +
+      '请先备份这个文件，再把这几条记录整条删掉后启动中枢；确实还需要的，按现在的规则重新签发',
+    { records: [...labels] },
+  )
+
 /** 启动清理：只删名字严格符合本功能格式、且登记表里没有对应有效记录的凭据文件。 */
 async function cleanCredentials(home: string, records: readonly TokenRecord[]): Promise<void> {
   let names: string[]
@@ -248,8 +276,12 @@ export async function openTokenStore(
   try {
     const text = await readFile(path, 'utf8')
     await chmod(path, 0o600)
-    const parsed = fileSchema.safeParse(JSON.parse(text))
-    if (!parsed.success) return corrupt(path)
+    const raw: unknown = JSON.parse(text)
+    const parsed = fileSchema.safeParse(raw)
+    if (!parsed.success) {
+      const remote = remoteRecords(raw, parsed.error)
+      return remote.length > 0 ? remoteRecordsFound(path, remote) : corrupt(path)
+    }
     const problems = parsed.data.tokens.map(recordProblem).filter((p) => p !== null)
     if (problems.length > 0) return corrupt(path, problems.join('；'))
     records = parsed.data.tokens
@@ -410,7 +442,6 @@ export async function openTokenStore(
   const identity = (r: TokenRecord): BoundIdentity => ({
     id: r.id,
     actor: r.actor,
-    remote: r.remote === true,
     ...(r.role ? { role: { ...r.role } } : {}),
   })
 
@@ -446,7 +477,6 @@ export async function openTokenStore(
           ...cleanNote(req.note),
           last_used_at: null,
           revoked_at: null,
-          ...(req.remote === undefined ? {} : { remote: req.remote }),
         }
         // 落盘成功后才加入可认证集合（D3）。
         try {

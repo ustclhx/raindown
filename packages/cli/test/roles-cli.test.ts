@@ -244,11 +244,10 @@ describe('撤销：命令行三个入口结果相同（D3）', () => {
   test('hub token issue 不能签发 role:* 身份', async () => {
     const { home } = await setup()
     const before = registry(home).length
+    // 签发已不接受 --remote（add-bot-access D5），这里只验身份本身被拒。
     for (const actor of ['role:helper', 'ROLE:helper']) {
-      for (const extra of [[], ['--remote']]) {
-        const r = await cli('hub', 'token', 'issue', actor, ...extra)
-        expect(r.doc).toMatchObject({ ok: false, error: { code: 'invalid_arguments' } })
-      }
+      const r = await cli('hub', 'token', 'issue', actor)
+      expect(r.doc).toMatchObject({ ok: false, error: { code: 'invalid_arguments' } })
     }
     expect(registry(home)).toHaveLength(before)
   }, 30_000)

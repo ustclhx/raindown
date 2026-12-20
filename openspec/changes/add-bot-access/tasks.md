@@ -74,11 +74,11 @@
 
 ## 1A. 去掉 remote、接口类型与守卫表（难）
 
-- [ ] 1A.1 删 `remote`（D5 的完整清单）：`core/src/ledger/protocol.ts` 的公开令牌视图、签发条件、`issueTokenRequest.remote`、`remote_not_allowed`、`AuthInfo.bound.remote`；`hub/src/server/tokens.ts` 的字段、公开视图、签发、列表；`hub/src/server/auth.ts` 的分支；`cli/src/commands/hub.ts` 的 `--remote` 与列表列；`docs/hub-auth.md`、`docs/executors.md`、`docs/agent-access.md`（远程令牌的历史实测改为"已移除"）。不写兼容解析、不改写登记表；严格校验失败时，诊断按问题路径取出已校验的记录编号，说明写"先备份登记表，再把这几条记录整条删掉；确实还需要的，按现在的规则重新签发"，**不写"删掉字段"**。
-- [ ] 1A.2 逐处处理测试：`cli/test/{hub-tokens,mcp-role,roles-cli}.test.ts`、`hub/test/{guard-harness.ts,actor-tokens,role-visibility-guard,role-visibility-reads,kb-routes,role-trial,roles-manage,supervisor-task-create}.test.ts`；靠 `remote` 造普通绑定的夹具改成直接写历史记录。新增恢复测试（D5）：登记表里一条原先因 `remote: true` 被拒的有效记录加一条无关节点令牌记录 → 拒绝启动、文件逐字节不变、说明含前者编号 → 照说明备份并删掉整条 → 启动成功，**前者的值仍 401**，节点令牌照常 200；`remote: false`、已撤销且带 `remote` 的记录各验拒绝启动与文件不变。
-- [ ] 1A.3 `EndpointDef` 加 `envelope: 'mcp'`，`core/src/daemon/client.ts` 第 95 行的 `JsonEndpoint` 排除它；`schemas:check` 对它导出指向规范的说明（本节用测试夹具接口验证类型负例和导出内容）。
-- [ ] 1A.4 错误码：加 `origin_not_allowed`、`method_not_allowed`、`not_acceptable`、`unsupported_media_type`、`body_too_large`、`wake_not_configured`、`wake_busy`（只在 `protocol.ts`；现在没有单独的网页或命令行错误说明表）。
-- [ ] 1A.5 守卫表的期望改成共享的纯数据（八种调用方），保持 `scripts/docs-hub-auth.test.ts` 能按行解析的格式；守卫测试按接口的信封取机器码。
+- [x] 1A.1 删 `remote`（D5 的完整清单）：`core/src/ledger/protocol.ts` 的公开令牌视图、签发条件、`issueTokenRequest.remote`、`remote_not_allowed`、`AuthInfo.bound.remote`；`hub/src/server/tokens.ts` 的字段、公开视图、签发、列表；`hub/src/server/auth.ts` 的分支；`cli/src/commands/hub.ts` 的 `--remote` 与列表列；`docs/hub-auth.md`、`docs/executors.md`、`docs/agent-access.md`（远程令牌的历史实测改为"已移除"）。不写兼容解析、不改写登记表；严格校验失败时，诊断按问题路径取出已校验的记录编号，说明写"先备份登记表，再把这几条记录整条删掉；确实还需要的，按现在的规则重新签发"，**不写"删掉字段"**。
+- [x] 1A.2 逐处处理测试：`cli/test/{hub-tokens,mcp-role,roles-cli}.test.ts`、`hub/test/{guard-harness.ts,actor-tokens,role-visibility-guard,role-visibility-reads,kb-routes,role-trial,roles-manage,supervisor-task-create}.test.ts`；靠 `remote` 造普通绑定的夹具改成直接写历史记录。新增恢复测试（D5）：登记表里一条原先因 `remote: true` 被拒的有效记录加一条无关节点令牌记录 → 拒绝启动、文件逐字节不变、说明含前者编号 → 照说明备份并删掉整条 → 启动成功，**前者的值仍 401**，节点令牌照常 200；`remote: false`、已撤销且带 `remote` 的记录各验拒绝启动与文件不变。
+- [x] 1A.3 `EndpointDef` 加 `envelope: 'mcp'`，`core/src/daemon/client.ts` 第 95 行的 `JsonEndpoint` 排除它；`schemas:check` 对它导出指向规范的说明（本节用测试夹具接口验证类型负例和导出内容）。
+- [x] 1A.4 错误码：加 `origin_not_allowed`、`method_not_allowed`、`not_acceptable`、`unsupported_media_type`、`body_too_large`、`wake_not_configured`、`wake_busy`（只在 `protocol.ts`；现在没有单独的网页或命令行错误说明表）。
+- [x] 1A.5 守卫表的期望改成共享的纯数据（八种调用方），保持 `scripts/docs-hub-auth.test.ts` 能按行解析的格式；守卫测试按接口的信封取机器码。
 
 **完成标准**：`hub-daemon`"Token 认证"的"登记表里有远程令牌""照说明恢复后旧凭据仍无效""不能再签远程令牌""绑定 token 冒充用户"、"本机 HTTP API"的"网络入口不在 JSON 接口类型里"有测试；令牌语义的 `remote` 在生产代码和文档里零匹配（git 的 `--remote`、远端节点、执行配置身份模式、反例和历史记录除外）；按"删掉这个字段"搜一遍为零。
 

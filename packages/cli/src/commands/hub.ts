@@ -162,16 +162,16 @@ const tokenRows = (tokens: HubTokenView[]) =>
     { header: '状态', value: (t) => (t.revoked_at ? `已撤销 ${t.revoked_at}` : '有效') },
     { header: '签发时间', value: (t) => t.issued_at },
     { header: '最近使用', value: (t) => t.last_used_at ?? '（从未）' },
-    { header: '备注', value: (t) => `${t.note ?? ''}${t.remote ? '（远程）' : ''}`, max: 40 },
+    { header: '备注', value: (t) => t.note ?? '', max: 40 },
   ])
 
 export const hubTokenIssueCommand = defineCommand({
   name: 'hub token issue',
-  usage: 'hub token issue <actor> [--note <备注>] [--remote]',
-  summary: '签发绑定身份的中枢 token（仅 user；token 只输出这一次）',
+  usage: 'hub token issue <actor> [--note <备注>]',
+  summary:
+    '签发绑定身份的中枢 token（仅 user；现在只能签发 node:<id> 节点令牌；token 只输出这一次）',
   options: {
     note: { type: 'string', description: '备注，例如用途' },
-    remote: { type: 'boolean', description: '标注为远程调用方使用（远程入口见变更 ⑤）' },
   },
   run: ({ args, options, actor }) => {
     if (args.length !== 1)
@@ -185,7 +185,6 @@ export const hubTokenIssueCommand = defineCommand({
     return hubClient(actor).issueToken({
       actor: args[0] as string,
       ...(typeof options.note === 'string' ? { note: options.note } : {}),
-      ...(options.remote === true ? { remote: true } : {}),
     })
   },
   human: ({ token, secret }) =>

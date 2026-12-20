@@ -187,7 +187,6 @@ export const PROTOCOL_ERRORS = {
   user_only: { status: 403, kind: 'failure' },
   actor_mismatch: { status: 403, kind: 'failure' },
   reserved_actor: { status: 403, kind: 'failure' },
-  remote_not_allowed: { status: 403, kind: 'failure' },
   scope_denied: { status: 403, kind: 'failure' },
   role_not_allowed: { status: 403, kind: 'failure' },
   secret_suspected: { status: 400, kind: 'usage' },
@@ -275,6 +274,21 @@ export const PROTOCOL_ERRORS = {
   handoff_stale: { status: 409, kind: 'failure' },
   ledger_incompatible: { status: 500, kind: 'failure' },
   internal_error: { status: 500, kind: 'failure' },
+  // bot 接入（add-bot-access D4、D12、D17）。网络入口的出错都是固定文字，不回显请求内容。
+  /** 网络入口的请求带了 `Origin` 头（含空值）：在认证之前拒绝（D4）。 */
+  origin_not_allowed: { status: 403, kind: 'failure' },
+  /** 这个路径不接受这个方法（`GET /v1/mcp`），响应带 `Allow`（D1）。 */
+  method_not_allowed: { status: 405, kind: 'usage' },
+  /** `Accept` 没有同时接受 `application/json` 与 `text/event-stream`（D4）。 */
+  not_acceptable: { status: 406, kind: 'usage' },
+  /** `Content-Type` 不是 `application/json`（D4）。 */
+  unsupported_media_type: { status: 415, kind: 'usage' },
+  /** 请求体超过上限（D4）。 */
+  body_too_large: { status: 413, kind: 'usage' },
+  /** 角色没有登记叫醒方式（D7、D12）。 */
+  wake_not_configured: { status: 409, kind: 'failure' },
+  /** 这个角色有一次叫醒正在进行（D12）。 */
+  wake_busy: { status: 409, kind: 'failure' },
 } as const satisfies Record<string, { status: number; kind: 'usage' | 'failure' | 'retryable' }>
 export type ProtocolErrorCode = keyof typeof PROTOCOL_ERRORS
 
@@ -483,7 +497,7 @@ export const boundActor = actor
 
 /**
  * 登记表里角色凭据记录的角色字段（add-role-claims D3）：角色标识、签发时的类别、是否代交凭据
- * （`delegate === (kind === 'human')`）。记录的身份为 `role:<标识>`，与 `remote` 互斥。
+ * （`delegate === (kind === 'human')`）。记录的身份为 `role:<标识>`。
  */
 export const tokenRoleRef = z
   .strictObject({
@@ -503,10 +517,6 @@ export const hubTokenView = z
     note: z.string().optional(),
     last_used_at: timestamp.nullable(),
     revoked_at: timestamp.nullable(),
-    remote: z
-      .boolean()
-      .optional()
-      .meta({ description: '供远程调用方使用（变更 ⑤ 的远程入口）；本变更只做标注' }),
     role: tokenRoleRef
       .optional()
       .meta({ description: '角色凭据才有：所属角色、签发时的类别与代交标记' }),
@@ -522,11 +532,10 @@ export const issueTokenRequest = z
       .max(200)
       .optional()
       .meta({ description: '备注；疑似密钥的部分写进登记表前会被遮蔽' }),
-    remote: z.boolean().optional(),
   })
-  // 目前只签发两类：本机以外的节点（node:<id>），或给变更 ⑤ 远程入口用的 remote token。
-  .refine((r) => NODE_ACTOR_RE.test(r.actor) || r.remote === true, {
-    message: '目前只能签发 node:<id> 身份的 token，或带 --remote 标注的 token',
+  // 现在只签发本机以外的节点（node:<id>）；角色凭据另走 POST /v1/roles/:id/credentials。
+  .refine((r) => NODE_ACTOR_RE.test(r.actor), {
+    message: '现在只能签发 node:<id> 身份的 token',
     path: ['actor'],
   })
   .meta({ title: 'POST /v1/hub/tokens', description: '签发绑定 token；仅 user' })
@@ -2158,9 +2167,14 @@ export interface EndpointDef {
   auth: boolean
   /** 请求体（POST）或查询参数（GET）。 */
   request?: z.ZodType
-  /** 成功响应的 data；SSE 端点为单条消息的 data。 */
+  /** 成功响应的 data；SSE 端点为单条消息的 data；`envelope: 'mcp'` 的接口为 `mcpEnvelope`。 */
   response: z.ZodType
   stream?: 'sse'
+  /**
+   * 请求与响应不用 `/v1` 的 JSON 信封（add-bot-access D17）：`mcp` 是 MCP 规范定义的 JSON-RPC。
+   * 这类接口不进 `HubClient` 的 JSON 接口类型，模式导出只写一条指向规范的说明（`mcpEnvelope`）。
+   */
+  envelope?: 'mcp'
   /**
    * 只给使用者本人（add-delivery-tasks D12）：中枢路由统一挂 `userOnly()`，非本人返回 403 `user_only`。
    * 新增只给本人的接口，在定义里加 `userOnly: true`。
@@ -2172,6 +2186,16 @@ export interface EndpointDef {
    */
   role: EndpointRoleAccess
 }
+
+/** MCP 网络入口遵循的规范版本与地址（add-bot-access D1）。 */
+export const MCP_SPEC_VERSION = '2025-11-25'
+export const MCP_SPEC_URL = `https://modelcontextprotocol.io/specification/${MCP_SPEC_VERSION}`
+
+/** `envelope: 'mcp'` 的接口导出的模式：只有一条指向 MCP 规范的说明，不描述消息内容。 */
+export const mcpEnvelope = z.unknown().meta({
+  title: 'MCP 网络入口',
+  description: `请求与响应是 MCP 规范 ${MCP_SPEC_VERSION} 定义的 JSON-RPC 消息（Streamable HTTP 传输），不用 /v1 的 JSON 信封；消息格式以规范为准：${MCP_SPEC_URL}`,
+})
 
 export const ENDPOINT_ROLE_ACCESS = ['deny', 'scoped'] as const
 export type EndpointRoleAccess = (typeof ENDPOINT_ROLE_ACCESS)[number]

@@ -2,7 +2,14 @@ import type { z } from 'zod'
 import { hubConfigSchema, nodeConfigSchema } from '../daemon/config.ts'
 import { schedulesConfigSchema } from '../daemon/schedule-schema.ts'
 import { EVENT_TYPES, eventSchemas, ledgerEvent } from './events.ts'
-import { createTaskRequest, ENDPOINTS, errorBody, okBody } from './protocol.ts'
+import {
+  createTaskRequest,
+  ENDPOINTS,
+  type EndpointDef,
+  errorBody,
+  mcpEnvelope,
+  okBody,
+} from './protocol.ts'
 import { activity, reviewOutput, taskResult, taskStatus, taskView } from './task.ts'
 
 export * from './adapter.ts'
@@ -52,11 +59,27 @@ export function ledgerSchemaEntries(): Record<string, SchemaEntry> {
   for (const type of EVENT_TYPES) {
     out[`events/${type}.schema.json`] = { schema: eventSchemas[type], io: 'output' }
   }
-  for (const [name, def] of Object.entries(ENDPOINTS)) {
-    if ('request' in def) {
+  Object.assign(out, endpointSchemaEntries(ENDPOINTS))
+  return out
+}
+
+/**
+ * 接口的请求与响应模式。`envelope: 'mcp'` 的接口（add-bot-access D17）不用 `/v1` 的 JSON 信封，
+ * 只导出一条指向 MCP 规范的说明（`protocol/<接口>.schema.json`），不导出请求与响应。
+ */
+export function endpointSchemaEntries(
+  endpoints: Readonly<Record<string, EndpointDef>>,
+): Record<string, SchemaEntry> {
+  const out: Record<string, SchemaEntry> = {}
+  for (const [name, def] of Object.entries(endpoints)) {
+    if (def.envelope === 'mcp') {
+      out[`protocol/${name}.schema.json`] = { schema: mcpEnvelope, io: 'output' }
+      continue
+    }
+    if (def.request) {
       out[`protocol/${name}.request.schema.json`] = { schema: def.request, io: 'input' }
     }
-    const response = 'stream' in def ? def.response : okBody(def.response)
+    const response = def.stream ? def.response : okBody(def.response)
     out[`protocol/${name}.response.schema.json`] = { schema: response, io: 'output' }
   }
   return out

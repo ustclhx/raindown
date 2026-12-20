@@ -17,7 +17,7 @@ import {
   compatibleTaskShowResponse,
   type DecisionReviewRequest,
   ENDPOINTS,
-  type EndpointName,
+  type EndpointDef,
   errorBody,
   HEADERS,
   type HealthData,
@@ -92,7 +92,14 @@ export type HubStatus = HealthData & {
   pr_watch?: HubStatusData['pr_watch']
 }
 
-type JsonEndpoint = Exclude<EndpointName, 'events'>
+/**
+ * `HubClient` 能请求的 JSON 接口：去掉事件流（`stream: 'sse'`）和 MCP 网络入口（`envelope: 'mcp'`，
+ * add-bot-access D17）。泛型版本供测试用夹具接口验证排除规则。
+ */
+export type JsonEndpointOf<E extends Readonly<Record<string, EndpointDef>>> = {
+  [N in keyof E & string]: E[N] extends { stream: 'sse' } | { envelope: 'mcp' } ? never : N
+}[keyof E & string]
+export type JsonEndpoint = JsonEndpointOf<typeof ENDPOINTS>
 type ResponseData<N extends JsonEndpoint> = z.infer<(typeof ENDPOINTS)[N]['response']>
 /** 进程以绑定 token 访问中枢时设置的环境变量（design D9）。 */
 export const HUB_TOKEN_ENV = 'RAINDOWN_HUB_TOKEN'

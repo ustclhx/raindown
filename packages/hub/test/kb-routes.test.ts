@@ -135,9 +135,9 @@ beforeAll(async () => {
     tokens: {
       authenticate: (t: string) =>
         t === BOUND
-          ? { id: 'tok_a', actor: 'codex', remote: false }
+          ? { id: 'tok_a', actor: 'codex' }
           : t === NODE
-            ? { id: 'tok_b', actor: 'node:n1', remote: false }
+            ? { id: 'tok_b', actor: 'node:n1' }
             : null,
     } as unknown as HubTokenStore,
     wakeTokens: {
@@ -452,7 +452,6 @@ describe('角色凭据（add-role-claims 4.5）', () => {
   const roleIdentity = {
     id: 'tok_000000000002',
     actor: 'role:bot',
-    remote: false,
     role: { id: 'bot', kind: 'automated' as const, delegate: false },
   }
   beforeAll(() => {

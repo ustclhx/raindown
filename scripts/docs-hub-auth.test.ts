@@ -1,81 +1,105 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { ENDPOINTS } from '../packages/core/src/index.ts'
+import {
+  CALLERS,
+  GUARD_TABLE,
+  GUARD_TABLE_HEADER,
+  type GuardRow,
+  row,
+} from '../packages/hub/test/guard-table.ts'
 
 /**
- * `docs/hub-auth.md` 的"身份 × 接口"表必须和守卫测试 `hub/test/role-visibility-guard.test.ts` 的 `GUARD_TABLE`
- * 逐格一致，接口清单和 `ENDPOINTS` 一一对应（add-role-claims 11.5）。
- * 改了接口或守卫表，请照守卫表同步改文档里的表；这个测试只负责发现不一致。
+ * `docs/hub-auth.md` 的"身份 × 接口"表必须和守卫表的共享数据 `hub/test/guard-table.ts` 的 `GUARD_TABLE`
+ * 逐格一致，接口清单和 `ENDPOINTS` 一一对应（add-role-claims 11.5；add-bot-access D17）。
+ * 文档表由 `bun run schemas:gen` 从这份数据生成；这个测试独立地逐行解析文档，发现不一致。
  */
 
-const CONSTS: Record<string, string> = {
-  F: '403 forbidden',
-  SD: '403 scope_denied',
-  RN: '403 remote_not_allowed',
-  UO: '403 user_only',
-  U: '401 unauthorized',
-  BAD: '400 invalid_arguments',
-}
-const COLUMNS = 9
-const HEADER = '| 接口 | 本人 | 降级 | 绑定 | 节点 | 远程 | 唤醒 | 派工 | 角色 | 无令牌 |'
-const SYNC_HINT = '请对照 GUARD_TABLE 同步 docs/hub-auth.md 中的这一行'
+const SYNC_HINT =
+  '请改 hub/test/guard-table.ts 的 GUARD_TABLE 后运行 bun run schemas:gen 重生成文档表'
 
-function addRow<T>(out: Record<string, T>, name: string, value: T, where: string) {
-  if (name in out) throw new Error(`${where}里的接口 ${name} 出现了不止一行`)
-  out[name] = value
-}
+type DocRow = { route: string; cells: string[] }
 
-/** 从守卫测试的源码里读出 `GUARD_TABLE` 每一行的九格。 */
-function guardTable(): Record<string, string[]> {
-  const src = readFileSync(
-    new URL('../packages/hub/test/role-visibility-guard.test.ts', import.meta.url),
-    'utf8',
-  )
-  const start = src.indexOf('const GUARD_TABLE')
-  const body = src.slice(start, src.indexOf('\n}\n', start))
-  const out: Record<string, string[]> = {}
-  for (const m of body.matchAll(/^\s+(?:'([a-z-]+)'|([a-z-]+)): row\((.*)\),\s*$/gm)) {
-    const cells = [...(m[3] ?? '').matchAll(/'([^']*)'|([A-Z]+)/g)].map((c) =>
-      c[1] !== undefined ? c[1] : (CONSTS[c[2] as string] as string),
-    )
-    addRow(out, (m[1] ?? m[2]) as string, cells, 'GUARD_TABLE')
-  }
-  return out
-}
-
-/** 从文档里读出表的每一行：接口名、方法与路由、九格。 */
-function docTable(): Record<string, { route: string; cells: string[] }> {
-  const text = readFileSync(new URL('../docs/hub-auth.md', import.meta.url), 'utf8')
-  const out: Record<string, { route: string; cells: string[] }> = {}
+/** 从文档里逐行读出表的每一行：接口名、方法与路由、各格。 */
+function docTable(text: string): { rows: Record<string, DocRow>; duplicates: string[] } {
+  const rows: Record<string, DocRow> = {}
+  const duplicates: string[] = []
   for (const line of text.split('\n')) {
     const m = line.match(/^\| `([a-z-]+)`<br>`([A-Z]+ [^`]+)` \| (.*) \|$/)
     if (!m) continue
+    const name = m[1] as string
+    if (name in rows) duplicates.push(name)
     const cells = (m[3] as string).split(' | ').map((c) => c.replace(/^`|`$/g, ''))
-    addRow(out, m[1] as string, { route: m[2] as string, cells }, 'docs/hub-auth.md 的表')
+    rows[name] = { route: m[2] as string, cells }
   }
-  return out
+  return { rows, duplicates }
 }
 
-test('hub-auth.md 的"身份 × 接口"表与 GUARD_TABLE 逐格一致，接口与 ENDPOINTS 一一对应', () => {
-  const text = readFileSync(new URL('../docs/hub-auth.md', import.meta.url), 'utf8')
-  expect(
-    text.split('\n'),
-    `列头与守卫表的列顺序不一致：${SYNC_HINT.replace('这一行', '列头')}`,
-  ).toContain(HEADER)
-  const guard = guardTable()
-  const doc = docTable()
-  const names = Object.keys(ENDPOINTS).sort()
-  expect(Object.keys(guard).sort(), '守卫表和 ENDPOINTS 的接口清单不一致').toEqual(names)
-  expect(
-    Object.keys(doc).sort(),
-    '文档里的表和 ENDPOINTS 的接口清单不一致：照守卫表补齐或删除',
-  ).toEqual(names)
-  for (const name of names) {
-    const def = ENDPOINTS[name as keyof typeof ENDPOINTS] as { method: string; path: string }
-    expect(doc[name]?.route, `${name} 的方法或路径不对：${SYNC_HINT}`).toBe(
-      `${def.method} ${def.path}`,
-    )
-    expect(guard[name]).toHaveLength(COLUMNS)
-    expect(doc[name]?.cells, `${name} 这一行和守卫表不一致：${SYNC_HINT}`).toEqual(guard[name])
+/** 文档与守卫数据、接口清单的差异（空数组表示一致）。单独成函数，以便用改坏的夹具反向验证。 */
+function docProblems(
+  text: string,
+  table: Readonly<Record<string, GuardRow>>,
+  endpoints: Readonly<Record<string, { method: string; path: string }>>,
+): string[] {
+  const problems: string[] = []
+  if (!text.split('\n').includes(GUARD_TABLE_HEADER)) problems.push(`列头不对：${SYNC_HINT}`)
+  const { rows, duplicates } = docTable(text)
+  for (const name of duplicates) problems.push(`文档里的接口 ${name} 出现了不止一行`)
+  const names = Object.keys(endpoints).sort()
+  if (JSON.stringify(Object.keys(table).sort()) !== JSON.stringify(names)) {
+    problems.push('守卫表和 ENDPOINTS 的接口清单不一致')
   }
+  for (const name of Object.keys(rows)) {
+    if (!(name in endpoints)) problems.push(`文档里的 ${name} 不在 ENDPOINTS 里：${SYNC_HINT}`)
+  }
+  for (const name of names) {
+    const doc = rows[name]
+    const def = endpoints[name] as { method: string; path: string }
+    const want = table[name]
+    if (!doc) {
+      problems.push(`文档里没有 ${name} 这一行：${SYNC_HINT}`)
+      continue
+    }
+    if (doc.route !== `${def.method} ${def.path}`) {
+      problems.push(`${name} 的方法或路径不对：${SYNC_HINT}`)
+    }
+    const cells = want ? CALLERS.map((c) => want[c]) : []
+    if (JSON.stringify(doc.cells) !== JSON.stringify(cells)) {
+      problems.push(`${name} 这一行和守卫表不一致：${SYNC_HINT}`)
+    }
+  }
+  return problems
+}
+
+const docText = () => readFileSync(new URL('../docs/hub-auth.md', import.meta.url), 'utf8')
+
+test('hub-auth.md 的"身份 × 接口"表与 GUARD_TABLE 逐格一致，接口与 ENDPOINTS 一一对应', () => {
+  const text = docText()
+  // 先验解析真的读到了东西：行数与接口数相同，每行八格。
+  const { rows } = docTable(text)
+  expect(Object.keys(rows)).toHaveLength(Object.keys(ENDPOINTS).length)
+  for (const r of Object.values(rows)) expect(r.cells).toHaveLength(CALLERS.length)
+  expect(docProblems(text, GUARD_TABLE, ENDPOINTS)).toEqual([])
+})
+
+test('反向：文档里改坏一格、少一行、多一列，各自报出问题', () => {
+  const text = docText()
+  const line = text.split('\n').find((l) => l.startsWith('| `tasks-list`<br>'))
+  expect(line).toBeDefined()
+  const broken = text.replace(line as string, (line as string).replace('`200`', '`201`'))
+  expect(docProblems(broken, GUARD_TABLE, ENDPOINTS)).toContain(
+    `tasks-list 这一行和守卫表不一致：${SYNC_HINT}`,
+  )
+  const missing = text.replace(`${line as string}\n`, '')
+  expect(docProblems(missing, GUARD_TABLE, ENDPOINTS)).toContain(
+    `文档里没有 tasks-list 这一行：${SYNC_HINT}`,
+  )
+  const wider = text.replace(line as string, `${(line as string).slice(0, -2)} | \`200\` |`)
+  expect(docProblems(wider, GUARD_TABLE, ENDPOINTS)).toContain(
+    `tasks-list 这一行和守卫表不一致：${SYNC_HINT}`,
+  )
+  // 守卫数据多一个接口而文档没跟上，也报出来。
+  const extra = { ...ENDPOINTS, 'tasks-export': { method: 'GET', path: '/v1/tasks/export' } }
+  const table = { ...GUARD_TABLE, 'tasks-export': row(...CALLERS.map(() => '200')) }
+  expect(docProblems(text, table, extra)).toContain(`文档里没有 tasks-export 这一行：${SYNC_HINT}`)
 })

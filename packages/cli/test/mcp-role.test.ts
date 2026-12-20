@@ -15,6 +15,8 @@ import {
 import { writeEntry } from '../../core/test/helpers.ts'
 import { type RunningHub, runHub } from '../../hub/src/index.ts'
 import {
+  boundRecord,
+  boundSecret,
   cleanRoots,
   principalPath,
   principalYaml,
@@ -95,6 +97,8 @@ async function setup(): Promise<Env> {
     roleRecord(2, 'bot', 'automated'),
     roleRecord(3, 'maker', 'automated'),
     roleRecord(4, 'other', 'human'),
+    // 普通本机绑定令牌的历史记录（现行签发不能生成）。
+    boundRecord(1, 'claude'),
   ])
   // 中枢的知识库：全局一条、ws/demo 一条、别的项目一条，都含"发布清单"。
   writeEntry(hubHome, 'concepts/release', {
@@ -378,8 +382,9 @@ describe('凭据只来自指定文件（role-session "凭据只来自指定文�
       403,
       'role_mismatch',
     ])
-    const issued = await env.call('/v1/hub/tokens', { body: { actor: 'claude', remote: true } })
-    const bound = (issued.body.data as { secret: string }).secret
+    const bound = boundSecret(1)
+    // 正向对照：同一份历史绑定令牌不带预期角色头能读任务列表。
+    expect((await env.call('/v1/tasks', { token: bound })).status).toBe(200)
     const viaBound = await env.call('/v1/tasks', { token: bound, headers: expectHelper })
     expect([viaBound.status, (viaBound.body.error as { code: string }).code]).toEqual([
       403,

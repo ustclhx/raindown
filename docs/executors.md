@@ -456,7 +456,7 @@ creatable_by:
   要只放开某个执行器，写它的执行配置名，例如 `creatable_by: [reviewer]`。
   任务绑定的 MCP 不提供 `task_create_managed` 与 `task_create`（见上文「派工令牌与任务绑定工具」），worker 不能经受管 MCP 建任务；
   `creatable_by` 约束的是 supervisor，以及经 CLI 或未绑定 MCP 声明 AI 身份的调用方。
-- 节点 token 和 remote token 在本机端口都不能创建任务（`scope_denied`、`remote_not_allowed`），`*` 不会放开它们。
+- 节点 token 不能创建任务（`scope_denied`），角色凭据不能创建托管任务（`forbidden`），`*` 不会放开它们。
 - `raindown init` 不覆盖已有执行配置文件，升级前创建的 reviewer、triage 没有这个字段（只有 user 能创建），
   需要时手动补上；`raindown doctor` 会对缺少字段的执行配置给出 info 提示（不是错误，不影响退出码）。
 - 给高权限执行配置（例如跳过审批的 dev）加 `creatable_by` 等于允许这些身份间接取得该权限，应和 `permissions` 一起审查。

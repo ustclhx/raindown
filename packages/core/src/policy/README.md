@@ -99,7 +99,7 @@ shell 解释器、`eval`、`source`、点号命令与 Python/Node/Ruby/Perl 解�
 - 命令文本中出现 `127.0.0.1` / `localhost` / `0.0.0.0` / `[::1]` 加中枢端口，或 `/v1/`
   加中枢端口（总是包含 7477 与 7478）时，视为直接访问中枢，按 `shell.opaque` 处理。
 
-roles、remote.yaml 等与策略文件一样是提权面，不只 policies.yaml。
+roles、principals 等与策略文件一样是提权面，不只 policies.yaml。
 core 不访问文件系统或解析符号链接；节点在预检前对每个路径做 realpath（文件不存在时对
 最近的已存在祖先目录做 realpath 再拼回其余部分），原路径与解析后的路径都送去判定。
 
