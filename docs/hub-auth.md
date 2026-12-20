@@ -2,7 +2,7 @@
 
 （add-m1-inbox design D9；hub-daemon spec "Token 认证""只有用户能做的操作"）
 
-## 两种 token
+## 令牌和角色凭据
 
 | token | 位置 | 身份 |
 |---|---|---|
@@ -42,7 +42,7 @@
 
 ### 能签发什么
 
-目前只签发两类：
+普通的 `raindown hub token issue` 命令只签发以下两类；角色凭据另用 `raindown role credential issue`（或网页角色页）签发：
 
 - `node:<id>`：本机以外的节点（变更 ⑤ 起）；
 - 带 `--remote` 标注的 token：给变更 ⑤ 的远程入口（例如 Grok Bot）。**它们在本机端口 7477 的 `/v1`
@@ -212,7 +212,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `POST /v1/ui/login-code`（`raindown ui` 申请 Web 登录码） | ✓ | 403 `user_only` | 403 `scope_denied` | 403 |
 | `POST /v1/kb/search`、`/v1/kb/get`、`/v1/kb/query`（任务绑定的 `kb_search`、`kb_get`、`kb_query`） | 403 `scope_denied` | 403 `scope_denied`（唤醒绑定 token 同样 403 `scope_denied`） | 403 `scope_denied` | 403 |
 
-只接受任务绑定令牌（`fls_`）的接口：`POST /v1/kb/search|get|query`，可见范围按令牌绑定任务的 workspace 计算，见下文"worker 派工绑定凭证"。
+知识读取接口 `POST /v1/kb/search|get|query`：派工凭据（`fls_`）可检索、读取和查询，可见范围按令牌绑定任务的 workspace 计算，见下文"worker 派工绑定凭证"；角色凭据可检索、读取，不能查询，也读不到工作日志；其余身份一律 403。
 
 remote token 一列的 403 都是 `remote_not_allowed`。
 
@@ -239,7 +239,7 @@ MCP 层的限制（`raindown mcp` 的 actor 不能是 user 或保留身份、没
 | | `--actor <名字>`（未绑定或派工会话） | `--role <标识>`（角色会话） |
 |---|---|---|
 | 凭据 | `state/hub.token`（降级声明身份），或派工、唤醒令牌文件 | 只读 `RAINDOWN_HUB_TOKEN_FILE` 指向的角色凭据文件 |
-| 中枢地址 | 环境变量 `RAINDOWN_HUB_URL`，没有则取数据目录配置 | 只取数据目录 `config/hub.yaml`，环境里的地址、身份、令牌、派工变量一律不起作用 |
+| 中枢地址 | 仅派工配置了令牌文件时采用环境里的中枢地址，其余默认取数据目录配置 | 只取数据目录 `config/hub.yaml`，环境里的地址、身份、令牌、派工变量一律不起作用 |
 | 每个请求带的身份头 | `X-Raindown-Actor` | 只带 `X-Raindown-Expect-Role: <标识>`（中枢核对凭据确实属于这个角色，不符 403 `role_mismatch`），不带声明身份 |
 | 能用的工具 | 按会话绑定列出 | 固定六个：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；角色开了建任务能力时多一个 `task_create`。没有换手、签收、退回等工具 |
 
@@ -261,7 +261,7 @@ supervisor 的身份与"它是哪一次唤醒"只由中枢认定，**不信任**
 
 - **签发**：节点领取租约时，如果任务是唤醒任务（以账本中的 `supervisor.wake_started` 为准，不看执行配置名或 `inputs`），
   中枢签发一个 `fwk_` 开头的 token，随租约响应的可选字段 `lease.wake_token` 下发一次；其他任务不下发，旧节点忽略该字段。
-  节点把它作为 `RAINDOWN_HUB_TOKEN` 注入该唤醒的 MCP 环境（tasks 5.3）。
+  唤醒凭据经文件传入，不放进环境变量（tasks 5.3）。
   具体做法：节点把 token 写进 `state/wake/<task>.<lease_id>.token`（目录 0700、文件 0600），只把路径作为
   `RAINDOWN_HUB_TOKEN_FILE` 交给 Raindown MCP 进程（`raindown mcp --actor supervisor --workspace <ws> --task <id>`，reply 唤醒另加
   `--reply-only`）；`HubClient` 优先从这个文件读 token（高于 `RAINDOWN_HUB_TOKEN`），文件读不到时失败、不回退到 user token。
@@ -285,7 +285,7 @@ supervisor 的身份与"它是哪一次唤醒"只由中枢认定，**不信任**
   - 收件箱：只能忽略本 workspace 中自己发起的条目，其他 workspace 403 `workspace_mismatch`；
   - 节点协议接口（注册节点、领取、续约、提交、ack-reply）与策略检查一律 403 `scope_denied`（见上文"节点接口的身份要求"）；
   - 回复任务、处理收件箱条目（接受或驳回提案、批准）、重建、签发 token 等 user-only 接口一律 403 `user_only`；
-  - 读接口（任务、事件、收件箱列表等）与其他 AI 身份相同。
+  - 读接口（任务、事件、收件箱列表等）与其他 AI 身份相同。派工凭据则不同：它只能读自己这张任务的详情和事件，读其他任务的事件得 404 `not_found`（见下节）。
 - **节点身份被信任**：领到唤醒租约的节点拿到这次唤醒的 token，也就获得了 supervisor 身份。这与节点本来就能以
   `node:*` 身份执行任意任务的信任边界一致（节点属于可信计算基）。
 - 日志与账本的脱敏规则识别 `fwk_` 前缀的 token。
@@ -306,7 +306,7 @@ workspace、lease 与 attempt；`--actor`、`--task` 和环境变量都不能声
 
 任务凭证只允许读取本任务详情、向本任务的 `POST /v1/tasks/:id/report` 上报、
 `GET /v1/binding` 查询可信绑定（`{kind: "task", task: {actor, task_id, workspace, lease_id, attempt}}`），
-以及经 `POST /v1/kb/search`、`/v1/kb/get`、`/v1/kb/query` 读取知识。
+本任务的事件，以及经 `POST /v1/kb/search`、`/v1/kb/get`、`/v1/kb/query` 读取知识；读其他任务的事件为 404 `not_found`。任务凭据和唤醒凭据都经文件传入，不放进环境变量。
 绑定查询沿用标准的 `{ok: true, data: ...}` 响应封装；wake 凭证得到 `kind: "wake"` 与其绑定。
 任务凭证访问其他任务或调用建任务、回复任务、收件箱操作、密钥与节点协议等接口，一律返回 403 `forbidden`。
 
@@ -325,7 +325,7 @@ workspace、lease 与 attempt；`--actor`、`--task` 和环境变量都不能声
 这些上限同样出现在 CLI 与 MCP 工具的输入 schema 中（`schemas/operations/kb-*.input.schema.json`）。
 **CLI 行为变化**：`raindown kb search --limit` 超过 100，以及 `raindown kb get` 的标识以 `/` 开头、含 `.`/`..` 段、以 `.md` 结尾或含反斜杠时，改为用法错误（退出码 2），此前分别是照常执行与 `not_found`。
 
-- **只接受任务绑定令牌**：user 令牌（含降级为 AI 身份）、绑定令牌（含 `node:*`）、唤醒绑定令牌一律 403 `scope_denied`。
+- **只接受任务绑定令牌和角色凭据**（角色只有检索和读取，不能查询）：user 令牌（含降级为 AI 身份）、绑定令牌（含 `node:*`）、唤醒绑定令牌一律 403 `scope_denied`。
   无绑定与唤醒绑定的 MCP 会话仍在本地读取。令牌每次请求按账本重核，任务结束、租约失效或中枢重启后 401 `unauthorized`。
 - **可见范围**由中枢按令牌绑定任务的 workspace 计算，请求中不能声明：本 workspace 加 `ws/global`。
   - 条目归属取 frontmatter 的 `owner` 与 `workspace`（数组展开一层）。两者都没有、且类型不要求 owner 的条目属于 global。

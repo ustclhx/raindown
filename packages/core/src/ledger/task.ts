@@ -884,7 +884,9 @@ export const deliveryContract = z
       .max(STORED_IDEMPOTENCY_KEY_MAX)
       .optional()
       .meta({ description: '幂等键：角色写入的键带 role:<标识>: 前缀' }),
-    assignee: principalId.optional().meta({ description: '指给的角色标识；只有它能领' }),
+    assignee: principalId
+      .optional()
+      .meta({ description: '指给的角色标识；指给它后其他角色不能领，你本人仍能领' }),
     trial: trialMark.optional(),
   })
   .meta({ title: 'Raindown delivery task contract', description: '交付任务的合同（人或角色领取）' })

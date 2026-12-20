@@ -442,6 +442,42 @@ describe('status 与 env', () => {
     expect(cmd).toContain('packages/cli/src/main.ts')
   })
 
+  test('env 的输出不出现裸的本人管理命令（照它另开终端会连到日常配置）', async () => {
+    const h = harness()
+    await main(['init'], h.deps)
+    h.out.length = 0
+    expect(await main(['env'], h.deps)).toBe(EXIT.ok)
+    const text = h.out.join('\n')
+    expect(text).not.toMatch(/raindown role (add|edit|remove|credential|config|trial)/)
+    expect(text).toContain('rd')
+    expect(text).toContain('docs/demo.md')
+  })
+
+  test('文档里签发凭据的命令样例：带空格的备注按一个参数运行，角色名和备注都对', () => {
+    const root = new URL('..', import.meta.url).pathname
+    const examples: string[][] = []
+    for (const file of ['docs/demo.md', 'docs/roles.md']) {
+      for (const line of readFileSync(join(root, file), 'utf8').split('\n')) {
+        if (!/^(rd|raindown) role credential issue /.test(line)) continue
+        const run = Bun.spawnSync([
+          'bash',
+          '-c',
+          line.replace(/^(rd|raindown) /, 'printf "%s\\n" '),
+        ])
+        examples.push(run.stdout.toString().trimEnd().split('\n'))
+      }
+    }
+    expect(examples.length).toBeGreaterThanOrEqual(4)
+    for (const args of examples) {
+      // role credential issue <角色> --note <备注>：备注只占一个参数
+      expect(args.slice(0, 3)).toEqual(['role', 'credential', 'issue'])
+      expect(args[3]).toMatch(/^[a-z][a-z0-9-]{1,23}$/)
+      expect(args[4]).toBe('--note')
+      expect(args).toHaveLength(6)
+    }
+    expect(examples.some((a) => /\s/.test(a[5] ?? ''))).toBe(true)
+  })
+
   test('非默认端口的 status：输出实际端口，不是默认的 7487', async () => {
     const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => Response.json({}) })
     cleanups.push(() => void server.stop(true))

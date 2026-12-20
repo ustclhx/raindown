@@ -871,7 +871,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
         for (const name of missing) forcedMissing.add(name)
       }
     } catch (err) {
-      o.logger?.warn('刷新角色隔离要求失败，沿用上次结果', String(err))
+      o.logger?.warn('刷新执行配置隔离要求失败，沿用上次结果', String(err))
     }
   }
 

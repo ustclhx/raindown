@@ -446,11 +446,13 @@ async function cmdEnv(ctx: Ctx): Promise<number> {
   ctx.deps.out(`数据目录：${ctx.home}`)
   ctx.deps.out(`端口：${port.value}`)
   ctx.deps.out(`角色页（先用 bun run demo ui 登录网页）：http://127.0.0.1:${port.value}/ui/roles`)
-  ctx.deps.out('把本机工具接成角色：先在角色页或用 raindown role add 建一个角色，再为它签发凭据。')
+  ctx.deps.out(
+    '把本机工具接成角色：先在角色页建一个角色并签发凭据（命令行的做法见 docs/demo.md 的“当场演示”，要用其中的 rd，确保连的是上面这个演示目录）。',
+  )
   ctx.deps.out('凭据文件的路径签发时会告诉你；角色会话的启动命令是（尖括号处换成实际的值）：')
   ctx.deps.out(command)
   ctx.deps.out(
-    '要得到各工具的完整配置：raindown role config <角色标识> --tool claude（或 codex、agy） --credential-file <凭据文件路径>。',
+    '建角色、签发凭据和生成各工具的配置，请按 docs/demo.md 的“当场演示”使用 rd，确保连的是上面这个演示目录。',
   )
   return EXIT.ok
 }
