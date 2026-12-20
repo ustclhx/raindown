@@ -152,7 +152,7 @@ export function roleLookupFromHome(home: string): RoleLookup {
       return fail(
         'failure',
         'unknown_role',
-        `角色 ${name} 未定义或加载失败，运行 raindown doctor 查看`,
+        `执行配置 ${name} 未定义或加载失败，运行 raindown doctor 查看`,
         {
           field: 'role',
           role: name,
@@ -710,7 +710,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           return fail(
             'failure',
             'unknown_role',
-            `角色 ${contract.role} 未定义或加载失败，运行 raindown doctor 查看`,
+            `执行配置 ${contract.role} 未定义或加载失败，运行 raindown doctor 查看`,
             {
               field: 'role',
               role: contract.role,
@@ -721,7 +721,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           return fail(
             'failure',
             'role_not_allowed',
-            `身份 ${opts.actor} 不能创建角色 ${contract.role} 的任务（config/roles/${contract.role}.yaml 的 creatable_by 不包含该身份）`,
+            `身份 ${opts.actor} 不能创建执行配置 ${contract.role} 的任务（config/roles/${contract.role}.yaml 的 creatable_by 不包含该身份）`,
             { field: 'role', role: contract.role, actor: opts.actor },
           )
         }
@@ -741,7 +741,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         return fail(
           'failure',
           'role_not_allowed',
-          `合并类任务（角色 ${contract.role}）只能由用户或中枢创建；supervisor 请用 pr_merge_request`,
+          `合并类任务（执行配置 ${contract.role}）只能由用户或中枢创建；supervisor 请用 pr_merge_request`,
           { field: 'role', role: contract.role, actor: opts.actor },
         )
       }
@@ -841,7 +841,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           return fail(
             'failure',
             'proposal_required',
-            `巡检、回看等自发工作不能直接建写类任务（角色 ${contract.role}${contract.verify?.length ? '，带验收命令' : ''}），请用 task_propose 提交任务提案`,
+            `巡检、回看等自发工作不能直接建写类任务（执行配置 ${contract.role}${contract.verify?.length ? '，带验收命令' : ''}），请用 task_propose 提交任务提案`,
             { field: 'role', role: contract.role, kind },
           )
         }
@@ -1463,7 +1463,11 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         const found = await o.roles(before.contract.role)
         if (!found.ok) return found
         if (!found.data) {
-          return fail('failure', 'unknown_role', `角色 ${before.contract.role} 未定义或加载失败`)
+          return fail(
+            'failure',
+            'unknown_role',
+            `执行配置 ${before.contract.role} 未定义或加载失败`,
+          )
         }
         role = found.data
       }

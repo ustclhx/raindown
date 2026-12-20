@@ -361,13 +361,13 @@
 
 目标：对应 Scenario：demo-environment 全部；role-config"文档里的叫法"；task-handoff"停手确认保证什么、不保证什么"与"失败重试和取消的范围"的文档部分。
 
-- [ ] 11.1 `scripts/demo.ts`：`demo init` 多建 `ws/demo-other`（已有目录补上）；`demo env` 输出角色页地址与 `raindown mcp --role <标识>`，不给 `--actor`；`demo status` 报实际端口与上一版账本提示。
-- [ ] 11.2 `docs/demo.md`"当场演示"（D19 的六条；本人命令都显式指向演示目录并清掉继承变量）。
-- [ ] 11.3 新 `docs/roles.md`：角色、凭据、接入、换手、到期、试单；同名重建、两个工具要隔开就建两个角色、删除不放回任务、日志本期不给角色读、§11.2 的边界。
-- [ ] 11.4 `docs/delivery-tasks.md`：agent 经角色能做什么；删掉"现阶段只能由你本人"；换手的保证与不保证；"它自己报了失败等于说已停手"的风险；取消与停手确认的范围。
-- [ ] 11.5 `docs/hub-auth.md`：判定表加角色凭据与 `role:` 保留身份；"身份 × 接口"表照抄第 4 节；登记表只存摘要的说法。
-- [ ] 11.6 两种叫法（D19）：`docs/executors.md`、`docs/hub-auth.md`、`docs/supervisor.md`、`docs/briefs.md`、`docs/harness-setup.md`、`cli/src/commands/node.ts` 的帮助、`core/src/ops/{delivery,tasks}.ts` 的说明与错误文字，按含义逐处改"执行配置"；`core/src/{roles,role-templates}.ts` 文件头加说明。
-- [ ] 11.7 改完按旧说法搜一遍：`git grep -n "只能由你本人\|现阶段只有\|--actor\|中枢只存摘要\|中枢只保存其摘要\|ledger\.db"`（全仓库，含 `packages/`），以及指托管配置的"角色"，逐条确认已改或在提交说明里写明为什么不改；`ui/task-views.tsx` 只核对 10A 已改。
+- [x] 11.1 `scripts/demo.ts`：`demo init` 多建 `ws/demo-other`（已有目录补上）；`demo env` 输出角色页地址与 `raindown mcp --role <标识>`，不给 `--actor`；`demo status` 报实际端口与上一版账本提示。
+- [x] 11.2 `docs/demo.md`"当场演示"（D19 的六条；本人命令都显式指向演示目录并清掉继承变量）。
+- [x] 11.3 新 `docs/roles.md`：角色、凭据、接入、换手、到期、试单；同名重建、两个工具要隔开就建两个角色、删除不放回任务、日志本期不给角色读、§11.2 的边界。
+- [x] 11.4 `docs/delivery-tasks.md`：agent 经角色能做什么；删掉"现阶段只能由你本人"；换手的保证与不保证；"它自己报了失败等于说已停手"的风险；取消与停手确认的范围。
+- [x] 11.5 `docs/hub-auth.md`：判定表加角色凭据与 `role:` 保留身份；"身份 × 接口"表照抄第 4 节；登记表只存摘要的说法。
+- [x] 11.6 两种叫法（D19）：`docs/executors.md`、`docs/hub-auth.md`、`docs/supervisor.md`、`docs/briefs.md`、`docs/harness-setup.md`、`cli/src/commands/node.ts` 的帮助、`core/src/ops/{delivery,tasks}.ts` 的说明与错误文字，按含义逐处改"执行配置"；`core/src/{roles,role-templates}.ts` 文件头加说明。
+- [x] 11.7 改完按旧说法搜一遍：`git grep -n "只能由你本人\|现阶段只有\|--actor\|中枢只存摘要\|中枢只保存其摘要\|ledger\.db"`（全仓库，含 `packages/`），以及指托管配置的"角色"，逐条确认已改或在提交说明里写明为什么不改；`ui/task-views.tsx` 只核对 10A 已改。
 
 **完成标准**
 - `scripts/demo.test.ts` 覆盖首次初始化、重复初始化、旧目录补项目、`demo env`、非默认端口的 `demo status`、上一版账本的提示。

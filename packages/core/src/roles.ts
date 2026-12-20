@@ -1,3 +1,8 @@
+/**
+ * 注意：这个文件里的 `Role`、`roles`、`config/roles/` 指托管任务的**执行配置**（执行器、权限、提示词、隔离要求），
+ * 界面、命令行说明、错误文字和文档里一律叫"执行配置"。能领任务的"角色"是另一回事，见 `principals/`
+ * （add-role-claims D1）。代码名不改，因为它们出现在托管合同的 `role` 字段、节点输入、策略作用域和派工令牌身份里。
+ */
 import { readdir, readFile } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
 import { parse } from 'yaml'
@@ -29,7 +34,7 @@ export const SUPERVISOR_ACTOR = 'supervisor'
 export const ROLE_KINDS = ['read', 'write', 'merge', 'supervisor'] as const
 export const roleKind = z.enum(ROLE_KINDS).meta({
   description:
-    '角色类别：read | write | merge | supervisor；与按配置推断的类别取更严格者（声明只能收紧）；supervisor 必须显式声明且只能用于 claude-sdk',
+    '执行配置类别：read | write | merge | supervisor；与按配置推断的类别取更严格者（声明只能收紧）；supervisor 必须显式声明且只能用于 claude-sdk',
 })
 export type RoleKind = z.infer<typeof roleKind>
 
@@ -87,7 +92,7 @@ export const readScope = z.enum(['cwd']).meta({
 export const ROLE_ISOLATION_LEVELS = ['required', 'preferred', 'off'] as const
 export const roleIsolation = z.enum(ROLE_ISOLATION_LEVELS).meta({
   description:
-    '隔离要求：required 只派给隔离已施加且自检通过的节点，否则任务 blocked(other)（isolation_unavailable）、不启动 harness；preferred（缺省）照常派送，未隔离时在任务与收件箱标明；off 不检查。supervisor 角色与 pr-merge 不支持 required',
+    '隔离要求：required 只派给隔离已施加且自检通过的节点，否则任务 blocked(other)（isolation_unavailable）、不启动 harness；preferred（缺省）照常派送，未隔离时在任务与收件箱标明；off 不检查。supervisor 执行配置与 pr-merge 不支持 required',
 })
 export type RoleIsolation = z.infer<typeof roleIsolation>
 /** 缺省为 preferred。 */
@@ -123,11 +128,11 @@ export const roleSchema = z
         } else if (!(name !== USER_ACTOR && isValidActor(name) && isDeclarableActor(name))) {
           ctx.addIssue({
             code: 'custom',
-            message: '角色名必须是合法且可声明的 AI 身份，不能使用 user、保留身份或 node: 前缀',
+            message: '执行配置名必须是合法且可声明的 AI 身份，不能使用 user、保留身份或 node: 前缀',
           })
         }
       })
-      .meta({ description: '可声明的 AI 角色名，与 YAML 文件名（不含扩展名）一致' }),
+      .meta({ description: '可声明的 AI 执行配置名，与 YAML 文件名（不含扩展名）一致' }),
     executor: executorType,
     kind: roleKind.optional(),
     prompt: z.string().min(1).meta({
@@ -142,7 +147,7 @@ export const roleSchema = z
     no_progress_minutes: z.number().int().positive().optional(),
     creatable_by: z.array(actorPattern).optional().meta({
       description:
-        '除 user 之外，允许哪些身份创建该角色的任务（精确值或 node:*、remote:*、* 等前缀通配）；缺省时只有 user 可以创建',
+        '除 user 之外，允许哪些身份创建该执行配置的任务（精确值或 node:*、remote:*、* 等前缀通配）；缺省时只有 user 可以创建',
     }),
     isolation: roleIsolation.optional(),
   })
@@ -158,13 +163,13 @@ export const roleSchema = z
       ctx.addIssue({
         code: 'custom',
         path: ['name'],
-        message: 'supervisor 是保留身份，只能用作 kind: supervisor 角色的名字',
+        message: 'supervisor 是保留身份，只能用作 kind: supervisor 执行配置的名字',
       })
     } else if (role.kind === 'supervisor' && role.name !== SUPERVISOR_ACTOR) {
       ctx.addIssue({
         code: 'custom',
         path: ['name'],
-        message: 'kind: supervisor 角色的名字必须是小写 supervisor（保留身份）',
+        message: 'kind: supervisor 执行配置的名字必须是小写 supervisor（保留身份）',
       })
     }
     if (role.permissions?.writable_paths !== undefined && role.executor !== 'claude-sdk') {
@@ -213,7 +218,7 @@ export async function loadRoles(home: string): Promise<Result<RoleSet>> {
     try {
       text = await readFile(path, 'utf8')
     } catch (err) {
-      errors.push({ file, code: 'read_failed', message: `无法读取角色文件：${String(err)}` })
+      errors.push({ file, code: 'read_failed', message: `无法读取执行配置文件：${String(err)}` })
       continue
     }
     let input: unknown
@@ -234,7 +239,7 @@ export async function loadRoles(home: string): Promise<Result<RoleSet>> {
         file,
         field: 'name',
         code: 'role_name_mismatch',
-        message: `角色名 ${role.name} 与文件名 ${name} 不一致`,
+        message: `执行配置名 ${role.name} 与文件名 ${name} 不一致`,
       })
       continue
     }
@@ -382,7 +387,7 @@ export function findSupervisorRole(roles: readonly Role[]): Result<Role | null> 
     return fail(
       'failure',
       'multiple_supervisor_roles',
-      `最多只能有一个 kind: supervisor 角色，现有：${found.map((r) => r.name).join('、')}`,
+      `最多只能有一个 kind: supervisor 执行配置，现有：${found.map((r) => r.name).join('、')}`,
     )
   }
   const role = found[0]
@@ -391,7 +396,7 @@ export function findSupervisorRole(roles: readonly Role[]): Result<Role | null> 
     return fail(
       'failure',
       'supervisor_role_not_read',
-      `supervisor 角色 ${role.name} 不是只读配置：${problem}`,
+      `supervisor 执行配置 ${role.name} 不是只读配置：${problem}`,
       { role: role.name, problem },
     )
   }
@@ -428,9 +433,10 @@ export function supervisorRoleProblem(
 export function reviewerRoleProblem(
   role: Pick<Role, 'executor' | 'permissions' | 'kind'>,
 ): string | undefined {
-  if (role.executor !== 'claude-sdk') return `执行器为 ${role.executor}，审查角色只能用 claude-sdk`
+  if (role.executor !== 'claude-sdk')
+    return `执行器为 ${role.executor}，审查执行配置只能用 claude-sdk`
   const kind = effectiveRoleKind(role)
-  if (kind !== 'read') return `有效类别为 ${kind}，审查角色必须是 read`
+  if (kind !== 'read') return `有效类别为 ${kind}，审查执行配置必须是 read`
   const p = role.permissions ?? {}
   const sources = stringList(p.setting_sources)
   if (!sources || sources.length > 0) return 'permissions.setting_sources 必须显式写成 []'

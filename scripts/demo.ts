@@ -28,6 +28,8 @@ import { acquireHubLock } from '../packages/hub/src/index.ts'
 const SCRIPT_VERSION = 1
 const DEFAULT_DEMO_PORT = 7487
 const DEMO_WORKSPACE = 'demo'
+/** 第二个项目：不挂仓库，只用来演示角色看不到没开放给它的项目（跨项目被拒）。 */
+const OTHER_WORKSPACE = 'demo-other'
 const MARKER_FILE = 'demo-instance.json'
 const CLI_MAIN = fileURLToPath(new URL('../packages/cli/src/main.ts', import.meta.url))
 
@@ -203,19 +205,39 @@ export async function initDemo(home: string, port: number): Promise<Checked<stri
   // 配置只有模板内容，不含密钥，提交时跳过钩子（gitleaks 可能没装）。
   const newConfig: string[] = []
   if (await writeIfMissing(paths.hubConfig, `port: ${port}\n`)) newConfig.push('hub.yaml')
-  const wsFile = `workspaces/${DEMO_WORKSPACE}.yaml`
   // JSON 字符串是合法的 YAML 标量，路径里有特殊字符也不会出错。
-  const workspace = [
-    `id: ${DEMO_WORKSPACE}`,
-    'kind: product',
-    `name: ${JSON.stringify('演示项目')}`,
-    `description: ${JSON.stringify('演示环境里的样例项目，仓库是一个没有提交的空仓库')}`,
-    `repos: [${JSON.stringify(sandbox)}]`,
-    'supervisor:',
-    '  enabled: false',
-    '',
-  ].join('\n')
-  if (await writeIfMissing(join(paths.config, wsFile), workspace)) newConfig.push(wsFile)
+  const workspaceFiles: Array<{ id: string; text: string }> = [
+    {
+      id: DEMO_WORKSPACE,
+      text: [
+        `id: ${DEMO_WORKSPACE}`,
+        'kind: product',
+        `name: ${JSON.stringify('演示项目')}`,
+        `description: ${JSON.stringify('演示环境里的样例项目，仓库是一个没有提交的空仓库')}`,
+        `repos: [${JSON.stringify(sandbox)}]`,
+        'supervisor:',
+        '  enabled: false',
+        '',
+      ].join('\n'),
+    },
+    {
+      id: OTHER_WORKSPACE,
+      text: [
+        `id: ${OTHER_WORKSPACE}`,
+        'kind: product',
+        `name: ${JSON.stringify('另一个演示项目')}`,
+        `description: ${JSON.stringify('用来演示角色看不到没开放给它的项目，没有仓库')}`,
+        'repos: []',
+        'supervisor:',
+        '  enabled: false',
+        '',
+      ].join('\n'),
+    },
+  ]
+  for (const w of workspaceFiles) {
+    const wsFile = `workspaces/${w.id}.yaml`
+    if (await writeIfMissing(join(paths.config, wsFile), w.text)) newConfig.push(wsFile)
+  }
   if (newConfig.length > 0) {
     const c = await gitCommit(paths.config, {
       message: `init: 演示环境配置 ${newConfig.join(', ')}`,
@@ -315,10 +337,21 @@ async function cmdInit(ctx: Ctx): Promise<number> {
   ctx.deps.out(
     r.value.length === 0
       ? '已经初始化过，没有改动。'
-      : `已创建 ${r.value.length} 项（含项目 ws/demo 和空仓库 sandbox-repo）。`,
+      : `已创建 ${r.value.length} 项（含项目 ws/demo、ws/demo-other 和空仓库 sandbox-repo）。`,
   )
   ctx.deps.out('下一步：bun run demo start')
   return EXIT.ok
+}
+
+/** 上一版建的演示目录：返回给使用者看的说明；不是则返回 null。只按文件名判断，不打开旧账本。 */
+async function legacyLedgerNotice(home: string): Promise<string | null> {
+  const legacy = await checkNoLegacyLedger(raindownPaths(home).state)
+  if (legacy.ok) return null
+  const files = (legacy.error.details as { files?: string[] } | undefined)?.files ?? []
+  return [
+    `这个演示目录是上一版建的，里面的账本新版不能接着用：${files.join('、')}（原样保留，没有被改动）。`,
+    '请另建一个演示目录：把 RAINDOWN_DEMO_HOME 设成一个新的文件夹，再运行 bun run demo init 和 bun run demo start。',
+  ].join('\n')
 }
 
 async function cmdStart(ctx: Ctx): Promise<number> {
@@ -328,15 +361,9 @@ async function cmdStart(ctx: Ctx): Promise<number> {
     return marker.exit
   }
   // 上一版建的演示目录（add-role-claims D20）：只按文件名判断，不打开、不改动旧账本，也不启动中枢。
-  const legacy = await checkNoLegacyLedger(raindownPaths(ctx.home).state)
-  if (!legacy.ok) {
-    const files = (legacy.error.details as { files?: string[] } | undefined)?.files ?? []
-    ctx.deps.err(
-      [
-        `这个演示目录是上一版建的，里面的账本新版不能接着用：${files.join('、')}（原样保留，没有被改动）。`,
-        '请另建一个演示目录：把 RAINDOWN_DEMO_HOME 设成一个新的文件夹，再运行 bun run demo init 和 bun run demo start。',
-      ].join('\n'),
-    )
+  const notice = await legacyLedgerNotice(ctx.home)
+  if (notice) {
+    ctx.deps.err(notice)
     return EXIT.failure
   }
   const port = await hubPort(ctx.home)
@@ -377,6 +404,11 @@ async function cmdStatus(ctx: Ctx): Promise<number> {
   ctx.deps.out(`演示目录：${ctx.home}`)
   ctx.deps.out(`端口：${port.value}`)
   ctx.deps.out(`中枢：${reachable ? '可达' : '不可达（先运行 bun run demo start）'}`)
+  const notice = await legacyLedgerNotice(ctx.home)
+  if (notice) {
+    ctx.deps.out(notice)
+    return EXIT.failure
+  }
   return reachable ? EXIT.ok : EXIT.failure
 }
 
@@ -404,16 +436,22 @@ async function cmdEnv(ctx: Ctx): Promise<number> {
   const quote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`)
   const command = [
     `RAINDOWN_HOME=${quote(ctx.home)}`,
+    'RAINDOWN_HUB_TOKEN_FILE=<凭据文件路径>',
     quote(process.execPath),
     quote(CLI_MAIN),
     'mcp',
-    '--actor',
-    'claude',
+    '--role',
+    '<角色标识>',
   ].join(' ')
   ctx.deps.out(`数据目录：${ctx.home}`)
   ctx.deps.out(`端口：${port.value}`)
-  ctx.deps.out('MCP 启动命令（--actor 后换成接入的工具名，例如 claude、codex）：')
+  ctx.deps.out(`角色页（先用 bun run demo ui 登录网页）：http://127.0.0.1:${port.value}/ui/roles`)
+  ctx.deps.out('把本机工具接成角色：先在角色页或用 raindown role add 建一个角色，再为它签发凭据。')
+  ctx.deps.out('凭据文件的路径签发时会告诉你；角色会话的启动命令是（尖括号处换成实际的值）：')
   ctx.deps.out(command)
+  ctx.deps.out(
+    '要得到各工具的完整配置：raindown role config <角色标识> --tool claude（或 codex、agy） --credential-file <凭据文件路径>。',
+  )
   return EXIT.ok
 }
 
@@ -451,7 +489,7 @@ const USAGE = `用法：bun run demo <子命令>
   start           前台运行演示中枢（Ctrl+C 停止）
   status          查看目录、端口和中枢是否可达
   ui              输出登录演示网页的一次性链接
-  env             输出把本机 agent 工具接到演示中枢的信息
+  env             输出数据目录、端口、角色页地址和角色会话的启动形式
   reset [--yes]   删除并重建演示环境（不带 --yes 只打印将删除的路径）
 环境变量：RAINDOWN_DEMO_HOME（默认 ~/raindown-demo）、RAINDOWN_DEMO_PORT（默认 ${DEFAULT_DEMO_PORT}，仅 init 使用）`
 

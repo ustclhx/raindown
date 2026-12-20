@@ -1,8 +1,12 @@
+/**
+ * 注意：这里的 role 指托管任务的**执行配置**（`config/roles/` 下的模板），界面和文档里叫"执行配置"；
+ * 能领任务的"角色"见 `principals/`（add-role-claims D1）。
+ */
 import { RETRYABLE_BLOCKED_REASONS } from './ledger/task.ts'
 import { SUPERVISOR_ACTOR } from './roles.ts'
 
 /**
- * 默认角色（② design D3、D5、D9；④ design D9、D10、D14）。只由 init 在文件缺失时写入，不覆盖已有文件。
+ * 默认执行配置（② design D3、D5、D9；④ design D9、D10、D14）。只由 init 在文件缺失时写入，不覆盖已有文件。
  * `creatable_by`：dev 为 `[supervisor]`（除 user 外只有 supervisor 能建，AI 与节点不能借 dev 提权）；
  * reviewer、triage 为 `*`（任何非 user 身份都可以创建，例如 claude-sdk 执行器经 `raindown mcp --actor reviewer`
  * 拆子任务）；pr-reviewer 为 `[supervisor]`（PR 验收链由 supervisor 发起）；supervisor 与 merger 不写
@@ -37,7 +41,7 @@ permissions:
 # 隔离要求 isolation：required | preferred | off，缺省 preferred（照常派送，未隔离时在任务与收件箱标明）。
 # 建议在前提满足后改为 required：config/node.yaml 的 isolation.enforce: true（仅 macOS）、重启节点，
 # 且 raindown doctor 显示 codex-orca × danger-full-access“已施加 … 通过”。required 不满足时任务 blocked(other)（isolation_unavailable），
-# 不启动 harness。需要 commit 的写类角色保持 danger-full-access（外层 seatbelt + 独立 clone）；
+# 不启动 harness。需要 commit 的写类执行配置保持 danger-full-access（外层 seatbelt + 独立 clone）；
 # native（workspace-write）下 .git 只读，不能 commit。见 docs/executors.md「升级到隔离」。
 # isolation: required
 `,
@@ -94,7 +98,7 @@ permissions:
   sandbox: read-only
 # isolation 缺省 preferred；隔离开关打开后经 Codex permissions profile（native）施加。见 docs/executors.md「升级到隔离」。
 `,
-  'supervisor.yaml': `# 每个 workspace 的 AI 主管（design D14）。只能有一个 kind: supervisor 角色，任务只由中枢创建。
+  'supervisor.yaml': `# 每个 workspace 的 AI 主管（design D14）。只能有一个 kind: supervisor 执行配置，任务只由中枢创建。
 # 只有读文件工具与 Raindown MCP；read_scope: cwd 把读取限制在合同工作目录与任务私有目录内。
 # 有效类别必须推断为只读：setting_sources 必须是 []，disallowedTools 必须列出 Bash、Edit、Write、MultiEdit、NotebookEdit，
 # 否则 doctor 报错、中枢不唤醒 supervisor。
@@ -161,7 +165,7 @@ permissions:
 `,
   'pr-reviewer.yaml': `# PR 验收链的只读审查（design D10）：不设 writable_paths，没有 Bash，有效类别 read
 # （setting_sources: [] 且 disallowedTools 列出 Bash、Edit、Write、MultiEdit、NotebookEdit 才推断为 read）。
-# 审查结论只有 supervisor.reviewer_roles 中的角色产出时才被中枢采信。
+# 审查结论只有 supervisor.reviewer_roles 中的执行配置产出时才被中枢采信。
 name: pr-reviewer
 kind: read
 executor: claude-sdk
@@ -204,7 +208,7 @@ prompt: merger.md
 # 等待流水线最长 30 分钟；执行器每次轮询都上报活动，这里再留余量，避免被判为无进展。
 no_progress_minutes: 35
 # 合同的 timeout_s 不得小于 2400（40 分钟），否则执行器在合并前以 timeout_too_short 失败；
-# 角色文件不支持 timeout_s，由创建 merger 任务的一方（中枢，缺省 3600）保证。
+# 执行配置文件不支持 timeout_s，由创建 merger 任务的一方（中枢，缺省 3600）保证。
 `,
   'merger.md': `核对 PR 仍为 open、head 等于审查时的提交、检查全部通过且审查结论为 approve 后再合并；任一条件不满足就不合并并说明原因。
 合并方式取 workspace 配置 supervisor.merge_method。

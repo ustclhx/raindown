@@ -22,7 +22,7 @@
               },
               "enabled": {
                 "type": "boolean",
-                "description": "当前能否唤醒（启用、有唯一的只读 supervisor 角色）"
+                "description": "当前能否唤醒（启用、有唯一的只读 supervisor 执行配置）"
               },
               "reason": {
                 "description": "不能唤醒的原因",

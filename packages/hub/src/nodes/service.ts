@@ -579,9 +579,9 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
       blockUnavailable(
         task,
         [
-          `${ISOLATION_UNAVAILABLE}：无法确认角色 ${task.contract.role} 的隔离要求（config/roles/ 中未定义或文件有错，运行 raindown doctor）`,
+          `${ISOLATION_UNAVAILABLE}：无法确认执行配置 ${task.contract.role} 的隔离要求（config/roles/ 中未定义或文件有错，运行 raindown doctor）`,
           ...(problem ? [`- ${problem}`] : []),
-          '修正角色配置后重试任务（task_retry）',
+          '修正执行配置后重试任务（task_retry）',
         ].join('\n'),
       )
       return { grant: false }
@@ -603,7 +603,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
           key,
           missing: here.missing,
           note: clipText(
-            `角色 ${target.role}（isolation: preferred）在节点 ${nodeId} 上未隔离运行（${task.contract.executor} × ${target.setting ?? '未知沙箱设置'}）：${here.missing.join('；')}`,
+            `执行配置 ${target.role}（isolation: preferred）在节点 ${nodeId} 上未隔离运行（${task.contract.executor} × ${target.setting ?? '未知沙箱设置'}）：${here.missing.join('；')}`,
             4000,
           ),
         },

@@ -1296,7 +1296,7 @@ describe('native：Codex permissions profile（worker-credential-isolation 5.1�
       outcome: 'failed',
       result: { reason: 'isolation_not_applied' },
     })
-    expect(JSON.stringify(outcome)).toContain('联网角色')
+    expect(JSON.stringify(outcome)).toContain('联网执行配置')
     expect(s.launched()).toBe(false)
   })
 

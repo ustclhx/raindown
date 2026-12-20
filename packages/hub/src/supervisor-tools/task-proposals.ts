@@ -72,7 +72,7 @@ async function checkDraft(
   if (!found.ok) return found
   const role = found.data
   if (!role) {
-    return fail('failure', 'unknown_role', `角色 ${draft.role} 未定义或加载失败`, {
+    return fail('failure', 'unknown_role', `执行配置 ${draft.role} 未定义或加载失败`, {
       field: 'draft.role',
       role: draft.role,
     })
@@ -82,7 +82,7 @@ async function checkDraft(
     return fail(
       'failure',
       'role_not_allowed',
-      `任务提案不能是 ${kind} 类任务（角色 ${draft.role}）；合并请用 pr_merge_request`,
+      `任务提案不能是 ${kind} 类任务（执行配置 ${draft.role}）；合并请用 pr_merge_request`,
       { field: 'draft.role', role: draft.role, kind },
     )
   }

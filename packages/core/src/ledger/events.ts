@@ -278,7 +278,7 @@ export const eventPayloads = {
     attempt: z.number().int().min(1).meta({ description: '第几次尝试，从 1 开始' }),
     unisolated: z.string().min(1).max(4000).optional().meta({
       description:
-        '角色 isolation: preferred 而这次派到的节点未施加隔离时，中枢记下的“未隔离”说明（缺什么）；已隔离或 off 时没有',
+        '执行配置 isolation: preferred 而这次派到的节点未施加隔离时，中枢记下的“未隔离”说明（缺什么）；已隔离或 off 时没有',
     }),
   }),
   'task.attempt_ended': z.strictObject({

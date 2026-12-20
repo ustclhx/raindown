@@ -536,7 +536,7 @@ describe('合并请求的资格（D10 第 4 步）', () => {
     const why = reasonsOf(r).join()
     expect(why).toContain('不是 done')
     expect(why).toContain('有效类别为 read')
-    expect(why).toContain('角色 ghost 未定义')
+    expect(why).toContain('执行配置 ghost 未定义')
     expect(why).toContain('是合并任务')
     // 补上一个合格的 dev 任务后通过
     s.dev()
@@ -1030,13 +1030,13 @@ describe('批准与驳回（只有 user）', () => {
     s.roleList.roles = ROLES.filter((r) => r.name !== 'merger')
     const none = await approveMergeRequest(s.tools, item, { via: 'cli' })
     expect(code(none)).toBe('merge_not_eligible')
-    expect(reasonsOf(none).join()).toContain('没有有效类别为 merge 的角色')
+    expect(reasonsOf(none).join()).toContain('没有有效类别为 merge 的执行配置')
     s.roleList.roles = [
       ...ROLES,
       { name: 'merger2', executor: 'pr-merge', creatable_by: [] }, // 按执行器推断为 merge
     ]
     expect(reasonsOf(await approveMergeRequest(s.tools, item, { via: 'cli' })).join()).toContain(
-      '有多个有效类别为 merge 的角色',
+      '有多个有效类别为 merge 的执行配置',
     )
     // 失败时不留下批准事件，条目保持打开
     expect(s.events('merge_request.approved')).toHaveLength(0)

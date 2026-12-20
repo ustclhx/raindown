@@ -82,7 +82,7 @@ export function trustedReview(
   if (contract.executor !== REVIEW_EXECUTOR)
     return { ok: false, reason: `执行器 ${contract.executor} 不是 ${REVIEW_EXECUTOR}` }
   if (!supervisor.reviewer_roles.includes(contract.role))
-    return { ok: false, reason: `角色 ${contract.role} 不在 supervisor.reviewer_roles 中` }
+    return { ok: false, reason: `执行配置 ${contract.role} 不在 supervisor.reviewer_roles 中` }
   if (task.status !== 'done')
     return { ok: false, reason: `审查任务状态为 ${task.status}，不是 done` }
   const parsed = reviewResult.safeParse(task.result?.review)

@@ -227,7 +227,7 @@
               "type": "boolean"
             },
             "review": {
-              "description": "审查任务的结论；只有 reviewer_roles 角色的 claude-sdk 任务会被中枢采信",
+              "description": "审查任务的结论；只有 reviewer_roles 执行配置的 claude-sdk 任务会被中枢采信",
               "type": "object",
               "properties": {
                 "verdict": {

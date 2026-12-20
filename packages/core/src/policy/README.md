@@ -3,7 +3,7 @@
 `loadPoliciesConfig(home)` 读取 `config/policies.yaml` 的规则数组，返回 `Result<PolicyConfig>`。
 缺失或空文件等同空数组；文件读取、YAML 语法、顶层类型错误返回失败。单条规则错误收集到
 `errors`，不影响其他规则。`rule_index` 为从 0 开始的原始数组索引，错误消息同时给出从 1
-开始的序号；`field: '$'` 表示整条规则。schema 不检查角色或 workspace 是否已注册。
+开始的序号；`field: '$'` 表示整条规则。schema 不检查执行配置或 workspace 是否已注册。
 旧动作 `flow.admin`、`tool:mcp__flow__<操作名>` 在加载时归一为新名称，规则档位和索引保留；
 迁移提示单独收集到 `warnings`（`legacy_policy_action`），不作为错误排除规则，也不改写配置文件。
 
@@ -19,8 +19,8 @@
 全局 `policy.changed` 先入账，单任务通知写入失败记警告并跳过，不阻断其他任务或策略加载；受影响任务记录
 `task.policy_changed` 并显示在详情和收件箱。通用追加输入由第 8 阶段统一送达。
 `checkTaskMandateForResume(task, { supervisor_enabled, role })` 在恢复前检查 supervisor
-是否仍启用、角色的 `creatable_by` 是否仍允许它，角色不存在返回 `role_missing`。
-hub 合并管线通过 mandate 的源唤醒追溯 supervisor，只重新检查启用状态；合并角色仍由 hub/user 创建。
+是否仍启用、执行配置的 `creatable_by` 是否仍允许它，执行配置不存在返回 `role_missing`。
+hub 合并管线通过 mandate 的源唤醒追溯 supervisor，只重新检查启用状态；合并执行配置仍由 hub/user 创建。
 旧任务使用账本中的 `created_by`。
 授权来源 `mandate.origin` 与创建者、任务业务字段 `origin` 分开。中枢目前产生以下来源：
 
@@ -135,7 +135,7 @@ Bash 调 raindown CLI 时识别为同样的动作
 - **对 Bash 和 CodexCommand 的识别是尽力而为的静态分析**。`tool:Bash` 的 `auto` 实质上等于
   允许执行任意代码：worker 一旦有 shell，就能用识别不到的方式（脚本文件、编译后的程序、
   别名、网络请求、写入后再执行……）做任何事，上面的映射只能挡住常见写法与误操作。
-  因此对能写代码的角色，不建议配置宽泛的 Bash auto；安全边界应当放在沙箱和角色权限
+  因此对能写代码的执行配置，不建议配置宽泛的 Bash auto；安全边界应当放在沙箱和执行配置权限
   （允许的工具、文件系统与网络范围）上，策略只用来减少打扰。
 - **动作识别是尽力而为，不是安全边界**。间接执行器（`xargs`、`find -exec/-execdir/-ok/-okdir`、
   `git rebase --exec`/`-x`、`git bisect run`、`git submodule foreach`、`git difftool -x`、
@@ -159,7 +159,7 @@ Bash 调 raindown CLI 时识别为同样的动作
 `tool:<名称>` 只作为兜底：请求中存在任何非 `tool:` 开头的具体动作（包括 `shell.opaque`）
 时，通常只按具体动作判定，工具动作明细的 `level` 为 `skipped`、命中规则为空，不参与档位
 合并或汇总命中规则。没有具体动作时才按工具动作判定，例如 `ls` 可由 `tool:Bash` 的
-`auto` 规则放行。每个参与判定的动作分别按 workspace、角色、全局排序，同层精确 action
+`auto` 规则放行。每个参与判定的动作分别按 workspace、执行配置、全局排序，同层精确 action
 优先，其余通配模式一律并列，最后
 取最保守档位。`when` 不增加具体程度：条件之间按且组合，命令前缀按原始词严格匹配（见下文），
 串联请求的每段命令都须满足；每个请求路径须匹配至少一个模式。路径 `*` 不跨 `/`，
@@ -261,8 +261,8 @@ gh 实际解析的仓库由节点检查（`packages/node/src/push-env.ts`，所�
 **codex-orca 与 claude-sdk 的 `git push`、`gh pr create` 暂不委托给 supervisor**（`push_to`、
 `gh_scope` 不满足，交给用户）；白名单模板中的这两类规则要等执行器能提供可信的执行目录后才会生效。
 
-`raindown init` 生成的 `config/policies.yaml` 带一组注释掉的模板：supervisor 角色的 `task.create`
-auto（scope 用角色名 `supervisor`；workspace 由 D5 的 parent 与仓库检查约束，同一 workspace 的
+`raindown init` 生成的 `config/policies.yaml` 带一组注释掉的模板：supervisor 执行配置的 `task.create`
+auto（scope 用执行配置名 `supervisor`；workspace 由 D5 的 parent 与仓库检查约束，同一 workspace 的
 ws 级 `task.create` 规则会覆盖它），以及代回复白名单（`tool:CodexCommand` 与 `tool:Bash` 的
 `pnpm check|test|lint` 前缀、带 `gh_scope` 的 `pr.create` 与 `gh pr view|diff`、带 `push_to` 的
 `git.push`）。
@@ -276,7 +276,7 @@ ws 级 `task.create` 规则会覆盖它），以及代回复白名单（`tool:Co
 由中枢决定是否委托（不在代回复范围内时按 `draft-approve` 交给用户）。
 **安全底线是：敏感动作只能由显式规则放行，识别不确定时按敏感处理。**
 **受保护的动作**（`GUARDED_ACTIONS`）：`shell.opaque`、`pr.merge`、`deploy`、`secrets`、
-`policy.edit`、`config.edit`、`raindown.admin`，以及上述 raindown 工具的具体动作（含 `role.manage`、`delivery.handoff`），均只有具体 workspace 或角色
+`policy.edit`、`config.edit`、`raindown.admin`，以及上述 raindown 工具的具体动作（含 `role.manage`、`delivery.handoff`），均只有具体 workspace 或执行配置
 scope 加精确 action（不含通配符）的规则才能自动放行；不透明请求必须逐一满足全部动作的
 显式授权。
 
@@ -293,7 +293,7 @@ scope 加精确 action（不含通配符）的规则才能自动放行；不透�
 **`supervisor` 与 `auto`、`auto-report` 同属自动档位**，并且更严格：受保护的动作（含
 `task.respond`）命中 `supervisor` 规则时一律提升为 `draft-approve`（即使是具体 scope 加精确
 action 的规则；这些动作只能由用户或显式 auto 规则处理，永不委托）；受保护的工具只有具体
-scope（workspace 或角色）加精确 action 的规则才能判为 `supervisor`，`scope: *` 或通配 action
+scope（workspace 或执行配置）加精确 action 的规则才能判为 `supervisor`，`scope: *` 或通配 action
 最多 `draft-approve`。
 
 上述两类中，不满足条件的自动档位提升为 `draft-approve`，以 `guarded` 标明。每个动作的 `matched_rules` 保留最高具体程度的全部
@@ -301,7 +301,7 @@ scope（workspace 或角色）加精确 action 的规则才能判为 `supervisor
 本身不写事件、不调用 HTTP、不生成收件箱条目。
 
 中枢的 `POST /v1/policy/check` 接受 `{ task_id, tool, command?, paths?, dry_run? }`（节点另可上报 `push_env_ok`、`gh_env_ok`、`command_cwd`、`lease_token`、`no_delegate` 等，见上文与 `docs/hub-auth.md`；判定为 `supervisor` 档位时响应多一个 `decision_id`），从任务合同取得
-workspace 和角色，每次请求重新读取策略文件，返回原有 `decide` 结果。`dry_run` 默认 false，先写入
+workspace 和执行配置，每次请求重新读取策略文件，返回原有 `decide` 结果。`dry_run` 默认 false，先写入
 `policy.decided`。事件载荷为 `{ task_id, request: { tool, actions, command?, paths? },
 level, matched_rules, actions }`：`request.actions` 是动作 id，外层 `actions` 是逐动作明细，
 规则含原始的从 0 开始的 `rule_index` 和 `rule` 内容。事件操作者为 `policy`，任务信封中

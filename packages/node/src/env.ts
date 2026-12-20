@@ -50,7 +50,7 @@ export function executorRoleEnv(
   base: NodeJS.ProcessEnv = process.env,
 ): Result<NodeJS.ProcessEnv> {
   if (actor === 'user' || !isValidActor(actor) || !isDeclarableActor(actor)) {
-    return fail('usage', 'invalid_actor', `角色 ${actor} 不能声明为执行器的 AI 身份`)
+    return fail('usage', 'invalid_actor', `执行配置 ${actor} 不能声明为执行器的 AI 身份`)
   }
   return ok({ ...executorEnv(base), ...dualRaindownEnv({ RAINDOWN_ACTOR: actor }) })
 }

@@ -1651,7 +1651,7 @@ export const briefContextData = z
       .array(
         z.object({
           id: taskId,
-          role: z.string().nullable().meta({ description: '托管任务的角色；交付任务为 null' }),
+          role: z.string().nullable().meta({ description: '托管任务的执行配置；交付任务为 null' }),
           status: taskStatus,
           goal: z.string().meta({ description: '截断后的任务目标' }),
           blocked_reason: blockedReason.nullable(),

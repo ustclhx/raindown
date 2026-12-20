@@ -120,8 +120,8 @@ export const POLICIES_YAML = `## 由 raindown init 生成。策略规则数组�
 ## 并把 ws/<id> 换成实际的 workspace id。
 ##
 ## —— supervisor 建任务（add-m1-supervisor D5）——
-## 允许 supervisor 角色直接创建任务（中枢仍按 D5 校验唤醒 parent、origin、仓库与数量上限）。
-## scope 用角色名而不是 ws/<id>：workspace scope 会同时放行该 workspace 内所有角色的建任务请求。
+## 允许 supervisor 执行配置直接创建任务（中枢仍按 D5 校验唤醒 parent、origin、仓库与数量上限）。
+## scope 用执行配置名而不是 ws/<id>：workspace scope 会同时放行该 workspace 内所有执行配置的建任务请求。
 # - scope: supervisor
 #   action: task.create
 #   level: auto

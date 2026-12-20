@@ -99,7 +99,7 @@ export class IsolationProbeGate implements NativeProbeGate {
     now: number = Date.now(),
   ): NativeGateResult {
     const report = this.report
-    const label = `${executor} × ${setting}${launch.network ? '（联网角色）' : ''}`
+    const label = `${executor} × ${setting}${launch.network ? '（联网执行配置）' : ''}`
     if (!report) return { ok: false, reason: `${label} 还没有隔离自检结果（节点启动时运行）` }
     const run = findProbeRun(report, executor, setting, launch.network)
     const ranAt = Date.parse(report.ran_at)
