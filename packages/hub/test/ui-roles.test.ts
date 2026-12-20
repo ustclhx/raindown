@@ -1,11 +1,20 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { HubClient } from '@raindown/core'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { HubClient, trialPrompt } from '@raindown/core'
+import { stringify } from 'yaml'
 import { roleSessionToolList } from '../../mcp/test/helpers.ts'
 import { credentialsDir, hubTokensPath, sha256Hex } from '../src/index.ts'
 import { OTHER_WS, type ResponseJson, WS } from './delivery-fixtures.ts'
 import { credId, principalPath } from './roles-fixtures.ts'
-import { boardCards, cardHtml, type UiEnv, uiEnv } from './ui-fixtures.ts'
+import {
+  boardCards,
+  cardHtml,
+  issueOnPage as issue,
+  type UiEnv,
+  uiEnv,
+  unescapeHtml,
+} from './ui-fixtures.ts'
 
 /**
  * 角色页、接入向导、签发结果页与试单页（add-role-claims 第 10A 节；task-board-web "角色页"全部 Scenario、
@@ -24,26 +33,19 @@ async function setup(opts: Parameters<typeof uiEnv>[0] = {}) {
   return e
 }
 
+const pad = (n: number) => String(n).padStart(2, '0')
+/** 页面上截止时间的写法：本地时区的年月日时分。 */
+const absolute = (iso: string) => {
+  const d = new Date(iso)
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
 const registry = (e: UiEnv) =>
   (JSON.parse(readFileSync(hubTokensPath(e.home), 'utf8')) as { tokens: { id: string }[] }).tokens
 const activeCount = async (e: UiEnv, id: string) => {
   const shown = await e.principals?.show(id)
   if (!shown?.ok) throw new Error('角色不在')
   return shown.data.credentials.filter((c) => c.revoked_at === null).length
-}
-
-/** 在角色详情页上签发一份凭据，返回结果页、凭据编号与明文。 */
-async function issue(e: UiEnv, id: string, note = '') {
-  const page = await e.get(`/ui/roles/${id}`)
-  expect(page.status).toBe(200)
-  const once = e.hidden(page.html, '_once')
-  const r = await e.post(`/ui/roles/${id}/credentials`, { _once: once, note })
-  const credential = /data-issued="([^"]+)"/.exec(r.html)?.[1] ?? ''
-  const secret =
-    /<details class="secret" data-secret[^>]*>[\s\S]*?<pre class="cmd">([^<]+)<\/pre>/.exec(
-      r.html,
-    )?.[1]
-  return { r, once, credential, secret: secret ?? '' }
 }
 
 /** 用一份明文凭据直接调接口（不声明身份，由凭据认出角色）。 */
@@ -56,14 +58,6 @@ async function asSecret(e: UiEnv, secret: string, path: string, body: unknown = 
   return { status: res.status, body: (await res.json()) as ResponseJson }
 }
 
-const unescapeHtml = (s: string) =>
-  s
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&#39;', "'")
-    .replaceAll('&#47;', '/')
-    .replaceAll('&amp;', '&')
 const previewTools = (html: string) =>
   [
     ...html.matchAll(
@@ -273,6 +267,23 @@ describe('签发凭据', () => {
 })
 
 describe('撤销与删除', () => {
+  test('只改名字、它手里仍有任务：结果写"这次操作没有需要另行安排的任务"', async () => {
+    const e = await setup()
+    const task = await e.create()
+    expect((await e.roleCall(2, 'POST', `/v1/tasks/${task.id}/claim`, {})).status).toBe(200)
+    const r = await e.post('/ui/roles/bot', {
+      name: '自动评审二号',
+      kind: 'automated',
+      workspaces: [WS, OTHER_WS],
+      can: 'task_create',
+      claim_minutes: '60',
+    })
+    expect(r.status).toBe(303)
+    const page = await e.get(r.location ?? '')
+    expect(page.html).toContain('这次操作没有需要另行安排的任务。')
+    expect(page.html).not.toContain('它手里没有要你处理的任务')
+  })
+
   test('真实网页撤销：有效凭据减一，原记录显示已撤销且没有撤销按钮，连着的会话下一次 credential_missing', async () => {
     const e = await setup()
     const { credential, r } = await issue(e, 'helper')
@@ -318,8 +329,14 @@ describe('撤销与删除', () => {
     expect(page.html).not.toContain('data-group="assigned"')
     expect(page.html).not.toContain('data-group="verifying"')
     const li = page.html.slice(page.html.indexOf(`data-affected-task="${task.id}"`))
-    expect(li.slice(0, li.indexOf('</li>'))).toContain('接管')
-    expect(li.slice(0, li.indexOf('</li>'))).toContain('转给别的角色')
+    const item = li.slice(0, li.indexOf('</li>'))
+    expect(item).toContain('接管')
+    expect(item).toContain('转给别的角色')
+    // 可见文字里有任务编号和截止时间（绝对时间）。
+    const due = e.store.taskClaims(task.id).at(-1)?.due_at ?? ''
+    expect(due).not.toBe('')
+    expect(item).toContain(`任务编号 <code>${task.id}</code>`)
+    expect(item).toContain(`截止时间 <time datetime="${due}">${absolute(due)}</time>`)
     // 结果只显示一次：再开详情页不再列。
     expect((await e.get('/ui/roles/bot')).html).not.toContain('data-section="affected"')
   })
@@ -335,6 +352,23 @@ describe('撤销与删除', () => {
     const shown = e.trials?.show('bot2', runId)
     if (!shown?.ok) throw new Error('试单不在')
     const mainId = shown.data.main_task_id
+    // 它在试单里提了一个问题：收件箱有一条带试单标记的提问。
+    const trialClaim = await e.roleCall(3, 'POST', `/v1/tasks/${mainId}/claim`, {})
+    expect(trialClaim.status).toBe(200)
+    const asked = await e.roleCall(3, 'POST', `/v1/tasks/${mainId}/report`, {
+      claim_id: trialClaim.body.data.claim.claim_id,
+      status: 'question',
+      summary: '要确认',
+      question: '暗号填在哪？',
+      options: [
+        { label: 'A', description: '填在 code' },
+        { label: 'B', description: '填在 summary' },
+      ],
+      recommended: 'A',
+    })
+    expect(asked.status).toBe(200)
+    await e.reactor?.idle()
+    expect(e.store.listInboxItems({ task_id: mainId, state: 'open' })).toHaveLength(1)
 
     // 删除前看板卡片显示角色名。
     expect(cardHtml((await e.get('/ui/board')).html, running.id)).toContain('角色 整理机器人')
@@ -364,6 +398,9 @@ describe('撤销与删除', () => {
     expect(card?.column).toBe('doing')
     expect(cardHtml(board.html, running.id)).toContain('角色 bot2')
     expect(['cancelled', 'done', 'failed']).toContain(e.store.getTask(mainId)?.status ?? '')
+    // 试单里的提问随删除关闭。
+    await e.reactor?.idle()
+    expect(e.store.listInboxItems({ task_id: mainId, state: 'open' })).toHaveLength(0)
   })
 
   test('改范围：项目从 WS 改成 OTHER_WS，保存后下一次请求就按新范围判定；它手里的任务列出来', async () => {
@@ -388,13 +425,49 @@ describe('撤销与删除', () => {
   })
 })
 
+describe('项目多的角色', () => {
+  test('64 个有效项目：网页能新建，也能修改', async () => {
+    const e = await setup()
+    const dir = join(e.home, 'config', 'workspaces')
+    const refs: string[] = []
+    for (let i = 0; i < 64; i++) {
+      const id = `p${String(i).padStart(2, '0')}`
+      writeFileSync(
+        join(dir, `${id}.yaml`),
+        stringify({ id, kind: 'product', name: id, description: '测试', repos: [] }),
+      )
+      refs.push(`ws/${id}`)
+    }
+    const created = await e.post('/ui/roles', {
+      id: 'wide',
+      name: '项目多的角色',
+      kind: 'automated',
+      workspaces: refs,
+      can: 'task_create',
+      claim_minutes: '60',
+    })
+    expect([created.status, created.location]).toEqual([303, '/ui/roles/wide'])
+    const edited = await e.post('/ui/roles/wide', {
+      name: '项目多的角色（改）',
+      kind: 'automated',
+      workspaces: refs,
+      can: 'task_create',
+      claim_minutes: '90',
+    })
+    expect(edited.status).toBe(303)
+    const shown = await e.principals?.show('wide')
+    expect(shown?.ok ? shown.data.role.role?.workspaces.length : 0).toBe(64)
+    expect(shown?.ok ? shown.data.role.role?.name : '').toBe('项目多的角色（改）')
+  })
+})
+
 describe('试单', () => {
   test('拿到试单提示词：页面给出主任务编号和提示词；角色列表显示最近一次试单', async () => {
     const e = await setup()
     expect((await e.get('/ui/roles')).html).toContain('最近一次试单：还没跑过')
     const r = await e.post('/ui/roles/bot/trials')
     expect(r.status).toBe(303)
-    expect(r.location).toMatch(/^\/ui\/roles\/bot\/trials\/[^?]+\?result=[0-9a-f]+$/)
+    expect(r.location).toMatch(/^\/ui\/roles\/bot\/trials\/tr-[0-9a-f]{12}$/)
     const page = await e.get(r.location ?? '')
     expect(page.status).toBe(200)
     const runId = /data-trial-page="([^"]+)"/.exec(page.html)?.[1] ?? ''
@@ -403,9 +476,11 @@ describe('试单', () => {
     expect(page.html).toContain(`这一轮的主任务编号 <code>${shown.data.main_task_id}</code>`)
     expect(page.html).toContain('data-trial-prompt')
     expect(page.html).toContain(shown.data.main_task_id)
-    // 刷新（不带结果票）仍给出同一段提示词。
+    // 提示词与试单服务给的同一个模板逐字相同；刷新仍是同一段。
+    const prompt = (html: string) =>
+      unescapeHtml(/data-trial-prompt[^>]*>([\s\S]*?)<\/pre>/.exec(html)?.[1] ?? '')
+    expect(prompt(page.html)).toBe(trialPrompt(shown.data.main_task_id))
     const again = await e.get(`/ui/roles/bot/trials/${runId}`)
-    const prompt = (html: string) => /data-trial-prompt>([\s\S]*?)<\/pre>/.exec(html)?.[1]
     expect(prompt(again.html)).toBe(prompt(page.html))
     expect(page.html).toContain('data-capability="other_workspaces" data-state="not_covered"')
     const list = await e.get('/ui/roles')

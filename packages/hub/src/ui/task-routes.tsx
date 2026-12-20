@@ -90,7 +90,7 @@ export interface TaskPagesDeps {
   settle?: () => Promise<void>
   now: () => number
   /** 角色管理服务：换手区的上一位最近调用时间（add-role-claims D11）。没有时不显示这一行。 */
-  principals?: Pick<PrincipalService, 'show'>
+  principals?: Pick<PrincipalService, 'lastUsedAt'>
   /** 换手或到期后旧领取被拒的计数（与交付服务同一份）。 */
   rejections?: RejectionLog
 }
@@ -320,18 +320,8 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     voided?: string | null
   }
 
-  /** 页面要现读的角色信息：显示名、换手目标、上一位角色各凭据最近使用时间里最晚的那个。 */
-  const roleContext = async (task: TaskView) => {
-    const roles = await loadRoles()
-    const latest = ledger.taskClaims(task.id).at(-1) ?? null
-    const prevRole = latest?.claimant.startsWith('role:') ? latest.claimant.slice(5) : null
-    let lastUsed: string | null = null
-    if (prevRole !== null && deps.principals) {
-      const shown = await deps.principals.show(prevRole)
-      lastUsed = shown.ok ? shown.data.role.last_used_at : null
-    }
-    return { roles, lastUsed }
-  }
+  /** 页面要现读的角色信息：显示名与换手目标。 */
+  const roleContext = async () => ({ roles: await loadRoles() })
 
   /** 读取任务页模型；`submit` 给出时用它代替空白的交结果表单（失败后保留输入）。 */
   const taskModel = (
@@ -378,6 +368,10 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
           ? [...HANDOFF_MODES]
           : []
     const latest = detail?.claims.at(-1) ?? null
+    // 上一位角色最近一次调用中枢的时间：按重新取到的最新领取的领取人现读登记表（含已撤销的凭据），
+    // 角色文件已删除也照样有。
+    const prevRole = latest?.claimant.startsWith('role:') ? latest.claimant.slice(5) : null
+    const lastUsed = prevRole !== null ? (deps.principals?.lastUsedAt(prevRole) ?? null) : null
     const handoff: HandoffModel | null =
       detail?.handoff && !isTrial && !isTerminalStatus(task.status) && modes.length > 0
         ? {
@@ -392,7 +386,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
               ? {
                   label: personLabel(latest.claimant, namesOf(ctx.roles)),
                   role: latest.claimant.startsWith('role:'),
-                  last_used_at: ctx.lastUsed,
+                  last_used_at: lastUsed,
                 }
               : null,
             rejected: detail.rejected,
@@ -449,7 +443,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   }
 
   const renderTask = async (c: Context, task: TaskView, status = 200, extra: TaskExtra = {}) => {
-    const ctx = await roleContext(task)
+    const ctx = await roleContext()
     // 现读角色之后按最新状态出页面：读角色期间任务可能已经变了。
     const fresh = ledger.getTask(task.id) ?? task
     return c.html(

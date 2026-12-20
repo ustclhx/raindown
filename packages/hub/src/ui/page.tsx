@@ -99,6 +99,11 @@ function relativeTime(iso: string, now: number): string {
   return `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
+/** 绝对时间（年月日时分）：给截止时间这类可能在将来的时刻用，"多久以前"只用于过去的时刻。 */
+export const AbsoluteTime: FC<{ iso: string }> = ({ iso }) => (
+  <time datetime={iso}>{absoluteTime(iso)}</time>
+)
+
 export const Time: FC<{ iso: string; now: number }> = ({ iso, now }) => (
   <time datetime={iso} title={absoluteTime(iso)}>
     {relativeTime(iso, now)}

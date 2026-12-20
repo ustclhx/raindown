@@ -180,3 +180,27 @@ export function fieldHtml(html: string, name: string): string {
 }
 
 export const LAYOUTS = ['list', 'columns', 'projects'] as const
+
+/** 在角色详情页上签发一份凭据，返回结果页、凭据编号与明文。 */
+export async function issueOnPage(e: UiEnv, id: string, note = '') {
+  const page = await e.get(`/ui/roles/${id}`)
+  expect(page.status).toBe(200)
+  const once = e.hidden(page.html, '_once')
+  const r = await e.post(`/ui/roles/${id}/credentials`, { _once: once, note })
+  const credential = /data-issued="([^"]+)"/.exec(r.html)?.[1] ?? ''
+  const secret =
+    /<details class="secret" data-secret[^>]*>[\s\S]*?<pre class="cmd">([^<]+)<\/pre>/.exec(
+      r.html,
+    )?.[1]
+  return { r, once, credential, secret: secret ?? '' }
+}
+
+/** 解开页面里的 HTML 实体（比对要原样复制的文字）。 */
+export const unescapeHtml = (s: string) =>
+  s
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#39;', "'")
+    .replaceAll('&#47;', '/')
+    .replaceAll('&amp;', '&')

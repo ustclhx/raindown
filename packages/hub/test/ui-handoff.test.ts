@@ -17,6 +17,12 @@ afterEach(() => {
   for (const e of envs.splice(0)) e.cleanup()
 })
 const START = Date.parse('2026-12-20T10:00:00.000Z')
+const pad = (n: number) => String(n).padStart(2, '0')
+/** 页面上截止时间的写法：本地时区的年月日时分。 */
+const absolute = (iso: string) => {
+  const d = new Date(iso)
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
 async function setup(clock?: ReturnType<typeof stepClock>) {
   const e = await uiEnv({ roles: true, ...(clock ? { clock } : {}) })
   envs.push(e)
@@ -138,6 +144,28 @@ describe('放回之后再转不用再勾', () => {
     expect(hasStopBox(second)).toBe(false)
     expect(second).not.toContain('data-handoff-promise')
     const moved = await submitHandoff(e, task.id, second, { mode: 'reassign', to: 'bot2' })
+    expect(moved.status).toBe(303)
+    expect(e.store.activeClaim(task.id)?.claimant).toBe('role:bot2')
+  })
+
+  test('到期后放回再转给别人：放回时确认一次，转给别人时没有勾选框，最近领取编号仍是到期的那条', async () => {
+    const clock = stepClock(START, 0)
+    const e = await setup(clock)
+    const task = await e.create()
+    const claimId = await roleClaim(e, 2, task.id)
+    clock.advance(61 * 60_000)
+    expect(sweepExpiredClaims(e.store, clock)).toBe(1)
+    await e.reactor?.idle()
+    const expired = await page(e, task.id)
+    expect(hasStopBox(expired)).toBe(true)
+    const released = await submitHandoff(e, task.id, expired, { mode: 'release', stop: true })
+    expect(released.status).toBe(303)
+    expect(e.store.getTask(task.id)?.status).toBe('queued')
+    const queued = await page(e, task.id)
+    expect(hasStopBox(queued)).toBe(false)
+    expect(queued).not.toContain('data-handoff-promise')
+    expect(handoffForm(queued)).toContain(`name="seen_claim_id" value="${claimId}"`)
+    const moved = await submitHandoff(e, task.id, queued, { mode: 'reassign', to: 'bot2' })
     expect(moved.status).toBe(303)
     expect(e.store.activeClaim(task.id)?.claimant).toBe('role:bot2')
   })
@@ -310,7 +338,7 @@ describe('三行记录与每份结果单各写谁交的', () => {
     expect(who(s2)).toBe(`角色 写作助手，凭据 ${credId(1)}，代你交`)
     expect(html).toContain(`<dd data-record="submitted">${who(s2)}</dd>`)
     expect(html).toMatch(/<dd data-record="handled">角色 写作助手/)
-    expect(html).toMatch(/<dd data-record="signed">你本人/)
+    expect(html).toContain('<dd data-record="signed">你本人（本人确认，由助手代交）</dd>')
     for (const n of [1, 2]) {
       expect(html).not.toContain(roleSecret(n))
       expect(html).not.toContain(sha256Hex(roleSecret(n)))
@@ -399,6 +427,52 @@ describe('任务页的其他变化', () => {
     const m = await page(e, managed.id)
     expect(m).toContain('执行配置与执行器')
     expect(m).not.toContain('角色与执行器')
+  })
+
+  test('截止时间写成年月日时分：未来半小时、已经过期、没有截止时间', async () => {
+    const clock = stepClock(START, 0)
+    const e = await setup(clock)
+    // bot2 的领取时长是 30 分钟：截止在将来，不能写成"刚刚"。
+    const task = await e.create()
+    await roleClaim(e, 3, task.id)
+    const due = e.store.activeClaim(task.id)?.due_at ?? ''
+    expect(Date.parse(due) - clock.peek()).toBe(30 * 60_000)
+    const time = `<time datetime="${due}">${absolute(due)}</time>`
+    const html = await page(e, task.id)
+    expect(html).toContain(`<dt>截止时间</dt><dd data-due-at="${due}">${time}</dd>`)
+    expect(html).toContain(`· 截止 ${time}`)
+    // 过期之后：领取记录里仍是同一个绝对时间。
+    clock.advance(31 * 60_000)
+    expect(sweepExpiredClaims(e.store, clock)).toBe(1)
+    const after = await page(e, task.id)
+    expect(after).toContain(`· 截止 ${time}`)
+    expect(after).not.toContain('data-due-at=')
+    // 本人领取没有截止时间。
+    const own = await e.create()
+    await e.claim(own.id)
+    const mine = await page(e, own.id)
+    expect(mine).not.toContain('data-due-at')
+    expect(mine).not.toContain('截止')
+  })
+
+  test('删除角色后从受影响分组回到任务：换手区仍显示它原来的最近调用时间和标识', async () => {
+    const e = await setup()
+    const task = await e.create()
+    await roleClaim(e, 3, task.id)
+    const before = await page(e, task.id)
+    const used = /data-previous-call[^>]*>[^<]*它最近一次调用中枢是 <time datetime="([^"]+)"/.exec(
+      before,
+    )?.[1]
+    expect(used).toBeTruthy()
+    const removed = await e.post('/ui/roles/bot2/remove')
+    expect(removed.status).toBe(303)
+    const result = await e.get(removed.location ?? '')
+    const link = new RegExp(`href="(/ui/tasks/${task.id}#handoff)"`).exec(result.html)?.[1]
+    expect(link).toBeTruthy()
+    const after = (await e.get((link ?? '').replace('#handoff', ''))).html
+    expect(after).toContain('上一位是角色 bot2')
+    expect(after).toContain(`它最近一次调用中枢是 <time datetime="${used}"`)
+    expect(after).not.toContain('还没有它调用中枢的记录')
   })
 
   test('试单任务页：没有换手区、重试和取消', async () => {

@@ -25,7 +25,7 @@ import {
 } from '@raindown/core'
 import type { FC } from 'hono/jsx'
 import { BOARD_LAYOUTS, type BoardLayout, FIELD_PREFIX } from './forms.ts'
-import { Shell, SiteNav, type SiteSection, Time } from './page.tsx'
+import { AbsoluteTime, Shell, SiteNav, type SiteSection, Time } from './page.tsx'
 
 /**
  * 看板、新建任务页与任务页的最小可用模板（add-delivery-tasks 第 7B 节，D14）。
@@ -1076,7 +1076,7 @@ const Contract: FC<{ model: TaskPageModel }> = ({ model }) => {
               <>
                 <dt>截止时间</dt>
                 <dd data-due-at={due}>
-                  <Time iso={due} now={model.now} />
+                  <AbsoluteTime iso={due} />
                 </dd>
               </>
             ) : null}
@@ -1208,7 +1208,7 @@ const Claims: FC<{ model: TaskPageModel }> = ({ model }) => (
           {cl.due_at ? (
             <>
               {' '}
-              · 截止 <Time iso={cl.due_at} now={model.now} />
+              · 截止 <AbsoluteTime iso={cl.due_at} />
             </>
           ) : null}
         </li>

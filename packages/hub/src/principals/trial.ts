@@ -40,7 +40,7 @@ export type TrialLedger = Pick<
 
 export interface TrialServiceDeps {
   home: string
-  tokens: Pick<HubTokenStore, 'exclusive'>
+  tokens: Pick<HubTokenStore, 'exclusive' | 'list'>
   ledger: TrialLedger
   /** 读角色文件；缺省现读 `config/principals/<标识>.yaml`。 */
   principals?: (id: string) => Promise<Result<Principal>>
@@ -50,9 +50,21 @@ export interface TrialServiceDeps {
   newTaskId?: (nowMs: number) => string
 }
 
+/**
+ * 一轮还没结束的试单能不能接着做（只读，不写账本）：四步要同一份凭据走完，领取时那份凭据已撤销、
+ * 主任务的项目已不在角色范围里、或角色文件读不出来时，这一轮接不下去，只能重跑。
+ */
+export type TrialContinuation =
+  | { continuable: true }
+  | {
+      continuable: false
+      reason: 'finished' | 'credential_revoked' | 'workspace_removed' | 'role_unavailable'
+    }
+
 export interface TrialService {
   start(roleId: string): Promise<Result<StartRoleTrialData>>
   show(roleId: string, runId: string): Result<ShowRoleTrialData>
+  continuation(roleId: string, runId: string): Promise<Result<TrialContinuation>>
 }
 
 /** 试单编号：`tr-` 加 12 位十六进制。 */
@@ -266,7 +278,7 @@ export function createTrialService(deps: TrialServiceDeps): TrialService {
   const newCode = deps.newCode ?? generateTrialCode
   const newTaskId = deps.newTaskId ?? ((ms: number) => generateTaskId(ms))
 
-  return {
+  const service: TrialService = {
     start(roleId) {
       return tokens.exclusive(async () => {
         const loaded = await principals(roleId)
@@ -330,6 +342,28 @@ export function createTrialService(deps: TrialServiceDeps): TrialService {
       })
     },
 
+    async continuation(roleId, runId) {
+      const shown = service.show(roleId, runId)
+      if (!shown.ok) return shown
+      const trial = shown.data
+      if (trial.finished || isTerminalStatus(trial.status)) {
+        return ok({ continuable: false, reason: 'finished' })
+      }
+      const loaded = await principals(roleId)
+      if (!loaded.ok) return ok({ continuable: false, reason: 'role_unavailable' })
+      const main = ledger.getTask(trial.main_task_id)
+      if (!main || !loaded.data.workspaces.includes(main.workspace)) {
+        return ok({ continuable: false, reason: 'workspace_removed' })
+      }
+      if (trial.credential_id !== null) {
+        const record = tokens.list().find((t) => t.id === trial.credential_id)
+        if (!record || record.revoked_at !== null) {
+          return ok({ continuable: false, reason: 'credential_revoked' })
+        }
+      }
+      return ok({ continuable: true })
+    },
+
     show(roleId, runId) {
       if (!trialRunId.safeParse(runId).success) {
         return fail('usage', 'invalid_arguments', '试单编号应为 tr- 加 12 位十六进制')
@@ -341,4 +375,5 @@ export function createTrialService(deps: TrialServiceDeps): TrialService {
       return ok(trialView(roleId, { main, decoy }, ledger.taskEvents(main.id)))
     },
   }
+  return service
 }

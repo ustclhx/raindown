@@ -75,6 +75,11 @@ export interface PrincipalService {
    * 都没有时为 null，任何类别都允许。
    */
   kindEvidence(id: string): PrincipalKind | null
+  /**
+   * 这个标识名下全部凭据（含已撤销的）最近一次调用中枢的时间里最晚的那个；只读登记表，
+   * 不依赖角色文件还在（删除角色之后任务页的换手区仍要显示）。没有任何记录时为 null。
+   */
+  lastUsedAt(id: string): string | null
 }
 
 const KIND_TEXT: Record<PrincipalKind, string> = {
@@ -114,21 +119,25 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
     file: t.revoked_at === null ? tokens.credentialPath(t.id) : null,
   })
 
+  const lastUsedAt = (id: string): string | null => {
+    const used = tokens
+      .roleCredentials(id)
+      .map((c) => c.last_used_at)
+      .filter((t): t is string => t !== null)
+    return used.length > 0 ? (used.sort().at(-1) as string) : null
+  }
+
   const summary = (
     id: string,
     role: Principal | null,
     problems: PrincipalProblem[],
-  ): RoleSummaryView => {
-    const creds = tokens.roleCredentials(id)
-    const used = creds.map((c) => c.last_used_at).filter((t): t is string => t !== null)
-    return {
-      id,
-      role,
-      problems,
-      active_credentials: creds.filter((c) => c.revoked_at === null).length,
-      last_used_at: used.length > 0 ? (used.sort().at(-1) as string) : null,
-    }
-  }
+  ): RoleSummaryView => ({
+    id,
+    role,
+    problems,
+    active_credentials: tokens.roleCredentials(id).filter((c) => c.revoked_at === null).length,
+    last_used_at: lastUsedAt(id),
+  })
 
   /** 这个角色手里的普通任务按组列出；给了 `workspaces` 时只列这些项目里的。空组不出现。 */
   const affected = (id: string, workspaces?: readonly string[]): AffectedTasksView => {
@@ -178,6 +187,7 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
 
   return {
     kindEvidence,
+    lastUsedAt,
 
     async list() {
       const { entries } = await listPrincipals(home)

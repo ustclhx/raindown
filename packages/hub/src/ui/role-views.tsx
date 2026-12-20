@@ -10,7 +10,7 @@ import type {
   TrialCapability,
 } from '@raindown/core'
 import type { FC } from 'hono/jsx'
-import { Shell, Time } from './page.tsx'
+import { AbsoluteTime, Shell, Time } from './page.tsx'
 import { ErrorBanner, type PageError, STATUS_LABEL, TopBar, taskHref } from './task-views.tsx'
 
 /**
@@ -177,7 +177,7 @@ const GROUP_TEXT: Record<AffectedGroup, string> = {
 export const AffectedGroups: FC<{ affected: AffectedTasksView }> = ({ affected }) =>
   affected.length === 0 ? (
     <p class="empty-note" data-affected="none">
-      它手里没有要你处理的任务。
+      这次操作没有需要另行安排的任务。
     </p>
   ) : (
     <section class="affected" data-section="affected">
@@ -193,7 +193,16 @@ export const AffectedGroups: FC<{ affected: AffectedTasksView }> = ({ affected }
             {g.tasks.map((t) => (
               <li data-affected-task={t.id}>
                 <a href={taskHref(t.id)}>{t.goal}</a>
-                <span class="meta"> · {STATUS_LABEL[t.status]}</span>
+                <span class="meta">
+                  {' '}
+                  · 任务编号 <code>{t.id}</code> · {STATUS_LABEL[t.status]}
+                  {t.due_at ? (
+                    <>
+                      {' '}
+                      · 截止时间 <AbsoluteTime iso={t.due_at} />
+                    </>
+                  ) : null}
+                </span>
                 {g.actions.includes('takeover') ? (
                   <a class="btn small secondary" href={`${taskHref(t.id)}#handoff`}>
                     接管
@@ -381,9 +390,14 @@ export interface PreviewModel {
 
 export interface ConfigModel {
   tool: AgentTool
+  /** 输入框里回填的服务名（遮蔽后）。 */
   service: string
-  /** 用哪份凭据的文件生成配置；没有有效凭据时为 null。 */
+  /** 切换工具时带上的服务名：只带合法且不是缺省的。 */
+  link_service: string | null
+  /** 用哪份凭据的文件生成配置；没有有效凭据、或地址里那份已失效时为 null。 */
   credential: string | null
+  /** 切换工具的链接带的凭据编号（地址里给了就原样带上）。 */
+  link_credential: string | null
   /** 能选的有效凭据。 */
   credentials: string[]
   result: AgentConfig | null
@@ -392,8 +406,17 @@ export interface ConfigModel {
 
 export interface TrialModel {
   latest: ShowRoleTrialData | null
-  /** 最近一轮的试单提示词（还没结束时给出，可复制给工具）。 */
+  /** 最近一轮的试单提示词（还没结束、还能接着做时给出，可复制给工具）。 */
   prompt: string | null
+  /** 这一轮还没结束但已经接不下去时的原因与恢复办法。 */
+  stopped: string | null
+}
+
+/** 撤销已在本次运行中生效、但没保存进登记表时，这一份的重试入口。 */
+export interface RevokeRetry {
+  credential: string
+  /** 没能删掉的凭据文件；删掉了为 null。 */
+  file: string | null
 }
 
 export interface RoleDetailModel {
@@ -409,6 +432,9 @@ export interface RoleDetailModel {
   credentials: RoleCredentialView[]
   /** 签发表单的一次性随机值。 */
   once: string
+  /** 签发失败后回填的备注。 */
+  issueNote: string
+  revokeRetry: RevokeRetry | null
   preview: PreviewModel | null
   config: ConfigModel
   trial: TrialModel
@@ -538,8 +564,13 @@ export const TrialResult: FC<{ trial: ShowRoleTrialData; now: number }> = ({ tri
   </div>
 )
 
-const configHref = (id: string, tool: AgentTool, credential: string | null) =>
-  `${roleHref(id)}?tool=${tool}${credential ? `&credential=${encodeURIComponent(credential)}` : ''}#config`
+const configHref = (
+  id: string,
+  tool: AgentTool,
+  credential: string | null,
+  service: string | null,
+) =>
+  `${roleHref(id)}?tool=${tool}${credential ? `&credential=${encodeURIComponent(credential)}` : ''}${service ? `&service=${encodeURIComponent(service)}` : ''}#config`
 
 const ConfigSection: FC<{ model: RoleDetailModel }> = ({ model }) => {
   const cfg = model.config
@@ -549,7 +580,7 @@ const ConfigSection: FC<{ model: RoleDetailModel }> = ({ model }) => {
       <nav class="layout-switch" aria-label="选工具">
         {(['claude', 'codex', 'agy'] as const).map((t) => (
           <a
-            href={configHref(model.id, t, cfg.credential)}
+            href={configHref(model.id, t, cfg.link_credential, cfg.link_service)}
             data-tool={t}
             aria-current={t === cfg.tool ? 'true' : undefined}
           >
@@ -565,6 +596,11 @@ const ConfigSection: FC<{ model: RoleDetailModel }> = ({ model }) => {
             <input type="hidden" name="tool" value={cfg.tool} />
             <label for="cfg-credential">用哪份凭据</label>
             <select id="cfg-credential" name="credential">
+              {cfg.credential === null ? (
+                <option value="" selected>
+                  请选一份凭据
+                </option>
+              ) : null}
               {cfg.credentials.map((c) => (
                 <option value={c} selected={c === cfg.credential}>
                   {c}
@@ -613,6 +649,29 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
         <TopBar current="roles" />
         <main class="task-page role-page" data-role-id={model.id}>
           <ErrorBanner error={model.error} />
+          {model.revokeRetry ? (
+            <div class="page-error" role="alert" data-revoke-retry={model.revokeRetry.credential}>
+              <p>
+                凭据 <code>{model.revokeRetry.credential}</code>{' '}
+                在这次运行里已经失效，但撤销还没保存进登记表：中枢重启后它可能恢复有效。请重试保存撤销。
+              </p>
+              {model.revokeRetry.file ? (
+                <p>
+                  这份凭据文件也没能删掉，请手动删除：<code>{model.revokeRetry.file}</code>
+                </p>
+              ) : null}
+              <form
+                method="post"
+                action={`${roleHref(model.id)}/credentials/${encodeURIComponent(model.revokeRetry.credential)}/revoke`}
+                enctype="multipart/form-data"
+                data-form="revoke-retry"
+              >
+                <button type="submit" class="btn danger">
+                  重试保存撤销
+                </button>
+              </form>
+            </div>
+          ) : null}
           {model.result?.kind === 'revoked' ? (
             <p class="page-notice" role="status" data-revoked={model.result.credential}>
               凭据 {model.result.credential} 已撤销，用它的工具下一次调用就会被拒绝。
@@ -722,7 +781,7 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
               >
                 <input type="hidden" name="_once" value={model.once} />
                 <label for="cred-note">备注（可不填，例如给哪个工具用）</label>
-                <input id="cred-note" name="note" maxlength={200} />
+                <input id="cred-note" name="note" maxlength={200} value={model.issueNote} />
                 <button type="submit" class="btn primary">
                   签发一份凭据
                 </button>
@@ -739,6 +798,11 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
             </p>
             {latest ? (
               <>
+                {model.trial.stopped ? (
+                  <p class="page-notice" role="status" data-trial-stopped>
+                    {model.trial.stopped}
+                  </p>
+                ) : null}
                 {model.trial.prompt ? (
                   <>
                     <p>把下面这段话原样交给工具：</p>
@@ -860,9 +924,28 @@ export const IssuedPage: FC<{
           <p>刷新或重新提交不会再签发一份。要看配置，请回到角色页。</p>
         )}
         <p>
-          <a class="btn primary" href={`${roleHref(id)}#config`}>
+          <a
+            class="btn primary"
+            href={`${roleHref(id)}?credential=${encodeURIComponent(credential)}#config`}
+          >
             下一步：复制工具的配置
           </a>
+        </p>
+      </main>
+    </body>
+  </Shell>
+)
+
+/** 同一张签发表单的第一次还没结束时（202）：结果未定，不显示凭据编号、不说已签发、不给配置入口。 */
+export const IssuingPage: FC<{ id: string }> = ({ id }) => (
+  <Shell title="正在签发 · Raindown">
+    <body>
+      <TopBar current="roles" />
+      <main class="task-page" data-issuing>
+        <h1>正在签发，结果还没确定</h1>
+        <p>请稍后回到角色页查看凭据列表。</p>
+        <p>
+          <a href={roleHref(id)}>回到角色页</a>
         </p>
       </main>
     </body>
@@ -874,8 +957,9 @@ export const TrialPage: FC<{
   id: string
   trial: ShowRoleTrialData
   prompt: string | null
+  stopped: string | null
   now: number
-}> = ({ id, trial, prompt, now }) => (
+}> = ({ id, trial, prompt, stopped, now }) => (
   <Shell title="试单 · Raindown">
     <body>
       <TopBar current="roles" />
@@ -884,6 +968,11 @@ export const TrialPage: FC<{
         <p>
           这一轮的主任务编号 <code>{trial.main_task_id}</code>
         </p>
+        {stopped ? (
+          <p class="page-notice" role="status" data-trial-stopped>
+            {stopped}
+          </p>
+        ) : null}
         {prompt ? (
           <>
             <p>把下面这段话原样交给工具：</p>

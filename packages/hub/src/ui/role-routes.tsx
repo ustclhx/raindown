@@ -2,6 +2,7 @@
 import { randomBytes } from 'node:crypto'
 import { resolve } from 'node:path'
 import {
+  AGENT_SERVICE_RE,
   AGENT_TOOLS,
   type AgentTool,
   CHECKERS,
@@ -12,6 +13,7 @@ import {
   loadDeliverable,
   loadWorkspaces,
   operations,
+  PRINCIPAL_WORKSPACES_MAX,
   type Principal,
   policyVersion,
   type RegisteredSecrets,
@@ -21,6 +23,7 @@ import {
   renderAgentConfig,
   roleSessionToolDescriptions,
   roleSessionToolNames,
+  type ShowRoleTrialData,
   trialPrompt,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
@@ -30,7 +33,7 @@ import { statusOf } from '../ledger/routes.ts'
 import { type LedgerStore, openLedger } from '../ledger/store.ts'
 import { roleBriefOf } from '../ledger/tasks.ts'
 import type { PrincipalService } from '../principals/service.ts'
-import type { TrialService } from '../principals/trial.ts'
+import type { TrialContinuation, TrialService } from '../principals/trial.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import { friendlyMessage } from './error-text.ts'
 import {
@@ -44,8 +47,10 @@ import {
   type ConfigModel,
   type FieldProblems,
   IssuedPage,
+  IssuingPage,
   type PreviewModel,
   RemovedPage,
+  type RevokeRetry,
   type RoleDetailModel,
   RoleDetailPage,
   type RoleFormValues,
@@ -93,6 +98,8 @@ const ONCE_MAX = 256
 /** 表单项 → 页面上的叫法（问题路径不原样显示英文字段名）。 */
 const FIELD_KEYS = ['id', 'name', 'kind', 'workspaces', 'can', 'claim_minutes'] as const
 const ROLE_FORM_FIELDS = new Set<string>(FIELD_KEYS)
+/** 角色表单每个选中的项目单占一项：项目上限再留出标识、名字、类别、能力和领取时长。 */
+const ROLE_FORM_PARTS_MAX = PRINCIPAL_WORKSPACES_MAX + 5
 const CLAIM_MINUTES_HINT = '领取时长要在 5 分钟到 7 天（10080 分钟）之间，填整数分钟'
 
 /** 预览里的样例任务目标。 */
@@ -108,7 +115,6 @@ type Stored =
       affected: RoleResult['affected']
     }
   | { kind: 'result'; role: string; result: RoleResult }
-  | { kind: 'trial'; role: string; run: string; prompt: string }
 
 export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): void {
   // 页面上的动态文字：登记值名单与疑似密钥都换成标记，再交给 JSX 转义（与任务页同一套）。
@@ -178,7 +184,11 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
   }
 
   /** 写入口：先查同源，再查会话，通过后才读表单。 */
-  const write = (path: string, handler: (c: Context, form: FormValues) => Promise<Response>) =>
+  const write = (
+    path: string,
+    handler: (c: Context, form: FormValues) => Promise<Response>,
+    maxParts?: number,
+  ) =>
     app.post(path, async (c) => {
       if (!gate.sameOrigin(c)) {
         return messagePage(c, 403, '这次操作没有生效', {
@@ -188,7 +198,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         })
       }
       if (!gate.authed(c)) return gate.login(c)
-      const form = await readLimitedForm(c, SMALL_FORM_MAX_BYTES)
+      const form = await readLimitedForm(c, SMALL_FORM_MAX_BYTES, maxParts)
       if (!form.ok) {
         const tooLarge =
           (form.error.details as { reason?: string } | undefined)?.reason === TOO_LARGE
@@ -237,6 +247,9 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     }
     return map
   }
+
+  const stringList = (v: unknown): string[] =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
 
   const unknownFields = (form: FormValues, allowed: Set<string>) =>
     [...form.keys()].filter((k) => !allowed.has(k))
@@ -317,33 +330,37 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     return wizard(c, 200, emptyForm(), null, new Map())
   })
 
-  write('/roles', async (c, form) => {
-    const values = formOf(form)
-    if (unknownFields(form, ROLE_FORM_FIELDS).length > 0) {
-      return wizard(c, 400, values, badForm(), new Map())
-    }
-    const minutes = minutesOf(values.claim_minutes)
-    if (!minutes.ok) {
-      return wizard(
-        c,
-        422,
-        values,
-        { code: 'invalid_role', message: '有一项没填对，角色还没有建。', problems: [] },
-        new Map([['claim_minutes', [CLAIM_MINUTES_HINT]]]),
-      )
-    }
-    const r = await deps.principals.add({
-      id: values.id,
-      name: values.name,
-      kind: values.kind,
-      workspaces: values.workspaces,
-      can: values.can,
-      ...(minutes.value === undefined ? {} : { claim_minutes: minutes.value }),
-    })
-    if (r.ok) return c.redirect(roleHref(r.data.role.id), 303)
-    const problems = fieldProblems(r.error)
-    return wizard(c, 422, values, pageError(r.error), problems)
-  })
+  write(
+    '/roles',
+    async (c, form) => {
+      const values = formOf(form)
+      if (unknownFields(form, ROLE_FORM_FIELDS).length > 0) {
+        return wizard(c, 400, values, badForm(), new Map())
+      }
+      const minutes = minutesOf(values.claim_minutes)
+      if (!minutes.ok) {
+        return wizard(
+          c,
+          422,
+          values,
+          { code: 'invalid_role', message: '有一项没填对，角色还没有建。', problems: [] },
+          new Map([['claim_minutes', [CLAIM_MINUTES_HINT]]]),
+        )
+      }
+      const r = await deps.principals.add({
+        id: values.id,
+        name: values.name,
+        kind: values.kind,
+        workspaces: values.workspaces,
+        can: values.can,
+        ...(minutes.value === undefined ? {} : { claim_minutes: minutes.value }),
+      })
+      if (r.ok) return c.redirect(roleHref(r.data.role.id), 303)
+      const problems = fieldProblems(r.error)
+      return wizard(c, 422, values, pageError(r.error), problems)
+    },
+    ROLE_FORM_PARTS_MAX,
+  )
 
   // ---------- 角色详情 ----------
 
@@ -408,6 +425,13 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     }
   }
 
+  /**
+   * 三种工具的配置（D14）：生成的是要原样复制的文字，不再整段遮蔽（按赋值语句的遮蔽会把
+   * `RAINDOWN_HUB_TOKEN_FILE` 后面的路径换成标记，复制过去工具就找不到凭据文件）。改为生成之前逐个检查
+   * 动态输入——数据目录、凭据文件路径、启动命令及参数、服务名、角色标识——有任何一项会被遮蔽改变，
+   * 就不生成，只提示无法安全生成；生成结果只经 JSX 转义。
+   * 凭据：地址里带了编号就只用那一份（找不到有效记录时请使用者重选，绝不换成别的凭据）；没带才取最新一份。
+   */
   const configModel = (
     c: Context,
     role: Principal | null,
@@ -418,30 +442,85 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       ? (asked as AgentTool)
       : 'claude'
     const service = c.req.query('service') ?? DEFAULT_AGENT_SERVICE
-    const chosen = active.find((a) => a.id === c.req.query('credential')) ?? active.at(-1) ?? null
+    const serviceOk = AGENT_SERVICE_RE.test(service)
+    const askedCredential = c.req.query('credential')
+    const named = askedCredential !== undefined && askedCredential !== ''
+    const chosen = named
+      ? (active.find((a) => a.id === askedCredential) ?? null)
+      : (active.at(-1) ?? null)
     const base = {
       tool,
-      service,
-      credential: chosen?.id ?? null,
-      credentials: active.map((a) => a.id),
+      service: hide(service),
+      link_service: serviceOk && service !== DEFAULT_AGENT_SERVICE ? service : null,
+      credential: chosen ? hide(chosen.id) : null,
+      // 切换工具时带上地址里的那份（即使它已经失效，也不换成别的）。
+      link_credential: named ? hide(askedCredential) : chosen ? hide(chosen.id) : null,
+      credentials: active.map((a) => hide(a.id)),
+      result: null,
     }
-    if (!role || !chosen?.file) return { ...base, result: null, error: null }
+    if (named && !chosen && active.length > 0) {
+      return {
+        ...base,
+        error:
+          '地址里的这份凭据已经撤销或不存在，没有生成配置。请在下面重新选一份凭据，再点"重新生成"。',
+      }
+    }
+    if (!role || !chosen?.file) return { ...base, error: null }
+    if (!serviceOk) {
+      return {
+        ...base,
+        error: '服务名只能用小写字母、数字和下划线，以字母开头，不超过 16 个字符；没有生成配置。',
+      }
+    }
+    const launch = raindownLaunch()
+    const home = resolve(deps.home)
+    const inputs = [home, chosen.file, launch.command, ...launch.args, service, role.id]
+    if (inputs.some((text) => hide(text) !== text)) {
+      return {
+        ...base,
+        error:
+          '数据目录、凭据文件路径或启动命令里有像密钥的内容，为了不把它写进页面，没有生成配置。请检查这些路径后再试。',
+      }
+    }
     const rendered = renderAgentConfig({
       tool,
       role: role.id,
       tools: roleSessionToolNames(role.can),
       service,
-      home: resolve(deps.home),
+      home,
       credentialFile: chosen.file,
-      launch: raindownLaunch(),
+      launch,
     })
     return rendered.ok
       ? { ...base, result: rendered.data, error: null }
-      : {
-          ...base,
-          result: null,
-          error: '服务名只能用小写字母、数字和下划线，以字母开头，不超过 16 个字符；没有生成配置。',
-        }
+      : { ...base, error: '没能生成配置，请刷新后再试。' }
+  }
+
+  const STOPPED_TEXT: Record<
+    Exclude<TrialContinuation, { continuable: true }>['reason'],
+    string | null
+  > = {
+    finished: null,
+    credential_revoked:
+      '这一轮领取时用的那份凭据已经撤销，这一轮接不下去了（试单要同一份凭据走完全程）。请给工具配好一份有效的凭据，再点"重跑试单"开新的一轮。',
+    workspace_removed:
+      '这一轮试单所在的项目已经不在它的范围里，这一轮接不下去了。请确认它的项目范围后，点"重跑试单"开新的一轮。',
+    role_unavailable: '角色文件现在有问题，这一轮接不下去了。请先改好角色文件，再点"重跑试单"。',
+  }
+
+  /**
+   * 试单提示词与"接不下去"的说明（角色页与试单页共用试单服务给的状态）：还能接着做时给出固定模板的提示词
+   * （按主任务编号现生成，原样显示，生成前检查编号不会被遮蔽改变）；接不下去时不给提示词，只说原因。
+   */
+  const trialGuide = async (
+    roleId: string,
+    trial: ShowRoleTrialData,
+  ): Promise<{ prompt: string | null; stopped: string | null }> => {
+    const cont = await deps.trials.continuation(roleId, trial.run_id)
+    if (!cont.ok) return { prompt: null, stopped: null }
+    if (!cont.data.continuable) return { prompt: null, stopped: STOPPED_TEXT[cont.data.reason] }
+    if (hide(trial.main_task_id) !== trial.main_task_id) return { prompt: null, stopped: null }
+    return { prompt: trialPrompt(trial.main_task_id), stopped: null }
   }
 
   const detail = async (
@@ -453,6 +532,10 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       values?: RoleFormValues
       problems?: FieldProblems
       result?: RoleResult | null
+      /** 签发失败时回填的备注（遮蔽后显示，明文从不回写）。 */
+      note?: string
+      /** 撤销没保存进登记表时，这一份的重试入口。 */
+      revokeRetry?: RevokeRetry
     } = {},
   ) => {
     const shown = await deps.principals.show(id)
@@ -472,6 +555,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       claim_minutes: role ? String(role.claim_minutes) : '',
     }
     const active = credentials.filter((cr) => cr.revoked_at === null)
+    const guide = trial ? await trialGuide(id, trial) : { prompt: null, stopped: null }
     const model: RoleDetailModel = {
       ...hideAll({
         id,
@@ -482,18 +566,13 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         workspaces: await workspaceRefs(),
         credentials,
         preview: role ? await preview(role) : null,
-        config: configModel(c, role, active),
-        trial: {
-          latest: trial,
-          prompt:
-            trial && !trial.finished && !isTerminalStatus(trial.status)
-              ? stored?.kind === 'trial' && stored.run === trial.run_id
-                ? stored.prompt
-                : trialPrompt(trial.main_task_id)
-              : null,
-        },
         result: extra.result ?? (stored?.kind === 'result' ? stored.result : null),
       }),
+      // 配置与试单提示词是要原样复制的文字：不整段遮蔽，生成前已逐项检查过输入。
+      config: configModel(c, role, active),
+      trial: { latest: hideAll(trial), ...guide },
+      issueNote: hide(extra.note ?? ''),
+      revokeRetry: extra.revokeRetry ?? null,
       error: extra.error ?? null,
       editProblems: extra.problems ?? new Map(),
       once: newOnce(id),
@@ -524,44 +603,48 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
 
   // ---------- 修改 ----------
 
-  write('/roles/:id', async (c, form) => {
-    const id = c.req.param('id') ?? ''
-    const values = { ...formOf(form), id }
-    const allowed = new Set([...ROLE_FORM_FIELDS].filter((k) => k !== 'id'))
-    if (unknownFields(form, allowed).length > 0) {
-      return detail(c, id, 400, { error: badForm(), values })
-    }
-    const minutes = minutesOf(values.claim_minutes)
-    if (!minutes.ok || minutes.value === undefined) {
-      return detail(c, id, 422, {
-        error: { code: 'invalid_role', message: '有一项没填对，还没有保存。', problems: [] },
-        values,
-        problems: new Map([['claim_minutes', [CLAIM_MINUTES_HINT]]]),
+  write(
+    '/roles/:id',
+    async (c, form) => {
+      const id = c.req.param('id') ?? ''
+      const values = { ...formOf(form), id }
+      const allowed = new Set([...ROLE_FORM_FIELDS].filter((k) => k !== 'id'))
+      if (unknownFields(form, allowed).length > 0) {
+        return detail(c, id, 400, { error: badForm(), values })
+      }
+      const minutes = minutesOf(values.claim_minutes)
+      if (!minutes.ok || minutes.value === undefined) {
+        return detail(c, id, 422, {
+          error: { code: 'invalid_role', message: '有一项没填对，还没有保存。', problems: [] },
+          values,
+          problems: new Map([['claim_minutes', [CLAIM_MINUTES_HINT]]]),
+        })
+      }
+      const r = await deps.principals.edit(id, {
+        name: values.name,
+        kind: values.kind,
+        workspaces: values.workspaces,
+        can: values.can,
+        claim_minutes: minutes.value,
       })
-    }
-    const r = await deps.principals.edit(id, {
-      name: values.name,
-      kind: values.kind,
-      workspaces: values.workspaces,
-      can: values.can,
-      claim_minutes: minutes.value,
-    })
-    if (!r.ok) {
-      if (r.error.code === 'role_not_found') return roleNotFound(c)
-      return detail(c, id, 422, {
-        error: pageError(r.error),
-        values,
-        problems: fieldProblems(r.error),
+      if (!r.ok) {
+        if (r.error.code === 'role_not_found') return roleNotFound(c)
+        return detail(c, id, 422, {
+          error: pageError(r.error),
+          values,
+          problems: fieldProblems(r.error),
+        })
+      }
+      await deps.settle?.()
+      const ticket = keep({
+        kind: 'result',
+        role: id,
+        result: { kind: 'edited', affected: r.data.affected },
       })
-    }
-    await deps.settle?.()
-    const ticket = keep({
-      kind: 'result',
-      role: id,
-      result: { kind: 'edited', affected: r.data.affected },
-    })
-    return c.redirect(roleHref(id, ticket), 303)
-  })
+      return c.redirect(roleHref(id, ticket), 303)
+    },
+    ROLE_FORM_PARTS_MAX,
+  )
 
   // ---------- 删除 ----------
 
@@ -570,16 +653,22 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     const r = await deps.principals.remove(id)
     if (!r.ok) {
       if (r.error.code === 'role_not_found') return roleNotFound(c)
-      const files = (r.error.details as { files_not_removed?: unknown } | undefined)
-        ?.files_not_removed
-      return detail(c, id, statusOf(r.error.code, r.error.kind), {
-        error: {
-          ...pageError(r.error),
-          problems: Array.isArray(files)
-            ? files.filter((f) => typeof f === 'string').map(hide)
-            : [],
-        },
-      })
+      const files = stringList(
+        (r.error.details as { files_not_removed?: unknown } | undefined)?.files_not_removed,
+      ).map(hide)
+      const status = statusOf(r.error.code, r.error.kind)
+      // 只成功了一部分：凭据已撤销、角色文件已删，但删除没提交到配置仓库。角色已经不在，不能再去渲染
+      // 详情页（会变成"找不到这个角色"），直接说清现状，没删掉的凭据文件照列。
+      if ((await readPrincipal(deps.home, id)).state === 'absent') {
+        await deps.settle?.()
+        return messagePage(c, status, '角色已删除，但删除记录没保存好', {
+          code: r.error.code,
+          message:
+            '凭据已全部撤销，角色文件已删除，但删除记录没能保存到配置仓库。请先检查配置仓库。',
+          problems: files.map((f) => `这份凭据文件没能删掉，请手动删除：${f}`),
+        })
+      }
+      return detail(c, id, status, { error: { ...pageError(r.error), problems: files } })
     }
     await deps.settle?.()
     const ticket = keep({
@@ -612,14 +701,17 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         },
       })
     }
-    if (once.state !== 'fresh') {
-      const issued = once.state === 'done' ? once : null
+    // 同一张表单的第一次还没结束：结果还不确定，不能说已签发，也不给配置入口。
+    if (once.state === 'pending') {
+      return c.html(page(<IssuingPage id={hide(id)} />), 202)
+    }
+    if (once.state === 'done') {
       return c.html(
         page(
           <IssuedPage
             id={hide(id)}
-            credential={issued ? hide(issued.credential) : '（正在签发）'}
-            file={issued?.file ? hide(issued.file) : null}
+            credential={hide(once.credential)}
+            file={once.file ? hide(once.file) : null}
             secret={null}
           />,
         ),
@@ -631,15 +723,12 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     if (!r.ok) {
       onces.set(value, { role: id, state: 'failed' })
       if (r.error.code === 'role_not_found') return roleNotFound(c)
-      const files = (r.error.details as { files_not_removed?: unknown } | undefined)
-        ?.files_not_removed
+      const files = stringList(
+        (r.error.details as { files_not_removed?: unknown } | undefined)?.files_not_removed,
+      )
       return detail(c, id, statusOf(r.error.code, r.error.kind), {
-        error: {
-          ...pageError(r.error),
-          problems: Array.isArray(files)
-            ? files.filter((f) => typeof f === 'string').map(hide)
-            : [],
-        },
+        error: { ...pageError(r.error), problems: files.map(hide) },
+        note,
       })
     }
     const { credential, secret } = r.data
@@ -675,8 +764,24 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       })
     }
     const r = await deps.principals.revokeCredential(cid)
-    if (!r.ok)
-      return detail(c, id, statusOf(r.error.code, r.error.kind), { error: pageError(r.error) })
+    if (!r.ok) {
+      // 已在本次运行中失效、但没写进登记表：给出这一份的凭据文件与"重试保存撤销"（同一个撤销入口）。
+      const file = (
+        r.error.details as { credential_file?: { path?: unknown; removed?: unknown } } | undefined
+      )?.credential_file
+      return detail(c, id, statusOf(r.error.code, r.error.kind), {
+        error: pageError(r.error),
+        ...(r.error.code === 'hub_tokens_write_failed'
+          ? {
+              revokeRetry: {
+                credential: hide(cid),
+                file:
+                  typeof file?.path === 'string' && file.removed !== true ? hide(file.path) : null,
+              },
+            }
+          : {}),
+      })
+    }
     await deps.settle?.()
     const ticket = keep({
       kind: 'result',
@@ -701,14 +806,14 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       return detail(c, id, statusOf(r.error.code, r.error.kind), { error: pageError(r.error) })
     }
     await deps.settle?.()
-    const ticket = keep({ kind: 'trial', role: id, run: r.data.run_id, prompt: r.data.prompt })
+    // 提示词按主任务编号现生成（与服务返回的同一个模板），不用另存。
     return c.redirect(
-      `/ui/roles/${encodeURIComponent(id)}/trials/${encodeURIComponent(r.data.run_id)}?result=${ticket}`,
+      `/ui/roles/${encodeURIComponent(id)}/trials/${encodeURIComponent(r.data.run_id)}`,
       303,
     )
   })
 
-  app.get('/roles/:id/trials/:run', (c) => {
+  app.get('/roles/:id/trials/:run', async (c) => {
     if (!gate.authed(c)) return gate.login(c)
     const id = c.req.param('id') ?? ''
     const run = c.req.param('run') ?? ''
@@ -721,19 +826,14 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       })
     }
     const trial = shown.data
-    const stored = recall(c.req.query('result'), id)
-    const open = !trial.finished && !isTerminalStatus(trial.status)
-    const prompt = open
-      ? stored?.kind === 'trial' && stored.run === trial.run_id
-        ? stored.prompt
-        : trialPrompt(trial.main_task_id)
-      : null
+    const guide = await trialGuide(id, trial)
     return c.html(
       page(
         <TrialPage
           id={hide(id)}
           trial={hideAll(trial)}
-          prompt={prompt === null ? null : hide(prompt)}
+          prompt={guide.prompt}
+          stopped={guide.stopped}
           now={deps.now()}
         />,
       ),

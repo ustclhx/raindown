@@ -43,8 +43,15 @@ const tooLarge = (max: number) =>
   )
 const badForm = () => fail('usage', 'invalid_arguments', '表单内容不合法，请刷新页面后重新填写')
 
-/** 读取有硬上限的表单（multipart 或普通编码），在解析前限制内存；文件一律拒收。 */
-export async function readLimitedForm(c: Context, max: number): Promise<Result<FormValues>> {
+/**
+ * 读取有硬上限的表单（multipart 或普通编码），在解析前限制内存；文件一律拒收。
+ * `maxParts` 缺省为 64 项；每个选中的项目单占一项的角色表单另给上限。
+ */
+export async function readLimitedForm(
+  c: Context,
+  max: number,
+  maxParts = FORM_PARTS_MAX,
+): Promise<Result<FormValues>> {
   const type = c.req.header('content-type') ?? ''
   if (!/^(multipart\/form-data|application\/x-www-form-urlencoded)\b/i.test(type)) return badForm()
   const length = c.req.header('content-length')
@@ -85,7 +92,7 @@ export async function readLimitedForm(c: Context, max: number): Promise<Result<F
   const values: FormValues = new Map()
   let parts = 0
   for (const [name, value] of entries) {
-    if (++parts > FORM_PARTS_MAX || typeof value !== 'string') return badForm()
+    if (++parts > maxParts || typeof value !== 'string') return badForm()
     const list = values.get(name) ?? []
     // 浏览器提交多行文本时换行是 CRLF，统一成 LF，与命令行交的内容一致。
     list.push(value.replace(/\r\n?/g, '\n'))
