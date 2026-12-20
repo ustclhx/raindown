@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { TRIAL_DELIVERABLE, trialDecoyContract, trialMainContract } from '@raindown/core'
 import { OTHER_WS, WS } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 import { boardCards, cardHtml, LAYOUTS, type UiEnv, uiEnv } from './ui-fixtures.ts'
@@ -278,5 +279,64 @@ describe('页头导航与排列入口（第 7A 节）', () => {
     const { task } = await e.verifying()
     const page = await board(e, 'list')
     expect(cardHtml(page.html, task.id)).toContain(`href="/ui/tasks/${task.id}#actions"`)
+  })
+})
+
+describe('看板不列试单（add-role-claims D13）', () => {
+  test('同项目一对试单（主任务与诱饵）：未结束与结束后都不上看板；普通任务照常', async () => {
+    const e = await setup()
+    const task = await e.create()
+    const run = 'tr-0123456789ab'
+    const trial = (id: string, contract: Record<string, unknown>) => ({
+      type: 'task.created' as const,
+      task_id: id,
+      workspace: WS,
+      payload: { contract, deliverable: TRIAL_DELIVERABLE },
+    })
+    must(
+      e.store.appendMany(
+        [
+          trial(
+            't_trialmain01',
+            trialMainContract({
+              workspace: WS,
+              roleId: 'bot',
+              runId: run,
+              code: 'Ab12Cd',
+              decoyId: 't_trialdecoy1',
+            }),
+          ),
+          trial('t_trialdecoy1', trialDecoyContract({ workspace: WS, runId: run })),
+        ] as never,
+        { actor: 'user', actors: ['user', 'user'] },
+      ),
+    )
+    for (const layout of LAYOUTS) {
+      expect(boardCards((await board(e, layout)).html).map((c) => c.id)).toEqual([task.id])
+      expect(boardCards((await board(e, layout, WS)).html).map((c) => c.id)).toEqual([task.id])
+    }
+    must(
+      e.store.appendMany(
+        [
+          {
+            type: 'task.trial_finished',
+            task_id: 't_trialmain01',
+            workspace: WS,
+            payload: { run_id: run, part: 'main', passed: false, reason: 'superseded' },
+          },
+          {
+            type: 'task.trial_finished',
+            task_id: 't_trialdecoy1',
+            workspace: WS,
+            payload: { run_id: run, part: 'decoy', passed: false, reason: 'superseded' },
+          },
+        ] as never,
+        { actor: 'hub', actors: ['hub', 'hub'] },
+      ),
+    )
+    const html = (await board(e, 'list')).html
+    expect(boardCards(html).map((c) => c.id)).toEqual([task.id])
+    expect(html).not.toContain('t_trialmain01')
+    expect(html).not.toContain('t_trialdecoy1')
   })
 })

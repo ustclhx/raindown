@@ -1,5 +1,8 @@
 import { randomBytes } from 'node:crypto'
 import {
+  type BriefListItem,
+  briefHistoryPage,
+  briefListItem,
   type CancelTaskData,
   type CreateTaskData,
   canCreateRole,
@@ -12,10 +15,13 @@ import {
   foldTaskAttempts,
   formatZodIssues,
   hiddenFromWorker,
+  historyCursorFromQuery,
   type InboxVia,
   isKnownEventType,
   isManagedTask,
+  isTerminalStatus,
   isWaitingHumanStage,
+  type LedgerEvent,
   type ListTasksData,
   listTasksQuery,
   loadRoles,
@@ -24,17 +30,23 @@ import {
   normalizePrUrl,
   ok,
   type PolicyConfig,
+  type Principal,
   policyVersion,
   RETRYABLE_BLOCKED_REASONS,
   type ReplyKind,
   type ReplyTaskData,
   type Result,
   type RetryTaskData,
+  ROLE_TASK_SECTIONS,
   type Role,
+  type RoleTaskListData,
+  type RoleTaskShowData,
   redactSecrets,
   replyTaskRequest,
   retryTaskRequest,
   reviewTaskGoal,
+  roleContractOf,
+  roleListTasksQuery,
   type ShowTaskData,
   type ShowTaskQuery,
   SUPERVISOR_ACTOR,
@@ -43,6 +55,8 @@ import {
   type TaskOrigin,
   type TaskShowResponse,
   type TaskView,
+  taskBrief,
+  toEventOut,
   type UnsubscribeTaskData,
   USER_ACTOR,
   unsubscribeTaskRequest,
@@ -61,7 +75,7 @@ import {
   prSourcedWake,
   recordObservedAction,
 } from '../supervisor/observe.ts'
-import type { EventInput, LedgerStore, WakeRecord } from './store.ts'
+import type { EventInput, LedgerStore, TaskListFilter, WakeRecord } from './store.ts'
 import {
   chainDepth,
   checkRepoInWorkspace,
@@ -274,11 +288,28 @@ export interface GetTaskOptions {
    * 未执行的动作与收件箱条目）。只由路由按鉴权结果填入。
    */
   forWorker?: boolean
+  /**
+   * 事件里带不带结果单的提交键与摘要（add-role-claims D6）：只有使用者本人带；其他身份去掉。
+   * 只由路由按 `callerFrom` 的结果填入；缺省为不带。
+   */
+  withSubmitKeys?: boolean
 }
 
 export interface TaskService {
   createTask(contractInput: unknown, opts: CreateTaskOptions): Promise<Result<CreateTaskData>>
-  listTasks(filter?: unknown): Result<ListTasksData>
+  /**
+   * 任务列表（本人与非角色身份）。缺省不含试单，带 `trial` 只列试单；`mine` 只给角色。
+   * `scope.workspace`：唤醒令牌所属项目（add-role-claims D6）：一律限在这个项目，带了别的项目返回空列表。
+   */
+  listTasks(filter?: unknown, scope?: { workspace: string }): Result<ListTasksData>
+  /** 角色的任务列表（D6、D8）：只列看得到的交付任务，筛选全在排序、计数、截页之前，返回精简列表项。 */
+  roleListTasks(principal: Principal, filter?: unknown): Result<RoleTaskListData>
+  /**
+   * 角色读一张**已判为可见**的任务（D6、D8）：不带 section 是任务说明，`history` 是净化后的历史分页，
+   * `contract` 是目标、上下文与约定副本。调用方先按编号判可见，看不到与不存在走同一个出口。
+   */
+  /** 调用方已判定这张任务看得到（D6）；这里先校验查询参数，再读一次完整任务。 */
+  roleShowTask(principal: Principal, id: string, query: unknown): Result<RoleTaskShowData>
   getTask(id: string): Result<ShowTaskData>
   getTask(id: string, query: ShowTaskQuery, opts?: GetTaskOptions): Result<TaskShowResponse>
   cancelTask(id: string, opts: CancelTaskOptions): Result<CancelTaskData>
@@ -341,9 +372,23 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
   ): Result<TaskShowResponse> {
     const parsed = showTaskQuery.safeParse(query)
     if (!parsed.success) return invalidArguments('查询参数', parsed.error.issues, query)
+    const { section, offset, limit, until_seq, seq, part } = parsed.data
+    // history、contract 两段与历史游标只给角色（D8），角色的详情由路由另走 roleTask。
+    if (
+      (section !== undefined && (ROLE_TASK_SECTIONS as readonly string[]).includes(section)) ||
+      until_seq !== undefined ||
+      seq !== undefined ||
+      part !== undefined
+    ) {
+      return fail(
+        'usage',
+        'invalid_arguments',
+        'section=history、section=contract 与 until_seq、seq、part 只给角色读任务时用；请改用 section=events 等分段',
+      )
+    }
     const storedTask = ledger.getTask(id)
     if (!storedTask) return notFound(id)
-    const { section, offset, limit } = parsed.data
+    const keys = opts.withSubmitKeys === true
     // 分段读取不能在 task 副本里再次附上完整终端输出。
     const task =
       section && storedTask.blocked
@@ -359,7 +404,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       return ok({
         // 只读一次事件：阶段与详情共用同一份事件。
         task: { ...task, stage: stageFromEvents(task, all) },
-        events,
+        events: events.map((event) => toEventOut(event, keys)),
         replies: ledger.taskReplies(id),
         attempts: foldTaskAttempts(task, events),
         subscriptions: ledger.prSubscriptions(id),
@@ -402,10 +447,14 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         return ok({
           ...pagination(events.length),
           section,
-          events: events.slice(offset, offset + limit).map((event) => ({
-            ...event,
-            payload: redactDeep(event.payload, redactSecrets),
-          })),
+          events: events
+            .slice(offset, offset + limit)
+            .map((event) =>
+              toEventOut(
+                { ...event, payload: redactDeep(event.payload, redactSecrets) } as LedgerEvent,
+                keys,
+              ),
+            ),
         })
       case 'replies': {
         const replies = ledger.taskReplies(id)
@@ -434,6 +483,9 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         )
         return ok({ ...pagination(tail.length), section, tail: tail.slice(offset, offset + limit) })
       }
+      default:
+        // history、contract 已在开头拒绝。
+        return fail('usage', 'invalid_arguments', `不认识的 section：${section}`)
     }
   }
 
@@ -1116,10 +1168,22 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         : fail('failure', 'internal_error', '任务写入后不可见')
     },
 
-    listTasks(filter = {}) {
+    listTasks(filter = {}, scope) {
       const parsed = listTasksQuery.safeParse(filter)
       if (!parsed.success) return invalidArguments('查询参数', parsed.error.issues, filter)
-      const { stage, limit, offset = 0, ...filters } = parsed.data
+      const { stage, limit, offset = 0, trial, mine, ...query } = parsed.data
+      if (mine !== undefined) {
+        return fail('usage', 'invalid_arguments', 'mine 只给角色用；本人请按 status 或 stage 筛选')
+      }
+      // 唤醒令牌一律限在所属项目（D6），不论带不带 pr、kind；带了别的项目就没有可见的任务。
+      if (scope !== undefined) {
+        if (query.workspace !== undefined && query.workspace !== scope.workspace) {
+          return ok({ tasks: [] })
+        }
+        query.workspace = scope.workspace
+      }
+      // 缺省不含试单，带 trial 只列试单（D6），与其余筛选一样在排序、分页之前。
+      const filters: TaskListFilter = { ...query, trial: trial === true ? 'only' : 'exclude' }
       // 未结束的候选：每个任务只读一次事件派生阶段；终态任务没有阶段，不读事件。
       const open = ledger
         .listTasks({ ...filters, open_only: true, limit: -1 })
@@ -1157,6 +1221,82 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
               }))
       const tasks = [...head, ...rest]
       return ok({ tasks })
+    },
+
+    roleListTasks(principal, filter = {}) {
+      const parsed = roleListTasksQuery.safeParse(filter)
+      if (!parsed.success) return invalidArguments('查询参数', parsed.error.issues, filter)
+      const { offset, limit, mine, workspace, status, kind } = parsed.data
+      const where: TaskListFilter = {
+        role: { id: principal.id, workspaces: principal.workspaces },
+        ...(workspace === undefined ? {} : { workspace }),
+        ...(status === undefined ? {} : { status }),
+        ...(kind === undefined ? {} : { kind }),
+        ...(mine === true ? { mine: principal.id } : {}),
+      }
+      const total = ledger.countTasks(where)
+      const items: BriefListItem[] = []
+      for (const task of ledger.listTasks({ ...where, limit, offset })) {
+        const item = briefListItem({ ...task, stage: readTaskStage(ledger, task) })
+        // 某一项生成失败时整份列表失败（validation_failed），不悄悄跳过。
+        if (!item.ok) return item
+        items.push(item.data)
+      }
+      const has_more = offset + items.length < total
+      return ok({
+        tasks: items,
+        total,
+        offset,
+        limit,
+        has_more,
+        ...(has_more ? { next_offset: offset + items.length } : {}),
+      })
+    },
+
+    roleShowTask(principal, id, query) {
+      const raw = (query ?? {}) as Record<string, unknown>
+      const parsed = showTaskQuery.safeParse(raw)
+      if (!parsed.success) return invalidArguments('查询参数', parsed.error.issues, raw)
+      const { section } = parsed.data
+      if (section !== undefined && !(ROLE_TASK_SECTIONS as readonly string[]).includes(section)) {
+        return fail(
+          'usage',
+          'invalid_arguments',
+          '角色只能读 section=history（全部记录）或 section=contract（目标、上下文与约定），不带 section 是任务说明',
+        )
+      }
+      if ('offset' in raw || 'limit' in raw) {
+        return fail(
+          'usage',
+          'invalid_arguments',
+          '角色读历史用 until_seq、seq、part 翻页，不用 offset、limit',
+        )
+      }
+      // 游标只属于 history：其他读法带了任何一项都报错，不悄悄忽略（D8）。
+      if (section !== 'history' && ['until_seq', 'seq', 'part'].some((k) => k in raw)) {
+        return fail(
+          'usage',
+          'invalid_arguments',
+          'until_seq、seq、part 只用于 section=history 的翻页',
+        )
+      }
+      const cursor = historyCursorFromQuery(parsed.data)
+      if (!cursor.ok) return cursor
+      // 判为看得到之后才读完整任务，只读一次；合同不读历史。
+      const task = ledger.getTask(id)
+      if (!task) return notFound(id)
+      if (section === 'contract') return ok(roleContractOf(task))
+      // 只取这一张任务的事件，去掉提交键与摘要、遮蔽疑似密钥后再交给净化（D6、D8）。
+      const all = ledger.taskEvents(task.id)
+      const events = all.map((event) =>
+        toEventOut(
+          { ...event, payload: redactDeep(event.payload, redactSecrets) } as LedgerEvent,
+          false,
+        ),
+      )
+      if (section === 'history') return briefHistoryPage(events, cursor.data)
+      const stage = isTerminalStatus(task.status) ? null : stageFromEvents(task, all)
+      return taskBrief({ ...task, stage }, events, principal)
     },
 
     getTask,

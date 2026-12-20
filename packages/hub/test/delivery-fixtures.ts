@@ -94,7 +94,7 @@ export async function deliveryEnv(
     taskTokens,
     mount: [
       { path: '/', app: createTaskRoutes({ ledger: store, tasks }) },
-      { path: '/', app: createDeliveryRoutes(delivery) },
+      { path: '/', app: createDeliveryRoutes(delivery, store) },
       { path: '/', app: createWorkerReportRoutes({ ledger: store, delivery }) },
       { path: '/', app: createInboxRoutes(inboxDeps) },
     ],

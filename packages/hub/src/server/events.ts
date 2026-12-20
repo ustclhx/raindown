@@ -1,8 +1,9 @@
-import { ENDPOINTS, eventsQuery, HEADERS, type LedgerEvent } from '@raindown/core'
+import { ENDPOINTS, eventsQuery, HEADERS, type LedgerEvent, toEventOut } from '@raindown/core'
 import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { errorResponse } from '../app.ts'
 import type { EventFilter, LedgerReader } from '../ledger/port.ts'
+import { callerFrom } from '../principals/caller.ts'
 import { type HubClock, systemClock } from './clock.ts'
 
 export interface EventStreamOptions {
@@ -25,26 +26,36 @@ export function createEventsApp(ledger: LedgerReader, options: EventStreamOption
       return errorResponse(c, 'invalid_arguments', '事件流查询参数不合法', query.error.issues)
     }
     const { after, task_id, workspace } = query.data
+    const auth = c.get('auth')
+    // 唤醒令牌只收到所属项目里任务的事件（add-role-claims D6），补发与实时都一样；不属于任何任务的事件不推。
+    // 带了别的项目就什么都收不到（游标照常前进）。
+    const wake = auth?.kind === 'wake' ? auth.wake.workspace : undefined
+    const nothing = wake !== undefined && workspace !== undefined && workspace !== wake
+    const scope = wake ?? workspace
     const filter: EventFilter = {
       ...(task_id ? { task_id } : {}),
-      ...(workspace ? { workspace } : {}),
+      ...(scope ? { workspace: scope } : {}),
     }
+    const visible = (event: LedgerEvent) =>
+      !nothing &&
+      (!filter.task_id || event.task_id === filter.task_id) &&
+      (!filter.workspace || event.workspace === filter.workspace) &&
+      (wake === undefined || event.task_id !== undefined)
+    // 只有使用者本人收到结果单的提交键与摘要（D6）。
+    const withKeys =
+      auth !== undefined && callerFrom(auth, c.get('actor') ?? 'unknown').kind === 'user'
     return streamSSE(c, async (stream) => {
       let cursor = after
       let pending: LedgerEvent[] = []
-      let wake: (() => void) | undefined
+      let wakeUp: (() => void) | undefined
       let closed = false
       let heartbeat = false
       let cancelTimer = () => {}
       // 必须先订阅：补发中的写入即使不在当前查询批次中，也会进入 pending。
       const unsubscribe = ledger.subscribe((event) => {
-        if (
-          event.seq > cursor &&
-          (!filter.task_id || event.task_id === filter.task_id) &&
-          (!filter.workspace || event.workspace === filter.workspace)
-        ) {
+        if (event.seq > cursor && visible(event)) {
           pending.push(event)
-          wake?.()
+          wakeUp?.()
         }
       })
       const cleanup = () => {
@@ -54,7 +65,7 @@ export function createEventsApp(ledger: LedgerReader, options: EventStreamOption
         cancelTimer()
         options.signal?.removeEventListener('abort', abort)
         c.req.raw.signal.removeEventListener('abort', abort)
-        wake?.()
+        wakeUp?.()
       }
       const abort = () => {
         cleanup()
@@ -66,7 +77,7 @@ export function createEventsApp(ledger: LedgerReader, options: EventStreamOption
       const armHeartbeat = () => {
         cancelTimer = clock.setTimeout(() => {
           heartbeat = true
-          wake?.()
+          wakeUp?.()
           if (!closed) armHeartbeat()
         }, 25_000)
       }
@@ -75,7 +86,7 @@ export function createEventsApp(ledger: LedgerReader, options: EventStreamOption
         await stream.writeSSE({
           id: String(event.seq),
           event: event.type,
-          data: JSON.stringify(event),
+          data: JSON.stringify(toEventOut(event, withKeys)),
         })
         cursor = event.seq
       }
@@ -85,7 +96,11 @@ export function createEventsApp(ledger: LedgerReader, options: EventStreamOption
         while (!closed) {
           const batch = ledger.eventsAfter(cursor, filter, 500)
           if (!batch.length) break
-          for (const event of batch) await send(event)
+          for (const event of batch) {
+            if (visible(event)) await send(event)
+            // 不推的事件也要越过，否则下一批查询会原地打转。
+            else if (!closed && event.seq > cursor) cursor = event.seq
+          }
         }
         while (!closed) {
           const batch = pending.sort((a, b) => a.seq - b.seq)
@@ -97,9 +112,9 @@ export function createEventsApp(ledger: LedgerReader, options: EventStreamOption
           }
           if (!closed && !pending.length && !heartbeat) {
             await new Promise<void>((resolve) => {
-              wake = resolve
+              wakeUp = resolve
             })
-            wake = undefined
+            wakeUp = undefined
           }
         }
       } finally {

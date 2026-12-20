@@ -28,6 +28,7 @@ import {
   type PolicyCheckRequest,
   type ReplyTaskRequest,
   type RetryTaskRequest,
+  type roleListTasksQuery,
   type ShowTaskData,
   type ShowTaskQuery,
   type TaskProposeRequest,
@@ -36,6 +37,19 @@ import {
   type TelegramLinkCodeRequest,
 } from '../ledger/protocol.ts'
 import type { SupervisorWakeRequest } from '../ledger/supervisor-api.ts'
+import {
+  type BriefHistoryPage,
+  briefHistoryPageSchema,
+  type TaskBrief,
+  taskBriefSchema,
+} from '../principals/brief.ts'
+import {
+  type RoleTaskContract,
+  type RoleTaskListData,
+  type RoleTaskShowData,
+  roleTaskContract,
+  roleTaskListData,
+} from '../principals/visibility.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { loadHubConfig, resolveHubUrl } from './config.ts'
 
@@ -113,6 +127,17 @@ export class HubClient {
     input?: unknown,
     params?: string | Readonly<Record<string, string>>,
   ): Promise<Result<ResponseData<N>>> {
+    const schema = name === 'tasks-show' ? compatibleTaskShowResponse : ENDPOINTS[name].response
+    return this.send(name, input, params, schema as unknown as z.ZodType<ResponseData<N>>)
+  }
+
+  /** 发请求并按调用方指定的响应模式解码；不按响应内容猜模式。 */
+  private async send<T>(
+    name: JsonEndpoint,
+    input: unknown,
+    params: string | Readonly<Record<string, string>> | undefined,
+    schema: z.ZodType<T>,
+  ): Promise<Result<T>> {
     const endpoint = ENDPOINTS[name]
     // 字符串形式沿用原语义：省略编号时请求空路径段，由中枢返回失败。对象形式缺参属于用法错误，不发请求。
     const pathParams = typeof params === 'object' ? params : { id: params ?? '' }
@@ -155,7 +180,13 @@ export class HubClient {
     const url = new URL(fillPath(endpoint.path, pathParams), base)
     if (endpoint.method === 'GET' && input) {
       for (const [key, value] of Object.entries(input)) {
-        if (value !== undefined) url.searchParams.set(key, String(value))
+        if (value === undefined) continue
+        // 查询串只放标量；对象（例如历史翻页的 next）要先按协议拆成标量（historyCursorQuery），
+        // 否则会被写成 [object Object]（add-role-claims D8）。
+        if (value !== null && typeof value === 'object') {
+          return fail('usage', 'invalid_arguments', `查询参数 ${key} 不能是对象，请拆成单独的参数`)
+        }
+        url.searchParams.set(key, String(value))
       }
     }
     const signal = AbortSignal.timeout(this.options.timeoutMs ?? 5000)
@@ -188,10 +219,9 @@ export class HubClient {
       const { kind, code, message, details } = error.data.error
       return fail(kind, code, message, details)
     }
-    const schema = name === 'tasks-show' ? compatibleTaskShowResponse : endpoint.response
     const parsed = okBody(schema).safeParse(body)
     if (!response.ok || !parsed.success) return invalidResponse()
-    return ok(parsed.data.data as ResponseData<N>)
+    return ok(parsed.data.data as T)
   }
 
   createTask(input: CreateTaskRequest) {
@@ -204,6 +234,37 @@ export class HubClient {
   showTask(id: string, query: ShowTaskQuery): Promise<Result<TaskShowResponse>>
   showTask(id: string, query?: ShowTaskQuery): Promise<Result<TaskShowResponse>> {
     return this.request('tasks-show', query, id)
+  }
+  /** 角色读任务列表（add-role-claims D6、D8）：精简列表项与分页信息。 */
+  listRoleTasks(input: z.input<typeof roleListTasksQuery> = {}): Promise<Result<RoleTaskListData>> {
+    return this.send('tasks-list', input, undefined, roleTaskListData)
+  }
+  /**
+   * 角色读任务详情（D8）：不带 section 是任务说明；`history` 是历史分页（续页把上一页交给
+   * `historyCursorQuery` 得到三个标量）；`contract` 是目标、上下文与约定。按请求的读法选响应模式。
+   */
+  showRoleTask(id: string): Promise<Result<TaskBrief>>
+  showRoleTask(
+    id: string,
+    query: { section: 'history'; until_seq?: number; seq?: number; part?: number },
+  ): Promise<Result<BriefHistoryPage>>
+  showRoleTask(id: string, query: { section: 'contract' }): Promise<Result<RoleTaskContract>>
+  showRoleTask(
+    id: string,
+    query: {
+      section?: 'history' | 'contract'
+      until_seq?: number
+      seq?: number
+      part?: number
+    } = {},
+  ): Promise<Result<RoleTaskShowData>> {
+    const schema =
+      query.section === 'history'
+        ? briefHistoryPageSchema
+        : query.section === 'contract'
+          ? roleTaskContract
+          : taskBriefSchema
+    return this.send('tasks-show', query, id, schema as z.ZodType<RoleTaskShowData>)
   }
   getEvent(seq: number) {
     return this.request('events-get', undefined, String(seq))

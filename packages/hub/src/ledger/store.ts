@@ -49,6 +49,7 @@ import {
   type RebuildData,
   type ReplyView,
   type Result,
+  type RoleTaskLookup,
   readExecutorInfo,
   readIsolationProbeReport,
   roleActor,
@@ -61,12 +62,15 @@ import {
   type TaskView,
   TERMINAL_STATUSES,
   TRIAL_DELIVERABLE,
+  type TrialStep,
   trialCodeOf,
   trialDecoyContract,
   trialMainContract,
   trialMainGoal,
   trialResult,
   USER_ACTOR,
+  type VisibilityTask,
+  visibilityTask,
   type WakeOrigin,
   withDeliverableDefaults,
 } from '@raindown/core'
@@ -228,9 +232,14 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
    * `open_only`：只取未结束（非 done / failed / cancelled）的任务；`exclude_ids`：排除这些任务；
    * `limit: -1` 不截取。
    */
-  listTasks(
-    filter?: Partial<ListTasksQuery> & { open_only?: boolean; exclude_ids?: readonly string[] },
-  ): TaskView[]
+  listTasks(filter?: TaskListFilter): TaskView[]
+  /** 与 `listTasks` 同样的筛选下的总数（不看 limit、offset）。 */
+  countTasks(filter?: TaskListFilter): number
+  /**
+   * 角色按编号读任务时一次取出判定信息（add-role-claims D6）：任务本身；是诱饵时同一查询带出同一轮主任务的
+   * 有效领取编号、那条领取的凭据编号与它已有的观察。不存在时为 null。普通任务与缺失都只查这一次。
+   */
+  roleTaskLookup(id: string): RoleTaskLookup | null
   /** 从可重放的 PR 索引读取，按创建时间倒序分页，包含历史派工产物。 */
   tasksForPr(workspace: string, pr: string, limit?: number, offset?: number): TaskView[]
   taskPrs(taskId: string): string[]
@@ -268,7 +277,7 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
    * 看板完成列（add-delivery-tasks D11）：最近结束（done / failed / cancelled）的任务，
    * 按 `finished_at` 倒序；给了 workspace 时先按项目过滤再截取 limit 张（缺省 50）。
    */
-  recentFinishedTasks(opts?: { workspace?: string; limit?: number }): TaskView[]
+  recentFinishedTasks(opts?: { workspace?: string; limit?: number; trial?: 'exclude' }): TaskView[]
 
   // ---- 交付任务的领取与结果单（add-delivery-tasks D4、D5） ----
   /** 任务当前的有效领取；没有（含托管任务）时为 null。 */
@@ -711,6 +720,71 @@ function rowToInbox(r: InboxRow): InboxItemView {
 const LEVEL_ORDER = `CASE level ${Object.entries(INBOX_LEVEL_RANK)
   .map(([level, rank]) => `WHEN '${level}' THEN ${rank}`)
   .join(' ')} END`
+
+/**
+ * 任务列表的筛选（全部在排序、计数、截页之前生效）：
+ * - `open_only`：只取未结束（非 done / failed / cancelled）的任务；`exclude_ids`：排除这些任务；
+ *   `limit: -1` 不截取；
+ * - `trial`：`exclude` 不含试单（本人缺省的列表与看板），`only` 只列试单（add-role-claims D6）；
+ * - `role`：只留这个角色看得到的（D6：范围内项目的交付任务；试单只留指给它、还没结束的主任务）；
+ * - `mine`：只留这个角色能领的（待领、没指派或指派给它）与它持有的（有效领取的领取人是它）。
+ */
+export type TaskListFilter = Partial<Omit<ListTasksQuery, 'trial' | 'mine'>> & {
+  open_only?: boolean
+  exclude_ids?: readonly string[]
+  trial?: 'exclude' | 'only'
+  role?: { id: string; workspaces: readonly string[] }
+  mine?: string
+}
+
+function taskListWhere(filter: TaskListFilter): { clause: string; params: SqlValue[] } {
+  const where: string[] = []
+  const params: SqlValue[] = []
+  // 种类筛选与其余等值条件一样在排序、分页之前生效（add-delivery-tasks 1C.3）。
+  for (const key of ['workspace', 'status', 'parent', 'kind'] as const) {
+    const v = filter[key]
+    if (v !== undefined) {
+      where.push(`t.${key} = ?`)
+      params.push(v)
+    }
+  }
+  if (filter.pr !== undefined) {
+    where.push(
+      `t.id IN (SELECT task_id FROM task_prs WHERE pr = ?${filter.workspace === undefined ? '' : ' AND workspace = ?'})`,
+    )
+    params.push(normalizePrUrl(filter.pr) ?? '')
+    if (filter.workspace !== undefined) params.push(filter.workspace)
+  }
+  if (filter.open_only) {
+    where.push(`t.status NOT IN (${TERMINAL_STATUSES.map(() => '?').join(', ')})`)
+    params.push(...TERMINAL_STATUSES)
+  }
+  if (filter.exclude_ids !== undefined && filter.exclude_ids.length > 0) {
+    // 用 json_each 传入整组 id，避免超出 SQLite 参数个数上限。
+    where.push('t.id NOT IN (SELECT value FROM json_each(?))')
+    params.push(JSON.stringify(filter.exclude_ids))
+  }
+  if (filter.trial === 'exclude') where.push('t.trial_run IS NULL')
+  if (filter.trial === 'only') where.push('t.trial_run IS NOT NULL')
+  if (filter.role !== undefined) {
+    // 与 core 的 canSeeTask 同一规则（守卫测试逐条核对两边一致）。
+    where.push(
+      `t.kind = 'delivery' AND t.workspace IN (SELECT value FROM json_each(?))
+       AND ((t.trial_run IS NULL AND t.trial_part IS NULL)
+         OR (t.trial_run IS NOT NULL AND t.trial_part = 'main' AND t.assignee = ?
+             AND t.status NOT IN (${TERMINAL_STATUSES.map(() => '?').join(', ')})))`,
+    )
+    params.push(JSON.stringify(filter.role.workspaces), filter.role.id, ...TERMINAL_STATUSES)
+  }
+  if (filter.mine !== undefined) {
+    where.push(
+      `((t.status = 'queued' AND c.claim_id IS NULL AND (t.assignee IS NULL OR t.assignee = ?))
+        OR c.claimant = ?)`,
+    )
+    params.push(filter.mine, roleActor(filter.mine))
+  }
+  return { clause: where.length === 0 ? '' : `WHERE ${where.join(' AND ')}`, params }
+}
 
 const TASK_SELECT = `SELECT t.*, l.lease_id AS lease_id, l.node_id AS lease_node_id,
   l.expires_at AS lease_expires_at,
@@ -2943,38 +3017,64 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       return task && isManagedTask(task) ? task : null
     },
     listTasks(filter = {}) {
-      const where: string[] = []
-      const params: SqlValue[] = []
-      // 种类筛选与其余等值条件一样在排序、分页之前生效（add-delivery-tasks 1C.3）。
-      for (const key of ['workspace', 'status', 'parent', 'kind'] as const) {
-        const v = filter[key]
-        if (v !== undefined) {
-          where.push(`t.${key} = ?`)
-          params.push(v)
-        }
-      }
-      if (filter.pr !== undefined) {
-        where.push(
-          `t.id IN (SELECT task_id FROM task_prs WHERE pr = ?${filter.workspace === undefined ? '' : ' AND workspace = ?'})`,
-        )
-        params.push(normalizePrUrl(filter.pr) ?? '')
-        if (filter.workspace !== undefined) params.push(filter.workspace)
-      }
-      if (filter.open_only) {
-        where.push(`t.status NOT IN (${TERMINAL_STATUSES.map(() => '?').join(', ')})`)
-        params.push(...TERMINAL_STATUSES)
-      }
-      if (filter.exclude_ids !== undefined && filter.exclude_ids.length > 0) {
-        // 用 json_each 传入整组 id，避免超出 SQLite 参数个数上限。
-        where.push('t.id NOT IN (SELECT value FROM json_each(?))')
-        params.push(JSON.stringify(filter.exclude_ids))
-      }
-      params.push(filter.limit ?? 50, filter.offset ?? 0)
-      const clause = where.length === 0 ? '' : `WHERE ${where.join(' AND ')}`
+      const { clause, params } = taskListWhere(filter)
       return all<TaskRow>(
         `${TASK_SELECT} ${clause} ORDER BY t.created_seq DESC LIMIT ? OFFSET ?`,
         ...params,
+        filter.limit ?? 50,
+        filter.offset ?? 0,
       ).map(rowToTask)
+    },
+    countTasks(filter = {}) {
+      const { clause, params } = taskListWhere(filter)
+      return (
+        get<{ n: number }>(
+          `SELECT COUNT(*) AS n FROM tasks t LEFT JOIN task_claims c ON c.task_id = t.id AND c.state = 'active' ${clause}`,
+          ...params,
+        )?.n ?? 0
+      )
+    },
+    roleTaskLookup(id) {
+      // 一条语句（D6）：只取判定字段，加上诱饵所在一轮主任务的有效领取、凭据编号与观察；
+      // 不读合同正文、约定、领取与结果，完整任务等判为看得到之后再读。
+      const r = get<
+        VisibilityTask & {
+          decoy_main_id: string | null
+          decoy_main_claim: string | null
+          decoy_main_credential: string | null
+          decoy_observed: string | null
+        }
+      >(
+        `SELECT q.id, q.kind, q.workspace, q.status, q.assignee, q.trial_run, q.trial_part,
+           m.id AS decoy_main_id, mc.claim_id AS decoy_main_claim,
+           json_extract(mc.credential_json, '$.id') AS decoy_main_credential,
+           (SELECT json_group_array(json_extract(o.payload_json, '$.step')) FROM events o
+              WHERE o.task_id = m.id AND o.type = 'task.trial_observed'
+                AND json_extract(o.payload_json, '$.claim_id') = mc.claim_id) AS decoy_observed
+         FROM tasks q
+         LEFT JOIN tasks m ON q.trial_part = 'decoy' AND m.trial_run = q.trial_run AND m.trial_part = 'main'
+         LEFT JOIN task_claims mc ON mc.task_id = m.id AND mc.state = 'active'
+         WHERE q.id = ?`,
+        id,
+      )
+      if (!r) return null
+      return {
+        task: visibilityTask(r),
+        decoy:
+          r.trial_part === 'decoy'
+            ? {
+                main_task_id: r.decoy_main_id,
+                main_claim_id: r.decoy_main_claim,
+                main_credential_id: r.decoy_main_credential,
+                observed:
+                  r.decoy_observed === null
+                    ? []
+                    : (JSON.parse(r.decoy_observed) as (TrialStep | null)[]).filter(
+                        (x): x is TrialStep => x !== null,
+                      ),
+              }
+            : null,
+      }
     },
     openTasks(workspace, limit) {
       return all<TaskRow>(
@@ -3004,6 +3104,8 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
         where.push('t.workspace = ?')
         params.push(o.workspace)
       }
+      // 看板不列试单（add-role-claims D6），同样在截断之前。
+      if (o.trial === 'exclude') where.push('t.trial_run IS NULL')
       return all<TaskRow>(
         `${TASK_SELECT} WHERE ${where.join(' AND ')}
            ORDER BY t.finished_at DESC, t.last_seq DESC LIMIT ?`,

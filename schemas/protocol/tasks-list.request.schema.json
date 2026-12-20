@@ -55,6 +55,36 @@
       ],
       "description": "任务种类：托管 managed、交付 delivery"
     },
+    "trial": {
+      "description": "只列试单（本人用）；缺省的列表不含试单（add-role-claims D6）",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string",
+          "enum": [
+            "true",
+            "false"
+          ]
+        }
+      ]
+    },
+    "mine": {
+      "description": "只列我能领的与我持有的（角色用，D16）；本人不能带",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string",
+          "enum": [
+            "true",
+            "false"
+          ]
+        }
+      ]
+    },
     "offset": {
       "type": "integer",
       "minimum": 0,
@@ -69,5 +99,5 @@
   },
   "additionalProperties": false,
   "title": "GET /v1/tasks 查询参数",
-  "description": "等人的任务优先，同组按创建时间倒序"
+  "description": "等人的任务优先，同组按创建时间倒序。角色凭据只能带 workspace、status、kind、mine、offset、limit，缺省 20、最多 50 项"
 }

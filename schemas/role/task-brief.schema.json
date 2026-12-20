@@ -1,0 +1,499 @@
+{
+  "$id": "https://raindown.local/schemas/role/task-brief.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+      "description": "任务 id，由中枢在创建时分配"
+    },
+    "workspace": {
+      "type": "string",
+      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+      "description": "workspace 标识，形如 ws/<id>"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "queued",
+        "running",
+        "verifying",
+        "done",
+        "failed",
+        "blocked",
+        "cancelled"
+      ],
+      "description": "任务状态"
+    },
+    "stage": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "waiting-human-reassign",
+            "waiting-human-approval",
+            "waiting-human-answer",
+            "waiting-supervisor",
+            "waiting-human-review",
+            "stalled",
+            "unclaimed",
+            "queued",
+            "idle",
+            "working"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "claim": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "claim_id": {
+              "type": "string",
+              "pattern": "^c-[0-9a-f]{16}$",
+              "description": "领取编号，由中枢在领取时生成"
+            },
+            "claimant": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+              "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+            },
+            "mine": {
+              "type": "boolean",
+              "description": "是不是你这个角色的领取"
+            },
+            "due_at": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                  "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "claim_id",
+            "claimant",
+            "mine",
+            "due_at"
+          ],
+          "additionalProperties": false,
+          "description": "当前的有效领取"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "record": {
+      "type": "object",
+      "properties": {
+        "handled_by": {
+          "type": "string",
+          "description": "谁处理"
+        },
+        "submitted_by": {
+          "type": "string",
+          "description": "谁交的（最近一份没作废的结果单）"
+        },
+        "signed_by": {
+          "type": "string",
+          "description": "谁签收"
+        }
+      },
+      "required": [
+        "handled_by",
+        "submitted_by",
+        "signed_by"
+      ],
+      "additionalProperties": false,
+      "description": "谁处理、谁交的、谁签收三行（D12），固定保留"
+    },
+    "pinned": {
+      "type": "object",
+      "properties": {
+        "open_question": {
+          "description": "最近一个还没获得回答的问题",
+          "type": "object",
+          "properties": {
+            "seq": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+            },
+            "by": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+              "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+            },
+            "text": {
+              "type": "string"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "seq",
+            "at",
+            "by",
+            "text",
+            "truncated"
+          ],
+          "additionalProperties": false
+        },
+        "last_answer": {
+          "description": "最近的回答",
+          "type": "object",
+          "properties": {
+            "seq": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+            },
+            "by": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+              "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+            },
+            "text": {
+              "type": "string"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "seq",
+            "at",
+            "by",
+            "text",
+            "truncated"
+          ],
+          "additionalProperties": false
+        },
+        "last_handoff_note": {
+          "description": "最近的换手留言",
+          "type": "object",
+          "properties": {
+            "seq": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+            },
+            "by": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+              "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+            },
+            "text": {
+              "type": "string"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "seq",
+            "at",
+            "by",
+            "text",
+            "truncated"
+          ],
+          "additionalProperties": false
+        },
+        "last_return_reason": {
+          "description": "最近的退回原因",
+          "type": "object",
+          "properties": {
+            "seq": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+            },
+            "by": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+              "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+            },
+            "text": {
+              "type": "string"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "seq",
+            "at",
+            "by",
+            "text",
+            "truncated"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "description": "置顶区"
+    },
+    "more": {
+      "type": "string",
+      "description": "怎么读全文和更早的记录"
+    },
+    "goal": {
+      "type": "string"
+    },
+    "goal_truncated": {
+      "type": "boolean"
+    },
+    "context": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "text",
+          "truncated"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "context_omitted": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "deliverable": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "human_check": {
+              "description": "人工确认的提示；不需要人工确认时为空",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "text",
+                      "choice",
+                      "number",
+                      "evidence"
+                    ]
+                  },
+                  "required": {
+                    "type": "boolean"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "help": {
+                    "type": "string"
+                  },
+                  "help_truncated": {
+                    "type": "boolean"
+                  },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "max_length": {
+                    "type": "number"
+                  },
+                  "min": {
+                    "type": "number"
+                  },
+                  "max": {
+                    "type": "number"
+                  },
+                  "integer": {
+                    "type": "boolean"
+                  },
+                  "max_items": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "name",
+                  "type",
+                  "required"
+                ],
+                "additionalProperties": false,
+                "description": "结果单字段；约定被精简时只有 name、type、required"
+              }
+            },
+            "fields_reduced": {
+              "type": "boolean",
+              "description": "字段只留了名字、类型和是否必填"
+            }
+          },
+          "required": [
+            "name",
+            "version",
+            "title",
+            "human_check",
+            "fields",
+            "fields_reduced"
+          ],
+          "additionalProperties": false,
+          "description": "交付约定（可能精简）"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "deliverable_omitted": {
+      "type": "boolean"
+    },
+    "history": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+            "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "task.created",
+              "task.claimed",
+              "task.submitted",
+              "task.checked",
+              "task.accepted",
+              "task.returned",
+              "task.blocked",
+              "task.replied",
+              "task.unblocked",
+              "task.failed",
+              "task.cancelled",
+              "task.requeued",
+              "task.handed_off",
+              "task.claim_expired"
+            ]
+          },
+          "by": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+            "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          },
+          "text": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "seq",
+          "at",
+          "kind",
+          "by",
+          "text",
+          "truncated"
+        ],
+        "additionalProperties": false,
+        "description": "一条记录的摘要；原文用 section=history 读"
+      },
+      "description": "新的在前"
+    },
+    "history_omitted": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "id",
+    "workspace",
+    "status",
+    "stage",
+    "claim",
+    "record",
+    "pinned",
+    "more",
+    "goal",
+    "goal_truncated",
+    "context",
+    "context_omitted",
+    "deliverable",
+    "deliverable_omitted",
+    "history",
+    "history_omitted"
+  ],
+  "additionalProperties": false,
+  "title": "Role task brief",
+  "description": "角色领到的任务说明，按最终紧凑 JSON 不超过 8192 字节"
+}

@@ -1,0 +1,186 @@
+import { z } from 'zod'
+import { pinnedDeliverable } from '../deliverables/schema.ts'
+import { taskId } from '../ledger/common.ts'
+import type { ClaimView, TrialStep } from '../ledger/delivery.ts'
+import { ROLE_LIST_LIMIT_MAX } from '../ledger/protocol.ts'
+import { isTerminalStatus, type TaskStatus, type TaskView } from '../ledger/task.ts'
+import { fail, type Result } from '../result.ts'
+import { workspaceRef } from '../schema/common.ts'
+import { briefHistoryPageSchema, briefListItemSchema, taskBriefSchema } from './brief.ts'
+import { type Principal, roleActor } from './types.ts'
+
+/**
+ * 角色的可见范围（add-role-claims D6、D9）：纯函数，中枢的读接口、领取、上报和建任务共用。
+ *
+ * 看得到 = 交付任务，项目在角色范围内，且不是试单；或者是指给这个角色、还没结束的试单主任务。
+ * 诱饵对任何角色都不可见，托管任务对角色一律不可见。看不到的与不存在的走同一个出口
+ * （`not_found`、HTTP 404、同一句"没有任务 <编号>"、没有附加详情）。
+ */
+
+/**
+ * 判定要用到的任务字段（D6）：只有编号、种类、项目、状态、指派与试单标记，不含合同正文、约定、领取与结果。
+ * 中枢按编号读判定信息时只取这几列（`roleTaskLookup`），完整任务等判为看得到之后再读。
+ */
+export interface VisibilityTask {
+  id: string
+  kind: string
+  workspace: string
+  status: TaskStatus
+  assignee: string | null
+  trial_run: string | null
+  trial_part: string | null
+}
+
+/** 同一个投影：账本行（列）与完整任务视图都经这里得到判定字段。 */
+export function visibilityTask(src: VisibilityTask): VisibilityTask {
+  return {
+    id: src.id,
+    kind: src.kind,
+    workspace: src.workspace,
+    status: src.status,
+    assignee: src.assignee,
+    trial_run: src.trial_run,
+    trial_part: src.trial_part,
+  }
+}
+
+/** 完整任务视图 → 判定字段（与账本行的列含义相同：指派与试单标记取自交付合同）。 */
+export function visibilityOfTask(task: TaskView): VisibilityTask {
+  const c = task.contract
+  return visibilityTask({
+    id: task.id,
+    kind: c.kind,
+    workspace: task.workspace,
+    status: task.status,
+    assignee: c.kind === 'delivery' ? (c.assignee ?? null) : null,
+    trial_run: c.kind === 'delivery' ? (c.trial?.run_id ?? null) : null,
+    trial_part: c.kind === 'delivery' ? (c.trial?.part ?? null) : null,
+  })
+}
+
+export function canSeeTask(p: Pick<Principal, 'id' | 'workspaces'>, task: VisibilityTask): boolean {
+  if (task.kind !== 'delivery') return false
+  if (!p.workspaces.includes(task.workspace)) return false
+  if (task.trial_run === null && task.trial_part === null) return true
+  // 试单标记不齐（只有编号或只有部位）不当普通任务：一律看不到。
+  if (task.trial_run === null || task.trial_part === null) return false
+  return task.trial_part === 'main' && task.assignee === p.id && !isTerminalStatus(task.status)
+}
+
+/**
+ * 看不到与不存在共用的出口（D6）：`not_found`、HTTP 404、同一句"没有任务 <编号>"（编号取自请求）、没有附加详情。
+ * 详情、领取、上报都用它，保证两条路径逐字节相同。
+ */
+export const taskNotFound = (id: string): Result<never> =>
+  fail('failure', 'not_found', `没有任务 ${id}`)
+
+/**
+ * 中枢按编号一次取出的判定信息（D6）：任务的判定字段（不含合同、约定、领取），加上诱饵所在一轮主任务的有效领取、那条领取的凭据编号
+ * 与已有的观察。只在第 6 节判断"被拒一条看不到的"时用；普通隐藏对象不多查一次。
+ */
+export interface RoleTaskLookup {
+  task: VisibilityTask
+  decoy: {
+    main_task_id: string | null
+    main_claim_id: string | null
+    main_credential_id: string | null
+    observed: TrialStep[]
+  } | null
+}
+
+/** 能不能领的判定结果（D9）。`expire` 为真时调用方先写到期，再返回 `claim_inactive`。 */
+export type ClaimDecision =
+  | { ok: true; existing: ClaimView | null }
+  | {
+      ok: false
+      code:
+        | 'not_found'
+        | 'assigned_elsewhere'
+        | 'not_claimable'
+        | 'already_claimed'
+        | 'claim_inactive'
+      expire?: true
+    }
+
+/**
+ * 角色能不能领（D9）。顺序：看不到 = 不存在 → 同一持有人重复领取（已到期先判到期）→ 到期卡住未换手
+ * （最近持有人 `claim_inactive`，其他人 `not_claimable`）→ 别人持有 → 状态 → 指派。
+ * `latest` 是这张任务最近一次领取（含已结束的），`now` 是这次裁决的时间。
+ */
+export function canClaimTask(
+  p: Principal,
+  task: VisibilityTask,
+  claims: { active: ClaimView | null; latest: ClaimView | null },
+  now: string,
+): ClaimDecision {
+  if (!canSeeTask(p, task)) return { ok: false, code: 'not_found' }
+  const me = roleActor(p.id)
+  const { active, latest } = claims
+  if (active && active.claimant === me) {
+    const due = active.due_at
+    // 按时间点比较：同一时刻的不同写法（Z、.000Z、+08:00）结论相同。
+    if (due !== null && active.paused_at === null && Date.parse(due) <= Date.parse(now)) {
+      return { ok: false, code: 'claim_inactive', expire: true }
+    }
+    return { ok: true, existing: active }
+  }
+  if (task.status === 'blocked' && active === null && latest?.end_reason === 'expired') {
+    return { ok: false, code: latest.claimant === me ? 'claim_inactive' : 'not_claimable' }
+  }
+  if (active) return { ok: false, code: 'already_claimed' }
+  if (task.status !== 'queued') return { ok: false, code: 'not_claimable' }
+  if (task.assignee !== null && task.assignee !== p.id) {
+    return { ok: false, code: 'assigned_elsewhere' }
+  }
+  return { ok: true, existing: null }
+}
+
+// ---------- 角色读到的响应（D6、D8） ----------
+
+/** 角色的任务列表（`GET /v1/tasks`）：精简列表项，缺省 20、最多 50 项；总数只数角色看得到的。 */
+export const roleTaskListData = z
+  .strictObject({
+    tasks: z.array(briefListItemSchema),
+    total: z.number().int().min(0).meta({ description: '符合条件、你看得到的任务总数' }),
+    offset: z.number().int().min(0),
+    limit: z.number().int().min(1).max(ROLE_LIST_LIMIT_MAX),
+    has_more: z.boolean(),
+    next_offset: z.number().int().min(0).optional().meta({ description: '下一页的 offset' }),
+  })
+  .meta({ title: 'GET /v1/tasks（角色）', description: '角色看到的任务列表' })
+export type RoleTaskListData = z.infer<typeof roleTaskListData>
+
+/**
+ * 角色读合同（`section=contract`）：目标、上下文和交付约定副本，不受 8 KB 限制。
+ * 不含父任务编号、建任务的幂等键和授权依据（D6）。
+ */
+export const roleTaskContract = z
+  .strictObject({
+    id: taskId,
+    workspace: workspaceRef,
+    section: z.literal('contract'),
+    goal: z.string(),
+    context: z.array(z.string()),
+    deliverable: pinnedDeliverable.nullable().meta({ description: '交付约定副本' }),
+  })
+  .meta({
+    title: 'GET /v1/tasks/:id?section=contract（角色）',
+    description: '完整的目标、上下文和约定',
+  })
+export type RoleTaskContract = z.infer<typeof roleTaskContract>
+
+export function roleContractOf(task: TaskView): RoleTaskContract {
+  const c = task.contract
+  return {
+    id: task.id,
+    workspace: task.workspace,
+    section: 'contract',
+    goal: c.goal,
+    context: c.kind === 'delivery' ? [...(c.context ?? [])] : [],
+    deliverable: task.deliverable,
+  }
+}
+
+/** 角色读任务详情的三种响应：任务说明、历史分页、合同（D8）。 */
+export const roleTaskShowData = z.union([taskBriefSchema, briefHistoryPageSchema, roleTaskContract])
+export type RoleTaskShowData = z.infer<typeof roleTaskShowData>

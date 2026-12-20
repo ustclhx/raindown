@@ -12,6 +12,7 @@ import {
   queryIndex,
   type Result,
   searchIndex,
+  taskKbVisibility,
 } from '@raindown/core'
 import { type Context, Hono } from 'hono'
 import type { z } from 'zod'
@@ -25,7 +26,8 @@ import { readLimitedJson } from '../server/body.ts'
  *
  * - `POST /v1/kb/search`、`/v1/kb/get`、`/v1/kb/query` 与 CLI 的 `raindown kb search|get|query`
  *   使用同一个 core 实现，输出结构相同；
- * - 只接受任务绑定令牌（`fls_`）。user 令牌、绑定令牌（含 `node:*`）、唤醒令牌一律 403 `scope_denied`：
+ * - 接受任务绑定令牌（`fls_`）与角色凭据（检索、读取；add-role-claims D6）。user 令牌、绑定令牌（含 `node:*`）、
+ *   唤醒令牌一律 403 `scope_denied`：
  *   它们的会话在本地读取，不需要这个路由；
  * - 可见范围按令牌绑定的任务所属 workspace 计算（本 workspace 加 global），请求中不能声明 workspace；
  *   别的 workspace 的条目不返回，`kb/get` 对它返回与不存在相同的 not_found；
@@ -40,9 +42,15 @@ export interface KbRoutesDeps {
 /** 请求体字节上限（先看 Content-Length，再边读边计数）：最长的合法请求也远小于它。 */
 const BODY_MAX = 32 * 1024
 
+/**
+ * 可见范围由中枢按认证结果生成（add-role-claims D6），请求里不能传：派工令牌是任务项目加 global、
+ * 能按段读日志；角色凭据是角色文件里现在的项目、读不到日志。其余身份没有范围（403 `scope_denied`）。
+ */
 function visibilityOf(c: Context): KbVisibility | null {
   const auth = c.get('auth')
-  return auth?.kind === 'task' ? { workspace: auth.task.workspace } : null
+  if (auth?.kind === 'task') return taskKbVisibility(auth.task.workspace)
+  if (auth?.kind === 'role') return { source: 'role', workspaces: [...auth.principal.workspaces] }
+  return null
 }
 
 async function parseBody<S extends z.ZodType>(c: Context, schema: S): Promise<Result<z.infer<S>>> {
@@ -70,8 +78,10 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
     run: (input: z.infer<S>, visibility: KbVisibility) => Promise<Result<O>>,
   ) => {
     return async (c: Context) => {
+      // 先认身份、定范围，再读请求体。
       const visibility = visibilityOf(c)
-      if (!visibility) return errorResponse(c, 'scope_denied', 'kb 读取路由只接受任务绑定令牌')
+      if (!visibility)
+        return errorResponse(c, 'scope_denied', 'kb 读取路由只接受任务绑定令牌和角色凭据')
       const input = await parseBody(c, schema)
       if (!input.ok) return respond(c, input, output)
       return respond(c, await run(input.data, visibility), output)

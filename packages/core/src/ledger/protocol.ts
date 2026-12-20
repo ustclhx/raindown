@@ -12,6 +12,7 @@ import {
 import { policyDecisionSchema } from '../policy/decide.ts'
 import { policyVersionSchema } from '../policy/version.ts'
 import { PRINCIPAL_CAPABILITIES, PRINCIPAL_KINDS, principalId } from '../principals/types.ts'
+import { fail, ok, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
 import {
   kbGetOutput,
@@ -744,91 +745,6 @@ export const policyCheckData = z
   .meta({ title: 'POST /v1/policy/check 响应' })
 export type PolicyCheckData = z.infer<typeof policyCheckData>
 
-export const listTasksQuery = z
-  .strictObject({
-    workspace: workspaceRef.optional(),
-    status: taskStatus.optional(),
-    stage: taskStageFilter.optional(),
-    parent: taskId.optional(),
-    pr: prUrl.optional(),
-    kind: taskKindSchema.optional(),
-    offset: z.coerce.number().int().nonnegative().optional(),
-    limit: limit.default(50),
-  })
-  .meta({
-    title: 'GET /v1/tasks 查询参数',
-    description: '等人的任务优先，同组按创建时间倒序',
-  })
-export type ListTasksQuery = z.infer<typeof listTasksQuery>
-
-/** 阶段只在读取时附加；可缺省以兼容旧中枢，不进入任务投影。 */
-const stagedTaskView = taskView.extend({ stage: taskStageSchema.nullable().optional() })
-export const listTasksData = z
-  .object({ tasks: z.array(stagedTaskView) })
-  .meta({ title: 'GET /v1/tasks' })
-export type ListTasksData = z.infer<typeof listTasksData>
-
-export const showTaskData = z
-  .object({
-    task: stagedTaskView,
-    events: z.array(ledgerEvent).meta({ description: '该任务的全部事件' }),
-    replies: z.array(replyView).default([]).meta({ description: '该任务收到的全部回复' }),
-    attempts: z.array(taskAttempt).default([]).meta({ description: '按开始时间排列的派工列表' }),
-    subscriptions: z
-      .array(prSubscriptionView)
-      .default([])
-      .meta({ description: '任务的 PR 订阅（含已结束的）；旧版中枢的响应没有该字段' }),
-    delivery: taskDeliveryDetail
-      .nullable()
-      .meta({ description: '交付任务的交付段；托管任务为 null' }),
-  })
-  .meta({ title: 'GET /v1/tasks/:id' })
-export type ShowTaskData = z.infer<typeof showTaskData>
-
-/** CLI 与节点共用的任务详情读侧兼容规则，不放宽已知事件的载荷校验。 */
-export const compatibleShowTaskData = showTaskData.extend({
-  events: z.preprocess(filterUnknownEventTypes, showTaskData.shape.events),
-})
-
-export const showTaskQuery = z.strictObject({
-  section: z.enum(['summary', 'events', 'tail', 'attempts', 'replies', 'instruction']).optional(),
-  offset: z.coerce.number().int().nonnegative().default(0),
-  limit: z.coerce.number().int().min(1).max(1000).default(100),
-})
-export type ShowTaskQuery = z.input<typeof showTaskQuery>
-
-const taskPage = {
-  offset: z.number().int().nonnegative(),
-  limit: z.number().int().min(1).max(1000),
-  total: z.number().int().nonnegative(),
-  has_more: z.boolean(),
-  next_offset: z.number().int().nonnegative().optional(),
-}
-export const taskSectionData = z.object({ task: taskView }).and(
-  z.discriminatedUnion('section', [
-    z.object({ section: z.literal('summary') }),
-    z.object({ ...taskPage, section: z.literal('events'), events: z.array(ledgerEvent) }),
-    z.object({ ...taskPage, section: z.literal('tail'), tail: z.string() }),
-    z.object({
-      ...taskPage,
-      section: z.literal('instruction'),
-      text: z.string(),
-      instruction_seq: z.number().int().positive().optional(),
-    }),
-    z.object({ ...taskPage, section: z.literal('attempts'), attempts: z.array(taskAttempt) }),
-    z.object({ ...taskPage, section: z.literal('replies'), replies: z.array(replyView) }),
-  ]),
-)
-export type TaskSectionData = z.infer<typeof taskSectionData>
-export const taskShowResponse = z.union([taskSectionData, showTaskData])
-export type TaskShowResponse = z.infer<typeof taskShowResponse>
-
-/** 分页事件沿用完整详情的读侧兼容规则。 */
-export const compatibleTaskShowResponse = z.preprocess((value) => {
-  if (typeof value !== 'object' || value === null || !('events' in value)) return value
-  return { ...value, events: filterUnknownEventTypes(value.events) }
-}, taskShowResponse)
-
 /**
  * 事件的读出形态（add-role-claims D6）：与落账模式 `ledgerEvent` 分开，`task.submitted` 的
  * 提交键 `submit_key` 与摘要 `digest` 可以缺省（只有本人读到这两项），其余事件与落账模式相同。
@@ -860,10 +776,210 @@ const readEventUnion = z
   .meta({ title: 'Raindown ledger event (read)', description: '读出的账本事件；按 type 区分载荷' })
 export const taskEventOut = readEventUnion as unknown as z.ZodType<TaskEventOut, TaskEventOut>
 
+/**
+ * 事件 → 读出形态（D6）：只有使用者本人（`withSubmitKeys`）读到结果单的提交键与摘要，其余身份去掉这两项。
+ * 详情、分页、单条事件与事件流共用。
+ */
+export function toEventOut<E extends LedgerEvent | TaskEventOut>(
+  event: E,
+  withSubmitKeys: boolean,
+): TaskEventOut {
+  if (withSubmitKeys || event.type !== 'task.submitted') return event as TaskEventOut
+  const { submit_key: _key, digest: _digest, ...payload } = event.payload
+  return { ...event, payload } as TaskEventOut
+}
+
+/** 查询串里的开关：`true` / `false`（也接受布尔值）。 */
+const queryFlag = z
+  .union([z.boolean(), z.enum(['true', 'false'])])
+  .transform((v) => v === true || v === 'true')
+
+export const listTasksQuery = z
+  .strictObject({
+    workspace: workspaceRef.optional(),
+    status: taskStatus.optional(),
+    stage: taskStageFilter.optional(),
+    parent: taskId.optional(),
+    pr: prUrl.optional(),
+    kind: taskKindSchema.optional(),
+    trial: queryFlag.optional().meta({
+      description: '只列试单（本人用）；缺省的列表不含试单（add-role-claims D6）',
+    }),
+    mine: queryFlag.optional().meta({
+      description: '只列我能领的与我持有的（角色用，D16）；本人不能带',
+    }),
+    offset: z.coerce.number().int().nonnegative().optional(),
+    limit: limit.default(50),
+  })
+  .meta({
+    title: 'GET /v1/tasks 查询参数',
+    description:
+      '等人的任务优先，同组按创建时间倒序。角色凭据只能带 workspace、status、kind、mine、offset、limit，缺省 20、最多 50 项',
+  })
+export type ListTasksQuery = z.infer<typeof listTasksQuery>
+
+/** 角色读任务列表的缺省与最多项数（D8）。 */
+export const ROLE_LIST_LIMIT_DEFAULT = 20
+export const ROLE_LIST_LIMIT_MAX = 50
+
+/**
+ * 角色读任务列表的查询参数（D6、D8）：只认项目、状态、种类、`mine` 与分页；筛选全在排序、计数、截页之前。
+ * 托管、试单和看不到的项目由中枢按角色范围排除，请求里写了也只会得到空结果。
+ */
+export const roleListTasksQuery = z.strictObject({
+  workspace: workspaceRef.optional(),
+  status: taskStatus.optional(),
+  kind: taskKindSchema.optional(),
+  mine: queryFlag.optional(),
+  offset: z.coerce.number().int().nonnegative().default(0),
+  limit: z.coerce.number().int().min(1).max(ROLE_LIST_LIMIT_MAX).default(ROLE_LIST_LIMIT_DEFAULT),
+})
+export type RoleListTasksQuery = z.infer<typeof roleListTasksQuery>
+
+/** 阶段只在读取时附加；可缺省以兼容旧中枢，不进入任务投影。 */
+const stagedTaskView = taskView.extend({ stage: taskStageSchema.nullable().optional() })
+export const listTasksData = z
+  .object({ tasks: z.array(stagedTaskView) })
+  .meta({ title: 'GET /v1/tasks' })
+export type ListTasksData = z.infer<typeof listTasksData>
+
+export const showTaskData = z
+  .object({
+    task: stagedTaskView,
+    events: z
+      .array(taskEventOut)
+      .meta({ description: '该任务的全部事件；只有使用者本人读到结果单的提交键与摘要' }),
+    replies: z.array(replyView).default([]).meta({ description: '该任务收到的全部回复' }),
+    attempts: z.array(taskAttempt).default([]).meta({ description: '按开始时间排列的派工列表' }),
+    subscriptions: z
+      .array(prSubscriptionView)
+      .default([])
+      .meta({ description: '任务的 PR 订阅（含已结束的）；旧版中枢的响应没有该字段' }),
+    delivery: taskDeliveryDetail
+      .nullable()
+      .meta({ description: '交付任务的交付段；托管任务为 null' }),
+  })
+  .meta({ title: 'GET /v1/tasks/:id' })
+export type ShowTaskData = z.infer<typeof showTaskData>
+
+/** CLI 与节点共用的任务详情读侧兼容规则，不放宽已知事件的载荷校验。 */
+export const compatibleShowTaskData = showTaskData.extend({
+  events: z.preprocess(filterUnknownEventTypes, showTaskData.shape.events),
+})
+
+/**
+ * 任务详情的查询参数。`history`、`contract` 两段只给角色（D8）；本人和其他身份带它们返回 `invalid_arguments`，
+ * 角色只能带这两段，其余返回 `invalid_arguments`。
+ * 历史翻页的游标在线上是三个标量（`until_seq`、`seq`、`part`）：首读三个都不带，续页三个都带齐。
+ */
+export const showTaskQuery = z.strictObject({
+  section: z
+    .enum([
+      'summary',
+      'events',
+      'tail',
+      'attempts',
+      'replies',
+      'instruction',
+      'history',
+      'contract',
+    ])
+    .optional(),
+  offset: z.coerce.number().int().nonnegative().default(0),
+  limit: z.coerce.number().int().min(1).max(1000).default(100),
+  until_seq: z.coerce.number().int().min(0).optional().meta({
+    description: '历史翻页的上界：原样带回上一页的 until_seq（只用于 section=history）',
+  }),
+  seq: z.coerce.number().int().min(1).optional().meta({
+    description: '历史翻页的位置：上一页 next.seq（只用于 section=history）',
+  }),
+  part: z.coerce.number().int().min(0).optional().meta({
+    description: '历史翻页的位置：上一页 next.part（只用于 section=history）',
+  }),
+})
+export type ShowTaskQuery = z.input<typeof showTaskQuery>
+
+/** 只给角色的两段（D8）。 */
+export const ROLE_TASK_SECTIONS = ['history', 'contract'] as const
+
+/** 历史翻页的游标：第一次读不带；之后把上一页的 `until_seq` 与 `next` 原样带回。 */
+export interface HistoryCursorInput {
+  until_seq: number
+  next: { seq: number; part: number }
+}
+
+/**
+ * 游标 → GET 查询参数（D8）：线上是三个标量。上一页 `next` 为空表示没有下一页，返回 null，不要再请求。
+ * 不传游标（首读）返回空对象。
+ */
+export function historyCursorQuery(
+  page?: { until_seq: number; next: { seq: number; part: number } | null } | null,
+): { until_seq?: number; seq?: number; part?: number } | null {
+  if (page === undefined || page === null) return {}
+  if (page.next === null) return null
+  return { until_seq: page.until_seq, seq: page.next.seq, part: page.next.part }
+}
+
+/**
+ * GET 查询参数 → 游标（D8）：三个都不带是首读（返回 undefined），三个都带齐是续页；只带一部分返回
+ * `invalid_arguments`，不猜。
+ */
+export function historyCursorFromQuery(q: {
+  until_seq?: number | undefined
+  seq?: number | undefined
+  part?: number | undefined
+}): Result<HistoryCursorInput | undefined> {
+  const given = [q.until_seq, q.seq, q.part].filter((v) => v !== undefined).length
+  if (given === 0) return ok(undefined)
+  if (given !== 3) {
+    return fail(
+      'usage',
+      'invalid_arguments',
+      '历史翻页要同时带 until_seq、seq、part 三项（原样带回上一页的 until_seq 和 next）；读第一页时三项都不带',
+    )
+  }
+  return ok({
+    until_seq: q.until_seq as number,
+    next: { seq: q.seq as number, part: q.part as number },
+  })
+}
+
+const taskPage = {
+  offset: z.number().int().nonnegative(),
+  limit: z.number().int().min(1).max(1000),
+  total: z.number().int().nonnegative(),
+  has_more: z.boolean(),
+  next_offset: z.number().int().nonnegative().optional(),
+}
+export const taskSectionData = z.object({ task: taskView }).and(
+  z.discriminatedUnion('section', [
+    z.object({ section: z.literal('summary') }),
+    z.object({ ...taskPage, section: z.literal('events'), events: z.array(taskEventOut) }),
+    z.object({ ...taskPage, section: z.literal('tail'), tail: z.string() }),
+    z.object({
+      ...taskPage,
+      section: z.literal('instruction'),
+      text: z.string(),
+      instruction_seq: z.number().int().positive().optional(),
+    }),
+    z.object({ ...taskPage, section: z.literal('attempts'), attempts: z.array(taskAttempt) }),
+    z.object({ ...taskPage, section: z.literal('replies'), replies: z.array(replyView) }),
+  ]),
+)
+export type TaskSectionData = z.infer<typeof taskSectionData>
+export const taskShowResponse = z.union([taskSectionData, showTaskData])
+export type TaskShowResponse = z.infer<typeof taskShowResponse>
+
+/** 分页事件沿用完整详情的读侧兼容规则。 */
+export const compatibleTaskShowResponse = z.preprocess((value) => {
+  if (typeof value !== 'object' || value === null || !('events' in value)) return value
+  return { ...value, events: filterUnknownEventTypes(value.events) }
+}, taskShowResponse)
+
 export const eventGetQuery = z.strictObject({ seq: z.coerce.number().int().positive() })
 /** 未知类型保留原始 JSON；已知类型仍执行对应事件的严格校验。 */
 export const readableLedgerEvent = z.union([
-  ledgerEvent,
+  taskEventOut,
   z.strictObject({
     seq: z.number().int().positive(),
     ts: timestamp,
@@ -2110,7 +2226,7 @@ export const ENDPOINTS = {
     auth: true,
     role: 'deny',
     request: eventsQuery,
-    response: ledgerEvent,
+    response: taskEventOut,
     stream: 'sse',
   },
   'nodes-register': {

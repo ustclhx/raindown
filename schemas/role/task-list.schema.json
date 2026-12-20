@@ -1,0 +1,162 @@
+{
+  "$id": "https://raindown.local/schemas/role/task-list.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "tasks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "description": "任务 id，由中枢在创建时分配"
+          },
+          "workspace": {
+            "type": "string",
+            "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+            "description": "workspace 标识，形如 ws/<id>"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "verifying",
+              "done",
+              "failed",
+              "blocked",
+              "cancelled"
+            ],
+            "description": "任务状态"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "waiting-human-reassign",
+                  "waiting-human-approval",
+                  "waiting-human-answer",
+                  "waiting-supervisor",
+                  "waiting-human-review",
+                  "stalled",
+                  "unclaimed",
+                  "queued",
+                  "idle",
+                  "working"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "type": "string"
+          },
+          "goal_truncated": {
+            "type": "boolean"
+          },
+          "assignee": {
+            "description": "指给的角色标识；没指定时为空",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "claimant": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前有效领取的领取人；没人领时为空"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+            "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+            "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+          }
+        },
+        "required": [
+          "id",
+          "workspace",
+          "status",
+          "stage",
+          "goal",
+          "goal_truncated",
+          "assignee",
+          "claimant",
+          "due_at",
+          "created_at",
+          "updated_at"
+        ],
+        "additionalProperties": false,
+        "title": "Role task list item",
+        "description": "角色看到的任务列表项，目标截到 200 字，整项不超过 1024 字节"
+      }
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991,
+      "description": "符合条件、你看得到的任务总数"
+    },
+    "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50
+    },
+    "has_more": {
+      "type": "boolean"
+    },
+    "next_offset": {
+      "description": "下一页的 offset",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "tasks",
+    "total",
+    "offset",
+    "limit",
+    "has_more"
+  ],
+  "additionalProperties": false,
+  "title": "GET /v1/tasks（角色）",
+  "description": "角色看到的任务列表"
+}

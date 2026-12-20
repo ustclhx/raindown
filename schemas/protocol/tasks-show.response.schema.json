@@ -8408,10 +8408,8 @@
                             "required": [
                               "submission_id",
                               "claim_id",
-                              "submit_key",
                               "credential",
                               "on_behalf_of",
-                              "digest",
                               "summary",
                               "fields",
                               "deliverable_version"
@@ -8428,8 +8426,7 @@
                           "actor",
                           "payload"
                         ],
-                        "additionalProperties": false,
-                        "title": "task.submitted"
+                        "additionalProperties": false
                       },
                       {
                         "type": "object",
@@ -16717,8 +16714,8 @@
                         "title": "pr.event"
                       }
                     ],
-                    "title": "Raindown ledger event",
-                    "description": "账本事件；按 type 区分载荷"
+                    "title": "Raindown ledger event (read)",
+                    "description": "读出的账本事件；按 type 区分载荷"
                   }
                 }
               },
@@ -33508,10 +33505,8 @@
                         "required": [
                           "submission_id",
                           "claim_id",
-                          "submit_key",
                           "credential",
                           "on_behalf_of",
-                          "digest",
                           "summary",
                           "fields",
                           "deliverable_version"
@@ -33528,8 +33523,7 @@
                       "actor",
                       "payload"
                     ],
-                    "additionalProperties": false,
-                    "title": "task.submitted"
+                    "additionalProperties": false
                   },
                   {
                     "type": "object",
@@ -41817,10 +41811,10 @@
                     "title": "pr.event"
                   }
                 ],
-                "title": "Raindown ledger event",
-                "description": "账本事件；按 type 区分载荷"
+                "title": "Raindown ledger event (read)",
+                "description": "读出的账本事件；按 type 区分载荷"
               },
-              "description": "该任务的全部事件"
+              "description": "该任务的全部事件；只有使用者本人读到结果单的提交键与摘要"
             },
             "replies": {
               "default": [],
