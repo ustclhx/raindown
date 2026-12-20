@@ -478,6 +478,23 @@ describe('status 与 env', () => {
     expect(examples.some((a) => /\s/.test(a[5] ?? ''))).toBe(true)
   })
 
+  test('当场演示能粘进默认交互式 zsh', () => {
+    const md = readFileSync(new URL('../docs/demo.md', import.meta.url), 'utf8')
+    const section = md.split('## 当场演示\n')[1] ?? ''
+    expect([...section.matchAll(/^```bash\n([\s\S]*?)^```/gm)].length).toBeGreaterThan(0)
+    // 同类一起拦：docs/demo.md 全文和 docs/roles.md 的 bash、sh 代码块都不许带 # 说明
+    for (const file of ['demo.md', 'roles.md']) {
+      const text = readFileSync(new URL(`../docs/${file}`, import.meta.url), 'utf8')
+      const blocks = [...text.matchAll(/^```(?:bash|sh)\n([\s\S]*?)^```/gm)]
+      expect(blocks.length, `${file} 里应该有命令代码块`).toBeGreaterThan(0)
+      for (const [, block] of blocks) {
+        expect(block, `${file}：默认交互式 zsh 不识别 # 注释，请把说明移到代码块外`).not.toMatch(
+          /(^|[ \t])#([ \t]|$)/m,
+        )
+      }
+    }
+  })
+
   test('非默认端口的 status：输出实际端口，不是默认的 7487', async () => {
     const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => Response.json({}) })
     cleanups.push(() => void server.stop(true))

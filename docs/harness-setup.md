@@ -58,6 +58,7 @@ pi 的默认模型（gemini-3.1-pro 免费档）当天额度已用尽，验证�
 ```bash
 claude mcp remove --scope user raindown
 codex mcp remove raindown
-rm ~/.omp/agent/mcp.json          # 若其中还有其他服务器，只删除 raindown 一项（不要整个文件删）
 rm -r ~/.pi/agent/skills/raindown-kb
 ```
+
+oh-my-pi 请打开 `~/.omp/agent/mcp.json`，只移除 `mcpServers` 下的 `raindown` 一项，保留其他配置。

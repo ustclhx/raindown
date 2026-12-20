@@ -66,7 +66,7 @@
 
 user token 降级时不能声明上述任何一个（不区分大小写，包括 `node:*`、`role:*` 与 `supervisor`），否则 403 `reserved_actor`。
 `raindown mcp --actor` 拒绝 `supervisor` 之外的这些名字；`raindown mcp --actor supervisor` 仍可启动（claude-sdk 为唤醒任务注入），
-但它只有带上唤醒绑定 token（`RAINDOWN_HUB_TOKEN`）时才能访问中枢，用 `state/hub.token` 声明 supervisor 会被拒绝。
+节点通过 `RAINDOWN_HUB_TOKEN_FILE` 把唤醒凭据文件的路径交给会话。用你本人的令牌声明 supervisor 会被拒绝。
 
 ## 鉴权判定
 
@@ -247,7 +247,7 @@ MCP 层的限制（`raindown mcp` 的 actor 不能是 user 或保留身份、没
   但每次调用都在本机直接返回 `credential_missing`（不发请求）。角色文件被移走返回 `role_unavailable`，登记不存在或
   已撤销返回 `unauthorized`，中枢没开返回 `hub_unavailable`。
 - **工具清单只在会话启动时定一次**：`task_create` 出不出现，按启动时角色的能力决定。之后在角色页或角色文件里
-  改了能力，已经打开的会话清单不变（多出来的工具会被中枢拒绝，少了的工具直接 `unknown_tool`），**重开工具会话才生效**。
+  改了能力：收回的能力立即生效（中枢拒绝），已经打开的会话清单不变（多出来的工具会被中枢拒绝，少了的工具直接 `unknown_tool`），**重开会话才会更新工具清单**。
   项目范围不在此列：它每次调用都现读角色文件，改了立即生效。
 - 要启动这样的会话，先建角色、再签发凭据（网页角色页，或 `raindown role credential issue`），再用
   `raindown role config <标识> --tool claude|codex|agy --credential-file <凭据文件路径>` 生成接入配置，
@@ -285,7 +285,7 @@ supervisor 的身份与"它是哪一次唤醒"只由中枢认定，**不信任**
   - 收件箱：只能忽略本 workspace 中自己发起的条目，其他 workspace 403 `workspace_mismatch`；
   - 节点协议接口（注册节点、领取、续约、提交、ack-reply）与策略检查一律 403 `scope_denied`（见上文"节点接口的身份要求"）；
   - 回复任务、处理收件箱条目（接受或驳回提案、批准）、重建、签发 token 等 user-only 接口一律 403 `user_only`；
-  - 读接口（任务、事件、收件箱列表等）与其他 AI 身份相同。派工凭据则不同：它只能读自己这张任务的详情和事件，读其他任务的事件得 404 `not_found`（见下节）。
+  - 读取：任务列表与详情只限本次唤醒所属的项目。按编号能读该项目的事件和本次唤醒包含的无项目事件，代回复的判断只给代回复唤醒读。普通绑定或降级身份不能按编号读事件。收件箱列表按查询条件列出，隐藏代回复判断。
 - **节点身份被信任**：领到唤醒租约的节点拿到这次唤醒的 token，也就获得了 supervisor 身份。这与节点本来就能以
   `node:*` 身份执行任意任务的信任边界一致（节点属于可信计算基）。
 - 日志与账本的脱敏规则识别 `fwk_` 前缀的 token。
@@ -306,9 +306,9 @@ workspace、lease 与 attempt；`--actor`、`--task` 和环境变量都不能声
 
 任务凭证只允许读取本任务详情、向本任务的 `POST /v1/tasks/:id/report` 上报、
 `GET /v1/binding` 查询可信绑定（`{kind: "task", task: {actor, task_id, workspace, lease_id, attempt}}`），
-本任务的事件，以及经 `POST /v1/kb/search`、`/v1/kb/get`、`/v1/kb/query` 读取知识；读其他任务的事件为 404 `not_found`。任务凭据和唤醒凭据都经文件传入，不放进环境变量。
+本任务允许读取的事件和直接送达本任务的合并请求事件，以及经 `POST /v1/kb/search`、`/v1/kb/get`、`/v1/kb/query` 读取知识；读其他任务的事件为 404 `not_found`。任务凭据和唤醒凭据都经文件传入，不放进环境变量。
 绑定查询沿用标准的 `{ok: true, data: ...}` 响应封装；wake 凭证得到 `kind: "wake"` 与其绑定。
-任务凭证访问其他任务或调用建任务、回复任务、收件箱操作、密钥与节点协议等接口，一律返回 403 `forbidden`。
+任务凭证读取其他任务的详情、向其他任务上报，或调用建任务、收件箱操作等接口，返回 403 `forbidden`。
 
 ### 知识读取经中枢（add-worker-credential-isolation D3）
 
@@ -325,8 +325,8 @@ workspace、lease 与 attempt；`--actor`、`--task` 和环境变量都不能声
 这些上限同样出现在 CLI 与 MCP 工具的输入 schema 中（`schemas/operations/kb-*.input.schema.json`）。
 **CLI 行为变化**：`raindown kb search --limit` 超过 100，以及 `raindown kb get` 的标识以 `/` 开头、含 `.`/`..` 段、以 `.md` 结尾或含反斜杠时，改为用法错误（退出码 2），此前分别是照常执行与 `not_found`。
 
-- **只接受任务绑定令牌和角色凭据**（角色只有检索和读取，不能查询）：user 令牌（含降级为 AI 身份）、绑定令牌（含 `node:*`）、唤醒绑定令牌一律 403 `scope_denied`。
-  无绑定与唤醒绑定的 MCP 会话仍在本地读取。令牌每次请求按账本重核，任务结束、租约失效或中枢重启后 401 `unauthorized`。
+- **只接受任务绑定令牌和角色凭据**（角色只能检索和读取，不能查询或读工作日志。以角色当前获准的项目为准，公共项目也需明确授权）：user 令牌（含降级为 AI 身份）、绑定令牌（含 `node:*`）、唤醒绑定令牌一律 403 `scope_denied`。
+  无绑定与唤醒绑定的 MCP 会话仍在本地读取。下文的租约、项目范围和日志分段规则只适用于派工凭据。令牌每次请求按账本重核，任务结束、租约失效或中枢重启后 401 `unauthorized`。
 - **可见范围**由中枢按令牌绑定任务的 workspace 计算，请求中不能声明：本 workspace 加 `ws/global`。
   - 条目归属取 frontmatter 的 `owner` 与 `workspace`（数组展开一层）。两者都没有、且类型不要求 owner 的条目属于 global。
   - 取严：任一归属不在范围内即不可见；无法判定的归属同样不可见——资源类型（domain、service、repo、data-source、account）
