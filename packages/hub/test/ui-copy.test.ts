@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { friendlyMessage } from '../src/ui/error-text.ts'
 import { WS } from './delivery-fixtures.ts'
 import { LAYOUTS, type UiEnv, uiEnv } from './ui-fixtures.ts'
 
@@ -194,5 +195,68 @@ describe('"需要我的"页', () => {
     expect(html).not.toContain('class="levels"')
     expect(html).toContain('没有需要你处理的事项')
     for (const w of ['Interrupt', 'Decide', 'Digest', '带外操作']) expect(html).not.toContain(w)
+  })
+})
+
+describe('角色相关错误码的说明（10B）', () => {
+  /** 码 → 必须写明的"这次有没有生效"的关键词。 */
+  const CASES: [string, string][] = [
+    ['hub_tokens_write_failed', '重启后'],
+    ['role_write_failed', '这次没有保存'],
+    ['role_remove_failed', '已经全部撤销'],
+    ['config_commit_failed', '这次没有保存'],
+    ['unknown_workspace', '这次没有生效'],
+    ['invalid_role', '这次操作没有生效'],
+    ['role_kind_immutable', '这次没有保存'],
+    ['credential_not_issued', '没有生效'],
+    ['already_claimed', '这次没有领到'],
+    ['not_handoffable', '这次没有换手'],
+    ['stop_unconfirmed', '这次没有换手'],
+    ['handoff_stale', '这次没有换手'],
+  ]
+  test('每个码都有中文说明、写明这次生效了没有，不出现内部词、路径和命令', () => {
+    for (const [code, must] of CASES) {
+      const text = friendlyMessage({
+        code,
+        message: 'raw',
+        details: { problems: [1], files_not_removed: [] },
+      })
+      expect(text, code).not.toBeNull()
+      expect(text, code).toContain(must)
+      for (const bad of [
+        'token',
+        '登记表',
+        '登记里',
+        'config',
+        '仓库',
+        '中枢',
+        '.yaml',
+        'raindown ',
+        '/',
+      ]) {
+        expect(text, `${code} 含 ${bad}`).not.toContain(bad)
+      }
+    }
+  })
+
+  test('签发失败：有残留文件与没有残留文件分别说', () => {
+    const left = friendlyMessage({
+      code: 'credential_not_issued',
+      message: '',
+      details: { files_not_removed: ['/x'] },
+    })
+    const none = friendlyMessage({
+      code: 'credential_not_issued',
+      message: '',
+      details: { files_not_removed: [] },
+    })
+    expect(left).toContain('残留的凭据文件没能自动删掉')
+    expect(none).toContain('也没有留下记录')
+  })
+
+  test('停手确认的说明原样引用勾选框的字', () => {
+    expect(friendlyMessage({ code: 'stop_unconfirmed', message: '' })).toContain(
+      '“我已确认它停下了”',
+    )
   })
 })

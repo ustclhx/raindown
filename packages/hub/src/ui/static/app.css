@@ -1091,7 +1091,7 @@ body:has(.layout-list) .top {
 }
 
 .task-form textarea,
-.task-form input:not([type="radio"], [type="hidden"]),
+.task-form input:not([type="radio"], [type="checkbox"], [type="hidden"]),
 .task-form select {
   display: block;
   width: 100%;
@@ -1572,4 +1572,424 @@ a.btn {
   .btn.is-busy::before {
     animation-duration: 2s;
   }
+}
+
+/* 角色页、向导、签发结果页、试单页（add-role-claims 10B）：沿用卡片、按钮和配色，只补页面里用到的类。 */
+
+.task-page .btn.secondary {
+  background: var(--surface);
+}
+
+.task-page .affected-group li .btn.small {
+  margin-left: 6px;
+}
+
+.task-page .page-notice {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-left-width: 4px;
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.task-page .meta {
+  display: block;
+  margin: 2px 0 0;
+}
+
+.task-page .meta time {
+  margin-left: 0;
+  white-space: normal;
+}
+
+.task-page .fine {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.task-page .help {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.task-page .empty-note {
+  margin: 6px 0;
+}
+
+/* 要复制的配置、提示词、样例：横向滚动，不撑破页面 */
+.task-page pre.cmd {
+  margin: 6px 0;
+  padding: 10px 12px;
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: 12px / 1.5 var(--mono);
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.task-page pre.cmd[data-trial-prompt],
+.task-page pre.cmd[data-sample-brief] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.task-page pre.cmd[data-sample-brief] {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.task-page .path {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+}
+
+/* 角色列表 */
+.task-page .role-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.task-page .role-list > li {
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.task-page .role-list > li > a {
+  font-size: 15px;
+  font-weight: 620;
+}
+
+/* 向导五步 */
+.task-page .wizard-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 14px;
+  padding: 0;
+  counter-reset: step;
+  list-style: none;
+}
+
+.task-page .wizard-steps li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12.5px;
+  counter-increment: step;
+}
+
+.task-page .wizard-steps li::before {
+  content: counter(step);
+  font-weight: 650;
+}
+
+.task-page .wizard-steps li[aria-current="step"] {
+  border-color: var(--accent);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* 表单里的选项：单选、多选一行一个，框和文字对齐 */
+.task-page .form-field > label,
+.task-page .form-field fieldset > label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.task-page fieldset.form-field {
+  min-width: 0;
+  margin: 4px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.task-page fieldset.form-field > label {
+  flex: 1 1 100%;
+  font-weight: 400;
+}
+
+.task-page fieldset.form-field > legend {
+  padding: 0;
+  font-weight: 560;
+}
+
+.task-page .form-field > label:has(input[type="checkbox"]),
+.task-page .task-form label.check {
+  font-weight: 400;
+}
+
+.task-page fieldset.form-field > .help,
+.task-page fieldset.form-field > .field-problems {
+  flex: 1 1 100%;
+}
+
+.task-page .task-form {
+  align-items: stretch;
+}
+
+.task-page .task-form > .btn[type] {
+  align-self: flex-start;
+}
+
+.task-page .form-field input[type="number"] {
+  max-width: 12em;
+}
+
+/* 同一系统用户的提醒 */
+.task-page .notice {
+  background: var(--surface-2);
+}
+
+/* 凭据、预览、结果 */
+.task-page .credentials {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.task-page .credentials > li {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.task-page .credentials > li[data-state="revoked"] {
+  opacity: 0.7;
+}
+
+.task-page .credentials > li > form {
+  margin-top: 8px;
+}
+
+.task-page .credentials-section > .task-form {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.task-page .preview-tools {
+  padding: 0;
+  list-style: none;
+}
+
+.task-page .preview-tools > li {
+  margin: 0 0 8px;
+}
+
+.task-page .tool-description {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.task-page .config-block h3 {
+  margin: 12px 0 0;
+}
+
+.task-page .config-notes {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.task-page .layout-switch {
+  max-width: 100%;
+  margin: 4px 0 10px;
+  overflow-x: auto;
+}
+
+.task-page .trial-steps,
+.task-page .capabilities {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.task-page .trial-steps li[data-passed="true"] {
+  color: var(--ok);
+}
+
+.task-page .trial-steps li[data-passed="false"] {
+  color: var(--danger);
+}
+
+.task-page .trial-steps li[data-passed="false"][data-waiting="true"] {
+  color: var(--muted);
+}
+
+.task-page .capabilities li[data-state="not_covered"] {
+  color: var(--muted);
+}
+
+.task-page details.secret {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+}
+
+.task-page details.secret > summary {
+  cursor: pointer;
+  font-weight: 560;
+}
+
+/* 删除角色：和"取消任务"一样折叠，展开后的按钮是红色 */
+.task-page details.cancel-task[data-section="remove"] {
+  margin-top: 24px;
+}
+
+/* 受影响的任务 */
+.task-page section.affected {
+  border-color: color-mix(in srgb, var(--dec) 55%, var(--border));
+}
+
+.task-page .affected-group h3 .count {
+  margin-left: 8px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.task-page .affected-group > ul {
+  padding-left: 0;
+  list-style: none;
+}
+
+.task-page .affected-group li {
+  margin: 0 0 8px;
+}
+
+/* 任务页换手区 */
+.task-page .handoff {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.task-page .handoff-promise {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-size: 13px;
+}
+
+.task-page .handoff .stop-hint,
+.task-page .handoff .void-hint {
+  font-weight: 560;
+}
+
+.task-page .handoff .rejected,
+.task-page .handoff .previous {
+  color: var(--muted);
+}
+
+.task-page .handoff-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.task-page .handoff-buttons .btn[type] {
+  margin-top: 0;
+}
+
+.task-page .handoff .task-form label.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--dec) 55%, var(--border));
+  border-radius: 8px;
+}
+
+.task-page .handoff .task-form input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+}
+
+.task-page .retry-note,
+.task-page .cancel-scope {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+@media (max-width: 600px) {
+  .task-page .wizard-steps li {
+    flex: 1 1 100%;
+    border-radius: 8px;
+  }
+
+  .task-page .handoff-buttons .btn {
+    flex: 1 1 100%;
+  }
+}
+
+/* 10B 第二轮：凭据状态、样例折叠、换手区说明、进行中的试单步骤 */
+.task-page .meta time {
+  color: inherit;
+}
+
+.task-page .cred-head {
+  margin: 0;
+}
+
+.task-page .cred-state {
+  font-weight: 620;
+}
+
+.task-page .credentials > li[data-state="active"] .cred-state {
+  color: var(--ok);
+}
+
+.task-page .credentials details.cancel-task {
+  margin-top: 8px;
+}
+
+.task-page details.sample {
+  margin: 8px 0;
+}
+
+.task-page details.sample > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.task-page .trial-steps li[data-waiting="true"] {
+  color: var(--muted);
+}
+
+.task-page .handoff-promise ul {
+  margin: 2px 0 8px;
+}
+
+.task-page .handoff-promise p {
+  margin: 4px 0 0;
+}
+
+.task-page .actions > .handoff:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
 }
