@@ -755,6 +755,19 @@ describe('嵌套对象以后新增的字段不会漏给角色', () => {
     })
   }
 
+  test('观察期、检查器和人工确认参数的扩展不改变公开事件', () => {
+    const l = new Ledger()
+    const event = l.created({ spec: { ...bigDeliverableSpec(), observation: { days: 7 } } })
+    const spec = rec(rec(rec(event.payload).deliverable).spec)
+    const check = rec(arr(spec.checks)[1])
+    const before = JSON.stringify(roleEventView(event))
+    for (const item of [rec(spec.observation), check, rec(check.params)]) {
+      Object.assign(item, { future_private: MARK })
+      expect(JSON.stringify(roleEventView(event))).toBe(before)
+    }
+    expect(JSON.stringify(readAll(() => l.events).pages)).not.toContain(MARK)
+  })
+
   test('不认识的检查器不带参数', () => {
     const l = new Ledger()
     const event = l.created()
@@ -1177,6 +1190,19 @@ describe('谁处理、谁交的、谁签收（D12）', () => {
     })
   })
 
+  test('退回后未重交就取消，原单仍为退回', () => {
+    const l = new Ledger()
+    l.created()
+    l.claimed('alpha', 1)
+    l.submitted('alpha', 1, 1, '第一份', [], 1)
+    l.checked(1)
+    l.returned(1, '再改')
+    l.cancelled()
+    expect(brief(makeTask({ status: 'cancelled' }), l.events, BETA).record.signed_by).toBe(
+      '使用者（退回了这份结果单）',
+    )
+  })
+
   test('换手作废：作废的那份不算，新一任还没交', () => {
     const l = new Ledger()
     l.created()
@@ -1236,7 +1262,10 @@ describe('必留的部分本身放不下时返回失败', () => {
     const events = [...l.events.slice(0, -1), longTs]
     const result = taskBrief(makeTask({ status: 'blocked' }), events, ALPHA)
     expect(result.ok).toBe(false)
-    if (!result.ok) expect(result.error.code).toBe('validation_failed')
+    if (!result.ok) {
+      expect(result.error.code).toBe('validation_failed')
+      expect(result.error.message).toBe('置顶记录的固定内容超过 600 字节，无法生成任务说明')
+    }
   })
 
   test('成功对照：标准毫秒时间、250 字符项目、128 字符任务编号、24 字符角色', () => {

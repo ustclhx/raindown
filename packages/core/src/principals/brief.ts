@@ -523,7 +523,14 @@ export function taskBrief(
   const pinnedOverflow = Object.values(brief.pinned).some(
     (item) => jsonBytes(item) > BRIEF_PINNED_ITEM_MAX_BYTES,
   )
-  if (pinnedOverflow || !fits(brief)) return shellTooLarge('任务说明', BRIEF_MAX_BYTES)
+  if (pinnedOverflow) {
+    return fail(
+      'failure',
+      'validation_failed',
+      `置顶记录的固定内容超过 ${BRIEF_PINNED_ITEM_MAX_BYTES} 字节，无法生成任务说明`,
+    )
+  }
+  if (!fits(brief)) return shellTooLarge('任务说明', BRIEF_MAX_BYTES)
 
   // 目标：编码后不超过 3000 字节，且整体放得下。
   const goal = fitPrefix(
