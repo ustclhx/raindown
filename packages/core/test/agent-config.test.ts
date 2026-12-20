@@ -61,7 +61,7 @@ describe('renderAgentConfig', () => {
     expect(allow).toHaveLength(6)
     expect(run?.text).toBe(
       [
-        'claude --mcp-config .mcp.json --strict-mcp-config \\',
+        'claude -p --mcp-config .mcp.json --strict-mcp-config \\',
         `  --allowedTools '${allow.join(',')}' \\`,
         "  -- '用 task_list 列出你能看到的任务'",
       ].join('\n'),
@@ -149,10 +149,20 @@ describe('renderAgentConfig', () => {
     }
   })
 
+  test('Claude 试用命令带 -p：真实工具里不带 -p 会先弹出信任文件夹（会记进 Claude Code 自己的配置），没信任时 .claude/settings.json 的放行不生效', () => {
+    const c = ok(input())
+    expect(
+      c.blocks[2]?.text.startsWith('claude -p --mcp-config .mcp.json --strict-mcp-config'),
+    ).toBe(true)
+    expect(c.notes.some((n) => n.includes('`-p`') && n.includes('`--allowedTools`'))).toBe(true)
+    expect(c.notes.some((n) => n.includes('信任这个文件夹'))).toBe(true)
+    expect(c.notes.some((n) => n.includes('是否启用项目里的'))).toBe(false)
+  })
+
   test('排成文字：每段是标题加代码块，最后是说明', () => {
     const text = agentConfigText(ok(input()))
     expect(text).toContain('项目根目录的 `.mcp.json`：\n\n```json\n{')
-    expect(text).toContain('```sh\nclaude --mcp-config')
+    expect(text).toContain('```sh\nclaude -p --mcp-config')
     expect(text.trimEnd().split('\n').at(-1)?.startsWith('- ')).toBe(true)
   })
 })

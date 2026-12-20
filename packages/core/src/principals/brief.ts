@@ -277,7 +277,7 @@ function recordOf(task: BriefTask, views: readonly RoleEventView[], me: Principa
       : `凭据 ${(credential as RoleCredentialSnapshot).id}，${roleName(
           (credential as RoleCredentialSnapshot).role_id,
           me,
-        )}${submission.payload.on_behalf_of === 'user' ? '代使用者交' : '自己交'}`
+        )}，${submission.payload.on_behalf_of === 'user' ? '代使用者交' : '自己交'}`
   const id = submission.payload.submission_id
   const decided = views.findLast(
     (v): v is ViewOf<'task.accepted'> | ViewOf<'task.returned'> =>

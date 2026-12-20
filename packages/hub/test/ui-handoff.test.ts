@@ -393,8 +393,11 @@ describe('三行记录与每份结果单各写谁交的', () => {
     }
     const after = await page(e, task.id)
     expect(after).toContain(`data-rejected="${claimId}"`)
-    expect(after).toContain('换手后，旧的一方又来写了 3 次，都被拒绝（最近一次')
+    expect(after).toContain('换手后，旧的一方又来写了 3 次，都被拒收（最近一次')
     expect(after).not.toContain('data-handoff-promise')
+    // 有换手区时只在换手区出现一次，领取记录里不重复。
+    expect(after.split(`data-rejected="${claimId}"`).length - 1).toBe(1)
+    expect(block(after, 'data-section="claims"', '</section>')).not.toContain('data-rejected')
 
     const own = await e.create()
     await e.claim(own.id)
@@ -402,6 +405,50 @@ describe('三行记录与每份结果单各写谁交的', () => {
     expect(hasStopBox(ownPage)).toBe(false)
     expect(ownPage).not.toContain('data-handoff-promise')
     expect(ownPage).toContain('同一个角色的几份凭据共用这个角色的领取')
+  })
+  test('任务已签收后旧领取又来写：被拒收的一行显示在领取记录里对应那条领取旁边、只出现一次；不登录的请求和角色凭据都读不到', async () => {
+    const e = await setup()
+    const task = await e.create()
+    const oldClaim = await roleClaim(e, 2, task.id)
+    const before = await page(e, task.id)
+    expect((await submitHandoff(e, task.id, before, { mode: 'takeover', stop: true })).status).toBe(
+      303,
+    )
+    const mine = e.store.activeClaim(task.id)?.claim_id ?? ''
+    expect(mine).not.toBe('')
+    const done = await api(e, `/v1/tasks/${task.id}/report`, {
+      claim_id: mine,
+      status: 'ready',
+      summary: '我接着做完了',
+      fields: { output: '见共享文档' },
+    })
+    expect(done.status).toBe(200)
+    const sid = done.body.data.submission.submission_id as string
+    expect((await api(e, `/v1/tasks/${task.id}/accept`, { submission_id: sid })).status).toBe(200)
+    const late = await e.roleCall(2, 'POST', `/v1/tasks/${task.id}/report`, {
+      claim_id: oldClaim,
+      status: 'ready',
+      summary: '迟到的结果',
+      fields: { output: 'x' },
+    })
+    expect([late.status, late.body.error?.code]).toEqual([409, 'claim_inactive'])
+
+    const html = await page(e, task.id)
+    expect(handoffForm(html)).toBeNull()
+    const claims = block(html, 'data-section="claims"', '</section>')
+    const item = block(claims, `data-claim-id="${oldClaim}"`, '</li>')
+    expect(item).toContain(`data-rejected="${oldClaim}"`)
+    expect(item).toContain('换手后，旧的一方又来写了 1 次，都被拒收（最近一次')
+    expect(html.split(`data-rejected="${oldClaim}"`).length - 1).toBe(1)
+    expect(block(claims, `data-claim-id="${mine}"`, '</li>')).not.toContain('data-rejected')
+
+    const anon = await e.get(`/ui/tasks/${task.id}`, { cookie: null })
+    expect(anon.status).not.toBe(200)
+    expect(anon.html).not.toContain('data-rejected')
+    const asRole = await e.roleCall(2, 'GET', `/v1/tasks/${task.id}`)
+    expect(asRole.status).toBe(200)
+    expect(asRole.text).not.toContain('又来写')
+    expect(asRole.text).not.toContain('"rejected":[{')
   })
 })
 

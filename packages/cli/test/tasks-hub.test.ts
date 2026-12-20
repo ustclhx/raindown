@@ -518,6 +518,32 @@ describe('任务操作与真实中枢', () => {
     expect(taskShowOp.human?.({ ...shown, task: { ...shown.task, mandate: undefined } })).toContain(
       '授权依据：未记录（旧任务）',
     )
+    // 试单任务由 Raindown 自己建，没有授权依据不是因为旧：按任务上已有的试单标记写"不适用"。
+    const trialContract = {
+      kind: 'delivery',
+      goal: '这是一张试单',
+      workspace: shown.task.workspace,
+      owner: 'user',
+      deliverable: 'trial',
+      context: [],
+      assignee: 'helper',
+      trial: { run_id: 'tr-0123456789ab', part: 'main' },
+    }
+    const trialShown = taskShowOp.human?.({
+      ...shown,
+      task: { ...shown.task, mandate: undefined, contract: trialContract },
+    } as unknown as Parameters<NonNullable<typeof taskShowOp.human>>[0])
+    expect(trialShown).toContain('授权依据：不适用（试单任务由 Raindown 自动建立）')
+    expect(trialShown).not.toContain('未记录（旧任务）')
+    const delivery = taskShowOp.human?.({
+      ...shown,
+      task: {
+        ...shown.task,
+        mandate: undefined,
+        contract: { ...trialContract, trial: undefined, deliverable: 'general' },
+      },
+    } as unknown as Parameters<NonNullable<typeof taskShowOp.human>>[0])
+    expect(delivery).toContain('授权依据：未记录（旧任务）')
     const policyChanged = {
       seq: 43,
       ts: new Date().toISOString(),

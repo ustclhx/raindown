@@ -136,7 +136,7 @@ export const taskShowOp = defineOperation({
       `种类：${TASK_KIND_LABEL[task.contract.kind]}`,
       `阶段：${task.stage ? TASK_STAGE_LABELS[task.stage] : '—'}`,
       `合同：${JSON.stringify(task.contract, null, 2)}`,
-      `授权依据：${task.mandate ? JSON.stringify(task.mandate, null, 2) : '未记录（旧任务）'}`,
+      `授权依据：${task.mandate ? JSON.stringify(task.mandate, null, 2) : task.contract.kind === 'delivery' && task.contract.trial ? '不适用（试单任务由 Raindown 自动建立）' : '未记录（旧任务）'}`,
       ...(task.blocked ? [`卡住原因：${task.blocked.message}`] : []),
       ...(task.result
         ? [

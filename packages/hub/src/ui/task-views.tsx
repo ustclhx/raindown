@@ -474,6 +474,8 @@ export interface TaskPageModel {
   /** 刚换手作废的那份结果单（换手成功后的结果页写明）。 */
   voided_now: string | null
   handoff: HandoffModel | null
+  /** 领取结束后旧的一方又来写、被拒收的次数（中枢内存计数，只给本人看）。有换手区时显示在换手区，任务已结束时显示在领取记录里。 */
+  rejected: TaskDeliveryDetail['rejected']
   /** 角色标识 → 显示名。 */
   names: RoleNames
   blocked: BlockedInfo | null
@@ -854,6 +856,18 @@ const HandoffPromise: FC = () => (
   </div>
 )
 
+/** 旧领取又来写、被拒收的一行：换手区和领取记录共用同一句。 */
+const RejectedLine: FC<{ r: TaskDeliveryDetail['rejected'][number]; now: number }> = ({
+  r,
+  now,
+}) => (
+  <p class="rejected" data-rejected={r.claim_id}>
+    {r.reason === 'expired' ? '到期后' : '换手后'}，旧的一方又来写了 {r.count}{' '}
+    次，都被拒收（最近一次 <Time iso={r.last_at} now={now} />
+    ）。它可能还在运行，请检查并关掉它。
+  </p>
+)
+
 const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ task, h, now }) => {
   const queued = task.status === 'queued'
   const assigned = task.contract.kind === 'delivery' && Boolean(task.contract.assignee)
@@ -875,11 +889,7 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
         </p>
       ) : null}
       {h.rejected.map((r) => (
-        <p class="rejected" data-rejected={r.claim_id}>
-          {r.reason === 'expired' ? '到期后' : '换手后'}，旧的一方又来写了 {r.count}{' '}
-          次，都被拒绝（最近一次 <Time iso={r.last_at} now={now} />
-          ）。它可能还在运行，请检查并关掉它。
-        </p>
+        <RejectedLine r={r} now={now} />
       ))}
       {h.stop_required ? (
         <>
@@ -1254,6 +1264,12 @@ const Claims: FC<{ model: TaskPageModel }> = ({ model }) => (
               · 截止 <AbsoluteTime iso={cl.due_at} />
             </>
           ) : null}
+          {/* 有换手区时被拒次数只显示在换手区；任务已结束没有换手区，显示在对应的领取旁边。 */}
+          {model.handoff === null
+            ? model.rejected
+                .filter((r) => r.claim_id === cl.claim_id)
+                .map((r) => <RejectedLine r={r} now={model.now} />)
+            : null}
         </li>
       ))}
     </ul>
