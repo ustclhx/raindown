@@ -155,7 +155,13 @@ export class HubClient {
     const url = new URL(fillPath(endpoint.path, pathParams), base)
     if (endpoint.method === 'GET' && input) {
       for (const [key, value] of Object.entries(input)) {
-        if (value !== undefined) url.searchParams.set(key, String(value))
+        if (value === undefined) continue
+        // 查询串只放标量；对象（例如历史翻页的 next）要先按协议拆成标量（historyCursorQuery），
+        // 否则会被写成 [object Object]（add-role-claims D8）。
+        if (value !== null && typeof value === 'object') {
+          return fail('usage', 'invalid_arguments', `查询参数 ${key} 不能是对象，请拆成单独的参数`)
+        }
+        url.searchParams.set(key, String(value))
       }
     }
     const signal = AbortSignal.timeout(this.options.timeoutMs ?? 5000)

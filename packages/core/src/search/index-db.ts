@@ -11,9 +11,10 @@ import {
   encodeScopes,
   entryScopes,
   filterJournalBody,
+  journalReadable,
   type KbVisibility,
   scopesVisible,
-  visibleScopeEncodings,
+  visibleScopeSql,
 } from './visibility.ts'
 
 // 2：entries 增加 scope 列（条目归属的 workspace，用于任务绑定读取的可见范围）；3：scope 改为 JSON 数组编码。
@@ -216,8 +217,8 @@ export function collectPaged<R, T>(
 /**
  * 每次检索前同步；FTS 输入统一引用为短语，短查询使用 LIKE。score 越大越相关。
  *
- * 给出 `visibility`（任务绑定经中枢读取，D3）时：非 journal 条目在 SQL 中按 scope 过滤（可见的 scope
- * 编码只有有限几种，用 `IN (...)` 参数化）；journal 在读取后去掉不可见的记录，没有可见记录或不再包含查询词
+ * 给出 `visibility`（经中枢读取，D3、add-role-claims D6）时：非 journal 条目在 SQL 中按归属过滤
+ * （`visibleScopeSql`）；角色来源不命中 journal；派工来源的 journal 在读取后去掉不可见的记录，没有可见记录或不再包含查询词
  * 时不返回，片段按过滤后的正文重算。为了过滤后仍能取满 `limit`，分批读取（有上限，见 `collectPaged`），
  * 排序与不带可见范围时相同。
  */
@@ -247,11 +248,13 @@ export async function searchIndex(
       conditions.push('e.type = ?')
       params.push(input.type)
     }
-    if (input.includeJournal === false) conditions.push("e.type != 'journal'")
+    // 角色读不到日志（D6）：按来源排除，不看项目集合。
+    if (input.includeJournal === false || (visibility && !journalReadable(visibility)))
+      conditions.push("e.type != 'journal'")
     if (visibility) {
-      const encodings = visibleScopeEncodings(visibility)
-      conditions.push(`e.scope IN (${encodings.map(() => '?').join(', ')})`)
-      params.push(...encodings)
+      const scope = visibleScopeSql(visibility)
+      conditions.push(scope.sql)
+      params.push(...scope.params)
     }
     const limit = input.limit ?? 20
     type Row = SearchOutput['results'][number] & { body: string; field_values: string }
@@ -317,9 +320,10 @@ export async function queryIndex(
     )
     const params: SqlValue[] = parsed.flatMap((p) => [p?.[1] as string, p?.[2] as string])
     if (visibility) {
-      const encodings = visibleScopeEncodings(visibility)
-      conditions.push(`e.scope IN (${encodings.map(() => '?').join(', ')})`)
-      params.push(...encodings)
+      if (!journalReadable(visibility)) conditions.push("e.type != 'journal'")
+      const scope = visibleScopeSql(visibility)
+      conditions.push(scope.sql)
+      params.push(...scope.params)
     }
     return ok({
       results: db
@@ -345,6 +349,10 @@ export async function getEntry(
   id: string,
   visibility?: KbVisibility,
 ): Promise<Result<GetOutput>> {
+  // 角色读日志与条目不存在相同（D6），不去读那天的日志文件。
+  if (visibility && !journalReadable(visibility) && id.startsWith('journal/')) {
+    return fail('failure', 'not_found', `未找到条目：${id}`)
+  }
   const read = await readBrainEntries(home)
   if (!read.ok) return read
   let entry = read.data.entries.find((e) => e.id === id)
@@ -362,7 +370,8 @@ export async function getEntry(
     !entry ||
     (visibility &&
       !entry.id.startsWith('journal/') &&
-      !scopesVisible(entryScopes(entry.frontmatter), visibility))
+      !scopesVisible(entryScopes(entry.frontmatter), visibility)) ||
+    (visibility && !journalReadable(visibility) && entry.frontmatter.type === 'journal')
   ) {
     return fail('failure', 'not_found', `未找到条目：${id}`)
   }

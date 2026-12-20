@@ -117,23 +117,11 @@ describe('挂载守卫', () => {
   test('实际挂载的路由与 ENDPOINTS 加公开与网页路由表一一对应', async () => {
     const routes = await startedRoutes()
     expect(registryProblems(routes, ENDPOINTS, PUBLIC_AND_WEB_ROUTES)).toEqual([])
-    // 实际挂载里的 ALL 注册恰好是四条中间件（认证、令牌管理守卫两条、网页守卫），
-    // 加第 4 节之前拦住角色读数据的七条（add-role-claims 第 2 节，第 4 节删掉），按处理器身份去掉，不按 ALL 整类忽略。
+    // 实际挂载里的 ALL 注册恰好是四条中间件（认证、令牌管理守卫两条、网页守卫），按处理器身份去掉，不按 ALL 整类忽略。
+    // 第 2 节拦住角色读数据的七条已在第 4 节随真实过滤一起删掉（add-role-claims 4.1）。
     const all = routes.filter((r) => r.method === 'ALL')
     expect(all.map((r) => `${r.method} ${r.path}`).sort()).toEqual(
-      [
-        'ALL /v1/*',
-        'ALL /v1/hub/tokens',
-        'ALL /v1/hub/tokens/*',
-        'ALL /ui/*',
-        'ALL /v1/delivery-tasks',
-        'ALL /v1/kb/get',
-        'ALL /v1/kb/search',
-        'ALL /v1/tasks',
-        'ALL /v1/tasks/:id',
-        'ALL /v1/tasks/:id/claim',
-        'ALL /v1/tasks/:id/report',
-      ].sort(),
+      ['ALL /v1/*', 'ALL /v1/hub/tokens', 'ALL /v1/hub/tokens/*', 'ALL /ui/*'].sort(),
     )
     expect(all.every((r) => r.middleware)).toBe(true)
     // 路由级的守卫（userOnly、endpointGuard）也是登记过的中间件，含设了 onError 的任务子应用；每个接口都另有业务处理。

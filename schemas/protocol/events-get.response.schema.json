@@ -2993,10 +2993,8 @@
                       "required": [
                         "submission_id",
                         "claim_id",
-                        "submit_key",
                         "credential",
                         "on_behalf_of",
-                        "digest",
                         "summary",
                         "fields",
                         "deliverable_version"
@@ -3013,8 +3011,7 @@
                     "actor",
                     "payload"
                   ],
-                  "additionalProperties": false,
-                  "title": "task.submitted"
+                  "additionalProperties": false
                 },
                 {
                   "type": "object",
@@ -11302,8 +11299,8 @@
                   "title": "pr.event"
                 }
               ],
-              "title": "Raindown ledger event",
-              "description": "账本事件；按 type 区分载荷"
+              "title": "Raindown ledger event (read)",
+              "description": "读出的账本事件；按 type 区分载荷"
             },
             {
               "type": "object",

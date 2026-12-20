@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import {
+  canSeeTask,
   deliveryReportData,
   ENDPOINTS,
   fail,
@@ -12,6 +13,7 @@ import {
   samePrUrl,
   sameRepo,
   type TaskView,
+  taskNotFound,
   type WorkerReport,
   workerReportData,
   workerReportRequest,
@@ -115,6 +117,15 @@ export function createWorkerReportRoutes({
   const failures = new Map<string, { total: number; times: number[] }>()
   app.post(ENDPOINTS['tasks-report'].path, async (c) => {
     const auth = c.get('auth')
+    // 角色凭据先按认证方式分流（add-role-claims D6）：认身份后一次取出判定信息、判可见，再读请求体；
+    // 看不到的、托管任务与不存在的走同一个出口，不进托管分支，格式错误的请求体也一样。
+    if (auth?.kind === 'role') {
+      const id = c.req.param('id')
+      const found = ledger.roleTaskLookup(id)
+      if (!found || !canSeeTask(auth.principal, found.task)) {
+        return respond(c, taskNotFound(id), deliveryReportData)
+      }
+    }
     // 交付任务（D6）：派工令牌一律 forbidden（下面的托管分支）；其他身份先过本人检查，
     // 再读硬上限内的请求体交给交付服务，托管任务仍只接受本任务的派工令牌。
     if (auth?.kind !== 'task' && delivery) {

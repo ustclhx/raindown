@@ -1,11 +1,19 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { getEntry, initRaindownHome, queryIndex, searchIndex } from '@raindown/core'
+import {
+  getEntry,
+  initRaindownHome,
+  ok,
+  type Principal,
+  queryIndex,
+  searchIndex,
+} from '@raindown/core'
 import { tempHome, writeEntry, writeText } from '../../core/test/helpers.ts'
 import { createHubApp } from '../src/app.ts'
 import { createKbRoutes } from '../src/kb/index.ts'
 import type { HubTokenStore } from '../src/server/tokens.ts'
+import { roleSecret } from './roles-fixtures.ts'
 
 interface Doc {
   ok: boolean
@@ -425,5 +433,109 @@ describe('参数校验', () => {
       })
       expect(r.status).toBe(400)
     }
+  })
+})
+
+describe('角色凭据（add-role-claims 4.5）', () => {
+  const ROLE_TOKEN = roleSecret(2)
+  let roleApp: ReturnType<typeof createHubApp>
+  const principal = (workspaces: string[]): Principal => ({
+    id: 'bot',
+    name: '自动评审',
+    kind: 'automated',
+    owner: 'user',
+    workspaces,
+    can: [],
+    claim_minutes: 120,
+  })
+  let workspaces = ['ws/product-res', 'ws/global']
+  beforeAll(() => {
+    roleApp = createHubApp({
+      token: USER,
+      tokens: {
+        authenticate: (t: string) =>
+          t === ROLE_TOKEN
+            ? {
+                id: 'tok_000000000002',
+                actor: 'role:bot',
+                remote: false,
+                role: { id: 'bot', kind: 'automated', delegate: false },
+              }
+            : null,
+      } as unknown as HubTokenStore,
+      principals: async () => ok(principal(workspaces)),
+      taskTokens: {
+        authenticate: (t: string) => (t === TASK ? taskCaller('ws/product-res') : null),
+      },
+      mount: [{ path: '/', app: createKbRoutes({ home }) }],
+    })
+  })
+  const roleCall = async (path: string, body: unknown, token = ROLE_TOKEN) => {
+    const res = await roleApp.request(path, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    return { status: res.status, text: await res.text() }
+  }
+
+  test('检索按角色的项目过滤、不命中日志；请求里带 source 被忽略', async () => {
+    workspaces = ['ws/product-res', 'ws/global']
+    for (const body of [
+      { query: '干支日' },
+      { query: '干支日', source: 'task' },
+      { query: '干支日', source: 'task', workspaces: ['ws/xuanxue-saas'] },
+    ]) {
+      const r = await roleCall('/v1/kb/search', body)
+      expect(r.status).toBe(200)
+      const doc = JSON.parse(r.text) as Doc
+      expect(ids(doc).sort()).toEqual(['concepts/ganzhi', 'resources/repos/res'])
+    }
+    // 同一组项目的派工令牌照旧命中日志。
+    const task = await roleCall('/v1/kb/search', { query: '干支日' }, TASK)
+    expect(ids(JSON.parse(task.text) as Doc)).toContain('journal/2026-11-01')
+    // 日志专有的内容：角色一条也搜不到。
+    expect(
+      ids(JSON.parse((await roleCall('/v1/kb/search', { query: '进展' })).text) as Doc),
+    ).toEqual([])
+  })
+
+  test('直接读：别的项目的条目、日志与不存在的编号，除编号外逐字节相同', async () => {
+    workspaces = ['ws/product-res', 'ws/global']
+    const own = await roleCall('/v1/kb/get', { id: 'resources/repos/res' })
+    expect(own.status).toBe(200)
+    const local = await getEntry(home, 'resources/repos/res')
+    expect(JSON.parse(own.text).data).toEqual(local.ok ? local.data : undefined)
+    const missing = await roleCall('/v1/kb/get', { id: 'notes/missing-x' })
+    expect(missing.status).toBe(404)
+    for (const id of [
+      'resources/repos/xuanxue',
+      'products/mixed',
+      'notes/bad-owner',
+      'journal/2026-11-01',
+      'journal/2026-11-02',
+    ]) {
+      const hidden = await roleCall('/v1/kb/get', { id })
+      expect([id, hidden.status, hidden.text.replaceAll(id, 'ID')]).toEqual([
+        id,
+        404,
+        missing.text.replaceAll('notes/missing-x', 'ID'),
+      ])
+    }
+    // 派工令牌读同一篇日志照旧。
+    expect((await roleCall('/v1/kb/get', { id: 'journal/2026-11-01' }, TASK)).status).toBe(200)
+  })
+
+  test('角色没有 ws/global：global 条目看不到；按当前角色文件现读', async () => {
+    workspaces = ['ws/product-res']
+    const r = await roleCall('/v1/kb/search', { query: '干支日' })
+    expect(ids(JSON.parse(r.text) as Doc)).toEqual(['resources/repos/res'])
+    expect((await roleCall('/v1/kb/get', { id: 'concepts/ganzhi' })).status).toBe(404)
+    workspaces = ['ws/xuanxue-saas', 'ws/global']
+    const other = await roleCall('/v1/kb/search', { query: '干支日' })
+    expect(ids(JSON.parse(other.text) as Doc).sort()).toEqual([
+      'concepts/ganzhi',
+      'resources/repos/xuanxue',
+    ])
   })
 })

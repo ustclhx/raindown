@@ -5,11 +5,13 @@ import {
   entryScopes,
   filterJournalBody,
   scopesVisible,
-  visibleScopeEncodings,
+  taskKbVisibility,
+  visibleScopeSql,
 } from '../src/search/visibility.ts'
+import { openDatabase } from '../src/sqlite.ts'
 import { escapeJournalHeadings, renderJournalRecord } from '../src/write/api.ts'
 
-const v = { workspace: 'ws/a' }
+const v = taskKbVisibility('ws/a')
 const visible = (fm: Record<string, unknown>) => scopesVisible(entryScopes(fm), v)
 
 test('条目归属：owner 与 workspace 合并，数组展开一层', () => {
@@ -33,23 +35,47 @@ test('L1：无法判定的归属一律不可见；只有不要求 owner 的类�
   expect(visible({ type: 'repo', owner: 'ws/a' })).toBe(true)
 })
 
-test('L2：scope 编码无歧义，含换行的值不会被拆成两个可见归属', () => {
+test('L2：scope 编码无歧义，含换行的值不会被拆成两个可见归属', async () => {
   const scopes = entryScopes({ type: 'note', owner: 'ws/b\nws/a' })
   expect(scopesVisible(scopes, v)).toBe(false)
-  expect(visibleScopeEncodings(v)).not.toContain(encodeScopes(scopes))
-  expect(visibleScopeEncodings(v).sort()).toEqual(
-    ['[]', '["ws/a"]', '["ws/global"]', '["ws/a","ws/global"]'].sort(),
-  )
-  // 检索（SQL 中按编码过滤）与 kb_get（按列表判定）的结论一致。
-  for (const fm of [
-    { type: 'note' },
-    { type: 'note', owner: 'ws/a' },
-    { type: 'note', owner: 'ws/global', workspace: 'ws/a' },
-    { type: 'note', owner: 'ws/b' },
-    { type: 'note', owner: 'ws/b\nws/a' },
-    { type: 'repo' },
-  ]) {
-    expect(visibleScopeEncodings(v).includes(encodeScopes(entryScopes(fm)))).toBe(visible(fm))
+  // 检索（SQL 里按 visibleScopeSql 过滤）与 kb_get（按列表判定）的结论一致；
+  // 派工令牌可见的编码仍恰好是原来的四种（add-role-claims 之前用 scope IN (...) 枚举的那四种）。
+  const db = await openDatabase(':memory:')
+  try {
+    const sqlVisible = (encoded: string) => {
+      const q = visibleScopeSql(v, '?')
+      return (
+        (
+          db.prepare(`SELECT ${q.sql} AS ok`).get(encoded, encoded, ...q.params) as {
+            ok: number
+          }
+        ).ok === 1
+      )
+    }
+    expect(sqlVisible(encodeScopes(scopes))).toBe(false)
+    const candidates = [
+      '[]',
+      '["ws/a"]',
+      '["ws/global"]',
+      '["ws/a","ws/global"]',
+      '["ws/b"]',
+      '["?"]',
+    ]
+    expect(candidates.filter(sqlVisible).sort()).toEqual(
+      ['[]', '["ws/a"]', '["ws/global"]', '["ws/a","ws/global"]'].sort(),
+    )
+    for (const fm of [
+      { type: 'note' },
+      { type: 'note', owner: 'ws/a' },
+      { type: 'note', owner: 'ws/global', workspace: 'ws/a' },
+      { type: 'note', owner: 'ws/b' },
+      { type: 'note', owner: 'ws/b\nws/a' },
+      { type: 'repo' },
+    ]) {
+      expect(sqlVisible(encodeScopes(entryScopes(fm)))).toBe(visible(fm))
+    }
+  } finally {
+    db.close()
   }
 })
 

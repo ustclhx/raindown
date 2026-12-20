@@ -1,0 +1,128 @@
+import type { EndpointName } from '@raindown/core'
+import type { CallerName, GuardHub } from './guard-harness.ts'
+
+/**
+ * 守卫表里每个接口的一次请求。会改动状态的接口每格各建一张新任务，互不影响：
+ * 本人那格按正常流程准备好（领取、交结果单、卡住、失败），所以本人得到成功；其他身份请求同样准备好的任务。
+ */
+export interface CellRequest {
+  path: string
+  method?: string
+  body?: unknown
+}
+
+type Prepare = (h: GuardHub, caller: CallerName, shared: Shared) => Promise<CellRequest>
+
+export interface Shared {
+  /** ws/demo 的交付任务（角色看得到），已交一份结果单。 */
+  visible: string
+  /** 它的 task.created 的序号。 */
+  visibleSeq: number
+}
+
+const post = (path: string, body: unknown = {}): CellRequest => ({ path, method: 'POST', body })
+
+export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
+  'session-binding': async () => ({ path: '/v1/binding' }),
+  'tasks-report': async (h) => {
+    const id = await h.newDelivery()
+    const claim = await h.claim(id)
+    return post(`/v1/tasks/${id}/report`, {
+      claim_id: claim,
+      status: 'ready',
+      summary: '整理好了',
+      fields: { output: '周报正文' },
+    })
+  },
+  'inbox-list': async () => ({ path: '/v1/inbox' }),
+  'inbox-act': async () => post('/v1/inbox/i-none/act', { action: 'dismiss' }),
+  'policy-check': async () => post('/v1/policy/check'),
+  health: async () => ({ path: '/v1/health' }),
+  'hub-status': async () => ({ path: '/v1/hub/status' }),
+  'hub-rebuild': async () => post('/v1/hub/rebuild'),
+  'hub-tokens-issue': async () => post('/v1/hub/tokens'),
+  'hub-tokens-list': async () => ({ path: '/v1/hub/tokens' }),
+  'hub-tokens-revoke': async () => post('/v1/hub/tokens/tok_ffffffffffff/revoke'),
+  'roles-list': async () => ({ path: '/v1/roles' }),
+  'roles-show': async () => ({ path: '/v1/roles/bot' }),
+  'roles-add': async () => post('/v1/roles'),
+  'roles-edit': async () => post('/v1/roles/ghost'),
+  'roles-remove': async () => post('/v1/roles/ghost/remove'),
+  'role-credentials-revoke': async () => post('/v1/role-credentials/tok_ffffffffffff/revoke'),
+  'ui-login-code': async () => post('/v1/ui/login-code'),
+  'telegram-link-code': async () => post('/v1/telegram/link-code'),
+  'telegram-unlink': async () => post('/v1/telegram/unlink'),
+  'supervisor-wake': async () => post('/v1/supervisor/wake'),
+  'supervisor-status': async () => ({ path: '/v1/supervisor/status' }),
+  'supervisor-report': async () => ({ path: '/v1/supervisor/report' }),
+  'tasks-create': async () => post('/v1/tasks'),
+  'delivery-tasks-create': async () =>
+    post('/v1/delivery-tasks', { goal: '整理周报', workspace: 'ws/demo' }),
+  'tasks-list': async () => ({ path: '/v1/tasks' }),
+  'tasks-show': async (_h, _c, s) => ({ path: `/v1/tasks/${s.visible}` }),
+  'events-get': async (_h, _c, s) => ({ path: `/v1/events/${s.visibleSeq}` }),
+  'kb-search': async () => post('/v1/kb/search', { query: '周报' }),
+  'kb-get': async () => post('/v1/kb/get', { id: 'concepts/none' }),
+  'kb-query': async () => post('/v1/kb/query', { filters: [] }),
+  'tasks-cancel': async (h) => post(`/v1/tasks/${await h.newDelivery()}/cancel`),
+  'tasks-unsubscribe': async (_h, _c, s) => post(`/v1/tasks/${s.visible}/unsubscribe`),
+  'tasks-retry': async (h) => {
+    const id = await h.newDelivery()
+    const claim = await h.claim(id)
+    await h.user(`/v1/tasks/${id}/report`, {
+      claim_id: claim,
+      status: 'failed',
+      summary: '做不了',
+      reason: '缺材料',
+    })
+    return post(`/v1/tasks/${id}/retry`)
+  },
+  'tasks-reply': async (h) => {
+    const id = await h.newDelivery()
+    const claim = await h.claim(id)
+    await h.user(`/v1/tasks/${id}/report`, {
+      claim_id: claim,
+      status: 'question',
+      summary: '需要选定标题',
+      question: '标题用哪个？',
+      options: [
+        { label: 'A', description: '简短标题' },
+        { label: 'B', description: '详细标题' },
+      ],
+      recommended: 'A',
+    })
+    return post(`/v1/tasks/${id}/reply`, { kind: 'text', text: '用 A' })
+  },
+  'tasks-claim': async (h) => post(`/v1/tasks/${await h.newDelivery()}/claim`),
+  'tasks-accept': async (h) => {
+    const s = await h.submitted()
+    return post(`/v1/tasks/${s.id}/accept`, { submission_id: s.submission })
+  },
+  'tasks-return': async (h) => {
+    const s = await h.submitted()
+    return post(`/v1/tasks/${s.id}/return`, { submission_id: s.submission, reason: '再改改' })
+  },
+  events: async () => ({ path: '/v1/events?after=0' }),
+  'nodes-register': async () =>
+    post('/v1/nodes', {
+      node_id: 'n-guard',
+      hostname: 'h',
+      version: '0',
+      capabilities: ['executor:none'],
+    }),
+  'nodes-list': async () => ({ path: '/v1/nodes' }),
+  'nodes-isolation-notice': async () => post('/v1/nodes/n-guard/isolation-notices'),
+  'leases-acquire': async () =>
+    post('/v1/leases', { node_id: 'n-guard', capabilities: ['executor:none'], wait_s: 0 }),
+  'leases-renew': async () => post('/v1/leases/l-none/renew'),
+  'leases-complete': async () => post('/v1/leases/l-none/complete'),
+  'briefs-update': async () => post('/v1/briefs'),
+  'briefs-context': async () => ({ path: '/v1/briefs/context?workspace=ws/demo' }),
+  'supervisor-ask': async () => post('/v1/supervisor/questions'),
+  'supervisor-patrol-report': async () => post('/v1/supervisor/patrol-report'),
+  'task-proposals-create': async () => post('/v1/task-proposals'),
+  'decisions-review': async () => post('/v1/decisions/review'),
+  'merge-requests-create': async () => post('/v1/merge-requests'),
+  'supervisor-respond': async () => post('/v1/supervisor/respond'),
+  'leases-ack-reply': async () => post('/v1/leases/l-none/ack-reply'),
+}

@@ -247,41 +247,71 @@ describe('角色凭据默认拒绝（D4）', () => {
     expect(page.text).not.toContain('整理周报')
   })
 
-  test('可见范围接通之前，角色凭据读不到任何任务或知识：七个按范围放行的接口都 403 forbidden，存在与不存在的编号结果相同', async () => {
+  test('七个按范围放行的接口：角色只读到可见范围；看不到的编号与不存在的编号响应相同；写接口仍不放行', async () => {
+    // 第 2 节这里断言"可见范围接通之前一律 403"；第 4 节接上真实过滤后改为断言过滤后的结果（add-role-claims 4.1）。
     const { call, seq, newTask } = await start()
-    const id = await newTask()
-    await newTask('ws/demo-other')
+    const mine = await newTask()
+    const hidden = await newTask('ws/demo-other')
+    const ghost = 't-ffffffffffff'
     const before = await seq()
+    // 列表：bot 只有 ws/demo，只列出那一张。
+    const list = await call('/v1/tasks', { token: bot })
+    expect(list.status).toBe(200)
+    expect((list.body.data as { tasks: { id: string }[] }).tasks.map((t) => t.id)).toEqual([mine])
+    expect(list.text).not.toContain(hidden)
+    // 详情：看得到的 200；看不到的与不存在的除编号外逐字节相同（404 not_found）。
+    expect((await call(`/v1/tasks/${mine}`, { token: bot })).status).toBe(200)
+    const same = (a: Reply, aId: string, b: Reply, bId: string) =>
+      expect([a.status, a.text.replaceAll(aId, 'ID')]).toEqual([
+        b.status,
+        b.text.replaceAll(bId, 'ID'),
+      ])
     const reqs = (task: string) =>
       [
-        ['GET', '/v1/tasks', undefined],
         ['GET', `/v1/tasks/${task}`, undefined],
         ['POST', `/v1/tasks/${task}/claim`, {}],
         ['POST', `/v1/tasks/${task}/report`, { status: 'ready' }],
-        ['POST', '/v1/delivery-tasks', { goal: 'x', workspace: 'ws/demo' }],
-        ['POST', '/v1/kb/search', { query: '周报' }],
-        ['POST', '/v1/kb/get', { id: 'x' }],
       ] as const
-    for (const [[method, path, body], [, ghostPath]] of reqs(id).map(
-      (r, i) => [r, reqs('t-ffffffffffff')[i] as typeof r] as const,
-    )) {
-      const seen = await call(path, { token: helper, method, body })
-      const ghost = await call(ghostPath, { token: helper, method, body })
-      expect([path, ...code(seen)]).toEqual([path, 403, 'forbidden'])
-      expect(seen.text).toBe(ghost.text)
+    for (const [i, [method, path, body]] of reqs(hidden).entries()) {
+      const seen = await call(path, { token: bot, method, body })
+      const [, ghostPath] = reqs(ghost)[i] ?? []
+      const missing = await call(ghostPath as string, { token: bot, method, body })
+      expect([path, ...code(seen)]).toEqual([path, 404, 'not_found'])
+      same(seen, hidden, missing, ghost)
       expect(seen.text).not.toContain('整理周报')
     }
+    // 领取与上报：看得到的任务也仍只给本人（写成功在第 5 节接上）。
+    expect(code(await call(`/v1/tasks/${mine}/claim`, { token: bot, body: {} }))).toEqual([
+      403,
+      'user_only',
+    ])
+    expect(
+      code(await call(`/v1/tasks/${mine}/report`, { token: bot, body: { status: 'ready' } })),
+    ).toEqual([403, 'user_only'])
+    // 建任务：没有建任务能力的角色 403。
+    expect(
+      code(
+        await call('/v1/delivery-tasks', { token: bot, body: { goal: 'x', workspace: 'ws/demo' } }),
+      ),
+    ).toEqual([403, 'forbidden'])
+    // 知识：检索放行；读不存在与读不到的条目都是 404 not_found。
+    expect((await call('/v1/kb/search', { token: bot, body: { query: '周报' } })).status).toBe(200)
+    expect(code(await call('/v1/kb/get', { token: bot, body: { id: 'x' } }))).toEqual([
+      404,
+      'not_found',
+    ])
     for (const def of [ENDPOINTS['tasks-list'], ENDPOINTS['tasks-show']]) {
       expect(def.role).toBe('scoped')
     }
     expect(await seq()).toBe(before)
     // 本人照常。
-    expect((await call(`/v1/tasks/${id}`)).status).toBe(200)
+    expect((await call(`/v1/tasks/${hidden}`)).status).toBe(200)
   })
 
-  test('请求写法变体：末尾斜杠、大小写、路径编码、HEAD、OPTIONS、网页与静态资源都读不到任务和知识', async () => {
+  test('请求写法变体：末尾斜杠、大小写、路径编码、HEAD、OPTIONS、网页与静态资源都读不到看不到的任务和知识', async () => {
     const { call, newTask, seq } = await start()
-    const id = await newTask()
+    // 任务建在 bot 看不到的项目里；第 4 节之后能进处理器的写法拿到的也只是过滤后的结果。
+    const id = await newTask('ws/demo-other')
     const before = await seq()
     const encoded = `/v1/tasks/${encodeURIComponent(id).replace(/t/, '%74')}`
     const variants: [string, string, unknown?][] = [
@@ -308,17 +338,20 @@ describe('角色凭据默认拒绝（D4）', () => {
     ]
     const results: Record<string, number> = {}
     for (const [method, path, body] of variants) {
-      const r = await call(path, { token: helper, method, ...(body ? { body } : {}) })
+      const r = await call(path, { token: bot, method, ...(body ? { body } : {}) })
       const key = `${method} ${path}`
       results[key] = r.status
-      expect([key, r.text.includes('整理周报'), r.text.includes(id)]).toEqual([key, false, false])
-      // 只有公开的静态资源能 200；其余都不是成功。
-      if (!path.startsWith('/ui/static/')) expect([key, r.status === 200]).toEqual([key, false])
+      // 看不到的任务按不存在回答，消息里只回显请求的编号（与不存在的编号相同）；此外不出现这张任务的任何内容。
+      const rest = r.text.replace(`没有任务 ${id}`, '')
+      expect([key, rest.includes('整理周报'), rest.includes(id)]).toEqual([key, false, false])
+      // 200 只有公开的静态资源与过滤后的任务列表（列表里没有看不到的那张，上一行已断言）。
     }
     expect(await seq()).toBe(before)
-    // HEAD 按 GET 的处理器执行，临时闸门不看方法，照样拦下。
-    expect(results['HEAD /v1/tasks']).toBe(403)
-    expect(results[`HEAD /v1/tasks/${id}`]).toBe(403)
+    // HEAD 按 GET 的处理器执行，过滤在处理器里：列表 200（过滤后），看不到的详情与不存在相同（404）。
+    expect(results['HEAD /v1/tasks']).toBe(200)
+    expect(results[`HEAD /v1/tasks/${id}`]).toBe(404)
+    const viaEncoded = await call('/v1/%74asks', { token: bot })
+    expect((viaEncoded.body.data as { tasks: unknown[] }).tasks).toEqual([])
     // 使用者令牌同样的请求：与角色领取之前的行为一致。
     const user: Record<string, number> = {}
     for (const [method, path, body] of variants) {
@@ -334,9 +367,10 @@ describe('角色凭据默认拒绝（D4）', () => {
     ).toEqual(
       statuses(
         // 角色：大写的 /V1 不在 /v1 下，没有这个路由（404，不经认证、不读数据）；网页要网页会话（401）；
-        // 静态资源公开；其余都在认证或临时闸门处 403。
+        // 静态资源公开；命中任务列表与详情模板的写法进处理器按可见范围过滤（列表 200 且不含看不到的任务，
+        // 看不到的详情与大写编号都是 404，与不存在相同）；其余没有对应模板的写法在认证处 403。
         [
-          403, 404, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 401, 401, 401,
+          403, 404, 403, 200, 403, 404, 404, 403, 200, 404, 403, 403, 403, 403, 403, 401, 401, 401,
           200, 200,
         ],
         // 使用者：路径编码按解码后的路由匹配、HEAD 按 GET 处理（200）；其他写法没有路由（404）。

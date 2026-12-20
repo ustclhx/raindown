@@ -1,6 +1,7 @@
 import {
   cancelTaskData,
   cancelTaskRequest,
+  canSeeTask,
   createTaskData,
   ENDPOINTS,
   type EndpointName,
@@ -8,6 +9,7 @@ import {
   eventGetQuery,
   fail,
   hiddenFromWorker,
+  type LedgerEvent,
   listTasksData,
   ok,
   PROTOCOL_ERRORS,
@@ -17,8 +19,12 @@ import {
   replyTaskData,
   retryTaskData,
   retryTaskRequest,
+  roleTaskListData,
+  roleTaskShowData,
   showTaskQuery,
+  taskNotFound,
   taskShowResponse,
+  toEventOut,
   toJsonDocument,
   USER_ACTOR,
   unsubscribeTaskData,
@@ -26,6 +32,7 @@ import {
 import { type Context, Hono, type MiddlewareHandler } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { z } from 'zod'
+import { callerFrom } from '../principals/caller.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import { asMiddleware, userOnly } from '../server/auth.ts'
 import type { LedgerStore } from './store.ts'
@@ -38,7 +45,10 @@ import { fieldIssues, type TaskService } from './tasks.ts'
  */
 
 export interface TaskRoutesDeps {
-  ledger: Pick<LedgerStore, 'rebuild' | 'eventsAfter' | 'getTask' | 'wakeOf' | 'taskHasPrInput'>
+  ledger: Pick<
+    LedgerStore,
+    'rebuild' | 'eventsAfter' | 'getTask' | 'wakeOf' | 'taskHasPrInput' | 'roleTaskLookup'
+  >
   tasks: TaskService
 }
 
@@ -117,6 +127,12 @@ function workerLike(c: Context): boolean {
   return auth?.kind === 'task' || (c.get('actor') !== USER_ACTOR && auth?.kind !== 'wake')
 }
 
+/** 真正的使用者本人（add-role-claims D5）：只有本人读到结果单的提交键与摘要（D6）。 */
+export function isUserCaller(c: Context): boolean {
+  const auth = c.get('auth')
+  return auth !== undefined && callerFrom(auth, c.get('actor') ?? 'unknown').kind === 'user'
+}
+
 export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
   const { ledger, tasks } = deps
   const app = new Hono()
@@ -135,31 +151,52 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
     return respond(c, r, createTaskData, r.ok && r.data.created ? 201 : 200)
   })
 
+  // 过滤都写在处理器里：HEAD 请求按 GET 的处理器执行，同样只拿到过滤后的结果（add-role-claims D6）。
   app.get(ENDPOINTS['tasks-list'].path, (c) => {
     const query = c.req.query()
     const auth = c.get('auth')
-    // PR 关联读取指针同样按可信唤醒检查范围，不能通过修改指针参数跨 workspace。
-    if (auth?.kind === 'wake' && query.pr !== undefined) {
-      if (query.workspace !== undefined && query.workspace !== auth.wake.workspace)
-        return respond(c, fail('failure', 'not_found', '没有可见的 PR 任务列表'), listTasksData)
-      query.workspace = auth.wake.workspace
+    if (auth?.kind === 'role') {
+      return respond(c, tasks.roleListTasks(auth.principal, query), roleTaskListData)
     }
-    return respond(c, tasks.listTasks(query), listTasksData)
+    // 唤醒令牌一律限在所属项目（D6）：不论带不带 pr、kind，带了别的项目返回空列表。
+    return respond(
+      c,
+      tasks.listTasks(
+        query,
+        auth?.kind === 'wake' ? { workspace: auth.wake.workspace } : undefined,
+      ),
+      listTasksData,
+    )
   })
 
   app.get(ENDPOINTS['tasks-show'].path, (c) => {
+    const id = c.req.param('id')
+    const auth = c.get('auth')
+    if (auth?.kind === 'role') {
+      // 先一次取出判定信息、判可见，再解析查询参数；看不到与不存在走同一个出口（D6）。
+      const found = ledger.roleTaskLookup(id)
+      if (!found || !canSeeTask(auth.principal, found.task)) {
+        return respond(c, taskNotFound(id), roleTaskShowData)
+      }
+      return respond(
+        c,
+        tasks.roleShowTask(auth.principal, found.task, c.req.query()),
+        roleTaskShowData,
+      )
+    }
     const parsed = showTaskQuery.safeParse(c.req.query())
     if (!parsed.success)
       return respond(c, usage('任务详情查询参数不合法', parsed.error.issues), taskShowResponse)
-    const id = c.req.param('id')
-    const auth = c.get('auth')
     const task = ledger.getTask(id)
     if (task && auth?.kind === 'wake' && task.workspace !== auth.wake.workspace) {
-      return respond(c, fail('failure', 'not_found', `没有任务 ${id}`), taskShowResponse)
+      return respond(c, taskNotFound(id), taskShowResponse)
     }
     return respond(
       c,
-      tasks.getTask(id, parsed.data, { forWorker: workerLike(c) }),
+      tasks.getTask(id, parsed.data, {
+        forWorker: workerLike(c),
+        withSubmitKeys: isUserCaller(c),
+      }),
       taskShowResponse,
     )
   })
@@ -206,7 +243,12 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
     }
     return respond(
       c,
-      ok({ event: { ...event, payload: redactDeep(event.payload, redactSecrets) } }),
+      ok({
+        event: toEventOut(
+          { ...event, payload: redactDeep(event.payload, redactSecrets) } as LedgerEvent,
+          isUserCaller(c),
+        ),
+      }),
       eventGetData,
     )
   })

@@ -241,9 +241,20 @@ test('PR关联读取指针按可信wake限制workspace，不能通过改写参�
   expect(own.status).toBe(200)
   const page = (await own.json()) as { data: { tasks: { id: string }[] } }
   expect(page.data.tasks.map((task) => task.id)).toEqual(['own'])
-  const outside = await s.read(`/v1/tasks?${query}&workspace=ws/other`, true)
-  expect(outside.status).toBe(404)
-  expect(await outside.json()).toMatchObject({ error: { code: 'not_found' } })
+  // add-role-claims D6：唤醒令牌的列表一律限在所属项目，带别的项目返回空列表（原先是 404）。
+  for (const q of [
+    `${query}&workspace=ws/other`,
+    'workspace=ws/other',
+    `${query}&kind=managed&workspace=ws/other`,
+  ]) {
+    const outside = await s.read(`/v1/tasks?${q}`, true)
+    expect([q, outside.status]).toEqual([q, 200])
+    expect(await outside.json()).toEqual({ ok: true, data: { tasks: [] } })
+  }
+  const all = (await (await s.read('/v1/tasks', true)).json()) as {
+    data: { tasks: { id: string }[] }
+  }
+  expect(all.data.tasks.map((task) => task.id)).toEqual(['own'])
 })
 
 test('worker沿实际长指令指针分页读满原文，同时不能读取原始无任务事件', async () => {

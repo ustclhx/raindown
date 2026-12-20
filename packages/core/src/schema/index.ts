@@ -5,7 +5,9 @@ import { inboxConfigSchema } from '../inbox/config.ts'
 import { inboxItemView } from '../inbox/schema.ts'
 import { ledgerSchemaEntries } from '../ledger/index.ts'
 import { policiesConfigSchema } from '../policy/config.ts'
+import { briefHistoryPageSchema, taskBriefSchema } from '../principals/brief.ts'
 import { principalFile } from '../principals/types.ts'
+import { roleTaskContract, roleTaskListData } from '../principals/visibility.ts'
 import { proposalSchema } from '../proposals/schema.ts'
 import { roleSchema } from '../roles.ts'
 import { baseShape, ENTRY_TYPES, entrySchema, entrySchemas } from './entries.ts'
@@ -60,6 +62,14 @@ export function jsonSchemas(): Record<string, JsonSchema> {
     // 角色文件 config/principals/<标识>.yaml（add-role-claims D2）：input 形态，领取时长可省略。
     'config/principal.schema.json': toJson(principalFile, 'config/principal.schema.json', 'input'),
     'inbox/item.schema.json': toJson(inboxItemView, 'inbox/item.schema.json'),
+    // 角色读任务的四种响应（add-role-claims D6、D8）：列表、任务说明、历史分页、合同。
+    'role/task-list.schema.json': toJson(roleTaskListData, 'role/task-list.schema.json'),
+    'role/task-brief.schema.json': toJson(taskBriefSchema, 'role/task-brief.schema.json'),
+    'role/history-page.schema.json': toJson(
+      briefHistoryPageSchema,
+      'role/history-page.schema.json',
+    ),
+    'role/task-contract.schema.json': toJson(roleTaskContract, 'role/task-contract.schema.json'),
   }
   for (const type of ENTRY_TYPES) {
     const file = `entries/${type}.schema.json`

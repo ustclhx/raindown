@@ -4,7 +4,7 @@ import { ENTRY_TYPES, isResourceType } from '../schema/entries.ts'
 /**
  * 知识读取的 workspace 可见范围（add-worker-credential-isolation D3）。
  *
- * 任务绑定的会话经中枢读取知识时，只能看到本任务所属 workspace 与 `ws/global` 的内容：
+ * 经中枢读取知识时（派工令牌、角色凭据），只能看到可见集合里的内容（见 `KbVisibility`）：
  * - 条目的归属取自 frontmatter 的 `owner`（资源类）与 `workspace`（产品、手册、决策、项目卡片等）；
  *   两者都没有、且类型不要求 owner 的条目属于 global。只要任一归属不在可见范围内，条目就不可见（取严）。
  *   无法判定的归属一律不可见：资源类型（schema 要求 owner）缺少合法 owner；字段存在但为 null、空串、
@@ -18,10 +18,25 @@ import { ENTRY_TYPES, isResourceType } from '../schema/entries.ts'
 /** global workspace 的引用；所有 workspace 都能看到它。 */
 export const GLOBAL_WORKSPACE_REF = 'ws/global'
 
-/** 读取方可见的范围：绑定的 workspace（`ws/<id>`）加 global。 */
+/**
+ * 读取方可见的范围（add-role-claims D6）。由中枢按认证结果生成，请求里不能传：
+ * - `source: 'task'`：派工令牌，`workspaces` 是 `[任务项目, ws/global]`（行为与之前相同），日志按段过滤后可读；
+ * - `source: 'role'`：角色凭据，`workspaces` 是角色的项目（`ws/global` 只在角色写了它时才有），**不读日志**。
+ * 同一组项目可能来自两种身份，所以日志可不可读只看 `source`，不看项目集合。
+ */
 export interface KbVisibility {
-  workspace: string
+  source: 'task' | 'role'
+  workspaces: readonly string[]
 }
+
+/** 派工令牌的可见范围：任务所属项目加 global。 */
+export const taskKbVisibility = (workspace: string): KbVisibility => ({
+  source: 'task',
+  workspaces: [...new Set([workspace, GLOBAL_WORKSPACE_REF])],
+})
+
+/** 这个来源读不读得到日志（journal）：本期只有派工令牌能读（角色读日志 = 不存在）。 */
+export const journalReadable = (v: KbVisibility): boolean => v.source === 'task'
 
 /** 无法判定归属时使用的标记：不是合法的 workspace 引用，永远不可见。 */
 const UNKNOWN_SCOPE = '?'
@@ -66,9 +81,13 @@ export function entryScopes(frontmatter: Record<string, unknown>): string[] {
   return [...out].sort()
 }
 
-/** 归属列表在可见范围内：每个归属都是绑定的 workspace 或 global。 */
+/**
+ * 归属列表在可见范围内：每个归属都在可见集合里；空列表按 `ws/global` 处理，无法判定的归属（`?`）
+ * 永远不在集合里。与 `visibleScopeSql` 是同一条规则。
+ */
 export function scopesVisible(scopes: readonly string[], visibility: KbVisibility): boolean {
-  return scopes.every((s) => s === visibility.workspace || s === GLOBAL_WORKSPACE_REF)
+  const owned = scopes.length === 0 ? [GLOBAL_WORKSPACE_REF] : scopes
+  return owned.every((s) => visibility.workspaces.includes(s))
 }
 
 /** 索引中保存归属列表的编码：排序去重后的 JSON 数组（无歧义，检索与 kb_get 的判定一致）。 */
@@ -76,14 +95,18 @@ export const encodeScopes = (scopes: readonly string[]): string =>
   JSON.stringify([...new Set(scopes)].sort())
 
 /**
- * 可见的全部 scope 编码：可见集合 {绑定 workspace, global} 的每个子集（含空集 = global）。
- * 检索与字段查询在 SQL 中用 `scope IN (...)` 过滤。
+ * 检索与字段查询共用的可见条件（D6）：索引里的 `scope` 是排序去重后的 JSON 数组，"每个归属都在可见集合里"，
+ * 空数组按 `ws/global` 处理。不再枚举子集（n 个项目要 2ⁿ 个编码），参数只有一个：可见项目的 JSON 数组。
  */
-export function visibleScopeEncodings(visibility: KbVisibility): string[] {
-  const set = [...new Set([visibility.workspace, GLOBAL_WORKSPACE_REF])]
-  const subsets: string[][] = [[]]
-  for (const ws of set) for (const s of [...subsets]) subsets.push([...s, ws])
-  return [...new Set(subsets.map(encodeScopes))]
+export function visibleScopeSql(
+  visibility: KbVisibility,
+  column = 'e.scope',
+): { sql: string; params: string[] } {
+  return {
+    sql: `NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN ${column} = '[]' THEN '["${GLOBAL_WORKSPACE_REF}"]' ELSE ${column} END) j
+      WHERE j.value NOT IN (SELECT value FROM json_each(?)))`,
+    params: [JSON.stringify([...visibility.workspaces])],
+  }
 }
 
 /** journal 记录标题行；与 `renderJournalRecord` 的格式严格一致（身份同 `ACTOR_RE`，workspace 同 `WS_REF_RE`）。 */

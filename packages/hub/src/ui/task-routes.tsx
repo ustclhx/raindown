@@ -205,7 +205,8 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       })
     }
     const workspace = c.req.query('workspace') || null
-    const filter = workspace === null ? {} : { workspace }
+    // 看板不列试单（add-role-claims D6）：与项目筛选一样在截断之前。
+    const filter = { ...(workspace === null ? {} : { workspace }), trial: 'exclude' as const }
     const open = ledger
       .listTasks({ ...filter, open_only: true, limit: -1 })
       .sort((a, b) => (a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : 0))
