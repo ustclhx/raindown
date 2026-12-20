@@ -56,7 +56,7 @@ export interface RunningHub {
   stop(): Promise<void>
 }
 
-/** 锁 → 旧账本检查 → token / 配置 → 打开账本 → 路由 → 监听 → 定时维护。 */
+/** 锁 → 旧账本检查 → 配置 → token → 打开账本 → 路由 → 监听 → 定时维护。 */
 export async function startHub(options: StartHubOptions): Promise<Result<RunningHub>> {
   // 拿锁之前对已有的登记表做只读预检（add-bot-access D5）：不合规就拒绝启动，不留下锁文件和使用者令牌。
   // 旧账本仍按原顺序先判：有旧账本时跳过预检，交给持锁后的原有检查，两种拒绝的先后不变。
@@ -116,6 +116,13 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
       await stop()
       return legacy
     }
+    // 配置先于令牌初始化：配置写错时不生成使用者令牌，也不收紧登记表权限、不清理凭据文件
+    // （只恢复了一部分数据目录时，登记表可能还没放回，清理会把仍然有用的凭据文件删掉）。
+    const config = await loadHubConfig(options.home)
+    if (!config.ok) {
+      await stop()
+      return config
+    }
     const token = await ensureHubToken(options.home)
     if (!token.ok) {
       await stop()
@@ -127,11 +134,6 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
       return opened
     }
     tokens = opened.data
-    const config = await loadHubConfig(options.home)
-    if (!config.ok) {
-      await stop()
-      return config
-    }
     if (options.ledger && options.openLedger) throw new Error('ledger 与 openLedger 不能同时提供')
     ledger = options.openLedger ? await options.openLedger() : options.ledger
     const clock = options.clock ?? systemClock
