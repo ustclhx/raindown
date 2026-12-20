@@ -719,6 +719,12 @@ describe('受影响任务按组列出（D2、D16）', () => {
     })
   }
 
+  test('同时撤两份凭据：只有一次响应列出受影响任务', async () => {
+    const { svc } = await held([1, 3])
+    const [a, b] = await Promise.all([svc.revokeToken(credId(1)), svc.revokeCredential(credId(3))])
+    expect([must(a).affected?.length ?? 0, must(b).affected.length]).toEqual([0, 5])
+  })
+
   test('两个入口撤最后一份时结果一致；普通令牌的撤销结果没有受影响任务', async () => {
     const a = await held([1])
     const b = await held([1])

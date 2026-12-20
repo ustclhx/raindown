@@ -138,6 +138,9 @@ const checkFailed = (id: string): Result<never> =>
  * 写入后提交失败时用 `git reset -- <路径>` 恢复索引，正因为这里保证了写入前索引与 HEAD 一致。
  */
 async function stagedGuard(home: string, id: string): Promise<Result<void>> {
+  // config 自己的仓库不可用时 Git 会向上找到别的仓库：先确认工作目录就是仓库根。
+  const root = await git(config(home), ['rev-parse', '--show-prefix'])
+  if (root.code !== 0 || root.stdout.trim() !== '') return checkFailed(id)
   const r = await git(config(home), ['diff', '--cached', '--quiet', '--', repoPath(id)])
   if (r.code === 0) return ok(undefined)
   if (r.code === 1) {
@@ -214,16 +217,21 @@ export async function createPrincipal(
   return withWriteLock(home, async () => {
     const staged = await stagedGuard(home, id)
     if (!staged.ok) return staged
+    const head = await headContent(home, id)
+    if (!head.ok) return head
+    const text = render(prepared.data)
     await mkdir(dir.data, { recursive: true })
     const abs = join(dir.data, `${id}.yaml`)
     try {
-      await writeFile(abs, render(prepared.data), { flag: 'wx' })
+      await writeFile(abs, text, { flag: 'wx' })
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
         return fail('failure', 'role_exists', `角色 ${id} 已经存在（${principalFilePath(id)}）`)
       }
       return fail('failure', 'role_write_failed', `没能写入角色文件 ${principalFilePath(id)}`)
     }
+    // 写入后与 HEAD 一致（例如恢复手动移走的原角色）：没有可提交的变化，直接成功。
+    if (head.data === text) return ok(prepared.data)
     const committed = await commit(home, id, `role: 新建角色 ${id}`)
     if (committed.ok) return ok(prepared.data)
     await restore(home, id, abs, null)
@@ -282,12 +290,11 @@ export async function editPrincipal(
       after: prepared.data,
     }
     const text = render(prepared.data)
-    if (text === current.text) {
-      // 内容没变：已和 HEAD 一致就直接成功，不增加提交；工作区与 HEAD 不同（手改过）时照常提交。
-      const head = await headContent(home, id)
-      if (!head.ok) return head
-      if (head.data === text) return ok(result)
-    }
+    // 区分"要不要写文件"和"要不要提交"：工作区和 HEAD 都已是目标内容时什么都不做；
+    // 目标等于 HEAD、工作区被手改过时写回文件，不提交（没有可提交的变化）。
+    const head = await headContent(home, id)
+    if (!head.ok) return head
+    if (text === current.text && head.data === text) return ok(result)
     const tmp = join(dir.data, `.${id}.yaml.raindown-${randomUUID()}.tmp`)
     try {
       await writeFile(tmp, text, { flag: 'wx' })
@@ -296,6 +303,7 @@ export async function editPrincipal(
       await unlink(tmp).catch(() => {})
       return fail('failure', 'role_write_failed', `没能写入角色文件 ${principalFilePath(id)}`)
     }
+    if (head.data === text) return ok(result)
     const committed = await commit(home, id, `role: 修改角色 ${id}`)
     if (!committed.ok) {
       await restore(home, id, abs, current.text)

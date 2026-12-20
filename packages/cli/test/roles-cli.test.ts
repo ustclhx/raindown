@@ -14,6 +14,7 @@ import {
   writeRegistry,
 } from '../../hub/test/roles-fixtures.ts'
 import { initTempHome } from '../../mcp/test/helpers.ts'
+import { hubTokenRevokeCommand } from '../src/commands/hub.ts'
 import { commands } from '../src/commands/index.ts'
 import { runCli } from '../src/run.ts'
 import { useIsolatedEnv } from './isolated-env.ts'
@@ -255,6 +256,19 @@ describe('收回能力与输出（D2、D3）', () => {
     expect((await cli('role', 'show', 'helper')).doc.data.role.role.can).toEqual([])
   }, 30_000)
 
+  test('角色手改增加能力后 --clear-can 恢复已提交的版本', async () => {
+    const { home } = await setup()
+    expect((await cli('role', 'edit', 'helper', '--name', '已提交')).code).toBe(0)
+    const p = principalPath(home, 'helper')
+    const original = readFileSync(p, 'utf8')
+    writeFileSync(p, original.replace('can: []', 'can: [task_create]'))
+    expect((await cli('role', 'show', 'helper')).doc.data.role.role.can).toEqual(['task_create'])
+    const r = await cli('role', 'edit', 'helper', '--clear-can')
+    expect([r.code, r.doc.error?.code]).toEqual([0, undefined])
+    expect(readFileSync(p, 'utf8')).toBe(original)
+    expect((await cli('role', 'show', 'helper')).doc.data.role.role.can).toEqual([])
+  }, 30_000)
+
   test('role remove 有凭据文件删不掉时，命令行列出这些文件', async () => {
     const { home } = await setup()
     const stuck = join(raindownPaths(home).state, 'credentials', `${credId(3)}.token`)
@@ -272,6 +286,18 @@ describe('收回能力与输出（D2、D3）', () => {
     await setup()
     const role = await cli('hub', 'token', 'revoke', credId(2))
     expect(role.doc.data.affected).toEqual([])
+    const text = hubTokenRevokeCommand.human?.({
+      ...role.doc.data,
+      affected: [
+        {
+          group: 'assigned',
+          actions: ['change_assignee'],
+          tasks: [{ id: 't_asg', goal: '写周报', status: 'queued', due_at: null }],
+        },
+      ],
+    })
+    expect(text).toContain('指给它的待领（可以改派）')
+    expect(text).toContain('t_asg 写周报')
     const issued = await cli('hub', 'token', 'issue', 'node:n1')
     const plain = await cli('hub', 'token', 'revoke', issued.doc.data.token.id)
     expect(Object.keys(plain.doc.data)).toEqual(['token'])

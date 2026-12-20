@@ -484,6 +484,73 @@ describe('config 仓库里使用者自己的改动不丢（D2）', () => {
     expect(await state('alpha')).toEqual({ worktree: null, index: null, head: null })
   })
 
+  for (const [how, breakRepo] of [
+    ['移走 .git', () => renameSync(join(cfg(), '.git'), join(root, 'git-away'))],
+    [
+      '留下空的 .git 目录',
+      () => {
+        renameSync(join(cfg(), '.git'), join(root, 'git-away'))
+        mkdirSync(join(cfg(), '.git'))
+      },
+    ],
+  ] as const) {
+    test(`配置仓库移走后不能使用上层仓库（${how}）`, async () => {
+      await created()
+      const before = await state('helper')
+      expect((await git(root, ['init', '-q'])).code).toBe(0)
+      const args = ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid']
+      expect(
+        (await git(root, [...args, 'commit', '-q', '--allow-empty', '-m', 'outer'])).code,
+      ).toBe(0)
+      const outer = () => git(root, ['rev-parse', 'HEAD'])
+      const tip = (await outer()).stdout
+      breakRepo()
+      try {
+        const failed = { ok: false, error: { code: 'config_check_failed' } }
+        expect(await checkPrincipalRemovable(home, 'helper')).toMatchObject(failed)
+        expect(await editPrincipal(home, 'helper', { name: '改' }, noEvidence)).toMatchObject(
+          failed,
+        )
+        expect(
+          await createPrincipal(
+            home,
+            'abc',
+            { name: '新', kind: 'human', workspaces: ['ws/demo'] },
+            noEvidence,
+          ),
+        ).toMatchObject(failed)
+        expect((await removePrincipalFile(home, 'helper')).ok).toBe(false)
+        expect((await outer()).stdout).toBe(tip)
+        expect(existsSync(file('abc'))).toBe(false)
+      } finally {
+        rmSync(join(cfg(), '.git'), { recursive: true, force: true })
+        renameSync(join(root, 'git-away'), join(cfg(), '.git'))
+      }
+      expect(await state('helper')).toEqual(before)
+    })
+  }
+
+  test('收回未暂存的能力，写回 HEAD 对应的内容，不增加提交', async () => {
+    await created()
+    const before = await state('helper')
+    const count = await commits()
+    write('helper', readFileSync(file('helper'), 'utf8').replace('can: []', 'can: [task_create]'))
+    const r = await editPrincipal(home, 'helper', { can: [] }, noEvidence)
+    expect(r.ok).toBe(true)
+    expect(await state('helper')).toEqual(before)
+    expect(await commits()).toBe(count)
+  })
+
+  test('恢复手动移走的原角色，内容等于 HEAD 时不增加提交', async () => {
+    await created()
+    const before = await state('helper')
+    const count = await commits()
+    rmSync(file('helper'))
+    await created()
+    expect(await state('helper')).toEqual(before)
+    expect(await commits()).toBe(count)
+  })
+
   test('修改时读旧文件与加载同一套约束：超过上限、不是 UTF-8 都报 invalid_role，不改文件', async () => {
     write('big', `name: x\n# ${'x'.repeat(PRINCIPAL_FILE_MAX_BYTES)}\n`)
     const big = readFileSync(file('big'), 'utf8')

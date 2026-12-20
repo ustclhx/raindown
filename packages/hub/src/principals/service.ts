@@ -140,14 +140,15 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
 
   const revokeToken = async (id: string): Promise<Result<RevokeTokenData>> => {
     const before = tokens.list().find((t) => t.id === id)
+    // 撤掉的是最后一份有效凭据（这次才从有效变为撤销）时，列出它手里的任务。
+    // 在撤销之前同步判断、中间不 await：同时撤两份时只有后一份算"最后一份"（tokens.revoke 同步改内存）。
+    const last =
+      before?.role !== undefined &&
+      before.revoked_at === null &&
+      tokens.roleCredentials(before.role.id).every((c) => c.id === id || c.revoked_at !== null)
     const revoked = await tokens.revoke(id)
     if (!revoked.ok || !before?.role) return revoked
-    const roleId = before.role.id
-    // 撤掉的是最后一份有效凭据（这次才从有效变为撤销）时，列出它手里的任务。
-    const last =
-      before.revoked_at === null &&
-      tokens.roleCredentials(roleId).every((c) => c.revoked_at !== null)
-    return ok({ ...revoked.data, affected: last ? affected(roleId) : [] })
+    return ok({ ...revoked.data, affected: last ? affected(before.role.id) : [] })
   }
 
   /** 删除角色时没删掉的凭据文件，写进结果和失败说明。 */
