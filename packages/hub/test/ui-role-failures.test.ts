@@ -78,7 +78,7 @@ describe('签发进行中与签发失败', () => {
     expect(second.status).toBe(202)
     expect(second.res.headers.get('cache-control')).toBe('no-store')
     expect(second.html).toContain('正在签发，结果还没确定')
-    expect(second.html).toContain('请稍后回到角色页查看凭据列表')
+    expect(second.html).toContain('回到角色页看凭据列表里有没有新的一份')
     expect(second.html).not.toContain('data-issued')
     expect(second.html).not.toContain('已签发')
     expect(second.html).not.toContain('#config')
@@ -172,6 +172,10 @@ describe('撤销与删除只成功了一部分', () => {
     expect(failed.status).toBeGreaterThanOrEqual(500)
     expect(failed.html).toContain(`data-revoke-retry="${credential}"`)
     expect(failed.html).toContain('撤销还没有保存成功')
+    // 同一件事只出一个红框：通用错误框不再重复出现，只留带"重试保存撤销"的那个。
+    expect(failed.html).not.toContain('data-error-code=')
+    expect(failed.html.match(/class="page-error"/g)?.length).toBe(1)
+    expect(failed.html).not.toContain('登记表')
     expect(failed.html).toContain(file)
     expect(failed.html).toContain(
       `action="/ui/roles/helper/credentials/${credential}/revoke" enctype="multipart/form-data" data-form="revoke-retry"`,
@@ -206,8 +210,12 @@ describe('撤销与删除只成功了一部分', () => {
     const removed = await e.post('/ui/roles/helper/remove')
     expect(removed.status).toBeGreaterThanOrEqual(500)
     expect(removed.html).toContain(
-      '凭据已全部撤销，角色文件已删除，但删除记录没能保存到配置仓库。请先检查配置仓库。',
+      '凭据已全部撤销，角色也已经删除，这个角色不能再用了。但删除这件事没有记录进数据目录的变更记录里。请在命令行运行 raindown doctor，检查数据目录的状态。',
     )
+    // 只成功一半：标题和大标题都不能写成"已删除"当作完事。
+    expect(removed.html).toContain('<title>角色已删除，但删除记录没保存好 · Raindown</title>')
+    expect(removed.html).toContain('<h1>角色 helper 已删除，但删除记录没保存好</h1>')
+    expect(removed.html).not.toContain('配置仓库')
     expect(removed.html).toContain(`这份凭据文件没能删掉，请手动删除：${file}`)
     expect(removed.html).not.toContain('找不到这个角色')
     expect(existsSync(principalPath(e.home, 'helper'))).toBe(false)
@@ -238,7 +246,7 @@ describe('只成功了一部分时它手里的任务', () => {
     const first = affectedItem(failed.html, task.id)
     expect(first).toContain(`任务编号 <code>${task.id}</code>`)
     expect(first).toContain(`href="/ui/tasks/${task.id}#handoff"`)
-    expect(first).toContain('接管')
+    expect(first).toContain('去任务页接管或转给')
     expect(failed.html).toContain('data-group="running"')
     expect(registryIds(e).find((t) => t.id === 'tok_000000000003')?.revoked_at).toBeNull()
 
@@ -252,8 +260,7 @@ describe('只成功了一部分时它手里的任务', () => {
     expect(page.html).not.toContain('这次操作没有需要另行安排的任务')
     const again = affectedItem(page.html, task.id)
     expect(again).toContain(`任务编号 <code>${task.id}</code>`)
-    expect(again).toContain('接管')
-    expect(again).toContain('转给别的角色')
+    expect(again).toContain('去任务页接管或转给')
     expect(registryIds(e).find((t) => t.id === 'tok_000000000003')?.revoked_at).not.toBeNull()
     // 领取仍有效：中枢不自动放回。
     expect(e.store.activeClaim(task.id)?.claimant).toBe('role:bot2')
@@ -273,7 +280,7 @@ describe('只成功了一部分时它手里的任务', () => {
     expect(removed.status).toBeGreaterThanOrEqual(500)
     expect(removed.html).toContain('data-error-code="config_commit_failed"')
     expect(removed.html).toContain(
-      '凭据已全部撤销，角色文件已删除，但删除记录没能保存到配置仓库。请先检查配置仓库。',
+      '凭据已全部撤销，角色也已经删除，这个角色不能再用了。但删除这件事没有记录进数据目录的变更记录里。请在命令行运行 raindown doctor，检查数据目录的状态。',
     )
     expect(removed.html).toContain(`这份凭据文件没能删掉，请手动删除：${file}`)
     expect(removed.html).not.toContain('找不到这个角色')
@@ -281,7 +288,7 @@ describe('只成功了一部分时它手里的任务', () => {
     const item = affectedItem(removed.html, task.id)
     expect(item).toContain(`任务编号 <code>${task.id}</code>`)
     expect(item).toContain(`href="/ui/tasks/${task.id}#handoff"`)
-    expect(item).toContain('接管')
+    expect(item).toContain('去任务页接管或转给')
     expect(existsSync(principalPath(e.home, 'bot2'))).toBe(false)
   })
 })
@@ -312,9 +319,20 @@ describe('接不下去的试单', () => {
       expect(html).toContain('data-trial-stopped')
       expect(html).toContain('这一轮领取时用的那份凭据已经撤销，这一轮接不下去了')
       expect(html).not.toContain('data-trial-prompt')
-      expect(html).not.toContain('把下面这段话原样交给工具')
+      expect(html).not.toContain('把下面这段话原样发给工具')
       expect(html).toContain('data-step="claimed" data-passed="true"')
     }
+    // "重跑试单"按钮只在角色页上：试单页要先回到角色页。
+    const [afterPage, trialPage, detailPage] = await stoppedPages(
+      e,
+      'bot2',
+      run,
+      revoked.location ?? '',
+    )
+    expect(trialPage).toContain('回到角色页点“重跑试单”')
+    expect(afterPage).toContain('点下面的“重跑试单”')
+    expect(detailPage).toContain('点下面的“重跑试单”')
+    expect(detailPage).toContain('重跑试单</button>')
     expect(e.store.seq()).toBe(seq)
     expect(e.store.getTask(main)?.status).toBe('running')
   })

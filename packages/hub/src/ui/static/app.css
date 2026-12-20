@@ -1833,6 +1833,10 @@ a.btn {
   color: var(--danger);
 }
 
+.task-page .trial-steps li[data-passed="false"][data-waiting="true"] {
+  color: var(--muted);
+}
+
 .task-page .capabilities li[data-state="not_covered"] {
   color: var(--muted);
 }
@@ -1939,4 +1943,53 @@ a.btn {
   .task-page .handoff-buttons .btn {
     flex: 1 1 100%;
   }
+}
+
+/* 10B 第二轮：凭据状态、样例折叠、换手区说明、进行中的试单步骤 */
+.task-page .meta time {
+  color: inherit;
+}
+
+.task-page .cred-head {
+  margin: 0;
+}
+
+.task-page .cred-state {
+  font-weight: 620;
+}
+
+.task-page .credentials > li[data-state="active"] .cred-state {
+  color: var(--ok);
+}
+
+.task-page .credentials details.cancel-task {
+  margin-top: 8px;
+}
+
+.task-page details.sample {
+  margin: 8px 0;
+}
+
+.task-page details.sample > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.task-page .trial-steps li[data-waiting="true"] {
+  color: var(--muted);
+}
+
+.task-page .handoff-promise ul {
+  margin: 2px 0 8px;
+}
+
+.task-page .handoff-promise p {
+  margin: 4px 0 0;
+}
+
+.task-page .actions > .handoff:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
 }

@@ -98,7 +98,7 @@ describe('复制工具的配置', () => {
     expect((await e.post(`/ui/roles/helper/credentials/${a.credential}/revoke`)).status).toBe(303)
     const stale = await e.get(a.next.replace('#config', ''))
     expect(stale.html).toContain('data-config-error')
-    expect(stale.html).toContain('地址里的这份凭据已经撤销或不存在，没有生成配置')
+    expect(stale.html).toContain('所选的这份凭据已经撤销或不存在，没有生成配置')
     expect(configBlocks(stale.html)).toEqual([])
     expect(stale.html).toContain('<option value="" selected')
     expect(stale.html).not.toContain(`<option value="${b.credential}" selected`)
@@ -187,7 +187,7 @@ describe('复制工具的配置', () => {
     expect(page.status).toBe(200)
     expect(configBlocks(page.html)).toEqual([])
     expect(page.html).toContain('data-config-error')
-    expect(page.html).toContain('服务名或角色标识里有需要隐藏的内容，无法生成可复制的配置')
+    expect(page.html).toContain('服务名或角色标识里有看起来像密钥的内容，为防止泄露，没有生成配置')
     expect(page.html).not.toContain(svc)
     for (const tool of TOOLS) {
       const link = toolLink(page.html, tool)

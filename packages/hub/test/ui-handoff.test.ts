@@ -183,7 +183,7 @@ describe('放回之后再转不用再勾', () => {
     expect(failed.status).toBe(200)
     const html = await page(e, task.id)
     expect(html).toContain(
-      '它自己报了失败，等于说它已经停手；如果它实际上还在动，重试后两边可能同时改同一份产出。',
+      '它自己报了失败，通常表示它已经停下；但它如果其实还在运行，重试后可能和新的处理方同时改同一份内容。',
     )
     expect(html).toContain('data-form="retry"')
     expect(handoffForm(html)).toBeNull()
@@ -216,7 +216,9 @@ describe('陈旧的换手', () => {
       note: '第二个窗口',
     })
     expect(b.status).toBe(409)
-    expect(b.html).toContain('这张任务在你打开页面之后变了，请刷新后重新确认')
+    expect(b.html).toContain(
+      '这张任务在你打开页面之后变了，这次没有换手。请刷新页面，看清最新状态后再操作',
+    )
     expect(hasStopBox(b.html)).toBe(true)
     expect(handoffForm(b.html)).not.toContain('checked')
     expect(handoffForm(b.html)).toContain(`name="seen_claim_id" value="${bClaim}"`)
@@ -255,7 +257,7 @@ describe('陈旧的换手', () => {
     const seq = e.store.seq()
     const stale = await submitHandoff(e, task.id, old, { mode: 'takeover', stop: true })
     expect(stale.status).toBe(409)
-    expect(stale.html).toContain('请刷新后重新确认')
+    expect(stale.html).toContain('请刷新页面，看清最新状态后再操作')
     expect(handoffForm(stale.html)).toContain(`name="seen_submission_id" value="${sid}"`)
     expect(e.store.seq()).toBe(seq)
     expect(e.store.getTask(task.id)?.status).toBe('verifying')
@@ -284,7 +286,9 @@ describe('陈旧的换手', () => {
     const seq = e.store.seq()
     const stale = await submitHandoff(e, task.id, w2, { mode: 'takeover', stop: true })
     expect(stale.status).toBe(409)
-    expect(stale.html).toContain('这张任务在你打开页面之后变了，请刷新后重新确认')
+    expect(stale.html).toContain(
+      '这张任务在你打开页面之后变了，这次没有换手。请刷新页面，看清最新状态后再操作',
+    )
     expect(handoffForm(stale.html)).not.toContain('checked')
     expect(e.store.seq()).toBe(seq)
     expect(e.store.getTask(task.id)?.status).toBe('verifying')
@@ -313,7 +317,7 @@ describe('三行记录与每份结果单各写谁交的', () => {
     // 接管（要确认 bot 停手），做完后转给自己带的助手（上一位是本人，不用确认）。
     const running = await page(e, task.id)
     expect(hasStopBox(running)).toBe(true)
-    expect(running).toContain('停手确认只管这一张任务')
+    expect(running).toContain('Raindown 不会停掉正在运行的工具')
     expect(
       (await submitHandoff(e, task.id, running, { mode: 'takeover', stop: true })).status,
     ).toBe(303)
@@ -360,10 +364,10 @@ describe('三行记录与每份结果单各写谁交的', () => {
     const claimId = await roleClaim(e, 2, task.id)
     const before = await page(e, task.id)
     expect(before).toContain('data-previous-call')
-    expect(before).toContain('它最近一次调用中枢是')
-    expect(before).toContain('换手前请先关掉它的会话')
-    expect(before).toContain('保证：')
-    expect(before).toContain('不保证：')
+    expect(before).toContain('它最近一次联系 Raindown：')
+    expect(before).toContain('换手不会自动停掉正在运行的工具')
+    expect(before).toContain('换手能保证的：')
+    expect(before).toContain('换手不能保证的：')
     expect((await submitHandoff(e, task.id, before, { mode: 'takeover', stop: true })).status).toBe(
       303,
     )
@@ -378,7 +382,7 @@ describe('三行记录与每份结果单各写谁交的', () => {
     }
     const after = await page(e, task.id)
     expect(after).toContain(`data-rejected="${claimId}"`)
-    expect(after).toContain('换手后，旧的一方又来写了 3 次，都被拒收')
+    expect(after).toContain('换手后，旧的一方又来写了 3 次，都被拒绝（最近一次')
     expect(after).not.toContain('data-handoff-promise')
 
     const own = await e.create()
@@ -460,9 +464,10 @@ describe('任务页的其他变化', () => {
     const task = await e.create()
     await roleClaim(e, 3, task.id)
     const before = await page(e, task.id)
-    const used = /data-previous-call[^>]*>[^<]*它最近一次调用中枢是 <time datetime="([^"]+)"/.exec(
-      before,
-    )?.[1]
+    const used =
+      /data-previous-call[^>]*>[^<]*它最近一次联系 Raindown：<time datetime="([^"]+)"/.exec(
+        before,
+      )?.[1]
     expect(used).toBeTruthy()
     const removed = await e.post('/ui/roles/bot2/remove')
     expect(removed.status).toBe(303)
@@ -471,8 +476,8 @@ describe('任务页的其他变化', () => {
     expect(link).toBeTruthy()
     const after = (await e.get((link ?? '').replace('#handoff', ''))).html
     expect(after).toContain('上一位是角色 bot2')
-    expect(after).toContain(`它最近一次调用中枢是 <time datetime="${used}"`)
-    expect(after).not.toContain('还没有它调用中枢的记录')
+    expect(after).toContain(`它最近一次联系 Raindown：<time datetime="${used}"`)
+    expect(after).not.toContain('还没有它联系 Raindown 的记录')
   })
 
   test('试单任务页：没有换手区、重试和取消', async () => {
@@ -539,5 +544,80 @@ describe('换手与重试入口的安全做法', () => {
     })
     expect(r.status).toBe(400)
     expect(e.store.seq()).toBe(seq)
+  })
+})
+
+describe('换手区的选择与说明', () => {
+  /** bot 领了任务又到期：状态是"等你安排"，上一位是 bot。 */
+  async function expiredTask() {
+    const clock = stepClock(START, 0)
+    const e = await setup(clock)
+    const task = await e.create()
+    await roleClaim(e, 2, task.id)
+    clock.advance(61 * 60_000)
+    expect(sweepExpiredClaims(e.store, clock)).toBe(1)
+    await e.reactor?.idle()
+    return { e, task }
+  }
+
+  test('到期页：红框带出原截止时间；下拉框不替人预选，上一位带标注；留言在下拉框上面；说明分条、最要紧的一句加粗', async () => {
+    const { e, task } = await expiredTask()
+    const html = await page(e, task.id)
+    const due = e.store.taskClaims(task.id).at(-1)?.due_at ?? ''
+    expect(due).not.toBe('')
+    expect(html).toContain(`（<time datetime="${due}">${absolute(due)}</time>）之前没有交结果`)
+    const form = handoffForm(html) ?? ''
+    expect(html).toContain('<h3>换手</h3>')
+    expect(form).toContain('<option value="" selected')
+    expect(form).toContain('请选择角色')
+    expect(form).toContain('自动评审（bot）（上一位）')
+    expect(form).not.toMatch(/<option value="bot"[^>]* selected/)
+    expect(form.indexOf('name="note"')).toBeGreaterThan(-1)
+    expect(form.indexOf('name="note"')).toBeLessThan(form.indexOf('name="to"'))
+    expect(form.indexOf('name="to"')).toBeLessThan(form.indexOf('name="mode" value="takeover"'))
+    expect(html).toContain('<strong>换手不会自动停掉正在运行的工具。</strong>')
+    expect(html).toContain('href="/ui/roles/bot"')
+    // 原有的每一点都还在，且分条写。
+    const promise = html.slice(html.indexOf('data-handoff-promise'))
+    for (const point of [
+      '旧的领取不能再往 Raindown 写任何东西',
+      '推过的提交、发出的消息，Raindown 看不见，也拦不住',
+      '&quot;已停下&quot;是否属实，Raindown 没法核实',
+      '旧角色如果还能进这个项目，照样能读这张任务',
+      '同一个角色的另一份凭据，仍有这个角色的权限',
+      '不同任务之间不互相拦',
+    ]) {
+      expect(promise).toContain(point)
+    }
+    expect(html).not.toContain('对方电脑')
+    expect(html).not.toContain('中枢')
+    expect(html).not.toContain('换人')
+  })
+
+  test('不选角色就点"转给所选角色"：不换手、写明请先选角色；接管不受下拉框影响', async () => {
+    const { e, task } = await expiredTask()
+    const html = await page(e, task.id)
+    const seq = e.store.seq()
+    const none = await submitHandoff(e, task.id, html, { mode: 'reassign', stop: true })
+    expect(none.status).toBe(422)
+    expect(none.html).toContain('请先在上面选一个角色')
+    expect(e.store.seq()).toBe(seq)
+    expect(e.store.getTask(task.id)?.status).toBe('blocked')
+    const took = await submitHandoff(e, task.id, html, { mode: 'takeover', stop: true })
+    expect(took.status).toBe(303)
+    expect(e.store.activeClaim(task.id)?.claimant).toBe('user')
+  })
+
+  test('待领任务：从没指派过的写"指给"，指派过的写"改派"', async () => {
+    const e = await setup()
+    const fresh = await e.create()
+    const freshHtml = await page(e, fresh.id)
+    expect(freshHtml).toContain('<h3>指给某个角色</h3>')
+    expect(freshHtml).toContain('指给哪个角色')
+    expect(freshHtml).toContain('指给所选角色')
+    const given = await e.create({ goal: '已经指过的任务', assignee: 'bot2' })
+    const givenHtml = await page(e, given.id)
+    expect(givenHtml).toContain('<h3>改派给某个角色</h3>')
+    expect(givenHtml).toContain('改派给哪个角色')
   })
 })
