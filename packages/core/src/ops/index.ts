@@ -12,6 +12,14 @@ import {
   kbProposeOp,
 } from './proposals.ts'
 import { raindownReportOp } from './report.ts'
+import {
+  roleAddOp,
+  roleCredentialRevokeOp,
+  roleEditOp,
+  roleListOp,
+  roleRemoveOp,
+  roleShowOp,
+} from './roles.ts'
 import { kbGetOp, kbQueryOp, kbSearchOp } from './search.ts'
 import {
   askUserOp,
@@ -41,6 +49,7 @@ export * from './journal.ts'
 export * from './operation.ts'
 export * from './proposals.ts'
 export * from './report.ts'
+export * from './roles.ts'
 export * from './search.ts'
 export * from './supervisor.ts'
 export * from './tasks.ts'
@@ -87,6 +96,12 @@ export const operations = [
   patrolReportOp,
   prMergeRequestOp,
   taskRespondOp,
+  roleListOp,
+  roleShowOp,
+  roleAddOp,
+  roleEditOp,
+  roleRemoveOp,
+  roleCredentialRevokeOp,
 ] as Operation<never, unknown>[]
 
 /**
@@ -102,5 +117,11 @@ export const COMMAND_GROUP_HELP: Readonly<Record<string, string>> = {
     '  现阶段建、领、交、签都只能由你本人来做（命令行和网页都可以），agent 还做不了。',
     '- 托管任务：交给某个角色由机器自动执行，用 task create --file 建。',
     '详细说明见 docs/delivery-tasks.md。',
+  ].join('\n'),
+  role: [
+    '角色是能领任务的身份：每个角色一个文件 config/principals/<标识>.yaml，改了下一次调用就生效。',
+    '- 类别 human：人带着的 agent，它交的结果单记为"代你交"；automated：自动化。',
+    '- 角色只能进自己名单里的项目；删除角色会先撤销它的全部凭据，但不会自动放回它手里的任务。',
+    '托管任务用的执行配置（config/roles/）是另一回事，不在这里管理。',
   ].join('\n'),
 }

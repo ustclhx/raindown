@@ -287,6 +287,8 @@ describe('reply 唤醒（--reply-only）', () => {
         'kb_proposals_list',
         'kb_query',
         'kb_search',
+        'role_list',
+        'role_show',
         'task_list',
         'task_show',
         'ws_brief',

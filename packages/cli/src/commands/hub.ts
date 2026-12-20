@@ -151,7 +151,13 @@ const hubClient = (actor: string) =>
 const tokenRows = (tokens: HubTokenView[]) =>
   renderTable(tokens, [
     { header: 'ID', value: (t) => t.id },
-    { header: '身份', value: (t) => t.actor },
+    {
+      header: '身份',
+      value: (t) =>
+        t.role
+          ? `${t.actor}（角色凭据：${t.role.kind === 'human' ? '人带着的 agent，代你交' : '自动化'}）`
+          : t.actor,
+    },
     { header: '状态', value: (t) => (t.revoked_at ? `已撤销 ${t.revoked_at}` : '有效') },
     { header: '签发时间', value: (t) => t.issued_at },
     { header: '最近使用', value: (t) => t.last_used_at ?? '（从未）' },
@@ -207,5 +213,13 @@ export const hubTokenRevokeCommand = defineCommand({
     args.length !== 1
       ? Promise.resolve(fail('usage', 'invalid_arguments', '用法：raindown hub token revoke <id>'))
       : hubClient(actor).revokeToken(args[0] as string),
-  human: ({ token }) => `已撤销 ${token.id}（身份 ${token.actor}）`,
+  human: ({ token, credential_file }) =>
+    [
+      `已撤销 ${token.id}（身份 ${token.actor}）`,
+      credential_file && !credential_file.removed
+        ? `凭据文件没删掉：${credential_file.path}。本机会话还能读到旧值，但中枢会拒绝它；请手动删除这个文件。`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
 })

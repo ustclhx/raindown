@@ -51,6 +51,7 @@ import {
   type Result,
   readExecutorInfo,
   readIsolationProbeReport,
+  roleActor,
   type SqlValue,
   type SubmissionView,
   sanitizeText,
@@ -280,6 +281,20 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   submissionByKey(taskId: string, claimId: string, submitKey: string): SubmissionRecord | null
   /** 任务当前待验收（pending）的结果单；没有时为 null。 */
   pendingSubmission(taskId: string): SubmissionView | null
+
+  // ---- 角色管理用的查询（add-role-claims D2） ----
+  /**
+   * 账本里用这个角色的凭据写入过的类别（领取、结果单上的凭据快照）；没有为 null。
+   * 使用者转交产生的空凭据领取、指派与试单目标只记标识，不算依据。
+   */
+  roleCredentialKind(roleId: string): 'human' | 'automated' | null
+  /**
+   * 这个角色手里的普通任务（不含试单）：`claim` 它持有有效领取的；`expired` 它的领取到期、
+   * 等使用者安排的；`assigned` 指给它的待领任务。
+   */
+  roleHeldTasks(
+    roleId: string,
+  ): { task: TaskView; via: 'claim' | 'expired' | 'assigned'; due_at: string | null }[]
   /**
    * 文本里是否含有已登记的密钥值（与账本写入时的名单替换用同一份名单，见 scrub.ts）。
    * 只回答是否命中，不暴露名单里的值；供交付约定加载与结果单检查注入（D2、D10）。
@@ -2995,6 +3010,49 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
         ...params,
         o.limit ?? 50,
       ).map(rowToTask)
+    },
+    roleCredentialKind(roleId) {
+      const r = get<{ kind: 'human' | 'automated' }>(
+        `SELECT json_extract(credential_json, '$.kind') AS kind FROM task_claims
+           WHERE credential_json IS NOT NULL AND json_extract(credential_json, '$.role_id') = ?
+         UNION ALL
+         SELECT json_extract(credential_json, '$.kind') AS kind FROM task_submissions
+           WHERE json_extract(credential_json, '$.role_id') = ?
+         LIMIT 1`,
+        roleId,
+        roleId,
+      )
+      return r?.kind ?? null
+    },
+    roleHeldTasks(roleId) {
+      const actor = roleActor(roleId)
+      const rows = all<{
+        id: string
+        via: 'claim' | 'expired' | 'assigned'
+        due_at: string | null
+      }>(
+        `SELECT t.id AS id, 'claim' AS via, c.due_at AS due_at FROM task_claims c
+           JOIN tasks t ON t.id = c.task_id
+           WHERE c.state = 'active' AND c.claimant = ? AND t.trial_run IS NULL
+         UNION ALL
+         SELECT t.id, 'expired', (SELECT due_at FROM task_claims WHERE task_id = t.id
+             ORDER BY claimed_seq DESC LIMIT 1) FROM tasks t
+           WHERE t.status = 'blocked' AND t.trial_run IS NULL
+             AND json_extract(t.blocked_json, '$.reason') = 'claim_expired'
+             AND (SELECT claimant FROM task_claims WHERE task_id = t.id
+                  ORDER BY claimed_seq DESC LIMIT 1) = ?
+         UNION ALL
+         SELECT t.id, 'assigned', NULL FROM tasks t
+           WHERE t.status = 'queued' AND t.assignee = ? AND t.trial_run IS NULL
+         ORDER BY 1`,
+        actor,
+        actor,
+        roleId,
+      )
+      return rows.flatMap((r) => {
+        const row = get<TaskRow>(`${TASK_SELECT} WHERE t.id = ?`, r.id)
+        return row ? [{ task: rowToTask(row), via: r.via, due_at: r.due_at }] : []
+      })
     },
     activeClaim(taskId) {
       const r = get<ClaimRow>(

@@ -168,13 +168,12 @@ describe('Token 认证（hub-daemon 增量）', () => {
     expect(await seq()).toBe(before)
   })
 
-  test('历史里绑定到 role:* 的普通 token：403 reserved_actor，不产生事件；也不能再签发', async () => {
-    const home = await setupHome()
-    const secret = `${BOUND_TOKEN_PREFIX}${'r'.repeat(43)}`
-    mkdirSync(raindownPaths(home).state, { recursive: true })
-    writeFileSync(
-      hubTokensPath(home),
-      JSON.stringify({
+  test('历史里绑定到 role:* 的普通 token（含已撤销）：登记表按损坏处理，中枢拒绝启动，写明怎么改（add-role-claims D3）', async () => {
+    for (const revoked of [null, '2026-10-25T00:00:00.000Z']) {
+      const home = await setupHome()
+      const secret = `${BOUND_TOKEN_PREFIX}${'r'.repeat(43)}`
+      mkdirSync(raindownPaths(home).state, { recursive: true })
+      const registry = JSON.stringify({
         version: 1,
         tokens: [
           {
@@ -183,46 +182,40 @@ describe('Token 认证（hub-daemon 增量）', () => {
             sha256: sha256Hex(secret),
             issued_at: '2026-10-24T00:00:00.000Z',
             last_used_at: null,
-            revoked_at: null,
+            revoked_at: revoked,
           },
         ],
-      }),
-    )
-    const started = await runHub({
-      home,
-      port: 0,
-      logger: { info() {}, warn() {} },
-      secrets: { watch: false },
-    })
-    if (!started.ok) throw new Error(started.error.message)
-    hub = started.data
-    const url = hub.url
-    const userToken = readFileSync(raindownPaths(home).hubToken, 'utf8').trim()
-    const post = async (token: string, path: string, body: unknown) => {
-      const res = await fetch(`${url}${path}`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
       })
-      return { status: res.status, body: (await res.json()) as Reply['body'] }
-    }
-    const seqNow = async () =>
-      ((await (await fetch(`${url}/v1/health`)).json()) as { data: { ledger_seq: number } }).data
-        .ledger_seq
-    const before = await seqNow()
-    for (const key of [undefined, 'plain-key']) {
-      const r = await post(secret, '/v1/tasks', {
-        ...contract,
-        role: 'reviewer',
-        ...(key ? { idempotency_key: key } : {}),
+      writeFileSync(hubTokensPath(home), registry)
+      const started = await runHub({
+        home,
+        port: 0,
+        logger: { info() {}, warn() {} },
+        secrets: { watch: false },
       })
-      expect(r).toMatchObject({ status: 403, body: { error: { code: 'reserved_actor' } } })
+      if (started.ok) {
+        hub = started.data
+        throw new Error('带 role:* 普通记录的登记表不应能启动')
+      }
+      expect(started.error.code).toBe('invalid_hub_tokens')
+      expect(started.error.message).toContain('删掉这些记录')
+      // 拒绝启动不改动登记表。
+      expect(readFileSync(hubTokensPath(home), 'utf8')).toBe(registry)
     }
-    expect(await seqNow()).toBe(before)
+  })
+
+  test('普通签发不能产生 role:* 身份（不区分大小写）', async () => {
+    const { call, seq } = await start()
+    const before = await seq()
     for (const actor of ['role:writer', 'ROLE:writer']) {
-      const r = await post(userToken, '/v1/hub/tokens', { actor, remote: true })
-      expect(r).toMatchObject({ status: 400, body: { error: { code: 'invalid_arguments' } } })
+      for (const remote of [true, false]) {
+        const r = await call('/v1/hub/tokens', { body: { actor, remote } })
+        expect(r).toMatchObject({ status: 400, body: { error: { code: 'invalid_arguments' } } })
+      }
     }
+    const list = await call('/v1/hub/tokens')
+    expect(JSON.stringify(list.body.data)).not.toContain('role:')
+    expect(await seq()).toBe(before)
   })
 
   test('绑定 token 冒充用户：403 actor_mismatch，不产生任何事件', async () => {

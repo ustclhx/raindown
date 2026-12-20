@@ -2,6 +2,7 @@ import {
   checkNoLegacyLedger,
   fail,
   loadHubConfig,
+  loadPrincipal,
   ok,
   type Result,
   raindownPaths,
@@ -28,8 +29,11 @@ export interface StartHubOptions
   /** 已打开的账本由调用者确保单实例；优先使用 openLedger，在取得锁后才打开数据库。 */
   ledger?: HubLedger
   openLedger?: () => HubLedger | Promise<HubLedger>
-  /** 账本打开后再构造的子应用（例如任务路由），与 mount 一起挂载在认证之后。 */
-  routes?: (ledger: HubLedger) => NonNullable<HubDeps['mount']>
+  /**
+   * 账本打开后再构造的子应用（例如任务路由），与 mount 一起挂载在认证之后。
+   * `tokens` 是登记表与它的写入队列（角色管理与撤销共用，add-role-claims D2、D3）。
+   */
+  routes?: (ledger: HubLedger, ctx: { tokens: HubTokenStore }) => NonNullable<HubDeps['mount']>
   /** 测试可用 0 申请随机端口；默认读取 hub.yaml。 */
   port?: number
   runtime?: Runtime
@@ -120,6 +124,8 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
     const app = createHubApp({
       token: token.data,
       tokens,
+      // 每次用角色凭据认证都现读角色文件（add-role-claims D2）。
+      principals: (id) => loadPrincipal(options.home, id),
       clock,
       ...(options.leaseHolders ? { leaseHolders: options.leaseHolders } : {}),
       ...(options.wakeTokens ? { wakeTokens: options.wakeTokens } : {}),
@@ -129,7 +135,7 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
       ...(options.version ? { version: options.version } : {}),
       mount: [
         ...(options.mount ?? []),
-        ...(ledger && options.routes ? options.routes(ledger) : []),
+        ...(ledger && options.routes ? options.routes(ledger, { tokens }) : []),
       ],
     })
     server = await serve(app.fetch, {

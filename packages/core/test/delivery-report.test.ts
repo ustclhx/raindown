@@ -323,7 +323,18 @@ describe('交付任务的接口登记（D8、D12、D13）', () => {
       .filter(([, def]) => def.userOnly === true)
       .map(([name]) => name)
       .sort()
-    expect(userOnly).toEqual(['tasks-accept', 'tasks-reply', 'tasks-return', 'tasks-unsubscribe'])
+    expect(userOnly).toEqual([
+      'role-credentials-revoke',
+      'roles-add',
+      'roles-edit',
+      'roles-list',
+      'roles-remove',
+      'roles-show',
+      'tasks-accept',
+      'tasks-reply',
+      'tasks-return',
+      'tasks-unsubscribe',
+    ])
   })
 
   test('签收与退回必须带提交编号，退回原因 trim 后必填', () => {

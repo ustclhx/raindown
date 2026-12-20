@@ -1,0 +1,338 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { stringify } from 'yaml'
+import {
+  createPrincipal,
+  type DoctorReport,
+  editPrincipal,
+  git,
+  initRaindownHome,
+  listPrincipals,
+  loadPrincipal,
+  PRINCIPAL_FILE_MAX_BYTES,
+  type PrincipalKind,
+  removePrincipalFile,
+  runDoctor,
+} from '../src/index.ts'
+import { doctorOptions } from './doctor-helpers.ts'
+
+/**
+ * 角色文件的读取与写入（add-role-claims 2.1、2.2、2.8，D2）：照搬交付约定的读法、逐字段报告问题、
+ * 不缓存；写入排他新建、临时文件改名、在 config 仓库提交；项目存在；类别只在与依据冲突时不能改。
+ */
+
+let root: string
+let home: string
+const dir = () => join(home, 'config', 'principals')
+const file = (id: string) => join(dir(), `${id}.yaml`)
+const write = (id: string, content: string) => writeFileSync(file(id), content)
+const noEvidence = () => null
+const evidence = (kind: PrincipalKind) => () => kind
+
+const VALID = {
+  name: '写作助手',
+  kind: 'human',
+  owner: 'user',
+  workspaces: ['ws/demo'],
+  can: [],
+}
+
+beforeEach(async () => {
+  root = mkdtempSync(join(tmpdir(), 'raindown-principals-'))
+  home = join(root, 'home')
+  const init = await initRaindownHome(home)
+  if (!init.ok) throw new Error(init.error.message)
+  mkdirSync(join(home, 'config', 'workspaces'), { recursive: true })
+  for (const id of ['demo', 'demo-other']) {
+    writeFileSync(
+      join(home, 'config', 'workspaces', `${id}.yaml`),
+      stringify({ id, kind: 'product', name: id, description: '测试', repos: [] }),
+    )
+  }
+  mkdirSync(dir(), { recursive: true })
+})
+afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+const commits = async () =>
+  Number((await git(join(home, 'config'), ['rev-list', '--count', 'HEAD'])).stdout.trim())
+
+describe('读取（2.1）', () => {
+  test('合法文件：标识取自文件名，领取时长缺省 120；每次现读', async () => {
+    write('helper', stringify(VALID))
+    expect(await loadPrincipal(home, 'helper')).toEqual({
+      ok: true,
+      data: { id: 'helper', ...VALID, claim_minutes: 120 } as never,
+    })
+    write('helper', stringify({ ...VALID, workspaces: ['ws/demo', 'ws/demo-other'] }))
+    const again = await loadPrincipal(home, 'helper')
+    expect(again.ok && again.data.workspaces).toEqual(['ws/demo', 'ws/demo-other'])
+  })
+
+  test('不认识的键、不合法的值、不存在的项目：invalid_role，逐字段报告，不回显内容', async () => {
+    write('helper', stringify({ ...VALID, secret_note: 'hello-value', claim_minutes: 3 }))
+    const r = await loadPrincipal(home, 'helper')
+    expect(r).toMatchObject({ ok: false, error: { code: 'invalid_role' } })
+    if (r.ok) return
+    const problems = (r.error.details as { problems: { path: string }[] }).problems
+    expect(problems.map((p) => p.path).sort()).toEqual(['claim_minutes', 'secret_note'])
+    expect(JSON.stringify(r.error)).not.toContain('hello-value')
+
+    write('helper', stringify({ ...VALID, workspaces: ['ws/nowhere'] }))
+    expect(await loadPrincipal(home, 'helper')).toMatchObject({
+      ok: false,
+      error: {
+        code: 'invalid_role',
+        details: { problems: [{ path: 'workspaces.0', message: '项目 ws/nowhere 不存在' }] },
+      },
+    })
+  })
+
+  test('不存在、标识不合法、链接、目录、超过 16 KiB、YAML 别名', async () => {
+    expect(await loadPrincipal(home, 'ghost')).toMatchObject({
+      ok: false,
+      error: { code: 'role_not_found' },
+    })
+    expect(await loadPrincipal(home, 'User')).toMatchObject({ error: { code: 'role_not_found' } })
+    const outside = join(root, 'outside.yaml')
+    writeFileSync(outside, stringify(VALID))
+    symlinkSync(outside, file('linked'))
+    expect(await loadPrincipal(home, 'linked')).toMatchObject({
+      error: { code: 'role_not_found' },
+    })
+    mkdirSync(file('folder'))
+    expect(await loadPrincipal(home, 'folder')).toMatchObject({
+      error: { code: 'role_not_found' },
+    })
+    write('big', `${stringify(VALID)}#${'x'.repeat(PRINCIPAL_FILE_MAX_BYTES)}\n`)
+    expect(await loadPrincipal(home, 'big')).toMatchObject({ error: { code: 'invalid_role' } })
+    write(
+      'alias',
+      'base: &a ws/demo\nname: x\nkind: human\nowner: user\nworkspaces: [*a]\ncan: []\n',
+    )
+    expect(await loadPrincipal(home, 'alias')).toMatchObject({
+      error: { code: 'invalid_role' },
+    })
+  })
+
+  test('config/principals 是链接时按不存在处理', async () => {
+    rmSync(dir(), { recursive: true })
+    const real = join(root, 'elsewhere')
+    mkdirSync(real)
+    writeFileSync(join(real, 'helper.yaml'), stringify(VALID))
+    symlinkSync(real, dir())
+    expect(await loadPrincipal(home, 'helper')).toMatchObject({
+      error: { code: 'role_not_found' },
+    })
+    expect((await listPrincipals(home)).dir.state).toBe('unsafe')
+  })
+
+  test('手工移走再移回：移走期间不存在，移回后照常', async () => {
+    write('helper', stringify(VALID))
+    renameSync(file('helper'), join(root, 'helper.yaml'))
+    expect(await loadPrincipal(home, 'helper')).toMatchObject({
+      error: { code: 'role_not_found' },
+    })
+    renameSync(join(root, 'helper.yaml'), file('helper'))
+    expect((await loadPrincipal(home, 'helper')).ok).toBe(true)
+  })
+})
+
+describe('写入（2.2）', () => {
+  test('新建：生成文件、类别人参与、负责人本人、领取时长 120，config 仓库多一个提交', async () => {
+    const before = await commits()
+    const r = await createPrincipal(
+      home,
+      'helper',
+      { name: '写作助手', kind: 'human', workspaces: ['ws/demo'] },
+      noEvidence,
+    )
+    expect(r).toEqual({
+      ok: true,
+      data: {
+        id: 'helper',
+        name: '写作助手',
+        kind: 'human',
+        owner: 'user',
+        workspaces: ['ws/demo'],
+        can: [],
+        claim_minutes: 120,
+      },
+    })
+    expect(readFileSync(file('helper'), 'utf8')).toStartWith('# 角色：能领任务的身份')
+    expect(await commits()).toBe(before + 1)
+    const status = await git(join(home, 'config'), ['status', '--porcelain', '--', 'principals'])
+    expect(status.stdout.trim()).toBe('')
+  })
+
+  test('项目不存在：unknown_workspace，不生成文件，不提交', async () => {
+    const before = await commits()
+    const r = await createPrincipal(
+      home,
+      'helper',
+      { name: 'x', kind: 'human', workspaces: ['ws/nowhere'] },
+      noEvidence,
+    )
+    expect(r).toMatchObject({ ok: false, error: { code: 'unknown_workspace' } })
+    expect(() => readFileSync(file('helper'))).toThrow()
+    expect(await commits()).toBe(before)
+  })
+
+  test('标识是保留身份或子命令名（不区分大小写）：invalid_role，指出标识不能用', async () => {
+    for (const id of ['user', 'Supervisor', 'show', 'hub', 'trial']) {
+      const r = await createPrincipal(
+        home,
+        id,
+        { name: 'x', kind: 'human', workspaces: ['ws/demo'] },
+        noEvidence,
+      )
+      expect(r).toMatchObject({ ok: false, error: { code: 'invalid_role' } })
+      const problems = r.ok ? [] : (r.error.details as { problems: { path: string }[] }).problems
+      expect(problems.length).toBeGreaterThan(0)
+      expect(problems.every((p) => p.path === 'id')).toBe(true)
+    }
+  })
+
+  test('字段不合法：invalid_role 逐字段；已存在：role_exists', async () => {
+    const bad = await createPrincipal(
+      home,
+      'helper',
+      { name: '', kind: 'robot', workspaces: ['ws/demo'], claim_minutes: 1 },
+      noEvidence,
+    )
+    expect(bad).toMatchObject({ ok: false, error: { code: 'invalid_role' } })
+    if (!bad.ok) {
+      const paths = (bad.error.details as { problems: { path: string }[] }).problems.map(
+        (p) => p.path,
+      )
+      expect(paths.sort()).toEqual(['claim_minutes', 'kind', 'name'])
+    }
+    const input = { name: 'x', kind: 'human', workspaces: ['ws/demo'] }
+    expect((await createPrincipal(home, 'helper', input, noEvidence)).ok).toBe(true)
+    expect(await createPrincipal(home, 'helper', input, noEvidence)).toMatchObject({
+      error: { code: 'role_exists' },
+    })
+  })
+
+  test('类别：有依据时只能是依据的类别（新建与修改都核对）；没有依据时任意', async () => {
+    const input = { name: 'x', kind: 'automated', workspaces: ['ws/demo'] }
+    expect(await createPrincipal(home, 'bot', input, evidence('human'))).toMatchObject({
+      error: { code: 'role_kind_immutable' },
+    })
+    expect((await createPrincipal(home, 'bot', input, noEvidence)).ok).toBe(true)
+    const kept = readFileSync(file('bot'), 'utf8')
+    expect(
+      await editPrincipal(home, 'bot', { kind: 'human' }, evidence('automated')),
+    ).toMatchObject({ error: { code: 'role_kind_immutable' } })
+    expect(readFileSync(file('bot'), 'utf8')).toBe(kept)
+    const edited = await editPrincipal(home, 'bot', { kind: 'human' }, noEvidence)
+    expect(edited.ok && edited.data.after.kind).toBe('human')
+  })
+
+  test('修改：只改给出的字段，返回修改前后；提交一次；没有这个角色 role_not_found', async () => {
+    await createPrincipal(
+      home,
+      'helper',
+      { name: 'x', kind: 'human', workspaces: ['ws/demo', 'ws/demo-other'] },
+      noEvidence,
+    )
+    const before = await commits()
+    const r = await editPrincipal(home, 'helper', { workspaces: ['ws/demo'] }, noEvidence)
+    expect(r).toMatchObject({
+      ok: true,
+      data: {
+        before: { workspaces: ['ws/demo', 'ws/demo-other'] },
+        after: { name: 'x', workspaces: ['ws/demo'] },
+      },
+    })
+    expect(await commits()).toBe(before + 1)
+    expect(await editPrincipal(home, 'ghost', { name: 'y' }, noEvidence)).toMatchObject({
+      error: { code: 'role_not_found' },
+    })
+  })
+
+  test('修改能把手改坏的文件改好', async () => {
+    write('helper', stringify({ ...VALID, claim_minutes: 1 }))
+    const r = await editPrincipal(home, 'helper', { claim_minutes: 30 }, noEvidence)
+    expect(r).toMatchObject({ ok: true, data: { before: null, after: { claim_minutes: 30 } } })
+    expect((await loadPrincipal(home, 'helper')).ok).toBe(true)
+  })
+
+  test('删除：删文件并提交', async () => {
+    await createPrincipal(
+      home,
+      'helper',
+      { name: 'x', kind: 'human', workspaces: ['ws/demo'] },
+      noEvidence,
+    )
+    const before = await commits()
+    expect(await removePrincipalFile(home, 'helper')).toEqual({ ok: true, data: undefined })
+    expect(await commits()).toBe(before + 1)
+    expect(await loadPrincipal(home, 'helper')).toMatchObject({
+      error: { code: 'role_not_found' },
+    })
+  })
+
+  test('删除手写进目录、从没提交过的角色文件：只删文件，不报提交失败', async () => {
+    write('handmade', stringify(VALID))
+    const before = await commits()
+    expect(await removePrincipalFile(home, 'handmade')).toEqual({ ok: true, data: undefined })
+    expect(existsSync(file('handmade'))).toBe(false)
+    expect(await commits()).toBe(before)
+  })
+
+  test('同时新建两个角色：都成功，两次提交，没有索引锁报错', async () => {
+    const before = await commits()
+    // 中枢里这两个请求在同一条写入队列里依次执行；这里直接并发调用，靠配置写锁不撞 git 的索引锁。
+    const [a, b] = await Promise.all([
+      createPrincipal(
+        home,
+        'alpha',
+        { name: 'a', kind: 'human', workspaces: ['ws/demo'] },
+        noEvidence,
+      ),
+      createPrincipal(
+        home,
+        'beta',
+        { name: 'b', kind: 'human', workspaces: ['ws/demo'] },
+        noEvidence,
+      ),
+    ])
+    expect([a.ok, b.ok]).toEqual([true, true])
+    expect(await commits()).toBe(before + 2)
+  })
+})
+
+describe('体检（2.8）', () => {
+  test('逐个加载角色文件报告问题；执行配置与角色同名不报冲突；执行配置名 role: 开头提示改名', async () => {
+    write('dev', stringify(VALID))
+    write('broken', stringify({ ...VALID, extra: 1 }))
+    writeFileSync(
+      join(home, 'config', 'roles', 'dev.yaml'),
+      'name: dev\nexecutor: fake\nprompt: 测试\n',
+    )
+    writeFileSync(
+      join(home, 'config', 'roles', 'role:dev.yaml'),
+      'name: role:dev\nexecutor: fake\nprompt: 测试\n',
+    )
+    const report = await runDoctor(home, 'RAINDOWN_HOME', doctorOptions(home))
+    const checks = (report.ok ? report.data : (report.error.details as DoctorReport)).checks
+    expect(checks.find((c) => c.id === 'principal.dev')).toMatchObject({ ok: true })
+    const broken = checks.find((c) => c.id === 'principal.broken')
+    expect(broken).toMatchObject({ ok: false })
+    expect(broken?.message).toContain('config/principals/broken.yaml')
+    expect(broken?.message).toContain('extra')
+    expect(checks.some((c) => !c.ok && /冲突|同名/.test(c.message))).toBe(false)
+    expect(checks.some((c) => c.message.includes('执行配置名不能以 role: 开头，请改名'))).toBe(true)
+  })
+})

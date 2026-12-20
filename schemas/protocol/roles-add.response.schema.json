@@ -1,0 +1,83 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/roles-add.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,23}$",
+              "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+            },
+            "name": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "human",
+                "automated"
+              ]
+            },
+            "owner": {
+              "type": "string",
+              "const": "user"
+            },
+            "workspaces": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                "description": "workspace 标识，形如 ws/<id>"
+              }
+            },
+            "can": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "task_create"
+                ]
+              }
+            },
+            "claim_minutes": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "kind",
+            "owner",
+            "workspaces",
+            "can",
+            "claim_minutes"
+          ],
+          "additionalProperties": false,
+          "title": "角色"
+        }
+      },
+      "required": [
+        "role"
+      ],
+      "additionalProperties": false,
+      "title": "POST /v1/roles"
+    }
+  },
+  "required": [
+    "ok",
+    "data"
+  ],
+  "additionalProperties": false
+}

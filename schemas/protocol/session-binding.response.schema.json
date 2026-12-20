@@ -153,6 +153,90 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "role"
+            },
+            "role": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                  "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "human",
+                    "automated"
+                  ]
+                },
+                "workspaces": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                    "description": "workspace 标识，形如 ws/<id>"
+                  }
+                },
+                "can": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "task_create"
+                    ]
+                  }
+                },
+                "claim_minutes": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "kind",
+                "workspaces",
+                "can",
+                "claim_minutes"
+              ],
+              "additionalProperties": false
+            },
+            "credential": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^tok_[0-9a-f]{12}$",
+                  "description": "绑定 token 的 id（不是 token 本身）"
+                },
+                "delegate": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "delegate"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "role",
+            "credential"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "none"
             }
           },

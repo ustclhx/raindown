@@ -114,15 +114,15 @@
 
 目标：角色能建、改、删、立即生效；认证认得出角色记录并在请求到达时默认拒绝；撤销所有入口走同一函数。**本节不加签发接口和命令**，测试用夹具往登记表写角色记录（夹具不做成可分发命令）。对应 Scenario：role-identity（签发相关的在 9B，角色续交在 5，连着的会话在 8，角色页入口在 10A）；hub-daemon"Token 认证"；role-visibility"角色凭据默认拒绝"的中间件部分；role-config 全部（加载部分）；policy-engine 的 `role.manage`。
 
-- [ ] 2.1 读取（D2）：`principals/load.ts` 按交付约定的读法读 `config/principals/<标识>.yaml`；不合法返回逐字段问题；不缓存。
-- [ ] 2.2 写入（D2）：`principals/write.ts` 排他新建、临时文件加改名改写、删除；写完在 `config/` 仓库提交；中枢内角色文件与凭据的写入共用一条串行队列（沿用现有写入队列，不新增锁）；校验项目存在；改 `kind` 仅与 D2 两处已有类别依据冲突时返回 `role_kind_immutable`，没有依据时允许改类别；改类别、同名重建、手改后首次签发都按 D2 的两处依据核对：登记表里的签发记录（含已撤销）与账本里用角色凭据写入的事实（凭据快照的类别）；指派、试单目标、空凭据转交只记标识、不算依据；不读今天的角色文件推断历史。删除按 D2 的次序：全部凭据先失效并落盘，失败就停止、保留角色文件。
-- [ ] 2.3 登记表（D3）：记录加 `role: { id, kind, delegate }`；读取模式的一致性核对（不合规按文件损坏拒绝启动）；`hub token issue` 拒绝 `role:` 身份；`hub token list` 显示角色凭据的角色与类别；`redact.ts` 加 `fhr_` 规则。
-- [ ] 2.4 撤销（D3）：一个函数，次序"内存 → 登记表 → 凭据文件"，角色页、`role credential revoke`、`hub token revoke` 对角色记录、删除角色都调用它；每一步失败的返回按 D3（写登记表失败说"重启后可能恢复"）。定时刷新最近使用时间、普通令牌落盘走同一条队列。启动时只删凭据目录里名字严格符合本功能格式、且没有对应有效记录的文件。
-- [ ] 2.5 鉴权（D4）：`auth.ts` 认出角色记录 → 核对 `X-Raindown-Actor`（缺省或等于本身份，否则 `actor_mismatch`）→ 现读角色文件并比对类别（失败 403 `role_unavailable`）→ 核对 `X-Raindown-Expect-Role`（不符 403 `role_mismatch`；普通凭据带这个头也 403 `role_mismatch`）→ 取 `matchedRoutes(c)`，按 `app.ts` 登记的中间件处理器集合排除中间件、按方法和原始模板去重，恰好一个模板、已登记且 `scoped` 才继续，否则在读请求体前 403 `forbidden`；`isHttpDeclarableActor`、`isDeclarableActor` 排除 `role:`；`core/src/roles.ts` 的执行配置名同样拒绝 `role:` 前缀，`doctor` 提示改名。
-- [ ] 2.6 `app.ts`：中间件处理器集中登记成一个集合供 2.5 排除；路由照旧拿完整 `AuthInfo`，在 `packages/hub/src/principals/caller.ts` 定义 `callerFrom(auth: AuthInfo, actor: string): Caller`。HTTP 路由传 `c.get('auth')` 与 `c.get('actor')`。仅使用者令牌且实际身份为 `user` 返回本人，角色返回认证出的角色和凭据，其他返回 `{kind:'other', actor}`。已认证的本人网页会话直接构造本人。路由继续持有原绑定。供交付服务在第 5 节使用；按绑定限项目、限任务的现有路由不改；`run.ts` 接线。第 2 节同步更新 `core/src/ledger/protocol.ts` 的 binding 出参（现 1478–1504 行），角色显式映射成 D4 的公开字段，其他绑定不变。
-- [ ] 2.7 角色管理接口与操作（同节注册）：`roles-list/show/add/edit/remove`、`role-credentials-revoke` 与 `role_list/show/add/edit/remove/credential_revoke`；都本人专用；删除、撤销最后一份凭据、改范围的结果按进行中、等回答或其他卡住、等验收、已到期等你安排、指给它的待领分列受影响的普通任务，空组不显示。前三组和到期组提供接管与转给，待领组提供改派。试单不混入。（D2）；凭据最近使用时间取各凭据最大值，供任务页用。
-- [ ] 2.8 `raindown doctor` 逐个加载角色文件报告问题；执行配置与角色同名不报冲突。
-- [ ] 2.9 策略（D18）：`role.manage` 在本节登记进 `core/src/policy/actions.ts` 与 `GUARDED_ACTIONS`，`core/src/policy/README.md` 同步；按约定同时改协议清单、本人专用和操作样例测试。
+- [x] 2.1 读取（D2）：`principals/load.ts` 按交付约定的读法读 `config/principals/<标识>.yaml`；不合法返回逐字段问题；不缓存。
+- [x] 2.2 写入（D2）：`principals/write.ts` 排他新建、临时文件加改名改写、删除；写完在 `config/` 仓库提交；中枢内角色文件与凭据的写入共用一条串行队列（沿用现有写入队列，不新增锁）；校验项目存在；改 `kind` 仅与 D2 两处已有类别依据冲突时返回 `role_kind_immutable`，没有依据时允许改类别；改类别、同名重建、手改后首次签发都按 D2 的两处依据核对：登记表里的签发记录（含已撤销）与账本里用角色凭据写入的事实（凭据快照的类别）；指派、试单目标、空凭据转交只记标识、不算依据；不读今天的角色文件推断历史。删除按 D2 的次序：全部凭据先失效并落盘，失败就停止、保留角色文件。
+- [x] 2.3 登记表（D3）：记录加 `role: { id, kind, delegate }`；读取模式的一致性核对（不合规按文件损坏拒绝启动）；`hub token issue` 拒绝 `role:` 身份；`hub token list` 显示角色凭据的角色与类别；`redact.ts` 加 `fhr_` 规则。
+- [x] 2.4 撤销（D3）：一个函数，次序"内存 → 登记表 → 凭据文件"，角色页、`role credential revoke`、`hub token revoke` 对角色记录、删除角色都调用它；每一步失败的返回按 D3（写登记表失败说"重启后可能恢复"）。定时刷新最近使用时间、普通令牌落盘走同一条队列。启动时只删凭据目录里名字严格符合本功能格式、且没有对应有效记录的文件。
+- [x] 2.5 鉴权（D4）：`auth.ts` 认出角色记录 → 核对 `X-Raindown-Actor`（缺省或等于本身份，否则 `actor_mismatch`）→ 现读角色文件并比对类别（失败 403 `role_unavailable`）→ 核对 `X-Raindown-Expect-Role`（不符 403 `role_mismatch`；普通凭据带这个头也 403 `role_mismatch`）→ 取 `matchedRoutes(c)`，按 `app.ts` 登记的中间件处理器集合排除中间件、按方法和原始模板去重，恰好一个模板、已登记且 `scoped` 才继续，否则在读请求体前 403 `forbidden`；`isHttpDeclarableActor`、`isDeclarableActor` 排除 `role:`；`core/src/roles.ts` 的执行配置名同样拒绝 `role:` 前缀，`doctor` 提示改名。
+- [x] 2.6 `app.ts`：中间件处理器集中登记成一个集合供 2.5 排除；路由照旧拿完整 `AuthInfo`，在 `packages/hub/src/principals/caller.ts` 定义 `callerFrom(auth: AuthInfo, actor: string): Caller`。HTTP 路由传 `c.get('auth')` 与 `c.get('actor')`。仅使用者令牌且实际身份为 `user` 返回本人，角色返回认证出的角色和凭据，其他返回 `{kind:'other', actor}`。已认证的本人网页会话直接构造本人。路由继续持有原绑定。供交付服务在第 5 节使用；按绑定限项目、限任务的现有路由不改；`run.ts` 接线。第 2 节同步更新 `core/src/ledger/protocol.ts` 的 binding 出参（现 1478–1504 行），角色显式映射成 D4 的公开字段，其他绑定不变。
+- [x] 2.7 角色管理接口与操作（同节注册）：`roles-list/show/add/edit/remove`、`role-credentials-revoke` 与 `role_list/show/add/edit/remove/credential_revoke`；都本人专用；删除、撤销最后一份凭据、改范围的结果按进行中、等回答或其他卡住、等验收、已到期等你安排、指给它的待领分列受影响的普通任务，空组不显示。前三组和到期组提供接管与转给，待领组提供改派。试单不混入。（D2）；凭据最近使用时间取各凭据最大值，供任务页用。
+- [x] 2.8 `raindown doctor` 逐个加载角色文件报告问题；执行配置与角色同名不报冲突。
+- [x] 2.9 策略（D18）：`role.manage` 在本节登记进 `core/src/policy/actions.ts` 与 `GUARDED_ACTIONS`，`core/src/policy/README.md` 同步；按约定同时改协议清单、本人专用和操作样例测试。
 
 **完成标准**
 - role-identity、hub-daemon"Token 认证"的 Scenario 各有测试（签发相关的在 9B）。

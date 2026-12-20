@@ -1,0 +1,41 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/roles-edit.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "maxLength": 200,
+      "description": "显示名，1–40 字"
+    },
+    "kind": {
+      "type": "string",
+      "maxLength": 40,
+      "description": "human：人带着的 agent；automated：自动化"
+    },
+    "workspaces": {
+      "maxItems": 200,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 200
+      },
+      "description": "能进的项目（ws/<id>），1–64 个"
+    },
+    "can": {
+      "maxItems": 10,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 40
+      },
+      "description": "另开的能力；本期只有 task_create"
+    },
+    "claim_minutes": {
+      "type": "number",
+      "description": "领取时长（分钟），5–10080，缺省 120"
+    }
+  },
+  "additionalProperties": false,
+  "title": "POST /v1/roles/:id 请求体"
+}

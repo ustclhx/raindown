@@ -62,6 +62,9 @@ import { createGhApi, type GhApi, type RepoOriginLookup } from '../pr/github.ts'
 import { createPrPassthrough } from '../pr/passthrough.ts'
 import { createPrSubscriptionReactor } from '../pr/subscriptions.ts'
 import { createPrWatcher, type PrWatcher } from '../pr/watcher.ts'
+import { createRoleDataGate } from '../principals/pending-visibility.ts'
+import { createPrincipalRoutes } from '../principals/routes.ts'
+import { createPrincipalService } from '../principals/service.ts'
 import { createScheduler, type Scheduler } from '../scheduler/index.ts'
 import { redactingLogger } from '../secrets/logger.ts'
 import { SecretRedactor } from '../secrets/redactor.ts'
@@ -219,7 +222,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       }
       return ledger
     },
-    routes: () => {
+    routes: (_ledger, { tokens }) => {
       if (!ledger || !config || !policiesService) return []
       const policy = policiesService
       const tasks = createTaskService({
@@ -348,8 +351,13 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         }
         return c.json({ ok: true as const, data })
       })
+      // 角色管理（add-role-claims D2、D3、D16）：与登记表共用一条写入队列。
+      const principals = createPrincipalService({ home: options.home, tokens, ledger })
       return [
+        // 可见范围接通之前，角色凭据读不到任何任务或知识（第 4 节删除）。
+        { path: '/', app: createRoleDataGate() },
         { path: '/', app: status },
+        { path: '/', app: createPrincipalRoutes(principals) },
         { path: '/', app: createTaskRoutes({ ledger, tasks }) },
         { path: '/', app: createDeliveryRoutes(delivery) },
         {

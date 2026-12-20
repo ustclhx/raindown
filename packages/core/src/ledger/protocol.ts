@@ -11,6 +11,7 @@ import {
 } from '../inbox/schema.ts'
 import { policyDecisionSchema } from '../policy/decide.ts'
 import { policyVersionSchema } from '../policy/version.ts'
+import { PRINCIPAL_CAPABILITIES, PRINCIPAL_KINDS, principalId } from '../principals/types.ts'
 import { workspaceRef } from '../schema/common.ts'
 import {
   kbGetOutput,
@@ -133,6 +134,11 @@ export const HUB_HOSTNAME = '127.0.0.1'
 export const HEADERS = {
   authorization: 'Authorization',
   actor: 'X-Raindown-Actor',
+  /**
+   * 角色客户端每个请求只带这个头（add-role-claims D4、D7）：凭据不属于这个角色，或普通凭据带了它，
+   * 中枢都返回 403 `role_mismatch`。
+   */
+  expectRole: 'X-Raindown-Expect-Role',
   lastEventId: 'Last-Event-ID',
 } as const
 
@@ -460,6 +466,19 @@ export const boundActor = actor
     message: '角色身份 role:* 只由中枢按角色凭据认定，不能签发为绑定 token',
   })
 
+/**
+ * 登记表里角色凭据记录的角色字段（add-role-claims D3）：角色标识、签发时的类别、是否代交凭据
+ * （`delegate === (kind === 'human')`）。记录的身份为 `role:<标识>`，与 `remote` 互斥。
+ */
+export const tokenRoleRef = z
+  .strictObject({
+    id: principalId,
+    kind: z.enum(PRINCIPAL_KINDS),
+    delegate: z.boolean().meta({ description: '代交凭据（人带着的 agent 代使用者交）' }),
+  })
+  .meta({ title: '角色凭据的角色' })
+export type TokenRoleRef = z.infer<typeof tokenRoleRef>
+
 /** token 记录的公开视图：不含摘要。 */
 export const hubTokenView = z
   .object({
@@ -473,6 +492,9 @@ export const hubTokenView = z
       .boolean()
       .optional()
       .meta({ description: '供远程调用方使用（变更 ⑤ 的远程入口）；本变更只做标注' }),
+    role: tokenRoleRef
+      .optional()
+      .meta({ description: '角色凭据才有：所属角色、签发时的类别与代交标记' }),
   })
   .meta({ title: 'Hub token' })
 export type HubTokenView = z.infer<typeof hubTokenView>
@@ -504,8 +526,24 @@ export const listTokensData = z
   .meta({ title: 'GET /v1/hub/tokens' })
 export type ListTokensData = z.infer<typeof listTokensData>
 
+/** 撤销角色凭据时凭据文件的处理结果（add-role-claims D3 第 3 步）。 */
+export const credentialFileOutcome = z
+  .object({
+    path: z.string().meta({ description: '凭据文件的位置' }),
+    removed: z.boolean().meta({
+      description:
+        'false：文件没删掉，本机会话还能读到旧值，但直接请求中枢一律被拒；需要手动删除这个文件',
+    }),
+  })
+  .meta({ title: '凭据文件' })
+
 export const revokeTokenData = z
-  .object({ token: hubTokenView })
+  .object({
+    token: hubTokenView,
+    credential_file: credentialFileOutcome
+      .optional()
+      .meta({ description: '角色凭据才有：凭据文件删没删掉' }),
+  })
   .meta({ title: 'POST /v1/hub/tokens/:id/revoke' })
 export type RevokeTokenData = z.infer<typeof revokeTokenData>
 
@@ -1531,6 +1569,171 @@ export const taskRespondData = z
   .meta({ title: 'POST /v1/supervisor/respond' })
 export type TaskRespondData = z.infer<typeof taskRespondData>
 
+// ---------------------------------------------------------------------------
+// 角色管理（add-role-claims D2、D3、D16）：都只给使用者本人；角色凭据调用一律 403 forbidden。
+// ---------------------------------------------------------------------------
+
+/** 角色的公开视图（角色文件加上取自文件名的标识）。 */
+export const principalView = z
+  .object({
+    id: principalId,
+    name: z.string(),
+    kind: z.enum(PRINCIPAL_KINDS),
+    owner: z.literal('user'),
+    workspaces: z.array(workspaceRef),
+    can: z.array(z.enum(PRINCIPAL_CAPABILITIES)),
+    claim_minutes: z.number().int(),
+  })
+  .meta({ title: '角色' })
+export type PrincipalView = z.infer<typeof principalView>
+
+/** 角色文件的一条问题：字段路径（整份文件的问题为空串）与说明。 */
+export const principalProblemView = z.object({ path: z.string(), message: z.string() })
+
+/** 角色的一份凭据（不含明文和摘要）。有效时给出凭据文件位置。 */
+export const roleCredentialView = z
+  .object({
+    id: hubTokenId,
+    kind: z.enum(PRINCIPAL_KINDS),
+    delegate: z.boolean().meta({ description: 'true：代交凭据（代使用者交）' }),
+    issued_at: timestamp,
+    note: z.string().optional(),
+    last_used_at: timestamp.nullable(),
+    revoked_at: timestamp.nullable(),
+    file: z.string().nullable().meta({ description: '凭据文件的位置；已撤销的为 null' }),
+  })
+  .meta({ title: '角色凭据' })
+export type RoleCredentialView = z.infer<typeof roleCredentialView>
+
+/** 角色列表的一项：文件不合法时 `role` 为 null，`problems` 逐条列出。 */
+export const roleSummaryView = z.object({
+  id: z.string().meta({ description: '角色标识（取自文件名）' }),
+  role: principalView.nullable(),
+  problems: z.array(principalProblemView),
+  active_credentials: z.number().int().nonnegative().meta({ description: '有效凭据数' }),
+  last_used_at: timestamp
+    .nullable()
+    .meta({ description: '各凭据最近一次使用时间里最晚的那个；从没用过为 null' }),
+})
+export type RoleSummaryView = z.infer<typeof roleSummaryView>
+
+export const listRolesData = z
+  .object({ roles: z.array(roleSummaryView) })
+  .meta({ title: 'GET /v1/roles' })
+export type ListRolesData = z.infer<typeof listRolesData>
+
+export const showRoleData = z
+  .object({
+    role: roleSummaryView,
+    credentials: z
+      .array(roleCredentialView)
+      .meta({ description: '全部凭据，含已撤销的（按签发时间）' }),
+  })
+  .meta({ title: 'GET /v1/roles/:id' })
+export type ShowRoleData = z.infer<typeof showRoleData>
+
+/**
+ * 受影响的普通任务的分组（D2）：删除角色、撤销它最后一份凭据、缩小它的项目范围时列出它手里的任务，
+ * 中枢不自动放回或改派。只出现非空的组；试单不混入。
+ */
+export const AFFECTED_GROUPS = ['running', 'blocked', 'verifying', 'expired', 'assigned'] as const
+export type AffectedGroup = (typeof AFFECTED_GROUPS)[number]
+/** 每组能做的处理：前三组和到期组可以接管、转给别的角色；指给它的待领任务可以改派。 */
+export const AFFECTED_ACTIONS = ['takeover', 'reassign', 'change_assignee'] as const
+export const affectedTasksView = z
+  .array(
+    z.object({
+      group: z.enum(AFFECTED_GROUPS).meta({
+        description:
+          'running 进行中；blocked 等回答或其他卡住；verifying 等验收；expired 已到期等你安排；assigned 指给它的待领',
+      }),
+      actions: z.array(z.enum(AFFECTED_ACTIONS)),
+      tasks: z.array(
+        z.object({
+          id: taskId,
+          goal: z.string(),
+          status: taskStatus,
+          due_at: timestamp.nullable(),
+        }),
+      ),
+    }),
+  )
+  .meta({ title: '受影响的任务', description: '按组列出，空组不出现' })
+export type AffectedTasksView = z.infer<typeof affectedTasksView>
+
+/** 新建、修改角色时可填的字段：只核对类型，标识与取值由中枢逐字段核对后报 `invalid_role`。 */
+const roleFields = {
+  name: z.string().max(200).meta({ description: '显示名，1–40 字' }),
+  kind: z.string().max(40).meta({ description: 'human：人带着的 agent；automated：自动化' }),
+  workspaces: z
+    .array(z.string().max(200))
+    .max(200)
+    .meta({ description: '能进的项目（ws/<id>），1–64 个' }),
+  can: z
+    .array(z.string().max(40))
+    .max(10)
+    .meta({ description: '另开的能力；本期只有 task_create' }),
+  claim_minutes: z.number().meta({ description: '领取时长（分钟），5–10080，缺省 120' }),
+}
+
+export const addRoleRequest = z
+  .strictObject({
+    id: z.string().max(200).meta({ description: '角色标识，2–24 个小写字母、数字或连字符' }),
+    name: roleFields.name,
+    kind: roleFields.kind,
+    workspaces: roleFields.workspaces,
+    can: roleFields.can.optional(),
+    claim_minutes: roleFields.claim_minutes.optional(),
+  })
+  .meta({ title: 'POST /v1/roles 请求体' })
+export type AddRoleRequest = z.infer<typeof addRoleRequest>
+export const addRoleData = z.object({ role: principalView }).meta({ title: 'POST /v1/roles' })
+export type AddRoleData = z.infer<typeof addRoleData>
+
+export const editRoleRequest = z
+  .strictObject({
+    name: roleFields.name.optional(),
+    kind: roleFields.kind.optional(),
+    workspaces: roleFields.workspaces.optional(),
+    can: roleFields.can.optional(),
+    claim_minutes: roleFields.claim_minutes.optional(),
+  })
+  .refine((r) => Object.values(r).some((v) => v !== undefined), {
+    message: '至少要改一项：name、kind、workspaces、can 或 claim_minutes',
+  })
+  .meta({ title: 'POST /v1/roles/:id 请求体' })
+export type EditRoleRequest = z.infer<typeof editRoleRequest>
+export const editRoleData = z
+  .object({
+    role: principalView,
+    affected: affectedTasksView.meta({
+      description: '去掉的项目里它手里的任务（没有去掉项目时为空）',
+    }),
+  })
+  .meta({ title: 'POST /v1/roles/:id' })
+export type EditRoleData = z.infer<typeof editRoleData>
+
+export const removeRoleData = z
+  .object({
+    id: principalId,
+    revoked: z.array(hubTokenId).meta({ description: '这次撤销的凭据' }),
+    affected: affectedTasksView,
+  })
+  .meta({ title: 'POST /v1/roles/:id/remove' })
+export type RemoveRoleData = z.infer<typeof removeRoleData>
+
+export const revokeRoleCredentialData = z
+  .object({
+    credential: roleCredentialView,
+    role: principalId,
+    credential_file: credentialFileOutcome,
+    affected: affectedTasksView.meta({
+      description: '撤掉的是这个角色最后一份有效凭据时，列出它手里的任务；否则为空',
+    }),
+  })
+  .meta({ title: 'POST /v1/role-credentials/:id/revoke' })
+export type RevokeRoleCredentialData = z.infer<typeof revokeRoleCredentialData>
+
 export interface EndpointDef {
   method: 'GET' | 'POST'
   path: string
@@ -1579,6 +1782,12 @@ export const sessionBindingData = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('user') }),
   z.object({ kind: z.literal('bound') }),
+  // 角色凭据（add-role-claims D4）：显式映射成公开字段，不返回内部角色对象。
+  z.object({
+    kind: z.literal('role'),
+    role: principalView.omit({ owner: true }),
+    credential: z.object({ id: hubTokenId, delegate: z.boolean() }),
+  }),
   z.object({ kind: z.literal('none') }),
 ])
 export type SessionBindingData = z.infer<typeof sessionBindingData>
@@ -1659,6 +1868,56 @@ export const ENDPOINTS = {
     auth: true,
     role: 'deny',
     response: revokeTokenData,
+  },
+  'roles-list': {
+    method: 'GET',
+    path: '/v1/roles',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    response: listRolesData,
+  },
+  'roles-show': {
+    method: 'GET',
+    path: '/v1/roles/:id',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    response: showRoleData,
+  },
+  'roles-add': {
+    method: 'POST',
+    path: '/v1/roles',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: addRoleRequest,
+    response: addRoleData,
+  },
+  'roles-edit': {
+    method: 'POST',
+    path: '/v1/roles/:id',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: editRoleRequest,
+    response: editRoleData,
+  },
+  'roles-remove': {
+    method: 'POST',
+    path: '/v1/roles/:id/remove',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    response: removeRoleData,
+  },
+  'role-credentials-revoke': {
+    method: 'POST',
+    path: '/v1/role-credentials/:id/revoke',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    response: revokeRoleCredentialData,
   },
   'ui-login-code': {
     method: 'POST',

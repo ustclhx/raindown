@@ -6,5 +6,7 @@
  * 文件在 `config/roles/`。
  */
 
+export * from './load.ts'
 export * from './trial.ts'
 export * from './types.ts'
+export * from './write.ts'

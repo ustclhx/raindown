@@ -72,6 +72,8 @@ const RULES: readonly Rule[] = [
   { id: 'raindown-wake-token', confidence: 'high', re: /\bfwk_[A-Za-z0-9_-]{43}/g },
   // 与 worker 当前派工绑定的受限凭证。
   { id: 'raindown-lease-token', confidence: 'high', re: /\bfls_[A-Za-z0-9_-]{43}/g },
+  // 角色凭据（add-role-claims D3）：明文只在签发时返回一次，另存在本机凭据文件里。
+  { id: 'raindown-role-credential', confidence: 'high', re: /\bfhr_[A-Za-z0-9_-]{43}/g },
   { id: 'huggingface-token', confidence: 'high', re: /\bhf_[A-Za-z0-9]{30,255}/g },
   { id: 'api-key', confidence: 'high', re: /\bsk-ant-[A-Za-z0-9_-]{20,512}/g },
   // 通用的 sk- 前缀会命中 `sk-learn-…` 这类普通名字，只用于自由文本。

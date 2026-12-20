@@ -3,8 +3,11 @@ import {
   fail,
   type HealthData,
   PROTOCOL_ERRORS,
+  type Principal,
   type ProtocolErrorCode,
+  type Result,
   redactSecrets,
+  type SessionBindingData,
   toJsonDocument,
   VERSION,
 } from '@raindown/core'
@@ -12,7 +15,7 @@ import type { Context } from 'hono'
 import { Hono } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { LedgerReader } from './ledger/port.ts'
-import { asMiddleware, hubAuth } from './server/auth.ts'
+import { type AuthInfo, asMiddleware, hubAuth } from './server/auth.ts'
 import type { HubClock } from './server/clock.ts'
 import { createEventsApp } from './server/events.ts'
 import type { TaskTokenAuthority } from './server/lease-tokens.ts'
@@ -39,6 +42,8 @@ export interface HubDeps {
   taskTokens?: Pick<TaskTokenAuthority, 'authenticate'>
   /** 某任务活动租约所属的节点 id；node:* 身份据此只读自己持有租约的任务。 */
   leaseHolders?: (taskId: string) => readonly string[]
+  /** 现读角色文件（add-role-claims D2）；不提供时角色凭据一律 403 role_unavailable。 */
+  principals?: (id: string) => Promise<Result<Principal>>
   ledger?: LedgerReader
   mount?: Array<{ path: string; app: Hono }>
   clock?: HubClock
@@ -62,6 +67,20 @@ export function errorResponse(
   return c.json(toJsonDocument(fail(kind, code, message, details)), status as ContentfulStatusCode)
 }
 
+/**
+ * `GET /v1/binding` 的出参：角色显式映射成公开字段（add-role-claims D4），不返回内部角色对象；
+ * 其他绑定照旧原样返回。
+ */
+function bindingView(auth: AuthInfo): SessionBindingData | AuthInfo {
+  if (auth.kind !== 'role') return auth
+  const { id, name, kind, workspaces, can, claim_minutes } = auth.principal
+  return {
+    kind: 'role',
+    role: { id, name, kind, workspaces, can, claim_minutes },
+    credential: { id: auth.credential.id, delegate: auth.credential.delegate },
+  }
+}
+
 export function createHubApp(deps: HubDeps = {}): Hono {
   const version = deps.version ?? VERSION
   const now = deps.now ?? deps.clock?.now.bind(deps.clock) ?? Date.now
@@ -80,10 +99,13 @@ export function createHubApp(deps: HubDeps = {}): Hono {
         ...(deps.wakeTokens ? { wakeTokens: deps.wakeTokens } : {}),
         ...(deps.taskTokens ? { taskTokens: deps.taskTokens } : {}),
         ...(deps.leaseHolders ? { leaseHolders: deps.leaseHolders } : {}),
+        ...(deps.principals ? { principals: deps.principals } : {}),
       }),
     ),
   )
-  app.get('/v1/binding', (c) => c.json({ ok: true as const, data: c.get('auth') }))
+  app.get(ENDPOINTS['session-binding'].path, (c) =>
+    c.json({ ok: true as const, data: bindingView(c.get('auth')) }),
+  )
   if (deps.tokens) app.route('/', createTokenRoutes(deps.tokens))
 
   app.get(ENDPOINTS.health.path, (c) => {

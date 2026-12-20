@@ -45,6 +45,12 @@ const SAMPLES: Record<string, Record<string, string>> = {
   kb_proposals_accept: { ids: 'p-guard' },
   kb_proposals_reject: { ids: 'p-guard' },
   resource_transfer: { resource: 'domains/a', workspace: 'product-res' },
+  role_list: {},
+  role_show: { id: 'bot-guard' },
+  role_add: { id: 'bot-guard', name: '守卫角色', kind: 'agent', workspace: 'product-res' },
+  role_edit: { id: 'bot-guard', name: '改名' },
+  role_remove: { id: 'bot-guard' },
+  role_credential_revoke: { id: 'tok_0123456789ab' },
 }
 
 const userOnlyOps = (ops: readonly Operation<never, unknown>[] = operations) =>
@@ -74,6 +80,7 @@ function argvOf(op: Operation<never, unknown>): string[] {
 function mcpInputOf(op: Operation<never, unknown>): Record<string, unknown> {
   const input: Record<string, unknown> = { ...sampleOf(op) }
   if ('ids' in input) input.ids = [input.ids]
+  if (op.name === 'role_add' && 'workspace' in input) input.workspace = [input.workspace]
   return input
 }
 
@@ -204,10 +211,28 @@ describe('本人专用守卫', () => {
       kb_proposals_accept: [],
       kb_proposals_reject: [],
       resource_transfer: [],
+      // 角色管理（add-role-claims 第 2 节）：六个操作各命中自己的接口。
+      role_list: ['roles-list'],
+      role_show: ['roles-show'],
+      role_add: ['roles-add'],
+      role_edit: ['roles-edit'],
+      role_remove: ['roles-remove'],
+      role_credential_revoke: ['role-credentials-revoke'],
     })
     const hit = new Set(Object.values(hits).flat())
     expect(flagged(ENDPOINTS).sort()).toEqual(
-      ['tasks-accept', 'tasks-reply', 'tasks-return', 'tasks-unsubscribe'].sort(),
+      [
+        'tasks-accept',
+        'tasks-reply',
+        'tasks-return',
+        'tasks-unsubscribe',
+        'roles-list',
+        'roles-show',
+        'roles-add',
+        'roles-edit',
+        'roles-remove',
+        'role-credentials-revoke',
+      ].sort(),
     )
     expect(flagged(ENDPOINTS).filter((name) => hit.has(name))).toEqual(flagged(ENDPOINTS))
     // 决定类映射里的新工具（签收、退回）也已注册为本人专用操作。

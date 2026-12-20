@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
   actor,
@@ -7,22 +7,30 @@ import {
   type HubTokenView,
   hubTokenId,
   type IssueTokenRequest,
+  isRoleActorName,
   ok,
+  type PrincipalKind,
   type Result,
   raindownPaths,
+  roleActor,
+  type TokenRoleRef,
   timestamp,
+  tokenRoleRef,
 } from '@raindown/core'
 import { z } from 'zod'
 
 /**
- * 绑定 token 的存储（design D9）：`state/hub-tokens.json`，权限 0600。
+ * 绑定 token 与角色凭据的登记表（design D9；add-role-claims D3）：`state/hub-tokens.json`，权限 0600。
  *
- * - 文件中只有 sha256 摘要、id、actor、签发时间、备注、最近使用时间、撤销时间与 `remote` 标注；
- *   明文只在签发时返回一次，中枢不保留；
+ * - 登记表只存编号、身份、类别、代交标记、时间与摘要，不存明文；普通绑定 token 的明文只在签发时返回一次，
+ *   角色凭据的明文另存在数据目录 `state/credentials/<编号>.token` 里，供本机工具配置引用；
  * - 校验时对**每一条**记录做常数时间比较，不提前退出；
- * - 撤销先在内存中生效（立即拒绝），再持久化；签发只有持久化成功才生效；
- * - 文件损坏时中枢拒绝启动（不静默清空，避免已撤销的记录丢失后被覆盖）；
- * - 最近使用时间只在内存中更新，最多每 30 秒落盘一次，停止时再落盘。
+ * - 写登记表、角色文件与凭据文件的操作都排在同一条写入队列里串行执行（`exclusive`），定时刷新最近使用时间
+ *   也走这条队列，不会把已撤销的记录写回成有效；
+ * - 签发只有落盘成功才加入可认证集合；撤销先在内存中生效（立即拒绝），再落盘、再删凭据文件；
+ * - 文件损坏或记录不一致时中枢拒绝启动（不静默清空，避免已撤销的记录丢失后被覆盖）；
+ * - 最近使用时间只在内存中更新，最多每 30 秒落盘一次，停止时再落盘；
+ * - 启动时只删凭据目录里名字严格符合本功能格式、且登记表里没有对应有效记录的文件。
  */
 
 export const BOUND_TOKEN_PREFIX = 'fht_'
@@ -36,8 +44,21 @@ const recordSchema = z.strictObject({
   last_used_at: timestamp.nullable(),
   revoked_at: timestamp.nullable(),
   remote: z.boolean().optional(),
+  role: tokenRoleRef.optional(),
 })
 type TokenRecord = z.infer<typeof recordSchema>
+
+/** 登记表的一致性（D3）：任何一条不合规都按文件损坏处理，返回问题说明。 */
+function recordProblem(r: TokenRecord): string | null {
+  if (r.role) {
+    if (r.actor !== roleActor(r.role.id)) return `${r.id} 的身份与所属角色不一致`
+    if (r.role.delegate !== (r.role.kind === 'human')) return `${r.id} 的代交标记与类别不一致`
+    if (r.remote !== undefined) return `${r.id} 是角色凭据，不能带 remote 标注`
+    return null
+  }
+  if (isRoleActorName(r.actor)) return `${r.id} 是普通令牌，身份却是 ${r.actor}`
+  return null
+}
 
 const fileSchema = z.strictObject({ version: z.literal(1), tokens: z.array(recordSchema) })
 
@@ -46,6 +67,8 @@ export interface BoundIdentity {
   actor: string
   /** 远程 token：只能用于变更 ⑤ 的远程入口，本机端口一律拒绝。 */
   remote: boolean
+  /** 角色凭据才有：所属角色、签发时的类别与代交标记（add-role-claims D3）。 */
+  role?: TokenRoleRef
 }
 
 /** 鉴权中间件需要的最小接口。 */
@@ -54,10 +77,40 @@ export interface BoundTokenLookup {
   authenticate(presented: string): BoundIdentity | null
 }
 
+/** 撤销的结果：记录与（角色凭据的）凭据文件删没删掉。 */
+export interface RevokeOutcome {
+  token: HubTokenView
+  credential_file?: { path: string; removed: boolean }
+}
+
+/** 队列内的操作：只能在 `exclusive` 的回调里用，自身不再排队。 */
+export interface TokenTx {
+  /**
+   * 撤销一组记录（D3 的同一个撤销过程）：内存 → 登记表 → 凭据文件。
+   * `stopIfUnsaved` 时登记表落盘失败就不删凭据文件（删除角色按 D2 的次序停止）。
+   */
+  revoke(ids: readonly string[], opts?: { stopIfUnsaved?: boolean }): Promise<RevokeBatch>
+}
+
+export interface RevokeBatch {
+  /** 登记表是否落盘成功。 */
+  saved: boolean
+  outcomes: RevokeOutcome[]
+}
+
 export interface HubTokenStore extends BoundTokenLookup {
   issue(req: IssueTokenRequest): Promise<Result<{ token: HubTokenView; secret: string }>>
   list(): HubTokenView[]
-  revoke(id: string): Promise<Result<{ token: HubTokenView }>>
+  /** 撤销一条记录（普通令牌或角色凭据），所有撤销入口共用（D3）。 */
+  revoke(id: string): Promise<Result<RevokeOutcome>>
+  /** 某个角色的全部凭据记录（含已撤销的），按签发时间。 */
+  roleCredentials(roleId: string): HubTokenView[]
+  /** 登记表里这个角色签发过的类别（含已撤销的记录）；从没签发过为 null。D2 的类别依据之一。 */
+  issuedKind(roleId: string): PrincipalKind | null
+  /** 角色凭据文件的位置。 */
+  credentialPath(id: string): string
+  /** 在同一条写入队列里执行（D2、D3）：角色文件的增删改与凭据的撤销都在这里串行。 */
+  exclusive<T>(fn: (tx: TokenTx) => Promise<T>): Promise<T>
   /** 把最近使用时间写盘并停止定时器。 */
   close(): Promise<void>
 }
@@ -78,9 +131,16 @@ const view = (r: TokenRecord): HubTokenView => ({
   last_used_at: r.last_used_at,
   revoked_at: r.revoked_at,
   ...(r.remote === undefined ? {} : { remote: r.remote }),
+  ...(r.role === undefined ? {} : { role: { ...r.role } }),
 })
 
 export const hubTokensPath = (home: string) => join(raindownPaths(home).state, 'hub-tokens.json')
+/** 角色凭据文件的目录（目录 0700、文件 0600）。 */
+export const credentialsDir = (home: string) => join(raindownPaths(home).state, 'credentials')
+export const credentialFilePath = (home: string, id: string) =>
+  join(credentialsDir(home), `${id}.token`)
+/** 本功能写进凭据目录的两种文件名：正式文件 `<编号>.token` 与临时文件 `.<编号>.tmp`。 */
+const CREDENTIAL_FILE_RE = /^(tok_[0-9a-f]{12})\.token$|^\.(tok_[0-9a-f]{12})\.tmp$/
 
 /** 先写 0600 临时文件再原子改名，最后再 chmod 一次（防止既有文件权限过宽）。 */
 async function writeAtomic(path: string, content: string): Promise<void> {
@@ -96,6 +156,31 @@ async function writeAtomic(path: string, content: string): Promise<void> {
   await chmod(path, 0o600)
 }
 
+const corrupt = (path: string, why?: string) =>
+  fail(
+    'failure',
+    'invalid_hub_tokens',
+    why
+      ? `${path} 里有不允许的记录：${why}。以前可以签发身份为 role:… 的普通令牌，现在角色身份只能由角色凭据认定；请从这个文件里删掉这些记录（或移走整个文件，之后重新签发需要的令牌）再启动中枢`
+      : `${path} 无法读取或格式不合法；请修复或移走该文件后再启动中枢`,
+  )
+
+/** 启动清理：只删名字严格符合本功能格式、且登记表里没有对应有效记录的凭据文件。 */
+async function cleanCredentials(home: string, records: readonly TokenRecord[]): Promise<void> {
+  let names: string[]
+  try {
+    names = await readdir(credentialsDir(home))
+  } catch {
+    return
+  }
+  const valid = new Set(records.filter((r) => r.role && r.revoked_at === null).map((r) => r.id))
+  for (const name of names) {
+    const m = CREDENTIAL_FILE_RE.exec(name)
+    const id = m?.[1] ?? m?.[2]
+    if (id && !valid.has(id)) await unlink(join(credentialsDir(home), name)).catch(() => {})
+  }
+}
+
 export async function openTokenStore(
   home: string,
   opts: TokenStoreOptions = {},
@@ -108,29 +193,27 @@ export async function openTokenStore(
     const text = await readFile(path, 'utf8')
     await chmod(path, 0o600)
     const parsed = fileSchema.safeParse(JSON.parse(text))
-    if (!parsed.success) throw new Error('schema')
+    if (!parsed.success) return corrupt(path)
+    const problems = parsed.data.tokens.map(recordProblem).filter((p) => p !== null)
+    if (problems.length > 0) return corrupt(path, problems.join('；'))
     records = parsed.data.tokens
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-      return fail(
-        'failure',
-        'invalid_hub_tokens',
-        `${path} 无法读取或格式不合法；请修复或移走该文件后再启动中枢`,
-      )
-    }
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return corrupt(path)
   }
+  await cleanCredentials(home, records)
 
   let chain: Promise<unknown> = Promise.resolve()
-  let dirty = false
-  let timer: ReturnType<typeof setTimeout> | undefined
-  /** 串行写盘：每次写入最新的内存状态。 */
-  const persist = (): Promise<void> => {
-    const run = () =>
-      writeAtomic(path, `${JSON.stringify({ version: 1, tokens: records }, null, 2)}\n`)
-    const next = chain.then(run, run)
+  /** 唯一的写入队列：排在前面的操作结束（成功或失败）后才开始下一个。 */
+  const enqueue = <T>(fn: () => Promise<T>): Promise<T> => {
+    const next = chain.then(fn, fn)
     chain = next.catch(() => {})
     return next
   }
+  /** 只在队列里调用：把给定的记录（缺省为内存中的最新状态）整体写盘。 */
+  const writeNow = (list: readonly TokenRecord[] = records) =>
+    writeAtomic(path, `${JSON.stringify({ version: 1, tokens: list }, null, 2)}\n`)
+  let dirty = false
+  let timer: ReturnType<typeof setTimeout> | undefined
   const scheduleFlush = () => {
     dirty = true
     if (timer) return
@@ -138,11 +221,53 @@ export async function openTokenStore(
       timer = undefined
       if (!dirty) return
       dirty = false
-      void persist().catch(() => {
+      void enqueue(() => writeNow()).catch(() => {
         dirty = true
       })
     }, opts.flushMs ?? 30_000)
     timer.unref?.()
+  }
+
+  /** 撤销的第 1 步：在内存里标为撤销，之后带旧值请求一律 401。 */
+  const markRevoked = (found: readonly TokenRecord[]) => {
+    const at = iso()
+    for (const r of found) if (r.revoked_at === null) r.revoked_at = at
+  }
+  /** 撤销的第 2、3 步（在队列里执行）：落盘登记表，再删角色凭据文件（不存在不算错）。 */
+  const finishRevoke = async (
+    found: readonly TokenRecord[],
+    stopIfUnsaved: boolean,
+  ): Promise<RevokeBatch> => {
+    let saved = true
+    try {
+      await writeNow()
+    } catch {
+      saved = false
+    }
+    const outcomes: RevokeOutcome[] = []
+    for (const r of found) {
+      if (!r.role || (!saved && stopIfUnsaved)) {
+        outcomes.push({ token: view(r) })
+        continue
+      }
+      const file = credentialFilePath(home, r.id)
+      let removed = true
+      try {
+        await unlink(file)
+      } catch (err) {
+        removed = (err as NodeJS.ErrnoException).code === 'ENOENT'
+      }
+      outcomes.push({ token: view(r), credential_file: { path: file, removed } })
+    }
+    return { saved, outcomes }
+  }
+
+  const tx: TokenTx = {
+    async revoke(ids, o = {}) {
+      const found = records.filter((r) => ids.includes(r.id))
+      markRevoked(found)
+      return finishRevoke(found, o.stopIfUnsaved === true)
+    },
   }
 
   return ok({
@@ -157,33 +282,39 @@ export async function openTokenStore(
       if (!found || found.revoked_at !== null) return null
       found.last_used_at = iso()
       scheduleFlush()
-      return { id: found.id, actor: found.actor, remote: found.remote === true }
+      return {
+        id: found.id,
+        actor: found.actor,
+        remote: found.remote === true,
+        ...(found.role ? { role: { ...found.role } } : {}),
+      }
     },
 
-    async issue(req) {
-      const secret = `${BOUND_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
-      let id: string
-      do id = `tok_${randomBytes(6).toString('hex')}`
-      while (records.some((r) => r.id === id))
-      const record: TokenRecord = {
-        id,
-        actor: req.actor,
-        sha256: sha256Hex(secret),
-        issued_at: iso(),
-        ...(req.note === undefined ? {} : { note: req.note }),
-        last_used_at: null,
-        revoked_at: null,
-        ...(req.remote === undefined ? {} : { remote: req.remote }),
-      }
-      records = [...records, record]
-      try {
-        await persist()
-      } catch {
-        // 只撤下自己这一条：写盘期间其他记录可能已被撤销或更新，不能整体还原。
-        records = records.filter((r) => r !== record)
-        return fail('failure', 'hub_tokens_write_failed', '无法写入 token 文件，未签发')
-      }
-      return ok({ token: view(record), secret })
+    issue(req) {
+      return enqueue(async () => {
+        const secret = `${BOUND_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
+        let id: string
+        do id = `tok_${randomBytes(6).toString('hex')}`
+        while (records.some((r) => r.id === id))
+        const record: TokenRecord = {
+          id,
+          actor: req.actor,
+          sha256: sha256Hex(secret),
+          issued_at: iso(),
+          ...(req.note === undefined ? {} : { note: req.note }),
+          last_used_at: null,
+          revoked_at: null,
+          ...(req.remote === undefined ? {} : { remote: req.remote }),
+        }
+        // 落盘成功后才加入可认证集合（D3）。
+        try {
+          await writeNow([...records, record])
+        } catch {
+          return fail('failure', 'hub_tokens_write_failed', '无法写入 token 文件，未签发')
+        }
+        records = [...records, record]
+        return ok({ token: view(record), secret })
+      })
     },
 
     list: () => records.map(view),
@@ -191,26 +322,35 @@ export async function openTokenStore(
     async revoke(id) {
       const record = records.find((r) => r.id === id)
       if (!record) return fail('failure', 'not_found', `没有这个 token：${id}`)
-      // 先在内存中撤销：即使写盘失败，本进程也立即拒绝该 token。
-      if (record.revoked_at === null) record.revoked_at = iso()
-      try {
-        await persist()
-      } catch {
+      // 先在内存中撤销：即使后面排队或写盘失败，本进程也立即拒绝该 token。
+      markRevoked([record])
+      const batch = await enqueue(() => finishRevoke([record], false))
+      const outcome = batch.outcomes[0] as RevokeOutcome
+      if (!batch.saved) {
         return fail(
           'failure',
           'hub_tokens_write_failed',
-          '已在内存中撤销，但写入 token 文件失败；中枢重启前请重试撤销',
+          '已在本次运行中失效，但没能写进登记表，中枢重启后可能恢复，请重试撤销',
+          outcome,
         )
       }
-      return ok({ token: view(record) })
+      return ok(outcome)
     },
+
+    roleCredentials: (roleId) => records.filter((r) => r.role?.id === roleId).map(view),
+
+    issuedKind: (roleId) => records.find((r) => r.role?.id === roleId)?.role?.kind ?? null,
+
+    credentialPath: (id) => credentialFilePath(home, id),
+
+    exclusive: (fn) => enqueue(() => fn(tx)),
 
     async close() {
       if (timer) clearTimeout(timer)
       timer = undefined
       if (dirty) {
         dirty = false
-        await persist().catch(() => {})
+        await enqueue(() => writeNow()).catch(() => {})
       }
       await chain
     },
