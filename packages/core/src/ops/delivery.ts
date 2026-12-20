@@ -18,14 +18,20 @@ import type { EventOf } from '../ledger/events.ts'
 import {
   type AcceptTaskRequest,
   acceptTaskRequest,
+  type ClaimTaskData,
   type CreateDeliveryTaskRequest,
+  type CreateTaskData,
   createDeliveryTaskRequest,
   type HandoffTaskRequest,
+  type RoleClaimTaskData,
+  type RoleCreateTaskData,
   type ShowTaskData,
   type TaskDeliveryDetail,
 } from '../ledger/protocol.ts'
 import { isTerminalStatus, type TaskView } from '../ledger/task.ts'
 import { principalId } from '../principals/types.ts'
+import type { Result } from '../result.ts'
+import { roleSessionOf } from './binding.ts'
 import { defineOperation, type OpContext, requireUser } from './operation.ts'
 
 /**
@@ -77,16 +83,26 @@ export const taskCreateDeliveryOp = defineOperation({
     MANAGED_ONLY_KEYS.some((key) => Object.hasOwn(raw, key))
       ? '带 role、executor 的是交给执行配置自动执行的任务，请改用 task_create_managed（命令行 raindown task create --file）'
       : undefined,
-  run: (input: CreateDeliveryTaskRequest, ctx) =>
-    client(ctx).request('delivery-tasks-create', input),
-  human: ({ task, created }) =>
-    [
+  // 角色会话按角色的响应模式解码（不含授权依据，幂等键是原键，add-role-claims D6、D9）。
+  run: (
+    input: CreateDeliveryTaskRequest,
+    ctx,
+  ): Promise<Result<CreateTaskData | RoleCreateTaskData>> =>
+    roleSessionOf(ctx.binding)
+      ? client(ctx).createRoleDeliveryTask(input)
+      : client(ctx).request('delivery-tasks-create', input),
+  human: (data) => {
+    // 角色看到的任务没有合同字段（只有角色会话会拿到，那里不用人读输出）。
+    if (!('contract' in data.task)) return JSON.stringify(data, null, 2)
+    const { task, created } = data as CreateTaskData
+    return [
       `${created ? '已建好交付任务' : '这张任务之前已经建过'}：${head(task)}`,
       `交付约定：${task.deliverable ? `${task.deliverable.spec.title}（${task.deliverable.name}）` : '—'}`,
       task.status === 'queued' ? `领取：raindown task claim ${task.id}` : '',
     ]
       .filter(Boolean)
-      .join('\n'),
+      .join('\n')
+  },
 })
 
 export const taskClaimOp = defineOperation({
@@ -96,13 +112,21 @@ export const taskClaimOp = defineOperation({
   summary: '领取一张待领的交付任务；领取后交结果单时要写上领取编号',
   input: z.strictObject({ id: taskId }),
   positional: ['id'],
-  run: (input: { id: string }, ctx) => client(ctx).request('tasks-claim', {}, input.id),
-  human: ({ task, claim, claimed }) =>
-    [
+  // 角色会话返回领取、是否新领取与任务说明（D16）。说明没生成出来时 brief 为 null、带 brief_error：
+  // 领取已经生效，这句话原样交给调用方，不改写。
+  run: (input: { id: string }, ctx): Promise<Result<ClaimTaskData | RoleClaimTaskData>> =>
+    roleSessionOf(ctx.binding)
+      ? client(ctx).claimRoleTask(input.id)
+      : client(ctx).request('tasks-claim', {}, input.id),
+  human: (data) => {
+    if (!('task' in data)) return JSON.stringify(data, null, 2)
+    const { task, claim, claimed } = data
+    return [
       `${claimed ? '已领取' : '你已经领过这张任务'}：${head(task)}`,
       `领取编号：${claim.claim_id}`,
       `做完后把结果单写成 JSON 文件（含 id、claim_id、status: "ready"、summary、fields），用 raindown report --file 交上来。`,
-    ].join('\n'),
+    ].join('\n')
+  },
 })
 
 export const taskAcceptOp = defineOperation({

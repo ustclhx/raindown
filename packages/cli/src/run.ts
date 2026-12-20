@@ -50,7 +50,9 @@ export async function runCli(
     return render(ok(commandHelp(command)), { json, human: (d) => d })
   }
   const args = parsed.positionals.slice(command.name.split(' ').length)
-  const resolvedActor = resolveActor(actor, env)
+  const role = roleSessionOf(command, actor, options)
+  if (role && !role.ok) return render(role, { json })
+  const resolvedActor = role ? role : resolveActor(actor, env)
   if (!resolvedActor.ok) return render(resolvedActor, { json })
   let result: Result<unknown>
   try {
@@ -67,6 +69,34 @@ export async function runCli(
     ...(command.human ? { human: command.human } : {}),
     ...(command.humanError ? { humanError: command.humanError } : {}),
   })
+}
+
+/** 与 `--role` 冲突的命令行选项：只看命令行上显式写的，环境里继承来的不算。 */
+const ROLE_CONFLICTS = ['workspace', 'task', 'reply-only'] as const
+
+/**
+ * 角色会话（add-role-claims D7）：带 `--role` 时在解析身份之前分出，继承来的身份、派工、唤醒变量
+ * 一律不看。没带 `--role` 返回 undefined，照常解析身份。
+ */
+function roleSessionOf(
+  command: Command<unknown>,
+  actorFlag: unknown,
+  options: Record<string, unknown>,
+): Result<{ actor: string; actorGiven: boolean; role: string }> | undefined {
+  if (!command.roleSession || options.role === undefined) return undefined
+  const conflicts = [
+    ...(actorFlag === undefined ? [] : ['--actor']),
+    ...ROLE_CONFLICTS.filter((key) => options[key] !== undefined).map((key) => `--${key}`),
+  ]
+  if (conflicts.length > 0) {
+    return fail(
+      'usage',
+      'role_conflict',
+      `--role 不能和 ${conflicts.join('、')} 一起用：角色会话只代表这个角色，身份和范围由角色凭据决定`,
+    )
+  }
+  const role = String(options.role)
+  return ok({ actor: `role:${role}`, actorGiven: true, role })
 }
 
 /** 新旧环境身份同时保留限制，显式 --actor 不能覆盖非 user 身份。 */

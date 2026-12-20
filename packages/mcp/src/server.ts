@@ -17,14 +17,19 @@ import {
   normalizeBindingWorkspace,
   type OpBinding,
   type Operation,
+  principalId,
   type RaindownError,
+  ROLE_SESSION_SUMMARIES,
   readRaindownEnv,
   resolveRaindownHome,
+  roleActor,
+  roleSessionOperations,
   taskBindingAllows,
   taskId,
   toJsonDocument,
   USER_ACTOR,
   VERSION,
+  type WorkspaceBinding,
 } from '@raindown/core'
 import { z } from 'zod'
 
@@ -72,6 +77,13 @@ export function checkMcpActor(actor: string | undefined): RaindownError | null {
       message: `不合法的 actor：${JSON.stringify(actor)}（只能包含字母、数字与 . _ : @ -，最长 64 个字符）`,
     }
   }
+  if (/^role:/i.test(actor)) {
+    return {
+      kind: 'usage',
+      code: 'invalid_actor',
+      message: `--actor 不能写角色身份 ${actor}：要以角色身份接入，请改用 raindown mcp --role <标识>`,
+    }
+  }
   if (actor !== USER_ACTOR && !isDeclarableActor(actor)) {
     return {
       kind: 'usage',
@@ -103,7 +115,7 @@ export interface McpBindingOptions {
  */
 export function resolveMcpBinding(
   o: McpBindingOptions | undefined,
-): { ok: true; binding: OpBinding | undefined } | { ok: false; error: RaindownError } {
+): { ok: true; binding: WorkspaceBinding | undefined } | { ok: false; error: RaindownError } {
   const usage = (message: string) =>
     ({ ok: false, error: { kind: 'usage', code: 'invalid_binding', message } }) as const
   const given = (v: string | undefined) => v !== undefined && v !== ''
@@ -162,24 +174,33 @@ export function createRaindownMcpServer(opts: RaindownMcpServerOptions): Server 
         ? taskBindingAllows(op)
         : op.name !== 'raindown_report' && (op.name !== 'event_get' || binding?.task !== undefined),
     )
+  return buildServer(ops, ops.map(toolFromOperation), opts.home, opts.actor, binding)
+}
+
+/** 由操作与工具清单建低层 MCP 服务：名单外按名调用是 `unknown_tool`。 */
+function buildServer(
+  ops: readonly Operation<never, unknown>[],
+  tools: readonly Tool[],
+  home: string | undefined,
+  actor: string,
+  binding: OpBinding | undefined,
+): Server {
   const byName = new Map(ops.map((op) => [op.name, op]))
   if (byName.size !== ops.length) {
     throw new Error('operations 中存在重名的操作')
   }
-  const tools = ops.map(toolFromOperation)
-
   // 这里需要直接给出由 zod 生成的 JSON Schema，因此使用低层 Server 而不是 McpServer。
   const server = new Server(
     { name: 'raindown', version: VERSION },
     { capabilities: { tools: { listChanged: false } } },
   )
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }))
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [...tools] }))
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const op = byName.get(req.params.name)
     const result = op
       ? await invokeOperation(op, req.params.arguments ?? {}, {
-          home: opts.home ?? resolveRaindownHome(process.env),
-          actor: opts.actor,
+          home: home ?? resolveRaindownHome(process.env),
+          actor,
           via: 'mcp',
           ...(binding ? { binding } : {}),
         })
@@ -187,6 +208,74 @@ export function createRaindownMcpServer(opts: RaindownMcpServerOptions): Server 
     return textResult(toJsonDocument(result), !result.ok)
   })
   return server
+}
+
+/** 角色会话（`raindown mcp --role <标识>`，add-role-claims D7）的参数。 */
+export interface RoleMcpServerOptions {
+  /** 角色标识（不带 `role:` 前缀）。 */
+  role: string
+  /** 角色的能力（启动时从中枢取一次）；决定是否多列出能力对应的工具。 */
+  can?: readonly string[]
+  /** raindown-home 路径；省略时每次调用按 `RAINDOWN_HOME` / `~/raindown-home` 解析。 */
+  home?: string
+  /** 测试可传入 fixture；默认 core 的全部 `operations`。 */
+  operations?: readonly Operation<never, unknown>[]
+}
+
+/** 角色标识不合法时的用法错误（CLI 以退出码 2 结束）。 */
+export function checkRoleId(role: string): RaindownError | null {
+  if (principalId.safeParse(role).success) return null
+  return {
+    kind: 'usage',
+    code: 'invalid_role',
+    message: `不合法的角色标识：${JSON.stringify(role)}（小写字母开头，只能有小写字母、数字和 -，2 到 24 个字符）`,
+  }
+}
+
+/**
+ * 创建角色会话的 MCP 服务：只列 `ROLE_SESSION_TOOLS`（角色有能力时多列对应的工具），工具说明取代码常量，
+ * 不掺角色数据；不做普通身份校验和派工核定，继承来的身份、派工、唤醒变量都不起作用。
+ */
+export function createRoleMcpServer(opts: RoleMcpServerOptions): Server {
+  const bad = checkRoleId(opts.role)
+  if (bad) throw new RaindownMcpConfigError(bad)
+  const ops = roleSessionOperations(
+    (opts.operations ?? allOperations).filter((op) => !op.userOnly),
+    opts.can ?? [],
+  )
+  const tools = ops.map((op) => ({
+    ...toolFromOperation(op),
+    description: ROLE_SESSION_SUMMARIES[op.name] ?? op.summary,
+  }))
+  return buildServer(ops, tools, opts.home, roleActor(opts.role), {
+    kind: 'role',
+    role: opts.role,
+  })
+}
+
+/**
+ * 角色会话启动时取一次会话绑定，决定是否列出能力对应的工具。取不到（中枢没开、凭据缺失或无效）时
+ * 只列基础工具，服务照常启动，每次调用再把具体原因返回。
+ */
+export async function roleSessionCapabilities(role: string, home: string): Promise<string[]> {
+  const binding = await new HubClient({
+    home,
+    actor: roleActor(role),
+    binding: { kind: 'role', role },
+  }).request('session-binding')
+  if (!binding.ok || binding.data.kind !== 'role' || binding.data.role.id !== role) return []
+  return [...binding.data.role.can]
+}
+
+/** 以 stdio 传输启动角色会话。 */
+export async function startRoleStdioServer(
+  opts: Omit<RoleMcpServerOptions, 'can'>,
+): Promise<StdioServerHandle> {
+  const bad = checkRoleId(opts.role)
+  if (bad) throw new RaindownMcpConfigError(bad)
+  const home = opts.home ?? resolveRaindownHome(process.env)
+  const can = await roleSessionCapabilities(opts.role, home)
+  return connectStdio(createRoleMcpServer({ ...opts, can }))
 }
 
 export interface StdioServerHandle {
@@ -200,7 +289,10 @@ export interface StdioServerHandle {
  */
 export async function startStdioServer(opts: RaindownMcpServerOptions): Promise<StdioServerHandle> {
   const resolved = await resolveLeaseMcpOptions(opts)
-  const server = createRaindownMcpServer(resolved)
+  return connectStdio(createRaindownMcpServer(resolved))
+}
+
+async function connectStdio(server: Server): Promise<StdioServerHandle> {
   const transport = new StdioServerTransport()
   const closed = new Promise<void>((resolve) => {
     server.onclose = () => resolve()

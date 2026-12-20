@@ -19,8 +19,24 @@ export interface OpContext {
   binding?: OpBinding
 }
 
+/**
+ * 会话绑定：派工、唤醒会话绑定 workspace（`WorkspaceBinding`）；`raindown mcp --role <标识>`
+ * 是角色会话（`RoleBinding`，add-role-claims D7）。没有绑定的是未绑定会话。
+ */
+export type OpBinding = WorkspaceBinding | RoleBinding
+
+/**
+ * 角色会话：只代表这一个角色。经中枢的请求只用 `RAINDOWN_HUB_TOKEN_FILE` 里的角色凭据，
+ * 缺了不退回别的凭据（见 `HubClient`）；可用的工具见 `ROLE_SESSION_TOOLS`。
+ */
+export interface RoleBinding {
+  kind: 'role'
+  /** 角色标识（不带 `role:` 前缀）。 */
+  role: string
+}
+
 /** MCP 会话绑定的 workspace 与任务。 */
-export interface OpBinding {
+export interface WorkspaceBinding {
   /** task 为 worker 的受限派工绑定；缺省沿用 supervisor 的 workspace 绑定。 */
   kind?: 'task' | 'wake'
   /** 绑定的 workspace，完整引用 `ws/<id>`。 */
@@ -77,7 +93,7 @@ export interface Operation<I = Record<string, unknown>, O = unknown> {
    * 例如写别的 workspace 返回 `workspace_mismatch`、`task_create_managed` 自动填 parent。
    * 没有它的写类操作在本地不做 workspace 检查，由中枢按 token 裁决。
    */
-  bind?(input: I, binding: OpBinding): Result<I>
+  bind?(input: I, binding: WorkspaceBinding): Result<I>
   run(input: I, ctx: OpContext): Promise<Result<O>>
   /** CLI 人类可读输出；省略时输出缩进 JSON。 */
   human?(output: O): string

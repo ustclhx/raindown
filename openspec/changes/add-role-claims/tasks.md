@@ -290,11 +290,11 @@
 
 目标：`raindown mcp --role` 只列六个工具（加开关），凭据只来自指定文件、缺了绝不退回，继承来的变量不起作用。对应 Scenario：role-session 全部；knowledge-access"只给使用者本人的操作"的角色会话与四类会话、"角色会话经中枢读知识"；delivery-tasks"签收与退回不给 agent"的"列出工具"。
 
-- [ ] 8.1 `cli/src/run.ts`：`--role` 分支放在解析身份之前；只有命令行上显式写的 `--actor`、`--workspace`、`--task`、`--reply-only` 与它冲突（退出码 2）；继承的身份、派工、唤醒变量（含 `FLOW_*`）忽略；`--actor role:x` 提示改用 `--role`。
-- [ ] 8.2 `ops/operation.ts` 绑定类型加 `{ kind: 'role', role }`；`mcp/src/server.ts` 在普通身份校验与派工核定之前分出角色会话；启动时取一次 `session-binding` 决定是否列 `task_create`，取不到只列六个。
-- [ ] 8.3 `HubClient` 角色模式（D7）：放在显式令牌、派工地址和配置解析之前；直接读 `process.env.RAINDOWN_HUB_TOKEN_FILE`，每次调用现读；内容不以 `fhr_` 开头、缺变量、缺文件、空文件、读不出都本地 `credential_missing`；中枢地址只取 `config/hub.yaml`；每个请求只带 `X-Raindown-Expect-Role`、不带 `X-Raindown-Actor`；缺凭据先于离线。`ops/{tasks,delivery,report,search}.ts` 每处新建 `HubClient` 都传会话上下文。
-- [ ] 8.4 工具：只列 `ROLE_SESSION_TOOLS`（写在 `ops/binding.ts`）；名单外按名调用 `unknown_tool`；`kb_search`、`kb_get` 经中枢、不回退本地；`raindown_report`、`task_show` 的说明是代码常量。
-- [ ] 8.4a 由角色会话绑定选择 createRoleDeliveryTask、claimRoleTask、listRoleTasks、showRoleTask。用真实标准输入输出会话验建任务与重试，首领、重复领取返回 { claim, claimed, brief } 且只写一次，brief 为空时原样返回 brief_error，空与非空列表保留分页，未指定限额默认 20。详情默认读任务说明，另读 contract 与 history，以 historyCursorQuery 连读两页还原原文，其他读法保留中枢错误。普通会话结果不变。
+- [x] 8.1 `cli/src/run.ts`：`--role` 分支放在解析身份之前；只有命令行上显式写的 `--actor`、`--workspace`、`--task`、`--reply-only` 与它冲突（退出码 2）；继承的身份、派工、唤醒变量（含 `FLOW_*`）忽略；`--actor role:x` 提示改用 `--role`。
+- [x] 8.2 `ops/operation.ts` 绑定类型加 `{ kind: 'role', role }`；`mcp/src/server.ts` 在普通身份校验与派工核定之前分出角色会话；启动时取一次 `session-binding` 决定是否列 `task_create`，取不到只列六个。
+- [x] 8.3 `HubClient` 角色模式（D7）：放在显式令牌、派工地址和配置解析之前；直接读 `process.env.RAINDOWN_HUB_TOKEN_FILE`，每次调用现读；内容不以 `fhr_` 开头、缺变量、缺文件、空文件、读不出都本地 `credential_missing`；中枢地址只取 `config/hub.yaml`；每个请求只带 `X-Raindown-Expect-Role`、不带 `X-Raindown-Actor`；缺凭据先于离线。`ops/{tasks,delivery,report,search}.ts` 每处新建 `HubClient` 都传会话上下文。
+- [x] 8.4 工具：只列 `ROLE_SESSION_TOOLS`（写在 `ops/binding.ts`）；名单外按名调用 `unknown_tool`；`kb_search`、`kb_get` 经中枢、不回退本地；`raindown_report`、`task_show` 的说明是代码常量。
+- [x] 8.4a 由角色会话绑定选择 createRoleDeliveryTask、claimRoleTask、listRoleTasks、showRoleTask。用真实标准输入输出会话验建任务与重试，首领、重复领取返回 { claim, claimed, brief } 且只写一次，brief 为空时原样返回 brief_error，空与非空列表保留分页，未指定限额默认 20。详情默认读任务说明，另读 contract 与 history，以 historyCursorQuery 连读两页还原原文，其他读法保留中枢错误。普通会话结果不变。
 
 **完成标准**
 - 每个 Scenario 一条测试，用真 stdio 子进程跑。
