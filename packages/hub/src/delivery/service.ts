@@ -40,7 +40,6 @@ import {
   type PinnedDeliverable,
   type PolicyConfig,
   type Principal,
-  parseRoleActor,
   policyVersion,
   type RegisteredSecrets,
   type RejectedAfterEnd,
@@ -95,6 +94,7 @@ export type DeliveryLedger = Pick<
   | 'roleTaskLookup'
   | 'activeClaim'
   | 'taskClaims'
+  | 'handoffStopClaim'
   | 'taskSubmissions'
   | 'submissionByKey'
   | 'pendingSubmission'
@@ -279,12 +279,6 @@ export function roleCreatedTask(task: TaskView, roleId: string): RoleCreatedTask
 /** 最近一次领取（含已结束的）：领取按先后排列，取最后一条。 */
 const latestOf = (claims: readonly ClaimView[]): ClaimView | null => claims.at(-1) ?? null
 
-/** 换手前要不要停手确认（D11）：最近领取人是角色，且这条领取仍有效或因到期结束。 */
-export const stopRequired = (latest: ClaimView | null): boolean =>
-  latest !== null &&
-  parseRoleActor(latest.claimant) !== null &&
-  (latest.state === 'active' || latest.end_reason === 'expired')
-
 /** 谁处理、谁交的、谁签收（D12），只按领取与结果单的投影算。 */
 export function deliveryRecord(
   claims: readonly ClaimView[],
@@ -316,7 +310,10 @@ export function deliveryRecord(
  * 换手依据与旧领取被拒的计数只给本人（`forUser`），其他身份分别为 null 与空数组。
  */
 export function deliveryDetail(
-  ledger: Pick<LedgerStore, 'taskClaims' | 'taskSubmissions' | 'pendingSubmission'>,
+  ledger: Pick<
+    LedgerStore,
+    'taskClaims' | 'taskSubmissions' | 'pendingSubmission' | 'handoffStopClaim'
+  >,
   task: TaskView,
   opts: { forUser?: boolean; rejections?: RejectionLog } = {},
 ): TaskDeliveryDetail | null {
@@ -331,7 +328,7 @@ export function deliveryDetail(
           task.status === 'verifying'
             ? (ledger.pendingSubmission(task.id)?.submission_id ?? null)
             : null,
-        stop_required: stopRequired(latest),
+        stop_required: ledger.handoffStopClaim(task.id) !== null,
       }
     : null
   return {
@@ -1189,8 +1186,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           return roleNotAuthorized(target.id, task.workspace)
         }
       }
-      const needsStop = stopRequired(latest)
-      if (needsStop && input.stop_confirmed !== true) {
+      const stopClaim = ledger.handoffStopClaim(id)
+      if (stopClaim !== null && input.stop_confirmed !== true) {
         return fail(
           'failure',
           'stop_unconfirmed',
@@ -1219,7 +1216,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
             from_claim_id: active?.claim_id ?? null,
             previous_claim_id: latest?.claim_id ?? null,
             previous_claimant: latest?.claimant ?? null,
-            stop_confirmed_claim_id: needsStop ? (latest?.claim_id ?? null) : null,
+            stop_confirmed_claim_id: stopClaim,
             ...(pending ? { voided_submission_id: pending.submission_id } : {}),
             to_claim: toClaim,
             ...(input.note === undefined ? {} : { note: input.note }),

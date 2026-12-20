@@ -746,7 +746,8 @@ export const handoffTaskRequest = z
       description: '任务在等验收时，你看到的待验收结果单编号；不在等验收时不带',
     }),
     stop_confirmed: z.literal(true).optional().meta({
-      description: '已确认上一位角色停手（最近领取人是角色、领取有效或因到期结束时必须带）',
+      description:
+        '已确认上一位角色停手（最近领取人是角色、领取有效或因到期结束且还没确认过停手时必须带）',
     }),
     note: z
       .string()
@@ -829,7 +830,7 @@ export const handoffBasis = z
       description: '等验收的结果单编号，换手的 --seen-submission 用它；不在等验收时为空',
     }),
     stop_required: z.boolean().meta({
-      description: '最近领取人是角色、领取有效或因到期结束：换手前要确认它已停手',
+      description: '最近领取人是角色、领取有效或因到期结束且还没确认过停手：换手前要确认它已停手',
     }),
   })
   .meta({ description: '换手依据' })

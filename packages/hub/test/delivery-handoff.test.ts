@@ -324,6 +324,69 @@ describe('停手确认与陈旧请求', () => {
     expect(e.store.activeClaim(id)?.claimant).toBe('role:bot2')
   })
 
+  test('到期后放回再转给 bot2：放回要确认一次，之后本人看到 stop_required 为 false，转给 bot2 不再要求确认；带错编号 handoff_stale', async () => {
+    const clock = stepClock(Date.parse('2026-12-20T10:00:00.000Z'), 0)
+    const e = await setup(clock)
+    const { id, claimId } = await botClaimed(e)
+    clock.advance(61 * 60_000)
+    expect(sweepExpiredClaims(e.store, clock)).toBe(1)
+    expect((await e.show(id)).delivery.handoff.stop_required).toBe(true)
+    // 到期后直接转给别人：仍要确认一次。
+    const seq = e.store.seq()
+    expect(
+      (await handoff(e, id, { mode: 'reassign', to: 'bot2', seen_claim_id: claimId })).body.error
+        .code,
+    ).toBe('stop_unconfirmed')
+    expect(
+      (await handoff(e, id, { mode: 'release', seen_claim_id: claimId })).body.error.code,
+    ).toBe('stop_unconfirmed')
+    expect(e.store.seq()).toBe(seq)
+    const released = await handoff(e, id, {
+      mode: 'release',
+      seen_claim_id: claimId,
+      stop_confirmed: true,
+    })
+    expect(released.status).toBe(200)
+    expect(e.events(id).at(-1)?.payload).toMatchObject({
+      mode: 'release',
+      from_claim_id: null,
+      previous_claim_id: claimId,
+      stop_confirmed_claim_id: claimId,
+    })
+    // 放回之后，同一条领取已确认过停手。
+    expect((await e.show(id)).delivery.handoff).toMatchObject({
+      latest_claim_id: claimId,
+      stop_required: false,
+    })
+    // 所见编号的核对在确认之前：带错编号（不论带不带确认）都是 handoff_stale，账本不变。
+    const before = e.store.seq()
+    for (const seen of [null, 'c-00000000000dead0']) {
+      expect(
+        (
+          await handoff(e, id, {
+            mode: 'reassign',
+            to: 'bot2',
+            seen_claim_id: seen,
+            ...(seen === null ? {} : { stop_confirmed: true }),
+          })
+        ).body.error.code,
+      ).toBe('handoff_stale')
+    }
+    expect(e.store.seq()).toBe(before)
+    const r = await handoff(e, id, { mode: 'reassign', to: 'bot2', seen_claim_id: claimId })
+    expect(r.status).toBe(200)
+    expect(e.events(id).at(-1)?.payload).toMatchObject({
+      mode: 'reassign',
+      from_claim_id: null,
+      previous_claim_id: claimId,
+      previous_claimant: 'role:bot',
+      stop_confirmed_claim_id: null,
+    })
+    expect(e.store.activeClaim(id)?.claimant).toBe('role:bot2')
+    // 现在最近领取人是 bot2 的有效领取：再换手要针对它重新确认。
+    expect((await e.show(id)).delivery.handoff.stop_required).toBe(true)
+  })
+
   test('页面打开时在 running、之后才到的结果单：旧页面接管 handoff_stale，结果单仍待验收；刷新后带编号接管成功并作废它', async () => {
     const e = await setup()
     const { id, claimId } = await botClaimed(e)

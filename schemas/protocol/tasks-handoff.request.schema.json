@@ -36,7 +36,7 @@
       "pattern": "^s-[0-9a-f]{16}$"
     },
     "stop_confirmed": {
-      "description": "已确认上一位角色停手（最近领取人是角色、领取有效或因到期结束时必须带）",
+      "description": "已确认上一位角色停手（最近领取人是角色、领取有效或因到期结束且还没确认过停手时必须带）",
       "type": "boolean",
       "const": true
     },
