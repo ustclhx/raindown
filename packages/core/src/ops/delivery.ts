@@ -458,7 +458,7 @@ function describeHandoff(delivery: TaskDeliveryDetail, task: TaskView): string[]
   const ended = isTerminalStatus(task.status)
   const claimText = handoff?.latest_claim_id ?? '无（从没被领过，写 none）'
   if (handoff && (isTrial || ended)) {
-    lines.push(`最近一次领取编号 ${claimText}`)
+    lines.push(`最近一次领取编号 ${handoff.latest_claim_id ?? '无'}`)
     lines.push(isTrial ? '试单不能换手，需要再试请重跑试单' : '任务已经结束，不能换手')
   } else if (handoff) {
     lines.push(`换手用：最近一次领取编号 ${claimText}（raindown task handoff 的 --seen-claim）`)

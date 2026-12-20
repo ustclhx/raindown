@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { rmSync, writeFileSync } from 'node:fs'
-import { raindownPaths, taskShowOp } from '@raindown/core'
+import { writeFileSync } from 'node:fs'
+import { raindownPaths } from '@raindown/core'
 import { type RunningHub, runHub } from '@raindown/hub'
+import { systemClock } from '../../hub/src/server/clock.ts'
 import {
   cleanRoots,
   commitPrincipals,
@@ -31,6 +32,8 @@ const BOT = 2
 const roots: string[] = []
 let home: string
 let hub: RunningHub | undefined
+/** 中枢用的时间：默认是现在，测试可以拨到领取的截止时间。 */
+let now = 0
 let savedHome: string | undefined
 
 beforeEach(async () => {
@@ -45,9 +48,11 @@ beforeEach(async () => {
   commitPrincipals(home)
   savedHome = process.env.RAINDOWN_HOME
   process.env.RAINDOWN_HOME = home
+  now = Date.now()
   const started = await runHub({
     home,
     port: 0,
+    clock: { ...systemClock, now: () => now },
     logger: { info() {}, warn() {}, error() {} } as never,
     secrets: { watch: false },
     inbox: { watch: false },
@@ -62,7 +67,6 @@ afterEach(async () => {
   if (savedHome === undefined) delete process.env.RAINDOWN_HOME
   else process.env.RAINDOWN_HOME = savedHome
   cleanRoots(roots)
-  rmSync(home, { recursive: true, force: true })
 })
 
 // biome-ignore lint/suspicious/noExplicitAny: 响应体的形状随接口而变
@@ -254,6 +258,11 @@ describe('9A.3 换手提示指向上一位处理者；试单与已结束的任�
       '换手前，请先停止上一位处理者（角色 bot）的工作，确认它已停手后再加 --confirm-stopped。换手后，用这个旧领取编号上报会被拒收。',
     )
     expect(shown).not.toContain('接手的角色')
+    expect(summaryLine(shown, '谁处理')).toBe('谁处理：角色 bot')
+    // 非本人读到的详情没有换手依据，也就没有换手指引。
+    const other = await text('task', 'show', id, '--actor', 'claude')
+    expect(other).not.toContain('换手用')
+    expect(other).not.toContain('--confirm-stopped')
     const took = await run(
       'task',
       'handoff',
@@ -265,7 +274,17 @@ describe('9A.3 换手提示指向上一位处理者；试单与已结束的任�
       '--confirm-stopped',
     )
     expect(took.exitCode).toBe(0)
+    // 接管后旧领取迟交一次：被拒，本人看到次数，非本人看不到。
+    const late = await role(BOT, `/v1/tasks/${id}/report`, {
+      claim_id: claimId,
+      status: 'ready',
+      summary: '迟交',
+      fields: { output: 'x' },
+    })
+    expect(late.error.code).toBe('claim_inactive')
+    expect(await text('task', 'show', id, '--actor', 'claude')).not.toContain('都被拒收')
     const after = await text('task', 'show', id)
+    expect(after).toContain(`领取 ${claimId} 已经结束，旧的一方之后又来写了 1 次，都被拒收`)
     expect(after).not.toContain('请先停止上一位处理者')
     expect(after).toContain('换手用：最近一次领取编号')
     // 本人领的任务交单、签收完成后，任务已结束：保留最近领取编号，不再引导换手。
@@ -297,6 +316,7 @@ describe('9A.3 换手提示指向上一位处理者；试单与已结束的任�
     const done = await text('task', 'show', id)
     expect(done).toContain(`最近一次领取编号 ${mineId}`)
     expect(done).toContain('任务已经结束，不能换手')
+    expect(done).toContain('又来写了 1 次，都被拒收')
     expect(done).not.toContain('换手用')
     expect(done).not.toContain('--confirm-stopped')
   }, 60_000)
@@ -304,6 +324,10 @@ describe('9A.3 换手提示指向上一位处理者；试单与已结束的任�
   test('进行中的试单：保留最近领取编号，写"试单不能换手，需要再试请重跑试单"，没有换手和停手指引', async () => {
     const started = JSON.parse((await run('role', 'trial', 'start', 'bot', '--json')).stdout).data
     const main = started.main_task_id as string
+    // 从没被领过的试单：只写"无"，不叫人写 none（它本来就不能换手）。
+    const unclaimed = await text('task', 'show', main)
+    expect(unclaimed).toContain('最近一次领取编号 无')
+    expect(unclaimed).not.toContain('none')
     const claimId = await roleClaim(BOT, main)
     const shown = await text('task', 'show', main)
     expect(shown).toContain(`最近一次领取编号 ${claimId}`)
@@ -312,27 +336,25 @@ describe('9A.3 换手提示指向上一位处理者；试单与已结束的任�
     expect(shown).not.toContain('--confirm-stopped')
   }, 60_000)
 
-  test('到期后仍要确认：用真实详情的数据，处理人是最近那位，仍提示先停手', async () => {
+  test('领取真的到期：任务卡住、领取因到期结束，仍提示先停手，迟交两次都被拒收', async () => {
     const id = await newTask()
-    await roleClaim(BOT, id)
-    const real = JSON.parse((await run('task', 'show', id, '--json')).stdout).data
-    const expired = {
-      ...real,
-      delivery: {
-        ...real.delivery,
-        record: { ...real.delivery.record, handled_active: false },
-        handoff: { ...real.delivery.handoff, stop_required: true },
-        rejected: [
-          {
-            claim_id: real.delivery.handoff.latest_claim_id,
-            reason: 'expired',
-            count: 2,
-            last_at: '2026-12-20T01:00:00Z',
-          },
-        ],
-      },
+    const claimId = await roleClaim(BOT, id)
+    const read = async () => JSON.parse(await text('task', 'show', id, '--json')).data
+    now = Date.parse((await read()).delivery.claims.at(-1).due_at)
+    for (let n = 0; n < 2; n++) {
+      const late = await role(BOT, `/v1/tasks/${id}/report`, {
+        claim_id: claimId,
+        status: 'ready',
+        summary: '迟交',
+        fields: { output: 'x' },
+      })
+      expect(late.error.details.reason).toBe('expired')
     }
-    const out = taskShowOp.human?.(expired) ?? ''
+    const expired = await read()
+    expect(expired.task.status).toBe('blocked')
+    expect(expired.delivery.claims.at(-1).end_reason).toBe('expired')
+    const out = await text('task', 'show', id)
+    expect(out).toContain('卡住原因：领取已过截止时间')
     expect(out).toContain('请先停止上一位处理者（角色 bot）的工作')
     expect(out).toContain('--confirm-stopped')
     expect(out).toContain('又来写了 2 次，都被拒收')
