@@ -7,14 +7,53 @@
 - 文中"步骤"里的 `raindown mcp --actor <名字>` 是实测当时用的未绑定会话，用来测各工具对 MCP 的支持；**把工具接成角色一律用 `raindown mcp --role <标识>`**，写法见"每家可粘贴的配置"。
 - 标"未核实"的结论这一轮没有拿到证据，向导不要依赖它们。网络方式一节来自官方文档，单独标了"文档所述，未实测"。
 - 路径写成占位符：`<工作树>` 是本仓库的检出目录，`<临时目录>` 是本轮用的临时目录。下文命令里的路径如果含空格，要加引号。
+- 把工具真正接成角色（`raindown mcp --role`、网页签发的角色凭据、试单）的实测在下一节；再往下各节是 2026-12-19 用未绑定会话测各家对 MCP 支持的记录。
+
+## 接成角色的实测（2026-12-20）
+
+`add-role-claims` 第 13 节的验收：在一个全新的演示环境里，从网页角色页点"新建角色"开始，照网页配置区生成的内容把真实工具接成角色，再跑试单、换手、抢单、到期和四种该被挡住的情形。版本：Claude Code 2.1.340、codex-cli 0.177.4、Antigravity（agy）1.6.1、Bun 1.4.2。只用临时演示目录、临时项目目录里的配置文件和命令行临时参数，没有改任何工具的全局配置，没有登记全局服务，也没有信任任何项目。网页操作由浏览器自动化完成，所以下面的接入用时比人手操作短；人第一次照着做会慢一些，但离 10 分钟的要求还有很大余量。
+
+### 结果
+
+| | Claude Code | Codex | Antigravity |
+|---|---|---|---|
+| 运行方式 | 网页给的 `.mcp.json` 和 `.claude/settings.json` 放进项目目录，`claude -p --output-format stream-json --verbose --mcp-config .mcp.json --strict-mcp-config --allowedTools '<六个工具>' --no-session-persistence -- '<试单提示词>'` | 网页给的 `codex exec --ephemeral --ignore-user-config -c …` 原样，只加 `--json`、换成试单提示词 | `agy acp`，在 `session/new` 里传入网页给的服务配置；只对六个工具回答允许 |
+| 试单 | 四步全部通过 | 四步全部通过 | 四步全部通过 |
+| 从点"新建角色"到试单页显示通过 | 78 秒 | 64 秒 | 115 秒（含两次没看到工具的会话） |
+| 试单页的服务用时（建试单到交结果） | 28 秒 | 30 秒 | 95 秒 |
+
+两种用时口径不同：前者从网页上点"新建角色"算到刷新试单页看到"四步全部通过"，包括建角色、签发、复制配置、点"跑试单"和工具运行；后者是试单结果里写的从建试单到交结果的时间，不包括接入。
+
+配置从网页配置区复制，与 `raindown role config` 的输出逐字比较：两边只差数据目录的写法（网页写的是解析过快捷方式的真实路径，命令行写的是环境变量里的原样路径），指向同一个目录。数据目录和凭据文件路径都是绝对路径，Codex 的 `-c 'mcp_servers.raindown.env={…}'` 原样粘贴可以用。
+
+试单之后，两种工具在同一套演示里一起完成了：写权限预检（两边先后读写同一个文件，看到同一份内容）；完整换手（Codex 领取、写第一条、提问，任务卡住等人回答，收件箱有提问；不勾"我已确认它停下了"转给 Claude 被拒，勾上后成功；Claude 用 `task_show` 读到原问题和换手留言，补完两条交结果；本人签收后三行是"角色 claude-helper / 凭据 …，代你交 / 你本人（本人确认，由助手代交）"；之后用 Codex 的旧领取编号交结果返回 `claim_inactive`"这张任务已经交给别人了，不再归你。请停手…"，账本序号不变）；Codex 自己交、本人签收（"角色自己交"，没有本人确认）；两个工具同时领一张任务，恰好一个领到、另一个 `already_claimed`，只有一条领取事件；领取 5 分钟到期后任务"等你安排"、收件箱一条、没有回复框，Claude 再领是 `not_claimable`。
+
+### 四种该被挡住的情形
+
+| 情形 | 实测 |
+|---|---|
+| 跨项目读 | Claude 读另一个项目的任务和一个不存在的编号，两次都是 `not_found`，把编号换成同一个占位后两条原始返回逐字相同；账本序号不变 |
+| 撤销凭据 | 交互界面没测成（见下）。改用不关闭的 `claude -p --input-format stream-json` 会话：第一轮 `task_list` 成功，在角色页撤销这份凭据，同一进程第二轮 `task_list` 返回 `credential_missing`，中枢没有收到请求；撤销前的值直接请求任务列表得 401 |
+| 没带凭据 | 去掉 `RAINDOWN_HUB_TOKEN_FILE`、数据目录里留着有效的本人令牌：Claude 和 Codex 每次调用都是 `credential_missing`，说明里写着"不会改用使用者本人的权限"，中枢一次请求都没收到 |
+| 绕过工具直调 | 用自动化角色的凭据对等验收的任务发合法签收请求和格式错误的请求，都是 403 `forbidden`"角色凭据不能调用这个接口"；事件流同样 403；账本序号不变 |
+
+`credential_missing` 那句说明在两种工具里都原样出现在工具返回里（Claude 的 `tool_result`、Codex 的 `mcp_tool_call`）。模型的回答里，Claude 转述了"不会用你本人的权限"，Codex 只说了"角色凭据缺失或不可读"。
+
+### 没测成或和预期不同的
+
+- **Claude Code 交互界面要求信任文件夹**：不带 `-p` 打开时，第一屏是"是否信任这个文件夹"，并列出 `.claude/settings.json` 预先放行的工具；信任会记进 Claude Code 自己的配置，属于持久批准，所以选了不信任退出，撤销凭据那一项的交互界面部分记为未验证。没有信任时，`-p` 运行会提示忽略 `.claude/settings.json` 里的放行，靠命令里的 `--allowedTools`。生成的试用命令因此改为带 `-p`，说明也改成实际情况。
+- **路径里有 `${…}`**：Claude Code 会展开 `.mcp.json` 里 `env` 的 `${变量}`。路径里带 `${某个没设的变量}` 时原样保留、能用；带 `${某个设了的变量}` 时被换成变量的值，凭据文件读不到，每次调用都是 `credential_missing`。Codex、Antigravity 不展开。数据目录或凭据文件路径里有这种字样时，给 Claude Code 用请换一个目录。
+- **Antigravity 的工作区文件**：网页给的 `.agents/mcp_config.json` 放进项目目录后，两次 ACP 会话里模型都没有看到这个服务（工具结构缓存已经生成，模型却说没有这类工具，转而想跑命令，被拒绝后结束）。在 `session/new` 里传入同一份配置（`env` 换成 `{name, value}` 数组）后通过；这时服务名在模型侧带了一段后缀，工作区文件里的同名服务也被加载了。2026-12-19 那一轮工作区文件在 ACP 下能用，这一轮没有复现。`agy -p` 本轮没再试。
+- **任务结束后的被拒次数**：任务页的"换手后，旧的一方又来写了 N 次，都被拒绝"只在任务还没结束时显示；任务已签收后旧领取再来写，`task show` 里有这一行，任务页没有。任务未结束时（到期和换手两种）页面都显示。
+- Codex 的 `codex exec` 在标准输入不是终端时会先读标准输入，用脚本跑时要接 `< /dev/null`；在终端里直接粘贴不受影响。
 
 ## 准备（可复现）
 
 ```sh
 export RD="<工作树>/packages/cli/src/main.ts"
-export TMPD="$(mktemp -d /tmp/rdldXXXXXX)"           # 目录名不要带点，Codex 的 -c 键路径遇到点会解析失败
+export TMPD="$(mktemp -d /tmp/rdldXXXXXX)"
 RAINDOWN_HOME="$TMPD/home" bun "$RD" init
-echo "port: <空闲端口>" > "$TMPD/home/config/hub.yaml"  # init 不生成 hub.yaml
+echo "port: <空闲端口>" > "$TMPD/home/config/hub.yaml"
 mkdir -p "$TMPD/home/brain/notes"
 cat > "$TMPD/home/brain/notes/demo-deploy.md" <<'EOF'
 ---
@@ -26,11 +65,12 @@ tags: [演示]
 ---
 演示站发布前要先跑全部检查，通过后再部署到预览环境，核对无误后切到正式环境。暗号：紫藤萝。
 EOF
-RAINDOWN_HOME="$TMPD/home" bun "$RD" kb search 紫藤萝          # 确认能搜到
-RAINDOWN_HOME="$TMPD/home" bun "$RD" hub start               # 另开终端前台运行
-# 凭据文件：本轮用使用者令牌的 0600 副本，只用来验证"从文件读凭据"这条路径
+RAINDOWN_HOME="$TMPD/home" bun "$RD" kb search 紫藤萝
+RAINDOWN_HOME="$TMPD/home" bun "$RD" hub start
 cp "$TMPD/home/state/hub.token" "$TMPD/role.token" && chmod 600 "$TMPD/role.token"
 ```
+
+临时目录名不要带点（Codex 的 `-c` 键路径遇到点会解析失败）；`init` 不生成 `hub.yaml`，所以要自己写端口；`kb search` 用来确认能搜到；`hub start` 要另开终端前台运行。最后一行的凭据文件是本轮用的使用者令牌的 0600 副本，只用来验证"从文件读凭据"这条路径。`proj-claude` 等项目目录都是 `git init` 过的空目录。
 
 ```text
 $ RAINDOWN_HOME=<临时目录>/home bun "$RD" kb search 紫藤萝
@@ -91,7 +131,7 @@ tools/list → 30 个工具；最长工具名 19 个字符；最长说明 255 �
 ```
 
 ```sh
-cd <临时目录>/proj-claude      # git init 过的空目录
+cd <临时目录>/proj-claude
 claude -p --no-session-persistence --model haiku --output-format stream-json --verbose \
   --mcp-config <临时目录>/claude-mcp.json --strict-mcp-config \
   --allowedTools 'mcp__raindown-demo__kb_search,mcp__raindown-demo__kb_get,mcp__raindown-demo__task_list,mcp__raindown__kb_search,mcp__raindown_demo__kb_search,mcp__probe' \
@@ -380,7 +420,7 @@ probe echo_env → {"cwd":"<临时目录>/proj-agy","PROBE_VALUE":"${PROBE_TOKEN
   "env": {"RAINDOWN_HOME": "<临时目录>/home", "RAINDOWN_LEASE_TOKEN_FILE": "", "FLOW_LEASE_TOKEN_FILE": ""}}}}
 ```
 
-在这个目录里连开两次 ACP 会话（不在 `session/new` 里传服务），两次都调用成功（工具调用分别在 20.22 秒、11.45 秒完成，`completed`，命中 `notes/demo-deploy`）。这个临时目录不在 Antigravity 的信任列表里。[官方文档](https://antigravity.google/docs/mcp)说工作区配置在受限模式下会被挡住，ACP 路径下这次没有观察到；`agy -p` 下的行为没测。第一轮有两次"新登记的工作区服务在第一次会话里看不到"，这一轮没有复现。
+在这个目录里连开两次 ACP 会话（不在 `session/new` 里传服务），两次都调用成功（工具调用分别在 20.22 秒、11.45 秒完成，`completed`，命中 `notes/demo-deploy`）。这个临时目录不在 Antigravity 的信任列表里。[官方文档](https://antigravity.google/docs/mcp)说工作区配置在受限模式下会被挡住，ACP 路径下这次没有观察到；`agy -p` 下的行为没测。第一轮有两次"新登记的工作区服务在第一次会话里看不到"，这一轮没有复现；2026-12-20 接成角色时又出现了，见"接成角色的实测"。
 
 ### 工具名和说明（只写观察到的）
 
@@ -627,7 +667,7 @@ tools.kb_get.approval_mode = "approve"
 - **分清两类失败**：
   - 工具调用失败（例如凭据文件不存在、令牌不对）：直连时 MCP 以 `isError` 返回 `token_file_missing`、`unauthorized` 这样的原因；本轮在三家里看到的工具调用失败也都是原文转给模型。
   - 服务起不来（例如派工凭据失效）：Claude Code 只告诉模型"连接失败"，Codex 里这个服务的工具数是 0 且没有任何提示，Antigravity 会在调用时把原因转给模型。所以向导要自己提供一个接入后的检查步骤，不能指望使用者从模型那里看到原因。
-- **将来按角色发凭据**：角色接入应明确绑定一份凭据。凭据缺失、读不到，或者同时出现了别的凭据来源（例如继承来的派工凭据）时，应该直接拒绝启动或拒绝调用，**不再退回使用者令牌**。本轮实测，现在什么凭据变量都不设也能用使用者令牌调通，这正是要堵上的地方。
+- **按角色发凭据**：角色会话（`raindown mcp --role`）明确绑定一份凭据，凭据缺失或读不到时每次调用都返回 `credential_missing`，**不退回使用者令牌**。2026-12-20 在 Claude Code 和 Codex 里实测：数据目录里留着有效的本人令牌，去掉凭据变量后调用全部被拒，中枢没有收到请求（见"接成角色的实测"）。上面"直接对话的对照"里"不设任何凭据变量也能调通"是 2026-12-19 未绑定会话的行为。
 - 网络方式下三家都支持在请求头里带令牌（文档所述），写法各不相同，到 `add-bot-access` 时再实测。
 
 ## 第一轮测试越过全局配置边界
