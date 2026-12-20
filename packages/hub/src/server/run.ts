@@ -371,7 +371,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       const mount = [
         { path: '/', app: status },
         { path: '/', app: createPrincipalRoutes(principals, trials) },
-        { path: '/', app: createTaskRoutes({ ledger, tasks }) },
+        { path: '/', app: createTaskRoutes({ ledger, tasks, logger }) },
         { path: '/', app: createDeliveryRoutes(delivery, ledger) },
         {
           path: '/',

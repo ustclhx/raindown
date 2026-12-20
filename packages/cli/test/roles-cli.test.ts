@@ -327,5 +327,12 @@ describe('命令清单（本节没有签发命令）', () => {
       ].sort(),
     )
     expect(commands.map((c) => c.name).filter((n) => /credential issue/.test(n))).toEqual([])
+    // 全部命令里名字带 trial 的恰好是试单这两个，没有别的入口。
+    expect(
+      commands
+        .map((c) => c.name)
+        .filter((n) => /trial/.test(n))
+        .sort(),
+    ).toEqual(['role trial show', 'role trial start'])
   })
 })

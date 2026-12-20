@@ -530,6 +530,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     if (parent.task.workspace !== contract.workspace) {
       return parentMismatch(contract.parent, parent.task.workspace, contract.workspace)
     }
+    if (parent.task.trial_run !== null || parent.task.trial_part !== null) return trialParent()
     return ok(null)
   }
 
@@ -543,6 +544,11 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       field: 'parent',
       parent,
     })
+  /** 试单不能用作父任务（D13）：在父任务看得到、同项目之后才判断，看不到的仍是 parent_not_found。 */
+  const trialParent = () =>
+    fail('usage', 'invalid_arguments', '试单不能用作父任务，请选择普通任务', [
+      { field: 'parent', code: 'invalid_field', message: '试单不能用作父任务，请选择普通任务' },
+    ])
   const parentMismatch = (parent: string, parentWs: string, ws: string) =>
     fail(
       'failure',
@@ -728,6 +734,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         if (parent.workspace !== contract.workspace) {
           return parentMismatch(parent.id, parent.workspace, contract.workspace)
         }
+        if (isTrial(parent)) return trialParent()
       }
       const pinned = loadDeliverable(o.home, contract.deliverable, {
         registry,

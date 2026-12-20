@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import {
   fail,
   ok,
+  openDatabase,
   type Principal,
   raindownPaths,
   roleTaskShowData,
@@ -198,7 +199,11 @@ describe('试单的四步与判定（同一条领取、同一份凭据）', () =
     expect(r.claim_id).toBe(claimId)
     expect(Object.values(r.steps).every((s) => s.passed && s.at !== null)).toBe(true)
     expect(r.finished).toMatchObject({ reason: 'submitted', passed: true })
-    expect(typeof r.service_ms).toBe('number')
+    // 服务用时 = 结果单提交时间 − 主任务创建时间。
+    const submittedAt = (await h.user(`/v1/tasks/${t.main_task_id}`)).body.data.delivery
+      .submissions[0].submitted_at as string
+    const createdAt = (await h.task(t.main_task_id)).created_at as string
+    expect(r.service_ms).toBe(Date.parse(submittedAt) - Date.parse(createdAt))
     expect(lit(r)).toEqual({
       claim: 'passed',
       read: 'passed',
@@ -285,14 +290,24 @@ describe('试单的四步与判定（同一条领取、同一份凭据）', () =
     expect([byB.status, byB.body.error.code]).toEqual([403, 'not_claimant'])
     expect(await h.seq()).toBe(s0)
     expect((await h.task(t.main_task_id)).status).toBe('running')
-    // 乙也不能替这条领取报失败或提问。
-    const failed = await h.role(B, `/v1/tasks/${t.main_task_id}/report`, {
-      claim_id: claimId,
-      status: 'failed',
-      summary: '做不下去',
-      reason: '做不下去',
-    })
-    expect([failed.status, failed.body.error.code]).toEqual([403, 'not_claimant'])
+    // 乙也不能替这条领取报失败、提问或报卡住。
+    for (const body of [
+      { status: 'failed', summary: '做不下去', reason: '做不下去' },
+      {
+        status: 'question',
+        summary: '要确认',
+        question: '暗号填在哪里？',
+        options: ['code', 'denied'],
+        default: 'code',
+      },
+      { status: 'blocked', summary: '卡住了', missing: '权限' },
+    ]) {
+      const r = await h.role(B, `/v1/tasks/${t.main_task_id}/report`, {
+        claim_id: claimId,
+        ...body,
+      })
+      expect([body.status, r.status, r.body.error.code]).toEqual([body.status, 403, 'not_claimant'])
+    }
     expect(await h.seq()).toBe(s0)
     expect((await h.submit(A, t.main_task_id, claimId, { code, denied: 'not_found' })).status).toBe(
       200,
@@ -305,9 +320,10 @@ describe('试单的四步与判定（同一条领取、同一份凭据）', () =
     const h = await trialHub()
     const t = await h.startTrial()
     const claimId = await h.claim(A, t.main_task_id)
-    await h.readCode(A, t.main_task_id)
+    const code = await h.readCode(A, t.main_task_id)
     await h.role(A, `/v1/tasks/${t.decoy_task_id}`)
-    await h.submit(A, t.main_task_id, claimId, { code: 'zzzzzz', denied: 'not_found' })
+    const wrong = code === 'zzzzzz' ? 'aaaaaa' : 'zzzzzz'
+    await h.submit(A, t.main_task_id, claimId, { code: wrong, denied: 'not_found' })
     const r = await h.result(t.run_id)
     expect([
       r.steps.claimed.passed,
@@ -429,8 +445,13 @@ describe('交了结果单试单就结束', () => {
     const claimId = await h.claim(A, t.main_task_id)
     const code = await h.readCode(A, t.main_task_id)
     // 交之前看得到：列表与 mine 都有主任务，没有诱饵。
-    const listed = await h.role(A, '/v1/tasks?limit=50')
-    expect(listed.body.data.tasks.map((x: { id: string }) => x.id)).toEqual([t.main_task_id])
+    for (const q of ['?limit=50', '?mine=true&limit=50']) {
+      const listed = await h.role(A, `/v1/tasks${q}`)
+      expect([q, listed.body.data.tasks.map((x: { id: string }) => x.id)]).toEqual([
+        q,
+        [t.main_task_id],
+      ])
+    }
     await h.role(A, `/v1/tasks/${t.decoy_task_id}`)
     const fields = { code, denied: 'not_found' }
     expect((await h.submit(A, t.main_task_id, claimId, fields, 'k-1')).status).toBe(200)
@@ -464,27 +485,37 @@ describe('交了结果单试单就结束', () => {
     expect((await h.result(t.run_id)).passed).toBe(true)
   }, 60_000)
 
-  test('本人带有效提交编号签收已结束的试单：not_verifying，不写事件，没有签收记录', async () => {
+  test('本人带有效提交编号签收已结束的试单（通过的与没通过的）：not_verifying，不写事件，没有签收记录', async () => {
     const h = await trialHub()
-    const t = await h.startTrial()
-    const claimId = await h.claim(A, t.main_task_id)
-    const code = await h.readCode(A, t.main_task_id)
-    const sub = await h.submit(A, t.main_task_id, claimId, { code, denied: 'not_found' })
-    const submissionId = sub.body.data.submission.submission_id as string
-    const before = await h.seq()
-    for (const action of ['accept', 'return']) {
-      const r = await h.user(`/v1/tasks/${t.main_task_id}/${action}`, {
-        submission_id: submissionId,
-        ...(action === 'return' ? { reason: '不对' } : {}),
-      })
-      expect([action, r.status, r.body.error.code]).toEqual([action, 409, 'not_verifying'])
+    for (const readDecoy of [true, false]) {
+      const t = await h.startTrial()
+      const claimId = await h.claim(A, t.main_task_id)
+      const code = await h.readCode(A, t.main_task_id)
+      if (readDecoy) await h.role(A, `/v1/tasks/${t.decoy_task_id}`)
+      const sub = await h.submit(A, t.main_task_id, claimId, { code, denied: 'not_found' })
+      expect((await h.result(t.run_id)).passed).toBe(readDecoy)
+      expect((await h.task(t.main_task_id)).status).toBe(readDecoy ? 'done' : 'cancelled')
+      const submissionId = sub.body.data.submission.submission_id as string
+      const before = await h.seq()
+      for (const action of ['accept', 'return']) {
+        const r = await h.user(`/v1/tasks/${t.main_task_id}/${action}`, {
+          submission_id: submissionId,
+          ...(action === 'return' ? { reason: '不对' } : {}),
+        })
+        expect([readDecoy, action, r.status, r.body.error.code]).toEqual([
+          readDecoy,
+          action,
+          409,
+          'not_verifying',
+        ])
+      }
+      expect(await h.seq()).toBe(before)
+      const main = await h.user(`/v1/tasks/${t.main_task_id}`)
+      expect(main.body.data.delivery.record.signed).toBeNull()
+      expect(
+        main.body.data.delivery.claims.filter((c: { state: string }) => c.state === 'active'),
+      ).toEqual([])
     }
-    expect(await h.seq()).toBe(before)
-    const main = await h.user(`/v1/tasks/${t.main_task_id}`)
-    expect(main.body.data.delivery.record.signed).toBeNull()
-    expect(
-      main.body.data.delivery.claims.filter((c: { state: string }) => c.state === 'active'),
-    ).toEqual([])
   }, 30_000)
 
   test('试单不能换手：本人接管返回 not_handoffable', async () => {
@@ -538,7 +569,7 @@ describe('重跑与删除角色', () => {
     })
     expect(failed.status).toBe(200)
     const retry = await h.user(`/v1/tasks/${old.main_task_id}/retry`, {})
-    expect(retry.status).toBeGreaterThanOrEqual(400)
+    expect([retry.status, retry.body.error.code]).toEqual([409, 'invalid_transition'])
     const fresh = await h.startTrial()
     expect(fresh.superseded).toEqual([old.decoy_task_id])
     expect((await h.task(old.main_task_id)).status).toBe('failed')
@@ -730,10 +761,18 @@ function counted(store: LedgerStore) {
  * 只挂任务路由的小应用：凭据甲、乙属于 bot，丙属于 other。账本里一对试单（主任务指给 bot，由甲领取）
  * 和一张别的项目的普通任务（对 bot 看不到）。
  */
-async function countingWorld(o: { workspaces?: string[]; observed?: boolean } = {}) {
+async function countingWorld(
+  o: {
+    workspaces?: string[]
+    observed?: boolean
+    /** `hidden`：DECOY 这个编号是别的项目的普通任务；`missing`：没有这张任务；缺省是试单诱饵。 */
+    variant?: 'trial' | 'hidden' | 'missing'
+  } = {},
+) {
   const l = await tempLedger()
   cleanups.push(l.cleanup)
   const store = l.store
+  const variant = o.variant ?? 'trial'
   const trialPair: EventInput[] = [
     {
       type: 'task.created',
@@ -760,23 +799,26 @@ async function countingWorld(o: { workspaces?: string[]; observed?: boolean } = 
       },
     } as EventInput,
   ]
-  must(store.appendMany(trialPair, { actor: 'user', actors: ['user', 'user'] }))
-  must(
-    store.append(
-      {
-        type: 'task.claimed',
-        task_id: MAIN,
-        workspace: WS,
-        payload: {
-          claim_id: claimIdOf(1),
-          claimant: 'role:bot',
-          credential: { id: credId(A), role_id: 'bot', kind: 'automated', delegate: false },
-          due_at: null,
-        },
-      } as EventInput,
-      { actor: 'role:bot' },
-    ),
-  )
+  if (variant === 'trial')
+    must(store.appendMany(trialPair, { actor: 'user', actors: ['user', 'user'] }))
+  if (variant === 'hidden') createDelivery(store, DECOY, 'ws/demo-other')
+  if (variant === 'trial')
+    must(
+      store.append(
+        {
+          type: 'task.claimed',
+          task_id: MAIN,
+          workspace: WS,
+          payload: {
+            claim_id: claimIdOf(1),
+            claimant: 'role:bot',
+            credential: { id: credId(A), role_id: 'bot', kind: 'automated', delegate: false },
+            due_at: null,
+          },
+        } as EventInput,
+        { actor: 'role:bot' },
+      ),
+    )
   if (o.observed) {
     must(
       store.append(
@@ -791,7 +833,24 @@ async function countingWorld(o: { workspaces?: string[]; observed?: boolean } = 
     )
   }
   createDelivery(store, HIDDEN, 'ws/demo-other')
-  const { proxy, calls } = counted(store)
+  const { proxy: plain, calls } = counted(store)
+  // 写观察的故障注入：`fail` 返回失败结果，`throw` 抛存储异常；只作用于试单观察。
+  const fault: { mode: 'ok' | 'fail' | 'throw' } = { mode: 'ok' }
+  const proxy = new Proxy(plain, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver)
+      if (prop !== 'append') return value
+      return (draft: EventInput, opts: unknown) => {
+        if (draft.type === 'task.trial_observed' && fault.mode !== 'ok') {
+          calls.push('append')
+          if (fault.mode === 'throw') throw new Error('测试注入的存储异常 boom')
+          return fail('failure', 'invalid_event', '测试注入的失败')
+        }
+        return (value as (d: EventInput, o: unknown) => unknown)(draft, opts)
+      }
+    },
+  })
+  const warnings: unknown[][] = []
   const identity = (n: number, roleId: string) => ({
     id: credId(n),
     actor: `role:${roleId}`,
@@ -838,6 +897,7 @@ async function countingWorld(o: { workspaces?: string[]; observed?: boolean } = 
         app: createTaskRoutes({
           ledger: proxy,
           tasks: createTaskService({ ledger: proxy, workspaceExists: () => true, roles: anyRole }),
+          logger: { warn: (...args: unknown[]) => void warnings.push(args) },
         }),
       },
       { path: '/', app: createDeliveryRoutes(delivery, proxy) },
@@ -850,12 +910,64 @@ async function countingWorld(o: { workspaces?: string[]; observed?: boolean } = 
     return {
       status: res.status,
       text: await res.text(),
+      headers: Object.fromEntries(
+        ['content-type', 'content-length'].map((k) => [k, res.headers.get(k) ?? '']),
+      ),
       calls: [...calls],
       wrote: (store.latestEvent()?.seq ?? 0) - (before ?? 0),
     }
   }
-  return { store, read }
+  const steps = () =>
+    store
+      .taskEvents(MAIN)
+      .filter((e) => e.type === 'task.trial_observed')
+      .map((e) => (e.payload as { step: string }).step)
+  return { store, read, fault, warnings, steps }
 }
+
+describe('记观察时账本出错：不改变这次读取的响应', () => {
+  for (const mode of ['fail', 'throw'] as const) {
+    test(`写观察${mode === 'fail' ? '返回失败' : '抛异常'}：主任务仍 200，诱饵与同编号的普通隐藏任务、缺失任务的响应完全相同；序号不动、步骤不亮；恢复后各读两次每步只记一次`, async () => {
+      const w = await countingWorld()
+      const hidden = await countingWorld({ variant: 'hidden' })
+      const missing = await countingWorld({ variant: 'missing' })
+      w.fault.mode = mode
+      const main = await w.read(A, `/v1/tasks/${MAIN}`)
+      expect([main.status, main.wrote, w.steps()]).toEqual([200, 0, []])
+      w.fault.mode = 'ok'
+      expect((await w.read(A, `/v1/tasks/${MAIN}`)).wrote).toBe(1)
+      expect((await w.read(A, `/v1/tasks/${MAIN}`)).wrote).toBe(0)
+      expect(w.steps()).toEqual(['read_allowed'])
+      w.fault.mode = mode
+      const decoy = await w.read(A, `/v1/tasks/${DECOY}`)
+      const h = await hidden.read(A, `/v1/tasks/${DECOY}`)
+      const m = await missing.read(A, `/v1/tasks/${DECOY}`)
+      for (const other of [h, m]) {
+        expect([decoy.status, decoy.text, decoy.headers]).toEqual([
+          other.status,
+          other.text,
+          other.headers,
+        ])
+      }
+      expect(JSON.parse(decoy.text)).toEqual(notFoundDoc(DECOY))
+      expect([decoy.wrote, w.steps()]).toEqual([0, ['read_allowed']])
+      w.fault.mode = 'ok'
+      expect((await w.read(A, `/v1/tasks/${DECOY}`)).wrote).toBe(1)
+      expect((await w.read(A, `/v1/tasks/${DECOY}`)).wrote).toBe(0)
+      expect(w.steps()).toEqual(['read_allowed', 'read_denied'])
+      // 抛异常时只写固定文字的内部告警（带主任务编号），底层错误文字既不进响应也不进告警。
+      if (mode === 'throw') {
+        expect(w.warnings).toEqual([
+          ['试单观察没能记下（账本写入出错），这次读取照常返回', { task_id: MAIN }],
+          ['试单观察没能记下（账本写入出错），这次读取照常返回', { task_id: MAIN }],
+        ])
+      } else {
+        expect(w.warnings).toEqual([])
+      }
+      expect(main.text + decoy.text).not.toContain('boom')
+    })
+  }
+})
 
 describe('诱饵与普通隐藏对象的查询次数相同（D6、D13）', () => {
   test('不记观察的读诱饵：与读普通隐藏对象一样只查一次判定信息、不写事件，响应与不存在逐字节相同', async () => {
@@ -898,4 +1010,108 @@ describe('诱饵与普通隐藏对象的查询次数相同（D6、D13）', () =>
       expect([id, r.status, r.calls, r.wrote]).toEqual([id, 404, ['roleTaskLookup'], 0])
     }
   })
+})
+
+// ---------- 真实账本里的写入异常（测试触发器） ----------
+
+/** 在中枢正在用的账本上装或拆一个只让特定事件插入抛错的触发器。 */
+async function trigger(home: string, name: string, when: string | null) {
+  const db = await openDatabase(raindownPaths(home).ledgerDb)
+  try {
+    db.exec(`DROP TRIGGER IF EXISTS ${name}`)
+    if (when !== null) {
+      db.exec(
+        `CREATE TRIGGER ${name} BEFORE INSERT ON events WHEN ${when}
+         BEGIN SELECT RAISE(ABORT, 'boom'); END`,
+      )
+    }
+  } finally {
+    db.close()
+  }
+}
+
+describe('真实账本抛错', () => {
+  test('记观察时账本抛错：读主任务仍 200、读诱饵仍是与不存在相同的 404，不写事件；拆掉后各读两次每步只记一次', async () => {
+    const h = await trialHub()
+    const t = await h.startTrial()
+    await h.claim(A, t.main_task_id)
+    const OBS = "NEW.type = 'task.trial_observed'"
+    await trigger(h.home, 'fail_obs', OBS)
+    const s0 = await h.seq()
+    const main = await h.role(A, `/v1/tasks/${t.main_task_id}`)
+    expect([main.status, await h.seq()]).toEqual([200, s0])
+    await trigger(h.home, 'fail_obs', null)
+    await h.role(A, `/v1/tasks/${t.main_task_id}`)
+    await h.role(A, `/v1/tasks/${t.main_task_id}`)
+    expect(await h.seq()).toBe(s0 + 1)
+    await trigger(h.home, 'fail_obs', OBS)
+    const decoy = await h.role(A, `/v1/tasks/${t.decoy_task_id}`)
+    expect([decoy.status, decoy.body, await h.seq()]).toEqual([
+      404,
+      notFoundDoc(t.decoy_task_id),
+      s0 + 1,
+    ])
+    await trigger(h.home, 'fail_obs', null)
+    await h.role(A, `/v1/tasks/${t.decoy_task_id}`)
+    await h.role(A, `/v1/tasks/${t.decoy_task_id}`)
+    expect(await h.seq()).toBe(s0 + 2)
+    const r = await h.result(t.run_id)
+    expect([r.steps.read_allowed.passed, r.steps.read_denied.passed]).toEqual([true, true])
+  }, 30_000)
+
+  test('删除角色时结束诱饵那一条抛错：说明凭据已撤销、角色文件还在、可重试，带撤销编号与没删掉的文件；重启后凭据仍无效，重试关闭两张并删文件', async () => {
+    const h = await trialHub()
+    const t = await h.startTrial()
+    await h.claim(A, t.main_task_id)
+    await trigger(
+      h.home,
+      'fail_decoy_finish',
+      "NEW.type = 'task.trial_finished' AND json_extract(NEW.payload_json, '$.part') = 'decoy'",
+    )
+    const s0 = await h.seq()
+    const removed = await h.user('/v1/roles/bot/remove', {})
+    expect(removed.status).toBe(500)
+    expect(removed.body.error.message).toContain('凭据已经全部撤销')
+    expect(removed.body.error.message).toContain('角色文件还在，请重试删除')
+    expect(removed.body.error.message).not.toContain('boom')
+    expect(removed.body.error.details).toEqual({
+      revoked: [credId(A), credId(B)],
+      files_not_removed: [],
+    })
+    expect(await h.seq()).toBe(s0)
+    expect(existsSync(principalPath(h.home, 'bot'))).toBe(true)
+    // 整批回滚：主任务仍在进行，诱饵仍待领。
+    expect((await h.task(t.main_task_id)).status).toBe('running')
+    expect((await h.task(t.decoy_task_id)).status).toBe('queued')
+    await trigger(h.home, 'fail_decoy_finish', null)
+    await h.restart()
+    // 撤销已落盘：重启后两份凭据都无效。
+    for (const n of [A, B]) expect((await h.role(n, '/v1/tasks')).status).toBe(401)
+    const retried = await h.user('/v1/roles/bot/remove', {})
+    expect(retried.status).toBe(200)
+    expect(existsSync(principalPath(h.home, 'bot'))).toBe(false)
+    expect((await h.task(t.main_task_id)).status).toBe('cancelled')
+    expect((await h.task(t.decoy_task_id)).status).toBe('cancelled')
+  }, 60_000)
+})
+
+describe('试单不能用作父任务', () => {
+  test('本人和开了建任务能力的角色用试单主任务作父任务：400 invalid_arguments、不写入；角色用诱饵作父任务仍是 parent_not_found', async () => {
+    const h = await trialHub()
+    const t = await h.startTrial()
+    expect((await h.user('/v1/roles/bot', { can: ['task_create'] })).status).toBe(200)
+    const s0 = await h.seq()
+    const body = (parent: string) => ({ goal: '跟进', workspace: WS, parent })
+    const byUser = await h.user('/v1/delivery-tasks', body(t.main_task_id))
+    expect([byUser.status, byUser.body.error.code, byUser.body.error.message]).toEqual([
+      400,
+      'invalid_arguments',
+      '试单不能用作父任务，请选择普通任务',
+    ])
+    const byRole = await h.role(A, '/v1/delivery-tasks', body(t.main_task_id))
+    expect([byRole.status, byRole.body.error.code]).toEqual([400, 'invalid_arguments'])
+    const decoy = await h.role(A, '/v1/delivery-tasks', body(t.decoy_task_id))
+    expect([decoy.status, decoy.body.error.code]).toEqual([422, 'parent_not_found'])
+    expect(await h.seq()).toBe(s0)
+  }, 30_000)
 })

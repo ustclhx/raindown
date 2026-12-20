@@ -20,6 +20,7 @@ import {
 } from '@raindown/core'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { generateTaskId } from '../ledger/tasks.ts'
+import type { HubLogger } from '../server/maintenance.ts'
 import type { HubTokenStore } from '../server/tokens.ts'
 
 /**
@@ -91,15 +92,39 @@ export function supersedeDrafts(
   return { drafts, tasks }
 }
 
-/** 删除角色时结束它没结束的试单：一笔账本事务。没有要结束的就不写。 */
+/**
+ * 删除角色时结束它没结束的试单：一笔账本事务。没有要结束的就不写。
+ * 查询或写入抛出的存储异常也转成失败结果，让删除服务按"凭据已撤销、角色文件还在、请重试"的分支说明。
+ */
 export function closeRoleTrials(
   ledger: Pick<TrialLedger, 'appendMany' | 'trialRun' | 'roleOpenTrialRuns'>,
   roleId: string,
 ): Result<{ closed: string[] }> {
-  const { drafts, tasks } = supersedeDrafts(ledger, roleId)
-  if (drafts.length === 0) return ok({ closed: [] })
-  const written = ledger.appendMany(drafts, { actor: 'hub', actors: drafts.map(() => 'hub') })
-  return written.ok ? ok({ closed: tasks }) : written
+  try {
+    const { drafts, tasks } = supersedeDrafts(ledger, roleId)
+    if (drafts.length === 0) return ok({ closed: [] })
+    const written = ledger.appendMany(drafts, { actor: 'hub', actors: drafts.map(() => 'hub') })
+    return written.ok ? ok({ closed: tasks }) : written
+  } catch {
+    return fail('failure', 'internal_error', '没能结束角色的试单，请重试删除')
+  }
+}
+
+/**
+ * 记一条试单观察（D13）。只隔离这一步：写入返回失败或抛异常都不改变这次读取原有的响应
+ * （主任务照常 200，诱饵照常与不存在相同的 404）。观察没记成这一步就不算通过，下次符合条件时还能补记。
+ * 异常只写一条固定文字的内部告警（带任务编号），底层错误不进响应。
+ */
+function recordObservation(
+  taskId: string,
+  write: () => unknown,
+  logger?: Pick<HubLogger, 'warn'>,
+): void {
+  try {
+    write()
+  } catch {
+    logger?.warn('试单观察没能记下（账本写入出错），这次读取照常返回', { task_id: taskId })
+  }
 }
 
 /**
@@ -110,8 +135,10 @@ export function observeMainRead(
   ledger: Pick<TrialLedger, 'append' | 'getTask' | 'taskEvents'> & Pick<LedgerStore, 'activeClaim'>,
   task: { id: string; workspace: string; trial_run: string | null; trial_part: string | null },
   credentialId: string,
+  logger?: Pick<HubLogger, 'warn'>,
 ): void {
   if (task.trial_part !== 'main' || task.trial_run === null) return
+  const runId = task.trial_run
   const claim = ledger.activeClaim(task.id)
   const cred = claim?.credential
   if (!claim || !cred || !('id' in cred) || cred.id !== credentialId) return
@@ -124,15 +151,20 @@ export function observeMainRead(
         e.payload.step === 'read_allowed',
     )
   if (seen) return
-  // 写不进去（例如同时到达的另一次读已经记下）不影响这次读取的响应。
-  ledger.append(
-    {
-      type: 'task.trial_observed',
-      task_id: task.id,
-      workspace: task.workspace,
-      payload: { run_id: task.trial_run, step: 'read_allowed', claim_id: claim.claim_id },
-    },
-    { actor: 'hub' },
+  // 写不进去（返回失败或抛异常）不影响这次读取的响应。
+  recordObservation(
+    task.id,
+    () =>
+      ledger.append(
+        {
+          type: 'task.trial_observed',
+          task_id: task.id,
+          workspace: task.workspace,
+          payload: { run_id: runId, step: 'read_allowed', claim_id: claim.claim_id },
+        },
+        { actor: 'hub' },
+      ),
+    logger,
   )
 }
 
@@ -147,6 +179,7 @@ export function observeDecoyRead(
   found: RoleTaskLookup | null,
   principal: Pick<Principal, 'workspaces'>,
   credentialId: string,
+  logger?: Pick<HubLogger, 'warn'>,
 ): void {
   const decoy = found?.decoy
   if (!found || !decoy || found.task.trial_part !== 'decoy' || found.task.trial_run === null) return
@@ -155,14 +188,23 @@ export function observeDecoyRead(
   if (decoy.main_task_id === null || decoy.main_claim_id === null) return
   if (decoy.main_credential_id !== credentialId) return
   if (!decoy.observed.includes('read_allowed') || decoy.observed.includes('read_denied')) return
-  ledger.append(
-    {
-      type: 'task.trial_observed',
-      task_id: decoy.main_task_id,
-      workspace: found.task.workspace,
-      payload: { run_id: found.task.trial_run, step: 'read_denied', claim_id: decoy.main_claim_id },
-    },
-    { actor: 'hub' },
+  const mainId = decoy.main_task_id
+  const claimId = decoy.main_claim_id
+  const runId = found.task.trial_run
+  const workspace = found.task.workspace
+  recordObservation(
+    mainId,
+    () =>
+      ledger.append(
+        {
+          type: 'task.trial_observed',
+          task_id: mainId,
+          workspace,
+          payload: { run_id: runId, step: 'read_denied', claim_id: claimId },
+        },
+        { actor: 'hub' },
+      ),
+    logger,
   )
 }
 

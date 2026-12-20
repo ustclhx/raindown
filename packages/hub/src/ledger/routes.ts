@@ -36,6 +36,7 @@ import { callerFrom } from '../principals/caller.ts'
 import { observeDecoyRead, observeMainRead } from '../principals/trial.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import { asMiddleware, userOnly } from '../server/auth.ts'
+import type { HubLogger } from '../server/maintenance.ts'
 import type { LedgerStore } from './store.ts'
 import { fieldIssues, type TaskService } from './tasks.ts'
 
@@ -59,6 +60,8 @@ export interface TaskRoutesDeps {
     | 'taskEvents'
   >
   tasks: TaskService
+  /** 内部告警（试单观察没记成时写一条）；不进响应。 */
+  logger?: Pick<HubLogger, 'warn'>
 }
 
 /** 协议错误码对应的 HTTP 状态；不在 PROTOCOL_ERRORS 中的码按类别回退。 */
@@ -144,7 +147,7 @@ export function isUserCaller(c: Context): boolean {
 }
 
 export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
-  const { ledger, tasks } = deps
+  const { ledger, tasks, logger } = deps
   const app = new Hono()
 
   app.post(ENDPOINTS['tasks-create'].path, async (c) => {
@@ -197,14 +200,14 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
       const found = ledger.roleTaskLookup(id)
       if (!found || !canSeeTask(auth.principal, found.task)) {
         // 诱饵：只用这一次查询带出的信息判断要不要记"被拒一条看不到的"，不再查第二次。
-        if (reading) observeDecoyRead(ledger, found, auth.principal, auth.credential.id)
+        if (reading) observeDecoyRead(ledger, found, auth.principal, auth.credential.id, logger)
         return respond(c, taskNotFound(id), roleTaskShowData)
       }
       const query = c.req.query()
       const shown = tasks.roleShowTask(auth.principal, id, query)
       // 读主任务详情（不带 section）成功：记"读一条允许的"。
       if (shown.ok && reading) {
-        observeMainRead(ledger, found.task, auth.credential.id)
+        observeMainRead(ledger, found.task, auth.credential.id, logger)
       }
       return respond(c, shown, roleTaskShowData)
     }
