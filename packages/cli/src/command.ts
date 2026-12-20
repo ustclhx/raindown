@@ -16,6 +16,11 @@ export interface CommandContext {
   actor: string
   /** 是否显式给出了 `--actor`（`raindown mcp` 要求必须显式指定）。 */
   actorGiven?: boolean
+  /**
+   * 角色会话的角色标识（`raindown mcp --role <标识>`，add-role-claims D7）。给出时 `actor` 是
+   * `role:<标识>`，没有经过身份解析：继承来的身份变量不起作用。
+   */
+  role?: string
 }
 
 export interface Command<T = unknown> {
@@ -24,6 +29,11 @@ export interface Command<T = unknown> {
   summary: string
   usage?: string
   options?: Record<string, OptionSpec>
+  /**
+   * 接受 `--role <标识>` 启动角色会话（只有 `raindown mcp`）：带 `--role` 时在解析身份之前分出，
+   * 与命令行上显式写的 `--actor`、`--workspace`、`--task`、`--reply-only` 冲突（用法错误）。
+   */
+  roleSession?: true
   run(ctx: CommandContext): Promise<Result<T>>
   /** 人类可读输出；省略时以缩进 JSON 输出 data。 */
   human?(data: T): string

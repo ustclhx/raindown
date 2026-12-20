@@ -11,13 +11,15 @@ import {
   type SearchOutput,
 } from '../schema/search.ts'
 import { getEntry, queryIndex, searchIndex } from '../search/index-db.ts'
+import { roleSessionOf } from './binding.ts'
 import { defineOperation, type OpContext } from './operation.ts'
 
 /**
  * 任务绑定会话（worker 的派工 MCP）的知识读取经中枢执行（add-worker-credential-isolation D3）：
- * worker 侧进程不读取 raindown-home，凭证只用派工令牌文件。无绑定与唤醒绑定仍在本地读取。
+ * worker 侧进程不读取 raindown-home，凭证只用派工令牌文件。角色会话同样经中枢，由中枢按角色的
+ * 项目范围过滤（add-role-claims D7）。无绑定与唤醒绑定仍在本地读取。
  */
-const viaHub = (ctx: OpContext) => ctx.binding?.kind === 'task'
+const viaHub = (ctx: OpContext) => ctx.binding?.kind === 'task' || !!roleSessionOf(ctx.binding)
 
 /** 旧中枢没有 kb 路由时的错误：鉴权中间件对派工令牌访问未知接口返回 forbidden，或路由不存在。 */
 function missingRoute(error: { code: string; message: string }): boolean {
@@ -35,6 +37,9 @@ async function hubKb<T>(
   name: 'kb-search' | 'kb-get' | 'kb-query',
   input: unknown,
 ): Promise<Result<T>> {
+  // 角色会话：凭据只来自角色凭据文件（缺了 HubClient 在本地报 credential_missing），不回退本地读取。
+  if (roleSessionOf(ctx.binding))
+    return new HubClient(ctx).request(name, input) as Promise<Result<T>>
   // 只用派工令牌：没有令牌文件时 HubClient 会回退到其他中枢凭证，这里直接拒绝。
   if (!readRaindownEnv(LEASE_TOKEN_FILE_ENV)) {
     return fail(

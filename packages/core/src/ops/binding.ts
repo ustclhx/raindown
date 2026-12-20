@@ -1,6 +1,6 @@
 import { fail, ok, type Result } from '../result.ts'
 import { WS_REF_RE } from '../schema/common.ts'
-import type { OpBinding, Operation } from './operation.ts'
+import type { OpBinding, Operation, RoleBinding, WorkspaceBinding } from './operation.ts'
 
 /**
  * MCP 会话绑定（add-m1-supervisor D6；tasks 4.1；knowledge-access "MCP 会话按 workspace 绑定"）。
@@ -25,7 +25,7 @@ export function normalizeBindingWorkspace(value: string): string | undefined {
 }
 
 /** 写类操作的目标 workspace 是否与绑定一致；不一致时返回 `workspace_mismatch`。 */
-export function checkBoundWorkspace(target: string, binding: OpBinding): Result<string> {
+export function checkBoundWorkspace(target: string, binding: WorkspaceBinding): Result<string> {
   const ref = toWorkspaceRef(target)
   if (ref === binding.workspace) return ok(ref)
   return fail('failure', 'workspace_mismatch', `本会话绑定 ${binding.workspace}，不能写 ${ref}`, {
@@ -50,6 +50,72 @@ export function taskBindingAllows(op: Pick<Operation<never, unknown>, 'name' | '
   )
 }
 
+/**
+ * 角色会话（add-role-claims D7）能用的工具：白名单，按这个顺序列出。名单之外的操作不列出，
+ * 按名调用是 `unknown_tool`。试单提示词（`principals/trial.ts`）里写的工具名要与这里一致。
+ */
+export const ROLE_SESSION_TOOLS = [
+  'task_list',
+  'task_claim',
+  'task_show',
+  'raindown_report',
+  'kb_search',
+  'kb_get',
+] as const
+
+/** 角色能力开关对应的工具：角色的 `can` 里有这一项时，会话多列出这个工具。 */
+export const ROLE_CAPABILITY_TOOLS = { task_create: 'task_create' } as const
+
+/**
+ * 角色会话里替换操作通用说明的工具说明（D7）：代码常量，不随角色配置变化，
+ * 两个不同角色的会话列出的说明逐字节相同。
+ */
+export const ROLE_SESSION_SUMMARIES: Readonly<Record<string, string>> = {
+  task_list:
+    '列出你能进的项目里你看得到的交付任务，包括指给你、仍在进行的试单主任务。可传 workspace、status、mine、offset、limit；只看你能领的和你持有的任务时传 mine=true。默认每页 20 条，最多 50 条；还有更多时返回 has_more 和 next_offset',
+  kb_search:
+    '检索你能看的知识条目（按你能进的项目过滤）。角色读不到工作日志：即使传 includeJournal=true 也不会返回日志',
+  task_create:
+    '在你能进的项目里建一张交付任务：写清目标（goal）和项目（workspace），可用 assignee 指给某个角色（指给它后其他角色不能领）。任务由人或角色领取、交结果单，最后由使用者本人签收；用同一个 idempotency_key 重试会返回原来那张任务',
+  task_show:
+    '查看一张任务。不带 section 时返回一份不超过 8 KB 的任务说明（目标、领取、谁处理、置顶的提问与留言）；要读更多用 section：section=contract 读完整的目标、上下文和交付约定（交结果单前先读），section=history 分页读历史，首次不带游标，续页把上一页的 until_seq、next.seq、next.part 分别填到 until_seq、seq、part',
+  raindown_report:
+    '向中枢上报你领取的交付任务：都要写 id（任务编号）和 claim_id（领取时拿到的领取编号）。做完交结果单：status 写 ready，summary 写结论，fields 按 task_show section=contract 里交付约定的字段填写。有问题要问使用者：status 写 question，question 写问题，options 给 2–8 个选项，recommended 写你推荐的那个。卡住写 blocked（missing 写缺什么，tried 写试过什么），做不成写 failed（reason 写原因）。领取失效时按返回的说明处理，说请停手就停手',
+}
+
+/** 会话是不是角色会话：所有"按会话身份选择"的地方都只用这一处判断。 */
+export const roleSessionOf = (binding: OpBinding | undefined): RoleBinding | undefined =>
+  binding?.kind === 'role' ? binding : undefined
+
+/** 角色会话里这个操作能不能用（白名单加能力开关对应的工具；能力是否真有由中枢每次判）。 */
+export function roleSessionAllows(op: Pick<Operation<never, unknown>, 'name'>): boolean {
+  return (
+    (ROLE_SESSION_TOOLS as readonly string[]).includes(op.name) ||
+    (Object.values(ROLE_CAPABILITY_TOOLS) as string[]).includes(op.name)
+  )
+}
+
+/**
+ * 角色会话列出的操作：先按 `ROLE_SESSION_TOOLS` 的顺序，再按能力加上开关对应的工具。
+ * 名单里的操作缺了是代码错误，直接抛出。
+ */
+export function roleSessionOperations<T extends Pick<Operation<never, unknown>, 'name'>>(
+  ops: readonly T[],
+  can: readonly string[],
+): T[] {
+  const names: string[] = [
+    ...ROLE_SESSION_TOOLS,
+    ...Object.entries(ROLE_CAPABILITY_TOOLS)
+      .filter(([capability]) => can.includes(capability))
+      .map(([, tool]) => tool),
+  ]
+  return names.map((name) => {
+    const op = ops.find((o) => o.name === name)
+    if (!op) throw new Error(`角色会话的工具 ${name} 没有对应的操作`)
+    return op
+  })
+}
+
 /** 按会话绑定检查并改写操作输入；没有绑定时原样返回。 */
 export function applyBinding<I>(
   op: Pick<Operation<I, unknown>, 'name' | 'access' | 'replyAllowed' | 'bind'>,
@@ -57,6 +123,9 @@ export function applyBinding<I>(
   binding: OpBinding | undefined,
 ): Result<I> {
   if (!binding) return ok(input)
+  if (binding.kind === 'role') {
+    return roleSessionAllows(op) ? ok(input) : fail('usage', 'unknown_tool', `未知工具：${op.name}`)
+  }
   if (binding.kind === 'task') {
     if (!taskBindingAllows(op)) return fail('failure', 'forbidden', `任务绑定不能调用 ${op.name}`)
     if (op.name === 'task_show' || op.name === 'raindown_report') {

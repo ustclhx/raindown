@@ -7,18 +7,22 @@ import {
   type CreateTaskRequest,
   cancelTaskRequest,
   createTaskRequest,
+  type ListTasksData,
   listTasksQuery,
   type ReplyTaskRequest,
   retryTaskRequest,
+  type roleListTasksQuery,
   type ShowTaskData,
   showTaskQuery,
+  type TaskShowResponse,
 } from '../ledger/protocol.ts'
 import { checkContractSecrets } from '../ledger/redact.ts'
 import { TASK_STAGE_LABELS } from '../ledger/stage.ts'
 import { RETRYABLE_BLOCKED_REASONS, type TaskKind, type TaskView } from '../ledger/task.ts'
-import { fail, ok } from '../result.ts'
+import type { RoleTaskListData, RoleTaskShowData } from '../principals/visibility.ts'
+import { fail, ok, type Result } from '../result.ts'
 import { loadRoles } from '../roles.ts'
-import { checkBoundWorkspace } from './binding.ts'
+import { checkBoundWorkspace, roleSessionOf } from './binding.ts'
 import { describeDelivery, TASK_STATUS_LABEL } from './delivery.ts'
 import { defineOperation, type OpContext, requireUser } from './operation.ts'
 
@@ -78,16 +82,25 @@ export const taskListOp = defineOperation({
       description: '只列我能领的和我持有的（角色用；使用者本人带它会被拒绝）',
     }),
   }),
-  run: (input: z.input<typeof listTasksQuery>, ctx) => client(ctx).listTasks(input),
-  human: ({ tasks }) =>
-    renderTable(tasks, [
-      { header: 'ID', value: (t) => t.id },
-      { header: '项目', value: (t) => t.workspace },
-      { header: '种类', value: (t) => TASK_KIND_LABEL[t.contract.kind] },
-      { header: '状态', value: (t) => TASK_STATUS_LABEL[t.status] },
-      { header: '阶段', value: (t) => (t.stage ? TASK_STAGE_LABELS[t.stage] : '—') },
-      { header: '目标', value: (t) => t.contract.goal, max: 60 },
-    ]),
+  // 角色会话按角色的响应模式解码（精简列表项与分页，add-role-claims D8）；中枢不收的参数由中枢报错。
+  run: (
+    input: z.input<typeof listTasksQuery>,
+    ctx,
+  ): Promise<Result<ListTasksData | RoleTaskListData>> =>
+    roleSessionOf(ctx.binding)
+      ? client(ctx).listRoleTasks(input as z.input<typeof roleListTasksQuery>)
+      : client(ctx).listTasks(input),
+  human: (data) =>
+    'total' in data
+      ? JSON.stringify(data, null, 2)
+      : renderTable(data.tasks, [
+          { header: 'ID', value: (t) => t.id },
+          { header: '项目', value: (t) => t.workspace },
+          { header: '种类', value: (t) => TASK_KIND_LABEL[t.contract.kind] },
+          { header: '状态', value: (t) => TASK_STATUS_LABEL[t.status] },
+          { header: '阶段', value: (t) => (t.stage ? TASK_STAGE_LABELS[t.stage] : '—') },
+          { header: '目标', value: (t) => t.contract.goal, max: 60 },
+        ]),
 })
 
 export const taskShowOp = defineOperation({
@@ -103,12 +116,20 @@ export const taskShowOp = defineOperation({
     limit: showTaskQuery.shape.limit.unwrap().optional(),
   }),
   positional: ['id'],
-  run: (input: z.input<typeof showTaskQuery> & { id: string }, ctx) => {
+  run: (
+    input: z.input<typeof showTaskQuery> & { id: string },
+    ctx,
+  ): Promise<Result<TaskShowResponse | RoleTaskShowData>> => {
     const { id, ...query } = input
+    // 角色会话：不带 section 是任务说明，history、contract 各按自己的模式解码；
+    // 其他读法照样发给中枢，由中枢报错（add-role-claims D8）。
+    if (roleSessionOf(ctx.binding)) {
+      return client(ctx).showRoleTask(id, query as Parameters<HubClient['showRoleTask']>[1] & {})
+    }
     return client(ctx).showTask(id, query)
   },
   human: (data) => {
-    if ('section' in data) return JSON.stringify(data, null, 2)
+    if ('section' in data || !('events' in data)) return JSON.stringify(data, null, 2)
     const { task, events, attempts, subscriptions, replies, delivery } = data
     return [
       taskSummary(task),

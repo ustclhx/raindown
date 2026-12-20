@@ -10,6 +10,8 @@ import {
   type AskUserRequest,
   type BriefUpdateRequest,
   type CancelTaskRequest,
+  CREDENTIAL_MISSING,
+  CREDENTIAL_MISSING_MESSAGE,
   type CreateDeliveryTaskRequest,
   type CreateTaskRequest,
   compatibleTaskShowResponse,
@@ -42,12 +44,14 @@ import {
   type TelegramLinkCodeRequest,
 } from '../ledger/protocol.ts'
 import type { SupervisorWakeRequest } from '../ledger/supervisor-api.ts'
+import type { OpBinding } from '../ops/operation.ts'
 import {
   type BriefHistoryPage,
   briefHistoryPageSchema,
   type TaskBrief,
   taskBriefSchema,
 } from '../principals/brief.ts'
+import { ROLE_TOKEN_PREFIX } from '../principals/types.ts'
 import {
   type RoleTaskContract,
   type RoleTaskListData,
@@ -65,9 +69,14 @@ export interface HubClientOptions {
   /**
    * 显式的中枢 token。缺省时依次取 `RAINDOWN_LEASE_TOKEN_FILE`（worker 派工）、`RAINDOWN_HUB_TOKEN_FILE` 指向的文件（supervisor 唤醒的
    * MCP 进程，见 add-m1-supervisor D6）、`RAINDOWN_HUB_TOKEN`（例如签发给某个 AI 的绑定 token），
-   * 最后取 `state/hub.token`（user token）。
+   * 最后取 `state/hub.token`（user token）。角色会话不用这一串，见 `binding`。
    */
   token?: string
+  /**
+   * 会话绑定（操作把整个 `OpContext` 传进来）。角色会话（`kind: 'role'`，add-role-claims D7）
+   * 只用 `RAINDOWN_HUB_TOKEN_FILE` 里的角色凭据，忽略 `token` 与其他一切凭据来源，见 `roleCredential`。
+   */
+  binding?: OpBinding
   /** 默认 5 秒；覆盖整个 HTTP 请求与响应体读取。 */
   timeoutMs?: number
   fetch?: (request: Request) => Promise<Response>
@@ -115,6 +124,25 @@ export function leaseHubUrl(): string | undefined {
   }
 }
 
+/**
+ * 角色会话的凭据（D7）：直接读 `process.env.RAINDOWN_HUB_TOKEN_FILE`（不经 `FLOW_*` 回退），每次现读、
+ * 不缓存。变量没设、文件不存在、为空、读不出，或内容不是 `fhr_` 开头的角色凭据，都是本地
+ * `credential_missing`：不发请求，也不改用任何别的凭据。
+ */
+async function roleCredential(): Promise<Result<string>> {
+  const missing = () => fail('failure', CREDENTIAL_MISSING, CREDENTIAL_MISSING_MESSAGE)
+  const file = process.env[HUB_TOKEN_FILE_ENV]?.trim()
+  if (!file) return missing()
+  let token: string
+  try {
+    token = (await readFile(file, 'utf8')).trim()
+  } catch {
+    return missing()
+  }
+  if (!token.startsWith(ROLE_TOKEN_PREFIX)) return missing()
+  return ok(token)
+}
+
 const unavailable = () =>
   fail('retryable', HUB_UNAVAILABLE, '无法连接中枢，请运行 raindown daemon status 检查')
 const invalidResponse = () => fail('failure', 'invalid_hub_response', '中枢响应不符合协议')
@@ -150,6 +178,8 @@ export class HubClient {
     if (missing.length > 0) {
       return fail('usage', 'invalid_arguments', `接口路径缺少参数：${missing.join('、')}`)
     }
+    const role = this.options.binding?.kind === 'role' ? this.options.binding.role : undefined
+    if (role !== undefined) return this.sendAsRole(role, endpoint, input, pathParams, schema)
     let base = leaseHubUrl()
     if (base === undefined) {
       const config = await loadHubConfig(this.options.home)
@@ -182,6 +212,42 @@ export class HubClient {
       }
       if (!token) return unavailable()
     }
+    return this.exchange(endpoint, input, pathParams, schema, base, {
+      ...(token ? { [HEADERS.authorization]: `Bearer ${token}` } : {}),
+      [HEADERS.actor]: this.options.actor,
+    })
+  }
+
+  /**
+   * 角色会话发请求（D7）：先取角色凭据（缺了不发请求），中枢地址只取 `config/hub.yaml`，
+   * 只带预期角色头、不带声明身份的头。
+   */
+  private async sendAsRole<T>(
+    role: string,
+    endpoint: (typeof ENDPOINTS)[JsonEndpoint],
+    input: unknown,
+    pathParams: Readonly<Record<string, string>>,
+    schema: z.ZodType<T>,
+  ): Promise<Result<T>> {
+    const token = await roleCredential()
+    if (!token.ok) return token
+    const config = await loadHubConfig(this.options.home)
+    if (!config.ok) return config
+    return this.exchange(endpoint, input, pathParams, schema, resolveHubUrl(config.data), {
+      [HEADERS.authorization]: `Bearer ${token.data}`,
+      [HEADERS.expectRole]: role,
+    })
+  }
+
+  /** 组装请求、发出并按调用方指定的响应模式解码。 */
+  private async exchange<T>(
+    endpoint: (typeof ENDPOINTS)[JsonEndpoint],
+    input: unknown,
+    pathParams: Readonly<Record<string, string>>,
+    schema: z.ZodType<T>,
+    base: string,
+    headers: Record<string, string>,
+  ): Promise<Result<T>> {
     const url = new URL(fillPath(endpoint.path, pathParams), base)
     if (endpoint.method === 'GET' && input) {
       for (const [key, value] of Object.entries(input)) {
@@ -200,11 +266,7 @@ export class HubClient {
     try {
       const request = new Request(url.toString(), {
         method: endpoint.method,
-        headers: {
-          ...(token ? { [HEADERS.authorization]: `Bearer ${token}` } : {}),
-          [HEADERS.actor]: this.options.actor,
-          'Content-Type': 'application/json',
-        },
+        headers: { ...headers, 'Content-Type': 'application/json' },
         ...(endpoint.method === 'POST' ? { body: JSON.stringify(input ?? {}) } : {}),
         signal,
       })

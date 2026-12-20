@@ -7,11 +7,11 @@ import {
   type EndpointDef,
   type EndpointName,
   matchPath,
-  type OpBinding,
   type Operation,
   operations,
   RAINDOWN_TOOL_ACTIONS,
   raindownPaths,
+  type WorkspaceBinding,
 } from '@raindown/core'
 import { callJson, connect, initTempHome } from '../../mcp/test/helpers.ts'
 import { commands } from '../src/commands/index.ts'
@@ -293,17 +293,18 @@ describe('本人专用守卫', () => {
     }
   }, 30_000)
 
-  const SESSIONS: Array<[string, OpBinding | undefined, 'listed' | 'reply_only_wake' | 'hidden']> =
+  const SESSIONS: Array<
+    [string, WorkspaceBinding | undefined, 'listed' | 'reply_only_wake' | 'hidden']
+  > = [
+    ['未绑定', undefined, 'listed'],
+    ['唤醒绑定', { kind: 'wake', workspace: 'ws/product-res', task: 't-wake' }, 'listed'],
     [
-      ['未绑定', undefined, 'listed'],
-      ['唤醒绑定', { kind: 'wake', workspace: 'ws/product-res', task: 't-wake' }, 'listed'],
-      [
-        'reply 唤醒',
-        { kind: 'wake', workspace: 'ws/product-res', task: 't-wake', replyOnly: true },
-        'reply_only_wake',
-      ],
-      ['派工绑定', { kind: 'task', workspace: 'ws/product-res', task: 't-work' }, 'hidden'],
-    ]
+      'reply 唤醒',
+      { kind: 'wake', workspace: 'ws/product-res', task: 't-wake', replyOnly: true },
+      'reply_only_wake',
+    ],
+    ['派工绑定', { kind: 'task', workspace: 'ws/product-res', task: 't-work' }, 'hidden'],
+  ]
 
   test.each(SESSIONS)(
     'MCP 会话（%s）：不列出本人专用操作，按名调用 unknown_tool，不发请求、不写文件',
