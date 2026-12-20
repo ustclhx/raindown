@@ -3,6 +3,7 @@ import {
   type AddRoleRequest,
   type AffectedGroup,
   type AffectedTasksView,
+  checkPrincipalRemovable,
   createPrincipal,
   type EditRoleData,
   type EditRoleRequest,
@@ -18,6 +19,7 @@ import {
   type RemoveRoleData,
   type Result,
   type RevokeRoleCredentialData,
+  type RevokeTokenData,
   type RoleCredentialView,
   type RoleSummaryView,
   readPrincipal,
@@ -49,6 +51,11 @@ export interface PrincipalService {
   edit(id: string, req: EditRoleRequest): Promise<Result<EditRoleData>>
   remove(id: string): Promise<Result<RemoveRoleData>>
   revokeCredential(id: string): Promise<Result<RevokeRoleCredentialData>>
+  /**
+   * 撤销一条登记记录并给角色凭据算出受影响的任务（D3 的同一个撤销过程）：`hub token revoke` 与
+   * `role credential revoke` 都调用它，入口只做出参映射。普通令牌的结果与以前相同。
+   */
+  revokeToken(id: string): Promise<Result<RevokeTokenData>>
   /**
    * 这个标识已有依据固定下来的类别（D2）：登记表里的签发记录（含已撤销的），或账本里用角色凭据写入的事实。
    * 都没有时为 null，任何类别都允许。
@@ -131,6 +138,24 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
   const notFound = (id: string): Result<never> =>
     fail('failure', 'role_not_found', `没有角色 ${id}`)
 
+  const revokeToken = async (id: string): Promise<Result<RevokeTokenData>> => {
+    const before = tokens.list().find((t) => t.id === id)
+    const revoked = await tokens.revoke(id)
+    if (!revoked.ok || !before?.role) return revoked
+    const roleId = before.role.id
+    // 撤掉的是最后一份有效凭据（这次才从有效变为撤销）时，列出它手里的任务。
+    const last =
+      before.revoked_at === null &&
+      tokens.roleCredentials(roleId).every((c) => c.revoked_at !== null)
+    return ok({ ...revoked.data, affected: last ? affected(roleId) : [] })
+  }
+
+  /** 删除角色时没删掉的凭据文件，写进结果和失败说明。 */
+  const leftNotice = (paths: readonly string[]) =>
+    paths.length === 0
+      ? ''
+      : `。凭据已全部撤销，以下凭据文件没能删除，请手动删除它们：\n${paths.join('\n')}`
+
   return {
     kindEvidence,
 
@@ -178,12 +203,17 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
     remove(id) {
       return tokens.exclusive(async (tx) => {
         if ((await readPrincipal(home, id)).state === 'absent') return notFound(id)
-        const ids = tokens
-          .roleCredentials(id)
-          .filter((c) => c.revoked_at === null)
-          .map((c) => c.id)
+        // 能预先发现的冲突（角色文件有已暂存的改动、仓库检查不了）在撤销凭据之前就停下。
+        const removable = await checkPrincipalRemovable(home, id)
+        if (!removable.ok) return removable
+        const records = tokens.roleCredentials(id)
+        const active = records.filter((c) => c.revoked_at === null).map((c) => c.id)
         // D2 的删除次序：全部凭据先在内存里失效并整体落盘；落盘失败就停止，角色文件保留。
-        const batch = await tx.revoke(ids, { stopIfUnsaved: true })
+        // 已撤销的记录也一起过一遍，把上一次删除没清完的凭据文件清掉（文件不存在不算错）。
+        const batch = await tx.revoke(
+          records.map((c) => c.id),
+          { stopIfUnsaved: true },
+        )
         if (!batch.saved) {
           return fail(
             'failure',
@@ -191,32 +221,40 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
             `角色 ${id} 没有删除：它的凭据已在本次运行中失效，但没能写进登记表，中枢重启后可能恢复；角色文件还在，请重试删除`,
           )
         }
+        const left = batch.outcomes.flatMap((o) =>
+          o.credential_file && !o.credential_file.removed ? [o.credential_file.path] : [],
+        )
         const list = affected(id)
         const removed = await removePrincipalFile(home, id)
-        if (!removed.ok) return removed
-        return ok({ id, revoked: ids, affected: list })
+        if (!removed.ok) {
+          return fail(
+            removed.error.kind,
+            removed.error.code,
+            `${removed.error.message}${leftNotice(left)}`,
+            { files_not_removed: left },
+          )
+        }
+        return ok({ id, revoked: active, files_not_removed: left, affected: list })
       })
     },
+
+    revokeToken,
 
     async revokeCredential(credentialId) {
       const record = tokens.list().find((t) => t.id === credentialId && t.role)
       if (!record?.role) {
         return fail('failure', 'not_found', `没有这份角色凭据：${credentialId}`)
       }
-      const roleId = record.role.id
-      // 与 `hub token revoke`、删除角色用的是同一个撤销过程（D3）。
-      const revoked = await tokens.revoke(credentialId)
+      const revoked = await revokeToken(credentialId)
       if (!revoked.ok) return revoked
-      const last = tokens.roleCredentials(roleId).every((c) => c.revoked_at !== null)
-      const wasActive = record.revoked_at === null
       return ok({
         credential: credentialView(revoked.data.token),
-        role: roleId,
+        role: record.role.id,
         credential_file: revoked.data.credential_file ?? {
           path: tokens.credentialPath(credentialId),
           removed: true,
         },
-        affected: last && wasActive ? affected(roleId) : [],
+        affected: revoked.data.affected ?? [],
       })
     },
   }

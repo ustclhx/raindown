@@ -223,7 +223,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       return ledger
     },
     routes: (_ledger, { tokens }) => {
-      if (!ledger || !config || !policiesService) return []
+      if (!ledger || !config || !policiesService) return { mount: [] }
       const policy = policiesService
       const tasks = createTaskService({
         ledger,
@@ -353,7 +353,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       })
       // 角色管理（add-role-claims D2、D3、D16）：与登记表共用一条写入队列。
       const principals = createPrincipalService({ home: options.home, tokens, ledger })
-      return [
+      const mount = [
         // 可见范围接通之前，角色凭据读不到任何任务或知识（第 4 节删除）。
         { path: '/', app: createRoleDataGate() },
         { path: '/', app: status },
@@ -424,6 +424,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         },
         { path: '/', app: protocol.routes },
       ]
+      // hub token revoke 与 role credential revoke 用同一段"撤销并分组"（add-role-claims D3）。
+      return { mount, revokeToken: (id: string) => principals.revokeToken(id) }
     },
     onStop: async () => {
       await policiesService?.stop()

@@ -249,6 +249,8 @@ export const PROTOCOL_ERRORS = {
   invalid_role: { status: 422, kind: 'failure' },
   /** 类别已有依据（签发记录或账本里的角色凭据写入），不能再改（D2）。 */
   role_kind_immutable: { status: 409, kind: 'failure' },
+  /** config 仓库里这个角色文件有已暂存的改动，先提交或取消暂存再改（D2）。 */
+  role_file_staged: { status: 409, kind: 'failure' },
   /** 指派、转交的目标角色不能进这个项目（D9、D11）。 */
   role_not_authorized: { status: 409, kind: 'failure' },
   /** 任务指给了别的角色（D9）。 */
@@ -536,16 +538,6 @@ export const credentialFileOutcome = z
     }),
   })
   .meta({ title: '凭据文件' })
-
-export const revokeTokenData = z
-  .object({
-    token: hubTokenView,
-    credential_file: credentialFileOutcome
-      .optional()
-      .meta({ description: '角色凭据才有：凭据文件删没删掉' }),
-  })
-  .meta({ title: 'POST /v1/hub/tokens/:id/revoke' })
-export type RevokeTokenData = z.infer<typeof revokeTokenData>
 
 /**
  * Web 页面的一次性登录码（add-m1-inbox 6.1，design D5）：`raindown ui` 申请后打开
@@ -1713,10 +1705,31 @@ export const editRoleData = z
   .meta({ title: 'POST /v1/roles/:id' })
 export type EditRoleData = z.infer<typeof editRoleData>
 
+/**
+ * 撤销一条登记记录（普通令牌或角色凭据）。角色凭据另带凭据文件的处理结果和受影响的任务，
+ * 普通令牌只有 `token`（与角色领取之前相同）。
+ */
+export const revokeTokenData = z
+  .object({
+    token: hubTokenView,
+    credential_file: credentialFileOutcome
+      .optional()
+      .meta({ description: '角色凭据才有：凭据文件删没删掉' }),
+    affected: affectedTasksView.optional().meta({
+      description: '角色凭据才有：撤掉的是这个角色最后一份有效凭据时，列出它手里的任务；否则为空',
+    }),
+  })
+  .meta({ title: 'POST /v1/hub/tokens/:id/revoke' })
+export type RevokeTokenData = z.infer<typeof revokeTokenData>
+
 export const removeRoleData = z
   .object({
     id: principalId,
-    revoked: z.array(hubTokenId).meta({ description: '这次撤销的凭据' }),
+    revoked: z.array(hubTokenId).meta({ description: '这次从有效变为撤销的凭据' }),
+    files_not_removed: z.array(z.string()).meta({
+      description:
+        '没能删掉的凭据文件（含上一次删除没清完的）；登记表里已撤销，需要使用者手动删除这些文件',
+    }),
     affected: affectedTasksView,
   })
   .meta({ title: 'POST /v1/roles/:id/remove' })

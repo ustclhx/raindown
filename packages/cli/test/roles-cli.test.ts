@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Result, raindownPaths } from '@raindown/core'
 import { type RunningHub, runHub } from '@raindown/hub'
@@ -238,4 +238,65 @@ describe('撤销：命令行三个入口结果相同（D3）', () => {
     }
     expect(registry(home)).toHaveLength(before)
   }, 30_000)
+})
+
+describe('收回能力与输出（D2、D3）', () => {
+  test('role edit --clear-can 把能力清空；省略 --can 时保持不变；和 --can 一起用是用法错误', async () => {
+    await setup()
+    const granted = await cli('role', 'edit', 'helper', '--can', 'task_create')
+    expect(granted.doc.data.role.can).toEqual(['task_create'])
+    const renamed = await cli('role', 'edit', 'helper', '--name', '只改名字')
+    expect(renamed.doc.data.role).toMatchObject({ name: '只改名字', can: ['task_create'] })
+    const cleared = await cli('role', 'edit', 'helper', '--clear-can')
+    expect(cleared.code).toBe(0)
+    expect(cleared.doc.data.role.can).toEqual([])
+    const both = await cli('role', 'edit', 'helper', '--clear-can', '--can', 'task_create')
+    expect([both.code, both.doc.error?.code]).toEqual([2, 'invalid_arguments'])
+    expect((await cli('role', 'show', 'helper')).doc.data.role.role.can).toEqual([])
+  }, 30_000)
+
+  test('role remove 有凭据文件删不掉时，命令行列出这些文件', async () => {
+    const { home } = await setup()
+    const stuck = join(raindownPaths(home).state, 'credentials', `${credId(3)}.token`)
+    rmSync(stuck)
+    mkdirSync(join(stuck, 'x'), { recursive: true })
+    const r = await runCli(['role', 'remove', 'helper'], commands)
+    expect(r.exitCode).toBe(0)
+    expect(r.stdout).toContain('凭据已全部撤销。以下凭据文件没能删除，请手动删除它们。')
+    expect(r.stdout).toContain(stuck)
+    const json = await cli('role', 'remove', 'bot')
+    expect(json.doc.data.files_not_removed).toEqual([])
+  }, 30_000)
+
+  test('hub token revoke 撤角色凭据时带 affected，撤普通令牌时输出不变', async () => {
+    await setup()
+    const role = await cli('hub', 'token', 'revoke', credId(2))
+    expect(role.doc.data.affected).toEqual([])
+    const issued = await cli('hub', 'token', 'issue', 'node:n1')
+    const plain = await cli('hub', 'token', 'revoke', issued.doc.data.token.id)
+    expect(Object.keys(plain.doc.data)).toEqual(['token'])
+  }, 30_000)
+})
+
+describe('命令清单（本节没有签发命令）', () => {
+  test('角色与令牌相关的命令只有这九个', () => {
+    const names = commands
+      .map((c) => c.name)
+      .filter((n) => /^(role|hub token)\b/.test(n))
+      .sort()
+    expect(names).toEqual(
+      [
+        'hub token issue',
+        'hub token list',
+        'hub token revoke',
+        'role add',
+        'role credential revoke',
+        'role edit',
+        'role list',
+        'role remove',
+        'role show',
+      ].sort(),
+    )
+    expect(commands.map((c) => c.name).filter((n) => /credential issue|trial/.test(n))).toEqual([])
+  })
 })

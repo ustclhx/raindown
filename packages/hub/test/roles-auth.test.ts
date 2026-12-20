@@ -189,6 +189,21 @@ describe('角色凭据认证（D4）', () => {
     await unavailable()
   })
 
+  test('从角色文件里收回一个项目：下一次绑定立即反映新列表；加回后恢复', async () => {
+    const { call, home } = await start()
+    const workspaces = async () =>
+      (
+        (await call('/v1/binding', { token: helper })).body.data as {
+          role: { workspaces: string[] }
+        }
+      ).role.workspaces
+    expect(await workspaces()).toEqual(['ws/demo', 'ws/demo-other'])
+    writePrincipal(home, 'helper', { workspaces: ['ws/demo'] })
+    expect(await workspaces()).toEqual(['ws/demo'])
+    writePrincipal(home, 'helper', { workspaces: ['ws/demo', 'ws/demo-other'] })
+    expect(await workspaces()).toEqual(['ws/demo', 'ws/demo-other'])
+  })
+
   test('撤销过的记录与不认识的值：401；不带令牌 401', async () => {
     const { call } = await start({
       records: [roleRecord(1, 'helper', 'human', { revoked: true })],
@@ -207,7 +222,7 @@ const pathOf = (path: string) =>
   )
 
 describe('角色凭据默认拒绝（D4）', () => {
-  test('声明为 deny 的每个接口都在读请求体之前 403 forbidden，账本最大序号不变', async () => {
+  test('声明为 deny 的每个接口：带不合法的请求体也是 403 forbidden（不进入业务处理），账本最大序号不变', async () => {
     const { call, seq } = await start()
     const before = await seq()
     const denied = Object.entries(ENDPOINTS).filter(
@@ -262,6 +277,75 @@ describe('角色凭据默认拒绝（D4）', () => {
     expect(await seq()).toBe(before)
     // 本人照常。
     expect((await call(`/v1/tasks/${id}`)).status).toBe(200)
+  })
+
+  test('请求写法变体：末尾斜杠、大小写、路径编码、HEAD、OPTIONS、网页与静态资源都读不到任务和知识', async () => {
+    const { call, newTask, seq } = await start()
+    const id = await newTask()
+    const before = await seq()
+    const encoded = `/v1/tasks/${encodeURIComponent(id).replace(/t/, '%74')}`
+    const variants: [string, string, unknown?][] = [
+      ['GET', '/v1/tasks/'],
+      ['GET', '/V1/TASKS'],
+      ['GET', '/v1/Tasks'],
+      ['GET', '/v1/%74asks'],
+      ['GET', `/v1/tasks/${id}/`],
+      ['GET', encoded],
+      ['GET', `/v1/tasks/${id.toUpperCase()}`],
+      ['GET', '/v1//tasks'],
+      ['HEAD', '/v1/tasks'],
+      ['HEAD', `/v1/tasks/${id}`],
+      ['OPTIONS', '/v1/tasks'],
+      ['OPTIONS', `/v1/tasks/${id}`],
+      ['POST', '/v1/kb/search/', { query: '周报' }],
+      ['POST', '/v1/KB/search', { query: '周报' }],
+      ['POST', `/v1/tasks/${id}/claim/`, {}],
+      ['GET', '/ui/board'],
+      ['GET', `/ui/tasks/${id}`],
+      ['GET', '/ui/items'],
+      ['GET', '/ui/static/app.js'],
+      ['GET', '/ui/static/app.css'],
+    ]
+    const results: Record<string, number> = {}
+    for (const [method, path, body] of variants) {
+      const r = await call(path, { token: helper, method, ...(body ? { body } : {}) })
+      const key = `${method} ${path}`
+      results[key] = r.status
+      expect([key, r.text.includes('整理周报'), r.text.includes(id)]).toEqual([key, false, false])
+      // 只有公开的静态资源能 200；其余都不是成功。
+      if (!path.startsWith('/ui/static/')) expect([key, r.status === 200]).toEqual([key, false])
+    }
+    expect(await seq()).toBe(before)
+    // HEAD 按 GET 的处理器执行，临时闸门不看方法，照样拦下。
+    expect(results['HEAD /v1/tasks']).toBe(403)
+    expect(results[`HEAD /v1/tasks/${id}`]).toBe(403)
+    // 使用者令牌同样的请求：与角色领取之前的行为一致。
+    const user: Record<string, number> = {}
+    for (const [method, path, body] of variants) {
+      user[`${method} ${path}`] = (await call(path, { method, ...(body ? { body } : {}) })).status
+    }
+    const statuses = (role: number[], userSide: number[]) => ({ role, user: userSide })
+    const keys = variants.map(([method, path]) => `${method} ${path}`)
+    expect(
+      statuses(
+        keys.map((k) => results[k] as number),
+        keys.map((k) => user[k] as number),
+      ),
+    ).toEqual(
+      statuses(
+        // 角色：大写的 /V1 不在 /v1 下，没有这个路由（404，不经认证、不读数据）；网页要网页会话（401）；
+        // 静态资源公开；其余都在认证或临时闸门处 403。
+        [
+          403, 404, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 401, 401, 401,
+          200, 200,
+        ],
+        // 使用者：路径编码按解码后的路由匹配、HEAD 按 GET 处理（200）；其他写法没有路由（404）。
+        [
+          404, 404, 404, 200, 404, 200, 404, 404, 200, 200, 404, 404, 404, 404, 404, 401, 401, 401,
+          200, 200,
+        ],
+      ),
+    )
   })
 
   test('使用者令牌：不声明身份是本人，声明 claude 是降级身份；声明 role:* 是 reserved_actor', async () => {

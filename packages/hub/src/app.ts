@@ -6,6 +6,7 @@ import {
   type Principal,
   type ProtocolErrorCode,
   type Result,
+  type RevokeTokenData,
   redactSecrets,
   type SessionBindingData,
   toJsonDocument,
@@ -42,6 +43,8 @@ export interface HubDeps {
   taskTokens?: Pick<TaskTokenAuthority, 'authenticate'>
   /** 某任务活动租约所属的节点 id；node:* 身份据此只读自己持有租约的任务。 */
   leaseHolders?: (taskId: string) => readonly string[]
+  /** 撤销登记记录（含角色凭据的受影响任务，add-role-claims D3）；不提供时直接撤销记录。 */
+  revokeToken?: (id: string) => Promise<Result<RevokeTokenData>>
   /** 现读角色文件（add-role-claims D2）；不提供时角色凭据一律 403 role_unavailable。 */
   principals?: (id: string) => Promise<Result<Principal>>
   ledger?: LedgerReader
@@ -106,7 +109,7 @@ export function createHubApp(deps: HubDeps = {}): Hono {
   app.get(ENDPOINTS['session-binding'].path, (c) =>
     c.json({ ok: true as const, data: bindingView(c.get('auth')) }),
   )
-  if (deps.tokens) app.route('/', createTokenRoutes(deps.tokens))
+  if (deps.tokens) app.route('/', createTokenRoutes(deps.tokens, deps.revokeToken))
 
   app.get(ENDPOINTS.health.path, (c) => {
     const data: HealthData = {

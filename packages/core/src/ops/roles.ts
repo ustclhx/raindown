@@ -8,6 +8,7 @@ import type {
   RoleSummaryView,
 } from '../ledger/protocol.ts'
 import { hubTokenId } from '../ledger/protocol.ts'
+import { fail } from '../result.ts'
 import { defineOperation, type OpContext, requireUser } from './operation.ts'
 
 /**
@@ -34,6 +35,15 @@ const GROUP_LABEL: Record<AffectedGroup, string> = {
 }
 
 /** 受影响的任务：按组列出（空组不出现），写明能怎么处理。 */
+/** 删除角色时没删掉的凭据文件。 */
+export function describeFilesLeft(paths: readonly string[]): string {
+  if (paths.length === 0) return ''
+  return [
+    '凭据已全部撤销。以下凭据文件没能删除，请手动删除它们。',
+    ...paths.map((p) => `  ${p}`),
+  ].join('\n')
+}
+
 export function describeAffected(affected: AffectedTasksView): string {
   if (affected.length === 0) return ''
   return [
@@ -171,6 +181,9 @@ export const roleEditOp = defineOperation({
     kind: fields.kind.optional(),
     workspace: fields.workspace.optional(),
     can: fields.can.optional(),
+    clear_can: z.boolean().optional().meta({
+      description: '收回全部另开的能力（不能和 --can 一起用）；省略 --can 时能力保持不变',
+    }),
     claim_minutes: fields.claim_minutes.optional(),
   }),
   positional: ['id'],
@@ -182,16 +195,24 @@ export const roleEditOp = defineOperation({
       kind?: string
       workspace?: string[]
       can?: string[]
+      clear_can?: boolean
       claim_minutes?: number
     },
     ctx,
   ) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied
-    const { id, workspace, ...rest } = input
+    const { id, workspace, clear_can, ...rest } = input
+    if (clear_can && rest.can !== undefined) {
+      return fail('usage', 'invalid_arguments', '--clear-can 与 --can 不能同时使用')
+    }
     return client(ctx).request(
       'roles-edit',
-      { ...rest, ...(workspace === undefined ? {} : { workspaces: workspace }) },
+      {
+        ...rest,
+        ...(clear_can ? { can: [] } : {}),
+        ...(workspace === undefined ? {} : { workspaces: workspace }),
+      },
       { id },
     )
   },
@@ -212,8 +233,12 @@ export const roleRemoveOp = defineOperation({
     if (!denied.ok) return denied
     return client(ctx).request('roles-remove', {}, { id: input.id })
   },
-  human: ({ id, revoked, affected }) =>
-    [`已删除角色 ${id}，撤销了 ${revoked.length} 份凭据。`, describeAffected(affected)]
+  human: ({ id, revoked, files_not_removed, affected }) =>
+    [
+      `已删除角色 ${id}，撤销了 ${revoked.length} 份凭据。`,
+      describeFilesLeft(files_not_removed),
+      describeAffected(affected),
+    ]
       .filter(Boolean)
       .join('\n'),
 })

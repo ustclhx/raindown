@@ -22,7 +22,14 @@
             "pattern": "^tok_[0-9a-f]{12}$",
             "description": "绑定 token 的 id（不是 token 本身）"
           },
-          "description": "这次撤销的凭据"
+          "description": "这次从有效变为撤销的凭据"
+        },
+        "files_not_removed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "没能删掉的凭据文件（含上一次删除没清完的）；登记表里已撤销，需要使用者手动删除这些文件"
         },
         "affected": {
           "type": "array",
@@ -115,6 +122,7 @@
       "required": [
         "id",
         "revoked",
+        "files_not_removed",
         "affected"
       ],
       "additionalProperties": false,

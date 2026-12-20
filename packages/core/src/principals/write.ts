@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { stringify } from 'yaml'
-import { parseYaml } from '../deliverables/load.ts'
+import { parseYaml, readRegularFile } from '../deliverables/load.ts'
 import { git, gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
 import { fail, ok, type Result } from '../result.ts'
@@ -10,6 +10,7 @@ import { withWriteLock } from '../write/lock.ts'
 import {
   checkPrincipalFile,
   inspectPrincipalsDir,
+  PRINCIPAL_FILE_MAX_BYTES,
   PRINCIPALS_SUBDIR,
   type PrincipalProblem,
   principalFilePath,
@@ -30,6 +31,9 @@ import { type Principal, type PrincipalKind, principalFile } from './types.ts'
  *
  * 中枢内角色文件与凭据的写入在调用方的同一条写入队列里串行执行，这里不另加锁；
  * 提交 `config/` 仓库沿用与其他配置写入相同的写锁。
+ *
+ * 不动使用者在 config 仓库里自己的改动：写入前这个角色文件有已暂存的改动就停下（`role_file_staged`），
+ * 提交只带这一个路径，其他文件的暂存内容保留；仓库检查不了时报 `config_check_failed`，不当成"没提交过"。
  */
 
 /** 新建或修改角色时可填的内容（标识另给）。 */
@@ -120,7 +124,56 @@ const commit = (home: string, id: string, message: string) =>
     message,
   })
 
-/** 撤下没提交成功的改动：恢复原文件（新建时删掉），并清掉暂存区里的这一项。 */
+const config = (home: string) => raindownPaths(home).config
+
+const checkFailed = (id: string): Result<never> =>
+  fail(
+    'failure',
+    'config_check_failed',
+    `没能检查 config 仓库里角色 ${id} 的状态，没有改动任何文件；请运行 raindown doctor 检查后重试`,
+  )
+
+/**
+ * 写入前的仓库核对：这个角色文件有已暂存的改动时停下，免得写入或失败后的恢复把暂存内容覆盖掉。
+ * 写入后提交失败时用 `git reset -- <路径>` 恢复索引，正因为这里保证了写入前索引与 HEAD 一致。
+ */
+async function stagedGuard(home: string, id: string): Promise<Result<void>> {
+  const r = await git(config(home), ['diff', '--cached', '--quiet', '--', repoPath(id)])
+  if (r.code === 0) return ok(undefined)
+  if (r.code === 1) {
+    return fail(
+      'failure',
+      'role_file_staged',
+      `这个角色文件有已暂存的改动，请先提交或取消暂存后再试（${principalFilePath(id)}）`,
+    )
+  }
+  return checkFailed(id)
+}
+
+/** 这个角色文件在 HEAD 里的内容；HEAD 里没有为 null。仓库检查失败返回错误，不当成"没提交过"。 */
+async function headContent(home: string, id: string): Promise<Result<string | null>> {
+  const listed = await git(config(home), ['ls-tree', '--name-only', 'HEAD', '--', repoPath(id)])
+  if (listed.code !== 0) return checkFailed(id)
+  if (listed.stdout.trim() === '') return ok(null)
+  const shown = await git(config(home), ['show', `HEAD:${repoPath(id)}`])
+  if (shown.code !== 0) return checkFailed(id)
+  return ok(shown.stdout)
+}
+
+/**
+ * 删除前能预先发现的冲突（D2：尽量在撤销凭据之前发现）：角色目录不能用、文件有已暂存的改动、仓库检查不了。
+ * 不加锁，删除时在写锁里还会再核对一次。
+ */
+export async function checkPrincipalRemovable(home: string, id: string): Promise<Result<void>> {
+  const dir = dirReady(home)
+  if (!dir.ok) return dir
+  const staged = await stagedGuard(home, id)
+  if (!staged.ok) return staged
+  const head = await headContent(home, id)
+  return head.ok ? ok(undefined) : head
+}
+
+/** 撤下没提交成功的改动：恢复原文件（新建时删掉），并把这一项的索引恢复成 HEAD（写入前已核对两者一致）。 */
 async function restore(home: string, id: string, abs: string, before: string | null) {
   if (before === null) await rm(abs, { force: true })
   else await writeFile(abs, before)
@@ -159,6 +212,8 @@ export async function createPrincipal(
   const dir = dirReady(home)
   if (!dir.ok) return dir
   return withWriteLock(home, async () => {
+    const staged = await stagedGuard(home, id)
+    if (!staged.ok) return staged
     await mkdir(dir.data, { recursive: true })
     const abs = join(dir.data, `${id}.yaml`)
     try {
@@ -176,22 +231,30 @@ export async function createPrincipal(
   })
 }
 
-/** 读现有文件的原始内容（YAML 对象）；文件本身不合法时也尽量取出，让修改能把它改对。 */
-async function rawOf(
+/**
+ * 读现有文件的原始内容（YAML 对象）。与加载用同一套读法（普通文件、16 KiB 上限、UTF-8）；
+ * 能读出文本但 YAML 本身不合法时也尽量取出，让修改能把它改对。
+ */
+function rawOf(
+  id: string,
   abs: string,
-): Promise<{ text: string; value: Record<string, unknown> } | null> {
-  let text: string
-  try {
-    text = await readFile(abs, 'utf8')
-  } catch {
-    return null
+): Result<{ text: string; value: Record<string, unknown> } | null> {
+  const file = readRegularFile(abs, PRINCIPAL_FILE_MAX_BYTES)
+  if (file.kind === 'absent') return ok(null)
+  if (file.kind !== 'text') {
+    const message =
+      file.kind === 'too_large'
+        ? `文件超过 ${PRINCIPAL_FILE_MAX_BYTES} 字节`
+        : '文件不是 UTF-8 文本'
+    return invalid(id, [{ path: '', message: `${message}，请手动修正 ${principalFilePath(id)}` }])
   }
+  const text = file.text
   const yaml = parseYaml(text, '角色文件')
   const value =
     yaml.ok && yaml.value !== null && typeof yaml.value === 'object' && !Array.isArray(yaml.value)
       ? (yaml.value as Record<string, unknown>)
       : {}
-  return { text, value }
+  return ok({ text, value })
 }
 
 /** 修改角色：没有这个角色返回 `role_not_found`；返回修改前后的角色（修改前的文件不合法时为 null）。 */
@@ -205,14 +268,29 @@ export async function editPrincipal(
   if (!dir.ok) return dir
   const abs = join(dir.data, `${id}.yaml`)
   return withWriteLock(home, async () => {
-    const current = principalIdProblems(id).length > 0 ? null : await rawOf(abs)
+    const read = principalIdProblems(id).length > 0 ? ok(null) : rawOf(id, abs)
+    if (!read.ok) return read
+    const current = read.data
     if (!current) return fail('failure', 'role_not_found', `没有角色 ${id}`)
     const before = principalFile.safeParse(current.value)
     const prepared = await prepare(home, id, current.value, input, evidence)
     if (!prepared.ok) return prepared
+    const staged = await stagedGuard(home, id)
+    if (!staged.ok) return staged
+    const result = {
+      before: before.success ? principalOf(id, before.data) : null,
+      after: prepared.data,
+    }
+    const text = render(prepared.data)
+    if (text === current.text) {
+      // 内容没变：已和 HEAD 一致就直接成功，不增加提交；工作区与 HEAD 不同（手改过）时照常提交。
+      const head = await headContent(home, id)
+      if (!head.ok) return head
+      if (head.data === text) return ok(result)
+    }
     const tmp = join(dir.data, `.${id}.yaml.raindown-${randomUUID()}.tmp`)
     try {
-      await writeFile(tmp, render(prepared.data), { flag: 'wx' })
+      await writeFile(tmp, text, { flag: 'wx' })
       await rename(tmp, abs)
     } catch {
       await unlink(tmp).catch(() => {})
@@ -223,42 +301,38 @@ export async function editPrincipal(
       await restore(home, id, abs, current.text)
       return commitFailed(id)
     }
-    return ok({
-      before: before.success ? principalOf(id, before.data) : null,
-      after: prepared.data,
-    })
+    return ok(result)
   })
 }
 
 /**
  * 删除角色文件并提交。凭据必须已由调用方全部撤销并落盘（D2 的删除次序）；
  * 这里失败时如实说明"凭据已全部撤销，角色文件还在 / 没提交"。
+ * HEAD 里没有、也没暂存的手写文件删掉后没有可提交的变化，只删文件；文件原本就不在但 HEAD 里有时照常提交删除。
  */
 export async function removePrincipalFile(home: string, id: string): Promise<Result<void>> {
   const dir = dirReady(home)
   if (!dir.ok) return dir
   const abs = join(dir.data, `${id}.yaml`)
+  const revokedButKept = (why: string): Result<never> =>
+    fail(
+      'failure',
+      'role_remove_failed',
+      `凭据已全部撤销，但角色文件还在（${principalFilePath(id)}）：${why}；处理后请重试删除`,
+    )
   return withWriteLock(home, async () => {
-    // 手写进目录、从没提交过的角色文件删掉后没有可提交的变化，只删文件。
-    const tracked =
-      (await git(raindownPaths(home).config, ['ls-files', '--error-unmatch', '--', repoPath(id)]))
-        .code === 0
-    let gone = false
+    const staged = await stagedGuard(home, id)
+    if (!staged.ok) return revokedButKept(staged.error.message)
+    const head = await headContent(home, id)
+    if (!head.ok) return revokedButKept(head.error.message)
     try {
       await unlink(abs)
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-        return fail(
-          'failure',
-          'role_remove_failed',
-          `凭据已全部撤销，但角色文件还在（${principalFilePath(id)}），没能删除；请重试删除`,
-        )
-      }
-      gone = true
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return revokedButKept('没能删除')
     }
-    if (!tracked) return ok(undefined)
+    if (head.data === null) return ok(undefined)
     const committed = await commit(home, id, `role: 删除角色 ${id}`)
-    if (!committed.ok && !gone) {
+    if (!committed.ok) {
       return fail(
         'failure',
         'config_commit_failed',

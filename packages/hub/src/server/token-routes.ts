@@ -6,6 +6,8 @@ import {
   issueTokenRequest,
   listTokensData,
   ok,
+  type Result,
+  type RevokeTokenData,
   revokeTokenData,
 } from '@raindown/core'
 import { Hono } from 'hono'
@@ -14,8 +16,14 @@ import { fieldIssues } from '../ledger/tasks.ts'
 import { userOnly } from './auth.ts'
 import type { HubTokenStore } from './tokens.ts'
 
-/** `raindown hub token issue|list|revoke` 对应的路由；三个都只允许 user（design D9）。 */
-export function createTokenRoutes(store: HubTokenStore): Hono {
+/**
+ * `raindown hub token issue|list|revoke` 对应的路由；三个都只允许 user（design D9）。
+ * `revoke` 缺省直接撤销记录；中枢接上角色服务后传入它的撤销（角色凭据另带受影响的任务，add-role-claims D3）。
+ */
+export function createTokenRoutes(
+  store: HubTokenStore,
+  revoke: (id: string) => Promise<Result<RevokeTokenData>> = (id) => store.revoke(id),
+): Hono {
   const app = new Hono()
   // userOnly() 返回的中间件已按处理器身份登记，挂载守卫与角色鉴权据此去掉它。
   const guard = userOnly('管理中枢 token')
@@ -51,7 +59,7 @@ export function createTokenRoutes(store: HubTokenStore): Hono {
     if (!hubTokenId.safeParse(id).success) {
       return respond(c, fail('usage', 'invalid_arguments', 'token id 格式不合法'), revokeTokenData)
     }
-    return respond(c, await store.revoke(id), revokeTokenData)
+    return respond(c, await revoke(id), revokeTokenData)
   })
 
   return app

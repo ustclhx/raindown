@@ -19,6 +19,11 @@ import { type HubTokenStore, openTokenStore } from './tokens.ts'
 
 type HubLedger = LedgerReader & LedgerMaintenance
 
+export interface HubRoutes {
+  mount: NonNullable<HubDeps['mount']>
+  revokeToken?: HubDeps['revokeToken']
+}
+
 export interface StartHubOptions
   extends Pick<
       HubDeps,
@@ -31,9 +36,10 @@ export interface StartHubOptions
   openLedger?: () => HubLedger | Promise<HubLedger>
   /**
    * 账本打开后再构造的子应用（例如任务路由），与 mount 一起挂载在认证之后。
-   * `tokens` 是登记表与它的写入队列（角色管理与撤销共用，add-role-claims D2、D3）。
+   * `tokens` 是登记表与它的写入队列（角色管理与撤销共用，add-role-claims D2、D3）；
+   * 返回的 `revokeToken` 交给 `hub token revoke` 的路由，让它和角色凭据的撤销用同一段"撤销并分组"。
    */
-  routes?: (ledger: HubLedger, ctx: { tokens: HubTokenStore }) => NonNullable<HubDeps['mount']>
+  routes?: (ledger: HubLedger, ctx: { tokens: HubTokenStore }) => HubRoutes
   /** 测试可用 0 申请随机端口；默认读取 hub.yaml。 */
   port?: number
   runtime?: Runtime
@@ -121,6 +127,8 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
     if (options.ledger && options.openLedger) throw new Error('ledger 与 openLedger 不能同时提供')
     ledger = options.openLedger ? await options.openLedger() : options.ledger
     const clock = options.clock ?? systemClock
+    const routes: HubRoutes =
+      ledger && options.routes ? options.routes(ledger, { tokens }) : { mount: [] }
     const app = createHubApp({
       token: token.data,
       tokens,
@@ -133,10 +141,8 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
       signal: shutdown.signal,
       ...(ledger ? { ledger } : {}),
       ...(options.version ? { version: options.version } : {}),
-      mount: [
-        ...(options.mount ?? []),
-        ...(ledger && options.routes ? options.routes(ledger, { tokens }) : []),
-      ],
+      ...(routes.revokeToken ? { revokeToken: routes.revokeToken } : {}),
+      mount: [...(options.mount ?? []), ...routes.mount],
     })
     server = await serve(app.fetch, {
       port: options.port ?? config.data.port,

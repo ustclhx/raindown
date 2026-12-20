@@ -168,11 +168,28 @@ describe('Token 认证（hub-daemon 增量）', () => {
     expect(await seq()).toBe(before)
   })
 
-  test('历史里绑定到 role:* 的普通 token（含已撤销）：登记表按损坏处理，中枢拒绝启动，写明怎么改（add-role-claims D3）', async () => {
-    for (const revoked of [null, '2026-10-25T00:00:00.000Z']) {
+  test('历史里绑定到 role:* 的普通 token（含已撤销、本机、远程）：登记表按损坏处理，中枢拒绝启动，写明怎么改；账本与使用者令牌不变（add-role-claims D3）', async () => {
+    const samples: [string, Record<string, unknown>][] = [
+      ['有效', { revoked_at: null }],
+      ['已撤销', { revoked_at: '2026-10-25T00:00:00.000Z' }],
+      ['历史普通本机绑定（remote: false）', { revoked_at: null, remote: false }],
+      ['远程', { revoked_at: null, remote: true }],
+    ]
+    for (const [name, extra] of samples) {
       const home = await setupHome()
+      // 先正常启动、停下一次：已有账本和使用者令牌。
+      const first = await runHub({
+        home,
+        port: 0,
+        logger: { info() {}, warn() {} },
+        secrets: { watch: false },
+      })
+      if (!first.ok) throw new Error(first.error.message)
+      await first.data.stop()
+      const paths = raindownPaths(home)
+      const ledgerBefore = readFileSync(paths.ledgerDb)
+      const userToken = readFileSync(paths.hubToken, 'utf8')
       const secret = `${BOUND_TOKEN_PREFIX}${'r'.repeat(43)}`
-      mkdirSync(raindownPaths(home).state, { recursive: true })
       const registry = JSON.stringify({
         version: 1,
         tokens: [
@@ -182,7 +199,7 @@ describe('Token 认证（hub-daemon 增量）', () => {
             sha256: sha256Hex(secret),
             issued_at: '2026-10-24T00:00:00.000Z',
             last_used_at: null,
-            revoked_at: revoked,
+            ...extra,
           },
         ],
       })
@@ -195,12 +212,14 @@ describe('Token 认证（hub-daemon 增量）', () => {
       })
       if (started.ok) {
         hub = started.data
-        throw new Error('带 role:* 普通记录的登记表不应能启动')
+        throw new Error(`带 role:* 普通记录（${name}）的登记表不应能启动`)
       }
-      expect(started.error.code).toBe('invalid_hub_tokens')
+      expect([name, started.error.code]).toEqual([name, 'invalid_hub_tokens'])
       expect(started.error.message).toContain('删掉这些记录')
-      // 拒绝启动不改动登记表。
+      // 拒绝启动不改动登记表、账本和使用者令牌。
       expect(readFileSync(hubTokensPath(home), 'utf8')).toBe(registry)
+      expect(readFileSync(paths.ledgerDb).equals(ledgerBefore)).toBe(true)
+      expect(readFileSync(paths.hubToken, 'utf8')).toBe(userToken)
     }
   })
 

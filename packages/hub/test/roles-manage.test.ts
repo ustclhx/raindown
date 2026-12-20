@@ -1,8 +1,17 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, readdirSync, readFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import {
+  describeFilesLeft,
   ENDPOINTS,
   operations,
   type Principal,
@@ -18,6 +27,7 @@ import {
   credentialFilePath,
   credentialsDir,
   type EventInput,
+  type HubTokenStore,
   hubTokensPath,
   type LedgerStore,
   openTokenStore,
@@ -40,6 +50,7 @@ import {
   commitPrincipals,
   credId,
   principalPath,
+  principalYaml,
   roleHome,
   roleRecord,
   roleSecret,
@@ -182,6 +193,24 @@ describe('撤销：三个非网页入口结果相同（D3）', () => {
     })
   }
 
+  test('中枢上 hub token revoke 走同一段撤销并分组：角色凭据带 affected，普通令牌的响应不变', async () => {
+    const home = await seeded()
+    const { call } = await startHub(home)
+    const role = await call(`/v1/hub/tokens/${credId(2)}/revoke`, { body: {} })
+    expect(role.status).toBe(200)
+    expect(Object.keys(role.body.data ?? {}).sort()).toEqual([
+      'affected',
+      'credential_file',
+      'token',
+    ])
+    expect(role.body.data?.affected).toEqual([])
+    const issued = await call('/v1/hub/tokens', { body: { actor: 'node:n1' } })
+    const nodeId = (issued.body.data as { token: { id: string } }).token.id
+    const plain = await call(`/v1/hub/tokens/${nodeId}/revoke`, { body: {} })
+    expect(plain.status).toBe(200)
+    expect(Object.keys(plain.body.data ?? {})).toEqual(['token'])
+  })
+
   test('撤销角色凭据的入口只认角色凭据：普通令牌编号 not_found，编号不合法 400', async () => {
     const home = await seeded()
     const { call } = await startHub(home)
@@ -219,7 +248,22 @@ describe('撤销：三个非网页入口结果相同（D3）', () => {
 })
 
 describe('撤销与删除的失败（D3，不加锁不重试）', () => {
-  test('登记表写不进：返回 D3 文案；本次运行里已 401；重新打开登记表后凭据又有效', async () => {
+  /**
+   * 让本次运行里登记表一直写不进，直到原实例关闭（关闭时的落盘也失败），核对盘面，再恢复写入条件、
+   * 重新打开登记表（相当于重启中枢）。`authenticate` 让最近使用时间待落盘，关闭时确实会再写一次。
+   */
+  async function failUntilClose(home: string, tokens: HubTokenStore, live: number) {
+    expect(tokens.authenticate(roleSecret(live))).not.toBeNull()
+    await tokens.close()
+    const onDisk = readFileSync(hubTokensPath(home), 'utf8')
+    chmodSync(raindownPaths(home).state, 0o700)
+    expect(readFileSync(hubTokensPath(home), 'utf8')).toBe(onDisk)
+    const reopened = must(await openTokenStore(home))
+    cleanups.push(() => void reopened.close())
+    return reopened
+  }
+
+  test('单独撤销：登记表一直写不进直到停机，返回 D3 文案；盘面仍有效、凭据文件已删；重启后凭据又有效', async () => {
     const home = await seeded()
     const { tokens } = await service(home)
     lockDir(raindownPaths(home).state)
@@ -232,15 +276,14 @@ describe('撤销与删除的失败（D3，不加锁不重试）', () => {
       },
     })
     expect(tokens.authenticate(roleSecret(1))).toBeNull()
-    expect(tokens.authenticate(roleSecret(3))).not.toBeNull()
-    // 仍继续删凭据文件（凭据目录自己的权限没变）。
+    // 单独撤销按 D3 仍继续第 3 步：凭据文件删掉（凭据目录自己的权限没变）。
     expect(existsSync(credentialFilePath(home, credId(1)))).toBe(false)
-    chmodSync(raindownPaths(home).state, 0o700)
-    // 中枢在定时落盘前停掉（不走 close 的落盘）：重启后读到的登记表里这份凭据仍有效。
+    const reopened = await failUntilClose(home, tokens, 3)
+    // 盘面：这份凭据仍是有效记录；重启后与盘面一致，凭据又能认证（所以文案只说"可能恢复"）。
     expect(recordOnDisk(home, credId(1))?.revoked_at).toBeNull()
-    const reopened = must(await openTokenStore(home))
-    cleanups.push(() => void reopened.close())
     expect(reopened.authenticate(roleSecret(1))?.role).toMatchObject({ id: 'helper' })
+    expect(reopened.authenticate(roleSecret(3))).not.toBeNull()
+    expect(existsSync(principalPath(home, 'helper'))).toBe(true)
   })
 
   test('凭据文件删不掉：撤销成功，写明没删掉和路径；登记表已撤销', async () => {
@@ -268,7 +311,7 @@ describe('撤销与删除的失败（D3，不加锁不重试）', () => {
     expect(reopened.authenticate(roleSecret(3))).not.toBeNull()
   })
 
-  test('删除角色时登记表写不进：停止删除，角色文件保留；凭据本次运行已失效', async () => {
+  test('删除角色：登记表一直写不进直到停机，删除停止；角色文件与凭据文件都在；重启后凭据又有效', async () => {
     const home = await seeded()
     const { tokens, svc } = await service(home)
     lockDir(raindownPaths(home).state)
@@ -281,24 +324,96 @@ describe('撤销与删除的失败（D3，不加锁不重试）', () => {
           '角色 helper 没有删除：它的凭据已在本次运行中失效，但没能写进登记表，中枢重启后可能恢复；角色文件还在，请重试删除',
       },
     })
-    expect(existsSync(principalPath(home, 'helper'))).toBe(true)
     expect(tokens.authenticate(roleSecret(1))).toBeNull()
     expect(tokens.authenticate(roleSecret(3))).toBeNull()
-    expect(tokens.authenticate(roleSecret(2))).not.toBeNull()
-    // 登记表文件没变。
-    expect(recordOnDisk(home, credId(1))?.revoked_at).toBeNull()
+    const reopened = await failUntilClose(home, tokens, 2)
+    // 删除按 D2 在落盘失败时停下：角色文件保留，凭据文件不删。
+    expect(existsSync(principalPath(home, 'helper'))).toBe(true)
+    for (const n of [1, 3]) {
+      expect(recordOnDisk(home, credId(n))?.revoked_at).toBeNull()
+      expect(existsSync(credentialFilePath(home, credId(n)))).toBe(true)
+      expect(reopened.authenticate(roleSecret(n))?.role).toMatchObject({ id: 'helper' })
+    }
   })
 
-  test('删除次序：登记表先落盘，之后角色文件删不掉时写明凭据已全部撤销、角色文件还在', async () => {
+  test('删除角色时登记表先写不进、同一次运行里重试成功：上一轮已失效的凭据文件也清掉', async () => {
     const home = await seeded()
     const { svc } = await service(home)
+    chmodSync(raindownPaths(home).state, 0o500)
+    expect((await svc.remove('helper')).ok).toBe(false)
+    chmodSync(raindownPaths(home).state, 0o700)
+    const r = must(await svc.remove('helper'))
+    // 这次没有从有效变为撤销的凭据（上一轮已在内存里失效），但文件照样清理。
+    expect(r).toMatchObject({ id: 'helper', revoked: [], files_not_removed: [] })
+    for (const n of [1, 3]) {
+      expect(recordOnDisk(home, credId(n))?.revoked_at).not.toBeNull()
+      expect(existsSync(credentialFilePath(home, credId(n)))).toBe(false)
+    }
+    expect(existsSync(principalPath(home, 'helper'))).toBe(false)
+  })
+
+  test('删除角色时一份凭据文件删不掉：其余照常，删除成功并列出没删掉的路径', async () => {
+    const home = await seeded()
+    const { svc } = await service(home)
+    // 把凭据 3 的文件位置换成非空目录：删它会失败，删凭据 1 不受影响。
+    const stuck = credentialFilePath(home, credId(3))
+    rmSync(stuck)
+    mkdirSync(join(stuck, 'x'), { recursive: true })
+    const r = must(await svc.remove('helper'))
+    expect(r).toMatchObject({ revoked: [credId(1), credId(3)], files_not_removed: [stuck] })
+    expect(existsSync(credentialFilePath(home, credId(1)))).toBe(false)
+    expect(existsSync(principalPath(home, 'helper'))).toBe(false)
+    expect(describeFilesLeft(r.files_not_removed)).toContain(
+      '凭据已全部撤销。以下凭据文件没能删除，请手动删除它们。',
+    )
+  })
+
+  test('删除次序：登记表先落盘，之后角色文件删不掉时写明凭据已全部撤销、角色文件还在，并保留文件提示', async () => {
+    const home = await seeded()
+    const { svc } = await service(home)
+    const stuck = credentialFilePath(home, credId(3))
+    rmSync(stuck)
+    mkdirSync(join(stuck, 'x'), { recursive: true })
     lockDir(join(raindownPaths(home).config, 'principals'))
     const r = await svc.remove('helper')
-    expect(r).toMatchObject({ ok: false })
+    expect(r).toMatchObject({ ok: false, error: { details: { files_not_removed: [stuck] } } })
     if (r.ok) return
     expect(r.error.message).toContain('凭据已全部撤销，但角色文件还在')
+    expect(r.error.message).toContain(stuck)
     expect(existsSync(principalPath(home, 'helper'))).toBe(true)
     for (const n of [1, 3]) expect(recordOnDisk(home, credId(n))?.revoked_at).not.toBeNull()
+  })
+
+  test('角色文件有已暂存的改动：撤销凭据之前就停下', async () => {
+    const home = await seeded()
+    const { tokens, svc } = await service(home)
+    const cfg = raindownPaths(home).config
+    writeFileSync(principalPath(home, 'helper'), principalYaml({ name: '暂存的名字' }))
+    execFileSync('git', ['-C', cfg, 'add', '--', 'principals/helper.yaml'])
+    expect(await svc.remove('helper')).toMatchObject({
+      ok: false,
+      error: { code: 'role_file_staged' },
+    })
+    expect(tokens.authenticate(roleSecret(1))).not.toBeNull()
+    expect(recordOnDisk(home, credId(1))?.revoked_at).toBeNull()
+    expect(existsSync(credentialFilePath(home, credId(1)))).toBe(true)
+  })
+
+  test('成功删除两份凭据、同类别重建、重启：旧凭据 401，角色在，类别依据仍在', async () => {
+    const home = await seeded()
+    const { tokens, svc } = await service(home)
+    must(await svc.remove('helper'))
+    must(await svc.add({ id: 'helper', name: '助手', kind: 'human', workspaces: ['ws/demo'] }))
+    await tokens.close()
+    const { tokens: reopened, svc: svc2 } = await service(home)
+    for (const n of [1, 3]) expect(reopened.authenticate(roleSecret(n))).toBeNull()
+    expect(reopened.authenticate(roleSecret(2))).not.toBeNull()
+    expect((await svc2.show('helper')).ok).toBe(true)
+    expect(svc2.kindEvidence('helper')).toBe('human')
+    expect(await svc2.edit('helper', { kind: 'automated' })).toMatchObject({
+      ok: false,
+      error: { code: 'role_kind_immutable' },
+    })
   })
 })
 
@@ -332,6 +447,60 @@ const write = (store: LedgerStore, events: EventInput[], actors: string[], at?: 
       ...(at === undefined ? {} : { at }),
     }),
   )
+
+describe('启动清理与登记表核对（D3）', () => {
+  test('只删名字严格符合格式、且没有对应有效角色记录的凭据文件；其他内容不动', async () => {
+    const home = await roleHome(roots)
+    writeRegistry(home, [
+      roleRecord(1, 'helper', 'human'),
+      roleRecord(4, 'helper', 'human', { revoked: true }),
+    ])
+    const dir = credentialsDir(home)
+    const kept = writeCredentialFile(home, 1)
+    const revoked = writeCredentialFile(home, 4)
+    const orphan = writeCredentialFile(home, 5)
+    const tmpOrphan = join(dir, `.${credId(6)}.tmp`)
+    const tmpLive = join(dir, `.${credId(1)}.tmp`)
+    writeFileSync(tmpOrphan, 'x')
+    writeFileSync(tmpLive, 'x')
+    const others = [
+      join(dir, 'notes.txt'),
+      join(dir, 'tok_bad.token'),
+      join(dir, `${credId(5)}.token.bak`),
+      join(dir, `${credId(7)}.TOKEN`),
+      join(dir, `x${credId(8)}.token`),
+      join(dir, 'keep', `${credId(9)}.token`),
+    ]
+    mkdirSync(join(dir, 'keep'))
+    for (const f of others) writeFileSync(f, 'x')
+    const { tokens } = await service(home)
+    expect(existsSync(kept)).toBe(true)
+    expect(existsSync(tmpLive)).toBe(true)
+    for (const gone of [revoked, orphan, tmpOrphan])
+      expect([gone, existsSync(gone)]).toEqual([gone, false])
+    for (const f of others) expect([f, existsSync(f)]).toEqual([f, true])
+    expect(tokens.authenticate(roleSecret(1))).not.toBeNull()
+  })
+
+  test('登记表不一致按损坏拒绝打开：身份与角色不符、代交与类别不符、角色带 remote', async () => {
+    const home = await roleHome(roots)
+    for (const bad of [
+      { ...roleRecord(1, 'helper', 'human'), actor: 'role:other' },
+      {
+        ...roleRecord(1, 'helper', 'human'),
+        role: { id: 'helper', kind: 'human', delegate: false },
+      },
+      { ...roleRecord(1, 'helper', 'automated'), remote: true },
+    ]) {
+      writeRegistry(home, [bad])
+      writeCredentialFile(home, 1)
+      const r = await openTokenStore(home)
+      expect(r).toMatchObject({ ok: false, error: { code: 'invalid_hub_tokens' } })
+      // 拒绝打开时不做启动清理。
+      expect(existsSync(credentialFilePath(home, credId(1)))).toBe(true)
+    }
+  })
+})
 
 describe('类别依据（D2）', () => {
   test('签发过（含已撤销的记录）：删掉后同名重建换类别 role_kind_immutable，同类别可以', async () => {
@@ -399,23 +568,31 @@ describe('类别依据（D2）', () => {
     must(await svc.add({ id: 'helper', name: '助手', kind: 'automated', workspaces: ['ws/demo'] }))
   })
 
-  test('从没签发过：没有依据，手改类别后照样能读', async () => {
+  test('从没签发过：没有依据，类别可以改；手改类别后首次签发（夹具）认得出，之后类别固定', async () => {
     const home = await roleHome(roots)
     writePrincipal(home, 'fresh')
-    const { svc } = await service(home)
+    const { svc, tokens } = await service(home)
     expect(svc.kindEvidence('fresh')).toBeNull()
+    // 写夹具之前：没有依据，经服务改类别可以。
+    must(await svc.edit('fresh', { kind: 'automated' }))
+    must(await svc.edit('fresh', { kind: 'human' }))
     writePrincipal(home, 'fresh', { kind: 'automated' })
     expect((await svc.show('fresh')).ok).toBe(true)
-    // 手改类别后首次签发（夹具写入新类别的记录）：认证照常认得出。
+    await tokens.close()
+    // 手改类别后首次签发（夹具写入新类别的记录，签发入口在 9B）：认证照常认得出。
     writeRegistry(home, [roleRecord(7, 'fresh', 'automated')])
-    const reopened = must(await openTokenStore(home))
-    cleanups.push(() => void reopened.close())
+    const { tokens: reopened, svc: svc2 } = await service(home)
     expect(reopened.authenticate(roleSecret(7))?.role).toEqual({
       id: 'fresh',
       kind: 'automated',
       delegate: false,
     })
-    must(await svc.edit('fresh', { kind: 'human' }))
+    // 写入后用重新打开的服务：类别已固定。
+    expect(svc2.kindEvidence('fresh')).toBe('automated')
+    expect(await svc2.edit('fresh', { kind: 'human' })).toMatchObject({
+      ok: false,
+      error: { code: 'role_kind_immutable' },
+    })
   })
 })
 
@@ -502,8 +679,8 @@ describe('受影响任务按组列出（D2、D16）', () => {
       ],
       ['user', 'user'],
     )
-    const { svc } = await service(home, store)
-    return { home, store, svc }
+    const { svc, tokens } = await service(home, store)
+    return { home, store, svc, tokens }
   }
 
   const expected = [
@@ -525,14 +702,36 @@ describe('受影响任务按组列出（D2、D16）', () => {
     expect(store.snapshot()).toEqual(before)
   })
 
-  test('撤销最后一份有效凭据才列出；还有别的有效凭据时不列', async () => {
-    const { svc: svc2 } = await held([1, 3])
-    const first = must(await svc2.revokeCredential(credId(1)))
-    expect(first.affected).toEqual([])
-    const last = must(await svc2.revokeCredential(credId(3)))
-    expect(shape(last.affected)).toEqual(expected)
-    // 已撤销的再撤一次不再列出。
-    expect(must(await svc2.revokeCredential(credId(3))).affected).toEqual([])
+  // 两个撤销入口：role credential revoke（revokeCredential）与 hub token revoke（revokeToken，路由直接用它的结果）。
+  const viaEntry = {
+    'role credential revoke': async (svc: Awaited<ReturnType<typeof held>>['svc'], id: string) =>
+      must(await svc.revokeCredential(id)).affected,
+    'hub token revoke': async (svc: Awaited<ReturnType<typeof held>>['svc'], id: string) =>
+      must(await svc.revokeToken(id)).affected,
+  }
+  for (const [entry, revoke] of Object.entries(viaEntry)) {
+    test(`${entry}：撤销最后一份有效凭据才列出；还有别的有效凭据时、重复撤销时为空`, async () => {
+      const { svc } = await held([1, 3])
+      expect(await revoke(svc, credId(1))).toEqual([])
+      const last = await revoke(svc, credId(3))
+      expect(shape(last ?? [])).toEqual(expected)
+      expect(await revoke(svc, credId(3))).toEqual([])
+    })
+  }
+
+  test('两个入口撤最后一份时结果一致；普通令牌的撤销结果没有受影响任务', async () => {
+    const a = await held([1])
+    const b = await held([1])
+    const viaRole = must(await a.svc.revokeCredential(credId(1)))
+    const viaToken = must(await b.svc.revokeToken(credId(1)))
+    expect(viaToken.affected).toEqual(viaRole.affected)
+    expect(viaToken.credential_file).toEqual({
+      path: credentialFilePath(b.home, credId(1)),
+      removed: true,
+    })
+    const issued = must(await b.tokens.issue({ actor: 'node:n1' }))
+    const plain = must(await b.svc.revokeToken(issued.token.id))
+    expect(Object.keys(plain).sort()).toEqual(['token'])
   })
 
   test('缩小项目范围：只列移出项目里的任务；没有任务的组不出现', async () => {
@@ -624,7 +823,10 @@ describe('与执行配置同名并存（D2）', () => {
         },
       })
       expect(done.status).toBe(200)
-      const task = (await call(`/v1/tasks/${id}`)).body.data as { task: Record<string, unknown> }
+      const task = (await call(`/v1/tasks/${id}`)).body.data as {
+        task: Record<string, unknown>
+        events: { type: string; actor: string }[]
+      }
       const strip = (o: Record<string, unknown>) =>
         Object.fromEntries(
           Object.entries(o).filter(
@@ -638,6 +840,8 @@ describe('与执行配置同名并存（D2）', () => {
       return {
         task: { ...strip(task.task), contract: c },
         lease: { ...strip(lease), contract: undefined },
+        // 事件类型与身份的序列（建、领、开始、完成……）。
+        events: task.events.map((e) => `${e.type} ${e.actor}`),
       }
     }
     const without = await run('a')
@@ -645,6 +849,9 @@ describe('与执行配置同名并存（D2）', () => {
     const withRole = await run('b')
     expect(withRole).toEqual(without)
     expect((without.task as Record<string, unknown>).status).toBe('done')
+    expect(without.events.length).toBeGreaterThan(2)
+    expect(without.events[0]).toBe('task.created user')
+    expect(without.events).toContain('task.attempt_ended node:n1')
     // 两边的文件都在：执行配置 config/roles/dev.yaml 与角色 config/principals/dev.yaml。
     expect(existsSync(principalPath(home, 'dev'))).toBe(true)
     expect(

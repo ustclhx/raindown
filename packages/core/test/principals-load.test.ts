@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { stringify } from 'yaml'
 import {
+  checkPrincipalRemovable,
   createPrincipal,
   type DoctorReport,
   editPrincipal,
@@ -334,5 +335,167 @@ describe('体检（2.8）', () => {
     expect(broken?.message).toContain('extra')
     expect(checks.some((c) => !c.ok && /冲突|同名/.test(c.message))).toBe(false)
     expect(checks.some((c) => c.message.includes('执行配置名不能以 role: 开头，请改名'))).toBe(true)
+  })
+})
+
+describe('config 仓库里使用者自己的改动不丢（D2）', () => {
+  const cfg = () => join(home, 'config')
+  const g = async (...args: string[]) => (await git(cfg(), args)).stdout
+  const path = (id: string) => `principals/${id}.yaml`
+  /** 目标文件在工作区、索引、HEAD 里的内容（没有为 null）。 */
+  const state = async (id: string) => {
+    const index = await git(cfg(), ['show', `:${path(id)}`])
+    const head = await git(cfg(), ['show', `HEAD:${path(id)}`])
+    return {
+      worktree: existsSync(file(id)) ? readFileSync(file(id), 'utf8') : null,
+      index: index.code === 0 ? index.stdout : null,
+      head: head.code === 0 ? head.stdout : null,
+    }
+  }
+  const created = async (id = 'helper') => {
+    const r = await createPrincipal(
+      home,
+      id,
+      { name: '写作助手', kind: 'human', workspaces: ['ws/demo'] },
+      noEvidence,
+    )
+    if (!r.ok) throw new Error(r.error.message)
+  }
+  /** 别的文件的暂存内容：每次写入后都应原样还在。 */
+  const stageOther = async () => {
+    await git(cfg(), ['add', '--', 'workspaces/demo.yaml'])
+    return async () => {
+      expect((await g('diff', '--cached', '--name-only')).split('\n')).toContain(
+        'workspaces/demo.yaml',
+      )
+    }
+  }
+
+  test('按当前内容再保存一次：直接成功，不增加提交', async () => {
+    await created()
+    const before = await commits()
+    const r = await editPrincipal(home, 'helper', { name: '写作助手' }, noEvidence)
+    expect(r.ok).toBe(true)
+    expect(await commits()).toBe(before)
+    // 内容真有变化时照常提交，别的文件的暂存内容仍在。
+    const otherStaged = await stageOther()
+    expect((await editPrincipal(home, 'helper', { name: '新名字' }, noEvidence)).ok).toBe(true)
+    expect(await commits()).toBe(before + 1)
+    await otherStaged()
+  })
+
+  test('暂存了一个新名字、工作区改回原名，再保存：停下，暂存内容、HEAD、工作区都不变', async () => {
+    await created()
+    const original = readFileSync(file('helper'), 'utf8')
+    writeFileSync(file('helper'), original.replace('写作助手', '暂存的名字'))
+    await git(cfg(), ['add', '--', path('helper')])
+    writeFileSync(file('helper'), original)
+    const otherStaged = await stageOther()
+    const before = await state('helper')
+    const r = await editPrincipal(home, 'helper', { name: '写作助手' }, noEvidence)
+    expect(r).toMatchObject({ ok: false, error: { code: 'role_file_staged' } })
+    if (!r.ok) expect(r.error.message).toContain('请先提交或取消暂存后再试')
+    expect(await state('helper')).toEqual(before)
+    expect(before.index).toContain('暂存的名字')
+    // 改成别的内容也一样停下。
+    expect(await editPrincipal(home, 'helper', { name: '别的' }, noEvidence)).toMatchObject({
+      ok: false,
+      error: { code: 'role_file_staged' },
+    })
+    expect(await state('helper')).toEqual(before)
+    await otherStaged()
+  })
+
+  test('已提交、但从索引里移除、工作区还在：删除停下，HEAD 与工作区不变', async () => {
+    await created()
+    await git(cfg(), ['rm', '-q', '--cached', '--', path('helper')])
+    const before = await state('helper')
+    expect(before).toMatchObject({ index: null })
+    const r = await removePrincipalFile(home, 'helper')
+    expect(r).toMatchObject({ ok: false, error: { code: 'role_remove_failed' } })
+    if (!r.ok) expect(r.error.message).toContain('请先提交或取消暂存后再试')
+    expect(await state('helper')).toEqual(before)
+    expect(await checkPrincipalRemovable(home, 'helper')).toMatchObject({
+      ok: false,
+      error: { code: 'role_file_staged' },
+    })
+  })
+
+  test('仓库检查不了：删除已提交的角色报失败，文件不删', async () => {
+    await created()
+    renameSync(join(cfg(), '.git'), join(root, 'git-away'))
+    try {
+      const r = await removePrincipalFile(home, 'helper')
+      expect(r).toMatchObject({ ok: false, error: { code: 'role_remove_failed' } })
+      if (!r.ok) expect(r.error.message).toContain('没能检查 config 仓库')
+      expect(existsSync(file('helper'))).toBe(true)
+      expect(await checkPrincipalRemovable(home, 'helper')).toMatchObject({
+        ok: false,
+        error: { code: 'config_check_failed' },
+      })
+      // 新建、修改同样不当成"没提交过"。
+      expect(await editPrincipal(home, 'helper', { name: '改' }, noEvidence)).toMatchObject({
+        ok: false,
+        error: { code: 'config_check_failed' },
+      })
+    } finally {
+      renameSync(join(root, 'git-away'), join(cfg(), '.git'))
+    }
+    expect(await state('helper')).toMatchObject({ worktree: expect.any(String) })
+    expect((await g('status', '--porcelain', '--', 'principals')).trim()).toBe('')
+  })
+
+  test('只暂存过、没提交过的新文件：删除停下，工作区和暂存区的文件都还在', async () => {
+    write('staged', stringify(VALID))
+    await git(cfg(), ['add', '--', path('staged')])
+    const before = await state('staged')
+    expect(before.index).not.toBeNull()
+    expect(before.head).toBeNull()
+    const r = await removePrincipalFile(home, 'staged')
+    expect(r.ok).toBe(false)
+    expect(await state('staged')).toEqual(before)
+    // 新建同名同样停下，不覆盖暂存内容。
+    rmSync(file('staged'))
+    const created2 = await createPrincipal(
+      home,
+      'staged',
+      { name: 'x', kind: 'human', workspaces: ['ws/demo'] },
+      noEvidence,
+    )
+    expect(created2).toMatchObject({ ok: false, error: { code: 'role_file_staged' } })
+    expect((await state('staged')).index).toBe(before.index)
+  })
+
+  test('HEAD 里有、工作区里已经没有：删除照常提交删除', async () => {
+    await created()
+    rmSync(file('helper'))
+    const before = await commits()
+    expect(await removePrincipalFile(home, 'helper')).toEqual({ ok: true, data: undefined })
+    expect(await commits()).toBe(before + 1)
+    expect(await state('helper')).toEqual({ worktree: null, index: null, head: null })
+  })
+
+  test('新建、删除提交时别的文件的暂存内容仍在', async () => {
+    const otherStaged = await stageOther()
+    await created('alpha')
+    await otherStaged()
+    expect((await removePrincipalFile(home, 'alpha')).ok).toBe(true)
+    await otherStaged()
+    expect(await state('alpha')).toEqual({ worktree: null, index: null, head: null })
+  })
+
+  test('修改时读旧文件与加载同一套约束：超过上限、不是 UTF-8 都报 invalid_role，不改文件', async () => {
+    write('big', `name: x\n# ${'x'.repeat(PRINCIPAL_FILE_MAX_BYTES)}\n`)
+    const big = readFileSync(file('big'), 'utf8')
+    expect(await editPrincipal(home, 'big', { name: 'y' }, noEvidence)).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_role' },
+    })
+    expect(readFileSync(file('big'), 'utf8')).toBe(big)
+    writeFileSync(file('bin'), Buffer.from([0xff, 0xfe, 0x00]))
+    expect(await editPrincipal(home, 'bin', { name: 'y' }, noEvidence)).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_role' },
+    })
   })
 })
