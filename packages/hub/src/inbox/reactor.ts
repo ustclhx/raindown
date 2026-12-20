@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import {
   type BlockedReason,
   clipText,
@@ -11,8 +11,15 @@ import {
   type InboxConfig,
   type InboxItemAction,
   type InboxVia,
+  inspectPrincipalsDir,
   type LedgerEvent,
+  PRINCIPAL_FILE_MAX_BYTES,
+  parseRoleActor,
+  parseYaml,
+  principalFile,
+  principalId,
   type ReplyEscalationReason,
+  readRegularFile,
   resolveInboxLevel,
   type TaskStatus,
   type TaskView,
@@ -27,11 +34,12 @@ import { blockedText } from './blocked.ts'
  *
  * 订阅账本事件，把底层事件转换成收件箱事件：
  * - `task.blocked` → 开条目（按卡住原因与 `config/inbox.yaml` 分级）；
- * - `task.unblocked`、`task.requeued*`、终态 → 关闭该任务未关闭的条目；
+ * - `task.claim_expired` → 开一条"领取到期"条目（没有回复动作；试单不开，add-role-claims D10）；
+ * - `task.unblocked`、`task.requeued*`、换手、试单结束、终态 → 关闭该任务未关闭的条目（换手连提问一起关）；
  * - `task.requeued(manual)` → 独立重试通知（记录发起者与上一派工事实）；
  * - `policy.decided` 的 auto-report → Digest 条目（不随任务状态关闭，由每日摘要 3.3 处理）。
  *
- * **幂等**：条目 id 由源事件确定（`blk.<seq>`、`pol.<seq>`、`retry.<seq>`），账本拒绝重复创建（`duplicate_item`）
+ * **幂等**：条目 id 由源事件确定（`blk.<seq>`、`exp.<seq>`、`pol.<seq>`、`retry.<seq>`），账本拒绝重复创建（`duplicate_item`）
  * 与重复关闭（`item_closed`）。关闭只作用于"源事件 seq 小于关闭事件 seq"的条目，所以重放旧事件
  * 不会关掉之后新开的条目。开条目前还要求该事件仍是任务最近一次卡住且任务仍处于 blocked：
  * 卡住后立刻恢复（同一批写入）不会打扰用户，首次在旧账本上运行也不会为历史卡住补开条目。
@@ -40,6 +48,8 @@ import { blockedText } from './blocked.ts'
  *
  * **续跑**：启动时从 `max(游标文件, ledger.inboxCursor())` 之后补处理，然后核对一次：任务已不再
  * 因该事件卡住的条目按当前状态关闭；仍卡住却没有对应条目的补开。写入失败后的 drain 也会核对。
+ * "卡住的事件"取任务最近一次 `task.blocked` 或 `task.claim_expired`：到期之后，之前已回答或已关闭的
+ * 提问条目不会被当成当前卡住补开。
  * 游标文件只是加速，丢失时退回账本推导。
  *
  * **异步**：订阅回调只入队，处理放到微任务中：在账本通知订阅者的循环里同步追加事件，
@@ -55,6 +65,8 @@ export interface InboxReactorOptions {
   cursorPath?: string
   /** 写入收件箱事件的操作者，默认 `hub`。 */
   actor?: string
+  /** 数据目录：到期条目从 `config/principals/<标识>.yaml` 读角色名；缺省或读不到时写角色标识。 */
+  home?: string
 }
 
 export interface InboxReactor {
@@ -107,6 +119,8 @@ const STATUS_CLOSE: Readonly<Record<TaskStatus, InboxCloseReason>> = {
 }
 
 export const blockedItemId = (seq: number) => `blk.${seq}`
+/** 领取到期条目：`exp.<task.claim_expired 的 seq>`，同一次到期只有一条。 */
+export const expiredItemId = (seq: number) => `exp.${seq}`
 export const policyItemId = (seq: number) => `pol.${seq}`
 export const outOfBandItemId = (seq: number) => `oob.${seq}`
 export const retryItemId = (seq: number) => `retry.${seq}`
@@ -130,6 +144,71 @@ function blockedBody(message: string, tail: readonly string[] | undefined): stri
     budget -= line.length + 1
   }
   return kept.length === 0 ? head : `${head}\n\n${kept.join('\n')}`
+}
+
+/** 任务卡住类条目（提问等卡住、领取到期）的源事件 seq；其他条目返回 NaN。 */
+function holdSourceSeq(itemId: string): number {
+  if (itemId.startsWith('blk.') || itemId.startsWith('exp.')) return Number(itemId.slice(4))
+  return Number.NaN
+}
+
+/** 让任务停下来等人的事件：卡住或领取到期。 */
+type HoldEvent = EventOf<'task.blocked'> | EventOf<'task.claim_expired'>
+const holdItemId = (e: HoldEvent) =>
+  e.type === 'task.blocked' ? blockedItemId(e.seq) : expiredItemId(e.seq)
+
+const isTrialTask = (task: TaskView) =>
+  task.contract.kind === 'delivery' && task.contract.trial !== undefined
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+/** 中枢所在时区的"年-月-日 时:分"，给人看的时间。 */
+export function localMinute(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+}
+
+/**
+ * 角色的显示名：同步读 `config/principals/<标识>.yaml` 的 `name`（只为显示；读法与角色文件相同：
+ * 不跟随链接、限大小、禁用别名）。角色已删除、文件不合法或读不出时返回 null，由调用方写标识。
+ */
+export function principalDisplayName(home: string | undefined, id: string): string | null {
+  if (home === undefined || !principalId.safeParse(id).success) return null
+  try {
+    const dir = inspectPrincipalsDir(home)
+    if (dir.state !== 'ok') return null
+    const file = readRegularFile(join(dir.path, `${id}.yaml`), PRINCIPAL_FILE_MAX_BYTES)
+    if (file.kind !== 'text') return null
+    const yaml = parseYaml(file.text, '角色文件')
+    if (!yaml.ok) return null
+    const parsed = principalFile.safeParse(yaml.value)
+    return parsed.success ? parsed.data.name : null
+  } catch {
+    return null
+  }
+}
+
+/** 领取到期条目的正文：谁领的、何时领、何时到期，以及使用者可以怎么处理（D10）。 */
+export function expiredBody(p: {
+  claimant: string
+  name: string | null
+  claimed_at: string | null
+  due_at: string
+}): string {
+  const roleId = parseRoleActor(p.claimant)
+  const who =
+    roleId === null ? p.claimant : p.name === null ? `角色 ${roleId} ` : `角色「${p.name}」`
+  return clipText(
+    [
+      '来源：领取到期',
+      `${who}领了这个任务，到截止时间还没交结果。任务已经停下来等你安排，不会自动交给别人。`,
+      ...(p.claimed_at === null ? [] : [`领取时间：${localMinute(p.claimed_at)}`]),
+      `截止时间：${localMinute(p.due_at)}`,
+      '你可以自己接管接着做，转给别的角色，或者放回待领让能领的角色重新领；不需要了也可以取消任务。',
+      '处理之后这条提醒会自动关闭。',
+    ].join('\n'),
+    INBOX_BODY_MAX,
+  )
 }
 
 export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
@@ -165,7 +244,15 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     }
     return null
   }
-  const latestBlockedSeq = (taskId: string): number | null => latestBlocked(taskId)?.seq ?? null
+  /** 任务最近一次让它停下来等人的事件（卡住或领取到期）。 */
+  const latestHold = (taskId: string): HoldEvent | null => {
+    const events = ledger.taskEvents(taskId)
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i]
+      if (e?.type === 'task.blocked' || e?.type === 'task.claim_expired') return e
+    }
+    return null
+  }
 
   /** 任务卡住开出的未关闭条目（策略记录等同一任务上的其他来源不随任务状态关闭）。 */
   const openTaskItems = (taskId: string) =>
@@ -179,7 +266,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
   ): EventInput[] {
     const out: EventInput[] = []
     for (const item of openTaskItems(task.id)) {
-      const sourceSeq = Number(item.id.startsWith('blk.') ? item.id.slice(4) : Number.NaN)
+      const sourceSeq = holdSourceSeq(item.id)
       if (cause.seq !== undefined && Number.isFinite(sourceSeq) && sourceSeq >= cause.seq) continue
       out.push({
         type: 'inbox.item_closed',
@@ -210,8 +297,59 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
 
   function onBlocked(e: EventOf<'task.blocked'>) {
     const task = ledger.getTask(e.task_id ?? '')
-    if (task?.status !== 'blocked' || latestBlockedSeq(task.id) !== e.seq) return
+    if (task?.status !== 'blocked' || latestHold(task.id)?.seq !== e.seq) return
     openBlocked(task, e)
+  }
+
+  /**
+   * 领取到期（add-role-claims D10）：开一条"领取到期"条目，没有回复动作。只为任务最近一次、仍在生效的
+   * 到期开；条目已存在（包括已被忽略而关闭的）不再开。试单没有截止时间（账本拒绝它的到期），不会走到这里。
+   */
+  function onClaimExpired(e: EventOf<'task.claim_expired'>) {
+    const task = ledger.getTask(e.task_id ?? '')
+    if (task?.status !== 'blocked' || task.blocked?.reason !== 'claim_expired') return
+    if (latestHold(task.id)?.seq !== e.seq) return
+    if (ledger.getInboxItem(expiredItemId(e.seq))) return
+    const closes = closeTaskDrafts(task, 'superseded', { seq: e.seq, actor: e.actor })
+    write(...closes, expiredDraft(task, e))
+  }
+
+  function expiredDraft(task: TaskView, e: EventOf<'task.claim_expired'>): EventInput {
+    const claim = ledger.taskClaims(task.id).find((c) => c.claim_id === e.payload.claim_id)
+    const claimant = claim?.claimant ?? ''
+    const roleId = parseRoleActor(claimant)
+    return {
+      type: 'inbox.item_created',
+      task_id: task.id,
+      workspace: task.workspace,
+      payload: {
+        item_id: expiredItemId(e.seq),
+        level: resolveInboxLevel(config(), {
+          source: 'task',
+          workspace: task.workspace,
+          reason: 'claim_expired',
+        }),
+        source: 'task',
+        source_ref: task.id,
+        reason: 'claim_expired',
+        title: blockedTitle(task, 'claim_expired'),
+        body: expiredBody({
+          claimant,
+          name: roleId === null ? null : principalDisplayName(o.home, roleId),
+          claimed_at: claim?.claimed_at ?? null,
+          due_at: e.payload.due_at,
+        }),
+        // 到期卡住不接受回答（账本拒绝），只能换手或取消：条目上没有回复动作。
+        actions: [],
+        source_seq: e.seq,
+      },
+    }
+  }
+
+  /** 卡住或到期：开对应的条目。 */
+  function openHold(task: TaskView, e: HoldEvent) {
+    if (e.type === 'task.blocked') openBlocked(task, e)
+    else onClaimExpired(e)
   }
 
   /** 条目标题：委托给 supervisor 期间加上"supervisor 处理中"（D15）。 */
@@ -646,10 +784,52 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     })
   }
 
+  /**
+   * 换手（add-role-claims D11）：关闭这张任务此前的卡住、提问与到期条目。丢弃待送达的回复不等于关条目，
+   * 所以按换手事件关。接管与转给之后任务在进行中，放回待领之后任务在待领。
+   */
+  function onHandedOff(e: EventOf<'task.handed_off'>) {
+    const task = ledger.getTask(e.task_id ?? '')
+    if (!task) return
+    write(
+      ...closeTaskDrafts(task, e.payload.mode === 'release' ? 'task_queued' : 'task_running', {
+        seq: e.seq,
+        actor: e.actor,
+        note: '任务已换手，这条提醒自动关闭',
+      }),
+    )
+  }
+
+  /** 试单结束（含重跑、删除角色时的取代，D13）：关闭试单里的提问条目。 */
+  function onTrialFinished(e: EventOf<'task.trial_finished'>) {
+    const task = ledger.getTask(e.task_id ?? '')
+    if (!task) return
+    const p = e.payload
+    const reason: InboxCloseReason =
+      p.reason === 'superseded'
+        ? 'superseded'
+        : p.part === 'main' && p.passed
+          ? 'task_done'
+          : 'task_cancelled'
+    write(
+      ...closeTaskDrafts(task, reason, {
+        seq: e.seq,
+        actor: e.actor,
+        note:
+          p.reason === 'superseded'
+            ? '试单被重跑或随角色删除而结束，这条提醒自动关闭'
+            : '试单已结束，这条提醒自动关闭',
+      }),
+    )
+  }
+
   function handle(e: LedgerEvent) {
     if (e.seq <= done) return
     try {
       if (e.type === 'task.blocked') onBlocked(e)
+      else if (e.type === 'task.claim_expired') onClaimExpired(e)
+      else if (e.type === 'task.handed_off') onHandedOff(e)
+      else if (e.type === 'task.trial_finished') onTrialFinished(e)
       else if (e.type === 'task.reply_dropped') onReplyDropped(e)
       else if (e.type === 'task.out_of_band') onOutOfBand(e)
       else if (e.type === 'policy.decided') onPolicyDecided(e)
@@ -712,8 +892,8 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
   /**
    * 续跑与写入失败后的兜底核对：
    * - 未关闭的任务条目，若任务已不再因该事件卡住，按任务当前状态关闭；
-   * - 仍处于 blocked、最近一次卡住还没有对应条目的任务，补开条目。条目已存在（包括已被用户
-   *   忽略而关闭的）就不动：同一次卡住只开一次。
+   * - 仍处于 blocked、最近一次卡住（或领取到期）还没有对应条目的任务，补开条目。条目已存在（包括已被
+   *   用户忽略而关闭的）就不动：同一次卡住只开一次；到期之前的提问条目不会因到期而补开或复活。
    * - 带外、拒收与主动重试通知扫描源事件补齐；重试通知在其后的任务终态自动关闭。
    */
   function reconcile() {
@@ -730,19 +910,19 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
       if (event.type === 'task.requeued') onRetry(event)
     }
     for (const task of ledger.listTasks({ status: 'blocked', limit: 100_000 })) {
-      const e = latestBlocked(task.id)
-      if (e === null || ledger.getInboxItem(blockedItemId(e.seq))) continue
-      openBlocked(task, e)
+      const e = latestHold(task.id)
+      if (e === null || ledger.getInboxItem(holdItemId(e))) continue
+      openHold(task, e)
     }
     for (const item of ledger.listInboxItems({ source: 'task', state: 'open', limit: 10_000 })) {
       if (item.task_id === null) continue
       const task = ledger.getTask(item.task_id)
       if (!task) continue
-      const latest = latestBlockedSeq(task.id)
+      const latest = latestHold(task.id)
       if (task.status === 'blocked' && latest !== null) {
-        if (item.id === blockedItemId(latest)) continue
+        if (item.id === holdItemId(latest)) continue
         // 最近一次卡住的条目还没开：由上面的补开与关闭一起原子写入，这里不单独关闭。
-        if (!ledger.getInboxItem(blockedItemId(latest))) continue
+        if (!ledger.getInboxItem(holdItemId(latest))) continue
       }
       write({
         type: 'inbox.item_closed',
@@ -876,7 +1056,11 @@ const ESCALATION_LABEL: Record<ReplyEscalationReason, string> = {
   config_unavailable: '回复时无法读取 workspace 配置，supervisor 的判断未送达',
 }
 
+/** 试单里的条目标题前缀（add-role-claims D13）：一眼和正常任务的提醒分开。 */
+export const TRIAL_TITLE_PREFIX = '【试单】'
+
 function blockedTitle(task: TaskView, reason: BlockedReason): string {
   const goal = task.contract.goal.split('\n')[0] ?? ''
-  return clipText(`[${task.workspace}] ${REASON_LABEL[reason]}：${goal}`, INBOX_TITLE_MAX)
+  const mark = isTrialTask(task) ? TRIAL_TITLE_PREFIX : ''
+  return clipText(`${mark}[${task.workspace}] ${REASON_LABEL[reason]}：${goal}`, INBOX_TITLE_MAX)
 }

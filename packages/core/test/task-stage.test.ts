@@ -122,9 +122,11 @@ describe('任务阶段', () => {
     expect(taskStageFilter.parse('unclaimed')).toBe('unclaimed')
     expect(taskStageFilter.parse('waiting-human')).toBe('waiting-human')
     expect(taskStageFilter.safeParse('running').success).toBe(false)
-    // "等你安排"只是输出的阶段，筛选到第 7 节才开放。
-    expect(taskStageFilter.safeParse('waiting-human-reassign').success).toBe(false)
+    // "等你安排"能按阶段筛选，也算在 waiting-human（"等你"一列）里（add-role-claims 7.1、7.2）。
+    expect(taskStageFilter.parse('waiting-human-reassign')).toBe('waiting-human-reassign')
+    expect(taskStageFilter.options).toEqual([...taskStageSchema.options, 'waiting-human'])
     expect(taskStageSchema.options.filter(isWaitingHumanStage)).toEqual([
+      'waiting-human-reassign',
       'waiting-human-approval',
       'waiting-human-answer',
       'waiting-human-review',
@@ -392,6 +394,38 @@ describe('任务阶段', () => {
       })
     const returned = (seq: number, submission_id: string) =>
       event(seq, 'task.returned', { submission_id, reason: '缺一栏' }, 'user')
+    const roleClaimId = 'c-00000000000000aa'
+    const roleClaimed = (seq: number) =>
+      event(
+        seq,
+        'task.claimed',
+        {
+          claim_id: roleClaimId,
+          claimant: 'role:writer',
+          credential: {
+            id: `tok_${'0'.repeat(11)}1`,
+            role_id: 'writer',
+            kind: 'automated',
+            delegate: false,
+          },
+          due_at: '2026-10-24T09:00:00.000Z',
+        },
+        'role:writer',
+      )
+    const question = (seq: number) =>
+      event(seq, 'task.blocked', { reason: 'question', message: '问一句' }, 'role:writer')
+    const expired = (seq: number) =>
+      event(
+        seq,
+        'task.claim_expired',
+        { claim_id: roleClaimId, due_at: '2026-10-24T09:00:00.000Z' },
+        'hub',
+      )
+    const blockedBy = (reason: 'question' | 'claim_expired') =>
+      deliveryTask({
+        status: 'blocked',
+        blocked: { reason, message: '卡住', lease_held: false },
+      })
     const check = (
       t: TaskView,
       events: LedgerEvent[],
@@ -401,6 +435,147 @@ describe('任务阶段', () => {
       expect(taskStage(t, null, { events })).toBe(stage)
       expect(boardColumn(t, stage)).toBe(col)
     }
+
+    /**
+     * 表驱动（add-role-claims 7.1、7.2）：阶段与分列分别断言。"到期"与"到期前有提问"两行：
+     * `blocked(claim_expired)` 是派生规则的第一条，到期前那条提问已回答或没回答都不影响。
+     */
+    const rows: [string, TaskView, LedgerEvent[], TaskStage | null, BoardColumn][] = [
+      ['待领', deliveryTask({ status: 'queued' }), [], 'unclaimed', 'todo'],
+      ['工作中', deliveryTask({ status: 'running' }), [roleClaimed(1)], 'working', 'doing'],
+      [
+        '提问',
+        blockedBy('question'),
+        [roleClaimed(1), question(2)],
+        'waiting-human-answer',
+        'waiting_you',
+      ],
+      [
+        '到期',
+        blockedBy('claim_expired'),
+        [roleClaimed(1), expired(2)],
+        'waiting-human-reassign',
+        'waiting_you',
+      ],
+      [
+        '到期前有提问',
+        blockedBy('claim_expired'),
+        [roleClaimed(1), question(2), reply(3), event(4, 'task.unblocked', {}), expired(5)],
+        'waiting-human-reassign',
+        'waiting_you',
+      ],
+      [
+        '到期前有没回答的提问（投影只认到期）',
+        blockedBy('claim_expired'),
+        [roleClaimed(1), question(2), expired(3)],
+        'waiting-human-reassign',
+        'waiting_you',
+      ],
+      ['终态', deliveryTask({ status: 'cancelled' }), [roleClaimed(1)], null, 'done'],
+    ]
+    test.each(rows)('%s：阶段与分列', (_name, t, events, stage, col) => {
+      expect(taskStage(t, null, { events })).toBe(stage)
+      expect(boardColumn(t, stage)).toBe(col)
+    })
+
+    test('等你安排：显示"等你安排"；分列只看阶段，转给角色后进行中、放回后待领', () => {
+      const t = blockedBy('claim_expired')
+      const events = [roleClaimed(1), expired(2)]
+      const stage = taskStage(t, null, { events })
+      expect(stage === null ? null : TASK_STAGE_LABELS[stage]).toBe('等你安排')
+      // 即使传入委托也不是等 supervisor；也不是等人回答。
+      expect(taskStage(t, delegation, { events })).toBe('waiting-human-reassign')
+      expect(isWaitingHumanStage('waiting-human-reassign')).toBe(true)
+      expect(boardColumn(t, 'waiting-human-reassign')).toBe('waiting_you')
+      const reassigned = [
+        ...events,
+        event(
+          3,
+          'task.handed_off',
+          {
+            mode: 'reassign',
+            from_claim_id: null,
+            previous_claim_id: roleClaimId,
+            previous_claimant: 'role:writer',
+            stop_confirmed_claim_id: null,
+            to_claim: {
+              claim_id: 'c-00000000000000bb',
+              claimant: 'role:reader',
+              due_at: '2026-10-24T11:00:00.000Z',
+            },
+          },
+          'user',
+        ),
+      ]
+      const running = deliveryTask({ status: 'running' })
+      expect(taskStage(running, null, { events: reassigned })).toBe('working')
+      expect(boardColumn(running, 'working')).toBe('doing')
+      const released = [
+        ...events,
+        event(
+          3,
+          'task.handed_off',
+          {
+            mode: 'release',
+            from_claim_id: null,
+            previous_claim_id: roleClaimId,
+            previous_claimant: 'role:writer',
+            stop_confirmed_claim_id: null,
+            to_claim: null,
+          },
+          'user',
+        ),
+      ]
+      const queued = deliveryTask({ status: 'queued' })
+      expect(taskStage(queued, null, { events: released })).toBe('unclaimed')
+      expect(boardColumn(queued, 'unclaimed')).toBe('todo')
+    })
+
+    test('作废的结果单不算最新一份：换手作废后，看的是之后没作废的那份', () => {
+      const voidedBy = (seq: number, sub: string) =>
+        event(
+          seq,
+          'task.handed_off',
+          {
+            mode: 'takeover',
+            from_claim_id: claimId,
+            previous_claim_id: claimId,
+            previous_claimant: 'user',
+            stop_confirmed_claim_id: null,
+            voided_submission_id: sub,
+            to_claim: { claim_id: 'c-00000000000000cc', claimant: 'user', due_at: null },
+          },
+          'user',
+        )
+      // 第二份作废、第一份需要人看但从没被决定：最新一份没作废的是第一份 → 等人审阅。
+      // （"最新"如果把作废的算进来，就会落到第二份、判成工作中。）
+      const events = [
+        claimed(1),
+        submitted(2, sub1),
+        checked(3, sub1, true),
+        submitted(4, sub2),
+        checked(5, sub2, false),
+        voidedBy(6, sub2),
+      ]
+      check(deliveryTask({ status: 'verifying' }), events, 'waiting-human-review', 'waiting_you')
+      // 反过来：作废的那份需要人看、留下的不需要 → 工作中。
+      const flipped = [
+        claimed(1),
+        submitted(2, sub1),
+        checked(3, sub1, false),
+        submitted(4, sub2),
+        checked(5, sub2, true),
+        voidedBy(6, sub2),
+      ]
+      check(deliveryTask({ status: 'verifying' }), flipped, 'working', 'doing')
+      // 没有作废时最新一份就是第二份。
+      check(
+        deliveryTask({ status: 'verifying' }),
+        flipped.slice(0, 5),
+        'waiting-human-review',
+        'waiting_you',
+      )
+    })
 
     test('没人领的交付任务是待领而不是排队', () => {
       check(deliveryTask({ status: 'queued' }), [], 'unclaimed', 'todo')

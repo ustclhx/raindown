@@ -464,7 +464,7 @@ describe('task_propose 与收件箱接受 / 驳回（4.5、4.6）', () => {
       actions: ['accept', 'reject'],
     })
     for (const s of [
-      '角色：dev',
+      '执行配置：dev',
       '执行器：codex-orca',
       `cwd：${repo}`,
       'pnpm test',

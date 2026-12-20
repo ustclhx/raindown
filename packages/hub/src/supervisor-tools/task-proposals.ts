@@ -121,7 +121,7 @@ async function checkVerify(
   )
 }
 
-/** 条目正文：角色、执行器、仓库与 cwd、验收命令、目标全文、理由、决策字段（Web 链接由渠道渲染时生成）。 */
+/** 条目正文：执行配置、执行器、仓库与 cwd、验收命令、目标全文、理由、决策字段（Web 链接由渠道渲染时生成）。 */
 function proposalBody(
   draft: TaskProposalDraft,
   input: Pick<TaskProposeRequest, 'reason' | 'decision'>,
@@ -129,7 +129,7 @@ function proposalBody(
   const verify = draft.verify ?? []
   const repo = typeof draft.inputs?.repo === 'string' ? draft.inputs.repo : null
   const lines = [
-    `角色：${draft.role}`,
+    `执行配置：${draft.role}`,
     `执行器：${draft.executor}`,
     `仓库：${repo ?? '（未指定，使用 cwd）'}`,
     `cwd：${draft.cwd ?? '（未指定）'}`,
