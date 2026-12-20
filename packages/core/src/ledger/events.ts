@@ -1274,8 +1274,11 @@ export function checkTaskEvent(
     if (part === 'decoy' && current !== 'queued') return reject('诱饵只能在待领时结束')
   }
   if (event.type === 'task.blocked') {
-    const reason = (event.payload as EventPayload<'task.blocked'>).reason
-    if (reason === 'claim_expired') return reject('卡住原因 claim_expired 只能由领取到期产生')
+    // 当前原因和掉线前的原因都不能是领取到期（只由 task.claim_expired 产生）。
+    const p = event.payload as EventPayload<'task.blocked'>
+    if (p.reason === 'claim_expired' || p.prior_reason === 'claim_expired') {
+      return reject('卡住原因 claim_expired 只能由领取到期产生')
+    }
   }
   // 验收中回到运行只有两种原因：负责人退回了结果单，或使用者换手（D9；add-role-claims D17）。
   if (

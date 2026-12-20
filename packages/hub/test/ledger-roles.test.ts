@@ -1045,6 +1045,22 @@ describe('持有规则在应用之后核对（D17）', () => {
 })
 
 describe('托管合同不带 assignee 与 trial（D9、D13）', () => {
+  test('托管任务掉线前的卡住原因不能是领取到期', async () => {
+    const d = drafts('t_m')
+    const prepare = (s: LedgerStore) => {
+      writes(s, [d['task.created']], ['user'])
+      writes(s, [d['task.started'], d['lease.granted']], ['hub', 'hub'])
+    }
+    const { store } = await ledger()
+    prepare(store)
+    const payload = { reason: 'node_lost', prior_reason: 'claim_expired', message: '节点掉线' }
+    const bad = ev('t_m', 'task.blocked', payload)
+    rejects(store, [bad], ['hub'], 'invalid_transition')
+    await injectRejected(prepare, { type: bad.type, task_id: 't_m', actor: 'hub', payload })
+    writes(store, [ev('t_m', 'task.blocked', { ...payload, prior_reason: 'question' })], ['hub'])
+    expectReplayEqual(store)
+  })
+
   const managedCreated = (extra: Record<string, unknown>) => {
     const d = drafts('t_m')['task.created']
     return {
