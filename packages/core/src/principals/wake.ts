@@ -355,7 +355,7 @@ const replyPayload = z.object({ reply_id: z.string() })
  * | 事件 | 叫醒谁 |
  * |---|---|
  * | 带 `wake_plan` 的入队事件 | `wake_plan.role` |
- * | `task.handed_off` 的 `reassign` | 新领取的角色，若它此刻登记了 `wake` |
+ * | `task.handed_off` 的 `reassign` | 新领取的角色，若它此刻登记了 `wake` 且看得见任务 |
  * | `task.unblocked`，回答来自本人 | 有效领取的持有角色，若它此刻登记了 `wake` 且看得见任务 |
  * | `task.returned`（本人退回） | 同上 |
  * | 其他 | 无 |
@@ -397,7 +397,7 @@ export function wakeTargets(
     const moved = reassignPayload.safeParse(event.payload)
     if (!moved.success) return []
     const role = registered(moved.data.to_claim.claimant)
-    if (!role) return []
+    if (!role || !canSeeTask(role, task.task)) return []
     const claim_id = moved.data.to_claim.claim_id
     return [{ role: role.id, trigger: { kind: 'held', event: event.type, seq, task_id, claim_id } }]
   }

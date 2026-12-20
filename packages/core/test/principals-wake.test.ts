@@ -107,7 +107,7 @@ describe('角色文件里的叫醒方式（D7）', () => {
     for (const url of rejected) {
       const problems = problemsOf({ url, authorization: auth })
       expect(problems.map((p) => p.path)).toEqual(['authorization'])
-      expect(problems[0]?.message).toContain('数字回环')
+      expect(problems[0]?.message?.includes('数字回环')).toBe(true)
     }
     for (const url of [
       'http://127.0.0.2:8787/hook',
@@ -131,7 +131,7 @@ describe('角色文件里的叫醒方式（D7）', () => {
     expect(problems.map((p) => p.path)).toEqual(['authorization'])
     const echoed = problems.some((p) => p.message.includes(plain))
     expect(echoed).toBe(false)
-    expect(problems[0]?.message).toContain('secret://')
+    expect(problems[0]?.message?.includes('secret://')).toBe(true)
   })
 
   test('地址的其他限制：协议、长度、用户名密码、片段', () => {
@@ -147,6 +147,13 @@ describe('角色文件里的叫醒方式（D7）', () => {
       expect(problems.map((p) => p.path)).toEqual(['url'])
       expect(problems[0]?.message).toContain(hint)
     }
+    // 长度按字符（码点）算：四字节字符各算一个，恰好 2048 个可以，多一个不行。
+    const base = 'https://bot.example/'
+    const at = (n: number) => `${base}${'😀'.repeat(n - [...base].length)}`
+    expect([...at(2048)].length).toBe(2048)
+    expect(at(2048).length).toBeGreaterThan(2048)
+    expect(problemsOf({ url: at(2048) })).toEqual([])
+    expect(problemsOf({ url: at(2049) }).map((p) => p.path)).toEqual(['url'])
   })
 
   test('url 与 command 恰好一个；authorization 不能单独跟 command', () => {
@@ -370,8 +377,8 @@ describe('写入与读回（D7、role-identity）', () => {
       const message = r.ok ? '' : `${r.error.message}${JSON.stringify(r.error.details ?? {})}`
       const echoed = message.includes(secret)
       expect(echoed).toBe(false)
-      expect(message).toContain('authorization 引用')
-      expect(message).toContain('github-token')
+      expect(message.includes('authorization 引用')).toBe(true)
+      expect(message.includes('github-token')).toBe(true)
       expect(await commits()).toBe(before)
       expect(readFileSync(file('aa'), 'utf8')).toBe(text)
     }
@@ -384,15 +391,30 @@ describe('写入与读回（D7、role-identity）', () => {
     expect(fine.ok).toBe(true)
   })
 
-  test('doctor 用同一套规则查手改的文件，说明不回显命中的值', async () => {
-    const secret = ghToken()
-    writeFileSync(file('aa'), stringify({ ...BASE, wake: { command: ['/bin/poke', secret] } }))
+  test('doctor 用同一套规则查手改的文件：名字、地址、程序、参数各放一次测试串，命中项都在，整份报告不含它', async () => {
+    // 能过显示名长度限制（≤ 40 字）的高置信样例，运行时拼出。
+    const secret = `gh${'p'}_${'A1b2C3'.repeat(5)}`
+    expect(secret.length <= 40).toBe(true)
+    const files: [string, Record<string, unknown>, string][] = [
+      ['n1', { ...BASE, name: secret, wake: { command: ['/bin/poke'] } }, 'principal.n1'],
+      [
+        'u1',
+        { ...BASE, wake: { url: `https://bot.example/hook?k=${secret}` } },
+        'principal.u1.wake_secret',
+      ],
+      ['p1', { ...BASE, wake: { command: [`/opt/${secret}`] } }, 'principal.p1.wake_secret'],
+      ['a1', { ...BASE, wake: { command: ['/bin/poke', secret] } }, 'principal.a1.wake_secret'],
+    ]
+    for (const [id, content] of files) writeFileSync(file(id), stringify(content))
     writeFileSync(file('bb'), stringify({ ...BASE, wake: { command: ['/bin/poke', 'plain'] } }))
     const report = await runDoctor(home, 'RAINDOWN_HOME', doctorOptions(home))
     const checks = checksOf(report)
-    const hit = checks.find((c) => c.id === 'principal.aa.wake_secret')
-    expect(hit?.ok).toBe(false)
-    expect(hit?.severity).toBe('error')
+    for (const [id, , check] of files) {
+      const found = checks.find((c) => c.id === check)
+      expect(found !== undefined).toBe(true)
+      // 地址、程序、参数命中的是叫醒方式的密钥检查（error）；名字所在的那一行是角色合法。
+      if (id !== 'n1') expect(found?.ok === false && found.severity === 'error').toBe(true)
+    }
     const echoed = JSON.stringify(report).includes(secret)
     expect(echoed).toBe(false)
     expect(checks.some((c) => c.id === 'principal.bb.wake_secret')).toBe(false)
@@ -438,17 +460,42 @@ describe('叫醒引用的密钥：doctor 区分四种情况（D17）', () => {
     withRef()
     const missing = [{ role: 'aa', path: 'bots/only-aa' }]
     const a = await run(status({ library: 'not_initialized', last_load: 'never', missing }))
-    expect(a?.message).toContain('密钥库未初始化')
+    expect(a?.message?.includes('密钥库未初始化') ?? false).toBe(true)
     expect(a?.severity).toBe('warning')
     const b = await run(status({ library: 'initialized', last_load: 'ok', missing }))
-    expect(b?.message).toContain('缺少 secret://bots/only-aa（角色 aa）')
+    expect(b?.message?.includes('缺少 secret://bots/only-aa（角色 aa）') ?? false).toBe(true)
     const c = await run(status({ library: 'initialized', last_load: 'failed', missing: [] }))
-    expect(c?.message).toContain('解密失败')
-    expect(c?.message).toContain('沿用上次成功的值')
+    expect(c?.message?.includes('解密失败') ?? false).toBe(true)
     const d = await run(status({ library: 'initialized', last_load: 'ok', missing: [] }))
     expect(d?.ok).toBe(true)
     const e = await run(status(undefined))
-    expect(e?.message).toContain('未知')
+    expect(e?.message?.includes('未知') ?? false).toBe(true)
+  })
+
+  test('文字与真实状态对上：首次解密失败、成功后失败、成功后库文件被移走且没有缺失', async () => {
+    withRef()
+    const missing = [{ role: 'aa', path: 'bots/only-aa' }]
+    // 首次就失败：不说"沿用上次成功的值"，列出取不到的路径。
+    const first = await run(status({ library: 'initialized', last_load: 'failed', missing }))
+    expect(first?.message.includes('沿用上次成功的值')).toBe(false)
+    expect(first?.message.includes('上次解密失败。之前成功加载过的值仍可用')).toBe(true)
+    expect(first?.message.includes('secret://bots/only-aa（角色 aa）')).toBe(true)
+    // 成功后失败：没有缺失。
+    const later = await run(status({ library: 'initialized', last_load: 'failed', missing: [] }))
+    expect(later?.ok).toBe(false)
+    expect(later?.message.includes('沿用上次成功的值')).toBe(false)
+    expect(later?.message.includes('取不到')).toBe(false)
+    // 成功加载后库文件被移走：内存值还在，不能说都已就绪。
+    const gone = await run(status({ library: 'not_initialized', last_load: 'ok', missing: [] }))
+    expect(gone?.ok).toBe(false)
+    expect(gone?.severity).toBe('warning')
+    expect(gone?.message.includes('都已就绪')).toBe(false)
+    expect(gone?.message.includes('找不到密钥库文件，当前使用内存中的值，重启后将取不到')).toBe(
+      true,
+    )
+    // 从没加载过、库不在：仍是"未初始化"。
+    const never = await run(status({ library: 'not_initialized', last_load: 'never', missing }))
+    expect(never?.message.includes('密钥库未初始化')).toBe(true)
   })
 
   test('没有角色登记鉴权引用时不查中枢，也没有这一项；命令参数里像引用的文字不算', async () => {
@@ -669,6 +716,32 @@ describe('wakeTargets：D8 的表逐行', () => {
       wakeTargets(ev('task.created', {}, 'role:bb'), { task: vt(), claim: null }, lookup),
     ).toEqual([])
   })
+
+  /**
+   * 持有类的每一种目标（转交、回答、退回）都要看此刻能否看见任务：同一组用例逐个跑，
+   * 以后加第四种目标漏查范围就会失败。当前领取人也设成那个角色，排除"领取人不符"误过。
+   */
+  const holderTargets: [string, (to: string) => WakeEvent][] = [
+    [
+      '转交',
+      (to) =>
+        ev('task.handed_off', {
+          mode: 'reassign',
+          to_claim: { claim_id: 'c-9', claimant: `role:${to}`, due_at: null },
+        }),
+    ],
+    ['回答', () => ev('task.unblocked', { reply_id: 'r-1' })],
+    ['退回', () => ev('task.returned', { submission_id: 's-1', reason: '再改' })],
+  ]
+  for (const [name, event] of holderTargets) {
+    test(`${name}：持有角色此刻看不到这张任务就不叫；正向对照看得到的角色叫一次`, () => {
+      // far 只能进 ws/demo-other，任务在 ws/demo。
+      const unseen = { task: vt({ status: 'running' }), claim: held('role:far') }
+      expect(wakeTargets(event('far'), unseen, lookup).length).toBe(0)
+      const seen = { task: vt({ status: 'running' }), claim: held('role:bb') }
+      expect(wakeTargets(event('bb'), seen, lookup).map((t) => t.role)).toEqual(['bb'])
+    })
+  }
 
   test('转给角色：叫醒新领取的角色（按领取编号），自己来的角色不叫', () => {
     const reassign = (to: string) => ({

@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import {
   listPrincipals,
   loadPrincipal,
@@ -10,6 +11,7 @@ import {
 } from '@raindown/core'
 import { hubTokensPath, type RunningHub, runHub } from '../src/index.ts'
 import { cleanRoots, commitPrincipals, roleHome } from './roles-fixtures.ts'
+import { FakeClock } from './server-fixtures.ts'
 
 /**
  * `wake` 不是保留名（add-bot-access 1B.4，D7；role-identity "已有叫 wake 的角色"中与命令无关的部分）。
@@ -57,6 +59,8 @@ test('升级前已有角色 wake：启动成功，角色、登记表和任务照
   const started = await runHub({
     home,
     port: 0,
+    // 固定在夹具生成之后不久：已领那张的领取期限还没到，旧领取者仍是 role:wake。
+    clock: new FakeClock(Date.parse('2026-12-20T21:46:00Z')),
     logger: { info() {}, warn() {} },
     secrets: { watch: false },
     inbox: { watch: false },
@@ -111,9 +115,11 @@ test('升级前已有角色 wake：启动成功，角色、登记表和任务照
     list: (await call('/v1/tasks', userToken)).body.data,
   })
   const before = await snapshot()
+  expect(before.a.task.claim?.claimant).toBe('role:wake')
   expect(before.b.task.claim.claimant).toBe('role:wake')
   const rebuilt = await call('/v1/hub/rebuild', userToken, {})
   expect(rebuilt.status).toBe(200)
   expect(rebuilt.body.data.events_replayed).toBeGreaterThan(0)
-  expect(await snapshot()).toEqual(before)
+  // 响应里含角色凭据相关的记录，只断言布尔值，失败时不打印内容。
+  expect(isDeepStrictEqual(await snapshot(), before)).toBe(true)
 })

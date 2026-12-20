@@ -80,7 +80,7 @@ export function isNumericLoopbackHost(url: URL): boolean {
   const host = url.hostname
   if (host === '[::1]') return true
   const m = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
-  return m !== null && m.slice(1).every((part) => Number(part) <= 255)
+  return m?.slice(1).every((part) => Number(part) <= 255) ?? false
 }
 
 /**
@@ -89,7 +89,7 @@ export function isNumericLoopbackHost(url: URL): boolean {
  */
 export function parseWakeUrl(raw: string): { ok: true; url: URL } | { ok: false; message: string } {
   if (raw.length === 0) return { ok: false, message: '地址不能为空' }
-  if (raw.length > WAKE_URL_MAX)
+  if (codePoints(raw) > WAKE_URL_MAX)
     return { ok: false, message: `地址不能超过 ${WAKE_URL_MAX} 个字符` }
   if (!URL.canParse(raw)) return { ok: false, message: '地址写法不对' }
   const url = new URL(raw)
@@ -203,7 +203,8 @@ export const principalWake = z
     }
   })
   .meta({
-    description: '叫醒方式：不写表示自己来；写了就在有活时调用地址或执行命令，并在没人来领时转给你',
+    description:
+      '叫醒方式：不写表示自己来；写了就登记要调用的地址或要执行的命令，以及通知后等多久没人来领就转给你',
   })
 
 /** 合法的叫醒方式：调用地址（可带鉴权引用）或执行命令，加上等待时长。 */

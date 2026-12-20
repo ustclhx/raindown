@@ -84,9 +84,18 @@ function channelSummary(channels: NonNullable<HubStatus['channels']>): string {
  */
 function wakeSecretsSummary(w: NonNullable<HubStatus['wake_secrets']>): string {
   const missing = w.missing.map((m) => `secret://${m.path}（角色 ${m.role}）`).join('、')
+  // 密钥库文件不在：从没加载过时是"未初始化"；加载过时内存里的值还能用，但重启后就取不到。
+  const library =
+    w.library === 'not_initialized'
+      ? w.last_load === 'never'
+        ? w.missing.length > 0
+          ? ['密钥库未初始化']
+          : []
+        : ['找不到密钥库文件：当前用的是内存里的值，重启后取不到，请恢复密钥库']
+      : []
   const parts = [
-    ...(w.missing.length > 0 && w.library === 'not_initialized' ? ['密钥库未初始化'] : []),
-    ...(w.last_load === 'failed' ? ['上次解密失败，沿用上次成功的值'] : []),
+    ...library,
+    ...(w.last_load === 'failed' ? ['上次解密失败；之前成功加载过的值仍可用'] : []),
     ...(w.missing.length > 0 ? [`缺少 ${missing}`] : []),
   ]
   return parts.join('；') || '（无缺失）'

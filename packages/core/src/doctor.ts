@@ -23,6 +23,7 @@ import {
 } from './isolation/write-allowlist.ts'
 import { findLegacyLedgerFiles, LEDGER_INCOMPATIBLE } from './ledger/compat.ts'
 import type { NodeView, WakeSecretsStatusData } from './ledger/protocol.ts'
+import { redactSecrets } from './ledger/redact.ts'
 import { loadPoliciesConfig } from './policy/config.ts'
 import { policyVersion } from './policy/version.ts'
 import { listPrincipals } from './principals/load.ts'
@@ -443,7 +444,8 @@ async function principalChecks(home: string, opts: DoctorOptions): Promise<Docto
       ? {
           id: `principal.${e.id}`,
           ok: true,
-          message: `角色 ${e.file}：合法（${e.principal.name}）`,
+          // 显示名是手写的自由文本：按脱敏规则遮蔽后再进报告。
+          message: `角色 ${e.file}：合法（${redactSecrets(e.principal.name)}）`,
         }
       : {
           id: `principal.${e.id ?? `file-${i}`}`,
@@ -482,7 +484,7 @@ async function principalChecks(home: string, opts: DoctorOptions): Promise<Docto
 
 /**
  * 叫醒方式引用的密钥（add-bot-access D17）：经中枢状态区分"未知（中枢没有运行）""密钥库未初始化"
- * "缺少路径""解密失败（沿用上次成功的值）"。只报路径，不涉及密钥值。
+ * "找不到密钥库文件（内存里的值重启后取不到）""缺少路径""上次解密失败（之前成功加载过的值仍可用）"。只报路径，不涉及密钥值。
  */
 async function wakeSecretsCheck(
   load: NonNullable<DoctorOptions['hubStatus']>,
@@ -518,21 +520,33 @@ async function wakeSecretsCheck(
   }
   const missing = wake.missing.map((m) => `secret://${m.path}（角色 ${m.role}）`).join('、')
   const reload = '写好之后，中枢成功重新加载密钥就会生效，不用重启'
-  if (wake.missing.length > 0 && wake.library === 'not_initialized') {
+  if (wake.library === 'not_initialized' && wake.last_load === 'never') {
+    if (wake.missing.length > 0) {
+      return {
+        id,
+        ok: false,
+        severity: 'warning',
+        message: `叫醒用的密钥：密钥库未初始化，角色引用的 ${missing} 取不到，这些角色的通知不会发出`,
+        hint: `先运行 raindown secrets init，再用 raindown secrets set <路径> 写入；${reload}`,
+      }
+    }
+  } else if (wake.library === 'not_initialized') {
+    // 加载过、之后密钥库文件被移走：内存里的值还在，重启后就没有了。
     return {
       id,
       ok: false,
       severity: 'warning',
-      message: `叫醒用的密钥：密钥库未初始化，角色引用的 ${missing} 取不到，这些角色的通知不会发出`,
-      hint: `先运行 raindown secrets init，再用 raindown secrets set <路径> 写入；${reload}`,
+      message: `叫醒用的密钥：找不到密钥库文件，当前使用内存中的值，重启后将取不到。请检查并恢复密钥库${missing ? `；当前取不到的有 ${missing}` : ''}`,
+      hint: `把 config/secrets.sops.yaml 恢复回来；${reload}`,
     }
   }
   if (wake.last_load === 'failed') {
+    // 不断言曾经成功过：首次就失败时内存里没有任何值，取不到的都列在后面。
     return {
       id,
       ok: false,
       severity: 'warning',
-      message: `叫醒用的密钥：上次解密失败，正在沿用上次成功的值${missing ? `；其中取不到的有 ${missing}` : ''}`,
+      message: `叫醒用的密钥：上次解密失败。之前成功加载过的值仍可用${missing ? `；当前取不到的有 ${missing}` : ''}`,
       hint: `检查 sops 与 age 私钥是否可用、密钥库文件是否完整；${reload}`,
     }
   }

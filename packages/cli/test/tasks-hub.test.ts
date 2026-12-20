@@ -988,10 +988,31 @@ describe('HubClient 协议边界', () => {
     expect(missing).toContain('叫醒用的密钥')
     expect(missing).toContain('密钥库未初始化')
     expect(missing).toContain('secret://bots/only-aa（角色 aa）')
-    const failed = render({
+    // 首次解密就失败：不说曾经成功，列出取不到的路径。
+    const first = render({
+      wake_secrets: {
+        library: 'initialized',
+        last_load: 'failed',
+        missing: [{ role: 'aa', path: 'bots/only-aa' }],
+      },
+    })
+    expect(first.includes('沿用上次成功的值')).toBe(false)
+    expect(first.includes('上次解密失败；之前成功加载过的值仍可用')).toBe(true)
+    expect(first.includes('secret://bots/only-aa（角色 aa）')).toBe(true)
+    // 成功后失败、没有缺失。
+    const later = render({
       wake_secrets: { library: 'initialized', last_load: 'failed', missing: [] },
     })
-    expect(failed).toContain('上次解密失败，沿用上次成功的值')
+    expect(later.includes('上次解密失败；之前成功加载过的值仍可用')).toBe(true)
+    expect(later.includes('（无缺失）')).toBe(false)
+    // 成功加载后库文件被移走、没有缺失：提示库不可用，不显示"无缺失"。
+    const gone = render({
+      wake_secrets: { library: 'not_initialized', last_load: 'ok', missing: [] },
+    })
+    expect(
+      gone.includes('找不到密钥库文件：当前用的是内存里的值，重启后取不到，请恢复密钥库'),
+    ).toBe(true)
+    expect(gone.includes('（无缺失）')).toBe(false)
     expect(
       render({ wake_secrets: { library: 'initialized', last_load: 'ok', missing: [] } }),
     ).toContain('（无缺失）')
