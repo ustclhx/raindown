@@ -96,6 +96,8 @@ const RESULT_TTL_MS = 30 * 60_000
 const ONCE_MAX = 256
 
 /** 表单项 → 页面上的叫法（问题路径不原样显示英文字段名）。 */
+const KIND_ISSUE_TEXT = '这次没有签发凭据。请先把角色类别恢复为原来的类别。'
+const KIND_CHOICE_HINT = '请在两种类别里选一种。'
 const FIELD_KEYS = ['id', 'name', 'kind', 'workspaces', 'can', 'claim_minutes'] as const
 const ROLE_FORM_FIELDS = new Set<string>(FIELD_KEYS)
 /** 角色表单每个选中的项目单占一项：项目上限再留出标识、名字、类别、能力和领取时长。 */
@@ -242,7 +244,14 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         if (typeof message !== 'string') continue
         const head = typeof path === 'string' ? (path.split(/[.[]/)[0] ?? '') : ''
         const key = (FIELD_KEYS as readonly string[]).includes(head) ? head : ''
-        add(key, key === 'claim_minutes' ? CLAIM_MINUTES_HINT : message)
+        add(
+          key,
+          key === 'claim_minutes'
+            ? CLAIM_MINUTES_HINT
+            : key === 'kind'
+              ? KIND_CHOICE_HINT
+              : message,
+        )
       }
     }
     return map
@@ -530,14 +539,20 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     roleId: string,
     trial: ShowRoleTrialData,
     place: 'role' | 'trial',
-  ): Promise<{ prompt: string | null; stopped: string | null }> => {
+  ): Promise<{ prompt: string | null; stopped: string | null; mustRerun: boolean }> => {
+    const none = { prompt: null, stopped: null, mustRerun: false }
     const cont = await deps.trials.continuation(roleId, trial.run_id)
-    if (!cont.ok) return { prompt: null, stopped: null }
+    if (!cont.ok) return none
     if (!cont.data.continuable) {
-      return { prompt: null, stopped: stoppedText(cont.data.reason, place) }
+      // 领取用的凭据已撤销：这一轮不可能再接上，只能回角色页重跑。
+      return {
+        prompt: null,
+        stopped: stoppedText(cont.data.reason, place),
+        mustRerun: cont.data.reason === 'credential_revoked',
+      }
     }
-    if (hide(trial.main_task_id) !== trial.main_task_id) return { prompt: null, stopped: null }
-    return { prompt: trialPrompt(trial.main_task_id), stopped: null }
+    if (hide(trial.main_task_id) !== trial.main_task_id) return none
+    return { prompt: trialPrompt(trial.main_task_id), stopped: null, mustRerun: false }
   }
 
   const detail = async (
@@ -565,7 +580,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     const stored = recall(c.req.query('result'), id)
     // 已经签发过凭据或用凭据做过任务：类别不能再改，页面上把类别标成不可改。
     const lockedKind = deps.principals.kindEvidence(id)
-    const values: RoleFormValues = extra.values ?? {
+    const typed: RoleFormValues = extra.values ?? {
       id,
       name: role?.name ?? '',
       kind: role?.kind ?? '',
@@ -573,14 +588,24 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       can: role?.can ?? [],
       claim_minutes: role ? String(role.claim_minutes) : '',
     }
+    // 类别锁定时，表单显示的就是实际会保存的那一个（提交端也按它补）。
+    const values: RoleFormValues = lockedKind === null ? typed : { ...typed, kind: lockedKind }
+    const problems = summary.problems.map((p) => p.message)
+    if (role && lockedKind !== null && role.kind !== lockedKind) {
+      problems.push(
+        '文件里的类别与已锁定的类别不一致，凭据暂时不能用。保存会恢复为下方选中的类别。',
+      )
+    }
     const active = credentials.filter((cr) => cr.revoked_at === null)
-    const guide = trial ? await trialGuide(id, trial, 'role') : { prompt: null, stopped: null }
+    const guide = trial
+      ? await trialGuide(id, trial, 'role')
+      : { prompt: null, stopped: null, mustRerun: false }
     const model: RoleDetailModel = {
       ...hideAll({
         id,
         name: role?.name ?? null,
-        kind: role?.kind ?? null,
-        problems: summary.problems.map((p) => p.message),
+        kind: lockedKind ?? role?.kind ?? null,
+        problems,
         values,
         kindLocked: lockedKind !== null,
         workspaces: await workspaceRefs(),
@@ -628,9 +653,9 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     async (c, form) => {
       const id = c.req.param('id') ?? ''
       const values = { ...formOf(form), id }
-      // 类别已锁定时页面上的单选框是禁用的（禁用的不会随表单提交）：没带就沿用原来的类别。
+      // 类别已锁定时页面上的单选框是禁用的（禁用的不会随表单提交）：整个字段没带才沿用原来的类别。
       const locked = deps.principals.kindEvidence(id)
-      if (locked !== null && values.kind === '') values.kind = locked
+      if (locked !== null && !form.has('kind')) values.kind = locked
       const allowed = new Set([...ROLE_FORM_FIELDS].filter((k) => k !== 'id'))
       if (unknownFields(form, allowed).length > 0) {
         return detail(c, id, 400, { error: badForm(), values })
@@ -741,7 +766,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       return detail(c, id, 409, {
         error: {
           code: 'form_expired',
-          message: '这张签发表单已经过期，没有签发。请在下面重新点"签发一份凭据"。',
+          message: '这张签发表单已经过期，没有签发。请刷新角色页，再重新点“签发一份凭据”。',
           problems: [],
         },
       })
@@ -772,7 +797,11 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         (r.error.details as { files_not_removed?: unknown } | undefined)?.files_not_removed,
       )
       return detail(c, id, statusOf(r.error.code, r.error.kind), {
-        error: { ...pageError(r.error), problems: files.map(hide) },
+        error: {
+          ...pageError(r.error),
+          ...(r.error.code === 'role_kind_immutable' ? { message: hide(KIND_ISSUE_TEXT) } : {}),
+          problems: files.map(hide),
+        },
         note,
       })
     }
@@ -884,9 +913,11 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         <TrialPage
           id={hide(id)}
           name={roleName === null ? null : hide(roleName)}
+          roleFound={shownRole.ok}
           trial={hideAll(trial)}
           prompt={guide.prompt}
           stopped={guide.stopped}
+          mustRerun={guide.mustRerun}
           now={deps.now()}
         />,
       ),

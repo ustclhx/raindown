@@ -757,8 +757,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       return renderTask(c, task, 422, {
         error: {
           code: 'invalid_arguments',
-          message:
-            '没有换手：请先在上面选一个角色，再点"转给所选角色"（待领的任务是"指给所选角色"）。',
+          message: '这次没有换手。请在下方选择要接手的角色，再提交。',
           problems: [],
         },
         handoff: { note, to },

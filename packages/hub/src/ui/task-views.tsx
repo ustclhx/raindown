@@ -885,13 +885,14 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
         <>
           <p class="stop-hint">
             <strong>换手不会自动停掉正在运行的工具。</strong>
-            请先关掉它的会话；不确定它停没停，可以先到
+            请先关掉它的会话。
             {h.previous?.role_id ? (
-              <a href={`/ui/roles/${encodeURIComponent(h.previous.role_id)}`}>角色页</a>
-            ) : (
-              '角色页'
-            )}
-            撤销它的凭据。
+              <>
+                不确定它停没停，可以先到
+                <a href={`/ui/roles/${encodeURIComponent(h.previous.role_id)}`}>角色页</a>
+                撤销它的凭据。
+              </>
+            ) : null}
           </p>
           <HandoffPromise />
         </>
@@ -932,7 +933,8 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
                 </option>
                 {h.roles.map((r) => (
                   <option value={r.id} selected={r.id === h.to}>
-                    {r.name}（{r.id}）{r.id === h.previous?.role_id ? '（上一位）' : ''}
+                    {r.name && r.name !== r.id ? `${r.name}（${r.id}）` : r.id}
+                    {r.id === h.previous?.role_id ? '（上一位）' : ''}
                   </option>
                 ))}
               </select>
@@ -1070,7 +1072,8 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
         <p>取消后任务就结束了，不能恢复。</p>
         <p class="cancel-scope" data-cancel-scope>
           取消后这张任务不能再被更新，但 Raindown
-          不会停掉正在运行的工具。之后如果另建任务去改同一份内容，Raindown 不会拦着两边同时改。
+          不会停掉正在运行的工具。停手确认只管这一张任务。之后如果另建任务去改同一份内容，Raindown
+          不会拦着两边同时改。
         </p>
         <ActionButton task={task} action="cancel" label="确认取消" tone="danger" />
       </details>

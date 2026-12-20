@@ -161,8 +161,8 @@ const RoleFields: FC<{
       <div class="form-field" data-field="claim_minutes">
         <label for="r-minutes">领取时长（分钟）</label>
         <p class="help">
-          领取后要在这个时间内交结果，等你回答的时间不算；超时会停下来等你安排。可填 5 分钟到 7
-          天（10080 分钟）。
+          领取后要在这个时间内交结果，等你回答的时间不算；到期后这张任务会等你安排，工具不会自动停止。可填
+          5 分钟到 7 天（10080 分钟）。
         </p>
         <input
           id="r-minutes"
@@ -193,12 +193,15 @@ const GROUP_TEXT: Record<AffectedGroup, string> = {
 export const AffectedGroups: FC<{ affected: AffectedTasksView }> = ({ affected }) =>
   affected.length === 0 ? (
     <p class="empty-note" data-affected="none">
-      这次操作没有需要另行安排的任务。
+      这次操作完成时，没有需要另行安排的任务。
     </p>
   ) : (
     <section class="affected" data-section="affected">
-      <h2>它手里的任务，请你安排</h2>
-      <p>Raindown 不会自动放回或改派这些任务，它们留在原来的位置，请你逐张去任务页安排。</p>
+      <h2>操作当时需要安排的任务</h2>
+      <p>
+        Raindown
+        不会自动放回或改派这些任务。这份清单不会随刷新更新。请到任务页查看当前状态，再决定是否换手。
+      </p>
       {affected.map((g) => (
         <div class="affected-group" data-group={g.group}>
           <h3>
@@ -240,7 +243,7 @@ export const AffectedGroups: FC<{ affected: AffectedTasksView }> = ({ affected }
 const LeftFiles: FC<{ files: string[] }> = ({ files }) =>
   files.length === 0 ? null : (
     <div class="page-error" role="alert" data-files-not-removed>
-      <p>凭据已经全部失效，但下面这些凭据文件没能删掉，请手动删除它们：</p>
+      <p>凭据已经全部失效。操作时，下面这些凭据文件没能删掉，请确认它们还在的话手动删除：</p>
       <ul>
         {files.map((f) => (
           <li>
@@ -684,7 +687,11 @@ const ConfigSection: FC<{ model: RoleDetailModel }> = ({ model }) => {
   )
 }
 
-/** 向导高亮的一步：试单结束→5；刚签发完回来看配置→3；有有效凭据→4；还没有凭据→3。 */
+/**
+ * 向导高亮的一步，按这个顺序取第一个成立的：
+ * 已有结束的试单结果→5（即使地址里指定了配置，也以它为准）；地址里带了凭据参数、即指定了要看哪份配置→3
+ * （手选旧编号、无效编号、空串都算，不表示刚签发过）；至少有一份未撤销的凭据→4；否则→3。
+ */
 const currentStep = (model: RoleDetailModel): number => {
   const latest = model.trial.latest
   if (latest && trialEnded(latest)) return 5
@@ -738,7 +745,7 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
               <div class="page-error" role="alert" data-revoked={model.result.credential}>
                 <p>
                   凭据 {model.result.credential}{' '}
-                  已失效，用它的工具下一次调用就会被拒绝；但凭据文件没能删掉，请手动删除：
+                  已失效，用它的工具下一次调用就会被拒绝；撤销时凭据文件没能删掉，请确认它还在的话手动删除：
                   <code>{model.result.file.path}</code>
                 </p>
               </div>
@@ -993,14 +1000,16 @@ export const IssuedPage: FC<{
             </details>
           </>
         ) : (
-          <p>刷新或重新提交不会再签发一份。凭据已经存在上面的文件里，直接点下面复制配置就行。</p>
+          <p>
+            刷新或重新提交不会再签发一份。签发时已把凭据存成文件。请先回角色页确认这份凭据仍然有效、文件还在，再复制配置。
+          </p>
         )}
         <p>
           <a
             class="btn primary"
             href={`${roleHref(id)}?credential=${encodeURIComponent(credential)}#config`}
           >
-            下一步：复制工具的配置
+            {secret ? '下一步：复制工具的配置' : '回角色页查看凭据和配置'}
           </a>
         </p>
       </main>
@@ -1031,12 +1040,18 @@ export const TrialPage: FC<{
   id: string
   /** 角色的显示名；读不到时只写标识。 */
   name: string | null
+  /** 角色详情页还在吗；删除之后旧试单页仍能看，但"回去"要指向角色列表。 */
+  roleFound: boolean
   trial: ShowRoleTrialData
   prompt: string | null
   stopped: string | null
+  /** 这一轮已经不可能接上（领取用的凭据撤销了）：主操作是回角色页重跑。 */
+  mustRerun: boolean
   now: number
-}> = ({ id, name, trial, prompt, stopped, now }) => {
+}> = ({ id, name, roleFound, trial, prompt, stopped, mustRerun, now }) => {
   const ended = trialEnded(trial)
+  const home = roleFound ? roleHref(id) : '/ui/roles'
+  const homeText = roleFound ? '回到角色页' : '回到角色列表'
   const refresh = `${roleHref(id)}/trials/${encodeURIComponent(trial.run_id)}`
   return (
     <Shell title="试单 · Raindown">
@@ -1059,16 +1074,24 @@ export const TrialPage: FC<{
           ) : null}
           <TrialResult trial={trial} now={now} />
           <p>
-            {ended ? (
-              <a class="btn primary" href={roleHref(id)}>
-                回到角色页
-              </a>
+            {ended || mustRerun ? (
+              <>
+                <a class="btn primary" href={home}>
+                  {homeText}
+                </a>
+                {mustRerun && !ended ? (
+                  <>
+                    {' '}
+                    <a href={refresh}>刷新查看进度</a>
+                  </>
+                ) : null}
+              </>
             ) : (
               <>
                 <a class="btn primary" href={refresh}>
                   刷新查看进度
                 </a>{' '}
-                <a href={roleHref(id)}>回到角色页</a>
+                <a href={home}>{homeText}</a>
               </>
             )}
           </p>

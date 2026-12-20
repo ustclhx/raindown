@@ -75,6 +75,12 @@ async function submitHandoff(
     ...(fields.note ? { note: fields.note } : {}),
   })
 }
+/** 从某个标记起到结束标记为止的一段 HTML。 */
+const block = (html: string, start: string, end: string) => {
+  const from = html.indexOf(start)
+  if (from < 0) throw new Error(`页面上没有 ${start}`)
+  return html.slice(from, html.indexOf(end, from))
+}
 const page = async (e: UiEnv, id: string) => {
   const p = await e.get(`/ui/tasks/${id}`)
   expect(p.status).toBe(200)
@@ -318,6 +324,10 @@ describe('三行记录与每份结果单各写谁交的', () => {
     const running = await page(e, task.id)
     expect(hasStopBox(running)).toBe(true)
     expect(running).toContain('Raindown 不会停掉正在运行的工具')
+    const scope = block(running, 'data-cancel-scope', '</p>')
+    expect(scope).toContain('停手确认只管这一张任务。')
+    expect(scope).toContain('另建任务去改同一份内容，Raindown')
+    expect(scope).toContain('不会拦着两边同时改')
     expect(
       (await submitHandoff(e, task.id, running, { mode: 'takeover', stop: true })).status,
     ).toBe(303)
@@ -366,6 +376,7 @@ describe('三行记录与每份结果单各写谁交的', () => {
     expect(before).toContain('data-previous-call')
     expect(before).toContain('它最近一次联系 Raindown：')
     expect(before).toContain('换手不会自动停掉正在运行的工具')
+    expect(block(before, 'class="stop-hint"', '</p>')).toContain('请先关掉它的会话。')
     expect(before).toContain('换手能保证的：')
     expect(before).toContain('换手不能保证的：')
     expect((await submitHandoff(e, task.id, before, { mode: 'takeover', stop: true })).status).toBe(
@@ -594,18 +605,79 @@ describe('换手区的选择与说明', () => {
     expect(html).not.toContain('换人')
   })
 
-  test('不选角色就点"转给所选角色"：不换手、写明请先选角色；接管不受下拉框影响', async () => {
+  test('不选角色就提交：不换手，错误在页首、提示指向下方的下拉框；接管不受下拉框影响', async () => {
     const { e, task } = await expiredTask()
     const html = await page(e, task.id)
     const seq = e.store.seq()
-    const none = await submitHandoff(e, task.id, html, { mode: 'reassign', stop: true })
+    // 浏览器实际会发的：空的下拉框、留言、已勾选的确认。
+    const none = await submitHandoff(e, task.id, html, {
+      mode: 'reassign',
+      to: '',
+      stop: true,
+      note: '请你接手',
+    })
     expect(none.status).toBe(422)
-    expect(none.html).toContain('请先在上面选一个角色')
+    expect(none.html).toContain('这次没有换手。请在下方选择要接手的角色，再提交。')
+    expect(none.html).not.toContain('在上面')
+    const form = handoffForm(none.html) ?? ''
+    expect(form).toContain('请你接手')
+    expect(form).not.toContain('checked')
+    expect(none.html.indexOf('这次没有换手。请在下方')).toBeLessThan(
+      none.html.indexOf('data-form="handoff"'),
+    )
     expect(e.store.seq()).toBe(seq)
     expect(e.store.getTask(task.id)?.status).toBe('blocked')
     const took = await submitHandoff(e, task.id, html, { mode: 'takeover', stop: true })
     expect(took.status).toBe(303)
     expect(e.store.activeClaim(task.id)?.claimant).toBe('user')
+  })
+
+  test('已指给角色、还没人领的任务：不选角色就提交，提示指向下方的"改派给所选角色"，账本不动', async () => {
+    const e = await setup()
+    const task = await e.create({ assignee: 'bot2' })
+    const html = await page(e, task.id)
+    expect(html).toContain('改派给所选角色')
+    const seq = e.store.seq()
+    const none = await submitHandoff(e, task.id, html, { mode: 'reassign', to: '', note: '换人' })
+    expect(none.status).toBe(422)
+    expect(none.html).toContain('这次没有换手。请在下方选择要接手的角色，再提交。')
+    expect(none.html).toContain('改派给所选角色')
+    expect(none.html).not.toContain('指给所选角色')
+    expect(handoffForm(none.html)).toContain('换人')
+    expect(e.store.seq()).toBe(seq)
+  })
+
+  test('换手下拉框里的角色名与任务页别处同一种写法：名字与标识相同时只写标识', async () => {
+    const e = await setup()
+    const made = await e.post('/ui/roles', {
+      id: 'same',
+      name: 'same',
+      kind: 'automated',
+      workspaces: [WS],
+      claim_minutes: '60',
+    })
+    expect(made.status).toBe(303)
+    const task = await e.create()
+    const select = block(await page(e, task.id), 'id="f-handoff-to"', '</select>')
+    expect(select).toContain('<option value="same">same</option>')
+    expect(select).not.toContain('same（same）')
+    expect(select).toContain('写作助手（helper）')
+  })
+
+  test('上一位角色已删除：只写"请先关掉它的会话"，不再指向已不存在的角色页', async () => {
+    const e = await setup()
+    const task = await e.create()
+    await roleClaim(e, 3, task.id)
+    const before = block(await page(e, task.id), 'class="stop-hint"', '</p>')
+    expect(before).toContain('请先关掉它的会话。')
+    expect(before).toContain('href="/ui/roles/bot2"')
+    expect(before).toContain('撤销它的凭据')
+    expect((await e.post('/ui/roles/bot2/remove')).status).toBe(303)
+    const after = block(await page(e, task.id), 'class="stop-hint"', '</p>')
+    expect(after).toContain('请先关掉它的会话。')
+    expect(after).not.toContain('/ui/roles/bot2')
+    expect(after).not.toContain('撤销它的凭据')
+    expect(after).not.toContain('已被删除')
   })
 
   test('待领任务：从没指派过的写"指给"，指派过的写"改派"', async () => {

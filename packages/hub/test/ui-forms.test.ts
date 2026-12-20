@@ -333,8 +333,11 @@ test('显示给人看的文字：本人、证据种类用中文，错误码只�
   const page = await e.get(`/ui/tasks/${task.id}`)
   expect(page.html).toContain('<dd>你本人</dd>')
   expect(page.html).toContain('领取人 <span class="who">你本人</span>')
-  expect(page.html).toContain('data-submitted-by=')
-  expect(page.html).toContain('谁交的：你本人')
+  // 谁交的收在同一个元素里：交付人与时间都在这一个段落内。
+  const by =
+    /<p class="submitted-by" data-submitted-by="[^"]+">[\s\S]*?<\/p>/.exec(page.html)?.[0] ?? ''
+  expect(by).toContain('谁交的：你本人')
+  expect(by).toContain('<time')
   expect(page.html).toContain('网页地址：https://example.test/a')
   expect(page.html).toContain('提交记录：abc1234')
   expect(page.html).toContain('文件路径：docs/a.md')
