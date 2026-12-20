@@ -10,6 +10,7 @@ import {
   type AskUserRequest,
   type BriefUpdateRequest,
   type CancelTaskRequest,
+  type CreateDeliveryTaskRequest,
   type CreateTaskRequest,
   compatibleTaskShowResponse,
   type DecisionReviewRequest,
@@ -28,6 +29,10 @@ import {
   type PolicyCheckRequest,
   type ReplyTaskRequest,
   type RetryTaskRequest,
+  type RoleClaimTaskData,
+  type RoleCreateTaskData,
+  roleClaimTaskData,
+  roleCreateTaskData,
   type roleListTasksQuery,
   type ShowTaskData,
   type ShowTaskQuery,
@@ -265,6 +270,17 @@ export class HubClient {
           ? roleTaskContract
           : taskBriefSchema
     return this.send('tasks-show', query, id, schema as z.ZodType<RoleTaskShowData>)
+  }
+  /**
+   * 角色建交付任务（add-role-claims D6、D9）：返回不含授权依据、幂等键是原键的任务。
+   * 本人与其他身份用 `request('delivery-tasks-create', …)`，返回完整任务。
+   */
+  createRoleDeliveryTask(input: CreateDeliveryTaskRequest): Promise<Result<RoleCreateTaskData>> {
+    return this.send('delivery-tasks-create', input, undefined, roleCreateTaskData)
+  }
+  /** 角色领取（D16）：领取、是否新领取与任务说明。本人用 `request('tasks-claim', …)`。 */
+  claimRoleTask(id: string): Promise<Result<RoleClaimTaskData>> {
+    return this.send('tasks-claim', {}, id, roleClaimTaskData)
   }
   getEvent(seq: number) {
     return this.request('events-get', undefined, String(seq))

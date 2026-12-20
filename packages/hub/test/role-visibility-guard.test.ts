@@ -35,8 +35,8 @@ import {
  *
  * 在真实中枢（`runHub`）上，九种调用方各拿真实凭据，逐个请求每个接口，断言状态码与错误码。
  * 表里标"基准"的格（tasks.md 第 4 节）在本节改行为之前先对原代码实跑，按实际结果写进来；之后任何改动都要改表。
- * 本节只验读取、默认拒绝和"看不到 = 不存在"：领取、上报、建任务对角色仍是 403（写成功在第 5 节补，试单在第 6 节补，
- * 第 9B 节跑最终全表）。
+ * 第 4 节验读取、默认拒绝和"看不到 = 不存在"；第 5 节放行角色的领取、上报、建任务（写成功与隐藏对照见
+ * `delivery-role-claim.test.ts`），试单在第 6 节补，第 9B 节跑最终全表。
  *
  * 每格的请求见 `guard-cells.ts`：会改动状态的接口每格各建一张新任务，本人那格按正常流程准备好。
  */
@@ -67,8 +67,8 @@ const BAD = '400 invalid_arguments'
  */
 const GUARD_TABLE: Readonly<Record<EndpointName, Row>> = {
   'session-binding': row('200', '200', '200', SD, RN, '200', '200', '200', U),
-  // 角色：看得到的交付任务，仍只给本人上报（第 5 节接上）；看不到的见下面的成对对照。
-  'tasks-report': row('200', UO, UO, SD, RN, UO, F, UO, U),
+  // 角色：看得到的交付任务用自己的领取上报成功（第 5 节）；看不到的见下面的成对对照。
+  'tasks-report': row('200', UO, UO, SD, RN, UO, F, '200', U),
   'inbox-list': row('200', '200', '200', SD, RN, '200', F, F, U),
   'inbox-act': row(BAD, BAD, BAD, SD, RN, BAD, F, F, U),
   'policy-check': row(BAD, SD, SD, BAD, RN, SD, F, F, U),
@@ -91,8 +91,8 @@ const GUARD_TABLE: Readonly<Record<EndpointName, Row>> = {
   'supervisor-status': row('200', UO, UO, SD, RN, UO, F, F, U),
   'supervisor-report': row('200', UO, UO, SD, RN, UO, F, F, U),
   'tasks-create': row(BAD, BAD, BAD, SD, RN, BAD, F, F, U),
-  // 角色 bot 没开建任务的能力。
-  'delivery-tasks-create': row('201', UO, UO, SD, RN, UO, F, F, U),
+  // 角色 bot 开了建任务的能力（第 5 节）；没开能力时 403 forbidden 见 delivery-role-claim.test.ts。
+  'delivery-tasks-create': row('201', UO, UO, SD, RN, UO, F, '201', U),
   'tasks-list': row('200', '200', '200', SD, RN, '200', F, '200', U),
   'tasks-show': row('200', '200', '200', SD, RN, '200', F, '200', U),
   'events-get': row('200', F, F, SD, RN, '200', '404 not_found', F, U),
@@ -103,8 +103,10 @@ const GUARD_TABLE: Readonly<Record<EndpointName, Row>> = {
   'tasks-unsubscribe': row(BAD, UO, UO, SD, RN, UO, F, F, U),
   'tasks-retry': row('200', UO, UO, SD, RN, UO, F, F, U),
   'tasks-reply': row('200', UO, UO, SD, RN, UO, F, F, U),
-  // 角色：看得到的交付任务，仍只给本人领取（第 5 节接上）。
-  'tasks-claim': row('200', UO, UO, SD, RN, UO, F, UO, U),
+  // 角色：看得到的交付任务能领（第 5 节）。
+  'tasks-claim': row('200', UO, UO, SD, RN, UO, F, '200', U),
+  // 换手只给本人（第 5 节）：角色凭据默认拒绝。
+  'tasks-handoff': row('200', UO, UO, SD, RN, UO, F, F, U),
   'tasks-accept': row('200', UO, UO, SD, RN, UO, F, F, U),
   'tasks-return': row('200', UO, UO, SD, RN, UO, F, F, U),
   events: row('200', '200', '200', SD, RN, '200', F, F, U),
@@ -135,11 +137,11 @@ const SCOPED_CASES: Readonly<Record<string, string>> = {
     '只列看得到的交付任务（精简项）；筛选在排序、计数、截页之前；托管、试单诱饵、别的项目都不出现',
   'tasks-show': '看得到：任务说明 / 历史 / 合同；看不到与不存在逐字节相同、查询次数相同',
   'tasks-claim':
-    '看不到与不存在逐字节相同（先判可见再读请求体）；看得到的本节仍 user_only，第 5 节接上',
+    '看得到的领取成功、返回任务说明；看不到与不存在逐字节相同、账本序号不变（delivery-role-claim.test.ts 隐藏对照）',
   'tasks-report':
-    '看不到、托管与不存在逐字节相同（含格式错误的请求体）；看得到的本节仍 user_only，第 5 节接上',
+    '看得到的用自己的领取上报成功；看不到、托管与不存在逐字节相同（含格式错误的请求体）、账本序号不变',
   'delivery-tasks-create':
-    '没开能力 403 forbidden；父任务看不到与不存在相同（共用判定；写成功与 parent_not_found 在第 5 节）',
+    '开了能力的建任务成功、不含授权依据；没开能力 403 forbidden；父任务看不到与不存在都是 parent_not_found、查询次数相同、不写入',
   'kb-search': '只命中角色项目里的条目，不命中日志；看不到的条目不出现',
   'kb-get': '别的项目的条目、日志与不存在的条目逐字节相同',
 }

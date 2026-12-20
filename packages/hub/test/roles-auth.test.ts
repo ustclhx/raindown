@@ -247,7 +247,7 @@ describe('角色凭据默认拒绝（D4）', () => {
     expect(page.text).not.toContain('整理周报')
   })
 
-  test('七个按范围放行的接口：角色只读到可见范围；看不到的编号与不存在的编号响应相同；写接口仍不放行', async () => {
+  test('七个按范围放行的接口：角色只读到可见范围；看不到的编号与不存在的编号响应相同；看得到的能领取', async () => {
     // 第 2 节这里断言"可见范围接通之前一律 403"；第 4 节接上真实过滤后改为断言过滤后的结果（add-role-claims 4.1）。
     const { call, seq, newTask } = await start()
     const mine = await newTask()
@@ -280,14 +280,12 @@ describe('角色凭据默认拒绝（D4）', () => {
       same(seen, hidden, missing, ghost)
       expect(seen.text).not.toContain('整理周报')
     }
-    // 领取与上报：看得到的任务也仍只给本人（写成功在第 5 节接上）。
-    expect(code(await call(`/v1/tasks/${mine}/claim`, { token: bot, body: {} }))).toEqual([
-      403,
-      'user_only',
-    ])
+    // 领取与上报：第 5 节放行看得到的任务——领取成功（账本加一条领取）；上报缺领取编号是用法错误，不写入。
+    const claimed = await call(`/v1/tasks/${mine}/claim`, { token: bot, body: {} })
+    expect([claimed.status, claimed.body.data?.claimed]).toEqual([200, true])
     expect(
       code(await call(`/v1/tasks/${mine}/report`, { token: bot, body: { status: 'ready' } })),
-    ).toEqual([403, 'user_only'])
+    ).toEqual([400, 'invalid_arguments'])
     // 建任务：没有建任务能力的角色 403。
     expect(
       code(
@@ -303,7 +301,8 @@ describe('角色凭据默认拒绝（D4）', () => {
     for (const def of [ENDPOINTS['tasks-list'], ENDPOINTS['tasks-show']]) {
       expect(def.role).toBe('scoped')
     }
-    expect(await seq()).toBe(before)
+    // 只有看得到的那次领取写了账本；看不到、不存在的请求和其余写都没有。
+    expect(await seq()).toBe(before + 1)
     // 本人照常。
     expect((await call(`/v1/tasks/${hidden}`)).status).toBe(200)
   })

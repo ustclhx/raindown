@@ -20,6 +20,8 @@ export const COMMAND_ACTION_MAPPINGS: readonly CommandActionMapping[] = [
   { prefix: ['raindown', 'task', 'claim'], action: 'delivery.claim' },
   { prefix: ['raindown', 'task', 'accept'], action: 'delivery.decide' },
   { prefix: ['raindown', 'task', 'return'], action: 'delivery.decide' },
+  // 换手（add-role-claims D11、D18）：接管、转给角色、放回待领。
+  { prefix: ['raindown', 'task', 'handoff'], action: 'delivery.handoff' },
   { prefix: ['raindown', 'task', 'cancel'], action: 'task.cancel' },
   { prefix: ['raindown', 'task', 'retry'], action: 'task.retry' },
   { prefix: ['raindown', 'task', 'reply'], action: 'task.reply' },
@@ -79,6 +81,8 @@ export const RAINDOWN_TOOL_ACTIONS: Readonly<Record<string, string>> = {
   task_claim: 'delivery.claim',
   task_accept: 'delivery.decide',
   task_return: 'delivery.decide',
+  // 换手（add-role-claims D18）：本人专用、不生成工具，识别给托管执行器的预检用。
+  task_handoff: 'delivery.handoff',
   task_create_managed: 'task.create',
   task_cancel: 'task.cancel',
   task_retry: 'task.retry',

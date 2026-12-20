@@ -8,7 +8,12 @@ import {
   sheetBytes,
   taskReportData,
 } from '@raindown/core'
-import { claimPolicy, createDeliveryService, type DeliveryLedger } from '../src/delivery/service.ts'
+import {
+  actorPolicy,
+  claimPolicy,
+  createDeliveryService,
+  type DeliveryLedger,
+} from '../src/delivery/service.ts'
 import { deliveryEnv, type Env, REGISTERED, WS } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 
@@ -108,7 +113,9 @@ describe('领取', () => {
   test('不能领取的状态：done 的任务 not_claimable，仍为 done', async () => {
     const e = await setup()
     const { task, submissionId } = await e.verifying()
-    must(e.delivery.acceptTask(task.id, { submission_id: submissionId }, { actor: 'user' }))
+    must(
+      e.delivery.acceptTask(task.id, { submission_id: submissionId }, { caller: { kind: 'user' } }),
+    )
     const r = await unchanged(e, task.id, () => e.post(`/v1/tasks/${task.id}/claim`))
     expect(r.status).toBe(409)
     expect(r.body.error.code).toBe('not_claimable')
@@ -152,9 +159,10 @@ describe('领取', () => {
       ended_at: null,
       end_reason: null,
     }
-    const r = claimPolicy(task, 'user', other)
+    const r = claimPolicy(task, other)
     expect(r.ok ? 'ok' : r.error.code).toBe('already_claimed')
-    const agent = claimPolicy(task, 'claude', null)
+    // 身份判定在 actorPolicy（add-role-claims D5）：降级身份领取仍是 user_only。
+    const agent = actorPolicy({ kind: 'other', actor: 'claude' }, '领取交付任务', { role: 'any' })
     expect(agent.ok ? 'ok' : agent.error.code).toBe('user_only')
   })
 })
@@ -173,7 +181,7 @@ describe('上报必须指明领取', () => {
           submission_id: e.store.taskSubmissions(task.id)[0]?.submission_id,
           reason: '再看看',
         },
-        { actor: 'user' },
+        { caller: { kind: 'user' } },
       ),
     )
     const requests = [
@@ -208,7 +216,7 @@ describe('上报必须指明领取', () => {
         task.id,
         { submission_id: sub?.submission_id, reason: '再看看' },
         {
-          actor: 'user',
+          caller: { kind: 'user' },
         },
       ),
     )
@@ -244,7 +252,7 @@ describe('上报必须指明领取', () => {
     expect(missing.body.error.code).toBe('not_found')
 
     // 受控的读取夹具：本人可见的请求，账本里的历史领取属于别人（本期账本不会写出这种领取）。
-    const foreign = { ...must(e.delivery.claimTask(a.id, {}, { actor: 'user' })).claim }
+    const foreign = { ...must(e.delivery.claimTask(a.id, {}, { caller: { kind: 'user' } })).claim }
     const ledger: DeliveryLedger = {
       ...e.store,
       taskClaims: (id: string) =>
@@ -257,7 +265,7 @@ describe('上报必须指明领取', () => {
       registeredSecrets: e.registeredSecrets,
     })
     const seq = e.store.seq()
-    const r = service.report(a.id, body(foreign.claim_id), { actor: 'user' })
+    const r = service.report(a.id, body(foreign.claim_id), { caller: { kind: 'user' } })
     expect(r.ok ? 'ok' : r.error.code).toBe('not_claimant')
     expect(e.store.seq()).toBe(seq)
   })
@@ -272,7 +280,7 @@ describe('上报必须指明领取', () => {
       e.delivery.returnTask(
         task.id,
         { submission_id: firstSub, reason: '不对' },
-        { actor: 'user' },
+        { caller: { kind: 'user' } },
       ),
     )
     expect(
@@ -285,7 +293,7 @@ describe('上报必须指明领取', () => {
         })
       ).body.ok,
     ).toBe(true)
-    must(await e.tasks.retryTask(task.id, { actor: 'user' }))
+    must(await e.tasks.retryTask(task.id, { actor: 'user', caller: { kind: 'user' } }))
     const fresh = await e.claim(task.id)
     expect(fresh).not.toBe(old)
     const late = [
@@ -464,7 +472,11 @@ describe('交结果单', () => {
     const claimId = await e.claim(task.id)
     const old = await e.submitted(task.id, claimId, { idempotency_key: 'same' })
     must(
-      e.delivery.returnTask(task.id, { submission_id: old, reason: '缺截图' }, { actor: 'user' }),
+      e.delivery.returnTask(
+        task.id,
+        { submission_id: old, reason: '缺截图' },
+        { caller: { kind: 'user' } },
+      ),
     )
     const r = await unchanged(e, task.id, () =>
       e.submit(task.id, claimId, {
@@ -507,7 +519,7 @@ describe('重复提交与冲突', () => {
       submission: { submission_id: id, duplicate: true, status: 'verifying', state: 'pending' },
     })
     expect(retry.body.data.submission.decision).toBeUndefined()
-    must(e.delivery.acceptTask(task.id, { submission_id: id }, { actor: 'user' }))
+    must(e.delivery.acceptTask(task.id, { submission_id: id }, { caller: { kind: 'user' } }))
     const after = await send()
     expect(after.body.data).toMatchObject({
       seq: null,
@@ -547,7 +559,11 @@ describe('重复提交与冲突', () => {
     const claimId = await e.claim(task.id)
     const id = await e.submitted(task.id, claimId)
     must(
-      e.delivery.returnTask(task.id, { submission_id: id, reason: '缺少截图' }, { actor: 'user' }),
+      e.delivery.returnTask(
+        task.id,
+        { submission_id: id, reason: '缺少截图' },
+        { caller: { kind: 'user' } },
+      ),
     )
     const r = await unchanged(e, task.id, () => e.submit(task.id, claimId))
     expect(r.body.data).toMatchObject({
@@ -567,7 +583,13 @@ describe('重复提交与冲突', () => {
     const task = await e.create()
     const claimId = await e.claim(task.id)
     const id = await e.submitted(task.id, claimId, { idempotency_key: 'a' })
-    must(e.delivery.returnTask(task.id, { submission_id: id, reason: '再看看' }, { actor: 'user' }))
+    must(
+      e.delivery.returnTask(
+        task.id,
+        { submission_id: id, reason: '再看看' },
+        { caller: { kind: 'user' } },
+      ),
+    )
     const r = await e.submit(task.id, claimId, { idempotency_key: 'b' })
     expect(r.body.data.seq).toBeGreaterThan(0)
     expect(r.body.data.submission.submission_id).not.toBe(id)

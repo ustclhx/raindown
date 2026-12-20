@@ -417,6 +417,68 @@ describe('撤销与删除的失败（D3，不加锁不重试）', () => {
   })
 })
 
+describe('删除后同类别重建，新凭据续交原领取（add-role-claims 第 5 节）', () => {
+  for (const [role, kind, oldN] of [
+    ['helper', 'human', 1],
+    ['bot', 'automated', 2],
+  ] as const) {
+    test(`${kind}：建、领、删除角色、原类别重建、重启，新凭据带原领取编号续交成功，旧凭据 401`, async () => {
+      const home = await seeded()
+      let h = await startHub(home)
+      const created = await h.call('/v1/delivery-tasks', {
+        body: { goal: '整理周报', workspace: 'ws/demo' },
+      })
+      const id = (created.body.data as { task: { id: string } }).task.id
+      const claimed = await h.call(`/v1/tasks/${id}/claim`, { token: roleSecret(oldN), body: {} })
+      expect(claimed.status).toBe(200)
+      const claimId = (claimed.body.data as { claim: { claim_id: string } }).claim.claim_id
+      // 经管理接口删除、按原类别重建。
+      expect((await h.call(`/v1/roles/${role}/remove`, { body: {} })).status).toBe(200)
+      const added = await h.call('/v1/roles', {
+        body: { id: role, name: '重建的角色', kind, workspaces: ['ws/demo'] },
+      })
+      expect(added.status).toBe(201)
+      await hub?.stop()
+      hub = undefined
+      // 签发入口在 9B：保留登记表里已撤销的记录，用夹具补一份新凭据，再重启。
+      const file = JSON.parse(readFileSync(hubTokensPath(home), 'utf8')) as {
+        version: number
+        tokens: Record<string, unknown>[]
+      }
+      writeRegistry(home, [...file.tokens, roleRecord(9, role, kind)])
+      h = await startHub(home)
+      const sheet = {
+        claim_id: claimId,
+        status: 'ready',
+        summary: '整理好了',
+        fields: { output: '见共享文档第三节' },
+      }
+      const old = await h.call(`/v1/tasks/${id}/report`, { token: roleSecret(oldN), body: sheet })
+      expect(old.status).toBe(401)
+      const fresh = await h.call(`/v1/tasks/${id}/report`, { token: roleSecret(9), body: sheet })
+      expect(fresh.status).toBe(200)
+      if (kind !== 'automated') return
+      const sub = (fresh.body.data as { submission: { submission_id: string } }).submission
+      expect(
+        (await h.call(`/v1/tasks/${id}/accept`, { body: { submission_id: sub.submission_id } }))
+          .status,
+      ).toBe(200)
+      const shown = (await h.call(`/v1/tasks/${id}`)).body.data as {
+        delivery: {
+          submissions: { credential: { id: string } }[]
+          record: {
+            submitted: { credential: { id: string } }
+            signed: { self_confirmed: boolean }
+          }
+        }
+      }
+      expect(shown.delivery.submissions[0]?.credential.id).toBe(credId(9))
+      expect(shown.delivery.record.submitted.credential.id).toBe(credId(9))
+      expect(shown.delivery.record.signed.self_confirmed).toBe(false)
+    }, 30_000)
+  }
+})
+
 const ROLE_CRED = (n: number, role: string, kind: 'human' | 'automated') => ({
   id: credId(n),
   role_id: role,

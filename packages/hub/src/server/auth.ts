@@ -4,13 +4,16 @@ import {
   ENDPOINTS,
   type EndpointDef,
   type EndpointName,
+  fail,
   HEADERS,
   isHttpDeclarableActor,
   isHubIssuedActor,
   isNodeActor,
   matchPath,
+  ok,
   type PathMatch,
   type Principal,
+  type ProtocolErrorCode,
   type Result,
   type RoleCredential,
   routeKey,
@@ -28,10 +31,13 @@ import type { WakeCaller, WakeTokenAuthority } from './wake-tokens.ts'
  * 请求的认证方式：user token（`state/hub.token`）、绑定 token、唤醒绑定 token（D6）、派工凭证，
  * 以及角色凭据（add-role-claims D4：认出带 `role` 的登记记录后，现读角色文件得到的角色与凭据）。
  */
+/** 角色凭据的认证结果：现读的角色与认证出的凭据。 */
+export type RoleAuth = { kind: 'role'; principal: Principal; credential: RoleCredential }
+
 export type AuthInfo =
   | { kind: 'user' }
   | { kind: 'bound'; token_id: string; remote: boolean }
-  | { kind: 'role'; principal: Principal; credential: RoleCredential }
+  | RoleAuth
   | { kind: 'wake'; wake: WakeCaller }
   | { kind: 'task'; task: TaskCaller }
   | { kind: 'none' }
@@ -41,6 +47,8 @@ declare module 'hono' {
   interface ContextVariableMap {
     actor: string
     auth: AuthInfo
+    /** 角色凭据才有：按认证认定的凭据编号重新读角色文件、查登记表（见下文 `recheck`）。 */
+    roleRecheck: () => Promise<Result<RoleAuth>>
   }
 }
 
@@ -301,13 +309,38 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
           `这份角色凭据的身份是 ${bound.actor}，不能声明为 ${declared}`,
         )
       }
-      const loaded = principals ? await principals(role.id) : null
-      if (!loaded?.ok || loaded.data.kind !== role.kind) {
-        return errorResponse(
-          c,
-          'role_unavailable',
-          '这个角色已被删除或配置有误，请使用者在角色页检查',
-        )
+      /**
+       * 认证里"查登记表 + 读角色文件"这一段：按这份凭据的编号，凭据仍有效、仍属于这个角色，
+       * 角色文件可读且类别没变，才给出当前的角色。请求开始时走一次；角色的写请求读完请求体后再走一次。
+       */
+      const recheck = async (): Promise<Result<RoleAuth>> => {
+        // 先等角色文件读完，再取在册状态：读文件期间撤销了凭据，这里一定看得到（撤销结果列出的
+        // 受影响任务不会漏掉随后才写成的那一张）。拒绝次序不变：先凭据，再角色文件。
+        const loaded = principals ? await principals(role.id) : null
+        const current = tokens?.active(bound.id) ?? null
+        if (!current?.role || current.role.id !== role.id) {
+          return fail('failure', 'unauthorized', '未授权')
+        }
+        if (!loaded?.ok || loaded.data.kind !== current.role.kind) {
+          return fail(
+            'failure',
+            'role_unavailable',
+            '这个角色已被删除或配置有误，请使用者在角色页检查',
+          )
+        }
+        return ok({
+          kind: 'role',
+          principal: loaded.data,
+          credential: {
+            id: current.id,
+            kind: current.role.kind,
+            delegate: current.role.delegate,
+          },
+        })
+      }
+      const first = await recheck()
+      if (!first.ok) {
+        return errorResponse(c, first.error.code as ProtocolErrorCode, first.error.message)
       }
       if (expectRole !== undefined && expectRole !== role.id) {
         return errorResponse(
@@ -320,11 +353,8 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
         return errorResponse(c, 'forbidden', '角色凭据不能调用这个接口')
       }
       c.set('actor', bound.actor)
-      c.set('auth', {
-        kind: 'role',
-        principal: loaded.data,
-        credential: { id: bound.id, kind: role.kind, delegate: role.delegate },
-      })
+      c.set('auth', first.data)
+      c.set('roleRecheck', recheck)
       await next()
       return
     }

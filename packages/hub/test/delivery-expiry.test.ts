@@ -1,0 +1,459 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { raindownPaths } from '@raindown/core'
+import {
+  CLAIM_EXPIRY_SWEEP_MS,
+  startClaimExpiry,
+  sweepExpiredClaims,
+} from '../src/delivery/expiry.ts'
+import { openLedger, runHub, systemClock } from '../src/index.ts'
+import { createEvery } from '../src/scheduling/every.ts'
+import { deliveryEnv, type Env } from './delivery-fixtures.ts'
+import { stepClock } from './ledger-helpers.ts'
+import {
+  cleanRoots,
+  roleHome,
+  roleRecord,
+  roleSecret,
+  writePrincipal,
+  writeRegistry,
+} from './roles-fixtures.ts'
+
+/**
+ * 角色领取的截止时间与到期（add-role-claims 5.2、5.3、5.5、5.7）：task-handoff "角色领取的截止时间"
+ * "到期交还使用者且不自动重派""换手后旧领取的写一律被拒"（到期部分）；hub-daemon "角色相关的定时检查"。
+ * 时钟步长为 0：只有测试推进时间，账本事件时间、交付服务与扫描读到的是同一个时刻。
+ */
+
+const DAY = '2026-12-20'
+const at = (hhmm: string) => Date.parse(`${DAY}T${hhmm}:00.000Z`)
+const iso = (hhmm: string) => new Date(at(hhmm)).toISOString()
+
+const envs: Env[] = []
+afterEach(() => {
+  for (const e of envs.splice(0)) e.cleanup()
+})
+
+async function setup() {
+  const clock = stepClock(at('09:00'), 0)
+  const e = await deliveryEnv({ clock, roles: true })
+  envs.push(e)
+  /** 把时钟拨到当天某个时刻。 */
+  const set = (hhmm: string) => clock.advance(at(hhmm) - clock.peek())
+  const setMs = (ms: number) => clock.advance(ms - clock.peek())
+  const roleClaim = async (n: number, id: string) =>
+    e.roleCall(n, 'POST', `/v1/tasks/${id}/claim`, {})
+  const roleReport = (n: number, id: string, body: Record<string, unknown>) =>
+    e.roleCall(n, 'POST', `/v1/tasks/${id}/report`, body)
+  const sheet = (claimId: string, extra: Record<string, unknown> = {}) => ({
+    claim_id: claimId,
+    status: 'ready',
+    summary: '整理好了',
+    fields: { output: '见共享文档第三节' },
+    ...extra,
+  })
+  const due = (id: string) => e.store.activeClaim(id)?.due_at ?? null
+  const expiries = (id: string) => e.types(id).filter((t) => t === 'task.claim_expired').length
+  /** bot（凭据 2，时长 60 分钟）10:00 领一张新任务。 */
+  async function claimedAt(hhmm = '10:00') {
+    const task = await e.create()
+    set(hhmm)
+    const r = await roleClaim(2, task.id)
+    expect(r.status).toBe(200)
+    return { id: task.id, claimId: r.body.data.claim.claim_id as string }
+  }
+  return { e, clock, set, setMs, roleClaim, roleReport, sheet, due, expiries, claimedAt }
+}
+
+describe('截止时间', () => {
+  test('领取时长 60 分钟的角色 10:00 领取，截止 11:00；本人领取没有截止时间', async () => {
+    const t = await setup()
+    const { id } = await t.claimedAt('10:00')
+    expect(t.due(id)).toBe(iso('11:00'))
+    expect((await t.e.show(id)).task.claim.due_at).toBe(iso('11:00'))
+    const mine = await t.e.create()
+    await t.e.claim(mine.id)
+    expect(t.due(mine.id)).toBeNull()
+  })
+
+  test('等人的时间不算：10:20 提问、13:20 回答后截止 14:00，重建投影后仍是 14:00', async () => {
+    const t = await setup()
+    const { id, claimId } = await t.claimedAt('10:00')
+    t.set('10:20')
+    const asked = await t.roleReport(2, id, {
+      claim_id: claimId,
+      status: 'question',
+      summary: '标题用哪个',
+      question: '标题用哪个？',
+      options: [
+        { label: 'A', description: '短' },
+        { label: 'B', description: '长' },
+      ],
+      recommended: 'A',
+    })
+    expect(asked.status).toBe(200)
+    expect(t.e.store.activeClaim(id)?.paused_at).toBe(iso('10:20'))
+    // 等人期间远超原截止时间，扫描也不写到期。
+    t.set('12:00')
+    expect(sweepExpiredClaims(t.e.store, t.clock)).toBe(0)
+    t.set('13:20')
+    const answered = await t.e.post(`/v1/tasks/${id}/reply`, { kind: 'text', text: 'A' })
+    expect(answered.status).toBe(200)
+    expect(t.due(id)).toBe(iso('14:00'))
+    expect(t.e.store.rebuild().ok).toBe(true)
+    expect(t.due(id)).toBe(iso('14:00'))
+  })
+
+  test('10:30 交结果单、12:00 退回后截止 12:30', async () => {
+    const t = await setup()
+    const { id, claimId } = await t.claimedAt('10:00')
+    t.set('10:30')
+    const sub = await t.roleReport(2, id, t.sheet(claimId))
+    expect(sub.status).toBe(200)
+    t.set('12:00')
+    const back = await t.e.post(`/v1/tasks/${id}/return`, {
+      submission_id: sub.body.data.submission.submission_id,
+      reason: '第三节没写完',
+    })
+    expect(back.status).toBe(200)
+    expect(t.due(id)).toBe(iso('12:30'))
+  })
+
+  test('10:50 提问、15:00 回答后截止 15:10：之前不到期，之后到期一次', async () => {
+    const t = await setup()
+    const { id, claimId } = await t.claimedAt('10:00')
+    t.set('10:50')
+    const asked = await t.roleReport(2, id, {
+      claim_id: claimId,
+      status: 'blocked',
+      summary: '缺资料',
+      missing: '上周的反馈表',
+      tried: '翻了共享盘',
+    })
+    expect(asked.status).toBe(200)
+    t.set('15:00')
+    expect(
+      (await t.e.post(`/v1/tasks/${id}/reply`, { kind: 'text', text: '在共享盘' })).status,
+    ).toBe(200)
+    expect(t.due(id)).toBe(iso('15:10'))
+    t.setMs(at('15:10') - 1)
+    expect(sweepExpiredClaims(t.e.store, t.clock)).toBe(0)
+    t.set('15:10')
+    expect(sweepExpiredClaims(t.e.store, t.clock)).toBe(1)
+    t.set('15:11')
+    expect(sweepExpiredClaims(t.e.store, t.clock)).toBe(0)
+    expect(t.expiries(id)).toBe(1)
+    const task = t.e.store.getTask(id)
+    expect(task?.status).toBe('blocked')
+    expect(task?.blocked?.reason).toBe('claim_expired')
+  })
+})
+
+describe('到期', () => {
+  test('恰好等于截止时间就到期；事件时间就是裁决时刻；只写事件，不碰收件箱', async () => {
+    const t = await setup()
+    const { id, claimId } = await t.claimedAt('10:00')
+    t.setMs(at('11:00') - 1)
+    expect(sweepExpiredClaims(t.e.store, t.clock)).toBe(0)
+    t.set('11:00')
+    const inbox = t.e.store.listInboxItems({}).length
+    expect(sweepExpiredClaims(t.e.store, t.clock)).toBe(1)
+    const ev = t.e.events(id).find((x) => x.type === 'task.claim_expired')
+    expect(ev?.ts).toBe(iso('11:00'))
+    expect(ev?.actor).toBe('hub')
+    expect(ev?.payload).toEqual({ claim_id: claimId, due_at: iso('11:00') })
+    expect(t.e.store.listInboxItems({}).length).toBe(inbox)
+    // 不回到待领，别的角色领不到。
+    const other = await t.roleClaim(3, id)
+    expect([other.status, other.body.error.code]).toEqual([409, 'not_claimable'])
+    expect(t.e.types(id).filter((x) => x === 'task.claimed')).toHaveLength(1)
+  })
+
+  test('重复领取：到期前一秒返回原领取；恰好到期写一条到期并 claim_inactive；扫描写过之后只返回 claim_inactive', async () => {
+    const t = await setup()
+    const { id, claimId } = await t.claimedAt('10:00')
+    t.setMs(at('11:00') - 1000)
+    const before = await t.roleClaim(2, id)
+    expect([before.status, before.body.data.claimed, before.body.data.claim.claim_id]).toEqual([
+      200,
+      false,
+      claimId,
+    ])
+    t.set('11:00')
+    const due = await t.roleClaim(2, id)
+    expect([due.status, due.body.error.code, due.body.error.details.reason]).toEqual([
+      409,
+      'claim_inactive',
+      'expired',
+    ])
+    expect(due.body.error.message).toContain('领取已过截止时间，任务已交还使用者安排。请停手')
+    expect(due.text).not.toContain(`"claim_id":"${claimId}","claimant"`)
+    expect(t.expiries(id)).toBe(1)
+
+    // 第二张：扫描先写了到期，再来领只返回 claim_inactive，不再写事件。
+    const second = await t.claimedAt('12:00')
+    t.set('13:00')
+    expect(sweepExpiredClaims(t.e.store, t.clock)).toBe(1)
+    const seq = t.e.store.seq()
+    const after = await t.roleClaim(2, second.id)
+    expect([after.status, after.body.error.code]).toEqual([409, 'claim_inactive'])
+    expect(t.e.store.seq()).toBe(seq)
+    expect(t.expiries(second.id)).toBe(1)
+  })
+
+  test('到期后才来交：先写到期再返回 claim_inactive，结果单不入账；再交不追加事件', async () => {
+    const t = await setup()
+    const { id, claimId } = await t.claimedAt('10:00')
+    t.set('11:05')
+    const late = await t.roleReport(2, id, t.sheet(claimId))
+    expect([late.status, late.body.error.code, late.body.error.details.reason]).toEqual([
+      409,
+      'claim_inactive',
+      'expired',
+    ])
+    expect(t.e.types(id)).toEqual(['task.created', 'task.claimed', 'task.claim_expired'])
+    expect(t.e.events(id).at(-1)?.ts).toBe(iso('11:05'))
+    expect(t.e.store.taskSubmissions(id)).toEqual([])
+    const seq = t.e.store.seq()
+    expect((await t.roleReport(2, id, t.sheet(claimId))).body.error.code).toBe('claim_inactive')
+    expect(t.e.store.seq()).toBe(seq)
+  })
+
+  for (const order of ['扫描先到', '交单先到'] as const) {
+    test(`扫描和交单在截止时刻同时到（${order}）：只有一条到期事件，结果单不入账，后到的不追加事件`, async () => {
+      const t = await setup()
+      const { id, claimId } = await t.claimedAt('10:00')
+      t.set('11:00')
+      if (order === '扫描先到') {
+        expect(sweepExpiredClaims(t.e.store, t.clock)).toBe(1)
+        const seq = t.e.store.seq()
+        expect((await t.roleReport(2, id, t.sheet(claimId))).body.error.code).toBe('claim_inactive')
+        expect(t.e.store.seq()).toBe(seq)
+      } else {
+        expect((await t.roleReport(2, id, t.sheet(claimId))).body.error.code).toBe('claim_inactive')
+        const seq = t.e.store.seq()
+        expect(sweepExpiredClaims(t.e.store, t.clock)).toBe(0)
+        expect(t.e.store.seq()).toBe(seq)
+      }
+      expect(t.expiries(id)).toBe(1)
+      expect(t.e.store.taskSubmissions(id)).toEqual([])
+    })
+  }
+
+  test('旧领取到期后提问、报卡住、报失败、用旧键重交（命中与没命中）都 claim_inactive，账本不变', async () => {
+    const t = await setup()
+    const { id, claimId } = await t.claimedAt('10:00')
+    t.set('10:10')
+    const first = await t.roleReport(2, id, t.sheet(claimId, { idempotency_key: 'k1' }))
+    expect(first.status).toBe(200)
+    t.set('10:20')
+    const back = await t.e.post(`/v1/tasks/${id}/return`, {
+      submission_id: first.body.data.submission.submission_id,
+      reason: '再改改',
+    })
+    expect(back.status).toBe(200)
+    // 等验收期间暂停了 10 分钟：截止 11:10。
+    expect(t.due(id)).toBe(iso('11:10'))
+    t.set('11:10')
+    expect(sweepExpiredClaims(t.e.store, t.clock)).toBe(1)
+    const seq = t.e.store.seq()
+    const status = t.e.store.getTask(id)?.status
+    const writes = [
+      {
+        claim_id: claimId,
+        status: 'question',
+        summary: '问',
+        question: '用哪个？',
+        options: [
+          { label: 'A', description: '短' },
+          { label: 'B', description: '长' },
+        ],
+        recommended: 'A',
+      },
+      { claim_id: claimId, status: 'blocked', summary: '卡住', missing: '资料', tried: '找过' },
+      { claim_id: claimId, status: 'failed', summary: '做不下去', reason: '缺权限' },
+      t.sheet(claimId, { idempotency_key: 'k1' }),
+      t.sheet(claimId, { idempotency_key: 'k1', summary: '换了内容' }),
+    ]
+    for (const body of writes) {
+      const r = await t.roleReport(2, id, body)
+      expect([r.status, r.body.error.code, r.body.error.details.reason]).toEqual([
+        409,
+        'claim_inactive',
+        'expired',
+      ])
+      expect(r.body.error.message).not.toContain('重新领取')
+    }
+    expect(t.e.store.seq()).toBe(seq)
+    expect(t.e.store.getTask(id)?.status).toBe(status)
+    // 本人详情显示被拒次数与最近时间；角色读不到计数。
+    const shown = await t.e.show(id)
+    expect(shown.delivery.rejected).toEqual([
+      { claim_id: claimId, reason: 'expired', count: 5, last_at: iso('11:10') },
+    ])
+    const asRole = await t.e.roleCall(2, 'GET', `/v1/tasks/${id}`)
+    expect(asRole.status).toBe(200)
+    expect(asRole.text).not.toContain('"rejected"')
+    expect(asRole.text).not.toContain('"count"')
+  })
+
+  test('另一个角色在到期卡住的任务上领取是 not_claimable，没有新的领取事件', async () => {
+    const t = await setup()
+    const { id } = await t.claimedAt('10:00')
+    t.set('11:30')
+    sweepExpiredClaims(t.e.store, t.clock)
+    const seq = t.e.store.seq()
+    const r = await t.roleClaim(3, id)
+    expect(r.body.error.code).toBe('not_claimable')
+    expect(t.e.store.seq()).toBe(seq)
+  })
+})
+
+describe('定时检查', () => {
+  test('启动后立即扫一次，之后每 30 秒一次；停止后不再扫', async () => {
+    const t = await setup()
+    const { id } = await t.claimedAt('10:00')
+    t.set('11:00')
+    const timers: { ms: number; fn: () => void }[] = []
+    const fake = {
+      now: () => t.clock.peek(),
+      setTimeout: (fn: () => void, ms: number) => {
+        timers.push({ fn, ms })
+        return () => {}
+      },
+    }
+    const stop = startClaimExpiry({ ledger: t.e.store, clock: fake })
+    expect(t.expiries(id)).toBe(1)
+    expect(CLAIM_EXPIRY_SWEEP_MS).toBe(30_000)
+    expect(timers.map((x) => x.ms)).toEqual([30_000])
+    // 第二张在下一次扫描时到期。
+    const next = await t.claimedAt('11:00')
+    t.set('12:00')
+    timers.shift()?.fn()
+    expect(t.expiries(next.id)).toBe(1)
+    expect(timers.map((x) => x.ms)).toEqual([30_000])
+    // 停止之后，已排的回调即使被触发也不扫、不再排。
+    const third = await t.claimedAt('12:00')
+    t.set('13:00')
+    stop()
+    const seq = t.e.store.seq()
+    timers.shift()?.fn()
+    expect(t.expiries(third.id)).toBe(0)
+    expect(t.e.store.seq()).toBe(seq)
+    expect(timers).toEqual([])
+  })
+
+  test('清扫时某一张写到期失败：记下任务编号与错误码，继续下一张，下一轮重试', async () => {
+    const t = await setup()
+    // 清扫按建单先后倒序处理：先建 b、后建 a，让 a 先被处理且写失败，才能测出"继续下一张"。
+    const b = await t.claimedAt('10:00')
+    const a = await t.claimedAt('10:00')
+    t.set('11:00')
+    let failOnce = true
+    const ledger = {
+      listTasks: t.e.store.listTasks.bind(t.e.store),
+      append: ((draft, opts) => {
+        if (failOnce && draft.task_id === a.id) {
+          failOnce = false
+          return { ok: false, error: { kind: 'retryable', code: 'ledger_busy', message: '忙' } }
+        }
+        return t.e.store.append(draft, opts)
+      }) as typeof t.e.store.append,
+    }
+    const warned: unknown[] = []
+    const logger = { warn: (m: string, d?: unknown) => warned.push([m, d]) }
+    expect(sweepExpiredClaims(ledger, t.clock, logger)).toBe(1)
+    expect(warned).toEqual([['领取到期写入失败', { task_id: a.id, code: 'ledger_busy' }]])
+    expect([t.expiries(a.id), t.expiries(b.id)]).toEqual([0, 1])
+    expect(sweepExpiredClaims(ledger, t.clock, logger)).toBe(1)
+    expect(t.expiries(a.id)).toBe(1)
+  })
+
+  test('共用定时调度：重复执行、出错只记日志不中断、停止后不再排', () => {
+    const scheduled: { fn: () => void; ms: number; cancelled: boolean }[] = []
+    const clock = {
+      now: () => 0,
+      setTimeout: (fn: () => void, ms: number) => {
+        const h = { fn, ms, cancelled: false }
+        scheduled.push(h)
+        return () => {
+          h.cancelled = true
+        }
+      },
+    }
+    const warned: string[] = []
+    const timers = createEvery(clock, { warn: (m: string) => warned.push(m) })
+    let runs = 0
+    timers.every(1000, '测试任务', () => {
+      runs++
+      if (runs === 2) throw new Error('炸了')
+    })
+    for (let i = 0; i < 3; i++) scheduled.at(-1)?.fn()
+    expect(runs).toBe(3)
+    expect(warned).toEqual(['测试任务失败'])
+    timers.stop()
+    expect(scheduled.at(-1)?.cancelled).toBe(true)
+  })
+})
+
+describe('停机期间到期', () => {
+  const roots: string[] = []
+  afterEach(() => cleanRoots(roots))
+
+  test('中枢停机期间领取到期：重启后立即写到期事件，只写一条', async () => {
+    const home = await roleHome(roots, 'raindown-expiry-restart-')
+    writePrincipal(home, 'bot', {
+      name: '自动评审',
+      kind: 'automated',
+      workspaces: ['ws/demo'],
+      claim_minutes: 5,
+    })
+    writeRegistry(home, [roleRecord(2, 'bot', 'automated')])
+    let t = at('10:00')
+    const clock = { ...systemClock, now: () => t }
+    const start = async () => {
+      const started = await runHub({
+        home,
+        port: 0,
+        clock,
+        logger: { info() {}, warn() {} },
+        secrets: { watch: false },
+        inbox: { watch: false },
+      })
+      if (!started.ok) throw new Error(started.error.message)
+      return started.data
+    }
+    const first = await start()
+    const userToken = readFileSync(raindownPaths(home).hubToken, 'utf8').trim()
+    const post = async (path: string, token: string, body: unknown) => {
+      const res = await fetch(`${first.url}${path}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      // biome-ignore lint/suspicious/noExplicitAny: 测试里读任意响应
+      return (await res.json()) as { ok: boolean; data: any }
+    }
+    const created = await post('/v1/delivery-tasks', userToken, {
+      goal: '整理周报',
+      workspace: 'ws/demo',
+    })
+    const id = created.data.task.id
+    const claimed = await post(`/v1/tasks/${id}/claim`, roleSecret(2), {})
+    expect(claimed.data.claim.due_at).toBe(iso('10:05'))
+    await first.stop()
+
+    // 停机期间过了截止时间。
+    t = at('10:30')
+    const second = await start()
+    await second.stop()
+    const ledger = await openLedger(raindownPaths(home).ledgerDb)
+    try {
+      const expired = ledger.taskEvents(id).filter((e) => e.type === 'task.claim_expired')
+      expect(expired.map((e) => e.ts)).toEqual([iso('10:30')])
+      expect(ledger.getTask(id)?.status).toBe('blocked')
+    } finally {
+      ledger.close()
+    }
+  })
+})

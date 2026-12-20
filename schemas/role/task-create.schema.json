@@ -1,0 +1,130 @@
+{
+  "$id": "https://raindown.local/schemas/role/task-create.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "task": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+          "description": "任务 id，由中枢在创建时分配"
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+          "description": "workspace 标识，形如 ws/<id>"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "running",
+            "verifying",
+            "done",
+            "failed",
+            "blocked",
+            "cancelled"
+          ],
+          "description": "任务状态"
+        },
+        "goal": {
+          "type": "string"
+        },
+        "context": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deliverable": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "version"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "固定下来的交付约定名与版本"
+        },
+        "assignee": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,23}$",
+              "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "指给的角色；没指定时为空"
+        },
+        "parent": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+              "description": "任务 id，由中枢在创建时分配"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "idempotency_key": {
+          "description": "你给的幂等键（原样）",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+        }
+      },
+      "required": [
+        "id",
+        "workspace",
+        "status",
+        "goal",
+        "context",
+        "deliverable",
+        "assignee",
+        "parent",
+        "idempotency_key",
+        "created_at"
+      ],
+      "additionalProperties": false,
+      "description": "角色建的任务（不含授权依据）"
+    },
+    "created": {
+      "type": "boolean",
+      "description": "false 表示命中你用过的幂等键，返回的是已有任务"
+    }
+  },
+  "required": [
+    "task",
+    "created"
+  ],
+  "additionalProperties": false,
+  "title": "POST /v1/delivery-tasks（角色）"
+}

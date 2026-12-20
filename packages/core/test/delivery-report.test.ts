@@ -331,6 +331,7 @@ describe('交付任务的接口登记（D8、D12、D13）', () => {
       'roles-remove',
       'roles-show',
       'tasks-accept',
+      'tasks-handoff',
       'tasks-reply',
       'tasks-return',
       'tasks-unsubscribe',
@@ -393,6 +394,9 @@ describe('交付任务的接口登记（D8、D12、D13）', () => {
       deliverable: { name: 'general', version: deliverableVersion(spec), spec },
       claims: [],
       submissions: [],
+      record: { handled_by: null, handled_active: false, submitted: null, signed: null },
+      handoff: null,
+      rejected: [],
     }
     const detail = showTaskData.shape.delivery
     expect(ok(detail, null)).toBe(true)

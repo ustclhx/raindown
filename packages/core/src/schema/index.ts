@@ -4,6 +4,7 @@ import { deliverableSpec } from '../deliverables/schema.ts'
 import { inboxConfigSchema } from '../inbox/config.ts'
 import { inboxItemView } from '../inbox/schema.ts'
 import { ledgerSchemaEntries } from '../ledger/index.ts'
+import { roleClaimTaskData, roleCreateTaskData } from '../ledger/protocol.ts'
 import { policiesConfigSchema } from '../policy/config.ts'
 import { briefHistoryPageSchema, taskBriefSchema } from '../principals/brief.ts'
 import { principalFile } from '../principals/types.ts'
@@ -70,6 +71,9 @@ export function jsonSchemas(): Record<string, JsonSchema> {
       'role/history-page.schema.json',
     ),
     'role/task-contract.schema.json': toJson(roleTaskContract, 'role/task-contract.schema.json'),
+    // 角色建任务与领取的响应（add-role-claims D9、D16）。
+    'role/task-create.schema.json': toJson(roleCreateTaskData, 'role/task-create.schema.json'),
+    'role/task-claim.schema.json': toJson(roleClaimTaskData, 'role/task-claim.schema.json'),
   }
   for (const type of ENTRY_TYPES) {
     const file = `entries/${type}.schema.json`

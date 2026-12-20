@@ -1,5 +1,6 @@
 import type { Hono } from 'hono'
 import type { LedgerStore } from '../ledger/store.ts'
+import { createEvery, type Every } from '../scheduling/every.ts'
 import { type HubClock, systemClock } from '../server/clock.ts'
 import { createNodeRoutes } from './routes.ts'
 import {
@@ -59,7 +60,6 @@ export function createNodeProtocol(o: NodeProtocolOptions): NodeProtocol {
         },
       })
     : null
-  const cancels: Array<() => void> = []
   let running = false
   const starvation = monotonic
     ? createStarvationMonitor({
@@ -69,14 +69,6 @@ export function createNodeProtocol(o: NodeProtocolOptions): NodeProtocol {
       })
     : null
 
-  const guard = (what: string, fn: () => unknown) => {
-    try {
-      fn()
-    } catch (err) {
-      o.logger?.warn(`${what}失败`, String(err))
-    }
-  }
-
   const sweep = () => {
     sleep?.check()
     // 中枢自己被卡住（GC、同步 I/O、机器负载）的时间不计入租约：卡住结束时，过期扫描与节点的续约请求
@@ -84,17 +76,8 @@ export function createNodeProtocol(o: NodeProtocolOptions): NodeProtocol {
     return service.expireDue({ graceMs: running ? (starvation?.starvedMs() ?? 0) : 0 })
   }
 
-  const every = (ms: number, what: string, fn: () => unknown) => {
-    const slot = cancels.length
-    const arm = () => {
-      cancels[slot] = clock.setTimeout(() => {
-        if (!running) return
-        guard(what, fn)
-        if (running) arm()
-      }, ms)
-    }
-    arm()
-  }
+  // 共用定时调度（add-role-claims D10）：可注入时钟，与角色领取的到期清扫同一套。
+  let timers: Every | null = null
 
   return {
     service,
@@ -105,9 +88,10 @@ export function createNodeProtocol(o: NodeProtocolOptions): NodeProtocol {
       if (running) return
       running = true
       starvation?.reset()
-      every(EXPIRY_SWEEP_MS, '租约过期扫描', sweep)
+      timers = createEvery(clock, o.logger)
+      timers.every(EXPIRY_SWEEP_MS, '租约过期扫描', sweep)
       if (sleep || starvation) {
-        every(SLEEP_CHECK_MS, '睡眠检测', () => {
+        timers.every(SLEEP_CHECK_MS, '睡眠检测', () => {
           starvation?.tick()
           sleep?.check()
         })
@@ -115,8 +99,8 @@ export function createNodeProtocol(o: NodeProtocolOptions): NodeProtocol {
     },
     stop() {
       running = false
-      for (const cancel of cancels) cancel()
-      cancels.length = 0
+      timers?.stop()
+      timers = null
       service.close()
     },
   }

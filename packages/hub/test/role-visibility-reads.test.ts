@@ -97,6 +97,7 @@ function deliveryStub(hits: string[]): DeliveryService {
     report: () => reached('report'),
     acceptTask: () => reached('acceptTask'),
     returnTask: () => reached('returnTask'),
+    handoff: async () => reached('handoff'),
   }
 }
 
@@ -109,6 +110,12 @@ async function world(o: { principal?: Principal; tasks?: (s: LedgerStore) => Tas
     createTaskService({ ledger: proxy, workspaceExists: () => true, roles: anyRole })
   const hits: string[] = []
   const delivery = deliveryStub(hits)
+  const roleIdentity = {
+    id: CRED,
+    actor: `role:${ROLE}`,
+    remote: false,
+    role: { id: ROLE, kind: 'automated' as const, delegate: false },
+  }
   const shutdown = new AbortController()
   cleanups.push(() => shutdown.abort())
   const app = createHubApp({
@@ -120,13 +127,9 @@ async function world(o: { principal?: Principal; tasks?: (s: LedgerStore) => Tas
         t === BOUND_TOKEN
           ? { id: 'tok_00000000b0b0', actor: 'codex', remote: false }
           : t === roleSecret(2)
-            ? {
-                id: CRED,
-                actor: `role:${ROLE}`,
-                remote: false,
-                role: { id: ROLE, kind: 'automated', delegate: false },
-              }
+            ? roleIdentity
             : null,
+      active: (id: string) => (id === CRED ? roleIdentity : null),
     } as unknown as HubTokenStore,
     principals: async () => ok(o.principal ?? principal()),
     wakeTokens: {
@@ -319,7 +322,7 @@ describe('看不到 = 不存在：同一个编号在两套数据里各请求一�
     })
   }
 
-  test('可见任务领取进入交付服务、上报在本人检查处拒绝，两条路由均不重复取任务', async () => {
+  test('可见任务的领取与上报都进入交付服务（第 5 节放行），两条路由均不重复取任务', async () => {
     const w = await world()
     createDelivery(w.store, ID)
     const claim = await w.call(`/v1/tasks/${ID}/claim`, { body: '{}' })
@@ -328,7 +331,7 @@ describe('看不到 = 不存在：同一个编号在两套数据里各请求一�
     const report = await w.call(`/v1/tasks/${ID}/report`, { body: '{}' })
     expect(report.status).toBe(403)
     expect(report.calls).toEqual(['roleTaskLookup'])
-    expect(w.hits).toEqual(['claimTask'])
+    expect(w.hits).toEqual(['claimTask', 'report'])
   })
 
   test('判为看得到之后才读完整任务，且只读一次；合同不读历史；查询参数不合法时不读', async () => {

@@ -206,7 +206,9 @@ describe('上报先核领取再报字段问题', () => {
 
   async function expectSame(e: Env, taskId: string, claimId: string, want: string, s = spied(e)) {
     const seq = e.store.seq()
-    const results = bodies(claimId).map((b) => s.service.report(taskId, b, { actor: 'user' }))
+    const results = bodies(claimId).map((b) =>
+      s.service.report(taskId, b, { caller: { kind: 'user' } }),
+    )
     expect(results.map(code)).toEqual([want, want, want, want])
     for (const r of results) expect(r as Result<unknown>).toEqual(results[0] as Result<unknown>)
     expect(s.lookups()).toBe(0)
@@ -245,12 +247,12 @@ describe('上报先核领取再报字段问题', () => {
       e.delivery.report(
         failed.id,
         { claim_id: failedClaim, status: 'failed', summary: '做不了', reason: '缺' },
-        { actor: 'user' },
+        { caller: { kind: 'user' } },
       ),
     )
     const cancelled = await e.create()
     const cancelledClaim = await e.claim(cancelled.id)
-    must(e.tasks.cancelTask(cancelled.id, { actor: 'user' }))
+    must(e.tasks.cancelTask(cancelled.id, { actor: 'user', caller: { kind: 'user' } }))
     for (const [id, claimId] of [
       [failed.id, failedClaim],
       [cancelled.id, cancelledClaim],
@@ -288,7 +290,9 @@ describe('上报先核领取再报字段问题', () => {
   test('正常签收结束的领取仍可按键取回旧回执', async () => {
     const e = await setup()
     const { task, claimId, submissionId } = await e.verifying()
-    must(e.delivery.acceptTask(task.id, { submission_id: submissionId }, { actor: 'user' }))
+    must(
+      e.delivery.acceptTask(task.id, { submission_id: submissionId }, { caller: { kind: 'user' } }),
+    )
     const s = spied(e)
     const r = must(
       s.service.report(
@@ -299,7 +303,7 @@ describe('上报先核领取再报字段问题', () => {
           summary: '整理好了',
           fields: { output: '见共享文档第三节' },
         },
-        { actor: 'user' },
+        { caller: { kind: 'user' } },
       ),
     )
     expect(r).toMatchObject({ seq: null })

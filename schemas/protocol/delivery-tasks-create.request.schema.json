@@ -46,6 +46,11 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 200
+    },
+    "assignee": {
+      "description": "指给的角色标识：只有它能领；要能进这个项目",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,23}$"
     }
   },
   "required": [

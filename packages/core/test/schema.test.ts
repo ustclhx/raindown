@@ -179,13 +179,15 @@ describe('JSON Schema 导出', () => {
   test('包含总 schema、workspace 与每种类型', () => {
     const files = Object.keys(jsonSchemas()).sort()
     // M1 的 tasks/、events/、protocol/、config/ 由 ledger-protocol.test.ts 覆盖，inbox/ 由 inbox 测试覆盖；
-    // role/ 是角色读到的四种响应（add-role-claims 4.4），在这里逐个列出
+    // role/ 是角色读到的四种响应（add-role-claims 4.4）与角色建任务、领取的返回（第 5 节），在这里逐个列出
     const m0 = files.filter((f) => !/^(tasks|events|protocol|config|inbox|role)\//.test(f))
     expect(m0).toHaveLength(20)
     expect(files.filter((f) => f.startsWith('role/'))).toEqual([
       'role/history-page.schema.json',
       'role/task-brief.schema.json',
+      'role/task-claim.schema.json',
       'role/task-contract.schema.json',
+      'role/task-create.schema.json',
       'role/task-list.schema.json',
     ])
     expect(files).toContain('entry.schema.json')

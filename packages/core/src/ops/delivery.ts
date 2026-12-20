@@ -5,8 +5,11 @@ import { taskId } from '../ledger/common.ts'
 import {
   type CheckResult,
   type ClaimView,
+  claimId,
   DECISION_TEXT_MAX,
   formatEvidenceRef,
+  HANDOFF_MODES,
+  HANDOFF_NOTE_MAX,
   type NormalizedField,
   type SubmissionView,
   submissionId,
@@ -17,10 +20,12 @@ import {
   acceptTaskRequest,
   type CreateDeliveryTaskRequest,
   createDeliveryTaskRequest,
+  type HandoffTaskRequest,
   type ShowTaskData,
   type TaskDeliveryDetail,
 } from '../ledger/protocol.ts'
 import type { TaskView } from '../ledger/task.ts'
+import { principalId } from '../principals/types.ts'
 import { defineOperation, type OpContext, requireUser } from './operation.ts'
 
 /**
@@ -147,6 +152,87 @@ export const taskReturnOp = defineOperation({
       `已退回结果单 ${submission.submission_id}：${head(task)}`,
       '任务回到进行中，领取人改好后重新交结果单即可。',
     ].join('\n'),
+})
+
+/** `--seen-claim none`：任务从没被领过。 */
+export const SEEN_CLAIM_NONE = 'none'
+
+const HANDOFF_MODE_LABEL: Record<(typeof HANDOFF_MODES)[number], string> = {
+  takeover: '你接管了',
+  reassign: '已转给角色',
+  release: '已放回待领',
+}
+
+export const taskHandoffOp = defineOperation({
+  name: 'task_handoff',
+  opaqueInput: true,
+  cli: 'task handoff',
+  summary:
+    '换人接手一张交付任务（只限使用者本人）：--mode takeover 你接管、reassign 转给某个角色（--to）、release 放回待领；--seen-claim 写 task show 显示的最近一次领取编号',
+  input: z.strictObject({
+    id: taskId,
+    mode: z.enum(HANDOFF_MODES).meta({
+      description: 'takeover 你接管、reassign 转给某个角色、release 放回待领',
+    }),
+    seen_claim: z.union([claimId, z.literal(SEEN_CLAIM_NONE)]).meta({
+      description: 'task show 显示的最近一次领取编号（含已结束的）；从没被领过写 none',
+    }),
+    seen_submission: submissionId.optional().meta({
+      description: '任务在等验收时，task show 显示的待验收结果单编号',
+    }),
+    to: principalId.optional().meta({ description: '转给哪个角色（--mode reassign 时必填）' }),
+    note: z
+      .string()
+      .trim()
+      .min(1)
+      .refine((v) => [...v].length <= HANDOFF_NOTE_MAX, {
+        message: `留言最多 ${HANDOFF_NOTE_MAX} 个字`,
+      })
+      .optional()
+      .meta({ description: `给接手的人的留言，最多 ${HANDOFF_NOTE_MAX} 个字` }),
+    confirm_stopped: z.boolean().optional().meta({
+      description: '已确认上一位角色停手（task show 提示需要确认时必填）',
+    }),
+  }),
+  positional: ['id'],
+  userOnly: true,
+  inputHint: (raw) =>
+    missing(raw, 'seen_claim')
+      ? '换手要写 --seen-claim：先运行 raindown task show <任务编号> 看最近一次领取的编号，再加 --seen-claim <领取编号>（从没被领过写 none）'
+      : undefined,
+  run: async (
+    input: {
+      id: string
+      mode: (typeof HANDOFF_MODES)[number]
+      seen_claim: string
+      seen_submission?: string
+      to?: string
+      note?: string
+      confirm_stopped?: boolean
+    },
+    ctx,
+  ) => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    const { id, seen_claim, seen_submission, confirm_stopped, ...rest } = input
+    const body: HandoffTaskRequest = {
+      ...rest,
+      seen_claim_id: seen_claim === SEEN_CLAIM_NONE ? null : seen_claim,
+      ...(seen_submission === undefined ? {} : { seen_submission_id: seen_submission }),
+      ...(confirm_stopped ? { stop_confirmed: true } : {}),
+    }
+    return client(ctx).request('tasks-handoff', body, id)
+  },
+  human: ({ task, claim, voided_submission_id }) =>
+    [
+      `${HANDOFF_MODE_LABEL[claim === null ? 'release' : claim.claimant === 'user' ? 'takeover' : 'reassign']}：${head(task)}`,
+      claim
+        ? `新的领取：${claim.claim_id}（${claim.claimant}${claim.due_at ? `，截止 ${claim.due_at}` : ''}）`
+        : '',
+      voided_submission_id ? `作废了还没签收的结果单 ${voided_submission_id}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
 })
 
 // ---------------------------------------------------------------------------

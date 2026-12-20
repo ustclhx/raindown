@@ -41,6 +41,7 @@ const SAMPLE_INPUTS: Record<string, Json> = {
   task_create: { goal: '一致性交付', workspace: 'ws/product-res' },
   task_claim: { id: 't-parity' },
   task_accept: { id: 't-parity', submission_id: 's-0123456789abcdef', note: '核对过' },
+  task_handoff: { id: 't-parity', mode: 'takeover', seen_claim: 'c-0123456789abcdef' },
   task_return: { id: 't-parity', reason: '证据不全', submission_id: 's-0123456789abcdef' },
   // text / approve / deny 三选一，schema 采样器无法推断。
   task_reply: { id: 't-parity', text: '好的' },

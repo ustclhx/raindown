@@ -449,19 +449,18 @@ describe('角色凭据（add-role-claims 4.5）', () => {
     claim_minutes: 120,
   })
   let workspaces = ['ws/product-res', 'ws/global']
+  const roleIdentity = {
+    id: 'tok_000000000002',
+    actor: 'role:bot',
+    remote: false,
+    role: { id: 'bot', kind: 'automated' as const, delegate: false },
+  }
   beforeAll(() => {
     roleApp = createHubApp({
       token: USER,
       tokens: {
-        authenticate: (t: string) =>
-          t === ROLE_TOKEN
-            ? {
-                id: 'tok_000000000002',
-                actor: 'role:bot',
-                remote: false,
-                role: { id: 'bot', kind: 'automated', delegate: false },
-              }
-            : null,
+        authenticate: (t: string) => (t === ROLE_TOKEN ? roleIdentity : null),
+        active: (id: string) => (id === roleIdentity.id ? roleIdentity : null),
       } as unknown as HubTokenStore,
       principals: async () => ok(principal(workspaces)),
       taskTokens: {

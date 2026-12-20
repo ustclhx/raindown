@@ -459,6 +459,7 @@ describe('端点清单与 JSON Schema 导出', () => {
       'POST /v1/tasks/:id/retry',
       'POST /v1/tasks/:id/reply',
       'POST /v1/tasks/:id/claim',
+      'POST /v1/tasks/:id/handoff',
       'POST /v1/tasks/:id/accept',
       'POST /v1/tasks/:id/return',
       'GET /v1/events',
