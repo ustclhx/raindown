@@ -9,22 +9,23 @@ import {
   BRIEF_MORE_CONTRACT_FIRST,
   BRIEF_PINNED_ITEM_MAX_BYTES,
   type BriefHistoryPage,
+  type BriefListItem,
   type BriefTask,
   briefHistoryPage,
   briefHistoryPageSchema,
   briefListItem,
   briefListItemSchema,
+  checkDeliverableSpec,
   type DeliverableSpec,
   deliverableSpec,
   EVENT_TYPES,
   HISTORY_PAGE_MAX_BYTES,
   type HistoryCursor,
-  jsonBytes,
   type LedgerEvent,
   ledgerEvent,
+  normalizeSheet,
   type Principal,
   ROLE_VISIBLE_EVENT_TYPES,
-  type RoleEventView,
   roleEventView,
   roleEventViewSchema,
   type TaskBrief,
@@ -36,14 +37,20 @@ import {
 
 /**
  * 角色领到的任务说明、历史分页与列表项（add-role-claims 第 3 节，D6、D8）。
- * 全部是纯函数测试：事件夹具都先过账本的落账模式，保证是合法数据。
+ * 全部是纯函数测试：事件夹具都先过账本的落账模式；字节数用 Buffer 另算，不借实现里的计量函数。
+ * 标了"压力测试"的夹具超出合法结果单或约定的范围，只用来压纯函数。
  */
+
+/** 最终紧凑 JSON 的 UTF-8 字节数（独立于实现计量）。 */
+const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), 'utf8')
 
 const TASK = 't_brief'
 const WS = 'ws/demo'
 const VERSION = '0123456789abcdef'
 const SHA = 'a'.repeat(64)
 const POLICY = 'abcdef012345'
+const MARK = '仅内部保留'
+const noSecrets = (text: string) => text
 // 凭据编号在运行时拼出，不写成整段字面量。
 const tokId = (n: number) => `tok_${n.toString(16).padStart(12, '0')}`
 const claimId = (n: number) => `c-${n.toString(16).padStart(16, '0')}`
@@ -77,6 +84,8 @@ const GENERAL: DeliverableSpec = deliverableSpec.parse({
 })
 
 interface TaskOptions {
+  id?: string
+  workspace?: string
   goal?: string
   context?: string[]
   spec?: DeliverableSpec
@@ -86,14 +95,16 @@ interface TaskOptions {
 }
 
 function makeTask(o: TaskOptions = {}): BriefTask {
+  const id = o.id ?? TASK
+  const ws = o.workspace ?? WS
   const t = taskView.parse({
-    id: TASK,
-    workspace: WS,
+    id,
+    workspace: ws,
     status: o.status ?? 'running',
     contract: {
       kind: 'delivery',
       goal: o.goal ?? '整理对比表',
-      workspace: WS,
+      workspace: ws,
       owner: 'user',
       deliverable: 'general',
       ...(o.context === undefined ? {} : { context: o.context }),
@@ -105,7 +116,7 @@ function makeTask(o: TaskOptions = {}): BriefTask {
         ? null
         : {
             claim_id: claimId(o.claim.claim),
-            task_id: TASK,
+            task_id: id,
             claimant: o.claim.claimant,
             credential: null,
             assigned_by: 'user',
@@ -137,13 +148,19 @@ function makeTask(o: TaskOptions = {}): BriefTask {
 class Ledger {
   events: LedgerEvent[] = []
   private n = 0
+  constructor(
+    private readonly taskId = TASK,
+    private readonly ws = WS,
+  ) {}
   push(type: string, actor: string, payload: unknown, scope: 'task' | 'none' = 'task') {
     this.n += 1
     const event = ledgerEvent.parse({
       seq: this.n,
       ts: new Date(Date.UTC(2026, 11, 1) + this.n * 1000).toISOString(),
       type,
-      ...(scope === 'task' ? { workspace: WS, task_id: TASK } : { task_id: TASK }),
+      ...(scope === 'task'
+        ? { workspace: this.ws, task_id: this.taskId }
+        : { task_id: this.taskId }),
       actor,
       payload,
     }) as LedgerEvent
@@ -155,7 +172,7 @@ class Ledger {
       contract: {
         kind: 'delivery',
         goal: o.goal ?? '整理对比表',
-        workspace: WS,
+        workspace: this.ws,
         owner: 'user',
         deliverable: 'general',
         parent: 't_parent',
@@ -195,13 +212,14 @@ class Ledger {
     this.push('task.replied', 'user', { reply_id: replyIdOf(n), kind: 'text', text, via: 'web' })
     return this.push('task.unblocked', 'user', { reply_id: replyIdOf(n), note: '已回答' })
   }
-  handoff(to: string, from: number | null, claim: number, note?: string) {
+  handoff(to: string, from: number | null, claim: number, note?: string, voided?: number) {
     return this.push('task.handed_off', 'user', {
       mode: 'reassign',
       from_claim_id: from === null ? null : claimId(from),
       previous_claim_id: from === null ? null : claimId(from),
       previous_claimant: from === null ? null : 'role:x',
       stop_confirmed_claim_id: from === null ? null : claimId(from),
+      ...(voided === undefined ? {} : { voided_submission_id: subId(voided) }),
       to_claim: {
         claim_id: claimId(claim),
         claimant: `role:${to}`,
@@ -210,12 +228,19 @@ class Ledger {
       ...(note === undefined ? {} : { note }),
     })
   }
-  submitted(role: string, claim: number, sub: number, summary: string, fields: unknown[] = []) {
+  submitted(
+    role: string,
+    claim: number,
+    sub: number,
+    summary: string,
+    fields: unknown[] = [],
+    cred = 1,
+  ) {
     return this.push('task.submitted', `role:${role}`, {
       submission_id: subId(sub),
       claim_id: claimId(claim),
       submit_key: `d:${SHA}`,
-      credential: { id: tokId(1), role_id: role, kind: 'automated', delegate: false },
+      credential: { id: tokId(cred), role_id: role, kind: 'automated', delegate: false },
       on_behalf_of: null,
       digest: SHA,
       summary,
@@ -232,66 +257,89 @@ class Ledger {
   returned(sub: number, reason: string) {
     return this.push('task.returned', 'user', { submission_id: subId(sub), reason })
   }
+  cancelled() {
+    return this.push('task.cancelled', 'user', { reason: '不做了' })
+  }
 }
 
-const measure = (brief: TaskBrief) => jsonBytes(brief)
+function brief(task: BriefTask, events: readonly TaskEventOut[], p: Principal): TaskBrief {
+  const result = taskBrief(task, events, p)
+  if (!result.ok) throw new Error(result.error.message)
+  return result.data
+}
+
+function listItem(task: BriefTask): BriefListItem {
+  const result = briefListItem(task)
+  if (!result.ok) throw new Error(result.error.message)
+  return result.data
+}
 
 const storedQuestion = (event: LedgerEvent): string =>
   event.type === 'task.blocked' ? (event.payload.question?.text ?? '') : ''
 
-/** 不含落单的代理项：截短没有切开任何字符。 */
+/** 不含落单的代理项：截短没有切开代理对。 */
 const wellFormed = (s: string) =>
   !/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(s)
 
+const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+const segs = (s: string) => Array.from(segmenter.segment(s), (x) => x.segment)
+/** `part` 是 `full` 按使用者看到的字形取的前缀：没有切开带肤色、连接符的表情或组合重音。 */
+function graphemePrefix(full: string, part: string): boolean {
+  const a = segs(full)
+  const b = segs(part)
+  return b.every((g, i) => a[i] === g)
+}
+
 /** 通用断言：上限、模式、计数与截短标记都对得上原文。 */
-function checkBrief(brief: TaskBrief, task: BriefTask, events: readonly TaskEventOut[]) {
-  expect(measure(brief)).toBeLessThanOrEqual(BRIEF_MAX_BYTES)
-  expect(taskBriefSchema.parse(JSON.parse(JSON.stringify(brief)))).toEqual(brief)
+function checkBrief(b: TaskBrief, task: BriefTask, events: readonly TaskEventOut[]) {
+  expect(bytes(b)).toBeLessThanOrEqual(BRIEF_MAX_BYTES)
+  expect(taskBriefSchema.parse(JSON.parse(JSON.stringify(b)))).toEqual(b)
   const goal = task.contract.goal
-  expect(goal.startsWith(brief.goal)).toBe(true)
-  expect(brief.goal_truncated).toBe(brief.goal !== goal)
-  expect(wellFormed(brief.goal)).toBe(true)
-  expect(jsonBytes(brief.goal)).toBeLessThanOrEqual(BRIEF_GOAL_MAX_BYTES)
+  expect(graphemePrefix(goal, b.goal)).toBe(true)
+  expect(b.goal_truncated).toBe(b.goal !== goal)
+  expect(wellFormed(b.goal)).toBe(true)
+  expect(bytes(b.goal)).toBeLessThanOrEqual(BRIEF_GOAL_MAX_BYTES)
   const context = task.contract.kind === 'delivery' ? (task.contract.context ?? []) : []
-  expect(brief.context_omitted).toBe(context.length - brief.context.length)
-  brief.context.forEach((item, i) => {
+  expect(b.context_omitted).toBe(context.length - b.context.length)
+  b.context.forEach((item, i) => {
     const raw = context[i] as string
-    expect(raw.startsWith(item.text)).toBe(true)
+    expect(graphemePrefix(raw, item.text)).toBe(true)
     expect(item.truncated).toBe(item.text !== raw)
   })
-  expect(brief.context.reduce((n, c) => n + jsonBytes(c), 0)).toBeLessThanOrEqual(
-    BRIEF_CONTEXT_TOTAL_MAX_BYTES,
-  )
+  expect(bytes(b.context)).toBeLessThanOrEqual(BRIEF_CONTEXT_TOTAL_MAX_BYTES)
   const visible = events.map(roleEventView).filter((v) => v !== null)
-  expect(brief.history_omitted).toBe(visible.length - brief.history.length)
+  expect(b.history_omitted).toBe(visible.length - b.history.length)
   // 新的在前、连续：放进来的是最新的那几条。
-  expect(brief.history.map((h) => h.seq)).toEqual(
+  expect(b.history.map((h) => h.seq)).toEqual(
     visible
-      .slice(visible.length - brief.history.length)
+      .slice(visible.length - b.history.length)
       .map((v) => v.seq)
       .reverse(),
   )
-  for (const item of Object.values(brief.pinned)) {
-    expect(jsonBytes(item)).toBeLessThanOrEqual(BRIEF_PINNED_ITEM_MAX_BYTES)
+  for (const item of Object.values(b.pinned)) {
+    expect(bytes(item)).toBeLessThanOrEqual(BRIEF_PINNED_ITEM_MAX_BYTES)
   }
-  const reducedOrOmitted = brief.deliverable_omitted || brief.deliverable?.fields_reduced === true
-  expect(brief.more).toBe(reducedOrOmitted ? BRIEF_MORE_CONTRACT_FIRST : BRIEF_MORE)
-  expect(brief.deliverable_omitted).toBe(brief.deliverable === null && task.deliverable !== null)
-  expect(JSON.stringify(brief)).not.toContain(SHA)
+  const reducedOrOmitted = b.deliverable_omitted || b.deliverable?.fields_reduced === true
+  expect(b.more).toBe(reducedOrOmitted ? BRIEF_MORE_CONTRACT_FIRST : BRIEF_MORE)
+  expect(b.deliverable_omitted).toBe(b.deliverable === null && task.deliverable !== null)
+  expect(JSON.stringify(b)).not.toContain(SHA)
 }
 
-/** 从头翻到底，核对每页上限、前进与拼接还原。新事件可以在第一页之后追加。 */
+/**
+ * 从头翻到底，核对每页上限、前进与拼接还原。新事件可以在第一页之后追加。
+ * 还原按原文比：整条事件取它的 JSON，分片按片号拼起来；返回每条事件的 JSON 原文。
+ */
 function readAll(
   events: () => readonly TaskEventOut[],
   afterFirst?: () => void,
-): { pages: BriefHistoryPage[]; restored: RoleEventView[] } {
+): { pages: BriefHistoryPage[]; texts: string[] } {
   const pages: BriefHistoryPage[] = []
   let cursor: HistoryCursor | undefined
   for (;;) {
     const result = briefHistoryPage(events(), cursor)
     if (!result.ok) throw new Error(result.error.message)
     const page = result.data
-    expect(jsonBytes(page)).toBeLessThanOrEqual(HISTORY_PAGE_MAX_BYTES)
+    expect(bytes(page)).toBeLessThanOrEqual(HISTORY_PAGE_MAX_BYTES)
     expect(briefHistoryPageSchema.parse(JSON.parse(JSON.stringify(page)))).toEqual(page)
     expect(page.items.length).toBeGreaterThan(0)
     pages.push(page)
@@ -300,35 +348,60 @@ function readAll(
     cursor = { until_seq: page.until_seq, next: page.next }
     expect(pages.length).toBeLessThan(10_000)
   }
-  const restored: RoleEventView[] = []
+  const texts: string[] = []
   let chunks: string[] = []
   for (const page of pages) {
     expect(page.until_seq).toBe(pages[0]?.until_seq as number)
     for (const item of page.items) {
       if ('event' in item) {
-        restored.push(item.event)
+        texts.push(JSON.stringify(item.event))
         continue
       }
       expect(wellFormed(item.chunk)).toBe(true)
       expect(item.part).toBe(chunks.length)
       chunks.push(item.chunk)
       if (chunks.length === item.parts) {
-        restored.push(roleEventViewSchema.parse(JSON.parse(chunks.join(''))))
+        const text = chunks.join('')
+        roleEventViewSchema.parse(JSON.parse(text))
+        texts.push(text)
         chunks = []
       }
     }
   }
   expect(chunks).toEqual([])
-  return { pages, restored }
+  return { pages, texts }
 }
 
-const visibleViews = (events: readonly TaskEventOut[], until = Number.POSITIVE_INFINITY) =>
+/** 上界以内全部可见事件的 JSON 原文。 */
+const visibleTexts = (events: readonly TaskEventOut[], until = Number.POSITIVE_INFINITY) =>
   events
     .filter((e) => e.seq <= until)
     .map(roleEventView)
     .filter((v) => v !== null)
+    .map((v) => JSON.stringify(v))
+
+const chunked = (pages: readonly BriefHistoryPage[]) =>
+  pages.some((p) => p.items.some((i) => 'chunk' in i))
 
 // ---------- 白名单 ----------
+
+/** 五个 max_length 4000 的文本字段写满时的合法结果单内容。 */
+const FULL_TEXT = `${'😀a中"\\\n'.repeat(571)}abc`
+const FIVE_TEXT_SPEC: DeliverableSpec = deliverableSpec.parse({
+  title: '五段长文',
+  fields: Array.from({ length: 5 }, (_, i) => ({
+    name: `t_${i}`,
+    label: `第 ${i} 段`,
+    type: 'text',
+    max_length: 4000,
+  })),
+  checks: [
+    { checker: 'required_fields', params: { fields: ['t_0'] } },
+    { checker: 'human_confirm' },
+  ],
+})
+const fiveTextFields = () =>
+  Array.from({ length: 5 }, (_, i) => ({ name: `t_${i}`, type: 'text', text: FULL_TEXT }))
 
 describe('角色看到的事件经过净化（D6）', () => {
   test('白名单之外的事件全部滤掉：收件箱、主管、策略、试单、托管执行', () => {
@@ -347,13 +420,13 @@ describe('角色看到的事件经过净化（D6）', () => {
     ]) {
       expect(hidden).toContain(name as never)
     }
-    for (const type of hidden) {
+    for (const type of [...hidden, 'task.future_event']) {
       const event = { seq: 9, ts: '2026-12-01T00:00:00.000Z', type, task_id: TASK, actor: 'hub' }
       expect(roleEventView({ ...event, payload: {} } as unknown as TaskEventOut)).toBeNull()
     }
   })
 
-  test('白名单里的每类都留下，载荷只含挑出的字段', () => {
+  test('白名单里的每类都留下，载荷是固定的公开字段', () => {
     const l = new Ledger()
     l.created({ context: ['brain/a.md'], assignee: 'alpha' })
     l.claimed('alpha', 1)
@@ -371,7 +444,6 @@ describe('角色看到的事件经过净化（D6）', () => {
     })
     l.push('task.unblocked', 'user', {})
     l.submitted('alpha', 1, 2, '补了证据')
-    l.checked(2)
     l.push('task.accepted', 'user', { submission_id: subId(2), self_confirmed: false, note: '好' })
     l.push('task.failed', 'user', { message: '放弃' })
     l.push('task.requeued', 'user', {
@@ -385,30 +457,139 @@ describe('角色看到的事件经过净化（D6）', () => {
       due_at: '2026-12-03T00:00:00.000Z',
     })
     l.push('task.cancelled', 'user', { reason: '不做了', node_id: 'n1' })
-    const views = l.events.map(roleEventView)
-    expect(views.every((v) => v !== null)).toBe(true)
-    expect(new Set(views.map((v) => v?.type))).toEqual(new Set(ROLE_VISIBLE_EVENT_TYPES))
-    for (const v of views) expect(roleEventViewSchema.parse(v)).toEqual(v as RoleEventView)
 
-    const byType = (t: string) =>
-      views.find((v) => v?.type === t)?.payload as Record<string, unknown>
-    // 建任务只留目标、上下文与约定副本。
-    expect(Object.keys(byType('task.created'))).toEqual(['contract', 'deliverable'])
-    expect(byType('task.created').contract).toEqual({ goal: '整理对比表', context: ['brain/a.md'] })
-    // 结果单没有提交键与摘要。
-    const submitted = byType('task.submitted')
-    expect(submitted).not.toHaveProperty('submit_key')
-    expect(submitted).not.toHaveProperty('digest')
-    expect(submitted.summary).toBe('做完了')
-    // 回复不带回复渠道、策略与代回复理由。
-    expect(byType('task.replied')).toEqual({ reply_id: replyIdOf(1), kind: 'text', text: '用新版' })
-    expect(byType('task.requeued')).toEqual({ reason: 'manual', requested_by: 'user' })
-    expect(byType('task.cancelled')).toEqual({ reason: '不做了' })
-    expect(byType('task.blocked')).not.toHaveProperty('no_delegate')
-    const all = JSON.stringify(views)
-    for (const secret of [SHA, POLICY, 't_parent', 'k-1', 'mandate', 'assignee', 'via']) {
-      expect(all).not.toContain(secret)
-    }
+    const roleCred = { id: tokId(1), role_id: 'alpha', kind: 'automated', delegate: false }
+    const expected: [string, string, unknown][] = [
+      [
+        'task.created',
+        'user',
+        {
+          contract: { goal: '整理对比表', context: ['brain/a.md'] },
+          deliverable: {
+            name: 'general',
+            version: VERSION,
+            spec: {
+              title: '通用结果单',
+              description: '',
+              fields: [
+                {
+                  name: 'note',
+                  label: '说明',
+                  help: '写清楚做了什么',
+                  type: 'text',
+                  max_length: 2000,
+                },
+                { name: 'link', label: '证据', help: '', type: 'evidence', max_items: 5 },
+              ],
+              checks: [
+                { checker: 'required_fields', params: { fields: ['note'] } },
+                {
+                  checker: 'human_confirm',
+                  params: { prompt: '对照任务目标，看一眼产出是否符合' },
+                },
+              ],
+              observation: null,
+            },
+          },
+        },
+      ],
+      [
+        'task.claimed',
+        'role:alpha',
+        {
+          claim_id: claimId(1),
+          claimant: 'role:alpha',
+          credential: roleCred,
+          due_at: '2026-12-02T00:00:00.000Z',
+        },
+      ],
+      [
+        'task.blocked',
+        'role:alpha',
+        {
+          reason: 'question',
+          message: '需要确认',
+          question: {
+            text: '用哪个版本？',
+            options: [
+              { label: '甲', description: '按甲做' },
+              { label: '乙', description: '按乙做' },
+            ],
+            recommended: '甲',
+          },
+        },
+      ],
+      ['task.replied', 'user', { reply_id: replyIdOf(1), kind: 'text', text: '用新版' }],
+      ['task.unblocked', 'user', { note: '已回答', reply_id: replyIdOf(1) }],
+      [
+        'task.submitted',
+        'role:alpha',
+        {
+          submission_id: subId(1),
+          claim_id: claimId(1),
+          credential: roleCred,
+          on_behalf_of: null,
+          summary: '做完了',
+          fields: [{ name: 'note', type: 'text', text: '已改' }],
+          deliverable_version: VERSION,
+        },
+      ],
+      [
+        'task.checked',
+        'hub',
+        {
+          submission_id: subId(1),
+          results: [{ index: 0, checker: 'required_fields', phase: 'intake', outcome: 'pass' }],
+        },
+      ],
+      ['task.returned', 'user', { submission_id: subId(1), reason: '缺证据' }],
+      ['task.blocked', 'role:alpha', { reason: 'other', message: '缺权限', missing: '仓库权限' }],
+      ['task.unblocked', 'user', {}],
+      [
+        'task.submitted',
+        'role:alpha',
+        {
+          submission_id: subId(2),
+          claim_id: claimId(1),
+          credential: roleCred,
+          on_behalf_of: null,
+          summary: '补了证据',
+          fields: [],
+          deliverable_version: VERSION,
+        },
+      ],
+      ['task.accepted', 'user', { submission_id: subId(2), self_confirmed: false, note: '好' }],
+      ['task.failed', 'user', { message: '放弃' }],
+      ['task.requeued', 'user', { reason: 'manual', requested_by: 'user' }],
+      [
+        'task.handed_off',
+        'user',
+        {
+          mode: 'reassign',
+          from_claim_id: claimId(1),
+          previous_claim_id: claimId(1),
+          previous_claimant: 'role:x',
+          stop_confirmed_claim_id: claimId(1),
+          to_claim: {
+            claim_id: claimId(2),
+            claimant: 'role:beta',
+            due_at: '2026-12-03T00:00:00.000Z',
+          },
+          note: '接着做',
+        },
+      ],
+      ['task.claim_expired', 'hub', { claim_id: claimId(2), due_at: '2026-12-03T00:00:00.000Z' }],
+      ['task.cancelled', 'user', { reason: '不做了' }],
+    ]
+    const views = l.events.map(roleEventView)
+    expect(views).toEqual(
+      l.events.map((e, i) => {
+        const [type, actor, payload] = expected[i] as [string, string, unknown]
+        return { seq: e.seq, ts: e.ts, type, actor, payload } as never
+      }),
+    )
+    expect(new Set(views.map((v) => v?.type))).toEqual(new Set(ROLE_VISIBLE_EVENT_TYPES))
+    for (const v of views) expect(roleEventViewSchema.parse(v)).toEqual(v as never)
   })
 
   test('任务说明与历史页里也没有提交键、摘要和白名单外的事件', () => {
@@ -423,18 +604,166 @@ describe('角色看到的事件经过净化（D6）', () => {
     )
     l.submitted('alpha', 1, 1, '做完了')
     const task = makeTask({ claim: { claimant: 'role:alpha', claim: 1 } })
-    const brief = taskBrief(task, l.events, ALPHA)
+    const b = brief(task, l.events, ALPHA)
     const page = briefHistoryPage(l.events)
-    for (const text of [JSON.stringify(brief), JSON.stringify(page)]) {
+    for (const text of [JSON.stringify(b), JSON.stringify(page)]) {
       expect(text).not.toContain(SHA)
       expect(text).not.toContain('submit_key')
       expect(text).not.toContain('inbox')
     }
-    expect(brief.history.map((h) => h.kind)).toEqual([
-      'task.submitted',
-      'task.claimed',
-      'task.created',
-    ])
+    expect(b.history.map((h) => h.kind)).toEqual(['task.submitted', 'task.claimed', 'task.created'])
+  })
+})
+
+// ---------- 嵌套字段默认拦住 ----------
+
+type AnyRecord = Record<string, unknown>
+const rec = (value: unknown) => value as AnyRecord
+const arr = (value: unknown) => value as unknown[]
+
+/**
+ * 每个嵌套位置：往账本事件的这一层加一个"以后才有"的字段，角色看到的事件不变，
+ * 整个翻页结果（含分片）里也搜不到它。只放开其中一处的重建，对应的用例就会失败。
+ */
+describe('嵌套对象以后新增的字段不会漏给角色', () => {
+  /** 足够大的结果单，让这条事件走分片。 */
+  const bigFields = () => [
+    ...fiveTextFields(),
+    { name: 'link', type: 'evidence', refs: [{ kind: 'url', ref: 'https://example.com/a' }] },
+  ]
+  const bigSpec = () => bigDeliverableSpec()
+
+  const cases: {
+    name: string
+    build: (l: Ledger) => LedgerEvent
+    mutate: (payload: AnyRecord) => void
+    split?: boolean
+    /** 被测的就是建任务事件，不另建。 */
+    own?: boolean
+  }[] = [
+    {
+      name: '建任务的约定副本',
+      own: true,
+      build: (l) => l.created({ spec: bigSpec() }),
+      mutate: (p) => Object.assign(rec(p.deliverable), { future_private: MARK }),
+      split: true,
+    },
+    {
+      name: '约定全文',
+      own: true,
+      build: (l) => l.created({ spec: bigSpec() }),
+      mutate: (p) => Object.assign(rec(rec(p.deliverable).spec), { future_private: MARK }),
+      split: true,
+    },
+    {
+      name: '约定的第一个字段',
+      own: true,
+      build: (l) => l.created({ spec: bigSpec() }),
+      mutate: (p) =>
+        Object.assign(rec(arr(rec(rec(p.deliverable).spec).fields)[0]), { future_private: MARK }),
+      split: true,
+    },
+    {
+      name: '检查器参数',
+      own: true,
+      build: (l) => l.created({ spec: bigSpec() }),
+      mutate: (p) =>
+        Object.assign(rec(rec(arr(rec(rec(p.deliverable).spec).checks)[0]).params), {
+          future_private: MARK,
+        }),
+      split: true,
+    },
+    {
+      name: '领取的凭据',
+      build: (l) => l.claimed('alpha', 1),
+      mutate: (p) => Object.assign(rec(p.credential), { future_private: MARK }),
+    },
+    {
+      name: '结果单的凭据',
+      build: (l) => l.submitted('alpha', 1, 1, '完成', bigFields()),
+      mutate: (p) => Object.assign(rec(p.credential), { future_private: MARK }),
+      split: true,
+    },
+    {
+      name: '结果单的第一个字段',
+      build: (l) => l.submitted('alpha', 1, 1, '完成', bigFields()),
+      mutate: (p) => Object.assign(rec(arr(p.fields)[0]), { future_private: MARK }),
+      split: true,
+    },
+    {
+      name: '证据线索',
+      build: (l) => l.submitted('alpha', 1, 1, '完成', bigFields()),
+      mutate: (p) =>
+        Object.assign(rec(arr(rec(arr(p.fields)[5]).refs)[0]), { future_private: MARK }),
+      split: true,
+    },
+    {
+      name: '检查结果',
+      build: (l) => l.checked(1),
+      mutate: (p) => Object.assign(rec(arr(p.results)[0]), { future_private: MARK }),
+    },
+    {
+      name: '检查不通过的问题',
+      build: (l) =>
+        l.push('task.checked', 'hub', {
+          submission_id: subId(1),
+          results: [
+            {
+              index: 0,
+              checker: 'required_fields',
+              phase: 'intake',
+              outcome: 'fail',
+              problems: [
+                { target: 'field', field: 'note', label: '说明', code: 'missing', message: '要填' },
+              ],
+            },
+          ],
+        }),
+      mutate: (p) =>
+        Object.assign(rec(arr(rec(arr(p.results)[0]).problems)[0]), { future_private: MARK }),
+    },
+    {
+      name: '提问',
+      build: (l) => l.question('alpha', '用哪个？'),
+      mutate: (p) => Object.assign(rec(p.question), { future_private: MARK }),
+    },
+    {
+      name: '提问的选项',
+      build: (l) => l.question('alpha', '用哪个？'),
+      mutate: (p) => Object.assign(rec(arr(rec(p.question).options)[0]), { future_private: MARK }),
+    },
+    {
+      name: '换手后的领取',
+      build: (l) => l.handoff('beta', 1, 2, '接着做'),
+      mutate: (p) => Object.assign(rec(p.to_claim), { future_private: MARK }),
+    },
+  ]
+
+  for (const c of cases) {
+    test(c.name, () => {
+      const l = new Ledger()
+      if (c.own !== true) l.created()
+      const event = c.build(l)
+      const before = JSON.stringify(roleEventView(event))
+      expect(before).not.toBeUndefined()
+      c.mutate(rec(event.payload))
+      expect(JSON.stringify(event)).toContain(MARK)
+      expect(JSON.stringify(roleEventView(event))).toBe(before)
+      const { pages } = readAll(() => l.events)
+      if (c.split) expect(chunked(pages)).toBe(true)
+      expect(JSON.stringify(pages)).not.toContain(MARK)
+    })
+  }
+
+  test('不认识的检查器不带参数', () => {
+    const l = new Ledger()
+    const event = l.created()
+    const checks = arr(rec(rec(rec(event.payload).deliverable).spec).checks)
+    checks.push({ checker: 'future_checker', params: { secret: MARK } })
+    const view = roleEventView(event)
+    const out = JSON.stringify(view)
+    expect(out).not.toContain(MARK)
+    expect(out).toContain('{"checker":"future_checker","params":{}}')
   })
 })
 
@@ -443,8 +772,8 @@ describe('角色看到的事件经过净化（D6）', () => {
 /** 一个 4000 字的目标，按编码 12,011 字节以上（D8 的反例）。 */
 const LONG_GOAL = `${'目'.repeat(3990)}${'"'.repeat(5)}${'\u0007'.repeat(5)}`
 
-/** 一份合法约定：5 个选择字段、每个 20 个长选项，只算字段数组就有 11,246 字节以上（D8 的反例）。 */
-function bigSpec(): DeliverableSpec {
+/** 一份能加载的约定：5 个选择字段、每个 20 个长选项，只算字段数组就有 11,246 字节以上（D8 的反例）。 */
+function bigDeliverableSpec(): DeliverableSpec {
   return deliverableSpec.parse({
     title: '大约定',
     fields: Array.from({ length: 5 }, (_, f) => ({
@@ -456,23 +785,44 @@ function bigSpec(): DeliverableSpec {
         `${f}-${o} ${'option text '.repeat(8)}`.slice(0, 100),
       ),
     })),
-    checks: [{ checker: 'required_fields', params: { fields: ['pick_0', 'pick_1'] } }],
+    checks: [
+      { checker: 'required_fields', params: { fields: ['pick_0', 'pick_1'] } },
+      { checker: 'human_confirm', params: { prompt: 'first' } },
+    ],
   })
 }
 
+/** 每条 512 个字符的上下文（合同允许的最长），共 20 条。 */
+const FULL_CONTEXT = Array.from({ length: 20 }, (_, i) =>
+  `ctx-${i}-${'路"😀'.repeat(200)}`.slice(0, 512),
+)
+
 describe('领到的任务说明不超过 8 KB（D8）', () => {
   test('两个反例：11,246 字节的字段数组、4000 字的目标', () => {
-    const spec = bigSpec()
-    expect(jsonBytes(spec.fields)).toBeGreaterThanOrEqual(11_246)
-    expect(jsonBytes(spec)).toBeLessThan(16 * 1024)
+    const spec = bigDeliverableSpec()
+    expect(checkDeliverableSpec(spec, { registeredSecrets: noSecrets }).ok).toBe(true)
+    expect(bytes(spec.fields)).toBeGreaterThanOrEqual(11_246)
+    expect(bytes(spec)).toBeLessThan(16 * 1024)
     expect(LONG_GOAL.length).toBe(4000)
-    expect(jsonBytes(LONG_GOAL)).toBeGreaterThanOrEqual(12_011)
+    expect(bytes(LONG_GOAL)).toBeGreaterThanOrEqual(12_011)
+    // 按精简后的约定（各取首项）交的结果单是合法的。
+    const sheet = normalizeSheet(
+      spec,
+      {
+        summary: '完成',
+        fields: Object.fromEntries(
+          spec.fields.map((f) => [f.name, (f as { options: string[] }).options[0]]),
+        ),
+      },
+      { registeredSecrets: noSecrets },
+    )
+    expect(sheet.problems).toEqual([])
 
     // 只有大约定。
     const l1 = new Ledger()
     l1.created({ spec })
     const t1 = makeTask({ spec })
-    const b1 = taskBrief(t1, l1.events, ALPHA)
+    const b1 = brief(t1, l1.events, ALPHA)
     checkBrief(b1, t1, l1.events)
     expect(b1.deliverable?.fields_reduced).toBe(true)
     expect(b1.deliverable?.fields).toEqual(
@@ -482,13 +832,14 @@ describe('领到的任务说明不超过 8 KB（D8）', () => {
         required: ['pick_0', 'pick_1'].includes(f.name),
       })),
     )
+    expect(b1.deliverable?.human_check).toBe('first')
     expect(b1.more).toContain('交结果前先用 task_show 加 section=contract')
 
     // 只有长目标。
     const l2 = new Ledger()
     l2.created({ goal: LONG_GOAL })
     const t2 = makeTask({ goal: LONG_GOAL })
-    const b2 = taskBrief(t2, l2.events, ALPHA)
+    const b2 = brief(t2, l2.events, ALPHA)
     checkBrief(b2, t2, l2.events)
     expect(b2.goal_truncated).toBe(true)
     expect(b2.deliverable?.fields_reduced).toBe(false)
@@ -499,15 +850,62 @@ describe('领到的任务说明不超过 8 KB（D8）', () => {
     const l3 = new Ledger()
     l3.created({ goal: LONG_GOAL, spec })
     const t3 = makeTask({ goal: LONG_GOAL, spec })
-    const b3 = taskBrief(t3, l3.events, ALPHA)
+    const b3 = brief(t3, l3.events, ALPHA)
     checkBrief(b3, t3, l3.events)
     expect(b3.goal_truncated).toBe(true)
     expect(b3.deliverable === null || b3.deliverable.fields_reduced).toBe(true)
     expect(b3.more).toBe(BRIEF_MORE_CONTRACT_FIRST)
   })
 
+  test('多条人工确认要求全部保留；放不下时随约定精简或省略，并提示先读约定', () => {
+    const two = deliverableSpec.parse({
+      ...GENERAL,
+      checks: [
+        { checker: 'required_fields', params: { fields: ['note'] } },
+        { checker: 'human_confirm', params: { prompt: '先看 A' } },
+        { checker: 'human_confirm', params: { prompt: '再看 B' } },
+      ],
+    })
+    expect(checkDeliverableSpec(two, { registeredSecrets: noSecrets }).ok).toBe(true)
+    const b = brief(makeTask({ spec: two }), [], ALPHA)
+    expect(b.deliverable?.human_check).toBe('先看 A\n再看 B')
+    expect(b.deliverable?.fields_reduced).toBe(false)
+
+    const prompts = Array.from({ length: 9 }, (_, i) => `第 ${i} 条：${'仔细核对'.repeat(48)}`)
+    const ten = deliverableSpec.parse({
+      ...GENERAL,
+      checks: [
+        { checker: 'required_fields', params: { fields: ['note'] } },
+        ...prompts.map((prompt) => ({ checker: 'human_confirm', params: { prompt } })),
+      ],
+    })
+    expect(checkDeliverableSpec(ten, { registeredSecrets: noSecrets }).ok).toBe(true)
+    const t = makeTask({ spec: ten, goal: LONG_GOAL })
+    const crowded = brief(t, [], ALPHA)
+    checkBrief(crowded, t, [])
+    // 不会只留第一条：要么全部都在，要么整段省略并提示先读约定。
+    if (crowded.deliverable !== null) {
+      expect(crowded.deliverable.human_check).toBe(prompts.join('\n'))
+    } else {
+      expect(crowded.deliverable_omitted).toBe(true)
+    }
+    expect(crowded.more).toBe(BRIEF_MORE_CONTRACT_FIRST)
+  })
+
+  test('上下文合计按最终编码计（方括号与逗号也算）', () => {
+    const context = Array(20).fill('z'.repeat(11))
+    expect(bytes({ text: 'z'.repeat(11), truncated: false })).toBe(40)
+    const t = makeTask({ context })
+    const b = brief(t, [], ALPHA)
+    checkBrief(b, t, [])
+    // 20 项逐项相加正好 800，数组编码是 821；只能放 19 项（780 字节）。
+    expect(b.context).toHaveLength(19)
+    expect(bytes(b.context)).toBe(780)
+    expect(b.context_omitted).toBe(1)
+  })
+
   test('放不下精简约定时整段省略，并提示先读 contract', () => {
-    // 超出合法范围的输入只对纯函数测：40 个长字段名。
+    // 压力测试：超出合法范围的约定（300 个长字段名），只对纯函数测。
     const spec = {
       ...GENERAL,
       fields: Array.from({ length: 300 }, (_, i) => ({
@@ -521,8 +919,8 @@ describe('领到的任务说明不超过 8 KB（D8）', () => {
     const l = new Ledger()
     l.created()
     const t = { ...makeTask(), deliverable: { name: 'general', version: VERSION, spec } }
-    const b = taskBrief(t, l.events, ALPHA)
-    expect(measure(b)).toBeLessThanOrEqual(BRIEF_MAX_BYTES)
+    const b = brief(t, l.events, ALPHA)
+    expect(bytes(b)).toBeLessThanOrEqual(BRIEF_MAX_BYTES)
     expect(b.deliverable).toBeNull()
     expect(b.deliverable_omitted).toBe(true)
     expect(b.more).toBe(BRIEF_MORE_CONTRACT_FIRST)
@@ -532,19 +930,16 @@ describe('领到的任务说明不超过 8 KB（D8）', () => {
     const goal = '长"\n'.repeat(6667).slice(0, 20_000)
     const context = Array.from({ length: 50 }, (_, i) => `上下文 ${i} ${'说明'.repeat(250)}`)
     const t = { ...makeTask(), contract: { ...makeTask().contract, goal, context } } as BriefTask
-    const b = taskBrief(t, [], ALPHA)
+    const b = brief(t, [], ALPHA)
     checkBrief(b, t, [])
     expect(b.goal_truncated).toBe(true)
     expect(b.context.every((c) => c.truncated)).toBe(true)
     expect(b.context_omitted).toBeGreaterThan(40)
   })
 
-  test('100 轮往返后，最早没回答的提问仍置顶，换手留言与三行记录都在', () => {
+  test('100 轮往返、上下文写满后，最早没回答的提问仍置顶，换手留言与三行记录都在', () => {
     const l = new Ledger()
-    l.created({
-      goal: LONG_GOAL,
-      context: Array.from({ length: 20 }, (_, i) => `ctx-${i}-${'路'.repeat(150)}`),
-    })
+    l.created({ goal: LONG_GOAL, context: FULL_CONTEXT })
     l.claimed('alpha', 1)
     const question = l.question('alpha', '数据源用 A 还是 B？')
     l.handoff('beta', 1, 2, '前一位卡在数据源上，先按 A 做')
@@ -555,10 +950,11 @@ describe('领到的任务说明不超过 8 KB（D8）', () => {
     }
     const t = makeTask({
       goal: LONG_GOAL,
-      context: Array.from({ length: 20 }, (_, i) => `ctx-${i}-${'路'.repeat(150)}`),
+      context: FULL_CONTEXT,
       claim: { claimant: 'role:beta', claim: 2, due_at: '2026-12-03T00:00:00.000Z' },
     })
-    const b = taskBrief(t, l.events, BETA)
+    expect(FULL_CONTEXT.every((c) => c.length === 512)).toBe(true)
+    const b = brief(t, l.events, BETA)
     checkBrief(b, t, l.events)
     expect(b.pinned.open_question).toEqual({
       seq: question.seq,
@@ -581,43 +977,45 @@ describe('领到的任务说明不超过 8 KB（D8）', () => {
       signed_by: '使用者（退回了这份结果单）',
     })
     expect(b.goal_truncated).toBe(true)
+    expect(b.context.every((c) => c.truncated)).toBe(true)
     expect(b.context_omitted).toBeGreaterThan(0)
     expect(b.history_omitted).toBeGreaterThan(9)
   })
 
   test('超过 600 字节的提问被截短并标明，历史能还原原文', () => {
     const long = `${'这个问题很长'.repeat(40)}😀结尾`
-    expect(jsonBytes(long)).toBeGreaterThan(BRIEF_PINNED_ITEM_MAX_BYTES)
+    expect(bytes(long)).toBeGreaterThan(BRIEF_PINNED_ITEM_MAX_BYTES)
     const l = new Ledger()
     l.created()
     l.claimed('alpha', 1)
     const q = l.question('alpha', long)
     const stored = storedQuestion(q)
-    const b = taskBrief(makeTask({ status: 'blocked' }), l.events, ALPHA)
+    const b = brief(makeTask({ status: 'blocked' }), l.events, ALPHA)
     const pinned = b.pinned.open_question
     expect(pinned?.truncated).toBe(true)
-    expect(jsonBytes(pinned)).toBeLessThanOrEqual(BRIEF_PINNED_ITEM_MAX_BYTES)
-    expect(stored.startsWith(pinned?.text ?? 'x')).toBe(true)
-    expect(wellFormed(pinned?.text ?? '')).toBe(true)
-    const restored = readAll(() => l.events).restored.find((v) => v.seq === q.seq)
-    expect(restored?.type === 'task.blocked' && restored.payload.question?.text).toBe(stored)
+    expect(bytes(pinned)).toBeLessThanOrEqual(BRIEF_PINNED_ITEM_MAX_BYTES)
+    expect(graphemePrefix(stored, pinned?.text ?? 'x')).toBe(true)
+    const { texts } = readAll(() => l.events)
+    expect(texts).toEqual(visibleTexts(l.events))
+    expect(texts.some((t) => t.includes(JSON.stringify(stored)))).toBe(true)
   })
 
   test('原文不到 600 字节但转义后超过的提问按最终编码截短', () => {
     const tricky = '"\\\n'.repeat(180).trim()
-    expect(new TextEncoder().encode(tricky).length).toBeLessThan(BRIEF_PINNED_ITEM_MAX_BYTES)
-    expect(jsonBytes(tricky)).toBeGreaterThan(BRIEF_PINNED_ITEM_MAX_BYTES)
+    expect(Buffer.byteLength(tricky, 'utf8')).toBeLessThan(BRIEF_PINNED_ITEM_MAX_BYTES)
+    expect(bytes(tricky)).toBeGreaterThan(BRIEF_PINNED_ITEM_MAX_BYTES)
     const l = new Ledger()
     l.created()
     l.claimed('alpha', 1)
     const q = l.question('alpha', tricky)
     expect(storedQuestion(q)).toBe(tricky)
-    const b = taskBrief(makeTask({ status: 'blocked' }), l.events, ALPHA)
+    const b = brief(makeTask({ status: 'blocked' }), l.events, ALPHA)
     expect(b.pinned.open_question?.truncated).toBe(true)
-    expect(jsonBytes(b.pinned.open_question)).toBeLessThanOrEqual(BRIEF_PINNED_ITEM_MAX_BYTES)
+    expect(bytes(b.pinned.open_question)).toBeLessThanOrEqual(BRIEF_PINNED_ITEM_MAX_BYTES)
     expect(tricky.startsWith(b.pinned.open_question?.text ?? 'x')).toBe(true)
-    const restored = readAll(() => l.events).restored.find((v) => v.seq === q.seq)
-    expect(restored?.type === 'task.blocked' && restored.payload.question?.text).toBe(tricky)
+    const { texts } = readAll(() => l.events)
+    expect(texts).toEqual(visibleTexts(l.events))
+    expect(texts.some((t) => t.includes(JSON.stringify(tricky)))).toBe(true)
   })
 
   test('换手后：新一任的提问没答时置顶它，答了恢复旧的提问，回答作为最近的回答', () => {
@@ -627,15 +1025,15 @@ describe('领到的任务说明不超过 8 KB（D8）', () => {
     const qa = l.question('alpha', 'A 的问题')
     l.handoff('beta', 1, 2, '交给 B')
     const t = makeTask({ claim: { claimant: 'role:beta', claim: 2 } })
-    expect(taskBrief(t, l.events, BETA).pinned.open_question?.seq).toBe(qa.seq)
+    expect(brief(t, l.events, BETA).pinned.open_question?.seq).toBe(qa.seq)
 
     const qb = l.question('beta', 'B 的问题')
-    const blocked = taskBrief({ ...t, status: 'blocked' }, l.events, BETA)
+    const blocked = brief({ ...t, status: 'blocked' }, l.events, BETA)
     expect(blocked.pinned.open_question?.seq).toBe(qb.seq)
     expect(blocked.pinned.last_answer).toBeUndefined()
 
     l.reply(1, '回答 B')
-    const answered = taskBrief(t, l.events, BETA)
+    const answered = brief(t, l.events, BETA)
     expect(answered.pinned.open_question?.seq).toBe(qa.seq)
     expect(answered.pinned.open_question?.text).toBe('A 的问题')
     expect(answered.pinned.last_answer?.text).toBe('回答 B')
@@ -651,23 +1049,43 @@ describe('领到的任务说明不超过 8 KB（D8）', () => {
     l.handoff('gamma', 2, 3)
     l.question('gamma', '问题三')
     const t = makeTask({ claim: { claimant: 'role:gamma', claim: 3 } })
-    expect(taskBrief(t, l.events, principal('gamma')).pinned.open_question?.text).toBe('问题三')
+    expect(brief(t, l.events, principal('gamma')).pinned.open_question?.text).toBe('问题三')
     l.reply(1, '答问题三')
-    const b = taskBrief(t, l.events, principal('gamma'))
+    const b = brief(t, l.events, principal('gamma'))
     expect(b.pinned.open_question?.seq).toBe(q2.seq)
     // 换手没有留言时不算换手留言。
     expect(b.pinned.last_handoff_note).toBeUndefined()
   })
 
   test('目标在表情和多字节字符处截短时不切开字符', () => {
-    for (const unit of ['😀', '中', 'é', '"', '\u0001']) {
+    for (const unit of ['😀', '中', 'é', '"', '\u0001', '👍🏽', '👩‍💻', 'é']) {
       const goal = unit.repeat(Math.floor(4000 / unit.length))
       const t = makeTask({ goal })
-      const b = taskBrief(t, [], ALPHA)
+      const b = brief(t, [], ALPHA)
       checkBrief(b, t, [])
       expect(b.goal_truncated).toBe(true)
-      expect([...b.goal].every((c) => c === unit)).toBe(true)
+      expect(segs(b.goal).every((c) => c === unit)).toBe(true)
     }
+  })
+
+  test('按使用者看到的字形截短：带肤色的表情、连接符表情、组合重音不会被切开', () => {
+    // 目标：2994 个 x 加 👍🏽，3000 字节的上限落在表情中间。
+    const goal = `${'x'.repeat(2994)}👍🏽x`
+    const b = brief(makeTask({ goal }), [], ALPHA)
+    expect(b.goal).toBe('x'.repeat(2994))
+    // 上下文：200 字节的上限落在 👩‍💻 中间。
+    const ctx = `${'y'.repeat(195)}👩‍💻z`
+    const c = brief(makeTask({ context: [ctx] }), [], ALPHA)
+    expect(c.context[0]).toEqual({ text: 'y'.repeat(195), truncated: true })
+    // 置顶：600 字节的上限落在一串组合重音里。
+    const l = new Ledger()
+    l.created()
+    l.claimed('alpha', 1)
+    const q = storedQuestion(l.question('alpha', `${'问'.repeat(170)}${'é'.repeat(40)}`))
+    const p = brief(makeTask({ status: 'blocked' }), l.events, ALPHA).pinned.open_question
+    expect(p?.truncated).toBe(true)
+    expect(graphemePrefix(q, p?.text ?? 'x')).toBe(true)
+    expect(p?.text.endsWith('e')).toBe(false)
   })
 
   test('省略计数从 9 升到 10 时仍不超过', () => {
@@ -678,15 +1096,19 @@ describe('领到的任务说明不超过 8 KB（D8）', () => {
       l.claimed('alpha', 1)
       for (let i = 0; i < rounds; i++) l.returned(i + 1, `原因 ${'很长'.repeat(80)}`)
       const t = makeTask({ goal: LONG_GOAL, claim: { claimant: 'role:alpha', claim: 1 } })
-      const b = taskBrief(t, l.events, ALPHA)
+      const b = brief(t, l.events, ALPHA)
       checkBrief(b, t, l.events)
       seen.add(b.history_omitted)
     }
     expect(seen.has(9)).toBe(true)
     expect(seen.has(10)).toBe(true)
   })
+})
 
-  test('三行记录：代交与本人确认', () => {
+// ---------- 三行记录 ----------
+
+describe('谁处理、谁交的、谁签收（D12）', () => {
+  test('代交与本人确认；没人领时', () => {
     const l = new Ledger()
     l.created()
     l.push('task.claimed', 'role:alpha', {
@@ -707,13 +1129,13 @@ describe('领到的任务说明不超过 8 KB（D8）', () => {
       deliverable_version: VERSION,
     })
     l.push('task.accepted', 'user', { submission_id: subId(1), self_confirmed: true })
-    const b = taskBrief(makeTask({ status: 'done' }), l.events, BETA)
+    const b = brief(makeTask({ status: 'done' }), l.events, BETA)
     expect(b.record).toEqual({
       handled_by: '角色 alpha（领取已结束）',
       submitted_by: `凭据 ${tokId(7)}，角色 alpha代使用者交`,
       signed_by: '使用者，本人确认（由 agent 代交）',
     })
-    const none = taskBrief(makeTask({ status: 'queued' }), [], ALPHA)
+    const none = brief(makeTask({ status: 'queued' }), [], ALPHA)
     expect(none.record).toEqual({
       handled_by: '还没有人领',
       submitted_by: '还没有交结果',
@@ -721,22 +1143,167 @@ describe('领到的任务说明不超过 8 KB（D8）', () => {
     })
     expect(none.claim).toBeNull()
   })
+
+  const VOIDED = {
+    handled_by: '角色 alpha（领取已结束）',
+    submitted_by: '已交的结果单都已作废',
+    signed_by: '无需签收',
+  }
+
+  test('验收中取消：待验收的结果单作废，不再显示还没签收', () => {
+    const l = new Ledger()
+    l.created()
+    l.claimed('alpha', 1)
+    l.submitted('alpha', 1, 1, '交了', [], 1)
+    l.checked(1)
+    l.cancelled()
+    expect(brief(makeTask({ status: 'cancelled' }), l.events, BETA).record).toEqual(VOIDED)
+  })
+
+  test('第一份退回、第二份等验收时取消：显示第一份，它已被退回', () => {
+    const l = new Ledger()
+    l.created()
+    l.claimed('alpha', 1)
+    l.submitted('alpha', 1, 1, '第一份', [], 1)
+    l.checked(1)
+    l.returned(1, '再改改')
+    l.submitted('alpha', 1, 2, '第二份', [], 2)
+    l.checked(2)
+    l.cancelled()
+    expect(brief(makeTask({ status: 'cancelled' }), l.events, BETA).record).toEqual({
+      handled_by: '角色 alpha（领取已结束）',
+      submitted_by: `凭据 ${tokId(1)}，角色 alpha自己交`,
+      signed_by: '使用者（退回了这份结果单）',
+    })
+  })
+
+  test('换手作废：作废的那份不算，新一任还没交', () => {
+    const l = new Ledger()
+    l.created()
+    l.claimed('alpha', 1)
+    l.submitted('alpha', 1, 1, '交了', [], 3)
+    l.checked(1)
+    l.handoff('beta', 1, 2, '换人', 1)
+    const b = brief(makeTask({ claim: { claimant: 'role:beta', claim: 2 } }), l.events, BETA)
+    expect(b.record).toEqual({ ...VOIDED, handled_by: '你（角色 beta）' })
+  })
+})
+
+// ---------- 固定字段撑爆 ----------
+
+describe('必留的部分本身放不下时返回失败', () => {
+  const longWsName = `ws/${'w'.repeat(8192)}`
+  const longTime = (digits: number) => `2026-12-03T00:00:00.${'0'.repeat(digits)}Z`
+
+  test('超长项目标识：说明和列表项都返回 validation_failed', () => {
+    const t = makeTask({ goal: '短目标' })
+    const longWs = {
+      ...t,
+      workspace: longWsName,
+      contract: { ...t.contract, workspace: longWsName },
+    }
+    expect(taskView.safeParse(longWs).success).toBe(true)
+    for (const result of [taskBrief(longWs, [], ALPHA), briefListItem(longWs)]) {
+      expect(result.ok).toBe(false)
+      if (!result.ok) expect(result.error.code).toBe('validation_failed')
+    }
+  })
+
+  test('带上千位小数秒的截止时间：列表项与说明各自返回 validation_failed', () => {
+    const forList = makeTask({
+      claim: { claimant: 'role:alpha', claim: 1, due_at: longTime(1000) },
+    })
+    expect(taskView.safeParse(forList).success).toBe(true)
+    const list = briefListItem(forList)
+    expect(list.ok).toBe(false)
+    if (!list.ok) expect(list.error.code).toBe('validation_failed')
+
+    const forBrief = makeTask({
+      claim: { claimant: 'role:alpha', claim: 1, due_at: longTime(9000) },
+    })
+    expect(taskView.safeParse(forBrief).success).toBe(true)
+    const b = taskBrief(forBrief, [], ALPHA)
+    expect(b.ok).toBe(false)
+    if (!b.ok) expect(b.error.code).toBe('validation_failed')
+  })
+
+  test('置顶项的时间超长、一项装不进 600 字节：返回 validation_failed', () => {
+    const l = new Ledger()
+    l.created()
+    l.claimed('alpha', 1)
+    const q = l.question('alpha', '问一下')
+    const longTs = ledgerEvent.parse({ ...q, ts: longTime(700) }) as LedgerEvent
+    const events = [...l.events.slice(0, -1), longTs]
+    const result = taskBrief(makeTask({ status: 'blocked' }), events, ALPHA)
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error.code).toBe('validation_failed')
+  })
+
+  test('成功对照：标准毫秒时间、250 字符项目、128 字符任务编号、24 字符角色', () => {
+    const ws = `ws/${'p'.repeat(250)}`
+    const id = `t${'1'.repeat(127)}`
+    const role = `r${'o'.repeat(23)}`
+    expect(id).toHaveLength(128)
+    expect(role).toHaveLength(24)
+    const spec = bigDeliverableSpec()
+    const l = new Ledger(id, ws)
+    l.created({ goal: LONG_GOAL, context: FULL_CONTEXT, spec })
+    l.claimed(role, 1)
+    l.question(role, '要不要先停一下？')
+    for (let i = 0; i < 30; i++) {
+      l.submitted(role, 1, i + 1, `第 ${i} 版`)
+      l.returned(i + 1, '再改')
+    }
+    const t = makeTask({
+      id,
+      workspace: ws,
+      goal: LONG_GOAL,
+      context: FULL_CONTEXT,
+      spec,
+      assignee: role,
+      claim: { claimant: `role:${role}`, claim: 1, due_at: '2026-12-03T00:00:00.000Z' },
+    })
+    const b = brief(t, l.events, principal(role))
+    checkBrief(b, t, l.events)
+    const item = listItem(t)
+    expect(bytes(item)).toBeLessThanOrEqual(BRIEF_LIST_ITEM_MAX_BYTES)
+    expect(briefListItemSchema.parse(item)).toEqual(item)
+  })
 })
 
 // ---------- 历史分页 ----------
 
 describe('历史分页能读完（D8）', () => {
-  test('20 KB 的单条事件切成几片，切点不切开字符，拼起来逐字相同；期间新写入的不进这次翻页', () => {
+  test('合法结果单（五个 4000 字的文本字段写满）分页后逐字节还原', () => {
+    const fields = Object.fromEntries(fiveTextFields().map((f) => [f.name, f.text]))
+    const sheet = normalizeSheet(
+      FIVE_TEXT_SPEC,
+      { summary: '五段写满', fields },
+      { registeredSecrets: noSecrets },
+    )
+    expect(sheet.problems).toEqual([])
+    const l = new Ledger()
+    l.created({ spec: FIVE_TEXT_SPEC })
+    l.claimed('alpha', 1)
+    const big = l.submitted('alpha', 1, 1, '五段写满', sheet.sheet.fields)
+    expect(bytes(roleEventView(big))).toBeGreaterThan(40_000)
+    const { pages, texts } = readAll(() => l.events)
+    expect(chunked(pages)).toBe(true)
+    expect(texts).toEqual(visibleTexts(l.events))
+    expect(texts.join('')).toBe(visibleTexts(l.events).join(''))
+  })
+
+  test('压力测试：20 KB 的单条事件切成几片，拼起来逐字相同；期间新写入的不进这次翻页', () => {
+    // 单个字段 9600 个码点，超出合法结果单的长度，只用来压分片。
     const l = new Ledger()
     l.created()
     l.claimed('alpha', 1)
-    // 字段写满：中文、表情、引号、反斜杠、换行交错，切点必然落在它们附近。
     const text = Array.from({ length: 3200 }, (_, i) =>
       ['中', '😀', '"', '\\', '\n', 'a'][i % 6]?.repeat(3),
     ).join('')
     const big = l.submitted('alpha', 1, 1, '大结果单', [{ name: 'note', type: 'text', text }])
-    expect(jsonBytes(roleEventView(big))).toBeGreaterThan(20_000)
-    const { pages, restored } = readAll(
+    expect(bytes(roleEventView(big))).toBeGreaterThan(20_000)
+    const { pages, texts } = readAll(
       () => l.events,
       () => {
         l.checked(1)
@@ -745,7 +1312,7 @@ describe('历史分页能读完（D8）', () => {
     )
     expect(pages[0]?.until_seq).toBe(big.seq)
     expect(pages.length).toBeGreaterThanOrEqual(3)
-    expect(restored).toEqual(visibleViews(l.events, big.seq))
+    expect(texts).toEqual(visibleTexts(l.events, big.seq))
     const parts = pages.flatMap((p) => p.items).filter((i) => i.seq === big.seq)
     expect(parts.length).toBeGreaterThanOrEqual(3)
     // 每页都前进：片号连续、没有重复。
@@ -773,21 +1340,65 @@ describe('历史分页能读完（D8）', () => {
     }
     const fit = readAll(() => build(lo))
     expect(fit.pages.length).toBe(1)
-    expect(fit.restored).toEqual(visibleViews(build(lo)))
+    expect(fit.texts).toEqual(visibleTexts(build(lo)))
 
     const over = readAll(() => build(lo + 1))
     expect(over.pages.length).toBe(2)
     expect(over.pages[1]?.items).toHaveLength(1)
     expect(over.pages[1]?.items[0]).toHaveProperty('event')
-    expect(over.restored).toEqual(visibleViews(build(lo + 1)))
+    expect(over.texts).toEqual(visibleTexts(build(lo + 1)))
   })
 
-  test('游标对不上时返回 invalid_arguments', () => {
+  test('非法游标一律返回 invalid_arguments，不抛异常、不跳过事件', () => {
     const l = new Ledger()
     l.created()
-    const result = briefHistoryPage(l.events, { until_seq: 1, next: { seq: 1, part: 3 } })
-    expect(result.ok).toBe(false)
-    if (!result.ok) expect(result.error.code).toBe('invalid_arguments')
+    l.push('task.reported', 'node', {
+      status: 'progress',
+      summary: 'x',
+      attempt: 1,
+      lease_id: 'l1',
+    })
+    l.push(
+      'inbox.item_created',
+      'hub',
+      { item_id: 'blk.1', level: 'decide', source: 'task', source_ref: TASK, title: 'x' },
+      'none',
+    )
+    l.push('inbox.item_closed', 'hub', { item_id: 'blk.1', reason: 'answered' }, 'none')
+    l.claimed('alpha', 1)
+    expect(l.events.map((e) => [e.seq, roleEventView(e) !== null])).toEqual([
+      [1, true],
+      [2, false],
+      [3, false],
+      [4, false],
+      [5, true],
+    ])
+    const bad: HistoryCursor[] = [
+      { until_seq: 5, next: { seq: 1, part: -1 } },
+      { until_seq: 5, next: { seq: 1, part: 0.5 } },
+      { until_seq: 5, next: { seq: 1, part: Number.NaN } },
+      { until_seq: 5, next: { seq: Number.NaN, part: 0 } },
+      { until_seq: 5, next: { seq: 1, part: 3 } },
+      { until_seq: 5, next: { seq: 3, part: 0 } },
+      { until_seq: -1 },
+      { until_seq: 1.5 },
+      { until_seq: Number.NaN },
+      { until_seq: 3 },
+      { until_seq: 999 },
+      { until_seq: 999, next: { seq: 1, part: 0 } },
+    ]
+    for (const cursor of bad) {
+      const result = briefHistoryPage(l.events, cursor)
+      expect(result.ok).toBe(false)
+      if (!result.ok) expect(result.error.code).toBe('invalid_arguments')
+    }
+    // 合法的续页上界：可见事件的序号，或空历史时首读给出的 0。
+    expect(briefHistoryPage(l.events, { until_seq: 1 }).ok).toBe(true)
+    expect(briefHistoryPage(l.events, { until_seq: 5, next: { seq: 5, part: 0 } }).ok).toBe(true)
+    expect(briefHistoryPage(l.events, { until_seq: 0 })).toEqual({
+      ok: true,
+      data: { until_seq: 0, items: [], next: null },
+    })
   })
 
   test('没有可见事件时一页就结束', () => {
@@ -800,33 +1411,39 @@ describe('历史分页能读完（D8）', () => {
 
 describe('列表项不超过 1 KB（D8）', () => {
   test('目标截到 200 字；转义后仍太长时按编码再截', () => {
-    const short = briefListItem(makeTask({ goal: '短目标' }))
+    const short = listItem(makeTask({ goal: '短目标' }))
     expect(short.goal).toBe('短目标')
     expect(short.goal_truncated).toBe(false)
 
-    const long = briefListItem(makeTask({ goal: LONG_GOAL, assignee: 'alpha' }))
+    const long = listItem(makeTask({ goal: LONG_GOAL, assignee: 'alpha' }))
     expect([...long.goal]).toHaveLength(BRIEF_LIST_GOAL_MAX_CHARS)
     expect(long.goal_truncated).toBe(true)
     expect(long.assignee).toBe('alpha')
 
-    const escaped = briefListItem(
+    const escaped = listItem(
       makeTask({
         goal: '\u0001'.repeat(400),
         claim: { claimant: 'role:alpha', claim: 1, due_at: '2026-12-02T00:00:00.000Z' },
       }),
     )
-    expect(jsonBytes(escaped)).toBeLessThanOrEqual(BRIEF_LIST_ITEM_MAX_BYTES)
-    expect(jsonBytes(escaped)).toBeGreaterThan(BRIEF_LIST_ITEM_MAX_BYTES - 6)
+    expect(bytes(escaped)).toBeLessThanOrEqual(BRIEF_LIST_ITEM_MAX_BYTES)
+    expect(bytes(escaped)).toBeGreaterThan(BRIEF_LIST_ITEM_MAX_BYTES - 6)
     expect([...escaped.goal].length).toBeLessThan(BRIEF_LIST_GOAL_MAX_CHARS)
     expect(escaped.goal_truncated).toBe(true)
     expect(escaped.claimant).toBe('role:alpha')
 
     for (const unit of ['😀', '中', '"']) {
-      const item = briefListItem(makeTask({ goal: unit.repeat(2000) }))
-      expect(jsonBytes(item)).toBeLessThanOrEqual(BRIEF_LIST_ITEM_MAX_BYTES)
+      const item = listItem(makeTask({ goal: unit.repeat(2000) }))
+      expect(bytes(item)).toBeLessThanOrEqual(BRIEF_LIST_ITEM_MAX_BYTES)
       expect(briefListItemSchema.parse(item)).toEqual(item)
       expect(wellFormed(item.goal)).toBe(true)
     }
+  })
+
+  test('200 字的边界落在连接符表情或组合重音里时退回完整字形', () => {
+    expect(listItem(makeTask({ goal: `${'x'.repeat(199)}👩‍💻` })).goal).toBe('x'.repeat(199))
+    expect(listItem(makeTask({ goal: `${'x'.repeat(199)}é` })).goal).toBe('x'.repeat(199))
+    expect(listItem(makeTask({ goal: `${'x'.repeat(198)}é` })).goal).toBe(`${'x'.repeat(198)}é`)
   })
 })
 
@@ -886,10 +1503,14 @@ function randomSpec(r: ReturnType<typeof rng>): DeliverableSpec {
       ],
     })
     // 只要能正常加载的约定（文件不超过 16 KiB）。
-    if (spec.success && jsonBytes(spec.data) <= 16 * 1024) return spec.data
+    if (spec.success && bytes(spec.data) <= 16 * 1024) return spec.data
   }
 }
 
+/**
+ * 随机任务。约定、目标、上下文都在合法范围内；事件序列是压力测试：单条事件各自过落账模式，
+ * 但结果单字段（含 30,000 字的 f_0）和提问次序不保证能按真实流程入账。
+ */
 function randomCase(seed: number) {
   const r = rng(seed)
   const spec = randomSpec(r)
@@ -953,20 +1574,21 @@ function randomCase(seed: number) {
   return { task, events: l.events }
 }
 
-describe('性质：合法数据下说明不超过 8 KB、分页能还原', () => {
+describe('性质：说明要么不超过 8 KB，要么返回失败；分页能还原', () => {
   test('任务说明', () => {
     for (let seed = 1; seed <= 60; seed++) {
       const { task, events } = randomCase(seed)
-      const brief = taskBrief(task, events, ALPHA)
-      checkBrief(brief, task, events)
+      const result = taskBrief(task, events, ALPHA)
+      if (result.ok) checkBrief(result.data, task, events)
+      else expect(result.error.code).toBe('validation_failed')
     }
   })
 
   test('历史分页', () => {
     for (let seed = 101; seed <= 130; seed++) {
       const { events } = randomCase(seed)
-      const { restored } = readAll(() => events)
-      expect(restored).toEqual(visibleViews(events))
+      const { texts } = readAll(() => events)
+      expect(texts).toEqual(visibleTexts(events))
     }
   })
 })

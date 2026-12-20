@@ -1,13 +1,26 @@
 import { z } from 'zod'
-import { pinnedDeliverable } from '../deliverables/schema.ts'
+import {
+  humanConfirmParams,
+  pinnedDeliverable,
+  requiredFieldsParams,
+} from '../deliverables/schema.ts'
+import type {
+  DeliverableCheckSpec,
+  DeliverableFieldSpec,
+  PinnedDeliverable,
+  SheetProblem,
+} from '../deliverables/types.ts'
 import { actor, timestamp } from '../ledger/common.ts'
+import type { CheckResult, Credential, NormalizedField } from '../ledger/delivery.ts'
 import { eventPayloads } from '../ledger/events.ts'
 import type { TaskEventOut } from '../ledger/protocol.ts'
 import { deliveryContractShape, replyId, replyKind } from '../ledger/task.ts'
+import type { ReportQuestion } from '../ledger/worker-report.ts'
 
 /**
  * 角色看到的事件（add-role-claims D6）：任务说明的历史与 `section=history` 共用。
- * 按白名单逐类型挑字段，账本载荷以后加了字段也不会顺带漏给角色；
+ * 按白名单逐类型、逐层挑字段重建（凭据、约定副本、字段、证据、检查结果、问题选项、换手后的领取
+ * 这些嵌套对象也一样），账本载荷以后在任何一层加了字段都不会顺带漏给角色；
  * 名单之外的事件（收件箱、主管、策略、托管执行、试单观察与结束）一律不出现。
  */
 
@@ -42,12 +55,29 @@ const roleEventPayloads = {
     }),
     deliverable: pinnedDeliverable.optional(),
   }),
-  'task.claimed': eventPayloads['task.claimed'],
+  'task.claimed': eventPayloads['task.claimed'].pick({
+    claim_id: true,
+    claimant: true,
+    credential: true,
+    due_at: true,
+  }),
   // 不含提交键与内容摘要。
-  'task.submitted': eventPayloads['task.submitted'].omit({ submit_key: true, digest: true }),
-  'task.checked': eventPayloads['task.checked'],
-  'task.accepted': eventPayloads['task.accepted'],
-  'task.returned': eventPayloads['task.returned'],
+  'task.submitted': eventPayloads['task.submitted'].pick({
+    submission_id: true,
+    claim_id: true,
+    credential: true,
+    on_behalf_of: true,
+    summary: true,
+    fields: true,
+    deliverable_version: true,
+  }),
+  'task.checked': eventPayloads['task.checked'].pick({ submission_id: true, results: true }),
+  'task.accepted': eventPayloads['task.accepted'].pick({
+    submission_id: true,
+    self_confirmed: true,
+    note: true,
+  }),
+  'task.returned': eventPayloads['task.returned'].pick({ submission_id: true, reason: true }),
   'task.blocked': z.strictObject({
     reason: blocked.reason,
     message: blocked.message,
@@ -70,8 +100,17 @@ const roleEventPayloads = {
     retry_reason: true,
     note: true,
   }),
-  'task.handed_off': eventPayloads['task.handed_off'],
-  'task.claim_expired': eventPayloads['task.claim_expired'],
+  'task.handed_off': eventPayloads['task.handed_off'].pick({
+    mode: true,
+    from_claim_id: true,
+    previous_claim_id: true,
+    previous_claimant: true,
+    stop_confirmed_claim_id: true,
+    voided_submission_id: true,
+    to_claim: true,
+    note: true,
+  }),
+  'task.claim_expired': eventPayloads['task.claim_expired'].pick({ claim_id: true, due_at: true }),
 } satisfies Record<RoleVisibleEventType, z.ZodType>
 
 type RolePayload<T extends RoleVisibleEventType> = z.infer<(typeof roleEventPayloads)[T]>
@@ -117,34 +156,140 @@ export const isRoleVisibleEventType = (type: string): type is RoleVisibleEventTy
 const defined = <T extends Record<string, unknown>>(value: T): T =>
   Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T
 
+// ---------- 逐层重建：只挑公开字段 ----------
+
+const publicCredential = (c: Credential): Credential =>
+  c.kind === 'user'
+    ? { kind: 'user' }
+    : { id: c.id, role_id: c.role_id, kind: c.kind, delegate: c.delegate }
+
+function publicFieldSpec(f: DeliverableFieldSpec): DeliverableFieldSpec {
+  const base = { name: f.name, label: f.label, help: f.help }
+  switch (f.type) {
+    case 'text':
+      return { ...base, type: 'text', max_length: f.max_length }
+    case 'choice':
+      return { ...base, type: 'choice', options: [...f.options] }
+    case 'number':
+      return defined({
+        ...base,
+        type: 'number' as const,
+        min: f.min,
+        max: f.max,
+        integer: f.integer,
+      })
+    default:
+      return { ...base, type: 'evidence', max_items: f.max_items }
+  }
+}
+
+/**
+ * 检查器参数是开放字典：认识的检查器只挑它自己的参数键再按模式校验（以后多出的键不影响），
+ * 不认识的检查器不带参数。任务说明算必填字段和人工确认提示也用它。
+ */
+export function knownCheckParams(c: DeliverableCheckSpec): Record<string, unknown> {
+  const params = c.params as Record<string, unknown>
+  if (c.checker === 'required_fields') {
+    const p = requiredFieldsParams.safeParse({ fields: params.fields })
+    return p.success ? { fields: [...p.data.fields] } : {}
+  }
+  if (c.checker === 'human_confirm') {
+    const p = humanConfirmParams.safeParse({ prompt: params.prompt })
+    return p.success ? { prompt: p.data.prompt } : {}
+  }
+  return {}
+}
+
+const publicCheck = (c: DeliverableCheckSpec): DeliverableCheckSpec => ({
+  checker: c.checker,
+  params: knownCheckParams(c),
+})
+
+const publicDeliverable = (d: PinnedDeliverable): PinnedDeliverable => ({
+  name: d.name,
+  version: d.version,
+  spec: {
+    title: d.spec.title,
+    description: d.spec.description,
+    fields: d.spec.fields.map(publicFieldSpec),
+    checks: d.spec.checks.map(publicCheck),
+    observation: d.spec.observation === null ? null : { days: d.spec.observation.days },
+  },
+})
+
+function publicField(f: NormalizedField): NormalizedField {
+  switch (f.type) {
+    case 'text':
+      return { name: f.name, type: 'text', text: f.text }
+    case 'choice':
+      return { name: f.name, type: 'choice', choice: f.choice }
+    case 'number':
+      return { name: f.name, type: 'number', number: f.number }
+    default:
+      return {
+        name: f.name,
+        type: 'evidence',
+        refs: f.refs.map((r) => ({ kind: r.kind, ref: r.ref })),
+      }
+  }
+}
+
+const publicProblem = (p: SheetProblem): SheetProblem =>
+  p.target === 'field'
+    ? { target: 'field', field: p.field, label: p.label, code: p.code, message: p.message }
+    : { target: p.target, field: null, label: p.label, code: p.code, message: p.message }
+
+function publicCheckResult(r: CheckResult): CheckResult {
+  const base = { index: r.index, checker: r.checker }
+  if (r.outcome === 'fail') {
+    return { ...base, phase: 'intake', outcome: 'fail', problems: r.problems.map(publicProblem) }
+  }
+  if (r.outcome === 'needs_human') {
+    return { ...base, phase: 'review', outcome: 'needs_human', prompt: r.prompt }
+  }
+  return { ...base, phase: r.phase, outcome: 'pass' }
+}
+
+const publicQuestion = (q: ReportQuestion): ReportQuestion => ({
+  text: q.text,
+  options: q.options.map((o) => ({ label: o.label, description: o.description })),
+  recommended: q.recommended,
+})
+
 function payloadFor(event: TaskEventOut): RoleEventView['payload'] | null {
   switch (event.type) {
     case 'task.created': {
       const { contract, deliverable } = event.payload
       if (contract.kind !== 'delivery') return null
       return defined({
-        contract: defined({ goal: contract.goal, context: contract.context }),
-        deliverable,
+        contract: defined({
+          goal: contract.goal,
+          context: contract.context === undefined ? undefined : [...contract.context],
+        }),
+        deliverable: deliverable === undefined ? undefined : publicDeliverable(deliverable),
       })
     }
     case 'task.claimed': {
       const { claim_id, claimant, credential, due_at } = event.payload
-      return { claim_id, claimant, credential, due_at }
+      return { claim_id, claimant, credential: publicCredential(credential), due_at }
     }
     case 'task.submitted': {
       const p = event.payload
       return {
         submission_id: p.submission_id,
         claim_id: p.claim_id,
-        credential: p.credential,
+        credential: publicCredential(p.credential),
         on_behalf_of: p.on_behalf_of,
         summary: p.summary,
-        fields: p.fields,
+        fields: p.fields.map(publicField),
         deliverable_version: p.deliverable_version,
       }
     }
     case 'task.checked':
-      return { submission_id: event.payload.submission_id, results: event.payload.results }
+      return {
+        submission_id: event.payload.submission_id,
+        results: event.payload.results.map(publicCheckResult),
+      }
     case 'task.accepted': {
       const { submission_id, self_confirmed, note } = event.payload
       return defined({ submission_id, self_confirmed, note })
@@ -153,7 +298,13 @@ function payloadFor(event: TaskEventOut): RoleEventView['payload'] | null {
       return { submission_id: event.payload.submission_id, reason: event.payload.reason }
     case 'task.blocked': {
       const { reason, message, question, missing, tried } = event.payload
-      return defined({ reason, message, question, missing, tried })
+      return defined({
+        reason,
+        message,
+        question: question === undefined ? undefined : publicQuestion(question),
+        missing,
+        tried,
+      })
     }
     case 'task.replied': {
       const { reply_id, kind, text } = event.payload
@@ -181,7 +332,14 @@ function payloadFor(event: TaskEventOut): RoleEventView['payload'] | null {
         previous_claimant: p.previous_claimant,
         stop_confirmed_claim_id: p.stop_confirmed_claim_id,
         voided_submission_id: p.voided_submission_id,
-        to_claim: p.to_claim,
+        to_claim:
+          p.to_claim === null
+            ? null
+            : {
+                claim_id: p.to_claim.claim_id,
+                claimant: p.to_claim.claimant,
+                due_at: p.to_claim.due_at,
+              },
         note: p.note,
       })
     }

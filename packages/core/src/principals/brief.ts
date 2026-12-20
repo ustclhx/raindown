@@ -1,5 +1,4 @@
 import { z } from 'zod'
-import { humanConfirmParams, requiredFieldsParams } from '../deliverables/schema.ts'
 import { actor, taskId, taskStatus, timestamp } from '../ledger/common.ts'
 import { claimId, type RoleCredentialSnapshot } from '../ledger/delivery.ts'
 import type { TaskEventOut } from '../ledger/protocol.ts'
@@ -8,6 +7,7 @@ import type { TaskView } from '../ledger/task.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
 import {
+  knownCheckParams,
   ROLE_VISIBLE_EVENT_TYPES,
   type RoleEventView,
   roleEventView,
@@ -31,7 +31,7 @@ export const BRIEF_PINNED_ITEM_MAX_BYTES = 600
 export const BRIEF_GOAL_MAX_BYTES = 3000
 /** 每条上下文（编码后的字符串）的上限。 */
 export const BRIEF_CONTEXT_ITEM_MAX_BYTES = 200
-/** 上下文各项（含键名）合计的上限。 */
+/** 上下文数组按最终编码（含键名、方括号与逗号）的上限。 */
 export const BRIEF_CONTEXT_TOTAL_MAX_BYTES = 800
 /** 约定里每条字段说明（编码后的字符串）的上限。 */
 export const BRIEF_HELP_MAX_BYTES = 120
@@ -73,24 +73,31 @@ export function utf8Bytes(text: string): number {
 /** 值的最终紧凑 JSON 的 UTF-8 字节数。 */
 export const jsonBytes = (value: unknown): number => utf8Bytes(JSON.stringify(value))
 
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/** 按使用者看到的字形切分：带肤色或连接符的表情、带组合重音的字母各算一个。 */
+export const graphemes = (text: string): string[] =>
+  Array.from(graphemeSegmenter.segment(text), (s) => s.segment)
+
 /**
- * 取 `text` 最长的、满足 `fits` 的码点前缀（`fits` 对前缀长度单调）。
+ * 取 `text` 最长的、满足 `fits` 的完整字形前缀（`fits` 对前缀长度单调）。
  * 原文本身满足就原样返回；否则二分出能放下的最长前缀，`truncated: true`。
+ * 给人看的截短都走这里，不会切开字形；历史分页另按码点切（单个字形超过一页时也要能前进）。
  */
 export function fitPrefix(
   text: string,
   fits: (candidate: string) => boolean,
 ): { text: string; truncated: boolean } {
   if (fits(text)) return { text, truncated: false }
-  const points = Array.from(text)
+  const units = graphemes(text)
   let low = 0
-  let high = points.length - 1
+  let high = units.length - 1
   while (low < high) {
     const mid = Math.ceil((low + high) / 2)
-    if (fits(points.slice(0, mid).join(''))) low = mid
+    if (fits(units.slice(0, mid).join(''))) low = mid
     else high = mid - 1
   }
-  return { text: points.slice(0, low).join(''), truncated: true }
+  return { text: units.slice(0, low).join(''), truncated: true }
 }
 
 const fitString = (text: string, maxBytes: number) =>
@@ -222,12 +229,29 @@ type ViewOf<T extends RoleEventView['type']> = Extract<RoleEventView, { type: T 
 
 function recordOf(task: BriefTask, views: readonly RoleEventView[], me: Principal) {
   let latestClaimant: string | null = null
+  // 作废的结果单：换手时作废的，以及取消时还在等验收的那份（与 hub 投影一致）。
   const voided = new Set<string>()
+  let pending: string | null = null
   for (const v of views) {
     if (v.type === 'task.claimed') latestClaimant = v.payload.claimant
+    if (v.type === 'task.submitted') pending = v.payload.submission_id
+    if (
+      (v.type === 'task.accepted' || v.type === 'task.returned') &&
+      v.payload.submission_id === pending
+    ) {
+      pending = null
+    }
     if (v.type === 'task.handed_off') {
       if (v.payload.to_claim !== null) latestClaimant = v.payload.to_claim.claimant
-      if (v.payload.voided_submission_id !== undefined) voided.add(v.payload.voided_submission_id)
+      const id = v.payload.voided_submission_id
+      if (id !== undefined) {
+        voided.add(id)
+        if (id === pending) pending = null
+      }
+    }
+    if (v.type === 'task.cancelled' && pending !== null) {
+      voided.add(pending)
+      pending = null
     }
   }
   const handled_by =
@@ -242,7 +266,9 @@ function recordOf(task: BriefTask, views: readonly RoleEventView[], me: Principa
       v.type === 'task.submitted' && !voided.has(v.payload.submission_id),
   )
   if (submission === undefined) {
-    return { handled_by, submitted_by: '还没有交结果', signed_by: '使用者（还没有结果单要签收）' }
+    return views.some((v) => v.type === 'task.submitted')
+      ? { handled_by, submitted_by: '已交的结果单都已作废', signed_by: '无需签收' }
+      : { handled_by, submitted_by: '还没有交结果', signed_by: '使用者（还没有结果单要签收）' }
   }
   const credential = submission.payload.credential
   const submitted_by =
@@ -371,17 +397,18 @@ function deliverableOf(
   if (task.deliverable === null) return null
   const { name, version, spec } = task.deliverable
   const required = new Set<string>()
-  let humanCheck: string | null = null
+  // 每一条人工确认都要让角色看到：多条按行合并，放不下时随约定一起精简或省略。
+  const humanChecks: string[] = []
   for (const check of spec.checks) {
+    const params = knownCheckParams(check)
     if (check.checker === 'required_fields') {
-      const params = requiredFieldsParams.safeParse(check.params)
-      if (params.success) for (const f of params.data.fields) required.add(f)
+      for (const f of (params.fields as string[] | undefined) ?? []) required.add(f)
     }
-    if (check.checker === 'human_confirm' && humanCheck === null) {
-      const params = humanConfirmParams.safeParse(check.params)
-      if (params.success) humanCheck = params.data.prompt
+    if (check.checker === 'human_confirm' && typeof params.prompt === 'string') {
+      humanChecks.push(params.prompt)
     }
   }
+  const humanCheck = humanChecks.length === 0 ? null : humanChecks.join('\n')
   const head = { name, version, title: spec.title, human_check: humanCheck }
   const fullFields = spec.fields.map((f): BriefField => {
     const help = fitString(f.help, BRIEF_HELP_MAX_BYTES)
@@ -439,17 +466,26 @@ export function roleVisibleEvents(
   return views.sort((a, b) => a.seq - b.seq)
 }
 
+/** 必留的外壳（标识、项目、时间、三行记录、置顶）本身就放不下时的失败。正常中枢写出的数据走不到这里。 */
+const shellTooLarge = (what: string, limit: number) =>
+  fail(
+    'failure',
+    'validation_failed',
+    `这张任务的${what}里有超长的固定内容（项目标识或时间），装不进 ${limit} 字节的上限，没法生成给角色看的版本`,
+  )
+
 /**
  * 领到的任务说明（D8）。先放合法骨架：标识、状态、领取、三行记录、最长的 `more`、空数组，
  * 截短标记取编码最长的 `false`，省略计数取可能的最大值（计数升位也放得下）；然后按
  * 置顶 → 目标 → 上下文 → 约定 → 历史的顺序逐段放，每放一段都量一次整体编码。
- * 最后换成实际的计数、标记和 `more`，只会更短，所以结果一定不超过 8192 字节。
+ * 最后换成实际的计数、标记和 `more`，只会更短，所以结果一定不超过 8192 字节；
+ * 必留的部分本身放不下时返回 `validation_failed`，不返回超长结果。
  */
 export function taskBrief(
   task: BriefTask,
   events: readonly TaskEventOut[],
   principal: Principal,
-): TaskBrief {
+): Result<TaskBrief> {
   const views = roleVisibleEvents(task.id, events)
   const contextAll = task.contract.kind === 'delivery' ? (task.contract.context ?? []) : []
   const fits = (b: TaskBrief) => jsonBytes(b) <= BRIEF_MAX_BYTES
@@ -481,8 +517,13 @@ export function taskBrief(
     history_omitted: views.length,
   }
 
-  // 置顶：每项自己不超过 600 字节；骨架加四项远小于 8192，一定放得下。
+  // 置顶：每项自己不超过 600 字节。骨架加置顶放得下，之后每一步都先量再放，结果一定放得下；
+  // 放不下只可能是标识、项目、时间这类必留内容本身超长。
   brief.pinned = pinnedOf(views)
+  const pinnedOverflow = Object.values(brief.pinned).some(
+    (item) => jsonBytes(item) > BRIEF_PINNED_ITEM_MAX_BYTES,
+  )
+  if (pinnedOverflow || !fits(brief)) return shellTooLarge('任务说明', BRIEF_MAX_BYTES)
 
   // 目标：编码后不超过 3000 字节，且整体放得下。
   const goal = fitPrefix(
@@ -492,19 +533,13 @@ export function taskBrief(
   brief.goal = goal.text
   brief.goal_truncated = goal.truncated
 
-  // 上下文：每条不超过 200 字节，合计不超过 800 字节，放不下的计入省略数。
-  let contextBytes = 0
+  // 上下文：每条不超过 200 字节，整个数组按最终编码（含方括号与逗号）不超过 800 字节，放不下的计入省略数。
   for (const raw of contextAll) {
     const item = fitString(raw, BRIEF_CONTEXT_ITEM_MAX_BYTES)
-    const bytes = jsonBytes(item)
     const next = [...brief.context, item]
-    if (
-      contextBytes + bytes > BRIEF_CONTEXT_TOTAL_MAX_BYTES ||
-      !fits({ ...brief, context: next })
-    ) {
+    if (jsonBytes(next) > BRIEF_CONTEXT_TOTAL_MAX_BYTES || !fits({ ...brief, context: next })) {
       break
     }
-    contextBytes += bytes
     brief.context = next
   }
 
@@ -538,8 +573,7 @@ export function taskBrief(
     deliverable_omitted: deliverable !== null && brief.deliverable === null,
     history_omitted: views.length - brief.history.length,
   }
-  if (!fits(result)) throw new Error(`任务说明超过 ${BRIEF_MAX_BYTES} 字节，骨架预留有误`)
-  return result
+  return ok(result)
 }
 
 // ---------- 历史分页 ----------
@@ -648,7 +682,13 @@ const badCursor = (until_seq: number, next: HistoryPosition) =>
  * 历史分页（D8 `section=history`）。第一次读（不带游标）把上界 `until_seq` 定为此刻最后一条可见事件；
  * 之后只读上界以内的事件。每页不超过 8192 字节（含元数据），非末页至少前进一片；
  * 把全部页的各片按 (seq, part) 顺序拼起来，恰好是上界以内全部可见事件，不重不漏。
- * 只从游标处开始切片，不重算前面已经读过的事件。游标指向不存在的片时返回 `invalid_arguments`。
+ * 只从游标处开始切片，不重算前面已经读过的事件。
+ *
+ * 只接受**已经判为可见的单任务历史**（例如中枢按任务编号取出的这张任务的全部事件）：
+ * 这里只按白名单净化，不按任务编号筛选，也不判断角色能不能看这张任务。
+ *
+ * 游标不合法时返回 `invalid_arguments`：`until_seq` 不是首读可能给出的上界（可见事件的序号，
+ * 或空历史的 0），或 `next` 的序号、片号不是非负整数、指向不存在的片。
  */
 export function briefHistoryPage(
   events: readonly TaskEventOut[],
@@ -660,6 +700,18 @@ export function briefHistoryPage(
     if (view !== null) all.push(view)
   }
   all.sort((a, b) => a.seq - b.seq)
+  if (cursor !== undefined && cursor !== null) {
+    const bound = cursor.until_seq
+    const validBound = Number.isInteger(bound) && (bound === 0 || all.some((v) => v.seq === bound))
+    if (!validBound) {
+      return fail(
+        'usage',
+        'invalid_arguments',
+        '历史上界 until_seq 不对：要原样带回第一页返回的值。请不带 until_seq 和 next，从第一页重新读',
+        { until_seq: bound },
+      )
+    }
+  }
   const until_seq = cursor?.until_seq ?? all.at(-1)?.seq ?? 0
   const views = all.filter((v) => v.seq <= until_seq)
 
@@ -672,6 +724,7 @@ export function briefHistoryPage(
   let index = 0
   let part = 0
   if (cursor?.next !== undefined) {
+    if (!historyPosition.safeParse(cursor.next).success) return badCursor(until_seq, cursor.next)
     index = views.findIndex((v) => v.seq === cursor.next?.seq)
     part = cursor.next.part
     if (index === -1) return badCursor(until_seq, cursor.next)
@@ -720,8 +773,11 @@ export const briefListItemSchema = z
   })
 export type BriefListItem = z.infer<typeof briefListItemSchema>
 
-/** 角色看到的任务列表项（D8）：目标先截到 200 字，整项仍超过 1 KB 时再按编码截短。 */
-export function briefListItem(task: BriefTask): BriefListItem {
+/**
+ * 角色看到的任务列表项（D8）：目标先截到 200 字（码点，回退到完整字形边界），整项仍超过 1 KB 时
+ * 再按编码截短。必留的部分本身放不下时返回 `validation_failed`。
+ */
+export function briefListItem(task: BriefTask): Result<BriefListItem> {
   const base: BriefListItem = {
     id: task.id,
     workspace: task.workspace,
@@ -735,13 +791,22 @@ export function briefListItem(task: BriefTask): BriefListItem {
     created_at: task.created_at,
     updated_at: task.updated_at,
   }
-  const points = Array.from(task.contract.goal)
-  const capped = points.slice(0, BRIEF_LIST_GOAL_MAX_CHARS).join('')
+  let capped = ''
+  let points = 0
+  for (const unit of graphemes(task.contract.goal)) {
+    points += Array.from(unit).length
+    if (points > BRIEF_LIST_GOAL_MAX_CHARS) break
+    capped += unit
+  }
   const fitted = fitPrefix(
     capped,
     (s) =>
       jsonBytes({ ...base, goal: s, goal_truncated: s !== task.contract.goal }) <=
       BRIEF_LIST_ITEM_MAX_BYTES,
   )
-  return { ...base, goal: fitted.text, goal_truncated: fitted.text !== task.contract.goal }
+  const item = { ...base, goal: fitted.text, goal_truncated: fitted.text !== task.contract.goal }
+  if (jsonBytes(item) > BRIEF_LIST_ITEM_MAX_BYTES) {
+    return shellTooLarge('列表项', BRIEF_LIST_ITEM_MAX_BYTES)
+  }
+  return ok(item)
 }
