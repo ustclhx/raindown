@@ -118,14 +118,15 @@ export function renderAgentConfig(input: AgentConfigInput): Result<AgentConfig> 
             title: '在放有 `.mcp.json` 的项目里试用，无需改全局配置',
             language: 'sh',
             text: [
-              'claude --mcp-config .mcp.json --strict-mcp-config \\',
+              'claude -p --mcp-config .mcp.json --strict-mcp-config \\',
               `  --allowedTools ${shellQuote(allowed.join(','))} \\`,
               `  -- ${shellQuote(TRY_PROMPT)}`,
             ].join('\n'),
           },
         ],
         notes: [
-          '交互模式第一次打开项目时，Claude Code 会问是否启用项目里的 `.mcp.json`，选允许。',
+          '试用命令带 `-p`，只跑这一次提示词，不会弹出信任提示，也不会把这个项目记成已信任；这时 `.claude/settings.json` 里的放行不生效，靠命令里的 `--allowedTools`。',
+          '不带 `-p` 打开交互模式时，Claude Code 会先问是否信任这个文件夹；选信任后 `.mcp.json` 和 `.claude/settings.json` 才生效，这个选择会记进 Claude Code 自己的配置。',
           `只放行上面列出的 ${allowed.length} 个工具，不要只写 \`mcp__${service}\`（那等于放行整个服务）。`,
           '`--allowedTools` 后面可以跟多个值，所以提示词前面的 `--` 不能省。',
           '`env` 里两个写成空串的变量用来挡住从外层继承来的派工凭据，请保留。',
