@@ -535,7 +535,7 @@ describe('任务操作与真实中枢', () => {
     )
     expect(cancelled.task.status).toBe('cancelled')
     expect(data(await client().showTask(created.task.id)).events.at(-1)?.actor).toBe('test-agent')
-    expect(taskListOp.human?.(listed)).toContain('Workspace')
+    expect(taskListOp.human?.(listed)).toContain('项目')
     expect(taskCreateOp.human?.(created)).toContain(contract.goal)
     expect(taskCancelOp.human?.(cancelled)).toContain('已取消')
   })
@@ -554,13 +554,13 @@ describe('任务操作与真实中枢', () => {
     })
     const mine = await invokeOperation(taskListOp, { mine: true }, userCtx)
     expect(toJsonDocument(mine)).toMatchObject({ ok: false, error: { code: 'invalid_arguments' } })
-    // 历史与合同两段只给角色；本人带它们、带游标三个标量，都由中枢返回 invalid_arguments。
+    // 历史与合同两段只给角色：本人带它们、带游标三个标量，都由中枢返回 invalid_arguments（用本人上下文发）。
     for (const query of [
       { section: 'history' as const },
       { section: 'history' as const, until_seq: 3, seq: 2, part: 0 },
       { section: 'contract' as const },
     ]) {
-      const shown = await invokeOperation(taskShowOp, { id: created.task.id, ...query }, ctx())
+      const shown = await invokeOperation(taskShowOp, { id: created.task.id, ...query }, userCtx)
       expect(toJsonDocument(shown)).toMatchObject({
         ok: false,
         error: { code: 'invalid_arguments' },

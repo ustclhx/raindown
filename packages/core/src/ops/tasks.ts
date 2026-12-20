@@ -19,13 +19,13 @@ import { RETRYABLE_BLOCKED_REASONS, type TaskKind, type TaskView } from '../ledg
 import { fail, ok } from '../result.ts'
 import { loadRoles } from '../roles.ts'
 import { checkBoundWorkspace } from './binding.ts'
-import { describeDelivery } from './delivery.ts'
+import { describeDelivery, TASK_STATUS_LABEL } from './delivery.ts'
 import { defineOperation, type OpContext, requireUser } from './operation.ts'
 
 const client = (ctx: OpContext) => new HubClient(ctx)
 const TASK_KIND_LABEL: Record<TaskKind, string> = { managed: '托管', delivery: '交付' }
 const taskSummary = (task: TaskView) =>
-  `${task.id} — ${task.status}\n目标：${task.contract.goal}\nWorkspace：${task.workspace}`
+  `${task.id} — ${TASK_STATUS_LABEL[task.status]}\n目标：${task.contract.goal}\n项目：${task.workspace}`
 
 export const taskCreateOp = defineOperation({
   name: 'task_create_managed',
@@ -67,10 +67,12 @@ export const taskListOp = defineOperation({
   access: 'read',
   cli: 'task list',
   summary:
-    '按 workspace、种类、状态和阶段列出任务（--kind delivery 只看交付任务，--kind managed 只看托管任务）；--trial 只列试单（只限使用者本人），--mine 只列我能领的和我持有的（角色用）',
+    '按 workspace、种类、状态和阶段列出任务（--kind delivery 只看交付任务，--kind managed 只看托管任务）；只有你本人能用 --trial 单列试单，你本人不加它时不列试单；角色能在普通列表中看到指给自己、仍在进行且项目仍获授权的试单主任务；--mine 只列我能领的和我持有的（角色用）。开关只写 --trial、--mine，不加值；不用就不写',
   input: listTasksQuery.extend({
+    // 开关只写 --trial、--mine（工具传布尔值）；没传的分页参数不补默认值，缺省由中枢按身份定。
+    limit: listTasksQuery.shape.limit.unwrap().optional(),
     trial: z.boolean().optional().meta({
-      description: '只列试单（只限使用者本人）；缺省的列表不含试单',
+      description: '只列试单：只有使用者本人能用；你本人不加它时不列试单',
     }),
     mine: z.boolean().optional().meta({
       description: '只列我能领的和我持有的（角色用；使用者本人带它会被拒绝）',
@@ -80,9 +82,9 @@ export const taskListOp = defineOperation({
   human: ({ tasks }) =>
     renderTable(tasks, [
       { header: 'ID', value: (t) => t.id },
-      { header: 'Workspace', value: (t) => t.workspace },
+      { header: '项目', value: (t) => t.workspace },
       { header: '种类', value: (t) => TASK_KIND_LABEL[t.contract.kind] },
-      { header: '状态', value: (t) => t.status },
+      { header: '状态', value: (t) => TASK_STATUS_LABEL[t.status] },
       { header: '阶段', value: (t) => (t.stage ? TASK_STAGE_LABELS[t.stage] : '—') },
       { header: '目标', value: (t) => t.contract.goal, max: 60 },
     ]),
@@ -93,10 +95,15 @@ export const taskShowOp = defineOperation({
   access: 'read',
   cli: 'task show',
   summary:
-    '查看任务合同、结果、派工与事件；角色只能读 section=history（历史，翻页时带上页的 until_seq、seq、part）和 section=contract（目标与约定）',
-  input: showTaskQuery.extend({ id: taskId }),
+    '查看任务合同、结果、派工与事件。角色不加 section 时读任务说明；用 section=contract 读目标与约定，用 section=history 读历史。首次不带游标，续页把上页的 until_seq、next.seq、next.part 分别填到 until_seq、seq、part',
+  // 没传的分页参数不补默认值：角色读详情时中枢不收 offset、limit。
+  input: showTaskQuery.extend({
+    id: taskId,
+    offset: showTaskQuery.shape.offset.unwrap().optional(),
+    limit: showTaskQuery.shape.limit.unwrap().optional(),
+  }),
   positional: ['id'],
-  run: (input: z.infer<typeof showTaskQuery> & { id: string }, ctx) => {
+  run: (input: z.input<typeof showTaskQuery> & { id: string }, ctx) => {
     const { id, ...query } = input
     return client(ctx).showTask(id, query)
   },
@@ -109,7 +116,7 @@ export const taskShowOp = defineOperation({
       `阶段：${task.stage ? TASK_STAGE_LABELS[task.stage] : '—'}`,
       `合同：${JSON.stringify(task.contract, null, 2)}`,
       `授权依据：${task.mandate ? JSON.stringify(task.mandate, null, 2) : '未记录（旧任务）'}`,
-      ...(task.blocked ? [`卡住原因：${task.blocked.reason} — ${task.blocked.message}`] : []),
+      ...(task.blocked ? [`卡住原因：${task.blocked.message}`] : []),
       ...(task.result
         ? [
             `结果：${task.result.summary}`,
@@ -117,7 +124,7 @@ export const taskShowOp = defineOperation({
             ...task.result.verify.map((v) => `验收：${v.cmd.join(' ')} → 退出码 ${v.exit_code}`),
           ]
         : []),
-      ...(delivery ? describeDelivery(delivery, events, replies) : []),
+      ...(delivery ? describeDelivery(delivery, events, replies, task) : []),
       // 交付任务由人或角色领取，没有派工；派工表只给托管任务，或确有派工记录时显示。
       ...(delivery && attempts.length === 0 ? [] : ['派工：', renderAttempts(attempts)]),
       `PR 订阅：${subscriptions.length ? '' : '（无）'}`,

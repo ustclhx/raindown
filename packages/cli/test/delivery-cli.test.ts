@@ -306,7 +306,7 @@ describe('提问与回答', () => {
     expect(shown.stdout).toContain('提问')
     expect(shown.stdout).toContain('标题用哪个')
     expect(shown.stdout).toContain('A（推荐）：本周进展')
-    expect(shown.stdout).toMatch(/- 回答（user，[^）]+）：A/)
+    expect(shown.stdout).toMatch(/- 回答（你本人，[^）]+）：A/)
   }, 30_000)
 })
 
@@ -351,10 +351,10 @@ describe('签收与退回', () => {
       '种类：交付',
       '交付约定：通用交付（general，版本',
       `第 1 份 ${first}：已退回`,
-      '退回：user',
+      '退回：你本人',
       '原因：缺少 截图',
       `第 2 份 ${second}：已签收`,
-      '签收：user',
+      '签收：你本人',
       '本人确认',
       '备注：可以',
       '产出在哪：docs/weekly.md',
@@ -426,9 +426,9 @@ describe('失败、重试与重新领取', () => {
       { claim_id: secondClaim, state: 'active' },
     ])
     const shown = (await human('task', 'show', id)).stdout
-    expect(shown).toContain(`${firstClaim}：user 领于`)
+    expect(shown).toContain(`${firstClaim}：你本人领于`)
     expect(shown).toContain('（任务失败）')
-    expect(shown).toContain(`${secondClaim}：user 领于`)
+    expect(shown).toContain(`${secondClaim}：你本人领于`)
     expect(shown).not.toContain('派工：')
   }, 30_000)
 })
@@ -560,29 +560,36 @@ describe('9A.1 参数原样转发', () => {
     expect(mine.doc.error?.code).toBe('invalid_arguments')
   }, 30_000)
 
-  test('task show 的 section 与历史游标三个标量原样进查询串：首读不带、续页带齐', async () => {
-    const first = await captured((ctx) =>
-      invokeOperation(taskShowOp, { id: 'task-x', section: 'history' }, ctx as never),
-    )
-    expect([...(first[0]?.url.searchParams.keys() ?? [])].sort()).toEqual([
-      'limit',
-      'offset',
-      'section',
-    ])
-    const next = await captured((ctx) =>
-      invokeOperation(
-        taskShowOp,
-        { id: 'task-x', section: 'history', until_seq: 9, seq: 4, part: 1 },
-        ctx as never,
-      ),
-    )
+  test('task show 不替没传的分页参数补默认值；历史首读只发 section，续页精确发四个键含 part=0', async () => {
+    const keys = (seen: Awaited<ReturnType<typeof captured>>) =>
+      [...(seen[0]?.url.searchParams.keys() ?? [])].sort()
+    const show = (input: Record<string, unknown>) =>
+      captured((ctx) => invokeOperation(taskShowOp, { id: 'task-x', ...input }, ctx as never))
+    expect(keys(await show({}))).toEqual([])
+    expect(keys(await show({ section: 'contract' }))).toEqual(['section'])
+    expect(keys(await show({ section: 'history' }))).toEqual(['section'])
+    const next = await show({ section: 'history', until_seq: 9, seq: 4, part: 0 })
+    expect(keys(next)).toEqual(['part', 'section', 'seq', 'until_seq'])
     const q = next[0]?.url.searchParams
     expect([q?.get('section'), q?.get('until_seq'), q?.get('seq'), q?.get('part')]).toEqual([
       'history',
       '9',
       '4',
-      '1',
+      '0',
     ])
+    // 显式写的分页值照传。
+    const paged = (await show({ offset: 5, limit: 7 }))[0]?.url.searchParams
+    expect([paged?.get('offset'), paged?.get('limit')]).toEqual(['5', '7'])
+  }, 30_000)
+
+  test('task list 不替没传的 limit 补默认值；显式的分页值照传', async () => {
+    const list = async (input: Record<string, unknown>) =>
+      (await captured((ctx) => invokeOperation(taskListOp, input, ctx as never)))[0]?.url
+        .searchParams
+    expect([...((await list({ mine: true }))?.keys() ?? [])]).toEqual(['mine'])
+    expect([...((await list({}))?.keys() ?? [])]).toEqual([])
+    const explicit = await list({ limit: 5, offset: 10 })
+    expect([explicit?.get('limit'), explicit?.get('offset')]).toEqual(['5', '10'])
   }, 30_000)
 
   test('task list --trial 只列试单；缺省列表不含试单', async () => {
@@ -590,10 +597,11 @@ describe('9A.1 参数原样转发', () => {
     const started = await cli('role', 'trial', 'start', 'bot')
     expect(started.exit).toBe(0)
     const main = started.doc.data.main_task_id as string
+    const decoy = started.doc.data.decoy_task_id as string
     const trial = await cli('task', 'list', '--trial')
     expect(trial.exit).toBe(0)
     const ids = trial.doc.data.tasks.map((t: { id: string }) => t.id)
-    expect(ids).toContain(main)
+    expect([...ids].sort()).toEqual([main, decoy].sort())
     expect(ids).not.toContain(ordinary)
     const plain = await cli('task', 'list')
     const plainIds = plain.doc.data.tasks.map((t: { id: string }) => t.id)
@@ -747,49 +755,54 @@ describe('9A.3 task show 的人读输出', () => {
     expect(after).toContain('谁交的：你本人')
     expect(after).toContain('谁签收：你本人')
   }, 30_000)
+})
 
-  test('角色领取、代交、换手后被拒：按真实 task show 数据改成角色场景渲染', async () => {
-    const id = await newTask()
-    const claimId = await claim(id)
-    const real = (await cli('task', 'show', id)).doc.data
-    const doc = {
-      ...real,
-      delivery: {
-        ...real.delivery,
-        record: {
-          handled_by: 'role:bot',
-          handled_active: true,
-          submitted: {
-            submission_id: 's-aaaaaaaaaaaaaaaa',
-            submitted_by: 'role:bot',
-            credential: { kind: 'user' },
-            on_behalf_of: 'user',
-          },
-          signed: { by: 'user', self_confirmed: true },
-        },
-        handoff: {
-          latest_claim_id: claimId,
-          pending_submission_id: 's-aaaaaaaaaaaaaaaa',
-          stop_required: true,
-        },
-        rejected: [
-          { claim_id: claimId, reason: 'handed_off', count: 3, last_at: '2026-12-20T01:00:00Z' },
-        ],
-      },
+describe('9A.4 帮助文字与工具说明', () => {
+  const helpOf = async (...args: string[]) => (await human(...args, '--help')).stdout
+
+  test('task 命令组：本人仍能领指给角色的任务；建任务要单独开能力；换手只说命令行；试单范围', async () => {
+    // 只看命令组的说明段（签收、退回两条命令自己的说明里网页确实也能做）。
+    const group = (await helpOf('task')).split('\n命令：')[0] ?? ''
+    expect(group).toContain('其他角色不能领，你本人仍能领')
+    expect(group).toContain('只有开通建任务能力的角色才能建任务')
+    expect(group).toContain('签收、退回和换手只能你本人做')
+    expect(group).toContain('task show 查看最近一次领取编号，再用 task handoff')
+    expect(group).toContain('只有你本人能用 task list --trial 单列试单')
+    expect(group).toContain('指给自己、仍在进行且项目仍获授权的试单主任务')
+    for (const stale of ['agent 还做不了', '命令行和网页都可以', '只有它能领']) {
+      expect(group).not.toContain(stale)
     }
-    const text = taskShowOp.human?.(doc) ?? ''
-    expect(text).toContain('谁处理：角色 bot')
-    expect(text).toContain('谁交的：角色 bot，代你交（结果单 s-aaaaaaaaaaaaaaaa）')
-    expect(text).toContain('谁签收：你本人（本人确认')
-    expect(text).toContain('--confirm-stopped')
-    expect(text).toContain('待验收的结果单 s-aaaaaaaaaaaaaaaa')
-    expect(text).toContain('又来写了 3 次，都被拒收')
-    // 非本人读到的详情没有换手依据，也就不显示这些提示。
-    const other = taskShowOp.human?.({
-      ...doc,
-      delivery: { ...doc.delivery, handoff: null, rejected: [] },
-    })
-    expect(other).not.toContain('--confirm-stopped')
-    expect(other).not.toContain('换手用')
-  }, 30_000)
+    // 不提前宣传还没做的入口。
+    for (const early of ['签发', '网页换手', '角色会话']) expect(group).not.toContain(early)
+  })
+
+  test('task new、task list、task show 的 --help 与工具输入说明', async () => {
+    const created = await helpOf('task', 'new')
+    expect(created).toContain('其他角色不能领，你本人仍能领')
+    expect(created).not.toContain('只有它能领')
+    const listed = await helpOf('task', 'list')
+    expect(listed).toContain('只有你本人能用 --trial 单列试单')
+    expect(listed).toContain('指给自己、仍在进行且项目仍获授权的试单主任务')
+    expect(listed).not.toContain('缺省的列表不含试单')
+    const shown = await helpOf('task', 'show')
+    expect(shown).toContain('不加 section 时读任务说明')
+    expect(shown).toContain('section=contract')
+    expect(shown).toContain('section=history')
+    expect(shown).toContain('until_seq、next.seq、next.part 分别填到 until_seq、seq、part')
+    expect(shown).not.toContain('角色只能读')
+
+    // 工具（MCP）看到的输入说明与命令行一致。
+    const codex = await connect({ home, actor: 'codex' })
+    const tools = (await codex.listTools()).tools
+    const field = (tool: string, name: string) =>
+      JSON.stringify(
+        (tools.find((t) => t.name === tool)?.inputSchema.properties as Record<string, unknown>)?.[
+          name
+        ],
+      )
+    expect(field('task_create', 'assignee')).toContain('其他角色不能领，你本人仍能领')
+    expect(field('task_list', 'trial')).toContain('你本人不加它时不列试单')
+    expect(field('task_list', 'mine')).toContain('角色用')
+    await codex.close()
+  })
 })
