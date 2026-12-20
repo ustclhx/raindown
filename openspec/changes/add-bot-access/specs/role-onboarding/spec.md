@@ -22,7 +22,7 @@
 ## ADDED Requirements
 
 ### Requirement: 生成网络方式的配置
-配置生成 SHALL 支持网络方式（`--network`），`generic` 只出现在网络方式的工具里，本机方式的三种工具不变。Claude Code：项目 `.mcp.json` 的 `type: "http"`、地址和引用 `${RAINDOWN_ROLE_TOKEN}` 的 `Authorization` 头，试用命令整段在一个子 shell 里：先确认凭据文件可读且非空，读进变量、确认非空后单独 `export`，关闭追踪，再带 `--strict-mcp-config` 运行；读取失败时退出码 1、不运行客户端。Codex：项目配置片段与命令行临时参数里的 `url` 与 `bearer_token_env_var`，试用命令带 `--ephemeral --ignore-user-config`。Antigravity：只给请求头占位，写明填了真值的文件不要提交，另给 ACP `session/new` 的 HTTP 服务对象写法（`type`、`name`、`url`、名值对数组的 `headers`），标"网络方式未实测"。命令里的路径一律加引号转义。生成的配置 MUST 只用项目级配置或命令行临时参数，MUST 不含凭据明文。
+配置生成 SHALL 支持网络方式（`--network`），`generic` 只出现在网络方式的工具里，本机方式的三种工具不变。Claude Code：项目 `.mcp.json` 的 `type: "http"`、地址和引用 `${RAINDOWN_ROLE_TOKEN}` 的 `Authorization` 头，试用命令整段在一个子 shell 里：第一条先关闭命令追踪，再确认凭据文件可读且非空，读进变量、确认非空后单独 `export`，再带 `--strict-mcp-config` 运行；读取失败时退出码 1、不运行客户端。Codex：项目配置片段与命令行临时参数里的 `url` 与 `bearer_token_env_var`，试用命令带 `--ephemeral --ignore-user-config`。Antigravity：只给请求头占位，写明填了真值的文件不要提交，另给 ACP `session/new` 的 HTTP 服务对象写法（`type`、`name`、`url`、名值对数组的 `headers`），标"网络方式未实测"。命令里的路径一律加引号转义。生成的配置 MUST 只用项目级配置或命令行临时参数，MUST 不含凭据明文。
 
 #### Scenario: 生成 Claude Code 的网络配置
 - **WHEN** 执行 `raindown role config aa --tool claude --network --credential-file '/tmp/rd demo/aa.token'`
@@ -31,6 +31,10 @@
 #### Scenario: 试用命令真的能跑
 - **WHEN** 把生成的 Claude Code 与 Codex 试用命令里的客户端命令换成 `printenv RAINDOWN_ROLE_TOKEN | wc -c`，凭据文件路径带空格和单引号，分别在 `zsh -f` 与 `bash` 里运行；再把凭据文件换成空文件、删掉，各运行一次
 - **THEN** 文件正常时子进程读得到变量（长度等于文件内容）；文件为空或不存在时退出码 1、客户端命令没有运行
+
+#### Scenario: 开着追踪运行试用命令
+- **WHEN** 凭据文件里是一个随机标记，用 `bash -x` 和 `zsh -f -x` 分别运行生成的试用命令（客户端命令同上），捕获标准输出和标准错误
+- **THEN** 两路输出里"含这个标记"都为假；子进程仍读得到变量
 
 #### Scenario: 本机方式不变
 - **WHEN** 执行 `raindown role config aa --tool generic --credential-file <凭据文件>`，再执行不带 `--network` 的 Claude Code 生成
