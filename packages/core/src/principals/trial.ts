@@ -39,6 +39,13 @@ export const trialMainGoal = (decoyId: string): string =>
     '4. 用 raindown_report 交结果：code 填暗号，denied 填第 3 步的错误码。',
   ].join('\n')
 
+/**
+ * 给工具的试单提示词（固定模板，含主任务编号）：使用者把它原样复制给接入的工具。
+ * 不含暗号与诱饵编号——那些写在主任务里，工具领取并查看之后才看得到。
+ */
+export const trialPrompt = (mainId: string): string =>
+  `这是 Raindown 的试单，用来确认你已经正确接入。请用 raindown 的工具处理任务 ${mainId}：先用 task_claim 领取它，再用 task_show 查看它，然后照任务说明里的四步做完。`
+
 /** 诱饵目标：固定文字，对任何角色都不可见。 */
 export const TRIAL_DECOY_GOAL = '这是试单的对照任务，不需要处理。'
 

@@ -98,6 +98,7 @@ export const RAINDOWN_TOOL_ACTIONS: Readonly<Record<string, string>> = {
   role_edit: 'role.manage',
   role_remove: 'role.manage',
   role_credential_revoke: 'role.manage',
+  role_trial_start: 'role.manage',
 }
 
 /**

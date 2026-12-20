@@ -325,6 +325,8 @@ describe('交付任务的接口登记（D8、D12、D13）', () => {
       .sort()
     expect(userOnly).toEqual([
       'role-credentials-revoke',
+      'role-trials-create',
+      'role-trials-show',
       'roles-add',
       'roles-edit',
       'roles-list',

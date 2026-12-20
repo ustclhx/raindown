@@ -10,6 +10,8 @@ import {
   removeRoleData,
   revokeRoleCredentialData,
   showRoleData,
+  showRoleTrialData,
+  startRoleTrialData,
 } from '@raindown/core'
 import { type Context, Hono } from 'hono'
 import type { z } from 'zod'
@@ -17,12 +19,14 @@ import { jsonBody, respond } from '../ledger/routes.ts'
 import { fieldIssues } from '../ledger/tasks.ts'
 import { userOnly } from '../server/auth.ts'
 import type { PrincipalService } from './service.ts'
+import type { TrialService } from './trial.ts'
 
 /**
- * 角色管理的接口（add-role-claims D16）：`roles-list/show/add/edit/remove` 与 `role-credentials-revoke`，
- * 都只给使用者本人（非本人 403 `user_only`，角色凭据先被默认拒绝挡下，返回 `forbidden`）。
+ * 角色管理的接口（add-role-claims D16）：`roles-list/show/add/edit/remove`、`role-credentials-revoke`
+ * 与试单的 `role-trials-create/show`，都只给使用者本人（非本人 403 `user_only`，角色凭据先被默认拒绝挡下，
+ * 返回 `forbidden`）。
  */
-export function createPrincipalRoutes(service: PrincipalService): Hono {
+export function createPrincipalRoutes(service: PrincipalService, trials: TrialService): Hono {
   const app = new Hono()
   // userOnly() 返回的中间件已按处理器身份登记，挂载守卫与角色鉴权据此去掉它。
   const guard = userOnly('管理角色和角色凭据')
@@ -72,5 +76,12 @@ export function createPrincipalRoutes(service: PrincipalService): Hono {
     }
     return respond(c, await service.revokeCredential(id), revokeRoleCredentialData)
   })
+  // 试单（D13）：只经这里成对创建；结果只给本人看。
+  app.post(ENDPOINTS['role-trials-create'].path, guard, async (c) =>
+    respond(c, await trials.start(c.req.param('id')), startRoleTrialData, 201),
+  )
+  app.get(ENDPOINTS['role-trials-show'].path, guard, (c) =>
+    respond(c, trials.show(c.req.param('id'), c.req.param('run')), showRoleTrialData),
+  )
   return app
 }

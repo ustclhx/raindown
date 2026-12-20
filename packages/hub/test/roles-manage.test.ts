@@ -757,11 +757,21 @@ describe('受影响任务按组列出（D2、D16）', () => {
 
   test('删除角色：五组都列出，不列试单与别人的任务，任务本身不变', async () => {
     const { svc, store } = await held()
+    // 第 6 节起删除角色按取代规则结束它的试单（D13）：试单两张任务之外的投影逐行不变。
+    const TRIAL = ['t_trial', 't_decoy']
+    const withoutTrial = (snap: ReturnType<LedgerStore['snapshot']>) =>
+      Object.fromEntries(
+        Object.entries(snap).map(([table, rows]) => [
+          table,
+          rows.filter((r) => !TRIAL.includes(String(r.task_id ?? r.id))),
+        ]),
+      )
     const before = store.snapshot()
     const r = must(await svc.remove('helper'))
     expect(shape(r.affected)).toEqual(expected)
     expect(r.affected[3]?.tasks[0]?.due_at).toBe(DUE)
-    expect(store.snapshot()).toEqual(before)
+    expect(withoutTrial(store.snapshot())).toEqual(withoutTrial(before))
+    expect(TRIAL.map((id) => store.getTask(id)?.status)).toEqual(['cancelled', 'cancelled'])
   })
 
   // 两个撤销入口：role credential revoke（revokeCredential）与 hub token revoke（revokeToken，路由直接用它的结果）。

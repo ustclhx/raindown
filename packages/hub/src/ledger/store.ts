@@ -304,6 +304,10 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   roleHeldTasks(
     roleId: string,
   ): { task: TaskView; via: 'claim' | 'expired' | 'assigned'; due_at: string | null }[]
+  /** 一轮试单的主任务与诱饵（add-role-claims D13）；没有这一轮时两者都为 null。 */
+  trialRun(runId: string): { main: TaskView | null; decoy: TaskView | null }
+  /** 指给这个角色、主任务或诱饵还没结束的试单编号（按建立先后）。 */
+  roleOpenTrialRuns(roleId: string): string[]
   /**
    * 文本里是否含有已登记的密钥值（与账本写入时的名单替换用同一份名单，见 scrub.ts）。
    * 只回答是否命中，不暴露名单里的值；供交付约定加载与结果单检查注入（D2、D10）。
@@ -3155,6 +3159,25 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
         const row = get<TaskRow>(`${TASK_SELECT} WHERE t.id = ?`, r.id)
         return row ? [{ task: rowToTask(row), via: r.via, due_at: r.due_at }] : []
       })
+    },
+    trialRun(runId) {
+      const rows = all<TaskRow>(`${TASK_SELECT} WHERE t.trial_run = ?`, runId).map(rowToTask)
+      const part = (p: 'main' | 'decoy') =>
+        rows.find((t) => t.contract.kind === 'delivery' && t.contract.trial?.part === p) ?? null
+      return { main: part('main'), decoy: part('decoy') }
+    },
+    roleOpenTrialRuns(roleId) {
+      const open = TERMINAL_STATUSES.map(() => '?').join(', ')
+      return all<{ run: string }>(
+        `SELECT m.trial_run AS run FROM tasks m
+           LEFT JOIN tasks d ON d.trial_run = m.trial_run AND d.trial_part = 'decoy'
+           WHERE m.trial_part = 'main' AND m.assignee = ?
+             AND (m.status NOT IN (${open}) OR (d.id IS NOT NULL AND d.status NOT IN (${open})))
+           ORDER BY m.created_seq ASC`,
+        roleId,
+        ...TERMINAL_STATUSES,
+        ...TERMINAL_STATUSES,
+      ).map((r) => r.run)
     },
     activeClaim(taskId) {
       const r = get<ClaimRow>(

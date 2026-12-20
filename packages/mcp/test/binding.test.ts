@@ -289,6 +289,7 @@ describe('reply 唤醒（--reply-only）', () => {
         'kb_search',
         'role_list',
         'role_show',
+        'role_trial_show',
         'task_list',
         'task_show',
         'ws_brief',

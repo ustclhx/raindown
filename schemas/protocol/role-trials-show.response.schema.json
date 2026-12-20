@@ -1,0 +1,319 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/role-trials-show.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,23}$",
+          "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+        },
+        "run_id": {
+          "type": "string",
+          "pattern": "^tr-[0-9a-f]{12}$",
+          "description": "试单编号"
+        },
+        "main_task_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+          "description": "任务 id，由中枢在创建时分配"
+        },
+        "decoy_task_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+              "description": "任务 id，由中枢在创建时分配"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "running",
+            "verifying",
+            "done",
+            "failed",
+            "blocked",
+            "cancelled"
+          ],
+          "description": "主任务的状态"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+        },
+        "finished": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "submitted",
+                    "superseded"
+                  ],
+                  "description": "submitted 交了结果单自动结束；superseded 被新一轮或删除角色取代"
+                },
+                "passed": {
+                  "type": "boolean"
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                  "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                }
+              },
+              "required": [
+                "reason",
+                "passed",
+                "at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "主任务的结束记录；还没结束、或主任务报了失败为 null"
+        },
+        "passed": {
+          "type": "boolean",
+          "description": "四步是否全部通过（同一条领取、同一份凭据）"
+        },
+        "claim_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^c-[0-9a-f]{16}$",
+              "description": "领取编号，由中枢在领取时生成"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "四步绑定的那条领取"
+        },
+        "credential_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^tok_[0-9a-f]{12}$",
+              "description": "绑定 token 的 id（不是 token 本身）"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "那条领取用的凭据编号"
+        },
+        "steps": {
+          "type": "object",
+          "properties": {
+            "claimed": {
+              "type": "object",
+              "properties": {
+                "passed": {
+                  "type": "boolean"
+                },
+                "at": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                      "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "这一步通过的时间；没通过为 null"
+                }
+              },
+              "required": [
+                "passed",
+                "at"
+              ],
+              "additionalProperties": false
+            },
+            "read_allowed": {
+              "type": "object",
+              "properties": {
+                "passed": {
+                  "type": "boolean"
+                },
+                "at": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                      "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "这一步通过的时间；没通过为 null"
+                }
+              },
+              "required": [
+                "passed",
+                "at"
+              ],
+              "additionalProperties": false
+            },
+            "read_denied": {
+              "type": "object",
+              "properties": {
+                "passed": {
+                  "type": "boolean"
+                },
+                "at": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                      "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "这一步通过的时间；没通过为 null"
+                }
+              },
+              "required": [
+                "passed",
+                "at"
+              ],
+              "additionalProperties": false
+            },
+            "submitted": {
+              "type": "object",
+              "properties": {
+                "passed": {
+                  "type": "boolean"
+                },
+                "at": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                      "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "这一步通过的时间；没通过为 null"
+                }
+              },
+              "required": [
+                "passed",
+                "at"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "claimed",
+            "read_allowed",
+            "read_denied",
+            "submitted"
+          ],
+          "additionalProperties": false
+        },
+        "service_ms": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "从建试单到交结果单的服务用时（毫秒）；还没交为 null"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "enum": [
+                  "claim",
+                  "read",
+                  "denied_hidden",
+                  "submit",
+                  "task_list",
+                  "kb_search",
+                  "kb_get",
+                  "task_create",
+                  "other_workspaces"
+                ]
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "passed",
+                  "not_passed",
+                  "not_covered"
+                ],
+                "description": "passed 实测通过；not_passed 试单里没通过；not_covered 试单未覆盖"
+              }
+            },
+            "required": [
+              "name",
+              "state"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "role",
+        "run_id",
+        "main_task_id",
+        "decoy_task_id",
+        "status",
+        "created_at",
+        "finished",
+        "passed",
+        "claim_id",
+        "credential_id",
+        "steps",
+        "service_ms",
+        "capabilities"
+      ],
+      "additionalProperties": false,
+      "title": "GET /v1/roles/:id/trials/:run"
+    }
+  },
+  "required": [
+    "ok",
+    "data"
+  ],
+  "additionalProperties": false
+}
