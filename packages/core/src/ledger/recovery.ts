@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { timestamp } from './common.ts'
 import {
   type BlockedReason,
-  blockedReason,
+  managedBlockedReason,
   prUrl,
   type TaskAttemptEndReason,
   taskAttemptEndReason,
@@ -17,7 +17,7 @@ export const taskRecovery = z
       reason: taskAttemptEndReason.or(z.literal('unknown')),
       ended_at: timestamp.optional(),
       last_report: z.string().max(16_384).optional(),
-      blocked_reason: blockedReason.optional(),
+      blocked_reason: managedBlockedReason.optional(),
       message: z.string().optional(),
     }),
     reported_branch: taskBranch.optional(),

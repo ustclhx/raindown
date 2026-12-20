@@ -21,7 +21,7 @@ import {
   normalizeExtraWrite,
   resolveDarwinUserCacheDir,
 } from './isolation/write-allowlist.ts'
-import { findLegacyLedgerFiles } from './ledger/compat.ts'
+import { findLegacyLedgerFiles, LEDGER_INCOMPATIBLE } from './ledger/compat.ts'
 import type { NodeView } from './ledger/protocol.ts'
 import { loadPoliciesConfig } from './policy/config.ts'
 import { policyVersion } from './policy/version.ts'
@@ -490,7 +490,7 @@ async function inspectLedger(
     }
   }
   if (stat.isFile()) {
-    return { legacy, check: { id: 'ledger', ok: true, message: '任务账本：state/ledger.db' } }
+    return { legacy, check: { id: 'ledger', ok: true, message: '任务账本：state/ledger-v2.db' } }
   }
   return {
     legacy,
@@ -777,6 +777,10 @@ export async function runDoctor(
     homeSource,
     ok: normalized.every((c) => c.ok || c.severity !== 'error'),
     checks: normalized,
+  }
+  // 有旧账本时整次体检以 ledger_incompatible 结束（与中枢启动同一个错误码，add-role-claims D20）。
+  if (legacyLedger.length > 0) {
+    return fail('failure', LEDGER_INCOMPATIBLE, formatDoctorReport(report), report)
   }
   if (!report.ok) return fail('failure', 'doctor_failed', formatDoctorReport(report), report)
   return ok(report)

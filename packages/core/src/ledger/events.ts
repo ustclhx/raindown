@@ -33,9 +33,14 @@ import {
   claimId,
   credential,
   DECISION_TEXT_MAX,
+  HANDOFF_MODES,
+  HANDOFF_NOTE_MAX,
   normalizedField,
+  onBehalfOf,
   SUBMISSION_SUMMARY_MAX,
   submissionId,
+  TRIAL_FINISH_REASONS,
+  TRIAL_STEPS,
 } from './delivery.ts'
 import { isolationProbeReport } from './isolation-probe.ts'
 import { prEventPayload, prSubscriptionRole, prUnsubscribeReason } from './pr-subscription.ts'
@@ -53,6 +58,8 @@ import {
   replyKind,
   repoSnapshot,
   type TaskStatus,
+  TRIAL_PARTS,
+  TRIAL_RUN_ID_RE,
   taskAttemptEndReason,
   taskBranch,
   taskContract,
@@ -283,13 +290,19 @@ export const eventPayloads = {
   'task.claimed': z.strictObject({
     claim_id: claimId,
     claimant: actor.meta({ description: '领取人身份；事件的 actor 必须与之相同' }),
-    credential,
-    due_at: timestamp.nullable().meta({ description: '截止时间；本期恒为 null' }),
+    credential: credential.meta({
+      description: '领取用的凭据：本人凭据或角色凭据快照（不能为空，D9）',
+    }),
+    due_at: timestamp
+      .nullable()
+      .meta({ description: '截止时间：角色领取必填（试单为空），本人领取为空' }),
   }),
   'task.submitted': z.strictObject({
     submission_id: submissionId,
     claim_id: claimId,
     submit_key: submitKeySchema,
+    credential: credential.meta({ description: '这一次交结果用的凭据（D12）' }),
+    on_behalf_of: onBehalfOf,
     digest: sha256Hex.meta({ description: '规范 JSON {summary, fields} 的 SHA-256（脱敏前计算）' }),
     summary: z.string().min(1).max(SUBMISSION_SUMMARY_MAX).meta({ description: '结论' }),
     fields: z
@@ -309,12 +322,68 @@ export const eventPayloads = {
     submission_id: submissionId,
     self_confirmed: z
       .boolean()
-      .meta({ description: '提交人与签收人是否同一人（中枢推导，本期总是本人确认）' }),
+      .meta({ description: '是否本人确认：提交人或代交对象是签收人时为真（中枢推导）' }),
     note: z.string().min(1).max(DECISION_TEXT_MAX).optional().meta({ description: '签收备注' }),
   }),
   'task.returned': z.strictObject({
     submission_id: submissionId,
     reason: z.string().min(1).max(DECISION_TEXT_MAX).meta({ description: '退回原因' }),
+  }),
+  // ---- 角色领取（add-role-claims D10、D11、D13） ----
+  'task.handed_off': z.strictObject({
+    mode: z.enum(HANDOFF_MODES).meta({
+      description: 'takeover 本人接管、reassign 转给角色、release 放回待领',
+    }),
+    from_claim_id: claimId
+      .nullable()
+      .meta({ description: '写入前实际的有效领取；没有有效领取时为空' }),
+    previous_claim_id: claimId
+      .nullable()
+      .meta({ description: '写入前最近一次领取（含已结束的）；从没被领过时为空' }),
+    previous_claimant: actor.nullable().meta({ description: '最近一次领取的领取人' }),
+    stop_confirmed_claim_id: claimId
+      .nullable()
+      .meta({ description: '使用者确认已停手的那条领取；不需要确认时为空' }),
+    voided_submission_id: submissionId
+      .optional()
+      .meta({ description: '任务在等验收时作废的那份结果单' }),
+    to_claim: z
+      .strictObject({
+        claim_id: claimId,
+        claimant: actor,
+        due_at: timestamp.nullable(),
+      })
+      .nullable()
+      .meta({
+        description: '换手后的新领取；放回待领时为空。凭据与指派人不写进载荷，按 mode 推导',
+      }),
+    note: z
+      .string()
+      .min(1)
+      .refine((s) => [...s].length <= HANDOFF_NOTE_MAX, {
+        message: `留言不能超过 ${HANDOFF_NOTE_MAX} 个字`,
+      })
+      .optional()
+      .meta({ description: '换手留言', maxLength: HANDOFF_NOTE_MAX }),
+  }),
+  'task.claim_expired': z.strictObject({
+    claim_id: claimId.meta({ description: '到期的领取，必须是当前有效领取' }),
+    due_at: timestamp.meta({ description: '截止时间，必须等于投影里的值' }),
+  }),
+  'task.trial_observed': z.strictObject({
+    run_id: z.string().regex(TRIAL_RUN_ID_RE),
+    step: z.enum(TRIAL_STEPS).meta({
+      description: 'read_allowed 读了主任务；read_denied 之后读诱饵被拒',
+    }),
+    claim_id: claimId.meta({ description: '当时主任务上的有效领取；凭据由它推出' }),
+  }),
+  'task.trial_finished': z.strictObject({
+    run_id: z.string().regex(TRIAL_RUN_ID_RE),
+    part: z.enum(TRIAL_PARTS),
+    passed: z.boolean(),
+    reason: z.enum(TRIAL_FINISH_REASONS).meta({
+      description: 'submitted 角色交了结果单；superseded 重跑或删除角色时被取代',
+    }),
   }),
   'task.verifying': z.strictObject({ node_id: nodeId }),
   'task.done': z.strictObject({ result: taskResult }),
@@ -905,6 +974,10 @@ export const EVENT_SCOPES: Record<EventType, Scope> = {
   'task.checked': 'task',
   'task.accepted': 'task',
   'task.returned': 'task',
+  'task.handed_off': 'task',
+  'task.claim_expired': 'task',
+  'task.trial_observed': 'task',
+  'task.trial_finished': 'task',
   'task.verifying': 'task',
   'task.done': 'task',
   'task.failed': 'task',
@@ -1091,6 +1164,11 @@ export const TASK_EVENT_RULES: Readonly<
   'task.checked': { from: ['verifying'], to: 'unchanged' },
   'task.accepted': { from: ['verifying'], to: 'done' },
   'task.returned': { from: ['verifying'], to: 'running' },
+  // 换手与试单结束的去向由载荷算出（见 `nextStatusOf`）；这里的 to 只是占位。
+  'task.handed_off': { from: ['queued', 'running', 'blocked', 'verifying'], to: 'running' },
+  'task.claim_expired': { from: ['running'], to: 'blocked' },
+  'task.trial_observed': { from: ['running', 'blocked', 'verifying'], to: 'unchanged' },
+  'task.trial_finished': { from: ['queued', 'running', 'blocked', 'verifying'], to: 'cancelled' },
   'task.verifying': { from: ['running'], to: 'verifying' },
   'task.done': { from: ['running', 'verifying', 'blocked'], to: 'done' },
   'task.failed': { from: ['running', 'verifying', 'blocked'], to: 'failed' },
@@ -1135,13 +1213,17 @@ export const TASK_EVENT_RULES: Readonly<
 export const isTaskEventType = (type: EventType): type is keyof typeof TASK_EVENT_RULES =>
   type in TASK_EVENT_RULES
 
-/** 只能作用于交付任务的五个事件；托管任务遇到它们一律 `wrong_task_kind`（D9）。 */
+/** 只能作用于交付任务的事件；托管任务遇到它们一律 `wrong_task_kind`（D9；add-role-claims D17）。 */
 export const DELIVERY_ONLY_EVENT_TYPES = [
   'task.claimed',
   'task.submitted',
   'task.checked',
   'task.accepted',
   'task.returned',
+  'task.handed_off',
+  'task.claim_expired',
+  'task.trial_observed',
+  'task.trial_finished',
 ] as const satisfies readonly EventType[]
 
 /**
@@ -1180,9 +1262,32 @@ export function checkTaskEvent(
       type: event.type,
     })
   if (!rule.from.includes(current)) return reject(`不能接受 ${event.type}`)
-  // 验收中回到运行只有一种原因：负责人退回了结果单（D9）。
-  if (current === 'verifying' && rule.to === 'running' && event.type !== 'task.returned') {
-    return reject('只有退回结果单（task.returned）能让验收中的任务回到运行')
+  const next = nextStatusOf(rule, event)
+  if (event.type === 'task.handed_off') {
+    const mode = (event.payload as EventPayload<'task.handed_off'>).mode
+    // 只有转给角色能从待领出发；接管与放回要求有人在做或在等（D11）。
+    if (current === 'queued' && mode !== 'reassign') return reject(`不能 ${mode}`)
+  }
+  if (event.type === 'task.trial_finished') {
+    const part = (event.payload as EventPayload<'task.trial_finished'>).part
+    // 诱饵只能从待领结束；主任务从任一非终态结束（不加 failed → cancelled，D13）。
+    if (part === 'decoy' && current !== 'queued') return reject('诱饵只能在待领时结束')
+  }
+  if (event.type === 'task.blocked') {
+    // 当前原因和掉线前的原因都不能是领取到期（只由 task.claim_expired 产生）。
+    const p = event.payload as EventPayload<'task.blocked'>
+    if (p.reason === 'claim_expired' || p.prior_reason === 'claim_expired') {
+      return reject('卡住原因 claim_expired 只能由领取到期产生')
+    }
+  }
+  // 验收中回到运行只有两种原因：负责人退回了结果单，或使用者换手（D9；add-role-claims D17）。
+  if (
+    current === 'verifying' &&
+    next === 'running' &&
+    event.type !== 'task.returned' &&
+    event.type !== 'task.handed_off'
+  ) {
+    return reject('只有退回结果单或换手能让验收中的任务回到运行')
   }
   if (event.type === 'task.done' && current === 'blocked') {
     const result = (event.payload as EventPayload<'task.done'>).result
@@ -1210,11 +1315,31 @@ export function checkTaskEvent(
       return reject(`task.requeued 的 reason 应为 ${expected.join(' 或 ')}`)
     }
   }
-  const to = rule.to === 'unchanged' ? current : rule.to
+  const to = next === 'unchanged' ? current : next
   if (to !== null && current !== null && to !== current && !canTransition(current, to)) {
     return reject(`不能转换到 ${to}`)
   }
   return ok(to)
+}
+
+/**
+ * 事件之后的状态：大多数事件是固定去向；换手按 `mode`，试单结束按 `part` 与 `passed`
+ * （add-role-claims D17）。投影（hub 的 apply）与写入前的校验用同一个函数。
+ */
+export function nextStatusOf(
+  rule: TransitionRule,
+  event: Pick<LedgerEventDraft, 'type' | 'payload'>,
+): TaskStatus | 'unchanged' {
+  if (event.type === 'task.handed_off') {
+    return (event.payload as EventPayload<'task.handed_off'>).mode === 'release'
+      ? 'queued'
+      : 'running'
+  }
+  if (event.type === 'task.trial_finished') {
+    const p = event.payload as EventPayload<'task.trial_finished'>
+    return p.part === 'main' && p.passed ? 'done' : 'cancelled'
+  }
+  return rule.to
 }
 
 /** 校验并收窄一个事件；失败时返回 `invalid_event` 与 zod issues。 */

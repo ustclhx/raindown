@@ -1,10 +1,10 @@
 import type {
   Activity,
   AdapterCapabilities,
-  BlockedReason,
   DeliveredInput,
   DeliveredReply,
   ExecutorInfo,
+  ManagedBlockedReason,
   ManagedContract,
   Result,
   TaskRecovery,
@@ -151,7 +151,7 @@ export interface StuckSnapshot {
 
 /** `classify` 的判定：卡住原因与一句话说明。 */
 export interface StuckVerdict {
-  reason: BlockedReason
+  reason: ManagedBlockedReason
   message: string
   /** 执行器会话 id；任务之后重新排队时随 resume 带给下一次执行。也可放在 idle 信号的 hint.session。 */
   session?: string
@@ -186,7 +186,7 @@ export type ExecutorOutcome =
   | { outcome: 'failed'; result: TaskResult }
   | {
       outcome: 'blocked'
-      reason: BlockedReason
+      reason: ManagedBlockedReason
       message: string
       tail?: string[]
       /** 会话 id：回复后下一次执行据此恢复（无头执行器，D6）。 */

@@ -136,7 +136,8 @@ export function claimPolicy(
   const who = actorPolicy(actor, '领取交付任务')
   if (!who.ok) return who
   if (active) {
-    return active.claimant === actor && active.credential.kind === 'user'
+    // 使用者转给角色的领取凭据为空（add-role-claims D9）：那不是本人的领取。
+    return active.claimant === actor && active.credential?.kind === 'user'
       ? ok({ existing: active })
       : fail('failure', 'already_claimed', `任务 ${task.id} 已由别人领取`)
   }
@@ -380,7 +381,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         return fail(
           'failure',
           'reserved_idempotency_key',
-          '幂等键前缀 supervisor:、task-proposal:、merge: 保留给中枢内部，交付任务不能使用',
+          '幂等键前缀 supervisor:、task-proposal:、merge:、role: 保留给中枢内部，交付任务不能使用',
           { field: 'idempotency_key' },
         )
       }
@@ -536,7 +537,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       if (!claim) {
         return fail('failure', 'claim_not_found', `领取 ${claimId} 不属于任务 ${id}`)
       }
-      if (claim.claimant !== opts.actor || claim.credential.kind !== 'user') {
+      if (claim.claimant !== opts.actor || claim.credential?.kind !== 'user') {
         return fail('failure', 'not_claimant', `领取 ${claim.claim_id} 不是你的领取`)
       }
       if (claim.state === 'ended' && claim.end_reason !== 'done') {
@@ -665,6 +666,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
               submission_id: submissionId,
               claim_id: claim.claim_id,
               submit_key: key,
+              // 本期只有本人能交：本人凭据、不代交（add-role-claims D12）。
+              credential: { kind: 'user' },
+              on_behalf_of: null,
               digest,
               summary: normalized.sheet.summary,
               fields: normalized.sheet.fields,

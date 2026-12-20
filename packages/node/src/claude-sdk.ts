@@ -16,8 +16,6 @@ import type {
   SpawnOptions,
 } from '@anthropic-ai/claude-agent-sdk'
 import {
-  BLOCKED_REASONS,
-  type BlockedReason,
   RAINDOWN_MCP_TOOL_PREFIX as CORE_RAINDOWN_MCP_TOOL_PREFIX,
   type CredentialIsolation,
   clipText,
@@ -28,6 +26,8 @@ import {
   HUB_TOKEN_FILE_ENV,
   loadRoles,
   loadWorkspaces,
+  MANAGED_BLOCKED_REASONS,
+  type ManagedBlockedReason,
   type ManagedContract,
   normalizeBindingWorkspace,
   ok,
@@ -472,13 +472,16 @@ export function summarizeToolInput(toolName: string, input: Record<string, unkno
 /** 卡住识别：idle 信号的 hint 中带有合法原因时照用（审批挂起即 awaiting_approval）。 */
 export function classifyClaudeSdk(snapshot: StuckSnapshot): StuckVerdict | null {
   const reason = snapshot.hint?.reason
-  if (typeof reason !== 'string' || !(BLOCKED_REASONS as readonly string[]).includes(reason)) {
+  if (
+    typeof reason !== 'string' ||
+    !(MANAGED_BLOCKED_REASONS as readonly string[]).includes(reason)
+  ) {
     return null
   }
   const message = snapshot.hint?.message
   const session = snapshot.hint?.session
   return {
-    reason: reason as BlockedReason,
+    reason: reason as ManagedBlockedReason,
     message: typeof message === 'string' && message ? message : `Claude 已停下（${reason}）`,
     ...(typeof session === 'string' && session ? { session } : {}),
   }

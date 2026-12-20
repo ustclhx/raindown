@@ -24,8 +24,9 @@ import {
 import { acquireHubLock, hubTokensPath, openLedger, type RunningHub, runHub } from '../src/index.ts'
 
 /**
- * 旧账本保护（add-delivery-tasks D10；task-ledger「用旧数据目录启动」）：本版本的账本叫 `state/ledger.db`；
- * `state/` 下有旧名字（`raindown.db`、`flow.db` 及其附属文件）的条目时只按文件名拒绝启动，
+ * 旧账本保护（add-delivery-tasks D10；add-role-claims D20；task-ledger「用旧数据目录启动」）：本版本的账本叫
+ * `state/ledger-v2.db`；`state/` 下有旧名字（`raindown.db`、`flow.db`、上一版的 `ledger.db` 及其附属文件）的
+ * 条目时只按文件名拒绝启动，
  * 不打开这些文件，`state/` 逐文件逐字节不变、不生成令牌、锁释放；空目录与本版本数据目录照常启动。
  */
 
@@ -58,6 +59,8 @@ async function setupHome(): Promise<string> {
   mkdirSync(raindownPaths(home).state, { recursive: true })
   return home
 }
+
+const V1_FIXTURES = join(import.meta.dir, 'fixtures', 'ledger-v1')
 
 const OLD_CONTRACT = { goal: '旧任务', workspace: 'ws/global', role: 'developer', executor: 'fake' }
 
@@ -154,12 +157,30 @@ const cases: [string, Setup][] = [
     },
   ],
   [
-    'ledger.db 和 raindown.db 同时存在',
+    'ledger-v2.db 和 raindown.db 同时存在',
     async (s) => {
-      const store = await openLedger(join(s, 'ledger.db'))
+      const store = await openLedger(join(s, 'ledger-v2.db'))
       store.close()
       await writeOldLedger(join(s, 'raindown.db'))
       return { files: ['raindown.db'] }
+    },
+  ],
+  // 上一版代码真实建出的账本（夹具见 fixtures/ledger-v1/README.md）：空库与有任务的库各一份。
+  ...(['empty', 'with-tasks'] as const).map((name): [string, Setup] => [
+    `上一版的 ledger.db（${name === 'empty' ? '空库' : '有任务'}）`,
+    async (s) => {
+      const src = join(V1_FIXTURES, name)
+      const files = readdirSync(src).sort()
+      for (const f of files) copyFileSync(join(src, f), join(s, f))
+      expect(files).toContain('ledger.db')
+      return { files }
+    },
+  ]),
+  [
+    '上一版的 ledger.db 只剩 -wal',
+    async (s) => {
+      writeFileSync(join(s, 'ledger.db-wal'), Buffer.alloc(4096, 3))
+      return { files: ['ledger.db-wal'] }
     },
   ],
 ]
@@ -186,7 +207,7 @@ test.each(cases)(
     expect(started.error.message).toContain('旧文件原样保留')
     for (const f of files) expect(started.error.message).toContain(f)
 
-    // state/ 没有任何新增或改动：没有新建 ledger.db、令牌文件、-shm。
+    // state/ 没有任何新增或改动：没有新建 ledger-v2.db、令牌文件、-shm。
     expect(snapshotTree(paths.state)).toEqual(before)
     expect(existsSync(paths.ledgerDb)).toBe(ledgerBefore)
     expect(existsSync(paths.hubToken)).toBe(false)
@@ -206,10 +227,10 @@ test('数据目录里还没有 state/：文件名检查返回空列表，不建�
   expect(existsSync(dir)).toBe(false)
 })
 
-test('空数据目录：正常启动并建出 ledger.db，新建任务为托管任务，重启成功', async () => {
+test('空数据目录：正常启动并建出 ledger-v2.db，新建任务为托管任务，重启成功', async () => {
   const home = await setupHome()
   const paths = raindownPaths(home)
-  expect(paths.ledgerDb).toBe(join(paths.state, 'ledger.db'))
+  expect(paths.ledgerDb).toBe(join(paths.state, 'ledger-v2.db'))
   expect(existsSync(paths.ledgerDb)).toBe(false)
 
   const first = await start(home)
@@ -239,8 +260,8 @@ test('空数据目录：正常启动并建出 ledger.db，新建任务为托管�
   hub = again.data
 })
 
-test('用 WAL 模式写过的 ledger.db 只复制主文件到新目录：正常启动', async () => {
-  const src = join(tempDir('raindown-legacy-src-'), 'ledger.db')
+test('用 WAL 模式写过的 ledger-v2.db 只复制主文件到新目录：正常启动', async () => {
+  const src = join(tempDir('raindown-legacy-src-'), 'ledger-v2.db')
   const store = await openLedger(src)
   store.close()
   const db = await openDatabase(src)
@@ -255,4 +276,39 @@ test('用 WAL 模式写过的 ledger.db 只复制主文件到新目录：正常�
   const started = await start(home)
   if (!started.ok) throw new Error(started.error.message)
   hub = started.data
+})
+
+test('本版本的备份复制回 state/ledger-v2.db：正常启动，任务状态与备份时刻一致', async () => {
+  const home = await setupHome()
+  const paths = raindownPaths(home)
+  const first = await start(home)
+  if (!first.ok) throw new Error(first.error.message)
+  hub = first.data
+  const token = readFileSync(paths.hubToken, 'utf8').trim()
+  const created = (await (
+    await fetch(`${hub.url}/v1/delivery-tasks`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ goal: '备份前的任务', workspace: 'ws/global' }),
+    })
+  ).json()) as { data: { task: { id: string } } }
+  const id = created.data.task.id
+  await hub.stop()
+  hub = undefined
+  const backup = join(tempDir('raindown-backup-'), 'raindown-backup.db')
+  const store = await openLedger(paths.ledgerDb)
+  store.backupTo(backup)
+  store.close()
+
+  const other = await setupHome()
+  const otherPaths = raindownPaths(other)
+  copyFileSync(backup, otherPaths.ledgerDb)
+  const again = await start(other)
+  if (!again.ok) throw new Error(again.error.message)
+  hub = again.data
+  const otherToken = readFileSync(otherPaths.hubToken, 'utf8').trim()
+  const shown = (await (
+    await fetch(`${hub.url}/v1/tasks/${id}`, { headers: { Authorization: `Bearer ${otherToken}` } })
+  ).json()) as { ok: boolean; data: { task: { status: string } } }
+  expect(shown).toMatchObject({ ok: true, data: { task: { status: 'queued' } } })
 })

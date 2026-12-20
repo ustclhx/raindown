@@ -29,6 +29,8 @@ const RELEASING: ReadonlySet<LedgerEvent['type']> = new Set([
 
 /** 任务离开 blocked 的事件：尚未送达的回复不再有人等待，标记为 dropped。 */
 const DROPPING_REPLIES: ReadonlySet<LedgerEvent['type']> = new Set([
+  'task.handed_off',
+  'task.trial_finished',
   'task.done',
   'task.failed',
   'task.unblocked',
@@ -88,6 +90,33 @@ export function createApplier(db: Database): Applier {
        WHERE task_id = ? AND state = 'active'`,
     ).run(e.ts, e.seq, reason, e.task_id ?? null)
   }
+  /** 等人期间暂停有效领取的计时（进入卡住或等验收，add-role-claims D10）；已暂停的不再改。 */
+  const pauseClaim = (e: LedgerEvent) => {
+    stmt(
+      `UPDATE task_claims SET paused_at = ?
+       WHERE task_id = ? AND state = 'active' AND paused_at IS NULL`,
+    ).run(e.ts, e.task_id ?? null)
+  }
+  /** 回到进行中：截止时间顺延这一次等人的时长（只用两条事件的时间戳），清掉暂停时刻。 */
+  const resumeClaim = (e: LedgerEvent) => {
+    const c = stmt(
+      `SELECT claim_id, due_at, paused_at FROM task_claims WHERE task_id = ? AND state = 'active'`,
+    ).get(e.task_id ?? null) as
+      | { claim_id: string; due_at: string | null; paused_at: string | null }
+      | undefined
+    if (!c || c.paused_at === null) return
+    const due =
+      c.due_at === null
+        ? null
+        : new Date(
+            Date.parse(c.due_at) + Math.max(0, Date.parse(e.ts) - Date.parse(c.paused_at)),
+          ).toISOString()
+    stmt('UPDATE task_claims SET due_at = ?, paused_at = NULL WHERE claim_id = ?').run(
+      due,
+      c.claim_id,
+    )
+  }
+
   /** 对一份待定结果单作出决定（签收、退回、作废）。 */
   const decideSubmission = (
     e: LedgerEvent,
@@ -131,8 +160,8 @@ export function createApplier(db: Database): Applier {
         stmt(
           `INSERT INTO tasks (id, workspace, status, kind, contract_json, deliverable_json,
              idempotency_key, parent, attempt, created_seq, last_seq, created_at, updated_at,
-             created_by, origin, mandate_json)
-           VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
+             created_by, origin, mandate_json, assignee, trial_run, trial_part)
+           VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           e.task_id ?? null,
           e.workspace ?? null,
@@ -149,6 +178,9 @@ export function createApplier(db: Database): Applier {
           e.actor,
           e.payload.origin ?? null,
           e.payload.mandate ? JSON.stringify(e.payload.mandate) : null,
+          c.kind === 'delivery' ? (c.assignee ?? null) : null,
+          c.kind === 'delivery' ? (c.trial?.run_id ?? null) : null,
+          c.kind === 'delivery' ? (c.trial?.part ?? null) : null,
         )
         return
       }
@@ -195,14 +227,17 @@ export function createApplier(db: Database): Applier {
       case 'task.submitted': {
         const p = e.payload
         stmt(
-          `INSERT INTO task_submissions (submission_id, task_id, claim_id, submitted_by, submit_key,
-             digest, summary, fields_json, deliverable_version, submitted_at, submitted_seq, state)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+          `INSERT INTO task_submissions (submission_id, task_id, claim_id, submitted_by,
+             credential_json, on_behalf_of, submit_key, digest, summary, fields_json,
+             deliverable_version, submitted_at, submitted_seq, state)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
         ).run(
           p.submission_id,
           e.task_id ?? null,
           p.claim_id,
           e.actor,
+          JSON.stringify(p.credential),
+          p.on_behalf_of,
           p.submit_key,
           p.digest,
           p.summary,
@@ -211,6 +246,7 @@ export function createApplier(db: Database): Applier {
           e.ts,
           e.seq,
         )
+        pauseClaim(e)
         setStatus(e, 'verifying')
         return
       }
@@ -233,9 +269,69 @@ export function createApplier(db: Database): Applier {
         return
       case 'task.returned':
         decideSubmission(e, e.payload.submission_id, 'returned', null, e.payload.reason)
-        // 退回后领取不变，等一份新的结果单。
+        // 退回后领取不变，等一份新的结果单；截止时间顺延等验收的时长。
+        resumeClaim(e)
         setStatus(e, 'running')
         return
+      case 'task.handed_off': {
+        // 一次应用里完成全部变化（D11）：结束旧领取、作废结果单，再写新领取或回到待领，清卡住。
+        const p = e.payload
+        endClaim(e, 'handed_off')
+        if (p.voided_submission_id !== undefined) {
+          stmt(
+            `UPDATE task_submissions SET state = 'void'
+             WHERE submission_id = ? AND task_id = ? AND state = 'pending'`,
+          ).run(p.voided_submission_id, e.task_id ?? null)
+        }
+        if (p.to_claim === null) {
+          setStatus(e, 'queued', ', blocked_json = NULL')
+          return
+        }
+        // 凭据与指派人按 mode 推导（D9 的表）：接管是本人凭据；转给角色只记标识、记为使用者指派。
+        const takeover = p.mode === 'takeover'
+        stmt(
+          `INSERT INTO task_claims (claim_id, task_id, claimant, credential_json, assigned_by, due_at,
+             claimed_at, claimed_seq, state)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')`,
+        ).run(
+          p.to_claim.claim_id,
+          e.task_id ?? null,
+          p.to_claim.claimant,
+          takeover ? JSON.stringify({ kind: 'user' }) : null,
+          takeover ? null : 'user',
+          p.to_claim.due_at,
+          e.ts,
+          e.seq,
+        )
+        setStatus(e, 'running', ', started_at = ?, blocked_json = NULL', e.ts)
+        return
+      }
+      case 'task.claim_expired':
+        endClaim(e, 'expired')
+        setStatus(
+          e,
+          'blocked',
+          ', blocked_json = ?',
+          JSON.stringify({
+            reason: 'claim_expired',
+            message: '领取已过截止时间，任务交还给你安排',
+            no_delegate: true,
+          }),
+        )
+        return
+      case 'task.trial_observed':
+        // 观察只留在事件表里，不改任务投影（D17）。
+        return
+      case 'task.trial_finished': {
+        // 试单结束（D13）：领取以 trial_finished 结束，待验收的结果单记为试单自动结束（不是签收）。
+        endClaim(e, 'trial_finished')
+        stmt(
+          `UPDATE task_submissions SET state = 'trial_closed' WHERE task_id = ? AND state = 'pending'`,
+        ).run(e.task_id ?? null)
+        const passed = e.payload.part === 'main' && e.payload.passed
+        setStatus(e, passed ? 'done' : 'cancelled', ', finished_at = ?, blocked_json = NULL', e.ts)
+        return
+      }
       case 'task.verifying':
         setStatus(e, 'verifying')
         return
@@ -275,6 +371,8 @@ export function createApplier(db: Database): Applier {
           ...(p.diff_stat ? { diff_stat: p.diff_stat } : {}),
           ...(p.no_delegate !== undefined ? { no_delegate: p.no_delegate } : {}),
         }
+        // 交付任务的提问、报卡住：领取暂停计时（托管任务没有领取，语句不影响任何行）。
+        pauseClaim(e)
         setStatus(e, 'blocked', ', blocked_json = ?', JSON.stringify(blocked))
         return
       }
@@ -285,6 +383,7 @@ export function createApplier(db: Database): Applier {
             e.payload.reply_id,
           )
         }
+        resumeClaim(e)
         setStatus(e, 'running', ', blocked_json = NULL')
         return
       case 'task.reply_fetched':

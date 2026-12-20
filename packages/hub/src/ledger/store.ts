@@ -6,11 +6,14 @@ import {
   CHECKERS,
   type CheckResult,
   type ClaimView,
+  type Credential,
+  canonicalJson,
   checkTaskEvent,
   type Database,
   DELEGATION_ENDING_EVENTS,
   DELIVERY_ONLY_EVENT_TYPES,
   type DeliverableSpec,
+  type DeliveryContract,
   type DeliveryTaskEventType,
   deliverableVersion,
   EVENT_SCOPES,
@@ -29,6 +32,7 @@ import {
   isDeliveryTaskEventType,
   isIsolationUnavailable,
   isManagedTask,
+  isRoleCredential,
   type LedgerEvent,
   type LedgerEventDraft,
   type ListTasksQuery,
@@ -41,6 +45,7 @@ import {
   type PinnedDeliverable,
   type PrSubscriptionView,
   parseLedgerEventDraft,
+  parseRoleActor,
   type RebuildData,
   type ReplyView,
   type Result,
@@ -54,6 +59,12 @@ import {
   type TaskStatus,
   type TaskView,
   TERMINAL_STATUSES,
+  TRIAL_DELIVERABLE,
+  trialCodeOf,
+  trialDecoyContract,
+  trialMainContract,
+  trialMainGoal,
+  trialResult,
   USER_ACTOR,
   type WakeOrigin,
   withDeliverableDefaults,
@@ -107,6 +118,11 @@ export interface AppendOptions {
    * 用于必须与写入原子完成的核对，例如 `task_respond` 对调用方唤醒、委托与卡住序号的核对（D15）。
    */
   check?: () => Result<null>
+  /**
+   * 这批事件的时间（毫秒）。中枢的一次同步裁决只取一次时钟，判定与事件时间戳用同一个值
+   * （add-role-claims D10）；缺省取账本自己的时钟。
+   */
+  at?: number
 }
 
 export interface RebuildOptions {
@@ -456,10 +472,15 @@ interface TaskRow {
   lease_id: string | null
   lease_node_id: string | null
   lease_expires_at: string | null
+  assignee: string | null
+  trial_run: string | null
+  trial_part: string | null
   claim_id: string | null
   claim_claimant: string | null
   claim_credential_json: string | null
+  claim_assigned_by: 'user' | null
   claim_due_at: string | null
+  claim_paused_at: string | null
   claim_claimed_at: string | null
 }
 
@@ -467,8 +488,10 @@ interface ClaimRow {
   claim_id: string
   task_id: string
   claimant: string
-  credential_json: string
+  credential_json: string | null
+  assigned_by: 'user' | null
   due_at: string | null
+  paused_at: string | null
   claimed_at: string
   claimed_seq: number
   state: ClaimView['state']
@@ -482,6 +505,8 @@ interface SubmissionRow {
   task_id: string
   claim_id: string
   submitted_by: string
+  credential_json: string
+  on_behalf_of: 'user' | null
   submit_key: string
   digest: string
   summary: string
@@ -502,8 +527,10 @@ const rowToClaim = (r: ClaimRow): ClaimView => ({
   claim_id: r.claim_id,
   task_id: r.task_id,
   claimant: r.claimant,
-  credential: JSON.parse(r.credential_json),
+  credential: r.credential_json === null ? null : JSON.parse(r.credential_json),
+  assigned_by: r.assigned_by,
   due_at: r.due_at,
+  paused_at: r.paused_at,
   claimed_at: r.claimed_at,
   state: r.state,
   ended_at: r.ended_at,
@@ -515,6 +542,8 @@ const rowToSubmission = (r: SubmissionRow): SubmissionRecord => ({
   task_id: r.task_id,
   claim_id: r.claim_id,
   submitted_by: r.submitted_by,
+  credential: JSON.parse(r.credential_json),
+  on_behalf_of: r.on_behalf_of,
   summary: r.summary,
   fields: JSON.parse(r.fields_json),
   deliverable_version: r.deliverable_version,
@@ -671,7 +700,8 @@ const LEVEL_ORDER = `CASE level ${Object.entries(INBOX_LEVEL_RANK)
 const TASK_SELECT = `SELECT t.*, l.lease_id AS lease_id, l.node_id AS lease_node_id,
   l.expires_at AS lease_expires_at,
   c.claim_id AS claim_id, c.claimant AS claim_claimant, c.credential_json AS claim_credential_json,
-  c.due_at AS claim_due_at, c.claimed_at AS claim_claimed_at
+  c.assigned_by AS claim_assigned_by, c.due_at AS claim_due_at, c.paused_at AS claim_paused_at,
+  c.claimed_at AS claim_claimed_at
   FROM tasks t LEFT JOIN leases l ON l.task_id = t.id AND l.state = 'active'
   LEFT JOIN task_claims c ON c.task_id = t.id AND c.state = 'active'`
 
@@ -697,19 +727,20 @@ function rowToTask(r: TaskRow): TaskView {
     status: r.status,
     contract: JSON.parse(r.contract_json),
     deliverable: r.deliverable_json === null ? null : JSON.parse(r.deliverable_json),
-    // 有效领取由领取投影给出（D4）；托管任务恒为 null。
+    // 有效领取由领取投影给出（D4）；托管任务恒为 null。是否有效只看领取记录，不看凭据是否为空：
+    // 使用者转给角色的领取凭据为空，仍算持有（add-role-claims D9）。
     claim:
-      r.claim_id === null ||
-      r.claim_claimant === null ||
-      r.claim_credential_json === null ||
-      r.claim_claimed_at === null
+      r.claim_id === null || r.claim_claimant === null || r.claim_claimed_at === null
         ? null
         : {
             claim_id: r.claim_id,
             task_id: r.id,
             claimant: r.claim_claimant,
-            credential: JSON.parse(r.claim_credential_json),
+            credential:
+              r.claim_credential_json === null ? null : JSON.parse(r.claim_credential_json),
+            assigned_by: r.claim_assigned_by,
             due_at: r.claim_due_at,
+            paused_at: r.claim_paused_at,
             claimed_at: r.claim_claimed_at,
             state: 'active',
             ended_at: null,
@@ -807,6 +838,11 @@ const EVENT_ACTORS: Partial<Record<LedgerEventDraft['type'], readonly string[]>>
   'task.input_delivered': ['hub'],
   'pr.wake_requested': ['hub'],
   'pr.dispatched': ['hub'],
+  // 角色领取（add-role-claims D10、D11、D13）：换手只给本人；到期、试单观察与结束只由中枢写入。
+  'task.handed_off': ['user'],
+  'task.claim_expired': ['hub'],
+  'task.trial_observed': ['hub'],
+  'task.trial_finished': ['hub'],
 }
 
 /** 由用户操作结束委托的转交原因：与用户的 task_reply / 忽略同一次 append 写入，actor 为 user。 */
@@ -824,6 +860,75 @@ const BRANCH_OWNING_EXECUTORS: ReadonlySet<string> = new Set(['codex-orca'])
 
 /** 交付任务本期的负责人、领取人与回复、取消、重试的身份都固定为使用者本人（D4）。 */
 const DELIVERY_OWNER = USER_ACTOR
+
+/** 领取人只能是使用者本人或某个角色（add-role-claims D9）。 */
+const isClaimantActor = (actor: string) => actor === USER_ACTOR || parseRoleActor(actor) !== null
+
+/**
+ * 凭据与写入者双向一致（D12）：写入者是使用者当且仅当凭据是本人凭据；写入者是 `role:x` 当且仅当
+ * 凭据快照的 `role_id` 是 x；快照的代交标记等于"类别为 human"。返回问题说明，一致时返回 null。
+ */
+function credentialProblem(actor: string, cred: Credential): string | null {
+  if (actor === USER_ACTOR) {
+    return cred.kind === 'user' ? null : '使用者本人只能用本人凭据'
+  }
+  const roleId = parseRoleActor(actor)
+  if (roleId === null) return '写入者必须是使用者本人或某个角色'
+  if (!isRoleCredential(cred)) return '角色只能用自己的角色凭据'
+  if (cred.role_id !== roleId) return '凭据快照的角色与写入者不一致'
+  if (cred.delegate !== (cred.kind === 'human')) return '代交标记必须与凭据类别一致'
+  return null
+}
+
+/** 代交凭据：人参与的角色签发的凭据（类别 human、代交标记为真）。 */
+const isDelegateCredential = (cred: Credential) =>
+  isRoleCredential(cred) && cred.kind === 'human' && cred.delegate
+
+/** 领取记录上的凭据；使用者转给角色的领取为空。 */
+const claimCredentialOf = (claim: { credential_json: string | null }): Credential | null =>
+  claim.credential_json === null ? null : (JSON.parse(claim.credential_json) as Credential)
+
+/** 角色建任务时幂等键的外层前缀（add-role-claims D9）。 */
+const ROLE_KEY_PREFIX = 'role:'
+/** 请求原键的长度上限（存储时角色键另加 `role:<标识>:`，最多 230）。 */
+const RAW_IDEMPOTENCY_KEY_MAX = 200
+
+/**
+ * 建任务幂等键按建任务的身份隔离（D9）：角色带键落账时必须恰有一层与写入者相符的 `role:<标识>:`
+ * 外层前缀，去掉这一层后按原键规则（1–200 个字符）校验；非角色不得用 `role:` 开头，原长度限制不变。
+ * 写入与重建都核对。
+ */
+function idempotencyKeyProblem(actor: string, key: string | undefined): Result<never> | null {
+  if (key === undefined) return null
+  const roleId = parseRoleActor(actor)
+  const reserved = (k: string) => k.toLowerCase().startsWith(ROLE_KEY_PREFIX)
+  if (roleId === null) {
+    if (reserved(key)) {
+      return fail('failure', 'reserved_idempotency_key', '幂等键前缀 role: 保留给角色建的任务')
+    }
+    return key.length <= RAW_IDEMPOTENCY_KEY_MAX
+      ? null
+      : invalidEvent(`幂等键不能超过 ${RAW_IDEMPOTENCY_KEY_MAX} 个字符`)
+  }
+  const prefix = `${ROLE_KEY_PREFIX}${roleId}:`
+  if (!key.startsWith(prefix)) {
+    return invalidEvent('角色建任务的幂等键必须带上与建任务角色相符的 role:<标识>: 前缀')
+  }
+  const raw = key.slice(prefix.length)
+  if (raw.length < 1 || raw.length > RAW_IDEMPOTENCY_KEY_MAX || reserved(raw)) {
+    return invalidEvent(
+      `角色建任务的原键要 1–${RAW_IDEMPOTENCY_KEY_MAX} 个字符，且只能有一层 role: 前缀`,
+    )
+  }
+  return null
+}
+
+interface DeliveryMeta {
+  contract_json: string
+  assignee: string | null
+  trial_run: string | null
+  trial_part: 'main' | 'decoy' | null
+}
 
 type EventDraftOf<T extends EventType> = Extract<LedgerEventDraft, { type: T }>
 type DeliveryDraft = EventDraftOf<DeliveryTaskEventType>
@@ -898,7 +1003,7 @@ const invalidEvent = (message: string, details?: unknown) =>
 
 function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
   const nowMs = opts.now ?? Date.now
-  const iso = (ms = nowMs()) => new Date(ms).toISOString()
+  const iso = (ms?: number) => new Date(ms ?? nowMs()).toISOString()
   const activityKeep = opts.activityKeep ?? 50
   const redact = opts.redact
   /** 活动 data 等结构化字段只做名单替换（见 scrub.ts）。 */
@@ -1268,6 +1373,10 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     const c = draft.payload.contract
     const pinned = draft.payload.deliverable
     if (c.kind === 'managed') {
+      // 指给角色与试单标记只属于交付合同；托管旧字段的兼容不放宽这两项，写入与重建同样拒绝。
+      if (Object.hasOwn(c, 'assignee') || Object.hasOwn(c, 'trial')) {
+        return invalidEvent('托管合同不能带 assignee 或 trial')
+      }
       return pinned === undefined
         ? ok(null)
         : invalidEvent('托管任务的 task.created 不能带约定副本')
@@ -1305,6 +1414,34 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       submissionId,
       taskId,
     )
+  /** 交付任务的合同与试单标记（核对试单、换手时用）。 */
+  const deliveryMeta = (taskId: string) =>
+    get<DeliveryMeta>(
+      'SELECT contract_json, assignee, trial_run, trial_part FROM tasks WHERE id = ?',
+      taskId,
+    )
+  const blockedReasonOf = (taskId: string): string | null => {
+    const row = get<{ blocked_json: string | null }>(
+      'SELECT blocked_json FROM tasks WHERE id = ?',
+      taskId,
+    )
+    return row?.blocked_json ? (JSON.parse(row.blocked_json) as { reason: string }).reason : null
+  }
+  const trialObserved = (taskId: string, claimId: string, step: string) =>
+    !!get(
+      `SELECT 1 FROM events WHERE task_id = ? AND type = 'task.trial_observed'
+         AND json_extract(payload_json, '$.claim_id') = ?
+         AND json_extract(payload_json, '$.step') = ? AND seq < ? LIMIT 1`,
+      taskId,
+      claimId,
+      step,
+      before,
+    )
+  const hubOnly = (type: string, actor: string) =>
+    fail('failure', 'actor_mismatch', `${type} 只接受 hub 身份写入（实际为 ${actor}）`, {
+      type,
+      actor,
+    })
   const notHolder = (type: string, actor: string) =>
     fail('failure', 'actor_mismatch', `${type} 必须来自当前有效领取的领取人（实际为 ${actor}）`, {
       type,
@@ -1322,27 +1459,50 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     )
 
   /**
-   * 交付任务的事件校验（D4、D9）。种类名单与状态机已经核过；这里核对身份、领取与结果单的关联，
-   * 以及共用事件在交付任务上的额外限制。身份按本期固定值核对，不只比对事件里自报的字段。
+   * 交付任务的事件校验（D4、D9；add-role-claims D9–D13、D17）。种类名单与状态机已经核过；这里核对身份、
+   * 凭据、领取与结果单的关联，以及共用事件在交付任务上的额外限制。只用事件里的事实与投影，
+   * 不读角色文件、不读时钟（到期按事件自己的时间戳核对），写入与重放走同一套。
+   * 持有规则（有效领取的条数）在应用之后由 `holderProblem` 核对。
    */
   function validateDelivery(
     draft: DeliveryDraft,
     taskId: string,
     status: TaskStatus,
+    ts: string,
   ): Result<null> {
     const actorId = draft.actor
     const claim = activeClaimRow(taskId)
+    const meta = deliveryMeta(taskId)
+    const trial = meta?.trial_run != null
+    const expiredBlock = status === 'blocked' && blockedReasonOf(taskId) === 'claim_expired'
+    const answered = () =>
+      noLease(status, draft.type, '领取到期的任务不能回答或重试，只能换手或取消')
     switch (draft.type) {
       case 'task.claimed': {
         const p = draft.payload
-        if (actorId !== DELIVERY_OWNER || p.claimant !== DELIVERY_OWNER) {
-          return fail('failure', 'actor_mismatch', '本期只有使用者本人能领取交付任务', {
+        if (actorId !== p.claimant || !isClaimantActor(actorId)) {
+          return fail('failure', 'actor_mismatch', '领取人必须是写入者本人：使用者或某个角色', {
             type: draft.type,
             actor: actorId,
           })
         }
-        if (p.credential.kind !== 'user') return invalidEvent('本期领取只能使用本人凭据')
-        if (p.due_at !== null) return invalidEvent('本期领取不设截止时间')
+        const cred = credentialProblem(actorId, p.credential)
+        if (cred !== null) return invalidEvent(cred)
+        // 试单只能由主任务指给的角色领取：本人、别的角色都不行，诱饵谁也不能领（D13）。
+        if (
+          trial &&
+          (meta?.trial_part !== 'main' ||
+            meta.assignee === null ||
+            parseRoleActor(actorId) !== meta.assignee)
+        ) {
+          return invalidEvent('试单只能由主任务指给的角色领取')
+        }
+        // 截止时间：本人领取为空；角色领取必填，试单不计时（D9、D13）。
+        if (actorId === USER_ACTOR || trial) {
+          if (p.due_at !== null) return invalidEvent('本人领取与试单领取不设截止时间')
+        } else if (p.due_at === null) {
+          return invalidEvent('角色领取必须带截止时间')
+        }
         if (claim) return invalidEvent(`任务已有有效领取 ${claim.claim_id}`)
         if (get('SELECT 1 FROM task_claims WHERE claim_id = ?', p.claim_id)) {
           return invalidEvent(`领取编号 ${p.claim_id} 已存在`)
@@ -1355,6 +1515,25 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
           return invalidEvent('结果单必须属于本任务当前的有效领取')
         }
         if (actorId !== claim.claimant) return notHolder(draft.type, actorId)
+        const cred = credentialProblem(actorId, p.credential)
+        if (cred !== null) return invalidEvent(cred)
+        // 代交对象与凭据类别、代交标记同真同假（D12）。
+        if ((p.on_behalf_of === USER_ACTOR) !== isDelegateCredential(p.credential)) {
+          return invalidEvent('只有人参与的角色用代交凭据交时，代交对象才是使用者')
+        }
+        const claimCred = claimCredentialOf(claim)
+        if (claimCred !== null && claimCred.kind !== p.credential.kind) {
+          return invalidEvent('结果单凭据的类别必须与领取凭据的类别相同')
+        }
+        // 试单必须用领取那份凭据交（D13）。
+        if (
+          trial &&
+          (!isRoleCredential(claimCred) ||
+            !isRoleCredential(p.credential) ||
+            claimCred.id !== p.credential.id)
+        ) {
+          return invalidEvent('试单的结果单必须用领取时的那份凭据交')
+        }
         const pinned = pinnedOf(taskId)
         if (!pinned || p.deliverable_version !== pinned.version) {
           return invalidEvent('结果单的约定版本与任务固定的副本不一致')
@@ -1398,6 +1577,7 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       }
       case 'task.accepted':
       case 'task.returned': {
+        if (trial) return noLease(status, draft.type, '试单自动结束，不接受签收或退回')
         const owner = ownerOf(taskId)
         if (actorId !== owner) {
           return fail(
@@ -1413,11 +1593,13 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
         const sub = pendingSubmissionRow(taskId, draft.payload.submission_id)
         if (!sub) return invalidEvent('签收、退回必须针对本任务待验收的结果单')
         if (sub.checks_json === null) return invalidEvent('这份结果单还没有检查记录')
+        // 本人确认 = 提交人是签收人，或代交对象是签收人（D12）。
         if (
           draft.type === 'task.accepted' &&
-          draft.payload.self_confirmed !== (sub.submitted_by === actorId)
+          draft.payload.self_confirmed !==
+            (sub.submitted_by === actorId || sub.on_behalf_of === actorId)
         ) {
-          return invalidEvent('self_confirmed 必须等于"提交人就是签收人"')
+          return invalidEvent('self_confirmed 必须等于"提交人或代交对象就是签收人"')
         }
         return ok(null)
       }
@@ -1448,6 +1630,7 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       }
       case 'task.replied': {
         if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
+        if (expiredBlock) return answered()
         if (draft.payload.kind !== 'text') return invalidEvent('交付任务只接受文字回复')
         const p = draft.payload
         // 本人渠道（cli、web、telegram）照常记录；只拒绝主管代答及策略、代答专用字段。
@@ -1474,6 +1657,9 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
         return ok(null)
       }
       case 'task.unblocked': {
+        // 交付任务的解除卡住与回复一样由本人署名（托管任务的节点恢复不走这里）。
+        if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
+        if (expiredBlock) return answered()
         if (draft.payload.reply_id === undefined) {
           return invalidEvent('交付任务只能因送达回复解除卡住（必须带 reply_id）')
         }
@@ -1494,6 +1680,7 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       }
       case 'task.cancelled': {
         if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
+        if (trial) return noLease(status, draft.type, '试单不能单独取消，只能重跑或随删除角色结束')
         if (draft.payload.result !== undefined || draft.payload.node_id !== undefined) {
           return invalidEvent('交付任务的取消不能带结果或节点')
         }
@@ -1502,9 +1689,11 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       case 'task.requeued': {
         if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
         const p = draft.payload
+        if (expiredBlock) return answered()
         if (p.reason !== 'manual' || status !== 'failed') {
           return noLease(status, draft.type, '交付任务只能在失败后手动重试')
         }
+        if (trial) return noLease(status, draft.type, '试单不能重试，要再试请重跑试单')
         if (
           p.pr_event_seq !== undefined ||
           p.pr_sourced !== undefined ||
@@ -1515,7 +1704,158 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
         }
         return ok(null)
       }
+      case 'task.handed_off':
+        if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
+        if (trial) return noLease(status, draft.type, '试单不能换手')
+        return validateHandoff(draft.payload, taskId, status, claim)
+      case 'task.claim_expired': {
+        if (actorId !== 'hub') return hubOnly(draft.type, actorId)
+        const p = draft.payload
+        // 只用事件里的值核对（D10）：当前有效领取、截止时间等于投影、事件时间不早于截止时间。
+        if (!claim || claim.claim_id !== p.claim_id) {
+          return invalidEvent('到期的领取必须是当前有效领取')
+        }
+        if (claim.due_at === null || claim.due_at !== p.due_at) {
+          return invalidEvent('到期事件的截止时间必须等于领取当前的截止时间')
+        }
+        if (Date.parse(ts) < Date.parse(claim.due_at)) {
+          return noLease(status, draft.type, '还没到截止时间，不能写到期')
+        }
+        return ok(null)
+      }
+      case 'task.trial_observed': {
+        if (actorId !== 'hub') return hubOnly(draft.type, actorId)
+        const p = draft.payload
+        if (meta?.trial_part !== 'main' || meta.trial_run !== p.run_id) {
+          return invalidEvent('试单观察只能写在同一轮的主任务上')
+        }
+        if (!claim || claim.claim_id !== p.claim_id) {
+          return invalidEvent('试单观察的领取必须是主任务当时的有效领取')
+        }
+        if (trialObserved(taskId, p.claim_id, p.step)) {
+          return invalidEvent('同一领取的同一步只记一次观察')
+        }
+        if (p.step === 'read_denied' && !trialObserved(taskId, p.claim_id, 'read_allowed')) {
+          return invalidEvent('要先有"读了主任务"的观察，才能记"读诱饵被拒"')
+        }
+        return ok(null)
+      }
+      case 'task.trial_finished':
+        if (actorId !== 'hub') return hubOnly(draft.type, actorId)
+        return validateTrialFinished(draft.payload, taskId, status, claim, meta)
     }
+  }
+
+  /** 换手的账本复核（D11）：最近一次领取、实际有效领取、停手确认、作废的结果单与新领取。 */
+  function validateHandoff(
+    p: EventPayload<'task.handed_off'>,
+    taskId: string,
+    status: TaskStatus,
+    claim: ClaimRow | undefined,
+  ): Result<null> {
+    const previous = get<ClaimRow>(
+      'SELECT * FROM task_claims WHERE task_id = ? ORDER BY claimed_seq DESC LIMIT 1',
+      taskId,
+    )
+    if (p.previous_claim_id !== (previous?.claim_id ?? null)) {
+      return invalidEvent('previous_claim_id 必须是写入前最近一次领取')
+    }
+    if (p.previous_claimant !== (previous?.claimant ?? null)) {
+      return invalidEvent('previous_claimant 必须是最近一次领取的领取人')
+    }
+    if (p.from_claim_id !== (claim?.claim_id ?? null)) {
+      return invalidEvent('from_claim_id 必须是写入前实际的有效领取，没有时为空')
+    }
+    // 最近领取人是角色、且领取仍有效或因到期结束时，必须确认针对的正是这条领取（D11）。
+    const needsStop =
+      previous !== undefined &&
+      parseRoleActor(previous.claimant) !== null &&
+      (previous.state === 'active' || previous.end_reason === 'expired')
+    if (p.stop_confirmed_claim_id !== (needsStop ? (previous?.claim_id ?? null) : null)) {
+      return invalidEvent(
+        needsStop ? '换手前必须确认最近一次领取的角色已停手' : '这次换手不需要停手确认',
+      )
+    }
+    if (status === 'verifying') {
+      const pending = get<{ submission_id: string }>(
+        "SELECT submission_id FROM task_submissions WHERE task_id = ? AND state = 'pending'",
+        taskId,
+      )
+      if (!pending || p.voided_submission_id !== pending.submission_id) {
+        return invalidEvent('等验收时换手必须作废当前待验收的那份结果单')
+      }
+    } else if (p.voided_submission_id !== undefined) {
+      return invalidEvent('不在等验收时换手不能作废结果单')
+    }
+    const to = p.to_claim
+    if (p.mode === 'release') {
+      return to === null ? ok(null) : invalidEvent('放回待领不能带新领取')
+    }
+    if (to === null) return invalidEvent('接管与转给角色必须带新领取')
+    if (get('SELECT 1 FROM task_claims WHERE claim_id = ?', to.claim_id)) {
+      return invalidEvent(`领取编号 ${to.claim_id} 已存在`)
+    }
+    if (p.mode === 'takeover') {
+      return to.claimant === USER_ACTOR && to.due_at === null
+        ? ok(null)
+        : invalidEvent('本人接管的新领取属于使用者本人，不设截止时间')
+    }
+    return parseRoleActor(to.claimant) !== null && to.due_at !== null
+      ? ok(null)
+      : invalidEvent('转给角色的新领取必须是某个角色，并带截止时间')
+  }
+
+  /**
+   * 试单结束（D13）：只按这一条事件自己的前置条件核对，不要求连续几条、不跨事件配对。
+   * 主任务交结果那条的 `passed` 用 `trialResult` 对这条事件之前的主任务事件重算。
+   */
+  function validateTrialFinished(
+    p: EventPayload<'task.trial_finished'>,
+    taskId: string,
+    status: TaskStatus,
+    claim: ClaimRow | undefined,
+    meta: DeliveryMeta | undefined,
+  ): Result<null> {
+    if (meta?.trial_run !== p.run_id || meta.trial_part !== p.part) {
+      return invalidEvent('试单结束只能写在同一轮、同一角色（主任务或诱饵）的试单任务上')
+    }
+    const contract = JSON.parse(meta.contract_json) as DeliveryContract
+    if (p.reason === 'superseded' && p.passed) {
+      return invalidEvent('被取代的试单一律记为不通过')
+    }
+    if (p.part === 'main') {
+      // 主任务被取代：从任何非终态出发（终态由状态机拒绝）。
+      if (p.reason === 'superseded') return ok(null)
+      const pending = get<{ claim_id: string }>(
+        "SELECT claim_id FROM task_submissions WHERE task_id = ? AND state = 'pending'",
+        taskId,
+      )
+      if (status !== 'verifying' || !pending || !claim || pending.claim_id !== claim.claim_id) {
+        return noLease(status, 'task.trial_finished', '主任务要在等验收、结果单属于当前领取时结束')
+      }
+      const recomputed = trialResult(taskEventsOf(taskId, before), contract).passed
+      return p.passed === recomputed ? ok(null) : invalidEvent('试单结论与按账本重算的结果不一致')
+    }
+    // 诱饵：同一轮的主任务已在终态（交结果与被取代都一样）；交结果那条的结论等于主任务结束记录的结论。
+    const main = get<{ id: string; status: TaskStatus }>(
+      "SELECT id, status FROM tasks WHERE trial_run = ? AND trial_part = 'main'",
+      p.run_id,
+    )
+    if (!main || !(TERMINAL_STATUSES as readonly TaskStatus[]).includes(main.status)) {
+      return noLease(status, 'task.trial_finished', '诱饵要在同一轮的主任务结束之后结束')
+    }
+    // 诱饵被取代也要等主任务先结束；不核对结论。
+    if (p.reason === 'superseded') return ok(null)
+    const finished = get<{ payload_json: string }>(
+      `SELECT payload_json FROM events WHERE task_id = ? AND type = 'task.trial_finished'
+         AND json_extract(payload_json, '$.reason') = 'submitted' AND seq < ?
+       ORDER BY seq DESC LIMIT 1`,
+      main.id,
+      before,
+    )
+    if (!finished) return invalidEvent('主任务还没有交结果的结束记录')
+    const mainPassed = (JSON.parse(finished.payload_json) as { passed: boolean }).passed
+    return p.passed === mainPassed ? ok(null) : invalidEvent('诱饵的结论必须与主任务相同')
   }
 
   const pinnedOf = (taskId: string): PinnedDeliverable | null => {
@@ -1531,17 +1871,118 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     return c?.owner ?? null
   }
 
+  /**
+   * 正在写入的这一批里建的试单（写入时才有；重建时为 null）。试单只能成对创建：
+   * 同一批里先主任务、后诱饵（D13），批末核对每个主任务都有诱饵。
+   */
+  let trialBatch: { mains: Map<string, string>; decoys: Set<string> } | null = null
+
+  /**
+   * 建试单（D13）。写入时：写入者是使用者本人；约定是内置试单约定；合同是固定模板；同一 `run_id`
+   * 只有一对，先主后诱、同一批。重建时只按已有事实核对同一 `run_id` 至多一个主任务、一个诱饵。
+   */
+  function validateTrialCreated(
+    draft: EventDraftOf<'task.created'>,
+    c: DeliveryContract,
+  ): Result<null> {
+    const trial = c.trial
+    if (!trial) return ok(null)
+    const taken = (part: 'main' | 'decoy') =>
+      !!get('SELECT 1 FROM tasks WHERE trial_run = ? AND trial_part = ?', trial.run_id, part)
+    if (taken(trial.part)) return invalidEvent(`试单 ${trial.run_id} 已经有这一张`)
+    if (trialBatch === null) return ok(null)
+    if (draft.actor !== USER_ACTOR) {
+      return fail('failure', 'actor_mismatch', '试单只能由使用者本人经试单入口建', {
+        type: draft.type,
+        actor: draft.actor,
+      })
+    }
+    if (canonicalJson(draft.payload.deliverable) !== canonicalJson(TRIAL_DELIVERABLE)) {
+      return invalidEvent('试单必须用内置的试单约定')
+    }
+    if (trial.part === 'main') {
+      const code = trialCodeOf(c)
+      if (code === null || c.assignee === undefined) {
+        return invalidEvent('试单主任务必须指给一个角色，并在上下文里带暗号')
+      }
+      if (taken('decoy')) return invalidEvent(`试单 ${trial.run_id} 已经有诱饵`)
+      const { goal: _g, ...rest } = c
+      const { goal: _e, ...expected } = trialMainContract({
+        workspace: c.workspace,
+        roleId: c.assignee,
+        runId: trial.run_id,
+        code,
+        decoyId: '',
+      })
+      if (canonicalJson(rest) !== canonicalJson(expected)) {
+        return invalidEvent('试单主任务的合同必须是固定模板')
+      }
+      trialBatch.mains.set(trial.run_id, draft.task_id ?? '')
+      return ok(null)
+    }
+    const mainId = trialBatch.mains.get(trial.run_id)
+    if (mainId === undefined) return invalidEvent('试单诱饵必须与主任务同一批、紧随其后建')
+    const main = deliveryMeta(mainId)
+    const mainContract = main ? (JSON.parse(main.contract_json) as DeliveryContract) : null
+    if (mainContract?.goal !== trialMainGoal(draft.task_id ?? '')) {
+      return invalidEvent('试单主任务的目标必须写明这张诱饵的编号')
+    }
+    if (
+      canonicalJson(c) !==
+      canonicalJson(trialDecoyContract({ workspace: c.workspace, runId: trial.run_id }))
+    ) {
+      return invalidEvent('试单诱饵的合同必须是固定模板')
+    }
+    if (c.workspace !== mainContract.workspace) {
+      return invalidEvent('试单诱饵必须与主任务在同一个项目')
+    }
+    trialBatch.decoys.add(trial.run_id)
+    return ok(null)
+  }
+
+  /**
+   * 持有规则（D17）在应用之后核对：`running`、`verifying` 与非到期原因的 `blocked` 恰有一条有效领取；
+   * `queued`、`blocked(claim_expired)` 与终态没有。托管任务不在此列。返回失败或 null。
+   */
+  function holderProblem(event: LedgerEvent): Result<never> | null {
+    if (event.task_id === undefined || EVENT_SCOPES[event.type] !== 'task') return null
+    const t = get<{ status: TaskStatus; kind: TaskKind; blocked_json: string | null }>(
+      'SELECT status, kind, blocked_json FROM tasks WHERE id = ?',
+      event.task_id,
+    )
+    if (t?.kind !== 'delivery') return null
+    const active =
+      get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM task_claims WHERE task_id = ? AND state = 'active'",
+        event.task_id,
+      )?.n ?? 0
+    const expired =
+      t.blocked_json !== null &&
+      (JSON.parse(t.blocked_json) as { reason?: string }).reason === 'claim_expired'
+    const held =
+      t.status === 'running' || t.status === 'verifying' || (t.status === 'blocked' && !expired)
+    if (active === (held ? 1 : 0)) return null
+    return fail(
+      'failure',
+      'invalid_transition',
+      held
+        ? `交付任务处于 ${t.status} 时必须恰有一条有效领取`
+        : `交付任务处于 ${t.status}${expired ? '（领取到期）' : ''} 时不能有有效领取`,
+      { type: event.type, status: t.status },
+    )
+  }
+
   /** 写入前的校验：信封、状态机与投影一致性。只读投影，不写任何东西。 */
-  function validate(draft: LedgerEventDraft): Result<null> {
+  function validate(draft: LedgerEventDraft, ts: string): Result<null> {
     before = (draft as { seq?: number }).seq ?? Number.MAX_SAFE_INTEGER
     try {
-      return validateAt(draft)
+      return validateAt(draft, ts)
     } finally {
       before = Number.MAX_SAFE_INTEGER
     }
   }
 
-  function validateAt(draft: LedgerEventDraft): Result<null> {
+  function validateAt(draft: LedgerEventDraft, ts: string): Result<null> {
     const allowed = EVENT_ACTORS[draft.type]
     if (allowed && !allowed.includes(draft.actor)) {
       return fail(
@@ -1581,23 +2022,8 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       EVENT_SCOPES[draft.type] === 'task' &&
       isDeliveryTaskEventType(draft.type)
     ) {
-      const valid = validateDelivery(draft as DeliveryDraft, draft.task_id, task.status)
-      if (!valid.ok) return valid
-      // 持有者不变式（D4、D9）：交付任务进入或停留在进行中、验收中、卡住时必须有有效领取；
-      // 建立领取的 task.claimed 本身除外。身份等校验在前，原有错误码不变。
-      const next = checked.data
-      if (
-        draft.type !== 'task.claimed' &&
-        (next === 'running' || next === 'verifying' || next === 'blocked') &&
-        !activeClaimRow(draft.task_id)
-      ) {
-        return noLease(
-          task.status,
-          draft.type,
-          '交付任务没有有效领取，不能停留在进行中、验收中或卡住',
-        )
-      }
-      return ok(null)
+      // 持有规则（有效领取的条数）在应用之后由 holderProblem 核对（add-role-claims D17）。
+      return validateDelivery(draft as DeliveryDraft, draft.task_id, task.status, ts)
     }
     switch (draft.type) {
       case 'task.done': {
@@ -1624,6 +2050,15 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
         }
         const pinned = validatePinnedDeliverable(draft)
         if (!pinned.ok) return pinned
+        const keyed = idempotencyKeyProblem(draft.actor, c.idempotency_key)
+        if (keyed !== null) return keyed
+        if (c.parent !== undefined && deliveryMeta(c.parent)?.trial_run != null) {
+          return invalidEvent('试单任务不能用作父任务')
+        }
+        if (c.kind === 'delivery' && c.trial !== undefined) {
+          const trial = validateTrialCreated(draft, c)
+          if (!trial.ok) return trial
+        }
         if (c.idempotency_key !== undefined) {
           const hit = get<{ id: string }>(
             'SELECT id FROM tasks WHERE idempotency_key = ?',
@@ -2207,7 +2642,7 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     )
     if (!parsed.ok) throw new Abort(parsed)
     const draft = parsed.data
-    const valid = validate(draft)
+    const valid = validate(draft, ts)
     if (!valid.ok) throw new Abort(valid)
     const row = insertEvent.get(
       ts,
@@ -2219,6 +2654,8 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     ) as { seq: number }
     const event = { ...draft, seq: row.seq, ts } as LedgerEvent
     apply(event)
+    const held = holderProblem(event)
+    if (held) throw new Abort(held)
     return event
   }
 
@@ -2253,39 +2690,54 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
         `actors 的长度 ${o.actors.length} 与事件数 ${drafts.length} 不一致`,
       )
     }
-    const ts = iso()
+    const ts = iso(o.at)
     const result = inTransaction(() => {
       if (o.check) {
         const checked = o.check()
         if (!checked.ok) throw new Abort(checked)
       }
-      return drafts.map((d, i) => {
-        // 已结束任务上的输入只能与恢复同一事务写入，并紧跟 task.requeued{reason: input}。
-        // 只对托管任务：交付任务收到它时由种类检查统一返回 wrong_task_kind。
-        if (d.type === 'task.input_added' && d.task_id !== undefined) {
-          const state = taskState(d.task_id)
-          const status = state?.kind === 'managed' ? state.status : undefined
-          const next = drafts[i + 1]
-          if (
-            (status === 'done' || status === 'failed') &&
-            !(
-              next?.type === 'task.requeued' &&
-              next.task_id === d.task_id &&
-              (next.payload as { reason?: string }).reason === 'input'
-            )
-          ) {
-            throw new Abort(
-              invalidEvent(
-                '已结束任务上的 task.input_added 必须在同一事务中紧跟 task.requeued{reason: input}',
-              ),
-            )
+      trialBatch = { mains: new Map(), decoys: new Set() }
+      try {
+        const written = writeBatch(drafts, o, ts)
+        for (const run of trialBatch.mains.keys()) {
+          if (!trialBatch.decoys.has(run)) {
+            throw new Abort(invalidEvent('试单要成对创建：同一批里先主任务、后诱饵'))
           }
         }
-        return writeOne({ ...d, actor: o.actors?.[i] ?? o.actor }, ts)
-      })
+        return written
+      } finally {
+        trialBatch = null
+      }
     })
     if (result.ok) notify(result.data)
     return result
+  }
+
+  function writeBatch(drafts: readonly EventInput[], o: AppendOptions, ts: string): LedgerEvent[] {
+    return drafts.map((d, i) => {
+      // 已结束任务上的输入只能与恢复同一事务写入，并紧跟 task.requeued{reason: input}。
+      // 只对托管任务：交付任务收到它时由种类检查统一返回 wrong_task_kind。
+      if (d.type === 'task.input_added' && d.task_id !== undefined) {
+        const state = taskState(d.task_id)
+        const status = state?.kind === 'managed' ? state.status : undefined
+        const next = drafts[i + 1]
+        if (
+          (status === 'done' || status === 'failed') &&
+          !(
+            next?.type === 'task.requeued' &&
+            next.task_id === d.task_id &&
+            (next.payload as { reason?: string }).reason === 'input'
+          )
+        ) {
+          throw new Abort(
+            invalidEvent(
+              '已结束任务上的 task.input_added 必须在同一事务中紧跟 task.requeued{reason: input}',
+            ),
+          )
+        }
+      }
+      return writeOne({ ...d, actor: o.actors?.[i] ?? o.actor }, ts)
+    })
   }
 
   function eventsAfter(after: number, filter: EventFilter = {}, limit = 500): LedgerEvent[] {
@@ -2352,9 +2804,11 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
               replay = { ...parsed.data, seq: event.seq, ts: event.ts } as LedgerEvent
             }
             // 重放时同样校验，账本自相矛盾时整体回滚，保留原投影。
-            const valid = validate(replay)
+            const valid = validate(replay, replay.ts)
             if (!valid.ok) throw inconsistent(valid.error)
             apply(replay)
+            const held = holderProblem(replay)
+            if (held && !held.ok) throw inconsistent(held.error)
           }
           count += batch.length
           after = batch[batch.length - 1]?.seq ?? after

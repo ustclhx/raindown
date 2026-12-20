@@ -157,12 +157,16 @@ const SUBMISSION_STATE_LABEL: Record<SubmissionView['state'], string> = {
   pending: '待验收',
   accepted: '已签收',
   returned: '已退回',
-  void: '已作废（任务已取消）',
+  void: '已作废（任务已取消或换人接手）',
+  trial_closed: '试单自动结束，不需要验收',
 }
 const CLAIM_END_LABEL: Record<NonNullable<ClaimView['end_reason']>, string> = {
   done: '已签收完成',
   failed: '任务失败',
   cancelled: '任务取消',
+  expired: '领取到期，交还给你安排',
+  handed_off: '已换人接手',
+  trial_finished: '试单结束',
 }
 const CHECK_OUTCOME_LABEL: Record<CheckResult['outcome'], string> = {
   pass: '通过',

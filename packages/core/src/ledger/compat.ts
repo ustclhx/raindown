@@ -2,15 +2,15 @@ import { readdir } from 'node:fs/promises'
 import { fail, ok, type Result } from '../result.ts'
 
 /**
- * 旧账本识别（add-delivery-tasks D10）。本版本的账本叫 `state/ledger.db`；之前版本用过的
- * `raindown.db`、`flow.db` 及其附属文件（`-wal`、`-shm`、`-journal` 等）只按文件名判断，
- * 永远不打开、不读取内容，因此判断和打开不会落到不同的文件上，旧文件也不会被改动。
+ * 旧账本识别（add-delivery-tasks D10；add-role-claims D20）。本版本的账本叫 `state/ledger-v2.db`；
+ * 之前版本用过的 `raindown.db`、`flow.db`、上一版的 `ledger.db` 及其附属文件（`-wal`、`-shm`、
+ * `-journal` 等）只按文件名判断，永远不打开、不读取内容，因此判断和打开不会落到不同的文件上，旧文件也不会被改动。
  * 中枢启动（取得单实例锁后、初始化令牌前）和第 3B 节体检共用这一个检查。
  */
 
 export const LEDGER_INCOMPATIBLE = 'ledger_incompatible'
 
-const LEGACY_LEDGER_NAMES = ['raindown.db', 'flow.db'] as const
+const LEGACY_LEDGER_NAMES = ['raindown.db', 'flow.db', 'ledger.db'] as const
 
 const isLegacyLedgerName = (name: string) =>
   LEGACY_LEDGER_NAMES.some((base) => name === base || name.startsWith(`${base}-`))

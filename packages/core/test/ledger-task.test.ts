@@ -178,6 +178,7 @@ describe('状态与状态机', () => {
       'workdir_missing',
       'node_lost',
       'other',
+      'claim_expired',
     ])
     expect(TASK_STATUSES.filter(isTerminalStatus)).toEqual(['done', 'failed', 'cancelled'])
   })
@@ -208,6 +209,8 @@ describe('状态与状态机', () => {
     'running>queued',
     'verifying>queued',
     'failed>queued',
+    // add-role-claims D11：交付任务换手可以 running → running（转给另一个角色）。
+    'running>running',
     // harness-neutral 8.5：已完成的任务只能因名单内用户的 PR 评论恢复（task.requeued{reason: input}）。
     'done>queued',
   ])

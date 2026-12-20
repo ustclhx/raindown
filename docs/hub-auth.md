@@ -40,8 +40,9 @@
 | `unknown` | 历史占位，任何人都不能声明 |
 | `node:*` | 中枢在节点注册与租约流程中按 `node_id` 设置，或签发给 `node:<id>` 的绑定 token |
 | `supervisor` | 只由唤醒绑定 token 认定（add-m1-supervisor D6）；它也是 `kind: supervisor` 角色的保留名 |
+| `role:*` | 只由中枢按角色凭据认定；不能声明，也不能签发或绑定到普通 token |
 
-user token 降级时不能声明上述任何一个（不区分大小写，包括 `node:*` 与 `supervisor`），否则 403 `reserved_actor`。
+user token 降级时不能声明上述任何一个（不区分大小写，包括 `node:*`、`role:*` 与 `supervisor`），否则 403 `reserved_actor`。
 `raindown mcp --actor` 拒绝 `supervisor` 之外的这些名字；`raindown mcp --actor supervisor` 仍可启动（claude-sdk 为唤醒任务注入），
 但它只有带上唤醒绑定 token（`RAINDOWN_HUB_TOKEN`）时才能访问中枢，用 `state/hub.token` 声明 supervisor 会被拒绝。
 
@@ -52,12 +53,12 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | 缺失 / 不认识 / 已撤销 | 任意 | 401 `unauthorized` |
 | 任意有效 token | 格式不合法 | 400 `invalid_arguments` |
 | user token | 不带、为空或 `user` | `user` |
-| user token | 保留身份（不分大小写）或 `node:*` | 403 `reserved_actor` |
+| user token | 保留身份（不分大小写）、`node:*` 或 `role:*` | 403 `reserved_actor` |
 | user token | 其他合法身份 | 该 AI 身份（只能降级） |
 | 绑定 token | 与绑定身份不一致（包括 `user`） | 403 `actor_mismatch` |
 | 绑定 token（remote） | 不带或一致 | 403 `remote_not_allowed` |
 | 绑定 token（`node:<id>`） | 不带或一致 | `node:<id>`，限节点权限范围 |
-| 绑定 token（身份为 `supervisor`） | 任意 | 403 `reserved_actor` |
+| 绑定 token（身份为 `supervisor` 或 `role:*`） | 任意 | 403 `reserved_actor` |
 | 唤醒绑定 token（有效） | 不带或 `supervisor` | `supervisor`，绑定该次唤醒 |
 | 唤醒绑定 token（有效） | 其他（包括 `user`） | 403 `actor_mismatch` |
 | 唤醒绑定 token（租约或任务已结束、中枢已重启） | 任意 | 401 `unauthorized` |
@@ -245,7 +246,7 @@ failed 引用走 task.failed。报告的自由文本原因保留在 `result.repo
 
 - **parent**：合同带 `parent` 时，任务必须存在（否则 422 `parent_not_found`）且与新任务同一 workspace（否则 403 `workspace_mismatch`），
   所有身份（包括 user 与 hub）都检查。
-- **保留幂等键**：`supervisor:` 与 `merge:` 前缀（不分大小写）只允许 hub（唤醒任务、merger 任务 `merge:<审查任务>`），`task-proposal:` 只供中枢接受任务提案时内部使用，其他身份 403 `reserved_idempotency_key`。
+- **保留幂等键**：`supervisor:` 与 `merge:` 前缀（不分大小写）只允许 hub（唤醒任务、merger 任务 `merge:<审查任务>`），`task-proposal:` 只供中枢接受任务提案时内部使用，`role:` 只用于角色建的任务（中枢存键时自动加上 `role:<标识>:`），其他身份 403 `reserved_idempotency_key`。
 - **保留能力**：非 hub 身份不能在 `requires` 中声明 `wake`（不分大小写），否则 400 `invalid_arguments`。
 - **唤醒任务作为 parent**：只有 hub、user，以及绑定该唤醒的 supervisor 可以；其他身份 403 `parent_required`。
 - **hub**：显式跳过 `creatable_by`（角色仍须已定义）。

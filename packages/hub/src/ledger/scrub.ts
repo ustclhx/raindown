@@ -3,6 +3,7 @@ import {
   DECISION_TEXT_MAX,
   DIFF_STAT_MAX,
   type EventType,
+  HANDOFF_NOTE_MAX,
   INBOX_BODY_MAX,
   INBOX_NOTE_MAX,
   INBOX_PUSH_REASON_MAX,
@@ -125,6 +126,8 @@ export const FREE_TEXT_FIELDS: Partial<Record<EventType, readonly FieldPath[]>> 
   'task.submitted': [['summary'], ['fields', '*', 'text']],
   'task.returned': [['reason']],
   'task.accepted': [['note']],
+  // 换手留言（add-role-claims D17）：接手的人会在任务说明里看到。
+  'task.handed_off': [['note']],
 }
 
 /**
@@ -174,6 +177,7 @@ export const FREE_TEXT_LIMITS: Partial<Record<EventType, Readonly<Record<string,
   'task.submitted': { summary: SUBMISSION_SUMMARY_MAX, 'fields.*.text': TEXT_FIELD_MAX_LENGTH },
   'task.returned': { reason: DECISION_TEXT_MAX },
   'task.accepted': { note: DECISION_TEXT_MAX },
+  'task.handed_off': { note: HANDOFF_NOTE_MAX },
 }
 
 function mapPath(value: unknown, path: FieldPath, fn: (s: string) => string): unknown {
@@ -212,6 +216,7 @@ const CODE_POINT_LIMITED: ReadonlySet<string> = new Set([
   'task.submitted',
   'task.returned',
   'task.accepted',
+  'task.handed_off',
 ])
 
 /** 按码点截到 max 个字符以内（不切断字符）；未超限时原样返回。 */

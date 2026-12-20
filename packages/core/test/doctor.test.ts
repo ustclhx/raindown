@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -557,7 +558,7 @@ describe('交付约定与账本体检', () => {
     writeText(join(home, 'state/raindown.db'), 'old-bytes')
     writeText(join(home, 'state/raindown.db-wal'), 'old-wal')
     // 即使已有新账本，也先提示换目录。
-    writeText(join(home, 'state/ledger.db'), 'new')
+    writeText(join(home, 'state/ledger-v2.db'), 'new')
     const before = snapshot(join(home, 'state'))
     const report = reportOf(await runDoctor(home, 'FLOW_HOME'))
     const ledger = report.checks.find((c) => c.id === 'ledger')
@@ -572,6 +573,30 @@ describe('交付约定与账本体检', () => {
     expect([...after.keys()].sort()).toEqual([...before.keys()].sort())
     for (const [file, v] of before) expect(after.get(file)).toEqual(v)
   })
+
+  // 上一版代码真实建出的账本（hub 测试夹具里固化的一份空库、一份有任务的库，add-role-claims D20）。
+  test.each(['empty', 'with-tasks'])(
+    '上一版的账本（%s）：以 ledger_incompatible 结束，提示另建数据目录，文件逐字节不变，不建新账本',
+    async (fixture) => {
+      const home = tempHome('raindown-doctor-v1-')
+      await initRaindownHome(home)
+      const src = join(import.meta.dir, '../../hub/test/fixtures/ledger-v1', fixture)
+      for (const name of readdirSync(src)) {
+        writeFileSync(join(home, 'state', name), readFileSync(join(src, name)))
+      }
+      const before = snapshot(join(home, 'state'))
+      const result = await runDoctor(home, 'RAINDOWN_HOME', doctorOptions(home))
+      expect(!result.ok && result.error.code).toBe('ledger_incompatible')
+      const ledger = reportOf(result).checks.find((c) => c.id === 'ledger')
+      expect(ledger).toMatchObject({ ok: false, severity: 'error' })
+      expect(ledger?.message).toContain('ledger.db')
+      expect(ledger?.hint).toContain('换一个新的数据目录')
+      const after = snapshot(join(home, 'state'))
+      expect([...after.keys()].sort()).toEqual([...before.keys()].sort())
+      for (const [file, v] of before) expect(after.get(file)).toEqual(v)
+      expect(existsSync(join(home, 'state/ledger-v2.db'))).toBe(false)
+    },
+  )
 
   test('没有账本的目录：报"尚未建立"，不建库', async () => {
     const home = tempHome('raindown-doctor-ledger-')
@@ -638,16 +663,16 @@ describe('旧账本与异常路径的整份报告', () => {
     expect(formatDoctorReport(report)).toContain(join(home, 'state'))
   })
 
-  test('ledger.db 是文件夹：失败项写明路径和"这里应该是一个文件"，不报账本正常', async () => {
+  test('ledger-v2.db 是文件夹：失败项写明路径和"这里应该是一个文件"，不报账本正常', async () => {
     const home = tempHome('raindown-doctor-ledgerdir-')
     await initRaindownHome(home)
-    mkdirSync(join(home, 'state/ledger.db'))
+    mkdirSync(join(home, 'state/ledger-v2.db'))
     const result = await runDoctor(home, 'RAINDOWN_HOME')
     expect(result.ok).toBe(false)
     const report = reportOf(result)
     const ledger = report.checks.find((c) => c.id === 'ledger')
     expect(ledger).toMatchObject({ ok: false, severity: 'error' })
-    expect(ledger?.message).toContain(join(home, 'state/ledger.db'))
+    expect(ledger?.message).toContain(join(home, 'state/ledger-v2.db'))
     expect(ledger?.message).toContain('这里应该是一个文件')
     expect(report.checks.find((c) => c.id === 'deliverable.general')).toMatchObject({ ok: true })
   })

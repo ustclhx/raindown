@@ -37,10 +37,16 @@ export const TASK_PROPOSAL_IDEMPOTENCY_PREFIX = 'task-proposal:'
  * merger。其他身份使用即拒绝，防止抢先注册同名任务让中枢的批准命中别人的任务。
  */
 export const MERGE_IDEMPOTENCY_PREFIX = 'merge:'
+/**
+ * `role:` 幂等键前缀只用于角色建的任务（add-role-claims D9）：中枢把角色的键存成 `role:<标识>:<原键>`，
+ * 按建任务的身份隔离。使用者本人与托管入口用它开头一律拒绝，账本写入时另按事件作者核对。
+ */
+export const ROLE_IDEMPOTENCY_PREFIX = 'role:'
 const RESERVED_PREFIXES = [
   RESERVED_IDEMPOTENCY_PREFIX,
   TASK_PROPOSAL_IDEMPOTENCY_PREFIX,
   MERGE_IDEMPOTENCY_PREFIX,
+  ROLE_IDEMPOTENCY_PREFIX,
 ]
 export const isReservedIdempotencyKey = (key: string) =>
   RESERVED_PREFIXES.some((p) => key.toLowerCase().startsWith(p))

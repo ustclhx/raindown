@@ -13,6 +13,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  checkNoLegacyLedger,
   ENDPOINTS,
   gitCommit,
   gitInit,
@@ -325,6 +326,18 @@ async function cmdStart(ctx: Ctx): Promise<number> {
   if (!marker.ok) {
     ctx.deps.err(marker.message)
     return marker.exit
+  }
+  // 上一版建的演示目录（add-role-claims D20）：只按文件名判断，不打开、不改动旧账本，也不启动中枢。
+  const legacy = await checkNoLegacyLedger(raindownPaths(ctx.home).state)
+  if (!legacy.ok) {
+    const files = (legacy.error.details as { files?: string[] } | undefined)?.files ?? []
+    ctx.deps.err(
+      [
+        `这个演示目录是上一版建的，里面的账本新版不能接着用：${files.join('、')}（原样保留，没有被改动）。`,
+        '请另建一个演示目录：把 RAINDOWN_DEMO_HOME 设成一个新的文件夹，再运行 bun run demo init 和 bun run demo start。',
+      ].join('\n'),
+    )
+    return EXIT.failure
   }
   const port = await hubPort(ctx.home)
   if (!port.ok) {

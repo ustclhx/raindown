@@ -1,4 +1,10 @@
-import { foldTaskAttempts, prUrl, type TaskRecovery, type TaskView } from '@raindown/core'
+import {
+  foldTaskAttempts,
+  isManagedBlockedReason,
+  prUrl,
+  type TaskRecovery,
+  type TaskView,
+} from '@raindown/core'
 import type { LedgerStore } from '../ledger/store.ts'
 
 /** 只从可重放的本任务账本结果读取 PR，不采信临时活动或终端文字。 */
@@ -55,7 +61,13 @@ export function recoveryForTask(
       ...(previous?.ended_at ? { ended_at: previous.ended_at } : {}),
       ...(previous?.last_report ? { last_report: previous.last_report } : {}),
       ...(context?.type === 'task.blocked'
-        ? { blocked_reason: context.payload.reason, message: context.payload.message }
+        ? {
+            // 托管任务不会有 claim_expired（账本拒绝）；类型上收窄。
+            ...(isManagedBlockedReason(context.payload.reason)
+              ? { blocked_reason: context.payload.reason }
+              : {}),
+            message: context.payload.message,
+          }
         : context?.type === 'task.failed'
           ? { message: context.payload.result?.summary ?? context.payload.message }
           : {}),

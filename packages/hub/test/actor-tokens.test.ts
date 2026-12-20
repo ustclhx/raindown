@@ -148,6 +148,83 @@ describe('Token 认证（hub-daemon 增量）', () => {
     expect(await seq()).toBe(before)
   })
 
+  test('角色身份 role:* 不能声明（不区分大小写）：有键无键都在写入前 403 reserved_actor，不产生事件', async () => {
+    const { call, seq } = await start()
+    const before = await seq()
+    for (const actor of ['role:writer', 'ROLE:writer', 'Role:reviewer']) {
+      for (const key of [undefined, 'plain-key']) {
+        const r = await call('/v1/tasks', {
+          actor,
+          body: { ...contract, role: 'reviewer', ...(key ? { idempotency_key: key } : {}) },
+        })
+        expect([actor, key, r.status, r.body.error?.code]).toEqual([
+          actor,
+          key,
+          403,
+          'reserved_actor',
+        ])
+      }
+    }
+    expect(await seq()).toBe(before)
+  })
+
+  test('历史里绑定到 role:* 的普通 token：403 reserved_actor，不产生事件；也不能再签发', async () => {
+    const home = await setupHome()
+    const secret = `${BOUND_TOKEN_PREFIX}${'r'.repeat(43)}`
+    mkdirSync(raindownPaths(home).state, { recursive: true })
+    writeFileSync(
+      hubTokensPath(home),
+      JSON.stringify({
+        version: 1,
+        tokens: [
+          {
+            id: `tok_${'0'.repeat(11)}1`,
+            actor: 'role:writer',
+            sha256: sha256Hex(secret),
+            issued_at: '2026-10-24T00:00:00.000Z',
+            last_used_at: null,
+            revoked_at: null,
+          },
+        ],
+      }),
+    )
+    const started = await runHub({
+      home,
+      port: 0,
+      logger: { info() {}, warn() {} },
+      secrets: { watch: false },
+    })
+    if (!started.ok) throw new Error(started.error.message)
+    hub = started.data
+    const url = hub.url
+    const userToken = readFileSync(raindownPaths(home).hubToken, 'utf8').trim()
+    const post = async (token: string, path: string, body: unknown) => {
+      const res = await fetch(`${url}${path}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      return { status: res.status, body: (await res.json()) as Reply['body'] }
+    }
+    const seqNow = async () =>
+      ((await (await fetch(`${url}/v1/health`)).json()) as { data: { ledger_seq: number } }).data
+        .ledger_seq
+    const before = await seqNow()
+    for (const key of [undefined, 'plain-key']) {
+      const r = await post(secret, '/v1/tasks', {
+        ...contract,
+        role: 'reviewer',
+        ...(key ? { idempotency_key: key } : {}),
+      })
+      expect(r).toMatchObject({ status: 403, body: { error: { code: 'reserved_actor' } } })
+    }
+    expect(await seqNow()).toBe(before)
+    for (const actor of ['role:writer', 'ROLE:writer']) {
+      const r = await post(userToken, '/v1/hub/tokens', { actor, remote: true })
+      expect(r).toMatchObject({ status: 400, body: { error: { code: 'invalid_arguments' } } })
+    }
+  })
+
   test('绑定 token 冒充用户：403 actor_mismatch，不产生任何事件', async () => {
     const { call, seq, issue } = await start()
     const { secret } = await issue('grok', { note: 'Grok Bot', remote: true })
@@ -616,6 +693,52 @@ describe('只有用户能做的操作', () => {
     })
     const byUser = await call(`/v1/tasks/${taskId}/reply`, { body: { kind: 'approve' } })
     expect(byUser.status).toBe(200)
+  })
+
+  test('托管任务不收卡住原因 claim_expired：建任务、续约、完成都 400，序号与租约不变', async () => {
+    const { call, seq, leased } = await start()
+    const before = await seq()
+    const fake = { outcome: 'blocked', blocked_reason: 'claim_expired', message: 'test' }
+    for (const inputs of [{ fake }, { fake: { outcome: 'done', resume: fake } }]) {
+      const r = await call('/v1/tasks', { body: { ...contract, inputs } })
+      expect(r).toMatchObject({ status: 400, body: { error: { code: 'invalid_arguments' } } })
+    }
+    expect(await seq()).toBe(before)
+    const { taskId, lease } = await leased()
+    const mid = await seq()
+    const renewed = await call(`/v1/leases/${lease.lease_id}/renew`, {
+      body: {
+        lease_token: lease.lease_token,
+        blocked: { reason: 'claim_expired', message: '冒充到期' },
+      },
+    })
+    expect(renewed).toMatchObject({ status: 400, body: { error: { code: 'invalid_arguments' } } })
+    const completed = await call(`/v1/leases/${lease.lease_id}/complete`, {
+      body: {
+        lease_token: lease.lease_token,
+        outcome: 'blocked',
+        blocked_reason: 'claim_expired',
+        message: '冒充到期',
+      },
+    })
+    expect(completed).toMatchObject({ status: 400, body: { error: { code: 'invalid_arguments' } } })
+    expect(await seq()).toBe(mid)
+    const shown = (await call(`/v1/tasks/${taskId}`)).body.data as { task: { status: string } }
+    expect(shown.task.status).toBe('running')
+    // 租约仍有效：普通原因照常成功。
+    const ok = await call(`/v1/leases/${lease.lease_id}/complete`, {
+      body: {
+        lease_token: lease.lease_token,
+        outcome: 'blocked',
+        blocked_reason: 'question',
+        message: '要问一句',
+      },
+    })
+    expect(ok.status).toBe(200)
+    const after = (await call(`/v1/tasks/${taskId}`)).body.data as {
+      task: { status: string; blocked: { reason: string } }
+    }
+    expect(after.task).toMatchObject({ status: 'blocked', blocked: { reason: 'question' } })
   })
 
   test('重建投影与 token 管理：AI 身份返回 user_only', async () => {

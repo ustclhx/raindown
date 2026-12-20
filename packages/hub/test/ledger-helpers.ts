@@ -240,6 +240,8 @@ export function deliveryDrafts(
         submission_id,
         claim_id,
         submit_key: `d:${(o.key ?? 'cd').repeat(32).slice(0, 64)}`,
+        credential: { kind: 'user' },
+        on_behalf_of: null,
         digest: 'cd'.repeat(32),
         summary: '对比表整理好了',
         fields: [

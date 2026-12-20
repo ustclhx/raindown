@@ -64,9 +64,10 @@
                         "pending",
                         "accepted",
                         "returned",
-                        "void"
+                        "void",
+                        "trial_closed"
                       ],
-                      "description": "结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 任务取消作废"
+                      "description": "结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 作废（取消或换手）、trial_closed 试单自动结束"
                     },
                     "duplicate": {
                       "type": "boolean",
@@ -320,7 +321,7 @@
                           "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
                         },
                         "self_confirmed": {
-                          "description": "签收时：提交人与签收人是否同一人（本人确认）",
+                          "description": "签收时是否本人确认：提交人或代交对象是签收人时为真",
                           "type": "boolean"
                         },
                         "text": {
@@ -385,9 +386,10 @@
                         "pending",
                         "accepted",
                         "returned",
-                        "void"
+                        "void",
+                        "trial_closed"
                       ],
-                      "description": "结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 任务取消作废"
+                      "description": "结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 作废（取消或换手）、trial_closed 试单自动结束"
                     },
                     "duplicate": {
                       "type": "boolean",
@@ -641,7 +643,7 @@
                           "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
                         },
                         "self_confirmed": {
-                          "description": "签收时：提交人与签收人是否同一人（本人确认）",
+                          "description": "签收时是否本人确认：提交人或代交对象是签收人时为真",
                           "type": "boolean"
                         },
                         "text": {

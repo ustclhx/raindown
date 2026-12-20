@@ -563,7 +563,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           return fail(
             'failure',
             'reserved_idempotency_key',
-            '幂等键前缀 supervisor:、task-proposal:、merge: 保留给中枢内部（唤醒任务、接受任务提案、merger 任务）',
+            '幂等键前缀 supervisor:、task-proposal:、merge:、role: 保留给中枢内部（唤醒任务、接受任务提案、merger 任务、角色建的任务）',
             { field: 'idempotency_key' },
           )
         }

@@ -5,4 +5,6 @@
  * 托管任务用的执行配置（界面上叫"执行配置"）是另一回事，在 `roles.ts`、`role-templates.ts`，
  * 文件在 `config/roles/`。
  */
+
+export * from './trial.ts'
 export * from './types.ts'
