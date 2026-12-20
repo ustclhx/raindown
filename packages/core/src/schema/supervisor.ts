@@ -88,8 +88,8 @@ export type MergeMethod = (typeof MERGE_METHODS)[number]
 /** 角色名（与 config/roles/<name>.yaml 一致）；这里只校验格式，角色是否存在由 doctor 与中枢检查。 */
 const roleName = z
   .string()
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, '角色名格式不合法')
-  .meta({ description: '角色名' })
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, '执行配置名格式不合法')
+  .meta({ description: '执行配置名' })
 
 export const DEFAULT_REVIEWER_ROLES = ['pr-reviewer'] as const
 export const DEFAULT_REPLY_TIMEOUT_S = 600
@@ -98,7 +98,7 @@ export const supervisorConfigSchema = z
   .strictObject({
     enabled: z.boolean().default(true).meta({
       description:
-        '是否唤醒本 workspace 的 supervisor；缺省 true，仅在存在 kind: supervisor 角色时生效',
+        '是否唤醒本 workspace 的 supervisor；缺省 true，仅在存在 kind: supervisor 执行配置时生效',
     }),
     auto_merge: z.boolean().default(false).meta({
       description: 'true：审查通过后中枢直接建 merger 任务；默认 false，需要用户在收件箱批准合并',
@@ -116,7 +116,7 @@ export const supervisorConfigSchema = z
       .max(16)
       .default([...DEFAULT_REVIEWER_ROLES])
       .meta({
-        description: '审查结论被采信的角色（只接受 claude-sdk 执行器）；默认 [pr-reviewer]',
+        description: '审查结论被采信的执行配置（只接受 claude-sdk 执行器）；默认 [pr-reviewer]',
       }),
     delegate_replies: z.boolean().default(true).meta({
       description: '卡住时先交给 supervisor 代回复（D15）；启用 supervisor 时默认 true',

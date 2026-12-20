@@ -26,7 +26,7 @@
                 "description": "任务 id，由中枢在创建时分配"
               },
               "role": {
-                "description": "托管任务的角色；交付任务为 null",
+                "description": "托管任务的执行配置；交付任务为 null",
                 "type": [
                   "string",
                   "null"

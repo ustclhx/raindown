@@ -139,7 +139,7 @@ const TERMINAL: ReadonlySet<string> = new Set(['task.done', 'task.failed', 'task
 const BLOCKED_ITEM_PREFIX = 'blk.'
 
 const UNAVAILABLE_NOTE: Record<ReplyUnavailableReason, string> = {
-  unavailable: 'supervisor 当前无法唤醒（未启用、没有 supervisor 角色或配置有误）',
+  unavailable: 'supervisor 当前无法唤醒（未启用、没有 supervisor 执行配置或配置有误）',
   quota: '今日 reply 唤醒次数已用完',
   blocked: '处理代回复的 supervisor 唤醒卡住了',
 }
@@ -291,11 +291,11 @@ export function createDelegationService(o: DelegationServiceOptions): Delegation
     if (ws.repos.length === 0) return no('workspace 没有登记仓库，supervisor 无法唤醒')
     if (o.supervisorRole) {
       const sup = await o.supervisorRole()
-      if (!sup.ok || sup.data === null) return no('没有唯一可用的 supervisor 角色')
+      if (!sup.ok || sup.data === null) return no('没有唯一可用的 supervisor 执行配置')
     }
     if (ws.supervisor.reviewer_roles.includes(task.contract.role)) return no('审查任务')
     const role = await o.roles(task.contract.role)
-    if (!role.ok || role.data === null) return no('角色查不到或加载失败')
+    if (!role.ok || role.data === null) return no('执行配置查不到或加载失败')
     const kind = taskKind(role.data, task.contract, { actor: task.created_by })
     if (kind === 'merge' || kind === 'supervisor') return no(`有效类别为 ${kind}`)
     let approval: EventOf<'policy.decided'> | undefined

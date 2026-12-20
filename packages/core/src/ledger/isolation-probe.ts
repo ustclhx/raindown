@@ -48,7 +48,7 @@ export const isolationProbeRun = z
     setting: z
       .string()
       .regex(/^[a-z][a-z0-9-]{0,63}$/)
-      .meta({ description: '角色沙箱设置' }),
+      .meta({ description: '执行配置的沙箱设置' }),
     declared_layer: z
       .string()
       .regex(/^[a-z][a-z0-9_-]{0,63}$/)
@@ -63,7 +63,7 @@ export const isolationProbeRun = z
     }),
     network: z.boolean().optional().meta({
       description:
-        'native（Codex permissions profile）下是否以打开网络的 profile 运行（角色打开 sandbox_workspace_write.network_access）；缺省 false',
+        'native（Codex permissions profile）下是否以打开网络的 profile 运行（执行配置打开 sandbox_workspace_write.network_access）；缺省 false',
     }),
     items: z.array(isolationProbeItem).max(64),
     error: z

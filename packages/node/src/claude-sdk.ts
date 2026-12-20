@@ -614,7 +614,7 @@ async function defaultResolveRole(home: string, name: string): Promise<Result<Ro
   return fail(
     'failure',
     'unknown_role',
-    issue ? `角色 ${name} 不合法：${issue.message}` : `没有角色 ${name}`,
+    issue ? `执行配置 ${name} 不合法：${issue.message}` : `没有执行配置 ${name}`,
   )
 }
 
@@ -832,7 +832,7 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
           ) {
             return {
               behavior: 'deny',
-              message: `只读角色不能使用 ${toolName}（只允许 Read、Grep、Glob 与只读的 Raindown 工具）`,
+              message: `只读执行配置不能使用 ${toolName}（只允许 Read、Grep、Glob 与只读的 Raindown 工具）`,
             }
           }
           // 结构化输出只产生结论、不访问文件：配置了 outputFormat 时直接放行，不进审批（否则审查会卡在审批上）。
@@ -1062,7 +1062,7 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
           return fail(
             'failure',
             'review_role_not_read',
-            `审查角色 ${reviewRole.name} 不是只读配置：${problem}；不检出 PR`,
+            `审查执行配置 ${reviewRole.name} 不是只读配置：${problem}；不检出 PR`,
           )
         const repo = await resolveContractCwd(options.home, contract, true)
         if (!repo.ok) return repo
@@ -1121,7 +1121,7 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
             ok({
               outcome: 'failed',
               result: result(
-                `角色 ${role.data.name} 的 permissions 不合法：${perms.error.message}`,
+                `执行配置 ${role.data.name} 的 permissions 不合法：${perms.error.message}`,
                 {
                   reason: 'invalid_role',
                 },
@@ -1148,7 +1148,7 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
           finish(
             ok({
               outcome: 'failed',
-              result: result(`角色 ${role.data.name} 的 effort 不合法：${effort}`, {
+              result: result(`执行配置 ${role.data.name} 的 effort 不合法：${effort}`, {
                 reason: 'invalid_role',
               }),
             }),
@@ -1520,14 +1520,18 @@ export async function supervisorSession(
       return fail(
         'failure',
         'wake_token_unexpected',
-        `角色 ${role.name} 不是 supervisor，却领到了唤醒绑定 token`,
+        `执行配置 ${role.name} 不是 supervisor，却领到了唤醒绑定 token`,
       )
     }
     return ok(undefined)
   }
   const problem = supervisorRoleProblem(role)
   if (problem) {
-    return fail('failure', 'supervisor_role_not_read', `supervisor 角色不是只读配置：${problem}`)
+    return fail(
+      'failure',
+      'supervisor_role_not_read',
+      `supervisor 执行配置不是只读配置：${problem}`,
+    )
   }
   if (!ctx.wakeTokenFile) {
     return fail(
@@ -1748,7 +1752,7 @@ export function buildOptions(i: BuildOptionsInput): Options & { model: string } 
                         hookSpecificOutput: {
                           hookEventName: 'PreToolUse',
                           permissionDecision: 'deny',
-                          permissionDecisionReason: `只读角色不能使用 ${input.tool_name}`,
+                          permissionDecisionReason: `只读执行配置不能使用 ${input.tool_name}`,
                         },
                       }
                     }

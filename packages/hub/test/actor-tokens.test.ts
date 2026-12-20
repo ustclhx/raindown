@@ -529,7 +529,7 @@ describe('角色创建权限（config/roles 的 creatable_by）', () => {
     body: {
       error: {
         code: 'role_not_allowed',
-        message: expect.stringContaining(`身份 ${actor} 不能创建角色 ${role} 的任务`),
+        message: expect.stringContaining(`身份 ${actor} 不能创建执行配置 ${role} 的任务`),
         details: { role, actor },
       },
     },
@@ -621,7 +621,7 @@ describe('角色创建权限（config/roles 的 creatable_by）', () => {
         body: {
           error: {
             code: 'unknown_role',
-            message: `角色 ${role} 未定义或加载失败，运行 raindown doctor 查看`,
+            message: `执行配置 ${role} 未定义或加载失败，运行 raindown doctor 查看`,
             details: { role },
           },
         },
@@ -642,7 +642,7 @@ describe('角色创建权限（config/roles 的 creatable_by）', () => {
       body: {
         error: {
           code: 'unknown_role',
-          message: '角色 dev 未定义或加载失败，运行 raindown doctor 查看',
+          message: '执行配置 dev 未定义或加载失败，运行 raindown doctor 查看',
         },
       },
     })

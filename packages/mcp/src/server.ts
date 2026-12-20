@@ -66,7 +66,8 @@ export function checkMcpActor(actor: string | undefined): RaindownError | null {
     return {
       kind: 'usage',
       code: 'actor_required',
-      message: 'raindown mcp 需要 --actor <name>（例如 claude、codex、pi）',
+      message:
+        'raindown mcp 需要 --actor <name>（例如 claude、codex、pi）；要以角色身份接入，请改用 --role <标识>',
     }
   }
   if (!isValidActor(actor)) {

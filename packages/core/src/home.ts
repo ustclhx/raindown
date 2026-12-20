@@ -31,7 +31,7 @@ export interface RaindownPaths {
   state: string
   /** `config/workspaces/`：workspace 定义。 */
   workspaces: string
-  /** `config/roles/`：角色定义及提示词。 */
+  /** `config/roles/`：托管任务的执行配置（执行器、权限、提示词）。能领任务的角色在 `config/principals/`。 */
   roles: string
   /** brain 中的固定文件。 */
   brainAgents: string

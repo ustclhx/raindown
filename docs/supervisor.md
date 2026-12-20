@@ -7,7 +7,7 @@ PR 开出后安排只读审查，通过后请求合并；worker 中途卡住时�
 拿不准就转交给你。它不是常驻进程，**每次唤醒都是一个全新的会话**，靠"简报"恢复记忆。
 
 本文面向使用者。身份与接口权限见 [hub-auth.md](hub-auth.md)，策略规则语法、策略版本与授权依据（mandate）见
-`packages/core/src/policy/README.md`，执行器、适配器契约与角色见 [executors.md](executors.md)，简报细节见 [briefs.md](briefs.md)。
+`packages/core/src/policy/README.md`，执行器、适配器契约与执行配置见 [executors.md](executors.md)，简报细节见 [briefs.md](briefs.md)。
 
 各节速览：概念与开关（1）→ 唤醒、唤醒输入与原始指令（2）→ 权限、上限与任务重试（3）→ 简报（4）→ 提问与提案（5）→
 PR 验收链（6）→ 巡检（7）→ 代回复与 observe 模式（8）→ 费用（9）→ 命令（10）→ 故障排查（11）→ 升级（12）→
@@ -15,9 +15,9 @@ PR 订阅、直通与交回（13）→ 任务阶段（14）。
 
 ## 1. 概念与开关
 
-- supervisor 是一个 `kind: supervisor` 的角色（`config/roles/supervisor.yaml`，`raindown init` 生成），每次唤醒由**中枢**
-  创建一个该角色的任务（执行器 claude-sdk）。全局只能有一个 `kind: supervisor` 角色，名字必须是 `supervisor`。
-- supervisor 角色必须是只读配置：只有 Read、Grep、Glob 和 Raindown MCP，没有 Bash 与写文件工具，并设 `read_scope: cwd`
+- supervisor 是一个 `kind: supervisor` 的执行配置（`config/roles/supervisor.yaml`，`raindown init` 生成），每次唤醒由**中枢**
+  创建一个该执行配置的任务（执行器 claude-sdk）。全局只能有一个 `kind: supervisor` 执行配置，名字必须是 `supervisor`。
+- supervisor 执行配置必须是只读配置：只有 Read、Grep、Glob 和 Raindown MCP，没有 Bash 与写文件工具，并设 `read_scope: cwd`
   （只能读合同工作目录，读不到 `state/hub.token`、密钥与 `~/.ssh`）。配置被改成可写时 `raindown doctor` 报错，中枢不唤醒。
 - 它能产生的外部效果只有：建任务（受上限与策略约束）、提案、提问、请求合并、代回复。所有动作落账，可审计。
 
@@ -33,11 +33,11 @@ description: ...
 repos:
   - /Users/me/workspace/product-res
 supervisor:
-  enabled: true            # 默认 true；还需要存在 supervisor 角色和登记仓库才会真正生效
+  enabled: true            # 默认 true；还需要存在 supervisor 执行配置和登记仓库才会真正生效
   auto_merge: false        # 默认 false；见第 6 节
   merge_method: squash     # squash（默认）| merge | rebase
   allow_no_checks: false   # 默认 false：PR 至少要有一项检查且全部成功才合并
-  reviewer_roles: [pr-reviewer]   # 审查结论被采信的角色，默认 [pr-reviewer]
+  reviewer_roles: [pr-reviewer]   # 审查结论被采信的执行配置，默认 [pr-reviewer]
   delegate_replies: true   # 卡住时先交给 supervisor 代回复，默认 true
   reply_timeout_s: 600     # 代回复等待秒数，超时转交你；默认 600，范围 30–86400
   observe:                 # observe 模式：只记录 supervisor 会怎么做，不执行；三项默认都是 false，见第 8 节末尾
@@ -60,7 +60,7 @@ supervisor:
 
 要点：
 
-- **默认已启用**：`enabled` 缺省为 `true`。升级后只要某个 workspace 有登记仓库、又存在 supervisor 角色，它就会被唤醒
+- **默认已启用**：`enabled` 缺省为 `true`。升级后只要某个 workspace 有登记仓库、又存在 supervisor 执行配置，它就会被唤醒
   （升级步骤见第 12 节，想先观察请显式写 `enabled: false`）。
 - 唤醒任务以**登记仓库**为工作目录，没有登记仓库的 workspace 视为不可唤醒。
 - **`ws/global` 固定不启用** supervisor：不唤醒，也不代回复其中任务的卡住；`raindown doctor` 显示"global 不启用 supervisor"。
@@ -154,7 +154,7 @@ supervisor 建任务（`task_create_managed`）时，中枢依次检查：
 
 1. reply 唤醒一律拒绝（`reply_only_wake`）；
 2. `parent` 必须是本 workspace 未结束的普通唤醒任务（`parent_required`）；
-3. autonomous 唤醒不能建写类角色的任务（`proposal_required`）；
+3. autonomous 唤醒不能建写类执行配置的任务（`proposal_required`）；
 4. 不能建 `kind: merge` 或 `kind: supervisor` 的任务（`role_not_allowed`）；
 5. 合同的 `cwd` / `inputs.repo` 必须在本 workspace 登记的仓库内（`repo_not_in_workspace`）；
 6. **验收命令 `verify`**：验收命令由节点在沙箱**之外**直接运行，所以非 user 身份建任务时，每条命令都要经策略判定
@@ -201,7 +201,7 @@ supervisor **不能**：回复任务（`task_reply`）、接受或驳回提案�
 你回复后条目关闭为 `answered`，触发新的唤醒（origin 取提问所在唤醒）。7 天没人回答则关闭为 `expired` 并唤醒一次。
 同一 workspace 未回答的提问最多 3 个。
 
-**任务提案** `task_propose`：autonomous 唤醒不能直接建写类任务，只能提案。条目展示角色、执行器、仓库与 cwd、验收命令、目标全文；
+**任务提案** `task_propose`：autonomous 唤醒不能直接建写类任务，只能提案。条目展示执行配置、执行器、仓库与 cwd、验收命令、目标全文；
 你**接受**后，中枢以 user 身份建任务（origin 为 instruction），**驳回**则唤醒 supervisor 知道结果。
 - Web 页面可以先改目标再接受；Web 页面目前**只能在本机访问**（`raindown ui`），Telegram 消息里不附链接，只注明"Web 页面仅本机可用"。
   手机访问 Web 是后续任务（tasks 4.10）。
@@ -270,7 +270,7 @@ PR 为 open、base 是默认分支、不是 fork、head 分支等于任务分支
 ```
 
 规则 id 不能以 `inbox:` 开头；写错的规则只会被跳过，`raindown hub status` 报告。改完重启中枢生效。
-启用了 supervisor（有登记仓库、存在 supervisor 角色）却没有巡检规则的 workspace，`raindown doctor` 会给一条 info。
+启用了 supervisor（有登记仓库、存在 supervisor 执行配置）却没有巡检规则的 workspace，`raindown doctor` 会给一条 info。
 autonomous 每天最多 4 次（`autonomous_wakes_per_day`），计入每日普通唤醒上限。
 
 巡检唤醒做什么，分两类：
@@ -303,7 +303,7 @@ autonomous 每天最多 4 次（`autonomous_wakes_per_day`），计入每日普�
   卡住上报的请求与判定的请求逐字一致，节点仍持有租约。
 
 **不委托**（直接进你的收件箱）：supervisor 自己的唤醒任务、merger 任务、`reviewer_roles` 里的审查任务（审查必须独立）、
-`node_lost` 后遗留的卡住、没有命令文本的授权请求；没有可用的 supervisor 角色或没有登记仓库的 workspace 同样不委托。
+`node_lost` 后遗留的卡住、没有命令文本的授权请求；没有可用的 supervisor 执行配置或没有登记仓库的 workspace 同样不委托。
 委托的条目标为"supervisor 处理中"，**不推送**到手机。
 
 **策略档位 `supervisor`**：你在 `policies.yaml` 里写 `level: supervisor` 的规则，表示"这类请求先问 supervisor"，不是直接放行。
@@ -340,7 +340,7 @@ autonomous 每天最多 4 次（`autonomous_wakes_per_day`），计入每日普�
 | --- | --- |
 | `supervisor` | supervisor 主动 `escalate` |
 | `timeout` | 超过 `reply_timeout_s`（默认 600 秒）仍未回复 |
-| `wake_unavailable` | 唤醒起不来：未启用、没有角色、当天 reply 配额用尽、当前 reply 唤醒卡住；立即转交，不等超时 |
+| `wake_unavailable` | 唤醒起不来：未启用、没有执行配置、当天 reply 配额用尽、当前 reply 唤醒卡住；立即转交，不等超时 |
 | `wake_failed` / `wake_ended` | 处理该委托的唤醒失败，或结束时仍没回复（reply 唤醒失败不重试） |
 | `user_dismissed` | 你忽略了条目 |
 | `user_replied` | 你在 supervisor 回复写入前先回复了 |
@@ -456,7 +456,7 @@ raindown task retry <task> --reason "审查会话崩溃"           # 让原任�
 ```
 
 - workspace 写 `product-res` 或 `ws/product-res` 都可以。以上命令都**只有 user** 能用，AI 身份返回 `user_only`。
-- 不可唤醒（未启用、没有角色、没有登记仓库）时 `raindown ask` 会告知"未启用"，指令不会被积压。
+- 不可唤醒（未启用、没有执行配置、没有登记仓库）时 `raindown ask` 会告知"未启用"，指令不会被积压。
 - `--release` 只作用于放行当时队列里已有的事件；它立刻用这些事件唤醒一次，**不计入每日上限**，不能与说明同时给出。
 - Telegram：`/ask <workspace> <内容>`，回复唤醒编号、排队说明或"未启用"。转发来的消息和 inline bot 发出的消息会被拒绝。
 - supervisor 自己用的命令（`raindown supervisor ask-user | propose | merge-request | respond | review-decision | patrol-report`、`raindown brief update`）
@@ -470,16 +470,16 @@ raindown task retry <task> --reason "审查会话崩溃"           # 让原任�
 | --- | --- |
 | doctor：`<ws> supervisor：未启用` | `enabled: false`，或 supervisor 段写错被降级（同时有一条指向文件与字段的 warning，改正后重跑） |
 | doctor：`启用了 supervisor 但没有登记仓库` | 在 workspace 的 `repos` 登记仓库，或设 `enabled: false` |
-| doctor：supervisor 角色问题（多个、可写、名字不符） | 只保留一个只读的 `kind: supervisor` 角色；可写时参照 `raindown init` 生成的 `supervisor.yaml` 收紧 |
+| doctor：supervisor 执行配置问题（多个、可写、名字不符） | 只保留一个只读的 `kind: supervisor` 执行配置；可写时参照 `raindown init` 生成的 `supervisor.yaml` 收紧 |
 | doctor：`dev.yaml` 的 `creatable_by` 不包含 supervisor | supervisor 建不出 dev 任务，按提示片段补上 |
 | doctor（info）：`启用了 supervisor 但没有巡检规则` | 只是提示：不需要每日巡检可以忽略；需要时按第 7 节在 `schedules.yaml` 取消注释示例 |
 | 每日摘要里没有巡检日报 | 确认规则的 `payload.kind` 是 `supervisor_patrol` 且当天有巡检唤醒（`raindown supervisor status`）；日报靠 supervisor 调用 `patrol_report`，没调用就没有 |
-| doctor：角色有效类别 | 显示每个角色是 read / write / merge / supervisor；声明只能收紧，推断更严格时以推断为准 |
+| doctor：执行配置有效类别 | 显示每个执行配置是 read / write / merge / supervisor；声明只能收紧，推断更严格时以推断为准 |
 | `/ask` 回"未启用" | 同上三类原因之一 |
 | 事件没处理、队列为空 | 不可唤醒期间中枢会写 `supervisor.queue_dropped{queue, up_to_seq, reason}` 并清掉该队列的积压（原因 `disabled`、`global`、`no_repo`、`no_role`、`unknown_workspace` 立即丢；配置暂时有错的 `role_invalid`、`workspaces_invalid` 先保留并重试，持续 24 小时才丢）。重新启用后**不会**带出旧事件，需要重新下指令 |
 | Interrupt："今日唤醒已达上限，<队列> 的事件在等待" | 触到 `wakes_per_day` / `autonomous_wakes_per_day`；等明天，或 `raindown supervisor wake <ws> --release <队列>` 放行一次，或调大上限 |
 | Interrupt："supervisor 唤醒连续失败，<队列> 已暂停" | 普通唤醒重试后仍失败；看唤醒任务的失败原因修好后 `--release`，或等自动恢复（1 小时起，翻倍，最长 24 小时） |
-| Interrupt："supervisor 唤醒无法创建" | 角色或配置临时不可读，已按 30 秒起翻倍退避重试 3 次；每天每 workspace 一条 |
+| Interrupt："supervisor 唤醒无法创建" | 执行配置或配置临时不可读，已按 30 秒起翻倍退避重试 3 次；每天每 workspace 一条 |
 | Interrupt："超过 24 小时无法唤醒，已丢弃积压的事件" | 配置错误持续超过 24 小时；修好配置后重新下指令 |
 | supervisor 建任务被拒：`verify_not_allowed` | 没启用 `tool:Verify` 白名单，或命令含不允许的词；见第 12 节 |
 | `proposal_required` | autonomous 唤醒想建写类任务，只能 `task_propose` |
@@ -532,7 +532,7 @@ raindown task retry <task> --reason "审查会话崩溃"           # 让原任�
 8. **检查**：`raindown doctor` 应没有 supervisor 相关的 fail；`raindown supervisor status` 应列出各 workspace 的启用状态；
    用 `raindown ask <ws> "说明一下当前状态"` 做一次冒烟。
 
-**回滚**：把对应 workspace 的 `supervisor.enabled` 设为 `false`（或删除 supervisor 角色）即停止唤醒与代回复；已建的任务不受影响，
+**回滚**：把对应 workspace 的 `supervisor.enabled` 设为 `false`（或删除 supervisor 执行配置）即停止唤醒与代回复；已建的任务不受影响，
 已排队的事件会被清掉。这只关闭 supervisor 功能；**任何一次任务重试（包括它生成的收件箱通知）之后，都不能沿用当前账本退回旧中枢与旧客户端**。
 
 旧版 `task.requeued` 的 `strictObject` 不认识新增的 `requested_by` / `retry_reason` 字段；旧版 `inbox.item_created` 的 `source` 枚举不认识 `task_retry`，旧 CLI 列收件箱也可能解析失败。此外，`failed → queued` 转换及后续 `task.started` 在旧状态机中不合法，重建会以 `ledger_inconsistent` 中止。
@@ -639,7 +639,7 @@ worker 目前用中枢所在机器的 `gh` 登录在 PR 上发评论与审查—
   - PR 仍为 open（已合并或关闭时不恢复）；
   - 该开发任务没有进行中的合并请求（待批准）或未结束的 merger 任务；
   - 每个任务 24 小时内最多恢复 `github.resume_per_day` 次（默认 3），超出时**只进收件箱**；
-  - 按当前策略重新校验授权（由 supervisor 创建的任务要求 supervisor 仍启用、角色仍允许 supervisor 创建）；
+  - 按当前策略重新校验授权（由 supervisor 创建的任务要求 supervisor 仍启用、执行配置仍允许 supervisor 创建）；
 - 通过则写 `task.requeued{reason:'input'}` 开始新派工，带恢复提示与这条评论；该任务此前的"卡住唤醒"去重随之清除。
 
 ### 交回与没有订阅任务的评论

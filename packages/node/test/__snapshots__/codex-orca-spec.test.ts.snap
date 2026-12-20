@@ -4,11 +4,11 @@ exports[`renderTaskSpec 完整的任务说明 1`] = `
 "# Raindown 任务 t-20261025-abc
 
 - workspace：\`ws/product-res\`
-- 角色：\`dev\`
+- 执行配置：\`dev\`
 - 工作目录：\`/orca/workspaces/product-res/t-20261025-abc\`
 - 分支：\`example-user/t-20261025-abc\`（基于 \`origin/main\`）
 
-## 角色要求
+## 执行配置要求
 
 按任务合同完成开发，开 PR，不合并。
 
@@ -72,11 +72,11 @@ exports[`renderTaskSpec 没有上下文、验收命令和范围；带着上一�
 "# Raindown 任务 t-20261025-abc
 
 - workspace：\`ws/product-res\`
-- 角色：\`dev\`
+- 执行配置：\`dev\`
 - 工作目录：\`/orca/workspaces/product-res/t-20261025-abc\`
 - 分支：\`example-user/t-20261025-abc\`（基于 \`origin/main\`）
 
-## 角色要求
+## 执行配置要求
 
 按任务合同完成开发，开 PR，不合并。
 

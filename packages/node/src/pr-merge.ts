@@ -338,7 +338,7 @@ export function createPrMergeExecutor(options: PrMergeOptions): ExecutorPlugin {
         // remote，只认 worker 启动前采集的 `repo_snapshot.remote_url`。
         const roles = await resolveRoles()
         if (!roles.ok)
-          return failed('merge_not_eligible', `无法读取角色配置：${roles.error.message}`)
+          return failed('merge_not_eligible', `无法读取执行配置：${roles.error.message}`)
         const snapshotProblem = devSnapshotProblem(listed.data.tasks, pr, branch, repo, roles.data)
         if (snapshotProblem) return failed('repo_not_in_workspace', snapshotProblem)
         const reviewedSha = approves.reviewed_sha

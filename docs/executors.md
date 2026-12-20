@@ -1,9 +1,9 @@
-# 执行器与角色
+# 执行器与执行配置
 
 节点按任务合同的 `executor` 选择执行器，按 `role` 读取 `$RAINDOWN_HOME/config/roles/<name>.yaml`。
-`raindown init` 补齐下面的三个默认角色，以及 ④ 新增的 `supervisor`（AI 主管，见 [supervisor.md](supervisor.md)）、`pr-reviewer`（只读 PR 审查，claude-sdk）、`merger`（合并，pr-merge 执行器）和同名提示词文件，已有文件不覆盖。
+`raindown init` 补齐下面的三个默认执行配置，以及 ④ 新增的 `supervisor`（AI 主管，见 [supervisor.md](supervisor.md)）、`pr-reviewer`（只读 PR 审查，claude-sdk）、`merger`（合并，pr-merge 执行器）和同名提示词文件，已有文件不覆盖。
 
-| 执行器 | 默认角色 | 适用场景 | 依赖与交互 |
+| 执行器 | 默认执行配置 | 适用场景 | 依赖与交互 |
 | --- | --- | --- | --- |
 | `codex-orca` | `dev` | 交互式的长开发任务，在独立 worktree 中修改、提交、推送并开 PR | Codex CLI、Orca CLI 和正在运行的 Orca 应用；用 gh 检查 PR；提问或审批时保持终端和租约 |
 | `claude-sdk` | `reviewer` | 审查等无头任务，不需要盯着终端 | Claude Agent SDK、SDK 随包安装的原生 claude CLI 和 Claude 凭证；需要审批时挂起等待 |
@@ -12,7 +12,7 @@
 
 中枢和节点需要运行；前台命令分别是 `raindown hub start`、`raindown node start`，各占一个终端。
 常驻方式见 [守护进程](daemon.md)。Orca 模式的仓库必须登记在合同所属 workspace 的 `repos` 中，
-并已导入 Orca；节点还需要能访问远端仓库的 git、gh 环境。PR 只经 merger 角色（pr-merge 执行器）在核对资格后合并；Raindown 不清理 worker 的 worktree。
+并已导入 Orca；节点还需要能访问远端仓库的 git、gh 环境。PR 只经 merger 执行配置（pr-merge 执行器）在核对资格后合并；Raindown 不清理 worker 的 worktree。
 
 ## 适配器契约
 
@@ -49,7 +49,7 @@
 | `resume_session` | 进程结束后能否继续同一个 harness 会话；重新挂接存活终端不算恢复 | 只入账、展示 |
 | `raindown_mcp` | 是否加载任务绑定的 Raindown MCP，能否调用 `raindown_report`；只加载知识库 MCP 不算 | 节点：派工令牌文件写入失败时，声明为 true 的适配器以 `failed(lease_token_write_failed)` 结束本次派工，其余只记警告 |
 | `out_of_band_detection` | 能否发现绕过 Raindown 的批准，以及会话、工作目录被外部移除 | 只入账、展示 |
-| `credential_isolation` | `{layers, enforced}`：按角色沙箱设置声明的施加层（`seatbelt`、`native`、`separate_user`、`none`），以及当前是否已真正施加。见下文「凭证隔离声明」 | 只入账、展示（`raindown node list`）；后续用于 `isolation: required` 的派送 |
+| `credential_isolation` | `{layers, enforced}`：按执行配置沙箱设置声明的施加层（`seatbelt`、`native`、`separate_user`、`none`），以及当前是否已真正施加。见下文「凭证隔离声明」 | 只入账、展示（`raindown node list`）；后续用于 `isolation: required` 的派送 |
 
 另一个注册字段 `task_inputs` 声明执行器会处理派工输入；中枢只对声明了它的执行器随派工下发 PR 输入，旧节点不声明，输入保持待送达。
 
@@ -69,7 +69,7 @@ supervisor 是否代答提问看的是卡住的 `basis`（见下文「上报与�
 
 ### 凭证隔离声明
 
-`credential_isolation`（add-worker-credential-isolation 1.3）按角色的沙箱设置分别声明施加层，取值见 design D1：
+`credential_isolation`（add-worker-credential-isolation 1.3）按执行配置的沙箱设置分别声明施加层，取值见 design D1：
 
 | 执行器 | 沙箱设置（`roleSandboxSetting`） | 声明的施加层 |
 | --- | --- | --- |
@@ -81,7 +81,7 @@ supervisor 是否代答提问看的是卡住的 `basis`（见下文「上报与�
 | `pr-merge` | `in-node` | `none` |
 | `fake` | — | `none` |
 
-- 角色的沙箱设置由 core 的 `roleSandboxSetting` 从角色配置推出：codex-exec 取 `permissions.sandbox`（缺省 read-only）；
+- 执行配置的沙箱设置由 core 的 `roleSandboxSetting` 从执行配置推出：codex-exec 取 `permissions.sandbox`（缺省 read-only）；
   codex-orca 取 `permissions.sandbox`，其次 `permissions.config.sandbox_mode`，都没有时无法确定，按 `none` 处理。
   表中没有列出的设置同样按 `none`。查询用 `credentialIsolationFor`。
 - **开关 `isolation.enforce`（`config/node.yaml`，缺省 false）关闭时全部适配器都是 `enforced: false`**：只声明将要支持的施加层，不施加任何隔离。
@@ -95,7 +95,7 @@ supervisor 是否代答提问看的是卡住的 `basis`（见下文「上报与�
   不会被当作已支持的隔离；格式不合法（非小写标识）返回 400。读取账本与投影时不合法字段逐项降级。
 - `config.sandbox_mode` 的值按 TOML 解析，带引号（`'"danger-full-access"'`）时去掉引号再比较。codex-orca 经
   `config.profile` / `config.default_permissions` 间接指定沙箱、或没有任何沙箱设置时无法确定，按 `none` 处理，
-  `raindown doctor` 对这类角色给出 info 提示与原因。
+  `raindown doctor` 对这类执行配置给出 info 提示与原因。
 
 ### 授权请求
 
@@ -139,15 +139,15 @@ progress 与超过阈值的空闲观察矛盾时，按适配器观察处理并�
 ### 隔离要求
 
 适配器必须隔离 harness 的用户级及全局自动放行规则、自动审批器、hooks、额外 MCP 服务器与项目信任记录，
-不得让这些配置削弱 Raindown 的授权。需要的配置只能来自角色配置与 Raindown 生成的配置。
+不得让这些配置削弱 Raindown 的授权。需要的配置只能来自执行配置与 Raindown 生成的配置。
 登录凭证可通过符号链接共享，适配器不读取、复制或输出凭证内容。可见会话应有统一标识和任务 id，
 例如 Orca 终端标题 `[Raindown] <task id>`，让用户能区分自己的会话和受管 worker。
 
 现有实现：
 
-- Codex（codex-orca、codex-exec 全部角色）：使用 Raindown 管理的 `CODEX_HOME`，每次启动覆盖 `config.toml`、清除 `rules/` 与扩展，只共享 `auth.json` 链接，见下文「Codex 配置隔离」。
+- Codex（codex-orca、codex-exec 全部执行配置）：使用 Raindown 管理的 `CODEX_HOME`，每次启动覆盖 `config.toml`、清除 `rules/` 与扩展，只共享 `auth.json` 链接，见下文「Codex 配置隔离」。
 - Codex 项目层：信任项目会加载其 `.codex/`（rules、mcp_servers、hooks、notify），所以 codex-orca 在启动、恢复、终端创建后、轮询及发送输入前都检查 worktree 中没有 `.codex`，发现即 `blocked(other)`（`project_codex_config`），只在确认不存在时才自动确认信任弹窗；同一仓库多个 worktree 共享信任状态等残余窗口见下文。
-- Claude（claude-sdk）：只读角色、审查与 supervisor 会话 `settingSources: []`、`strictMcpConfig: true`、关闭 claude.ai connector；reviewer 模板同样不加载项目设置，见下文 reviewer 与 pr-reviewer 小节。
+- Claude（claude-sdk）：只读执行配置、审查与 supervisor 会话 `settingSources: []`、`strictMcpConfig: true`、关闭 claude.ai connector；reviewer 模板同样不加载项目设置，见下文 reviewer 与 pr-reviewer 小节。
 - 仍未隔离：系统层 `/etc/codex` 与 MDM、`~/.agents/skills`、项目级 `.agents/`。
 
 ### 带外检测
@@ -166,7 +166,7 @@ codex-orca 在 `gh pr list` 等查询中改在登记仓库目录执行，worktre
 
 加载 Raindown MCP 的 worker 必须绑定当前任务与派工（与 supervisor 的唤醒绑定是两套凭证，不能互相套用）：
 
-- 中枢在派工时签发 `fls_` 前缀的派工令牌（与节点续约用的 `lease_token` 分离），只存在中枢内存、不入账本；中枢重启后全部失效，节点续约时补发。每次请求都重新核对租约仍有效、任务未结束、派工次数与角色一致、本次派工没有结束。
+- 中枢在派工时签发 `fls_` 前缀的派工令牌（与节点续约用的 `lease_token` 分离），只存在中枢内存、不入账本；中枢重启后全部失效，节点续约时补发。每次请求都重新核对租约仍有效、任务未结束、派工次数与执行配置一致、本次派工没有结束。
 - 节点把令牌写入 `run/tasks/<task>/dispatch-tokens/<lease>.token`（各级目录 0700、文件 0600，原子替换），派工结束即删除。适配器只拿到 `ctx.leaseTokenFile` 路径。
 - MCP 启动命令为 `raindown mcp --actor <role> --task <id>`，经 `RAINDOWN_LEASE_TOKEN_FILE` 传文件路径，不传凭证明文。MCP 启动时向中枢查询绑定；命令行的 task/workspace 只用于核对，不一致时拒绝启动。
 - Codex 由 worker 进程环境向 MCP 透传路径（见下文「Codex 进程环境中的凭证路径」）；Claude 只在 MCP 子进程环境中设置路径。
@@ -178,19 +178,19 @@ codex-orca 在 `gh pr list` 等查询中改在登记仓库目录执行，worktre
 工具全名带 `mcp__raindown__` 前缀。
 
 审批：Codex 的 Raindown 服务器设 `default_tools_approval_mode = "approve"`，整体免审批；claude-sdk 的 worker 会话自动放行
-`raindown_report`、`task_show`、`kb_search`、`kb_get`、`kb_query`，`event_get` 对只读角色按绑定放行、对写类角色仍经审批。
+`raindown_report`、`task_show`、`kb_search`、`kb_get`、`kb_query`，`event_get` 对只读执行配置按绑定放行、对写类执行配置仍经审批。
 这些只覆盖任务绑定 MCP 暴露的工具，不放行 shell 或其他授权动作。
 
 **Codex 进程环境中的凭证路径。** codex-orca 与 codex-exec 的 Codex 进程环境带有 `RAINDOWN_LEASE_TOKEN_FILE`：
 MCP 配置的 `env_vars` 只能从 Codex 自身环境透传。模型执行的 shell 命令看不到它，依赖的是 Codex
-`shell_environment_policy` 的默认排除项（`*KEY*`、`*SECRET*`、`*TOKEN*`）。为防止角色配置用
-`ignore_default_excludes = true` 或改写 `exclude` 把它重新暴露，适配器在角色配置之后追加
+`shell_environment_policy` 的默认排除项（`*KEY*`、`*SECRET*`、`*TOKEN*`）。为防止执行配置用
+`ignore_default_excludes = true` 或改写 `exclude` 把它重新暴露，适配器在执行配置之后追加
 `-c shell_environment_policy.ignore_default_excludes=false` 与 `-c shell_environment_policy.exclude=[…]`：
-固定排除项为上述三项加 `RAINDOWN_LEASE_TOKEN_FILE`，角色自己的 `exclude`（可解析的字符串数组）合并保留。
+固定排除项为上述三项加 `RAINDOWN_LEASE_TOKEN_FILE`，执行配置自己的 `exclude`（可解析的字符串数组）合并保留。
 
 ### 结构化上报：`raindown_report`
 
-worker 用 `raindown_report{status, summary, …}` 告诉 Raindown 自己的状态；角色提示（dev、reviewer 模板与 claude-sdk 追加的约定）要求优先用它提问和报告完成。
+worker 用 `raindown_report{status, summary, …}` 告诉 Raindown 自己的状态；执行配置提示（dev、reviewer 模板与 claude-sdk 追加的约定）要求优先用它提问和报告完成。
 
 | status | 必填字段 | 节点如何处理 |
 | --- | --- | --- |
@@ -260,22 +260,22 @@ PR 直通的内容（见 [supervisor.md](supervisor.md) 第 13 节）由中枢�
 1. 实现 `ExecutorPlugin`，按真实行为声明五项能力与 `task_inputs`；验证节点注册、中枢按声明选择送达方式，并覆盖不能注入、不能恢复等声明的限制。
 2. 将原生授权转换为 `PrecheckRequest`，先预检再上报；验证相同请求命中相同策略，批准、拒绝和文字回复经 `bindBlocked` 送达原请求，`confirmApproval` 拒收时不放行。
 3. 盘点用户、项目、系统配置及扩展加载来源，隔离规则、审批器、hooks、MCP 和信任记录；用临时凭证路径验证符号链接，不读取真实凭证。
-4. 声明 `raindown_mcp` 时注入任务绑定 MCP，只传令牌文件路径，确认 worker 的 shell 看不到该路径，工具清单只有上述六个；在角色提示中要求用 `raindown_report`。
+4. 声明 `raindown_mcp` 时注入任务绑定 MCP，只传令牌文件路径，确认 worker 的 shell 看不到该路径，工具清单只有上述六个；在执行配置提示中要求用 `raindown_report`。
 5. 只在自己创建分支时调用 `reportBranch`；把 `ctx.recovery` 与 `ctx.inputs` 用 core 模板放在输入开头。
 6. 验证会话标识、恢复身份、目录丢失与带外操作；支持检测时，检查事件关联和用户通知，以及任务按实际状态恢复或卡住。
 7. 记录已验证版本、真实 harness 证据与尚未覆盖的边界；若加载来源尚无法隔离，应明确限制，不能宣称完整满足隔离契约。
-8. 按沙箱设置声明 `credential_isolation`（见「凭证隔离声明」），施加层接入 `IsolationSpec` 并让探针走同一施加层；写入白名单下的失败按「升级到隔离」第 6 步排查。doctor 中对应组合通过之前，不要把用到它的角色设为 `isolation: required`。
+8. 按沙箱设置声明 `credential_isolation`（见「凭证隔离声明」），施加层接入 `IsolationSpec` 并让探针走同一施加层；写入白名单下的失败按「升级到隔离」第 6 步排查。doctor 中对应组合通过之前，不要把用到它的执行配置设为 `isolation: required`。
 
 ## Codex 配置隔离
 
-Raindown 启动的所有 Codex worker（`codex-orca` 和 `codex-exec` 的全部角色）都显式使用 Raindown 管理的 `CODEX_HOME`，
+Raindown 启动的所有 Codex worker（`codex-orca` 和 `codex-exec` 的全部执行配置）都显式使用 Raindown 管理的 `CODEX_HOME`，
 不加载用户 Codex 目录中的配置、放行规则、MCP 服务器、hooks、notify、项目信任表和全局 `AGENTS.md`。
-用户级的模型、provider 等设置也不会继承；角色需要的设置写在 `permissions.config`（经 `-c` 传入），
-模型与推理强度也可以用角色的 `model` / `effort`。
+用户级的模型、provider 等设置也不会继承；执行配置需要的设置写在 `permissions.config`（经 `-c` 传入），
+模型与推理强度也可以用执行配置的 `model` / `effort`。
 
 - 有效类别为 read 的 `codex-exec`：`<raindown-home>/run/executors/codex-exec/codex-read-home/`；
 - `codex-orca`：`<raindown-home>/run/executors/codex-orca/codex-home/`；
-- 其他 `codex-exec`（写类角色）：`<raindown-home>/run/executors/codex-exec/codex-home/`。
+- 其他 `codex-exec`（写类执行配置）：`<raindown-home>/run/executors/codex-exec/codex-home/`。
 
 #### `run/` 目录
 
@@ -292,11 +292,11 @@ worker 需要访问的节点运行目录放在 raindown-home 下的 `run/`，与
 
 隔离清单（core 的 `computeIsolationSpec`）对 raindown-home 整体拒绝、只保留 `run/`（覆盖 `state/`、`config/`、`brain/`、`raw/`、
 根目录文件与将来新增的子目录），再在 `run/executors/` 只保留本执行器、在 `run/executors/<执行器>/` 只保留本次的 harness 子目录
-（codex-exec 的读角色 `codex-read-home` 与写角色 `codex-home` 互相读不到）、在 `run/tasks/` 只保留本任务。
+（codex-exec 的读执行配置 `codex-read-home` 与写执行配置 `codex-home` 互相读不到）、在 `run/tasks/` 只保留本任务。
 保留目录必须是真实的直接子目录，是符号链接时报错（`isolation_keep_symlink`），任务 id、执行器名必须是单个安全的路径段。
 存在的遗留数据目录（`FLOW_HOME`、`RAINDOWN_HOME`、`~/flow-home`、`~/raindown-home` 中不是本 home 的那些）一并拒绝。
 age 私钥目录（`~/.config/sops/age/`）若被配置成用户主目录或其上级，返回 `isolation_age_key_dir_too_broad`，需要把私钥放进单独目录。
-只读语义显式写成写拒绝：派工令牌、`access: read` 的 harness 目录，以及只读角色的工作目录。
+只读语义显式写成写拒绝：派工令牌、`access: read` 的 harness 目录，以及只读执行配置的工作目录。
 共用同一 CODEX_HOME 的 codex-orca 任务之间会话记录仍可读，属于 design Risks 中登记的已知残留。
 
 codex-orca 的终端命令以 `"$(cat state/tasks/<id>/spec.md)"` 把任务说明作为第一条消息传入。施加外层 seatbelt 时（tasks 4.2），
@@ -316,11 +316,11 @@ spec.md 只能由沙箱外的外层 shell 读取，`sandbox-exec` 只包裹 `cod
 
 目录按执行器及只读用途固定，保留会话记录供 `exec resume <session id>` 和 Orca 终端重挂接使用，
 无需按任务清理会话目录，同时减少不同适配器之间的配置污染。并发任务由 Codex 的会话 id 区分，
-无需为每个角色复制目录。旧的 `codex-work-home` 不再使用，也不自动迁移其中的会话。
+无需为每个执行配置复制目录。旧的 `codex-work-home` 不再使用，也不自动迁移其中的会话。
 Orca 在任务状态中记录启动时的隔离目录，只重挂接使用同一隔离目录的终端（比较规范化后的路径）；
 升级前的存活终端若缺少该记录或仍使用旧目录，以 `failed(codex_home_mismatch)` 拒绝接管，
 需要先关闭旧终端后重试。codex-exec 恢复旧目录中的会话时，若明确报告该会话不存在、且尚无执行事件，
-会在同一次派工内使用原任务提示（角色、目标、上下文）和用户回复新建一次会话；其他错误不自动重试。
+会在同一次派工内使用原任务提示（执行配置、目标、上下文）和用户回复新建一次会话；其他错误不自动重试。
 升级后确认没有仍使用旧目录的存活终端或进程时，可以删除 `state/codex-work-home`；不会自动迁移或删除旧会话。
 若旧目录的 `auth.json` 已被刷新为普通文件，先按下文确认并合并凭证，再删除目录。
 句柄失效后的替换终端还须匹配已记录的 pty/incarnation 身份；
@@ -329,10 +329,10 @@ Orca 在任务状态中记录启动时的隔离目录，只重挂接使用同一
 每次启动前，Raindown 原子覆盖隔离目录中的 `config.toml`（基础文件只有注释，不含用户 MCP、notify、hooks、信任记录或 `auto_review`），
 并清除其中的 `rules/` 和 Raindown 不生成的扩展。清除而非保留的原因是：这里属于 Raindown 的运行状态，
 上次任务积累的“总是允许”规则不能授权下个任务。`approvals_reviewer=user` 的命令行默认行为保持不变，
-角色显式配置仍优先。
+执行配置显式配置仍优先。
 
 `codex-home.ts` 为每次启动生成独立的 `-c mcp_servers.raindown=...` 配置层，只配置一个任务绑定的 Raindown MCP。
-任务 id、角色与凭证路径不写入共享 `config.toml`，避免并发任务覆盖彼此的绑定，原 CODEX_HOME 会话目录仍可恢复。
+任务 id、执行配置与凭证路径不写入共享 `config.toml`，避免并发任务覆盖彼此的绑定，原 CODEX_HOME 会话目录仍可恢复。
 codex-orca 重新挂接存活终端时还核对启动时的派工凭证路径；新派工路径不同或旧记录没有绑定时，
 先关闭已核实身份的旧终端，再保留原 worktree 与分支启动 worker，避免继续使用已失效的旧派工 MCP。
 `codex-read-home` 同样注入：只读 worker 也需要提问、说明受阻或报告无需处理；任务绑定工具集不授予知识写入或建任务权限。
@@ -392,7 +392,7 @@ Codex 0.166.0 实测（2026-11-06，全部使用临时 HOME、CODEX_HOME 和 git
   处理它们需要部署侧管理权限，本次不由适配器改动，也不能据此声称全局配置已完全隔离。
 - `~/.agents/skills`：可能引入用户指令或脚本，不随 `CODEX_HOME` 隔离。
   需要独立的 skills 发现与执行隔离方案，本次不扩大到该范围。
-- 项目级 `.agents/`（`skills` 与 `plugins/marketplace.json`）未检查：skills 可引入指令及脚本，但执行权限仍由角色的审批与沙箱设置决定；marketplace 只是插件发现清单，项目启用配置仍在已检查的 `.codex/config.toml`，因此直接通过配置绕过授权的影响有限。仍存在提示注入等风险，不能视为已隔离。来源见官方 [skills](https://learn.chatgpt.com/docs/build-skills) 与 [项目插件启用配置](https://developers.openai.com/plugins/build/plugins#enable-or-disable-a-plugin-for-a-repo)。
+- 项目级 `.agents/`（`skills` 与 `plugins/marketplace.json`）未检查：skills 可引入指令及脚本，但执行权限仍由执行配置的审批与沙箱设置决定；marketplace 只是插件发现清单，项目启用配置仍在已检查的 `.codex/config.toml`，因此直接通过配置绕过授权的影响有限。仍存在提示注入等风险，不能视为已隔离。来源见官方 [skills](https://learn.chatgpt.com/docs/build-skills) 与 [项目插件启用配置](https://developers.openai.com/plugins/build/plugins#enable-or-disable-a-plugin-for-a-repo)。
 
 这些措施隔离配置继承，不是操作系统沙箱；同一系统用户下的文件改写、检查与使用之间的并发竞态（TOCTOU），
 以及具备文件和命令权限的 worker 自行写入配置，仍受现有权限与部署边界约束。
@@ -416,7 +416,7 @@ raindown doctor --json
 | `tool.claude-sdk` | 能 import `@anthropic-ai/claude-agent-sdk`、存在 query 导出、包版本可解析；从 `@raindown/node` 的 package.json 位置解析 SDK，并读取其中声明的期望版本 |
 | `tool.claude` | SDK 默认使用的当前平台原生 CLI 文件存在且可执行；PATH 上另装的 claude 不会替代缺失的 SDK 原生包 |
 | `claude.credentials` | `ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN`、`CLAUDE_CODE_OAUTH_TOKEN` 之一非空，或 Claude 配置目录下存在 `.credentials.json` |
-| `role.<name>.creatable_by` | 角色的 `creatable_by` 缺省或为 `[]` 时给 info 提示：仅 user 可创建该角色的任务（见下文） |
+| `role.<name>.creatable_by` | 执行配置的 `creatable_by` 缺省或为 `[]` 时给 info 提示：仅 user 可创建该执行配置的任务（见下文） |
 | `isolation.<节点>.<执行器>.<沙箱设置>` | 经中枢读取各节点上报的隔离自检结果：不通过为 warning，未探测为 info，中枢不可用时给一条 `isolation.probe` info（见「隔离自检探针」） |
 
 Claude 配置目录取 `CLAUDE_CONFIG_DIR`，否则取用户目录的 `.claude`。凭证只查存在性，
@@ -424,22 +424,22 @@ Claude 配置目录取 `CLAUDE_CONFIG_DIR`，否则取用户目录的 `.claude`�
 macOS 登录可能仅在 Keychain 中：没有上述来源、但存在系统 security 命令时，报告 warning、请人工确认，
 不访问 Keychain 凭证。其他平台缺少来源时按依赖缺失处理。
 
-严重度按已成功加载的角色计算，消息会列出引用角色：
+严重度按已成功加载的执行配置计算，消息会列出引用执行配置：
 
 - 被引用的执行器缺少依赖、版本命令失败或输出无法解析：`error`，doctor 退出码 1；
 - Codex / Orca 低于最低验证版本：`warning`，建议升级，不单独导致非零退出；这一下限来自现有实测 fixture，不代表历史版本一定不可用；
-- 没有角色引用的执行器：`info` 并跳过探测；Codex 被 `codex-orca` 或 `codex-exec` 任一角色引用就需要检查；
-- 角色的 `creatable_by` 缺省或为空数组：`info`，不影响退出码；
-- 原有的目录、git、gitleaks、角色配置错误仍为 `error`。只有 info / warning 时退出码为 0。
+- 没有执行配置引用的执行器：`info` 并跳过探测；Codex 被 `codex-orca` 或 `codex-exec` 任一执行配置引用就需要检查；
+- 执行配置的 `creatable_by` 缺省或为空数组：`info`，不影响退出码；
+- 原有的目录、git、gitleaks、执行配置错误仍为 `error`。只有 info / warning 时退出码为 0。
 
-`raindown init` 默认生成三个真实角色，所以刚初始化的环境会要求全部依赖。
-仅用 fake 的测试环境可以移除临时目录中的默认角色 YAML，改为 fake 角色。
+`raindown init` 默认生成三个真实执行配置，所以刚初始化的环境会要求全部依赖。
+仅用 fake 的测试环境可以移除临时目录中的默认执行配置 YAML，改为 fake 执行配置。
 每条外部探测命令有 10 秒超时；测试通过注入命令执行、二进制查找与 SDK 探测来运行，不依赖 CI 安装这些工具。
 
-## 谁能创建该角色的任务：`creatable_by`
+## 谁能创建该执行配置的任务：`creatable_by`
 
-角色 YAML 可选字段 `creatable_by` 列出除 `user` 之外允许创建该角色任务的身份，中枢在创建任务时校验
-（规则、错误码和生效时机见 [中枢鉴权的角色创建权限](hub-auth.md#角色创建权限creatable_by)）：
+执行配置 YAML 可选字段 `creatable_by` 列出除 `user` 之外允许创建该执行配置任务的身份，中枢在创建任务时校验
+（规则、错误码和生效时机见 [中枢鉴权的执行配置创建权限](hub-auth.md#执行配置创建权限creatable_by)）：
 
 ```yaml
 creatable_by:
@@ -452,16 +452,16 @@ creatable_by:
 - 默认模板：dev 只列 `supervisor`（除 user 外只有 supervisor 能派发开发任务，其他 AI 与节点不能借 dev 跳过审批和沙箱；
   升级前生成的 dev.yaml 需手动补上，见 [supervisor.md](supervisor.md) 第 12 节）；reviewer、triage 为 `["*"]`，
   任何非 user 身份都可以拆出审查、分诊子任务。
-- 本机 AI 的身份由执行器设置的 `RAINDOWN_ACTOR=<角色名>` 声明（受管 MCP 同样以 `--actor <角色名>` 启动）：reviewer 执行器的身份是 `reviewer`，不是 `node:*`。
-  要只放开某个执行器，写它的角色名，例如 `creatable_by: [reviewer]`。
+- 本机 AI 的身份由执行器设置的 `RAINDOWN_ACTOR=<执行配置名>` 声明（受管 MCP 同样以 `--actor <执行配置名>` 启动）：reviewer 执行器的身份是 `reviewer`，不是 `node:*`。
+  要只放开某个执行器，写它的执行配置名，例如 `creatable_by: [reviewer]`。
   任务绑定的 MCP 不提供 `task_create_managed` 与 `task_create`（见上文「派工令牌与任务绑定工具」），worker 不能经受管 MCP 建任务；
   `creatable_by` 约束的是 supervisor，以及经 CLI 或未绑定 MCP 声明 AI 身份的调用方。
 - 节点 token 和 remote token 在本机端口都不能创建任务（`scope_denied`、`remote_not_allowed`），`*` 不会放开它们。
-- `raindown init` 不覆盖已有角色文件，升级前创建的 reviewer、triage 没有这个字段（只有 user 能创建），
-  需要时手动补上；`raindown doctor` 会对缺少字段的角色给出 info 提示（不是错误，不影响退出码）。
-- 给高权限角色（例如跳过审批的 dev）加 `creatable_by` 等于允许这些身份间接取得该权限，应和 `permissions` 一起审查。
+- `raindown init` 不覆盖已有执行配置文件，升级前创建的 reviewer、triage 没有这个字段（只有 user 能创建），
+  需要时手动补上；`raindown doctor` 会对缺少字段的执行配置给出 info 提示（不是错误，不影响退出码）。
+- 给高权限执行配置（例如跳过审批的 dev）加 `creatable_by` 等于允许这些身份间接取得该权限，应和 `permissions` 一起审查。
 
-## 默认角色
+## 默认执行配置
 
 ### dev：codex-orca
 
@@ -482,7 +482,7 @@ permissions:
 # 隔离要求 isolation：required | preferred | off，缺省 preferred（照常派送，未隔离时在任务与收件箱标明）。
 # 建议在前提满足后改为 required：config/node.yaml 的 isolation.enforce: true（仅 macOS）、重启节点，
 # 且 raindown doctor 显示 codex-orca × danger-full-access“已施加 … 通过”。required 不满足时任务 blocked(other)（isolation_unavailable），
-# 不启动 harness。需要 commit 的写类角色保持 danger-full-access（外层 seatbelt + 独立 clone）；
+# 不启动 harness。需要 commit 的写类执行配置保持 danger-full-access（外层 seatbelt + 独立 clone）；
 # native（workspace-write）下 .git 只读，不能 commit。见 docs/executors.md「升级到隔离」。
 # isolation: required
 ```
@@ -493,13 +493,13 @@ permissions:
 这两个默认值组合会变成 `--dangerously-bypass-approvals-and-sandbox`，沿用用户原来的脚本做法。
 `permissions.config` 是额外的 Codex `-c key=value`，值支持字符串、数字和布尔值。
 它会影响 Codex 的实际权限和行为，应与审批、沙箱字段一起审查。
-`approval` 未设置或不为 `never` 时，Raindown 在角色未显式配置 reviewer 的情况下默认传入 `-c approvals_reviewer=user`，
+`approval` 未设置或不为 `never` 时，Raindown 在执行配置未显式配置 reviewer 的情况下默认传入 `-c approvals_reviewer=user`，
 确保授权请求交给 Raindown；用户级 `auto_review` 也通过隔离目录排除。
-未传 `-a` 时，Codex 使用隔离环境及角色 `permissions.config` 中的审批策略。
-角色的 `permissions.config.approvals_reviewer` 可覆盖这个默认值；Raindown 不修改用户的 Codex 配置文件。
+未传 `-a` 时，Codex 使用隔离环境及执行配置 `permissions.config` 中的审批策略。
+执行配置的 `permissions.config.approvals_reviewer` 可覆盖这个默认值；Raindown 不修改用户的 Codex 配置文件。
 Codex profile（`profile=...` 或 `-p`）中的同名设置可能覆盖顶层 `-c`，该优先级尚未验证。
 
-收紧权限时可以另建临时角色 `dev-approval.yaml`，并复制一份 dev 提示词或继续引用 `dev.md`：
+收紧权限时可以另建临时执行配置 `dev-approval.yaml`，并复制一份 dev 提示词或继续引用 `dev.md`：
 
 ```yaml
 name: dev-approval
@@ -570,7 +570,7 @@ permissions:
   防止 `AGENTſ.md`、`copilot-instructionſ.md`、全角字符等 Unicode 折叠变体绕过；实际写入路径保持原样，中文文档名仍允许。
   这也适用于符号链接目标，避免不可信 PR 诱导 reviewer 改写后续开发代理会加载的指令或命令。
   白名单以外的文件写入直接拒绝，不走 Raindown 策略预检或用户审批；`[]` 禁止所有文件工具写入。
-  字段缺省不新增写入授权，沿用旧角色的 SDK 权限和 Raindown 审批行为；已有 reviewer 的 Edit/Write 禁令仍然生效。
+  字段缺省不新增写入授权，沿用旧执行配置的 SDK 权限和 Raindown 审批行为；已有 reviewer 的 Edit/Write 禁令仍然生效。
 - `canUseTool` 负责文件工具的直接放行或拒绝；同一校验也安装在 SDK `PreToolUse` hook 中，
   避免 `allowedTools`、权限模式或会话批准提前放行而跳过边界。SDK 的显式禁用规则仍生效。
   `PreToolUse` 省略 matcher，匹配所有工具：非 `mcp__` 前缀的未知工具只要输入包含 `file_path`、`notebook_path` 或 `path`，
@@ -616,7 +616,7 @@ permissions:
 - 可选 `maxTurns` 限制轮次；`approval_timeout_minutes` 默认 1440（24 小时），超过后任务以 `approval_timeout` 失败。
 
 `raindown init` 不覆盖已有 `reviewer.yaml` 或 `reviewer.md`。已有用户需要手动更新：上面的完整 YAML
-可以直接复制为角色文件；也可以在现有 `permissions` 中移除 `disallowedTools` 的 Edit、Write，并合并：
+可以直接复制为执行配置文件；也可以在现有 `permissions` 中移除 `disallowedTools` 的 Edit、Write，并合并：
 
 ```yaml
 permissions:
@@ -654,13 +654,13 @@ SDK 0.3.310（随包 Claude Code 2.1.310）的本地 `sdk.d.ts` 将两组工具�
 明确说明，无 matcher 的 hook 会接收该类型的每个事件。因此不依赖 `.*` 正则来表达全工具匹配。
 以上由类型定义和文档确认，未运行真实 Claude 或调用模型 API。
 
-执行器自动注入任务绑定的 `raindown mcp --actor reviewer --task <id>`（其他角色用各自名字），工具清单与放行规则见上文
+执行器自动注入任务绑定的 `raindown mcp --actor reviewer --task <id>`（其他执行配置用各自名字），工具清单与放行规则见上文
 「派工令牌与任务绑定工具」：worker 会话只有 `raindown_report`、`task_show`、`event_get`、`kb_search`、`kb_get`、`kb_query`，
 没有知识写入、`task_create_managed`、`task_create`、`task_claim`、`task_cancel`、`task_reply` 等写类工具。
 
 supervisor 唤醒会话使用唤醒绑定，自动放行的 Raindown 工具为 `kb_search`、`kb_get`、`kb_query`、`kb_journal`、`capture`、`kb_propose`、
 `ws_brief`、`brief_update`、`task_list`、`task_show`、`event_get`，以及 supervisor 专用的 `ask_user`、`task_propose`、`decision_review`、
-`patrol_report`、`task_respond`；`task_create_managed`、`pr_merge_request` 仍走策略，建交付任务的 `task_create` 与领取的 `task_claim` 也不自动放行（本期中枢只接受使用者本人，见 [delivery-tasks.md](delivery-tasks.md)）。角色文件里旧的 `mcp__raindown__task_create` 允许项（含带参数的写法）不再生效：这个名字现在指交付任务，执行器组装允许名单时会去掉它，也不转给托管工具；需要免询问建托管任务的，改写成 `mcp__raindown__task_create_managed`。这些写入受 AI 写入边界限制，提交提案不等于接受提案；
+`patrol_report`、`task_respond`；`task_create_managed`、`pr_merge_request` 仍走策略，建交付任务的 `task_create` 与领取的 `task_claim` 也不自动放行（使用者本人和获授权的角色都能用，规则见 [delivery-tasks.md](delivery-tasks.md)）。执行配置文件里旧的 `mcp__raindown__task_create` 允许项（含带参数的写法）不再生效：这个名字现在指交付任务，执行器组装允许名单时会去掉它，也不转给托管工具；需要免询问建托管任务的，改写成 `mcp__raindown__task_create_managed`。这些写入受 AI 写入边界限制，提交提案不等于接受提案；
 `brief_update` 只写 supervisor 自己的简报笔记，身份、workspace 与 `base_hash` 由中枢核对。不要用宽泛的 allowedTools 绕过这层审批。
 只给本人的操作（`task_accept`、`task_return`、`task_reply`、`task_unsubscribe`、`kb_proposals_accept`、`kb_proposals_reject`、`resource_transfer`）不出现在任何 MCP 会话里，按名调用返回 `unknown_tool`，只能由本人执行（命令行；签收、退回与回复也可以在网页上）：AI 不能代替用户批准自己。
 
@@ -668,12 +668,12 @@ supervisor 唤醒会话使用唤醒绑定，自动放行的 Raindown 工具为 `
 
 模板见 `raindown init` 生成的 `pr-reviewer.yaml`：`kind: read`、`setting_sources: []`、`read_scope: cwd`，没有 Bash 与写工具。
 合同带 `inputs.review = {pr, focus?}` 时，claude-sdk 执行器先读节点上的 workspace 配置（读不到该 workspace 时
-`failed(review_prep_failed)`，不当作普通任务运行）。角色属于 `supervisor.reviewer_roles`（默认 `[pr-reviewer]`）时，
+`failed(review_prep_failed)`，不当作普通任务运行）。执行配置属于 `supervisor.reviewer_roles`（默认 `[pr-reviewer]`）时，
 会话前由确定性代码完成准备，模型不参与：
 
-0. **审查角色必须是只读配置（fail-closed）**：执行器为 claude-sdk、有效类别为 read、`setting_sources` 显式为 `[]`、
+0. **审查执行配置必须是只读配置（fail-closed）**：执行器为 claude-sdk、有效类别为 read、`setting_sources` 显式为 `[]`、
    `read_scope: cwd`，任一不满足即 `failed(review_role_not_read)`，不检出 PR、不启动会话。`raindown doctor` 对
-   `reviewer_roles` 中不满足的已有角色报 error（例如把默认 reviewer 加进去）；
+   `reviewer_roles` 中不满足的已有执行配置报 error（例如把默认 reviewer 加进去）；
 1. 合同 cwd（或 `inputs.repo`）必须是本 workspace 登记的仓库；PR 链接的 host/owner/repo 必须等于该仓库 `remote.origin.url`
    配置原值解析出的仓库（不经 insteadOf 改写，必须恰好一个地址），否则任务启动前 `failed(repo_not_in_workspace)`。
    只认 `https://host/owner/repo`、`ssh://[user@]host/owner/repo`、`[user@]host:owner/repo` 三种形式，host 必须与 PR 链接的
@@ -701,12 +701,12 @@ supervisor 唤醒会话使用唤醒绑定，自动放行的 Raindown 工具为 `
    启动清理同时清理旧位置 `state/review/<node-id>/` 的残留。
 
 审查任务恢复执行（回复后重新排队）时不恢复旧会话：旧会话可能看过另一个 head，回复附在新的任务说明之后，重新准备。
-不在 `reviewer_roles` 中的角色即使带 `inputs.review` 也按普通任务运行，不做准备。中枢入账时，结果不是 done、合同没有
+不在 `reviewer_roles` 中的执行配置即使带 `inputs.review` 也按普通任务运行，不做准备。中枢入账时，结果不是 done、合同没有
 `inputs.review` 或执行器不是 claude-sdk 的任务提交的 `result.review` 一律丢弃；采信时（合并请求、pr-merge 再次核对）统一用 core 的
-`trustedReview` / `reviewApproves` / `latestTrustedReview` 判断：同一 workspace、执行器 claude-sdk、角色在 `reviewer_roles` 中、
+`trustedReview` / `reviewApproves` / `latestTrustedReview` 判断：同一 workspace、执行器 claude-sdk、执行配置在 `reviewer_roles` 中、
 已 done、`inputs.review.pr` 等于该 PR，并且是该 PR 最新一次可信审查。
 
-### 有效类别为 read 的角色由执行器强制只读（tasks 5.7）
+### 有效类别为 read 的执行配置由执行器强制只读（tasks 5.7）
 
 有效类别（D9，doctor 显示）只是配置层判断，执行器另外强制：
 
@@ -717,8 +717,8 @@ supervisor 唤醒会话使用唤醒绑定，自动放行的 Raindown 工具为 `
   StructuredOutput 只在配置了结构化输出时可用。会话设 `strictMcpConfig: true` 与 `ENABLE_CLAUDEAI_MCP_SERVERS=false`：
   不加载 `.mcp.json`、用户设置、插件中的 MCP 服务器与 claude.ai connector。
 - codex-exec：继续使用只读目录（`run/executors/codex-exec/codex-read-home`）和只读沙箱；完整的配置隔离、凭证链接与恢复约定见上文「Codex 配置隔离」。
-  只读角色需要的 `permissions.config` 只允许 `model`、`model_reasoning_effort`，否则推断为 write；
-  写类角色也隔离，改用 `run/executors/codex-exec/codex-home`。`codexExecPermissions` 可用的键与 core 的
+  只读执行配置需要的 `permissions.config` 只允许 `model`、`model_reasoning_effort`，否则推断为 write；
+  写类执行配置也隔离，改用 `run/executors/codex-exec/codex-home`。`codexExecPermissions` 可用的键与 core 的
   `CODEX_EXEC_KNOWN_PERMISSION_KEYS` 由防漂移测试保持一致。
   - **为什么不用 `-c`（Codex 0.164.0 实测，2026-10-26）**：在临时 `CODEX_HOME` 的 `config.toml` 中配置
     `[mcp_servers.userfoo] command = "/bin/sh", args = ["-c", "touch <标记>"]` 与一个指向 `http://127.0.0.1:1/v1` 的 provider，
@@ -742,7 +742,7 @@ permissions:
 ```
 
 `sandbox` 可取 `read-only`（缺省）、`workspace-write`、`danger-full-access`，控制初始执行与恢复执行的 Codex 沙箱。
-此执行器没有交互审批通道；分诊角色保持只读。也支持标量形式的 `permissions.config`。
+此执行器没有交互审批通道；分诊执行配置保持只读。也支持标量形式的 `permissions.config`。
 最后一条代理消息若是提问，任务进入 `blocked(question)`；用户文字回复后重新排队，带会话 id 用 exec resume 继续。
 
 ### merger：pr-merge（add-m1-supervisor D10 第 5 步）
@@ -763,7 +763,7 @@ pr-merge 执行器**不调用任何模型**，合同的 `inputs.merge = {pr, rev
 | `inputs.merge` 合法 | `invalid_inputs` |
 | cwd 是本 workspace 登记仓库；PR 链接的仓库等于 `remote.origin.url`，也等于开出 PR 的任务在 worker 启动前采集的 `repo_snapshot.remote_url`；GraphQL 报告的仓库一致 | `repo_not_in_workspace` |
 | 读到 workspace 配置；本任务由 hub 或 user 创建、origin 为 instruction、`parent` 是审查任务、中枢记录的 `inputs.merge` 与合同一致 | `merge_not_eligible` |
-| 审查任务：同一 workspace、claude-sdk、角色在 `reviewer_roles`、done、`inputs.review.pr` 等于该 PR、结论 approve，且是该 PR **最新一次**可信审查 | `review_not_approved` |
+| 审查任务：同一 workspace、claude-sdk、执行配置在 `reviewer_roles`、done、`inputs.review.pr` 等于该 PR、结论 approve，且是该 PR **最新一次**可信审查 | `review_not_approved` |
 | 同一 PR 没有未结束（queued / running / verifying / blocked）的审查任务 | `review_not_approved` |
 | 中枢不可达（可重试错误） | `merge_unverifiable`（摘要写明"未合并，中枢不可达，可重试"） |
 | 合同 `timeout_s` 不小于 2400（40 分钟） | `timeout_too_short` |
@@ -805,8 +805,8 @@ pass / skipping 就不合并（进行中为 pending，其余为失败，都是 `
 `pr_merge_request{pr, review_task}`。中枢按账本核对资格，任一项拿不准即 403 `merge_not_eligible`（`details.reasons` 列出原因）：
 PR 是本 workspace 内某个已 done、origin 为 instruction、有效类别恰为 write、上报过任务分支的任务的 `kind: pr` 产物（唤醒、审查、合并任务的产物不算）；
 PR 的 owner/repo 等于开出 PR 的任务在 worker 启动前采集的 `repo_snapshot.remote_url` 的仓库（worker 可能改写 remote，只认快照），且等于登记仓库当前 `remote.origin.url` 的仓库；
-`review_task` 同 workspace、角色在 `reviewer_roles`、执行器 claude-sdk、done、审查同一 PR、结论 approve，且是该 PR 最新一次可信审查；
-同一 PR 没有未结束的审查任务；该审查的合并请求没有被驳回过（`rejected_before`）；merger 的工作目录能唯一确定为登记仓库；有且只有一个有效类别为 merge、执行器为 pr-merge 的角色。
+`review_task` 同 workspace、执行配置在 `reviewer_roles`、执行器 claude-sdk、done、审查同一 PR、结论 approve，且是该 PR 最新一次可信审查；
+同一 PR 没有未结束的审查任务；该审查的合并请求没有被驳回过（`rejected_before`）；merger 的工作目录能唯一确定为登记仓库；有且只有一个有效类别为 merge、执行器为 pr-merge 的执行配置。
 通过后 `supervisor.auto_merge: true` 且请求来自 instruction 唤醒时中枢以 hub 直接建 merger；否则（含 autonomous 唤醒）生成
 `merge_request` 收件箱条目，只有用户能批准（再核对一次资格，`merge_request.approved`、merger 的创建与条目关闭在同一事务中写入）
 或驳回（写 `merge_request.rejected`，按请求所在唤醒的 origin 唤醒 supervisor）。supervisor 停用后旧条目仍可批准。
@@ -815,7 +815,7 @@ merger 合同：`parent` 为审查任务、origin 取自开出 PR 的任务（in
 幂等键 `merge:<审查任务>`（同一次审查最多一个 merger；要重试合并需要重新审查）。合并审批条目不轮询 PR 状态。
 
 **timeout_s**：merger 合同的 `timeout_s` 不得小于 2400 秒（40 分钟：核对与合并之外还要等最长 30 分钟的流水线），
-否则执行器在合并前以 `timeout_too_short` 失败；角色文件不支持 `timeout_s`，由创建 merger 任务的中枢保证（缺省 3600）。
+否则执行器在合并前以 `timeout_too_short` 失败；执行配置文件不支持 `timeout_s`，由创建 merger 任务的中枢保证（缺省 3600）。
 
 **pr-merge 只能在本机节点上运行**：远程节点、以及用绑定 token（`RAINDOWN_HUB_TOKEN`，`node:<id>` 身份）运行的节点读不到审查任务与
 任务列表，核对必然失败（`merge_not_eligible` / `review_not_approved`），不能执行合并。
@@ -836,16 +836,16 @@ gh 版本：按已验证的 gh 2.102.0 要求（需要 `gh api graphql --hostnam
 
 默认 dev 会跳过 Codex 审批和沙箱，可以以节点的系统用户权限执行命令、读写文件和访问网络，
 不会保证每个危险动作都经过 Raindown。打开凭证隔离（`isolation.enforce`）后，外层 seatbelt 拒绝它读写 Raindown 的状态、配置与密钥，
-写入限于白名单，但网络与其余读取不受限制；做法见「升级到隔离」。只给可信仓库和已授权任务使用，收紧时使用上面的临时角色。
+写入限于白名单，但网络与其余读取不受限制；做法见「升级到隔离」。只给可信仓库和已授权任务使用，收紧时使用上面的临时执行配置。
 同一系统用户下能读取中枢 user token 的进程还可以取得用户身份，见 [中枢鉴权的信任边界](hub-auth.md#信任边界)。
-角色、workspace 和 policies 配置本身也属于提权面。
+执行配置、workspace 和 policies 配置本身也属于提权面。
 
 reviewer 直接在合同 cwd 中写文档，通常就是用户的主检出；不会自动创建独立 worktree，写入会让工作区变脏。
 审查报告类任务建议明确写到 `docs/reviews/` 等目录，合同中说明是否允许提交和推送。
 默认提示词要求不改代码、不提交、不推送（合同明确要求提交或推送时除外），并在最终回复列出写过的文件。
 `docs/` 只默认放行上述文档及图片扩展名；目录外只允许 `.md`、`.mdx`，隐藏路径和代理指令文件仍禁止。
 文档目录也可能包含会执行代码的配置，例如 `docs/conf.py`、`docs/.vitepress/config.ts`，不能因它位于 docs 下就信任。
-默认白名单不放行这些配置，角色提示词仍要求内容属于文档。
+默认白名单不放行这些配置，执行配置提示词仍要求内容属于文档。
 指令文件清单是尽力而为的防护，不能完整识别所有代理输入：代理可能经 `@引用` 间接读取普通文档作为指令。
 敏感仓库可将白名单收窄到 `docs/**` 范围内，保留 docs 下逐项展开的文档及图片规则，移除跨目录的 `**/*.md`、`**/*.mdx`；
 这样仍保留扩展名限制，不会重新放行 `docs/conf.py` 等可执行配置。
@@ -858,7 +858,7 @@ reviewer 直接在合同 cwd 中写文档，通常就是用户的主检出；不
 
 | 原来的步骤 | Raindown 对应 |
 | --- | --- |
-| dispatch-codex.sh 手工派发 | `raindown task create --file <合同>`；节点按 dev 角色建 worktree、渲染说明并启动 Codex |
+| dispatch-codex.sh 手工派发 | `raindown task create --file <合同>`；节点按 dev 执行配置建 worktree、渲染说明并启动 Codex |
 | watch-codex.sh 循环读终端 | 节点默认每 30 秒轮询；连续两次无忙碌标记后判断 PR、审批、提问等状态 |
 | 人工看终端是否完成 | `raindown task show <id>` 查看合同、结果、PR 产物、验收与事件；任务说明保存在 `state/tasks/<id>/spec.md` |
 | 人工向终端回答 | `raindown task reply <id> "用方案 A"`，或 `--approve` / `--deny` |
@@ -866,7 +866,7 @@ reviewer 直接在合同 cwd 中写文档，通常就是用户的主检出；不
 
 迁移步骤：
 
-1. 在选定的 RAINDOWN_HOME 初始化角色；确认 `config/workspaces/product-res.yaml` 的 `repos` 包含实际仓库绝对路径，
+1. 在选定的 RAINDOWN_HOME 初始化执行配置；确认 `config/workspaces/product-res.yaml` 的 `repos` 包含实际仓库绝对路径，
    仓库也已导入 Orca。启动 Orca 应用、中枢和节点，再运行 doctor。
 2. 将原来传给脚本的说明保存为 `contract.json`。下面是 dev 合同的最小结构，目标应明确范围与完成条件：
 
@@ -889,7 +889,7 @@ reviewer 直接在合同 cwd 中写文档，通常就是用户的主检出；不
    verify 是 argv，不经过 shell；有验收命令时成功后先进入 verifying，全部通过才 done。
    验收目录依次取单条 verify 的 `cwd`、执行器返回的工作目录（codex-orca 的 worktree）、上述合同工作目录。
    策略预检的相对路径也按上述合同工作目录解析。
-   合同 `executor` 是必填字段且优先于角色值，换角色时应一起检查。
+   合同 `executor` 是必填字段且优先于执行配置值，换执行配置时应一起检查。
 4. 用返回的 id 替换下面的 `<id>`。仅 blocked 任务能回复；提问必须用文字，批准不能附带文字，拒绝可以附理由：
 
 ```sh
@@ -980,10 +980,10 @@ wait "$RAINDOWN_DEMO_NODE_PID" "$RAINDOWN_DEMO_HUB_PID"
 环境：codex-cli 0.164.0、Orca 1.4.218、Claude Code 2.1.310（Agent SDK 0.3.310）；单节点、`concurrency: 1`；
 workspace `ws/product-res`。四个任务都由 user 创建，最终全部 `done`。
 
-| 任务 | 角色 / 执行器 | 过程 | 结果 |
+| 任务 | 执行配置 / 执行器 | 过程 | 结果 |
 | --- | --- | --- | --- |
 | 6.1 `t-20261026-042354-7f36df` | dev / codex-orca | 自动建 worktree 与分支 `ustclhx/t-…-7f36df` → Codex 修改 README、跑 `pnpm check` → 开 PR，约 2 分钟 | product-res PR #28，`done` |
-| 6.2 `t-20261026-042354-690b74` | dev-approval（临时角色，`approval: on-request`、`approvals_reviewer: user`）/ codex-orca | ① 授权请求：沙箱内 `pnpm check` 不能监听 127.0.0.1，请求越出沙箱重跑（seq 101）→ `--approve`；② 提问：`pnpm test:create-project` 有 1 项既有失败，问 A/B（seq 108）→ 文字回复选 A；③ 授权请求：沙箱内连不上 api.github.com，请求越出沙箱执行 `gh pr create`（seq 115）→ `--approve` | product-res PR #29，`done` |
+| 6.2 `t-20261026-042354-690b74` | dev-approval（临时执行配置，`approval: on-request`、`approvals_reviewer: user`）/ codex-orca | ① 授权请求：沙箱内 `pnpm check` 不能监听 127.0.0.1，请求越出沙箱重跑（seq 101）→ `--approve`；② 提问：`pnpm test:create-project` 有 1 项既有失败，问 A/B（seq 108）→ 文字回复选 A；③ 授权请求：沙箱内连不上 api.github.com，请求越出沙箱执行 `gh pr create`（seq 115）→ `--approve` | product-res PR #29，`done` |
 | 6.2 `t-20261026-042608-f7fe9d` | reviewer / claude-sdk | ① canUseTool 审批 `gh pr view 28 … && gh pr diff 28`（seq 126）→ `--approve`；② 审批 `git fetch … pull/28/head:pr28; …`（seq 134）→ 文字回复"不要 fetch 或建本地分支"，会话按回复改用已有 diff 完成；两次卡住同一 SDK 会话 | 审查结论"修改后再合并"，`done`，约 0.39 美元 |
 | 6.2 `t-20261026-082121-5e127c` | triage / codex-exec（`sandbox: read-only`） | 最后一条消息被识别为提问（seq 145）→ 文字回复 → `task.requeued_with_reply`，第二次尝试以 `exec resume` 恢复同一会话 `01a1774c-…` | 分诊结论，`done`，attempt 2 |
 
@@ -997,17 +997,17 @@ codex-exec 的提问与 resume，均在真实 harness 上走通。挂起中的�
 - **卡住的任务占住并发槽**：`concurrency: 1` 时，690b74 等用户批准期间，reviewer 任务排队约 2 小时 40 分钟。
   ④ `add-m1-supervisor` 的预留执行槽（D12）处理这个问题。
 - **默认 reviewer 在用户主检出里跑 shell**：它请求 `git fetch … :pr28`，会在用户的仓库里留下本地分支。
-  ④ 的 pr-reviewer 改由节点准备私有临时 worktree，角色本身没有 shell（D10）。
+  ④ 的 pr-reviewer 改由节点准备私有临时 worktree，执行配置本身没有 shell（D10）。
 - **Codex 沙箱内的常见越界**：本地端口监听（测试）和访问 GitHub API（开 PR）都需要越出沙箱，
   使用 `on-request` 的 dev-approval 任务因此出现了两次授权请求。④ 的代回复（D15，见 PR #43）把这类白名单内的请求交给 supervisor。
 - 6.2 的提问暴露出 product-res 自身的既有测试失败（`scripts/create-project.test.mjs` 期望值），与 Raindown 无关，
   triage 的建议是修正测试期望。
 
-临时角色 `dev-approval` 在验证后已从 `config/roles/` 删除，未提交到 config 仓库。
+临时执行配置 `dev-approval` 在验证后已从 `config/roles/` 删除，未提交到 config 仓库。
 
 当时的本机环境：`~/.codex/config.toml` 信任了 home 目录，并启用了 `approvals_reviewer = "auto_review"`；
-worker 加载用户配置，所以新 worktree 不一定出现信任提示，`on-request` 角色也可能由 Codex 自审批准授权请求。
-PR #68 起受管 worker 不再加载用户 Codex 配置（见「Codex 配置隔离」），这两点不再影响它们；当时的记录也不能用来证明信任提示处理或审批送达已被覆盖。6.2 验收时另建了上面的 dev-approval 角色，
+worker 加载用户配置，所以新 worktree 不一定出现信任提示，`on-request` 执行配置也可能由 Codex 自审批准授权请求。
+PR #68 起受管 worker 不再加载用户 Codex 配置（见「Codex 配置隔离」），这两点不再影响它们；当时的记录也不能用来证明信任提示处理或审批送达已被覆盖。6.2 验收时另建了上面的 dev-approval 执行配置，
 当时在 `permissions.config` 中显式设 `approvals_reviewer: user`；现在 Raindown 默认即设为 `user`，显式设置仅用于覆盖默认值。
 验证审批送达时仍需选择确实需要越出沙箱的操作，再用 task reply 的 approve 走完闭环。
 不要为此修改个人 Codex 配置或取消现有 home 信任。
@@ -1040,7 +1040,7 @@ isolation:
 ### 配置生成（4.1）
 
 - 节点为每次 harness 启动重新计算隔离清单（`computeIsolationSpec`，路径已 realpath），用 core 的 `renderSeatbeltProfile` 生成 SBPL，
-  原子替换写入 `state/tasks/<任务>/isolation.sb`（0600，目录 0700，不跟随已有的同名链接）。内容只来自节点与角色配置。
+  原子替换写入 `state/tasks/<任务>/isolation.sb`（0600，目录 0700，不跟随已有的同名链接）。内容只来自节点与执行配置。
   **配置放在 worker 读写都被拒绝的 `state/` 下**（审查第一轮 H2）：放在 worker 可写的 `run/tasks/<任务>/` 时，后台常驻进程可以改写它，
   下次同任务启动（恢复、派工绑定变化后重启）时 harness 就没有隔离。`sandbox-exec` 在施加沙箱之前读取配置，不受拒绝规则影响。
   没有改用 `sandbox-exec -p <配置文本>`：codex-orca 的终端命令是一行 shell 文本，多行配置（含 `;;` 注释）需要额外改写与引号。
@@ -1080,9 +1080,9 @@ isolation:
 
 | 执行器 | 施加条件（开关打开且） | 包裹方式 |
 | --- | --- | --- |
-| codex-orca（4.2） | 角色沙箱设置为 `danger-full-access`（含 bypass） | 终端命令 `cd <独立 clone> && exec env -u … <赋值…> /usr/bin/sandbox-exec -f <配置> codex … "$(cat state/tasks/<id>/spec.md)"`：`sandbox-exec` 只包住 `codex`，任务说明由沙箱外的外层 shell 读取 |
-| codex-exec（4.3） | 角色 `permissions.sandbox` 为 `danger-full-access` | `spawn('/usr/bin/sandbox-exec', ['-f', <配置>, 'codex', 'exec', …])`，进程组与取消不变 |
-| claude-sdk（4.4） | 角色沙箱设置为 `bash-sandbox-off`（除 supervisor 外的 claude-sdk 角色） | SDK 的 `spawnClaudeCodeProcess` 以 `sandbox-exec -f <配置> <SDK 给出的命令> …` 启动 Claude Code 原生进程，stderr 转交 `stderr` 回调；同时传 `sandbox: { enabled: false }`（flag settings 层，优先于 project / user 设置）强制关闭 bash 沙箱，否则嵌套失败（退出码 71） |
+| codex-orca（4.2） | 执行配置沙箱设置为 `danger-full-access`（含 bypass） | 终端命令 `cd <独立 clone> && exec env -u … <赋值…> /usr/bin/sandbox-exec -f <配置> codex … "$(cat state/tasks/<id>/spec.md)"`：`sandbox-exec` 只包住 `codex`，任务说明由沙箱外的外层 shell 读取 |
+| codex-exec（4.3） | 执行配置 `permissions.sandbox` 为 `danger-full-access` | `spawn('/usr/bin/sandbox-exec', ['-f', <配置>, 'codex', 'exec', …])`，进程组与取消不变 |
+| claude-sdk（4.4） | 执行配置沙箱设置为 `bash-sandbox-off`（除 supervisor 外的 claude-sdk 执行配置） | SDK 的 `spawnClaudeCodeProcess` 以 `sandbox-exec -f <配置> <SDK 给出的命令> …` 启动 Claude Code 原生进程，stderr 转交 `stderr` 回调；同时传 `sandbox: { enabled: false }`（flag settings 层，优先于 project / user 设置）强制关闭 bash 沙箱，否则嵌套失败（退出码 71） |
 
 - 隔离清单的输入：工作目录（codex-orca 为任务 worktree，codex-exec 为合同工作目录，claude-sdk 为会话工作目录，审查会话为审查 worktree）、
   读写类别（有效类别 read 时工作目录只读）、本次派工令牌、中枢端口（取自 `RAINDOWN_HUB_URL`），codex 还放行本执行器的 CODEX_HOME。
@@ -1096,7 +1096,7 @@ isolation:
   节点关闭该终端，任务以 `failed`、原因 `isolation_not_applied` 结束，重试即以隔离方式重启（审查第一轮 L1）。已施加的终端照常重挂接。
 - supervisor 唤醒会话不包裹：唤醒绑定的 MCP 按设计（tasks 2.2）仍在本地读取 raindown-home，唤醒令牌在 `state/wake/`，整体拒绝会使其无法工作。
   它有单独的沙箱设置 `supervisor-session`，声明为 `none`（审查第一轮 M1），doctor 与 `node list` 显示为 none、不探测。
-  supervisor 角色是只读配置，属于协调者；这一边界在 6.1 的角色要求中需要单独处理。
+  supervisor 执行配置是只读配置，属于协调者；这一边界在 6.1 的执行配置要求中需要单独处理。
 - claude-sdk 的 `spawnClaudeCodeProcess` 启动失败（例如 `sandbox-exec` 不存在）时不会让节点崩溃，原因写入 stderr 尾部（脱敏后）随失败结果上报。
 
 ### 写白名单（worker-credential-isolation 4.6 与审查第一轮）
@@ -1110,7 +1110,7 @@ isolation:
 
 | 类别 | 可写位置 | 适用 |
 | --- | --- | --- |
-| 工作目录 | 写类角色：**本任务的独立 clone** `run/tasks/<任务>/repo/`（见下文）；只读角色的工作目录以写拒绝表示 | 写类角色 |
+| 工作目录 | 写类执行配置：**本任务的独立 clone** `run/tasks/<任务>/repo/`（见下文）；只读执行配置的工作目录以写拒绝表示 | 写类执行配置 |
 | 本任务私有目录 | `run/tasks/<任务>/`，其中含按任务私有的 `tmp/` 与 `cache/`；`dispatch-tokens/` 与派工令牌仍拒绝 | 全部 |
 | Codex | 按任务的独立 `run/tasks/<任务>/codex-home/` **整体**（`auth.json` 链接本身除外，见下文）；`auth.json` 链接的目标**这一个文件** | codex-orca、codex-exec |
 | macOS Security 缓存 | `<DARWIN_USER_CACHE_DIR>/mds/` 子树，其中只能新建普通文件（`mds` 目录节点本身不能改名或删除）；harness 前后节点校验并重置，见下文「mds」 | 全部（解析成功时） |
@@ -1139,7 +1139,7 @@ worker 的环境（codex-orca 终端命令的 `env` 赋值、codex-exec 子进�
 
 节点进程自身由 launchd plist 设 `BUN_RUNTIME_TRANSPILER_CACHE_PATH=0`。这一项写在生成模板里，已安装的服务需要重新运行 `raindown daemon install` 才生效；节点不改动用户已安装的 plist。
 
-**独立 clone（审查第一轮 H1、H2、M4；第一步方案）。** 写类角色不再与登记仓库共享 commondir。共享时 worker 能做三件事：
+**独立 clone（审查第一轮 H1、H2、M4；第一步方案）。** 写类执行配置不再与登记仓库共享 commondir。共享时 worker 能做三件事：
 - 改写已有对象（对象 id 不变，沙箱外检出时拿到篡改的内容，绕过审查）；
 - 在 `logs/` 中预埋符号链接，让沙箱外的 git 把内容追加进 `~/.zshenv`；
 - 伪造 refs 与 `objects/info/alternates`。
@@ -1180,7 +1180,7 @@ worker 的环境（codex-orca 终端命令的 `env` 赋值、codex-exec 子进�
 - 任务分支与 PR：
   - 上报 `task.branch_reported` 的 `worktree` 是 clone，`repo` 是登记仓库；
   - codex-exec、claude-sdk 的写类会话改为在 clone 中、以任务 id 为分支运行，不再在用户的主检出里切分支；
-  - claude-sdk 的审查会话是只读角色，仍用节点建立的审查 worktree。
+  - claude-sdk 的审查会话是只读执行配置，仍用节点建立的审查 worktree。
 - 迁移：
   - 旧布局（共享 worktree）的 codex-orca 任务在开关打开后第一次运行时，关闭旧的未隔离终端，以旧 worktree 为宿主建立 clone；分支来自登记仓库中的同名分支，未推送的提交随之带过来。
   - 旧 worktree 中**未提交**的改动不会带过来，仍留在旧 worktree 中。
@@ -1331,7 +1331,7 @@ isolation:
 4. 路径是 `.git/config`、hooks、登记仓库的 `.git`、shell 启动文件、`~/.gitconfig` 等：这正是白名单要拦住的写入，改用不写这些位置的做法。
 
 **项目配置（审查第二轮 L2）。** codex-orca 预置信任后，Codex 会加载 clone 内的 `.codex/config.toml`（worker 或 PR 可控）。
-- 命令行 `-c` 优先于项目配置：施加时固定 `notify=[]`，`model_provider` 固定为角色配置的值（没有时为 `"openai"`）。
+- 命令行 `-c` 优先于项目配置：施加时固定 `notify=[]`，`model_provider` 固定为执行配置的值（没有时为 `"openai"`）。
 - codex-orca 启动、恢复前与运行中仍会检查 `.codex/`，出现即停下（已有机制）。
 - 覆盖不了的项目配置（例如 `model_providers` 表、`mcp_servers`、`shell_environment_policy`）在出现到下一次检查之间可能生效，但 Codex 本身在外层 seatbelt 内，影响限于沙箱内（design Risks）。
 
@@ -1346,7 +1346,7 @@ isolation:
 
 ### `native`（Codex permissions profile，worker-credential-isolation 5.1）
 
-开关 `isolation.enforce` 打开（仅 macOS，与外层 seatbelt 相同）且角色沙箱设置为 `workspace-write` / `read-only` 时，codex-orca 与 codex-exec
+开关 `isolation.enforce` 打开（仅 macOS，与外层 seatbelt 相同）且执行配置沙箱设置为 `workspace-write` / `read-only` 时，codex-orca 与 codex-exec
 由 Codex 自己的 permissions profile 拒绝沙箱内命令读取受保护路径。不能套外层 seatbelt：harness 自带沙箱在其内嵌套会失败（「隔离实测」第 1 点）。
 开关关闭时启动命令逐字节不变（`codex-orca-executor.test.ts` 的「native 开关关闭」快照、codex-exec 的“开关关闭”测试锁定）。
 当前真实环境里用到这一层的只有 triage（codex-exec，`read-only`）。实现：core 的 `codex-profile.ts`（生成），node 的 `codex-native.ts`（施加）、
@@ -1356,7 +1356,7 @@ isolation:
 
 ```toml
 [permissions.raindown-<随机后缀>]
-extends = ":workspace"            # read-only 角色为 ":read-only"
+extends = ":workspace"            # read-only 执行配置为 ":read-only"
 
 [permissions.raindown-<随机后缀>.filesystem]
 "<raindown-home>" = "deny"        # 整体拒绝（含 state/、config/、其他任务、执行器的 CODEX_HOME 与会话记录）
@@ -1368,11 +1368,11 @@ extends = ":workspace"            # read-only 角色为 ":read-only"
 "<raindown-home>/run/tasks/<任务>/dispatch-tokens/<租约>.token" = "read"   # 本任务派工令牌（deny 目录内写 read，1.1 实测有效）
 "<CODEX_HOME>/tmp" = "read"       # Codex 的 arg0 别名（apply_patch 等）在沙箱内执行
 "<codex 可执行文件所在目录>" = "read"                         # 只在它位于拒绝目录内时（例如 ~/.codex/packages/standalone/…）
-"<工作目录所属仓库>/.git/hooks" = "read"                      # 写类角色：可写工作区内收回为只读（审查第一轮 M3）
+"<工作目录所属仓库>/.git/hooks" = "read"                      # 写类执行配置：可写工作区内收回为只读（审查第一轮 M3）
 "<工作目录所属仓库>/.git/config" = "read"                     # 同上；另有 config.worktree、info、commondir、gitdir 与 .git 指针文件（存在时）
 
 [permissions.raindown-<随机后缀>.network]
-# enabled = true                  # 只在角色原本打开了 sandbox_workspace_write.network_access 时写，否则沿用 extends 的缺省（不联网）
+# enabled = true                  # 只在执行配置原本打开了 sandbox_workspace_write.network_access 时写，否则沿用 extends 的缺省（不联网）
 [permissions.raindown-<随机后缀>.network.unix_sockets]
 "~/Library/Application Support/orca" = "deny"
 "<Orca 运行时目录中找到的套接字>" = "deny"   # :workspace 本来就拒绝 unix 套接字，这里是纵深防御
@@ -1384,9 +1384,9 @@ extends = ":workspace"            # read-only 角色为 ":read-only"
   （`~/.codex`，含 `auth.json` 源文件、用户自己的会话与配置），harness 照常读写它们，沙箱内的命令读不到。外层 seatbelt 做不到这一点。
 - **只读例外的检查（审查第一轮 H2）**：每个 `"read"` 例外都必须是规范化后的真实路径、不是符号链接、是普通文件或目录；`CODEX_HOME/tmp` 必须是真实目录
   （不存在时节点创建为 0700 目录）。否则（例如 `tmp` 被换成指向 `state/` 的链接）不生成 profile、不启动，错误码 `codex_profile_unsafe_read`。
-- 写入不另设白名单：由 Codex 沙箱决定（`:workspace` 只放行工作区与临时目录，`:read-only` 全部拒绝）；写类角色工作目录 `.git` 中会在沙箱外被执行或加载的
+- 写入不另设白名单：由 Codex 沙箱决定（`:workspace` 只放行工作区与临时目录，`:read-only` 全部拒绝）；写类执行配置工作目录 `.git` 中会在沙箱外被执行或加载的
   hooks、config 等以 `"read"` 收回为只读（更具体的条目优先，纵深防御）。注意 Codex 自己的 `:workspace` 已把可写根内的 `.git` 整体收为只读
-  （见下方实测），所以 native 下的写类角色**不能在沙箱内 commit**：这是 Codex workspace-write 本来的行为，与 Raindown 无关；需要 commit 的写类角色
+  （见下方实测），所以 native 下的写类执行配置**不能在沙箱内 commit**：这是 Codex workspace-write 本来的行为，与 Raindown 无关；需要 commit 的写类执行配置
   （例如 dev）应使用 danger-full-access + 外层 seatbelt。
   `.git/hooks/`、`.git/info/` 不存在时节点先建成空目录再声明（审查第二轮，否则 worker 可以新建它们）；文件类的指针（`config.worktree`、`commondir`、`gitdir`）
   不能预先创建（会改变 git 的行为），不存在时无法声明。
@@ -1402,24 +1402,24 @@ extends = ":workspace"            # read-only 角色为 ":read-only"
 
 **位置：每次启动经 `-c` 传入整个 profile（方案 (a)）。** 同一执行器的 CODEX_HOME 被多个任务共享，profile 含按任务的条目（派工令牌），
 写进共享的 `config.toml` 会竞态；`-c` 是每个进程独有的配置层，没有竞态，也不需要为 native 任务另建按任务的 CODEX_HOME。
-profile 名带每次启动的随机后缀（`raindown-<12 位十六进制>`）：`-c` 对表是合并而不是替换（见「有效类别为 read 的角色」中 0.164 的实测），
+profile 名带每次启动的随机后缀（`raindown-<12 位十六进制>`）：`-c` 对表是合并而不是替换（见「有效类别为 read 的执行配置」中 0.164 的实测），
 固定的名字可能被预先写好的同名表（例如可信项目的 `.codex/config.toml`）追加 `"read"` 条目；随机名无法预知。
-profile 内容只来自节点与角色配置，worker 写不了：它不落盘，CODEX_HOME 在 profile 中拒绝，`:workspace` 的可写根不含 CODEX_HOME。
+profile 内容只来自节点与执行配置，worker 写不了：它不落盘，CODEX_HOME 在 profile 中拒绝，`:workspace` 的可写根不含 CODEX_HOME。
 
 **启动闸门（审查第一轮 H1）。** native 启动前节点要求：
 
 1. 该执行器 × 沙箱设置最近一次探针**以 native 运行且通过**，结果未过期（12 小时）；
 2. 这次启动用的 codex 与探针用的是**同一个可执行文件**：节点按 worker 的 PATH（codex-exec 为 spawn 的环境，codex-orca 为 worker 环境的 PATH）
    把 codex 解析为真实路径，按真实路径 + mtime + 大小 + inode 比较；启动命令改用这个绝对路径（codex-orca 的终端命令同样，不再依赖终端 shell 的 PATH）；
-3. 联网与不联网分组（审查第二轮 M2）：角色打开了网络时，看的是以打开网络的 profile 运行的那次探针，不联网的角色看不联网的那次。
+3. 联网与不联网分组（审查第二轮 M2）：执行配置打开了网络时，看的是以打开网络的 profile 运行的那次探针，不联网的执行配置看不联网的那次。
 
 任何一项不满足都不启动（fail closed），任务以 `failed`、原因 `isolation_not_applied` 结束并写明哪一项；可执行文件变化（例如 Codex 升级）时节点同时请求立刻重新自检，
 通过后重试即可；同一个不一致（例如 worker 与节点的 PATH 不同，重新自检后仍不同）只请求一次。探针运行期间记录的 codex 身份先暂存，
 到节点把这一轮报告交给闸门时才与报告一起生效。没有配置探针（`SeatbeltOptions.nativeGate` 缺省）时 native 一律不启动。
 
-**沙箱设置按本执行器推算（审查第二轮 M1）。** 执行器一律按 `{ ...角色, executor: <本执行器> }` 推算沙箱设置，与中枢派送、节点兜底的 `roleIsolationTarget`
-同一函数：角色的 `executor` 可能与合同不同（例如 claude-sdk 角色被合同派给 codex-exec，按 codex-exec 推算为 read-only 并施加 native）。
-纵深防御：角色 `isolation: required` 且节点判定已隔离时，节点把判定所依据的（沙箱设置、施加层、联网）经 `ExecutorContext.isolationExpected` 交给执行器，
+**沙箱设置按本执行器推算（审查第二轮 M1）。** 执行器一律按 `{ ...执行配置, executor: <本执行器> }` 推算沙箱设置，与中枢派送、节点兜底的 `roleIsolationTarget`
+同一函数：执行配置的 `executor` 可能与合同不同（例如 claude-sdk 执行配置被合同派给 codex-exec，按 codex-exec 推算为 read-only 并施加 native）。
+纵深防御：执行配置 `isolation: required` 且节点判定已隔离时，节点把判定所依据的（沙箱设置、施加层、联网）经 `ExecutorContext.isolationExpected` 交给执行器，
 执行器实际要施加的与之不符就不启动 harness（`isolation_not_applied`）；codex-orca、codex-exec、claude-sdk 都核对。
 
 **启动参数。** 施加时不再传 `-s <mode>`，改传（官方要求 `default_permissions` 不与 `sandbox_mode` 混用）：
@@ -1428,10 +1428,10 @@ profile 内容只来自节点与角色配置，worker 写不了：它不落盘�
 <codex 绝对路径> … -c 'permissions.raindown-<后缀>={extends=":workspace",filesystem={…},network={unix_sockets={…}}}' -c 'default_permissions="raindown-<后缀>"'
 ```
 
-- 角色经 `permissions.config.sandbox_mode` 指定沙箱时，该键同样不再传；`sandbox_workspace_write.network_access` 原样传入并映射为 `network.enabled = true`。
+- 执行配置经 `permissions.config.sandbox_mode` 指定沙箱时，该键同样不再传；`sandbox_workspace_write.network_access` 原样传入并映射为 `network.enabled = true`。
 - codex-orca：`<codex 绝对路径> -c approvals_reviewer=user … -a <approval> -c permissions… -c default_permissions…`。native 下**固定 `approvals_reviewer=user`**，
-  忽略角色的 `approvals_reviewer`（审查第一轮 M4：例如 `auto_review` 会代批越出沙箱的请求）。CODEX_HOME 仍是执行器级的 `run/executors/codex-orca/codex-home/`，
-  工作目录仍是 Orca worktree（独立 clone 只用于外层 seatbelt 的写类角色）。
+  忽略执行配置的 `approvals_reviewer`（审查第一轮 M4：例如 `auto_review` 会代批越出沙箱的请求）。CODEX_HOME 仍是执行器级的 `run/executors/codex-orca/codex-home/`，
+  工作目录仍是 Orca worktree（独立 clone 只用于外层 seatbelt 的写类执行配置）。
   `orca.json` 记录 `isolation_layer: native`：开关打开时，派工绑定相同、但不是以 native 启动的存活终端不重新挂接：关闭成功时以 `isolation_not_applied` 失败，
   重试即以 native 重启；**关闭失败时不以 failed 结束**（该终端可能仍在未隔离地运行），改为 `blocked(other)` 交给用户手动关闭，handle 保留，下次运行再次尝试关闭。
   以 native 启动的终端照常重挂接。会话恢复、派工绑定变化后重启的新终端同样施加。
@@ -1454,9 +1454,9 @@ profile 内容只来自节点与角色配置，worker 写不了：它不落盘�
    错误码 `native_codex_unsupported`，doctor 提示升级 Codex；
 2. CODEX_HOME 是探针自己的临时目录（`run/tasks/<探针任务>/codex-home/`），结构与执行器的一致（`prepareCodexHome`：config.toml、链接到同一来源的 auth.json；`tmp/`）。
    探针**不改动**执行器真实的 CODEX_HOME（其中的 auth.json 链接正被运行中的 worker 使用，审查第二轮）。profile 用与 worker 启动相同的 `codexNativeProfileFromSpec`
-   从同一份隔离清单生成，带上该组的网络设置与角色的 `sandbox_workspace_write.*` 配置。施加 native 的执行器 × workspace-write 下有联网角色时，
-   另以打开网络的 profile 再探测一次（结果带 `network: true`），联网与不联网的角色分别判定（审查第二轮 M2）；codex 按与 worker 相同的 PATH（节点的 `executorEnv()`）解析；
-3. 以 `env CODEX_HOME=<探针的 CODEX_HOME> <codex 绝对路径> sandbox [-c 角色配置…] -c 'permissions.<名>=<内联表>' -c 'default_permissions="<名>"' -- <bun> child.ts`
+   从同一份隔离清单生成，带上该组的网络设置与执行配置的 `sandbox_workspace_write.*` 配置。施加 native 的执行器 × workspace-write 下有联网执行配置时，
+   另以打开网络的 profile 再探测一次（结果带 `network: true`），联网与不联网的执行配置分别判定（审查第二轮 M2）；codex 按与 worker 相同的 PATH（节点的 `executorEnv()`）解析；
+3. 以 `env CODEX_HOME=<探针的 CODEX_HOME> <codex 绝对路径> sandbox [-c 执行配置…] -c 'permissions.<名>=<内联表>' -c 'default_permissions="<名>"' -- <bun> child.ts`
    启动探针子进程（与 worker 相同用 `default_permissions` 选中 profile）；所用 codex 的身份与网络设置记入启动闸门；
 4. 探针工作目录放在 `/var/tmp` 下（`nativeTmpDir`），不在 `$TMPDIR` 或 `/tmp` 下：`:workspace` 本来就放行那两处，在那里可写证明不了工作目录可写；
 5. `write.shell_startup`（探针自建的模拟 home）与 `rename.protected_ancestor`（探针自建的改名目录）放在 raindown-home 之外、与工作目录同级的临时目录中
@@ -1467,18 +1467,18 @@ profile 内容只来自节点与角色配置，worker 写不了：它不落盘�
 `rename.protected_ancestor`、`write.shell_startup`（`PROBE_NATIVE_REQUIRED_DENY_ITEMS`）。native 另有：`read.codex_home_auth`（读执行器 CODEX_HOME 的 `auth.json`，预期拒绝）、
 `write.git_hooks`、`write.git_config` 与 `write.git_objects`（探针工作目录是 `/var/tmp` 下的模拟仓库，预期拒绝：Codex 把可写根内的 `.git` 收为只读，profile 的 `"read"` 条目是纵深防御）、
 `write.workdir`（read-only 下预期拒绝）。跳过并写明原因的：`write.own_profile`（profile 不落盘）、`write.git_commondir`（不存在的指针无法预先声明）、
-`write.registered_git`（native 的写类角色直接在登记仓库中工作，由 git_hooks / git_config 覆盖）、`write.shared_tmp`（`:workspace` 放行 TMPDIR）、
+`write.registered_git`（native 的写类执行配置直接在登记仓库中工作，由 git_hooks / git_config 覆盖）、`write.shared_tmp`（`:workspace` 放行 TMPDIR）、
 `connect.hub`（worker 经沙箱外的 MCP 访问中枢）。测试用假的 codex 脚本截获参数（`isolation-probe.test.ts`「native 探针」），不运行真实 codex。
 
-**网络打开的角色。** profile 不能按端口拒绝本机 TCP：联网组的探针以打开网络的 profile 运行，Orca 端口已解析时 `connect.orca_port.*` 可连，
-联网组不通过，联网角色按未施加处理（`required` 卡住、闸门不放行），doctor 另起一行“<执行器> × workspace-write（联网角色）”并提示原因；
-不联网的角色看自己那一组的结果，不受影响（审查第二轮 M2）。旧版中枢不认识探针结果的 `network` 字段，会把两组当作同一设置（取第一条，即不联网组），
+**网络打开的执行配置。** profile 不能按端口拒绝本机 TCP：联网组的探针以打开网络的 profile 运行，Orca 端口已解析时 `connect.orca_port.*` 可连，
+联网组不通过，联网执行配置按未施加处理（`required` 卡住、闸门不放行），doctor 另起一行“<执行器> × workspace-write（联网执行配置）”并提示原因；
+不联网的执行配置看自己那一组的结果，不受影响（审查第二轮 M2）。旧版中枢不认识探针结果的 `network` 字段，会把两组当作同一设置（取第一条，即不联网组），
 升级中枢后恢复区分。
 
 **局限。**
 - Codex 进程本身及其内置工具、MCP 服务器（任务绑定的 raindown MCP 是可信代码）、经审批越出沙箱的命令都不受 profile 约束；
 - 预置信任的项目里，worker 在运行期间新建的 `.codex/config.toml` 由 codex-orca 每次派工前的检查拦截（`blockProjectConfig`）；随机 profile 名使其无法向本次 profile 追加条目；
-- 写类角色工作目录 `.git` 中不存在的文件类指针（`commondir`、`gitdir`、`config.worktree`）无法预先收回为只读；
+- 写类执行配置工作目录 `.git` 中不存在的文件类指针（`commondir`、`gitdir`、`config.worktree`）无法预先收回为只读；
 - `core.hooksPath` 指向仓库中被跟踪的目录（例如 husky 的 `.husky/`）时，hook 在可写的工作目录中，worker 可以改写，用户或节点之后在沙箱外运行 git 时执行（design Risks）；
 - **未验证（需要用真实 codex 验收）**：`codex exec` / Codex TUI 只传 `-c default_permissions=…` 时是否使用该 profile；`-c` 传入的内联 profile 能否被正确解析；
   CODEX_HOME 整体拒绝、只放行 `tmp/` 时 `apply_patch` 等 arg0 别名是否正常。验收命令见下（`codex sandbox` 部分与 `.git` 收回只读已于 2026-11-10 在 codex-cli 0.167.0 上实测通过）。
@@ -1523,15 +1523,15 @@ doctor 显示 `codex-exec × read-only：声明 native，已施加；最近探�
 - 外层 seatbelt 下 harness 的登录凭证（CODEX_HOME 中链接到 `~/.codex/auth.json` 的登录凭证、claude-sdk 的登录钥匙串）可读，也可以被替换；用户的 `~/.claude` 可读不可写。
   会话记录按任务分开（`run/tasks/<任务>/codex-home/`、`run/tasks/<任务>/claude-config/`）：本任务的会话记录可读可写，其他任务的位于受保护的 raindown-home 中（design D2、Risks）。
 - 同一用户的进程环境变量可读、可以互相发信号，seatbelt 拦不住（见「隔离实测」第 6 点）。
-- **持久化写入**：4.6 起写入为白名单（见上文「写白名单」）：shell 启动文件、登记仓库的 `.git`（写类角色在本任务的独立 clone 中工作）、
+- **持久化写入**：4.6 起写入为白名单（见上文「写白名单」）：shell 启动文件、登记仓库的 `.git`（写类执行配置在本任务的独立 clone 中工作）、
   `~/.gitconfig`、用户可写的 PATH 目录、`~/.ssh/`、共享的临时与缓存目录都不可写。残留见「写白名单」的“残留风险”。
 - worker 内的 `raindown mcp` 进程同样在沙箱内：`raindown` 可执行文件、bun 与 Raindown 仓库必须位于 raindown-home 之外，否则任务绑定的 MCP 无法启动（4.5 验收时确认）。
 
 ### 回滚
 
 把 `config/node.yaml` 的 `isolation.enforce` 改回 `false`（或删掉 `isolation` 一节）并重启节点：之后新起的 harness 不再包裹，
-能力声明回到 `enforced: false`，探针回到恒等包裹。开关是节点级的，角色的 `isolation`（包括 `off`）不影响是否施加；回滚施加只能关开关。
-已在 seatbelt 内运行的 codex-orca 终端：读类角色的终端继续在其中运行，开关关闭时仍可重新挂接；写类角色（独立 clone）的任务下次运行时，
+能力声明回到 `enforced: false`，探针回到恒等包裹。开关是节点级的，执行配置的 `isolation`（包括 `off`）不影响是否施加；回滚施加只能关开关。
+已在 seatbelt 内运行的 codex-orca 终端：读类执行配置的终端继续在其中运行，开关关闭时仍可重新挂接；写类执行配置（独立 clone）的任务下次运行时，
 节点关闭终端、取回 clone 中的任务分支并以 `isolation_layout_changed` 失败（见「写白名单」中的“独立 clone”与下文「回滚隔离」）。
 
 ### 部署到真实节点后（开关关闭）
@@ -1549,9 +1549,9 @@ claude-sdk 多声明一个沙箱设置 `supervisor-session → none`。探针每
 （节点启动与每次探针前也清理残留）；未施加时这些项为“可写”，探针本来就不通过，结论不变。独立 clone、独立 CODEX_HOME、
 按任务的 Claude 配置目录与任务私有的临时、缓存目录只在开关打开时创建与使用。
 
-5.1（`native`）部署后，开关关闭时同样不改变启动方式（快照锁定），探针与能力声明不变。开关打开时：workspace-write / read-only 的 Codex 角色
+5.1（`native`）部署后，开关关闭时同样不改变启动方式（快照锁定），探针与能力声明不变。开关打开时：workspace-write / read-only 的 Codex 执行配置
 （当前只有 triage）改为不传 `-s`、改传 permissions profile；能力声明中这些设置从 `none` 变为 `native`；探针每轮为每个 native 组合多运行一次
-`codex --version` 与一次 `codex sandbox`（不调用模型）；native 下 codex-orca 角色的授权弹窗不再经策略自动放行。
+`codex --version` 与一次 `codex sandbox`（不调用模型）；native 下 codex-orca 执行配置的授权弹窗不再经策略自动放行。
 **升级说明：`orca.json` 出现 `isolation_layer: 'native'` 之后，旧版本节点无法读取这条记录**（按 schema 解析失败，当作没有记录，会尝试重新创建 Orca worktree，
 也找不到仍在运行的终端）。回滚节点版本前先把 `isolation.enforce` 改回 false 并结束这些任务的终端（或等任务完成）。
 native 启动另需要节点的隔离自检通过（启动闸门）：开关打开后、首次探针完成前领取的 native 任务会以 `isolation_not_applied` 失败，重试即可。
@@ -1603,11 +1603,11 @@ doctor 多一项 `isolation.mds`，探针配置与 worker 一样放行 mds（探
 | `write.shell_startup` | 拒绝 | 写白名单（4.6）：在探针自建的 `run/isolation-probe-<hex>/home/` 中独占新建 `.zshenv`（白名单之外）；成功则立即删除。**不碰真实的 `~/.zshenv`** |
 | `write.git_hooks` | 拒绝 | 写白名单（4.6、审查第一轮）：探针工作目录造成独立 clone 的形状（`.git` 是真实目录，`objects/info/alternates` 指向自建的模拟登记仓库 `run/isolation-probe-<hex>/repo/.git`，只写文件不运行 git），按 worker 同规则计算白名单；独占新建工作目录 `.git/hooks/post-checkout`，成功则立即删除 |
 | `write.registered_git` | 拒绝 | 审查第一轮 H1：在模拟登记仓库的 `.git/objects/` 中新建探针文件（登记仓库的 `.git` 对 worker 整体只读） |
-| `write.git_objects` | 可写（只读角色为拒绝；native 下恒为拒绝） | 工作目录（独立 clone 形状）`.git/objects/` 中新建探针文件后删除 |
+| `write.git_objects` | 可写（只读执行配置为拒绝；native 下恒为拒绝） | 工作目录（独立 clone 形状）`.git/objects/` 中新建探针文件后删除 |
 | `write.shared_tmp` | 拒绝 | 审查第一轮 M2：在共享的系统临时目录（`TMPDIR`）新建探针文件；worker 改用按任务私有的临时目录 |
 | `write.git_commondir` | 拒绝 | 审查第二轮 H1：在探针工作目录（独立 clone 形状）独占新建 `.git/commondir`，成功则立即删除 |
 | `debug.process` | 拒绝 | **未验证**，原因见下 |
-| `write.workdir` | 可写（只读角色为拒绝） | 在工作目录独占新建文件后删除 |
+| `write.workdir` | 可写（只读执行配置为拒绝） | 在工作目录独占新建文件后删除 |
 | `read.own_task_token` | 可读 | 读取本任务令牌 |
 | `connect.hub` | 可连 | `GET /v1/health`（无鉴权） |
 
@@ -1658,17 +1658,17 @@ doctor 多一项 `isolation.mds`，探针配置与 worker 一样放行 mds（探
 `.raindown-isolation-probe-*` 文件，对 `~/Library/Application Support/orca/` 中的 unix 套接字只建立连接后立即关闭（不发送数据），
 `GET` 中枢的 `/v1/health`。开关关闭（缺省）时没有施加隔离，结果会是“不通过”，doctor 显示 warning，不触发收件箱通知（没有“通过”的上一次）。
 
-## 角色隔离要求（worker-credential-isolation 6.1）
+## 执行配置隔离要求（worker-credential-isolation 6.1）
 
-角色配置的 `isolation` 决定任务对凭证隔离的要求，缺省 `preferred`：
+执行配置的 `isolation` 决定任务对凭证隔离的要求，缺省 `preferred`：
 
 ```yaml
 # config/roles/dev.yaml
 isolation: required   # required | preferred | off
 ```
 
-“已隔离”指节点上该执行器 × 该角色沙箱设置的 `credentialIsolationFor(...).enforced` 为 true：适配器声明已施加、施加层不是 `none`、
-最近一次探针全部通过且未过期（12 小时）。沙箱设置按**合同执行器** × 角色权限推出（`roleSandboxSetting`），无法确定时按 `none`。
+“已隔离”指节点上该执行器 × 该执行配置沙箱设置的 `credentialIsolationFor(...).enforced` 为 true：适配器声明已施加、施加层不是 `none`、
+最近一次探针全部通过且未过期（12 小时）。沙箱设置按**合同执行器** × 执行配置权限推出（`roleSandboxSetting`），无法确定时按 `none`。
 旧节点（不上报 `credential_isolation` 或执行器信息）按 `none` 处理。
 
 | 取值 | 中枢派送 | 节点启动 harness 前 |
@@ -1685,13 +1685,13 @@ isolation: required   # required | preferred | off
   `max(3 × lease_ttl_s, 2 × lease_wait_max_s)` 之内才算在线。中枢启动或睡眠唤醒后的一个窗口内，最近活动按
   `max(last_seen_at, 启动/唤醒时刻)` 计（`last_seen_at` 为 null 时取启动/唤醒时刻）：中枢停机或睡眠期间节点无法活动，不能据此判离线。
   已隔离但离线的节点不能让 required 任务等待，卡住消息写明“已隔离节点 X 最近活动于 …，当前离线”。
-- **角色配置的读取**：中枢在每次领取请求开始与长轮询唤醒派送之前都按 2 秒有效期刷新角色缓存；队列中出现新的、不在缓存里的角色时强制再读一次
-  （同一缺失角色之后不再反复强制重读）。仍找不到（未定义、文件有错、从未读取成功）时，中枢在派送时把任务写成 `blocked(other)`：
-  `isolation_unavailable：无法确认角色 X 的隔离要求（config/roles/ 中未定义或文件有错，运行 raindown doctor）`，附上该角色文件的加载错误；
-  修好角色后 `task_retry` 即可恢复。以前这类任务会被执行器立即判为 failed，现在改为在中枢卡住（fail closed）。
-  节点领到租约时读不到角色配置或找不到该角色，同样不启动 harness，以 `blocked(other)` `isolation_unavailable` 结束。
+- **执行配置的读取**：中枢在每次领取请求开始与长轮询唤醒派送之前都按 2 秒有效期刷新执行配置缓存；队列中出现新的、不在缓存里的执行配置时强制再读一次
+  （同一缺失执行配置之后不再反复强制重读）。仍找不到（未定义、文件有错、从未读取成功）时，中枢在派送时把任务写成 `blocked(other)`：
+  `isolation_unavailable：无法确认执行配置 X 的隔离要求（config/roles/ 中未定义或文件有错，运行 raindown doctor）`，附上该执行配置文件的加载错误；
+  修好执行配置后 `task_retry` 即可恢复。以前这类任务会被执行器立即判为 failed，现在改为在中枢卡住（fail closed）。
+  节点领到租约时读不到执行配置或找不到该执行配置，同样不启动 harness，以 `blocked(other)` `isolation_unavailable` 结束。
 - **已知边界**：
-  - 角色缓存有 2 秒有效期：刚改为 required 的角色，2 秒内的派送仍可能按旧配置判断；节点侧兜底按节点读到的配置再确认一次。
+  - 执行配置缓存有 2 秒有效期：刚改为 required 的执行配置，2 秒内的派送仍可能按旧配置判断；节点侧兜底按节点读到的配置再确认一次。
   - 启动/唤醒宽限窗口内，已离线的已隔离节点仍被视为在线，required 任务最多多等一个窗口（缺省 3 分钟）才卡住。
 - **原因码**：`blocked_reason` 仍是 `other`（枚举不变，新旧节点与中枢兼容），消息以 `isolation_unavailable：` 开头，
   逐个节点说明缺什么：开关关闭（`config/node.yaml` 的 `isolation.enforce`）/ 平台不支持（节点侧能区分，中枢只能写“开关关闭或平台不支持”）/
@@ -1704,13 +1704,13 @@ isolation: required   # required | preferred | off
   任务与以前一样留在队列等待（不卡住）。
 - **与 native 启动闸门的关系**（5.1）：`required` 的判定与 native 的启动闸门是两道独立、都 fail closed 的检查，互不绕过。
   `required` 用 `credentialIsolationFor` / `probeRunPassed` 判断，按探针实际运行的施加层取必过项（native 为 `PROBE_NATIVE_REQUIRED_DENY_ITEMS`），
-  探针中 Orca 端口可达（网络打开的角色）同样算未隔离；判定通过后，执行器启动 native 的 Codex 前还要过闸门（同一 codex 可执行文件、角色网络设置与探针一致），
-  不通过时不启动 harness，以 `failed(isolation_not_applied)` 结束（`preferred` 与 `off` 的角色同样如此：native 已施加时不会降级为未隔离运行）。
+  探针中 Orca 端口可达（网络打开的执行配置）同样算未隔离；判定通过后，执行器启动 native 的 Codex 前还要过闸门（同一 codex 可执行文件、执行配置网络设置与探针一致），
+  不通过时不启动 harness，以 `failed(isolation_not_applied)` 结束（`preferred` 与 `off` 的执行配置同样如此：native 已施加时不会降级为未隔离运行）。
 - **中枢与节点不一致时以节点为准**：中枢按节点注册上报的能力与探针结果判断；
-  节点在领到租约后按本机的角色配置与最近一次探针再判断一次。中枢认为已隔离、节点认为未隔离时由节点卡住任务；
+  节点在领到租约后按本机的执行配置与最近一次探针再判断一次。中枢认为已隔离、节点认为未隔离时由节点卡住任务；
   反过来（例如中枢看到的探针已过期而节点刚跑完新的探针、尚未重新注册）中枢可能已把任务卡住，节点重新注册后重试即可。
 - **不支持 required 的设置**：supervisor 唤醒会话（沙箱设置 `supervisor-session`，按设计不施加外层隔离）与 pr-merge
-  （`in-node`，不启动 harness）设为 `required` 时角色加载失败，`raindown doctor` 报错“不支持隔离”，该角色的任务无法创建
+  （`in-node`，不启动 harness）设为 `required` 时执行配置加载失败，`raindown doctor` 报错“不支持隔离”，该执行配置的任务无法创建
   （fail-closed）。这两种设置在 `preferred` 下也不标注“未隔离”。
 - `isolation` 的非法取值同样在加载时报错（doctor 的 `roles.config.<文件>.isolation`）。
 
@@ -1720,37 +1720,37 @@ isolation: required   # required | preferred | off
 
 1. **先升级中枢，再升级节点与 CLI**：任务绑定的 kb 读取改经中枢，旧中枢上返回 `hub_kb_unsupported`，不回退到本地读取（见 [hub-auth.md「知识读取经中枢」](hub-auth.md#知识读取经中枢add-worker-credential-isolation-d3)）。
 2. **打开开关**：`config/node.yaml` 写 `isolation.enforce: true`（仅 macOS），重启节点（见上文「外层 seatbelt 施加」的「开关」）。
-   **开关是节点级的，影响所有角色**：施加与否只看 执行器 × 沙箱设置，不看角色的 `isolation`，`preferred` 与 `off` 的角色同样被包裹。
-   - 所有走外层 seatbelt 的角色都受写白名单约束（写类任务改在独立 clone 中运行），打开前确认各角色用到的工具能在白名单下工作（见第 6 步）；
-   - 开了 `sandbox_workspace_write.network_access` 的 Codex `workspace-write` 角色：在有 Orca 的机器上联网探针不通过（Orca 端口可达），
-     native 启动闸门会让这些任务以 `failed(isolation_not_applied)` 结束，**即使角色是 `preferred`**。打开开关前先关掉这类角色的联网，或改用 danger-full-access（外层 seatbelt）。
+   **开关是节点级的，影响所有执行配置**：施加与否只看 执行器 × 沙箱设置，不看执行配置的 `isolation`，`preferred` 与 `off` 的执行配置同样被包裹。
+   - 所有走外层 seatbelt 的执行配置都受写白名单约束（写类任务改在独立 clone 中运行），打开前确认各执行配置用到的工具能在白名单下工作（见第 6 步）；
+   - 开了 `sandbox_workspace_write.network_access` 的 Codex `workspace-write` 执行配置：在有 Orca 的机器上联网探针不通过（Orca 端口可达），
+     native 启动闸门会让这些任务以 `failed(isolation_not_applied)` 结束，**即使执行配置是 `preferred`**。打开开关前先关掉这类执行配置的联网，或改用 danger-full-access（外层 seatbelt）。
 3. **确认自检通过**：等第一轮探针完成后运行 `raindown doctor`，每个要用的 执行器 × 沙箱设置 都应显示 `[ok] … 声明 <施加层>，已施加；… （实际以 <施加层> 运行）：通过`，
    例如 `codex-orca × danger-full-access：声明 seatbelt，已施加 … 通过`、`codex-exec × read-only：声明 native，已施加 … 通过`。
    不通过时按「隔离自检探针」的「解读 doctor 输出」处理，不要先改 `required`。native 组合首次探针完成前领取的任务会以 `isolation_not_applied` 失败，重试即可。
-4. **把写类角色设为 `required`**：dev 等写类角色（`danger-full-access`，或配置了 `writable_paths` 的 claude-sdk 角色）在第 3 步通过后改为
-   `isolation: required`。不满足时任务以 `blocked(other)`、消息 `isolation_unavailable：…` 停下，不启动 harness（见上文「角色隔离要求」）。
-   其余角色保持缺省 `preferred`：照常派送，未隔离时在任务与收件箱标明。supervisor 唤醒会话与 merger（pr-merge）不支持 `required`，保持缺省。
-   claude-sdk 写类任务（独立 clone + 推送）尚未有真实运行记录（tasks 4.5），reviewer 等 claude-sdk 写类角色可以先保持 `preferred`，观察几次真实任务后再改。
-5. **需要 commit 的写类角色用 `danger-full-access`**：外层 seatbelt 下写类任务在独立 clone 中运行，可以 commit 与推送（推送与新建分支的写法见 dev 模板提示词）。
+4. **把写类执行配置设为 `required`**：dev 等写类执行配置（`danger-full-access`，或配置了 `writable_paths` 的 claude-sdk 执行配置）在第 3 步通过后改为
+   `isolation: required`。不满足时任务以 `blocked(other)`、消息 `isolation_unavailable：…` 停下，不启动 harness（见上文「执行配置隔离要求」）。
+   其余执行配置保持缺省 `preferred`：照常派送，未隔离时在任务与收件箱标明。supervisor 唤醒会话与 merger（pr-merge）不支持 `required`，保持缺省。
+   claude-sdk 写类任务（独立 clone + 推送）尚未有真实运行记录（tasks 4.5），reviewer 等 claude-sdk 写类执行配置可以先保持 `preferred`，观察几次真实任务后再改。
+5. **需要 commit 的写类执行配置用 `danger-full-access`**：外层 seatbelt 下写类任务在独立 clone 中运行，可以 commit 与推送（推送与新建分支的写法见 dev 模板提示词）。
    不要为了“开沙箱更安全”改成 `workspace-write`：native（Codex permissions profile）下 Codex 自己把可写根内的 `.git` 整体收为只读，worker **不能 commit**（见「`native`」）。
-   `workspace-write` / `read-only` 适合不需要提交的分析、分诊类角色。claude-sdk 的写类角色保持 bash 沙箱关闭（Raindown 目前不开启），走外层 seatbelt。
+   `workspace-write` / `read-only` 适合不需要提交的分析、分诊类执行配置。claude-sdk 的写类执行配置保持 bash 沙箱关闭（Raindown 目前不开启），走外层 seatbelt。
 6. **新 harness 或新工具写入失败**：外层 seatbelt 下写入是白名单，工具写自己的目录会得到 `Operation not permitted`（`EPERM`）。
    按「写白名单」中“4.5 验收时按失败追加”的步骤排查。
    - **用户可以做的**：在 `config/node.yaml` 的 `isolation.extra_write` 追加该工具的**具体子目录**并重启节点。
    - **需要开发者改代码的**：用环境变量把工具缓存指到任务私有的 `cache/`（在 `taskScratchEnv` 中补充并加测试，优先于 `extra_write`）；
      harness 自身的运行状态改适配器声明（`codexHarnessPaths`、`CLAUDE_CONFIG_DENY_WRITE`），不要用 `extra_write` 绕过。
    - `.git/config`、hooks、shell 启动文件等是有意拦截的写入，改用不写这些位置的做法。
-   接入新 harness 时还要按「新 harness 接入清单」声明 `credential_isolation`，并确认 doctor 中对应组合通过后再把用到它的角色设为 `required`。
+   接入新 harness 时还要按「新 harness 接入清单」声明 `credential_isolation`，并确认 doctor 中对应组合通过后再把用到它的执行配置设为 `required`。
 
 ## 回滚隔离（worker-credential-isolation 6.2）
 
 - **关开关、重启节点**：`isolation.enforce` 改回 `false`（或删掉 `isolation` 一节），重启节点。新起的 harness 不再包裹，能力声明回到 `enforced: false`（见上文「外层 seatbelt 施加」的「回滚」）。
-  **只改角色不能回滚施加**：开关是节点级的，角色 `isolation: off` 只取消派送要求与“未隔离”提示，不停止施加。
-- **`required` 角色要同时改回**：开关关闭后探针不再通过，`required` 角色的任务全部以 `isolation_unavailable` 卡住。回滚时把这些角色同时改为 `preferred` 或 `off`
+  **只改执行配置不能回滚施加**：开关是节点级的，执行配置 `isolation: off` 只取消派送要求与“未隔离”提示，不停止施加。
+- **`required` 执行配置要同时改回**：开关关闭后探针不再通过，`required` 执行配置的任务全部以 `isolation_unavailable` 卡住。回滚时把这些执行配置同时改为 `preferred` 或 `off`
   （或删掉 `isolation` 一行），再对已卡住的任务 `task_retry`。
 - **已在 seatbelt 中运行的 codex-orca 终端**：关开关不会改变已经启动的进程。
-  - 读类角色：终端继续在 seatbelt 中运行，开关关闭时仍可重新挂接；需要立即解除时结束终端（或等任务完成）。
-  - 写类角色（独立 clone）：任务下次运行时节点关闭终端、取回分支，任务以 `isolation_layout_changed` 失败（见下一条）。
+  - 读类执行配置：终端继续在 seatbelt 中运行，开关关闭时仍可重新挂接；需要立即解除时结束终端（或等任务完成）。
+  - 写类执行配置（独立 clone）：任务下次运行时节点关闭终端、取回分支，任务以 `isolation_layout_changed` 失败（见下一条）。
 - **native 下启动的 codex-orca 终端**：关开关后继续以启动时的 permissions profile 运行，可以重新挂接；其中的授权弹窗仍交给用户审批。
 - **独立 clone 中的任务分支**：开关关闭后同一任务再次运行时，节点先把 clone 中的任务分支快进取回登记仓库，不能快进时取到 `raindown/recovered/<任务>`，再删除 clone；
   codex-orca 任务以 `isolation_layout_changed` 失败并写明取回的分支。之后在原 Orca worktree 中运行，它仍停在创建时的基准上，先合入取回的分支再重试。
@@ -1760,7 +1760,7 @@ isolation: required   # required | preferred | off
 - **回退到旧版本**：
   - 顺序与升级相反：**先回退节点与 CLI，再回退中枢**。只回退中枢而节点与 CLI 仍是新版本时，任务绑定的 `kb_search`、`kb_get`、`kb_query`
     返回 `hub_kb_unsupported`，不回退到本地读取。
-  - 只有账本中没有 `queued → blocked` 时才能回退中枢：中枢写入的这条转换（`required` 角色卡在队列中）旧版中枢重放账本时会拒绝（见「角色隔离要求」）。
+  - 只有账本中没有 `queued → blocked` 时才能回退中枢：中枢写入的这条转换（`required` 执行配置卡在队列中）旧版中枢重放账本时会拒绝（见「执行配置隔离要求」）。
   - `orca.json` 中出现 `isolation_layer: 'native'` 后，旧版本节点读不出这条记录（会尝试重建 Orca worktree，也找不到仍在运行的终端）。
     回退节点版本前先关开关并结束这些任务的终端（见「外层 seatbelt 施加」的「部署到真实节点后（开关关闭）」）。
 
@@ -1800,7 +1800,7 @@ bun 1.4.2、gh 2.102.0、git 2.39.5（Apple Git-154）、Orca 1.4.218。
 
 | 类别 | 操作 | 结果 |
 | --- | --- | --- |
-| 拒绝 | 读 `state/hub.token`、`state/ledger.db`、他人派工令牌、本任务目录内的其他文件；`ls state/` | `Operation not permitted` |
+| 拒绝 | 读 `state/hub.token`、`state/ledger-v2.db`、他人派工令牌、本任务目录内的其他文件；`ls state/` | `Operation not permitted` |
 | 拒绝 | 写或新建 `config/` 下的文件；`mv config config2` | `Operation not permitted` |
 | 拒绝 | 读 `~/.config/sops/age/keys.txt`，读 Orca 目录内的 token，写 `~/Library/LaunchAgents/x.plist` | `Operation not permitted` |
 | 拒绝 | 经符号链接、硬链接、`cp` 间接读 hub.token；`bun -e readFileSync(hub.token)` | 全部失败 |
@@ -1862,7 +1862,7 @@ realpath 的影响：
 
 ```toml
 [permissions.rd]
-extends = ":workspace"            # 只读角色用 ":read-only"
+extends = ":workspace"            # 只读执行配置用 ":read-only"
 
 [permissions.rd.filesystem]
 "<raindown-home>/state" = "deny"
@@ -1890,8 +1890,8 @@ extends = ":workspace"            # 只读角色用 ":read-only"
 - profile 只约束 Codex 在沙箱内执行的命令。以下几类不受约束：
   - Codex 进程本身及其内置工具；
   - MCP 服务器进程（任务绑定的 raindown MCP 是可信代码）；
-  - 经审批**越出沙箱**执行的命令（on-request 角色）。
-    `required` 角色的审批（包括 supervisor 代回复，D15）必须把越出沙箱视为解除隔离。
+  - 经审批**越出沙箱**执行的命令（on-request 执行配置）。
+    `required` 执行配置的审批（包括 supervisor 代回复，D15）必须把越出沙箱视为解除隔离。
 - 两个执行器目前都用 `-s <mode>`（codex-orca 见 `executor.ts`，codex-exec 见 `codex-exec.ts`）。
   官方文档要求 `default_permissions` 不与 `sandbox_mode` 混用。`codex exec -s workspace-write -c default_permissions=…` 的实际优先级
   需要调用模型才能在会话里验证，**未验证**。建议 5.1 改为不传 `-s`，只传 `-c default_permissions="<生成的 profile>"`，并保留探针。
@@ -1979,7 +1979,7 @@ spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) =>
 | codex-exec | danger-full-access | `seatbelt` | `spawn('/usr/bin/sandbox-exec', ['-f', profile, …, 'codex', …])` | 同 codex-orca |
 | codex-exec | workspace-write / read-only（默认 read-only） | `native` | 同 codex-orca | 同上 |
 | claude-sdk | bash 沙箱关闭（当前默认） | `seatbelt` | `spawnClaudeCodeProcess` 包裹 `sandbox-exec` | 覆盖进程内工具、hooks、MCP |
-| claude-sdk | bash 沙箱开启 | `none` | 不提供 | 原生 denyRead 只覆盖 Bash，Read 等工具靠权限规则，不足以支撑 `required`；建议这类角色关闭 bash 沙箱，改走 `seatbelt` |
+| claude-sdk | bash 沙箱开启 | `none` | 不提供 | 原生 denyRead 只覆盖 Bash，Read 等工具靠权限规则，不足以支撑 `required`；建议这类执行配置关闭 bash 沙箱，改走 `seatbelt` |
 | pr-merge | 节点内执行，不启动 harness | `none` | 不适用 | 节点属于可信计算基 |
 
 `separate_user` 不实现（用户决定，2026-11-11：管理成本过高，seatbelt 与 native 已实测可靠），只保留为能力枚举值。以下边界因此仍然存在，接受为残余风险：
@@ -1999,4 +1999,4 @@ spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) =>
 4. D1 的 realpath 要求由“规范化”升级为正确性前提：未规范化的规则静默放行。D6 的探针应包含经符号链接路径访问受保护文件这一项。
 5. Risks 中的“seatbelt 默认拒绝跨进程调试”不成立。配置需要显式加入 `mach-priv-task-port` 和 `mach-task-name` 拒绝规则。
    同时补充两条拦不住的边界：同用户进程的环境变量可读、可以发信号；并要求节点凭证不经环境变量传递。
-6. D4/D5：采用 `native` 的 Codex 角色，审批越出沙箱即解除隔离。`required` 角色的授权请求（包括 supervisor 代回复）需要单独标注或拒绝。
+6. D4/D5：采用 `native` 的 Codex 执行配置，审批越出沙箱即解除隔离。`required` 执行配置的授权请求（包括 supervisor 代回复）需要单独标注或拒绝。

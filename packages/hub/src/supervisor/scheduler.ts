@@ -328,9 +328,9 @@ export function createWakeScheduler(o: WakeSchedulerOptions): WakeScheduler {
       return off(`${ref} 未启用 supervisor（supervisor.enabled: false）`, 'disabled')
     }
     const role = await o.supervisorRole()
-    if (!role.ok) return off(`supervisor 角色不可用：${role.error.message}`, 'role_invalid')
+    if (!role.ok) return off(`supervisor 执行配置不可用：${role.error.message}`, 'role_invalid')
     if (!role.data) {
-      return off('没有 kind: supervisor 角色（运行 raindown init 补齐角色模板）', 'no_role')
+      return off('没有 kind: supervisor 执行配置（运行 raindown init 补齐执行配置模板）', 'no_role')
     }
     if (ws.repos.length === 0) {
       return off(`${ref} 没有登记仓库，supervisor 唤醒没有工作目录`, 'no_repo')

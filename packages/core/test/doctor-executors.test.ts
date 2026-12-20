@@ -81,7 +81,7 @@ describe('doctor 执行器依赖', () => {
       if (executor === 'claude-sdk')
         expect(check(r, 'tool.claude-sdk').message).toContain('SDK 未安装')
       expect(check(r, 'tool.codex').message).toContain(
-        executor?.startsWith('codex') ? `角色：${executor}` : '没有角色引用',
+        executor?.startsWith('codex') ? `执行配置：${executor}` : '没有执行配置引用',
       )
       for (const c of r.checks.filter((c) => !c.ok && !codes.includes(c.id)))
         expect(c.severity).toBe('info')

@@ -6,7 +6,7 @@
     "name": {
       "type": "string",
       "minLength": 1,
-      "description": "可声明的 AI 角色名，与 YAML 文件名（不含扩展名）一致"
+      "description": "可声明的 AI 执行配置名，与 YAML 文件名（不含扩展名）一致"
     },
     "executor": {
       "type": "string",
@@ -21,7 +21,7 @@
         "merge",
         "supervisor"
       ],
-      "description": "角色类别：read | write | merge | supervisor；与按配置推断的类别取更严格者（声明只能收紧）；supervisor 必须显式声明且只能用于 claude-sdk"
+      "description": "执行配置类别：read | write | merge | supervisor；与按配置推断的类别取更严格者（声明只能收紧）；supervisor 必须显式声明且只能用于 claude-sdk"
     },
     "prompt": {
       "type": "string",
@@ -64,7 +64,7 @@
       "maximum": 9007199254740991
     },
     "creatable_by": {
-      "description": "除 user 之外，允许哪些身份创建该角色的任务（精确值或 node:*、remote:*、* 等前缀通配）；缺省时只有 user 可以创建",
+      "description": "除 user 之外，允许哪些身份创建该执行配置的任务（精确值或 node:*、remote:*、* 等前缀通配）；缺省时只有 user 可以创建",
       "type": "array",
       "items": {
         "type": "string",
@@ -79,7 +79,7 @@
         "preferred",
         "off"
       ],
-      "description": "隔离要求：required 只派给隔离已施加且自检通过的节点，否则任务 blocked(other)（isolation_unavailable）、不启动 harness；preferred（缺省）照常派送，未隔离时在任务与收件箱标明；off 不检查。supervisor 角色与 pr-merge 不支持 required"
+      "description": "隔离要求：required 只派给隔离已施加且自检通过的节点，否则任务 blocked(other)（isolation_unavailable）、不启动 harness；preferred（缺省）照常派送，未隔离时在任务与收件箱标明；off 不检查。supervisor 执行配置与 pr-merge 不支持 required"
     }
   },
   "required": [

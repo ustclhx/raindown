@@ -110,10 +110,44 @@ describe('init', () => {
     expect(ws.data.issues).toEqual([])
     const demo = ws.data.workspaces.find((w) => w.ref === 'ws/demo')
     expect(demo?.repos).toEqual([join(h.demoHome, 'sandbox-repo')])
+    expect(ws.data.workspaces.find((w) => w.ref === 'ws/demo-other')).toBeDefined()
     const sandbox = Bun.spawnSync(['git', '-C', join(h.demoHome, 'sandbox-repo'), 'log'])
     expect(sandbox.exitCode).not.toBe(0) // 没有任何提交
     expect(existsSync(join(h.demoHome, 'sandbox-repo', '.git'))).toBe(true)
     expect(existsSync(join(p.state, 'demo-instance.json'))).toBe(true)
+  })
+
+  test('旧目录补项目：只有 ws/demo 的演示目录补上 ws/demo-other，其余文件不变', async () => {
+    const h = harness()
+    expect(await main(['init'], h.deps)).toBe(EXIT.ok)
+    const otherFile = join(raindownPaths(h.demoHome).config, 'workspaces', 'demo-other.yaml')
+    // 还原成本变更之前的样子：只有 ws/demo，提交里也没有 demo-other。
+    rmSync(otherFile)
+    const git = (...a: string[]) =>
+      Bun.spawnSync(['git', '-C', raindownPaths(h.demoHome).config, ...a])
+    git('add', '-A')
+    git(
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@t',
+      'commit',
+      '-q',
+      '-m',
+      'remove other',
+      '--no-verify',
+    )
+    const before = snapshot(h.demoHome)
+    expect(before['config/workspaces/demo-other.yaml']).toBeUndefined()
+    expect(await main(['init'], h.deps)).toBe(EXIT.ok)
+    const after = snapshot(h.demoHome)
+    expect(after['config/workspaces/demo-other.yaml']).toContain('id: demo-other')
+    const { 'config/workspaces/demo-other.yaml': _added, ...rest } = after
+    expect(rest).toEqual(before)
+    const ws = await loadWorkspaces(h.demoHome)
+    if (!ws.ok) throw new Error('加载失败')
+    expect(ws.data.issues).toEqual([])
+    expect(ws.data.workspaces.map((w) => w.ref).sort()).toContain('ws/demo-other')
   })
 
   test('RAINDOWN_DEMO_PORT 决定写入的端口', async () => {
@@ -392,17 +426,104 @@ describe('status 与 env', () => {
     expect(h.out.join('\n')).toContain('不可达')
   })
 
-  test('env 输出目录的绝对路径和可直接运行的 mcp 命令', async () => {
-    const h = harness()
+  test('env 输出目录、端口、角色页地址和角色会话的启动形式，不含 --actor', async () => {
+    const h = harness({ RAINDOWN_DEMO_PORT: '7999' })
     await main(['init'], h.deps)
     h.out.length = 0
     expect(await main(['env'], h.deps)).toBe(EXIT.ok)
     const text = h.out.join('\n')
     expect(text).toContain(h.demoHome)
-    const cmd = h.out.find((l) => l.includes(' mcp --actor '))
+    expect(text).toContain('7999')
+    expect(text).toContain('http://127.0.0.1:7999/ui/roles')
+    expect(text).not.toContain('--actor')
+    const cmd = h.out.find((l) => l.includes(' mcp --role '))
     expect(cmd).toBeDefined()
     expect(cmd).toContain(`RAINDOWN_HOME=${h.demoHome}`)
     expect(cmd).toContain('packages/cli/src/main.ts')
+  })
+
+  test('env 的输出不出现裸的本人管理命令（照它另开终端会连到日常配置）', async () => {
+    const h = harness()
+    await main(['init'], h.deps)
+    h.out.length = 0
+    expect(await main(['env'], h.deps)).toBe(EXIT.ok)
+    const text = h.out.join('\n')
+    expect(text).not.toMatch(/raindown role (add|edit|remove|credential|config|trial)/)
+    expect(text).toContain('rd')
+    expect(text).toContain('docs/demo.md')
+  })
+
+  test('文档里签发凭据的命令样例：带空格的备注按一个参数运行，角色名和备注都对', () => {
+    const root = new URL('..', import.meta.url).pathname
+    const examples: string[][] = []
+    for (const file of ['docs/demo.md', 'docs/roles.md']) {
+      for (const line of readFileSync(join(root, file), 'utf8').split('\n')) {
+        if (!/^(rd|raindown) role credential issue /.test(line)) continue
+        const run = Bun.spawnSync([
+          'bash',
+          '-c',
+          line.replace(/^(rd|raindown) /, 'printf "%s\\n" '),
+        ])
+        examples.push(run.stdout.toString().trimEnd().split('\n'))
+      }
+    }
+    expect(examples.length).toBeGreaterThanOrEqual(4)
+    for (const args of examples) {
+      // role credential issue <角色> --note <备注>：备注只占一个参数
+      expect(args.slice(0, 3)).toEqual(['role', 'credential', 'issue'])
+      expect(args[3]).toMatch(/^[a-z][a-z0-9-]{1,23}$/)
+      expect(args[4]).toBe('--note')
+      expect(args).toHaveLength(6)
+    }
+    expect(examples.some((a) => /\s/.test(a[5] ?? ''))).toBe(true)
+  })
+
+  test('当场演示能粘进默认交互式 zsh', () => {
+    const md = readFileSync(new URL('../docs/demo.md', import.meta.url), 'utf8')
+    const section = md.split('## 当场演示\n')[1] ?? ''
+    expect([...section.matchAll(/^```bash\n([\s\S]*?)^```/gm)].length).toBeGreaterThan(0)
+    // 同类一起拦：docs/demo.md 全文和 docs/roles.md 的 bash、sh 代码块都不许带 # 说明
+    for (const file of ['demo.md', 'roles.md']) {
+      const text = readFileSync(new URL(`../docs/${file}`, import.meta.url), 'utf8')
+      const blocks = [...text.matchAll(/^```(?:bash|sh)\n([\s\S]*?)^```/gm)]
+      expect(blocks.length, `${file} 里应该有命令代码块`).toBeGreaterThan(0)
+      for (const [, block] of blocks) {
+        expect(block, `${file}：默认交互式 zsh 不识别 # 注释，请把说明移到代码块外`).not.toMatch(
+          /(^|[ \t])#([ \t]|$)/m,
+        )
+      }
+    }
+  })
+
+  test('非默认端口的 status：输出实际端口，不是默认的 7487', async () => {
+    const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => Response.json({}) })
+    cleanups.push(() => void server.stop(true))
+    const h = harness({ RAINDOWN_DEMO_PORT: '7999' }) // 环境变量与 hub.yaml 不同：以 hub.yaml 为准
+    await main(['init'], h.deps)
+    writeFileSync(raindownPaths(h.demoHome).hubConfig, `port: ${server.port}\n`)
+    expect(await main(['status'], h.deps)).toBe(EXIT.ok)
+    const text = h.out.join('\n')
+    expect(text).toContain(`端口：${server.port}`)
+    expect(text).not.toContain('7487')
+  })
+
+  test('上一版账本：status 提示另建演示目录，旧账本逐字节不变', async () => {
+    const h = harness()
+    await main(['init'], h.deps)
+    const p = raindownPaths(h.demoHome)
+    const fixture = join(import.meta.dir, '../packages/hub/test/fixtures/ledger-v1/with-tasks')
+    for (const name of readdirSync(fixture)) {
+      writeFileSync(join(p.state, name), readFileSync(join(fixture, name)))
+    }
+    const before = readFileSync(join(p.state, 'ledger.db'))
+    h.out.length = 0
+    expect(await main(['status'], h.deps)).toBe(EXIT.failure)
+    const text = h.out.join('\n')
+    expect(text).toContain('上一版')
+    expect(text).toContain('ledger.db')
+    expect(text).toContain('RAINDOWN_DEMO_HOME')
+    expect(readFileSync(join(p.state, 'ledger.db')).equals(before)).toBe(true)
+    expect(existsSync(p.ledgerDb)).toBe(false)
   })
 
   test('ui 以 --print 调用命令行并使用干净环境', async () => {

@@ -421,7 +421,7 @@ export function describeDelivery(
     `领取：${claims.length ? '' : '还没有人领取'}`,
     ...claims.map(
       (c) =>
-        `- ${c.claim_id}：${who(c.claimant)}领于 ${c.claimed_at}；${
+        `- ${c.claim_id}：${who(c.claimant)}${c.claimant === 'user' ? '' : ' '}领于 ${c.claimed_at}；${
           c.state === 'active'
             ? '有效'
             : `已结束于 ${c.ended_at ?? '—'}（${c.end_reason ? CLAIM_END_LABEL[c.end_reason] : '—'}）`

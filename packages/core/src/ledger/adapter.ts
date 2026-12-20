@@ -32,7 +32,7 @@ const futureLayer = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/)
 export const credentialIsolation = z
   .object({
     layers: z.record(sandboxSettingKey, isolationLayer.or(futureLayer)).meta({
-      description: `按角色沙箱设置声明的施加层（已知取值：${ISOLATION_LAYERS.join('、')}；不认识的取值按 none）；已知设置：${SANDBOX_SETTINGS.join('、')}。未列出的设置视为 none`,
+      description: `按执行配置沙箱设置声明的施加层（已知取值：${ISOLATION_LAYERS.join('、')}；不认识的取值按 none）；已知设置：${SANDBOX_SETTINGS.join('、')}。未列出的设置视为 none`,
     }),
     enforced: z.boolean().meta({
       description:

@@ -418,7 +418,7 @@ export const wakeEventInput = z
       .optional(),
     data: z.record(z.string(), z.unknown()).optional().meta({
       description:
-        '中枢附上的结构化上下文，例如代回复时的 block_seq、请求的命令、终端末尾、diff_stat、目标与角色',
+        '中枢附上的结构化上下文，例如代回复时的 block_seq、请求的命令、终端末尾、diff_stat、目标与执行配置',
     }),
   })
   .meta({ title: 'Wake event', description: '唤醒合并的一条账本事件' })
@@ -730,7 +730,7 @@ export const managedContractBase = z.strictObject({
     description: '中枢附加的用户原始指令；goal 是 supervisor 的目标与补充要求',
   }),
   workspace: workspaceRef,
-  role: z.string().min(1).meta({ description: '角色，例如 developer、reviewer、triage' }),
+  role: z.string().min(1).meta({ description: '执行配置，例如 developer、reviewer、triage' }),
   executor: executorType,
   requires: z.array(capability).default([]).meta({
     description: '所需节点能力；匹配时 executor:<executor> 视为隐含必需，不必重复写出',
@@ -749,7 +749,7 @@ export const managedContractBase = z.strictObject({
     .meta({ description: '单次尝试的超时秒数，默认 3600' }),
   no_progress_minutes: z.number().positive().max(10_080).optional().meta({
     description:
-      '无进展阈值（分钟）：执行器这么久没有任何新活动即上报 blocked(no_progress)；缺省取角色设置，再缺省为 15',
+      '无进展阈值（分钟）：执行器这么久没有任何新活动即上报 blocked(no_progress)；缺省取执行配置设置，再缺省为 15',
   }),
   retry: z
     .strictObject({
@@ -884,7 +884,9 @@ export const deliveryContract = z
       .max(STORED_IDEMPOTENCY_KEY_MAX)
       .optional()
       .meta({ description: '幂等键：角色写入的键带 role:<标识>: 前缀' }),
-    assignee: principalId.optional().meta({ description: '指给的角色标识；只有它能领' }),
+    assignee: principalId
+      .optional()
+      .meta({ description: '指给的角色标识；指给它后其他角色不能领，你本人仍能领' }),
     trial: trialMark.optional(),
   })
   .meta({ title: 'Raindown delivery task contract', description: '交付任务的合同（人或角色领取）' })
@@ -994,7 +996,7 @@ export const taskResult = z
       .meta({ description: 'worker 上报的失败或无需处理原因原文' }),
     dropped: z.boolean().optional().meta({ description: '经核实无需处理，不推送通知' }),
     review: reviewResult.optional().meta({
-      description: '审查任务的结论；只有 reviewer_roles 角色的 claude-sdk 任务会被中枢采信',
+      description: '审查任务的结论；只有 reviewer_roles 执行配置的 claude-sdk 任务会被中枢采信',
     }),
   })
   .meta({ title: 'Raindown task result', description: '任务结束（done / failed）时的结果' })

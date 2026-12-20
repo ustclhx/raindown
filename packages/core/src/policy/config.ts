@@ -23,7 +23,7 @@ export const policyRuleSchema = z
     scope: z.union([
       z.literal('*'),
       workspaceRef,
-      z.string().regex(/^[^\s/*]+$/, '应为角色名、ws/<id> 或 *'),
+      z.string().regex(/^[^\s/*]+$/, '应为执行配置名、ws/<id> 或 *'),
     ]),
     action: z.string().regex(/^[^\s]+$/, '应为动作 id 或含 * 的动作模式'),
     level: policyLevelSchema,

@@ -115,7 +115,7 @@ export const supervisorWorkspaceStatus = z
     workspace: workspaceRef,
     enabled: z
       .boolean()
-      .meta({ description: '当前能否唤醒（启用、有唯一的只读 supervisor 角色）' }),
+      .meta({ description: '当前能否唤醒（启用、有唯一的只读 supervisor 执行配置）' }),
     reason: z.string().nullable().meta({ description: '不能唤醒的原因' }),
     current: wakeSummary.nullable().meta({ description: '未结束的普通唤醒' }),
     reply: wakeSummary.nullable().meta({ description: '未结束的 reply 唤醒' }),

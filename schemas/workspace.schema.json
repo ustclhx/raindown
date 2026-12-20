@@ -51,7 +51,7 @@
           "properties": {
             "enabled": {
               "default": true,
-              "description": "是否唤醒本 workspace 的 supervisor；缺省 true，仅在存在 kind: supervisor 角色时生效",
+              "description": "是否唤醒本 workspace 的 supervisor；缺省 true，仅在存在 kind: supervisor 执行配置时生效",
               "type": "boolean"
             },
             "auto_merge": {
@@ -78,14 +78,14 @@
               "default": [
                 "pr-reviewer"
               ],
-              "description": "审查结论被采信的角色（只接受 claude-sdk 执行器）；默认 [pr-reviewer]",
+              "description": "审查结论被采信的执行配置（只接受 claude-sdk 执行器）；默认 [pr-reviewer]",
               "minItems": 1,
               "maxItems": 16,
               "type": "array",
               "items": {
                 "type": "string",
                 "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
-                "description": "角色名"
+                "description": "执行配置名"
               }
             },
             "delegate_replies": {
@@ -307,7 +307,7 @@
           "properties": {
             "enabled": {
               "default": true,
-              "description": "是否唤醒本 workspace 的 supervisor；缺省 true，仅在存在 kind: supervisor 角色时生效",
+              "description": "是否唤醒本 workspace 的 supervisor；缺省 true，仅在存在 kind: supervisor 执行配置时生效",
               "type": "boolean"
             },
             "auto_merge": {
@@ -334,14 +334,14 @@
               "default": [
                 "pr-reviewer"
               ],
-              "description": "审查结论被采信的角色（只接受 claude-sdk 执行器）；默认 [pr-reviewer]",
+              "description": "审查结论被采信的执行配置（只接受 claude-sdk 执行器）；默认 [pr-reviewer]",
               "minItems": 1,
               "maxItems": 16,
               "type": "array",
               "items": {
                 "type": "string",
                 "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
-                "description": "角色名"
+                "description": "执行配置名"
               }
             },
             "delegate_replies": {

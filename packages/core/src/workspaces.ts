@@ -147,7 +147,7 @@ export function reviewerRoleIssues(
         file: ws.file,
         field: 'supervisor.reviewer_roles',
         code: 'review_role_not_read',
-        message: `审查角色 ${name}：${problem}`,
+        message: `审查执行配置 ${name}：${problem}`,
       })
     }
   }
