@@ -263,6 +263,12 @@ async function issue(id: string) {
   return entry
 }
 
+test('夹具：测试时钟从当天本地 10 点起步，不随真实钟点变（否则夜里跑时静默时段会多写一条顺延事件）', () => {
+  const started = new Date(new E2eClock().now())
+  expect(started.getHours()).toBe(10)
+  expect(started.getMinutes()).toBe(0)
+})
+
 describe('12.1 第 1 步：建三个角色，签发凭据', () => {
   test('role-identity「建一个人带 agent 的角色」「签发」「列表里没有明文」：helper-a（human，代交）、bot-b（automated）、other-c（human，ws/demo-other）；签发出的明文能认证为对应角色', async () => {
     await addRole('helper-a', { name: '写作助手', kind: 'human', workspaces: [WS] })

@@ -7,11 +7,20 @@ import type { HubClock } from '../src/server/clock.ts'
  * 角色领取端到端测试（add-role-claims 第 12 节）共用的中枢夹具：真实的 `runHub`（真实端口、真实定时器），
  * 墙钟可由测试推进。只给测试用。
  *
- * 时钟：`now()` 与 `monotonic()` 都是真实时间加上测试推进的偏移。每个定时器同时按真实延迟排一次、
+ * 时钟：`now()` 从当天本地 10:00 起步、随真实时间流逝，再加上测试推进的偏移；`monotonic()` 是真实的单调时间加偏移。每个定时器同时按真实延迟排一次、
  * 按墙钟记一笔——`advance(ms)` 把偏移加上后，立即依次执行墙钟已到点的定时器（并取消它们的真实计时），
  * 所以中枢每 30 秒一次的领取到期清扫在推进之后马上跑一轮，不用真等；
  * 没推进时一切照真实时间走（事件流心跳、请求超时等不受影响）。
  */
+/** 测试时钟起步的本地钟点（上午 10 点）：离静默时段和每日摘要时间都远，推进几个小时也碰不到。 */
+const E2E_CLOCK_START_HOUR_MS = 10 * 3_600_000
+
+const startOfLocalToday = () => {
+  const d = new Date()
+  d.setHours(0, 0, 0, 0)
+  return d.getTime()
+}
+
 export class E2eClock implements HubClock {
   private offset = 0
   private nextId = 0
@@ -20,7 +29,14 @@ export class E2eClock implements HubClock {
     { at: number; callback: () => void | Promise<void>; cancelReal: () => void }
   >()
 
-  now = () => Date.now() + this.offset
+  /**
+   * 起点固定在当天本地时间 10:00，不从真实时刻起步：收件箱的静默时段（默认 23:00–08:00）、每日摘要这类
+   * 按"几点钟"走的行为，不能随测试是白天跑还是夜里跑而变。只用当天的日期，免得和按真实日期命名的东西差出几天。
+   */
+  private readonly base = E2E_CLOCK_START_HOUR_MS + startOfLocalToday()
+  private readonly startedAt = Date.now()
+
+  now = () => this.base + (Date.now() - this.startedAt) + this.offset
   /** 单调时钟与墙钟一起推进（推进表示机器醒着过了这么久，不是睡眠），免得中枢把推进当成睡眠恢复。 */
   monotonic = () => performance.now() + this.offset
 
