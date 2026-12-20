@@ -116,10 +116,10 @@
 - [ ] 2.7 相同性测试（D6）：清单、稳定读取、固定错误逐字相同且另有期望值；成功写在两份相同数据上各做一次比较裁决与事件类型序列；两角色同时、调用中改能力、调用中撤销；**双入口的历史**：带 `wake_plan` 与 `task.pickup_overdue` 的夹具账本上，两个入口看到的历史都不含它们且逐字相同。
 - [ ] 2.8 撤销：同一套接字（以服务端连接标识证明）前后各一次；外层认证后内部请求前撤销；上报接口读完请求体后的复核。
 - [ ] 2.9 消息检查与出错映射（D4）：开发包实测表的每一行经过入口后的结果各一例（`params` 为数组或 `null` → 400 信封；`cursor`、`name` 为数字 → 200 -32602 固定文字带 `id`；未知方法 → -32601 固定文字；批量 → 400；不支持的版本头 → 400 不回显）；`notifications/initialized` 202 空体；恰好 2 MiB 的合法 `task_list`（空白补齐）**执行一次且返回预期清单**；三种信封的标记串测试；受控挂起：外层 5 秒内只返回一次、内部请求只发一次、挂起结束后没有第二个响应；内部 500 与开发包抛错不带底层文字；子进程里捕获全部输出，日志只比较"是否含标记、凭据、摘要"的布尔值。
-- [ ] 2.10 真实客户端兼容性预探（不跑试单，配置手写，不依赖第 5 节，不改 `agent-config.ts`）。第 1 步的命令规划时已在临时目录里按原样跑过（`zsh -f`，另开的 bash、zsh 窗口 `source` 环境文件后能用 `rd`、读到凭据路径）。预探时在代码目录里开一个**新的 zsh 窗口**（"中枢窗口"）：
+- [ ] 2.10 真实客户端兼容性预探（不跑试单，配置手写，不依赖第 5 节，不改 `agent-config.ts`）。第 1 步的命令规划时已在临时目录里按原样跑过（`zsh -f`，另开的 bash、zsh 窗口 `source` 环境文件后能读到凭据路径；`rd` 只在中枢窗口里有，客户端窗口不用它）。预探时在代码目录里开一个**新的 zsh 窗口**（"中枢窗口"）：
   1. 先**单独**运行这一行，看到"临时目录就绪"才往下；没看到就停下，不要运行后面的命令：
      ```sh
-     T="$(mktemp -d /tmp/raindown-probeXXXXXX)" && test -d "$T" && export T && echo "临时目录就绪：$T"
+     T="$(mktemp -d /tmp/raindown-probeXXXXXX)" && test -d "$T" && export T && readonly RD_RUN_ROOT="$T" && echo "临时目录就绪：$T"
      ```
      然后准备演示目录、启动中枢、建角色、写环境文件：
      ```sh
@@ -140,11 +140,11 @@
   3. Claude Code（**单独开一个"Claude 窗口"**，用户自己平时已登录的环境）：先 `source <中枢窗口打印的环境文件>`，再 `cd "$(mktemp -d)"` 进一个临时项目目录；写 `.mcp.json`（`type: "http"`、`http://127.0.0.1:<端口>/v1/mcp`、`headers.Authorization` 为 `Bearer ${RAINDOWN_ROLE_TOKEN}`），用 D16 的"读凭据的固定写法"（`CRED` 已由环境文件给出）包住 `claude -p --mcp-config .mcp.json --strict-mcp-config --allowedTools … -- '列出 raindown 的工具'`；不保存会话；读凭据失败就不运行。
   4. Codex（**另开一个"Codex 窗口"**，同样先 `source` 环境文件，再进一个 `git init` 过的临时项目目录）：用同一写法包住 `codex exec --ephemeral --ignore-user-config -c 'mcp_servers.raindown.url="http://127.0.0.1:<端口>/v1/mcp"' -c 'mcp_servers.raindown.bearer_token_env_var="RAINDOWN_ROLE_TOKEN"' -- '列出 raindown 的工具'`，不保存信任。
   5. 每家通过的标准：中枢侧记录里有 `initialize` 与 `tools/list` 成功、"工具集合等于预期"为真、没有 `Origin`；不凭模型自述或"没看到 403"。客户端输出、凭据路径和原始响应不贴进公开日志。
-  6. 清理（中枢窗口；规划时实测过：`T` 为空或不是本次创建的目录时不删除）：
+  6. 清理（中枢窗口。`RD_RUN_ROOT` 是创建时在这个窗口里记下的只读值，不写进 `env.sh`；只有 `T` 仍等于它时才删，`T` 为空、被改成别的目录（哪怕前缀相同）都不删）：
      ```sh
      kill "$HUB_PID"
      for i in {1..50}; do curl -fsS "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/health" >/dev/null 2>&1 || break; sleep 0.2; done
-     if curl -fsS "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/health" >/dev/null 2>&1; then echo 中枢仍在运行，先不要删目录; else case "$T" in /tmp/raindown-probe?*) test -d "$T" && rm -rf "$T" && echo "已清理 $T";; *) echo "T 不是本次创建的目录，没有删除";; esac; fi
+     if curl -fsS "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/health" >/dev/null 2>&1; then echo 中枢仍在运行，先不要删目录; else case "${RD_RUN_ROOT:-}" in /tmp/raindown-probe?*) if test "${T:-}" = "$RD_RUN_ROOT" && test -d "$RD_RUN_ROOT"; then rm -rf "$RD_RUN_ROOT" && echo "已清理 $RD_RUN_ROOT"; else echo "T 不是本次创建的目录，没有删除"; fi;; *) echo "这个窗口没有记下本次创建的目录，没有删除";; esac; fi
      ```
      只用项目级配置或命令行临时参数，不改任何全局配置。**任何一家不行，就在这一节停下发回执写明现象**，不自行改成开推送流或加会话。
 - [ ] 2.11 量一次网络入口与本机会话 `task_list` 的耗时差，写进合并请求描述。
@@ -194,7 +194,7 @@
 - [ ] 3B2.5 密钥真实换值（D17）：保留引用，临时接收端只记"`Authorization` 是否等于期望值"：初值、新值、解密失败仍是最后成功值；每次换值后用密钥服务现有的 `onChange` 回调确认加载完成再派单，不用状态字段判断。另测"不再用这个引用"的三种做法：改 `--wake-no-auth` 一次请求无 `Authorization`、改 `--wake-self` 零请求、保留引用而库里没值记 `secret_missing`。
 - [ ] 3B2.6 中枢停止时回收叫醒（`hub-daemon` 场景），用真实停止。
 
-**3B 完成标准**（两人合在一起）：`role-wake` 其余场景（"叫醒方式的编辑"命令行部分、"叫醒设置只给本人看""入队时记下叫醒计划""什么算有活""密钥不存在""换值真的生效""中枢停止时回收叫醒""试一次叫醒""通知不影响裁决"）、`task-ledger`"入队事件的叫醒计划"中写入点的场景、`hub-daemon`"叫醒与没人来领的定时工作"、`policy-engine`"试一次叫醒的命令"、`role-onboarding`"试单里的叫醒观察"、`role-visibility` 守卫表 `wake-test` 一行有测试；`trial.ts`、`run.ts`、`app.ts`、协议与生成物各只由上表写的那一人改过。
+**3B 完成标准**（两人合在一起）：`role-wake` 其余场景（"叫醒方式的编辑"命令行部分、"叫醒设置只给本人看""入队时记下叫醒计划"（本节验事件、通知和到期；其中"角色建的任务"与"角色建的任务被本人放回"两个场景里任务页上的提示归第 6 节）"什么算有活""密钥不存在""换值真的生效""中枢停止时回收叫醒""试一次叫醒""通知不影响裁决"）、`task-ledger`"入队事件的叫醒计划"中写入点的场景、`hub-daemon`"叫醒与没人来领的定时工作"、`policy-engine`"试一次叫醒的命令"、`role-onboarding`"试单里的叫醒观察"、`role-visibility` 守卫表 `wake-test` 一行有测试；`trial.ts`、`run.ts`、`app.ts`、协议与生成物各只由上表写的那一人改过。
 
 ## 6. 网页（难）
 
@@ -206,7 +206,7 @@
 - [ ] 6.6 跨站测试（`task-board-web`"跨站提交叫醒命令"的各种被拒与正向对照，含跨站的试一次叫醒）。
 - [ ] 6.7 网页路由表登记新增页面与表单；文案请 Gemini 当顾问改一遍后核对采纳。
 
-**完成标准**：`role-onboarding`"选网络入口和叫醒方式"、`role-wake`"旧网页提交"、`task-board-web` 全部新增场景在真实挂载的应用上有测试；浏览器从角色页入口走一遍向导（网络入口 + 地址叫醒 + 试发到达测试接收端）和一遍新建任务页，手机宽度、深浅色各截图一次，截图留本机，合并请求只写结论。
+**完成标准**：`role-onboarding`"选网络入口和叫醒方式"、`role-wake`"旧网页提交"，以及"角色建的任务""角色建的任务被本人放回"在真实任务页上的提示（含本人重试一组；首轮提示在领取之前看，放回或重试后提示消失）、`task-board-web` 全部新增场景在真实挂载的应用上有测试；浏览器从角色页入口走一遍向导（网络入口 + 地址叫醒 + 试发到达测试接收端）和一遍新建任务页，手机宽度、深浅色各截图一次，截图留本机，合并请求只写结论。
 
 ## 7. 演示与文档
 
@@ -247,7 +247,7 @@
 
 - [ ] 9.1 准备（中枢窗口：在代码目录里开一个新的 zsh 窗口）。演示脚本的目录、端口和演示标记不能用普通 `init` 代替。先**单独**运行这一行，看到"临时目录就绪"才往下：
   ```sh
-  T="$(mktemp -d /tmp/raindown-accXXXXXX)" && test -d "$T" && mkdir "$T/home" && export T && echo "临时目录就绪：$T"
+  T="$(mktemp -d /tmp/raindown-accXXXXXX)" && test -d "$T" && mkdir "$T/home" && export T && readonly RD_RUN_ROOT="$T" && echo "临时目录就绪：$T"
   ```
   然后：
   ```sh
@@ -277,14 +277,14 @@
 - [ ] 9.2 Claude Code（必过）。中枢窗口：`rd role config aa --tool claude --network --credential-file "$CRED_AA"`（实现后才有）生成 `.mcp.json`、`.claude/settings.json` 和试用命令，再 `rd role trial start aa --json` 取**本轮的** `run_id` 和 `prompt`。Claude 窗口：`source` 环境文件，进临时项目目录，放入生成的两个文件，按生成的试用命令（以"读凭据的固定写法"开头）跑这一轮的提示词。中枢窗口：`rd role trial show aa <run_id>` 查结果。预期：试单通过；中枢侧记录 `initialize`、`tools/list` 成功、工具集合等于预期、没有 `Origin`；记下版本号与从新建角色到试单结果的用时。
 - [ ] 9.3 Codex（必过）。中枢窗口为 `aa` **另开一轮**试单，并用 `rd role config aa --tool codex --network --credential-file "$CRED_AA"` 生成试用命令；Codex 窗口（`source` 环境文件、`git init` 过的临时项目目录）照它跑这一轮的提示词；中枢窗口按这一轮的 `run_id` 查结果。预期同上。
 - [ ] 9.4 Antigravity（可选）：另开一轮试单，经 ACP 在 `session/new` 传入 D16 的 HTTP 服务对象跑；不行就记下原因。只对实测的工具下结论。
-- [ ] 9.5 命令方式叫醒实测一次，用**空队列的专用角色 `cc`**（登记脚本时新任务编号还没生成：`delivery/service.ts` 第 741 行建单时才分配）。中枢窗口写一个可信的临时脚本 `$T/wake-cc.sh`（`chmod 700`），它：第一条 `set +x`；进 `mktemp -d` 得到的临时项目目录；读 `CRED_CC` 指向的文件进 `RAINDOWN_ROLE_TOKEN` 并导出；**只为客户端**把 `HOME` 设回使用者的主目录（脚本里写绝对路径）；用一个小的 perl 片段让客户端调用 `setsid` 脱离中枢的进程组、关闭继承的输入输出，等它脱离完成后脚本才以 0 退出（规划时用 `sh -c` 代替客户端实测过：中枢模拟进程在组长退出后整组强杀，脱离出去的进程仍在运行，看到的是恢复后的 `HOME`、临时项目目录和凭据变量）。客户端命令是 9.3 生成的 Codex 命令，提示词"列出指给你的任务，领取唯一的那张，按说明交结果单"。然后 `rd role edit cc --wake-command="$T/wake-cc.sh"`（实现后才有）；确认 `cc` 名下没有待领任务后，`rd task new 命令叫醒验收 --workspace ws/demo --assignee cc --json` 记下返回的编号。预期：Codex 领取并上报**这个编号**（在任务页和账本里核对），领取人 `role:cc`、结果单入账；最近记录一条成功。登录环境是否可用只以实际成功的调用和中枢记录为准。
+- [ ] 9.5 命令方式叫醒实测一次，用**空队列的专用角色 `cc`**（登记脚本时新任务编号还没生成：`delivery/service.ts` 第 741 行建单时才分配）。中枢窗口写一个可信的临时脚本 `$T/wake-cc.sh`（`chmod 700`），它：第一条 `set +x`；进 `mktemp -d` 得到的临时项目目录；按 D16 的固定写法读 `cc` 的凭据文件进 `RAINDOWN_ROLE_TOKEN` 并导出——凭据文件的**绝对路径在写脚本时就写进脚本**（取下面生成结果里已转义的那个路径，不写凭据明文），因为叫醒命令只拿到 D11 的白名单环境，中枢不会把 `CRED_CC`、`T`、`REPO` 传给它；**只为客户端**把 `HOME` 设回使用者的主目录（脚本里写绝对路径）；用一个小的 perl 片段让客户端调用 `setsid` 脱离中枢的进程组、关闭继承的输入输出，等它脱离完成后脚本才以 0 退出（规划时用 `sh -c` 代替客户端实测过：中枢模拟进程在组长退出后整组强杀，脱离出去的进程仍在运行，看到的是恢复后的 `HOME`、临时项目目录和凭据变量）。客户端命令在中枢窗口用 `rd role config cc --tool codex --network --credential-file "$CRED_CC"` 为 `cc` 另生成（调用形式与 9.3 相同，不复用 `aa` 的命令和凭据），提示词"列出指给你的任务，领取唯一的那张，按说明交结果单"。不为验收放宽叫醒命令的环境白名单。然后 `rd role edit cc --wake-command="$T/wake-cc.sh"`（实现后才有）；确认 `cc` 名下没有待领任务后，`rd task new 命令叫醒验收 --workspace ws/demo --assignee cc --json` 记下返回的编号。预期：Codex 领取并上报**这个编号**（在任务页和账本里核对），领取人 `role:cc`、结果单入账；最近记录里按这张任务的编号和触发类型找到一条成功（最近记录最多 20 条，试发多了总数不再增长，不按条数判断）。登录环境是否可用只以实际成功的调用和中枢记录为准。
 - [ ] 9.6 地址方式叫醒实测一次。接收窗口：`source` 环境文件、`cd "$REPO"`，运行 `env -i HOME="$T/home" PATH="$PATH" RAINDOWN_DEMO_HOME="$RAINDOWN_DEMO_HOME" RAINDOWN_DEMO_PORT="$RAINDOWN_DEMO_PORT" bun run demo bot aa --credential-file "$CRED_AA" --listen <空闲端口> --expect-auth-file "$T/wake-secret"`（实现后才有），等它打印就绪那行。中枢窗口：`rd role edit aa --wake-url=http://127.0.0.1:<端口>/wake --wake-auth=secret://bots/demo`（实现后才有），再 `rd task new 地址叫醒验收 --workspace ws/demo --assignee aa`。预期：bot 来领、交结果，最近记录 `ok`。**错值对照**：确认前一张已经到达并领取之后，在中枢窗口 `( umask 077; head -c 24 /dev/urandom | base64 > "$T/wrong-secret" )`、`rd secrets set bots/demo < "$T/wrong-secret"`；**不用状态判断是否刷新**（换值前后状态一样），而是反复 `rd role wake aa`，直到试发结果是 `http_401`（接收端按预期拒绝了新值）；然后记下此刻最近记录的条数，再派唯一一张，预期接收端回 401、任务没被领、新增的那条记录为 `http_401`。
 - [ ] 9.7 `docs/agent-access.md` 的"网络方式未实测"改为实测记录（版本、日期、结果），只写实测过的工具。
-- [ ] 9.8 清理：先在接收窗口停掉 bot，再在中枢窗口运行（只删本次成功创建的目录）：
+- [ ] 9.8 清理：先在接收窗口停掉 bot，再在中枢窗口运行（只删这个窗口创建时记下的 `RD_RUN_ROOT`，且 `T` 仍等于它；它不写进 `env.sh`）：
   ```sh
   kill "$HUB_PID"
   for i in {1..50}; do curl -fsS "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/health" >/dev/null 2>&1 || break; sleep 0.2; done
-  if curl -fsS "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/health" >/dev/null 2>&1; then echo 中枢仍在运行，先不要删目录; else case "$T" in /tmp/raindown-acc?*) test -d "$T" && rm -rf "$T" && echo "已清理 $T";; *) echo "T 不是本次创建的目录，没有删除";; esac; fi
+  if curl -fsS "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/health" >/dev/null 2>&1; then echo 中枢仍在运行，先不要删目录; else case "${RD_RUN_ROOT:-}" in /tmp/raindown-acc?*) if test "${T:-}" = "$RD_RUN_ROOT" && test -d "$RD_RUN_ROOT"; then rm -rf "$RD_RUN_ROOT" && echo "已清理 $RD_RUN_ROOT"; else echo "T 不是本次创建的目录，没有删除"; fi;; *) echo "这个窗口没有记下本次创建的目录，没有删除";; esac; fi
   ```
   各项目窗口的临时项目目录同样只删 `mktemp -d` 返回的那个；确认使用者全局配置文件和自己的 age 私钥文件的修改时间都没有变化。
 
