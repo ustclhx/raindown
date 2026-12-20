@@ -13,6 +13,7 @@ import {
   operations,
   ROLE_SESSION_TOOLS,
   raindownPaths,
+  searchIndex,
   trialMainGoal,
   trialPrompt,
 } from '@raindown/core'
@@ -118,6 +119,12 @@ async function setup(): Promise<Env> {
     scope: 'work',
     owner: 'ws/demo-other',
   })
+  // 中枢上还有一篇含"发布清单"的日志：角色读不到。
+  mkdirSync(raindownPaths(hubHome).journal, { recursive: true })
+  writeFileSync(
+    join(raindownPaths(hubHome).journal, '2026-12-01.md'),
+    '# 2026-12-01\n\n## 09:00:00 · claude · ws/demo\n\n发布清单 日志\n',
+  )
   const started = await runHub({
     home: hubHome,
     port: 0,
@@ -276,7 +283,6 @@ async function session(
   }
 }
 
-const SIX: string[] = [...ROLE_SESSION_TOOLS]
 const errorCode = (r: { doc: { error?: { code?: string } } }) => r.doc.error?.code
 
 /** 角色会话调用六个工具各一次时用的参数。 */
@@ -291,6 +297,9 @@ const SIX_CALLS: [string, Record<string, unknown>][] = [
   ['kb_search', { query: '发布清单' }],
   ['kb_get', { id: 'concepts/release' }],
 ]
+
+/** 角色会话的六个基础工具：由本文件的调用清单独立固定，不从生产常量反算。 */
+const SIX: string[] = SIX_CALLS.map(([name]) => name)
 
 /** 本人建一张 ws/demo 的交付任务。 */
 async function newTask(env: Env, body: Record<string, unknown> = {}) {
@@ -421,7 +430,7 @@ describe('凭据只来自指定文件（role-session "凭据只来自指定文�
     // 同一条链路先证明计数器数得到：有凭据的会话成功调用一次。
     const good = await session(home, { env: { RAINDOWN_HUB_TOKEN_FILE: env.credFile(1) } })
     expect((await good.call('task_list')).isError).toBe(false)
-    expect(env.seen.length).toBeGreaterThan(0)
+    expect(env.seen.map((r) => r.path)).toEqual(['/v1/binding', '/v1/tasks'])
     await good.client.close()
 
     const seqBefore = await env.ledgerSeq()
@@ -563,6 +572,37 @@ describe('工具（role-session "角色会话的工具"；knowledge-access、del
     expect(byName.task_show.description).toContain('section=contract')
     expect(byName.raindown_report.description).toContain('claim_id')
     expect(byName.raindown_report.description).toContain('recommended')
+  }, 30_000)
+
+  test('生产常量的基础工具名单与本文件独立固定的六个一致', () => {
+    expect<string[]>([...ROLE_SESSION_TOOLS]).toEqual(SIX)
+  })
+
+  test('角色会话的 task_list、kb_search、task_create 说明只写角色能做的事', async () => {
+    const env = await setup()
+    const home = await env.sessionHome()
+    const maker = await session(home, {
+      role: 'maker',
+      env: { RAINDOWN_HUB_TOKEN_FILE: env.credFile(3) },
+    })
+    const tools = Object.fromEntries((await maker.tools()).map((t) => [t.name, t.description]))
+    const general = Object.fromEntries(operations.map((op) => [op.name, op.summary]))
+    for (const name of ['task_list', 'kb_search', 'task_create']) {
+      expect(tools[name]).not.toBe(general[name])
+    }
+    // 列表：角色带 stage、trial 会被中枢拒绝，只看得到交付任务。
+    for (const word of ['阶段', 'stage', 'trial', 'kind', '托管']) {
+      expect(tools.task_list).not.toContain(word)
+    }
+    expect(tools.task_list).toContain('默认每页 20 条，最多 50 条')
+    // 知识：角色读不到日志，说明只能说读不到，不能说能检索日志。
+    expect(tools.kb_search).not.toContain('检索 brain 条目和工作日志')
+    expect(tools.kb_search).toContain('读不到工作日志')
+    // 建任务：签收只归使用者本人，托管建任务不在角色工具里。
+    for (const word of ['task_create_managed', '由你签收', '执行配置', 'task create']) {
+      expect(tools.task_create).not.toContain(word)
+    }
+    expect(tools.task_create).toContain('使用者本人签收')
   }, 30_000)
 
   test('试单提示词里写的工具名都是角色会话列出的工具', () => {
@@ -733,6 +773,18 @@ describe('知识经中枢（knowledge-access "角色会话经中枢读知识"）
     expect(search.doc.data.results.map((r: { id: string }) => r.id)).toEqual([
       'concepts/release-demo',
     ])
+    // 明确要日志也一样（说明里写的"即使传 includeJournal=true 也不会返回日志"）。
+    const withJournal = await s.call('kb_search', { query: '发布清单', includeJournal: true })
+    expect(withJournal.doc.data).toEqual(search.doc.data)
+    // 对照：中枢数据目录里不按角色过滤时能搜到这篇日志，说明上面没搜到不是因为日志不存在。
+    const unfiltered = await searchIndex(env.hubHome, {
+      query: '发布清单',
+      limit: 20,
+      includeJournal: true,
+    })
+    if (!unfiltered.ok) throw new Error(unfiltered.error.message)
+    expect(unfiltered.data.results.map((r) => r.id)).toContain('journal/2026-12-01')
+    expect(errorCode(await s.call('kb_get', { id: 'journal/2026-12-01' }))).toBe('not_found')
     const got = await s.call('kb_get', { id: 'concepts/release-demo' })
     expect(got.isError).toBe(false)
     expect(got.doc.data).toEqual(await direct('/v1/kb/get', { id: 'concepts/release-demo' }))
