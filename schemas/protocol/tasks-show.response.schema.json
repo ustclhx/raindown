@@ -43248,7 +43248,7 @@
                             },
                             "stop_required": {
                               "type": "boolean",
-                              "description": "最近领取人是角色、领取有效或因到期结束：换手前要确认它已停手"
+                              "description": "最近领取人是角色、领取有效或因到期结束且还没确认过停手：换手前要确认它已停手"
                             }
                           },
                           "required": [

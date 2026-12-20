@@ -284,6 +284,11 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   activeClaim(taskId: string): ClaimView | null
   /** 任务的全部领取（含已结束的），按领取先后。 */
   taskClaims(taskId: string): ClaimView[]
+  /**
+   * 换手前要确认停手的那条领取（D11）：最近领取人是角色、领取有效或因到期结束，
+   * 且这条领取还没被确认过停手；不需要确认时为 null。换手裁决、`task show` 与账本校验共用。
+   */
+  handoffStopClaim(taskId: string): string | null
   /** 任务的全部结果单，按提交先后；不含提交键与摘要。 */
   taskSubmissions(taskId: string): SubmissionView[]
   /** 按 `(task_id, claim_id, submit_key)` 查已有的结果单（交结果查重用，带提交键与摘要）。 */
@@ -1839,6 +1844,27 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     }
   }
 
+  /**
+   * 换手前要确认停手的领取（D11）：最近领取人是角色，领取有效或因到期结束，且账本里（校验位置之前）
+   * 还没有一条换手确认过这条领取停手；不需要确认时为 null。
+   */
+  function stopClaimOf(taskId: string): string | null {
+    const latest = get<ClaimRow>(
+      'SELECT * FROM task_claims WHERE task_id = ? ORDER BY claimed_seq DESC LIMIT 1',
+      taskId,
+    )
+    if (!latest || parseRoleActor(latest.claimant) === null) return null
+    if (latest.state !== 'active' && latest.end_reason !== 'expired') return null
+    const confirmed = !!get(
+      `SELECT 1 FROM events WHERE task_id = ? AND type = 'task.handed_off'
+         AND json_extract(payload_json, '$.stop_confirmed_claim_id') = ? AND seq < ? LIMIT 1`,
+      taskId,
+      latest.claim_id,
+      before,
+    )
+    return confirmed ? null : latest.claim_id
+  }
+
   /** 换手的账本复核（D11）：最近一次领取、实际有效领取、停手确认、作废的结果单与新领取。 */
   function validateHandoff(
     p: EventPayload<'task.handed_off'>,
@@ -1859,14 +1885,11 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     if (p.from_claim_id !== (claim?.claim_id ?? null)) {
       return invalidEvent('from_claim_id 必须是写入前实际的有效领取，没有时为空')
     }
-    // 最近领取人是角色、且领取仍有效或因到期结束时，必须确认针对的正是这条领取（D11）。
-    const needsStop =
-      previous !== undefined &&
-      parseRoleActor(previous.claimant) !== null &&
-      (previous.state === 'active' || previous.end_reason === 'expired')
-    if (p.stop_confirmed_claim_id !== (needsStop ? (previous?.claim_id ?? null) : null)) {
+    // 要停手确认时，必须确认针对的正是那条领取；同一条领取只确认一次（D11）。
+    const stopClaim = stopClaimOf(taskId)
+    if (p.stop_confirmed_claim_id !== stopClaim) {
       return invalidEvent(
-        needsStop ? '换手前必须确认最近一次领取的角色已停手' : '这次换手不需要停手确认',
+        stopClaim !== null ? '换手前必须确认最近一次领取的角色已停手' : '这次换手不需要停手确认',
       )
     }
     if (status === 'verifying') {
@@ -3191,6 +3214,9 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
         'SELECT * FROM task_claims WHERE task_id = ? ORDER BY claimed_seq',
         taskId,
       ).map(rowToClaim)
+    },
+    handoffStopClaim(taskId) {
+      return stopClaimOf(taskId)
     },
     taskSubmissions(taskId) {
       return all<SubmissionRow>(

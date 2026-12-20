@@ -100,6 +100,8 @@ async function runSeed(seed: number) {
   let leaseCounter = 0
   /** 交付任务的领取、提交、回复编号（全种子内唯一）。 */
   let claimCounter = 0
+  /** 已确认过停手的领取（D11：同一条领取只确认一次）。 */
+  const stopConfirmed = new Set<string>()
   let submissionCounter = 0
   let deliveryReplyCounter = 0
   let fireCounter = 0
@@ -543,9 +545,12 @@ async function runSeed(seed: number) {
         /** 换手（D11）：载荷按写入前最近一次领取与实际有效领取算出。 */
         const handoff = (mode: 'takeover' | 'reassign' | 'release') => {
           const prev = store.taskClaims(t.id).at(-1) ?? null
+          // 同一条领取只确认一次：到期后已带确认放回过的不再要求。
           const needsStop =
             !!prev?.claimant.startsWith('role:') &&
-            (prev.state === 'active' || prev.end_reason === 'expired')
+            (prev.state === 'active' || prev.end_reason === 'expired') &&
+            !stopConfirmed.has(prev.claim_id)
+          if (needsStop && prev) stopConfirmed.add(prev.claim_id)
           const to =
             mode === 'release'
               ? null

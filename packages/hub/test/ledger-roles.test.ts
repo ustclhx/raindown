@@ -728,6 +728,67 @@ describe('换手（D11）', () => {
     expectReplayEqual(store)
   })
 
+  test('同一条领取只确认一次：到期后放回再转交不能再带确认，不带才通过；重建一致', async () => {
+    const { store } = await ledger()
+    const expire = (s: LedgerStore) => {
+      roleClaimed(s, 't_d', 1)
+      writes(
+        s,
+        [ev('t_d', 'task.claim_expired', { claim_id: claimIdOf(1), due_at: DUE })],
+        ['hub'],
+        Date.parse(DUE),
+      )
+    }
+    const releaseConfirmed = handedOff(
+      't_d',
+      fromRole({ mode: 'release', from_claim_id: null, to_claim: null }),
+    )
+    const afterRelease = (stop: string | null) =>
+      handedOff('t_d', fromRole({ from_claim_id: null, stop_confirmed_claim_id: stop }))
+    expire(store)
+    expect(store.handoffStopClaim('t_d')).toBe(claimIdOf(1))
+    // 到期后放回：要确认一次，确认记在到期的那条上。
+    rejects(
+      store,
+      [
+        handedOff(
+          't_d',
+          fromRole({
+            mode: 'release',
+            from_claim_id: null,
+            to_claim: null,
+            stop_confirmed_claim_id: null,
+          }),
+        ),
+      ],
+      ['user'],
+      'invalid_event',
+    )
+    writes(store, [releaseConfirmed], ['user'])
+    expect(store.getTask('t_d')?.status).toBe('queued')
+    expect(store.handoffStopClaim('t_d')).toBeNull()
+    // 放回后再转给别人：最近一次领取仍是到期的那条，但已确认过，再带确认被拒，不带才通过。
+    rejects(store, [afterRelease(claimIdOf(1))], ['user'], 'invalid_event')
+    writes(store, [afterRelease(null)], ['user'])
+    expect(store.activeClaim('t_d')).toMatchObject({
+      claim_id: claimIdOf(2),
+      claimant: `role:${OTHER}`,
+      assigned_by: 'user',
+    })
+    // 新的有效领取属于另一个角色：再换手要针对它重新确认。
+    expect(store.handoffStopClaim('t_d')).toBe(claimIdOf(2))
+    expectReplayEqual(store)
+    expect(store.handoffStopClaim('t_d')).toBe(claimIdOf(2))
+    // 直接置入"放回后仍带确认"的转交：按同一规则重建失败，投影不变。
+    await injectRejected(
+      (s) => {
+        expire(s)
+        writes(s, [releaseConfirmed], ['user'])
+      },
+      { type: 'task.handed_off', actor: 'user', payload: afterRelease(claimIdOf(1)).payload },
+    )
+  })
+
   test('等验收时换手必须作废待验收的结果单', async () => {
     const { store } = await ledger()
     roleClaimed(store, 't_d', 1, human(1))
