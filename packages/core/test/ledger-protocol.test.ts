@@ -439,6 +439,7 @@ describe('端点清单与 JSON Schema 导出', () => {
       'POST /v1/roles',
       'POST /v1/roles/:id',
       'POST /v1/roles/:id/remove',
+      'POST /v1/roles/:id/credentials',
       'POST /v1/role-credentials/:id/revoke',
       'POST /v1/roles/:id/trials',
       'GET /v1/roles/:id/trials/:run',

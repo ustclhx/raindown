@@ -12,6 +12,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "schemas:gen": "bun scripts/gen-schemas.ts",
     "schemas:check": "bun scripts/gen-schemas.ts --check",
+    "docs:agent-config": "bun scripts/docs-agent-config.ts",
     "demo": "bun scripts/demo.ts"
   },
   "devDependencies": {

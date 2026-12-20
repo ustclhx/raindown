@@ -2037,6 +2037,29 @@ export const revokeRoleCredentialData = z
   .meta({ title: 'POST /v1/role-credentials/:id/revoke' })
 export type RevokeRoleCredentialData = z.infer<typeof revokeRoleCredentialData>
 
+/**
+ * 签发角色凭据（D3）：请求只能写备注。类别、代交标记都由中枢按角色文件与类别依据决定，请求里不能指定。
+ */
+export const issueRoleCredentialRequest = z
+  .strictObject({
+    note: z.string().max(200).optional().meta({ description: '备注，例如给哪个工具用' }),
+  })
+  .meta({ title: 'POST /v1/roles/:id/credentials 请求体' })
+export type IssueRoleCredentialRequest = z.infer<typeof issueRoleCredentialRequest>
+
+export const issueRoleCredentialData = z
+  .object({
+    role: principalId,
+    credential: roleCredentialView.meta({
+      description: '新签发的凭据（不含明文和摘要）；`file` 是凭据文件的位置',
+    }),
+    secret: z.string().meta({
+      description: '凭据明文，只在这一次响应里出现；之后只能从凭据文件读到',
+    }),
+  })
+  .meta({ title: 'POST /v1/roles/:id/credentials' })
+export type IssueRoleCredentialData = z.infer<typeof issueRoleCredentialData>
+
 // ---------- 试单（add-role-claims D13） ----------
 
 export const trialRunId = z
@@ -2297,6 +2320,16 @@ export const ENDPOINTS = {
     role: 'deny',
     userOnly: true,
     response: removeRoleData,
+  },
+  // 角色凭据唯一的签发入口（D3）：角色记录只能由这里产生。
+  'role-credentials-issue': {
+    method: 'POST',
+    path: '/v1/roles/:id/credentials',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: issueRoleCredentialRequest,
+    response: issueRoleCredentialData,
   },
   'role-credentials-revoke': {
     method: 'POST',

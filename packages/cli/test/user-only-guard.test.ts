@@ -52,7 +52,9 @@ const SAMPLES: Record<string, Record<string, string>> = {
   role_add: { id: 'bot-guard', name: '守卫角色', kind: 'agent', workspace: 'product-res' },
   role_edit: { id: 'bot-guard', name: '改名' },
   role_remove: { id: 'bot-guard' },
+  role_credential_issue: { id: 'bot-guard', note: '给 codex 用' },
   role_credential_revoke: { id: 'tok_0123456789ab' },
+  role_config: { id: 'bot-guard', tool: 'codex', credential_file: '/tmp/bot-guard.token' },
   role_trial_start: { id: 'bot-guard' },
   role_trial_show: { id: 'bot-guard', run: 'tr-0123456789ab' },
 }
@@ -153,7 +155,14 @@ function guardProblems(
   const registered = new Set(ops.map((op) => op.name))
   const hit = new Set<string>()
   for (const [op, names] of Object.entries(hits)) {
-    if (!userOnly.has(op)) continue
+    if (!userOnly.has(op)) {
+      // 调用只给本人的接口的操作自己也必须只给本人（如 role_config 只读 roles-show，再在本地生成配置）。
+      for (const name of names) {
+        if (endpoints[name]?.userOnly)
+          problems.push(`操作 ${op} 调用了只给本人的接口 ${name}，但自己没有 userOnly；${FIX}`)
+      }
+      continue
+    }
     for (const name of names) {
       hit.add(name)
       if (!endpoints[name]?.userOnly)
@@ -224,6 +233,9 @@ describe('本人专用守卫', () => {
       role_edit: ['roles-edit'],
       role_remove: ['roles-remove'],
       role_credential_revoke: ['role-credentials-revoke'],
+      // 签发与生成配置（第 9B 节）：签发命中自己的接口；生成配置先经 roles-show 取已校验的角色。
+      role_credential_issue: ['role-credentials-issue'],
+      role_config: ['roles-show'],
       // 试单（add-role-claims 第 6 节）：两个操作各命中自己的接口。
       role_trial_start: ['role-trials-create'],
       role_trial_show: ['role-trials-show'],
@@ -241,6 +253,7 @@ describe('本人专用守卫', () => {
         'roles-add',
         'roles-edit',
         'roles-remove',
+        'role-credentials-issue',
         'role-credentials-revoke',
         'role-trials-create',
         'role-trials-show',

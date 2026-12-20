@@ -6,6 +6,7 @@
  * 文件在 `config/roles/`。
  */
 
+export * from './agent-config.ts'
 export * from './brief.ts'
 export * from './load.ts'
 export * from './role-events.ts'

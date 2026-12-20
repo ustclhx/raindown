@@ -6,6 +6,8 @@ import {
   editRoleRequest,
   fail,
   hubTokenId,
+  issueRoleCredentialData,
+  issueRoleCredentialRequest,
   listRolesData,
   removeRoleData,
   revokeRoleCredentialData,
@@ -22,7 +24,8 @@ import type { PrincipalService } from './service.ts'
 import type { TrialService } from './trial.ts'
 
 /**
- * 角色管理的接口（add-role-claims D16）：`roles-list/show/add/edit/remove`、`role-credentials-revoke`
+ * 角色管理的接口（add-role-claims D16）：`roles-list/show/add/edit/remove`、`role-credentials-issue`、
+ * `role-credentials-revoke`
  * 与试单的 `role-trials-create/show`，都只给使用者本人（非本人 403 `user_only`，角色凭据先被默认拒绝挡下，
  * 返回 `forbidden`）。
  */
@@ -65,6 +68,18 @@ export function createPrincipalRoutes(service: PrincipalService, trials: TrialSe
   app.post(ENDPOINTS['roles-remove'].path, guard, async (c) =>
     respond(c, await service.remove(c.req.param('id')), removeRoleData),
   )
+  // 签发（D3）：只有这一次响应带明文；请求只能写备注，类别由中枢决定。
+  app.post(ENDPOINTS['role-credentials-issue'].path, guard, async (c) => {
+    const req = await parse(c, issueRoleCredentialRequest)
+    if (!req.ok) return respond(c, req, issueRoleCredentialData)
+    c.header('Cache-Control', 'no-store')
+    return respond(
+      c,
+      await service.issueCredential(c.req.param('id'), req.data),
+      issueRoleCredentialData,
+      201,
+    )
+  })
   app.post(ENDPOINTS['role-credentials-revoke'].path, guard, async (c) => {
     const id = c.req.param('id')
     if (!hubTokenId.safeParse(id).success) {

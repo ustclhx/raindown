@@ -20,6 +20,8 @@ import {
 import { raindownReportOp } from './report.ts'
 import {
   roleAddOp,
+  roleConfigOp,
+  roleCredentialIssueOp,
   roleCredentialRevokeOp,
   roleEditOp,
   roleListOp,
@@ -110,7 +112,9 @@ export const operations = [
   roleAddOp,
   roleEditOp,
   roleRemoveOp,
+  roleCredentialIssueOp,
   roleCredentialRevokeOp,
+  roleConfigOp,
   roleTrialStartOp,
   roleTrialShowOp,
 ] as Operation<never, unknown>[]
@@ -137,6 +141,8 @@ export const COMMAND_GROUP_HELP: Readonly<Record<string, string>> = {
     '角色是能领任务的身份：每个角色一个文件 config/principals/<标识>.yaml，改了下一次调用就生效。',
     '- 类别 human：人带着的 agent，它交的结果单记为"代你交"；automated：自动化。',
     '- 角色只能进自己名单里的项目；删除角色会先撤销它的全部凭据，但不会自动放回它手里的任务。',
+    '- 用 role credential issue 签发凭据（写进数据目录里的凭据文件），再用 role config 生成',
+    '  claude、codex 或 agy 的接入配置；配置只输出文字，要你自己粘贴到工具里。',
     '- 接好一个工具后用 role trial start 跑一次试单，确认它能领、能看、看不到不该看的、能交；',
     '  用 role trial show 看结果。删除角色时它没做完的试单一起结束。',
     '托管任务用的执行配置（config/roles/）是另一回事，不在这里管理。',

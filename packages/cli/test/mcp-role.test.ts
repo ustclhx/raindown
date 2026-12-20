@@ -539,12 +539,17 @@ describe('工具（role-session "角色会话的工具"；knowledge-access、del
       'kb_journal',
       'kb_query',
       'role_credential_issue',
+      'role_config',
       ...outside,
     ]) {
       const r = await s.call(name, {})
       expect([name, r.isError, errorCode(r)]).toEqual([name, true, 'unknown_tool'])
     }
     expect(env.seen).toEqual([])
+    // 签发凭据与生成配置（第 9B 节）已注册为本人专用操作，但角色会话里照样调不到。
+    for (const name of ['role_credential_issue', 'role_config']) {
+      expect(operations.find((op) => op.name === name)?.userOnly).toBe(true)
+    }
     // 本人专用操作一个都不在名单里（四类会话里的角色会话那一类）。
     for (const op of operations.filter((o) => o.userOnly)) expect(SIX).not.toContain(op.name)
   }, 30_000)

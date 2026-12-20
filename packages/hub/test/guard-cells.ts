@@ -49,6 +49,7 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
   'roles-add': async () => post('/v1/roles'),
   'roles-edit': async () => post('/v1/roles/ghost'),
   'roles-remove': async () => post('/v1/roles/ghost/remove'),
+  'role-credentials-issue': async () => post('/v1/roles/ghost/credentials'),
   'role-credentials-revoke': async () => post('/v1/role-credentials/tok_ffffffffffff/revoke'),
   'role-trials-create': async () => post('/v1/roles/ghost/trials'),
   'role-trials-show': async () => ({ path: '/v1/roles/ghost/trials/tr-000000000000' }),
