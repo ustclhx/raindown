@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { healthData, okBody, raindownPaths } from '@raindown/core'
@@ -109,6 +109,8 @@ test('配置不合法时不生成使用者令牌，也不清理凭据文件、�
   await writeFile(orphan, 'x', { mode: 0o600 })
   const registry = join(paths.state, 'hub-tokens.json')
   await writeFile(registry, JSON.stringify({ version: 1, tokens: [] }), { mode: 0o644 })
+  // 创建时指定的权限会被 umask 收紧，显式设成 0644，才能验出"提前收紧权限"的回归。
+  await chmod(registry, 0o644)
   const before = await readFile(registry)
 
   const result = await startHub({ home })
