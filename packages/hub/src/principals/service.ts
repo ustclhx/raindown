@@ -80,6 +80,12 @@ export interface PrincipalService {
    * 不依赖角色文件还在（删除角色之后任务页的换手区仍要显示）。没有任何记录时为 null。
    */
   lastUsedAt(id: string): string | null
+  /**
+   * 只读：这个角色已经没有有效凭据时，它手里要使用者安排的普通任务（与撤销最后一份、删除时的分组相同）；
+   * 还有有效凭据时为空。撤销重试成功、删除只成功一部分时，网页用它把任务列出来。
+   * 普通的重复撤销仍按"这次才变为撤销的才算最后一份"返回空分组，不受影响。
+   */
+  affectedWithoutCredentials(id: string): AffectedTasksView
 }
 
 const KIND_TEXT: Record<PrincipalKind, string> = {
@@ -188,6 +194,8 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
   return {
     kindEvidence,
     lastUsedAt,
+    affectedWithoutCredentials: (id) =>
+      tokens.roleCredentials(id).some((c) => c.revoked_at === null) ? [] : affected(id),
 
     async list() {
       const { entries } = await listPrincipals(home)

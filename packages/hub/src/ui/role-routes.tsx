@@ -286,7 +286,8 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
           workspaces: r.role?.workspaces ?? [],
           problems: r.problems.map((p) => p.message),
           active_credentials: r.active_credentials,
-          trial: r.role ? trialSummary(r.id) : null,
+          // 试单进度只看账本，角色文件有问题时也照实显示。
+          trial: trialSummary(r.id),
         }))
       : []
     return c.html(page(<RolesPage roles={hideAll(roles)} now={deps.now()} />))
@@ -444,14 +445,18 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     const service = c.req.query('service') ?? DEFAULT_AGENT_SERVICE
     const serviceOk = AGENT_SERVICE_RE.test(service)
     const askedCredential = c.req.query('credential')
-    const named = askedCredential !== undefined && askedCredential !== ''
+    // 只有地址里完全没有这一项时才取最新一份；带了空值（重选时没选）也要请人选，不替人挑。
+    const named = askedCredential !== undefined
     const chosen = named
       ? (active.find((a) => a.id === askedCredential) ?? null)
       : (active.at(-1) ?? null)
+    // 服务名只遮蔽一次：回填和切换工具的链接都用同一个结果，会被遮蔽改变的原值不进链接。
+    const safeService = hide(service)
     const base = {
       tool,
-      service: hide(service),
-      link_service: serviceOk && service !== DEFAULT_AGENT_SERVICE ? service : null,
+      service: safeService,
+      link_service:
+        serviceOk && safeService === service && service !== DEFAULT_AGENT_SERVICE ? service : null,
       credential: chosen ? hide(chosen.id) : null,
       // 切换工具时带上地址里的那份（即使它已经失效，也不换成别的）。
       link_credential: named ? hide(askedCredential) : chosen ? hide(chosen.id) : null,
@@ -462,7 +467,9 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       return {
         ...base,
         error:
-          '地址里的这份凭据已经撤销或不存在，没有生成配置。请在下面重新选一份凭据，再点"重新生成"。',
+          askedCredential === ''
+            ? '还没有选凭据，没有生成配置。请在下面选一份凭据，再点"重新生成"。'
+            : '地址里的这份凭据已经撤销或不存在，没有生成配置。请在下面重新选一份凭据，再点"重新生成"。',
       }
     }
     if (!role || !chosen?.file) return { ...base, error: null }
@@ -479,7 +486,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       return {
         ...base,
         error:
-          '数据目录、凭据文件路径或启动命令里有像密钥的内容，为了不把它写进页面，没有生成配置。请检查这些路径后再试。',
+          '数据目录、凭据文件路径、启动命令、服务名或角色标识里有需要隐藏的内容，无法生成可复制的配置。请检查这些设置后再试。',
       }
     }
     const rendered = renderAgentConfig({
@@ -504,8 +511,9 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     credential_revoked:
       '这一轮领取时用的那份凭据已经撤销，这一轮接不下去了（试单要同一份凭据走完全程）。请给工具配好一份有效的凭据，再点"重跑试单"开新的一轮。',
     workspace_removed:
-      '这一轮试单所在的项目已经不在它的范围里，这一轮接不下去了。请确认它的项目范围后，点"重跑试单"开新的一轮。',
-    role_unavailable: '角色文件现在有问题，这一轮接不下去了。请先改好角色文件，再点"重跑试单"。',
+      '这一轮试单所在的项目已经不在它的范围里，暂时接不下去。请先恢复这个项目的授权，再刷新查看能否继续；不打算恢复的话，点"重跑试单"开新的一轮。',
+    role_unavailable:
+      '角色文件现在有问题（读不出来，或类别和已签发的凭据对不上），暂时接不下去。请先修好角色文件，再刷新查看能否继续。',
   }
 
   /**
@@ -542,7 +550,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     if (!shown.ok) return roleNotFound(c)
     const { role: summary, credentials } = shown.data
     const role = summary.role
-    const latestRun = role ? deps.ledger.roleLatestTrialRun(id) : null
+    const latestRun = deps.ledger.roleLatestTrialRun(id)
     const latest = latestRun ? deps.trials.show(id, latestRun) : null
     const trial = latest?.ok ? latest.data : null
     const stored = recall(c.req.query('result'), id)
@@ -661,12 +669,23 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       // 详情页（会变成"找不到这个角色"），直接说清现状，没删掉的凭据文件照列。
       if ((await readPrincipal(deps.home, id)).state === 'absent') {
         await deps.settle?.()
-        return messagePage(c, status, '角色已删除，但删除记录没保存好', {
-          code: r.error.code,
-          message:
-            '凭据已全部撤销，角色文件已删除，但删除记录没能保存到配置仓库。请先检查配置仓库。',
-          problems: files.map((f) => `这份凭据文件没能删掉，请手动删除：${f}`),
-        })
+        return c.html(
+          page(
+            <RemovedPage
+              id={hide(id)}
+              revoked={[]}
+              files={[]}
+              affected={hideAll(deps.principals.affectedWithoutCredentials(id))}
+              error={{
+                code: r.error.code,
+                message:
+                  '凭据已全部撤销，角色文件已删除，但删除记录没能保存到配置仓库。请先检查配置仓库。',
+                problems: files.map((f) => `这份凭据文件没能删掉，请手动删除：${f}`),
+              }}
+            />,
+          ),
+          status as ContentfulStatusCode,
+        )
       }
       return detail(c, id, status, { error: { ...pageError(r.error), problems: files } })
     }
@@ -748,7 +767,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
 
   // ---------- 撤销 ----------
 
-  write('/roles/:id/credentials/:cid/revoke', async (c) => {
+  write('/roles/:id/credentials/:cid/revoke', async (c, form) => {
     const id = c.req.param('id') ?? ''
     const cid = c.req.param('cid') ?? ''
     const shown = await deps.principals.show(id)
@@ -777,12 +796,17 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
                 credential: hide(cid),
                 file:
                   typeof file?.path === 'string' && file.removed !== true ? hide(file.path) : null,
+                // 已在内存里撤销：它若已没有有效凭据，手里的任务这次就要列出来。
+                affected: hideAll(deps.principals.affectedWithoutCredentials(id)),
               },
             }
           : {}),
       })
     }
     await deps.settle?.()
+    // "重试保存撤销"再来时凭据早已是撤销状态，服务按约定给空分组；这个标志只决定展示方式：
+    // 现查这个角色已没有有效凭据时手里的任务（不从表单收任务编号或分组）。
+    const retried = formValue(form, 'retry') === '1'
     const ticket = keep({
       kind: 'result',
       role: id,
@@ -790,7 +814,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         kind: 'revoked',
         credential: r.data.credential.id,
         file: r.data.credential_file,
-        affected: r.data.affected,
+        affected: retried ? deps.principals.affectedWithoutCredentials(id) : r.data.affected,
       },
     })
     return c.redirect(roleHref(id, ticket), 303)

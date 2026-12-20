@@ -217,6 +217,75 @@ describe('撤销与删除只成功了一部分', () => {
   })
 })
 
+describe('只成功了一部分时它手里的任务', () => {
+  /** 页面上一项受影响任务（到 </li> 为止）。 */
+  const affectedItem = (html: string, id: string) => {
+    const start = html.indexOf(`data-affected-task="${id}"`)
+    if (start < 0) return null
+    return html.slice(start, html.indexOf('</li>', start))
+  }
+
+  test('只有一份凭据的角色手里有任务：撤销首次没保存就列出任务；恢复后"重试保存撤销"成功也列出，不说没有任务', async () => {
+    const e = await setup()
+    const task = await e.create({ goal: '它在做的任务' })
+    expect((await e.roleCall(3, 'POST', `/v1/tasks/${task.id}/claim`, {})).status).toBe(200)
+    const unlock = readOnly(dirname(hubTokensPath(e.home)))
+    const failed = await e.post('/ui/roles/bot2/credentials/tok_000000000003/revoke')
+    expect(failed.status).toBeGreaterThanOrEqual(500)
+    expect(failed.html).toContain('data-revoke-retry="tok_000000000003"')
+    expect(failed.html).toContain('撤销还没保存进登记表')
+    expect(failed.html).toContain('<input type="hidden" name="retry" value="1"/>')
+    const first = affectedItem(failed.html, task.id)
+    expect(first).toContain(`任务编号 <code>${task.id}</code>`)
+    expect(first).toContain(`href="/ui/tasks/${task.id}#handoff"`)
+    expect(first).toContain('接管')
+    expect(failed.html).toContain('data-group="running"')
+    expect(registryIds(e).find((t) => t.id === 'tok_000000000003')?.revoked_at).toBeNull()
+
+    unlock()
+    const retried = await e.post('/ui/roles/bot2/credentials/tok_000000000003/revoke', {
+      retry: '1',
+    })
+    expect(retried.status).toBe(303)
+    const page = await e.get(retried.location ?? '')
+    expect(page.html).toContain('data-revoked="tok_000000000003"')
+    expect(page.html).not.toContain('这次操作没有需要另行安排的任务')
+    const again = affectedItem(page.html, task.id)
+    expect(again).toContain(`任务编号 <code>${task.id}</code>`)
+    expect(again).toContain('接管')
+    expect(again).toContain('转给别的角色')
+    expect(registryIds(e).find((t) => t.id === 'tok_000000000003')?.revoked_at).not.toBeNull()
+    // 领取仍有效：中枢不自动放回。
+    expect(e.store.activeClaim(task.id)?.claimant).toBe('role:bot2')
+  })
+
+  test('删除已生效但没提交到配置仓库：保留错误码、说明和逐条残留文件，同时列出它手里的任务与处理入口', async () => {
+    const e = await setup()
+    const task = await e.create({ goal: '它在做的任务' })
+    expect((await e.roleCall(3, 'POST', `/v1/tasks/${task.id}/claim`, {})).status).toBe(200)
+    const { r } = await issueOnPage(e, 'bot2', '给乙')
+    const file = unescapeHtml(/凭据文件：<code>([^<]+)<\/code>/.exec(r.html)?.[1] ?? '')
+    const lock = join(raindownPaths(e.home).config, '.git', 'index.lock')
+    writeFileSync(lock, '')
+    restores.push(() => rmSync(lock, { force: true }))
+    readOnly(credentialsDir(e.home))
+    const removed = await e.post('/ui/roles/bot2/remove')
+    expect(removed.status).toBeGreaterThanOrEqual(500)
+    expect(removed.html).toContain('data-error-code="config_commit_failed"')
+    expect(removed.html).toContain(
+      '凭据已全部撤销，角色文件已删除，但删除记录没能保存到配置仓库。请先检查配置仓库。',
+    )
+    expect(removed.html).toContain(`这份凭据文件没能删掉，请手动删除：${file}`)
+    expect(removed.html).not.toContain('找不到这个角色')
+    expect(removed.html).not.toContain('这次操作没有需要另行安排的任务')
+    const item = affectedItem(removed.html, task.id)
+    expect(item).toContain(`任务编号 <code>${task.id}</code>`)
+    expect(item).toContain(`href="/ui/tasks/${task.id}#handoff"`)
+    expect(item).toContain('接管')
+    expect(existsSync(principalPath(e.home, 'bot2'))).toBe(false)
+  })
+})
+
 describe('接不下去的试单', () => {
   const stoppedPages = async (e: UiEnv, role: string, run: string, after: string) => {
     const pages = [
@@ -270,6 +339,51 @@ describe('接不下去的试单', () => {
     for (const html of await stoppedPages(e, 'bot', run, edited.location ?? '')) {
       expect(html).toContain('这一轮试单所在的项目已经不在它的范围里')
       expect(html).not.toContain('data-trial-prompt')
+    }
+    expect(e.store.seq()).toBe(seq)
+    expect(e.store.getTask(main)?.status).toBe('running')
+  })
+
+  test('角色文件异常：列表、详情与原试单地址说法一致（保留进度、不给提示词）；类别与凭据不符同样停下；恢复原文件后同一轮可继续；账本不变', async () => {
+    const e = await setup()
+    const started = await e.post('/ui/roles/helper/trials')
+    const run = /\/trials\/(tr-[0-9a-f]{12})/.exec(started.location ?? '')?.[1] ?? ''
+    const shown = e.trials?.show('helper', run)
+    if (!shown?.ok) throw new Error('试单不在')
+    const main = shown.data.main_task_id
+    expect((await e.roleCall(1, 'POST', `/v1/tasks/${main}/claim`, {})).status).toBe(200)
+    const original = readFileSync(principalPath(e.home, 'helper'), 'utf8')
+    const seq = e.store.seq()
+    const listItem = async () => {
+      const html = (await e.get('/ui/roles')).html
+      const start = html.indexOf('data-role-id="helper"')
+      return html.slice(start, html.indexOf('</li>', start))
+    }
+    const views = async () => [
+      (await e.get('/ui/roles/helper')).html,
+      (await e.get(`/ui/roles/helper/trials/${run}`)).html,
+    ]
+
+    for (const broken of ['name: [\n', original.replace('kind: human', 'kind: automated')]) {
+      expect(broken).not.toBe(original)
+      writeFileSync(principalPath(e.home, 'helper'), broken)
+      expect(await listItem()).toContain('最近一次试单：还没做完')
+      for (const html of await views()) {
+        expect(html).toContain(`data-trial-run="${run}"`)
+        expect(html).toContain('data-step="claimed" data-passed="true"')
+        expect(html).toContain('角色文件现在有问题')
+        expect(html).toContain('请先修好角色文件，再刷新查看能否继续')
+        expect(html).not.toContain('data-trial-prompt')
+        expect(html).not.toContain('还没跑过试单')
+      }
+      // 中枢同样拒绝这个角色的调用。
+      expect((await e.roleCall(1, 'GET', `/v1/tasks/${main}`)).status).toBeGreaterThanOrEqual(400)
+    }
+
+    writeFileSync(principalPath(e.home, 'helper'), original)
+    for (const html of await views()) {
+      expect(html).not.toContain('data-trial-stopped')
+      expect(html).toContain('data-trial-prompt')
     }
     expect(e.store.seq()).toBe(seq)
     expect(e.store.getTask(main)?.status).toBe('running')

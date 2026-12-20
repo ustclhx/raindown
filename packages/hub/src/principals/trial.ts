@@ -351,12 +351,18 @@ export function createTrialService(deps: TrialServiceDeps): TrialService {
       }
       const loaded = await principals(roleId)
       if (!loaded.ok) return ok({ continuable: false, reason: 'role_unavailable' })
+      // 角色文件的类别与已签发的凭据不一致时，中枢会拒绝这个角色的调用（与认证同一条规则）；
+      // 没有签发记录时不据此拒绝。
+      const records = tokens.list().filter((t) => t.role?.id === roleId)
+      if (records.some((t) => t.role?.kind !== loaded.data.kind)) {
+        return ok({ continuable: false, reason: 'role_unavailable' })
+      }
       const main = ledger.getTask(trial.main_task_id)
       if (!main || !loaded.data.workspaces.includes(main.workspace)) {
         return ok({ continuable: false, reason: 'workspace_removed' })
       }
       if (trial.credential_id !== null) {
-        const record = tokens.list().find((t) => t.id === trial.credential_id)
+        const record = records.find((t) => t.id === trial.credential_id)
         if (!record || record.revoked_at !== null) {
           return ok({ continuable: false, reason: 'credential_revoked' })
         }

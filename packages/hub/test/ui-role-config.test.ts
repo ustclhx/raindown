@@ -150,4 +150,49 @@ describe('复制工具的配置', () => {
     expect(page.html).toContain(`<option value="${b.credential}" selected`)
     expect(configBlocks(page.html)).toEqual(expected(e, 'claude', b.file))
   })
+
+  test('重选凭据时留空：失效 → 不选直接点"重新生成" → 切换工具，全程不生成配置，链接保留空的凭据参数；完全没带参数时才取最新', async () => {
+    const e = await setup()
+    const a = await issued(e, '给甲')
+    const b = await issued(e, '给乙')
+    expect((await e.post(`/ui/roles/helper/credentials/${a.credential}/revoke`)).status).toBe(303)
+    const stale = await e.get(a.next.replace('#config', ''))
+    expect(stale.html).toContain('<select id="cfg-credential" name="credential" required')
+    expect(stale.html).toContain('<option value="" selected')
+    // 不选，直接点"重新生成"：表单提交的是空的 credential=。
+    const blank = await e.get('/ui/roles/helper?tool=claude&credential=&service=raindown')
+    expect(configBlocks(blank.html)).toEqual([])
+    expect(blank.html).toContain('还没有选凭据，没有生成配置')
+    expect(blank.html).not.toContain(`<option value="${b.credential}" selected`)
+    for (const tool of TOOLS) {
+      const link = toolLink(blank.html, tool)
+      expect(link).toBe(`/ui/roles/helper?tool=${tool}&credential=#config`)
+      const page = await e.get(link.replace('#config', ''))
+      expect(configBlocks(page.html)).toEqual([])
+      expect(page.html).toContain('还没有选凭据')
+    }
+    // 地址里完全没有这一项：取最新的一份（乙）。
+    const none = await e.get('/ui/roles/helper?tool=codex')
+    expect(configBlocks(none.html)).toEqual(expected(e, 'codex', b.file))
+  })
+
+  test('格式合法但会被遮蔽的服务名：不生成配置，输入框和三个切换链接都不出现原值', async () => {
+    const e = await setup()
+    const svc = ['svc', 'sample', 'name'].join('_')
+    e.redactor.add('test/service', svc)
+    const a = await issued(e, '给甲')
+    const page = await e.get(
+      `/ui/roles/helper?tool=claude&credential=${a.credential}&service=${svc}`,
+    )
+    expect(page.status).toBe(200)
+    expect(configBlocks(page.html)).toEqual([])
+    expect(page.html).toContain('data-config-error')
+    expect(page.html).toContain('服务名或角色标识里有需要隐藏的内容，无法生成可复制的配置')
+    expect(page.html).not.toContain(svc)
+    for (const tool of TOOLS) {
+      const link = toolLink(page.html, tool)
+      expect(link).not.toContain(svc)
+      expect(link).toContain(`credential=${a.credential}`)
+    }
+  })
 })

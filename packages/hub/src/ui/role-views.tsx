@@ -417,6 +417,8 @@ export interface RevokeRetry {
   credential: string
   /** 没能删掉的凭据文件；删掉了为 null。 */
   file: string | null
+  /** 它已没有有效凭据时手里要你安排的任务（还有有效凭据时为空）。 */
+  affected: AffectedTasksView
 }
 
 export interface RoleDetailModel {
@@ -570,7 +572,7 @@ const configHref = (
   credential: string | null,
   service: string | null,
 ) =>
-  `${roleHref(id)}?tool=${tool}${credential ? `&credential=${encodeURIComponent(credential)}` : ''}${service ? `&service=${encodeURIComponent(service)}` : ''}#config`
+  `${roleHref(id)}?tool=${tool}${credential !== null ? `&credential=${encodeURIComponent(credential)}` : ''}${service ? `&service=${encodeURIComponent(service)}` : ''}#config`
 
 const ConfigSection: FC<{ model: RoleDetailModel }> = ({ model }) => {
   const cfg = model.config
@@ -595,7 +597,7 @@ const ConfigSection: FC<{ model: RoleDetailModel }> = ({ model }) => {
           <form method="get" action={roleHref(model.id)} class="task-form" data-form="config">
             <input type="hidden" name="tool" value={cfg.tool} />
             <label for="cfg-credential">用哪份凭据</label>
-            <select id="cfg-credential" name="credential">
+            <select id="cfg-credential" name="credential" required>
               {cfg.credential === null ? (
                 <option value="" selected>
                   请选一份凭据
@@ -666,11 +668,15 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
                 enctype="multipart/form-data"
                 data-form="revoke-retry"
               >
+                <input type="hidden" name="retry" value="1" />
                 <button type="submit" class="btn danger">
                   重试保存撤销
                 </button>
               </form>
             </div>
+          ) : null}
+          {model.revokeRetry && model.revokeRetry.affected.length > 0 ? (
+            <AffectedGroups affected={model.revokeRetry.affected} />
           ) : null}
           {model.result?.kind === 'revoked' ? (
             <p class="page-notice" role="status" data-revoked={model.result.credential}>
@@ -767,7 +773,7 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
           <section class="credentials-section" data-section="credentials">
             <h2>③ 凭据</h2>
             <p>
-              工具用凭据文件来证明自己是这个角色。签发后明文只显示一次；同一个角色的几份凭据共用这个角色的权限和领取。
+              工具用凭据文件来证明自己是这个角色。签发后明文只显示一次；同一个角色的几份凭据共用这个角色的权限和领取；试单要用领取时的同一份凭据交完。
             </p>
             {model.credentials.length === 0 ? <p class="empty-note">还没有签发过凭据</p> : null}
             <CredentialList model={model} />
@@ -867,16 +873,21 @@ export const RemovedPage: FC<{
   revoked: string[]
   files: string[]
   affected: AffectedTasksView
-}> = ({ id, revoked, files, affected }) => (
+  /** 删除已生效、但删除记录没保存好时的说明（没删掉的文件在它的问题列表里）。 */
+  error?: PageError | null
+}> = ({ id, revoked, files, affected, error = null }) => (
   <Shell title="角色已删除 · Raindown">
     <body>
       <TopBar current="roles" />
       <main class="task-page" data-removed-role={id}>
+        <ErrorBanner error={error} />
         <h1>角色 {id} 已删除</h1>
-        <p>
-          {revoked.length > 0 ? `它的 ${revoked.length} 份凭据都已失效。` : '它没有有效的凭据。'}
-          它没做完的试单已经结束。
-        </p>
+        {error ? null : (
+          <p>
+            {revoked.length > 0 ? `它的 ${revoked.length} 份凭据都已失效。` : '它没有有效的凭据。'}
+            它没做完的试单已经结束。
+          </p>
+        )}
         <LeftFiles files={files} />
         <AffectedGroups affected={affected} />
         <p>
