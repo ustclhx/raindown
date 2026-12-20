@@ -201,8 +201,13 @@ export function createInboxPusher(o: InboxPusherOptions): InboxPusher {
       const at = t.finished_at === null ? Number.NaN : Date.parse(t.finished_at)
       return at >= from && at < to
     }
-    const done = ledger.listTasks({ status: 'done', limit: 100_000 }).filter(yesterday)
-    const failed = ledger.listTasks({ status: 'failed', limit: 100_000 }).filter(yesterday)
+    // 试单不算正常任务的完成与失败（add-role-claims D13：试单不产生失败提醒）。
+    const done = ledger
+      .listTasks({ status: 'done', trial: 'exclude', limit: 100_000 })
+      .filter(yesterday)
+    const failed = ledger
+      .listTasks({ status: 'failed', trial: 'exclude', limit: 100_000 })
+      .filter(yesterday)
     const open = ledger.listInboxItems({ state: 'open', limit: 10_000 })
     const policy = open.filter((i) => i.source === 'policy')
     const retries = open.filter((i) => i.source === 'task_retry' && i.level === 'digest')

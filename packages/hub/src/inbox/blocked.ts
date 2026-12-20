@@ -25,7 +25,7 @@ export function clipChars(text: string, max: number): string {
 
 /**
  * 各展示渠道共用上报字段，避免再从终端片段提取问题或选项。
- * 交付任务（D7）的来源写"领取人上报"，卡住时列出缺什么、试过什么；不引用角色、执行器或节点。
+ * 交付任务（D7）的来源写"领取人上报"，卡住时列出缺什么、试过什么；不引用执行配置、执行器或节点。
  */
 export function blockedText(
   payload: EventOf<'task.blocked'>['payload'],

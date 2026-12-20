@@ -258,9 +258,9 @@
 
 目标：本节独占收件箱的开关与重启补偿；第 5、6 节只产事件。对应 Scenario：task-stage 全部；inbox 全部。
 
-- [ ] 7.1 `taskStage`：`blocked(claim_expired)` → `waiting-human-reassign`，放在第一条（到期前有未回答提问时也是它）；作废的结果单不算"最新一份"。
-- [ ] 7.2 看板分列："等你安排"进"等你"。
-- [ ] 7.3 收件箱：`task.claim_expired` 开一条"领取到期"（写明角色名、领取时间、截止时间与可以怎么处理），没有回复动作；同一次到期只开一条（提问未答时任务在 `blocked`、不会到期）；换手、取消、终态关闭；换手时关闭提问条目；重启补偿认 `task.claim_expired`；试单提问带"试单"标记，`trial_finished`（含 `superseded`）时关闭；试单不产生到期、失败提醒；正文用"执行配置"替换指托管配置的"角色"。
+- [x] 7.1 `taskStage`：`blocked(claim_expired)` → `waiting-human-reassign`，放在第一条（到期前有未回答提问时也是它）；作废的结果单不算"最新一份"。
+- [x] 7.2 看板分列："等你安排"进"等你"。
+- [x] 7.3 收件箱：`task.claim_expired` 开一条"领取到期"（写明角色名、领取时间、截止时间与可以怎么处理），没有回复动作；同一次到期只开一条（提问未答时任务在 `blocked`、不会到期）；换手、取消、终态关闭；换手时关闭提问条目；重启补偿认 `task.claim_expired`；试单提问带"试单"标记，`trial_finished`（含 `superseded`）时关闭；试单不产生到期、失败提醒；正文用"执行配置"替换指托管配置的"角色"。
 
 **完成标准**
 - 上列 Scenario 各一条测试；`task-stage.test.ts` 的表驱动用例加"到期""到期前有提问"两行，阶段与分列分别断言。

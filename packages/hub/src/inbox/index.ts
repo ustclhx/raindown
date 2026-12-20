@@ -87,6 +87,7 @@ export async function startInbox(o: InboxServiceOptions): Promise<InboxService> 
   const config = () => current
   const reactor = createInboxReactor({
     ledger: o.ledger,
+    home: o.home,
     config,
     cursorPath: join(raindownPaths(o.home).state, 'inbox-reactor.json'),
     ...(o.logger ? { logger: o.logger } : {}),

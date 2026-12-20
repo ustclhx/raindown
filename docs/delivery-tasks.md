@@ -122,7 +122,7 @@ raindown task retry <任务编号>
 raindown task list                         # 全部任务，"种类"一列写着交付或托管
 raindown task list --kind delivery         # 只看交付任务
 raindown task list --stage unclaimed       # 只看待领的交付任务
-raindown task list --stage waiting-human   # 等你处理的（验收、回答、授权）
+raindown task list --stage waiting-human   # 等你处理的（验收、回答、授权、领取到期等你安排）
 ```
 
 ## 约定：交结果单时要填什么、怎么验收

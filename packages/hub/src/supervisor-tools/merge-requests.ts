@@ -528,7 +528,7 @@ function requestBody(e: MergeEligibility, wakeTaskId: string): string {
   const v = e.verdict
   const lines = [
     `PR：${e.pr}`,
-    `审查结论：${v.verdict}（审查任务 ${e.review.id}，角色 ${e.review.contract.role}）`,
+    `审查结论：${v.verdict}（审查任务 ${e.review.id}，执行配置 ${e.review.contract.role}）`,
     `reviewed_sha：${e.reviewed_sha}`,
     `开出 PR 的任务：${e.dev.id}（${e.dev.contract.role}）`,
     `仓库：${e.repo}`,

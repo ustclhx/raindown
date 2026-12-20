@@ -695,5 +695,5 @@ worker 目前用中枢所在机器的 `gh` 登录在 PR 上发评论与审查—
 细则：你已回复、正在送达时不再显示"等人"；已请求取消的任务只显示 `working` 或 `queued`；重试或新派工不沿用上一轮交付物的"等人审阅"。
 
 阶段显示在 `raindown task list`（默认把"等人……"排在最前）、`raindown task show`、收件箱条目与 `raindown supervisor status` 中。
-`raindown task list --stage <阶段>` 按阶段过滤，`--stage waiting-human` 同时列出等人授权、等人回答与等人审阅。
+`raindown task list --stage <阶段>` 按阶段过滤，`--stage waiting-human` 同时列出等人授权、等人回答、等人审阅与等你安排（角色领取到期的交付任务）。
 收件箱的 `task_stage` 字段要求 CLI 与中枢同步升级，见 [daemon.md](daemon.md#任务阶段cli-必须与中枢同步升级)。

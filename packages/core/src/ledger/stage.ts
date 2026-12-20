@@ -5,7 +5,7 @@ import type { LedgerEvent } from './events.ts'
 import { isTerminalStatus, type TaskView } from './task.ts'
 
 export const taskStageSchema = z.enum([
-  // 角色的领取到期，等使用者换手或取消（add-role-claims D10；派生规则在第 7 节）。
+  // 角色的领取到期，等使用者换手或取消（add-role-claims D10）。
   'waiting-human-reassign',
   'waiting-human-approval',
   'waiting-human-answer',
@@ -18,11 +18,8 @@ export const taskStageSchema = z.enum([
   'working',
 ])
 export type TaskStage = z.infer<typeof taskStageSchema>
-/** 列表的阶段筛选。"等你安排"要到第 7 节有了派生规则才开放筛选（add-role-claims 7.x），现在照旧拒绝。 */
-export const taskStageFilter = z.enum([
-  ...taskStageSchema.exclude(['waiting-human-reassign']).options,
-  'waiting-human',
-])
+/** 列表的阶段筛选：任一阶段，或 `waiting-human`（"等你"一列的全部阶段）。 */
+export const taskStageFilter = z.enum([...taskStageSchema.options, 'waiting-human'])
 
 export const TASK_STAGE_LABELS: Readonly<Record<TaskStage, string>> = {
   'waiting-human-reassign': '等你安排',
@@ -38,7 +35,7 @@ export const TASK_STAGE_LABELS: Readonly<Record<TaskStage, string>> = {
 }
 
 /**
- * 看板的四列（add-delivery-tasks D11）：等你（等人授权、回答、审阅）、待领（待领与排队）、
+ * 看板的四列（add-delivery-tasks D11；add-role-claims D10）：等你（等人授权、回答、审阅，等你安排）、待领（待领与排队）、
  * 进行中（其他未结束的阶段）、完成（done、failed、cancelled）。由阶段与状态派生，不另存。
  */
 export const BOARD_COLUMNS = ['waiting_you', 'todo', 'doing', 'done'] as const
@@ -52,8 +49,10 @@ export const BOARD_COLUMN_LABELS: Readonly<Record<BoardColumn, string>> = {
   done: '完成',
 }
 
+/** 等使用者处理的阶段（看板"等你"一列，列表的 `waiting-human` 筛选与置顶）。 */
 export function isWaitingHumanStage(stage: TaskStage | null): boolean {
   return (
+    stage === 'waiting-human-reassign' ||
     stage === 'waiting-human-approval' ||
     stage === 'waiting-human-answer' ||
     stage === 'waiting-human-review'
@@ -71,14 +70,28 @@ export function boardColumn(task: TaskView, stage: TaskStage | null): BoardColum
 }
 
 /**
- * 交付任务的阶段（D11）：只看最新一份提交，已退回的旧提交不影响。
- * 提问与其他卡住都由使用者解开，一律算等人回答。
+ * 交付任务的阶段（D11；add-role-claims D10）：
+ * 1. 领取到期（`blocked(claim_expired)`）是"等你安排"，放在第一条：到期前有没回答的提问也是它；
+ * 2. 提问与其他卡住都由使用者解开，一律算等人回答；
+ * 3. 等验收只看最新一份没作废的结果单，已退回或换手作废的旧结果单不影响。
  */
 function deliveryStage(task: TaskView, events: readonly LedgerEvent[]): TaskStage {
+  if (task.status === 'blocked' && task.blocked?.reason === 'claim_expired') {
+    return 'waiting-human-reassign'
+  }
   if (task.status === 'blocked') return 'waiting-human-answer'
   if (task.status === 'queued') return 'unclaimed'
   if (task.status === 'verifying') {
-    const latest = events.findLast((event) => event.type === 'task.submitted')
+    const voided = new Set(
+      events.flatMap((event) =>
+        event.type === 'task.handed_off' && event.payload.voided_submission_id !== undefined
+          ? [event.payload.voided_submission_id]
+          : [],
+      ),
+    )
+    const latest = events.findLast(
+      (event) => event.type === 'task.submitted' && !voided.has(event.payload.submission_id),
+    )
     if (latest?.type === 'task.submitted') {
       const id = latest.payload.submission_id
       const decided = events.some(
