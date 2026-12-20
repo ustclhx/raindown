@@ -17,7 +17,7 @@ import { type Context, Hono } from 'hono'
 import { endpointGuard, jsonBody, respond } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { roleBriefOf } from '../ledger/tasks.ts'
-import { callerFrom } from '../principals/caller.ts'
+import { callerFrom, currentCaller } from '../principals/caller.ts'
 import { type DeliveryService, roleCreatedTask } from './service.ts'
 
 /**
@@ -56,8 +56,14 @@ export function createDeliveryRoutes(
         )
       }
       const body = await jsonBody(c, false)
-      if (!body.ok) return respond(c, body, createTaskData)
-      const caller = callerOf(c)
+      if (!body.ok)
+        return respond(c, body, auth?.kind === 'role' ? roleCreateTaskData : createTaskData)
+      // 读完请求体之后重新认一次角色：能力、项目按此刻的角色文件。
+      const fresh = await currentCaller(c)
+      if (!fresh.ok) {
+        return respond(c, fresh, auth?.kind === 'role' ? roleCreateTaskData : createTaskData)
+      }
+      const caller = fresh.data
       const r = await delivery.createTask(body.data, {
         caller,
         ...(auth?.kind === 'wake' ? { wake: { task_id: auth.wake.task_id } } : {}),
@@ -85,12 +91,16 @@ export function createDeliveryRoutes(
       }
     }
     const body = await jsonBody(c, true)
-    const caller = callerOf(c)
-    if (caller.kind !== 'role') {
+    if (auth?.kind !== 'role') {
       if (!body.ok) return respond(c, body, claimTaskData)
-      return respond(c, delivery.claimTask(id, body.data, { caller }), claimTaskData)
+      return respond(c, delivery.claimTask(id, body.data, { caller: callerOf(c) }), claimTaskData)
     }
     if (!body.ok) return respond(c, body, roleClaimTaskData)
+    // 读完请求体之后重新认一次角色：项目、领取时长按此刻的角色文件，凭据此刻仍要有效。
+    const fresh = await currentCaller(c)
+    if (!fresh.ok) return respond(c, fresh, roleClaimTaskData)
+    const caller = fresh.data
+    if (caller.kind !== 'role') return respond(c, taskNotFound(id), roleClaimTaskData)
     const r = delivery.claimTask(id, body.data, { caller })
     if (!r.ok) return respond(c, r, roleClaimTaskData)
     // 领取成功后按最新快照生成任务说明（D8）。说明生成失败时领取照样有效：如实告诉调用方，不当成没领到。

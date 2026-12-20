@@ -110,6 +110,12 @@ async function world(o: { principal?: Principal; tasks?: (s: LedgerStore) => Tas
     createTaskService({ ledger: proxy, workspaceExists: () => true, roles: anyRole })
   const hits: string[] = []
   const delivery = deliveryStub(hits)
+  const roleIdentity = {
+    id: CRED,
+    actor: `role:${ROLE}`,
+    remote: false,
+    role: { id: ROLE, kind: 'automated' as const, delegate: false },
+  }
   const shutdown = new AbortController()
   cleanups.push(() => shutdown.abort())
   const app = createHubApp({
@@ -121,13 +127,9 @@ async function world(o: { principal?: Principal; tasks?: (s: LedgerStore) => Tas
         t === BOUND_TOKEN
           ? { id: 'tok_00000000b0b0', actor: 'codex', remote: false }
           : t === roleSecret(2)
-            ? {
-                id: CRED,
-                actor: `role:${ROLE}`,
-                remote: false,
-                role: { id: ROLE, kind: 'automated', delegate: false },
-              }
+            ? roleIdentity
             : null,
+      active: (id: string) => (id === CRED ? roleIdentity : null),
     } as unknown as HubTokenStore,
     principals: async () => ok(o.principal ?? principal()),
     wakeTokens: {

@@ -168,6 +168,46 @@ export async function deliveryEnv(
     const text = await res.text()
     return { status: res.status, body: JSON.parse(text) as ResponseJson, text }
   }
+  /**
+   * 请求体由测试控制什么时候发完的角色请求：`opened` 在路由第一次读请求体时完成，`release()` 之后才交出
+   * 请求体；`reads()` 是路由读请求体的次数（读之前就被拒的请求为 0）。
+   */
+  function slowRoleCall(n: number, path: string, body: unknown) {
+    let reads = 0
+    let opened!: () => void
+    const openedP = new Promise<void>((r) => {
+      opened = r
+    })
+    let release!: () => void
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    let sent = false
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        async pull(ctrl) {
+          reads++
+          if (sent) return ctrl.close()
+          opened()
+          await gate
+          sent = true
+          ctrl.enqueue(new TextEncoder().encode(JSON.stringify(body)))
+        },
+      },
+      { highWaterMark: 0 },
+    )
+    const response = (async () => {
+      const res = await app.request(path, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${roleSecret(n)}`, 'Content-Type': 'application/json' },
+        body: stream,
+        duplex: 'half',
+      } as RequestInit)
+      const text = await res.text()
+      return { status: res.status, body: JSON.parse(text) as ResponseJson, text }
+    })()
+    return { opened: openedP, release, response, reads: () => reads }
+  }
   /** 以第 n 份角色凭据构造的客户端（身份按凭据所属角色声明）。 */
   const roleClient = (n: number) => {
     const id =
@@ -312,6 +352,8 @@ export async function deliveryEnv(
     client,
     roleClient,
     roleCall,
+    slowRoleCall,
+    tokens: tokenStore,
     rejections,
     call,
     post,
@@ -332,9 +374,12 @@ export async function deliveryEnv(
   }
 }
 
+/** 24 个字符的角色标识（标识的最大长度），键的边界用例用。 */
+export const LONG_ROLE = 'long-role-name-for-keys1'
+
 /**
- * 角色夹具（第 5 节）：`helper` 是人带着的助手（代交凭据 1 与 4，同类别重建用），`bot`、`bot2` 是自动化角色；
- * `bot` 能建任务。都能进 WS，`bot` 还能进 OTHER_WS。
+ * 角色夹具（第 5 节）：`helper` 是人带着的助手（代交凭据 1 与 4），`bot`、`bot2` 是自动化角色；
+ * `bot` 能建任务。都能进 WS，`bot` 还能进 OTHER_WS。LONG_ROLE（凭据 5）能建任务，测键的长度边界。
  */
 export const ROLES = {
   helper: {
@@ -354,6 +399,10 @@ export const ROLES = {
   bot2: {
     file: { name: '整理机器人', kind: 'automated', workspaces: [WS], claim_minutes: 30 },
     creds: [3],
+  },
+  [LONG_ROLE]: {
+    file: { name: '长标识角色', kind: 'automated', workspaces: [WS], can: ['task_create'] },
+    creds: [5],
   },
 } as const
 

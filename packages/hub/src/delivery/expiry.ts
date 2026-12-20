@@ -44,17 +44,23 @@ export function writeClaimExpiry(
   return written.ok ? ok(null) : written
 }
 
-/** 扫一次：取一次时钟，`running` 的交付任务里有效领取已到期的各写一条到期事件。返回写了几条。 */
+/**
+ * 扫一次：取一次时钟，`running` 的交付任务里有效领取已到期的各写一条到期事件。返回写了几条。
+ * 某一张写失败时记下任务编号与错误码，继续下一张；它仍是有效领取，下一轮照常重试。
+ */
 export function sweepExpiredClaims(
   ledger: Pick<LedgerStore, 'append' | 'listTasks'>,
   now: () => number,
+  logger?: { warn(message: string, detail?: unknown): void },
 ): number {
   const at = now()
   let written = 0
   for (const task of ledger.listTasks({ status: 'running', kind: 'delivery', limit: -1 })) {
     const claim = task.claim
     if (!claim || !isClaimDue(claim, at)) continue
-    if (writeClaimExpiry(ledger, task, claim, at).ok) written++
+    const r = writeClaimExpiry(ledger, task, claim, at)
+    if (r.ok) written++
+    else logger?.warn('领取到期写入失败', { task_id: task.id, code: r.error.code })
   }
   return written
 }
@@ -65,7 +71,7 @@ export function startClaimExpiry(o: {
   clock: Pick<HubClock, 'now' | 'setTimeout'>
   logger?: { warn(message: string, detail?: unknown): void }
 }): () => void {
-  const sweep = () => sweepExpiredClaims(o.ledger, () => o.clock.now())
+  const sweep = () => sweepExpiredClaims(o.ledger, () => o.clock.now(), o.logger)
   try {
     sweep()
   } catch (err) {

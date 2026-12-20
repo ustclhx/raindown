@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import type { Caller, Principal } from '@raindown/core'
 import { createDeliveryService, type DeliveryLedger } from '../src/delivery/service.ts'
 import { workspaceCheckFromHome } from '../src/index.ts'
-import { deliveryEnv, type Env, OTHER_WS, ROLES, WS } from './delivery-fixtures.ts'
+import { deliveryEnv, type Env, LONG_ROLE, OTHER_WS, ROLES, WS } from './delivery-fixtures.ts'
 import { writePrincipal } from './roles-fixtures.ts'
 
 /**
@@ -51,6 +51,28 @@ const roleCaller = (
   },
   credential: { id: 'tok_00000000abcd', kind, delegate: kind === 'human' },
 })
+
+/** 包一层记录账本调用的交付服务（查询次数、是否查键）。 */
+const counted = (e: Env) => {
+  const calls: string[] = []
+  const ledger = new Proxy(e.store, {
+    get(target, prop, receiver) {
+      const v = Reflect.get(target, prop, receiver)
+      if (typeof v !== 'function') return v
+      return (...args: unknown[]) => {
+        calls.push(String(prop))
+        return v.apply(target, args)
+      }
+    },
+  }) as DeliveryLedger
+  const service = createDeliveryService({
+    ledger,
+    home: e.home,
+    workspaceExists: workspaceCheckFromHome(e.home),
+    now: e.clock,
+  })
+  return { calls, service }
+}
 
 describe('抢单', () => {
   test('20 轮两个角色同时领新任务：每轮恰一个新领取、一条事件，另一方 already_claimed；赢家再领返回原编号', async () => {
@@ -215,8 +237,10 @@ describe('建任务', () => {
   test('没有建任务能力的角色在读请求体之前 403 forbidden；有能力的建成，记 created_by 为角色', async () => {
     const e = await setup()
     const seq = e.store.seq()
-    const denied = await e.roleCall(1, 'POST', '/v1/delivery-tasks', 'not-json' as unknown)
+    const slow = e.slowRoleCall(1, '/v1/delivery-tasks', { goal: 'g', workspace: WS })
+    const denied = await slow.response
     expect([denied.status, denied.body.error.code]).toEqual([403, 'forbidden'])
+    expect(slow.reads()).toBe(0)
     expect(e.store.seq()).toBe(seq)
     const made = await createAs(e, 2, { goal: '整理反馈', workspace: WS })
     expect([made.status, made.body.data.created]).toEqual([201, true])
@@ -238,26 +262,6 @@ describe('建任务', () => {
       'unknown_workspace',
     )
     const bot = roleCaller({ id: 'bot', workspaces: [WS] })
-    const counted = (e: Env) => {
-      const calls: string[] = []
-      const ledger = new Proxy(e.store, {
-        get(target, prop, receiver) {
-          const v = Reflect.get(target, prop, receiver)
-          if (typeof v !== 'function') return v
-          return (...args: unknown[]) => {
-            calls.push(String(prop))
-            return v.apply(target, args)
-          }
-        },
-      }) as DeliveryLedger
-      const service = createDeliveryService({
-        ledger,
-        home: e.home,
-        workspaceExists: workspaceCheckFromHome(e.home),
-        now: e.clock,
-      })
-      return { calls, service }
-    }
     const ca = counted(a)
     const cb = counted(b)
     const body = { goal: 'g', workspace: WS, parent: hiddenParent.id }
@@ -271,6 +275,36 @@ describe('建任务', () => {
     // 看得到的父任务：建成。
     const ok = await createAs(a, 2, { goal: 'g', workspace: WS, parent: visibleParent.id })
     expect(ok.status).toBe(201)
+  })
+
+  test('看得到的跨项目父任务：已命中的键与新键都是 workspace_mismatch，不查键、不写', async () => {
+    const e = await setup()
+    const parent = await e.create({ workspace: OTHER_WS })
+    const bot = roleCaller({ id: 'bot', workspaces: [WS, OTHER_WS] })
+    const first = await e.delivery.createTask(
+      { goal: 'g', workspace: WS, idempotency_key: 'k' },
+      { caller: bot },
+    )
+    expect(first.ok).toBe(true)
+    const seq = e.store.seq()
+    for (const key of ['k', 'fresh']) {
+      const c = counted(e)
+      const r = await c.service.createTask(
+        { goal: 'g', workspace: WS, parent: parent.id, idempotency_key: key },
+        { caller: bot },
+      )
+      expect(!r.ok && r.error.code).toBe('workspace_mismatch')
+      expect(c.calls).not.toContain('findTaskByIdempotencyKey')
+    }
+    // 经真实路由同样如此。
+    const http = await createAs(e, 2, {
+      goal: 'g',
+      workspace: WS,
+      parent: parent.id,
+      idempotency_key: 'k',
+    })
+    expect(http.body.error.code).toBe('workspace_mismatch')
+    expect(e.store.seq()).toBe(seq)
   })
 
   test('键：使用者与角色同一个键各建一张，重建投影后各自取回自己的；角色响应里是原键', async () => {
@@ -304,25 +338,23 @@ describe('建任务', () => {
     expect(e.store.seq()).toBe(seq)
   })
 
-  test('键：24 字符角色用 200 字符原键建任务并重试，重建后仍命中同一张且返回原键；201 字符被拒', async () => {
+  test('键：24 字符角色经真实路由用 200 字符原键新建、重试、重建投影后再取，三次都返回原键；201 字符 400', async () => {
     const e = await setup()
-    const long = roleCaller({ id: 'r'.repeat(24) })
     const key = 'k'.repeat(200)
     const body = { goal: 'g', workspace: WS, idempotency_key: key }
-    const first = await e.delivery.createTask(body, { caller: long })
-    if (!first.ok) throw new Error(first.error.message)
-    const retry = await e.delivery.createTask(body, { caller: long })
-    if (!retry.ok) throw new Error(retry.error.message)
-    expect([retry.data.created, retry.data.task.id]).toEqual([false, first.data.task.id])
+    const first = await createAs(e, 5, body)
+    const retry = await createAs(e, 5, body)
     expect(e.store.rebuild().ok).toBe(true)
-    const rebuilt = await e.delivery.createTask(body, { caller: long })
-    if (!rebuilt.ok) throw new Error(rebuilt.error.message)
-    expect(rebuilt.data.task.id).toBe(first.data.task.id)
-    const tooLong = await e.delivery.createTask(
-      { ...body, idempotency_key: 'k'.repeat(201) },
-      { caller: long },
+    const rebuilt = await createAs(e, 5, body)
+    const replies = [first, retry, rebuilt]
+    expect(replies.map((r) => r.status)).toEqual([201, 200, 200])
+    expect(replies.map((r) => r.body.data.task.idempotency_key)).toEqual([key, key, key])
+    expect(new Set(replies.map((r) => r.body.data.task.id)).size).toBe(1)
+    expect(e.store.getTask(first.body.data.task.id)?.contract.idempotency_key).toBe(
+      `role:${LONG_ROLE}:${key}`,
     )
-    expect(!tooLong.ok && tooLong.error.code).toBe('invalid_arguments')
+    const tooLong = await createAs(e, 5, { ...body, idempotency_key: 'k'.repeat(201) })
+    expect([tooLong.status, tooLong.body.error.code]).toEqual([400, 'invalid_arguments'])
   })
 })
 
@@ -384,7 +416,7 @@ describe('上报与代交', () => {
     expect(a3.body.data.submission.decision.self_confirmed).toBe(true)
   })
 
-  test('同类别同名重建：新凭据续交旧领取成功；角色失去项目权限后看不到（到期见 delivery-expiry）', async () => {
+  test('同一角色的另一张凭据续交旧领取成功；角色失去项目权限后看不到（删除重建见 roles-manage，到期见 delivery-expiry）', async () => {
     const e = await setup()
     const task = await e.create()
     const c = (await claim(e, 1, task.id)).body.data.claim.claim_id

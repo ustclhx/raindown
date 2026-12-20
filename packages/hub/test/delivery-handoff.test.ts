@@ -211,7 +211,9 @@ describe('停手确认与陈旧请求', () => {
     const { id, claimId } = await botClaimed(e)
     const body = { mode: 'reassign', to: 'bot2', seen_claim_id: claimId, stop_confirmed: true }
     expect((await handoff(e, id, body)).status).toBe(200)
+    const seq = e.store.seq()
     expect((await handoff(e, id, body)).body.error.code).toBe('handoff_stale')
+    expect(e.store.seq()).toBe(seq)
     expect(e.store.taskClaims(id)).toHaveLength(2)
   })
 
@@ -226,6 +228,7 @@ describe('停手确认与陈旧请求', () => {
     })
     const bClaim = toB.body.data.claim.claim_id
     const back = { mode: 'reassign', to: 'bot', stop_confirmed: true }
+    const seq = e.store.seq()
     expect((await handoff(e, id, { ...back, seen_claim_id: claimId })).body.error.code).toBe(
       'handoff_stale',
     )
@@ -233,9 +236,23 @@ describe('停手确认与陈旧请求', () => {
       (await handoff(e, id, { mode: 'reassign', to: 'bot', seen_claim_id: bClaim })).body.error
         .code,
     ).toBe('stop_unconfirmed')
+    expect(e.store.seq()).toBe(seq)
     const ok = await handoff(e, id, { ...back, seen_claim_id: bClaim })
     expect(ok.status).toBe(200)
     expect(e.events(id).at(-1)?.payload).toMatchObject({ stop_confirmed_claim_id: bClaim })
+    // 转回之后重放第一次的换手（所见仍是 bot 最初那条）：handoff_stale，账本不变。
+    const after = e.store.seq()
+    expect(
+      (
+        await handoff(e, id, {
+          mode: 'reassign',
+          to: 'bot2',
+          seen_claim_id: claimId,
+          stop_confirmed: true,
+        })
+      ).body.error.code,
+    ).toBe('handoff_stale')
+    expect(e.store.seq()).toBe(after)
   })
 
   test('到期后再给原来的角色：不确认 stop_unconfirmed；确认后得到新领取，确认记在到期的那条上；旧编号交 claim_inactive、新编号成功', async () => {
@@ -264,7 +281,11 @@ describe('停手确认与陈旧请求', () => {
       false,
       fresh.claim_id,
     ])
+    const before = e.store.seq()
     expect((await report(e, 2, id, sheet(claimId))).body.error.code).toBe('claim_inactive')
+    // 指回之后重放没确认的那次请求：所见编号已不是最近一次领取，handoff_stale，账本不变。
+    expect((await handoff(e, id, body)).body.error.code).toBe('handoff_stale')
+    expect(e.store.seq()).toBe(before)
     expect((await report(e, 2, id, sheet(fresh.claim_id))).status).toBe(200)
   })
 
@@ -342,6 +363,38 @@ describe('停手确认与陈旧请求', () => {
     )
     expect(states).toEqual({ [s1]: 'returned', [s2]: 'void' })
   })
+
+  for (const first of ['放回待领', '签收', '取消'] as const) {
+    test(`等验收时另一个窗口先${first}，旧页面带旧结果单接管：handoff_stale，账本不变、没有新领取`, async () => {
+      const e = await setup()
+      const task = await e.create()
+      const c = await e.claim(task.id)
+      const s = await e.submitted(task.id, c)
+      const page = { seen_claim_id: c, seen_submission_id: s }
+      if (first === '放回待领') {
+        expect((await handoff(e, task.id, { mode: 'release', ...page })).status).toBe(200)
+      } else if (first === '签收') {
+        expect((await e.post(`/v1/tasks/${task.id}/accept`, { submission_id: s })).status).toBe(200)
+      } else {
+        expect((await e.post(`/v1/tasks/${task.id}/cancel`, {})).status).toBe(200)
+      }
+      const seq = e.store.seq()
+      const claims = e.store.taskClaims(task.id).length
+      const r = await handoff(e, task.id, { mode: 'takeover', ...page })
+      expect([r.status, r.body.error.code]).toEqual([409, 'handoff_stale'])
+      expect(e.store.seq()).toBe(seq)
+      expect(e.store.taskClaims(task.id)).toHaveLength(claims)
+      if (first === '放回待领') {
+        // 编号对得上（只带同一最近领取编号）时转给 bot2 照常成功。
+        const ok = await handoff(e, task.id, { mode: 'reassign', to: 'bot2', seen_claim_id: c })
+        expect(ok.status).toBe(200)
+      } else {
+        // 编号对得上但任务已结束：not_handoffable。
+        const done = await handoff(e, task.id, { mode: 'takeover', seen_claim_id: c })
+        expect(done.body.error.code).toBe('not_handoffable')
+      }
+    })
+  }
 
   test('不在等验收却带了结果单编号：handoff_stale', async () => {
     const e = await setup()

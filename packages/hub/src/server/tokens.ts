@@ -75,6 +75,11 @@ export interface BoundIdentity {
 export interface BoundTokenLookup {
   /** 未撤销且摘要匹配时返回绑定身份；否则 null（撤销与不存在不区分）。 */
   authenticate(presented: string): BoundIdentity | null
+  /**
+   * 按编号取一份仍有效的记录（角色写请求读完请求体后重新认证用，add-role-claims D5）：
+   * 已撤销或不存在返回 null。不更新最近使用时间。
+   */
+  active(id: string): BoundIdentity | null
 }
 
 /** 撤销的结果：记录与（角色凭据的）凭据文件删没删掉。 */
@@ -270,7 +275,19 @@ export async function openTokenStore(
     },
   }
 
+  const identity = (r: TokenRecord): BoundIdentity => ({
+    id: r.id,
+    actor: r.actor,
+    remote: r.remote === true,
+    ...(r.role ? { role: { ...r.role } } : {}),
+  })
+
   return ok({
+    active(id) {
+      const r = records.find((x) => x.id === id)
+      return r && r.revoked_at === null ? identity(r) : null
+    },
+
     authenticate(presented) {
       const digest = createHash('sha256').update(presented).digest()
       let found: TokenRecord | null = null
@@ -282,12 +299,7 @@ export async function openTokenStore(
       if (!found || found.revoked_at !== null) return null
       found.last_used_at = iso()
       scheduleFlush()
-      return {
-        id: found.id,
-        actor: found.actor,
-        remote: found.remote === true,
-        ...(found.role ? { role: { ...found.role } } : {}),
-      }
+      return identity(found)
     },
 
     issue(req) {

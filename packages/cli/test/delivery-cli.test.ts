@@ -485,7 +485,7 @@ describe('换手（add-role-claims 第 5 节）', () => {
     expect([stale.exit, stale.doc.error?.code]).toEqual([1, 'handoff_stale'])
     expect(lastSeq()).toBe(seq)
     expect(store().pendingSubmission(id)?.submission_id).toBe(s2)
-    // 不在等验收时带结果单编号也被拒（这里先验目标角色不存在：命令行照样传到中枢判）。
+    // 编号都对得上、转给不存在的角色：命令行照样传到中枢判，返回 role_not_authorized。
     const unknown = await cli(...args, '--seen-claim', claimId, '--seen-submission', s2)
     expect(unknown.doc.error?.code).toBe('role_not_authorized')
     const fresh = await human(...base, '--seen-submission', s2)

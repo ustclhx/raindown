@@ -1,4 +1,13 @@
-import { type Caller, type RoleCredentialSnapshot, roleActor, USER_ACTOR } from '@raindown/core'
+import {
+  type Caller,
+  fail,
+  ok,
+  type Result,
+  type RoleCredentialSnapshot,
+  roleActor,
+  USER_ACTOR,
+} from '@raindown/core'
+import type { Context } from 'hono'
 import type { AuthInfo } from '../server/auth.ts'
 
 /**
@@ -15,6 +24,24 @@ export function callerFrom(auth: AuthInfo, actor: string): Caller {
     return { kind: 'role', principal: auth.principal, credential: { ...auth.credential } }
   }
   return { kind: 'other', actor }
+}
+
+/**
+ * 写请求读完请求体之后的调用者（add-role-claims D5）。请求体由对方决定什么时候发完，
+ * 认证时读到的角色可能已经过期：角色凭据按认证认定的凭据编号重新查登记表、读角色文件，
+ * 拿当前的项目、能力、领取时长生成 `Caller`；凭据已撤销 401，角色文件失效 `role_unavailable`。
+ * 不接受请求体里的身份，凭据失效时也不换成同一角色的别张凭据。其他身份照 `callerFrom`。
+ * 之后到写入只剩中枢自己的内部读取，不受对方控制。
+ */
+export async function currentCaller(c: Context): Promise<Result<Caller>> {
+  const auth = c.get('auth')
+  const actor = c.get('actor') ?? 'unknown'
+  if (!auth) return ok({ kind: 'other', actor })
+  if (auth.kind !== 'role') return ok(callerFrom(auth, actor))
+  const recheck = c.get('roleRecheck')
+  if (!recheck) return fail('failure', 'unauthorized', '未授权')
+  const fresh = await recheck()
+  return fresh.ok ? ok(callerFrom(fresh.data, actor)) : fresh
 }
 
 /** 本人（使用者令牌未降级，或已认证的网页会话）。 */

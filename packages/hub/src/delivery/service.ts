@@ -498,24 +498,28 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
 
   /**
    * 角色建任务的范围（D6 的顺序）：先核能力，再核项目（不在范围内与项目不存在同样是 `unknown_workspace`），
-   * 再核父任务（看不到与不存在同样是 `parent_not_found`，在同项目检查之前）。读完约定、写入之前再核一次。
+   * 再核父任务（看不到与不存在同样是 `parent_not_found`，在同项目检查之前），最后核父任务同项目。
+   * 两次查键之前各核一次：命中旧键也不能让跨项目的父任务看起来被接受了。
    * 父任务只用 `roleTaskLookup` 读判定字段：看得到、看不到与不存在的查询次数相同。
    */
   function roleCreateScope(
     caller: Extract<Caller, { kind: 'role' }>,
     contract: DeliveryContract,
-  ): Result<{ parentWorkspace: string | null }> {
+  ): Result<null> {
     const who = actorPolicy(caller, '建交付任务', { role: 'task_create' })
     if (!who.ok) return who
     if (!caller.principal.workspaces.includes(contract.workspace)) {
       return unknownWorkspace(contract.workspace)
     }
-    if (contract.parent === undefined) return ok({ parentWorkspace: null })
+    if (contract.parent === undefined) return ok(null)
     const parent = ledger.roleTaskLookup(contract.parent)
     if (!parent || !canSeeTask(caller.principal, parent.task)) {
       return parentNotFound(contract.parent)
     }
-    return ok({ parentWorkspace: parent.task.workspace })
+    if (parent.task.workspace !== contract.workspace) {
+      return parentMismatch(contract.parent, parent.task.workspace, contract.workspace)
+    }
+    return ok(null)
   }
 
   const unknownWorkspace = (workspace: string) =>
@@ -647,10 +651,6 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       if (!(await o.workspaceExists(contract.workspace))) {
         return unknownWorkspace(contract.workspace)
       }
-      if (contract.assignee !== undefined) {
-        const target = await targetRole(contract.assignee, contract.workspace)
-        if (!target.ok) return target
-      }
       // 授权依据：与托管入口共用策略加载与版本，策略损坏时记最近成功的快照或空规则。
       const loadedPolicy = o.policy
         ? await o.policy.load()
@@ -658,29 +658,27 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const policy = loadedPolicy.ok
         ? loadedPolicy.data
         : (o.policy?.current?.() ?? { rules: [], version: policyVersion([]) })
+      // 指派目标放在最后一次异步读取：读到的就是写入前的角色文件。
+      if (contract.assignee !== undefined) {
+        const target = await targetRole(contract.assignee, contract.workspace)
+        if (!target.ok) return target
+      }
 
-      // 从这里到写入都是同步代码：角色先按可信的 Caller 与最新账本把能力、项目、父任务再核一次，
+      // 从这里到写入都是同步代码：角色先按 Caller 与最新账本把能力、项目、父任务再核一次，
       // 再核幂等键与父任务，读约定、写入。
-      let roleParentWs: string | null = null
       if (caller.kind === 'role') {
         const scope = roleCreateScope(caller, contract)
         if (!scope.ok) return scope
-        roleParentWs = scope.data.parentWorkspace
       }
       const late = dedupe()
       if (!late.ok) return late
       if (late.data) return ok({ task: late.data, created: false })
-      if (contract.parent !== undefined) {
-        if (caller.kind === 'role') {
-          if (roleParentWs !== null && roleParentWs !== contract.workspace) {
-            return parentMismatch(contract.parent, roleParentWs, contract.workspace)
-          }
-        } else {
-          const parent = ledger.getTask(contract.parent)
-          if (!parent) return parentNotFound(contract.parent)
-          if (parent.workspace !== contract.workspace) {
-            return parentMismatch(parent.id, parent.workspace, contract.workspace)
-          }
+      // 角色的父任务已在上面核完（含同项目）；其他身份照原规则。
+      if (contract.parent !== undefined && caller.kind !== 'role') {
+        const parent = ledger.getTask(contract.parent)
+        if (!parent) return parentNotFound(contract.parent)
+        if (parent.workspace !== contract.workspace) {
+          return parentMismatch(parent.id, parent.workspace, contract.workspace)
         }
       }
       const pinned = loadDeliverable(o.home, contract.deliverable, {
@@ -1071,17 +1069,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       }
       const input = parsed.data
       // 目标角色现读（异步）；之后到写入都是同步代码，按最新任务、领取与结果单裁决。
-      let target: Principal | null = null
-      if (input.mode === 'reassign' && input.to !== undefined) {
-        const loaded = await principals(input.to)
-        if (!loaded.ok) {
-          return fail('failure', 'role_not_authorized', `没有角色 ${input.to}，不能转给它`, {
-            field: 'to',
-            role: input.to,
-          })
-        }
-        target = loaded.data
-      }
+      // 读不到目标的结论留到所见编号核对之后再返回：旧页面先得到"请刷新"。
+      const loadedTarget =
+        input.mode === 'reassign' && input.to !== undefined ? await principals(input.to) : null
       const at = now()
       const task = ledger.getTask(id)
       if (!task) return notFound(id)
@@ -1089,18 +1079,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         fail('failure', 'not_handoffable', `任务 ${id} ${why}，不能换手`, { status: task.status })
       if (task.contract.kind !== 'delivery') return notHandoffable('是托管任务')
       if (isTrial(task)) return notHandoffable('是试单（要再试请重跑试单）')
-      if (isTerminalStatus(task.status)) return notHandoffable(`已经${task.status}`)
-      const from = [
-        'running',
-        'blocked',
-        'verifying',
-        ...(input.mode === 'reassign' ? ['queued'] : []),
-      ]
-      if (!from.includes(task.status)) return notHandoffable(`状态为 ${task.status}`)
-      if (target !== null && !target.workspaces.includes(task.workspace)) {
-        return roleNotAuthorized(target.id, task.workspace)
-      }
-      // 陈旧请求（D11）：所见最近领取编号、等验收时所见待验收结果单编号都要与此刻一致。
+      // 陈旧请求（D11）先于状态、动作与目标的判断：所见最近领取编号、等验收时所见待验收结果单编号
+      // 都要与此刻一致；不在等验收时不许带结果单编号。编号一致但动作做不了的才是 not_handoffable。
       const claims = ledger.taskClaims(id)
       const latest = latestOf(claims)
       const pending = task.status === 'verifying' ? ledger.pendingSubmission(id) : null
@@ -1115,6 +1095,27 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           latest_claim_id: latest?.claim_id ?? null,
           pending_submission_id: pending?.submission_id ?? null,
         })
+      }
+      if (isTerminalStatus(task.status)) return notHandoffable(`已经${task.status}`)
+      const from = [
+        'running',
+        'blocked',
+        'verifying',
+        ...(input.mode === 'reassign' ? ['queued'] : []),
+      ]
+      if (!from.includes(task.status)) return notHandoffable(`状态为 ${task.status}`)
+      let target: Principal | null = null
+      if (loadedTarget !== null) {
+        if (!loadedTarget.ok) {
+          return fail('failure', 'role_not_authorized', `没有角色 ${input.to}，不能转给它`, {
+            field: 'to',
+            role: input.to,
+          })
+        }
+        target = loadedTarget.data
+        if (!target.workspaces.includes(task.workspace)) {
+          return roleNotAuthorized(target.id, task.workspace)
+        }
       }
       const needsStop = stopRequired(latest)
       if (needsStop && input.stop_confirmed !== true) {

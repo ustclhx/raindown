@@ -324,14 +324,48 @@ describe('定时检查', () => {
     }
     const stop = startClaimExpiry({ ledger: t.e.store, clock: fake })
     expect(t.expiries(id)).toBe(1)
-    expect(timers.map((x) => x.ms)).toEqual([CLAIM_EXPIRY_SWEEP_MS])
+    expect(CLAIM_EXPIRY_SWEEP_MS).toBe(30_000)
+    expect(timers.map((x) => x.ms)).toEqual([30_000])
     // 第二张在下一次扫描时到期。
     const next = await t.claimedAt('11:00')
     t.set('12:00')
     timers.shift()?.fn()
     expect(t.expiries(next.id)).toBe(1)
-    expect(timers.map((x) => x.ms)).toEqual([CLAIM_EXPIRY_SWEEP_MS])
+    expect(timers.map((x) => x.ms)).toEqual([30_000])
+    // 停止之后，已排的回调即使被触发也不扫、不再排。
+    const third = await t.claimedAt('12:00')
+    t.set('13:00')
     stop()
+    const seq = t.e.store.seq()
+    timers.shift()?.fn()
+    expect(t.expiries(third.id)).toBe(0)
+    expect(t.e.store.seq()).toBe(seq)
+    expect(timers).toEqual([])
+  })
+
+  test('清扫时某一张写到期失败：记下任务编号与错误码，继续下一张，下一轮重试', async () => {
+    const t = await setup()
+    const a = await t.claimedAt('10:00')
+    const b = await t.claimedAt('10:00')
+    t.set('11:00')
+    let failOnce = true
+    const ledger = {
+      listTasks: t.e.store.listTasks.bind(t.e.store),
+      append: ((draft, opts) => {
+        if (failOnce && draft.task_id === a.id) {
+          failOnce = false
+          return { ok: false, error: { kind: 'retryable', code: 'ledger_busy', message: '忙' } }
+        }
+        return t.e.store.append(draft, opts)
+      }) as typeof t.e.store.append,
+    }
+    const warned: unknown[] = []
+    const logger = { warn: (m: string, d?: unknown) => warned.push([m, d]) }
+    expect(sweepExpiredClaims(ledger, t.clock, logger)).toBe(1)
+    expect(warned).toEqual([['领取到期写入失败', { task_id: a.id, code: 'ledger_busy' }]])
+    expect([t.expiries(a.id), t.expiries(b.id)]).toEqual([0, 1])
+    expect(sweepExpiredClaims(ledger, t.clock, logger)).toBe(1)
+    expect(t.expiries(a.id)).toBe(1)
   })
 
   test('共用定时调度：重复执行、出错只记日志不中断、停止后不再排', () => {
