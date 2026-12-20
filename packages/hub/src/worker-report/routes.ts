@@ -23,6 +23,7 @@ import { z } from 'zod'
 import { actorPolicy, type DeliveryService } from '../delivery/service.ts'
 import { respond } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
+import { callerFrom } from '../principals/caller.ts'
 import { readLimitedJson } from '../server/body.ts'
 
 const execFileAsync = promisify(execFile)
@@ -140,7 +141,9 @@ export function createWorkerReportRoutes({
         found && (auth?.kind !== 'wake' || found.workspace === auth.wake.workspace) ? found : null
       if (roleSees || !target || target.contract.kind === 'delivery') {
         const actor = c.get('actor') ?? 'unknown'
-        const who = actorPolicy(actor, '为交付任务上报')
+        // 调用者由认证结果推导（add-role-claims D5）：本人、角色可以上报，其他一律 user_only。
+        const caller = auth ? callerFrom(auth, actor) : { kind: 'other' as const, actor }
+        const who = actorPolicy(caller, '为交付任务上报', { role: 'any' })
         if (!who.ok) return respond(c, who, deliveryReportData)
         const body = await readLimitedJson(
           c,
@@ -148,7 +151,8 @@ export function createWorkerReportRoutes({
           `上报请求体不合法或超过 ${DELIVERY_REPORT_BODY_MAX / 1024} KiB`,
         )
         if (!body.ok) return respond(c, body, deliveryReportData)
-        return respond(c, delivery.report(id, body.data, { actor }), deliveryReportData)
+        // 读完请求体之后由交付服务按可信的 Caller 与最新任务再判一次可见与领取（门口的判定不是写入许可）。
+        return respond(c, delivery.report(id, body.data, { caller }), deliveryReportData)
       }
     }
     if (auth?.kind !== 'task' || auth.task.task_id !== c.req.param('id'))

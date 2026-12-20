@@ -1,0 +1,77 @@
+import { type ClaimView, ok, type Result, type TaskView } from '@raindown/core'
+import type { LedgerStore } from '../ledger/store.ts'
+import { createEvery } from '../scheduling/every.ts'
+import type { HubClock } from '../server/clock.ts'
+
+/**
+ * 角色领取的截止时间与到期（add-role-claims D10）。
+ *
+ * 两处判定，结果一样：① 中枢每 30 秒扫一次（启动完成后立即先扫一次，补上停机期间到期的）；
+ * ② 领取人带着领取来交结果、提问、报卡住、报失败、重复领取时，交付服务当场判定。
+ * 一次裁决只取一次时钟，判定和事件时间戳用同一个值；`now >= due_at` 算到期（相等也算）。
+ * 读、判、写之间不 `await`：写过一条之后这条领取已经结束，不会再写第二条。
+ * 这里只写事件，不碰收件箱（到期提醒由收件箱按事件开）。
+ */
+
+export const CLAIM_EXPIRY_SWEEP_MS = 30_000
+
+/** 有效领取在 `nowMs` 是否已到期：有截止时间、没在暂停（等人期间不计时）、`now >= due_at`，按时间点比较。 */
+export const isClaimDue = (claim: ClaimView, nowMs: number): boolean =>
+  claim.state === 'active' &&
+  claim.due_at !== null &&
+  claim.paused_at === null &&
+  Date.parse(claim.due_at) <= nowMs
+
+/**
+ * 写一条 `task.claim_expired`：写入者 `hub`，事件时间就是这次裁决的 `at`。
+ * 调用方已在同一次同步裁决里判定这条有效领取到期。
+ */
+export function writeClaimExpiry(
+  ledger: Pick<LedgerStore, 'append'>,
+  task: Pick<TaskView, 'id' | 'workspace'>,
+  claim: ClaimView,
+  at: number,
+): Result<null> {
+  const written = ledger.append(
+    {
+      type: 'task.claim_expired',
+      task_id: task.id,
+      workspace: task.workspace,
+      payload: { claim_id: claim.claim_id, due_at: claim.due_at as string },
+    },
+    { actor: 'hub', at },
+  )
+  return written.ok ? ok(null) : written
+}
+
+/** 扫一次：取一次时钟，`running` 的交付任务里有效领取已到期的各写一条到期事件。返回写了几条。 */
+export function sweepExpiredClaims(
+  ledger: Pick<LedgerStore, 'append' | 'listTasks'>,
+  now: () => number,
+): number {
+  const at = now()
+  let written = 0
+  for (const task of ledger.listTasks({ status: 'running', kind: 'delivery', limit: -1 })) {
+    const claim = task.claim
+    if (!claim || !isClaimDue(claim, at)) continue
+    if (writeClaimExpiry(ledger, task, claim, at).ok) written++
+  }
+  return written
+}
+
+/** 启动到期清扫：立即扫一次，之后每 30 秒一次（与租约清扫共用定时调度）。返回停止函数。 */
+export function startClaimExpiry(o: {
+  ledger: Pick<LedgerStore, 'append' | 'listTasks'>
+  clock: Pick<HubClock, 'now' | 'setTimeout'>
+  logger?: { warn(message: string, detail?: unknown): void }
+}): () => void {
+  const sweep = () => sweepExpiredClaims(o.ledger, () => o.clock.now())
+  try {
+    sweep()
+  } catch (err) {
+    o.logger?.warn('领取到期检查失败', String(err))
+  }
+  const timers = createEvery(o.clock, o.logger)
+  timers.every(CLAIM_EXPIRY_SWEEP_MS, '领取到期检查', sweep)
+  return () => timers.stop()
+}

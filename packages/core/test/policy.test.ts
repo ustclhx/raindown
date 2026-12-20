@@ -1317,6 +1317,43 @@ describe('交付任务的策略识别（add-delivery-tasks D13）', () => {
     ).toMatchObject({ level: 'draft-approve', actions: [{ guarded: true }] })
   })
 
+  test('换手命令识别为受保护的 delivery.handoff：只有通配 auto 时交给使用者，精确规则才放行（add-role-claims 5.6）', () => {
+    const commands = [
+      'raindown task handoff t-1 --mode takeover --seen-claim c-0123456789abcdef --confirm-stopped',
+      'raindown task handoff t-1 --mode reassign --to bot-a --seen-claim none',
+      'npx raindown --actor user task handoff t-1 --mode release --seen-claim none',
+    ]
+    for (const command of commands) {
+      expect(classifyAction({ tool: 'Bash', command })).toEqual(['tool:Bash', 'delivery.handoff'])
+      const wild = judge([rule('*', 'tool:Bash')], { tool: 'Bash', command })
+      expect(wild.level).toBe('user')
+      expect(wild.actions).toMatchObject([
+        { action: 'tool:Bash', level: 'skipped' },
+        { action: 'delivery.handoff', level: 'user', matched_rules: [] },
+      ])
+      for (const rules of [[rule('*', '*')], [rule('dev', '*')], [rule('*', 'delivery.handoff')]]) {
+        expect(judge(rules, { tool: 'Bash', command }).level).toBe('draft-approve')
+      }
+      expect(
+        judge([rule('dev', 'delivery.handoff'), rule('dev', 'tool:Bash')], {
+          tool: 'Bash',
+          command,
+        }).level,
+      ).toBe('auto')
+    }
+    expect(GUARDED_ACTIONS).toContain('delivery.handoff')
+    expect(classifyAction({ tool: 'mcp__raindown__task_handoff' })).toEqual([
+      'tool:mcp__raindown__task_handoff',
+      'delivery.handoff',
+    ])
+    expect(
+      decide(indexed(rule('dev', 'delivery.handoff', 'supervisor')), {
+        ...request,
+        actions: ['delivery.handoff'],
+      }),
+    ).toMatchObject({ level: 'draft-approve', actions: [{ guarded: true }] })
+  })
+
   test('通配 MCP 规则不能放行领取：只有 `dev tool:mcp__* auto` 时判定为 user', () => {
     const result = judge([rule('dev', 'tool:mcp__*')], { tool: 'mcp__raindown__task_claim' })
     expect(result.ids).toEqual(['tool:mcp__raindown__task_claim', 'delivery.claim'])

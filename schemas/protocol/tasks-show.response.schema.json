@@ -43067,12 +43067,257 @@
                         "description": "交付任务的一份结果单"
                       },
                       "description": "按提交先后排列的全部结果单"
+                    },
+                    "record": {
+                      "type": "object",
+                      "properties": {
+                        "handled_by": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                              "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "handled_active": {
+                          "type": "boolean"
+                        },
+                        "submitted": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "submission_id": {
+                                  "type": "string",
+                                  "pattern": "^s-[0-9a-f]{16}$",
+                                  "description": "结果单的提交编号，由中枢在交结果时生成"
+                                },
+                                "submitted_by": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                                  "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                                },
+                                "credential": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "user"
+                                        }
+                                      },
+                                      "required": [
+                                        "kind"
+                                      ],
+                                      "additionalProperties": false,
+                                      "description": "本人凭据：使用者令牌或网页会话"
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "id": {
+                                          "type": "string",
+                                          "pattern": "^tok_[0-9a-f]{12}$"
+                                        },
+                                        "role_id": {
+                                          "type": "string",
+                                          "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                                          "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                                        },
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": [
+                                            "human",
+                                            "automated"
+                                          ],
+                                          "description": "签发时角色的类别"
+                                        },
+                                        "delegate": {
+                                          "type": "boolean",
+                                          "description": "是否代交凭据（人参与的角色才是）"
+                                        }
+                                      },
+                                      "required": [
+                                        "id",
+                                        "role_id",
+                                        "kind",
+                                        "delegate"
+                                      ],
+                                      "additionalProperties": false,
+                                      "description": "角色凭据快照：编号、所属角色、签发时的类别、是否代交"
+                                    }
+                                  ],
+                                  "description": "这一次交结果用的凭据"
+                                },
+                                "on_behalf_of": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "const": "user"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "description": "代谁交：人参与的角色用代交凭据交时为 user，其余为空"
+                                }
+                              },
+                              "required": [
+                                "submission_id",
+                                "submitted_by",
+                                "credential",
+                                "on_behalf_of"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "signed": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "by": {
+                                  "type": "string",
+                                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                                  "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                                },
+                                "self_confirmed": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "by",
+                                "self_confirmed"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "handled_by",
+                        "handled_active",
+                        "submitted",
+                        "signed"
+                      ],
+                      "additionalProperties": false,
+                      "description": "谁处理、谁交的、谁签收"
+                    },
+                    "handoff": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "latest_claim_id": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "pattern": "^c-[0-9a-f]{16}$",
+                                  "description": "领取编号，由中枢在领取时生成"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "最近一次领取编号（含已结束的），换手的 --seen-claim 用它；从没被领过为空"
+                            },
+                            "pending_submission_id": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "pattern": "^s-[0-9a-f]{16}$",
+                                  "description": "结果单的提交编号，由中枢在交结果时生成"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "等验收的结果单编号，换手的 --seen-submission 用它；不在等验收时为空"
+                            },
+                            "stop_required": {
+                              "type": "boolean",
+                              "description": "最近领取人是角色、领取有效或因到期结束：换手前要确认它已停手"
+                            }
+                          },
+                          "required": [
+                            "latest_claim_id",
+                            "pending_submission_id",
+                            "stop_required"
+                          ],
+                          "additionalProperties": false,
+                          "description": "换手依据"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "换手依据；只有使用者本人读到，其他身份为空"
+                    },
+                    "rejected": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "claim_id": {
+                            "type": "string",
+                            "pattern": "^c-[0-9a-f]{16}$",
+                            "description": "领取编号，由中枢在领取时生成"
+                          },
+                          "reason": {
+                            "type": "string",
+                            "enum": [
+                              "done",
+                              "failed",
+                              "cancelled",
+                              "expired",
+                              "handed_off",
+                              "trial_finished"
+                            ],
+                            "description": "领取结束的原因：done 签收完成、failed 失败、cancelled 取消、expired 到期、handed_off 换手、trial_finished 试单结束"
+                          },
+                          "count": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "last_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                            "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                          }
+                        },
+                        "required": [
+                          "claim_id",
+                          "reason",
+                          "count",
+                          "last_at"
+                        ],
+                        "additionalProperties": false,
+                        "description": "领取结束后还来写、被拒的次数"
+                      },
+                      "description": "换手或到期后旧领取被拒的次数；只有使用者本人读到，其他身份为空数组"
                     }
                   },
                   "required": [
                     "deliverable",
                     "claims",
-                    "submissions"
+                    "submissions",
+                    "record",
+                    "handoff",
+                    "rejected"
                   ],
                   "additionalProperties": false,
                   "description": "交付任务的约定副本、领取记录与结果单"

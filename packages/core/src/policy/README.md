@@ -107,10 +107,10 @@ raindown MCP 工具（`mcp__raindown__<操作名>`）中会扩大权限或替用
 动作（`RAINDOWN_TOOL_ACTIONS`）：`task_create_managed` → `task.create`、`task_cancel` → `task.cancel`、`task_retry` → `task.retry`、
 `task_reply` → `task.reply`、`task_respond` → `task.respond`、`kb_proposals_accept` / `kb_proposals_reject` → `proposal.decide`、
 `resource_transfer` → `resource.transfer`；交付任务的 `task_create` → `delivery.create`、`task_claim` → `delivery.claim`、
-`task_accept` / `task_return` → `delivery.decide`；角色管理的 `role_add` / `role_edit` / `role_remove` /
+`task_accept` / `task_return` → `delivery.decide`、换手 `task_handoff` → `delivery.handoff`；角色管理的 `role_add` / `role_edit` / `role_remove` /
 `role_credential_revoke` → `role.manage`（这些操作只给本人、不生成工具，识别给托管执行器的预检用）。
 Bash 调 raindown CLI 时识别为同样的动作
-（`raindown task create|cancel|retry|reply|respond`、`raindown task new|claim|accept|return`、`raindown kb proposals accept|reject`、`raindown resource transfer`、
+（`raindown task create|cancel|retry|reply|respond`、`raindown task new|claim|accept|return|handoff`、`raindown kb proposals accept|reject`、`raindown resource transfer`、
 `raindown role add|edit|remove|credential|trial`；`raindown role list|show|config` 不算）；
 `raindown hub`、`raindown policy`、`raindown daemon`、`raindown mcp`、`raindown node`、`raindown init` 识别为
 `raindown.admin`，`raindown secrets` 识别为 `secrets`。raindown 可执行文件按 basename 识别
@@ -276,7 +276,7 @@ ws 级 `task.create` 规则会覆盖它），以及代回复白名单（`tool:Co
 由中枢决定是否委托（不在代回复范围内时按 `draft-approve` 交给用户）。
 **安全底线是：敏感动作只能由显式规则放行，识别不确定时按敏感处理。**
 **受保护的动作**（`GUARDED_ACTIONS`）：`shell.opaque`、`pr.merge`、`deploy`、`secrets`、
-`policy.edit`、`config.edit`、`raindown.admin`，以及上述 raindown 工具的具体动作（含 `role.manage`），均只有具体 workspace 或角色
+`policy.edit`、`config.edit`、`raindown.admin`，以及上述 raindown 工具的具体动作（含 `role.manage`、`delivery.handoff`），均只有具体 workspace 或角色
 scope 加精确 action（不含通配符）的规则才能自动放行；不透明请求必须逐一满足全部动作的
 显式授权。
 

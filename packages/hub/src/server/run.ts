@@ -33,8 +33,9 @@ import {
 } from '../channels/telegram/plugin.ts'
 import { createTelegramRoutes } from '../channels/telegram/routes.ts'
 import type { ChannelSpec } from '../channels/types.ts'
+import { startClaimExpiry } from '../delivery/expiry.ts'
 import { createDeliveryRoutes } from '../delivery/routes.ts'
-import { createDeliveryService } from '../delivery/service.ts'
+import { createDeliveryService, createRejectionLog } from '../delivery/service.ts'
 import {
   actOnInbox,
   createInboxRoutes,
@@ -154,6 +155,10 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
     },
   })
   let stopWatch: (() => void) | undefined
+  /** 角色领取的到期清扫（add-role-claims D10）：hub.started 之后立即扫一次，之后每 30 秒。 */
+  let stopClaimExpiry: (() => void) | undefined
+  /** 换手或到期后旧领取被拒的计数（D11）：交付服务记、任务详情读，只在内存里。 */
+  const rejections = createRejectionLog()
   const startedAt = clock.now()
   let scheduler: Scheduler | undefined
   /** supervisor 唤醒调度器（add-m1-supervisor 3.1–3.4）：hub.started 之后启动。 */
@@ -227,6 +232,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       const tasks = createTaskService({
         ledger,
         policy,
+        rejections,
         workspaceExists: workspaceCheckFromHome(options.home),
         workspaces: workspaceLookupFromHome(options.home),
         verifyPolicy: verifyPolicyFromHome(options.home, policy),
@@ -238,6 +244,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         ledger,
         home: options.home,
         policy,
+        rejections,
         workspaceExists: workspaceCheckFromHome(options.home),
         registeredSecrets: knownSecretRedactor(redactor.redact),
         now: () => clock.now(),
@@ -435,6 +442,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       delegation?.stop()
       await inbox?.stop()
       scheduler?.stop()
+      stopClaimExpiry?.()
       protocol?.stop()
       stopWatch?.()
       secrets.close()
@@ -487,6 +495,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
     return marker
   }
   policiesService.start()
+  // 启动完成后立即检查一次角色领取是否到期（补上停机期间到期的），之后每 30 秒一次。
+  stopClaimExpiry = startClaimExpiry({ ledger, clock, logger })
   scheduler = await createScheduler({
     ledger,
     clock,

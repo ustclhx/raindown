@@ -480,10 +480,11 @@ describe('建任务的键按身份隔离（D9）', () => {
 })
 
 describe('请求模式与落账模式分开（D9、D13）', () => {
-  test('建交付任务的请求不收 assignee 与 trial，落账模式收', () => {
+  test('建交付任务的请求收 assignee（第 5 节开放、中枢核对目标）、永远不收 trial，落账模式两者都收', () => {
     const base = { goal: 'g', workspace: WS }
     expect(createDeliveryTaskRequest.safeParse(base).success).toBe(true)
-    expect(createDeliveryTaskRequest.safeParse({ ...base, assignee: ROLE }).success).toBe(false)
+    expect(createDeliveryTaskRequest.safeParse({ ...base, assignee: ROLE }).success).toBe(true)
+    expect(createDeliveryTaskRequest.safeParse({ ...base, assignee: 'role:x' }).success).toBe(false)
     expect(
       createDeliveryTaskRequest.safeParse({
         ...base,

@@ -64,6 +64,8 @@ export interface GuardHub {
   newManaged(ws?: string): Promise<string>
   /** 本人领取，返回领取编号。 */
   claim(id: string): Promise<string>
+  /** 角色 bot 领取，返回领取编号。 */
+  roleClaim(id: string): Promise<string>
   /** 本人领取并交一份结果单，返回提交编号。 */
   submitted(ws?: string): Promise<{ id: string; claim: string; submission: string }>
   wakeTask: string
@@ -83,7 +85,8 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     join(home, 'config', 'roles', 'dev.yaml'),
     'name: dev\nexecutor: fake\nprompt: 测试\n',
   )
-  writePrincipal(home, GUARD_ROLE, { name: '自动评审', kind: 'automated', can: [] })
+  // 角色开了建任务的能力：守卫表里建任务那格验角色写成功（add-role-claims 第 5 节）。
+  writePrincipal(home, GUARD_ROLE, { name: '自动评审', kind: 'automated', can: ['task_create'] })
   writeRegistry(home, [
     roleRecord(2, GUARD_ROLE, 'automated'),
     {
@@ -204,6 +207,8 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     raw(path, tokens[caller], { ...o, ...(caller === 'downgraded' ? { actor: 'claude' } : {}) })
   const claim = async (id: string) =>
     (await must(user(`/v1/tasks/${id}/claim`, {}))).claim.claim_id as string
+  const roleClaim = async (id: string) =>
+    (await must(raw(`/v1/tasks/${id}/claim`, roleSecret(2), { body: {} }))).claim.claim_id as string
   const submitted = async (ws = GUARD_WS) => {
     const id = await newDelivery(ws)
     const c = await claim(id)
@@ -227,6 +232,7 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     newDelivery,
     newManaged,
     claim,
+    roleClaim,
     submitted,
     wakeTask: sup.lease.task_id as string,
     dispatchTask,

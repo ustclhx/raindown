@@ -11,6 +11,7 @@ import {
 } from '../inbox/schema.ts'
 import { policyDecisionSchema } from '../policy/decide.ts'
 import { policyVersionSchema } from '../policy/version.ts'
+import { briefClaim, taskBriefSchema } from '../principals/brief.ts'
 import { PRINCIPAL_CAPABILITIES, PRINCIPAL_KINDS, principalId } from '../principals/types.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
@@ -33,7 +34,16 @@ import {
   taskId,
   timestamp,
 } from './common.ts'
-import { claimView, DECISION_TEXT_MAX, submissionId, submissionView } from './delivery.ts'
+import {
+  claimEndReason,
+  claimId,
+  claimView,
+  DECISION_TEXT_MAX,
+  HANDOFF_MODES,
+  HANDOFF_NOTE_MAX,
+  submissionId,
+  submissionView,
+} from './delivery.ts'
 import {
   decisionPath,
   type EventOf,
@@ -621,14 +631,18 @@ export type CreateTaskRequest = z.input<typeof createTaskRequest>
 export type ParsedCreateTaskRequest = z.output<typeof createTaskRequest>
 
 /**
- * 建交付任务的请求：交付合同去掉 `kind`（strict，拒收 executor、role 等托管字段与约定副本）。
- * `owner` 缺省 `user`，`deliverable` 缺省 `general`。
+ * 建交付任务的请求：交付合同去掉 `kind`（strict，拒收 executor、role 等托管字段、试单标记与约定副本）。
+ * `owner` 缺省 `user`，`deliverable` 缺省 `general`；`assignee` 指给某个角色，中枢核对它存在且能进这个项目
+ * （add-role-claims D9，否则 `role_not_authorized`）。
  */
 export const createDeliveryTaskRequest = z
   .strictObject({
     ...deliveryContractShape,
     owner: deliveryContractShape.owner.default('user'),
     deliverable: deliveryContractShape.deliverable.default(DEFAULT_DELIVERABLE_NAME),
+    assignee: principalId
+      .optional()
+      .meta({ description: '指给的角色标识：只有它能领；要能进这个项目' }),
   })
   .meta({ title: 'Raindown delivery task request', description: '建交付任务时提交的请求' })
 export type CreateDeliveryTaskRequest = z.input<typeof createDeliveryTaskRequest>
@@ -639,6 +653,36 @@ export const createTaskData = z
   })
   .meta({ title: 'POST /v1/tasks' })
 export type CreateTaskData = z.infer<typeof createTaskData>
+
+/**
+ * 角色建任务时看到的任务（add-role-claims D6、D9）：不含授权依据；幂等键是它自己给的原键，
+ * 不带中枢加的 `role:<标识>:` 前缀。
+ */
+export const roleCreatedTask = z
+  .strictObject({
+    id: taskId,
+    workspace: workspaceRef,
+    status: taskStatus,
+    goal: z.string(),
+    context: z.array(z.string()),
+    deliverable: z
+      .strictObject({ name: z.string(), version: z.string() })
+      .nullable()
+      .meta({ description: '固定下来的交付约定名与版本' }),
+    assignee: principalId.nullable().meta({ description: '指给的角色；没指定时为空' }),
+    parent: taskId.nullable(),
+    idempotency_key: z.string().nullable().meta({ description: '你给的幂等键（原样）' }),
+    created_at: timestamp,
+  })
+  .meta({ description: '角色建的任务（不含授权依据）' })
+export type RoleCreatedTask = z.infer<typeof roleCreatedTask>
+export const roleCreateTaskData = z
+  .strictObject({
+    task: roleCreatedTask,
+    created: z.boolean().meta({ description: 'false 表示命中你用过的幂等键，返回的是已有任务' }),
+  })
+  .meta({ title: 'POST /v1/delivery-tasks（角色）' })
+export type RoleCreateTaskData = z.infer<typeof roleCreateTaskData>
 
 // ---------------------------------------------------------------------------
 // 交付任务：领取、签收、退回（add-delivery-tasks D4、D8、D13）
@@ -657,6 +701,81 @@ export const claimTaskData = z
   })
   .meta({ title: 'POST /v1/tasks/:id/claim 响应' })
 export type ClaimTaskData = z.infer<typeof claimTaskData>
+
+/**
+ * 角色领取的响应（add-role-claims D8、D16）：领取、是否新领取，以及按最新快照生成的任务说明。
+ * 领取已经写进账本而说明生成失败时 `brief` 为空、`brief_error` 写明原因：领取照样有效，
+ * 改用 task_show 读说明，不要为此重新领取。
+ */
+export const roleClaimTaskData = z
+  .strictObject({
+    claim: briefClaim,
+    claimed: z
+      .boolean()
+      .meta({ description: 'false 表示你已经持有这张任务，返回的是现有领取，没有新领取' }),
+    brief: taskBriefSchema.nullable(),
+    brief_error: z
+      .string()
+      .optional()
+      .meta({ description: '任务说明没生成出来的原因；领取仍然有效' }),
+  })
+  .meta({ title: 'POST /v1/tasks/:id/claim（角色）' })
+export type RoleClaimTaskData = z.infer<typeof roleClaimTaskData>
+
+// ---------------------------------------------------------------------------
+// 换手（add-role-claims D11）
+// ---------------------------------------------------------------------------
+
+/**
+ * `POST /v1/tasks/:id/handoff`（只给本人）：接管、转给某个角色、放回待领。
+ * `seen_claim_id` 是页面或命令行看到的最近一次领取（含已结束的；从没被领过时明确传 null）；
+ * 等验收时还要带看到的待验收结果单 `seen_submission_id`，不在等验收时不带。对不上一律 `handoff_stale`。
+ */
+export const handoffTaskRequest = z
+  .strictObject({
+    mode: z.enum(HANDOFF_MODES).meta({
+      description: 'takeover 你接管、reassign 转给某个角色、release 放回待领',
+    }),
+    to: principalId.optional().meta({ description: '转给哪个角色（只用于 reassign）' }),
+    seen_claim_id: claimId.nullable().meta({
+      description: '你看到的最近一次领取编号（含已结束的）；从没被领过时为 null',
+    }),
+    seen_submission_id: submissionId.optional().meta({
+      description: '任务在等验收时，你看到的待验收结果单编号；不在等验收时不带',
+    }),
+    stop_confirmed: z.literal(true).optional().meta({
+      description: '已确认上一位角色停手（最近领取人是角色、领取有效或因到期结束时必须带）',
+    }),
+    note: z
+      .string()
+      .trim()
+      .min(1)
+      .refine((v) => [...v].length <= HANDOFF_NOTE_MAX, {
+        message: `留言最多 ${HANDOFF_NOTE_MAX} 个字`,
+      })
+      .optional()
+      .meta({ description: `给接手的人的留言，最多 ${HANDOFF_NOTE_MAX} 个字` }),
+  })
+  .superRefine((v, ctx) => {
+    if (v.mode === 'reassign' && v.to === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['to'], message: '转给角色时要写 to（角色标识）' })
+    }
+    if (v.mode !== 'reassign' && v.to !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['to'], message: '只有转给角色时才写 to' })
+    }
+  })
+  .meta({ title: 'POST /v1/tasks/:id/handoff' })
+export type HandoffTaskRequest = z.input<typeof handoffTaskRequest>
+export const handoffTaskData = z
+  .strictObject({
+    task: taskView,
+    claim: claimView.nullable().meta({ description: '换手产生的新领取；放回待领时为空' }),
+    voided_submission_id: submissionId
+      .nullable()
+      .meta({ description: '这次换手作废的待验收结果单；没有时为空' }),
+  })
+  .meta({ title: 'POST /v1/tasks/:id/handoff 响应' })
+export type HandoffTaskData = z.infer<typeof handoffTaskData>
 
 /** 签收与退回都必须指明结果单：不是当前待验收的那份返回 `stale_submission`。 */
 export const acceptTaskRequest = z
@@ -680,12 +799,64 @@ export const decideTaskData = z
   .meta({ title: 'POST /v1/tasks/:id/accept、/return 响应' })
 export type DecideTaskData = z.infer<typeof decideTaskData>
 
+/**
+ * 谁处理、谁交的、谁签收（add-role-claims D12），按领取与结果单的投影算出，显示文字由读的一方写。
+ * - `handled_by`：有效领取的领取人；没有有效领取时是最近一次领取的领取人（`handled_active` 为假）；
+ * - `submitted`：最近一份没作废的结果单是谁、用哪份凭据交的；
+ * - `signed`：那份结果单签收的人与是否本人确认（还没签收、被退回时为空）。
+ */
+export const deliveryRecord = z
+  .strictObject({
+    handled_by: actor.nullable(),
+    handled_active: z.boolean(),
+    submitted: submissionView
+      .pick({ submission_id: true, submitted_by: true, credential: true, on_behalf_of: true })
+      .nullable(),
+    signed: z.strictObject({ by: actor, self_confirmed: z.boolean() }).nullable(),
+  })
+  .meta({ description: '谁处理、谁交的、谁签收' })
+export type DeliveryRecord = z.infer<typeof deliveryRecord>
+
+/** 换手要带的两个"所见编号"与是否需要停手确认（D11）；只给本人。 */
+export const handoffBasis = z
+  .strictObject({
+    latest_claim_id: claimId.nullable().meta({
+      description: '最近一次领取编号（含已结束的），换手的 --seen-claim 用它；从没被领过为空',
+    }),
+    pending_submission_id: submissionId.nullable().meta({
+      description: '等验收的结果单编号，换手的 --seen-submission 用它；不在等验收时为空',
+    }),
+    stop_required: z.boolean().meta({
+      description: '最近领取人是角色、领取有效或因到期结束：换手前要确认它已停手',
+    }),
+  })
+  .meta({ description: '换手依据' })
+export type HandoffBasis = z.infer<typeof handoffBasis>
+
+/** 换手或到期之后，旧领取还在来写被拒的次数（只在内存里，重启清零，只给本人，D11）。 */
+export const rejectedAfterEnd = z
+  .strictObject({
+    claim_id: claimId,
+    reason: claimEndReason,
+    count: z.number().int().min(1),
+    last_at: timestamp,
+  })
+  .meta({ description: '领取结束后还来写、被拒的次数' })
+export type RejectedAfterEnd = z.infer<typeof rejectedAfterEnd>
+
 /** `task show` 的交付段：固定副本、全部领取与全部结果单（不含提交键与摘要）。托管任务为 null。 */
 export const taskDeliveryDetail = z
   .object({
     deliverable: pinnedDeliverable,
     claims: z.array(claimView).meta({ description: '按领取先后排列的全部领取' }),
     submissions: z.array(submissionView).meta({ description: '按提交先后排列的全部结果单' }),
+    record: deliveryRecord,
+    handoff: handoffBasis
+      .nullable()
+      .meta({ description: '换手依据；只有使用者本人读到，其他身份为空' }),
+    rejected: z
+      .array(rejectedAfterEnd)
+      .meta({ description: '换手或到期后旧领取被拒的次数；只有使用者本人读到，其他身份为空数组' }),
   })
   .meta({ description: '交付任务的约定副本、领取记录与结果单' })
 export type TaskDeliveryDetail = z.infer<typeof taskDeliveryDetail>
@@ -2201,6 +2372,15 @@ export const ENDPOINTS = {
     role: 'scoped',
     request: claimTaskRequest,
     response: claimTaskData,
+  },
+  'tasks-handoff': {
+    method: 'POST',
+    path: '/v1/tasks/:id/handoff',
+    auth: true,
+    role: 'deny',
+    request: handoffTaskRequest,
+    response: handoffTaskData,
+    userOnly: true,
   },
   'tasks-accept': {
     method: 'POST',

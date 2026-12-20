@@ -5,22 +5,40 @@ import {
   decideTaskData,
   ENDPOINTS,
   fail,
+  handoffTaskData,
+  ok,
+  type Result,
+  type RoleClaimTaskData,
+  roleClaimTaskData,
+  roleCreateTaskData,
   taskNotFound,
 } from '@raindown/core'
-import { Hono } from 'hono'
+import { type Context, Hono } from 'hono'
 import { endpointGuard, jsonBody, respond } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
-import type { DeliveryService } from './service.ts'
+import { roleBriefOf } from '../ledger/tasks.ts'
+import { callerFrom } from '../principals/caller.ts'
+import { type DeliveryService, roleCreatedTask } from './service.ts'
 
 /**
- * 交付任务的路由（add-delivery-tasks D13）：建任务、领取、签收、退回。交结果单、提问、卡住与失败
- * 走共用的上报路由（`worker-report/routes.ts` 按可信的任务种类分流到交付服务）。
+ * 交付任务的路由（add-delivery-tasks D13；add-role-claims D5、D9、D11）：建任务、领取、签收、退回、换手。
+ * 交结果单、提问、卡住与失败走共用的上报路由（`worker-report/routes.ts` 按可信的任务种类分流到交付服务）。
  * 认证由主应用负责；`ENDPOINTS` 上带 `userOnly` 的接口在读取请求体之前统一按身份拒绝。
+ *
+ * 角色的请求：读请求体之前先判可见（看不到与不存在同一个出口，D6）；这只是挡在门口，写入许可由交付服务
+ * 读完请求体之后按可信的 `Caller` 和最新账本再裁决一次。
  */
+
+/** 未经主应用认证（单独挂载的测试）时记为非本人。 */
+const callerOf = (c: Context) => {
+  const auth = c.get('auth')
+  const actor = c.get('actor') ?? 'unknown'
+  return auth ? callerFrom(auth, actor) : { kind: 'other' as const, actor }
+}
 
 export function createDeliveryRoutes(
   delivery: DeliveryService,
-  ledger: Pick<LedgerStore, 'roleTaskLookup'>,
+  ledger: Pick<LedgerStore, 'roleTaskLookup' | 'taskEvents'>,
 ): Hono {
   const app = new Hono()
 
@@ -29,7 +47,7 @@ export function createDeliveryRoutes(
     endpointGuard('delivery-tasks-create'),
     async (c) => {
       const auth = c.get('auth')
-      // 角色要开了建任务的能力（add-role-claims D6、D9），在读请求体之前判定。
+      // 角色要开了建任务的能力（D6、D9），在读请求体之前判定；读完之后服务按 Caller 再核一次。
       if (auth?.kind === 'role' && !auth.principal.can.includes('task_create')) {
         return respond(
           c,
@@ -39,31 +57,61 @@ export function createDeliveryRoutes(
       }
       const body = await jsonBody(c, false)
       if (!body.ok) return respond(c, body, createTaskData)
+      const caller = callerOf(c)
       const r = await delivery.createTask(body.data, {
-        actor: c.get('actor') ?? 'unknown',
+        caller,
         ...(auth?.kind === 'wake' ? { wake: { task_id: auth.wake.task_id } } : {}),
       })
-      return respond(c, r, createTaskData, r.ok && r.data.created ? 201 : 200)
+      const status = r.ok && r.data.created ? 201 : 200
+      // 角色看到的任务不含授权依据，幂等键是它给的原键（D6、D9）。
+      if (caller.kind === 'role') {
+        const projected = r.ok
+          ? ok({ task: roleCreatedTask(r.data.task, caller.principal.id), created: r.data.created })
+          : r
+        return respond(c, projected, roleCreateTaskData, status)
+      }
+      return respond(c, r, createTaskData, status)
     },
   )
 
   app.post(ENDPOINTS['tasks-claim'].path, endpointGuard('tasks-claim'), async (c) => {
     const auth = c.get('auth')
+    const id = c.req.param('id')
     // 角色：认身份后先一次取出判定信息、判可见，再解析请求体；看不到与不存在走同一个出口（D6）。
     if (auth?.kind === 'role') {
-      const id = c.req.param('id')
       const found = ledger.roleTaskLookup(id)
       if (!found || !canSeeTask(auth.principal, found.task)) {
-        return respond(c, taskNotFound(id), claimTaskData)
+        return respond(c, taskNotFound(id), roleClaimTaskData)
       }
     }
     const body = await jsonBody(c, true)
-    if (!body.ok) return respond(c, body, claimTaskData)
-    return respond(
-      c,
-      delivery.claimTask(c.req.param('id'), body.data, { actor: c.get('actor') ?? 'unknown' }),
-      claimTaskData,
-    )
+    const caller = callerOf(c)
+    if (caller.kind !== 'role') {
+      if (!body.ok) return respond(c, body, claimTaskData)
+      return respond(c, delivery.claimTask(id, body.data, { caller }), claimTaskData)
+    }
+    if (!body.ok) return respond(c, body, roleClaimTaskData)
+    const r = delivery.claimTask(id, body.data, { caller })
+    if (!r.ok) return respond(c, r, roleClaimTaskData)
+    // 领取成功后按最新快照生成任务说明（D8）。说明生成失败时领取照样有效：如实告诉调用方，不当成没领到。
+    const { task, claim, claimed } = r.data
+    const brief = roleBriefOf(ledger, caller.principal, task)
+    const data: Result<RoleClaimTaskData> = ok({
+      claim: {
+        claim_id: claim.claim_id,
+        claimant: claim.claimant,
+        mine: true,
+        due_at: claim.due_at,
+      },
+      claimed,
+      brief: brief.ok ? brief.data : null,
+      ...(brief.ok
+        ? {}
+        : {
+            brief_error: `领取已生效（领取编号 ${claim.claim_id}），但任务说明没生成出来（${brief.error.code}）。不要重新领取；请用 task_show 加 section=contract 读目标与约定`,
+          }),
+    })
+    return respond(c, data, roleClaimTaskData)
   })
 
   app.post(ENDPOINTS['tasks-accept'].path, endpointGuard('tasks-accept'), async (c) => {
@@ -71,7 +119,7 @@ export function createDeliveryRoutes(
     if (!body.ok) return respond(c, body, decideTaskData)
     return respond(
       c,
-      delivery.acceptTask(c.req.param('id'), body.data, { actor: c.get('actor') ?? 'unknown' }),
+      delivery.acceptTask(c.req.param('id'), body.data, { caller: callerOf(c) }),
       decideTaskData,
     )
   })
@@ -81,8 +129,19 @@ export function createDeliveryRoutes(
     if (!body.ok) return respond(c, body, decideTaskData)
     return respond(
       c,
-      delivery.returnTask(c.req.param('id'), body.data, { actor: c.get('actor') ?? 'unknown' }),
+      delivery.returnTask(c.req.param('id'), body.data, { caller: callerOf(c) }),
       decideTaskData,
+    )
+  })
+
+  // 换手只给本人（D11）：在读取请求体之前按身份拒绝，不产生任何事件。
+  app.post(ENDPOINTS['tasks-handoff'].path, endpointGuard('tasks-handoff'), async (c) => {
+    const body = await jsonBody(c, false)
+    if (!body.ok) return respond(c, body, handoffTaskData)
+    return respond(
+      c,
+      await delivery.handoff(c.req.param('id'), body.data, { caller: callerOf(c) }),
+      handoffTaskData,
     )
   })
 

@@ -206,14 +206,14 @@
 
 目标：服务层按 `Caller` 判定，角色能领能交，到期转人，使用者能一次换手；换手的接口、操作、命令和 `delivery.handoff` 策略保护在本节一起注册。本节验业务、真实路由、原子性和命令传参；试单相关在 6，收件箱在 7，命令行的最近领取显示与停手提示在 9A，网页在 10A。对应 Scenario：delivery-tasks 的"建交付任务""建任务防重区分种类""领取记录""上报必须指明领取""本人确认""签收与退回不给 agent""结果单记下谁交的"；task-handoff 全部（网页文字除外）；hub-daemon"只有用户能做的操作""角色相关的定时检查"；worker-report 全部。
 
-- [ ] 5.1 交付服务入口改为接收 `Caller`（D5，路由用第 2 节的 `callerFrom(c.get('auth'), c.get('actor'))` 推导）：交付服务、`ledger/tasks.ts`、`ui/task-routes.tsx` 的现有交付表单、`worker-report/routes.ts` 的交付分支；路由仍保留完整绑定，按绑定限项目、限任务的地方不变；`actorPolicy`、`claimPolicy` 按 `Caller`；凭据与代交对象只由 `Caller` 生成，请求体里的同名字段拒绝。
-- [ ] 5.2 领取（D9）：同一持有人重复领时先看运行中的领取是否到期，已到期则一次写到期并返回 `claim_inactive`。已因到期卡住且尚未换手时，最近持有人再领仍是 `claim_inactive`，其他人领是 `not_claimable`。仍有效且未到期（含暂停）的返回原领取，不受原指派和凭据更换影响。没有上述情形才判待领与指派；`assigned_elsewhere`、`not_claimable`、`already_claimed`；`due_at` 按角色当时的 `claim_minutes`（试单为空）；交付建任务请求在本节开放 `assignee`，校验 `role_not_authorized`；角色建任务按 D6 的顺序；第 5 节只接角色键转换，`delivery/service.ts` 读约定前查重、写入前复查与实际写入共用同一个存储键，外发还原原键（保留前缀判断已在第 1 节）。第 5 节同时拥有 `core/src/daemon/client.ts`、`core/src/ledger/protocol.ts` 和 `hub/src/ledger/routes.ts` 的建任务与领取返回值。角色建任务按 D6 投影并还原原键，角色领取返回 `{claim, claimed, brief}`。为这两个分支各设公开响应模式和相应解码，保留原调用者的返回类型。新建、命中、首领、重复领取各从客户端解析实测。
-- [ ] 5.3 上报（D17 的顺序）：认身份 → 看得到吗 → 核领取归属（同一角色的另一份凭据不算别人）→ 有效但已到期的当场判定到期并写事件，再返回 `claim_inactive` → 解析 → 查重；`claim_inactive` 按结束原因区分说明，`details.reason`；到期事件写过之后的同类请求只返回 `claim_inactive`，不再追加事件。
-- [ ] 5.4 共用定时调度：把 `hub/src/nodes/protocol.ts` 内部的 `every` 抽到 `hub/src/scheduling/every.ts`（可注入时钟），租约清扫改用它。
-- [ ] 5.5 到期清扫（D10）：`delivery/expiry.ts` 每 30 秒一次，启动完成后立即一次；一次裁决只取一次 `now`，`now >= due_at` 算到期；读、判、写之间不 `await`；同一领取只写一条。**只写事件，不碰收件箱**（第 7 节负责）。
-- [ ] 5.6 换手（D11）：接口 `tasks-handoff`、操作 `task_handoff`、命令 `raindown task handoff`（`--seen-claim` 必填；等验收时 `--seen-submission` 必填）同节注册；请求核所见最近领取编号，等验收时还核所见待验收结果单编号，不在等验收时不许带（对不上都是 `handoff_stale`）；仅当最近领取人是角色且领取有效或因到期结束时要停手确认（`stop_unconfirmed`）；`not_handoffable`、`role_not_authorized`；一条 `task.handed_off`，`verifying` 时作废写入时刻的待验收结果单；同角色再次领取返回新领取；`delivery.handoff` 登记进策略并保护，按约定同时改协议清单和守卫测试。
-- [ ] 5.7 换手后被拒计数（D11）：内存里按领取编号记次数与最近时间，只给本人看，重启清零。
-- [ ] 5.8 签收与 `task show`：`self_confirmed` 按 D12；三行与每份结果单的"谁交的"。
+- [x] 5.1 交付服务入口改为接收 `Caller`（D5，路由用第 2 节的 `callerFrom(c.get('auth'), c.get('actor'))` 推导）：交付服务、`ledger/tasks.ts`、`ui/task-routes.tsx` 的现有交付表单、`worker-report/routes.ts` 的交付分支；路由仍保留完整绑定，按绑定限项目、限任务的地方不变；`actorPolicy`、`claimPolicy` 按 `Caller`；凭据与代交对象只由 `Caller` 生成，请求体里的同名字段拒绝。
+- [x] 5.2 领取（D9）：同一持有人重复领时先看运行中的领取是否到期，已到期则一次写到期并返回 `claim_inactive`。已因到期卡住且尚未换手时，最近持有人再领仍是 `claim_inactive`，其他人领是 `not_claimable`。仍有效且未到期（含暂停）的返回原领取，不受原指派和凭据更换影响。没有上述情形才判待领与指派；`assigned_elsewhere`、`not_claimable`、`already_claimed`；`due_at` 按角色当时的 `claim_minutes`（试单为空）；交付建任务请求在本节开放 `assignee`，校验 `role_not_authorized`；角色建任务按 D6 的顺序；第 5 节只接角色键转换，`delivery/service.ts` 读约定前查重、写入前复查与实际写入共用同一个存储键，外发还原原键（保留前缀判断已在第 1 节）。第 5 节同时拥有 `core/src/daemon/client.ts`、`core/src/ledger/protocol.ts` 和 `hub/src/ledger/routes.ts` 的建任务与领取返回值。角色建任务按 D6 投影并还原原键，角色领取返回 `{claim, claimed, brief}`。为这两个分支各设公开响应模式和相应解码，保留原调用者的返回类型。新建、命中、首领、重复领取各从客户端解析实测。
+- [x] 5.3 上报（D17 的顺序）：认身份 → 看得到吗 → 核领取归属（同一角色的另一份凭据不算别人）→ 有效但已到期的当场判定到期并写事件，再返回 `claim_inactive` → 解析 → 查重；`claim_inactive` 按结束原因区分说明，`details.reason`；到期事件写过之后的同类请求只返回 `claim_inactive`，不再追加事件。
+- [x] 5.4 共用定时调度：把 `hub/src/nodes/protocol.ts` 内部的 `every` 抽到 `hub/src/scheduling/every.ts`（可注入时钟），租约清扫改用它。
+- [x] 5.5 到期清扫（D10）：`delivery/expiry.ts` 每 30 秒一次，启动完成后立即一次；一次裁决只取一次 `now`，`now >= due_at` 算到期；读、判、写之间不 `await`；同一领取只写一条。**只写事件，不碰收件箱**（第 7 节负责）。
+- [x] 5.6 换手（D11）：接口 `tasks-handoff`、操作 `task_handoff`、命令 `raindown task handoff`（`--seen-claim` 必填；等验收时 `--seen-submission` 必填）同节注册；请求核所见最近领取编号，等验收时还核所见待验收结果单编号，不在等验收时不许带（对不上都是 `handoff_stale`）；仅当最近领取人是角色且领取有效或因到期结束时要停手确认（`stop_unconfirmed`）；`not_handoffable`、`role_not_authorized`；一条 `task.handed_off`，`verifying` 时作废写入时刻的待验收结果单；同角色再次领取返回新领取；`delivery.handoff` 登记进策略并保护，按约定同时改协议清单和守卫测试。
+- [x] 5.7 换手后被拒计数（D11）：内存里按领取编号记次数与最近时间，只给本人看，重启清零。
+- [x] 5.8 签收与 `task show`：`self_confirmed` 按 D12；三行与每份结果单的"谁交的"。
 
 **完成标准**
 - 上列 Scenario 各有测试。

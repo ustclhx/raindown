@@ -21,6 +21,7 @@ import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { readTaskStage, stageFromEvents } from '../ledger/task-stage.ts'
 import type { TaskService } from '../ledger/tasks.ts'
+import { USER_CALLER } from '../principals/caller.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import { friendlyMessage } from './error-text.ts'
 import {
@@ -475,7 +476,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
         ...(values.parent ? { parent: values.parent } : {}),
         ...(key ? { idempotency_key: key } : {}),
       },
-      { actor: WEB_ACTOR },
+      { caller: USER_CALLER },
     )
     if (r.ok) return done(c, r.data.task.id)
     const model = await newTaskModel(values, pageError(r.error), true)
@@ -488,7 +489,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   write('/tasks/:id/claim', SMALL_FORM_MAX_BYTES, async (c) => {
     const { task, res } = deliveryTaskOr404(c)
     if (!task) return res
-    const r = deps.delivery.claimTask(task.id, {}, { actor: WEB_ACTOR })
+    const r = deps.delivery.claimTask(task.id, {}, { caller: USER_CALLER })
     return r.ok ? done(c, task.id) : failed(c, task.id, r.error)
   })
 
@@ -497,7 +498,9 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     if (!task) return res
     const spec = task.deliverable?.spec
     if (!spec) return notFound(c)
-    const r = deps.delivery.report(task.id, sheetRequestFromForm(form, spec), { actor: WEB_ACTOR })
+    const r = deps.delivery.report(task.id, sheetRequestFromForm(form, spec), {
+      caller: USER_CALLER,
+    })
     if (r.ok) return done(c, task.id)
     const error = r.error
     const rejected = error.code === 'submission_rejected' || error.code === 'invalid_arguments'
@@ -564,7 +567,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     const r = deps.delivery.acceptTask(
       task.id,
       { submission_id: submissionId, ...(note.trim() ? { note } : {}) },
-      { actor: WEB_ACTOR },
+      { caller: USER_CALLER },
     )
     return r.ok
       ? done(c, task.id)
@@ -579,7 +582,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     const r = deps.delivery.returnTask(
       task.id,
       { submission_id: submissionId, reason },
-      { actor: WEB_ACTOR },
+      { caller: USER_CALLER },
     )
     return r.ok
       ? done(c, task.id)
@@ -589,7 +592,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   write('/tasks/:id/cancel', SMALL_FORM_MAX_BYTES, async (c) => {
     const { task, res } = deliveryTaskOr404(c)
     if (!task) return res
-    const r = deps.tasks.cancelTask(task.id, { actor: WEB_ACTOR })
+    const r = deps.tasks.cancelTask(task.id, { actor: WEB_ACTOR, caller: USER_CALLER })
     return r.ok ? done(c, task.id) : failed(c, task.id, r.error)
   })
 }

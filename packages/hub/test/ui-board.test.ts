@@ -60,7 +60,7 @@ describe.each(LAYOUTS)('看板（%s 排列）', (layout) => {
 
   test('完成列取最近结束的 50 张，项目筛选先于截断', async () => {
     const e = await setup()
-    const user = { actor: 'user' }
+    const user = { actor: 'user', caller: { kind: 'user' as const } }
     const make = async (workspace: string) =>
       must(await e.delivery.createTask({ goal: '一件小事', workspace }, user)).task
     const cancel = (id: string) => must(e.tasks.cancelTask(id, user))
@@ -137,7 +137,7 @@ async function mixed(e: UiEnv) {
   await e.claim(doing.id)
   const waiting = (await e.verifying()).task
   const finished = await e.create({ workspace: OTHER_WS })
-  must(e.tasks.cancelTask(finished.id, { actor: 'user' }))
+  must(e.tasks.cancelTask(finished.id, { actor: 'user', caller: { kind: 'user' } }))
   return { todo, doing, waiting, finished }
 }
 

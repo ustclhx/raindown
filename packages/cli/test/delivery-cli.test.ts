@@ -433,3 +433,64 @@ describe('约定', () => {
     expect((await human('task', 'show', general)).stdout).not.toContain('观察期')
   }, 30_000)
 })
+
+describe('换手（add-role-claims 第 5 节）', () => {
+  test('没写 --seen-claim：用法错误退出码 2，提示先看 task show；task show 给出最近领取编号，带上后换手成功', async () => {
+    const id = await newTask()
+    const claimId = await claim(id)
+    const seq = lastSeq()
+    const missing = await cli('task', 'handoff', id, '--mode', 'takeover', '--confirm-stopped')
+    expect(missing.exit).toBe(2)
+    expect(JSON.stringify(missing.doc)).toContain('raindown task show')
+    expect(lastSeq()).toBe(seq)
+    const shown = await cli('task', 'show', id)
+    expect(shown.doc.data.delivery.handoff.latest_claim_id).toBe(claimId)
+    const ok = await cli(
+      'task',
+      'handoff',
+      id,
+      '--mode',
+      'release',
+      '--seen-claim',
+      claimId,
+      '--confirm-stopped',
+    )
+    expect(ok.exit).toBe(0)
+    expect(status(id)).toBe('queued')
+  }, 30_000)
+
+  test('--seen-claim 不符：报同样的话、退出码 1，不写事件', async () => {
+    const id = await newTask()
+    await claim(id)
+    const seq = lastSeq()
+    const r = await cli('task', 'handoff', id, '--mode', 'release', '--seen-claim', 'none')
+    expect(r.exit).toBe(1)
+    expect(r.doc.error).toMatchObject({
+      code: 'handoff_stale',
+      message: '这张任务在你打开页面之后变了，请刷新后重新确认',
+    })
+    expect(lastSeq()).toBe(seq)
+  }, 30_000)
+
+  test('退回后用同一条领取重交：带旧 --seen-submission 被拒、账本不变；带新编号成功并作废新的那份', async () => {
+    const id = await newTask()
+    const claimId = await claim(id)
+    const s1 = await submitted(id, claimId)
+    expect((await cli('task', 'return', id, '再改改', '--submission-id', s1)).exit).toBe(0)
+    const s2 = await submitted(id, claimId, { summary: '第二版' })
+    const seq = lastSeq()
+    const args = ['task', 'handoff', id, '--mode', 'reassign', '--to', 'nobody']
+    const base = ['task', 'handoff', id, '--mode', 'release', '--seen-claim', claimId]
+    const stale = await cli(...base, '--seen-submission', s1)
+    expect([stale.exit, stale.doc.error?.code]).toEqual([1, 'handoff_stale'])
+    expect(lastSeq()).toBe(seq)
+    expect(store().pendingSubmission(id)?.submission_id).toBe(s2)
+    // 不在等验收时带结果单编号也被拒（这里先验目标角色不存在：命令行照样传到中枢判）。
+    const unknown = await cli(...args, '--seen-claim', claimId, '--seen-submission', s2)
+    expect(unknown.doc.error?.code).toBe('role_not_authorized')
+    const fresh = await human(...base, '--seen-submission', s2)
+    expect(fresh.exitCode).toBe(0)
+    expect(fresh.stdout).toContain(`作废了还没签收的结果单 ${s2}`)
+    expect(status(id)).toBe('queued')
+  }, 30_000)
+})

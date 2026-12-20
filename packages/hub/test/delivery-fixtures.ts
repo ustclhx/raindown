@@ -2,10 +2,14 @@ import { expect } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { HubClient, type TaskView } from '@raindown/core'
+import { HubClient, loadPrincipal, type TaskView } from '@raindown/core'
 import { initTempHome } from '../../core/test/helpers.ts'
 import { createDeliveryRoutes } from '../src/delivery/routes.ts'
-import { createDeliveryService, type DeliveryServiceOptions } from '../src/delivery/service.ts'
+import {
+  createDeliveryService,
+  createRejectionLog,
+  type DeliveryServiceOptions,
+} from '../src/delivery/service.ts'
 import {
   createHubApp,
   createInboxReactor,
@@ -13,8 +17,10 @@ import {
   createTaskRoutes,
   createTaskService,
   createWakeTokenAuthority,
+  type HubTokenStore,
   type LedgerStore,
   openLedger,
+  openTokenStore,
   type TaskServiceOptions,
   workspaceCheckFromHome,
   workspaceLookupFromHome,
@@ -25,6 +31,7 @@ import { SecretRedactor } from '../src/secrets/redactor.ts'
 import { createTaskTokenAuthority } from '../src/server/lease-tokens.ts'
 import { createWorkerReportRoutes } from '../src/worker-report/routes.ts'
 import { anyRole, drafts, must, stepClock, sys } from './ledger-helpers.ts'
+import { roleRecord, roleSecret, writePrincipal, writeRegistry } from './roles-fixtures.ts'
 import { testToken } from './server-fixtures.ts'
 
 /**
@@ -52,6 +59,12 @@ export async function deliveryEnv(
     service?: Partial<DeliveryServiceOptions>
     /** 任务服务的策略加载器（托管建任务与重试用）。 */
     policy?: TaskServiceOptions['policy']
+    /** 账本、交付服务与任务服务共用的时钟；缺省每次读前进一秒。截止时间测试注入步长为 0 的时钟。 */
+    clock?: ReturnType<typeof stepClock>
+    /** 写入 ROLES 里的角色文件与凭据登记（add-role-claims 第 5 节），角色凭据经 `roleCall` 调用。 */
+    roles?: boolean
+    /** 交付路由读账本时换一层（测试让任务说明生成失败）。 */
+    routesLedger?: (store: LedgerStore) => LedgerStore
   } = {},
 ) {
   const home = await initTempHome('raindown-delivery-')
@@ -59,8 +72,21 @@ export async function deliveryEnv(
   const ledgerPath = join(dir, 'ledger.db')
   const redactor = new SecretRedactor()
   redactor.add('test/registered', REGISTERED)
-  const clock = stepClock()
+  const clock = opts.clock ?? stepClock()
   const store: LedgerStore = await openLedger(ledgerPath, { now: clock, redact: redactor.redact })
+  let tokenStore: HubTokenStore | undefined
+  if (opts.roles) {
+    for (const [id, r] of Object.entries(ROLES)) writePrincipal(home, id, r.file)
+    writeRegistry(
+      home,
+      Object.entries(ROLES).flatMap(([id, r]) =>
+        r.creds.map((n) => roleRecord(n, id, r.file.kind)),
+      ),
+    )
+    tokenStore = must(await openTokenStore(home))
+  }
+  /** 换手、到期后旧领取被拒的计数：交付服务记，任务详情读。 */
+  const rejections = createRejectionLog()
   const registeredSecrets = knownSecretRedactor(redactor.redact)
   const tasks = createTaskService({
     ledger: store,
@@ -68,6 +94,7 @@ export async function deliveryEnv(
     workspaces: workspaceLookupFromHome(home),
     roles: anyRole,
     now: clock,
+    rejections,
     ...(opts.policy ? { policy: opts.policy } : {}),
   })
   const delivery = createDeliveryService({
@@ -76,6 +103,7 @@ export async function deliveryEnv(
     workspaceExists: workspaceCheckFromHome(home),
     registeredSecrets,
     now: clock,
+    rejections,
     ...opts.service,
   })
   const wakeTokens = createWakeTokenAuthority({
@@ -92,9 +120,12 @@ export async function deliveryEnv(
     ledger: store,
     wakeTokens,
     taskTokens,
+    ...(tokenStore
+      ? { tokens: tokenStore, principals: (id: string) => loadPrincipal(home, id) }
+      : {}),
     mount: [
       { path: '/', app: createTaskRoutes({ ledger: store, tasks }) },
-      { path: '/', app: createDeliveryRoutes(delivery, store) },
+      { path: '/', app: createDeliveryRoutes(delivery, opts.routesLedger?.(store) ?? store) },
       { path: '/', app: createWorkerReportRoutes({ ledger: store, delivery }) },
       { path: '/', app: createInboxRoutes(inboxDeps) },
     ],
@@ -121,6 +152,32 @@ export async function deliveryEnv(
         : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
     })
     return { status: res.status, body: (await res.json()) as ResponseJson }
+  }
+  /** 用第 n 份角色凭据发请求（不声明身份，由凭据认出角色）。 */
+  async function roleCall(
+    n: number,
+    method: 'GET' | 'POST',
+    path: string,
+    body?: unknown,
+  ): Promise<{ status: number; body: ResponseJson; text: string }> {
+    const res = await app.request(path, {
+      method,
+      headers: { Authorization: `Bearer ${roleSecret(n)}`, 'Content-Type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+    const text = await res.text()
+    return { status: res.status, body: JSON.parse(text) as ResponseJson, text }
+  }
+  /** 以第 n 份角色凭据构造的客户端（身份按凭据所属角色声明）。 */
+  const roleClient = (n: number) => {
+    const id =
+      Object.entries(ROLES).find(([, r]) => (r.creds as readonly number[]).includes(n))?.[0] ?? ''
+    return new HubClient({
+      home,
+      actor: `role:${id}`,
+      token: roleSecret(n),
+      fetch: async (req) => app.fetch(req),
+    })
   }
   const as = (actor: string) => ({ 'X-Raindown-Actor': actor })
   const post = (path: string, body?: unknown, actor?: string) =>
@@ -228,6 +285,7 @@ export async function deliveryEnv(
   const cleanup = () => {
     for (const close of closers.splice(0)) close()
     reactor?.stop()
+    void tokenStore?.close()
     try {
       store.close()
     } catch {
@@ -252,6 +310,9 @@ export async function deliveryEnv(
     app,
     clock,
     client,
+    roleClient,
+    roleCall,
+    rejections,
     call,
     post,
     as,
@@ -270,6 +331,31 @@ export async function deliveryEnv(
     must,
   }
 }
+
+/**
+ * 角色夹具（第 5 节）：`helper` 是人带着的助手（代交凭据 1 与 4，同类别重建用），`bot`、`bot2` 是自动化角色；
+ * `bot` 能建任务。都能进 WS，`bot` 还能进 OTHER_WS。
+ */
+export const ROLES = {
+  helper: {
+    file: { name: '写作助手', kind: 'human', workspaces: [WS], claim_minutes: 60 },
+    creds: [1, 4],
+  },
+  bot: {
+    file: {
+      name: '自动评审',
+      kind: 'automated',
+      workspaces: [WS, OTHER_WS],
+      can: ['task_create'],
+      claim_minutes: 60,
+    },
+    creds: [2],
+  },
+  bot2: {
+    file: { name: '整理机器人', kind: 'automated', workspaces: [WS], claim_minutes: 30 },
+    creds: [3],
+  },
+} as const
 
 /** 交付提问的两个选项（推荐 A）。 */
 export const QUESTION_OPTIONS = [

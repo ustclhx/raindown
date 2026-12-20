@@ -34,6 +34,7 @@ const DECISION_ACTIONS = new Set([
   'proposal.decide',
   'resource.transfer',
   'delivery.decide',
+  'delivery.handoff',
 ])
 
 /** 每个本人专用操作的一份合法输入（位置参数按操作定义的顺序，其余字段作为选项）。 */
@@ -41,6 +42,7 @@ const SAMPLES: Record<string, Record<string, string>> = {
   task_accept: { id: 't-guard', submission_id: 's-0123456789abcdef' },
   task_return: { id: 't-guard', reason: '证据不全', submission_id: 's-0123456789abcdef' },
   task_reply: { id: 't-guard', text: '好的' },
+  task_handoff: { id: 't-guard', mode: 'takeover', seen_claim: 'c-0123456789abcdef' },
   task_unsubscribe: { id: 't-guard', pr: 'https://github.com/acme/demo/pull/7' },
   kb_proposals_accept: { ids: 'p-guard' },
   kb_proposals_reject: { ids: 'p-guard' },
@@ -207,6 +209,8 @@ describe('本人专用守卫', () => {
       task_accept: ['tasks-accept'],
       task_return: ['tasks-return'],
       task_reply: ['tasks-reply'],
+      // 换手（add-role-claims 第 5 节）。
+      task_handoff: ['tasks-handoff'],
       task_unsubscribe: ['tasks-unsubscribe'],
       kb_proposals_accept: [],
       kb_proposals_reject: [],
@@ -223,6 +227,7 @@ describe('本人专用守卫', () => {
     expect(flagged(ENDPOINTS).sort()).toEqual(
       [
         'tasks-accept',
+        'tasks-handoff',
         'tasks-reply',
         'tasks-return',
         'tasks-unsubscribe',
@@ -235,11 +240,13 @@ describe('本人专用守卫', () => {
       ].sort(),
     )
     expect(flagged(ENDPOINTS).filter((name) => hit.has(name))).toEqual(flagged(ENDPOINTS))
-    // 决定类映射里的新工具（签收、退回）也已注册为本人专用操作。
+    // 决定类映射里的新工具（签收、退回、换手）也已注册为本人专用操作。
     for (const tool of ['task_accept', 'task_return']) {
       expect(RAINDOWN_TOOL_ACTIONS[tool]).toBe('delivery.decide')
       expect(operations.find((op) => op.name === tool)?.userOnly).toBe(true)
     }
+    expect(RAINDOWN_TOOL_ACTIONS.task_handoff).toBe('delivery.handoff')
+    expect(operations.find((op) => op.name === 'task_handoff')?.userOnly).toBe(true)
   }, 30_000)
 
   test('删掉任一操作（含 task_accept、task_return）或接口上的 userOnly，守卫都会失败，并写明怎么改', async () => {

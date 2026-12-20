@@ -1,5 +1,11 @@
 import { briefUpdateOp } from './brief.ts'
-import { taskAcceptOp, taskClaimOp, taskCreateDeliveryOp, taskReturnOp } from './delivery.ts'
+import {
+  taskAcceptOp,
+  taskClaimOp,
+  taskCreateDeliveryOp,
+  taskHandoffOp,
+  taskReturnOp,
+} from './delivery.ts'
 import { eventGetOp } from './events.ts'
 import { inboxActOp, inboxListOp } from './inbox.ts'
 import { captureOp, kbJournalOp } from './journal.ts'
@@ -68,6 +74,7 @@ export const operations = [
   taskClaimOp,
   taskAcceptOp,
   taskReturnOp,
+  taskHandoffOp,
   taskListOp,
   taskShowOp,
   eventGetOp,

@@ -24,9 +24,10 @@ const post = (path: string, body: unknown = {}): CellRequest => ({ path, method:
 
 export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
   'session-binding': async () => ({ path: '/v1/binding' }),
-  'tasks-report': async (h) => {
+  // 角色那格由角色自己领取再上报（add-role-claims 第 5 节放行），其他格是本人的领取。
+  'tasks-report': async (h, caller) => {
     const id = await h.newDelivery()
-    const claim = await h.claim(id)
+    const claim = caller === 'role' ? await h.roleClaim(id) : await h.claim(id)
     return post(`/v1/tasks/${id}/report`, {
       claim_id: claim,
       status: 'ready',
@@ -94,6 +95,12 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
     return post(`/v1/tasks/${id}/reply`, { kind: 'text', text: '用 A' })
   },
   'tasks-claim': async (h) => post(`/v1/tasks/${await h.newDelivery()}/claim`),
+  // 本人那格：自己领取后接管（上一位是本人，不需要停手确认）。
+  'tasks-handoff': async (h) => {
+    const id = await h.newDelivery()
+    const claim = await h.claim(id)
+    return post(`/v1/tasks/${id}/handoff`, { mode: 'takeover', seen_claim_id: claim })
+  },
   'tasks-accept': async (h) => {
     const s = await h.submitted()
     return post(`/v1/tasks/${s.id}/accept`, { submission_id: s.submission })

@@ -79,6 +79,7 @@ const USER_ONLY_WHAT: Partial<Record<EndpointName, string>> = {
   'tasks-return': '退回结果单',
   'tasks-reply': '回复卡住的任务',
   'tasks-unsubscribe': '取消 PR 订阅',
+  'tasks-handoff': '换手',
 }
 
 /**
@@ -274,6 +275,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
     const auth = c.get('auth')
     const r = tasks.cancelTask(c.req.param('id'), {
       actor: actor.data,
+      ...(auth ? { caller: callerFrom(auth, actor.data) } : {}),
       ...(auth?.kind === 'wake'
         ? { wake: { task_id: auth.wake.task_id, workspace: auth.wake.workspace } }
         : {}),
@@ -301,6 +303,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
       c,
       await tasks.retryTask(c.req.param('id'), {
         actor: actor.data,
+        ...(auth ? { caller: callerFrom(auth, actor.data) } : {}),
         ...(auth?.kind === 'wake' ? { wake: { task_id: auth.wake.task_id } } : {}),
         ...(parsed.data.reason === undefined ? {} : { reason: parsed.data.reason }),
       }),

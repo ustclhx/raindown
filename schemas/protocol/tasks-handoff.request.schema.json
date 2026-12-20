@@ -1,0 +1,55 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/tasks-handoff.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "takeover",
+        "reassign",
+        "release"
+      ],
+      "description": "takeover 你接管、reassign 转给某个角色、release 放回待领"
+    },
+    "to": {
+      "description": "转给哪个角色（只用于 reassign）",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,23}$"
+    },
+    "seen_claim_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^c-[0-9a-f]{16}$",
+          "description": "领取编号，由中枢在领取时生成"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "你看到的最近一次领取编号（含已结束的）；从没被领过时为 null"
+    },
+    "seen_submission_id": {
+      "description": "任务在等验收时，你看到的待验收结果单编号；不在等验收时不带",
+      "type": "string",
+      "pattern": "^s-[0-9a-f]{16}$"
+    },
+    "stop_confirmed": {
+      "description": "已确认上一位角色停手（最近领取人是角色、领取有效或因到期结束时必须带）",
+      "type": "boolean",
+      "const": true
+    },
+    "note": {
+      "description": "给接手的人的留言，最多 2000 个字",
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "mode",
+    "seen_claim_id"
+  ],
+  "additionalProperties": false,
+  "title": "POST /v1/tasks/:id/handoff"
+}

@@ -3,6 +3,7 @@ import {
   type BriefListItem,
   briefHistoryPage,
   briefListItem,
+  type Caller,
   type CancelTaskData,
   type CreateTaskData,
   canCreateRole,
@@ -52,6 +53,8 @@ import {
   SUPERVISOR_ACTOR,
   samePrUrl,
   showTaskQuery,
+  type TaskBrief,
+  type TaskEventOut,
   type TaskOrigin,
   type TaskShowResponse,
   type TaskView,
@@ -66,7 +69,12 @@ import {
   type Workspace,
   wakeInputs,
 } from '@raindown/core'
-import { actorPolicy, deliveryDetail, idempotencyHit } from '../delivery/service.ts'
+import {
+  actorPolicy,
+  deliveryDetail,
+  idempotencyHit,
+  type RejectionLog,
+} from '../delivery/service.ts'
 import { auditRules } from '../policy/service.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import {
@@ -213,6 +221,8 @@ export interface TaskServiceOptions {
   newTaskId?: (nowMs: number) => string
   /** 生成回复 id，默认 `generateReplyId`。 */
   newReplyId?: () => string
+  /** 换手或到期后旧领取被拒的计数（与交付服务共用一份），只在本人读的详情里出现。 */
+  rejections?: RejectionLog
 }
 
 export interface CreateTaskOptions {
@@ -265,6 +275,11 @@ export interface CreateTaskOptions {
 
 export interface CancelTaskOptions {
   actor: string
+  /**
+   * 交付任务只认真正的本人（add-role-claims D5）：路由用 `callerFrom` 推导，网页会话用 `USER_CALLER`。
+   * 不传时按非本人处理（失败即拒绝）；托管任务不看它。
+   */
+  caller?: Caller
   /** 调用方所在的唤醒（D6，只由路由按唤醒绑定 token 填入）：只能取消本次唤醒建的任务。 */
   wake?: { task_id: string; workspace: string }
   reason?: string
@@ -272,6 +287,8 @@ export interface CancelTaskOptions {
 
 export interface RetryTaskOptions {
   actor: string
+  /** 同 `CancelTaskOptions.caller`：交付任务的重试只认真正的本人。 */
+  caller?: Caller
   /** 只由鉴权中间件按有效唤醒 token 填入，不接受请求体传入。 */
   wake?: { task_id: string }
   reason?: string
@@ -317,6 +334,45 @@ export interface TaskService {
   replyTask(id: string, body: unknown, opts: ReplyTaskOptions): Result<ReplyTaskData>
   /** 用户取消任务对某个 PR 的订阅（harness-neutral 8.1）。 */
   unsubscribeTask(id: string, body: unknown, opts: { actor: string }): Result<UnsubscribeTaskData>
+}
+
+/** 交付任务的取消与重试按 `Caller` 判定；没传时按非本人（D5）。 */
+const deliveryCaller = (opts: { actor: string; caller?: Caller }): Caller =>
+  opts.caller ?? { kind: 'other', actor: opts.actor }
+
+/**
+ * 角色看到的这张任务的事件（D6、D8）：只取这一张任务的事件，去掉提交键与摘要、遮蔽疑似密钥后再交给净化。
+ * 调用方已判定这张任务对角色可见。
+ */
+function roleEventsOf(ledger: Pick<LedgerStore, 'taskEvents'>, taskId: string): TaskEventOut[] {
+  return ledger
+    .taskEvents(taskId)
+    .map((event) =>
+      toEventOut(
+        { ...event, payload: redactDeep(event.payload, redactSecrets) } as LedgerEvent,
+        false,
+      ),
+    )
+}
+
+/**
+ * 角色读到的任务说明（D8）：按最新快照现算阶段与历史。读任务详情与领取成功后共用；
+ * 调用方已判定这张任务对角色可见。
+ */
+export function roleBriefOf(
+  ledger: Pick<LedgerStore, 'taskEvents'>,
+  principal: Principal,
+  task: TaskView,
+): Result<TaskBrief> {
+  const all = ledger.taskEvents(task.id)
+  const events = all.map((event) =>
+    toEventOut(
+      { ...event, payload: redactDeep(event.payload, redactSecrets) } as LedgerEvent,
+      false,
+    ),
+  )
+  const stage = isTerminalStatus(task.status) ? null : stageFromEvents(task, all)
+  return taskBrief({ ...task, stage }, events, principal)
 }
 
 /** zod issues → 逐字段错误（field、code=missing_field|invalid_field、message）。 */
@@ -408,7 +464,11 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         replies: ledger.taskReplies(id),
         attempts: foldTaskAttempts(task, events),
         subscriptions: ledger.prSubscriptions(id),
-        delivery: deliveryDetail(ledger, storedTask),
+        // 换手依据与旧领取被拒的计数只给本人（D11），与提交键同一个判定。
+        delivery: deliveryDetail(ledger, storedTask, {
+          forUser: keys,
+          ...(o.rejections ? { rejections: o.rejections } : {}),
+        }),
       })
     }
     const pagination = (total: number) => {
@@ -518,7 +578,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       const scoped = retryWakeScope(task, opts.wake)
       if (!scoped.ok) return scoped
     }
-    const who = actorPolicy(opts.actor, '重试交付任务')
+    const who = actorPolicy(deliveryCaller(opts), '重试交付任务')
     if (!who.ok) return who
     const input = retryTaskRequest.safeParse({ reason: opts.reason })
     if (!input.success) {
@@ -1286,17 +1346,8 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       const task = ledger.getTask(id)
       if (!task) return notFound(id)
       if (section === 'contract') return ok(roleContractOf(task))
-      // 只取这一张任务的事件，去掉提交键与摘要、遮蔽疑似密钥后再交给净化（D6、D8）。
-      const all = ledger.taskEvents(task.id)
-      const events = all.map((event) =>
-        toEventOut(
-          { ...event, payload: redactDeep(event.payload, redactSecrets) } as LedgerEvent,
-          false,
-        ),
-      )
-      if (section === 'history') return briefHistoryPage(events, cursor.data)
-      const stage = isTerminalStatus(task.status) ? null : stageFromEvents(task, all)
-      return taskBrief({ ...task, stage }, events, principal)
+      if (section === 'history') return briefHistoryPage(roleEventsOf(ledger, task.id), cursor.data)
+      return roleBriefOf(ledger, principal, task)
     },
 
     getTask,
@@ -1324,7 +1375,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       // 交付任务（D7）：上面的作用域检查之后只认本人；任何未结束的状态都直接取消，不经节点确认。
       // 待验收的结果单随之作废、有效领取结束（投影），卡住条目由收件箱按 task.cancelled 关闭。
       if (task.contract.kind === 'delivery') {
-        const who = actorPolicy(opts.actor, '取消交付任务')
+        const who = actorPolicy(deliveryCaller(opts), '取消交付任务')
         if (!who.ok) return who
         if (isTerminal(task)) {
           return fail(
@@ -1382,7 +1433,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       if (opts.actor !== USER_ACTOR && opts.actor !== SUPERVISOR_ACTOR) {
         // 交付任务只认本人（D7）：其他身份统一返回 user_only。
         if (ledger.getTask(id)?.contract.kind === 'delivery') {
-          return actorPolicy(opts.actor, '重试交付任务') as Result<never>
+          return actorPolicy(deliveryCaller(opts), '重试交付任务') as Result<never>
         }
         return fail('failure', 'role_not_allowed', '只有用户或有效唤醒中的 supervisor 可以重试任务')
       }
@@ -1440,7 +1491,9 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         if (!scoped.ok) return scoped
         const wake = scoped.data
         // 交付任务在入口已分流；这里只剩托管任务的角色与类别限制。
-        if (!isManagedTask(task)) return actorPolicy(opts.actor, '重试交付任务') as Result<never>
+        if (!isManagedTask(task)) {
+          return actorPolicy(deliveryCaller(opts), '重试交付任务') as Result<never>
+        }
         const kind = taskKind(role, task.contract, { actor: opts.actor })
         if (kind === 'merge' || kind === 'supervisor') {
           return fail('failure', 'role_not_allowed', `supervisor 不能重试 ${kind} 类任务`)
