@@ -87,6 +87,8 @@
 
 **本机"缺凭据时本地拒绝、零请求"在网络入口上对应什么**：本机会话的客户端是 Raindown 自己的进程，所以能做到"不发请求"；网络入口的客户端是别人的程序，Raindown 管不了它发不发。对应的保证改为在中枢这一侧：**不带或带错凭据的请求在读请求体之前被拒（401 或 403），不执行任何工具、不打开任何数据、不写账本；绝不以使用者本人或任何非角色身份执行**。"零请求"这一条只属于本机会话，文档里分开写（D18）。
 
+**同一份凭据每次调用认证两次**：外层 `POST /v1/mcp` 一次，内部重走 `/v1` 每个请求各一次。登记表里与使用有关的只有 `last_used_at`（每次认证成功写当前时间、去抖落盘），多写几次结果仍是"最近一次使用的时间"，不会不准；没有任何按次计数（不限流、不计调用次数）。试单观察挂在任务详情路由上，网络入口的一次 `task_show` 只命中它一次，与本机会话相同。以后若加按次计数，要只数外层请求，写进第 2 节的结构守卫说明。
+
 **撤销**：撤销在内存里先生效（上一步 D3），网络入口的下一个 POST 认证时就是 401；因为每次工具调用内部还会再经 `/v1` 认证一次（D2），撤销恰好发生在一次调用进行中时，这次调用里撤销之后才发出的内部请求同样 401，工具返回 `unauthorized`。撤销不删网络客户端那边保存的东西（它的配置、它启动时读进环境变量的值），但那些值之后到中枢一律 401。
 
 **不加什么**：不在入口上做 IP、主机名白名单（D4、D5）；不为网络入口单独限流（没有具体出错场景；不带凭据的请求在读请求体前就被拒）。
@@ -129,45 +131,55 @@
 ```yaml
 wake:                      # 不写：自己来。写了：收通知
   url: http://127.0.0.1:8787/raindown   # 二选一：调用这个地址
+  # authorization: secret://bots/grok-routine   # 可选，只能和 url 一起写：发送时带 Authorization: Bearer <密钥值>
   # command: [/Users/me/bin/poke-bot, --quiet]   # 二选一：执行这条本机命令（绝对路径加固定参数）
   pickup_minutes: 15       # 通知后多久没来领就转给你，1–1440，缺省 15
 ```
 
 - `url`：`http:` 或 `https:`，不超过 2048 字符，不能带用户名密码（`user:pass@`），不能带 `#` 片段；主机不做限制（本机、私有网络地址都是正常用法，见 D10）。
+- `authorization`：可选，只能和 `url` 一起写，值必须恰好是 `secret://<路径>`（路径规则同 `secretPathSchema`）；写明文按不合法处理。写了它时 `url` 必须是 `https:`，主机是回环地址（`127.0.0.1`、`::1`、`localhost`）的除外——免得密钥明文走网络。
 - `command`：1–16 项，每项 1–1024 字符、不含 NUL 和换行；第一项必须是绝对路径。不做任何占位符替换。
 - `url` 与 `command` 恰好一个；写了 `wake` 却两个都没有、或两个都有，文件不合法（`invalid_role`，`details.problems` 逐条）。
 - 托管不是这里的选项（PRD §6.3 的"托管"是执行配置那条路，本变更不动）。
 
-**谁能改**：只有使用者本人——网页角色页、`raindown role add|edit`（`--wake-url <地址>` | `--wake-command <路径> [--wake-arg <参数>]…` | `--wake-self`，`--pickup-minutes`）、手改文件。角色凭据对角色管理接口一律 `forbidden`（上一步 D4），所以角色自己改不了；同一系统用户下的本机程序能改文件，这在 PRD §11.2 的"挡不住存心的本机程序"之内，网页和文档写明"能改这个文件的程序，就能让中枢替你运行任意命令；不要给 agent 写数据目录的权限"。写入沿用上一步 D2 的写入队列与 `config/` 提交。
+**写入时查密钥**：角色文件会进 `config/` 的提交历史。写入（网页、命令行、接口）时对 `wake.url` 和 `wake.command` 的每一项跑 `findHighConfidenceSecrets`（`core/src/ledger/redact.ts`，建任务拒绝疑似密钥用的同一套高置信规则），命中就 `invalid_role` 拒绝，说明写"地址或命令里像是有密钥（<规则名>），请改用 `authorization: secret://…` 引用，或把密钥放进你自己的脚本"，不回显命中的值。这套规则只认带厂商前缀、格式明确的凭证（误报几乎为零，所以能用来拒绝），适合这里；它抓不到没有前缀的随机串（例如查询参数里的自定义密钥），这部分靠向导文字提醒，不另加低置信规则——低置信规则会把普通的长路径、哈希误判成密钥。手改文件绕过写入入口，`raindown doctor` 用同一套规则报告。
+
+**谁能改**：只有使用者本人——网页角色页、`raindown role add|edit`（`--wake-url <地址>` [`--wake-auth secret://<路径>`] | `--wake-command <路径> [--wake-arg <参数>]…` | `--wake-self`，`--pickup-minutes`）、手改文件。角色凭据对角色管理接口一律 `forbidden`（上一步 D4），所以角色自己改不了。网页这条写入口能写叫醒命令，等于能让中枢以使用者身份运行任意命令，它靠三项现有保护：① 只认网页登录会话（Cookie `httpOnly`、`SameSite=Strict`、路径 `/ui`，跨站发起的请求浏览器不带它）；② 每个写表单都过 `sameOrigin`（`hub/src/ui/app.tsx`：`Origin` 必须存在且等于中枢自己的本机地址，`Sec-Fetch-Site` 存在时必须是 `same-origin`，否则 403 `origin_denied`）；③ 角色页的全部写操作经 `role-routes.tsx` 的同一个 `write` 包装，先过 ②。不加新保护，第 6 节用测试钉住（跨站提交带 `wake` 命令的编辑表单被拒、文件不变，同源提交确实写入）。同一系统用户下的本机程序能改文件，这在 PRD §11.2 的"挡不住存心的本机程序"之内，网页和文档写明"能改这个文件的程序，就能让中枢替你运行任意命令；不要给 agent 写数据目录的权限"。写入沿用上一步 D2 的写入队列与 `config/` 提交。
 
 **何时生效**：每次决定叫醒（D8）和每次超时检查（D13）都现读角色文件，改了下一次生效；已经在执行的那一次不受影响。`raindown doctor` 报告 `wake` 的问题。
 
 **`wake` 成为保留的子命令名**：`raindown role wake <标识>`（D12）要求 `wake` 不能是角色标识，加进 `PRINCIPAL_RESERVED_IDS`；已有叫 `wake` 的角色文件按不合法处理，`raindown doctor` 提示改名（与上一步加子命令名时同样处理）。
 
-**为什么放在角色文件而不另起配置**：叫醒方式属于"这个身份怎么被找到"，和项目范围、领取时长一样每次现读、改了立即生效、由 `config/` 的 git 留痕（PRD §2"文件是真相来源"）；另起一个文件就要再做一遍读取规则、校验和写入队列。**地址里带密钥怎么办**：不支持在地址里引用 `secret://`、也不支持自定义请求头——需要密钥的接收方（例如要 `Authorization` 头的托管 bot 触发地址）改用命令方式，密钥留在使用者自己的脚本里。这样角色文件和 git 历史里没有密钥，Raindown 也不碰它。
+**为什么放在角色文件而不另起配置**：叫醒方式属于"这个身份怎么被找到"，和项目范围、领取时长一样每次现读、改了立即生效、由 `config/` 的 git 留痕（PRD §2"文件是真相来源"）；另起一个文件就要再做一遍读取规则、校验和写入队列。
+
+**为什么加 `authorization`、只加这一项**：托管 bot 的触发地址大多要 `Authorization: Bearer <key>`（Grok Bot 的 routine 触发文档明确要求，D17）；地址方式不能带，使用者点名的 bot 反而得另写脚本。只支持这一个请求头、只接受 `secret://` 引用：角色文件和 git 历史里没有密钥；解析走中枢已有的 `secret://` 运行时解析（`hub/src/secrets/service.ts`，Telegram 通道取 bot token 的同一条路，底层是 `core/src/secrets.ts` 的 `loadSecrets`），值只在内存、已在脱敏名单里。不支持任意自定义请求头、不做签名；别的鉴权形式用命令方式。
+
+**新写进密钥库的值何时可用**：中枢的密钥服务在启动时、以及 `config/` 下任一 YAML（含 `secrets.sops.yaml`）变化时重新解密（去抖 300 毫秒，解密失败保留上一次成功的结果）；叫醒在每次发送时从内存取值，所以 `raindown secrets set` 之后几百毫秒内的下一次叫醒就用新值，不用重启。现有的"缺失引用"扫描只看 `config/*.yaml` 顶层，第 1 节把它扩到 `config/principals/*.yaml`，让 `raindown hub status`、`raindown doctor` 和角色页能指出叫醒引用的密钥不存在。
 
 不加会坏什么：没有登记，中枢不知道找谁；放在别处，改了不立即生效、角色删了留下孤儿配置。
 
-### D8 什么算"有活"
+### D8 什么算"有活"：只叫醒任务指向的那个角色
 
 **决定**：纯函数 `wakeTargets(event, task, principals)`（`core/src/principals/wake.ts`）返回要叫醒的角色标识集合。只考虑交付任务、只考虑 `wake` 已登记的角色、只考虑此刻按 `canSeeTask` 看得见这张任务的角色；**写这条事件的角色自己不被叫醒**（PRD §7"不响应自己的产物"）：
 
 | 事件 | 叫醒谁 |
 |---|---|
-| `task.created`（进入待领；含试单主任务，不含诱饵） | 待领时能领它的角色：指了 `assignee` 就是它，没指就是能进这个项目的全部角色（`queuedWakeRoles`） |
+| `task.created`（进入待领；含试单主任务，不含诱饵） | `assignee` 是收通知的角色时叫醒它；**没指定 `assignee` 不叫醒任何人**（`queuedWakeRoles`） |
 | `task.requeued`（重试回到待领）、`task.handed_off` 的 `release`（放回待领） | 同上 |
 | `task.handed_off` 的 `reassign`（转给某个角色） | 目标角色 |
 | `task.unblocked`（它的提问被回答、任务回到进行中） | 有效领取的持有角色 |
 | `task.returned`（它的结果单被退回） | 有效领取的持有角色 |
 | 其他（签收、取消、到期、试单结束、提问本身…） | 无 |
 
-不叫醒的理由：签收、取消、到期之后它无事可做；它自己提问、交结果是它刚做的事。**"对它开放的任务"包括没指定 `assignee` 的普通任务**：常驻 bot 守着一个项目、谁先来谁领，是 PRD §6.3 说的典型用法；同一张任务因此可能叫醒几个 bot，只有一个领得到（上一步 D9 的唯一索引），其余领取返回 `already_claimed`。
+不叫醒的理由：签收、取消、到期之后它无事可做；它自己提问、交结果是它刚做的事。
 
-`queuedWakeRoles` 同时给 D13 的超时检查用，两处对"谁在等这张任务"说法一致。
+**为什么没指定的任务不叫醒**：使用者常用的几个 bot 很可能在同一个项目里，没指定的任务会同时叫醒几个、谁快谁领，其余白跑一次（托管 bot 每次运行都计额度，D17）；人打算自己开会话做的任务也会被 bot 抢走。指给谁就叫谁，结果可预期。没指定的任务仍在待领，自己来的角色和使用者照常能领；它也不计"没人来领"（D13）。要让 bot 做，就在建任务时指给它（命令行、接口已有 `assignee`，网页新建任务页由第 6 节加"指给谁"）。
+
+**这条规则可能改回"叫醒项目里全部收通知的角色"**（等使用者拍板）。为了改回时只动一处：判定集中在 `wakeTargets` 与 `queuedWakeRoles` 两个纯函数里，叫醒发送（D12）和超时检查（D13）都只调它们；`task.pickup_overdue` 的载荷保留能写多个角色的 `roles` 数组（账本事件是永久格式），本变更里实际只会有一个。
 
 ### D9 通知内容：只有"有活"和角色标识
 
-**地址方式**：`POST <url>`，请求头只有 `Content-Type: application/json`、`User-Agent: raindown/<版本>`（以及运行时自动加的 `Host`、`Content-Length`），请求体恰好是：
+**地址方式**：`POST <url>`，请求头只有 `Content-Type: application/json`、`User-Agent: raindown/<版本>`、登记了 `authorization` 时的 `Authorization: Bearer <密钥值>`（以及运行时自动加的 `Host`、`Content-Length`），请求体恰好是：
 
 ```json
 {"type":"raindown.wake","version":1,"role":"<角色标识>"}
@@ -177,21 +189,23 @@ wake:                      # 不写：自己来。写了：收通知
 
 **不给任务编号的理由**：① 一次通知可能对应好几件事（D12 合并），编号给不全；② bot 来了以后本来就要 `task_list mine=true` 看自己能领什么、持有什么——指派可能在通知和到达之间变了，只有中枢的当前答案可信；③ 通知会经过使用者不受 Raindown 控制的地方（bot 平台的触发记录、转发进聊天的消息），编号也是"这里有一张任务"的信息。给角色标识的理由：一个地址可能服务同一个 bot 的几个角色；它是使用者自己起的名字，不是业务数据。
 
-**绝不能有**（测试逐项断言）：任务编号、目标、上下文、项目名、交付约定、知识、任何凭据或令牌、中枢地址、使用者信息、事件类型。地址方式断言整个请求（地址、全部请求头、请求体字节）只等于上面这些；命令方式断言实际收到的参数、环境变量名单、标准输入（为空）与登记的完全一致；测试数据里让任务目标、项目名、知识正文和凭据都带随机标记串，断言它们不出现在任何一处。
+**绝不能有**（测试逐项断言）：任务编号、目标、上下文、项目名、交付约定、知识、任何 Raindown 凭据或令牌、中枢地址、使用者信息、事件类型。唯一允许出现的密钥是使用者为这个地址登记的 `authorization` 引用解析出的值，且只在 `Authorization` 头里。地址方式断言整个请求（地址、全部请求头、请求体字节）只等于上面这些；命令方式断言实际收到的参数、环境变量名单、标准输入（为空）与登记的完全一致；测试数据里让任务目标、项目名、知识正文和凭据都带随机标记串，断言它们不出现在任何一处。
 
 ### D10 地址方式：中枢替人发请求
 
 **保证**：
 - 只发给角色文件里登记的那个地址（只有使用者本人能改，D7）；
-- 请求方法、请求头、请求体固定（D9），不带任何凭据、Cookie、代理认证；
+- 请求方法、请求头、请求体固定（D9），不带任何 Raindown 凭据、Cookie、代理认证；登记了 `authorization` 时只多 `Authorization: Bearer <密钥值>` 这一个头；
+- `authorization` 的引用解析不出来（密钥库里没有这一项、密钥库没初始化或解密失败且没有上一次的值）时**不发请求**，结果记为 `secret_missing`；角色页、`raindown hub status`、`raindown doctor` 指出缺哪个路径；
+- 密钥值不出现在最近记录、试一次叫醒的返回、日志和任何错误说明里（值在中枢的脱敏名单里，记录只存结果码）；只发给 `https:` 或回环地址（D7）；
 - **不跟随跳转**（`redirect: 'manual'`，3xx 记为 `redirect_refused`）——跳转会把请求带到登记之外的地方；
 - **不读响应内容**：只看状态码；响应体最多读 64 KiB 后丢弃，不解析、不记录、不进任何返回或页面——对方的回复不会被当成输入；
 - 总超时 10 秒（含读响应头），超时记为 `timeout`；2xx 记为成功，其余记为 `http_<状态码>`；连接失败记为 `unreachable`；
 - **不重试**：没有具体场景需要它——没送到的结果由 D13 的超时转人兜底；被撤销的 Grok 桥核实过它的触发地址对非 200"表示没有开始运行"、超限"不自动重试"，盲目重试反而会撞限额。
 
-**不保证**：对方收到了、对方会来、对方确实是你想的那个服务。**对方怎么确认这条通知真是这套中枢发的**：不需要确认。通知不带任何指令和数据，bot 收到后唯一该做的是带自己的凭据来问中枢"我有什么活"；伪造的通知最多让它白问一次。文档要求 bot 把通知只当"去看看"，不要按通知里的任何内容行事。需要防止别人随便触发它的 bot（例如触发一次要花钱），由它自己的接收端用密钥把关，Raindown 这边用命令方式带上密钥（D7）。
+**不保证**：对方收到了、对方会来、对方确实是你想的那个服务。**对方怎么确认这条通知真是这套中枢发的**：不需要确认。通知不带任何指令和数据，bot 收到后唯一该做的是带自己的凭据来问中枢"我有什么活"；伪造的通知最多让它白问一次。文档要求 bot 把通知只当"去看看"，不要按通知里的任何内容行事。需要防止别人随便触发它的 bot（例如触发一次要花钱），由它自己的接收端用密钥把关：Bearer 形式用 `authorization`，别的形式用命令方式（D7）。不做签名。
 
-**请求打到本机或内网别的服务**：地址只能由使用者本人登记，使用者本来就能自己向这些地址发请求；Raindown 不阻止私有地址（本机 bot、私有网络里的 bot 是主要用法），也就不做地址解析检查。真正要挡的是"别人改了这个地址"和"请求被带去登记之外的地方"：前者由"只有本人能改"挡住，后者由不跟随跳转挡住；发出的内容本身是空的，即便打到了内网服务也带不出任何数据。
+**请求打到本机或内网别的服务**：地址只能由使用者本人登记，使用者本来就能自己向这些地址发请求；Raindown 不阻止私有地址（本机 bot、私有网络里的 bot 是主要用法），也就不做地址解析检查。真正要挡的是"别人改了这个地址"和"请求被带去登记之外的地方"：前者由"只有本人能改"挡住，后者由不跟随跳转挡住——这也保证 `authorization` 的值不会被跳转带到登记之外的主机；发出的内容本身是空的，即便打到了内网服务也带不出任何业务数据。
 
 **代理**：用不经代理的 `fetch`。已知例外写进文档：在 Node 下如果 Telegram 通道配置了代理，`proxiedFetch` 会打开进程级代理，叫醒请求也会经它（回环地址除外）。
 
@@ -218,18 +232,18 @@ wake:                      # 不写：自己来。写了：收通知
 - **发送时机**：`hub/src/wake/` 订阅账本（与收件箱同样用 `ledger.subscribe`，提交之后回调）。回调里只算 `wakeTargets`、把角色放进待发队列，**不等待发送**；发送在之后的异步任务里进行，异常只记日志。
 - **同一角色同一时间只发一条**：某个角色有一次叫醒在进行时，新的触发只把这个角色标成"还要再发一次"，当前这次结束后再发一条；无论期间来了多少次，都只补一条。具体场景：使用者用脚本一次建十张指给同一个 bot 的任务，没有合并就会同时起十个进程、或对同一个触发地址连发十次（托管 bot 的触发有每小时次数上限）。
 - **最近记录**：每个角色在内存里留最近 20 次叫醒：开始时间、用时、方式、结果（D10、D11 的结果码）、触发它的事件类型与任务编号（最多 10 个）。只给本人看：角色页、`raindown role show`、试单结果。**不进账本、重启清空**：它不是任务的事实，账本只记改变状态的事（D14）；进账本会让每一次事件都多一条通知事件、让重放和通知结果纠缠在一起。不留它的代价是使用者看不到"为什么 bot 没来"，所以留在内存。
-- **试一次叫醒**：`raindown role wake <标识>`、角色页"试一次叫醒"、接口 `POST /v1/roles/:id/wake-test`（本人专用，`role.manage`）。立即按当前文件发一次，等它结束再返回：方式、结果码、用时；命令方式另带标准错误前 2 KB（遮蔽后）。这个角色正有叫醒在进行时返回 409 `wake_busy`（不排队，免得请求等到超时）；没有登记 `wake` 返回 409 `wake_not_configured`。命令行请求这一个接口时超时放宽到 45 秒。也记进最近记录（触发写"试一次"）。
+- **试一次叫醒**：`raindown role wake <标识>`、角色页"试一次叫醒"、接口 `POST /v1/roles/:id/wake-test`（本人专用，`role.manage`）。立即按当前文件发一次，等它结束再返回：方式、结果码、用时；命令方式另带标准错误前 2 KB（遮蔽后）；地址方式不返回响应内容，也不返回请求头。这个角色正有叫醒在进行时返回 409 `wake_busy`（不排队，免得请求等到超时）；没有登记 `wake` 返回 409 `wake_not_configured`。命令行请求这一个接口时超时放宽到 45 秒。也记进最近记录（触发写"试一次"）。
 
 ### D13 没人来领，转给你
 
-**决定**：一张**待领**的普通交付任务（不是试单），此刻对至少一个收通知的角色开放（`queuedWakeRoles` 非空），从它最近一次进入待领算起，超过这些角色里最短的 `pickup_minutes` 还没被领走，中枢写一条 `task.pickup_overdue`。
+**决定**：一张**待领**的普通交付任务（不是试单），此刻有在等的收通知角色（`queuedWakeRoles` 非空；按 D8 就是 `assignee` 且它收通知），从它最近一次进入待领算起，超过这个角色的 `pickup_minutes` 还没被领走，中枢写一条 `task.pickup_overdue`。`queuedWakeRoles` 将来若改回返回多个角色，取其中最短的 `pickup_minutes`，事件格式不变。
 
 - **只看账本和当时的角色文件，不看通知**：判定不读最近记录，通知发没发成、发了几次都不影响；中枢在通知之前崩溃、通知被合并、地址一直失败，结果都一样。这就是"通知不能改变裁决"在超时上的落法。
 - **检查**：并进现有的 30 秒到期清扫（`hub/src/delivery/expiry.ts`），启动时先扫一次。每轮现读一次全部角色文件。
-- **事件**：`task.pickup_overdue{ queued_seq, roles, pickup_minutes }`，写入者 `hub`。`queued_seq` 是让任务最近一次进入待领的那条事件（`task.created`、`task.requeued`、`task.handed_off` 的 `release`）的序号；`roles` 是当时在等的收通知角色（排序去重，1–64 个）；`pickup_minutes` 是取到的最短时长。账本校验只用事件里的值：任务是交付任务、不是试单、在 `queued`；`queued_seq` 等于最近一次进入待领的事件；这次待领期间还没有过这种事件；事件时间不早于 `queued_seq` 那条事件的时间加 `pickup_minutes` 分钟。
+- **事件**：`task.pickup_overdue{ queued_seq, roles, pickup_minutes }`，写入者 `hub`。`queued_seq` 是让任务最近一次进入待领的那条事件（`task.created`、`task.requeued`、`task.handed_off` 的 `release`）的序号；`roles` 是当时在等的收通知角色（排序去重，1–64 个；本变更里只会有一个）；`pickup_minutes` 是取到的时长（多个时取最短）。账本校验只用事件里的值：任务是交付任务、不是试单、在 `queued`；`queued_seq` 等于最近一次进入待领的事件；这次待领期间还没有过这种事件；事件时间不早于 `queued_seq` 那条事件的时间加 `pickup_minutes` 分钟。
 - **结果**：任务**仍是待领、谁来都照常能领**（迟到的 bot 来了照样接走，不制造冲突：待领的任务没人在做）；投影 `tasks.pickup_overdue_at` 记下时间，阶段变成"等你安排"（进"等你"一列）；收件箱开一条"没人来领"（D16）。任务离开待领（领走、换手、取消）时清空 `pickup_overdue_at`、关闭这条收件箱条目；之后再回到待领，重新计时。
 - **与"领取到期"的关系**：不是同一个机制。领取到期管的是"领走了没交"（任务 `running → blocked`，不再接受原领取的写，上一步 D10）；这里管的是"通知了没人领"（任务状态不变）。转给某个角色（`reassign`）之后它没来，任务已经是那个角色持有的 `running`，沿用领取到期，不另算。
-- **自己来的角色不计时**：只对收通知的角色计时；全是自己来的角色在等的任务，不产生这条事件（PRD 只要求收通知的超时转人）。
+- **自己来的角色、没指定的任务不计时**：只对指给收通知角色的任务计时；指给自己来的角色、或没指定的任务，不产生这条事件（PRD 只要求收通知的超时转人；没指定的任务谁都没被通知）。
 
 不加会坏什么：没有这条事件，"通知了没人来"只能靠使用者自己发现；把它挂在通知结果上，中枢崩溃或合并就会让该转人的任务漏掉。
 
@@ -248,7 +262,7 @@ wake:                      # 不写：自己来。写了：收通知
 - **Claude Code**：`.mcp.json` 的 `{"type":"http","url":"<地址>","headers":{"Authorization":"Bearer ${RAINDOWN_ROLE_TOKEN}"}}`；`.claude/settings.json` 的逐个放行（与本机相同）；试用命令 `RAINDOWN_ROLE_TOKEN="$(cat '<凭据文件>')" claude -p --mcp-config .mcp.json --strict-mcp-config --allowedTools '<逐个列出>' -- '<提示词>'`。依据：官方文档写明 `.mcp.json` 的 `headers` 支持 `${VAR}` 展开（名字不在它"读作空"的凭据变量名单里即可）；`headersHelper` 在项目范围要先信任文件夹（等于改全局配置），不用它。
 - **Codex**：试用命令 `RAINDOWN_ROLE_TOKEN="$(cat '<凭据文件>')" codex exec --ephemeral --ignore-user-config -c 'mcp_servers.raindown.url="<地址>"' -c 'mcp_servers.raindown.bearer_token_env_var="RAINDOWN_ROLE_TOKEN"' -c '…tools.<工具>.approval_mode="approve"'… -- '<提示词>'`；项目 `.codex/config.toml` 片段同样写 `url` 与 `bearer_token_env_var`。依据：官方文档 Streamable HTTP 一节的 `url`、`bearer_token_env_var`。
 - **Antigravity**：工作区 `.agents/mcp_config.json` 的 `{"serverUrl":"<地址>","headers":{"Authorization":"Bearer <把凭据文件的内容填在这里>"}}`，注明"官方文档只给了字面请求头的写法，这样会把凭据写进这个文件；更稳妥的是用 ACP 在 `session/new` 里传入同一段配置"（ACP 的 `initialize` 返回里声明过 `mcpCapabilities.http: true`，上一轮实测看到）。Antigravity 不是验收必过项。
-- **通用说明**（`generic`）：地址；方法只用 POST；MCP Streamable HTTP、无会话、只回 JSON、GET 回 405；请求头 `Authorization: Bearer <凭据>`、`Accept: application/json, text/event-stream`；不要带 `Origin`；凭据每次启动从凭据文件读，不要写进配置；工具名单；一段不把凭据放进命令行参数的自检示例（`printf 'Authorization: Bearer %s\n' "$(cat '<凭据文件>')" | curl -sS -H @- -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' --data '<initialize 请求>' '<地址>'`）。
+- **通用说明**（`generic`）：地址；方法只用 POST；MCP Streamable HTTP、无会话、只回 JSON、GET 回 405；请求头 `Authorization: Bearer <凭据>`、`Accept: application/json, text/event-stream`；不要带 `Origin`；凭据每次启动从凭据文件读，不要写进配置；工具名单；一段不把凭据放进命令行参数的自检示例（`printf 'Authorization: Bearer %s\n' "$(cat '<凭据文件>')" | curl -sS -H @- -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' --data '<initialize 请求>' '<地址>'`）；再加一段"bot 不在这台电脑上时"：凭据文件的内容由使用者自己放进 bot 平台保存密钥的位置（连接器的请求头设置、平台的密钥变量），不要写进提示词、聊天或任务内容；撤销后重新签发要再放一次。本机的写法（启动时从凭据文件读）不变。
 
 `RAINDOWN_ROLE_TOKEN` 只是写给客户端工具的变量名，Raindown 自己从不读它（第 2 节加断言：`HubClient` 在任何模式下都不读这个变量）。`raindown role config <标识> --tool claude|codex|agy|generic [--network] --credential-file <路径>`；`generic` 不带 `--network` 是用法错误。网络方式的地址由中枢给出（网页）或从 `config/hub.yaml` 算出（命令行）。文档 `docs/agent-access.md` 加四段生成区（`<!-- generated:role-config-network:<工具> -->`），由现有守卫逐字比较。
 
@@ -266,7 +280,7 @@ wake:                      # 不写：自己来。写了：收通知
 
 `EndpointDef` 加可选的 `envelope: 'mcp'`：这两个接口的请求和响应是 JSON-RPC，不是 `{ ok, data }` 信封；`HubClient` 的 `JsonEndpoint` 类型排除它们（与事件流 `events` 同样处理），`schemas:check` 为它们导出一条说明"见 MCP 规范 2025-11-25"的占位模式。`hub-daemon` 的"请求与响应体都由 JSON Schema 描述"相应写明这一例外。
 
-**操作**：`role_wake_test`（`raindown role wake <标识>`，`userOnly`，策略动作 `role.manage`）；`role_add`、`role_edit` 输入加 `wake_url?`、`wake_command?`（数组）、`wake_self?`（布尔，`edit` 时清掉 `wake`）、`pickup_minutes?`；`role_show` 输出加 `wake` 与 `recent_wakes`；`role_config` 输入加 `network?` 与工具 `generic`。
+**操作**：`role_wake_test`（`raindown role wake <标识>`，`userOnly`，策略动作 `role.manage`）；`role_add`、`role_edit` 输入加 `wake_url?`、`wake_authorization?`（`secret://` 引用）、`wake_command?`（数组）、`wake_self?`（布尔，`edit` 时清掉 `wake`）、`pickup_minutes?`；`role_show` 输出加 `wake` 与 `recent_wakes`；`role_config` 输入加 `network?` 与工具 `generic`。
 
 **事件与表**：
 
@@ -277,7 +291,7 @@ wake:                      # 不写：自己来。写了：收通知
 
 `tasks.pickup_overdue_at`（可为空）走补列清单；`ledger-property` 生成器加入新事件。
 
-**错误码**：新增 `origin_not_allowed`(403)、`method_not_allowed`(405)、`wake_not_configured`(409)、`wake_busy`(409)；删除 `remote_not_allowed`。说明不回显请求里的键和值。
+**错误码**：新增 `origin_not_allowed`(403)、`method_not_allowed`(405)、`wake_not_configured`(409)、`wake_busy`(409)；删除 `remote_not_allowed`。叫醒结果码另加 `secret_missing`（不是接口错误码，只出现在最近记录与试一次叫醒的结果里）。说明不回显请求里的键和值。
 
 **阶段**：`交付任务的阶段` 的顺序变成：① 等你安排（领取到期）② 等人回答 ③ **等你安排（待领且没人来领）** ④ 待领 ⑤ 等人审阅 ⑥ 工作中。
 
@@ -285,19 +299,23 @@ wake:                      # 不写：自己来。写了：收通知
 
 **策略**：`raindown role wake` → `role.manage`；`role_wake_test` 进 `RAINDOWN_TOOL_ACTIONS`。
 
+**网页新建任务页**：`/ui/tasks/new` 加一个可不选的"指给谁"（表单字段 `assignee`，加进 `CREATE_FORM_FIELDS`），选项是能进所选项目的角色（与建任务服务对 `assignee` 的校验同一个来源），收通知的角色旁标"会收到通知"；提交走现有的建任务服务，不另写校验（指给看不到这个项目的角色由服务拒绝，页面按现有方式显示原因并保留已填内容）。命令行 `--assignee` 与接口已有，不动。
+
 ### D17 Grok bot、Orca bot 的真实形态
 
-使用者点名的两种 bot 只是例子，本变更不为它们写任何代码；下面核对它们能不能按通用方式接。来源：Grok Bot 的官方文档（docs.x.ai/grok-bot，2026-12-21 查阅：MCP support、Routine triggers、Network and connectivity 三页）；Orca bot 是本机 `orca` 命令行 1.4.315 的帮助文字（`orca bot --help`、`orca bot tools add --help`、`orca automations create|run --help`）；另参考本仓库已撤销的 `add-grok-bridge` 规划里 2026-11 的实测记录（只作背景，已过时的标"未核实"）。
+使用者点名的两种 bot 只是例子，本变更不为它们写任何代码；下面核对它们能不能按通用方式接。来源：Grok Bot 官方文档，现在在 docs.grok.com/grok-bot（docs.x.ai/grok-bot 会跳转过去），2026-12-21 核对 mcp、routine-triggers、security/network-and-connectivity 三页；Orca bot 是本机 `orca` 命令行 1.4.315 的帮助文字（`orca bot --help`、`orca bot tools add --help`、`orca automations create|run --help`）。被撤销的 Grok 专用桥（专用端口、专用 webhook 主机白名单、专用派工信封）不恢复。
 
-| | Grok Bot | Orca bot |
-|---|---|---|
-| 怎么接 MCP | ① 远程连接器：Streamable HTTP，由 xAI 的服务器发起，出口是公布的固定 IP（官方陈述）；支持固定 Bearer 和自定义请求头（官方陈述）。② 本机命令方式的 MCP 服务：跑在 bot 的云电脑上（官方陈述） | `orca bot tools add <url|command>`：按地址或按启动命令给 bot 一个 MCP 服务（帮助文字）；bot 跑在 Orca 所在的电脑（或配对的 Orca 服务器）上 |
-| 本变更做完能不能接 | ① 不能：连接器从公网发起，连不到只监听本机、只在私有网络里的入口，要等公网入口。② 有条件：如果云电脑能进使用者的私有网络，在云电脑上跑一个通用的"标准输入输出转 HTTP"的小程序连网络入口——**未核实**（2026-11 的旧记录里云电脑经私有网络访问过使用者的电脑，但只测了不带认证头的 GET；云电脑现在能否、如何进私有网络，带认证头的 POST 能否通过，都没有核实）。这个小程序是第三方的，不属于 Raindown | Orca 与中枢在同一台电脑：用命令方式接上一步已有的本机角色会话即可——但 `orca bot tools add` 的命令能否带上 `RAINDOWN_HOME`、`RAINDOWN_HUB_TOKEN_FILE` 两个环境变量**未核实**（帮助里没有 `-e` 一类的选项，可以写成 `env 变量=… bun … mcp --role <标识>` 的命令，是否被接受要实测）。按地址接网络入口时能否带固定的 `Authorization` 请求头**未核实**（帮助里只提到"在浏览器里登录"的服务要 `tools connect`）。Orca 在另一台机器上时，经私有网络连网络入口，同样受上面两条未核实的限制 |
-| 凭据怎么配 | 连接器的自定义请求头填 `Authorization: Bearer <角色凭据>`（官方陈述支持） | 见上一行的未核实项 |
-| 能不能被叫醒 | 能，但只能用**命令方式**：routine 的 webhook 触发要求请求带 `Authorization: Bearer <触发密钥>`，200 表示已开始运行，其他状态表示没开始；所有 routine 合计每小时 300 次、单个 200 次（官方陈述）。地址方式不带自定义请求头，所以由使用者写一个调用 `curl` 的脚本、把触发密钥放在自己的文件里，登记成命令。被叫醒的 routine 仍要能连上 MCP 才能来领，受上面第一行限制 | 能，用**命令方式**：登记 `orca` 可执行文件的绝对路径加 `automations run <自动化编号>`（帮助文字：立即运行一个自动化，不经预检）；需要 Orca 正在运行。实际效果**未实测**。另一种是 Orca 自动化的定时触发，那属于"自己来" |
-| 需要使用者另跑转接程序吗 | 走云电脑那条路时需要（第三方，不属于 Raindown）；走连接器那条路要等公网入口 | 不需要（若上面的未核实项不成立，退回本机会话） |
+**Grok Bot**（以下为官方文档陈述）：
+- **远程连接器**：Streamable HTTP，由 xAI 的服务端发起，"not through the computer's network"；支持固定 Bearer 和自定义请求头（mcp 页）。所以它连不到只监听本机、只在私有网络里的网络入口，要等公网入口（不在本变更内）。
+- **标准输入输出方式的 MCP 服务**：跑在 bot 的云电脑上（mcp 页）。在云电脑上跑一个通用的"标准输入输出转 HTTP"小程序连网络入口，前提是云电脑能进使用者的私有网络——这只有 **Enterprise 方案**可以（接入公司的 tailnet 或自带联网程序，文档里测过的做法是 Tailscale）；**Teams 方案改不了这些网络设置**（security/network-and-connectivity 页）。这个小程序是第三方的，不属于 Raindown。
+- **凭据**：远程连接器的请求头填 `Authorization: Bearer <角色凭据>`；云电脑那条路由小程序从云电脑上保存的密钥读（D15 的通用说明"bot 不在这台电脑上时"）。
+- **叫醒**：routine 的 webhook 触发要求 `POST` 带 `Authorization: Bearer <触发密钥>`；200 表示请求被接受，routine 没有收窄 webhook 触发条件时即开始运行；每小时 300 次（全部 routine 合计）与 200 次（单个 routine）是对所有触发方式合计的运行次数上限，超限的那次失败且不重试（routine-triggers 页）。按 D7，直接用**地址方式加 `authorization: secret://…`** 即可，不用另写脚本；D12 的合并让一次批量建任务只触发两次运行，D10 的不重试与它"超限不重试"一致。被叫醒的 routine 仍要能连上 MCP 才能来领，受上面两条的限制。
+- **结论**：本变更做完，Grok Bot 能被叫醒；能来领需要 Enterprise 方案的云电脑进私有网络（加第三方转接小程序），否则等公网入口。
 
-这些未核实项都列进回执，请使用者在演示阶段自己接时确认；它们不改变本变更的接口——通用入口和两种叫醒方式已经覆盖上述形态，差的只是"bot 那边能不能配出来"和"公网入口"。被撤销的 Grok 专用桥（专用端口、专用 webhook 主机白名单、专用派工信封）不恢复。
+**Orca bot**（帮助文字，未实测）：
+- **怎么接**：`orca bot tools add <url|command>`，按地址或按启动命令给 bot 一个 MCP 服务；bot 跑在 Orca 所在的电脑（或配对的 Orca 服务器）上。与中枢同一台电脑时，用命令方式接上一步已有的本机角色会话；按地址接网络入口也可以。
+- **未核实**：① 命令方式能否带上 `RAINDOWN_HOME`、`RAINDOWN_HUB_TOKEN_FILE` 两个环境变量（帮助里没有 `-e` 一类的选项；写成 `env 变量=… <raindown 路径> mcp --role <标识>` 是否被接受要实测）；② 按地址接时能否带固定的 `Authorization` 请求头（帮助里只提到"在浏览器里登录"的服务要 `tools connect`）。这两项保留为未核实，演示阶段由使用者和协调者一起确认；本变更的验收不动使用者的 Orca 配置。
+- **叫醒**：命令方式登记 `orca` 可执行文件的绝对路径加 `automations run <自动化编号>`（帮助文字：立即运行一个自动化）；需要 Orca 正在运行，实际效果未实测。Orca 自动化的定时触发属于"自己来"。
 
 ### D18 上一步写着"本机""凭据文件"的地方，逐处对照
 
@@ -343,6 +361,9 @@ PRD §3 对账：**装起来**——不加进程、不加端口、不加数据�
 | `RoleBinding.channel` 与 `HubClient` 的网络通道 | 入口只能直接调服务层，成为旁路（D2） |
 | 结构守卫测试 | 下一次改动在入口里直接读数据 |
 | 角色文件 `wake`（含 `pickup_minutes`） | 中枢不知道找谁、等多久；只用一个固定时长，秒级来的本机 bot 和分钟级排队的云端 bot 必有一个不合适 |
+| `wake.authorization`（只接受 `secret://`）与结果码 `secret_missing` | 托管 bot 的触发地址要 Bearer（Grok Bot 文档），地址方式就用不上，使用者点名的 bot 得另写脚本；不用引用就会把密钥写进 `config/` 的提交历史 |
+| 写入角色文件时的高置信密钥检查 | 使用者把带密钥的地址或命令参数写进角色文件，密钥进 `config/` 的提交历史 |
+| 新建任务页"指给谁" | 只叫醒 `assignee` 之后，网页建的任务永远叫不醒任何 bot |
 | 叫醒发送器（地址、命令）与合并 | 没有"有活"的出口；没有合并时一次批量建任务起十个进程 |
 | 内存里的最近记录 | 使用者看不到 bot 为什么没来 |
 | 接口与命令"试一次叫醒" | 只能等真有任务才知道配错了 |
@@ -363,7 +384,8 @@ PRD §3 对账：**装起来**——不加进程、不加端口、不加数据�
 - **无状态 + 每次拉清单** → 开关能力后不同客户端看到新清单的时机不同；文档写"以客户端为准，必要时重连"。
 - **不检查 `Host`** → 非浏览器的客户端可以写任意 `Host`，但它们本来就要凭据；DNS 重绑定由 `Origin` 拒绝挡住。若某个客户端带 `Origin`，它会被拒——真实工具验收逐个确认三家不带。
 - **叫醒命令以使用者身份运行** → 只有本人能登记；能写数据目录的本机程序能改，属于 PRD §11.2 的已知边界，向导页写明。
-- **通知不签名** → 伪造的通知最多让 bot 白问一次；需要防滥用的接收端自己用密钥把关（命令方式）。
+- **通知不签名** → 伪造的通知最多让 bot 白问一次；需要防滥用的接收端自己用密钥把关（`authorization` 或命令方式）。
+- **只叫醒 `assignee`** → 没指定的任务不会叫醒 bot，也不计没人来领；网页新建任务页加"指给谁"。这一条可能由使用者改回"叫醒项目里全部收通知的角色"，改动只在两个纯函数里。
 - **最近记录只在内存** → 重启后看不到之前的叫醒；超时转人不依赖它。
 - **待领超时按"最近一次进入待领"起算** → 角色从自己来改成收通知时，已经待领很久的任务下一轮检查就会转人；这是期望的（改了就生效）。
 - **Node 下 Telegram 代理是进程级的** → 叫醒请求也可能经代理；文档写明，Bun 下不受影响。
@@ -371,4 +393,6 @@ PRD §3 对账：**装起来**——不加进程、不加端口、不加数据�
 
 ## Open Questions
 
-无会改变规格或任务拆分的问题。D17 里的未核实项（Grok Bot 云电脑能否进私有网络、Orca bot 能否带请求头或环境变量）只影响使用者能否把这两种 bot 配出来，不改变本变更的接口，列在回执里请使用者回答。
+- D8"没指定的任务不叫醒"由使用者最后拍板；改回时只动 `wakeTargets`、`queuedWakeRoles` 及其用例和对应场景，事件格式不变。
+- D17 里 Orca bot 的两项未核实（命令方式能否带环境变量、按地址接时能否带固定请求头）只影响使用者能否把它配出来，不改变本变更的接口，演示阶段由使用者和协调者一起确认。
+- 其余没有会改变规格或任务拆分的问题。

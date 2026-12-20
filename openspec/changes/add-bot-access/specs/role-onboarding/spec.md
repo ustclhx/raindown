@@ -22,11 +22,15 @@
 ## ADDED Requirements
 
 ### Requirement: 生成网络方式的配置
-配置生成 SHALL 支持网络方式：Claude Code（项目 `.mcp.json` 的 `type: "http"`、地址和 `Authorization: Bearer ${RAINDOWN_ROLE_TOKEN}`，试用命令在启动时从凭据文件读出这个变量，并带 `--strict-mcp-config`）、Codex（命令行临时参数和项目配置片段里的 `url` 与 `bearer_token_env_var`，试用命令带 `--ignore-user-config`）、Antigravity（工作区配置里的请求头占位，写明官方只给了字面请求头的写法、更稳妥的是经 ACP 传入）和一份通用说明（地址、只用 POST、无会话、只回 JSON、不带 `Origin`、凭据每次启动从凭据文件读、不写进配置和命令行参数）。生成的配置 MUST 只用项目级配置或命令行临时参数，不改使用者的全局配置；MUST 不含凭据明文。`raindown role config <标识> --tool claude|codex|agy|generic [--network]` 输出同样内容；`generic` 不带 `--network` 是用法错误。
+配置生成 SHALL 支持网络方式：Claude Code（项目 `.mcp.json` 的 `type: "http"`、地址和 `Authorization: Bearer ${RAINDOWN_ROLE_TOKEN}`，试用命令在启动时从凭据文件读出这个变量，并带 `--strict-mcp-config`）、Codex（命令行临时参数和项目配置片段里的 `url` 与 `bearer_token_env_var`，试用命令带 `--ignore-user-config`）、Antigravity（工作区配置里的请求头占位，写明官方只给了字面请求头的写法、更稳妥的是经 ACP 传入）和一份通用说明（地址、只用 POST、无会话、只回 JSON、不带 `Origin`、凭据每次启动从凭据文件读、不写进配置和命令行参数；另有"bot 不在这台电脑上时"一段：凭据文件的内容由使用者自己放进 bot 平台保存密钥的位置，如连接器的请求头设置、平台的密钥变量，不要写进提示词、聊天或任务内容，撤销后重新签发要再放一次）。生成的配置 MUST 只用项目级配置或命令行临时参数，不改使用者的全局配置；MUST 不含凭据明文。`raindown role config <标识> --tool claude|codex|agy|generic [--network]` 输出同样内容；`generic` 不带 `--network` 是用法错误。
 
 #### Scenario: 生成 Claude Code 的网络配置
 - **WHEN** 执行 `raindown role config helper --tool claude --network --credential-file <凭据文件>`
 - **THEN** 输出的 `.mcp.json` 是 `http` 类型、地址以 `/v1/mcp` 结尾、请求头引用 `${RAINDOWN_ROLE_TOKEN}`；试用命令从凭据文件读这个变量；输出里没有凭据明文
+
+#### Scenario: 通用说明写明 bot 在别处时怎么放凭据
+- **WHEN** 执行 `raindown role config helper --tool generic --network`
+- **THEN** 输出里有"bot 不在这台电脑上时"一段，写明放进平台保存密钥的位置、不要写进提示词或任务内容、重新签发后要再放一次；输出里没有凭据明文
 
 #### Scenario: 通用说明不带网络
 - **WHEN** 执行 `raindown role config helper --tool generic`
