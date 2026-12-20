@@ -1,7 +1,13 @@
 import { existsSync, type FSWatcher, watch } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { loadSecrets, type Result, raindownPaths, secretPathSchema } from '@raindown/core'
+import {
+  loadSecrets,
+  type Result,
+  raindownPaths,
+  secretPathSchema,
+  type WakeSecretsStatusData,
+} from '@raindown/core'
 import { parse } from 'yaml'
 import type { HubLogger } from '../server/maintenance.ts'
 import { SecretRedactor } from './redactor.ts'
@@ -52,6 +58,12 @@ export interface HubSecrets {
   readonly redactor: SecretRedactor
   reload(): Promise<SecretsStatus>
   status(): SecretsStatus
+  /**
+   * 角色叫醒方式引用的密钥诊断（add-bot-access D17），查询时计算：`refs` 是此刻合法角色文件里
+   * `wake.authorization` 的路径。密钥库是否初始化现看文件在不在；`last_load` 取上次解密的结果；
+   * 缺失按内存里的路径名单判断（首次解密就失败时没有旧值，全部算缺失）。不改共享的 `status()`。
+   */
+  wakeSecrets(refs: readonly { role: string; path: string }[]): WakeSecretsStatusData
   /** 把值中的 `secret://` 引用替换为密钥值；缺失的引用保持原样并列在 missing 中。 */
   resolve<T>(value: T): { value: T; missing: string[] }
   /** 监听 `config/` 的变化；返回停止函数。 */
@@ -132,6 +144,9 @@ export function createHubSecrets(o: HubSecretsOptions): HubSecrets {
   const load = o.load ?? ((home: string) => loadSecrets(home))
   let values = new Map<string, string>()
   let current: SecretsStatus = { loaded: 0, missing: [], error: null }
+  /** 上次解密的结果；没有密钥库时不解密，保持原值。 */
+  let lastLoad: WakeSecretsStatusData['last_load'] = 'never'
+  const libraryPath = join(raindownPaths(o.home).config, 'secrets.sops.yaml')
   let chain: Promise<SecretsStatus> = Promise.resolve(current)
   let watcher: FSWatcher | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -140,13 +155,17 @@ export function createHubSecrets(o: HubSecretsOptions): HubSecrets {
   async function doReload(): Promise<SecretsStatus> {
     const refs = await scanRefs(o.home)
     let error: string | null = null
-    const initialized = existsSync(join(raindownPaths(o.home).config, 'secrets.sops.yaml'))
+    const initialized = existsSync(libraryPath)
     if (initialized) {
       const loaded = await load(o.home)
       if (loaded.ok) {
         values = loaded.data
         redactor.addAll(values)
-      } else error = loaded.error.code
+        lastLoad = 'ok'
+      } else {
+        error = loaded.error.code
+        lastLoad = 'failed'
+      }
     } else if (refs.length > 0) error = 'secrets_not_initialized'
     current = {
       loaded: values.size,
@@ -173,6 +192,13 @@ export function createHubSecrets(o: HubSecretsOptions): HubSecrets {
     redactor,
     reload,
     status: () => ({ ...current, missing: [...current.missing] }),
+    wakeSecrets: (refs) => ({
+      library: existsSync(libraryPath) ? 'initialized' : 'not_initialized',
+      last_load: lastLoad,
+      missing: refs
+        .filter((r) => !secretPathSchema.safeParse(r.path).success || !values.has(r.path))
+        .map((r) => ({ role: r.role, path: r.path })),
+    }),
     resolve: (value) => resolveSecretRefs(value, values),
     watch() {
       if (watcher || closed) return () => {}

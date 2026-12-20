@@ -191,6 +191,58 @@
           ],
           "additionalProperties": false
         },
+        "wake_secrets": {
+          "description": "只给本人：角色叫醒方式引用的密钥是否齐全；其他调用方的响应里没有这一项",
+          "type": "object",
+          "properties": {
+            "library": {
+              "type": "string",
+              "enum": [
+                "initialized",
+                "not_initialized"
+              ],
+              "description": "密钥库（config/secrets.sops.yaml）是否已初始化"
+            },
+            "last_load": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "failed",
+                "never"
+              ],
+              "description": "上次解密的结果：ok 成功；failed 失败（沿用上次成功的值，首次就失败时没有旧值）；never 还没解密过"
+            },
+            "missing": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                    "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "role",
+                  "path"
+                ],
+                "additionalProperties": false
+              },
+              "description": "角色叫醒方式的 authorization 引用了、密钥服务里却没有的路径"
+            }
+          },
+          "required": [
+            "library",
+            "last_load",
+            "missing"
+          ],
+          "additionalProperties": false,
+          "title": "叫醒引用的密钥"
+        },
         "policies": {
           "default": {
             "loaded": 0,

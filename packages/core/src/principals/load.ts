@@ -11,7 +11,13 @@ import type { SpecProblem } from '../deliverables/types.ts'
 import { redactSecrets } from '../ledger/redact.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { loadWorkspaces } from '../workspaces.ts'
-import { type Principal, type PrincipalFile, principalFile, principalId } from './types.ts'
+import {
+  type Principal,
+  type PrincipalFile,
+  principalFile,
+  principalId,
+  wakeConfigOf,
+} from './types.ts'
 
 /**
  * 角色文件的读取（add-role-claims D2）：`config/principals/<标识>.yaml`。
@@ -68,6 +74,7 @@ export const principalOf = (id: string, file: PrincipalFile): Principal => ({
   workspaces: [...file.workspaces],
   can: [...file.can],
   claim_minutes: file.claim_minutes,
+  ...(file.wake === undefined ? {} : { wake: wakeConfigOf(file.wake) }),
 })
 
 /** 一份角色文件的读取结果：不存在、不合法（逐条问题）或合法。 */

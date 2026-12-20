@@ -51,6 +51,37 @@
       "type": "integer",
       "minimum": 5,
       "maximum": 10080
+    },
+    "wake": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "description": "调用这个地址（http: 或 https:，不超过 2048 字符，不带用户名密码与片段）；与 command 二选一",
+          "type": "string"
+        },
+        "authorization": {
+          "description": "可选，只能和 url 一起写：secret://<路径> 引用，发送时放进 Authorization: Bearer <值>；写了它时地址须是 https 或数字回环地址",
+          "type": "string"
+        },
+        "command": {
+          "description": "执行这条本机命令：第一项是程序的绝对路径，之后最多 15 个参数；每项 1–512 字节、不含空字符与换行，合计不超过 4096 字节；与 url 二选一",
+          "minItems": 1,
+          "maxItems": 16,
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pickup_minutes": {
+          "default": 15,
+          "description": "通知后多久没来领就转给你（分钟），1–1440，缺省 15",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440
+        }
+      },
+      "additionalProperties": false,
+      "description": "叫醒方式：不写表示自己来；写了就在有活时调用地址或执行命令，并在没人来领时转给你"
     }
   },
   "required": [

@@ -78,6 +78,20 @@ function channelSummary(channels: NonNullable<HubStatus['channels']>): string {
     .join('；')
 }
 
+/**
+ * 本人才有的叫醒密钥诊断（add-bot-access D17）一行：角色叫醒方式引用、中枢却取不到的密钥路径。
+ * 只写路径与角色，不涉及密钥值。
+ */
+function wakeSecretsSummary(w: NonNullable<HubStatus['wake_secrets']>): string {
+  const missing = w.missing.map((m) => `secret://${m.path}（角色 ${m.role}）`).join('、')
+  const parts = [
+    ...(w.missing.length > 0 && w.library === 'not_initialized' ? ['密钥库未初始化'] : []),
+    ...(w.last_load === 'failed' ? ['上次解密失败，沿用上次成功的值'] : []),
+    ...(w.missing.length > 0 ? [`缺少 ${missing}`] : []),
+  ]
+  return parts.join('；') || '（无缺失）'
+}
+
 export const hubStatusCommand = defineCommand({
   name: 'hub status',
   summary: '查看中枢版本、运行时长、账本与备份状态',
@@ -108,6 +122,7 @@ export const hubStatusCommand = defineCommand({
             '（无）',
         ],
         ...(status.secrets?.error ? [['密钥解析错误', status.secrets.error]] : []),
+        ...(status.wake_secrets ? [['叫醒用的密钥', wakeSecretsSummary(status.wake_secrets)]] : []),
         ['推送渠道', channelSummary(status.channels ?? [])],
         ...(status.pr_watch?.shared.length
           ? status.pr_watch.shared.map((x) => [`PR 共享身份（${x.workspace}）`, x.reason])

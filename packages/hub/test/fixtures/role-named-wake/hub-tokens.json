@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "tokens": [
+    {
+      "id": "tok_7336f8850d03",
+      "actor": "role:wake",
+      "sha256": "4694e9f659ba98e9d616355f914623f8b35710e5cd37ff7eed0cf9984d939d4f",
+      "issued_at": "2026-12-20T21:45:54.624Z",
+      "note": "升级夹具",
+      "last_used_at": "2026-12-20T21:45:54.646Z",
+      "revoked_at": null,
+      "role": {
+        "id": "wake",
+        "kind": "automated",
+        "delegate": false
+      }
+    }
+  ]
+}

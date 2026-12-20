@@ -345,6 +345,26 @@ export const secretsStatus = z.object({
 })
 export type SecretsStatusData = z.infer<typeof secretsStatus>
 
+/**
+ * 角色叫醒方式引用的密钥诊断（add-bot-access D17）：只出现在本人的中枢状态里，在顶层与 `secrets` 并列。
+ * 角色引用的路径不并进共享的 `secrets.missing`，共享部分对所有调用方保持原样。
+ */
+export const wakeSecretsStatus = z
+  .object({
+    library: z
+      .enum(['initialized', 'not_initialized'])
+      .meta({ description: '密钥库（config/secrets.sops.yaml）是否已初始化' }),
+    last_load: z.enum(['ok', 'failed', 'never']).meta({
+      description:
+        '上次解密的结果：ok 成功；failed 失败（沿用上次成功的值，首次就失败时没有旧值）；never 还没解密过',
+    }),
+    missing: z
+      .array(z.object({ role: principalId, path: z.string() }))
+      .meta({ description: '角色叫醒方式的 authorization 引用了、密钥服务里却没有的路径' }),
+  })
+  .meta({ title: '叫醒引用的密钥', description: '只给本人：角色叫醒方式引用的密钥是否齐全' })
+export type WakeSecretsStatusData = z.infer<typeof wakeSecretsStatus>
+
 const policyStatusIssue = z.object({
   file: z.string(),
   rule_index: z.number().int().min(0).optional(),
@@ -405,6 +425,9 @@ export const hubStatusData = healthData
     schedule_errors: z.array(scheduleErrorSchema).default([]),
     last_backup: z.object({ path: z.string(), at: timestamp }).nullable(),
     secrets: secretsStatus.default({ loaded: 0, missing: [], error: null }),
+    wake_secrets: wakeSecretsStatus.optional().meta({
+      description: '只给本人：角色叫醒方式引用的密钥是否齐全；其他调用方的响应里没有这一项',
+    }),
     policies: policiesStatus.default({ loaded: 0, errors: [] }),
     channels: z.array(channelStatus).default([]).meta({ description: '推送渠道的状态' }),
     pr_watch: z

@@ -22,10 +22,12 @@ import {
   resolveDarwinUserCacheDir,
 } from './isolation/write-allowlist.ts'
 import { findLegacyLedgerFiles, LEDGER_INCOMPATIBLE } from './ledger/compat.ts'
-import type { NodeView } from './ledger/protocol.ts'
+import type { NodeView, WakeSecretsStatusData } from './ledger/protocol.ts'
 import { loadPoliciesConfig } from './policy/config.ts'
 import { policyVersion } from './policy/version.ts'
 import { listPrincipals } from './principals/load.ts'
+import { wakeSecretPath } from './principals/types.ts'
+import { wakeSecretMessage, wakeSecretRules } from './principals/wake.ts'
 import { fail, ok, type Result } from './result.ts'
 import {
   CLAUDE_READ_REQUIRED_DISALLOWED,
@@ -106,6 +108,11 @@ export interface DoctorOptions {
   legacyLedgerFiles?: (stateDir: string) => Promise<string[]>
   /** 已登记密钥值的名单，用于检查交付约定里有没有写密钥；缺省没有登记值，只按高置信规则。 */
   registeredSecrets?: RegisteredSecrets
+  /**
+   * 读中枢状态里只给本人的叫醒密钥诊断（add-bot-access D17）。缺省不读；CLI 的 doctor 经中枢读取，测试注入。
+   * 只在有角色登记了鉴权引用时才调用。
+   */
+  hubStatus?: () => Promise<Result<{ wake_secrets?: WakeSecretsStatusData | undefined }>>
 }
 
 /** 在 PATH 中查找可执行文件，返回绝对路径。 */
@@ -418,7 +425,7 @@ function deliverableChecks(home: string, registeredSecrets: RegisteredSecrets): 
  * 角色（能领任务的身份，add-role-claims D2）：逐个加载 `config/principals/` 下的文件，坏文件报文件名与字段。
  * 角色与执行配置（`config/roles/`）同名不算冲突，不检查。
  */
-async function principalChecks(home: string): Promise<DoctorCheck[]> {
+async function principalChecks(home: string, opts: DoctorOptions): Promise<DoctorCheck[]> {
   const { dir, entries } = await listPrincipals(home)
   if (dir.state === 'unsafe') {
     return [
@@ -431,7 +438,7 @@ async function principalChecks(home: string): Promise<DoctorCheck[]> {
       },
     ]
   }
-  return entries.map((e, i) =>
+  const checks: DoctorCheck[] = entries.map((e, i) =>
     e.ok
       ? {
           id: `principal.${e.id}`,
@@ -448,6 +455,97 @@ async function principalChecks(home: string): Promise<DoctorCheck[]> {
           hint: '这个角色的凭据在改好之前都会被拒绝（role_unavailable）；改好文件后下一次调用就生效',
         },
   )
+  // 手改的叫醒地址或命令里像是有密钥（add-bot-access D7）：与写入时同一套规则，说明不回显命中的值。
+  for (const e of entries) {
+    if (!e.ok || e.principal.wake === undefined) continue
+    const rules = wakeSecretRules(e.principal.wake)
+    if (rules.length === 0) continue
+    checks.push({
+      id: `principal.${e.id}.wake_secret`,
+      ok: false,
+      severity: 'error',
+      message: `角色 config/principals/${e.file} 的叫醒方式：${wakeSecretMessage(rules)}`,
+      hint: '把密钥从文件里拿掉，改用 authorization 引用；已经写进文件或 config 仓库历史的密钥请到发放方作废重发',
+    })
+  }
+  const refs = entries.some(
+    (e) =>
+      e.ok &&
+      e.principal.wake !== undefined &&
+      'url' in e.principal.wake &&
+      e.principal.wake.authorization !== undefined &&
+      wakeSecretPath(e.principal.wake.authorization) !== null,
+  )
+  if (refs && opts.hubStatus) checks.push(await wakeSecretsCheck(opts.hubStatus))
+  return checks
+}
+
+/**
+ * 叫醒方式引用的密钥（add-bot-access D17）：经中枢状态区分"未知（中枢没有运行）""密钥库未初始化"
+ * "缺少路径""解密失败（沿用上次成功的值）"。只报路径，不涉及密钥值。
+ */
+async function wakeSecretsCheck(
+  load: NonNullable<DoctorOptions['hubStatus']>,
+): Promise<DoctorCheck> {
+  const id = 'wake.secrets'
+  let status: Awaited<ReturnType<typeof load>>
+  try {
+    status = await load()
+  } catch (err) {
+    status = fail('retryable', 'hub_unavailable', (err as Error).message)
+  }
+  if (!status.ok) {
+    return {
+      id,
+      ok: false,
+      severity: 'info',
+      message:
+        status.error.code === 'hub_unavailable'
+          ? '叫醒用的密钥：未知：中枢没有运行'
+          : `叫醒用的密钥：未知：读不到中枢状态（${status.error.code}）`,
+      hint: '启动中枢后重新运行 raindown doctor',
+    }
+  }
+  const wake = status.data.wake_secrets
+  if (!wake) {
+    return {
+      id,
+      ok: false,
+      severity: 'info',
+      message: '叫醒用的密钥：未知：只有你本人能查看这一项',
+      hint: '不要设置 RAINDOWN_ACTOR，以本人身份重新运行 raindown doctor',
+    }
+  }
+  const missing = wake.missing.map((m) => `secret://${m.path}（角色 ${m.role}）`).join('、')
+  const reload = '写好之后，中枢成功重新加载密钥就会生效，不用重启'
+  if (wake.missing.length > 0 && wake.library === 'not_initialized') {
+    return {
+      id,
+      ok: false,
+      severity: 'warning',
+      message: `叫醒用的密钥：密钥库未初始化，角色引用的 ${missing} 取不到，这些角色的通知不会发出`,
+      hint: `先运行 raindown secrets init，再用 raindown secrets set <路径> 写入；${reload}`,
+    }
+  }
+  if (wake.last_load === 'failed') {
+    return {
+      id,
+      ok: false,
+      severity: 'warning',
+      message: `叫醒用的密钥：上次解密失败，正在沿用上次成功的值${missing ? `；其中取不到的有 ${missing}` : ''}`,
+      hint: `检查 sops 与 age 私钥是否可用、密钥库文件是否完整；${reload}`,
+    }
+  }
+  if (wake.missing.length > 0) {
+    return {
+      id,
+      ok: false,
+      severity: 'warning',
+      message: `叫醒用的密钥：缺少 ${missing}，这些角色的通知不会发出`,
+      hint: `用 raindown secrets set <路径> 写入；${reload}`,
+    }
+  }
+  return { id, ok: true, message: '叫醒用的密钥：角色引用的都已就绪' }
 }
 
 const fsReason = (error: unknown): string => {
@@ -603,7 +701,7 @@ export async function runDoctor(
   }
 
   checks.push(...deliverableChecks(home, opts.registeredSecrets ?? NO_REGISTERED_SECRETS))
-  checks.push(...(await principalChecks(home)))
+  checks.push(...(await principalChecks(home, opts)))
   if (legacyLedger.length === 0) checks.push(ledger.check)
 
   for (const repo of GIT_REPOS) {

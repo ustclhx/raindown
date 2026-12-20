@@ -964,6 +964,41 @@ describe('HubClient 协议边界', () => {
     expect(command?.human?.(status)).toContain('a1b2c3d4e5f6')
   })
 
+  test('本人的状态显示叫醒引用缺少的密钥（add-bot-access D17）；没有这一项时不显示这一行', async () => {
+    const base = {
+      version: VERSION,
+      uptime: 1,
+      ledger_seq: 1,
+      pid: process.pid,
+      started_at: new Date().toISOString(),
+      runtime: 'bun',
+      schedules: { loaded: 0, errors: [] },
+      last_backup: null,
+    }
+    const command = commands.find((c) => c.name === 'hub status')
+    const render = (extra: Record<string, unknown>) =>
+      command?.human?.(hubStatusData.parse({ ...base, ...extra })) ?? ''
+    const missing = render({
+      wake_secrets: {
+        library: 'not_initialized',
+        last_load: 'never',
+        missing: [{ role: 'aa', path: 'bots/only-aa' }],
+      },
+    })
+    expect(missing).toContain('叫醒用的密钥')
+    expect(missing).toContain('密钥库未初始化')
+    expect(missing).toContain('secret://bots/only-aa（角色 aa）')
+    const failed = render({
+      wake_secrets: { library: 'initialized', last_load: 'failed', missing: [] },
+    })
+    expect(failed).toContain('上次解密失败，沿用上次成功的值')
+    expect(
+      render({ wake_secrets: { library: 'initialized', last_load: 'ok', missing: [] } }),
+    ).toContain('（无缺失）')
+    // 非本人的响应没有这一项：不显示这一行。
+    expect(render({}).includes('叫醒用的密钥')).toBe(false)
+  })
+
   test('旧中枢缺少 status 路由时回退显示 health、pid、最新备份，rebuild 显示事件数和耗时', async () => {
     // 显式构造没有 status 路由的旧服务，保留客户端回退与 CLI 渲染的回归覆盖。
     let routes: ReturnType<typeof createTaskRoutes>

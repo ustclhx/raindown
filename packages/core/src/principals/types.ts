@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { HUB_ISSUED_ACTORS, RESERVED_ACTORS } from '../ledger/common.ts'
 import { workspaceRef } from '../schema/common.ts'
+import { secretPathSchema } from '../secret-path.ts'
 
 /**
  * 角色（能领任务的身份，add-role-claims D1–D5）的类型与角色文件模式。
@@ -54,6 +55,172 @@ export const principalId = z
 
 const unique = (items: readonly string[]) => new Set(items).size === items.length
 
+// ---------- 叫醒方式（add-bot-access D7）：角色文件里可选的 `wake` ----------
+
+export const WAKE_URL_MAX = 2048
+/** 命令：程序加最多 15 个参数（共 1–16 项）。 */
+export const WAKE_COMMAND_ARGS_MAX = 15
+/** 命令每一项的上限（UTF-8 字节）。 */
+export const WAKE_COMMAND_ITEM_MAX_BYTES = 512
+/** 命令全部项合计的上限（UTF-8 字节）。只是输入上限，写入时另按渲染后的整份文件核对 16 KiB。 */
+export const WAKE_COMMAND_TOTAL_MAX_BYTES = 4096
+export const PICKUP_MINUTES_MIN = 1
+export const PICKUP_MINUTES_MAX = 1440
+export const PICKUP_MINUTES_DEFAULT = 15
+/** `authorization` 的写法：整个值恰好是 `secret://<路径>`。 */
+export const WAKE_SECRET_REF_RE = /^secret:\/\/(.+)$/
+
+const utf8Bytes = (text: string) => Buffer.byteLength(text, 'utf8')
+
+/**
+ * 解析后的地址是不是数字回环地址：`127.0.0.0/8` 的点分十进制或 `[::1]`（D7、D10）。
+ * 只看解析后的 URL 对象（WHATWG 已把主机名规范成小写、去掉 IPv4 的尾点），`localhost` 等主机名一律不算。
+ */
+export function isNumericLoopbackHost(url: URL): boolean {
+  const host = url.hostname
+  if (host === '[::1]') return true
+  const m = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
+  return m !== null && m.slice(1).every((part) => Number(part) <= 255)
+}
+
+/**
+ * 按 D7 解析叫醒地址：`http:` 或 `https:`，不超过 2048 字符，不带用户名密码、不带片段。
+ * 判断与发送用同一个解析出的 URL 对象。说明里不带地址原文。
+ */
+export function parseWakeUrl(raw: string): { ok: true; url: URL } | { ok: false; message: string } {
+  if (raw.length === 0) return { ok: false, message: '地址不能为空' }
+  if (raw.length > WAKE_URL_MAX)
+    return { ok: false, message: `地址不能超过 ${WAKE_URL_MAX} 个字符` }
+  if (!URL.canParse(raw)) return { ok: false, message: '地址写法不对' }
+  const url = new URL(raw)
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return { ok: false, message: '地址只能是 http: 或 https:' }
+  }
+  if (url.username !== '' || url.password !== '') {
+    return { ok: false, message: '地址里不能带用户名或密码；需要鉴权请用 authorization 引用' }
+  }
+  if (raw.includes('#')) return { ok: false, message: '地址里不能带片段（# 之后的部分）' }
+  return { ok: true, url }
+}
+
+/** `secret://<路径>` 引用里的路径；不是合法引用时为 null。 */
+export function wakeSecretPath(ref: string): string | null {
+  const m = WAKE_SECRET_REF_RE.exec(ref)
+  const path = m?.[1]
+  return path !== undefined && secretPathSchema.safeParse(path).success ? path : null
+}
+
+/** 命令每一项与整体的问题（D7）；没有问题时为空。说明里不带参数原文。 */
+function commandProblems(
+  command: readonly string[],
+): { path: (string | number)[]; message: string }[] {
+  if (command.length === 0) return [{ path: [], message: '命令至少要写程序' }]
+  if (command.length > WAKE_COMMAND_ARGS_MAX + 1) {
+    return [{ path: [], message: `命令最多 ${WAKE_COMMAND_ARGS_MAX} 个参数` }]
+  }
+  const out: { path: (string | number)[]; message: string }[] = []
+  command.forEach((item, i) => {
+    const bytes = utf8Bytes(item)
+    if (bytes < 1 || bytes > WAKE_COMMAND_ITEM_MAX_BYTES) {
+      out.push({ path: [i], message: `每一项要 1–${WAKE_COMMAND_ITEM_MAX_BYTES} 字节` })
+    } else if (/[\0\n\r]/.test(item)) {
+      out.push({ path: [i], message: '不能含空字符或换行' })
+    }
+  })
+  if (command[0] !== undefined && !command[0].startsWith('/')) {
+    out.push({ path: [0], message: '第一项是要运行的程序，必须写绝对路径（以 / 开头）' })
+  }
+  const total = command.reduce((sum, item) => sum + utf8Bytes(item), 0)
+  if (total > WAKE_COMMAND_TOTAL_MAX_BYTES) {
+    out.push({ path: [], message: `命令全部项合计不能超过 ${WAKE_COMMAND_TOTAL_MAX_BYTES} 字节` })
+  }
+  return out
+}
+
+/**
+ * 角色文件里的 `wake`（D7）：`url` 与 `command` 恰好一个；`authorization` 只能和 `url` 一起写、只接受
+ * `secret://<路径>`，写了它时地址须是 https 或数字回环地址；`pickup_minutes` 1–1440 的整数，缺省 15。
+ * 不写 `wake` 表示自己来。说明一律不回显写进来的值。
+ */
+export const principalWake = z
+  .strictObject({
+    url: z
+      .string()
+      .optional()
+      .meta({
+        description: `调用这个地址（http: 或 https:，不超过 ${WAKE_URL_MAX} 字符，不带用户名密码与片段）；与 command 二选一`,
+      }),
+    authorization: z.string().optional().meta({
+      description:
+        '可选，只能和 url 一起写：secret://<路径> 引用，发送时放进 Authorization: Bearer <值>；写了它时地址须是 https 或数字回环地址',
+    }),
+    command: z
+      .array(z.string())
+      .optional()
+      .meta({
+        description: `执行这条本机命令：第一项是程序的绝对路径，之后最多 ${WAKE_COMMAND_ARGS_MAX} 个参数；每项 1–${WAKE_COMMAND_ITEM_MAX_BYTES} 字节、不含空字符与换行，合计不超过 ${WAKE_COMMAND_TOTAL_MAX_BYTES} 字节；与 url 二选一`,
+        minItems: 1,
+        maxItems: WAKE_COMMAND_ARGS_MAX + 1,
+      }),
+    pickup_minutes: z
+      .number()
+      .int('等待时长要是整数分钟')
+      .min(PICKUP_MINUTES_MIN, `等待时长至少 ${PICKUP_MINUTES_MIN} 分钟`)
+      .max(PICKUP_MINUTES_MAX, `等待时长最多 ${PICKUP_MINUTES_MAX} 分钟`)
+      .default(PICKUP_MINUTES_DEFAULT)
+      .meta({
+        description: `通知后多久没来领就转给你（分钟），${PICKUP_MINUTES_MIN}–${PICKUP_MINUTES_MAX}，缺省 ${PICKUP_MINUTES_DEFAULT}`,
+      }),
+  })
+  .superRefine((w, ctx) => {
+    const issue = (path: (string | number)[], message: string) =>
+      ctx.addIssue({ code: 'custom', path, message })
+    const hasUrl = w.url !== undefined
+    const hasCommand = w.command !== undefined
+    if (hasUrl === hasCommand) issue([], 'url 和 command 要恰好写一个')
+    let url: URL | null = null
+    if (w.url !== undefined) {
+      const parsed = parseWakeUrl(w.url)
+      if (parsed.ok) url = parsed.url
+      else issue(['url'], parsed.message)
+    }
+    if (w.authorization !== undefined) {
+      if (!hasUrl) issue(['authorization'], 'authorization 只能和 url 一起写')
+      else if (wakeSecretPath(w.authorization) === null) {
+        issue(
+          ['authorization'],
+          'authorization 只接受 secret://<路径> 引用，不能直接写密钥；请先用 raindown secrets set 存好，再写引用',
+        )
+      } else if (url && url.protocol !== 'https:' && !isNumericLoopbackHost(url)) {
+        issue(
+          ['authorization'],
+          '带鉴权时地址必须是 https，或主机是数字回环地址（127.0.0.0/8、[::1]）；localhost 等主机名不算',
+        )
+      }
+    }
+    if (w.command !== undefined) {
+      for (const p of commandProblems(w.command)) issue(['command', ...p.path], p.message)
+    }
+  })
+  .meta({
+    description: '叫醒方式：不写表示自己来；写了就在有活时调用地址或执行命令，并在没人来领时转给你',
+  })
+
+/** 合法的叫醒方式：调用地址（可带鉴权引用）或执行命令，加上等待时长。 */
+export type WakeConfig =
+  | { url: string; authorization?: string; pickup_minutes: number }
+  | { command: string[]; pickup_minutes: number }
+
+/** 文件里校验过的 `wake` → 叫醒方式（深拷贝，键按固定顺序）。 */
+export function wakeConfigOf(w: z.infer<typeof principalWake>): WakeConfig {
+  if (w.command !== undefined) return { command: [...w.command], pickup_minutes: w.pickup_minutes }
+  return {
+    url: w.url as string,
+    ...(w.authorization === undefined ? {} : { authorization: w.authorization }),
+    pickup_minutes: w.pickup_minutes,
+  }
+}
+
 /** 角色文件 `config/principals/<标识>.yaml` 的内容（D2）。标识取自文件名，不写在文件里。 */
 export const principalFile = z
   .strictObject({
@@ -95,6 +262,7 @@ export const principalFile = z
       .meta({
         description: `领取时长（分钟），${CLAIM_MINUTES_MIN}–${CLAIM_MINUTES_MAX}，缺省 ${CLAIM_MINUTES_DEFAULT}`,
       }),
+    wake: principalWake.optional(),
   })
   .meta({
     title: '角色文件',
@@ -111,6 +279,8 @@ export interface Principal {
   workspaces: string[]
   can: PrincipalCapability[]
   claim_minutes: number
+  /** 叫醒方式（D7）；没有表示自己来。只出现在本人专用的响应里。 */
+  wake?: WakeConfig
 }
 
 /** 角色身份的前缀：账本与接口里写成 `role:<标识>`（D1、D4）。 */

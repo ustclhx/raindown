@@ -7,6 +7,7 @@ import {
   type HubConfig,
   type HubStatusData,
   inboxActRequest,
+  listPrincipals,
   loadChannelsConfig,
   loadHubConfig,
   loadRoles,
@@ -21,6 +22,7 @@ import {
   type TelegramChannelConfig,
   telegramChannelConfigSchema,
   VERSION,
+  wakeSecretPath,
 } from '@raindown/core'
 import { Hono } from 'hono'
 import { createBriefRoutes, wakeBinding } from '../briefs/index.ts'
@@ -63,6 +65,7 @@ import { createGhApi, type GhApi, type RepoOriginLookup } from '../pr/github.ts'
 import { createPrPassthrough } from '../pr/passthrough.ts'
 import { createPrSubscriptionReactor } from '../pr/subscriptions.ts'
 import { createPrWatcher, type PrWatcher } from '../pr/watcher.ts'
+import { callerFrom } from '../principals/caller.ts'
 import { createPrincipalRoutes } from '../principals/routes.ts'
 import { createPrincipalService } from '../principals/service.ts'
 import { createTrialService } from '../principals/trial.ts'
@@ -315,6 +318,11 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       const status = new Hono()
       status.get('/v1/hub/status', async (c) => {
         const policies = await policy.load()
+        // 叫醒引用的密钥诊断只给本人（add-bot-access D17）：按 callerFrom 同时看认证种类和实际身份，
+        // 只在本人分支里读角色文件、组装；其他调用方的响应与原来完全相同。
+        const auth = c.get('auth')
+        const self = auth !== undefined && callerFrom(auth, c.get('actor') ?? '').kind === 'user'
+        const wakeSecrets = self ? secrets.wakeSecrets(await wakeSecretRefs(options.home)) : null
         const backup = ledger?.latestEvent(undefined, 'hub.backup_done')
         const scheduleErrors = scheduler?.errors() ?? []
         const data: HubStatusData = {
@@ -331,6 +339,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
               ? { path: backup.payload.path, at: backup.ts }
               : null,
           secrets: secrets.status(),
+          ...(wakeSecrets ? { wake_secrets: wakeSecrets } : {}),
           policies: policies.ok
             ? {
                 loaded: policies.data.rules.length,
@@ -731,4 +740,20 @@ async function defaultChannels(o: {
     ...o.overrides,
   }
   return [telegramChannelSpec(config, deps) as ChannelSpec]
+}
+
+/**
+ * 此刻合法角色文件里叫醒方式的鉴权引用（add-bot-access D17）：只看 `wake.authorization`，
+ * 命令参数里像引用的文字不算。每次查询现读，不依赖配置目录的监听（角色文件在子目录里）。
+ */
+async function wakeSecretRefs(home: string): Promise<{ role: string; path: string }[]> {
+  const { entries } = await listPrincipals(home)
+  return entries.flatMap((e) => {
+    const wake = e.ok ? e.principal.wake : undefined
+    if (!e.ok || wake === undefined || !('url' in wake) || wake.authorization === undefined) {
+      return []
+    }
+    const path = wakeSecretPath(wake.authorization)
+    return path === null ? [] : [{ role: e.id, path }]
+  })
 }
