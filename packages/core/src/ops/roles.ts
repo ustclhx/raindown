@@ -403,9 +403,9 @@ export const roleTrialShowOp = defineOperation({
 
 /**
  * 本机 Raindown 命令行的启动命令：当前的 bun 与本安装目录里 `packages/cli/src/main.ts` 的绝对路径（D14）。
- * 只算路径，不读文件。
+ * 只算路径，不读文件。命令行 `role config` 与网页角色页的配置共用。
  */
-function raindownLaunch(): { command: string; args: string[] } {
+export function raindownLaunch(): { command: string; args: string[] } {
   return {
     command: process.versions.bun ? process.execPath : 'bun',
     args: [fileURLToPath(new URL('../../../cli/src/main.ts', import.meta.url))],

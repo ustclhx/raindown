@@ -75,6 +75,17 @@ export interface PrincipalService {
    * 都没有时为 null，任何类别都允许。
    */
   kindEvidence(id: string): PrincipalKind | null
+  /**
+   * 这个标识名下全部凭据（含已撤销的）最近一次调用中枢的时间里最晚的那个；只读登记表，
+   * 不依赖角色文件还在（删除角色之后任务页的换手区仍要显示）。没有任何记录时为 null。
+   */
+  lastUsedAt(id: string): string | null
+  /**
+   * 只读：这个角色已经没有有效凭据时，它手里要使用者安排的普通任务（与撤销最后一份、删除时的分组相同）；
+   * 还有有效凭据时为空。撤销重试成功、删除只成功一部分时，网页用它把任务列出来。
+   * 普通的重复撤销仍按"这次才变为撤销的才算最后一份"返回空分组，不受影响。
+   */
+  affectedWithoutCredentials(id: string): AffectedTasksView
 }
 
 const KIND_TEXT: Record<PrincipalKind, string> = {
@@ -114,21 +125,25 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
     file: t.revoked_at === null ? tokens.credentialPath(t.id) : null,
   })
 
+  const lastUsedAt = (id: string): string | null => {
+    const used = tokens
+      .roleCredentials(id)
+      .map((c) => c.last_used_at)
+      .filter((t): t is string => t !== null)
+    return used.length > 0 ? (used.sort().at(-1) as string) : null
+  }
+
   const summary = (
     id: string,
     role: Principal | null,
     problems: PrincipalProblem[],
-  ): RoleSummaryView => {
-    const creds = tokens.roleCredentials(id)
-    const used = creds.map((c) => c.last_used_at).filter((t): t is string => t !== null)
-    return {
-      id,
-      role,
-      problems,
-      active_credentials: creds.filter((c) => c.revoked_at === null).length,
-      last_used_at: used.length > 0 ? (used.sort().at(-1) as string) : null,
-    }
-  }
+  ): RoleSummaryView => ({
+    id,
+    role,
+    problems,
+    active_credentials: tokens.roleCredentials(id).filter((c) => c.revoked_at === null).length,
+    last_used_at: lastUsedAt(id),
+  })
 
   /** 这个角色手里的普通任务按组列出；给了 `workspaces` 时只列这些项目里的。空组不出现。 */
   const affected = (id: string, workspaces?: readonly string[]): AffectedTasksView => {
@@ -178,6 +193,9 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
 
   return {
     kindEvidence,
+    lastUsedAt,
+    affectedWithoutCredentials: (id) =>
+      tokens.roleCredentials(id).some((c) => c.revoked_at === null) ? [] : affected(id),
 
     async list() {
       const { entries } = await listPrincipals(home)

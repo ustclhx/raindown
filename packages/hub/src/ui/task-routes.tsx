@@ -4,8 +4,13 @@ import {
   CHECKERS,
   DECISION_TEXT_MAX,
   foldTaskAttempts,
+  HANDOFF_MODES,
+  HANDOFF_NOTE_MAX,
+  type HandoffMode,
   hideSecrets,
+  isTerminalStatus,
   listDeliverables,
+  listPrincipals,
   loadWorkspaces,
   type RegisteredSecrets,
   type Result,
@@ -16,12 +21,13 @@ import type { Context, Hono } from 'hono'
 import { getCookie, setCookie } from 'hono/cookie'
 import { html } from 'hono/html'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
-import type { DeliveryService } from '../delivery/service.ts'
+import { type DeliveryService, deliveryDetail, type RejectionLog } from '../delivery/service.ts'
 import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { readTaskStage, stageFromEvents } from '../ledger/task-stage.ts'
 import type { TaskService } from '../ledger/tasks.ts'
 import { USER_CALLER } from '../principals/caller.ts'
+import type { PrincipalService } from '../principals/service.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import { friendlyMessage } from './error-text.ts'
 import {
@@ -43,11 +49,13 @@ import {
   type BoardCard,
   BoardPage,
   type DecisionDraft,
+  type HandoffModel,
   MessagePage,
   type NewTaskModel,
   NewTaskPage,
   type PageError,
   personLabel,
+  type RoleNames,
   type SubmitFormModel,
   TaskPage,
   type TaskPageModel,
@@ -81,7 +89,30 @@ export interface TaskPagesDeps {
   /** 写入成功后等收件箱反应器处理完，使随后打开的页面看到最新状态。 */
   settle?: () => Promise<void>
   now: () => number
+  /** 角色管理服务：换手区的上一位最近调用时间（add-role-claims D11）。没有时不显示这一行。 */
+  principals?: Pick<PrincipalService, 'lastUsedAt'>
+  /** 换手或到期后旧领取被拒的计数（与交付服务同一份）。 */
+  rejections?: RejectionLog
 }
+
+/** 网页建任务表单认得的项（D6：带 `trial` 或其他不认识的项一律按未知字段拒绝，不建任务）。 */
+const CREATE_FORM_FIELDS = new Set([
+  '_key',
+  'workspace',
+  'goal',
+  'deliverable',
+  'context',
+  'parent',
+])
+/** 换手表单认得的项。 */
+const HANDOFF_FORM_FIELDS = new Set([
+  'mode',
+  'to',
+  'seen_claim_id',
+  'seen_submission_id',
+  'stop_confirmed',
+  'note',
+])
 
 /** `/ui` 应用提供的会话与来源检查。 */
 export interface UiGate {
@@ -163,7 +194,15 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
 
   // ---------- 看板 ----------
 
-  const card = (task: TaskView): BoardCard => {
+  /** 现读的合法角色（换手的目标、显示名）。不合法或已删除的不在里面，页面上显示标识。 */
+  const loadRoles = async () => {
+    const { entries } = await listPrincipals(deps.home)
+    return entries.flatMap((e) => (e.ok ? [e.principal] : []))
+  }
+  const namesOf = (roles: readonly { id: string; name: string }[]): RoleNames =>
+    new Map(roles.map((r) => [r.id, hide(r.name)] as const))
+
+  const card = (task: TaskView, names: RoleNames): BoardCard => {
     const stage = readTaskStage(ledger, task)
     const c = task.contract
     const who =
@@ -180,7 +219,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       status: task.status,
       stage,
       column: boardColumn(task, stage),
-      who: who === null ? null : personLabel(who),
+      who: who === null ? null : personLabel(who, names),
       updated_at: task.updated_at,
     }
   }
@@ -213,7 +252,8 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       .sort((a, b) => (a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : 0))
     // 完成列：项目筛选在截断之前（第 2 节的完成列查询）。
     const done = ledger.recentFinishedTasks({ ...filter, limit: BOARD_DONE_LIMIT })
-    const cards = hideDeep([...open, ...done].map(card))
+    const names = namesOf(await loadRoles())
+    const cards = hideDeep([...open, ...done].map((t) => card(t, names)))
     const model = {
       layout,
       workspace: workspace === null ? null : hide(workspace),
@@ -270,14 +310,24 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     other: [],
   })
 
+  type TaskExtra = {
+    error?: PageError | null
+    submit?: Omit<SubmitFormModel, 'claim_id' | 'key'> | null
+    decision?: DecisionDraft | null
+    /** 换手失败后回填的留言与所选角色（勾选框不回填）。 */
+    handoff?: { note: string; to: string } | null
+    /** 换手成功后跳回来时，地址里带的刚作废的结果单编号（核对确实已因换手作废才显示）。 */
+    voided?: string | null
+  }
+
+  /** 页面要现读的角色信息：显示名与换手目标。 */
+  const roleContext = async () => ({ roles: await loadRoles() })
+
   /** 读取任务页模型；`submit` 给出时用它代替空白的交结果表单（失败后保留输入）。 */
   const taskModel = (
     task: TaskView,
-    extra: {
-      error?: PageError | null
-      submit?: Omit<SubmitFormModel, 'claim_id' | 'key'> | null
-      decision?: DecisionDraft | null
-    } = {},
+    ctx: Awaited<ReturnType<typeof roleContext>>,
+    extra: TaskExtra = {},
   ): TaskPageModel => {
     const events = ledger.taskEvents(task.id)
     const terminal = ['done', 'failed', 'cancelled'].includes(task.status)
@@ -303,11 +353,61 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       values: new Map<string, string>(),
       problems: emptyProblems(),
     }
-    const model: Omit<TaskPageModel, 'submit' | 'decision'> = hideDeep({
+    // 谁处理、谁交的、谁签收与换手依据都取 `task show` 用的同一份交付段（只给本人的那一版）。
+    const detail = delivery
+      ? deliveryDetail(ledger, task, {
+          forUser: true,
+          ...(deps.rejections ? { rejections: deps.rejections } : {}),
+        })
+      : null
+    const isTrial = task.contract.kind === 'delivery' && task.contract.trial !== undefined
+    const modes: HandoffMode[] =
+      task.status === 'queued'
+        ? ['reassign']
+        : ['running', 'blocked', 'verifying'].includes(task.status)
+          ? [...HANDOFF_MODES]
+          : []
+    const latest = detail?.claims.at(-1) ?? null
+    // 上一位角色最近一次调用中枢的时间：按重新取到的最新领取的领取人现读登记表（含已撤销的凭据），
+    // 角色文件已删除也照样有。
+    const prevRole = latest?.claimant.startsWith('role:') ? latest.claimant.slice(5) : null
+    const lastUsed = prevRole !== null ? (deps.principals?.lastUsedAt(prevRole) ?? null) : null
+    const handoff: HandoffModel | null =
+      detail?.handoff && !isTrial && !isTerminalStatus(task.status) && modes.length > 0
+        ? {
+            modes,
+            latest_claim_id: detail.handoff.latest_claim_id,
+            pending_submission_id: detail.handoff.pending_submission_id,
+            stop_required: detail.handoff.stop_required,
+            roles: ctx.roles
+              .filter((r) => r.workspaces.includes(task.workspace))
+              .map((r) => ({ id: r.id, name: r.name })),
+            previous: latest
+              ? {
+                  label: personLabel(latest.claimant, namesOf(ctx.roles)),
+                  role: latest.claimant.startsWith('role:'),
+                  last_used_at: lastUsed,
+                }
+              : null,
+            rejected: detail.rejected,
+            note: extra.handoff?.note ?? '',
+            to: extra.handoff?.to ?? '',
+          }
+        : null
+    const voidedByHandoff = events.flatMap((e) =>
+      e.type === 'task.handed_off' && e.payload.voided_submission_id !== undefined
+        ? [e.payload.voided_submission_id]
+        : [],
+    )
+    const model: Omit<TaskPageModel, 'submit' | 'decision' | 'names'> = hideDeep({
       task,
       stage,
-      claims: delivery ? ledger.taskClaims(task.id) : [],
-      submissions: delivery ? ledger.taskSubmissions(task.id) : [],
+      claims: detail?.claims ?? [],
+      submissions: detail?.submissions ?? [],
+      record: detail?.record ?? null,
+      voided_by_handoff: voidedByHandoff,
+      voided_now: extra.voided && voidedByHandoff.includes(extra.voided) ? extra.voided : null,
+      handoff,
       blocked,
       attempts: foldTaskAttempts(task, events),
       pending:
@@ -339,21 +439,24 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     // 签收、退回失败时回填的文字只对同一份待验收单有效。
     const draft = extra.decision ?? null
     const decision = draft && draft.submission_id === model.pending ? hideDeep(draft) : null
-    return { ...model, submit, decision }
+    return { ...model, names: namesOf(ctx.roles), submit, decision }
   }
 
-  const renderTask = (
-    c: Context,
-    task: TaskView,
-    status = 200,
-    extra: Parameters<typeof taskModel>[1] = {},
-  ) => c.html(page(<TaskPage model={taskModel(task, extra)} />), status as ContentfulStatusCode)
+  const renderTask = async (c: Context, task: TaskView, status = 200, extra: TaskExtra = {}) => {
+    const ctx = await roleContext()
+    // 现读角色之后按最新状态出页面：读角色期间任务可能已经变了。
+    const fresh = ledger.getTask(task.id) ?? task
+    return c.html(
+      page(<TaskPage model={taskModel(fresh, ctx, extra)} />),
+      status as ContentfulStatusCode,
+    )
+  }
 
   app.get('/tasks/:id', (c) => {
     if (!gate.authed(c)) return gate.login(c)
     const id = c.req.param('id')
     const task = ledger.getTask(id)
-    return task ? renderTask(c, task) : notFound(c)
+    return task ? renderTask(c, task, 200, { voided: c.req.query('voided') ?? null }) : notFound(c)
   })
 
   // ---------- 写入口 ----------
@@ -444,6 +547,26 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   }
 
   write('/tasks', SMALL_FORM_MAX_BYTES, async (c, form) => {
+    // 只认表单里的这几项：带试单标记（trial）或其他不认识的项按未知字段拒绝，不建任务（D13）。
+    const unknown = [...form.keys()].filter((k) => !CREATE_FORM_FIELDS.has(k))
+    if (unknown.length > 0) {
+      const model = await newTaskModel(
+        {
+          workspace: formValue(form, 'workspace') ?? '',
+          goal: formValue(form, 'goal') ?? '',
+          deliverable: formValue(form, 'deliverable') ?? '',
+          context: formValue(form, 'context') ?? '',
+          parent: (formValue(form, 'parent') ?? '').trim(),
+        },
+        {
+          code: 'invalid_arguments',
+          message: `表单里有 ${unknown.length} 项不认识的内容，任务没有创建。请刷新页面后重新填写。`,
+          problems: [],
+        },
+        true,
+      )
+      return c.html(page(<NewTaskPage model={model} />), 400)
+    }
     const values = {
       workspace: formValue(form, 'workspace') ?? '',
       goal: formValue(form, 'goal') ?? '',
@@ -594,5 +717,67 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     if (!task) return res
     const r = deps.tasks.cancelTask(task.id, { actor: WEB_ACTOR, caller: USER_CALLER })
     return r.ok ? done(c, task.id) : failed(c, task.id, r.error)
+  })
+
+  // 重试（角色报了失败之后）：调任务服务的同一个重试，失败回到待领；不要求停手确认（D11）。
+  write('/tasks/:id/retry', SMALL_FORM_MAX_BYTES, async (c) => {
+    const { task, res } = deliveryTaskOr404(c)
+    if (!task) return res
+    const r = await deps.tasks.retryTask(task.id, { actor: WEB_ACTOR, caller: USER_CALLER })
+    return r.ok ? done(c, task.id) : failed(c, task.id, r.error)
+  })
+
+  /**
+   * 换手（D11）：接管、转给某个角色、放回待领。页面看到的最近领取编号、等验收时看到的结果单编号作隐藏字段
+   * 原样回传，是否需要停手确认、编号是否陈旧都由交付服务按最新状态裁决，页面不另做判断。
+   * 被拒时按最新状态重渲染：隐藏字段换成新的编号，勾选框不回填，留言与所选角色保留。
+   */
+  write('/tasks/:id/handoff', SMALL_FORM_MAX_BYTES, async (c, form) => {
+    const { task, res } = deliveryTaskOr404(c)
+    if (!task) return res
+    const unknown = [...form.keys()].filter((k) => !HANDOFF_FORM_FIELDS.has(k))
+    const mode = formValue(form, 'mode') ?? ''
+    const to = formValue(form, 'to') ?? ''
+    const note = formValue(form, 'note') ?? ''
+    const seenClaim = formValue(form, 'seen_claim_id')
+    const seenSubmission = formValue(form, 'seen_submission_id')
+    if (unknown.length > 0 || seenClaim === undefined) {
+      return renderTask(c, task, 400, {
+        error: {
+          code: 'invalid_arguments',
+          message: '表单内容不合法，没有换手。请刷新页面后重新操作。',
+          problems: [],
+        },
+        handoff: { note, to },
+      })
+    }
+    const body = {
+      mode,
+      ...(mode === 'reassign' ? { to } : {}),
+      seen_claim_id: seenClaim === '' ? null : seenClaim,
+      ...(seenSubmission ? { seen_submission_id: seenSubmission } : {}),
+      ...(formValue(form, 'stop_confirmed') === 'yes' ? { stop_confirmed: true } : {}),
+      ...(note.trim() ? { note } : {}),
+    }
+    const r = await deps.delivery.handoff(task.id, body, { caller: USER_CALLER })
+    if (r.ok) {
+      await deps.settle?.()
+      const voided = r.data.voided_submission_id
+      return c.redirect(
+        `/ui/tasks/${encodeURIComponent(task.id)}${voided ? `?voided=${encodeURIComponent(voided)}` : ''}`,
+        303,
+      )
+    }
+    const invalid = r.error.code === 'invalid_arguments'
+    return renderTask(c, task, invalid ? 422 : failureStatus(r.error), {
+      error: invalid
+        ? {
+            code: r.error.code,
+            message: `没有换手：请选一个操作（接管、转给或放回待领），转给时选一个角色，留言不超过 ${HANDOFF_NOTE_MAX} 字。`,
+            problems: [],
+          }
+        : pageError(r.error),
+      handoff: { note, to },
+    })
   })
 }

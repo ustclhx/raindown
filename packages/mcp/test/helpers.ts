@@ -5,7 +5,12 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { initRaindownHome } from '@raindown/core'
 import { stringify } from 'yaml'
-import { createRaindownMcpServer, type RaindownMcpServerOptions } from '../src/index.ts'
+import {
+  createRaindownMcpServer,
+  createRoleMcpServer,
+  type RaindownMcpServerOptions,
+  type RoleMcpServerOptions,
+} from '../src/index.ts'
 
 /**
  * 新建并初始化一个临时 raindown-home（绝不触碰真实的 ~/raindown-home），
@@ -31,6 +36,22 @@ export async function connect(opts: RaindownMcpServerOptions): Promise<Client> {
   const client = new Client({ name: 'raindown-test', version: '0.0.0' })
   await Promise.all([server.connect(serverSide), client.connect(clientSide)])
   return client
+}
+
+/**
+ * 经内存传输连一个角色会话，返回它列出的工具名与说明（中枢网页的"预览与会话一致"测试也用这里，
+ * 免得在中枢包里另引 MCP SDK）。
+ */
+export async function roleSessionToolList(
+  opts: RoleMcpServerOptions,
+): Promise<{ name: string; description: string }[]> {
+  const server = createRoleMcpServer(opts)
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+  const client = new Client({ name: 'raindown-test', version: '0.0.0' })
+  await Promise.all([server.connect(serverSide), client.connect(clientSide)])
+  const { tools } = await client.listTools()
+  await client.close()
+  return tools.map((t) => ({ name: t.name, description: t.description ?? '' }))
 }
 
 /** 调用工具并解析其唯一的 text 内容为 JSON 文档。 */

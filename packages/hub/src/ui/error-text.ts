@@ -34,10 +34,18 @@ const BY_CODE: Record<string, (e: ErrorLike) => string> = {
   role_exists: () => '已经有一个同样标识的角色了。请换一个标识，或者去修改已有的那个角色。',
   invalid_role: (e) => {
     const n = (e.details as { problems?: unknown[] } | undefined)?.problems?.length
-    return n ? `角色设置有 ${n} 个问题，还没有保存。请按下面的红字改好后再保存。` : e.message
+    return n
+      ? `角色设置有 ${n} 个问题，还没有保存，也不能签发凭据。请按红字改好后再保存。`
+      : '角色文件有问题，还没有保存，也不能签发凭据。请先把角色改好。'
   },
   role_kind_immutable: () =>
-    '这个角色已经发过凭据或用凭据做过任务，类别不能再改。要换类别，请另建一个角色。',
+    '这个角色已经按另一种类别发过凭据或用凭据做过任务，类别不能再改。要换类别，请另建一个角色；如果是角色文件里的类别被改了，请改回原来的类别。',
+  credential_not_issued: (e) => {
+    const left = (e.details as { files_not_removed?: unknown[] } | undefined)?.files_not_removed
+    return left && left.length > 0
+      ? '凭据没有签发，登记里没有新增。下面这些文件没能删掉，请先手动删除它们，再回到角色页重新签发。'
+      : '凭据没有签发，也没有留下任何记录。可以在角色页重新签发。'
+  },
   role_not_authorized: () =>
     '这个角色不能进这张任务所在的项目，所以不能把任务交给它。请先在角色页给它加上这个项目，或者换一个角色。',
   not_handoffable: () => '这张任务现在不能换人处理。请看下面的最新状态。',

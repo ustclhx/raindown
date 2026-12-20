@@ -1,0 +1,543 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { sweepExpiredClaims } from '../src/delivery/expiry.ts'
+import { sha256Hex } from '../src/index.ts'
+import { WS } from './delivery-fixtures.ts'
+import { stepClock } from './ledger-helpers.ts'
+import { credId, roleSecret } from './roles-fixtures.ts'
+import { boardCards, cardHtml, type UiEnv, uiEnv } from './ui-fixtures.ts'
+
+/**
+ * 任务页的换手区、到期、三行记录与重试取消的说明（add-role-claims 第 10A 节；task-board-web "任务页"的
+ * Scenario，task-handoff 的网页部分）。角色经真实路由与凭据调用：凭据 1、4 是 helper（代交），2 是 bot，
+ * 3 是 bot2。
+ */
+
+const envs: UiEnv[] = []
+afterEach(() => {
+  for (const e of envs.splice(0)) e.cleanup()
+})
+const START = Date.parse('2026-12-20T10:00:00.000Z')
+const pad = (n: number) => String(n).padStart(2, '0')
+/** 页面上截止时间的写法：本地时区的年月日时分。 */
+const absolute = (iso: string) => {
+  const d = new Date(iso)
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+async function setup(clock?: ReturnType<typeof stepClock>) {
+  const e = await uiEnv({ roles: true, ...(clock ? { clock } : {}) })
+  envs.push(e)
+  return e
+}
+
+const roleClaim = async (e: UiEnv, n: number, id: string) => {
+  const r = await e.roleCall(n, 'POST', `/v1/tasks/${id}/claim`, {})
+  if (r.status !== 200) throw new Error(r.text)
+  return r.body.data.claim.claim_id as string
+}
+const roleSubmit = async (e: UiEnv, n: number, id: string, claimId: string, output = '第一版') => {
+  const r = await e.roleCall(n, 'POST', `/v1/tasks/${id}/report`, {
+    claim_id: claimId,
+    status: 'ready',
+    summary: '整理好了',
+    fields: { output },
+  })
+  if (r.status !== 200) throw new Error(r.text)
+  return r.body.data.submission.submission_id as string
+}
+/** 中枢接口（使用者身份）；`e.post` 是网页表单。 */
+const api = (e: UiEnv, path: string, body: Record<string, unknown> = {}) => e.e.post(path, body)
+
+/** 页面上换手表单的片段。 */
+const handoffForm = (html: string) => {
+  const start = html.indexOf('data-form="handoff"')
+  if (start < 0) return null
+  return html.slice(start, html.indexOf('</form>', start))
+}
+const hasStopBox = (html: string) => (handoffForm(html) ?? '').includes('name="stop_confirmed"')
+
+/** 照页面上的换手表单提交（隐藏字段原样回传）。 */
+async function submitHandoff(
+  e: UiEnv,
+  id: string,
+  html: string,
+  fields: { mode: string; to?: string; stop?: boolean; note?: string },
+) {
+  const form = handoffForm(html)
+  if (form === null) throw new Error('页面上没有换手表单')
+  const seenClaim = /name="seen_claim_id" value="([^"]*)"/.exec(form)?.[1] ?? ''
+  const seenSub = /name="seen_submission_id" value="([^"]*)"/.exec(form)?.[1]
+  return e.post(`/ui/tasks/${id}/handoff`, {
+    seen_claim_id: seenClaim,
+    ...(seenSub ? { seen_submission_id: seenSub } : {}),
+    mode: fields.mode,
+    ...(fields.to ? { to: fields.to } : {}),
+    ...(fields.stop ? { stop_confirmed: 'yes' } : {}),
+    ...(fields.note ? { note: fields.note } : {}),
+  })
+}
+const page = async (e: UiEnv, id: string) => {
+  const p = await e.get(`/ui/tasks/${id}`)
+  expect(p.status).toBe(200)
+  return p.html
+}
+
+describe('到期的任务', () => {
+  test('页首写明等你安排，没有回复框；没勾确认提交被拦下；勾上后转给另一个角色成功', async () => {
+    const clock = stepClock(START, 0)
+    const e = await setup(clock)
+    const task = await e.create()
+    await roleClaim(e, 2, task.id)
+    clock.advance(61 * 60_000)
+    expect(sweepExpiredClaims(e.store, clock)).toBe(1)
+    await e.reactor?.idle()
+
+    const board = await e.get('/ui/board')
+    expect(boardCards(board.html).find((c) => c.id === task.id)?.column).toBe('waiting_you')
+    expect(cardHtml(board.html, task.id)).toContain(`href="/ui/tasks/${task.id}#actions"`)
+    const inbox = await e.get('/ui')
+    expect(inbox.html).toContain(`href="/ui/tasks/${task.id}#handoff"`)
+    expect(inbox.html).toContain('去任务页换手')
+
+    const html = await page(e, task.id)
+    expect(html).toContain('领取已到截止时间，等你安排')
+    expect(html).toContain('data-expired="true"')
+    expect(html).not.toContain('data-form="reply"')
+    expect(html).toContain('id="handoff"')
+    expect(hasStopBox(html)).toBe(true)
+    expect(html).toContain('data-handoff-promise')
+    for (const role of ['bot', 'bot2', 'helper']) {
+      expect(handoffForm(html)).toContain(`<option value="${role}"`)
+    }
+    expect(html).toContain('上一位是角色 自动评审')
+
+    const seq = e.store.seq()
+    const unconfirmed = await submitHandoff(e, task.id, html, {
+      mode: 'reassign',
+      to: 'bot2',
+      note: '接着做',
+    })
+    expect(unconfirmed.status).toBe(409)
+    expect(unconfirmed.html).toContain('请先确认它已经停下')
+    expect(unconfirmed.html).toContain('接着做')
+    expect(unconfirmed.html).toMatch(/<option value="bot2" selected/)
+    expect(handoffForm(unconfirmed.html)).not.toContain('checked')
+    expect(e.store.seq()).toBe(seq)
+
+    // 到期后新打开的页面用的是同一个最近领取编号，这是合法的。
+    const ok = await submitHandoff(e, task.id, html, { mode: 'reassign', to: 'bot2', stop: true })
+    expect([ok.status, ok.location]).toEqual([303, `/ui/tasks/${task.id}`])
+    expect(e.store.activeClaim(task.id)?.claimant).toBe('role:bot2')
+  })
+})
+
+describe('放回之后再转不用再勾', () => {
+  test('勾选确认后放回，再在新页面上转给别人：没有勾选框，提交成功', async () => {
+    const e = await setup()
+    const task = await e.create()
+    await roleClaim(e, 2, task.id)
+    const first = await page(e, task.id)
+    expect(hasStopBox(first)).toBe(true)
+    const released = await submitHandoff(e, task.id, first, { mode: 'release', stop: true })
+    expect(released.status).toBe(303)
+    expect(e.store.getTask(task.id)?.status).toBe('queued')
+    const second = await page(e, task.id)
+    expect(hasStopBox(second)).toBe(false)
+    expect(second).not.toContain('data-handoff-promise')
+    const moved = await submitHandoff(e, task.id, second, { mode: 'reassign', to: 'bot2' })
+    expect(moved.status).toBe(303)
+    expect(e.store.activeClaim(task.id)?.claimant).toBe('role:bot2')
+  })
+
+  test('到期后放回再转给别人：放回时确认一次，转给别人时没有勾选框，最近领取编号仍是到期的那条', async () => {
+    const clock = stepClock(START, 0)
+    const e = await setup(clock)
+    const task = await e.create()
+    const claimId = await roleClaim(e, 2, task.id)
+    clock.advance(61 * 60_000)
+    expect(sweepExpiredClaims(e.store, clock)).toBe(1)
+    await e.reactor?.idle()
+    const expired = await page(e, task.id)
+    expect(hasStopBox(expired)).toBe(true)
+    const released = await submitHandoff(e, task.id, expired, { mode: 'release', stop: true })
+    expect(released.status).toBe(303)
+    expect(e.store.getTask(task.id)?.status).toBe('queued')
+    const queued = await page(e, task.id)
+    expect(hasStopBox(queued)).toBe(false)
+    expect(queued).not.toContain('data-handoff-promise')
+    expect(handoffForm(queued)).toContain(`name="seen_claim_id" value="${claimId}"`)
+    const moved = await submitHandoff(e, task.id, queued, { mode: 'reassign', to: 'bot2' })
+    expect(moved.status).toBe(303)
+    expect(e.store.activeClaim(task.id)?.claimant).toBe('role:bot2')
+  })
+
+  test('角色报失败后重试：重试旁写明风险，重试后转给别人不用勾', async () => {
+    const e = await setup()
+    const task = await e.create()
+    const claimId = await roleClaim(e, 2, task.id)
+    const failed = await e.roleCall(2, 'POST', `/v1/tasks/${task.id}/report`, {
+      claim_id: claimId,
+      status: 'failed',
+      summary: '做不下去',
+      reason: '缺权限',
+    })
+    expect(failed.status).toBe(200)
+    const html = await page(e, task.id)
+    expect(html).toContain(
+      '它自己报了失败，等于说它已经停手；如果它实际上还在动，重试后两边可能同时改同一份产出。',
+    )
+    expect(html).toContain('data-form="retry"')
+    expect(handoffForm(html)).toBeNull()
+    const retried = await e.post(`/ui/tasks/${task.id}/retry`)
+    expect([retried.status, retried.location]).toEqual([303, `/ui/tasks/${task.id}`])
+    expect(e.store.getTask(task.id)?.status).toBe('queued')
+    const after = await page(e, task.id)
+    expect(hasStopBox(after)).toBe(false)
+    const moved = await submitHandoff(e, task.id, after, { mode: 'reassign', to: 'bot2' })
+    expect(moved.status).toBe(303)
+    expect(e.store.activeClaim(task.id)?.claimant).toBe('role:bot2')
+  })
+})
+
+describe('陈旧的换手', () => {
+  test('两个窗口：第一个转给 B 后，第二个的提交被拒，重渲染没有勾选、带新的领取编号，B 仍持有', async () => {
+    const e = await setup()
+    const task = await e.create()
+    await roleClaim(e, 2, task.id)
+    const w1 = await page(e, task.id)
+    const w2 = await page(e, task.id)
+    const a = await submitHandoff(e, task.id, w1, { mode: 'reassign', to: 'bot2', stop: true })
+    expect(a.status).toBe(303)
+    const bClaim = e.store.activeClaim(task.id)?.claim_id
+    const seq = e.store.seq()
+    const b = await submitHandoff(e, task.id, w2, {
+      mode: 'reassign',
+      to: 'helper',
+      stop: true,
+      note: '第二个窗口',
+    })
+    expect(b.status).toBe(409)
+    expect(b.html).toContain('这张任务在你打开页面之后变了，请刷新后重新确认')
+    expect(hasStopBox(b.html)).toBe(true)
+    expect(handoffForm(b.html)).not.toContain('checked')
+    expect(handoffForm(b.html)).toContain(`name="seen_claim_id" value="${bClaim}"`)
+    expect(b.html).toContain('第二个窗口')
+    expect(e.store.seq()).toBe(seq)
+    expect(e.store.activeClaim(task.id)?.claimant).toBe('role:bot2')
+    expect(e.types(task.id).filter((t) => t === 'task.handed_off')).toHaveLength(1)
+  })
+
+  test('重复提交：同一张"转给 B"的表单发两次，第二次被拒，没有第二条领取', async () => {
+    const e = await setup()
+    const task = await e.create()
+    await roleClaim(e, 2, task.id)
+    const html = await page(e, task.id)
+    const first = await submitHandoff(e, task.id, html, {
+      mode: 'reassign',
+      to: 'bot2',
+      stop: true,
+    })
+    const second = await submitHandoff(e, task.id, html, {
+      mode: 'reassign',
+      to: 'bot2',
+      stop: true,
+    })
+    expect([first.status, second.status]).toEqual([303, 409])
+    expect(e.store.taskClaims(task.id)).toHaveLength(2)
+  })
+
+  test('编号对不上：打开页面后角色交了结果单，旧页面接管被拒；刷新后带上结果单编号再接管成功并作废它', async () => {
+    const e = await setup()
+    const task = await e.create()
+    const claimId = await roleClaim(e, 2, task.id)
+    const old = await page(e, task.id)
+    expect(handoffForm(old)).not.toContain('seen_submission_id')
+    const sid = await roleSubmit(e, 2, task.id, claimId)
+    const seq = e.store.seq()
+    const stale = await submitHandoff(e, task.id, old, { mode: 'takeover', stop: true })
+    expect(stale.status).toBe(409)
+    expect(stale.html).toContain('请刷新后重新确认')
+    expect(handoffForm(stale.html)).toContain(`name="seen_submission_id" value="${sid}"`)
+    expect(e.store.seq()).toBe(seq)
+    expect(e.store.getTask(task.id)?.status).toBe('verifying')
+    const ok = await submitHandoff(e, task.id, stale.html, { mode: 'takeover', stop: true })
+    expect([ok.status, ok.location]).toEqual([303, `/ui/tasks/${task.id}?voided=${sid}`])
+    const after = await e.get(ok.location ?? '')
+    expect(after.html).toContain(`data-voided="${sid}"`)
+    expect(after.html).toContain(`已换手。原来等验收的结果单 ${sid} 已作废`)
+    expect(after.html).toMatch(new RegExp(`data-submission-id="${sid}" data-state="void"`))
+    expect(after.html).toContain('已作废（换手）')
+    // 不带结果票的普通打开不再显示这条提示。
+    expect(await page(e, task.id)).not.toContain('data-voided=')
+  })
+
+  test('退回后重交，旧页面接管被拒；刷新后作废的是新的那份', async () => {
+    const e = await setup()
+    const task = await e.create()
+    const claimId = await roleClaim(e, 2, task.id)
+    const s1 = await roleSubmit(e, 2, task.id, claimId)
+    const w2 = await page(e, task.id)
+    expect(handoffForm(w2)).toContain(`name="seen_submission_id" value="${s1}"`)
+    expect(
+      (await api(e, `/v1/tasks/${task.id}/return`, { submission_id: s1, reason: '再改改' })).status,
+    ).toBe(200)
+    const s2 = await roleSubmit(e, 2, task.id, claimId, '第二版')
+    const seq = e.store.seq()
+    const stale = await submitHandoff(e, task.id, w2, { mode: 'takeover', stop: true })
+    expect(stale.status).toBe(409)
+    expect(stale.html).toContain('这张任务在你打开页面之后变了，请刷新后重新确认')
+    expect(handoffForm(stale.html)).not.toContain('checked')
+    expect(e.store.seq()).toBe(seq)
+    expect(e.store.getTask(task.id)?.status).toBe('verifying')
+    expect(e.store.taskSubmissions(task.id).find((x) => x.submission_id === s2)?.state).not.toBe(
+      'void',
+    )
+    const ok = await submitHandoff(e, task.id, await page(e, task.id), {
+      mode: 'takeover',
+      stop: true,
+    })
+    expect(ok.location).toBe(`/ui/tasks/${task.id}?voided=${s2}`)
+    expect((await e.get(ok.location ?? '')).html).toContain(`data-voided="${s2}"`)
+  })
+})
+
+describe('三行记录与每份结果单各写谁交的', () => {
+  test('自动化角色交的被退回，接管后转给助手、助手代交、本人签收；页面不出现凭据明文与摘要', async () => {
+    const e = await setup()
+    const task = await e.create()
+    const claimId = await roleClaim(e, 2, task.id)
+    const s1 = await roleSubmit(e, 2, task.id, claimId)
+    expect(
+      (await api(e, `/v1/tasks/${task.id}/return`, { submission_id: s1, reason: '再改改' })).status,
+    ).toBe(200)
+
+    // 接管（要确认 bot 停手），做完后转给自己带的助手（上一位是本人，不用确认）。
+    const running = await page(e, task.id)
+    expect(hasStopBox(running)).toBe(true)
+    expect(running).toContain('停手确认只管这一张任务')
+    expect(
+      (await submitHandoff(e, task.id, running, { mode: 'takeover', stop: true })).status,
+    ).toBe(303)
+    const mine = await page(e, task.id)
+    expect(mine).toContain('<dd data-record="handled">你本人</dd>')
+    expect(hasStopBox(mine)).toBe(false)
+    expect(mine).not.toContain('data-handoff-promise')
+    const moved = await submitHandoff(e, task.id, mine, {
+      mode: 'reassign',
+      to: 'helper',
+      note: '内容已改好，请按约定交结果',
+    })
+    expect(moved.status).toBe(303)
+    const helperClaim = e.store.activeClaim(task.id)?.claim_id ?? ''
+    const s2 = await roleSubmit(e, 1, task.id, helperClaim)
+    expect((await api(e, `/v1/tasks/${task.id}/accept`, { submission_id: s2 })).status).toBe(200)
+
+    const html = await page(e, task.id)
+    const who = (sid: string) =>
+      new RegExp(`data-submitted-by="${sid}">谁交的：([^<]+)<`).exec(html)?.[1]
+    expect(who(s1)).toBe(`角色 自动评审，凭据 ${credId(2)}，角色自己交`)
+    expect(who(s2)).toBe(`角色 写作助手，凭据 ${credId(1)}，代你交`)
+    expect(html).toContain(`<dd data-record="submitted">${who(s2)}</dd>`)
+    expect(html).toMatch(/<dd data-record="handled">角色 写作助手/)
+    expect(html).toContain('<dd data-record="signed">你本人（本人确认，由助手代交）</dd>')
+    for (const n of [1, 2]) {
+      expect(html).not.toContain(roleSecret(n))
+      expect(html).not.toContain(sha256Hex(roleSecret(n)))
+    }
+    // 结束了：没有换手区和动作按钮。
+    expect(handoffForm(html)).toBeNull()
+    for (const p of ['/ui/board', '/ui']) {
+      const other = (await e.get(p)).html
+      for (const n of [1, 2]) {
+        expect(other).not.toContain(roleSecret(n))
+        expect(other).not.toContain(sha256Hex(roleSecret(n)))
+      }
+    }
+  })
+
+  test('换手区显示上一位最近调用和换手后被拒的次数；本人领的任务不显示停手说明', async () => {
+    const e = await setup()
+    const task = await e.create()
+    const claimId = await roleClaim(e, 2, task.id)
+    const before = await page(e, task.id)
+    expect(before).toContain('data-previous-call')
+    expect(before).toContain('它最近一次调用中枢是')
+    expect(before).toContain('换手前请先关掉它的会话')
+    expect(before).toContain('保证：')
+    expect(before).toContain('不保证：')
+    expect((await submitHandoff(e, task.id, before, { mode: 'takeover', stop: true })).status).toBe(
+      303,
+    )
+    for (let i = 0; i < 3; i++) {
+      const r = await e.roleCall(2, 'POST', `/v1/tasks/${task.id}/report`, {
+        claim_id: claimId,
+        status: 'ready',
+        summary: '整理好了',
+        fields: { output: '见共享文档第三节' },
+      })
+      expect(r.status).toBe(409)
+    }
+    const after = await page(e, task.id)
+    expect(after).toContain(`data-rejected="${claimId}"`)
+    expect(after).toContain('换手后被拒 3 次')
+    expect(after).not.toContain('data-handoff-promise')
+
+    const own = await e.create()
+    await e.claim(own.id)
+    const ownPage = await page(e, own.id)
+    expect(hasStopBox(ownPage)).toBe(false)
+    expect(ownPage).not.toContain('data-handoff-promise')
+    expect(ownPage).toContain('同一个角色的几份凭据共用这个角色的领取')
+  })
+})
+
+describe('任务页的其他变化', () => {
+  test('网页建任务表单带 trial 字段：拒绝、不建任务、账本序号不变', async () => {
+    const e = await setup()
+    const form = await e.get('/ui/tasks/new')
+    const seq = e.store.seq()
+    const r = await e.post('/ui/tasks', {
+      _key: e.hidden(form.html, '_key'),
+      workspace: WS,
+      goal: '想混进试单',
+      deliverable: 'general',
+      context: '',
+      parent: '',
+      trial: 'tr-0123456789ab',
+    })
+    expect(r.status).toBe(400)
+    expect(r.html).toContain('表单里有 1 项不认识的内容，任务没有创建')
+    expect(e.store.seq()).toBe(seq)
+    expect(e.store.listTasks({ limit: -1 })).toHaveLength(0)
+  })
+
+  test('领取记录显示截止时间与是否由你指派；托管任务页写"执行配置与执行器"', async () => {
+    const e = await setup()
+    const task = await e.create()
+    await roleClaim(e, 2, task.id)
+    const html = await page(e, task.id)
+    expect(html).toContain('data-due-at')
+    const moved = await submitHandoff(e, task.id, html, {
+      mode: 'reassign',
+      to: 'bot2',
+      stop: true,
+    })
+    expect(moved.status).toBe(303)
+    expect(await page(e, task.id)).toContain('（由你指派）')
+    const { task: managed } = await e.managedLease()
+    const m = await page(e, managed.id)
+    expect(m).toContain('执行配置与执行器')
+    expect(m).not.toContain('角色与执行器')
+  })
+
+  test('截止时间写成年月日时分：未来半小时、已经过期、没有截止时间', async () => {
+    const clock = stepClock(START, 0)
+    const e = await setup(clock)
+    // bot2 的领取时长是 30 分钟：截止在将来，不能写成"刚刚"。
+    const task = await e.create()
+    await roleClaim(e, 3, task.id)
+    const due = e.store.activeClaim(task.id)?.due_at ?? ''
+    expect(Date.parse(due) - clock.peek()).toBe(30 * 60_000)
+    const time = `<time datetime="${due}">${absolute(due)}</time>`
+    const html = await page(e, task.id)
+    expect(html).toContain(`<dt>截止时间</dt><dd data-due-at="${due}">${time}</dd>`)
+    expect(html).toContain(`· 截止 ${time}`)
+    // 过期之后：领取记录里仍是同一个绝对时间。
+    clock.advance(31 * 60_000)
+    expect(sweepExpiredClaims(e.store, clock)).toBe(1)
+    const after = await page(e, task.id)
+    expect(after).toContain(`· 截止 ${time}`)
+    expect(after).not.toContain('data-due-at=')
+    // 本人领取没有截止时间。
+    const own = await e.create()
+    await e.claim(own.id)
+    const mine = await page(e, own.id)
+    expect(mine).not.toContain('data-due-at')
+    expect(mine).not.toContain('截止')
+  })
+
+  test('删除角色后从受影响分组回到任务：换手区仍显示它原来的最近调用时间和标识', async () => {
+    const e = await setup()
+    const task = await e.create()
+    await roleClaim(e, 3, task.id)
+    const before = await page(e, task.id)
+    const used = /data-previous-call[^>]*>[^<]*它最近一次调用中枢是 <time datetime="([^"]+)"/.exec(
+      before,
+    )?.[1]
+    expect(used).toBeTruthy()
+    const removed = await e.post('/ui/roles/bot2/remove')
+    expect(removed.status).toBe(303)
+    const result = await e.get(removed.location ?? '')
+    const link = new RegExp(`href="(/ui/tasks/${task.id}#handoff)"`).exec(result.html)?.[1]
+    expect(link).toBeTruthy()
+    const after = (await e.get((link ?? '').replace('#handoff', ''))).html
+    expect(after).toContain('上一位是角色 bot2')
+    expect(after).toContain(`它最近一次调用中枢是 <time datetime="${used}"`)
+    expect(after).not.toContain('还没有它调用中枢的记录')
+  })
+
+  test('试单任务页：没有换手区、重试和取消', async () => {
+    const e = await setup()
+    const r = e.trials ? await e.trials.start('bot') : null
+    if (!r?.ok) throw new Error('试单没建成')
+    const html = await page(e, r.data.main_task_id)
+    expect(handoffForm(html)).toBeNull()
+    expect(html).not.toContain('data-form="retry"')
+    expect(html).not.toContain('data-form="cancel"')
+  })
+})
+
+describe('换手与重试入口的安全做法', () => {
+  test('跨站请求与没有会话：拒绝，不读表单、不写账本', async () => {
+    const e = await setup()
+    const task = await e.create()
+    await roleClaim(e, 2, task.id)
+    const html = await page(e, task.id)
+    const seenClaim = /name="seen_claim_id" value="([^"]*)"/.exec(html)?.[1] ?? ''
+    const seq = e.store.seq()
+    for (const path of [`/ui/tasks/${task.id}/handoff`, `/ui/tasks/${task.id}/retry`]) {
+      const fields = { seen_claim_id: seenClaim, mode: 'takeover', stop_confirmed: 'yes' }
+      expect((await e.post(path, fields, { origin: 'https://evil.example' })).status).toBe(403)
+      expect((await e.post(path, fields, { origin: null })).status).toBe(403)
+      const anon = await e.post(path, fields, { cookie: null })
+      expect(anon.status).toBe(401)
+      expect(anon.html).not.toContain('整理上周的反馈')
+    }
+    expect(e.store.seq()).toBe(seq)
+    expect(e.store.activeClaim(task.id)?.claimant).toBe('role:bot')
+  })
+
+  test('重试重复提交：第二次不再放回，只有一次重试', async () => {
+    const e = await setup()
+    const task = await e.create()
+    const claimId = await roleClaim(e, 2, task.id)
+    await e.roleCall(2, 'POST', `/v1/tasks/${task.id}/report`, {
+      claim_id: claimId,
+      status: 'failed',
+      summary: '做不下去',
+      reason: '缺权限',
+    })
+    const a = await e.post(`/ui/tasks/${task.id}/retry`)
+    const b = await e.post(`/ui/tasks/${task.id}/retry`)
+    expect(a.status).toBe(303)
+    expect(b.status).toBeGreaterThanOrEqual(400)
+    expect(e.types(task.id).filter((t) => t === 'task.requeued').length).toBe(1)
+    expect(e.store.getTask(task.id)?.status).toBe('queued')
+  })
+
+  test('换手表单里带不认识的项：400，不换手', async () => {
+    const e = await setup()
+    const task = await e.create()
+    await roleClaim(e, 2, task.id)
+    const html = await page(e, task.id)
+    const seenClaim = /name="seen_claim_id" value="([^"]*)"/.exec(html)?.[1] ?? ''
+    const seq = e.store.seq()
+    const r = await e.post(`/ui/tasks/${task.id}/handoff`, {
+      seen_claim_id: seenClaim,
+      mode: 'takeover',
+      stop_confirmed: 'yes',
+      force: '1',
+    })
+    expect(r.status).toBe(400)
+    expect(e.store.seq()).toBe(seq)
+  })
+})

@@ -1,11 +1,14 @@
 import { expect } from 'bun:test'
 import {
   createHubApp,
+  createPrincipalService,
   createUiApp,
   createUiLoginCodeRoutes,
   createUiSessions,
 } from '../src/index.ts'
+import { createTrialService } from '../src/principals/trial.ts'
 import { deliveryEnv, type Env } from './delivery-fixtures.ts'
+import { commitPrincipals } from './roles-fixtures.ts'
 import { testToken } from './server-fixtures.ts'
 
 /**
@@ -21,6 +24,21 @@ export type UiEnv = Awaited<ReturnType<typeof uiEnv>>
 
 export async function uiEnv(opts: Parameters<typeof deliveryEnv>[0] = {}) {
   const e: Env = await deliveryEnv({ reactor: true, ...opts })
+  // 角色页（add-role-claims 10A）：带角色夹具时，与接口同一份登记表、账本上建角色服务与试单服务；
+  // 夹具写进的角色文件先提交到 config 仓库（像经命令建的一样），网页才能修改它们。
+  let roles:
+    | {
+        principals: ReturnType<typeof createPrincipalService>
+        trials: ReturnType<typeof createTrialService>
+      }
+    | undefined
+  if (e.tokens) {
+    commitPrincipals(e.home)
+    roles = {
+      principals: createPrincipalService({ home: e.home, tokens: e.tokens, ledger: e.store }),
+      trials: createTrialService({ home: e.home, tokens: e.tokens, ledger: e.store, now: e.clock }),
+    }
+  }
   const sessions = createUiSessions()
   const ui = createHubApp({
     token: testToken,
@@ -35,7 +53,12 @@ export async function uiEnv(opts: Parameters<typeof deliveryEnv>[0] = {}) {
           settle: async () => {
             await e.reactor?.idle()
           },
-          delivery: { delivery: e.delivery, registeredSecrets: e.registeredSecrets },
+          delivery: {
+            delivery: e.delivery,
+            registeredSecrets: e.registeredSecrets,
+            rejections: e.rejections,
+          },
+          ...(roles ? { roles: { ...roles, ledger: e.store } } : {}),
         }),
       },
     ],
@@ -114,7 +137,20 @@ export async function uiEnv(opts: Parameters<typeof deliveryEnv>[0] = {}) {
     })
   }
 
-  return { ...e, e, ui, session, get, post, eventCount, hidden, submitForm, webSubmit }
+  return {
+    ...e,
+    e,
+    ui,
+    session,
+    get,
+    post,
+    eventCount,
+    hidden,
+    submitForm,
+    webSubmit,
+    principals: roles?.principals,
+    trials: roles?.trials,
+  }
 }
 
 /** 看板上的卡片：任务编号、所在分组、项目，按页面顺序。 */
@@ -144,3 +180,27 @@ export function fieldHtml(html: string, name: string): string {
 }
 
 export const LAYOUTS = ['list', 'columns', 'projects'] as const
+
+/** 在角色详情页上签发一份凭据，返回结果页、凭据编号与明文。 */
+export async function issueOnPage(e: UiEnv, id: string, note = '') {
+  const page = await e.get(`/ui/roles/${id}`)
+  expect(page.status).toBe(200)
+  const once = e.hidden(page.html, '_once')
+  const r = await e.post(`/ui/roles/${id}/credentials`, { _once: once, note })
+  const credential = /data-issued="([^"]+)"/.exec(r.html)?.[1] ?? ''
+  const secret =
+    /<details class="secret" data-secret[^>]*>[\s\S]*?<pre class="cmd">([^<]+)<\/pre>/.exec(
+      r.html,
+    )?.[1]
+  return { r, once, credential, secret: secret ?? '' }
+}
+
+/** 解开页面里的 HTML 实体（比对要原样复制的文字）。 */
+export const unescapeHtml = (s: string) =>
+  s
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#39;', "'")
+    .replaceAll('&#47;', '/')
+    .replaceAll('&amp;', '&')

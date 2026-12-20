@@ -43,6 +43,7 @@ const REASON_LABEL: Record<string, string> = {
   crashed: '执行器崩溃',
   workdir_missing: '工作目录或会话丢失',
   node_lost: '节点掉线',
+  claim_expired: '领取到期',
   other: '已卡住',
 }
 const SOURCE_LABEL: Record<string, string> = {
@@ -98,6 +99,11 @@ function relativeTime(iso: string, now: number): string {
   return `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
+/** 绝对时间（年月日时分）：给截止时间这类可能在将来的时刻用，"多久以前"只用于过去的时刻。 */
+export const AbsoluteTime: FC<{ iso: string }> = ({ iso }) => (
+  <time datetime={iso}>{absoluteTime(iso)}</time>
+)
+
 export const Time: FC<{ iso: string; now: number }> = ({ iso, now }) => (
   <time datetime={iso} title={absoluteTime(iso)}>
     {relativeTime(iso, now)}
@@ -148,6 +154,11 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
       <h3 class="title">{entry.title}</h3>
       {entry.body ? <div class="body">{entry.body}</div> : null}
       {entry.snippet ? <Snippet text={entry.snippet} /> : null}
+      {item.source === 'task' && item.reason === 'claim_expired' && item.task_id ? (
+        <p class="handoff-link">
+          <a href={`/ui/tasks/${encodeURIComponent(item.task_id)}#handoff`}>去任务页换手</a>
+        </p>
+      ) : null}
       {item.options && item.options.length > 0 ? (
         <div class="options">
           {item.options.map((o) => (
@@ -289,7 +300,7 @@ export const Shell: FC<{ title: string; children?: Child }> = ({ title, children
   </html>
 )
 
-export type SiteSection = 'board' | 'inbox' | 'new'
+export type SiteSection = 'board' | 'inbox' | 'new' | 'roles'
 
 /** 页头的页面导航：当前所在的页用 aria-current 标出。 */
 export const SiteNav: FC<{ current?: SiteSection | undefined }> = ({ current }) => (
@@ -299,6 +310,9 @@ export const SiteNav: FC<{ current?: SiteSection | undefined }> = ({ current }) 
     </a>
     <a href="/ui" aria-current={current === 'inbox' ? 'page' : undefined}>
       需要我的
+    </a>
+    <a href="/ui/roles" aria-current={current === 'roles' ? 'page' : undefined}>
+      角色
     </a>
     <a href="/ui/tasks/new" aria-current={current === 'new' ? 'page' : undefined}>
       新建任务
