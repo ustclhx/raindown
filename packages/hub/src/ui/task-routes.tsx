@@ -410,6 +410,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       voided_by_handoff: voidedByHandoff,
       voided_now: extra.voided && voidedByHandoff.includes(extra.voided) ? extra.voided : null,
       handoff,
+      rejected: detail?.rejected ?? [],
       blocked,
       attempts: foldTaskAttempts(task, events),
       pending:
