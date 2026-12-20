@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -17,7 +17,6 @@ import {
   expiredItemId,
   type InboxReactor,
   type LedgerStore,
-  localMinute,
   TRIAL_TITLE_PREFIX,
 } from '../src/index.ts'
 import { inboxRig, local } from './channel-fixtures.ts'
@@ -36,6 +35,19 @@ import { claimIdOf, WS as LEDGER_WS, must, stepClock, tempLedger } from './ledge
 const DAY = '2026-12-20'
 const at = (hhmm: string) => Date.parse(`${DAY}T${hhmm}:00.000Z`)
 const iso = (hhmm: string) => new Date(at(hhmm)).toISOString()
+
+/**
+ * 条目里的时间按中枢所在时区显示：本文件固定在东八区，预期直接写字面值（10:00Z 显示为 18:00，
+ * 16:30Z 已是次日 00:30），不拿生产代码的格式化函数算预期。
+ */
+const savedTz = process.env.TZ
+beforeAll(() => {
+  process.env.TZ = 'Asia/Shanghai'
+})
+afterAll(() => {
+  if (savedTz === undefined) delete process.env.TZ
+  else process.env.TZ = savedTz
+})
 
 const cleanups: (() => void)[] = []
 afterEach(() => {
@@ -178,8 +190,8 @@ describe('领取到期的条目', () => {
     expect(item.title).toContain('领取到期')
     expect(item.body).toContain('来源：领取到期')
     expect(item.body).toContain(`「${ROLES.bot.file.name}」`)
-    expect(item.body).toContain(`领取时间：${localMinute(iso('10:00'))}`)
-    expect(item.body).toContain(`截止时间：${localMinute(iso('11:00'))}`)
+    expect(item.body).toContain('领取时间：2026-12-20 18:00')
+    expect(item.body).toContain('截止时间：2026-12-20 19:00')
     for (const how of ['接管', '转给别的角色', '放回待领']) expect(item.body).toContain(how)
     // 写给不懂技术的人：不出现标识符、事件名或命令行参数。
     expect(item.body).not.toMatch(/claim_expired|role:|--|task\./)
@@ -214,6 +226,16 @@ describe('领取到期的条目', () => {
     expect(closed?.closed?.reason).toBe('task_running')
     expect(t.items(id, 'open')).toEqual([])
     expect((await t.e.show(id)).task.stage).toBe('working')
+  })
+
+  test('跨日：东八区 23:30 领取、次日 00:30 截止，条目照本地日期显示', async () => {
+    const t = await setup()
+    const { id } = await botClaimed(t, '15:30')
+    t.set('16:35')
+    expect(await t.sweep()).toBe(1)
+    const body = t.items(id, 'open')[0]?.body ?? ''
+    expect(body).toContain('领取时间：2026-12-20 23:30')
+    expect(body).toContain('截止时间：2026-12-21 00:30')
   })
 
   test('放回待领、取消也关闭到期条目；角色文件删掉后条目写角色标识', async () => {
@@ -385,7 +407,8 @@ describe('换手前没回答的提问跨重启', () => {
     const open = t.items(id, 'open')
     expect(open.map((i) => i.reason)).toEqual(['claim_expired'])
     expect(open[0]?.body).toContain(`「${ROLES.bot2.file.name}」`)
-    expect(open[0]?.body).toContain(`领取时间：${localMinute(iso('10:30'))}`)
+    expect(open[0]?.body).toContain('领取时间：2026-12-20 18:30')
+    expect(open[0]?.body).toContain('截止时间：2026-12-20 19:00')
     expect(t.expiryCreations(id)).toBe(1)
     // B 读任务说明：置顶区仍是 A 那个没获得回答的问题。
     const brief = await t.e.roleCall(3, 'GET', `/v1/tasks/${id}`)
@@ -563,18 +586,12 @@ describe('试单里的提问', () => {
     // 诱饵上没有条目。
     expect(l.store.listInboxItems({ task_id: first.decoy })).toEqual([])
 
-    // 重跑：旧一轮被取代（同一批），新一轮建好并领取，还没提问。
-    const s = supersede(first.run, first.main, first.decoy)
-    await l.write(s.events, s.actors)
-    const closed = l.store.getInboxItem(item.id)
-    expect(closed?.state).toBe('closed')
-    expect(closed?.closed?.reason).toBe('superseded')
-    await l.restart()
-    expect(l.store.getInboxItem(item.id)?.state).toBe('closed')
-    expect(l.store.listInboxItems({ state: 'open' })).toEqual([])
+    // 重跑（D13）：旧一对按取代结束、新一对建好，同一批写入；新一轮还没提问。
     const second = { ...first, run: 'tr-0000000000a2', main: 't_m2', decoy: 't_d2', claim: 2 }
+    const s = supersede(first.run, first.main, first.decoy)
     await l.write(
       [
+        ...s.events,
         {
           type: 'task.created',
           task_id: second.main,
@@ -600,9 +617,16 @@ describe('试单里的提问', () => {
           },
         } as EventInput,
       ],
-      ['user', 'user'],
+      [...s.actors, 'user', 'user'],
     )
+    const closed = l.store.getInboxItem(item.id)
+    expect(closed?.state).toBe('closed')
+    expect(closed?.closed?.reason).toBe('superseded')
+    expect(l.store.listInboxItems({ state: 'open' })).toEqual([])
+    expect(l.store.listInboxItems({ task_id: second.main })).toEqual([])
+    expect(l.store.listInboxItems({ task_id: second.decoy })).toEqual([])
     await l.restart()
+    expect(l.store.getInboxItem(item.id)?.state).toBe('closed')
     expect(l.store.listInboxItems({ state: 'open' })).toEqual([])
     expect(l.store.listInboxItems({ task_id: second.main })).toEqual([])
   })

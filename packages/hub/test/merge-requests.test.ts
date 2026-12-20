@@ -475,6 +475,7 @@ describe('合并请求的资格（D10 第 4 步）', () => {
     expect(r.item?.body).toContain(PR)
     expect(r.item?.body).toContain(SHA_A)
     expect(r.item?.body).toContain('审查结论：approve')
+    expect(r.item?.body).toContain('执行配置 pr-reviewer')
     const [created] = s.events('merge_request.created')
     expect(created).toMatchObject({
       actor: 'hub',

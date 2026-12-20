@@ -93,6 +93,9 @@ describe('换手：三种模式 × 四种起始状态', () => {
       test(`${mode} 从 ${start}：${allowed ? '成功' : 'not_handoffable'}`, async () => {
         const e = await setup()
         const s = await startIn(e, start)
+        if (start === 'verifying') {
+          expect((await e.show(s.id)).task.stage).toBe('waiting-human-review')
+        }
         const seq = e.store.seq()
         const r = await handoff(e, s.id, {
           mode,
@@ -134,6 +137,16 @@ describe('换手：三种模式 × 四种起始状态', () => {
             submission_id: s.submissionId,
           })
           expect(accept.body.error.code).toBe('not_verifying')
+          if (mode === 'reassign') {
+            // 作废后回到进行中；新领取人（bot2）重交后，最新一份是新结果单，又等人审阅。
+            expect((await e.show(s.id)).task.stage).toBe('working')
+            const again = await submit(e, 3, s.id, r.body.data.claim.claim_id)
+            expect((await e.show(s.id)).task.stage).toBe('waiting-human-review')
+            expect(e.store.taskSubmissions(s.id).map((x) => [x.submission_id, x.state])).toEqual([
+              [s.submissionId, 'void'],
+              [again, 'pending'],
+            ])
+          }
         }
       })
     }
