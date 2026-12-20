@@ -1,0 +1,152 @@
+import type { EndpointDef, EndpointName } from '@raindown/core'
+
+/**
+ * "接口 × 身份"守卫表的期望（add-role-claims 4.6；add-bot-access D3、D17）：纯数据，三处共用——
+ * - 守卫测试 `role-visibility-guard.test.ts` 在真实中枢上逐格比对；
+ * - `bun run schemas:gen` 用 `renderGuardTable` 重生成 `docs/hub-auth.md` 里的表（`schemas:check` 核对）；
+ * - `scripts/docs-hub-auth.test.ts` 逐行解析文档里的表，再与这里逐格比对。
+ *
+ * 新接口加一行数据即可：在 `GUARD_TABLE` 里按八种调用方各写一格，再跑 `bun run schemas:gen`。
+ * 这个文件不引用中枢运行时，只能放数据和纯函数。
+ */
+
+/** 八种调用方，也是表的列顺序。 */
+export const CALLERS = [
+  'user',
+  'downgraded',
+  'bound',
+  'node',
+  'wake',
+  'task',
+  'role',
+  'none',
+] as const
+export type CallerName = (typeof CALLERS)[number]
+
+/** 文档里的列名，与 `CALLERS` 一一对应。 */
+export const CALLER_LABELS: Readonly<Record<CallerName, string>> = {
+  user: '本人',
+  downgraded: '降级',
+  bound: '绑定',
+  node: '节点',
+  wake: '唤醒',
+  task: '派工',
+  role: '角色',
+  none: '无令牌',
+}
+
+/** 一格：状态码，有机器码时加一个空格和机器码（取法见 `guard-harness.ts` 的 `cellOf`）。 */
+export type Cell = string
+export type GuardRow = Readonly<Record<CallerName, Cell>>
+
+export const row = (...cells: Cell[]): GuardRow => {
+  if (cells.length !== CALLERS.length) throw new Error(`一行要 ${CALLERS.length} 格`)
+  return Object.fromEntries(CALLERS.map((c, i) => [c, cells[i] as Cell])) as GuardRow
+}
+
+// 列：本人、降级、绑定、节点、唤醒、派工、角色、无令牌。
+const F = '403 forbidden'
+const SD = '403 scope_denied'
+const UO = '403 user_only'
+const U = '401 unauthorized'
+const BAD = '400 invalid_arguments'
+
+/**
+ * 接口 × 身份表。`ENDPOINTS` 里每一项都要有一行（双向核对）；新加的接口随所在节加一行。
+ * 带条件的格（tasks.md 表里已写明条件）：
+ * - `tasks-cancel` 唤醒：这里取消的是本人所建的任务，不是本次唤醒所建，先撞上唤醒范围检查得 `scope_denied`；
+ * - `events-get` 派工：读的是别的任务的事件，得 `not_found`；本任务的事件 200 见"正例"用例。
+ * 只验到达业务处理的格（请求体不合法或目标不存在，记 `400`/`404`）：成功路径在"正例"用例或
+ * `POSITIVE_ELSEWHERE` 指向的测试里；其余同类格的成功路径由各模块自己的测试覆盖。
+ */
+export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
+  'session-binding': row('200', '200', '200', SD, '200', '200', '200', U),
+  // 角色：看得到的交付任务用自己的领取上报成功（第 5 节）；看不到的见下面的成对对照。
+  'tasks-report': row('200', UO, UO, SD, UO, F, '200', U),
+  'inbox-list': row('200', '200', '200', SD, '200', F, F, U),
+  'inbox-act': row(BAD, BAD, BAD, SD, BAD, F, F, U),
+  'policy-check': row(BAD, SD, SD, BAD, SD, F, F, U),
+  health: row('200', '200', '200', '200', '200', '200', '200', '200'),
+  'hub-status': row('200', '200', '200', SD, '200', F, F, U),
+  'hub-rebuild': row('200', UO, UO, SD, UO, F, F, U),
+  'hub-tokens-issue': row(BAD, UO, UO, SD, UO, F, F, U),
+  'hub-tokens-list': row('200', UO, UO, SD, UO, F, F, U),
+  'hub-tokens-revoke': row('404 not_found', UO, UO, SD, UO, F, F, U),
+  'roles-list': row('200', UO, UO, SD, UO, F, F, U),
+  'roles-show': row('200', UO, UO, SD, UO, F, F, U),
+  'roles-add': row(BAD, UO, UO, SD, UO, F, F, U),
+  'roles-edit': row(BAD, UO, UO, SD, UO, F, F, U),
+  'roles-remove': row('404 role_not_found', UO, UO, SD, UO, F, F, U),
+  // 签发（第 9B 节）：只给本人；表里只验到"没有这个角色"，成功路径与真实签发的角色凭据见下面的用例。
+  'role-credentials-issue': row('404 role_not_found', UO, UO, SD, UO, F, F, U),
+  'role-credentials-revoke': row('404 not_found', UO, UO, SD, UO, F, F, U),
+  // 试单（第 6 节）：只给本人；表里只验到"没有这个角色 / 这一轮"，成功路径见 POSITIVE_ELSEWHERE。
+  'role-trials-create': row('404 role_not_found', UO, UO, SD, UO, F, F, U),
+  'role-trials-show': row('404 not_found', UO, UO, SD, UO, F, F, U),
+  'ui-login-code': row('201', UO, UO, SD, UO, F, F, U),
+  'telegram-link-code': row('500 channel_unavailable', UO, UO, SD, UO, F, F, U),
+  'telegram-unlink': row('200', UO, UO, SD, UO, F, F, U),
+  'supervisor-wake': row(BAD, UO, UO, SD, UO, F, F, U),
+  'supervisor-status': row('200', UO, UO, SD, UO, F, F, U),
+  'supervisor-report': row('200', UO, UO, SD, UO, F, F, U),
+  'tasks-create': row(BAD, BAD, BAD, SD, BAD, F, F, U),
+  // 角色 bot 开了建任务的能力（第 5 节）；没开能力时 403 forbidden 见 delivery-role-claim.test.ts。
+  'delivery-tasks-create': row('201', UO, UO, SD, UO, F, '201', U),
+  'tasks-list': row('200', '200', '200', SD, '200', F, '200', U),
+  'tasks-show': row('200', '200', '200', SD, '200', F, '200', U),
+  'events-get': row('200', F, F, SD, '200', '404 not_found', F, U),
+  'kb-search': row(SD, SD, SD, SD, SD, '200', '200', U),
+  'kb-get': row(SD, SD, SD, SD, SD, '404 not_found', '404 not_found', U),
+  'kb-query': row(SD, SD, SD, SD, SD, '400 invalid_filter', F, U),
+  'tasks-cancel': row('200', UO, UO, SD, SD, F, F, U),
+  'tasks-unsubscribe': row(BAD, UO, UO, SD, UO, F, F, U),
+  'tasks-retry': row('200', UO, UO, SD, UO, F, F, U),
+  'tasks-reply': row('200', UO, UO, SD, UO, F, F, U),
+  // 角色：看得到的交付任务能领（第 5 节）。
+  'tasks-claim': row('200', UO, UO, SD, UO, F, '200', U),
+  // 换手只给本人（第 5 节）：角色凭据默认拒绝。
+  'tasks-handoff': row('200', UO, UO, SD, UO, F, F, U),
+  'tasks-accept': row('200', UO, UO, SD, UO, F, F, U),
+  'tasks-return': row('200', UO, UO, SD, UO, F, F, U),
+  events: row('200', '200', '200', SD, '200', F, F, U),
+  'nodes-register': row('200', SD, SD, '200', SD, F, F, U),
+  'nodes-list': row('200', '200', '200', SD, '200', F, F, U),
+  'nodes-isolation-notice': row(BAD, SD, SD, BAD, SD, F, F, U),
+  'leases-acquire': row('200', SD, SD, '200', SD, F, F, U),
+  'leases-renew': row(BAD, SD, SD, BAD, SD, F, F, U),
+  'leases-complete': row(BAD, SD, SD, BAD, SD, F, F, U),
+  'briefs-update': row(BAD, BAD, BAD, SD, BAD, F, F, U),
+  'briefs-context': row('200', '200', '200', SD, '200', F, F, U),
+  'supervisor-ask': row(BAD, BAD, BAD, SD, BAD, F, F, U),
+  'supervisor-patrol-report': row(BAD, BAD, BAD, SD, BAD, F, F, U),
+  'task-proposals-create': row(BAD, BAD, BAD, SD, BAD, F, F, U),
+  'decisions-review': row(BAD, BAD, BAD, SD, BAD, F, F, U),
+  'merge-requests-create': row(BAD, BAD, BAD, SD, BAD, F, F, U),
+  'supervisor-respond': row(BAD, BAD, BAD, SD, BAD, F, F, U),
+  'leases-ack-reply': row(BAD, SD, SD, BAD, SD, F, F, U),
+}
+
+/** 文档表的列头。 */
+export const GUARD_TABLE_HEADER = `| 接口 | ${CALLERS.map((c) => CALLER_LABELS[c]).join(' | ')} |`
+
+/** 文档表的一行：接口名与路由，再接八格。 */
+export const guardTableLine = (
+  name: string,
+  def: Pick<EndpointDef, 'method' | 'path'>,
+  r: GuardRow,
+) =>
+  `| \`${name}\`<br>\`${def.method} ${def.path}\` | ${CALLERS.map((c) => `\`${r[c]}\``).join(' | ')} |`
+
+/** 按 `endpoints` 的顺序生成文档里的整张表（列头、分隔行、每个接口一行）。没有期望的接口直接报错。 */
+export function renderGuardTable(
+  endpoints: Readonly<Record<string, Pick<EndpointDef, 'method' | 'path'>>>,
+  table: Readonly<Record<string, GuardRow>> = GUARD_TABLE,
+): string {
+  const lines = [GUARD_TABLE_HEADER, `|${'---|'.repeat(CALLERS.length + 1)}`]
+  for (const [name, def] of Object.entries(endpoints)) {
+    const r = table[name]
+    if (!r) throw new Error(`接口 ${name} 没有写进守卫表：在 GUARD_TABLE 里加一行`)
+    lines.push(guardTableLine(name, def, r))
+  }
+  return lines.join('\n')
+}

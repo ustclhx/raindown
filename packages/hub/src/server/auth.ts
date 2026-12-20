@@ -36,7 +36,7 @@ export type RoleAuth = { kind: 'role'; principal: Principal; credential: RoleCre
 
 export type AuthInfo =
   | { kind: 'user' }
-  | { kind: 'bound'; token_id: string; remote: boolean }
+  | { kind: 'bound'; token_id: string }
   | RoleAuth
   | { kind: 'wake'; wake: WakeCaller }
   | { kind: 'task'; task: TaskCaller }
@@ -252,7 +252,6 @@ async function checkNodeScope(
  * | user token             | 保留身份（不分大小写）或 node:*  | 403 reserved_actor      |
  * | user token             | 其他合法身份                     | 该身份（只能降级）        |
  * | 绑定 token             | 与绑定身份不一致（含 user）       | 403 actor_mismatch      |
- * | 绑定 token（remote）    | 缺省或一致                       | 403 remote_not_allowed  |
  * | 绑定 token（node:<id>） | 缺省或一致                       | node:<id>，限节点协议    |
  * | 唤醒绑定 token          | 缺省或 supervisor                | supervisor（绑定该唤醒）  |
  * | 唤醒绑定 token          | 其他                             | 403 actor_mismatch      |
@@ -385,15 +384,8 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
           `该 token 绑定的身份为 ${bound.actor}，不能声明为 ${declared}`,
         )
       }
-      if (bound.remote) {
-        return errorResponse(
-          c,
-          'remote_not_allowed',
-          '远程 token 只能用于远程入口，不能访问本机端口',
-        )
-      }
       actor = bound.actor
-      c.set('auth', { kind: 'bound', token_id: bound.id, remote: bound.remote })
+      c.set('auth', { kind: 'bound', token_id: bound.id })
     } else if (wake) {
       if (declared !== '' && declared !== wake.actor) {
         return errorResponse(

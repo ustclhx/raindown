@@ -12,9 +12,6 @@
       "description": "备注；疑似密钥的部分写进登记表前会被遮蔽",
       "type": "string",
       "maxLength": 200
-    },
-    "remote": {
-      "type": "boolean"
     }
   },
   "required": [

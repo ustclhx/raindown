@@ -58,10 +58,6 @@
                 }
               ]
             },
-            "remote": {
-              "description": "供远程调用方使用（变更 ⑤ 的远程入口）；本变更只做标注",
-              "type": "boolean"
-            },
             "role": {
               "description": "角色凭据才有：所属角色、签发时的类别与代交标记",
               "type": "object",

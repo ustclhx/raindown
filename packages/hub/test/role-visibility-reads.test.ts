@@ -113,7 +113,6 @@ async function world(o: { principal?: Principal; tasks?: (s: LedgerStore) => Tas
   const roleIdentity = {
     id: CRED,
     actor: `role:${ROLE}`,
-    remote: false,
     role: { id: ROLE, kind: 'automated' as const, delegate: false },
   }
   const shutdown = new AbortController()
@@ -125,7 +124,7 @@ async function world(o: { principal?: Principal; tasks?: (s: LedgerStore) => Tas
     tokens: {
       authenticate: (t: string) =>
         t === BOUND_TOKEN
-          ? { id: 'tok_00000000b0b0', actor: 'codex', remote: false }
+          ? { id: 'tok_00000000b0b0', actor: 'codex' }
           : t === roleSecret(2)
             ? roleIdentity
             : null,

@@ -1063,7 +1063,7 @@ describe('callerFrom（D5）', () => {
       principal,
       credential,
     })
-    expect(callerFrom({ kind: 'bound', token_id: credId(2), remote: false }, 'user')).toEqual({
+    expect(callerFrom({ kind: 'bound', token_id: credId(2) }, 'user')).toEqual({
       kind: 'other',
       actor: 'user',
     })

@@ -13,14 +13,8 @@ import { Hono } from 'hono'
 import { type RunningHub, runHub } from '../src/index.ts'
 import { mountedRoutes, staticRouteKeys } from '../src/server/auth.ts'
 import { CELL_REQUESTS, type Shared } from './guard-cells.ts'
-import {
-  CALLERS,
-  type CallerName,
-  GUARD_ROLE,
-  type GuardHub,
-  OTHER_WS,
-  startGuardHub,
-} from './guard-harness.ts'
+import { cellOf, GUARD_ROLE, type GuardHub, OTHER_WS, startGuardHub } from './guard-harness.ts'
+import { CALLERS, type Cell, GUARD_TABLE, type GuardRow, row } from './guard-table.ts'
 import {
   cleanRoots,
   roleHome,
@@ -33,7 +27,8 @@ import {
 /**
  * "接口 × 身份"守卫（add-role-claims 4.6；role-visibility "接口与身份的守卫""角色凭据默认拒绝"）。
  *
- * 在真实中枢（`runHub`）上，九种调用方各拿真实凭据，逐个请求每个接口，断言状态码与错误码。
+ * 在真实中枢（`runHub`）上，八种调用方各拿真实凭据，逐个请求每个接口，断言状态码与错误码。
+ * 期望是共享的纯数据 `guard-table.ts`（也用来生成 `docs/hub-auth.md` 的表）；每格按接口的信封取机器码（`cellOf`）。
  * 表里标"基准"的格（tasks.md 第 4 节）在本节改行为之前先对原代码实跑，按实际结果写进来；之后任何改动都要改表。
  * 第 4 节验读取、默认拒绝和"看不到 = 不存在"；第 5 节放行角色的领取、上报、建任务（写成功与隐藏对照见
  * `delivery-role-claim.test.ts`），试单在第 6 节补，第 9B 节跑最终全表：加了签发接口，并用真实签发出的凭据
@@ -41,97 +36,6 @@ import {
  *
  * 每格的请求见 `guard-cells.ts`：会改动状态的接口每格各建一张新任务，本人那格按正常流程准备好。
  */
-
-type Cell = string
-type Row = Readonly<Record<CallerName, Cell>>
-
-const row = (...cells: Cell[]): Row => {
-  if (cells.length !== CALLERS.length) throw new Error(`一行要 ${CALLERS.length} 格`)
-  return Object.fromEntries(CALLERS.map((c, i) => [c, cells[i] as Cell])) as Row
-}
-
-// 列：本人、降级、绑定、节点、远程、唤醒、派工、角色、无令牌。
-const F = '403 forbidden'
-const SD = '403 scope_denied'
-const RN = '403 remote_not_allowed'
-const UO = '403 user_only'
-const U = '401 unauthorized'
-const BAD = '400 invalid_arguments'
-
-/**
- * 接口 × 身份表。`ENDPOINTS` 里每一项都要有一行（双向核对）；本节之后新加的接口随所在节加一行。
- * 带条件的格（tasks.md 表里已写明条件）：
- * - `tasks-cancel` 唤醒：这里取消的是本人所建的任务，不是本次唤醒所建，先撞上唤醒范围检查得 `scope_denied`；
- * - `events-get` 派工：读的是别的任务的事件，得 `not_found`；本任务的事件 200 见"正例"用例。
- * 只验到达业务处理的格（请求体不合法或目标不存在，记 `400`/`404`）：成功路径在"正例"用例或
- * `POSITIVE_ELSEWHERE` 指向的测试里；其余同类格的成功路径由各模块自己的测试覆盖。
- */
-const GUARD_TABLE: Readonly<Record<EndpointName, Row>> = {
-  'session-binding': row('200', '200', '200', SD, RN, '200', '200', '200', U),
-  // 角色：看得到的交付任务用自己的领取上报成功（第 5 节）；看不到的见下面的成对对照。
-  'tasks-report': row('200', UO, UO, SD, RN, UO, F, '200', U),
-  'inbox-list': row('200', '200', '200', SD, RN, '200', F, F, U),
-  'inbox-act': row(BAD, BAD, BAD, SD, RN, BAD, F, F, U),
-  'policy-check': row(BAD, SD, SD, BAD, RN, SD, F, F, U),
-  health: row('200', '200', '200', '200', '200', '200', '200', '200', '200'),
-  'hub-status': row('200', '200', '200', SD, RN, '200', F, F, U),
-  'hub-rebuild': row('200', UO, UO, SD, RN, UO, F, F, U),
-  'hub-tokens-issue': row(BAD, UO, UO, SD, RN, UO, F, F, U),
-  'hub-tokens-list': row('200', UO, UO, SD, RN, UO, F, F, U),
-  'hub-tokens-revoke': row('404 not_found', UO, UO, SD, RN, UO, F, F, U),
-  'roles-list': row('200', UO, UO, SD, RN, UO, F, F, U),
-  'roles-show': row('200', UO, UO, SD, RN, UO, F, F, U),
-  'roles-add': row(BAD, UO, UO, SD, RN, UO, F, F, U),
-  'roles-edit': row(BAD, UO, UO, SD, RN, UO, F, F, U),
-  'roles-remove': row('404 role_not_found', UO, UO, SD, RN, UO, F, F, U),
-  // 签发（第 9B 节）：只给本人；表里只验到"没有这个角色"，成功路径与真实签发的角色凭据见下面的用例。
-  'role-credentials-issue': row('404 role_not_found', UO, UO, SD, RN, UO, F, F, U),
-  'role-credentials-revoke': row('404 not_found', UO, UO, SD, RN, UO, F, F, U),
-  // 试单（第 6 节）：只给本人；表里只验到"没有这个角色 / 这一轮"，成功路径见 POSITIVE_ELSEWHERE。
-  'role-trials-create': row('404 role_not_found', UO, UO, SD, RN, UO, F, F, U),
-  'role-trials-show': row('404 not_found', UO, UO, SD, RN, UO, F, F, U),
-  'ui-login-code': row('201', UO, UO, SD, RN, UO, F, F, U),
-  'telegram-link-code': row('500 channel_unavailable', UO, UO, SD, RN, UO, F, F, U),
-  'telegram-unlink': row('200', UO, UO, SD, RN, UO, F, F, U),
-  'supervisor-wake': row(BAD, UO, UO, SD, RN, UO, F, F, U),
-  'supervisor-status': row('200', UO, UO, SD, RN, UO, F, F, U),
-  'supervisor-report': row('200', UO, UO, SD, RN, UO, F, F, U),
-  'tasks-create': row(BAD, BAD, BAD, SD, RN, BAD, F, F, U),
-  // 角色 bot 开了建任务的能力（第 5 节）；没开能力时 403 forbidden 见 delivery-role-claim.test.ts。
-  'delivery-tasks-create': row('201', UO, UO, SD, RN, UO, F, '201', U),
-  'tasks-list': row('200', '200', '200', SD, RN, '200', F, '200', U),
-  'tasks-show': row('200', '200', '200', SD, RN, '200', F, '200', U),
-  'events-get': row('200', F, F, SD, RN, '200', '404 not_found', F, U),
-  'kb-search': row(SD, SD, SD, SD, RN, SD, '200', '200', U),
-  'kb-get': row(SD, SD, SD, SD, RN, SD, '404 not_found', '404 not_found', U),
-  'kb-query': row(SD, SD, SD, SD, RN, SD, '400 invalid_filter', F, U),
-  'tasks-cancel': row('200', UO, UO, SD, RN, SD, F, F, U),
-  'tasks-unsubscribe': row(BAD, UO, UO, SD, RN, UO, F, F, U),
-  'tasks-retry': row('200', UO, UO, SD, RN, UO, F, F, U),
-  'tasks-reply': row('200', UO, UO, SD, RN, UO, F, F, U),
-  // 角色：看得到的交付任务能领（第 5 节）。
-  'tasks-claim': row('200', UO, UO, SD, RN, UO, F, '200', U),
-  // 换手只给本人（第 5 节）：角色凭据默认拒绝。
-  'tasks-handoff': row('200', UO, UO, SD, RN, UO, F, F, U),
-  'tasks-accept': row('200', UO, UO, SD, RN, UO, F, F, U),
-  'tasks-return': row('200', UO, UO, SD, RN, UO, F, F, U),
-  events: row('200', '200', '200', SD, RN, '200', F, F, U),
-  'nodes-register': row('200', SD, SD, '200', RN, SD, F, F, U),
-  'nodes-list': row('200', '200', '200', SD, RN, '200', F, F, U),
-  'nodes-isolation-notice': row(BAD, SD, SD, BAD, RN, SD, F, F, U),
-  'leases-acquire': row('200', SD, SD, '200', RN, SD, F, F, U),
-  'leases-renew': row(BAD, SD, SD, BAD, RN, SD, F, F, U),
-  'leases-complete': row(BAD, SD, SD, BAD, RN, SD, F, F, U),
-  'briefs-update': row(BAD, BAD, BAD, SD, RN, BAD, F, F, U),
-  'briefs-context': row('200', '200', '200', SD, RN, '200', F, F, U),
-  'supervisor-ask': row(BAD, BAD, BAD, SD, RN, BAD, F, F, U),
-  'supervisor-patrol-report': row(BAD, BAD, BAD, SD, RN, BAD, F, F, U),
-  'task-proposals-create': row(BAD, BAD, BAD, SD, RN, BAD, F, F, U),
-  'decisions-review': row(BAD, BAD, BAD, SD, RN, BAD, F, F, U),
-  'merge-requests-create': row(BAD, BAD, BAD, SD, RN, BAD, F, F, U),
-  'supervisor-respond': row(BAD, BAD, BAD, SD, RN, BAD, F, F, U),
-  'leases-ack-reply': row(BAD, SD, SD, BAD, RN, SD, F, F, U),
-}
 
 /**
  * 可见范围用例表：每个按范围放行（scoped）的接口写明角色看得到什么、看不到时与不存在是否相同，
@@ -164,7 +68,9 @@ function guardProblems(
   const problems: string[] = []
   for (const [name, def] of Object.entries(endpoints)) {
     if (!(name in table)) {
-      problems.push(`新接口 ${name} 没有写进接口 × 身份表：给九种调用方各写一格状态码与错误码`)
+      problems.push(
+        `新接口 ${name} 没有写进接口 × 身份表：在 guard-table.ts 的 GUARD_TABLE 里给八种调用方各写一格状态码与错误码`,
+      )
     }
     if (def.role === 'scoped' && !(name in cases)) problems.push(scopedHint(name))
   }
@@ -214,6 +120,38 @@ describe('守卫自检', () => {
     ).toEqual(Object.keys(SCOPED_CASES).sort())
   })
 
+  test('按接口的信封取机器码：/v1 信封取 error.code；MCP 入口 200 时取 JSON-RPC 码或工具结果里的码', () => {
+    const v1 = ENDPOINTS['tasks-list']
+    const mcp: EndpointDef = { ...v1, path: '/v1/mcp', method: 'POST', envelope: 'mcp' }
+    const forbidden = { status: 403, body: { ok: false, error: { code: 'forbidden' } } }
+    expect([cellOf(v1, forbidden), cellOf(mcp, forbidden)]).toEqual([
+      '403 forbidden',
+      '403 forbidden',
+    ])
+    const rpc = { status: 200, body: { jsonrpc: '2.0', id: 1, error: { code: -32601 } } }
+    const tool = {
+      status: 200,
+      body: {
+        jsonrpc: '2.0',
+        id: 1,
+        result: {
+          isError: true,
+          content: [
+            { type: 'text', text: JSON.stringify({ ok: false, error: { code: 'not_found' } }) },
+          ],
+        },
+      },
+    }
+    const listed = { status: 200, body: { jsonrpc: '2.0', id: 1, result: { tools: [{}] } } }
+    expect([cellOf(mcp, rpc), cellOf(mcp, tool), cellOf(mcp, listed)]).toEqual([
+      '200 jsonrpc -32601',
+      '200 tool not_found',
+      '200',
+    ])
+    // /v1 信封的接口不按 JSON-RPC 读：同样的响应只记状态码。
+    expect([cellOf(v1, tool), cellOf(v1, listed)]).toEqual(['200', '200'])
+  })
+
   test('别处的正例确实存在：文件里有这个用例名', () => {
     const root = join(import.meta.dir, '..', '..', '..')
     for (const [name, [file, title]] of Object.entries(POSITIVE_ELSEWHERE)) {
@@ -233,7 +171,7 @@ describe('守卫自检', () => {
       '新接口 tasks-export 按范围放行，请在可见范围用例表里加一条：角色看得到什么、看不到时与不存在是否相同',
     ])
     expect(guardProblems(fake, GUARD_TABLE, SCOPED_CASES)).toEqual([
-      '新接口 tasks-export 没有写进接口 × 身份表：给九种调用方各写一格状态码与错误码',
+      '新接口 tasks-export 没有写进接口 × 身份表：在 guard-table.ts 的 GUARD_TABLE 里给八种调用方各写一格状态码与错误码',
       scopedHint('tasks-export'),
     ])
     const { 'kb-get': _drop, ...fewer } = SCOPED_CASES
@@ -244,7 +182,7 @@ describe('守卫自检', () => {
 const roots: string[] = []
 afterAll(() => cleanRoots(roots))
 
-describe('接口 × 身份（真实中枢，九种调用方）', () => {
+describe('接口 × 身份（真实中枢，八种调用方）', () => {
   let h: GuardHub
   let shared: Shared
   beforeAll(async () => {
@@ -258,7 +196,7 @@ describe('接口 × 身份（真实中枢，九种调用方）', () => {
   })
 
   test('每个接口逐格断言状态码与错误码', async () => {
-    const got: Record<string, Row> = {}
+    const got: Record<string, GuardRow> = {}
     for (const name of Object.keys(ENDPOINTS) as EndpointName[]) {
       const cells: Cell[] = []
       for (const caller of CALLERS) {
@@ -267,11 +205,11 @@ describe('接口 × 身份（真实中枢，九种调用方）', () => {
           method: req.method ?? 'GET',
           ...(req.method === 'POST' ? { body: req.body } : {}),
         })
-        cells.push(`${r.status}${r.body?.error?.code ? ` ${r.body.error.code}` : ''}`)
+        cells.push(cellOf(ENDPOINTS[name], r))
       }
       got[name] = row(...cells)
     }
-    expect(got).toEqual(GUARD_TABLE as Record<string, Row>)
+    expect(got).toEqual(GUARD_TABLE as Record<string, GuardRow>)
   }, 120_000)
 
   /**
@@ -346,7 +284,7 @@ describe('接口 × 身份（真实中枢，九种调用方）', () => {
           method: req.method ?? 'GET',
           ...(req.method === 'POST' ? { body: req.body } : {}),
         })
-        got[name] = `${r.status}${r.body?.error?.code ? ` ${r.body.error.code}` : ''}`
+        got[name] = cellOf(ENDPOINTS[name], r)
         want[name] = GUARD_TABLE[name].role
       }
       expect(got).toEqual(want)

@@ -1,8 +1,15 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ENDPOINTS, type EndpointName, fillPath, raindownPaths } from '@raindown/core'
+import {
+  ENDPOINTS,
+  type EndpointDef,
+  type EndpointName,
+  fillPath,
+  raindownPaths,
+} from '@raindown/core'
 import { type RunningHub, runHub } from '../src/index.ts'
+import type { CallerName } from './guard-table.ts'
 import {
   credId,
   roleHome,
@@ -13,27 +20,16 @@ import {
 } from './roles-fixtures.ts'
 
 /**
- * "接口 × 身份"守卫（add-role-claims 4.6）用的真实中枢：九种调用方各一份真实凭据。
+ * "接口 × 身份"守卫（add-role-claims 4.6）用的真实中枢：八种调用方（`guard-table.ts` 的 `CALLERS`）各一份真实凭据。
  * - 本人、降级：使用者令牌（降级带 `X-Raindown-Actor: claude`）；
  * - 绑定：普通本机绑定令牌，现在的签发不能生成，用登记表里的既有记录夹具；
- * - 节点、远程：经令牌签发接口真实签发；
+ * - 节点：经令牌签发接口真实签发；
  * - 唤醒、派工：节点真实领到的唤醒任务与托管任务的凭据；
  * - 角色：登记表夹具；第 9B 节另用真实签发出的凭据换掉它再跑一遍角色那一列（`tokens.role` 可替换）；
  * - 无令牌。
  */
 
-export const CALLERS = [
-  'user',
-  'downgraded',
-  'bound',
-  'node',
-  'remote',
-  'wake',
-  'task',
-  'role',
-  'none',
-] as const
-export type CallerName = (typeof CALLERS)[number]
+export { CALLERS, type CallerName } from './guard-table.ts'
 
 export interface Reply {
   status: number
@@ -145,11 +141,7 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     if (!status.includes(got.status)) throw new Error(`${got.status} ${got.text}`)
     return got.body.data
   }
-  const issued = async (actor: string, remote?: boolean) =>
-    (await must(user('/v1/hub/tokens', { actor, ...(remote === undefined ? {} : { remote }) })))
-      .secret as string
-  const nodeToken = await issued('node:n-guard')
-  const remoteToken = await issued('codex-remote', true)
+  const nodeToken = (await must(user('/v1/hub/tokens', { actor: 'node:n-guard' }))).secret as string
   const newManaged = async (ws = GUARD_WS) =>
     (
       await must(
@@ -197,7 +189,6 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     downgraded: userToken,
     bound: boundSecret,
     node: nodeToken,
-    remote: remoteToken,
     wake,
     task: dispatch,
     role: roleSecret(2),
@@ -237,6 +228,31 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     wakeTask: sup.lease.task_id as string,
     dispatchTask,
   }
+}
+
+/**
+ * 按接口的信封取一格的结果（add-bot-access D4"守卫测试按三种信封各自取码"）：
+ * - `/v1` 信封（缺省）：状态码，有 `error.code` 时加上它；
+ * - `envelope: 'mcp'`：入口与认证层的错误同样是 `/v1` 信封；HTTP 200 时取 JSON-RPC 的数字错误码
+ *   （`200 jsonrpc -32601`），或工具结果 `isError` 正文里的 `error.code`（`200 tool not_found`），都没有就只记状态码。
+ */
+export function cellOf(def: EndpointDef, r: Pick<Reply, 'status' | 'body'>): string {
+  const code = r.body?.error?.code
+  if (typeof code === 'string') return `${r.status} ${code}`
+  if (def.envelope !== 'mcp' || r.status !== 200) return `${r.status}`
+  if (typeof code === 'number') return `${r.status} jsonrpc ${code}`
+  const result = r.body?.result
+  if (result?.isError === true) {
+    const text = result.content?.find((c: { type?: string }) => c.type === 'text')?.text
+    let tool: unknown
+    try {
+      tool = JSON.parse(typeof text === 'string' ? text : '')?.error?.code
+    } catch {
+      tool = undefined
+    }
+    return `${r.status} tool ${typeof tool === 'string' ? tool : 'unknown'}`
+  }
+  return `${r.status}`
 }
 
 export const pathFor = (name: EndpointName, params: Record<string, string>) =>

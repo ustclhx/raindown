@@ -854,7 +854,6 @@ async function countingWorld(
   const identity = (n: number, roleId: string) => ({
     id: credId(n),
     actor: `role:${roleId}`,
-    remote: false,
     role: { id: roleId, kind: 'automated' as const, delegate: false },
   })
   const ids: Record<string, ReturnType<typeof identity>> = {

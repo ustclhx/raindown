@@ -23,6 +23,24 @@ export const roleSecret = (n: number) =>
 /** 第 n 份凭据的编号：`tok_` 加 12 位十六进制。 */
 export const credId = (n: number) => `tok_${n.toString(16).padStart(12, '0')}`
 
+/**
+ * 普通本机绑定令牌（身份不是 node:…）的历史记录夹具：现行签发已不能生成（add-bot-access D5），
+ * 需要它的测试直接往登记表写这条记录。明文运行时拼出，编号与角色凭据的 `credId` 错开。
+ */
+export const boundSecret = (n: number) =>
+  `fht_${String.fromCharCode(97 + (n % 26)).repeat(42)}${n % 10}`
+export const boundId = (n: number) => `tok_b0b0${n.toString(16).padStart(8, '0')}`
+export function boundRecord(n: number, actor: string): Record<string, unknown> {
+  return {
+    id: boundId(n),
+    actor,
+    sha256: sha256Hex(boundSecret(n)),
+    issued_at: '2026-12-01T00:00:00.000Z',
+    last_used_at: null,
+    revoked_at: null,
+  }
+}
+
 export interface RoleRecordOptions {
   revoked?: boolean
   note?: string

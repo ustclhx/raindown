@@ -446,12 +446,14 @@ describe('保留幂等键与 hub 身份（2.1、2.2）', () => {
     expect(code(r)).toBe('actor_mismatch')
   })
 
-  test('raindown hub token issue supervisor 被拒（含 --remote 与大小写变体）', () => {
+  test('raindown hub token issue supervisor 被拒（含大小写变体）', () => {
     for (const actor of ['supervisor', 'Supervisor']) {
-      expect(issueTokenRequest.safeParse({ actor, remote: true }).success).toBe(false)
       expect(issueTokenRequest.safeParse({ actor }).success).toBe(false)
     }
-    expect(issueTokenRequest.safeParse({ actor: 'grok', remote: true }).success).toBe(true)
+    // 正向对照：节点身份可以签发；不再有远程令牌（add-bot-access D5），带 remote 一律不合法。
+    expect(issueTokenRequest.safeParse({ actor: 'node:n1' }).success).toBe(true)
+    expect(issueTokenRequest.safeParse({ actor: 'node:n1', remote: true }).success).toBe(false)
+    expect(issueTokenRequest.safeParse({ actor: 'grok', remote: true }).success).toBe(false)
   })
 })
 
@@ -1156,7 +1158,7 @@ describe('第二轮复核：只有节点与 user 能走节点协议并拿到唤�
     const s = await setup()
     const tokens = {
       authenticate: (p: string) =>
-        p === 'fht_probe' ? { id: 'tok_aaaaaaaaaaaa', actor: 'dev', remote: false } : null,
+        p === 'fht_probe' ? { id: 'tok_aaaaaaaaaaaa', actor: 'dev' } : null,
     } as unknown as HubTokenStore
     const app = createHubApp({
       token: testToken,

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { rm, writeFile } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { HUB_TOKEN_ENV, HubClient, type Result, raindownPaths } from '@raindown/core'
 import { type RunningHub, runHub } from '@raindown/hub'
@@ -45,20 +45,40 @@ afterAll(async () => {
 })
 
 describe('raindown hub token', () => {
-  test('issue 只输出一次明文；list 不含明文；revoke 立即生效', async () => {
-    const issued = await cli('hub', 'token', 'issue', 'grok', '--note', 'Grok Bot', '--remote')
-    expect(issued.code).toBe(0)
-    const remote = issued.doc.data as {
-      token: { id: string; actor: string; note: string; remote: boolean }
-      secret: string
+  test('不能再签远程令牌：issue 带 --remote 是用法错误、退出码 2，登记表逐字节不变（add-bot-access D5）', async () => {
+    const registry = join(raindownPaths(home).state, 'hub-tokens.json')
+    // 先签一份节点令牌，让登记表文件存在、有内容可比。
+    const first = await cli('hub', 'token', 'issue', 'node:mac1')
+    expect(first.code).toBe(0)
+    const before = await readFile(registry)
+    expect(before.length).toBeGreaterThan(0)
+    for (const argv of [
+      ['node:mac2', '--remote'],
+      ['grok', '--note', 'Grok Bot', '--remote'],
+    ]) {
+      const r = await cli('hub', 'token', 'issue', ...argv)
+      expect([argv.join(' '), r.code, r.doc.ok, r.doc.error?.kind]).toEqual([
+        argv.join(' '),
+        2,
+        false,
+        'usage',
+      ])
     }
-    expect(remote.token).toMatchObject({ actor: 'grok', note: 'Grok Bot', remote: true })
-    // remote token 不能用于本机端口。
-    const viaRemote = await new HubClient({ home, actor: 'grok', token: remote.secret }).listTasks()
-    expect(viaRemote).toMatchObject({ ok: false, error: { code: 'remote_not_allowed' } })
-    // 不带 --remote 时只能签发 node:<id>。
+    expect((await readFile(registry)).equals(before)).toBe(true)
+    // 正向对照：同样的节点身份不带 --remote 照常签发，登记表随之改变。
+    const ok = await cli('hub', 'token', 'issue', 'node:mac2')
+    expect(ok.code).toBe(0)
+    expect((await readFile(registry)).equals(before)).toBe(false)
+    for (const id of [first.doc.data.token.id, ok.doc.data.token.id]) {
+      expect((await cli('hub', 'token', 'revoke', id)).code).toBe(0)
+    }
+  })
+
+  test('issue 只输出一次明文；list 不含明文；revoke 立即生效', async () => {
+    // 只能签发 node:<id>。
     const plain = await cli('hub', 'token', 'issue', 'grok')
     expect(plain.doc).toMatchObject({ ok: false, error: { code: 'invalid_arguments' } })
+    const before = (await cli('hub', 'token', 'list')).doc.data.tokens.length as number
 
     const nodeIssued = await cli('hub', 'token', 'issue', 'node:remote-1')
     expect(nodeIssued.code).toBe(0)
@@ -79,8 +99,8 @@ describe('raindown hub token', () => {
 
     const listed = await cli('hub', 'token', 'list')
     expect(listed.code).toBe(0)
-    expect(JSON.stringify(listed.doc)).not.toContain(secret)
-    expect(listed.doc.data.tokens).toHaveLength(2)
+    expect(JSON.stringify(listed.doc).includes(secret)).toBe(false)
+    expect(listed.doc.data.tokens).toHaveLength(before + 1)
 
     const revoked = await cli('hub', 'token', 'revoke', token.id)
     expect(revoked.code).toBe(0)
@@ -101,7 +121,7 @@ describe('raindown hub token', () => {
       delete process.env.RAINDOWN_ACTOR
     }
     for (const actor of ['user', 'User']) {
-      const r = await cli('hub', 'token', 'issue', actor, '--remote')
+      const r = await cli('hub', 'token', 'issue', actor)
       expect(r.doc).toMatchObject({ ok: false, error: { code: 'invalid_arguments' } })
     }
   })
