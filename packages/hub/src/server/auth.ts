@@ -47,7 +47,7 @@ declare module 'hono' {
   interface ContextVariableMap {
     actor: string
     auth: AuthInfo
-    /** 角色凭据才有：按认证认定的凭据编号重新查登记表、读角色文件（见 `reauthenticateRole`）。 */
+    /** 角色凭据才有：按认证认定的凭据编号重新读角色文件、查登记表（见下文 `recheck`）。 */
     roleRecheck: () => Promise<Result<RoleAuth>>
   }
 }
@@ -314,11 +314,13 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
        * 角色文件可读且类别没变，才给出当前的角色。请求开始时走一次；角色的写请求读完请求体后再走一次。
        */
       const recheck = async (): Promise<Result<RoleAuth>> => {
+        // 先等角色文件读完，再取在册状态：读文件期间撤销了凭据，这里一定看得到（撤销结果列出的
+        // 受影响任务不会漏掉随后才写成的那一张）。拒绝次序不变：先凭据，再角色文件。
+        const loaded = principals ? await principals(role.id) : null
         const current = tokens?.active(bound.id) ?? null
         if (!current?.role || current.role.id !== role.id) {
           return fail('failure', 'unauthorized', '未授权')
         }
-        const loaded = principals ? await principals(role.id) : null
         if (!loaded?.ok || loaded.data.kind !== current.role.kind) {
           return fail(
             'failure',

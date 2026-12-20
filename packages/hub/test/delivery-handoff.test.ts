@@ -382,6 +382,9 @@ describe('停手确认与陈旧请求', () => {
       const claims = e.store.taskClaims(task.id).length
       const r = await handoff(e, task.id, { mode: 'takeover', ...page })
       expect([r.status, r.body.error.code]).toEqual([409, 'handoff_stale'])
+      // 转给不存在的角色也先得到"请刷新"。
+      const nobody = await handoff(e, task.id, { ...page, mode: 'reassign', to: 'nobody' })
+      expect([nobody.status, nobody.body.error.code]).toEqual([409, 'handoff_stale'])
       expect(e.store.seq()).toBe(seq)
       expect(e.store.taskClaims(task.id)).toHaveLength(claims)
       if (first === '放回待领') {

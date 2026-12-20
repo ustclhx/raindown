@@ -49,7 +49,8 @@ const roleCaller = (
     claim_minutes: 60,
     ...p,
   },
-  credential: { id: 'tok_00000000abcd', kind, delegate: kind === 'human' },
+  // 夹具登记表里 bot 的凭据（凭据 2）：建任务写入前核它仍有效。
+  credential: { id: 'tok_000000000002', kind, delegate: kind === 'human' },
 })
 
 /** 包一层记录账本调用的交付服务（查询次数、是否查键）。 */
@@ -70,6 +71,7 @@ const counted = (e: Env) => {
     home: e.home,
     workspaceExists: workspaceCheckFromHome(e.home),
     now: e.clock,
+    ...(e.tokens ? { credentials: e.tokens } : {}),
   })
   return { calls, service }
 }
@@ -272,7 +274,21 @@ describe('建任务', () => {
     expect(JSON.stringify(ra)).toBe(JSON.stringify(rb))
     expect(ca.calls).toEqual(cb.calls)
     expect([a.store.seq(), b.store.seq()]).toEqual(seqs)
-    // 看得到的父任务：建成。
+    // 看得到的同项目父任务：建成；两次查键之前各核一次父任务。
+    const cv = counted(a)
+    const made = await cv.service.createTask(
+      { goal: 'g', workspace: WS, parent: visibleParent.id, idempotency_key: 'order' },
+      { caller: bot },
+    )
+    expect(made.ok && made.data.created).toBe(true)
+    expect(
+      cv.calls.filter((x) => x === 'roleTaskLookup' || x === 'findTaskByIdempotencyKey'),
+    ).toEqual([
+      'roleTaskLookup',
+      'findTaskByIdempotencyKey',
+      'roleTaskLookup',
+      'findTaskByIdempotencyKey',
+    ])
     const ok = await createAs(a, 2, { goal: 'g', workspace: WS, parent: visibleParent.id })
     expect(ok.status).toBe(201)
   })

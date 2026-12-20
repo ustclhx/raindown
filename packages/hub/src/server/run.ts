@@ -245,6 +245,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         home: options.home,
         policy,
         rejections,
+        credentials: tokens,
         workspaceExists: workspaceCheckFromHome(options.home),
         registeredSecrets: knownSecretRedactor(redactor.redact),
         now: () => clock.now(),

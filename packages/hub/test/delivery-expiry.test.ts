@@ -345,8 +345,9 @@ describe('定时检查', () => {
 
   test('清扫时某一张写到期失败：记下任务编号与错误码，继续下一张，下一轮重试', async () => {
     const t = await setup()
-    const a = await t.claimedAt('10:00')
+    // 清扫按建单先后倒序处理：先建 b、后建 a，让 a 先被处理且写失败，才能测出"继续下一张"。
     const b = await t.claimedAt('10:00')
+    const a = await t.claimedAt('10:00')
     t.set('11:00')
     let failOnce = true
     const ledger = {

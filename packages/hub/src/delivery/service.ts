@@ -66,6 +66,7 @@ import { isReservedIdempotencyKey } from '../ledger/supervisor-checks.ts'
 import { generateTaskId, type WorkspaceCheck } from '../ledger/tasks.ts'
 import { auditRules } from '../policy/service.ts'
 import { callerActor, credentialSnapshot } from '../principals/caller.ts'
+import type { BoundTokenLookup } from '../server/tokens.ts'
 import { isClaimDue, writeClaimExpiry } from './expiry.ts'
 
 /**
@@ -143,6 +144,11 @@ export interface DeliveryServiceOptions {
   policy?: { load(): Promise<Result<PolicyConfig>>; current?(): PolicyConfig | undefined }
   /** 读角色文件（指派与转交的目标）；缺省现读 `config/principals/<标识>.yaml`。 */
   principals?: (id: string) => Promise<Result<Principal>>
+  /**
+   * 凭据登记表的只读查询（角色建任务写入前核原凭据仍有效，add-role-claims D3、D5）。
+   * 不提供时角色建任务一律 401。
+   */
+  credentials?: Pick<BoundTokenLookup, 'active'>
   /** 换手或到期后旧领取被拒的计数；缺省各服务自带一份。 */
   rejections?: RejectionLog
   now?: () => number
@@ -664,9 +670,14 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         if (!target.ok) return target
       }
 
-      // 从这里到写入都是同步代码：角色先按 Caller 与最新账本把能力、项目、父任务再核一次，
+      // 从这里到写入都是同步代码：角色先核认证给出的那张凭据此刻仍有效、仍属于这个角色（上面的异步读取
+      // 期间可能被撤销；不换成同一角色的别张凭据），再按 Caller 与最新账本把能力、项目、父任务再核一次，
       // 再核幂等键与父任务，读约定、写入。
       if (caller.kind === 'role') {
+        const current = o.credentials?.active(caller.credential.id) ?? null
+        if (!current?.role || current.role.id !== caller.principal.id) {
+          return fail('failure', 'unauthorized', '未授权')
+        }
         const scope = roleCreateScope(caller, contract)
         if (!scope.ok) return scope
       }

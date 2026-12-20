@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { ok, policyVersion } from '@raindown/core'
+import { createPrincipalService } from '../src/index.ts'
 import { deliveryEnv, type Env, OTHER_WS, ROLES, WS } from './delivery-fixtures.ts'
 import { writePrincipal } from './roles-fixtures.ts'
 
@@ -201,5 +202,70 @@ describe('本人建任务的指派目标', () => {
     onLoad = () => {}
     const fine = await e.post('/v1/delivery-tasks', { goal: 'g', workspace: WS, assignee: 'bot' })
     expect(fine.status).toBe(201)
+  })
+})
+
+describe('撤销最后一份凭据与在途的写（受影响任务清单不漏）', () => {
+  /** 角色管理服务（与中枢共用登记表和账本），撤销 bot 唯一的凭据。 */
+  const revokeBot = async (e: Env) => {
+    if (!e.tokens) throw new Error('没有登记表')
+    const svc = createPrincipalService({ home: e.home, tokens: e.tokens, ledger: e.store })
+    const r = await svc.revokeToken('tok_000000000002')
+    if (!r.ok) throw new Error(r.error.message)
+    return r.data.affected ?? []
+  }
+
+  test('领取的重新认证读角色文件期间撤销完成、清单为空：这次领取 401，不产生领取事件', async () => {
+    let armed = 0
+    let affected: unknown = null
+    let e!: Env
+    e = await setup({
+      afterPrincipalRead: async () => {
+        // 第 1 次是请求开始时的认证，第 2 次是读完请求体后的重新认证。
+        if (armed > 0 && ++armed === 3) affected = await revokeBot(e)
+      },
+    })
+    const task = await e.create()
+    armed = 1
+    const r = await e.roleCall(2, 'POST', `/v1/tasks/${task.id}/claim`, {})
+    expect(affected).toEqual([])
+    expect([r.status, r.body.error.code]).toEqual([401, 'unauthorized'])
+    expect(e.types(task.id)).not.toContain('task.claimed')
+    expect(e.store.getTask(task.id)?.status).toBe('queued')
+  })
+
+  test('相反次序：领取先完成再撤销，清单里有这张任务', async () => {
+    const e = await setup()
+    const task = await e.create()
+    expect((await e.roleCall(2, 'POST', `/v1/tasks/${task.id}/claim`, {})).status).toBe(200)
+    const affected = await revokeBot(e)
+    expect(JSON.stringify(affected)).toContain(task.id)
+  })
+
+  test('建任务的内部读取期间撤销完成、清单为空：401，不建任务', async () => {
+    let revoking = false
+    let affected: unknown = null
+    let e!: Env
+    e = await setup({
+      service: {
+        workspaceExists: async (ws: string) => {
+          if (revoking) {
+            revoking = false
+            affected = await revokeBot(e)
+          }
+          return ws === WS || ws === OTHER_WS
+        },
+      },
+    })
+    const seq = e.store.seq()
+    revoking = true
+    const r = await e.roleCall(2, 'POST', '/v1/delivery-tasks', {
+      goal: 'g',
+      workspace: WS,
+      assignee: 'bot',
+    })
+    expect(affected).toEqual([])
+    expect([r.status, r.body.error.code]).toEqual([401, 'unauthorized'])
+    expect(e.store.seq()).toBe(seq)
   })
 })

@@ -63,6 +63,8 @@ export async function deliveryEnv(
     clock?: ReturnType<typeof stepClock>
     /** 写入 ROLES 里的角色文件与凭据登记（add-role-claims 第 5 节），角色凭据经 `roleCall` 调用。 */
     roles?: boolean
+    /** 认证读角色文件之后、返回之前调用（测试在这一刻完成管理操作）。 */
+    afterPrincipalRead?: (id: string) => Promise<void>
     /** 交付路由读账本时换一层（测试让任务说明生成失败）。 */
     routesLedger?: (store: LedgerStore) => LedgerStore
   } = {},
@@ -104,6 +106,7 @@ export async function deliveryEnv(
     registeredSecrets,
     now: clock,
     rejections,
+    ...(tokenStore ? { credentials: tokenStore } : {}),
     ...opts.service,
   })
   const wakeTokens = createWakeTokenAuthority({
@@ -121,7 +124,14 @@ export async function deliveryEnv(
     wakeTokens,
     taskTokens,
     ...(tokenStore
-      ? { tokens: tokenStore, principals: (id: string) => loadPrincipal(home, id) }
+      ? {
+          tokens: tokenStore,
+          principals: async (id: string) => {
+            const loaded = await loadPrincipal(home, id)
+            await opts.afterPrincipalRead?.(id)
+            return loaded
+          },
+        }
       : {}),
     mount: [
       { path: '/', app: createTaskRoutes({ ledger: store, tasks }) },
