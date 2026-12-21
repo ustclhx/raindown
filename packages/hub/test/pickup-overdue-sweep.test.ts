@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { rmSync } from 'node:fs'
-import { loadPrincipal } from '@raindown/core'
+import { mkdirSync, rmSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { loadPrincipal, raindownPaths } from '@raindown/core'
 import { sweepPickupOverdue } from '../src/delivery/pickup-overdue.ts'
-import { type EventInput, type LedgerStore, openLedger } from '../src/index.ts'
+import { type EventInput, type LedgerStore, openLedger, openTokenStore } from '../src/index.ts'
+import { readTokenRegistry } from '../src/server/tokens.ts'
 import { must, tempLedger, WS } from './ledger-helpers.ts'
 import {
   cleanRoots,
@@ -37,9 +39,18 @@ afterEach(() => {
 
 const PLAN = { role: 'aa', pickup_minutes: 1 }
 
-async function rig() {
+async function rig(o: { home?: string } = {}) {
   let now = T0
-  const l = await tempLedger({ now: () => now })
+  const l =
+    o.home === undefined
+      ? await tempLedger({ now: () => now })
+      : await (async () => {
+          // 与角色文件、凭据登记表放在同一个临时主目录下的账本。
+          const path = raindownPaths(o.home as string).ledgerDb
+          mkdirSync(dirname(path), { recursive: true })
+          const store = await openLedger(path, { now: () => now })
+          return { path, store, cleanup: () => store.close() }
+        })()
   cleanups.push(l.cleanup)
   const store: LedgerStore = l.store
   const warnings: unknown[] = []
@@ -253,8 +264,9 @@ describe('先后次序', () => {
 
 describe('等待期间改了角色', () => {
   /**
-   * 角色文件在临时数据目录里；检查函数不读它，期限取入队事件上记的分钟数。三组（删掉叫醒方式、删除角色、
-   * 撤销全部凭据）各一张任务，另有一组把等待时长从 1 分钟改成 60 分钟：都在入队时的期限（1 分钟）写入。
+   * 角色文件、凭据登记表与账本在同一个临时主目录里；检查函数不读角色文件，期限取入队事件上记的分钟数。
+   * 三组（删掉叫醒方式、删除角色、撤销全部凭据）各一张任务，另有一组把等待时长从 1 分钟改成 60 分钟：
+   * 都在入队时的期限（1 分钟）写入。凭据用登记表真的撤掉，并回读确认。
    */
   test('删掉叫醒方式、删除角色、撤销全部凭据、改长等待时长：都按入队时的计划在期限后写入', async () => {
     const home = await roleHome(roots, 'raindown-overdue-change-')
@@ -272,7 +284,8 @@ describe('等待期间改了角色', () => {
       roleRecord(4, 'cc', 'automated'),
       roleRecord(5, 'dd', 'automated'),
     ])
-    const r = await rig()
+    const r = await rig({ home })
+    expect(r.l.path).toBe(raindownPaths(home).ledgerDb)
     for (const id of ['aa', 'bb', 'cc', 'dd']) {
       r.append(
         createdDraft(`t-${id}`, { assignee: id, plan: { role: id, pickup_minutes: 1 } }),
@@ -281,21 +294,25 @@ describe('等待期间改了角色', () => {
       )
     }
 
-    // aa 删掉叫醒方式；bb 整个角色删掉；cc 的凭据全部撤销；dd 的等待时长改成 60 分钟。
+    // aa 删掉叫醒方式；bb 整个角色删掉；cc 的凭据经登记表全部撤销；dd 的等待时长改成 60 分钟。
     writePrincipal(home, 'aa', file())
     rmSync(principalPath(home, 'bb'))
-    writeRegistry(home, [
-      roleRecord(2, 'aa', 'automated'),
-      roleRecord(4, 'cc', 'automated', { revoked: true }),
-      roleRecord(5, 'dd', 'automated'),
-    ])
+    const tokens = must(await openTokenStore(home))
+    const cc = tokens.roleCredentials('cc')
+    expect(cc).toHaveLength(1)
+    for (const cred of cc) expect((await tokens.revoke(cred.id)).ok).toBe(true)
+    await tokens.close()
     writePrincipal(home, 'dd', file({ ...wake, pickup_minutes: 60 }))
-    // 正向前提：改动确实生效了。
+    // 正向前提：改动确实生效了（重新打开登记表回读，cc 的凭据都已撤销）。
     const aa = await loadPrincipal(home, 'aa')
     expect(aa.ok && aa.data.wake === undefined).toBe(true)
     expect((await loadPrincipal(home, 'bb')).ok).toBe(false)
     const dd = await loadPrincipal(home, 'dd')
     expect(dd.ok && dd.data.wake?.pickup_minutes).toBe(60)
+    const reread = must(await readTokenRegistry(home)) ?? []
+    const ccRecords = reread.filter((t) => t.actor === 'role:cc')
+    expect(ccRecords.length).toBe(1)
+    expect(ccRecords.every((t) => t.revoked_at !== null)).toBe(true)
 
     expect(r.sweep(T0 + minutes(1))).toBe(4)
     for (const id of ['aa', 'bb', 'cc', 'dd']) {

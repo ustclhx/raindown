@@ -66,6 +66,15 @@ export const taskCreateOp = defineOperation({
   human: ({ task, created }) => `${created ? '已创建' : '已有任务'}：${taskSummary(task)}`,
 })
 
+/** 阶段的补充说明（例如"通知后没人来领"），没有时为空。 */
+const stageNoteSuffix = (task: {
+  status: TaskView['status']
+  stage?: TaskStage | null | undefined
+}) => {
+  const note = taskStageNote(task, task.stage)
+  return note === null ? '' : `（${note}）`
+}
+
 export const taskListOp = defineOperation({
   name: 'task_list',
   access: 'read',
@@ -98,19 +107,13 @@ export const taskListOp = defineOperation({
           { header: '项目', value: (t) => t.workspace },
           { header: '种类', value: (t) => TASK_KIND_LABEL[t.contract.kind] },
           { header: '状态', value: (t) => TASK_STATUS_LABEL[t.status] },
-          { header: '阶段', value: (t) => (t.stage ? TASK_STAGE_LABELS[t.stage] : '—') },
+          {
+            header: '阶段',
+            value: (t) => (t.stage ? `${TASK_STAGE_LABELS[t.stage]}${stageNoteSuffix(t)}` : '—'),
+          },
           { header: '目标', value: (t) => t.contract.goal, max: 60 },
         ]),
 })
-
-/** 阶段的补充说明（例如"通知后没人来领"），没有时为空。 */
-const stageNoteSuffix = (task: {
-  status: TaskView['status']
-  stage?: TaskStage | null | undefined
-}) => {
-  const note = taskStageNote(task, task.stage)
-  return note === null ? '' : `（${note}）`
-}
 
 export const taskShowOp = defineOperation({
   name: 'task_show',

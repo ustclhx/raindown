@@ -1,11 +1,23 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import type { InboxCloseReason, InboxItemView, LedgerEvent } from '@raindown/core'
+import {
+  type InboxCloseReason,
+  type InboxConfig,
+  type InboxItemView,
+  inboxCadence,
+  type LedgerEvent,
+  loadPrincipal,
+  parseInboxConfig,
+} from '@raindown/core'
 import { sweepPickupOverdue } from '../src/delivery/pickup-overdue.ts'
+import { planPushes } from '../src/inbox/cadence.ts'
+import { createInboxPusher } from '../src/inbox/pusher.ts'
 import { pickItemId, pickRoundEndReason } from '../src/inbox/reactor.ts'
 import {
   createInboxReactor,
   type EventInput,
+  hubTokensPath,
   type InboxReactor,
   type LedgerStore,
 } from '../src/index.ts'
@@ -17,6 +29,15 @@ import {
   tempLedger,
   WS,
 } from './ledger-helpers.ts'
+import {
+  cleanRoots,
+  principalPath,
+  roleHome,
+  roleRecord,
+  writePrincipal,
+  writeRegistry,
+} from './roles-fixtures.ts'
+import { FakeClock } from './server-fixtures.ts'
 import {
   createdDraft,
   minutes,
@@ -57,7 +78,9 @@ type Summary = [id: string, state: 'open' | 'closed', reason: InboxCloseReason |
 /** 按编号排好序的预期（与 `summary` 的顺序一致）。 */
 const sorted = (rows: Summary): Summary => [...rows].sort((x, y) => x[0].localeCompare(y[0]))
 
-async function rig() {
+async function rig(
+  o: { config?: InboxConfig; ledger?: (store: LedgerStore) => LedgerStore; home?: string } = {},
+) {
   let now = T0
   const l = await tempLedger({ now: () => now })
   cleanups.push(l.cleanup)
@@ -65,7 +88,12 @@ async function rig() {
   const cursorPath = join(l.dir, 'inbox-reactor.json')
   let reactor: InboxReactor | null = null
   const start = () => {
-    reactor = createInboxReactor({ ledger: store, cursorPath })
+    reactor = createInboxReactor({
+      ledger: o.ledger ? o.ledger(store) : store,
+      cursorPath,
+      ...(o.home ? { home: o.home } : {}),
+      ...(o.config ? { config: () => o.config as InboxConfig } : {}),
+    })
     reactor.start()
   }
   start()
@@ -262,12 +290,18 @@ describe('没人来领的条目：生成与关闭', () => {
     const first = GOAL_LONG.split('\n')[0] as string
     expect(first.length).toBeGreaterThan(60)
     expect(item.title).toBe(`没人来领：${first.slice(0, 60)}…`)
-    // 正文：账本里的事实与使用者能做的事；东八区 10:00 入队，等了 5 分钟。
-    expect(item.body).toContain('角色 aa')
-    expect(item.body).toContain('从 2026-12-21 10:00 起等了 5 分钟')
-    for (const how of ['转给别的角色', '自己接手', '取消']) expect(item.body).toContain(how)
-    expect(item.body).toContain('任务页：/ui/tasks/t-1')
-    expect(item.body).toContain('角色页：/ui/roles/aa')
+    // 正文：账本里的事实与使用者能做的事；东八区 10:00 入队，等了 5 分钟。逐字比较。
+    expect(item.body).toBe(
+      [
+        '来源：没人来领',
+        '这张任务入队时指给了角色aa，从2026-12-21 10:00起等了5分钟（入队时定的等待时长是5分钟），一直没人来领。',
+        '任务仍在待领；这个角色如果还在、还有权限，之后来领照样能领。',
+        '你可以在任务页把它转给别的角色，或者点"领取"自己接手；不需要了也可以取消。',
+        '任务页：/ui/tasks/t-1',
+        '角色页（角色还在时）：/ui/roles/aa　想调整它怎么收通知、等多久，去这里。',
+        '有人接手、任务取消或重新放回待领之后，这条提醒会自动关闭。',
+      ].join('\n'),
+    )
     // 不写通知发送的结果，不出现内部字段名。
     for (const word of ['通知失败', '发送失败', '发送成功', 'pickup', 'wake', 'queued', 'task.']) {
       expect([word, item.body.includes(word) || item.title.includes(word)]).toEqual([word, false])
@@ -553,5 +587,167 @@ describe('没人来领的条目：重启补偿（按轮次）', () => {
     expect(r.creations('t-b')).toBe(2)
     await r.reconcileIsStable('t-a')
     await r.reconcileIsStable('t-b')
+  })
+})
+
+describe('补处理与补偿用同一个"第一条结束事件"', () => {
+  /**
+   * 停机期间：领取（结束旧一轮）→ 放回。启动时从游标之后补处理，游标分别停在领取之前、领取与放回之间、
+   * 放回之后；三种位置都按领取关闭（task_running，cause_seq 是领取那条）。
+   */
+  async function scenario(cursorAt: 'before' | 'between' | 'after') {
+    const r = await rig()
+    const { overdue } = await overdueTask(r, 't-1')
+    await r.crash()
+    const bump = async (at: number) => {
+      await r.append(createdDraft(`t-z${at}`, { assignee: 'aa' }), 'user', at)
+      await r.otherItem(`t-z${at}`)
+    }
+    const taken = await claim(r, 't-1', 1, T0 + minutes(7))
+    if (cursorAt === 'between') await bump(T0 + minutes(7))
+    const released = await release(r, 't-1', 1, T0 + minutes(8))
+    if (cursorAt === 'after') await bump(T0 + minutes(9))
+    const cursor = r.store.inboxCursor()
+    if (cursorAt === 'before') expect(cursor).toBeLessThan(taken.seq)
+    if (cursorAt === 'between') {
+      expect(cursor).toBeGreaterThan(taken.seq)
+      expect(cursor).toBeLessThan(released.seq)
+    }
+    if (cursorAt === 'after') expect(cursor).toBeGreaterThan(released.seq)
+    await r.boot()
+    expect(r.summary('t-1')).toEqual([[`pick.${overdue}`, 'closed', 'task_running']])
+    const closes = r.store.taskEvents('t-1').filter((e) => e.type === 'inbox.item_closed')
+    expect(closes).toHaveLength(1)
+    const close = closes[0]
+    expect(close?.type === 'inbox.item_closed' && close.payload.cause_seq).toBe(taken.seq)
+    expect(close?.type === 'inbox.item_closed' && close.payload.cause_actor).toBe('role:aa')
+    expect(close?.type === 'inbox.item_closed' && close.payload.note).toBe(
+      '任务已经有人接手，这条提醒自动关闭',
+    )
+    await r.reconcileIsStable('t-1')
+  }
+  test('游标在领取之前', () => scenario('before'))
+  test('游标在领取与放回之间，仍按领取关闭', () => scenario('between'))
+  test('游标在放回之后', () => scenario('after'))
+})
+
+describe('查没人来领条目时不截断', () => {
+  test('实时关闭与启动补偿查 pick 来源的条目都不带上限（limit: -1）', async () => {
+    const calls: unknown[] = []
+    const r = await rig({
+      ledger: (store) =>
+        new Proxy(store, {
+          get(target, key, receiver) {
+            if (key === 'listInboxItems') {
+              return (filter: Parameters<LedgerStore['listInboxItems']>[0]) => {
+                if (filter?.source === 'pick') calls.push(filter.limit)
+                return target.listInboxItems(filter)
+              }
+            }
+            const value = Reflect.get(target, key, receiver)
+            return typeof value === 'function' ? value.bind(target) : value
+          },
+        }),
+    })
+    const { overdue } = await overdueTask(r, 't-1')
+    await r.crash()
+    await claim(r, 't-1', 1, T0 + minutes(7))
+    await r.boot()
+    expect(r.summary('t-1')).toEqual([[`pick.${overdue}`, 'closed', 'task_running']])
+    // 正向前提：确实查过（启动补处理、补偿、实时都有）。
+    expect(calls.length).toBeGreaterThan(1)
+    expect(calls.filter((limit) => limit !== -1)).toEqual([])
+  })
+})
+
+describe('配置成每日摘要', () => {
+  test('来源 pick 覆盖为每日摘要：摘要里列出它、单发计划为零、条目仍开着；被领走或忽略之后次日的摘要不再列出', async () => {
+    const config = must(parseInboxConfig({ levels: [{ source: 'pick', level: 'digest' }] }))
+    const r = await rig({ config })
+    const a = await overdueTask(r, 't-a', { goal: '整理甲' })
+    const b = await overdueTask(r, 't-b', { goal: '整理乙' })
+    const item = r.store.getInboxItem(`pick.${a.overdue}`) as InboxItemView
+    expect(item.level).toBe('digest')
+    const clock = new FakeClock(T0 + minutes(10))
+    const pusher = createInboxPusher({ ledger: r.store, clock, config: () => config })
+    cleanups.push(() => pusher.stop())
+    // 单发计划：白天、渠道从没推过，也一条都没有。
+    const open = r.store.listInboxItems({ state: 'open', limit: -1 })
+    expect(open.filter((i) => i.source === 'pick')).toHaveLength(2)
+    expect(planPushes(open, 'a', T0 + minutes(10), inboxCadence(config))).toEqual([])
+
+    const digestBody = async (at: number) => {
+      r.set(at)
+      clock.time = at
+      await pusher.fireDigest(at)
+      const date = new Date(at)
+      const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+      return r.store.getInboxItem(`dig.${day}`)?.body ?? null
+    }
+    const first = await digestBody(T0 + minutes(30))
+    expect(first).toContain('通知后没人来领的任务 2 个：')
+    expect(first).toContain('- 没人来领：整理甲')
+    expect(first).toContain('- 没人来领：整理乙')
+    // 进摘要之后条目不关闭。
+    expect(r.summary('t-a')).toEqual([[`pick.${a.overdue}`, 'open', null]])
+    expect(r.summary('t-b')).toEqual([[`pick.${b.overdue}`, 'open', null]])
+
+    // 甲被领走、乙被忽略：次日的摘要不再列出。
+    await claim(r, 't-a', 1, T0 + minutes(40))
+    await r.append(
+      {
+        type: 'inbox.item_closed',
+        task_id: 't-b',
+        workspace: WS,
+        payload: { item_id: `pick.${b.overdue}`, reason: 'dismissed', cause_actor: 'user' },
+      },
+      'hub',
+      T0 + minutes(41),
+    )
+    const next = await digestBody(T0 + minutes(30) + minutes(24 * 60))
+    expect(next).not.toBeNull()
+    expect(next?.includes('没人来领')).toBe(false)
+  })
+})
+
+describe('等待期间角色被删除或撤掉凭据', () => {
+  test('提醒照样生成，正文按条件说"如果还在、还有权限"，不无条件保证能领', async () => {
+    const roots: string[] = []
+    cleanups.push(() => cleanRoots(roots))
+    const home = await roleHome(roots, 'raindown-pick-body-')
+    writePrincipal(home, 'aa', { name: '收通知', kind: 'automated', workspaces: [WS] })
+    writePrincipal(home, 'cc', { name: '收通知', kind: 'automated', workspaces: [WS] })
+    writeRegistry(home, [roleRecord(2, 'aa', 'automated'), roleRecord(3, 'cc', 'automated')])
+    const r = await rig({ home })
+    await r.append(createdDraft('t-del', { assignee: 'aa', plan: PLAN }), 'user', T0)
+    await r.append(
+      createdDraft('t-rev', { assignee: 'cc', plan: { role: 'cc', pickup_minutes: 5 } }),
+      'user',
+      T0,
+    )
+    // aa 被删除，cc 的凭据全部撤掉（登记表里确认已撤）。
+    rmSync(principalPath(home, 'aa'))
+    writeRegistry(home, [roleRecord(3, 'cc', 'automated', { revoked: true })])
+    expect((await loadPrincipal(home, 'aa')).ok).toBe(false)
+    const registry = JSON.parse(readFileSync(hubTokensPath(home), 'utf8')) as {
+      tokens: { actor: string; revoked_at: string | null }[]
+    }
+    expect(
+      registry.tokens.filter((t) => t.actor === 'role:cc').map((t) => t.revoked_at !== null),
+    ).toEqual([true])
+
+    expect(await r.sweep(T0 + minutes(5))).toBe(2)
+    for (const [id, role] of [
+      ['t-del', 'aa'],
+      ['t-rev', 'cc'],
+    ] as const) {
+      const body = r.picks(id)[0]?.body ?? ''
+      expect([id, body.includes(`这张任务入队时指给了角色${role}`)]).toEqual([id, true])
+      expect(body).toContain('这个角色如果还在、还有权限，之后来领照样能领。')
+      expect(body).toContain(`角色页（角色还在时）：/ui/roles/${role}`)
+      // 没有条件限定的旧说法不出现。
+      expect(body.includes('任务仍在待领，这个角色之后来领照样能领')).toBe(false)
+      expect(body.includes('会收通知的角色')).toBe(false)
+    }
   })
 })

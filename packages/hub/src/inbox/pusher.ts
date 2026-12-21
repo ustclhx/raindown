@@ -212,6 +212,8 @@ export function createInboxPusher(o: InboxPusherOptions): InboxPusher {
     const policy = open.filter((i) => i.source === 'policy')
     const retries = open.filter((i) => i.source === 'task_retry' && i.level === 'digest')
     const quietTasks = open.filter((i) => i.source === 'task' && i.level === 'digest')
+    // 没人来领（add-bot-access D15）被配置成每日摘要时：与卡住任务一样只列出，不随摘要关闭。
+    const quietPicks = open.filter((i) => i.source === 'pick' && i.level === 'digest')
     const decide = open.filter((i) => i.level === 'decide').length
     let stale = 0
     try {
@@ -232,6 +234,10 @@ export function createInboxPusher(o: InboxPusherOptions): InboxPusher {
     if (quietTasks.length > 0) {
       lines.push(`只进摘要的卡住任务 ${quietTasks.length} 个：`)
       lines.push(...listLines(quietTasks, (i) => `- ${i.title}`))
+    }
+    if (quietPicks.length > 0) {
+      lines.push(`通知后没人来领的任务 ${quietPicks.length} 个：`)
+      lines.push(...listLines(quietPicks, (i) => `- ${i.title}`))
     }
     // 决策到期回看提醒（add-m1-supervisor D11：无 workspace 或未启用 supervisor 时只生成 Digest 条目）。
     const reviews = open.filter((i) => i.source === 'decision')

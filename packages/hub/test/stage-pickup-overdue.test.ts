@@ -1,5 +1,11 @@
 import { afterEach, expect, test } from 'bun:test'
-import { boardColumn, TASK_STAGE_LABELS, type TaskView, taskShowOp } from '@raindown/core'
+import {
+  boardColumn,
+  TASK_STAGE_LABELS,
+  type TaskView,
+  taskListOp,
+  taskShowOp,
+} from '@raindown/core'
 import { sweepPickupOverdue } from '../src/delivery/pickup-overdue.ts'
 import { createInboxReactor } from '../src/index.ts'
 import { deliveryEnv, type Env, WS } from './delivery-fixtures.ts'
@@ -52,6 +58,17 @@ test('待领且没人来领：接口、列表筛选、收件箱和命令行都�
   const text = await human()
   expect(text).toContain('阶段：等你安排（通知后没人来领）\n')
   expect(text.includes('领取已到截止时间')).toBe(false)
+
+  // 命令行任务列表：阶段一列同样带说明；另一张普通待领任务的阶段列只有"待领"。
+  must(
+    e.store.append(createdDraft('t-plain', { ws: WS, assignee: 'bot' }), { actor: 'user', at: T0 }),
+  )
+  const all = await e.call('GET', '/v1/tasks')
+  const table = taskListOp.human?.(all.body.data) as string
+  const rowOf = (taskId: string) => table.split('\n').find((line) => line.includes(taskId)) ?? ''
+  expect(rowOf(id)).toContain('等你安排（通知后没人来领）')
+  expect(rowOf('t-plain')).toContain('待领')
+  expect(rowOf('t-plain').includes('（')).toBe(false)
 
   // 列表：按阶段筛选与"等你"筛选都列得出来。
   const byStage = await e.call('GET', '/v1/tasks?stage=waiting-human-reassign')

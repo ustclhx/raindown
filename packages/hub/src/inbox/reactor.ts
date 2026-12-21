@@ -10,6 +10,7 @@ import {
   type InboxCloseReason,
   type InboxConfig,
   type InboxItemAction,
+  type InboxItemView,
   type InboxVia,
   inspectPrincipalsDir,
   type LedgerEvent,
@@ -184,7 +185,8 @@ export function pickTitle(goal: string): string {
 
 /**
  * 没人来领条目的正文（D15）：只写账本里的事实——指给了哪个角色、从什么时候开始等、等了多久，
- * 以及使用者可以怎么处理；不写通知发没发成。附任务页与角色页的地址。
+ * 以及使用者可以怎么处理；不写通知发没发成。附任务页与角色页的地址。角色此刻是否还在、还有没有权限
+ * 不读角色文件判断，文字按条件说。
  */
 export function pickBody(p: {
   task_id: string
@@ -200,11 +202,12 @@ export function pickBody(p: {
   return clipText(
     [
       '来源：没人来领',
-      `这张任务指给了会收通知的角色 ${p.role}，从 ${localMinute(p.queued_at)} 起等了 ${waited} 分钟（它设的等待时长是 ${p.pickup_minutes} 分钟），一直没人来领。`,
-      '任务仍在待领，这个角色之后来领照样能领。',
-      '你可以在任务页把它转给别的角色，或者自己接手来做；不需要了也可以取消。想调整这个角色怎么收通知、等多久，去角色页。',
+      `这张任务入队时指给了角色${p.role}，从${localMinute(p.queued_at)}起等了${waited}分钟（入队时定的等待时长是${p.pickup_minutes}分钟），一直没人来领。`,
+      // 等待期间角色可能已被删除或撤掉凭据，这里不读角色文件，所以只说"如果还在、还有权限"。
+      '任务仍在待领；这个角色如果还在、还有权限，之后来领照样能领。',
+      '你可以在任务页把它转给别的角色，或者点"领取"自己接手；不需要了也可以取消。',
       `任务页：/ui/tasks/${encodeURIComponent(p.task_id)}`,
-      `角色页：/ui/roles/${encodeURIComponent(p.role)}`,
+      `角色页（角色还在时）：/ui/roles/${encodeURIComponent(p.role)}　想调整它怎么收通知、等多久，去这里。`,
       '有人接手、任务取消或重新放回待领之后，这条提醒会自动关闭。',
     ].join('\n'),
     INBOX_BODY_MAX,
@@ -970,14 +973,44 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     }
   }
 
-  /** 结束这一轮的事件：按序号精确关闭这张任务上源事件更早的没人来领条目，其他来源不动。 */
-  function closePicks(e: LedgerEvent, reason: InboxCloseReason) {
-    if (e.task_id === undefined) return
-    const items = ledger
-      .listInboxItems({ task_id: e.task_id, source: 'pick', state: 'open', limit: 1000 })
-      .filter((item) => pickSourceSeq(item.id) < e.seq)
-    write(...items.map((item) => closePickDraft(item, reason, e)))
+  /**
+   * 按轮次关闭这张任务上开着的没人来领条目（D15）：每条都取源事件之后、序号不超过 `upTo` 的
+   * 第一条结束这一轮的事件，原因、`cause_seq`、`cause_actor`、说明都按它写。实时处理与启动补偿共用：
+   * 启动时从游标之后补处理，游标可能停在两条结束事件之间，按当前事件关会记错原因。
+   * 只在有待关条目时读这张任务的历史，一张任务读一次；没找到结束事件的不动。
+   */
+  function closePickRounds(
+    taskId: string,
+    items: readonly InboxItemView[],
+    upTo = Number.POSITIVE_INFINITY,
+  ) {
+    const pending = items.filter((item) => pickSourceSeq(item.id) < upTo)
+    if (pending.length === 0) return
+    const events = ledger.taskEvents(taskId)
+    const drafts: EventInput[] = []
+    for (const item of pending) {
+      const seq = pickSourceSeq(item.id)
+      if (!Number.isFinite(seq)) continue
+      for (const e of events) {
+        if (e.seq <= seq) continue
+        if (e.seq > upTo) break
+        const reason = pickRoundEndReason(e)
+        if (reason === null) continue
+        drafts.push(closePickDraft(item, reason, e))
+        break
+      }
+    }
+    write(...drafts)
   }
+
+  /** 这张任务上开着的没人来领条目（不截断）。 */
+  const openPicks = (taskId?: string) =>
+    ledger.listInboxItems({
+      ...(taskId === undefined ? {} : { task_id: taskId }),
+      source: 'pick',
+      state: 'open',
+      limit: -1,
+    })
 
   /**
    * 没人来领条目的重启补偿（D15，按轮次判断，不只看任务最新状态）：
@@ -992,25 +1025,21 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
       const e = ledger.taskEvents(round.task_id).find((x) => x.seq === round.seq)
       if (e?.type === 'task.pickup_overdue') openPick(e)
     }
-    for (const item of ledger.listInboxItems({ source: 'pick', state: 'open', limit: 10_000 })) {
+    const stale = new Map<string, InboxItemView[]>()
+    for (const item of openPicks()) {
       if (item.task_id === null) continue
-      const seq = pickSourceSeq(item.id)
-      if (!Number.isFinite(seq) || current.get(item.task_id) === seq) continue
-      for (const e of ledger.taskEvents(item.task_id)) {
-        if (e.seq <= seq) continue
-        const reason = pickRoundEndReason(e)
-        if (reason === null) continue
-        write(closePickDraft(item, reason, e))
-        break
-      }
+      if (current.get(item.task_id) === pickSourceSeq(item.id)) continue
+      stale.set(item.task_id, [...(stale.get(item.task_id) ?? []), item])
     }
+    for (const [taskId, items] of stale) closePickRounds(taskId, items)
   }
 
   function handle(e: LedgerEvent) {
     if (e.seq <= done) return
     try {
-      const pickEnd = pickRoundEndReason(e)
-      if (pickEnd !== null) closePicks(e, pickEnd)
+      if (pickRoundEndReason(e) !== null && e.task_id !== undefined) {
+        closePickRounds(e.task_id, openPicks(e.task_id), e.seq)
+      }
       if (e.type === 'task.pickup_overdue') openPick(e)
       else if (e.type === 'task.blocked') onBlocked(e)
       else if (e.type === 'task.claim_expired') onClaimExpired(e)
