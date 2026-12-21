@@ -75,6 +75,29 @@
         },
         "note": {
           "type": "string"
+        },
+        "wake_plan": {
+          "type": "object",
+          "properties": {
+            "role": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,23}$",
+              "description": "叫醒的角色：合同指派（放回待领时是原合同指派）"
+            },
+            "pickup_minutes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1440,
+              "description": "通知后多久没来领就转给使用者（分钟），取入队时角色文件里的值"
+            }
+          },
+          "required": [
+            "role",
+            "pickup_minutes"
+          ],
+          "additionalProperties": false,
+          "title": "Wake plan",
+          "description": "中枢在入队时计算的叫醒计划；调用方不能提供，旧事件没有这个字段"
         }
       },
       "required": [
