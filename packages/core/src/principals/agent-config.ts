@@ -467,6 +467,7 @@ function renderNetwork(
           `自检连上时会回一段带 \`"result"\` 的 JSON，最后一行是 \`HTTP 200\`；凭据不对会显示 \`HTTP 401\`，命令以非零退出。之后让 bot 拉一次工具清单，应该看到这 ${tools.length} 个工具：${tools.join('、')}。`,
           FIRST_400_NOTE,
           '上面的自检只请求一次：收到 400，或者回应里看不到 result，请检查凭据文件和地址。',
+          '这段自检需要 curl 7.76.0 或更新的版本（用 `curl --version` 查看）；更旧的版本会在发请求之前报不认识的选项。',
           `自检命令里凭据不出现在命令参数里。凭据放进环境变量时，${ENV_VISIBILITY}不要打开调试追踪（\`set -x\`）。`,
         ],
         steps: [

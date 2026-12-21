@@ -123,15 +123,16 @@ describe('raindown role config --network', () => {
       cred,
     )
     expect(r.code).toBe(0)
-    for (const item of [
+    for (const [index, item] of [
       `地址：\`${url}\``,
       '不要带 `Origin`',
       `if test -f ${quoted(cred)} && LC_ALL=C grep -q '[^[:space:]]' ${quoted(cred)}; then`,
       "curl -sS --fail-with-body -w '\\nHTTP %{http_code}\\n' -H @- \\",
       'bot 不在这台电脑上时：',
       '撤销这份凭据后要签发新的',
-    ]) {
-      expect([item, r.human.includes(item)]).toEqual([item, true])
+    ].entries()) {
+      // 期望片段里有凭据文件的路径：只把第几项和是否出现送进断言。
+      expect([index, r.human.includes(item)]).toEqual([index, true])
     }
   }, 30_000)
 
