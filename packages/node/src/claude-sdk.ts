@@ -1386,13 +1386,15 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
         })
       }
 
+      // 结束后移除审查 worktree 与私有目录（D10），再交出结果。
+      const finalized = done.then(async (r) => {
+        await cleanupReview()
+        return r
+      })
+
       return {
         activity: queue,
-        // 结束后移除审查 worktree 与私有目录（D10），再交出结果。
-        done: done.then(async (r) => {
-          await cleanupReview()
-          return r
-        }),
+        done: finalized,
         cancel: async () => {
           if (!finished) onAbort()
         },
@@ -1407,7 +1409,12 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
           return 'delivered'
         },
         deliver: async (reply): Promise<DeliverResult> => {
-          if (finished) return 'not_running'
+          // 已结束：等结果交给节点（清理做完）再答 not_running，节点据此按"执行器已结束"走结束流程，
+          // 照常上报崩溃；否则清理期间的续约会被当作"worker 不在"而释放租约，崩溃记录丢失。
+          if (finished) {
+            await finalized
+            return 'not_running'
+          }
           // 按 reply_id 幂等：同一条回复只交给 Claude 一次。
           if (seenReplies.has(reply.reply_id)) return 'delivered'
           seenReplies.add(reply.reply_id)
@@ -1422,7 +1429,10 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
               // D15：待批的工具调用不会变，但推送与 gh 环境可能已变；按预检时的请求交给节点复核。
               const live = head.request ?? claudePrecheckRequest(head.toolName, head.input)
               const confirmed = await ctx.confirmApproval(reply, live)
-              if (finished) return 'not_running'
+              if (finished) {
+                await finalized
+                return 'not_running'
+              }
               if (!confirmed || pending[0] !== head) {
                 status(
                   `回复 ${reply.reply_id}（${reply.by} 批准 ${head.toolName}）未送达：待批请求已变化或环境复查未通过`,

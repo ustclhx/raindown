@@ -1603,21 +1603,32 @@ function randomCase(seed: number) {
   return { task, events: l.events }
 }
 
-describe('性质：说明要么不超过 8 KB，要么返回失败；分页能还原', () => {
-  test('任务说明', () => {
-    for (let seed = 1; seed <= 60; seed++) {
-      const { task, events } = randomCase(seed)
-      const result = taskBrief(task, events, ALPHA)
-      if (result.ok) checkBrief(result.data, task, events)
-      else expect(result.error.code).toBe('validation_failed')
-    }
-  })
+/** 这两条是纯计算，单跑约 3 秒；机器忙时会超过默认的 5 秒上限，所以给足时间。 */
+const PROPERTY_TIMEOUT_MS = 60_000
 
-  test('历史分页', () => {
-    for (let seed = 101; seed <= 130; seed++) {
-      const { events } = randomCase(seed)
-      const { texts } = readAll(() => events)
-      expect(texts).toEqual(visibleTexts(events))
-    }
-  })
+describe('性质：说明要么不超过 8 KB，要么返回失败；分页能还原', () => {
+  test(
+    '任务说明',
+    () => {
+      for (let seed = 1; seed <= 60; seed++) {
+        const { task, events } = randomCase(seed)
+        const result = taskBrief(task, events, ALPHA)
+        if (result.ok) checkBrief(result.data, task, events)
+        else expect(result.error.code).toBe('validation_failed')
+      }
+    },
+    PROPERTY_TIMEOUT_MS,
+  )
+
+  test(
+    '历史分页',
+    () => {
+      for (let seed = 101; seed <= 130; seed++) {
+        const { events } = randomCase(seed)
+        const { texts } = readAll(() => events)
+        expect(texts).toEqual(visibleTexts(events))
+      }
+    },
+    PROPERTY_TIMEOUT_MS,
+  )
 })

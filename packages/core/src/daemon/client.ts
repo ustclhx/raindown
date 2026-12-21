@@ -44,7 +44,7 @@ import {
   type TelegramLinkCodeRequest,
 } from '../ledger/protocol.ts'
 import type { SupervisorWakeRequest } from '../ledger/supervisor-api.ts'
-import type { OpBinding } from '../ops/operation.ts'
+import type { NetworkChannel, OpBinding } from '../ops/operation.ts'
 import {
   type BriefHistoryPage,
   briefHistoryPageSchema,
@@ -74,7 +74,8 @@ export interface HubClientOptions {
   token?: string
   /**
    * 会话绑定（操作把整个 `OpContext` 传进来）。角色会话（`kind: 'role'`，add-role-claims D7）
-   * 只用 `RAINDOWN_HUB_TOKEN_FILE` 里的角色凭据，忽略 `token` 与其他一切凭据来源，见 `roleCredential`。
+   * 只用 `RAINDOWN_HUB_TOKEN_FILE` 里的角色凭据，忽略 `token` 与其他一切凭据来源，见 `roleCredential`；
+   * 带网络通道（`channel`，add-bot-access D2）的角色会话只用通道，不读任何文件、环境变量或配置。
    */
   binding?: OpBinding
   /** 默认 5 秒；覆盖整个 HTTP 请求与响应体读取。 */
@@ -153,6 +154,36 @@ async function roleCredential(): Promise<Result<string>> {
 
 const unavailable = () =>
   fail('retryable', HUB_UNAVAILABLE, '无法连接中枢，请运行 raindown daemon status 检查')
+/** 网络通道的固定说明（add-bot-access D4 出错映射 ①②）：不转交中枢内部的说明。 */
+export const NETWORK_UNAVAILABLE_MESSAGE = '中枢这次没有及时处理，请先查任务状态再决定是否重做'
+export const NETWORK_INTERNAL_MESSAGE = '中枢内部出错'
+const networkUnavailable = () => fail('retryable', HUB_UNAVAILABLE, NETWORK_UNAVAILABLE_MESSAGE)
+/** 网络通道的基地址：请求不出进程，地址只用来组装路径。 */
+const NETWORK_BASE = 'http://127.0.0.1'
+
+/**
+ * 和超时信号竞速（add-bot-access D2）：进程内的 `app.fetch` 不看请求上的信号，挂住的处理不会自己结束，
+ * 所以等响应、读响应体两步都要与同一个信号比快。信号先到就按超时返回；落后的一方稍后完成或失败都被丢弃
+ * （先挂上空的失败处理，不留未处理的拒绝）。
+ */
+function race<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  work.catch(() => {})
+  if (signal.aborted) return Promise.reject(signal.reason)
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason)
+    signal.addEventListener('abort', onAbort, { once: true })
+    work.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(err)
+      },
+    )
+  })
+}
 const invalidResponse = () => fail('failure', 'invalid_hub_response', '中枢响应不符合协议')
 const isMissing = (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENOENT'
 
@@ -186,8 +217,24 @@ export class HubClient {
     if (missing.length > 0) {
       return fail('usage', 'invalid_arguments', `接口路径缺少参数：${missing.join('、')}`)
     }
-    const role = this.options.binding?.kind === 'role' ? this.options.binding.role : undefined
-    if (role !== undefined) return this.sendAsRole(role, endpoint, input, pathParams, schema)
+    const binding = this.options.binding?.kind === 'role' ? this.options.binding : undefined
+    // 网络入口（add-bot-access D2）：先看通道，在任何读取之前；有通道就只用它。
+    if (binding?.channel) {
+      return this.exchange(
+        endpoint,
+        input,
+        pathParams,
+        schema,
+        NETWORK_BASE,
+        {
+          [HEADERS.authorization]: `Bearer ${binding.channel.bearer}`,
+          [HEADERS.expectRole]: binding.role,
+        },
+        binding.channel,
+      )
+    }
+    if (binding !== undefined)
+      return this.sendAsRole(binding.role, endpoint, input, pathParams, schema)
     let base = leaseHubUrl()
     if (base === undefined) {
       const config = await loadHubConfig(this.options.home)
@@ -255,6 +302,7 @@ export class HubClient {
     schema: z.ZodType<T>,
     base: string,
     headers: Record<string, string>,
+    channel?: NetworkChannel,
   ): Promise<Result<T>> {
     const url = new URL(fillPath(endpoint.path, pathParams), base)
     if (endpoint.method === 'GET' && input) {
@@ -278,10 +326,20 @@ export class HubClient {
         ...(endpoint.method === 'POST' ? { body: JSON.stringify(input ?? {}) } : {}),
         signal,
       })
-      response = await (this.options.fetch ?? fetch)(request)
-      text = await response.text()
+      if (channel) {
+        // 网络通道：等响应、读响应体都和同一个信号竞速，第二步只剩第一步用剩的时长。
+        response = await race(channel.fetch(request), signal)
+        text = await race(response.text(), signal)
+      } else {
+        response = await (this.options.fetch ?? fetch)(request)
+        text = await response.text()
+      }
     } catch {
-      return unavailable()
+      return channel ? networkUnavailable() : unavailable()
+    }
+    // 网络通道下中枢内部出错（500）只给固定说明，不转交内部说明（D4 映射 ②）。
+    if (channel && response.status === 500) {
+      return fail('failure', 'internal_error', NETWORK_INTERNAL_MESSAGE)
     }
     let body: unknown
     try {
