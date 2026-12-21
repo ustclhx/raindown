@@ -799,89 +799,103 @@ describe('只读角色由执行器强制（5.7）', () => {
   })
 })
 
+/**
+ * 审查会话第一次执行崩溃，结束时移除审查 worktree 停在受控的 Promise 上：执行器已结束，但结果还没交给节点。
+ * 真实节点、中枢路由与临时仓库；第二次执行（带着回复恢复）给出审查结论。
+ */
+async function heldCleanupBench() {
+  const r = setup()
+  let releaseCleanup = () => {}
+  const cleanupHeld = new Promise<void>((resolve) => {
+    releaseCleanup = resolve
+  })
+  let reachCleanup = () => {}
+  const cleanupReached = new Promise<void>((resolve) => {
+    reachCleanup = resolve
+  })
+  const run: CommandRunner = async (bin, args, o) => {
+    if (args.includes('worktree') && args.includes('remove')) {
+      reachCleanup()
+      await cleanupHeld
+    }
+    return execRunner(bin, args, o)
+  }
+  let crash = () => {}
+  const crashed = new Promise<void>((resolve) => {
+    crash = resolve
+  })
+  let calls = 0
+  const { query } = mockQuery(async function* (io) {
+    if (++calls === 1) {
+      await crashed
+      throw new Error('Claude 进程被杀（模拟）')
+    }
+    expect(io.first).toContain('用 main')
+    yield resultMsg({ structured_output: { verdict: 'approve' } })
+  })
+  // 执行器构造时还没有测试台的虚拟时钟：转发到测试台的时钟。
+  let clock: NodeClock | undefined
+  const ex = createClaudeSdkExecutor({
+    home: r.home,
+    clock: {
+      now: () => clock?.now() ?? Date.now(),
+      setTimeout: (cb, ms) => (clock ?? { setTimeout: () => () => {} }).setTimeout(cb, ms),
+    },
+    query,
+    resolveRole: roleResolver(prReviewer()),
+    raindownCommand: ['raindown'],
+    gh: fakeGh({ pr: { ...fakeGh().state.pr, headRefOid: r.head } }).gh,
+    git: { env: gitEnv, run },
+    readProjectFile: async () => undefined,
+  })
+  // 记下第一次执行交给节点的结果：放行清理后先等它真正交出，再拨动时钟（清理里是真实的 git 命令）。
+  let firstDone: Promise<unknown> | undefined
+  const wrapped = {
+    ...ex,
+    run(c: ManagedContract, context: ExecutorContext) {
+      const started = ex.run(c, context)
+      firstDone ??= started.done
+      return started
+    },
+  }
+  const b = await bench({ executors: [wrapped] })
+  clock = b.clock
+  const id = await b.create({
+    goal: '审查 PR',
+    role: 'pr-reviewer',
+    executor: 'claude-sdk',
+    cwd: r.repo,
+    inputs: { review: { pr: PR_URL } },
+    no_progress_minutes: 1,
+  })
+  /** 卡住（无进展）→ 崩溃 → 清理停住 → 提交回复 → 续约取到回复。 */
+  const replyDuringCleanup = async () => {
+    const blocked = await b.until(id, (t) => t.status === 'blocked', 5 * 60_000)
+    expect(blocked.blocked).toMatchObject({ reason: 'no_progress', lease_held: true })
+    crash()
+    // 等执行器走到清理（读审查元数据等真实文件操作在虚拟时钟之外进行）。
+    await cleanupReached
+    const sent = await b.api<{ ok: boolean }>('POST', `/v1/tasks/${id}/reply`, {
+      kind: 'text',
+      text: '用 main',
+    })
+    expect(sent.ok).toBe(true)
+    await b.until(id, () => b.types(id).includes('task.reply_fetched'), 2 * 60_000)
+    await b.clock.advance(60_000)
+  }
+  const release = async () => {
+    releaseCleanup()
+    await firstDone
+  }
+  return { b, id, replyDuringCleanup, release }
+}
+
 describe('崩溃后的清理期间收到回复', () => {
   test('审查会话崩溃、清理审查 worktree 期间续约带回回复：照常上报 blocked(crashed)，回复随重新排队带到下一次执行', async () => {
-    const r = setup()
-    // 第一次执行结束时移除审查 worktree 停在受控的 Promise 上：执行器已结束，但结果还没交给节点。
-    let releaseCleanup = () => {}
-    const cleanupHeld = new Promise<void>((resolve) => {
-      releaseCleanup = resolve
-    })
-    let reachCleanup = () => {}
-    const cleanupReached = new Promise<void>((resolve) => {
-      reachCleanup = resolve
-    })
-    const run: CommandRunner = async (bin, args, o) => {
-      if (args.includes('worktree') && args.includes('remove')) {
-        reachCleanup()
-        await cleanupHeld
-      }
-      return execRunner(bin, args, o)
-    }
-    let crash = () => {}
-    const crashed = new Promise<void>((resolve) => {
-      crash = resolve
-    })
-    let calls = 0
-    const { query } = mockQuery(async function* (io) {
-      if (++calls === 1) {
-        await crashed
-        throw new Error('Claude 进程被杀（模拟）')
-      }
-      expect(io.first).toContain('用 main')
-      yield resultMsg({ structured_output: { verdict: 'approve' } })
-    })
-    // 执行器构造时还没有测试台的虚拟时钟：转发到测试台的时钟。
-    let clock: NodeClock | undefined
-    const ex = createClaudeSdkExecutor({
-      home: r.home,
-      clock: {
-        now: () => clock?.now() ?? Date.now(),
-        setTimeout: (cb, ms) => (clock ?? { setTimeout: () => () => {} }).setTimeout(cb, ms),
-      },
-      query,
-      resolveRole: roleResolver(prReviewer()),
-      raindownCommand: ['raindown'],
-      gh: fakeGh({ pr: { ...fakeGh().state.pr, headRefOid: r.head } }).gh,
-      git: { env: gitEnv, run },
-      readProjectFile: async () => undefined,
-    })
-    // 记下第一次执行交给节点的结果，放行清理后先等它真正交出，再拨动时钟（清理里是真实的 git 命令）。
-    let firstDone: Promise<unknown> | undefined
-    const wrapped = {
-      ...ex,
-      run(c: ManagedContract, context: ExecutorContext) {
-        const started = ex.run(c, context)
-        firstDone ??= started.done
-        return started
-      },
-    }
-    const b = await bench({ executors: [wrapped] })
-    clock = b.clock
+    const { b, id, replyDuringCleanup, release } = await heldCleanupBench()
     try {
-      const id = await b.create({
-        goal: '审查 PR',
-        role: 'pr-reviewer',
-        executor: 'claude-sdk',
-        cwd: r.repo,
-        inputs: { review: { pr: PR_URL } },
-        no_progress_minutes: 1,
-      })
-      const blocked = await b.until(id, (t) => t.status === 'blocked', 5 * 60_000)
-      expect(blocked.blocked).toMatchObject({ reason: 'no_progress', lease_held: true })
-      crash()
-      // 等执行器走到清理（读审查元数据等真实文件操作在虚拟时钟之外进行）。
-      await cleanupReached
-      const sent = await b.api<{ ok: boolean }>('POST', `/v1/tasks/${id}/reply`, {
-        kind: 'text',
-        text: '用 main',
-      })
-      expect(sent.ok).toBe(true)
-      // 清理还没做完时续约已经取到回复。
-      await b.until(id, () => b.types(id).includes('task.reply_fetched'), 2 * 60_000)
-      await b.clock.advance(60_000)
-      releaseCleanup()
-      await firstDone
+      await replyDuringCleanup()
+      await release()
       const t = await b.until(id, (t) => t.status === 'done', 10 * 60_000)
       expect(t.attempt).toBe(2)
       // 第一次执行：不上报恢复，崩溃入账后带着回复重新排队（第二次执行同样按 1 分钟无进展判定，不在此核对）。
@@ -897,7 +911,20 @@ describe('崩溃后的清理期间收到回复', () => {
       expect(t.result?.review).toMatchObject({ verdict: 'approve' })
       expect(b.ledger.taskReplies(id).map((x) => x.state)).toEqual(['requeued'])
     } finally {
-      releaseCleanup()
+      await release()
+      await b.close()
+    }
+  })
+
+  test('清理一直不返回时停止节点：放弃租约后不再等这次送达，节点立即停下、不占执行槽', async () => {
+    const { b, replyDuringCleanup, release } = await heldCleanupBench()
+    try {
+      await replyDuringCleanup()
+      // 全程不放行清理：送达一直没有结果。放弃租约后已不能确认回复，不应等满送达放弃时限。
+      await b.node.stop()
+      expect(b.node.active()).toBe(0)
+    } finally {
+      await release()
       await b.close()
     }
   })

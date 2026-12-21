@@ -358,7 +358,7 @@ describe('送达与恢复', () => {
         'task.done',
         'task.attempt_ended',
       ])
-      expect(b.ledger.taskReplies(id).map((r) => r.state)).not.toContain('pending')
+      expect(b.ledger.taskReplies(id).map((r) => r.state)).toEqual(['dropped'])
       expect(t.lease).toBeNull()
       // 再过一段时间也不会重新派工。
       await b.clock.advance(5 * 60_000)

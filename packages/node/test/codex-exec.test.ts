@@ -913,6 +913,30 @@ describe('外层 seatbelt（worker-credential-isolation 4.3）', () => {
   })
   const cloneOf = (s: ReturnType<typeof setup>) => join(s.home, 'run/tasks/t-test/repo')
 
+  test('结束后清理期间迟到的回复先等结果', async () => {
+    const s = setup('send(resumed)', dfa)
+    const fake = fakeSandboxExec(s.dir)
+    const run = s.run({ ...s.ctx, hubUrl }, { ...s.options, isolation: isolation(s, fake.script) })
+    let settled = false
+    void run.done.then(() => {
+      settled = true
+    })
+    for await (const _ of run.activity) {
+      // 等 finish 关闭活动流。
+    }
+    const r = await run.deliver?.({
+      reply_id: 'r-late',
+      kind: 'text',
+      text: '迟到的回复',
+      by: 'user',
+    })
+    const atReturn = settled
+    const outcome = await run.done
+    expect(r).toBe('not_running')
+    expect(outcome).toMatchObject({ ok: true, data: { outcome: 'done' } })
+    expect(atReturn).toBe(true)
+  })
+
   test.each([
     ['开关关闭', false, 'danger-full-access'],
     ['开关关闭（read-only）', false, 'read-only'],

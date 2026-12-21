@@ -463,6 +463,11 @@ class LeaseRunner {
   private unacked: { reply_id: string; outcome: DeliverResult } | undefined
   /** 进行中的 deliver（后台执行，不阻塞续约）。 */
   private delivering: Promise<void> | undefined
+  /**
+   * 放弃租约时结束本地对进行中送达的等待：已不能再确认回复，执行器的清理可能迟迟不返回，
+   * 继续等会拖住 stop、占着执行槽。只在 release 时调用；继续持有租约的正常结束仍等送达确认。
+   */
+  private dropDelivery: (() => void) | undefined
   /** 已送进 worker 的输入（按 input_seq 只送一次）与待随续约确认的输入（harness-neutral 8.4）。 */
   private injected = new Set<number>()
   private inputAcks: number[] = []
@@ -546,6 +551,7 @@ class LeaseRunner {
 
   private release() {
     this.released = true
+    this.dropDelivery?.()
     this.cancelRenew()
     this.cancelTimeout()
     this.cancelIdle()
@@ -761,6 +767,10 @@ class LeaseRunner {
         record('not_running')
         resolve()
       }, deliverGiveUpMs)
+      this.dropDelivery = () => {
+        settle()
+        resolve()
+      }
       run.deliver(reply).then(
         (outcome) => {
           record(outcome)
@@ -778,6 +788,7 @@ class LeaseRunner {
         },
       )
     }).finally(() => {
+      this.dropDelivery = undefined
       this.delivering = undefined
     })
   }
