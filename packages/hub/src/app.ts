@@ -7,10 +7,14 @@ import {
   type ProtocolErrorCode,
   type Result,
   type RevokeTokenData,
+  type RoleWakeTestData,
+  readPrincipal,
   redactSecrets,
+  roleWakeTestData,
   type SessionBindingData,
   toJsonDocument,
   VERSION,
+  wakeTestHint,
 } from '@raindown/core'
 import type { Context } from 'hono'
 import { Hono } from 'hono'
@@ -18,7 +22,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { LedgerReader } from './ledger/port.ts'
 import { createMcpEntryRoutes, type McpEntryOptions, mcpOriginGuard } from './mcp-entry/index.ts'
 import { MCP_ENTRY_PATH } from './mcp-entry/origin.ts'
-import { type AuthInfo, asMiddleware, hubAuth } from './server/auth.ts'
+import { type AuthInfo, asMiddleware, hubAuth, userOnly } from './server/auth.ts'
 import type { HubClock } from './server/clock.ts'
 import { createEventsApp } from './server/events.ts'
 import type { TaskTokenAuthority } from './server/lease-tokens.ts'
@@ -32,6 +36,22 @@ import type { WakeTokenAuthority } from './server/wake-tokens.ts'
  *
  * 认证和 actor 先于所有 /v1 路由；账本与节点的子应用由 mount 组合。
  */
+
+/**
+ * 试一次叫醒的结果（与叫醒发送器 `test` 的返回同形）：`done` 带方式、结果码、用时，`secret_missing` 时另带
+ * 不含值的原因；`busy` 同一角色正在发；`not_configured` 没登记；`stopped` 中枢正在停止。
+ */
+export type WakeTestResult =
+  | {
+      status: 'done'
+      method: 'url' | 'command'
+      result: string
+      duration_ms: number
+      secret_reason?: 'missing' | 'invalid'
+    }
+  | { status: 'busy' }
+  | { status: 'not_configured' }
+  | { status: 'stopped' }
 
 export interface HubDeps {
   /** 中枢版本，默认 `@raindown/core` 的 VERSION。 */
@@ -66,6 +86,11 @@ export interface HubDeps {
   home?: string
   /** 网络入口的测试与预探选项（诊断记录、包住内部请求）；生产启动不传。 */
   mcpEntry?: McpEntryOptions
+  /**
+   * 试一次叫醒的发送入口（add-bot-access D12）：叫醒发送器的 `test`，与自动发送共用同一个占位。
+   * 不写账本、不写叫醒计划。不提供时接口返回 `internal_error`。
+   */
+  wakeTest?: (role: string) => Promise<WakeTestResult>
 }
 
 /** 以协议错误码返回失败响应，形态与 CLI `--json` 一致。 */
@@ -159,6 +184,60 @@ export function createHubApp(deps: HubDeps = {}): Hono {
         errorResponse,
       }),
     )
+  }
+  // 试一次叫醒（add-bot-access D12）：只给本人；按此刻的角色文件发一次，只回方式、结果码、用时和排查提示。
+  if (deps.home !== undefined) {
+    const home = deps.home
+    const wakeTest = deps.wakeTest
+    app.post(ENDPOINTS['role-wake-test'].path, userOnly('试一次叫醒'), async (c) => {
+      const id = c.req.param('id')
+      const read = await readPrincipal(home, id)
+      if (read.state === 'absent') {
+        return errorResponse(c, 'role_not_found', `没有角色 ${redactSecrets(id)}`)
+      }
+      if (read.state === 'invalid') {
+        return errorResponse(
+          c,
+          'invalid_role',
+          `角色 ${id} 的文件有问题，没有试发；请先用 raindown doctor 查看并改好角色文件`,
+        )
+      }
+      const notConfigured = () =>
+        errorResponse(
+          c,
+          'wake_not_configured',
+          `角色 ${id} 是自己来的，没有登记叫醒方式。请先用 raindown role edit ${id} --wake-url=地址 --wake-no-auth 登记。需要鉴权时把 --wake-no-auth 换成 --wake-auth=secret://路径。运行本机程序请用 --wake-command=程序的绝对路径`,
+        )
+      if (read.principal.wake === undefined) return notConfigured()
+      if (!wakeTest) {
+        return errorResponse(c, 'internal_error', '中枢没有接上叫醒发送，这次没有试发')
+      }
+      const outcome = await wakeTest(id)
+      if (outcome.status === 'busy') {
+        return errorResponse(
+          c,
+          'wake_busy',
+          `角色 ${id} 正在发送一次叫醒（有活时的通知或另一次试发），这次没有试发；请等它结束后再试`,
+        )
+      }
+      if (outcome.status === 'not_configured') return notConfigured()
+      if (outcome.status === 'stopped') {
+        return errorResponse(
+          c,
+          'hub_busy',
+          '中枢正在停止，无法确认这次试发的结果。请先检查接收端或命令的执行情况',
+        )
+      }
+      // 只挑公开字段：不把试发的内部结果（含密钥原因）整个展开。
+      const data: RoleWakeTestData = {
+        method: outcome.method,
+        result: outcome.result,
+        duration_ms: outcome.duration_ms,
+        hint: wakeTestHint(outcome.method, outcome.result, outcome.secret_reason),
+      }
+      // 与其他接口一样按协议模式校验出参。
+      return c.json({ ok: true as const, data: roleWakeTestData.parse(data) })
+    })
   }
   for (const { path, app: child } of deps.mount ?? []) app.route(path, child)
 

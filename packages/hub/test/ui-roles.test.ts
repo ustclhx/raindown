@@ -415,7 +415,7 @@ describe('撤销与删除', () => {
     const trial = await e.post('/ui/roles/bot2/trials')
     expect(trial.status).toBe(303)
     const runId = /\/trials\/([^?]+)/.exec(trial.location ?? '')?.[1] ?? ''
-    const shown = e.trials?.show('bot2', runId)
+    const shown = await e.trials?.show('bot2', runId)
     if (!shown?.ok) throw new Error('试单不在')
     const mainId = shown.data.main_task_id
     // 它在试单里提了一个问题：收件箱有一条带试单标记的提问。
@@ -543,7 +543,7 @@ describe('试单', () => {
     const page = await e.get(r.location ?? '')
     expect(page.status).toBe(200)
     const runId = /data-trial-page="([^"]+)"/.exec(page.html)?.[1] ?? ''
-    const shown = e.trials?.show('bot', runId)
+    const shown = await e.trials?.show('bot', runId)
     if (!shown?.ok) throw new Error('试单不在')
     expect(page.html).toContain(`这一轮的主任务 <code>${shown.data.main_task_id}</code>`)
     expect(page.html).toContain('data-trial-prompt')
@@ -692,7 +692,7 @@ describe('第 10B 节：试单进行中不报"没通过"、向导高亮、类别
     expect(trialPage.html).toContain('以上是打开页面这一刻的情况，不会自动更新')
 
     // 走完四步：全部通过，之后不再催刷新，主按钮回到角色页。
-    const shown = e.trials?.show('bot2', run)
+    const shown = await e.trials?.show('bot2', run)
     if (!shown?.ok) throw new Error('试单不在')
     const main = shown.data.main_task_id
     const claim = await e.roleCall(3, 'POST', `/v1/tasks/${main}/claim`, {})
@@ -730,7 +730,7 @@ describe('第 10B 节：试单进行中不报"没通过"、向导高亮、类别
     const finish = async (body: (main: string, claimId: string) => Record<string, unknown>) => {
       const started = await e.post('/ui/roles/bot2/trials')
       const run = runOf(started.location)
-      const shown = e.trials?.show('bot2', run)
+      const shown = await e.trials?.show('bot2', run)
       if (!shown?.ok) throw new Error('试单不在')
       const main = shown.data.main_task_id
       const claim = await e.roleCall(3, 'POST', `/v1/tasks/${main}/claim`, {})
@@ -787,7 +787,7 @@ describe('第 10B 节：试单进行中不报"没通过"、向导高亮、类别
     const html = (await e.get(started.location ?? '')).html
     expect(html).toContain('<h1>自动评审（bot）的试单</h1>')
     const run = runOf(started.location)
-    const main = e.trials?.show('bot', run)
+    const main = await e.trials?.show('bot', run)
     if (!main?.ok) throw new Error('试单不在')
     expect(html).not.toContain('这一轮的主任务编号')
     expect(html).toContain(`这一轮的主任务 <code>${main.data.main_task_id}</code>`)
@@ -823,7 +823,7 @@ describe('第 10B 节：试单进行中不报"没通过"、向导高亮、类别
     // 已有结束的试单结果：即使地址里指定了配置，也以第 5 步为准。
     const started = await e.post('/ui/roles/bot2/trials')
     const run = runOf(started.location)
-    const shown = e.trials?.show('bot2', run)
+    const shown = await e.trials?.show('bot2', run)
     if (!shown?.ok) throw new Error('试单不在')
     const main = shown.data.main_task_id
     const claim = await e.roleCall(3, 'POST', `/v1/tasks/${main}/claim`, {})

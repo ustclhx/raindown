@@ -151,6 +151,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `role-credentials-revoke`<br>`POST /v1/role-credentials/:id/revoke` | `404 not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `role-trials-create`<br>`POST /v1/roles/:id/trials` | `404 role_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `role-trials-show`<br>`GET /v1/roles/:id/trials/:run` | `404 not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `role-wake-test`<br>`POST /v1/roles/:id/wake-test` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `ui-login-code`<br>`POST /v1/ui/login-code` | `201` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `telegram-link-code`<br>`POST /v1/telegram/link-code` | `500 channel_unavailable` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `telegram-unlink`<br>`POST /v1/telegram/unlink` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |

@@ -1,0 +1,131 @@
+import { z } from 'zod'
+import { taskId, timestamp } from '../ledger/common.ts'
+
+/**
+ * 叫醒结果码、方式与最近记录（add-bot-access D12、D17）。单独成文件、只依赖 zod：账本协议（试单结果的叫醒情况）
+ * 要用它们，而 `wake.ts` 依赖的可见范围模块又引用协议，放在一起会形成循环引用。`wake.ts` 原样转出。
+ */
+
+/** 固定写法的叫醒结果码；另有 `http_<码>`、`exit_<码>`、`signal_<名>` 三种带值的写法。 */
+export const WAKE_RESULT_CODES = [
+  'ok',
+  'redirect_refused',
+  'timeout',
+  'unreachable',
+  'secret_missing',
+  'spawn_failed',
+  'skipped',
+] as const
+
+/** 叫醒结果码（不是接口错误码）。`skipped`：补发前核对已无需通知。 */
+export const wakeResultCode = z
+  .union([
+    z.enum(WAKE_RESULT_CODES),
+    z.string().regex(/^http_\d{3}$/),
+    z.string().regex(/^exit_[1-9]\d{0,2}$/),
+    z.string().regex(/^signal_SIG[A-Z0-9]+$/),
+  ])
+  .meta({
+    description:
+      'ok 成功；http_<码> 地址回了非 2xx；redirect_refused 地址要求跳转（不跟随）；timeout 超时；unreachable 连不上；secret_missing 鉴权密钥取不到；exit_<码> 命令非零退出；signal_<名> 命令被信号结束；spawn_failed 命令起不来；skipped 已无需通知',
+  })
+export type WakeResultCode = z.infer<typeof wakeResultCode>
+
+export const WAKE_METHODS = ['url', 'command'] as const
+export type WakeMethod = (typeof WAKE_METHODS)[number]
+
+/** 一条最近记录里列出的触发个数，超出只记数量（D12）。 */
+export const WAKE_RECENT_TRIGGERS_MAX = 10
+
+/** 能触发叫醒的事件类型（D8 的表）。 */
+export const WAKE_TRIGGER_EVENTS = [
+  'task.created',
+  'task.requeued',
+  'task.handed_off',
+  'task.unblocked',
+  'task.returned',
+] as const
+export type WakeTriggerEvent = (typeof WAKE_TRIGGER_EVENTS)[number]
+
+/**
+ * 一条最近的叫醒记录（只给本人看，只在内存里，D12）。设置指纹不在这里：它只放在发送器内部的记录上，
+ * 不进任何响应。
+ */
+export const wakeRecentRecord = z
+  .strictObject({
+    started_at: timestamp,
+    duration_ms: z
+      .number()
+      .int()
+      .min(0)
+      .nullable()
+      .meta({ description: '用时（毫秒）；还在进行时为空' }),
+    method: z.enum(WAKE_METHODS).meta({ description: 'url 调用地址，command 执行命令' }),
+    result: wakeResultCode.nullable().meta({ description: '结果码；还在进行时为空' }),
+    trigger: z.enum(['auto', 'test']).meta({ description: 'auto 有活时自动发，test 试一次叫醒' }),
+    triggers: z
+      .array(z.strictObject({ event: z.enum(WAKE_TRIGGER_EVENTS), task_id: taskId }))
+      .max(WAKE_RECENT_TRIGGERS_MAX)
+      .meta({ description: `触发它的事件类型与任务编号，最多 ${WAKE_RECENT_TRIGGERS_MAX} 个` }),
+    more_triggers: z
+      .number()
+      .int()
+      .min(0)
+      .meta({ description: `超出 ${WAKE_RECENT_TRIGGERS_MAX} 个的触发数量` }),
+  })
+  .meta({ title: '最近的叫醒记录' })
+export type WakeRecentRecord = z.infer<typeof wakeRecentRecord>
+
+/** 试一次叫醒里 `secret_missing` 的原因（不含值）：取不到或为空、值不能放进请求头。 */
+export type WakeTestSecretReason = 'missing' | 'invalid'
+
+/**
+ * 试一次叫醒（D12）的一句本机排查提示：发生了什么、接下来怎么查。只按方式、结果码和不含值的原因写，
+ * 不带地址、命令、鉴权引用、密钥值和对方的响应。命令行、接口与网页共用。
+ */
+export function wakeTestHint(
+  method: (typeof WAKE_METHODS)[number],
+  result: string,
+  secretReason?: WakeTestSecretReason,
+): string {
+  if (result === 'ok') {
+    return method === 'url'
+      ? '地址回了成功。之后有活时，中枢会按这个地址通知它'
+      : '命令以退出码 0 结束。之后有活时，中枢会运行这条命令通知它'
+  }
+  if (result === 'secret_missing') {
+    return secretReason === 'invalid'
+      ? '鉴权引用的密钥值不能放进请求头（含换行、首尾空白或非 ASCII 字符），这次没有发送：请用 raindown secrets set 重新存一个干净的值'
+      : '鉴权引用的密钥取不到，这次没有发送：请用 raindown secrets set 存好这个路径的值，再用 raindown hub status 确认没有缺失'
+  }
+  if (result === 'redirect_refused') {
+    return '地址要求跳转，中枢不跟随跳转：请把地址改成跳转之后的最终地址'
+  }
+  if (result === 'unreachable') {
+    return '连不上这个地址：请确认接收的一方正在运行，地址和端口写对了'
+  }
+  if (result === 'timeout') {
+    return method === 'url'
+      ? '地址 10 秒内没有回应：请确认接收的一方能很快回应（收到就回，再在后台干活）'
+      : '命令 30 秒内没有结束，已被中枢结束：叫醒命令应当很快返回，请把耗时的工作放到后台'
+  }
+  if (result === 'spawn_failed') {
+    return '命令起不来：请确认程序的路径存在、可以执行'
+  }
+  if (result === 'skipped') return '这次没有发送'
+  const http = /^http_(\d{3})$/.exec(result)
+  if (http) {
+    return http[1] === '401' || http[1] === '403'
+      ? `地址回了 ${http[1]}，对方拒绝了这次请求：请确认鉴权引用的密钥是对方要的值`
+      : `地址回了 ${http[1]}：请在接收的一方查看它为什么没有接受这次请求`
+  }
+  const exit = /^exit_(\d+)$/.exec(result)
+  if (exit) {
+    return `命令以退出码 ${exit[1]} 结束：请在本机终端直接运行这条命令查看输出`
+  }
+  const signal = /^signal_(\w+)$/.exec(result)
+  if (signal) {
+    return `命令被信号 ${signal[1]} 结束：请在本机终端直接运行这条命令，看它为什么被结束`
+  }
+  return '这次叫醒没有成功'
+}

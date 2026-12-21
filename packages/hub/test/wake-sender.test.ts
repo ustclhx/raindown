@@ -455,6 +455,73 @@ describe('试发与自动发送共用占位（3A.3）', () => {
     expect((await next).status).toBe('done')
   })
 
+  for (const method of ['url', 'command'] as const) {
+    test(`试发在途时中枢停止（${method === 'url' ? '地址' : '命令'}）：返回 stopped，记录仍按实际结果码`, async () => {
+      const transport: WakeTransport = {
+        url: (req) =>
+          new Promise<WakeHttpResult>((resolve) => {
+            req.signal?.addEventListener('abort', () => resolve('timeout'))
+          }),
+        command: () => {
+          const done = deferred<WakeCommandRun['done'] extends Promise<infer R> ? R : never>()
+          return { done: done.promise, stop: async () => done.resolve('signal_SIGTERM') }
+        },
+      }
+      const begun = deferred<void>()
+      const s = createWakeSender({
+        readWake: async () =>
+          method === 'url'
+            ? { url: 'http://127.0.0.1:9/hook', pickup_minutes: 15 }
+            : { command: ['/bin/poke'], pickup_minutes: 15 },
+        recheck: () => true,
+        secret: () => null,
+        transport: {
+          url: (req) => {
+            begun.resolve()
+            return transport.url(req)
+          },
+          command: (req) => {
+            begun.resolve()
+            return transport.command(req)
+          },
+        },
+      })
+      const pending = s.test('aa')
+      await begun.promise
+      await s.stop()
+      expect(await pending).toEqual({ status: 'stopped' })
+      expect(s.recent('aa').map((r) => [r.trigger, r.result])).toEqual([
+        ['test', method === 'url' ? 'timeout' : 'signal_SIGTERM'],
+      ])
+    })
+  }
+
+  test('正常的超时与命令自己退出：试发照常返回 done 和结果码，不是 stopped', async () => {
+    const results: Record<string, string> = { ur: 'timeout', cm: 'exit_3' }
+    const s = createWakeSender({
+      readWake: async (role) =>
+        role === 'ur'
+          ? { url: 'http://127.0.0.1:9/hook', pickup_minutes: 15 }
+          : { command: ['/bin/poke'], pickup_minutes: 15 },
+      recheck: () => true,
+      secret: () => null,
+      transport: {
+        url: async () => 'timeout',
+        command: () => ({
+          done: Promise.resolve('exit_3') as WakeCommandRun['done'],
+          stop: async () => {},
+        }),
+      },
+    })
+    for (const role of ['ur', 'cm']) {
+      const got = await s.test(role)
+      expect(got.status === 'done' && got.result).toBe(results[role] as string)
+    }
+    // 发送都已结束后再停：不影响已经拿到的结果。
+    await s.stop()
+    expect(s.recent('ur').map((r) => r.result)).toEqual(['timeout'])
+  })
+
   test('没有登记叫醒方式：not_configured，不占位', async () => {
     const t = controlledTransport()
     const s = make(t, { readWake: async () => null })

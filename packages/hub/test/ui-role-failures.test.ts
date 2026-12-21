@@ -345,7 +345,7 @@ describe('接不下去的试单', () => {
     const e = await setup()
     const started = await e.post('/ui/roles/bot2/trials')
     const run = /\/trials\/(tr-[0-9a-f]{12})/.exec(started.location ?? '')?.[1] ?? ''
-    const shown = e.trials?.show('bot2', run)
+    const shown = await e.trials?.show('bot2', run)
     if (!shown?.ok) throw new Error('试单不在')
     const main = shown.data.main_task_id
     expect((await e.roleCall(3, 'POST', `/v1/tasks/${main}/claim`, {})).status).toBe(200)
@@ -382,7 +382,7 @@ describe('接不下去的试单', () => {
     const e = await setup()
     const started = await e.post('/ui/roles/bot/trials')
     const run = /\/trials\/(tr-[0-9a-f]{12})/.exec(started.location ?? '')?.[1] ?? ''
-    const shown = e.trials?.show('bot', run)
+    const shown = await e.trials?.show('bot', run)
     if (!shown?.ok) throw new Error('试单不在')
     const main = shown.data.main_task_id
     expect((await e.roleCall(2, 'POST', `/v1/tasks/${main}/claim`, {})).status).toBe(200)
@@ -411,7 +411,7 @@ describe('接不下去的试单', () => {
     const e = await setup()
     const started = await e.post('/ui/roles/helper/trials')
     const run = /\/trials\/(tr-[0-9a-f]{12})/.exec(started.location ?? '')?.[1] ?? ''
-    const shown = e.trials?.show('helper', run)
+    const shown = await e.trials?.show('helper', run)
     if (!shown?.ok) throw new Error('试单不在')
     const main = shown.data.main_task_id
     expect((await e.roleCall(1, 'POST', `/v1/tasks/${main}/claim`, {})).status).toBe(200)

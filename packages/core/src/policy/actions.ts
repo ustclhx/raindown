@@ -30,12 +30,14 @@ export const COMMAND_ACTION_MAPPINGS: readonly CommandActionMapping[] = [
   { prefix: ['raindown', 'kb', 'proposals', 'accept'], action: 'proposal.decide' },
   { prefix: ['raindown', 'kb', 'proposals', 'reject'], action: 'proposal.decide' },
   { prefix: ['raindown', 'resource', 'transfer'], action: 'resource.transfer' },
-  // 角色管理（add-role-claims D18）：建、改、删角色，签发、撤销凭据，跑试单。list、show、config 不算。
+  // 角色管理（add-role-claims D18）：建、改、删角色，签发、撤销凭据，跑试单，试一次叫醒。list、show、config 不算。
   { prefix: ['raindown', 'role', 'add'], action: 'role.manage' },
   { prefix: ['raindown', 'role', 'edit'], action: 'role.manage' },
   { prefix: ['raindown', 'role', 'remove'], action: 'role.manage' },
   { prefix: ['raindown', 'role', 'credential'], action: 'role.manage' },
   { prefix: ['raindown', 'role', 'trial'], action: 'role.manage' },
+  // 试一次叫醒（add-bot-access D17）：会让中枢按角色文件发请求或运行命令。
+  { prefix: ['raindown', 'role', 'wake'], action: 'role.manage' },
   // 管理命令：中枢、token、策略、守护进程、MCP 服务、节点与初始化（raindown secrets 已映射为受保护的 secrets）。
   { prefix: ['raindown', 'hub'], action: 'raindown.admin' },
   { prefix: ['raindown', 'policy'], action: 'raindown.admin' },
@@ -100,6 +102,7 @@ export const RAINDOWN_TOOL_ACTIONS: Readonly<Record<string, string>> = {
   role_credential_issue: 'role.manage',
   role_credential_revoke: 'role.manage',
   role_trial_start: 'role.manage',
+  role_wake_test: 'role.manage',
 }
 
 /**

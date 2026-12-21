@@ -12,7 +12,15 @@ import {
 import { policyDecisionSchema } from '../policy/decide.ts'
 import { policyVersionSchema } from '../policy/version.ts'
 import { briefClaim, taskBriefSchema } from '../principals/brief.ts'
-import { PRINCIPAL_CAPABILITIES, PRINCIPAL_KINDS, principalId } from '../principals/types.ts'
+import {
+  PICKUP_MINUTES_MAX,
+  PICKUP_MINUTES_MIN,
+  PRINCIPAL_CAPABILITIES,
+  PRINCIPAL_KINDS,
+  principalId,
+  WAKE_COMMAND_ARGS_MAX,
+} from '../principals/types.ts'
+import { WAKE_METHODS, wakeRecentRecord, wakeResultCode } from '../principals/wake-result.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
 import {
@@ -1940,12 +1948,45 @@ export const listRolesData = z
   .meta({ title: 'GET /v1/roles' })
 export type ListRolesData = z.infer<typeof listRolesData>
 
+/**
+ * 角色登记的叫醒方式（add-bot-access D7），只出现在本人专用的响应里（角色管理接口）。
+ * 角色自己经任何入口读到的视图（会话绑定、任务历史、工具输出）都没有它。
+ */
+export const roleWakeView = z
+  .union([
+    z.strictObject({
+      url: z.string().meta({ description: '调用这个地址' }),
+      authorization: z
+        .string()
+        .optional()
+        .meta({ description: '鉴权引用（secret://<路径>）；不写表示不带鉴权' }),
+      pickup_minutes: z.number().int(),
+    }),
+    z.strictObject({
+      command: z.array(z.string()).meta({ description: '执行这条本机命令：程序与参数' }),
+      pickup_minutes: z.number().int(),
+    }),
+  ])
+  .meta({
+    title: '叫醒方式',
+    description:
+      'url 或 command 二选一；pickup_minutes 是从任务进入待领时起多久没来领就转给你（分钟）',
+  })
+export type RoleWakeView = z.infer<typeof roleWakeView>
+
 export const showRoleData = z
   .object({
     role: roleSummaryView,
     credentials: z
       .array(roleCredentialView)
       .meta({ description: '全部凭据，含已撤销的（按签发时间）' }),
+    wake: roleWakeView.nullable().meta({
+      description: '登记的叫醒方式；自己来（或角色文件有问题）为 null。只给本人看',
+    }),
+    recent_wakes: z.array(wakeRecentRecord).meta({
+      description:
+        '最近的叫醒记录（最多 20 条，按时间先后；只在内存里，中枢重启后清空）。只给本人看',
+    }),
   })
   .meta({ title: 'GET /v1/roles/:id' })
 export type ShowRoleData = z.infer<typeof showRoleData>
@@ -1994,6 +2035,49 @@ const roleFields = {
   claim_minutes: z.number().meta({ description: '领取时长（分钟），5–10080，缺省 120' }),
 }
 
+/**
+ * 叫醒选项（add-bot-access D7、D16）：中枢用 `applyWakeEdit` 按编辑语义组装成角色文件里的 `wake`，
+ * 这里只核对类型；孤立、混用的选项报用法错误，地址、引用、命令各项由角色文件的校验报 `invalid_role`。
+ */
+const wakeFields = {
+  wake_url: z
+    .string()
+    .max(4096)
+    .optional()
+    .meta({ description: '有活时调用这个地址；必须同时给 wake_auth 或 wake_no_auth' }),
+  wake_auth: z
+    .string()
+    .max(4096)
+    .optional()
+    .meta({ description: '调用地址时的鉴权引用 secret://<路径>（只能和 wake_url 一起给）' }),
+  wake_no_auth: z
+    .boolean()
+    .optional()
+    .meta({ description: '调用地址时不带鉴权（只能和 wake_url 一起给）' }),
+  wake_command: z
+    .string()
+    .max(4096)
+    .optional()
+    .meta({ description: '有活时执行这个本机程序（绝对路径）' }),
+  wake_arg: z
+    .array(z.string().max(4096))
+    .max(64)
+    .optional()
+    .meta({
+      description: `命令的参数，按顺序，最多 ${WAKE_COMMAND_ARGS_MAX} 个（只能和 wake_command 一起给）`,
+    }),
+  wake_self: z
+    .boolean()
+    .optional()
+    .meta({ description: '改成自己来：清除叫醒方式（不能和其他叫醒选项一起给）' }),
+  pickup_minutes: z
+    .number()
+    .optional()
+    .meta({
+      description: `从任务进入待领时起，多久没来领就转给你（分钟），${PICKUP_MINUTES_MIN}–${PICKUP_MINUTES_MAX}；只给它时保留原来的叫醒目标`,
+    }),
+}
+
 export const addRoleRequest = z
   .strictObject({
     id: z.string().max(200).meta({ description: '角色标识，2–24 个小写字母、数字或连字符' }),
@@ -2002,10 +2086,16 @@ export const addRoleRequest = z
     workspaces: roleFields.workspaces,
     can: roleFields.can.optional(),
     claim_minutes: roleFields.claim_minutes.optional(),
+    ...wakeFields,
   })
   .meta({ title: 'POST /v1/roles 请求体' })
 export type AddRoleRequest = z.infer<typeof addRoleRequest>
-export const addRoleData = z.object({ role: principalView }).meta({ title: 'POST /v1/roles' })
+const savedWake = roleWakeView
+  .nullable()
+  .meta({ description: '保存后的叫醒方式；自己来为 null。只给本人看' })
+export const addRoleData = z
+  .object({ role: principalView, wake: savedWake })
+  .meta({ title: 'POST /v1/roles' })
 export type AddRoleData = z.infer<typeof addRoleData>
 
 export const editRoleRequest = z
@@ -2015,15 +2105,17 @@ export const editRoleRequest = z
     workspaces: roleFields.workspaces.optional(),
     can: roleFields.can.optional(),
     claim_minutes: roleFields.claim_minutes.optional(),
+    ...wakeFields,
   })
   .refine((r) => Object.values(r).some((v) => v !== undefined), {
-    message: '至少要改一项：name、kind、workspaces、can 或 claim_minutes',
+    message: '至少要改一项：name、kind、workspaces、can、claim_minutes 或叫醒选项',
   })
   .meta({ title: 'POST /v1/roles/:id 请求体' })
 export type EditRoleRequest = z.infer<typeof editRoleRequest>
 export const editRoleData = z
   .object({
     role: principalView,
+    wake: savedWake,
     affected: affectedTasksView.meta({
       description: '去掉的项目里它手里的任务（没有去掉项目时为空）',
     }),
@@ -2100,6 +2192,24 @@ export const issueRoleCredentialData = z
   .meta({ title: 'POST /v1/roles/:id/credentials' })
 export type IssueRoleCredentialData = z.infer<typeof issueRoleCredentialData>
 
+// ---------- 试一次叫醒（add-bot-access D12） ----------
+
+/**
+ * 试一次叫醒的结果：方式、结果码、用时和一句本机排查提示。没有地址、命令、鉴权引用、密钥值，
+ * 也没有命令的输出或对方的响应。
+ */
+export const roleWakeTestData = z
+  .strictObject({
+    method: z
+      .enum(WAKE_METHODS)
+      .meta({ description: 'url 调用地址，command 执行本机命令（按此刻的角色文件）' }),
+    result: wakeResultCode,
+    duration_ms: z.number().int().nonnegative().meta({ description: '用时（毫秒）' }),
+    hint: z.string().meta({ description: '一句排查提示：发生了什么、接下来可以怎么查' }),
+  })
+  .meta({ title: 'POST /v1/roles/:id/wake-test' })
+export type RoleWakeTestData = z.infer<typeof roleWakeTestData>
+
 // ---------- 试单（add-role-claims D13） ----------
 
 export const trialRunId = z
@@ -2142,6 +2252,80 @@ export const TRIAL_CAPABILITIES = [
 export type TrialCapability = (typeof TRIAL_CAPABILITIES)[number]
 export const TRIAL_CAPABILITY_STATES = ['passed', 'not_passed', 'not_covered'] as const
 
+/**
+ * 试单里的叫醒情况与观察"叫醒返回成功，之后有领取"（add-bot-access D16）。按顺序判，前一步成立就停：
+ * `not_applicable` 自己来的角色；`not_woken` 本轮主任务入队时没有叫醒计划；`no_record` 最近记录里找不到
+ * 触发含本轮主任务、且设置指纹等于当前设置的那次叫醒；`in_progress` 那次还在进行；`failed` 那次没成功
+ * （写结果码）；`succeeded` 那次成功，`lit` 只在本轮主任务的有效领取严格晚于这次叫醒的开始时间时为真。
+ * 只有方式、时间、结果码，没有地址、命令、鉴权引用和对方的响应。它只是一项观察，不进试单四步的判定。
+ */
+const trialWakeMethod = z
+  .enum(WAKE_METHODS)
+  .meta({ description: '此刻角色登记的叫醒方式：url 调用地址，command 执行本机命令' })
+const trialWakeStartedAt = timestamp.meta({ description: '这次叫醒的开始时间' })
+const trialWakeDuration = z
+  .number()
+  .int()
+  .nonnegative()
+  .meta({ description: '这次叫醒的用时（毫秒）' })
+
+export const TRIAL_WAKE_STATES = [
+  'not_applicable',
+  'not_woken',
+  'no_record',
+  'in_progress',
+  'failed',
+  'succeeded',
+] as const
+export type TrialWakeState = (typeof TRIAL_WAKE_STATES)[number]
+
+export const trialWakeView = z
+  .discriminatedUnion('state', [
+    z
+      .strictObject({ state: z.literal('not_applicable') })
+      .meta({ description: '自己来的角色：不适用' }),
+    z
+      .strictObject({ state: z.literal('not_woken'), method: trialWakeMethod })
+      .meta({ description: '本轮主任务入队时没有叫醒计划（例如试单开始时角色还是自己来）' }),
+    z.strictObject({ state: z.literal('no_record'), method: trialWakeMethod }).meta({
+      description:
+        '没有这次的叫醒记录：之后又叫醒了很多次、触发编号被截断、中枢重启过，或叫醒设置在那之后改过',
+    }),
+    z
+      .strictObject({
+        state: z.literal('in_progress'),
+        method: trialWakeMethod,
+        started_at: trialWakeStartedAt,
+      })
+      .meta({ description: '叫醒还在进行' }),
+    z
+      .strictObject({
+        state: z.literal('failed'),
+        method: trialWakeMethod,
+        started_at: trialWakeStartedAt,
+        duration_ms: trialWakeDuration,
+        result: wakeResultCode,
+      })
+      .meta({ description: '叫醒没成功：result 是结果码' }),
+    z
+      .strictObject({
+        state: z.literal('succeeded'),
+        method: trialWakeMethod,
+        started_at: trialWakeStartedAt,
+        duration_ms: trialWakeDuration,
+        claimed_at: timestamp
+          .nullable()
+          .meta({ description: '本轮主任务被这个角色有效领取的时间；还没有领取为 null' }),
+        lit: z.boolean().meta({
+          description:
+            '"叫醒返回成功，之后有领取"是否点亮：领取严格晚于叫醒开始才点亮（领取早于叫醒响应返回也算，同一毫秒不算）；不证明领取是通知引起的',
+        }),
+      })
+      .meta({ description: '叫醒成功' }),
+  ])
+  .meta({ title: '试单里的叫醒情况' })
+export type TrialWakeView = z.infer<typeof trialWakeView>
+
 export const showRoleTrialData = z
   .object({
     role: principalId,
@@ -2180,6 +2364,10 @@ export const showRoleTrialData = z
         }),
       }),
     ),
+    wake: trialWakeView.meta({
+      description:
+        '叫醒情况与观察"叫醒返回成功，之后有领取"（只读；不影响四步判定，不证明领取由通知引起）',
+    }),
   })
   .meta({ title: 'GET /v1/roles/:id/trials/:run' })
 export type ShowRoleTrialData = z.infer<typeof showRoleTrialData>
@@ -2409,6 +2597,15 @@ export const ENDPOINTS = {
     role: 'deny',
     userOnly: true,
     response: showRoleTrialData,
+  },
+  // 试一次叫醒（add-bot-access D12）：本人主动点的一次发送，与自动通知共用同一个占位。
+  'role-wake-test': {
+    method: 'POST',
+    path: '/v1/roles/:id/wake-test',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    response: roleWakeTestData,
   },
   'ui-login-code': {
     method: 'POST',

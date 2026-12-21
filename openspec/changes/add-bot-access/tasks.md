@@ -179,21 +179,21 @@
 
 ## 3B-1. 试一次叫醒、编辑选项与展示（难，与 3B-2 同次合并）
 
-- [ ] 3B1.1 试一次叫醒：`ENDPOINTS` 加 `role-wake-test`（守卫表一行，D3）、操作 `role_wake_test`（`userOnly`，`cli/test/user-only-guard.test.ts` 有效样例）、命令 `raindown role wake <标识>`（超时 45 秒）；只返回方式、结果码、用时、排查提示；路由挂在 `hub/src/app.ts`。
-- [ ] 3B1.2 `role add/edit` 的公开选项按 D16 显式定义（`--wake-url=`、`--wake-auth=`、`--wake-no-auth`、`--wake-command=`、`--wake-arg=`、`--wake-self`、`--pickup-minutes`），操作输入经 `applyWakeEdit`。真实命令行测试：`--wake-arg=--mode=a`、`--wake-arg='two words'`、`--wake-arg="it's"` 原样写进文件并原样交给进程；分开写的 `--wake-arg --mode=a` 报用法错误；地址切换不写鉴权选项报用法错误、写了能保存；第 16 个 `--wake-arg` 被拒。
-- [ ] 3B1.3 `role_show` 输出 `wake` 与 `recent_wakes`（不含设置指纹）；会话绑定视图、任务历史、工具输出不含它们。
-- [ ] 3B1.4 策略：`raindown role wake` 与工具 `role_wake_test` → `role.manage`，通配规则不自动放行。
-- [ ] 3B1.5 `role-identity`"已有叫 wake 的角色"的命令部分。
-- [ ] 3B1.6 **先于 3B-2 交付**：试单结果 `showRoleTrialData`（`core/src/ledger/protocol.ts` 第 2113–2153 行）加叫醒情况与观察的响应模式（D16 五个分支的枚举与字段），重生成 `schemas/`；`core/src/ops/roles.ts` 第 367–399 行试单结果的命令行显示加这两项的文字。用固定值的夹具测模式和显示；真实的值由 3B-2 填。
+- [x] 3B1.1 试一次叫醒：`ENDPOINTS` 加 `role-wake-test`（守卫表一行，D3）、操作 `role_wake_test`（`userOnly`，`cli/test/user-only-guard.test.ts` 有效样例）、命令 `raindown role wake <标识>`（超时 45 秒）；只返回方式、结果码、用时、排查提示；路由挂在 `hub/src/app.ts`。
+- [x] 3B1.2 `role add/edit` 的公开选项按 D16 显式定义（`--wake-url=`、`--wake-auth=`、`--wake-no-auth`、`--wake-command=`、`--wake-arg=`、`--wake-self`、`--pickup-minutes`），操作输入经 `applyWakeEdit`。真实命令行测试：`--wake-arg=--mode=a`、`--wake-arg='two words'`、`--wake-arg="it's"` 原样写进文件并原样交给进程；分开写的 `--wake-arg --mode=a` 报用法错误；地址切换不写鉴权选项报用法错误、写了能保存；第 16 个 `--wake-arg` 被拒。
+- [x] 3B1.3 `role_show` 输出 `wake` 与 `recent_wakes`（不含设置指纹）；会话绑定视图、任务历史、工具输出不含它们。
+- [x] 3B1.4 策略：`raindown role wake` 与工具 `role_wake_test` → `role.manage`，通配规则不自动放行。
+- [x] 3B1.5 `role-identity`"已有叫 wake 的角色"的命令部分。
+- [x] 3B1.6 **先于 3B-2 交付**：试单结果 `showRoleTrialData`（`core/src/ledger/protocol.ts` 第 2113–2153 行）加叫醒情况与观察的响应模式（D16 五个分支的枚举与字段），重生成 `schemas/`；`core/src/ops/roles.ts` 第 367–399 行试单结果的命令行显示加这两项的文字。用固定值的夹具测模式和显示；真实的值由 3B-2 填。
 
 ## 3B-2. 写入点、接线与启用（难，与 3B-1 同次合并）
 
-- [ ] 3B2.1 全部入队写入点（D8 写入点表）：普通建单（`delivery/service.ts` 第 708–753 行）、本人重试（`ledger/tasks.ts` 第 576–614 行，先读后写）、放回（`delivery/service.ts` 第 1111–1227 行，先读后写）、**试单**（`principals/trial.ts` 第 282–333 行自己的 `appendMany`，只给主任务）；调用方类别显式传入 `planWake`，取自 `callerFrom`；同步事务里不 `await`。
-- [ ] 3B2.2 写入点测试：本人建单正例；降级身份、主管不写计划；代交凭据的角色建单获准但没有计划；`aa`、`bb` 互建若干张零通知零计时，随后本人转给 `bb` 恰好一次；三个外部请求夹带 `wake_plan` 被拒、序号不变；试单接口传入的外部值不起作用；**真实 `trials.start`** 的账本只有主任务带计划、对照没有、接收端恰好一次、上一轮试单的结束事件不触发；放回：原指派 `aa` → 转给 `bb` → 本人放回 `aa`，时长用此刻 `aa` 的值；原来没有指派的放回没有计划；读文件失败后重试成功；读文件期间任务被领走。`role-wake` 里"`aa` 零次"的计数从第一次建单的发送结束后开始。
-- [ ] 3B2.3 `hub/src/wake/` 接账本订阅（只在提交后、重建不触发）→ `wakeTargets` → 3A 的发送器；补发前的重核接上账本与可见性；回答同批 `replied`/`unblocked` 与退回只在本人操作时叫醒；`server/run.ts` 的启动顺序与 D11 的停止顺序；`sweepPickupOverdue` 接进 `delivery/expiry.ts` 的清扫。三件事在本次合并一起启用，`hub/test/wake-not-enabled.test.ts` 反转。
-- [ ] 3B2.4 试单观察（D16 的五步顺序）：按 3B1.6 定好的类型填值，用真实接口和 `raindown role trial show` 测；每个分支一例；地址 A 换 B 后不点亮；同一毫秒；领取早于响应返回；四步判定不变，不向账本写发送结果。
-- [ ] 3B2.5 密钥真实换值（D17）：保留引用，临时接收端只记"`Authorization` 是否等于期望值"：初值、新值、解密失败仍是最后成功值；每次换值后用密钥服务现有的 `onChange` 回调确认加载完成再派单，不用状态字段判断。另测"不再用这个引用"的三种做法：改 `--wake-no-auth` 一次请求无 `Authorization`、改 `--wake-self` 零请求、保留引用而库里没值记 `secret_missing`。
-- [ ] 3B2.6 中枢停止时回收叫醒（`hub-daemon` 场景），用真实停止。
+- [x] 3B2.1 全部入队写入点（D8 写入点表）：普通建单（`delivery/service.ts` 第 708–753 行）、本人重试（`ledger/tasks.ts` 第 576–614 行，先读后写）、放回（`delivery/service.ts` 第 1111–1227 行，先读后写）、**试单**（`principals/trial.ts` 第 282–333 行自己的 `appendMany`，只给主任务）；调用方类别显式传入 `planWake`，取自 `callerFrom`；同步事务里不 `await`。
+- [x] 3B2.2 写入点测试：本人建单正例；降级身份、主管不写计划；代交凭据的角色建单获准但没有计划；`aa`、`bb` 互建若干张零通知零计时，随后本人转给 `bb` 恰好一次；三个外部请求夹带 `wake_plan` 被拒、序号不变；试单接口传入的外部值不起作用；**真实 `trials.start`** 的账本只有主任务带计划、对照没有、接收端恰好一次、上一轮试单的结束事件不触发；放回：原指派 `aa` → 转给 `bb` → 本人放回 `aa`，时长用此刻 `aa` 的值；原来没有指派的放回没有计划；读文件失败后重试成功；读文件期间任务被领走。`role-wake` 里"`aa` 零次"的计数从第一次建单的发送结束后开始。
+- [x] 3B2.3 `hub/src/wake/` 接账本订阅（只在提交后、重建不触发）→ `wakeTargets` → 3A 的发送器；补发前的重核接上账本与可见性；回答同批 `replied`/`unblocked` 与退回只在本人操作时叫醒；`server/run.ts` 的启动顺序与 D11 的停止顺序；`sweepPickupOverdue` 接进 `delivery/expiry.ts` 的清扫。三件事在本次合并一起启用，`hub/test/wake-not-enabled.test.ts` 反转。
+- [x] 3B2.4 试单观察（D16 的五步顺序）：按 3B1.6 定好的类型填值，用真实接口和 `raindown role trial show` 测；每个分支一例；地址 A 换 B 后不点亮；同一毫秒；领取早于响应返回；四步判定不变，不向账本写发送结果。
+- [x] 3B2.5 密钥真实换值（D17）：保留引用，临时接收端只记"`Authorization` 是否等于期望值"：初值、新值、解密失败仍是最后成功值；每次换值后用密钥服务现有的 `onChange` 回调确认加载完成再派单，不用状态字段判断。另测"不再用这个引用"的三种做法：改 `--wake-no-auth` 一次请求无 `Authorization`、改 `--wake-self` 零请求、保留引用而库里没值记 `secret_missing`。
+- [x] 3B2.6 中枢停止时回收叫醒（`hub-daemon` 场景），用真实停止。
 
 **3B 完成标准**（两人合在一起）：`role-wake` 其余场景（"叫醒方式的编辑"命令行部分、"叫醒设置只给本人看""入队时记下叫醒计划"（本节验事件、通知和到期；其中"角色建的任务"与"角色建的任务被本人放回"两个场景里任务页上的提示归第 6 节）"什么算有活""密钥不存在""换值真的生效""中枢停止时回收叫醒""试一次叫醒""通知不影响裁决"）、`task-ledger`"入队事件的叫醒计划"中写入点的场景、`hub-daemon`"叫醒与没人来领的定时工作"、`policy-engine`"试一次叫醒的命令"、`role-onboarding`"试单里的叫醒观察"、`role-visibility` 守卫表 `wake-test` 一行有测试；`trial.ts`、`run.ts`、`app.ts`、协议与生成物各只由上表写的那一人改过。
 

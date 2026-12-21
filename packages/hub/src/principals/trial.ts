@@ -1,11 +1,13 @@
 import { randomBytes, randomInt } from 'node:crypto'
 import {
+  type DeliveryContract,
   fail,
   isTerminalStatus,
   type LedgerEvent,
   loadPrincipal,
   ok,
   type Principal,
+  planWake,
   type Result,
   type RoleTaskLookup,
   redactSecrets,
@@ -13,16 +15,22 @@ import {
   type StartRoleTrialData,
   type TaskView,
   TRIAL_DELIVERABLE,
+  type TrialWakeView,
   trialDecoyContract,
   trialMainContract,
   trialPrompt,
   trialResult,
   trialRunId,
+  type WakeConfig,
+  type WakePlan,
+  type WakeRecentRecord,
+  wakePlanOf,
 } from '@raindown/core'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { generateTaskId } from '../ledger/tasks.ts'
 import type { HubLogger } from '../server/maintenance.ts'
 import type { HubTokenStore } from '../server/tokens.ts'
+import type { WakeSender } from '../wake/sender.ts'
 
 /**
  * 试单（add-role-claims D13）：跑试单、看结果、删除角色时结束试单，以及读任务时记下的两步观察。
@@ -48,6 +56,8 @@ export interface TrialServiceDeps {
   newRunId?: () => string
   newCode?: () => string
   newTaskId?: (nowMs: number) => string
+  /** 叫醒发送器的最近记录（试单结果里的叫醒观察，add-bot-access D16）；不提供时当作没有记录。 */
+  wakes?: Pick<WakeSender, 'recentWithSettings'>
 }
 
 /**
@@ -63,7 +73,7 @@ export type TrialContinuation =
 
 export interface TrialService {
   start(roleId: string): Promise<Result<StartRoleTrialData>>
-  show(roleId: string, runId: string): Result<ShowRoleTrialData>
+  show(roleId: string, runId: string): Promise<Result<ShowRoleTrialData>>
   continuation(roleId: string, runId: string): Promise<Result<TrialContinuation>>
 }
 
@@ -224,12 +234,12 @@ export function observeDecoyRead(
 const trialNotFound = (roleId: string, runId: string) =>
   fail('failure', 'not_found', `角色 ${redactSecrets(roleId)} 没有试单 ${redactSecrets(runId)}`)
 
-/** 试单结果（D13）：四步各自是否通过及时间、所用凭据、服务用时，只点亮实测通过的能力。 */
+/** 试单结果（D13）：四步各自是否通过及时间、所用凭据、服务用时，只点亮实测通过的能力。叫醒情况由 `show` 另算。 */
 export function trialView(
   roleId: string,
   run: { main: TaskView; decoy: TaskView | null },
   events: readonly LedgerEvent[],
-): ShowRoleTrialData {
+): Omit<ShowRoleTrialData, 'wake'> {
   const { main, decoy } = run
   const contract = main.contract.kind === 'delivery' ? main.contract : null
   const result = trialResult(events, contract ?? {})
@@ -270,6 +280,52 @@ export function trialView(
   }
 }
 
+/**
+ * 试单结果里的叫醒观察（add-bot-access D16），按顺序判，前一步成立就停：
+ * 1. 此刻是自己来的角色：不适用；
+ * 2. 本轮主任务的 `task.created` 没有叫醒计划：这次试单没有叫醒；
+ * 3. 最近记录里找触发含本轮主任务、且按当前设置发出的那次（`recent` 已按设置指纹筛过）；找不到：没有记录；
+ * 4. 那次还在进行，或没成功（含"已无需通知"）；
+ * 5. 成功：本轮主任务被该角色有效领取（四步里"领取"那一步）的时间严格晚于这次叫醒的开始时间才点亮；
+ *    领取早于响应返回也算，同一毫秒不算。
+ * 只是一项观察：不改变四步判定，也不写账本。
+ */
+export function trialWake(
+  mainId: string,
+  events: readonly LedgerEvent[],
+  current: WakeConfig | null,
+  recent: readonly WakeRecentRecord[],
+  view: Pick<ShowRoleTrialData, 'steps'>,
+): TrialWakeView {
+  if (current === null) return { state: 'not_applicable' }
+  const method = 'command' in current ? ('command' as const) : ('url' as const)
+  const created = events.find((e) => e.type === 'task.created')
+  if (!created || wakePlanOf(created) === null) return { state: 'not_woken', method }
+  const hit = recent.findLast((r) => r.triggers.some((t) => t.task_id === mainId))
+  if (!hit) return { state: 'no_record', method }
+  if (hit.result === null || hit.duration_ms === null) {
+    return { state: 'in_progress', method, started_at: hit.started_at }
+  }
+  if (hit.result !== 'ok') {
+    return {
+      state: 'failed',
+      method,
+      started_at: hit.started_at,
+      duration_ms: hit.duration_ms,
+      result: hit.result,
+    }
+  }
+  const claimedAt = view.steps.claimed.at
+  return {
+    state: 'succeeded',
+    method,
+    started_at: hit.started_at,
+    duration_ms: hit.duration_ms,
+    claimed_at: claimedAt,
+    lit: claimedAt !== null && Date.parse(claimedAt) > Date.parse(hit.started_at),
+  }
+}
+
 export function createTrialService(deps: TrialServiceDeps): TrialService {
   const { ledger, tokens } = deps
   const now = deps.now ?? Date.now
@@ -304,26 +360,42 @@ export function createTrialService(deps: TrialServiceDeps): TrialService {
           runId = newRunId()
         }
         const old = supersedeDrafts(ledger, role.id)
-        const created = (id: string, contract: unknown): EventInput =>
+        const created = (id: string, contract: unknown, plan: WakePlan | null): EventInput =>
           ({
             type: 'task.created',
             task_id: id,
             workspace,
-            payload: { contract, deliverable: TRIAL_DELIVERABLE },
+            payload: {
+              contract,
+              deliverable: TRIAL_DELIVERABLE,
+              ...(plan ? { wake_plan: plan } : {}),
+            },
           }) as EventInput
+        const mainContract = trialMainContract({
+          workspace,
+          roleId: role.id,
+          runId,
+          code: newCode(),
+          decoyId: decoyId.data,
+        })
+        // 叫醒计划（add-bot-access D8）：用试单开始时已加载的角色文件，只给主任务算；对照任务不写。
+        // 试单接口只给本人（路由的守卫），两条都由本人写，调用方类别因此是本人；接口不读请求体。
+        const plan = (contract: DeliveryContract) =>
+          planWake(
+            { type: 'task.created' },
+            'user',
+            {
+              kind: 'delivery',
+              assignee: contract.assignee ?? null,
+              trial_part: contract.trial?.part ?? null,
+            },
+            role,
+          )
+        const decoyContract = trialDecoyContract({ workspace, runId })
         const drafts = [
           ...old.drafts,
-          created(
-            mainId.data,
-            trialMainContract({
-              workspace,
-              roleId: role.id,
-              runId,
-              code: newCode(),
-              decoyId: decoyId.data,
-            }),
-          ),
-          created(decoyId.data, trialDecoyContract({ workspace, runId })),
+          created(mainId.data, mainContract, plan(mainContract)),
+          created(decoyId.data, decoyContract, plan(decoyContract)),
         ]
         const written = ledger.appendMany(drafts, {
           actor: 'user',
@@ -343,7 +415,7 @@ export function createTrialService(deps: TrialServiceDeps): TrialService {
     },
 
     async continuation(roleId, runId) {
-      const shown = service.show(roleId, runId)
+      const shown = await service.show(roleId, runId)
       if (!shown.ok) return shown
       const trial = shown.data
       if (trial.finished || isTerminalStatus(trial.status)) {
@@ -370,15 +442,25 @@ export function createTrialService(deps: TrialServiceDeps): TrialService {
       return ok({ continuable: true })
     },
 
-    show(roleId, runId) {
+    async show(roleId, runId) {
       if (!trialRunId.safeParse(runId).success) {
         return fail('usage', 'invalid_arguments', '试单编号应为 tr- 加 12 位十六进制')
       }
+      const before = ledger.trialRun(runId).main
+      if (before?.contract.kind !== 'delivery' || before.contract.assignee !== roleId) {
+        return trialNotFound(roleId, runId)
+      }
+      // 叫醒观察要看此刻的角色文件（方式与设置指纹）：先读文件，再同步取账本与最近记录。
+      const loaded = await principals(roleId)
+      const current = loaded.ok ? (loaded.data.wake ?? null) : null
       const { main, decoy } = ledger.trialRun(runId)
       if (main?.contract.kind !== 'delivery' || main.contract.assignee !== roleId) {
         return trialNotFound(roleId, runId)
       }
-      return ok(trialView(roleId, { main, decoy }, ledger.taskEvents(main.id)))
+      const events = ledger.taskEvents(main.id)
+      const view = trialView(roleId, { main, decoy }, events)
+      const recent = current === null ? [] : (deps.wakes?.recentWithSettings(roleId, current) ?? [])
+      return ok({ ...view, wake: trialWake(main.id, events, current, recent, view) })
     },
   }
   return service

@@ -1,8 +1,8 @@
 /**
  * 叫醒发送器（add-bot-access D9–D12）：每个角色一个同步占位，在途期间来的触发合并成随后一轮，
- * 每轮开始前逐个重核；最近记录与设置指纹只在内存里。
+ * 每轮先现读设置（唯一的等待），再同步逐个重核、立即发出；最近记录与设置指纹只在内存里。
  *
- * 这里只是可直接调用的模块：不订阅账本、不接定时、不接接口和命令（3B 接线）。
+ * 这里只是可直接调用的模块：订阅账本、接试发接口由 `wake/service.ts` 与 `server/run.ts` 负责。
  * 触发用 `core/src/principals/wake.ts` 的 `WakeTrigger`（入队触发带入队事件序号，持有触发带领取编号）；
  * 重核函数、读角色文件、取密钥值都由调用方注入。
  *
@@ -49,9 +49,11 @@ export interface WakeSenderOptions {
   readWake(role: string): Promise<WakeConfig | null>
   /**
    * 补发前重核一个触发（D12）：入队触发按入队事件序号核对任务仍待领、最近一次入队仍是它；
-   * 持有触发按领取编号核对领取仍有效、持有人仍是该角色且看得见任务。
+   * 持有触发按领取编号核对领取仍有效、持有人仍是该角色。两种都核对角色此刻看得见任务。
+   * 必须同步：每轮在 `readWake` 之后同步核完整批、同步发出，核完到发出之间不再等待。
+   * 可见性用的角色文件就是这一轮 `readWake` 刚读的那份（同一角色的各轮严格串行）。
    */
-  recheck(role: string, trigger: WakeTrigger): boolean | Promise<boolean>
+  recheck(role: string, trigger: WakeTrigger): boolean
   /** 从密钥服务内存里取 `authorization` 引用的值（路径不带 `secret://`）；取不到返回 null 或 undefined。 */
   secret(path: string): string | null | undefined
   /** 命令的工作目录：使用者主目录。默认 `os.homedir()`。 */
@@ -90,7 +92,10 @@ export type WakeTestOutcome =
 export interface WakeSender {
   /** 放入一个触发（同步，不等待发送）。没有在途时立即占位、取走整个待发集合开始一轮。 */
   enqueue(role: string, trigger: WakeTrigger): void
-  /** 试一次叫醒：与自动发送共用占位；有在途时 `busy`，没登记 `wake` 时 `not_configured`。 */
+  /**
+   * 试一次叫醒：与自动发送共用占位；有在途时 `busy`，没登记 `wake` 时 `not_configured`；
+   * 开始前已停止、或在途时被中枢停止取消时 `stopped`（拿不到对方的结果）。
+   */
   test(role: string): Promise<WakeTestOutcome>
   /** 这个角色最近的记录（按时间先后，最多 20 条）。不含设置指纹。 */
   recent(role: string): WakeRecentRecord[]
@@ -124,6 +129,8 @@ export function wakeSettingsFingerprint(wake: WakeConfig): string {
 interface SendOutcome {
   result: WakeResultCode
   secret_reason?: WakeSecretReason
+  /** 这次在途发送是被中枢停止取消的（结果码仍按实际记，如地址方式记 timeout）。 */
+  stopped?: true
 }
 
 const missingSecret = (reason: WakeSecretReason): SendOutcome => ({
@@ -140,8 +147,11 @@ interface InternalRecord {
 interface Slot {
   busy: boolean
   pending: Map<string, WakeTrigger>
-  /** 在途发送的取消（中枢停止时用），带方式，停止时按"地址在前、命令在后"两轮执行。 */
-  cancel: { method: WakeMethod; run: () => Promise<void> } | null
+  /**
+   * 在途发送的取消（中枢停止时用），带方式，停止时按"地址在前、命令在后"两轮执行；
+   * `byStop` 记下这次发送是否真被停止取消过，试一次叫醒据此回 stopped 而不是对方的结果。
+   */
+  cancel: { method: WakeMethod; run: () => Promise<void>; byStop: boolean } | null
   /** 当前这一轮（含之后同步接续的各轮）结束的信号。 */
   idle: Promise<void> | null
 }
@@ -213,7 +223,14 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
         timeoutMs: commandTimeoutMs,
         killGraceMs,
       })
-      slot.cancel = { method: 'command', run: () => run.stop() }
+      slot.cancel = {
+        method: 'command',
+        byStop: false,
+        run() {
+          this.byStop = run.canCancel ?? true
+          return run.stop()
+        },
+      }
       return { result: await run.done }
     }
     // 只解析一次：检查鉴权条件与发送用同一个 URL 对象。
@@ -237,7 +254,14 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
       authorization = value
     }
     const abort = new AbortController()
-    slot.cancel = { method: 'url', run: async () => abort.abort() }
+    slot.cancel = {
+      method: 'url',
+      byStop: false,
+      async run() {
+        this.byStop = true
+        abort.abort()
+      },
+    }
     const result = await transport.url({
       url,
       body: wakeNotificationBody(role),
@@ -262,10 +286,13 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
     } catch {
       outcome = { result: 'command' in wake ? 'spawn_failed' : 'unreachable' }
     }
+    const byStop =
+      slot.cancel?.byStop === true &&
+      (slot.cancel.method === 'command' || outcome.result === 'timeout')
     slot.cancel = null
     rec.record.duration_ms = Math.max(0, Math.round(now() - started))
     rec.record.result = outcome.result
-    return outcome
+    return byStop ? { ...outcome, stopped: true } : outcome
   }
 
   const readWakeSafe = async (role: string): Promise<WakeConfig | null> => {
@@ -276,22 +303,23 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
     }
   }
 
-  const recheckSafe = async (role: string, t: WakeTrigger): Promise<boolean> => {
+  const recheckSafe = (role: string, t: WakeTrigger): boolean => {
     try {
-      return (await o.recheck(role, t)) === true
+      return o.recheck(role, t) === true
     } catch {
       return false
     }
   }
 
-  /** 一轮自动发送：重核、现读设置、发送。 */
+  /**
+   * 一轮自动发送：先现读设置（这一轮唯一的等待），再对整批做一次同步的账本与可见性重核，
+   * 随即同步发出（`send` 在第一次等待之前就交给了传输）；核完到发出之间没有任何等待。
+   */
   const runRound = async (role: string, slot: Slot, batch: WakeTrigger[]): Promise<void> => {
-    const valid: WakeTrigger[] = []
-    for (const t of batch) if (await recheckSafe(role, t)) valid.push(t)
-    if (stopped) return
     const wake = await readWakeSafe(role)
     // 角色已没有 `wake` 或已删除：跳过发送，已经记下的计时照旧（由账本决定）。
     if (wake === null || stopped) return
+    const valid = batch.filter((t) => recheckSafe(role, t))
     if (valid.length === 0) {
       const rec = startRecord(role, wake, 'auto', batch)
       rec.record.duration_ms = 0
@@ -347,6 +375,8 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
         if (stopped) return { status: 'stopped' }
         const rec = startRecord(role, wake, 'test', [])
         const sent = await sendAndRecord(role, wake, slot, rec)
+        // 在途时被中枢停止取消：拿不到对方的结果，不能把取消说成对方超时或失败。
+        if (sent.stopped) return { status: 'stopped' }
         return {
           status: 'done',
           method: rec.record.method,
@@ -385,7 +415,9 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
       const waits: Promise<unknown>[] = []
       for (const method of ['url', 'command'] as const) {
         for (const { cancel } of slots.values()) {
-          if (cancel?.method === method) waits.push(cancel.run())
+          if (cancel?.method === method) {
+            waits.push(cancel.run())
+          }
         }
       }
       for (const { idle } of slots.values()) if (idle) waits.push(idle)

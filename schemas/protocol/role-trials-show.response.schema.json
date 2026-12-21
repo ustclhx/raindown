@@ -290,6 +290,226 @@
             ],
             "additionalProperties": false
           }
+        },
+        "wake": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "const": "not_applicable"
+                }
+              },
+              "required": [
+                "state"
+              ],
+              "additionalProperties": false,
+              "description": "自己来的角色：不适用"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "const": "not_woken"
+                },
+                "method": {
+                  "type": "string",
+                  "enum": [
+                    "url",
+                    "command"
+                  ],
+                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 执行本机命令"
+                }
+              },
+              "required": [
+                "state",
+                "method"
+              ],
+              "additionalProperties": false,
+              "description": "本轮主任务入队时没有叫醒计划（例如试单开始时角色还是自己来）"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "const": "no_record"
+                },
+                "method": {
+                  "type": "string",
+                  "enum": [
+                    "url",
+                    "command"
+                  ],
+                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 执行本机命令"
+                }
+              },
+              "required": [
+                "state",
+                "method"
+              ],
+              "additionalProperties": false,
+              "description": "没有这次的叫醒记录：之后又叫醒了很多次、触发编号被截断、中枢重启过，或叫醒设置在那之后改过"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "const": "in_progress"
+                },
+                "method": {
+                  "type": "string",
+                  "enum": [
+                    "url",
+                    "command"
+                  ],
+                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 执行本机命令"
+                },
+                "started_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                  "description": "这次叫醒的开始时间"
+                }
+              },
+              "required": [
+                "state",
+                "method",
+                "started_at"
+              ],
+              "additionalProperties": false,
+              "description": "叫醒还在进行"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "const": "failed"
+                },
+                "method": {
+                  "type": "string",
+                  "enum": [
+                    "url",
+                    "command"
+                  ],
+                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 执行本机命令"
+                },
+                "started_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                  "description": "这次叫醒的开始时间"
+                },
+                "duration_ms": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "这次叫醒的用时（毫秒）"
+                },
+                "result": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "ok",
+                        "redirect_refused",
+                        "timeout",
+                        "unreachable",
+                        "secret_missing",
+                        "spawn_failed",
+                        "skipped"
+                      ]
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^http_\\d{3}$"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^exit_[1-9]\\d{0,2}$"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^signal_SIG[A-Z0-9]+$"
+                    }
+                  ],
+                  "description": "ok 成功；http_<码> 地址回了非 2xx；redirect_refused 地址要求跳转（不跟随）；timeout 超时；unreachable 连不上；secret_missing 鉴权密钥取不到；exit_<码> 命令非零退出；signal_<名> 命令被信号结束；spawn_failed 命令起不来；skipped 已无需通知"
+                }
+              },
+              "required": [
+                "state",
+                "method",
+                "started_at",
+                "duration_ms",
+                "result"
+              ],
+              "additionalProperties": false,
+              "description": "叫醒没成功：result 是结果码"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "const": "succeeded"
+                },
+                "method": {
+                  "type": "string",
+                  "enum": [
+                    "url",
+                    "command"
+                  ],
+                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 执行本机命令"
+                },
+                "started_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                  "description": "这次叫醒的开始时间"
+                },
+                "duration_ms": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "这次叫醒的用时（毫秒）"
+                },
+                "claimed_at": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                      "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "本轮主任务被这个角色有效领取的时间；还没有领取为 null"
+                },
+                "lit": {
+                  "type": "boolean",
+                  "description": "\"叫醒返回成功，之后有领取\"是否点亮：领取严格晚于叫醒开始才点亮（领取早于叫醒响应返回也算，同一毫秒不算）；不证明领取是通知引起的"
+                }
+              },
+              "required": [
+                "state",
+                "method",
+                "started_at",
+                "duration_ms",
+                "claimed_at",
+                "lit"
+              ],
+              "additionalProperties": false,
+              "description": "叫醒成功"
+            }
+          ],
+          "title": "试单里的叫醒情况",
+          "description": "叫醒情况与观察\"叫醒返回成功，之后有领取\"（只读；不影响四步判定，不证明领取由通知引起）"
         }
       },
       "required": [
@@ -305,7 +525,8 @@
         "credential_id",
         "steps",
         "service_ms",
-        "capabilities"
+        "capabilities",
+        "wake"
       ],
       "additionalProperties": false,
       "title": "GET /v1/roles/:id/trials/:run"

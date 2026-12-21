@@ -443,6 +443,7 @@ describe('端点清单与 JSON Schema 导出', () => {
       'POST /v1/role-credentials/:id/revoke',
       'POST /v1/roles/:id/trials',
       'GET /v1/roles/:id/trials/:run',
+      'POST /v1/roles/:id/wake-test',
       'POST /v1/ui/login-code',
       'POST /v1/telegram/link-code',
       'POST /v1/telegram/unlink',

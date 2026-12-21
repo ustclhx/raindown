@@ -1,30 +1,34 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { HubClient, loadPrincipal, ok, openDatabase, raindownPaths } from '@raindown/core'
+import { mkdirSync } from 'node:fs'
+import { raindownPaths } from '@raindown/core'
 import * as pickupOverdue from '../src/delivery/pickup-overdue.ts'
-import { createInboxReactor, type RunningHub, runHub } from '../src/index.ts'
 import * as ledgerStore from '../src/ledger/store.ts'
-import {
-  cleanRoots,
-  commitPrincipals,
-  roleHome,
-  roleRecord,
-  roleSecret,
-  writeCredentialFile,
-  writePrincipal,
-  writeRegistry,
-} from './roles-fixtures.ts'
+import { cleanRoots, roleSecret } from './roles-fixtures.ts'
 import { FakeClock } from './server-fixtures.ts'
-import { createdDraft, overdueDraft, T0 } from './wake-ledger-fixtures.ts'
+import {
+  finished,
+  START,
+  setWake,
+  startReceiver,
+  startWakeHub,
+  type WakeHub,
+  type WakeReceiver,
+  type WakeRoleSpec,
+  WS,
+} from './wake-hub-fixtures.ts'
+import { createdDraft } from './wake-ledger-fixtures.ts'
 
 /**
- * 叫醒"还没打开"（add-bot-access tasks.md "中间版本"）。第 1B 节建立：角色文件可以手写叫醒方式、能被读出来，
- * 但中枢不因此写任何叫醒计划、不发任何通知。
+ * 叫醒"已打开"（add-bot-access tasks.md "中间版本"，3B-2 合并时由"还没打开"反转而来）。
  *
- * 本文件只追加、不放宽，不改别人写的段落；3B-2 合并时按路径分开反转成"已打开"的版本。
+ * 三件事在同一个版本里启用：入队写入点写计划、提交后订阅发送、定时检查没人来领。按路径各用一组数据，
+ * 不统一写成"到期写一条"：
+ * - 普通创建、失败后重试、放回：本轮有计划、恰好一次发送、到期后写一条 `task.pickup_overdue`；
+ * - 试单主任务：有计划、恰好一次发送、零超时事件；试单对照任务：计划、发送、超时全为零；
+ * - 角色建单（含代交凭据）：计划、发送、超时全为零。
+ *
+ * "恰好一次"和"零次"都靠之后同一角色的一次正向对照，并等到对照这一轮有了明确结果（`finished`）
+ * 再数接收端：同一角色的发送严格串行、入队触发同步放入，对照有了结果，前面该发的都已发完。
  */
 
 const roots: string[] = []
@@ -34,398 +38,209 @@ afterEach(async () => {
   cleanRoots(roots)
 })
 
-const WS = 'ws/demo'
-const AA = 2
-const CC = 3
+const SWEEP = 30_000
+const PICKUP = 1
 
-// ---------- 第 1B 节 ----------
-
-describe('第 1B 节：生产路径不写叫醒计划、不发通知', () => {
-  test('手写了叫醒方式的角色：本人命令行建单、本人失败后重试、本人放回、真实试单开始，账本里没有 wake_plan，接收端零请求', async () => {
-    // 测试接收端：地址方式的角色 aa 指向它；命令方式的角色 cc 运行时会留下标记文件。
-    let received = 0
-    const receiver = Bun.serve({
-      port: 0,
-      hostname: '127.0.0.1',
-      fetch: () => {
-        received++
-        return new Response('ok')
-      },
-    })
-    cleanups.push(() => receiver.stop(true))
-    const scratch = mkdtempSync(join(tmpdir(), 'raindown-wake-off-'))
-    roots.push(scratch)
-    const marker = join(scratch, 'woken')
-    const command = ['/usr/bin/touch', marker]
-
-    // 正向对照：接收端确实会计数，命令确实会留下标记。
-    await fetch(`http://127.0.0.1:${receiver.port}/wake`, { method: 'POST' })
-    expect(received).toBe(1)
-    received = 0
-    expect(spawnSync(command[0] as string, command.slice(1)).status).toBe(0)
-    expect(existsSync(marker)).toBe(true)
-    rmSync(marker)
-
-    const home = await roleHome(roots, 'raindown-wake-off-')
-    writePrincipal(home, 'aa', {
-      name: '地址叫醒',
-      kind: 'automated',
-      workspaces: [WS],
-      wake: { url: `http://127.0.0.1:${receiver.port}/wake`, pickup_minutes: 1 },
-    })
-    writePrincipal(home, 'cc', {
-      name: '命令叫醒',
-      kind: 'automated',
-      workspaces: [WS],
-      wake: { command, pickup_minutes: 1 },
-    })
-    commitPrincipals(home)
-    writeRegistry(home, [roleRecord(AA, 'aa', 'automated'), roleRecord(CC, 'cc', 'automated')])
-    for (const n of [AA, CC]) writeCredentialFile(home, n)
-    // 手写的叫醒方式能被读出来：失败原因不会是"文件不合法、角色没生效"。
-    for (const id of ['aa', 'cc']) {
-      const loaded = await loadPrincipal(home, id)
-      expect(loaded.ok && loaded.data.wake !== undefined).toBe(true)
-    }
-
-    const started = await runHub({
-      home,
-      port: 0,
-      logger: { info() {}, warn() {} },
-      secrets: { watch: false },
-      inbox: { watch: false },
-    })
-    if (!started.ok) throw new Error(started.error.message)
-    const hub: RunningHub = started.data
-    cleanups.push(() => hub.stop())
-    const userToken = readFileSync(raindownPaths(home).hubToken, 'utf8').trim()
-    // 命令行用的同一个客户端（本人令牌、身份 user）。
-    const cli = new HubClient({
-      home,
-      actor: 'user',
-      token: userToken,
-      fetch: (req) => fetch(new Request(req.url.replace(/^https?:\/\/[^/]+/, hub.url), req)),
-    })
-    const post = async (path: string, token: string, body: unknown) => {
-      const res = await fetch(`${hub.url}${path}`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      const text = await res.text()
-      if (!res.ok) throw new Error(`${path} ${res.status}`)
-      // biome-ignore lint/suspicious/noExplicitAny: 测试里读任意响应
-      return (JSON.parse(text) as any).data
-    }
-
-    // 本人命令行建单：分别指给两个收通知的角色。
-    const created = []
-    for (const assignee of ['aa', 'cc']) {
-      const r = await cli.request('delivery-tasks-create', {
-        workspace: WS,
-        goal: `指给 ${assignee} 的任务`,
-        assignee,
-      })
-      if (!r.ok) throw new Error(r.error.code)
-      created.push(r.data.task.id)
-    }
-    const [t1] = created as [string, string]
-
-    // 本人失败后重试：aa 领取、报失败，本人重试回到待领。
-    const claim1 = (await post(`/v1/tasks/${t1}/claim`, roleSecret(AA), {})).claim.claim_id
-    await post(`/v1/tasks/${t1}/report`, roleSecret(AA), {
-      claim_id: claim1,
-      status: 'failed',
-      summary: '做不了',
-      reason: '缺权限',
-    })
-    const retried = await cli.request('tasks-retry', { reason: '权限开好了' }, t1)
-    expect(retried.ok && retried.data.task.status).toBe('queued')
-
-    // 本人放回：aa 再领，本人放回待领。
-    const claim2 = (await post(`/v1/tasks/${t1}/claim`, roleSecret(AA), {})).claim.claim_id
-    const released = await post(`/v1/tasks/${t1}/handoff`, userToken, {
-      mode: 'release',
-      seen_claim_id: claim2,
-      stop_confirmed: true,
-    })
-    expect(released.task.status).toBe('queued')
-
-    // 真实试单开始（主任务指给 aa）。
-    const trial = await post('/v1/roles/aa/trials', userToken, {})
-    expect(typeof trial.run_id).toBe('string')
-
-    // 最后一次往返之后再看：账本、接收端与标记。
-    const status = await cli.status()
-    expect(status.ok).toBe(true)
-
-    const db = await openDatabase(raindownPaths(home).ledgerDb)
-    const rows = db.prepare('SELECT type, payload_json FROM events ORDER BY seq').all() as {
-      type: string
-      payload_json: string
-    }[]
-    db.close()
-    const count = (type: string, mode?: string) =>
-      rows.filter(
-        (r) => r.type === type && (mode === undefined || JSON.parse(r.payload_json).mode === mode),
-      ).length
-    // 每条路径都真的走到了：两张普通任务加试单的主任务与对照任务、一次重试、一次放回。
-    expect(count('task.created')).toBe(4)
-    expect(count('task.requeued')).toBe(1)
-    expect(count('task.handed_off', 'release')).toBe(1)
-    const withPlan = rows.filter((r) => 'wake_plan' in JSON.parse(r.payload_json)).length
-    expect(withPlan).toBe(0)
-    expect(received).toBe(0)
-    expect(existsSync(marker)).toBe(false)
-  })
-})
-
-// ---------- 第 1C 节 ----------
-
-describe('第 1C 节：写事务入口与没人来领没有接上生产路径', () => {
-  test('带计划、已经到期的夹具账本：真实启动、本人建单与重试与放回、推进几个清扫周期后，写事务入口零调用、没有 task.pickup_overdue、接收端零请求；正向对照：同一份夹具直接经入口写得进一条', async () => {
-    let received = 0
-    const receiver = Bun.serve({
-      port: 0,
-      hostname: '127.0.0.1',
-      fetch: () => {
-        received++
-        return new Response('ok')
-      },
-    })
-    cleanups.push(() => receiver.stop(true))
-    await fetch(`http://127.0.0.1:${receiver.port}/wake`, { method: 'POST' })
-    expect(received).toBe(1)
-    received = 0
-
-    const home = await roleHome(roots, 'raindown-wake-off-1c-')
-    writePrincipal(home, 'aa', {
-      name: '地址叫醒',
-      kind: 'automated',
-      workspaces: [WS],
-      wake: { url: `http://127.0.0.1:${receiver.port}/wake`, pickup_minutes: 1 },
-    })
-    commitPrincipals(home)
-    writeRegistry(home, [roleRecord(AA, 'aa', 'automated')])
-    writeCredentialFile(home, AA)
-
-    // 夹具：一张指给 aa、带 1 分钟计划的任务，入队在启动前 10 分钟，早已到期。
-    const paths = raindownPaths(home)
-    mkdirSync(paths.state, { recursive: true })
-    const fixture = await ledgerStore.openLedger(paths.ledgerDb, { now: () => T0 })
-    const queued = fixture.append(
-      createdDraft('t-due', { ws: WS, assignee: 'aa', plan: { role: 'aa', pickup_minutes: 1 } }),
-      { actor: 'user', at: T0 },
-    )
-    if (!queued.ok) throw new Error(queued.error.message)
-    const copy = join(mkdtempSync(join(tmpdir(), 'raindown-wake-off-1c-copy-')), 'ledger.db')
-    roots.push(join(copy, '..'))
-    fixture.backupTo(copy)
-    fixture.close()
-
-    // 数中枢打开的账本上写事务入口的调用次数。
-    let snapshotCalls = 0
-    let opened = 0
-    const original = ledgerStore.openLedger
-    const spy = spyOn(ledgerStore, 'openLedger').mockImplementation(async (...args) => {
-      const store = await original(...args)
-      opened++
-      const inner = store.withTaskSnapshot.bind(store)
-      store.withTaskSnapshot = ((...a: Parameters<typeof inner>) => {
-        snapshotCalls++
-        return inner(...a)
-      }) as typeof store.withTaskSnapshot
-      return store
-    })
-    cleanups.push(() => spy.mockRestore())
-
-    const clock = new FakeClock(T0 + 10 * 60_000)
-    const started = await runHub({
-      home,
-      port: 0,
-      clock,
-      logger: { info() {}, warn() {} },
-      secrets: { watch: false },
-      inbox: { watch: false },
-    })
-    if (!started.ok) throw new Error(started.error.message)
-    const hub: RunningHub = started.data
-    cleanups.push(() => hub.stop())
-    expect(opened).toBeGreaterThan(0)
-    const userToken = readFileSync(paths.hubToken, 'utf8').trim()
-    const cli = new HubClient({
-      home,
-      actor: 'user',
-      token: userToken,
-      fetch: (req) => fetch(new Request(req.url.replace(/^https?:\/\/[^/]+/, hub.url), req)),
-    })
-    const post = async (path: string, token: string, body: unknown) => {
-      const res = await fetch(`${hub.url}${path}`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      const text = await res.text()
-      if (!res.ok) throw new Error(`${path} ${res.status}`)
-      // biome-ignore lint/suspicious/noExplicitAny: 测试里读任意响应
-      return (JSON.parse(text) as any).data
-    }
-
-    // 本人建单、aa 领取后报失败、本人重试、aa 再领、本人放回。
-    const made = await cli.request('delivery-tasks-create', {
-      workspace: WS,
-      goal: '指给 aa',
-      assignee: 'aa',
-    })
-    if (!made.ok) throw new Error(made.error.code)
-    const id = made.data.task.id
-    const c1 = (await post(`/v1/tasks/${id}/claim`, roleSecret(AA), {})).claim.claim_id
-    await post(`/v1/tasks/${id}/report`, roleSecret(AA), {
-      claim_id: c1,
-      status: 'failed',
-      summary: '做不了',
-      reason: '缺权限',
-    })
-    const retried = await cli.request('tasks-retry', {}, id)
-    expect(retried.ok).toBe(true)
-    const c2 = (await post(`/v1/tasks/${id}/claim`, roleSecret(AA), {})).claim.claim_id
-    const released = await post(`/v1/tasks/${id}/handoff`, userToken, {
-      mode: 'release',
-      seen_claim_id: c2,
-      stop_confirmed: true,
-    })
-    expect(released.task.status).toBe('queued')
-
-    // 推进五个清扫周期（每 30 秒一次），再做一次往返。
-    await clock.advance(5 * 30_000)
-    expect((await cli.status()).ok).toBe(true)
-    await hub.stop()
-
-    const db = await openDatabase(paths.ledgerDb)
-    const rows = db.prepare('SELECT seq, type, payload_json FROM events ORDER BY seq').all() as {
-      seq: number
-      type: string
-      payload_json: string
-    }[]
-    db.close()
-    expect(rows.filter((r) => r.type === 'task.created').length).toBe(2)
-    expect(rows.filter((r) => r.type === 'task.requeued').length).toBe(1)
-    expect(rows.filter((r) => r.type === 'task.pickup_overdue').length).toBe(0)
-    // 账本里唯一的计划是夹具写的那条。
-    const planned = rows.filter((r) => 'wake_plan' in JSON.parse(r.payload_json))
-    expect(planned.map((r) => r.seq)).toEqual([queued.data.seq])
-    expect(snapshotCalls).toBe(0)
-    expect(received).toBe(0)
-
-    // 正向对照：同一份夹具（启动前的副本）直接经入口写得进一条，入口的计数也数得到。
-    const direct = await ledgerStore.openLedger(copy, { now: () => T0 + 10 * 60_000 })
-    const wrote = direct.withTaskSnapshot('t-due', (snap, tx) => {
-      const q = snap.last_queued
-      if (!q) return ok(0)
-      return ok(tx.append([overdueDraft('t-due', q.seq, 'aa', WS)], { actor: 'hub' }).length)
-    })
-    direct.close()
-    expect(wrote.ok && wrote.data).toBe(1)
-    expect(snapshotCalls).toBe(1)
-  })
-})
-
-// ---------- 第 3A 节 ----------
-
-/**
- * 引用发送器模块的路径字面量：单引号、双引号、反引号里以 `wake/sender`、`wake/http`、`wake/command`
- * （可带 `.ts`）结尾的写法，静态导入、再导出、动态导入都算。
- *
- * 它只是按文本查路径字面量，不是依赖图检查：查不到经别名、拼接出来的路径、经其他模块转手的再导出，
- * 也查不到不在 `packages/<包>/src` 下的文件。3B-2 接线时本段随"已打开"的反转一并移除。
- */
-const SENDER_IMPORT = /['"`][^'"`]*\bwake\/(?:sender|http|command)(?:\.ts)?['"`]/
-
-/** 目录下全部 .ts / .tsx 文件。 */
-function sourceFiles(dir: string): string[] {
-  return readdirSync(dir, { recursive: true, encoding: 'utf8' })
-    .filter((f) => /\.tsx?$/.test(f))
-    .map((f) => join(dir, f))
+async function setup(roles: (rx: WakeReceiver) => WakeRoleSpec[]) {
+  const rx = startReceiver()
+  cleanups.push(() => rx.stop())
+  const specs = roles(rx)
+  const h = await startWakeHub(roots, specs)
+  cleanups.push(() => h.stop())
+  return { rx, h, specs }
 }
 
-describe('第 3A 节：发送器还没有接线', () => {
-  test('生产代码里除了发送器自己的目录，没有任何地方用路径字面量引用它', () => {
-    const packages = join(import.meta.dir, '..', '..')
-    const own = join(packages, 'hub', 'src', 'wake')
-    const production = readdirSync(packages).flatMap((p) => {
-      const src = join(packages, p, 'src')
-      return existsSync(src) ? sourceFiles(src) : []
-    })
-    expect(production.length).toBeGreaterThan(100)
-    const wired = production.filter(
-      (f) => !f.startsWith(`${own}/`) && SENDER_IMPORT.test(readFileSync(f, 'utf8')),
-    )
-    expect(wired).toEqual([])
-    // 正向对照一：测试里的真实引用能被识别。
-    const tests = sourceFiles(join(packages, 'hub', 'test')).filter((f) =>
-      SENDER_IMPORT.test(readFileSync(f, 'utf8')),
-    )
-    expect(tests.some((f) => f.endsWith('wake-sender.test.ts'))).toBe(true)
+const urlWake = (rx: WakeReceiver, role: string) => ({
+  url: rx.url(role),
+  pickup_minutes: PICKUP,
+})
+
+async function userCreate(h: WakeHub, assignee: string | undefined, goal = '一张任务') {
+  const r = await h.cli.request('delivery-tasks-create', {
+    workspace: WS,
+    goal,
+    ...(assignee === undefined ? {} : { assignee }),
+  })
+  if (!r.ok) throw new Error(r.error.code)
+  return r.data.task.id
+}
+
+// biome-ignore lint/suspicious/noExplicitAny: 测试里读任意载荷
+const planOf = (e: { payload: any }) => e.payload?.wake_plan ?? null
+
+/** 正向对照：本人再建一张指给这个角色的任务，等到这一轮明确发送成功。 */
+async function control(h: WakeHub, role = 'aa') {
+  const id = await userCreate(h, role, '对照')
+  expect(await finished(h, id, role)).toBe('ok')
+}
+
+/** 推进到计划期限之后，再走一个清扫周期。 */
+const pastDeadline = (h: WakeHub) => h.clock.advance(PICKUP * 60_000 + SWEEP)
+
+describe('叫醒已打开：每条入队路径各一组数据', () => {
+  test('普通创建：本人建单带计划、恰好一次发送、到期写一条没人来领', async () => {
+    const { rx, h } = await setup((rx) => [{ id: 'aa', n: 2, wake: urlWake(rx, 'aa') }])
+    const id = await userCreate(h, 'aa')
+    await rx.nth('aa', 1)
+    const created = (await h.events()).find((e) => e.type === 'task.created' && e.task_id === id)
+    expect(planOf(created ?? { payload: {} })).toEqual({ role: 'aa', pickup_minutes: PICKUP })
+
+    await pastDeadline(h)
+    const overdue = (await h.events()).filter((e) => e.type === 'task.pickup_overdue')
+    expect(overdue.map((e) => [e.task_id, e.payload.role])).toEqual([[id, 'aa']])
+    const item = `pick.${overdue[0]?.seq}`
+    const picks = async (type: string) =>
+      (await h.events()).filter((e) => e.type === type && e.payload.item_id === item)
+    expect(
+      (await picks('inbox.item_created')).map((e) => [
+        e.task_id,
+        e.payload.source,
+        e.payload.source_seq,
+      ]),
+    ).toEqual([[id, 'pick', overdue[0]?.seq]])
+    expect(await picks('inbox.item_closed')).toHaveLength(0)
+    expect((await h.call('POST', `/v1/tasks/${id}/claim`, roleSecret(2), {})).status).toBe(200)
+    const claim = (await h.events()).find((e) => e.type === 'task.claimed' && e.task_id === id)
+    expect(claim).toBeDefined()
+    expect(
+      (await picks('inbox.item_closed')).map((e) => [
+        e.payload.reason,
+        e.payload.cause_seq,
+        e.payload.cause_actor,
+      ]),
+    ).toEqual([['task_running', claim?.seq, 'role:aa']])
+    await control(h)
+    expect(rx.count('aa')).toBe(2)
   })
 
-  test('故意违规的样本：三种引号、再导出、动态导入都被识别；别名写法识别不了（如实记下）', () => {
-    const violations = [
-      "import { createWakeSender } from '../wake/sender.ts'",
-      'import { postWake } from "./wake/http"',
-      'const m = await import(`../../hub/src/wake/command.ts`)',
-      "export { createWakeSender } from '../wake/sender'",
-    ]
-    expect(violations.map((v) => SENDER_IMPORT.test(v))).toEqual([true, true, true, true])
-    const notCovered = [
-      "import { createWakeSender } from '@hub/wake'",
-      "const m = await import('../wake/' + 'sender.ts')",
-    ]
-    expect(notCovered.map((v) => SENDER_IMPORT.test(v))).toEqual([false, false])
+  test('失败后重试：本人重试那一轮带计划、恰好一次发送、到期写一条没人来领', async () => {
+    // 建单时 aa 还是自己来：建单不叫醒、不计时，只看重试这一轮。
+    let aa: WakeRoleSpec = { id: 'aa', n: 2 }
+    const { rx, h } = await setup(() => [aa])
+    const id = await userCreate(h, 'aa')
+    const claim = await h.call('POST', `/v1/tasks/${id}/claim`, roleSecret(2), {})
+    await h.call('POST', `/v1/tasks/${id}/report`, roleSecret(2), {
+      claim_id: claim.body.data.claim.claim_id,
+      status: 'failed',
+      summary: '做不了',
+      reason: '缺权限',
+    })
+    aa = { ...aa, wake: urlWake(rx, 'aa') }
+    setWake(h.home, aa, aa.wake)
+    const retried = await h.cli.request('tasks-retry', { reason: '权限开好了' }, id)
+    expect(retried.ok && retried.data.task.status).toBe('queued')
+    await rx.nth('aa', 1)
+
+    const events = await h.events()
+    expect(events.filter((e) => planOf(e) !== null).map((e) => e.type)).toEqual(['task.requeued'])
+    await pastDeadline(h)
+    const overdue = (await h.events()).filter((e) => e.type === 'task.pickup_overdue')
+    expect(overdue.map((e) => e.task_id)).toEqual([id])
+    await control(h)
+    expect(rx.count('aa')).toBe(2)
+  })
+
+  test('放回：本人放回那一轮带计划、恰好一次发送、到期写一条没人来领', async () => {
+    let aa: WakeRoleSpec = { id: 'aa', n: 2 }
+    const { rx, h } = await setup(() => [aa])
+    const id = await userCreate(h, 'aa')
+    const claim = await h.call('POST', `/v1/tasks/${id}/claim`, roleSecret(2), {})
+    aa = { ...aa, wake: urlWake(rx, 'aa') }
+    setWake(h.home, aa, aa.wake)
+    const released = await h.call('POST', `/v1/tasks/${id}/handoff`, h.userToken, {
+      mode: 'release',
+      seen_claim_id: claim.body.data.claim.claim_id,
+      stop_confirmed: true,
+    })
+    expect(released.status).toBe(200)
+    await rx.nth('aa', 1)
+
+    const events = await h.events()
+    expect(events.filter((e) => planOf(e) !== null).map((e) => [e.type, e.payload.mode])).toEqual([
+      ['task.handed_off', 'release'],
+    ])
+    await pastDeadline(h)
+    const overdue = (await h.events()).filter((e) => e.type === 'task.pickup_overdue')
+    expect(overdue.map((e) => e.task_id)).toEqual([id])
+    await control(h)
+    expect(rx.count('aa')).toBe(2)
+  })
+
+  test('试单：主任务带计划、恰好一次发送、零超时；对照任务计划、发送、超时全为零', async () => {
+    const { rx, h } = await setup((rx) => [{ id: 'aa', n: 2, wake: urlWake(rx, 'aa') }])
+    const started = await h.call('POST', '/v1/roles/aa/trials', h.userToken, {})
+    expect(started.status).toBe(201)
+    const { main_task_id: main, decoy_task_id: decoy } = started.body.data
+    await rx.nth('aa', 1)
+
+    const created = (await h.events()).filter((e) => e.type === 'task.created')
+    expect(created.map((e) => [e.task_id, planOf(e)])).toEqual([
+      [main, { role: 'aa', pickup_minutes: PICKUP }],
+      [decoy, null],
+    ])
+    // 远远超过期限：试单不计没人来领。
+    await h.clock.advance(30 * 60_000)
+    expect((await h.events()).filter((e) => e.type === 'task.pickup_overdue')).toEqual([])
+    // 正向对照：本人随后建一张指给 aa 的任务，等它有了结果，aa 一共收到两次——试单只发过一次。
+    await control(h)
+    expect(rx.count('aa')).toBe(2)
+    // 自动发送的记录里：主任务那一轮成功；对照任务从没出现在任何一轮的触发里。
+    expect(await finished(h, main)).toBe('ok')
+    const shown = await h.call('GET', '/v1/roles/aa', h.userToken)
+    const triggered = shown.body.data.recent_wakes.flatMap(
+      (r: { triggers: { task_id: string }[] }) => r.triggers.map((t) => t.task_id),
+    )
+    expect(triggered.includes(decoy)).toBe(false)
+  })
+
+  test('角色建单（含代交凭据）：计划、发送、超时全为零', async () => {
+    const { rx, h } = await setup((rx) => [
+      { id: 'aa', n: 2, wake: urlWake(rx, 'aa') },
+      { id: 'bb', n: 3, can: ['task_create'], wake: urlWake(rx, 'bb') },
+      // 代交凭据：人类角色的凭据带代交标记。
+      { id: 'dd', n: 4, kind: 'human', can: ['task_create'] },
+    ])
+    for (const n of [3, 4]) {
+      const r = await h.call('POST', '/v1/delivery-tasks', roleSecret(n), {
+        workspace: WS,
+        goal: `第 ${n} 份凭据建的`,
+        assignee: 'aa',
+      })
+      expect(r.status).toBe(201)
+    }
+    await h.clock.advance(30 * 60_000)
+    const events = await h.events()
+    expect(events.filter((e) => e.type === 'task.created').map((e) => e.actor)).toEqual([
+      'role:bb',
+      'role:dd',
+    ])
+    expect(events.filter((e) => planOf(e) !== null)).toEqual([])
+    expect(events.filter((e) => e.type === 'task.pickup_overdue')).toEqual([])
+    // 正向对照：本人各建一张指给 aa、bb 的，等到都有结果，各自只有这一次。
+    await control(h, 'aa')
+    await control(h, 'bb')
+    expect(rx.count('aa')).toBe(1)
+    expect(rx.count('bb')).toBe(1)
   })
 })
 
-// ---------- 第 4 节 ----------
-
-describe('第 4 节：没人来领的检查函数没有接进定时', () => {
-  test('生产代码里除了定义它的文件，没有任何地方引用 sweepPickupOverdue（3B-2 接进清扫时反转）', () => {
-    const repo = join(import.meta.dir, '..', '..', '..')
-    const defined = 'packages/hub/src/delivery/pickup-overdue.ts'
-    const files: string[] = []
-    for (const file of new Bun.Glob('packages/*/src/**/*.{ts,tsx}').scanSync({ cwd: repo })) {
-      const rel = file.split('\\').join('/')
-      if (readFileSync(join(repo, rel), 'utf8').includes('sweepPickupOverdue')) files.push(rel)
-    }
-    // 正向对照：搜得到定义它的文件（证明搜索本身有效）；除此之外没有别的生产文件。
-    expect(files).toContain(defined)
-    expect(files.filter((f) => f !== defined)).toEqual([])
-  })
-
-  test('带计划、已经到期的夹具账本：真实启动并推进几个清扫周期，检查函数零调用、没有 task.pickup_overdue、收件箱没有没人来领的条目；正向对照：同一份夹具直接调用检查函数写出一条、反应器开出一条', async () => {
-    const home = await roleHome(roots, 'raindown-wake-off-4-')
-    writePrincipal(home, 'aa', {
-      name: '地址叫醒',
-      kind: 'automated',
-      workspaces: [WS],
-      wake: { url: 'http://127.0.0.1:9/wake', pickup_minutes: 1 },
-    })
-    commitPrincipals(home)
-    writeRegistry(home, [roleRecord(AA, 'aa', 'automated')])
-
-    // 夹具：一张指给 aa、带 1 分钟计划的任务，入队在启动前 10 分钟，早已到期。
-    const paths = raindownPaths(home)
+describe('叫醒已打开：没人来领的检查接进了定时清扫', () => {
+  test('带计划、已经到期的夹具账本：真实启动的第一次清扫就写一条，之后每个周期都调用检查函数', async () => {
+    // 先建好数据目录，再把一张早已到期的任务写进它的账本。
+    const rx = startReceiver()
+    cleanups.push(() => rx.stop())
+    const probe = await startWakeHub(roots, [{ id: 'aa', n: 2, wake: urlWake(rx, 'aa') }])
+    await probe.stop()
+    const paths = raindownPaths(probe.home)
     mkdirSync(paths.state, { recursive: true })
-    const fixture = await ledgerStore.openLedger(paths.ledgerDb, { now: () => T0 })
+    const fixture = await ledgerStore.openLedger(paths.ledgerDb, { now: () => START })
     const queued = fixture.append(
       createdDraft('t-due', { ws: WS, assignee: 'aa', plan: { role: 'aa', pickup_minutes: 1 } }),
-      { actor: 'user', at: T0 },
+      { actor: 'user', at: START },
     )
     if (!queued.ok) throw new Error(queued.error.message)
-    const copy = join(mkdtempSync(join(tmpdir(), 'raindown-wake-off-4-copy-')), 'ledger.db')
-    roots.push(join(copy, '..'))
-    fixture.backupTo(copy)
     fixture.close()
 
-    // 数检查函数的调用次数（生产代码若经模块导出调用它，这里都数得到）。
     let sweeps = 0
     const original = pickupOverdue.sweepPickupOverdue
     const spy = spyOn(pickupOverdue, 'sweepPickupOverdue').mockImplementation((...args) => {
@@ -434,9 +249,10 @@ describe('第 4 节：没人来领的检查函数没有接进定时', () => {
     })
     cleanups.push(() => spy.mockRestore())
 
-    const clock = new FakeClock(T0 + 10 * 60_000)
+    const { runHub } = await import('../src/index.ts')
+    const clock = new FakeClock(START + 10 * 60_000)
     const started = await runHub({
-      home,
+      home: probe.home,
       port: 0,
       clock,
       logger: { info() {}, warn() {} },
@@ -444,46 +260,53 @@ describe('第 4 节：没人来领的检查函数没有接进定时', () => {
       inbox: { watch: false },
     })
     if (!started.ok) throw new Error(started.error.message)
-    const hub: RunningHub = started.data
-    cleanups.push(() => hub.stop())
-    const userToken = readFileSync(paths.hubToken, 'utf8').trim()
-    const cli = new HubClient({
-      home,
-      actor: 'user',
-      token: userToken,
-      fetch: (req) => fetch(new Request(req.url.replace(/^https?:\/\/[^/]+/, hub.url), req)),
-    })
-    // 推进五个清扫周期（每 30 秒一次），再做一次往返。
-    await clock.advance(5 * 30_000)
-    expect((await cli.status()).ok).toBe(true)
-    const listed = await cli.request('inbox-list', {})
-    expect(listed.ok).toBe(true)
-    const items = listed.ok ? (listed.data as { items: { source: string }[] }).items : []
-    expect(items.filter((i) => i.source === 'pick')).toEqual([])
-    await hub.stop()
-
-    const db = await openDatabase(paths.ledgerDb)
-    const types = (
-      db.prepare('SELECT type FROM events ORDER BY seq').all() as { type: string }[]
-    ).map((r) => r.type)
-    db.close()
-    expect(types).toContain('task.created')
-    expect(types.filter((t) => t === 'task.pickup_overdue')).toEqual([])
-    expect(sweeps).toBe(0)
-
-    // 正向对照：同一份夹具（启动前的副本）直接调用检查函数写出一条，计数也数得到；反应器为它开出一条。
-    const direct = await ledgerStore.openLedger(copy, { now: () => T0 + 10 * 60_000 })
-    const reactor = createInboxReactor({ ledger: direct })
-    reactor.start()
-    expect(pickupOverdue.sweepPickupOverdue(direct)).toBe(1)
-    await reactor.idle()
+    cleanups.push(() => started.data.stop())
     expect(sweeps).toBe(1)
+    await clock.advance(3 * SWEEP)
+    expect(sweeps).toBe(4)
+    await started.data.stop()
+
+    const direct = await ledgerStore.openLedger(paths.ledgerDb, { now: () => START })
     const written = direct.taskEvents('t-due').filter((e) => e.type === 'task.pickup_overdue')
-    expect(written.map((e) => e.payload)).toEqual([{ queued_seq: queued.data.seq, role: 'aa' }])
+    // 没人来领的提醒进了收件箱（第 4 节的收件箱接收者照常处理）。
     expect(direct.listInboxItems({ source: 'pick', limit: 10 }).map((i) => i.id)).toEqual([
       `pick.${written[0]?.seq}`,
     ])
-    reactor.stop()
     direct.close()
+    expect(written.map((e) => e.payload)).toEqual([{ queued_seq: queued.data.seq, role: 'aa' }])
+    // 夹具里的计划是在中枢外写的：启动不补发它的通知（只有提交时的订阅才叫醒）。
+    expect(rx.count('aa')).toBe(0)
+  })
+
+  test('检查函数抛出非业务异常：这一次报告出来，领取到期照常检查，之后的周期仍然调度', async () => {
+    const warnings: string[] = []
+    let calls = 0
+    const rx = startReceiver()
+    cleanups.push(() => rx.stop())
+    const h = await startWakeHub(roots, [{ id: 'aa', n: 2, wake: urlWake(rx, 'aa') }], {
+      logger: {
+        info() {},
+        warn(message: string) {
+          warnings.push(message)
+        },
+      },
+      wake: {
+        pickupOverdue: (ledger, logger) => {
+          calls++
+          if (calls === 2) throw new Error('磁盘出错')
+          return pickupOverdue.sweepPickupOverdue(ledger, logger)
+        },
+      },
+    })
+    cleanups.push(() => h.stop())
+    const id = await userCreate(h, 'aa')
+    await rx.nth('aa', 1)
+    await h.clock.advance(SWEEP)
+    expect(calls).toBe(2)
+    expect(warnings.filter((w) => w === '没人来领的检查失败')).toHaveLength(1)
+    await h.clock.advance(PICKUP * 60_000)
+    expect(calls).toBeGreaterThan(2)
+    const overdue = (await h.events()).filter((e) => e.type === 'task.pickup_overdue')
+    expect(overdue.map((e) => e.task_id)).toEqual([id])
   })
 })

@@ -95,8 +95,8 @@ export function createPrincipalRoutes(service: PrincipalService, trials: TrialSe
   app.post(ENDPOINTS['role-trials-create'].path, guard, async (c) =>
     respond(c, await trials.start(c.req.param('id')), startRoleTrialData, 201),
   )
-  app.get(ENDPOINTS['role-trials-show'].path, guard, (c) =>
-    respond(c, trials.show(c.req.param('id'), c.req.param('run')), showRoleTrialData),
+  app.get(ENDPOINTS['role-trials-show'].path, guard, async (c) =>
+    respond(c, await trials.show(c.req.param('id'), c.req.param('run')), showRoleTrialData),
   )
   return app
 }

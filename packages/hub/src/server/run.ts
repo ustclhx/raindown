@@ -10,6 +10,7 @@ import {
   listPrincipals,
   loadChannelsConfig,
   loadHubConfig,
+  loadPrincipal,
   loadRoles,
   loadWorkspaces,
   ok,
@@ -93,6 +94,7 @@ import {
 } from '../supervisor-tools/index.ts'
 import { createUiApp, createUiLoginCodeRoutes } from '../ui/app.tsx'
 import { createUiSessions } from '../ui/sessions.ts'
+import { createWakeService, type WakeService } from '../wake/service.ts'
 import { createWorkerReportRoutes } from '../worker-report/routes.ts'
 import { systemClock } from './clock.ts'
 import { createTaskTokenAuthority } from './lease-tokens.ts'
@@ -112,6 +114,16 @@ export interface RunHubOptions
     /** 是否监听 config/ 的变化，默认 true。 */
     watch?: boolean
   }
+  /**
+   * 叫醒的注入点（测试用，add-bot-access D10–D12）：命令方式的主目录与环境、超时、
+   * 读角色文件（计数或制造失败）、没人来领的检查（计数或制造异常）。生产不传。
+   */
+  wake?: Partial<
+    Pick<
+      Parameters<typeof createWakeService>[0],
+      'home' | 'env' | 'httpTimeoutMs' | 'commandTimeoutMs' | 'killGraceMs' | 'principals'
+    >
+  > & { pickupOverdue?: Parameters<typeof startClaimExpiry>[0]['pickupOverdue'] }
   /** 收件箱的注入点（测试用）。 */
   inbox?: {
     /** 是否监听 config/inbox.yaml 与提案目录，默认 true。 */
@@ -161,6 +173,11 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   let stopWatch: (() => void) | undefined
   /** 角色领取的到期清扫（add-role-claims D10）：hub.started 之后立即扫一次，之后每 30 秒。 */
   let stopClaimExpiry: (() => void) | undefined
+  /**
+   * 叫醒（add-bot-access D8–D12）：账本打开后建好、开始订阅提交；停止时最先停（D11），
+   * 回收完在途叫醒之后其余部分才停、最后关账本。
+   */
+  let wake: WakeService | undefined
   /** 换手或到期后旧领取被拒的计数（D11）：交付服务记、任务详情读，只在内存里。 */
   const rejections = createRejectionLog()
   const startedAt = clock.now()
@@ -203,6 +220,10 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   const taskTokens = createTaskTokenAuthority({ ledger: () => ledger, now: () => clock.now() })
   const started = await startHub({
     ...options,
+    // 试一次叫醒（D12）：与自动发送共用同一个发送器与占位；中枢停止后不再试发。测试可以注入替身。
+    wakeTest:
+      options.wakeTest ??
+      (async (role) => (wake ? wake.sender.test(role) : { status: 'stopped' as const })),
     leaseHolders,
     wakeTokens,
     taskTokens,
@@ -228,6 +249,30 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       for (const lease of ledger.activeLeases()) {
         if (lease.expires_at < graceUntil) ledger.renewLease(lease.lease_id, graceUntil)
       }
+      // 叫醒：账本打开后立即订阅提交，接口开始接请求之前就位，不漏掉任何一张本人建的任务。
+      const readPrincipal = options.wake?.principals
+      wake = createWakeService({
+        ledger,
+        dataHome: options.home,
+        now: () => clock.now(),
+        secret: (path) => {
+          const r = secrets.resolve(`secret://${path}`)
+          return r.missing.length === 0 ? r.value : null
+        },
+        ...(options.wake?.home === undefined ? {} : { home: options.wake.home }),
+        ...(options.wake?.env === undefined ? {} : { env: options.wake.env }),
+        ...(options.wake?.httpTimeoutMs === undefined
+          ? {}
+          : { httpTimeoutMs: options.wake.httpTimeoutMs }),
+        ...(options.wake?.commandTimeoutMs === undefined
+          ? {}
+          : { commandTimeoutMs: options.wake.commandTimeoutMs }),
+        ...(options.wake?.killGraceMs === undefined
+          ? {}
+          : { killGraceMs: options.wake.killGraceMs }),
+        ...(readPrincipal ? { principals: readPrincipal } : {}),
+      })
+      wake.start()
       return ledger
     },
     routes: (_ledger, { tokens }) => {
@@ -241,6 +286,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         workspaces: workspaceLookupFromHome(options.home),
         verifyPolicy: verifyPolicyFromHome(options.home, policy),
         roles: roleLookupFromHome(options.home),
+        principals: readPrincipalFrom(options),
         now: () => clock.now(),
       })
       // 交付服务（add-delivery-tasks D4–D8）：约定加载与结果单的登记值名单与账本写入用的相同。
@@ -252,6 +298,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         credentials: tokens,
         workspaceExists: workspaceCheckFromHome(options.home),
         registeredSecrets: knownSecretRedactor(redactor.redact),
+        principals: readPrincipalFrom(options),
         now: () => clock.now(),
       })
       delegation = createDelegationService({
@@ -369,13 +416,21 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         return c.json({ ok: true as const, data })
       })
       // 角色管理（add-role-claims D2、D3、D16）：与登记表共用一条写入队列。
-      const principals = createPrincipalService({ home: options.home, tokens, ledger })
+      const principals = createPrincipalService({
+        home: options.home,
+        tokens,
+        ledger,
+        // 最近的叫醒记录（只给本人，D12）：取自同一个发送器。
+        recentWakes: (id) => wake?.sender.recent(id) ?? [],
+      })
       // 试单（D13）：与删除角色排在同一条写入队列里，同一角色的新开、重跑与删除串行。
       const trials = createTrialService({
         home: options.home,
         tokens,
         ledger,
+        principals: readPrincipalFrom(options),
         now: () => clock.now(),
+        ...(wake ? { wakes: wake.sender } : {}),
       })
       const mount = [
         { path: '/', app: status },
@@ -453,6 +508,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       return { mount, revokeToken: (id: string) => principals.revokeToken(id) }
     },
     onStop: async () => {
+      // 叫醒最先停（D11）：停订阅、丢弃待发、取消在途地址请求、整组结束在途命令，之后才停其余部分、关账本。
+      await wake?.stop()
       await policiesService?.stop()
       await existingPr?.stop()
       await prWatcher?.stop()
@@ -517,7 +574,13 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   }
   policiesService.start()
   // 启动完成后立即检查一次角色领取是否到期（补上停机期间到期的），之后每 30 秒一次。
-  stopClaimExpiry = startClaimExpiry({ ledger, clock, logger })
+  // 同一次清扫里接着检查没人来领（add-bot-access D13）。
+  stopClaimExpiry = startClaimExpiry({
+    ledger,
+    clock,
+    logger,
+    ...(options.wake?.pickupOverdue ? { pickupOverdue: options.wake.pickupOverdue } : {}),
+  })
   scheduler = await createScheduler({
     ledger,
     clock,
@@ -644,6 +707,10 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   if (options.secrets?.watch !== false) stopWatch = secrets.watch()
   return started
 }
+
+/** 读角色文件：测试注入的实现优先，否则现读 `config/principals/<标识>.yaml`。 */
+const readPrincipalFrom = (o: RunHubOptions) =>
+  o.wake?.principals ?? ((id: string) => loadPrincipal(o.home, id))
 
 /** `raindown telegram unlink`：删掉 channels.yaml 中的绑定并提交，插件立即停止接受原 chat，记 `channel.unlinked`。 */
 async function unlinkTelegram(

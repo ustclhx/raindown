@@ -40,6 +40,7 @@ import {
   type PinnedDeliverable,
   type PolicyConfig,
   type Principal,
+  planWake,
   policyVersion,
   type RegisteredSecrets,
   type RejectedAfterEnd,
@@ -84,11 +85,23 @@ import { isClaimDue, writeClaimExpiry } from './expiry.ts'
  * - 授权（身份、可见、领取归属）先于任何会泄露约定内容的校验。
  */
 
+/** 放回待领前后比较的状态事件：任一条在读角色文件期间写入，旧的放回请求即为陈旧。 */
+const RELEASE_STATE_EVENTS: ReadonlySet<string> = new Set([
+  'task.claimed',
+  'task.handed_off',
+  'task.blocked',
+  'task.unblocked',
+  'task.submitted',
+  'task.returned',
+  'task.claim_expired',
+])
+
 /** 交付服务只读写这些账本接口；测试可以换掉其中的读取（例如受控的历史领取）。 */
 export type DeliveryLedger = Pick<
   LedgerStore,
   | 'append'
   | 'appendMany'
+  | 'withTaskSnapshot'
   | 'getTask'
   | 'findTaskByIdempotencyKey'
   | 'roleTaskLookup'
@@ -704,10 +717,12 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const policy = loadedPolicy.ok
         ? loadedPolicy.data
         : (o.policy?.current?.() ?? { rules: [], version: policyVersion([]) })
-      // 指派目标放在最后一次异步读取：读到的就是写入前的角色文件。
+      // 指派目标放在最后一次异步读取：读到的就是写入前的角色文件，叫醒计划也按它算（add-bot-access D8）。
+      let assigned: Principal | null = null
       if (contract.assignee !== undefined) {
         const target = await targetRole(contract.assignee, contract.workspace)
         if (!target.ok) return target
+        assigned = target.data
       }
 
       // 从这里到写入都是同步代码：角色先核认证给出的那张凭据此刻仍有效、仍属于这个角色（上面的异步读取
@@ -748,6 +763,13 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         scope: { workspace: contract.workspace, role: actor },
         actions: ['delivery.create'],
       })
+      // 叫醒计划（D8）：只有本人建、指派给登记了叫醒方式的角色时才写；调用方类别取自 callerFrom。
+      const wakePlan = planWake(
+        { type: 'task.created' },
+        caller.kind,
+        { kind: 'delivery', assignee: contract.assignee ?? null, trial_part: null },
+        assigned,
+      )
       const written = ledger.append(
         {
           type: 'task.created',
@@ -762,6 +784,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
               matched_rules: auditRules(decided.matched_rules),
             },
             deliverable: pinned.data,
+            ...(wakePlan ? { wake_plan: wakePlan } : {}),
           },
         },
         { actor },
@@ -1141,97 +1164,135 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // 读不到目标的结论留到所见编号核对之后再返回：旧页面先得到"请刷新"。
       const loadedTarget =
         input.mode === 'reassign' && input.to !== undefined ? await principals(input.to) : null
-      const at = now()
-      const task = ledger.getTask(id)
-      if (!task) return notFound(id)
-      const notHandoffable = (why: string) =>
-        fail('failure', 'not_handoffable', `任务 ${id} ${why}，不能换手`, { status: task.status })
-      if (task.contract.kind !== 'delivery') return notHandoffable('是托管任务')
-      if (isTrial(task)) return notHandoffable('是试单（要再试请重跑试单）')
-      // 陈旧请求（D11）先于状态、动作与目标的判断：所见最近领取编号、等验收时所见待验收结果单编号
-      // 都要与此刻一致；不在等验收时不许带结果单编号。编号一致但动作做不了的才是 not_handoffable。
-      const claims = ledger.taskClaims(id)
-      const latest = latestOf(claims)
-      const pending = task.status === 'verifying' ? ledger.pendingSubmission(id) : null
-      const stale =
-        input.seen_claim_id !== (latest?.claim_id ?? null) ||
-        (task.status === 'verifying'
-          ? input.seen_submission_id === undefined ||
-            input.seen_submission_id !== pending?.submission_id
-          : input.seen_submission_id !== undefined)
-      if (stale) {
-        return fail('failure', 'handoff_stale', '这张任务在你打开页面之后变了，请刷新后重新确认', {
-          latest_claim_id: latest?.claim_id ?? null,
-          pending_submission_id: pending?.submission_id ?? null,
-        })
-      }
-      if (isTerminalStatus(task.status)) return notHandoffable(`已经${task.status}`)
-      const from = [
-        'running',
-        'blocked',
-        'verifying',
-        ...(input.mode === 'reassign' ? ['queued'] : []),
-      ]
-      if (!from.includes(task.status)) return notHandoffable(`状态为 ${task.status}`)
-      let target: Principal | null = null
-      if (loadedTarget !== null) {
-        if (!loadedTarget.ok) {
-          return fail('failure', 'role_not_authorized', `没有角色 ${input.to}，不能转给它`, {
-            field: 'to',
-            role: input.to,
-          })
+      // 放回待领的叫醒计划（add-bot-access D8"先读后写"）：读文件前记下这张任务最近一次状态事件的序号，
+      // 再异步读原合同指派的角色文件（合同不变，指派可以先读），读完在同一个写事务里按最新任务、领取与
+      // 结果单核对后写入。读文件期间任务被领走、转手、提问、交单或又放回，序号或所见编号对不上，
+      // 按陈旧请求拒绝，不写计划。
+      const original = input.mode === 'release' ? ledger.getTask(id)?.contract : undefined
+      const originalAssignee =
+        original?.kind === 'delivery' && original.assignee !== undefined ? original.assignee : null
+      const stateSeq = () =>
+        ledger.taskEvents(id).findLast((e) => RELEASE_STATE_EVENTS.has(e.type))?.seq
+      const seenState = input.mode === 'release' ? stateSeq() : undefined
+      const loadedOriginal =
+        originalAssignee !== null && opts.caller.kind === 'user'
+          ? await principals(originalAssignee)
+          : null
+      return ledger.withTaskSnapshot<HandoffTaskData>(id, (snap, tx) => {
+        const at = snap.now
+        const task = snap.task
+        if (!task) return notFound(id)
+        const notHandoffable = (why: string) =>
+          fail('failure', 'not_handoffable', `任务 ${id} ${why}，不能换手`, { status: task.status })
+        if (task.contract.kind !== 'delivery') return notHandoffable('是托管任务')
+        if (isTrial(task)) return notHandoffable('是试单（要再试请重跑试单）')
+        // 陈旧请求（D11）先于状态、动作与目标的判断：所见最近领取编号、等验收时所见待验收结果单编号
+        // 都要与此刻一致；不在等验收时不许带结果单编号。编号一致但动作做不了的才是 not_handoffable。
+        const claims = ledger.taskClaims(id)
+        const latest = latestOf(claims)
+        const pending = task.status === 'verifying' ? ledger.pendingSubmission(id) : null
+        const stale =
+          (input.mode === 'release' && seenState !== stateSeq()) ||
+          input.seen_claim_id !== (latest?.claim_id ?? null) ||
+          (task.status === 'verifying'
+            ? input.seen_submission_id === undefined ||
+              input.seen_submission_id !== pending?.submission_id
+            : input.seen_submission_id !== undefined)
+        if (stale) {
+          return fail(
+            'failure',
+            'handoff_stale',
+            '这张任务在你打开页面之后变了，请刷新后重新确认',
+            {
+              latest_claim_id: latest?.claim_id ?? null,
+              pending_submission_id: pending?.submission_id ?? null,
+            },
+          )
         }
-        target = loadedTarget.data
-        if (!target.workspaces.includes(task.workspace)) {
-          return roleNotAuthorized(target.id, task.workspace)
+        if (isTerminalStatus(task.status)) return notHandoffable(`已经${task.status}`)
+        const from = [
+          'running',
+          'blocked',
+          'verifying',
+          ...(input.mode === 'reassign' ? ['queued'] : []),
+        ]
+        if (!from.includes(task.status)) return notHandoffable(`状态为 ${task.status}`)
+        let target: Principal | null = null
+        if (loadedTarget !== null) {
+          if (!loadedTarget.ok) {
+            return fail('failure', 'role_not_authorized', `没有角色 ${input.to}，不能转给它`, {
+              field: 'to',
+              role: input.to,
+            })
+          }
+          target = loadedTarget.data
+          if (!target.workspaces.includes(task.workspace)) {
+            return roleNotAuthorized(target.id, task.workspace)
+          }
         }
-      }
-      const stopClaim = ledger.handoffStopClaim(id)
-      if (stopClaim !== null && input.stop_confirmed !== true) {
-        return fail(
-          'failure',
-          'stop_unconfirmed',
-          `上一位是 ${latest?.claimant}，换手前请先关掉它的会话；不确定它停没停，可以先在角色页撤销它的凭据。确认它停下后再换手`,
-          { claimant: latest?.claimant ?? null, claim_id: latest?.claim_id ?? null },
+        const stopClaim = ledger.handoffStopClaim(id)
+        if (stopClaim !== null && input.stop_confirmed !== true) {
+          return fail(
+            'failure',
+            'stop_unconfirmed',
+            `上一位是 ${latest?.claimant}，换手前请先关掉它的会话；不确定它停没停，可以先在角色页撤销它的凭据。确认它停下后再换手`,
+            { claimant: latest?.claimant ?? null, claim_id: latest?.claim_id ?? null },
+          )
+        }
+        const active = claims.find((c) => c.state === 'active') ?? null
+        const toClaim =
+          input.mode === 'release'
+            ? null
+            : input.mode === 'takeover'
+              ? { claim_id: newClaimId(), claimant: USER_ACTOR, due_at: null }
+              : {
+                  claim_id: newClaimId(),
+                  claimant: roleActor((target as Principal).id),
+                  due_at: new Date(at + (target as Principal).claim_minutes * 60_000).toISOString(),
+                }
+        // 只有放回待领可能带计划；时长取刚读到的原指派角色文件（此刻的值）。
+        const wakePlan =
+          input.mode === 'release'
+            ? planWake(
+                { type: 'task.handed_off', payload: { mode: 'release' } },
+                opts.caller.kind,
+                {
+                  kind: task.contract.kind,
+                  assignee: task.contract.assignee ?? null,
+                  trial_part: task.contract.trial?.part ?? null,
+                },
+                loadedOriginal?.ok ? loadedOriginal.data : null,
+              )
+            : null
+        tx.append(
+          [
+            {
+              type: 'task.handed_off',
+              task_id: id,
+              workspace: task.workspace,
+              payload: {
+                ...(wakePlan ? { wake_plan: wakePlan } : {}),
+                mode: input.mode,
+                from_claim_id: active?.claim_id ?? null,
+                previous_claim_id: latest?.claim_id ?? null,
+                previous_claimant: latest?.claimant ?? null,
+                stop_confirmed_claim_id: stopClaim,
+                ...(pending ? { voided_submission_id: pending.submission_id } : {}),
+                to_claim: toClaim,
+                ...(input.note === undefined ? {} : { note: input.note }),
+              },
+            },
+          ],
+          { actor: USER_ACTOR, at },
         )
-      }
-      const active = claims.find((c) => c.state === 'active') ?? null
-      const toClaim =
-        input.mode === 'release'
-          ? null
-          : input.mode === 'takeover'
-            ? { claim_id: newClaimId(), claimant: USER_ACTOR, due_at: null }
-            : {
-                claim_id: newClaimId(),
-                claimant: roleActor((target as Principal).id),
-                due_at: new Date(at + (target as Principal).claim_minutes * 60_000).toISOString(),
-              }
-      const written = ledger.append(
-        {
-          type: 'task.handed_off',
-          task_id: id,
-          workspace: task.workspace,
-          payload: {
-            mode: input.mode,
-            from_claim_id: active?.claim_id ?? null,
-            previous_claim_id: latest?.claim_id ?? null,
-            previous_claimant: latest?.claimant ?? null,
-            stop_confirmed_claim_id: stopClaim,
-            ...(pending ? { voided_submission_id: pending.submission_id } : {}),
-            to_claim: toClaim,
-            ...(input.note === undefined ? {} : { note: input.note }),
-          },
-        },
-        { actor: USER_ACTOR, at },
-      )
-      if (!written.ok) return written
-      const after = ledger.getTask(id)
-      if (!after) return fail('failure', 'internal_error', '换手写入后不可见')
-      const claim =
-        toClaim === null
-          ? null
-          : (ledger.taskClaims(id).find((c) => c.claim_id === toClaim.claim_id) ?? null)
-      return ok({ task: after, claim, voided_submission_id: pending?.submission_id ?? null })
+        const after = ledger.getTask(id)
+        if (!after) return fail('failure', 'internal_error', '换手写入后不可见')
+        const claim =
+          toClaim === null
+            ? null
+            : (ledger.taskClaims(id).find((c) => c.claim_id === toClaim.claim_id) ?? null)
+        return ok({ task: after, claim, voided_submission_id: pending?.submission_id ?? null })
+      })
     },
   }
   // 所有失败都经同一个出口：说明与详情里的登记值和疑似密钥换成标记后再返回。

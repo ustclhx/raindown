@@ -280,10 +280,10 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
 
   // ---------- 角色列表 ----------
 
-  const trialSummary = (id: string): TrialSummary | null => {
+  const trialSummary = async (id: string): Promise<TrialSummary | null> => {
     const run = deps.ledger.roleLatestTrialRun(id)
     if (run === null) return null
-    const shown = deps.trials.show(id, run)
+    const shown = await deps.trials.show(id, run)
     if (!shown.ok) return null
     const t = shown.data
     return {
@@ -297,21 +297,23 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     if (!gate.authed(c)) return gate.login(c)
     const listed = await deps.principals.list()
     const roles: RoleListItem[] = listed.ok
-      ? listed.data.roles.map((r) => {
-          const shown = kindDisplay(r)
-          const problems = r.problems.map((p) => p.message)
-          if (shown.mismatch) problems.push(KIND_MISMATCH_LIST_TEXT)
-          return {
-            id: r.id,
-            name: r.role?.name ?? null,
-            kind: shown.kind,
-            workspaces: r.role?.workspaces ?? [],
-            problems,
-            active_credentials: r.active_credentials,
-            // 试单进度只看账本，角色文件有问题时也照实显示。
-            trial: trialSummary(r.id),
-          }
-        })
+      ? await Promise.all(
+          listed.data.roles.map(async (r) => {
+            const shown = kindDisplay(r)
+            const problems = r.problems.map((p) => p.message)
+            if (shown.mismatch) problems.push(KIND_MISMATCH_LIST_TEXT)
+            return {
+              id: r.id,
+              name: r.role?.name ?? null,
+              kind: shown.kind,
+              workspaces: r.role?.workspaces ?? [],
+              problems,
+              active_credentials: r.active_credentials,
+              // 试单进度只看账本，角色文件有问题时也照实显示。
+              trial: await trialSummary(r.id),
+            }
+          }),
+        )
       : []
     return c.html(page(<RolesPage roles={hideAll(roles)} now={deps.now()} />))
   })
@@ -589,7 +591,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     const { role: summary, credentials } = shown.data
     const role = summary.role
     const latestRun = deps.ledger.roleLatestTrialRun(id)
-    const latest = latestRun ? deps.trials.show(id, latestRun) : null
+    const latest = latestRun ? await deps.trials.show(id, latestRun) : null
     const trial = latest?.ok ? latest.data : null
     const stored = recall(c.req.query('result'), id)
     // 已经签发过凭据或用凭据做过任务：类别不能再改，页面上把类别标成不可改。
@@ -911,7 +913,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     if (!gate.authed(c)) return gate.login(c)
     const id = c.req.param('id') ?? ''
     const run = c.req.param('run') ?? ''
-    const shown = deps.trials.show(id, run)
+    const shown = await deps.trials.show(id, run)
     if (!shown.ok) {
       return messagePage(c, 404, '找不到这一轮试单', {
         code: 'not_found',

@@ -66,10 +66,70 @@
           ],
           "additionalProperties": false,
           "title": "角色"
+        },
+        "wake": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string",
+                      "description": "调用这个地址"
+                    },
+                    "authorization": {
+                      "description": "鉴权引用（secret://<路径>）；不写表示不带鉴权",
+                      "type": "string"
+                    },
+                    "pickup_minutes": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "url",
+                    "pickup_minutes"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "command": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "执行这条本机命令：程序与参数"
+                    },
+                    "pickup_minutes": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "command",
+                    "pickup_minutes"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "title": "叫醒方式",
+              "description": "url 或 command 二选一；pickup_minutes 是从任务进入待领时起多久没来领就转给你（分钟）"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "保存后的叫醒方式；自己来为 null。只给本人看"
         }
       },
       "required": [
-        "role"
+        "role",
+        "wake"
       ],
       "additionalProperties": false,
       "title": "POST /v1/roles"

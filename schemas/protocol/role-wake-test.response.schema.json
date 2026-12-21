@@ -1,0 +1,76 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/role-wake-test.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "type": "string",
+          "enum": [
+            "url",
+            "command"
+          ],
+          "description": "url 调用地址，command 执行本机命令（按此刻的角色文件）"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ok",
+                "redirect_refused",
+                "timeout",
+                "unreachable",
+                "secret_missing",
+                "spawn_failed",
+                "skipped"
+              ]
+            },
+            {
+              "type": "string",
+              "pattern": "^http_\\d{3}$"
+            },
+            {
+              "type": "string",
+              "pattern": "^exit_[1-9]\\d{0,2}$"
+            },
+            {
+              "type": "string",
+              "pattern": "^signal_SIG[A-Z0-9]+$"
+            }
+          ],
+          "description": "ok 成功；http_<码> 地址回了非 2xx；redirect_refused 地址要求跳转（不跟随）；timeout 超时；unreachable 连不上；secret_missing 鉴权密钥取不到；exit_<码> 命令非零退出；signal_<名> 命令被信号结束；spawn_failed 命令起不来；skipped 已无需通知"
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "用时（毫秒）"
+        },
+        "hint": {
+          "type": "string",
+          "description": "一句排查提示：发生了什么、接下来可以怎么查"
+        }
+      },
+      "required": [
+        "method",
+        "result",
+        "duration_ms",
+        "hint"
+      ],
+      "additionalProperties": false,
+      "title": "POST /v1/roles/:id/wake-test"
+    }
+  },
+  "required": [
+    "ok",
+    "data"
+  ],
+  "additionalProperties": false
+}

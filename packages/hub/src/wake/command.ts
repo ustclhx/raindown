@@ -41,6 +41,8 @@ const defaultStartTimeout = (fire: () => void, ms: number) => {
 
 /** 一次在途的命令：`done` 给出结果；`stop()` 整组 SIGTERM，`killGraceMs` 后整组 SIGKILL，回收后完成。 */
 export interface WakeCommandRun {
+  /** 已因超时结束或已拿到组长退出结果时，停机只等回收。 */
+  readonly canCancel?: boolean
   done: Promise<WakeCommandResult>
   stop(): Promise<void>
 }
@@ -109,7 +111,7 @@ export function runWakeCommand(req: WakeCommandRequest): WakeCommandRun {
       detached: true,
     })
   } catch {
-    return { done: Promise.resolve('spawn_failed'), stop: async () => {} }
+    return { canCancel: false, done: Promise.resolve('spawn_failed'), stop: async () => {} }
   }
   const pgid = child.pid
   // 读出后丢弃。
@@ -158,6 +160,9 @@ export function runWakeCommand(req: WakeCommandRequest): WakeCommandRun {
   })
 
   return {
+    get canCancel() {
+      return pgid !== undefined && !exited && !timedOut
+    },
     done,
     async stop() {
       cancelTimeout()
