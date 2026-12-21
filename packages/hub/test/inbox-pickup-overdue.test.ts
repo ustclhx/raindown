@@ -14,7 +14,7 @@ import {
 import { sweepPickupOverdue } from '../src/delivery/pickup-overdue.ts'
 import { planPushes } from '../src/inbox/cadence.ts'
 import { createInboxPusher } from '../src/inbox/pusher.ts'
-import { pickItemId, pickRoundEndReason } from '../src/inbox/reactor.ts'
+import { pickBody, pickItemId, pickRoundEndReason } from '../src/inbox/reactor.ts'
 import {
   createInboxReactor,
   type EventInput,
@@ -295,11 +295,10 @@ describe('没人来领的条目：生成与关闭', () => {
     expect(item.body).toBe(
       [
         '来源：没人来领',
-        '这张任务入队时指给了角色aa，从2026-12-21 10:00起等了5分钟（入队时定的等待时长是5分钟），一直没人来领。',
+        '这张任务指给了角色 aa，从 2026-12-21 10:00 进入待领时起等了 5 分钟，一直没人来领。',
         '任务仍在待领；这个角色如果还在、还有权限，之后来领照样能领。',
-        '你可以在任务页把它转给别的角色，或者点"领取"自己接手；不需要了也可以取消。',
-        '任务页：/ui/tasks/t-1',
-        '角色页（角色还在时）：/ui/roles/aa　想调整它怎么收通知、等多久，去这里。',
+        '你可以在任务页转给别的角色、点“领取”自己接手，或者取消。',
+        '想调整它怎么收通知、等多久，去角色页：/ui/roles/aa',
         '有人接手、任务取消或重新放回待领之后，这条提醒会自动关闭。',
       ].join('\n'),
     )
@@ -785,12 +784,29 @@ describe('等待期间角色被删除或撤掉凭据', () => {
       ['t-rev', 'cc'],
     ] as const) {
       const body = r.picks(id)[0]?.body ?? ''
-      expect([id, body.includes(`这张任务入队时指给了角色${role}`)]).toEqual([id, true])
+      expect([id, body.includes(`这张任务指给了角色 ${role}，`)]).toEqual([id, true])
       expect(body).toContain('这个角色如果还在、还有权限，之后来领照样能领。')
-      expect(body).toContain(`角色页（角色还在时）：/ui/roles/${role}`)
+      expect(body).toContain(`去角色页：/ui/roles/${role}`)
       // 没有条件限定的旧说法不出现。
       expect(body.includes('任务仍在待领，这个角色之后来领照样能领')).toBe(false)
       expect(body.includes('会收通知的角色')).toBe(false)
     }
   })
+})
+
+test('没人来领的正文：实际等的时间与设定不同时才写出设定的等待时长', () => {
+  const at = (iso: string, minutes: number) =>
+    pickBody({
+      task_id: 't-1',
+      role: 'aa',
+      queued_at: iso,
+      overdue_at: new Date(Date.parse(iso) + minutes * 60_000).toISOString(),
+      pickup_minutes: 5,
+    }).split('\n')[1]
+  expect(at('2026-12-21T02:00:00.000Z', 5)).toBe(
+    '这张任务指给了角色 aa，从 2026-12-21 10:00 进入待领时起等了 5 分钟，一直没人来领。',
+  )
+  expect(at('2026-12-21T02:00:00.000Z', 42)).toBe(
+    '这张任务指给了角色 aa，从 2026-12-21 10:00 进入待领时起等了 42 分钟（设定的等待时长是 5 分钟），一直没人来领。',
+  )
 })

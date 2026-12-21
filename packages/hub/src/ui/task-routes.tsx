@@ -226,6 +226,11 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       note: taskStageNote(task, stage),
       column: boardColumn(task, stage),
       who: who === null ? null : personLabel(who, names),
+      // 还没人领、但指给了角色的交付任务：卡片上写指给谁。
+      assignee:
+        c.kind === 'delivery' && who === null && c.assignee !== undefined
+          ? personLabel(`role:${c.assignee}`, names)
+          : null,
       updated_at: task.updated_at,
     }
   }
@@ -675,7 +680,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
           message:
             r.error.code === 'role_not_authorized'
               ? '任务没有创建：“指给谁”选的角色进不了所选的项目，或者已经删除、暂时不能用。请另选一个能进这个项目的角色，或者选“不指定”。'
-              : '任务没有创建：“指给谁”的角色标识写法不对。请刷新页面后重新选择。',
+              : '任务没有创建：“指给谁”选的角色无效。请刷新页面后重新选择。',
           problems: [],
         }
       : pageError(r.error)

@@ -80,6 +80,7 @@ import {
 } from './role-views.tsx'
 import type { UiGate } from './task-routes.tsx'
 import { MessagePage, type PageError } from './task-views.tsx'
+import { webWording } from './wording.tsx'
 
 /**
  * 角色页、接入向导、签发、撤销、删除与试单的网页入口（add-role-claims 第 10A 节，D14、D15）。
@@ -161,13 +162,6 @@ type WakeMode = (typeof WAKE_MODES)[number]
 /** 修改表单的项数上限：角色表单再加叫醒的 21 个部件（6 个固定部件加 15 个参数）。 */
 const ROLE_EDIT_FORM_PARTS_MAX = ROLE_FORM_PARTS_MAX + 6 + WAKE_COMMAND_ARGS_MAX
 const PICKUP_MINUTES_HINT = `等待时长要在 ${PICKUP_MINUTES_MIN} 到 ${PICKUP_MINUTES_MAX} 分钟之间，填整数分钟`
-/** 网页上把"中枢"写成 Raindown，中文与英文之间留空格，标点旁不留。 */
-const webWording = (s: string) =>
-  s
-    .replaceAll('中枢', ' Raindown ')
-    .replace(/ +([，。：；、）])/g, '$1')
-    .replace(/([，。：；、（]) +/g, '$1')
-    .trim()
 const emptyWakeForm = (): WakeFormValues => ({
   mode: 'keep',
   url: '',
@@ -183,15 +177,14 @@ const emptyWakeForm = (): WakeFormValues => ({
  * 只替换叫法，说明本身不回显写进来的值。
  */
 const wakeWords = (text: string) =>
-  text
-    .replaceAll('authorization 引用', '鉴权引用')
-    .replace(/\bauthorization\b/g, '鉴权引用')
+  webWording(text)
+    .replace(/\bauthorization\b/g, '密钥')
     .replace(/\burl\b/g, '地址')
     .replace(/\bcommand\b/g, '命令')
 
 /** 编辑函数（applyWakeEdit）的用法错误写的是命令行选项；网页只会因为没选鉴权走到这里。 */
 const WAKE_USAGE_TEXT =
-  '选了“调用地址”时，请选鉴权：不带鉴权，或者带鉴权并填 secret:// 开头的密钥引用。'
+  '选了“收通知：调用一个地址”时，请选要不要带密钥：不带密钥，或者带密钥并填 secret:// 开头的存放位置。'
 
 /** 预览里的样例任务目标。 */
 const SAMPLE_GOAL =
@@ -211,6 +204,10 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
   // 页面上的动态文字：登记值名单与疑似密钥都换成标记，再交给 JSX 转义（与任务页同一套）。
   const hide = (text: string) => hideSecrets(text, deps.registeredSecrets)
   const hideAll = <T,>(value: T): T => redactDeep(value, hide)
+  const shownSecretRef = (ref: string): string => {
+    const path = wakeSecretPath(ref)
+    return path === null ? hide(ref) : `secret://${hide(path)}`
+  }
 
   // ---------- 一次性结果与签发随机值（只在内存里，重启清空） ----------
 
@@ -601,7 +598,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     }
     if (connect === 'network') {
       if (url === null) {
-        return { ...base, error: 'Raindown 还没开始监听，暂时给不出网络入口地址。请稍后刷新。' }
+        return { ...base, error: 'Raindown 还没启动好，暂时给不出网络入口地址。请稍后刷新。' }
       }
       const inputs = [url, chosen.file, service, role.id]
       if (inputs.some((text) => hide(text) !== text)) {
@@ -762,6 +759,15 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       role && summary.problems.length === 0
         ? {
             ...hideAll({ current: currentWake, recent: recent_wakes }),
+            // "secret://<路径>" 整串会被疑似密钥的规则当成赋值换掉；它只是存放位置，这里按路径单独过一遍再显示。
+            ...(currentWake && 'url' in currentWake && currentWake.authorization !== undefined
+              ? {
+                  current: {
+                    ...hideAll(currentWake),
+                    authorization: shownSecretRef(currentWake.authorization),
+                  },
+                }
+              : {}),
             secret: wakeSecretState(id, currentWake),
             form: extra.wakeForm ?? emptyWakeForm(),
             problems: extra.wakeProblems ?? [],
@@ -864,7 +870,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         }
       case 'command': {
         if (w.command.trim() === '') {
-          return { ok: false, problem: '请填写要运行的程序（以 / 开头的绝对路径）。' }
+          return { ok: false, problem: '请填要运行的程序（以 / 开头的完整路径）。' }
         }
         // 参数原样交给编辑函数（不去空白）；没填的格子不算参数。
         const args = w.args.filter((a) => a !== '')
@@ -889,7 +895,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     if (error.code === 'invalid_arguments' && mode === 'url') return [WAKE_USAGE_TEXT]
     if (error.code === 'wake_not_configured') {
       return [
-        '这个角色现在是自己来，没有原来的叫醒目标，不能只改等待时长。请选“调用地址”或“运行一条命令”。',
+        '这个角色现在是“自己来”，没有原来的通知目标，不能只改等待时长。请选“收通知：调用一个地址”或“收通知：在这台电脑上运行一条命令”。',
       ]
     }
     const problems = (error.details as { problems?: unknown } | undefined)?.problems
@@ -904,7 +910,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       const text = wakeWords(message)
       if (parts[1] === 'pickup_minutes') out.push(PICKUP_MINUTES_HINT)
       else if (parts[1] === 'url') out.push(`地址：${text}`)
-      else if (parts[1] === 'authorization') out.push(`鉴权：${text}`)
+      else if (parts[1] === 'authorization') out.push(`密钥：${text}`)
       else if (parts[1] === 'command' && parts[2] === '0') out.push(`程序：${text}`)
       else if (parts[1] === 'command' && parts[2] !== undefined)
         out.push(`第 ${parts[2]} 个参数：${text}`)
@@ -1019,7 +1025,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       fail(
         409,
         'wake_not_configured',
-        '这个角色现在是自己来，还没有叫醒方式，所以没有试。请先在“④ 叫醒方式”里选“调用地址”或“运行一条命令”并保存，再试一次。',
+        '这个角色现在是“自己来”，还没有收通知的设置，所以没有试。请先在“④ 叫醒方式”里选“收通知：调用一个地址”或“收通知：在这台电脑上运行一条命令”并保存，再试一次。',
       )
     if (read.state === 'invalid') {
       return fail(
@@ -1033,7 +1039,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       return fail(
         500,
         'internal_error',
-        'Raindown 没有接上叫醒发送，这次没有试。请重启 Raindown 后再试。',
+        'Raindown 现在发不了通知，这次没有试。请重启 Raindown 后再试。',
       )
     }
     const outcome = await deps.wakeTest(id)
@@ -1041,7 +1047,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       return fail(
         409,
         'wake_busy',
-        '它正在收另一次叫醒（有活时的通知，或者另一次试发），这次没有试。请等一会儿再点“试一次叫醒”。',
+        '正在通知这个角色（有活时的通知，或者上一次“试一次叫醒”还没结束），这次没有再发。请等一会儿再点“试一次叫醒”。',
       )
     }
     if (outcome.status === 'not_configured') return notConfigured()
@@ -1049,7 +1055,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       return fail(
         503,
         'hub_busy',
-        'Raindown 正在停止，没能确认这次试发的结果：对方可能收到了，也可能没收到。请到接收的一方或那条命令那边查看。',
+        'Raindown 正在停止，没能确认这次“试一次叫醒”的结果：对方可能已经收到，也可能没收到。请到接收通知的一方，或者你登记的那条命令那边确认。',
       )
     }
     const ticket = keep({

@@ -456,7 +456,7 @@ describe('撤销与删除', () => {
     expect(page.html).toContain(`data-affected-task="${assigned.id}"`)
     const asg = page.html.slice(page.html.indexOf(`data-affected-task="${assigned.id}"`))
     const asgItem = asg.slice(0, asg.indexOf('</li>'))
-    expect(asgItem).toContain('去任务页改派')
+    expect(asgItem).toContain('去任务页转给别的角色')
     expect(asgItem).toContain(`href="/ui/tasks/${assigned.id}#handoff"`)
     const run = page.html.slice(page.html.indexOf(`data-affected-task="${running.id}"`))
     const runItem = run.slice(0, run.indexOf('</li>'))

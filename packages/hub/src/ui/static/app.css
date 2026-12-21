@@ -416,6 +416,12 @@ textarea {
   margin-left: auto;
 }
 
+/* 没人来领的正文只有几行，整段显示，手机上也不出现内层滚动条。 */
+.body.pick-body {
+  max-height: none;
+  overflow: visible;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;
@@ -1814,9 +1820,9 @@ a.btn {
 }
 
 .task-page .layout-switch {
+  flex-wrap: wrap;
   max-width: 100%;
   margin: 4px 0 10px;
-  overflow-x: auto;
 }
 
 .task-page .trial-steps,
@@ -2052,6 +2058,17 @@ a.btn {
     [data-wake-fields="minutes"] {
     display: flex;
   }
+
+  /* 选了"带密钥"才显示密钥存放位置；不认识 :has 的浏览器一直显示 */
+  .task-page .wake-form:not(:has(#w-auth-secret:checked)) [data-wake-secret-field] {
+    display: none;
+  }
+}
+
+.task-page .wake-secret-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 /* 登记本机命令：与普通操作区分开 */
@@ -2072,6 +2089,10 @@ a.btn {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(9em, 1fr));
   gap: 6px;
+}
+
+.task-page details .wake-arg-list {
+  margin-top: 6px;
 }
 
 .task-page .trial-wake {

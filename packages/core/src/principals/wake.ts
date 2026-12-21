@@ -186,6 +186,7 @@ export {
   type WakeTriggerEvent,
   wakeRecentRecord,
   wakeResultCode,
+  wakeResultPhrase,
   wakeTestHint,
 } from './wake-result.ts'
 

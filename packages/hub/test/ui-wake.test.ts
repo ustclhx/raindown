@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -10,6 +10,7 @@ import {
   roleSessionToolNames,
 } from '@raindown/core'
 import { PRIVATE_NETWORK_DOC } from '../src/ui/role-views.tsx'
+import { webWording } from '../src/ui/wording.tsx'
 import { cleanRoots, credId, principalPath, roleSecret } from './roles-fixtures.ts'
 import { unescapeHtml } from './ui-fixtures.ts'
 import {
@@ -21,6 +22,7 @@ import {
   type WakeReceiver,
   WS,
 } from './wake-hub-fixtures.ts'
+import { visibleText, webWordingProblems } from './web-wording.ts'
 
 /**
  * 网页上的连法、叫醒方式、试一次叫醒、指给谁与没人来领的提示（add-bot-access 第 6 节）。
@@ -50,6 +52,31 @@ interface Page {
   location: string | null
 }
 
+/**
+ * 网页说法的守卫（web-wording.ts）：这组测试取回的每个页面都检查可见文字，命中即失败并写明该怎么改。
+ * 这一节之外早就有的写法记在 WORDING_DEBT 里（页面地址 + 命中的写法），只许删、不许加；
+ * 每条欠账在整组测试里必须至少还命中一次，改好了就要从表里删掉。
+ */
+const WORDING_DEBT: readonly { path: RegExp; word: string }[] = []
+const debtHit = new Set<number>()
+const wordingFailures: string[] = []
+function guardWording(method: string, path: string, res: Response, html: string) {
+  if (!(res.headers.get('content-type') ?? '').includes('text/html')) return
+  for (const { word, problem } of webWordingProblems(html)) {
+    const debt = WORDING_DEBT.findIndex((d) => d.path.test(path) && d.word === word)
+    if (debt >= 0) debtHit.add(debt)
+    else wordingFailures.push(`${method} ${path.replace(/\?.*$/, '')}：${problem}`)
+  }
+}
+afterEach(() => {
+  expect(wordingFailures.splice(0)).toEqual([])
+})
+afterAll(() => {
+  const unused = WORDING_DEBT.filter((_, i) => !debtHit.has(i)).map((d) => `${d.path} ${d.word}`)
+  // 欠账已经还上：从 WORDING_DEBT 里删掉这几条。
+  expect(unused).toEqual([])
+})
+
 /** 网页会话：真实登录码换 cookie；POST 以 multipart 表单发出，缺省带同源 Origin。 */
 async function browser(h: WakeHub) {
   const code = await h.call('POST', '/v1/ui/login-code', h.userToken, {})
@@ -64,7 +91,9 @@ async function browser(h: WakeHub) {
         headers: { Cookie: session },
         redirect: 'manual',
       })
-      return { status: res.status, html: await res.text(), location: res.headers.get('location') }
+      const html = await res.text()
+      guardWording('GET', path, res, html)
+      return { status: res.status, html, location: res.headers.get('location') }
     },
     async post(
       path: string,
@@ -85,7 +114,9 @@ async function browser(h: WakeHub) {
         body: form,
         redirect: 'manual',
       })
-      return { status: res.status, html: await res.text(), location: res.headers.get('location') }
+      const html = await res.text()
+      guardWording('POST', path, res, html)
+      return { status: res.status, html, location: res.headers.get('location') }
     },
   }
 }
@@ -177,8 +208,14 @@ describe('向导第 3、4 步：网络入口与叫醒方式（role-onboarding "�
       credentialFile: 'x',
     })
     if (!expected.ok) throw new Error(expected.error.message)
-    const intros = (expected.data.steps ?? []).map((s) => s.intro).filter((s): s is string => !!s)
-    const generic = unescapeHtml((await web.get('/ui/roles/aa?connect=network&tool=generic')).html)
+    // 网页上的引导语换成网页说法，成对反引号画成行内代码；这里还原成反引号再比。
+    const intros = (expected.data.steps ?? [])
+      .map((s) => s.intro)
+      .filter((s): s is string => !!s)
+      .map(webWording)
+    const generic = unescapeHtml(
+      (await web.get('/ui/roles/aa?connect=network&tool=generic')).html.replace(/<\/?code>/g, '`'),
+    )
     checks({
       '200': cfg.status === 200,
       高亮第三步: cfg.html.includes('data-wizard-step="3"'),
@@ -202,7 +239,7 @@ describe('向导第 3、4 步：网络入口与叫醒方式（role-onboarding "�
       自己来时没有试一次叫醒: !wakeHtml.includes('data-form="wake-test"'),
       输入框没有预填: !/name="wake_url"[^>]*value="[^"]+"/.test(page.html),
       选项默认保持不变: /value="keep"[^>]*checked/.test(page.html),
-      命令一栏有危险提示: page.html.includes('只登记你信任的脚本：它会以你的身份在这台电脑上运行'),
+      命令一栏有危险提示: page.html.includes('只登记你信任的程序：它会以你的身份在这台电脑上运行'),
     })
 
     const saved = await web.post('/ui/roles/aa', {
@@ -216,7 +253,9 @@ describe('向导第 3、4 步：网络入口与叫醒方式（role-onboarding "�
     expect(await wakeOfFile(h, 'aa')).toEqual({ url: rx.url('aa'), pickup_minutes: 5 })
     const after = await web.get(saved.location ?? '')
     checks({
-      写明叫醒方式改了: after.html.includes('叫醒方式的改动只对之后进入待领的任务生效'),
+      写明叫醒方式改了: section(after.html, 'wake').includes(
+        '叫醒方式已保存，只对之后进入待领的任务生效。',
+      ),
       显示现在的地址: section(after.html, 'wake').includes('data-wake-current="url"'),
       有试一次叫醒: section(after.html, 'wake').includes('data-form="wake-test"'),
     })
@@ -226,7 +265,7 @@ describe('向导第 3、4 步：网络入口与叫醒方式（role-onboarding "�
     expect(rx.count('aa')).toBe(1)
     const result = await web.get(tried.location ?? '')
     const notice =
-      /<div class="page-notice" role="status" data-wake-test="ok">[\s\S]*?<\/div>/.exec(
+      /<div class="page-notice" role="status" data-wake-test="ok"[^>]*>[\s\S]*?<\/div>/.exec(
         result.html,
       )?.[0]
     checks({
@@ -235,7 +274,7 @@ describe('向导第 3、4 步：网络入口与叫醒方式（role-onboarding "�
       写明用时: !!notice && /用时 [0-9.]+ ?(毫秒|秒)/.test(notice),
       不说已送达: !result.html.includes('已送达'),
       说明要跑试单才算: !!notice?.includes('要确认它真的会来，请跑一次试单'),
-      最近记录里有这次试发: section(result.html, 'wake').includes('data-trigger="test"'),
+      最近记录里有这次试一次叫醒: section(result.html, 'wake').includes('data-trigger="test"'),
     })
     expect(rx.count('aa')).toBe(1)
   })
@@ -285,7 +324,7 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
     expect(await wakeOfFile(h, 'bb')).toBeUndefined()
     // 结果提示里不说叫醒方式改了。
     const shown = await web.get(self.location ?? '')
-    checks({ 不说叫醒改了: !shown.html.includes('叫醒方式的改动只对之后进入待领的任务生效') })
+    checks({ 不说叫醒改了: !shown.html.includes('叫醒方式已保存') })
   })
 
   test('改成自己来再改回调用地址；只改等待时长；自己来时只改时长被拒并说明', async () => {
@@ -299,7 +338,7 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
     })
     checks({
       '422': onlyMinutes.status === 422,
-      说明没有原来的目标: onlyMinutes.html.includes('没有原来的叫醒目标'),
+      说明没有原来的目标: onlyMinutes.html.includes('没有原来的通知目标，不能只改等待时长'),
     })
     expect(await wakeOfFile(h, 'aa')).toBeUndefined()
     const back = await web.post('/ui/roles/aa', {
@@ -439,15 +478,21 @@ describe('试一次叫醒：忙、没登记、正在停止、对方失败', () =
       wakeTest: async () => ({ status: next }),
     })
     const self = await web.post('/ui/roles/bb/wake-test')
-    checks({ 自己来409: self.status === 409, 说明先选方式: self.html.includes('还没有叫醒方式') })
+    checks({
+      自己来409: self.status === 409,
+      说明先选方式: self.html.includes('还没有收通知的设置，所以没有试'),
+    })
     const busy = await web.post('/ui/roles/aa/wake-test')
-    checks({ 忙409: busy.status === 409, 说明在收另一次: busy.html.includes('正在收另一次叫醒') })
+    checks({
+      忙409: busy.status === 409,
+      说明在收另一次: busy.html.includes('这次没有再发。请等一会儿再点“试一次叫醒”'),
+    })
     next = 'stopped'
     const stopped = await web.post('/ui/roles/aa/wake-test')
     checks({
       停止503: stopped.status === 503,
       不说已送达: !stopped.html.includes('已送达'),
-      说可能收到也可能没收到: stopped.html.includes('对方可能收到了，也可能没收到'),
+      说可能收到也可能没收到: stopped.html.includes('对方可能已经收到，也可能没收到'),
     })
     expect(rx.count('aa')).toBe(0)
   })
@@ -458,10 +503,12 @@ describe('试一次叫醒：忙、没登记、正在停止、对方失败', () =
     const failed = await web.post('/ui/roles/aa/wake-test')
     expect(failed.status).toBe(303)
     const shown = await web.get(failed.location ?? '')
-    const box = /data-wake-test="http_500"[\s\S]*?<\/div>/.exec(shown.html)?.[0] ?? ''
+    const box = /<div[^>]*data-wake-test="http_500"[\s\S]*?<\/div>/.exec(shown.html)?.[0] ?? ''
     checks({
       结果页200: shown.status === 200,
-      写明结果码: box.includes('http_500'),
+      写成短语: box.includes('试了一次叫醒（调用地址）：没成功，对方返回错误 500，用时 '),
+      结果码只在属性里:
+        box.includes('data-result="http_500"') && !visibleText(box).includes('http_500'),
       有排查提示: box.includes('地址回了 500：请在接收的一方查看它为什么没有接受这次请求'),
       中枢写成Raindown: !box.includes('中枢'),
       没有对方回的内容: !box.includes('ok'),
@@ -617,7 +664,7 @@ describe('新建任务：指给谁', () => {
       有指给谁: form.html.includes('name="assignee"'),
       aa会收到通知: /value="aa"[^>]*>[^<]*会收到通知/.test(form.html),
       bb不标通知: /value="bb"[^>]*>[^<·]*<\/option>/.test(form.html),
-      不指定是第一项: form.html.includes('不指定：谁都能领，不通知任何 bot'),
+      不指定是第一项: form.html.includes('不指定：能进这个项目的角色都能领，不通知谁'),
     })
     const made = await web.post('/ui/tasks', {
       _key: key,
@@ -668,7 +715,7 @@ describe('新建任务：指给谁', () => {
     })
     checks({
       写法不对被拒: badId.status >= 400,
-      写法不对说明: badId.html.includes('“指给谁”的角色标识写法不对'),
+      写法不对说明: badId.html.includes('“指给谁”选的角色无效'),
       保留目标2: badId.html.includes('标识写法不对'),
     })
     // 接收端只收到指给 aa 的那一次。
@@ -677,3 +724,140 @@ describe('新建任务：指给谁', () => {
     expect(rx.count('aa')).toBe(2)
   })
 })
+
+describe('网页说法与各状态（第 6 节文案定稿）', () => {
+  test('角色页：自己来、运行命令成功与出错、取不到密钥、表单没填对；试单页没有叫醒', async () => {
+    const { rx, h, web } = await hubWithReceiver()
+    const self = await web.get('/ui/roles/bb')
+    const selfWake = section(self.html, 'wake')
+    checks({
+      自己来时没有只改等待时长: !selfWake.includes('value="minutes"'),
+      自己来的选项写全: selfWake.includes('自己来：不通知它，由它自己来查、来领'),
+      第三步两张卡: self.html.includes('③ 凭据') && self.html.includes('③ 连法：复制工具的配置'),
+    })
+    // 试单开始时 bb 还是自己来，之后改成收通知：试单页写这次没有叫醒。
+    const trial = await web.post('/ui/roles/bb/trials')
+    expect(trial.status).toBe(303)
+    expect(
+      (
+        await web.post('/ui/roles/bb', {
+          ...base('bb', { can: 'task_create' }),
+          wake_mode: 'url',
+          wake_url: rx.url('bb'),
+          wake_auth_kind: 'none',
+        })
+      ).status,
+    ).toBe(303)
+    const trialPage = await web.get(trial.location ?? '')
+    checks({
+      试单页写没有叫醒: trialPage.html.includes(
+        '这次试单没有叫醒：试单开始时这个角色还是“自己来”。你现在已经改成收通知（调用地址），下一轮试单才会通知它。',
+      ),
+    })
+
+    // 运行本机命令：正常结束与出错结束。
+    const command = async (program: string) => {
+      const saved = await web.post('/ui/roles/aa', {
+        ...base('aa', { can: 'task_create' }),
+        wake_mode: 'command',
+        wake_command: program,
+      })
+      expect(saved.status).toBe(303)
+      const tried = await web.post('/ui/roles/aa/wake-test')
+      expect(tried.status).toBe(303)
+      return (await web.get(tried.location ?? '')).html
+    }
+    const okHtml = await command('/usr/bin/true')
+    const falseHtml = await command('/usr/bin/false')
+    checks({
+      命令正常结束: okHtml.includes('试了一次叫醒（运行本机命令）：命令正常结束，用时 '),
+      只说明命令正常结束: okHtml.includes('这只说明命令正常结束，不说明 bot 已经读到通知'),
+      命令出错写短语: falseHtml.includes(
+        '试了一次叫醒（运行本机命令）：没成功，命令出错结束（退出码 1），用时 ',
+      ),
+      最近记录写短语: /试一次 · 运行本机命令 · 没成功：命令出错结束（退出码 1） · 用时/.test(
+        visibleText(section(falseHtml, 'wake')),
+      ),
+    })
+
+    // 带密钥但密钥库里没有：没有发出，角色页提示怎么存。
+    const secretSaved = await web.post('/ui/roles/aa', {
+      ...base('aa', { can: 'task_create' }),
+      wake_mode: 'url',
+      wake_url: rx.url('aa'),
+      wake_auth_kind: 'secret',
+      wake_auth: 'secret://wake/aa',
+    })
+    expect(secretSaved.status).toBe(303)
+    const savedPage = await web.get(secretSaved.location ?? '')
+    const missing = await web.post('/ui/roles/aa/wake-test')
+    const missingHtml = await web.get(missing.location ?? '')
+    // 密钥位置画成行内代码，可见文字里不含它；这里连同代码一起看。
+    const wakeText = section(missingHtml.html, 'wake').replace(/<\/?code[^>]*>/g, '')
+    checks({
+      保存后落在叫醒一节: !!secretSaved.location?.endsWith('#wake'),
+      叫醒一节顶上写已保存: section(savedPage.html, 'wake').includes('data-wake-saved'),
+      没有发出: missingHtml.html.includes('试了一次叫醒（调用地址）：没有发出，取不到密钥。'),
+      现在的设置写带密钥: wakeText.includes('带密钥（取 secret://wake/aa 里存的值）'),
+      提示怎么存: wakeText.includes('密钥位置 secret://wake/aa 现在取不到值'),
+      接收端没收到: rx.count('aa') === 0,
+    })
+
+    // 叫醒表单没填对：页顶写明去哪里看，并链到叫醒一节。
+    const bad = await web.post('/ui/roles/aa', {
+      ...base('aa', { can: 'task_create' }),
+      wake_mode: 'url',
+      wake_url: rx.url('aa'),
+    })
+    checks({
+      '422': bad.status === 422,
+      页顶说明: bad.html.includes('叫醒方式有一项没填对，还没有保存。'),
+      链到叫醒一节: /<a href="#wake">[^<]*④ 叫醒方式/.test(bad.html),
+      红字写选项原名: bad.html.includes('选了“收通知：调用一个地址”时，请选要不要带密钥'),
+    })
+    expect(rx.count('aa')).toBe(0)
+    void h
+  })
+
+  test('没人来领、角色已删除：任务页、看板、需要我的；新建页带脚本', async () => {
+    const { h, web } = await hubWithReceiver()
+    const form = await web.get('/ui/tasks/new')
+    checks({ 新建页带脚本: form.html.includes('<script src="/ui/static/app.js" defer') })
+    const id = await userCreate(h, 'aa', '指给 aa 的任务')
+    await finished(h, id)
+    const before = await web.get('/ui/board')
+    checks({ 看板写指给谁: cardOf(before.html, id).includes('指给 角色 角色 aa（aa）') })
+    await h.clock.advance(60_000 + 30_000)
+    const task = await web.get(`/ui/tasks/${id}`)
+    const inbox = await web.get('/ui')
+    const card = cardOf(inbox.html, `pick.`)
+    checks({
+      红框带定位: /<section[^>]*id="actions"[^>]*data-section="pickup-overdue"/.test(task.html),
+      任务页写指给了谁: visibleText(task.html).includes('这张任务指给了角色'),
+      条目不显示来源行: !visibleText(card).includes('来源：'),
+      条目有去任务页处理: /data-pick-link="task"[^>]*>\s*去任务页处理/.test(card),
+      条目不再列任务页一行: !card.includes('打开这张任务'),
+      角色链接用名字: /data-pick-link="role"[^>]*>\s*角色 角色 aa（aa）的角色页/.test(card),
+      写进入待领: visibleText(card).includes('进入待领时起等了 1 分钟，一直没人来领。'),
+    })
+    expect((await web.post('/ui/roles/aa/remove')).status).toBe(303)
+    const goneTask = await web.get(`/ui/tasks/${id}`)
+    const goneCard = cardOf((await web.get('/ui')).html, 'pick.')
+    checks({
+      任务页写角色已删除: visibleText(goneTask.html).includes(
+        '这个角色已经删除，不会再来领了，别的角色也领不到。',
+      ),
+      条目写角色已删除: visibleText(goneCard).includes('角色 aa 已经删除，不会再来领了。'),
+      条目不再说如果还在: !goneCard.includes('如果还在'),
+      条目不再给角色链接: !goneCard.includes('data-pick-link="role"'),
+    })
+  })
+})
+
+/** 页面里包含某个标记的那张卡片（看板卡片或需要我的条目，到下一个 `</article>` 为止）。 */
+function cardOf(html: string, marker: string): string {
+  const at = html.indexOf(marker)
+  if (at < 0) return ''
+  const start = html.lastIndexOf('<article', at)
+  return html.slice(start, html.indexOf('</article>', at))
+}

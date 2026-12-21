@@ -320,7 +320,7 @@
                     "url",
                     "command"
                   ],
-                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 执行本机命令"
+                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 运行本机命令"
                 }
               },
               "required": [
@@ -343,7 +343,7 @@
                     "url",
                     "command"
                   ],
-                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 执行本机命令"
+                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 运行本机命令"
                 }
               },
               "required": [
@@ -366,7 +366,7 @@
                     "url",
                     "command"
                   ],
-                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 执行本机命令"
+                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 运行本机命令"
                 },
                 "started_at": {
                   "type": "string",
@@ -396,7 +396,7 @@
                     "url",
                     "command"
                   ],
-                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 执行本机命令"
+                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 运行本机命令"
                 },
                 "started_at": {
                   "type": "string",
@@ -463,7 +463,7 @@
                     "url",
                     "command"
                   ],
-                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 执行本机命令"
+                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 运行本机命令"
                 },
                 "started_at": {
                   "type": "string",

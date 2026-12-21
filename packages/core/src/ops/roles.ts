@@ -97,7 +97,7 @@ export function describeWake(wake: RoleWakeView | null): string {
   const target =
     'url' in wake
       ? `调用地址 ${wake.url}（${wake.authorization ? `鉴权 ${wake.authorization}` : '不带鉴权'}）`
-      : `执行本机命令 ${JSON.stringify(wake.command)}`
+      : `运行本机命令 ${JSON.stringify(wake.command)}`
   return `叫醒方式：有活时${target}；从任务进入待领时起 ${wake.pickup_minutes} 分钟没人来领就转给你`
 }
 
@@ -407,7 +407,7 @@ export const roleCredentialRevokeOp = defineOperation({
       .join('\n'),
 })
 
-const WAKE_METHOD_TEXT = { url: '调用地址', command: '执行本机命令' } as const
+const WAKE_METHOD_TEXT = { url: '调用地址', command: '运行本机命令' } as const
 
 export const roleWakeTestOp = defineOperation({
   name: 'role_wake_test',
@@ -477,7 +477,7 @@ const STEP_LABEL: Record<keyof ShowRoleTrialData['steps'], string> = {
   submitted: '4. 交结果（暗号与错误码都对）',
 }
 
-const WAKE_METHOD_LABEL = { url: '调用地址', command: '执行本机命令' } as const
+const WAKE_METHOD_LABEL = { url: '调用地址', command: '运行本机命令' } as const
 /** 没有真的对外发出的两种结果（取不到鉴权密钥、补发前核对已无需通知）：写"开始尝试于"。 */
 const NOT_SENT_RESULTS = new Set(['secret_missing', 'skipped'])
 

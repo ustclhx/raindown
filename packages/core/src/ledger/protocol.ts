@@ -2202,7 +2202,7 @@ export const roleWakeTestData = z
   .strictObject({
     method: z
       .enum(WAKE_METHODS)
-      .meta({ description: 'url 调用地址，command 执行本机命令（按此刻的角色文件）' }),
+      .meta({ description: 'url 调用地址，command 运行本机命令（按此刻的角色文件）' }),
     result: wakeResultCode,
     duration_ms: z.number().int().nonnegative().meta({ description: '用时（毫秒）' }),
     hint: z.string().meta({ description: '一句排查提示：发生了什么、接下来可以怎么查' }),
@@ -2261,7 +2261,7 @@ export const TRIAL_CAPABILITY_STATES = ['passed', 'not_passed', 'not_covered'] a
  */
 const trialWakeMethod = z
   .enum(WAKE_METHODS)
-  .meta({ description: '此刻角色登记的叫醒方式：url 调用地址，command 执行本机命令' })
+  .meta({ description: '此刻角色登记的叫醒方式：url 调用地址，command 运行本机命令' })
 const trialWakeStartedAt = timestamp.meta({ description: '这次叫醒的开始时间' })
 const trialWakeDuration = z
   .number()

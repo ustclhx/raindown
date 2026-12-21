@@ -173,10 +173,12 @@ async function boardModel(deps: InboxActionDeps, now: number): Promise<BoardMode
       const marked = deps.ledger.taskEvents(item.task_id).find((event) => event.seq === seq)
       if (marked?.type === 'task.pickup_overdue') {
         const role = marked.payload.role
+        const read = await readPrincipal(deps.home, role)
         entry.pick = {
           task_id: item.task_id,
           role,
-          role_exists: (await readPrincipal(deps.home, role)).state !== 'absent',
+          role_exists: read.state !== 'absent',
+          role_name: read.state === 'ok' ? read.principal.name : role,
         }
       }
     }

@@ -140,6 +140,8 @@ export interface BoardCard {
   column: BoardColumn
   /** 交付任务为领取人；托管任务为节点与执行器；没有时为 null。 */
   who: string | null
+  /** 还没人领、但指给了角色的交付任务指给谁；其余为 null。 */
+  assignee: string | null
   updated_at: string
 }
 
@@ -188,6 +190,7 @@ const TaskCard: FC<{ card: BoardCard; now: number }> = ({ card, now }) => (
         {card.stage ? TASK_STAGE_LABELS[card.stage] : STATUS_LABEL[card.status]}
         {card.note ? `（${card.note}）` : ''}
       </span>
+      {card.assignee ? <span class="who">指给 {card.assignee}</span> : null}
       {card.who ? (
         <span class="who">
           {card.kind === 'delivery' ? '领取人 ' : ''}
@@ -360,7 +363,7 @@ const AssigneeChoice: FC<{ model: NewTaskModel }> = ({ model }) => {
       <label for="nt-assignee">指给谁（可不选）</label>
       <select id="nt-assignee" name="assignee" data-assignee>
         <option value="" selected={chosen === ''}>
-          不指定：谁都能领，不通知任何 bot
+          不指定：能进这个项目的角色都能领，不通知谁
         </option>
         {chosen !== '' && !listed ? (
           <option value={chosen} selected>
@@ -380,7 +383,7 @@ const AssigneeChoice: FC<{ model: NewTaskModel }> = ({ model }) => {
       </select>
       <p class="help">
         指给一个角色后，只有它和你本人能领。标“会收到通知”的，建好后 Raindown
-        会通知它；其余的要它自己来查。
+        会通知它；其余的（自己来）要它自己来查。
       </p>
     </>
   )
@@ -451,6 +454,8 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
             </button>
           </form>
         </main>
+        {/* 同源外部脚本：按所选项目过滤"指给谁"。前半段的收件箱刷新在这一页找不到看板，直接退出。 */}
+        <script src="/ui/static/app.js" defer />
       </body>
     </Shell>
   )
@@ -938,7 +943,7 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
   const canReassign = h.modes.includes('reassign')
   return (
     <div class="handoff" id="handoff" data-section="handoff">
-      <h3>{queued ? (assigned ? '改派给某个角色' : '指给某个角色') : '换手'}</h3>
+      <h3>{queued ? (assigned ? '转给某个角色' : '指给某个角色') : '换手'}</h3>
       {h.previous?.role ? (
         <p class="previous" data-previous-call>
           上一位是{h.previous.label}。
@@ -999,7 +1004,7 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
           h.roles.length > 0 ? (
             <>
               <label for="f-handoff-to">
-                {queued ? (assigned ? '改派给哪个角色' : '指给哪个角色') : '转给哪个角色'}
+                {queued ? (assigned ? '转给哪个角色' : '指给哪个角色') : '转给哪个角色'}
               </label>
               <select id="f-handoff-to" name="to">
                 <option value="" selected={!h.roles.some((r) => r.id === h.to)}>
@@ -1027,7 +1032,7 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
           ) : null}
           {canReassign && h.roles.length > 0 ? (
             <button type="submit" name="mode" value="reassign" class="btn secondary">
-              {queued ? (assigned ? '改派给所选角色' : '指给所选角色') : '转给所选角色'}
+              {queued ? (assigned ? '转给所选角色' : '指给所选角色') : '转给所选角色'}
             </button>
           ) : null}
           {h.modes.includes('release') ? (
@@ -1306,23 +1311,29 @@ const Blocked: FC<{ info: BlockedInfo | null; dueAt: string | null }> = ({ info,
 const PickupOverdue: FC<{ model: TaskPageModel }> = ({ model }) => {
   const o = model.overdue
   if (!o) return null
+  const who = personLabel(`role:${o.role}`, model.names)
   return (
-    <section class="blocked expired" data-section="pickup-overdue">
+    // 看板"去处理"的定位落在这里：先看到为什么等你安排，再看下面的操作。
+    <section class="blocked expired" id="actions" data-section="pickup-overdue">
       <h2>通知后没人来领，等你安排</h2>
-      <p>
-        这张任务指给了角色 {o.role}，从 <AbsoluteTime iso={o.queued_at} /> 进入待领时起等了{' '}
-        {o.pickup_minutes} 分钟，一直没人来领。它仍在待领，
-        {o.role_exists
-          ? `角色 ${o.role} 之后来领照样能领。`
-          : `但角色 ${o.role} 已经删除，不会再来领了。`}
-      </p>
+      {o.role_exists ? (
+        <p>
+          这张任务指给了{who}，从 <AbsoluteTime iso={o.queued_at} /> 进入待领时起，超过{' '}
+          {o.pickup_minutes} 分钟一直没人来领。任务仍在待领，{who}之后来领照样能领。
+        </p>
+      ) : (
+        <p>
+          这张任务原来指给了角色 {o.role}，从 <AbsoluteTime iso={o.queued_at} /> 进入待领时起，超过{' '}
+          {o.pickup_minutes} 分钟一直没人来领。这个角色已经删除，不会再来领了，别的角色也领不到。
+        </p>
+      )}
       <p>
         请在下面把它转给别的角色，或者点“领取”自己接手；不需要了也可以取消。
         {o.role_exists ? (
           <>
             {' '}
             想调整它怎么收通知、等多久，去
-            <a href={`/ui/roles/${encodeURIComponent(o.role)}#wake`}>角色 {o.role} 的角色页</a>。
+            <a href={`/ui/roles/${encodeURIComponent(o.role)}#wake`}>{who}的角色页</a>。
           </>
         ) : null}
       </p>
@@ -1428,7 +1439,8 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
           <PickupOverdue model={model} />
           {model.role_created ? (
             <p class="page-notice" role="status" data-role-created={model.role_created}>
-              这是角色 {model.role_created} 建的，不会通知对方，也不会到时转给你。
+              这张任务是{personLabel(`role:${model.role_created}`, model.names)}
+              建的，不是你本人建的：Raindown 不会通知指给的角色，到时间没人领也不会转给你。
             </p>
           ) : null}
           {delivery ? (
@@ -1441,7 +1453,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
               </>
             ) : (
               <>
-                <Actions model={model} anchor />
+                <Actions model={model} anchor={model.overdue === null} />
                 <Deliverable task={task} />
                 <Claims model={model} />
                 <Submissions model={model} anchor={false} />

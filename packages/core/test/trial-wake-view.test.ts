@@ -153,7 +153,7 @@ describe('试单结果的叫醒情况：命令行显示', () => {
     expect(lines('not_applicable')).toContain('叫醒：不适用（这个角色是自己来的，中枢不通知它）')
     expect(lines('not_woken').some((l) => l.startsWith('叫醒：这次试单没有叫醒'))).toBe(true)
     expect(lines('no_record').some((l) => l.startsWith('叫醒：没有这次的叫醒记录'))).toBe(true)
-    expect(lines('in_progress')).toContain(`叫醒：还在进行（执行本机命令，开始发送于 ${STARTED}）`)
+    expect(lines('in_progress')).toContain(`叫醒：还在进行（运行本机命令，开始发送于 ${STARTED}）`)
     const failed = lines('failed').find((l) => l.startsWith('叫醒：'))
     expect(
       failed?.startsWith(
