@@ -577,7 +577,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
 
   /**
    * 交付任务的重试（D7）：supervisor 先过与托管相同的作用域校验，再限本人；
-   * 本人只能重试失败的任务，写 task.requeued{manual} 回到待领，不读角色与策略，也不结束派工。
+   * 本人只能重试失败的任务，写 task.requeued{manual} 回到待领；按原指派读取角色以计算计划，不读策略，也不结束派工。
    */
   async function retryDelivery(
     task: TaskView,
@@ -607,45 +607,60 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         { from: t.status, type: 'task.requeued' },
       )
     if (task.status !== 'failed') return notFailed(task)
-    // 叫醒计划（add-bot-access D8"先读后写"）：本人重试时先在这里异步读原合同指派的角色文件，
-    // 读完后同步重取任务、核对仍是失败再一次写入（中间不 await）；读文件期间状态变了就按原规则拒绝。
+    // 叫醒计划（add-bot-access D8"先读后写"）：读文件前记下这次失败的事件序号，本人重试时异步读原合同
+    // 指派的角色文件，读完在同一个写事务里重取任务、核对仍是同一次失败再写入。读文件期间被别人重试、
+    // 领走又失败（状态又回到失败）时序号已变，按过期拒绝，不替使用者重试新一轮的失败。
     const caller = deliveryCaller(opts)
     const contract = task.contract.kind === 'delivery' ? task.contract : null
     const assignee = contract?.assignee ?? null
+    const failureSeq = () =>
+      ledger.taskEvents(task.id).findLast((e) => e.type === 'task.failed')?.seq
+    const seenFailure = failureSeq()
     const loaded =
       caller.kind === 'user' && assignee !== null && o.principals
         ? await o.principals(assignee)
         : null
-    const current = ledger.getTask(task.id)
-    if (!current) return notFound(task.id)
-    if (current.status !== 'failed') return notFailed(current)
-    const wakePlan = planWake(
-      { type: 'task.requeued' },
-      caller.kind,
-      {
-        kind: current.contract.kind,
-        assignee,
-        trial_part: contract?.trial?.part ?? null,
-      },
-      loaded?.ok ? loaded.data : null,
-    )
-    const written = ledger.append(
-      {
-        task_id: task.id,
-        workspace: task.workspace,
-        type: 'task.requeued',
-        payload: {
-          reason: 'manual',
-          requested_by: USER_ACTOR,
-          ...(reason === undefined ? {} : { retry_reason: reason, note: reason }),
-          ...(wakePlan ? { wake_plan: wakePlan } : {}),
+    return ledger.withTaskSnapshot<RetryTaskData>(task.id, (snap, tx) => {
+      const current = snap.task
+      if (!current) return notFound(task.id)
+      if (current.status !== 'failed') return notFailed(current)
+      if (failureSeq() !== seenFailure) {
+        return fail(
+          'failure',
+          'invalid_transition',
+          '这张任务读取期间已进入新一轮并再次失败，请刷新后查看最新的失败原因再决定是否重试',
+          { from: current.status, type: 'task.requeued' },
+        )
+      }
+      const wakePlan = planWake(
+        { type: 'task.requeued' },
+        caller.kind,
+        {
+          kind: current.contract.kind,
+          assignee,
+          trial_part: contract?.trial?.part ?? null,
         },
-      },
-      { actor: opts.actor },
-    )
-    if (!written.ok) return written
-    const after = ledger.getTask(task.id)
-    return after ? ok({ task: after }) : notFound(task.id)
+        loaded?.ok ? loaded.data : null,
+      )
+      tx.append(
+        [
+          {
+            task_id: task.id,
+            workspace: task.workspace,
+            type: 'task.requeued',
+            payload: {
+              reason: 'manual',
+              requested_by: USER_ACTOR,
+              ...(reason === undefined ? {} : { retry_reason: reason, note: reason }),
+              ...(wakePlan ? { wake_plan: wakePlan } : {}),
+            },
+          },
+        ],
+        { actor: opts.actor },
+      )
+      const after = ledger.getTask(task.id)
+      return after ? ok({ task: after }) : notFound(task.id)
+    })
   }
 
   return {

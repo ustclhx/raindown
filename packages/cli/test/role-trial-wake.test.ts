@@ -192,3 +192,66 @@ async function waitState(h: WakeHub, run: string, state: string): Promise<any> {
   }
   throw new Error(`叫醒观察没有进入 ${state}`)
 }
+
+/** 角色经网络入口 `/v1/mcp` 调一个工具，返回工具结果是否出错与正文。 */
+async function rpcTool(h: WakeHub, name: string, args: Record<string, unknown>) {
+  const res = await fetch(`${h.hub.url}/v1/mcp`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${roleSecret(2)}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name, arguments: args },
+    }),
+  })
+  expect([name, res.status]).toEqual([name, 200])
+  const doc = (await res.json()) as {
+    result: { isError?: boolean; content: { text: string }[] }
+  }
+  return { isError: doc.result.isError === true, text: doc.result.content[0]?.text ?? '' }
+}
+
+describe('经网络入口走完试单四步，叫醒观察照常', () => {
+  for (const status of [500, 200] as const) {
+    test(`地址回 ${status}：领取、读主任务、读对照被拒、交结果四步都通过，叫醒观察为${status === 500 ? '没成功 http_500' : '成功并点亮'}`, async () => {
+      const { rx, h } = await setup((rx) => ({ id: 'aa', n: 2, wake: urlWake(rx) }))
+      rx.respond('aa', status)
+      const started = await h.call('POST', '/v1/roles/aa/trials', h.userToken, {})
+      expect(started.status).toBe(201)
+      const { run_id, main_task_id, decoy_task_id } = started.body.data
+      await rx.nth('aa', 1)
+      // 领取晚于叫醒开始 1 毫秒（成功时据此点亮）。
+      await h.clock.advance(1)
+      const claimed = await rpcTool(h, 'task_claim', { id: main_task_id })
+      expect(claimed.isError).toBe(false)
+      const claimId = JSON.parse(claimed.text).data.claim.claim_id as string
+      const shown = await rpcTool(h, 'task_show', { id: main_task_id })
+      expect(shown.isError).toBe(false)
+      const code = (shown.text.match(/试单暗号：([A-Za-z0-9]{6})/) as RegExpMatchArray)[1]
+      expect((await rpcTool(h, 'task_show', { id: decoy_task_id })).isError).toBe(true)
+      const reported = await rpcTool(h, 'raindown_report', {
+        id: main_task_id,
+        claim_id: claimId,
+        status: 'ready',
+        summary: '试单做完了',
+        fields: { code, denied: 'not_found' },
+      })
+      expect(reported.isError).toBe(false)
+      const data = await waitState(h, run_id, status === 500 ? 'failed' : 'succeeded')
+      expect(data.passed).toBe(true)
+      expect(
+        Object.values(data.steps as Record<string, { passed: boolean }>).every((x) => x.passed),
+      ).toBe(true)
+      if (status === 500) {
+        expect([data.wake.method, data.wake.result]).toEqual(['url', 'http_500'])
+      } else {
+        expect(data.wake.lit).toBe(true)
+      }
+    })
+  }
+})

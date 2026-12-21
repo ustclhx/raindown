@@ -279,3 +279,19 @@ export function setWake(
     ...(wake ? { wake } : {}),
   })
 }
+
+/**
+ * 等到这个角色最近记录里带这张任务的那一轮有了结果，返回结果码（ok、skipped、secret_missing……）。
+ * "恰好一次"先等对照任务的明确结果再数接收端：同一角色的发送严格串行，对照有了结果，前面该发的都已发完。
+ */
+export async function finished(h: WakeHub, taskId: string, role = 'aa'): Promise<string> {
+  for (let i = 0; i < 2000; i++) {
+    const shown = await h.call('GET', `/v1/roles/${role}`, h.userToken)
+    const records: { result: string | null; triggers: { task_id: string }[] }[] =
+      shown.body?.data?.recent_wakes ?? []
+    const hit = records.find((r) => r.triggers.some((t) => t.task_id === taskId))
+    if (hit?.result) return hit.result
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+  throw new Error(`等不到任务 ${taskId} 在角色 ${role} 上的叫醒结果`)
+}

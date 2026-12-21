@@ -1,8 +1,8 @@
 /**
  * 叫醒发送器（add-bot-access D9–D12）：每个角色一个同步占位，在途期间来的触发合并成随后一轮，
- * 每轮开始前逐个重核；最近记录与设置指纹只在内存里。
+ * 每轮先现读设置（唯一的等待），再同步逐个重核、立即发出；最近记录与设置指纹只在内存里。
  *
- * 这里只是可直接调用的模块：不订阅账本、不接定时、不接接口和命令（3B 接线）。
+ * 这里只是可直接调用的模块：订阅账本、接试发接口由 `wake/service.ts` 与 `server/run.ts` 负责。
  * 触发用 `core/src/principals/wake.ts` 的 `WakeTrigger`（入队触发带入队事件序号，持有触发带领取编号）；
  * 重核函数、读角色文件、取密钥值都由调用方注入。
  *
@@ -49,9 +49,11 @@ export interface WakeSenderOptions {
   readWake(role: string): Promise<WakeConfig | null>
   /**
    * 补发前重核一个触发（D12）：入队触发按入队事件序号核对任务仍待领、最近一次入队仍是它；
-   * 持有触发按领取编号核对领取仍有效、持有人仍是该角色且看得见任务。
+   * 持有触发按领取编号核对领取仍有效、持有人仍是该角色。两种都核对角色此刻看得见任务。
+   * 必须同步：每轮在 `readWake` 之后同步核完整批、同步发出，核完到发出之间不再等待。
+   * 可见性用的角色文件就是这一轮 `readWake` 刚读的那份（同一角色的各轮严格串行）。
    */
-  recheck(role: string, trigger: WakeTrigger): boolean | Promise<boolean>
+  recheck(role: string, trigger: WakeTrigger): boolean
   /** 从密钥服务内存里取 `authorization` 引用的值（路径不带 `secret://`）；取不到返回 null 或 undefined。 */
   secret(path: string): string | null | undefined
   /** 命令的工作目录：使用者主目录。默认 `os.homedir()`。 */
@@ -285,22 +287,23 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
     }
   }
 
-  const recheckSafe = async (role: string, t: WakeTrigger): Promise<boolean> => {
+  const recheckSafe = (role: string, t: WakeTrigger): boolean => {
     try {
-      return (await o.recheck(role, t)) === true
+      return o.recheck(role, t) === true
     } catch {
       return false
     }
   }
 
-  /** 一轮自动发送：重核、现读设置、发送。 */
+  /**
+   * 一轮自动发送：先现读设置（这一轮唯一的等待），再对整批做一次同步的账本与可见性重核，
+   * 随即同步发出（`send` 在第一次等待之前就交给了传输）；核完到发出之间没有任何等待。
+   */
   const runRound = async (role: string, slot: Slot, batch: WakeTrigger[]): Promise<void> => {
-    const valid: WakeTrigger[] = []
-    for (const t of batch) if (await recheckSafe(role, t)) valid.push(t)
-    if (stopped) return
     const wake = await readWakeSafe(role)
     // 角色已没有 `wake` 或已删除：跳过发送，已经记下的计时照旧（由账本决定）。
     if (wake === null || stopped) return
+    const valid = batch.filter((t) => recheckSafe(role, t))
     if (valid.length === 0) {
       const rec = startRecord(role, wake, 'auto', batch)
       rec.record.duration_ms = 0

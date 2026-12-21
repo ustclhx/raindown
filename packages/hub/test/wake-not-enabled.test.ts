@@ -6,6 +6,7 @@ import * as ledgerStore from '../src/ledger/store.ts'
 import { cleanRoots, roleSecret } from './roles-fixtures.ts'
 import { FakeClock } from './server-fixtures.ts'
 import {
+  finished,
   START,
   setWake,
   startReceiver,
@@ -26,8 +27,8 @@ import { createdDraft } from './wake-ledger-fixtures.ts'
  * - 试单主任务：有计划、恰好一次发送、零超时事件；试单对照任务：计划、发送、超时全为零；
  * - 角色建单（含代交凭据）：计划、发送、超时全为零。
  *
- * "恰好一次"等接收端实际收到请求（完成信号），不靠固定等待；"零次"靠之后同一角色的一次正向对照：
- * 同一角色的发送严格串行、入队触发同步放入，前面若有该发的必然先到。
+ * "恰好一次"和"零次"都靠之后同一角色的一次正向对照，并等到对照这一轮有了明确结果（`finished`）
+ * 再数接收端：同一角色的发送严格串行、入队触发同步放入，对照有了结果，前面该发的都已发完。
  */
 
 const roots: string[] = []
@@ -67,6 +68,12 @@ async function userCreate(h: WakeHub, assignee: string | undefined, goal = '一�
 // biome-ignore lint/suspicious/noExplicitAny: 测试里读任意载荷
 const planOf = (e: { payload: any }) => e.payload?.wake_plan ?? null
 
+/** 正向对照：本人再建一张指给这个角色的任务，等到这一轮明确发送成功。 */
+async function control(h: WakeHub, role = 'aa') {
+  const id = await userCreate(h, role, '对照')
+  expect(await finished(h, id, role)).toBe('ok')
+}
+
 /** 推进到计划期限之后，再走一个清扫周期。 */
 const pastDeadline = (h: WakeHub) => h.clock.advance(PICKUP * 60_000 + SWEEP)
 
@@ -81,7 +88,8 @@ describe('叫醒已打开：每条入队路径各一组数据', () => {
     await pastDeadline(h)
     const overdue = (await h.events()).filter((e) => e.type === 'task.pickup_overdue')
     expect(overdue.map((e) => [e.task_id, e.payload.role])).toEqual([[id, 'aa']])
-    expect(rx.count('aa')).toBe(1)
+    await control(h)
+    expect(rx.count('aa')).toBe(2)
   })
 
   test('失败后重试：本人重试那一轮带计划、恰好一次发送、到期写一条没人来领', async () => {
@@ -107,7 +115,8 @@ describe('叫醒已打开：每条入队路径各一组数据', () => {
     await pastDeadline(h)
     const overdue = (await h.events()).filter((e) => e.type === 'task.pickup_overdue')
     expect(overdue.map((e) => e.task_id)).toEqual([id])
-    expect(rx.count('aa')).toBe(1)
+    await control(h)
+    expect(rx.count('aa')).toBe(2)
   })
 
   test('放回：本人放回那一轮带计划、恰好一次发送、到期写一条没人来领', async () => {
@@ -132,7 +141,8 @@ describe('叫醒已打开：每条入队路径各一组数据', () => {
     await pastDeadline(h)
     const overdue = (await h.events()).filter((e) => e.type === 'task.pickup_overdue')
     expect(overdue.map((e) => e.task_id)).toEqual([id])
-    expect(rx.count('aa')).toBe(1)
+    await control(h)
+    expect(rx.count('aa')).toBe(2)
   })
 
   test('试单：主任务带计划、恰好一次发送、零超时；对照任务计划、发送、超时全为零', async () => {
@@ -150,10 +160,16 @@ describe('叫醒已打开：每条入队路径各一组数据', () => {
     // 远远超过期限：试单不计没人来领。
     await h.clock.advance(30 * 60_000)
     expect((await h.events()).filter((e) => e.type === 'task.pickup_overdue')).toEqual([])
-    // 正向对照：本人随后建一张指给 aa 的任务，aa 收到第二次——试单只发过一次。
-    await userCreate(h, 'aa')
-    await rx.nth('aa', 2)
+    // 正向对照：本人随后建一张指给 aa 的任务，等它有了结果，aa 一共收到两次——试单只发过一次。
+    await control(h)
     expect(rx.count('aa')).toBe(2)
+    // 自动发送的记录里：主任务那一轮成功；对照任务从没出现在任何一轮的触发里。
+    expect(await finished(h, main)).toBe('ok')
+    const shown = await h.call('GET', '/v1/roles/aa', h.userToken)
+    const triggered = shown.body.data.recent_wakes.flatMap(
+      (r: { triggers: { task_id: string }[] }) => r.triggers.map((t) => t.task_id),
+    )
+    expect(triggered.includes(decoy)).toBe(false)
   })
 
   test('角色建单（含代交凭据）：计划、发送、超时全为零', async () => {
@@ -179,11 +195,11 @@ describe('叫醒已打开：每条入队路径各一组数据', () => {
     ])
     expect(events.filter((e) => planOf(e) !== null)).toEqual([])
     expect(events.filter((e) => e.type === 'task.pickup_overdue')).toEqual([])
-    // 正向对照：本人建一张指给 aa 的，这是 aa 收到的第一次。
-    await userCreate(h, 'aa')
-    await rx.nth('aa', 1)
+    // 正向对照：本人各建一张指给 aa、bb 的，等到都有结果，各自只有这一次。
+    await control(h, 'aa')
+    await control(h, 'bb')
     expect(rx.count('aa')).toBe(1)
-    expect(rx.count('bb')).toBe(0)
+    expect(rx.count('bb')).toBe(1)
   })
 })
 
@@ -231,6 +247,10 @@ describe('叫醒已打开：没人来领的检查接进了定时清扫', () => {
 
     const direct = await ledgerStore.openLedger(paths.ledgerDb, { now: () => START })
     const written = direct.taskEvents('t-due').filter((e) => e.type === 'task.pickup_overdue')
+    // 没人来领的提醒进了收件箱（第 4 节的收件箱接收者照常处理）。
+    expect(direct.listInboxItems({ source: 'pick', limit: 10 }).map((i) => i.id)).toEqual([
+      `pick.${written[0]?.seq}`,
+    ])
     direct.close()
     expect(written.map((e) => e.payload)).toEqual([{ queued_seq: queued.data.seq, role: 'aa' }])
     // 夹具里的计划是在中枢外写的：启动不补发它的通知（只有提交时的订阅才叫醒）。

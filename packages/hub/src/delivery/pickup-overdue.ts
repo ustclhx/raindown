@@ -12,7 +12,7 @@ import type { LedgerStore } from '../ledger/store.ts'
  * 判过就在同一个事务里写；领取先提交的，快照里已不是待领，不写。时钟回拨时还没到期限，不写也不报错。
  * 截止时刻到达即算到期（相等也算），与账本校验一致。
  *
- * 本节只提供函数，不接定时（3B-2 把它接进领取到期清扫）。返回写了几条。
+ * 由 `delivery/expiry.ts` 的定时清扫在领取到期检查之后调用（启动时一次、之后每 30 秒）。返回写了几条。
  */
 export function sweepPickupOverdue(
   ledger: Pick<LedgerStore, 'pickupOverdueCandidates' | 'withTaskSnapshot'>,

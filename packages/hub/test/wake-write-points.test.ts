@@ -3,6 +3,7 @@ import { loadPrincipal, type Principal, type Result } from '@raindown/core'
 import { startGuardHub } from './guard-harness.ts'
 import { cleanRoots, roleSecret, writePrincipal } from './roles-fixtures.ts'
 import {
+  finished,
   setWake,
   startReceiver,
   startWakeHub,
@@ -32,11 +33,11 @@ const wakeOf = (rx: WakeReceiver, role: string, minutes = 15) => ({
 
 /** 可控的读角色文件：按角色挂起一次或失败一次。 */
 function controlledReader(home: () => string) {
-  const gates = new Map<string, { entered: () => void; wait: Promise<void> }>()
+  const gates = new Map<string, { skip: number; entered: () => void; wait: Promise<void> }>()
   const failures = new Set<string>()
   return {
-    /** 下一次读这个角色时挂起：返回"已经开始读"的信号与放行函数。 */
-    pause(id: string) {
+    /** 跳过接下来 skip 次读取后，再下一次读这个角色时挂起：返回"已经开始读"的信号与放行函数。 */
+    pause(id: string, skip = 0) {
       let entered: () => void = () => {}
       let release: () => void = () => {}
       const started = new Promise<void>((r) => {
@@ -45,7 +46,7 @@ function controlledReader(home: () => string) {
       const wait = new Promise<void>((r) => {
         release = r
       })
-      gates.set(id, { entered, wait })
+      gates.set(id, { skip, entered, wait })
       return { started, release }
     },
     failOnce(id: string) {
@@ -53,7 +54,8 @@ function controlledReader(home: () => string) {
     },
     async read(id: string): Promise<Result<Principal>> {
       const gate = gates.get(id)
-      if (gate) {
+      if (gate && gate.skip > 0) gate.skip -= 1
+      else if (gate) {
         gates.delete(id)
         gate.entered()
         await gate.wait
@@ -76,6 +78,12 @@ async function userCreate(h: WakeHub, assignee?: string, goal = '一张任务') 
   return r.data.task.id
 }
 
+/** 正向对照：本人再建一张指给这个角色的任务，等到这一轮明确发送成功（之前该发的都已发完）。 */
+async function control(h: WakeHub, role: string) {
+  const id = await userCreate(h, role, '对照')
+  expect(await finished(h, id, role)).toBe('ok')
+}
+
 const plans = async (h: WakeHub) =>
   (await h.events())
     .filter((e) => e.payload?.wake_plan !== undefined)
@@ -86,6 +94,49 @@ const claimAs = async (h: WakeHub, n: number, id: string) => {
   expect(r.status).toBe(200)
   return r.body.data.claim.claim_id as string
 }
+
+/** 持有人用这次领取提问，任务进入等回答。 */
+const askAs = async (h: WakeHub, n: number, id: string, claim: string) => {
+  const r = await h.call('POST', `/v1/tasks/${id}/report`, roleSecret(n), {
+    claim_id: claim,
+    status: 'question',
+    summary: '标题用哪个',
+    question: '标题用哪个？',
+    options: [
+      { label: 'A', description: '短' },
+      { label: 'B', description: '长' },
+    ],
+    recommended: 'A',
+  })
+  expect(r.status).toBe(200)
+}
+
+/** 持有人用这次领取交结果单，任务进入等验收；返回结果单编号。 */
+const submitAs = async (h: WakeHub, n: number, id: string, claim: string) => {
+  const r = await h.call('POST', `/v1/tasks/${id}/report`, roleSecret(n), {
+    claim_id: claim,
+    status: 'ready',
+    summary: '写好了',
+    fields: { output: '见文档' },
+  })
+  expect(r.status).toBe(200)
+  return r.body.data.submission.submission_id as string
+}
+
+/** 持有人领走再报失败。 */
+const claimAndFail = async (h: WakeHub, n: number, id: string) => {
+  const c = await claimAs(h, n, id)
+  const r = await h.call('POST', `/v1/tasks/${id}/report`, roleSecret(n), {
+    claim_id: c,
+    status: 'failed',
+    summary: '做不了',
+    reason: '缺权限',
+  })
+  expect(r.status).toBe(200)
+}
+
+const statusOf = async (h: WakeHub, id: string) =>
+  (await h.call('GET', `/v1/tasks/${id}`, h.userToken)).body.data.task.status as string
 
 describe('建单', () => {
   test('本人建单指给 aa：带计划（aa 当时的分钟数），aa 收到一次，bb 没有；没指派的任务没有计划、谁都不叫醒、aa 自己来领照常成功', async () => {
@@ -104,10 +155,10 @@ describe('建单', () => {
       { type: 'task.created', task: mine, plan: { role: 'aa', pickup_minutes: 7 } },
     ])
     await claimAs(h, 2, open)
-    // 正向对照：本人再建一张指给 bb 的，这是 bb 的第一次；aa 仍只有建单那一次。
-    await userCreate(h, 'bb')
-    await rx.nth('bb', 1)
-    expect([rx.count('aa'), rx.count('bb')]).toEqual([1, 1])
+    // 正向对照：本人再各建一张指给 aa、bb 的；aa 除对照外只有建单那一次，bb 只有对照。
+    await control(h, 'aa')
+    await control(h, 'bb')
+    expect([rx.count('aa'), rx.count('bb')]).toEqual([2, 1])
   })
 
   test('改了叫醒方式：cc 自己来时建的那张不叫醒不计时，改成收通知后再建的带计划、收到一次', async () => {
@@ -127,7 +178,8 @@ describe('建单', () => {
     const overdue = (await h.events()).filter((e) => e.type === 'task.pickup_overdue')
     expect(overdue.map((e) => e.task_id)).toEqual([second])
     expect(first).not.toBe(second)
-    expect(rx.count('cc')).toBe(1)
+    await control(h, 'cc')
+    expect(rx.count('cc')).toBe(2)
   })
 
   test('aa、bb 都能建任务，轮流给对方建三张：没有计划、零请求、推进时钟没有没人来领；本人把其中一张转给 bb，bb 恰好被叫醒一次', async () => {
@@ -166,11 +218,10 @@ describe('建单', () => {
       seen_claim_id: null,
     })
     expect(moved.status).toBe(200)
-    await rx.nth('bb', 1)
-    // 正向对照：本人建一张指给 aa 的，这是 aa 的第一次。
-    await userCreate(h, 'aa')
-    await rx.nth('aa', 1)
-    expect([rx.count('aa'), rx.count('bb')]).toEqual([1, 1])
+    // 正向对照：本人各建一张指给 aa、bb 的；aa 只有对照，bb 是转手一次加对照。
+    await control(h, 'aa')
+    await control(h, 'bb')
+    expect([rx.count('aa'), rx.count('bb')]).toEqual([1, 2])
   })
 
   test('降级身份、主管、派工令牌建单指给收通知的 aa：都被拒、账本序号不变、零请求；本人建单是 aa 的第一次', async () => {
@@ -298,9 +349,8 @@ describe('试单', () => {
         plan: { role: 'aa', pickup_minutes: 9 },
       },
     ])
-    // 正向对照：本人建一张，这是第三次——两轮试单各一次，结束事件没有多发。
-    await userCreate(h, 'aa')
-    await rx.nth('aa', 3)
+    // 正向对照：本人建一张，等它有了结果，一共三次——两轮试单各一次，结束事件没有多发。
+    await control(h, 'aa')
     expect(rx.count('aa')).toBe(3)
   })
 })
@@ -377,10 +427,11 @@ describe('放回与重试：先读后写', () => {
       null,
       { role: 'aa', pickup_minutes: 15 },
     ])
-    expect(rx.count('aa')).toBe(2)
+    await control(h, 'aa')
+    expect(rx.count('aa')).toBe(3)
   })
 
-  test('读文件期间：本人另一次放回后又被领走、或直接转手，旧的放回按过期失败，不写事件', async () => {
+  test('读文件期间：本人另一次放回后又被领走、直接转手、或持有人用同一领取提问，旧的放回按过期失败，不写事件', async () => {
     const rx = startReceiver()
     cleanups.push(() => rx.stop())
     let home = ''
@@ -396,7 +447,7 @@ describe('放回与重试：先读后写', () => {
     home = h.home
     cleanups.push(() => h.stop())
 
-    for (const variant of ['release-then-claim', 'reassign'] as const) {
+    for (const variant of ['release-then-claim', 'reassign', 'question'] as const) {
       const id = await userCreate(h, 'aa', variant)
       const c1 = await claimAs(h, 2, id)
       const gate = reader.pause('aa')
@@ -414,6 +465,9 @@ describe('放回与重试：先读后写', () => {
         })
         expect(other.status).toBe(200)
         await claimAs(h, 2, id)
+      } else if (variant === 'question') {
+        // 领取编号没变：只有"读文件前后状态事件序号"能认出任务已经变成等回答。
+        await askAs(h, 2, id, c1)
       } else {
         const other = await h.call('POST', `/v1/tasks/${id}/handoff`, h.userToken, {
           mode: 'reassign',
@@ -428,46 +482,193 @@ describe('放回与重试：先读后写', () => {
       const r = await stale
       expect([variant, r.status, r.body.error.code]).toEqual([variant, 409, 'handoff_stale'])
       expect((await h.events()).length).toBe(before)
+      if (variant === 'question') expect(await statusOf(h, id)).toBe('blocked')
     }
   })
 
-  test('重试：读文件期间任务被别的重试放回待领、又被领走，旧的重试按状态不对拒绝、不写事件；重试取的是新的等待时长', async () => {
+  test('没有并发变化时，进行中、等回答、等验收三种状态都能放回，各带计划、各叫醒原指派一次', async () => {
+    const rx = startReceiver()
+    cleanups.push(() => rx.stop())
+    const h = await startWakeHub(roots, [{ id: 'aa', n: 2, wake: wakeOf(rx, 'aa') }])
+    cleanups.push(() => h.stop())
+    for (const from of ['running', 'blocked', 'verifying'] as const) {
+      const id = await userCreate(h, 'aa', from)
+      const c = await claimAs(h, 2, id)
+      let submission: string | undefined
+      if (from === 'blocked') await askAs(h, 2, id, c)
+      if (from === 'verifying') submission = await submitAs(h, 2, id, c)
+      expect(await statusOf(h, id)).toBe(from)
+      const released = await h.call('POST', `/v1/tasks/${id}/handoff`, h.userToken, {
+        mode: 'release',
+        seen_claim_id: c,
+        stop_confirmed: true,
+        ...(submission === undefined ? {} : { seen_submission_id: submission }),
+      })
+      expect([from, released.status]).toEqual([from, 200])
+      expect(await statusOf(h, id)).toBe('queued')
+    }
+    await control(h, 'aa')
+    // 三张各建单一次、放回一次，再加对照。
+    expect(rx.count('aa')).toBe(7)
+    expect((await plans(h)).filter((p) => p.type === 'task.handed_off').length).toBe(3)
+  })
+
+  for (const after of ['claimed', 'failed-again'] as const) {
+    test(`重试：读文件期间任务被别的重试放回待领、又被${after === 'claimed' ? '领走' : '领走并再次失败'}，旧的重试拒绝、不写事件；重试取的是新的等待时长`, async () => {
+      const rx = startReceiver()
+      cleanups.push(() => rx.stop())
+      let home = ''
+      const reader = controlledReader(() => home)
+      const aa: WakeRoleSpec = { id: 'aa', n: 2, wake: wakeOf(rx, 'aa', 15) }
+      const h = await startWakeHub(roots, [aa], { wake: { principals: (id) => reader.read(id) } })
+      home = h.home
+      cleanups.push(() => h.stop())
+      const id = await userCreate(h, 'aa')
+      await claimAndFail(h, 2, id)
+      setWake(h.home, aa, wakeOf(rx, 'aa', 4))
+      const gate = reader.pause('aa')
+      const stale = h.call('POST', `/v1/tasks/${id}/retry`, h.userToken, { reason: '第一次' })
+      await gate.started
+      const other = await h.call('POST', `/v1/tasks/${id}/retry`, h.userToken, { reason: '第二次' })
+      expect(other.status).toBe(200)
+      await rx.nth('aa', 2)
+      if (after === 'claimed') await claimAs(h, 2, id)
+      else await claimAndFail(h, 2, id)
+      const before = (await h.events()).length
+      gate.release()
+      const r = await stale
+      expect([r.status, r.body.error.code]).toEqual([409, 'invalid_transition'])
+      expect((await h.events()).length).toBe(before)
+      expect(await statusOf(h, id)).toBe(after === 'claimed' ? 'running' : 'failed')
+      expect((await plans(h)).map((p) => [p.type, p.plan.pickup_minutes])).toEqual([
+        ['task.created', 15],
+        ['task.requeued', 4],
+      ])
+      await control(h, 'aa')
+      expect(rx.count('aa')).toBe(3)
+    })
+  }
+
+  test('重试时读原指派的角色文件失败：照常重试、不带计划；下一次失败后再重试读成功，带计划并叫醒', async () => {
     const rx = startReceiver()
     cleanups.push(() => rx.stop())
     let home = ''
     const reader = controlledReader(() => home)
-    const aa: WakeRoleSpec = { id: 'aa', n: 2, wake: wakeOf(rx, 'aa', 15) }
-    const h = await startWakeHub(roots, [aa], { wake: { principals: (id) => reader.read(id) } })
+    const h = await startWakeHub(roots, [{ id: 'aa', n: 2, wake: wakeOf(rx, 'aa') }], {
+      wake: { principals: (id) => reader.read(id) },
+    })
     home = h.home
     cleanups.push(() => h.stop())
     const id = await userCreate(h, 'aa')
-    const fail = async () => {
-      const c = await claimAs(h, 2, id)
-      const r = await h.call('POST', `/v1/tasks/${id}/report`, roleSecret(2), {
-        claim_id: c,
-        status: 'failed',
-        summary: '做不了',
-        reason: '缺权限',
-      })
-      expect(r.status).toBe(200)
-    }
-    await fail()
-    setWake(h.home, aa, wakeOf(rx, 'aa', 4))
-    const gate = reader.pause('aa')
-    const stale = h.call('POST', `/v1/tasks/${id}/retry`, h.userToken, { reason: '第一次' })
-    await gate.started
-    const other = await h.call('POST', `/v1/tasks/${id}/retry`, h.userToken, { reason: '第二次' })
-    expect(other.status).toBe(200)
-    await claimAs(h, 2, id)
-    const before = (await h.events()).length
-    gate.release()
-    const r = await stale
-    expect([r.status, r.body.error.code]).toEqual([409, 'invalid_transition'])
-    expect((await h.events()).length).toBe(before)
-    expect((await plans(h)).map((p) => [p.type, p.plan.pickup_minutes])).toEqual([
-      ['task.created', 15],
-      ['task.requeued', 4],
+    // 建单那次叫醒已读完文件，下面的失败只落在重试的那次读取上。
+    expect(await finished(h, id)).toBe('ok')
+    await claimAndFail(h, 2, id)
+    reader.failOnce('aa')
+    const first = await h.call('POST', `/v1/tasks/${id}/retry`, h.userToken, { reason: '第一次' })
+    expect(first.status).toBe(200)
+    await claimAndFail(h, 2, id)
+    const second = await h.call('POST', `/v1/tasks/${id}/retry`, h.userToken, { reason: '第二次' })
+    expect(second.status).toBe(200)
+    const retries = (await h.events()).filter((e) => e.type === 'task.requeued')
+    expect(retries.map((e) => e.payload.wake_plan ?? null)).toEqual([
+      null,
+      { role: 'aa', pickup_minutes: 15 },
     ])
+    await control(h, 'aa')
+    // 建单一次、第二次重试一次、对照一次；第一次重试没有计划，不叫醒。
+    expect(rx.count('aa')).toBe(3)
+  })
+})
+
+describe('角色建的任务，本人放回、重试', () => {
+  test('aa 给自己建一张、bb 给 aa 建一张：建单都没有计划；本人放回、本人重试各写一个新计划，aa 各收到一次、各到期一次，bb 零次', async () => {
+    const rx = startReceiver()
+    cleanups.push(() => rx.stop())
+    const h = await startWakeHub(roots, [
+      { id: 'aa', n: 2, can: ['task_create'], wake: wakeOf(rx, 'aa', 1) },
+      { id: 'bb', n: 3, can: ['task_create'], wake: wakeOf(rx, 'bb', 1) },
+    ])
+    cleanups.push(() => h.stop())
+    const roleCreate = async (n: number, goal: string) => {
+      const r = await h.call('POST', '/v1/delivery-tasks', roleSecret(n), {
+        workspace: WS,
+        goal,
+        assignee: 'aa',
+      })
+      expect(r.status).toBe(201)
+      return r.body.data.task.id as string
+    }
+    const mine = await roleCreate(2, 'aa 给自己建的')
+    const theirs = await roleCreate(3, 'bb 给 aa 建的')
+    expect(await plans(h)).toEqual([])
+
+    // 一张由 aa 领走后本人放回；另一张 aa 领走报失败后本人重试。
+    const c = await claimAs(h, 2, mine)
+    const released = await h.call('POST', `/v1/tasks/${mine}/handoff`, h.userToken, {
+      mode: 'release',
+      seen_claim_id: c,
+      stop_confirmed: true,
+    })
+    expect(released.status).toBe(200)
+    await claimAndFail(h, 2, theirs)
+    const retried = await h.call('POST', `/v1/tasks/${theirs}/retry`, h.userToken, {
+      reason: '再来',
+    })
+    expect(retried.status).toBe(200)
+    expect(await plans(h)).toEqual([
+      { type: 'task.handed_off', task: mine, plan: { role: 'aa', pickup_minutes: 1 } },
+      { type: 'task.requeued', task: theirs, plan: { role: 'aa', pickup_minutes: 1 } },
+    ])
+    expect(await finished(h, mine)).toBe('ok')
+    expect(await finished(h, theirs)).toBe('ok')
+
+    await h.clock.advance(60_000 + 30_000)
+    const overdue = (await h.events()).filter((e) => e.type === 'task.pickup_overdue')
+    expect(overdue.map((e) => e.task_id).sort()).toEqual([mine, theirs].sort())
+    await control(h, 'aa')
+    await control(h, 'bb')
+    // aa：放回一次、重试一次、对照一次；bb 只有对照。
+    expect([rx.count('aa'), rx.count('bb')]).toEqual([3, 1])
+  })
+})
+
+describe('补发前重核：核完到发出之间不再等待（D12）', () => {
+  test('发送器读叫醒设置期间本人取消了任务：这一轮记"已无需通知"，零请求', async () => {
+    const rx = startReceiver()
+    cleanups.push(() => rx.stop())
+    let home = ''
+    const reader = controlledReader(() => home)
+    const h = await startWakeHub(roots, [{ id: 'aa', n: 2, wake: wakeOf(rx, 'aa') }], {
+      wake: { principals: (id) => reader.read(id) },
+    })
+    home = h.home
+    cleanups.push(() => h.stop())
+    // 第一次读是建单校验指派，第二次是发送器读设置：挂起第二次。
+    const gate = reader.pause('aa', 1)
+    const id = await userCreate(h, 'aa')
+    await gate.started
+    const cancelled = await h.call('POST', `/v1/tasks/${id}/cancel`, h.userToken, {})
+    expect(cancelled.status).toBe(200)
+    gate.release()
+    expect(await finished(h, id)).toBe('skipped')
+    expect(rx.count('aa')).toBe(0)
+  })
+
+  test('试发占着位时本人给 aa 建单，随后 aa 被移出项目：补发那一轮记"已无需通知"，只有试发那一次请求', async () => {
+    const rx = startReceiver()
+    cleanups.push(() => rx.stop())
+    const aa: WakeRoleSpec = { id: 'aa', n: 2, wake: wakeOf(rx, 'aa') }
+    const h = await startWakeHub(roots, [aa])
+    cleanups.push(() => h.stop())
+    const release = rx.hold('aa')
+    const testing = h.call('POST', '/v1/roles/aa/wake-test', h.userToken, {})
+    await rx.nth('aa', 1)
+    const id = await userCreate(h, 'aa')
+    setWake(h.home, { ...aa, workspaces: ['ws/demo-other'] }, wakeOf(rx, 'aa'))
+    release()
+    expect((await testing).status).toBe(200)
+    expect(await finished(h, id)).toBe('skipped')
+    expect(rx.count('aa')).toBe(1)
   })
 })
 
@@ -520,8 +721,9 @@ describe('什么算有活', () => {
       reason: '再改改',
     })
     expect(returned.status).toBe(200)
-    await rx.nth('bb', 3)
-    expect([rx.count('aa'), rx.count('bb')]).toEqual([1, 3])
+    await control(h, 'aa')
+    await control(h, 'bb')
+    expect([rx.count('aa'), rx.count('bb')]).toEqual([2, 4])
   })
 
   test('重建投影不发送：跑完有叫醒的一组后重建，前后发送次数相同', async () => {
@@ -533,9 +735,8 @@ describe('什么算有活', () => {
     await rx.nth('bb', 1)
     const rebuilt = await h.call('POST', '/v1/hub/rebuild', h.userToken, {})
     expect(rebuilt.status).toBe(200)
-    // 正向对照：重建之后本人再建一张，这是第二次——重建本身没有发送。
-    await userCreate(h, 'bb')
-    await rx.nth('bb', 2)
+    // 正向对照：重建之后本人再建一张，一共两次——重建本身没有发送。
+    await control(h, 'bb')
     expect(rx.count('bb')).toBe(2)
   })
 })

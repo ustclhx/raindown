@@ -4,8 +4,8 @@
  * - 只在提交之后收到事件（账本的订阅本来就在提交之后通知）；重建只通知 `hub.rebuilt`，不触发叫醒。
  * - 回调里只算叫醒谁、把触发放进发送器（同步，不等发送）；需要看角色文件的三种持有触发
  *   （转手、本人回答、本人退回）先异步读这几个角色的文件，再按同一个纯函数算一次。
- * - 补发前的重核接上账本与可见性：入队触发在写事务快照里核对任务仍待领、最近一次入队仍是这条；
- *   持有触发核对这条领取仍有效、持有人仍是该角色，且它此刻的角色文件看得见任务。
+ * - 补发前的重核接上账本与可见性（同步）：入队触发在写事务快照里核对任务仍待领、最近一次入队仍是这条；
+ *   持有触发核对这条领取仍有效、持有人仍是该角色。两种都要这一轮刚读的角色文件看得见任务。
  * - 停止（D11）：先停订阅、不再放新的触发，再交给发送器丢弃待发、取消在途地址请求、整组结束在途命令；
  *   之后才由中枢关账本。
  *
@@ -73,26 +73,35 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
     }
   }
 
-  const readWake = async (role: string): Promise<WakeConfig | null> =>
-    (await loadRole(role))?.wake ?? null
+  // 每个角色最近一次 `readWake` 读到的角色文件：发送器在同一轮里读完设置后立即同步重核，
+  // 同一角色的各轮严格串行，所以重核看到的就是这一轮刚读的那份。
+  const lastRead = new Map<string, Principal | null>()
 
-  const recheck = async (role: string, t: WakeTrigger): Promise<boolean> => {
+  const readWake = async (role: string): Promise<WakeConfig | null> => {
+    const principal = await loadRole(role)
+    lastRead.set(role, principal)
+    return principal?.wake ?? null
+  }
+
+  const recheck = (role: string, t: WakeTrigger): boolean => {
+    const principal = lastRead.get(role)
+    if (!principal) return false
     if (t.kind === 'queued') {
       // 只读的写事务快照：同一个事务里取任务状态与最近一次入队，不写任何事件。
       const r = ledger.withTaskSnapshot(t.task_id, (snap) => ({
         ok: true as const,
-        data: snap.task?.status === 'queued' && snap.last_queued?.seq === t.seq,
+        data:
+          snap.task !== null &&
+          snap.task.status === 'queued' &&
+          snap.last_queued?.seq === t.seq &&
+          canSeeTask(principal, visibilityOfTask(snap.task)),
       }))
       return r.ok && r.data
     }
     const claim = ledger.activeClaim(t.task_id)
     if (!claim || claim.claim_id !== t.claim_id || claim.claimant !== roleActor(role)) return false
-    const principal = await loadRole(role)
-    // 读文件期间任务可能变了：读完再核一次领取，并按此刻的任务判可见。
     const task = ledger.getTask(t.task_id)
-    const now = ledger.activeClaim(t.task_id)
-    if (!principal || !task || now?.claim_id !== t.claim_id) return false
-    return canSeeTask(principal, visibilityOfTask(task))
+    return task ? canSeeTask(principal, visibilityOfTask(task)) : false
   }
 
   const sender = createWakeSender({
