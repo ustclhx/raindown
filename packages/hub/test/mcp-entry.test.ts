@@ -1,9 +1,10 @@
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { ENDPOINTS } from '@raindown/core'
 import { Hono } from 'hono'
 import { ENTRY_AUTH_TEXT, MCP_BODY_MAX, MCP_ENTRY_PATH } from '../src/mcp-entry/index.ts'
 import { mountedRoutes, staticRouteKeys } from '../src/server/auth.ts'
+import * as bodyReader from '../src/server/body.ts'
 import {
   AA,
   ACCEPT,
@@ -565,20 +566,33 @@ describe('撤销', () => {
 })
 
 /**
- * 外层请求体分两段发：第一段马上发，等 `between` 做完（撤销、改能力）再发第二段。中枢的认证在收到请求头时就做完，
- * 所以 `between` 落在"外层认证之后、请求体读完之前"。这一点不靠时间保证：诊断记录里服务端请求体被读过
- * （`body_used`）且读到了全部字节，才说明拒绝或结果出自读完请求体之后，而不是认证层。
+ * 外层请求体分两段发：第一段马上发，等入口开始读请求体（初次认证已经结束）、`between` 做完（撤销、改能力）再发第二段，
+ * 所以 `between` 落在"外层认证之后、请求体读完之前"。诊断记录里服务端请求体被读过（`body_used`）且读到了全部字节，
+ * 说明拒绝或结果出自读完请求体之后，而不是认证层。
  */
 function twoPart(body: unknown, between: () => Promise<void>) {
   const text = JSON.stringify(body)
   const cut = Math.floor(text.length / 2)
   const enc = new TextEncoder()
   let step = 0
+  // 入口开始读请求体（初次认证已经结束）时给信号，不靠固定等待猜时序。
+  let signal!: () => void
+  const reading = new Promise<void>((resolve) => {
+    signal = resolve
+  })
+  const original = bodyReader.readLimitedBody
+  const spy = spyOn(bodyReader, 'readLimitedBody').mockImplementation((c, max) => {
+    if (c.req.path === MCP_ENTRY_PATH) {
+      spy.mockRestore()
+      signal()
+    }
+    return original(c, max)
+  })
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       step++
       if (step === 1) return controller.enqueue(enc.encode(text.slice(0, cut)))
-      await Bun.sleep(200)
+      await reading
       await between()
       controller.enqueue(enc.encode(text.slice(cut)))
       controller.close()

@@ -36,7 +36,7 @@ const TEXT = {
   roleOnly: '网络入口只接受角色凭据',
   getNotAllowed: '网络入口只接受 POST：每条 MCP 消息用一个 POST 发送，不开推送流',
   mediaType: '请求体要用 Content-Type: application/json',
-  encoding: '请求体不能压缩：网络入口不接受 Content-Encoding',
+  encoding: '请求体不支持压缩，请省略 Content-Encoding 或使用 identity',
   accept: '请求头 Accept 要同时包含 application/json 和 text/event-stream',
   version: '不支持这个 MCP-Protocol-Version 版本',
   tooLarge: '请求体超过 2 MiB',
@@ -103,7 +103,8 @@ export function createMcpEntryRoutes(deps: McpEntryDeps): Hono {
       if (!isJsonMedia(c.req.header('content-type'))) {
         return err(c, 'unsupported_media_type', TEXT.mediaType)
       }
-      // 请求体不解压（RFC 9110：不支持的内容编码回 415）：声明了编码的一律拒绝，不按原字节当 JSON 解析。
+      // 请求体不解压（RFC 9110：不支持的内容编码回 415）：非空且不是 identity 的编码（含编码列表）一律拒绝，
+      // 不按原字节当 JSON 解析。
       const encoding = c.req.header('content-encoding')?.trim().toLowerCase()
       if (encoding !== undefined && encoding !== '' && encoding !== 'identity') {
         return err(c, 'unsupported_media_type', TEXT.encoding)

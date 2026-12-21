@@ -25,9 +25,9 @@ function peerPort(c: Context): number | undefined {
   }
 }
 
-/** 把认证层等回的 `/v1` 错误响应的说明换成固定文字，去掉 `details`，返回它的码；不是 `/v1` 信封时不动。 */
+/** 把认证层等回的 `/v1` 错误响应的说明换成固定文字，去掉 `details`，返回它的码；不是 `/v1` 错误信封（`ok: false` 加 `error.code`）时不动。 */
 async function fixAuthText(c: Context): Promise<string | undefined> {
-  type Envelope = { error?: Record<string, unknown> } | null
+  type Envelope = { ok?: unknown; error?: Record<string, unknown> } | null
   let body: Envelope = null
   try {
     body = (await c.res.clone().json()) as Envelope
@@ -35,7 +35,7 @@ async function fixAuthText(c: Context): Promise<string | undefined> {
     body = null
   }
   const code = body?.error?.code
-  if (!body?.error || typeof code !== 'string') return undefined
+  if (body?.ok !== false || !body.error || typeof code !== 'string') return undefined
   const { details: _details, ...rest } = body.error
   const { status } = c.res
   const headers = new Headers(c.res.headers)

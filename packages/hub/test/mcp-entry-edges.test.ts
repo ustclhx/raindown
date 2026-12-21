@@ -1,9 +1,10 @@
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { connect } from 'node:net'
 import { gzipSync } from 'node:zlib'
 import { createHubApp } from '../src/app.ts'
 import { ENTRY_AUTH_TEXT, MCP_BODY_MAX } from '../src/mcp-entry/index.ts'
+import * as serverAuth from '../src/server/auth.ts'
 import type { BoundTokenLookup } from '../src/server/tokens.ts'
 import {
   AA,
@@ -50,13 +51,15 @@ interface RawReply {
 
 /**
  * 用套接字发一份原始请求（请求头逐字照写），收齐响应。`parts` 依次写出，`gapMs` 是两段之间的间隔；
- * 对方关连接或等满 `waitMs` 就结束。只解析第一个响应，另数连接上一共收到几个响应。
+ * 对方关连接或等满 `waitMs` 就结束；没给 `stopWhen` 时第一个响应收完整就结束，给了就只按它判断
+ * （`() => false` 表示一直看到连接结束或到期，用来数连接上一共来了几个响应）。只解析第一个响应。
+ * `closed` 是对方关了连接或连接出错，不是等到期限。
  */
 async function rawHttp(
   port: number,
   parts: (string | Buffer)[],
   o: { gapMs?: number; waitMs?: number; stopWhen?: (got: Buffer) => boolean } = {},
-): Promise<RawReply & { sentAll: boolean }> {
+): Promise<RawReply & { sentAll: boolean; closed: boolean }> {
   const socket = connect(port, '127.0.0.1')
   let got = Buffer.alloc(0)
   let closed = false
@@ -81,12 +84,11 @@ async function rawHttp(
   }
   const deadline = Date.now() + (o.waitMs ?? 3000)
   while (!closed && Date.now() < deadline) {
-    if (o.stopWhen?.(got)) break
-    if (complete(got)) break
+    if (o.stopWhen ? o.stopWhen(got) : complete(got)) break
     await Bun.sleep(10)
   }
   socket.destroy()
-  return { ...parse(got), sentAll }
+  return { ...parse(got), sentAll, closed }
 }
 
 /** 收到的字节里第一个响应是否完整（按 Content-Length）。 */
@@ -299,7 +301,15 @@ describe('路径变体：要么是入口并受全部检查，要么不是入口'
       const none = await send([])
       const entry = role.handled > 0
       if (entry) {
-        // 是入口：带 Origin 必须 403 origin_not_allowed，不带凭据必须 401，两者都不交给角色服务、不读请求体。
+        // 是入口：三次都留下一条诊断记录（都过了来源检查那一层），带角色凭据的那次读了请求体、处理 1 次。
+        expect([role.handled, role.traces, role.bodyUsed, origin.traces, none.traces]).toEqual([
+          1,
+          1,
+          true,
+          1,
+          1,
+        ])
+        // 带 Origin 必须 403 origin_not_allowed，不带凭据必须 401，两者都不交给角色服务、不读请求体。
         if (
           origin.result.status !== 403 ||
           codeOf(origin.result) !== 'origin_not_allowed' ||
@@ -342,29 +352,32 @@ describe('请求体长度与编码', () => {
   test('Content-Length 比实际小：不处理，回 400；多出的字节不会被当成第二个请求处理', async () => {
     const h = await start()
     const c = await counted(h, () =>
-      rawHttp(h.hub.port, [
-        Buffer.concat([
-          request({
-            port: h.hub.port,
-            headers: [`Authorization: Bearer ${roleSecret(AA)}`, ...json, 'Content-Length: 10'],
-          }),
-          Buffer.from(LIST_TEXT),
-        ]),
-      ]),
+      rawHttp(
+        h.hub.port,
+        [
+          Buffer.concat([
+            request({
+              port: h.hub.port,
+              headers: [`Authorization: Bearer ${roleSecret(AA)}`, ...json, 'Content-Length: 10'],
+            }),
+            Buffer.from(LIST_TEXT),
+          ]),
+        ],
+        // 一直看到对方关连接：多出的字节若被当成第二个请求处理，会多一个响应。
+        { stopWhen: () => false },
+      ),
     )
     // 入口按声明的 10 个字节读到坏 JSON 回 400 invalid_arguments，或中枢的解析层把多出的字节当坏请求回 400 并断开
-    // （入口的异步响应来不及写出）：两种都是 400，都不交给角色服务、不发内部请求。
-    const outcome =
-      codeOf(c.result) === 'invalid_arguments'
-        ? '入口 400'
-        : c.result.status === 400
-          ? '解析层 400'
-          : `其他 ${c.result.status}`
-    expect([['入口 400', '解析层 400'].includes(outcome), c.handled, c.internal]).toEqual([
+    // （入口的异步响应来不及写出）：两种都是 400、只有一个响应，都不交给角色服务、不发内部请求。
+    expect([c.result.status, c.handled, c.internal, c.result.responses, c.result.closed]).toEqual([
+      400,
+      0,
+      0,
+      1,
       true,
-      0,
-      0,
     ])
+    // 正文是 `/v1` 错误信封时（入口回的），码只能是 invalid_arguments；解析层回的不是 JSON。
+    if (codeOf(c.result) !== 'not-json') expect(codeOf(c.result) === 'invalid_arguments').toBe(true)
     expect(h.handled()).toBe(0)
     // 正向对照：长度写对的同一条请求 200。
     expect((await h.rpc(LIST)).status).toBe(200)
@@ -389,7 +402,11 @@ describe('请求体长度与编码', () => {
         { waitMs: 800 },
       ),
     )
-    expect([c.result.status === 200, c.handled, c.internal]).toEqual([false, 0, 0])
+    expect([c.result.status >= 200 && c.result.status < 300, c.handled, c.internal]).toEqual([
+      false,
+      0,
+      0,
+    ])
     // 正向对照：中枢照常处理下一条完整请求。
     expect((await h.rpc(LIST)).status).toBe(200)
   })
@@ -424,11 +441,14 @@ describe('请求体长度与编码', () => {
         : c.result.status === 200 && c.handled === 1
           ? '按分块读'
           : `其他 ${c.result.status} ${c.handled}`
+    // 看到对方关连接为止：只有一个响应；入口的诊断记录条数与结果对得上（拒绝 0 条、按分块读 1 条），没有内部请求。
     expect([
       ['解析层拒绝', '按分块读'].includes(outcome),
-      c.handled <= 1,
+      c.result.closed,
+      c.traces === (c.result.status === 200 ? 1 : 0),
+      c.internal,
       c.result.responses,
-    ]).toEqual([true, true, 1])
+    ]).toEqual([true, true, true, 0, 1])
   })
 
   test('慢速分块上传：超过 2 MiB 时就截停回 413，不等上传完；读到的字节不超过上限加一块', async () => {
@@ -456,7 +476,7 @@ describe('请求体长度与编码', () => {
     ]).toEqual([413, 'body_too_large', false, true, true, 0])
   })
 
-  test('Content-Encoding：不解压，声明了编码（gzip，或明文却声明 gzip）一律 415，请求体不读；identity 照常', async () => {
+  test('Content-Encoding：不解压，声明了编码（gzip、明文却声明 gzip、编码列表）一律 415，请求体不读；identity、留空照常', async () => {
     const h = await start()
     const send = (encoding: string, body: string | Buffer) =>
       counted(h, () =>
@@ -475,13 +495,22 @@ describe('请求体长度与编码', () => {
     const gz = await send('gzip', gzipSync(LIST_TEXT))
     const plain = await send('gzip', LIST_TEXT)
     const br = await send('br', LIST_TEXT)
+    const list = await send('identity, gzip', LIST_TEXT)
     const identity = await send('identity', LIST_TEXT)
+    const upper = await send('IDENTITY', LIST_TEXT)
+    const empty = await send('', LIST_TEXT)
     const row = (c: Awaited<ReturnType<typeof send>>) =>
       `${c.result.status} ${codeOf(c.result)} 读体 ${c.bodyUsed} 处理 ${c.handled}`
-    expect([row(gz), row(plain), row(br), row(identity)]).toEqual([
+    expect([row(gz), row(plain), row(br), row(list)]).toEqual([
       '415 unsupported_media_type 读体 false 处理 0',
       '415 unsupported_media_type 读体 false 处理 0',
       '415 unsupported_media_type 读体 false 处理 0',
+      '415 unsupported_media_type 读体 false 处理 0',
+    ])
+    // 没有声明压缩方式的三种写法照常：identity、大写、留空。
+    expect([row(identity), row(upper), row(empty)]).toEqual([
+      '200 undefined 读体 true 处理 1',
+      '200 undefined 读体 true 处理 1',
       '200 undefined 读体 true 处理 1',
     ])
   })
@@ -509,7 +538,13 @@ describe('请求体长度与编码', () => {
       let kind = `${r.status}`
       try {
         const doc = JSON.parse(r.text)
-        kind += doc.error ? ` ${doc.error.code}` : doc.result?.isError ? ' 工具出错' : ' 成功'
+        kind += doc.error
+          ? ` ${doc.error.code}`
+          : doc.result?.isError
+            ? ' 工具出错'
+            : Array.isArray(doc.result?.tools)
+              ? ' 成功'
+              : ' 没有清单'
       } catch {
         kind += ' 不是 JSON'
       }
@@ -666,15 +701,31 @@ describe('带 Origin 时与凭据无关', () => {
       },
       active: () => null,
     }
-    const app = createHubApp({
-      home: '/nonexistent-raindown-home',
-      token: `user-${crypto.randomUUID()}`,
-      tokens: tokens as never,
-      principals: async () => {
-        principals++
-        throw new Error('不该读角色文件')
-      },
+    // 数认证中间件本身进了几次：没有凭据时它在查令牌之前就返回，只数令牌查询数不到。
+    let entered = 0
+    const make = serverAuth.hubAuth
+    const spy = spyOn(serverAuth, 'hubAuth').mockImplementation((options) => {
+      const handler = make(options)
+      return (c, next) => {
+        entered++
+        return handler(c, next)
+      }
     })
+    const app = (() => {
+      try {
+        return createHubApp({
+          home: '/nonexistent-raindown-home',
+          token: `user-${crypto.randomUUID()}`,
+          tokens: tokens as never,
+          principals: async () => {
+            principals++
+            throw new Error('不该读角色文件')
+          },
+        })
+      } finally {
+        spy.mockRestore()
+      }
+    })()
     const send = (auth: string | null, origin: boolean) =>
       app.fetch(
         new Request('http://127.0.0.1/v1/mcp', {
@@ -692,10 +743,10 @@ describe('带 Origin 时与凭据无关', () => {
       const r = await send(auth, true)
       expect(r.status).toBe(403)
     }
-    expect([authenticate, principals]).toEqual([0, 0])
-    // 正向对照：不带 Origin，带令牌的两次都走了认证函数。
+    expect([entered, authenticate, principals]).toEqual([0, 0, 0])
+    // 正向对照：不带 Origin，带令牌的两次都进了认证中间件、都查了令牌。
     await send(`Bearer ${roleSecret(AA)}`, false)
     await send('Bearer nope', false)
-    expect(authenticate).toBe(2)
+    expect([entered, authenticate]).toEqual([2, 2])
   })
 })

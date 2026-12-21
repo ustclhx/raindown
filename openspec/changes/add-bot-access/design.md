@@ -116,7 +116,7 @@
 这些都在开发包内部处理，入口外层的 `catch` 收不到，所以不能靠"开发包出错再改写"。开发包导出的 `JSONRPCRequestSchema` 对 `params` 为数组或 `null`、小数 `id` 判否，对 `cursor` 是数字判是（参数类型只有 `ListToolsRequestSchema`、`CallToolRequestSchema` 这类按方法的模式才判否）。
 
 **消息检查**（按顺序，前一步不过就不做后一步）：
-1. `Content-Type` 是 `application/json`，否则 415 `unsupported_media_type`；带了 `Content-Encoding`（`identity` 之外）同样 415，不解压、不读请求体（RFC 9110）；`Accept` 同时含 `application/json` 和 `text/event-stream`，否则 406 `not_acceptable`；`MCP-Protocol-Version` 头存在时必须在开发包的 `SUPPORTED_PROTOCOL_VERSIONS` 里，否则 400 `invalid_arguments`（入口自己判，开发包回显头值的路径走不到）。
+1. `Content-Type` 是 `application/json`，否则 415 `unsupported_media_type`；`Content-Encoding` 省略、留空或只写 `identity`（不区分大小写）时照常，其他编码或编码列表同样 415，不解压、不读请求体（RFC 9110）；`Accept` 同时含 `application/json` 和 `text/event-stream`，否则 406 `not_acceptable`；`MCP-Protocol-Version` 头存在时必须在开发包的 `SUPPORTED_PROTOCOL_VERSIONS` 里，否则 400 `invalid_arguments`（入口自己判，开发包回显头值的路径走不到）。
 2. 读请求体（D4 上表的 2 MiB）；坏 JSON、不是单个对象（含批量数组）都是 400 `invalid_arguments`。
 3. **信封**：用开发包的 `JSONRPCRequestSchema` 或 `JSONRPCNotificationSchema` 判，二者都不符（缺 `jsonrpc`、`params` 不是对象、`id` 不是字符串或整数、是响应消息等）→ 400 `invalid_arguments`，固定文字"不是合法的 MCP 请求"。
 4. **方法**：请求的 `method` 只认 `initialize`、`ping`、`tools/list`、`tools/call`；别的方法由入口回 200 JSON-RPC -32601、固定文字"没有这个方法"、带回 `id`。通知只认 `notifications/initialized` 与 `notifications/cancelled`，其他通知照规范回 202 空体、不处理。
