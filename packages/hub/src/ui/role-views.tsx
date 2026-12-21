@@ -664,7 +664,7 @@ export const TrialResult: FC<{ trial: ShowRoleTrialData; now: number }> = ({ tri
           </li>
         ))}
       </ul>
-      <TrialWake wake={trial.wake} trialAt={trial.created_at} now={now} />
+      <TrialWake wake={trial.wake} trialAt={trial.created_at} />
       {ended ? null : (
         <p class="fine">以上是打开页面这一刻的情况，不会自动更新。要看最新的，请刷新。</p>
       )}
@@ -681,11 +681,7 @@ const NOT_SENT = new Set(['secret_missing', 'skipped'])
  * 成功时的观察只比较"开始发送叫醒"与"领取"的先后，领取可以早于叫醒的结果返回；它不说明对方已读到通知，
  * 也不证明领取是通知引起的。只有方式、时间和结果码，没有地址、命令和对方的响应。
  */
-const TrialWake: FC<{ wake: TrialWakeView; trialAt: string; now: number }> = ({
-  wake,
-  trialAt,
-  now,
-}) => {
+const TrialWake: FC<{ wake: TrialWakeView; trialAt: string }> = ({ wake, trialAt }) => {
   const body = (() => {
     switch (wake.state) {
       case 'not_applicable':
@@ -708,7 +704,7 @@ const TrialWake: FC<{ wake: TrialWakeView; trialAt: string; now: number }> = ({
         return (
           <p>
             叫醒还在进行（{TRIAL_WAKE_METHOD[wake.method]}，开始发送于{' '}
-            <Time iso={wake.started_at} now={now} />
+            <AbsoluteTime iso={wake.started_at} />
             ）。
           </p>
         )
@@ -717,7 +713,7 @@ const TrialWake: FC<{ wake: TrialWakeView; trialAt: string; now: number }> = ({
           <p>
             叫醒没成功，结果 {wake.result}（{TRIAL_WAKE_METHOD[wake.method]}，
             {NOT_SENT.has(wake.result) ? '开始尝试于' : '开始发送于'}{' '}
-            <Time iso={wake.started_at} now={now} />
+            <AbsoluteTime iso={wake.started_at} />
             ，用时 {durationText(wake.duration_ms)}）。到角色页点“试一次叫醒”可以看到排查提示。
           </p>
         )
@@ -736,20 +732,20 @@ const TrialWake: FC<{ wake: TrialWakeView; trialAt: string; now: number }> = ({
           <>
             <p>
               叫醒成功（{TRIAL_WAKE_METHOD[wake.method]}，开始发送于{' '}
-              <Time iso={wake.started_at} now={now} />
+              <AbsoluteTime iso={wake.started_at} />
               ，用时 {durationText(wake.duration_ms)}）。
             </p>
             <p data-wake-lit={wake.lit ? 'true' : 'false'}>
               叫醒成功，领取晚于开始发送：
               {wake.lit ? (
                 <>
-                  是（领取于 <Time iso={wake.claimed_at ?? ''} now={now} />）
+                  是（领取于 <AbsoluteTime iso={wake.claimed_at ?? ''} />）
                 </>
               ) : wake.claimed_at === null ? (
                 '还没有领取'
               ) : (
                 <>
-                  否（领取于 <Time iso={wake.claimed_at} now={now} />
+                  否（领取于 <AbsoluteTime iso={wake.claimed_at} />
                   ，不晚于开始发送的时间）
                 </>
               )}

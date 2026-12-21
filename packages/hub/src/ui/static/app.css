@@ -2070,7 +2070,7 @@ a.btn {
 
 .task-page .wake-arg-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(12em, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(9em, 1fr));
   gap: 6px;
 }
 
@@ -2082,4 +2082,17 @@ a.btn {
 
 .task-page .trial-wake p[data-wake-lit="true"] {
   color: var(--ok);
+}
+
+.task-page .wake h3 {
+  margin-top: 18px;
+}
+
+.task-page .wake dl {
+  margin-bottom: 10px;
+}
+
+/* 没人来领条目里的任务页、角色页链接：与任务页里的链接同色 */
+.body a[data-pick-link] {
+  color: var(--accent);
 }

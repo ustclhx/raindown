@@ -161,6 +161,13 @@ type WakeMode = (typeof WAKE_MODES)[number]
 /** 修改表单的项数上限：角色表单再加叫醒的 21 个部件（6 个固定部件加 15 个参数）。 */
 const ROLE_EDIT_FORM_PARTS_MAX = ROLE_FORM_PARTS_MAX + 6 + WAKE_COMMAND_ARGS_MAX
 const PICKUP_MINUTES_HINT = `等待时长要在 ${PICKUP_MINUTES_MIN} 到 ${PICKUP_MINUTES_MAX} 分钟之间，填整数分钟`
+/** 网页上把"中枢"写成 Raindown，中文与英文之间留空格，标点旁不留。 */
+const webWording = (s: string) =>
+  s
+    .replaceAll('中枢', ' Raindown ')
+    .replace(/ +([，。：；、）])/g, '$1')
+    .replace(/([，。：；、（]) +/g, '$1')
+    .trim()
 const emptyWakeForm = (): WakeFormValues => ({
   mode: 'keep',
   url: '',
@@ -1054,10 +1061,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         result: outcome.result,
         duration_ms: outcome.duration_ms,
         // 与接口同一句排查提示；网页上把"中枢"写成 Raindown。
-        hint: wakeTestHint(outcome.method, outcome.result, outcome.secret_reason).replaceAll(
-          '中枢',
-          'Raindown',
-        ),
+        hint: webWording(wakeTestHint(outcome.method, outcome.result, outcome.secret_reason)),
       },
     })
     return c.redirect(`${roleHref(id, ticket)}#wake`, 303)
