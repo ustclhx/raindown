@@ -1010,9 +1010,20 @@ describe('HubClient 协议边界', () => {
       wake_secrets: { library: 'not_initialized', last_load: 'ok', missing: [] },
     })
     expect(
-      gone.includes('找不到密钥库文件：当前用的是内存里的值，重启后取不到，请恢复密钥库'),
+      gone.includes('找不到密钥库文件。如有已加载的值，重启后将取不到。请检查并恢复密钥库'),
     ).toBe(true)
     expect(gone.includes('（无缺失）')).toBe(false)
+    const absent = render({
+      wake_secrets: {
+        library: 'not_initialized',
+        last_load: 'failed',
+        missing: [{ role: 'aa', path: 'bots/only-aa' }],
+      },
+    })
+    expect(absent.includes('上次解密失败')).toBe(true)
+    expect(absent.includes('如有已加载的值')).toBe(true)
+    expect(absent.includes('secret://bots/only-aa')).toBe(true)
+    expect(absent.includes('当前用的是内存里的值')).toBe(false)
     expect(
       render({ wake_secrets: { library: 'initialized', last_load: 'ok', missing: [] } }),
     ).toContain('（无缺失）')

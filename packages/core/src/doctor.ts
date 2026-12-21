@@ -531,12 +531,13 @@ async function wakeSecretsCheck(
       }
     }
   } else if (wake.library === 'not_initialized') {
-    // 加载过、之后密钥库文件被移走：内存里的值还在，重启后就没有了。
+    // 加载过（成功或失败都算）之后密钥库文件不在：不断言内存里一定有值，失败过就照实说。
+    const failure = wake.last_load === 'failed' ? '上次解密失败。' : ''
     return {
       id,
       ok: false,
       severity: 'warning',
-      message: `叫醒用的密钥：找不到密钥库文件，当前使用内存中的值，重启后将取不到。请检查并恢复密钥库${missing ? `；当前取不到的有 ${missing}` : ''}`,
+      message: `叫醒用的密钥：${failure}找不到密钥库文件。如有已加载的值，重启后将取不到。请检查并恢复密钥库${missing ? `；当前取不到的有 ${missing}` : ''}`,
       hint: `把 config/secrets.sops.yaml 恢复回来；${reload}`,
     }
   }

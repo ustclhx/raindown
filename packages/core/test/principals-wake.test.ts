@@ -490,9 +490,12 @@ describe('叫醒引用的密钥：doctor 区分四种情况（D17）', () => {
     expect(gone?.ok).toBe(false)
     expect(gone?.severity).toBe('warning')
     expect(gone?.message.includes('都已就绪')).toBe(false)
-    expect(gone?.message.includes('找不到密钥库文件，当前使用内存中的值，重启后将取不到')).toBe(
-      true,
-    )
+    expect(gone?.message.includes('找不到密钥库文件。如有已加载的值，重启后将取不到')).toBe(true)
+    const absent = await run(status({ library: 'not_initialized', last_load: 'failed', missing }))
+    expect(absent?.message.includes('上次解密失败')).toBe(true)
+    expect(absent?.message.includes('如有已加载的值')).toBe(true)
+    expect(absent?.message.includes('secret://bots/only-aa')).toBe(true)
+    expect(absent?.message.includes('当前使用内存中的值')).toBe(false)
     // 从没加载过、库不在：仍是"未初始化"。
     const never = await run(status({ library: 'not_initialized', last_load: 'never', missing }))
     expect(never?.message.includes('密钥库未初始化')).toBe(true)
