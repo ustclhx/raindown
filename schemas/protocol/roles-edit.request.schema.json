@@ -68,7 +68,7 @@
       "type": "boolean"
     },
     "pickup_minutes": {
-      "description": "通知后多久没来领就转给你（分钟），1–1440；只给它时保留原来的叫醒目标",
+      "description": "从任务进入待领时起，多久没来领就转给你（分钟），1–1440；只给它时保留原来的叫醒目标",
       "type": "number"
     }
   },

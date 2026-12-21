@@ -141,7 +141,7 @@ describe('试一次叫醒：只回方式、结果码、用时和排查提示', (
     expect(Object.keys(r.body.data).sort()).toEqual(['duration_ms', 'hint', 'method', 'result'])
     expect(r.body.data.method).toBe('url')
     expect(r.body.data.result).toBe('ok')
-    expect(r.body.data.hint).toBe('地址回了成功。之后有活时，中枢会按这个地址通知它')
+    expect(r.body.data.hint === '地址回了成功。之后有活时，中枢会按这个地址通知它').toBe(true)
     expect(ok200.received.length - before.received).toBe(1)
     expect(await seq()).toBe(before.seq)
     expect(leaks(r.text)).toEqual(NO_LEAKS)
@@ -155,7 +155,9 @@ describe('试一次叫醒：只回方式、结果码、用时和排查提示', (
     const r = await wakeTest('bb')
     expect(r.status).toBe(200)
     expect(r.body.data.result).toBe('http_500')
-    expect(r.body.data.hint).toBe('地址回了 500：请在接收的一方查看它为什么没有接受这次请求')
+    expect(r.body.data.hint === '地址回了 500：请在接收的一方查看它为什么没有接受这次请求').toBe(
+      true,
+    )
     expect(leaks(r.text)).toEqual(NO_LEAKS)
   })
 
@@ -164,7 +166,9 @@ describe('试一次叫醒：只回方式、结果码、用时和排查提示', (
     expect(r.status).toBe(200)
     expect(r.body.data.method).toBe('command')
     expect(r.body.data.result).toBe('exit_3')
-    expect(r.body.data.hint).toBe('命令以退出码 3 结束：请在本机终端直接运行这条命令查看输出')
+    expect(r.body.data.hint === '命令以退出码 3 结束：请在本机终端直接运行这条命令查看输出').toBe(
+      true,
+    )
     expect(leaks(r.text)).toEqual(NO_LEAKS)
   })
 
@@ -254,7 +258,10 @@ describe('role show 的叫醒设置与最近记录（只给本人，D7、D12）'
     const shown = await service.show('aa')
     if (!shown.ok) throw new Error(shown.error.code)
     const doc = showRoleData.parse(shown.data)
-    expect(doc.wake).toEqual({ url: ok200.url(), pickup_minutes: 15 })
+    // 本人设置与记录先折成布尔值再断言：失败时不把原文打进日志。
+    expect(
+      JSON.stringify(doc.wake) === JSON.stringify({ url: ok200.url(), pickup_minutes: 15 }),
+    ).toBe(true)
     expect(doc.recent_wakes.length).toBeGreaterThan(0)
     for (const r of doc.recent_wakes) {
       expect(Object.keys(r).sort()).toEqual([
@@ -275,7 +282,7 @@ describe('role show 的叫醒设置与最近记录（只给本人，D7、D12）'
     // 自己来的角色：叫醒方式为 null，没有记录。
     const self = await service.show('self')
     if (!self.ok) throw new Error(self.error.code)
-    expect([self.data.wake, self.data.recent_wakes]).toEqual([null, []])
+    expect(self.data.wake === null && self.data.recent_wakes.length === 0).toBe(true)
     // 不提供最近记录时为空（只读角色文件）。
     const bare = createPrincipalService({
       home,
@@ -283,7 +290,7 @@ describe('role show 的叫醒设置与最近记录（只给本人，D7、D12）'
       ledger: {} as PrincipalServiceDeps['ledger'],
     })
     const plain = await bare.show('aa')
-    expect(plain.ok && plain.data.recent_wakes).toEqual([])
+    expect(plain.ok && plain.data.recent_wakes.length === 0).toBe(true)
   })
 })
 

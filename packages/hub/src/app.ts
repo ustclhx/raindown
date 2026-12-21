@@ -206,7 +206,7 @@ export function createHubApp(deps: HubDeps = {}): Hono {
         errorResponse(
           c,
           'wake_not_configured',
-          `角色 ${id} 是自己来的，没有登记叫醒方式；请先用 raindown role edit ${id} --wake-url=<地址> 或 --wake-command=<程序> 登记`,
+          `角色 ${id} 是自己来的，没有登记叫醒方式。请先用 raindown role edit ${id} --wake-url=地址 --wake-no-auth 登记。需要鉴权时把 --wake-no-auth 换成 --wake-auth=secret://路径。运行本机程序请用 --wake-command=程序的绝对路径`,
         )
       if (read.principal.wake === undefined) return notConfigured()
       if (!wakeTest) {
@@ -222,7 +222,11 @@ export function createHubApp(deps: HubDeps = {}): Hono {
       }
       if (outcome.status === 'not_configured') return notConfigured()
       if (outcome.status === 'stopped') {
-        return errorResponse(c, 'hub_busy', '中枢正在停止，这次没有试发；请等中枢重新启动后再试')
+        return errorResponse(
+          c,
+          'hub_busy',
+          '中枢正在停止，无法确认这次试发的结果。请先检查接收端或命令的执行情况',
+        )
       }
       // 只挑公开字段：不把试发的内部结果（含密钥原因）整个展开。
       const data: RoleWakeTestData = {

@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { historyCursorQuery, raindownPaths } from '@raindown/core'
+import { writeEntry } from '../../core/test/helpers.ts'
 import { type RunningHub, runHub } from '../../hub/src/index.ts'
 import {
   cleanRoots,
@@ -43,6 +44,7 @@ test('角色经任何入口都读不到自己的叫醒设置；本人读得到',
     name: '地址叫醒',
     kind: 'automated',
     workspaces: ['ws/demo'],
+    can: ['task_create'],
     wake: {
       url: `http://127.0.0.1:9/${URL_MARK}`,
       authorization: `secret://bots/${REF_MARK}`,
@@ -51,6 +53,13 @@ test('角色经任何入口都读不到自己的叫醒设置；本人读得到',
   })
   commitPrincipals(home)
   writeRegistry(home, [roleRecord(AA, 'aa', 'automated')])
+  writeEntry(home, 'concepts/visible', {
+    type: 'concept',
+    title: '周报写法',
+    summary: '周报怎么写',
+    scope: 'work',
+    owner: 'ws/demo',
+  })
   const sender = testWakeSender(home)
   closers.push(() => sender.stop())
   const started = await runHub({
@@ -79,14 +88,19 @@ test('角色经任何入口都读不到自己的叫醒设置；本人读得到',
     return { status: res.status, text: await res.text() }
   }
 
-  // 本人指给 aa 一张任务。
-  const created = await req('/v1/delivery-tasks', userToken, {
-    goal: '整理周报',
-    workspace: 'ws/demo',
-    assignee: 'aa',
-  })
-  expect(created.status).toBe(201)
-  const taskId = JSON.parse(created.text).data.task.id as string
+  // 本人指给 aa 三张任务：一张用来读，两个入口各领一张、交一次结果。
+  const assign = async (goal: string) => {
+    const created = await req('/v1/delivery-tasks', userToken, {
+      goal,
+      workspace: 'ws/demo',
+      assignee: 'aa',
+    })
+    expect(created.status).toBe(201)
+    return JSON.parse(created.text).data.task.id as string
+  }
+  const taskId = await assign('整理周报')
+  const netTask = await assign('网络入口领的')
+  const localTask = await assign('本机会话领的')
 
   // 正向对照：本人经接口与命令行都读得到叫醒设置（证明标记确实在角色文件里、检查能发现它）。
   const mine = await req('/v1/roles/aa', userToken)
@@ -94,11 +108,16 @@ test('角色经任何入口都读不到自己的叫醒设置；本人读得到',
   expect(leaks(mine.text).sort()).toEqual(
     [URL_MARK, REF_MARK, '"wake"', 'recent_wakes', 'pickup_minutes', 'secret://'].sort(),
   )
-  expect(JSON.parse(mine.text).data.wake).toEqual({
-    url: `http://127.0.0.1:9/${URL_MARK}`,
-    authorization: `secret://bots/${REF_MARK}`,
-    pickup_minutes: 7,
-  })
+  // 先折成布尔值再断言：失败时不把本人的设置原文打进日志。
+  const mineWake = JSON.stringify(JSON.parse(mine.text).data.wake)
+  expect(
+    mineWake ===
+      JSON.stringify({
+        url: `http://127.0.0.1:9/${URL_MARK}`,
+        authorization: `secret://bots/${REF_MARK}`,
+        pickup_minutes: 7,
+      }),
+  ).toBe(true)
   const { runCli } = await import('../src/run.ts')
   const { commands } = await import('../src/commands/index.ts')
   process.env.RAINDOWN_HOME = home
@@ -106,7 +125,7 @@ test('角色经任何入口都读不到自己的叫醒设置；本人读得到',
   expect(shown.exitCode).toBe(0)
   expect(
     shown.stdout.includes(
-      `叫醒方式：有活时调用地址 http://127.0.0.1:9/${URL_MARK}（鉴权 secret://bots/${REF_MARK}）；通知后 7 分钟没人来领就转给你`,
+      `叫醒方式：有活时调用地址 http://127.0.0.1:9/${URL_MARK}（鉴权 secret://bots/${REF_MARK}）；从任务进入待领时起 7 分钟没人来领就转给你`,
     ),
   ).toBe(true)
 
@@ -130,22 +149,53 @@ test('角色经任何入口都读不到自己的叫醒设置；本人读得到',
   expect(wakeTest.status).toBe(403)
   texts.push({ what: '试一次叫醒（被拒）', text: wakeTest.text })
 
-  // 网络入口：工具清单与工具输出。
+  /** 七个工具各成功调用一次（两个入口各一遍），领取和交结果用各自的任务。 */
+  const toolRun = (task: string): [string, Record<string, unknown>][] => [
+    ['task_list', {}],
+    ['task_show', { id: task }],
+    ['task_create', { goal: '角色建的任务', workspace: 'ws/demo' }],
+    ['task_claim', { id: task }],
+    ['raindown_report', {}],
+    ['kb_search', { query: '周报' }],
+    ['kb_get', { id: 'concepts/visible' }],
+  ]
+  const reportArgs = (task: string, claim: string) => ({
+    id: task,
+    claim_id: claim,
+    status: 'ready',
+    summary: '整理好了',
+    fields: { output: '周报正文' },
+  })
+  /** 工具业务成功：先确认，再查标记（入口返回 200 不代表工具成功）。 */
+  const succeeded = (what: string, isError: boolean, doc: { ok?: boolean }) =>
+    expect([what, isError, doc.ok === true]).toEqual([what, false, true])
+
+  // 网络入口：工具清单、历史与七个工具。
   const rpc = async (what: string, method: string, params: unknown) => {
     const r = await req('/v1/mcp', secret, { jsonrpc: '2.0', id: 1, method, params })
     expect([what, r.status]).toEqual([what, 200])
     texts.push({ what: `网络入口 ${what}`, text: r.text })
     return JSON.parse(r.text)
   }
-  await rpc('tools/list', 'tools/list', {})
-  await rpc('task_list', 'tools/call', { name: 'task_list', arguments: {} })
-  await rpc('task_show', 'tools/call', { name: 'task_show', arguments: { id: taskId } })
-  await rpc('task_show 历史', 'tools/call', {
-    name: 'task_show',
-    arguments: { id: taskId, section: 'history', ...historyCursorQuery() },
-  })
+  const netTool = async (name: string, args: Record<string, unknown>) => {
+    const r = await rpc(name, 'tools/call', { name, arguments: args })
+    const doc = JSON.parse(r.result?.content?.[0]?.text ?? '{}')
+    succeeded(`网络入口 ${name}`, r.result?.isError === true, doc)
+    return doc
+  }
+  const tools = await rpc('tools/list', 'tools/list', {})
+  expect(tools.result.tools.length > 0).toBe(true)
+  await netTool('task_show', { id: taskId, section: 'history', ...historyCursorQuery() })
+  let netClaim = ''
+  for (const [name, args] of toolRun(netTask)) {
+    const doc = await netTool(
+      name,
+      name === 'raindown_report' ? reportArgs(netTask, netClaim) : args,
+    )
+    if (name === 'task_claim') netClaim = doc.data.claim.claim_id
+  }
 
-  // 本机会话（真实子进程 raindown mcp --role aa）。
+  // 本机会话（真实子进程 raindown mcp --role aa）：同样的工具清单、历史与七个工具。
   const credFile = join(tempDirIn(track, 'raindown-wake-visibility-cred-'), 'aa.token')
   writeFileSync(credFile, `${secret}\n`, { mode: 0o600 })
   const sessionHome = await counterHome(track, hub.port, userToken)
@@ -153,20 +203,28 @@ test('角色经任何入口都读不到自己的叫醒设置；本人读得到',
     role: 'aa',
     env: { RAINDOWN_HUB_TOKEN_FILE: credFile },
   })
-  texts.push({ what: '本机会话 工具清单', text: JSON.stringify(await s.tools()) })
-  for (const [name, args] of [
-    ['task_list', {}],
-    ['task_show', { id: taskId }],
-    ['task_show', { id: taskId, section: 'history', ...historyCursorQuery() }],
-    ['task_claim', { id: taskId }],
-  ] as const) {
+  const localTools = await s.tools()
+  expect(localTools.length > 0).toBe(true)
+  texts.push({ what: '本机会话 工具清单', text: JSON.stringify(localTools) })
+  const localTool = async (name: string, args: Record<string, unknown>) => {
     const r = await s.call(name, args)
-    expect([name, r.isError]).toEqual([name, false])
+    succeeded(`本机会话 ${name}`, r.isError, r.doc)
     texts.push({ what: `本机会话 ${name}`, text: r.text })
+    return r.doc
+  }
+  await localTool('task_show', { id: taskId, section: 'history', ...historyCursorQuery() })
+  let localClaim = ''
+  for (const [name, args] of toolRun(localTask)) {
+    const doc = await localTool(
+      name,
+      name === 'raindown_report' ? reportArgs(localTask, localClaim) : args,
+    )
+    if (name === 'task_claim') localClaim = doc.data.claim.claim_id
   }
 
   // 每一段响应原文都非空、都不含标记（只比较命中的标记名，不打印原文）。
-  expect(texts.length).toBe(16)
+  // 直接请求 7 段，网络入口 1 + 1 + 7 段，本机会话 1 + 1 + 7 段。
+  expect(texts.length).toBe(25)
   for (const { what, text } of texts) {
     expect([what, text.length > 0, leaks(text)]).toEqual([what, true, []])
   }

@@ -98,7 +98,7 @@ export function describeWake(wake: RoleWakeView | null): string {
     'url' in wake
       ? `调用地址 ${wake.url}（${wake.authorization ? `鉴权 ${wake.authorization}` : '不带鉴权'}）`
       : `执行本机命令 ${JSON.stringify(wake.command)}`
-  return `叫醒方式：有活时${target}；通知后 ${wake.pickup_minutes} 分钟没人来领就转给你`
+  return `叫醒方式：有活时${target}；从任务进入待领时起 ${wake.pickup_minutes} 分钟没人来领就转给你`
 }
 
 const WAKE_TRIGGER_LABEL: Record<WakeRecentRecord['trigger'], string> = {
@@ -182,10 +182,12 @@ const wakeOptions = {
     .optional()
     .meta({ description: '改成自己来：不再通知它（不能和其他叫醒选项一起写）' }),
   pickup_minutes: z
-    .number()
+    .number({
+      error: `等待时间请填 ${PICKUP_MINUTES_MIN} 到 ${PICKUP_MINUTES_MAX} 的整数，单位为分钟`,
+    })
     .optional()
     .meta({
-      description: `通知后多久没人来领就转给你（分钟），${PICKUP_MINUTES_MIN}–${PICKUP_MINUTES_MAX}，缺省 15；只写它时保留原来的叫醒目标`,
+      description: `从任务进入待领时起，多久没人来领就转给你（分钟），${PICKUP_MINUTES_MIN}–${PICKUP_MINUTES_MAX}，缺省 15；只写它时保留原来的叫醒目标`,
     }),
 }
 
@@ -479,7 +481,7 @@ const WAKE_METHOD_LABEL = { url: '调用地址', command: '执行本机命令' }
 
 /**
  * 试单里的叫醒情况与观察（D16 五个分支）。只写方式、时间、结果码，没有地址、命令和对方的响应。
- * 成功时另起一行写观察"叫醒返回成功，之后有领取"，并写明它不证明领取由通知引起。
+ * 成功时另起一行写观察"叫醒返回成功，之后有领取"（按开始发送的时间比较），并写明它不说明对方已读到、不证明领取由通知引起。
  */
 export function describeTrialWake(w: TrialWakeView): string[] {
   switch (w.state) {
@@ -494,20 +496,20 @@ export function describeTrialWake(w: TrialWakeView): string[] {
         '叫醒：没有这次的叫醒记录（之后又叫醒过很多次、改过叫醒设置，或中枢重启过）。想看叫醒能不能用，请再跑一轮试单，或用 raindown role wake 试一次',
       ]
     case 'in_progress':
-      return [`叫醒：还在进行（${WAKE_METHOD_LABEL[w.method]}，开始于 ${w.started_at}）`]
+      return [`叫醒：还在进行（${WAKE_METHOD_LABEL[w.method]}，开始发送于 ${w.started_at}）`]
     case 'failed':
       return [
-        `叫醒：没成功，结果 ${w.result}（${WAKE_METHOD_LABEL[w.method]}，开始于 ${w.started_at}，用时 ${w.duration_ms} 毫秒）。用 raindown role wake 试一次可以看到排查提示`,
+        `叫醒：没成功，结果 ${w.result}（${WAKE_METHOD_LABEL[w.method]}，开始发送于 ${w.started_at}，用时 ${w.duration_ms} 毫秒）。用 raindown role wake 试一次可以看到排查提示`,
       ]
     case 'succeeded':
       return [
-        `叫醒：成功（${WAKE_METHOD_LABEL[w.method]}，开始于 ${w.started_at}，用时 ${w.duration_ms} 毫秒）`,
+        `叫醒：成功（${WAKE_METHOD_LABEL[w.method]}，开始发送于 ${w.started_at}，用时 ${w.duration_ms} 毫秒）`,
         w.lit
           ? `叫醒返回成功，之后有领取：是（领取于 ${w.claimed_at}）`
           : w.claimed_at === null
             ? '叫醒返回成功，之后有领取：还没有领取'
-            : `叫醒返回成功，之后有领取：否（领取于 ${w.claimed_at}，不晚于叫醒开始）`,
-        '  这一项只说明叫醒成功之后有领取，不证明领取是通知引起的',
+            : `叫醒返回成功，之后有领取：否（领取于 ${w.claimed_at}，不晚于开始发送的时间）`,
+        '  这一项只比较开始发送叫醒的时间和领取时间：不说明对方已经读到通知，也不证明领取是通知引起的',
       ]
   }
 }
