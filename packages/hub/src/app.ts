@@ -16,6 +16,8 @@ import type { Context } from 'hono'
 import { Hono } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { LedgerReader } from './ledger/port.ts'
+import { createMcpEntryRoutes, type McpEntryOptions, mcpOriginGuard } from './mcp-entry/index.ts'
+import { MCP_ENTRY_PATH } from './mcp-entry/origin.ts'
 import { type AuthInfo, asMiddleware, hubAuth } from './server/auth.ts'
 import type { HubClock } from './server/clock.ts'
 import { createEventsApp } from './server/events.ts'
@@ -57,6 +59,13 @@ export interface HubDeps {
   startedAt?: number
   /** 账本最新序号；账本实现之前恒为 0。 */
   ledgerSeq?: () => number
+  /**
+   * raindown-home（add-bot-access D2）：只交给网络入口的操作上下文；网络通道下不按它读任何文件。
+   * 不提供时不挂网络入口。
+   */
+  home?: string
+  /** 网络入口的测试与预探选项（诊断记录、包住内部请求）；生产启动不传。 */
+  mcpEntry?: McpEntryOptions
 }
 
 /** 以协议错误码返回失败响应，形态与 CLI `--json` 一致。 */
@@ -92,6 +101,16 @@ export function createHubApp(deps: HubDeps = {}): Hono {
   const ledgerSeq = ledger ? () => ledger.seq() : (deps.ledgerSeq ?? (() => 0))
 
   const app = new Hono()
+  // 网络入口的来源检查（add-bot-access D4）：精确路径，注册在 /v1/* 认证之前。
+  if (deps.home !== undefined) {
+    app.use(
+      MCP_ENTRY_PATH,
+      mcpOriginGuard({
+        errorResponse,
+        ...(deps.mcpEntry?.trace ? { trace: deps.mcpEntry.trace } : {}),
+      }),
+    )
+  }
   // 中间件按处理器身份登记（asMiddleware），挂载守卫与角色鉴权据此把它从路由里去掉。
   app.use(
     '/v1/*',
@@ -126,6 +145,18 @@ export function createHubApp(deps: HubDeps = {}): Hono {
       createEventsApp(deps.ledger, {
         ...(deps.clock ? { clock: deps.clock } : {}),
         ...(deps.signal ? { signal: deps.signal } : {}),
+      }),
+    )
+  }
+  // 网络入口（add-bot-access D1、D2）：工具调用经 app.fetch 在进程内重走 /v1。
+  if (deps.home !== undefined) {
+    app.route(
+      '/',
+      createMcpEntryRoutes({
+        ...deps.mcpEntry,
+        home: deps.home,
+        appFetch: (request) => app.fetch(request),
+        errorResponse,
       }),
     )
   }

@@ -2600,6 +2600,24 @@ export const ENDPOINTS = {
     response: taskEventOut,
     stream: 'sse',
   },
+  // MCP 网络入口（add-bot-access D1、D3）：只接受角色凭据；工具调用在中枢内部用同一份凭据重走上面的接口。
+  mcp: {
+    method: 'POST',
+    path: '/v1/mcp',
+    auth: true,
+    role: 'scoped',
+    envelope: 'mcp',
+    response: mcpEnvelope,
+  },
+  // 不开推送流：角色凭据得到 405 method_not_allowed（带 Allow: POST）。
+  'mcp-stream': {
+    method: 'GET',
+    path: '/v1/mcp',
+    auth: true,
+    role: 'scoped',
+    envelope: 'mcp',
+    response: mcpEnvelope,
+  },
   'nodes-register': {
     method: 'POST',
     path: '/v1/nodes',

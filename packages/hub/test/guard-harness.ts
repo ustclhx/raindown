@@ -8,6 +8,7 @@ import {
   fillPath,
   raindownPaths,
 } from '@raindown/core'
+import { handleRoleMcpHttp } from '@raindown/mcp'
 import { type RunningHub, runHub } from '../src/index.ts'
 import type { CallerName } from './guard-table.ts'
 import {
@@ -52,8 +53,10 @@ export interface GuardHub {
   call(
     path: string,
     caller: CallerName,
-    o?: { method?: string; body?: unknown; raw?: string },
+    o?: { method?: string; body?: unknown; raw?: string; headers?: Record<string, string> },
   ): Promise<Reply>
+  /** 网络入口把请求交给角色服务的次数（被拒的格子应不增加）。 */
+  mcpHandled(): number
   user(path: string, body?: unknown): Promise<Reply>
   seq(): Promise<number>
   newDelivery(ws?: string): Promise<string>
@@ -94,12 +97,20 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
       revoked_at: null,
     },
   ])
+  // 网络入口交给角色服务的次数：被拒的格子断言它不变（add-bot-access D3）。
+  let handled = 0
   const started = await runHub({
     home,
     port: 0,
     logger: { info() {}, warn() {} },
     secrets: { watch: false },
     inbox: { watch: false },
+    mcpEntry: {
+      handle: (request, opts) => {
+        handled++
+        return handleRoleMcpHttp(request, opts)
+      },
+    },
   })
   if (!started.ok) throw new Error(started.error.message)
   const hub = started.data
@@ -107,7 +118,13 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
   const raw = async (
     path: string,
     token: string | null,
-    o: { method?: string; body?: unknown; raw?: string; actor?: string } = {},
+    o: {
+      method?: string
+      body?: unknown
+      raw?: string
+      actor?: string
+      headers?: Record<string, string>
+    } = {},
   ): Promise<Reply> => {
     const method = o.method ?? (o.body === undefined && o.raw === undefined ? 'GET' : 'POST')
     const res = await fetch(`${hub.url}${path}`, {
@@ -117,6 +134,7 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(o.actor ? { 'X-Raindown-Actor': o.actor } : {}),
         'Content-Type': 'application/json',
+        ...o.headers,
       },
       ...(method === 'POST' ? { body: o.raw ?? JSON.stringify(o.body ?? {}) } : {}),
     })
@@ -218,6 +236,7 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     home,
     tokens,
     call,
+    mcpHandled: () => handled,
     user,
     seq: async () => (await raw('/v1/health', null)).body.data.ledger_seq as number,
     newDelivery,

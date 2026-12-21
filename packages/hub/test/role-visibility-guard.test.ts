@@ -12,8 +12,15 @@ import {
 import { Hono } from 'hono'
 import { type RunningHub, runHub } from '../src/index.ts'
 import { mountedRoutes, staticRouteKeys } from '../src/server/auth.ts'
-import { CELL_REQUESTS, type Shared } from './guard-cells.ts'
-import { cellOf, GUARD_ROLE, type GuardHub, OTHER_WS, startGuardHub } from './guard-harness.ts'
+import { CELL_REQUESTS, MCP_LIST_ID, type Shared } from './guard-cells.ts'
+import {
+  cellOf,
+  GUARD_ROLE,
+  type GuardHub,
+  OTHER_WS,
+  type Reply,
+  startGuardHub,
+} from './guard-harness.ts'
 import { CALLERS, type Cell, GUARD_TABLE, type GuardRow, row } from './guard-table.ts'
 import {
   cleanRoots,
@@ -54,6 +61,8 @@ const SCOPED_CASES: Readonly<Record<string, string>> = {
     '开了能力的建任务成功、不含授权依据；没开能力 403 forbidden；父任务看不到与不存在都是 parent_not_found、查询次数相同、不写入',
   'kb-search': '只命中角色项目里的条目，不命中日志；看不到的条目不出现',
   'kb-get': '别的项目的条目、日志与不存在的条目逐字节相同',
+  mcp: '网络入口本身不读写数据：工具调用用同一份凭据重走上面各接口，可见范围与直接调用相同（mcp-entry-parity.test.ts 逐字比较两个入口）',
+  'mcp-stream': '不开推送流：角色得到 405，不返回任何数据',
 }
 
 const scopedHint = (name: string) =>
@@ -110,7 +119,7 @@ const POSITIVE_ELSEWHERE: Readonly<Record<string, readonly [string, string]>> = 
 }
 
 describe('守卫自检', () => {
-  test('两张表与 ENDPOINTS 双向一致；scoped 的恰好是规定的八个', () => {
+  test('两张表与 ENDPOINTS 双向一致；scoped 的恰好是规定的八个加网络入口两个', () => {
     expect(guardProblems(ENDPOINTS, GUARD_TABLE, SCOPED_CASES)).toEqual([])
     expect(
       Object.entries(ENDPOINTS)
@@ -197,20 +206,62 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
 
   test('每个接口逐格断言状态码与错误码', async () => {
     const got: Record<string, GuardRow> = {}
+    // 网络入口每格交给角色服务的次数：只有角色那格的 POST 是 1，其他格（含 GET 的 405）都是 0。
+    const handledBy: string[] = []
+    let roleList: Reply | undefined
     for (const name of Object.keys(ENDPOINTS) as EndpointName[]) {
       const cells: Cell[] = []
       for (const caller of CALLERS) {
         const req = await CELL_REQUESTS[name](h, caller, shared)
+        const before = h.mcpHandled()
         const r = await h.call(req.path, caller, {
           method: req.method ?? 'GET',
           ...(req.method === 'POST' ? { body: req.body } : {}),
+          ...(req.headers ? { headers: req.headers } : {}),
         })
+        if (h.mcpHandled() !== before)
+          handledBy.push(`${name} ${caller} ${h.mcpHandled() - before}`)
+        if (name === 'mcp' && caller === 'role') roleList = r
         cells.push(cellOf(ENDPOINTS[name], r))
       }
       got[name] = row(...cells)
     }
     expect(got).toEqual(GUARD_TABLE as Record<string, GuardRow>)
+    expect(handledBy).toEqual(['mcp role 1'])
+    // 角色那格的 200 不只是状态码：合法的 tools/list 结果、带回请求 id、工具清单非空且是这个角色该有的
+    // （六个基础工具，开了建任务能力多 task_create）。
+    expect(roleList?.body.jsonrpc).toBe('2.0')
+    expect(roleList?.body.id).toBe(MCP_LIST_ID)
+    const names = (roleList?.body.result?.tools ?? []).map((t: { name: string }) => t.name)
+    expect(names).toEqual([
+      'task_list',
+      'task_claim',
+      'task_show',
+      'raindown_report',
+      'kb_search',
+      'kb_get',
+      'task_create',
+    ])
   }, 120_000)
+
+  test('网络入口带 Origin：八种调用方（含不带令牌）一律 403 origin_not_allowed，不交给角色服务', async () => {
+    const got: Record<string, string> = {}
+    const before = h.mcpHandled()
+    for (const name of ['mcp', 'mcp-stream'] as const) {
+      for (const caller of CALLERS) {
+        const req = await CELL_REQUESTS[name](h, caller, shared)
+        const r = await h.call(req.path, caller, {
+          method: req.method ?? 'GET',
+          ...(req.method === 'POST' ? { body: req.body } : {}),
+          headers: { ...req.headers, Origin: 'http://evil.example' },
+        })
+        got[`${name} ${caller}`] = cellOf(ENDPOINTS[name], r)
+      }
+    }
+    expect(Object.keys(got).length).toBe(CALLERS.length * 2)
+    expect(new Set(Object.values(got))).toEqual(new Set(['403 origin_not_allowed']))
+    expect(h.mcpHandled()).toBe(before)
+  })
 
   /**
    * 正例：表里这几格只验到了拒绝或输入错误（编号不存在、请求体不合法），这里用合法数据补上成功路径。
@@ -283,6 +334,7 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
         const r = await h.call(req.path, 'role', {
           method: req.method ?? 'GET',
           ...(req.method === 'POST' ? { body: req.body } : {}),
+          ...(req.headers ? { headers: req.headers } : {}),
         })
         got[name] = cellOf(ENDPOINTS[name], r)
         want[name] = GUARD_TABLE[name].role

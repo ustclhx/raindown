@@ -107,16 +107,16 @@
 
 ## 2. 网络入口（难）
 
-- [ ] 2.1 `mcp/src/server.ts` 拆成 `createRoleMcpServer` 与两个传输入口；未知工具改为固定文字"没有这个工具"（本机会话一起改，改写相关断言）。
-- [ ] 2.2 `RoleBinding.channel` 类型与 `HubClient` 行为同在本节：任何读取之前先用通道；不读凭据文件、环境变量、`config/hub.yaml`；任何模式下不读 `RAINDOWN_ROLE_TOKEN`。网络通道里 `channel.fetch` 与读响应体都和 5 秒超时信号竞速（D2），超时与抛错返回 `hub_unavailable` 和网络通道的固定说明；内部 500 转成固定说明的 `internal_error`（D4 出错映射 ①②）。
-- [ ] 2.3 `hub/src/server/body.ts` 的有界读取保留失败原因（`too_large`、`invalid_json`），旧调用方仍映射成 `invalid_arguments`（回归测试不变）。
-- [ ] 2.4 `hub/src/mcp-entry/`：`Origin` 精确路径中间件注册在 `/v1/*` 认证之前；`POST /v1/mcp`（非角色按 `auth.kind` 403、D4"消息检查"六步、读完后 `roleRecheck` 取最新能力、调 `handleRoleMcpHttp`、出错映射 ③）；`GET /v1/mcp`（405 + `Allow: POST`）；`packages/hub` 加依赖 `@raindown/mcp`。
-- [ ] 2.5 `ENDPOINTS` 加 `mcp`、`mcp-stream`；守卫表两行（合法 `tools/list` 请求体、双 `Accept`，角色 200 时断言清单非空且正确）；`role-visibility`"表外挂了第二个网络入口"。
-- [ ] 2.6 导入守卫（带违规夹具）；按工具的内部路由期望表与运行测试（六个工具加 `task_create`、拒绝注入不改走本地、知识越界、8192 字节说明、历史游标、新工具未登记即失败）。
-- [ ] 2.7 相同性测试（D6）：清单、稳定读取、固定错误逐字相同且另有期望值；成功写在两份相同数据上各做一次比较裁决与事件类型序列；两角色同时、调用中改能力、调用中撤销；**双入口的历史**：带 `wake_plan` 与 `task.pickup_overdue` 的夹具账本上，两个入口看到的历史都不含它们且逐字相同。
-- [ ] 2.8 撤销：同一套接字（以服务端连接标识证明）前后各一次；外层认证后内部请求前撤销；上报接口读完请求体后的复核。
-- [ ] 2.9 消息检查与出错映射（D4）：开发包实测表的每一行经过入口后的结果各一例（`params` 为数组或 `null` → 400 信封；`cursor`、`name` 为数字 → 200 -32602 固定文字带 `id`；未知方法 → -32601 固定文字；批量 → 400；不支持的版本头 → 400 不回显）；`notifications/initialized` 202 空体；恰好 2 MiB 的合法 `task_list`（空白补齐）**执行一次且返回预期清单**；三种信封的标记串测试；受控挂起：外层 5 秒内只返回一次、内部请求只发一次、挂起结束后没有第二个响应；内部 500 与开发包抛错不带底层文字；子进程里捕获全部输出，日志只比较"是否含标记、凭据、摘要"的布尔值。
-- [ ] 2.10 真实客户端兼容性预探（不跑试单，配置手写，不依赖第 5 节，不改 `agent-config.ts`）。第 1 步的命令规划时已在临时目录里按原样跑过（`zsh -f`，另开的 bash、zsh 窗口 `source` 环境文件后能读到凭据路径；`rd` 只在中枢窗口里有，客户端窗口不用它）。预探时在代码目录里开一个**新的 zsh 窗口**（"中枢窗口"）：
+- [x] 2.1 `mcp/src/server.ts` 拆成 `createRoleMcpServer` 与两个传输入口；未知工具改为固定文字"没有这个工具"（本机会话一起改，改写相关断言）。
+- [x] 2.2 `RoleBinding.channel` 类型与 `HubClient` 行为同在本节：任何读取之前先用通道；不读凭据文件、环境变量、`config/hub.yaml`；任何模式下不读 `RAINDOWN_ROLE_TOKEN`。网络通道里 `channel.fetch` 与读响应体都和 5 秒超时信号竞速（D2），超时与抛错返回 `hub_unavailable` 和网络通道的固定说明；内部 500 转成固定说明的 `internal_error`（D4 出错映射 ①②）。
+- [x] 2.3 `hub/src/server/body.ts` 的有界读取保留失败原因（`too_large`、`invalid_json`），旧调用方仍映射成 `invalid_arguments`（回归测试不变）。
+- [x] 2.4 `hub/src/mcp-entry/`：`Origin` 精确路径中间件注册在 `/v1/*` 认证之前；`POST /v1/mcp`（非角色按 `auth.kind` 403、D4"消息检查"六步、读完后 `roleRecheck` 取最新能力、调 `handleRoleMcpHttp`、出错映射 ③）；`GET /v1/mcp`（405 + `Allow: POST`）；`packages/hub` 加依赖 `@raindown/mcp`。
+- [x] 2.5 `ENDPOINTS` 加 `mcp`、`mcp-stream`；守卫表两行（合法 `tools/list` 请求体、双 `Accept`，角色 200 时断言清单非空且正确）；`role-visibility`"表外挂了第二个网络入口"。
+- [x] 2.6 导入守卫（带违规夹具）；按工具的内部路由期望表与运行测试（六个工具加 `task_create`、拒绝注入不改走本地、知识越界、8192 字节说明、历史游标、新工具未登记即失败）。
+- [x] 2.7 相同性测试（D6）：清单、稳定读取、固定错误逐字相同且另有期望值；成功写在两份相同数据上各做一次比较裁决与事件类型序列；两角色同时、调用中改能力、调用中撤销；**双入口的历史**：带 `wake_plan` 与 `task.pickup_overdue` 的夹具账本上，两个入口看到的历史都不含它们且逐字相同。
+- [x] 2.8 撤销：同一套接字（以服务端连接标识证明）前后各一次；外层认证后内部请求前撤销；上报接口读完请求体后的复核。
+- [x] 2.9 消息检查与出错映射（D4）：开发包实测表的每一行经过入口后的结果各一例（`params` 为数组或 `null` → 400 信封；`cursor`、`name` 为数字 → 200 -32602 固定文字带 `id`；未知方法 → -32601 固定文字；批量 → 400；不支持的版本头 → 400 不回显）；`notifications/initialized` 202 空体；恰好 2 MiB 的合法 `task_list`（空白补齐）**执行一次且返回预期清单**；三种信封的标记串测试；受控挂起：外层 5 秒内只返回一次、内部请求只发一次、挂起结束后没有第二个响应；内部 500 与开发包抛错不带底层文字；子进程里捕获全部输出，日志只比较"是否含标记、凭据、摘要"的布尔值。
+- [x] 2.10 真实客户端兼容性预探（不跑试单，配置手写，不依赖第 5 节，不改 `agent-config.ts`）。第 1 步的命令规划时已在临时目录里按原样跑过（`zsh -f`，另开的 bash、zsh 窗口 `source` 环境文件后能读到凭据路径；`rd` 只在中枢窗口里有，客户端窗口不用它）。预探时在代码目录里开一个**新的 zsh 窗口**（"中枢窗口"）：
   1. 先**单独**运行这一行，看到"临时目录就绪"才往下；没看到就停下，不要运行后面的命令：
      ```sh
      T="$(mktemp -d /tmp/raindown-probeXXXXXX)" && test -d "$T" && export T && readonly RD_RUN_ROOT="$T" && echo "临时目录就绪：$T"
@@ -147,7 +147,7 @@
      if curl -fsS "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/health" >/dev/null 2>&1; then echo 中枢仍在运行，先不要删目录; else case "${RD_RUN_ROOT:-}" in /tmp/raindown-probe?*) if test "${T:-}" = "$RD_RUN_ROOT" && test -d "$RD_RUN_ROOT"; then rm -rf "$RD_RUN_ROOT" && echo "已清理 $RD_RUN_ROOT"; else echo "T 不是本次创建的目录，没有删除"; fi;; *) echo "这个窗口没有记下本次创建的目录，没有删除";; esac; fi
      ```
      只用项目级配置或命令行临时参数，不改任何全局配置。**任何一家不行，就在这一节停下发回执写明现象**，不自行改成开推送流或加会话。
-- [ ] 2.11 量一次网络入口与本机会话 `task_list` 的耗时差，写进合并请求描述。
+- [x] 2.11 量一次网络入口与本机会话 `task_list` 的耗时差，写进合并请求描述。
 
 **完成标准**：2.10 两家都通过（附工具版本、中枢侧记录、工具集合比较结果）；`role-network-entry` 全部场景、`role-visibility` 网络入口两行与"角色凭据默认拒绝"新增场景、`role-onboarding`"中枢不读客户端变量"有测试；每个被拒断言用读取计数和操作调用计数证明，并有正向对照。
 

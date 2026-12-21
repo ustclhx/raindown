@@ -99,8 +99,9 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 
 **角色凭据默认拒绝**（add-role-claims D4）：每个中枢接口在 `ENDPOINTS` 里声明 `role: 'deny' | 'scoped'`。
 角色凭据的请求到达时，中枢取本次请求实际命中的全部路由，去掉中间件，按方法和原始路由模板去重；只有恰好
-剩下一个模板、它登记在 `ENDPOINTS` 里且为 `scoped` 时才放行，与路由的注册顺序无关。按范围放行的只有八个：
-会话绑定、任务列表、任务详情、领取、上报、建交付任务（还要角色开了建任务的能力）、知识检索、知识读取。
+剩下一个模板、它登记在 `ENDPOINTS` 里且为 `scoped` 时才放行，与路由的注册顺序无关。按范围放行的只有十个：
+会话绑定、任务列表、任务详情、领取、上报、建交付任务（还要角色开了建任务的能力）、知识检索、知识读取，
+以及网络入口的 `POST /v1/mcp` 与 `GET /v1/mcp`（见下文"网络入口"）。
 放行之后，任务和知识再按角色自己的项目范围过滤：角色看不到的任务、知识条目，与根本不存在的返回逐字节相同，
 不会泄露它存在；角色读不到工作日志。每次认证都现读角色文件，改了文件下一次调用就生效。
 角色凭据对其余所有接口（包括换手、签收、退回、取消、回复、角色管理；不需要凭据的健康检查除外）一律返回 403 `forbidden`。
@@ -120,7 +121,9 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
   （成功路径由别处的测试覆盖），不是被拒绝。
 - 少数格带条件：唤醒调用方取消任务时，取消的不是它自己建的任务，所以先撞上唤醒范围检查得 `scope_denied`；
   派工令牌读别的任务的事件得 `not_found`，读本任务自己的事件才是 200。
-- 角色这一列：能用的只有会话绑定、任务列表与详情、领取、上报、建交付任务、知识检索与知识读取这八个接口。
+- 角色这一列：能用的只有会话绑定、任务列表与详情、领取、上报、建交付任务、知识检索与知识读取这八个接口，
+  外加网络入口（`POST /v1/mcp` 成功；`GET /v1/mcp` 是 405，因为不开推送流）。网络入口那两行发的是合法的
+  `tools/list`，只有角色凭据能用；任何调用方带了 `Origin` 请求头都是 403 `origin_not_allowed`（表里没有单列，见下文）。
   知识读取在角色那一格是 `404 not_found`，是因为测试请求的条目对它不可见，与不存在相同。建交付任务那一格
   是成功，因为测试里的角色开了建任务的能力；没开时返回 403 `forbidden`。
 - 健康检查不需要凭据，所以所有格都是 200。
@@ -171,6 +174,8 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `tasks-accept`<br>`POST /v1/tasks/:id/accept` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `tasks-return`<br>`POST /v1/tasks/:id/return` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `events`<br>`GET /v1/events` | `200` | `200` | `200` | `403 scope_denied` | `200` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `mcp`<br>`POST /v1/mcp` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `200` | `401 unauthorized` |
+| `mcp-stream`<br>`GET /v1/mcp` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `405 method_not_allowed` | `401 unauthorized` |
 | `nodes-register`<br>`POST /v1/nodes` | `200` | `403 scope_denied` | `403 scope_denied` | `200` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `nodes-list`<br>`GET /v1/nodes` | `200` | `200` | `200` | `403 scope_denied` | `200` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `nodes-isolation-notice`<br>`POST /v1/nodes/:id/isolation-notices` | `400 invalid_arguments` | `403 scope_denied` | `403 scope_denied` | `400 invalid_arguments` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
@@ -234,6 +239,27 @@ CLI 固定传 cli。读取密钥等只有用户能做的接口使用 `userOnly`�
 与该任务未过期的活动租约匹配（本机节点用 user token 调用，租约令牌只在节点进程内存中）。否则这些字段
 视为缺失、不入账，`push_to` / `gh_scope` 条件随之不满足；`lease_token` 本身从不入账。
 MCP 层的限制（`raindown mcp` 的 actor 不能是 user 或保留身份、没有读取密钥的工具）保留，作为第一道防线。
+
+## 网络入口（`POST /v1/mcp`）
+
+给不在本机起进程的 bot 用的角色入口（`add-bot-access` D1–D4）：和中枢同一个端口、同一个 `127.0.0.1` 监听，
+按 MCP Streamable HTTP 工作，每条消息一个 POST，不发会话编号，只回 JSON（`GET` 回 405 并带 `Allow: POST`）。
+
+- **只接受角色凭据**：`Authorization: Bearer <角色凭据>`，和其他 `/v1` 接口同一个认证。使用者令牌（含降级）、
+  普通绑定、唤醒、派工令牌 403 `forbidden`，节点令牌 403 `scope_denied`，没带或已撤销 401；被拒的请求不读请求体、
+  不执行任何工具。查询参数、Cookie、请求体里的凭据都不认。
+- **工具和本机角色会话完全相同**：清单由同一个函数按这次请求读到的最新能力生成；每次工具调用都带着同一份凭据
+  在中枢内部重新请求上面对应的 `/v1` 接口，认证、可见范围、能力和撤销都由那些接口判，入口自己不做第二套判断。
+  撤销后下一次请求就是 401（同一条连接也一样）。
+- **浏览器来的请求一律拒绝**：带 `Origin` 请求头（含空值）就在认证之前 403 `origin_not_allowed`，不回任何
+  `Access-Control-*`。只作用于 `/v1/mcp` 这一个精确路径。不检查 `Host`。
+- **格式自己先查**：`Content-Type` 要是 `application/json`（否则 415），`Accept` 要同时含 `application/json` 和
+  `text/event-stream`（否则 406），`MCP-Protocol-Version` 有就要是支持的版本（否则 400），请求体最多 2 MiB（否则 413），
+  只收单条合法的 JSON-RPC 消息（坏 JSON、批量数组、`params` 不是对象等 400）。这些错误用 `/v1` 的信封，说明是固定文字。
+  方法不认识回 JSON-RPC -32601"没有这个方法"，方法参数不对回 -32602"参数格式不对"，都带回请求的 `id`。
+- **出错不回显请求内容**：工具名不认识是工具结果 `unknown_tool`"没有这个工具"（本机会话相同）；内部请求超过 5 秒
+  是 `hub_unavailable`"中枢这次没有及时处理，请先查任务状态再决定是否重做"，内部出错是 `internal_error`"中枢内部出错"，
+  都不转交内部说明；入口或开发包自己出错是 500 `internal_error` 的 `/v1` 信封。
 
 ## 角色会话（`raindown mcp --role <标识>`）
 

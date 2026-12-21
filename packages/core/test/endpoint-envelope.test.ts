@@ -13,7 +13,7 @@ import { jsonSchemas } from '../src/schema/index.ts'
 
 /**
  * `envelope: 'mcp'` 的接口（add-bot-access D17；hub-daemon "网络入口不在 JSON 接口类型里"）。
- * 本节还没有挂这类接口，用夹具接口验证：类型上不进 `HubClient` 的 JSON 接口，模式导出只有一条指向规范的说明。
+ * 夹具接口与真实的 `mcp`、`mcp-stream`（第 2 节挂上）都验：类型上不进 `HubClient` 的 JSON 接口，模式导出只有一条指向规范的说明。
  * 类型断言由 `bun run typecheck` 检查。
  */
 
@@ -52,8 +52,15 @@ export const mcpPost: FixtureJson = 'mcp'
 export const mcpGet: FixtureJson = 'mcp-stream'
 // @ts-expect-error 事件流不在 JSON 接口类型里
 export const stream: FixtureJson = 'events'
-// 真实接口表：排除规则没有多排除或少排除任何现有接口。
-export const realExact: Equal<JsonEndpoint, Exclude<EndpointName, 'events'>> = true
+// 真实接口表：排除规则没有多排除或少排除任何现有接口（事件流与两个 MCP 入口，第 2 节挂上）。
+export const realExact: Equal<
+  JsonEndpoint,
+  Exclude<EndpointName, 'events' | 'mcp' | 'mcp-stream'>
+> = true
+// @ts-expect-error 真实的 MCP 网络入口不在 JSON 接口类型里
+export const realMcp: JsonEndpoint = 'mcp'
+// @ts-expect-error 真实的 MCP 网络入口不在 JSON 接口类型里
+export const realMcpStream: JsonEndpoint = 'mcp-stream'
 
 test('夹具 MCP 接口只导出一条指向规范的说明，不导出请求与响应；其他接口照旧', () => {
   const entries = endpointSchemaEntries(FIXTURE)
@@ -82,6 +89,11 @@ test('真实导出：envelope 为 mcp 的接口只有指向规范的说明，其
   const files = new Set(Object.keys(jsonSchemas()))
   const defs = Object.entries(ENDPOINTS as Record<string, EndpointDef>)
   expect(defs.length).toBeGreaterThan(0)
+  // 真实接口表里恰好这两个是 MCP 信封。
+  expect(defs.filter(([, d]) => d.envelope === 'mcp').map(([n]) => n)).toEqual([
+    'mcp',
+    'mcp-stream',
+  ])
   for (const [name, def] of defs) {
     const shape = [
       files.has(`protocol/${name}.schema.json`),

@@ -26,13 +26,26 @@ export interface OpContext {
 export type OpBinding = WorkspaceBinding | RoleBinding
 
 /**
- * 角色会话：只代表这一个角色。经中枢的请求只用 `RAINDOWN_HUB_TOKEN_FILE` 里的角色凭据，
- * 缺了不退回别的凭据（见 `HubClient`）；可用的工具见 `ROLE_SESSION_TOOLS`。
+ * 角色会话：只代表这一个角色。本机会话经中枢的请求只用 `RAINDOWN_HUB_TOKEN_FILE` 里的角色凭据，
+ * 缺了不退回别的凭据；网络入口的会话带 `channel`，只用通道里的凭据（见 `HubClient`）。
+ * 可用的工具见 `ROLE_SESSION_TOOLS`。
  */
 export interface RoleBinding {
   kind: 'role'
   /** 角色标识（不带 `role:` 前缀）。 */
   role: string
+  /**
+   * 网络入口的通道（add-bot-access D2）：有它时 `HubClient` 在任何读取之前先用它——凭据取 `bearer`，
+   * 请求经 `fetch`（中枢进程内的 `app.fetch`）发出，不读凭据文件、环境变量和 `config/hub.yaml`。
+   */
+  channel?: NetworkChannel
+}
+
+/** 网络入口为一次外层请求建的通道：这次请求的角色凭据与进程内的请求函数，不在请求之间共享。 */
+export interface NetworkChannel {
+  kind: 'network'
+  bearer: string
+  fetch: (request: Request) => Promise<Response>
 }
 
 /** MCP 会话绑定的 workspace 与任务。 */
