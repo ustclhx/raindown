@@ -223,7 +223,14 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
         timeoutMs: commandTimeoutMs,
         killGraceMs,
       })
-      slot.cancel = { method: 'command', run: () => run.stop(), byStop: false }
+      slot.cancel = {
+        method: 'command',
+        byStop: false,
+        run() {
+          this.byStop = run.canCancel ?? true
+          return run.stop()
+        },
+      }
       return { result: await run.done }
     }
     // 只解析一次：检查鉴权条件与发送用同一个 URL 对象。
@@ -247,7 +254,14 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
       authorization = value
     }
     const abort = new AbortController()
-    slot.cancel = { method: 'url', run: async () => abort.abort(), byStop: false }
+    slot.cancel = {
+      method: 'url',
+      byStop: false,
+      async run() {
+        this.byStop = true
+        abort.abort()
+      },
+    }
     const result = await transport.url({
       url,
       body: wakeNotificationBody(role),
@@ -272,7 +286,9 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
     } catch {
       outcome = { result: 'command' in wake ? 'spawn_failed' : 'unreachable' }
     }
-    const byStop = slot.cancel?.byStop === true
+    const byStop =
+      slot.cancel?.byStop === true &&
+      (slot.cancel.method === 'command' || outcome.result === 'timeout')
     slot.cancel = null
     rec.record.duration_ms = Math.max(0, Math.round(now() - started))
     rec.record.result = outcome.result
@@ -400,7 +416,6 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
       for (const method of ['url', 'command'] as const) {
         for (const { cancel } of slots.values()) {
           if (cancel?.method === method) {
-            cancel.byStop = true
             waits.push(cancel.run())
           }
         }

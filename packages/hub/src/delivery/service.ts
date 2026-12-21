@@ -1179,7 +1179,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           ? await principals(originalAssignee)
           : null
       return ledger.withTaskSnapshot<HandoffTaskData>(id, (snap, tx) => {
-        const at = now()
+        const at = snap.now
         const task = snap.task
         if (!task) return notFound(id)
         const notHandoffable = (why: string) =>

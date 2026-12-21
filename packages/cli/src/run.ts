@@ -165,13 +165,14 @@ function commandHelp(c: Command<unknown>): string {
 
 /**
  * 参数解析的报错换成使用者看得懂的说法。选项的值以连字符开头时（例如分开写的 `--wake-arg --mode=a`），
- * 解析器只会说 ambiguous：改成说明要用等号连写。其他报错原样返回。
+ * 解析器只会说 ambiguous：改成说明要用等号连写（所有长选项都适用）。其他报错原样返回。
  */
 export function argsErrorText(message: string): string {
   const ambiguous = /^Option '(--[\w-]+)' argument is ambiguous/.exec(message)
   if (ambiguous) {
     const opt = ambiguous[1]
-    return `选项 ${opt} 后面的值以连字符开头，会被当成另一个选项。每个参数请写成 ${opt}=参数，等号不能省`
+    const how = opt === '--wake-arg' ? `每个参数请写成 ${opt}=参数` : `请写成 ${opt}=值`
+    return `选项 ${opt} 后面的值以连字符开头，会被当成另一个选项。${how}，等号不能省`
   }
   return message
 }

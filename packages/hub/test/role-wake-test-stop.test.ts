@@ -22,7 +22,11 @@ afterEach(async () => {
 
 const STOPPED_TEXT = '中枢正在停止，无法确认这次试发的结果。请先检查接收端或命令的执行情况'
 
-async function start(wake: Record<string, unknown>, httpTimeoutMs?: number) {
+async function start(
+  wake: Record<string, unknown>,
+  httpTimeoutMs?: number,
+  commandTimeoutMs?: number,
+) {
   const home = await roleHome(roots, 'raindown-wake-stop-')
   writePrincipal(home, 'aa', { kind: 'automated', wake: { pickup_minutes: 15, ...wake } })
   commitPrincipals(home)
@@ -32,7 +36,10 @@ async function start(wake: Record<string, unknown>, httpTimeoutMs?: number) {
     logger: { info() {}, warn() {} },
     secrets: { watch: false },
     inbox: { watch: false, channels: [] },
-    ...(httpTimeoutMs === undefined ? {} : { wake: { httpTimeoutMs } }),
+    wake: {
+      ...(httpTimeoutMs === undefined ? {} : { httpTimeoutMs }),
+      ...(commandTimeoutMs === undefined ? {} : { commandTimeoutMs }),
+    },
   })
   if (!started.ok) throw new Error(started.error.message)
   const hub: RunningHub = started.data
@@ -116,3 +123,30 @@ test('对照：正常超时（没有停止）仍是 200 和超时提示；已拿
   expect(done.status).toBe(200)
   expect(done.body.data?.result).toBe('http_500')
 })
+
+test('命令已超时并收到终止信号，在回收期间停机仍应返回超时', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'raindown-wake-timeout-'))
+  roots.push(dir)
+  const mark = join(dir, 'term')
+  const script = join(dir, 'ignore-term.ts')
+  writeFileSync(
+    script,
+    [
+      "import { writeFileSync } from 'node:fs'",
+      "process.on('SIGTERM', () => writeFileSync(process.argv[2], 'term'))",
+      'setInterval(() => {}, 100)',
+    ].join('\n'),
+  )
+  const { hub, wakeTest } = await start(
+    { command: [process.execPath, script, mark] },
+    undefined,
+    1000,
+  )
+  const pending = wakeTest()
+  await until(() => existsSync(mark))
+  const stopping = hub.stop()
+  const r = await pending
+  await stopping
+  expect(r.status).toBe(200)
+  expect(r.body.data?.result).toBe('timeout')
+}, 15_000)

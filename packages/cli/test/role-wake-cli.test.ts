@@ -14,7 +14,7 @@ import {
 } from '../../hub/test/roles-fixtures.ts'
 import { testWakeSender } from '../../hub/test/wake-test-wiring.ts'
 import { commands } from '../src/commands/index.ts'
-import { runCli } from '../src/run.ts'
+import { argsErrorText, runCli } from '../src/run.ts'
 import { useIsolatedEnv } from './isolated-env.ts'
 import { main } from './role-session-fixtures.ts'
 
@@ -140,6 +140,14 @@ describe('raindown role add|edit 的叫醒选项', () => {
     expect(r.stderr.includes('每个参数请写成 --wake-arg=参数，等号不能省')).toBe(true)
     expect(r.stderr.includes('ambiguous')).toBe(false)
     expect(existsSync(principalPath(home, 'aa'))).toBe(false)
+  })
+
+  test('别的选项的值以连字符开头时，同样提示用等号连写（说法不带"每个参数"）', () => {
+    const text = argsErrorText("Option '--name' argument is ambiguous.")
+    expect(text.includes('请写成 --name=值，等号不能省')).toBe(true)
+    expect(text.includes('每个参数')).toBe(false)
+    // 不是这一类的报错原样返回。
+    expect(argsErrorText("Unknown option '--nope'") === "Unknown option '--nope'").toBe(true)
   })
 
   test('真实外壳里给地址时要明确鉴权：都不写是用法错误；写了能保存；换地址不写鉴权被拒、文件不变，写 --wake-no-auth 后不沿用旧鉴权', async () => {

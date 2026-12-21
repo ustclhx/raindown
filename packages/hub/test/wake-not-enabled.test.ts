@@ -88,6 +88,27 @@ describe('叫醒已打开：每条入队路径各一组数据', () => {
     await pastDeadline(h)
     const overdue = (await h.events()).filter((e) => e.type === 'task.pickup_overdue')
     expect(overdue.map((e) => [e.task_id, e.payload.role])).toEqual([[id, 'aa']])
+    const item = `pick.${overdue[0]?.seq}`
+    const picks = async (type: string) =>
+      (await h.events()).filter((e) => e.type === type && e.payload.item_id === item)
+    expect(
+      (await picks('inbox.item_created')).map((e) => [
+        e.task_id,
+        e.payload.source,
+        e.payload.source_seq,
+      ]),
+    ).toEqual([[id, 'pick', overdue[0]?.seq]])
+    expect(await picks('inbox.item_closed')).toHaveLength(0)
+    expect((await h.call('POST', `/v1/tasks/${id}/claim`, roleSecret(2), {})).status).toBe(200)
+    const claim = (await h.events()).find((e) => e.type === 'task.claimed' && e.task_id === id)
+    expect(claim).toBeDefined()
+    expect(
+      (await picks('inbox.item_closed')).map((e) => [
+        e.payload.reason,
+        e.payload.cause_seq,
+        e.payload.cause_actor,
+      ]),
+    ).toEqual([['task_running', claim?.seq, 'role:aa']])
     await control(h)
     expect(rx.count('aa')).toBe(2)
   })

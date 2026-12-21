@@ -493,6 +493,7 @@ describe('放回与重试：先读后写', () => {
     cleanups.push(() => h.stop())
     for (const from of ['running', 'blocked', 'verifying'] as const) {
       const id = await userCreate(h, 'aa', from)
+      expect(await finished(h, id)).toBe('ok')
       const c = await claimAs(h, 2, id)
       let submission: string | undefined
       if (from === 'blocked') await askAs(h, 2, id, c)
@@ -524,6 +525,7 @@ describe('放回与重试：先读后写', () => {
       home = h.home
       cleanups.push(() => h.stop())
       const id = await userCreate(h, 'aa')
+      expect(await finished(h, id)).toBe('ok')
       await claimAndFail(h, 2, id)
       setWake(h.home, aa, wakeOf(rx, 'aa', 4))
       const gate = reader.pause('aa')

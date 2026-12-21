@@ -233,13 +233,16 @@ describe('经网络入口走完试单四步，叫醒观察照常', () => {
       const shown = await rpcTool(h, 'task_show', { id: main_task_id })
       expect(shown.isError).toBe(false)
       const code = (shown.text.match(/试单暗号：([A-Za-z0-9]{6})/) as RegExpMatchArray)[1]
-      expect((await rpcTool(h, 'task_show', { id: decoy_task_id })).isError).toBe(true)
+      const denied = await rpcTool(h, 'task_show', { id: decoy_task_id })
+      expect(denied.isError).toBe(true)
+      const denial = JSON.parse(denied.text).error.code
+      expect(denial === 'not_found').toBe(true)
       const reported = await rpcTool(h, 'raindown_report', {
         id: main_task_id,
         claim_id: claimId,
         status: 'ready',
         summary: '试单做完了',
-        fields: { code, denied: 'not_found' },
+        fields: { code, denied: denial },
       })
       expect(reported.isError).toBe(false)
       const data = await waitState(h, run_id, status === 500 ? 'failed' : 'succeeded')
