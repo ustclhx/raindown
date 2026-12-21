@@ -662,7 +662,7 @@ tools.kb_get.approval_mode = "approve"
 
 ### 网络方式可粘贴的配置
 
-下面四段由 `raindown role config <角色标识> --tool claude|codex|agy|generic --network --credential-file <凭据文件>` 生成：工具经中枢的网络入口连接，命令会填好这台电脑上的入口地址和这个角色实际会列出的工具。这里用占位符，按没开额外能力的角色（六个工具）生成。配置里只有凭据文件的路径，凭据要到工具运行时才从文件里读出来。
+下面四段由 `raindown role config <角色标识> --tool claude|codex|agy|generic --network --credential-file <凭据文件>` 生成：工具经中枢的网络入口连接，命令会填好这台电脑上的入口地址和这个角色实际会列出的工具。这里用占位符，按没开额外能力的角色（六个工具）生成。以下示例里没有真实凭据。Claude Code、Codex 的试用命令和通用自检在运行时才从文件里读凭据。Antigravity 的工作区示例里只有占位符，填入真值之后那个文件里就有凭据了，不要提交它。
 
 **Claude Code**
 
@@ -723,9 +723,9 @@ tools.kb_get.approval_mode = "approve"
 - 只放行上面列出的 6 个工具，不要只写 `mcp__raindown`（那等于放行整个服务）。
 - `--allowedTools` 后面可以跟多个值，所以提示词前面的 `--` 不能省。
 - 试用命令整段放在一对括号里：凭据文件不可读或为空时，它打印一句说明后停下，不会启动工具，也不会关掉你的终端。
-- 凭据只在运行时从凭据文件读进环境变量 `RAINDOWN_ROLE_TOKEN`，不写进配置文件和命令参数；但同一个系统用户下的其他工具、子进程和诊断输出都能读到环境变量。不要打开调试追踪（`set -x`），命令第一行的 `set +x` 会关掉从外面带进来的追踪。
+- 凭据只在运行时从凭据文件读进环境变量 `RAINDOWN_ROLE_TOKEN`，不写进配置文件和命令参数。启动的工具和继承这个变量的子进程能读到它，同一个用户下的其他程序和诊断记录也可能看到。只在你信任的项目里使用，先确认 `.mcp.json` 指向的是你自己的中枢。命令第一行的 `set +x` 关掉外壳的命令追踪，不要再打开它。
 - 网络入口只监听本机。用之前先确认中枢在运行；bot 在别的电脑上时，看 `--tool generic` 的通用说明。
-- 有的工具第一次连接时会先收到一条 400 的回应，随后自己换一种方式重新连上。看到这条 400 不是故障，不用处理。
+- 有的工具第一次连接会先收到一条 400。如果它随后自己重新连上并列出了工具，这条 400 可以忽略。
 
 <!-- /generated:role-config-network:claude -->
 
@@ -774,9 +774,11 @@ tools.kb_get.approval_mode = "approve"
 - Codex 连接时从环境变量 `RAINDOWN_ROLE_TOKEN` 取凭据。长期用片段时，也要像试用命令开头那样先从凭据文件读出凭据，再在同一个窗口里启动 Codex。
 - 要长期用，把片段写进项目的 `.codex/config.toml`：Codex 只在这个项目被信任之后才读它。不要写进 `~/.codex/config.toml`。
 - 每个工具单独一行 `approval_mode`；不要用 `default_tools_approval_mode`，它会放行这个服务下的全部工具，包括以后新增的。
+- 请在已经是 Git 仓库的项目目录里试用。
 - 试用命令整段放在一对括号里：凭据文件不可读或为空时，它打印一句说明后停下，不会启动工具，也不会关掉你的终端。
-- 凭据只在运行时从凭据文件读进环境变量 `RAINDOWN_ROLE_TOKEN`，不写进配置文件和命令参数；但同一个系统用户下的其他工具、子进程和诊断输出都能读到环境变量。不要打开调试追踪（`set -x`），命令第一行的 `set +x` 会关掉从外面带进来的追踪。
+- 凭据只在运行时从凭据文件读进环境变量 `RAINDOWN_ROLE_TOKEN`，不写进配置文件和命令参数。启动的工具和继承这个变量的子进程能读到它，同一个用户下的其他程序和诊断记录也可能看到。只在你信任的项目里使用，先确认配置里的地址指向的是你自己的中枢。命令第一行的 `set +x` 关掉外壳的命令追踪，不要再打开它。
 - 网络入口只监听本机。用之前先确认中枢在运行；bot 在别的电脑上时，看 `--tool generic` 的通用说明。
+- 有的工具第一次连接会先收到一条 400。如果它随后自己重新连上并列出了工具，这条 400 可以忽略。
 
 <!-- /generated:role-config-network:codex -->
 
@@ -784,7 +786,7 @@ tools.kb_get.approval_mode = "approve"
 
 <!-- generated:role-config-network:agy -->
 
-工作区的 `.agents/mcp_config.json`（放在你要让 Antigravity 打开的那个项目目录下）：
+工作区的 `.agents/mcp_config.json`（放在你要让 Antigravity 打开的那个项目目录下；网络方式未实测）：
 
 ```json
 {
@@ -817,9 +819,10 @@ tools.kb_get.approval_mode = "approve"
 
 - Antigravity 官方只给了在文件里直接写请求头的办法。`<在这里填凭据>` 换成真值后，这个文件就含有凭据：不推荐这样做；真要填，绝不要把这个文件提交或发给别人。凭据文件是 '<凭据文件>'。
 - 经 ACP 连接时，由你的程序在运行时从凭据文件读出凭据填进 `headers`，不要写进任何文件。这种写法还没有实测过。
-- 第一次调用时 Antigravity 会逐个问是否允许，只允许这 6 个工具：task_list、task_claim、task_show、raindown_report、kb_search、kb_get。
+- 默认情况下，还没配置过的工具在运行前会请求批准。请逐个确认，只允许下面这 6 个工具：task_list、task_claim、task_show、raindown_report、kb_search、kb_get。
 - 只写工作区的文件，不要写进 `~/.gemini` 下的全局配置。
 - 网络入口只监听本机。用之前先确认中枢在运行。
+- 有的工具第一次连接会先收到一条 400。如果它随后自己重新连上并列出了工具，这条 400 可以忽略。
 
 <!-- /generated:role-config-network:agy -->
 
@@ -827,31 +830,38 @@ tools.kb_get.approval_mode = "approve"
 
 <!-- generated:role-config-network:generic -->
 
-先在这台电脑上自检：确认凭据文件可读且不为空，再直接从文件生成请求头，发一次连接请求：
+先在这台电脑上自检：确认凭据文件是普通文件且有内容，再直接从文件生成请求头，发一次连接请求：
 
 ```sh
-test -r '<凭据文件>' && test -s '<凭据文件>' && \
+if test -f '<凭据文件>' && LC_ALL=C grep -q '[^[:space:]]' '<凭据文件>'; then
   sed 's/^/Authorization: Bearer /' '<凭据文件>' | \
-  curl -sS -H @- \
+  curl -sS --fail-with-body -w '\nHTTP %{http_code}\n' -H @- \
     -H 'Content-Type: application/json' \
     -H 'Accept: application/json, text/event-stream' \
     --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"raindown-check","version":"1"}}}' \
     'http://127.0.0.1:<端口>/v1/mcp'
+else
+  echo '凭据文件不是普通文件、不可读或没有内容' >&2
+  false
+fi
 ```
 
 - 地址：`http://127.0.0.1:<端口>/v1/mcp`。这是 Raindown 中枢的网络入口，只在这台电脑上能连，用之前先确认中枢在运行。
-- 凭据：`raindown role credential issue <角色标识>` 写出的凭据文件，就是 '<凭据文件>'。每次启动 bot 时从这个文件读，不要把内容复制到别处。
+- 凭据：`raindown role credential issue <角色标识>` 写出的凭据文件，就是 '<凭据文件>'。bot 在这台电脑上时，每次启动都从这个文件读，不要把内容复制到别处；bot 在别的电脑上时，按最后一段的步骤做。
 - 每次请求都用 POST，带三个请求头：`Authorization: Bearer <凭据>`、`Accept: application/json, text/event-stream`、`Content-Type: application/json`。不要带 `Origin` 请求头，带了会被拒绝。
-- 连接方式是 MCP 的 Streamable HTTP：不建会话，每次只回一段 JSON，不推送消息；用 GET 访问会得到 405。
-- 自检连上时会回一段带 `"result"` 的 JSON；凭据不对会回 401。之后让 bot 拉一次工具清单，应该看到这 6 个工具：task_list、task_claim、task_show、raindown_report、kb_search、kb_get。
-- 有的工具第一次连接时会先收到一条 400 的回应，随后自己换一种方式重新连上。看到这条 400 不是故障，不用处理。
-- 自检命令里凭据不出现在命令参数里。凭据放进环境变量时，同一个系统用户下的其他工具、子进程和诊断输出都能读到它；不要打开调试追踪（`set -x`）。
+- 连接方式是 MCP 的 Streamable HTTP：每次用 POST 发送一条消息，不建会话，不推送。需要答复时只回一段 JSON；通知发送成功只回 202，没有正文。带着有效的角色凭据用 GET 访问会得到 405。
+- 自检连上时会回一段带 `"result"` 的 JSON，最后一行是 `HTTP 200`；凭据不对会显示 `HTTP 401`，命令以非零退出。之后让 bot 拉一次工具清单，应该看到这 6 个工具：task_list、task_claim、task_show、raindown_report、kb_search、kb_get。
+- 有的工具第一次连接会先收到一条 400。如果它随后自己重新连上并列出了工具，这条 400 可以忽略。
+- 上面的自检只请求一次：收到 400，或者回应里看不到 result，请检查凭据文件和地址。
+- 自检命令里凭据不出现在命令参数里。凭据放进环境变量时，启动的工具和继承这个变量的子进程能读到它，同一个用户下的其他程序和诊断记录也可能看到。不要打开调试追踪（`set -x`）。
 
 bot 不在这台电脑上时：
 
-1. 把地址里的 `127.0.0.1` 换成你自己转发好的私有网络地址。网络入口只监听本机，不要把它发布到公网。
-2. 在 bot 所在的机器上确认能连到这个地址：不带凭据用 POST 访问一次，回 401 就说明网络是通的。
-3. 把凭据文件的内容存进 bot 平台保管密钥的地方，例如连接器的请求头设置或平台的密钥变量。
+这个入口只在本机监听。要让别处的 bot 连进来，需要你自己先架一条只在私有网络里可达的加密转发，只让指定的设备访问，最好只转发 /v1/mcp 这一个路径并保持路径不变——把整个端口转出去，能连到它的人还能看到网页登录页和别的接口。bot 平台和替你解密请求的转发方都能接触到这份角色凭据，先确认它们可信。收到 401 只说明那头有服务在回应；把凭据发过去之前，先确认这个地址确实指向你自己的中枢。
+
+1. 把地址里的 `127.0.0.1` 换成你自己转发好的私有网络地址。不要把它发布到公网。
+2. 在 bot 所在的机器上确认能连到这个地址：不带凭据用 POST 访问一次，回 401 说明那头有服务在回应；再按上面说的确认它是你自己的中枢。
+3. 把凭据文件的内容存进 bot 平台带保密功能的密钥栏。
 4. 在请求头里引用那个密钥变量，写成 `Authorization: Bearer <那个变量>`，不要直接贴凭据。
 5. 让 bot 拉一次工具清单，看到上面列出的工具就说明接好了。
 6. 撤销这份凭据后要签发新的，并把平台里存的值换掉。

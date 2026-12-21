@@ -1,8 +1,17 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { renderAgentConfig, roleSessionToolNames } from '../src/index.ts'
 
 /**
@@ -54,7 +63,10 @@ beforeAll(() => {
   mkdirSync(project)
   mark = join(root, 'client-ran.mark')
 })
-afterAll(() => rmSync(root, { recursive: true, force: true }))
+afterAll(() => {
+  // 缺外壳时 beforeAll 已明确失败，root 还没赋值，这里不再多报一个参数错误。
+  if (root) rmSync(root, { recursive: true, force: true })
+})
 
 const token = () => `rdmark${randomUUID().replaceAll('-', '')}`
 
@@ -139,11 +151,8 @@ describe('试用命令真的能跑（Claude Code、Codex）', () => {
             clearMark()
             const r = await runScript(shell, script, trace)
             expect([shell, trace, r.code]).toEqual([shell, trace, 0])
-            expect([shell, trace, Number.parseInt(r.stdout.trim(), 10)]).toEqual([
-              shell,
-              trace,
-              Buffer.byteLength(content),
-            ])
+            const length = Number.parseInt(r.stdout.trim(), 10) === Buffer.byteLength(content)
+            expect([shell, trace, length]).toEqual([shell, trace, true])
             expect(existsSync(mark)).toBe(true)
             const leaked = r.stdout.includes(value) || r.stderr.includes(value)
             expect([shell, trace, leaked]).toEqual([shell, trace, false])
@@ -164,10 +173,16 @@ describe('试用命令真的能跑（Claude Code、Codex）', () => {
       const unreadable = credPath('unreadable')
       writeFileSync(unreadable, token())
       chmodSync(unreadable, 0o000)
+      const dir = credPath('a dir')
+      mkdirSync(dir)
+      const broken = credPath('broken link')
+      symlinkSync(credPath('gone'), broken)
       const cases: [string, string][] = [
         ['空文件', empty],
         ['只有换行', newline],
         ['不存在', missing],
+        ['目录', dir],
+        ['断掉的链接', broken],
       ]
       // root 读得到 0 权限的文件，这一项只在普通用户下有意义。
       if (process.getuid?.() !== 0) cases.push(['不可读', unreadable])
@@ -179,11 +194,11 @@ describe('试用命令真的能跑（Claude Code、Codex）', () => {
             const r = await runScript(shell, script, trace)
             expect([name, shell, trace, r.code]).toEqual([name, shell, trace, 1])
             expect([name, shell, trace, existsSync(mark)]).toEqual([name, shell, trace, false])
-            expect([name, shell, trace, r.stdout]).toEqual([name, shell, trace, ''])
+            expect([name, shell, trace, r.stdout === '']).toEqual([name, shell, trace, true])
           }
         }
-        // 空文件、不存在、不可读时打印说明（只有换行的文件过了前一道检查，由非空检查拦下）。
-        if (name !== '只有换行') {
+        // 空文件、不存在、不可读、断链时打印说明（只有换行的文件和目录过了前一道检查，由后面的读取或非空检查拦下）。
+        if (name !== '只有换行' && name !== '目录') {
           const r = await runScript('bash', script, false)
           expect(r.stderr.includes('凭据文件不可读或为空')).toBe(true)
         }
@@ -191,6 +206,26 @@ describe('试用命令真的能跑（Claude Code、Codex）', () => {
       chmodSync(unreadable, 0o600)
     }, 30_000)
   }
+
+  test('指向可读普通文件的符号链接照常读取（使用者正常的摆放方式，不拒绝）', async () => {
+    const target = credPath('link target')
+    const content = `${token()}\n`
+    writeFileSync(target, content, { mode: 0o600 })
+    const link = credPath('link')
+    symlinkSync(target, link)
+    for (const tool of ['claude', 'codex'] as const) {
+      const script = withProbeClient(tryCommand(tool, link), tool)
+      for (const shell of SHELLS) {
+        clearMark()
+        const r = await runScript(shell, script, false)
+        const fine =
+          r.code === 0 &&
+          existsSync(mark) &&
+          Number.parseInt(r.stdout.trim(), 10) === Buffer.byteLength(content)
+        expect([tool, shell, fine]).toEqual([tool, shell, true])
+      }
+    }
+  }, 30_000)
 
   test('反例：把 set +x 挪到读文件之后，开着追踪时凭据会出现在输出里（证明上面的泄露检查有效）', async () => {
     const file = credPath('control')
@@ -243,14 +278,19 @@ describe('通用说明的自检命令真的能跑', () => {
       port: 0,
       async fetch(req) {
         const body = (await req.json().catch(() => null)) as { method?: unknown } | null
+        const authorizationMatches = req.headers.get('authorization') === expected
         seen.push({
           method: req.method,
-          authorizationMatches: req.headers.get('authorization') === expected,
+          authorizationMatches,
           accept: req.headers.get('accept'),
           contentType: req.headers.get('content-type'),
           hasOrigin: req.headers.has('origin'),
           rpcMethod: body?.method,
         })
+        // 像真实入口一样：凭据不对回 401。
+        if (!authorizationMatches) {
+          return Response.json({ ok: false, error: { code: 'unauthorized' } }, { status: 401 })
+        }
         return Response.json({ jsonrpc: '2.0', id: 1, result: { ok: true } })
       },
     })
@@ -270,44 +310,104 @@ describe('通用说明的自检命令真的能跑', () => {
     return r.data.blocks[0]?.text ?? ''
   }
 
-  test('凭据路径带空格、单引号、换行和非 ASCII：两种外壳、追踪开关都发出带正确请求头的 initialize，输出里没有凭据', async () => {
-    const file = credPath("it's\n凭据")
+  const OK_REQUEST: Seen = {
+    method: 'POST',
+    authorizationMatches: true,
+    accept: 'application/json, text/event-stream',
+    contentType: 'application/json',
+    hasOrigin: false,
+    rpcMethod: 'initialize',
+  }
+
+  test('正常文件（末尾无换行、一个换行；路径带空格、单引号、换行和非 ASCII；指向它的符号链接）：两种外壳、追踪开关都发出一次带正确请求头的 initialize，显示 HTTP 200、退出 0，输出里没有凭据', async () => {
     const value = token()
-    writeFileSync(file, `${value}\n`, { mode: 0o600 })
     expected = `Bearer ${value}`
-    const script = selfCheck(file)
-    for (const shell of SHELLS) {
-      for (const trace of [false, true]) {
-        seen = []
-        const r = await runScript(shell, script, trace)
-        expect([shell, trace, r.code]).toEqual([shell, trace, 0])
-        expect(seen).toEqual([
-          {
-            method: 'POST',
-            authorizationMatches: true,
-            accept: 'application/json, text/event-stream',
-            contentType: 'application/json',
-            hasOrigin: false,
-            rpcMethod: 'initialize',
-          },
-        ])
-        expect(r.stdout.includes('"result"')).toBe(true)
-        const leaked = r.stdout.includes(value) || r.stderr.includes(value)
-        expect([shell, trace, leaked]).toEqual([shell, trace, false])
+    const files: [string, string][] = []
+    for (const [name, content] of [
+      ['末尾无换行', value],
+      ['一个换行', `${value}\n`],
+    ] as const) {
+      const file = credPath(`it's\n凭据 ${name}`)
+      writeFileSync(file, content, { mode: 0o600 })
+      files.push([name, file])
+    }
+    const link = credPath('generic link')
+    symlinkSync(files[1]?.[1] ?? '', link)
+    files.push(['符号链接', link])
+    for (const [name, file] of files) {
+      const script = selfCheck(file)
+      for (const shell of SHELLS) {
+        for (const trace of [false, true]) {
+          seen = []
+          const r = await runScript(shell, script, trace)
+          const fine =
+            r.code === 0 &&
+            isDeepStrictEqual(seen, [OK_REQUEST]) &&
+            r.stdout.includes('"result"') &&
+            r.stdout.trimEnd().endsWith('HTTP 200')
+          const leaked = r.stdout.includes(value) || r.stderr.includes(value)
+          expect([name, shell, trace, fine, leaked]).toEqual([name, shell, trace, true, false])
+        }
       }
     }
-  }, 30_000)
+  }, 60_000)
 
-  test('凭据文件为空或不存在：退出码 1，一次请求都不发', async () => {
+  test('凭据文件为空、只有换行、只有空白、是目录、不存在、断掉的链接、不可读：退出码 1，一次请求都不发，打印说明', async () => {
     const empty = credPath('generic empty')
     writeFileSync(empty, '')
+    const newline = credPath('generic newline')
+    writeFileSync(newline, '\n')
+    const blank = credPath('generic blank')
+    writeFileSync(blank, ' \t\n\n')
+    const dir = credPath('generic dir')
+    mkdirSync(dir)
     const missing = credPath('generic missing')
-    for (const file of [empty, missing]) {
+    const broken = credPath('generic broken')
+    symlinkSync(credPath('generic gone'), broken)
+    const unreadable = credPath('generic unreadable')
+    writeFileSync(unreadable, token())
+    chmodSync(unreadable, 0o000)
+    const cases: [string, string][] = [
+      ['空文件', empty],
+      ['只有换行', newline],
+      ['只有空白', blank],
+      ['目录', dir],
+      ['不存在', missing],
+      ['断掉的链接', broken],
+    ]
+    if (process.getuid?.() !== 0) cases.push(['不可读', unreadable])
+    for (const [name, file] of cases) {
       for (const shell of SHELLS) {
-        seen = []
-        const r = await runScript(shell, selfCheck(file), false)
-        expect([shell, r.code, seen.length]).toEqual([shell, 1, 0])
+        for (const trace of [false, true]) {
+          seen = []
+          const r = await runScript(shell, selfCheck(file), trace)
+          const fine =
+            r.code === 1 &&
+            seen.length === 0 &&
+            r.stdout === '' &&
+            r.stderr.includes('凭据文件不是普通文件、不可读或没有内容')
+          expect([name, shell, trace, fine]).toEqual([name, shell, trace, true])
+        }
       }
+    }
+    chmodSync(unreadable, 0o600)
+  }, 60_000)
+
+  test('凭据不对：发出一次请求，显示 HTTP 401，命令以非零退出（不再假装成功）', async () => {
+    expected = `Bearer ${token()}`
+    const file = credPath('generic wrong')
+    const wrong = token()
+    writeFileSync(file, `${wrong}\n`)
+    for (const shell of SHELLS) {
+      seen = []
+      const r = await runScript(shell, selfCheck(file), false)
+      const fine =
+        r.code !== 0 &&
+        seen.length === 1 &&
+        seen[0]?.authorizationMatches === false &&
+        r.stdout.trimEnd().endsWith('HTTP 401')
+      const leaked = r.stdout.includes(wrong) || r.stderr.includes(wrong)
+      expect([shell, fine, leaked]).toEqual([shell, true, false])
     }
   }, 30_000)
 })

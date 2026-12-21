@@ -46,6 +46,10 @@ const fixedHead = (quotedCred: string) => [
   '  test -n "$RAINDOWN_ROLE_TOKEN" || exit 1',
   '  export RAINDOWN_ROLE_TOKEN',
 ]
+const FIRST_400 =
+  '有的工具第一次连接会先收到一条 400。如果它随后自己重新连上并列出了工具，这条 400 可以忽略。'
+const envNote = (where: string) =>
+  `凭据只在运行时从凭据文件读进环境变量 \`RAINDOWN_ROLE_TOKEN\`，不写进配置文件和命令参数。启动的工具和继承这个变量的子进程能读到它，同一个用户下的其他程序和诊断记录也可能看到。只在你信任的项目里使用，先确认${where}指向的是你自己的中枢。命令第一行的 \`set +x\` 关掉外壳的命令追踪，不要再打开它。`
 const QUOTED_CRED = `'/tmp/rd demo/it'\\''s "q".token'`
 
 describe('网络方式的配置生成', () => {
@@ -82,7 +86,8 @@ describe('网络方式的配置生成', () => {
     for (const local of ['stdio', 'RAINDOWN_HUB_TOKEN_FILE', 'RAINDOWN_HOME', '--role']) {
       expect(text.includes(local)).toBe(false)
     }
-    expect(c.notes.some((n) => n.includes('400') && n.includes('不是故障'))).toBe(true)
+    expect(c.notes.includes(FIRST_400)).toBe(true)
+    expect(c.notes.includes(envNote(' `.mcp.json` '))).toBe(true)
   })
 
   test('Codex：命令行临时参数与项目片段都只有 url 与 bearer_token_env_var，每个工具一行 approval_mode；试用命令带 --ephemeral --ignore-user-config', () => {
@@ -110,6 +115,9 @@ describe('网络方式的配置生成', () => {
     expect(text.includes('default_tools_approval_mode = ')).toBe(false)
     expect(text.includes('command = ')).toBe(false)
     expect(c.notes.join('\n')).toContain('不要写进 `~/.codex/config.toml`')
+    expect(c.notes.includes('请在已经是 Git 仓库的项目目录里试用。')).toBe(true)
+    expect(c.notes.includes(FIRST_400)).toBe(true)
+    expect(c.notes.includes(envNote('配置里的地址'))).toBe(true)
   })
 
   test('Antigravity：工作区文件只给请求头占位并写明不要提交；另给 ACP session/new 的 HTTP 服务对象，标网络方式未实测', () => {
@@ -117,6 +125,7 @@ describe('网络方式的配置生成', () => {
     expect(c.blocks).toHaveLength(2)
     const [file, acp] = c.blocks
     expect(file?.title).toContain('.agents/mcp_config.json')
+    expect(file?.title).toContain('网络方式未实测')
     expect(JSON.parse(file?.text ?? '')).toEqual({
       mcpServers: {
         raindown: { serverUrl: URL_, headers: { Authorization: 'Bearer <在这里填凭据>' } },
@@ -133,6 +142,13 @@ describe('网络方式的配置生成', () => {
     const notes = c.notes.join('\n')
     expect(notes).toContain('不要把这个文件提交')
     expect(notes).toContain('不推荐')
+    expect(
+      c.notes.includes(
+        `默认情况下，还没配置过的工具在运行前会请求批准。请逐个确认，只允许下面这 6 个工具：${SIX.join('、')}。`,
+      ),
+    ).toBe(true)
+    expect(notes.includes('逐个问')).toBe(false)
+    expect(c.notes.includes(FIRST_400)).toBe(true)
   })
 
   test('通用说明：地址、只用 POST、Streamable HTTP 无会话只回 JSON、GET 405、三个请求头、不带 Origin、每次从凭据文件读、自检示例与"bot 不在这台电脑上时"的分步', () => {
@@ -142,38 +158,56 @@ describe('网络方式的配置生成', () => {
       URL_,
       'POST',
       'Streamable HTTP',
-      '不建会话',
-      '只回一段 JSON',
-      '405',
+      '每次用 POST 发送一条消息，不建会话，不推送。需要答复时只回一段 JSON；通知发送成功只回 202，没有正文。带着有效的角色凭据用 GET 访问会得到 405。',
+      '`HTTP 200`',
+      '`HTTP 401`',
       '`Authorization: Bearer <凭据>`',
       '`Accept: application/json, text/event-stream`',
       '`Content-Type: application/json`',
       '不要带 `Origin`',
-      '每次启动 bot 时从这个文件读',
+      'bot 在这台电脑上时，每次启动都从这个文件读，不要把内容复制到别处；bot 在别的电脑上时，按最后一段的步骤做。',
       'raindown role credential issue aa',
       '不要打开调试追踪',
-      '子进程',
-      '不是故障',
+      '启动的工具和继承这个变量的子进程能读到它，同一个用户下的其他程序和诊断记录也可能看到。',
+      FIRST_400,
+      '上面的自检只请求一次：收到 400，或者回应里看不到 result，请检查凭据文件和地址。',
     ]) {
-      expect(text.includes(item)).toBe(true)
+      expect([item, text.includes(item)]).toEqual([item, true])
     }
-    // 自检：先确认可读、非空，再直接从文件构造请求头输入（不经 printf、凭据不进参数）。
+    // 旧说法不再出现。
+    for (const old of ['每次只回一段 JSON', '不是故障', '都能读到', '回 401 就说明网络是通的']) {
+      expect([old, text.includes(old)]).toEqual([old, false])
+    }
+    // 自检逐字：先确认是普通文件且有非空白内容，再直接从文件构造请求头输入（不经 printf、凭据不进参数）；
+    // curl 遇到 HTTP 错误非零退出并显示状态码；读不到时只返回 1，不用 exit（不关掉终端）。
     const check = c.blocks[0]?.text ?? ''
     expect(c.blocks).toHaveLength(1)
-    expect(check.startsWith(`test -r ${QUOTED_CRED} && test -s ${QUOTED_CRED} && \\\n`)).toBe(true)
-    expect(check).toContain(`sed 's/^/Authorization: Bearer /' ${QUOTED_CRED} | \\`)
-    expect(check).toContain('curl -sS -H @- \\')
-    expect(check).toContain('"method":"initialize"')
-    expect(check.includes('printf')).toBe(false)
-    expect(check.trimEnd().endsWith(`'${URL_}'`)).toBe(true)
+    expect(check).toBe(
+      [
+        `if test -f ${QUOTED_CRED} && LC_ALL=C grep -q '[^[:space:]]' ${QUOTED_CRED}; then`,
+        `  sed 's/^/Authorization: Bearer /' ${QUOTED_CRED} | \\`,
+        "  curl -sS --fail-with-body -w '\\nHTTP %{http_code}\\n' -H @- \\",
+        "    -H 'Content-Type: application/json' \\",
+        "    -H 'Accept: application/json, text/event-stream' \\",
+        `    --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"raindown-check","version":"1"}}}' \\`,
+        `    '${URL_}'`,
+        'else',
+        "  echo '凭据文件不是普通文件、不可读或没有内容' >&2",
+        '  false',
+        'fi',
+      ].join('\n'),
+    )
     // "bot 不在这台电脑上时"分步写。
     const steps = c.steps?.[0]
     expect(steps?.title).toBe('bot 不在这台电脑上时')
+    expect(steps?.intro).toBe(
+      '这个入口只在本机监听。要让别处的 bot 连进来，需要你自己先架一条只在私有网络里可达的加密转发，只让指定的设备访问，最好只转发 /v1/mcp 这一个路径并保持路径不变——把整个端口转出去，能连到它的人还能看到网页登录页和别的接口。bot 平台和替你解密请求的转发方都能接触到这份角色凭据，先确认它们可信。收到 401 只说明那头有服务在回应；把凭据发过去之前，先确认这个地址确实指向你自己的中枢。',
+    )
     const joined = steps?.steps.join('\n') ?? ''
     for (const item of [
       '私有网络地址',
       '能连到',
-      '保管密钥',
+      '带保密功能的密钥栏',
       '引用那个密钥变量',
       '拉一次工具清单',
       '撤销',
@@ -182,7 +216,9 @@ describe('网络方式的配置生成', () => {
     ]) {
       expect(joined.includes(item)).toBe(true)
     }
-    expect(text).toContain('bot 不在这台电脑上时：\n\n1. ')
+    expect(text.includes(`bot 不在这台电脑上时：\n\n${steps?.intro}\n\n1. `)).toBe(true)
+    // 不出现"中枢已经支持公网接入"的意思。
+    expect(/公网接入|支持公网|发布到公网即可/.test(text)).toBe(false)
   })
 
   test('凭据只以路径出现：输入里没有凭据值，四种输出都只引用文件路径或变量名', () => {
