@@ -222,10 +222,13 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
     // 网络入口两行逐格：服务端请求体是否被读过（服务端请求对象的 bodyUsed）、交给角色服务几次、内部请求几次。
     const entryCells: Record<string, string> = {}
     let roleList: Reply | undefined
+    // 试一次叫醒每格交给发送入口的次数：只有本人那格是 1。
+    const wakeTestedBy: string[] = []
     for (const name of Object.keys(ENDPOINTS) as EndpointName[]) {
       const cells: Cell[] = []
       for (const caller of CALLERS) {
         const req = await CELL_REQUESTS[name](h, caller, shared)
+        const wakeBefore = h.wakeTested()
         const before = h.mcpHandled()
         const internalBefore = h.mcpInternal()
         const tracesBefore = h.mcpTraces().length
@@ -236,6 +239,8 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
         })
         if (h.mcpHandled() !== before)
           handledBy.push(`${name} ${caller} ${h.mcpHandled() - before}`)
+        if (h.wakeTested() !== wakeBefore)
+          wakeTestedBy.push(`${name} ${caller} ${h.wakeTested() - wakeBefore}`)
         if (name === 'mcp' || name === 'mcp-stream') {
           const traces = h.mcpTraces().slice(tracesBefore)
           const t = traces[0]
@@ -256,6 +261,7 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
     }
     expect(got).toEqual(GUARD_TABLE as Record<string, GuardRow>)
     expect(handledBy).toEqual(['mcp role 1'])
+    expect(wakeTestedBy).toEqual(['role-wake-test user 1'])
     // 被拒的格子（含 GET 的 405）请求体没被任何代码读过、没交给角色服务、没有内部请求；
     // 角色合法的 tools/list 读到了非空请求体、处理 1 次，清单不经内部请求。
     // 说明：入口自己的拒绝用入口的固定文字（只接受角色凭据、不开推送流），认证层的拒绝换成 ENTRY_AUTH_TEXT 里那一句。

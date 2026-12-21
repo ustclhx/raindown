@@ -44,6 +44,8 @@ export interface Reply {
 const boundSecret = `fht_${'b'.repeat(43)}`
 
 export const GUARD_ROLE = 'bot'
+/** 登记了叫醒方式的角色（没有凭据）：守卫表里"试一次叫醒"那一行请求它。 */
+export const GUARD_WAKE_ROLE = 'waker'
 export const GUARD_WS = 'ws/demo'
 export const OTHER_WS = 'ws/demo-other'
 
@@ -62,6 +64,8 @@ export interface GuardHub {
   mcpInternal(): number
   /** 网络入口每个请求的诊断记录（含服务端请求对象的 `bodyUsed`），按到达顺序。 */
   mcpTraces(): McpEntryTrace[]
+  /** "试一次叫醒"交给发送入口的次数（被拒的格子应不增加）。 */
+  wakeTested(): number
   user(path: string, body?: unknown): Promise<Reply>
   seq(): Promise<number>
   newDelivery(ws?: string): Promise<string>
@@ -91,6 +95,11 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
   )
   // 角色开了建任务的能力：守卫表里建任务那格验角色写成功（add-role-claims 第 5 节）。
   writePrincipal(home, GUARD_ROLE, { name: '自动评审', kind: 'automated', can: ['task_create'] })
+  writePrincipal(home, GUARD_WAKE_ROLE, {
+    name: '收通知的',
+    kind: 'automated',
+    wake: { command: ['/usr/bin/true'], pickup_minutes: 15 },
+  })
   writeRegistry(home, [
     roleRecord(2, GUARD_ROLE, 'automated'),
     {
@@ -105,6 +114,8 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
   // 网络入口交给角色服务的次数：被拒的格子断言它不变（add-bot-access D3）。
   let handled = 0
   let internal = 0
+  // 试一次叫醒的发送入口换成计数的替身：只验到达，真实发送见 role-wake-test.test.ts。
+  let wakeTests = 0
   const traces: McpEntryTrace[] = []
   const started = await runHub({
     home,
@@ -112,6 +123,10 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     logger: { info() {}, warn() {} },
     secrets: { watch: false },
     inbox: { watch: false },
+    wakeTest: async () => {
+      wakeTests++
+      return { status: 'done', method: 'command', result: 'ok', duration_ms: 1 }
+    },
     mcpEntry: {
       handle: (request, opts) => {
         handled++
@@ -253,6 +268,7 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     mcpHandled: () => handled,
     mcpInternal: () => internal,
     mcpTraces: () => [...traces],
+    wakeTested: () => wakeTests,
     user,
     seq: async () => (await raw('/v1/health', null)).body.data.ledger_seq as number,
     newDelivery,

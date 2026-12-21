@@ -27,7 +27,14 @@ export interface HubRoutes {
 export interface StartHubOptions
   extends Pick<
       HubDeps,
-      'version' | 'mount' | 'clock' | 'leaseHolders' | 'wakeTokens' | 'taskTokens' | 'mcpEntry'
+      | 'version'
+      | 'mount'
+      | 'clock'
+      | 'leaseHolders'
+      | 'wakeTokens'
+      | 'taskTokens'
+      | 'mcpEntry'
+      | 'wakeTest'
     >,
     Pick<MaintenanceOptions, 'fetch' | 'logger' | 'onBackupDone'> {
   home: string
@@ -142,6 +149,7 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
     const app = createHubApp({
       home: options.home,
       ...(options.mcpEntry ? { mcpEntry: options.mcpEntry } : {}),
+      ...(options.wakeTest ? { wakeTest: options.wakeTest } : {}),
       token: token.data,
       tokens,
       // 每次用角色凭据认证都现读角色文件（add-role-claims D2）。

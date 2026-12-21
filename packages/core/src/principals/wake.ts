@@ -1,5 +1,4 @@
 import { z } from 'zod'
-import { taskId, timestamp } from '../ledger/common.ts'
 import { findHighConfidenceSecrets } from '../ledger/redact.ts'
 import { fail, ok, type Result } from '../result.ts'
 import {
@@ -11,7 +10,6 @@ import {
   type WakeConfig,
 } from './types.ts'
 import { canSeeTask, type VisibilityTask } from './visibility.ts'
-import { WAKE_METHODS, wakeResultCode } from './wake-result.ts'
 
 /**
  * 叫醒（add-bot-access D7–D12）的数据与纯函数。文件格式与校验在 `types.ts` 的 `principalWake`；
@@ -146,8 +144,6 @@ export const WAKE_COMMAND_KILL_GRACE_MS = 2_000
 export const WAKE_TEST_CLI_TIMEOUT_MS = 45_000
 /** 每个角色在内存里保留的最近记录条数（D12）。 */
 export const WAKE_RECENT_MAX = 20
-/** 一条最近记录里列出的触发个数，超出只记数量（D12）。 */
-export const WAKE_RECENT_TRIGGERS_MAX = 10
 
 /** 地址方式由应用设置的请求头（小写）：只有这三个，`authorization` 只在登记了引用时出现（D9）。 */
 export const WAKE_APP_HEADERS = ['content-type', 'user-agent', 'authorization'] as const
@@ -180,50 +176,18 @@ export const WAKE_COMMAND_ENV = [
 
 export {
   WAKE_METHODS,
+  WAKE_RECENT_TRIGGERS_MAX,
   WAKE_RESULT_CODES,
+  WAKE_TRIGGER_EVENTS,
   type WakeMethod,
+  type WakeRecentRecord,
   type WakeResultCode,
+  type WakeTestSecretReason,
+  type WakeTriggerEvent,
+  wakeRecentRecord,
   wakeResultCode,
+  wakeTestHint,
 } from './wake-result.ts'
-
-/** 能触发叫醒的事件类型（D8 的表）。 */
-export const WAKE_TRIGGER_EVENTS = [
-  'task.created',
-  'task.requeued',
-  'task.handed_off',
-  'task.unblocked',
-  'task.returned',
-] as const
-export type WakeTriggerEvent = (typeof WAKE_TRIGGER_EVENTS)[number]
-
-/**
- * 一条最近的叫醒记录（只给本人看，只在内存里，D12）。设置指纹不在这里：它只放在发送器内部的记录上，
- * 不进任何响应。
- */
-export const wakeRecentRecord = z
-  .strictObject({
-    started_at: timestamp,
-    duration_ms: z
-      .number()
-      .int()
-      .min(0)
-      .nullable()
-      .meta({ description: '用时（毫秒）；还在进行时为空' }),
-    method: z.enum(WAKE_METHODS).meta({ description: 'url 调用地址，command 执行命令' }),
-    result: wakeResultCode.nullable().meta({ description: '结果码；还在进行时为空' }),
-    trigger: z.enum(['auto', 'test']).meta({ description: 'auto 有活时自动发，test 试一次叫醒' }),
-    triggers: z
-      .array(z.strictObject({ event: z.enum(WAKE_TRIGGER_EVENTS), task_id: taskId }))
-      .max(WAKE_RECENT_TRIGGERS_MAX)
-      .meta({ description: `触发它的事件类型与任务编号，最多 ${WAKE_RECENT_TRIGGERS_MAX} 个` }),
-    more_triggers: z
-      .number()
-      .int()
-      .min(0)
-      .meta({ description: `超出 ${WAKE_RECENT_TRIGGERS_MAX} 个的触发数量` }),
-  })
-  .meta({ title: '最近的叫醒记录' })
-export type WakeRecentRecord = z.infer<typeof wakeRecentRecord>
 
 // ---------- 叫醒计划与叫醒谁（D8） ----------
 

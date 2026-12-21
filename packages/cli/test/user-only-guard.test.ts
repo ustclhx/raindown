@@ -57,6 +57,7 @@ const SAMPLES: Record<string, Record<string, string>> = {
   role_config: { id: 'bot-guard', tool: 'codex', credential_file: '/tmp/bot-guard.token' },
   role_trial_start: { id: 'bot-guard' },
   role_trial_show: { id: 'bot-guard', run: 'tr-0123456789ab' },
+  role_wake_test: { id: 'bot-guard' },
 }
 
 const userOnlyOps = (ops: readonly Operation<never, unknown>[] = operations) =>
@@ -243,6 +244,8 @@ describe('本人专用守卫', () => {
       // 试单（add-role-claims 第 6 节）：两个操作各命中自己的接口。
       role_trial_start: ['role-trials-create'],
       role_trial_show: ['role-trials-show'],
+      // 试一次叫醒（add-bot-access 3B-1）。
+      role_wake_test: ['role-wake-test'],
     })
     const hit = new Set(Object.values(hits).flat())
     expect(flagged(ENDPOINTS).sort()).toEqual(
@@ -261,6 +264,7 @@ describe('本人专用守卫', () => {
         'role-credentials-revoke',
         'role-trials-create',
         'role-trials-show',
+        'role-wake-test',
       ].sort(),
     )
     expect(flagged(ENDPOINTS).filter((name) => hit.has(name))).toEqual(flagged(ENDPOINTS))
