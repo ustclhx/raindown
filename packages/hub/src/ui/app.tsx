@@ -7,6 +7,7 @@ import {
   type InboxItemView,
   inboxActData,
   ok,
+  readPrincipal,
   redactSecrets,
   toJsonDocument,
   uiLoginCodeData,
@@ -72,7 +73,7 @@ export interface UiAppDeps {
    * 角色页、向导、签发与试单（add-role-claims 第 10A 节）：与接口共用同一份角色服务与试单服务。
    * 需要同时提供 `delivery`；未提供时角色页不挂载，任务页的换手区不显示上一位的最近调用时间。
    */
-  roles?: Pick<RolePagesDeps, 'principals' | 'trials' | 'ledger'>
+  roles?: Pick<RolePagesDeps, 'principals' | 'trials' | 'ledger' | 'wakeTest' | 'wakeSecrets'>
 }
 
 const uiActRequest = z.strictObject({
@@ -138,7 +139,7 @@ function withoutWorkspacePrefix(title: string, workspace: string | null): string
     : title
 }
 
-function boardModel(deps: InboxActionDeps, now: number): BoardModel {
+async function boardModel(deps: InboxActionDeps, now: number): Promise<BoardModel> {
   const levels = Object.fromEntries(INBOX_LEVELS.map((l) => [l, [] as UiItem[]])) as Record<
     (typeof INBOX_LEVELS)[number],
     UiItem[]
@@ -164,6 +165,20 @@ function boardModel(deps: InboxActionDeps, now: number): BoardModel {
     if (item.source === 'task_proposal') {
       const proposal = proposalOf(deps, item)
       if (proposal) entry.goal = redactSecrets(proposal.payload.draft.goal)
+    }
+    // 没人来领（add-bot-access D15）：任务页、角色页的链接按账本里的事实生成（不取正文里的文字），
+    // 角色已被删除时角色页打不开，只给任务页。
+    if (item.source === 'pick' && item.task_id) {
+      const seq = Number(item.id.slice('pick.'.length))
+      const marked = deps.ledger.taskEvents(item.task_id).find((event) => event.seq === seq)
+      if (marked?.type === 'task.pickup_overdue') {
+        const role = marked.payload.role
+        entry.pick = {
+          task_id: item.task_id,
+          role,
+          role_exists: (await readPrincipal(deps.home, role)).state !== 'absent',
+        }
+      }
     }
     if (pending) waiting.push(entry)
     else levels[item.level].push(entry)
@@ -217,15 +232,15 @@ export function createUiApp(deps: UiAppDeps): Hono {
     return c.html(page(<LoginPage reason="missing" />), 401)
   }
 
-  app.get('/', (c) => {
+  app.get('/', async (c) => {
     if (!authed(c)) return login(c)
-    return c.html(page(<BoardPage model={boardModel(deps.inbox, now())} />))
+    return c.html(page(<BoardPage model={await boardModel(deps.inbox, now())} />))
   })
 
   /** 局部刷新用的片段。 */
-  app.get('/items', (c) => {
+  app.get('/items', async (c) => {
     if (!authed(c)) return uiError(c, 401, 'unauthorized', '会话无效，请运行 raindown ui 重新登录')
-    return c.html(<Board model={boardModel(deps.inbox, now())} />)
+    return c.html(<Board model={await boardModel(deps.inbox, now())} />)
   })
 
   app.post('/items/:id/act', async (c) => {
@@ -285,6 +300,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
           registeredSecrets: deps.delivery.registeredSecrets,
           ...(deps.settle ? { settle: deps.settle } : {}),
           now,
+          port: deps.port,
         },
         gate,
       )

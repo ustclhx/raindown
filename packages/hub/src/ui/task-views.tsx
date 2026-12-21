@@ -135,6 +135,8 @@ export interface BoardCard {
   kind: 'delivery' | 'managed'
   status: TaskView['status']
   stage: TaskStage | null
+  /** 阶段的补充说明（待领且通知后没人来领时有）；没有为 null。 */
+  note: string | null
   column: BoardColumn
   /** 交付任务为领取人；托管任务为节点与执行器；没有时为 null。 */
   who: string | null
@@ -184,6 +186,7 @@ const TaskCard: FC<{ card: BoardCard; now: number }> = ({ card, now }) => (
       <span class="tag">{KIND_LABEL[card.kind]}</span>
       <span class="stage">
         {card.stage ? TASK_STAGE_LABELS[card.stage] : STATUS_LABEL[card.status]}
+        {card.note ? `（${card.note}）` : ''}
       </span>
       {card.who ? (
         <span class="who">
@@ -290,7 +293,17 @@ export interface NewTaskModel {
   workspaces: string[]
   /** 合法的约定：名字、标题与版本。 */
   deliverables: { name: string; title: string; version: string }[]
-  values: { workspace: string; goal: string; deliverable: string; context: string; parent: string }
+  values: {
+    workspace: string
+    goal: string
+    deliverable: string
+    context: string
+    parent: string
+    /** 指给谁：角色标识；不指定为空。 */
+    assignee: string
+  }
+  /** "指给谁"的候选：按项目列出能进这个项目的角色，登记了叫醒方式的会收到通知。 */
+  assignees: { workspace: string; roles: { id: string; name: string; notified: boolean }[] }[]
   /** 每次渲染新生成的幂等键：重复提交同一张表单只建一张任务。 */
   key: string
   error?: PageError | null
@@ -331,6 +344,44 @@ const Choice: FC<{
           原来选的{what}「{selected}」现在不可用，请重新选择
         </p>
       ) : null}
+    </>
+  )
+}
+
+/**
+ * 指给谁（可不选）：按项目分组列出能进那个项目的角色，登记了叫醒方式的标"会收到通知"。
+ * 选了不在所选项目里的角色时，由建任务服务拒绝并说明原因。脚本在场时只显示所选项目的那一组。
+ */
+const AssigneeChoice: FC<{ model: NewTaskModel }> = ({ model }) => {
+  const chosen = model.values.assignee
+  const listed = model.assignees.some((g) => g.roles.some((r) => r.id === chosen))
+  return (
+    <>
+      <label for="nt-assignee">指给谁（可不选）</label>
+      <select id="nt-assignee" name="assignee" data-assignee>
+        <option value="" selected={chosen === ''}>
+          不指定：谁都能领，不通知任何 bot
+        </option>
+        {chosen !== '' && !listed ? (
+          <option value={chosen} selected>
+            角色 {chosen}（现在不可用）
+          </option>
+        ) : null}
+        {model.assignees.map((g) => (
+          <optgroup label={`项目 ${g.workspace} 里的角色`} data-workspace={g.workspace}>
+            {g.roles.map((r) => (
+              <option value={r.id} selected={r.id === chosen}>
+                {r.name && r.name !== r.id ? `${r.name}（${r.id}）` : r.id}
+                {r.notified ? ' · 会收到通知' : ''}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+      <p class="help">
+        指给一个角色后，只有它和你本人能领。标“会收到通知”的，建好后 Raindown
+        会通知它；其余的要它自己来查。
+      </p>
     </>
   )
 }
@@ -383,6 +434,7 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
               selected={v.deliverable}
               submitted={model.submitted === true}
             />
+            <AssigneeChoice model={model} />
             <label for="nt-context">参考资料（一行一条，可不填）</label>
             <textarea
               id="nt-context"
@@ -465,6 +517,18 @@ export interface HandoffModel {
 export interface TaskPageModel {
   task: TaskView
   stage: TaskStage | null
+  /** 阶段的补充说明（core 的 taskStageNote）；没有为 null。 */
+  stage_note: string | null
+  /** 这一轮通知后没人来领（D13）：入队时记下的角色、起算时间和等待时长；不是这种情况为 null。 */
+  overdue: {
+    role: string
+    queued_at: string
+    pickup_minutes: number
+    /** 角色此刻还在（角色页打得开）。 */
+    role_exists: boolean
+  } | null
+  /** 这一轮由角色建单、仍在首轮待领时，建单的角色标识（D8）；其余为 null。 */
+  role_created: string | null
   claims: ClaimView[]
   submissions: SubmissionView[]
   /** 谁处理、谁交的、谁签收（中枢给的三行事实）；托管任务为 null。 */
@@ -823,7 +887,7 @@ const expiredBlock = (model: TaskPageModel) => model.blocked?.reason === 'claim_
 /** 操作区的标题：直接说当前这一步。 */
 function actionsTitle(model: TaskPageModel): string | null {
   const { task } = model
-  if (expiredBlock(model)) return '安排这张任务'
+  if (expiredBlock(model) || model.overdue) return '安排这张任务'
   if (task.status === 'queued') return '领取'
   if (task.status === 'blocked') return '回答问题'
   if (model.pending) return '验收'
@@ -1106,6 +1170,7 @@ const Contract: FC<{ model: TaskPageModel }> = ({ model }) => {
         <dt>状态</dt>
         <dd data-status={task.status}>
           {model.stage ? TASK_STAGE_LABELS[model.stage] : STATUS_LABEL[task.status]}
+          {model.stage_note ? `（${model.stage_note}）` : ''}
         </dd>
         {c.kind === 'delivery' ? (
           <>
@@ -1234,6 +1299,37 @@ const Blocked: FC<{ info: BlockedInfo | null; dueAt: string | null }> = ({ info,
     )
   ) : null
 
+/**
+ * 通知后没人来领（D13）：任务仍在待领，指给的角色之后来领照样能领；使用者可以转给别人、自己领或取消。
+ * 角色已删除时角色页打不开，不给它的链接。
+ */
+const PickupOverdue: FC<{ model: TaskPageModel }> = ({ model }) => {
+  const o = model.overdue
+  if (!o) return null
+  return (
+    <section class="blocked expired" data-section="pickup-overdue">
+      <h2>通知后没人来领，等你安排</h2>
+      <p>
+        这张任务指给了角色 {o.role}，从 <AbsoluteTime iso={o.queued_at} /> 进入待领时起等了{' '}
+        {o.pickup_minutes} 分钟，一直没人来领。它仍在待领，
+        {o.role_exists
+          ? `角色 ${o.role} 之后来领照样能领。`
+          : `但角色 ${o.role} 已经删除，不会再来领了。`}
+      </p>
+      <p>
+        请在下面把它转给别的角色，或者点“领取”自己接手；不需要了也可以取消。
+        {o.role_exists ? (
+          <>
+            {' '}
+            想调整它怎么收通知、等多久，去
+            <a href={`/ui/roles/${encodeURIComponent(o.role)}#wake`}>角色 {o.role} 的角色页</a>。
+          </>
+        ) : null}
+      </p>
+    </section>
+  )
+}
+
 const CLAIM_END_LABEL: Record<ClaimEndReason, string> = {
   done: '已完成',
   failed: '任务失败',
@@ -1329,6 +1425,12 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
           <Contract model={model} />
           <RecordRows model={model} />
           <Blocked info={model.blocked} dueAt={model.claims.at(-1)?.due_at ?? null} />
+          <PickupOverdue model={model} />
+          {model.role_created ? (
+            <p class="page-notice" role="status" data-role-created={model.role_created}>
+              这是角色 {model.role_created} 建的，不会通知对方，也不会到时转给你。
+            </p>
+          ) : null}
           {delivery ? (
             reviewFirst ? (
               <>

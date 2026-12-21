@@ -721,8 +721,8 @@ describe('第 10B 节：试单进行中不报"没通过"、向导高亮、类别
     expect(done.html).toContain(
       'data-capability="other_workspaces" data-state="not_covered">看不到别的项目：这次试单没测到',
     )
-    // 角色详情页：试单结束亮第 5 步。
-    expect((await e.get('/ui/roles/bot2')).html).toContain('data-wizard-step="5"')
+    // 角色详情页：试单结束亮第 6 步（看结果）。
+    expect((await e.get('/ui/roles/bot2')).html).toContain('data-wizard-step="6"')
   })
 
   test('试单结束后没做的写"没通过"：交了错误暗号、主动报失败，都写明哪几步和哪些能力没通过，不再写"等待验证"也不催刷新', async () => {
@@ -799,7 +799,7 @@ describe('第 10B 节：试单进行中不报"没通过"、向导高亮、类别
     expect(result.split(main.data.main_task_id).length - 1).toBe(1)
   })
 
-  test('详情页高亮的步骤：没有凭据 3；有凭据没出结果 4；地址里指定了配置 3；已有结束的结果时以 5 为准', async () => {
+  test('详情页高亮的步骤：没有凭据 3；有凭据还没试单 4（叫醒方式）；地址里指定了配置 3；已有结束的结果时以 6 为准', async () => {
     const e = await setup()
     // 没有有效凭据：第 3 步（签发凭据）。
     const fresh = await e.post('/ui/roles', {
@@ -811,7 +811,7 @@ describe('第 10B 节：试单进行中不报"没通过"、向导高亮、类别
     })
     expect(fresh.status).toBe(303)
     expect((await e.get('/ui/roles/newbie')).html).toContain('data-wizard-step="3"')
-    // 有有效凭据、试单没出结果：第 4 步。
+    // 有有效凭据、还没跑试单：第 4 步（叫醒方式）。
     expect((await e.get('/ui/roles/helper')).html).toContain('data-wizard-step="4"')
     // 地址里带了凭据参数（指定要看哪份配置，不等于刚签发）：第 3 步；无效编号和空串同样算。
     expect((await e.get(`/ui/roles/helper?credential=${credId(1)}`)).html).toContain(
@@ -820,7 +820,7 @@ describe('第 10B 节：试单进行中不报"没通过"、向导高亮、类别
     for (const q of ['credential=tok_ffffffffffff', 'credential=']) {
       expect((await e.get(`/ui/roles/helper?${q}`)).html).toContain('data-wizard-step="3"')
     }
-    // 已有结束的试单结果：即使地址里指定了配置，也以第 5 步为准。
+    // 已有结束的试单结果：即使地址里指定了配置，也以第 6 步为准。
     const started = await e.post('/ui/roles/bot2/trials')
     const run = runOf(started.location)
     const shown = await e.trials?.show('bot2', run)
@@ -834,9 +834,9 @@ describe('第 10B 节：试单进行中不报"没通过"、向导高亮、类别
       reason: '做不下去',
     })
     expect((await e.get(`/ui/roles/bot2?credential=${credId(3)}`)).html).toContain(
-      'data-wizard-step="5"',
+      'data-wizard-step="6"',
     )
-    expect((await e.get('/ui/roles/bot2')).html).toContain('data-wizard-step="5"')
+    expect((await e.get('/ui/roles/bot2')).html).toContain('data-wizard-step="6"')
   })
 
   test('类别已锁定（签发过凭据）：两个单选框不可点并写明原因；不带类别也能保存', async () => {

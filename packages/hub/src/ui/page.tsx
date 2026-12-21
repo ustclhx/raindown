@@ -22,6 +22,8 @@ export interface UiItem {
   goal?: string
   /** 上报的推荐选项标签；回复仍使用原标签。 */
   recommended?: string
+  /** 没人来领条目：任务编号、指给的角色，以及角色此刻还在不在（不在时角色页打不开）。 */
+  pick?: { task_id: string; role: string; role_exists: boolean }
 }
 
 export interface BoardModel {
@@ -139,6 +141,55 @@ const Snippet: FC<{ text: string }> = ({ text }) => {
   )
 }
 
+/**
+ * 没人来领条目的正文（D15）：正文里"任务页：""角色页（角色还在时）："两行的地址换成可点的链接。
+ * 链接按账本事实（任务编号、指给的角色）生成；角色已被删除时不给角色页链接，改说明怎么处理。
+ */
+const PickBody: FC<{ body: string; pick: NonNullable<UiItem['pick']> }> = ({ body, pick }) => {
+  const taskHref = `/ui/tasks/${encodeURIComponent(pick.task_id)}`
+  const roleHref = `/ui/roles/${encodeURIComponent(pick.role)}#wake`
+  const line = (text: string): Child => {
+    if (text.startsWith('任务页：')) {
+      return (
+        <>
+          任务页：
+          <a href={taskHref} data-pick-link="task">
+            打开这张任务
+          </a>
+        </>
+      )
+    }
+    if (text.startsWith('角色页（角色还在时）：')) {
+      const rest = text.split('　').slice(1).join('　')
+      return pick.role_exists ? (
+        <>
+          角色页：
+          <a href={roleHref} data-pick-link="role">
+            打开角色 {pick.role}
+          </a>
+          {rest ? `　${rest}` : ''}
+        </>
+      ) : (
+        <span data-pick-role-gone>
+          角色页：角色 {pick.role}{' '}
+          已经删除，角色页打不开了。请打开上面的任务页，把任务转给别的角色、自己领取或者取消。
+        </span>
+      )
+    }
+    return text
+  }
+  return (
+    <>
+      {body.split('\n').map((text, i) => (
+        <>
+          {i > 0 ? '\n' : ''}
+          {line(text)}
+        </>
+      ))}
+    </>
+  )
+}
+
 export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
   const { item } = entry
   const actions: InboxAction[] = [...item.actions, 'dismiss']
@@ -153,7 +204,11 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
     >
       <Meta entry={entry} now={now} />
       <h3 class="title">{entry.title}</h3>
-      {entry.body ? <div class="body">{entry.body}</div> : null}
+      {entry.body ? (
+        <div class="body">
+          {entry.pick ? <PickBody body={entry.body} pick={entry.pick} /> : entry.body}
+        </div>
+      ) : null}
       {entry.snippet ? <Snippet text={entry.snippet} /> : null}
       {item.source === 'task' && item.reason === 'claim_expired' && item.task_id ? (
         <p class="handoff-link">

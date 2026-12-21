@@ -248,3 +248,29 @@
     if (document.visibilityState === 'visible') void refresh()
   })
 })()
+
+// 新建任务页的"指给谁"：只显示所选项目的那一组角色。没有脚本时各组都显示，选了进不了项目的角色由建任务服务拒绝。
+;(() => {
+  const workspace = document.getElementById('nt-workspace')
+  const assignee = document.getElementById('nt-assignee')
+  if (!workspace || !assignee) return
+  const sync = () => {
+    const chosen = assignee.value
+    for (const group of assignee.querySelectorAll('optgroup[data-workspace]')) {
+      const match = group.dataset.workspace === workspace.value
+      group.hidden = !match
+      group.disabled = !match
+    }
+    const current = assignee.selectedOptions[0]
+    if (current?.parentElement?.disabled) {
+      // 同一个角色能进好几个项目时，换成所选项目那一组里的同一个角色；那一组里没有就改回不指定。
+      const same = [...assignee.querySelectorAll('optgroup:not([disabled]) option')].find(
+        (o) => o.value === chosen,
+      )
+      if (same) same.selected = true
+      else assignee.value = ''
+    }
+  }
+  workspace.addEventListener('change', sync)
+  sync()
+})()

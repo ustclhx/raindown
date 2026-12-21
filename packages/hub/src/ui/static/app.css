@@ -1993,3 +1993,93 @@ a.btn {
   padding-top: 0;
   border-top: 0;
 }
+
+/* 连法、叫醒方式与试单里的叫醒情况（add-bot-access 第 6 节），沿用现有的颜色与区块写法 */
+.task-page div.notice {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.task-page code.wrap {
+  word-break: break-all;
+}
+
+.task-page .config-steps ol,
+.task-page .wake-args {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.task-page .wake-recent {
+  padding-left: 18px;
+  font-size: 13px;
+}
+
+.task-page .wake-recent li[data-result^="http_"],
+.task-page .wake-recent li[data-result^="exit_"],
+.task-page .wake-recent li[data-result^="signal_"],
+.task-page .wake-recent li[data-result="timeout"],
+.task-page .wake-recent li[data-result="unreachable"],
+.task-page .wake-recent li[data-result="redirect_refused"],
+.task-page .wake-recent li[data-result="secret_missing"],
+.task-page .wake-recent li[data-result="spawn_failed"] {
+  color: var(--danger);
+}
+
+.task-page .wake-form {
+  margin-top: 8px;
+}
+
+.task-page .wake-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+/* 只显示所选方式要填的输入框；不认识 :has 的浏览器全部显示，提交时只用所选方式的内容 */
+@supports selector(:has(*)) {
+  .task-page .wake-fields {
+    display: none;
+  }
+
+  .task-page .wake-form:has(#w-mode-url:checked) [data-wake-fields="url"],
+  .task-page .wake-form:has(#w-mode-command:checked) [data-wake-fields="command"],
+  .task-page
+    .wake-form:has(:is(#w-mode-url, #w-mode-command, #w-mode-minutes):checked)
+    [data-wake-fields="minutes"] {
+    display: flex;
+  }
+}
+
+/* 登记本机命令：与普通操作区分开 */
+.task-page .danger-zone {
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+  border-left-width: 4px;
+  border-radius: 8px;
+}
+
+.task-page .danger-note {
+  margin: 0 0 4px;
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.task-page .wake-arg-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12em, 1fr));
+  gap: 6px;
+}
+
+.task-page .trial-wake {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.task-page .trial-wake p[data-wake-lit="true"] {
+  color: var(--ok);
+}
