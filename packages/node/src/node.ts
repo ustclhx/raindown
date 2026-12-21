@@ -713,7 +713,8 @@ class LeaseRunner {
    * - deliver 抛出异常：视为临时错误，不确认、不取消执行器，下一次续约再送（第 6 条）。
    */
   private deliver(reply: DeliveredReply) {
-    // 执行器已结束就不再送达：交给提交结束的流程，回复随重新排队带到下一次执行。
+    // 执行器已结束就不再送达，交给提交结束的流程：以 blocked 结束（崩溃等）时，待送达的回复随任务重新排队；
+    // 正常做完时保留做完的结果，这条回复不再送达。
     if (this.delivered.has(reply.reply_id) || this.released || this.runExited || this.runEnded)
       return
     this.delivered.add(reply.reply_id)

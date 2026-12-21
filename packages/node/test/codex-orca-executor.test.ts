@@ -2412,6 +2412,29 @@ describe('外层 seatbelt（worker-credential-isolation 4.2）', () => {
     expect(existsSync(join(cacheDir, 'mds', 'mds.lock'))).toBe(true)
   })
 
+  test('结束后清理期间收到回复：先交出结果再答 not_running，节点不会把已结束的执行当作 worker 不在', async () => {
+    const home = orcaHome()
+    const leaseTokenFile = await token(home, 'l-1')
+    const s = await start({}, (o) => o.show('working'), {
+      home,
+      leaseTokenFile,
+      hubUrl: HUB,
+      isolation: on(home),
+    })
+    await ready(s)
+    // 取消（终端结束）：执行器先标记结束，删除任务私有目录、校验 mds 之后才交出结果。
+    await s.run.cancel()
+    const r = await s.run.deliver?.({
+      reply_id: 'r-late',
+      kind: 'text',
+      text: '迟到的回复',
+      by: 'user',
+    })
+    expect(r).toBe('not_running')
+    // 答 not_running 时结果已经交出：节点先得知执行器结束，走结束流程。
+    expect(s.outcome()).toMatchObject({ ok: true, data: { outcome: 'cancelled' } })
+  })
+
   test('mds（4.5）：取消时关闭终端失败（终端可能仍在运行）则保留 hold 的基线，留给节点启动时处理', async () => {
     const home = orcaHome()
     // 注入的假 DARWIN_USER_CACHE_DIR，绝不碰真实的 /private/var/folders/*/C/mds。

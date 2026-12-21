@@ -53,6 +53,43 @@ const interactive = (extra: Record<string, unknown>[] = []) =>
     ],
   })
 
+/**
+ * 包一层 fake 执行器（定时走测试台的虚拟时钟，测试台在节点启动前才建时钟，到运行时再取）：
+ * 首次执行结束后活动流迟迟不关闭，节点最多等一个续约周期再收尾，这段时间里续约照常带回回复。
+ * in_flight 时首次执行的送达一直等到执行器结束才返回 not_running（送达途中执行器结束）。
+ */
+function lingeringFake(clock: () => Bench['clock'], mode: 'after_exit' | 'in_flight') {
+  let sent = 0
+  let release = () => {}
+  const lingering = new Promise<void>((r) => {
+    release = r
+  })
+  const inner = createFakeExecutor()
+  const executor = {
+    ...inner,
+    run(contract: Parameters<typeof inner.run>[0], ctx: ExecutorContext) {
+      const run = createFakeExecutor({ clock: clock() }).run(contract, ctx)
+      return {
+        ...run,
+        ...(mode === 'in_flight' && !ctx.resume
+          ? {
+              async deliver() {
+                sent++
+                await run.done
+                return 'not_running' as const
+              },
+            }
+          : {}),
+        activity: (async function* () {
+          yield* run.activity
+          if (!ctx.resume) await lingering
+        })(),
+      }
+    },
+  }
+  return { executor, release, sent: () => sent }
+}
+
 describe('送达与恢复', () => {
   test('交互式任务的回复：下一次续约送进 worker，账本先记录交付再确认 task.unblocked', async () => {
     const b = await open()
@@ -241,30 +278,62 @@ describe('送达与恢复', () => {
     expect(b.events(id)[6]?.payload).toMatchObject({ reason: 'crashed', lease_held: false })
   })
 
-  test('worker 崩溃后节点还在收尾：期间续约带回的回复不交给已结束的执行器，照常上报 blocked(crashed)', async () => {
-    // 执行器结束后活动流迟迟不关闭：节点最多等一个续约周期再收尾，这段时间里续约照常带回回复。
-    // 以前节点把回复交给已结束的执行器、得到 not_running，就按"worker 不在"确认并释放租约，
-    // 崩溃原因（退出码）不再入账；是否发生取决于收尾里真实文件操作和虚拟时钟谁快。
-    const inner = createFakeExecutor()
-    let releaseActivity = () => {}
-    const lingering = new Promise<void>((r) => {
-      releaseActivity = r
-    })
-    const executor = {
-      ...inner,
-      run(contract: Parameters<typeof inner.run>[0], ctx: ExecutorContext) {
-        // 执行器的定时走测试台的虚拟时钟（测试台在节点启动前才建时钟，这里到运行时再取）。
-        const run = createFakeExecutor({ clock: b.clock }).run(contract, ctx)
-        return {
-          ...run,
-          activity: (async function* () {
-            yield* run.activity
-            if (!ctx.resume) await lingering
-          })(),
-        }
-      },
-    }
-    const b = await open({ executors: [executor] })
+  test.each([
+    ['节点还在收尾时续约带回回复', 'after_exit'],
+    ['回复送到一半执行器结束', 'in_flight'],
+  ] as const)(
+    'worker 崩溃（%s）：回复不当作 worker 不在，照常上报 blocked(crashed)，回复随重新排队带到下一次执行',
+    async (_, mode) => {
+      // after_exit：执行器结束后活动流迟迟不关闭，节点最多等一个续约周期再收尾，这段时间里续约照常带回回复。
+      // 以前节点把回复交给已结束的执行器、得到 not_running，就按"worker 不在"确认并释放租约，
+      // 崩溃原因（退出码）不再入账；是否发生取决于收尾里真实文件操作和虚拟时钟谁快。
+      // in_flight：首轮的送达在执行器结束之后才返回 not_running（送达途中执行器结束），同样不能按"worker 不在"确认。
+      const ex = lingeringFake(() => b.clock, mode)
+      const b = await open({ executors: [ex.executor] })
+      try {
+        const id = await b.create(
+          fake({
+            deliver_failures: 1_000_000,
+            script: [
+              { do: 'output', text: '要基于哪个分支？' },
+              { do: 'idle' },
+              { do: 'wait', ms: 120_000 },
+              { do: 'exit', code: 137 },
+            ],
+          }),
+        )
+        await b.until(id, (t) => t.status === 'blocked')
+        expect(await reply(b, id, { kind: 'text', text: '用 main' })).toMatchObject({ ok: true })
+        const t = await b.until(id, (t) => t.status === 'done', 10 * 60_000)
+        expect(t.attempt).toBe(2)
+        expect(t.result?.summary).toBe('已恢复（会话 无）：text 用 main')
+        const types = b.types(id)
+        expect(types).not.toContain('task.unblocked')
+        expect(types.slice(3, 9)).toEqual([
+          'task.blocked',
+          'task.replied',
+          'task.reply_fetched',
+          'task.blocked',
+          'task.attempt_ended',
+          'task.requeued_with_reply',
+        ])
+        expect(b.events(id)[6]?.payload).toMatchObject({
+          reason: 'crashed',
+          lease_held: false,
+          message: expect.stringContaining('退出码 137'),
+        })
+        expect(b.ledger.taskReplies(id).map((r) => r.state)).toEqual(['requeued'])
+        if (mode === 'in_flight') expect(ex.sent()).toBe(1)
+      } finally {
+        ex.release()
+      }
+    },
+  )
+
+  test('卡住期间 worker 正常做完、回复还没送达：保留做完的结果，回复不再送达，任务不挂住', async () => {
+    // 回复一直送不进去（每次送达都临时失败），worker 随后自己做完；节点收尾期间续约仍带回这条回复。
+    const ex = lingeringFake(() => b.clock, 'after_exit')
+    const b = await open({ executors: [ex.executor] })
     try {
       const id = await b.create(
         fake({
@@ -273,31 +342,29 @@ describe('送达与恢复', () => {
             { do: 'output', text: '要基于哪个分支？' },
             { do: 'idle' },
             { do: 'wait', ms: 120_000 },
-            { do: 'exit', code: 137 },
           ],
         }),
       )
       await b.until(id, (t) => t.status === 'blocked')
       expect(await reply(b, id, { kind: 'text', text: '用 main' })).toMatchObject({ ok: true })
       const t = await b.until(id, (t) => t.status === 'done', 10 * 60_000)
-      expect(t.result?.summary).toBe('已恢复（会话 无）：text 用 main')
-      const types = b.types(id)
-      expect(types).not.toContain('task.unblocked')
-      expect(types.slice(3, 9)).toEqual([
+      expect(t.attempt).toBe(1)
+      expect(t.result?.summary).toBe('fake 执行完成')
+      expect(b.types(id).slice(3)).toEqual([
         'task.blocked',
         'task.replied',
         'task.reply_fetched',
-        'task.blocked',
+        'task.unblocked',
+        'task.done',
         'task.attempt_ended',
-        'task.requeued_with_reply',
       ])
-      expect(b.events(id)[6]?.payload).toMatchObject({
-        reason: 'crashed',
-        lease_held: false,
-        message: expect.stringContaining('退出码 137'),
-      })
+      expect(b.ledger.taskReplies(id).map((r) => r.state)).not.toContain('pending')
+      expect(t.lease).toBeNull()
+      // 再过一段时间也不会重新派工。
+      await b.clock.advance(5 * 60_000)
+      expect(b.task(id)).toMatchObject({ status: 'done', attempt: 1 })
     } finally {
-      releaseActivity()
+      ex.release()
     }
   })
 
