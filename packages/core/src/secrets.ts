@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { execCommand } from './git.ts'
 import { raindownPaths } from './home.ts'
 import { fail, ok, type Result } from './result.ts'
+import { secretPathSchema } from './secret-path.ts'
 import { CONFIG_GITLEAKS_TOML, SOPS_ALLOWLIST } from './templates.ts'
 import { withWriteLock } from './write/lock.ts'
 import { commitSecretFiles, readSecretFile } from './write/secret-store.ts'
@@ -19,10 +20,8 @@ export interface SecretsOptions {
   exec?: typeof execCommand
 }
 
-export const secretPathSchema = z
-  .string()
-  .regex(/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/)
-  .refine((p) => !p.split('/').some((k) => ['__proto__', 'prototype', 'constructor'].includes(k)))
+export { secretPathSchema }
+
 type SecretTree = { [key: string]: string | SecretTree }
 const treeSchema: z.ZodType<SecretTree> = z.record(
   secretPathSchema.refine((k) => !k.includes('/')),

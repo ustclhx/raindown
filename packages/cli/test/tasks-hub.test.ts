@@ -964,6 +964,73 @@ describe('HubClient 协议边界', () => {
     expect(command?.human?.(status)).toContain('a1b2c3d4e5f6')
   })
 
+  test('本人的状态显示叫醒引用缺少的密钥（add-bot-access D17）；没有这一项时不显示这一行', async () => {
+    const base = {
+      version: VERSION,
+      uptime: 1,
+      ledger_seq: 1,
+      pid: process.pid,
+      started_at: new Date().toISOString(),
+      runtime: 'bun',
+      schedules: { loaded: 0, errors: [] },
+      last_backup: null,
+    }
+    const command = commands.find((c) => c.name === 'hub status')
+    const render = (extra: Record<string, unknown>) =>
+      command?.human?.(hubStatusData.parse({ ...base, ...extra })) ?? ''
+    const missing = render({
+      wake_secrets: {
+        library: 'not_initialized',
+        last_load: 'never',
+        missing: [{ role: 'aa', path: 'bots/only-aa' }],
+      },
+    })
+    expect(missing).toContain('叫醒用的密钥')
+    expect(missing).toContain('密钥库未初始化')
+    expect(missing).toContain('secret://bots/only-aa（角色 aa）')
+    // 首次解密就失败：不说曾经成功，列出取不到的路径。
+    const first = render({
+      wake_secrets: {
+        library: 'initialized',
+        last_load: 'failed',
+        missing: [{ role: 'aa', path: 'bots/only-aa' }],
+      },
+    })
+    expect(first.includes('沿用上次成功的值')).toBe(false)
+    expect(first.includes('上次解密失败；之前成功加载过的值仍可用')).toBe(true)
+    expect(first.includes('secret://bots/only-aa（角色 aa）')).toBe(true)
+    // 成功后失败、没有缺失。
+    const later = render({
+      wake_secrets: { library: 'initialized', last_load: 'failed', missing: [] },
+    })
+    expect(later.includes('上次解密失败；之前成功加载过的值仍可用')).toBe(true)
+    expect(later.includes('（无缺失）')).toBe(false)
+    // 成功加载后库文件被移走、没有缺失：提示库不可用，不显示"无缺失"。
+    const gone = render({
+      wake_secrets: { library: 'not_initialized', last_load: 'ok', missing: [] },
+    })
+    expect(
+      gone.includes('找不到密钥库文件。如有已加载的值，重启后将取不到。请检查并恢复密钥库'),
+    ).toBe(true)
+    expect(gone.includes('（无缺失）')).toBe(false)
+    const absent = render({
+      wake_secrets: {
+        library: 'not_initialized',
+        last_load: 'failed',
+        missing: [{ role: 'aa', path: 'bots/only-aa' }],
+      },
+    })
+    expect(absent.includes('上次解密失败')).toBe(true)
+    expect(absent.includes('如有已加载的值')).toBe(true)
+    expect(absent.includes('secret://bots/only-aa')).toBe(true)
+    expect(absent.includes('当前用的是内存里的值')).toBe(false)
+    expect(
+      render({ wake_secrets: { library: 'initialized', last_load: 'ok', missing: [] } }),
+    ).toContain('（无缺失）')
+    // 非本人的响应没有这一项：不显示这一行。
+    expect(render({}).includes('叫醒用的密钥')).toBe(false)
+  })
+
   test('旧中枢缺少 status 路由时回退显示 health、pid、最新备份，rebuild 显示事件数和耗时', async () => {
     // 显式构造没有 status 路由的旧服务，保留客户端回退与 CLI 渲染的回归覆盖。
     let routes: ReturnType<typeof createTaskRoutes>

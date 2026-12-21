@@ -1,0 +1,8 @@
+# 角色：能领任务的身份。改这个文件立即生效。
+name: 叫 wake 的角色
+kind: automated
+owner: user
+workspaces:
+  - ws/demo
+can: []
+claim_minutes: 120

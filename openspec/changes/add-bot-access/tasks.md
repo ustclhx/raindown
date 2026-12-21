@@ -84,13 +84,13 @@
 
 ## 1B. 角色文件、叫醒数据与纯函数（难）
 
-- [ ] 1B.1 `principalFile`、`load.ts` 构造、`write.ts` 的 `render` 与 `prepare` 加 `wake`（D7 的全部校验：`url`、`authorization` 只接受引用且须 https 或数字回环、`command` 程序加最多 15 个参数、单项 512 字节、合计 4096 字节、`pickup_minutes` 整数）；写前按渲染后的完整文件校验 16 KiB。测试：普通上限（15 个参数、合计 4096 字节的可打印文字）写入后读回相等；D7 那组控制字符参数（程序 1 字节加 8 个各 500 字节的 U+0001）输入合法、转义后超限被拒，原文件和 `config/` 提交都不变；第 16 个参数被拒。
-- [ ] 1B.2 `applyWakeEdit(旧值, 输入)`：D7 的编辑语义（保持、显式清除、只改时长、整体替换、换地址须明确鉴权、孤立和混用拒绝）。本节只测这个函数和文件读写；真正的命令行选项与操作输入在 3B-1。
-- [ ] 1B.3 写入时对 `wake.url` 与 `wake.command` 每一项跑 `findHighConfidenceSecrets`，说明不回显命中值；`raindown doctor` 用同一套规则查手改的文件。
-- [ ] 1B.4 不新增保留名；升级回归测试：用升级前格式的夹具建角色 `wake`、签发、指派、领取，再用新代码启动、读取、重建（`role-identity`"已有叫 wake 的角色"中与命令无关的部分；命令部分在 3B-1 补）。
-- [ ] 1B.5 叫醒引用的密钥诊断（D17）：共享的 `secrets` 字段不变；`hubStatusData` **顶层**加只给本人的可选 `wake_secrets`（库是否初始化、上次加载结果、缺失的 `{ role, path }`；不放进 `secretsStatus`，那会成为 `secrets.wake_secrets`），由 `hub/src/server/run.ts` 的状态接口只在本人分支组装（网页走已认证会话，接口按 `callerFrom` 同时看认证种类和实际身份）；`raindown hub status`、`raindown doctor` 读它，`doctor` 另接中枢状态区分未知、未初始化、缺少路径、解密失败。测试：负例用只被角色引用的独立路径，降级身份、部分绑定身份的状态响应没有 `wake_secrets`、没有这个路径，且与登记引用之前相同，本人作正对照；原来就因别的配置出现在共享缺失清单里的路径照旧出现；引用变化、中枢没运行也在本节测；只有角色引用、没有密钥库时报"未初始化"；首次加载失败时引用全算缺失。真实换值的接收端测试在 3B-2（要用发送）。
-- [ ] 1B.6 `core/src/principals/wake.ts`：通知请求体模式与常量、运行时传输头允许名单、命令环境白名单、结果码枚举、最近记录类型；最小输入类型 `WakePlan`；纯函数 `planWake(入队草稿, 调用方类别, 任务, 角色文件)`（D8 的四个条件；调用方类别显式传入，取值来自 `callerFrom`）与 `wakeTargets(event, task, principals)`（D8 的表，持有触发带领取编号），带逐行用例。
-- [ ] 1B.7 建立 `hub/test/wake-not-enabled.test.ts`（见上文"中间版本"）。
+- [x] 1B.1 `principalFile`、`load.ts` 构造、`write.ts` 的 `render` 与 `prepare` 加 `wake`（D7 的全部校验：`url`、`authorization` 只接受引用且须 https 或数字回环、`command` 程序加最多 15 个参数、单项 512 字节、合计 4096 字节、`pickup_minutes` 整数）；写前按渲染后的完整文件校验 16 KiB。测试：普通上限（15 个参数、合计 4096 字节的可打印文字）写入后读回相等；D7 那组控制字符参数（程序 1 字节加 8 个各 500 字节的 U+0001）输入合法、转义后超限被拒，原文件和 `config/` 提交都不变；第 16 个参数被拒。
+- [x] 1B.2 `applyWakeEdit(旧值, 输入)`：D7 的编辑语义（保持、显式清除、只改时长、整体替换、换地址须明确鉴权、孤立和混用拒绝）。本节只测这个函数和文件读写；真正的命令行选项与操作输入在 3B-1。
+- [x] 1B.3 写入时对 `wake.url` 与 `wake.command` 每一项跑 `findHighConfidenceSecrets`，说明不回显命中值；`raindown doctor` 用同一套规则查手改的文件。
+- [x] 1B.4 不新增保留名；升级回归测试：用升级前格式的夹具建角色 `wake`、签发、指派、领取，再用新代码启动、读取、重建（`role-identity`"已有叫 wake 的角色"中与命令无关的部分；命令部分在 3B-1 补）。
+- [x] 1B.5 叫醒引用的密钥诊断（D17）：共享的 `secrets` 字段不变；`hubStatusData` **顶层**加只给本人的可选 `wake_secrets`（库是否初始化、上次加载结果、缺失的 `{ role, path }`；不放进 `secretsStatus`，那会成为 `secrets.wake_secrets`），由 `hub/src/server/run.ts` 的状态接口只在本人分支组装（网页走已认证会话，接口按 `callerFrom` 同时看认证种类和实际身份）；`raindown hub status`、`raindown doctor` 读它，`doctor` 另接中枢状态区分未知、未初始化、缺少路径、解密失败。测试：负例用只被角色引用的独立路径，降级身份、部分绑定身份的状态响应没有 `wake_secrets`、没有这个路径，且与登记引用之前相同，本人作正对照；原来就因别的配置出现在共享缺失清单里的路径照旧出现；引用变化、中枢没运行也在本节测；只有角色引用、没有密钥库时报"未初始化"；首次加载失败时引用全算缺失。真实换值的接收端测试在 3B-2（要用发送）。
+- [x] 1B.6 `core/src/principals/wake.ts`：通知请求体模式与常量、运行时传输头允许名单、命令环境白名单、结果码枚举、最近记录类型；最小输入类型 `WakePlan`；纯函数 `planWake(入队草稿, 调用方类别, 任务, 角色文件)`（D8 的四个条件；调用方类别显式传入，取值来自 `callerFrom`）与 `wakeTargets(event, task, principals)`（D8 的表，持有触发带领取编号），带逐行用例。
+- [x] 1B.7 建立 `hub/test/wake-not-enabled.test.ts`（见上文"中间版本"）。
 
 **完成标准**：`role-wake`"叫醒方式写在角色文件里""叫醒方式的编辑"（函数层）、"叫醒引用的密钥诊断"中"别人看不到"与"只有角色引用、没有密钥库"、`role-identity`"改其他字段保留叫醒方式""命令的极限"有测试；密钥诊断测试等可观察的刷新结果，不用固定睡眠。
 

@@ -1,0 +1,177 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { HubClient, loadPrincipal, openDatabase, raindownPaths } from '@raindown/core'
+import { type RunningHub, runHub } from '../src/index.ts'
+import {
+  cleanRoots,
+  commitPrincipals,
+  roleHome,
+  roleRecord,
+  roleSecret,
+  writeCredentialFile,
+  writePrincipal,
+  writeRegistry,
+} from './roles-fixtures.ts'
+
+/**
+ * 叫醒"还没打开"（add-bot-access tasks.md "中间版本"）。第 1B 节建立：角色文件可以手写叫醒方式、能被读出来，
+ * 但中枢不因此写任何叫醒计划、不发任何通知。
+ *
+ * 本文件只追加、不放宽，不改别人写的段落；3B-2 合并时按路径分开反转成"已打开"的版本。
+ */
+
+const roots: string[] = []
+const cleanups: (() => void | Promise<void>)[] = []
+afterEach(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c()
+  cleanRoots(roots)
+})
+
+const WS = 'ws/demo'
+const AA = 2
+const CC = 3
+
+// ---------- 第 1B 节 ----------
+
+describe('第 1B 节：生产路径不写叫醒计划、不发通知', () => {
+  test('手写了叫醒方式的角色：本人命令行建单、本人失败后重试、本人放回、真实试单开始，账本里没有 wake_plan，接收端零请求', async () => {
+    // 测试接收端：地址方式的角色 aa 指向它；命令方式的角色 cc 运行时会留下标记文件。
+    let received = 0
+    const receiver = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: () => {
+        received++
+        return new Response('ok')
+      },
+    })
+    cleanups.push(() => receiver.stop(true))
+    const scratch = mkdtempSync(join(tmpdir(), 'raindown-wake-off-'))
+    roots.push(scratch)
+    const marker = join(scratch, 'woken')
+    const command = ['/usr/bin/touch', marker]
+
+    // 正向对照：接收端确实会计数，命令确实会留下标记。
+    await fetch(`http://127.0.0.1:${receiver.port}/wake`, { method: 'POST' })
+    expect(received).toBe(1)
+    received = 0
+    expect(spawnSync(command[0] as string, command.slice(1)).status).toBe(0)
+    expect(existsSync(marker)).toBe(true)
+    rmSync(marker)
+
+    const home = await roleHome(roots, 'raindown-wake-off-')
+    writePrincipal(home, 'aa', {
+      name: '地址叫醒',
+      kind: 'automated',
+      workspaces: [WS],
+      wake: { url: `http://127.0.0.1:${receiver.port}/wake`, pickup_minutes: 1 },
+    })
+    writePrincipal(home, 'cc', {
+      name: '命令叫醒',
+      kind: 'automated',
+      workspaces: [WS],
+      wake: { command, pickup_minutes: 1 },
+    })
+    commitPrincipals(home)
+    writeRegistry(home, [roleRecord(AA, 'aa', 'automated'), roleRecord(CC, 'cc', 'automated')])
+    for (const n of [AA, CC]) writeCredentialFile(home, n)
+    // 手写的叫醒方式能被读出来：失败原因不会是"文件不合法、角色没生效"。
+    for (const id of ['aa', 'cc']) {
+      const loaded = await loadPrincipal(home, id)
+      expect(loaded.ok && loaded.data.wake !== undefined).toBe(true)
+    }
+
+    const started = await runHub({
+      home,
+      port: 0,
+      logger: { info() {}, warn() {} },
+      secrets: { watch: false },
+      inbox: { watch: false },
+    })
+    if (!started.ok) throw new Error(started.error.message)
+    const hub: RunningHub = started.data
+    cleanups.push(() => hub.stop())
+    const userToken = readFileSync(raindownPaths(home).hubToken, 'utf8').trim()
+    // 命令行用的同一个客户端（本人令牌、身份 user）。
+    const cli = new HubClient({
+      home,
+      actor: 'user',
+      token: userToken,
+      fetch: (req) => fetch(new Request(req.url.replace(/^https?:\/\/[^/]+/, hub.url), req)),
+    })
+    const post = async (path: string, token: string, body: unknown) => {
+      const res = await fetch(`${hub.url}${path}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const text = await res.text()
+      if (!res.ok) throw new Error(`${path} ${res.status}`)
+      // biome-ignore lint/suspicious/noExplicitAny: 测试里读任意响应
+      return (JSON.parse(text) as any).data
+    }
+
+    // 本人命令行建单：分别指给两个收通知的角色。
+    const created = []
+    for (const assignee of ['aa', 'cc']) {
+      const r = await cli.request('delivery-tasks-create', {
+        workspace: WS,
+        goal: `指给 ${assignee} 的任务`,
+        assignee,
+      })
+      if (!r.ok) throw new Error(r.error.code)
+      created.push(r.data.task.id)
+    }
+    const [t1] = created as [string, string]
+
+    // 本人失败后重试：aa 领取、报失败，本人重试回到待领。
+    const claim1 = (await post(`/v1/tasks/${t1}/claim`, roleSecret(AA), {})).claim.claim_id
+    await post(`/v1/tasks/${t1}/report`, roleSecret(AA), {
+      claim_id: claim1,
+      status: 'failed',
+      summary: '做不了',
+      reason: '缺权限',
+    })
+    const retried = await cli.request('tasks-retry', { reason: '权限开好了' }, t1)
+    expect(retried.ok && retried.data.task.status).toBe('queued')
+
+    // 本人放回：aa 再领，本人放回待领。
+    const claim2 = (await post(`/v1/tasks/${t1}/claim`, roleSecret(AA), {})).claim.claim_id
+    const released = await post(`/v1/tasks/${t1}/handoff`, userToken, {
+      mode: 'release',
+      seen_claim_id: claim2,
+      stop_confirmed: true,
+    })
+    expect(released.task.status).toBe('queued')
+
+    // 真实试单开始（主任务指给 aa）。
+    const trial = await post('/v1/roles/aa/trials', userToken, {})
+    expect(typeof trial.run_id).toBe('string')
+
+    // 最后一次往返之后再看：账本、接收端与标记。
+    const status = await cli.status()
+    expect(status.ok).toBe(true)
+
+    const db = await openDatabase(raindownPaths(home).ledgerDb)
+    const rows = db.prepare('SELECT type, payload_json FROM events ORDER BY seq').all() as {
+      type: string
+      payload_json: string
+    }[]
+    db.close()
+    const count = (type: string, mode?: string) =>
+      rows.filter(
+        (r) => r.type === type && (mode === undefined || JSON.parse(r.payload_json).mode === mode),
+      ).length
+    // 每条路径都真的走到了：两张普通任务加试单的主任务与对照任务、一次重试、一次放回。
+    expect(count('task.created')).toBe(4)
+    expect(count('task.requeued')).toBe(1)
+    expect(count('task.handed_off', 'release')).toBe(1)
+    const withPlan = rows.filter((r) => 'wake_plan' in JSON.parse(r.payload_json)).length
+    expect(withPlan).toBe(0)
+    expect(received).toBe(0)
+    expect(existsSync(marker)).toBe(false)
+  })
+})

@@ -19,7 +19,15 @@ import {
   principalOf,
   workspaceRefs,
 } from './load.ts'
-import { PRINCIPAL_NAME_MAX, type Principal, type PrincipalKind, principalFile } from './types.ts'
+import {
+  PRINCIPAL_NAME_MAX,
+  type Principal,
+  type PrincipalKind,
+  principalFile,
+  type WakeConfig,
+  wakeConfigOf,
+} from './types.ts'
+import { wakeSecretMessage, wakeSecretRules } from './wake.ts'
 
 /**
  * 角色文件的写入（add-role-claims D2）：只经中枢的角色管理（网页角色页与 `raindown role add|edit|remove`）。
@@ -44,6 +52,11 @@ export interface PrincipalInput {
   workspaces?: string[] | undefined
   can?: string[] | undefined
   claim_minutes?: number | undefined
+  /**
+   * 叫醒方式（add-bot-access D7），由 `applyWakeEdit` 算出：`undefined` 保持文件里原有的值，
+   * `null` 清除（自己来），其余整体写入。
+   */
+  wake?: WakeConfig | null | undefined
 }
 
 /** 这个标识已有依据固定下来的类别；没有依据时为 null。 */
@@ -73,6 +86,16 @@ const kindImmutable = (id: string, fixed: PrincipalKind): Result<never> =>
 
 const repoPath = (id: string) => `${PRINCIPALS_SUBDIR}/${id}.yaml`
 
+/** 叫醒方式按固定的键顺序写出（与文档示例一致）。 */
+const renderWake = (wake: WakeConfig) =>
+  'url' in wake
+    ? {
+        url: wake.url,
+        ...(wake.authorization === undefined ? {} : { authorization: wake.authorization }),
+        pickup_minutes: wake.pickup_minutes,
+      }
+    : { command: wake.command, pickup_minutes: wake.pickup_minutes }
+
 /** 按顺序写出文件内容（键的顺序与文档示例一致）。 */
 function render(principal: Principal): string {
   return (
@@ -84,8 +107,27 @@ function render(principal: Principal): string {
       workspaces: principal.workspaces,
       can: principal.can,
       claim_minutes: principal.claim_minutes,
+      ...(principal.wake === undefined ? {} : { wake: renderWake(principal.wake) }),
     })
   )
+}
+
+/**
+ * 渲染出要写的完整文件，并按最终字节数核对角色文件的上限（D7）：输入合法的叫醒命令转义后可能远大于输入，
+ * 超限就拒绝，调用方此时还没动文件和 `config/` 提交。
+ */
+function renderChecked(id: string, principal: Principal): Result<string> {
+  const text = render(principal)
+  if (Buffer.byteLength(text, 'utf8') <= PRINCIPAL_FILE_MAX_BYTES) return ok(text)
+  return invalid(id, [
+    {
+      path: principal.wake !== undefined && 'command' in principal.wake ? 'wake.command' : '',
+      message:
+        principal.wake !== undefined && 'command' in principal.wake
+          ? `叫醒命令转义后太长：写出的角色文件会超过 ${PRINCIPAL_FILE_MAX_BYTES / 1024} KiB，请缩短命令参数（控制字符写进文件时会被转义成好几倍长）`
+          : `写出的角色文件会超过 ${PRINCIPAL_FILE_MAX_BYTES / 1024} KiB`,
+    },
+  ])
 }
 
 /**
@@ -102,7 +144,12 @@ async function prepare(
   const idProblems = principalIdProblems(id)
   if (idProblems.length > 0) return invalid(id, idProblems)
   const raw: Record<string, unknown> = { owner: 'user', can: [], ...base }
-  for (const [key, value] of Object.entries(input)) if (value !== undefined) raw[key] = value
+  for (const [key, value] of Object.entries(input)) {
+    if (key !== 'wake' && value !== undefined) raw[key] = value
+  }
+  // 叫醒方式：没给保持原文件里的值（改其他字段时原样保留），null 清除，其余整体替换。
+  if (input.wake === null) delete raw.wake
+  else if (input.wake !== undefined) raw.wake = input.wake
   // 显示名是自由文本：写进角色文件前遮蔽疑似密钥（与凭据备注同一套规则），再按长度核对。
   // 处理合并后的值：修改时没给名字，原文件里手写、还没遮蔽的名字也不会原样写回。
   let nameRedacted = false
@@ -124,6 +171,11 @@ async function prepare(
         ? problems.map((p) => (p.path === 'name' ? { ...p, message: REDACTED_NAME_MESSAGE } : p))
         : problems,
     )
+  }
+  // 地址与命令里不能有疑似密钥（D7）：说明只写规则名，不回显命中的值。
+  if (parsed.data.wake !== undefined) {
+    const rules = wakeSecretRules(wakeConfigOf(parsed.data.wake))
+    if (rules.length > 0) return invalid(id, [{ path: 'wake', message: wakeSecretMessage(rules) }])
   }
   const refs = await workspaceRefs(home)
   const missing = parsed.data.workspaces.filter((ref) => !refs.includes(ref))
@@ -240,7 +292,9 @@ export async function createPrincipal(
     if (!staged.ok) return staged
     const head = await headContent(home, id)
     if (!head.ok) return head
-    const text = render(prepared.data)
+    const rendered = renderChecked(id, prepared.data)
+    if (!rendered.ok) return rendered
+    const text = rendered.data
     await mkdir(dir.data, { recursive: true })
     const abs = join(dir.data, `${id}.yaml`)
     try {
@@ -310,7 +364,9 @@ export async function editPrincipal(
       before: before.success ? principalOf(id, before.data) : null,
       after: prepared.data,
     }
-    const text = render(prepared.data)
+    const rendered = renderChecked(id, prepared.data)
+    if (!rendered.ok) return rendered
+    const text = rendered.data
     // 区分"要不要写文件"和"要不要提交"：工作区和 HEAD 都已是目标内容时什么都不做；
     // 目标等于 HEAD、工作区被手改过时写回文件，不提交（没有可提交的变化）。
     const head = await headContent(home, id)
