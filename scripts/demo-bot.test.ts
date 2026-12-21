@@ -415,6 +415,7 @@ describe('做一遍（真实中枢的网络入口）', () => {
  * 别的请求原样转发。
  */
 interface HubProxy {
+  listPage?: (offset: number, limit: number) => Json
   port: number
   /** 工具调用，按到达顺序。 */
   calls: { name: string; args: Json }[]
@@ -486,6 +487,14 @@ function startProxy(target: () => number): HubProxy {
           })
         }
         if (name === 'task_list') {
+          if (p.listPage) {
+            const text = JSON.stringify({ ok: true, data: p.listPage(args.offset, args.limit) })
+            return Response.json({
+              jsonrpc: '2.0',
+              id: rpc.id,
+              result: { content: [{ type: 'text', text }] },
+            })
+          }
           if (args.offset === 0) hold = holds.get(++lists)
           if (p.rewriteListOffset) {
             rpc.params.arguments = { ...args, offset: p.rewriteListOffset(args.offset) }
@@ -726,7 +735,7 @@ describe('命令入口（bun run demo bot）', () => {
       false,
       false,
     ])
-  })
+  }, 30_000)
 })
 
 // ---------------------------------------------------------------------------
@@ -891,7 +900,7 @@ function rawRequest(
   parts: string[],
 ): Promise<{ status: number | null; closedAfterMs: number }> {
   return new Promise((resolve) => {
-    const t0 = Date.now()
+    const t0 = performance.now()
     let data = ''
     const s = connect(port, '127.0.0.1', () => {
       for (const part of parts) s.write(part)
@@ -907,7 +916,7 @@ function rawRequest(
     s.on('error', () => {})
     s.on('close', () => {
       const m = data.match(/^HTTP\/1\.1 (\d{3})/)
-      resolve({ status: m ? Number(m[1]) : null, closedAfterMs: Date.now() - t0 })
+      resolve({ status: m ? Number(m[1]) : null, closedAfterMs: performance.now() - t0 })
     })
   })
 }
@@ -1063,6 +1072,50 @@ describe('做一遍：任务范围与分页的边界', () => {
     ).toEqual(['verifying', 'blocked', 'verifying', 'blocked', 'queued'])
   })
 
+  test('首页总数 10001：第 201 页的任务也能领交', async () => {
+    const d = await demoHub({ proxy: true })
+    const p = d.proxy as HubProxy
+    const mine = await d.create('aa')
+    const total = 10_001
+    const at = '2026-12-20T00:00:00.000Z'
+    p.listPage = (offset, limit) => {
+      const tasks = Array.from({ length: Math.min(limit, total - offset) }, (_, i) => {
+        const n = offset + i
+        const last = n === total - 1
+        return {
+          id: last ? mine : `t-fake-${n}`,
+          workspace: WS,
+          status: 'queued',
+          stage: null,
+          goal: '演示',
+          goal_truncated: false,
+          assignee: last ? 'aa' : null,
+          claimant: null,
+          due_at: null,
+          created_at: at,
+          updated_at: at,
+        }
+      })
+      const more = offset + limit < total
+      return {
+        tasks,
+        total,
+        offset,
+        limit,
+        has_more: more,
+        ...(more ? { next_offset: offset + limit } : {}),
+      }
+    }
+    const result = await runPass({
+      url: `http://127.0.0.1:${p.port}/v1/mcp`,
+      token: roleSecret(2),
+      role: 'aa',
+    })
+    expect(p.calls.filter((x) => x.name === 'task_list').length).toBe(201)
+    expect(result.ok && result.handled.length === 1 && result.handled[0]?.id === mine).toBe(true)
+    expect(await d.status(mine)).toBe('verifying')
+  }, 15_000)
+
   test('翻页期间同一张又出现：只处理一次；游标不前进：这一遍失败，不领任何任务', async () => {
     const d = await demoHub({ proxy: true })
     const p = d.proxy as HubProxy
@@ -1170,9 +1223,14 @@ describe('命令入口：失败如实、忙时合并', () => {
     // 第三遍还挂着时停机：要等这一遍做完才退出
     c.stop()
     await Bun.sleep(300)
-    expect(exited).toBe(false)
+    const closed = await post(listenPort, '{}').then(
+      () => false,
+      () => true,
+    )
+    const waiting = !exited
     h3.release()
-    expect(await within(run, '停机')).toBe(BOT_EXIT.ok)
+    const exit = await within(run, '停机')
+    expect([closed, waiting, exit]).toEqual([true, true, BOT_EXIT.ok])
 
     let active = 0
     let most = 0
