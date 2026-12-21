@@ -1,0 +1,6 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/mcp.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MCP 网络入口",
+  "description": "请求与响应是 MCP 规范 2025-11-25 定义的 JSON-RPC 消息（Streamable HTTP 传输），不用 /v1 的 JSON 信封；消息格式以规范为准：https://modelcontextprotocol.io/specification/2025-11-25"
+}

@@ -124,6 +124,10 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   'merge-requests-create': row(BAD, BAD, BAD, SD, BAD, F, F, U),
   'supervisor-respond': row(BAD, BAD, BAD, SD, BAD, F, F, U),
   'leases-ack-reply': row(BAD, SD, SD, BAD, SD, F, F, U),
+  // MCP 网络入口（add-bot-access D3）：合法 tools/list 请求体、双 Accept。只接受角色凭据；
+  // 角色那格另断言工具清单非空且正确、带回请求 id（role-visibility-guard.test.ts）。带 Origin 的一组另测。
+  mcp: row(F, F, F, SD, F, F, '200', U),
+  'mcp-stream': row(F, F, F, SD, F, F, '405 method_not_allowed', U),
 }
 
 /** 文档表的列头。 */

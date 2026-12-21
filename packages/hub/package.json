@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@raindown/core": "workspace:*",
+    "@raindown/mcp": "workspace:*",
     "@hono/node-server": "^2.1.5",
     "croner": "^10.0.1",
     "hono": "^4.13.13",

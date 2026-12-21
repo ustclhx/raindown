@@ -155,6 +155,9 @@ describe('调用', () => {
     const { isError, doc } = await callJson(client, 'no_such_tool', {})
     expect(isError).toBe(true)
     expect((doc.error as { code: string }).code).toBe('unknown_tool')
+    // 固定文字，不回显调用方给的工具名（网络入口与本机会话同一句）
+    const message = (doc.error as { message: string }).message
+    expect(message === '没有这个工具' && !message.includes('no_such_tool')).toBe(true)
   })
 
   test('AI 写入边界错误码原样透传：写决策被拒绝', async () => {
