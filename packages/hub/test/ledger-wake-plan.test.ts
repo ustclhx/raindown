@@ -730,7 +730,8 @@ describe('写事务入口 withTaskSnapshot（1C.4）', () => {
     const eager = (async (_snap: unknown, tx: { append: SnapshotWriter['append'] }) => {
       tx.append([overdueDraft('t-1', q, 'aa')], { actor: 'hub' })
       await Promise.resolve()
-      return ok(null)
+      // 回滚之后回调才拒绝：这次拒绝必须有人接住，不能成为未处理的拒绝。
+      throw new Error('模拟异步回调在回滚后拒绝')
     }) as unknown as Parameters<LedgerStore['withTaskSnapshot']>[1]
     const r2 = store.withTaskSnapshot('t-1', eager)
     expect(r2.ok ? null : r2.error.code).toBe('invalid_arguments')

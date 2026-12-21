@@ -26,8 +26,8 @@ import { counterHome, roleSession, type Track, tempDirIn } from './role-session-
 
 /**
  * 角色看到的历史不展示叫醒计划与没人来领（add-bot-access 1C.6；task-ledger "角色看到的历史"的本机会话部分，
- * 网络入口由第 2 节补）。账本夹具里两张指给 aa 的任务都带 `wake_plan` 与 `task.pickup_overdue`
- * （一张经过领取、放回、再超时）；角色 aa 经真实的 `raindown mcp --role aa` 会话和自己的凭据直接请求，
+ * 网络入口由第 2 节补）。账本夹具里三张指给 aa 的任务都带 `wake_plan` 与 `task.pickup_overdue`
+ * （其中一张放回后再次超时，另一张失败后重试再超时）；角色 aa 经真实的 `raindown mcp --role aa` 会话和自己的凭据直接请求，
  * 把能到它手上的每一种读法（列表、任务说明、合同、历史的每一页、领取的回执，以及事件接口的拒绝）
  * 的响应原文整段检查，不含这两样的任何痕迹。本人读同一张任务的历史作正向对照。
  */
