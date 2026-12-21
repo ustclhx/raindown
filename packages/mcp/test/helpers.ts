@@ -67,3 +67,6 @@ export async function callJson(
   }
   return { isError: res.isError === true, doc: JSON.parse(content[0].text) }
 }
+
+/** 开发包的无状态 HTTP 传输：中枢的出错映射测试用它让传输本身抛错（中枢包不直接引开发包）。 */
+export { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'

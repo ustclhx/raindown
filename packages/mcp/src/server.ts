@@ -14,6 +14,7 @@ import {
   isDeclarableActor,
   isValidActor,
   LEASE_TOKEN_FILE_ENV,
+  type NetworkChannel,
   normalizeBindingWorkspace,
   type OpBinding,
   type Operation,
@@ -177,6 +178,9 @@ export function createRaindownMcpServer(opts: RaindownMcpServerOptions): Server 
   return buildServer(ops, ops.map(toolFromOperation), opts.home, opts.actor, binding)
 }
 
+/** 按名调用名单外的工具时的固定说明。 */
+export const UNKNOWN_TOOL_MESSAGE = '没有这个工具'
+
 /** 由操作与工具清单建低层 MCP 服务：名单外按名调用是 `unknown_tool`。 */
 function buildServer(
   ops: readonly Operation<never, unknown>[],
@@ -204,7 +208,8 @@ function buildServer(
           via: 'mcp',
           ...(binding ? { binding } : {}),
         })
-      : fail('usage', 'unknown_tool', `未知工具：${req.params.name}`)
+      : // 固定文字，不回显工具名（add-bot-access D4；本机会话与网络入口相同）。
+        fail('usage', 'unknown_tool', UNKNOWN_TOOL_MESSAGE)
     return textResult(toJsonDocument(result), !result.ok)
   })
   return server
@@ -218,6 +223,11 @@ export interface RoleMcpServerOptions {
   can?: readonly string[]
   /** raindown-home 路径；省略时每次调用按 `RAINDOWN_HOME` / `~/raindown-home` 解析。 */
   home?: string
+  /**
+   * 网络入口的通道（add-bot-access D2）：有它时每次工具调用都经它重走 `/v1`，不读本地凭据与配置；
+   * 本机会话不传。
+   */
+  channel?: NetworkChannel
   /** 测试可传入 fixture；默认 core 的全部 `operations`。 */
   operations?: readonly Operation<never, unknown>[]
 }
@@ -233,7 +243,7 @@ export function checkRoleId(role: string): RaindownError | null {
 }
 
 /**
- * 创建角色会话的 MCP 服务：只列 `ROLE_SESSION_TOOLS`（角色有能力时多列对应的工具），工具说明取代码常量，
+ * 创建角色会话的 MCP 服务（本机会话与网络入口共用这一个构造函数，add-bot-access D2、D6）：只列 `ROLE_SESSION_TOOLS`（角色有能力时多列对应的工具），工具说明取代码常量，
  * 不掺角色数据；不做普通身份校验和派工核定，继承来的身份、派工、唤醒变量都不起作用。
  */
 export function createRoleMcpServer(opts: RoleMcpServerOptions): Server {
@@ -248,6 +258,7 @@ export function createRoleMcpServer(opts: RoleMcpServerOptions): Server {
   return buildServer(ops, tools, opts.home, roleActor(opts.role), {
     kind: 'role',
     role: opts.role,
+    ...(opts.channel ? { channel: opts.channel } : {}),
   })
 }
 
