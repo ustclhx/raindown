@@ -36,6 +36,7 @@ oh-my-pi 的用户级 MCP 配置（`~/.omp/agent/mcp.json`）：
 - 中枢地址只取数据目录的 `config/hub.yaml`，继承来的身份、令牌、派工和唤醒变量都不起作用。
 - 它只有六个工具：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；角色开了建任务的能力时多一个 `task_create`。能力收回立即生效，但已经打开的会话里的工具清单要重开 harness 会话才更新。
 - 配置不要手写：先建角色、签发凭据，再运行 `raindown role config <标识> --tool claude|codex|agy --credential-file <凭据文件>`，把输出的片段放进**项目目录**里的配置文件。**不要写进 harness 的全局配置**（`~/.claude.json`、`~/.codex/config.toml`、`~/.gemini/`），否则这个 harness 在所有项目里都带着这个角色的凭据。
+- harness 不在这台电脑上起进程（常驻 bot、托管在别处的 agent）时，加 `--network` 生成经中枢网络入口（`/v1/mcp`）连接的配置，其他 bot 用 `--tool generic` 的通用说明。入口只在这台电脑上监听，别的电脑要连进来按 [private-network.md](private-network.md) 在私有网络里转发；有活时想让中枢通知它，见 [roles.md](roles.md) 的"叫醒方式"。
 - 一个 harness 同时接多个角色时，给每个角色用不同的服务名（`--service`）。要把两个 harness 隔开，就给它们各建一个角色（同一个角色的不同凭据共享领取）。
 
 完整步骤、权限和边界见 [roles.md](roles.md)，三种工具的实测写法见 [agent-access.md](agent-access.md)。

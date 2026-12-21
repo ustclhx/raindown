@@ -1,6 +1,6 @@
 # 本机 agent 工具接入 Raindown MCP：实测记录
 
-这份文档记录 Claude Code、Codex、Antigravity 三种本机工具接入 `raindown mcp`（标准输入输出方式）的实测结果，供 `add-role-claims` 的接入向导和 `raindown role config` 生成配置片段时参考。使用者要把工具接成角色，先读 [roles.md](roles.md)；这份文档是实测记录和每家的配置写法。
+这份文档记录 Claude Code、Codex、Antigravity 三种本机工具接入 `raindown mcp`（标准输入输出方式）的实测结果，供 `add-role-claims` 的接入向导和 `raindown role config` 生成配置片段时参考；经中枢网络入口（`/v1/mcp`）连接的写法在"网络方式可粘贴的配置"一节，bot 不在这台电脑上时的转发见 [private-network.md](private-network.md)。使用者要把工具接成角色，先读 [roles.md](roles.md)；这份文档是实测记录和每家的配置写法。
 
 - 实测日期 2026-12-19。版本：Claude Code 2.1.340、codex-cli 0.177.4、Antigravity（agy）1.6.1、Bun 1.4.2。
 - 以下以第二轮复测为主，首轮观察、官方资料和代码推断另行标明。这一轮只用临时目录、临时 `RAINDOWN_HOME`、各工具的项目级配置或命令行临时参数，没有改任何工具的全局配置。第一轮越界的做法和它的影响写在文末"第一轮测试越过全局配置边界"一节。
@@ -662,7 +662,7 @@ tools.kb_get.approval_mode = "approve"
 
 ### 网络方式可粘贴的配置
 
-下面四段由 `raindown role config <角色标识> --tool claude|codex|agy|generic --network --credential-file <凭据文件>` 生成：工具经中枢的网络入口连接，命令会填好这台电脑上的入口地址和这个角色实际会列出的工具。这里用占位符，按没开额外能力的角色（六个工具）生成。以下示例里没有真实凭据。Claude Code、Codex 的试用命令和通用自检在运行时才从文件里读凭据。Antigravity 的工作区示例里只有占位符，填入真值之后那个文件里就有凭据了，不要提交它。
+下面四段由 `raindown role config <角色标识> --tool claude|codex|agy|generic --network --credential-file <凭据文件>` 生成：工具经中枢的网络入口连接，命令会填好这台电脑上的入口地址和这个角色实际会列出的工具。网络入口只在这台电脑上监听；bot 在别的电脑上时，按 [private-network.md](private-network.md) 只在你自己的私有网络里转发 `/v1/mcp`，不要发布到公网。网络方式在三家工具里都还没有实测（见上文"网络方式（Streamable HTTP）：文档所述，未实测"）。这里用占位符，按没开额外能力的角色（六个工具）生成。以下示例里没有真实凭据。Claude Code、Codex 的试用命令和通用自检在运行时才从文件里读凭据。Antigravity 的工作区示例里只有占位符，填入真值之后那个文件里就有凭据了，不要提交它。
 
 **Claude Code**
 
@@ -878,7 +878,7 @@ bot 不在这台电脑上时：
   - 工具调用失败（例如凭据文件不存在、令牌不对）：直连时 MCP 以 `isError` 返回 `token_file_missing`、`unauthorized` 这样的原因；本轮在三家里看到的工具调用失败也都是原文转给模型。
   - 服务起不来（例如派工凭据失效）：Claude Code 只告诉模型"连接失败"，Codex 里这个服务的工具数是 0 且没有任何提示，Antigravity 会在调用时把原因转给模型。所以向导要自己提供一个接入后的检查步骤，不能指望使用者从模型那里看到原因。
 - **按角色发凭据**：角色会话（`raindown mcp --role`）明确绑定一份凭据，凭据缺失或读不到时每次调用都返回 `credential_missing`，**不退回使用者令牌**。2026-12-20 在 Claude Code 和 Codex 里实测：数据目录里留着有效的本人令牌，去掉凭据变量后调用全部被拒，中枢没有收到请求（见"接成角色的实测"）。上面"直接对话的对照"里"不设任何凭据变量也能调通"是 2026-12-19 未绑定会话的行为。
-- 网络方式下三家都支持在请求头里带令牌（文档所述），写法各不相同，到 `add-bot-access` 时再实测。
+- 网络方式下三家都支持在请求头里带令牌（文档所述），写法各不相同；生成的写法见"网络方式可粘贴的配置"，三家都还没有实测。凭据同样从凭据文件读：Claude Code、Codex 的试用命令启动时把文件内容读进 `RAINDOWN_ROLE_TOKEN` 交给工具（Raindown 自己不读这个变量），撤销后网络入口直接回 401。
 
 ## 第一轮测试越过全局配置边界
 

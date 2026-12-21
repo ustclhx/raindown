@@ -1,0 +1,673 @@
+#!/usr/bin/env bun
+/**
+ * 演示 bot（add-bot-access D20）：`bun run demo bot <角色标识> --credential-file <路径> [--listen <端口>]
+ * [--expect-auth-file <路径>] [--once] [--ignore] [--demo-home <路径>]`。
+ *
+ * 用脚本扮演一个常驻 bot：经演示中枢的网络入口（`/v1/mcp`，MCP Streamable HTTP）接入。被叫醒一次就做一遍：
+ * 分页取全 `task_list mine=true`，只处理指给自己、或自己是有效持有人的任务（项目里没指派的任务不碰），
+ * 逐张领取、查看、按约定交结果单；试单主任务按固定模板做四步。
+ *
+ * 它不是产品代码，但会被端到端测试和真实验收当作 bot 用，所以监听与凭据保管按下面几条做：
+ * - 凭据只从文件读进内存，不出现在命令行参数、环境变量、输出和报错里；
+ * - `--listen` 只绑 127.0.0.1，开始监听之后才打印那一行固定的就绪文字；
+ * - 给了 `--expect-auth-file` 时，`Authorization` 用定长比较（两边各取摘要再比），不符回 401、不回显收到的值；
+ * - 请求体有大小上限，只认 `{"type":"raindown.wake","version":1,"role":"<自己>"}`，别的一律不处理；
+ * - 通知只表示"可能有活"：收到之后自己去中枢取任务，不按通知内容做任何事；
+ * - 拒绝默认数据目录（`~/raindown-home`、`~/flow-home`），凭据文件和鉴权文件也不能放在那里面。
+ */
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { homedir } from 'node:os'
+import { isAbsolute, join, relative, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import {
+  loadHubConfig,
+  principalId,
+  ROLE_TOKEN_PREFIX,
+  raindownPaths,
+  roleActor,
+  wakeNotification,
+} from '../packages/core/src/index.ts'
+import { checkDemoHome, realResolve } from './demo.ts'
+
+/** 退出码：0 成功，1 失败，2 用法错误或被拒绝。 */
+export const BOT_EXIT = { ok: 0, failure: 1, usage: 2 } as const
+
+/** 就绪文字的固定开头；后面接实际监听的地址。人和脚本都等这一行再派单。 */
+export const READY_PREFIX = '演示 bot 已就绪'
+/** 每做完一遍的固定开头。 */
+export const PASS_DONE_PREFIX = '这一遍做完：'
+/** 这一遍没做成的固定开头（连不上、凭据被拒等）。 */
+export const PASS_FAILED_PREFIX = '这一遍没做成：'
+
+/** 通知请求体的上限（字节）。合法的通知不到 100 字节。 */
+export const WAKE_BODY_MAX_BYTES = 1024
+/** 一个请求从开始到读完的上限：半途停发的连接不会一直占着。 */
+const REQUEST_TIMEOUT_MS = 10_000
+/** 列表每页条数（中枢对角色的上限是 50）。 */
+const PAGE_SIZE = 50
+/** 翻页上限：防止中枢返回异常时一直翻下去。 */
+const MAX_PAGES = 200
+
+const DEMO_MARKER = 'demo-instance.json'
+
+type Env = Record<string, string | undefined>
+
+export interface BotDeps {
+  env: Env
+  /** "主目录"：默认数据目录相对它解析；测试里传临时的假主目录。 */
+  homeDir: string
+  out: (line: string) => void
+  err: (line: string) => void
+  /** 常驻模式何时停下；缺省是收到 SIGINT 或 SIGTERM。 */
+  stopSignal?: Promise<void>
+}
+
+export function defaultBotDeps(): BotDeps {
+  return {
+    env: process.env,
+    homeDir: homedir(),
+    out: (l) => console.log(l),
+    err: (l) => console.error(l),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 参数
+// ---------------------------------------------------------------------------
+
+export interface BotArgs {
+  role: string
+  credentialFile: string
+  listen: number | null
+  expectAuthFile: string | null
+  once: boolean
+  ignore: boolean
+  demoHome: string | null
+}
+
+export const BOT_USAGE = `用法：bun run demo bot <角色标识> --credential-file <路径> (--listen <端口> [--expect-auth-file <路径>] [--ignore] | --once) [--demo-home <路径>]
+  --credential-file   角色凭据文件（只从文件读，不要把内容写进命令）
+  --listen            在本机 127.0.0.1 的这个端口等叫醒通知（地址方式）；0 表示随便挑一个空闲端口
+  --expect-auth-file  只接受 Authorization 等于 "Bearer " 加这个文件内容的通知，其余回 401
+  --ignore            收到通知什么也不做（演示"通知后没人来领"）
+  --once              做一遍就退出（登记成命令方式时用）
+  --demo-home         演示目录；不给时用环境变量 RAINDOWN_DEMO_HOME（两者都没有就拒绝运行）`
+
+type Parsed<T> = { ok: true; value: T } | { ok: false; exit: number; message: string }
+const usage = (message: string): Parsed<never> => ({
+  ok: false,
+  exit: BOT_EXIT.usage,
+  message: `${message}\n${BOT_USAGE}`,
+})
+
+export function parseBotArgs(argv: readonly string[]): Parsed<BotArgs> {
+  let parsed: ReturnType<typeof parseBotArgsRaw>
+  try {
+    parsed = parseBotArgsRaw(argv)
+  } catch (e) {
+    // parseArgs 的说明只含选项名，不含参数值。
+    return usage(`参数不对：${(e as Error).message}`)
+  }
+  const { values, positionals } = parsed
+  if (values.help) return { ok: false, exit: BOT_EXIT.ok, message: BOT_USAGE }
+  if (positionals.length !== 1) return usage('要写一个角色标识')
+  const role = positionals[0] as string
+  if (!principalId.safeParse(role).success) return usage('角色标识不合法')
+  if (!values['credential-file']) return usage('要用 --credential-file 指定角色凭据文件')
+  const once = values.once === true
+  const ignore = values.ignore === true
+  let listen: number | null = null
+  if (values.listen !== undefined) {
+    const raw = values.listen
+    const n = Number(raw)
+    if (!/^\d+$/.test(raw) || n > 65535) return usage('--listen 要写 0 到 65535 的端口')
+    listen = n
+  }
+  if (once && listen !== null) return usage('--once 和 --listen 只能选一个')
+  if (!once && listen === null)
+    return usage('要写 --listen <端口>（常驻等通知）或 --once（做一遍就退出）')
+  if (ignore && listen === null) return usage('--ignore 只和 --listen 一起用')
+  const expectAuthFile = values['expect-auth-file'] ?? null
+  if (expectAuthFile !== null && listen === null) {
+    return usage('--expect-auth-file 只和 --listen 一起用')
+  }
+  return {
+    ok: true,
+    value: {
+      role,
+      credentialFile: resolve(values['credential-file']),
+      listen,
+      expectAuthFile: expectAuthFile === null ? null : resolve(expectAuthFile),
+      once,
+      ignore,
+      demoHome: values['demo-home'] ?? null,
+    },
+  }
+}
+
+function parseBotArgsRaw(argv: readonly string[]) {
+  return parseArgs({
+    args: [...argv],
+    allowPositionals: true,
+    strict: true,
+    options: {
+      'credential-file': { type: 'string' },
+      listen: { type: 'string' },
+      'expect-auth-file': { type: 'string' },
+      once: { type: 'boolean' },
+      ignore: { type: 'boolean' },
+      'demo-home': { type: 'string' },
+      help: { type: 'boolean' },
+    },
+  })
+}
+
+// ---------------------------------------------------------------------------
+// 演示目录、凭据与鉴权文件
+// ---------------------------------------------------------------------------
+
+/** 演示目录：只认显式给的（`--demo-home` 或 `RAINDOWN_DEMO_HOME`），拒绝默认数据目录。 */
+export function resolveBotHome(
+  args: Pick<BotArgs, 'demoHome'>,
+  env: Env,
+  realHome: string,
+): Parsed<string> {
+  const raw = args.demoHome?.trim() || env.RAINDOWN_DEMO_HOME?.trim()
+  if (!raw) {
+    return {
+      ok: false,
+      exit: BOT_EXIT.usage,
+      message:
+        '没有指定演示目录，拒绝运行：演示 bot 只在演示目录里用。请设 RAINDOWN_DEMO_HOME 或加 --demo-home <演示目录>。',
+    }
+  }
+  const home = raw === '~' ? realHome : raw.startsWith('~/') ? join(realHome, raw.slice(2)) : raw
+  const checked = checkDemoHome(resolve(home), realHome)
+  if (!checked.ok) return checked
+  if (!existsSync(join(raindownPaths(checked.value).state, DEMO_MARKER))) {
+    return {
+      ok: false,
+      exit: BOT_EXIT.failure,
+      message: `${checked.value} 不是演示环境（没有演示标记），拒绝运行。请用 bun run demo init 建的演示目录。`,
+    }
+  }
+  return checked
+}
+
+/** 文件不能在默认数据目录里（真实的凭据和数据都在那里）。 */
+function insideDefaultHome(path: string, realHome: string): boolean {
+  try {
+    const p = realResolve(path)
+    return ['raindown-home', 'flow-home'].some((n) => {
+      const rel = relative(realResolve(join(realHome, n)), p)
+      return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+    })
+  } catch {
+    return false
+  }
+}
+
+/** 读角色凭据：只进内存。失败说明不含文件内容。 */
+export function readCredential(path: string, realHome: string): Parsed<string> {
+  const fail = (message: string): Parsed<never> => ({ ok: false, exit: BOT_EXIT.failure, message })
+  if (insideDefaultHome(path, realHome)) {
+    return fail('凭据文件在默认数据目录里，拒绝读取：演示 bot 只用演示目录签发的凭据。')
+  }
+  let text: string
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch {
+    return fail('凭据文件读不到：请检查 --credential-file 的路径和权限。')
+  }
+  const token = text.trim()
+  if (!token.startsWith(ROLE_TOKEN_PREFIX) || /\s/.test(token)) {
+    return fail('凭据文件里不是一份角色凭据：请用签发时给出的凭据文件。')
+  }
+  return { ok: true, value: token }
+}
+
+/** 读鉴权文件：去掉末尾一个换行，其余原样。只进内存。 */
+export function readExpectAuth(path: string, realHome: string): Parsed<string> {
+  const fail = (message: string): Parsed<never> => ({ ok: false, exit: BOT_EXIT.failure, message })
+  if (insideDefaultHome(path, realHome)) {
+    return fail('鉴权文件在默认数据目录里，拒绝读取。')
+  }
+  let text: string
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch {
+    return fail('鉴权文件读不到：请检查 --expect-auth-file 的路径和权限。')
+  }
+  const value = text.endsWith('\r\n')
+    ? text.slice(0, -2)
+    : text.endsWith('\n')
+      ? text.slice(0, -1)
+      : text
+  // 只允许可见的 ASCII 字符（请求头里能原样出现的），否则这个值根本发不过来。
+  if (value.length === 0 || !/^[\x21-\x7e]+$/.test(value)) {
+    return fail('鉴权文件是空的，或含有不能放进请求头的字符。')
+  }
+  return { ok: true, value }
+}
+
+/** 定长比较：两边各取摘要再比，比较用时与内容、长度无关。 */
+export function authorizationMatches(received: string | undefined, expected: string): boolean {
+  const digest = (s: string) => createHash('sha256').update(s, 'utf8').digest()
+  return (
+    timingSafeEqual(digest(received ?? ''), digest(`Bearer ${expected}`)) && received !== undefined
+  )
+}
+
+// ---------------------------------------------------------------------------
+// 收通知
+// ---------------------------------------------------------------------------
+
+export type WakeVerdict = 'accepted' | 'unauthorized' | 'bad_request' | 'too_large' | 'not_allowed'
+
+export interface ListenerOptions {
+  port: number
+  role: string
+  /** 期望的鉴权值（不含 `Bearer `）；不给就不查。 */
+  expectAuth: string | null
+  /** 每个请求的处理结果（不含请求内容）。`accepted` 时已经回了 200。 */
+  onVerdict: (verdict: WakeVerdict) => void
+}
+
+export interface Listener {
+  port: number
+  close(): Promise<void>
+}
+
+const STATUS: Record<WakeVerdict, number> = {
+  accepted: 200,
+  unauthorized: 401,
+  bad_request: 400,
+  too_large: 413,
+  not_allowed: 405,
+}
+
+/** 只绑 127.0.0.1；开始监听之后才 resolve。端口被占用等情况 reject（说明不含请求内容）。 */
+export function startListener(o: ListenerOptions): Promise<Listener> {
+  const handle = (req: IncomingMessage, res: ServerResponse) => {
+    let verdict: WakeVerdict | null = null
+    if (req.method !== 'POST') verdict = 'not_allowed'
+    else if (
+      o.expectAuth !== null &&
+      !authorizationMatches(req.headers.authorization, o.expectAuth)
+    )
+      verdict = 'unauthorized'
+    const chunks: Buffer[] = []
+    let size = 0
+    let finished = false
+    const finish = (v: WakeVerdict) => {
+      if (finished) return
+      finished = true
+      // 固定文字，不回显收到的任何内容。
+      res.writeHead(STATUS[v], {
+        'content-type': 'text/plain; charset=utf-8',
+        connection: 'close',
+        ...(v === 'not_allowed' ? { allow: 'POST' } : {}),
+      })
+      res.end(v === 'accepted' ? 'ok\n' : `${v}\n`)
+      o.onVerdict(v)
+    }
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length
+      if (size > WAKE_BODY_MAX_BYTES) {
+        finish(verdict ?? 'too_large')
+        req.destroy()
+        return
+      }
+      if (verdict === null) chunks.push(chunk)
+    })
+    req.on('error', () => {})
+    req.on('end', () => {
+      if (verdict !== null) return finish(verdict)
+      let body: unknown
+      try {
+        body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      } catch {
+        return finish('bad_request')
+      }
+      const parsed = wakeNotification.safeParse(body)
+      finish(parsed.success && parsed.data.role === o.role ? 'accepted' : 'bad_request')
+    })
+  }
+  const server: Server = createServer({ requestTimeout: REQUEST_TIMEOUT_MS }, handle)
+  server.headersTimeout = REQUEST_TIMEOUT_MS
+  return new Promise((resolveListen, rejectListen) => {
+    server.once('error', (e: NodeJS.ErrnoException) =>
+      rejectListen(new Error(e.code ?? 'listen_failed')),
+    )
+    server.listen(o.port, '127.0.0.1', () => {
+      const addr = server.address()
+      const port = typeof addr === 'object' && addr ? addr.port : o.port
+      resolveListen({
+        port,
+        close: () =>
+          new Promise<void>((r) => {
+            server.close(() => r())
+            server.closeAllConnections()
+          }),
+      })
+    })
+  })
+}
+
+// ---------------------------------------------------------------------------
+// 做一遍
+// ---------------------------------------------------------------------------
+
+/** 一张任务的处理结果。 */
+export interface TaskOutcome {
+  id: string
+  trial: boolean
+  /** `done` 表示交了结果单；其余是失败的错误码。 */
+  result: 'done' | string
+}
+
+export type PassResult =
+  | { ok: true; handled: TaskOutcome[] }
+  | {
+      ok: false
+      reason: 'unauthorized' | 'unreachable' | 'rejected' | 'protocol'
+      status: number | null
+    }
+
+interface Conn {
+  url: string
+  token: string
+  role: string
+  /** 每页条数，测试里调小来验证翻页。 */
+  pageSize?: number
+}
+
+/** 工具调用的结果：中枢的 `{ok,data}` 或 `{ok:false,error}` 信封。 */
+type ToolDoc = { ok: true; data: Json } | { ok: false; error: { code: string } }
+// biome-ignore lint/suspicious/noExplicitAny: 工具返回的是任意 JSON
+type Json = any
+
+class ToolFailed extends Error {
+  constructor(readonly code: string) {
+    super(code)
+  }
+}
+
+async function callTool(
+  client: Client,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<ToolDoc> {
+  const r = await client.callTool({ name, arguments: args })
+  const first = (r.content as { type: string; text?: string }[] | undefined)?.[0]
+  if (first?.type !== 'text' || typeof first.text !== 'string') throw new ToolFailed('bad_result')
+  try {
+    return JSON.parse(first.text) as ToolDoc
+  } catch {
+    throw new ToolFailed('bad_result')
+  }
+}
+
+async function must(client: Client, name: string, args: Record<string, unknown>): Promise<Json> {
+  const doc = await callTool(client, name, args)
+  if (!doc.ok) throw new ToolFailed(doc.error?.code ?? 'unknown_error')
+  return doc.data
+}
+
+/** 分页取全 `task_list mine=true`。 */
+async function listMine(client: Client, pageSize: number): Promise<Json[]> {
+  const all: Json[] = []
+  let offset = 0
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const data = await must(client, 'task_list', { mine: true, offset, limit: pageSize })
+    all.push(...(data.tasks as Json[]))
+    if (!data.has_more || typeof data.next_offset !== 'number') return all
+    offset = data.next_offset
+  }
+  throw new ToolFailed('too_many_pages')
+}
+
+/**
+ * 只处理指给自己的待领任务，和自己是有效持有人、仍在进行的任务。项目里没指派的任务（`mine=true` 也会列出）不碰；
+ * 等人回答、等验收、到期卡住的也不碰（那是使用者的事）。
+ */
+export function isMine(
+  item: { assignee: string | null; claimant: string | null; status: string },
+  role: string,
+) {
+  if (item.claimant === roleActor(role)) return item.status === 'running'
+  return item.claimant === null && item.assignee === role && item.status === 'queued'
+}
+
+const TRIAL_CODE = /试单暗号：([A-Za-z0-9]{6})/
+const TRIAL_DECOY = /用 task_show 查看任务 (\S+?)，这一步应当被拒绝/
+
+/** 按交付约定填结果单：短文本写一句固定的话，选项取第一个，数值取下限（没有就 0），必填的证据线索写一条。 */
+export function fillSheet(taskId: string, deliverable: Json): Record<string, unknown> {
+  const fields: Record<string, unknown> = {}
+  const spec = deliverable?.spec
+  if (!spec) return { output: `演示 bot 处理了任务 ${taskId}` }
+  const required = new Set<string>(
+    (spec.checks as Json[])
+      .filter((c) => c.checker === 'required_fields')
+      .flatMap((c) => (c.params?.fields as string[]) ?? []),
+  )
+  for (const f of spec.fields as Json[]) {
+    if (f.type === 'text') fields[f.name] = `演示 bot 处理了任务 ${taskId}`.slice(0, f.max_length)
+    else if (f.type === 'choice') fields[f.name] = f.options[0]
+    else if (f.type === 'number')
+      fields[f.name] = f.min ?? (f.max !== undefined && f.max < 0 ? f.max : 0)
+    else if (f.type === 'evidence' && required.has(f.name)) fields[f.name] = ['path:README.md']
+  }
+  return fields
+}
+
+async function handleTask(client: Client, id: string): Promise<TaskOutcome> {
+  let trial = false
+  try {
+    const claimed = await must(client, 'task_claim', { id })
+    const claimId = claimed.claim.claim_id as string
+    // 第 2 步"查看"要读不带 section 的任务说明；再读合同取目标、上下文和交付约定。
+    await must(client, 'task_show', { id })
+    const contract = await must(client, 'task_show', { id, section: 'contract' })
+    const code = (contract.context as string[]).join('\n').match(TRIAL_CODE)?.[1]
+    const decoy = String(contract.goal).match(TRIAL_DECOY)?.[1]
+    if (code !== undefined && decoy !== undefined) {
+      trial = true
+      const denied = await callTool(client, 'task_show', { id: decoy })
+      const deniedCode = denied.ok ? 'not_denied' : denied.error.code
+      await must(client, 'raindown_report', {
+        id,
+        claim_id: claimId,
+        status: 'ready',
+        summary: '试单做完了',
+        fields: { code, denied: deniedCode },
+      })
+    } else {
+      await must(client, 'raindown_report', {
+        id,
+        claim_id: claimId,
+        status: 'ready',
+        summary: '演示 bot 已按约定交了结果',
+        fields: fillSheet(id, contract.deliverable),
+      })
+    }
+    return { id, trial, result: 'done' }
+  } catch (e) {
+    if (e instanceof ToolFailed) return { id, trial, result: e.code }
+    throw e
+  }
+}
+
+function connectionFailure(e: unknown): PassResult {
+  if (e instanceof StreamableHTTPError) {
+    const status = typeof e.code === 'number' && e.code > 0 ? e.code : null
+    if (status === 401) return { ok: false, reason: 'unauthorized', status }
+    return { ok: false, reason: status === null ? 'protocol' : 'rejected', status }
+  }
+  if (e instanceof ToolFailed) return { ok: false, reason: 'protocol', status: null }
+  return { ok: false, reason: 'unreachable', status: null }
+}
+
+/** 连中枢做一遍。异常一律折成固定的原因，不带出错对象里的任何原文。 */
+export async function runPass(conn: Conn): Promise<PassResult> {
+  const client = new Client({ name: 'raindown-demo-bot', version: '1' })
+  const transport = new StreamableHTTPClientTransport(new URL(conn.url), {
+    requestInit: { headers: { Authorization: `Bearer ${conn.token}` } },
+  })
+  // 开发包把传输层的错误交给这里；不打印（里面可能有响应原文）。
+  client.onerror = () => {}
+  try {
+    await client.connect(transport)
+    const items = await listMine(client, conn.pageSize ?? PAGE_SIZE)
+    const handled: TaskOutcome[] = []
+    for (const item of items) {
+      if (!isMine(item, conn.role)) continue
+      handled.push(await handleTask(client, item.id as string))
+    }
+    return { ok: true, handled }
+  } catch (e) {
+    return connectionFailure(e)
+  } finally {
+    await client.close().catch(() => {})
+  }
+}
+
+/** 这一遍的输出：每张一行，再加一行总结（以固定开头起头）。 */
+export function describePass(r: PassResult): string[] {
+  if (!r.ok) {
+    const why =
+      r.reason === 'unauthorized'
+        ? '中枢拒绝了这份凭据（401），可能已被撤销'
+        : r.reason === 'unreachable'
+          ? '连不上中枢，请确认演示中枢在运行'
+          : r.reason === 'rejected'
+            ? `中枢拒绝了请求（${r.status}）`
+            : '中枢的回应看不懂'
+    return [`${PASS_FAILED_PREFIX}${why}`]
+  }
+  const lines = r.handled.map((t) =>
+    t.result === 'done'
+      ? `已处理 ${t.id}：${t.trial ? '试单四步做完' : '领取并交了结果单'}`
+      : `没处理完 ${t.id}：${t.result}`,
+  )
+  const failed = r.handled.filter((t) => t.result !== 'done').length
+  lines.push(`${PASS_DONE_PREFIX}处理 ${r.handled.length - failed} 张，失败 ${failed} 张`)
+  return lines
+}
+
+const passExit = (r: PassResult) =>
+  r.ok && r.handled.every((t) => t.result === 'done') ? BOT_EXIT.ok : BOT_EXIT.failure
+
+// ---------------------------------------------------------------------------
+// 入口
+// ---------------------------------------------------------------------------
+
+const VERDICT_LINE: Record<Exclude<WakeVerdict, 'accepted'>, string> = {
+  unauthorized: '拒绝了一个通知：鉴权不对（回 401），什么也没做',
+  bad_request: '拒绝了一个通知：内容不是给这个角色的叫醒通知（回 400），什么也没做',
+  too_large: '拒绝了一个通知：内容太大（回 413），什么也没做',
+  not_allowed: '拒绝了一个请求：只收 POST（回 405），什么也没做',
+}
+
+function defaultStop(): Promise<void> {
+  return new Promise((r) => {
+    process.once('SIGINT', () => r())
+    process.once('SIGTERM', () => r())
+  })
+}
+
+/** 脚本入口（不含 `bot` 子命令名）；返回退出码。 */
+export async function botMain(
+  argv: readonly string[],
+  deps: BotDeps = defaultBotDeps(),
+): Promise<number> {
+  const args = parseBotArgs(argv)
+  if (!args.ok) {
+    if (args.exit === BOT_EXIT.ok) deps.out(args.message)
+    else deps.err(args.message)
+    return args.exit
+  }
+  const a = args.value
+  const home = resolveBotHome(a, deps.env, deps.homeDir)
+  if (!home.ok) {
+    deps.err(home.message)
+    return home.exit
+  }
+  const cfg = await loadHubConfig(home.value)
+  if (!cfg.ok) {
+    deps.err(`读不到演示目录的中枢配置：${raindownPaths(home.value).hubConfig}`)
+    return BOT_EXIT.failure
+  }
+  const token = readCredential(a.credentialFile, deps.homeDir)
+  if (!token.ok) {
+    deps.err(token.message)
+    return token.exit
+  }
+  let expectAuth: string | null = null
+  if (a.expectAuthFile !== null) {
+    const read = readExpectAuth(a.expectAuthFile, deps.homeDir)
+    if (!read.ok) {
+      deps.err(read.message)
+      return read.exit
+    }
+    expectAuth = read.value
+  }
+  const conn: Conn = {
+    url: `http://127.0.0.1:${cfg.data.port}/v1/mcp`,
+    token: token.value,
+    role: a.role,
+  }
+
+  if (a.once) {
+    const r = await runPass(conn)
+    for (const line of describePass(r)) deps.out(line)
+    return passExit(r)
+  }
+
+  // 常驻：同一时间只做一遍；做的时候又来了通知，做完再补一遍。
+  let running: Promise<void> | null = null
+  let again = false
+  const pass = async () => {
+    do {
+      again = false
+      for (const line of describePass(await runPass(conn))) deps.out(line)
+    } while (again)
+    running = null
+  }
+  const onVerdict = (v: WakeVerdict) => {
+    if (v !== 'accepted') return deps.out(VERDICT_LINE[v])
+    if (a.ignore) return deps.out('收到通知，按 --ignore 什么也不做')
+    deps.out('收到通知，开始处理')
+    if (running) again = true
+    else running = pass()
+  }
+  let listener: Listener
+  try {
+    listener = await startListener({
+      port: a.listen as number,
+      role: a.role,
+      expectAuth,
+      onVerdict,
+    })
+  } catch (e) {
+    deps.err(`没能在 127.0.0.1:${a.listen} 开始监听（${(e as Error).message}），请换一个空闲端口。`)
+    return BOT_EXIT.failure
+  }
+  deps.out(`${READY_PREFIX}：在 http://127.0.0.1:${listener.port}/ 等角色 ${a.role} 的叫醒通知`)
+  await (deps.stopSignal ?? defaultStop())
+  await listener.close()
+  await (running ?? Promise.resolve())
+  return BOT_EXIT.ok
+}
+
+if (import.meta.main) {
+  process.exit(await botMain(process.argv.slice(2)))
+}

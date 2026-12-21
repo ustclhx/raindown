@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 /**
- * 演示环境脚本（add-local-demo 第 1 节）：`bun run demo <init|start|status|ui|reset|env>`。
+ * 演示环境脚本（add-local-demo 第 1 节）：`bun run demo <init|start|status|ui|reset|env|bot>`。
+ * `bot` 是脚本扮演的常驻 bot（add-bot-access D20），实现在 `demo-bot.ts`。
  *
  * 演示环境是开发和验收用的工具，不是产品功能：独立的数据目录、独立的端口、一个样例项目和一个空的模拟仓库，
  * 不启用主管、不配置通知渠道、不带任何密钥。所有会碰文件或起进程的步骤都先过"拒绝默认数据目录"检查。
@@ -454,6 +455,12 @@ async function cmdEnv(ctx: Ctx): Promise<number> {
   ctx.deps.out(
     '建角色、签发凭据和生成各工具的配置，请按 docs/demo.md 的“当场演示”使用 rd，确保连的是上面这个演示目录。',
   )
+  ctx.deps.out(
+    `网络入口（不在本机起进程的 bot 用，只在这台电脑上能连）：http://127.0.0.1:${port.value}/v1/mcp`,
+  )
+  ctx.deps.out(
+    '用脚本扮演一个 bot 经网络入口接入：bun run demo bot <角色标识> --credential-file=<凭据文件路径> --listen=<端口>（见 docs/demo.md 的“网络入口与叫醒”）。',
+  )
   return EXIT.ok
 }
 
@@ -491,13 +498,19 @@ const USAGE = `用法：bun run demo <子命令>
   start           前台运行演示中枢（Ctrl+C 停止）
   status          查看目录、端口和中枢是否可达
   ui              输出登录演示网页的一次性链接
-  env             输出数据目录、端口、角色页地址和角色会话的启动形式
+  env             输出数据目录、端口、角色页地址、角色会话的启动形式和网络入口地址
+  bot <角色标识> …  脚本扮演的 bot，经网络入口接入（参数见 bun run demo bot --help）
   reset [--yes]   删除并重建演示环境（不带 --yes 只打印将删除的路径）
 环境变量：RAINDOWN_DEMO_HOME（默认 ~/raindown-demo）、RAINDOWN_DEMO_PORT（默认 ${DEFAULT_DEMO_PORT}，仅 init 使用）`
 
 /** 脚本入口；返回退出码。 */
 export async function main(argv: string[], deps: DemoDeps = defaultDeps()): Promise<number> {
   const [sub, ...rest] = argv
+  // 演示 bot 有自己的参数和检查（只认显式给的演示目录），单独处理。
+  if (sub === 'bot') {
+    const { botMain } = await import('./demo-bot.ts')
+    return botMain(rest, { env: deps.env, homeDir: deps.homeDir, out: deps.out, err: deps.err })
+  }
   if (!sub || !(COMMANDS as readonly string[]).includes(sub)) {
     deps.err(sub ? `未知子命令：${sub}\n${USAGE}` : USAGE)
     return EXIT.usage
