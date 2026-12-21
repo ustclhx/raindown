@@ -135,7 +135,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   mandate_json     TEXT,
   branch           TEXT,
   worktree         TEXT,
-  repo_snapshot_json TEXT
+  repo_snapshot_json TEXT,
+  pickup_overdue_seq INTEGER
 );
 CREATE INDEX IF NOT EXISTS tasks_status ON tasks (status, created_seq);
 CREATE INDEX IF NOT EXISTS tasks_workspace ON tasks (workspace, created_seq);
@@ -380,6 +381,12 @@ export const LEDGER_COLUMN_MIGRATIONS: ReadonlyArray<{
     table: 'tasks',
     column: 'repo_snapshot_json',
     ddl: 'ALTER TABLE tasks ADD COLUMN repo_snapshot_json TEXT',
+  },
+  // add-bot-access D13：本轮待领期间没人来领的事件序号；离开待领或再次入队时清空。
+  {
+    table: 'tasks',
+    column: 'pickup_overdue_seq',
+    ddl: 'ALTER TABLE tasks ADD COLUMN pickup_overdue_seq INTEGER',
   },
   // worker-credential-isolation 3.2：节点注册上报的最近一次隔离探针结果。
   {

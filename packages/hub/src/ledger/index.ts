@@ -19,6 +19,8 @@ export {
   openLedger,
   type ProjectionSnapshot,
   type RebuildOptions,
+  type SnapshotWriter,
+  type TaskSnapshot,
   type WakeRecord,
 } from './store.ts'
 export {

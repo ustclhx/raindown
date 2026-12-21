@@ -32,6 +32,7 @@ import {
   isDeliveryTaskEventType,
   isIsolationUnavailable,
   isManagedTask,
+  isQueueEvent,
   isRoleCredential,
   type LedgerEvent,
   type LedgerEventDraft,
@@ -46,6 +47,7 @@ import {
   type PrSubscriptionView,
   parseLedgerEventDraft,
   parseRoleActor,
+  type QueueEvent,
   type RebuildData,
   type ReplyView,
   type Result,
@@ -72,6 +74,8 @@ import {
   type VisibilityTask,
   visibilityTask,
   type WakeOrigin,
+  type WakePlan,
+  wakePlanOf,
   withDeliverableDefaults,
 } from '@raindown/core'
 import type { z } from 'zod'
@@ -193,6 +197,32 @@ export interface WakeRecord {
  */
 export type SubmissionRecord = SubmissionView & { submit_key: string; digest: string }
 
+/**
+ * 写事务内的任务快照（`withTaskSnapshot`）：同一个事务里按序号重读的任务与最近一次入队，
+ * 以及事务内取的当前时间。没人来领的检查（add-bot-access D13）与重试、放回时的叫醒计划（D8"先读后写"）用它。
+ */
+export interface TaskSnapshot {
+  /** 事务内取一次的当前时间（毫秒，账本时钟，可注入）；快照里写入的事件缺省用它作时间。 */
+  now: number
+  /** 即将分配的序号；下面的查询都只看它之前的事件。 */
+  next_seq: number
+  /** 任务的当前投影；任务不存在时为 null。 */
+  task: TaskView | null
+  /** 投影 `tasks.pickup_overdue_seq`：本轮待领期间的没人来领事件序号，没有时为 null。 */
+  pickup_overdue_seq: number | null
+  /** `next_seq` 之前最近一次入队事件（交付任务新建、重试、放回待领）；没有时为 null。 */
+  last_queued: QueueEvent | null
+}
+
+/** 快照回调里写入用的追加：与快照同一个事务，订阅者在外层事务提交之后才收到通知。 */
+export interface SnapshotWriter {
+  /**
+   * 追加事件，返回写入的事件。校验失败时抛出内部中止，整个快照事务回滚，`withTaskSnapshot` 返回这个失败
+   * （回调捕获了它照样回滚）；`at` 缺省为快照的 `now`。只在回调同步执行期间有效，之后调用一律抛错、不写入。
+   */
+  append(drafts: readonly EventInput[], opts: AppendOptions): LedgerEvent[]
+}
+
 /** 每张投影表按主键排序后的行（JSON 字段保持原文）。 */
 export type ProjectionSnapshot = Record<ProjectionTable, Record<string, unknown>[]>
 
@@ -201,6 +231,16 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   append(draft: EventInput, opts: AppendOptions): Result<LedgerEvent>
   /** 在一个事务里依次追加多条事件；任一条不合法则全部不写。 */
   appendMany(drafts: readonly EventInput[], opts: AppendOptions): Result<LedgerEvent[]>
+  /**
+   * 写事务内重读任务与最近入队后再写（add-bot-access D8、D13）：在一个写事务里取快照、调用 `fn`，
+   * `fn` 返回失败、抛错或其中的追加被拒时整体回滚、不通知；成功时提交，订阅者在提交之后按序收到通知。
+   * 写事务期间 `append` / `appendMany` / `withTaskSnapshot` / `rebuild` 一律被拒（`invalid_arguments`），
+   * 只能用给它的 `tx.append`。`fn` 必须同步，返回 Promise 时整笔回滚并返回 `invalid_arguments`。
+   */
+  withTaskSnapshot<T>(
+    taskId: string,
+    fn: (snap: TaskSnapshot, tx: SnapshotWriter) => Result<T>,
+  ): Result<T>
   /** 清空投影并按 seq 重放全部事件，软状态按 D2 重置，最后写入 `hub.rebuilt`。 */
   rebuild(opts?: RebuildOptions): Result<RebuildData>
 
@@ -272,6 +312,11 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   openTasks(workspace: string, limit: number): TaskView[]
   /** 全部 queued 托管任务，按创建先后（created_seq 升序），供租约分配使用；交付任务不派工。 */
   queuedManagedTasks(): ManagedTaskView[]
+  /**
+   * 没人来领的候选（add-bot-access D13，按投影找）：待领、指派了角色、不是试单、本轮还没记过的交付任务编号，
+   * 按建任务先后。是否真的到期由调用方经 `withTaskSnapshot` 在写事务里按最近入队重新判断。
+   */
+  pickupOverdueCandidates(): string[]
   findTaskByIdempotencyKey(key: string): TaskView | null
   /**
    * 看板完成列（add-delivery-tasks D11）：最近结束（done / failed / cancelled）的任务，
@@ -941,6 +986,8 @@ const EVENT_ACTORS: Partial<Record<LedgerEventDraft['type'], readonly string[]>>
   // 角色领取（add-role-claims D10、D11、D13）：换手只给本人；到期、试单观察与结束只由中枢写入。
   'task.handed_off': ['user'],
   'task.claim_expired': ['hub'],
+  // 没人来领（add-bot-access D13）只由中枢写入。
+  'task.pickup_overdue': ['hub'],
   'task.trial_observed': ['hub'],
   'task.trial_finished': ['hub'],
 }
@@ -1097,6 +1144,12 @@ function checkResultsProblem(
   }
   return null
 }
+
+/** 回调返回的是不是 Promise 一类的结果（运行时可能传进异步回调）。 */
+const isThenable = (value: unknown): value is PromiseLike<unknown> =>
+  value !== null &&
+  (typeof value === 'object' || typeof value === 'function') &&
+  typeof (value as { then?: unknown }).then === 'function'
 
 const invalidEvent = (message: string, details?: unknown) =>
   fail('failure', 'invalid_event', message, details)
@@ -1537,6 +1590,89 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       step,
       before,
     )
+  /**
+   * 序号上界 `bound` 之前最近一次入队事件（add-bot-access D13）：写入时上界是即将分配的序号，
+   * 重放时是正在重放的这条事件的序号，重建时不会看到之后已经在表里的事件。
+   */
+  const lastQueueEvent = (taskId: string, bound: number): QueueEvent | null => {
+    const row = get<EventRow>(
+      `SELECT * FROM events WHERE task_id = ? AND seq < ?
+         AND (type IN ('task.created', 'task.requeued')
+              OR (type = 'task.handed_off' AND json_extract(payload_json, '$.mode') = 'release'))
+       ORDER BY seq DESC LIMIT 1`,
+      taskId,
+      bound,
+    )
+    const event = row ? rowToEvent(row) : null
+    return event && isQueueEvent(event) ? (event as QueueEvent) : null
+  }
+  /** 入队事件 `queuedSeq` 之后、上界之前，同一任务有没有过没人来领的事件（查重限本轮）。 */
+  const overdueSince = (taskId: string, queuedSeq: number, bound: number) =>
+    !!get(
+      `SELECT 1 FROM events WHERE task_id = ? AND type = 'task.pickup_overdue'
+         AND seq > ? AND seq < ? LIMIT 1`,
+      taskId,
+      queuedSeq,
+      bound,
+    )
+  /** 即将分配的事件序号（事件表自增，删除被禁止，所以等于已分配的最大值加一）。 */
+  const nextSeq = () =>
+    (get<{ seq: number }>("SELECT seq FROM sqlite_sequence WHERE name = 'events'")?.seq ?? 0) + 1
+
+  /**
+   * 叫醒计划的账本核对（add-bot-access D8"夹带与校验"）：只核对可重放的历史事实——只在交付任务上、
+   * `role` 等于合同指派（放回时是原合同指派，合同不变）、写入者是使用者本人、不是试单对照任务、
+   * 换手只有放回能带；分钟数的范围与整数由事件模式核对。没有这个字段的事件（含旧事件）不受影响。
+   */
+  function wakePlanProblem(
+    draft: LedgerEventDraft,
+    task: { kind: TaskKind } | undefined,
+  ): Result<never> | null {
+    if (
+      draft.type !== 'task.created' &&
+      draft.type !== 'task.requeued' &&
+      draft.type !== 'task.handed_off'
+    ) {
+      return null
+    }
+    const plan: WakePlan | undefined = draft.payload.wake_plan
+    if (plan === undefined) return null
+    if (draft.type === 'task.handed_off' && draft.payload.mode !== 'release') {
+      return invalidEvent('只有放回待领能带叫醒计划，接管和转给角色不能带')
+    }
+    let kind: TaskKind | undefined
+    let assignee: string | null = null
+    let trialPart: string | null = null
+    if (draft.type === 'task.created') {
+      const c = draft.payload.contract
+      kind = c.kind
+      if (c.kind === 'delivery') {
+        assignee = c.assignee ?? null
+        trialPart = c.trial?.part ?? null
+      }
+    } else {
+      kind = task?.kind
+      const meta = draft.task_id === undefined ? undefined : deliveryMeta(draft.task_id)
+      assignee = meta?.assignee ?? null
+      trialPart = meta?.trial_part ?? null
+    }
+    if (kind !== 'delivery') return invalidEvent('叫醒计划只能出现在交付任务上')
+    if (draft.actor !== USER_ACTOR) {
+      return fail(
+        'failure',
+        'actor_mismatch',
+        `叫醒计划只能出现在使用者本人写入的入队事件上（实际为 ${draft.actor}）`,
+        { type: draft.type, actor: draft.actor },
+      )
+    }
+    if (trialPart === 'decoy') return invalidEvent('试单的对照任务不能带叫醒计划')
+    if (assignee === null) return invalidEvent('没有指派的任务不能带叫醒计划')
+    if (plan.role !== assignee) {
+      return invalidEvent('叫醒计划的角色必须是任务的合同指派')
+    }
+    return null
+  }
+
   const hubOnly = (type: string, actor: string) =>
     fail('failure', 'actor_mismatch', `${type} 只接受 hub 身份写入（实际为 ${actor}）`, {
       type,
@@ -1569,6 +1705,7 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     taskId: string,
     status: TaskStatus,
     ts: string,
+    bound: number,
   ): Result<null> {
     const actorId = draft.actor
     const claim = activeClaimRow(taskId)
@@ -1820,6 +1957,27 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
         }
         if (Date.parse(ts) < Date.parse(claim.due_at)) {
           return noLease(status, draft.type, '还没到截止时间，不能写到期')
+        }
+        return ok(null)
+      }
+      case 'task.pickup_overdue': {
+        if (actorId !== 'hub') return hubOnly(draft.type, actorId)
+        // 只用账本里的值核对（D13）：试单不计；最近一次入队、本轮查重都只看上界之前的事件；
+        // 期限取入队事件上记的分钟数，用本条事件自己的时间判断。不读角色文件。
+        if (trial) return invalidEvent('试单不计没人来领')
+        const p = draft.payload
+        const queued = lastQueueEvent(taskId, bound)
+        if (!queued || queued.seq !== p.queued_seq) {
+          return invalidEvent('queued_seq 必须是本条之前最近一次入队事件的序号')
+        }
+        const plan = wakePlanOf(queued)
+        if (plan === null) return invalidEvent('那次入队没有叫醒计划，不计没人来领')
+        if (plan.role !== p.role) return invalidEvent('role 必须等于那次入队的叫醒计划里的角色')
+        if (overdueSince(taskId, queued.seq, bound)) {
+          return invalidEvent('这一轮待领已经记过没人来领')
+        }
+        if (Date.parse(ts) < Date.parse(queued.ts) + plan.pickup_minutes * 60_000) {
+          return noLease(status, draft.type, '还没到等待期限，不能写没人来领')
         }
         return ok(null)
       }
@@ -2090,17 +2248,20 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     )
   }
 
-  /** 写入前的校验：信封、状态机与投影一致性。只读投影，不写任何东西。 */
-  function validate(draft: LedgerEventDraft, ts: string): Result<null> {
+  /**
+   * 写入前的校验：信封、状态机与投影一致性。只读投影，不写任何东西。`bound` 是序号上界：写入时是即将
+   * 分配的序号，重放时是这条事件自己的序号；需要回看历史的核对（没人来领）只看它之前的事件。
+   */
+  function validate(draft: LedgerEventDraft, ts: string, bound: number): Result<null> {
     before = (draft as { seq?: number }).seq ?? Number.MAX_SAFE_INTEGER
     try {
-      return validateAt(draft, ts)
+      return validateAt(draft, ts, bound)
     } finally {
       before = Number.MAX_SAFE_INTEGER
     }
   }
 
-  function validateAt(draft: LedgerEventDraft, ts: string): Result<null> {
+  function validateAt(draft: LedgerEventDraft, ts: string, bound: number): Result<null> {
     const allowed = EVENT_ACTORS[draft.type]
     if (allowed && !allowed.includes(draft.actor)) {
       return fail(
@@ -2133,6 +2294,8 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     if (task !== undefined && draft.workspace !== task.workspace) {
       return invalidEvent(`事件的 workspace ${draft.workspace} 与任务的 ${task.workspace} 不一致`)
     }
+    const planned = wakePlanProblem(draft, task)
+    if (planned !== null) return planned
     // 交付任务上的任务事件走交付校验；收件箱等作用域为 none 的事件照常走下面的通用校验。
     if (
       task?.kind === 'delivery' &&
@@ -2141,7 +2304,7 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       isDeliveryTaskEventType(draft.type)
     ) {
       // 持有规则（有效领取的条数）在应用之后由 holderProblem 核对（add-role-claims D17）。
-      return validateDelivery(draft as DeliveryDraft, draft.task_id, task.status, ts)
+      return validateDelivery(draft as DeliveryDraft, draft.task_id, task.status, ts, bound)
     }
     switch (draft.type) {
       case 'task.done': {
@@ -2760,7 +2923,7 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     )
     if (!parsed.ok) throw new Abort(parsed)
     const draft = parsed.data
-    const valid = validate(draft, ts)
+    const valid = validate(draft, ts, nextSeq())
     if (!valid.ok) throw new Abort(valid)
     const row = insertEvent.get(
       ts,
@@ -2799,35 +2962,130 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     }
   }
 
-  function appendMany(drafts: readonly EventInput[], o: AppendOptions): Result<LedgerEvent[]> {
-    if (drafts.length === 0) return ok([])
+  /**
+   * 本实例正在一笔外层写事务里（普通追加、写事务快照、重建三类公开入口共用）。写事务期间这三类入口
+   * 一律在打开嵌套事务之前被拒绝，只允许快照给的 `tx.append`；提交（或回滚）完成后先解除标志，再通知订阅者，
+   * 订阅者不会收到没有提交的事件。
+   */
+  let writing = false
+  const reentered = (entry: string) =>
+    fail(
+      'usage',
+      'invalid_arguments',
+      `${entry} 不能在另一笔写事务里调用（包括写事务快照的回调、追加的 check、重建）：快照回调里只能用给它的 tx.append`,
+    )
+
+  /** 一笔外层写事务：先占标志再开事务，结束后解除标志；通知由调用方在这之后发。 */
+  function outerWrite<T>(entry: string, fn: () => T): Result<T> {
+    if (writing) return reentered(entry)
+    writing = true
+    try {
+      return inTransaction(fn)
+    } finally {
+      writing = false
+    }
+  }
+
+  /** 事务内：一批事件的核对与写入，不通知。失败时抛出 Abort。 */
+  function appendInTransaction(drafts: readonly EventInput[], o: AppendOptions): LedgerEvent[] {
+    if (drafts.length === 0) return []
     if (o.actors !== undefined && o.actors.length !== drafts.length) {
-      return fail(
-        'usage',
-        'invalid_arguments',
-        `actors 的长度 ${o.actors.length} 与事件数 ${drafts.length} 不一致`,
+      throw new Abort(
+        fail(
+          'usage',
+          'invalid_arguments',
+          `actors 的长度 ${o.actors.length} 与事件数 ${drafts.length} 不一致`,
+        ),
       )
     }
     const ts = iso(o.at)
-    const result = inTransaction(() => {
-      if (o.check) {
-        const checked = o.check()
-        if (!checked.ok) throw new Abort(checked)
-      }
-      trialBatch = { mains: new Map(), decoys: new Set() }
-      try {
-        const written = writeBatch(drafts, o, ts)
-        for (const run of trialBatch.mains.keys()) {
-          if (!trialBatch.decoys.has(run)) {
-            throw new Abort(invalidEvent('试单要成对创建：同一批里先主任务、后诱饵'))
-          }
+    if (o.check) {
+      const checked = o.check()
+      if (!checked.ok) throw new Abort(checked)
+    }
+    trialBatch = { mains: new Map(), decoys: new Set() }
+    try {
+      const written = writeBatch(drafts, o, ts)
+      for (const run of trialBatch.mains.keys()) {
+        if (!trialBatch.decoys.has(run)) {
+          throw new Abort(invalidEvent('试单要成对创建：同一批里先主任务、后诱饵'))
         }
-        return written
-      } finally {
-        trialBatch = null
       }
-    })
+      return written
+    } finally {
+      trialBatch = null
+    }
+  }
+
+  function appendMany(drafts: readonly EventInput[], o: AppendOptions): Result<LedgerEvent[]> {
+    if (writing) return reentered('append / appendMany')
+    if (drafts.length === 0) return ok([])
+    const result = outerWrite('append / appendMany', () => appendInTransaction(drafts, o))
     if (result.ok) notify(result.data)
+    return result
+  }
+
+  function withTaskSnapshot<T>(
+    taskId: string,
+    fn: (snap: TaskSnapshot, tx: SnapshotWriter) => Result<T>,
+  ): Result<T> {
+    const written: LedgerEvent[] = []
+    const result = outerWrite('withTaskSnapshot', () => {
+      const now = nowMs()
+      const next_seq = nextSeq()
+      const row = get<TaskRow>(`${TASK_SELECT} WHERE t.id = ?`, taskId)
+      const overdue = get<{ pickup_overdue_seq: number | null }>(
+        'SELECT pickup_overdue_seq FROM tasks WHERE id = ?',
+        taskId,
+      )
+      const snap: TaskSnapshot = {
+        now,
+        next_seq,
+        task: row ? rowToTask(row) : null,
+        pickup_overdue_seq: overdue?.pickup_overdue_seq ?? null,
+        last_queued: row ? lastQueueEvent(taskId, next_seq) : null,
+      }
+      // 这次快照的写入器只在回调同步执行期间有效；回调退出（含抛错、返回 Promise）立即失效，
+      // 失效后在任何写入之前就拒绝。追加的首次失败记下来：回调吞掉它也要整笔回滚。
+      let live = true
+      let firstFailure: { error: unknown } | null = null
+      const tx: SnapshotWriter = {
+        append(drafts, o) {
+          if (!live) {
+            throw new Error('写事务快照的写入器已失效：只能在回调同步执行期间使用')
+          }
+          try {
+            const events = appendInTransaction(drafts, { ...o, at: o.at ?? now })
+            written.push(...events)
+            return events
+          } catch (err) {
+            firstFailure ??= { error: err }
+            throw err
+          }
+        },
+      }
+      let out: Result<T>
+      try {
+        out = fn(snap, tx)
+      } finally {
+        live = false
+      }
+      if (isThenable(out)) {
+        // 异步回调：之后的续写已被失效的写入器拒绝，吞掉它的拒绝以免变成未处理的异常。
+        out.then(undefined, () => {})
+        throw new Abort(
+          fail(
+            'usage',
+            'invalid_arguments',
+            'withTaskSnapshot 的回调必须是同步函数，事务里不能 await',
+          ),
+        )
+      }
+      if (firstFailure !== null) throw (firstFailure as { error: unknown }).error
+      if (!out.ok) throw new Abort(out)
+      return out.data
+    })
+    if (result.ok) notify(written)
     return result
   }
 
@@ -2890,8 +3148,10 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
   }
 
   function rebuild(o: RebuildOptions = {}): Result<RebuildData> {
+    if (writing) return reentered('rebuild')
     const started = nowMs()
     let replayed: LedgerEvent[] = []
+    writing = true
     try {
       replayed = db.transaction(() => {
         for (const table of PROJECTION_TABLES) run(`DELETE FROM ${table}`)
@@ -2922,7 +3182,7 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
               replay = { ...parsed.data, seq: event.seq, ts: event.ts } as LedgerEvent
             }
             // 重放时同样校验，账本自相矛盾时整体回滚，保留原投影。
-            const valid = validate(replay, replay.ts)
+            const valid = validate(replay, replay.ts, replay.seq)
             if (!valid.ok) throw inconsistent(valid.error)
             apply(replay)
             const held = holderProblem(replay)
@@ -2958,6 +3218,8 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     } catch (err) {
       if (err instanceof Abort) return err.result
       return fail('failure', 'internal_error', `重建失败：${(err as Error).message}`)
+    } finally {
+      writing = false
     }
     notify(replayed)
     const marker = replayed[0] as Extract<LedgerEvent, { type: 'hub.rebuilt' }>
@@ -3034,6 +3296,7 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       return r.ok ? ok(r.data[0] as LedgerEvent) : r
     },
     appendMany,
+    withTaskSnapshot,
     rebuild,
 
     getTask(id) {
@@ -3113,6 +3376,12 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
         ...TERMINAL_STATUSES,
         limit,
       ).map(rowToTask)
+    },
+    pickupOverdueCandidates() {
+      return all<{ id: string }>(
+        `SELECT id FROM tasks WHERE status = 'queued' AND kind = 'delivery' AND assignee IS NOT NULL
+           AND trial_run IS NULL AND pickup_overdue_seq IS NULL ORDER BY created_seq ASC`,
+      ).map((r) => r.id)
     },
     queuedManagedTasks() {
       return all<TaskRow>(

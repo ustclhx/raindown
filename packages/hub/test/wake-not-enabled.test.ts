@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { HubClient, loadPrincipal, openDatabase, raindownPaths } from '@raindown/core'
+import { HubClient, loadPrincipal, ok, openDatabase, raindownPaths } from '@raindown/core'
 import { type RunningHub, runHub } from '../src/index.ts'
+import * as ledgerStore from '../src/ledger/store.ts'
 import {
   cleanRoots,
   commitPrincipals,
@@ -15,6 +16,8 @@ import {
   writePrincipal,
   writeRegistry,
 } from './roles-fixtures.ts'
+import { FakeClock } from './server-fixtures.ts'
+import { createdDraft, overdueDraft, T0 } from './wake-ledger-fixtures.ts'
 
 /**
  * 叫醒"还没打开"（add-bot-access tasks.md "中间版本"）。第 1B 节建立：角色文件可以手写叫醒方式、能被读出来，
@@ -173,6 +176,156 @@ describe('第 1B 节：生产路径不写叫醒计划、不发通知', () => {
     expect(withPlan).toBe(0)
     expect(received).toBe(0)
     expect(existsSync(marker)).toBe(false)
+  })
+})
+
+// ---------- 第 1C 节 ----------
+
+describe('第 1C 节：写事务入口与没人来领没有接上生产路径', () => {
+  test('带计划、已经到期的夹具账本：真实启动、本人建单与重试与放回、推进几个清扫周期后，写事务入口零调用、没有 task.pickup_overdue、接收端零请求；正向对照：同一份夹具直接经入口写得进一条', async () => {
+    let received = 0
+    const receiver = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: () => {
+        received++
+        return new Response('ok')
+      },
+    })
+    cleanups.push(() => receiver.stop(true))
+    await fetch(`http://127.0.0.1:${receiver.port}/wake`, { method: 'POST' })
+    expect(received).toBe(1)
+    received = 0
+
+    const home = await roleHome(roots, 'raindown-wake-off-1c-')
+    writePrincipal(home, 'aa', {
+      name: '地址叫醒',
+      kind: 'automated',
+      workspaces: [WS],
+      wake: { url: `http://127.0.0.1:${receiver.port}/wake`, pickup_minutes: 1 },
+    })
+    commitPrincipals(home)
+    writeRegistry(home, [roleRecord(AA, 'aa', 'automated')])
+    writeCredentialFile(home, AA)
+
+    // 夹具：一张指给 aa、带 1 分钟计划的任务，入队在启动前 10 分钟，早已到期。
+    const paths = raindownPaths(home)
+    mkdirSync(paths.state, { recursive: true })
+    const fixture = await ledgerStore.openLedger(paths.ledgerDb, { now: () => T0 })
+    const queued = fixture.append(
+      createdDraft('t-due', { ws: WS, assignee: 'aa', plan: { role: 'aa', pickup_minutes: 1 } }),
+      { actor: 'user', at: T0 },
+    )
+    if (!queued.ok) throw new Error(queued.error.message)
+    const copy = join(mkdtempSync(join(tmpdir(), 'raindown-wake-off-1c-copy-')), 'ledger.db')
+    roots.push(join(copy, '..'))
+    fixture.backupTo(copy)
+    fixture.close()
+
+    // 数中枢打开的账本上写事务入口的调用次数。
+    let snapshotCalls = 0
+    let opened = 0
+    const original = ledgerStore.openLedger
+    const spy = spyOn(ledgerStore, 'openLedger').mockImplementation(async (...args) => {
+      const store = await original(...args)
+      opened++
+      const inner = store.withTaskSnapshot.bind(store)
+      store.withTaskSnapshot = ((...a: Parameters<typeof inner>) => {
+        snapshotCalls++
+        return inner(...a)
+      }) as typeof store.withTaskSnapshot
+      return store
+    })
+    cleanups.push(() => spy.mockRestore())
+
+    const clock = new FakeClock(T0 + 10 * 60_000)
+    const started = await runHub({
+      home,
+      port: 0,
+      clock,
+      logger: { info() {}, warn() {} },
+      secrets: { watch: false },
+      inbox: { watch: false },
+    })
+    if (!started.ok) throw new Error(started.error.message)
+    const hub: RunningHub = started.data
+    cleanups.push(() => hub.stop())
+    expect(opened).toBeGreaterThan(0)
+    const userToken = readFileSync(paths.hubToken, 'utf8').trim()
+    const cli = new HubClient({
+      home,
+      actor: 'user',
+      token: userToken,
+      fetch: (req) => fetch(new Request(req.url.replace(/^https?:\/\/[^/]+/, hub.url), req)),
+    })
+    const post = async (path: string, token: string, body: unknown) => {
+      const res = await fetch(`${hub.url}${path}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const text = await res.text()
+      if (!res.ok) throw new Error(`${path} ${res.status}`)
+      // biome-ignore lint/suspicious/noExplicitAny: 测试里读任意响应
+      return (JSON.parse(text) as any).data
+    }
+
+    // 本人建单、aa 领取后报失败、本人重试、aa 再领、本人放回。
+    const made = await cli.request('delivery-tasks-create', {
+      workspace: WS,
+      goal: '指给 aa',
+      assignee: 'aa',
+    })
+    if (!made.ok) throw new Error(made.error.code)
+    const id = made.data.task.id
+    const c1 = (await post(`/v1/tasks/${id}/claim`, roleSecret(AA), {})).claim.claim_id
+    await post(`/v1/tasks/${id}/report`, roleSecret(AA), {
+      claim_id: c1,
+      status: 'failed',
+      summary: '做不了',
+      reason: '缺权限',
+    })
+    const retried = await cli.request('tasks-retry', {}, id)
+    expect(retried.ok).toBe(true)
+    const c2 = (await post(`/v1/tasks/${id}/claim`, roleSecret(AA), {})).claim.claim_id
+    const released = await post(`/v1/tasks/${id}/handoff`, userToken, {
+      mode: 'release',
+      seen_claim_id: c2,
+      stop_confirmed: true,
+    })
+    expect(released.task.status).toBe('queued')
+
+    // 推进五个清扫周期（每 30 秒一次），再做一次往返。
+    await clock.advance(5 * 30_000)
+    expect((await cli.status()).ok).toBe(true)
+    await hub.stop()
+
+    const db = await openDatabase(paths.ledgerDb)
+    const rows = db.prepare('SELECT seq, type, payload_json FROM events ORDER BY seq').all() as {
+      seq: number
+      type: string
+      payload_json: string
+    }[]
+    db.close()
+    expect(rows.filter((r) => r.type === 'task.created').length).toBe(2)
+    expect(rows.filter((r) => r.type === 'task.requeued').length).toBe(1)
+    expect(rows.filter((r) => r.type === 'task.pickup_overdue').length).toBe(0)
+    // 账本里唯一的计划是夹具写的那条。
+    const planned = rows.filter((r) => 'wake_plan' in JSON.parse(r.payload_json))
+    expect(planned.map((r) => r.seq)).toEqual([queued.data.seq])
+    expect(snapshotCalls).toBe(0)
+    expect(received).toBe(0)
+
+    // 正向对照：同一份夹具（启动前的副本）直接经入口写得进一条，入口的计数也数得到。
+    const direct = await ledgerStore.openLedger(copy, { now: () => T0 + 10 * 60_000 })
+    const wrote = direct.withTaskSnapshot('t-due', (snap, tx) => {
+      const q = snap.last_queued
+      if (!q) return ok(0)
+      return ok(tx.append([overdueDraft('t-due', q.seq, 'aa', WS)], { actor: 'hub' }).length)
+    })
+    direct.close()
+    expect(wrote.ok && wrote.data).toBe(1)
+    expect(snapshotCalls).toBe(1)
   })
 })
 
