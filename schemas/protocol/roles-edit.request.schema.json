@@ -34,6 +34,42 @@
     "claim_minutes": {
       "type": "number",
       "description": "领取时长（分钟），5–10080，缺省 120"
+    },
+    "wake_url": {
+      "description": "有活时调用这个地址；必须同时给 wake_auth 或 wake_no_auth",
+      "type": "string",
+      "maxLength": 4096
+    },
+    "wake_auth": {
+      "description": "调用地址时的鉴权引用 secret://<路径>（只能和 wake_url 一起给）",
+      "type": "string",
+      "maxLength": 4096
+    },
+    "wake_no_auth": {
+      "description": "调用地址时不带鉴权（只能和 wake_url 一起给）",
+      "type": "boolean"
+    },
+    "wake_command": {
+      "description": "有活时执行这个本机程序（绝对路径）",
+      "type": "string",
+      "maxLength": 4096
+    },
+    "wake_arg": {
+      "description": "命令的参数，按顺序，最多 15 个（只能和 wake_command 一起给）",
+      "maxItems": 64,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 4096
+      }
+    },
+    "wake_self": {
+      "description": "改成自己来：清除叫醒方式（不能和其他叫醒选项一起给）",
+      "type": "boolean"
+    },
+    "pickup_minutes": {
+      "description": "通知后多久没来领就转给你（分钟），1–1440；只给它时保留原来的叫醒目标",
+      "type": "number"
     }
   },
   "additionalProperties": false,

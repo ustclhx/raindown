@@ -1352,6 +1352,30 @@ describe('交付任务的策略识别（add-delivery-tasks D13）', () => {
     expect(RAINDOWN_TOOL_ACTIONS.role_trial_show).toBeUndefined()
   })
 
+  test('试一次叫醒是受保护的 role.manage：命令与工具名都识别出来，通配 auto 不放行（add-bot-access D17）', () => {
+    const viaTool = { tool: 'mcp__raindown__role_wake_test' }
+    // 叫 wake 的角色也一样：角色标识总在固定子命令之后。
+    for (const command of ['raindown role wake aa', 'raindown role wake wake']) {
+      expect(classifyAction({ tool: 'Bash', command })).toEqual(['tool:Bash', 'role.manage'])
+    }
+    expect(classifyAction(viaTool)).toEqual(['tool:mcp__raindown__role_wake_test', 'role.manage'])
+    expect(RAINDOWN_TOOL_ACTIONS.role_wake_test).toBe('role.manage')
+    for (const input of [{ tool: 'Bash', command: 'raindown role wake aa' }, viaTool]) {
+      // 只有一条 scope * action * 的 auto 规则：交给使用者，不自动放行。
+      const wild = judge([rule('*', '*')], input)
+      expect(wild.level).toBe('draft-approve')
+      expect(wild.level === 'auto').toBe(false)
+      expect(judge([rule('*', 'role.manage')], input).level).toBe('draft-approve')
+    }
+    // 正向对照：具体 scope、精确写出 role.manage 的 auto 规则才放行。
+    expect(
+      judge([rule('dev', 'role.manage'), rule('dev', 'tool:Bash')], {
+        tool: 'Bash',
+        command: 'raindown role wake aa',
+      }).level,
+    ).toBe('auto')
+  })
+
   test('换手命令识别为受保护的 delivery.handoff：只有通配 auto 时交给使用者，精确规则才放行（add-role-claims 5.6）', () => {
     const commands = [
       'raindown task handoff t-1 --mode takeover --seen-claim c-0123456789abcdef --confirm-stopped',

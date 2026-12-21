@@ -179,12 +179,12 @@
 
 ## 3B-1. 试一次叫醒、编辑选项与展示（难，与 3B-2 同次合并）
 
-- [ ] 3B1.1 试一次叫醒：`ENDPOINTS` 加 `role-wake-test`（守卫表一行，D3）、操作 `role_wake_test`（`userOnly`，`cli/test/user-only-guard.test.ts` 有效样例）、命令 `raindown role wake <标识>`（超时 45 秒）；只返回方式、结果码、用时、排查提示；路由挂在 `hub/src/app.ts`。
-- [ ] 3B1.2 `role add/edit` 的公开选项按 D16 显式定义（`--wake-url=`、`--wake-auth=`、`--wake-no-auth`、`--wake-command=`、`--wake-arg=`、`--wake-self`、`--pickup-minutes`），操作输入经 `applyWakeEdit`。真实命令行测试：`--wake-arg=--mode=a`、`--wake-arg='two words'`、`--wake-arg="it's"` 原样写进文件并原样交给进程；分开写的 `--wake-arg --mode=a` 报用法错误；地址切换不写鉴权选项报用法错误、写了能保存；第 16 个 `--wake-arg` 被拒。
-- [ ] 3B1.3 `role_show` 输出 `wake` 与 `recent_wakes`（不含设置指纹）；会话绑定视图、任务历史、工具输出不含它们。
-- [ ] 3B1.4 策略：`raindown role wake` 与工具 `role_wake_test` → `role.manage`，通配规则不自动放行。
-- [ ] 3B1.5 `role-identity`"已有叫 wake 的角色"的命令部分。
-- [ ] 3B1.6 **先于 3B-2 交付**：试单结果 `showRoleTrialData`（`core/src/ledger/protocol.ts` 第 2113–2153 行）加叫醒情况与观察的响应模式（D16 五个分支的枚举与字段），重生成 `schemas/`；`core/src/ops/roles.ts` 第 367–399 行试单结果的命令行显示加这两项的文字。用固定值的夹具测模式和显示；真实的值由 3B-2 填。
+- [x] 3B1.1 试一次叫醒：`ENDPOINTS` 加 `role-wake-test`（守卫表一行，D3）、操作 `role_wake_test`（`userOnly`，`cli/test/user-only-guard.test.ts` 有效样例）、命令 `raindown role wake <标识>`（超时 45 秒）；只返回方式、结果码、用时、排查提示；路由挂在 `hub/src/app.ts`。
+- [x] 3B1.2 `role add/edit` 的公开选项按 D16 显式定义（`--wake-url=`、`--wake-auth=`、`--wake-no-auth`、`--wake-command=`、`--wake-arg=`、`--wake-self`、`--pickup-minutes`），操作输入经 `applyWakeEdit`。真实命令行测试：`--wake-arg=--mode=a`、`--wake-arg='two words'`、`--wake-arg="it's"` 原样写进文件并原样交给进程；分开写的 `--wake-arg --mode=a` 报用法错误；地址切换不写鉴权选项报用法错误、写了能保存；第 16 个 `--wake-arg` 被拒。
+- [x] 3B1.3 `role_show` 输出 `wake` 与 `recent_wakes`（不含设置指纹）；会话绑定视图、任务历史、工具输出不含它们。
+- [x] 3B1.4 策略：`raindown role wake` 与工具 `role_wake_test` → `role.manage`，通配规则不自动放行。
+- [x] 3B1.5 `role-identity`"已有叫 wake 的角色"的命令部分。
+- [x] 3B1.6 **先于 3B-2 交付**：试单结果 `showRoleTrialData`（`core/src/ledger/protocol.ts` 第 2113–2153 行）加叫醒情况与观察的响应模式（D16 五个分支的枚举与字段），重生成 `schemas/`；`core/src/ops/roles.ts` 第 367–399 行试单结果的命令行显示加这两项的文字。用固定值的夹具测模式和显示；真实的值由 3B-2 填。
 
 ## 3B-2. 写入点、接线与启用（难，与 3B-1 同次合并）
 

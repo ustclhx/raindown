@@ -317,8 +317,8 @@ describe('收回能力与输出（D2、D3）', () => {
 })
 
 describe('命令清单', () => {
-  // 第 6 节加了试单的两个命令；第 9B 节加了签发与生成配置。
-  test('角色与令牌相关的命令只有这十三个；签发角色凭据的只有 role credential issue', () => {
+  // 第 6 节加了试单的两个命令；第 9B 节加了签发与生成配置；add-bot-access 3B-1 加了试一次叫醒。
+  test('角色与令牌相关的命令只有这十四个；签发角色凭据的只有 role credential issue', () => {
     const names = commands
       .map((c) => c.name)
       .filter((n) => /^(role|hub token)\b/.test(n))
@@ -338,6 +338,7 @@ describe('命令清单', () => {
         'role show',
         'role trial show',
         'role trial start',
+        'role wake',
       ].sort(),
     )
     expect(

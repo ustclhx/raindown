@@ -83,6 +83,8 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   // 试单（第 6 节）：只给本人；表里只验到"没有这个角色 / 这一轮"，成功路径见 POSITIVE_ELSEWHERE。
   'role-trials-create': row('404 role_not_found', UO, UO, SD, UO, F, F, U),
   'role-trials-show': row('404 not_found', UO, UO, SD, UO, F, F, U),
+  // 试一次叫醒（add-bot-access D3、D12）：只给本人，本人那格是试发结果；被拒的格子不交给发送入口。
+  'role-wake-test': row('200', UO, UO, SD, UO, F, F, U),
   'ui-login-code': row('201', UO, UO, SD, UO, F, F, U),
   'telegram-link-code': row('500 channel_unavailable', UO, UO, SD, UO, F, F, U),
   'telegram-unlink': row('200', UO, UO, SD, UO, F, F, U),

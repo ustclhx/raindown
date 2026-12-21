@@ -328,6 +328,7 @@ describe('交付任务的接口登记（D8、D12、D13）', () => {
       'role-credentials-revoke',
       'role-trials-create',
       'role-trials-show',
+      'role-wake-test',
       'roles-add',
       'roles-edit',
       'roles-list',

@@ -3,6 +3,7 @@ import {
   type AddRoleRequest,
   type AffectedGroup,
   type AffectedTasksView,
+  applyWakeEdit,
   checkPrincipalRemovable,
   createPrincipal,
   type EditRoleData,
@@ -28,6 +29,9 @@ import {
   redactSecrets,
   removePrincipalFile,
   type ShowRoleData,
+  type WakeConfig,
+  type WakeEditInput,
+  type WakeRecentRecord,
 } from '@raindown/core'
 import type { LedgerStore } from '../ledger/store.ts'
 import type { HubTokenStore } from '../server/tokens.ts'
@@ -48,6 +52,11 @@ export interface PrincipalServiceDeps {
   tokens: HubTokenStore
   ledger: Pick<LedgerStore, 'roleCredentialKind' | 'roleHeldTasks'> &
     Pick<TrialLedger, 'appendMany' | 'trialRun' | 'roleOpenTrialRuns'>
+  /**
+   * 这个角色最近的叫醒记录（add-bot-access D12，取自叫醒发送器的 `recent`，不含设置指纹）。
+   * 只出现在本人看的 `show` 里；不提供时为空。
+   */
+  recentWakes?: (id: string) => WakeRecentRecord[]
 }
 
 export interface PrincipalService {
@@ -107,6 +116,30 @@ const GROUP_ORDER: readonly AffectedGroup[] = [
   'expired',
   'assigned',
 ]
+
+/** 请求里的叫醒选项（D16 的操作输入字段）；其余字段照旧交给角色文件的写入。 */
+function splitWake<T extends WakeEditInput>(
+  req: T,
+): { wake: WakeEditInput; rest: Omit<T, keyof WakeEditInput> } {
+  const {
+    wake_url,
+    wake_auth,
+    wake_no_auth,
+    wake_command,
+    wake_arg,
+    wake_self,
+    pickup_minutes,
+    ...rest
+  } = req
+  return {
+    wake: { wake_url, wake_auth, wake_no_auth, wake_command, wake_arg, wake_self, pickup_minutes },
+    rest,
+  }
+}
+
+/** 保存后的叫醒方式给本人看：自己来为 null。 */
+const wakeOf = (wake: WakeConfig | undefined): WakeConfig | null =>
+  wake === undefined ? null : structuredClone(wake)
 
 export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalService {
   const { home, tokens, ledger } = deps
@@ -215,26 +248,58 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
         role:
           read.state === 'ok' ? summary(id, read.principal, []) : summary(id, null, read.problems),
         credentials: tokens.roleCredentials(id).map(credentialView),
+        // 叫醒设置与最近记录只在这个本人专用的响应里（D7、D12）。
+        wake: read.state === 'ok' ? wakeOf(read.principal.wake) : null,
+        recent_wakes: deps.recentWakes?.(id) ?? [],
       })
     },
 
     add(req) {
-      const { id, ...input } = req
+      const { wake: wakeInput, rest } = splitWake(req)
+      const { id, ...input } = rest
+      // 叫醒选项按 D7 的编辑语义组装（新建时没有旧值）；用法错误在写文件之前返回。
+      const wake = applyWakeEdit(undefined, wakeInput)
+      if (!wake.ok) return Promise.resolve(wake)
       return tokens.exclusive(async () => {
-        const created = await createPrincipal(home, id, input, kindEvidence)
-        return created.ok ? ok({ role: created.data }) : created
+        const created = await createPrincipal(
+          home,
+          id,
+          { ...input, ...(wake.data ? { wake: wake.data } : {}) },
+          kindEvidence,
+        )
+        return created.ok ? ok({ role: created.data, wake: wakeOf(created.data.wake) }) : created
       })
     },
 
     edit(id, req) {
+      const { wake: wakeInput, rest } = splitWake(req)
       return tokens.exclusive(async () => {
-        const edited = await editPrincipal(home, id, req, kindEvidence)
+        // 旧值取此刻合法的角色文件（只改时长要沿用原目标）；文件不合法时按没有叫醒方式处理。
+        const current = await readPrincipal(home, id)
+        const wake = applyWakeEdit(
+          current.state === 'ok' ? current.principal.wake : undefined,
+          wakeInput,
+        )
+        if (!wake.ok) {
+          if (current.state === 'absent') return notFound(id)
+          return wake
+        }
+        const edited = await editPrincipal(
+          home,
+          id,
+          { ...rest, ...(wake.data === undefined ? {} : { wake: wake.data }) },
+          kindEvidence,
+        )
         if (!edited.ok) return edited
         const { before, after } = edited.data
         const dropped = before
           ? before.workspaces.filter((ws) => !after.workspaces.includes(ws))
           : []
-        return ok({ role: after, affected: dropped.length > 0 ? affected(id, dropped) : [] })
+        return ok({
+          role: after,
+          wake: wakeOf(after.wake),
+          affected: dropped.length > 0 ? affected(id, dropped) : [],
+        })
       })
     },
 

@@ -9,6 +9,8 @@ import type {
   PrincipalView,
   RoleCredentialView,
   RoleSummaryView,
+  RoleWakeTestData,
+  RoleWakeView,
   ShowRoleTrialData,
   TrialCapability,
   TrialWakeView,
@@ -23,6 +25,13 @@ import {
   type NetworkAgentTool,
   renderAgentConfig,
 } from '../principals/agent-config.ts'
+import {
+  PICKUP_MINUTES_MAX,
+  PICKUP_MINUTES_MIN,
+  WAKE_COMMAND_ARGS_MAX,
+} from '../principals/types.ts'
+import { WAKE_TEST_CLI_TIMEOUT_MS, type WakeEditInput } from '../principals/wake.ts'
+import type { WakeRecentRecord } from '../principals/wake-result.ts'
 import { fail, ok } from '../result.ts'
 import { roleSessionToolNames } from './binding.ts'
 import { defineOperation, type OpContext, requireUser } from './operation.ts'
@@ -82,6 +91,35 @@ function describeRole(role: PrincipalView): string {
   ].join('\n')
 }
 
+/** 叫醒方式的一段文字（只给本人看）：调用哪个地址、带不带鉴权，或执行哪条命令；等多久转给你。 */
+export function describeWake(wake: RoleWakeView | null): string {
+  if (wake === null) return '叫醒方式：自己来（中枢不通知它，它自己按时来领）'
+  const target =
+    'url' in wake
+      ? `调用地址 ${wake.url}（${wake.authorization ? `鉴权 ${wake.authorization}` : '不带鉴权'}）`
+      : `执行本机命令 ${JSON.stringify(wake.command)}`
+  return `叫醒方式：有活时${target}；通知后 ${wake.pickup_minutes} 分钟没人来领就转给你`
+}
+
+const WAKE_TRIGGER_LABEL: Record<WakeRecentRecord['trigger'], string> = {
+  auto: '有活时自动发',
+  test: '试一次',
+}
+
+const recentWakeLine = (r: WakeRecentRecord) =>
+  [
+    `  ${r.started_at}`,
+    WAKE_TRIGGER_LABEL[r.trigger],
+    r.method === 'url' ? '调用地址' : '执行命令',
+    r.result === null ? '还在进行' : `结果 ${r.result}`,
+    r.duration_ms === null ? '' : `用时 ${r.duration_ms} 毫秒`,
+    r.triggers.length > 0
+      ? `任务 ${r.triggers.map((t) => t.task_id).join('、')}${r.more_triggers > 0 ? ` 等另外 ${r.more_triggers} 个` : ''}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('  ')
+
 const summaryLine = (r: RoleSummaryView) =>
   r.role
     ? `${r.id}  ${r.role.name}  ${kindLabel(r.role.kind)}  项目 ${r.role.workspaces.join('、')}  有效凭据 ${r.active_credentials}${r.last_used_at ? `  最近使用 ${r.last_used_at}` : ''}`
@@ -114,6 +152,47 @@ const fields = {
   claim_minutes: z.number().meta({ description: '领取时长（分钟），5–10080，缺省 120' }),
 }
 
+/**
+ * 叫醒选项（add-bot-access D16）：按名字显式定义，命令行生成 `--wake-url=`、`--wake-auth=`、`--wake-no-auth`、
+ * `--wake-command=`、`--wake-arg=`（可写多次）、`--wake-self`、`--pickup-minutes`。
+ * 组装成角色文件格式由中枢用 `applyWakeEdit` 完成，这里不另写规则。
+ */
+const wakeOptions = {
+  wake_url: z.string().max(4096).optional().meta({
+    description:
+      '有活时调用这个地址，写成 --wake-url=<地址>；必须同时写 --wake-auth=secret://<路径> 或 --wake-no-auth',
+  }),
+  wake_auth: z.string().max(4096).optional().meta({
+    description:
+      '调用地址时带的鉴权引用，写成 --wake-auth=secret://<路径>（先用 raindown secrets set 存好密钥）',
+  }),
+  wake_no_auth: z.boolean().optional().meta({ description: '调用地址时不带鉴权' }),
+  wake_command: z.string().max(4096).optional().meta({
+    description: '有活时执行这个本机程序，写成 --wake-command=<绝对路径>',
+  }),
+  wake_arg: z
+    .array(z.string().max(4096))
+    .max(64)
+    .optional()
+    .meta({
+      description: `命令的一个参数，写成 --wake-arg=<参数>（等号不能省），可以写多次，最多 ${WAKE_COMMAND_ARGS_MAX} 个`,
+    }),
+  wake_self: z
+    .boolean()
+    .optional()
+    .meta({ description: '改成自己来：不再通知它（不能和其他叫醒选项一起写）' }),
+  pickup_minutes: z
+    .number()
+    .optional()
+    .meta({
+      description: `通知后多久没人来领就转给你（分钟），${PICKUP_MINUTES_MIN}–${PICKUP_MINUTES_MAX}，缺省 15；只写它时保留原来的叫醒目标`,
+    }),
+}
+
+/** 操作输入里的叫醒选项原样交给中枢；没写的不带。 */
+const wakeRequest = (input: WakeEditInput): WakeEditInput =>
+  Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined))
+
 export const roleListOp = defineOperation({
   name: 'role_list',
   cli: 'role list',
@@ -145,12 +224,18 @@ export const roleShowOp = defineOperation({
     if (!denied.ok) return denied
     return client(ctx).request('roles-show', undefined, { id: input.id })
   },
-  human: ({ role, credentials }) =>
+  human: ({ role, credentials, wake, recent_wakes }) =>
     [
       role.role ? describeRole(role.role) : summaryLine(role),
+      role.role ? describeWake(wake) : '',
       `凭据（有效 ${role.active_credentials} 份）：`,
       ...(credentials.length > 0 ? credentials.map(credentialLine) : ['  还没有签发过凭据']),
-    ].join('\n'),
+      ...(recent_wakes.length > 0
+        ? ['最近的叫醒（中枢重启后清空）：', ...recent_wakes.map(recentWakeLine)]
+        : []),
+    ]
+      .filter(Boolean)
+      .join('\n'),
 })
 
 export const roleAddOp = defineOperation({
@@ -165,6 +250,7 @@ export const roleAddOp = defineOperation({
     workspace: fields.workspace,
     can: fields.can.optional(),
     claim_minutes: fields.claim_minutes.optional(),
+    ...wakeOptions,
   }),
   positional: ['id'],
   userOnly: true,
@@ -176,22 +262,22 @@ export const roleAddOp = defineOperation({
       workspace: string[]
       can?: string[]
       claim_minutes?: number
-    },
+    } & WakeEditInput,
     ctx,
   ) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied
     const { workspace, ...rest } = input
-    return client(ctx).request('roles-add', { ...rest, workspaces: workspace })
+    return client(ctx).request('roles-add', { ...wakeRequest(rest), workspaces: workspace })
   },
-  human: ({ role }) => `已建好角色：${describeRole(role)}`,
+  human: ({ role, wake }) => `已建好角色：${describeRole(role)}\n${describeWake(wake)}`,
 })
 
 export const roleEditOp = defineOperation({
   name: 'role_edit',
   cli: 'role edit',
   summary:
-    '修改角色的名字、类别、项目、能力或领取时长，下一次调用就生效（只限使用者本人；标识不能改）',
+    '修改角色的名字、类别、项目、能力、领取时长或叫醒方式，下一次调用就生效（只限使用者本人；标识不能改）',
   input: z.strictObject({
     id: roleId,
     name: fields.name.optional(),
@@ -202,6 +288,7 @@ export const roleEditOp = defineOperation({
       description: '收回全部另开的能力（不能和 --can 一起用）；省略 --can 时能力保持不变',
     }),
     claim_minutes: fields.claim_minutes.optional(),
+    ...wakeOptions,
   }),
   positional: ['id'],
   userOnly: true,
@@ -214,7 +301,7 @@ export const roleEditOp = defineOperation({
       can?: string[]
       clear_can?: boolean
       claim_minutes?: number
-    },
+    } & WakeEditInput,
     ctx,
   ) => {
     const denied = requireUser(ctx)
@@ -226,15 +313,17 @@ export const roleEditOp = defineOperation({
     return client(ctx).request(
       'roles-edit',
       {
-        ...rest,
+        ...wakeRequest(rest),
         ...(clear_can ? { can: [] } : {}),
         ...(workspace === undefined ? {} : { workspaces: workspace }),
       },
       { id },
     )
   },
-  human: ({ role, affected }) =>
-    [`已修改角色：${describeRole(role)}`, describeAffected(affected)].filter(Boolean).join('\n'),
+  human: ({ role, wake, affected }) =>
+    [`已修改角色：${describeRole(role)}`, describeWake(wake), describeAffected(affected)]
+      .filter(Boolean)
+      .join('\n'),
 })
 
 export const roleRemoveOp = defineOperation({
@@ -314,6 +403,33 @@ export const roleCredentialRevokeOp = defineOperation({
     ]
       .filter(Boolean)
       .join('\n'),
+})
+
+const WAKE_METHOD_TEXT = { url: '调用地址', command: '执行本机命令' } as const
+
+export const roleWakeTestOp = defineOperation({
+  name: 'role_wake_test',
+  cli: 'role wake',
+  summary:
+    '按角色登记的叫醒方式试一次叫醒，等结束后告诉你结果码、用时和排查提示（只限使用者本人；不显示命令输出和对方的响应）',
+  input: z.strictObject({ id: roleId }),
+  positional: ['id'],
+  userOnly: true,
+  run: async (input: { id: string }, ctx) => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    // 命令方式最长 30 秒加 2 秒宽限，命令行等 45 秒（D12）。
+    return new HubClient({ ...ctx, timeoutMs: WAKE_TEST_CLI_TIMEOUT_MS }).request(
+      'role-wake-test',
+      {},
+      { id: input.id },
+    )
+  },
+  human: (r: RoleWakeTestData) =>
+    [
+      `试了一次叫醒（${WAKE_METHOD_TEXT[r.method]}）：${r.result === 'ok' ? '成功' : `没成功，结果 ${r.result}`}，用时 ${r.duration_ms} 毫秒。`,
+      r.hint,
+    ].join('\n'),
 })
 
 export const roleTrialStartOp = defineOperation({
