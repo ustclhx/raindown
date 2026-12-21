@@ -466,6 +466,8 @@ describe('端点清单与 JSON Schema 导出', () => {
       'POST /v1/tasks/:id/accept',
       'POST /v1/tasks/:id/return',
       'GET /v1/events',
+      'POST /v1/mcp',
+      'GET /v1/mcp',
       'POST /v1/nodes',
       'GET /v1/nodes',
       'POST /v1/nodes/:id/isolation-notices',
@@ -485,7 +487,7 @@ describe('端点清单与 JSON Schema 导出', () => {
     expect(Object.values(ENDPOINTS).filter((d) => !d.auth)).toHaveLength(1)
   })
 
-  test('每个接口都声明角色凭据能否调用；按范围放行的只有八个（add-role-claims D4）', () => {
+  test('每个接口都声明角色凭据能否调用；按范围放行的只有十个（add-role-claims D4，add-bot-access 加网络入口两条）', () => {
     for (const def of Object.values(ENDPOINTS)) {
       expect(ENDPOINT_ROLE_ACCESS).toContain(def.role)
     }
@@ -502,6 +504,8 @@ describe('端点清单与 JSON Schema 导出', () => {
         'delivery-tasks-create',
         'kb-search',
         'kb-get',
+        'mcp',
+        'mcp-stream',
       ].sort(),
     )
   })
@@ -521,8 +525,17 @@ describe('端点清单与 JSON Schema 导出', () => {
     ]) {
       expect(files).toContain(f)
     }
-    for (const name of Object.keys(ENDPOINTS) as EndpointName[]) {
-      expect(files).toContain(`protocol/${name}.response.schema.json`)
+    for (const [name, def] of Object.entries(ENDPOINTS) as [
+      EndpointName,
+      { envelope?: string },
+    ][]) {
+      // 网络入口（envelope: 'mcp'）不用 /v1 信封，只导出一条指向 MCP 规范的说明
+      if (def.envelope === 'mcp') {
+        expect(files).toContain(`protocol/${name}.schema.json`)
+        expect(files).not.toContain(`protocol/${name}.response.schema.json`)
+      } else {
+        expect(files).toContain(`protocol/${name}.response.schema.json`)
+      }
     }
   })
 

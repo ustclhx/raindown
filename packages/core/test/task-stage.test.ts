@@ -10,11 +10,13 @@ import {
   isWaitingHumanStage,
   type LedgerEvent,
   ledgerEvent,
+  PICKUP_OVERDUE_STAGE_NOTE,
   TASK_STAGE_LABELS,
   type TaskStage,
   type TaskView,
   taskStage,
   taskStageFilter,
+  taskStageNote,
   taskStageSchema,
   taskView,
 } from '../src/index.ts'
@@ -641,5 +643,90 @@ describe('任务阶段', () => {
       }
       expect(boardColumn(task({ status: 'done' }), null)).toBe('done')
     })
+  })
+})
+
+describe('通知后没人来领（add-bot-access D17 第 3 条）', () => {
+  const pickTask = (status: TaskView['status']): TaskView =>
+    task({
+      status,
+      contract: {
+        kind: 'delivery',
+        goal: '整理对比表',
+        workspace: 'ws/product-res',
+        owner: 'user',
+        deliverable: 'general',
+        assignee: 'aa',
+      },
+      started_at: null,
+    })
+  const overdue = (seq: number) =>
+    event(seq, 'task.pickup_overdue', { queued_seq: 1, role: 'aa' }, 'hub')
+  const claimId = 'c-00000000000000aa'
+  const claimed = (seq: number) =>
+    event(
+      seq,
+      'task.claimed',
+      {
+        claim_id: claimId,
+        claimant: 'role:aa',
+        credential: { id: 'tok_000000000001', role_id: 'aa', kind: 'automated', delegate: false },
+        due_at: '2026-10-24T09:00:00.000Z',
+      },
+      'role:aa',
+    )
+  const released = (seq: number) =>
+    event(
+      seq,
+      'task.handed_off',
+      {
+        mode: 'release',
+        from_claim_id: claimId,
+        previous_claim_id: claimId,
+        previous_claimant: 'role:aa',
+        stop_confirmed_claim_id: claimId,
+        to_claim: null,
+      },
+      'user',
+    )
+  const rows: [string, TaskView, LedgerEvent[], TaskStage | null, BoardColumn][] = [
+    ['待领、没记过', pickTask('queued'), [], 'unclaimed', 'todo'],
+    [
+      '待领、本轮没人来领',
+      pickTask('queued'),
+      [overdue(2)],
+      'waiting-human-reassign',
+      'waiting_you',
+    ],
+    ['没人来领之后被领走', pickTask('running'), [overdue(2), claimed(3)], 'working', 'doing'],
+    [
+      '上一轮没人来领、放回后的新一轮还没到期',
+      pickTask('queued'),
+      [overdue(2), claimed(3), released(4)],
+      'unclaimed',
+      'todo',
+    ],
+    [
+      '新一轮也没人来领',
+      pickTask('queued'),
+      [overdue(2), claimed(3), released(4), overdue(5)],
+      'waiting-human-reassign',
+      'waiting_you',
+    ],
+  ]
+  test.each(rows)('%s：阶段与分列', (_name, t, events, stage, col) => {
+    expect(taskStage(t, null, { events })).toBe(stage)
+    expect(boardColumn(t, stage)).toBe(col)
+  })
+
+  test('说明：待领的"等你安排"是"通知后没人来领"；领取到期的"等你安排"与其他阶段没有说明', () => {
+    expect(PICKUP_OVERDUE_STAGE_NOTE).toBe('通知后没人来领')
+    expect(taskStageNote(pickTask('queued'), 'waiting-human-reassign')).toBe('通知后没人来领')
+    expect(taskStageNote(pickTask('blocked'), 'waiting-human-reassign')).toBeNull()
+    for (const stage of taskStageSchema.options) {
+      if (stage === 'waiting-human-reassign') continue
+      expect([stage, taskStageNote(pickTask('queued'), stage)]).toEqual([stage, null])
+    }
+    expect(taskStageNote(pickTask('queued'), null)).toBeNull()
   })
 })

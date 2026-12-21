@@ -9,7 +9,13 @@ export interface CellRequest {
   path: string
   method?: string
   body?: unknown
+  /** 额外的请求头（网络入口要双 Accept）。 */
+  headers?: Record<string, string>
 }
+
+/** 网络入口那两行用的请求：合法的 tools/list 与双 Accept（add-bot-access D3）。 */
+export const MCP_LIST_ID = 'guard-list-1'
+export const MCP_ACCEPT = { Accept: 'application/json, text/event-stream' }
 
 type Prepare = (h: GuardHub, caller: CallerName, shared: Shared) => Promise<CellRequest>
 
@@ -135,4 +141,9 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
   'merge-requests-create': async () => post('/v1/merge-requests'),
   'supervisor-respond': async () => post('/v1/supervisor/respond'),
   'leases-ack-reply': async () => post('/v1/leases/l-none/ack-reply'),
+  mcp: async () => ({
+    ...post('/v1/mcp', { jsonrpc: '2.0', id: MCP_LIST_ID, method: 'tools/list' }),
+    headers: MCP_ACCEPT,
+  }),
+  'mcp-stream': async () => ({ path: '/v1/mcp', headers: MCP_ACCEPT }),
 }

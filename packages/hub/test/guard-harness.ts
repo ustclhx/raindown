@@ -8,7 +8,9 @@ import {
   fillPath,
   raindownPaths,
 } from '@raindown/core'
+import { handleRoleMcpHttp } from '@raindown/mcp'
 import { type RunningHub, runHub } from '../src/index.ts'
+import type { McpEntryTrace } from '../src/mcp-entry/index.ts'
 import type { CallerName } from './guard-table.ts'
 import {
   credId,
@@ -52,8 +54,14 @@ export interface GuardHub {
   call(
     path: string,
     caller: CallerName,
-    o?: { method?: string; body?: unknown; raw?: string },
+    o?: { method?: string; body?: unknown; raw?: string; headers?: Record<string, string> },
   ): Promise<Reply>
+  /** 网络入口把请求交给角色服务的次数（被拒的格子应不增加）。 */
+  mcpHandled(): number
+  /** 网络入口经网络通道发出的内部请求次数。 */
+  mcpInternal(): number
+  /** 网络入口每个请求的诊断记录（含服务端请求对象的 `bodyUsed`），按到达顺序。 */
+  mcpTraces(): McpEntryTrace[]
   user(path: string, body?: unknown): Promise<Reply>
   seq(): Promise<number>
   newDelivery(ws?: string): Promise<string>
@@ -94,12 +102,29 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
       revoked_at: null,
     },
   ])
+  // 网络入口交给角色服务的次数：被拒的格子断言它不变（add-bot-access D3）。
+  let handled = 0
+  let internal = 0
+  const traces: McpEntryTrace[] = []
   const started = await runHub({
     home,
     port: 0,
     logger: { info() {}, warn() {} },
     secrets: { watch: false },
     inbox: { watch: false },
+    mcpEntry: {
+      handle: (request, opts) => {
+        handled++
+        return handleRoleMcpHttp(request, opts)
+      },
+      internalFetch: (request, next) => {
+        internal++
+        return next(request)
+      },
+      trace: (record) => {
+        traces.push(record)
+      },
+    },
   })
   if (!started.ok) throw new Error(started.error.message)
   const hub = started.data
@@ -107,7 +132,13 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
   const raw = async (
     path: string,
     token: string | null,
-    o: { method?: string; body?: unknown; raw?: string; actor?: string } = {},
+    o: {
+      method?: string
+      body?: unknown
+      raw?: string
+      actor?: string
+      headers?: Record<string, string>
+    } = {},
   ): Promise<Reply> => {
     const method = o.method ?? (o.body === undefined && o.raw === undefined ? 'GET' : 'POST')
     const res = await fetch(`${hub.url}${path}`, {
@@ -117,6 +148,7 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(o.actor ? { 'X-Raindown-Actor': o.actor } : {}),
         'Content-Type': 'application/json',
+        ...o.headers,
       },
       ...(method === 'POST' ? { body: o.raw ?? JSON.stringify(o.body ?? {}) } : {}),
     })
@@ -218,6 +250,9 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     home,
     tokens,
     call,
+    mcpHandled: () => handled,
+    mcpInternal: () => internal,
+    mcpTraces: () => [...traces],
     user,
     seq: async () => (await raw('/v1/health', null)).body.data.ledger_seq as number,
     newDelivery,
