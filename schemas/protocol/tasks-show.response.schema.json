@@ -13264,7 +13264,8 @@
                                   "merge_request",
                                   "decision",
                                   "pr_comment",
-                                  "isolation"
+                                  "isolation",
+                                  "pick"
                                 ],
                                 "description": "条目来源"
                               },
@@ -38498,7 +38499,8 @@
                               "merge_request",
                               "decision",
                               "pr_comment",
-                              "isolation"
+                              "isolation",
+                              "pick"
                             ],
                             "description": "条目来源"
                           },

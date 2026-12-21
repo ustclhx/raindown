@@ -37,6 +37,8 @@ export const INBOX_LEVEL_RANK: Readonly<Record<InboxLevel, number>> = {
  * - `merge_request`：supervisor 的合并请求等待用户批准（D10，4.8 接入）；
  * - `decision`：到期决策的回看提醒（D11：决策没有 workspace 或 workspace 未启用 supervisor 时）。
  * - `isolation`：节点的隔离自检从通过变为不通过（worker-credential-isolation 3.2），或任务结束后节点重置了被改动的 mds（4.5）；默认 Digest。
+ * - `pick`：指给收通知角色的任务过了等待时长没人来领（`task.pickup_overdue`，add-bot-access D15）；没有回复动作，
+ *   被领走或转手、取消、放回待领时关闭。
  */
 export const INBOX_SOURCES = [
   'task',
@@ -52,6 +54,7 @@ export const INBOX_SOURCES = [
   'decision',
   'pr_comment',
   'isolation',
+  'pick',
 ] as const
 export type InboxSource = (typeof INBOX_SOURCES)[number]
 export const inboxSource = z.enum(INBOX_SOURCES).meta({ description: '条目来源' })
@@ -112,7 +115,8 @@ export const inboxCloseReason = z.enum(INBOX_CLOSE_REASONS).meta({ description: 
  * 条目 id：`<来源前缀>.<来源内标识>`，由来源确定性地生成，同一来源只会有一个条目（幂等）：
  * - 任务卡住：`blk.<task.blocked 的 seq>`；
  * - 提案：`prop.<提案 id>`；
- * - 策略记录：`pol.<policy.decided 的 seq>`。
+ * - 策略记录：`pol.<policy.decided 的 seq>`；
+ * - 没人来领：`pick.<task.pickup_overdue 的 seq>`。
  * 渠道里用的短 id 是 `short_id`（创建事件 seq 的 base36），不在这里。
  */
 export const INBOX_ITEM_ID_RE = /^[a-z]{2,12}\.[A-Za-z0-9_.-]{1,120}$/

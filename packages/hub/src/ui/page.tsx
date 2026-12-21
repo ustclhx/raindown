@@ -58,6 +58,7 @@ const SOURCE_LABEL: Record<string, string> = {
   task_proposal: '任务提案',
   merge_request: '合并请求',
   decision: '决策回看',
+  pick: '没人来领',
 }
 
 export const ACTION_LABEL: Record<InboxAction, string> = {

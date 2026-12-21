@@ -17,7 +17,7 @@ import {
   type TaskShowResponse,
 } from '../ledger/protocol.ts'
 import { checkContractSecrets } from '../ledger/redact.ts'
-import { TASK_STAGE_LABELS } from '../ledger/stage.ts'
+import { TASK_STAGE_LABELS, type TaskStage, taskStageNote } from '../ledger/stage.ts'
 import { RETRYABLE_BLOCKED_REASONS, type TaskKind, type TaskView } from '../ledger/task.ts'
 import type { RoleTaskListData, RoleTaskShowData } from '../principals/visibility.ts'
 import { fail, ok, type Result } from '../result.ts'
@@ -103,6 +103,15 @@ export const taskListOp = defineOperation({
         ]),
 })
 
+/** 阶段的补充说明（例如"通知后没人来领"），没有时为空。 */
+const stageNoteSuffix = (task: {
+  status: TaskView['status']
+  stage?: TaskStage | null | undefined
+}) => {
+  const note = taskStageNote(task, task.stage)
+  return note === null ? '' : `（${note}）`
+}
+
 export const taskShowOp = defineOperation({
   name: 'task_show',
   access: 'read',
@@ -134,7 +143,7 @@ export const taskShowOp = defineOperation({
     return [
       taskSummary(task),
       `种类：${TASK_KIND_LABEL[task.contract.kind]}`,
-      `阶段：${task.stage ? TASK_STAGE_LABELS[task.stage] : '—'}`,
+      `阶段：${task.stage ? TASK_STAGE_LABELS[task.stage] : '—'}${stageNoteSuffix(task)}`,
       `合同：${JSON.stringify(task.contract, null, 2)}`,
       `授权依据：${task.mandate ? JSON.stringify(task.mandate, null, 2) : task.contract.kind === 'delivery' && task.contract.trial ? '不适用（试单任务由 Raindown 自动建立）' : '未记录（旧任务）'}`,
       ...(task.blocked ? [`卡住原因：${task.blocked.message}`] : []),
