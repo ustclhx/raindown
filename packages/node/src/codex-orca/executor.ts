@@ -1265,7 +1265,16 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
             }
           : 'dropped'
 
-      const deliver = (reply: DeliveredReply): Promise<DeliverResult> => {
+      /**
+       * 已结束时等结果交给节点（任务完成或取消时先清理临时目录、校验 mds，见 finish）再答 not_running：
+       * 节点据此按"执行器已结束"走结束流程，不会在清理期间把它当作"worker 不在"带着回复重新排队、丢掉已有的结果。
+       */
+      const deliver = async (reply: DeliveredReply): Promise<DeliverResult> => {
+        const r = await deliverLive(reply)
+        if (r === 'not_running' && finished) await done
+        return r
+      }
+      const deliverLive = (reply: DeliveredReply): Promise<DeliverResult> => {
         if (finished) return Promise.resolve('not_running')
         const previous = state?.replies[reply.reply_id]
         if (previous?.done) return Promise.resolve('delivered')
@@ -1294,7 +1303,7 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
       const deliverResumeReply = async () => {
         if (resumeReplyHandled || !ctx.resume) return
         try {
-          const delivered = await deliver(ctx.resume.reply)
+          const delivered = await deliverLive(ctx.resume.reply)
           if (delivered === 'delivered') resumeReplyHandled = true
           else rejectResumeReply()
         } catch (error) {

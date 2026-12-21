@@ -209,6 +209,8 @@ export interface ExecutorRun {
    * 应当按 `reply_id` 幂等：同一个 reply_id 再次送达时不得让 worker 收到第二次
    * （节点在 deliver 抛异常后会重送，网络重试也可能导致重复调用）。
    * 返回 not_running 只用于确认 worker 已不在；临时失败请抛出异常。
+   * 执行器已自行结束（还在清理、尚未兑现 done）时，先等 done 兑现再返回 not_running：
+   * 否则节点会按"worker 不在"带着回复重新排队，丢掉崩溃记录或已做完的结果。
    */
   deliver?(reply: DeliveredReply): Promise<DeliverResult>
   /** 续约确认的卡住事件与适配器本地请求的对应关系；在送达回复之前调用。 */

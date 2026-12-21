@@ -646,7 +646,11 @@ export function createCodexExecExecutor(options: CodexExecOptions): ExecutorPlug
         },
         // codex exec 是一次性进程，没有可中途送达的交互 worker。
         // 始终不消费回复（因而按 reply_id 天然幂等），让节点随重新排队带入下一轮 resume。
-        deliver: async () => 'not_running',
+        // 已结束（启用隔离时还在删临时目录）就先等结果交给节点，再答 not_running（见 ExecutorRun.deliver）。
+        deliver: async () => {
+          if (finished) await done
+          return 'not_running'
+        },
       }
     },
   }

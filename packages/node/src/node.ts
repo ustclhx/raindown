@@ -463,6 +463,11 @@ class LeaseRunner {
   private unacked: { reply_id: string; outcome: DeliverResult } | undefined
   /** 进行中的 deliver（后台执行，不阻塞续约）。 */
   private delivering: Promise<void> | undefined
+  /**
+   * 放弃租约时结束本地对进行中送达的等待：已不能再确认回复，执行器的清理可能迟迟不返回，
+   * 继续等会拖住 stop、占着执行槽。只在 release 时调用；继续持有租约的正常结束仍等送达确认。
+   */
+  private dropDelivery: (() => void) | undefined
   /** 已送进 worker 的输入（按 input_seq 只送一次）与待随续约确认的输入（harness-neutral 8.4）。 */
   private injected = new Set<number>()
   private inputAcks: number[] = []
@@ -471,6 +476,12 @@ class LeaseRunner {
   private injecting: Promise<void> | undefined
   /** 执行器已结束：之后不再重新计时。 */
   private runEnded = false
+  /**
+   * 执行器自己已经结束（`done` 已有结果）。比 runEnded 早：结束后还要收尾（等剩余活动、删凭证文件等），
+   * 这段时间里续约带回的回复若交给已结束的执行器会得到 not_running，节点就按"worker 不在"确认、
+   * 释放租约，崩溃原因（blocked(crashed)、退出码）不再上报。执行器一结束就不再送达，交给提交结束的流程。
+   */
+  private runExited = false
   /** 初始写入与续约刷新共用最新 token 和串行写队列，清理关闭队列后不再创建文件。 */
   private dispatchToken: string | undefined
   private leaseTokenFile: string | undefined
@@ -540,6 +551,7 @@ class LeaseRunner {
 
   private release() {
     this.released = true
+    this.dropDelivery?.()
     this.cancelRenew()
     this.cancelTimeout()
     this.cancelIdle()
@@ -707,8 +719,10 @@ class LeaseRunner {
    * - deliver 抛出异常：视为临时错误，不确认、不取消执行器，下一次续约再送（第 6 条）。
    */
   private deliver(reply: DeliveredReply) {
-    // 执行器已结束就不再送达：交给提交结束的流程，回复随重新排队带到下一次执行。
-    if (this.delivered.has(reply.reply_id) || this.released || this.runEnded) return
+    // 执行器已结束就不再送达，交给提交结束的流程：以 blocked 结束（崩溃等）时，待送达的回复随任务重新排队；
+    // 正常做完时保留做完的结果，这条回复不再送达。
+    if (this.delivered.has(reply.reply_id) || this.released || this.runExited || this.runEnded)
+      return
     this.delivered.add(reply.reply_id)
     const run = this.run
     const { clock, logger, deliverTimeoutMs, deliverGiveUpMs } = this.env
@@ -724,6 +738,11 @@ class LeaseRunner {
       if (settled) return
       settle()
       if (this.released) return
+      // 送达途中执行器结束了：不按"worker 不在"确认，同样交给提交结束的流程（见 runExited）。
+      if (outcome === 'not_running' && this.runExited) {
+        this.delivered.delete(reply.reply_id)
+        return
+      }
       this.unacked = { reply_id: reply.reply_id, outcome }
       void this.renewNow()
     }
@@ -748,6 +767,10 @@ class LeaseRunner {
         record('not_running')
         resolve()
       }, deliverGiveUpMs)
+      this.dropDelivery = () => {
+        settle()
+        resolve()
+      }
       run.deliver(reply).then(
         (outcome) => {
           record(outcome)
@@ -765,6 +788,7 @@ class LeaseRunner {
         },
       )
     }).finally(() => {
+      this.dropDelivery = undefined
       this.delivering = undefined
     })
   }
@@ -1489,6 +1513,7 @@ class LeaseRunner {
           for await (const a of run.activity) this.onActivity(a)
         })().catch(() => {})
         const adapterDone = run.done.then((result) => {
+          this.runExited = true
           this.adapterOutcome = result
           return result
         })
