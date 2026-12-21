@@ -223,6 +223,12 @@ export function createInboxPusher(o: InboxPusherOptions): InboxPusher {
     }
     const day = localDate(from)
     const lines = [`昨天（${day}）完成 ${done.length} 个任务，失败 ${failed.length} 个。`]
+    // 等人安排的事排在最前：摘要整体有长度上限，后面几段的正文长度不定（重试理由可以很长），
+    // 放在它们之后会被截掉。
+    if (quietPicks.length > 0) {
+      lines.push(`通知后没人来领的任务 ${quietPicks.length} 个：`)
+      lines.push(...listLines(quietPicks, (i) => `- ${i.title}`))
+    }
     if (done.length > 0) lines.push('完成：', ...listLines(done, taskLine))
     if (failed.length > 0) lines.push('失败：', ...listLines(failed, taskLine))
     lines.push(`策略自动放行记录 ${policy.length} 条。`)
@@ -234,10 +240,6 @@ export function createInboxPusher(o: InboxPusherOptions): InboxPusher {
     if (quietTasks.length > 0) {
       lines.push(`只进摘要的卡住任务 ${quietTasks.length} 个：`)
       lines.push(...listLines(quietTasks, (i) => `- ${i.title}`))
-    }
-    if (quietPicks.length > 0) {
-      lines.push(`通知后没人来领的任务 ${quietPicks.length} 个：`)
-      lines.push(...listLines(quietPicks, (i) => `- ${i.title}`))
     }
     // 决策到期回看提醒（add-m1-supervisor D11：无 workspace 或未启用 supervisor 时只生成 Digest 条目）。
     const reviews = open.filter((i) => i.source === 'decision')

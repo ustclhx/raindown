@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test
 import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  INBOX_BODY_MAX,
   type InboxCloseReason,
   type InboxConfig,
   type InboxItemView,
@@ -707,6 +708,48 @@ describe('配置成每日摘要', () => {
     const next = await digestBody(T0 + minutes(30) + minutes(24 * 60))
     expect(next).not.toBeNull()
     expect(next?.includes('没人来领')).toBe(false)
+  })
+
+  test('别的段落把摘要撑到长度上限时，没人来领仍然列得出来（第二轮复核）', async () => {
+    const config = must(parseInboxConfig({ levels: [{ source: 'pick', level: 'digest' }] }))
+    const r = await rig({ config })
+    // 五条每日摘要级的重试提醒，每条正文 900 多字：光这一段就超过摘要的长度上限。
+    for (let i = 0; i < 5; i++) {
+      const created = await r.append(createdDraft(`t-r${i}`, { assignee: 'aa' }), 'user', T0)
+      await r.append(
+        {
+          type: 'inbox.item_created',
+          task_id: `t-r${i}`,
+          workspace: WS,
+          payload: {
+            item_id: `retry.${created.seq}`,
+            level: 'digest',
+            source: 'task_retry',
+            source_ref: `t-r${i}`,
+            source_seq: created.seq,
+            title: `重试 ${i}`,
+            body: `重试理由：${'长'.repeat(900)}`,
+          },
+        },
+        'hub',
+        T0,
+      )
+    }
+    const a = await overdueTask(r, 't-a', { goal: '整理甲' })
+    const clock = new FakeClock(T0 + minutes(30))
+    const pusher = createInboxPusher({ ledger: r.store, clock, config: () => config })
+    cleanups.push(() => pusher.stop())
+    r.set(T0 + minutes(30))
+    await pusher.fireDigest(T0 + minutes(30))
+    const digest = r.store
+      .listInboxItems({ state: 'open', limit: -1 })
+      .find((i) => i.id.startsWith('dig.'))
+    // 正向对照：摘要确实被撑到了上限，重试那一段确实在里面。
+    expect(digest?.body.length).toBe(INBOX_BODY_MAX)
+    expect(digest?.body.includes('任务重试派工 5 条：')).toBe(true)
+    expect(digest?.body.includes('通知后没人来领的任务 1 个：')).toBe(true)
+    expect(digest?.body.includes('- 没人来领：整理甲')).toBe(true)
+    expect(r.summary('t-a')).toEqual([[`pick.${a.overdue}`, 'open', null]])
   })
 })
 
