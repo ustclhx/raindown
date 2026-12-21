@@ -96,7 +96,10 @@ export interface WakeSender {
   recent(role: string): WakeRecentRecord[]
   /** 最近记录里按 `current` 这份设置发出的那些（只比较指纹是否相等）。不含设置指纹。 */
   recentWithSettings(role: string, current: WakeConfig): WakeRecentRecord[]
-  /** 此刻占着位的角色（有在途发送或待发）。发送结束且没有待发时占位即删除，最近记录不受影响。 */
+  /**
+   * 此刻占着位的角色（有在途发送或待发）。发送结束且没有待发时占位即删除，最近记录不受影响。
+   * 仅供测试观察瞬时占位，不用于判忙、调度或接口输出：判忙看 `test` 返回的 busy，自动发送直接 `enqueue`。
+   */
   activeRoles(): string[]
   /**
    * 中枢停止（D11）：丢弃待发；先取消全部在途地址请求，再对全部在途命令整组 TERM、宽限后 KILL；

@@ -62,7 +62,8 @@ describe('只解析一次与回环判断', () => {
     }
     expect(r.received.length).toBe(4)
     for (const got of r.received) {
-      expect(headerValues(got, 'host')).toEqual([`127.0.0.1:${r.port}`])
+      const hosts = headerValues(got, 'host')
+      expect(hosts.length === 1 && hosts[0] === `127.0.0.1:${r.port}`).toBe(true)
       expect(headerValues(got, 'authorization')[0] === `Bearer ${secret}`).toBe(true)
     }
   })

@@ -363,4 +363,27 @@ describe('发送器的 stop() 回收顺序（D11）', () => {
     expect(sender.recent('aa').length).toBe(1)
     expect(sender.activeRoles()).toEqual([])
   }, 20_000)
+
+  // 上面的卡住用例都注入手动计时、自己触发回调；这一例守住生产默认计时器真的会到点，
+  // 以及发送器交给传输的默认期限是 30 秒、宽限 2 秒（第 3A 节第二轮复核）。
+  test('发送器默认超时为 30 秒、宽限 2 秒，默认计时器能触发', async () => {
+    const home = tmp()
+    let limits: number[] = []
+    const sender = createWakeSender({
+      home,
+      readWake: async () => ({ command: ['/bin/sleep', '3'], pickup_minutes: 15 }),
+      recheck: () => true,
+      secret: () => null,
+      transport: {
+        ...defaultWakeTransport,
+        command(r) {
+          limits = [r.timeoutMs, r.killGraceMs]
+          return runWakeCommand({ ...r, timeoutMs: 100 })
+        },
+      },
+    })
+    const out = await sender.test('aa')
+    expect(limits).toEqual([30_000, 2_000])
+    expect(out.status === 'done' && out.result === 'timeout').toBe(true)
+  }, 10_000)
 })
