@@ -2,11 +2,12 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import {
   type LedgerEvent,
   ok,
+  openDatabase,
   TRIAL_DELIVERABLE,
   trialDecoyContract,
   trialMainContract,
 } from '@raindown/core'
-import type { AppendOptions, EventInput, LedgerStore } from '../src/ledger/store.ts'
+import type { AppendOptions, EventInput, LedgerStore, SnapshotWriter } from '../src/ledger/store.ts'
 import { claimIdOf, contract, must, tempLedger, WS } from './ledger-helpers.ts'
 import {
   createdDraft,
@@ -32,7 +33,7 @@ async function ledger() {
   const clock = { t: T0 }
   const l = await tempLedger({ now: () => clock.t })
   cleanups.push(l.cleanup)
-  return { store: l.store, clock }
+  return { store: l.store, clock, path: l.path }
 }
 
 /** 写入应被拒：返回错误码，并断言账本序号与投影都不变。 */
@@ -153,6 +154,8 @@ describe('入队事件的叫醒计划：账本校验（D8"夹带与校验"）', 
     ]
     expect(rejected(store, trial(true), { actor: 'user' })).toBe('invalid_event')
     must(store.appendMany(trial(false), { actor: 'user' }))
+    // 试单主任务带了计划也不进没人来领的候选。
+    expect(store.pickupOverdueCandidates()).not.toContain('t-main')
   })
 
   test('不合规的叫醒计划都被拒，账本序号不变', async () => {
@@ -176,7 +179,7 @@ describe('入队事件的叫醒计划：账本校验（D8"夹带与校验"）', 
         rejected(store, [createdDraft('t-1', { assignee: 'aa', plan: plan('aa', m) })], user),
       ).toBe('invalid_event')
     }
-    // 托管任务带它：建单与重试。
+    // 托管任务建单时带它。
     const managed = {
       type: 'task.created',
       task_id: 't-m',
@@ -463,20 +466,23 @@ describe('写事务入口 withTaskSnapshot（1C.4）', () => {
   })
 
   test('成功：写入用事务内时间；订阅者恰好收到一次通知，且在外层事务提交之后', async () => {
-    const { store, clock } = await ledger()
+    const { store, clock, path } = await ledger()
     const q = must(
       store.append(createdDraft('t-1', { assignee: 'aa', plan: plan('aa', 1) }), {
         actor: 'user',
         at: T0,
       }),
     ).seq
-    const notified: { seq: number; committed: boolean }[] = []
+    // 另开一条连接读同一个库：只有已提交的写入才看得见。订阅者里只记录，断言放在回调外。
+    const other = await openDatabase(path)
+    cleanups.unshift(() => other.close())
+    const seen: { seq: number; maxSeq: unknown; overdue: unknown }[] = []
     store.subscribe((e) => {
-      // 收到通知时这条事件已经能被另一次读取看到（外层事务已提交）。
-      notified.push({
-        seq: e.seq,
-        committed: store.seq() >= e.seq && store.getTask('t-1')?.updated_at === e.ts,
-      })
+      const max = other.prepare('SELECT MAX(seq) AS m FROM events').get() as { m: number }
+      const row = other
+        .prepare('SELECT pickup_overdue_seq AS s FROM tasks WHERE id = ?')
+        .get('t-1') as { s: unknown } | undefined
+      seen.push({ seq: e.seq, maxSeq: max.m, overdue: row?.s })
     })
     clock.t = T0 + minutes(1)
     let duringCallback = -1
@@ -485,14 +491,14 @@ describe('写事务入口 withTaskSnapshot（1C.4）', () => {
         const [event] = tx.append([overdueDraft('t-1', snap.last_queued?.seq ?? 0, 'aa')], {
           actor: 'hub',
         })
-        duringCallback = notified.length
+        duringCallback = seen.length
         return ok(event as LedgerEvent)
       }),
     )
     expect(q).toBeGreaterThan(0)
     expect(duringCallback).toBe(0)
     expect(written.ts).toBe(new Date(T0 + minutes(1)).toISOString())
-    expect(notified).toEqual([{ seq: written.seq, committed: true }])
+    expect(seen).toEqual([{ seq: written.seq, maxSeq: written.seq, overdue: written.seq }])
   })
 
   test('失败整体回滚、零通知：回调返回失败、回调抛错、第二次追加被拒（第一次已写的也撤销）', async () => {
@@ -586,6 +592,200 @@ describe('写事务入口 withTaskSnapshot（1C.4）', () => {
     // 正向对照：回调之外的 append 照常写入。
     must(store.append(overdueDraft('t-1', q, 'aa'), { actor: 'hub' }))
     expect(notified).toBe(1)
+  })
+
+  test('回调吞掉追加的错误照样整体回滚：同轮第二条、试单主任务缺对照（序号、投影、通知都不变）', async () => {
+    const { store, clock } = await ledger()
+    const q = must(
+      store.append(createdDraft('t-1', { assignee: 'aa', plan: plan('aa', 1) }), {
+        actor: 'user',
+        at: T0,
+      }),
+    ).seq
+    let notified = 0
+    store.subscribe(() => notified++)
+    clock.t = T0 + minutes(2)
+    const seq = store.seq()
+    const before = store.snapshot()
+    const unchanged = () => {
+      expect(store.seq()).toBe(seq)
+      expect(store.snapshot()).toEqual(before)
+      expect(notified).toBe(0)
+    }
+
+    // 半批：同一批里第一条合规、第二条重复，回调接住错误后返回成功。
+    let caught = 0
+    const half = store.withTaskSnapshot('t-1', (_snap, tx) => {
+      try {
+        tx.append([overdueDraft('t-1', q, 'aa'), overdueDraft('t-1', q, 'aa')], { actor: 'hub' })
+      } catch {
+        caught++
+      }
+      return ok(null)
+    })
+    expect(caught).toBe(1)
+    expect(half.ok ? null : half.error.code).toBe('invalid_event')
+    unchanged()
+
+    // 先写成一条，再追加被拒的一条并吞掉：已写的那条也撤销。
+    const second = store.withTaskSnapshot('t-1', (_snap, tx) => {
+      tx.append([overdueDraft('t-1', q, 'aa')], { actor: 'hub' })
+      try {
+        tx.append([overdueDraft('t-1', q, 'aa')], { actor: 'hub' })
+      } catch {
+        // 故意吞掉
+      }
+      return ok(null)
+    })
+    expect(second.ok ? null : second.error.code).toBe('invalid_event')
+    unchanged()
+
+    // 试单主任务单独写（缺对照任务）被拒，回调吞掉后返回成功：主任务不能留下。
+    const run = 'tr-000000000003'
+    const lonely = store.withTaskSnapshot('t-main', (_snap, tx) => {
+      try {
+        tx.append(
+          [
+            {
+              type: 'task.created',
+              task_id: 't-main',
+              workspace: WS,
+              payload: {
+                contract: trialMainContract({
+                  workspace: WS,
+                  roleId: 'aa',
+                  runId: run,
+                  code: 'Ab12Cd',
+                  decoyId: 't-decoy',
+                }),
+                deliverable: TRIAL_DELIVERABLE,
+                wake_plan: plan('aa', 1),
+              },
+            },
+          ],
+          { actor: 'user' },
+        )
+      } catch {
+        // 故意吞掉
+      }
+      return ok(null)
+    })
+    expect(lonely.ok).toBe(false)
+    expect(store.getTask('t-main')).toBeNull()
+    unchanged()
+
+    // 正向对照：不吞错、只写合规的一条，成功并通知一次。
+    must(
+      store.withTaskSnapshot('t-1', (_snap, tx) =>
+        ok(tx.append([overdueDraft('t-1', q, 'aa')], { actor: 'hub' })),
+      ),
+    )
+    expect(store.seq()).toBe(seq + 1)
+    expect(notified).toBe(1)
+  })
+
+  test('写入器只在回调同步执行期间有效：留到事后调用、异步续写都不落账、不通知', async () => {
+    const { store, clock } = await ledger()
+    const q = must(
+      store.append(createdDraft('t-1', { assignee: 'aa', plan: plan('aa', 1) }), {
+        actor: 'user',
+        at: T0,
+      }),
+    ).seq
+    let notified = 0
+    store.subscribe(() => notified++)
+    clock.t = T0 + minutes(2)
+    const seq = store.seq()
+    const before = store.snapshot()
+    const unchanged = () => {
+      expect(store.seq()).toBe(seq)
+      expect(store.snapshot()).toEqual(before)
+      expect(notified).toBe(0)
+    }
+
+    // 把写入器带出回调，事后再用：抛错，什么也没写。
+    const kept = must(store.withTaskSnapshot('t-1', (_snap, tx) => ok(tx)))
+    expect(() => kept.append([overdueDraft('t-1', q, 'aa')], { actor: 'hub' })).toThrow('已失效')
+    unchanged()
+
+    // 异步回调：返回 Promise 即被拒并回滚；await 之后的续写也写不进去。
+    let late = null as string | null
+    const asyncFn = (async (_snap: unknown, tx: { append: SnapshotWriter['append'] }) => {
+      await Promise.resolve()
+      try {
+        tx.append([overdueDraft('t-1', q, 'aa')], { actor: 'hub' })
+        late = 'written'
+      } catch {
+        late = 'refused'
+      }
+      return ok(null)
+    }) as unknown as Parameters<LedgerStore['withTaskSnapshot']>[1]
+    const r = store.withTaskSnapshot('t-1', asyncFn)
+    expect(r.ok ? null : r.error.code).toBe('invalid_arguments')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(late).toBe('refused')
+    unchanged()
+
+    // 异步回调在第一个 await 之前就写了：同样整体回滚。
+    const eager = (async (_snap: unknown, tx: { append: SnapshotWriter['append'] }) => {
+      tx.append([overdueDraft('t-1', q, 'aa')], { actor: 'hub' })
+      await Promise.resolve()
+      return ok(null)
+    }) as unknown as Parameters<LedgerStore['withTaskSnapshot']>[1]
+    const r2 = store.withTaskSnapshot('t-1', eager)
+    expect(r2.ok ? null : r2.error.code).toBe('invalid_arguments')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    unchanged()
+  })
+
+  test('写事务进行中不能重入：回调里重建、追加的 check 里开快照都被拒，外层失败时零通知', async () => {
+    const { store, clock } = await ledger()
+    const q = must(
+      store.append(createdDraft('t-1', { assignee: 'aa', plan: plan('aa', 1) }), {
+        actor: 'user',
+        at: T0,
+      }),
+    ).seq
+    let notified = 0
+    store.subscribe(() => notified++)
+    clock.t = T0 + minutes(2)
+    const seq = store.seq()
+    const before = store.snapshot()
+
+    // 回调里先写一条、再重建：重建被拒；回调返回重建的失败，整笔回滚，零通知。
+    let rebuildCode = null as string | null
+    const r = store.withTaskSnapshot('t-1', (_snap, tx) => {
+      tx.append([overdueDraft('t-1', q, 'aa')], { actor: 'hub' })
+      const rb = store.rebuild()
+      rebuildCode = rb.ok ? 'ok' : rb.error.code
+      return rb.ok ? ok(null) : rb
+    })
+    expect(rebuildCode).toBe('invalid_arguments')
+    expect(r.ok).toBe(false)
+    expect(store.seq()).toBe(seq)
+    expect(store.snapshot()).toEqual(before)
+    expect(notified).toBe(0)
+
+    // 追加的 check 里开快照写入：被拒；check 据此让外层失败，零通知。
+    let nestedCode = null as string | null
+    const outer = store.appendMany([overdueDraft('t-1', q, 'aa')], {
+      actor: 'hub',
+      check: () => {
+        const nested = store.withTaskSnapshot('t-1', (_snap, tx) =>
+          ok(tx.append([overdueDraft('t-1', q, 'aa')], { actor: 'hub' })),
+        )
+        nestedCode = nested.ok ? 'ok' : nested.error.code
+        return nested.ok ? ok(null) : nested
+      },
+    })
+    expect(nestedCode).toBe('invalid_arguments')
+    expect(outer.ok).toBe(false)
+    expect(store.seq()).toBe(seq)
+    expect(store.snapshot()).toEqual(before)
+    expect(notified).toBe(0)
+
+    // 正向对照：事务之外重建照常成功。
+    expect(store.rebuild().ok).toBe(true)
   })
 })
 

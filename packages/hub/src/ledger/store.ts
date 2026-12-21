@@ -217,8 +217,8 @@ export interface TaskSnapshot {
 /** 快照回调里写入用的追加：与快照同一个事务，订阅者在外层事务提交之后才收到通知。 */
 export interface SnapshotWriter {
   /**
-   * 追加事件，返回写入的事件。校验失败时抛出内部中止，整个快照事务回滚，`withTaskSnapshot` 返回这个失败；
-   * `at` 缺省为快照的 `now`。
+   * 追加事件，返回写入的事件。校验失败时抛出内部中止，整个快照事务回滚，`withTaskSnapshot` 返回这个失败
+   * （回调捕获了它照样回滚）；`at` 缺省为快照的 `now`。只在回调同步执行期间有效，之后调用一律抛错、不写入。
    */
   append(drafts: readonly EventInput[], opts: AppendOptions): LedgerEvent[]
 }
@@ -234,8 +234,8 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   /**
    * 写事务内重读任务与最近入队后再写（add-bot-access D8、D13）：在一个写事务里取快照、调用 `fn`，
    * `fn` 返回失败、抛错或其中的追加被拒时整体回滚、不通知；成功时提交，订阅者在提交之后按序收到通知。
-   * `fn` 里不能调用 `append` / `appendMany`（会提前通知），只能用给它的 `tx.append`；也不能嵌套。
-   * `fn` 是同步的，事务里不能 `await`。
+   * 写事务期间 `append` / `appendMany` / `withTaskSnapshot` / `rebuild` 一律被拒（`invalid_arguments`），
+   * 只能用给它的 `tx.append`。`fn` 必须同步，返回 Promise 时整笔回滚并返回 `invalid_arguments`。
    */
   withTaskSnapshot<T>(
     taskId: string,
@@ -1144,6 +1144,12 @@ function checkResultsProblem(
   }
   return null
 }
+
+/** 回调返回的是不是 Promise 一类的结果（运行时可能传进异步回调）。 */
+const isThenable = (value: unknown): value is PromiseLike<unknown> =>
+  value !== null &&
+  (typeof value === 'object' || typeof value === 'function') &&
+  typeof (value as { then?: unknown }).then === 'function'
 
 const invalidEvent = (message: string, details?: unknown) =>
   fail('failure', 'invalid_event', message, details)
@@ -2956,8 +2962,29 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     }
   }
 
-  /** `withTaskSnapshot` 回调正在执行（写事务已开）；此时不能再用会提前通知的 `appendMany`。 */
-  let inSnapshot = false
+  /**
+   * 本实例正在一笔外层写事务里（普通追加、写事务快照、重建三类公开入口共用）。写事务期间这三类入口
+   * 一律在打开嵌套事务之前被拒绝，只允许快照给的 `tx.append`；提交（或回滚）完成后先解除标志，再通知订阅者，
+   * 订阅者不会收到没有提交的事件。
+   */
+  let writing = false
+  const reentered = (entry: string) =>
+    fail(
+      'usage',
+      'invalid_arguments',
+      `${entry} 不能在另一笔写事务里调用（包括写事务快照的回调、追加的 check、重建）：快照回调里只能用给它的 tx.append`,
+    )
+
+  /** 一笔外层写事务：先占标志再开事务，结束后解除标志；通知由调用方在这之后发。 */
+  function outerWrite<T>(entry: string, fn: () => T): Result<T> {
+    if (writing) return reentered(entry)
+    writing = true
+    try {
+      return inTransaction(fn)
+    } finally {
+      writing = false
+    }
+  }
 
   /** 事务内：一批事件的核对与写入，不通知。失败时抛出 Abort。 */
   function appendInTransaction(drafts: readonly EventInput[], o: AppendOptions): LedgerEvent[] {
@@ -2991,15 +3018,9 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
   }
 
   function appendMany(drafts: readonly EventInput[], o: AppendOptions): Result<LedgerEvent[]> {
-    if (inSnapshot) {
-      return fail(
-        'usage',
-        'invalid_arguments',
-        '写事务里只能用快照给的 tx.append 写入：append / appendMany 会在外层事务提交前通知订阅者',
-      )
-    }
+    if (writing) return reentered('append / appendMany')
     if (drafts.length === 0) return ok([])
-    const result = inTransaction(() => appendInTransaction(drafts, o))
+    const result = outerWrite('append / appendMany', () => appendInTransaction(drafts, o))
     if (result.ok) notify(result.data)
     return result
   }
@@ -3008,42 +3029,62 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     taskId: string,
     fn: (snap: TaskSnapshot, tx: SnapshotWriter) => Result<T>,
   ): Result<T> {
-    if (inSnapshot) {
-      return fail('usage', 'invalid_arguments', '写事务快照不能嵌套')
-    }
     const written: LedgerEvent[] = []
-    inSnapshot = true
-    let result: Result<T>
-    try {
-      result = inTransaction(() => {
-        const now = nowMs()
-        const next_seq = nextSeq()
-        const row = get<TaskRow>(`${TASK_SELECT} WHERE t.id = ?`, taskId)
-        const overdue = get<{ pickup_overdue_seq: number | null }>(
-          'SELECT pickup_overdue_seq FROM tasks WHERE id = ?',
-          taskId,
-        )
-        const snap: TaskSnapshot = {
-          now,
-          next_seq,
-          task: row ? rowToTask(row) : null,
-          pickup_overdue_seq: overdue?.pickup_overdue_seq ?? null,
-          last_queued: row ? lastQueueEvent(taskId, next_seq) : null,
-        }
-        const tx: SnapshotWriter = {
-          append(drafts, o) {
+    const result = outerWrite('withTaskSnapshot', () => {
+      const now = nowMs()
+      const next_seq = nextSeq()
+      const row = get<TaskRow>(`${TASK_SELECT} WHERE t.id = ?`, taskId)
+      const overdue = get<{ pickup_overdue_seq: number | null }>(
+        'SELECT pickup_overdue_seq FROM tasks WHERE id = ?',
+        taskId,
+      )
+      const snap: TaskSnapshot = {
+        now,
+        next_seq,
+        task: row ? rowToTask(row) : null,
+        pickup_overdue_seq: overdue?.pickup_overdue_seq ?? null,
+        last_queued: row ? lastQueueEvent(taskId, next_seq) : null,
+      }
+      // 这次快照的写入器只在回调同步执行期间有效；回调退出（含抛错、返回 Promise）立即失效，
+      // 失效后在任何写入之前就拒绝。追加的首次失败记下来：回调吞掉它也要整笔回滚。
+      let live = true
+      let firstFailure: { error: unknown } | null = null
+      const tx: SnapshotWriter = {
+        append(drafts, o) {
+          if (!live) {
+            throw new Error('写事务快照的写入器已失效：只能在回调同步执行期间使用')
+          }
+          try {
             const events = appendInTransaction(drafts, { ...o, at: o.at ?? now })
             written.push(...events)
             return events
-          },
-        }
-        const out = fn(snap, tx)
-        if (!out.ok) throw new Abort(out)
-        return out.data
-      })
-    } finally {
-      inSnapshot = false
-    }
+          } catch (err) {
+            firstFailure ??= { error: err }
+            throw err
+          }
+        },
+      }
+      let out: Result<T>
+      try {
+        out = fn(snap, tx)
+      } finally {
+        live = false
+      }
+      if (isThenable(out)) {
+        // 异步回调：之后的续写已被失效的写入器拒绝，吞掉它的拒绝以免变成未处理的异常。
+        out.then(undefined, () => {})
+        throw new Abort(
+          fail(
+            'usage',
+            'invalid_arguments',
+            'withTaskSnapshot 的回调必须是同步函数，事务里不能 await',
+          ),
+        )
+      }
+      if (firstFailure !== null) throw (firstFailure as { error: unknown }).error
+      if (!out.ok) throw new Abort(out)
+      return out.data
+    })
     if (result.ok) notify(written)
     return result
   }
@@ -3107,8 +3148,10 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
   }
 
   function rebuild(o: RebuildOptions = {}): Result<RebuildData> {
+    if (writing) return reentered('rebuild')
     const started = nowMs()
     let replayed: LedgerEvent[] = []
+    writing = true
     try {
       replayed = db.transaction(() => {
         for (const table of PROJECTION_TABLES) run(`DELETE FROM ${table}`)
@@ -3175,6 +3218,8 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     } catch (err) {
       if (err instanceof Abort) return err.result
       return fail('failure', 'internal_error', `重建失败：${(err as Error).message}`)
+    } finally {
+      writing = false
     }
     notify(replayed)
     const marker = replayed[0] as Extract<LedgerEvent, { type: 'hub.rebuilt' }>

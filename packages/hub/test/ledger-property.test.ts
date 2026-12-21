@@ -1167,11 +1167,12 @@ async function runSeed(seed: number) {
 
     const incremental = store.snapshot({ includeSoft: false })
     const seq = store.seq()
-    const r = store.rebuild()
-    expect(r.ok).toBe(true)
-    expect(store.seq()).toBe(seq + 1)
-    const rebuilt = store.snapshot({ includeSoft: false })
-    expect(rebuilt).toEqual(incremental)
+    // 连续重建两次：每次只多一条 hub.rebuilt，两次的硬投影都等于原来增量维护的快照。
+    for (let i = 1; i <= 2; i++) {
+      expect(store.rebuild().ok).toBe(true)
+      expect(store.seq()).toBe(seq + i)
+      expect(store.snapshot({ includeSoft: false })).toEqual(incremental)
+    }
     // 软状态已按 D2 重置
     const soft = store.snapshot()
     for (const row of soft.tasks) {

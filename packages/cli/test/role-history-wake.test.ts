@@ -41,9 +41,33 @@ afterEach(async () => {
 })
 
 const AA = 2
-/** 响应原文里不该出现的标记：事件类型、字段名与计划里的字段名。 */
-const MARKERS = ['pickup_overdue', 'wake_plan', 'pickup_minutes']
+/** 响应原文里不该出现的标记：事件类型、字段名与计划、超时载荷里的字段名。 */
+const MARKERS = ['pickup_overdue', 'wake_plan', 'pickup_minutes', 'queued_seq']
 const leaks = (text: string) => MARKERS.filter((m) => text.includes(m))
+
+/**
+ * 计划和超时载荷里的 `role` 按形状找：带 `role` 的对象同时带 `pickup_minutes` 或 `queued_seq`。
+ * 只找这种形状，不误伤其他合法的 role 字段（如领取人、主体）。不是 JSON 的正文按原文已由 MARKERS 覆盖。
+ */
+function planShapedRoles(text: string): number {
+  let doc: unknown
+  try {
+    doc = JSON.parse(text)
+  } catch {
+    return 0
+  }
+  let found = 0
+  const walk = (v: unknown) => {
+    if (Array.isArray(v)) for (const x of v) walk(x)
+    else if (v !== null && typeof v === 'object') {
+      const o = v as Record<string, unknown>
+      if ('role' in o && ('pickup_minutes' in o || 'queued_seq' in o)) found++
+      for (const x of Object.values(o)) walk(x)
+    }
+  }
+  walk(doc)
+  return found
+}
 
 test('角色 aa 经本机会话与凭据读带叫醒计划和没人来领的任务：任何读法的响应全文都没有它们；本人读得到', async () => {
   const home = await roleHome(roots, 'raindown-role-history-wake-')
@@ -72,6 +96,30 @@ test('角色 aa 经本机会话与凭据读带叫醒计划和没人来领的任�
   write(roleClaimDraft('t-loop', 'aa', AA, T0 + minutes(90)), 'role:aa', T0 + minutes(2))
   const q3 = write(releaseDraft('t-loop', 'aa', AA, plan), 'user', T0 + minutes(3))
   write(overdueDraft('t-loop', q3, 'aa'), 'hub', T0 + minutes(4))
+  // 第三张：领取 → aa 报失败 → 本人带计划重试 → 再超时。
+  write(createdDraft('t-retry', { assignee: 'aa' }), 'user', T0)
+  write(roleClaimDraft('t-retry', 'aa', AA + 1, T0 + minutes(90)), 'role:aa', T0 + minutes(2))
+  write(
+    {
+      task_id: 't-retry',
+      workspace: 'ws/demo',
+      type: 'task.failed',
+      payload: { message: '做不了' },
+    },
+    'role:aa',
+    T0 + minutes(3),
+  )
+  const q4 = write(
+    {
+      task_id: 't-retry',
+      workspace: 'ws/demo',
+      type: 'task.requeued',
+      payload: { reason: 'manual', wake_plan: plan },
+    },
+    'user',
+    T0 + minutes(4),
+  )
+  write(overdueDraft('t-retry', q4, 'aa'), 'hub', T0 + minutes(5))
   store.close()
 
   const started = await runHub({
@@ -94,10 +142,14 @@ test('角色 aa 经本机会话与凭据读带叫醒计划和没人来领的任�
   }
 
   // 正向对照：本人读到的历史里有计划和超时，说明夹具确实带着它们。
-  for (const id of ['t-wait', 't-loop']) {
+  for (const [id, markers, shaped] of [
+    ['t-wait', ['pickup_overdue', 'wake_plan', 'pickup_minutes', 'queued_seq'], 2],
+    ['t-loop', MARKERS, 4],
+    ['t-retry', MARKERS, 2],
+  ] as const) {
     const mine = await get(`/v1/tasks/${id}?section=events`, userToken)
     expect(mine.status).toBe(200)
-    expect(leaks(mine.text)).toEqual(MARKERS)
+    expect([id, leaks(mine.text), planShapedRoles(mine.text)]).toEqual([id, [...markers], shaped])
   }
 
   // 角色 aa 的本机会话（真实子进程）。
@@ -118,9 +170,9 @@ test('角色 aa 经本机会话与凭据读带叫醒计划和没人来领的任�
 
   const list = await call('task_list', 'task_list', {})
   const listed = (list.doc.data.tasks as { id: string }[]).map((t) => t.id).sort()
-  expect(listed).toEqual(['t-loop', 't-wait'])
+  expect(listed).toEqual(['t-loop', 't-retry', 't-wait'])
   const historyTypes: string[] = []
-  for (const id of ['t-wait', 't-loop']) {
+  for (const id of ['t-wait', 't-loop', 't-retry']) {
     await call(`task_show ${id}`, 'task_show', { id })
     await call(`task_show ${id} contract`, 'task_show', { id, section: 'contract' })
     let cursor = historyCursorQuery()
@@ -143,6 +195,10 @@ test('角色 aa 经本机会话与凭据读带叫醒计划和没人来领的任�
     't-loop task.created',
     't-loop task.claimed',
     't-loop task.handed_off',
+    't-retry task.created',
+    't-retry task.claimed',
+    't-retry task.failed',
+    't-retry task.requeued',
   ])
   // 领取的回执（含任务说明）也是角色拿得到的内容。
   await call('task_claim t-wait', 'task_claim', { id: 't-wait' })
@@ -154,6 +210,8 @@ test('角色 aa 经本机会话与凭据读带叫醒计划和没人来领的任�
     ['GET 说明', '/v1/tasks/t-loop', 200],
     ['GET 合同', '/v1/tasks/t-loop?section=contract', 200],
     ['GET 历史', '/v1/tasks/t-loop?section=history', 200],
+    ['GET 说明（重试）', '/v1/tasks/t-retry', 200],
+    ['GET 历史（重试）', '/v1/tasks/t-retry?section=history', 200],
     ['GET 原始事件（角色不可用）', '/v1/tasks/t-loop?section=events', 400],
     ['GET 事件', '/v1/events?task_id=t-loop', 403],
     ['GET 单条事件', `/v1/events/${q3 + 1}`, 403],
@@ -164,8 +222,8 @@ test('角色 aa 经本机会话与凭据读带叫醒计划和没人来领的任�
   }
 
   // 每一段响应原文都非空、都不含标记（只比较命中的标记名，不打印原文）。
-  expect(texts.length).toBeGreaterThanOrEqual(14)
+  expect(texts.length).toBeGreaterThanOrEqual(20)
   for (const { what, text } of texts) {
-    expect([what, text.length > 0, leaks(text)]).toEqual([what, true, []])
+    expect([what, text.length > 0, leaks(text), planShapedRoles(text)]).toEqual([what, true, [], 0])
   }
 }, 30_000)
