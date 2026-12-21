@@ -178,13 +178,20 @@ describe('提案 → 收件箱条目', () => {
   test('监听目录：新提案出现后自动生成条目', async () => {
     const { store, put, watcher } = await setup()
     await watcher.start()
-    put(ID_A)
-    const deadline = Date.now() + 5000
+    // 系统的目录监听刚建立时，可能漏掉紧接着的那一次写入（机器忙时更容易）。所以每秒重写一次同一份提案，
+    // 直到条目出现：间隔比监听的防抖时间长，每次重写都是一次新的目录变化。
+    // 这里用的是测试时钟，定时扫描不会走到，条目只可能由监听触发。
+    const deadline = Date.now() + 20_000
+    let lastPut = 0
     while (store.listInboxItems().length === 0 && Date.now() < deadline) {
+      if (Date.now() - lastPut >= 1000) {
+        put(ID_A)
+        lastPut = Date.now()
+      }
       await new Promise((r) => setTimeout(r, 50))
     }
     expect(store.listInboxItems().map((i) => i.id)).toEqual([`prop.${ID_A}`])
-  })
+  }, 30_000)
 })
 
 describe('runHub 挂载收件箱', () => {
