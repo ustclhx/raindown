@@ -296,6 +296,126 @@ describe('同一角色同一时间只发一条（3A.3）', () => {
   })
 })
 
+describe('读文件失败、空闲占位（3A.3）', () => {
+  test('readWake 拒绝：这一轮不发、不记录；同一角色下一次照常发出', async () => {
+    const t = controlledTransport()
+    let reject = true
+    const s = make(t, {
+      readWake: async (role) => {
+        if (reject) throw new Error('read failed')
+        return commandFor(role)
+      },
+    })
+    s.enqueue('aa', queued(1))
+    await waitIdle(s, 'aa')
+    expect([t.starts.length, s.recent('aa').length]).toEqual([0, 0])
+    expect(await s.test('aa')).toEqual({ status: 'not_configured' })
+    reject = false
+    s.enqueue('aa', queued(2))
+    await t.started(1)
+    t.starts[0]?.finish('ok')
+    expect((await settled(s, 'aa', 1)).map(ids)).toEqual([['t2']])
+  })
+
+  test('试发未配置的角色若干次后占位数为 0；发送结束后占位释放而记录仍在', async () => {
+    const t = controlledTransport()
+    const s = make(t, {
+      readWake: async (role) => (role.startsWith('no') ? null : commandFor(role)),
+    })
+    for (const role of ['no1', 'no2', 'no3', 'no1']) {
+      expect(await s.test(role)).toEqual({ status: 'not_configured' })
+    }
+    expect(s.activeRoles()).toEqual([])
+    s.enqueue('aa', queued(1))
+    // 正向对照：在途时占着位。
+    expect(s.activeRoles()).toEqual(['aa'])
+    await t.started(1)
+    t.starts[0]?.finish('ok')
+    await settled(s, 'aa', 1)
+    await waitIdle(s, 'aa')
+    expect(s.activeRoles()).toEqual([])
+    expect(s.recent('aa').length).toBe(1)
+  })
+})
+
+describe('停止顺序（D11）', () => {
+  for (const order of [
+    ['command', 'url'],
+    ['url', 'command'],
+  ] as const) {
+    test(`两种方式同时在途（先登记${order[0] === 'command' ? '命令' : '地址'}）：先取消地址、再结束命令；待发丢弃；全部结束后 stop 才完成`, async () => {
+      const log: string[] = []
+      const commandDone = deferred<WakeCommandRun['done'] extends Promise<infer R> ? R : never>()
+      const commandStopped = deferred<void>()
+      let starts = 0
+      const startedBoth = deferred<void>()
+      const begin = () => {
+        starts++
+        if (starts === 2) startedBoth.resolve()
+      }
+      const transport: WakeTransport = {
+        url: (req) =>
+          new Promise<WakeHttpResult>((resolve) => {
+            begin()
+            req.signal?.addEventListener('abort', () => {
+              log.push('url')
+              resolve('timeout')
+            })
+          }),
+        command: () => {
+          begin()
+          return {
+            done: commandDone.promise,
+            stop: async () => {
+              log.push('command')
+              // 由测试决定命令组何时回收完。
+              await commandStopped.promise
+              commandDone.resolve('signal_SIGKILL')
+            },
+          }
+        },
+      }
+      const wakes: Record<string, WakeConfig> = {
+        cm: { command: ['/bin/poke'], pickup_minutes: 15 },
+        ur: { url: 'http://127.0.0.1:9/hook', pickup_minutes: 15 },
+      }
+      const s = createWakeSender({
+        readWake: async (role) => wakes[role] ?? null,
+        recheck: () => true,
+        secret: () => null,
+        transport,
+      })
+      for (const method of order) s.enqueue(method === 'command' ? 'cm' : 'ur', queued(1))
+      await startedBoth.promise
+      // 在途期间来的待发：停止时丢弃。
+      s.enqueue('cm', queued(2))
+      s.enqueue('ur', queued(3))
+      let stopped = false
+      const stopping = s.stop().then(() => {
+        stopped = true
+      })
+      expect(log).toEqual(['url', 'command'])
+      // 命令组还没回收完：stop 不完成。
+      for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r))
+      expect(stopped).toBe(false)
+      commandStopped.resolve()
+      await stopping
+      expect(starts).toBe(2)
+      expect(s.activeRoles()).toEqual([])
+      expect([s.recent('cm').map(ids), s.recent('ur').map(ids)]).toEqual([[['t1']], [['t1']]])
+    })
+  }
+})
+
+/** 等这个角色的占位释放。 */
+async function waitIdle(s: WakeSender, role: string): Promise<void> {
+  for (let i = 0; i < 1000; i++) {
+    if (!s.activeRoles().includes(role)) return
+    await new Promise((r) => setImmediate(r))
+  }
+  throw new Error('占位没有释放')
+}
+
 describe('试发与自动发送共用占位（3A.3）', () => {
   test('试发在途时：再试发返回 busy；来了真任务，试发结束后补发一次', async () => {
     const t = controlledTransport()
@@ -480,6 +600,16 @@ const noFingerprintInSettings: HasFingerprint<
 > = false
 const noFingerprintInTest: HasFingerprint<WakeTestOutcome> = false
 void [noFingerprintInRecent, noFingerprintInSettings, noFingerprintInTest]
+
+/** 联合类型里任何一个成员带 `secret_reason` 都算有。 */
+type HasSecretReason<T> = [Extract<T, { secret_reason?: unknown }>] extends [never] ? false : true
+// 试发的内部返回里有（正向对照），最近记录和自动发送（enqueue 不返回结果）里没有。
+const reasonInTest: HasSecretReason<WakeTestOutcome> = true
+const reasonInRecent: HasSecretReason<ReturnType<WakeSender['recent']>[number]> = false
+const reasonInSettings: HasSecretReason<ReturnType<WakeSender['recentWithSettings']>[number]> =
+  false
+const enqueueReturnsNothing: ReturnType<WakeSender['enqueue']> extends void ? true : false = true
+void [reasonInTest, reasonInRecent, reasonInSettings, enqueueReturnsNothing]
 function typeOnly(s: WakeSender) {
   // @ts-expect-error 最近记录里没有设置指纹
   void s.recent('aa')[0]?.fingerprint

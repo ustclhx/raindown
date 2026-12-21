@@ -66,9 +66,23 @@ export interface WakeSenderOptions {
   transport?: WakeTransport
 }
 
+/**
+ * `secret_missing` 的原因（不含值）：`missing` 取不到或为空，`invalid` 值里有不能放进请求头的字符
+ * （首尾空白、换行、非 ASCII 等）。对外两者共用 `secret_missing`；只在试一次叫醒的返回里带上，
+ * 供 3B-1 给出两句不同的排查提示。最近记录里没有它。
+ */
+export type WakeSecretReason = 'missing' | 'invalid'
+
 /** 试一次叫醒的结果（D12）：只有方式、结果码与用时，不含命令输出或对方的响应。 */
 export type WakeTestOutcome =
-  | { status: 'done'; method: WakeMethod; result: WakeResultCode; duration_ms: number }
+  | {
+      status: 'done'
+      method: WakeMethod
+      result: WakeResultCode
+      duration_ms: number
+      /** 只在结果为 `secret_missing` 时出现。 */
+      secret_reason?: WakeSecretReason
+    }
   | { status: 'busy' }
   | { status: 'not_configured' }
   | { status: 'stopped' }
@@ -82,7 +96,12 @@ export interface WakeSender {
   recent(role: string): WakeRecentRecord[]
   /** 最近记录里按 `current` 这份设置发出的那些（只比较指纹是否相等）。不含设置指纹。 */
   recentWithSettings(role: string, current: WakeConfig): WakeRecentRecord[]
-  /** 中枢停止（D11）：丢弃待发、取消在途地址请求、在途命令整组 TERM 再 KILL；全部回收后完成。 */
+  /** 此刻占着位的角色（有在途发送或待发）。发送结束且没有待发时占位即删除，最近记录不受影响。 */
+  activeRoles(): string[]
+  /**
+   * 中枢停止（D11）：丢弃待发；先取消全部在途地址请求，再对全部在途命令整组 TERM、宽限后 KILL；
+   * 全部回收后完成。
+   */
   stop(): Promise<void>
 }
 
@@ -98,6 +117,17 @@ export function wakeSettingsFingerprint(wake: WakeConfig): string {
   return createHash('sha256').update(JSON.stringify(shape)).digest('hex')
 }
 
+/** 一次发送的内部结果：结果码，`secret_missing` 时另带不含值的原因。 */
+interface SendOutcome {
+  result: WakeResultCode
+  secret_reason?: WakeSecretReason
+}
+
+const missingSecret = (reason: WakeSecretReason): SendOutcome => ({
+  result: 'secret_missing',
+  secret_reason: reason,
+})
+
 /** 内部记录：公开记录加设置指纹。指纹不出这个文件。 */
 interface InternalRecord {
   record: WakeRecentRecord
@@ -107,8 +137,8 @@ interface InternalRecord {
 interface Slot {
   busy: boolean
   pending: Map<string, WakeTrigger>
-  /** 在途发送的取消（中枢停止时用）。 */
-  cancel: (() => Promise<void>) | null
+  /** 在途发送的取消（中枢停止时用），带方式，停止时按"地址在前、命令在后"两轮执行。 */
+  cancel: { method: WakeMethod; run: () => Promise<void> } | null
   /** 当前这一轮（含之后同步接续的各轮）结束的信号。 */
   idle: Promise<void> | null
 }
@@ -170,8 +200,8 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
     return rec
   }
 
-  /** 按这份（开始时冻结的）设置发一次，只返回结果码。 */
-  const send = async (role: string, wake: WakeConfig, slot: Slot): Promise<WakeResultCode> => {
+  /** 按这份（开始时冻结的）设置发一次，只返回结果码（`secret_missing` 另带不含值的原因）。 */
+  const send = async (role: string, wake: WakeConfig, slot: Slot): Promise<SendOutcome> => {
     if ('command' in wake) {
       const run = transport.command({
         command: [...wake.command],
@@ -180,36 +210,39 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
         timeoutMs: commandTimeoutMs,
         killGraceMs,
       })
-      slot.cancel = () => run.stop()
-      return run.done
+      slot.cancel = { method: 'command', run: () => run.stop() }
+      return { result: await run.done }
     }
     // 只解析一次：检查鉴权条件与发送用同一个 URL 对象。
     const parsed = parseWakeUrl(wake.url)
-    if (!parsed.ok) return 'unreachable'
+    if (!parsed.ok) return { result: 'unreachable' }
     const url = parsed.url
     let authorization: string | null = null
     if (wake.authorization !== undefined) {
       const path = wakeSecretPath(wake.authorization)
       const allowed = url.protocol === 'https:' || isNumericLoopbackHost(url)
-      if (path === null || !allowed) return 'secret_missing'
+      // 文件校验已保证这两条；万一不满足就按取不到处理，不发。
+      if (path === null || !allowed) return missingSecret('missing')
       let value: string | null | undefined
       try {
         value = o.secret(path)
       } catch {
         value = null
       }
-      if (!isSendableSecret(value)) return 'secret_missing'
+      if (value === null || value === undefined || value === '') return missingSecret('missing')
+      if (!isSendableSecret(value)) return missingSecret('invalid')
       authorization = value
     }
     const abort = new AbortController()
-    slot.cancel = async () => abort.abort()
-    return transport.url({
+    slot.cancel = { method: 'url', run: async () => abort.abort() }
+    const result = await transport.url({
       url,
       body: wakeNotificationBody(role),
       headers: wakeHttpHeaders(userAgent, authorization),
       timeoutMs: httpTimeoutMs,
       signal: abort.signal,
     })
+    return { result }
   }
 
   /** 发送并把结果写进记录；任何异常只记结果码。 */
@@ -218,18 +251,18 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
     wake: WakeConfig,
     slot: Slot,
     rec: InternalRecord,
-  ): Promise<WakeResultCode> => {
+  ): Promise<SendOutcome> => {
     const started = now()
-    let result: WakeResultCode
+    let outcome: SendOutcome
     try {
-      result = await send(role, wake, slot)
+      outcome = await send(role, wake, slot)
     } catch {
-      result = 'command' in wake ? 'spawn_failed' : 'unreachable'
+      outcome = { result: 'command' in wake ? 'spawn_failed' : 'unreachable' }
     }
     slot.cancel = null
     rec.record.duration_ms = Math.max(0, Math.round(now() - started))
-    rec.record.result = result
-    return result
+    rec.record.result = outcome.result
+    return outcome
   }
 
   const readWakeSafe = async (role: string): Promise<WakeConfig | null> => {
@@ -274,6 +307,9 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
     }
     slot.busy = false
     slot.pending.clear()
+    slot.idle = null
+    // 真正空闲：删掉占位（最近记录另存，不受影响）。
+    if (slots.get(role) === slot) slots.delete(role)
   }
 
   const startRound = (role: string, slot: Slot) => {
@@ -307,17 +343,22 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
         if (wake === null) return { status: 'not_configured' }
         if (stopped) return { status: 'stopped' }
         const rec = startRecord(role, wake, 'test', [])
-        const result = await sendAndRecord(role, wake, slot, rec)
+        const sent = await sendAndRecord(role, wake, slot, rec)
         return {
           status: 'done',
           method: rec.record.method,
-          result,
+          result: sent.result,
           duration_ms: rec.record.duration_ms ?? 0,
+          ...(sent.secret_reason === undefined ? {} : { secret_reason: sent.secret_reason }),
         }
       } finally {
         release()
         afterRound(role, slot)
       }
+    },
+
+    activeRoles() {
+      return [...slots.keys()]
     },
 
     recent(role) {
@@ -336,12 +377,15 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
       stopped = true
       // ② 丢弃所有待发。
       for (const slot of slots.values()) slot.pending.clear()
-      // ③④ 取消在途的地址请求；在途命令整组 TERM，限时回收，超时整组 KILL 并核实。
+      // ③ 先取消全部在途地址请求；④ 再对全部在途命令整组 TERM，限时回收，超时整组 KILL 并核实。
+      // 与角色取得占位的先后无关。
       const waits: Promise<unknown>[] = []
-      for (const slot of slots.values()) {
-        if (slot.cancel) waits.push(slot.cancel())
-        if (slot.idle) waits.push(slot.idle)
+      for (const method of ['url', 'command'] as const) {
+        for (const { cancel } of slots.values()) {
+          if (cancel?.method === method) waits.push(cancel.run())
+        }
       }
+      for (const { idle } of slots.values()) if (idle) waits.push(idle)
       await Promise.allSettled(waits)
     },
   }

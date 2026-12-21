@@ -40,10 +40,23 @@ function run(program: string, arg: string, env: Record<string, string>): Promise
     })
     child.stderr.on('data', () => {})
     child.on('error', reject)
-    child.on('exit', (code) =>
+    // 等 close（输出管道读完）再交出标准输出；exit 可能早于管道读完。
+    child.on('close', (code) =>
       code === 0 ? resolve(out) : reject(new Error(`子进程退出码 ${code}`)),
     )
   })
+}
+
+/** 探针输出只取预期的三个字段；不是 JSON 时抛固定说明，不带输出原文。 */
+function parseProbe(out: string): { runtime: unknown; result: unknown; control: unknown } {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(out)
+  } catch {
+    throw new Error('探针输出不是 JSON')
+  }
+  const o = (parsed ?? {}) as Record<string, unknown>
+  return { runtime: o.runtime, result: o.result, control: o.control }
 }
 
 const RUNTIMES = [
@@ -85,40 +98,44 @@ describe('地址方式在两种运行时下：直连、请求头与请求体', (
         all_proxy: proxyUrl,
         ...rt.extra,
       }
-      const out = JSON.parse(await run(rt.program, JSON.stringify(input), env)) as {
-        runtime: string
-        result: string
-        control: string
-      }
-      expect(out).toEqual({ runtime: rt.name, result: 'ok', control: 'done' })
+      const out = parseProbe(await run(rt.program, JSON.stringify(input), env))
+      expect({
+        runtime: out.runtime === rt.name,
+        result: out.result === 'ok',
+        control: out.control === 'done',
+      }).toEqual({ runtime: true, result: true, control: true })
 
       // 叫醒请求：直达接收端，恰好一次。
       const hooks = receiver.received.filter((r) => r.path === '/hook')
       expect(hooks.length).toBe(1)
       const got = hooks[0]
       if (!got) throw new Error('接收端没有收到叫醒请求')
-      expect(got.method).toBe('POST')
-      expect(got.body).toBe(`{"type":"raindown.wake","version":1,"role":"aa"}`)
-      expect(got.body).toBe(body)
+      // 一律先算布尔值：失败时不把请求体、请求头原文打进输出。
+      expect(got.method === 'POST').toBe(true)
+      expect(got.body === body && body === '{"type":"raindown.wake","version":1,"role":"aa"}').toBe(
+        true,
+      )
 
-      // 应用设置的请求头逐个核对。
-      expect(headerValues(got, 'content-type')).toEqual(['application/json'])
-      expect(headerValues(got, 'user-agent')).toEqual([userAgent])
-      const auth = headerValues(got, 'authorization')
-      expect([auth.length === 1, auth[0] === `Bearer ${secret}`]).toEqual([true, true])
-      expect(headerValues(got, 'host')).toEqual([`127.0.0.1:${receiver.port}`])
+      // 应用设置的请求头逐个核对（唯一且相等）。
+      const only = (name: string, expected: string) => {
+        const values = headerValues(got, name)
+        return values.length === 1 && values[0] === expected
+      }
+      expect({
+        contentType: only('content-type', 'application/json'),
+        userAgent: only('user-agent', userAgent),
+        authorization: only('authorization', `Bearer ${secret}`),
+        host: only('host', `127.0.0.1:${receiver.port}`),
+      }).toEqual({ contentType: true, userAgent: true, authorization: true, host: true })
 
       // 其余请求头都在运行时传输头允许名单内。
       const names = headerNames(got)
-      expect(names.length).toBeGreaterThan(3)
       const app = new Set<string>(WAKE_APP_HEADERS)
       const transport = new Set<string>(WAKE_TRANSPORT_HEADERS)
-      for (const name of names) {
-        expect({ name, allowed: app.has(name) || transport.has(name) }).toEqual({
-          name,
-          allowed: true,
-        })
-      }
+      expect({
+        enough: names.length > 3,
+        allAllowed: names.every((name) => app.has(name) || transport.has(name)),
+      }).toEqual({ enough: true, allAllowed: true })
 
       // 代理：叫醒请求没有经过；正向对照经过了。
       expect(proxy.hits.length).toBeGreaterThan(0)

@@ -178,8 +178,14 @@ describe('第 1B 节：生产路径不写叫醒计划、不发通知', () => {
 
 // ---------- 第 3A 节 ----------
 
-/** 引用发送器模块的写法（静态与动态导入都算）。 */
-const SENDER_IMPORT = /['"][^'"]*\bwake\/(?:sender|http|command)(?:\.ts)?['"]/
+/**
+ * 引用发送器模块的路径字面量：单引号、双引号、反引号里以 `wake/sender`、`wake/http`、`wake/command`
+ * （可带 `.ts`）结尾的写法，静态导入、再导出、动态导入都算。
+ *
+ * 它只是按文本查路径字面量，不是依赖图检查：查不到经别名、拼接出来的路径、经其他模块转手的再导出，
+ * 也查不到不在 `packages/<包>/src` 下的文件。3B-2 接线时本段随"已打开"的反转一并移除。
+ */
+const SENDER_IMPORT = /['"`][^'"`]*\bwake\/(?:sender|http|command)(?:\.ts)?['"`]/
 
 /** 目录下全部 .ts / .tsx 文件。 */
 function sourceFiles(dir: string): string[] {
@@ -189,7 +195,7 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe('第 3A 节：发送器还没有接线', () => {
-  test('生产代码里除了发送器自己的目录，没有任何地方引用它；正向对照：测试里的引用能被识别', () => {
+  test('生产代码里除了发送器自己的目录，没有任何地方用路径字面量引用它', () => {
     const packages = join(import.meta.dir, '..', '..')
     const own = join(packages, 'hub', 'src', 'wake')
     const production = readdirSync(packages).flatMap((p) => {
@@ -201,9 +207,25 @@ describe('第 3A 节：发送器还没有接线', () => {
       (f) => !f.startsWith(`${own}/`) && SENDER_IMPORT.test(readFileSync(f, 'utf8')),
     )
     expect(wired).toEqual([])
+    // 正向对照一：测试里的真实引用能被识别。
     const tests = sourceFiles(join(packages, 'hub', 'test')).filter((f) =>
       SENDER_IMPORT.test(readFileSync(f, 'utf8')),
     )
     expect(tests.some((f) => f.endsWith('wake-sender.test.ts'))).toBe(true)
+  })
+
+  test('故意违规的样本：三种引号、再导出、动态导入都被识别；别名写法识别不了（如实记下）', () => {
+    const violations = [
+      "import { createWakeSender } from '../wake/sender.ts'",
+      'import { postWake } from "./wake/http"',
+      'const m = await import(`../../hub/src/wake/command.ts`)',
+      "export { createWakeSender } from '../wake/sender'",
+    ]
+    expect(violations.map((v) => SENDER_IMPORT.test(v))).toEqual([true, true, true, true])
+    const notCovered = [
+      "import { createWakeSender } from '@hub/wake'",
+      "const m = await import('../wake/' + 'sender.ts')",
+    ]
+    expect(notCovered.map((v) => SENDER_IMPORT.test(v))).toEqual([false, false])
   })
 })

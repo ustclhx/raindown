@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { WAKE_COMMAND_ENV } from '@raindown/core'
 import { runWakeCommand, type WakeCommandRequest } from '../src/wake/command.ts'
-import { createWakeSender } from '../src/wake/sender.ts'
+import { createWakeSender, defaultWakeTransport } from '../src/wake/sender.ts'
 
 const roots: string[] = []
 /** 用例里记下的进程组与进程，结束时核对、兜底清理。 */
@@ -164,78 +164,113 @@ describe('结果码', () => {
   })
 })
 
+/**
+ * 由测试决定何时触发的超时：`fire()` 才触发，不靠真实时长。卡住的用例在组长和子进程都就绪后才触发，
+ * 所以测的是超时之后的回收，不是启动速度；不该超时的用例从不触发，证明结束不是靠超时。
+ */
+function manualTimeout() {
+  let pending: (() => void) | null = null
+  let fired = false
+  return {
+    startTimeout: (fire: () => void) => {
+      pending = fire
+      return () => {
+        pending = null
+      }
+    },
+    fire() {
+      fired = true
+      pending?.()
+    },
+    get fired() {
+      return fired
+    },
+  }
+}
+
+/** 等脚本写出组长与子进程编号（条件等待，不用固定时长）。 */
+async function ready(dir: string): Promise<{ leader: number; child: number }> {
+  const has = (name: string) =>
+    existsSync(join(dir, name)) && readFileSync(join(dir, name), 'utf8').trim() !== ''
+  await waitFor(() => has('leader') && has('child'), 10_000)
+  const leader = readNumber(join(dir, 'leader'))
+  const child = readNumber(join(dir, 'child'))
+  groups.push(leader)
+  pids.push(child)
+  return { leader, child }
+}
+
+const stuckScript = (dir: string, name: string) =>
+  script(
+    dir,
+    name,
+    `trap '' TERM\necho $$ > "${dir}/leader"\nsleep 60 &\necho $! > "${dir}/child"\nwait`,
+  )
+
 describe('进程组与超时', () => {
   test('命令卡住：组长与它起的子进程都忽略 SIGTERM，超时后整组被结束，记 timeout', async () => {
     const dir = tmp()
-    const sh = script(
-      dir,
-      'stuck.sh',
-      `trap '' TERM\necho $$ > "${dir}/leader"\nsleep 60 &\necho $! > "${dir}/child"\nwait`,
+    const timer = manualTimeout()
+    const run = runWakeCommand(
+      req([stuckScript(dir, 'stuck.sh')], dir, {
+        killGraceMs: 300,
+        startTimeout: timer.startTimeout,
+      }),
     )
-    const started = Date.now()
-    const run = runWakeCommand(req([sh], dir, { timeoutMs: 300, killGraceMs: 300 }))
-    await waitFor(
-      () =>
-        existsSync(join(dir, 'child')) && readFileSync(join(dir, 'child'), 'utf8').trim() !== '',
-    )
-    const leader = readNumber(join(dir, 'leader'))
-    const child = readNumber(join(dir, 'child'))
-    groups.push(leader)
-    pids.push(child)
+    const { leader, child } = await ready(dir)
     expect([alive(-leader), alive(child)]).toEqual([true, true])
+    // 都就绪之后才让超时到点。
+    const fired = performance.now()
+    timer.fire()
     expect(await run.done).toBe('timeout')
-    // 宽限期内忽略了 TERM，靠 KILL 才结束：用时不短于超时加宽限。
-    expect(Date.now() - started).toBeGreaterThanOrEqual(600)
+    // 宽限期内忽略了 TERM，靠 KILL 才结束：从超时到结束不短于宽限。
+    expect(performance.now() - fired).toBeGreaterThanOrEqual(300)
     expect([alive(-leader), alive(child)]).toEqual([false, false])
-  })
+  }, 20_000)
 
   test('组长先退出（子进程关闭了继承的输出）：记成功，组内剩余子进程被结束', async () => {
     const dir = tmp()
+    const timer = manualTimeout()
     const sh = script(
       dir,
       'detach.sh',
       `echo $$ > "${dir}/leader"\nsleep 60 >/dev/null 2>&1 &\necho $! > "${dir}/child"\nexit 0`,
     )
-    const run = runWakeCommand(req([sh], dir, { timeoutMs: 20_000 }))
+    const run = runWakeCommand(req([sh], dir, { startTimeout: timer.startTimeout }))
     expect(await run.done).toBe('ok')
-    const leader = readNumber(join(dir, 'leader'))
-    const child = readNumber(join(dir, 'child'))
-    groups.push(leader)
-    pids.push(child)
+    const { leader, child } = await ready(dir)
+    expect(timer.fired).toBe(false)
     expect([alive(-leader), alive(child)]).toEqual([false, false])
-  })
+  }, 20_000)
 
-  test('组长退出但子进程还握着输出管道：不等管道关闭，远早于超时整组结束并回收', async () => {
+  test('组长退出但子进程还握着输出管道：不等管道关闭、也不靠超时，整组结束并回收', async () => {
     const dir = tmp()
+    const timer = manualTimeout()
     const sh = script(
       dir,
       'holder.sh',
       `echo $$ > "${dir}/leader"\nsleep 60 &\necho $! > "${dir}/child"\nexit 0`,
     )
-    const started = Date.now()
-    // 超时设成 20 秒：如果等管道关闭，用例会在 5 秒的测试期限内失败。
-    const run = runWakeCommand(req([sh], dir, { timeoutMs: 20_000 }))
+    // 超时从不触发：如果等管道关闭，done 永远不会完成，用例在期限内失败。
+    const run = runWakeCommand(req([sh], dir, { startTimeout: timer.startTimeout }))
     expect(await run.done).toBe('ok')
-    expect(Date.now() - started).toBeLessThan(3000)
-    const leader = readNumber(join(dir, 'leader'))
-    const child = readNumber(join(dir, 'child'))
-    groups.push(leader)
-    pids.push(child)
+    const { leader, child } = await ready(dir)
+    expect(timer.fired).toBe(false)
     expect([alive(-leader), alive(child)]).toEqual([false, false])
-  })
+  }, 20_000)
 
-  test('组长退出、管道被组外进程握着：组长退出与管道关闭分开识别，照样立即结束', async () => {
+  test('组长退出、管道被组外进程握着：组长退出与管道关闭分开识别，照样结束', async () => {
     const dir = tmp()
+    const timer = manualTimeout()
     // perl 子进程换到自己的进程组（不在叫醒命令的组里），继续握着标准输出。
     const sh = script(
       dir,
       'outside.sh',
       `echo $$ > "${dir}/leader"\n/usr/bin/perl -e 'setpgrp(0,0); open(F, ">", "${dir}/outside"); print F $$; close F; sleep 60' &\nwhile [ ! -s "${dir}/outside" ]; do sleep 0.01; done\nexit 0`,
     )
-    const started = Date.now()
-    const run = runWakeCommand(req([sh], dir, { timeoutMs: 20_000 }))
+    const run = runWakeCommand(req([sh], dir, { startTimeout: timer.startTimeout }))
     expect(await run.done).toBe('ok')
-    expect(Date.now() - started).toBeLessThan(3000)
+    expect(timer.fired).toBe(false)
     const leader = readNumber(join(dir, 'leader'))
     const outside = readNumber(join(dir, 'outside'))
     groups.push(leader)
@@ -243,48 +278,71 @@ describe('进程组与超时', () => {
     expect([alive(-leader), alive(outside)]).toEqual([false, true])
     process.kill(outside, 'SIGKILL')
     await waitFor(() => !alive(outside))
-  })
+  }, 20_000)
 
   test('stop()：忽略 SIGTERM 的在途命令整组 TERM，宽限后 KILL 并核实', async () => {
     const dir = tmp()
-    const sh = script(
-      dir,
-      'stop.sh',
-      `trap '' TERM\necho $$ > "${dir}/leader"\nsleep 60 &\necho $! > "${dir}/child"\nwait`,
+    const timer = manualTimeout()
+    const run = runWakeCommand(
+      req([stuckScript(dir, 'stop.sh')], dir, {
+        killGraceMs: 200,
+        startTimeout: timer.startTimeout,
+      }),
     )
-    const run = runWakeCommand(req([sh], dir, { timeoutMs: 20_000, killGraceMs: 200 }))
-    await waitFor(
-      () =>
-        existsSync(join(dir, 'child')) && readFileSync(join(dir, 'child'), 'utf8').trim() !== '',
-    )
-    const leader = readNumber(join(dir, 'leader'))
-    const child = readNumber(join(dir, 'child'))
-    groups.push(leader)
-    pids.push(child)
-    const started = Date.now()
+    const { leader, child } = await ready(dir)
+    const started = performance.now()
     await run.stop()
-    expect(Date.now() - started).toBeGreaterThanOrEqual(200)
+    expect(performance.now() - started).toBeGreaterThanOrEqual(200)
+    expect(timer.fired).toBe(false)
     expect([alive(-leader), alive(child)]).toEqual([false, false])
     expect(await run.done).toBe('signal_SIGKILL')
-  })
+  }, 20_000)
+
+  test('宽限期内系统时钟回拨：停止用时不变（宽限按单调时钟算）', async () => {
+    const dir = tmp()
+    const timer = manualTimeout()
+    const run = runWakeCommand(
+      req([stuckScript(dir, 'clock.sh')], dir, {
+        killGraceMs: 200,
+        startTimeout: timer.startTimeout,
+      }),
+    )
+    const { leader, child } = await ready(dir)
+    const realNow = Date.now
+    const started = performance.now()
+    try {
+      const stopping = run.stop()
+      // stop 已经开始计算宽限之后，把日历时钟往回拨 2 秒。
+      Date.now = () => realNow() - 2000
+      await stopping
+    } finally {
+      Date.now = realNow
+    }
+    const elapsed = performance.now() - started
+    // 按日历时钟算宽限会多等约 2 秒。
+    expect([elapsed >= 200, elapsed < 1500]).toEqual([true, true])
+    expect([alive(-leader), alive(child)]).toEqual([false, false])
+  }, 20_000)
 })
 
 describe('发送器的 stop() 回收顺序（D11）', () => {
   test('在途命令被整组结束；待发被丢弃，停止后不再补发、不再接受新的触发', async () => {
     const dir = tmp()
-    const starts = join(dir, 'starts')
-    const sh = script(
-      dir,
-      'slow.sh',
-      `trap '' TERM\necho $$ >> "${starts}"\nsleep 60 &\necho $! > "${dir}/child"\nwait`,
-    )
+    let starts = 0
     const sender = createWakeSender({
-      readWake: async () => ({ command: [sh], pickup_minutes: 15 }),
+      readWake: async () => ({ command: [stuckScript(dir, 'slow.sh')], pickup_minutes: 15 }),
       recheck: () => true,
       secret: () => null,
       home: dir,
-      commandTimeoutMs: 20_000,
+      commandTimeoutMs: 60_000,
       killGraceMs: 200,
+      transport: {
+        url: defaultWakeTransport.url,
+        command: (r) => {
+          starts++
+          return defaultWakeTransport.command(r)
+        },
+      },
     })
     const t = (seq: number) => ({
       kind: 'queued' as const,
@@ -293,22 +351,16 @@ describe('发送器的 stop() 回收顺序（D11）', () => {
       task_id: `t${seq}`,
     })
     sender.enqueue('aa', t(1))
-    await waitFor(
-      () =>
-        existsSync(join(dir, 'child')) && readFileSync(join(dir, 'child'), 'utf8').trim() !== '',
-    )
+    const { leader, child } = await ready(dir)
     sender.enqueue('aa', t(2))
-    const leader = Number(readFileSync(starts, 'utf8').trim().split('\n')[0])
-    const child = readNumber(join(dir, 'child'))
-    groups.push(leader)
-    pids.push(child)
+    expect(starts).toBe(1)
     await sender.stop()
     expect([alive(-leader), alive(child)]).toEqual([false, false])
+    // 补发若会发生，必在 stop 完成之前同步开始；stop 已完成，所以计数就是最终值。
     sender.enqueue('aa', t(3))
     expect(await sender.test('aa')).toEqual({ status: 'stopped' })
-    // 让出事件循环几次，确认没有新的启动。
-    await new Promise((r) => setTimeout(r, 100))
-    expect(readFileSync(starts, 'utf8').trim().split('\n').length).toBe(1)
+    expect(starts).toBe(1)
     expect(sender.recent('aa').length).toBe(1)
-  })
+    expect(sender.activeRoles()).toEqual([])
+  }, 20_000)
 })

@@ -27,6 +27,16 @@ export interface WakeCommandRequest {
   env: Readonly<Record<string, string | undefined>>
   timeoutMs: number
   killGraceMs: number
+  /**
+   * 启动超时计时，返回取消函数。默认 `setTimeout`；测试注入它来决定超时何时触发
+   * （例如等进程都就绪之后），不靠真实时长。
+   */
+  startTimeout?: (fire: () => void, ms: number) => () => void
+}
+
+const defaultStartTimeout = (fire: () => void, ms: number) => {
+  const t = setTimeout(fire, ms)
+  return () => clearTimeout(t)
 }
 
 /** 一次在途的命令：`done` 给出结果；`stop()` 整组 SIGTERM，`killGraceMs` 后整组 SIGKILL，回收后完成。 */
@@ -64,9 +74,10 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 /** 等组里的进程都结束，最多 `withinMs`；返回组是否已经空了。 */
 async function waitGroupGone(pgid: number, withinMs: number): Promise<boolean> {
-  const deadline = Date.now() + withinMs
+  // 单调时钟：系统校时回拨不会拉长宽限期。
+  const deadline = performance.now() + withinMs
   while (signalGroup(pgid, 0)) {
-    if (Date.now() >= deadline) return false
+    if (performance.now() >= deadline) return false
     await sleep(10)
   }
   return true
@@ -109,7 +120,7 @@ export function runWakeCommand(req: WakeCommandRequest): WakeCommandRun {
 
   let timedOut = false
   let exited = false
-  let termTimer: ReturnType<typeof setTimeout> | undefined
+  let cancelTimeout: () => void = () => {}
   /** 整组 TERM 之后的回收（超时或中枢停止时开始）；没开始时为 null。 */
   let terminating: Promise<void> | null = null
   const terminate = (): Promise<void> => {
@@ -124,13 +135,14 @@ export function runWakeCommand(req: WakeCommandRequest): WakeCommandRun {
       return
     }
     child.on('error', () => {})
-    termTimer = setTimeout(() => {
+    cancelTimeout = (req.startTimeout ?? defaultStartTimeout)(() => {
+      if (exited) return
       timedOut = true
       void terminate()
     }, req.timeoutMs)
     child.on('exit', (code, signal) => {
       exited = true
-      clearTimeout(termTimer)
+      cancelTimeout()
       // 组长退出：不等输出管道关闭。已经整组 TERM 的，等它的宽限与 KILL 走完；
       // 否则立即核对组里剩下的进程，有就整组 KILL。之后关掉管道。
       const reap = terminating ?? killGroupAndVerify(pgid, req.killGraceMs)
@@ -148,7 +160,7 @@ export function runWakeCommand(req: WakeCommandRequest): WakeCommandRun {
   return {
     done,
     async stop() {
-      clearTimeout(termTimer)
+      cancelTimeout()
       if (!exited) void terminate()
       await done
     },

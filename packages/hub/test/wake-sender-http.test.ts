@@ -46,7 +46,7 @@ async function testResult(s: ReturnType<typeof sender>, role = 'aa'): Promise<st
 }
 
 describe('只解析一次与回环判断', () => {
-  test('0x7f.1、2130706433、尾点写法规范成 127.0.0.1 后带鉴权发出，接收端收到的就是规范地址', async () => {
+  test('规范化结果和目的地址：0x7f.1、2130706433、尾点写法规范成 127.0.0.1 后带鉴权发出，接收端看到的目的地址是 127.0.0.1', async () => {
     const r = await receiver()
     const secret = `s${randomBytes(6).toString('hex')}`
     for (const host of ['0x7f.1', '2130706433', '127.0.0.1.', '127.0.0.1']) {
@@ -118,40 +118,65 @@ describe('鉴权值（D10）', () => {
   test('取不到、空值、空白、含换行或非 ASCII、取值抛错都记 secret_missing 且不发；之后正常值照常发出', async () => {
     const r = await receiver()
     const url = r.url('/hook')
-    const bad: (() => string | null | undefined)[] = [
-      () => undefined,
-      () => null,
-      () => '',
-      () => '   ',
-      () => 'abc\r\nX-Evil: 1',
-      () => 'abc\ndef',
-      () => ' lead',
-      () => 'tail ',
-      () => '值',
-      () => {
-        throw new Error('boom')
-      },
+    // 每一项：取值函数与试一次叫醒内部返回的原因（缺失 / 格式不合法）。
+    const bad: [() => string | null | undefined, 'missing' | 'invalid'][] = [
+      [() => undefined, 'missing'],
+      [() => null, 'missing'],
+      [() => '', 'missing'],
+      [
+        () => {
+          throw new Error('boom')
+        },
+        'missing',
+      ],
+      [() => '   ', 'invalid'],
+      [() => 'abc\r\nX-Evil: 1', 'invalid'],
+      [() => 'abc\ndef', 'invalid'],
+      [() => ' lead', 'invalid'],
+      [() => 'tail ', 'invalid'],
+      [() => '值', 'invalid'],
     ]
     let current: () => string | null | undefined = () => undefined
     const s = sender(() => ({ url, authorization: 'secret://bots/hook', pickup_minutes: 15 }), {
       secret: () => current(),
     })
-    for (const [i, value] of bad.entries()) {
+    for (const [i, [value, reason]] of bad.entries()) {
       current = value
-      expect({ i, result: await testResult(s) }).toEqual({ i, result: 'secret_missing' })
+      const out = await s.test('aa')
+      const got =
+        out.status === 'done' ? { result: out.result, reason: out.secret_reason } : out.status
+      expect({ i, got }).toEqual({ i, got: { result: 'secret_missing', reason } })
     }
     expect(r.received.length).toBe(0)
     current = () => 'good-value'
     expect(await testResult(s)).toBe('ok')
     expect(r.received.length).toBe(1)
     expect(s.recent('aa').map((x) => x.result)).toEqual([...bad.map(() => 'secret_missing'), 'ok'])
+    // 原因只在试发的内部返回里：最近记录里没有，正常结果也不带。
+    const records = JSON.stringify(s.recent('aa'))
+    expect([records.includes('secret_reason'), records.includes('invalid')]).toEqual([false, false])
+    const fine = await s.test('aa')
+    expect(fine.status === 'done' && 'secret_reason' in fine).toBe(false)
+    // 自动发送走同一条路径，结果只进最近记录，同样没有原因。
+    current = () => '   '
+    s.enqueue('aa', queued(1))
+    await waitFor(
+      () => s.recent('aa').at(-1)?.trigger === 'auto' && s.recent('aa').at(-1)?.result !== null,
+    )
+    const auto = s.recent('aa').at(-1)
+    expect([auto?.result, auto !== undefined && 'secret_reason' in auto]).toEqual([
+      'secret_missing',
+      false,
+    ])
+    expect(r.received.length).toBe(2)
   })
 
   test('不带鉴权的地址：请求里没有 Authorization', async () => {
     const r = await receiver()
     const s = sender(() => ({ url: r.url('/hook'), pickup_minutes: 15 }))
     expect(await testResult(s)).toBe('ok')
-    expect(r.received[0] ? headerValues(r.received[0], 'authorization') : null).toEqual([])
+    expect(r.received.length).toBe(1)
+    expect(r.received[0] ? headerValues(r.received[0], 'authorization').length : -1).toBe(0)
   })
 
   test('鉴权值不进最近记录、试一次叫醒的返回（6 个字符的值，只比较布尔值）', async () => {
@@ -170,20 +195,37 @@ describe('鉴权值（D10）', () => {
     expect(shown.includes(secret)).toBe(false)
   })
 
-  test('故意失败的子进程夹具：比较里用到了鉴权值，断言确实失败，两路输出里没有它', () => {
-    const marker = `probe${randomBytes(8).toString('hex')}`
+  test('故意失败的子进程夹具：带鉴权发出、对方回 500 带标记，在指定断言处失败，两路输出里没有鉴权值和响应标记', () => {
+    const secret = `probe${randomBytes(8).toString('hex')}`
+    const headerMarker = `hdr${randomBytes(8).toString('hex')}`
+    const bodyMarker = `body${randomBytes(8).toString('hex')}`
     const fixture = join(import.meta.dir, 'fixtures', 'wake-sender-leak-probe.ts')
     const res = spawnSync(process.execPath, [fixture], {
-      env: { ...process.env, RAINDOWN_LEAK_PROBE_MARKER: marker },
+      env: {
+        ...process.env,
+        RAINDOWN_LEAK_PROBE_MARKER: secret,
+        RAINDOWN_LEAK_PROBE_HEADER: headerMarker,
+        RAINDOWN_LEAK_PROBE_BODY: bodyMarker,
+      },
       encoding: 'utf8',
       timeout: 60_000,
     })
     const out = `${res.stdout ?? ''}${res.stderr ?? ''}`
-    expect([res.status !== 0, out.includes('Expected'), out.includes(marker)]).toEqual([
-      true,
-      true,
-      false,
-    ])
+    expect({
+      failed: res.status !== 0,
+      atIntended: out.includes('wake-leak-probe-intentional'),
+      precondition: out.includes('叫醒泄露夹具的前置条件不成立'),
+      secret: out.includes(secret),
+      header: out.includes(headerMarker),
+      body: out.includes(bodyMarker),
+    }).toEqual({
+      failed: true,
+      atIntended: true,
+      precondition: false,
+      secret: false,
+      header: false,
+      body: false,
+    })
   })
 })
 
@@ -213,6 +255,7 @@ describe('响应与失败（D10）', () => {
 
   test('回 200 的头后一直发响应体、或超大响应体：立即记成功，下一次照常发出', async () => {
     const timers = new Set<ReturnType<typeof setInterval>>()
+    let closed = 0
     const r = await receiver((req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/plain' })
       if (req.url === '/huge') {
@@ -221,7 +264,10 @@ describe('响应与失败（D10）', () => {
       }
       const t = setInterval(() => res.write('x'.repeat(1024)), 5)
       timers.add(t)
-      res.on('close', () => clearInterval(t))
+      res.on('close', () => {
+        closed++
+        clearInterval(t)
+      })
     })
     try {
       let path = '/stream'
@@ -229,6 +275,8 @@ describe('响应与失败（D10）', () => {
       const started = Date.now()
       expect(await testResult(s)).toBe('ok')
       expect(Date.now() - started).toBeLessThan(2000)
+      // 发送器确实取消了这个连接：接收端看到连接关闭（只读完响应体不算，流式响应永远读不完）。
+      await waitFor(() => closed === 1)
       path = '/huge'
       expect(await testResult(s)).toBe('ok')
       path = '/stream'
@@ -288,9 +336,9 @@ describe('响应与失败（D10）', () => {
     await waitFor(() => s.recent('aa')[0]?.result === 'ok')
     expect(r.received.length).toBe(1)
     const got = r.received[0]
-    expect(got?.body).toBe('{"type":"raindown.wake","version":1,"role":"aa"}')
+    expect(got?.body === '{"type":"raindown.wake","version":1,"role":"aa"}').toBe(true)
     expect(JSON.stringify(got).includes(marker)).toBe(false)
     // 正向对照：标记确实在触发里（最近记录列出任务编号）。
-    expect(s.recent('aa')[0]?.triggers[0]?.task_id).toBe(`task-${marker}`)
+    expect(s.recent('aa')[0]?.triggers[0]?.task_id === `task-${marker}`).toBe(true)
   })
 })
