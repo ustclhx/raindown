@@ -583,7 +583,8 @@ export const roleConfigOp = defineOperation({
       description: '工具：claude、codex 或 agy；加了 --network 时还可以选 generic（通用说明）',
     }),
     network: z.boolean().optional().meta({
-      description: '生成网络方式的配置：工具经中枢的网络入口连接，凭据运行时才从凭据文件读出',
+      description:
+        '生成网络方式的配置：工具经中枢的网络入口连接，配置按工具说明引用凭据，生成时不读取凭据内容',
     }),
     service: z
       .string()

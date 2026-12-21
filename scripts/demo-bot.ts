@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
- * 演示 bot（add-bot-access D20）：`bun run demo bot <角色标识> --credential-file <路径> [--listen <端口>]
- * [--expect-auth-file <路径>] [--once] [--ignore] [--demo-home <路径>]`。
+ * 演示 bot（add-bot-access D20）：`bun run demo bot <角色标识> --credential-file <路径>
+ * (--listen <端口> [--expect-auth-file <路径>] [--ignore] | --once) [--demo-home <路径>]`。
  *
  * 用脚本扮演一个常驻 bot：经演示中枢的网络入口（`/v1/mcp`，MCP Streamable HTTP）接入。被叫醒一次就做一遍：
  * 分页取全 `task_list mine=true`，只处理指给自己、或自己是有效持有人的任务（项目里没指派的任务不碰），
@@ -13,13 +13,13 @@
  * - 给了 `--expect-auth-file` 时，`Authorization` 用定长比较（两边各取摘要再比），不符回 401、不回显收到的值；
  * - 请求体有大小上限，只认 `{"type":"raindown.wake","version":1,"role":"<自己>"}`，别的一律不处理；
  * - 通知只表示"可能有活"：收到之后自己去中枢取任务，不按通知内容做任何事；
- * - 拒绝默认数据目录（`~/raindown-home`、`~/flow-home`），凭据文件和鉴权文件也不能放在那里面。
+ * - 拒绝默认数据目录（`~/raindown-home`、`~/flow-home`），凭据文件和鉴权文件也不能放在那里面；路径按段比较，无法确认时不读。
  */
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { homedir } from 'node:os'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import {
@@ -28,13 +28,16 @@ import {
 } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import {
   loadHubConfig,
+  PROTOCOL_ERRORS,
   principalId,
   ROLE_TOKEN_PREFIX,
   raindownPaths,
   roleActor,
+  roleTaskListData,
   wakeNotification,
 } from '../packages/core/src/index.ts'
-import { checkDemoHome, realResolve } from './demo.ts'
+import { isSendableSecret } from '../packages/hub/src/wake/http.ts'
+import { checkDemoHome } from './demo.ts'
 
 /** 退出码：0 成功，1 失败，2 用法错误或被拒绝。 */
 export const BOT_EXIT = { ok: 0, failure: 1, usage: 2 } as const
@@ -48,12 +51,10 @@ export const PASS_FAILED_PREFIX = '这一遍没做成：'
 
 /** 通知请求体的上限（字节）。合法的通知不到 100 字节。 */
 export const WAKE_BODY_MAX_BYTES = 1024
-/** 一个请求从开始到读完的上限：半途停发的连接不会一直占着。 */
+/** 请求和请求头读取期限 10 秒，按 250 毫秒间隔检查：半途停发的连接不会一直占着。 */
 const REQUEST_TIMEOUT_MS = 10_000
 /** 列表每页条数（中枢对角色的上限是 50）。 */
 const PAGE_SIZE = 50
-/** 翻页上限：防止中枢返回异常时一直翻下去。 */
-const MAX_PAGES = 200
 
 const DEMO_MARKER = 'demo-instance.json'
 
@@ -201,24 +202,13 @@ export function resolveBotHome(
   return checked
 }
 
-/** 文件不能在默认数据目录里（真实的凭据和数据都在那里）。 */
-function insideDefaultHome(path: string, realHome: string): boolean {
-  try {
-    const p = realResolve(path)
-    return ['raindown-home', 'flow-home'].some((n) => {
-      const rel = relative(realResolve(join(realHome, n)), p)
-      return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
-    })
-  } catch {
-    return false
-  }
-}
-
 /** 读角色凭据：只进内存。失败说明不含文件内容。 */
 export function readCredential(path: string, realHome: string): Parsed<string> {
   const fail = (message: string): Parsed<never> => ({ ok: false, exit: BOT_EXIT.failure, message })
-  if (insideDefaultHome(path, realHome)) {
-    return fail('凭据文件在默认数据目录里，拒绝读取：演示 bot 只用演示目录签发的凭据。')
+  if (!checkDemoHome(path, realHome).ok) {
+    return fail(
+      '凭据文件在默认数据目录里或路径无法确认，拒绝读取：演示 bot 只用演示目录签发的凭据。',
+    )
   }
   let text: string
   try {
@@ -236,8 +226,8 @@ export function readCredential(path: string, realHome: string): Parsed<string> {
 /** 读鉴权文件：去掉末尾一个换行，其余原样。只进内存。 */
 export function readExpectAuth(path: string, realHome: string): Parsed<string> {
   const fail = (message: string): Parsed<never> => ({ ok: false, exit: BOT_EXIT.failure, message })
-  if (insideDefaultHome(path, realHome)) {
-    return fail('鉴权文件在默认数据目录里，拒绝读取。')
+  if (!checkDemoHome(path, realHome).ok) {
+    return fail('鉴权文件在默认数据目录里或路径无法确认，拒绝读取。')
   }
   let text: string
   try {
@@ -250,14 +240,13 @@ export function readExpectAuth(path: string, realHome: string): Parsed<string> {
     : text.endsWith('\n')
       ? text.slice(0, -1)
       : text
-  // 只允许可见的 ASCII 字符（请求头里能原样出现的），否则这个值根本发不过来。
-  if (value.length === 0 || !/^[\x21-\x7e]+$/.test(value)) {
+  if (!isSendableSecret(value)) {
     return fail('鉴权文件是空的，或含有不能放进请求头的字符。')
   }
   return { ok: true, value }
 }
 
-/** 定长比较：两边各取摘要再比，比较用时与内容、长度无关。 */
+/** 定长比较：两边各取摘要再比，摘要长度固定，不按首个不同字符或输入长度提前返回。 */
 export function authorizationMatches(received: string | undefined, expected: string): boolean {
   const digest = (s: string) => createHash('sha256').update(s, 'utf8').digest()
   return (
@@ -340,8 +329,14 @@ export function startListener(o: ListenerOptions): Promise<Listener> {
       finish(parsed.success && parsed.data.role === o.role ? 'accepted' : 'bad_request')
     })
   }
-  const server: Server = createServer({ requestTimeout: REQUEST_TIMEOUT_MS }, handle)
-  server.headersTimeout = REQUEST_TIMEOUT_MS
+  const server: Server = createServer(
+    {
+      requestTimeout: REQUEST_TIMEOUT_MS,
+      headersTimeout: REQUEST_TIMEOUT_MS,
+      connectionsCheckingInterval: 250,
+    },
+    handle,
+  )
   return new Promise((resolveListen, rejectListen) => {
     server.once('error', (e: NodeJS.ErrnoException) =>
       rejectListen(new Error(e.code ?? 'listen_failed')),
@@ -417,18 +412,32 @@ async function callTool(
 
 async function must(client: Client, name: string, args: Record<string, unknown>): Promise<Json> {
   const doc = await callTool(client, name, args)
-  if (!doc.ok) throw new ToolFailed(doc.error?.code ?? 'unknown_error')
+  if (!doc.ok) {
+    const code = doc.error?.code
+    throw new ToolFailed(
+      typeof code === 'string' && Object.hasOwn(PROTOCOL_ERRORS, code) ? code : 'unknown_error',
+    )
+  }
   return doc.data
 }
 
 /** 分页取全 `task_list mine=true`。 */
 async function listMine(client: Client, pageSize: number): Promise<Json[]> {
-  const all: Json[] = []
+  const all = new Map<string, Json>()
   let offset = 0
-  for (let page = 0; page < MAX_PAGES; page++) {
-    const data = await must(client, 'task_list', { mine: true, offset, limit: pageSize })
-    all.push(...(data.tasks as Json[]))
-    if (!data.has_more || typeof data.next_offset !== 'number') return all
+  // 保留异常响应的翻页保护。首屏给出的总数较大时，允许取到最后一页。
+  let maxPages = 200
+  for (let page = 0; page < maxPages; page++) {
+    const parsed = roleTaskListData.safeParse(
+      await must(client, 'task_list', { mine: true, offset, limit: pageSize }),
+    )
+    if (!parsed.success) throw new ToolFailed('bad_result')
+    const data = parsed.data
+    if (page === 0) maxPages = Math.max(maxPages, Math.ceil(data.total / data.limit) + 1)
+    for (const item of data.tasks) all.set(item.id, item)
+    if (!data.has_more) return [...all.values()]
+    if (data.next_offset === undefined || data.next_offset <= offset)
+      throw new ToolFailed('bad_result')
     offset = data.next_offset
   }
   throw new ToolFailed('too_many_pages')

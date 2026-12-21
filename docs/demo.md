@@ -435,6 +435,12 @@ mcp "$CRED_N" '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t
 
 **预期**：前两条都是 `"isError":true`，里面的错误码都是 `not_found`、说明都是“没有任务 <编号>”，除了回显各自请求的编号外完全一样，看不出哪一张真的存在；第三条是 `"ok":true`，能读到这张同项目任务的说明。
 
+在终端 2 不带凭据试一次，应看到 401，中枢不会执行工具。
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST "http://127.0.0.1:$PORT/v1/mcp"
+```
+
 ### 6. 它收到通知不来：到期后转给你
 
 终端 3：按 `Ctrl+C` 停掉 bot，换成“收到通知什么也不做”再起来，同样**等就绪那一行**：

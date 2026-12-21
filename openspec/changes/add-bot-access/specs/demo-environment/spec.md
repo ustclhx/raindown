@@ -29,7 +29,7 @@
 ## ADDED Requirements
 
 ### Requirement: 脚本扮演的常驻 bot
-演示环境 SHALL 提供 `bun run demo bot <角色标识> --credential-file <路径> [--listen <端口>] [--expect-auth-file <路径>] [--once] [--ignore]`：用 MCP 的 Streamable HTTP 客户端连演示中枢的网络入口。每次被叫醒时分页取全自己的任务列表，只处理指派给自己或自己是有效持有人的任务（列表里项目内未指派的任务不碰），逐张领取、读任务、按约定交结果单，遇到试单主任务按固定模板做四步。`--listen` 在本机端口收地址方式的通知；给了 `--expect-auth-file` 时只接受 `Authorization` 等于 `Bearer ` 加该文件内容的请求，其余回 401。`--once` 做一遍就退出（登记成命令方式时，命令里写全脚本绝对路径、演示目录和凭据文件绝对路径）；`--ignore` 收到通知什么也不做。它只读演示目录和给它的文件，凭据不出现在命令行参数里，拒绝默认数据目录；它不是产品代码。
+演示环境 SHALL 提供 `bun run demo bot <角色标识> --credential-file <路径> (--listen <端口> [--expect-auth-file <路径>] [--ignore] | --once) [--demo-home <路径>]`：用 MCP 的 Streamable HTTP 客户端连演示中枢的网络入口。每次被叫醒时分页取全自己的任务列表，只处理指派给自己或自己是有效持有人的任务（列表里项目内未指派的任务不碰），逐张领取、读任务、按约定交结果单，遇到试单主任务按固定模板做四步。`--listen` 在本机端口收地址方式的通知；给了 `--expect-auth-file` 时只接受 `Authorization` 等于 `Bearer ` 加该文件内容的请求，其余回 401。`--once` 做一遍就退出（登记成命令方式时，命令里写全脚本绝对路径、演示目录和凭据文件绝对路径）；`--ignore` 收到通知什么也不做。演示目录优先用非空的 `--demo-home`，否则取 `RAINDOWN_DEMO_HOME`；两者都没有就拒绝，两种写法都拒绝默认数据目录。它只读演示目录和给它的文件，凭据不出现在命令行参数里；凭据文件和鉴权文件也不能在默认数据目录里，路径无法确认时不读。它不是产品代码。
 
 #### Scenario: 拒绝默认数据目录
 - **WHEN** 不指定演示目录、或演示目录指向默认数据目录时执行 `bun run demo bot`

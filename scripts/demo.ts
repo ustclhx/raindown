@@ -11,7 +11,7 @@ import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, rmSync } 
 import { writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   checkNoLegacyLedger,
@@ -112,7 +112,7 @@ export function realResolve(path: string, depth = 0): string {
 function related(a: string, b: string): boolean {
   const inside = (outer: string, inner: string) => {
     const rel = relative(outer, inner)
-    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+    return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
   }
   return inside(a, b) || inside(b, a)
 }

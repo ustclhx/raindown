@@ -461,12 +461,13 @@ wake_plan?: { role: PrincipalId; pickup_minutes: number }   // 中枢计算，�
 
 ### D20 演示环境、文档与验收范围
 
-- `bun run demo bot <角色标识> --credential-file <路径> [--listen <端口>] [--expect-auth-file <路径>] [--once] [--ignore]`（`scripts/demo-bot.ts`，MCP 开发包的 Streamable HTTP 客户端连 `http://127.0.0.1:<演示端口>/v1/mcp`）：
+- `bun run demo bot <角色标识> --credential-file <路径> (--listen <端口> [--expect-auth-file <路径>] [--ignore] | --once) [--demo-home <路径>]`（`scripts/demo-bot.ts`，MCP 开发包的 Streamable HTTP 客户端连 `http://127.0.0.1:<演示端口>/v1/mcp`）：
   - 每次被叫醒做一遍：分页取全 `task_list mine=true`，**只处理 `assignee` 是自己或自己是有效持有人的任务**（`mine=true` 也包含项目内未指派的任务，脚本不碰它们，免得领走人的任务），逐张领取、读、按约定交结果单；试单主任务按固定模板做四步。角色工具仍可手动领未指派任务，这只是脚本的选择。
   - `--listen <端口>` 在本机端口收地址通知，端口开始监听后才打印一行固定的就绪文字（验收先等这一行再派单）；给了 `--expect-auth-file` 时只接受 `Authorization` 等于 `Bearer ` 加该文件内容的请求，其余回 401（错值对照）。
   - `--once` 做一遍就退出（登记成命令方式时用）；命令方式只有白名单环境和主目录，所以登记的命令必须写全：脚本绝对路径、演示目录、凭据文件绝对路径。
   - `--ignore` 收到通知什么也不做。
-  - 凭据只从文件读进内存，不出现在参数里；拒绝默认数据目录。它不是产品代码，但它的监听和凭据保管交给安全复核（第 7 节标难）。
+  - 演示目录优先用非空的 `--demo-home`，否则取 `RAINDOWN_DEMO_HOME`；两者都没有就拒绝，两种写法都拒绝默认数据目录。
+  - 凭据只从文件读进内存，不出现在参数里；凭据文件和鉴权文件也不能在默认数据目录里，路径按段比较，无法确认时不读。它不是产品代码，但它的监听和凭据保管交给安全复核（第 7 节标难）。
 - `bun run demo env` 多输出网络入口地址。
 - `docs/demo.md` 加"网络入口与叫醒"一节，准备方式与 tasks.md 9.1 相同（临时 `RAINDOWN_DEMO_HOME`、`RAINDOWN_DEMO_PORT`、`bun run demo init/start`，用到密钥库时 `HOME` 指向临时目录）：顺序为接入与试单 → 派一张指给它的任务、它收到通知来领 → 另派一张没指派的（不叫醒）→ 跨项目读 → `--ignore` 时到期后的下一次扫描里任务"等你安排"、收件箱一条 → **最后**撤销，它的下一次调用 401。
 - 新增 `docs/private-network.md`（D5）；其余按 D19。
