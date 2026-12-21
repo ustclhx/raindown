@@ -16,7 +16,7 @@
 - **THEN** 只有 `127.0.0.1:<配置端口>` 一个；网络入口在这个端口上可用
 
 ### Requirement: 网络入口自己检查请求格式
-网络入口 SHALL 在交给 MCP 开发包之前按顺序检查：`Content-Type` 为 `application/json`（否则 415 `unsupported_media_type`）；`Accept` 同时含 `application/json` 与 `text/event-stream`（否则 406 `not_acceptable`）；`MCP-Protocol-Version` 头存在时在开发包支持的版本里（否则 400）；请求体不超过 2 MiB（否则 413 `body_too_large`，已知长度超限不读请求体，分块超限读到上限即停）；是合法 JSON 且是单个对象（坏 JSON、批量数组为 400 `invalid_arguments`）；按开发包的 JSON-RPC 请求或通知模式是一条合法消息（`params` 不是对象、`id` 不是字符串或整数、缺 `jsonrpc` 等为 400 `invalid_arguments`）。以上错误返回与其他 `/v1` 接口相同的 `{ ok: false, error: { code, message } }`，说明是固定文字。信封合法之后：请求的方法不在 `initialize`、`ping`、`tools/list`、`tools/call` 之内 MUST 回 HTTP 200 的 JSON-RPC -32601；这四个方法的参数不符合开发包按方法的模式 MUST 回 HTTP 200 的 JSON-RPC -32602；两者都是固定文字并带回 `id`，不交给开发包。只有操作自己的参数错误走工具结果。
+网络入口 SHALL 在交给 MCP 开发包之前按顺序检查：`Content-Type` 为 `application/json`（否则 415 `unsupported_media_type`）；不带 `identity` 之外的 `Content-Encoding`（否则 415，不解压、不读请求体）；`Accept` 同时含 `application/json` 与 `text/event-stream`（否则 406 `not_acceptable`）；`MCP-Protocol-Version` 头存在时在开发包支持的版本里（否则 400）；请求体不超过 2 MiB（否则 413 `body_too_large`，已知长度超限不读请求体，分块超限读到上限即停）；是合法 JSON 且是单个对象（坏 JSON、批量数组为 400 `invalid_arguments`）；按开发包的 JSON-RPC 请求或通知模式是一条合法消息（`params` 不是对象、`id` 不是字符串或整数、缺 `jsonrpc` 等为 400 `invalid_arguments`）。以上错误返回与其他 `/v1` 接口相同的 `{ ok: false, error: { code, message } }`，说明是固定文字。信封合法之后：请求的方法不在 `initialize`、`ping`、`tools/list`、`tools/call` 之内 MUST 回 HTTP 200 的 JSON-RPC -32601；这四个方法的参数不符合开发包按方法的模式 MUST 回 HTTP 200 的 JSON-RPC -32602；两者都是固定文字并带回 `id`，不交给开发包。只有操作自己的参数错误走工具结果。
 
 #### Scenario: 各种格式错误
 - **WHEN** 用角色凭据分别发：`text/plain` 的请求体、只接受 JSON 的 `Accept`、声明长度 3 MiB、无声明长度分块 3 MiB、坏 JSON、批量数组、缺 `jsonrpc`、`tools/list` 的 `params` 为数组、`params` 为 `null`、不支持的协议版本头（头值里带随机标记串）

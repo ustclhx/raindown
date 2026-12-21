@@ -48,7 +48,13 @@ const realFiles = () =>
 test('网络入口目录只导入允许的模块', () => {
   const files = realFiles()
   // 目录里确实有文件、确实有导入（防止读错目录后空跑通过）。
-  expect(Object.keys(files).sort()).toEqual(['index.ts', 'origin.ts', 'route.ts', 'types.ts'])
+  expect(Object.keys(files).sort()).toEqual([
+    'index.ts',
+    'origin.ts',
+    'route.ts',
+    'text.ts',
+    'types.ts',
+  ])
   expect(Object.values(files).flatMap(importSources)).toContain('@raindown/mcp')
   expect(importProblems(files)).toEqual([])
 })

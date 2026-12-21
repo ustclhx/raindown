@@ -11,8 +11,9 @@ import {
 } from '@raindown/core'
 import { Hono } from 'hono'
 import { type RunningHub, runHub } from '../src/index.ts'
+import { ENTRY_AUTH_TEXT } from '../src/mcp-entry/index.ts'
 import { mountedRoutes, staticRouteKeys } from '../src/server/auth.ts'
-import { CELL_REQUESTS, MCP_LIST_ID, type Shared } from './guard-cells.ts'
+import { CELL_REQUESTS, MCP_ACCEPT, MCP_LIST_ID, type Shared } from './guard-cells.ts'
 import {
   cellOf,
   GUARD_ROLE,
@@ -191,6 +192,16 @@ describe('守卫自检', () => {
 const roots: string[] = []
 afterAll(() => cleanRoots(roots))
 
+/** 网络入口错误说明是哪一句固定文字：入口自己的两句、认证层的 `认证 <码>`，都不是记 `其他`，没有说明记 `无`。 */
+function fixedName(message: unknown): string {
+  if (message === undefined) return '无'
+  if (message === '网络入口只接受角色凭据') return '只接受角色凭据'
+  if (message === '网络入口只接受 POST：每条 MCP 消息用一个 POST 发送，不开推送流')
+    return '不开推送流'
+  const code = Object.entries(ENTRY_AUTH_TEXT).find(([, text]) => text === message)?.[0]
+  return code ? `认证 ${code}` : '其他'
+}
+
 describe('接口 × 身份（真实中枢，八种调用方）', () => {
   let h: GuardHub
   let shared: Shared
@@ -208,12 +219,16 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
     const got: Record<string, GuardRow> = {}
     // 网络入口每格交给角色服务的次数：只有角色那格的 POST 是 1，其他格（含 GET 的 405）都是 0。
     const handledBy: string[] = []
+    // 网络入口两行逐格：服务端请求体是否被读过（服务端请求对象的 bodyUsed）、交给角色服务几次、内部请求几次。
+    const entryCells: Record<string, string> = {}
     let roleList: Reply | undefined
     for (const name of Object.keys(ENDPOINTS) as EndpointName[]) {
       const cells: Cell[] = []
       for (const caller of CALLERS) {
         const req = await CELL_REQUESTS[name](h, caller, shared)
         const before = h.mcpHandled()
+        const internalBefore = h.mcpInternal()
+        const tracesBefore = h.mcpTraces().length
         const r = await h.call(req.path, caller, {
           method: req.method ?? 'GET',
           ...(req.method === 'POST' ? { body: req.body } : {}),
@@ -221,6 +236,19 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
         })
         if (h.mcpHandled() !== before)
           handledBy.push(`${name} ${caller} ${h.mcpHandled() - before}`)
+        if (name === 'mcp' || name === 'mcp-stream') {
+          const traces = h.mcpTraces().slice(tracesBefore)
+          const t = traces[0]
+          entryCells[`${name} ${caller}`] = [
+            `记录 ${traces.length}`,
+            `读体 ${t?.body_used === true}`,
+            `读到字节 ${(t?.body_bytes ?? 0) > 0}`,
+            `处理 ${h.mcpHandled() - before}`,
+            `内部 ${h.mcpInternal() - internalBefore}`,
+            // 说明是哪一句固定文字（先比较成名字再断言，不把说明原文交给 expect）。
+            `说明 ${fixedName(r.body?.error?.message)}`,
+          ].join('，')
+        }
         if (name === 'mcp' && caller === 'role') roleList = r
         cells.push(cellOf(ENDPOINTS[name], r))
       }
@@ -228,6 +256,27 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
     }
     expect(got).toEqual(GUARD_TABLE as Record<string, GuardRow>)
     expect(handledBy).toEqual(['mcp role 1'])
+    // 被拒的格子（含 GET 的 405）请求体没被任何代码读过、没交给角色服务、没有内部请求；
+    // 角色合法的 tools/list 读到了非空请求体、处理 1 次，清单不经内部请求。
+    // 说明：入口自己的拒绝用入口的固定文字（只接受角色凭据、不开推送流），认证层的拒绝换成 ENTRY_AUTH_TEXT 里那一句。
+    const textOf: Record<string, string> = {
+      user: '只接受角色凭据',
+      downgraded: '只接受角色凭据',
+      bound: '只接受角色凭据',
+      wake: '只接受角色凭据',
+      task: '认证 forbidden',
+      node: '认证 scope_denied',
+      none: '认证 unauthorized',
+    }
+    const expectedCells: Record<string, string> = {}
+    for (const name of ['mcp', 'mcp-stream'])
+      for (const caller of CALLERS)
+        expectedCells[`${name} ${caller}`] =
+          `记录 1，读体 false，读到字节 false，处理 0，内部 0，说明 ${textOf[caller]}`
+    expectedCells['mcp role'] = '记录 1，读体 true，读到字节 true，处理 1，内部 0，说明 无'
+    expectedCells['mcp-stream role'] =
+      '记录 1，读体 false，读到字节 false，处理 0，内部 0，说明 不开推送流'
+    expect(entryCells).toEqual(expectedCells)
     // 角色那格的 200 不只是状态码：合法的 tools/list 结果、带回请求 id、工具清单非空且是这个角色该有的
     // （六个基础工具，开了建任务能力多 task_create）。
     expect(roleList?.body.jsonrpc).toBe('2.0')
@@ -243,6 +292,40 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
       'task_create',
     ])
   }, 120_000)
+
+  test('网络入口：角色调 task_list 内部请求 1 次；格式错误要读请求体，读体前就拒绝的不读', async () => {
+    const entry = async (
+      caller: 'role' | 'user',
+      o: { body?: unknown; raw?: string },
+    ): Promise<string> => {
+      const before = { handled: h.mcpHandled(), internal: h.mcpInternal() }
+      const tracesBefore = h.mcpTraces().length
+      const r = await h.call('/v1/mcp', caller, { method: 'POST', ...o, headers: MCP_ACCEPT })
+      const t = h.mcpTraces().slice(tracesBefore)[0]
+      return [
+        cellOf(ENDPOINTS.mcp, r),
+        `读体 ${t?.body_used === true}`,
+        `处理 ${h.mcpHandled() - before.handled}`,
+        `内部 ${h.mcpInternal() - before.internal}`,
+      ].join('，')
+    }
+    const call = {
+      jsonrpc: '2.0',
+      id: 'guard-call-1',
+      method: 'tools/call',
+      params: { name: 'task_list', arguments: {} },
+    }
+    expect(await entry('role', { body: call })).toBe('200，读体 true，处理 1，内部 1')
+    // 消息格式错误：本来就要读请求体才知道，读了、没处理、没内部请求。
+    expect(await entry('role', { raw: '{"jsonrpc":' })).toBe(
+      '400 invalid_arguments，读体 true，处理 0，内部 0',
+    )
+    // 读请求体之前就按身份拒绝：同样的坏正文一个字节都不读。
+    expect(await entry('user', { raw: '{"jsonrpc":' })).toBe(
+      '403 forbidden，读体 false，处理 0，内部 0',
+    )
+    expect(await entry('user', { body: call })).toBe('403 forbidden，读体 false，处理 0，内部 0')
+  })
 
   test('网络入口带 Origin：八种调用方（含不带令牌）一律 403 origin_not_allowed，不交给角色服务', async () => {
     const got: Record<string, string> = {}

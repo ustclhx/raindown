@@ -1,15 +1,15 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   ENDPOINTS,
   type EndpointName,
   historyCursorQuery,
   matchPath,
+  PRINCIPAL_CAPABILITIES,
   raindownPaths,
   roleSessionToolNames,
 } from '@raindown/core'
-import { credentialsDir } from '../src/index.ts'
 import {
   AA,
   BB,
@@ -65,7 +65,8 @@ function endpointOf(method: string, path: string): string {
   return `? ${method} ${pathname}`
 }
 
-const ALL_CAPS = ['task_create']
+/** 能力全集取自能力定义本身（以后加能力自动纳入）；ROUTES 仍是独立写下的期望。 */
+const ALL_CAPS = [...PRINCIPAL_CAPABILITIES]
 const roots: string[] = []
 const hubs: EntryHub[] = []
 afterAll(async () => {
@@ -141,17 +142,9 @@ describe('按工具核对内部请求', () => {
     expect(got).toEqual(want)
   })
 
-  test('内部请求被拒时不改走本地：注入 403，工具返回 forbidden，只发了这一次内部请求；数据目录里没有凭据文件', async () => {
+  // 被拒时不读本地凭据、配置、不另开账本的读取计数在 fixtures/network-reads-probe.ts（隔离子进程里数）。
+  test('内部请求被拒时不改走本地：注入 403，工具返回 forbidden，只发了这一次内部请求', async () => {
     const h = await start()
-    // 数据目录里本来就没有凭据文件（凭据夹具只写登记表）：没有可以退回去读的本地凭据。
-    const files = (() => {
-      try {
-        return readdirSync(credentialsDir(h.home))
-      } catch {
-        return []
-      }
-    })()
-    expect(files).toEqual([])
     h.setInternal(async () =>
       Response.json(
         {
@@ -222,8 +215,8 @@ describe('知识越界', () => {
     expect(otherGet.isError).toBe(false)
     const get = async (h: EntryHub) => (await h.rpc(callMsg('kb_get', { id: 'notes/secret' }))).text
     const [inHidden, inMissing] = [await get(a), await get(b)]
-    expect(inHidden.length > 0).toBe(true)
-    expect(inHidden).toBe(inMissing)
+    // 先比较再断言：失败时不把完整返回打出来。
+    expect(inHidden.length > 0 && inHidden === inMissing).toBe(true)
     expect(toolDoc(JSON.parse(inHidden)).body.error.code).toBe('not_found')
     // 正向对照：看得见的条目能读到。
     expect(toolDoc((await a.rpc(callMsg('kb_get', { id: 'notes/visible' }))).json()).isError).toBe(

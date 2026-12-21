@@ -47,6 +47,11 @@ export interface McpEntryTrace {
   tool_names?: readonly string[]
   /** 入口实际从请求体读到的字节数；没读请求体时没有。 */
   body_bytes?: number
+  /**
+   * 请求结束时服务端请求对象的 `bodyUsed`：请求体流被任何代码读过（哪怕一块）就是 true。
+   * "读请求体之前就被拒"以它为准，不靠 `body_bytes` 有没有赋值。
+   */
+  body_used: boolean
   /** 服务端看到的连接端口（同一连接复用的证据）；拿不到时没有。 */
   peer_port?: number
 }

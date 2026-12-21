@@ -20,5 +20,5 @@ test('读取计数：网络入口为 0，本机角色会话非零（子进程）
     child.exited,
   ])
   const output = `${stdout}\n${stderr}`
-  expect([code, / 1 pass\b/.test(output), / 0 fail\b/.test(output)]).toEqual([0, true, true])
+  expect([code, / 2 pass\b/.test(output), / 0 fail\b/.test(output)]).toEqual([0, true, true])
 }, 60_000)

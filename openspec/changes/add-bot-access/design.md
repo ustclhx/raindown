@@ -116,7 +116,7 @@
 这些都在开发包内部处理，入口外层的 `catch` 收不到，所以不能靠"开发包出错再改写"。开发包导出的 `JSONRPCRequestSchema` 对 `params` 为数组或 `null`、小数 `id` 判否，对 `cursor` 是数字判是（参数类型只有 `ListToolsRequestSchema`、`CallToolRequestSchema` 这类按方法的模式才判否）。
 
 **消息检查**（按顺序，前一步不过就不做后一步）：
-1. `Content-Type` 是 `application/json`，否则 415 `unsupported_media_type`；`Accept` 同时含 `application/json` 和 `text/event-stream`，否则 406 `not_acceptable`；`MCP-Protocol-Version` 头存在时必须在开发包的 `SUPPORTED_PROTOCOL_VERSIONS` 里，否则 400 `invalid_arguments`（入口自己判，开发包回显头值的路径走不到）。
+1. `Content-Type` 是 `application/json`，否则 415 `unsupported_media_type`；带了 `Content-Encoding`（`identity` 之外）同样 415，不解压、不读请求体（RFC 9110）；`Accept` 同时含 `application/json` 和 `text/event-stream`，否则 406 `not_acceptable`；`MCP-Protocol-Version` 头存在时必须在开发包的 `SUPPORTED_PROTOCOL_VERSIONS` 里，否则 400 `invalid_arguments`（入口自己判，开发包回显头值的路径走不到）。
 2. 读请求体（D4 上表的 2 MiB）；坏 JSON、不是单个对象（含批量数组）都是 400 `invalid_arguments`。
 3. **信封**：用开发包的 `JSONRPCRequestSchema` 或 `JSONRPCNotificationSchema` 判，二者都不符（缺 `jsonrpc`、`params` 不是对象、`id` 不是字符串或整数、是响应消息等）→ 400 `invalid_arguments`，固定文字"不是合法的 MCP 请求"。
 4. **方法**：请求的 `method` 只认 `initialize`、`ping`、`tools/list`、`tools/call`；别的方法由入口回 200 JSON-RPC -32601、固定文字"没有这个方法"、带回 `id`。通知只认 `notifications/initialized` 与 `notifications/cancelled`，其他通知照规范回 202 空体、不处理。
@@ -127,7 +127,7 @@
 
 | 来源 | 客户端看到的 |
 |---|---|
-| 入口与认证（上面第 1–3 步、401、403、405） | HTTP 错误码，`/v1` 信封 `{ ok: false, error: { code, message } }`，固定文字。这一层没有可信的 `id`，不造 JSON-RPC 错误 |
+| 入口与认证（上面第 1–3 步、401、403、405） | HTTP 错误码，`/v1` 信封 `{ ok: false, error: { code, message } }`，固定文字。认证只有一套裁决，有些说明按身份拼出来；从入口出去时按错误码换成固定说明（`hub/src/mcp-entry/text.ts`，认证层每个码都要有一句，`test/mcp-entry-auth-text.test.ts` 守着），码与状态不变、去掉 `details`，别的接口不变。这一层没有可信的 `id`，不造 JSON-RPC 错误 |
 | 消息合法但方法或方法参数不对（第 4、5 步） | HTTP 200，JSON-RPC `error`：数字码（-32601 / -32602）、固定文字、带回 `id` |
 | 操作参数错误、未知工具、正常的业务拒绝（内部请求回 4xx，如 `not_found`、`claim_stale`、`forbidden`） | HTTP 200，工具结果 `isError: true`，正文是与本机会话相同的 JSON 文档，机器码在 `error.code`，说明是服务原有的说明。原有说明会带上已经校验过格式的关联编号（例如"任务 <编号> 不存在"、父任务编号、领取编号，`delivery/service.ts` 第 539–543、895 行），这是允许的，与本机会话逐字相同；本变更不改本机会话现有的输出 |
 | ① 内部请求抛错或超时（`HubClient` 吞掉抛错返回 `hub_unavailable`） | 工具结果 `isError: true`，`error.code` 为 `hub_unavailable`，固定文字"中枢这次没有及时处理，请先查任务状态再决定是否重做"（网络通道换掉本机那句"请运行 raindown daemon status"） |
@@ -164,7 +164,7 @@
 ### D6 工具集合与说明同出一源；清单按当前能力
 
 - `tools/list` 由 `roleSessionToolDescriptions(ops, can)` 生成，`tools/call` 走同一个 `buildServer` 处理。网络入口每次 `tools/list` 按这次请求读完后 `roleRecheck` 得到的最新 `can`；本机会话启动时定一次。中枢不推送清单变化。
-- **相同的检查**：工具清单逐字节相同（先断言两边非空、名单符合期望）；**稳定读取和固定错误**逐字节相同（`task_list`、`task_show` 可见与不存在、`kb_search`、`kb_get`、参数错误、对失效领取的 `task_claim`）；**成功的写**不比两次返回（重复领取的领取编号、重复交单的序号本来就不同），改为分别在两份相同的数据上各做一次，断言同一裁决、同一事件类型序列。"相同"不足以证明正确，所以每项另有期望值断言。
+- **相同的检查**：工具清单逐字节相同（先断言两边非空、名单符合期望）；**稳定读取和固定错误**逐字节相同（`task_list`、`task_show` 可见与不存在、`kb_search`、`kb_get`、参数错误、对失效领取的 `raindown_report`）；**成功的写**不比两次返回（重复领取的领取编号、重复交单的序号本来就不同），改为分别在两份相同的数据上各做一次，断言同一裁决、同一事件类型序列。"相同"不足以证明正确，所以每项另有期望值断言。
 - 同时两个角色各连一次、调用期间改能力、调用期间撤销，结果互不影响。
 
 ### D7 叫醒方式：写在角色文件里

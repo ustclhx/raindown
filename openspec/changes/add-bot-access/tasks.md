@@ -126,7 +126,8 @@
      export RAINDOWN_DEMO_HOME="$T/demo" RAINDOWN_DEMO_PORT=<空闲端口> REPO="$PWD"
      bun run demo init
      rd() ( env -i HOME="$HOME" PATH="$PATH" RAINDOWN_HOME="$RAINDOWN_DEMO_HOME" bun "$REPO/packages/cli/src/main.ts" "$@" )
-     bun run demo start >"$T/hub.log" 2>&1 &
+     RAINDOWN_HOME="$RAINDOWN_DEMO_HOME" RAINDOWN_ENTRY_TRACE="$T/entry.jsonl" \
+       bun "$REPO/packages/hub/test/fixtures/mcp-entry-trace-hub.ts" >"$T/hub.log" 2>&1 &
      HUB_PID=$!
      for i in {1..100}; do curl -fsS "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/health" >/dev/null 2>&1 && break; sleep 0.2; done
      curl -fsS "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/health" >/dev/null && echo 中枢就绪

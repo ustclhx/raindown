@@ -10,6 +10,7 @@ import {
 } from '@raindown/core'
 import { handleRoleMcpHttp } from '@raindown/mcp'
 import { type RunningHub, runHub } from '../src/index.ts'
+import type { McpEntryTrace } from '../src/mcp-entry/index.ts'
 import type { CallerName } from './guard-table.ts'
 import {
   credId,
@@ -57,6 +58,10 @@ export interface GuardHub {
   ): Promise<Reply>
   /** 网络入口把请求交给角色服务的次数（被拒的格子应不增加）。 */
   mcpHandled(): number
+  /** 网络入口经网络通道发出的内部请求次数。 */
+  mcpInternal(): number
+  /** 网络入口每个请求的诊断记录（含服务端请求对象的 `bodyUsed`），按到达顺序。 */
+  mcpTraces(): McpEntryTrace[]
   user(path: string, body?: unknown): Promise<Reply>
   seq(): Promise<number>
   newDelivery(ws?: string): Promise<string>
@@ -99,6 +104,8 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
   ])
   // 网络入口交给角色服务的次数：被拒的格子断言它不变（add-bot-access D3）。
   let handled = 0
+  let internal = 0
+  const traces: McpEntryTrace[] = []
   const started = await runHub({
     home,
     port: 0,
@@ -109,6 +116,13 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
       handle: (request, opts) => {
         handled++
         return handleRoleMcpHttp(request, opts)
+      },
+      internalFetch: (request, next) => {
+        internal++
+        return next(request)
+      },
+      trace: (record) => {
+        traces.push(record)
       },
     },
   })
@@ -237,6 +251,8 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     tokens,
     call,
     mcpHandled: () => handled,
+    mcpInternal: () => internal,
+    mcpTraces: () => [...traces],
     user,
     seq: async () => (await raw('/v1/health', null)).body.data.ledger_seq as number,
     newDelivery,

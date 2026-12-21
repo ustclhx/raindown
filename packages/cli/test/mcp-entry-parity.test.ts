@@ -137,8 +137,10 @@ async function local(h: Hub) {
   const waiting = new Map<number | string, (r: Rpc) => void>()
   void (async () => {
     let buffer = ''
+    // 流式解码：中文被管道分块截断时，半个字符留到下一块，不出替换字符。
+    const decoder = new TextDecoder()
     for await (const chunk of child.stdout) {
-      buffer += new TextDecoder().decode(chunk)
+      buffer += decoder.decode(chunk, { stream: true })
       for (let i = buffer.indexOf('\n'); i >= 0; i = buffer.indexOf('\n')) {
         const line = buffer.slice(0, i)
         buffer = buffer.slice(i + 1)
@@ -204,7 +206,8 @@ describe('两个入口逐字相同', () => {
       'kb_search',
       'kb_get',
     ])
-    expect(JSON.stringify(nt)).toBe(JSON.stringify(lt))
+    // 先比较再断言：失败时不把清单正文打出来。
+    expect(JSON.stringify(nt) === JSON.stringify(lt)).toBe(true)
 
     const cases: [string, string, Rpc, (d: Rpc, isError: boolean) => unknown, unknown][] = [
       [
@@ -251,10 +254,11 @@ describe('两个入口逐字相同', () => {
     for (const [what, name, args, pick, want] of cases) {
       const { l, n } = await both(h, request, name, args)
       expect([what, text(l).length > 0, text(n).length > 0]).toEqual([what, true, true])
-      expect([what, text(n), n.result.isError === true]).toEqual([
+      // 正文逐字比较、isError 按原值比较（一边缺省一边 false 也算不同），都先算布尔值再断言。
+      expect([what, text(n) === text(l), n.result.isError === l.result.isError]).toEqual([
         what,
-        text(l),
-        l.result.isError === true,
+        true,
+        true,
       ])
       expect([what, pick(doc(n), n.result.isError === true)]).toEqual([what, want])
     }
@@ -281,7 +285,7 @@ describe('两个入口逐字相同', () => {
     }
     const [a, b] = [await net(withOther, msg), await net(without, msg)]
     expect(JSON.stringify(a).length > 0).toBe(true)
-    expect(JSON.stringify(a)).toBe(JSON.stringify(b))
+    expect(JSON.stringify(a) === JSON.stringify(b)).toBe(true)
     expect(doc(a).error.code).toBe('not_found')
     // 正例：看得到的任务读得到。
     const seen = await net(withOther, { ...msg, params: callOf('task_show', { id: 't-vis' }) })
@@ -312,15 +316,16 @@ describe('两个入口逐字相同', () => {
         ).json()) as Rpc
       ).data.events as { type: string; actor: string }[]
       return {
-        claim: [claimed.result.isError === true, doc(claimed).data.claimed],
-        report: [reported.result.isError === true, doc(reported).ok],
+        // isError 记原值：成功时两边都缺省（不是 false）。
+        claim: [String(claimed.result.isError), doc(claimed).data.claimed],
+        report: [String(reported.result.isError), doc(reported).ok],
         events: events.map((e) => `${e.type} ${e.actor}`),
       }
     }
     const [a, b] = [await run(h1, viaLocal), await run(h2, viaNet)]
     expect(a).toEqual({
-      claim: [false, true],
-      report: [false, true],
+      claim: ['undefined', true],
+      report: ['undefined', true],
       events: [
         'task.created user',
         'task.claimed role:aa',
@@ -328,7 +333,7 @@ describe('两个入口逐字相同', () => {
         'task.checked hub',
       ],
     })
-    expect(b).toEqual(a)
+    expect(JSON.stringify(b) === JSON.stringify(a)).toBe(true)
   }, 60_000)
 })
 
@@ -351,7 +356,7 @@ describe('两个入口看到的历史', () => {
         section: 'history',
         ...cursor,
       })
-      expect([text(l).length > 0, text(n)]).toEqual([true, text(l)])
+      expect(text(l).length > 0 && text(n) === text(l)).toBe(true)
       expect(MARKERS.filter((m) => text(n).includes(m))).toEqual([])
       for (const item of doc(n).data.items as { event?: { type: string } }[]) {
         if (item.event) types.push(item.event.type)
@@ -364,7 +369,10 @@ describe('两个入口看到的历史', () => {
     // 说明与合同也一样。
     for (const args of [{ id: 't-wake' }, { id: 't-wake', section: 'contract' }]) {
       const { l, n } = await both(h, request, 'task_show', args)
-      expect([text(n), MARKERS.filter((m) => text(n).includes(m))]).toEqual([text(l), []])
+      expect([
+        text(l).length > 0 && text(n) === text(l),
+        MARKERS.filter((m) => text(n).includes(m)),
+      ]).toEqual([true, []])
     }
   }, 60_000)
 })

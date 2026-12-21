@@ -14,11 +14,6 @@ import { AA, roleSecret } from './mcp-entry-fixtures.ts'
 const dir = mkdtempSync(join(tmpdir(), 'raindown-entry-errors-'))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
-const FIXED = {
-  internal: '中枢内部出错',
-  unavailable: '中枢这次没有及时处理，请先查任务状态再决定是否重做',
-}
-
 test('三种信封各自的出错格式、固定文字、不带标记凭据摘要；三种挂起 5 秒左右只回一次、内部只发一次；输出里也没有', async () => {
   const marker = `mk${crypto.randomUUID().replaceAll('-', '')}`
   const out = join(dir, 'result.json')
@@ -90,30 +85,32 @@ test('三种信封各自的出错格式、固定文字、不带标记凭据摘�
     ['hang-body', 200, 'hub_unavailable', 'req-1', false, clean],
     ['slow-then-hang-body', 200, 'hub_unavailable', 'req-1', false, clean],
   ])
-  // 固定文字。
+  // 固定文字：子进程里已比较成"是哪一句固定文字"，父进程不接收说明原文。
   expect([
     r['unknown-tool'].toolMessage,
     r['internal-500'].toolMessage,
     r['transport-throw'].v1Message,
     r['handler-throw'].v1Message,
     r['hang-response'].toolMessage,
+    r['hang-body'].toolMessage,
     r['slow-then-hang-body'].toolMessage,
   ]).toEqual([
-    '没有这个工具',
-    FIXED.internal,
-    FIXED.internal,
-    FIXED.internal,
-    FIXED.unavailable,
-    FIXED.unavailable,
+    'unknownTool',
+    'internal',
+    'internal',
+    'internal',
+    'unavailable',
+    'unavailable',
+    'unavailable',
   ])
-  expect([r['internal-500'].isError, r['internal-500'].hits]).toEqual([true, 1])
+  expect([r['internal-500'].isError, r['internal-500'].hits]).toEqual(['true', 1])
   // 正向对照：内部 500 的原文确实带着标记，是网络通道把它换成了固定文字。
   expect(r.inner500).toEqual({ status: 500, marker: true })
   // 正向对照：同样的请求在不出错时成功。
   expect([r['control-list'].status, r['control-call'].status, r['control-call'].isError]).toEqual([
     200,
     200,
-    false,
+    'undefined',
   ])
   // 挂起：5 秒左右只回一次（先慢后挂的那次读响应体只用剩下的时长，总共仍是 5 秒左右）；
   // 放行之后连接上没有多出来的字节；内部请求只发了一次（三次挂起共 3 次，放行后不变）；没有未处理的拒绝。
@@ -128,5 +125,34 @@ test('三种信封各自的出错格式、固定文字、不带标记凭据摘�
     ])
   }
   expect(r.hangHits).toEqual({ atTimeout: 3, afterRelease: 3 })
+  // 三路内部处理各自结束了一次（放行后按这三个信号等，不按固定时长）。
+  expect(r.hangDone).toEqual({ 'hang-response': 1, 'hang-body': 1, 'slow-then-hang-body': 1 })
   expect(r.unhandled).toBe(0)
+}, 60_000)
+
+test('反例：故意失败的子进程测试，输出里有固定失败标签，没有响应标记、凭据和摘要', async () => {
+  const marker = `mk${crypto.randomUUID().replaceAll('-', '')}`
+  const child = Bun.spawn(
+    [process.execPath, 'test', join(import.meta.dir, 'fixtures', 'mcp-entry-fail-probe.ts')],
+    {
+      env: { ...process.env, RAINDOWN_ENTRY_PROBE_MARKER: marker },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  )
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ])
+  const output = `${stdout}\n${stderr}`
+  const secret = roleSecret(AA)
+  expect([
+    code !== 0,
+    output.includes('(fail) entry-probe-expected-failure'),
+    output.includes('entry-probe-reached true'),
+    output.includes(marker),
+    output.includes(secret),
+    output.includes(sha256Hex(secret)),
+  ]).toEqual([true, true, true, false, false, false])
 }, 60_000)

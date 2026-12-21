@@ -11,6 +11,7 @@ import {
 import { type Context, Hono } from 'hono'
 import { readLimitedBody } from '../server/body.ts'
 import { MCP_ENTRY_PATH } from './origin.ts'
+import { entryAuthText } from './text.ts'
 import { type EntryErrorCode, type McpEntryDeps, TRACE_METHODS, type TraceMethod } from './types.ts'
 
 /** 网络入口的请求体上限（D4）。 */
@@ -35,6 +36,7 @@ const TEXT = {
   roleOnly: '网络入口只接受角色凭据',
   getNotAllowed: '网络入口只接受 POST：每条 MCP 消息用一个 POST 发送，不开推送流',
   mediaType: '请求体要用 Content-Type: application/json',
+  encoding: '请求体不能压缩：网络入口不接受 Content-Encoding',
   accept: '请求头 Accept 要同时包含 application/json 和 text/event-stream',
   version: '不支持这个 MCP-Protocol-Version 版本',
   tooLarge: '请求体超过 2 MiB',
@@ -66,7 +68,7 @@ const isJsonMedia = (value: string | undefined) =>
 
 /**
  * MCP 网络入口的路由（add-bot-access D1–D4）。挂在 `/v1/*` 认证之后，本身不做任何业务判断：
- * 只认角色凭据，检查消息格式，读完请求体后重新核对角色（取最新能力），再交给与本机会话同一个角色服务；
+ * 只认角色凭据，检查消息格式，消息检查通过后重新核对角色（取最新能力），再交给与本机会话同一个角色服务；
  * 每次工具调用都由 `HubClient` 的网络通道带着同一份凭据在进程内重走 `/v1`。
  */
 export function createMcpEntryRoutes(deps: McpEntryDeps): Hono {
@@ -101,6 +103,11 @@ export function createMcpEntryRoutes(deps: McpEntryDeps): Hono {
       if (!isJsonMedia(c.req.header('content-type'))) {
         return err(c, 'unsupported_media_type', TEXT.mediaType)
       }
+      // 请求体不解压（RFC 9110：不支持的内容编码回 415）：声明了编码的一律拒绝，不按原字节当 JSON 解析。
+      const encoding = c.req.header('content-encoding')?.trim().toLowerCase()
+      if (encoding !== undefined && encoding !== '' && encoding !== 'identity') {
+        return err(c, 'unsupported_media_type', TEXT.encoding)
+      }
       const accept = c.req.header('accept') ?? ''
       if (!accept.includes('application/json') || !accept.includes('text/event-stream')) {
         return err(c, 'not_acceptable', TEXT.accept)
@@ -122,18 +129,14 @@ export function createMcpEntryRoutes(deps: McpEntryDeps): Hono {
         return err(c, 'invalid_arguments', TEXT.badJson)
       }
       traceOf(c).method = traceMethod((body as { method?: unknown }).method)
-      // ③ 读完请求体后重新核对角色：撤销、删除、改了类别立即生效；能力取最新（tools/list 不经内部请求）。
-      const current = await c.get('roleRecheck')()
-      if (!current.ok) {
-        return err(c, current.error.code as EntryErrorCode, current.error.message)
-      }
       // 第 3 步：信封。
+      let ignore = false
       const request = JSONRPCRequestSchema.safeParse(body)
       if (!request.success) {
         const notification = JSONRPCNotificationSchema.safeParse(body)
         if (!notification.success) return err(c, 'invalid_arguments', TEXT.notMessage)
-        // 不处理的通知照规范回 202 空体。
-        if (!HANDLED_NOTIFICATIONS.has(notification.data.method)) return c.body(null, 202)
+        // 不处理的通知照规范回 202 空体（仍要先过下面的角色复核）。
+        ignore = !HANDLED_NOTIFICATIONS.has(notification.data.method)
       } else {
         // 第 4 步：方法；第 5 步：方法参数。都由入口回固定文字，不交给开发包。
         const { id, method } = request.data
@@ -145,6 +148,14 @@ export function createMcpEntryRoutes(deps: McpEntryDeps): Hono {
           return rpcError(c, id, RPC_INVALID_PARAMS)
         }
       }
+      // ③ 消息检查全部通过、交给角色服务之前，重新核对角色（D2）：读请求体期间撤销、删除、改了类别
+      // 立即生效；能力取最新（tools/list 不经内部请求）。两者都有错时先报消息错误。说明用固定文字。
+      const current = await c.get('roleRecheck')()
+      if (!current.ok) {
+        const code = current.error.code as EntryErrorCode
+        return err(c, code, entryAuthText(code))
+      }
+      if (ignore) return c.body(null, 202)
       // 第 6 步：交给与本机会话同一个角色服务。通道只属于这一次外层请求。
       const bearer = /^Bearer (\S+)$/i.exec(c.req.header('authorization') ?? '')?.[1] ?? ''
       const internalFetch = deps.internalFetch

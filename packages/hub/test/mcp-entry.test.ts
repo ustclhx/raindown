@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { ENDPOINTS } from '@raindown/core'
 import { Hono } from 'hono'
-import { MCP_BODY_MAX, MCP_ENTRY_PATH } from '../src/mcp-entry/index.ts'
+import { ENTRY_AUTH_TEXT, MCP_BODY_MAX, MCP_ENTRY_PATH } from '../src/mcp-entry/index.ts'
 import { mountedRoutes, staticRouteKeys } from '../src/server/auth.ts'
 import {
   AA,
@@ -73,7 +73,11 @@ describe('路径与传输', () => {
     const list = await h.rpc(LIST)
     expect([init.status, init.headers.get('content-type')]).toEqual([200, 'application/json'])
     expect(init.json().result.protocolVersion).toBe('2025-11-25')
-    expect([note.status, note.text, note.headers.get('content-type')]).toEqual([202, '', null])
+    expect([note.status, note.text.length, note.headers.get('content-type')]).toEqual([
+      202,
+      0,
+      null,
+    ])
     expect([list.status, list.headers.get('content-type')]).toEqual([200, 'application/json'])
     expect(list.json().result.tools.map((t: { name: string }) => t.name)).toEqual(SIX)
     for (const r of [init, note, list]) expect(r.headers.has('mcp-session-id')).toBe(false)
@@ -182,17 +186,19 @@ describe('格式检查（入口自己判，开发包只收到合法的单条消�
         'invalid_arguments',
       ],
     ]
+    // 请求头就不对的、声明长度就超限的：请求体一个字节都不读（服务端 bodyUsed）；其余要读了才知道错。
+    const unread = new Set(['text/plain', '只接受 JSON', '声明长度 3 MiB', '不支持的版本头'])
     const got: string[] = []
     const want: string[] = []
     for (const [what, o, body, status, code] of cases) {
       const before = h.traces.length
       const { result: r, handled, internal } = await counted(h, () => h.rpc(body, o))
       const doc = r.json()
-      got.push(
-        `${what} ${r.status} ${doc.ok} ${doc.error?.code} ${handled} ${internal} ${r.text.includes(mk)}`,
-      )
-      want.push(`${what} ${status} false ${code} 0 0 false`)
       const trace = h.traces.slice(before)
+      got.push(
+        `${what} ${r.status} ${doc.ok} ${doc.error?.code} ${handled} ${internal} ${r.text.includes(mk)} 读体 ${trace[0]?.body_used}`,
+      )
+      want.push(`${what} ${status} false ${code} 0 0 false 读体 ${!unread.has(what)}`)
       expect([what, trace.length]).toEqual([what, 1])
       if (what === '声明长度 3 MiB') expect(trace[0]?.body_bytes).toBe(0)
       if (what === '分块 3 MiB') {
@@ -226,13 +232,15 @@ describe('格式检查（入口自己判，开发包只收到合法的单条消�
     ] as const
     for (const [body, code, message] of cases) {
       const { result: r, handled, internal } = await counted(h, () => h.rpc(body))
-      expect([r.status, r.json(), handled, internal, r.text.includes(mk)]).toEqual([
-        200,
-        { jsonrpc: '2.0', id: 'req-1', error: { code, message } },
-        0,
-        0,
-        false,
-      ])
+      // 先算"整份回复是否等于预期"再断言：失败时不把回复正文打出来。
+      const expected = { jsonrpc: '2.0', id: 'req-1', error: { code, message } }
+      expect([
+        r.status,
+        JSON.stringify(r.json()) === JSON.stringify(expected),
+        handled,
+        internal,
+        r.text.includes(mk),
+      ]).toEqual([200, true, 0, 0, false])
     }
   })
 
@@ -244,8 +252,8 @@ describe('格式检查（入口自己判，开发包只收到合法的单条消�
     const other = await counted(h, () =>
       h.rpc({ jsonrpc: '2.0', method: 'notifications/progress', params: { progress: 1 } }),
     )
-    expect([known.result.status, known.result.text, known.handled]).toEqual([202, '', 1])
-    expect([other.result.status, other.result.text, other.handled]).toEqual([202, '', 0])
+    expect([known.result.status, known.result.text.length, known.handled]).toEqual([202, 0, 1])
+    expect([other.result.status, other.result.text.length, other.handled]).toEqual([202, 0, 0])
     expect(other.result.headers.get('content-type')).toBeNull()
   })
 
@@ -284,21 +292,26 @@ describe('只接受角色凭据', () => {
         internal,
       } = await counted(h, () => h.rpc(callMsg('task_list'), { token }))
       const trace = h.traces.slice(before)
-      expect([r.status, r.json().error.code, handled, internal, trace.length]).toEqual([
-        status,
-        code,
-        0,
-        0,
-        1,
-      ])
-      // 没读请求体：诊断记录里没有读到的字节数。
-      expect(trace[0]?.body_bytes).toBeUndefined()
-      if (code === 'forbidden') expect(r.json().error.message).toBe('网络入口只接受角色凭据')
+      // 没读请求体：服务端请求对象的请求体流没被任何代码碰过（bodyUsed）。
+      const message = r.json().error.message
+      const fixed = code === 'forbidden' ? '网络入口只接受角色凭据' : '未授权'
+      expect([
+        r.status,
+        r.json().error.code,
+        message === fixed,
+        handled,
+        internal,
+        trace.length,
+        trace[0]?.body_used,
+      ]).toEqual([status, code, true, 0, 0, 1, false])
     }
     // 正向对照：角色凭据读了请求体、交给了角色服务。
     const ok = await counted(h, () => h.rpc(callMsg('task_list')))
     expect([ok.result.status, ok.handled, ok.internal]).toEqual([200, 1, 1])
-    expect((h.traces.at(-1)?.body_bytes ?? 0) > 0).toBe(true)
+    expect([h.traces.at(-1)?.body_used, (h.traces.at(-1)?.body_bytes ?? 0) > 0]).toEqual([
+      true,
+      true,
+    ])
   })
 
   test('角色文件不在 403 role_unavailable；别的角色的预期角色头 role_mismatch；声明别的身份 actor_mismatch', async () => {
@@ -309,15 +322,23 @@ describe('只接受角色凭据', () => {
     ]
     for (const [what, o, status, code] of cases) {
       const { result: r, handled } = await counted(h, () => h.rpc(LIST, o))
-      expect([what, r.status, r.json().error.code, handled]).toEqual([what, status, code, 0])
+      const fixed = r.json().error.message === ENTRY_AUTH_TEXT[code]
+      expect([what, r.status, r.json().error.code, fixed, handled]).toEqual([
+        what,
+        status,
+        code,
+        true,
+        0,
+      ])
     }
     rmSync(principalPath(h.home, 'aa'))
     const gone = await counted(h, () => h.rpc(LIST))
-    expect([gone.result.status, gone.result.json().error.code, gone.handled]).toEqual([
-      403,
-      'role_unavailable',
-      0,
-    ])
+    expect([
+      gone.result.status,
+      gone.result.json().error.code,
+      gone.result.json().error.message === ENTRY_AUTH_TEXT.role_unavailable,
+      gone.handled,
+    ]).toEqual([403, 'role_unavailable', true, 0])
     // 正向对照：bb 照常。
     expect((await h.rpc(LIST, { token: roleSecret(BB) })).status).toBe(200)
   })
@@ -543,6 +564,96 @@ describe('撤销', () => {
   })
 })
 
+/**
+ * 外层请求体分两段发：第一段马上发，等 `between` 做完（撤销、改能力）再发第二段。中枢的认证在收到请求头时就做完，
+ * 所以 `between` 落在"外层认证之后、请求体读完之前"。这一点不靠时间保证：诊断记录里服务端请求体被读过
+ * （`body_used`）且读到了全部字节，才说明拒绝或结果出自读完请求体之后，而不是认证层。
+ */
+function twoPart(body: unknown, between: () => Promise<void>) {
+  const text = JSON.stringify(body)
+  const cut = Math.floor(text.length / 2)
+  const enc = new TextEncoder()
+  let step = 0
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      step++
+      if (step === 1) return controller.enqueue(enc.encode(text.slice(0, cut)))
+      await Bun.sleep(200)
+      await between()
+      controller.enqueue(enc.encode(text.slice(cut)))
+      controller.close()
+    },
+  })
+}
+
+describe('读完请求体后的角色复核（在消息检查之后、交给角色服务之前）', () => {
+  test('读请求体期间撤销：合法 tools/list 401（固定说明，读完了请求体）；同时消息也坏时先报消息错误', async () => {
+    const h = await start({
+      principals: {
+        aa: { name: '甲', kind: 'automated', workspaces: ['ws/demo'] },
+        bb: { name: '乙', kind: 'automated', workspaces: ['ws/demo'] },
+      },
+    })
+    const run = async (token: string, body: unknown, revoke: string | null) => {
+      const before = h.traces.length
+      const { result: r, handled } = await counted(h, () =>
+        h.rpc(null, {
+          token,
+          raw: twoPart(body, async () => {
+            if (revoke) {
+              const res = await h.user(`/v1/role-credentials/${revoke}/revoke`, {})
+              if (res.status !== 200) throw new Error('撤销失败')
+            }
+          }),
+        }),
+      )
+      const t = h.traces.slice(before)[0]
+      const doc = r.json()
+      return [
+        `${r.status} ${doc.error?.code ?? '-'}`,
+        `固定 ${doc.error === undefined || doc.error.message === '未授权' || doc.error.message === '不是合法的 MCP 请求'}`,
+        `读完 ${t?.body_used === true && t?.body_bytes === Buffer.byteLength(JSON.stringify(body))}`,
+        `处理 ${handled}`,
+      ].join('，')
+    }
+    const badEnvelope = { jsonrpc: '2.0', id: 'req-1' }
+    // 正向对照：不撤销，合法清单 200。
+    expect(await run(roleSecret(AA), LIST, null)).toBe('200 -，固定 true，读完 true，处理 1')
+    // 撤销 aa：读完请求体后的复核拒绝。
+    expect(await run(roleSecret(AA), LIST, credId(AA))).toBe(
+      '401 unauthorized，固定 true，读完 true，处理 0',
+    )
+    // 撤销 bb、消息也坏：先报消息错误。
+    expect(await run(roleSecret(BB), badEnvelope, credId(BB))).toBe(
+      '400 invalid_arguments，固定 true，读完 true，处理 0',
+    )
+    // 下一次请求：两份凭据都已撤销，认证层就拒绝，不读请求体。
+    const next = await counted(h, () => h.rpc(LIST, { token: roleSecret(BB) }))
+    expect([next.result.status, h.traces.at(-1)?.body_used, next.handled]).toEqual([401, false, 0])
+  })
+
+  test('读请求体期间开了建任务能力：这一次的 tools/list 就是更新后的清单', async () => {
+    const h = await start()
+    const names = (r: Awaited<ReturnType<EntryHub['rpc']>>) =>
+      JSON.stringify(r.json().result?.tools?.map((t: { name: string }) => t.name))
+    // 正向对照：中途什么都不改，清单是六个。
+    const same = await h.rpc(null, { raw: twoPart(LIST, async () => {}) })
+    expect(names(same) === JSON.stringify(SIX)).toBe(true)
+    const changed = await h.rpc(null, {
+      raw: twoPart(LIST, async () => {
+        const res = await h.user('/v1/roles/aa', { can: ['task_create'] })
+        if (res.status !== 200) throw new Error('改能力失败')
+      }),
+    })
+    const t = h.traces.at(-1)
+    expect([
+      changed.status,
+      names(changed) === JSON.stringify([...SIX, 'task_create']),
+      t?.body_used,
+    ]).toEqual([200, true, true])
+  })
+})
+
 describe('同一套工具、能力与撤销互不影响', () => {
   test('开了建任务能力后不重连：清单里有 task_create，能直接调用', async () => {
     const h = await start()
@@ -602,12 +713,12 @@ describe('同一套工具、能力与撤销互不影响', () => {
     const s0 = await seq()
     const { result: r, internal } = await counted(h, () => h.rpc(callMsg('task_accept', { id })))
     const doc = toolDoc(r.json())
-    expect([doc.isError, doc.body.error.code, doc.body.error.message, internal]).toEqual([
-      true,
-      'unknown_tool',
-      '没有这个工具',
-      0,
-    ])
+    expect([
+      doc.isError,
+      doc.body.error.code,
+      doc.body.error.message === '没有这个工具',
+      internal,
+    ]).toEqual([true, 'unknown_tool', true, 0])
     expect(r.text.includes('task_accept')).toBe(false)
     const direct = await fetch(`${h.hub.url}/v1/tasks/${id}/accept`, {
       method: 'POST',

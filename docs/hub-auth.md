@@ -246,14 +246,14 @@ MCP 层的限制（`raindown mcp` 的 actor 不能是 user 或保留身份、没
 按 MCP Streamable HTTP 工作，每条消息一个 POST，不发会话编号，只回 JSON（`GET` 回 405 并带 `Allow: POST`）。
 
 - **只接受角色凭据**：`Authorization: Bearer <角色凭据>`，和其他 `/v1` 接口同一个认证。使用者令牌（含降级）、
-  普通绑定、唤醒、派工令牌 403 `forbidden`，节点令牌 403 `scope_denied`，没带或已撤销 401；被拒的请求不读请求体、
-  不执行任何工具。查询参数、Cookie、请求体里的凭据都不认。
+  普通绑定、唤醒、派工令牌 403 `forbidden`，节点令牌 403 `scope_denied`，没带或已撤销 401；身份检查未通过时不读请求体、
+  不执行任何工具。认证层的错误从这里出去时说明换成固定文字（码不变），不回显请求里的身份。查询参数、Cookie、请求体里的凭据都不认。
 - **工具和本机角色会话完全相同**：清单由同一个函数按这次请求读到的最新能力生成；每次工具调用都带着同一份凭据
   在中枢内部重新请求上面对应的 `/v1` 接口，认证、可见范围、能力和撤销都由那些接口判，入口自己不做第二套判断。
   撤销后下一次请求就是 401（同一条连接也一样）。
-- **浏览器来的请求一律拒绝**：带 `Origin` 请求头（含空值）就在认证之前 403 `origin_not_allowed`，不回任何
+- **带 `Origin` 的请求一律拒绝**：带 `Origin` 请求头（含空值）就在认证之前 403 `origin_not_allowed`，不回任何
   `Access-Control-*`。只作用于 `/v1/mcp` 这一个精确路径。不检查 `Host`。
-- **格式自己先查**：`Content-Type` 要是 `application/json`（否则 415），`Accept` 要同时含 `application/json` 和
+- **格式自己先查**：`Content-Type` 要是 `application/json`、不带 `Content-Encoding`（否则 415），`Accept` 要同时含 `application/json` 和
   `text/event-stream`（否则 406），`MCP-Protocol-Version` 有就要是支持的版本（否则 400），请求体最多 2 MiB（否则 413），
   只收单条合法的 JSON-RPC 消息（坏 JSON、批量数组、`params` 不是对象等 400）。这些错误用 `/v1` 的信封，说明是固定文字。
   方法不认识回 JSON-RPC -32601"没有这个方法"，方法参数不对回 -32602"参数格式不对"，都带回请求的 `id`。

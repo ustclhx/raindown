@@ -43,6 +43,13 @@ process.on('unhandledRejection', (err) => {
 type Mode = 'pass' | 'throw' | 'hang-response' | 'hang-body' | 'slow-then-hang-body'
 let mode: Mode = 'pass'
 let tasksHits = 0
+/** 每一路挂起的内部处理真正结束的次数（放行后等这三个信号，不按固定时长等）。 */
+const hangDone: Record<string, number> = {}
+const doneWaiters: (() => void)[] = []
+const markDone = (which: Mode) => {
+  hangDone[which] = (hangDone[which] ?? 0) + 1
+  for (const w of doneWaiters.splice(0)) w()
+}
 let release: () => void = () => {}
 let gate = Promise.resolve()
 const arm = () => {
@@ -65,6 +72,7 @@ extra.use(
     // 先慢 3 秒才给响应头，再挂住响应体：读响应体只能用剩下的 2 秒。
     if (current === 'slow-then-hang-body') await Bun.sleep(3000)
     await next()
+    if (current === 'hang-response') markDone(current)
     if (current === 'hang-body' || current === 'slow-then-hang-body') {
       const text = await c.res.text()
       const head = new TextEncoder().encode(text.slice(0, 5))
@@ -76,6 +84,7 @@ extra.use(
             await gate
             controller.enqueue(rest)
             controller.close()
+            markDone(current)
           },
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -104,6 +113,16 @@ try {
     secret: text.includes(secret),
     digest: text.includes(digest),
   })
+  /** 说明是哪一句固定文字（在这里比较，只把比较结果交给父进程，不交原文）。 */
+  const FIXED: Record<string, string> = {
+    internal: '中枢内部出错',
+    unavailable: '中枢这次没有及时处理，请先查任务状态再决定是否重做',
+    unknownTool: '没有这个工具',
+  }
+  const fixedKind = (message: unknown) =>
+    typeof message !== 'string'
+      ? null
+      : (Object.entries(FIXED).find(([, text]) => text === message)?.[0] ?? 'other')
   const record = (name: string, r: { status: number; text: string }, extraFields = {}) => {
     let doc: RpcDoc = {}
     try {
@@ -116,13 +135,13 @@ try {
     results[name] = {
       status: r.status,
       v1: typeof doc.error?.code === 'string' ? doc.error.code : null,
-      v1Message: typeof doc.error?.message === 'string' ? doc.error.message : null,
+      v1Message: fixedKind(doc.error?.message),
       hasData: doc.error !== undefined && 'data' in doc.error,
       rpc: typeof doc.error?.code === 'number' ? doc.error.code : null,
       id: doc.id ?? null,
       tool: tool?.error?.code ?? null,
-      toolMessage: tool?.error?.message ?? null,
-      isError: doc.result?.isError === true,
+      toolMessage: fixedKind(tool?.error?.message),
+      isError: String(doc.result?.isError),
       leak: leak(r.text),
       ...extraFields,
     }
@@ -222,8 +241,19 @@ try {
   const hitsAtTimeout = tasksHits
   await Bun.sleep(Math.max(0, started + 10_000 - Date.now()))
   release()
-  // 放行之后再等一会：内部处理完成，外层不该再收到任何字节、内部请求也不该重发。
-  await Bun.sleep(500)
+  // 放行之后等三路内部处理各自结束的信号（最多 5 秒），再看外层连接上有没有多出字节、内部请求有没有重发。
+  const allDone = () =>
+    ['hang-response', 'hang-body', 'slow-then-hang-body'].every((m) => (hangDone[m] ?? 0) >= 1)
+  const deadline = Date.now() + 5000
+  while (!allDone() && Date.now() < deadline) {
+    await new Promise<void>((r) => {
+      doneWaiters.push(r)
+      setTimeout(r, 100)
+    })
+  }
+  // 内部处理结束后让事件循环把可能的后续写出处理完（若有第二个响应，会在这里落到连接上）。
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r))
+  results.hangDone = { ...hangDone }
   for (const [name, r, c, sentAt] of [
     ['hang-response', ra, a.client, a.sentAt],
     ['hang-body', rb, b.client, b.sentAt],
