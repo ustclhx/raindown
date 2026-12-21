@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { HubClient, loadPrincipal, openDatabase, raindownPaths } from '@raindown/core'
@@ -173,5 +173,37 @@ describe('第 1B 节：生产路径不写叫醒计划、不发通知', () => {
     expect(withPlan).toBe(0)
     expect(received).toBe(0)
     expect(existsSync(marker)).toBe(false)
+  })
+})
+
+// ---------- 第 3A 节 ----------
+
+/** 引用发送器模块的写法（静态与动态导入都算）。 */
+const SENDER_IMPORT = /['"][^'"]*\bwake\/(?:sender|http|command)(?:\.ts)?['"]/
+
+/** 目录下全部 .ts / .tsx 文件。 */
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { recursive: true, encoding: 'utf8' })
+    .filter((f) => /\.tsx?$/.test(f))
+    .map((f) => join(dir, f))
+}
+
+describe('第 3A 节：发送器还没有接线', () => {
+  test('生产代码里除了发送器自己的目录，没有任何地方引用它；正向对照：测试里的引用能被识别', () => {
+    const packages = join(import.meta.dir, '..', '..')
+    const own = join(packages, 'hub', 'src', 'wake')
+    const production = readdirSync(packages).flatMap((p) => {
+      const src = join(packages, p, 'src')
+      return existsSync(src) ? sourceFiles(src) : []
+    })
+    expect(production.length).toBeGreaterThan(100)
+    const wired = production.filter(
+      (f) => !f.startsWith(`${own}/`) && SENDER_IMPORT.test(readFileSync(f, 'utf8')),
+    )
+    expect(wired).toEqual([])
+    const tests = sourceFiles(join(packages, 'hub', 'test')).filter((f) =>
+      SENDER_IMPORT.test(readFileSync(f, 'utf8')),
+    )
+    expect(tests.some((f) => f.endsWith('wake-sender.test.ts'))).toBe(true)
   })
 })
