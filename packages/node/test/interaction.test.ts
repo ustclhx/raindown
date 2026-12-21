@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { randomBytes } from 'node:crypto'
+import type { ExecutorContext } from '../src/executor.ts'
+import { createFakeExecutor } from '../src/fake.ts'
 import { type Bench, bench, fake, type Intercept } from './harness.ts'
 
 /**
@@ -237,6 +239,66 @@ describe('送达与恢复', () => {
       'task.requeued_with_reply',
     ])
     expect(b.events(id)[6]?.payload).toMatchObject({ reason: 'crashed', lease_held: false })
+  })
+
+  test('worker 崩溃后节点还在收尾：期间续约带回的回复不交给已结束的执行器，照常上报 blocked(crashed)', async () => {
+    // 执行器结束后活动流迟迟不关闭：节点最多等一个续约周期再收尾，这段时间里续约照常带回回复。
+    // 以前节点把回复交给已结束的执行器、得到 not_running，就按"worker 不在"确认并释放租约，
+    // 崩溃原因（退出码）不再入账；是否发生取决于收尾里真实文件操作和虚拟时钟谁快。
+    const inner = createFakeExecutor()
+    let releaseActivity = () => {}
+    const lingering = new Promise<void>((r) => {
+      releaseActivity = r
+    })
+    const executor = {
+      ...inner,
+      run(contract: Parameters<typeof inner.run>[0], ctx: ExecutorContext) {
+        // 执行器的定时走测试台的虚拟时钟（测试台在节点启动前才建时钟，这里到运行时再取）。
+        const run = createFakeExecutor({ clock: b.clock }).run(contract, ctx)
+        return {
+          ...run,
+          activity: (async function* () {
+            yield* run.activity
+            if (!ctx.resume) await lingering
+          })(),
+        }
+      },
+    }
+    const b = await open({ executors: [executor] })
+    try {
+      const id = await b.create(
+        fake({
+          deliver_failures: 1_000_000,
+          script: [
+            { do: 'output', text: '要基于哪个分支？' },
+            { do: 'idle' },
+            { do: 'wait', ms: 120_000 },
+            { do: 'exit', code: 137 },
+          ],
+        }),
+      )
+      await b.until(id, (t) => t.status === 'blocked')
+      expect(await reply(b, id, { kind: 'text', text: '用 main' })).toMatchObject({ ok: true })
+      const t = await b.until(id, (t) => t.status === 'done', 10 * 60_000)
+      expect(t.result?.summary).toBe('已恢复（会话 无）：text 用 main')
+      const types = b.types(id)
+      expect(types).not.toContain('task.unblocked')
+      expect(types.slice(3, 9)).toEqual([
+        'task.blocked',
+        'task.replied',
+        'task.reply_fetched',
+        'task.blocked',
+        'task.attempt_ended',
+        'task.requeued_with_reply',
+      ])
+      expect(b.events(id)[6]?.payload).toMatchObject({
+        reason: 'crashed',
+        lease_held: false,
+        message: expect.stringContaining('退出码 137'),
+      })
+    } finally {
+      releaseActivity()
+    }
   })
 
   test('deliver 临时失败：不取消 worker，下一次续约重试直到送达（审查第 6 条）', async () => {

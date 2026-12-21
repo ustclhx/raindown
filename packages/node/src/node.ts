@@ -471,6 +471,12 @@ class LeaseRunner {
   private injecting: Promise<void> | undefined
   /** 执行器已结束：之后不再重新计时。 */
   private runEnded = false
+  /**
+   * 执行器自己已经结束（`done` 已有结果）。比 runEnded 早：结束后还要收尾（等剩余活动、删凭证文件等），
+   * 这段时间里续约带回的回复若交给已结束的执行器会得到 not_running，节点就按"worker 不在"确认、
+   * 释放租约，崩溃原因（blocked(crashed)、退出码）不再上报。执行器一结束就不再送达，交给提交结束的流程。
+   */
+  private runExited = false
   /** 初始写入与续约刷新共用最新 token 和串行写队列，清理关闭队列后不再创建文件。 */
   private dispatchToken: string | undefined
   private leaseTokenFile: string | undefined
@@ -708,7 +714,8 @@ class LeaseRunner {
    */
   private deliver(reply: DeliveredReply) {
     // 执行器已结束就不再送达：交给提交结束的流程，回复随重新排队带到下一次执行。
-    if (this.delivered.has(reply.reply_id) || this.released || this.runEnded) return
+    if (this.delivered.has(reply.reply_id) || this.released || this.runExited || this.runEnded)
+      return
     this.delivered.add(reply.reply_id)
     const run = this.run
     const { clock, logger, deliverTimeoutMs, deliverGiveUpMs } = this.env
@@ -724,6 +731,11 @@ class LeaseRunner {
       if (settled) return
       settle()
       if (this.released) return
+      // 送达途中执行器结束了：不按"worker 不在"确认，同样交给提交结束的流程（见 runExited）。
+      if (outcome === 'not_running' && this.runExited) {
+        this.delivered.delete(reply.reply_id)
+        return
+      }
       this.unacked = { reply_id: reply.reply_id, outcome }
       void this.renewNow()
     }
@@ -1489,6 +1501,7 @@ class LeaseRunner {
           for await (const a of run.activity) this.onActivity(a)
         })().catch(() => {})
         const adapterDone = run.done.then((result) => {
+          this.runExited = true
           this.adapterOutcome = result
           return result
         })
