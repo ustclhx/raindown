@@ -51,6 +51,10 @@ jobs:
           age --version
           age-keygen --version
 
+      # 配置生成的测试要在 zsh -f 和 bash 里真实运行生成的命令；ubuntu 镜像默认没有 zsh。
+      - name: Install zsh
+        run: sudo apt-get update && sudo apt-get install -y zsh && zsh --version
+
       - run: bun install --frozen-lockfile
       - run: bun run lint
       - run: bun run typecheck

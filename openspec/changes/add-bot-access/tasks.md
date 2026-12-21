@@ -170,9 +170,9 @@
 
 ## 5. 配置生成的网络方式（难：命令转义）
 
-- [ ] 5.1 `agent-config.ts` 加 `connect`、`url`；`generic` 只在网络方式的工具枚举里，本机三项输出逐字不变；按 D16 生成 Claude Code、Codex（都以"读凭据的固定写法"开头）、Antigravity（占位 + ACP 结构，标未实测）与通用说明（先确认文件可读非空再取头）；所有路径用 `shellQuote`；不含凭据明文。
-- [ ] 5.2 `role_config` 加 `network` 与 `generic`（只改这个符号）；完整命令带角色标识和 `--credential-file`；`generic` 不带 `--network` 用法错误。
-- [ ] 5.3 `docs/agent-access.md` 加网络方式生成区，`scripts/docs-agent-config.test.ts` 逐字比较且本机三项不受影响；"网络方式未实测"一节暂留，第 9 节改。
+- [x] 5.1 `agent-config.ts` 加 `connect`、`url`；`generic` 只在网络方式的工具枚举里，本机三项输出逐字不变；按 D16 生成 Claude Code、Codex（都以"读凭据的固定写法"开头）、Antigravity（占位 + ACP 结构，标未实测）与通用说明（先确认文件可读非空再取头）；所有路径用 `shellQuote`；不含凭据明文。
+- [x] 5.2 `role_config` 加 `network` 与 `generic`（只改这个符号）；完整命令带角色标识和 `--credential-file`；`generic` 不带 `--network` 用法错误。
+- [x] 5.3 `docs/agent-access.md` 加网络方式生成区，`scripts/docs-agent-config.test.ts` 逐字比较且本机三项不受影响；"网络方式未实测"一节暂留，第 9 节改。
 
 **完成标准**：`role-onboarding`"生成网络方式的配置""通用说明"、"网络方式配置的文档与变量"中"文档与生成结果不一致"有测试；生成的试用命令在 `zsh -f` 与 `bash` 里各实际跑一次（客户端命令换成 `printenv RAINDOWN_ROLE_TOKEN | wc -c`）：带空格和单引号的凭据路径能读到、子进程看得到变量；文件为空、不存在时退出码 1 且不运行客户端命令；文档守卫带改坏的夹具。
 
