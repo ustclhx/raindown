@@ -150,7 +150,7 @@ describe('试单结果里的叫醒观察：五个分支', () => {
     expect(earlyShown.wake.lit).toBe(true)
     expect(Date.parse(earlyShown.wake.claimed_at)).toBe(Date.parse(earlyShown.wake.started_at) + 1)
     const { text: litText } = await show(h, early.run_id)
-    expect(litText).toContain('叫醒返回成功，之后有领取：是')
+    expect(litText).toContain('叫醒成功，领取晚于开始发送：是')
     expect(litText).toContain('不证明领取是通知引起的')
 
     // 同一毫秒：时钟不走，领取时间等于叫醒开始时间，不点亮。
@@ -161,7 +161,7 @@ describe('试单结果里的叫醒观察：五个分支', () => {
     expect(sameShown.wake.claimed_at).toBe(sameShown.wake.started_at)
     expect(sameShown.wake.lit).toBe(false)
     const { text: sameText } = await show(h, same.run_id)
-    expect(sameText).toContain('叫醒返回成功，之后有领取：否')
+    expect(sameText).toContain('叫醒成功，领取晚于开始发送：否')
 
     // 四步判定不变：只领取了，四步里只有领取通过，整轮没通过；账本里没有任何叫醒相关的事件。
     expect(sameShown.passed).toBe(false)

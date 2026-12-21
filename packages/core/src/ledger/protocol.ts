@@ -2253,7 +2253,7 @@ export type TrialCapability = (typeof TRIAL_CAPABILITIES)[number]
 export const TRIAL_CAPABILITY_STATES = ['passed', 'not_passed', 'not_covered'] as const
 
 /**
- * 试单里的叫醒情况与观察"叫醒返回成功，之后有领取"（add-bot-access D16）。按顺序判，前一步成立就停：
+ * 试单里的叫醒情况与观察"叫醒成功，领取晚于开始发送"（add-bot-access D16）。按顺序判，前一步成立就停：
  * `not_applicable` 自己来的角色；`not_woken` 本轮主任务入队时没有叫醒计划；`no_record` 最近记录里找不到
  * 触发含本轮主任务、且设置指纹等于当前设置的那次叫醒；`in_progress` 那次还在进行；`failed` 那次没成功
  * （写结果码）；`succeeded` 那次成功，`lit` 只在本轮主任务的有效领取严格晚于这次叫醒的开始时间时为真。
@@ -2318,7 +2318,7 @@ export const trialWakeView = z
           .meta({ description: '本轮主任务被这个角色有效领取的时间；还没有领取为 null' }),
         lit: z.boolean().meta({
           description:
-            '"叫醒返回成功，之后有领取"是否点亮：领取严格晚于叫醒开始才点亮（领取早于叫醒响应返回也算，同一毫秒不算）；不证明领取是通知引起的',
+            '"叫醒成功，领取晚于开始发送"是否点亮：领取严格晚于叫醒开始才点亮（领取早于叫醒响应返回也算，同一毫秒不算）；不证明领取是通知引起的',
         }),
       })
       .meta({ description: '叫醒成功' }),
@@ -2366,7 +2366,7 @@ export const showRoleTrialData = z
     ),
     wake: trialWakeView.meta({
       description:
-        '叫醒情况与观察"叫醒返回成功，之后有领取"（只读；不影响四步判定，不证明领取由通知引起）',
+        '叫醒情况与观察"叫醒成功，领取晚于开始发送"（只读；不影响四步判定，不证明领取由通知引起）',
     }),
   })
   .meta({ title: 'GET /v1/roles/:id/trials/:run' })

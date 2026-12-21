@@ -160,12 +160,18 @@ describe('试单结果的叫醒情况：命令行显示', () => {
         `叫醒：没成功，结果 http_500（调用地址，开始发送于 ${STARTED}，用时 37 毫秒）`,
       ),
     ).toBe(true)
+    // 取不到密钥、已无需通知时没有真的发出：写"开始尝试于"。
+    for (const result of ['secret_missing', 'skipped']) {
+      const text = show({ ...FIXTURES.failed, result } as TrialWakeView)
+      expect([result, text.includes(`开始尝试于 ${STARTED}`)]).toEqual([result, true])
+      expect([result, text.includes('开始发送于')]).toEqual([result, false])
+    }
   })
 
   test('成功且点亮：写领取时间，并写明不证明领取由通知引起', () => {
     const lines = show(FIXTURES.lit).split('\n')
     expect(lines).toContain(`叫醒：成功（调用地址，开始发送于 ${STARTED}，用时 12 毫秒）`)
-    expect(lines).toContain(`叫醒返回成功，之后有领取：是（领取于 ${LATER}）`)
+    expect(lines).toContain(`叫醒成功，领取晚于开始发送：是（领取于 ${LATER}）`)
     expect(lines).toContain(
       '  这一项只比较开始发送叫醒的时间和领取时间：不说明对方已经读到通知，也不证明领取是通知引起的',
     )
@@ -174,14 +180,14 @@ describe('试单结果的叫醒情况：命令行显示', () => {
   test('成功但同一毫秒领取：不点亮', () => {
     const lines = show(FIXTURES.same_ms).split('\n')
     expect(lines).toContain(
-      `叫醒返回成功，之后有领取：否（领取于 ${STARTED}，不晚于开始发送的时间）`,
+      `叫醒成功，领取晚于开始发送：否（领取于 ${STARTED}，不晚于开始发送的时间）`,
     )
     expect(lines.some((l) => l.includes('之后有领取：是'))).toBe(false)
   })
 
   test('成功但还没有领取：不点亮', () => {
     const lines = show(FIXTURES.not_claimed).split('\n')
-    expect(lines).toContain('叫醒返回成功，之后有领取：还没有领取')
+    expect(lines).toContain('叫醒成功，领取晚于开始发送：还没有领取')
     expect(lines.some((l) => l.includes('之后有领取：是'))).toBe(false)
   })
 

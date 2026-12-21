@@ -689,14 +689,14 @@ const TrialWake: FC<{ wake: TrialWakeView; trialAt: string }> = ({ wake, trialAt
       case 'not_woken':
         return (
           <p>
-            这一轮没有叫醒：试单开始时它还是自己来的。现在登记的是{TRIAL_WAKE_METHOD[wake.method]}
+            这次试单没有叫醒：试单开始时它还是自己来的。现在登记的是{TRIAL_WAKE_METHOD[wake.method]}
             ，下一轮试单才会叫醒它。
           </p>
         )
       case 'no_record':
         return (
           <p>
-            找不到这一轮的叫醒记录（之后又叫醒过很多次、改过叫醒设置，或者 Raindown
+            没有这次的叫醒记录（之后又叫醒过很多次、改过叫醒设置，或者 Raindown
             重启过）。想看叫醒能不能用，请在角色页点“试一次叫醒”，或者重跑试单。
           </p>
         )

@@ -478,10 +478,12 @@ const STEP_LABEL: Record<keyof ShowRoleTrialData['steps'], string> = {
 }
 
 const WAKE_METHOD_LABEL = { url: '调用地址', command: '执行本机命令' } as const
+/** 没有真的对外发出的两种结果（取不到鉴权密钥、补发前核对已无需通知）：写"开始尝试于"。 */
+const NOT_SENT_RESULTS = new Set(['secret_missing', 'skipped'])
 
 /**
  * 试单里的叫醒情况与观察（D16 五个分支）。只写方式、时间、结果码，没有地址、命令和对方的响应。
- * 成功时另起一行写观察"叫醒返回成功，之后有领取"（按开始发送的时间比较），并写明它不说明对方已读到、不证明领取由通知引起。
+ * 成功时另起一行写观察"叫醒成功，领取晚于开始发送"（按开始发送的时间比较），并写明它不说明对方已读到、不证明领取由通知引起。
  */
 export function describeTrialWake(w: TrialWakeView): string[] {
   switch (w.state) {
@@ -499,16 +501,16 @@ export function describeTrialWake(w: TrialWakeView): string[] {
       return [`叫醒：还在进行（${WAKE_METHOD_LABEL[w.method]}，开始发送于 ${w.started_at}）`]
     case 'failed':
       return [
-        `叫醒：没成功，结果 ${w.result}（${WAKE_METHOD_LABEL[w.method]}，开始发送于 ${w.started_at}，用时 ${w.duration_ms} 毫秒）。用 raindown role wake 试一次可以看到排查提示`,
+        `叫醒：没成功，结果 ${w.result}（${WAKE_METHOD_LABEL[w.method]}，${NOT_SENT_RESULTS.has(w.result) ? '开始尝试于' : '开始发送于'} ${w.started_at}，用时 ${w.duration_ms} 毫秒）。用 raindown role wake 试一次可以看到排查提示`,
       ]
     case 'succeeded':
       return [
         `叫醒：成功（${WAKE_METHOD_LABEL[w.method]}，开始发送于 ${w.started_at}，用时 ${w.duration_ms} 毫秒）`,
         w.lit
-          ? `叫醒返回成功，之后有领取：是（领取于 ${w.claimed_at}）`
+          ? `叫醒成功，领取晚于开始发送：是（领取于 ${w.claimed_at}）`
           : w.claimed_at === null
-            ? '叫醒返回成功，之后有领取：还没有领取'
-            : `叫醒返回成功，之后有领取：否（领取于 ${w.claimed_at}，不晚于开始发送的时间）`,
+            ? '叫醒成功，领取晚于开始发送：还没有领取'
+            : `叫醒成功，领取晚于开始发送：否（领取于 ${w.claimed_at}，不晚于开始发送的时间）`,
         '  这一项只比较开始发送叫醒的时间和领取时间：不说明对方已经读到通知，也不证明领取是通知引起的',
       ]
   }
