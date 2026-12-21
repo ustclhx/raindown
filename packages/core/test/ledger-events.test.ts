@@ -169,6 +169,10 @@ const samples: Record<
     valid: { ...task, payload: { claim_id, due_at: ts } },
     invalid: { ...task, payload: { claim_id } },
   },
+  'task.pickup_overdue': {
+    valid: { ...task, payload: { queued_seq: 3, role: 'aa' } },
+    invalid: { ...task, payload: { queued_seq: 0, role: 'aa' } },
+  },
   'task.trial_observed': {
     valid: { ...task, payload: { run_id: 'tr-0123456789ab', step: 'read_allowed', claim_id } },
     invalid: { ...task, payload: { run_id: 'tr-0123456789ab', step: 'read_other', claim_id } },
@@ -812,6 +816,7 @@ describe('事件 schema', () => {
       'task.returned',
       'task.handed_off',
       'task.claim_expired',
+      'task.pickup_overdue',
       'task.trial_observed',
       'task.trial_finished',
     ])
@@ -965,6 +970,7 @@ describe('事件触发的状态转换', () => {
       ['blocked', 'blocked'],
     ],
     'supervisor.wake_started': [['queued', 'queued']],
+    'task.pickup_overdue': [['queued', 'queued']],
   }
 
   test('规则覆盖全部任务事件', () => {

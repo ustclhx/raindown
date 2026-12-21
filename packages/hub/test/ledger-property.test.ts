@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   BLOCKED_REASONS,
   MANAGED_BLOCKED_REASONS,
+  ok,
   type TaskStatus,
   TRIAL_CONFIRM_PROMPT,
   TRIAL_DELIVERABLE,
@@ -81,6 +82,8 @@ async function runSeed(seed: number) {
     ws: string
     kind: 'managed' | 'delivery'
     trial?: 'main' | 'decoy'
+    /** 交付任务的合同指派（add-bot-access D8：叫醒计划的角色只能是它）。 */
+    assignee?: string
   }[] = []
   /** 试单主任务 → 这一轮的状态（add-role-claims D13）。 */
   const trials = new Map<
@@ -118,6 +121,8 @@ async function runSeed(seed: number) {
     hit(label)
   }
   const statusOf = (id: string) => store.getTask(id)?.status as TaskStatus
+  /** 叫醒计划：等待时长 1–3 分钟。 */
+  const wakePlan = (role: string) => ({ role, pickup_minutes: 1 + Math.floor(rnd() * 3) })
 
   try {
     for (let step = 0; step < STEPS; step++) {
@@ -173,10 +178,13 @@ async function runSeed(seed: number) {
       }
       if (tasks.length > 0 && roll < 0.05) {
         // 交付任务（add-delivery-tasks D4、D5）：建任务时固定约定副本，由本人领取。
+        // 一部分指给角色；指给角色的一部分带叫醒计划（add-bot-access D8）。
         const id = `t-${seed}-${tasks.length}`
         const ws = pick(WORKSPACES)
+        const assignee = chance(0.5) ? pick(ROLES) : undefined
+        const wake = assignee !== undefined && chance(0.6) ? wakePlan(assignee) : undefined
         write(
-          'task.created(delivery)',
+          wake ? 'task.created(delivery+wake_plan)' : 'task.created(delivery)',
           [
             {
               type: 'task.created',
@@ -188,14 +196,16 @@ async function runSeed(seed: number) {
                   goal: `交付 ${step}`,
                   ...(chance(0.3) ? { idempotency_key: `dk-${seed}-${tasks.length}` } : {}),
                   ...(chance(0.2) ? { parent: pick(tasks.filter((x) => !x.trial)).id } : {}),
+                  ...(assignee === undefined ? {} : { assignee }),
                 }),
                 deliverable: pinnedGeneral,
+                ...(wake ? { wake_plan: wake } : {}),
               },
             },
           ],
           'user',
         )
-        tasks.push({ id, ws, kind: 'delivery' })
+        tasks.push({ id, ws, kind: 'delivery', ...(assignee === undefined ? {} : { assignee }) })
         continue
       }
       if (tasks.length === 0 || roll < 0.15) {
@@ -563,8 +573,12 @@ async function runSeed(seed: number) {
                       now.peek() + 60_000 + Math.floor(rnd() * 600_000),
                     ).toISOString(),
                   }
+          const wake =
+            mode === 'release' && t.assignee !== undefined && chance(0.6)
+              ? wakePlan(t.assignee)
+              : undefined
           write(
-            `task.handed_off(${mode})`,
+            wake ? 'task.handed_off(release+wake_plan)' : `task.handed_off(${mode})`,
             [
               {
                 ...base,
@@ -580,6 +594,7 @@ async function runSeed(seed: number) {
                     : {}),
                   to_claim: to,
                   ...(chance(0.3) ? { note: `换手 ${step}` } : {}),
+                  ...(wake ? { wake_plan: wake } : {}),
                 },
               },
             ],
@@ -596,6 +611,58 @@ async function runSeed(seed: number) {
             if (chance(0.15)) {
               handoff('reassign')
               break
+            }
+            // 没人来领（add-bot-access D13）：最近一次入队带计划、本轮还没记过时，推进到期限后经
+            // 写事务入口重读并写入。
+            if (chance(0.4)) {
+              const overdue = store.withTaskSnapshot<boolean | 'later'>(t.id, (snap, tx) => {
+                const queued = snap.last_queued
+                const plan = queued?.payload.wake_plan
+                if (!queued || !plan || snap.pickup_overdue_seq !== null) return ok(false)
+                const due = Date.parse(queued.ts) + plan.pickup_minutes * 60_000
+                // 期限按事务内时间判断；还没到时推进时钟后重读一次。
+                if (snap.now < due) return ok('later' as const)
+                tx.append(
+                  [
+                    {
+                      ...base,
+                      type: 'task.pickup_overdue',
+                      payload: { queued_seq: queued.seq, role: plan.role },
+                    },
+                  ],
+                  { actor: 'hub' },
+                )
+                return ok(true)
+              })
+              if (!overdue.ok) {
+                throw new Error(`seed ${seed}：没人来领被拒绝：${overdue.error.message}`)
+              }
+              if (overdue.data === 'later') {
+                now.advance(3 * 60_000)
+                const again = store.withTaskSnapshot(t.id, (snap, tx) => {
+                  const queued = snap.last_queued
+                  const plan = queued?.payload.wake_plan
+                  if (!queued || !plan) return ok(false)
+                  tx.append(
+                    [
+                      {
+                        ...base,
+                        type: 'task.pickup_overdue',
+                        payload: { queued_seq: queued.seq, role: plan.role },
+                      },
+                    ],
+                    { actor: 'hub' },
+                  )
+                  return ok(true)
+                })
+                if (!again.ok) {
+                  throw new Error(`seed ${seed}：没人来领被拒绝：${again.error.message}`)
+                }
+              }
+              if (overdue.data !== false) {
+                hit('task.pickup_overdue')
+                break
+              }
             }
             // 本人领取，或某个角色用自己的凭据领取（带截止时间）。
             const role = chance(0.5) ? pick(ROLES) : null
@@ -792,13 +859,21 @@ async function runSeed(seed: number) {
             )
             break
           }
-          case 'failed':
+          case 'failed': {
+            const wake = t.assignee !== undefined && chance(0.6) ? wakePlan(t.assignee) : undefined
             write(
-              'task.requeued(delivery)',
-              [{ ...base, type: 'task.requeued', payload: { reason: 'manual' } }],
+              wake ? 'task.requeued(delivery+wake_plan)' : 'task.requeued(delivery)',
+              [
+                {
+                  ...base,
+                  type: 'task.requeued',
+                  payload: { reason: 'manual', ...(wake ? { wake_plan: wake } : {}) },
+                },
+              ],
               'user',
             )
             break
+          }
           default: {
             // 负样本：交付任务不能被派工，已结束的也不能再领取。
             const before = store.seq()
@@ -1092,11 +1167,12 @@ async function runSeed(seed: number) {
 
     const incremental = store.snapshot({ includeSoft: false })
     const seq = store.seq()
-    const r = store.rebuild()
-    expect(r.ok).toBe(true)
-    expect(store.seq()).toBe(seq + 1)
-    const rebuilt = store.snapshot({ includeSoft: false })
-    expect(rebuilt).toEqual(incremental)
+    // 连续重建两次：每次只多一条 hub.rebuilt，两次的硬投影都等于原来增量维护的快照。
+    for (let i = 1; i <= 2; i++) {
+      expect(store.rebuild().ok).toBe(true)
+      expect(store.seq()).toBe(seq + i)
+      expect(store.snapshot({ includeSoft: false })).toEqual(incremental)
+    }
     // 软状态已按 D2 重置
     const soft = store.snapshot()
     for (const row of soft.tasks) {
@@ -1166,6 +1242,10 @@ describe('性质：增量投影 == 重建投影', () => {
       'task.handed_off(takeover)',
       'task.handed_off(reassign)',
       'task.handed_off(release)',
+      'task.created(delivery+wake_plan)',
+      'task.requeued(delivery+wake_plan)',
+      'task.handed_off(release+wake_plan)',
+      'task.pickup_overdue',
       'trial.created',
       'trial.claimed',
       'trial.observed(allowed)',

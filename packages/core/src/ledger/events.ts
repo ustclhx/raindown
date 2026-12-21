@@ -24,6 +24,8 @@ import {
 } from '../inbox/schema.ts'
 import { indexedPolicyRuleSchema, policyDecisionSchema } from '../policy/decide.ts'
 import { policyRuleHashSchema, policyVersionSchema } from '../policy/version.ts'
+import { PICKUP_MINUTES_MAX, PICKUP_MINUTES_MIN, principalId } from '../principals/types.ts'
+import type { WakePlan } from '../principals/wake.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { dateString, workspaceRef } from '../schema/common.ts'
 import { adapterCapabilities, NO_ADAPTER_CAPABILITIES, readAdapterCapabilities } from './adapter.ts'
@@ -228,6 +230,27 @@ export const submitKeySchema = z
   .regex(SUBMIT_KEY_RE, '提交键应为 k: 或 d: 加 64 位小写十六进制')
   .meta({ description: '提交键：k: 幂等键摘要，d: 内容摘要' })
 
+/**
+ * 入队事件上的叫醒计划（add-bot-access D8）：叫醒谁、等多久。由中枢在写入时按当时的角色文件计算，
+ * 调用方不能提供（三个外部请求模式都不含它）。账本只核对可重放的历史事实，见 store 的校验。
+ */
+export const wakePlanSchema = z
+  .strictObject({
+    role: principalId.meta({ description: '叫醒的角色：合同指派（放回待领时是原合同指派）' }),
+    pickup_minutes: z
+      .number()
+      .int()
+      .min(PICKUP_MINUTES_MIN)
+      .max(PICKUP_MINUTES_MAX)
+      .meta({ description: `通知后多久没来领就转给使用者（分钟），取入队时角色文件里的值` }),
+  })
+  .meta({
+    title: 'Wake plan',
+    description: '中枢在入队时计算的叫醒计划；调用方不能提供，旧事件没有这个字段',
+  }) satisfies z.ZodType<WakePlan>
+
+const wakePlanField = wakePlanSchema.optional()
+
 export const eventPayloads = {
   'policy.changed': z.strictObject({
     from: policyVersionSchema.nullable(),
@@ -266,6 +289,7 @@ export const eventPayloads = {
       description:
         '交付任务建任务时由中枢固定的约定副本（add-delivery-tasks D2）；调用方不能提供，托管任务没有',
     }),
+    wake_plan: wakePlanField,
   }),
   'task.policy_changed': z.strictObject({
     policy_seq: z.number().int().min(1),
@@ -365,10 +389,18 @@ export const eventPayloads = {
       })
       .optional()
       .meta({ description: '换手留言', maxLength: HANDOFF_NOTE_MAX }),
+    wake_plan: wakePlanField.meta({ description: '只在放回待领（release）时可能有' }),
   }),
   'task.claim_expired': z.strictObject({
     claim_id: claimId.meta({ description: '到期的领取，必须是当前有效领取' }),
     due_at: timestamp.meta({ description: '截止时间，必须等于投影里的值' }),
+  }),
+  // ---- 没人来领（add-bot-access D13） ----
+  'task.pickup_overdue': z.strictObject({
+    queued_seq: z.number().int().min(1).meta({
+      description: '这次计时所依据的入队事件：本条之前最近一次入队事件的序号，且带叫醒计划',
+    }),
+    role: principalId.meta({ description: '被叫醒却没来领的角色，等于那条入队事件的叫醒计划' }),
   }),
   'task.trial_observed': z.strictObject({
     run_id: z.string().regex(TRIAL_RUN_ID_RE),
@@ -501,6 +533,7 @@ export const eventPayloads = {
     retry_reason: z.string().trim().min(1).max(PROTOCOL_MESSAGE_MAX).optional(),
     policy_version: policyVersionSchema.optional(),
     note: z.string().optional(),
+    wake_plan: wakePlanField,
   }),
   'task.cancel_requested': z.strictObject({ reason: z.string().optional() }),
   'task.cancelled': z.strictObject({
@@ -976,6 +1009,7 @@ export const EVENT_SCOPES: Record<EventType, Scope> = {
   'task.returned': 'task',
   'task.handed_off': 'task',
   'task.claim_expired': 'task',
+  'task.pickup_overdue': 'task',
   'task.trial_observed': 'task',
   'task.trial_finished': 'task',
   'task.verifying': 'task',
@@ -1167,6 +1201,8 @@ export const TASK_EVENT_RULES: Readonly<
   // 换手与试单结束的去向由载荷算出（见 `nextStatusOf`）；这里的 to 只是占位。
   'task.handed_off': { from: ['queued', 'running', 'blocked', 'verifying'], to: 'running' },
   'task.claim_expired': { from: ['running'], to: 'blocked' },
+  // 没人来领（add-bot-access D13）：任务仍是待领，只记一笔。
+  'task.pickup_overdue': { from: ['queued'], to: 'unchanged' },
   'task.trial_observed': { from: ['running', 'blocked', 'verifying'], to: 'unchanged' },
   'task.trial_finished': { from: ['queued', 'running', 'blocked', 'verifying'], to: 'cancelled' },
   'task.verifying': { from: ['running'], to: 'verifying' },
@@ -1222,6 +1258,7 @@ export const DELIVERY_ONLY_EVENT_TYPES = [
   'task.returned',
   'task.handed_off',
   'task.claim_expired',
+  'task.pickup_overdue',
   'task.trial_observed',
   'task.trial_finished',
 ] as const satisfies readonly EventType[]
@@ -1340,6 +1377,27 @@ export function nextStatusOf(
     return p.part === 'main' && p.passed ? 'done' : 'cancelled'
   }
   return rule.to
+}
+
+/**
+ * 进入待领的事件（add-bot-access D8、D13）：交付任务新建、重试、放回待领（`release`）。
+ * "最近一次入队"按它找；叫醒计划只可能出现在这三种事件上。
+ */
+export const QUEUE_EVENT_TYPES = ['task.created', 'task.requeued', 'task.handed_off'] as const
+export type QueueEvent = Extract<LedgerEvent, { type: (typeof QUEUE_EVENT_TYPES)[number] }>
+
+export function isQueueEvent(event: Pick<LedgerEvent, 'type' | 'payload'>): boolean {
+  if (event.type === 'task.created' || event.type === 'task.requeued') return true
+  return (
+    event.type === 'task.handed_off' &&
+    (event.payload as EventPayload<'task.handed_off'>).mode === 'release'
+  )
+}
+
+/** 入队事件上的叫醒计划；没有或不是入队事件时为 null。 */
+export function wakePlanOf(event: Pick<LedgerEvent, 'type' | 'payload'>): WakePlan | null {
+  if (!isQueueEvent(event)) return null
+  return (event.payload as { wake_plan?: WakePlan }).wake_plan ?? null
 }
 
 /** 校验并收窄一个事件；失败时返回 `invalid_event` 与 zod issues。 */

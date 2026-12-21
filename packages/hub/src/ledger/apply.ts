@@ -63,12 +63,16 @@ export function createApplier(db: Database): Applier {
       e.task_id ?? null,
     )
   }
+  /**
+   * 改状态的事件一律清掉没人来领的记号（add-bot-access D13）：离开待领，或再次入队（重试、放回）。
+   * 待领期间不改状态的事件（`task.pickup_overdue` 自己、策略判定等）不经过这里。
+   */
   const setStatus = (
     e: LedgerEvent,
     status: TaskStatus,
     extra = '',
     ...params: (string | number | null)[]
-  ) => touchTask(e, `, status = ?${extra}`, status, ...params)
+  ) => touchTask(e, `, status = ?, pickup_overdue_seq = NULL${extra}`, status, ...params)
 
   const releaseLease = (e: LedgerEvent) => {
     stmt(
@@ -318,6 +322,10 @@ export function createApplier(db: Database): Applier {
             no_delegate: true,
           }),
         )
+        return
+      case 'task.pickup_overdue':
+        // 任务仍是待领（D13），只记下这条事件的序号。
+        touchTask(e, ', pickup_overdue_seq = ?', e.seq)
         return
       case 'task.trial_observed':
         // 观察只留在事件表里，不改任务投影（D17）。
