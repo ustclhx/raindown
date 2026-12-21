@@ -11,6 +11,7 @@ import type {
   RoleSummaryView,
   ShowRoleTrialData,
   TrialCapability,
+  TrialWakeView,
 } from '../ledger/protocol.ts'
 import { hubTokenId } from '../ledger/protocol.ts'
 import {
@@ -358,6 +359,43 @@ const STEP_LABEL: Record<keyof ShowRoleTrialData['steps'], string> = {
   submitted: '4. 交结果（暗号与错误码都对）',
 }
 
+const WAKE_METHOD_LABEL = { url: '调用地址', command: '执行本机命令' } as const
+
+/**
+ * 试单里的叫醒情况与观察（D16 五个分支）。只写方式、时间、结果码，没有地址、命令和对方的响应。
+ * 成功时另起一行写观察"叫醒返回成功，之后有领取"，并写明它不证明领取由通知引起。
+ */
+export function describeTrialWake(w: TrialWakeView): string[] {
+  switch (w.state) {
+    case 'not_applicable':
+      return ['叫醒：不适用（这个角色是自己来的，中枢不通知它）']
+    case 'not_woken':
+      return [
+        `叫醒：这次试单没有叫醒（试单开始时这个角色还是自己来的；现在登记的是${WAKE_METHOD_LABEL[w.method]}，下一轮试单才会叫醒）`,
+      ]
+    case 'no_record':
+      return [
+        '叫醒：没有这次的叫醒记录（之后又叫醒过很多次、改过叫醒设置，或中枢重启过）。想看叫醒能不能用，请再跑一轮试单，或用 raindown role wake 试一次',
+      ]
+    case 'in_progress':
+      return [`叫醒：还在进行（${WAKE_METHOD_LABEL[w.method]}，开始于 ${w.started_at}）`]
+    case 'failed':
+      return [
+        `叫醒：没成功，结果 ${w.result}（${WAKE_METHOD_LABEL[w.method]}，开始于 ${w.started_at}，用时 ${w.duration_ms} 毫秒）。用 raindown role wake 试一次可以看到排查提示`,
+      ]
+    case 'succeeded':
+      return [
+        `叫醒：成功（${WAKE_METHOD_LABEL[w.method]}，开始于 ${w.started_at}，用时 ${w.duration_ms} 毫秒）`,
+        w.lit
+          ? `叫醒返回成功，之后有领取：是（领取于 ${w.claimed_at}）`
+          : w.claimed_at === null
+            ? '叫醒返回成功，之后有领取：还没有领取'
+            : `叫醒返回成功，之后有领取：否（领取于 ${w.claimed_at}，不晚于叫醒开始）`,
+        '  这一项只说明叫醒成功之后有领取，不证明领取是通知引起的',
+      ]
+  }
+}
+
 function describeTrial(t: ShowRoleTrialData): string {
   const status = t.finished
     ? t.finished.reason === 'superseded'
@@ -379,6 +417,7 @@ function describeTrial(t: ShowRoleTrialData): string {
       (c) =>
         `  ${CAPABILITY_LABEL[c.name]}：${c.state === 'passed' ? '已验证' : c.state === 'not_passed' ? '没通过' : '试单未覆盖'}`,
     ),
+    ...(t.wake ? describeTrialWake(t.wake) : []),
   ]
     .filter(Boolean)
     .join('\n')
