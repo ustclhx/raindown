@@ -319,3 +319,47 @@ describe('中枢停止时回收叫醒', () => {
     expect(readFileSync(join(dir, 'runs'), 'utf8')).toBe('x\n')
   })
 })
+
+describe('试一次叫醒与最近记录接上同一个真实发送器', () => {
+  test('经真实中枢试发一次：到了接收端，账本没有新事件；之后一次自动发送也进了最近记录（只给本人、没有设置指纹）', async () => {
+    const rx = startReceiver()
+    cleanups.push(() => rx.stop())
+    const h = await startWakeHub(roots, [{ id: 'aa', n: 2, wake: { url: rx.url('aa') } }])
+    cleanups.push(() => h.stop())
+    const before = (await h.events()).length
+    const tried = await h.call('POST', '/v1/roles/aa/wake-test', h.userToken, {})
+    expect(tried.status).toBe(200)
+    expect(tried.body.data).toMatchObject({ method: 'url', result: 'ok' })
+    expect(rx.count('aa')).toBe(1)
+    const after = await h.events()
+    expect(after.length).toBe(before)
+
+    const id = await userCreate(h, 'aa')
+    await rx.nth('aa', 2)
+    let records: { trigger: string; result: string | null; triggers: { task_id: string }[] }[] = []
+    for (let i = 0; i < 500; i++) {
+      const shown = await h.call('GET', '/v1/roles/aa', h.userToken)
+      records = shown.body.data.recent_wakes
+      if (records.length === 2 && records.every((r) => r.result !== null)) break
+      await new Promise((r) => setImmediate(r))
+    }
+    expect(records.map((r) => [r.trigger, r.result, r.triggers.map((t) => t.task_id)])).toEqual([
+      ['test', 'ok', []],
+      ['auto', 'ok', [id]],
+    ])
+    for (const r of records) {
+      expect(Object.keys(r).sort()).toEqual([
+        'duration_ms',
+        'method',
+        'more_triggers',
+        'result',
+        'started_at',
+        'trigger',
+        'triggers',
+      ])
+    }
+    // 角色自己读不到这个本人接口。
+    const asRole = await h.call('GET', '/v1/roles/aa', roleSecret(2))
+    expect(asRole.status).toBe(403)
+  })
+})

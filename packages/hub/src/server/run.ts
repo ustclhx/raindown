@@ -220,6 +220,10 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   const taskTokens = createTaskTokenAuthority({ ledger: () => ledger, now: () => clock.now() })
   const started = await startHub({
     ...options,
+    // 试一次叫醒（D12）：与自动发送共用同一个发送器与占位；中枢停止后不再试发。测试可以注入替身。
+    wakeTest:
+      options.wakeTest ??
+      (async (role) => (wake ? wake.sender.test(role) : { status: 'stopped' as const })),
     leaseHolders,
     wakeTokens,
     taskTokens,
@@ -412,7 +416,13 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         return c.json({ ok: true as const, data })
       })
       // 角色管理（add-role-claims D2、D3、D16）：与登记表共用一条写入队列。
-      const principals = createPrincipalService({ home: options.home, tokens, ledger })
+      const principals = createPrincipalService({
+        home: options.home,
+        tokens,
+        ledger,
+        // 最近的叫醒记录（只给本人，D12）：取自同一个发送器。
+        recentWakes: (id) => wake?.sender.recent(id) ?? [],
+      })
       // 试单（D13）：与删除角色排在同一条写入队列里，同一角色的新开、重跑与删除串行。
       const trials = createTrialService({
         home: options.home,
