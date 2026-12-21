@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { HubClient, loadPrincipal, ok, openDatabase, raindownPaths } from '@raindown/core'
@@ -326,5 +326,59 @@ describe('第 1C 节：写事务入口与没人来领没有接上生产路径', 
     direct.close()
     expect(wrote.ok && wrote.data).toBe(1)
     expect(snapshotCalls).toBe(1)
+  })
+})
+
+// ---------- 第 3A 节 ----------
+
+/**
+ * 引用发送器模块的路径字面量：单引号、双引号、反引号里以 `wake/sender`、`wake/http`、`wake/command`
+ * （可带 `.ts`）结尾的写法，静态导入、再导出、动态导入都算。
+ *
+ * 它只是按文本查路径字面量，不是依赖图检查：查不到经别名、拼接出来的路径、经其他模块转手的再导出，
+ * 也查不到不在 `packages/<包>/src` 下的文件。3B-2 接线时本段随"已打开"的反转一并移除。
+ */
+const SENDER_IMPORT = /['"`][^'"`]*\bwake\/(?:sender|http|command)(?:\.ts)?['"`]/
+
+/** 目录下全部 .ts / .tsx 文件。 */
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { recursive: true, encoding: 'utf8' })
+    .filter((f) => /\.tsx?$/.test(f))
+    .map((f) => join(dir, f))
+}
+
+describe('第 3A 节：发送器还没有接线', () => {
+  test('生产代码里除了发送器自己的目录，没有任何地方用路径字面量引用它', () => {
+    const packages = join(import.meta.dir, '..', '..')
+    const own = join(packages, 'hub', 'src', 'wake')
+    const production = readdirSync(packages).flatMap((p) => {
+      const src = join(packages, p, 'src')
+      return existsSync(src) ? sourceFiles(src) : []
+    })
+    expect(production.length).toBeGreaterThan(100)
+    const wired = production.filter(
+      (f) => !f.startsWith(`${own}/`) && SENDER_IMPORT.test(readFileSync(f, 'utf8')),
+    )
+    expect(wired).toEqual([])
+    // 正向对照一：测试里的真实引用能被识别。
+    const tests = sourceFiles(join(packages, 'hub', 'test')).filter((f) =>
+      SENDER_IMPORT.test(readFileSync(f, 'utf8')),
+    )
+    expect(tests.some((f) => f.endsWith('wake-sender.test.ts'))).toBe(true)
+  })
+
+  test('故意违规的样本：三种引号、再导出、动态导入都被识别；别名写法识别不了（如实记下）', () => {
+    const violations = [
+      "import { createWakeSender } from '../wake/sender.ts'",
+      'import { postWake } from "./wake/http"',
+      'const m = await import(`../../hub/src/wake/command.ts`)',
+      "export { createWakeSender } from '../wake/sender'",
+    ]
+    expect(violations.map((v) => SENDER_IMPORT.test(v))).toEqual([true, true, true, true])
+    const notCovered = [
+      "import { createWakeSender } from '@hub/wake'",
+      "const m = await import('../wake/' + 'sender.ts')",
+    ]
+    expect(notCovered.map((v) => SENDER_IMPORT.test(v))).toEqual([false, false])
   })
 })
