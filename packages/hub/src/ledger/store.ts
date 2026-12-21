@@ -317,6 +317,11 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
    * 按建任务先后。是否真的到期由调用方经 `withTaskSnapshot` 在写事务里按最近入队重新判断。
    */
   pickupOverdueCandidates(): string[]
+  /**
+   * 投影 `tasks.pickup_overdue_seq`（add-bot-access D15，收件箱按轮次判断用）：给了任务编号时只看这一张，
+   * 否则列出全部记着没人来领的任务（即当前轮仍在待领的），按事件序号升序。
+   */
+  pickupOverdueRounds(taskId?: string): { task_id: string; seq: number }[]
   findTaskByIdempotencyKey(key: string): TaskView | null
   /**
    * 看板完成列（add-delivery-tasks D11）：最近结束（done / failed / cancelled）的任务，
@@ -3382,6 +3387,14 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
         `SELECT id FROM tasks WHERE status = 'queued' AND kind = 'delivery' AND assignee IS NOT NULL
            AND trial_run IS NULL AND pickup_overdue_seq IS NULL ORDER BY created_seq ASC`,
       ).map((r) => r.id)
+    },
+    pickupOverdueRounds(taskId) {
+      const where = taskId === undefined ? '' : ' AND id = ?'
+      return all<{ task_id: string; seq: number }>(
+        `SELECT id AS task_id, pickup_overdue_seq AS seq FROM tasks
+           WHERE pickup_overdue_seq IS NOT NULL${where} ORDER BY pickup_overdue_seq ASC`,
+        ...(taskId === undefined ? [] : [taskId]),
+      )
     },
     queuedManagedTasks() {
       return all<TaskRow>(

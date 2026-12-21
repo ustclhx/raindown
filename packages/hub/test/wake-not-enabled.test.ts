@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync }
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { HubClient, loadPrincipal, ok, openDatabase, raindownPaths } from '@raindown/core'
-import { type RunningHub, runHub } from '../src/index.ts'
+import * as pickupOverdue from '../src/delivery/pickup-overdue.ts'
+import { createInboxReactor, type RunningHub, runHub } from '../src/index.ts'
 import * as ledgerStore from '../src/ledger/store.ts'
 import {
   cleanRoots,
@@ -380,5 +381,109 @@ describe('第 3A 节：发送器还没有接线', () => {
       "const m = await import('../wake/' + 'sender.ts')",
     ]
     expect(notCovered.map((v) => SENDER_IMPORT.test(v))).toEqual([false, false])
+  })
+})
+
+// ---------- 第 4 节 ----------
+
+describe('第 4 节：没人来领的检查函数没有接进定时', () => {
+  test('生产代码里除了定义它的文件，没有任何地方引用 sweepPickupOverdue（3B-2 接进清扫时反转）', () => {
+    const repo = join(import.meta.dir, '..', '..', '..')
+    const defined = 'packages/hub/src/delivery/pickup-overdue.ts'
+    const files: string[] = []
+    for (const file of new Bun.Glob('packages/*/src/**/*.{ts,tsx}').scanSync({ cwd: repo })) {
+      const rel = file.split('\\').join('/')
+      if (readFileSync(join(repo, rel), 'utf8').includes('sweepPickupOverdue')) files.push(rel)
+    }
+    // 正向对照：搜得到定义它的文件（证明搜索本身有效）；除此之外没有别的生产文件。
+    expect(files).toContain(defined)
+    expect(files.filter((f) => f !== defined)).toEqual([])
+  })
+
+  test('带计划、已经到期的夹具账本：真实启动并推进几个清扫周期，检查函数零调用、没有 task.pickup_overdue、收件箱没有没人来领的条目；正向对照：同一份夹具直接调用检查函数写出一条、反应器开出一条', async () => {
+    const home = await roleHome(roots, 'raindown-wake-off-4-')
+    writePrincipal(home, 'aa', {
+      name: '地址叫醒',
+      kind: 'automated',
+      workspaces: [WS],
+      wake: { url: 'http://127.0.0.1:9/wake', pickup_minutes: 1 },
+    })
+    commitPrincipals(home)
+    writeRegistry(home, [roleRecord(AA, 'aa', 'automated')])
+
+    // 夹具：一张指给 aa、带 1 分钟计划的任务，入队在启动前 10 分钟，早已到期。
+    const paths = raindownPaths(home)
+    mkdirSync(paths.state, { recursive: true })
+    const fixture = await ledgerStore.openLedger(paths.ledgerDb, { now: () => T0 })
+    const queued = fixture.append(
+      createdDraft('t-due', { ws: WS, assignee: 'aa', plan: { role: 'aa', pickup_minutes: 1 } }),
+      { actor: 'user', at: T0 },
+    )
+    if (!queued.ok) throw new Error(queued.error.message)
+    const copy = join(mkdtempSync(join(tmpdir(), 'raindown-wake-off-4-copy-')), 'ledger.db')
+    roots.push(join(copy, '..'))
+    fixture.backupTo(copy)
+    fixture.close()
+
+    // 数检查函数的调用次数（生产代码若经模块导出调用它，这里都数得到）。
+    let sweeps = 0
+    const original = pickupOverdue.sweepPickupOverdue
+    const spy = spyOn(pickupOverdue, 'sweepPickupOverdue').mockImplementation((...args) => {
+      sweeps++
+      return original(...args)
+    })
+    cleanups.push(() => spy.mockRestore())
+
+    const clock = new FakeClock(T0 + 10 * 60_000)
+    const started = await runHub({
+      home,
+      port: 0,
+      clock,
+      logger: { info() {}, warn() {} },
+      secrets: { watch: false },
+      inbox: { watch: false },
+    })
+    if (!started.ok) throw new Error(started.error.message)
+    const hub: RunningHub = started.data
+    cleanups.push(() => hub.stop())
+    const userToken = readFileSync(paths.hubToken, 'utf8').trim()
+    const cli = new HubClient({
+      home,
+      actor: 'user',
+      token: userToken,
+      fetch: (req) => fetch(new Request(req.url.replace(/^https?:\/\/[^/]+/, hub.url), req)),
+    })
+    // 推进五个清扫周期（每 30 秒一次），再做一次往返。
+    await clock.advance(5 * 30_000)
+    expect((await cli.status()).ok).toBe(true)
+    const listed = await cli.request('inbox-list', {})
+    expect(listed.ok).toBe(true)
+    const items = listed.ok ? (listed.data as { items: { source: string }[] }).items : []
+    expect(items.filter((i) => i.source === 'pick')).toEqual([])
+    await hub.stop()
+
+    const db = await openDatabase(paths.ledgerDb)
+    const types = (
+      db.prepare('SELECT type FROM events ORDER BY seq').all() as { type: string }[]
+    ).map((r) => r.type)
+    db.close()
+    expect(types).toContain('task.created')
+    expect(types.filter((t) => t === 'task.pickup_overdue')).toEqual([])
+    expect(sweeps).toBe(0)
+
+    // 正向对照：同一份夹具（启动前的副本）直接调用检查函数写出一条，计数也数得到；反应器为它开出一条。
+    const direct = await ledgerStore.openLedger(copy, { now: () => T0 + 10 * 60_000 })
+    const reactor = createInboxReactor({ ledger: direct })
+    reactor.start()
+    expect(pickupOverdue.sweepPickupOverdue(direct)).toBe(1)
+    await reactor.idle()
+    expect(sweeps).toBe(1)
+    const written = direct.taskEvents('t-due').filter((e) => e.type === 'task.pickup_overdue')
+    expect(written.map((e) => e.payload)).toEqual([{ queued_seq: queued.data.seq, role: 'aa' }])
+    expect(direct.listInboxItems({ source: 'pick', limit: 10 }).map((i) => i.id)).toEqual([
+      `pick.${written[0]?.seq}`,
+    ])
+    reactor.stop()
+    direct.close()
   })
 })

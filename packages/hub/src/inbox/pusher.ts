@@ -212,6 +212,8 @@ export function createInboxPusher(o: InboxPusherOptions): InboxPusher {
     const policy = open.filter((i) => i.source === 'policy')
     const retries = open.filter((i) => i.source === 'task_retry' && i.level === 'digest')
     const quietTasks = open.filter((i) => i.source === 'task' && i.level === 'digest')
+    // 没人来领（add-bot-access D15）被配置成每日摘要时：与卡住任务一样只列出，不随摘要关闭。
+    const quietPicks = open.filter((i) => i.source === 'pick' && i.level === 'digest')
     const decide = open.filter((i) => i.level === 'decide').length
     let stale = 0
     try {
@@ -221,6 +223,12 @@ export function createInboxPusher(o: InboxPusherOptions): InboxPusher {
     }
     const day = localDate(from)
     const lines = [`昨天（${day}）完成 ${done.length} 个任务，失败 ${failed.length} 个。`]
+    // 等人安排的事排在最前：摘要整体有长度上限，后面几段的正文长度不定（重试理由可以很长），
+    // 放在它们之后会被截掉。
+    if (quietPicks.length > 0) {
+      lines.push(`通知后没人来领的任务 ${quietPicks.length} 个：`)
+      lines.push(...listLines(quietPicks, (i) => `- ${i.title}`))
+    }
     if (done.length > 0) lines.push('完成：', ...listLines(done, taskLine))
     if (failed.length > 0) lines.push('失败：', ...listLines(failed, taskLine))
     lines.push(`策略自动放行记录 ${policy.length} 条。`)
