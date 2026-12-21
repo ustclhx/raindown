@@ -1297,17 +1297,26 @@ describe('经节点与中枢的完整流程', () => {
       })
       expect(blocked.blocked?.tail?.join('\n')).toContain('下一步你希望我查看什么？')
 
-      orca.reads = []
-      orca.show('working', 'pr-opened')
-      gh.prs = [
-        {
-          url: 'https://github.com/example-user/raindown/pull/20',
-          number: 20,
-          state: 'OPEN',
-          isCrossRepository: false,
-          headRefName: 'example-user/t-orca-1',
-        },
-      ]
+      // 终端真的收到回复之后才换成"已开 PR"的画面：先摆好画面再回复的话，机器忙时监控循环会先看到 PR 直接收工，
+      // 回复就不会送进终端（迟到的回复按丢弃处理）。
+      const send = orca.terminalSend.bind(orca)
+      orca.terminalSend = async (input) => {
+        const sent = await send(input)
+        if (input.text === '用方案 A') {
+          orca.reads = []
+          orca.show('working', 'pr-opened')
+          gh.prs = [
+            {
+              url: 'https://github.com/example-user/raindown/pull/20',
+              number: 20,
+              state: 'OPEN',
+              isCrossRepository: false,
+              headRefName: 'example-user/t-orca-1',
+            },
+          ]
+        }
+        return sent
+      }
       await b.api('POST', `/v1/tasks/${id}/reply`, { kind: 'text', text: '用方案 A' })
       const done = await b.until(id, (t) => t.status === 'done', 600_000)
       expect(done.result?.artifacts[0]).toEqual({
