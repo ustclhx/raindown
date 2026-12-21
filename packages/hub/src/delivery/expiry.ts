@@ -2,6 +2,7 @@ import { type ClaimView, ok, type Result, type TaskView } from '@raindown/core'
 import type { LedgerStore } from '../ledger/store.ts'
 import { createEvery } from '../scheduling/every.ts'
 import type { HubClock } from '../server/clock.ts'
+import { sweepPickupOverdue } from './pickup-overdue.ts'
 
 /**
  * 角色领取的截止时间与到期（add-role-claims D10）。
@@ -65,19 +66,34 @@ export function sweepExpiredClaims(
   return written
 }
 
-/** 启动到期清扫：立即扫一次，之后每 30 秒一次（与租约清扫共用定时调度）。返回停止函数。 */
+/**
+ * 启动到期清扫：立即扫一次，之后每 30 秒一次（与租约清扫共用定时调度）。返回停止函数。
+ * 同一次清扫里接着检查没人来领（add-bot-access D13）。两项各自独立：一项抛出的非业务异常照常报告，
+ * 不挡另一项，之后的清扫照常调度。
+ */
 export function startClaimExpiry(o: {
-  ledger: Pick<LedgerStore, 'append' | 'listTasks'>
+  ledger: Pick<LedgerStore, 'append' | 'listTasks' | 'pickupOverdueCandidates' | 'withTaskSnapshot'>
   clock: Pick<HubClock, 'now' | 'setTimeout'>
   logger?: { warn(message: string, detail?: unknown): void }
+  /** 没人来领的检查；缺省为 `sweepPickupOverdue`（测试注入以计数或制造异常）。 */
+  pickupOverdue?: typeof sweepPickupOverdue
 }): () => void {
-  const sweep = () => sweepExpiredClaims(o.ledger, () => o.clock.now(), o.logger)
-  try {
-    sweep()
-  } catch (err) {
-    o.logger?.warn('领取到期检查失败', String(err))
+  const pickup = o.pickupOverdue ?? sweepPickupOverdue
+  const steps: [string, () => unknown][] = [
+    ['领取到期检查', () => sweepExpiredClaims(o.ledger, () => o.clock.now(), o.logger)],
+    ['没人来领的检查', () => pickup(o.ledger, o.logger)],
+  ]
+  const sweep = () => {
+    for (const [what, run] of steps) {
+      try {
+        run()
+      } catch (err) {
+        o.logger?.warn(`${what}失败`, String(err))
+      }
+    }
   }
+  sweep()
   const timers = createEvery(o.clock, o.logger)
-  timers.every(CLAIM_EXPIRY_SWEEP_MS, '领取到期检查', sweep)
+  timers.every(CLAIM_EXPIRY_SWEEP_MS, '到期清扫', sweep)
   return () => timers.stop()
 }

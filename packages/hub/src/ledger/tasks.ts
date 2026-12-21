@@ -32,6 +32,7 @@ import {
   ok,
   type PolicyConfig,
   type Principal,
+  planWake,
   policyVersion,
   RETRYABLE_BLOCKED_REASONS,
   type ReplyKind,
@@ -223,6 +224,11 @@ export interface TaskServiceOptions {
   newReplyId?: () => string
   /** 换手或到期后旧领取被拒的计数（与交付服务共用一份），只在本人读的详情里出现。 */
   rejections?: RejectionLog
+  /**
+   * 读角色文件（`config/principals/<标识>.yaml`）：本人重试交付任务时按原合同指派算叫醒计划
+   * （add-bot-access D8）。中枢注入现读文件的实现；不提供时重试不写计划。
+   */
+  principals?: (id: string) => Promise<Result<Principal>>
 }
 
 export interface CreateTaskOptions {
@@ -573,7 +579,10 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
    * 交付任务的重试（D7）：supervisor 先过与托管相同的作用域校验，再限本人；
    * 本人只能重试失败的任务，写 task.requeued{manual} 回到待领，不读角色与策略，也不结束派工。
    */
-  function retryDelivery(task: TaskView, opts: RetryTaskOptions): Result<RetryTaskData> {
+  async function retryDelivery(
+    task: TaskView,
+    opts: RetryTaskOptions,
+  ): Promise<Result<RetryTaskData>> {
     if (opts.actor === SUPERVISOR_ACTOR) {
       const scoped = retryWakeScope(task, opts.wake)
       if (!scoped.ok) return scoped
@@ -590,14 +599,36 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       )
     }
     const reason = input.data.reason
-    if (task.status !== 'failed') {
-      return fail(
+    const notFailed = (t: TaskView) =>
+      fail(
         'failure',
         'invalid_transition',
-        `交付任务状态 ${task.status}${task.blocked ? `(${task.blocked.reason})` : ''} 不允许重试；只有失败的交付任务可以重试`,
-        { from: task.status, type: 'task.requeued' },
+        `交付任务状态 ${t.status}${t.blocked ? `(${t.blocked.reason})` : ''} 不允许重试；只有失败的交付任务可以重试`,
+        { from: t.status, type: 'task.requeued' },
       )
-    }
+    if (task.status !== 'failed') return notFailed(task)
+    // 叫醒计划（add-bot-access D8"先读后写"）：本人重试时先在这里异步读原合同指派的角色文件，
+    // 读完后同步重取任务、核对仍是失败再一次写入（中间不 await）；读文件期间状态变了就按原规则拒绝。
+    const caller = deliveryCaller(opts)
+    const contract = task.contract.kind === 'delivery' ? task.contract : null
+    const assignee = contract?.assignee ?? null
+    const loaded =
+      caller.kind === 'user' && assignee !== null && o.principals
+        ? await o.principals(assignee)
+        : null
+    const current = ledger.getTask(task.id)
+    if (!current) return notFound(task.id)
+    if (current.status !== 'failed') return notFailed(current)
+    const wakePlan = planWake(
+      { type: 'task.requeued' },
+      caller.kind,
+      {
+        kind: current.contract.kind,
+        assignee,
+        trial_part: contract?.trial?.part ?? null,
+      },
+      loaded?.ok ? loaded.data : null,
+    )
     const written = ledger.append(
       {
         task_id: task.id,
@@ -607,6 +638,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           reason: 'manual',
           requested_by: USER_ACTOR,
           ...(reason === undefined ? {} : { retry_reason: reason, note: reason }),
+          ...(wakePlan ? { wake_plan: wakePlan } : {}),
         },
       },
       { actor: opts.actor },

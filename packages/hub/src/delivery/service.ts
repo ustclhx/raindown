@@ -40,6 +40,7 @@ import {
   type PinnedDeliverable,
   type PolicyConfig,
   type Principal,
+  planWake,
   policyVersion,
   type RegisteredSecrets,
   type RejectedAfterEnd,
@@ -704,10 +705,12 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const policy = loadedPolicy.ok
         ? loadedPolicy.data
         : (o.policy?.current?.() ?? { rules: [], version: policyVersion([]) })
-      // 指派目标放在最后一次异步读取：读到的就是写入前的角色文件。
+      // 指派目标放在最后一次异步读取：读到的就是写入前的角色文件，叫醒计划也按它算（add-bot-access D8）。
+      let assigned: Principal | null = null
       if (contract.assignee !== undefined) {
         const target = await targetRole(contract.assignee, contract.workspace)
         if (!target.ok) return target
+        assigned = target.data
       }
 
       // 从这里到写入都是同步代码：角色先核认证给出的那张凭据此刻仍有效、仍属于这个角色（上面的异步读取
@@ -748,6 +751,13 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         scope: { workspace: contract.workspace, role: actor },
         actions: ['delivery.create'],
       })
+      // 叫醒计划（D8）：只有本人建、指派给登记了叫醒方式的角色时才写；调用方类别取自 callerFrom。
+      const wakePlan = planWake(
+        { type: 'task.created' },
+        caller.kind,
+        { kind: 'delivery', assignee: contract.assignee ?? null, trial_part: null },
+        assigned,
+      )
       const written = ledger.append(
         {
           type: 'task.created',
@@ -762,6 +772,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
               matched_rules: auditRules(decided.matched_rules),
             },
             deliverable: pinned.data,
+            ...(wakePlan ? { wake_plan: wakePlan } : {}),
           },
         },
         { actor },
@@ -1141,6 +1152,16 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // 读不到目标的结论留到所见编号核对之后再返回：旧页面先得到"请刷新"。
       const loadedTarget =
         input.mode === 'reassign' && input.to !== undefined ? await principals(input.to) : null
+      // 放回待领的叫醒计划（add-bot-access D8"先读后写"）：先在这里异步读原合同指派的角色文件
+      // （合同不变，指派可以先读），读完后下面的同步代码再按最新任务、领取与结果单核对后一次写入。
+      // 读文件期间任务被领走、转手或又放回，所见编号或状态对不上，按原有规则拒绝，不写计划。
+      const original = input.mode === 'release' ? ledger.getTask(id)?.contract : undefined
+      const originalAssignee =
+        original?.kind === 'delivery' && original.assignee !== undefined ? original.assignee : null
+      const loadedOriginal =
+        originalAssignee !== null && opts.caller.kind === 'user'
+          ? await principals(originalAssignee)
+          : null
       const at = now()
       const task = ledger.getTask(id)
       if (!task) return notFound(id)
@@ -1206,12 +1227,27 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
                 claimant: roleActor((target as Principal).id),
                 due_at: new Date(at + (target as Principal).claim_minutes * 60_000).toISOString(),
               }
+      // 只有放回待领可能带计划；时长取刚读到的原指派角色文件（此刻的值）。
+      const wakePlan =
+        input.mode === 'release'
+          ? planWake(
+              { type: 'task.handed_off', payload: { mode: 'release' } },
+              opts.caller.kind,
+              {
+                kind: task.contract.kind,
+                assignee: task.contract.assignee ?? null,
+                trial_part: task.contract.trial?.part ?? null,
+              },
+              loadedOriginal?.ok ? loadedOriginal.data : null,
+            )
+          : null
       const written = ledger.append(
         {
           type: 'task.handed_off',
           task_id: id,
           workspace: task.workspace,
           payload: {
+            ...(wakePlan ? { wake_plan: wakePlan } : {}),
             mode: input.mode,
             from_claim_id: active?.claim_id ?? null,
             previous_claim_id: latest?.claim_id ?? null,
