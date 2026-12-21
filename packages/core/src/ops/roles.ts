@@ -2,6 +2,7 @@ import { isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import { HubClient } from '../daemon/client.ts'
+import { loadHubConfig, resolveHubUrl } from '../daemon/config.ts'
 import type {
   AffectedGroup,
   AffectedTasksView,
@@ -13,10 +14,12 @@ import type {
 } from '../ledger/protocol.ts'
 import { hubTokenId } from '../ledger/protocol.ts'
 import {
-  AGENT_TOOLS,
   type AgentConfig,
   type AgentTool,
   agentConfigText,
+  NETWORK_AGENT_TOOLS,
+  NETWORK_ENTRY_PATH,
+  type NetworkAgentTool,
   renderAgentConfig,
 } from '../principals/agent-config.ts'
 import { fail, ok } from '../result.ts'
@@ -416,10 +419,15 @@ export const roleConfigOp = defineOperation({
   name: 'role_config',
   cli: 'role config',
   summary:
-    '生成把本机工具（claude、codex、agy）接成这个角色的配置，只输出文字，不写任何文件（只限使用者本人）',
+    '生成把工具（claude、codex、agy；网络方式另有通用说明 generic）接成这个角色的配置，只输出文字，不写任何文件（只限使用者本人）',
   input: z.strictObject({
     id: roleId,
-    tool: z.enum(AGENT_TOOLS).meta({ description: '工具：claude、codex 或 agy' }),
+    tool: z.enum(NETWORK_AGENT_TOOLS).meta({
+      description: '工具：claude、codex 或 agy；加了 --network 时还可以选 generic（通用说明）',
+    }),
+    network: z.boolean().optional().meta({
+      description: '生成网络方式的配置：工具经中枢的网络入口连接，凭据运行时才从凭据文件读出',
+    }),
     service: z
       .string()
       .max(200)
@@ -435,11 +443,25 @@ export const roleConfigOp = defineOperation({
   access: 'read',
   userOnly: true,
   run: async (
-    input: { id: string; tool: AgentTool; service?: string; credential_file: string },
+    input: {
+      id: string
+      tool: NetworkAgentTool
+      network?: boolean
+      service?: string
+      credential_file: string
+    },
     ctx,
   ) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied
+    // generic 只有网络方式才有（D16）：本机方式的工具只有三种，不发请求就报用法错误。
+    if (input.network !== true && input.tool === 'generic') {
+      return fail(
+        'usage',
+        'invalid_arguments',
+        '通用说明（--tool generic）只用于网络方式，请加上 --network；本机方式请选 claude、codex 或 agy',
+      )
+    }
     // 先经中枢取已校验的角色（D14），工具清单按它开了的能力算；这里不读角色文件。
     const shown = await client(ctx).request('roles-show', undefined, { id: input.id })
     if (!shown.ok) return shown
@@ -451,15 +473,29 @@ export const roleConfigOp = defineOperation({
         `角色 ${input.id} 的文件有问题，先改好再生成配置：${shown.data.role.problems.map((p) => (p.path ? `${p.path} ${p.message}` : p.message)).join('；')}`,
       )
     }
-    return renderAgentConfig({
-      tool: input.tool,
+    const common = {
       role: role.id,
       tools: roleSessionToolNames(role.can),
       ...(input.service === undefined ? {} : { service: input.service }),
-      home: resolve(ctx.home),
       credentialFile: isAbsolute(input.credential_file)
         ? input.credential_file
         : resolve(input.credential_file),
+    }
+    if (input.network === true) {
+      // 网络入口在中枢的端口上，只监听本机（D1、D5）；地址只取 `config/hub.yaml`。
+      const hub = await loadHubConfig(ctx.home)
+      if (!hub.ok) return hub
+      return renderAgentConfig({
+        ...common,
+        connect: 'network',
+        tool: input.tool,
+        url: `${resolveHubUrl(hub.data)}${NETWORK_ENTRY_PATH}`,
+      })
+    }
+    return renderAgentConfig({
+      ...common,
+      tool: input.tool as AgentTool,
+      home: resolve(ctx.home),
       launch: raindownLaunch(),
     })
   },
