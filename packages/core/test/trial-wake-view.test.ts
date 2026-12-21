@@ -182,18 +182,18 @@ describe('试单结果的叫醒情况：命令行显示', () => {
     expect(lines).toContain(
       `叫醒成功，领取晚于开始发送：否（领取于 ${STARTED}，不晚于开始发送的时间）`,
     )
-    expect(lines.some((l) => l.includes('之后有领取：是'))).toBe(false)
+    expect(lines.some((l) => l.includes('领取晚于开始发送：是'))).toBe(false)
   })
 
   test('成功但还没有领取：不点亮', () => {
     const lines = show(FIXTURES.not_claimed).split('\n')
     expect(lines).toContain('叫醒成功，领取晚于开始发送：还没有领取')
-    expect(lines.some((l) => l.includes('之后有领取：是'))).toBe(false)
+    expect(lines.some((l) => l.includes('领取晚于开始发送：是'))).toBe(false)
   })
 
-  test('只有成功分支写"之后有领取"', () => {
+  test('只有成功分支写"领取晚于开始发送"', () => {
     for (const k of ['not_applicable', 'not_woken', 'no_record', 'in_progress', 'failed']) {
-      expect(show(FIXTURES[k]).includes('之后有领取')).toBe(false)
+      expect(show(FIXTURES[k]).includes('领取晚于开始发送')).toBe(false)
     }
   })
 })
