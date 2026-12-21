@@ -533,7 +533,7 @@ function describeTrial(t: ShowRoleTrialData): string {
       (c) =>
         `  ${CAPABILITY_LABEL[c.name]}：${c.state === 'passed' ? '已验证' : c.state === 'not_passed' ? '没通过' : '试单未覆盖'}`,
     ),
-    ...(t.wake ? describeTrialWake(t.wake) : []),
+    ...describeTrialWake(t.wake),
   ]
     .filter(Boolean)
     .join('\n')

@@ -2363,7 +2363,7 @@ export const showRoleTrialData = z
         }),
       }),
     ),
-    wake: trialWakeView.optional().meta({
+    wake: trialWakeView.meta({
       description:
         '叫醒情况与观察"叫醒返回成功，之后有领取"（只读；不影响四步判定，不证明领取由通知引起）',
     }),

@@ -234,12 +234,12 @@ export function observeDecoyRead(
 const trialNotFound = (roleId: string, runId: string) =>
   fail('failure', 'not_found', `角色 ${redactSecrets(roleId)} 没有试单 ${redactSecrets(runId)}`)
 
-/** 试单结果（D13）：四步各自是否通过及时间、所用凭据、服务用时，只点亮实测通过的能力。 */
+/** 试单结果（D13）：四步各自是否通过及时间、所用凭据、服务用时，只点亮实测通过的能力。叫醒情况由 `show` 另算。 */
 export function trialView(
   roleId: string,
   run: { main: TaskView; decoy: TaskView | null },
   events: readonly LedgerEvent[],
-): ShowRoleTrialData {
+): Omit<ShowRoleTrialData, 'wake'> {
   const { main, decoy } = run
   const contract = main.contract.kind === 'delivery' ? main.contract : null
   const result = trialResult(events, contract ?? {})

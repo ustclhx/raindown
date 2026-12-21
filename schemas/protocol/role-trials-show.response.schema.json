@@ -292,7 +292,6 @@
           }
         },
         "wake": {
-          "description": "叫醒情况与观察\"叫醒返回成功，之后有领取\"（只读；不影响四步判定，不证明领取由通知引起）",
           "oneOf": [
             {
               "type": "object",
@@ -509,7 +508,8 @@
               "description": "叫醒成功"
             }
           ],
-          "title": "试单里的叫醒情况"
+          "title": "试单里的叫醒情况",
+          "description": "叫醒情况与观察\"叫醒返回成功，之后有领取\"（只读；不影响四步判定，不证明领取由通知引起）"
         }
       },
       "required": [
@@ -525,7 +525,8 @@
         "credential_id",
         "steps",
         "service_ms",
-        "capabilities"
+        "capabilities",
+        "wake"
       ],
       "additionalProperties": false,
       "title": "GET /v1/roles/:id/trials/:run"

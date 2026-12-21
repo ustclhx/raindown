@@ -13,7 +13,7 @@ import {
  * 用固定值的夹具。真实的值由中枢按最近记录与账本填（3B-2）。
  */
 
-const base: ShowRoleTrialData = {
+const base: Omit<ShowRoleTrialData, 'wake'> = {
   role: 'aa',
   run_id: 'tr-0123456789ab',
   main_task_id: 't-20261221-0001-abcd',
@@ -76,7 +76,8 @@ const FIXTURES: Record<string, TrialWakeView> = {
 }
 
 const show = (wake: TrialWakeView | undefined): string => {
-  const data = showRoleTrialData.parse({ ...base, ...(wake ? { wake } : {}) })
+  if (!wake) throw new Error('没有这个夹具')
+  const data = showRoleTrialData.parse({ ...base, wake })
   const human = roleTrialShowOp.human
   if (!human) throw new Error('role_trial_show 没有命令行显示')
   return human(data)
@@ -113,6 +114,13 @@ describe('试单结果的叫醒情况：模式', () => {
     }
   })
 
+  test('叫醒情况必填：中枢每次都给，缺了就不合法', () => {
+    expect(showRoleTrialData.safeParse(base).success).toBe(false)
+    expect(showRoleTrialData.safeParse({ ...base, wake: FIXTURES.not_applicable }).success).toBe(
+      true,
+    )
+  })
+
   test('各状态缺了它该有的字段就不合法', () => {
     expect(
       trialWakeView.safeParse({ state: 'failed', method: 'url', started_at: STARTED }).success,
@@ -140,12 +148,6 @@ describe('试单结果的叫醒情况：模式', () => {
 })
 
 describe('试单结果的叫醒情况：命令行显示', () => {
-  test('没有叫醒情况时显示与原来相同，不多出叫醒一行', () => {
-    const text = show(undefined)
-    expect(text.length).toBeGreaterThan(0)
-    expect(text.includes('叫醒')).toBe(false)
-  })
-
   test('各分支的文字', () => {
     const lines = (k: string) => show(FIXTURES[k]).split('\n')
     expect(lines('not_applicable')).toContain('叫醒：不适用（这个角色是自己来的，中枢不通知它）')
