@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { deliverableName, pinnedDeliverable } from '../deliverables/schema.ts'
+import { SKILL_NAME_RE } from '../kb/paths.ts'
+import { SKILLS_PER_TASK_MAX } from '../kb/skills.ts'
 import { indexedPolicyRuleSchema } from '../policy/decide.ts'
 import { policyVersionSchema } from '../policy/version.ts'
 import { principalId } from '../principals/types.ts'
@@ -849,6 +851,19 @@ export const deliveryContractShape = {
     .max(200)
     .optional()
     .meta({ description: '幂等键：同一个键再次提交时返回已有任务' }),
+  skills: z
+    .array(
+      z
+        .string()
+        .regex(SKILL_NAME_RE, '技能名只能用小写字母、数字和单个连字符，1–64 字符')
+        .meta({ description: '技能名（skills/<名> 里的 <名>）' }),
+    )
+    .max(SKILLS_PER_TASK_MAX, `一张任务最多指定 ${SKILLS_PER_TASK_MAX} 个技能`)
+    .refine((names) => new Set(names).size === names.length, '同一个技能只能写一次')
+    .optional()
+    .meta({
+      description: `这张任务要用的技能（最多 ${SKILLS_PER_TASK_MAX} 个）：建任务时固定当时审过的版本，执行的人用 kb_get 带上 task 读`,
+    }),
 }
 
 /** 落账幂等键的长度上限：原键 200 加角色外层前缀（add-role-claims D9）。 */

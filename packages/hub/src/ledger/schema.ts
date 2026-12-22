@@ -146,6 +146,8 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS events_task ON events (task_id, seq);
 CREATE INDEX IF NOT EXISTS events_task_type ON events (task_id, type, seq);
 CREATE INDEX IF NOT EXISTS events_workspace ON events (workspace, seq);
+CREATE INDEX IF NOT EXISTS events_observation_task ON events(json_extract(payload_json, '$.task'), seq)
+  WHERE type IN ('observation.crossed', 'observation.recovered');
 CREATE INDEX IF NOT EXISTS events_type_ts ON events (type, ts);
 -- 高频派工核对仅查询对应 attempt / lease，避免读取任务的全部历史事件。
 CREATE INDEX IF NOT EXISTS events_attempt_ended ON events

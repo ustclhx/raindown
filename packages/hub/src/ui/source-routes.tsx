@@ -89,8 +89,14 @@ export interface SourcePagesDeps {
   home: string
   sources: SourceService
   store: () => ObservationsStore
-  /** 收数据口同一段写入与判定（`data/routes.ts` 的 `writeSamples`）。 */
-  write: (source: DataSource, samples: PutDataRequest['samples']) => DataPutData
+  stopping?: () => boolean
+  /**
+   * 收数据口同一段写入与判定（`data/routes.ts` 的 `writeSamples`）：先取好判定要的知识库快照
+   * （add-reviewed-knowledge D15），返回读完数据源后同步调用的写入函数。
+   */
+  prepareWrite: () => Promise<
+    (source: DataSource, samples: PutDataRequest['samples']) => DataPutData
+  >
   /** 再探一次（与 `POST /v1/sources/:id/probe` 同一个探测服务）；没接上时按钮提交返回说明。 */
   probe?: (id: string) => Promise<Result<ProbeSourceResult>>
   ledger: Pick<LedgerStore, 'listSuggestions' | 'inboxItemProvenance'>
@@ -934,6 +940,8 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
           retryUpload: value,
         })
       }
+      // 知识库快照在读数据源之前取好；读数据源之后到写入与判定之间不再等待。
+      const writeNow = await deps.prepareWrite()
       // 与收数据口的本人写入同一套判断：数据源存在、文件合法、不是探测类。
       const read = await readSource(deps.home, id, await workspaceRefs())
       if (read.state === 'absent') {
@@ -993,7 +1001,8 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       if (Buffer.byteLength(JSON.stringify(parsed.data)) > DATA_PUT_BODY_MAX_BYTES)
         return tooLarge()
       // 读文件到写入之间没有等待：写入与判定在同一段同步代码里（与收数据口相同）。
-      const put = deps.write(read.source, parsed.data.samples)
+      if (deps.stopping?.()) return c.text('中枢正在停止，这批没有收下，请稍后重试', 503)
+      const put = writeNow(read.source, parsed.data.samples)
       const ticket = keep(id, {
         title: `已收下 ${put.count} 条数据`,
         lines: put.judged ? [] : put.note ? [sourceWords(put.note)] : [],

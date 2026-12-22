@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { INTERNAL_TYPES } from '../kb/schema.ts'
+import { SKILL_FILE_NOTE } from '../kb/skills.ts'
+import { taskId } from '../ledger/common.ts'
 
 /**
  * 知识读取的输入上限：CLI、MCP 与中枢 kb 路由（add-worker-credential-isolation D3）共用同一份 schema，
@@ -39,7 +41,12 @@ export const kbSearchInput = z.object({
     .describe('另外检索外部调研（未核实，单独列在 research 里；没有资格时那一节总是空的）'),
 })
 
-export const kbGetInput = z.object({ id: kbEntryIdParam })
+export const kbGetInput = z.object({
+  id: kbEntryIdParam,
+  task: taskId
+    .optional()
+    .describe('带上任务编号时按这张任务建立时固定的技能版本读（只能读它固定的技能）'),
+})
 /** 空条件与格式错误由 `queryIndex` 返回 `invalid_filter`（本地与中枢一致）。 */
 export const kbQueryInput = z.object({
   filters: z
@@ -109,6 +116,10 @@ const kbGetTrusted = z.object({
   digest: z.string().optional(),
   bytes: z.number().optional(),
   raw_header: z.string().optional(),
+  note: z
+    .literal(SKILL_FILE_NOTE)
+    .optional()
+    .meta({ description: '技能里的文件：Raindown 不执行它' }),
 })
 /** 读一条外部调研（D7）：只给有资格的身份；没资格与不存在相同（`not_found`）。 */
 export const kbGetResearch = z.strictObject({

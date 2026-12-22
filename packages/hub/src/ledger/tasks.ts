@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import {
+  type BriefKnowledgeInput,
   type BriefListItem,
   briefHistoryPage,
   briefListItem,
@@ -13,6 +14,7 @@ import {
   decide,
   decideVerifySteps,
   defaultSupervisorConfig,
+  EXPERIENCE_MAX_ITEMS,
   type ExitReader,
   exitQualified,
   exitSubmission,
@@ -30,6 +32,7 @@ import {
   isWaitingHumanStage,
   type LedgerEvent,
   type ListTasksData,
+  layoutTaskBrief,
   listTasksQuery,
   loadRoles,
   loadWorkspaces,
@@ -38,6 +41,7 @@ import {
   ok,
   type PolicyConfig,
   type Principal,
+  packExperience,
   planWake,
   policyVersion,
   RETRYABLE_BLOCKED_REASONS,
@@ -59,13 +63,13 @@ import {
   type ShowTaskQuery,
   SUPERVISOR_ACTOR,
   samePrUrl,
+  selectExperience,
   showTaskQuery,
   type TaskBrief,
   type TaskEventOut,
   type TaskOrigin,
   type TaskShowResponse,
   type TaskView,
-  taskBrief,
   toEventOut,
   type UnsubscribeTaskData,
   USER_ACTOR,
@@ -381,10 +385,14 @@ function roleEventsOf(principal: Principal, events: readonly LedgerEvent[]): Tas
 
 /**
  * 角色读到的任务说明（D8）：按最新快照现算阶段与历史；记到任务上的观察进"观察"一节（D14）。
+ * 规范与技能取建单事件里固定的那份（add-reviewed-knowledge D9、D10），经验按角色标识与此刻可见的任务现算（D11）。
  * 读任务详情与领取成功后共用；调用方已判定这张任务对角色可见。
  */
 export async function roleBriefOf(
-  ledger: Pick<LedgerStore, 'taskEvents' | 'taskObservations'>,
+  ledger: Pick<
+    LedgerStore,
+    'taskEvents' | 'taskObservations' | 'taskObservationCount' | 'roleExperienceRows'
+  >,
   principal: Principal,
   task: TaskView,
   samples?: SampleAccess,
@@ -393,9 +401,38 @@ export async function roleBriefOf(
   const events = roleEventsOf(principal, all)
   const stage = isTerminalStatus(task.status) ? null : stageFromEvents(task, all)
   const observation = await observationBriefInput(ledger, task.id, principal, samples)
-  return taskBrief({ ...task, stage }, events, principal, {
+  return layoutTaskBrief({ ...task, stage }, events, principal, {
     ...(observation === undefined ? {} : { observation }),
+    knowledge: briefKnowledgeOf(ledger, principal, task, all),
   })
+}
+
+/** 任务说明三节的输入：建单时固定的规范与技能，加上这个角色在这个项目的经验。试单与托管任务没有。 */
+function briefKnowledgeOf(
+  ledger: Pick<LedgerStore, 'roleExperienceRows'>,
+  principal: Principal,
+  task: TaskView,
+  all: readonly LedgerEvent[],
+): BriefKnowledgeInput {
+  if (task.contract.kind !== 'delivery' || task.contract.trial !== undefined) return {}
+  const created = all.find((e) => e.type === 'task.created')
+  const knowledge =
+    created?.type === 'task.created' && created.payload.contract.kind === 'delivery'
+      ? created.payload.knowledge
+      : undefined
+  const rows = ledger
+    .roleExperienceRows(principal.id, task.workspace, EXPERIENCE_MAX_ITEMS)
+    .map((r) => ({ ...r, visible: principal.workspaces.includes(r.workspace) }))
+  const selected = selectExperience(rows, { role: principal.id, workspace: task.workspace })
+  return {
+    ...(knowledge === undefined
+      ? {}
+      : {
+          norms: { pins: knowledge.norms, omitted: knowledge.norms_omitted },
+          skills: knowledge.skills,
+        }),
+    experience: packExperience(selected),
+  }
 }
 
 /** zod issues → 逐字段错误（field、code=missing_field|invalid_field、message）。 */
@@ -1459,7 +1496,15 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       // 判为看得到之后才读完整任务，只读一次；合同不读历史。
       const task = ledger.getTask(id)
       if (!task) return notFound(id)
-      if (section === 'contract') return ok(roleContractOf(task))
+      if (section === 'contract') {
+        // 合同不读历史：只取建单那一条事件里固定的规范与技能。
+        const created = ledger.latestTaskEvent(task.id, 'task.created')
+        const knowledge =
+          created?.type === 'task.created' && created.payload.contract.kind === 'delivery'
+            ? created.payload.knowledge
+            : undefined
+        return ok(roleContractOf(task, knowledge))
+      }
       if (section === 'history')
         return briefHistoryPage(roleEventsOf(principal, ledger.taskEvents(task.id)), cursor.data, {
           readsExternal: principal.reads_external,

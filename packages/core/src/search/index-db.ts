@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { readTrustedEntry, scanBrain, type TrustedEntry } from '../entries.ts'
+import { readTrustedEntry, scanBrain, type TrustedEntry, trustedEntryOf } from '../entries.ts'
 import { raindownPaths } from '../home.ts'
 import { type KbReader, ownerView, publicView, readerOrLocal } from '../kb/access.ts'
-import { classifyEntryId } from '../kb/paths.ts'
+import { type GitReadOptions, readFileAt } from '../kb/git-read.ts'
+import { classifyEntryId, entryIdToPath, skillRootOf } from '../kb/paths.ts'
+import { validateKbFile } from '../kb/schema.ts'
+import { SKILL_FILE_NOTE } from '../kb/skills.ts'
 import { fail, ok, type Result } from '../result.ts'
 import type { GetOutput, QueryOutput, SearchInput, SearchOutput } from '../schema/search.ts'
 import { type Database, openDatabase, type SqlValue } from '../sqlite.ts'
@@ -430,24 +433,35 @@ export async function getEntry(
   const scopes = item.kind === 'entry' ? item.entry.workspaces : item.workspaces
   if (visibility && !scopesVisible(scopes, visibility)) return notFound
   const owner = ownerView(r)
-  if (item.kind === 'attachment') {
-    return ok({
-      id: item.id,
-      tier: 'skill',
-      title: item.id,
-      summary: '',
-      body: item.text,
-      fields: { skill: item.root },
-      ...(owner ? { file: `brain/${item.path}`, digest: item.digest, bytes: item.bytes } : {}),
-    })
+  if (item.kind === 'attachment') return ok(attachmentOutput(item, owner))
+  return ok(entryOutput(item.entry, owner))
+}
+
+/** 技能里的文件：正文原样给，附"Raindown 不执行这个文件"；文件位置、摘要与字节数只给本人。 */
+function attachmentOutput(
+  item: { id: string; root: string; path: string; text: string; digest: string; bytes: number },
+  owner: boolean,
+): GetOutput {
+  return {
+    id: item.id,
+    tier: 'skill',
+    title: item.id,
+    summary: '',
+    body: item.text,
+    fields: { skill: item.root },
+    note: SKILL_FILE_NOTE,
+    ...(owner ? { file: `brain/${item.path}`, digest: item.digest, bytes: item.bytes } : {}),
   }
-  const e = item.entry
+}
+
+/** 一条可信条目：本人拿完整记录，其余读者拿公开视图。 */
+function entryOutput(e: TrustedEntry, owner: boolean): GetOutput {
   const record = { id: e.id, tier: e.tier, header: e.header, body: e.body }
   const view = publicView(record)
   const type = e.tier === 'internal' ? e.header.type : undefined
-  if (!owner) return ok({ ...view, ...(type ? { type } : {}) })
+  if (!owner) return { ...view, ...(type ? { type } : {}) }
   const { title: _t, summary: _s, ...fields } = e.header as Record<string, unknown>
-  return ok({
+  return {
     id: e.id,
     tier: e.tier,
     ...(type ? { type } : {}),
@@ -459,7 +473,59 @@ export async function getEntry(
     digest: e.digest,
     bytes: e.bytes,
     raw_header: rawHeader(e.text),
-  })
+  }
+}
+
+/** 任务固定的技能版本已不在仓库里时 `not_found` 的说明（只给看得到这张任务的读者）。 */
+export const PINNED_SKILL_GONE_MESSAGE =
+  '这张任务固定的技能版本已不在知识库里（历史可能被改写）；不会改读当前版本'
+
+/**
+ * 按任务固定的技能版本读（add-reviewed-knowledge D9，`kb_get` 带 `task`）。调用方已核过任务对读者可见，
+ * `pins` 是这张任务 `knowledge.skills` 的 `{id, tree}`。标识必须落在某个固定技能的根之下，按固定的树编号经
+ * `git-read.ts` 读；不在固定的技能里、文件不在那棵树里一律与不存在相同的 `not_found`，不回退到当前版本；
+ * 树已不在仓库里时 `not_found` 带 `PINNED_SKILL_GONE_MESSAGE`。
+ */
+export async function getPinnedSkillEntry(
+  home: string,
+  pins: readonly { id: string; tree: string }[],
+  id: string,
+  reader: KbReader,
+  opts: GitReadOptions = {},
+): Promise<Result<GetOutput>> {
+  const notFound = fail('failure', 'not_found', `未找到条目：${id}`)
+  const p = classifyEntryId(id)
+  const root = skillRootOf(id)
+  const pin = root === null ? undefined : pins.find((s) => s.id === root)
+  if (p === null || root === null || pin === undefined) return notFound
+  const path = entryIdToPath(id) as string
+  const read = await readFileAt(raindownPaths(home).brain, { tree: pin.tree, root }, path, opts)
+  if (!read.ok) {
+    return read.error.code === 'git_failed'
+      ? fail('failure', 'not_found', PINNED_SKILL_GONE_MESSAGE)
+      : notFound
+  }
+  const bytes = new TextEncoder().encode(read.data.text)
+  const owner = ownerView(readerOrLocal(reader))
+  if (p.kind === 'skill_file') {
+    const checked = validateKbFile(path, bytes)
+    if (!checked.ok || checked.data.tier !== 'skill_file') return notFound
+    return ok(
+      attachmentOutput(
+        {
+          id,
+          root,
+          path,
+          text: checked.data.text,
+          digest: createHash('sha256').update(bytes).digest('hex'),
+          bytes: checked.data.bytes,
+        },
+        owner,
+      ),
+    )
+  }
+  const parsed = trustedEntryOf(path, bytes)
+  return parsed.ok ? ok(entryOutput(parsed.entry, owner)) : notFound
 }
 
 /** 文件开头 `---` 之间的原始头部文本。 */

@@ -137,12 +137,12 @@
 
 ## 5. 规范与技能随任务固定（难，等 2、4 与第 4 步第 8 节）
 
-- [ ] 5.1 快照：`core/src/kb/` 的快照函数按提交号缓存解析结果（规范集合、技能记录），日期、适用、检查器与策略是否登记每次判断。交付服务（本人建、角色 `task_create`、批准任务建议）与中枢开单（`hub-task.ts`：数据、定时、审查）两类入口都在同步写段之前 `await` 快照，同步段直接用它构造 `knowledge`，以取快照那一刻的提交为准，不重取、不循环；自动化开单在读采样之前取快照，"采样已写入"到"写账"之间不插入等待。试单与托管任务不接。验证：`norm-delivery`"建任务时固定规范"的快照规则、"各条建单路径都带规范"（数据、定时、审查、本人、角色、批准建议六条，试单与托管任务不带）、"未提交的改动不生效""还没到生效日""按交付约定与项目适用"有测试；在取快照与写账之间提交一份新规范，任务按取快照时的版本。 快照等待放在最终身份、范围、规则、最新结果单与停机状态复核之前；对照审查回调等待期间重交、撤凭据与停机，不接受旧判定。不重新读知识提交。
-- [ ] 5.2 `ledger/events.ts`：`task.created` 加可选 `knowledge`（design D15），写入收口要求非试单交付任务带它、规范整节 ≤3072、技能 ≤3；重放只验结构；`ledger/task.ts` 合同加 `skills`（0–3），任何请求模式不接受 `knowledge`；`protocol.ts` 加 `norm_budget_exceeded`。读不到 `brain` 时：没指定技能 `state: 'unavailable'` 照常建；指定了技能拒绝。按创建序号从事件读回规范副本，实测任务页与领取的延迟，决定投影 `tasks` 是否再存一份（结果写进提交说明并同步 design D15）。验证：`delivery-tasks`"指定 4 个技能""重建后副本不变"、`norm-delivery`"请求里夹带 knowledge""知识库读不到"有测试。
-- [ ] 5.3 技能：`raindown task new … --skill <名>`（可重复，最多 3 个）；建任务校验 `skills`（快照里存在、合法、项目对、对建任务的人可见）；`kb_get` 加 `task`（任务对调用方可见、标识落在固定技能根之下，按固定的树编号经 `git-read.ts` 读；不在固定的技能里、任务不可见、树不在仓库一律 `not_found`，不回退到当前版本）；返回脚本文件时附"Raindown 不执行这个文件"。验证：`norm-delivery`"读审过的那一版""借任务读别的技能""历史被改写""工作区里没提交的技能"有测试。
-- [ ] 5.4 任务说明接线：`brief.ts` 的 `taskBriefSchema` 加 `norms`、`skills`、`experience`，改用 4 的布局函数（观察后移、置顶收短）；规范与技能取自 `knowledge`（不带提交号）；经验调用 1A 的选取函数（一次投影查询）；`task_show section=contract` 显示当时的规范与技能，提交号只给本人。同步改第 4 步"最近十条观察"的测试与 `automation-rules` 增量。验证：`role-session`"任务说明里的规范、技能与经验"、`automation-rules`"观察放不下"、`role-experience`全部场景（经领取接口核对）、`norm-delivery`"规范随任务公开"有测试。
-- [ ] 5.5 `norm_budget_exceeded` 的检查函数导出并有单测（6 挂到批准与本人写入上）；手改超限时建任务按排序只放完整条目并写"有 N 条规范没放进来"。
-- [ ] 5.6 `research-isolation.test.ts` 追加任务说明路径（上下文写外部调研标识、固定的规范与技能在两份库上相同）；`kb-not-enabled.test.ts` 反转 `knowledge` 段。
+- [x] 5.1 快照：`core/src/kb/` 的快照函数按提交号缓存解析结果（规范集合、技能记录），日期、适用、检查器与策略是否登记每次判断。交付服务（本人建、角色 `task_create`、批准任务建议）与中枢开单（`hub-task.ts`：数据、定时、审查）两类入口都在同步写段之前 `await` 快照，同步段直接用它构造 `knowledge`，以取快照那一刻的提交为准，不重取、不循环；自动化开单在读采样之前取快照，"采样已写入"到"写账"之间不插入等待。试单与托管任务不接。验证：`norm-delivery`"建任务时固定规范"的快照规则、"各条建单路径都带规范"（数据、定时、审查、本人、角色、批准建议六条，试单与托管任务不带）、"未提交的改动不生效""还没到生效日""按交付约定与项目适用"有测试；在取快照与写账之间提交一份新规范，任务按取快照时的版本。 快照等待放在最终身份、范围、规则、最新结果单与停机状态复核之前；对照审查回调等待期间重交、撤凭据与停机，不接受旧判定。不重新读知识提交。
+- [x] 5.2 `ledger/events.ts`：`task.created` 加可选 `knowledge`（design D15），写入收口要求非试单交付任务带它、规范整节 ≤3072、技能 ≤3；重放只验结构；`ledger/task.ts` 合同加 `skills`（0–3），任何请求模式不接受 `knowledge`；`protocol.ts` 加 `norm_budget_exceeded`。读不到 `brain` 时：没指定技能 `state: 'unavailable'` 照常建；指定了技能拒绝。按创建序号从事件读回规范副本，实测任务页与领取的延迟，决定投影 `tasks` 是否再存一份（结果写进提交说明并同步 design D15）。验证：`delivery-tasks`"指定 4 个技能""重建后副本不变"、`norm-delivery`"请求里夹带 knowledge""知识库读不到"有测试。
+- [x] 5.3 技能：`raindown task new … --skill <名>`（可重复，最多 3 个）；建任务校验 `skills`（快照里存在、合法、项目对、对建任务的人可见）；`kb_get` 加 `task`（任务对调用方可见、标识落在固定技能根之下，按固定的树编号经 `git-read.ts` 读；不在固定的技能里、任务不可见、树不在仓库一律 `not_found`，不回退到当前版本）；返回脚本文件时附"Raindown 不执行这个文件"。验证：`norm-delivery`"读审过的那一版""借任务读别的技能""历史被改写""工作区里没提交的技能"有测试。
+- [x] 5.4 任务说明接线：`brief.ts` 的 `taskBriefSchema` 加 `norms`、`skills`、`experience`，改用 4 的布局函数（观察后移、置顶收短）；规范与技能取自 `knowledge`（不带提交号）；经验调用 1A 的选取函数（一次投影查询）；`task_show section=contract` 显示当时的规范与技能，提交号只给本人。同步改第 4 步"最近十条观察"的测试与 `automation-rules` 增量。验证：`role-session`"任务说明里的规范、技能与经验"、`automation-rules`"观察放不下"、`role-experience`全部场景（经领取接口核对）、`norm-delivery`"规范随任务公开"有测试。
+- [x] 5.5 `norm_budget_exceeded` 的检查函数导出并有单测（6 挂到批准与本人写入上）；手改超限时建任务按排序只放完整条目并写"有 N 条规范没放进来"。
+- [x] 5.6 `research-isolation.test.ts` 追加任务说明路径（上下文写外部调研标识、固定的规范与技能在两份库上相同）；`kb-not-enabled.test.ts` 反转 `knowledge` 段。
 
 **完成标准**：`norm-delivery`（批准相关的除外）、`role-experience`、`delivery-tasks`、`role-session`、`automation-rules` 增量都有测试；`bun run schemas:gen` 后提交。
 

@@ -1,3 +1,4 @@
+import { UNAVAILABLE_KNOWLEDGE } from '@raindown/core'
 import type { EventInput } from '../src/ledger/store.ts'
 import { claimIdOf, deliveryContractOf, pinnedGeneral, WS } from './ledger-helpers.ts'
 
@@ -39,6 +40,7 @@ export function createdDraft(
         ...(o.assignee === undefined ? {} : { assignee: o.assignee }),
       }),
       deliverable: pinnedGeneral,
+      knowledge: UNAVAILABLE_KNOWLEDGE,
       ...(o.plan === undefined ? {} : { wake_plan: o.plan }),
     },
   }

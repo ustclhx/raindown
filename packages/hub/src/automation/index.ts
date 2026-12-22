@@ -11,6 +11,8 @@ import {
   INTERRUPT_FACTOR,
   inWindow,
   judge,
+  type KnowledgeSnapshot,
+  type KnowledgeSnapshots,
   localDate,
   MISCONFIGURED_TEXT,
   type MisconfiguredCode,
@@ -32,13 +34,17 @@ import {
   scheduleGroup,
   snapshotOf,
   subjectKey,
+  type TaskKnowledge,
   TRIGGERING_WRITERS,
+  taskKnowledgeOf,
   triageGroup,
+  UNAVAILABLE_KNOWLEDGE,
   USER_ACTOR,
   type WindowSample,
   workspaceRefsSync,
 } from '@raindown/core'
 import type { ObservationsStore, StoredSample } from '../data/observations.ts'
+import type { SampleJudge } from '../data/routes.ts'
 import { hubTaskCreated } from '../delivery/hub-task.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { generateTaskId } from '../ledger/tasks.ts'
@@ -70,16 +76,18 @@ const DAY_MS = 86_400_000
 /** 窗口一页读多少条（按行号从新到旧，够判定就停）。 */
 const WINDOW_PAGE = 200
 
-/** 收数据口与探测写完一批采样后同步调用的判定入口（与 `data/routes.ts` 的 `SampleJudge` 相同）。 */
+/** 收数据口与探测写完一批采样后同步判定的一批（`knowledge` 是写采样之前取好的知识库快照）。 */
 export type JudgeBatch = {
   source: DataSource
   writer: SampleWriterKind
   store: ObservationsStore
   rows: readonly number[]
   subject_keys: readonly string[]
+  knowledge: KnowledgeSnapshot
 }
 
 export interface AutomationDeps {
+  stopping?: () => boolean
   home: string
   ledger: Pick<
     LedgerStore,
@@ -101,6 +109,10 @@ export interface AutomationDeps {
   hasCredential(id: string): boolean
   /** 当前策略版本（写进建单事件的 mandate）。 */
   policyVersion(): string
+  /** 当前策略里写到的动作（规范的检查方式按它判，add-reviewed-knowledge D8）。 */
+  policyActions(): ReadonlySet<string>
+  /** 知识库快照（D15）：开单前取好，开的任务固定这一刻的规范。与交付服务共用一份。 */
+  knowledge: KnowledgeSnapshots
   registeredSecrets: RegisteredSecrets
   now(): number
   logger?: { warn(message: string, detail?: unknown): void }
@@ -110,12 +122,22 @@ export interface AutomationDeps {
 }
 
 export interface Automation {
-  /** 数据规则的同步判定（收数据口与探测写完采样后调用）。 */
-  judge(batch: JudgeBatch): { judged: boolean; note?: string }
+  /**
+   * 数据规则的判定：写采样之前 `prepare()` 取好知识库快照，写完采样后在同一段同步代码里调用它返回的函数。
+   */
+  judge: SampleJudge
   /** 配置核对用的 `auto:` 规则组。 */
   readonly rules: ConfigRuleGroup
-  /** 定时规则到点（`auto:<角色>:<规则>` 的回调）；测试直接调用。 */
-  fireSchedule(role: string, rule: string, planned: Date): Result<{ written: number }>
+  /**
+   * 定时规则到点（`auto:<角色>:<规则>` 的回调先取快照再调它）；测试直接调用。
+   * `knowledge` 是调用前取好的知识库快照，这里同步现读规则、核对、写账，不再等待。
+   */
+  fireSchedule(
+    role: string,
+    rule: string,
+    planned: Date,
+    knowledge: KnowledgeSnapshot,
+  ): Result<{ written: number }>
   /** 关掉日期已经过去的受阻条目（`auto:day-over` 的回调）；返回关了几条。 */
   closeDayOver(): number
   /**
@@ -126,7 +148,10 @@ export interface Automation {
     taskId: string,
     submissionId: string,
     submissionExternal: boolean,
+    knowledge: KnowledgeSnapshot,
   ): Result<{ written: number }>
+  /** 取知识库快照（审查触发在调用 `fireDelivered` 之前取）。 */
+  takeKnowledge(): Promise<KnowledgeSnapshot>
 }
 
 /** 受阻原因：额度用完、配置不当、翻转太多。 */
@@ -243,6 +268,23 @@ function windowSamples(
 }
 
 export function createAutomation(d: AutomationDeps): Automation {
+  /** 中枢开的任务固定的规范（不指定技能，构造不会失败；万一失败按读不到记）。 */
+  function hubKnowledge(
+    snap: KnowledgeSnapshot,
+    workspace: string,
+    deliverable: PinnedDeliverable,
+    at: number,
+  ): TaskKnowledge {
+    const r = taskKnowledgeOf(snap, {
+      workspace,
+      deliverable,
+      today: localDate(new Date(at)),
+      policyActions: d.policyActions(),
+      creator: { kind: 'hub' },
+    })
+    return r.ok ? r.data : UNAVAILABLE_KNOWLEDGE
+  }
+
   const newTaskId = d.newTaskId ?? ((ms: number) => generateTaskId(ms))
 
   /** 规则主人此刻能不能执行这条规则（D9、D11：触发时现查）。 */
@@ -567,6 +609,7 @@ export function createAutomation(d: AutomationDeps): Automation {
             cond,
             mark: { target: 'triage_task', source: { id: src.id, origin: src.origin } },
             policyVersion: d.policyVersion(),
+            knowledge: hubKnowledge(batch.knowledge, src.workspace, ready.deliverable, at),
             ...(ready.wakePlan ? { wakePlan: ready.wakePlan } : {}),
             ...(ready.probeSnapshot ? { probeSnapshot: ready.probeSnapshot } : {}),
           }),
@@ -616,6 +659,7 @@ export function createAutomation(d: AutomationDeps): Automation {
     roleId: string,
     ruleId: string,
     planned: Date,
+    knowledge: KnowledgeSnapshot,
     expectedCron?: string,
   ): Result<{ written: number }> {
     const at = d.now()
@@ -685,6 +729,7 @@ export function createAutomation(d: AutomationDeps): Automation {
           cond: conditionDigest(rule),
           mark: { target: 'schedule_task' },
           policyVersion: d.policyVersion(),
+          knowledge: hubKnowledge(knowledge, workspace, ready.deliverable, at),
           ...(ready.wakePlan ? { wakePlan: ready.wakePlan } : {}),
           ...(ready.probeSnapshot ? { probeSnapshot: ready.probeSnapshot } : {}),
         }),
@@ -707,6 +752,7 @@ export function createAutomation(d: AutomationDeps): Automation {
     taskId: string,
     submissionId: string,
     submissionExternal: boolean,
+    knowledge: KnowledgeSnapshot,
   ): Result<{ written: number }> {
     const task = d.ledger.getTask(taskId)
     if (task?.contract.kind !== 'delivery' || task.contract.trial) return ok({ written: 0 })
@@ -798,6 +844,7 @@ export function createAutomation(d: AutomationDeps): Automation {
             },
           },
           policyVersion: d.policyVersion(),
+          knowledge: hubKnowledge(knowledge, task.workspace, ready.deliverable, at),
           ...(ready.wakePlan ? { wakePlan: ready.wakePlan } : {}),
         }),
         {
@@ -887,10 +934,13 @@ export function createAutomation(d: AutomationDeps): Automation {
         out.push({
           id: `auto:${role}:${rule.id}`,
           cron,
-          onFire: (planned, missed) => {
+          onFire: async (planned, missed) => {
             // 停机或睡眠错过的不补（D1）：下一次照常。
             if (missed) return
-            const r = fireSchedule(role, rule.id, planned, cron)
+            // 先取知识库快照；等待之后 `fireSchedule` 同步现读规则、主人、项目与计数再写账。
+            const knowledge = await d.knowledge.take()
+            if (d.stopping?.()) return
+            const r = fireSchedule(role, rule.id, planned, knowledge, cron)
             if (!r.ok)
               d.logger?.warn('定时规则没有记下', { role, rule: rule.id, code: r.error.code })
           },
@@ -900,5 +950,19 @@ export function createAutomation(d: AutomationDeps): Automation {
     },
   }
 
-  return { judge: safeJudge, rules, fireSchedule, closeDayOver, fireDelivered }
+  const sampleJudge: SampleJudge = {
+    async prepare() {
+      const knowledge = await d.knowledge.take()
+      return (batch) => safeJudge({ ...batch, knowledge })
+    },
+  }
+
+  return {
+    judge: sampleJudge,
+    rules,
+    fireSchedule,
+    closeDayOver,
+    fireDelivered,
+    takeKnowledge: () => d.knowledge.take(),
+  }
 }

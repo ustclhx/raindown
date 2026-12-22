@@ -44,13 +44,16 @@ export interface SampleAccess {
 
 /** 观察一节的输入；这张任务没有观察记录时为 undefined（说明里不出现这一节）。 */
 export async function observationBriefInput(
-  ledger: Pick<LedgerStore, 'taskObservations'>,
+  ledger: Pick<LedgerStore, 'taskObservations' | 'taskObservationCount'>,
   taskId: string,
   principal: Principal,
   samples?: SampleAccess,
 ): Promise<BriefObservationInput | undefined> {
   const items = ledger.taskObservations(taskId, BRIEF_OBSERVATIONS_MAX)
   if (items.length === 0) return undefined
+  // 取满十条时才另查总数，算全部历史的省略数；不把全部观察取回来。
+  const total =
+    items.length < BRIEF_OBSERVATIONS_MAX ? items.length : ledger.taskObservationCount(taskId)
   const out: BriefSampleInput[] = []
   if (samples !== undefined) {
     const seen = new Set<string>()
@@ -77,6 +80,7 @@ export async function observationBriefInput(
   return {
     items: items.map(({ samples: _samples, ...rest }) => rest),
     samples: out,
+    total,
   }
 }
 

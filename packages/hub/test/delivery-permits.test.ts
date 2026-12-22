@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { EXTERNAL_PLACEHOLDER, policyVersion } from '@raindown/core'
+import { EXTERNAL_PLACEHOLDER, policyVersion, UNAVAILABLE_KNOWLEDGE } from '@raindown/core'
 import { hubTaskCreated } from '../src/delivery/hub-task.ts'
 import { generateTaskId } from '../src/ledger/tasks.ts'
 import { deliveryEnv, type Env, ROLES, WS } from './delivery-fixtures.ts'
@@ -176,6 +176,7 @@ describe('指派检查（建任务、重试、换手转给）', () => {
             payload: {
               contract: deliveryContractOf({ workspace: WS, assignee }),
               deliverable: pinnedGeneral,
+              knowledge: UNAVAILABLE_KNOWLEDGE,
             },
           },
           { actor: 'user' },
@@ -338,6 +339,7 @@ test('带外部内容的原任务派生的审查仍带标记，原交单人不�
     workspace: WS,
     goal: '审查结果',
     deliverable: pinnedGeneral,
+    knowledge: UNAVAILABLE_KNOWLEDGE,
     role: 'fr2',
     rule: 'audit',
     open: 'review',

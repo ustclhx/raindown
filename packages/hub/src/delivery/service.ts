@@ -41,9 +41,12 @@ import {
   invalidArgumentsFailure,
   isRoleCredential,
   isTerminalStatus,
+  type KnowledgeSnapshots,
+  knowledgeSnapshots,
   type LedgerEvent,
   loadDeliverable,
   loadPrincipal,
+  localDate,
   normalizeSheet,
   ok,
   type PermitCode,
@@ -56,6 +59,7 @@ import {
   type Provenance,
   permits,
   planWake,
+  policyActionsOf,
   policyVersion,
   probeCriteriaDigest,
   quotedCapability,
@@ -63,6 +67,7 @@ import {
   type RejectedAfterEnd,
   type Result,
   type RoleCreatedTask,
+  raindownPaths,
   readSource,
   returnTaskRequest,
   roleActor,
@@ -74,6 +79,7 @@ import {
   submitKey,
   type TaskDeliveryDetail,
   type TaskView,
+  taskKnowledgeOf,
   taskNotFound,
   toReportQuestion,
   trialResult,
@@ -170,6 +176,7 @@ export function createRejectionLog(): RejectionLog {
 }
 
 export interface DeliveryServiceOptions {
+  stopping?: () => boolean
   ledger: DeliveryLedger
   /** 数据目录：约定从 `config/deliverables/` 现读，不缓存。 */
   home: string
@@ -192,6 +199,11 @@ export interface DeliveryServiceOptions {
   credentials?: Pick<BoundTokenLookup, 'active'>
   /** 换手或到期后旧领取被拒的计数；缺省各服务自带一份。 */
   rejections?: RejectionLog
+  /**
+   * 知识库快照（add-reviewed-knowledge D15）：建任务时固定规范与技能。中枢注入与自动化共用的一份；
+   * 缺省按数据目录下的 `brain/` 现取。
+   */
+  knowledge?: KnowledgeSnapshots
   now?: () => number
   newTaskId?: (nowMs: number) => string
   newClaimId?: () => string
@@ -199,6 +211,7 @@ export interface DeliveryServiceOptions {
 }
 
 export interface CreateDeliveryOptions {
+  recheck?: () => Promise<Result<null>>
   caller: Caller
   /** 调用方所在的唤醒：只由路由按唤醒绑定 token 填入。 */
   wake?: { task_id: string }
@@ -544,6 +557,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
   const registeredSecrets = o.registeredSecrets ?? knownSecretRedactor()
   const registry = o.registry ?? CHECKERS
   const principals = o.principals ?? ((id: string) => loadPrincipal(o.home, id))
+  const knowledge = o.knowledge ?? knowledgeSnapshots(raindownPaths(o.home).brain)
   const rejections = o.rejections ?? createRejectionLog()
   const invalidArguments = (
     what: string,
@@ -984,6 +998,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       if (!early.ok) return early
       if (early.data) return ok({ task: early.data, created: false })
 
+      // 知识库快照（add-reviewed-knowledge D15）：在同步写段之前取好；下面的同步段只用它构造，不再等待。
+      const snapshot = await knowledge.take()
       if (!(await o.workspaceExists(contract.workspace))) {
         return unknownWorkspace(contract.workspace)
       }
@@ -997,7 +1013,11 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // 中枢取证（add-observations-and-triage D22）：约定里有 hub_probe 时现读它所指的数据源，核对后固定快照。
       const probeSnapshot = await hubProbeSnapshot(contract.deliverable, contract.workspace)
       if (!probeSnapshot.ok) return probeSnapshot
-      // 指派目标放在最后一次异步读取：读到的就是写入前的角色文件，叫醒计划也按它算（add-bot-access D8）。
+      if (opts.recheck) {
+        const current = await opts.recheck()
+        if (!current.ok) return current
+      }
+      // 取快照后再读指派目标：读到的就是写入前的角色文件，叫醒计划也按它算（add-bot-access D8）。
       let assigned: Principal | null = null
       if (contract.assignee !== undefined) {
         const target = await targetRole(contract.assignee, contract.workspace)
@@ -1014,6 +1034,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         if (code !== null) return assigneeFailure(code, assigned.id)
       }
 
+      if (o.stopping?.()) return fail('retryable', 'hub_busy', '中枢正在停止，请稍后再建任务')
       // 从这里到写入都是同步代码：角色先核认证给出的那张凭据此刻仍有效、仍属于这个角色（上面的异步读取
       // 期间可能被撤销；不换成同一角色的别张凭据），再按 Caller 与最新账本把能力、项目、父任务再核一次，
       // 再核幂等键与父任务，读约定、写入。
@@ -1046,6 +1067,20 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       if (hubProbeSourceOf(pinned.data) !== (probeSnapshot.data?.id ?? null)) {
         return fail('retryable', 'hub_busy', '交付约定刚被改过，请重试一次')
       }
+
+      // 规范与技能按取快照那一刻的提交固定；技能对建任务的人可见按此刻（已复核过的）身份判。
+      const fixed = taskKnowledgeOf(snapshot, {
+        workspace: contract.workspace,
+        deliverable: pinned.data,
+        today: localDate(new Date(now())),
+        policyActions: policyActionsOf(policy.rules),
+        ...(contract.skills ? { skills: contract.skills } : {}),
+        creator:
+          caller.kind === 'role'
+            ? { kind: 'role', workspaces: caller.principal.workspaces }
+            : { kind: 'user' },
+      })
+      if (!fixed.ok) return fixed
 
       let id = newTaskId(now())
       for (let i = 0; ledger.getTask(id) !== null; i++) {
@@ -1082,6 +1117,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
             matched_rules: auditRules(decided.matched_rules),
           },
           deliverable: pinned.data,
+          knowledge: fixed.data,
           ...(probeSnapshot.data ? { probe_snapshot: probeSnapshot.data } : {}),
           ...(readonly ? { readonly: true } : {}),
           ...(approval ? { suggestion: approval.mark } : {}),

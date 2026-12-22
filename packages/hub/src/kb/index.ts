@@ -1,8 +1,10 @@
 import {
+  canSeeTask,
   classifyEntryId,
   ENDPOINTS,
   fail,
   getEntry,
+  getPinnedSkillEntry,
   type KbReader,
   kbGetOutput,
   kbGetRequest,
@@ -19,6 +21,7 @@ import { type Context, Hono } from 'hono'
 import type { z } from 'zod'
 import { errorResponse } from '../app.ts'
 import { respond } from '../ledger/routes.ts'
+import type { LedgerStore } from '../ledger/store.ts'
 import { fieldIssues } from '../ledger/tasks.ts'
 import { confirmRoleRead, currentCaller } from '../principals/caller.ts'
 import { readLimitedJson } from '../server/body.ts'
@@ -40,6 +43,11 @@ export interface KbRoutesDeps {
   /** 中枢的 raindown-home；读取其 brain/ 与 state/index.db。 */
   home: string
   now?: () => number
+  /**
+   * `kb_get` 带 `task` 时核任务可见、取建单事件里固定的技能（add-reviewed-knowledge D9）。
+   * 不给时带 `task` 的读取一律 `not_found`。
+   */
+  ledger?: Pick<LedgerStore, 'roleTaskLookup' | 'latestTaskEvent'>
 }
 
 /** 请求体字节上限（先看 Content-Length，再边读边计数）：最长的合法请求也远小于它。 */
@@ -129,13 +137,34 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
       (input) => input.research === true,
     ),
   )
+  /**
+   * 带 `task` 读（D9）：先核这张任务对读者此刻可见，再核标识落在它固定的技能根之下，按固定的树编号读；
+   * 其余一律与不存在相同的 `not_found`，不回退到当前版本。派工会话（托管任务）没有固定的技能。
+   */
+  const pinnedSkills = (task: string, reader: KbReader): { id: string; tree: string }[] | null => {
+    if (reader.kind !== 'role' || !deps.ledger) return null
+    const found = deps.ledger.roleTaskLookup(task)
+    const who = { id: reader.principal.id, workspaces: [...reader.principal.workspaces] }
+    if (!found || !canSeeTask(who, found.task)) return null
+    const created = deps.ledger.latestTaskEvent(task, 'task.created')
+    if (created?.type !== 'task.created' || created.payload.knowledge === undefined) return []
+    return created.payload.knowledge.skills.map((s) => ({ id: s.id, tree: s.tree }))
+  }
+
   app.post(
     ENDPOINTS['kb-get'].path,
     route(
       kbGetRequest,
       kbGetOutput,
-      (input, reader) => getEntry(deps.home, input.id, reader, { now: new Date(now()) }),
-      (input) => classifyEntryId(input.id)?.kind === 'research',
+      async (input, reader) => {
+        if (input.task === undefined)
+          return getEntry(deps.home, input.id, reader, { now: new Date(now()) })
+        const pins = pinnedSkills(input.task, reader)
+        if (pins === null) return fail('failure', 'not_found', `未找到条目：${input.id}`)
+        return getPinnedSkillEntry(deps.home, pins, input.id, reader)
+      },
+      // 读外部调研、按任务读固定技能：返回前按原凭据复核（期间项目范围变了就按此刻的角色重读）。
+      (input) => input.task !== undefined || classifyEntryId(input.id)?.kind === 'research',
     ),
   )
   app.post(

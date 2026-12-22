@@ -28,7 +28,7 @@ export function commandFromOperation(op: Operation<never, unknown>): Command<unk
   for (const [key, schema] of Object.entries(shape)) {
     if (positional.includes(key)) continue
     const kind = fieldKind(schema)
-    const name = kebab(key)
+    const name = op.cliFlags?.[key] ?? kebab(key)
     optionKeys[name] = key
     const description = schema.description
     options[name] = {

@@ -86,7 +86,10 @@ export interface UiAppDeps {
    * 项目列表、项目页、数据源页（add-observations-and-triage 第 9A 节）：与接口共用同一个数据源服务、采样文件、
    * 探测服务与收数据口的写入。需要同时提供 `delivery`；未提供时这些页面不挂载。
    */
-  sources?: Pick<SourcePagesDeps, 'sources' | 'store' | 'write' | 'probe' | 'keyFile' | 'reports'>
+  sources?: Pick<
+    SourcePagesDeps,
+    'sources' | 'store' | 'stopping' | 'prepareWrite' | 'probe' | 'keyFile' | 'reports'
+  >
   /**
    * 建议页（add-observations-and-triage 第 9B 节）：与 `/v1/suggestions` 同一个建议服务。
    * 需要同时提供 `delivery`；未提供时建议页不挂载。

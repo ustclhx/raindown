@@ -63,7 +63,8 @@ export const SOURCE_HIDDEN_TEXT = '没有这个数据源，或者你看不到它
 const hidden = (): Result<never> => fail('failure', 'not_found', SOURCE_HIDDEN_TEXT)
 
 /**
- * 同步判定的入口（第 4 节接线）。收数据口在写完这批采样之后、**同一段同步代码里**立即调用它，中间没有 `await`：
+ * 同步判定的入口（第 4 节接线）。收数据口在写采样之前的异步段里先 `prepare()`（取好知识库快照，
+ * add-reviewed-knowledge D15），写完这批采样之后、**同一段同步代码里**立即调用它返回的函数，中间没有 `await`：
  * 采样事务已经提交、行号已知；判定要在这里同步读窗口（`store.read`）、同步写账本事件
  * （`appendMany(events, { check })`）。账本写失败时返回 `{ judged: false, note: '数据已收下，判定没有完成' }`，
  * 收数据口照样返回 200，不报整批没收下。
@@ -73,7 +74,7 @@ const hidden = (): Result<never> => fail('failure', 'not_found', SOURCE_HIDDEN_T
  *
  * 第 4 节之前不接：收数据口按"没有参与判定"返回 `judged: false`。
  */
-export type SampleJudge = (batch: {
+export type SampleJudgeRun = (batch: {
   source: DataSource
   writer: SampleWriterKind
   store: ObservationsStore
@@ -81,7 +82,13 @@ export type SampleJudge = (batch: {
   subject_keys: readonly string[]
 }) => { judged: boolean; note?: string }
 
+export interface SampleJudge {
+  /** 取好知识库快照，返回写完采样后同步调用的判定函数。 */
+  prepare(): Promise<SampleJudgeRun>
+}
+
 export interface DataRoutesDeps {
+  stopping?: () => boolean
   home: string
   tokens: BoundTokenLookup
   sources: SourceService
@@ -131,7 +138,8 @@ function queryProblem(error: z.ZodError): Result<never> {
  * 收数据口与网页上传（第 9A 节）共用；调用方负责在这之前核对写入者与数据源快照。
  */
 export function writeSamples(
-  deps: Pick<DataRoutesDeps, 'store' | 'judge'>,
+  deps: Pick<DataRoutesDeps, 'store'>,
+  judge: SampleJudgeRun | null,
   source: DataSource,
   kind: SampleWriterKind,
   input: PutDataRequest['samples'],
@@ -156,8 +164,8 @@ export function writeSamples(
   )
   const verdict = !TRIGGERING_WRITERS.includes(kind)
     ? { judged: false, note: ROLE_JUDGE_NOTE }
-    : deps.judge
-      ? deps.judge({
+    : judge
+      ? judge({
           source,
           writer: kind,
           store,
@@ -286,6 +294,9 @@ export function createDataRoutes(deps: DataRoutesDeps): Hono {
     }
     const parsed = parsePutDataRequest(body.value, deps.now())
     if (!parsed.ok) return respond(c, parsed, dataPutData)
+    // 判定要的知识库快照在写采样之前取好（D15）；下面的复核都在它之后，写采样到写账之间不再等待。
+    const judge =
+      deps.judge && TRIGGERING_WRITERS.includes(start.kind) ? await deps.judge.prepare() : null
     // 读完请求体之后再核一次：凭据、写入者资格、数据源快照（只比开始与此刻）。
     const workspaces = await workspaceRefs(home)
     const writer = await writerNow(c, start)
@@ -314,9 +325,15 @@ export function createDataRoutes(deps: DataRoutesDeps): Hono {
         dataPutData,
       )
     }
+    if (deps.stopping?.())
+      return respond(
+        c,
+        fail('retryable', 'hub_busy', '中枢正在停止，这批没有收下，请稍后重试'),
+        dataPutData,
+      )
     return respond(
       c,
-      ok(writeSamples(deps, second.data, start.kind, parsed.data.samples)),
+      ok(writeSamples(deps, judge, second.data, start.kind, parsed.data.samples)),
       dataPutData,
     )
   })

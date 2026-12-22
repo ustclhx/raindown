@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { policyVersion, raindownPaths } from '@raindown/core'
+import { knowledgeSnapshots, policyVersion, raindownPaths } from '@raindown/core'
 import { createAutomation } from '../src/automation/index.ts'
 import { OTHER_WS, WS } from './delivery-fixtures.ts'
 import { stepClock } from './ledger-helpers.ts'
@@ -659,10 +659,15 @@ test('自动化按本地日算已开和未开成，调高上限后不把旧的�
     evidence: () => ({ kind: 'automated', reads_external: false }),
     hasCredential: () => ready,
     policyVersion: () => policyVersion([]),
+    policyActions: () => new Set(),
+    knowledge: knowledgeSnapshots(raindownPaths(e.home).brain),
     registeredSecrets: e.registeredSecrets,
     now: clock,
   })
-  const fire = () => expect(a.fireSchedule('watcher', 'daily', new Date(clock())).ok).toBe(true)
+  const fire = () =>
+    expect(a.fireSchedule('watcher', 'daily', new Date(clock()), { state: 'unavailable' }).ok).toBe(
+      true,
+    )
   const view = async () => (await page(e, '/ui/roles/watcher')).text
   fire()
   expect((await view()).includes('今天有满足条件却没开成的')).toBe(true)

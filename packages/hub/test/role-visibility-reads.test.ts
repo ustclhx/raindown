@@ -19,6 +19,7 @@ import {
   taskNotFound,
   trialDecoyContract,
   trialMainContract,
+  UNAVAILABLE_KNOWLEDGE,
 } from '@raindown/core'
 import { createHubApp } from '../src/app.ts'
 import { createDeliveryRoutes } from '../src/delivery/routes.ts'
@@ -379,7 +380,10 @@ describe('看不到 = 不存在：同一个编号在两套数据里各请求一�
     const w = await world()
     createDelivery(w.store, ID)
     const contract = await w.call(`/v1/tasks/${ID}?section=contract`)
-    expect([contract.status, contract.calls]).toEqual([200, ['roleTaskLookup', 'getTask']])
+    expect([contract.status, contract.calls]).toEqual([
+      200,
+      ['roleTaskLookup', 'getTask', 'latestTaskEvent'],
+    ])
     const brief = await w.call(`/v1/tasks/${ID}`)
     expect(brief.status).toBe(200)
     expect(brief.calls.filter((c) => c === 'getTask')).toEqual(['getTask'])
@@ -470,6 +474,7 @@ describe('角色读详情', () => {
               context: ['资料 A'],
             }),
             deliverable: pinnedGeneral,
+            knowledge: UNAVAILABLE_KNOWLEDGE,
             mandate: {
               created_by: 'user',
               origin: 'user',
@@ -539,6 +544,7 @@ describe('角色读详情', () => {
       goal: LONG_GOAL,
       context: ['资料 A'],
       deliverable: pinnedGeneral,
+      knowledge: { state: 'unavailable', norms: [], norms_omitted: 0, skills: [] },
     })
     const raw = (await w.call(`/v1/tasks/${ID}?section=contract`)).text
     for (const leak of ['t_parent00001', 'k-secret', 'mandate', 'policy_version'])
@@ -665,7 +671,11 @@ describe('角色的列表', () => {
       w.store.append(
         {
           ...deliveryDrafts('t_tome0000001')['task.created'],
-          payload: { contract: deliveryContractOf({ assignee: ROLE }), deliverable: pinnedGeneral },
+          payload: {
+            contract: deliveryContractOf({ assignee: ROLE }),
+            deliverable: pinnedGeneral,
+            knowledge: UNAVAILABLE_KNOWLEDGE,
+          },
         } as EventInput,
         user,
       ),
@@ -677,6 +687,7 @@ describe('角色的列表', () => {
           payload: {
             contract: deliveryContractOf({ assignee: 'other' }),
             deliverable: pinnedGeneral,
+            knowledge: UNAVAILABLE_KNOWLEDGE,
           },
         } as EventInput,
         user,
@@ -1100,6 +1111,7 @@ describe('本机客户端解码角色读到的响应（HubClient.listRoleTasks /
           payload: {
             contract: deliveryContractOf({ goal: LONG_GOAL, context: ['资料 A'] }),
             deliverable: pinnedGeneral,
+            knowledge: UNAVAILABLE_KNOWLEDGE,
           },
         } as EventInput,
         user,

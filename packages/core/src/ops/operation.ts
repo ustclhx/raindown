@@ -76,6 +76,11 @@ export interface Operation<I = Record<string, unknown>, O = unknown> {
    */
   positional?: readonly string[]
   /**
+   * CLI 选项名改写：字段名 → 选项名（缺省是字段名的 kebab-case）。数组字段用单数名时一次写一个、可重复，
+   * 例如 `skills` → `--skill <名>`（可写多次）。只影响命令行，MCP 参数名不变。
+   */
+  cliFlags?: Readonly<Record<string, string>>
+  /**
    * 输入没通过校验时，按原始输入补一句怎么改（例如旧的托管载荷发给 `task_create` 时提示改用新名字）。
    * 两个入口都在解析错误处调用，不放在 `run` 里。
    */

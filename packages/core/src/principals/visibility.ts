@@ -1,5 +1,10 @@
 import { z } from 'zod'
 import { pinnedDeliverable } from '../deliverables/schema.ts'
+import {
+  publicTaskKnowledge,
+  publicTaskKnowledgeSchema,
+  type TaskKnowledge,
+} from '../kb/knowledge.ts'
 import { taskId } from '../ledger/common.ts'
 import type { ClaimView, TrialStep } from '../ledger/delivery.ts'
 import { ROLE_LIST_LIMIT_MAX } from '../ledger/protocol.ts'
@@ -162,6 +167,9 @@ export const roleTaskContract = z
     goal: z.string(),
     context: z.array(z.string()),
     deliverable: pinnedDeliverable.nullable().meta({ description: '交付约定副本' }),
+    knowledge: publicTaskKnowledgeSchema
+      .nullable()
+      .meta({ description: '建任务时固定的规范与技能（不含提交号）；试单与规则变更前的任务为空' }),
   })
   .meta({
     title: 'GET /v1/tasks/:id?section=contract（角色）',
@@ -169,7 +177,11 @@ export const roleTaskContract = z
   })
 export type RoleTaskContract = z.infer<typeof roleTaskContract>
 
-export function roleContractOf(task: TaskView): RoleTaskContract {
+/** 角色读的合同：`knowledge` 取自建单事件，按非本人读者去掉提交号、树编号与正文摘要。 */
+export function roleContractOf(
+  task: TaskView,
+  knowledge: TaskKnowledge | undefined,
+): RoleTaskContract {
   const c = task.contract
   return {
     id: task.id,
@@ -178,6 +190,7 @@ export function roleContractOf(task: TaskView): RoleTaskContract {
     goal: c.goal,
     context: c.kind === 'delivery' ? [...(c.context ?? [])] : [],
     deliverable: task.deliverable,
+    knowledge: knowledge === undefined ? null : publicTaskKnowledge(knowledge),
   }
 }
 

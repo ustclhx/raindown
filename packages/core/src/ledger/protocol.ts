@@ -10,6 +10,13 @@ import {
   inboxListQuery,
   inboxOptions,
 } from '../inbox/schema.ts'
+import {
+  type PublicTaskKnowledge,
+  publicTaskKnowledge,
+  publicTaskKnowledgeSchema,
+  type TaskKnowledge,
+  taskKnowledgeSchema,
+} from '../kb/knowledge.ts'
 import { policyDecisionSchema } from '../policy/decide.ts'
 import { policyVersionSchema } from '../policy/version.ts'
 import { briefClaim, taskBriefSchema } from '../principals/brief.ts'
@@ -367,6 +374,8 @@ export const PROTOCOL_ERRORS = {
   group_busy: { status: 409, kind: 'failure' },
   /** 中枢取证还没通过，签收要带与当前一致的确认（D22）。 */
   evidence_not_passed: { status: 409, kind: 'failure' },
+  /** 规范合计超过 3072 字节（add-reviewed-knowledge D8）：说明是哪个项目和约定、超了多少。 */
+  norm_budget_exceeded: { status: 409, kind: 'failure' },
 } as const satisfies Record<string, { status: number; kind: 'usage' | 'failure' | 'retryable' }>
 export type ProtocolErrorCode = keyof typeof PROTOCOL_ERRORS
 
@@ -1109,11 +1118,17 @@ export type PolicyCheckData = z.infer<typeof policyCheckData>
  * 详情、分页、单条事件、事件流的响应和 HubClient 的解码改用它（第 4 节）。
  */
 type SubmittedEvent = EventOf<'task.submitted'>
+type CreatedEvent = EventOf<'task.created'>
 export type TaskEventOut =
-  | Exclude<LedgerEvent, SubmittedEvent>
+  | Exclude<LedgerEvent, SubmittedEvent | CreatedEvent>
   | (Omit<SubmittedEvent, 'payload'> & {
       payload: Omit<SubmittedEvent['payload'], 'submit_key' | 'digest'> &
         Partial<Pick<SubmittedEvent['payload'], 'submit_key' | 'digest'>>
+    })
+  | (Omit<CreatedEvent, 'payload'> & {
+      payload: Omit<CreatedEvent['payload'], 'knowledge'> & {
+        knowledge?: TaskKnowledge | PublicTaskKnowledge | undefined
+      }
     })
 
 /** 动态拼出的联合只留在模块内；导出时把类型边界放在最终模式上，推导出的类型就是 `TaskEventOut`。 */
@@ -1125,7 +1140,13 @@ const readEventUnion = z
         ? variant.extend({
             payload: eventPayloads['task.submitted'].partial({ submit_key: true, digest: true }),
           })
-        : variant,
+        : variant.shape.type.value === 'task.created'
+          ? variant.extend({
+              payload: eventPayloads['task.created'].extend({
+                knowledge: z.union([taskKnowledgeSchema, publicTaskKnowledgeSchema]).optional(),
+              }),
+            })
+          : variant,
     ) as unknown as [
       (typeof ledgerEvent.options)[number],
       ...(typeof ledgerEvent.options)[number][],
@@ -1144,7 +1165,17 @@ export function toEventOut<E extends LedgerEvent | TaskEventOut>(
   reader: ExitReader,
 ): TaskEventOut {
   const exited = exitEvent(reader, event as TaskEventOut)
-  if (reader.kind === 'user' || exited.type !== 'task.submitted') return exited
+  if (reader.kind === 'user') return exited
+  // 建任务时固定的知识：提交号、树编号、正文摘要只给本人（add-reviewed-knowledge D7、D15）。
+  if (exited.type === 'task.created') {
+    const knowledge = exited.payload.knowledge
+    if (knowledge === undefined) return exited
+    return {
+      ...exited,
+      payload: { ...exited.payload, knowledge: publicTaskKnowledge(knowledge) },
+    } as TaskEventOut
+  }
+  if (exited.type !== 'task.submitted') return exited
   const { submit_key: _key, digest: _digest, ...payload } = exited.payload
   return { ...exited, payload } as TaskEventOut
 }

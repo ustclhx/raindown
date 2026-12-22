@@ -19,6 +19,7 @@ import {
   TRIAL_DELIVERABLE,
   trialDecoyContract,
   trialMainContract,
+  UNAVAILABLE_KNOWLEDGE,
 } from '@raindown/core'
 import { z } from 'zod'
 import {
@@ -724,6 +725,7 @@ describe('受影响任务按组列出（D2、D16）', () => {
           payload: {
             contract: deliveryContractOf({ assignee: 'helper' }),
             deliverable: pinnedGeneral,
+            knowledge: UNAVAILABLE_KNOWLEDGE,
           },
         } as EventInput,
       ],

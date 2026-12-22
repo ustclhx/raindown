@@ -44,7 +44,12 @@ export function createDeliveryRoutes(
   delivery: DeliveryService,
   ledger: Pick<
     LedgerStore,
-    'roleTaskLookup' | 'taskEvents' | 'taskObservations' | 'taskObservation'
+    | 'roleTaskLookup'
+    | 'taskEvents'
+    | 'taskObservations'
+    | 'taskObservation'
+    | 'taskObservationCount'
+    | 'roleExperienceRows'
   >,
   /**
    * `evidence`：取证（第 3 节）；`samples`：任务说明"观察"一节读采样与判查询权（D14），不给时采样只有编号，
@@ -78,6 +83,7 @@ export function createDeliveryRoutes(
       const caller = fresh.data
       const r = await delivery.createTask(body.data, {
         caller,
+        ...(caller.kind === 'role' ? { recheck: () => confirmRoleRead(c, caller.principal) } : {}),
         ...(auth?.kind === 'wake' ? { wake: { task_id: auth.wake.task_id } } : {}),
       })
       const status = r.ok && r.data.created ? 201 : 200
