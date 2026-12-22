@@ -10,7 +10,7 @@
 | 绑定 token | `raindown hub token issue <actor>` 签发，`fht_` 前缀 | 固定为签发时绑定的 actor |
 | 唤醒绑定 token | 中枢在节点领到 supervisor 唤醒任务时签发，`fwk_` 前缀（见下文"唤醒绑定 token"） | 固定为 `supervisor`，绑定该次唤醒 |
 | 角色凭据 | 为角色（能领任务的身份，`config/principals/<标识>.yaml`）签发，`fhr_` 前缀 | 固定为 `role:<标识>` |
-| 接入密钥 | 为一个数据源签发给外部系统推数据用，`fhk_` 前缀（签发入口随数据源管理一起开放） | 固定为 `key:<编号>`，只能往签发时的那个数据源写数据 |
+| 接入密钥 | 为一个数据源签发给外部系统推数据用，`fhk_` 前缀（用 `raindown source key issue` 签发，见 [data-sources.md](data-sources.md)） | 固定为 `key:<编号>`，只能往签发时的那个数据源写数据 |
 
 绑定 token、角色凭据与接入密钥的记录保存在登记表 `state/hub-tokens.json`（0600），每条只有：
 `id`（`tok_` + 12 位十六进制）、`actor`、`sha256`（token 的摘要）、`issued_at`、`note`（可选）、
@@ -131,12 +131,14 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 - 少数格带条件：唤醒调用方取消任务时，取消的不是它自己建的任务，所以先撞上唤醒范围检查得 `scope_denied`；
   派工令牌读别的任务的事件得 `not_found`，读本任务自己的事件才是 200。
 - 角色这一列：能用的只有会话绑定、任务列表与详情、领取、上报、建交付任务、知识检索与知识读取这八个接口，
-  外加网络入口（`POST /v1/mcp` 成功；`GET /v1/mcp` 是 405，因为不开推送流）。网络入口那两行发的是合法的
+  写数据、查数据、列数据源这三个数据接口，外加网络入口（`POST /v1/mcp` 成功；`GET /v1/mcp` 是 405，因为不开推送流）。网络入口那两行发的是合法的
   `tools/list`，只有角色凭据能用；任何调用方带了 `Origin` 请求头都是 403 `origin_not_allowed`（表里没有单列，见下文）。
   知识读取在角色那一格是 `404 not_found`，是因为测试请求的条目对它不可见，与不存在相同。建交付任务那一格
-  是成功，因为测试里的角色开了建任务的能力；没开时返回 403 `forbidden`。
-- 接入密钥这一列：只能往签发时那个数据源写数据，写数据的接口还没开放，所以现在除健康检查外一律
-  403 `forbidden`，被拒时账本不变。
+  是成功，因为测试里的角色开了建任务的能力；没开时返回 403 `forbidden`。写数据、查数据那两格是成功，
+  因为测试里的角色开了 `data_put`、`data_query`，并且列在那个数据源的写入名单里。
+- 接入密钥这一列：只能往签发时那个数据源写数据（写数据那一格 200）；路径换成别的数据源是 403 `forbidden`，
+  数据源文件的项目或来源和签发时不一样了是 401 `unauthorized`。其余接口除健康检查外一律 403 `forbidden`，
+  被拒时账本不变。
 - 健康检查不需要凭据，所以所有格都是 200。
 
 <!-- 下面这张表由 bun run schemas:gen 从 packages/hub/test/guard-table.ts 生成，不要手改 -->
@@ -203,6 +205,15 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `merge-requests-create`<br>`POST /v1/merge-requests` | `400 invalid_arguments` | `400 invalid_arguments` | `400 invalid_arguments` | `403 scope_denied` | `400 invalid_arguments` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `supervisor-respond`<br>`POST /v1/supervisor/respond` | `400 invalid_arguments` | `400 invalid_arguments` | `400 invalid_arguments` | `403 scope_denied` | `400 invalid_arguments` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `leases-ack-reply`<br>`POST /v1/leases/:id/ack-reply` | `400 invalid_arguments` | `403 scope_denied` | `403 scope_denied` | `400 invalid_arguments` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `data-put`<br>`POST /v1/data/:source` | `200` | `403 forbidden` | `403 forbidden` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `200` | `200` | `401 unauthorized` |
+| `data-query`<br>`GET /v1/data/:source` | `200` | `403 forbidden` | `403 forbidden` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
+| `sources-list`<br>`GET /v1/sources` | `200` | `403 forbidden` | `403 forbidden` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
+| `sources-show`<br>`GET /v1/sources/:id` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `sources-add`<br>`POST /v1/sources` | `201` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `sources-edit`<br>`POST /v1/sources/:id` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `sources-remove`<br>`POST /v1/sources/:id/remove` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `source-keys-issue`<br>`POST /v1/sources/:id/keys` | `201` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `source-keys-revoke`<br>`POST /v1/source-keys/:key/revoke` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 <!-- 生成的表到此为止 -->
 
 ### 各身份的附加条件
@@ -285,7 +296,7 @@ MCP 层的限制（`raindown mcp` 的 actor 不能是 user 或保留身份、没
 | 凭据 | `state/hub.token`（降级声明身份），或派工、唤醒令牌文件 | 只读 `RAINDOWN_HUB_TOKEN_FILE` 指向的角色凭据文件 |
 | 中枢地址 | 仅派工配置了令牌文件时采用环境里的中枢地址，其余默认取数据目录配置 | 只取数据目录 `config/hub.yaml`，环境里的地址、身份、令牌、派工变量一律不起作用 |
 | 每个请求带的身份头 | `X-Raindown-Actor` | 只带 `X-Raindown-Expect-Role: <标识>`（中枢核对凭据确实属于这个角色，不符 403 `role_mismatch`），不带声明身份 |
-| 能用的工具 | 按会话绑定列出 | 固定六个：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；角色开了建任务能力时多一个 `task_create`。没有换手、签收、退回等工具 |
+| 能用的工具 | 按会话绑定列出 | 固定六个：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；角色开了哪项能力就多一个同名工具（`task_create`、`data_put`、`data_query`）。没有换手、签收、退回等工具 |
 
 - **凭据缺失不会改用本人的权限**：没配 `RAINDOWN_HUB_TOKEN_FILE`、文件读不到或内容不是角色凭据时，会话照常启动，
   但每次调用都在本机直接返回 `credential_missing`（不发请求）。角色文件被移走返回 `role_unavailable`，登记不存在或

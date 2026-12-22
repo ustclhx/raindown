@@ -1,0 +1,66 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/data-put.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "samples": {
+      "minItems": 1,
+      "maxItems": 100,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "description": "被测对象：1–64 个字母、数字或 ._:/-；不写表示数据源整体",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:/-]{1,64}$"
+          },
+          "observed_at": {
+            "description": "观测时间（ISO 8601）；早于中枢时间 7 天或晚于 5 分钟拒绝，缺省为收到的时间",
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "status": {
+            "description": "ok 正常、fail 失败",
+            "type": "string",
+            "enum": [
+              "ok",
+              "fail"
+            ]
+          },
+          "value": {
+            "description": "数值（有限数）",
+            "type": "number"
+          },
+          "fields": {
+            "description": "最多 16 个键，键 [a-z0-9_]{1,32}，值为数字、布尔或不超过 256 字的文字",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": [
+                "number",
+                "boolean",
+                "string"
+              ]
+            }
+          },
+          "text": {
+            "description": "原文，不超过 4096 字节",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "description": "一条采样；来源由数据源登记决定，请求里不能写"
+      }
+    }
+  },
+  "required": [
+    "samples"
+  ],
+  "additionalProperties": false,
+  "title": "POST /v1/data/:source 请求体",
+  "description": "一批采样，1–100 条，整批原子"
+}

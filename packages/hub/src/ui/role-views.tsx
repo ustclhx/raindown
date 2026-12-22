@@ -10,6 +10,8 @@ import {
   PICKUP_MINUTES_DEFAULT,
   PICKUP_MINUTES_MAX,
   PICKUP_MINUTES_MIN,
+  PRINCIPAL_CAPABILITIES,
+  type PrincipalCapability,
   type PrincipalKind,
   type RoleCredentialView,
   type RoleWakeView,
@@ -40,7 +42,11 @@ export const KIND_TEXT: Record<PrincipalKind, string> = {
   human: '人带着的 AI 工具（代你交结果）',
   automated: '自动化的 AI 工具（自己交结果）',
 }
-const CAPABILITY_TEXT: Record<string, string> = { task_create: '建交付任务' }
+const CAPABILITY_TEXT: Record<PrincipalCapability, string> = {
+  task_create: '建交付任务',
+  data_put: '往数据源写数据',
+  data_query: '查数据源的数据',
+}
 
 const TOOL_TEXT: Record<NetworkAgentTool, string> = {
   claude: 'Claude Code',
@@ -158,16 +164,18 @@ const RoleFields: FC<{
       </fieldset>
       <fieldset class="form-field" data-field="can">
         <legend>另外能做什么</legend>
-        <label for="r-can-task_create">
-          <input
-            type="checkbox"
-            id="r-can-task_create"
-            name="can"
-            value="task_create"
-            checked={values.can.includes('task_create')}
-          />
-          {CAPABILITY_TEXT.task_create}
-        </label>
+        {PRINCIPAL_CAPABILITIES.map((cap) => (
+          <label for={`r-can-${cap}`}>
+            <input
+              type="checkbox"
+              id={`r-can-${cap}`}
+              name="can"
+              value={cap}
+              checked={values.can.includes(cap)}
+            />
+            {CAPABILITY_TEXT[cap]}
+          </label>
+        ))}
         {withId ? null : <p class="help">{PERMISSION_NOTE}</p>}
         <Problems list={problems.get('can')} />
       </fieldset>
@@ -1442,7 +1450,9 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
                 <li>
                   另外能做什么：
                   {model.preview.can.length > 0
-                    ? model.preview.can.map((c) => CAPABILITY_TEXT[c] ?? c).join('、')
+                    ? model.preview.can
+                        .map((c) => CAPABILITY_TEXT[c as PrincipalCapability] ?? c)
+                        .join('、')
                     : '没有'}
                 </li>
                 <li>领取时长：{model.preview.claim_minutes} 分钟</li>

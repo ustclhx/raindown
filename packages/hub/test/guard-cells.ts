@@ -147,4 +147,42 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
     headers: MCP_ACCEPT,
   }),
   'mcp-stream': async () => ({ path: '/v1/mcp', headers: MCP_ACCEPT }),
+  // 数据源与采样（add-observations-and-triage 第 2 节）：本人、角色、接入密钥都用数据源 site。
+  'data-put': async () => post('/v1/data/site', { samples: [{ subject: 'home', status: 'ok' }] }),
+  'data-query': async () => ({ path: '/v1/data/site' }),
+  'sources-list': async () => ({ path: '/v1/sources' }),
+  'sources-show': async () => ({ path: '/v1/sources/site' }),
+  'sources-add': async (_h, caller) =>
+    post('/v1/sources', {
+      id: `new-${caller}-${Math.random().toString(36).slice(2, 8)}`,
+      name: '新数据源',
+      workspace: 'ws/demo',
+      origin: 'internal',
+    }),
+  'sources-edit': async () =>
+    post('/v1/sources/site', {
+      name: '站点',
+      workspace: 'ws/demo',
+      origin: 'internal',
+      writers: ['bot'],
+    }),
+  // 每格先由本人建一个，本人那格删掉它。
+  'sources-remove': async (h, caller) => {
+    const id = `gone-${caller}-${Math.random().toString(36).slice(2, 8)}`
+    const r = await h.user('/v1/sources', {
+      id,
+      name: '要删的',
+      workspace: 'ws/demo',
+      origin: 'internal',
+    })
+    if (r.status !== 201) throw new Error(`${r.status} ${r.text}`)
+    return post(`/v1/sources/${id}/remove`)
+  },
+  'source-keys-issue': async () => post('/v1/sources/site/keys'),
+  // 每格先由本人签一份，本人那格撤销它；守卫表那份接入密钥不动。
+  'source-keys-revoke': async (h) => {
+    const r = await h.user('/v1/sources/site/keys', {})
+    if (r.status !== 201) throw new Error(`${r.status} ${r.text}`)
+    return post(`/v1/source-keys/${r.body.data.key.id}/revoke`)
+  },
 }

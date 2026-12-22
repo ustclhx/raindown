@@ -221,11 +221,11 @@ describe('挂载守卫', () => {
   test('预期表里的路由挂上了（含与正式表同名的），守卫失败并写明怎么挪', async () => {
     const early = new Hono()
     early.post('/v1/suggestions', (c) => c.text('early'))
-    early.get('/v1/data/:name', (c) => c.text('early'))
+    early.get('/v1/reports/daily', (c) => c.text('early'))
     const routes = await startedRoutes([{ path: '/', app: early }])
     expect(registryProblems(routes, ENDPOINTS, PUBLIC_AND_WEB_ROUTES)).toEqual([
       pendingMountedProblem('suggestions-create', PENDING_ENDPOINTS['suggestions-create']),
-      pendingMountedProblem('data-query', PENDING_ENDPOINTS['data-query']),
+      pendingMountedProblem('reports-daily', PENDING_ENDPOINTS['reports-daily']),
     ])
     // 固定整句锁定提示。
     expect(
@@ -242,12 +242,12 @@ describe('挂载守卫', () => {
     expect(
       pendingTableProblems(ENDPOINTS, PENDING_ENDPOINTS, GUARD_TABLE, PENDING_GUARD_TABLE),
     ).toEqual([])
-    expect(Object.keys(PENDING_ENDPOINTS)).toHaveLength(17)
+    expect(Object.keys(PENDING_ENDPOINTS)).toHaveLength(8)
     // 一行同时放进 ENDPOINTS 与预期表。
-    const both = { ...ENDPOINTS, 'data-put': PENDING_ENDPOINTS['data-put'] }
+    const both = { ...ENDPOINTS, 'sources-probe': PENDING_ENDPOINTS['sources-probe'] }
     expect(pendingTableProblems(both, PENDING_ENDPOINTS, GUARD_TABLE, PENDING_GUARD_TABLE)).toEqual(
       [
-        '接口 data-put 同时在 ENDPOINTS 和 PENDING_ENDPOINTS：已经挂载的话，把它从 PENDING_ENDPOINTS 挪进 ENDPOINTS、把 PENDING_GUARD_TABLE 的同名行挪进 GUARD_TABLE，再运行 bun run schemas:gen；没挂载就从 ENDPOINTS 删掉',
+        '接口 sources-probe 同时在 ENDPOINTS 和 PENDING_ENDPOINTS：已经挂载的话，把它从 PENDING_ENDPOINTS 挪进 ENDPOINTS、把 PENDING_GUARD_TABLE 的同名行挪进 GUARD_TABLE，再运行 bun run schemas:gen；没挂载就从 ENDPOINTS 删掉',
       ],
     )
     // 守卫期望同时放进两张守卫表。

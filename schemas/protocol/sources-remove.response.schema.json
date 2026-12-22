@@ -1,0 +1,41 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/sources-remove.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,31}$",
+          "description": "数据源标识，也是文件名 config/sources/<标识>.yaml"
+        },
+        "revoked_keys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^tok_[0-9a-f]{12}$",
+            "description": "接入密钥的编号（不是密钥本身）"
+          },
+          "description": "随数据源一起撤销的接入密钥"
+        }
+      },
+      "required": [
+        "id",
+        "revoked_keys"
+      ],
+      "additionalProperties": false,
+      "title": "POST /v1/sources/:id/remove"
+    }
+  },
+  "required": [
+    "ok",
+    "data"
+  ],
+  "additionalProperties": false
+}

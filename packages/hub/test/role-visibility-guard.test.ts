@@ -64,6 +64,12 @@ const SCOPED_CASES: Readonly<Record<string, string>> = {
   'kb-get': '别的项目的条目、日志与不存在的条目逐字节相同',
   mcp: '网络入口本身不读写数据：工具调用用同一份凭据重走上面各接口，可见范围与直接调用相同（mcp-entry-parity.test.ts 逐字比较两个入口）',
   'mcp-stream': '不开推送流：角色得到 405，不返回任何数据',
+  'data-put':
+    '列在写入名单、开了 data_put、来源与能否读外部内容相符的角色写成功；看不到的数据源与不存在逐字节相同（404）、看得到不能写 403 source_not_writable，行数不变（data-put.test.ts）',
+  'data-query':
+    '开了 data_query、项目在范围内的角色查得到；外部数据源而角色不能读外部内容、项目不在范围、不存在三者返回体逐字相同（data-query.test.ts）',
+  'sources-list':
+    '只列角色能读或能写的数据源；只能写不能查的不给状态；看不到的不出现（data-query.test.ts）',
 }
 
 const scopedHint = (name: string) =>
@@ -120,7 +126,7 @@ const POSITIVE_ELSEWHERE: Readonly<Record<string, readonly [string, string]>> = 
 }
 
 describe('守卫自检', () => {
-  test('两张表与 ENDPOINTS 双向一致；scoped 的恰好是规定的八个加网络入口两个', () => {
+  test('两张表与 ENDPOINTS 双向一致；scoped 的恰好是规定的十一个加网络入口两个', () => {
     expect(guardProblems(ENDPOINTS, GUARD_TABLE, SCOPED_CASES)).toEqual([])
     expect(
       Object.entries(ENDPOINTS)
@@ -294,7 +300,7 @@ describe('接口 × 身份（真实中枢，九种调用方）', () => {
       '记录 1，读体 false，读到字节 false，处理 0，内部 0，说明 不开推送流'
     expect(entryCells).toEqual(expectedCells)
     // 角色那格的 200 不只是状态码：合法的 tools/list 结果、带回请求 id、工具清单非空且是这个角色该有的
-    // （六个基础工具，开了建任务能力多 task_create）。
+    // （六个基础工具，开了建任务、记录数据、查数据的能力多 task_create、data_put、data_query）。
     expect(roleList?.body.jsonrpc).toBe('2.0')
     expect(roleList?.body.id).toBe(MCP_LIST_ID)
     const names = (roleList?.body.result?.tools ?? []).map((t: { name: string }) => t.name)
@@ -306,6 +312,8 @@ describe('接口 × 身份（真实中枢，九种调用方）', () => {
       'kb_search',
       'kb_get',
       'task_create',
+      'data_put',
+      'data_query',
     ])
   }, 120_000)
 

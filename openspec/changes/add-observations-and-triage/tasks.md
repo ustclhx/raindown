@@ -100,14 +100,14 @@
 
 ## 2. 数据源管理与收数据口（难）
 
-- [ ] 2.1 `core/src/sources/write.ts`：照 `principals/write.ts`（排他写或改名、`config/` 提交、失败恢复、写锁）；跨文件检查（D2）；`workspace`、`origin` 官方入口不能改；删除先撤密钥再删文件；`source_in_use`。验证：`data-sources`"建一个探测数据源""外部数据源配了不能读外部内容的写入者"（用测试夹具写的外读角色文件）、"删除被规则引用的数据源""删除数据源""官方入口改项目"有测试；写失败时原文件与 `config/` 提交都不变。
-- [ ] 2.2 操作 `source_list/show/add/edit/remove`、`source_key_issue/revoke`（本人专用加 `userOnly`）；接口挂载（`POST /v1/sources/:id`、`POST /v1/sources/:id/remove`、`POST /v1/source-keys/:key/revoke`），预期表的行移进 `ENDPOINTS`；命令行 `raindown source …`；策略 `source.manage`；`docs/` 写本节命令。验证：守卫这几行实测；`policy-engine` 中 `source`、`data put` 部分有测试。
-- [ ] 2.3 接入密钥签发与撤销：唯一入口 `POST /v1/sources/:id/keys`，记下快照，明文只在一次性结果里出现、落盘 0600；`--json` 返回编号与凭据文件路径；撤销先在内存生效。验证：`data-sources`"用密钥读任务""撤销后推送""重启后密钥仍有效"有测试；文件权限断言。
-- [ ] 2.4 收数据口 `POST /v1/data/:source`：三种写入身份、开始时记下写入者种类与数据源快照、读完请求体再核（撤销、删源、改来源、移出项目；用 `sameSourceIdentity`）、整批原子、256 KiB、看不到 404、`source_not_writable`；采样写身份快照；同步判定入口留空（4 接线）。操作 `data_put` 与 `raindown data put`；角色文件接受 `data_put`、`data_query`（`write.ts` 往返不丢字段）。验证：`data-sources`"本人用命令行推一条""一批里有一条不合法""不在写入名单的角色"有测试；慢请求途中撤销密钥、改来源各一例，整批拒绝、行数不变；反例：途中改了又改回（A→B→A）照常写入。
-- [ ] 2.5 来源不能伪造（D3 四条，逐条一组，被拒时断言行数与账本序号不变）。验证：`data-sources`"伪装成内部来源""角色绕道写内部"（外读角色用测试夹具文件）、"手改来源""删掉后换项目同名重建"有测试。
-- [ ] 2.6 查数据 `GET /v1/data/:source`、`data_query`、`raindown data query`：读时过滤、快照一致、P5、游标带（库标识，行号）且库标识变了返回 400、原文进 `data` 并用 1A 的清洗与包裹输出、每页 50 条与 64 KiB 含包裹。验证：`data-sources`"不能读外部内容的角色查外部数据源"（两次 404 返回体除请求编号外逐字相同，先断言非空）、"原文被包住"（本人查）有测试。
-- [ ] 2.7 列数据源 `GET /v1/sources` 的角色范围。验证：`role-visibility`"不能读外部内容的角色查外部数据源"列表部分有测试。
-- [ ] 2.8 启动前清除（`run.ts` 里监听之前）与 `data:purge` 每小时登记（零删除也截断）。验证：`data-sources`"到了保留期""中枢停着时到期""超过最多条数"、`hub-daemon`"停机期间过期""采样文件被删"有测试；"到了保留期"的备份断言：备份文件存在、能打开、含一条已知账本事件、搜不到标记串；监听之前直接查表确认已删；`data-sources`"长读者不拖住签收"有测试（反例：维护期用默认忙等时签收超时，测试必须能区分）。
+- [x] 2.1 `core/src/sources/write.ts`：照 `principals/write.ts`（排他写或改名、`config/` 提交、失败恢复、写锁）；跨文件检查（D2）；`workspace`、`origin` 官方入口不能改；删除先撤密钥再删文件；`source_in_use`。验证：`data-sources`"建一个探测数据源""外部数据源配了不能读外部内容的写入者"（用测试夹具写的外读角色文件）、"删除被规则引用的数据源""删除数据源""官方入口改项目"有测试；写失败时原文件与 `config/` 提交都不变。
+- [x] 2.2 操作 `source_list/show/add/edit/remove`、`source_key_issue/revoke`（本人专用加 `userOnly`）；接口挂载（`POST /v1/sources/:id`、`POST /v1/sources/:id/remove`、`POST /v1/source-keys/:key/revoke`），预期表的行移进 `ENDPOINTS`；命令行 `raindown source …`；策略 `source.manage`；`docs/` 写本节命令。验证：守卫这几行实测；`policy-engine` 中 `source`、`data put` 部分有测试。
+- [x] 2.3 接入密钥签发与撤销：唯一入口 `POST /v1/sources/:id/keys`，记下快照，明文只在一次性结果里出现、落盘 0600；`--json` 返回编号与凭据文件路径；撤销先在内存生效。验证：`data-sources`"用密钥读任务""撤销后推送""重启后密钥仍有效"有测试；文件权限断言。
+- [x] 2.4 收数据口 `POST /v1/data/:source`：三种写入身份、开始时记下写入者种类与数据源快照、读完请求体再核（撤销、删源、改来源、移出项目；用 `sameSourceIdentity`）、整批原子、256 KiB、看不到 404、`source_not_writable`；采样写身份快照；同步判定入口留空（4 接线）。操作 `data_put` 与 `raindown data put`；角色文件接受 `data_put`、`data_query`（`write.ts` 往返不丢字段）。验证：`data-sources`"本人用命令行推一条""一批里有一条不合法""不在写入名单的角色"有测试；慢请求途中撤销密钥、改来源各一例，整批拒绝、行数不变；反例：途中改了又改回（A→B→A）照常写入。
+- [x] 2.5 来源不能伪造（D3 四条，逐条一组，被拒时断言行数与账本序号不变）。验证：`data-sources`"伪装成内部来源""角色绕道写内部"（外读角色用测试夹具文件）、"手改来源""删掉后换项目同名重建"有测试。
+- [x] 2.6 查数据 `GET /v1/data/:source`、`data_query`、`raindown data query`：读时过滤、快照一致、P5、游标带（库标识，行号）且库标识变了返回 400、原文进 `data` 并用 1A 的清洗与包裹输出、每页 50 条与 64 KiB 含包裹。验证：`data-sources`"不能读外部内容的角色查外部数据源"（两次 404 返回体除请求编号外逐字相同，先断言非空）、"原文被包住"（本人查）有测试。
+- [x] 2.7 列数据源 `GET /v1/sources` 的角色范围。验证：`role-visibility`"不能读外部内容的角色查外部数据源"列表部分有测试。
+- [x] 2.8 启动前清除（`run.ts` 里监听之前）与 `data:purge` 每小时登记（零删除也截断）。验证：`data-sources`"到了保留期""中枢停着时到期""超过最多条数"、`hub-daemon`"停机期间过期""采样文件被删"有测试；"到了保留期"的备份断言：备份文件存在、能打开、含一条已知账本事件、搜不到标记串；监听之前直接查表确认已删；`data-sources`"长读者不拖住签收"有测试（反例：维护期用默认忙等时签收超时，测试必须能区分）。
 
 **完成标准**：`data-sources` 本节上线的场景有测试（探测归 3、判定失败归 4、真实外读角色归 5）；守卫表本节接口实测；`automation-not-enabled.test.ts` 改用真实收数据口后仍通过。
 

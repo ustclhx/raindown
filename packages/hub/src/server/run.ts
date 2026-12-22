@@ -8,6 +8,7 @@ import {
   type HubStatusData,
   inboxActRequest,
   listPrincipals,
+  listSources,
   loadChannelsConfig,
   loadHubConfig,
   loadPrincipal,
@@ -36,6 +37,9 @@ import {
 } from '../channels/telegram/plugin.ts'
 import { createTelegramRoutes } from '../channels/telegram/routes.ts'
 import type { ChannelSpec } from '../channels/types.ts'
+import { type ObservationsStore, observationsPath, openObservations } from '../data/observations.ts'
+import { createDataRoutes } from '../data/routes.ts'
+import { createSourceService } from '../data/sources.ts'
 import { startClaimExpiry } from '../delivery/expiry.ts'
 import { createDeliveryRoutes } from '../delivery/routes.ts'
 import { createDeliveryService, createRejectionLog } from '../delivery/service.ts'
@@ -190,6 +194,32 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   let inboxActions: InboxActionDeps | undefined
   let policiesService: PolicyService | undefined
   let ledger: LedgerStore | undefined
+  /** 采样数据文件（add-observations-and-triage D5）：监听之前打开并清除一次，停机时最后关。 */
+  let observations: ObservationsStore | undefined
+  const activeObservations = () => {
+    if (!observations) throw new Error('采样数据文件尚未打开')
+    return observations
+  }
+  /** 清除过期与超量的采样：按此刻合法的数据源文件取最多条数。 */
+  const purgeObservations = async () => {
+    if (!observations) return
+    const { entries } = await listSources(options.home)
+    const r = observations.purge(
+      entries.flatMap((e) =>
+        e.ok
+          ? [
+              {
+                id: e.source.id,
+                workspace: e.source.workspace,
+                origin: e.source.origin,
+                max_samples: e.source.max_samples,
+              },
+            ]
+          : [],
+      ),
+    )
+    if (!r.truncated) logger.warn('采样数据文件清除后没能截断预写日志，下次清除时再试')
+  }
   let config: HubConfig | undefined
   let protocol: NodeProtocol | undefined
   /** supervisor 的提问、任务提案与决策回看（add-m1-supervisor 4.4–4.7）。 */
@@ -241,6 +271,12 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         now: () => clock.now(),
         redact: redactor.redact,
       })
+      // 采样数据文件：开始接请求之前打开，并先清除一次（补上停机期间到期的）。
+      observations = await openObservations(observationsPath(options.home), {
+        now: () => clock.now(),
+        logger,
+      })
+      await purgeObservations()
       policiesService = createPolicyService({ home: options.home, ledger, clock, logger })
       // 策略文件错误由 status 报告；后续判定继续失败关闭，定期检查会重试。
       const initialPolicies = await policiesService.load()
@@ -434,8 +470,28 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         now: () => clock.now(),
         ...(wake ? { wakes: wake.sender } : {}),
       })
+      // 数据源与采样（add-observations-and-triage 第 2 节）：读外部内容的证据取自角色服务（D11）。
+      const readsExternal = (id: string) => principals.evidence(id)?.reads_external === true
+      const sources = createSourceService({
+        home: options.home,
+        tokens,
+        store: activeObservations,
+        readsExternal,
+        now: () => clock.now(),
+      })
       const mount = [
         { path: '/', app: status },
+        {
+          path: '/',
+          app: createDataRoutes({
+            home: options.home,
+            tokens,
+            sources,
+            store: activeObservations,
+            readsExternal,
+            now: () => clock.now(),
+          }),
+        },
         { path: '/', app: createPrincipalRoutes(principals, trials) },
         { path: '/', app: createTaskRoutes({ ledger, tasks, logger }) },
         { path: '/', app: createDeliveryRoutes(delivery, ledger) },
@@ -533,6 +589,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       protocol?.stop()
       stopWatch?.()
       secrets.close()
+      observations?.close()
+      observations = undefined
       // 账本写入端的 redact 仍直接持有名单；这里只撤下 core 正则之前的全局名单。
       unregister()
     },
@@ -596,6 +654,11 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
     home: options.home,
     ...(options.logger ? { logger: options.logger } : {}),
   })
+  // 采样每小时清除一次（D5）；启动时已在监听之前清过。
+  const dataRules = scheduler.setInternalRules('data:', [
+    { id: 'data:purge', cron: '7 * * * *', onFire: () => purgeObservations() },
+  ])
+  if (!dataRules.ok) logger.warn('采样定时清除没有登记上', dataRules.error)
   const activeLedger = ledger
   // 代回复先于唤醒调度器与收件箱启动：判定中的卡住要先挡住推送，调度器的 onReplyUnavailable 要能转交。
   delegation?.start()

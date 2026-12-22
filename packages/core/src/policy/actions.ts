@@ -38,6 +38,13 @@ export const COMMAND_ACTION_MAPPINGS: readonly CommandActionMapping[] = [
   { prefix: ['raindown', 'role', 'trial'], action: 'role.manage' },
   // 试一次叫醒（add-bot-access D17）：会让中枢按角色文件发请求或运行命令。
   { prefix: ['raindown', 'role', 'wake'], action: 'role.manage' },
+  // 数据源管理与写数据（add-observations-and-triage 设计"策略"一段）：list、show、data query 是只读命令，不算。
+  { prefix: ['raindown', 'source', 'add'], action: 'source.manage' },
+  { prefix: ['raindown', 'source', 'edit'], action: 'source.manage' },
+  { prefix: ['raindown', 'source', 'remove'], action: 'source.manage' },
+  { prefix: ['raindown', 'source', 'probe'], action: 'source.manage' },
+  { prefix: ['raindown', 'source', 'key'], action: 'source.manage' },
+  { prefix: ['raindown', 'data', 'put'], action: 'data.put' },
   // 管理命令：中枢、token、策略、守护进程、MCP 服务、节点与初始化（raindown secrets 已映射为受保护的 secrets）。
   { prefix: ['raindown', 'hub'], action: 'raindown.admin' },
   { prefix: ['raindown', 'policy'], action: 'raindown.admin' },
@@ -103,6 +110,13 @@ export const RAINDOWN_TOOL_ACTIONS: Readonly<Record<string, string>> = {
   role_credential_revoke: 'role.manage',
   role_trial_start: 'role.manage',
   role_wake_test: 'role.manage',
+  // 数据源管理（add-observations-and-triage）：本人专用、不生成工具，识别给托管执行器的预检用。
+  source_add: 'source.manage',
+  source_edit: 'source.manage',
+  source_remove: 'source.manage',
+  source_key_issue: 'source.manage',
+  source_key_revoke: 'source.manage',
+  data_put: 'data.put',
 }
 
 /**

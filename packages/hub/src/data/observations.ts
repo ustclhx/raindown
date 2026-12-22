@@ -25,7 +25,7 @@ import type { HubLogger } from '../server/maintenance.ts'
  * - 读取一律带 `expires_at > now` 与身份快照一致的条件：过期没清的行、身份变了的数据源的行都读不到。
  * - 连接一直开着 `secure_delete`；清除（零删除也一样）后 `wal_checkpoint(TRUNCATE)` 并检查返回行，忙就留到下次。
  *
- * 本节只有建库、写读与清除函数，不接定时、不接接口（第 2 节接）。
+ * 收数据口、查数据与定时清除在 `routes.ts` 与 `run.ts`（第 2 节）。
  */
 
 /** 采样数据文件的位置：`state/observations.db`。 */

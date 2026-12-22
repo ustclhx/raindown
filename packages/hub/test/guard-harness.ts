@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -99,8 +99,19 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     join(home, 'config', 'roles', 'dev.yaml'),
     'name: dev\nexecutor: fake\nprompt: 测试\n',
   )
-  // 角色开了建任务的能力：守卫表里建任务那格验角色写成功（add-role-claims 第 5 节）。
-  writePrincipal(home, GUARD_ROLE, { name: '自动评审', kind: 'automated', can: ['task_create'] })
+  // 角色开了建任务、记录数据、查数据的能力：守卫表里这几格验角色成功（add-role-claims 第 5 节、
+  // add-observations-and-triage 第 2 节）。
+  writePrincipal(home, GUARD_ROLE, {
+    name: '自动评审',
+    kind: 'automated',
+    can: ['task_create', 'data_put', 'data_query'],
+  })
+  // 接入密钥的数据源：角色 bot 在写入名单里。
+  mkdirSync(join(home, 'config', 'sources'), { recursive: true })
+  writeFileSync(
+    join(home, 'config', 'sources', `${GUARD_KEY_SOURCE.id}.yaml`),
+    `name: 站点\nworkspace: ${GUARD_KEY_SOURCE.workspace}\norigin: ${GUARD_KEY_SOURCE.origin}\nwriters: [${GUARD_ROLE}]\n`,
+  )
   writePrincipal(home, GUARD_WAKE_ROLE, {
     name: '收通知的',
     kind: 'automated',

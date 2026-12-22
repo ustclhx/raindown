@@ -251,25 +251,26 @@ describe('13 个错误码（D17）', () => {
   })
 })
 
-describe('17 个接口的预期表（D17）', () => {
-  test('17 行、都不在 ENDPOINTS；每行有请求或响应模式与错误码，错误码都登记过', () => {
+describe('预期表（D17 里还没挂载的接口）', () => {
+  test('8 行（第 2 节挂了 9 个）、都不在 ENDPOINTS；每行有请求或响应模式与错误码，错误码都登记过', () => {
     const names = Object.keys(PENDING_ENDPOINTS)
-    expect(names).toHaveLength(17)
+    expect(names).toHaveLength(8)
     expect(names.filter((n) => Object.hasOwn(ENDPOINTS, n))).toEqual([])
     for (const [name, def] of Object.entries(PENDING_ENDPOINTS)) {
       expect(`${name} ${def.method === 'GET' || def.method === 'POST'}`).toBe(`${name} true`)
       for (const code of def.errors) expect(Object.hasOwn(PROTOCOL_ERRORS, code)).toBe(true)
     }
-    // 13 个新码每个至少出现在一个接口里，或是只在领取与自动化里出现的那几个。
+    // 13 个新码每个至少出现在一个接口里，或是只在领取与自动化里出现的那几个，或已随第 2 节挂载的接口用上。
     const used = new Set<string>(Object.values(PENDING_ENDPOINTS).flatMap((d) => [...d.errors]))
     const elsewhere = ['readonly_task', 'review_conflict', 'group_busy', 'evidence_not_passed']
+    elsewhere.push('source_not_writable', 'source_in_use')
     expect(OBSERVATION_ERROR_CODES.filter((c) => !used.has(c) && !elsewhere.includes(c))).toEqual(
       [],
     )
   })
 
   test('实际请求样例：收数据、查数据（游标与上限）、建议候选参数、批准、日报、取证确认', () => {
-    const P = PENDING_ENDPOINTS
+    const P = { ...ENDPOINTS, ...PENDING_ENDPOINTS }
     expect(
       P['data-put'].request.safeParse({
         samples: [{ subject: 'home', status: 'fail', value: 503 }],
@@ -340,7 +341,7 @@ describe('17 个接口的预期表（D17）', () => {
   })
 
   test('实际响应样例：日报复用事件载荷、取证状态、探测结果', () => {
-    const P = PENDING_ENDPOINTS
+    const P = { ...ENDPOINTS, ...PENDING_ENDPOINTS }
     const ref = { lib: '0123456789abcdef', row: 1 }
     const sample = {
       ref,

@@ -58,6 +58,17 @@ const SAMPLES: Record<string, Record<string, string>> = {
   role_trial_start: { id: 'bot-guard' },
   role_trial_show: { id: 'bot-guard', run: 'tr-0123456789ab' },
   role_wake_test: { id: 'bot-guard' },
+  source_show: { id: 'site-guard' },
+  source_add: {
+    id: 'site-guard',
+    name: '守卫数据源',
+    workspace: 'ws/product-res',
+    origin: 'internal',
+  },
+  source_edit: { id: 'site-guard', name: '改名' },
+  source_remove: { id: 'site-guard' },
+  source_key_issue: { id: 'site-guard', note: '给订阅系统用' },
+  source_key_revoke: { key: ['tok', '0123456789ab'].join('_') },
 }
 
 const userOnlyOps = (ops: readonly Operation<never, unknown>[] = operations) =>
@@ -102,7 +113,23 @@ afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c()
 })
 
-/** 临时 home 加一个记录请求的假中枢（一律回 403 错误体，只看请求打到了哪个接口）。 */
+const SOURCE_DETAIL = {
+  id: 'site-guard',
+  file: 'config/sources/site-guard.yaml',
+  source: {
+    name: '守卫数据源',
+    workspace: 'ws/product-res',
+    origin: 'internal',
+    retention_days: 7,
+    max_samples: 10000,
+  },
+  problems: [],
+  status: null,
+  keys: [],
+  used_by: [],
+}
+
+/** 临时 home 加一个记录请求的假中枢（除修改数据源前的那次读取外一律回 403 错误体，只看请求打到了哪个接口）。 */
 async function setup(): Promise<{ home: string; requests: Recorded[] }> {
   const home = await initTempHome('raindown-user-only-')
   cleanups.push(() => rmSync(join(home, '..'), { recursive: true, force: true }))
@@ -111,6 +138,12 @@ async function setup(): Promise<{ home: string; requests: Recorded[] }> {
     req.resume()
     req.on('end', () => {
       requests.push({ method: req.method ?? '', url: req.url ?? '' })
+      // 修改数据源先读现在的内容：给这一个读取回一份合法的数据源，修改才会接着发出去。
+      if (req.method === 'GET' && req.url === '/v1/sources/site-guard') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ ok: true, data: SOURCE_DETAIL }))
+        return
+      }
       res.writeHead(403, { 'Content-Type': 'application/json' })
       res.end(
         JSON.stringify({ ok: false, error: { kind: 'failure', code: 'stub', message: 'stub' } }),
@@ -246,6 +279,13 @@ describe('本人专用守卫', () => {
       role_trial_show: ['role-trials-show'],
       // 试一次叫醒（add-bot-access 3B-1）。
       role_wake_test: ['role-wake-test'],
+      // 数据源管理（add-observations-and-triage 第 2 节）：修改先经 sources-show 取现在的内容，再整份提交。
+      source_show: ['sources-show'],
+      source_add: ['sources-add'],
+      source_edit: ['sources-show', 'sources-edit'],
+      source_remove: ['sources-remove'],
+      source_key_issue: ['source-keys-issue'],
+      source_key_revoke: ['source-keys-revoke'],
     })
     const hit = new Set(Object.values(hits).flat())
     expect(flagged(ENDPOINTS).sort()).toEqual(
@@ -265,6 +305,12 @@ describe('本人专用守卫', () => {
         'role-trials-create',
         'role-trials-show',
         'role-wake-test',
+        'sources-show',
+        'sources-add',
+        'sources-edit',
+        'sources-remove',
+        'source-keys-issue',
+        'source-keys-revoke',
       ].sort(),
     )
     expect(flagged(ENDPOINTS).filter((name) => hit.has(name))).toEqual(flagged(ENDPOINTS))

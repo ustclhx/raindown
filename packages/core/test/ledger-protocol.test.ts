@@ -484,11 +484,20 @@ describe('端点清单与 JSON Schema 导出', () => {
       'POST /v1/merge-requests',
       'POST /v1/supervisor/respond',
       'POST /v1/leases/:id/ack-reply',
+      'POST /v1/data/:source',
+      'GET /v1/data/:source',
+      'GET /v1/sources',
+      'GET /v1/sources/:id',
+      'POST /v1/sources',
+      'POST /v1/sources/:id',
+      'POST /v1/sources/:id/remove',
+      'POST /v1/sources/:id/keys',
+      'POST /v1/source-keys/:key/revoke',
     ])
     expect(Object.values(ENDPOINTS).filter((d) => !d.auth)).toHaveLength(1)
   })
 
-  test('每个接口都声明角色凭据能否调用；按范围放行的只有十个（add-role-claims D4，add-bot-access 加网络入口两条）', () => {
+  test('每个接口都声明角色凭据能否调用；按范围放行的只有十三个（add-role-claims D4，add-bot-access 加网络入口两条，add-observations-and-triage 加数据三条）', () => {
     for (const def of Object.values(ENDPOINTS)) {
       expect(ENDPOINT_ROLE_ACCESS).toContain(def.role)
     }
@@ -507,6 +516,9 @@ describe('端点清单与 JSON Schema 导出', () => {
         'kb-get',
         'mcp',
         'mcp-stream',
+        'data-put',
+        'data-query',
+        'sources-list',
       ].sort(),
     )
   })

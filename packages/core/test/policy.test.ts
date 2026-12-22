@@ -1332,6 +1332,55 @@ describe('交付任务的策略识别（add-delivery-tasks D13）', () => {
     ).toMatchObject({ level: 'draft-approve', actions: [{ guarded: true }] })
   })
 
+  test('数据源写命令识别为受保护的 source.manage、写数据为 data.put：通配 auto 交给使用者，精确规则才放行（add-observations-and-triage）', () => {
+    const cases: [string, string][] = [
+      [
+        'raindown source add site --name 官网 --workspace ws/demo --origin internal',
+        'source.manage',
+      ],
+      ['raindown source edit site --name 新名字', 'source.manage'],
+      ['raindown source remove site', 'source.manage'],
+      ['raindown source probe site', 'source.manage'],
+      ['raindown source key issue site', 'source.manage'],
+      ['raindown source key revoke tok_000000000001', 'source.manage'],
+      ['raindown data put feed --status fail --text 第一条', 'data.put'],
+      ['npx raindown --actor user data put feed --status ok', 'data.put'],
+    ]
+    for (const [command, action] of cases) {
+      expect(classifyAction({ tool: 'Bash', command })).toEqual(['tool:Bash', action])
+      expect(judge([rule('*', 'tool:Bash')], { tool: 'Bash', command }).level).toBe('user')
+      for (const rules of [[rule('*', '*')], [rule('dev', '*')], [rule('*', action)]]) {
+        expect(judge(rules, { tool: 'Bash', command }).level).toBe('draft-approve')
+      }
+      expect(
+        judge([rule('dev', action), rule('dev', 'tool:Bash')], { tool: 'Bash', command }).level,
+      ).toBe('auto')
+    }
+    // 只读命令不产生动作。
+    for (const command of [
+      'raindown source list',
+      'raindown source show site',
+      'raindown data query feed',
+    ]) {
+      expect(classifyAction({ tool: 'Bash', command })).toEqual(['tool:Bash'])
+    }
+    expect(GUARDED_ACTIONS).toContain('source.manage')
+    expect(GUARDED_ACTIONS).toContain('data.put')
+    for (const tool of [
+      'source_add',
+      'source_edit',
+      'source_remove',
+      'source_key_issue',
+      'source_key_revoke',
+    ]) {
+      expect(RAINDOWN_TOOL_ACTIONS[tool]).toBe('source.manage')
+    }
+    expect(RAINDOWN_TOOL_ACTIONS.data_put).toBe('data.put')
+    for (const tool of ['source_list', 'source_show', 'data_query']) {
+      expect(RAINDOWN_TOOL_ACTIONS[tool]).toBeUndefined()
+    }
+  })
+
   test('跑试单是受保护的 role.manage：命令与工具名都识别出来，通配 auto 交给使用者，精确规则才放行（add-role-claims 6.7）', () => {
     const command = 'raindown role trial start bot-a'
     const viaTool = { tool: 'mcp__raindown__role_trial_start' }
