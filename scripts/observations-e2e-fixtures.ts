@@ -1,0 +1,678 @@
+/**
+ * 监测与分诊不开模型的端到端测试（add-observations-and-triage 第 11 节）的共用部分。不是测试文件。
+ *
+ * - 隔离：沿用 `bot-access-e2e-fixtures.ts` 的沙盒（`mkdtemp` 根目录、假主目录、显式环境、进程组清单与看门进程）。
+ *   数据目录由真实的 `raindown init` 建，中枢由 `observations-e2e-hub.ts` 起（同一个 `runHub`，只多传假时钟）。
+ * - 计数器：`PATH` 最前面放假的 `claude`、`codex`（被调用时往标记文件追加一行），只放进子进程的环境；
+ *   叫醒接收端按路径计数；派工（`lease.granted`）与主管唤醒（`supervisor.wake_started`）读账本。
+ * - 输出：子进程的输出只收在内存里，不打印；等待超时只报固定说明。断言只比较状态码、错误码、计数和布尔值。
+ */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { openDatabase, raindownPaths } from '../packages/core/src/index.ts'
+import { type ProbeTarget, startTarget } from '../packages/hub/test/probe-target.ts'
+import {
+  BUN,
+  CLI_MAIN,
+  createSandbox,
+  freePort,
+  type Json,
+  type Proc,
+  type Sandbox,
+  WaitTimeout,
+  waitFor,
+} from './bot-access-e2e-fixtures.ts'
+
+export { type Json, waitFor }
+
+export const HUB_LAUNCHER = join(import.meta.dir, 'observations-e2e-hub.ts')
+export const WS = 'ws/demo'
+export const MIN = 60_000
+export const HOUR = 60 * MIN
+export const DAY = 24 * HOUR
+/** 与沙盒相同的固定时区（`bot-access-e2e-fixtures.ts` 的 TZ）：本地日期与 08:30 都按它算。 */
+export const TZ_OFFSET_MS = 8 * HOUR
+
+/** 本地（Asia/Shanghai）某日某时的毫秒时刻。 */
+export const local = (y: number, mo: number, d: number, h = 0, mi = 0, s = 0) =>
+  Date.UTC(y, mo - 1, d, h, mi, s) - TZ_OFFSET_MS
+/** 毫秒时刻对应的本地日期 `YYYY-MM-DD`。 */
+export const localDate = (t: number) => new Date(t + TZ_OFFSET_MS).toISOString().slice(0, 10)
+
+export interface LedgerRow {
+  seq: number
+  ts: string
+  type: string
+  actor: string
+  task_id: string | null
+  workspace: string | null
+  payload: Json
+}
+
+/** 叫醒接收端：按路径计数，记下鉴权是否等于期望（只记布尔值）。 */
+export interface Receiver {
+  port: number
+  url(key: string): string
+  count(key: string): number
+  authMatches(key: string): (boolean | null)[]
+  expectAuth(key: string, value: string | null): void
+  stop(): void
+}
+
+export function startReceiver(): Receiver {
+  const got = new Map<string, (boolean | null)[]>()
+  const expected = new Map<string, string | null>()
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch: async (req) => {
+      const key = new URL(req.url).pathname.slice(1)
+      await req.arrayBuffer()
+      const want = expected.get(key)
+      const auth = req.headers.get('authorization')
+      const list = got.get(key) ?? []
+      list.push(want === undefined ? null : auth === (want === null ? null : `Bearer ${want}`))
+      got.set(key, list)
+      return new Response(null, { status: 200 })
+    },
+  })
+  const port = server.port as number
+  return {
+    port,
+    url: (key) => `http://127.0.0.1:${port}/${key}`,
+    count: (key) => got.get(key)?.length ?? 0,
+    authMatches: (key) => [...(got.get(key) ?? [])],
+    expectAuth: (key, value) => {
+      expected.set(key, value)
+    },
+    stop: () => server.stop(true),
+  }
+}
+
+/** 可切换状态码的靶子；回的内容里带一个运行时拼出的标记串。 */
+export interface Target extends ProbeTarget {
+  status(code: number): void
+  /** 回的内容里的标记串（只用来算布尔值）。 */
+  mark: string
+}
+
+export async function target(status = 200, mark = ''): Promise<Target> {
+  let code = status
+  const t = await startTarget((_q, res) => {
+    res.statusCode = code
+    res.end(mark === '' ? 'ok' : `${mark} body`)
+  })
+  return Object.assign(t, {
+    status(n: number) {
+      code = n
+    },
+    mark,
+  })
+}
+
+/** 运行时拼出一个不会被扫描器当成密钥的标记串。 */
+export const marker = (label: string) =>
+  [label, 'mark', crypto.randomUUID().replaceAll('-', '').slice(0, 16)].join('-')
+
+export interface World {
+  sb: Sandbox
+  home: string
+  port: number
+  rx: Receiver
+  userToken: string
+  /** 中枢当前的假时间（毫秒）。 */
+  now: number
+  /** 假的 claude、codex 所在目录与它们的标记文件。 */
+  fakeBin: string
+  markFile(name: 'claude' | 'codex'): string
+  /** 起过的中枢进程号（测试结束后查一遍都不在了）。 */
+  pids: number[]
+  hub: HubProc | null
+  /** 这个世界里起过的全部中枢进程的输出（标准输出与标准错误，即中枢日志），只用来算布尔值。 */
+  hubLog(): string
+  /** 起中枢：时钟从 `at` 开始（缺省接着 `now`）。 */
+  start(o?: { at?: number; holdEvidence?: boolean }): Promise<HubProc>
+  /** 停中枢（SIGTERM），断言正常退出。 */
+  stop(): Promise<void>
+  /** 推进假时钟 `ms`，等清空。 */
+  advance(ms: number): Promise<void>
+  /** 逐步推进 `n` 步，每步等 `perStep` 条采样写完。 */
+  steps(stepMs: number, n: number, perStep: number): Promise<void>
+  /** 推进到 `t`（每步 `stepMs`，对齐到步长的整数倍），每步等 `perStep` 条采样。 */
+  runTo(t: number, stepMs: number, perStep: number): Promise<void>
+  settle(): Promise<void>
+  releaseEvidence(): Promise<void>
+  /** 本人凭据（或给定凭据）直接请求 `/v1`。 */
+  api(
+    method: 'GET' | 'POST',
+    path: string,
+    body?: unknown,
+    token?: string,
+  ): Promise<{ status: number; body: Json; text: string }>
+  /** 本人身份的命令行（始终 `--json`）。 */
+  rd(
+    args: string[],
+    o?: { env?: Record<string, string>; json?: boolean },
+  ): Promise<{ code: number | null; json: Json; out: string }>
+  /** 读账本全部事件（另开连接，读已提交的）。 */
+  events(after?: number): Promise<LedgerRow[]>
+  seq(): Promise<number>
+  /** 直接查账本数据库（投影表等）。 */
+  ledgerRows(sql: string, ...params: (string | number)[]): Promise<Json[]>
+  /** 直接查采样库的底表（不带到期过滤）。 */
+  sampleRows(sql: string, ...params: (string | number)[]): Promise<Json[]>
+  /** 采样表里某个数据源的行（另开连接）。 */
+  samples(source: string): Promise<{ id: number; status: string | null; received_at: number }[]>
+  close(): Promise<void>
+}
+
+export interface HubProc {
+  proc: Proc
+  /** 发一条指令，等回话；`stuck` 视为失败。 */
+  command(line: string, reply: string): Promise<void>
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+
+/** 按行等回话：事件驱动，不轮询。 */
+function lineWaiter(proc: Proc) {
+  const lines: string[] = []
+  const waiters: { match: (l: string) => boolean; resolve: (l: string) => void }[] = []
+  let buffer = ''
+  proc.child.stdout?.on('data', (chunk: string | Buffer) => {
+    buffer += String(chunk)
+    for (let i = buffer.indexOf('\n'); i >= 0; i = buffer.indexOf('\n')) {
+      const l = buffer.slice(0, i)
+      buffer = buffer.slice(i + 1)
+      lines.push(l)
+      for (const w of waiters.splice(0)) {
+        if (w.match(l)) w.resolve(l)
+        else waiters.push(w)
+      }
+    }
+  })
+  return (what: string, match: (l: string) => boolean, withinMs: number) =>
+    new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new WaitTimeout(what)), withinMs)
+      void proc.exited.then(() => {
+        clearTimeout(timer)
+        reject(new WaitTimeout(`${what}（中枢已退出）`))
+      })
+      waiters.push({
+        match,
+        resolve: (l) => {
+          clearTimeout(timer)
+          resolve(l)
+        },
+      })
+    })
+}
+
+/**
+ * 建一个世界：沙盒、`raindown init` 建的数据目录、项目 `ws/demo`、中枢端口、叫醒接收端、假的 claude / codex。
+ * 中枢还没起。
+ */
+export async function createWorld(clockStart: number): Promise<World> {
+  const sb = createSandbox()
+  const home = join(sb.root, 'rd-home')
+  const fakeBin = join(sb.root, 'fake-bin')
+  const marks = join(sb.root, 'marks')
+  mkdirSync(fakeBin, { recursive: true })
+  mkdirSync(marks, { recursive: true })
+  for (const name of ['claude', 'codex']) {
+    writeFileSync(
+      join(fakeBin, name),
+      `#!/bin/sh\necho called >> '${join(marks, name)}'\nexit 0\n`,
+      { mode: 0o755 },
+    )
+  }
+  const childEnv = (extra: Record<string, string> = {}) => {
+    const base = sb.env({ RAINDOWN_HOME: home, ...extra })
+    return { ...base, PATH: `${fakeBin}:${base.PATH}` }
+  }
+  const port = await freePort()
+  const runCli = async (args: string[], env: Record<string, string> = {}, asJson = true) => {
+    const r = await sb.run([BUN, CLI_MAIN, ...args, ...(asJson ? ['--json'] : [])], childEnv(env))
+    let json: Json = null
+    try {
+      json = JSON.parse(r.stdout)
+    } catch {}
+    return { code: r.code, json, out: `${r.stdout}\n${r.stderr}` }
+  }
+  const init = await runCli(['init'])
+  if (init.code !== 0) throw new Error('raindown init 没有成功')
+  const paths = raindownPaths(home)
+  writeFileSync(paths.hubConfig, `port: ${port}\n`)
+  mkdirSync(join(paths.config, 'workspaces'), { recursive: true })
+  writeFileSync(
+    join(paths.config, 'workspaces', 'demo.yaml'),
+    [
+      'id: demo',
+      'kind: product',
+      'name: "演示项目"',
+      'description: "第 11 节端到端测试用的项目"',
+      'repos: []',
+      'supervisor:',
+      '  enabled: false',
+      '',
+    ].join('\n'),
+  )
+  const rx = startReceiver()
+  const hubProcs: Proc[] = []
+
+  const readDb = async <T>(
+    file: string,
+    fn: (db: Awaited<ReturnType<typeof openDatabase>>) => T,
+  ) => {
+    const db = await openDatabase(file)
+    try {
+      return fn(db)
+    } finally {
+      db.close()
+    }
+  }
+
+  const world: World = {
+    sb,
+    home,
+    port,
+    rx,
+    userToken: '',
+    now: clockStart,
+    fakeBin,
+    markFile: (name) => join(marks, name),
+    pids: [],
+    hub: null,
+    hubLog: () => hubProcs.map((p) => [...p.out, ...p.err].join('\n')).join('\n'),
+    async start(o = {}) {
+      if (o.at !== undefined) world.now = o.at
+      const proc = sb.spawn(
+        'clock-hub',
+        [BUN, HUB_LAUNCHER],
+        childEnv({
+          RAINDOWN_E2E_CLOCK_START: String(world.now),
+          ...(o.holdEvidence ? { RAINDOWN_E2E_HOLD_EVIDENCE: '1' } : {}),
+        }),
+      )
+      if (proc.child.pid) world.pids.push(proc.child.pid)
+      hubProcs.push(proc)
+      const wait = lineWaiter(proc)
+      await wait('中枢就绪', (l) => l.startsWith('ready '), 60_000)
+      world.userToken = readFileSync(paths.hubToken, 'utf8').trim()
+      const h: HubProc = {
+        proc,
+        async command(line, reply) {
+          const tag = line.trim().split(/\s+/).at(-1) ?? ''
+          const got = wait(
+            `中枢回话 ${reply} ${tag}`,
+            (l) => l === `${reply} ${tag}` || l === `stuck ${tag}` || l === 'stuck error',
+            90_000,
+          )
+          proc.write(`${line}\n`)
+          const l = await got
+          if (!l.startsWith(reply)) throw new Error(`中枢没做完：${reply} ${tag}`)
+        },
+      }
+      world.hub = h
+      return h
+    },
+    async stop() {
+      const h = world.hub
+      world.hub = null
+      const code = await h?.proc.stop(30_000)
+      if (code !== 0) throw new Error('中枢没有正常退出')
+    },
+    async advance(ms) {
+      const tag = `a${Math.random().toString(36).slice(2, 8)}`
+      await world.hub?.command(`advance ${ms} ${tag}`, 'advanced')
+      world.now += ms
+    },
+    async steps(stepMs, n, perStep) {
+      if (n <= 0) return
+      const tag = `s${Math.random().toString(36).slice(2, 8)}`
+      await world.hub?.command(`steps ${stepMs} ${n} ${perStep} ${tag}`, 'stepped')
+      world.now += stepMs * n
+    },
+    async runTo(t, stepMs, perStep) {
+      // 先对齐到步长的整数倍（不跨计划时刻），再整步推进，最后补齐零头（也不跨计划时刻）。
+      const head = (stepMs - (world.now % stepMs)) % stepMs
+      if (head > 0 && world.now + head <= t) {
+        await world.steps(head, 1, perStep)
+      }
+      const n = Math.floor((t - world.now) / stepMs)
+      await world.steps(stepMs, n, perStep)
+      const tail = t - world.now
+      if (tail > 0) await world.advance(tail)
+    },
+    async settle() {
+      const tag = `t${Math.random().toString(36).slice(2, 8)}`
+      await world.hub?.command(`settle ${tag}`, 'settled')
+    },
+    async releaseEvidence() {
+      const tag = `r${Math.random().toString(36).slice(2, 8)}`
+      await world.hub?.command(`release-evidence ${tag}`, 'released')
+    },
+    async api(method, path, body, token) {
+      const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+        method,
+        headers: {
+          Authorization: `Bearer ${token ?? world.userToken}`,
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      })
+      const text = await res.text()
+      let parsed: Json = null
+      try {
+        parsed = JSON.parse(text)
+      } catch {}
+      return { status: res.status, body: parsed, text }
+    },
+    rd: (args, o = {}) => runCli(args, o.env, o.json ?? true),
+    events: (after = 0) =>
+      readDb(paths.ledgerDb, (db) =>
+        (
+          db
+            .prepare(
+              'SELECT seq, ts, type, actor, task_id, workspace, payload_json FROM events WHERE seq > ? ORDER BY seq',
+            )
+            .all(after) as {
+            seq: number
+            ts: string
+            type: string
+            actor: string
+            task_id: string | null
+            workspace: string | null
+            payload_json: string
+          }[]
+        ).map((r) => ({
+          seq: r.seq,
+          ts: r.ts,
+          type: r.type,
+          actor: r.actor,
+          task_id: r.task_id,
+          workspace: r.workspace,
+          payload: JSON.parse(r.payload_json) as Json,
+        })),
+      ),
+    seq: () =>
+      readDb(
+        paths.ledgerDb,
+        (db) =>
+          (db.prepare('SELECT max(seq) AS s FROM events').get() as { s: number | null }).s ?? 0,
+      ),
+    ledgerRows: (sql, ...params) =>
+      readDb(paths.ledgerDb, (db) => db.prepare(sql).all(...params) as Json[]),
+    sampleRows: (sql, ...params) =>
+      readDb(
+        join(paths.state, 'observations.db'),
+        (db) => db.prepare(sql).all(...params) as Json[],
+      ),
+    samples: (source) =>
+      readDb(
+        join(paths.state, 'observations.db'),
+        (db) =>
+          db
+            .prepare('SELECT id, status, received_at FROM samples WHERE source = ? ORDER BY id')
+            .all(source) as { id: number; status: string | null; received_at: number }[],
+      ),
+    async close() {
+      rx.stop()
+      await sb.close()
+      // 进程只按记下的进程号停；收尾后逐个确认都不在了。
+      for (const pid of world.pids) {
+        let alive = true
+        for (let i = 0; i < 100 && alive; i++) {
+          try {
+            process.kill(pid, 0)
+            await sleep(20)
+          } catch {
+            alive = false
+          }
+        }
+        if (alive) throw new Error('测试结束后还有中枢进程没停')
+      }
+    },
+  }
+  return world
+}
+
+/** 模型调用与派工、主管唤醒的计数器（读标记文件与账本）。 */
+export async function modelCounters(w: World, after = 0) {
+  const events = await w.events(after)
+  const lines = (f: string) =>
+    existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean).length : 0
+  return {
+    claude: lines(w.markFile('claude')),
+    codex: lines(w.markFile('codex')),
+    dispatch: events.filter((e) => e.type === 'lease.granted').length,
+    supervisor: events.filter((e) => e.type === 'supervisor.wake_started').length,
+  }
+}
+
+/** 0 次模型调用：四个计数器都为 0，且两个标记文件都不存在。 */
+export async function noModelCalls(w: World, after = 0) {
+  const c = await modelCounters(w, after)
+  return (
+    c.claude === 0 &&
+    c.codex === 0 &&
+    c.dispatch === 0 &&
+    c.supervisor === 0 &&
+    !existsSync(w.markFile('claude')) &&
+    !existsSync(w.markFile('codex'))
+  )
+}
+
+/** 写一个数据源文件（经命令行之外的测试夹具时用；正常一律走 `source add`）。 */
+export function writeYaml(file: string, text: string) {
+  mkdirSync(join(file, '..'), { recursive: true })
+  writeFileSync(file, text)
+}
+
+/** 写一个临时文件（规则、请求体），返回路径。 */
+export function tempFile(w: World, name: string, text: string) {
+  const file = join(w.sb.root, 'files', name)
+  writeYaml(file, text)
+  return file
+}
+
+/** 新建角色（本人身份的命令行），返回凭据文件与凭据明文（明文只在内存里）。 */
+export async function addRole(
+  w: World,
+  id: string,
+  args: string[],
+  o: { credential?: boolean } = {},
+): Promise<{ file: string; token: string }> {
+  const add = await w.rd(['role', 'add', id, '--name', `角色 ${id}`, ...args])
+  if (add.code !== 0) throw new Error(`新建角色 ${id} 没有成功：${add.json?.error?.code ?? ''}`)
+  if (o.credential === false) return { file: '', token: '' }
+  const issued = await w.rd(['role', 'credential', 'issue', id, '--note', '端到端'])
+  const file = String(issued.json?.data?.credential?.file ?? '')
+  if (issued.code !== 0 || file === '') throw new Error(`给 ${id} 签发凭据没有成功`)
+  return { file, token: readFileSync(file, 'utf8').trim() }
+}
+
+/**
+ * 两个假程序的正向对照：各建一个叫醒方式为"运行假 claude / 假 codex"的角色，本人各建一张指给它的任务，
+ * 等标记文件各多一行。返回两张任务的编号。
+ */
+export async function controlFakePrograms(w: World) {
+  const ids: string[] = []
+  for (const name of ['claude', 'codex'] as const) {
+    const role = `poke-${name}`
+    await addRole(w, role, [
+      '--kind',
+      'automated',
+      '--workspace',
+      WS,
+      `--wake-command=${join(w.fakeBin, name)}`,
+    ])
+    const r = await w.api('POST', '/v1/delivery-tasks', {
+      goal: `叫一下假的 ${name}`,
+      workspace: WS,
+      assignee: role,
+    })
+    if (r.status !== 201 && r.status !== 200) throw new Error('建任务没有成功')
+    ids.push(String(r.body?.data?.task?.id))
+    await waitFor(`假的 ${name} 被调用`, () => (existsSync(w.markFile(name)) ? true : undefined))
+  }
+  return ids
+}
+
+/**
+ * 派工与主管唤醒的正向对照：另一个开了主管的项目（带一个空仓库），本人唤醒一次主管，再以本机节点领一次派工。
+ * 不起节点进程，不会真的调用模型。
+ */
+export async function controlDispatchAndSupervisor(w: World) {
+  const repo = join(w.sb.root, 'sup-repo')
+  const g = await w.sb.run(['git', 'init', '-q', repo], w.sb.env())
+  if (g.code !== 0) throw new Error('git init 没有成功')
+  writeFileSync(
+    join(raindownPaths(w.home).config, 'workspaces', 'sup.yaml'),
+    [
+      'id: sup',
+      'kind: product',
+      'name: "主管对照"',
+      'description: "只用来证明主管唤醒与派工的计数器会动"',
+      `repos: [${JSON.stringify(repo)}]`,
+      'supervisor:',
+      '  enabled: true',
+      '',
+    ].join('\n'),
+  )
+  const wake = await w.api('POST', '/v1/supervisor/wake', { workspace: 'ws/sup', text: '对照' })
+  if (wake.status !== 200) throw new Error('唤醒主管没有成功')
+  const reg = await w.api('POST', '/v1/nodes', {
+    node_id: 'n-control',
+    hostname: 'h',
+    version: '0',
+    capabilities: ['executor:claude-sdk'],
+  })
+  if (reg.status !== 200) throw new Error('登记节点没有成功')
+  const lease = await w.api('POST', '/v1/leases', {
+    node_id: 'n-control',
+    capabilities: ['executor:claude-sdk'],
+    wait_s: 0,
+  })
+  if (lease.status !== 200 || !lease.body?.data?.lease) throw new Error('领派工没有成功')
+}
+
+/** 等收件箱反应器处理到账本最新的一条（它把处理到哪写在 `state/inbox-reactor.json`）。 */
+export async function inboxIdle(w: World) {
+  const cursor = join(raindownPaths(w.home).state, 'inbox-reactor.json')
+  await waitFor('收件箱处理完', async () => {
+    const latest = await w.seq()
+    let done = 0
+    try {
+      done = Number(JSON.parse(readFileSync(cursor, 'utf8')).seq)
+    } catch {}
+    return done >= latest ? true : undefined
+  })
+}
+
+/** 本人建交付任务（接口），返回任务编号；失败时返回状态码与错误码。 */
+export async function newTask(
+  w: World,
+  body: {
+    goal: string
+    deliverable?: string
+    assignee?: string
+    readonly?: boolean
+    workspace?: string
+  },
+  token?: string,
+): Promise<{ id: string; status: number; code: string | undefined }> {
+  const r = await w.api('POST', '/v1/delivery-tasks', { workspace: WS, ...body }, token)
+  return {
+    id: String(r.body?.data?.task?.id ?? ''),
+    status: r.status,
+    code: r.body?.error?.code,
+  }
+}
+
+/** 角色（或本人）领取，返回领取编号。 */
+export async function claim(w: World, id: string, token?: string) {
+  const r = await w.api('POST', `/v1/tasks/${id}/claim`, {}, token)
+  return {
+    status: r.status,
+    code: r.body?.error?.code as string | undefined,
+    claimId: String(r.body?.data?.claim?.claim_id ?? ''),
+  }
+}
+
+/** 交结果单或报提问、卡住、失败（接口）。 */
+export async function report(w: World, id: string, body: Record<string, unknown>, token?: string) {
+  const r = await w.api('POST', `/v1/tasks/${id}/report`, body, token)
+  return { status: r.status, code: r.body?.error?.code as string | undefined, body: r.body }
+}
+
+/** 任务详情（本人）。 */
+export async function taskOf(w: World, id: string, token?: string): Promise<Json> {
+  const r = await w.api('GET', `/v1/tasks/${id}`, undefined, token)
+  return r.status === 200 ? r.body.data : null
+}
+
+/** 角色凭据经网络入口发一条 MCP 消息（无会话），返回状态码、解析后的 JSON-RPC 与原文（原文只用来算布尔值）。 */
+export async function mcp(w: World, token: string, method: string, params: unknown = {}) {
+  const res = await fetch(`http://127.0.0.1:${w.port}/v1/mcp`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+    },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  })
+  const text = await res.text()
+  let rpc: Json = null
+  try {
+    rpc = JSON.parse(text)
+  } catch {}
+  return { status: res.status, rpc, text }
+}
+
+/** MCP 工具调用的结果文档（工具返回的 JSON 文本）；出错时 `error` 有值。 */
+export async function tool(w: World, token: string, name: string, args: Json = {}) {
+  const r = await mcp(w, token, 'tools/call', { name, arguments: args })
+  let parsed: Json = null
+  try {
+    parsed = JSON.parse(r.rpc?.result?.content?.[0]?.text ?? '')
+  } catch {}
+  return {
+    ok: r.rpc?.result?.isError !== true && r.status === 200 && parsed?.ok === true,
+    doc: parsed?.data ?? null,
+    code: parsed?.error?.code as string | undefined,
+    text: r.text,
+  }
+}
+
+/** 整个目录的内容摘要（文件、目录、链接），用来断言"文件不变"。 */
+export { treeDigest } from './bot-access-e2e-fixtures.ts'
+
+/** 网页会话：经 `/v1/ui/login-code` 换一次性登录码，带会话 cookie 与同源 Origin 发请求。不跟随跳转。 */
+export async function webSession(w: World) {
+  const issued = await w.api('POST', '/v1/ui/login-code', {})
+  const loginPath = String(issued.body?.data?.login_path ?? '')
+  const base = `http://127.0.0.1:${w.port}`
+  const login = await fetch(`${base}${loginPath}`, { redirect: 'manual' })
+  const value = /raindown_ui_session=([^;]+)/.exec(login.headers.get('set-cookie') ?? '')?.[1]
+  if (!value) throw new Error('没有拿到网页会话')
+  const cookie = `raindown_ui_session=${value}`
+  return {
+    async get(path: string) {
+      const res = await fetch(`${base}${path}`, { headers: { Cookie: cookie }, redirect: 'manual' })
+      return { status: res.status, html: await res.text() }
+    },
+    async post(path: string, fields: Record<string, string>) {
+      const form = new FormData()
+      for (const [k, v] of Object.entries(fields)) form.append(k, v)
+      const res = await fetch(`${base}${path}`, {
+        method: 'POST',
+        headers: { Cookie: cookie, Origin: base },
+        body: form,
+        redirect: 'manual',
+      })
+      return { status: res.status, html: await res.text(), location: res.headers.get('location') }
+    },
+  }
+}
