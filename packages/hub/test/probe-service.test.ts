@@ -171,14 +171,16 @@ describe('计划与手动探测写采样', () => {
     put(a.url(), 10)
     await e.probes.probe(SOURCE, 'planned')
     put(b.url(), 10)
+    await e.probes.probe(SOURCE, 'planned')
     await e.probes.probe(SOURCE, 'manual')
     const rows = e.samples()
     const crit = rows.map((r) => r.probe?.criteria)
     expect(crit.every((c) => typeof c === 'string' && /^[0-9a-f]{64}$/.test(c))).toBe(true)
     expect(crit[0] === crit[1]).toBe(true) // 只改间隔：相同
     expect(crit[1] === crit[2]).toBe(false) // 改地址：不同
-    expect(rows.map((r) => r.probe?.every_minutes)).toEqual([5, 10, 10])
-    expect(rows[2]?.probe?.manual).toBe(true)
+    expect(crit[2]).toBe(crit[3])
+    expect(rows.map((r) => r.probe?.every_minutes)).toEqual([5, 10, 10, 10])
+    expect(rows[3]?.probe?.manual).toBe(true)
 
     // 角色与本人查数据走同一个装页函数：返回里没有 criteria；监测状态也没有。
     const secret = crit[0] as string
@@ -190,8 +192,9 @@ describe('计划与手动探测写采样', () => {
     )
     expect(JSON.stringify(page).includes('criteria')).toBe(false)
     expect(JSON.stringify(page).includes(secret)).toBe(false)
-    expect(page.samples).toHaveLength(3)
+    expect(page.samples).toHaveLength(4)
     const src = await loadCurrent(e.home)
+    expect(crit[2]).toBe(probeCriteriaDigest(src.probe as NonNullable<typeof src.probe>))
     expect(JSON.stringify(statusOf(e.store, src, e.clock.t)).includes(secret)).toBe(false)
   })
 

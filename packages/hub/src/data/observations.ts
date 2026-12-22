@@ -168,7 +168,7 @@ export interface ObservationsStore {
     from: number,
     to: number,
     now: number,
-    field: MeasureField,
+    field: MeasureField | null,
   ): MeasureRead
   /** 清除：删过期行，再按给出的当前配置删超量行；之后截断预写日志。 */
   purge(
@@ -269,13 +269,21 @@ export async function openObservations(
   const changes = () => (conn.prepare('SELECT changes() AS n').get() as { n: number }).n
 
   /** 这个身份还没有覆盖起点这一行就建一个，取此刻（新库、旧库升级、换库都落在这里）。 */
-  const ensureCoverage = (source: string, workspace: string, origin: string, at: number) =>
+  const ensureCoverage = (source: string, workspace: string, origin: string, at: number) => {
     conn
       .prepare(
         `INSERT OR IGNORE INTO coverage (source, workspace, origin, covered_after, last_received_at)
          VALUES (?, ?, ?, ?, ?)`,
       )
       .run(source, workspace, origin, at, at)
+    if (changes() === 0) return
+    // 升级前写入后若时钟跨日回拨，旧行的收到时间可能晚于首次建覆盖行的时间。
+    conn
+      .prepare(`UPDATE coverage SET last_received_at = MAX(last_received_at, COALESCE((
+      SELECT MAX(received_at) FROM samples WHERE source = ? AND workspace = ? AND origin = ?
+    ), last_received_at)) WHERE source = ? AND workspace = ? AND origin = ?`)
+      .run(source, workspace, origin, source, workspace, origin)
+  }
 
   /**
    * 删采样的唯一出口：先按被删行里最大的收到时间推进覆盖起点，再删，调用方在同一个事务里。
@@ -301,13 +309,21 @@ export async function openObservations(
     return changes()
   }
 
-  const trim = (s: Pick<SampleSource, 'id' | 'workspace' | 'origin' | 'max_samples'>) =>
-    deleteSamples(
-      `source = ? AND workspace = ? AND origin = ? AND id NOT IN (
-         SELECT id FROM samples WHERE source = ? AND workspace = ? AND origin = ?
-         ORDER BY id DESC LIMIT ?)`,
-      [...identity(s), ...identity(s), s.max_samples],
-    )
+  const trim = (s: Pick<SampleSource, 'id' | 'workspace' | 'origin' | 'max_samples'>) => {
+    // 找到第一条留不下的行号。只在这个身份的旧行里取最大收到时间并删除，不重复生成保留名单。
+    const cutoff = conn
+      .prepare(
+        `SELECT id FROM samples WHERE source = ? AND workspace = ? AND origin = ?
+       ORDER BY id DESC LIMIT 1 OFFSET ?`,
+      )
+      .get(...identity(s), s.max_samples) as { id: number } | undefined
+    return cutoff
+      ? deleteSamples('source = ? AND workspace = ? AND origin = ? AND id <= ?', [
+          ...identity(s),
+          cutoff.id,
+        ])
+      : 0
+  }
 
   return {
     libraryId: meta.libraryId,
@@ -328,7 +344,7 @@ export async function openObservations(
         conn
           .prepare(
             `UPDATE coverage SET
-               covered_after = CASE WHEN ? < last_received_at - ? THEN MAX(covered_after, last_received_at)
+               covered_after = CASE WHEN ? <= last_received_at - ? THEN MAX(covered_after, last_received_at)
                                     ELSE covered_after END,
                last_received_at = MAX(last_received_at, ?)
              WHERE source = ? AND workspace = ? AND origin = ?`,
@@ -406,26 +422,46 @@ export async function openObservations(
     },
 
     measureRows(id, from, to, at, field) {
-      const rows = conn
-        .prepare(
-          `SELECT id, received_at, observed_at, observed_explicit, subject, status, value, fields, writer, probe FROM samples
+      // 同一读事务取行和覆盖起点，避免清除在两次查询之间提交。解析放在事务之外。
+      const { rows, covered_after } = conn.transaction(() => {
+        const rows = conn
+          .prepare(
+            `SELECT id, received_at, observed_at, observed_explicit, subject, status, value, fields, writer, probe FROM samples
            WHERE source = ? AND workspace = ? AND origin = ? AND expires_at > ?
              AND received_at >= ? AND received_at < ?
            ORDER BY received_at, id`,
-        )
-        .all(id.id, id.workspace, id.origin, at, from, to) as {
-        id: number
-        received_at: number
-        observed_at: number
-        observed_explicit: number
-        subject: string | null
-        status: ProbeOutcome | null
-        value: number | null
-        fields: string | null
-        writer: SampleWriterKind
-        probe: string | null
-      }[]
-      const fieldKey = field === 'value' ? null : field.slice('fields.'.length)
+          )
+          .all(id.id, id.workspace, id.origin, at, from, to) as {
+          id: number
+          received_at: number
+          observed_at: number
+          observed_explicit: number
+          subject: string | null
+          status: ProbeOutcome | null
+          value: number | null
+          fields: string | null
+          writer: SampleWriterKind
+          probe: string | null
+        }[]
+        // 覆盖起点：表里的值，与"已到期还没删的行里最大的收到时间"取大的；这一行不存在时取读取时刻。
+        const cov = conn
+          .prepare(
+            'SELECT covered_after FROM coverage WHERE source = ? AND workspace = ? AND origin = ?',
+          )
+          .get(id.id, id.workspace, id.origin) as { covered_after: number } | undefined
+        if (!cov) return { rows, covered_after: at }
+        const stale = conn
+          .prepare(
+            `SELECT MAX(received_at) AS latest FROM samples
+           WHERE source = ? AND workspace = ? AND origin = ? AND expires_at <= ?`,
+          )
+          .get(id.id, id.workspace, id.origin, at) as { latest: number | null }
+        return {
+          rows,
+          covered_after: Math.max(cov.covered_after, stale.latest ?? cov.covered_after),
+        }
+      })
+      const fieldKey = field === null || field === 'value' ? null : field.slice('fields.'.length)
       const finite = (v: unknown): number | null =>
         typeof v === 'number' && Number.isFinite(v) ? v : null
       const out: MeasureRow[] = rows.map((r) => {
@@ -444,29 +480,18 @@ export async function openObservations(
           status: r.status,
           value: r.value,
           number:
-            fieldKey === null
-              ? finite(r.value)
-              : parsed !== null && Object.hasOwn(parsed, fieldKey)
-                ? finite(parsed[fieldKey])
-                : null,
+            field === null
+              ? null
+              : fieldKey === null
+                ? finite(r.value)
+                : parsed !== null && Object.hasOwn(parsed, fieldKey)
+                  ? finite(parsed[fieldKey])
+                  : null,
           every_minutes: finite(probe?.every_minutes),
           criteria: typeof probe?.criteria === 'string' ? probe.criteria : null,
         }
       })
-      // 覆盖起点：表里的值，与"已到期还没删的行里最大的收到时间"取大的；这一行不存在时取读取时刻。
-      const cov = conn
-        .prepare(
-          'SELECT covered_after FROM coverage WHERE source = ? AND workspace = ? AND origin = ?',
-        )
-        .get(id.id, id.workspace, id.origin) as { covered_after: number } | undefined
-      if (!cov) return { rows: out, covered_after: at }
-      const stale = conn
-        .prepare(
-          `SELECT MAX(received_at) AS latest FROM samples
-           WHERE source = ? AND workspace = ? AND origin = ? AND expires_at <= ?`,
-        )
-        .get(id.id, id.workspace, id.origin, at) as { latest: number | null }
-      return { rows: out, covered_after: Math.max(cov.covered_after, stale.latest ?? 0) }
+      return { rows: out, covered_after }
     },
 
     purge(sources) {

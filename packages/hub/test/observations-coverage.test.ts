@@ -444,32 +444,37 @@ describe('observed_explicit：明确给了观测时间', () => {
 })
 
 describe('检查：删采样的路径都要推进覆盖起点', () => {
-  test('observations.ts 里只有 deleteSamples 一处 DELETE FROM samples', () => {
-    const file = join(import.meta.dir, '../src/data/observations.ts')
-    const src = readFileSync(file, 'utf8')
-      // 注释里提到 DELETE 不算：只看代码。
-      .replace(/\/\*[\s\S]*?\*\//g, (c) => ' '.repeat(c.length))
-      .replace(/^\s*\/\/.*$/gm, (c) => ' '.repeat(c.length))
-    const deletes = [...src.matchAll(/DELETE\s+FROM\s+samples/gi)]
-    const helperStart = src.indexOf('const deleteSamples')
-    const helperEnd = src.indexOf('const trim', helperStart)
-    const outside = deletes.filter(
-      (m) => (m.index ?? 0) < helperStart || (m.index ?? 0) > helperEnd,
+  const changesSamples = (src: string) => {
+    const sql = src
+      .replace(/\/\*[\s\S]*?\*\//g, ' ')
+      .replace(/^\s*\/\/.*$/gm, '')
+      .replace(/['"`]\s*\+\s*['"`]/g, '')
+      .replace(/['"`[\]]/g, '')
+    return (
+      /\b(?:DELETE\s+FROM|(?:INSERT\s+OR\s+)?REPLACE\s+INTO|DROP\s+TABLE(?:\s+IF\s+EXISTS)?|ALTER\s+TABLE)\s+(?:main\s*\.\s*)?samples\b/i.test(
+        sql,
+      ) || /\bobservations\.db\b|\bobservationsPath\s*\(/.test(sql)
     )
-    const msg =
-      '采样库里发现不经 deleteSamples 的 DELETE FROM samples。删采样一律改走 deleteSamples(where, params)：它会在同一个事务里先推进 coverage.covered_after 再删；直接删会让成效统计把被删的数据当成"没坏"。'
-    expect(outside.length === 0 && deletes.length === 1 ? 'ok' : msg).toBe('ok')
-    // 其他写法的删除也不行：整表清空、换表名。
+  }
+  test('换行、拼接、替换、删表和另开文件都能被发现', () => {
+    for (const code of [
+      `'deLE' + 'te\nfrom main."samples"'`,
+      'REPLACE INTO samples',
+      'DROP TABLE IF EXISTS [samples]',
+      'rmSync(observationsPath(home))',
+      "renameSync(tmp,'observations.db')",
+    ])
+      expect(changesSamples(code)).toBe(true)
+  })
+  test('超量删除不能在取最大时间和删除时各构造一次整份保留名单', () => {
+    const src = readFileSync(join(import.meta.dir, '../src/data/observations.ts'), 'utf8')
     expect(
-      /DROP\s+TABLE\s+samples|DELETE\s+FROM\s+["`[]?samples/i.test(
-        src.replace(/DELETE\s+FROM\s+samples/gi, ''),
-      )
-        ? msg
+      /\bid\s+NOT\s+IN\s*\(\s*SELECT\s+id\s+FROM\s+samples\b/i.test(src)
+        ? '请只查一次超量分界行号，避免满库时每次写入重复构造十万条保留名单'
         : 'ok',
     ).toBe('ok')
   })
-
-  test('hub 其他文件不直接动 observations.db 的 samples 表', () => {
+  test('仅允许采样库内的删除、补列和损坏重建，以及启动时打开文件', () => {
     const { readdirSync, statSync } = require('node:fs') as typeof import('node:fs')
     const root = join(import.meta.dir, '../src')
     const bad: string[] = []
@@ -477,13 +482,32 @@ describe('检查：删采样的路径都要推进覆盖起点', () => {
       for (const n of readdirSync(d)) {
         const p = join(d, n)
         if (statSync(p).isDirectory()) walk(p)
-        else if (p.endsWith('.ts') || p.endsWith('.tsx')) {
-          if (
-            !p.endsWith(join('data', 'observations.ts')) &&
-            /DELETE\s+FROM\s+samples/i.test(readFileSync(p, 'utf8'))
-          ) {
-            bad.push(p)
+        else if (/\.tsx?$/.test(p)) {
+          let code = readFileSync(p, 'utf8')
+          if (p === join(root, 'data/observations.ts')) {
+            const start = code.indexOf('const deleteSamples')
+            const end = code.indexOf('const trim', start)
+            const helper = code.slice(start, end)
+            const allowed = 'DELETE FROM samples WHERE '
+            expect(
+              helper.includes(allowed)
+                ? 'ok'
+                : '请把删除放在 deleteSamples 内，先推进覆盖起点再删除',
+            ).toBe('ok')
+            code = code
+              .replace(helper, helper.replace(allowed, ''))
+              .replace(
+                'ALTER TABLE samples ADD COLUMN observed_explicit INTEGER NOT NULL DEFAULT 0',
+                '',
+              )
+              .replace("join(raindownPaths(home).state, 'observations.db')", '')
+              .replace('if (existsSync(f)) rmSync(f, { force: true })', '')
+            if (/\b(?:rm|unlink|rename|copyFile|truncate|writeFile)(?:Sync)?\s*\(/.test(code))
+              bad.push(p)
           }
+          if (p === join(root, 'server/run.ts'))
+            code = code.replace('openObservations(observationsPath(options.home)', '')
+          if (changesSamples(code)) bad.push(p)
         }
       }
     }
@@ -491,7 +515,7 @@ describe('检查：删采样的路径都要推进覆盖起点', () => {
     expect(
       bad.length === 0
         ? 'ok'
-        : `这些文件直接删采样：${bad.join('、')}。请改走 ObservationsStore 的清除，覆盖起点才会推进。`,
+        : `这些文件直接改动采样表或换库：${bad.join('、')}。请用 ObservationsStore.purge，库内用 deleteSamples 在同一事务推进覆盖起点；只有确认损坏才能重建。`,
     ).toBe('ok')
   })
 })
