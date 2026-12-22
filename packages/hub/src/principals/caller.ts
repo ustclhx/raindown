@@ -1,7 +1,10 @@
+import { isDeepStrictEqual } from 'node:util'
 import {
   type Caller,
+  type ExitReader,
   fail,
   ok,
+  type Principal,
   type Result,
   type RoleCredentialSnapshot,
   roleActor,
@@ -44,6 +47,51 @@ export async function currentCaller(c: Context): Promise<Result<Caller>> {
   return fresh.ok ? ok(callerFrom(fresh.data, actor)) : fresh
 }
 
+/**
+ * 出口函数（add-observations-and-triage D12）看到的读者：本人；角色带"能不能读外部内容"，
+ * `canReadObject` 由调用处按对象判（任务已判为可见时为真，采样按此刻的查询权）；其余一律 `other`。
+ */
+export function exitReaderOf(caller: Caller, canReadObject = true): ExitReader {
+  switch (caller.kind) {
+    case 'user':
+      return { kind: 'user' }
+    case 'role':
+      return {
+        kind: 'role',
+        id: caller.principal.id,
+        reads_external: caller.principal.reads_external,
+        can_read_object: canReadObject,
+      }
+    case 'other':
+      return { kind: 'other' }
+  }
+}
+
+/** HTTP 请求的出口读者：没经过认证（单独挂载的测试）按 `other`。 */
+export function exitReaderFrom(c: Context): ExitReader {
+  const auth = c.get('auth')
+  return auth ? exitReaderOf(callerFrom(auth, c.get('actor') ?? 'unknown')) : { kind: 'other' }
+}
+
+/**
+ * 读采样、列数据源期间，角色权限可能变化。返回之前按原凭据复核；
+ * 已经按旧权限生成的内容不能再发出，请调用者重读。
+ */
+export async function confirmRoleRead(c: Context, before: Principal): Promise<Result<null>> {
+  const fresh = await currentCaller(c)
+  if (!fresh.ok) return fresh
+  if (fresh.data.kind !== 'role') return fail('failure', 'unauthorized', '未授权')
+  const now = fresh.data.principal
+  if (
+    now.reads_external !== before.reads_external ||
+    !isDeepStrictEqual(now.workspaces, before.workspaces) ||
+    !isDeepStrictEqual(now.can, before.can)
+  ) {
+    return fail('failure', 'role_unavailable', '读取期间角色权限变了，请重新读取')
+  }
+  return ok(null)
+}
+
 /** 本人（使用者令牌未降级，或已认证的网页会话）。 */
 export const USER_CALLER: Caller = Object.freeze({ kind: 'user' }) as Caller
 
@@ -71,5 +119,8 @@ export function credentialSnapshot(
     role_id: caller.principal.id,
     kind: caller.credential.kind,
     delegate: caller.credential.delegate,
+    // 能读外部内容的角色写下的领取与结果单记下这一点（add-observations-and-triage D11），
+    // 签发记录丢了时它也是固定下来的证据。
+    ...(caller.principal.reads_external ? { reads_external: true } : {}),
   }
 }

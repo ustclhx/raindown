@@ -36,7 +36,7 @@ import {
 import { type Context, Hono } from 'hono'
 import type { z } from 'zod'
 import { endpointGuard, jsonBody, respond } from '../ledger/routes.ts'
-import { callerFrom, currentCaller } from '../principals/caller.ts'
+import { callerFrom, confirmRoleRead, currentCaller } from '../principals/caller.ts'
 import { readLimitedBody } from '../server/body.ts'
 import type { BoundTokenLookup } from '../server/tokens.ts'
 import type { NewSample, ObservationsStore } from './observations.ts'
@@ -85,7 +85,7 @@ export interface DataRoutesDeps {
   /** 当前的采样数据文件。 */
   store: () => ObservationsStore
   /** 角色能不能读外部内容（中枢的证据函数，D11）。 */
-  readsExternal: (roleId: string) => boolean
+  readsExternal: (roleId: string) => boolean | null
   now: () => number
   /** 同步判定入口（第 4 节接）。不提供时不判定。 */
   judge?: SampleJudge
@@ -359,6 +359,10 @@ export function createDataRoutes(deps: DataRoutesDeps): Hono {
       // 多读一条，判断后面还有没有。
       limit: query.data.limit + 1,
     })
+    if (reader.kind === 'role') {
+      const current = await confirmRoleRead(c, reader.principal)
+      if (!current.ok) return respond(c, current, dataQueryData)
+    }
     return respond(c, ok(queryPage(source, store.libraryId, rows, query.data.limit)), dataQueryData)
   })
 
@@ -367,7 +371,12 @@ export function createDataRoutes(deps: DataRoutesDeps): Hono {
     if (!reader) return respond(c, forbidden('列数据源'), sourcesListData)
     const query = sourcesListRequest.safeParse(c.req.query())
     if (!query.success) return respond(c, queryProblem(query.error), sourcesListData)
-    return respond(c, await sources.list(reader, query.data.workspace), sourcesListData)
+    const listed = await sources.list(reader, query.data.workspace)
+    if (listed.ok && reader.kind === 'role') {
+      const current = await confirmRoleRead(c, reader.principal)
+      if (!current.ok) return respond(c, current, sourcesListData)
+    }
+    return respond(c, listed, sourcesListData)
   })
 
   app.get(ENDPOINTS['sources-show'].path, endpointGuard('sources-show'), async (c) =>

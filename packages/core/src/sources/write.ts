@@ -13,7 +13,7 @@ import {
   readPrincipal,
   workspaceRefs,
 } from '../principals/load.ts'
-import { sourceWriterProblem } from '../principals/permits.ts'
+import { readsExternalMatches, sourceWriterProblem } from '../principals/permits.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { withWriteLock } from '../write/lock.ts'
 import {
@@ -48,10 +48,10 @@ import {
 /** 跨文件检查要用的、文件里读不到的事实。 */
 export interface SourceWriteChecks {
   /**
-   * 这个角色能不能读外部内容（D11）：从第一次签发凭据起固定，由中枢的证据函数给出。
-   * 第 5 节之前角色文件不接受这个字段，没有任何生产路径能让它为真。
+   * 这个角色第一次签发凭据时定下的"能不能读外部内容"（D11），由中枢的证据函数给出；还没签发过为 null。
+   * 没有证据时按角色文件里的值判；有证据且与文件不一致时，这个写入者不合格。
    */
-  readsExternal(roleId: string): boolean
+  readsExternal(roleId: string): boolean | null
 }
 
 const HEADER = '# 数据源：数据从哪来、归哪个项目、存多久、谁能写。只有使用者本人能改。\n'
@@ -138,6 +138,14 @@ async function prepare(
       problems.push({ path: `writers.${i}`, message: `写入者 ${writer} 的角色文件有问题` })
       continue
     }
+    const fixed = read.state === 'ok' ? checks.readsExternal(writer) : null
+    if (read.state === 'ok' && !readsExternalMatches(read.principal.reads_external, fixed)) {
+      problems.push({
+        path: `writers.${i}`,
+        message: `写入者 ${writer} 的角色文件里"能不能读外部内容"与第一次签发凭据时不一样，请把它改回去，要换就新建一个角色`,
+      })
+      continue
+    }
     const why = sourceWriterProblem(
       file,
       writer,
@@ -145,7 +153,7 @@ async function prepare(
         ? {
             workspaces: read.principal.workspaces,
             can: read.principal.can,
-            reads_external: checks.readsExternal(writer),
+            reads_external: read.principal.reads_external,
           }
         : null,
     )

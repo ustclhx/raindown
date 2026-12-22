@@ -100,8 +100,7 @@ export const PRINCIPAL_CAPABILITIES = [
 export type PrincipalCapability = (typeof PRINCIPAL_CAPABILITIES)[number]
 
 /**
- * 是否能读外部内容（D11）：从第一次签发凭据起固定，与 `kind` 用同一个证据入口。
- * 角色文件在第 5 节才接受这个字段；之前加载器把它当不认识的键。缺省为否。
+ * 是否能读外部内容（D11）：从第一次签发凭据起固定，与 `kind` 用同一个证据入口。缺省为否。
  */
 export const principalReadsExternal = z.boolean().default(false).meta({
   description:
@@ -110,7 +109,7 @@ export const principalReadsExternal = z.boolean().default(false).meta({
 
 /**
  * 角色文件的新字段（D9、D11）的类型。各节接受字段时把对应的模式并进 `principalFile`：
- * 能力在第 2、6 节，`reads_external` 在第 5 节，`automation` 在第 4 节（规则模式见 `automation/schema.ts`）。
+ * 能力在第 2、6 节，`reads_external` 已接受（第 5 节），`automation` 在第 4 节（规则模式见 `automation/schema.ts`）。
  */
 export interface PrincipalObservationFields {
   can: Capability[]
@@ -351,6 +350,7 @@ export const principalFile = z
       .meta({
         description: `领取时长（分钟），${CLAIM_MINUTES_MIN}–${CLAIM_MINUTES_MAX}，缺省 ${CLAIM_MINUTES_DEFAULT}`,
       }),
+    reads_external: principalReadsExternal,
     wake: principalWake.optional(),
   })
   .meta({
@@ -367,6 +367,8 @@ export interface Principal {
   owner: 'user'
   workspaces: string[]
   can: PrincipalCapability[]
+  /** 能不能读外部内容（add-observations-and-triage D11）：从第一次签发凭据起固定。 */
+  reads_external: boolean
   claim_minutes: number
   /** 叫醒方式（D7）；没有表示自己来。只出现在本人专用的响应里。 */
   wake?: WakeConfig

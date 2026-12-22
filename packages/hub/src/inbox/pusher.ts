@@ -1,5 +1,6 @@
 import {
   clipText,
+  exitInboxItem,
   formatUsd,
   INBOX_BODY_MAX,
   INBOX_TITLE_MAX,
@@ -211,7 +212,9 @@ export function createInboxPusher(o: InboxPusherOptions): InboxPusher {
     const open = ledger.listInboxItems({ state: 'open', limit: 10_000 })
     const policy = open.filter((i) => i.source === 'policy')
     const retries = open.filter((i) => i.source === 'task_retry' && i.level === 'digest')
-    const quietTasks = open.filter((i) => i.source === 'task' && i.level === 'digest')
+    const quietTasks = open
+      .filter((i) => i.source === 'task' && i.level === 'digest')
+      .map((i) => exitInboxItem({ kind: 'other' }, i, ledger.inboxItemProvenance(i.id)))
     // 没人来领（add-bot-access D15）被配置成每日摘要时：与卡住任务一样只列出，不随摘要关闭。
     const quietPicks = open.filter((i) => i.source === 'pick' && i.level === 'digest')
     const decide = open.filter((i) => i.level === 'decide').length

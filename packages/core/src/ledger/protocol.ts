@@ -21,6 +21,8 @@ import {
   WAKE_COMMAND_ARGS_MAX,
 } from '../principals/types.ts'
 import { WAKE_METHODS, wakeRecentRecord, wakeResultCode } from '../principals/wake-result.ts'
+import type { ExitReader } from '../provenance/exit.ts'
+import { exitEvent } from '../provenance/views.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
 import {
@@ -518,6 +520,19 @@ export const hubStatusData = healthData
     wake_secrets: wakeSecretsStatus.optional().meta({
       description: '只给本人：角色叫醒方式引用的密钥是否齐全；其他调用方的响应里没有这一项',
     }),
+    role_conflicts: z
+      .array(
+        z.object({
+          role: principalId,
+          file: z.string().meta({ description: '角色文件，相对数据目录' }),
+          field: z.enum(['kind', 'reads_external']),
+        }),
+      )
+      .optional()
+      .meta({
+        description:
+          '只给本人：角色文件里与第一次签发凭据时固定下来的值不一致的字段（这些角色的凭据调用会被拒绝）；其他调用方的响应里没有这一项',
+      }),
     policies: policiesStatus.default({ loaded: 0, errors: [] }),
     channels: z.array(channelStatus).default([]).meta({ description: '推送渠道的状态' }),
     pr_watch: z
@@ -798,6 +813,10 @@ export const createDeliveryTaskRequest = z
     deliverable: deliveryContractShape.deliverable.default(DEFAULT_DELIVERABLE_NAME),
     assignee: principalId.optional().meta({
       description: '指给的角色标识：指给它后其他角色不能领，你本人仍能领；要能进这个项目',
+    }),
+    readonly: z.boolean().optional().meta({
+      description:
+        '只读任务（只有使用者本人能选）：只能诊断和交结果单，有"建任务"能力的角色不能领；能读外部内容的角色只能领只读任务',
     }),
   })
   .meta({ title: 'Raindown delivery task request', description: '建交付任务时提交的请求' })
@@ -1111,16 +1130,18 @@ const readEventUnion = z
 export const taskEventOut = readEventUnion as unknown as z.ZodType<TaskEventOut, TaskEventOut>
 
 /**
- * 事件 → 读出形态（D6）：只有使用者本人（`withSubmitKeys`）读到结果单的提交键与摘要，其余身份去掉这两项。
- * 详情、分页、单条事件与事件流共用。
+ * 事件 → 读出形态：只有使用者本人读到结果单的提交键与摘要，其余身份去掉这两项（add-role-claims D6）；
+ * 带外部标记的自由文字按读者过出口（add-observations-and-triage D12）。
+ * 详情、分页、单条事件、事件流与角色历史共用；读者是必填参数，调用处写不出"不过出口"的读法。
  */
 export function toEventOut<E extends LedgerEvent | TaskEventOut>(
   event: E,
-  withSubmitKeys: boolean,
+  reader: ExitReader,
 ): TaskEventOut {
-  if (withSubmitKeys || event.type !== 'task.submitted') return event as TaskEventOut
-  const { submit_key: _key, digest: _digest, ...payload } = event.payload
-  return { ...event, payload } as TaskEventOut
+  const exited = exitEvent(reader, event as TaskEventOut)
+  if (reader.kind === 'user' || exited.type !== 'task.submitted') return exited
+  const { submit_key: _key, digest: _digest, ...payload } = exited.payload
+  return { ...exited, payload } as TaskEventOut
 }
 
 /** 查询串里的开关：`true` / `false`（也接受布尔值）。 */
@@ -2024,6 +2045,9 @@ export const principalView = z
     owner: z.literal('user'),
     workspaces: z.array(workspaceRef),
     can: z.array(z.enum(PRINCIPAL_CAPABILITIES)),
+    reads_external: z.boolean().meta({
+      description: '能不能读外部内容：建角色时定下，从第一次签发凭据起固定',
+    }),
     claim_minutes: z.number().int(),
   })
   .meta({ title: '角色' })
@@ -2149,6 +2173,10 @@ const roleFields = {
       '另开的能力：task_create（建交付任务）、data_put（记录数据）、data_query（查数据）',
   }),
   claim_minutes: z.number().meta({ description: '领取时长（分钟），5–10080，缺省 120' }),
+  reads_external: z.boolean().meta({
+    description:
+      '能不能读外部内容：只能在建角色时选，之后不能改；能读外部内容的角色只能读、记录、提建议，只能领只读任务',
+  }),
 }
 
 /**
@@ -2202,6 +2230,7 @@ export const addRoleRequest = z
     workspaces: roleFields.workspaces,
     can: roleFields.can.optional(),
     claim_minutes: roleFields.claim_minutes.optional(),
+    reads_external: roleFields.reads_external.optional(),
     ...wakeFields,
   })
   .meta({ title: 'POST /v1/roles 请求体' })
@@ -2221,6 +2250,9 @@ export const editRoleRequest = z
     workspaces: roleFields.workspaces.optional(),
     can: roleFields.can.optional(),
     claim_minutes: roleFields.claim_minutes.optional(),
+    reads_external: roleFields.reads_external.optional().meta({
+      description: '只能保持原值：能不能读外部内容在建角色时定下，改它返回 invalid_role',
+    }),
     ...wakeFields,
   })
   .refine((r) => Object.values(r).some((v) => v !== undefined), {

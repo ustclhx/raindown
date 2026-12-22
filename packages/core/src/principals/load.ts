@@ -11,6 +11,7 @@ import type { SpecProblem } from '../deliverables/types.ts'
 import { redactSecrets } from '../ledger/redact.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { loadWorkspaces } from '../workspaces.ts'
+import { roleFileConflicts } from './permits.ts'
 import {
   type Principal,
   type PrincipalFile,
@@ -50,7 +51,8 @@ export function principalIdProblems(id: string): PrincipalProblem[] {
 
 /**
  * 校验一份角色文件的内容（YAML 转出来的值）：格式按 `principalFile`（strict），
- * 另核对每个项目都存在（`workspaces` 是当前登记的项目引用）。通过时补齐领取时长的缺省值。
+ * 再核对能力冲突（P1：能读外部内容的角色不能开动手类能力，add-observations-and-triage D11），
+ * 另核对每个项目都存在（`workspaces` 是当前登记的项目引用）。通过时补齐领取时长与 `reads_external` 的缺省值。
  */
 export function checkPrincipalFile(
   raw: unknown,
@@ -58,6 +60,8 @@ export function checkPrincipalFile(
 ): { ok: true; file: PrincipalFile } | { ok: false; problems: PrincipalProblem[] } {
   const parsed = principalFile.safeParse(raw)
   if (!parsed.success) return { ok: false, problems: issuesToProblems(parsed.error.issues, raw) }
+  const conflicts = roleFileConflicts(parsed.data)
+  if (conflicts.length > 0) return { ok: false, problems: conflicts }
   const known = new Set(workspaces)
   const missing = parsed.data.workspaces.flatMap((ref, i) =>
     known.has(ref) ? [] : [problem(`workspaces.${i}`, `项目 ${ref} 不存在`)],
@@ -73,6 +77,7 @@ export const principalOf = (id: string, file: PrincipalFile): Principal => ({
   owner: file.owner,
   workspaces: [...file.workspaces],
   can: [...file.can],
+  reads_external: file.reads_external,
   claim_minutes: file.claim_minutes,
   ...(file.wake === undefined ? {} : { wake: wakeConfigOf(file.wake) }),
 })
@@ -125,7 +130,8 @@ const describe = (problems: readonly PrincipalProblem[]) =>
  * 不合法返回 `invalid_role`，`details.problems` 逐条给出字段与说明。
  */
 export async function loadPrincipal(home: string, id: string): Promise<Result<Principal>> {
-  const read = await readPrincipal(home, id)
+  // 等项目列表读完才取角色文件，避免等待期间权限变更后仍用旧文件。
+  const read = await readPrincipal(home, id, await workspaceRefs(home))
   if (read.state === 'ok') return ok(read.principal)
   if (read.state === 'absent') {
     // 标识可能是请求里随手填的文字：错误说明按展示文本遮蔽（查询仍用原标识）。

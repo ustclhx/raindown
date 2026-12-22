@@ -114,6 +114,7 @@ describe('角色凭据认证（D4）', () => {
         kind: 'human',
         workspaces: ['ws/demo', 'ws/demo-other'],
         can: [],
+        reads_external: false,
         claim_minutes: 120,
       },
       credential: { id: credId(1), delegate: true },
@@ -440,6 +441,7 @@ describe('请求到达时按实际命中的模板判定（真实挂载的应用�
         owner: 'user',
         workspaces: ['ws/demo'],
         can: [],
+        reads_external: false,
         claim_minutes: 120,
       }
       const app = createHubApp({

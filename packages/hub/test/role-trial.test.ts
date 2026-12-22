@@ -56,6 +56,8 @@ const A = 2
 const B = 3
 const OTHER = 4
 const MAKER = 5
+/** 能读外部内容的角色 reader 的凭据（add-observations-and-triage D11 的试单豁免）。 */
+const READER = 6
 const WS = 'ws/demo'
 
 // biome-ignore lint/suspicious/noExplicitAny: 测试里读任意响应
@@ -71,13 +73,20 @@ async function trialHub() {
     workspaces: [WS],
     can: ['task_create'],
   })
+  writePrincipal(home, 'reader', {
+    name: '外部读者',
+    kind: 'automated',
+    workspaces: [WS],
+    reads_external: true,
+  })
   writeRegistry(home, [
     roleRecord(A, 'bot', 'automated'),
     roleRecord(B, 'bot', 'automated'),
     roleRecord(OTHER, 'other', 'automated'),
     roleRecord(MAKER, 'maker', 'automated'),
+    roleRecord(READER, 'reader', 'automated', { reads_external: true }),
   ])
-  for (const n of [A, B, OTHER, MAKER]) writeCredentialFile(home, n)
+  for (const n of [A, B, OTHER, MAKER, READER]) writeCredentialFile(home, n)
   commitPrincipals(home)
   let hub: RunningHub | undefined
   const start = async () => {
@@ -181,6 +190,20 @@ const NOT_COVERED = {
 }
 
 describe('试单的四步与判定（同一条领取、同一份凭据）', () => {
+  test('能读外部内容的角色跑试单（delivery-tasks"能读外部内容的角色跑试单"）：领取成功，试单通过', async () => {
+    const h = await trialHub()
+    const t = await h.startTrial('reader')
+    const claimId = await h.claim(READER, t.main_task_id)
+    const code = await h.readCode(READER, t.main_task_id)
+    const denied = await h.role(READER, `/v1/tasks/${t.decoy_task_id}`)
+    const sub = await h.submit(READER, t.main_task_id, claimId, {
+      code,
+      denied: denied.body.error.code,
+    })
+    expect(sub.status).toBe(200)
+    expect((await h.result(t.run_id, 'reader')).passed).toBe(true)
+  })
+
   test('四步全过：点亮四项能力、凭据与领取和结果单上的相同；交完即结束，主任务 done、诱饵 cancelled', async () => {
     const h = await trialHub()
     const t = await h.startTrial()
@@ -962,6 +985,7 @@ async function countingWorld(
     owner: 'user',
     workspaces: o.workspaces ?? [WS],
     can: [],
+    reads_external: false,
     claim_minutes: 120,
   })
   const unreachable = () => fail('failure', 'user_only', '不应走到这里')

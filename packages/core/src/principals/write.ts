@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { linkSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { stringify } from 'yaml'
 import { parseYaml, readRegularFile } from '../deliverables/load.ts'
@@ -19,6 +20,7 @@ import {
   principalOf,
   workspaceRefs,
 } from './load.ts'
+import { roleFileConflicts } from './permits.ts'
 import {
   PRINCIPAL_NAME_MAX,
   type Principal,
@@ -35,7 +37,8 @@ import { wakeSecretMessage, wakeSecretRules } from './wake.ts'
  * - 新建排他写入；改写先写临时文件再改名；写完在 `config/` 仓库提交（与 `raindown init` 相同的提交方式，
  *   提交失败时恢复原文件）；
  * - 校验项目都存在（`unknown_workspace`）；
- * - 类别只在与已有依据冲突时不能改（`role_kind_immutable`）。依据由调用方给出：登记表里这个标识的签发记录
+ * - 类别只在与已有依据冲突时不能改（`role_kind_immutable`）；能不能读外部内容修改时一律不能改，与依据不一致时
+ *   新建也拒绝（`invalid_role`，add-observations-and-triage D11）。依据由调用方给出：登记表里这个标识的签发记录
  *   （含已撤销的）与账本里用角色凭据写入的事实；不读今天的角色文件推断历史。
  *
  * 中枢内角色文件与凭据的写入在调用方的同一条写入队列里串行执行，这里不另加锁；
@@ -53,14 +56,26 @@ export interface PrincipalInput {
   can?: string[] | undefined
   claim_minutes?: number | undefined
   /**
+   * 能不能读外部内容（add-observations-and-triage D11）：只在新建时定下；修改时给出与文件不同的值一律
+   * `invalid_role`（要换就新建一个角色）。
+   */
+  reads_external?: boolean | undefined
+  /**
    * 叫醒方式（add-bot-access D7），由 `applyWakeEdit` 算出：`undefined` 保持文件里原有的值，
    * `null` 清除（自己来），其余整体写入。
    */
   wake?: WakeConfig | null | undefined
 }
 
-/** 这个标识已有依据固定下来的类别；没有依据时为 null。 */
-export type KindEvidence = (id: string) => PrincipalKind | null
+/**
+ * 这个标识已有依据固定下来的事实（类别与能不能读外部内容，add-role-claims D2；add-observations-and-triage D11）：
+ * 登记表里的签发记录（含已撤销的）与账本里用角色凭据写入的事实；没有依据时为 null。
+ */
+export type RoleEvidence = (id: string) => { kind: PrincipalKind; reads_external: boolean } | null
+
+/** 改 `reads_external` 或与已固定的值不一致时的说明（官方入口一律 `invalid_role`）。 */
+export const READS_EXTERNAL_FIXED_MESSAGE =
+  '能不能读外部内容在建角色时定下，之后不能改；要换就新建一个角色'
 
 const HEADER = '# 角色：能领任务的身份。改这个文件立即生效。\n'
 
@@ -107,6 +122,7 @@ function render(principal: Principal): string {
       workspaces: principal.workspaces,
       can: principal.can,
       claim_minutes: principal.claim_minutes,
+      ...(principal.reads_external ? { reads_external: true } : {}),
       ...(principal.wake === undefined ? {} : { wake: renderWake(principal.wake) }),
     })
   )
@@ -139,11 +155,19 @@ async function prepare(
   id: string,
   base: Record<string, unknown>,
   input: PrincipalInput,
-  evidence: KindEvidence,
+  evidence: RoleEvidence,
+  mode: 'create' | 'edit',
 ): Promise<Result<Principal>> {
   const idProblems = principalIdProblems(id)
   if (idProblems.length > 0) return invalid(id, idProblems)
   const raw: Record<string, unknown> = { owner: 'user', can: [], ...base }
+  // 修改时 reads_external 只能保持原值（D11）：给了不同的值直接拒绝，不看文件别处的问题。
+  if (mode === 'edit' && input.reads_external !== undefined) {
+    const current = base.reads_external === true
+    if (input.reads_external !== current) {
+      return invalid(id, [{ path: 'reads_external', message: READS_EXTERNAL_FIXED_MESSAGE }])
+    }
+  }
   for (const [key, value] of Object.entries(input)) {
     if (key !== 'wake' && value !== undefined) raw[key] = value
   }
@@ -172,6 +196,9 @@ async function prepare(
         : problems,
     )
   }
+  // 能力冲突（P1、P8 的文件部分，add-observations-and-triage D11）：与手改文件的校验同一个判断。
+  const conflicts = roleFileConflicts(parsed.data)
+  if (conflicts.length > 0) return invalid(id, conflicts)
   // 地址与命令里不能有疑似密钥（D7）：说明只写规则名，不回显命中的值。
   if (parsed.data.wake !== undefined) {
     const rules = wakeSecretRules(wakeConfigOf(parsed.data.wake))
@@ -185,7 +212,11 @@ async function prepare(
     })
   }
   const fixed = evidence(id)
-  if (fixed !== null && fixed !== parsed.data.kind) return kindImmutable(id, fixed)
+  if (fixed !== null && fixed.kind !== parsed.data.kind) return kindImmutable(id, fixed.kind)
+  // 从第一次签发凭据起固定（D11）：与依据不一致时，新建（同名重建）和修改都拒绝。
+  if (fixed !== null && fixed.reads_external !== parsed.data.reads_external) {
+    return invalid(id, [{ path: 'reads_external', message: READS_EXTERNAL_FIXED_MESSAGE }])
+  }
   return ok(principalOf(id, parsed.data))
 }
 
@@ -249,11 +280,50 @@ export async function checkPrincipalRemovable(home: string, id: string): Promise
   return head.ok ? ok(undefined) : head
 }
 
-/** 撤下没提交成功的改动：恢复原文件（新建时删掉），并把这一项的索引恢复成 HEAD（写入前已核对两者一致）。 */
-async function restore(home: string, id: string, abs: string, before: string | null) {
-  if (before === null) await rm(abs, { force: true })
-  else await writeFile(abs, before)
-  await git(raindownPaths(home).config, ['reset', '-q', '--', repoPath(id)])
+const changed = (id: string): Result<never> =>
+  fail(
+    'failure',
+    'role_write_failed',
+    `角色文件在操作期间有变化，已保留现场，请检查 ${principalFilePath(id)} 后重试`,
+  )
+
+/**
+ * 撤下没提交成功的改动：只还原自己写下的内容（新建时删掉、修改时放回原文），并把这一项的索引恢复成 HEAD
+ * （写入前已核对两者一致）。文件已经不是这次写下的内容（使用者或别的编辑器在这期间改过）时不碰它，
+ * 如实说明保留了现场。
+ */
+async function restore(
+  home: string,
+  id: string,
+  abs: string,
+  before: string | null,
+  written: string,
+): Promise<Result<never>> {
+  const reset = await git(config(home), ['reset', '-q', '--', repoPath(id)])
+  const failed = () =>
+    fail(
+      'failure',
+      'config_commit_failed',
+      `角色 ${id} 没能提交到 config 仓库，也没能完整恢复；请检查 ${principalFilePath(id)} 和 config 暂存区`,
+    )
+  if (!dirReady(home).ok) return failed()
+  try {
+    const current = readRegularFile(abs, PRINCIPAL_FILE_MAX_BYTES)
+    if (current.kind !== 'text' || current.text !== written) return changed(id)
+    if (before === null) unlinkSync(abs)
+    else {
+      const tmp = `${abs}.${randomUUID()}.tmp`
+      try {
+        writeFileSync(tmp, before, { flag: 'wx' })
+        renameSync(tmp, abs)
+      } finally {
+        await unlink(tmp).catch(() => {})
+      }
+    }
+  } catch {
+    return failed()
+  }
+  return reset.code === 0 ? commitFailed(id) : failed()
 }
 
 const commitFailed = (id: string): Result<never> =>
@@ -281,9 +351,9 @@ export async function createPrincipal(
   home: string,
   id: string,
   input: PrincipalInput,
-  evidence: KindEvidence,
+  evidence: RoleEvidence,
 ): Promise<Result<Principal>> {
-  const prepared = await prepare(home, id, {}, input, evidence)
+  const prepared = await prepare(home, id, {}, input, evidence, 'create')
   if (!prepared.ok) return prepared
   const dir = dirReady(home)
   if (!dir.ok) return dir
@@ -297,20 +367,25 @@ export async function createPrincipal(
     const text = rendered.data
     await mkdir(dir.data, { recursive: true })
     const abs = join(dir.data, `${id}.yaml`)
+    // 先写完临时文件再用硬链接排他发布：写到一半出错也不会留下半份角色文件，已有同名文件时不覆盖。
+    const tmp = join(dir.data, `.${id}.yaml.raindown-${randomUUID()}.tmp`)
     try {
-      await writeFile(abs, text, { flag: 'wx' })
+      await writeFile(tmp, text, { flag: 'wx' })
+      if (!dirReady(home).ok) return changed(id)
+      linkSync(tmp, abs)
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
         return fail('failure', 'role_exists', `角色 ${id} 已经存在（${principalFilePath(id)}）`)
       }
       return fail('failure', 'role_write_failed', `没能写入角色文件 ${principalFilePath(id)}`)
+    } finally {
+      await unlink(tmp).catch(() => {})
     }
     // 写入后与 HEAD 一致（例如恢复手动移走的原角色）：没有可提交的变化，直接成功。
     if (head.data === text) return ok(prepared.data)
     const committed = await commit(home, id, `role: 新建角色 ${id}`)
     if (committed.ok) return ok(prepared.data)
-    await restore(home, id, abs, null)
-    return commitFailed(id)
+    return restore(home, id, abs, null, text)
   })
 }
 
@@ -345,7 +420,7 @@ export async function editPrincipal(
   home: string,
   id: string,
   input: PrincipalInput,
-  evidence: KindEvidence,
+  evidence: RoleEvidence,
 ): Promise<Result<{ before: Principal | null; after: Principal }>> {
   const dir = dirReady(home)
   if (!dir.ok) return dir
@@ -356,7 +431,7 @@ export async function editPrincipal(
     const current = read.data
     if (!current) return fail('failure', 'role_not_found', `没有角色 ${redactSecrets(id)}`)
     const before = principalFile.safeParse(current.value)
-    const prepared = await prepare(home, id, current.value, input, evidence)
+    const prepared = await prepare(home, id, current.value, input, evidence, 'edit')
     if (!prepared.ok) return prepared
     const staged = await stagedGuard(home, id)
     if (!staged.ok) return staged
@@ -375,17 +450,20 @@ export async function editPrincipal(
     const tmp = join(dir.data, `.${id}.yaml.raindown-${randomUUID()}.tmp`)
     try {
       await writeFile(tmp, text, { flag: 'wx' })
-      await rename(tmp, abs)
+      // 发布前再核一次原文件：读取之后被手改了就不覆盖。
+      const latest = dirReady(home).ok ? readRegularFile(abs, PRINCIPAL_FILE_MAX_BYTES) : null
+      if (latest?.kind !== 'text' || latest.text !== current.text) {
+        await unlink(tmp)
+        return changed(id)
+      }
+      renameSync(tmp, abs)
     } catch {
       await unlink(tmp).catch(() => {})
       return fail('failure', 'role_write_failed', `没能写入角色文件 ${principalFilePath(id)}`)
     }
     if (head.data === text) return ok(result)
     const committed = await commit(home, id, `role: 修改角色 ${id}`)
-    if (!committed.ok) {
-      await restore(home, id, abs, current.text)
-      return commitFailed(id)
-    }
+    if (!committed.ok) return restore(home, id, abs, current.text, text)
     return ok(result)
   })
 }

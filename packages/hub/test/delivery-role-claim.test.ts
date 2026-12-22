@@ -46,6 +46,7 @@ const roleCaller = (
     owner: 'user',
     workspaces: [WS],
     can: ['task_create'],
+    reads_external: false,
     claim_minutes: 60,
     ...p,
   },

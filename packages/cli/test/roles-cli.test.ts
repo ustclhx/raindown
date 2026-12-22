@@ -268,6 +268,34 @@ describe('收回能力与输出（D2、D3）', () => {
     expect((await cli('role', 'show', 'helper')).doc.data.role.role.can).toEqual([])
   }, 30_000)
 
+  test('role add --reads-external 写进文件；role edit --reads-external false 与加"建任务"都是 invalid_role，文件不变', async () => {
+    const { home } = await setup()
+    const added = await cli(
+      'role',
+      'add',
+      'feed-reader',
+      '--name',
+      '读源',
+      '--kind',
+      'automated',
+      '--workspace',
+      'ws/product-res',
+      '--reads-external',
+    )
+    expect([added.code, added.doc.data?.role?.reads_external]).toEqual([0, true])
+    const p = principalPath(home, 'feed-reader')
+    const original = readFileSync(p, 'utf8')
+    expect(original.includes('reads_external: true')).toBe(true)
+    const flip = await cli('role', 'edit', 'feed-reader', '--reads-external', 'false')
+    expect([flip.code, flip.doc.error?.code]).toEqual([1, 'invalid_role'])
+    expect(JSON.stringify(flip.doc.error).includes('要换就新建一个角色')).toBe(true)
+    const act = await cli('role', 'edit', 'feed-reader', '--can', 'task_create')
+    expect([act.code, act.doc.error?.code]).toEqual([1, 'invalid_role'])
+    expect(readFileSync(p, 'utf8')).toBe(original)
+    // 普通角色的查看结果里没有这一项为真。
+    expect((await cli('role', 'show', 'helper')).doc.data.role.role.reads_external).toBe(false)
+  }, 30_000)
+
   test('角色手改增加能力后 --clear-can 恢复已提交的版本', async () => {
     const { home } = await setup()
     expect((await cli('role', 'edit', 'helper', '--name', '已提交')).code).toBe(0)

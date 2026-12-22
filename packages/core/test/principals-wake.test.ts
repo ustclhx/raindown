@@ -890,6 +890,7 @@ describe('通知格式、结果码与记录（D9–D12）', () => {
       owner: 'user',
       workspaces: ['ws/demo'],
       can: [],
+      reads_external: false,
       claim_minutes: 120,
       wake: { url: 'https://bot.example/hook', pickup_minutes: 15 },
     }

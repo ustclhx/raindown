@@ -375,6 +375,30 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
     roleId: string,
   ): { kind: 'human' | 'automated'; reads_external: boolean } | null
   /**
+   * 审查任务审的是哪份结果单、那份是谁交的（add-observations-and-triage D11 的 P9，第 5 节补的读入口）：
+   * 取自建单事件的 `review_of` 与结果单投影的交单人。不是审查任务（或任务不存在）为 null。
+   */
+  reviewOf(
+    taskId: string,
+  ): { task: string; submission_id: string; submitted_by: string | null } | null
+  /**
+   * 记到这张任务上的观察（add-observations-and-triage D14 任务说明的"观察"一节，第 5 节补的读入口）：
+   * 载荷里 `task` 是它的越线与恢复，新的在前，最多 `limit` 条。恢复的数据源取自对应的越线。
+   */
+  taskObservations(
+    taskId: string,
+    limit: number,
+  ): {
+    seq: number
+    at: string
+    kind: 'crossed' | 'recovered'
+    source: string
+    subject_key: string
+    samples: { lib: string; rows: number[] }
+  }[]
+  /** 收件箱条目的来源标记（D12：派生的条目记下来源标记，出口据此处理）；没有为 null。 */
+  inboxItemProvenance(itemId: string): Provenance | null
+  /**
    * 这个角色手里的普通任务（不含试单）：`claim` 它持有有效领取的；`expired` 它的领取到期、
    * 等使用者安排的；`assigned` 指给它的待领任务。
    */
@@ -3584,6 +3608,59 @@ function createStore(
         ...params,
         o.limit ?? 50,
       ).map(rowToTask)
+    },
+    reviewOf(taskId) {
+      const r = get<{ review_of: string | null }>(
+        `SELECT json_extract(e.payload_json, '$.review_of') AS review_of
+           FROM tasks t JOIN events e ON e.seq = t.created_seq
+          WHERE t.id = ?`,
+        taskId,
+      )
+      if (!r?.review_of) return null
+      const of = JSON.parse(r.review_of) as { task: string; submission_id: string }
+      const sub = get<{ submitted_by: string }>(
+        'SELECT submitted_by FROM task_submissions WHERE submission_id = ?',
+        of.submission_id,
+      )
+      return {
+        task: of.task,
+        submission_id: of.submission_id,
+        submitted_by: sub?.submitted_by ?? null,
+      }
+    },
+    taskObservations(taskId, limit) {
+      return all<{ seq: number; ts: string; type: string; p: string; source: string | null }>(
+        `SELECT e.seq, e.ts, e.type, e.payload_json AS p,
+                COALESCE(json_extract(e.payload_json, '$.source'),
+                         (SELECT json_extract(c.payload_json, '$.source') FROM events c
+                           WHERE c.seq = json_extract(e.payload_json, '$.crossed_seq'))) AS source
+           FROM events e
+          WHERE e.type IN ('observation.crossed', 'observation.recovered')
+            AND json_extract(e.payload_json, '$.task') = ?
+          ORDER BY e.seq DESC LIMIT ?`,
+        taskId,
+        limit,
+      ).map((r) => {
+        const p = JSON.parse(r.p) as {
+          key: { subject_key: string }
+          samples: { lib: string; rows: number[] }
+        }
+        return {
+          seq: r.seq,
+          at: r.ts,
+          kind: r.type === 'observation.crossed' ? ('crossed' as const) : ('recovered' as const),
+          source: r.source ?? '',
+          subject_key: p.key.subject_key,
+          samples: { lib: p.samples.lib, rows: p.samples.rows },
+        }
+      })
+    },
+    inboxItemProvenance(itemId) {
+      const r = get<{ provenance_json: string | null }>(
+        'SELECT provenance_json FROM inbox_items WHERE id = ?',
+        itemId,
+      )
+      return r?.provenance_json ? (JSON.parse(r.provenance_json) as Provenance) : null
     },
     roleCredentialEvidence(roleId) {
       const first = get<{ kind: 'human' | 'automated'; ext: number | null }>(

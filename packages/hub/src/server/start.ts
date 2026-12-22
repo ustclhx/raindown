@@ -22,6 +22,7 @@ type HubLedger = LedgerReader & LedgerMaintenance
 export interface HubRoutes {
   mount: NonNullable<HubDeps['mount']>
   revokeToken?: HubDeps['revokeToken']
+  roleEvidence?: HubDeps['roleEvidence']
 }
 
 export interface StartHubOptions
@@ -167,6 +168,7 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
       ...(ledger ? { ledger } : {}),
       ...(options.version ? { version: options.version } : {}),
       ...(routes.revokeToken ? { revokeToken: routes.revokeToken } : {}),
+      ...(routes.roleEvidence ? { roleEvidence: routes.roleEvidence } : {}),
       mount: [...(options.mount ?? []), ...routes.mount],
     })
     server = await serve(app.fetch, {

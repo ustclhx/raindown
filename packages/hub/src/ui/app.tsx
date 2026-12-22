@@ -146,6 +146,17 @@ async function boardModel(deps: InboxActionDeps, now: number): Promise<BoardMode
   >
   const waiting: UiItem[] = []
   for (const item of deps.ledger.listInboxItems({ state: 'open', limit: -1 })) {
+    if (item.task_id && item.source === 'task' && deps.ledger.inboxItemProvenance(item.id)) {
+      levels[item.level].push({
+        item: { ...item, options: [], actions: [] },
+        title: '含外部内容',
+        body: '',
+        pending: null,
+        snippet: null,
+        external: true,
+      })
+      continue
+    }
     const pending = item.task_id ? deps.ledger.pendingReply(item.task_id) : null
     // 账本写入前已脱敏；渲染前再过一遍，作为纵深防御。
     const entry: UiItem = {

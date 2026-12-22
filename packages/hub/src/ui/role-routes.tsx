@@ -514,7 +514,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       )
       const task = written.ok ? scratch.getTask(id) : null
       if (!task) return null
-      const brief = roleBriefOf(scratch, role, task)
+      const brief = await roleBriefOf(scratch, role, task)
       if (!brief.ok) return null
       return { text: JSON.stringify(brief.data, null, 2), bytes: jsonBytes(brief.data) }
     } finally {

@@ -39,7 +39,7 @@ const dir = () => join(home, 'config', 'principals')
 const file = (id: string) => join(dir(), `${id}.yaml`)
 const write = (id: string, content: string) => writeFileSync(file(id), content)
 const noEvidence = () => null
-const evidence = (kind: PrincipalKind) => () => kind
+const evidence = (kind: PrincipalKind) => () => ({ kind, reads_external: false })
 
 const VALID = {
   name: '写作助手',
@@ -73,7 +73,7 @@ describe('读取（2.1）', () => {
     write('helper', stringify(VALID))
     expect(await loadPrincipal(home, 'helper')).toEqual({
       ok: true,
-      data: { id: 'helper', ...VALID, claim_minutes: 120 } as never,
+      data: { id: 'helper', ...VALID, reads_external: false, claim_minutes: 120 } as never,
     })
     write('helper', stringify({ ...VALID, workspaces: ['ws/demo', 'ws/demo-other'] }))
     const again = await loadPrincipal(home, 'helper')
@@ -167,6 +167,7 @@ describe('写入（2.2）', () => {
         owner: 'user',
         workspaces: ['ws/demo'],
         can: [],
+        reads_external: false,
         claim_minutes: 120,
       },
     })
@@ -564,5 +565,59 @@ describe('config 仓库里使用者自己的改动不丢（D2）', () => {
       ok: false,
       error: { code: 'invalid_role' },
     })
+  })
+})
+
+describe('提交失败时的恢复（不覆盖使用者的手工修改）', () => {
+  const INPUT = { name: '写作助手', kind: 'human' as const, workspaces: ['ws/demo'] }
+  /** 提交钩子：先像别的编辑器那样改写角色文件（给了内容时），再让提交失败。 */
+  const failingHook = (content: string | null) =>
+    writeFileSync(
+      join(home, 'config', '.git', 'hooks', 'pre-commit'),
+      content === null
+        ? '#!/bin/sh\nexit 1\n'
+        : `#!/bin/sh\nprintf '%s\\n' '${content}' > principals/helper.yaml\nexit 1\n`,
+      { mode: 0o755 },
+    )
+  const staged = async () => (await git(join(home, 'config'), ['diff', '--cached', '--quiet'])).code
+
+  test('修改时提交失败、期间文件被手改：保留手改内容，撤掉本次暂存，说明保留了现场', async () => {
+    expect((await createPrincipal(home, 'helper', INPUT, noEvidence)).ok).toBe(true)
+    const before = await commits()
+    failingHook('# 手工修改')
+    const r = await editPrincipal(home, 'helper', { claim_minutes: 30 }, noEvidence)
+    expect(r).toMatchObject({ ok: false, error: { code: 'role_write_failed' } })
+    expect(readFileSync(file('helper'), 'utf8')).toBe('# 手工修改\n')
+    expect(await commits()).toBe(before)
+    expect(await staged()).toBe(0)
+  })
+
+  test('新建时提交失败、期间文件被手改：不删手改的文件', async () => {
+    const before = await commits()
+    failingHook('# 手工修改')
+    const r = await createPrincipal(home, 'helper', INPUT, noEvidence)
+    expect(r).toMatchObject({ ok: false, error: { code: 'role_write_failed' } })
+    expect(readFileSync(file('helper'), 'utf8')).toBe('# 手工修改\n')
+    expect(await commits()).toBe(before)
+    expect(await staged()).toBe(0)
+  })
+
+  test('正向对照：没人手改时提交失败，新建删掉自己的文件、修改放回原文', async () => {
+    failingHook(null)
+    expect(await createPrincipal(home, 'helper', INPUT, noEvidence)).toMatchObject({
+      ok: false,
+      error: { code: 'config_commit_failed' },
+    })
+    expect(existsSync(file('helper'))).toBe(false)
+    rmSync(join(home, 'config', '.git', 'hooks', 'pre-commit'))
+    expect((await createPrincipal(home, 'helper', INPUT, noEvidence)).ok).toBe(true)
+    const original = readFileSync(file('helper'), 'utf8')
+    failingHook(null)
+    expect(await editPrincipal(home, 'helper', { claim_minutes: 30 }, noEvidence)).toMatchObject({
+      ok: false,
+      error: { code: 'config_commit_failed' },
+    })
+    expect(readFileSync(file('helper'), 'utf8')).toBe(original)
+    expect(await staged()).toBe(0)
   })
 })

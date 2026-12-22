@@ -1056,6 +1056,7 @@ describe('callerFrom（D5）', () => {
     owner: 'user',
     workspaces: ['ws/demo'],
     can: [],
+    reads_external: false,
     claim_minutes: 120,
   } as Principal
   const credential = { id: credId(1), kind: 'human' as const, delegate: true }

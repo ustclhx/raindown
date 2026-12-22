@@ -16,10 +16,11 @@ import {
   taskNotFound,
 } from '@raindown/core'
 import { type Context, Hono } from 'hono'
-import { endpointGuard, jsonBody, respond } from '../ledger/routes.ts'
+import type { SampleAccess } from '../ledger/observation-brief.ts'
+import { endpointGuard, exitTaskResult, jsonBody, respond } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { roleBriefOf } from '../ledger/tasks.ts'
-import { callerFrom, currentCaller } from '../principals/caller.ts'
+import { callerFrom, confirmRoleRead, currentCaller } from '../principals/caller.ts'
 import type { EvidenceService } from './evidence.ts'
 import { type DeliveryService, roleCreatedTask } from './service.ts'
 
@@ -41,8 +42,15 @@ const callerOf = (c: Context) => {
 
 export function createDeliveryRoutes(
   delivery: DeliveryService,
-  ledger: Pick<LedgerStore, 'roleTaskLookup' | 'taskEvents'>,
-  evidence?: Pick<EvidenceService, 'recheck'>,
+  ledger: Pick<
+    LedgerStore,
+    'roleTaskLookup' | 'taskEvents' | 'taskObservations' | 'taskObservation'
+  >,
+  /**
+   * `evidence`：取证（第 3 节）；`samples`：任务说明"观察"一节读采样与判查询权（D14），不给时采样只有编号，
+   * 与任务服务用同一个。
+   */
+  o: { evidence?: Pick<EvidenceService, 'recheck'>; samples?: SampleAccess } = {},
 ): Hono {
   const app = new Hono()
 
@@ -80,7 +88,7 @@ export function createDeliveryRoutes(
           : r
         return respond(c, projected, roleCreateTaskData, status)
       }
-      return respond(c, r, createTaskData, status)
+      return respond(c, exitTaskResult(c, ledger, r), createTaskData, status)
     },
   )
 
@@ -97,7 +105,11 @@ export function createDeliveryRoutes(
     const body = await jsonBody(c, true)
     if (auth?.kind !== 'role') {
       if (!body.ok) return respond(c, body, claimTaskData)
-      return respond(c, delivery.claimTask(id, body.data, { caller: callerOf(c) }), claimTaskData)
+      return respond(
+        c,
+        exitTaskResult(c, ledger, delivery.claimTask(id, body.data, { caller: callerOf(c) })),
+        claimTaskData,
+      )
     }
     if (!body.ok) return respond(c, body, roleClaimTaskData)
     // 读完请求体之后重新认一次角色：项目、领取时长按此刻的角色文件，凭据此刻仍要有效。
@@ -109,7 +121,11 @@ export function createDeliveryRoutes(
     if (!r.ok) return respond(c, r, roleClaimTaskData)
     // 领取成功后按最新快照生成任务说明（D8）。说明生成失败时领取照样有效：如实告诉调用方，不当成没领到。
     const { task, claim, claimed } = r.data
-    const brief = roleBriefOf(ledger, caller.principal, task)
+    let brief = await roleBriefOf(ledger, caller.principal, task, o.samples)
+    if (brief.ok && brief.data.observation) {
+      const current = await confirmRoleRead(c, caller.principal)
+      if (!current.ok) brief = current
+    }
     const data: Result<RoleClaimTaskData> = ok({
       claim: {
         claim_id: claim.claim_id,
@@ -139,6 +155,7 @@ export function createDeliveryRoutes(
   })
 
   // 中枢取证"再查一次"（add-observations-and-triage D22）：本人专用；按 D22 先写开始再发请求。
+  const evidence = o.evidence
   if (evidence) {
     app.post(
       ENDPOINTS['task-evidence-recheck'].path,

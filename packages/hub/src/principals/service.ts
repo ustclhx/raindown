@@ -19,6 +19,7 @@ import {
   type Principal,
   type PrincipalKind,
   type PrincipalProblem,
+  READS_EXTERNAL_FIXED_MESSAGE,
   type RemoveRoleData,
   type Result,
   type RevokeRoleCredentialData,
@@ -273,7 +274,7 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
           home,
           id,
           { ...input, ...(wake.data ? { wake: wake.data } : {}) },
-          kindEvidence,
+          evidence,
         )
         return created.ok ? ok({ role: created.data, wake: wakeOf(created.data.wake) }) : created
       })
@@ -296,7 +297,7 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
           home,
           id,
           { ...rest, ...(wake.data === undefined ? {} : { wake: wake.data }) },
-          kindEvidence,
+          evidence,
         )
         if (!edited.ok) return edited
         const { before, after } = edited.data
@@ -374,18 +375,28 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
             { problems: read.problems },
           )
         }
-        const { kind } = read.principal
-        const evidence = kindEvidence(id)
-        if (evidence !== null && evidence !== kind) {
+        const { kind, reads_external } = read.principal
+        const fixed = evidence(id)
+        if (fixed !== null && fixed.kind !== kind) {
           return fail(
             'failure',
             'role_kind_immutable',
-            `角色 ${id} 以前按"${KIND_TEXT[evidence]}"签发过凭据或用凭据写过记录，现在文件里是"${KIND_TEXT[kind]}"，凭据未签发；请把角色文件的类别改回去，或换一个新标识`,
+            `角色 ${id} 以前按"${KIND_TEXT[fixed.kind]}"签发过凭据或用凭据写过记录，现在文件里是"${KIND_TEXT[kind]}"，凭据未签发；请把角色文件的类别改回去，或换一个新标识`,
+          )
+        }
+        // 能不能读外部内容从第一次签发起固定（add-observations-and-triage D11）：手改后重签不行。
+        if (fixed !== null && fixed.reads_external !== reads_external) {
+          return fail(
+            'failure',
+            'invalid_role',
+            `角色 ${id} 的文件里"能不能读外部内容"与第一次签发凭据时不一样，凭据未签发。${READS_EXTERNAL_FIXED_MESSAGE}`,
+            { problems: [{ path: 'reads_external', message: READS_EXTERNAL_FIXED_MESSAGE }] },
           )
         }
         const issued = await tx.issueRole({
           role: id,
           kind,
+          reads_external,
           ...(req.note === undefined ? {} : { note: req.note }),
         })
         if (!issued.ok) return issued

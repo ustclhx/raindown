@@ -446,6 +446,7 @@ describe('角色凭据（add-role-claims 4.5）', () => {
     owner: 'user',
     workspaces,
     can: [],
+    reads_external: false,
     claim_minutes: 120,
   })
   let workspaces = ['ws/product-res', 'ws/global']

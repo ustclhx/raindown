@@ -58,9 +58,12 @@ export async function startEntryHub(
     principals?: Record<string, Record<string, unknown>>
     registry?: Record<string, unknown>[]
     hub?: Partial<RunHubOptions>
+    /** 启动中枢之前对数据目录做的准备（例如放一个密钥库文件）。 */
+    beforeStart?: (home: string) => void
   } = {},
 ): Promise<EntryHub> {
   const home = await roleHome(roots, 'raindown-mcp-entry-')
+  o.beforeStart?.(home)
   for (const [id, over] of Object.entries(
     o.principals ?? {
       aa: { name: '网络入口', kind: 'automated', workspaces: ['ws/demo'] },

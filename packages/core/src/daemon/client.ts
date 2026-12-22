@@ -89,6 +89,7 @@ export type HubStatus = HealthData & {
   last_backup: HubStatusData['last_backup']
   secrets?: HubStatusData['secrets']
   wake_secrets?: HubStatusData['wake_secrets']
+  role_conflicts?: HubStatusData['role_conflicts']
   policies?: HubStatusData['policies']
   channels?: HubStatusData['channels']
   pr_watch?: HubStatusData['pr_watch']

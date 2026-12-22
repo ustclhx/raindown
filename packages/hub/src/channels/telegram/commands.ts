@@ -1,7 +1,8 @@
-import { type InboxItemData, TASK_STAGE_LABELS } from '@raindown/core'
+import { exitInboxItem, type InboxItemData, TASK_STAGE_LABELS } from '@raindown/core'
 import { readInboxItem } from '../../inbox/read.ts'
 import type { LedgerStore } from '../../ledger/store.ts'
 import type { TaskStageReader } from '../../ledger/task-stage.ts'
+import { PUSH_READER } from '../render.ts'
 import type { ChannelStatus } from '../types.ts'
 
 /**
@@ -46,11 +47,15 @@ export function inboxText(items: readonly InboxItemData[], total: number): strin
 }
 
 export function listOpenItems(
-  ledger: Pick<LedgerStore, 'listInboxItems'> & TaskStageReader,
+  ledger: Pick<LedgerStore, 'listInboxItems' | 'inboxItemProvenance'> & TaskStageReader,
 ): string {
   const all = ledger.listInboxItems({ state: 'open', limit: 1000 })
   return inboxText(
-    all.slice(0, INBOX_LIST_MAX).map((item) => readInboxItem(ledger, item)),
+    all.slice(0, INBOX_LIST_MAX).map((item) => {
+      const mark = ledger.inboxItemProvenance(item.id)
+      const view = readInboxItem(ledger, exitInboxItem(PUSH_READER, item, mark))
+      return mark ? { ...view, title: `${view.title}，请在电脑上打开任务页查看` } : view
+    }),
     all.length,
   )
 }

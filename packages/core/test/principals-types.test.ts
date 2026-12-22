@@ -23,8 +23,12 @@ const problems = (input: unknown) =>
   principalFile.safeParse(input).error?.issues.map((i) => i.path.join('.')) ?? []
 
 describe('角色文件模式', () => {
-  test('合法文件；领取时长缺省 120 分钟', () => {
-    expect<unknown>(principalFile.parse(valid)).toEqual({ ...valid, claim_minutes: 120 })
+  test('合法文件；领取时长缺省 120 分钟，缺 reads_external 按 false', () => {
+    expect<unknown>(principalFile.parse(valid)).toEqual({
+      ...valid,
+      claim_minutes: 120,
+      reads_external: false,
+    })
     expect(
       principalFile.parse({ ...valid, kind: 'automated', can: ['task_create'], claim_minutes: 5 })
         .claim_minutes,

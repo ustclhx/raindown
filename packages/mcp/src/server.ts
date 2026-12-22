@@ -24,6 +24,7 @@ import {
   resolveRaindownHome,
   roleActor,
   roleSessionToolDescriptions,
+  roleToolInput,
   taskBindingAllows,
   taskId,
   toJsonDocument,
@@ -254,7 +255,11 @@ export function createRoleMcpServer(opts: RoleMcpServerOptions): Server {
     opts.can ?? [],
   )
   const ops = listed.map((t) => t.op)
-  const tools = listed.map(({ op, description }) => ({ ...toolFromOperation(op), description }))
+  // 工具的输入模式去掉只有本人能填的字段（add-observations-and-triage D11）。
+  const tools = listed.map(({ op, description }) => ({
+    ...toolFromOperation({ ...op, input: roleToolInput(op) }),
+    description,
+  }))
   return buildServer(ops, tools, opts.home, roleActor(opts.role), {
     kind: 'role',
     role: opts.role,

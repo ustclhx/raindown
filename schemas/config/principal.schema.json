@@ -54,6 +54,11 @@
       "minimum": 5,
       "maximum": 10080
     },
+    "reads_external": {
+      "default": false,
+      "description": "能不能读外部内容：只能在建角色时选，从第一次签发凭据起固定；能读外部内容的角色不能有动手类能力、只能领只读任务",
+      "type": "boolean"
+    },
     "wake": {
       "type": "object",
       "properties": {

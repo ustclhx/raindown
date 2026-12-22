@@ -652,6 +652,8 @@ export class TelegramChannel implements ChannelPlugin {
     let r: Awaited<ReturnType<InboundHandler>>
     if ('option' in parsed) {
       // 提问的选项按钮：以该选项原文答复（选项取自条目本身，不取自 callback_data）。
+      if (this.deps.ledger.inboxItemProvenance(item.id))
+        return this.answer(q.id, '请在电脑上打开任务页查看并回复')
       const text = item.options?.[parsed.option]
       if (text === undefined || item.state !== 'open') return this.answer(q.id, '按钮已失效')
       r = await this.onAction({ item: item.id, action: 'reply', text })

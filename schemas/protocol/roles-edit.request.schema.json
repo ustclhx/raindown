@@ -35,6 +35,10 @@
       "type": "number",
       "description": "领取时长（分钟），5–10080，缺省 120"
     },
+    "reads_external": {
+      "description": "只能保持原值：能不能读外部内容在建角色时定下，改它返回 invalid_role",
+      "type": "boolean"
+    },
     "wake_url": {
       "description": "有活时调用这个地址；必须同时给 wake_auth 或 wake_no_auth",
       "type": "string",

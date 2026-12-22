@@ -243,6 +243,37 @@
           "additionalProperties": false,
           "title": "叫醒引用的密钥"
         },
+        "role_conflicts": {
+          "description": "只给本人：角色文件里与第一次签发凭据时固定下来的值不一致的字段（这些角色的凭据调用会被拒绝）；其他调用方的响应里没有这一项",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "role": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+              },
+              "file": {
+                "type": "string",
+                "description": "角色文件，相对数据目录"
+              },
+              "field": {
+                "type": "string",
+                "enum": [
+                  "kind",
+                  "reads_external"
+                ]
+              }
+            },
+            "required": [
+              "role",
+              "file",
+              "field"
+            ],
+            "additionalProperties": false
+          }
+        },
         "policies": {
           "default": {
             "loaded": 0,
