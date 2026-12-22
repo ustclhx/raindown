@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { git, headState } from '../git.ts'
+import { git, headState, isRepoRoot } from '../git.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { classifyBrainPath, isCanonicalDir, skillRootOf, treeEntryAllowed } from './paths.ts'
 
@@ -58,6 +58,7 @@ export async function readHeadCommit(
   brainDir: string,
   opts: GitReadOptions = {},
 ): Promise<Result<string | null>> {
+  if (!isRepoRoot(brainDir)) return gitFailed('仓库')
   const r = await git(brainDir, ['rev-parse', '--verify', '-q', 'HEAD^{commit}'], opts)
   const sha = r.stdout.trim()
   if (r.code === 0 && OBJECT_ID_RE.test(sha)) return ok(sha)
@@ -71,6 +72,7 @@ async function entryAt(
   path: string,
   opts: GitReadOptions,
 ): Promise<Result<TreeEntry | null>> {
+  if (!isRepoRoot(brainDir)) return gitFailed('仓库')
   const r = await git(brainDir, ['ls-tree', '-z', '--full-tree', treeish, '--', path], opts)
   if (r.code !== 0) return gitFailed('文件列表')
   return ok(parseTree(r.stdout).find((e) => e.path === path) ?? null)
@@ -134,6 +136,7 @@ export async function listTreeAtCommit(
 ): Promise<Result<TreeEntry[]>> {
   if (!OBJECT_ID_RE.test(commit)) return fail('usage', 'invalid_arguments', '提交号的写法不对')
   if (!isCanonicalDir(dir)) return fail('failure', 'invalid_path', '这个路径不是知识库里的目录')
+  if (!isRepoRoot(brainDir)) return gitFailed('仓库')
   const args = ['ls-tree', '-r', '-t', '-z', '--full-tree', commit]
   if (dir !== '') args.push('--', dir)
   const r = await git(brainDir, args, opts)

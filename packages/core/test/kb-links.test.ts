@@ -113,3 +113,12 @@ describe('公开视图去掉外部调研出处', () => {
     ])
   })
 })
+
+test('引用围栏、列表续段、图片与带括号的锚点', () => {
+  expect(targets('> ~~~\n> [[internal/x]]\n> ~~~')).toEqual([])
+  expect(targets('![图](absent.md) [锚](#x) [文](%62.md#s(1))')).toEqual(['internal/b'])
+  expect(bodyLinksResearch(`- 说明\n\n    [见](../${R}.md)`, 'internal/a.md')).toBe(true)
+  expect(targets('[![图](image.png)](b.md)')).toEqual(['internal/b'])
+  expect(targets('- 说明\n\n      [[internal/x]]')).toEqual([])
+  expect(stripResearchSources([` ${R} `, `${R}.md`])).toEqual([])
+})

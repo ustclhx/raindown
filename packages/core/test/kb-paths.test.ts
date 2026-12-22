@@ -288,3 +288,11 @@ describe('外部调研路径生成', () => {
     ).toThrow()
   })
 })
+
+test('附件每段不以点结尾，入口大小写变体也不能当目录', () => {
+  for (const path of ['skills/x/a.', 'skills/x/a./b', 'skills/x/skill.md/a']) {
+    expect(kind(path)).toBe('legacy')
+    expect(isCanonicalDir(path)).toBe(false)
+    expect(entryIdToPath(path)).toBeNull()
+  }
+})

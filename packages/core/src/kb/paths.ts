@@ -42,10 +42,10 @@ export const KB_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
 export const SKILL_NAME_RE = /^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$/
 
 /**
- * 技能文件夹里其他文件（附件）的每一段：小写字母、数字、点、连字符、下划线，不以点开头（D1）；
+ * 技能文件夹里其他文件（附件）的每一段：小写字母、数字、点、连字符、下划线，首尾不能是点（D1）；
  * 扩展名随意并原样保留（`run.sh`、`readme.md`）。
  */
-export const SKILL_FILE_SEGMENT_RE = /^[a-z0-9_-][a-z0-9._-]*$/
+export const SKILL_FILE_SEGMENT_RE = /^[a-z0-9_-](?:[a-z0-9._-]*[a-z0-9_-])?$/
 
 /** 技能的入口文件名：技能文件夹里唯一允许大写的文件名。 */
 export const SKILL_ENTRY = 'SKILL.md'
@@ -128,7 +128,7 @@ export function classifyBrainPath(path: unknown): BrainPath {
       if (inner.length === 1 && inner[0] === SKILL_ENTRY) return { kind: 'skill', id: root, skill }
       if (!inner.every((s) => SKILL_FILE_SEGMENT_RE.test(s))) return LEGACY
       // 大小写不敏感的文件系统上 `skill.md` 与 `SKILL.md` 是同一个文件：入口只认大写那一个、只经技能根寻址。
-      if (inner.length === 1 && inner[0] === 'skill.md') return LEGACY
+      if (inner[0] === 'skill.md') return LEGACY
       if (full.length > KB_ID_MAX) return LEGACY
       return { kind: 'skill_file', id: full, skill, root }
     }
@@ -219,6 +219,7 @@ export function isCanonicalDir(path: unknown): boolean {
       const [skill, ...inner] = rest as [string, ...string[]]
       return (
         SKILL_NAME_RE.test(skill) &&
+        inner[0] !== 'skill.md' &&
         inner.every((s) => SKILL_FILE_SEGMENT_RE.test(s)) &&
         (segs as string[]).join('/').length <= KB_ID_MAX
       )

@@ -57,7 +57,7 @@ raw/                    原件层（独立 git 仓库，不变）
 ```
 
 - **一条规则**：一个文件属于哪一级只看它在 `brain/` 下的第一层目录，头部字段里不写级；改级就是换目录（走新增与删除）。不加会坏什么：级写在头部字段里时，手改一个字段就能把外部调研"改成"内部知识。
-- `<名>`、技能文件夹名、`internal/` 下的子目录名：小写字母、数字、连字符，以字母或数字开头，1–64 字符。技能文件夹里其他文件的每一段路径：小写字母、数字、点、连字符、下划线，**不能以点开头**（这样不会带进 `.gitattributes`、`.git*` 之类的属性或配置文件），整条标识不超过 200 字符（与建议的 `target` 上限一致）。外部调研的路径由中枢生成，`<项目>` 是项目标识去掉 `ws/`（`global` 表示全局）。
+- `<名>`、技能文件夹名、`internal/` 下的子目录名：小写字母、数字、连字符，以字母或数字开头，1–64 字符；技能文件夹名另不以连字符结尾、不含连续连字符（技能通行格式）。技能文件夹里其他文件的每一段路径：小写字母、数字、点、连字符、下划线，**首尾都不能是点**（这样不会带进 `.gitattributes`、`.git*` 之类的属性或配置文件），整条标识不超过 200 字符（与建议的 `target` 上限一致）。外部调研的路径由中枢生成，`<项目>` 是项目标识去掉 `ws/`（`global` 表示全局）。
 - **只认规范形式**：从工作区和从 git 树读取时都逐段核对——名字必须是上面的规范形式（大小写、Unicode 兼容字符变体一律不认）、真实类型必须是普通文件或目录（**不跟随符号链接**，拒绝嵌套仓库与其他对象）、保留名（`AGENTS.md`、`index.md`、`log.md`、`journal`、`briefs`）的大小写变体不是条目。写入同样拒绝。技能文件夹里 `SKILL.md` 是唯一允许大写的文件名。不加会坏什么：大小写不敏感的文件系统上 `Norms/x.md` 与 `norms/x.md` 是同一个文件，链接能把读取带出 `brain/`。
 - **条目标识**仍是相对 `brain/` 的路径去掉 `.md`：`norms/commit-checks`、`internal/demo-plan`、`skills/deploy`（指向 `SKILL.md`）、`skills/deploy/scripts/run.sh`（技能里的其他文件，保留扩展名）、`research/demo/r-0123456789ab`。技能里的其他文件必须有一个合法的技能根（同文件夹有合法的 `SKILL.md`），否则不可读。
 - **旧格式文件**：保留名与四个目录以外的 `.md`，以及四个目录里路径不合规的文件，都叫旧格式文件，一律不读（D4）。
@@ -71,7 +71,7 @@ raw/                    原件层（独立 git 仓库，不变）
 |---|---|---|---|
 | 规范 `norms/` | `title`、`summary`、`version`（≥1 的安全整数）、`effective_on`（日期）、`owner: user` | `workspace`（不写 = 所有项目）、`deliverables`（1–20 个交付约定名，不写 = 所有约定）、`enforced_by`（`{checker: <检查器标识>}` 或 `{policy: <策略动作>}`，不写 = 需要人核对） | 正文去掉首尾空白后不超过 **1500 字节**；整个文件不超过 **4 KiB** |
 | 内部知识 `internal/` | `type`（`project`、`plan`、`resource`、`decision`、`note`）、`title`、`summary` | 见下 | 整个文件不超过 64 KiB |
-| 技能 `skills/<名>/SKILL.md` | `name`（等于文件夹名）、`description`（1–1024 字） | `license`、`compatibility`、`allowed-tools`、`metadata`（字符串到字符串的映射，每个值不超过 200 字；Raindown 读 `metadata.version` 只用于显示，若提供，必须是无前导零的十进制正安全整数字符串（最多 16 位且不大于 9007199254740991），未提供时固定记录与说明里的 `version` 为 `null`；`metadata.workspace`） | `SKILL.md` 与文件夹里其他文件每个不超过 64 KiB，必须是 UTF-8 文本；整个文件夹不超过 50 个文件 |
+| 技能 `skills/<名>/SKILL.md` | `name`（等于文件夹名）、`description`（1–1024 字） | `license`、`compatibility`（1–500 字）、`allowed-tools`（空格分隔的字符串，Raindown 不读它）、`metadata`（字符串到字符串的映射，每个值不超过 200 字；Raindown 读 `metadata.version` 只用于显示，若提供，必须是无前导零的十进制正安全整数字符串（最多 16 位且不大于 9007199254740991），未提供时固定记录与说明里的 `version` 为 `null`；`metadata.workspace`） | `SKILL.md` 与文件夹里其他文件每个不超过 64 KiB，必须是 UTF-8 文本；整个文件夹不超过 50 个文件 |
 | 外部调研 `research/` | `title`、`summary`、`workspace`（与路径一致）、`sources`（1–20 项）、`written_by`、`written_at`、`expires_on` | — | 整个文件不超过 32 KiB |
 
 内部知识按 `type`：

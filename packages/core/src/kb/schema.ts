@@ -3,8 +3,8 @@ import { CHECKER_ID_RE, DELIVERABLE_NAME_RE } from '../deliverables/schema.ts'
 import { parseFrontmatter } from '../frontmatter.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { dateString, workspaceRef } from '../schema/common.ts'
-import { bodyLinksResearch } from './links.ts'
-import { classifyBrainPath, isResearchId, type KbTier, SKILL_NAME_RE } from './paths.ts'
+import { bodyLinksResearch, isResearchSource } from './links.ts'
+import { classifyBrainPath, type KbTier, SKILL_NAME_RE } from './paths.ts'
 import { codePoints, utf8Bytes } from './text.ts'
 
 /**
@@ -95,7 +95,7 @@ const source = chars(
   1,
   KB_SOURCE_MAX,
   '一条出处：网址、raw/ 路径、项目仓库内路径、另一条条目的标识、task:<编号> 或"用户确认（YYYY-MM-DD）"',
-)
+).refine((s) => s.trim().length > 0, { message: 'sources 的每一项不能只有空白' })
 const unique = (items: readonly unknown[]) => new Set(items).size === items.length
 
 const sourcesList = (min: number) =>
@@ -173,7 +173,9 @@ export const NO_TRUSTED_SOURCE_MESSAGE =
 
 /** 非笔记的出处：至少一项，而且至少一项不是外部调研（D2）。 */
 const trustedSources = sourcesList(1)
-  .refine((items) => items.some((s) => !isResearchId(s)), { message: NO_TRUSTED_SOURCE_MESSAGE })
+  .refine((items) => items.some((s) => !isResearchSource(s)), {
+    message: NO_TRUSTED_SOURCE_MESSAGE,
+  })
   .meta({
     description: `出处，1–${KB_SOURCES_MAX} 项，至少一项不是外部调研`,
     minItems: 1,
@@ -199,6 +201,7 @@ const planHeader = z.strictObject(internalCommon('plan')).meta({ title: '计划'
 const resourceHeader = z
   .strictObject({
     ...internalCommon('resource'),
+    tier: z.never({ error: '级由目录决定，不能写 tier' }).optional(),
     resource_kind: z
       .enum(RESOURCE_KINDS, { error: `resource_kind 只能是 ${RESOURCE_KINDS.join('、')}` })
       .meta({ description: `资源的种类：${RESOURCE_KINDS.join('、')}` }),
@@ -353,6 +356,9 @@ export const researchHeader = z
     written_at: z
       .string({ error: 'written_at 由中枢填写' })
       .regex(TIMESTAMP_RE, 'written_at 由中枢填写')
+      .refine((s) => z.iso.datetime({ offset: true }).safeParse(s).success, {
+        message: 'written_at 要是真实的日期时间',
+      })
       .meta({ description: '写入时间（中枢填写）' }),
     expires_on: date('expires_on', '保质期：过了这一天就不进任何检索结果（中枢填写）'),
   })
@@ -469,7 +475,9 @@ const keysOf = (schema: z.ZodType): string[] => {
   const shape = (schema as unknown as { shape?: Record<string, unknown> }).shape
   return shape === undefined
     ? []
-    : Object.keys(shape).filter((k) => !(DECISION_RESERVED_KEYS as readonly string[]).includes(k))
+    : Object.keys(shape).filter(
+        (k) => !(['tier', ...DECISION_RESERVED_KEYS] as readonly string[]).includes(k),
+      )
 }
 
 /** 按级校验一份已解析的头部；内部知识按 `type` 选模式。 */
@@ -649,7 +657,7 @@ function fieldLines(schema: z.ZodType): string[] {
   const props = (json.properties ?? {}) as Record<string, JsonSchema>
   const required = new Set((json.required ?? []) as string[])
   return Object.entries(props)
-    .filter(([name]) => !(DECISION_RESERVED_KEYS as readonly string[]).includes(name))
+    .filter(([name]) => !(['tier', ...DECISION_RESERVED_KEYS] as readonly string[]).includes(name))
     .map(([name, prop]) => {
       const desc = typeof prop.description === 'string' ? prop.description : ''
       return `- \`${name}\`（${required.has(name) ? '必填' : '可选'}）：${desc}`

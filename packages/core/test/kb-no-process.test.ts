@@ -111,6 +111,17 @@ function findSpawns(p: ts.Program, files: string[]): Hit[] {
       ) {
         hits.push({ file: rel, line: at(node), symbol: spec.text })
       }
+      // require 返回 any，解构的符号无法追到声明。通用封装和包入口改用可追踪的 import。
+      if (
+        spec &&
+        ts.isStringLiteralLike(spec) &&
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === 'require' &&
+        (spec.text === '@raindown/core' || /(?:^|\/)git(?:\.[jt]s)?$/.test(spec.text))
+      ) {
+        hits.push({ file: rel, line: at(node), symbol: 'require 通用封装' })
+      }
       if (ts.isIdentifier(node)) {
         let name = classify(checker.getSymbolAtLocation(node))
         // 解构：`const { spawn } = Bun` 的名字解析到本地变量，另按被解构的属性查。
@@ -193,6 +204,8 @@ describe('知识模块不得启动子进程', () => {
     ['Bun.spawn', 'bun-spawn.ts', 'Bun.spawn'],
     ['从 Bun 解构', 'bun-destructure.ts', 'Bun.spawnSync'],
     ['node:child_process', 'child-process.ts', 'node:child_process'],
+    ['require 通用封装', 'alias-import.ts', 'require 通用封装'],
+    ['动态导入通用封装', 'alias-import.ts', 'git'],
     ['动态导入 child_process', 'dynamic-import.ts', 'child_process'],
   ]
   for (const [name, file, symbol] of violations) {

@@ -50,7 +50,29 @@ export function codeFreeText(body: string): string {
   let fence: { ch: string; len: number } | null = null
   let prevBlank = true
   let inIndented = false
-  for (const line of lines) {
+  let listIndent = 0
+  let quoteDepth = 0
+  for (const raw of lines) {
+    const quote = fence && !quoteDepth ? '' : (/^(?: {0,3}>[ \t]?)+/.exec(raw)?.[0] ?? '')
+    const depth = quote.split('>').length - 1
+    if (depth !== quoteDepth) {
+      fence = null
+      inIndented = false
+      prevBlank = true
+      listIndent = 0
+      quoteDepth = depth
+    }
+    let line = raw.slice(quote.length)
+    // 列表续段的缩进从列表正文开始算，不能把四格续段当作代码丢掉。
+    const marker = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]/.exec(line)
+    if (!fence && marker) {
+      listIndent = marker[0].length
+      line = line.slice(listIndent)
+      prevBlank = true
+    } else if (listIndent && !BLANK_RE.test(line)) {
+      if (indentWidth(line) >= listIndent) line = line.replace(/^ +/, (s) => s.slice(listIndent))
+      else if (!fence) listIndent = 0
+    }
     if (fence !== null) {
       const close = new RegExp(`^ {0,3}${fence.ch === '`' ? '`' : '~'}{${fence.len},}[ \\t]*$`)
       if (close.test(line)) fence = null
@@ -82,12 +104,15 @@ export function codeFreeText(body: string): string {
   return kept
     .join('\n')
     .split(/\n[ \t]*\n/)
-    .map((para) => para.replace(/(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g, (m) => ' '.repeat(m.length)))
+    .map((para) =>
+      para.replace(/(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g, (m) => ' '.repeat(m.length)),
+    )
     .join('\n\n')
 }
 
 const WIKI_RE = /\[\[([^[\]\n|#]+)(?:[|#][^[\]\n]*)?\]\]/g
-const MD_LINK_RE = /\]\(\s*<?([^()\s<>]+)>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/g
+const MD_LINK_RE =
+  /(?<!!)\[(?:[^[\]]|\[[^[\]]*\])*\]\(\s*<?((?:[^()\s<>]|\([^()\s<>]*\))+)>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/g
 const REF_DEF_RE = /^ {0,3}\[[^\]\n]+\]:[ \t]*<?([^\s<>]+)>?/gm
 const SCHEME_RE = /^[A-Za-z][A-Za-z0-9+.-]*:/
 
@@ -156,6 +181,12 @@ export const extractLinks = (
 export const bodyLinksResearch = (body: string, fromPath: string): boolean =>
   bodyLinks(body, fromPath).some((l) => l.entry?.kind === 'research')
 
+// 与正文 wiki 目标一致，文件路径和标识指向同一条调研。
+export const isResearchSource = (value: string): boolean => {
+  const s = value.trim()
+  return isResearchId(s) || (s.endsWith('.md') && isResearchId(s.slice(0, -3)))
+}
+
 /** 公开视图用：去掉 `sources` 里的外部调研标识，其余项与顺序不变（D7）。 */
 export const stripResearchSources = (sources: readonly string[]): string[] =>
-  sources.filter((s) => !isResearchId(s))
+  sources.filter((s) => !isResearchSource(s))

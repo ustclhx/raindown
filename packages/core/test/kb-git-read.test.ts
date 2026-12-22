@@ -213,3 +213,14 @@ describe('列树与树编号', () => {
     expect(!bad.ok && bad.error.code).toBe('invalid_path')
   })
 })
+
+test('brain 不是仓库时不读上级仓库的 HEAD 和树', async () => {
+  const nested = join(brain, 'internal')
+  for (const result of await Promise.all([
+    readHeadCommit(nested, opts),
+    readFileAt(nested, { commit: c1 }, 'norms/x.md', opts),
+    listTreeAtCommit(nested, c1, '', opts),
+    readTreeId(nested, c1, 'skills/hello', opts),
+  ]))
+    expect(!result.ok && result.error.code).toBe('git_failed')
+})

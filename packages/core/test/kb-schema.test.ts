@@ -434,3 +434,21 @@ describe('JSON Schema 与字段说明出自同一份模式', () => {
     expect(docs).not.toContain('`verdict`')
   })
 })
+
+test('空白和调研文件路径不能充当独立出处，调研写入时间须真实', () => {
+  for (const s of [' ', ' research/demo/r-0123456789ab ', 'research/demo/r-0123456789ab.md']) {
+    const found = issues('internal/a.md', file(resource({ sources: [s] })))
+    expect(found.length).toBeGreaterThan(0)
+    expect(onlyNoTrustedSource(found)).toBe(s.trim() !== '')
+  }
+  expect(
+    okFile(
+      'research/demo/r-0123456789ab.md',
+      file(research({ written_at: '2026-02-30T25:00:00Z' })),
+    ),
+  ).toBe(false)
+})
+test('资源自定义字段不能声明级', () => {
+  expect(okFile('internal/a.md', file(resource({ tier: 'research' })))).toBe(false)
+  expect(okFile('internal/a.md', file(resource({ custom: 'hello' })))).toBe(true)
+})

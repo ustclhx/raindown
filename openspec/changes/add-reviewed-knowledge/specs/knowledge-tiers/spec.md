@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: 级由所在目录决定
-知识库 SHALL 分为四级加一层原件：规范 `brain/norms/<名>.md`、内部知识 `brain/internal/<名>.md` 或 `brain/internal/<子目录>/<名>.md`、技能 `brain/skills/<名>/SKILL.md`（及同一文件夹里的其他文件）、外部调研 `brain/research/<项目>/r-<12 位十六进制>.md`；原件层 `raw/` 规则不变。一个文件属于哪一级 MUST 只由它在 `brain/` 下的第一层目录决定，头部字段 MUST NOT 有表示级的键。`<名>`、技能文件夹名、`internal/` 下的子目录名 MUST 只含小写字母、数字、连字符，以字母或数字开头，1–64 字符；技能文件夹里其他文件的每段路径只含小写字母、数字、点、连字符、下划线，MUST NOT 以点开头，整条标识不超过 200 字符。条目标识是相对 `brain/` 的路径去掉 `.md`；技能的标识是 `skills/<名>`，附件保留扩展名（含 `.md`），`SKILL.md` 只通过技能根标识寻址。
+知识库 SHALL 分为四级加一层原件：规范 `brain/norms/<名>.md`、内部知识 `brain/internal/<名>.md` 或 `brain/internal/<子目录>/<名>.md`、技能 `brain/skills/<名>/SKILL.md`（及同一文件夹里的其他文件）、外部调研 `brain/research/<项目>/r-<12 位十六进制>.md`；原件层 `raw/` 规则不变。一个文件属于哪一级 MUST 只由它在 `brain/` 下的第一层目录决定，头部字段 MUST NOT 有表示级的键。`<名>`、技能文件夹名、`internal/` 下的子目录名 MUST 只含小写字母、数字、连字符，以字母或数字开头，1–64 字符，技能文件夹名另 MUST NOT 以连字符结尾或含连续连字符；技能文件夹里其他文件的每段路径只含小写字母、数字、点、连字符、下划线，MUST NOT 以点开头或结尾，整条标识不超过 200 字符。条目标识是相对 `brain/` 的路径去掉 `.md`；技能的标识是 `skills/<名>`，附件保留扩展名（含 `.md`），`SKILL.md` 只通过技能根标识寻址。
 
 #### Scenario: 四级各一个文件
 - **WHEN** `brain/` 下有 `norms/commit-checks.md`、`internal/demo-plan.md`、`skills/deploy/SKILL.md`、`research/demo/r-0123456789ab.md`，格式都合法
@@ -41,7 +41,7 @@
 各级头部字段 SHALL 是严格的键集合，写死在一处模式里并导出 JSON Schema；标题 1–200 字，摘要 1–500 字；篇幅按整个文件的 UTF-8 字节计。
 - 规范：必填 `title`、`summary`、`version`（≥1 的安全整数）、`effective_on`、`owner: user`；可选 `workspace`、`deliverables`（1–20 个）、`enforced_by`（`{checker}` 或 `{policy}`）。正文去掉首尾空白后 MUST NOT 超过 1500 字节，整个文件不超过 4 KiB。
 - 内部知识：必填 `type`（`project`、`plan`、`resource`、`decision`、`note`）、`title`、`summary`；`note` 以外必填 `workspace`、`sources`、`verified_on`（日期或空）；`resource` 必填 `resource_kind`；整个文件不超过 64 KiB。
-- 技能：`SKILL.md` 必填 `name`（等于文件夹名）、`description`（1–1024 字）；可选 `license`、`compatibility`、`allowed-tools`、`metadata`（字符串映射，每个值不超过 200 字；`metadata.version` 只用于显示，若提供，必须是无前导零的十进制正安全整数字符串（最多 16 位且不大于 9007199254740991），未提供时固定记录与说明里的 `version` 为 `null`）。每个文件不超过 64 KiB、必须是 UTF-8 文本，整个文件夹不超过 50 个文件。
+- 技能：`SKILL.md` 必填 `name`（等于文件夹名）、`description`（1–1024 字）；可选 `license`、`compatibility`（1–500 字）、`allowed-tools`（空格分隔的字符串）、`metadata`（字符串映射，每个值不超过 200 字；`metadata.version` 只用于显示，若提供，必须是无前导零的十进制正安全整数字符串（最多 16 位且不大于 9007199254740991），未提供时固定记录与说明里的 `version` 为 `null`）。每个文件不超过 64 KiB、必须是 UTF-8 文本，整个文件夹不超过 50 个文件。
 - 外部调研：必填 `title`、`summary`、`workspace`（与路径一致）、`sources`（1–20 项）、`written_by`、`written_at`、`expires_on`；整个文件不超过 32 KiB。
 `brain/AGENTS.md` 的字段说明 SHALL 由同一处模式生成。
 
