@@ -155,7 +155,10 @@ describe('检索、读取与结构化查询', () => {
       await kbGetOp.run({ id: 'internal/east' }, { home, actor: 'user', via: 'cli' }),
     )
     expect(owner).toMatchObject({ file: 'brain/internal/east.md', bytes: expect.any(Number) })
-    expect(typeof owner.digest === 'string' && typeof owner.raw_header === 'string').toBe(true)
+    const ownerFields = owner as Record<string, unknown>
+    expect(
+      typeof ownerFields.digest === 'string' && typeof ownerFields.raw_header === 'string',
+    ).toBe(true)
     writeText(join(home, 'brain/products/old.md'), '---\ntype: product\ntitle: 旧\n---\n')
     writeText(join(home, 'brain/research/demo/r-0123456789ab.md'), '坏的外部调研')
     for (const id of [

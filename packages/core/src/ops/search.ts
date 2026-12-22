@@ -80,8 +80,31 @@ export const kbSearchOp = defineOperation({
       ? hubKb<SearchOutput>(ctx, 'kb-search', input)
       : searchIndex(ctx.home, input, localReader(ctx)),
   human: (output) =>
-    output.results.map((r) => `${r.id} — ${r.title}：${r.summary}\n  ${r.snippet}`).join('\n'),
+    [
+      output.results.map((r) => `${r.id} — ${r.title}：${r.summary}\n  ${r.snippet}`).join('\n'),
+      ...(output.research ? [researchHuman(output.research)] : []),
+    ]
+      .filter((part) => part !== '')
+      .join('\n\n'),
 })
+
+/** 去掉包裹标记，只给本人在终端里读（角色与 MCP 拿到的仍是包住的原文）。 */
+const unfence = (text: string) =>
+  text.replace(/^⟦外部内容 RD-[0-9a-f]{16}⟧/, '').replace(/⟦\/外部内容 RD-[0-9a-f]{16}⟧$/, '')
+
+/** `kb search --research` 的人读输出：外部调研单独列一节，标明未核实（D7）。 */
+function researchHuman(section: NonNullable<SearchOutput['research']>): string {
+  const field = (item: number, name: string) =>
+    (section.data ?? [])
+      .filter((d) => d.item === item && d.field === name)
+      .map((d) => unfence(d.text))
+      .join('')
+  const lines = section.items.map(
+    (r, i) =>
+      `${r.id}（${r.workspace}，${r.expires_on} 到期）— ${field(i, 'title')}：${field(i, 'summary')}\n  ${field(i, 'snippet')}`,
+  )
+  return ['外部调研（未核实）', ...(lines.length > 0 ? lines : ['没有找到'])].join('\n')
+}
 
 export const kbGetOp = defineOperation({
   name: 'kb_get',

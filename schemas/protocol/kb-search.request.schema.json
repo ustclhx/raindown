@@ -40,6 +40,10 @@
       "default": true,
       "description": "是否包含工作日志",
       "type": "boolean"
+    },
+    "research": {
+      "description": "另外检索外部调研（未核实，单独列在 research 里；没有资格时那一节总是空的）",
+      "type": "boolean"
     }
   },
   "required": [

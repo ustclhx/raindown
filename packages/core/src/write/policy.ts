@@ -114,6 +114,11 @@ export interface PolicyOptions {
    * 条目写入等其他路径一律拒绝，包括 user 身份。
    */
   briefWrite?: boolean
+  /**
+   * 本次写入来自外部调研的写入或删除函数（`write/research.ts`，D6）。带着它只能新建或删除 `research/` 下的文件：
+   * 新建由写入函数生成路径，删除只有本人；其他路径一律 `invalid_path`。
+   */
+  researchWrite?: boolean
 }
 
 /** 对单个文件操作做策略检查。返回 null 表示允许。 */
@@ -138,6 +143,7 @@ export function checkPolicy(
     return null
   }
 
+  if (options.researchWrite) return checkResearchChange(change, actor)
   const classified = classifyBrainPath(change.path)
   if ('ok' in classified) return classified
   const kind = classified.kind
@@ -179,3 +185,21 @@ export function checkPolicy(
   }
   return null
 }
+
+/** 外部调研写入函数的文件操作（D3、D6）：只能新建或删除 `research/` 下的文件，删除只有本人。 */
+function checkResearchChange(change: FileChange, actor: string): Result<never> | null {
+  if (classifyKbPath(change.path).kind !== 'research')
+    return fail(
+      'usage',
+      'invalid_path',
+      '外部调研的写入函数只能写 research/ 下由 Raindown 生成的文件',
+    )
+  if (change.op === 'create') return null
+  if (change.op === 'delete') {
+    return isAiActor(actor) ? fail('failure', 'ai_forbidden_file', RESEARCH_REMOVE_MESSAGE) : null
+  }
+  return fail('usage', 'invalid_op', '外部调研只能新建或删除，不能改写')
+}
+
+/** 非本人删除外部调研时的说明（D3）。 */
+export const RESEARCH_REMOVE_MESSAGE = '外部调研只有使用者本人能删除'

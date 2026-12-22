@@ -1,19 +1,24 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
   commitWrite,
   createPrincipal,
+  ENDPOINTS,
   getEntry,
   initRaindownHome,
   loadPrincipal,
   loadSyncTargets,
   openDatabase,
   operations,
+  PROTOCOL_ERRORS,
   queryIndex,
+  RESEARCH_DATA_HINT,
   raindownPaths,
   renderManagedBlock,
   searchIndex,
+  writeEntry,
+  writeResearch,
   wsBriefOp,
 } from '@raindown/core'
 import { stringify } from 'yaml'
@@ -337,5 +342,155 @@ describe('1B 起：中枢在旧库上照常启动', () => {
     expect(legacyOf(brainBefore).size).toBe(2)
     expect(legacyOf(snapshot(join(home, 'brain')))).toEqual(legacyOf(brainBefore))
     expect(snapshot(join(home, 'state/proposals'))).toEqual(proposalsBefore)
+  })
+})
+
+// ---------- 第 2 节追加 ----------
+
+describe('2 起：外部调研只能由写入函数产生', () => {
+  test('本人经普通写入口写 research/ 是 invalid_path，知识库没有新提交；正向对照：写入函数写成功', async () => {
+    const home = await freshHome('raindown-not-enabled-research-write-')
+    seedTrusted(home)
+    const path = 'brain/research/xuanxue-saas/r-0123456789ab.md'
+    const header = {
+      title: '调研',
+      summary: '调研',
+      workspace: 'ws/xuanxue-saas',
+      sources: ['https://example.com'],
+      written_by: 'user',
+      written_at: '2026-12-20T10:00:00+08:00',
+      expires_on: '2027-01-01',
+    }
+    const viaCommit = await commitWrite(
+      home,
+      {
+        repo: 'brain',
+        op: 'write',
+        summary: '手写外部调研',
+        files: [
+          {
+            op: 'create',
+            path: path.slice('brain/'.length),
+            content: `---\n${stringify(header)}---\n`,
+          },
+        ],
+      },
+      { actor: 'user' },
+    )
+    const viaEntry = await writeEntry(
+      home,
+      { id: 'research/xuanxue-saas/r-0123456789ab', frontmatter: header },
+      { actor: 'user' },
+    )
+    expect([
+      viaCommit.ok ? 'ok' : viaCommit.error.code,
+      viaEntry.ok ? 'ok' : viaEntry.error.code,
+    ]).toEqual(['invalid_path', 'invalid_path'])
+    expect(existsSync(join(home, path))).toBe(false)
+    const written = await writeResearch(
+      home,
+      {
+        workspace: 'ws/xuanxue-saas',
+        title: '调研',
+        summary: '调研',
+        body: '正文',
+        sources: ['https://example.com'],
+      },
+      { writer: { kind: 'user' } },
+    )
+    expect(written.ok).toBe(true)
+  })
+})
+
+describe('2 起：写外部调研的接口不存在', () => {
+  test('POST /v1/kb/research 是 404；正向对照：同一中枢的 /v1/kb/search 是挂着的（本人令牌 403 scope_denied）', async () => {
+    const home = await freshHome('raindown-not-enabled-research-route-')
+    const started = await runHub({
+      home,
+      port: 0,
+      logger: { info() {}, warn() {} },
+      secrets: { watch: false },
+      inbox: { watch: false, channels: [] },
+    })
+    if (!started.ok) throw new Error(started.error.message)
+    const hub = started.data
+    try {
+      const token = readFileSync(raindownPaths(home).hubToken, 'utf8').trim()
+      const post = (path: string, body: unknown) =>
+        fetch(`http://127.0.0.1:${hub.port}${path}`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+      const research = await post('/v1/kb/research', {
+        workspace: 'ws/global',
+        title: 't',
+        summary: 's',
+        body: 'b',
+        sources: ['https://example.com'],
+      })
+      expect(research.status).toBe(404)
+      const search = await post('/v1/kb/search', { query: '干支日' })
+      expect(search.status).toBe(403)
+      // 协议里也没有登记这个接口，也没有 research_full 错误码（第 7 节登记）。
+      const names = Object.values(ENDPOINTS).map((e) => `${e.method} ${e.path}`)
+      expect([names.includes('POST /v1/kb/research'), 'research_full' in PROTOCOL_ERRORS]).toEqual([
+        false,
+        false,
+      ])
+      expect(names.includes('POST /v1/kb/search')).toBe(true)
+    } finally {
+      await hub.stop()
+    }
+  })
+})
+
+describe('2 起：无资格身份的 research 节固定为空', () => {
+  test('本机、派工、只读内部内容的角色带 research: true 得到固定空节；正向对照：本人看得到', async () => {
+    const home = await freshHome('raindown-not-enabled-research-search-')
+    seedTrusted(home)
+    const w = await writeResearch(
+      home,
+      {
+        workspace: 'ws/xuanxue-saas',
+        title: '干支日 调研',
+        summary: '调研',
+        body: '正文',
+        sources: ['https://example.com'],
+      },
+      { writer: { kind: 'user' } },
+    )
+    if (!w.ok) throw new Error(w.error.code)
+    const fixed = JSON.stringify({ hint: RESEARCH_DATA_HINT, items: [] })
+    const sections: Record<string, string> = {}
+    for (const [name, reader] of [
+      ['local', { kind: 'local' }],
+      ['task', { kind: 'task', workspace: 'ws/xuanxue-saas' }],
+      [
+        'role',
+        {
+          kind: 'role',
+          principal: { id: 'aa', workspaces: ['ws/xuanxue-saas'], reads_external: false, can: [] },
+        },
+      ],
+    ] as const) {
+      const r = await searchIndex(home, { query: '干支日', research: true }, reader)
+      sections[name] = r.ok ? JSON.stringify(r.data.research) : r.error.code
+    }
+    expect(sections).toEqual({ local: fixed, task: fixed, role: fixed })
+    const owner = await searchIndex(home, { query: '干支日', research: true }, { kind: 'user' })
+    expect(owner.ok ? owner.data.research?.items.map((i) => i.id) : []).toEqual([w.data.id])
+  })
+})
+
+describe('2 起：外部调研的读出口已登记', () => {
+  test('出口守卫清单里 kb-search 与 kb-get 都声明走出口（不是"不含外部文字"）', () => {
+    const text = readFileSync(join(import.meta.dir, 'external-exit-guard.test.ts'), 'utf8')
+    const declared = (name: string) =>
+      new RegExp(`'${name}': \\{\\s*exit:`).test(text) &&
+      !new RegExp(`'${name}': \\{\\s*no_external_text:`).test(text)
+    expect([declared('kb-search'), declared('kb-get')]).toEqual([true, true])
+    // 正向对照：确实是"不含外部文字"的接口这样判为 false。
+    expect(declared('kb-query')).toBe(false)
   })
 })

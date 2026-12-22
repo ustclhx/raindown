@@ -224,6 +224,52 @@ describe('上下文与存档', () => {
     }
   })
 
+  test('两份库（只差外部调研与旧格式文件）上同一上下文生成的 spec.md 逐字节相同；外部调研目录读不了也不影响（知识库第 2 节 2.4）', async () => {
+    const refs = [
+      'internal/product-res',
+      'research/product-res/r-0123456789ab',
+      'research/other/r-0123456789ab',
+      'internal/other-project',
+      'projects/old',
+    ]
+    const specs: string[] = []
+    for (const withExtra of [true, false]) {
+      const h = orcaHome()
+      roots.push(h.root)
+      const brain = join(h.home, 'brain')
+      writeFileSync(
+        join(brain, 'internal/other-project.md'),
+        '---\ntype: note\ntitle: 别的项目\nsummary: 别的项目\nworkspace: ws/other\n---\n正文\n',
+      )
+      if (withExtra) {
+        for (const dir of ['research/product-res', 'research/other', 'projects'])
+          mkdirSync(join(brain, dir), { recursive: true })
+        const header =
+          '---\ntitle: 外部调研标记串\nsummary: 摘要\nworkspace: ws/product-res\nsources:\n  - https://example.com\nwritten_by: user\nwritten_at: 2026-12-01T10:00:00+08:00\nexpires_on: 2099-01-01\n---\n正文\n'
+        writeFileSync(join(brain, 'research/product-res/r-0123456789ab.md'), header)
+        writeFileSync(join(brain, 'research/other/r-0123456789ab.md'), header)
+        writeFileSync(join(brain, 'projects/old.md'), '---\ntype: project\ntitle: 旧格式\n---\n')
+      }
+      const research = join(brain, 'research')
+      // 读外部调研目录的任何调用都会失败（权限 000）：解析器若去读它，这一份的结果就会不同或抛错。
+      if (withExtra) chmodSync(research, 0o000)
+      try {
+        const items = await resolveContext(h.home, refs, 'ws/product-res')
+        const path = await writeTaskSpec(
+          h.home,
+          't-iso',
+          renderTaskSpec({ ...base, context: items }),
+        )
+        specs.push(readFileSync(path, 'utf8'))
+      } finally {
+        if (withExtra) chmodSync(research, 0o755)
+      }
+    }
+    expect(specs[0]?.includes('Product Res')).toBe(true)
+    expect(specs[0]?.includes('外部调研标记串')).toBe(false)
+    expect(specs[0] === specs[1]).toBe(true)
+  })
+
   test('写入 state/tasks/<id>/spec.md', async () => {
     const h = orcaHome()
     roots.push(h.root)
