@@ -909,16 +909,19 @@ describe('受保护的工具与配置写入（PR #29 审查的对抗用例）', 
     expect(judge([rule('*', '*')], { tool: 'mcp__raindown__inbox_act' }).level).not.toMatch(/^auto/)
     expect(classifyAction({ tool: 'mcp__raindown__task_cancel' })).toContain('task.cancel')
     expect(classifyAction({ tool: 'mcp__raindown__task_retry' })).toContain('task.retry')
-    expect(classifyAction({ tool: 'mcp__raindown__kb_proposals_accept' })).toContain(
-      'proposal.decide',
+    expect(classifyAction({ tool: 'mcp__raindown__resource_transfer' })).toContain(
+      'resource.transfer',
     )
-    expect(classifyAction({ tool: 'mcp__raindown__kb_proposals_reject' })).toContain(
-      'proposal.decide',
-    )
+    // 旧提案的 proposal.decide 已删除（add-reviewed-knowledge 1B.6）：旧工具名不再识别为具体动作。
+    for (const tool of ['kb_proposals_accept', 'kb_proposals_reject']) {
+      expect(classifyAction({ tool: `mcp__raindown__${tool}` })).toEqual([
+        `tool:mcp__raindown__${tool}`,
+      ])
+    }
     expect(classifyAction({ tool: 'mcp__raindown__kb_search' })).toEqual([
       'tool:mcp__raindown__kb_search',
     ])
-    expect(judge([rule('dev', '*')], { tool: 'mcp__raindown__kb_proposals_accept' }).level).toBe(
+    expect(judge([rule('dev', '*')], { tool: 'mcp__raindown__resource_transfer' }).level).toBe(
       'draft-approve',
     )
   })
@@ -1039,8 +1042,6 @@ describe('Bash 调 raindown CLI、直接访问中枢与 config.edit 词法变体
     ['raindown task retry t-1', 'task.retry'],
     ['flow task retry t-1', 'task.retry'],
     ['raindown inbox act blk.42 approve', 'inbox.act'],
-    ['raindown kb proposals accept p-1', 'proposal.decide'],
-    ['raindown kb proposals reject p-1', 'proposal.decide'],
     ['raindown resource transfer r-1 --to ws/b', 'resource.transfer'],
     ['raindown hub token issue node:x', 'raindown.admin'],
     ['raindown policy check --task t-1 --tool Bash', 'raindown.admin'],
@@ -1048,7 +1049,7 @@ describe('Bash 调 raindown CLI、直接访问中枢与 config.edit 词法变体
     ['raindown --json --actor user task create --role admin', 'task.create'],
     ['/Users/x/.bun/bin/raindown task create --role admin', 'task.create'],
     ['bunx raindown task reply t-1 --approve', 'task.reply'],
-    ['npx raindown kb proposals accept p-1', 'proposal.decide'],
+    ['npx raindown resource transfer r-1 --to ws/b', 'resource.transfer'],
     ['bun /Users/x/raindown/packages/cli/src/main.ts task create --role admin', 'task.create'],
     ['bun run packages/cli/src/main.ts hub token issue node:x', 'raindown.admin'],
     ['bun x raindown hub token issue node:x', 'raindown.admin'],

@@ -1,0 +1,53 @@
+{
+  "$id": "https://raindown.local/schemas/kb/skill.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "description": "技能名，等于技能文件夹名"
+    },
+    "description": {
+      "type": "string",
+      "description": "这个技能做什么、什么时候用，1–1024 字",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "license": {
+      "type": "string",
+      "description": "许可：名称或技能里许可文件的说明",
+      "minLength": 1,
+      "maxLength": 2000
+    },
+    "compatibility": {
+      "type": "string",
+      "description": "运行环境要求，1–500 字",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "allowed-tools": {
+      "type": "string",
+      "description": "预先允许的工具，空格分隔（通行格式里的试验字段；Raindown 不读它）",
+      "minLength": 1,
+      "maxLength": 2000
+    },
+    "metadata": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "附加信息，名字到文字的映射，每个值不超过 200 字；version（正整数，只用于显示）、workspace（属于哪个项目，不写为全局）有特别含义"
+    }
+  },
+  "required": [
+    "name",
+    "description"
+  ],
+  "additionalProperties": false,
+  "title": "技能",
+  "description": "brain/skills/<名>/SKILL.md 的头部（技能通行格式）"
+}

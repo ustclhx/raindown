@@ -1,16 +1,19 @@
-import { existsSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, normalize } from 'node:path'
 import {
+  classifyEntryId,
   type DeliveredInput,
   type ManagedContract,
-  parseFrontmatter,
+  publicView,
   raindownPaths,
+  readTrustedEntry,
   renderRecoveryPrompt,
   renderTaskInputs,
   renderWorkerTaskPrompt,
+  scopesVisible,
   type TaskRecovery,
   type TaskResume,
+  taskKbVisibility,
 } from '@raindown/core'
 
 /**
@@ -178,40 +181,48 @@ const looksLikeFile = (ref: string) =>
   isAbsolute(ref) || ref.startsWith('./') || ref.startsWith('~/') || /\.[A-Za-z0-9]+$/.test(ref)
 
 /**
- * 解析合同的 context：brain 条目读取 frontmatter 的 title 与 summary（只读单个文件，不扫描整个 brain）。
- * 标识不能跳出 brain 目录。
+ * 解析合同的 context（add-reviewed-knowledge D7）：只解析本任务项目与 `ws/global` 的可信条目
+ * （规范、内部知识、技能），给出标题与摘要。先按标识判路径：外部调研、旧格式、保留名不碰磁盘，
+ * 一律按"没找到"；可信条目经统一的可信读取（不跟随符号链接，格式不合法的不读），
+ * 不在本项目或全局的也按"没找到"，不泄露它存在。
  */
 export async function resolveContext(
   home: string,
   refs: readonly string[] = [],
+  workspace: string,
 ): Promise<ContextItem[]> {
   const { brain } = raindownPaths(home)
+  const visibility = taskKbVisibility(workspace)
   const out: ContextItem[] = []
   for (const ref of refs) {
-    const rel = normalize(ref)
-    if (looksLikeFile(ref) || rel.startsWith('..')) {
-      out.push({ ref, kind: 'file' })
+    const p = classifyEntryId(ref)
+    if (p === null || p.kind === 'skill_file') {
+      // 不是条目标识：像文件路径（含跳出 brain 的写法）的按文件引用，其余按没找到。
+      const file = p === null && (looksLikeFile(ref) || normalize(ref).startsWith('..'))
+      out.push({ ref, kind: file ? 'file' : 'missing' })
       continue
     }
-    const path = join(brain, `${rel}.md`)
-    if (!existsSync(path)) {
+    if (p.kind === 'research') {
       out.push({ ref, kind: 'missing' })
       continue
     }
-    try {
-      const parsed = parseFrontmatter(await readFile(path, 'utf8'))
-      const fm = parsed.ok ? parsed.data.data : {}
-      const title = typeof fm.title === 'string' ? fm.title : undefined
-      const summary = typeof fm.summary === 'string' ? fm.summary : undefined
-      out.push({
-        ref,
-        kind: 'entry',
-        ...(title ? { title } : {}),
-        ...(summary ? { summary } : {}),
-      })
-    } catch {
+    const read = await readTrustedEntry(brain, ref)
+    if (!read.ok || read.data.kind !== 'entry') {
       out.push({ ref, kind: 'missing' })
+      continue
     }
+    const entry = read.data.entry
+    if (!scopesVisible(entry.workspaces, visibility)) {
+      out.push({ ref, kind: 'missing' })
+      continue
+    }
+    const view = publicView({
+      id: entry.id,
+      tier: entry.tier,
+      header: entry.header as unknown as Record<string, unknown>,
+      body: entry.body,
+    })
+    out.push({ ref, kind: 'entry', title: view.title, summary: view.summary })
   }
   return out
 }

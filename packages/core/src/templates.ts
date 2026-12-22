@@ -1,4 +1,5 @@
-import { renderEntryFieldDocs } from './schema/index.ts'
+import { kbFieldDocs } from './kb/schema.ts'
+import { LOG_OPS } from './write/render.ts'
 
 /**
  * `raindown init` 写入的模板文件。内容是确定性的（不含时间戳），且不包含任何密钥，
@@ -45,56 +46,56 @@ exec gitleaks git --pre-commit --staged --redact --no-banner --verbose .
 export function brainAgentsMd(): string {
   return `# brain 知识库约定
 
-> 由 \`raindown init\` 生成。本文件说明 brain 中知识条目的写法，供人和各 AI harness 共同遵守。
-> 修改本文件不会被 Raindown 覆盖。
+> 由 \`raindown init\` 生成，说明 brain 里知识的写法，供人和各 AI 共同遵守。
+> 已有的本文件不会被 Raindown 覆盖。
 
-## 分层（LLM-Wiki 式）
+## 四级
 
-- \`raw/\`：原始资料，**只追加**。随手记写入 \`raw/inbox/\`，已有文件不得修改。
-- \`brain/\`：由 Raindown 维护的结构化知识。每个条目是一个带 YAML frontmatter 的 Markdown 文件，
-  条目标识是相对 \`brain/\` 的路径（不含 \`.md\`），例如 \`resources/domains/arcanumber.com\`。
-- \`brain/index.md\`：按类型分组的条目索引，由 Raindown 自动重新生成，**不要手动编辑**。
-- \`brain/log.md\`：变更日志，每次 Raindown 写入追加一行，**已有行不得修改**。
+文件属于哪一级只看它在 \`brain/\` 下的第一层目录，头部不写级：
+
+- \`norms/<名>.md\`：规范。本人写的硬性要求，篇幅很短，按版本生效。
+- \`internal/<名>.md\` 或 \`internal/<子目录>/<名>.md\`：内部知识。项目说明、计划、资源、决策、笔记。
+- \`skills/<名>/SKILL.md\`（及同一文件夹里的其他文件）：技能。按通行的技能文件夹格式写。
+- \`research/<项目>/r-<编号>.md\`：外部调研。由 Raindown 生成，未核实，默认检索查不到。
+
+\`<名>\`、技能文件夹名、\`internal/\` 下的子目录名只用小写字母、数字、连字符，以字母或数字开头，1–64 字符。
+条目标识是相对 \`brain/\` 的路径去掉 \`.md\`，例如 \`internal/demo-plan\`；技能的标识是 \`skills/<名>\`。
+符号链接、嵌套仓库、大小写不合规的名字一律不读。
+
+其他位置的 \`.md\` 是旧格式文件：Raindown 不读，也不改动或删除；可按上面的目录手动挪，或删掉。
+
+原始资料不在 brain 里：\`raw/\` 与 brain 同级，**只追加**，随手记写入 \`raw/inbox/\`，已有文件不得修改。
+
+## 保留文件
+
+- \`index.md\`：按级分组的索引，由 Raindown 重新生成，**不要手动编辑**；不列外部调研。
+- \`log.md\`：变更日志，每次 Raindown 写入追加一行，**已有行不得修改**。
   行格式：\`YYYY-MM-DD <操作> <操作者> <简述>\`，操作为
-  \`journal\`、\`capture\`、\`propose\`、\`apply\`、\`reject\`、\`owner-change\`、\`sync\` 之一。
-- \`brain/journal/\`：按天分文件的工作日志（\`journal/YYYY-MM-DD.md\`），不是条目。
+  ${LOG_OPS.map((op) => `\`${op}\``).join('、')} 之一。
+- \`journal/YYYY-MM-DD.md\`：按天分文件的工作日志，不是条目。
+- \`briefs/\`：Raindown 生成的项目简报，不是条目。
 
-## 写入分级
+## 谁能写
 
-- **journal、随手记**：任何操作者都可以直接追加。
-- **事实修改**（新增或修改条目）：AI 通过修改提案提交，由用户确认后合入。
-- **decision 与 \`scope: personal\` 的条目**：AI 不得直接写入。
-- 所有 Raindown 写入都会先做密钥扫描，再提交到 git；提交作者为 \`Raindown (<操作者>)\`。
+- 工作日志、随手记：任何操作者都可以直接追加。
+- 规范、内部知识、技能：只有本人能改；agent 只能提知识差异，等本人批准。
+- 外部调研：只由 Raindown 的调研流程写入。
+- 所有写入都先做密钥扫描，再提交到 git；不要在任何文件里写密钥明文，需要引用凭据时写 \`secret://<路径>\`。
 
-## 出处规则
+## 链接
 
-- 事实类条目（资源类型 \`domain\`、\`service\`、\`repo\`、\`data-source\`、\`account\`，以及 \`product\`、\`runbook\`）
-  必须在 \`sources\` 中列出至少一个出处：raw 中的路径、项目仓库内的路径或 URL。
-  用户口头确认的事实写作"用户确认（YYYY-MM-DD）"。
-- AI 提交的事实类条目缺少出处会被拒绝；用户手写的缺少出处只给出警告。
-- \`note\` 和 \`scope: personal\` 的条目不要求出处。
-- 找不到依据的字段留空（null），不要猜测；\`last_verified\` 为空表示"从未核实"。
-- 事实类条目的 \`last_verified\` 超过 90 天会被列为"可能过时"。
+正文里的 \`[[<条目标识>]]\` 和指向 \`.md\` 的相对 Markdown 链接、头部 \`sources\` 里的条目标识或 \`raw/\` 路径，
+都算知识内部的链接；代码块和行内代码里的不算。规范、内部知识、技能的正文不能链接外部调研，\`sources\` 可以列。
 
-## 资源归属
+## 字段与篇幅
 
-- 资源条目必须有唯一的 \`owner\`，值为 \`config/workspaces/\` 中定义的 workspace（\`ws/<id>\`），
-  或隐式存在的 \`ws/global\`。职能（\`kind: function\`）workspace 不能拥有资源。
-- 归属只能通过 \`raindown resource transfer\` 或经确认的修改提案更改。
+日期一律写作 \`YYYY-MM-DD\`。以下说明由 Raindown 的模式生成，与校验使用同一份定义。
 
-## 密钥
-
-- 不要在任何条目中写入密钥明文。需要引用凭据时写 \`secret://<路径>\`，例如 \`secret://stripe/readonly\`。
-
-## 条目类型与字段
-
-日期一律写作 \`YYYY-MM-DD\`。以下字段说明由 Raindown 的 schema 生成。
-
-${renderEntryFieldDocs()}
+${kbFieldDocs()}
 
 ## 校验
 
-运行 \`raindown kb validate\` 检查全部条目；\`raindown doctor\` 检查 raindown-home 是否完整。
+运行 \`raindown kb validate\` 检查全部知识；\`raindown doctor\` 检查数据目录是否完整，并提示旧格式文件。
 `
 }
 

@@ -207,12 +207,32 @@ export const mergeRequestId = z
   .regex(/^mr-[A-Za-z0-9_.-]{1,64}$/, '合并请求 id 形如 mr-<随机串>')
   .meta({ description: '合并请求 id，由中枢在请求时分配' })
 
-/** brain 中决策条目的路径（相对 brain/），例如 `decisions/2026-10-26-cache.md`。 */
+/**
+ * brain 中决策条目的路径（相对 brain/）。新写入只收内部知识里的 `internal/decisions/<日期>-<提案标识>.md`
+ * （add-reviewed-knowledge D14，见 `decisionPathWriteProblem`）；重放也收升级前的旧路径 `decisions/<名称>.md`。
+ */
 export const decisionPath = z
   .string()
   .max(256)
-  .regex(/^decisions\/[A-Za-z0-9][A-Za-z0-9._-]*\.md$/, '决策路径应形如 decisions/<名称>.md')
+  .regex(
+    /^(?:internal\/)?decisions\/[A-Za-z0-9][A-Za-z0-9._-]*\.md$/,
+    '决策路径应形如 internal/decisions/<名称>.md',
+  )
   .meta({ description: '决策条目路径（相对 brain/）' })
+
+/** 新写入的决策条目所在目录（D14）。 */
+export const DECISION_DIR = 'internal/decisions/'
+
+/**
+ * 写入收口（D14）：新写入的任务提案事件里，决策路径只能是 `internal/decisions/`；旧路径只在重放时接受。
+ * 返回问题说明，合法时为 null。
+ */
+export function decisionPathWriteProblem(draft: { type: string; payload: unknown }): string | null {
+  if (draft.type !== 'task_proposal.created' && draft.type !== 'task_proposal.accepted') return null
+  const path = (draft.payload as { decision_path?: unknown } | null)?.decision_path
+  if (typeof path !== 'string' || path.startsWith(DECISION_DIR)) return null
+  return '决策路径要写在 internal/decisions/ 下；旧路径只在重放历史时接受'
+}
 
 /** 任务提案附带的决策（D11）：接受时写入 brain/decisions/，到回看日期唤醒 supervisor 回看。 */
 export const taskProposalDecision = z
@@ -1471,10 +1491,13 @@ export function parseLedgerEvent(raw: unknown): Result<LedgerEvent> {
     : fail('failure', 'invalid_event', z.prettifyError(parsed.error), parsed.error.issues)
 }
 
-/** 校验并收窄一个待写入事件。 */
+/** 校验并收窄一个待写入事件（含只在写入收口核对的规则，例如决策新路径）。 */
 export function parseLedgerEventDraft(raw: unknown): Result<LedgerEventDraft> {
   const parsed = ledgerEventDraft.safeParse(raw)
-  return parsed.success
-    ? ok(parsed.data as LedgerEventDraft)
-    : fail('failure', 'invalid_event', z.prettifyError(parsed.error), parsed.error.issues)
+  if (!parsed.success) {
+    return fail('failure', 'invalid_event', z.prettifyError(parsed.error), parsed.error.issues)
+  }
+  const problem = decisionPathWriteProblem(parsed.data)
+  if (problem !== null) return fail('failure', 'invalid_event', problem)
+  return ok(parsed.data as LedgerEventDraft)
 }

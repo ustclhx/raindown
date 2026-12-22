@@ -31,12 +31,12 @@ exports[`renderTaskSpec 完整的任务说明 1`] = `
 
 ## 上下文
 
-- \`projects/product-res\`，完整内容：\`raindown kb get projects/product-res\`
+- \`internal/product-res\`，完整内容：\`raindown kb get internal/product-res\`
   <untrusted-summary>
   Product Res：产品资源站，Next.js 部署在 Cloudflare
   </untrusted-summary>
 - 文件 \`docs/deploy.md\`
-- \`projects/missing\`（brain 中没有找到这个条目，可以试试 \`raindown kb search\`）
+- \`internal/missing\`（brain 中没有找到这个条目，可以试试 \`raindown kb search\`）
 
 ## 范围
 

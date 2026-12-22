@@ -2,29 +2,24 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { initRaindownHome, kbGetOp, kbQueryOp, kbSearchOp } from '@raindown/core'
-import { tempHome, writeEntry } from '../../core/test/helpers.ts'
+import { internalHeaderOf, tempHome, writeKbFile } from '../../core/test/helpers.ts'
 import { commands } from '../src/commands/index.ts'
 import { runCli } from '../src/run.ts'
 
 describe('检索操作的 CLI 等价性', () => {
   let home: string
   let previousHome: string | undefined
-  const context = () => ({ home, actor: 'codex', via: 'mcp' as const })
+  const context = () => ({ home, actor: 'user', via: 'cli' as const })
   beforeEach(async () => {
     home = tempHome('raindown-search-cli-')
     previousHome = process.env.RAINDOWN_HOME
     process.env.RAINDOWN_HOME = home
     const initialized = await initRaindownHome(home)
     if (!initialized.ok) throw new Error(initialized.error.message)
-    writeEntry(
+    writeKbFile(
       home,
-      'products/east',
-      {
-        type: 'product',
-        title: '干支日',
-        summary: '东方站',
-        owner: 'ws/xuanxue-saas',
-      },
+      'internal/east.md',
+      internalHeaderOf('project', { title: '干支日', summary: '东方站' }),
       '干支日 域名',
     )
   })
@@ -39,8 +34,8 @@ describe('检索操作的 CLI 等价性', () => {
       [['干支日'], { query: '干支日' }],
       [['域名'], { query: '域名' }],
       [
-        ['干支日', '域名', '--limit', '1', '--type', 'product', '--no-include-journal'],
-        { query: '干支日 域名', limit: 1, type: 'product', includeJournal: false },
+        ['干支日', '域名', '--limit', '1', '--type', 'project', '--no-include-journal'],
+        { query: '干支日 域名', limit: 1, type: 'project', includeJournal: false },
       ],
     ] as const) {
       const direct = await kbSearchOp.run(input, context())
@@ -52,14 +47,14 @@ describe('检索操作的 CLI 等价性', () => {
   })
 
   test('get 与 query：CLI data 与直接调用完全相同', async () => {
-    const get = await kbGetOp.run({ id: 'products/east' }, context())
+    const get = await kbGetOp.run({ id: 'internal/east' }, context())
     const query = await kbQueryOp.run(
-      { filters: ['type=product', 'owner=ws/xuanxue-saas'] },
+      { filters: ['type=project', 'workspace=ws/xuanxue-saas'] },
       context(),
     )
-    const cliGet = await runCli(['kb', 'get', 'products/east', '--json'], commands)
+    const cliGet = await runCli(['kb', 'get', 'internal/east', '--json'], commands)
     const cliQuery = await runCli(
-      ['kb', 'query', 'type=product', 'owner=ws/xuanxue-saas', '--json'],
+      ['kb', 'query', 'type=project', 'workspace=ws/xuanxue-saas', '--json'],
       commands,
     )
     expect(cliGet.exitCode).toBe(0)
@@ -68,6 +63,14 @@ describe('检索操作的 CLI 等价性', () => {
     expect(query.ok).toBe(true)
     expect(JSON.parse(cliGet.stdout).data).toEqual(get.ok ? get.data : undefined)
     expect(JSON.parse(cliQuery.stdout).data).toEqual(query.ok ? query.data : undefined)
+    // 本机 agent 经 MCP 读到的是公开视图：没有原始头部、文件路径和摘要值。
+    const agentGet = await kbGetOp.run(
+      { id: 'internal/east' },
+      { home, actor: 'codex', via: 'mcp' as const },
+    )
+    const agentHasRaw = agentGet.ok && 'raw_header' in agentGet.data
+    expect(agentGet.ok).toBe(true)
+    expect(agentHasRaw).toBe(false)
   })
 
   test('缺失条目退出 1，非法过滤条件和输入退出 2', async () => {

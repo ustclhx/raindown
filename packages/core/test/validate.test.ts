@@ -1,26 +1,29 @@
 import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
-import { readBrainEntries } from '../src/entries.ts'
-import { validateBrain } from '../src/validate.ts'
-import { loadWorkspaces } from '../src/workspaces.ts'
-import { tempHome, writeEntry, writeText, writeWorkspace } from './helpers.ts'
+import { git } from '../src/git.ts'
+import { initRaindownHome } from '../src/init.ts'
+import { formatValidationReport, kbValidateOutput, validateBrain } from '../src/validate.ts'
+import { writeEntry } from '../src/write/api.ts'
+import {
+  internalHeaderOf,
+  normHeaderOf,
+  tempHome,
+  writeKbFile,
+  writeText,
+  writeWorkspace,
+} from './helpers.ts'
+
+/**
+ * `raindown kb validate`（add-reviewed-knowledge 1B.8）：对 brain 工作区跑第 3 节的巡检，另报"有未提交的改动"；
+ * 项目引用问题并进 `invalid`；外部调研只出现标识。
+ */
 
 const TODAY = '2026-10-24'
-const base = { title: 'T', summary: '一句话', scope: 'work' }
-const domain = (over: Record<string, unknown> = {}) => ({
-  ...base,
-  type: 'domain',
-  owner: 'ws/xuanxue-saas',
-  registrar: null,
-  expires: null,
-  last_verified: null,
-  sources: ['~/workspace/xuanxue-saas/apps/web/wrangler.jsonc'],
-  ...over,
-})
 
-/** 一个带两个产品 workspace 与一个职能 workspace 的 raindown-home。 */
-function fixture(): string {
+async function fixture(): Promise<string> {
   const home = tempHome('raindown-validate-')
+  const r = await initRaindownHome(home)
+  if (!r.ok) throw new Error(r.error.message)
   writeWorkspace(home, 'xuanxue-saas', {
     id: 'xuanxue-saas',
     kind: 'product',
@@ -28,22 +31,12 @@ function fixture(): string {
     description: '东方玄学站',
     repos: ['~/workspace/xuanxue-saas'],
   })
-  writeWorkspace(home, 'product-res', {
-    id: 'product-res',
-    kind: 'product',
-    name: 'Product Res',
-    description: '产品资源站',
-    repos: ['~/workspace/product-res'],
-  })
   writeWorkspace(home, 'marketing', {
     id: 'marketing',
     kind: 'function',
     name: '市场',
     description: '职能',
   })
-  writeText(join(home, 'brain', 'AGENTS.md'), '# 约定\n')
-  writeText(join(home, 'brain', 'index.md'), '# 索引\n')
-  writeText(join(home, 'brain', 'log.md'), '# 日志\n')
   return home
 }
 
@@ -53,285 +46,101 @@ const validate = async (home: string, staleDays?: number) => {
     staleDays === undefined ? { today: TODAY } : { today: TODAY, staleDays },
   )
   if (!r.ok) throw new Error(r.error.message)
+  expect(kbValidateOutput.safeParse(r.data).success).toBe(true)
   return r.data
 }
+const kinds = (r: {
+  issues: readonly { kind: string; id: string; target?: string | undefined }[]
+}) => r.issues.map((i) => [i.kind, i.id, i.target ?? null])
 
-describe('条目格式', () => {
-  test('合法条目以相对 brain 的路径（无扩展名）为标识', async () => {
-    const home = fixture()
-    writeEntry(home, 'resources/domains/arcanumber.com', domain())
-    const entries = await readBrainEntries(home)
-    expect(entries.ok && entries.data.entries.map((e) => e.id)).toEqual([
-      'resources/domains/arcanumber.com',
-    ])
+describe('kb validate 换成巡检', () => {
+  test('命令行巡检：一条断链和一条格式错误都列出；修好格式错误后只剩断链', async () => {
+    const home = await fixture()
+    writeKbFile(
+      home,
+      'internal/plan-a.md',
+      internalHeaderOf('plan', { verified_on: '2026-10-01' }),
+      '见 [[internal/nope]]\n',
+    )
+    writeKbFile(home, 'internal/bad.md', internalHeaderOf('plan', { summary: undefined }))
     const r = await validate(home)
-    expect(r.errors).toEqual([])
-    expect(r.checked).toBe(1)
+    expect(kinds(r)).toContainEqual(['invalid', 'internal/bad', null])
+    expect(kinds(r)).toContainEqual(['broken_link', 'internal/plan-a', 'internal/nope'])
+    expect(r.counts.invalid).toBe(1)
+    writeKbFile(home, 'internal/bad.md', internalHeaderOf('note'))
+    const fixed = await validate(home)
+    expect(fixed.counts.invalid).toBe(0)
+    expect(kinds(fixed)).toContainEqual(['broken_link', 'internal/plan-a', 'internal/nope'])
   })
 
-  test('排除 AGENTS.md、index.md、log.md、journal/ 与隐藏文件', async () => {
-    const home = fixture()
-    writeText(join(home, 'brain', 'journal', '2026-10-24.md'), '- 今天做了什么\n')
-    writeText(join(home, 'brain', '.draft.md'), '无 frontmatter\n')
-    writeText(join(home, 'brain', '.obsidian', 'x.md'), '无 frontmatter\n')
-    writeText(join(home, 'brain', 'notes', 'readme.txt'), '不是 md\n')
-    writeEntry(home, 'notes/hello', { ...base, type: 'note' })
+  test('项目引用：没定义的项目、资源归到职能 workspace，都算格式错误', async () => {
+    const home = await fixture()
+    writeKbFile(home, 'internal/a.md', internalHeaderOf('plan', { workspace: 'ws/nope' }))
+    writeKbFile(home, 'internal/b.md', internalHeaderOf('resource', { workspace: 'ws/marketing' }))
+    writeKbFile(home, 'internal/c.md', internalHeaderOf('resource', { workspace: 'ws/global' }))
     const r = await validate(home)
-    expect(r.checked).toBe(1)
-    expect(r.errors).toEqual([])
+    const invalid = r.issues.filter((i) => i.kind === 'invalid').map((i) => i.id)
+    expect(invalid).toEqual(['internal/a', 'internal/b'])
   })
 
-  test('缺少必填字段：报告条目路径与字段名', async () => {
-    const home = fixture()
-    const { summary: _s, ...noSummary } = domain()
-    writeEntry(home, 'resources/domains/ganjiday.com', noSummary)
+  test('过期：很久没核实的计划与资源列为 stale，天数可配置；笔记不算', async () => {
+    const home = await fixture()
+    writeKbFile(
+      home,
+      'internal/old.md',
+      internalHeaderOf('resource', { verified_on: '2026-06-01' }),
+    )
+    writeKbFile(home, 'internal/never.md', internalHeaderOf('plan', { verified_on: null }))
+    writeKbFile(home, 'internal/idea.md', internalHeaderOf('note'))
     const r = await validate(home)
-    expect(r.errors).toEqual([
-      {
-        file: 'brain/resources/domains/ganjiday.com.md',
-        id: 'resources/domains/ganjiday.com',
-        field: 'summary',
-        code: 'missing_field',
-        message: '缺少必填字段 summary',
-      },
-    ])
-  })
-
-  test('字段类型错误与 frontmatter 问题都是错误', async () => {
-    const home = fixture()
-    writeEntry(home, 'a', { ...base, type: 'note', tags: 'oops' })
-    writeText(join(home, 'brain', 'b.md'), '没有 frontmatter\n')
-    writeText(join(home, 'brain', 'c.md'), '---\ntitle: [unclosed\n---\n')
-    const r = await validate(home)
-    expect(r.errors.map((e) => [e.id, e.code, e.field])).toEqual([
-      ['b', 'missing_frontmatter', undefined],
-      ['c', 'invalid_yaml', undefined],
-      ['a', 'invalid_field', 'tags'],
+    const stale = r.issues.filter((i) => i.kind === 'stale').map((i) => i.id)
+    expect(stale).toEqual(['internal/never', 'internal/old'])
+    const longer = await validate(home, 365)
+    expect(longer.issues.filter((i) => i.kind === 'stale').map((i) => i.id)).toEqual([
+      'internal/never',
     ])
   })
 
-  test('未知类型', async () => {
-    const home = fixture()
-    writeEntry(home, 'things/gadget', { ...base, type: 'gadget' })
-    const r = await validate(home)
-    expect(r.errors).toHaveLength(1)
-    expect(r.errors[0]).toMatchObject({ code: 'unknown_type', field: 'type' })
-    expect(r.errors[0]?.message).toContain('gadget')
-  })
-
-  test('decision 缺少回看日期', async () => {
-    const home = fixture()
-    writeEntry(home, 'decisions/pricing', {
-      ...base,
-      type: 'decision',
-      status: 'proposed',
-      expected_outcome: 'x',
-      metric: 'y',
-    })
-    const r = await validate(home)
-    expect(r.errors.map((e) => [e.code, e.field])).toEqual([['missing_field', 'review_date']])
-  })
-})
-
-describe('资源归属', () => {
-  test('owner 指向不存在的 workspace', async () => {
-    const home = fixture()
-    writeEntry(home, 'resources/domains/x.com', domain({ owner: 'ws/unknown' }))
-    const r = await validate(home)
-    expect(r.errors.map((e) => [e.code, e.field])).toEqual([['unknown_owner', 'owner']])
-  })
-
-  test('owner 为职能 workspace', async () => {
-    const home = fixture()
-    writeEntry(home, 'resources/accounts/x', {
-      ...base,
-      type: 'account',
-      owner: 'ws/marketing',
-      platform: 'x',
-      handle: '@raindown',
-      sources: ['用户确认（2026-10-24）'],
-    })
-    const r = await validate(home)
-    expect(r.errors).toHaveLength(1)
-    expect(r.errors[0]?.code).toBe('function_owner')
-    expect(r.errors[0]?.message).toContain('职能 workspace 不能拥有资源')
-  })
-
-  test('ws/global 是合法 owner', async () => {
-    const home = fixture()
-    writeEntry(home, 'resources/accounts/gh', {
-      ...base,
-      type: 'account',
-      owner: 'ws/global',
-      platform: 'github',
-      handle: 'me',
-      sources: ['https://github.com/me'],
-    })
-    expect((await validate(home)).errors).toEqual([])
-  })
-
-  test('workspace 字段指向未定义的 workspace 也是错误', async () => {
-    const home = fixture()
-    writeEntry(home, 'products/x', {
-      ...base,
-      type: 'product',
-      workspace: 'ws/nope',
-      status: 'live',
-      sources: ['x'],
-    })
-    expect((await validate(home)).errors.map((e) => e.code)).toEqual(['unknown_workspace'])
-  })
-
-  test('workspace 定义文件的问题被报告为错误', async () => {
-    const home = fixture()
-    writeWorkspace(home, 'broken', { id: 'broken', kind: 'product', name: 'B', description: 'd' })
-    writeWorkspace(home, 'renamed', { id: 'other', kind: 'function', name: 'R', description: 'd' })
-    writeWorkspace(home, 'global', { id: 'global', kind: 'function', name: 'G', description: 'd' })
-    const ws = await loadWorkspaces(home)
-    expect(ws.ok && ws.data.workspaces.map((w) => w.ref)).toEqual([
-      'ws/global',
-      'ws/marketing',
-      'ws/product-res',
-      'ws/xuanxue-saas',
-    ])
-    const r = await validate(home)
-    expect(r.errors.map((e) => [e.file, e.code, e.field])).toEqual([
-      ['config/workspaces/broken.yaml', 'missing_field', 'repos'],
-      ['config/workspaces/global.yaml', 'workspace_reserved', 'id'],
-      ['config/workspaces/renamed.yaml', 'workspace_id_mismatch', 'id'],
-    ])
-  })
-
-  test('没有 config/workspaces/ 时只有 ws/global', async () => {
-    const home = tempHome()
-    writeText(join(home, 'brain', 'index.md'), '')
-    const ws = await loadWorkspaces(home)
-    expect(ws.ok && ws.data.workspaces.map((w) => w.ref)).toEqual(['ws/global'])
-  })
-})
-
-describe('出处', () => {
-  test('用户手写的 product 缺少出处：只警告，没有错误', async () => {
-    const home = fixture()
-    writeEntry(home, 'products/xuanxue', {
-      ...base,
-      type: 'product',
-      workspace: 'ws/xuanxue-saas',
-      status: 'live',
-    })
-    const r = await validate(home)
-    expect(r.errors).toEqual([])
-    expect(r.warnings.map((w) => [w.id, w.code, w.field])).toEqual([
-      ['products/xuanxue', 'missing_sources', 'sources'],
-    ])
-    expect(r.warnings[0]?.message).toContain('事实类条目需要出处')
-  })
-
-  test('空 sources 同样警告；note 与 personal 条目不检查出处', async () => {
-    const home = fixture()
-    writeEntry(home, 'runbooks/deploy', { ...base, type: 'runbook', sources: [] })
-    writeEntry(home, 'notes/idea', { ...base, type: 'note' })
-    writeEntry(home, 'resources/accounts/mine', {
-      ...base,
-      scope: 'personal',
-      type: 'account',
-      owner: 'ws/global',
-      platform: 'x',
-      handle: '@me',
-    })
-    const r = await validate(home)
-    expect(r.warnings.map((w) => w.id)).toEqual(['runbooks/deploy'])
-  })
-})
-
-describe('核实时间', () => {
-  test('120 天前核实的 domain 列为可能过时', async () => {
-    const home = fixture()
-    writeEntry(home, 'resources/domains/old.com', domain({ last_verified: '2026-06-26' }))
-    writeEntry(home, 'resources/domains/fresh.com', domain({ last_verified: '2026-10-01' }))
-    const r = await validate(home)
-    expect(r.stale).toEqual([
-      {
-        id: 'resources/domains/old.com',
-        file: 'brain/resources/domains/old.com.md',
-        type: 'domain',
-        last_verified: '2026-06-26',
-        age_days: 120,
-      },
-    ])
-    expect(r.neverVerified).toEqual([])
-  })
-
-  test('有效期可配置', async () => {
-    const home = fixture()
-    writeEntry(home, 'resources/domains/fresh.com', domain({ last_verified: '2026-10-01' }))
-    expect((await validate(home, 10)).stale.map((s) => s.age_days)).toEqual([23])
-    expect((await validate(home, 30)).stale).toEqual([])
-  })
-
-  test('到期日未知：expires 与 last_verified 为空，列为从未核实', async () => {
-    const home = fixture()
+  test('旧格式文件记为 legacy；外部调研只出现标识，不出现标题与正文', async () => {
+    const home = await fixture()
+    writeText(join(home, 'brain/resources/domains/example.com.md'), '---\ntype: domain\n---\n')
     writeText(
-      join(home, 'brain', 'resources', 'domains', 'arcanumber.com.md'),
-      [
-        '---',
-        'type: domain',
-        'title: arcanumber.com',
-        'summary: 数字命理站的生产域名',
-        'scope: work',
-        'owner: ws/xuanxue-saas',
-        'registrar:',
-        'expires:',
-        'last_verified:',
-        'sources:',
-        '  - ~/workspace/xuanxue-saas/apps/web/wrangler.jsonc',
-        '---',
-        '',
-      ].join('\n'),
+      join(home, 'brain/research/xuanxue-saas/r-0123456789ab.md'),
+      '---\ntitle: 外部标记串\nexpires_on: 2026-01-01\n---\n外部正文标记串\n',
     )
-    // 非事实类条目不统计核实时间。
-    writeEntry(home, 'concepts/ganzhi', { ...base, type: 'concept' })
     const r = await validate(home)
-    expect(r.errors).toEqual([])
-    expect(r.neverVerified.map((n) => n.id)).toEqual(['resources/domains/arcanumber.com'])
+    expect(kinds(r)).toContainEqual(['legacy', 'resources/domains/example.com.md', null])
+    expect(kinds(r)).toContainEqual([
+      'research_expired',
+      'research/xuanxue-saas/r-0123456789ab',
+      null,
+    ])
+    const text = JSON.stringify(r) + formatValidationReport(r)
+    expect(text.includes('外部标记串') || text.includes('外部正文标记串')).toBe(false)
   })
-})
 
-describe('密钥引用', () => {
-  test('data-source 的 credential: secret://... 通过校验并原样保留', async () => {
-    const home = fixture()
-    writeEntry(home, 'resources/data-sources/stripe', {
-      ...base,
-      type: 'data-source',
-      owner: 'ws/xuanxue-saas',
-      provider: 'stripe',
-      credential: 'secret://stripe/readonly',
-      sources: ['~/workspace/xuanxue-saas/apps/web/src/lib/stripe.ts'],
-    })
-    const r = await validate(home)
-    expect(r.errors).toEqual([])
-    const entries = await readBrainEntries(home)
-    expect(entries.ok && entries.data.entries[0]?.frontmatter.credential).toBe(
-      'secret://stripe/readonly',
+  test('另报有未提交的改动：手放的文件让 uncommitted 为真，经写入口提交后为假', async () => {
+    const home = await fixture()
+    const clean = await validate(home)
+    expect(clean.uncommitted).toBe(false)
+    writeKbFile(home, 'norms/commit-checks.md', normHeaderOf())
+    const dirty = await validate(home)
+    expect(dirty.uncommitted).toBe(true)
+    expect(formatValidationReport(dirty)).toContain('有未提交的改动')
+    await git(join(home, 'brain'), ['add', '-A'])
+    await git(join(home, 'brain'), ['commit', '-qm', 'x'])
+    expect((await validate(home)).uncommitted).toBe(false)
+    const w = await writeEntry(
+      home,
+      { id: 'internal/idea', frontmatter: internalHeaderOf('note') },
+      { actor: 'user' },
     )
+    expect(w.ok).toBe(true)
+    expect((await validate(home)).uncommitted).toBe(false)
   })
 
-  test('credential 写明文是错误', async () => {
-    const home = fixture()
-    writeEntry(home, 'resources/data-sources/stripe', {
-      ...base,
-      type: 'data-source',
-      owner: 'ws/xuanxue-saas',
-      provider: 'stripe',
-      credential: 'plaintext-token',
-      sources: ['x'],
-    })
-    expect((await validate(home)).errors.map((e) => e.field)).toEqual(['credential'])
+  test('brain 不存在时返回 not_initialized', async () => {
+    const r = await validateBrain(tempHome())
+    expect(!r.ok && r.error.code).toBe('not_initialized')
   })
-})
-
-test('brain 不存在时返回 not_initialized', async () => {
-  const r = await validateBrain(tempHome())
-  expect(r.ok).toBe(false)
-  expect(!r.ok && r.error.code).toBe('not_initialized')
 })

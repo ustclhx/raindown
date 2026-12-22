@@ -10,9 +10,8 @@ import {
   localDate,
   ok,
   type Result,
-  readBrainEntries,
   resolveInboxLevel,
-  reviewDecision,
+  scanHomeBrain,
 } from '@raindown/core'
 import type { EventInput } from '../ledger/store.ts'
 import type { WakeCaller } from '../server/wake-tokens.ts'
@@ -28,8 +27,9 @@ import { oneLine, type SupervisorToolsDeps } from './common.ts'
  * - 否则只生成一条 Digest 级的 `source: decision` 提醒条目（同样只生成一次），不写 `decision.review_due`，
  *   也就不会唤醒任何 supervisor。
  *
- * `decision_review`：只限本次唤醒（`supervisor.wake_started.events`）引用的 `decision.review_due` 的那条
- * 决策，否则 `not_review_target`；由中枢以 hub 身份经写入层的窄例外（`reviewDecision`）代写。
+ * add-reviewed-knowledge（D14）起，决策是内部知识 `type: decision`，新格式没有回看日期：扫描只读可信条目，
+ * 永远扫不到到期的决策，自然停用；旧账本里的 `decision.review_due` 照常重放。`decision_review` 不再写知识库，
+ * 一律返回 `not_review_target`（回看由决策度量那一步重做）。
  */
 
 /** 回看扫描的时刻（中枢时区）。 */
@@ -65,7 +65,7 @@ const addDays = (date: string, days: number) => {
 export async function scanDecisionReviews(
   deps: SupervisorToolsDeps,
 ): Promise<Result<DecisionScanResult>> {
-  const read = await readBrainEntries(deps.home)
+  const read = await scanHomeBrain(deps.home)
   if (!read.ok) return read
   const now = new Date(deps.now())
   const today = localDate(now)
@@ -109,10 +109,11 @@ export async function scanDecisionReviews(
   }
 
   for (const e of read.data.entries) {
-    const fm = e.frontmatter
+    if (e.tier !== 'internal') continue
+    const fm = e.header as Record<string, unknown>
     if (fm.type !== 'decision' || fm.status !== 'approved') continue
     const rd = fm.review_date
-    const path = `${e.id}.md`
+    const path = e.path
     if (typeof rd !== 'string') continue
     approved.set(path, rd)
     if (!reviewDue(rd, now)) continue
@@ -165,12 +166,7 @@ export async function scanDecisionReviews(
 
   // 用户已手动改了决策（status 不再是 approved、换了回看日期或删除）：关闭对应的提醒条目。
   // 本次读取有问题（例如正在编辑、frontmatter 暂时解析失败）的文件跳过，不误关它的提醒。
-  const unreadable = new Set(
-    read.data.issues.flatMap((i) => [
-      i.file.replace(/^brain\//, ''),
-      ...(i.id ? [`${i.id}.md`] : []),
-    ]),
-  )
+  const unreadable = new Set(read.data.invalid.map((i) => i.path))
   for (const item of deps.ledger.listInboxItems({ source: 'decision', state: 'open', limit: -1 })) {
     if (unreadable.has(item.source_ref)) continue
     const rd = approved.get(item.source_ref)
@@ -211,17 +207,12 @@ export async function decisionReview(
   const target = reviewTargets(deps, wake.task_id).find(
     (t) => t.path === input.path && t.workspace === wake.workspace,
   )
-  if (!target) {
-    return fail(
-      'failure',
-      'not_review_target',
-      `${input.path} 不是本次回看唤醒关联的决策；decision_review 只能回看唤醒原因中的那条决策`,
-      { path: input.path },
-    )
-  }
-  return reviewDecision(
-    deps.home,
-    { path: input.path, text: input.text, date: localDate(new Date(deps.now())) },
-    { actor: 'hub', now: new Date(deps.now()) },
+  return fail(
+    'failure',
+    'not_review_target',
+    target
+      ? '决策回看已停用：新格式的决策没有回看日期，这条旧决策请使用者自己处理'
+      : `${input.path} 不是本次回看唤醒关联的决策；decision_review 只能回看唤醒原因中的那条决策`,
+    { path: input.path },
   )
 }

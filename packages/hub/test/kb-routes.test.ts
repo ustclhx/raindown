@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { rmSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
   getEntry,
@@ -9,7 +9,7 @@ import {
   queryIndex,
   searchIndex,
 } from '@raindown/core'
-import { tempHome, writeEntry, writeText } from '../../core/test/helpers.ts'
+import { internalHeaderOf, tempHome, writeKbFile, writeText } from '../../core/test/helpers.ts'
 import { createHubApp } from '../src/app.ts'
 import { createKbRoutes } from '../src/kb/index.ts'
 import type { HubTokenStore } from '../src/server/tokens.ts'
@@ -44,68 +44,64 @@ const taskCaller = (workspace: string) => ({
   attempt: 1,
 })
 
+const repo = (title: string, summary: string, workspace: string): Record<string, unknown> =>
+  internalHeaderOf('resource', { resource_kind: 'repo', title, summary, workspace })
+
 beforeAll(async () => {
   home = tempHome('raindown-kb-routes-')
   const r = await initRaindownHome(home)
   if (!r.ok) throw new Error(r.error.message)
-  writeEntry(home, 'concepts/ganzhi', {
-    type: 'concept',
+  writeKbFile(home, 'internal/ganzhi.md', {
+    type: 'note',
     title: '干支日 概念',
     summary: '全局概念',
-    scope: 'work',
   })
-  writeEntry(home, 'resources/repos/res', {
-    type: 'repo',
-    title: '干支日 仓库甲',
-    summary: '本 workspace 的仓库',
-    scope: 'work',
-    owner: 'ws/product-res',
-    path: '/tmp/res',
+  writeKbFile(
+    home,
+    'internal/repos/res.md',
+    repo('干支日 仓库甲', '本 workspace 的仓库', 'ws/product-res'),
+  )
+  writeKbFile(
+    home,
+    'internal/repos/xuanxue.md',
+    repo('干支日 仓库乙', '别的 workspace 的仓库', 'ws/xuanxue-saas'),
+  )
+  // 格式不合法的条目一律不可见（归属是数组、对象、空、含换行，资源缺 workspace）。
+  writeKbFile(home, 'internal/mixed.md', {
+    ...repo('干支日 产品', '归属不一致的条目按不可见处理', 'ws/product-res'),
+    workspace: ['ws/product-res', 'ws/xuanxue-saas'],
   })
-  writeEntry(home, 'resources/repos/xuanxue', {
-    type: 'repo',
-    title: '干支日 仓库乙',
-    summary: '别的 workspace 的仓库',
-    scope: 'work',
-    owner: 'ws/xuanxue-saas',
-    path: '/tmp/xuanxue',
-  })
-  writeEntry(home, 'products/mixed', {
-    type: 'product',
-    title: '干支日 产品',
-    summary: '归属不一致的条目按不可见处理',
-    scope: 'work',
-    owner: 'ws/product-res',
-    workspace: 'ws/xuanxue-saas',
-    status: 'beta',
-  })
-  writeEntry(home, 'notes/bad-owner', {
+  writeKbFile(home, 'internal/bad-owner.md', {
     type: 'note',
     title: '干支日 坏归属',
     summary: '归属不是字符串',
-    scope: 'work',
-    owner: { nested: true },
+    workspace: { nested: true },
   })
-  writeEntry(home, 'resources/repos/ownerless', {
-    type: 'repo',
-    title: '无归属 仓库',
-    summary: '资源类型缺少 owner',
-    scope: 'work',
-    path: '/tmp/ownerless',
-  })
-  writeEntry(home, 'notes/null-owner', {
+  const { workspace: _drop, ...ownerless } = repo('无归属 仓库', '资源类型缺少 workspace', 'ws/x')
+  writeKbFile(home, 'internal/repos/ownerless.md', ownerless)
+  writeKbFile(home, 'internal/null-owner.md', {
     type: 'note',
-    title: '无归属 空 owner',
-    summary: 'owner 为 null',
-    scope: 'work',
-    owner: null,
+    title: '无归属 空 workspace',
+    summary: 'workspace 为 null',
+    workspace: null,
   })
-  writeEntry(home, 'notes/newline-owner', {
+  writeKbFile(home, 'internal/newline-owner.md', {
     type: 'note',
-    title: '无归属 换行 owner',
-    summary: 'owner 含换行',
-    scope: 'work',
-    owner: 'ws/xuanxue-saas\nws/product-res',
+    title: '无归属 换行 workspace',
+    summary: 'workspace 含换行',
+    workspace: 'ws/xuanxue-saas\nws/product-res',
+  })
+  // 旧格式与外部调研：不出现在任何读取里。
+  writeKbFile(home, 'concepts/legacy.md', {
+    type: 'concept',
+    title: '干支日 旧格式',
+    summary: '旧',
+  })
+  writeKbFile(home, 'research/product-res/r-0123456789ab.md', {
+    type: 'note',
+    title: '干支日 外部调研',
+    summary: '调研',
+    workspace: 'ws/product-res',
   })
   writeText(
     join(home, 'brain', 'journal', '2026-11-01.md'),
@@ -195,8 +191,8 @@ describe('令牌种类', () => {
         path === '/v1/kb/search'
           ? { query: '干支日' }
           : path === '/v1/kb/get'
-            ? { id: 'concepts/ganzhi' }
-            : { filters: ['type=concept'] }
+            ? { id: 'internal/ganzhi' }
+            : { filters: ['type=note'] }
       const { status, doc } = await call(path, body, token, actor)
       expect(status).toBe(403)
       expect(doc).toMatchObject({ ok: false, error: { code: 'scope_denied' } })
@@ -221,19 +217,19 @@ describe('可见范围', () => {
     const { status, doc } = await call('/v1/kb/search', { query: '干支日' })
     expect(status).toBe(200)
     expect(ids(doc).sort()).toEqual(
-      ['concepts/ganzhi', 'journal/2026-11-01', 'resources/repos/res'].sort(),
+      ['internal/ganzhi', 'journal/2026-11-01', 'internal/repos/res'].sort(),
     )
     const full = await searchIndex(home, { query: '干支日' })
     if (!full.ok) throw new Error(full.error.message)
     // 没有被过滤的条目与 CLI（同一实现、不带可见范围）完全相同，顺序也相同。
-    const visible = new Set(['concepts/ganzhi', 'resources/repos/res'])
+    const visible = new Set(['internal/ganzhi', 'internal/repos/res'])
     expect(doc.data.results.filter((r) => visible.has(r.id))).toEqual(
       full.data.results.filter((r) => visible.has(r.id)),
     )
     // 别的 workspace 的令牌看到另一半。
     const other = await call('/v1/kb/search', { query: '干支日' }, TASK_XUANXUE)
     expect(ids(other.doc).sort()).toEqual(
-      ['concepts/ganzhi', 'journal/2026-11-02', 'resources/repos/xuanxue'].sort(),
+      ['internal/ganzhi', 'journal/2026-11-02', 'internal/repos/xuanxue'].sort(),
     )
   })
 
@@ -254,20 +250,28 @@ describe('可见范围', () => {
   })
 
   test('query：别的 workspace 的条目不返回', async () => {
-    const all = await call('/v1/kb/query', { filters: ['type=repo'] })
-    expect(ids(all.doc)).toEqual(['resources/repos/res'])
-    const other = await call('/v1/kb/query', { filters: ['owner=ws/xuanxue-saas'] })
+    const all = await call('/v1/kb/query', { filters: ['type=resource'] })
+    expect(ids(all.doc)).toEqual(['internal/repos/res'])
+    const other = await call('/v1/kb/query', { filters: ['workspace=ws/xuanxue-saas'] })
     expect(ids(other.doc)).toEqual([])
-    const local = await queryIndex(home, ['type=repo', 'owner=ws/product-res'])
-    const viaHub = await call('/v1/kb/query', { filters: ['type=repo', 'owner=ws/product-res'] })
+    const local = await queryIndex(home, ['type=resource', 'workspace=ws/product-res'])
+    const viaHub = await call('/v1/kb/query', {
+      filters: ['type=resource', 'workspace=ws/product-res'],
+    })
     expect(viaHub.doc.data as unknown).toEqual(local.ok ? local.data : undefined)
   })
 
   test('get：别的 workspace 的条目与不存在的条目返回同样的 not_found', async () => {
-    const own = await call('/v1/kb/get', { id: 'resources/repos/res' })
-    const local = await getEntry(home, 'resources/repos/res')
+    const own = await call('/v1/kb/get', { id: 'internal/repos/res' })
+    const local = await getEntry(home, 'internal/repos/res')
     expect(own.doc.data as unknown).toEqual(local.ok ? local.data : undefined)
-    for (const id of ['resources/repos/xuanxue', 'products/mixed', 'notes/bad-owner']) {
+    // 非本人拿公开视图：没有原始头部、文件路径和摘要值；本人读到完整记录。
+    const ownerOnly = ['raw_header', 'file', 'digest'].filter((k) => k in (own.doc.data as object))
+    expect(ownerOnly).toEqual([])
+    const owner = await getEntry(home, 'internal/repos/res', { kind: 'user' })
+    const ownerHasRaw = owner.ok && 'raw_header' in owner.data
+    expect(ownerHasRaw).toBe(true)
+    for (const id of ['internal/repos/xuanxue', 'internal/mixed', 'internal/bad-owner']) {
       const hidden = await call('/v1/kb/get', { id })
       expect(hidden.status).toBe(404)
       expect(hidden.doc.error).toMatchObject({ code: 'not_found', message: `未找到条目：${id}` })
@@ -294,7 +298,11 @@ describe('可见范围', () => {
   })
 
   test('L1：缺少 owner 的资源条目与 owner 为空的条目不可见', async () => {
-    for (const id of ['resources/repos/ownerless', 'notes/null-owner', 'notes/newline-owner']) {
+    for (const id of [
+      'internal/repos/ownerless',
+      'internal/null-owner',
+      'internal/newline-owner',
+    ]) {
       expect((await call('/v1/kb/get', { id })).status).toBe(404)
     }
     const { doc } = await call('/v1/kb/search', { query: '无归属' })
@@ -310,21 +318,17 @@ describe('检索在大量别的 workspace 条目时（M2）', () => {
     const r = await initRaindownHome(bulk)
     if (!r.ok) throw new Error(r.error.message)
     for (let i = 0; i < 300; i++) {
-      writeEntry(bulk, `resources/repos/other-${String(i).padStart(3, '0')}`, {
-        type: 'repo',
-        title: `批量词 别的仓库 ${i}`,
-        summary: '别的 workspace',
-        scope: 'work',
-        owner: 'ws/xuanxue-saas',
-        path: `/tmp/o${i}`,
-      })
+      writeKbFile(
+        bulk,
+        `internal/repos/other-${String(i).padStart(3, '0')}.md`,
+        repo(`批量词 别的仓库 ${i}`, '别的 workspace', 'ws/xuanxue-saas'),
+      )
     }
     for (let i = 0; i < 30; i++) {
-      writeEntry(bulk, `notes/own-${String(i).padStart(2, '0')}`, {
+      writeKbFile(bulk, `internal/own-${String(i).padStart(2, '0')}.md`, {
         type: 'note',
         title: `批量词 笔记 ${i}`,
         summary: '全局',
-        scope: 'work',
       })
     }
     for (let d = 1; d <= 9; d++) {
@@ -354,7 +358,7 @@ describe('检索在大量别的 workspace 条目时（M2）', () => {
       const full = await searchIndex(bulk, { query, limit: 1000 })
       if (!full.ok) throw new Error(full.error.message)
       expect(doc.data.results as unknown).toEqual(
-        full.data.results.filter((r) => r.id.startsWith('notes/')).slice(0, 25),
+        full.data.results.filter((r) => r.id.startsWith('internal/own-')).slice(0, 25),
       )
     }
   })
@@ -381,7 +385,7 @@ describe('参数校验', () => {
     ['/v1/kb/get', { id: 'notes\\x' }],
     ['/v1/kb/get', { id: '.hidden/x' }],
     ['/v1/kb/get', { id: 'x'.repeat(513) }],
-    ['/v1/kb/query', { filters: Array.from({ length: 21 }, () => 'type=repo') }],
+    ['/v1/kb/query', { filters: Array.from({ length: 21 }, () => 'type=resource') }],
   ])('%s %j → 400', async (path, body) => {
     const { status, doc } = await call(path, body)
     expect(status).toBe(400)
@@ -494,7 +498,7 @@ describe('角色凭据（add-role-claims 4.5）', () => {
       const r = await roleCall('/v1/kb/search', body)
       expect(r.status).toBe(200)
       const doc = JSON.parse(r.text) as Doc
-      expect(ids(doc).sort()).toEqual(['concepts/ganzhi', 'resources/repos/res'])
+      expect(ids(doc).sort()).toEqual(['internal/ganzhi', 'internal/repos/res'])
     }
     // 同一组项目的派工令牌照旧命中日志。
     const task = await roleCall('/v1/kb/search', { query: '干支日' }, TASK)
@@ -508,32 +512,28 @@ describe('角色凭据（add-role-claims 4.5）', () => {
   test('直接读：同一个编号在写入前（不存在）与写入后（看不到）各读一次，状态、正文、响应头相同', async () => {
     workspaces = ['ws/product-res', 'ws/global']
     // 看得到的条目照常读到，内容与本地实现相同。
-    const own = await roleCall('/v1/kb/get', { id: 'resources/repos/res' })
+    const own = await roleCall('/v1/kb/get', { id: 'internal/repos/res' })
     expect(own.status).toBe(200)
-    const local = await getEntry(home, 'resources/repos/res')
+    const local = await getEntry(home, 'internal/repos/res')
     expect(JSON.parse(own.text).data).toEqual(local.ok ? local.data : undefined)
     const cases: [string, () => void][] = [
       [
-        'resources/repos/later-other',
+        'internal/repos/later-other',
         () =>
-          writeEntry(home, 'resources/repos/later-other', {
-            type: 'repo',
-            title: '后写 别的项目仓库',
-            summary: '别的项目',
-            scope: 'work',
-            owner: 'ws/xuanxue-saas',
-            path: '/tmp/later',
-          }),
+          writeKbFile(
+            home,
+            'internal/repos/later-other.md',
+            repo('后写 别的项目仓库', '别的项目', 'ws/xuanxue-saas'),
+          ),
       ],
       [
-        'notes/later-bad-owner',
+        'internal/later-bad-owner',
         () =>
-          writeEntry(home, 'notes/later-bad-owner', {
+          writeKbFile(home, 'internal/later-bad-owner.md', {
             type: 'note',
             title: '后写 坏归属',
             summary: '归属无法判定',
-            scope: 'work',
-            owner: null,
+            workspace: null,
           }),
       ],
       [
@@ -557,8 +557,8 @@ describe('角色凭据（add-role-claims 4.5）', () => {
       const before = await roleCall('/v1/kb/get', { id })
       expect([id, before.status]).toEqual([id, 404])
       write()
-      // 写入确实生效：不带可见范围的本地读取读得到。
-      expect([id, (await getEntry(home, id)).ok]).toEqual([id, true])
+      // 写入确实生效：文件已在磁盘上。
+      expect([id, existsSync(join(home, 'brain', `${id}.md`))]).toEqual([id, true])
       const after = await roleCall('/v1/kb/get', { id })
       expect([id, after.status, after.text, after.headers]).toEqual([
         id,
@@ -574,13 +574,13 @@ describe('角色凭据（add-role-claims 4.5）', () => {
   test('角色没有 ws/global：global 条目看不到；按当前角色文件现读', async () => {
     workspaces = ['ws/product-res']
     const r = await roleCall('/v1/kb/search', { query: '干支日' })
-    expect(ids(JSON.parse(r.text) as Doc)).toEqual(['resources/repos/res'])
-    expect((await roleCall('/v1/kb/get', { id: 'concepts/ganzhi' })).status).toBe(404)
+    expect(ids(JSON.parse(r.text) as Doc)).toEqual(['internal/repos/res'])
+    expect((await roleCall('/v1/kb/get', { id: 'internal/ganzhi' })).status).toBe(404)
     workspaces = ['ws/xuanxue-saas', 'ws/global']
     const other = await roleCall('/v1/kb/search', { query: '干支日' })
     expect(ids(JSON.parse(other.text) as Doc).sort()).toEqual([
-      'concepts/ganzhi',
-      'resources/repos/xuanxue',
+      'internal/ganzhi',
+      'internal/repos/xuanxue',
     ])
   })
 })

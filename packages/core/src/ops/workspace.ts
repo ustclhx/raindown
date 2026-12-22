@@ -2,17 +2,16 @@ import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { HubClient } from '../daemon/client.ts'
-import { type BrainEntry, readBrainEntries } from '../entries.ts'
+import { scanHomeBrain, type TrustedEntry } from '../entries.ts'
 import { renderTable } from '../format/table.ts'
-import { parseFrontmatter } from '../frontmatter.ts'
 import { raindownPaths } from '../home.ts'
+import { RESOURCE_KINDS } from '../kb/schema.ts'
 import type { BriefContextData } from '../ledger/protocol.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { effectiveRoleKind, loadRoles } from '../roles.ts'
-import { isResourceType, RESOURCE_TYPES } from '../schema/entries.ts'
-import { validateBrain } from '../validate.ts'
+import { staleEntryIds } from '../validate.ts'
 import { loadWorkspaces, type Workspace } from '../workspaces.ts'
-import { entryPath, writeEntry } from '../write/api.ts'
+import { transferResource } from '../write/api.ts'
 import { readBrief } from '../write/brief.ts'
 import { withWriteLock } from '../write/lock.ts'
 import { type BriefSection, fitBrief } from './brief-fit.ts'
@@ -27,14 +26,22 @@ async function workspaceOf(home: string, value: string): Promise<Result<Workspac
   return ws ? ok(ws) : fail('failure', 'unknown_workspace', `未定义的 workspace：${ref}`)
 }
 
-function resourcesFor(entries: BrainEntry[], ref: string) {
-  return entries
-    .filter((e) => isResourceType(e.frontmatter.type) && e.frontmatter.owner === ref)
+/** 内部知识里某一种、属于这个项目的条目（独立的可信枚举，不碰外部调研，D7）。 */
+type InternalEntry = Extract<TrustedEntry, { tier: 'internal' }>
+const internalOf = (entries: readonly TrustedEntry[], ref: string, type: string) =>
+  entries.filter(
+    (e): e is InternalEntry =>
+      e.tier === 'internal' && e.header.type === type && e.header.workspace === ref,
+  )
+
+/** 这个项目的资源（内部知识 `type: resource`），按种类、标识排序。 */
+function resourcesFor(entries: readonly TrustedEntry[], ref: string) {
+  return internalOf(entries, ref, 'resource')
     .map((e) => ({
       id: e.id,
-      type: e.frontmatter.type as string,
-      title: e.frontmatter.title as string,
-      summary: e.frontmatter.summary as string,
+      type: String((e.header as { resource_kind?: unknown }).resource_kind),
+      title: e.header.title,
+      summary: e.header.summary,
     }))
     .sort((a, b) => a.type.localeCompare(b.type) || a.id.localeCompare(b.id))
 }
@@ -65,12 +72,12 @@ export const wsResourcesOp = defineOperation({
   access: 'read',
   cli: 'ws resources',
   summary: '按归属和类型列出资源',
-  input: z.object({ workspace: z.string(), type: z.enum(RESOURCE_TYPES).optional() }),
+  input: z.object({ workspace: z.string(), type: z.enum(RESOURCE_KINDS).optional() }),
   positional: ['workspace'],
   run: async (input: { workspace: string; type?: string | undefined }, ctx) => {
     const ws = await workspaceOf(ctx.home, input.workspace)
     if (!ws.ok) return ws
-    const read = await readBrainEntries(ctx.home)
+    const read = await scanHomeBrain(ctx.home)
     if (!read.ok) return read
     const resources = resourcesFor(read.data.entries, ws.data.ref).filter(
       (e) => !input.type || e.type === input.type,
@@ -92,55 +99,22 @@ export const wsResourcesOp = defineOperation({
 export const resourceTransferOp = defineOperation({
   name: 'resource_transfer',
   cli: 'resource transfer',
-  summary: '用户转移资源归属并记录原 owner 与新 owner',
+  summary: '用户把一条资源换到另一个项目，并记录原归属与新归属',
   input: z.object({ resource: z.string(), workspace: z.string() }),
   positional: ['resource', 'workspace'],
   userOnly: true,
   run: async (input: { resource: string; workspace: string }, ctx) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied
-    const path = entryPath(input.resource)
-    if (!path.ok) return path
-    return withWriteLock(ctx.home, async (lock) => {
-      const ws = await workspaceOf(ctx.home, input.workspace)
-      if (!ws.ok) return ws
-      if (ws.data.kind === 'function')
-        return fail('failure', 'function_owner', '职能 workspace 不能拥有资源')
-      let content: string
-      try {
-        content = await readFile(join(raindownPaths(ctx.home).brain, path.data), 'utf8')
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === 'ENOENT')
-          return fail('failure', 'not_found', `资源不存在：${input.resource}`)
-        return fail('failure', 'read_failed', '无法读取资源条目')
-      }
-      const parsed = parseFrontmatter(content)
-      if (!parsed.ok) return parsed
-      if (!isResourceType(parsed.data.data.type))
-        return fail('failure', 'not_resource', '该条目不是资源类型')
-      const before = parsed.data.data.owner
-      const r = await writeEntry(
-        ctx.home,
-        {
-          id: input.resource,
-          frontmatter: { ...parsed.data.data, owner: ws.data.ref },
-          body: parsed.data.body,
-        },
-        {
-          actor: 'user',
-          lock,
-          op: 'owner-change',
-          summary: `${input.resource} ${String(before)} → ${ws.data.ref}`,
-        },
-      )
-      if (!r.ok) return r
-      return ok({
-        resource: input.resource,
-        previous_owner: before as string,
-        owner: ws.data.ref,
-        sha: r.data.sha,
-      })
-    })
+    const ws = await workspaceOf(ctx.home, input.workspace)
+    if (!ws.ok) return ws
+    if (ws.data.kind === 'function')
+      return fail('failure', 'function_owner', '职能 workspace 不能拥有资源')
+    return transferResource(
+      ctx.home,
+      { resource: input.resource, workspace: ws.data.ref },
+      { actor: 'user' },
+    )
   },
 })
 
@@ -239,25 +213,20 @@ export function hubBriefSections(context: BriefContextData | null): BriefSection
   return sections
 }
 
-/** 本 workspace 的近期决策（`decision` 条目，按回看日期倒序；驳回的不列）。 */
-function decisionLines(entries: BrainEntry[], ref: string): string[] {
-  return entries
-    .filter(
-      (e) =>
-        e.frontmatter.type === 'decision' &&
-        e.frontmatter.workspace === ref &&
-        e.frontmatter.status !== 'rejected',
-    )
+/** 本 workspace 的近期决策（内部知识 `type: decision`，按决定日期倒序；驳回的不列）。 */
+function decisionLines(entries: readonly TrustedEntry[], ref: string): string[] {
+  return internalOf(entries, ref, 'decision')
+    .map((e) => ({ e, h: e.header as Record<string, unknown> }))
+    .filter(({ h }) => h.status !== 'rejected')
     .sort(
       (a, b) =>
-        String(b.frontmatter.review_date ?? '').localeCompare(
-          String(a.frontmatter.review_date ?? ''),
-        ) || a.id.localeCompare(b.id),
+        String(b.h.decided_on ?? '').localeCompare(String(a.h.decided_on ?? '')) ||
+        a.e.id.localeCompare(b.e.id),
     )
     .slice(0, DECISION_LIMIT)
     .map(
-      (e) =>
-        `- [${String(e.frontmatter.title)}](${e.id}.md) · ${String(e.frontmatter.status)} · 回看 ${String(e.frontmatter.review_date)}：${oneLine(String(e.frontmatter.expected_outcome ?? e.frontmatter.summary ?? ''), GOAL_MAX)}`,
+      ({ e, h }) =>
+        `- [${e.header.title}](${e.path}) · ${String(h.status)}${h.decided_on ? ` · 决定于 ${String(h.decided_on)}` : ''}：${oneLine(String(h.expected_outcome ?? e.header.summary), GOAL_MAX)}`,
     )
 }
 
@@ -306,35 +275,32 @@ export const wsBriefOp = defineOperation({
       if (hub.ok) context = hub.data
     }
     return withWriteLock(ctx.home, async () => {
-      const read = await readBrainEntries(ctx.home)
+      // 独立的可信枚举（D7）：外部调研从枚举第一步就跳过，坏的外部调研不影响简报。
+      const read = await scanHomeBrain(ctx.home)
       if (!read.ok) return read
-      const validation = await validateBrain(ctx.home)
-      if (!validation.ok) return validation
       const brief = await readBrief(ctx.home, ref)
       if (!brief.ok) return brief
-      const entries = read.data.entries.filter(
-        (e) => e.frontmatter.owner === ref || e.frontmatter.workspace === ref,
+      const all = read.data.entries
+      const cards = internalOf(all, ref, 'project').map(
+        (e) =>
+          `### ${e.header.title}\n${e.header.summary}\n\n${e.body.trim().split('\n').slice(0, 5).join('\n')}`,
       )
-      const cards = entries
-        .filter((e) => e.frontmatter.type === 'project-card')
-        .map(
-          (e) =>
-            `### ${e.frontmatter.title}\n${e.frontmatter.summary}\n\n${e.body.trim().split('\n').slice(0, 5).join('\n')}`,
-        )
-      const resources = resourcesFor(entries, ref).map(
+      const resources = resourcesFor(all, ref).map(
         (e) => `- ${e.type} [${e.title}](${e.id}.md)：${e.summary}`,
       )
-      const decisions = decisionLines(entries, ref)
+      const decisions = decisionLines(all, ref)
       const journals = await recentJournal(ctx.home, ref, limit)
-      const ids = new Set(entries.map((e) => e.id))
-      const facts = [
-        ...validation.data.stale
-          .filter((e) => ids.has(e.id))
-          .map((e) => `- 可能过时：${e.id}（${e.last_verified}）`),
-        ...validation.data.neverVerified
-          .filter((e) => ids.has(e.id))
-          .map((e) => `- 从未核实：${e.id}`),
-      ]
+      // "可能过时"即巡检的 stale：只看项目说明、计划、资源。
+      const stale = staleEntryIds(all)
+      const facts = all
+        .filter(
+          (e): e is InternalEntry =>
+            e.tier === 'internal' && e.header.workspace === ref && stale.has(e.id),
+        )
+        .map((e) => {
+          const v = (e.header as { verified_on?: unknown }).verified_on
+          return typeof v === 'string' ? `- 可能过时：${e.id}（${v}）` : `- 从未核实：${e.id}`
+        })
       const noteText = brief.data.text.trim()
       const note: BriefSection | null = noteText
         ? { label: '简报笔记', text: `## 简报笔记（supervisor 维护）\n\n${noteText}` }
@@ -349,7 +315,7 @@ export const wsBriefOp = defineOperation({
         sections.push({ label: '近期决策', text: `## 近期决策\n\n${decisions.join('\n')}` })
       sections.push(...replies)
       if (cards.length)
-        sections.push({ label: '项目卡片', text: `## 项目卡片\n\n${cards.join('\n\n')}` })
+        sections.push({ label: '项目说明', text: `## 项目说明\n\n${cards.join('\n\n')}` })
       if (resources.length)
         sections.push({ label: '资源列表', text: `## 资源列表\n\n${resources.join('\n')}` })
       if (journals.length)

@@ -1,5 +1,13 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { readFileSync, rmSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { managedContract, renderRecoveryPrompt, type TaskRecovery } from '@raindown/core'
 import { renderTaskSpec, resolveContext, writeTaskSpec } from '../src/codex-orca/spec.ts'
@@ -18,7 +26,7 @@ const contract = managedContract.parse({
   workspace: 'ws/product-res',
   role: 'dev',
   executor: 'codex-orca',
-  context: ['projects/product-res', 'docs/deploy.md', 'projects/missing'],
+  context: ['internal/product-res', 'docs/deploy.md', 'internal/missing'],
   verify: [
     { cmd: ['bun', 'test'] },
     { cmd: ['bun', 'run', 'lint', '--max-warnings', '0'], cwd: 'web' },
@@ -36,13 +44,13 @@ const base = {
   baseBranch: 'origin/main',
   context: [
     {
-      ref: 'projects/product-res',
+      ref: 'internal/product-res',
       kind: 'entry' as const,
       title: 'Product Res',
       summary: '产品资源站，Next.js 部署在 Cloudflare',
     },
     { ref: 'docs/deploy.md', kind: 'file' as const },
-    { ref: 'projects/missing', kind: 'missing' as const },
+    { ref: 'internal/missing', kind: 'missing' as const },
   ],
 }
 
@@ -140,18 +148,17 @@ describe('防提示注入（PR #24 审查第 7 条）', () => {
 })
 
 describe('上下文与存档', () => {
-  test('context 中的项目卡片：内联摘要并给出 raindown kb get（spec 场景"任务说明带上下文"）', async () => {
+  test('context 中的项目说明：内联摘要并给出 raindown kb get（spec 场景"任务说明带上下文"）', async () => {
     const h = orcaHome()
     roots.push(h.root)
-    const items = await resolveContext(h.home, [
-      'projects/product-res',
-      'README.md',
-      'nope/x',
-      '../etc',
-    ])
+    const items = await resolveContext(
+      h.home,
+      ['internal/product-res', 'README.md', 'nope/x', '../etc'],
+      'ws/product-res',
+    )
     expect(items).toEqual([
       {
-        ref: 'projects/product-res',
+        ref: 'internal/product-res',
         kind: 'entry',
         title: 'Product Res',
         summary: '产品资源站，Next.js 部署在 Cloudflare',
@@ -162,7 +169,59 @@ describe('上下文与存档', () => {
     ])
     const text = renderTaskSpec({ ...base, context: items })
     expect(text).toContain('产品资源站，Next.js 部署在 Cloudflare')
-    expect(text).toContain('`raindown kb get projects/product-res`')
+    expect(text).toContain('`raindown kb get internal/product-res`')
+  })
+
+  test('只解析本项目与全局的可信条目：别的项目、外部调研、旧格式、符号链接、格式不合法的一律"没找到"，外部调研不读', async () => {
+    const h = orcaHome()
+    roots.push(h.root)
+    const brain = join(h.home, 'brain')
+    const header = (title: string, workspace?: string) =>
+      `---\ntype: note\ntitle: ${title}\nsummary: ${title} 摘要\n${workspace ? `workspace: ${workspace}\n` : ''}---\n正文\n`
+    writeFileSync(join(brain, 'internal/global-note.md'), header('全局笔记'))
+    writeFileSync(join(brain, 'internal/other.md'), header('别的项目', 'ws/other'))
+    writeFileSync(join(brain, 'internal/bad.md'), '---\ntype: note\n---\n')
+    mkdirSync(join(brain, 'research/product-res'), { recursive: true })
+    const research = join(brain, 'research/product-res/r-0123456789ab.md')
+    writeFileSync(research, header('外部调研标记串', 'ws/product-res'))
+    // 读不了的文件：解析器若去读它就会抛错，测试失败。
+    chmodSync(research, 0o000)
+    mkdirSync(join(brain, 'projects'), { recursive: true })
+    writeFileSync(join(brain, 'projects/old.md'), header('旧格式', 'ws/product-res'))
+    symlinkSync(join(brain, 'internal/product-res.md'), join(brain, 'internal/link.md'))
+    try {
+      const items = await resolveContext(
+        h.home,
+        [
+          'internal/global-note',
+          'internal/other',
+          'internal/bad',
+          'research/product-res/r-0123456789ab',
+          'projects/old',
+          'internal/link',
+        ],
+        'ws/product-res',
+      )
+      expect(items).toEqual([
+        { ref: 'internal/global-note', kind: 'entry', title: '全局笔记', summary: '全局笔记 摘要' },
+        { ref: 'internal/other', kind: 'missing' },
+        { ref: 'internal/bad', kind: 'missing' },
+        { ref: 'research/product-res/r-0123456789ab', kind: 'missing' },
+        { ref: 'projects/old', kind: 'missing' },
+        { ref: 'internal/link', kind: 'missing' },
+      ])
+      // 同一上下文，删掉外部调研文件后结果逐字节相同。
+      chmodSync(research, 0o644)
+      rmSync(research)
+      const again = await resolveContext(
+        h.home,
+        ['internal/global-note', 'research/product-res/r-0123456789ab'],
+        'ws/product-res',
+      )
+      expect(JSON.stringify(again)).toBe(JSON.stringify([items[0], items[3]]))
+    } finally {
+      if (existsSync(research)) chmodSync(research, 0o644)
+    }
   })
 
   test('写入 state/tasks/<id>/spec.md', async () => {

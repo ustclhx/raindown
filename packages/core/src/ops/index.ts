@@ -12,13 +12,6 @@ import { inboxActOp, inboxListOp } from './inbox.ts'
 import { captureOp, kbJournalOp } from './journal.ts'
 import type { Operation } from './operation.ts'
 import { sourceProbeOp, taskEvidenceRecheckOp } from './probe.ts'
-import {
-  kbProposalsAcceptOp,
-  kbProposalsDiffOp,
-  kbProposalsListOp,
-  kbProposalsRejectOp,
-  kbProposeOp,
-} from './proposals.ts'
 import { raindownReportOp } from './report.ts'
 import { reportShowOp } from './reports.ts'
 import {
@@ -79,7 +72,6 @@ export * from './inbox.ts'
 export * from './journal.ts'
 export * from './operation.ts'
 export * from './probe.ts'
-export * from './proposals.ts'
 export * from './report.ts'
 export * from './reports.ts'
 export * from './roles.ts'
@@ -116,11 +108,6 @@ export const operations = [
   kbSearchOp,
   kbGetOp,
   kbQueryOp,
-  kbProposeOp,
-  kbProposalsListOp,
-  kbProposalsDiffOp,
-  kbProposalsAcceptOp,
-  kbProposalsRejectOp,
   wsListOp,
   wsResourcesOp,
   resourceTransferOp,

@@ -774,7 +774,6 @@ describe('审查修复（PR #85）', () => {
             ledger: env.store,
             tasks: env.tasks,
             home: '/nonexistent',
-            scanProposals: async () => {},
           }),
         },
       ],

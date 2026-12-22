@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { ROLE_TOKEN_PREFIX, raindownPaths, redactSecrets } from '@raindown/core'
-import { writeEntry } from '../../core/test/helpers.ts'
+import { writeKbFile } from '../../core/test/helpers.ts'
 import {
   credentialFilePath,
   hubTokensPath,
@@ -219,12 +219,11 @@ const stop = async () => {
 beforeAll(async () => {
   home = await roleHome(roots, 'raindown-roles-e2e-')
   // 知识：ws/demo 一条（kb_get 的可见范围对照用）。
-  writeEntry(home, 'concepts/release-demo', {
-    type: 'concept',
+  writeKbFile(home, 'internal/release-demo.md', {
+    type: 'note',
     title: '发布清单',
     summary: 'ws/demo 的条目',
-    scope: 'work',
-    owner: WS,
+    workspace: WS,
   })
   await start()
   userToken = userTokenOf(home)
@@ -719,7 +718,7 @@ describe('12.1 第 4 步：可见范围', () => {
         ]
         for (const [label, path, body] of calls) await control.pair(`${real} ${label}`, path, body)
       }
-      await control.pair('知识', '/v1/kb/get', { id: 'concepts/release-demo' })
+      await control.pair('知识', '/v1/kb/get', { id: 'internal/release-demo' })
     } finally {
       await control.stop()
     }
@@ -750,8 +749,8 @@ describe('12.1 第 4 步：可见范围', () => {
 
   test('role-visibility「读别的项目的条目」：other-c 读 ws/demo 的知识条目与读不存在的条目逐字相同，账本不变；helper-a 读得到', async () => {
     const pairs: [string, string][] = [
-      ['concepts/release-demo', 'concepts/release-nope'],
-      ['concepts/release-demo', 'concepts/zzzzzzzzzzzz'],
+      ['internal/release-demo', 'internal/release-nope'],
+      ['internal/release-demo', 'internal/zzzzzzzzzzzz'],
     ]
     for (const [real, fake] of pairs) {
       const before = await seq()
@@ -762,7 +761,7 @@ describe('12.1 第 4 步：可见范围', () => {
       expect([b.status, b.body.error?.code]).toEqual([404, 'not_found'])
       expect(a.text.replaceAll(real, '<ID>') === b.text.replaceAll(fake, '<ID>')).toBe(true)
     }
-    const mine = await asRole('helper-a', '/v1/kb/get', { id: 'concepts/release-demo' })
+    const mine = await asRole('helper-a', '/v1/kb/get', { id: 'internal/release-demo' })
     expect(mine.status).toBe(200)
     const search = ok(await asRole('other-c', '/v1/kb/search', { query: '发布清单' }))
     expect(search.results).toEqual([])

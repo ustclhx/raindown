@@ -8,18 +8,19 @@ import {
   decisionReviewOp,
   defaultSupervisorConfig,
   EMPTY_INBOX_CONFIG,
-  localDate,
   ok,
+  openDatabase,
   parseFrontmatter,
   patrolReportOp,
   registerKnownSecrets,
-  renderEntry,
+  renderDecision,
   supervisorTaskProposeOp,
   type VerifyStep,
   type WakeOrigin,
   writeEntry,
 } from '@raindown/core'
-import { initTempHome, isolateHub } from '../../core/test/helpers.ts'
+import { validateKbFile } from '../../core/src/kb/schema.ts'
+import { commitCount, initTempHome, isolateHub } from '../../core/test/helpers.ts'
 import {
   acceptTaskProposal,
   actOnInbox,
@@ -28,7 +29,6 @@ import {
   createInboxPusher,
   createInboxRoutes,
   createNodeProtocol,
-  createProposalWatcher,
   createSupervisorToolRoutes,
   createTaskRoutes,
   createTaskService,
@@ -174,7 +174,6 @@ async function setup(
     ledger: l.store,
     tasks,
     home,
-    scanProposals: async () => {},
     taskProposals: {
       accept: (item, opts) => acceptTaskProposal(tools, item, opts),
       reject: (item, opts) => rejectTaskProposal(tools, item, opts),
@@ -270,6 +269,7 @@ async function setup(
     repo,
     clock,
     ledger: l.store,
+    ledgerPath: l.path,
     tools,
     inbox,
     app,
@@ -535,16 +535,21 @@ describe('supervisor_task_propose 与收件箱接受 / 驳回（4.5、4.6）', (
     expect(task?.contract.parent).toBe(w.id)
     expect(task?.mandate).toMatchObject({ origin: 'user', wake_task: w.id })
     const path = accepted.payload.decision_path as string
-    expect(path).toMatch(/^decisions\/\d{4}-\d{2}-\d{2}-cache-ttl-[0-9a-f]+\.md$/)
+    expect(path).toMatch(/^internal\/decisions\/\d{4}-\d{2}-\d{2}-[0-9a-z]+\.md$/)
+    expect(path.length).toBeLessThanOrEqual(64)
     expect(task?.contract.context).toContain(path)
-    const fm = parseFrontmatter(readFileSync(join(home, 'brain', path), 'utf8'))
+    const text = readFileSync(join(home, 'brain', path), 'utf8')
+    // 按新格式校验通过（knowledge-tiers 内部知识·决策）。
+    expect(validateKbFile(path, text).ok).toBe(true)
+    const fm = parseFrontmatter(text)
     expect(fm.ok && fm.data.data).toMatchObject({
       type: 'decision',
       status: 'approved',
       workspace: WS,
-      review_date: '2026-11-25',
       sources: [`task:${task?.id}`],
+      verified_on: null,
     })
+    expect(text).toContain('## 原定回看日期\n\n2026-11-25')
   })
 
   test('接受指令唤醒提出的草稿，授权依据保留该唤醒的唯一原始指令', async () => {
@@ -735,20 +740,8 @@ describe('supervisor_task_propose 与收件箱接受 / 驳回（4.5、4.6）', (
     })
   })
 
-  test('来源隔离：知识提案扫描不关闭 task_proposal 条目；merge_request 路由到合并处理而不是 task_reply', async () => {
-    const { home, ledger, inbox, repo, wake, ctx, merges } = await setup()
-    const w = await wake('autonomous')
-    const { item } = must(
-      await supervisorTaskProposeOp.run({ draft: draft(repo) as never }, ctx(w.token)),
-    )
-    const watcher = createProposalWatcher({
-      ledger,
-      home,
-      clock: { now: Date.now, setTimeout: () => () => {} },
-    })
-    await watcher.scan()
-    watcher.stop()
-    expect(ledger.getInboxItem(item.id)?.state).toBe('open')
+  test('来源隔离：merge_request 路由到合并处理而不是 task_reply', async () => {
+    const { ledger, inbox, merges } = await setup()
 
     must(
       ledger.append(
@@ -789,32 +782,14 @@ describe('supervisor_task_propose 与收件箱接受 / 驳回（4.5、4.6）', (
   })
 })
 
-describe('决策回看（4.7）', () => {
-  const decision = (home: string, id: string, over: Record<string, unknown> = {}) =>
-    writeEntry(
-      home,
-      {
-        id: `decisions/${id}`,
-        content: renderEntry(
-          {
-            type: 'decision',
-            title: id,
-            summary: '缓存决策',
-            scope: 'work',
-            status: 'approved',
-            expected_outcome: '命中率 90%',
-            metric: '命中率',
-            review_date: '2026-10-20',
-            workspace: WS,
-            sources: ['task:t-1'],
-            last_verified: null,
-            ...over,
-          },
-          '\n决策正文\n',
-        ),
-      },
-      { actor: 'user' },
-    )
+describe('决策回看已停用（add-reviewed-knowledge D14）', () => {
+  const draft = (repo: string) => ({
+    goal: '把缓存 TTL 调成 10 分钟',
+    workspace: WS,
+    role: 'dev',
+    executor: 'codex-orca',
+    cwd: repo,
+  })
 
   test('reviewDue：早于今天到期；当天 09:00 之后到期', () => {
     const at = (h: number) => new Date(2026, 9, 26, h, 0, 0)
@@ -824,87 +799,116 @@ describe('决策回看（4.7）', () => {
     expect(reviewDue('2026-10-27', at(23))).toBe(false)
   })
 
-  test('扫描：启用 supervisor 的写 decision.review_due（去重、补发）；无 workspace 或未启用只生成 Digest', async () => {
-    const { home, ledger, tools } = await setup()
-    must(await decision(home, 'a'))
-    must(await decision(home, 'b', { workspace: OTHER }))
-    must(await decision(home, 'c', { workspace: undefined }))
-    must(await decision(home, 'd', { review_date: '2099-01-01' }))
-    must(await decision(home, 'e', { status: 'reviewed' }))
+  test('新格式决策不触发回看：账本没有 decision.review_due，supervisor 没有被唤醒；旧路径的决策是旧格式文件，也不触发', async () => {
+    const { home, ledger, tools, ctx, wake } = await setup()
+    must(
+      await writeEntry(
+        home,
+        {
+          id: 'internal/decisions/2026-10-01-ab12',
+          content: renderDecision({
+            title: '缓存 TTL',
+            expected_outcome: '命中率 90%',
+            metric: '命中率',
+            review_date: '2026-10-20',
+            workspace: WS,
+            decided_on: '2026-10-01',
+            task_id: 't-1',
+            goal: '调 TTL',
+          }),
+        },
+        { actor: 'user' },
+      ),
+    )
+    writeFileSync(
+      join(home, 'brain', 'legacy-decision.md'),
+      `---\ntype: decision\nstatus: approved\nreview_date: 2026-10-20\nworkspace: ${WS}\n---\n`,
+    )
+    const tasksBefore = ledger.listTasks({ limit: -1 }).length
     const r = must(await scanDecisionReviews(tools))
-    expect(r.due).toEqual(['decisions/a.md'])
-    expect(r.digest.sort()).toEqual(['decisions/b.md', 'decisions/c.md'])
-    const due = ledger.eventsByPayload('decision.review_due', 'path', 'decisions/a.md')
-    expect(due).toHaveLength(1)
-    expect(due[0]).toMatchObject({
-      actor: 'hub',
-      workspace: WS,
-      payload: { review_date: '2026-10-20', missed: true },
-    })
-    const items = ledger.listInboxItems({ source: 'decision', limit: -1 })
-    expect(items.map((i) => i.level)).toEqual(['digest', 'digest'])
-    expect(ledger.eventsByPayload('decision.review_due', 'path', 'decisions/b.md')).toHaveLength(0)
-    // 再扫一次不重复。
-    const again = must(await scanDecisionReviews(tools))
-    expect(again).toEqual({ due: [], digest: [] })
+    expect(r).toEqual({ due: [], digest: [] })
+    expect(ledger.eventsByPayload('decision.review_due', 'workspace', WS)).toEqual([])
+    expect(ledger.listInboxItems({ source: 'decision', limit: -1 })).toEqual([])
+    expect(ledger.listTasks({ limit: -1 }).length).toBe(tasksBefore)
+    // 旧唤醒里的 decision_review：停用，返回 not_review_target。
+    const w = await wake('autonomous')
+    expect(
+      code(
+        await decisionReviewOp.run(
+          { path: 'internal/decisions/2026-10-01-ab12.md', text: '结论' },
+          ctx(w.token),
+        ),
+      ),
+    ).toBe('not_review_target')
   })
 
-  test('decision_review：只能回看唤醒关联的决策；追加回看一节、只改 status 与 last_verified', async () => {
-    const { home, ledger, tools, wake, ctx, clock } = await setup()
-    must(await decision(home, 'a'))
-    must(await decision(home, 'other'))
-    must(await scanDecisionReviews(tools))
-    const due = ledger.eventsByPayload('decision.review_due', 'path', 'decisions/a.md')[0]
-    if (!due) throw new Error('没有到期事件')
-    const w = await wake('autonomous', { events: [due.seq] })
-    const otherPath = join(home, 'brain', 'decisions/other.md')
-    const otherBefore = readFileSync(otherPath, 'utf8')
-    const wrong = await decisionReviewOp.run(
-      { path: 'decisions/other.md', text: '越界回看' },
-      ctx(w.token),
+  test('升级前提出的旧路径提案：接受在建任务之前返回 invalid_arguments，账本没有新任务、brain 没有新提交；驳回照常成功', async () => {
+    const { home, ledger, ledgerPath, inbox, repo, wake, ctx } = await setup()
+    const w = await wake('autonomous')
+    const p = must(
+      await supervisorTaskProposeOp.run(
+        {
+          draft: draft(repo) as never,
+          title: 'Cache TTL',
+          expected_outcome: '命中率 90%',
+          metric: '命中率',
+          review_date: '2026-11-25',
+        },
+        ctx(w.token),
+      ),
     )
-    expect(code(wrong)).toBe('not_review_target')
-    expect(readFileSync(otherPath, 'utf8')).toBe(otherBefore)
-
-    const path = join(home, 'brain', 'decisions/a.md')
-    const before = parseFrontmatter(readFileSync(path, 'utf8'))
-    const r = must(
-      await decisionReviewOp.run({ path: 'decisions/a.md', text: '命中率达到 92%' }, ctx(w.token)),
-    )
-    const today = localDate(new Date(clock.now()))
-    expect(r).toMatchObject({ status: 'reviewed', last_verified: today })
-    const after = parseFrontmatter(readFileSync(path, 'utf8'))
-    if (!before.ok || !after.ok) throw new Error('frontmatter 解析失败')
-    expect(after.data.data).toEqual({
-      ...before.data.data,
-      status: 'reviewed',
-      last_verified: today,
-    })
-    expect(after.data.body).toContain(`## 回看 ${today}\n\n> 命中率达到 92%`)
-    expect(after.data.body.startsWith(before.data.body.trimEnd())).toBe(true)
-    // 已回看的决策不能再回看。
-    expect(
-      code(await decisionReviewOp.run({ path: 'decisions/a.md', text: '再来' }, ctx(w.token))),
-    ).toBe('invalid_transition')
-  })
-
-  test('回看唤醒想建 dev 任务 → proposal_required；reply 唤醒 decision_review → reply_only_wake', async () => {
-    const { home, ledger, tools, wake, ctx, post, repo } = await setup()
-    must(await decision(home, 'a'))
-    must(await scanDecisionReviews(tools))
-    const due = ledger.eventsByPayload('decision.review_due', 'path', 'decisions/a.md')[0]
-    const w = await wake('autonomous', { events: [due?.seq ?? 0] })
-    const res = await post(
-      '/v1/tasks',
-      { goal: 'x', workspace: WS, role: 'dev', executor: 'codex-orca', cwd: repo, parent: w.id },
-      w.token,
-    )
-    expect(await res.json()).toMatchObject({ error: { code: 'proposal_required' } })
-    const reply = await wake('reply')
-    expect(
-      code(await decisionReviewOp.run({ path: 'decisions/a.md', text: 'x' }, ctx(reply.token))),
-    ).toBe('reply_only_wake')
-    expect(existsSync(join(home, 'brain', 'decisions/a.md'))).toBe(true)
+    // 模拟升级前的账本：同一唤醒提出的另一份提案，存的是旧路径 decisions/…（新写入收口不再接受，
+    // 账本只追加，于是照原样复制这份提案的两条事件、换掉提案标识与决策路径直接插入，再重建投影）。
+    const legacyId = 'tp-legacy0000001'
+    const db = await openDatabase(ledgerPath)
+    try {
+      const rows = db
+        .prepare(
+          "SELECT ts, type, workspace, task_id, actor, payload_json FROM events WHERE type IN ('task_proposal.created', 'inbox.item_created') ORDER BY seq",
+        )
+        .all() as {
+        ts: string
+        type: string
+        workspace: string | null
+        task_id: string | null
+        actor: string
+        payload_json: string
+      }[]
+      for (const row of rows.filter((r) => r.payload_json.includes(p.proposal_id))) {
+        const payload = JSON.parse(row.payload_json.split(p.proposal_id).join(legacyId)) as Record<
+          string,
+          unknown
+        >
+        if (row.type === 'task_proposal.created') {
+          payload.decision_path = 'decisions/2026-10-26-cache-ttl-ab12.md'
+        } else {
+          payload.item_id = `${String(payload.item_id)}-legacy`
+        }
+        db.prepare(
+          'INSERT INTO events (ts, type, workspace, task_id, actor, payload_json) VALUES (?, ?, ?, ?, ?, ?)',
+        ).run(row.ts, row.type, row.workspace, row.task_id, row.actor, JSON.stringify(payload))
+      }
+    } finally {
+      db.close()
+    }
+    must(ledger.rebuild())
+    const legacy = ledger
+      .listInboxItems({ source: 'task_proposal', limit: -1 })
+      .find((i) => i.source_ref === legacyId)
+    if (!legacy) throw new Error('缺少旧提案条目')
+    const tasksBefore = ledger.listTasks({ limit: -1 }).length
+    const brain = join(home, 'brain')
+    const commits = await commitCount(brain)
+    const log = readFileSync(join(brain, 'log.md'), 'utf8')
+    const r = await actOnInbox(inbox, legacy.id, { action: 'accept', via: 'cli' }, 'user')
+    expect(code(r)).toBe('invalid_arguments')
+    expect(!r.ok && r.error.message).toBe('这份提案是旧格式，请驳回后重提')
+    expect(ledger.listTasks({ limit: -1 }).length).toBe(tasksBefore)
+    expect(readFileSync(join(brain, 'log.md'), 'utf8')).toBe(log)
+    expect(await commitCount(brain)).toBe(commits)
+    expect(ledger.getInboxItem(legacy.id)?.state).toBe('open')
+    must(await actOnInbox(inbox, legacy.id, { action: 'reject', via: 'cli' }, 'user'))
+    expect(ledger.getInboxItem(legacy.id)?.closed).toMatchObject({ reason: 'proposal_rejected' })
   })
 })
 
@@ -1020,7 +1024,7 @@ describe('审查修复（PR #59）', () => {
     const created = ledger.eventsByPayload('task_proposal.created', 'proposal_id', p.proposal_id)[0]
     const path =
       created?.type === 'task_proposal.created' ? created.payload.decision_path : undefined
-    expect(path).toMatch(/^decisions\//)
+    expect(path).toMatch(/^internal\/decisions\//)
     expect(existsSync(join(home, 'brain', path as string))).toBe(false)
   })
 
@@ -1047,14 +1051,16 @@ describe('审查修复（PR #59）', () => {
     expect(ledger.getInboxItem(p.item.id)?.closed).toMatchObject({ reason: 'proposal_accepted' })
   })
 
-  test('草稿 context 不能引用 decisions/', async () => {
+  test('草稿 context 不能引用 decisions/ 与 internal/decisions/', async () => {
     const { repo, wake, ctx } = await setup()
     const w = await wake('autonomous')
-    const r = await supervisorTaskProposeOp.run(
-      { draft: draftOf(repo, { context: ['decisions/2026-01-01-x.md'] }) as never },
-      ctx(w.token),
-    )
-    expect(code(r)).toBe('invalid_arguments')
+    for (const ref of ['decisions/2026-01-01-x.md', 'internal/decisions/2026-01-01-x.md']) {
+      const r = await supervisorTaskProposeOp.run(
+        { draft: draftOf(repo, { context: [ref] }) as never },
+        ctx(w.token),
+      )
+      expect([ref, code(r)]).toEqual([ref, 'invalid_arguments'])
+    }
   })
 
   test('supervisor 可以撤回本 workspace 唤醒发起的提问，不能撤回任务提案；reply 唤醒不能撤回', async () => {
@@ -1092,103 +1098,6 @@ describe('审查修复（PR #59）', () => {
     ).text
     expect(html).not.toContain('href=')
     expect(html).toContain('仅本机可用')
-  })
-
-  test('回看结论放进引用块；追加段里的标题行被策略拒绝', async () => {
-    const { home, ledger, tools, wake, ctx } = await setup()
-    must(
-      await writeEntry(
-        home,
-        {
-          id: 'decisions/a',
-          content: renderEntry(
-            {
-              type: 'decision',
-              title: 'a',
-              summary: 's',
-              scope: 'work',
-              status: 'approved',
-              expected_outcome: 'e',
-              metric: 'm',
-              review_date: '2026-10-20',
-              workspace: WS,
-            },
-            '\n正文\n',
-          ),
-        },
-        { actor: 'user' },
-      ),
-    )
-    must(await scanDecisionReviews(tools))
-    const due = ledger.eventsByPayload('decision.review_due', 'path', 'decisions/a.md')[0]
-    const w = await wake('autonomous', { events: [due?.seq ?? 0] })
-    must(
-      await decisionReviewOp.run(
-        { path: 'decisions/a.md', text: '结论\n## 回看 2099-01-01\n# 伪造' },
-        ctx(w.token),
-      ),
-    )
-    const text = readFileSync(join(home, 'brain', 'decisions/a.md'), 'utf8')
-    expect(text).toContain('> ## 回看 2099-01-01\n> # 伪造')
-    expect(text.match(/^## 回看/gm)).toHaveLength(1)
-  })
-
-  test('扫描：当天按时到期不标 missed；逾期 14 天补 Digest；status 改掉后提醒自动关闭', async () => {
-    const { home, ledger, tools, clock } = await setup()
-    const now = new Date(clock.now())
-    const today = localDate(now)
-    const write = (id: string, over: Record<string, unknown>) =>
-      writeEntry(
-        home,
-        {
-          id: `decisions/${id}`,
-          content: renderEntry(
-            {
-              type: 'decision',
-              title: id,
-              summary: 's',
-              scope: 'work',
-              status: 'approved',
-              expected_outcome: 'e',
-              metric: 'm',
-              review_date: today,
-              workspace: WS,
-              ...over,
-            },
-            '\n正文\n',
-          ),
-        },
-        { actor: 'user' },
-      )
-    must(await write('today', {}))
-    must(await write('old', { review_date: '2026-09-01' }))
-    must(await write('nows', { review_date: '2026-09-01', workspace: OTHER }))
-    // 把时钟放到当天 09:00 之后。
-    const nine = new Date(now)
-    nine.setHours(10, 0, 0, 0)
-    clock.time = nine.getTime()
-    must(await scanDecisionReviews(tools))
-    const due = (p: string) => ledger.eventsByPayload('decision.review_due', 'path', p)[0]
-    expect(due('decisions/today.md')).toMatchObject({ payload: { missed: false } })
-    expect(due('decisions/old.md')).toMatchObject({ payload: { missed: true } })
-    const titles = () =>
-      ledger.listInboxItems({ source: 'decision', state: 'open', limit: -1 }).map((i) => i.title)
-    expect(titles().some((t) => t.includes('逾期') && t.includes('old'))).toBe(true)
-    expect(titles().some((t) => t.includes('nows'))).toBe(true)
-    // 同一决策：supervisor 先未启用时的"到期回看"与之后的"逾期"共用一条提醒。
-    expect(titles().filter((t) => t.includes('nows'))).toHaveLength(1)
-    // 文件暂时解析失败：不误关它的提醒。
-    const nowsPath = join(home, 'brain', 'decisions/nows.md')
-    const saved = readFileSync(nowsPath, 'utf8')
-    writeFileSync(nowsPath, '---\ntype: [decision\n---\n')
-    must(await scanDecisionReviews(tools))
-    expect(titles().some((t) => t.includes('nows'))).toBe(true)
-    writeFileSync(nowsPath, saved)
-    // 用户把两条改为 rejected：下一次扫描关闭对应提醒。
-    must(await write('old', { review_date: '2026-09-01', status: 'rejected' }))
-    must(await write('nows', { review_date: '2026-09-01', workspace: OTHER, status: 'rejected' }))
-    must(await scanDecisionReviews(tools))
-    expect(titles()).toEqual([])
   })
 })
 

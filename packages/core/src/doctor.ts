@@ -10,7 +10,7 @@ import { listDeliverables } from './deliverables/load.ts'
 import { NO_REGISTERED_SECRETS, type RegisteredSecrets } from './deliverables/secrets.ts'
 import { checkPatrolRules } from './doctor-patrol.ts'
 import { type DoctorSdk, inspectClaudeSdk } from './doctor-sdk.ts'
-import { reservedNameVariants } from './entries.ts'
+import { countLegacyProposals, scanBrain } from './entries.ts'
 import type { execCommand } from './git.ts'
 import { isRepoRoot } from './git.ts'
 import { type Env, GIT_REPOS, type RaindownHomeSource, raindownPaths } from './home.ts'
@@ -47,6 +47,7 @@ import {
 } from './roles.ts'
 import type { GithubConfig } from './schema/github.ts'
 import type { SupervisorConfig } from './schema/supervisor.ts'
+import { brainAgentsMd } from './templates.ts'
 import { loadWorkspaces, reviewerRoleIssues } from './workspaces.ts'
 
 /** gitleaks 需 staged/stdin；Codex 需 exec --json/resume；Codex、Orca 下限取已验证的 fixture 版本。 */
@@ -839,16 +840,26 @@ export async function runDoctor(
         : { id: `brain.${name}`, ok: false, message: `缺少 brain/${name}`, hint: INIT_HINT },
     )
   }
-  // 保留名的大小写变体（`Journal/`、`Index.md`）：不当作条目，写入路径也拒绝产生；已有的提示改名。
-  const variants = await reservedNameVariants(paths.brain)
-  if (variants.length > 0) {
-    checks.push({
-      id: 'brain.reserved-names',
-      ok: false,
-      severity: 'warning',
-      message: `brain 中有与保留名只差大小写的目录或文件：${variants.map((v) => `brain/${v}`).join('、')}`,
-      hint: '改名或移出 brain/：在不区分大小写的文件系统上它们与 journal/、briefs/、index.md 等保留文件冲突',
-    })
+  // 旧格式文件与旧提案（add-reviewed-knowledge D9）：只计数不读，也不改动；有就报一条警告。
+  if (existsSync(paths.brain)) {
+    const scan = await scanBrain(paths.brain)
+    const legacyFiles = scan.ok ? scan.data.legacy.length : 0
+    const legacyProposals = await countLegacyProposals(home)
+    if (legacyFiles > 0 || legacyProposals > 0) {
+      const agentsStale =
+        existsSync(paths.brainAgents) && readFileSync(paths.brainAgents, 'utf8') !== brainAgentsMd()
+      checks.push({
+        id: 'brain.legacy',
+        ok: false,
+        severity: 'warning',
+        message: `brain 里有 ${legacyFiles} 个旧格式文件、${legacyProposals} 份旧提案，Raindown 不读它们，也不会改动`,
+        hint: `新格式见 brain/AGENTS.md，旧文件可按新目录手动挪，或删掉${
+          agentsStale
+            ? '；brain/AGENTS.md 与新格式的说明不一致，可以删掉后运行 raindown init 重新生成'
+            : ''
+        }`,
+      })
+    }
   }
 
   const roles = await loadRoles(home)

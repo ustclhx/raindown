@@ -25,11 +25,18 @@ export * from './inbox/index.ts'
 export * from './init.ts'
 export * from './interface.ts'
 export * from './isolation/index.ts'
+export * from './kb/access.ts'
+export {
+  classifyEntryId,
+  type EntryPath,
+  entryIdToPath,
+  type KbTier,
+  type TrustedTier,
+} from './kb/paths.ts'
 export * from './ledger/index.ts'
 export * from './ops/index.ts'
 export * from './policy/index.ts'
 export * from './principals/index.ts'
-export * from './proposals/index.ts'
 export * from './provenance/index.ts'
 export * from './reports/index.ts'
 export * from './result.ts'

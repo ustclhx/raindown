@@ -1,6 +1,6 @@
 export interface ManagedBlockInput {
   workspace: { id: string; name: string; kind: 'product' | 'function' }
-  projectCardId: string | null
+  projectId: string | null
   resources: Array<{ id: string; type: string; title: string; summary: string }>
 }
 

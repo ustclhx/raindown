@@ -2,7 +2,7 @@ import {
   ENDPOINTS,
   fail,
   getEntry,
-  type KbVisibility,
+  type KbReader,
   kbGetOutput,
   kbGetRequest,
   kbQueryOutput,
@@ -12,7 +12,6 @@ import {
   queryIndex,
   type Result,
   searchIndex,
-  taskKbVisibility,
 } from '@raindown/core'
 import { type Context, Hono } from 'hono'
 import type { z } from 'zod'
@@ -43,13 +42,25 @@ export interface KbRoutesDeps {
 const BODY_MAX = 32 * 1024
 
 /**
- * 可见范围由中枢按认证结果生成（add-role-claims D6），请求里不能传：派工令牌是任务项目加 global、
- * 能按段读日志；角色凭据是角色文件里现在的项目、读不到日志。其余身份没有范围（403 `scope_denied`）。
+ * 读取上下文由中枢按认证结果生成（add-role-claims D6；add-reviewed-knowledge D7），请求里不能传：
+ * 派工令牌是 `task`（任务项目加 global、能按段读日志）；角色凭据是 `role`（角色文件里现在的项目、读不到日志）。
+ * 两者都拿可信条目的公开视图，外部调研对它们不存在。其余身份没有读取上下文（403 `scope_denied`）。
  */
-function visibilityOf(c: Context): KbVisibility | null {
+function readerOf(c: Context): KbReader | null {
   const auth = c.get('auth')
-  if (auth?.kind === 'task') return taskKbVisibility(auth.task.workspace)
-  if (auth?.kind === 'role') return { source: 'role', workspaces: [...auth.principal.workspaces] }
+  if (auth?.kind === 'task') return { kind: 'task', workspace: auth.task.workspace }
+  if (auth?.kind === 'role') {
+    const p = auth.principal
+    return {
+      kind: 'role',
+      principal: {
+        id: p.id,
+        workspaces: [...p.workspaces],
+        reads_external: p.reads_external,
+        can: [...p.can],
+      },
+    }
+  }
   return null
 }
 
@@ -75,30 +86,34 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
   const route = <S extends z.ZodType, O>(
     schema: S,
     output: z.ZodType,
-    run: (input: z.infer<S>, visibility: KbVisibility) => Promise<Result<O>>,
+    run: (input: z.infer<S>, reader: KbReader) => Promise<Result<O>>,
   ) => {
     return async (c: Context) => {
-      // 先认身份、定范围，再读请求体。
-      const visibility = visibilityOf(c)
-      if (!visibility)
+      // 先认身份、定读取上下文，再读请求体。
+      const reader = readerOf(c)
+      if (!reader)
         return errorResponse(c, 'scope_denied', 'kb 读取路由只接受任务绑定令牌和角色凭据')
       const input = await parseBody(c, schema)
       if (!input.ok) return respond(c, input, output)
-      return respond(c, await run(input.data, visibility), output)
+      return respond(c, await run(input.data, reader), output)
     }
   }
 
   app.post(
     ENDPOINTS['kb-search'].path,
-    route(kbSearchRequest, kbSearchOutput, (input, v) => searchIndex(deps.home, input, v)),
+    route(kbSearchRequest, kbSearchOutput, (input, reader) =>
+      searchIndex(deps.home, input, reader),
+    ),
   )
   app.post(
     ENDPOINTS['kb-get'].path,
-    route(kbGetRequest, kbGetOutput, (input, v) => getEntry(deps.home, input.id, v)),
+    route(kbGetRequest, kbGetOutput, (input, reader) => getEntry(deps.home, input.id, reader)),
   )
   app.post(
     ENDPOINTS['kb-query'].path,
-    route(kbQueryRequest, kbQueryOutput, (input, v) => queryIndex(deps.home, input.filters, v)),
+    route(kbQueryRequest, kbQueryOutput, (input, reader) =>
+      queryIndex(deps.home, input.filters, reader),
+    ),
   )
   return app
 }

@@ -658,11 +658,11 @@ SDK 0.3.310（随包 Claude Code 2.1.310）的本地 `sdk.d.ts` 将两组工具�
 「派工令牌与任务绑定工具」：worker 会话只有 `raindown_report`、`task_show`、`event_get`、`kb_search`、`kb_get`、`kb_query`，
 没有知识写入、`task_create_managed`、`task_create`、`task_claim`、`task_cancel`、`task_reply` 等写类工具。
 
-supervisor 唤醒会话使用唤醒绑定，自动放行的 Raindown 工具为 `kb_search`、`kb_get`、`kb_query`、`kb_journal`、`capture`、`kb_propose`、
+supervisor 唤醒会话使用唤醒绑定，自动放行的 Raindown 工具为 `kb_search`、`kb_get`、`kb_query`、`kb_journal`、`capture`、
 `ws_brief`、`brief_update`、`task_list`、`task_show`、`event_get`，以及 supervisor 专用的 `ask_user`、`supervisor_task_propose`、`decision_review`、
-`patrol_report`、`task_respond`；`task_create_managed`、`pr_merge_request` 仍走策略，建任务的 `task_create` 与领取的 `task_claim` 也不自动放行（使用者本人和获授权的角色都能用，规则见 [delivery-tasks.md](delivery-tasks.md)）。执行配置文件里旧的 `mcp__raindown__task_create` 允许项（含带参数的写法）不再生效：这个名字现在指交付任务，执行器组装允许名单时会去掉它，也不转给托管工具；需要免询问建托管任务的，改写成 `mcp__raindown__task_create_managed`。这些写入受 AI 写入边界限制，提交提案不等于接受提案；
+`patrol_report`、`task_respond`；`task_create_managed`、`pr_merge_request` 仍走策略，建任务的 `task_create` 与领取的 `task_claim` 也不自动放行（使用者本人和获授权的角色都能用，规则见 [delivery-tasks.md](delivery-tasks.md)）。执行配置文件里旧的 `mcp__raindown__task_create` 允许项（含带参数的写法）不再生效：这个名字现在指交付任务，执行器组装允许名单时会去掉它，也不转给托管工具；需要免询问建托管任务的，改写成 `mcp__raindown__task_create_managed`。这些写入受 AI 写入边界限制，规范、内部知识和技能只有本人能改；
 `brief_update` 只写 supervisor 自己的简报笔记，身份、workspace 与 `base_hash` 由中枢核对。不要用宽泛的 allowedTools 绕过这层审批。
-只给本人的操作（`task_accept`、`task_return`、`task_reply`、`task_unsubscribe`、`kb_proposals_accept`、`kb_proposals_reject`、`resource_transfer`）不出现在任何 MCP 会话里，按名调用返回 `unknown_tool`，只能由本人执行（命令行；签收、退回与回复也可以在网页上）：AI 不能代替用户批准自己。
+只给本人的操作（`task_accept`、`task_return`、`task_reply`、`task_unsubscribe`、`resource_transfer`）不出现在任何 MCP 会话里，按名调用返回 `unknown_tool`，只能由本人执行（命令行；签收、退回与回复也可以在网页上）：AI 不能代替用户批准自己。
 
 ### pr-reviewer：审查准备与结构化输出（add-m1-supervisor D10）
 

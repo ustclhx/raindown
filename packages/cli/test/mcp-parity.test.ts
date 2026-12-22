@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { type Operation, operations, ROLE_ONLY_TOOLS } from '@raindown/core'
 import { toolInputSchema } from '@raindown/mcp'
-import { writeEntry } from '../../core/test/helpers.ts'
+import { writeKbFile } from '../../core/test/helpers.ts'
 import { callJson, connect, initTempHome } from '../../mcp/test/helpers.ts'
 import { commands } from '../src/commands/index.ts'
 import { runCli } from '../src/run.ts'
@@ -61,12 +61,6 @@ const SAMPLE_INPUTS: Record<string, Json> = {
   role_credential_revoke: { id: 'tok_0123456789ab' },
   // 接入密钥编号同样带正则；只给本人。
   source_key_revoke: { key: ['tok', '0123456789ab'].join('_') },
-  // content 与 file 二选一，schema 采样器无法推断。
-  kb_propose: {
-    target: 'notes/parity',
-    content: '---\ntype: note\ntitle: 一致性\nsummary: 一致性测试\nscope: work\n---\n正文\n',
-    reason: '一致性测试',
-  },
 }
 
 const ACTOR = 'parity-agent'
@@ -245,23 +239,20 @@ describe('CLI 与 MCP 结果一致', () => {
     const op = operations.find((o) => o.name === 'kb_search') as Operation<never, unknown>
     const home = await initTempHome('raindown-parity-search-')
     // 标题命中次数不同，排序有先后；不启动中枢，未绑定的 MCP 会话本地检索照常返回。
-    writeEntry(home, 'concepts/ganzhi', {
-      type: 'concept',
+    writeKbFile(home, 'internal/ganzhi.md', {
+      type: 'note',
       title: '干支日 干支日 概念',
       summary: '干支日 全局概念',
-      scope: 'work',
     })
-    writeEntry(home, 'concepts/calendar', {
-      type: 'concept',
+    writeKbFile(home, 'internal/calendar.md', {
+      type: 'note',
       title: '干支日 历法',
       summary: '历法说明',
-      scope: 'work',
     })
-    writeEntry(home, 'notes/misc', {
+    writeKbFile(home, 'internal/misc.md', {
       type: 'note',
       title: '杂记',
       summary: '提到 干支日 一次',
-      scope: 'work',
     })
     process.env.RAINDOWN_HOME = home
     const input = { query: '干支日' }
@@ -275,7 +266,7 @@ describe('CLI 与 MCP 结果一致', () => {
       ((doc.data as { results: { id: string }[] }).results ?? []).map((r) => r.id)
     expect(ids(cliDoc).length).toBeGreaterThanOrEqual(3)
     expect(new Set(ids(cliDoc))).toEqual(
-      new Set(['concepts/ganzhi', 'concepts/calendar', 'notes/misc']),
+      new Set(['internal/ganzhi', 'internal/calendar', 'internal/misc']),
     )
     expect(ids(mcpDoc)).toEqual(ids(cliDoc))
     expect(mcpDoc).toEqual(cliDoc)

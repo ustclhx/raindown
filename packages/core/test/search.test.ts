@@ -7,7 +7,12 @@ import type { Result } from '../src/result.ts'
 import { kbGetOutput, kbQueryOutput, kbSearchOutput } from '../src/schema/search.ts'
 import { syncIndex } from '../src/search/index-db.ts'
 import { openDatabase } from '../src/sqlite.ts'
-import { tempHome, writeEntry, writeText } from './helpers.ts'
+import { internalHeaderOf, tempHome, writeKbFile, writeText } from './helpers.ts'
+
+/** 在临时 brain 写一条内部知识（`internal/<name>.md`），模拟本人手改。 */
+const writeEntry = (home: string, id: string, header: Record<string, unknown>, body?: string) =>
+  writeKbFile(home, `${id}.md`, header, body)
+const note = (over: Record<string, unknown>) => internalHeaderOf('note', over)
 
 function data<T>(result: Result<T>): T {
   if (!result.ok) throw new Error(JSON.stringify(result.error))
@@ -28,16 +33,12 @@ describe('检索、读取与结构化查询', () => {
     data(await initRaindownHome(home))
     writeEntry(
       home,
-      'products/east',
-      {
-        type: 'product',
+      'internal/east',
+      internalHeaderOf('project', {
         title: '东方站',
         summary: '干支日产品与域名',
-        scope: 'work',
-        workspace: 'ws/xuanxue-saas',
-        status: 'live',
-        tags: ['历法', '中文'],
-      },
+        sources: ['docs/east.md', 'docs/east-zh.md'],
+      }),
       '东方站提供干支日查询。\n',
     )
     for (const [id, owner] of [
@@ -45,15 +46,18 @@ describe('检索、读取与结构化查询', () => {
       ['b', 'product-res'],
       ['c', 'xuanxue-saas'],
     ]) {
-      writeEntry(home, `sources/${id}`, {
-        type: 'data-source',
-        title: `数据源 ${id}`,
-        summary: '监控',
-        scope: 'work',
-        owner: `ws/${owner}`,
-        provider: 'sentry',
-        sources: ['用户确认'],
-      })
+      writeEntry(
+        home,
+        `internal/sources/${id}`,
+        internalHeaderOf('resource', {
+          title: `数据源 ${id}`,
+          summary: '监控',
+          workspace: `ws/${owner}`,
+          resource_kind: 'service',
+          provider: 'sentry',
+          sources: ['用户确认（2026-10-01）'],
+        }),
+      )
     }
   })
   afterEach(() => {
@@ -65,9 +69,10 @@ describe('检索、读取与结构化查询', () => {
   test('中文检索：三字 trigram 与两字 LIKE 都返回完整摘要和匹配片段', async () => {
     for (const term of ['干支日', '域名']) {
       const results = await search(term)
-      expect(results.map((r) => r.id)).toEqual(['products/east'])
+      expect(results.map((r) => r.id)).toEqual(['internal/east'])
       expect(results[0]).toMatchObject({
-        type: 'product',
+        tier: 'internal',
+        type: 'project',
         title: '东方站',
         summary: '干支日产品与域名',
       })
@@ -76,43 +81,48 @@ describe('检索、读取与结构化查询', () => {
     }
   })
 
-  test('frontmatter 的其他标量和数组值也能全文匹配', async () => {
+  test('头部的其他标量和数组值也能全文匹配', async () => {
     writeEntry(
       home,
-      'notes/fields',
-      {
-        type: 'note',
+      'internal/fields',
+      internalHeaderOf('resource', {
         title: '字段测试',
-        summary: '',
+        summary: '无关',
         alias: '干支日',
         tags: ['域名'],
-      },
+      }),
       '正文没有关键词',
     )
     for (const term of ['干支日', '域名']) {
-      expect((await search(term)).map((r) => r.id)).toContain('notes/fields')
+      expect((await search(term)).map((r) => r.id)).toContain('internal/fields')
     }
   })
 
   test('按字段查询：多条件 AND、数组包含、重复字段、标量值和稳定 id 顺序', async () => {
-    const results = await query('type=data-source', 'owner=ws/xuanxue-saas')
-    expect(results.map((r) => r.id)).toEqual(['sources/a', 'sources/c'])
+    const results = await query('type=resource', 'workspace=ws/xuanxue-saas')
+    expect(results.map((r) => r.id)).toEqual(['internal/sources/a', 'internal/sources/c'])
     expect(kbQueryOutput.safeParse({ results }).success).toBe(true)
-    expect((await query('tags=中文', 'tags=历法')).map((r) => r.id)).toEqual(['products/east'])
-    expect(await query('tags=中文', 'tags=不存在')).toEqual([])
-    writeEntry(home, 'notes/values', {
-      type: 'note',
-      title: '值测试',
-      summary: '',
-      active: false,
-      count: 3,
-      empty: null,
-      code: 'a=b',
-    })
+    expect(
+      (await query('sources=docs/east.md', 'sources=docs/east-zh.md')).map((r) => r.id),
+    ).toEqual(['internal/east'])
+    expect(await query('sources=docs/east.md', 'sources=不存在')).toEqual([])
+    expect((await query('tier=internal', 'resource_kind=service')).length).toBe(3)
+    writeEntry(
+      home,
+      'internal/values',
+      internalHeaderOf('resource', {
+        title: '值测试',
+        summary: 's',
+        active: false,
+        count: 3,
+        empty: null,
+        code: 'a=b',
+      }),
+    )
     expect(
       (await query('active=false', 'count=3', 'empty=null', 'code=a=b')).map((r) => r.id),
-    ).toEqual(['notes/values'])
-    expect(await query("owner=' OR 1=1 --")).toEqual([])
+    ).toEqual(['internal/values'])
+    expect(await query("workspace=' OR 1=1 --")).toEqual([])
   })
 
   test('过滤条件格式不合法时返回稳定的 invalid_filter 用法错误', async () => {
@@ -124,17 +134,37 @@ describe('检索、读取与结构化查询', () => {
     }
   })
 
-  test('读取原始 frontmatter、正文和相对文件路径，缺失 id 返回 not_found', async () => {
-    const entry = data(await kbGetOp.run({ id: 'products/east' }, context()))
-    expect(entry).toMatchObject({
-      id: 'products/east',
-      type: 'product',
-      file: 'brain/products/east.md',
+  test('读取：agent 拿公开视图，本人命令行拿完整记录；缺失、旧格式、外部调研返回 not_found', async () => {
+    const entry = data(await kbGetOp.run({ id: 'internal/east' }, context()))
+    expect(entry).toEqual({
+      id: 'internal/east',
+      tier: 'internal',
+      type: 'project',
+      title: '东方站',
+      summary: '干支日产品与域名',
       body: '东方站提供干支日查询。\n',
-      frontmatter: { tags: ['历法', '中文'] },
+      fields: {
+        type: 'project',
+        workspace: 'ws/xuanxue-saas',
+        sources: ['docs/east.md', 'docs/east-zh.md'],
+        verified_on: '2026-12-01',
+      },
     })
     expect(kbGetOutput.safeParse(entry).success).toBe(true)
-    for (const id of ['missing', '../AGENTS', '../../etc/passwd']) {
+    const owner = data(
+      await kbGetOp.run({ id: 'internal/east' }, { home, actor: 'user', via: 'cli' }),
+    )
+    expect(owner).toMatchObject({ file: 'brain/internal/east.md', bytes: expect.any(Number) })
+    expect(typeof owner.digest === 'string' && typeof owner.raw_header === 'string').toBe(true)
+    writeText(join(home, 'brain/products/old.md'), '---\ntype: product\ntitle: 旧\n---\n')
+    writeText(join(home, 'brain/research/demo/r-0123456789ab.md'), '坏的外部调研')
+    for (const id of [
+      'missing',
+      '../AGENTS',
+      '../../etc/passwd',
+      'products/old',
+      'research/demo/r-0123456789ab',
+    ]) {
       expect(await kbGetOp.run({ id }, context())).toMatchObject({
         ok: false,
         error: { kind: 'failure', code: 'not_found' },
@@ -144,42 +174,36 @@ describe('检索、读取与结构化查询', () => {
 
   test('增量同步检测相同 mtime 的内容修改，并清除旧的全文和字段值', async () => {
     expect((await search('干支日')).length).toBe(1)
-    const file = join(home, 'brain/products/east.md')
+    const file = join(home, 'brain/internal/east.md')
     const before = statSync(file)
     writeEntry(
       home,
-      'products/east',
-      {
-        type: 'product',
+      'internal/east',
+      internalHeaderOf('project', {
         title: '新品牌',
         summary: '新历法',
-        owner: 'ws/product-res',
-      },
+        workspace: 'ws/product-res',
+      }),
       '新历法查询',
     )
     utimesSync(file, before.atime, before.mtime)
-    expect((await search('新历法')).map((r) => r.id)).toEqual(['products/east'])
+    expect((await search('新历法')).map((r) => r.id)).toEqual(['internal/east'])
     expect(await search('干支日')).toEqual([])
-    expect(await query('tags=中文')).toEqual([])
-    expect((await query('owner=ws/product-res')).map((r) => r.id)).toEqual([
-      'products/east',
-      'sources/b',
+    expect(await query('sources=docs/east-zh.md')).toEqual([])
+    expect((await query('workspace=ws/product-res')).map((r) => r.id)).toEqual([
+      'internal/east',
+      'internal/sources/b',
     ])
   })
 
   test('增量同步发现新增和删除，且每次结构化查询也先同步', async () => {
     await search('干支日')
-    writeEntry(home, 'notes/new', {
-      type: 'note',
-      title: '新增内容',
-      summary: '',
-      tags: ['新标签'],
-    })
-    expect((await query('tags=新标签')).map((r) => r.id)).toEqual(['notes/new'])
-    expect((await search('新增内容')).map((r) => r.id)).toEqual(['notes/new'])
-    unlinkSync(join(home, 'brain/notes/new.md'))
+    writeEntry(home, 'internal/new', note({ title: '新增内容', summary: '新标签' }))
+    expect((await query('type=note')).map((r) => r.id)).toEqual(['internal/new'])
+    expect((await search('新增内容')).map((r) => r.id)).toEqual(['internal/new'])
+    unlinkSync(join(home, 'brain/internal/new.md'))
     expect(await search('新增内容')).toEqual([])
-    expect(await query('tags=新标签')).toEqual([])
+    expect(await query('type=note')).toEqual([])
   })
 
   test('删除 index.db 后自动重建，版本不匹配时也整体重建', async () => {
@@ -196,34 +220,35 @@ describe('检索、读取与结构化查询', () => {
   test('journal 可检索、读取、过滤，默认排在普通条目之后，删除后也同步移除', async () => {
     writeText(join(home, 'brain/journal/2026-10-24.md'), '# 日志\n\n干支日部署完成\n')
     expect((await search('干支日')).map((r) => r.id)).toEqual([
-      'products/east',
+      'internal/east',
       'journal/2026-10-24',
     ])
     const without = data(
       await kbSearchOp.run({ query: '干支日', includeJournal: false }, context()),
     )
-    expect(without.results.map((r) => r.id)).toEqual(['products/east'])
-    const journals = data(await kbSearchOp.run({ query: '干支日', type: 'journal' }, context()))
-    expect(journals.results.map((r) => r.id)).toEqual(['journal/2026-10-24'])
+    expect(without.results.map((r) => r.id)).toEqual(['internal/east'])
+    const internalOnly = data(
+      await kbSearchOp.run({ query: '干支日', tier: 'internal' }, context()),
+    )
+    expect(internalOnly.results.map((r) => r.id)).toEqual(['internal/east'])
     expect(data(await kbGetOp.run({ id: 'journal/2026-10-24' }, context()))).toMatchObject({
-      type: 'journal',
-      frontmatter: { type: 'journal' },
+      tier: 'journal',
       body: '# 日志\n\n干支日部署完成\n',
     })
     unlinkSync(join(home, 'brain/journal/2026-10-24.md'))
-    expect(await query('type=journal')).toEqual([])
+    expect((await search('部署完成')).map((r) => r.id)).toEqual([])
   })
 
   test('FTS 操作符和 LIKE 通配符全部作为字面短语，不报错也不扩大结果', async () => {
     writeEntry(
       home,
-      'notes/literal',
-      { type: 'note', title: '字面值', summary: '' },
+      'internal/literal',
+      note({ title: '字面值', summary: '字面' }),
       'a"b 星号* 保留OR 单独% 下划_ 路径\\ 干支日 OR 不存在',
     )
     for (const term of ['"', '*', 'OR', 'a"b', '%', '_', '\\', '干支日 OR 不存在']) {
       const output = data(await kbSearchOp.run({ query: term, type: 'note' }, context()))
-      expect(output.results.map((r) => r.id)).toEqual(['notes/literal'])
+      expect(output.results.map((r) => r.id)).toEqual(['internal/literal'])
     }
     expect(await search('干支日 OR 未收录')).toEqual([])
     for (const term of ['"""', '***', 'OR*', 'NEAR(a b)']) {
@@ -232,13 +257,13 @@ describe('检索、读取与结构化查询', () => {
   })
 
   test('按相关度排序，支持类型和数量限制，human 输出包含缩进片段', async () => {
-    writeEntry(home, 'notes/body', { type: 'note', title: '正文匹配', summary: '' }, '干支日')
-    writeEntry(home, 'notes/title', { type: 'note', title: '干支日', summary: '' }, '其他内容')
+    writeEntry(home, 'internal/body', note({ title: '正文匹配', summary: '无' }), '干支日')
+    writeEntry(home, 'internal/title', note({ title: '干支日', summary: '无' }), '其他内容')
     const output = data(
       await kbSearchOp.run({ query: '干支日', type: 'note', limit: 1 }, context()),
     )
-    expect(output.results.map((r) => r.id)).toEqual(['notes/title'])
-    expect(kbSearchOp.human?.(output)).toBe('notes/title — 干支日：\n  干支日')
+    expect(output.results.map((r) => r.id)).toEqual(['internal/title'])
+    expect(kbSearchOp.human?.(output)).toBe('internal/title — 干支日：无\n  干支日')
   })
 
   test('未初始化时返回 not_initialized', async () => {

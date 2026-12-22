@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test'
+import { join } from 'node:path'
 import { loadSyncTargets } from '../src/agents-sync/targets.ts'
-import { tempHome, writeEntry, writeWorkspace } from './helpers.ts'
+import { renderManagedBlock } from '../src/index.ts'
+import { internalHeaderOf, tempHome, writeKbFile, writeText, writeWorkspace } from './helpers.ts'
 
-const base = { scope: 'work', sources: ['用户确认（2026-10-24）'], last_verified: null }
-
-test('每个产品 workspace 的每个仓库生成一个目标，只带本 workspace 拥有的资源', async () => {
+function fixture(): string {
   const home = tempHome()
   writeWorkspace(home, 'xuanxue-saas', {
     id: 'xuanxue-saas',
@@ -19,29 +19,26 @@ test('每个产品 workspace 的每个仓库生成一个目标，只带本 works
     name: '热点',
     description: '职能 workspace',
   })
-  writeEntry(home, 'projects/xuanxue-saas', {
-    ...base,
-    type: 'project-card',
-    title: 'Xuanxue',
-    summary: '项目卡片',
-    workspace: 'ws/xuanxue-saas',
-    repo_paths: ['/tmp/repo-xuanxue'],
-  })
-  for (const [name, owner] of [
-    ['arcanumber.com', 'ws/xuanxue-saas'],
-    ['other.com', 'ws/global'],
+  writeKbFile(
+    home,
+    'internal/xuanxue-saas.md',
+    internalHeaderOf('project', { title: 'Xuanxue', summary: '项目说明' }),
+  )
+  for (const [name, workspace] of [
+    ['arcanumber-com', 'ws/xuanxue-saas'],
+    ['other-com', 'ws/global'],
   ] as const) {
-    writeEntry(home, `resources/domains/${name}`, {
-      ...base,
-      type: 'domain',
-      title: name,
-      summary: `${name} 摘要`,
-      owner,
-      registrar: null,
-      expires: null,
-    })
+    writeKbFile(
+      home,
+      `internal/domains/${name}.md`,
+      internalHeaderOf('resource', { title: name, summary: `${name} 摘要`, workspace }),
+    )
   }
+  return home
+}
 
+test('每个产品 workspace 的每个仓库生成一个目标，只带本 workspace 拥有的资源', async () => {
+  const home = fixture()
   const result = await loadSyncTargets(home)
   expect(result.ok).toBe(true)
   if (!result.ok) return
@@ -51,13 +48,13 @@ test('每个产品 workspace 的每个仓库生成一个目标，只带本 works
       repoPath: '/tmp/repo-xuanxue',
       input: {
         workspace: { id: 'ws/xuanxue-saas', name: 'Xuanxue', kind: 'product' },
-        projectCardId: 'projects/xuanxue-saas',
+        projectId: 'internal/xuanxue-saas',
         resources: [
           {
-            id: 'resources/domains/arcanumber.com',
+            id: 'internal/domains/arcanumber-com',
             type: 'domain',
-            title: 'arcanumber.com',
-            summary: 'arcanumber.com 摘要',
+            title: 'arcanumber-com',
+            summary: 'arcanumber-com 摘要',
           },
         ],
       },
@@ -65,9 +62,28 @@ test('每个产品 workspace 的每个仓库生成一个目标，只带本 works
   ])
 })
 
-test('存在格式错误的条目时拒绝生成目标', async () => {
-  const home = tempHome()
-  writeEntry(home, 'notes/bad', { type: 'note' })
+test('旧格式文件和坏的外部调研不影响受管区块：有它与删掉它逐字节相同', async () => {
+  const home = fixture()
+  const render = async () => {
+    const r = await loadSyncTargets(home)
+    if (!r.ok) throw new Error(r.error.message)
+    return r.data.map((t) => renderManagedBlock(t.input)).join('\n')
+  }
+  const before = await render()
+  writeText(
+    join(home, 'brain/research/xuanxue-saas/r-0123456789ab.md'),
+    '---\n坏: [\n---\n标记串\n',
+  )
+  writeText(
+    join(home, 'brain/resources/domains/legacy.com.md'),
+    '---\ntype: domain\nowner: ws/xuanxue-saas\n---\n',
+  )
+  expect(await render()).toBe(before)
+})
+
+test('存在格式错误的可信条目时拒绝生成目标', async () => {
+  const home = fixture()
+  writeKbFile(home, 'internal/bad.md', { type: 'note' })
   const result = await loadSyncTargets(home)
   expect(result.ok).toBe(false)
   if (!result.ok) expect(result.error.code).toBe('invalid_raindown_home')

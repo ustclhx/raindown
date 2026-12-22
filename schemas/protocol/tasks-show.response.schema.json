@@ -16069,7 +16069,7 @@
                                 "description": "带决策时，接受后写入的决策条目路径（提交时由中枢确定，接受与重试都用它）",
                                 "type": "string",
                                 "maxLength": 256,
-                                "pattern": "^decisions\\/[A-Za-z0-9][A-Za-z0-9._-]*\\.md$"
+                                "pattern": "^(?:internal\\/)?decisions\\/[A-Za-z0-9][A-Za-z0-9._-]*\\.md$"
                               },
                               "reason": {
                                 "description": "提案理由",
@@ -16151,7 +16151,7 @@
                               "decision_path": {
                                 "type": "string",
                                 "maxLength": 256,
-                                "pattern": "^decisions\\/[A-Za-z0-9][A-Za-z0-9._-]*\\.md$",
+                                "pattern": "^(?:internal\\/)?decisions\\/[A-Za-z0-9][A-Za-z0-9._-]*\\.md$",
                                 "description": "决策条目路径（相对 brain/）"
                               },
                               "via": {
@@ -16295,7 +16295,7 @@
                               "path": {
                                 "type": "string",
                                 "maxLength": 256,
-                                "pattern": "^decisions\\/[A-Za-z0-9][A-Za-z0-9._-]*\\.md$",
+                                "pattern": "^(?:internal\\/)?decisions\\/[A-Za-z0-9][A-Za-z0-9._-]*\\.md$",
                                 "description": "决策条目路径（相对 brain/）"
                               },
                               "review_date": {
@@ -43983,7 +43983,7 @@
                             "description": "带决策时，接受后写入的决策条目路径（提交时由中枢确定，接受与重试都用它）",
                             "type": "string",
                             "maxLength": 256,
-                            "pattern": "^decisions\\/[A-Za-z0-9][A-Za-z0-9._-]*\\.md$"
+                            "pattern": "^(?:internal\\/)?decisions\\/[A-Za-z0-9][A-Za-z0-9._-]*\\.md$"
                           },
                           "reason": {
                             "description": "提案理由",
@@ -44065,7 +44065,7 @@
                           "decision_path": {
                             "type": "string",
                             "maxLength": 256,
-                            "pattern": "^decisions\\/[A-Za-z0-9][A-Za-z0-9._-]*\\.md$",
+                            "pattern": "^(?:internal\\/)?decisions\\/[A-Za-z0-9][A-Za-z0-9._-]*\\.md$",
                             "description": "决策条目路径（相对 brain/）"
                           },
                           "via": {
@@ -44209,7 +44209,7 @@
                           "path": {
                             "type": "string",
                             "maxLength": 256,
-                            "pattern": "^decisions\\/[A-Za-z0-9][A-Za-z0-9._-]*\\.md$",
+                            "pattern": "^(?:internal\\/)?decisions\\/[A-Za-z0-9][A-Za-z0-9._-]*\\.md$",
                             "description": "决策条目路径（相对 brain/）"
                           },
                           "review_date": {

@@ -208,11 +208,10 @@ supervisor **不能**：回复任务（`task_reply`）、接受或驳回提案�
 - 验收命令不会因为"你点了接受"而绕过判定：接受时 `verify` 仍按第 3 节第 6 步逐条判定，不通过则接受失败（`verify_not_allowed`），条目保持打开；
   提交提案时也先预判，注定建不出来的提案直接拒绝。
 
-**决策与回看**：提案可带 `title`、`expected_outcome`、`metric`、`review_date`（晚于今天、不超过 180 天）。接受时中枢写
-`brain/decisions/<日期>-<slug>.md`（`status: approved`），任务合同引用它。每天 09:00（中枢时区）扫描回看日期已到的决策：
-workspace 启用了 supervisor 则唤醒它做一次回看（origin 为 autonomous），它用 `decision_review` 追加一节"回看"并把状态改为 `reviewed`
-（这是 AI 写 decision 的唯一窄例外：只追加、只改 `status` 与 `last_verified`、只限本次唤醒关联的那条）；
-没有 workspace 或未启用 supervisor 的决策只生成一条日报里的提醒。到期 14 天仍未回看的补一条提醒。
+**决策**：提案可带 `title`、`expected_outcome`、`metric`、`review_date`（晚于今天、不超过 180 天）。接受时中枢以本人身份写
+`brain/internal/decisions/<日期>-<提案标识>.md`（`type: decision`、`status: approved`，指标与回看日期写进正文），任务合同引用它。
+决策回看已停用：新格式的决策不会触发回看，`decision_review` 对任何决策都返回 `not_review_target`。
+升级前提出、决策路径还在 `decisions/` 下的提案，接受时直接报"这份提案是旧格式，请驳回后重提"，不建任务；驳回照常。
 
 ## 6. PR 验收链与自动合并
 

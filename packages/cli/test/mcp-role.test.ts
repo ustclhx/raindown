@@ -12,7 +12,7 @@ import {
   trialMainGoal,
   trialPrompt,
 } from '@raindown/core'
-import { writeEntry } from '../../core/test/helpers.ts'
+import { writeKbFile } from '../../core/test/helpers.ts'
 import { type RunningHub, runHub } from '../../hub/src/index.ts'
 import {
   boundRecord,
@@ -101,25 +101,22 @@ async function setup(): Promise<Env> {
     boundRecord(1, 'claude'),
   ])
   // 中枢的知识库：全局一条、ws/demo 一条、别的项目一条，都含"发布清单"。
-  writeEntry(hubHome, 'concepts/release', {
-    type: 'concept',
+  writeKbFile(hubHome, 'internal/release.md', {
+    type: 'note',
     title: '发布清单 中枢全局',
     summary: '中枢上的全局条目',
-    scope: 'work',
   })
-  writeEntry(hubHome, 'concepts/release-demo', {
-    type: 'concept',
+  writeKbFile(hubHome, 'internal/release-demo.md', {
+    type: 'note',
     title: '发布清单 中枢项目',
     summary: '中枢上 ws/demo 的条目',
-    scope: 'work',
-    owner: 'ws/demo',
+    workspace: 'ws/demo',
   })
-  writeEntry(hubHome, 'concepts/release-other', {
-    type: 'concept',
+  writeKbFile(hubHome, 'internal/release-other.md', {
+    type: 'note',
     title: '发布清单 别的项目',
     summary: '中枢上 ws/demo-other 的条目',
-    scope: 'work',
-    owner: 'ws/demo-other',
+    workspace: 'ws/demo-other',
   })
   // 中枢上还有一篇含"发布清单"的日志：角色读不到。
   mkdirSync(raindownPaths(hubHome).journal, { recursive: true })
@@ -653,7 +650,7 @@ describe('知识经中枢（knowledge-access "角色会话经中枢读知识"）
     expect(search.doc.data).toEqual(await direct('/v1/kb/search', { query: '发布清单' }))
     // 中枢按角色的项目过滤（helper 只能进 ws/demo，没写 ws/global）；本机专有的条目不出现。
     expect(search.doc.data.results.map((r: { id: string }) => r.id)).toEqual([
-      'concepts/release-demo',
+      'internal/release-demo',
     ])
     // 明确要日志也一样（说明里写的"即使传 includeJournal=true 也不会返回日志"）。
     const withJournal = await s.call('kb_search', { query: '发布清单', includeJournal: true })
@@ -667,16 +664,16 @@ describe('知识经中枢（knowledge-access "角色会话经中枢读知识"）
     if (!unfiltered.ok) throw new Error(unfiltered.error.message)
     expect(unfiltered.data.results.map((r) => r.id)).toContain('journal/2026-12-01')
     expect(errorCode(await s.call('kb_get', { id: 'journal/2026-12-01' }))).toBe('not_found')
-    const got = await s.call('kb_get', { id: 'concepts/release-demo' })
+    const got = await s.call('kb_get', { id: 'internal/release-demo' })
     expect(got.isError).toBe(false)
-    expect(got.doc.data).toEqual(await direct('/v1/kb/get', { id: 'concepts/release-demo' }))
-    expect(errorCode(await s.call('kb_get', { id: 'concepts/local-only' }))).toBe('not_found')
+    expect(got.doc.data).toEqual(await direct('/v1/kb/get', { id: 'internal/release-demo' }))
+    expect(errorCode(await s.call('kb_get', { id: 'internal/local-only' }))).toBe('not_found')
     expect(s.localKbCalls()).toBe('')
 
     env.stopCounter()
     await env.hub.stop()
     expect(errorCode(await s.call('kb_search', { query: '发布清单' }))).toBe('hub_unavailable')
-    expect(errorCode(await s.call('kb_get', { id: 'concepts/release' }))).toBe('hub_unavailable')
+    expect(errorCode(await s.call('kb_get', { id: 'internal/release' }))).toBe('hub_unavailable')
     expect(s.localKbCalls()).toBe('')
   }, 30_000)
 })

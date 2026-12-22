@@ -54,14 +54,12 @@ export RD="<工作树>/packages/cli/src/main.ts"
 export TMPD="$(mktemp -d /tmp/rdldXXXXXX)"
 RAINDOWN_HOME="$TMPD/home" bun "$RD" init
 echo "port: <空闲端口>" > "$TMPD/home/config/hub.yaml"
-mkdir -p "$TMPD/home/brain/notes"
-cat > "$TMPD/home/brain/notes/demo-deploy.md" <<'EOF'
+mkdir -p "$TMPD/home/brain/internal"
+cat > "$TMPD/home/brain/internal/demo-deploy.md" <<'EOF'
 ---
 type: note
 title: 演示站部署流程
 summary: 演示站每次发布前先跑检查再部署
-scope: personal
-tags: [演示]
 ---
 演示站发布前要先跑全部检查，通过后再部署到预览环境，核对无误后切到正式环境。暗号：紫藤萝。
 EOF
@@ -74,7 +72,7 @@ cp "$TMPD/home/state/hub.token" "$TMPD/role.token" && chmod 600 "$TMPD/role.toke
 
 ```text
 $ RAINDOWN_HOME=<临时目录>/home bun "$RD" kb search 紫藤萝
-notes/demo-deploy — 演示站部署流程：演示站每次发布前先跑检查再部署
+internal/demo-deploy — 演示站部署流程：演示站每次发布前先跑检查再部署
   …布前要先跑全部检查，通过后再部署到预览环境，核对无误后切到正式环境。暗号：紫藤萝。
 ```
 

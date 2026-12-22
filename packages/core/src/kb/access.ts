@@ -136,11 +136,13 @@ export function publicView(entry: TrustedEntryRecord): KbPublicView {
     const kept = stripResearchSources(sources.filter((s): s is string => typeof s === 'string'))
     if (kept.length > 0) fields.sources = kept
   }
+  // 技能按通行格式没有 title / summary：标题用 `name`，摘要用 `description`（两者仍留在 fields 里）。
+  const skill = entry.tier === 'skill'
   return {
     id: entry.id,
     tier: entry.tier,
-    title: String(title ?? ''),
-    summary: String(summary ?? ''),
+    title: String((skill ? entry.header.name : title) ?? ''),
+    summary: String((skill ? entry.header.description : summary) ?? ''),
     body: entry.body,
     fields,
   }

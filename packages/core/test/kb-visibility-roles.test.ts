@@ -43,11 +43,11 @@ test('派工令牌：检索、字段查询、直接读的条目与改动前的�
       expect([ws, id, c.get[id]]).toEqual([ws, id, expected.includes(id) ? 'ok' : notFound(id)])
     }
   }
-  // 参照覆盖到每一类归属：空数组、单项目、多项目、无法判定、含 global。
-  expect(result.scopes['notes/none']).toEqual([])
-  expect(result.scopes['notes/demo-other']).toEqual(['ws/demo', 'ws/other'])
-  expect(result.scopes['notes/null-owner']).toEqual(['?'])
-  expect(result.scopes['notes/demo-global']).toEqual(['ws/demo', 'ws/global'])
+  // 参照覆盖到每一类归属：全局、单项目、显式 global、不是可信条目。
+  expect(result.scopes['internal/notes/none']).toEqual([])
+  expect(result.scopes['internal/notes/demo']).toEqual(['ws/demo'])
+  expect(result.scopes['internal/notes/global']).toEqual(['ws/global'])
+  expect(result.scopes['internal/notes/bad']).toEqual(['?'])
   const demo = result.cases['task ws/demo']
   expect(demo?.search).toContain('journal/2026-11-01')
   expect(demo?.journalBodies['journal/2026-11-01']).toContain('ws/demo 的发布清单')
@@ -69,9 +69,9 @@ test('同一组项目 [ws/demo, ws/global]：派工读得到日志，角色检�
 
 test('global 条目只在集合里有 ws/global 时可见；20 个项目的角色三处结论一致', () => {
   const noGlobal = result.cases['role [ws/demo]']
-  expect(noGlobal?.search).toEqual(['notes/demo', 'resources/repos/demo'])
-  expect(noGlobal?.get['notes/none']).toBe(notFound('notes/none'))
-  expect(noGlobal?.get['notes/global']).toBe(notFound('notes/global'))
+  expect(noGlobal?.search).toEqual(['internal/notes/demo', 'internal/repos/demo'])
+  expect(noGlobal?.get['internal/notes/none']).toBe(notFound('internal/notes/none'))
+  expect(noGlobal?.get['internal/notes/global']).toBe(notFound('internal/notes/global'))
   const many = result.cases['role 20 个项目']
   if (!many) throw new Error('缺少用例')
   expect(TWENTY).toHaveLength(20)
@@ -79,13 +79,11 @@ test('global 条目只在集合里有 ws/global 时可见；20 个项目的角�
   expect(many.search).toEqual(visible)
   expect(many.query).toEqual(visible)
   expect(visible).toEqual([
-    'notes/demo',
-    'notes/demo-global',
-    'notes/demo-w05',
-    'notes/global',
-    'notes/none',
-    'notes/w18',
-    'resources/repos/demo',
+    'internal/notes/demo',
+    'internal/notes/global',
+    'internal/notes/none',
+    'internal/notes/w18',
+    'internal/repos/demo',
   ])
   for (const id of JOURNALS) expect(many.get[id]).toBe(notFound(id))
 })

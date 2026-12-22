@@ -31,7 +31,6 @@ const FIX = '新增只给本人的操作，在定义里加 `userOnly: true`'
 /** 替人做决定的策略动作：映射到它们的工具必须只给本人（D12）。 */
 const DECISION_ACTIONS = new Set([
   'task.reply',
-  'proposal.decide',
   'resource.transfer',
   'delivery.decide',
   'delivery.handoff',
@@ -45,8 +44,6 @@ const SAMPLES: Record<string, Record<string, string>> = {
   task_reply: { id: 't-guard', text: '好的' },
   task_handoff: { id: 't-guard', mode: 'takeover', seen_claim: 'c-0123456789abcdef' },
   task_unsubscribe: { id: 't-guard', pr: 'https://github.com/acme/demo/pull/7' },
-  kb_proposals_accept: { ids: 'p-guard' },
-  kb_proposals_reject: { ids: 'p-guard' },
   resource_transfer: { resource: 'domains/a', workspace: 'product-res' },
   role_list: {},
   role_show: { id: 'bot-guard' },
@@ -267,8 +264,6 @@ describe('本人专用守卫', () => {
       // 换手（add-role-claims 第 5 节）。
       task_handoff: ['tasks-handoff'],
       task_unsubscribe: ['tasks-unsubscribe'],
-      kb_proposals_accept: [],
-      kb_proposals_reject: [],
       resource_transfer: [],
       // 角色管理（add-role-claims 第 2 节）：六个操作各命中自己的接口。
       role_list: ['roles-list'],

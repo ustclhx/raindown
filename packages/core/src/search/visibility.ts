@@ -1,28 +1,25 @@
-import { WS_REF_RE } from '../schema/common.ts'
-import { ENTRY_TYPES, isResourceType } from '../schema/entries.ts'
+import type { KbReader } from '../kb/access.ts'
 
 /**
- * 知识读取的 workspace 可见范围（add-worker-credential-isolation D3）。
+ * 知识读取的 workspace 可见范围（add-worker-credential-isolation D3；add-reviewed-knowledge D7）。
  *
- * 经中枢读取知识时（派工令牌、角色凭据），只能看到可见集合里的内容（见 `KbVisibility`）：
- * - 条目的归属取自 frontmatter 的 `owner`（资源类）与 `workspace`（产品、手册、决策、项目卡片等）；
- *   两者都没有、且类型不要求 owner 的条目属于 global。只要任一归属不在可见范围内，条目就不可见（取严）。
- *   无法判定的归属一律不可见：资源类型（schema 要求 owner）缺少合法 owner；字段存在但为 null、空串、
- *   空数组；值不是合法的 `ws/<id>`（例如对象、含换行或空白）。
- * - journal 是按天的文件，一个文件里混有多个 workspace 的记录：按记录标题行 `## HH:MM:SS · 操作者 · ws/<id>`
- *   正向选择，只保留未标 workspace 的记录与可见 workspace 的记录。
- *
- * 不带可见范围（CLI、无绑定与唤醒绑定的 MCP）时行为不变。
+ * 读取上下文（`KbReader`）决定可见范围：
+ * - 本人（`user`）与本机其他调用（`local`）：不按项目过滤，日志可读；
+ * - 派工（`task`）：任务项目加 global，日志按记录过滤后可读；
+ * - 角色（`role`）：角色文件里的项目，读不到日志。
+ * 条目的归属取自四级头部的 `workspace`（技能取 `metadata.workspace`），没写的属于 global；
+ * 只要任一归属不在可见范围内，条目就不可见（取严）。
+ * journal 是按天的文件，一个文件里混有多个 workspace 的记录：按记录标题行 `## HH:MM:SS · 操作者 · ws/<id>`
+ * 正向选择，只保留未标 workspace 的记录与可见 workspace 的记录。
  */
 
 /** global workspace 的引用；所有 workspace 都能看到它。 */
 export const GLOBAL_WORKSPACE_REF = 'ws/global'
 
 /**
- * 读取方可见的范围（add-role-claims D6）。由中枢按认证结果生成，请求里不能传：
- * - `source: 'task'`：派工令牌，`workspaces` 是 `[任务项目, ws/global]`（行为与之前相同），日志按段过滤后可读；
+ * 按项目过滤的可见范围（派工与角色）。由中枢按认证结果生成，请求里不能传：
+ * - `source: 'task'`：派工令牌，`workspaces` 是 `[任务项目, ws/global]`，日志按段过滤后可读；
  * - `source: 'role'`：角色凭据，`workspaces` 是角色的项目（`ws/global` 只在角色写了它时才有），**不读日志**。
- * 同一组项目可能来自两种身份，所以日志可不可读只看 `source`，不看项目集合。
  */
 export interface KbVisibility {
   source: 'task' | 'role'
@@ -35,51 +32,16 @@ export const taskKbVisibility = (workspace: string): KbVisibility => ({
   workspaces: [...new Set([workspace, GLOBAL_WORKSPACE_REF])],
 })
 
+/** 读取上下文 → 可见范围；本人与本机其他调用不按项目过滤（null）。 */
+export function visibilityOfReader(reader: KbReader): KbVisibility | null {
+  if (reader.kind === 'task') return taskKbVisibility(reader.workspace)
+  if (reader.kind === 'role')
+    return { source: 'role', workspaces: [...reader.principal.workspaces] }
+  return null
+}
+
 /** 这个来源读不读得到日志（journal）：本期只有派工令牌能读（角色读日志 = 不存在）。 */
 export const journalReadable = (v: KbVisibility): boolean => v.source === 'task'
-
-/** 无法判定归属时使用的标记：不是合法的 workspace 引用，永远不可见。 */
-const UNKNOWN_SCOPE = '?'
-
-/** 归属字段：资源类用 `owner`，其余类型用 `workspace`。 */
-const SCOPE_KEYS = ['owner', 'workspace'] as const
-/** schema 要求 `workspace` 的类型。 */
-const WORKSPACE_REQUIRED = new Set(['product', 'project-card'])
-
-/**
- * 条目的归属 workspace 列表（去重、排序）。空列表表示 global。
- * 数组只展开一层，与索引的字段展开一致；无法判定的归属记为 `?`（永远不可见）。
- */
-export function entryScopes(frontmatter: Record<string, unknown>): string[] {
-  const out = new Set<string>()
-  // 缺少归属字段时是否可以按 global：只有类型精确等于已知、且 schema 不要求归属的类型才可以。
-  // schema 要求归属的类型（资源类要求 owner，product / project-card 要求 workspace）缺少该字段、
-  // 类型大小写不符（例如 `Repo`）、未知类型或没有类型，一律按无法判定（取严）。
-  const type = frontmatter.type
-  const known = typeof type === 'string' && (ENTRY_TYPES as readonly string[]).includes(type)
-  const required = !known
-    ? undefined
-    : isResourceType(type)
-      ? 'owner'
-      : WORKSPACE_REQUIRED.has(type as string)
-        ? 'workspace'
-        : null
-  if (required === undefined) {
-    if (!SCOPE_KEYS.some((k) => k in frontmatter)) out.add(UNKNOWN_SCOPE)
-  } else if (required !== null && !(required in frontmatter)) {
-    out.add(UNKNOWN_SCOPE)
-  }
-  for (const key of SCOPE_KEYS) {
-    if (!(key in frontmatter)) continue
-    const value = frontmatter[key]
-    const values = Array.isArray(value) ? value : [value]
-    if (values.length === 0) out.add(UNKNOWN_SCOPE)
-    for (const v of values) {
-      out.add(typeof v === 'string' && WS_REF_RE.test(v) ? v : UNKNOWN_SCOPE)
-    }
-  }
-  return [...out].sort()
-}
 
 /**
  * 归属列表在可见范围内：每个归属都在可见集合里；空列表按 `ws/global` 处理，无法判定的归属（`?`）

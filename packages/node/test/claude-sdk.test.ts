@@ -543,6 +543,21 @@ describe('注入 Raindown MCP', () => {
   test('放行清单与 raindown 的实际工具名一致；PENDING 只列尚未实现的 supervisor 操作', () => {
     const names = new Set(operations.map((op) => op.name))
     for (const n of RAINDOWN_MCP_AUTO_ALLOWED) expect(names.has(n)).toBe(true)
+    // executor-claude-sdk"不经审批放行的 raindown 工具"：没有已删除的 kb_propose（add-reviewed-knowledge 1B.6）。
+    expect([...RAINDOWN_MCP_AUTO_ALLOWED].sort()).toEqual(
+      [
+        'kb_search',
+        'kb_get',
+        'kb_query',
+        'kb_journal',
+        'capture',
+        'ws_brief',
+        'brief_update',
+        'task_list',
+        'task_show',
+      ].sort(),
+    )
+    expect(readRoleMayUse('mcp__raindown__kb_propose', false)).toBe(false)
     expect(RAINDOWN_MCP_AUTO_ALLOWED as readonly string[]).not.toContain('event_get')
     expect(readRoleMayUse('mcp__raindown__event_get', false)).toBe(false)
     for (const binding of ['task', 'wake'] as const) {

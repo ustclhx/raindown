@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { git } from '../src/git.ts'
 import { BRAIN_INDEX_MD } from '../src/templates.ts'
@@ -14,17 +14,25 @@ import {
 } from '../src/write/api.ts'
 import { commitWrite, currentHash, hashContent } from '../src/write/commit.ts'
 import { formatLogLine, renderIndex } from '../src/write/render.ts'
-import { commitCount, gitStatus, initTempHome, snapshot, treeContents } from './helpers.ts'
+import {
+  commitCount,
+  gitStatus,
+  initTempHome,
+  internalHeaderOf,
+  normHeaderOf,
+  skillHeaderOf,
+  snapshot,
+  treeContents,
+} from './helpers.ts'
 
 const NOW = new Date(2026, 9, 24, 14, 3, 5)
-const runbook = (over: Record<string, unknown> = {}) => ({
-  type: 'runbook',
-  title: '回滚 Worker',
-  summary: '如何回滚 web Worker',
-  scope: 'work',
-  sources: ['docs/runbooks/rollback.md'],
-  ...over,
-})
+const planHeader = (over: Record<string, unknown> = {}) =>
+  internalHeaderOf('plan', {
+    title: '回滚 Worker',
+    summary: '如何回滚 web Worker',
+    sources: ['docs/internal/rollback.md'],
+    ...over,
+  })
 
 async function lastCommit(dir: string) {
   const r = await git(dir, ['log', '-1', '--format=%an <%ae>|%s'])
@@ -36,13 +44,34 @@ describe('renderIndex', () => {
     expect(renderIndex([])).toBe(BRAIN_INDEX_MD)
   })
 
-  test('按固定类型顺序分组，组内按标识排序，输出确定', () => {
+  test('按级分组（规范、内部知识按 type、技能），组内按标识排序，输出确定', () => {
     const entries = [
-      { id: 'runbooks/b', frontmatter: { type: 'runbook', title: 'B', summary: 'b 摘要' } },
-      { id: 'product/x', frontmatter: { type: 'product', title: 'X', summary: 'x 摘要' } },
-      { id: 'runbooks/a', frontmatter: { type: 'runbook', title: 'A [1]', summary: '多\n行' } },
-      { id: 'misc/odd', frontmatter: { type: 'gadget', title: 'Odd' } },
-    ]
+      {
+        id: 'internal/b',
+        tier: 'internal' as const,
+        header: planHeader({ title: 'B', summary: 'b 摘要' }),
+      },
+      {
+        id: 'internal/x',
+        tier: 'internal' as const,
+        header: internalHeaderOf('project', { title: 'X', summary: 'x 摘要' }),
+      },
+      {
+        id: 'internal/a',
+        tier: 'internal' as const,
+        header: planHeader({ title: 'A [1]', summary: '多\n行' }),
+      },
+      {
+        id: 'norms/n',
+        tier: 'norm' as const,
+        header: normHeaderOf({ title: 'N', summary: 'n 摘要' }),
+      },
+      {
+        id: 'skills/deploy',
+        tier: 'skill' as const,
+        header: skillHeaderOf('deploy', { description: '部署' }),
+      },
+    ] as Parameters<typeof renderIndex>[0]
     const out = renderIndex(entries)
     expect(out).toBe(renderIndex([...entries].reverse()))
     expect(out).toBe(
@@ -51,18 +80,22 @@ describe('renderIndex', () => {
         '',
         '> 由 Raindown 自动生成，请勿手动编辑。',
         '',
-        '## product',
+        '## 规范',
         '',
-        '- [X](product/x.md) — x 摘要',
+        '- [N](norms/n.md) — n 摘要',
         '',
-        '## runbook',
+        '## 内部知识 · 项目说明',
         '',
-        '- [A \\[1\\]](runbooks/a.md) — 多 行',
-        '- [B](runbooks/b.md) — b 摘要',
+        '- [X](internal/x.md) — x 摘要',
         '',
-        '## 其他',
+        '## 内部知识 · 计划',
         '',
-        '- [Odd](misc/odd.md)',
+        '- [A \\[1\\]](internal/a.md) — 多 行',
+        '- [B](internal/b.md) — b 摘要',
+        '',
+        '## 技能',
+        '',
+        '- [deploy](skills/deploy/SKILL.md) — 部署',
         '',
       ].join('\n'),
     )
@@ -71,8 +104,8 @@ describe('renderIndex', () => {
 
 describe('log 行', () => {
   test('格式为 YYYY-MM-DD <op> <actor> <简述>，简述压成单行', () => {
-    expect(formatLogLine('2026-10-24', 'apply', 'user', '新增\nrunbooks/a')).toBe(
-      '2026-10-24 apply user 新增 runbooks/a',
+    expect(formatLogLine('2026-10-24', 'write', 'user', '新增\ninternal/a')).toBe(
+      '2026-10-24 write user 新增 internal/a',
     )
   })
 })
@@ -88,8 +121,8 @@ describe('统一写入', () => {
       home,
       {
         repo: 'brain',
-        op: 'reject',
-        summary: '拒绝提案 p',
+        op: 'sync',
+        summary: '同步受管区块',
         files: [],
       },
       { actor: 'user', now: NOW },
@@ -98,7 +131,7 @@ describe('统一写入', () => {
     expect(r.data.files).toEqual(['brain/log.md'])
     expect(r.data.indexChanged).toBe(false)
     expect(readFileSync(join(brain, 'log.md'), 'utf8')).toBe(
-      `${log}2026-10-24 reject user 拒绝提案 p\n`,
+      `${log}2026-10-24 sync user 同步受管区块\n`,
     )
     expect(readFileSync(join(brain, 'index.md'), 'utf8')).toBe(index)
     expect(await commitCount(brain)).toBe(before + 1)
@@ -107,7 +140,7 @@ describe('统一写入', () => {
       home,
       {
         repo: 'raw',
-        op: 'reject',
+        op: 'sync',
         summary: '空操作',
         files: [],
       },
@@ -123,26 +156,26 @@ describe('统一写入', () => {
     const logBefore = readFileSync(join(brain, 'log.md'), 'utf8')
     const r = await writeEntry(
       home,
-      { id: 'runbooks/rollback', frontmatter: runbook(), body: '步骤\n' },
+      { id: 'internal/rollback', frontmatter: planHeader(), body: '步骤\n' },
       { actor: 'user', now: NOW },
     )
     if (!r.ok) throw new Error(r.error.message)
     expect(r.data.created).toBe(true)
     expect(r.data.indexChanged).toBe(true)
-    expect(r.data.files).toEqual(['brain/runbooks/rollback.md', 'brain/index.md', 'brain/log.md'])
+    expect(r.data.files).toEqual(['brain/internal/rollback.md', 'brain/index.md', 'brain/log.md'])
     expect(await commitCount(brain)).toBe(before + 1)
     expect(await lastCommit(brain)).toBe(
-      'Raindown (user) <raindown@localhost>|apply(user): 新增 runbooks/rollback',
+      'Raindown (user) <raindown@localhost>|write(user): 新增 internal/rollback',
     )
     const index = readFileSync(join(brain, 'index.md'), 'utf8')
     expect(index).toContain(
-      '## runbook\n\n- [回滚 Worker](runbooks/rollback.md) — 如何回滚 web Worker\n',
+      '## 内部知识 · 计划\n\n- [回滚 Worker](internal/rollback.md) — 如何回滚 web Worker\n',
     )
     const log = readFileSync(join(brain, 'log.md'), 'utf8')
-    expect(log).toBe(`${logBefore}2026-10-24 apply user 新增 runbooks/rollback\n`)
-    expect(r.data.logLine).toBe('2026-10-24 apply user 新增 runbooks/rollback')
-    expect(r.data.hash).toBe(hashContent(renderEntry(runbook(), '步骤\n')))
-    expect(await currentHash(home, 'brain', 'runbooks/rollback.md')).toBe(r.data.hash)
+    expect(log).toBe(`${logBefore}2026-10-24 write user 新增 internal/rollback\n`)
+    expect(r.data.logLine).toBe('2026-10-24 write user 新增 internal/rollback')
+    expect(r.data.hash).toBe(hashContent(renderEntry(planHeader(), '步骤\n')))
+    expect(await currentHash(home, 'brain', 'internal/rollback.md')).toBe(r.data.hash)
     expect(await gitStatus(brain)).toBe('')
   })
 
@@ -151,21 +184,21 @@ describe('统一写入', () => {
     const brain = join(home, 'brain')
     const w1 = await writeEntry(
       home,
-      { id: 'runbooks/a', frontmatter: runbook() },
+      { id: 'internal/a', frontmatter: planHeader() },
       { actor: 'user' },
     )
     if (!w1.ok) throw new Error(w1.error.message)
     const logBefore = readFileSync(join(brain, 'log.md'), 'utf8')
     const w2 = await writeEntry(
       home,
-      { id: 'runbooks/a', frontmatter: runbook({ summary: '新摘要' }) },
+      { id: 'internal/a', frontmatter: planHeader({ summary: '新摘要' }) },
       { actor: 'user', summary: '改摘要' },
     )
     if (!w2.ok) throw new Error(w2.error.message)
     expect(w2.data.created).toBe(false)
     const log = readFileSync(join(brain, 'log.md'), 'utf8')
     expect(log.startsWith(logBefore)).toBe(true)
-    expect(log.slice(logBefore.length)).toMatch(/^\d{4}-\d{2}-\d{2} apply user 改摘要\n$/)
+    expect(log.slice(logBefore.length)).toMatch(/^\d{4}-\d{2}-\d{2} write user 改摘要\n$/)
     expect(readFileSync(join(brain, 'index.md'), 'utf8')).toContain('— 新摘要')
   })
 
@@ -251,7 +284,7 @@ describe('统一写入', () => {
     const commits = await commitCount(brain)
     const r = await writeEntry(
       home,
-      { id: 'runbooks/bad', frontmatter: runbook({ summary: undefined }) },
+      { id: 'internal/bad', frontmatter: planHeader({ summary: undefined }) },
       { actor: 'user' },
     )
     expect(r.ok).toBe(false)
@@ -262,39 +295,52 @@ describe('统一写入', () => {
     expect(await commitCount(brain)).toBe(commits)
   })
 
-  test('资源 owner 必须是已定义的 workspace（与 kb validate 同一套规则）', async () => {
+  test('资源的 workspace 必须是已定义的项目（与 kb validate 同一套规则）', async () => {
     const home = await initTempHome()
-    const domain = {
-      type: 'domain',
-      title: 'arcanumber.com',
-      summary: '西方站域名',
-      scope: 'work',
-      owner: 'ws/nope',
-      registrar: null,
-      expires: null,
-      sources: ['apps/web/wrangler.jsonc'],
-    }
+    const domain = internalHeaderOf('resource', { workspace: 'ws/nope' })
     const r = await writeEntry(
       home,
-      { id: 'resources/domains/arcanumber.com', frontmatter: domain },
+      { id: 'internal/domains/arcanumber-com', frontmatter: domain },
       { actor: 'user' },
     )
     expect(r.ok).toBe(false)
     if (!r.ok) {
       expect(r.error.code).toBe('validation_failed')
       expect((r.error.details as { issues: { code: string }[] }).issues[0]?.code).toBe(
-        'unknown_owner',
+        'unknown_workspace',
       )
     }
     const ok2 = await writeEntry(
       home,
       {
-        id: 'resources/domains/arcanumber.com',
-        frontmatter: { ...domain, owner: 'ws/xuanxue-saas' },
+        id: 'internal/domains/arcanumber-com',
+        frontmatter: { ...domain, workspace: 'ws/xuanxue-saas' },
       },
       { actor: 'user' },
     )
     expect(ok2.ok).toBe(true)
+  })
+
+  test('新写入的文件是 0644，替换已有文件不改它的权限位', async () => {
+    const home = await initTempHome()
+    const brain = join(home, 'brain')
+    const w = await writeEntry(
+      home,
+      { id: 'internal/a', frontmatter: planHeader() },
+      { actor: 'user' },
+    )
+    if (!w.ok) throw new Error(w.error.message)
+    const file = join(brain, 'internal/a.md')
+    const mode = () => statSync(file).mode & 0o777
+    expect(mode()).toBe(0o644)
+    chmodSync(file, 0o600)
+    const w2 = await writeEntry(
+      home,
+      { id: 'internal/a', frontmatter: planHeader({ summary: '改' }) },
+      { actor: 'user' },
+    )
+    if (!w2.ok) throw new Error(w2.error.message)
+    expect(mode()).toBe(0o600)
   })
 
   test('提交失败时回滚：文件、index、log 恢复原样，新建的目录被移除，暂存区干净', async () => {
@@ -307,7 +353,7 @@ describe('统一写入', () => {
     const commits = await commitCount(brain)
     const r = await writeEntry(
       home,
-      { id: 'runbooks/deep/new', frontmatter: runbook() },
+      { id: 'internal/deep/new', frontmatter: planHeader() },
       { actor: 'user' },
     )
     expect(r.ok).toBe(false)
@@ -323,7 +369,7 @@ describe('统一写入', () => {
     const brain = join(home, 'brain')
     const w = await writeEntry(
       home,
-      { id: 'runbooks/a', frontmatter: runbook() },
+      { id: 'internal/a', frontmatter: planHeader() },
       { actor: 'user' },
     )
     if (!w.ok) throw new Error(w.error.message)
@@ -333,7 +379,7 @@ describe('统一写入', () => {
     const before = treeContents(brain)
     const r = await writeEntry(
       home,
-      { id: 'runbooks/a', frontmatter: runbook({ summary: '改了' }) },
+      { id: 'internal/a', frontmatter: planHeader({ summary: '改了' }) },
       { actor: 'user' },
     )
     expect(r.ok).toBe(false)
@@ -343,10 +389,10 @@ describe('统一写入', () => {
 
   test('expectedBaseHash：一致时写入，不一致或存在性不符时报告冲突', async () => {
     const home = await initTempHome()
-    const id = 'runbooks/a'
+    const id = 'internal/a'
     const created = await writeEntry(
       home,
-      { id, frontmatter: runbook() },
+      { id, frontmatter: planHeader() },
       { actor: 'user', expectedBaseHash: null },
     )
     if (!created.ok) throw new Error(created.error.message)
@@ -354,7 +400,7 @@ describe('统一写入', () => {
 
     const again = await writeEntry(
       home,
-      { id, frontmatter: runbook() },
+      { id, frontmatter: planHeader() },
       { actor: 'user', expectedBaseHash: null },
     )
     expect(!again.ok && again.error.code).toBe('base_conflict')
@@ -362,15 +408,15 @@ describe('统一写入', () => {
     // 用户在提案创建之后改动了目标条目。
     const edited = await writeEntry(
       home,
-      { id, frontmatter: runbook({ summary: '用户改过' }) },
+      { id, frontmatter: planHeader({ summary: '用户改过' }) },
       { actor: 'user' },
     )
     if (!edited.ok) throw new Error(edited.error.message)
     const commits = await commitCount(join(home, 'brain'))
     const stale = await writeEntry(
       home,
-      { id, frontmatter: runbook({ summary: '提案内容' }) },
-      { actor: 'user', expectedBaseHash: base, op: 'apply' },
+      { id, frontmatter: planHeader({ summary: '提案内容' }) },
+      { actor: 'user', expectedBaseHash: base, op: 'write' },
     )
     expect(stale.ok).toBe(false)
     if (!stale.ok) {
@@ -381,14 +427,14 @@ describe('统一写入', () => {
 
     const fresh = await writeEntry(
       home,
-      { id, frontmatter: runbook({ summary: '提案内容' }) },
+      { id, frontmatter: planHeader({ summary: '提案内容' }) },
       { actor: 'user', expectedBaseHash: edited.data.hash },
     )
     expect(fresh.ok).toBe(true)
 
     const missing = await writeEntry(
       home,
-      { id: 'runbooks/gone', frontmatter: runbook() },
+      { id: 'internal/gone', frontmatter: planHeader() },
       { actor: 'user', expectedBaseHash: base },
     )
     expect(!missing.ok && missing.error.code).toBe('base_conflict')
@@ -402,11 +448,11 @@ describe('统一写入', () => {
       home,
       {
         repo: 'brain',
-        op: 'apply',
+        op: 'write',
         summary: '批量新增',
         files: [
-          { op: 'create', path: 'runbooks/a.md', content: renderEntry(runbook({ title: 'A' })) },
-          { op: 'create', path: 'runbooks/b.md', content: renderEntry(runbook({ title: 'B' })) },
+          { op: 'create', path: 'internal/a.md', content: renderEntry(planHeader({ title: 'A' })) },
+          { op: 'create', path: 'internal/b.md', content: renderEntry(planHeader({ title: 'B' })) },
         ],
       },
       { actor: 'user' },
@@ -417,23 +463,23 @@ describe('统一写入', () => {
       home,
       {
         repo: 'brain',
-        op: 'apply',
+        op: 'write',
         summary: '删除 a',
-        files: [{ op: 'delete', path: 'runbooks/a.md' }],
+        files: [{ op: 'delete', path: 'internal/a.md' }],
       },
       { actor: 'user' },
     )
     if (!del.ok) throw new Error(del.error.message)
     const index = readFileSync(join(brain, 'index.md'), 'utf8')
-    expect(index).not.toContain('runbooks/a.md')
-    expect(index).toContain('runbooks/b.md')
+    expect(index).not.toContain('internal/a.md')
+    expect(index).toContain('internal/b.md')
     expect(await gitStatus(brain)).toBe('')
-    expect((await git(brain, ['ls-files', 'runbooks'])).stdout.trim()).toBe('runbooks/b.md')
+    expect((await git(brain, ['ls-files', 'internal'])).stdout.trim()).toBe('internal/b.md')
   })
 
   test('参数错误：非法操作者、空操作、重复路径、非法条目标识', async () => {
     const home = await initTempHome()
-    const base = { repo: 'brain' as const, op: 'apply' as const, summary: 's' }
+    const base = { repo: 'brain' as const, op: 'write' as const, summary: 's' }
     const badActor = await commitWrite(
       home,
       { ...base, files: [{ op: 'create', path: 'a.md', content: '' }] },
@@ -454,9 +500,9 @@ describe('统一写入', () => {
       { actor: 'user' },
     )
     expect(!dup.ok && dup.error.code).toBe('invalid_change')
-    for (const id of ['../x', 'journal/2026-10-24', 'index', 'a/.hidden', 'x.md']) {
+    for (const id of ['../x', 'journal/2026-10-24', 'index', 'a/.hidden', 'x.md', 'runbooks/a']) {
       const p = entryPath(id)
-      expect(!p.ok && p.error.code).toBe('invalid_entry_id')
+      expect(!p.ok && p.error.code).toBe('invalid_path')
     }
   })
 

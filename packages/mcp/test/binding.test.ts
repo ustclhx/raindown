@@ -347,8 +347,6 @@ describe('reply 唤醒（--reply-only）', () => {
         'event_get',
         'inbox_list',
         'kb_get',
-        'kb_proposals_diff',
-        'kb_proposals_list',
         'kb_query',
         'kb_search',
         'role_config',

@@ -150,12 +150,12 @@ export const DEFAULT_APPROVAL_TIMEOUT_MINUTES = 24 * 60
 /**
  * 不经审批即放行的 raindown MCP 工具（工具名 = `packages/core/src/ops` 中的操作名）。
  *
- * 只放行读知识库、写 journal / capture、提交提案（提案仍需用户接受）和只读查看任务：
+ * 只放行读知识库、写 journal / capture 和只读查看任务：
  * 这些操作都落在 AI 写入边界之内，不会让 worker 获得比自身角色更大的权限。
  * 其余工具一律走 canUseTool 审批，尤其是：
  * - `task_create_managed`：只读的 reviewer 可以借此创建一个 `role: dev`（codex-orca + danger-full-access）的任务，等于提权；
  * - `task_cancel`、`task_reply`：可以干预其他任务（包括替用户答复审批）；
- * - `kb_proposals_accept` / `reject`、`resource_transfer`：属于用户的决定；
+ * - `resource_transfer`：属于用户的决定；
  * - 以后新增的 raindown 工具：默认不在清单里，需要审批，评估后再加入。
  */
 export const RAINDOWN_MCP_AUTO_ALLOWED = [
@@ -164,7 +164,6 @@ export const RAINDOWN_MCP_AUTO_ALLOWED = [
   'kb_query',
   'kb_journal',
   'capture',
-  'kb_propose',
   'ws_brief',
   // 只写 supervisor 自己的简报笔记：身份、workspace 绑定与 base_hash 由中枢核对（design D7）。
   'brief_update',

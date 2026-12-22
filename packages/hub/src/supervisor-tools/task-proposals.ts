@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import {
   checkContractSecrets,
   clipText,
+  DECISION_DIR,
   decisionPathFor,
   type EventOf,
   fail,
@@ -46,7 +47,7 @@ import { oneLine, type SupervisorToolsDeps } from './common.ts'
  * 接受（只有 user，经收件箱）：中枢以 **user** 身份建任务，`parent` 为提案所在唤醒任务，origin
  * `instruction`。验收命令**不能借 user 身份跳过判定**：建任务时传 `enforceVerify`，按非 user 身份的规则
  * 逐条经策略判定（与 supervisor 直接建任务一致），不能自动放行即拒绝接受（`verify_not_allowed`）。
- * 带决策字段时以 user 身份写 `brain/decisions/<日期>-<slug>.md`，任务合同 `context` 引用它。
+ * 带决策字段时以 user 身份写 `brain/internal/decisions/<日期>-<提案标识>.md`，任务合同 `context` 引用它。
  * 重试安全：任务以 `task-proposal:<id>` 为幂等键，决策文件已由本任务写入时跳过。
  */
 
@@ -182,8 +183,8 @@ export async function proposeTask(
       )
     }
   }
-  // 决策条目由中枢在接受时写入并引用：草稿不得自行引用 decisions/ 下的路径。
-  if ((raw.context ?? []).some((c) => /^(brain\/)?decisions\//i.test(c.trim()))) {
+  // 决策条目由中枢在接受时写入并引用：草稿不得自行引用 decisions/（含 internal/decisions/）下的路径。
+  if ((raw.context ?? []).some((c) => /^(brain\/)?(internal\/)?decisions\//i.test(c.trim()))) {
     return fail('usage', 'invalid_arguments', '草稿的 context 不能引用 decisions/ 下的决策', [
       { field: 'draft.context', code: 'invalid_field', message: '决策由中枢在接受时写入并引用' },
     ])
@@ -206,7 +207,7 @@ export async function proposeTask(
   const itemId = taskProposalItemId(proposalId)
   // 决策路径在提交时确定并入账：接受与重试都取这里的值，不从合同中反查。
   const decisionPath = input.decision
-    ? decisionPathFor(localDate(new Date(deps.now())), input.decision.title, proposalId)
+    ? decisionPathFor(localDate(new Date(deps.now())), proposalId)
     : undefined
   const wakeTask = ledger.getTask(wake.task_id)
   if (!wakeTask || ['done', 'failed', 'cancelled'].includes(wakeTask.status)) {
@@ -337,6 +338,10 @@ export async function acceptTaskProposal(
   const e = proposalOf(deps, item)
   if (!e) return fail('failure', 'not_found', `任务提案 ${item.source_ref} 不存在`)
   const p = e.payload
+  // 升级前提出的提案存的是旧决策路径（`decisions/`，D14）：在建任务之前就拒绝，不会建了任务再失败。
+  if (p.decision_path !== undefined && !p.decision_path.startsWith(DECISION_DIR)) {
+    return fail('usage', 'invalid_arguments', '这份提案是旧格式，请驳回后重提')
+  }
   const goal = opts.goal?.trim()
   const key = proposalKey(p.proposal_id)
   // 接受时再核对一次：角色、仓库配置可能在提案之后改动过。
@@ -400,6 +405,7 @@ export async function acceptTaskProposal(
           content: renderDecision({
             ...p.decision,
             workspace: task.workspace,
+            decided_on: localDate(new Date(deps.now())),
             task_id: task.id,
             goal: task.contract.goal,
             ...(p.reason ? { reason: p.reason } : {}),

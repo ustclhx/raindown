@@ -403,24 +403,24 @@ describe('接口 × 身份（真实中枢，九种调用方）', () => {
     const ev = await h.call(`/v1/events/${ownSeq}`, 'task')
     expect([ev.status, ev.body.data.event.task_id]).toEqual([200, h.dispatchTask])
     // 知识读命中：ws/demo 的条目对派工（ws/demo 的任务）与角色（只有 ws/demo）都看得到。
-    mkdirSync(join(h.home, 'brain', 'notes'), { recursive: true })
+    mkdirSync(join(h.home, 'brain', 'internal'), { recursive: true })
     writeFileSync(
-      join(h.home, 'brain', 'notes', 'guard-hit.md'),
-      '---\ntype: note\ntitle: 守卫命中 周报模板\nsummary: 命中\nscope: work\nworkspace: ws/demo\n---\n正文\n',
+      join(h.home, 'brain', 'internal', 'guard-hit.md'),
+      '---\ntype: note\ntitle: 守卫命中 周报模板\nsummary: 命中\nworkspace: ws/demo\n---\n正文\n',
     )
     for (const caller of ['task', 'role'] as const) {
       const got = await h.call('/v1/kb/get', caller, {
         method: 'POST',
-        body: { id: 'notes/guard-hit' },
+        body: { id: 'internal/guard-hit' },
       })
-      expect([caller, got.status, got.body.data?.id]).toEqual([caller, 200, 'notes/guard-hit'])
+      expect([caller, got.status, got.body.data?.id]).toEqual([caller, 200, 'internal/guard-hit'])
       const found = await h.call('/v1/kb/search', caller, {
         method: 'POST',
         body: { query: '守卫命中' },
       })
       expect([caller, found.body.data.results.map((r: { id: string }) => r.id)]).toEqual([
         caller,
-        ['notes/guard-hit'],
+        ['internal/guard-hit'],
       ])
     }
     const q = await h.call('/v1/kb/query', 'task', {
@@ -428,7 +428,7 @@ describe('接口 × 身份（真实中枢，九种调用方）', () => {
       body: { filters: ['type=note'] },
     })
     expect(q.status).toBe(200)
-    expect(q.body.data.results.map((r: { id: string }) => r.id)).toContain('notes/guard-hit')
+    expect(q.body.data.results.map((r: { id: string }) => r.id)).toContain('internal/guard-hit')
     // 本人增改角色：201 / 200；降级身份同样请求仍 user_only。
     const add = await h.call('/v1/roles', 'user', {
       method: 'POST',

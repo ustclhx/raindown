@@ -653,7 +653,11 @@ describe('复核对抗用例（真实 policy/check）：Bash 调 raindown CLI、
   const cases: Array<[string, (home: string) => string, string]> = [
     ['raindown task create', () => 'raindown task create --role admin --goal 提权', 'task.create'],
     ['raindown task reply', () => 'raindown task reply t-1 --approve', 'task.reply'],
-    ['raindown kb proposals accept', () => 'raindown kb proposals accept p-1', 'proposal.decide'],
+    [
+      'raindown resource transfer',
+      () => 'raindown resource transfer internal/domains/a ws/other',
+      'resource.transfer',
+    ],
     [
       'raindown task new',
       () => 'raindown task new 整理周报 --workspace ws/global',

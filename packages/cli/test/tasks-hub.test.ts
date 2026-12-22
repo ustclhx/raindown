@@ -809,9 +809,10 @@ describe('任务操作与真实中枢', () => {
   test('中枢停止后任务可重试且 CLI 退出码 3，kb_search 仍可检索本地内容', async () => {
     const running = await start()
     await running.stop()
+    await mkdir(join(home, 'brain', 'internal'), { recursive: true })
     await writeFile(
-      join(home, 'brain', 'offline.md'),
-      '---\ntype: note\ntitle: 离线知识\nsummary: 中枢停止也能检索\nscope: work\n---\n离线知识正文\n',
+      join(home, 'brain', 'internal', 'offline.md'),
+      '---\ntype: note\ntitle: 离线知识\nsummary: 中枢停止也能检索\n---\n离线知识正文\n',
     )
     const result = await invokeOperation(taskCreateOp, contract, ctx())
     expect(toJsonDocument(result)).toMatchObject({

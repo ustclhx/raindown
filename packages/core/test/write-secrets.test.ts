@@ -4,18 +4,23 @@ import { join } from 'node:path'
 import { parseFrontmatter } from '../src/frontmatter.ts'
 import { appendCapture, appendJournal, renderEntry, writeEntry } from '../src/write/api.ts'
 import { scanForSecrets } from '../src/write/secrets.ts'
-import { commitCount, fakeStripeKey, gitStatus, initTempHome, snapshot } from './helpers.ts'
+import {
+  commitCount,
+  fakeStripeKey,
+  gitStatus,
+  initTempHome,
+  internalHeaderOf,
+  snapshot,
+} from './helpers.ts'
 
-const dataSource = {
-  type: 'data-source',
+const dataSource = internalHeaderOf('resource', {
   title: 'Stripe',
   summary: '东方站的 Stripe 数据',
-  scope: 'work',
-  owner: 'ws/xuanxue-saas',
+  resource_kind: 'account',
   provider: 'stripe',
   credential: 'secret://stripe/readonly',
   sources: ['https://dashboard.stripe.com'],
-}
+})
 
 describe('scanForSecrets', () => {
   test('发现假 Stripe key：给出规则 ID 与行号，结果中不含原文', async () => {
@@ -117,7 +122,7 @@ describe('Raindown 写入前扫描', () => {
     const r = await writeEntry(
       home,
       {
-        id: 'resources/data-sources/stripe',
+        id: 'internal/accounts/stripe',
         frontmatter: { ...dataSource, credential: undefined },
         body: `api key: ${fakeStripeKey()}\n`,
       },
@@ -128,18 +133,18 @@ describe('Raindown 写入前扫描', () => {
       expect(r.error.code).toBe('secret_detected')
       expect(JSON.stringify(r)).not.toContain(fakeStripeKey())
     }
-    expect(existsSync(join(home, 'brain', 'resources'))).toBe(false)
+    expect(existsSync(join(home, 'brain', 'internal'))).toBe(false)
   })
 
-  test('数据源条目引用密钥：校验和扫描都通过，引用原样保留', async () => {
+  test('账号资源引用密钥：校验和扫描都通过，引用原样保留', async () => {
     const home = await initTempHome()
     const r = await writeEntry(
       home,
-      { id: 'resources/data-sources/stripe', frontmatter: dataSource },
+      { id: 'internal/accounts/stripe', frontmatter: dataSource },
       { actor: 'user' },
     )
     if (!r.ok) throw new Error(r.error.message)
-    const text = readFileSync(join(home, 'brain', 'resources/data-sources/stripe.md'), 'utf8')
+    const text = readFileSync(join(home, 'brain', 'internal/accounts/stripe.md'), 'utf8')
     expect(text).toBe(renderEntry(dataSource))
     const fm = parseFrontmatter(text)
     expect(fm.ok && fm.data.data.credential).toBe('secret://stripe/readonly')

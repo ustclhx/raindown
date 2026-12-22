@@ -120,7 +120,7 @@ async function start(
     workspace: 'ws/product-res',
     role: 'dev',
     executor: 'codex-orca',
-    context: ['projects/product-res'],
+    context: ['internal/product-res'],
     inputs: { repo: h.repo },
     ...over,
   })
@@ -320,7 +320,7 @@ describe('启动', () => {
     })
     const specPath = join(h?.home ?? '', 'state/tasks/t-orca-1/spec.md')
     const spec = readFileSync(specPath, 'utf8')
-    expect(spec).toContain('`raindown kb get projects/product-res`')
+    expect(spec).toContain('`raindown kb get internal/product-res`')
     expect(spec).toContain('example-user/t-orca-1')
     const created = s.orca.ops('terminalCreate')[0]?.input as {
       command: string

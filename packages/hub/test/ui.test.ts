@@ -40,7 +40,7 @@ async function setup() {
   const protocol = createNodeProtocol({ ledger: store, clock, leaseTtlS: 60, leaseWaitMaxS: 30 })
   const reactor = createInboxReactor({ ledger: store })
   reactor.start()
-  const inbox = { ledger: store, tasks, home: dir, scanProposals: async () => {} }
+  const inbox = { ledger: store, tasks, home: dir }
   const sessions = createUiSessions({ now: clock.now })
   const app = createHubApp({
     token: 'x'.repeat(43),

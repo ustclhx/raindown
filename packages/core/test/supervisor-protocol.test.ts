@@ -19,7 +19,6 @@ import {
   supervisorConfigSchema,
   taskResult,
   taskView,
-  validateBrain,
 } from '../src/index.ts'
 import { initRaindownHome } from '../src/init.ts'
 import { doctorOptions } from './doctor-helpers.ts'
@@ -368,7 +367,7 @@ describe('workspace 的 supervisor 配置（1.2）', () => {
     ])
   })
 
-  test('validateBrain：supervisor 段问题按警告报告，不算错误', async () => {
+  test('loadWorkspaces：supervisor 段问题按警告报告，不算错误（kb validate 换成巡检后由 doctor 列出）', async () => {
     const home = tempHome('raindown-validate-supervisor-')
     await initRaindownHome(home)
     const base = 'kind: product\nname: 测试\ndescription: 测试\nrepos: []\n'
@@ -376,10 +375,10 @@ describe('workspace 的 supervisor 配置（1.2）', () => {
       join(home, 'config/workspaces/bad.yaml'),
       `id: bad\n${base}supervisor:\n  merge_method: ff\n`,
     )
-    const r = await validateBrain(home)
+    const r = await loadWorkspaces(home)
     expect(r.ok).toBe(true)
     if (!r.ok) return
-    expect(r.data.errors.filter((e) => e.file === 'config/workspaces/bad.yaml')).toEqual([])
+    expect(r.data.issues.filter((e) => e.file === 'config/workspaces/bad.yaml')).toEqual([])
     expect(r.data.warnings).toContainEqual(
       expect.objectContaining({
         file: 'config/workspaces/bad.yaml',

@@ -1822,7 +1822,7 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
           if (!ready.ok) return failed(ready.error.code, ready.error.message)
         }
 
-        const context = await resolveContext(options.home, contract.context)
+        const context = await resolveContext(options.home, contract.context, contract.workspace)
         const spec = renderTaskSpec({
           taskId: ctx.taskId,
           contract,
