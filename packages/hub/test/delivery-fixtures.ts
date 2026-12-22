@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { HubClient, loadPrincipal, type TaskView } from '@raindown/core'
 import { initTempHome } from '../../core/test/helpers.ts'
+import { observationsPath, openObservations } from '../src/data/observations.ts'
+import { createEvidenceService, type EvidenceServiceOptions } from '../src/delivery/evidence.ts'
 import { createDeliveryRoutes } from '../src/delivery/routes.ts'
 import {
   createDeliveryService,
@@ -27,6 +29,8 @@ import {
 } from '../src/index.ts'
 import { knownSecretRedactor } from '../src/ledger/scrub.ts'
 import { createNodeService } from '../src/nodes/service.ts'
+import { createProbeRoutes } from '../src/probe/routes.ts'
+import { createProbeService, type ProbeServiceOptions } from '../src/probe/service.ts'
 import { SecretRedactor } from '../src/secrets/redactor.ts'
 import { createTaskTokenAuthority } from '../src/server/lease-tokens.ts'
 import { createWorkerReportRoutes } from '../src/worker-report/routes.ts'
@@ -67,6 +71,12 @@ export async function deliveryEnv(
     afterPrincipalRead?: (id: string) => Promise<void>
     /** 交付路由读账本时换一层（测试让任务说明生成失败）。 */
     routesLedger?: (store: LedgerStore) => LedgerStore
+    /**
+     * 探测与中枢取证（add-observations-and-triage 第 3 节）：给出时打开数据目录里的采样文件，
+     * 建探测与取证服务，挂上"再探一次"和"再查一次"两个接口。
+     */
+    probe?: Pick<ProbeServiceOptions, 'transport' | 'timeoutMs'> &
+      Pick<EvidenceServiceOptions, 'defer'>
   } = {},
 ) {
   const home = await initTempHome('raindown-delivery-')
@@ -114,6 +124,25 @@ export async function deliveryEnv(
     now: () => Date.parse('2026-10-24T00:30:00Z'),
   })
   const taskTokens = createTaskTokenAuthority({ ledger: () => store })
+  const observations = opts.probe ? await openObservations(observationsPath(home)) : undefined
+  const probes =
+    opts.probe && observations
+      ? createProbeService({
+          home,
+          observations: () => observations,
+          secret: () => undefined,
+          ...(opts.probe.transport ? { transport: opts.probe.transport } : {}),
+          ...(opts.probe.timeoutMs === undefined ? {} : { timeoutMs: opts.probe.timeoutMs }),
+        })
+      : undefined
+  const evidence = probes
+    ? createEvidenceService({
+        ledger: store,
+        probes,
+        ...(opts.probe?.defer ? { defer: opts.probe.defer } : {}),
+      })
+    : undefined
+  evidence?.start()
   const reactor = opts.reactor ? createInboxReactor({ ledger: store }) : undefined
   reactor?.start()
   /** 收件箱操作的依赖（路由、网页与渠道入口共用）。 */
@@ -135,7 +164,11 @@ export async function deliveryEnv(
       : {}),
     mount: [
       { path: '/', app: createTaskRoutes({ ledger: store, tasks }) },
-      { path: '/', app: createDeliveryRoutes(delivery, opts.routesLedger?.(store) ?? store) },
+      {
+        path: '/',
+        app: createDeliveryRoutes(delivery, opts.routesLedger?.(store) ?? store, evidence),
+      },
+      ...(probes ? [{ path: '/', app: createProbeRoutes(probes) }] : []),
       { path: '/', app: createWorkerReportRoutes({ ledger: store, delivery }) },
       { path: '/', app: createInboxRoutes(inboxDeps) },
     ],
@@ -334,6 +367,9 @@ export async function deliveryEnv(
 
   const cleanup = () => {
     for (const close of closers.splice(0)) close()
+    evidence?.stop()
+    probes?.stop()
+    observations?.close()
     reactor?.stop()
     void tokenStore?.close()
     try {
@@ -365,6 +401,9 @@ export async function deliveryEnv(
     slowRoleCall,
     tokens: tokenStore,
     rejections,
+    observations,
+    probes,
+    evidence,
     call,
     post,
     as,

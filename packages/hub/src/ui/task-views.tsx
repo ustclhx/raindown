@@ -519,6 +519,16 @@ export interface HandoffModel {
   to: string
 }
 
+/** 任务页上的中枢取证：说法由路由用 core 的同一份文字算好，页面不另起说法。 */
+export interface EvidenceModel {
+  submission_id: string
+  attempt: number
+  /** 页面所见的状态：签收确认原样带回（pending 正在查、pass、fail、unknown）。 */
+  outcome: 'pending' | 'pass' | 'fail' | 'unknown'
+  /** "没通过""没测成（中枢在查的时候停了）"这样的说法（不带第几次）。 */
+  text: string
+}
+
 export interface TaskPageModel {
   task: TaskView
   stage: TaskStage | null
@@ -556,6 +566,10 @@ export interface TaskPageModel {
   pending: string | null
   /** 签收或退回失败后回填的文字（同一份待验收单才有）。 */
   decision: DecisionDraft | null
+  /** 中枢取证（add-observations-and-triage D22）：当前结果单的状态；约定里没有中枢取证时为 null。 */
+  evidence: EvidenceModel | null
+  /** 签收时确认过的取证：结果单编号 → "没通过（已确认）· 第 1 次"这样的说法。 */
+  evidence_acks: ReadonlyMap<string, string>
   error?: PageError | null
   now: number
 }
@@ -605,7 +619,7 @@ const CheckLine: FC<{ result: CheckResult }> = ({ result }) => (
         {result.outcome === 'pass'
           ? '通过'
           : result.outcome === 'pending'
-            ? '中枢正在查'
+            ? '提交时已安排检查'
             : `不通过（${result.problems.map((p) => p.message).join('；')}）`}
       </>
     )}
@@ -631,7 +645,11 @@ const Submission: FC<{
   handedOff: boolean
   /** 页面里 `#actions` 的落点：看板"去处理"先带人看到最新一份结果单。 */
   anchor?: boolean
-}> = ({ sub, spec, now, nth, names, handedOff, anchor }) => {
+  /** 这份结果单的中枢取证（只有当前那份有）。 */
+  evidence?: EvidenceModel | undefined
+  /** 签收时确认过的取证说法。 */
+  ack?: string | undefined
+}> = ({ sub, spec, now, nth, names, handedOff, anchor, evidence, ack }) => {
   const labels = new Map(spec.fields.map((f) => [f.name, f.label]))
   const state =
     sub.state === 'void'
@@ -678,11 +696,25 @@ const Submission: FC<{
           ))}
         </ul>
       ) : null}
+      {evidence ? (
+        <p
+          class="evidence"
+          data-evidence={evidence.outcome}
+          data-evidence-attempt={evidence.attempt}
+        >
+          中枢自己查：{evidence.text}（第 {evidence.attempt} 次）
+        </p>
+      ) : null}
       {sub.decision && sub.state === 'accepted' ? (
         <p class="decision" data-decision="accepted">
           签收人 <span class="who">{personLabel(sub.decision.by, names)}</span>
           {confirmationLabel(sub.decision.self_confirmed, sub.on_behalf_of === 'user')}
           {sub.decision.text ? `：${sub.decision.text}` : ''}
+        </p>
+      ) : null}
+      {ack && sub.state === 'accepted' ? (
+        <p class="decision" data-evidence-ack>
+          签收时中枢取证：{ack}
         </p>
       ) : null}
       {sub.decision && sub.state === 'returned' ? (
@@ -701,6 +733,7 @@ const checkSentence = (ch: DeliverableSpec['checks'][number]): string => {
     ? CHECKERS[ch.checker as keyof typeof CHECKERS].phase
     : 'intake'
   const prompt = typeof ch.params.prompt === 'string' ? ch.params.prompt : ''
+  if (ch.checker === 'hub_probe') return `提交后：中枢检查数据源 ${ch.params.source} 登记的地址`
   if (ch.checker === 'required_fields') return '交的时候：必填项要填齐'
   if (ch.checker === 'human_confirm') return `验收时：要本人${prompt}`
   return `${when === 'review' ? '验收时' : '交的时候'}：${checkerLabel(ch.checker)}`
@@ -1070,6 +1103,10 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
   const terminal = task.status === 'done' || task.status === 'failed' || task.status === 'cancelled'
   if (terminal || trial) return null
   const accept = model.decision?.kind === 'accept' ? model.decision : null
+  // 中枢取证只针对当前待验收的那份；不是"通过"时签收要另外勾选确认（D22）。
+  const evidence =
+    model.evidence && model.evidence.submission_id === model.pending ? model.evidence : null
+  const unverified = evidence && evidence.outcome !== 'pass' ? evidence : null
   const ret = model.decision?.kind === 'return' ? model.decision : null
   const title = actionsTitle(model)
   const expired = expiredBlock(model)
@@ -1125,10 +1162,37 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
               {accept?.text ?? ''}
             </textarea>
             <Problems list={accept?.problem ? [accept.problem] : undefined} />
+            {unverified ? (
+              <>
+                <input type="hidden" name="_evidence_attempt" value={String(unverified.attempt)} />
+                <input type="hidden" name="_evidence_outcome" value={unverified.outcome} />
+                <label class="check" data-evidence-ack-box>
+                  <input type="checkbox" name="_evidence_ack" value="yes" />
+                  中枢自己查的结果是{unverified.text}
+                  ，我仍然签收。签收后任务就会完成，即使之后检查没通过也不会自动重开。
+                </label>
+              </>
+            ) : null}
             <button type="submit" class="btn primary">
               签收
             </button>
           </form>
+          {evidence ? (
+            <form
+              method="post"
+              action={`${taskHref(task.id)}/evidence`}
+              enctype="multipart/form-data"
+              class="task-form"
+              data-form="evidence"
+            >
+              <p class="evidence-note">
+                中枢自己查：{evidence.text}（第 {evidence.attempt} 次）
+              </p>
+              <button type="submit" class="btn secondary">
+                再查一次
+              </button>
+            </form>
+          ) : null}
           <form
             method="post"
             action={`${taskHref(task.id)}/return`}
@@ -1407,6 +1471,10 @@ const Submissions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anc
               names={model.names}
               handedOff={model.voided_by_handoff.includes(sub.submission_id)}
               anchor={anchor && i === last}
+              evidence={
+                model.evidence?.submission_id === sub.submission_id ? model.evidence : undefined
+              }
+              ack={model.evidence_acks.get(sub.submission_id)}
             />
           ))
         : null}

@@ -1,0 +1,80 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/task-evidence-recheck.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+          "description": "任务 id，由中枢在创建时分配"
+        },
+        "evidence": {
+          "type": "object",
+          "properties": {
+            "submission_id": {
+              "type": "string",
+              "pattern": "^s-[0-9a-f]{16}$",
+              "description": "结果单的提交编号，由中枢在交结果时生成"
+            },
+            "attempt": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "running",
+                "pass",
+                "fail",
+                "unknown"
+              ],
+              "description": "running 正在查；pass 通过；fail 没通过；unknown 没测成"
+            },
+            "code": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "description": "取证结果码：探测结果码或 source_changed"
+                },
+                {
+                  "type": "string",
+                  "const": "interrupted"
+                }
+              ]
+            }
+          },
+          "required": [
+            "submission_id",
+            "attempt",
+            "state"
+          ],
+          "additionalProperties": false
+        },
+        "reused": {
+          "type": "boolean",
+          "description": "已有一次在途时返回当前这次，不另开"
+        }
+      },
+      "required": [
+        "task",
+        "evidence",
+        "reused"
+      ],
+      "additionalProperties": false,
+      "title": "POST /v1/tasks/:id/evidence"
+    }
+  },
+  "required": [
+    "ok",
+    "data"
+  ],
+  "additionalProperties": false
+}

@@ -68,7 +68,7 @@ export function sweepExpiredClaims(
 
 /**
  * 启动到期清扫：立即扫一次，之后每 30 秒一次（与租约清扫共用定时调度）。返回停止函数。
- * 同一次清扫里接着检查没人来领（add-bot-access D13）。两项各自独立：一项抛出的非业务异常照常报告，
+ * 同一次清扫里接着检查没人来领（add-bot-access D13），再做配置核对（add-observations-and-triage D8）。各项各自独立：一项抛出的非业务异常照常报告，
  * 不挡另一项，之后的清扫照常调度。
  */
 export function startClaimExpiry(o: {
@@ -77,11 +77,17 @@ export function startClaimExpiry(o: {
   logger?: { warn(message: string, detail?: unknown): void }
   /** 没人来领的检查；缺省为 `sweepPickupOverdue`（测试注入以计数或制造异常）。 */
   pickupOverdue?: typeof sweepPickupOverdue
+  /**
+   * 配置核对（add-observations-and-triage D8）：同步读数据源与角色文件，定时设置变了才重新登记内部规则。
+   * 调度器在清扫启动之后才建好，所以传函数，调用时再取。
+   */
+  configSync?: () => unknown
 }): () => void {
   const pickup = o.pickupOverdue ?? sweepPickupOverdue
   const steps: [string, () => unknown][] = [
     ['领取到期检查', () => sweepExpiredClaims(o.ledger, () => o.clock.now(), o.logger)],
     ['没人来领的检查', () => pickup(o.ledger, o.logger)],
+    ...(o.configSync ? [['配置核对', o.configSync] as [string, () => unknown]] : []),
   ]
   const sweep = () => {
     for (const [what, run] of steps) {

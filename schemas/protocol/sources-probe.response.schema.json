@@ -1,0 +1,73 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/sources-probe.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "fail",
+            "unknown"
+          ]
+        },
+        "code": {
+          "type": "string",
+          "description": "探测结果码：ok、http_<码>、text_missing 等（D6）"
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "http_status": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        },
+        "ref": {
+          "type": "object",
+          "properties": {
+            "lib": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$",
+              "description": "采样库标识：每次新建采样文件时随机生成；换库后旧引用一律不可用"
+            },
+            "row": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "采样在本库里的行号，不复用"
+            }
+          },
+          "required": [
+            "lib",
+            "row"
+          ],
+          "additionalProperties": false,
+          "description": "这次写下的手动采样"
+        }
+      },
+      "required": [
+        "outcome",
+        "code",
+        "duration_ms",
+        "ref"
+      ],
+      "additionalProperties": false,
+      "title": "POST /v1/sources/:id/probe"
+    }
+  },
+  "required": [
+    "ok",
+    "data"
+  ],
+  "additionalProperties": false
+}

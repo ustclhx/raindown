@@ -26,6 +26,9 @@ export const COMMAND_ACTION_MAPPINGS: readonly CommandActionMapping[] = [
   { prefix: ['raindown', 'task', 'retry'], action: 'task.retry' },
   { prefix: ['raindown', 'task', 'reply'], action: 'task.reply' },
   { prefix: ['raindown', 'task', 'respond'], action: 'task.respond' },
+  // 中枢自己去查（add-observations-and-triage D6、D22）：会让中枢按数据源登记的地址发请求。
+  { prefix: ['raindown', 'task', 'evidence'], action: 'source.manage' },
+  { prefix: ['raindown', 'source', 'probe'], action: 'source.manage' },
   { prefix: ['raindown', 'inbox', 'act'], action: 'inbox.act' },
   { prefix: ['raindown', 'kb', 'proposals', 'accept'], action: 'proposal.decide' },
   { prefix: ['raindown', 'kb', 'proposals', 'reject'], action: 'proposal.decide' },
@@ -117,6 +120,9 @@ export const RAINDOWN_TOOL_ACTIONS: Readonly<Record<string, string>> = {
   source_key_issue: 'source.manage',
   source_key_revoke: 'source.manage',
   data_put: 'data.put',
+  // 中枢自己去查（add-observations-and-triage D6、D22）：本人专用、不生成工具，识别给托管执行器的预检用。
+  source_probe: 'source.manage',
+  task_evidence_recheck: 'source.manage',
 }
 
 /**

@@ -24,9 +24,14 @@ import {
   decide,
   deliveryReportKeys,
   deliveryReportRequest,
+  type EvidenceAck,
+  evidenceAckProblem,
+  evidenceStatusOf,
+  evidenceStatusText,
   fail,
   type HandoffBasis,
   type HandoffTaskData,
+  HUB_PROBE_CHECKER,
   handoffTaskRequest,
   hideSecrets,
   invalidArgumentsFailure,
@@ -40,12 +45,15 @@ import {
   type PinnedDeliverable,
   type PolicyConfig,
   type Principal,
+  type ProbeSnapshot,
   planWake,
   policyVersion,
+  probeCriteriaDigest,
   type RegisteredSecrets,
   type RejectedAfterEnd,
   type Result,
   type RoleCreatedTask,
+  readSource,
   returnTaskRequest,
   roleActor,
   runChecks,
@@ -114,6 +122,7 @@ export type DeliveryLedger = Pick<
   | 'wakeOf'
   | 'taskEvents'
   | 'trialRun'
+  | 'evidenceAttempts'
 >
 
 /**
@@ -325,7 +334,7 @@ export function deliveryRecord(
 export function deliveryDetail(
   ledger: Pick<
     LedgerStore,
-    'taskClaims' | 'taskSubmissions' | 'pendingSubmission' | 'handoffStopClaim'
+    'taskClaims' | 'taskSubmissions' | 'pendingSubmission' | 'handoffStopClaim' | 'taskObservation'
   >,
   task: TaskView,
   opts: { forUser?: boolean; rejections?: RejectionLog } = {},
@@ -352,6 +361,22 @@ export function deliveryDetail(
     handoff,
     rejected:
       opts.forUser && opts.rejections ? opts.rejections.of(claims.map((c) => c.claim_id)) : [],
+    evidence: evidenceDetail(ledger, task),
+  }
+}
+
+/** 中枢取证的当前状态（D22）：最新结果单编号最大的那次；约定没有中枢取证或还没交结果单为 null。 */
+function evidenceDetail(
+  ledger: Pick<LedgerStore, 'taskObservation'>,
+  task: TaskView,
+): TaskDeliveryDetail['evidence'] {
+  const e = ledger.taskObservation(task.id)?.evidence
+  if (!e) return null
+  return {
+    submission_id: e.submission_id,
+    attempt: e.attempt,
+    state: e.outcome === 'pending' ? 'running' : e.outcome,
+    ...(e.code === null ? {} : { code: e.code }),
   }
 }
 
@@ -507,6 +532,77 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       )
     }
     return ok({ task, pending, input })
+  }
+
+  /** 约定副本里中枢取证所指的数据源；没有这一项为 null。 */
+  function hubProbeSourceOf(pinned: PinnedDeliverable): string | null {
+    const check = pinned.spec.checks.find((c) => c.checker === HUB_PROBE_CHECKER)
+    const source = (check?.params as { source?: unknown } | undefined)?.source
+    return typeof source === 'string' ? source : null
+  }
+
+  /**
+   * 建任务时的中枢取证快照（D22）：约定里有 hub_probe 时，所指数据源必须存在、与任务同一项目、是内部的、
+   * 带探测，否则 `invalid_deliverable`；通过时固定标识、项目、来源与探测判据摘要。没有这一项为 null。
+   */
+  async function hubProbeSnapshot(
+    name: string,
+    workspace: string,
+  ): Promise<Result<ProbeSnapshot | null>> {
+    const pinned = loadDeliverable(o.home, name, { registry, registeredSecrets })
+    // 约定本身的问题留给下面正式读取时报。
+    if (!pinned.ok) return ok(null)
+    const id = hubProbeSourceOf(pinned.data)
+    if (id === null) return ok(null)
+    const read = await readSource(o.home, id)
+    const src = read.state === 'ok' ? read.source : null
+    if (!src || src.workspace !== workspace || src.origin !== 'internal' || !src.probe) {
+      return fail(
+        'failure',
+        'invalid_deliverable',
+        `交付约定 ${name} 的中枢取证指向数据源 ${id}，它必须是同一项目里内部的、登记了探测地址的数据源`,
+        { problems: [{ path: 'checks', message: '取证的数据源必须是同一项目里内部的、带探测的' }] },
+      )
+    }
+    return ok({
+      id: src.id,
+      workspace: src.workspace,
+      origin: 'internal',
+      criteria: probeCriteriaDigest(src.probe),
+    })
+  }
+
+  /** 签收时的取证门槛（D22）：返回 400 / 409 或通过。 */
+  function evidenceGate(
+    task: DeliveryTaskView,
+    submissionId: string,
+    ack: EvidenceAck | undefined,
+  ): Result<null> {
+    const hubProbe = hubProbeSourceOf(task.deliverable) !== null
+    const status = hubProbe
+      ? evidenceStatusOf(ledger.evidenceAttempts(task.id), submissionId)
+      : null
+    const problem = evidenceAckProblem({ hub_probe: hubProbe, status, ack })
+    if (problem === null) return ok(null)
+    if (problem === 'not_allowed') {
+      return fail(
+        'usage',
+        'invalid_arguments',
+        hubProbe
+          ? '中枢取证已经通过，签收不需要另外确认；去掉取证确认再签收'
+          : '这张任务没有中枢取证，签收不需要取证确认；去掉取证确认再签收',
+        { field: 'evidence_ack' },
+      )
+    }
+    const shown = status ? evidenceStatusText(status) : '还没查'
+    return fail(
+      'failure',
+      'evidence_not_passed',
+      problem === 'changed'
+        ? `中枢取证的状态变了，现在是${shown}；请刷新后再确认`
+        : `中枢自己查的结果是${shown}，要签收请先确认：命令行加 --accept-unverified --evidence-attempt ${status?.attempt ?? 1} --evidence-outcome ${status?.outcome ?? 'pending'}，网页上勾选确认`,
+      status ? { attempt: status.attempt, outcome: status.outcome } : undefined,
+    )
   }
 
   function decided(id: string, submissionId: string): Result<DecideTaskData> {
@@ -717,6 +813,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const policy = loadedPolicy.ok
         ? loadedPolicy.data
         : (o.policy?.current?.() ?? { rules: [], version: policyVersion([]) })
+      // 中枢取证（add-observations-and-triage D22）：约定里有 hub_probe 时现读它所指的数据源，核对后固定快照。
+      const probeSnapshot = await hubProbeSnapshot(contract.deliverable, contract.workspace)
+      if (!probeSnapshot.ok) return probeSnapshot
       // 指派目标放在最后一次异步读取：读到的就是写入前的角色文件，叫醒计划也按它算（add-bot-access D8）。
       let assigned: Principal | null = null
       if (contract.assignee !== undefined) {
@@ -753,6 +852,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         registeredSecrets,
       })
       if (!pinned.ok) return pinned
+      // 写入前的约定副本与上面读数据源时看到的取证设置要一致（中途改了约定就请重试）。
+      if (hubProbeSourceOf(pinned.data) !== (probeSnapshot.data?.id ?? null)) {
+        return fail('retryable', 'hub_busy', '交付约定刚被改过，请重试一次')
+      }
 
       let id = newTaskId(now())
       for (let i = 0; ledger.getTask(id) !== null; i++) {
@@ -784,6 +887,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
               matched_rules: auditRules(decided.matched_rules),
             },
             deliverable: pinned.data,
+            ...(probeSnapshot.data ? { probe_snapshot: probeSnapshot.data } : {}),
             ...(wakePlan ? { wake_plan: wakePlan } : {}),
           },
         },
@@ -1107,6 +1211,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const { task, pending, input } = checked.data
       const note = input.note
       const signer = callerActor(opts.caller)
+      // 取证没通过时签收要另外确认（D22）：网页、接口、命令行都经这里，与账本校验用同一个判断函数。
+      const gate = evidenceGate(task, pending.submission_id, input.evidence_ack)
+      if (!gate.ok) return gate
       const written = ledger.append(
         {
           type: 'task.accepted',
@@ -1117,6 +1224,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
             // 本人确认由中枢按身份推导，调用方不能指定（D12）：提交人或代交对象是签收人。
             self_confirmed: pending.submitted_by === signer || pending.on_behalf_of === signer,
             ...(note === undefined ? {} : { note }),
+            ...(input.evidence_ack === undefined ? {} : { evidence_ack: input.evidence_ack }),
           },
         },
         { actor: signer },

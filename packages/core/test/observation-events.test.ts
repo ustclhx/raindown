@@ -202,7 +202,7 @@ describe('已有事件的扩展字段（D12、D14、D22）', () => {
     expect(checkResult.safeParse({ ...pending, checker: 'human_confirm' }).success).toBe(false)
   })
 
-  test('中枢取证检查器的写法只有数据源标识；本节的约定加载器不接受它', () => {
+  test('中枢取证检查器的写法只有数据源标识；约定加载器接受它，但不接受地址、也不接受两项', () => {
     expect(
       hubProbeCheckSpec.safeParse({ checker: 'hub_probe', params: { source: 'site' } }).success,
     ).toBe(true)
@@ -212,16 +212,18 @@ describe('已有事件的扩展字段（D12、D14、D22）', () => {
         params: { source: 'site', url: 'https://x' },
       }).success,
     ).toBe(false)
-    expect(Object.hasOwn(CHECKERS, HUB_PROBE_CHECKER)).toBe(false)
-    const r = checkDeliverableSpec(
-      {
-        title: '测试',
-        fields: [{ name: 'output', label: '产出', type: 'text' }],
-        checks: [{ checker: 'hub_probe', params: { source: 'site' } }],
-      },
-      { registeredSecrets: NO_REGISTERED_SECRETS },
-    )
-    expect(r.ok).toBe(false)
+    // 第 3 节起登记进检查器表（D22）；地址只能来自数据源文件。
+    expect(Object.hasOwn(CHECKERS, HUB_PROBE_CHECKER)).toBe(true)
+    const spec = (checks: unknown[]) =>
+      checkDeliverableSpec(
+        { title: '测试', fields: [{ name: 'output', label: '产出', type: 'text' }], checks },
+        { registeredSecrets: NO_REGISTERED_SECRETS },
+      )
+    const one = { checker: 'hub_probe', params: { source: 'site' } }
+    expect(spec([one]).ok).toBe(true)
+    const withUrl = spec([{ checker: 'hub_probe', params: { source: 'site', url: 'https://x' } }])
+    expect(withUrl.ok).toBe(false)
+    expect(spec([one, { checker: 'hub_probe', params: { source: 'other' } }]).ok).toBe(false)
   })
 })
 
@@ -252,9 +254,9 @@ describe('13 个错误码（D17）', () => {
 })
 
 describe('预期表（D17 里还没挂载的接口）', () => {
-  test('8 行（第 2 节挂了 9 个）、都不在 ENDPOINTS；每行有请求或响应模式与错误码，错误码都登记过', () => {
+  test('6 行（第 2 节挂了 9 个，第 3 节挂了再探一次与再查一次）、都不在 ENDPOINTS；每行有请求或响应模式与错误码，错误码都登记过', () => {
     const names = Object.keys(PENDING_ENDPOINTS)
-    expect(names).toHaveLength(8)
+    expect(names).toHaveLength(6)
     expect(names.filter((n) => Object.hasOwn(ENDPOINTS, n))).toEqual([])
     for (const [name, def] of Object.entries(PENDING_ENDPOINTS)) {
       expect(`${name} ${def.method === 'GET' || def.method === 'POST'}`).toBe(`${name} true`)
@@ -264,6 +266,8 @@ describe('预期表（D17 里还没挂载的接口）', () => {
     const used = new Set<string>(Object.values(PENDING_ENDPOINTS).flatMap((d) => [...d.errors]))
     const elsewhere = ['readonly_task', 'review_conflict', 'group_busy', 'evidence_not_passed']
     elsewhere.push('source_not_writable', 'source_in_use')
+    // probe_not_configured 与 invalid_data_source 也由已挂载的再探一次返回。
+    elsewhere.push('probe_not_configured', 'invalid_data_source')
     expect(OBSERVATION_ERROR_CODES.filter((c) => !used.has(c) && !elsewhere.includes(c))).toEqual(
       [],
     )
@@ -326,7 +330,7 @@ describe('预期表（D17 里还没挂载的接口）', () => {
     expect(
       P['reports-daily'].request.safeParse({ date: '2026-12-20', today: 'true' }).success,
     ).toBe(false)
-    expect(P['task-evidence-recheck'].request.safeParse({}).success).toBe(true)
+    expect(ENDPOINTS['task-evidence-recheck'].request.safeParse({}).success).toBe(true)
     // 收数据与建议的请求都不接受来源标记：只由中枢计算。
     expect(
       P['suggestions-create'].request.safeParse({
@@ -378,7 +382,7 @@ describe('预期表（D17 里还没挂载的接口）', () => {
       }).success,
     ).toBe(false)
     expect(
-      P['sources-probe'].response.safeParse({
+      ENDPOINTS['sources-probe'].response.safeParse({
         outcome: 'ok',
         code: 'timeout',
         duration_ms: 30,
@@ -391,14 +395,14 @@ describe('预期表（D17 里还没挂载的接口）', () => {
       true,
     )
     expect(
-      P['task-evidence-recheck'].response.safeParse({
+      ENDPOINTS['task-evidence-recheck'].response.safeParse({
         task: 't-20261221-080000-abc123',
         evidence: { submission_id: 's-0123456789abcdef', attempt: 2, state: 'running' },
         reused: false,
       }).success,
     ).toBe(true)
     expect(
-      P['sources-probe'].response.safeParse({
+      ENDPOINTS['sources-probe'].response.safeParse({
         outcome: 'fail',
         code: 'http_503',
         duration_ms: 30,
@@ -407,7 +411,7 @@ describe('预期表（D17 里还没挂载的接口）', () => {
       }).success,
     ).toBe(true)
     expect(
-      P['sources-probe'].response.safeParse({
+      ENDPOINTS['sources-probe'].response.safeParse({
         outcome: 'fail',
         code: 'nope',
         duration_ms: 30,

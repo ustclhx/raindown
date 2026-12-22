@@ -55,6 +55,7 @@ const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   'POST /ui/tasks/:id/submit',
   'POST /ui/tasks/:id/reply',
   'POST /ui/tasks/:id/accept',
+  'POST /ui/tasks/:id/evidence',
   'POST /ui/tasks/:id/return',
   'POST /ui/tasks/:id/cancel',
   // 角色领取（add-role-claims 第 10A 节，D15）
@@ -242,12 +243,12 @@ describe('挂载守卫', () => {
     expect(
       pendingTableProblems(ENDPOINTS, PENDING_ENDPOINTS, GUARD_TABLE, PENDING_GUARD_TABLE),
     ).toEqual([])
-    expect(Object.keys(PENDING_ENDPOINTS)).toHaveLength(8)
+    expect(Object.keys(PENDING_ENDPOINTS)).toHaveLength(6)
     // 一行同时放进 ENDPOINTS 与预期表。
-    const both = { ...ENDPOINTS, 'sources-probe': PENDING_ENDPOINTS['sources-probe'] }
+    const both = { ...ENDPOINTS, 'suggestions-create': PENDING_ENDPOINTS['suggestions-create'] }
     expect(pendingTableProblems(both, PENDING_ENDPOINTS, GUARD_TABLE, PENDING_GUARD_TABLE)).toEqual(
       [
-        '接口 sources-probe 同时在 ENDPOINTS 和 PENDING_ENDPOINTS：已经挂载的话，把它从 PENDING_ENDPOINTS 挪进 ENDPOINTS、把 PENDING_GUARD_TABLE 的同名行挪进 GUARD_TABLE，再运行 bun run schemas:gen；没挂载就从 ENDPOINTS 删掉',
+        '接口 suggestions-create 同时在 ENDPOINTS 和 PENDING_ENDPOINTS：已经挂载的话，把它从 PENDING_ENDPOINTS 挪进 ENDPOINTS、把 PENDING_GUARD_TABLE 的同名行挪进 GUARD_TABLE，再运行 bun run schemas:gen；没挂载就从 ENDPOINTS 删掉',
       ],
     )
     // 守卫期望同时放进两张守卫表。

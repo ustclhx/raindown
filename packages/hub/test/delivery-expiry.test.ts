@@ -384,13 +384,13 @@ describe('定时检查', () => {
     const warned: string[] = []
     const timers = createEvery(clock, { warn: (m: string) => warned.push(m) })
     let runs = 0
-    timers.every(1000, '测试任务', () => {
+    timers.every(1000, '到期清扫', () => {
       runs++
       if (runs === 2) throw new Error('炸了')
     })
     for (let i = 0; i < 3; i++) scheduled.at(-1)?.fn()
     expect(runs).toBe(3)
-    expect(warned).toEqual(['测试任务失败'])
+    expect(warned).toEqual(['到期清扫失败'])
     timers.stop()
     expect(scheduled.at(-1)?.cancelled).toBe(true)
   })

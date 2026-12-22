@@ -92,6 +92,8 @@ const USER_ONLY_WHAT: Partial<Record<EndpointName, string>> = {
   'tasks-reply': '回复卡住的任务',
   'tasks-unsubscribe': '取消 PR 订阅',
   'tasks-handoff': '换手',
+  'task-evidence-recheck': '让中枢再查一次',
+  'sources-probe': '再探一次',
 }
 
 /**

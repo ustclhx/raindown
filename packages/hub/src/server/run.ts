@@ -40,6 +40,7 @@ import type { ChannelSpec } from '../channels/types.ts'
 import { type ObservationsStore, observationsPath, openObservations } from '../data/observations.ts'
 import { createDataRoutes } from '../data/routes.ts'
 import { createSourceService } from '../data/sources.ts'
+import { createEvidenceService, type EvidenceService } from '../delivery/evidence.ts'
 import { startClaimExpiry } from '../delivery/expiry.ts'
 import { createDeliveryRoutes } from '../delivery/routes.ts'
 import { createDeliveryService, createRejectionLog } from '../delivery/service.ts'
@@ -74,7 +75,10 @@ import { callerFrom } from '../principals/caller.ts'
 import { createPrincipalRoutes } from '../principals/routes.ts'
 import { createPrincipalService } from '../principals/service.ts'
 import { createTrialService } from '../principals/trial.ts'
+import { createProbeRoutes } from '../probe/routes.ts'
+import { createProbeService, type ProbeService } from '../probe/service.ts'
 import { createScheduler, type Scheduler } from '../scheduler/index.ts'
+import { type ConfigSync, createConfigSync } from '../scheduling/config-sync.ts'
 import { redactingLogger } from '../secrets/logger.ts'
 import { SecretRedactor } from '../secrets/redactor.ts'
 import { createHubSecrets, type HubSecretsOptions } from '../secrets/service.ts'
@@ -128,6 +132,15 @@ export interface RunHubOptions
       'home' | 'env' | 'httpTimeoutMs' | 'commandTimeoutMs' | 'killGraceMs' | 'principals'
     >
   > & { pickupOverdue?: Parameters<typeof startClaimExpiry>[0]['pickupOverdue'] }
+  /**
+   * 探测与中枢取证的注入点（测试用，add-observations-and-triage 第 3 节）：替换发请求的那一步、缩短超时、
+   * 控制延后的第 1 次取证。生产不传。
+   */
+  probe?: Partial<Pick<Parameters<typeof createProbeService>[0], 'transport' | 'timeoutMs'>> & {
+    defer?: (fn: () => void) => void
+    /** 拿到中枢里的探测与取证服务（测试等它们清空）。 */
+    onReady?: (s: { probes: ProbeService; evidence: EvidenceService }) => void
+  }
   /** 收件箱的注入点（测试用）。 */
   inbox?: {
     /** 是否监听 config/inbox.yaml 与提案目录，默认 true。 */
@@ -182,6 +195,13 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
    * 回收完在途叫醒之后其余部分才停、最后关账本。
    */
   let wake: WakeService | undefined
+  /**
+   * 探测与中枢取证（add-observations-and-triage D6、D22）：账本打开后建好；停止时取消在途探测（被取消的不写）。
+   */
+  let probes: ProbeService | undefined
+  let evidence: EvidenceService | undefined
+  /** 配置核对（D8）：调度器建好后登记 `probe:`，之后 30 秒清扫里每次核对。 */
+  let configSync: ConfigSync | undefined
   /** 换手或到期后旧领取被拒的计数（D11）：交付服务记、任务详情读，只在内存里。 */
   const rejections = createRejectionLog()
   const startedAt = clock.now()
@@ -315,6 +335,27 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         ...(readPrincipal ? { principals: readPrincipal } : {}),
       })
       wake.start()
+      probes = createProbeService({
+        home: options.home,
+        observations: () => observations ?? null,
+        secret: (path) => {
+          const r = secrets.resolve(`secret://${path}`)
+          return r.missing.length === 0 ? r.value : null
+        },
+        now: () => clock.now(),
+        logger,
+        ...(options.probe?.transport ? { transport: options.probe.transport } : {}),
+        ...(options.probe?.timeoutMs === undefined ? {} : { timeoutMs: options.probe.timeoutMs }),
+      })
+      // 取证：账本打开后立即订阅结果单，接口开始接请求之前就位。
+      evidence = createEvidenceService({
+        ledger,
+        probes,
+        logger,
+        ...(options.probe?.defer ? { defer: options.probe.defer } : {}),
+      })
+      evidence.start()
+      options.probe?.onReady?.({ probes, evidence })
       return ledger
     },
     routes: (_ledger, { tokens }) => {
@@ -482,6 +523,10 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         store: activeObservations,
         readsExternal,
         now: () => clock.now(),
+        // 官方写入后立即核对探测定时（D8）：调度器还没建好时由启动时的那次核对补上。
+        onWritten: () => {
+          configSync?.sync()
+        },
       })
       const mount = [
         { path: '/', app: status },
@@ -498,7 +543,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         },
         { path: '/', app: createPrincipalRoutes(principals, trials) },
         { path: '/', app: createTaskRoutes({ ledger, tasks, logger }) },
-        { path: '/', app: createDeliveryRoutes(delivery, ledger) },
+        { path: '/', app: createDeliveryRoutes(delivery, ledger, evidence) },
+        ...(probes ? [{ path: '/', app: createProbeRoutes(probes) }] : []),
         {
           path: '/',
           app: createWorkerReportRoutes({ ledger, delivery, now: () => clock.now() }),
@@ -549,6 +595,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
               delivery,
               registeredSecrets: knownSecretRedactor(redactor.redact),
               rejections,
+              // 再查一次（add-observations-and-triage D22）：与接口同一个取证服务。
+              ...(evidence ? { evidence } : {}),
             },
             // 角色页（add-role-claims 10A）：与 /v1 的角色接口共用同一份角色服务与试单服务。
             // 网页的试一次叫醒与缺少密钥的提示（add-bot-access 第 6 节）：与接口同一个发送入口、同一个诊断。
@@ -578,7 +626,11 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
     },
     onStop: async () => {
       // 叫醒最先停（D11）：停订阅、丢弃待发、取消在途地址请求、整组结束在途命令，之后才停其余部分、关账本。
-      await wake?.stop()
+      const stoppingWake = wake?.stop()
+      // 探测与取证：停订阅、取消在途请求（被取消的那次不写结果，D6、D22）。
+      evidence?.stop()
+      probes?.stop()
+      await stoppingWake
       await policiesService?.stop()
       await existingPr?.stop()
       await prWatcher?.stop()
@@ -592,9 +644,9 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       stopClaimExpiry?.()
       protocol?.stop()
       stopWatch?.()
-      secrets.close()
       observations?.close()
       observations = undefined
+      secrets.close()
       // 账本写入端的 redact 仍直接持有名单；这里只撤下 core 正则之前的全局名单。
       unregister()
     },
@@ -651,6 +703,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
     clock,
     logger,
     ...(options.wake?.pickupOverdue ? { pickupOverdue: options.wake.pickupOverdue } : {}),
+    configSync: () => configSync?.sync(),
   })
   scheduler = await createScheduler({
     ledger,
@@ -663,6 +716,11 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
     { id: 'data:purge', cron: '7 * * * *', onFire: () => purgeObservations() },
   ])
   if (!dataRules.ok) logger.warn('采样定时清除没有登记上', dataRules.error)
+  // 配置核对（D8）：启动时登记一次 `probe:`，之后在 30 秒清扫里核对，变了才重新登记。
+  if (probes) {
+    configSync = createConfigSync({ scheduler, groups: [probes.rules], logger })
+    configSync.sync()
+  }
   const activeLedger = ledger
   // 代回复先于唤醒调度器与收件箱启动：判定中的卡住要先挡住推送，调度器的 onReplyUnavailable 要能转交。
   delegation?.start()

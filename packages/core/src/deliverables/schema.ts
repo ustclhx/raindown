@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { sourceId } from '../sources/schema.ts'
 
 /**
  * 交付约定（`config/deliverables/<名字>.yaml`，add-delivery-tasks D2）的文件格式。
@@ -148,7 +149,7 @@ export const deliverableCheckSpec = z.strictObject({
   checker: z
     .string()
     .regex(CHECKER_ID_RE, '检查器名只能由小写字母开头，包含小写字母、数字和 `_`')
-    .meta({ description: '检查器登记名：required_fields 或 human_confirm' }),
+    .meta({ description: '检查器登记名：required_fields、human_confirm 或 hub_probe' }),
   params: z
     .preprocess(
       (raw, ctx) => {
@@ -188,6 +189,18 @@ export const humanConfirmParams = z
       }),
   })
   .meta({ description: 'human_confirm 的参数' })
+
+/**
+ * 中枢取证（`hub_probe`）的参数（add-observations-and-triage D22）：只有一个数据源标识，不能写地址。
+ * 数据源要在建任务时存在、与任务同一项目、是内部的、带探测。
+ */
+export const hubProbeParams = z
+  .strictObject({
+    source: sourceId.meta({
+      description: '中枢去查的数据源：同一项目里内部的、登记了探测地址的数据源标识',
+    }),
+  })
+  .meta({ description: 'hub_probe 的参数：只有数据源标识' })
 
 export const deliverableObservation = z
   .strictObject({
@@ -306,4 +319,6 @@ export const checkOutcome = z.discriminatedUnion('outcome', [
   z.strictObject({ outcome: z.literal('fail'), problems: z.array(sheetProblem).min(1) }),
   /** 只有 review 检查器会给。 */
   z.strictObject({ outcome: z.literal('needs_human'), prompt: z.string() }),
+  /** 只有中枢取证会给：结果单入账时还在路上，结果另记（add-observations-and-triage D22）。 */
+  z.strictObject({ outcome: z.literal('pending') }),
 ])

@@ -338,8 +338,10 @@ describe('交付任务的接口登记（D8、D12、D13）', () => {
       'source-keys-revoke',
       'sources-add',
       'sources-edit',
+      'sources-probe',
       'sources-remove',
       'sources-show',
+      'task-evidence-recheck',
       'tasks-accept',
       'tasks-handoff',
       'tasks-reply',
@@ -407,6 +409,7 @@ describe('交付任务的接口登记（D8、D12、D13）', () => {
       record: { handled_by: null, handled_active: false, submitted: null, signed: null },
       handoff: null,
       rejected: [],
+      evidence: null,
     }
     const detail = showTaskData.shape.delivery
     expect(ok(detail, null)).toBe(true)

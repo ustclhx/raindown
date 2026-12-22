@@ -158,3 +158,38 @@ export async function listSources(
   }
   return { dir, entries }
 }
+
+/** 一个探测数据源的计划：标识与间隔（配置核对用，tasks 3.6）。 */
+export interface ProbeSchedule {
+  id: string
+  every_minutes: number
+}
+
+/**
+ * 同步读出全部带探测的数据源的间隔（D8 配置核对：启动、官方写入后、30 秒清扫里同步读，
+ * 不会有慢的旧读覆盖新的）。只按文件格式核对；项目是否存在等在每次探测出发时现读现查，
+ * 不满足的那次不探。文件不合法、是链接或目录的都不登记。
+ */
+export function readProbeSchedulesSync(home: string): ProbeSchedule[] {
+  const dir = inspectSourcesDir(home)
+  if (dir.state !== 'ok') return []
+  const out: ProbeSchedule[] = []
+  for (const file of readdirSync(dir.path).sort()) {
+    if (!file.endsWith('.yaml') || file.startsWith('.')) continue
+    const id = file.slice(0, -'.yaml'.length)
+    if (sourceIdProblems(id).length > 0) continue
+    let read: ReturnType<typeof readRegularFile>
+    try {
+      read = readRegularFile(join(dir.path, file), SOURCE_FILE_MAX_BYTES)
+    } catch {
+      continue
+    }
+    if (read.kind !== 'text') continue
+    const yaml = parseYaml(read.text, '数据源文件')
+    if (!yaml.ok) continue
+    const parsed = sourceFile.safeParse(yaml.value)
+    if (!parsed.success || parsed.data.probe === undefined) continue
+    out.push({ id, every_minutes: parsed.data.probe.every_minutes })
+  }
+  return out
+}
