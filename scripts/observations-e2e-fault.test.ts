@@ -33,7 +33,7 @@ const STEP = 5 * MIN
 const BREAK = process.env.RAINDOWN_E2E_BREAK === '1'
 const leak = (kind: 'key' | 'sample' | 'body', value: string) => {
   const file = process.env.RAINDOWN_E2E_LEAK_FILE
-  if (file) appendFileSync(file, `${kind} ${value}\n`)
+  if (BREAK && file) appendFileSync(file, `${kind} ${value}\n`)
 }
 const count = <T>(xs: T[], p: (x: T) => boolean) => xs.filter(p).length
 const rule = (id: string, source: string, n: number) =>
@@ -121,7 +121,12 @@ describe('验收 2：同一故障 100 次 = 1 张，跨重启', () => {
 
     // 前 50 次计划探测（10:00 起每 5 分钟一次）。
     await w.steps(1000, 1, 1)
-    await w.steps(STEP, 49, 1)
+    await w.steps(STEP, 1, 1)
+    expect((await siteEvents()).length).toBe(0)
+    await w.steps(STEP, 1, 1)
+    expect((await siteEvents()).filter((e) => e.type === 'task.created').length).toBe(1)
+    await waitFor('重启前已经叫醒', () => w.rx.count('triage-bot') >= 1 || undefined)
+    await w.steps(STEP, 47, 1)
     const failsBefore = (await w.samples('site')).filter((s) => s.status === 'fail').length
     const beforeStop = await monitorStates()
     expect([failsBefore, beforeStop.length]).toEqual([50, 1])
@@ -130,9 +135,9 @@ describe('验收 2：同一故障 100 次 = 1 张，跨重启', () => {
     const duringStop = (await w.samples('site')).length
     w.now += 30_000
     await w.start()
-    expect(await monitorStates()).toEqual(beforeStop)
+    expect(JSON.stringify(await monitorStates()) === JSON.stringify(beforeStop)).toBe(true)
     expect((await w.samples('site')).length).toBe(duringStop)
-    await w.steps(STEP, 1, 1)
+    await w.steps(STEP - 30_000, 1, 1)
     // 重启后第一次真实的 503 单独记：它是第 51 次，仍保持同一张。
     const firstAfter = (await w.samples('site')).at(-1)
     expect([firstAfter?.status, (await w.samples('site')).length]).toEqual(['fail', 51])
@@ -149,8 +154,8 @@ describe('验收 2：同一故障 100 次 = 1 张，跨重启', () => {
       count(ev, (e) => e.type === 'task.observed'),
     ]).toEqual([100, 1, 1, 0, 0])
     // 第 3 次开的：越线事件引用的最后一条采样就是第 3 条失败采样。
+    expect(fails.every((s, i) => s.received_at === T0 + i * STEP)).toBe(true)
     expect(crossed[0]?.payload.bound.row).toBe(fails[2]?.id)
-    await waitFor('triage-bot 被叫醒', () => (w.rx.count('triage-bot') >= 1 ? true : undefined))
     await w.settle()
     expect(w.rx.count('triage-bot')).toBe(1)
 
@@ -169,6 +174,7 @@ describe('验收 2：同一故障 100 次 = 1 张，跨重启', () => {
     ]).toEqual([1, 1, 1, 1, ['recovered', 'crossed']])
 
     // 推送规则 n=1：对象 a、b 各坏一次，1 张任务、1 次 opened、1 次 attached。
+    expect(w.rx.count('triage-bot')).toBe(1)
     const before = await w.seq()
     for (const subject of ['a', 'b']) {
       const r = await w.api('POST', '/v1/data/orders', { samples: [{ subject, status: 'fail' }] })
@@ -186,7 +192,9 @@ describe('验收 2：同一故障 100 次 = 1 张，跨重启', () => {
       new Set(ev3.filter((e) => e.type === 'observation.crossed').map((e) => e.payload.task)).size,
     ]).toEqual([1, 1, 1, 1])
     expect(await noModelCalls(w)).toBe(true)
+    await waitFor('第二条规则也已叫醒', () => w.rx.count('triage-bot') >= 2 || undefined)
     await w.stop()
+    expect(w.rx.count('triage-bot')).toBe(2)
   }, 120_000)
 })
 
@@ -236,7 +244,7 @@ describe('验收 3：伪造的内部来源改不了来源', () => {
     const keyFile = String(issued.json?.data?.credential_file ?? '')
     expect([issued.code, existsSync(keyFile)]).toEqual([0, true])
     const key = readFileSync(keyFile, 'utf8').trim()
-    leak('key', key)
+    expect(key.length >= 8).toBe(true)
     const push = async (source: string, body: unknown, headers: Record<string, string> = {}) => {
       const res = await fetch(`http://127.0.0.1:${w.port}/v1/data/${source}`, {
         method: 'POST',
@@ -264,10 +272,15 @@ describe('验收 3：伪造的内部来源改不了来源', () => {
       { 'X-Raindown-Origin': 'internal' },
     )
     const after2 = await rows()
-    expect([r2.status, after2.map((r) => [r.source, r.origin, r.writer])]).toEqual([
-      200,
-      [['feed', BREAK ? 'internal' : 'external', 'key']],
-    ])
+    const valid =
+      r2.status === 200 &&
+      after2.length === 1 &&
+      after2[0]?.source === 'feed' &&
+      after2[0]?.origin === 'external' &&
+      after2[0]?.writer === 'key'
+    expect(valid).toBe(true)
+    leak('key', key)
+    if (BREAK) expect(valid).toBe(false)
     const q = await w.api('GET', '/v1/data/feed')
     expect([
       q.status,
@@ -333,7 +346,6 @@ describe('验收 6：到期被清、账本与知识库无原文', () => {
     w = await createWorld(T0)
     // 响应体里带独立标记的靶子：探测要求回的内容含这个标记，结果"命中"就证明读取器真的收到了它。
     const bodyMark = marker('body')
-    leak('body', bodyMark)
     page = await target(200, bodyMark)
     await w.start()
     const paths = raindownPaths(w.home)
@@ -384,59 +396,89 @@ describe('验收 6：到期被清、账本与知识库无原文', () => {
       [true],
     ])
     const mark = marker('retain')
-    leak('sample', mark)
     const put = await w.api('POST', '/v1/data/news', {
       samples: [{ subject: 'front', text: `${mark} 原文`, fields: { note: `${mark} 字段` } }],
     })
     expect(put.status).toBe(200)
     // 正向对照：到期前主文件或预写日志里能找到标记串。
-    expect(contains(obsFile, mark) || contains(`${obsFile}-wal`, mark)).toBe(!BREAK)
+    const present = contains(obsFile, mark) || contains(`${obsFile}-wal`, mark)
+    expect(present).toBe(true)
+    leak('body', bodyMark)
+    leak('sample', mark)
+    if (BREAK) expect(present).toBe(false)
+    const readable = await w.api('GET', '/v1/data/news')
+    expect([
+      readable.status,
+      readable.body?.data?.samples?.length,
+      readable.text.includes(mark),
+    ]).toEqual([200, 1, true])
     // 账本全部事件、账本文件与预写日志、账本备份、brain/、raw/、中枢日志里都没有。
     const backups = async () =>
       (await w.events())
         .filter((e) => e.type === 'hub.backup_done')
         .map((e) => ({ seq: e.seq, file: join(w.home, String(e.payload.path)) }))
     expect((await backups()).length > 0).toBe(true)
-    const nowhere = async () =>
-      !JSON.stringify(await w.events()).includes(mark) &&
-      !contains(paths.ledgerDb, mark) &&
-      !contains(`${paths.ledgerDb}-wal`, mark) &&
-      !(await backups()).some((b) => contains(b.file, mark)) &&
-      !contains(paths.brain, mark) &&
-      !contains(paths.raw, mark) &&
-      !w.hubLog().includes(mark) &&
-      !JSON.stringify(await w.events()).includes(page.mark) &&
-      !contains(paths.ledgerDb, page.mark) &&
-      !contains(paths.brain, page.mark) &&
-      !contains(paths.raw, page.mark) &&
-      !w.hubLog().includes(page.mark)
+    const nowhere = async (...extra: string[]) => {
+      const events = JSON.stringify(await w.events())
+      const files = [
+        paths.ledgerDb,
+        `${paths.ledgerDb}-wal`,
+        paths.brain,
+        paths.raw,
+        ...(await backups()).map((b) => b.file),
+      ]
+      return [mark, page.mark, ...extra].every(
+        (value) =>
+          !events.includes(value) &&
+          !w.hubLog().includes(value) &&
+          !files.some((file) => contains(file, value)),
+      )
+    }
     expect(await nowhere()).toBe(true)
 
-    // 推进 2 天加 1 小时：查数据查不到。
-    await w.advance(2 * DAY + HOUR)
+    // 10:00 到期，10:07 才物理清除。先证明底表仍有行而查询已不返回。
+    await w.advance(DAY)
+    await waitFor('采样还在时已做下一份备份', async () => (await backups()).length > 1 || undefined)
+    expect((await backups()).every((b) => existsSync(b.file)) && (await nowhere())).toBe(true)
+    await w.advance(DAY + MIN)
+    expect(
+      (await w.sampleRows("SELECT id FROM samples WHERE source='news' AND expires_at <= ?", w.now))
+        .length,
+    ).toBe(1)
+    const expired = await w.api('GET', '/v1/data/news')
+    expect([
+      expired.status,
+      expired.body?.data?.samples?.length,
+      expired.text.includes(mark),
+    ]).toEqual([200, 0, false])
+    await w.advance(HOUR - MIN)
     const q = await w.api('GET', '/v1/data/news')
     expect([q.status, q.body?.data?.samples?.length]).toEqual([200, 0])
     // 下一次定时清除（每小时第 7 分钟）成功截断后，主文件与预写日志里都找不到。
     const atMinute = new Date(w.now).getUTCMinutes()
     await w.advance((((7 - atMinute + 60) % 60) + 1) * MIN)
     await waitFor('清除并截断', () =>
-      !contains(obsFile, mark) && !contains(`${obsFile}-wal`, mark) ? true : undefined,
+      !contains(obsFile, mark) &&
+      (!existsSync(`${obsFile}-wal`) || statSync(`${obsFile}-wal`).size === 0)
+        ? true
+        : undefined,
     )
     expect(await nowhere()).toBe(true)
 
     // 停机跨过到期再启动：监听前就清掉了（底表里已没有这一行，不靠读时过滤）。
     const mark2 = marker('restart')
-    leak('sample', mark2)
     expect(
       (await w.api('POST', '/v1/data/news', { samples: [{ text: `${mark2} 原文` }] })).status,
     ).toBe(200)
     expect((await w.sampleRows('SELECT id FROM samples WHERE source = ?', 'news')).length).toBe(1)
     await w.stop()
+    expect(contains(obsFile, mark2) || contains(`${obsFile}-wal`, mark2)).toBe(true)
     w.now += 2 * DAY + HOUR
-    await w.start()
+    await w.start({ checkExpiry: true })
     expect((await w.sampleRows('SELECT id FROM samples WHERE source = ?', 'news')).length).toBe(0)
 
     // 备份文件存在、能打开、含一条已知账本事件（最近一次备份之前的那条启动事件）。
+    expect(await nowhere(mark2)).toBe(true)
     const latest = (await backups()).at(-1)
     const known = (await w.events()).find(
       (e) => e.type === 'hub.started' && e.seq < (latest?.seq ?? 0),
@@ -452,5 +494,6 @@ describe('验收 6：到期被清、账本与知识库无原文', () => {
       db.close()
     }
     await w.stop()
+    expect(await nowhere(mark2)).toBe(true)
   }, 120_000)
 })

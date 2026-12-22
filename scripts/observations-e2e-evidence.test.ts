@@ -125,7 +125,7 @@ describe('补充 B：中枢取证', () => {
       ),
     ])
     const seqStart = await w.seq()
-    const rowsStart = (await w.samples('site')).length
+    const rowsStart = (await w.sampleRows('SELECT id FROM samples')).length
 
     /** aa 领一张取证任务并交"已恢复"；返回任务、结果单编号与回执状态。 */
     const submit = async (
@@ -286,8 +286,9 @@ describe('补充 B：中枢取证', () => {
     await w.stop()
     await w.start({ holdEvidence: true })
     ts.status(503)
+    const beforeP = ts.arrived()
     const P = await submit()
-    expect(P.status).toBe(200)
+    expect([P.status, ts.arrived()]).toEqual([200, beforeP])
     await w.stop()
     const arrivedBefore = ts.arrived()
     await w.start()
@@ -327,17 +328,23 @@ describe('补充 B：中枢取证', () => {
       code: interrupted,
     })
     expect(ts.arrived()).toBe(arrivedQ)
+    const shownQ = await w.rd(['task', 'show', Q.id], { json: false })
+    const pageQ = await (await webSession(w)).get(`/ui/tasks/${Q.id}`)
+    expect([
+      shownQ.out.includes('没测成（中枢在查的时候停了）'),
+      pageQ.html.includes('没测成（中枢在查的时候停了）'),
+    ]).toEqual([true, true])
 
     // 取证前后采样行数不变、没有观察事件；正向对照：本人"再探一次"写一条采样并触发规则。
     const all = await w.events(seqStart)
     expect([
-      (await w.samples('site')).length,
+      (await w.sampleRows('SELECT id FROM samples')).length,
       all.filter((e) => e.type.startsWith('observation.')).length,
     ]).toEqual([rowsStart, 0])
     const manual = await w.rd(['source', 'probe', 'site'])
     expect(manual.code).toBe(0)
     expect([
-      (await w.samples('site')).length,
+      (await w.sampleRows('SELECT id FROM samples')).length,
       (await w.events(seqStart)).filter((e) => e.type === 'observation.crossed').length,
     ]).toEqual([rowsStart + 1, 1])
     expect(await noModelCalls(w)).toBe(true)
@@ -372,6 +379,9 @@ describe('11.11 失败输出检查', () => {
         // 子进程交出了它用过的三类值：接入密钥、采样标记串、响应体标记（且读取器确认收到过响应体标记）。
         [...kinds].sort(),
       ]).toEqual([true, 2, ['body', 'key', 'sample']])
+      expect(
+        secrets.length === 3 && secrets.every((s) => s.slice(s.indexOf(' ') + 1).length >= 8),
+      ).toBe(true)
       const leaked = secrets.some((s) => {
         const value = s.slice(s.indexOf(' ') + 1)
         return value.length >= 8 && output.includes(value)

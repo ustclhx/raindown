@@ -130,8 +130,8 @@ export interface World {
   hub: HubProc | null
   /** 这个世界里起过的全部中枢进程的输出（标准输出与标准错误，即中枢日志），只用来算布尔值。 */
   hubLog(): string
-  /** 起中枢：时钟从 `at` 开始（缺省接着 `now`）。 */
-  start(o?: { at?: number; holdEvidence?: boolean }): Promise<HubProc>
+  /** 起中枢：接着当前假时钟。 */
+  start(o?: { holdEvidence?: boolean; checkExpiry?: boolean; notify?: boolean }): Promise<HubProc>
   /** 停中枢（SIGTERM），断言正常退出。 */
   stop(): Promise<void>
   /** 推进假时钟 `ms`，等清空。 */
@@ -141,7 +141,6 @@ export interface World {
   /** 推进到 `t`（每步 `stepMs`，对齐到步长的整数倍），每步等 `perStep` 条采样。 */
   runTo(t: number, stepMs: number, perStep: number): Promise<void>
   settle(): Promise<void>
-  releaseEvidence(): Promise<void>
   /** 本人凭据（或给定凭据）直接请求 `/v1`。 */
   api(
     method: 'GET' | 'POST',
@@ -176,7 +175,6 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 /** 按行等回话：事件驱动，不轮询。 */
 function lineWaiter(proc: Proc) {
-  const lines: string[] = []
   const waiters: { match: (l: string) => boolean; resolve: (l: string) => void }[] = []
   let buffer = ''
   proc.child.stdout?.on('data', (chunk: string | Buffer) => {
@@ -184,7 +182,6 @@ function lineWaiter(proc: Proc) {
     for (let i = buffer.indexOf('\n'); i >= 0; i = buffer.indexOf('\n')) {
       const l = buffer.slice(0, i)
       buffer = buffer.slice(i + 1)
-      lines.push(l)
       for (const w of waiters.splice(0)) {
         if (w.match(l)) w.resolve(l)
         else waiters.push(w)
@@ -214,6 +211,15 @@ function lineWaiter(proc: Proc) {
  */
 export async function createWorld(clockStart: number): Promise<World> {
   const sb = createSandbox()
+  try {
+    return await setupWorld(sb, clockStart)
+  } catch (error) {
+    await sb.close()
+    throw error
+  }
+}
+
+async function setupWorld(sb: Sandbox, clockStart: number): Promise<World> {
   const home = join(sb.root, 'rd-home')
   const fakeBin = join(sb.root, 'fake-bin')
   const marks = join(sb.root, 'marks')
@@ -285,12 +291,13 @@ export async function createWorld(clockStart: number): Promise<World> {
     hub: null,
     hubLog: () => hubProcs.map((p) => [...p.out, ...p.err].join('\n')).join('\n'),
     async start(o = {}) {
-      if (o.at !== undefined) world.now = o.at
       const proc = sb.spawn(
         'clock-hub',
         [BUN, HUB_LAUNCHER],
         childEnv({
           RAINDOWN_E2E_CLOCK_START: String(world.now),
+          ...(o.notify ? { RAINDOWN_E2E_NOTIFY: '1' } : {}),
+          ...(o.checkExpiry ? { RAINDOWN_E2E_CHECK_EXPIRY: '1' } : {}),
           ...(o.holdEvidence ? { RAINDOWN_E2E_HOLD_EVIDENCE: '1' } : {}),
         }),
       )
@@ -314,6 +321,19 @@ export async function createWorld(clockStart: number): Promise<World> {
         },
       }
       world.hub = h
+      // 本地 03:30 以后启动会异步补备份。同日重启只认已有的那份。
+      if ((world.now + TZ_OFFSET_MS) % DAY >= 3 * HOUR + 30 * MIN) {
+        await waitFor(
+          '当天备份已记录',
+          async () =>
+            (await world.events()).some(
+              (e) =>
+                e.type === 'hub.backup_done' &&
+                localDate(Date.parse(e.ts)) === localDate(world.now),
+            ) || undefined,
+        )
+      }
+      await world.settle()
       return h
     },
     async stop() {
@@ -324,13 +344,15 @@ export async function createWorld(clockStart: number): Promise<World> {
     },
     async advance(ms) {
       const tag = `a${Math.random().toString(36).slice(2, 8)}`
-      await world.hub?.command(`advance ${ms} ${tag}`, 'advanced')
+      if (!world.hub) throw new Error('中枢未启动')
+      await world.hub.command(`advance ${ms} ${tag}`, 'advanced')
       world.now += ms
     },
     async steps(stepMs, n, perStep) {
       if (n <= 0) return
       const tag = `s${Math.random().toString(36).slice(2, 8)}`
-      await world.hub?.command(`steps ${stepMs} ${n} ${perStep} ${tag}`, 'stepped')
+      if (!world.hub) throw new Error('中枢未启动')
+      await world.hub.command(`steps ${stepMs} ${n} ${perStep} ${tag}`, 'stepped')
       world.now += stepMs * n
     },
     async runTo(t, stepMs, perStep) {
@@ -346,11 +368,8 @@ export async function createWorld(clockStart: number): Promise<World> {
     },
     async settle() {
       const tag = `t${Math.random().toString(36).slice(2, 8)}`
-      await world.hub?.command(`settle ${tag}`, 'settled')
-    },
-    async releaseEvidence() {
-      const tag = `r${Math.random().toString(36).slice(2, 8)}`
-      await world.hub?.command(`release-evidence ${tag}`, 'released')
+      if (!world.hub) throw new Error('中枢未启动')
+      await world.hub.command(`settle ${tag}`, 'settled')
     },
     async api(method, path, body, token) {
       const res = await fetch(`http://127.0.0.1:${port}${path}`, {
@@ -497,7 +516,6 @@ export async function addRole(
  * 等标记文件各多一行。返回两张任务的编号。
  */
 export async function controlFakePrograms(w: World) {
-  const ids: string[] = []
   for (const name of ['claude', 'codex'] as const) {
     const role = `poke-${name}`
     await addRole(w, role, [
@@ -513,10 +531,8 @@ export async function controlFakePrograms(w: World) {
       assignee: role,
     })
     if (r.status !== 201 && r.status !== 200) throw new Error('建任务没有成功')
-    ids.push(String(r.body?.data?.task?.id))
     await waitFor(`假的 ${name} 被调用`, () => (existsSync(w.markFile(name)) ? true : undefined))
   }
-  return ids
 }
 
 /**
@@ -596,6 +612,7 @@ export async function claim(w: World, id: string, token?: string) {
   return {
     status: r.status,
     code: r.body?.error?.code as string | undefined,
+    text: r.text,
     claimId: String(r.body?.data?.claim?.claim_id ?? ''),
   }
 }

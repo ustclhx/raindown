@@ -8,6 +8,7 @@ import {
   controlFakePrograms,
   createWorld,
   DAY,
+  inboxIdle,
   local,
   localDate,
   MIN,
@@ -58,7 +59,7 @@ describe('验收 1：纯探测的正常一天', () => {
   test('D 日 288 次计划探测，零打扰、零模型调用；次日 08:30 恰好一份"一切正常"的日报；正向对照：靶子回 503 三次出现 1 张任务', async () => {
     w = await createWorld(D - 2 * DAY + DAY - 1000)
     site = await target(200)
-    await w.start()
+    await w.start({ notify: true })
     // 只有一个每 5 分钟探测的数据源和 triage-bot 的分诊规则；没有主管、定时规则和遗留条目。
     const add = await w.rd([
       'source',
@@ -97,18 +98,30 @@ describe('验收 1：纯探测的正常一天', () => {
       rules,
       `--wake-url=${w.rx.url('triage-bot')}`,
       '--wake-no-auth',
+      '--pickup-minutes',
+      '1',
     ])
     const startSeq = await w.seq()
 
     // 走到 D+1 08:31（跨过 D+1 08:30 的日报）。每步恰好一条计划探测。
     await w.runTo(D + DAY + 8 * 60 * MIN + 31 * MIN, STEP, 1)
 
+    await inboxIdle(w)
     const all = await w.events()
     const after = all.filter((e) => e.seq > startSeq)
     // D 日计划采样 288 条，全部正常。
     const samples = await w.samples('site')
     const onD = samples.filter((s) => s.received_at >= D && s.received_at < D + DAY)
-    expect([onD.length, onD.every((s) => s.status === 'ok')]).toEqual([288, true])
+    expect([
+      onD.length,
+      onD.every((s, i) => s.status === 'ok' && s.received_at === D + i * STEP),
+    ]).toEqual([288, true])
+    const planned = await w.sampleRows(
+      "SELECT id FROM samples WHERE source='site' AND writer='hub' AND json_extract(probe,'$.manual')=0 AND received_at>=? AND received_at<?",
+      D,
+      D + DAY,
+    )
+    expect(planned.length).toBe(288)
     // 整段（含前一天与 D+1 早上）新任务、观察、自动化、收件箱新条目、推送、模型调用、叫醒都是 0。
     expect(disturbances(after)).toEqual(ZERO)
     expect(await noModelCalls(w)).toBe(true)
@@ -120,9 +133,12 @@ describe('验收 1：纯探测的正常一天', () => {
     expect(reportInD?.payload?.date).toBe(localDate(D - DAY))
     // D+1 08:30 后，D 的日报恰好 1 条、不需要看一眼；命令行看日报写"这一天一切正常"。
     const reportsOfD = all.filter((e) => e.type === 'report.daily' && e.payload?.date === DATE)
-    expect(reportsOfD.map((e) => [e.payload.attention, Date.parse(e.ts) >= D + DAY])).toEqual([
-      [false, true],
-    ])
+    expect(
+      reportsOfD.map((e) => [
+        e.payload.attention,
+        Date.parse(e.ts) >= D + DAY + (8 * 60 + 30) * MIN,
+      ]),
+    ).toEqual([[false, true]])
     const shown = await w.rd(['report', 'show', '--date', DATE], { json: false })
     expect([shown.code, shown.out.includes('这一天一切正常')]).toEqual([0, true])
     // TODO(9A)：日报页 /ui/reports/<D> 写"这一天一切正常"，等网页合并后补。
@@ -139,6 +155,17 @@ describe('验收 1：纯探测的正常一天', () => {
       w.rx.count('triage-bot'),
     ]).toEqual([1, 1, 1])
 
+    // 同一中枢、同一通知渠道。让这张任务到期没人领，确实能开条目、发推送。
+    await w.advance(91_000)
+    await waitFor(
+      '已推送没人领取的提醒',
+      async () =>
+        (await w.events(before)).some(
+          (e) => e.type === 'inbox.pushed' && e.payload.op === 'send',
+        ) || undefined,
+    )
+    const alerts = disturbances(await w.events(before))
+    expect([alerts.items, alerts.pushed]).toEqual([1, 1])
     // 计数器的正向对照：两个假程序各被一张任务触发一次；主管唤醒与派工各一次。
     await controlFakePrograms(w)
     await controlDispatchAndSupervisor(w)
@@ -195,8 +222,12 @@ describe('验收 7：监测中断不开"对方挂了"的任务', () => {
 
   test('停机 2 小时、密钥缺失 4 次、推送超过 2.5 倍没收到：都写"监测中断"，不越线、不开任务、不叫醒；次日日报要看一眼、各一条条目；"失败 2、停机 1 小时、失败 1"不越线，再失败 2 次越线', async () => {
     w = await createWorld(X - 1000)
-    const [ta, tb, td] = [await target(200), await target(200), await target(200)]
-    targets.push(ta, tb, td)
+    const register = async () => {
+      const t = await target(200)
+      targets.push(t)
+      return t
+    }
+    const [ta, tb, td] = [await register(), await register(), await register()]
     await w.start()
     for (const [id, t] of [
       ['site-a', ta],
@@ -312,6 +343,7 @@ describe('验收 7：监测中断不开"对方挂了"的任务', () => {
     ta.status(503)
     w.now = at(1, 12, 0, 30)
     await w.start()
+    expect((await w.samples('site-a')).at(-1)?.received_at).toBe(lastA)
     const rowA = await sourceRow('site-a')
     const sinceA = new Date(lastA).toISOString()
     expect([rowA?.status?.state, rowA?.status?.since, rowA?.status?.reason]).toEqual([
@@ -326,7 +358,8 @@ describe('验收 7：监测中断不开"对方挂了"的任务', () => {
       (await w.samples('site-a')).find((s) => s.received_at > lastA)?.received_at ?? 0
 
     // 到这里：没有越线、没有新任务、没有叫醒、没有自动化记录，也没有模型调用。
-    const quiet = (await w.events(startSeq)).filter((e) => e.seq > startSeq)
+    await inboxIdle(w)
+    const quiet = await w.events(startSeq)
     expect([
       count(quiet, (e) => e.type.startsWith('observation.')),
       count(quiet, (e) => e.type === 'task.created'),
@@ -336,7 +369,9 @@ describe('验收 7：监测中断不开"对方挂了"的任务', () => {
     expect(await noModelCalls(w)).toBe(true)
 
     // X 日的日报：要看一眼；推送组写真实空档"几点到几点没有数据"；密钥缺失组只列没测成的次数和原因、没有空档。
-    const [repX] = await reportOf(localDate(at(0, 0)))
+    const dayReports = await reportOf(localDate(at(0, 0)))
+    expect(dayReports.length).toBe(1)
+    const [repX] = dayReports
     const srcX = (id: string) => repX?.payload.sources.find((s: { id: string }) => s.id === id)
     expect([
       repX?.payload.attention,
@@ -351,7 +386,9 @@ describe('验收 7：监测中断不开"对方挂了"的任务', () => {
       textX.includes('取不到登记的密钥 4 次'),
     ]).toEqual([true, true])
     // X+1 日的日报：停机那 2 小时写成空档。
-    const [repX1] = await reportOf(localDate(at(1, 0)))
+    const dayReports1 = await reportOf(localDate(at(1, 0)))
+    expect(dayReports1.length).toBe(1)
+    const [repX1] = dayReports1
     const gapA = repX1?.payload.sources.find((s: { id: string }) => s.id === 'site-a')?.gaps
     expect([repX1?.payload.attention, gapA]).toEqual([
       true,

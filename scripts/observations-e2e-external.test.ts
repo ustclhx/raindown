@@ -80,6 +80,7 @@ describe('验收 5：外部阅读角色不能配写权限或密钥', () => {
 
     // 加 task_create：命令行与接口都 invalid_role，文件与提交不变。
     const viaCli = await w.rd(['role', 'edit', 'feed-reader', '--can', 'task_create'])
+    expect(treeDigest(config) === before).toBe(true)
     const viaApi = await w.api('POST', '/v1/roles/feed-reader', { can: ['task_create'] })
     expect([
       viaCli.code,
@@ -87,9 +88,11 @@ describe('验收 5：外部阅读角色不能配写权限或密钥', () => {
       viaApi.status,
       viaApi.body?.error?.code,
     ]).toEqual([1, 'invalid_role', 422, 'invalid_role'])
+    expect(treeDigest(config) === before).toBe(true)
     // TODO(9B)：网页角色页加能力同样 invalid_role、文件不变，等网页合并后补。
     // 改 reads_external 被拒。
     const flip = await w.rd(['role', 'edit', 'feed-reader', '--reads-external', 'false'])
+    expect(treeDigest(config) === before).toBe(true)
     const flipApi = await w.api('POST', '/v1/roles/feed-reader', { reads_external: false })
     expect([flip.code === 0, flip.json?.error?.code, flipApi.body?.error?.code]).toEqual([
       false,
@@ -131,7 +134,7 @@ describe('验收 5：外部阅读角色不能配写权限或密钥', () => {
       keep(brief.ok, brief.text),
       keep(contract.ok, contract.text),
       keep(sub.status === 200, JSON.stringify(sub.body)),
-      c.status === 200,
+      keep(c.status === 200, c.text),
     ]
     expect(oks).toEqual([true, true, true, true, true, true, true])
 
@@ -193,7 +196,7 @@ describe('验收 5：外部阅读角色不能配写权限或密钥', () => {
       keep(query.ok, query.text),
     ]).toEqual([true, true])
     // 它的这些成功返回里都没有叫醒密钥的值和引用名（先算成布尔值）。
-    expect(bodies.length).toBe(8)
+    expect(bodies.length).toBe(9)
     expect(bodies.some((b) => b.includes(secret) || b.includes('bots/feed-reader'))).toBe(false)
 
     // 手改文件加上 task_create：之后每次调用都 role_unavailable；改回去就恢复。
@@ -205,7 +208,12 @@ describe('验收 5：外部阅读角色不能配写权限或密钥', () => {
     const blocked = await w.api('GET', '/v1/tasks', undefined, fr.token)
     expect([blocked.status, blocked.body?.error?.code]).toEqual([403, 'role_unavailable'])
     writeFileSync(file, original)
-    expect((await w.api('GET', '/v1/tasks', undefined, fr.token)).status).toBe(200)
+    const restored = await w.api('GET', '/v1/tasks', undefined, fr.token)
+    expect([
+      restored.status,
+      restored.text.includes(secret),
+      restored.text.includes('bots/feed-reader'),
+    ]).toEqual([200, false, false])
     expect(await noModelCalls(w)).toBe(true)
     await w.stop()
   }, 120_000)
@@ -264,6 +272,8 @@ describe('补充 C：手建只读', () => {
     // 1. 本人建只读任务指给 fr：它能领能交。
     const ro = await newTask(w, { goal: '读一下外部订阅', assignee: 'fr', readonly: true })
     expect(ro.status).toBe(201)
+    await waitFor('普通只读任务的通知已经收到', () => w.rx.count('fr') === 1 || undefined)
+    expect(w.rx.authMatches('fr')[0]).toBe(true)
     const c = await claim(w, ro.id, fr.token)
     const sub = await report(
       w,
@@ -364,11 +374,15 @@ describe('补充 C：手建只读', () => {
     //    正向对照：本人建任务的请求格式里有 readonly。
     const listed = await mcp(w, maker.token, 'tools/list')
     const tools = (listed.rpc?.result?.tools ?? []) as Json[]
-    const props = (t: Json) => Object.keys(t?.inputSchema?.properties ?? {})
+    const exposesReadonly = (schema: Json): boolean =>
+      schema !== null &&
+      typeof schema === 'object' &&
+      (Object.hasOwn(schema.properties ?? {}, 'readonly') ||
+        Object.values(schema).some(exposesReadonly))
     expect([
       tools.length > 0,
       tools.some((t) => t.name === 'task_create'),
-      tools.some((t) => props(t).includes('readonly')),
+      tools.some((t) => exposesReadonly(t.inputSchema)),
       Object.keys(createDeliveryTaskRequest.shape).includes('readonly'),
     ]).toEqual([true, true, false, true])
 

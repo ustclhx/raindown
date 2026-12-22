@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
+import { openDatabase, raindownPaths } from '../packages/core/src/index.ts'
 import {
   addRole,
   claim,
@@ -36,10 +37,9 @@ const REVIEW_OK = { conclusion: '没发现问题', comments: '看了产出和证
 
 /** 一个审查场景的世界：做事的 aa、审 general 的 reviewer，可选再加一名审查者。 */
 async function reviewWorld(
-  at: number,
+  w: World,
   o: { reviewerArgs?: string[]; r2?: boolean } = {},
-): Promise<{ w: World; aa: string; reviewer: string; r2: string }> {
-  const w = await createWorld(at)
+): Promise<{ aa: string; reviewer: string }> {
   await w.start()
   const aa = await addRole(w, 'aa', ['--kind', 'automated', '--workspace', WS])
   const reviewer = await addRole(w, 'reviewer', [
@@ -51,17 +51,16 @@ async function reviewWorld(
     tempFile(w, 'review-rules.yaml', reviewRule('audit', ['general'])),
     ...(o.reviewerArgs ?? []),
   ])
-  const r2 = o.r2
-    ? await addRole(w, 'r2', [
-        '--kind',
-        'automated',
-        '--workspace',
-        WS,
-        '--automation-file',
-        tempFile(w, 'r2-rules.yaml', reviewRule('second', ['review'])),
-      ])
-    : { token: '' }
-  return { w, aa: aa.token, reviewer: reviewer.token, r2: r2.token }
+  if (o.r2)
+    await addRole(w, 'r2', [
+      '--kind',
+      'automated',
+      '--workspace',
+      WS,
+      '--automation-file',
+      tempFile(w, 'r2-rules.yaml', reviewRule('second', ['review'])),
+    ])
+  return { aa: aa.token, reviewer: reviewer.token }
 }
 
 /** aa 领一张指给它的任务并交结果单；等审查判定执行完，返回原任务与开出的审查任务。 */
@@ -98,8 +97,8 @@ describe('验收 4：审查意见不是验收也不是合并的批准', () => {
   }, 60_000)
 
   test('aa 交 general → reviewer 1 张审查；reviewer 交"没发现问题"：同批自动结束、不签收、"等你"与收件箱不变、原任务逐条不变、r2 没有二跳审查；正向对照：签收原任务出现 task.accepted，r2 对普通 review 任务开审查', async () => {
-    const s = await reviewWorld(local(2031, 6, 2, 10), { r2: true })
-    w = s.w
+    w = await createWorld(local(2031, 6, 2, 10))
+    const s = await reviewWorld(w, { r2: true })
     const T = await delivered(w, s.aa)
     expect(T.reviews.map((e) => e.payload.automation?.role)).toEqual(['reviewer'])
     const R = String(T.reviews[0]?.task_id)
@@ -120,18 +119,34 @@ describe('验收 4：审查意见不是验收也不是合并的批准', () => {
       events: await tEvents(),
       record: await tRecord(),
     }
-    expect([typeof before.waiting, before.events.length > 0]).toEqual(['number', true])
+    expect([before.waiting, before.inbox, before.events.length > 0]).toEqual([1, 0, true])
+    expect((await taskOf(w, T.id))?.task?.status).toBe('verifying')
 
     // reviewer 领 R、交"没发现问题"。
     const c = await claim(w, R, s.reviewer)
     expect(c.status).toBe(200)
     const seq0 = await w.seq()
-    const sub = await report(
-      w,
-      R,
-      { claim_id: c.claimId, status: 'ready', summary: '没发现问题', fields: REVIEW_OK },
-      s.reviewer,
-    )
+    const submit = () =>
+      report(
+        w,
+        R,
+        { claim_id: c.claimId, status: 'ready', summary: '没发现问题', fields: REVIEW_OK },
+        s.reviewer,
+      )
+    // 只让自动结束那一步失败。若提交和结束分属两次事务，结果单就会留在账本上。
+    const db = await openDatabase(raindownPaths(w.home).ledgerDb)
+    try {
+      db.exec(`CREATE TRIGGER fail_auto_close BEFORE INSERT ON events WHEN NEW.type='task.auto_closed'
+        BEGIN SELECT RAISE(ABORT, 'fail_auto_close'); END`)
+      expect((await submit()).status).toBeGreaterThanOrEqual(400)
+      await w.settle()
+      expect(await w.seq()).toBe(seq0)
+      expect((await taskOf(w, R))?.task?.status).toBe('running')
+    } finally {
+      db.exec('DROP TRIGGER IF EXISTS fail_auto_close')
+      db.close()
+    }
+    const sub = await submit()
     expect(sub.status).toBe(200)
     await w.settle()
     await inboxIdle(w)
@@ -139,33 +154,35 @@ describe('验收 4：审查意见不是验收也不是合并的批准', () => {
     const onR = after.filter((e) => e.task_id === R)
     const submitted = onR.find((e) => e.type === 'task.submitted')
     const closed = onR.find((e) => e.type === 'task.auto_closed')
-    // 同批：自动结束紧跟结果单与检查，时间相同。
+    // 假时钟相同不代表同一批。核对全局连续序号，不允许夹带其他任务或工作区的批准。
+    expect(after.map((e) => e.type)).toEqual(['task.submitted', 'task.checked', 'task.auto_closed'])
+    expect(onR.map((e) => e.seq)).toEqual([seq0 + 1, seq0 + 2, seq0 + 3])
     expect([
-      onR.map((e) => e.type),
       closed?.ts === submitted?.ts,
       closed?.payload.reason,
       (await taskOf(w, R))?.task?.status,
-    ]).toEqual([
-      ['task.submitted', 'task.checked', 'task.auto_closed'],
-      true,
-      'review_submitted',
-      'done',
-    ])
+    ]).toEqual([true, 'review_submitted', 'done'])
     expect([
-      after.filter((e) => e.type === 'task.accepted').length,
-      after.filter((e) => e.type === 'task.created').length,
       await waitingYou(),
       await inboxOpen(),
       JSON.stringify(await tEvents()) === JSON.stringify(before.events),
       (await tRecord()) === before.record,
-    ]).toEqual([0, 0, before.waiting, before.inbox, true, true])
+    ]).toEqual([before.waiting, before.inbox, true, true])
 
     // 正向对照 1：签收原任务后出现 task.accepted。
     const pending = (await taskOf(w, T.id))?.delivery?.submissions?.at(-1)?.submission_id
     const seq1 = await w.seq()
     const accepted = await w.api('POST', `/v1/tasks/${T.id}/accept`, { submission_id: pending })
     expect(accepted.status).toBe(200)
-    expect((await w.events(seq1)).filter((e) => e.type === 'task.accepted').length).toBe(1)
+    await inboxIdle(w)
+    expect(
+      (await w.events(seq1)).filter((e) => e.type === 'task.accepted' && e.task_id === T.id).length,
+    ).toBe(1)
+    expect([await waitingYou(), await inboxOpen(), (await tRecord()) === before.record]).toEqual([
+      0,
+      0,
+      false,
+    ])
     // 正向对照 2：r2 对一份普通 review 约定任务的结果单会开审查。
     const T2 = await delivered(w, s.aa, 'review', REVIEW_OK)
     expect(T2.reviews.map((e) => e.payload.automation?.role)).toEqual(['r2'])
@@ -182,10 +199,10 @@ describe('补充 A：审查任务的其他结局', () => {
   }, 60_000)
 
   test('提问 → 等你回答；报卡住 → 等你；有叫醒却没人领 → 到时转给你；领取到期 → 等你安排后重领；报失败 → 重试后再交、自动结束', async () => {
-    const s = await reviewWorld(local(2031, 6, 4, 10), {
+    w = await createWorld(local(2031, 6, 4, 10))
+    const s = await reviewWorld(w, {
       reviewerArgs: ['--claim-minutes', '5'],
     })
-    w = s.w
     const stageOf = async (id: string) => (await taskOf(w, id))?.task?.stage as string | undefined
     const statusOf = async (id: string) => (await taskOf(w, id))?.task?.status as string | undefined
     const submitReview = async (id: string, claimId: string) => {
