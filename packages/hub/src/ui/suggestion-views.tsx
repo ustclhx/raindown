@@ -88,44 +88,46 @@ const Choices: FC<{ model: SuggestionPageModel }> = ({ model }) => {
   return (
     <details class="choice" open={model.choice_open}>
       <summary>换一种建法（改指给谁、交付约定或只读）</summary>
-      <p class="help">
-        改了指给谁、交付约定或只读后，先点“按这个重新看”更新上面的任务预览，再到上面点“批准并建任务”。
-      </p>
-      <label for="sg-assignee">指给谁</label>
-      <select id="sg-assignee" name="assignee">
-        {model.assignees.map((a) => (
-          <option value={a.value} selected={a.value === choice.assignee}>
-            {a.label}
-          </option>
-        ))}
-      </select>
-      <label for="sg-deliverable">交付约定</label>
-      <select id="sg-deliverable" name="deliverable">
-        {knownDeliverable ? null : (
-          <option value={choice.deliverable} selected>
-            {choice.deliverable} · 现在不能选
-          </option>
-        )}
-        {model.deliverables.map((d) => (
-          <option value={d.value} selected={d.value === choice.deliverable}>
-            {d.label}
-          </option>
-        ))}
-      </select>
-      <label class="check" for="sg-readonly">
-        <input
-          type="checkbox"
-          id="sg-readonly"
-          name="readonly"
-          value="true"
-          checked={choice.readonly}
-        />
-        只读
-      </label>
-      <p class="help">{READONLY_HELP}</p>
-      <button type="submit" class="btn secondary">
-        按这个重新看
-      </button>
+      <div class="choice-fields">
+        <p class="help">
+          改了指给谁、交付约定或只读后，先点“按这个重新看”更新上面的任务预览，再到上面点“批准并建任务”。
+        </p>
+        <label for="sg-assignee">指给谁</label>
+        <select id="sg-assignee" name="assignee">
+          {model.assignees.map((a) => (
+            <option value={a.value} selected={a.value === choice.assignee}>
+              {a.label}
+            </option>
+          ))}
+        </select>
+        <label for="sg-deliverable">交付约定</label>
+        <select id="sg-deliverable" name="deliverable">
+          {knownDeliverable ? null : (
+            <option value={choice.deliverable} selected>
+              {choice.deliverable} · 现在不能选
+            </option>
+          )}
+          {model.deliverables.map((d) => (
+            <option value={d.value} selected={d.value === choice.deliverable}>
+              {d.label}
+            </option>
+          ))}
+        </select>
+        <label class="check" for="sg-readonly">
+          <input
+            type="checkbox"
+            id="sg-readonly"
+            name="readonly"
+            value="true"
+            checked={choice.readonly}
+          />
+          只读
+        </label>
+        <p class="help">{READONLY_HELP}</p>
+        <button type="submit" class="btn secondary">
+          按这个重新看
+        </button>
+      </div>
     </details>
   )
 }

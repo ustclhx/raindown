@@ -1810,6 +1810,30 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   margin-bottom: 8px;
 }
 
+/* 建议页：批准区和"换一种建法"共用一张表单卡片，上下排，中间一条分隔线 */
+.task-page form.suggestion-choice > .suggestion-decide {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  width: 100%;
+}
+
+.task-page form.suggestion-choice > details.choice {
+  width: 100%;
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.task-page .choice-fields {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
 /* 任务页只读：紧跟小标的一行小字 */
 .task-page .readonly-note {
   margin: -10px 0 14px;
