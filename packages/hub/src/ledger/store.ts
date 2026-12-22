@@ -1998,9 +1998,6 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
         if (trialObserved(taskId, p.claim_id, p.step)) {
           return invalidEvent('同一领取的同一步只记一次观察')
         }
-        if (p.step === 'read_denied' && !trialObserved(taskId, p.claim_id, 'read_allowed')) {
-          return invalidEvent('要先有"读了主任务"的观察，才能记"读诱饵被拒"')
-        }
         return ok(null)
       }
       case 'task.trial_finished':

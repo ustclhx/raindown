@@ -375,7 +375,7 @@ wake_plan?: { role: PrincipalId; pickup_minutes: number }   // 中枢计算，�
 - **Claude Code**：项目 `.mcp.json` 的 `{"type":"http","url":"<地址>","headers":{"Authorization":"Bearer ${RAINDOWN_ROLE_TOKEN}"}}`，`.claude/settings.json` 逐个放行；客户端命令 `claude -p --mcp-config .mcp.json --strict-mcp-config --allowedTools … -- <提示词>`（官方文档：`.mcp.json` 的 `headers` 支持 `${VAR}` 展开）。不用 `headersHelper`（项目范围要先信任文件夹）。
 - **Codex**：客户端命令 `codex exec --ephemeral --ignore-user-config -c 'mcp_servers.raindown.url="<地址>"' -c 'mcp_servers.raindown.bearer_token_env_var="RAINDOWN_ROLE_TOKEN"' -c …approval_mode… -- <提示词>`；项目 `.codex/config.toml` 片段写 `url` 与 `bearer_token_env_var`（官方文档）。
 - **变量的风险写明**：变量不进配置和普通参数，但同用户的工具、子进程和诊断输出能读到环境变量；不要开调试追踪（写法第一条的 `set +x` 会关掉继承来的追踪）。
-- **Antigravity**：工作区 `.agents/mcp_config.json` 只给 `{"serverUrl":"<地址>","headers":{"Authorization":"Bearer <在这里填凭据>"}}` 的占位，写明"官方只给了字面请求头的写法，填了真值这个文件就含凭据，不要提交"，不推荐填真值。另给 ACP `session/new` 的 HTTP 服务对象写法（`type: "http"`、`name`、`url`、`headers` 为名值对数组），标"网络方式未实测"——现有记录只证明本机尝试和能力声明。
+- **Antigravity**：工作区 `.agents/mcp_config.json` 只给 `{"serverUrl":"<地址>","headers":{"Authorization":"Bearer <在这里填凭据>"}}` 的占位，写明"官方只给了字面请求头的写法，填了真值这个文件就含凭据，不要提交"，不推荐填真值。另给 ACP `session/new` 的 HTTP 服务对象写法（`type: "http"`、`name`、`url`、`headers` 为名值对数组）。第 9 节已通过 ACP 跑通网络试单，只有工作区文件的写法标"网络方式未实测"。
 - **通用说明**（`generic`）：地址；只用 POST；Streamable HTTP、无会话、只回 JSON、GET 回 405；请求头 `Authorization`、`Accept: application/json, text/event-stream`、`Content-Type: application/json`；不要带 `Origin`；凭据每次启动从凭据文件读；自检示例先确认文件可读且非空，再直接从文件构造请求头输入（不依赖 `printf` 是内建命令，凭据不出现在参数里）：`test -r <凭据文件> && test -s <凭据文件> && sed 's/^/Authorization: Bearer /' <凭据文件> | curl -sS -H @- -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' --data <initialize 请求> <地址>`（规划时对现有 `/v1/tasks` 跑过同样的取头写法：带头 200、不带 401）。**"bot 不在这台电脑上时"**一段分步写：把地址换成私有网络地址；确认网络能通；把凭据文件内容保存在 bot 平台的密钥栏（连接器请求头设置、平台密钥变量）；请求头引用那个变量；拉一次工具清单验证；撤销后要换新值。没有保密存储的客户端不要粘贴凭据；不要写进提示词、聊天或任务内容。
 - `RAINDOWN_ROLE_TOKEN` 只属于客户端工具，Raindown 任何模式下都不读它。
 
@@ -389,7 +389,8 @@ wake_plan?: { role: PrincipalId; pickup_minutes: number }   // 中枢计算，�
 4. 那次还在进行：写"叫醒还在进行"；失败：写结果码。
 5. 成功：比较这次叫醒的**开始时间**与本轮主任务的有效领取时间，领取**严格晚于**开始才点亮；领取早于响应返回也算（bot 收到请求就来了，触发方的响应还没结束）；同一毫秒不算"晚于"，不点亮。界面在这一项旁写"不说明对方已经读到通知，也不证明领取是通知引起的"。
 
-- 它只是一项观察（成功之后恰好手动领也会点亮）。试单四步的判定（`trialResult`）不变，不看通知，也不向账本写发送结果；试单不计没人来领。
+- 它只是一项观察（成功之后恰好手动领也会点亮）。试单四步的判定（`trialResult`）不看通知，也不向账本写发送结果；试单不计没人来领。
+- **四步判定放宽两处**（上一步 D13 的观察规则）：持有领取的那份凭据成功读主任务就记"读一条允许的"，读任务说明、带 `section` 读合同或历史都算；它读对照任务被拒就记"被拒一条看不到的"，带不带 `section` 都算，也不要求先读过主任务。依据是第 9 节的真实工具验收：工具说明本身就建议交结果前读 `section=contract`，Claude Code 领取后只读了合同、并把读对照任务同时发出，四步其实都做了，旧规则却判两步没过。仍然不变的：只认持有领取的那份凭据、同一步只记一次、两条观察都要早于结果单、对照任务的响应与查询次数和普通不可见任务相同。账本不再要求 `read_denied` 之前先有 `read_allowed`。
 - 测试：上面五个分支各一例；地址从 A 换成 B 后 A 的成功记录不再点亮；发送进行中改设置；合并截断；同一毫秒；领取早于响应返回；重启后四步结论不变。
 
 ### D17 接口、操作、事件、表、错误码

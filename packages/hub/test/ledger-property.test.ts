@@ -481,10 +481,10 @@ async function runSeed(seed: number) {
             break
           case 'running': {
             if (!claim) break
-            if (!tr.allowed && chance(0.8)) {
+            if (!tr.allowed && (tr.denied || chance(0.5)) && chance(0.8)) {
               write('trial.observed(allowed)', [obs('read_allowed')])
               tr.allowed = true
-            } else if (tr.allowed && !tr.denied && chance(0.7)) {
+            } else if (!tr.denied && chance(0.7)) {
               write('trial.observed(denied)', [obs('read_denied')])
               tr.denied = true
             } else {

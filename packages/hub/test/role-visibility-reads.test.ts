@@ -312,14 +312,17 @@ const REQUESTS: [string, string, string?][] = [
 
 describe('看不到 = 不存在：同一个编号在两套数据里各请求一次', () => {
   for (const [kind, setup] of Object.entries(HIDDEN)) {
-    test(`${kind}：详情、领取、上报（含格式错误的请求体）逐字节相同、账本读取相同，不写事件、不进服务`, async () => {
+    const holder = setup === HIDDEN.指给本角色且已领取的那一轮试单的诱饵
+    test(`${kind}：响应和判定读取相同，不进服务，${holder ? '只记一次被拒观察' : '不写事件'}`, async () => {
       const hidden = await world()
       setup(hidden.store)
       const missing = await world()
       // 两套数据的其余内容相同：都有一张看得到的任务（编号不同）。
       createDelivery(hidden.store, 't_visible00001')
       createDelivery(missing.store, 't_visible00001')
-      const before = hidden.store.latestEvent()?.seq
+      const before = hidden.store.seq()
+      const missingBefore = missing.store.seq()
+      let observed = false
       for (const [what, path, body] of REQUESTS) {
         const a = await hidden.call(path, body === undefined ? {} : { body })
         const b = await missing.call(path, body === undefined ? {} : { body })
@@ -335,11 +338,24 @@ describe('看不到 = 不存在：同一个编号在两套数据里各请求一�
             retryable: false,
           },
         })
-        expect([what, a.calls]).toEqual([what, b.calls])
-        // 只查一次判定信息：隐藏分支不读完整任务（getTask）、不读事件（taskEvents）。
-        expect([what, a.calls]).toEqual([what, ['roleTaskLookup']])
+        const write = holder && body === undefined && !observed
+        expect([what, b.calls]).toEqual([what, ['roleTaskLookup']])
+        expect([what, a.calls]).toEqual([
+          what,
+          write ? ['roleTaskLookup', 'append'] : ['roleTaskLookup'],
+        ])
+        if (write) {
+          observed = true
+          expect(hidden.store.latestEvent()).toMatchObject({
+            type: 'task.trial_observed',
+            task_id: 't_main',
+            payload: { step: 'read_denied', claim_id: claimIdOf(9), run_id: RUN },
+          })
+        }
+        expect(hidden.store.seq()).toBe(before + Number(observed))
+        expect(missing.store.seq()).toBe(missingBefore)
       }
-      expect(hidden.store.latestEvent()?.seq).toBe(before)
+      expect(observed).toBe(holder)
       expect(hidden.hits).toEqual([])
       expect(missing.hits).toEqual([])
     })

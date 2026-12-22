@@ -138,7 +138,7 @@ rd role trial start helper-a
 rd role trial show helper-a <试单编号>
 ```
 
-**不开模型时**，对每个角色各做一轮：先 `rd role trial start <角色>`，再用 `rd task show <试单任务>` 看一遍：在目标里找对照任务编号，在合同的上下文里找“试单暗号”。然后用角色凭据读一次不带 section 的主任务详情，才算完成“查看”这一步（读合同不算）。接着用 `ag` 照着四步做（以 `helper-a` 为例，`bot-b` 换成 `bot-b` 和 `$CRED_B`）：1 领取（得到领取编号 `c-…`）；2 查看；3 查看对照任务，应当是 `not_found`；4 交结果；最后查看这一轮。
+**不开模型时**，对每个角色各做一轮：先 `rd role trial start <角色>`，再用 `rd task show <试单任务>` 看一遍：在目标里找对照任务编号，在合同的上下文里找“试单暗号”。用角色凭据读主任务才算完成“查看”这一步（读任务说明、合同或历史都算）；“查看”和“查看对照任务”这两步谁先谁后都行，但都要在交结果之前。接着用 `ag` 照着四步做（以 `helper-a` 为例，`bot-b` 换成 `bot-b` 和 `$CRED_B`）：1 领取（得到领取编号 `c-…`）；2 查看；3 查看对照任务，应当是 `not_found`；4 交结果；最后查看这一轮。
 
 ```bash
 ag helper-a $CRED_A POST /v1/tasks/<试单任务>/claim

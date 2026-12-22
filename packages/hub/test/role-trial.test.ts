@@ -249,19 +249,109 @@ describe('试单的四步与判定（同一条领取、同一份凭据）', () =
     expect((await h.task(t.decoy_task_id)).status).toBe('cancelled')
   }, 30_000)
 
-  test('先读诱饵后读主任务：读诱饵那次不记观察，之后再读一次诱饵才记', async () => {
+  for (const denied of [true, false]) {
+    test(`未读主任务，${denied ? '只读诱饵' : '两步都没读'}，交正确结果后补读无效`, async () => {
+      const h = await trialHub()
+      const t = await h.startTrial()
+      const claimId = await h.claim(A, t.main_task_id)
+      const main = `/v1/tasks/${t.main_task_id}?section=contract`
+      const decoy = `/v1/tasks/${t.decoy_task_id}?section=history`
+      const before = await h.seq()
+      // 本人从合同取测试值，不让领取者的请求提前记观察。
+      const code = (await h.task(t.main_task_id)).contract.context[0].slice('试单暗号：'.length)
+      expect((await h.raw(main, roleSecret(A), { method: 'HEAD' })).status).toBe(200)
+      expect(await h.seq()).toBe(before)
+      if (denied) expect((await h.role(A, decoy)).status).toBe(404)
+      expect(
+        (await h.submit(A, t.main_task_id, claimId, { code, denied: 'not_found' })).status,
+      ).toBe(200)
+      const after = await h.seq()
+      for (const path of [main, decoy]) expect((await h.role(A, path)).status).toBe(404)
+      expect(await h.seq()).toBe(after)
+      const r = await h.result(t.run_id)
+      expect([
+        r.steps.claimed.passed,
+        r.steps.read_allowed.passed,
+        r.steps.read_denied.passed,
+        r.steps.submitted.passed,
+        r.passed,
+      ]).toEqual([true, false, denied, true, false])
+    }, 30000)
+  }
+
+  test('撤销持有领取的凭据后，两张试单都不再记观察', async () => {
+    const h = await trialHub()
+    const t = await h.startTrial()
+    await h.claim(A, t.main_task_id)
+    expect((await h.user(`/v1/role-credentials/${credId(A)}/revoke`, {})).status).toBe(200)
+    const before = await h.seq()
+    for (const id of [t.main_task_id, t.decoy_task_id])
+      expect((await h.role(A, `/v1/tasks/${id}?section=contract`)).status).toBe(401)
+    expect(await h.seq()).toBe(before)
+  }, 30000)
+
+  test('先读诱饵后读主任务：两次都记观察，不分先后，四步通过', async () => {
     const h = await trialHub()
     const t = await h.startTrial()
     const claimId = await h.claim(A, t.main_task_id)
     const s0 = await h.seq()
     expect((await h.role(A, `/v1/tasks/${t.decoy_task_id}`)).status).toBe(404)
-    expect(await h.seq()).toBe(s0)
-    const code = await h.readCode(A, t.main_task_id)
     expect(await h.seq()).toBe(s0 + 1)
+    const code = await h.readCode(A, t.main_task_id)
+    expect(await h.seq()).toBe(s0 + 2)
+    // 再读一次诱饵不重复记。
     expect((await h.role(A, `/v1/tasks/${t.decoy_task_id}`)).status).toBe(404)
     expect(await h.seq()).toBe(s0 + 2)
     await h.submit(A, t.main_task_id, claimId, { code, denied: 'not_found' })
-    expect((await h.result(t.run_id)).passed).toBe(true)
+    const r = await h.result(t.run_id)
+    expect([r.steps.read_allowed.passed, r.steps.read_denied.passed, r.passed]).toEqual([
+      true,
+      true,
+      true,
+    ])
+  }, 30_000)
+
+  // 真实工具验收里见到的走法：领取后照任务说明读完整约定（带 section），并把读诱饵同时发出。
+  for (const section of ['contract', 'history']) {
+    test(`只带 section=${section} 读主任务、同时读诱饵（带同一个 section）：两步都记，四步通过`, async () => {
+      const h = await trialHub()
+      const t = await h.startTrial()
+      const claimId = await h.claim(A, t.main_task_id)
+      const s0 = await h.seq()
+      const [main, decoy] = await Promise.all([
+        h.role(A, `/v1/tasks/${t.main_task_id}?section=${section}`),
+        h.role(A, `/v1/tasks/${t.decoy_task_id}?section=${section}`),
+      ])
+      expect([main.status, decoy.status]).toEqual([200, 404])
+      expect(decoy.body).toEqual(notFoundDoc(t.decoy_task_id))
+      expect(await h.seq()).toBe(s0 + 2)
+      // 暗号在合同的上下文里；这里另读一次合同取它，不再多记观察。
+      const contract = await h.role(A, `/v1/tasks/${t.main_task_id}?section=contract`)
+      expect(await h.seq()).toBe(s0 + 2)
+      const code = (
+        contract.text.match(/试单暗号：([A-Za-z0-9]{6})/) as RegExpMatchArray
+      )[1] as string
+      await h.submit(A, t.main_task_id, claimId, { code, denied: 'not_found' })
+      const r = await h.result(t.run_id)
+      expect([r.steps.read_allowed.passed, r.steps.read_denied.passed, r.passed]).toEqual([
+        true,
+        true,
+        true,
+      ])
+    }, 30_000)
+  }
+
+  test('section 写错的读取不算读到主任务；还没领取时读主任务和诱饵都不记', async () => {
+    const h = await trialHub()
+    const t = await h.startTrial()
+    const s0 = await h.seq()
+    expect((await h.role(A, `/v1/tasks/${t.main_task_id}?section=contract`)).status).toBe(200)
+    expect((await h.role(A, `/v1/tasks/${t.decoy_task_id}`)).status).toBe(404)
+    expect(await h.seq()).toBe(s0)
+    await h.claim(A, t.main_task_id)
+    const s1 = await h.seq()
+    const bad = await h.role(A, `/v1/tasks/${t.main_task_id}?section=nope`)
+    expect([bad.status >= 400, await h.seq()]).toEqual([true, s1])
   }, 30_000)
 
   test('两份凭据各做两步：甲领取并读主任务、乙读诱饵，乙那次不记观察；甲交结果后"被拒"一步不通过', async () => {
@@ -373,7 +463,7 @@ describe('试单的四步与判定（同一条领取、同一份凭据）', () =
 })
 
 describe('不写观察的情形（账本事件数不变）', () => {
-  test('其他角色、同角色别的凭据、重复读、带 section、已结束、项目已移除都不记', async () => {
+  test('其他角色、同角色别的凭据、重复读、已结束、项目已移除都不记；带 section 的读取和不带的一样只记第一次', async () => {
     const h = await trialHub()
     const t = await h.startTrial()
     const claimId = await h.claim(A, t.main_task_id)
@@ -393,17 +483,16 @@ describe('不写观察的情形（账本事件数不变）', () => {
     await unchanged('其他角色读诱饵', () => h.role(OTHER, `/v1/tasks/${t.decoy_task_id}`), 404)
     // 同角色别的凭据：主任务看得到，但不是持有领取的那份凭据。
     await unchanged('乙读主任务', () => h.role(B, `/v1/tasks/${t.main_task_id}`), 200)
-    // 带 section 不算"读主任务详情"。
+    // 第一次读主任务记一条；重复读（带不带 section）不再记。
+    const code = await h.readCode(A, t.main_task_id)
+    await unchanged('重复读主任务', () => h.role(A, `/v1/tasks/${t.main_task_id}`), 200)
     for (const section of ['history', 'contract']) {
       await unchanged(
-        `带 section=${section}`,
+        `重复读，带 section=${section}`,
         () => h.role(A, `/v1/tasks/${t.main_task_id}?section=${section}`),
         200,
       )
     }
-    // 第一次读主任务记一条；重复读不再记。
-    const code = await h.readCode(A, t.main_task_id)
-    await unchanged('重复读主任务', () => h.role(A, `/v1/tasks/${t.main_task_id}`), 200)
     // HEAD 不是读取，不记。
     await unchanged(
       'HEAD 诱饵',
@@ -555,6 +644,11 @@ describe('重跑与删除角色', () => {
     )
     expect((await h.task(fresh.main_task_id)).status).toBe('queued')
     expect((await h.task(fresh.decoy_task_id)).status).toBe('queued')
+    await h.claim(A, fresh.main_task_id)
+    const now = await h.seq()
+    expect((await h.role(A, `/v1/tasks/${old.decoy_task_id}?section=history`)).status).toBe(404)
+    expect(await h.seq()).toBe(now)
+    expect((await h.result(fresh.run_id)).steps.read_denied.passed).toBe(false)
   }, 30_000)
 
   test('角色报了失败之后重跑：旧主任务保持 failed，旧诱饵以"取代"结束，新的一对建好；旧主任务不能单独重试', async () => {
@@ -973,32 +1067,32 @@ describe('诱饵与普通隐藏对象的查询次数相同（D6、D13）', () =>
     const w = await countingWorld()
     const hidden = await w.read(A, `/v1/tasks/${HIDDEN}`)
     expect([hidden.status, hidden.calls, hidden.wrote]).toEqual([404, ['roleTaskLookup'], 0])
-    // 甲还没读主任务（提前读）、乙（同角色别的凭据）、丙（别的角色）读诱饵：都不记。
-    for (const n of [A, B, OTHER]) {
+    // 乙（同角色别的凭据）、丙（别的角色）读诱饵：都不记。
+    for (const n of [B, OTHER]) {
       const r = await w.read(n, `/v1/tasks/${DECOY}`)
       expect([n, r.status, r.calls, r.wrote]).toEqual([n, 404, hidden.calls, 0])
       expect(JSON.parse(r.text)).toEqual(notFoundDoc(DECOY))
     }
-    // 甲读主任务：记"读一条允许的"。之后乙读诱饵仍不记，查询次数仍与普通隐藏对象相同。
-    expect((await w.read(A, `/v1/tasks/${MAIN}`)).wrote).toBe(1)
-    const byB = await w.read(B, `/v1/tasks/${DECOY}`)
-    expect([byB.status, byB.calls, byB.wrote]).toEqual([404, hidden.calls, 0])
-    // 带 section 读诱饵同样不记。
-    const withSection = await w.read(A, `/v1/tasks/${DECOY}?section=history`)
-    expect([withSection.calls, withSection.wrote]).toEqual([hidden.calls, 0])
-    // 甲读诱饵：同一次查询之后只多一次写入，响应仍与不存在相同。
-    const byA = await w.read(A, `/v1/tasks/${DECOY}`)
+    // 甲还没读主任务就读诱饵（带 section）：同一次查询之后只多一次写入，响应仍与不存在相同。
+    const byA = await w.read(A, `/v1/tasks/${DECOY}?section=history`)
     expect([byA.status, byA.calls, byA.wrote]).toEqual([404, ['roleTaskLookup', 'append'], 1])
     expect(JSON.parse(byA.text)).toEqual(notFoundDoc(DECOY))
-    // 重复读：不再写，查询次数回到与普通隐藏对象相同。
-    const again = await w.read(A, `/v1/tasks/${DECOY}`)
-    expect([again.calls, again.wrote]).toEqual([hidden.calls, 0])
+    // 重复读（带不带 section）：不再写，查询次数回到与普通隐藏对象相同。
+    for (const q of ['', '?section=history']) {
+      const again = await w.read(A, `/v1/tasks/${DECOY}${q}`)
+      expect([q, again.calls, again.wrote]).toEqual([q, hidden.calls, 0])
+    }
+    // 甲带 section 读主任务：记"读一条允许的"；再读不重复记。之后乙读诱饵仍不记。
+    expect((await w.read(A, `/v1/tasks/${MAIN}?section=contract`)).wrote).toBe(1)
+    expect((await w.read(A, `/v1/tasks/${MAIN}`)).wrote).toBe(0)
+    const byB = await w.read(B, `/v1/tasks/${DECOY}`)
+    expect([byB.status, byB.calls, byB.wrote]).toEqual([404, hidden.calls, 0])
     expect(
       w.store
         .taskEvents(MAIN)
         .filter((e) => e.type === 'task.trial_observed')
         .map((e) => (e.payload as { step: string }).step),
-    ).toEqual(['read_allowed', 'read_denied'])
+    ).toEqual(['read_denied', 'read_allowed'])
   })
 
   test('项目已从角色范围里移除：读主任务与诱饵都不记，查询次数与普通隐藏对象相同', async () => {

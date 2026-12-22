@@ -224,7 +224,7 @@ describe('向导第 3、4 步：网络入口与叫醒方式（role-onboarding "�
       有私有网络说明: cfg.html.includes(PRIVATE_NETWORK_DOC),
       通用说明分了步骤: generic.includes('data-config-steps'),
       每一步的引导语都在: intros.length > 0 && intros.every((s) => generic.includes(s)),
-      Antigravity标着未实测: /tool=agy[^>]*>[^<]*（未实测）/.test(cfg.html),
+      选工具那一排不整个标未实测: /tool=agy[^>]*>\s*Antigravity\s*<\/a>/.test(cfg.html),
       本机连接的切换也在: cfg.html.includes('本机连接'),
     })
     // 本机连接的同一个工具不出网络入口的说明。

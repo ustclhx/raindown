@@ -195,8 +195,8 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
     const auth = c.get('auth')
     if (auth?.kind === 'role') {
       // 先一次取出判定信息、判可见，再解析查询参数；看不到与不存在走同一个出口（D6）。
-      // 试单观察（D13）只记读详情（GET、不带 section；HEAD 不算），写没写都不改变响应。
-      const reading = c.req.method === 'GET' && c.req.query('section') === undefined
+      // 试单观察（D13）记的是读取（GET，带不带 section 都算；HEAD 不算），写没写都不改变响应。
+      const reading = c.req.method === 'GET'
       const found = ledger.roleTaskLookup(id)
       if (!found || !canSeeTask(auth.principal, found.task)) {
         // 诱饵：只用这一次查询带出的信息判断要不要记"被拒一条看不到的"，不再查第二次。
@@ -205,7 +205,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
       }
       const query = c.req.query()
       const shown = tasks.roleShowTask(auth.principal, id, query)
-      // 读主任务详情（不带 section）成功：记"读一条允许的"。
+      // 读主任务成功（任务说明、合同或历史）：记"读一条允许的"。
       if (shown.ok && reading) {
         observeMainRead(ledger, found.task, auth.credential.id, logger)
       }

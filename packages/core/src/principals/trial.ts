@@ -114,7 +114,7 @@ const fieldText = (fields: readonly NormalizedField[], name: string) => {
  * 绑定的领取：最近一份结果单所在的领取；还没交时取最近一次领取。
  * - 领取：这条领取由指给的角色用角色凭据写下；
  * - 读一条允许的：这条领取上的 `read_allowed` 观察；
- * - 被拒一条看不到的：这条领取上、`read_allowed` 之后的 `read_denied` 观察；
+ * - 被拒一条看不到的：这条领取上的 `read_denied` 观察（与 `read_allowed` 不分先后）；
  * - 两条观察都要在结果单之前（还没交结果时不限）；
  * - 交结果：这条领取上用同一份凭据交的结果单，`code` 等于暗号、`denied` 等于 `not_found`。
  */
@@ -142,19 +142,18 @@ export function trialResult(
     roleCred.role_id === contract.assignee &&
     claimed.actor === roleActor(roleCred.role_id) &&
     claimed.payload.claimant === claimed.actor
-  const observed = (s: 'read_allowed' | 'read_denied', after = -1) =>
+  const observed = (s: 'read_allowed' | 'read_denied') =>
     events.find(
       (e) =>
         e.type === 'task.trial_observed' &&
         e.payload.step === s &&
         e.payload.claim_id === claimId &&
         e.payload.run_id === contract.trial?.run_id &&
-        e.seq > after &&
-        // 四步按顺序：只认交结果之前的观察；还没交时显示已做的观察。
+        // 只认交结果之前的观察；还没交时显示已做的观察。
         (submitted === undefined || e.seq < submitted.seq),
     )
   const allowed = claimOk ? observed('read_allowed') : undefined
-  const denied = allowed ? observed('read_denied', allowed.seq) : undefined
+  const denied = claimOk ? observed('read_denied') : undefined
   const code = trialCodeOf(contract)
   const submitOk =
     claimOk &&

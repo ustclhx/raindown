@@ -860,7 +860,6 @@ const ConfigSection: FC<{ model: RoleDetailModel }> = ({ model }) => {
             aria-current={t === cfg.tool ? 'true' : undefined}
           >
             {TOOL_TEXT[t]}
-            {cfg.connect === 'network' && t === 'agy' ? '（未实测）' : ''}
           </a>
         ))}
       </nav>

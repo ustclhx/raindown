@@ -483,7 +483,7 @@ async function handleTask(client: Client, id: string): Promise<TaskOutcome> {
   try {
     const claimed = await must(client, 'task_claim', { id })
     const claimId = claimed.claim.claim_id as string
-    // 第 2 步"查看"要读不带 section 的任务说明；再读合同取目标、上下文和交付约定。
+    // 先读任务说明，再读合同取目标、上下文和交付约定（试单第 2 步"查看"读哪一种都算）。
     await must(client, 'task_show', { id })
     const contract = await must(client, 'task_show', { id, section: 'contract' })
     const code = (contract.context as string[]).join('\n').match(TRIAL_CODE)?.[1]

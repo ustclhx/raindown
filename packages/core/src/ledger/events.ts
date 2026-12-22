@@ -405,7 +405,7 @@ export const eventPayloads = {
   'task.trial_observed': z.strictObject({
     run_id: z.string().regex(TRIAL_RUN_ID_RE),
     step: z.enum(TRIAL_STEPS).meta({
-      description: 'read_allowed 读了主任务；read_denied 之后读诱饵被拒',
+      description: 'read_allowed 读了主任务；read_denied 读诱饵被拒（两者不分先后）',
     }),
     claim_id: claimId.meta({ description: '当时主任务上的有效领取；凭据由它推出' }),
   }),
