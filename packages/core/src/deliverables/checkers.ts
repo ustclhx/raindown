@@ -1,6 +1,11 @@
 import type { z } from 'zod'
 import type { CheckResult } from '../ledger/delivery.ts'
-import { type CheckerPhase, humanConfirmParams, requiredFieldsParams } from './schema.ts'
+import {
+  type CheckerPhase,
+  hubProbeParams,
+  humanConfirmParams,
+  requiredFieldsParams,
+} from './schema.ts'
 import type {
   CheckerDef,
   CheckOutcome,
@@ -12,7 +17,7 @@ import type {
 
 /**
  * 检查器登记表（add-delivery-tasks D3）。约定文件里的 `checker` 只能引用这里登记过的名字，
- * 参数只能是数据；本期只登记必填字段检查与人工确认。
+ * 参数只能是数据。登记三种：必填字段检查、人工确认与中枢取证（add-observations-and-triage D22）。
  */
 
 /** 登记表：键是约定里引用的登记名，与 `id` 相同。加载与检查都可以注入另一张表（测试用）。 */
@@ -86,10 +91,34 @@ export const humanConfirmChecker: CheckerDef<HumanConfirmParams> = {
   },
 }
 
-/** 本期登记的全部检查器。 */
+type HubProbeParams = z.output<typeof hubProbeParams>
+
+/** 中枢取证的登记名（与账本里检查结果的 `checker` 相同）。 */
+export const HUB_PROBE_CHECKER_ID = 'hub_probe'
+
+/**
+ * 中枢取证（review，D22）：结果单入账时记"等中枢查"（pending），随后由中枢对所指数据源登记的地址探一次，
+ * 结果另记 `task.evidence_checked`。每份约定最多一项；数据源是否合格在建任务时现查。
+ */
+export const hubProbeChecker: CheckerDef<HubProbeParams> = {
+  id: HUB_PROBE_CHECKER_ID,
+  label: '中枢取证',
+  phase: 'review',
+  params: hubProbeParams,
+  crossCheck(_params, spec) {
+    const count = spec.checks.filter((c) => c.checker === HUB_PROBE_CHECKER_ID).length
+    return count > 1 ? [{ path: '', message: '每份约定最多一项中枢取证（hub_probe）' }] : []
+  },
+  run() {
+    return { outcome: 'pending' }
+  },
+}
+
+/** 登记的全部检查器。 */
 export const CHECKERS = {
   required_fields: requiredFieldsChecker,
   human_confirm: humanConfirmChecker,
+  hub_probe: hubProbeChecker,
 } as const satisfies CheckerRegistry
 
 /**
@@ -118,6 +147,12 @@ export function runChecks(
       results.push({ ...base, phase, outcome: 'fail', problems: outcome.problems })
     } else if (outcome.outcome === 'needs_human' && phase === 'review') {
       results.push({ ...base, phase, outcome: 'needs_human', prompt: outcome.prompt })
+    } else if (
+      outcome.outcome === 'pending' &&
+      phase === 'review' &&
+      def.id === HUB_PROBE_CHECKER_ID
+    ) {
+      results.push({ index, checker: HUB_PROBE_CHECKER_ID, phase, outcome: 'pending' })
     } else {
       throw new Error(`检查器 ${def.id} 在 ${phase} 阶段给出了不允许的结果 ${outcome.outcome}`)
     }

@@ -69,6 +69,8 @@ const SAMPLES: Record<string, Record<string, string>> = {
   source_remove: { id: 'site-guard' },
   source_key_issue: { id: 'site-guard', note: '给订阅系统用' },
   source_key_revoke: { key: ['tok', '0123456789ab'].join('_') },
+  source_probe: { id: 'guard-site' },
+  task_evidence_recheck: { id: 't_guard' },
 }
 
 const userOnlyOps = (ops: readonly Operation<never, unknown>[] = operations) =>
@@ -286,6 +288,9 @@ describe('本人专用守卫', () => {
       source_remove: ['sources-remove'],
       source_key_issue: ['source-keys-issue'],
       source_key_revoke: ['source-keys-revoke'],
+      // 中枢自己去查（add-observations-and-triage 第 3 节）。
+      source_probe: ['sources-probe'],
+      task_evidence_recheck: ['task-evidence-recheck'],
     })
     const hit = new Set(Object.values(hits).flat())
     expect(flagged(ENDPOINTS).sort()).toEqual(
@@ -311,6 +316,8 @@ describe('本人专用守卫', () => {
         'sources-remove',
         'source-keys-issue',
         'source-keys-revoke',
+        'sources-probe',
+        'task-evidence-recheck',
       ].sort(),
     )
     expect(flagged(ENDPOINTS).filter((name) => hit.has(name))).toEqual(flagged(ENDPOINTS))

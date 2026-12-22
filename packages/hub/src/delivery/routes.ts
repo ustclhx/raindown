@@ -11,6 +11,8 @@ import {
   type RoleClaimTaskData,
   roleClaimTaskData,
   roleCreateTaskData,
+  taskEvidenceRecheckData,
+  taskEvidenceRecheckRequest,
   taskNotFound,
 } from '@raindown/core'
 import { type Context, Hono } from 'hono'
@@ -18,6 +20,7 @@ import { endpointGuard, jsonBody, respond } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { roleBriefOf } from '../ledger/tasks.ts'
 import { callerFrom, currentCaller } from '../principals/caller.ts'
+import type { EvidenceService } from './evidence.ts'
 import { type DeliveryService, roleCreatedTask } from './service.ts'
 
 /**
@@ -39,6 +42,7 @@ const callerOf = (c: Context) => {
 export function createDeliveryRoutes(
   delivery: DeliveryService,
   ledger: Pick<LedgerStore, 'roleTaskLookup' | 'taskEvents'>,
+  evidence?: Pick<EvidenceService, 'recheck'>,
 ): Hono {
   const app = new Hono()
 
@@ -133,6 +137,31 @@ export function createDeliveryRoutes(
       decideTaskData,
     )
   })
+
+  // 中枢取证"再查一次"（add-observations-and-triage D22）：本人专用；按 D22 先写开始再发请求。
+  if (evidence) {
+    app.post(
+      ENDPOINTS['task-evidence-recheck'].path,
+      endpointGuard('task-evidence-recheck'),
+      async (c) => {
+        const body = await jsonBody(c, true)
+        if (!body.ok) return respond(c, body, taskEvidenceRecheckData)
+        const parsed = taskEvidenceRecheckRequest.safeParse(body.data ?? {})
+        if (!parsed.success) {
+          return respond(
+            c,
+            fail('usage', 'invalid_arguments', '再查一次不需要请求内容'),
+            taskEvidenceRecheckData,
+          )
+        }
+        return respond(
+          c,
+          await evidence.recheck(c.req.param('id'), callerOf(c)),
+          taskEvidenceRecheckData,
+        )
+      },
+    )
+  }
 
   app.post(ENDPOINTS['tasks-return'].path, endpointGuard('tasks-return'), async (c) => {
     const body = await jsonBody(c, false)

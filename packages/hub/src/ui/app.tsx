@@ -68,7 +68,7 @@ export interface UiAppDeps {
    * 看板、新建任务页与任务页（add-delivery-tasks 7B）：交付服务与写账同一份登记值名单。
    * 未提供时这些页面不挂载。账本、任务服务与数据目录沿用 `inbox` 里的同一份。
    */
-  delivery?: Pick<TaskPagesDeps, 'delivery' | 'registeredSecrets' | 'rejections'>
+  delivery?: Pick<TaskPagesDeps, 'delivery' | 'registeredSecrets' | 'rejections' | 'evidence'>
   /**
    * 角色页、向导、签发与试单（add-role-claims 第 10A 节）：与接口共用同一份角色服务与试单服务。
    * 需要同时提供 `delivery`；未提供时角色页不挂载，任务页的换手区不显示上一位的最近调用时间。

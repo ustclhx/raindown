@@ -1,5 +1,11 @@
 import type { EndpointName } from '@raindown/core'
-import { type CallerName, GUARD_WAKE_ROLE, type GuardHub } from './guard-harness.ts'
+import {
+  type CallerName,
+  GUARD_PROBE_DELIVERABLE,
+  GUARD_PROBE_SOURCE,
+  GUARD_WAKE_ROLE,
+  type GuardHub,
+} from './guard-harness.ts'
 
 /**
  * 守卫表里每个接口的一次请求。会改动状态的接口每格各建一张新任务，互不影响：
@@ -60,6 +66,7 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
   'role-trials-create': async () => post('/v1/roles/ghost/trials'),
   'role-trials-show': async () => ({ path: '/v1/roles/ghost/trials/tr-000000000000' }),
   'role-wake-test': async () => post(`/v1/roles/${GUARD_WAKE_ROLE}/wake-test`),
+  'sources-probe': async () => post(`/v1/sources/${GUARD_PROBE_SOURCE}/probe`),
   'ui-login-code': async () => post('/v1/ui/login-code'),
   'telegram-link-code': async () => post('/v1/telegram/link-code'),
   'telegram-unlink': async () => post('/v1/telegram/unlink'),
@@ -114,6 +121,12 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
   'tasks-accept': async (h) => {
     const s = await h.submitted()
     return post(`/v1/tasks/${s.id}/accept`, { submission_id: s.submission })
+  },
+  'task-evidence-recheck': async (h) => {
+    const s = await h.submitted(undefined, GUARD_PROBE_DELIVERABLE)
+    // 第 1 次取证在后台写完成：等它写完，被拒的格子才能断言账本序号不变。
+    await h.evidenceIdle()
+    return post(`/v1/tasks/${s.id}/evidence`)
   },
   'tasks-return': async (h) => {
     const s = await h.submitted()

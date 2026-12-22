@@ -1658,7 +1658,7 @@
                                       "checker": {
                                         "type": "string",
                                         "pattern": "^[a-z][a-z0-9_]{0,63}$",
-                                        "description": "检查器登记名：required_fields 或 human_confirm"
+                                        "description": "检查器登记名：required_fields、human_confirm 或 hub_probe"
                                       },
                                       "params": {
                                         "default": {},
@@ -4363,7 +4363,7 @@
                                       "checker": {
                                         "type": "string",
                                         "pattern": "^[a-z][a-z0-9_]{0,63}$",
-                                        "description": "检查器登记名：required_fields 或 human_confirm"
+                                        "description": "检查器登记名：required_fields、human_confirm 或 hub_probe"
                                       },
                                       "params": {
                                         "default": {},
@@ -7711,7 +7711,7 @@
                                             "checker": {
                                               "type": "string",
                                               "pattern": "^[a-z][a-z0-9_]{0,63}$",
-                                              "description": "检查器登记名：required_fields 或 human_confirm"
+                                              "description": "检查器登记名：required_fields、human_confirm 或 hub_probe"
                                             },
                                             "params": {
                                               "default": {},
@@ -21160,7 +21160,7 @@
                                       "checker": {
                                         "type": "string",
                                         "pattern": "^[a-z][a-z0-9_]{0,63}$",
-                                        "description": "检查器登记名：required_fields 或 human_confirm"
+                                        "description": "检查器登记名：required_fields、human_confirm 或 hub_probe"
                                       },
                                       "params": {
                                         "default": {},
@@ -23896,7 +23896,7 @@
                                       "checker": {
                                         "type": "string",
                                         "pattern": "^[a-z][a-z0-9_]{0,63}$",
-                                        "description": "检查器登记名：required_fields 或 human_confirm"
+                                        "description": "检查器登记名：required_fields、human_confirm 或 hub_probe"
                                       },
                                       "params": {
                                         "default": {},
@@ -26637,7 +26637,7 @@
                                       "checker": {
                                         "type": "string",
                                         "pattern": "^[a-z][a-z0-9_]{0,63}$",
-                                        "description": "检查器登记名：required_fields 或 human_confirm"
+                                        "description": "检查器登记名：required_fields、human_confirm 或 hub_probe"
                                       },
                                       "params": {
                                         "default": {},
@@ -29442,7 +29442,7 @@
                                       "checker": {
                                         "type": "string",
                                         "pattern": "^[a-z][a-z0-9_]{0,63}$",
-                                        "description": "检查器登记名：required_fields 或 human_confirm"
+                                        "description": "检查器登记名：required_fields、human_confirm 或 hub_probe"
                                       },
                                       "params": {
                                         "default": {},
@@ -32268,7 +32268,7 @@
                                   "checker": {
                                     "type": "string",
                                     "pattern": "^[a-z][a-z0-9_]{0,63}$",
-                                    "description": "检查器登记名：required_fields 或 human_confirm"
+                                    "description": "检查器登记名：required_fields、human_confirm 或 hub_probe"
                                   },
                                   "params": {
                                     "default": {},
@@ -35609,7 +35609,7 @@
                                         "checker": {
                                           "type": "string",
                                           "pattern": "^[a-z][a-z0-9_]{0,63}$",
-                                          "description": "检查器登记名：required_fields 或 human_confirm"
+                                          "description": "检查器登记名：required_fields、human_confirm 或 hub_probe"
                                         },
                                         "params": {
                                           "default": {},
@@ -47879,7 +47879,7 @@
                                   "checker": {
                                     "type": "string",
                                     "pattern": "^[a-z][a-z0-9_]{0,63}$",
-                                    "description": "检查器登记名：required_fields 或 human_confirm"
+                                    "description": "检查器登记名：required_fields、human_confirm 或 hub_probe"
                                   },
                                   "params": {
                                     "default": {},
@@ -48941,6 +48941,57 @@
                         "description": "领取结束后还来写、被拒的次数"
                       },
                       "description": "换手或到期后旧领取被拒的次数；只有使用者本人读到，其他身份为空数组"
+                    },
+                    "evidence": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "submission_id": {
+                              "type": "string",
+                              "pattern": "^s-[0-9a-f]{16}$",
+                              "description": "结果单的提交编号，由中枢在交结果时生成"
+                            },
+                            "attempt": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 9007199254740991
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "running",
+                                "pass",
+                                "fail",
+                                "unknown"
+                              ],
+                              "description": "running 正在查；pass 通过；fail 没通过；unknown 没测成"
+                            },
+                            "code": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "description": "取证结果码：探测结果码或 source_changed"
+                                },
+                                {
+                                  "type": "string",
+                                  "const": "interrupted"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "submission_id",
+                            "attempt",
+                            "state"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "中枢取证：最新结果单的第几次与状态（running 正在查、pass 通过、fail 没通过、unknown 没测成）；约定没有中枢取证或还没交结果单为 null。签收确认照这里填"
                     }
                   },
                   "required": [
@@ -48949,10 +49000,11 @@
                     "submissions",
                     "record",
                     "handoff",
-                    "rejected"
+                    "rejected",
+                    "evidence"
                   ],
                   "additionalProperties": false,
-                  "description": "交付任务的约定副本、领取记录与结果单"
+                  "description": "交付任务的约定副本、领取记录、结果单与中枢取证状态"
                 },
                 {
                   "type": "null"

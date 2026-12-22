@@ -57,6 +57,7 @@ export async function uiEnv(opts: Parameters<typeof deliveryEnv>[0] = {}) {
             delivery: e.delivery,
             registeredSecrets: e.registeredSecrets,
             rejections: e.rejections,
+            ...(e.evidence ? { evidence: e.evidence } : {}),
           },
           ...(roles ? { roles: { ...roles, ledger: e.store } } : {}),
         }),

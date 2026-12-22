@@ -53,6 +53,11 @@ export interface SourceServiceDeps {
   /** 角色能不能读外部内容（中枢的证据函数，D11）。 */
   readsExternal: (roleId: string) => boolean
   now: () => number
+  /**
+   * 官方写入完成（`add`、`edit`、`remove` 成功）之后调用：第 3 节在这里做配置核对，让 `probe:` 规则立即与文件一致。
+   * 在写入队列里、返回之前同步调用。
+   */
+  onWritten?: () => void
 }
 
 /** 列数据源的调用者：本人或某个角色（其他身份在路由里已被拒绝）。 */
@@ -222,13 +227,17 @@ export function createSourceService(deps: SourceServiceDeps): SourceService {
     add: (id, raw) =>
       tokens.exclusive(async () => {
         const created = await createSource(home, id, raw, checks)
-        return created.ok ? ok(await detail(id, created.data)) : created
+        if (!created.ok) return created
+        deps.onWritten?.()
+        return ok(await detail(id, created.data))
       }),
 
     edit: (id, raw) =>
       tokens.exclusive(async () => {
         const edited = await editSource(home, id, raw, checks)
-        return edited.ok ? ok(await detail(id, edited.data)) : edited
+        if (!edited.ok) return edited
+        deps.onWritten?.()
+        return ok(await detail(id, edited.data))
       }),
 
     remove: (id) =>
@@ -261,7 +270,9 @@ export function createSourceService(deps: SourceServiceDeps): SourceService {
             removed.error.details,
           )
         }
-        return removed.ok ? ok({ id, revoked_keys: active }) : removed
+        if (!removed.ok) return removed
+        deps.onWritten?.()
+        return ok({ id, revoked_keys: active })
       }),
 
     issueKey: (id, note) =>

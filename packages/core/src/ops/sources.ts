@@ -9,6 +9,7 @@ import type {
 } from '../ledger/observation-protocol.ts'
 import { hubTokenId } from '../ledger/protocol.ts'
 import { fail, ok } from '../result.ts'
+import { LOCAL_REASON_TEXT } from '../sources/samples.ts'
 import { type SourceFile, sourceId } from '../sources/schema.ts'
 import { defineOperation, type OpContext, requireUser } from './operation.ts'
 
@@ -31,8 +32,11 @@ type SourceSummary = SourcesListData['sources'][number]
 
 function stateText(status: SourceSummary['status']): string {
   if (status === null) return '—'
-  if (status.state === 'interrupted')
-    return `${STATE_TEXT.interrupted}（${status.since} 以来没有数据）`
+  if (status.state === 'interrupted') {
+    // 只写事实；原因只取最近一条采样自己带的本机原因（D7），不推算"中枢停过"。
+    const why = status.reason ? `；原因：${LOCAL_REASON_TEXT[status.reason]}` : ''
+    return `${STATE_TEXT.interrupted}（${status.since} 以来没有数据${why}）`
+  }
   return STATE_TEXT[status.state]
 }
 

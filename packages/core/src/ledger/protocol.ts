@@ -71,6 +71,7 @@ import {
 } from './events.ts'
 import { isolationProbeReport, readIsolationProbeReport } from './isolation-probe.ts'
 import {
+  ACCEPT_EVIDENCE_EXTENSION,
   dataPutData,
   dataPutRequest,
   dataQueryData,
@@ -102,6 +103,7 @@ import {
   suggestionsShowRequest,
   taskEvidenceRecheckData,
   taskEvidenceRecheckRequest,
+  taskEvidenceView,
 } from './observation-protocol.ts'
 import { deliveredInput, lenientInputs } from './pr-input.ts'
 import {
@@ -939,6 +941,8 @@ export const acceptTaskRequest = z
     note: z.string().trim().min(1).max(DECISION_TEXT_MAX).optional().meta({
       description: '签收备注',
     }),
+    // 中枢取证没通过时的签收确认（add-observations-and-triage D22）：照 task show 所见填第几次与状态。
+    ...ACCEPT_EVIDENCE_EXTENSION,
   })
   .meta({ title: 'POST /v1/tasks/:id/accept' })
 export type AcceptTaskRequest = z.infer<typeof acceptTaskRequest>
@@ -1012,8 +1016,12 @@ export const taskDeliveryDetail = z
     rejected: z
       .array(rejectedAfterEnd)
       .meta({ description: '换手或到期后旧领取被拒的次数；只有使用者本人读到，其他身份为空数组' }),
+    evidence: taskEvidenceView.nullable().meta({
+      description:
+        '中枢取证：最新结果单的第几次与状态（running 正在查、pass 通过、fail 没通过、unknown 没测成）；约定没有中枢取证或还没交结果单为 null。签收确认照这里填',
+    }),
   })
-  .meta({ description: '交付任务的约定副本、领取记录与结果单' })
+  .meta({ description: '交付任务的约定副本、领取记录、结果单与中枢取证状态' })
 export type TaskDeliveryDetail = z.infer<typeof taskDeliveryDetail>
 
 /** tasks-report 的公开请求：托管、交付两种严格格式的联合，中枢按可信的任务种类选分支（D6）。 */
@@ -2715,6 +2723,15 @@ export const ENDPOINTS = {
     userOnly: true,
     response: roleWakeTestData,
   },
+  'sources-probe': {
+    method: 'POST',
+    path: '/v1/sources/:id/probe',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: sourceProbeRequest,
+    response: sourceProbeData,
+  },
   'ui-login-code': {
     method: 'POST',
     path: '/v1/ui/login-code',
@@ -2886,6 +2903,15 @@ export const ENDPOINTS = {
     request: acceptTaskRequest,
     response: decideTaskData,
     userOnly: true,
+  },
+  'task-evidence-recheck': {
+    method: 'POST',
+    path: '/v1/tasks/:id/evidence',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: taskEvidenceRecheckRequest,
+    response: taskEvidenceRecheckData,
   },
   'tasks-return': {
     method: 'POST',
@@ -3137,16 +3163,6 @@ export interface PendingEndpointDef extends EndpointDef {
 }
 
 export const PENDING_ENDPOINTS = {
-  'sources-probe': {
-    method: 'POST',
-    path: '/v1/sources/:id/probe',
-    auth: true,
-    role: 'deny',
-    userOnly: true,
-    request: sourceProbeRequest,
-    response: sourceProbeData,
-    errors: ['not_found', 'invalid_data_source', 'probe_not_configured'],
-  },
   'suggestions-create': {
     method: 'POST',
     path: '/v1/suggestions',
@@ -3222,16 +3238,6 @@ export const PENDING_ENDPOINTS = {
     request: reportsDailyRequest,
     response: reportsDailyData,
     errors: ['invalid_arguments'],
-  },
-  'task-evidence-recheck': {
-    method: 'POST',
-    path: '/v1/tasks/:id/evidence',
-    auth: true,
-    role: 'deny',
-    userOnly: true,
-    request: taskEvidenceRecheckRequest,
-    response: taskEvidenceRecheckData,
-    errors: ['not_found', 'not_verifying', 'invalid_transition'],
   },
 } as const satisfies Record<string, PendingEndpointDef>
 export type PendingEndpointName = keyof typeof PENDING_ENDPOINTS

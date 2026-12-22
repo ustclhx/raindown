@@ -3,6 +3,9 @@ import {
   boardColumn,
   CHECKERS,
   DECISION_TEXT_MAX,
+  EVIDENCE_ACK_TEXT,
+  type EvidenceAck,
+  evidenceOutcomeText,
   foldTaskAttempts,
   HANDOFF_MODES,
   HANDOFF_NOTE_MAX,
@@ -24,6 +27,7 @@ import type { Context, Hono } from 'hono'
 import { getCookie, setCookie } from 'hono/cookie'
 import { html } from 'hono/html'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
+import type { EvidenceService } from '../delivery/evidence.ts'
 import { type DeliveryService, deliveryDetail, type RejectionLog } from '../delivery/service.ts'
 import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
@@ -52,6 +56,7 @@ import {
   type BoardCard,
   BoardPage,
   type DecisionDraft,
+  type EvidenceModel,
   type HandoffModel,
   MessagePage,
   type NewTaskModel,
@@ -96,6 +101,16 @@ export interface TaskPagesDeps {
   principals?: Pick<PrincipalService, 'lastUsedAt'>
   /** 换手或到期后旧领取被拒的计数（与交付服务同一份）。 */
   rejections?: RejectionLog
+  /** 中枢取证的"再查一次"（add-observations-and-triage D22）：与接口同一个服务。没有时不显示按钮。 */
+  evidence?: Pick<EvidenceService, 'recheck'>
+}
+
+/** 签收表单里页面所见的取证编号与状态（隐藏字段）；不合法时按页面所见不明处理，交给汇合点拒绝。 */
+function evidenceAckOf(form: FormValues): EvidenceAck {
+  const attempt = Number(formValue(form, '_evidence_attempt') ?? '')
+  const raw = formValue(form, '_evidence_outcome')
+  const outcome = raw === 'pending' || raw === 'fail' || raw === 'unknown' ? raw : 'unknown'
+  return { attempt: Number.isInteger(attempt) && attempt >= 1 ? attempt : 0, outcome }
 }
 
 /** 网页建任务表单认得的项（D6：带 `trial` 或其他不认识的项一律按未知字段拒绝，不建任务）。 */
@@ -463,7 +478,32 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
         ? [e.payload.voided_submission_id]
         : [],
     )
-    const model: Omit<TaskPageModel, 'submit' | 'decision' | 'names'> = hideDeep({
+    // 中枢取证（D22）：状态与说法都取 core 的同一份；签收时确认过的按结果单记下。
+    const ev = detail?.evidence ?? null
+    const evidence: EvidenceModel | null = ev
+      ? (() => {
+          const outcome = ev.state === 'running' ? 'pending' : ev.state
+          return {
+            submission_id: ev.submission_id,
+            attempt: ev.attempt,
+            outcome,
+            text: evidenceOutcomeText({ outcome, code: ev.code ?? null }),
+          }
+        })()
+      : null
+    const evidenceAcks = new Map(
+      events.flatMap((e) =>
+        e.type === 'task.accepted' && e.payload.evidence_ack
+          ? [
+              [
+                e.payload.submission_id,
+                `${EVIDENCE_ACK_TEXT[e.payload.evidence_ack.outcome]}（已确认）· 第 ${e.payload.evidence_ack.attempt} 次`,
+              ] as const,
+            ]
+          : [],
+      ),
+    )
+    const model: Omit<TaskPageModel, 'submit' | 'decision' | 'names' | 'evidence_acks'> = hideDeep({
       task,
       stage,
       stage_note: note,
@@ -482,6 +522,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
         delivery && task.status === 'verifying'
           ? (ledger.pendingSubmission(task.id)?.submission_id ?? null)
           : null,
+      evidence,
       error: extra.error ?? null,
       now: deps.now(),
     })
@@ -507,7 +548,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     // 签收、退回失败时回填的文字只对同一份待验收单有效。
     const draft = extra.decision ?? null
     const decision = draft && draft.submission_id === model.pending ? hideDeep(draft) : null
-    return { ...model, names: namesOf(ctx.roles), submit, decision }
+    return { ...model, names: namesOf(ctx.roles), submit, decision, evidence_acks: evidenceAcks }
   }
 
   const renderTask = async (c: Context, task: TaskView, status = 200, extra: TaskExtra = {}) => {
@@ -775,14 +816,42 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     if (!task) return res
     const submissionId = formValue(form, '_submission') ?? ''
     const note = formValue(form, '_note') ?? ''
+    // 取证确认（D22）：只有勾了才带上页面所见的第几次与状态；是否符合由签收汇合点按最新状态裁决。
+    const ack = formValue(form, '_evidence_ack') === 'yes' ? evidenceAckOf(form) : undefined
     const r = deps.delivery.acceptTask(
       task.id,
-      { submission_id: submissionId, ...(note.trim() ? { note } : {}) },
+      {
+        submission_id: submissionId,
+        ...(note.trim() ? { note } : {}),
+        ...(ack ? { evidence_ack: ack } : {}),
+      },
       { caller: USER_CALLER },
     )
-    return r.ok
-      ? done(c, task.id)
-      : decisionFailed(c, task.id, r.error, 'accept', submissionId, note)
+    if (r.ok) return done(c, task.id)
+    if (r.error.code === 'evidence_not_passed') {
+      const fresh = ledger.getTask(task.id)
+      if (!fresh) return notFound(c)
+      const details = r.error.details as { outcome?: keyof typeof EVIDENCE_ACK_TEXT } | undefined
+      const now = details?.outcome ? EVIDENCE_ACK_TEXT[details.outcome] : '还没查'
+      const message =
+        formValue(form, '_evidence_ack') === 'yes'
+          ? `中枢自己查的结果变了，现在是${now}。这次没有签收，请看清后重新勾选确认。`
+          : `中枢自己查的结果${now}，要签收请先勾选确认`
+      return renderTask(c, fresh, failureStatus(r.error), {
+        error: { code: r.error.code, message, problems: [] },
+        decision: { kind: 'accept', submission_id: submissionId, text: note, problem: null },
+      })
+    }
+    return decisionFailed(c, task.id, r.error, 'accept', submissionId, note)
+  })
+
+  // 再查一次（D22）：与接口同一个取证服务；查完（最多十来秒）回到任务页看结果。
+  write('/tasks/:id/evidence', SMALL_FORM_MAX_BYTES, async (c) => {
+    const { task, res } = deliveryTaskOr404(c)
+    if (!task) return res
+    if (!deps.evidence) return notFound(c)
+    const r = await deps.evidence.recheck(task.id, USER_CALLER)
+    return r.ok ? done(c, task.id) : failed(c, task.id, r.error)
   })
 
   write('/tasks/:id/return', SMALL_FORM_MAX_BYTES, async (c, form) => {

@@ -11,6 +11,7 @@ import { eventGetOp } from './events.ts'
 import { inboxActOp, inboxListOp } from './inbox.ts'
 import { captureOp, kbJournalOp } from './journal.ts'
 import type { Operation } from './operation.ts'
+import { sourceProbeOp, taskEvidenceRecheckOp } from './probe.ts'
 import {
   kbProposalsAcceptOp,
   kbProposalsDiffOp,
@@ -69,6 +70,7 @@ export * from './events.ts'
 export * from './inbox.ts'
 export * from './journal.ts'
 export * from './operation.ts'
+export * from './probe.ts'
 export * from './proposals.ts'
 export * from './report.ts'
 export * from './roles.ts'
@@ -140,6 +142,8 @@ export const operations = [
   sourceKeyRevokeOp,
   dataPutOp,
   dataQueryOp,
+  sourceProbeOp,
+  taskEvidenceRecheckOp,
 ] as Operation<never, unknown>[]
 
 /**

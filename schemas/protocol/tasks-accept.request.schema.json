@@ -13,6 +13,29 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 2000
+    },
+    "evidence_ack": {
+      "type": "object",
+      "properties": {
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "fail",
+            "unknown"
+          ]
+        }
+      },
+      "required": [
+        "attempt",
+        "outcome"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

@@ -15,6 +15,7 @@ import {
   submissionId,
 } from '../ledger/delivery.ts'
 import type { EventOf } from '../ledger/events.ts'
+import { EVIDENCE_ACK_TEXT, evidenceOutcomeText } from '../ledger/evidence.ts'
 import {
   type AcceptTaskRequest,
   acceptTaskRequest,
@@ -129,22 +130,63 @@ export const taskClaimOp = defineOperation({
   },
 })
 
+/**
+ * 签收的输入（命令行与操作共用）：中枢取证没通过时要另外确认（add-observations-and-triage D22）——
+ * `--accept-unverified --evidence-attempt <n> --evidence-outcome <状态>`，两项都由使用者照 `task show`
+ * 所见填写，命令行不替人读状态。三项要一起给。
+ */
+const taskAcceptInput = z
+  .strictObject({
+    id: taskId,
+    submission_id: acceptTaskRequest.shape.submission_id,
+    note: acceptTaskRequest.shape.note,
+    accept_unverified: z.boolean().optional().meta({
+      description: '中枢取证没通过（正在查、没通过、没测成）时仍然签收；要同时写第几次与状态',
+    }),
+    evidence_attempt: z.number().int().min(1).optional().meta({
+      description: '确认的是第几次取证（照 task show 里"中枢取证"一行填）',
+    }),
+    evidence_outcome: z.enum(['pending', 'fail', 'unknown']).optional().meta({
+      description:
+        '确认时看到的取证状态：pending 正在查、fail 没通过、unknown 没测成（照 task show 填）',
+    }),
+  })
+  .superRefine((v, ctx) => {
+    const parts = [v.evidence_attempt, v.evidence_outcome]
+    const any = v.accept_unverified === true || parts.some((p) => p !== undefined)
+    if (any && (v.accept_unverified !== true || parts.some((p) => p === undefined))) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['accept_unverified'],
+        message:
+          '确认签收没通过的取证要三项一起写：--accept-unverified --evidence-attempt <第几次> --evidence-outcome <状态>',
+      })
+    }
+  })
+
 export const taskAcceptOp = defineOperation({
   name: 'task_accept',
   opaqueInput: true,
   cli: 'task accept',
-  summary: '签收交付任务的结果单（只限使用者本人，命令行和网页都可以）；提交编号从 task show 里取',
-  input: acceptTaskRequest.extend({ id: taskId }),
+  summary:
+    '签收交付任务的结果单（只限使用者本人，命令行和网页都可以）；提交编号从 task show 里取。中枢取证没通过时，照 task show 所见加 --accept-unverified --evidence-attempt <第几次> --evidence-outcome <状态>',
+  input: taskAcceptInput,
   positional: ['id'],
   userOnly: true,
   inputHint: (raw) =>
     missing(raw, 'submission_id')
       ? '签收要写提交编号：先运行 raindown task show <任务编号> 查看结果单的提交编号，再加 --submission-id <提交编号>'
       : undefined,
-  run: async (input: AcceptTaskRequest & { id: string }, ctx) => {
+  run: async (input: z.output<typeof taskAcceptInput>, ctx) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied
-    const { id, ...body } = input
+    const { id, accept_unverified, evidence_attempt, evidence_outcome, ...rest } = input
+    const body: AcceptTaskRequest = {
+      ...rest,
+      ...(accept_unverified && evidence_attempt !== undefined && evidence_outcome !== undefined
+        ? { evidence_ack: { attempt: evidence_attempt, outcome: evidence_outcome } }
+        : {}),
+    }
     return client(ctx).request('tasks-accept', body, id)
   },
   human: ({ task, submission }) =>
@@ -407,6 +449,44 @@ function describeConversation(
   return lines
 }
 
+/**
+ * 中枢取证（add-observations-and-triage D22）：当前结果单的状态；没通过时照抄签收要加的三项。
+ * 签收时确认过的，记成"签收时中枢取证：没通过（已确认）"。命令行不替人读状态，第几次与状态都照这里填。
+ */
+function describeEvidence(
+  delivery: TaskDeliveryDetail,
+  events: ShowTaskData['events'],
+  task: TaskView,
+): string[] {
+  const lines: string[] = []
+  const e = delivery.evidence
+  if (e) {
+    const outcome = e.state === 'running' ? 'pending' : e.state
+    lines.push(
+      `中枢取证（结果单 ${e.submission_id}）：${evidenceOutcomeText({ outcome, code: e.code ?? null })}（第 ${e.attempt} 次）`,
+    )
+    const pending = delivery.submissions.find(
+      (s) => s.submission_id === e.submission_id && s.state === 'pending',
+    )
+    if (pending && outcome !== 'pass') {
+      lines.push(
+        `    让中枢再查一次：raindown task evidence ${task.id}`,
+        `    仍要签收：raindown task accept ${task.id} --submission-id ${e.submission_id} --accept-unverified --evidence-attempt ${e.attempt} --evidence-outcome ${outcome}`,
+      )
+    }
+  }
+  for (const ev of events) {
+    if (ev.type !== 'task.accepted') continue
+    const ack = (ev as EventOf<'task.accepted'>).payload.evidence_ack
+    if (ack) {
+      lines.push(
+        `签收时中枢取证：${EVIDENCE_ACK_TEXT[ack.outcome]}（已确认）· 第 ${ack.attempt} 次`,
+      )
+    }
+  }
+  return lines
+}
+
 /** `task show` 给人看的交付段：约定、观察期、领取、结果单与检查、决定、问题与回答。 */
 export function describeDelivery(
   delivery: TaskDeliveryDetail,
@@ -433,6 +513,7 @@ export function describeDelivery(
     ),
     `结果单：${submissions.length ? '' : '还没有交'}`,
     ...submissions.flatMap((s, i) => describeSubmission(s, i + 1, labels)),
+    ...describeEvidence(delivery, events, task),
     ...(conversation.length ? ['问题与回答：', ...conversation] : []),
     ...describeRecord(delivery.record, submissions),
     ...describeHandoff(delivery, task),

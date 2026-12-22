@@ -93,6 +93,8 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   'role-trials-show': row('404 not_found', UO, UO, SD, UO, F, F, F, U),
   // 试一次叫醒（add-bot-access D3、D12）：只给本人，本人那格是试发结果；被拒的格子不交给发送入口。
   'role-wake-test': row('200', UO, UO, SD, UO, F, F, F, U),
+  // 再探一次（第 3 节）：本人照登记的地址探一次（靶子不在，结果是连不上，接口照常 200 并写采样）。
+  'sources-probe': row('200', UO, UO, SD, UO, F, F, F, U),
   'ui-login-code': row('201', UO, UO, SD, UO, F, F, F, U),
   'telegram-link-code': row('500 channel_unavailable', UO, UO, SD, UO, F, F, F, U),
   'telegram-unlink': row('200', UO, UO, SD, UO, F, F, F, U),
@@ -117,6 +119,8 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   // 换手只给本人（第 5 节）：角色凭据默认拒绝。
   'tasks-handoff': row('200', UO, UO, SD, UO, F, F, F, U),
   'tasks-accept': row('200', UO, UO, SD, UO, F, F, F, U),
+  // 中枢取证再查一次（第 3 节）：本人对等验收的取证任务再查，第 1 次在途时返回它。
+  'task-evidence-recheck': row('200', UO, UO, SD, UO, F, F, F, U),
   'tasks-return': row('200', UO, UO, SD, UO, F, F, F, U),
   events: row('200', '200', '200', SD, '200', F, F, F, U),
   'nodes-register': row('200', SD, SD, '200', SD, F, F, F, U),
@@ -156,7 +160,6 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
  * 同时把接口从 `PENDING_ENDPOINTS` 挪进 `ENDPOINTS`，再跑 `bun run schemas:gen`。
  */
 export const PENDING_GUARD_TABLE: Readonly<Record<PendingEndpointName, GuardRow>> = {
-  'sources-probe': row('200', UO, UO, SD, UO, F, F, F, U),
   // 建议只能由角色提：本人也是 forbidden。
   'suggestions-create': row(F, F, F, SD, F, F, '201', F, U),
   'suggestions-list': row('200', F, F, SD, F, F, '200', F, U),
@@ -164,7 +167,6 @@ export const PENDING_GUARD_TABLE: Readonly<Record<PendingEndpointName, GuardRow>
   'suggestions-approve': row('200', UO, UO, SD, UO, F, F, F, U),
   'suggestions-reject': row('200', UO, UO, SD, UO, F, F, F, U),
   'reports-daily': row('200', UO, UO, SD, UO, F, F, F, U),
-  'task-evidence-recheck': row('200', UO, UO, SD, UO, F, F, F, U),
 }
 
 type RouteDefs = Readonly<Record<string, Pick<EndpointDef, 'method' | 'path'>>>

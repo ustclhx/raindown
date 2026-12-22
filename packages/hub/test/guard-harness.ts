@@ -9,6 +9,7 @@ import {
   raindownPaths,
 } from '@raindown/core'
 import { handleRoleMcpHttp } from '@raindown/mcp'
+import type { EvidenceService } from '../src/delivery/evidence.ts'
 import { type RunningHub, runHub } from '../src/index.ts'
 import type { McpEntryTrace } from '../src/mcp-entry/index.ts'
 import type { CallerName } from './guard-table.ts'
@@ -53,6 +54,9 @@ export const GUARD_ROLE = 'bot'
 /** 登记了叫醒方式的角色（没有凭据）：守卫表里"试一次叫醒"那一行请求它。 */
 export const GUARD_WAKE_ROLE = 'waker'
 export const GUARD_WS = 'ws/demo'
+/** 带探测的内部数据源与指向它的取证约定（第 3 节"再探一次""再查一次"两行）：地址是本机没人听的端口。 */
+export const GUARD_PROBE_SOURCE = 'guard-site'
+export const GUARD_PROBE_DELIVERABLE = 'guard-probe'
 export const OTHER_WS = 'ws/demo-other'
 
 export interface GuardHub {
@@ -74,14 +78,19 @@ export interface GuardHub {
   wakeTested(): number
   user(path: string, body?: unknown): Promise<Reply>
   seq(): Promise<number>
-  newDelivery(ws?: string): Promise<string>
+  newDelivery(ws?: string, deliverable?: string): Promise<string>
   newManaged(ws?: string): Promise<string>
   /** 本人领取，返回领取编号。 */
   claim(id: string): Promise<string>
   /** 角色 bot 用 `tokens.role` 当前那份凭据领取，返回领取编号。 */
   roleClaim(id: string): Promise<string>
   /** 本人领取并交一份结果单，返回提交编号。 */
-  submitted(ws?: string): Promise<{ id: string; claim: string; submission: string }>
+  submitted(
+    ws?: string,
+    deliverable?: string,
+  ): Promise<{ id: string; claim: string; submission: string }>
+  /** 等中枢取证的延后第 1 次与在途尝试都写完（取证任务交完结果单后，后台还会写一条完成）。 */
+  evidenceIdle(): Promise<void>
   wakeTask: string
   dispatchTask: string
 }
@@ -111,6 +120,22 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
   writeFileSync(
     join(home, 'config', 'sources', `${GUARD_KEY_SOURCE.id}.yaml`),
     `name: 站点\nworkspace: ${GUARD_KEY_SOURCE.workspace}\norigin: ${GUARD_KEY_SOURCE.origin}\nwriters: [${GUARD_ROLE}]\n`,
+  )
+  writeFileSync(
+    join(home, 'config', 'sources', `${GUARD_PROBE_SOURCE}.yaml`),
+    `name: 守卫探测\nworkspace: ${GUARD_WS}\norigin: internal\nprobe:\n  url: http://127.0.0.1:1/healthz\n  every_minutes: 1440\n`,
+  )
+  writeFileSync(
+    join(home, 'config', 'deliverables', `${GUARD_PROBE_DELIVERABLE}.yaml`),
+    [
+      'title: 守卫取证',
+      'fields:',
+      '  - { name: output, label: 产出, type: text }',
+      'checks:',
+      '  - { checker: required_fields, params: { fields: [output] } }',
+      `  - { checker: hub_probe, params: { source: ${GUARD_PROBE_SOURCE} } }`,
+      '',
+    ].join('\n'),
   )
   writePrincipal(home, GUARD_WAKE_ROLE, {
     name: '收通知的',
@@ -143,12 +168,18 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
   // 试一次叫醒的发送入口换成计数的替身：只验到达，真实发送见 role-wake-test.test.ts。
   let wakeTests = 0
   const traces: McpEntryTrace[] = []
+  let evidence: EvidenceService | undefined
   const started = await runHub({
     home,
     port: 0,
     logger: { info() {}, warn() {} },
     secrets: { watch: false },
     inbox: { watch: false },
+    probe: {
+      onReady: (s) => {
+        evidence = s.evidence
+      },
+    },
     wakeTest: async () => {
       wakeTests++
       return { status: 'done', method: 'command', result: 'ok', duration_ms: 1 }
@@ -227,8 +258,16 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
         }),
       )
     ).task.id as string
-  const newDelivery = async (ws = GUARD_WS) =>
-    (await must(user('/v1/delivery-tasks', { goal: '整理周报', workspace: ws }))).task.id as string
+  const newDelivery = async (ws = GUARD_WS, deliverable?: string) =>
+    (
+      await must(
+        user('/v1/delivery-tasks', {
+          goal: '整理周报',
+          workspace: ws,
+          ...(deliverable === undefined ? {} : { deliverable }),
+        }),
+      )
+    ).task.id as string
   // 派工令牌：节点领到的托管任务。
   const dispatchTask = await newManaged()
   await must(
@@ -274,8 +313,8 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     (await must(user(`/v1/tasks/${id}/claim`, {}))).claim.claim_id as string
   const roleClaim = async (id: string) =>
     (await must(raw(`/v1/tasks/${id}/claim`, tokens.role, { body: {} }))).claim.claim_id as string
-  const submitted = async (ws = GUARD_WS) => {
-    const id = await newDelivery(ws)
+  const submitted = async (ws = GUARD_WS, deliverable?: string) => {
+    const id = await newDelivery(ws, deliverable)
     const c = await claim(id)
     const r = await must(
       user(`/v1/tasks/${id}/report`, {
@@ -303,6 +342,9 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     claim,
     roleClaim,
     submitted,
+    evidenceIdle: async () => {
+      await evidence?.idle()
+    },
     wakeTask: sup.lease.task_id as string,
     dispatchTask,
   }

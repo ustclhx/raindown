@@ -1654,7 +1654,7 @@
                               "checker": {
                                 "type": "string",
                                 "pattern": "^[a-z][a-z0-9_]{0,63}$",
-                                "description": "检查器登记名：required_fields 或 human_confirm"
+                                "description": "检查器登记名：required_fields、human_confirm 或 hub_probe"
                               },
                               "params": {
                                 "default": {},
