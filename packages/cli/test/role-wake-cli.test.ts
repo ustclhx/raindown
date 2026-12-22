@@ -252,12 +252,12 @@ describe('raindown role add|edit 的叫醒选项', () => {
     const human = async (...argv: string[]) => runCli(argv, commands)
     const added = await human(...ADD, `--wake-command=${script}`)
     expect(added.exitCode).toBe(0)
-    expect(added.stdout.includes('叫醒方式：有活时执行本机命令')).toBe(true)
+    expect(added.stdout.includes('叫醒方式：有活时运行本机命令')).toBe(true)
     expect(added.stdout.includes('从任务进入待领时起 15 分钟没人来领就转给你')).toBe(true)
     const woke = await human('role', 'wake', 'aa')
     expect(woke.exitCode).toBe(0)
-    expect(woke.stdout.startsWith('试了一次叫醒（执行本机命令）：成功，用时 ')).toBe(true)
-    expect(woke.stdout.includes('命令以退出码 0 结束')).toBe(true)
+    expect(woke.stdout.startsWith('试了一次叫醒（运行本机命令）：成功，用时 ')).toBe(true)
+    expect(woke.stdout.includes('命令正常结束')).toBe(true)
   })
 
   test('没登记时的说明：照抄里面的三种写法（换掉占位）在真实外壳里都能保存', async () => {

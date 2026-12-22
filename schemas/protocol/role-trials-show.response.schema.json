@@ -320,7 +320,7 @@
                     "url",
                     "command"
                   ],
-                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 执行本机命令"
+                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 运行本机命令"
                 }
               },
               "required": [
@@ -343,7 +343,7 @@
                     "url",
                     "command"
                   ],
-                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 执行本机命令"
+                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 运行本机命令"
                 }
               },
               "required": [
@@ -366,7 +366,7 @@
                     "url",
                     "command"
                   ],
-                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 执行本机命令"
+                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 运行本机命令"
                 },
                 "started_at": {
                   "type": "string",
@@ -396,7 +396,7 @@
                     "url",
                     "command"
                   ],
-                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 执行本机命令"
+                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 运行本机命令"
                 },
                 "started_at": {
                   "type": "string",
@@ -463,7 +463,7 @@
                     "url",
                     "command"
                   ],
-                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 执行本机命令"
+                  "description": "此刻角色登记的叫醒方式：url 调用地址，command 运行本机命令"
                 },
                 "started_at": {
                   "type": "string",
@@ -493,7 +493,7 @@
                 },
                 "lit": {
                   "type": "boolean",
-                  "description": "\"叫醒返回成功，之后有领取\"是否点亮：领取严格晚于叫醒开始才点亮（领取早于叫醒响应返回也算，同一毫秒不算）；不证明领取是通知引起的"
+                  "description": "\"叫醒成功，领取晚于开始发送\"是否点亮：领取严格晚于叫醒开始才点亮（领取早于叫醒响应返回也算，同一毫秒不算）；不证明领取是通知引起的"
                 }
               },
               "required": [
@@ -509,7 +509,7 @@
             }
           ],
           "title": "试单里的叫醒情况",
-          "description": "叫醒情况与观察\"叫醒返回成功，之后有领取\"（只读；不影响四步判定，不证明领取由通知引起）"
+          "description": "叫醒情况与观察\"叫醒成功，领取晚于开始发送\"（只读；不影响四步判定，不证明领取由通知引起）"
         }
       },
       "required": [

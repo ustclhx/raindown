@@ -57,6 +57,7 @@ const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   'POST /ui/roles/:id/credentials',
   'POST /ui/roles/:id/credentials/:cid/revoke',
   'POST /ui/roles/:id/trials',
+  'POST /ui/roles/:id/wake-test',
   'GET /ui/roles/:id/trials/:run',
 ]
 

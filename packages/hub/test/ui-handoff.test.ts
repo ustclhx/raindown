@@ -681,18 +681,18 @@ describe('换手区的选择与说明', () => {
     expect(e.store.activeClaim(task.id)?.claimant).toBe('user')
   })
 
-  test('已指给角色、还没人领的任务：不选角色就提交，提示指向下方的"改派给所选角色"，账本不动', async () => {
+  test('已指给角色、还没人领的任务：不选角色就提交，提示指向下方的"转给所选角色"，账本不动', async () => {
     const e = await setup()
     const task = await e.create({ assignee: 'bot2' })
     const html = await page(e, task.id)
-    expect(html).toContain('改派给所选角色')
+    expect(html).toContain('转给所选角色')
     const seq = e.store.seq()
     const none = await submitHandoff(e, task.id, html, { mode: 'reassign', to: '', note: '换人' })
     expect(none.status).toBe(422)
     expect(none.html).toContain(
       '这次没有换手。转给别人前，请先选好要接手的角色。请查看下方的任务状态和可用操作。',
     )
-    expect(none.html).toContain('改派给所选角色')
+    expect(none.html).toContain('转给所选角色')
     expect(none.html).not.toContain('指给所选角色')
     expect(handoffForm(none.html)).toContain('换人')
     expect(e.store.seq()).toBe(seq)
@@ -731,7 +731,7 @@ describe('换手区的选择与说明', () => {
     expect(after).not.toContain('已被删除')
   })
 
-  test('待领任务：从没指派过的写"指给"，指派过的写"改派"', async () => {
+  test('待领任务：从没指派过的写"指给"，指派过的写"转给"', async () => {
     const e = await setup()
     const fresh = await e.create()
     const freshHtml = await page(e, fresh.id)
@@ -740,7 +740,7 @@ describe('换手区的选择与说明', () => {
     expect(freshHtml).toContain('指给所选角色')
     const given = await e.create({ goal: '已经指过的任务', assignee: 'bot2' })
     const givenHtml = await page(e, given.id)
-    expect(givenHtml).toContain('<h3>改派给某个角色</h3>')
-    expect(givenHtml).toContain('改派给哪个角色')
+    expect(givenHtml).toContain('<h3>转给某个角色</h3>')
+    expect(givenHtml).toContain('转给哪个角色')
   })
 })

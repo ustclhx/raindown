@@ -16,7 +16,7 @@
             "url",
             "command"
           ],
-          "description": "url 调用地址，command 执行本机命令（按此刻的角色文件）"
+          "description": "url 调用地址，command 运行本机命令（按此刻的角色文件）"
         },
         "result": {
           "anyOf": [

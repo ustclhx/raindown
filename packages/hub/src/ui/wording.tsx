@@ -1,0 +1,52 @@
+/** @jsxImportSource hono/jsx */
+import type { FC } from 'hono/jsx'
+
+/**
+ * 网页上的说法（add-bot-access 第 6 节）：core 里命令行与网页共用的说明文字，在网页上换成给不懂技术的人看的叫法。
+ * 只换说明文字，代码块与命令本身不动；命令行输出不经过这里。可见文字的规矩由 `test/web-wording.ts`（在 `ui-wake.test.ts` 取回的每个页面上检查）守着。
+ */
+const REPLACEMENTS: readonly [string | RegExp, string][] = [
+  ['看 `--tool generic` 的通用说明', '请切换到上面的“其他 bot（通用说明）”'],
+  [/`raindown role credential issue [^`]+` 写出的凭据文件/g, '上面签发后保存的凭据文件'],
+  ['网络入口只监听本机', '网络入口只能从这台电脑访问'],
+  ['这个入口只在本机监听', '这个入口只能从这台电脑访问'],
+  ['再用 raindown hub status 确认没有缺失', '存好后刷新本页，确认上面的提醒消失了'],
+  // 叫醒的"鉴权引用"在网页上叫"密钥"（表单里选"带密钥"、填存放位置）。
+  [
+    'authorization 只接受 secret://<路径> 引用，不能直接写密钥；请先用 raindown secrets set 存好，再写引用',
+    '只能填 secret:// 开头的存放位置，不能直接填密钥本身；请先在终端用 raindown secrets set 存好',
+  ],
+  ['需要鉴权请用 authorization 引用', '需要密钥请选“带密钥”'],
+  ['请改用 authorization 引用，或让你信任的脚本', '请改用“带密钥”，或让你信任的程序'],
+  ['鉴权引用的密钥', '密钥'],
+  ['鉴权引用', '密钥'],
+  ['Raindown 中枢', 'Raindown '],
+  ['中枢', ' Raindown '],
+]
+
+/** 网页上的说法：中英文之间留空格，中文标点旁不留。 */
+export function webWording(text: string): string {
+  let s = text
+  for (const [from, to] of REPLACEMENTS) {
+    s = typeof from === 'string' ? s.replaceAll(from, to) : s.replace(from, to)
+  }
+  return s
+    .replace(/ {2,}/g, ' ')
+    .replace(/ +([，。：；、）”])/g, '$1')
+    .replace(/([，。：；、（“]) +/g, '$1')
+    .replace(/^ +| +$/g, '')
+}
+
+/** 说明文字：先换成网页说法，成对反引号里的内容显示成行内代码（不露出反引号）。 */
+export const WebText: FC<{ text: string }> = ({ text }) => {
+  const parts = webWording(text).split('`')
+  // 反引号不成对时最后一段按普通文字显示。
+  const paired = parts.length % 2 === 1
+  return (
+    <>
+      {parts.map((p, i) =>
+        i % 2 === 1 && (paired || i < parts.length - 1) ? <code>{p}</code> : p,
+      )}
+    </>
+  )
+}

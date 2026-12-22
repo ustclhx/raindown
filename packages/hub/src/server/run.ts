@@ -218,12 +218,14 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   // 唤醒绑定 token（add-m1-supervisor D6）：领租约时签发，鉴权时按账本核对租约与唤醒。
   const wakeTokens = createWakeTokenAuthority({ ledger: () => ledger, now: () => clock.now() })
   const taskTokens = createTaskTokenAuthority({ ledger: () => ledger, now: () => clock.now() })
+  // 试一次叫醒（D12）：与自动发送共用同一个发送器与占位；中枢停止后不再试发。测试可以注入替身。
+  // 接口与网页角色页用同一个入口。
+  const wakeTest: NonNullable<RunHubOptions['wakeTest']> =
+    options.wakeTest ??
+    (async (role) => (wake ? wake.sender.test(role) : { status: 'stopped' as const }))
   const started = await startHub({
     ...options,
-    // 试一次叫醒（D12）：与自动发送共用同一个发送器与占位；中枢停止后不再试发。测试可以注入替身。
-    wakeTest:
-      options.wakeTest ??
-      (async (role) => (wake ? wake.sender.test(role) : { status: 'stopped' as const })),
+    wakeTest,
     leaseHolders,
     wakeTokens,
     taskTokens,
@@ -489,7 +491,14 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
               rejections,
             },
             // 角色页（add-role-claims 10A）：与 /v1 的角色接口共用同一份角色服务与试单服务。
-            roles: { principals, trials, ledger },
+            // 网页的试一次叫醒与缺少密钥的提示（add-bot-access 第 6 节）：与接口同一个发送入口、同一个诊断。
+            roles: {
+              principals,
+              trials,
+              ledger,
+              wakeTest,
+              wakeSecrets: (refs) => secrets.wakeSecrets(refs),
+            },
           }),
         },
         {

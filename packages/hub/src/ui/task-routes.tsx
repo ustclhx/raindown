@@ -8,6 +8,7 @@ import {
   HANDOFF_NOTE_MAX,
   type HandoffMode,
   hideSecrets,
+  isQueueEvent,
   isTerminalStatus,
   listDeliverables,
   listPrincipals,
@@ -16,6 +17,8 @@ import {
   type Result,
   type SheetProblem,
   type TaskView,
+  taskStageNote,
+  wakePlanOf,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
 import { getCookie, setCookie } from 'hono/cookie'
@@ -103,6 +106,7 @@ const CREATE_FORM_FIELDS = new Set([
   'deliverable',
   'context',
   'parent',
+  'assignee',
 ])
 /** 换手表单认得的项。 */
 const HANDOFF_FORM_FIELDS = new Set([
@@ -218,8 +222,15 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       kind: c.kind,
       status: task.status,
       stage,
+      // 待领且通知后没人来领时，"等你安排"后面补一句说明（add-bot-access D13）。
+      note: taskStageNote(task, stage),
       column: boardColumn(task, stage),
       who: who === null ? null : personLabel(who, names),
+      // 还没人领、但指给了角色的交付任务：卡片上写指给谁。
+      assignee:
+        c.kind === 'delivery' && who === null && c.assignee !== undefined
+          ? personLabel(`role:${c.assignee}`, names)
+          : null,
       updated_at: task.updated_at,
     }
   }
@@ -278,9 +289,21 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     const deliverables = listed.entries.flatMap((e) =>
       e.ok ? [{ name: e.name, title: e.title, version: e.version }] : [],
     )
+    const workspaces = await workspaceRefs()
+    const roles = await loadRoles()
+    // 指给谁（add-bot-access D8）：每个项目下能进它的角色；登记了叫醒方式的标“已设为收通知”。
+    const assignees = workspaces
+      .map((ws) => ({
+        workspace: ws,
+        roles: roles
+          .filter((r) => r.workspaces.includes(ws))
+          .map((r) => ({ id: r.id, name: r.name, notified: r.wake !== undefined })),
+      }))
+      .filter((g) => g.roles.length > 0)
     return {
-      workspaces: hideDeep(await workspaceRefs()),
+      workspaces: hideDeep(workspaces),
       deliverables: hideDeep(deliverables),
+      assignees: hideDeep(assignees),
       values: hideDeep(values),
       key: newFormKey(),
       error,
@@ -298,6 +321,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       deliverable: 'general',
       context: '',
       parent: c.req.query('parent') ?? '',
+      assignee: '',
     })
     return c.html(page(<NewTaskPage model={model} />))
   })
@@ -321,7 +345,13 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   }
 
   /** 页面要现读的角色信息：显示名与换手目标。 */
-  const roleContext = async () => ({ roles: await loadRoles() })
+  const roleContext = async () => {
+    const { dir, entries } = await listPrincipals(deps.home)
+    return {
+      roles: entries.flatMap((e) => (e.ok ? [e.principal] : [])),
+      exists: (id: string) => dir.state === 'unsafe' || entries.some((e) => e.id === id),
+    }
+  }
 
   /** 读取任务页模型；`submit` 给出时用它代替空白的交结果表单（失败后保留输入）。 */
   const taskModel = (
@@ -396,6 +426,38 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
             to: extra.handoff?.to ?? '',
           }
         : null
+    // 通知后没人来领（D13、D15）：这一轮的没人来领事件与它所指的入队事件上记下的角色、时长和起算时间。
+    const note = taskStageNote(task, stage)
+    let overdue: TaskPageModel['overdue'] = null
+    if (note !== null) {
+      const marked = events.findLast((e) => e.type === 'task.pickup_overdue')
+      const queuedSeq = marked?.type === 'task.pickup_overdue' ? marked.payload.queued_seq : null
+      const queued = events.find((e) => e.seq === queuedSeq)
+      const plan = queued ? wakePlanOf(queued) : null
+      if (marked && queued && plan) {
+        overdue = {
+          role: plan.role,
+          queued_at: queued.ts,
+          pickup_minutes: plan.pickup_minutes,
+          role_exists: ctx.exists(plan.role),
+        }
+      }
+    }
+    // 角色建的任务（D8）：只看最近一次入队。它是角色建单、任务仍在这一轮待领、指给了角色时提示：
+    // 不会通知对方，也不会到时转给你。本人放回、重试之后最近一次入队就不是建单了，提示随之消失。
+    const lastQueue = events.findLast((e) => isQueueEvent(e))
+    const creator =
+      lastQueue?.type === 'task.created'
+        ? (lastQueue.payload.mandate?.created_by ?? lastQueue.actor)
+        : null
+    const roleCreated =
+      task.status === 'queued' &&
+      !isTrial &&
+      task.contract.kind === 'delivery' &&
+      task.contract.assignee !== undefined &&
+      creator?.startsWith('role:')
+        ? creator.slice('role:'.length)
+        : null
     const voidedByHandoff = events.flatMap((e) =>
       e.type === 'task.handed_off' && e.payload.voided_submission_id !== undefined
         ? [e.payload.voided_submission_id]
@@ -404,6 +466,9 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     const model: Omit<TaskPageModel, 'submit' | 'decision' | 'names'> = hideDeep({
       task,
       stage,
+      stage_note: note,
+      overdue,
+      role_created: roleCreated,
       claims: detail?.claims ?? [],
       submissions: detail?.submissions ?? [],
       record: detail?.record ?? null,
@@ -560,6 +625,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
           deliverable: formValue(form, 'deliverable') ?? '',
           context: formValue(form, 'context') ?? '',
           parent: (formValue(form, 'parent') ?? '').trim(),
+          assignee: (formValue(form, 'assignee') ?? '').trim(),
         },
         {
           code: 'invalid_arguments',
@@ -576,6 +642,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       deliverable: formValue(form, 'deliverable') ?? '',
       context: formValue(form, 'context') ?? '',
       parent: (formValue(form, 'parent') ?? '').trim(),
+      assignee: (formValue(form, 'assignee') ?? '').trim(),
     }
     const context = formLines(values.context)
     const key = formValue(form, '_key')
@@ -600,12 +667,30 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
         deliverable: values.deliverable,
         ...(context.length > 0 ? { context } : {}),
         ...(values.parent ? { parent: values.parent } : {}),
+        // 指给谁：不选就是没指定；选了交给建任务服务核对（存在、能进这个项目），网页不另写一套。
+        ...(values.assignee ? { assignee: values.assignee } : {}),
         ...(key ? { idempotency_key: key } : {}),
       },
       { caller: USER_CALLER },
     )
     if (r.ok) return done(c, r.data.task.id)
-    const model = await newTaskModel(values, pageError(r.error), true)
+    // 指给谁被拒：按建任务服务给的原因说明（角色进不了所选项目、已删除或暂时不能用；标识写法不对）。
+    const assigneeRejected =
+      r.error.code === 'role_not_authorized' ||
+      (r.error.code === 'invalid_arguments' &&
+        Array.isArray(r.error.details) &&
+        (r.error.details as { field?: unknown }[]).some((p) => p?.field === 'assignee'))
+    const error = assigneeRejected
+      ? {
+          code: r.error.code,
+          message:
+            r.error.code === 'role_not_authorized'
+              ? '任务没有创建：“指给谁”选的角色进不了所选的项目，或者已经删除、暂时不能用。请另选一个能进这个项目的角色，或者选“不指定”。'
+              : '任务没有创建：“指给谁”选的角色无效。请刷新页面后重新选择。',
+          problems: [],
+        }
+      : pageError(r.error)
+    const model = await newTaskModel(values, error, true)
     return c.html(
       page(<NewTaskPage model={model} />),
       failureStatus(r.error) as ContentfulStatusCode,
