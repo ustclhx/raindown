@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: 角色对象
-系统 SHALL 支持两类角色：自动化的（`automated`）和人参与的（`human`，人带着的 agent）。每个角色由数据目录下 `config/principals/<标识>.yaml` 一个文件定义，包含：显示名、类别、负责人、能进的项目（1–64 个）、另开的能力（`task_create`、`task_propose`、`data_put`、`data_query`，类别见"能力分类"）、是否能读外部内容 `reads_external`（缺省否；建角色时定下，之后不能改，见"能不能读外部内容在建角色时定死"）、可选的自动化规则 `automation`（最多 8 条，见 automation-rules）、领取时长（分钟，5–10080，缺省 120）、可选的叫醒方式 `wake`（见 role-wake：调用一个地址或执行一条本机命令，以及通知后多久没来领就转给使用者 `pickup_minutes`；不写表示自己来）。标识为 2–24 个小写字母、数字或连字符、以字母开头，不得是保留身份，也不得是命令行子命令名（`list`、`show`、`add`、`edit`、`remove`、`credential`、`config`、`trial`、`start`）。负责人本期 MUST 是使用者本人，两类角色都必须记录。使用者本人不是配置出来的角色，仍以使用者令牌和网页会话行事。文件格式严格，未知键、不合法的值、不存在的项目 MUST 报告文件与字段，该角色不生效。
+系统 SHALL 支持两类角色：自动化的（`automated`）和人参与的（`human`，人带着的 agent）。每个角色由数据目录下 `config/principals/<标识>.yaml` 一个文件定义，包含：显示名、类别、负责人、能进的项目（1–64 个）、另开的能力（`task_create`、`task_propose`、`data_put`、`data_query`，类别见"能力分类"）、是否能读外部内容 `reads_external`（缺省否；建成后官方入口不能改，见"能不能读外部内容从首次签发起固定"）、可选的自动化规则 `automation`（最多 8 条，见 automation-rules）、领取时长（分钟，5–10080，缺省 120）、可选的叫醒方式 `wake`（见 role-wake：调用一个地址或执行一条本机命令，以及通知后多久没来领就转给使用者 `pickup_minutes`；不写表示自己来）。标识为 2–24 个小写字母、数字或连字符、以字母开头，不得是保留身份，也不得是命令行子命令名（`list`、`show`、`add`、`edit`、`remove`、`credential`、`config`、`trial`、`start`）。负责人本期 MUST 是使用者本人，两类角色都必须记录。使用者本人不是配置出来的角色，仍以使用者令牌和网页会话行事。文件格式严格，未知键、不合法的值、不存在的项目 MUST 报告文件与字段，该角色不生效。
 
 #### Scenario: 建一个人带 agent 的角色
 - **WHEN** 使用者执行 `raindown role add helper --name 写作助手 --kind human --workspace ws/demo`
@@ -63,7 +63,7 @@
 - **WHEN** 对写了自动化规则的角色 triage-bot 加 `task_create`
 - **THEN** 返回 `invalid_role`，文件不变
 
-### Requirement: 能不能读外部内容在建角色时定死
+### Requirement: 能不能读外部内容从首次签发起固定
 `reads_external` SHALL 像类别一样在建角色时定下（`raindown role add … --reads-external`、网页新建角色表单），之后官方入口 MUST 拒绝修改（`invalid_role`，说明"要换就新建一个角色"）。它从**第一次签发凭据起**固定，和类别 `kind` 用同一套机制、同一个判断入口：证据是登记表里这个角色的签发记录（含已撤销的）中记下的值，没有时取账本里领取与结果单的凭据快照；缺这个字段按 `false`。新增角色、修改角色、签发凭据、每次认证、`raindown doctor` 和自动化执行都 MUST 用它核对：文件值与证据不一致时，官方入口返回 `invalid_role`，凭据调用返回 403 `role_unavailable`，自动化记 `misconfigured`。第一次签发之前手改文件不算违规。能力 `can` 仍可改，改后的效果由领取与上报时的每次检查挡住（见 delivery-tasks）。
 
 #### Scenario: 想把能读外部内容的角色改成普通角色

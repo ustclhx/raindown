@@ -46,7 +46,7 @@
 - **THEN** 签收成功；T 的任务页写"审查还没交"；R 仍在待领
 
 ### Requirement: 一张审查只审一份结果单
-审查任务是自动化开的，它的结果单 MUST NOT 触发任何规则，包括约定名单含 `review` 的审查规则。一张审查任务 SHALL 只审一份结果单。原任务重交时，原任务所有没结束的旧审查 MUST 在新结果单入账的**同一个事务**里以"被取代"结束（`task.auto_closed{ reason: superseded }`，任务变为 `cancelled`），连同领取、提醒和待叫醒；这与有没有匹配的规则、谁交的结果单、规则是否还在都无关。新审查由提交后的订阅另行触发，建单前 MUST 再核这份结果单仍是最新的，停机漏掉的不补（计入每日上限；到了上限不新开，原任务页写明"这次重交没有开审查：今天的审查额度用完了"）。已经失败的旧审查在新结果单出现后 MUST NOT 能重试（`invalid_transition`）。旧审查的持有人再交结果单返回现有的 409 `claim_inactive`（`details.reason: superseded`），不写事件。审查任务的实际持有人 MUST NOT 是被审结果单的交单人（换手、放回之后也一样），违反时返回 403 `review_conflict`。
+审查任务是自动化开的，它的结果单 MUST NOT 触发任何规则，包括约定名单含 `review` 的审查规则。一张审查任务 SHALL 只审一份结果单。原任务重交时，原任务所有没结束的旧审查 MUST 在新结果单入账的**同一个事务**里以"被取代"结束（`task.auto_closed{ reason: superseded }`，任务变为 `cancelled`），连同领取、提醒和待叫醒；这与有没有匹配的规则、谁交的结果单、规则是否还在都无关。新审查由提交后的订阅另行触发，建单前 MUST 再核这份结果单仍是最新的，停机漏掉的不补（计入每日上限；到了上限不新开，原任务页写明"这次重交没有开审查：今天的审查额度用完了"）。已经失败的旧审查在新结果单出现后 MUST NOT 能重试（`invalid_transition`）。取代时仍持有领取的角色再交结果单返回现有的 409 `claim_inactive`（`details.reason: superseded`），不写事件。审查任务的实际持有人 MUST NOT 是被审结果单的交单人（换手、放回之后也一样），违反时返回 403 `review_conflict`。
 
 #### Scenario: 审查任务不会再触发审查
 - **WHEN** 另一个角色 r2 的审查规则名单是 `review`、`general`，reviewer 在 R（约定 `review`）上交了结果单

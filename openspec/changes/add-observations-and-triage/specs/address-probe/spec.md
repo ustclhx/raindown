@@ -31,7 +31,7 @@
 - **THEN** 不解压，结果码 `encoding_unsupported`
 
 ### Requirement: 探测结果
-计划探测和本人手动探测 SHALL 各写一条采样（交付取证不写采样）（写入者为中枢）：状态、结果码、HTTP 状态码、用时（同时作为数值）、是否命中期望文字、读了多少字节。状态码在 `expect_status`（缺省 200–299）里且（登记了时）包含期望文字为 `ok`；对方的错误（`http_<码>`、`text_missing`、`encoding_unsupported`、`timeout`、`refused`、`dns_not_found`、`tls_error`、`reset`、`unreachable`）为 `fail`；本机原因没测成（`secret_missing`、本机网络不可用 `local_network`）为 `unknown`，算监测中断，不算对方出错。
+计划探测、本人手动探测及交付取证 MUST 在出发和返回时核对源快照与地址、期望状态和期望文字的判据摘要。返回时文件缺失或不一致，普通探测丢弃、取证记没测成（`source_changed`）。首尾一致视为未变。通过核对的计划探测和本人手动探测 SHALL 各写一条采样（交付取证不写采样）（写入者为中枢）：状态、结果码、HTTP 状态码、用时（同时作为数值）、是否命中期望文字、读了多少字节。状态码在 `expect_status`（缺省 200–299）里且（登记了时）包含期望文字为 `ok`；对方的错误（`http_<码>`、`text_missing`、`encoding_unsupported`、`timeout`、`refused`、`dns_not_found`、`tls_error`、`reset`、`unreachable`）为 `fail`；本机原因没测成（`secret_missing`、本机网络不可用 `local_network`）为 `unknown`，算监测中断，不算对方出错。
 
 #### Scenario: 密钥缺失
 - **WHEN** 登记的 `authorization` 在密钥库里取不到
