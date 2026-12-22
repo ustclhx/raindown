@@ -139,6 +139,22 @@ const statusOf = async (h: WakeHub, id: string) =>
   (await h.call('GET', `/v1/tasks/${id}`, h.userToken)).body.data.task.status as string
 
 describe('建单', () => {
+  test('本人建单通知返回 500，仍按入队时的计划提醒一次', async () => {
+    const rx = startReceiver()
+    cleanups.push(() => rx.stop())
+    rx.respond('aa', 500)
+    const h = await startWakeHub(roots, [{ id: 'aa', n: 2, wake: wakeOf(rx, 'aa', 1) }])
+    cleanups.push(() => h.stop())
+    const id = await userCreate(h, 'aa')
+    expect(await finished(h, id, 'aa')).toBe('http_500')
+    const count = async () =>
+      (await h.events()).filter((e) => e.task_id === id && e.type === 'task.pickup_overdue').length
+    await h.clock.advance(59_999)
+    expect(await count()).toBe(0)
+    await h.clock.advance(60_001)
+    expect([rx.count('aa'), await count(), await statusOf(h, id)]).toEqual([1, 1, 'queued'])
+  })
+
   test('本人建单指给 aa：带计划（aa 当时的分钟数），aa 收到一次，bb 没有；没指派的任务没有计划、谁都不叫醒、aa 自己来领照常成功', async () => {
     const rx = startReceiver()
     cleanups.push(() => rx.stop())
