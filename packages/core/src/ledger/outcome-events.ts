@@ -15,6 +15,7 @@ import { dateString, isCalendarDate, workspaceRef } from '../schema/common.ts'
 import {
   EXPECT_EVERY_MINUTES_MAX,
   EXPECT_EVERY_MINUTES_MIN,
+  MAX_SAMPLES_MAX,
   probeCriteriaDigestSchema,
   sourceSnapshot,
 } from '../sources/schema.ts'
@@ -158,6 +159,21 @@ export const outcomeTalliedPayload = z
     }
     if (p.reasons.includes('timezone_changed') && p.reasons.length !== 1) {
       ctx.addIssue({ code: 'custom', path: ['reasons'], message: '时区变了只记这一条' })
+    }
+    // 同一身份每次写完都裁到单源上限。这样 90 天合计再乘万分数仍是安全整数。
+    if (p.counted + p.unknown > MAX_SAMPLES_MAX) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['counted'],
+        message: '算数和没测成的总数不能超过单个数据源的保留上限',
+      })
+    }
+    if (
+      p.reasons.includes('timezone_changed')
+        ? p.counted + p.unknown !== 0
+        : (p.counted === 0) !== p.reasons.includes('no_samples')
+    ) {
+      ctx.addIssue({ code: 'custom', path: ['reasons'], message: '当天的计数与不完整原因不符' })
     }
     if (p.bad > p.counted) {
       ctx.addIssue({ code: 'custom', path: ['bad'], message: '坏的条数不能超过算数的条数' })

@@ -217,7 +217,7 @@ export function tallyDay(input: DayInput): DayTally {
  * 空档（D4）：算数的采样按收到时间排，相邻两条（含两端）超过 2.5 倍间隔就是没有有效数据；探测类同时要求其间
  * 计划触发不少于 3 次。间隔：探测取两端采样记的间隔里较长的（只有一端用这一端），推送取定下时的间隔。
  * 放宽范围里没有更早的算数采样时，起点取放宽范围起点与覆盖起点中较晚的；没有更晚的，终点取放宽范围终点。
- * 探测类一条算数的采样都没有时不猜间隔，只记 `no_samples`。只记与这一天有正长度交集的部分。
+ * 探测类一条算数的采样都没有时不猜间隔，只记 `no_samples`。只记与这一天有正长度交集、且下一次应到时间早于日末的部分。
  */
 function findGaps(input: DayInput, kept: readonly MeasureRow[]): { from: number; to: number }[] {
   const { fixed, dayStart, dayEnd, read } = input
@@ -241,6 +241,8 @@ function findGaps(input: DayInput, kept: readonly MeasureRow[]): { from: number;
   }
   const exceeds = (a: number, b: number, every: number | null) =>
     every !== null &&
+    // 先看未裁剪的左端。下一次应在次日零点或更晚才到，不算今天缺数据。
+    a + every * 60_000 < dayEnd &&
     b - a > INTERRUPT_FACTOR * every * 60_000 &&
     (!probe || input.runsBetween(every, a, b) >= GAP_MIN_PLANNED_RUNS)
 

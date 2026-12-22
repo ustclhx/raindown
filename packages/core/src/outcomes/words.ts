@@ -3,7 +3,7 @@ import type { CutReason } from './cut.ts'
 import type { Fixability, UnfixableReason } from './fixability.ts'
 import { PENDING_OUTCOMES_MAX } from './fixability.ts'
 import { type MissingDayReason, windowTallies } from './judge.ts'
-import { type Measure, observeWindow, targetBasisPoints } from './measure.ts'
+import { BASIS_POINTS, type Measure, observeWindow, targetBasisPoints } from './measure.ts'
 import { MEASURE_SOURCE_MESSAGE } from './source-check.ts'
 import { outcomeView } from './view.ts'
 
@@ -140,7 +140,7 @@ export const DAY_REASON_WORDS: Readonly<Record<MissingDayReason, string>> = {
   source_missing: '数据源被删了或换了',
   source_changed: '数据源的采集方式或探测的地址、期望改过',
   not_covered: '统计时已经拿不到这一天的全部数据',
-  no_samples: '这一天没有数据',
+  no_samples: '这一天没有可用于判定的数据',
   gap: '有一段时间没有有效数据',
   not_tallied: '这一天没统计到',
 }
@@ -209,8 +209,10 @@ export function verdictSentence(
     return `证据不足：${parts.join('；')}。`
   }
   const v = outcomeView(fixed, tallies, judged)
+  const note =
+    v.counted && (v.bad * BASIS_POINTS) % v.counted !== 0 ? '，比例向上取到小数点后两位' : ''
   const ratio = v.ratio_bp === null ? '' : `坏的比例 ${ratioWords(v.ratio_bp)}%`
-  return `${judged.verdict === 'met' ? '达标' : '未达标'}：${ratio}（${v.counted} 次里 ${v.bad} 次），目标不超过 ${percentWords(fixed.measure.target)}%。`
+  return `${judged.verdict === 'met' ? '达标' : '未达标'}：${ratio}（${v.counted} 次里 ${v.bad} 次${note}），目标不超过 ${percentWords(fixed.measure.target)}%。`
 }
 
 /** 结论的小标。 */
@@ -265,7 +267,9 @@ export function unfixableWords(
       '这个数据源没登记多久推一次，没法判断哪天数据是完整的；请给这个数据源写上推送间隔',
     field_unsupported: () => '探测不分对象，数值只能选用时；请去掉对象，或改成比较用时',
     samples_unreachable: () =>
-      `每 ${o.everyMinutes ?? '?'} 分钟探测一次，${o.measure.observe_days} 天最多 ${u.max_runs ?? 0} 次，凑不够 ${o.measure.min_samples} 次；请加长观察期或调小最少次数`,
+      !u.max_runs || o.everyMinutes === null
+        ? '无法确定观察期内能探测多少次，请先核对探测计划'
+        : `每 ${o.everyMinutes} 分钟探测一次，${o.measure.observe_days} 天最多 ${u.max_runs} 次，凑不够 ${o.measure.min_samples} 次；请加长观察期或调小最少次数`,
     window_started: () =>
       `观察期最早从定下的第二天开始；请把判定日改到${u.earliest_judge_on ? ` ${dateWords(u.earliest_judge_on)}` : '更晚的日期'}或以后`,
     too_many: () => `在测的度量已有 ${PENDING_OUTCOMES_MAX} 项，等有判完的再定`,

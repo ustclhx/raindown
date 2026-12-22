@@ -167,7 +167,7 @@ describe('示例句逐字比对（design D3、D8 与规格）', () => {
   test('3/149 未达标时显示的比例大于目标（向上取整）', () => {
     const t = [tallied({ counted: 149, bad: 3 })]
     expect(verdictSentence(ONE, t, judged(t))).toBe(
-      '未达标：坏的比例 2.02%（149 次里 3 次），目标不超过 2%。',
+      '未达标：坏的比例 2.02%（149 次里 3 次，比例向上取到小数点后两位），目标不超过 2%。',
     )
     expect(ratioWords(200)).toBe('2.0')
   })

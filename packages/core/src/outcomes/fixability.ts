@@ -100,6 +100,7 @@ export function fixability(
   if (read.kind === 'missing') return unfixable('source_missing')
   if (read.kind === 'invalid') return unfixable('source_invalid')
   const source = read.source
+  if (source.id !== measure.source) return unfixable('source_missing')
   const problem = measureSourceProblem(decision.workspace, source)
   if (problem !== null) return unfixable(problem)
 

@@ -4,7 +4,7 @@ import { THRESHOLD_FIELD_RE, THRESHOLD_OPS } from '../automation/schema.ts'
 import { canonicalJson } from '../deliverables/version.ts'
 import { isCalendarDate } from '../schema/common.ts'
 import { SAMPLE_SUBJECT_RE } from '../sources/samples.ts'
-import { SOURCE_ID_RE } from '../sources/schema.ts'
+import { SOURCE_ID_RE, SOURCE_RESERVED_IDS } from '../sources/schema.ts'
 
 /**
  * 决策里的度量（add-decision-outcomes design D1）：严格模式、判定日与决定日的比较、度量摘要、观察期。
@@ -100,6 +100,9 @@ export const measureSchema = z
       source: z
         .string({ error: 'source 要是数据源标识' })
         .regex(SOURCE_ID_RE, 'source 要是数据源标识：2–32 个小写字母、数字或连字符，字母开头')
+        .refine((id) => !SOURCE_RESERVED_IDS.some((reserved) => reserved === id), {
+          message: '数据源标识不能使用保留名称',
+        })
         .meta({ description: '数据源标识：同一个项目的内部数据源' }),
       subject: z
         .string({ error: 'subject 要是对象名' })
