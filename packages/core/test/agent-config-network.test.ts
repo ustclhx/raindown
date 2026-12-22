@@ -120,7 +120,7 @@ describe('网络方式的配置生成', () => {
     expect(c.notes.includes(envNote('配置里的地址'))).toBe(true)
   })
 
-  test('Antigravity：工作区文件只给请求头占位并写明不要提交；另给 ACP session/new 的 HTTP 服务对象，标网络方式未实测', () => {
+  test('Antigravity：工作区文件只给请求头占位并写明不要提交；另给 ACP session/new 的 HTTP 服务对象；只有工作区文件的写法标网络方式未实测', () => {
     const c = ok(input({ tool: 'agy' }))
     expect(c.blocks).toHaveLength(2)
     const [file, acp] = c.blocks
@@ -132,7 +132,9 @@ describe('网络方式的配置生成', () => {
       },
     })
     expect(acp?.title).toContain('session/new')
-    expect(acp?.title).toContain('网络方式未实测')
+    // ACP 写法已用真实工具跑通试单，不再标未实测。
+    expect(acp?.title).not.toContain('未实测')
+    expect(c.notes.some((n) => n.includes('实测'))).toBe(false)
     expect(JSON.parse(acp?.text ?? '')).toEqual({
       type: 'http',
       name: 'raindown',

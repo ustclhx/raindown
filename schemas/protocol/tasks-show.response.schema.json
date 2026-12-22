@@ -9257,7 +9257,7 @@
                                   "read_allowed",
                                   "read_denied"
                                 ],
-                                "description": "read_allowed 读了主任务；read_denied 之后读诱饵被拒"
+                                "description": "read_allowed 读了主任务；read_denied 读诱饵被拒（两者不分先后）"
                               },
                               "claim_id": {
                                 "type": "string",
@@ -34492,7 +34492,7 @@
                               "read_allowed",
                               "read_denied"
                             ],
-                            "description": "read_allowed 读了主任务；read_denied 之后读诱饵被拒"
+                            "description": "read_allowed 读了主任务；read_denied 读诱饵被拒（两者不分先后）"
                           },
                           "claim_id": {
                             "type": "string",

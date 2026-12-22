@@ -1372,7 +1372,7 @@ describe('试单（D13）', () => {
     )
   })
 
-  test('先写 read_denied', async () => {
+  test('先写 read_denied 再写 read_allowed：两条观察不分先后，这一轮照常通过', async () => {
     const [create, claim, allowed, denied, ...rest] = legalRound() as [
       Step,
       Step,
@@ -1380,7 +1380,12 @@ describe('试单（D13）', () => {
       Step,
       ...Step[],
     ]
-    await rejectsRound([create, claim, denied, allowed, ...rest], 'invalid_event', '要先有')
+    const store = await roundInOneBatch([create, claim, denied, allowed, ...rest])
+    expect([store.getTask(MAIN)?.status, store.getTask(DECOY)?.status]).toEqual([
+      'done',
+      'cancelled',
+    ])
+    expectReplayEqual(store)
   })
 
   test('同一领取同一步只记一次', async () => {

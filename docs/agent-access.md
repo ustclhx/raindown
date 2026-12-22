@@ -801,7 +801,7 @@ tools.kb_get.approval_mode = "approve"
 }
 ```
 
-经 ACP 连接时，`session/new` 里的服务写法（网络方式未实测）：
+经 ACP 连接时，`session/new` 里的服务写法：
 
 ```json
 {
@@ -818,7 +818,7 @@ tools.kb_get.approval_mode = "approve"
 ```
 
 - Antigravity 官方只给了在文件里直接写请求头的办法。`<在这里填凭据>` 换成真值后，这个文件就含有凭据：不推荐这样做；真要填，绝不要把这个文件提交或发给别人。凭据文件是 '<凭据文件>'。
-- 经 ACP 连接时，由你的程序在运行时从凭据文件读出凭据填进 `headers`，不要写进任何文件。这种写法还没有实测过。
+- 经 ACP 连接时，由你的程序在运行时从凭据文件读出凭据填进 `headers`，不要写进任何文件。
 - 默认情况下，还没配置过的工具在运行前会请求批准。请逐个确认，只允许下面这 6 个工具：task_list、task_claim、task_show、raindown_report、kb_search、kb_get。
 - 只写工作区的文件，不要写进 `~/.gemini` 下的全局配置。
 - 网络入口只监听本机。用之前先确认中枢在运行。

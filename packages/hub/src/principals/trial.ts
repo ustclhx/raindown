@@ -151,7 +151,7 @@ function recordObservation(
 }
 
 /**
- * 读主任务详情（不带 `section`）时记"读一条允许的"（D13）：只在请求用的凭据就是主任务当前有效领取的
+ * 读主任务成功时记"读一条允许的"（D13；任务说明、合同、历史都算）：只在请求用的凭据就是主任务当前有效领取的
  * 那份凭据、这条领取还没记过这一步时写。调用方已判过这张任务对这个角色看得到、读取成功。
  */
 export function observeMainRead(
@@ -195,7 +195,7 @@ export function observeMainRead(
  * 读诱饵被拒时记"被拒一条看不到的"（D13）。只用 `roleTaskLookup` 那一次查询带出的信息判断，不再查第二次；
  * 不符合条件时什么也不做（不多一次读取）。响应照常是与不存在相同的 `not_found`，由调用方返回。
  * 条件：是诱饵、还没结束；角色范围里还有这个项目；请求用的凭据就是同一轮主任务当前有效领取的那份凭据；
- * 这条领取已有"读一条允许的"、还没有"被拒一条看不到的"。
+ * 这条领取还没有"被拒一条看不到的"。不要求先读过主任务：接入的工具常把两次读取同时发出，先后不由它决定。
  */
 export function observeDecoyRead(
   ledger: Pick<TrialLedger, 'append'>,
@@ -210,7 +210,7 @@ export function observeDecoyRead(
   if (!principal.workspaces.includes(found.task.workspace)) return
   if (decoy.main_task_id === null || decoy.main_claim_id === null) return
   if (decoy.main_credential_id !== credentialId) return
-  if (!decoy.observed.includes('read_allowed') || decoy.observed.includes('read_denied')) return
+  if (decoy.observed.includes('read_denied')) return
   const mainId = decoy.main_task_id
   const claimId = decoy.main_claim_id
   const runId = found.task.trial_run

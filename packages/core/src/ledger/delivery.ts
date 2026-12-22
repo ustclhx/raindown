@@ -113,7 +113,7 @@ export type HandoffMode = (typeof HANDOFF_MODES)[number]
 /** 换手留言最多 2000 个字（按码点）。 */
 export const HANDOFF_NOTE_MAX = 2000
 
-/** 试单观察的两步：读了主任务、之后读诱饵被拒。 */
+/** 试单观察的两步：读了主任务、读诱饵被拒（不分先后）。 */
 export const TRIAL_STEPS = ['read_allowed', 'read_denied'] as const
 export type TrialStep = (typeof TRIAL_STEPS)[number]
 /** 试单结束的原因：角色交了结果单，或被新一轮、删除角色取代。 */

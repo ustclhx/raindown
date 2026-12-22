@@ -1,3 +1,40 @@
+## MODIFIED Requirements
+
+### Requirement: 试单任务的写入规则
+试单任务写入时 MUST 只能由中枢在一批里成对写入：写入者是使用者本人，先主任务、后诱饵，同一 `run_id` 只有一对，约定是内置的试单约定，目标是固定模板；重建时只按已有事实核对同一 `run_id` 至多一个主任务、一个诱饵，与结束规则分开。带试单标记的任务 MUST NOT 被换手、普通取消、重试或用作父任务。试单主任务上的结果单 MUST 用领取凭据交（结果单凭据编号等于领取凭据编号）。试单结束 MUST 只按这一条事件自己的前置条件校验：写入者是中枢；任务带试单标记且 `run_id`、`part` 与之一致。主任务那条：`reason: 'submitted'` 要求任务在 `verifying`、待验收结果单属于当前有效领取，`passed` 等于按这条事件之前的账本事件重算的试单结论；`reason: 'superseded'` 要求任务在 `queued / running / blocked / verifying`，`passed` 为假。诱饵那条：要求诱饵在 `queued`，且同一 `run_id` 的主任务已在终态（`done`、`cancelled` 或 `failed`）；`reason: 'submitted'` 要求主任务已有 `submitted` 的结束记录，`passed` 等于那条记录的 `passed`；`reason: 'superseded'` 时 `passed` 为假。账本 MUST NOT 要求连续几条或跨事件配对，一次写入的原子性由同一批写入保证，重放不再核对批次边界。试单观察 MUST 写在主任务上，写入者是中枢，带与主任务一致的 `run_id` 和 `claim_id`，这条领取 MUST 是当时主任务上的有效领取；`read_allowed` 与 `read_denied` 不分先后；同一领取的同一步至多一条。
+
+#### Scenario: 试单结束的结论对不上
+- **WHEN** 测试夹具先构造一轮合法试单（领取、两条观察、结果单、检查都齐），再分别只改一处：只反转主任务结束的 `passed`；只反转诱饵结束的 `passed`；去掉"被拒"那条观察而主任务写 `passed` 为真；结果单换成同一角色另一份凭据交
+- **THEN** 四批都整批被拒绝，主任务保持 `running`，结果单没有写入；不改的对照批写入成功
+
+#### Scenario: 报了失败的主任务
+- **WHEN** 试单主任务已是 `failed`，测试夹具对它写 `superseded` 的结束；另对同一轮的诱饵写 `superseded`、`passed` 为假的结束
+- **THEN** 第一条被拒绝（终态不再写结束，主任务保持 `failed`）；第二条写入成功，诱饵 `cancelled`
+
+#### Scenario: 试单结束跟在检查之后
+- **WHEN** 角色交试单结果单，一批写入提交、检查、主任务结束、诱饵结束
+- **THEN** 四条依次写入成功：主任务 `done`、诱饵 `cancelled`、领取以 `trial_finished` 结束、结果单为 `trial_closed`
+
+#### Scenario: 诱饵先于主任务结束
+- **WHEN** 主任务还在 `running`，写入诱饵的试单结束
+- **THEN** 写入被拒绝，诱饵保持 `queued`
+
+#### Scenario: 重放跨过 1000 条分页
+- **WHEN** 账本里一轮试单的提交、检查和两条结束事件恰好跨过重建时按 1000 条读取的分页边界，删除投影重建
+- **THEN** 重建成功，结果与增量投影完全相同
+
+#### Scenario: 观察不能补记
+- **WHEN** 测试夹具在主任务没有有效领取、`claim_id` 不是当前有效领取、`run_id` 与主任务不一致、试单已结束、或同一领取同一步已有一条时写试单观察
+- **THEN** 写入都被拒绝，账本不变
+
+#### Scenario: 两条观察不分先后
+- **WHEN** 测试夹具在一轮合法试单里先写 `read_denied`、后写 `read_allowed`，再写结果单、检查和两条结束
+- **THEN** 整批写入成功，主任务 `done`、诱饵 `cancelled`，重建后与增量投影完全相同
+
+#### Scenario: 普通入口带试单标记
+- **WHEN** 测试夹具以角色身份写带试单标记的 `task.created`；只写主任务不写诱饵；同一 `run_id` 再写一对
+- **THEN** 三批写入都被拒绝，没有任务被建（各请求入口带 `trial` 字段被拒，分别在 role-onboarding 与各入口的测试里验）
+
 ## ADDED Requirements
 
 ### Requirement: 入队事件的叫醒计划
