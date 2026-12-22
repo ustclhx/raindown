@@ -19,6 +19,7 @@ import {
   type InternalHeader,
   type KbIssue,
   type NormHeader,
+  RESEARCH_FILE_MAX_BYTES,
   type SkillHeader,
   validateKbFile,
 } from './kb/schema.ts'
@@ -371,10 +372,17 @@ export async function readTrustedEntry(
   return entry === null ? notFound : ok({ kind: 'entry', entry })
 }
 
-export const RESEARCH_HEAD_BYTES = 4096
-/** 从外部调研文件的字节里只取开头的头部 `expires_on`（工作区与提交快照共用）；其余内容不看。 */
-export function researchExpiresOnHead(bytes: Uint8Array): string | null {
-  const head = Buffer.from(bytes.subarray(0, RESEARCH_HEAD_BYTES)).toString('utf8')
+const RESEARCH_HEAD_END = '\n---'
+/** 外部调研文件的头部：从开头到结束行，最多到文件上限。出处可以很长，到期日不一定在前几千字节里。 */
+export function researchHead(bytes: Buffer): Buffer {
+  const file = bytes.subarray(0, RESEARCH_FILE_MAX_BYTES)
+  const end = file.indexOf(RESEARCH_HEAD_END)
+  return end < 0 ? file : file.subarray(0, end + RESEARCH_HEAD_END.length)
+}
+
+/** 从外部调研文件的字节里只取头部的 `expires_on`（工作区与提交快照共用）；其余内容不看。 */
+export function researchExpiresOnHead(bytes: Buffer): string | null {
+  const head = researchHead(bytes).toString('utf8')
   const m = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---/.exec(head)
   if (!m) return null
   const line = /^expires_on:[ \t]*['"]?(\d{4}-\d{2}-\d{2})['"]?[ \t]*$/m.exec(m[1] ?? '')
@@ -389,9 +397,15 @@ export async function researchExpiresOn(abs: string): Promise<string | null> {
   let fh: Awaited<ReturnType<typeof open>> | undefined
   try {
     fh = await open(abs, 'r')
-    const buf = Buffer.alloc(RESEARCH_HEAD_BYTES)
-    const { bytesRead } = await fh.read(buf, 0, RESEARCH_HEAD_BYTES, 0)
-    return researchExpiresOnHead(buf.subarray(0, bytesRead))
+    const buf = Buffer.alloc(RESEARCH_FILE_MAX_BYTES)
+    let end = 0
+    while (end < buf.length) {
+      const { bytesRead } = await fh.read(buf, end, Math.min(4096, buf.length - end), end)
+      if (!bytesRead) break
+      end += bytesRead
+      if (buf.subarray(0, end).includes(RESEARCH_HEAD_END)) break
+    }
+    return researchExpiresOnHead(buf.subarray(0, end))
   } catch {
     return null
   } finally {
@@ -400,10 +414,13 @@ export async function researchExpiresOn(abs: string): Promise<string | null> {
 }
 
 /**
- * 外部调研文件清单（只给本人的巡检与体检）：`research/<项目>/<文件>` 的路径与真实类型，不读内容。
+ * 外部调研文件清单（巡检默认列全，检索与写入只列指定项目）：`research/<项目>/<文件>` 的路径与真实类型，不读内容。
  * 默认读取路径不调用它。
  */
-export async function listResearchFiles(brainDir: string): Promise<LegacyFile[]> {
+export async function listResearchFiles(
+  brainDir: string,
+  scope?: readonly string[] | null,
+): Promise<LegacyFile[]> {
   const out: LegacyFile[] = []
   const root = join(brainDir, TIER_DIRS.research)
   if (
@@ -414,6 +431,8 @@ export async function listResearchFiles(brainDir: string): Promise<LegacyFile[]>
     return out
   async function walk(abs: string, rel: string) {
     for (const item of await readdir(abs, { withFileTypes: true })) {
+      if (scope && rel === TIER_DIRS.research && !scope.includes(`ws/${item.name}`)) continue
+      if (scope !== undefined && rel !== TIER_DIRS.research && item.isDirectory()) continue
       const path = `${rel}/${item.name}`
       const type = direntType(item)
       if (type === 'directory' && !(await hasGitMarker(join(abs, item.name)))) {

@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import {
   chmodSync,
   existsSync,
@@ -8,6 +8,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import * as fs from 'node:fs/promises'
 import { join } from 'node:path'
 import { managedContract, renderRecoveryPrompt, type TaskRecovery } from '@raindown/core'
 import { renderTaskSpec, resolveContext, writeTaskSpec } from '../src/codex-orca/spec.ts'
@@ -251,10 +252,19 @@ describe('上下文与存档', () => {
         writeFileSync(join(brain, 'projects/old.md'), '---\ntype: project\ntitle: 旧格式\n---\n')
       }
       const research = join(brain, 'research')
-      // 读外部调研目录的任何调用都会失败（权限 000）：解析器若去读它，这一份的结果就会不同或抛错。
+      // 禁读时也可能被当成缺失，所以还要核实实际的读取路径，并用可信文件作正向对照。
       if (withExtra) chmodSync(research, 0o000)
+      const reads = spyOn(fs, 'readFile')
+      const dirs = spyOn(fs, 'readdir')
       try {
         const items = await resolveContext(h.home, refs, 'ws/product-res')
+        const files = reads.mock.calls.map(([file]) => String(file))
+        expect(files.includes(join(brain, 'internal/product-res.md'))).toBe(true)
+        expect(
+          [...files, ...dirs.mock.calls.map(([dir]) => String(dir))].some(
+            (path) => path === research || path.startsWith(`${research}/`),
+          ),
+        ).toBe(false)
         const path = await writeTaskSpec(
           h.home,
           't-iso',
@@ -262,6 +272,8 @@ describe('上下文与存档', () => {
         )
         specs.push(readFileSync(path, 'utf8'))
       } finally {
+        reads.mockRestore()
+        dirs.mockRestore()
         if (withExtra) chmodSync(research, 0o755)
       }
     }

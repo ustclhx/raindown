@@ -129,8 +129,8 @@ const NOT_WRITERS: Record<string, string> = {
 
 async function writeModuleExports(): Promise<{ file: string; name: string }[]> {
   const out: { file: string; name: string }[] = []
-  for (const file of readdirSync(WRITE_DIR).sort()) {
-    if (!file.endsWith('.ts')) continue
+  for (const file of readdirSync(WRITE_DIR, { recursive: true, encoding: 'utf8' }).sort()) {
+    if (!/\.[cm]?[jt]sx?$/.test(file) || file.endsWith('.d.ts')) continue
     const mod = (await import(join(WRITE_DIR, file))) as Record<string, unknown>
     for (const [name, value] of Object.entries(mod)) {
       if (typeof value === 'function') out.push({ file, name })
@@ -145,10 +145,13 @@ export function unregisteredProblems(
   registered: ReadonlySet<string>,
 ): string[] {
   return exportsFound
-    .filter((e) => !registered.has(e.name))
+    .filter(
+      (e, i) =>
+        !registered.has(e.name) || exportsFound.findIndex((other) => other.name === e.name) !== i,
+    )
     .map(
       (e) =>
-        `core/src/write/${e.file} 导出了 ${e.name}，写入矩阵里没有登记：` +
+        `core/src/write/${e.file} 导出了 ${e.name}，写入矩阵里没有登记或与另一文件同名，请使用独立名称：` +
         '它会写知识库就在 core/test/kb-write-matrix.test.ts 的 PATH_WRITERS（按路径写）或 FIXED_WRITERS（固定位置）里加一项并补上逐格期望；' +
         '不会写就加进 NOT_WRITERS 并写明原因',
     )
@@ -177,10 +180,11 @@ describe('写入矩阵（每个写入口 × 每一级 × 每种身份）', () =>
       [
         { file: 'api.ts', name: 'writeEntry' },
         { file: 'extra.ts', name: 'sneakyWrite' },
+        { file: 'nested/extra.ts', name: 'writeEntry' },
       ],
       registeredNames(),
     )
-    expect(problems).toHaveLength(1)
+    expect(problems).toHaveLength(2)
     const explains =
       problems[0]?.includes('sneakyWrite') === true && problems[0].includes('PATH_WRITERS')
     expect(explains).toBe(true)

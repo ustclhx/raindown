@@ -560,6 +560,26 @@ async function commitLocked(
     text: p.newText,
     firstLine: p.firstLine,
   }))
+  // 同时扫描相邻字段拼合的文字，避免 YAML 的字段名和换行隔断同一段密钥。
+  if (ctx[RESEARCH_WRITE] && change.op === 'research') {
+    for (const p of planned) {
+      const doc = parseFrontmatter(p.newText)
+      if (doc.ok) {
+        const { title, summary, sources } = doc.data.data
+        const fields = [title, summary, doc.data.body, ...(sources as string[])].map((v) =>
+          String(v).trim(),
+        )
+        const text =
+          fields
+            .slice(1)
+            .map((v, i) => fields[i] + v)
+            .join('\n') +
+          '\n' +
+          fields.join('')
+        pieces.push({ file: rel(p.change.path), text, firstLine: 1 })
+      }
+    }
+  }
   if (logLine !== null) {
     pieces.push({
       file: 'brain/log.md',

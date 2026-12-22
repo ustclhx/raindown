@@ -72,7 +72,7 @@ export const kbSearchOp = defineOperation({
   name: 'kb_search',
   access: 'read',
   cli: 'kb search',
-  summary: '检索规范、内部知识、技能和工作日志',
+  summary: '检索规范、内部知识、技能和工作日志，可另查未核实的外部调研',
   input: kbSearchInput,
   positional: ['query'],
   run: (input: SearchInput, ctx) =>
@@ -99,6 +99,8 @@ function researchHuman(section: NonNullable<SearchOutput['research']>): string {
       .filter((d) => d.item === item && d.field === name)
       .map((d) => unfence(d.text))
       .join('')
+      .replace(/\s+/gu, ' ')
+      .trim()
   const lines = section.items.map(
     (r, i) =>
       `${r.id}（${r.workspace}，${r.expires_on} 到期）— ${field(i, 'title')}：${field(i, 'summary')}\n  ${field(i, 'snippet')}`,

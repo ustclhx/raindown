@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  type DailyReport,
   getEntry,
   git,
   kbGetOp,
@@ -13,6 +14,7 @@ import {
   type Principal,
   raindownPaths,
   removeResearch,
+  renderDailyReport,
   renderManagedBlock,
   writeResearch,
   wsBriefOp,
@@ -25,8 +27,10 @@ import { internalHeaderOf, normHeaderOf, writeKbFile, writeText } from '../../co
 import { resolveContext } from '../../node/src/codex-orca/spec.ts'
 import { createHubApp } from '../src/app.ts'
 import { createKbRoutes } from '../src/kb/index.ts'
+import { createDailyReports } from '../src/reports/daily.ts'
 import type { HubTokenStore } from '../src/server/tokens.ts'
 import { dataHome, ROLE_TOKENS, startDataHub } from './data-fixtures.ts'
+import { deliveryEnv } from './delivery-fixtures.ts'
 import { cleanRoots, credId, roleHome, roleSecret } from './roles-fixtures.ts'
 
 /**
@@ -38,8 +42,8 @@ import { cleanRoots, credId, roleHome, roleSecret } from './roles-fixtures.ts'
  * 已删、另一项目的外部调研作背景），固定请求，以九种身份逐一走每条读取路径，比较状态码、响应头与响应体
  * （或渲染输出）。没资格的身份在两份库上必须逐字节相同；有资格的身份另做正向对照。
  *
- * **怎么追加一条路径**：在"读取路径"一节末尾加一段 `isolationPath({ name, run })`。`run(lib, who)` 返回这个身份
- * 走这条路径看到的东西（字符串，含状态码与响应体），这个身份走不到这条路径时返回 null。驱动部分不用改。
+ * **怎么追加一条路径**：在"读取路径"一节末尾加一段 `isolationPath({ name, readers, run })`。`run(lib, who)` 返回这个身份
+ * 走这条路径看到的东西（字符串，含状态码与响应体），readers 明列要比较的身份，列出的身份返回 null 会失败。
  * 后面的节（任务说明、建议详情、日报、网页……）各自追加一段。
  *
  * 断言只比较布尔值与标识；失败时只报"在 <路径> 里找到标记 #n"，不打印原文。
@@ -290,14 +294,16 @@ async function writeTarget(home: string): Promise<void> {
 
 interface IsolationPath {
   name: string
+  readers: readonly Who[]
   run(lib: Lib, who: Who): Promise<string | null>
 }
 const PATHS: IsolationPath[] = []
 function isolationPath(p: IsolationPath): void {
+  if (!p.readers.length) throw new Error(`${p.name} 请列出要对照的身份`)
   PATHS.push(p)
 }
 
-/** 中枢请求：状态码、内容类型、长度与响应体。 */
+/** 中枢请求：状态码、全部响应头与响应体。 */
 async function hubCall(lib: Lib, who: Who, path: string, body: unknown): Promise<string | null> {
   const cred = hubCredentials(who)
   if (!cred) return null
@@ -313,8 +319,7 @@ async function hubCall(lib: Lib, who: Who, path: string, body: unknown): Promise
   const text = await res.text()
   return JSON.stringify({
     status: res.status,
-    type: res.headers.get('content-type'),
-    length: res.headers.get('content-length'),
+    headers: Array.from(res.headers.entries()),
     text,
   })
 }
@@ -334,9 +339,11 @@ async function localRun<I>(
 /** 包裹标记每次响应都新生成：比较前换成固定写法（只在有资格的正向组里出现）。 */
 const normalizeFence = (text: string) => text.replace(/RD-[0-9a-f]{16}/g, 'RD-TAG')
 
+const unqualified = IDENTITIES.filter((who) => !QUALIFIED.includes(who))
 // kb_search 默认
 isolationPath({
   name: 'kb_search 默认',
+  readers: IDENTITIES,
   run: async (lib, who) =>
     (await localRun(lib, who, kbSearchOp, { query: QUERY })) ??
     hubCall(lib, who, '/v1/kb/search', { query: QUERY }),
@@ -345,6 +352,7 @@ isolationPath({
 // kb_search research: true（标题词与摘要里的标记各查一次）
 isolationPath({
   name: 'kb_search research: true',
+  readers: unqualified,
   run: async (lib, who) => {
     const parts: (string | null)[] = []
     for (const query of [QUERY, MARKS[1] as string, '竞品']) {
@@ -354,24 +362,23 @@ isolationPath({
           (await hubCall(lib, who, '/v1/kb/search', input)),
       )
     }
-    return parts.every((p) => p === null) ? null : normalizeFence(JSON.stringify(parts))
+    return parts.some((p) => p === null) ? null : normalizeFence(JSON.stringify(parts))
   },
 })
 
 // kb_get：目标外部调研
 isolationPath({
   name: 'kb_get 外部调研',
+  readers: unqualified,
   run: async (lib, who) =>
-    normalizeFence(
-      (await localRun(lib, who, kbGetOp, { id: TARGET_ID })) ??
-        (await hubCall(lib, who, '/v1/kb/get', { id: TARGET_ID })) ??
-        'null',
-    ),
+    (await localRun(lib, who, kbGetOp, { id: TARGET_ID })) ??
+    hubCall(lib, who, '/v1/kb/get', { id: TARGET_ID }),
 })
 
 // kb_get：引用了目标外部调研的可信条目（公开视图去掉外部调研出处）
 isolationPath({
   name: 'kb_get 引用外部调研的资源',
+  readers: unqualified,
   run: async (lib, who) =>
     who === 'user'
       ? null
@@ -382,6 +389,7 @@ isolationPath({
 // 字段查询
 isolationPath({
   name: '字段查询',
+  readers: IDENTITIES,
   run: async (lib, who) => {
     const input = { filters: [`workspace=${WS}`] }
     return (await localRun(lib, who, kbQueryOp, input)) ?? hubCall(lib, who, '/v1/kb/query', input)
@@ -391,22 +399,25 @@ isolationPath({
 // ws_brief（本机读）
 isolationPath({
   name: 'ws_brief',
+  readers: ['user', 'local'],
   run: (lib, who) => localRun(lib, who, wsBriefOp, { workspace: WS }),
 })
 
 // ws_resources（本机读）
 isolationPath({
   name: 'ws_resources',
+  readers: ['user', 'local'],
   run: (lib, who) => localRun(lib, who, wsResourcesOp, { workspace: WS }),
 })
 
 // 受管区块（与身份无关：只在本机会话这一格跑）
 isolationPath({
   name: '受管区块',
+  readers: ['local'],
   run: async (lib, who) => {
     if (who !== 'local') return null
     const targets = await loadSyncTargets(lib.home)
-    if (!targets.ok) return JSON.stringify(targets)
+    if (!targets.ok || !targets.data.length) throw new Error('受管区块缺少可比内容')
     return targets.data.map((t) => renderManagedBlock(t.input)).join('\n')
   },
 })
@@ -414,6 +425,7 @@ isolationPath({
 // 托管任务的上下文（与身份无关）：外部调研、别的项目的条目、旧格式文件都按"没找到"
 isolationPath({
   name: '托管上下文',
+  readers: ['local'],
   run: async (lib, who) => {
     if (who !== 'local') return null
     const items = await resolveContext(
@@ -429,6 +441,7 @@ isolationPath({
 // 命令行人读输出（本人与 --actor 指定的本机 agent）
 isolationPath({
   name: '命令行人读输出',
+  readers: ['local'],
   run: async (lib, who) => {
     if (who !== 'user' && who !== 'local') return null
     const previous = process.env.RAINDOWN_HOME
@@ -491,15 +504,16 @@ describe('同一请求、两份库：没资格的身份逐字节相同', () => {
       const differ: string[] = []
       let compared = 0
       for (const path of PATHS) {
-        for (const who of IDENTITIES) {
-          if (QUALIFIED.includes(who)) continue
+        for (const who of path.readers) {
           const a = await path.run(withTarget, who)
           const b = await path.run(without, who)
-          if (a === null && b === null) continue
           compared++
           // 先断言两边非空，再逐字节比较；不同只报路径与身份，不打印内容。
-          if (a === null || b === null || a.length === 0 || a !== b)
-            differ.push(`${path.name} × ${who}`)
+          if (a === null || b === null || a.length === 0 || a !== b) {
+            const pathName = `${path.name} × ${who}`
+            const leaks = findMarks([{ path: pathName, text: a ?? '' }])
+            differ.push(...(leaks.length ? leaks : [pathName]))
+          }
         }
       }
       expect(compared).toBeGreaterThan(30)
@@ -713,5 +727,138 @@ describe('磁盘上找不到', () => {
     ])
     expect(problems).toEqual(['在 brain/log.md 里找到标记 #2'])
     expect(problems.some((p) => MARKS.some((m) => p.includes(m)))).toBe(false)
+  })
+})
+
+// ---------- 日报（8A.2） ----------
+
+/**
+ * 同一个知识库"有它／没有它"各算一份日报：没过期的外部调研让日报逐字节相同；过期的只让
+ * `knowledge.counts.research_expired` 多 1（这个计数只给本人，所以不套用上面的逐字节比较），key 不变、不提醒。
+ */
+describe('日报里外部调研只出现计数', () => {
+  const PLANNED = new Date(2026, 11, 22, 8, 30).getTime()
+  const DATE = '2026-12-21'
+  const RESEARCH = 'brain/research/xuanxue-saas/r-0123456789ab.md'
+  const BROKEN_RESEARCH = 'brain/research/xuanxue-saas/r-ba9876543210.md'
+
+  /** 运行时拼出的标记串：标题、摘要、正文、出处各一个。 */
+  const marks = [1, 2, 3, 4].map((n) => ['RD', 'RESEARCH', 'DAILY', String(n)].join('-'))
+
+  function writeDailyResearch(home: string, expiresOn: string): void {
+    writeKbFile(
+      home,
+      RESEARCH.slice('brain/'.length),
+      {
+        title: `标题 ${marks[0]}`,
+        summary: `摘要 ${marks[1]}`,
+        workspace: 'ws/xuanxue-saas',
+        sources: [`https://example.com/${marks[3]}`],
+        written_by: 'user',
+        written_at: '2026-12-01T00:00:00Z',
+        expires_on: expiresOn,
+      },
+      `正文 ${marks[2]}\n`,
+    )
+    // 一条坏的外部调研：头部读不出来，同样只该是一个标识。
+    writeText(join(home, BROKEN_RESEARCH), `---\ntitle: [${marks[0]}\n---\n${marks[2]}\n`)
+  }
+
+  async function commitAll(home: string): Promise<void> {
+    const dir = join(home, 'brain')
+    expect((await git(dir, ['add', '-A'])).code).toBe(0)
+    const c = await git(dir, [
+      '-c',
+      'user.name=test',
+      '-c',
+      'user.email=test@example.invalid',
+      'commit',
+      '-qm',
+      'x',
+    ])
+    expect(c.code).toBe(0)
+  }
+
+  /** 一个知识库：一条断链、一条过期资源，外部调研按 `research` 给。算一份日报，带回能看到的全部输出。 */
+  async function run(research: 'none' | 'fresh' | 'expired') {
+    const e = await deliveryEnv()
+    try {
+      writeKbFile(
+        e.home,
+        'internal/hub.md',
+        internalHeaderOf('note'),
+        '见 [[internal/nope]]、[[internal/old]]\n',
+      )
+      writeKbFile(
+        e.home,
+        'internal/old.md',
+        internalHeaderOf('resource', { verified_on: '2026-01-01' }),
+      )
+      if (research !== 'none')
+        writeDailyResearch(e.home, research === 'fresh' ? '2027-12-31' : '2026-01-01')
+      await commitAll(e.home)
+      // 正向对照：标记串确实在知识库的文件里。
+      const planted =
+        research === 'none' ||
+        marks.every((m) => readFileSync(join(e.home, RESEARCH), 'utf8').includes(m))
+      const logs: string[] = []
+      const reports = createDailyReports({
+        ledger: e.store,
+        clock: { now: () => PLANNED },
+        home: e.home,
+        logger: { warn: (m, x) => logs.push(`${m} ${JSON.stringify(x ?? '')}`) },
+      })
+      expect(await reports.fire(PLANNED)).toBe(true)
+      const report = e.store.dailyReport(DATE) as DailyReport
+      const events = JSON.stringify(
+        e.store.eventsAfter(0, undefined, 100_000).filter((x) => x.type === 'report.daily'),
+      )
+      const items = JSON.stringify(e.store.listInboxItems({ limit: 1000 }))
+      const files = [e.ledgerPath, `${e.ledgerPath}-wal`]
+        .filter((p) => existsSync(p))
+        .map((p) => readFileSync(p).toString('latin1'))
+      const utf8Marks = marks.map((m) => Buffer.from(m, 'utf8').toString('latin1'))
+      const leaked = {
+        events: marks.some((m) => events.includes(m)),
+        items: marks.some((m) => items.includes(m)),
+        text: marks.some((m) => renderDailyReport(report).includes(m)),
+        logs: marks.some((m) => logs.join('\n').includes(m)),
+        ledger: utf8Marks.some((m) => files.some((f) => f.includes(m))),
+      }
+      return { report, text: renderDailyReport(report), leaked, planted, logs }
+    } finally {
+      e.cleanup()
+    }
+  }
+
+  const NO_LEAK = { events: false, items: false, text: false, ledger: false, logs: false }
+
+  test('没过期的外部调研：有它与没有它的日报逐字节相同', async () => {
+    const without = await run('none')
+    const withIt = await run('fresh')
+    expect(withIt.planted).toBe(true)
+    expect(JSON.stringify(withIt.report)).toBe(JSON.stringify(without.report))
+    expect(withIt.text).toBe(without.text)
+    expect([withIt.leaked, without.leaked]).toEqual([NO_LEAK, NO_LEAK])
+    // 两份都有知识一节，确实跑了巡检（断链与过期都在）。
+    expect([
+      without.report.knowledge?.counts.broken_link,
+      without.report.knowledge?.counts.stale,
+    ]).toEqual([1, 1])
+  })
+
+  test('过期的外部调研：只多一个 research_expired 计数，key、新问题、提醒都不变；四处标记都不出现', async () => {
+    const without = await run('none')
+    const expired = await run('expired')
+    expect(expired.planted).toBe(true)
+    expect(expired.report.knowledge?.counts.research_expired).toBe(1)
+    const k = expired.report.knowledge as NonNullable<DailyReport['knowledge']>
+    const normalized = {
+      ...expired.report,
+      knowledge: { ...k, counts: { ...k.counts, research_expired: 0 } },
+    }
+    expect(JSON.stringify(normalized)).toBe(JSON.stringify(without.report))
+    expect(expired.leaked).toEqual(NO_LEAK)
+    expect(expired.text).toContain('外部调研过了保质期 1 处')
   })
 })

@@ -9,6 +9,7 @@ import { fail, ok, type Result } from '../result.ts'
 import type { GetOutput, QueryOutput, SearchInput, SearchOutput } from '../schema/search.ts'
 import { type Database, openDatabase, type SqlValue } from '../sqlite.ts'
 import { getResearch, resetResearchTables, searchResearch } from './research.ts'
+import { syncTransaction } from './sync.ts'
 import {
   encodeScopes,
   filterJournalBody,
@@ -155,7 +156,7 @@ export async function syncIndex(home: string): Promise<Result<undefined>> {
     await mkdir(paths.state, { recursive: true })
     db = await openDatabase(join(paths.state, 'index.db'))
     const index = db
-    index.transaction(() => {
+    syncTransaction(index, () => {
       ensureSchema(index)
       const previous = new Map(
         (
@@ -396,8 +397,8 @@ export async function queryIndex(
 }
 
 /**
- * 按标识读一条知识，不依赖索引缓存。外部调研、旧格式、符号链接、格式不合法的文件与不存在相同（`not_found`），
- * 外部调研的标识不碰磁盘。本人拿完整记录，其他读者拿公开视图（D7）。
+ * 按标识读一条知识，不依赖索引缓存。旧格式、符号链接、格式不合法的文件与不存在相同（`not_found`），
+ * 外部调研先判资格再读文件。可信条目本人拿完整记录，其他读者拿公开视图（D7）。
  * 按项目过滤的读者：不可见的条目与不存在的条目返回同样的 not_found；journal 只保留可见的记录。
  */
 export async function getEntry(

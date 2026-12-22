@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
 import { lstat, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { listResearchFiles, pathReadable } from '../entries.ts'
+import { pathReadable } from '../entries.ts'
 import { raindownPaths } from '../home.ts'
 import { type KbReader, readerOrLocal, researchVisible } from '../kb/access.ts'
-import { classifyBrainPath, classifyEntryId, entryIdToPath } from '../kb/paths.ts'
+import { classifyEntryId, entryIdToPath } from '../kb/paths.ts'
+import { researchFiles } from '../kb/research-files.ts'
 import { FILE_MAX_BYTES, type ResearchHeader, validateKbFile } from '../kb/schema.ts'
 import { fenceWrap, newFenceTag } from '../provenance/fence.ts'
 import { QUERY_SLICE_MAX_BYTES, sanitizeAndSlice } from '../provenance/sanitize.ts'
@@ -12,6 +13,7 @@ import { fail, ok, type Result } from '../result.ts'
 import { type KbGetResearch, type KbResearchSection, RESEARCH_DATA_HINT } from '../schema/search.ts'
 import type { Database, SqlValue } from '../sqlite.ts'
 import { localDate } from '../validate.ts'
+import { syncTransaction } from './sync.ts'
 
 /**
  * 外部调研的检索与读取（add-reviewed-knowledge design D6、D7"检索"）。
@@ -50,41 +52,23 @@ interface ResearchDoc {
   body: string
 }
 
-/** 读出 `research/` 下全部合法的外部调研；坏的跳过（不报，不影响别的）。 */
-async function readResearchDocs(brain: string): Promise<ResearchDoc[]> {
-  const out: ResearchDoc[] = []
-  for (const f of await listResearchFiles(brain)) {
-    if (f.type !== 'file') continue
-    const p = classifyBrainPath(f.path)
-    if (p.kind !== 'research') continue
-    try {
-      if (!(await pathReadable(brain, f.path))) continue
-      const abs = join(brain, f.path)
-      if ((await lstat(abs)).size > FILE_MAX_BYTES.research) continue
-      const bytes = new Uint8Array(await readFile(abs))
-      const checked = validateKbFile(f.path, bytes)
-      if (!checked.ok || checked.data.tier !== 'research') continue
-      out.push({
-        id: checked.data.id,
-        file: f.path,
-        hash: sha256(bytes),
-        header: checked.data.header,
-        body: checked.data.body,
-      })
-    } catch {
-      // 读不了的文件与坏文件一样跳过。
-    }
+/** 只更新这次有资格读取的项目，未枚举的项目不删、不参与排序。 */
+async function syncResearch(home: string, db: Database, scope: string[] | null): Promise<void> {
+  const docs: ResearchDoc[] = []
+  for await (const { file, bytes } of researchFiles(raindownPaths(home).brain, scope)) {
+    docs.push({
+      id: file.id,
+      file: file.path,
+      hash: sha256(bytes),
+      header: file.header,
+      body: file.body,
+    })
   }
-  return out
-}
-
-/** 按文件摘要增量同步两张表（调用方持有打开的索引库）。 */
-async function syncResearch(home: string, db: Database): Promise<void> {
-  const docs = await readResearchDocs(raindownPaths(home).brain)
-  db.transaction(() => {
+  const where = scope === null ? '' : ` WHERE workspace IN (${scope.map(() => '?').join(', ')})`
+  syncTransaction(db, () => {
     const previous = new Map(
       (
-        db.prepare('SELECT id, file, hash FROM research_entries').all() as {
+        db.prepare(`SELECT id, file, hash FROM research_entries${where}`).all(...(scope ?? [])) as {
           id: string
           file: string
           hash: string
@@ -121,7 +105,7 @@ async function syncResearch(home: string, db: Database): Promise<void> {
 }
 
 /** 没资格、没命中时的固定一节。 */
-export const emptyResearchSection = (): KbResearchSection => ({
+const emptyResearchSection = (): KbResearchSection => ({
   hint: RESEARCH_DATA_HINT,
   items: [],
 })
@@ -131,7 +115,7 @@ export const emptyResearchSection = (): KbResearchSection => ({
  */
 function researchScope(reader: KbReader): string[] | null {
   if (reader.kind === 'user') return null
-  if (reader.kind !== 'role' || !reader.principal.reads_external) return []
+  if (reader.kind !== 'role') return []
   return reader.principal.workspaces.filter((w) => researchVisible(reader, w))
 }
 
@@ -174,11 +158,11 @@ export async function searchResearch(
 ): Promise<KbResearchSection> {
   const scope = researchScope(readerOrLocal(reader))
   if (scope !== null && scope.length === 0) return emptyResearchSection()
-  await syncResearch(home, db)
+  await syncResearch(home, db, scope)
   const query = input.query.trim()
   const short = Array.from(query).length < 3
   const conditions: string[] = ['e.expires_on >= ?']
-  const params: SqlValue[] = [localDate(now)]
+  const params: SqlValue[] = [likePattern(query), likePattern(query), localDate(now)]
   if (short) {
     conditions.push(
       "(s.title LIKE ? ESCAPE '\\' OR s.summary LIKE ? ESCAPE '\\' OR s.body LIKE ? ESCAPE '\\')",
@@ -192,10 +176,11 @@ export async function searchResearch(
     conditions.push(`e.workspace IN (${scope.map(() => '?').join(', ')})`)
     params.push(...scope)
   }
+  // 全库平均文档长度会随不可见项目变化。按命中字段排序，同分时按标识排序。
   const rows = db
     .prepare(`
       SELECT e.id, e.workspace, e.expires_on, e.title, e.summary, s.body,
-        ${short ? '1.0' : '-bm25(research_search, 0, 5, 2, 1)'} AS score,
+        CASE WHEN e.title LIKE ? ESCAPE '\\' THEN 3 WHEN e.summary LIKE ? ESCAPE '\\' THEN 2 ELSE 1 END AS score,
         ${short ? "''" : "snippet(research_search, -1, '', '', '…', 40)"} AS snippet
       FROM research_search s JOIN research_entries e ON e.id = s.id
       WHERE ${conditions.join(' AND ')}

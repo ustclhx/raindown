@@ -39,6 +39,7 @@ import { readLimitedJson } from '../server/body.ts'
 export interface KbRoutesDeps {
   /** 中枢的 raindown-home；读取其 brain/ 与 state/index.db。 */
   home: string
+  now?: () => number
 }
 
 /** 请求体字节上限（先看 Content-Length，再边读边计数）：最长的合法请求也远小于它。 */
@@ -47,7 +48,7 @@ const BODY_MAX = 32 * 1024
 /**
  * 读取上下文由中枢按认证结果生成（add-role-claims D6；add-reviewed-knowledge D7），请求里不能传：
  * 派工令牌是 `task`（任务项目加 global、能按段读日志）；角色凭据是 `role`（角色文件里现在的项目、读不到日志）。
- * 两者都拿可信条目的公开视图，外部调研对它们不存在。其余身份没有读取上下文（403 `scope_denied`）。
+ * 两者都拿可信条目的公开视图，外部调研只给范围内能读外部内容的角色。其余身份没有读取上下文（403 `scope_denied`）。
  */
 function readerOf(c: Context): KbReader | null {
   const auth = c.get('auth')
@@ -83,6 +84,7 @@ async function parseBody<S extends z.ZodType>(c: Context, schema: S): Promise<Re
 
 export function createKbRoutes(deps: KbRoutesDeps): Hono {
   const app = new Hono()
+  const now = deps.now ?? Date.now
 
   /**
    * 校验令牌种类与请求体后执行；三个路由共用。`touchesResearch` 为真（检索带 `research: true`、读外部调研）时，
@@ -123,7 +125,7 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
     route(
       kbSearchRequest,
       kbSearchOutput,
-      (input, reader) => searchIndex(deps.home, input, reader),
+      (input, reader) => searchIndex(deps.home, input, reader, { now: new Date(now()) }),
       (input) => input.research === true,
     ),
   )
@@ -132,7 +134,7 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
     route(
       kbGetRequest,
       kbGetOutput,
-      (input, reader) => getEntry(deps.home, input.id, reader),
+      (input, reader) => getEntry(deps.home, input.id, reader, { now: new Date(now()) }),
       (input) => classifyEntryId(input.id)?.kind === 'research',
     ),
   )

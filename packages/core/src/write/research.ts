@@ -1,8 +1,7 @@
 import { existsSync } from 'node:fs'
-import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { pathReadable, researchExpiresOn } from '../entries.ts'
+import { pathReadable } from '../entries.ts'
 import { raindownPaths } from '../home.ts'
 import { type KbReader, readerOrLocal, researchWritable } from '../kb/access.ts'
 import {
@@ -13,6 +12,7 @@ import {
   type ResearchRandom,
   researchDirOf,
 } from '../kb/paths.ts'
+import { researchFiles } from '../kb/research-files.ts'
 import { KB_SOURCES_MAX, validateKbFile } from '../kb/schema.ts'
 import { roleActor } from '../principals/types.ts'
 import { fail, ok, type Result } from '../result.ts'
@@ -22,6 +22,7 @@ import { loadWorkspaces } from '../workspaces.ts'
 import { localIsoTime, renderEntry } from './api.ts'
 import { checkRepoReady, commitWrite, type WriteContext } from './commit.ts'
 import { type WriteLock, withWriteLock } from './lock.ts'
+import { RESEARCH_REMOVE_MESSAGE } from './policy.ts'
 import { RESEARCH_WRITE } from './research-capability.ts'
 
 /**
@@ -93,13 +94,9 @@ function addDays(date: string, days: number): string {
 /** 格式错误的说明：只列出哪些键不对，不回显值。 */
 function inputProblem(error: z.ZodError): Result<never> {
   const keys = [...new Set(error.issues.map((i) => String(i.path[0] ?? '')))].filter(Boolean)
-  const unknown = error.issues.flatMap((i) => (i.code === 'unrecognized_keys' ? i.keys : []))
+  const unknown = error.issues.some((i) => i.code === 'unrecognized_keys')
   const parts = [
-    ...(unknown.length > 0
-      ? [
-          `不认识的字段 ${unknown.join('、')}（标识、路径、written_by、written_at、expires_on 由 Raindown 填写）`,
-        ]
-      : []),
+    ...(unknown ? [`含有不支持的字段，请勿自行填写编号、路径、写入人、写入时间和到期日`] : []),
     ...(keys.length > 0 ? [`字段 ${keys.join('、')} 不合法`] : []),
   ]
   return fail(
@@ -109,26 +106,35 @@ function inputProblem(error: z.ZodError): Result<never> {
   )
 }
 
-/**
- * 这个项目此刻未过期的外部调研条数（只读每个文件开头的 `expires_on`，不读正文）。读不出到期日的坏文件
- * 不算——它不会出现在任何结果里。要在写锁里调用。
- */
-async function activeCount(brain: string, dir: string, today: string): Promise<number> {
-  let names: string[]
-  try {
-    names = await readdir(join(brain, dir))
-  } catch {
-    return 0
-  }
+/** 计数以完整的合法调研为准，不能只看开头几行，出处可能很长。 */
+async function activeCount(brain: string, workspace: string, today: string): Promise<number> {
   let n = 0
-  for (const name of names) {
-    if (!name.endsWith('.md')) continue
-    const path = `${dir}/${name}`
-    if (!(await pathReadable(brain, path))) continue
-    const expires = await researchExpiresOn(join(brain, path))
-    if (expires !== null && expires >= today) n++
+  for await (const { file } of researchFiles(brain, [workspace])) {
+    if (file.header.expires_on < today) continue
+    n++
+    if (n >= RESEARCH_ACTIVE_MAX) break
   }
   return n
+}
+
+function hasLogin(source: string): boolean {
+  if (!URL.canParse(source)) return false
+  const url = new URL(source)
+  if (url.username || url.password) return true
+  for (const [key, value] of url.searchParams) {
+    if (value && /^(?:access_token|api[_-]?key|password|token)$/i.test(key)) return true
+  }
+  return false
+}
+
+/** 扫描器和提交钩子的诊断可能含待写原文，不能传给调用者。 */
+function researchFailure(error: Extract<Result<never>, { ok: false }>): Result<never> {
+  const { kind, code } = error.error
+  if (code === 'secret_scan_failed' || code === 'gitleaks_missing')
+    return fail(kind, code, '无法检查调研中是否含有密钥，请检查 gitleaks 是否可用后重试')
+  if (code.startsWith('git_') || code === 'write_failed')
+    return fail(kind, code, '未能保存外部调研，请检查知识库的写入权限和提交设置后重试')
+  return error
 }
 
 /** 写一条外部调研（D6）。成功返回新标识、项目、到期日与提交号。 */
@@ -140,20 +146,17 @@ export async function writeResearch(
   const parsed = researchWriteInput.safeParse(input)
   if (!parsed.success) return inputProblem(parsed.error)
   const data = parsed.data
-  const unknownWorkspace = fail(
-    'failure',
-    'unknown_workspace',
-    `未定义的 workspace：${data.workspace}`,
-  )
+  const unknownWorkspace = fail('failure', 'unknown_workspace', `找不到项目 ${data.workspace}`)
   const writer = readerOrLocal(opts.writer)
   const actor = writerActor(writer)
   // P11（写）：范围外与不存在同样回复，不区分原因。
   if (actor === null || !researchWritable(writer, data.workspace)) return unknownWorkspace
-  const dir = researchDirOf(data.workspace)
-  if (dir === null) return unknownWorkspace
+  if (researchDirOf(data.workspace) === null) return unknownWorkspace
   const workspaces = await loadWorkspaces(home)
   if (!workspaces.ok) return workspaces
   if (!workspaces.data.workspaces.some((w) => w.ref === data.workspace)) return unknownWorkspace
+  if (data.sources.some(hasLogin))
+    return fail('failure', 'secret_detected', '出处网址含登录信息，请移除后再写入')
   const notReady = checkRepoReady(home, 'brain')
   if (notReady) return notReady
 
@@ -162,7 +165,13 @@ export async function writeResearch(
   const writeLocked = async (lock: WriteLock): Promise<Result<ResearchWriteReceipt>> => {
     const now = ctx.now ?? new Date()
     const today = localDate(now)
-    if ((await activeCount(brain, dir, today)) >= RESEARCH_ACTIVE_MAX) {
+    let active: number
+    try {
+      active = await activeCount(brain, data.workspace, today)
+    } catch {
+      return fail('failure', 'write_failed', '无法核对项目中的调研数量，请检查目录是否可读后重试')
+    }
+    if (active >= RESEARCH_ACTIVE_MAX) {
       return fail(
         'failure',
         'research_full',
@@ -201,7 +210,7 @@ export async function writeResearch(
       },
       { ...ctx, now, actor, lock, [RESEARCH_WRITE]: true },
     )
-    if (!r.ok) return r
+    if (!r.ok) return researchFailure(r)
     return ok({ id, workspace: data.workspace, expires_on, sha: r.data.sha })
   }
   if (held) return writeLocked(held)
@@ -221,8 +230,7 @@ export async function removeResearch(
   const p = classifyEntryId(id)
   if (p?.kind !== 'research')
     return fail('usage', 'invalid_path', '这不是外部调研的标识（research/<项目>/r-<编号>）')
-  if (opts.actor !== 'user')
-    return fail('failure', 'ai_forbidden_file', '外部调研只有使用者本人能删除')
+  if (opts.actor !== 'user') return fail('failure', 'ai_forbidden_file', RESEARCH_REMOVE_MESSAGE)
   const path = entryIdToPath(id) as string
   const brain = raindownPaths(home).brain
   const removeLocked = async (lock: WriteLock): Promise<Result<{ id: string; sha: string }>> => {
@@ -237,7 +245,7 @@ export async function removeResearch(
       },
       { ...opts, lock, [RESEARCH_WRITE]: true },
     )
-    return r.ok ? ok({ id, sha: r.data.sha }) : r
+    return r.ok ? ok({ id, sha: r.data.sha }) : researchFailure(r)
   }
   if (opts.lock) return removeLocked(opts.lock)
   return withWriteLock(

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
 /**
@@ -15,8 +15,9 @@ const CAPABILITY_USERS = [
   'packages/core/src/write/research.ts',
   'packages/core/src/write/commit.ts',
 ]
-const TABLE_RE = /research_(?:entries|search)\b/
-const CAPABILITY_RE = /['"][^'"]*research-capability(?:\.ts)?['"]/
+// SQL 名称不分大小写。保留表名前缀的单独常量也归检索模块管理。
+const TABLE_RE = /research_(?:(?:entries|search)\b|['"`])/i
+const CAPABILITY_RE = /research-capability(?:\.[cm]?[jt]s)?['"`]/i
 
 function sourceFiles(): string[] {
   const out: string[] = []
@@ -25,13 +26,12 @@ function sourceFiles(): string[] {
       if (name === 'node_modules' || name.startsWith('.')) continue
       const abs = join(dir, name)
       if (statSync(abs).isDirectory()) walk(abs)
-      else if (/\.(ts|tsx|js|mjs|sql)$/.test(name)) out.push(abs)
+      else if (/\.([cm]?[jt]sx?|sql)$/.test(name)) out.push(abs)
     }
   }
   for (const pkg of readdirSync(join(ROOT, 'packages'))) {
-    try {
-      walk(join(ROOT, 'packages', pkg, 'src'))
-    } catch {}
+    const dir = join(ROOT, 'packages', pkg, 'src')
+    if (existsSync(dir)) walk(dir)
   }
   walk(join(ROOT, 'scripts'))
   return out
@@ -41,11 +41,12 @@ function sourceFiles(): string[] {
 export function researchGuardProblems(files: readonly { path: string; text: string }[]): string[] {
   const problems: string[] = []
   for (const f of files) {
-    if (f.path !== TABLE_OWNER && TABLE_RE.test(f.text))
+    const literal = f.text.replace(/['"`]\s*\+\s*['"`]/g, '')
+    if (f.path !== TABLE_OWNER && TABLE_RE.test(literal))
       problems.push(
         `${f.path} 引用了外部调研的索引表：外部调研只能经 core/src/search/research.ts 的函数检索与读取`,
       )
-    if (!CAPABILITY_USERS.includes(f.path) && CAPABILITY_RE.test(f.text))
+    if (!CAPABILITY_USERS.includes(f.path) && CAPABILITY_RE.test(literal))
       problems.push(
         `${f.path} 引用了外部调研写入能力：写外部调研请调用 core/src/write/research.ts 的 writeResearch / removeResearch`,
       )
@@ -73,8 +74,23 @@ test('故意违规夹具：别的模块写表名或引用写入能力，守卫�
       path: 'packages/core/src/write/api.ts',
       text: "import { RESEARCH_WRITE } from './research-capability.ts'",
     },
+    { path: 'other.sql', text: 'SELECT s.id FROM RESEARCH_SEARCH AS s' },
+    { path: 'other.ts', text: "export const name='resear'+'ch_entries'" },
+    { path: 'prefix.ts', text: "export const prefix='research_'" },
+    { path: 'alias.ts', text: "export {RESEARCH_WRITE as alias} from './research-capability.js'" },
     { path: TABLE_OWNER, text: 'CREATE TABLE research_entries' },
   ])
-  expect(problems.length).toBe(3)
+  expect(problems.length).toBe(7)
   expect(problems.every((p) => p.includes('请调用') || p.includes('只能经'))).toBe(true)
+})
+
+test('能力不能通过包入口或使用方换名导出', async () => {
+  const { RESEARCH_WRITE } = await import('../src/write/research-capability.ts')
+  for (const mod of [
+    await import('../src/index.ts'),
+    await import('../src/write/research.ts'),
+    await import('../src/write/commit.ts'),
+  ]) {
+    expect(Object.values(mod).some((value) => Object.is(value, RESEARCH_WRITE))).toBe(false)
+  }
 })
