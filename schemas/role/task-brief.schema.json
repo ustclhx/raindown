@@ -514,7 +514,7 @@
               },
               "subject": {
                 "type": "string",
-                "description": "\"某个对象\"加对象摘要前 6 位"
+                "description": "\"某个对象\"加对象摘要前 6 位；没写对象名的写\"整个数据源\""
               }
             },
             "required": [

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { subjectLabel } from '../automation/checks.ts'
 import {
   EXPERIENCE_SECTION_MAX_BYTES,
   type ExperienceItem,
@@ -45,7 +46,6 @@ import {
   roleVisibleEvents,
   SAMPLE_PURGED_TEXT,
   sampleDataRef,
-  subjectLabel,
   type TaskBrief,
   type TaskBriefOptions,
   taskBriefSchema,

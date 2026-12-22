@@ -43,6 +43,15 @@ describe('commandFromOperation', () => {
     expect(out.exitCode).toBe(2)
     expect(JSON.parse(out.stdout).error.code).toBe('invalid_arguments')
   })
+
+  test('必填的没写：说清是哪一项，不露英文原话；写了但不对的不说"没有写"', async () => {
+    const missing = await runCli(['suggestion', 'approve', 'sg-0123456789ab'], commands)
+    expect(missing.exitCode).toBe(2)
+    expect(missing.stderr).toContain('fingerprint: 必填，没有写')
+    expect(missing.stderr).not.toContain('undefined')
+    const wrong = await runCli(['kb', 'probe', 'a', '--max-items', '1.5'], probeCommands)
+    expect([wrong.exitCode, wrong.stderr.includes('没有写')]).toEqual([2, false])
+  })
 })
 
 describe('kb journal 与 capture', () => {

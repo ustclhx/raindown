@@ -763,7 +763,7 @@ const StatusSection: FC<{ model: SourcePageModel }> = ({ model }) => {
           {s.state === 'failing' && !model.failing.some((n) => n !== null) ? (
             <p data-failing>
               {model.kind === 'probe'
-                ? '未指定对象的最近一次结果是失败，详情见下面的数据。'
+                ? '最近一次探测没通过，详情见下面的数据。'
                 : '未指定对象的数据最近一次结果是失败。'}
             </p>
           ) : null}

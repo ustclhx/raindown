@@ -23,6 +23,17 @@ export function toJsonDocument(result: Result<unknown>): JsonDocument {
     : { ok: false, error: { ...result.error, retryable: result.error.kind === 'retryable' } }
 }
 
+/** 这一条是不是"必填的没写"（zod 的原话是英文的"received undefined"，使用者看不懂）。 */
+function isMissing(raw: unknown, issue: { code?: string; path: PropertyKey[] }): boolean {
+  if (issue.path.length === 0) return false
+  let value: unknown = raw
+  for (const key of issue.path) {
+    if (value === null || typeof value !== 'object') return false
+    value = (value as Record<PropertyKey, unknown>)[key]
+  }
+  return value === undefined
+}
+
 /** 用操作的 zod schema 校验原始输入；不通过时返回用法错误 `invalid_arguments`。 */
 export function parseOperationInput<I>(
   op: Pick<Operation<I, unknown>, 'input' | 'inputHint' | 'opaqueInput'>,
@@ -40,7 +51,9 @@ export function parseOperationInput<I>(
     return { ...failed, error: { ...failed.error, message: `${failed.error.message}\n${hint}` } }
   }
   const detail = parsed.error.issues
-    .map((i) => `${i.path.join('.') || '(input)'}: ${i.message}`)
+    .map(
+      (i) => `${i.path.join('.') || '(input)'}: ${isMissing(raw, i) ? '必填，没有写' : i.message}`,
+    )
     .join('；')
   const hint = op.inputHint?.(raw)
   return fail(

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { subjectLabel } from '../automation/checks.ts'
 import { actor, taskId, taskStatus, timestamp } from '../ledger/common.ts'
 import { claimId, type RoleCredentialSnapshot } from '../ledger/delivery.ts'
 import type { TaskEventOut } from '../ledger/protocol.ts'
@@ -211,9 +212,6 @@ export const SAMPLE_PURGED_TEXT = '原始数据已按保留期清除'
 /** "观察"一节最多几条记录（D14）。 */
 export const BRIEF_OBSERVATIONS_MAX = 10
 
-/** 对象只写"某个对象"加摘要前 6 位（D12"对象名只存摘要"）。 */
-export const subjectLabel = (subjectKey: string): string => `某个对象（${subjectKey.slice(0, 6)}）`
-
 export const briefObservationItem = z
   .strictObject({
     seq: z.number().int().min(1),
@@ -222,7 +220,9 @@ export const briefObservationItem = z
       .enum(['crossed', 'recovered'])
       .meta({ description: 'crossed 越线（含又出现），recovered 恢复' }),
     source: sourceId,
-    subject: z.string().meta({ description: '"某个对象"加对象摘要前 6 位' }),
+    subject: z
+      .string()
+      .meta({ description: '"某个对象"加对象摘要前 6 位；没写对象名的写"整个数据源"' }),
   })
   .meta({ description: '一条观察记录' })
 

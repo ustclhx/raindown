@@ -238,7 +238,7 @@
 
 **前置**：`bun install` 完成。只用新建的临时目录，不碰 `~/raindown-home`、`~/flow-home` 和全局配置；不需要模型。全部命令在仓库根目录、同一个 zsh 窗口里按顺序执行。
 
-- [ ] 12.1 准备。先单独运行这一行，看到"临时目录就绪"才往下：
+- [x] 12.1 准备。先单独运行这一行，看到"临时目录就绪"才往下：
   ```sh
   T="$(mktemp -d /tmp/raindown-obsXXXXXX)" && test -d "$T" && mkdir "$T/home" && export T && readonly RD_RUN_ROOT="$T" && echo "临时目录就绪：$T"
   ```
@@ -267,14 +267,15 @@
   ```
   看到"初始化完成"才继续：
   ```sh
-  dm target >"$T/target.log" 2>&1 & TARGET_PID=$!
-  dm start >"$T/hub.log" 2>&1 & HUB_PID=$!
+  # 靶子和中枢直接启动、不经上面的函数：经函数启动时记下的是外层 shell，停掉它中枢还在跑。
+  env -i HOME="$T/home" PATH="$PATH" RAINDOWN_DEMO_HOME="$RAINDOWN_DEMO_HOME" RAINDOWN_DEMO_PORT="$RAINDOWN_DEMO_PORT" bun "$REPO/scripts/demo.ts" target >"$T/target.log" 2>&1 & TARGET_PID=$!
+  env -i HOME="$T/home" PATH="$PATH" RAINDOWN_DEMO_HOME="$RAINDOWN_DEMO_HOME" RAINDOWN_DEMO_PORT="$RAINDOWN_DEMO_PORT" bun "$REPO/scripts/demo.ts" start >"$T/hub.log" 2>&1 & HUB_PID=$!
   for i in {1..100}; do curl -fsS "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/health" >/dev/null 2>&1 && break; kill -0 "$HUB_PID" 2>/dev/null || break; sleep 0.2; done
   kill -0 "$TARGET_PID" 2>/dev/null && kill -0 "$HUB_PID" 2>/dev/null && curl -fsS "http://127.0.0.1:$((RAINDOWN_DEMO_PORT+1))/healthz" >/dev/null && curl -fsS "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/health" >/dev/null && echo 中枢就绪 || { stopall; echo "中枢没起来，到此为止，日志在 $T/hub.log"; }
   ```
   看到"中枢就绪"才继续：`rd source list && rd role show triage-bot`。
   端口被占用时把 `17487` 换成另一个空闲端口（同时检查下一个端口）再从头来。预期：列出 `demo-site`（内部）与 `demo-feed`（外部）；`triage-bot` 显示规则"demo-site 连续失败 3 次 → 分诊"。网页：运行 `dm ui`，把输出的一次性链接在浏览器打开（60 秒内有效）。
-- [ ] 12.2 伪装来源被拒：
+- [x] 12.2 伪装来源被拒：
   ```sh
   (umask 077; printf 'Authorization: Bearer %s\n' "$(cat "$FEED_KEY_FILE")" >"$T/feed-header")
   curl -sS -o /dev/null -w '%{http_code}\n' -H @"$T/feed-header" -H 'Content-Type: application/json' \
@@ -284,15 +285,15 @@
   rd data query demo-feed
   ```
   预期：400、403；查询里没有这两次的写入。
-- [ ] 12.3 故障与去重：`dm target fail`，等 3 分钟。预期：看板出现 1 张"只读"的分诊任务，任务页写"由 triage-bot 的规则自动开出"。记下编号 `TASK=<编号>`，然后 `dm bot triage-bot --credential-file="$CRED_TRIAGE_BOT" --once --task "$TASK"`。预期：结果单交上、有一条建议。再等 3 分钟：仍只有这 1 张，"观察"一节不增加，数据源页多了失败采样。`dm target ok`，等 3 次计划探测成功后任务页多一条"恢复"。
-- [ ] 12.4 建议：在"需要我的"里打开建议；另开一个标签把执行人 `aa` 的项目从 `ws/demo` 换成 `ws/demo-other`（保留至少一个项目）；回到建议页点批准。预期：页面写"这条建议涉及的内容变了……"，没有建任务；刷新后再批仍被拒（执行人不能进这个项目）；把 `ws/demo` 加回 `aa`、刷新后批准成功，生成一张链接回建议的任务。
-- [ ] 12.5 交付后审查：`rd task new 审查演示 --workspace ws/demo --assignee aa`，记下 `T2=<编号>`；`dm bot aa --credential-file="$CRED_AA" --once --task "$T2"`。预期：出现一张 `reviewer` 的审查任务，记下 `R=<编号>`；原任务页"审查"一节写"审查还没交，你可以现在签收"。`dm bot reviewer --credential-file="$CRED_REVIEWER" --once --task "$R"`。预期：审查任务直接"完成"，任务页写"由 Raindown 自动结束，不需要你签收"，看板"等你"里没有它；原任务仍等你验收、显示审查意见；签收原任务成功。
-- [ ] 12.6 中枢取证：`dm target fail`；`rd task new 修复演示 --workspace ws/demo --assignee aa --deliverable demo-fix`，记下 `T3`；`dm bot aa --credential-file="$CRED_AA" --once --task "$T3"`。预期：任务页写"自动检查：没通过（第 1 次）"；`rd task accept "$T3" --submission-id <页面上的提交编号>` 返回 `evidence_not_passed`；`rd task accept "$T3" --submission-id <提交编号> --accept-unverified --evidence-attempt 1 --evidence-outcome fail` 成功，签收记录写"签收时中枢取证：没通过（已确认）"（网页上写"签收时自动检查：没通过（已确认）"）。再建一张同样的任务走到"没通过"，`dm target ok` 后 `rd task evidence <编号>`，页面变为"通过（第 2 次）"，不加确认签收成功。
-- [ ] 12.7 手建只读：网页新建任务页指给 `feed-reader`、不勾"只读"提交。预期：页面写明怎么改、没有建任务；勾上后建成，记下 `T4`；`dm bot feed-reader --credential-file="$CRED_FEED_READER" --once --task "$T4"` 能领能交。
-- [ ] 12.8 外部阅读角色不能动手：`rd role edit feed-reader --can task_create`、`rd role edit feed-reader --reads-external false`。预期：都是 `invalid_role` 并写明原因；角色页上"能读外部内容"只显示不能改。
-- [ ] 12.9 监测中断：`kill "$HUB_PID"; for i in {1..50}; do kill -0 "$HUB_PID" 2>/dev/null || break; sleep 0.2; done; kill -0 "$HUB_PID" 2>/dev/null && echo "中枢没停下，到此为止"`（没出现这句才继续），等 5 分钟，`dm start >"$T/hub.log" 2>&1 & HUB_PID=$!`，按 12.1 第二段的循环等到"中枢就绪"后立刻打开数据源页。预期：显示"监测中断"和"自 <时间> 起没收到新数据"，不写原因；没有新的分诊任务；`rd report show --today` 写出这段没有数据的时间。
-- [ ] 12.10 日报：`rd report show --today`。预期：按项目分节，写明监测次数、没有数据的时段、自动化开了几张、在等你的事；与数据源页、任务页一致。
-- [ ] 12.11 清理：`cleanup`。预期："已清理 /tmp/raindown-obs…"；`lsof` 两个端口都没有监听。
+- [x] 12.3 故障与去重：`dm target fail`，等 3 分钟。预期：看板出现 1 张"只读"的分诊任务，任务页写"由 triage-bot 的规则自动开出"。记下编号 `TASK=<编号>`，然后 `dm bot triage-bot --credential-file="$CRED_TRIAGE_BOT" --once --task "$TASK"`。预期：结果单交上、有一条建议。再等 3 分钟：仍只有这 1 张，"观察"一节不增加，数据源页多了失败采样。`dm target ok`，等 3 次计划探测成功后任务页多一条"恢复"。
+- [x] 12.4 建议：在"需要我的"里打开建议，在"换一种建法"里选执行人 `aa`、点"按这个重新看"；另开一个标签把执行人 `aa` 的项目从 `ws/demo` 换成 `ws/demo-other`（保留至少一个项目）；回到建议页点批准。预期：页面写明"刚才点击批准时，所选角色或交付约定已经变了，这次没有批准，也没有建任务"和原因；刷新后没有批准按钮，写明执行人不能进这个项目；把 `ws/demo` 加回 `aa`、刷新后批准成功，生成一张链接回建议的任务。
+- [x] 12.5 交付后审查：`rd task new 审查演示 --workspace ws/demo --assignee aa`，记下 `T2=<编号>`；`dm bot aa --credential-file="$CRED_AA" --once --task "$T2"`。预期：出现一张 `reviewer` 的审查任务，记下 `R=<编号>`；原任务页"审查"一节写"审查还没交，你可以现在签收"。`dm bot reviewer --credential-file="$CRED_REVIEWER" --once --task "$R"`。预期：审查任务直接"完成"，任务页写"由 Raindown 自动结束，不需要你签收"，看板"等你"里没有它；原任务仍等你验收、显示审查意见；签收原任务成功。
+- [x] 12.6 中枢取证：`dm target fail`；`rd task new 修复演示 --workspace ws/demo --assignee aa --deliverable demo-fix`，记下 `T3`；`dm bot aa --credential-file="$CRED_AA" --once --task "$T3"`。预期：任务页写"自动检查：没通过（第 1 次）"；`rd task accept "$T3" --submission-id <页面上的提交编号>` 返回 `evidence_not_passed`；`rd task accept "$T3" --submission-id <提交编号> --accept-unverified --evidence-attempt 1 --evidence-outcome fail` 成功，签收记录写"签收时中枢取证：没通过（已确认）"（网页上写"签收时自动检查：没通过（已确认）"）。再建一张同样的任务走到"没通过"，`dm target ok` 后 `rd task evidence <编号>`，页面变为"通过（第 2 次）"，不加确认签收成功。
+- [x] 12.7 手建只读：网页新建任务页指给 `feed-reader`、不勾"只读"提交。预期：页面写明怎么改、没有建任务；勾上后建成，记下 `T4`；`dm bot feed-reader --credential-file="$CRED_FEED_READER" --once --task "$T4"` 能领能交。
+- [x] 12.8 外部阅读角色不能动手：`rd role edit feed-reader --can task_create`、`rd role edit feed-reader --reads-external false`。预期：都是 `invalid_role` 并写明原因；角色页上"能读外部内容"只显示不能改。
+- [x] 12.9 监测中断：`kill "$HUB_PID"; for i in {1..50}; do kill -0 "$HUB_PID" 2>/dev/null || break; sleep 0.2; done; kill -0 "$HUB_PID" 2>/dev/null && echo "中枢没停下，到此为止"`（没出现这句才继续），`lsof -nP -iTCP:"$RAINDOWN_DEMO_PORT" -sTCP:LISTEN` 没有输出，等 5 分钟，用 12.1 里启动中枢的那一行再启动（`HUB_PID` 换成新的），按 12.1 第二段的循环等到"中枢就绪"后立刻运行 `dm ui` 重新登录（重启后要重新登录）、打开数据源页，要赶在下一个整分钟的探测之前。预期：显示"监测中断"和"自 <时间> 起没收到新数据"，不写原因；没有新的分诊任务；`rd report show --today` 写出这段没有数据的时间。
+- [x] 12.10 日报：`rd report show --today`。预期：按项目分节，写明监测次数、没有数据的时段、自动化开了几张、在等你的事；与数据源页、任务页一致。
+- [x] 12.11 清理：`cleanup`。预期："已清理 /tmp/raindown-obs…"；`lsof` 两个端口都没有监听。
 
 **只能靠端到端测试的**：跑满一天、数据到期清除——证据指向 11.1、11.6。
 

@@ -226,6 +226,13 @@ export function conditionDigest(
 export const subjectKey = (subject: string | null | undefined): string =>
   sha256(subject ?? '').slice(0, 12)
 
+/** 没写对象名的采样（例如网站探测）的对象摘要：指数据源整体，给人看时不要当成"某个对象"。 */
+export const WHOLE_SOURCE_KEY = subjectKey(undefined)
+
+/** 对象只写"某个对象"加摘要前 6 位（D12"对象名只存摘要"）；没写对象名的是数据源整体。 */
+export const subjectLabel = (key: string): string =>
+  key === WHOLE_SOURCE_KEY ? '整个数据源' : `某个对象（${key.slice(0, 6)}）`
+
 /** 状态键（D10）：（主人，规则标识，条件摘要，对象摘要）。 */
 export interface StateKey {
   role: string

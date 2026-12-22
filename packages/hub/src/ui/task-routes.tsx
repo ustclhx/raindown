@@ -28,6 +28,7 @@ import {
   subjectLabel,
   type TaskView,
   taskStageNote,
+  WHOLE_SOURCE_KEY,
   wakePlanOf,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
@@ -708,7 +709,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
           at,
           kind,
           source,
-          subject: subjectLabel(subject_key),
+          subject: subject_key === WHOLE_SOURCE_KEY ? null : subjectLabel(subject_key),
         })),
       error: extra.error ?? null,
       now: deps.now(),

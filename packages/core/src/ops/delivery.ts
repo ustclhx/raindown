@@ -553,7 +553,8 @@ function describeRecord(
     `谁签收：${
       signed !== null
         ? `${who(signed.by)}${confirmation(signed.self_confirmed, submitted?.on_behalf_of === 'user')}`
-        : submitted === null && submissions.length > 0
+        : (submitted === null && submissions.length > 0) ||
+            submissions.some((s) => s.state === 'auto_closed')
           ? '无需签收'
           : '还没有签收'
     }`,

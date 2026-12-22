@@ -19,6 +19,7 @@ import {
   sampleRowsOf,
   scheduleContract,
   subjectKey,
+  subjectLabel,
   triageContract,
   type WindowSample,
 } from '../src/index.ts'
@@ -389,4 +390,9 @@ describe('合同形状构造函数（D14）', () => {
     for (const c of [triage, review, sched])
       expect(deliveryContract.safeParse(c).success).toBe(true)
   })
+})
+
+test('对象给人看的写法：没写对象名的是整个数据源，不写成"某个对象"', () => {
+  expect(subjectLabel(subjectKey(undefined))).toBe('整个数据源')
+  expect(subjectLabel(subjectKey('home'))).toBe(`某个对象（${subjectKey('home').slice(0, 6)}）`)
 })

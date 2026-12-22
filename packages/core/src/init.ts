@@ -115,7 +115,7 @@ title: 审查
 description: 看一份交上来的结果单有没有问题，写下结论和意见。
 fields:
   - name: conclusion
-    label: 结论
+    label: 审查结论
     type: choice
     options: [没发现问题, 有问题]
   - name: comments
@@ -129,7 +129,7 @@ checks:
       fields: [conclusion, comments]
   - checker: human_confirm
     params:
-      prompt: 供原任务的负责人参考
+      prompt: 看一遍审查结论和意见
 observation: null
 `
 

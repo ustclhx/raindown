@@ -1,5 +1,5 @@
 import type { z } from 'zod'
-import { subjectKey } from '../automation/checks.ts'
+import { subjectLabel, WHOLE_SOURCE_KEY } from '../automation/checks.ts'
 import type {
   AutomationFired,
   observationCrossedPayload,
@@ -399,9 +399,8 @@ function clock(iso: string, date: string): string {
 }
 
 /** 对象只写摘要前 6 位（D12）；数据源整体（没写对象）不写。 */
-const WHOLE_SOURCE_KEY = subjectKey(undefined)
 const subjectText = (key: string | undefined) =>
-  key === undefined || key === WHOLE_SOURCE_KEY ? '' : `，某个对象（${key.slice(0, 6)}）`
+  key === undefined || key === WHOLE_SOURCE_KEY ? '' : `，${subjectLabel(key)}`
 
 function countsText(label: string, c: ReportCounts): string {
   const parts = [`${c.ok} 次正常`]
@@ -507,7 +506,7 @@ export function reportTailLines(r: DailyReport): string[] {
       `开了 ${a.opened.length} 张任务：${a.opened.map((o) => `${o.task}（${o.role} 的规则 ${o.rule}${subjectText(o.subject_key)}）`).join('、')}`,
     )
   }
-  if (a.observations > 0) auto.push(`往已有任务上加了 ${a.observations} 条观察`)
+  if (a.observations > 0) auto.push(`往已有任务上加了 ${a.observations} 条监测记录`)
   if (a.limit_reached.length > 0)
     auto.push(`到了每天的上限、没再开任务：${ruleList(a.limit_reached)}`)
   if (a.misconfigured.length > 0) auto.push(`配置有问题、没执行：${ruleList(a.misconfigured)}`)

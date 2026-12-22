@@ -811,6 +811,7 @@ describe('原任务页与审查任务页', () => {
       有审查一节: before.text.includes('审查'),
       已开待交: before.text.includes('（reviewer） 来审'),
       签收区: before.text.includes('审查还没交，你可以现在签收'),
+      原任务照常要签收: before.text.includes('还没有签收') && before.text.includes('要本人确认'),
       不是签收: before.text.includes('不是签收'),
     })
     const c = await env.claim(r, REVIEWER)
@@ -828,6 +829,8 @@ describe('原任务页与审查任务页', () => {
     checks({
       审查任务页: page.text.includes('审查已交，由 Raindown 自动结束，不需要你签收'),
       写明审查对象: page.text.includes('审查对象：任务') && page.html.includes(`/ui/tasks/${t}`),
+      签收一行也写无需签收: page.text.includes('无需签收') && !page.text.includes('还没有签收'),
+      不列要本人确认: !page.text.includes('要本人'),
     })
   })
 
