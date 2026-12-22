@@ -14,7 +14,7 @@ import {
   patrolReportOp,
   registerKnownSecrets,
   renderEntry,
-  taskProposeOp,
+  supervisorTaskProposeOp,
   type VerifyStep,
   type WakeOrigin,
   writeEntry,
@@ -405,7 +405,7 @@ describe('ask_user（4.4）', () => {
   })
 })
 
-describe('task_propose 与收件箱接受 / 驳回（4.5、4.6）', () => {
+describe('supervisor_task_propose 与收件箱接受 / 驳回（4.5、4.6）', () => {
   const draft = (repo: string, over: Record<string, unknown> = {}) => ({
     goal: '把缓存 TTL 调成 10 分钟',
     workspace: WS,
@@ -419,7 +419,7 @@ describe('task_propose 与收件箱接受 / 驳回（4.5、4.6）', () => {
   test('observe（7.3）：autonomous 唤醒的提案只写 supervisor.observed_action，不生成条目；instruction 不受影响', async () => {
     const { ledger, repo, wake, ctx } = await setup({ observeAutonomous: true })
     const w = await wake('autonomous')
-    const r = await taskProposeOp.run(
+    const r = await supervisorTaskProposeOp.run(
       { draft: draft(repo) as never, reason: `巡检 Bearer ${'a'.repeat(40)}` },
       ctx(w.token),
     )
@@ -437,7 +437,7 @@ describe('task_propose 与收件箱接受 / 驳回（4.5、4.6）', () => {
     expect(args).not.toContain('a'.repeat(40))
     expect(args).toContain('REDACTED')
     const i = await wake('instruction')
-    must(await taskProposeOp.run({ draft: draft(repo) as never }, ctx(i.token)))
+    must(await supervisorTaskProposeOp.run({ draft: draft(repo) as never }, ctx(i.token)))
     expect(ledger.recentEvents(WS, ['supervisor.observed_action'], 10)).toHaveLength(1)
   })
 
@@ -445,7 +445,7 @@ describe('task_propose 与收件箱接受 / 驳回（4.5、4.6）', () => {
     const { ledger, repo, wake, ctx } = await setup()
     const w = await wake('autonomous')
     const r = must(
-      await taskProposeOp.run(
+      await supervisorTaskProposeOp.run(
         {
           draft: draft(repo) as never,
           reason: '巡检发现缓存命中率低',
@@ -482,7 +482,7 @@ describe('task_propose 与收件箱接受 / 驳回（4.5、4.6）', () => {
     const { repo, wake, ctx } = await setup()
     const w = await wake('autonomous')
     const run = (d: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
-      taskProposeOp.run({ draft: d as never, ...extra }, ctx(w.token))
+      supervisorTaskProposeOp.run({ draft: d as never, ...extra }, ctx(w.token))
     expect(code(await run(draft(repo, { role: 'merger', executor: 'pr-merge' })))).toBe(
       'role_not_allowed',
     )
@@ -501,16 +501,16 @@ describe('task_propose 与收件箱接受 / 驳回（4.5、4.6）', () => {
     expect(code(await run(draft(repo), { title: 't' }))).toBe('invalid_arguments')
     expect(code(await run(draft(repo, { workspace: OTHER })))).toBe('workspace_mismatch')
     const reply = await wake('reply')
-    expect(code(await taskProposeOp.run({ draft: draft(repo) as never }, ctx(reply.token)))).toBe(
-      'reply_only_wake',
-    )
+    expect(
+      code(await supervisorTaskProposeOp.run({ draft: draft(repo) as never }, ctx(reply.token))),
+    ).toBe('reply_only_wake')
   })
 
   test('手机上接受：user 建任务（origin instruction、parent 为唤醒），写决策并在 context 引用；supervisor 不能接受', async () => {
     const { home, ledger, inbox, repo, wake, ctx, post } = await setup()
     const w = await wake('autonomous')
     const { proposal_id, item } = must(
-      await taskProposeOp.run(
+      await supervisorTaskProposeOp.run(
         {
           draft: draft(repo) as never,
           title: 'Cache TTL',
@@ -556,7 +556,9 @@ describe('task_propose 与收件箱接受 / 驳回（4.5、4.6）', () => {
       ),
     )
     const w = await wake('instruction', { events: [instruction.seq] })
-    const proposed = must(await taskProposeOp.run({ draft: draft(repo) as never }, ctx(w.token)))
+    const proposed = must(
+      await supervisorTaskProposeOp.run({ draft: draft(repo) as never }, ctx(w.token)),
+    )
     must(await actOnInbox(inbox, proposed.item.id, { action: 'accept', via: 'cli' }, 'user'))
     const accepted = ledger.eventsByPayload(
       'task_proposal.accepted',
@@ -586,7 +588,7 @@ describe('task_propose 与收件箱接受 / 驳回（4.5、4.6）', () => {
     const foreign = instruction('其他workspace', OTHER)
     const w = await wake('instruction', { events: [first.seq, second.seq, foreign.seq] })
     for (const instruction_seq of [undefined, outside.seq, foreign.seq]) {
-      const result = await taskProposeOp.run(
+      const result = await supervisorTaskProposeOp.run(
         {
           draft: {
             ...draft(repo),
@@ -598,7 +600,7 @@ describe('task_propose 与收件箱接受 / 驳回（4.5、4.6）', () => {
       expect(code(result)).toBe('invalid_arguments')
     }
     const proposed = must(
-      await taskProposeOp.run(
+      await supervisorTaskProposeOp.run(
         {
           draft: { ...draft(repo), instruction_seq: second.seq } as never,
         },
@@ -643,7 +645,7 @@ describe('task_propose 与收件箱接受 / 驳回（4.5、4.6）', () => {
     expect(ledger.eventsAfter(0).filter((e) => e.type === 'task_proposal.created')).toHaveLength(0)
 
     const { proposal_id, item } = must(
-      await taskProposeOp.run({ draft: draft(repo) as never }, ctx(w.token)),
+      await supervisorTaskProposeOp.run({ draft: draft(repo) as never }, ctx(w.token)),
     )
     const created = ledger.eventsByPayload('task_proposal.created', 'proposal_id', proposal_id)[0]
     if (created?.type !== 'task_proposal.created') throw new Error('缺少提案事件')
@@ -660,7 +662,7 @@ describe('task_propose 与收件箱接受 / 驳回（4.5、4.6）', () => {
     must(ledger.rebuild())
     expect(ledger.getManagedTask(taskId)?.contract.kind).toBe('managed')
     const second = must(
-      await taskProposeOp.run(
+      await supervisorTaskProposeOp.run(
         { draft: draft(repo, { goal: '再做一件事' }) as never },
         ctx(w.token),
       ),
@@ -684,7 +686,7 @@ describe('task_propose 与收件箱接受 / 驳回（4.5、4.6）', () => {
     const { ledger, inbox, repo, wake, ctx } = await setup()
     const w = await wake('autonomous')
     const { proposal_id, item } = must(
-      await taskProposeOp.run({ draft: draft(repo) as never }, ctx(w.token)),
+      await supervisorTaskProposeOp.run({ draft: draft(repo) as never }, ctx(w.token)),
     )
     must(
       await actOnInbox(
@@ -704,22 +706,24 @@ describe('task_propose 与收件箱接受 / 驳回（4.5、4.6）', () => {
   test('接受时不能借 user 身份跳过 verify 判定：策略不再放行则拒绝，条目保持打开', async () => {
     const { ledger, inbox, repo, wake, ctx, verify } = await setup()
     const w = await wake('autonomous')
-    const { item } = must(await taskProposeOp.run({ draft: draft(repo) as never }, ctx(w.token)))
+    const { item } = must(
+      await supervisorTaskProposeOp.run({ draft: draft(repo) as never }, ctx(w.token)),
+    )
     verify.allow = false
     const r = await actOnInbox(inbox, item.id, { action: 'accept', via: 'cli' }, 'user')
     expect(code(r)).toBe('verify_not_allowed')
     expect(ledger.getInboxItem(item.id)?.state).toBe('open')
     // 提交时就不能自动放行的提案直接拒绝。
-    expect(code(await taskProposeOp.run({ draft: draft(repo) as never }, ctx(w.token)))).toBe(
-      'verify_not_allowed',
-    )
+    expect(
+      code(await supervisorTaskProposeOp.run({ draft: draft(repo) as never }, ctx(w.token))),
+    ).toBe('verify_not_allowed')
   })
 
   test('驳回：写 task_proposal.rejected，条目 proposal_rejected', async () => {
     const { ledger, inbox, repo, wake, ctx } = await setup()
     const w = await wake('autonomous')
     const { proposal_id, item } = must(
-      await taskProposeOp.run({ draft: draft(repo) as never }, ctx(w.token)),
+      await supervisorTaskProposeOp.run({ draft: draft(repo) as never }, ctx(w.token)),
     )
     must(await actOnInbox(inbox, item.id, { action: 'reject', text: '先不做', via: 'cli' }, 'user'))
     expect(ledger.getInboxItem(item.id)?.closed).toMatchObject({ reason: 'proposal_rejected' })
@@ -734,7 +738,9 @@ describe('task_propose 与收件箱接受 / 驳回（4.5、4.6）', () => {
   test('来源隔离：知识提案扫描不关闭 task_proposal 条目；merge_request 路由到合并处理而不是 task_reply', async () => {
     const { home, ledger, inbox, repo, wake, ctx, merges } = await setup()
     const w = await wake('autonomous')
-    const { item } = must(await taskProposeOp.run({ draft: draft(repo) as never }, ctx(w.token)))
+    const { item } = must(
+      await supervisorTaskProposeOp.run({ draft: draft(repo) as never }, ctx(w.token)),
+    )
     const watcher = createProposalWatcher({
       ledger,
       home,
@@ -914,7 +920,7 @@ describe('Web 与渠道的呈现', () => {
     )
     expect(toOutbound(q.item, { ledger, snippetMax: 0 }).options).toEqual(['甲', '乙'])
     const p = must(
-      await taskProposeOp.run(
+      await supervisorTaskProposeOp.run(
         {
           draft: {
             goal: '原目标',
@@ -995,7 +1001,10 @@ describe('审查修复（PR #59）', () => {
     const { home, ledger, tools, inbox, repo, wake, ctx } = await setup()
     const w = await wake('autonomous')
     const p = must(
-      await taskProposeOp.run({ draft: draftOf(repo) as never, ...decisionFields }, ctx(w.token)),
+      await supervisorTaskProposeOp.run(
+        { draft: draftOf(repo) as never, ...decisionFields },
+        ctx(w.token),
+      ),
     )
     // 模拟抢注：用同一个保留键建一个不同的任务（只有中枢内部能这样做，这里直接调用服务）。
     const key = `task-proposal:${p.proposal_id}`
@@ -1018,7 +1027,9 @@ describe('审查修复（PR #59）', () => {
   test('接受已建出任务但未收尾：不能驳回；重新接受完成剩余步骤', async () => {
     const { ledger, inbox, repo, wake, ctx, verify } = await setup()
     const w = await wake('autonomous')
-    const p = must(await taskProposeOp.run({ draft: draftOf(repo) as never }, ctx(w.token)))
+    const p = must(
+      await supervisorTaskProposeOp.run({ draft: draftOf(repo) as never }, ctx(w.token)),
+    )
     // 先按接受的方式建出任务（模拟接受中途失败在收尾之前）。
     verify.allow = true
     const created = ledger.eventsByPayload('task_proposal.created', 'proposal_id', p.proposal_id)[0]
@@ -1039,7 +1050,7 @@ describe('审查修复（PR #59）', () => {
   test('草稿 context 不能引用 decisions/', async () => {
     const { repo, wake, ctx } = await setup()
     const w = await wake('autonomous')
-    const r = await taskProposeOp.run(
+    const r = await supervisorTaskProposeOp.run(
       { draft: draftOf(repo, { context: ['decisions/2026-01-01-x.md'] }) as never },
       ctx(w.token),
     )
@@ -1050,7 +1061,9 @@ describe('审查修复（PR #59）', () => {
     const { ledger, repo, wake, ctx, post } = await setup()
     const w1 = await wake('instruction')
     const q = must(await askUserOp.run({ workspace: WS, question: '还需要吗？' }, ctx(w1.token)))
-    const p = must(await taskProposeOp.run({ draft: draftOf(repo) as never }, ctx(w1.token)))
+    const p = must(
+      await supervisorTaskProposeOp.run({ draft: draftOf(repo) as never }, ctx(w1.token)),
+    )
     // 另一次唤醒（同 workspace）撤回前一次唤醒的提问。
     const w2 = await wake('autonomous')
     const reply = await wake('reply')
@@ -1069,7 +1082,9 @@ describe('审查修复（PR #59）', () => {
   test('任务提案的渠道消息不附链接，注明 Web 页面仅本机可用', async () => {
     const { ledger, repo, wake, ctx } = await setup()
     const w = await wake('autonomous')
-    const p = must(await taskProposeOp.run({ draft: draftOf(repo) as never }, ctx(w.token)))
+    const p = must(
+      await supervisorTaskProposeOp.run({ draft: draftOf(repo) as never }, ctx(w.token)),
+    )
     expect(p.item.body).not.toContain('http')
     const html = renderTelegramMessage(
       { kind: 'item', item: toOutbound(p.item, { ledger, snippetMax: 0 }) },

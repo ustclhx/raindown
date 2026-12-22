@@ -254,9 +254,9 @@ describe('13 个错误码（D17）', () => {
 })
 
 describe('预期表（D17 里还没挂载的接口）', () => {
-  test('6 行（第 2 节挂了 9 个，第 3 节挂了再探一次与再查一次）、都不在 ENDPOINTS；每行有请求或响应模式与错误码，错误码都登记过', () => {
+  test('1 行（第 2 节挂了 9 个，第 3 节挂了再探一次与再查一次，第 6 节挂了建议五个）、都不在 ENDPOINTS；每行有请求或响应模式与错误码，错误码都登记过', () => {
     const names = Object.keys(PENDING_ENDPOINTS)
-    expect(names).toHaveLength(6)
+    expect(names).toHaveLength(1)
     expect(names.filter((n) => Object.hasOwn(ENDPOINTS, n))).toEqual([])
     for (const [name, def] of Object.entries(PENDING_ENDPOINTS)) {
       expect(`${name} ${def.method === 'GET' || def.method === 'POST'}`).toBe(`${name} true`)
@@ -268,6 +268,10 @@ describe('预期表（D17 里还没挂载的接口）', () => {
     elsewhere.push('source_not_writable', 'source_in_use')
     // probe_not_configured 与 invalid_data_source 也由已挂载的再探一次返回。
     elsewhere.push('probe_not_configured', 'invalid_data_source')
+    // 建议的三个码随第 6 节挂载的建议接口用上。
+    elsewhere.push('suggestion_changed', 'suggestion_closed', 'too_many_suggestions')
+    // 指派检查的两个码由已挂载的建任务、批准建议与领取返回。
+    elsewhere.push('external_reader_limit', 'external_task')
     expect(OBSERVATION_ERROR_CODES.filter((c) => !used.has(c) && !elsewhere.includes(c))).toEqual(
       [],
     )

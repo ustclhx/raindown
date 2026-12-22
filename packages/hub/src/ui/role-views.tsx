@@ -44,6 +44,7 @@ export const KIND_TEXT: Record<PrincipalKind, string> = {
 }
 const CAPABILITY_TEXT: Record<PrincipalCapability, string> = {
   task_create: '建交付任务',
+  task_propose: '提建议（由你批准后才建任务）',
   data_put: '往数据源写数据',
   data_query: '查数据源的数据',
 }

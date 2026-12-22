@@ -37,7 +37,7 @@ import { oneLine, type SupervisorToolsDeps } from './common.ts'
 /**
  * 任务提案（design D11；task-proposal spec；tasks 4.6）。
  *
- * 提交（`task_propose`，只限非 reply 的 supervisor 唤醒）：草稿须通过建任务的合同校验、workspace 是绑定的
+ * 提交（`supervisor_task_propose`，只限非 reply 的 supervisor 唤醒）：草稿须通过建任务的合同校验、workspace 是绑定的
  * workspace、目标角色有效类别不是 merge / supervisor、cwd 与 inputs.repo 在登记仓库内（复用 G5 的
  * `checkRepoInWorkspace` 与 `taskKind`），验收命令此时就按 D5 第 5 步预判（不能自动放行的提案直接拒绝，
  * 不让用户接受一个注定建不出来的任务）。`task_proposal.created` 与 `source: task_proposal` 的 Decide 条目

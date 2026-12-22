@@ -91,6 +91,8 @@ export interface GuardHub {
   ): Promise<{ id: string; claim: string; submission: string }>
   /** 等中枢取证的延后第 1 次与在途尝试都写完（取证任务交完结果单后，后台还会写一条完成）。 */
   evidenceIdle(): Promise<void>
+  /** 角色 bot 提一条新建议（第 6 节），返回编号。 */
+  suggested(): Promise<string>
   wakeTask: string
   dispatchTask: string
 }
@@ -108,12 +110,12 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     join(home, 'config', 'roles', 'dev.yaml'),
     'name: dev\nexecutor: fake\nprompt: 测试\n',
   )
-  // 角色开了建任务、记录数据、查数据的能力：守卫表里这几格验角色成功（add-role-claims 第 5 节、
-  // add-observations-and-triage 第 2 节）。
+  // 角色开了建任务、提建议、记录数据、查数据的能力：守卫表里这几格验角色成功（add-role-claims 第 5 节、
+  // add-observations-and-triage 第 2、6 节）。
   writePrincipal(home, GUARD_ROLE, {
     name: '自动评审',
     kind: 'automated',
-    can: ['task_create', 'data_put', 'data_query'],
+    can: ['task_create', 'task_propose', 'data_put', 'data_query'],
   })
   // 接入密钥的数据源：角色 bot 在写入名单里。
   mkdirSync(join(home, 'config', 'sources'), { recursive: true })
@@ -345,6 +347,20 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     evidenceIdle: async () => {
       await evidence?.idle()
     },
+    suggested: async () =>
+      (
+        await must(
+          raw('/v1/suggestions', tokens.role, {
+            body: {
+              workspace: GUARD_WS,
+              kind: 'task',
+              task: { goal: '把健康检查超时从 2 秒调到 5 秒' },
+              why: '连续失败',
+              touches: ['config'],
+            },
+          }),
+        )
+      ).suggestion.id as string,
     wakeTask: sup.lease.task_id as string,
     dispatchTask,
   }

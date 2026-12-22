@@ -52,6 +52,40 @@ export function taskBindingAllows(op: Pick<Operation<never, unknown>, 'name' | '
 }
 
 /**
+ * 只属于角色会话的工具（add-observations-and-triage D1、D13）：开了对应能力的角色才列出，
+ * 使用者自己的会话、主管会话、worker 会话都不列出。
+ */
+export const ROLE_ONLY_TOOLS = ['task_propose'] as const
+
+/**
+ * 主管会话（绑定了项目、不是 worker 的会话）另外不列出的工具：数据源、采样与建议是使用者和开了能力的
+ * 角色用的，主管提任务走 `supervisor_task_propose`（add-observations-and-triage D1）。
+ */
+export const SUPERVISOR_HIDDEN_TOOLS = [
+  'source_list',
+  'data_put',
+  'data_query',
+  'suggestion_list',
+  'suggestion_show',
+] as const
+
+/**
+ * 按会话种类筛工具（`raindown mcp` 的普通会话）：不绑定是使用者自己的会话；绑定了且是 worker
+ * （`kind: task`）只给 `taskBindingAllows`；其余绑定（唤醒）是主管会话。角色会话另走 `roleSessionAllows`。
+ */
+export function sessionAllows(
+  op: Pick<Operation<never, unknown>, 'name' | 'access'>,
+  binding: WorkspaceBinding | undefined,
+): boolean {
+  if ((ROLE_ONLY_TOOLS as readonly string[]).includes(op.name)) return false
+  if (binding?.kind === 'task') return taskBindingAllows(op)
+  if (op.name === 'raindown_report') return false
+  if (op.name === 'event_get') return binding?.task !== undefined
+  if (binding === undefined) return true
+  return !(SUPERVISOR_HIDDEN_TOOLS as readonly string[]).includes(op.name)
+}
+
+/**
  * 角色会话（add-role-claims D7）能用的工具：白名单，按这个顺序列出。名单之外的操作不列出，
  * 按名调用是 `unknown_tool`。试单提示词（`principals/trial.ts`）里写的工具名要与这里一致。
  */
@@ -67,6 +101,7 @@ export const ROLE_SESSION_TOOLS = [
 /** 角色能力开关对应的工具：角色的 `can` 里有这一项时，会话多列出这个工具。 */
 export const ROLE_CAPABILITY_TOOLS = {
   task_create: 'task_create',
+  task_propose: 'task_propose',
   data_put: 'data_put',
   data_query: 'data_query',
 } as const
@@ -82,6 +117,7 @@ export const ROLE_SESSION_SUMMARIES: Readonly<Record<string, string>> = {
     '检索你能看的知识条目（按你能进的项目过滤）。角色读不到工作日志：即使传 includeJournal=true 也不会返回日志',
   // 能力对应工具的说明只写在能力表里一处（principals/types.ts 的 CAPABILITY_TOOLS）。
   task_create: CAPABILITY_TOOLS.task_create.description,
+  task_propose: CAPABILITY_TOOLS.task_propose.description,
   data_put: CAPABILITY_TOOLS.data_put.description,
   data_query: CAPABILITY_TOOLS.data_query.description,
   task_show:

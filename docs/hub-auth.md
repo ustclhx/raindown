@@ -108,9 +108,11 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 
 **角色凭据默认拒绝**（add-role-claims D4）：每个中枢接口在 `ENDPOINTS` 里声明 `role: 'deny' | 'scoped'`。
 角色凭据的请求到达时，中枢取本次请求实际命中的全部路由，去掉中间件，按方法和原始路由模板去重；只有恰好
-剩下一个模板、它登记在 `ENDPOINTS` 里且为 `scoped` 时才放行，与路由的注册顺序无关。按范围放行的只有十个：
+剩下一个模板、它登记在 `ENDPOINTS` 里且为 `scoped` 时才放行，与路由的注册顺序无关。按范围放行的只有十六个：
 会话绑定、任务列表、任务详情、领取、上报、建交付任务（还要角色开了建任务的能力）、知识检索、知识读取，
-以及网络入口的 `POST /v1/mcp` 与 `GET /v1/mcp`（见下文"网络入口"）。
+写数据、查数据、列数据源（见 [data-sources.md](data-sources.md)），提建议（还要角色开了提建议的能力）、
+列建议、看建议（只看自己提的，见 [suggestions.md](suggestions.md)），以及网络入口的 `POST /v1/mcp` 与
+`GET /v1/mcp`（见下文"网络入口"）。
 放行之后，任务和知识再按角色自己的项目范围过滤：角色看不到的任务、知识条目，与根本不存在的返回逐字节相同，
 不会泄露它存在；角色读不到工作日志。每次认证都现读角色文件，改了文件下一次调用就生效。
 角色凭据对其余所有接口（包括换手、签收、退回、取消、回复、角色管理；不需要凭据的健康检查除外）一律返回 403 `forbidden`。
@@ -131,11 +133,13 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 - 少数格带条件：唤醒调用方取消任务时，取消的不是它自己建的任务，所以先撞上唤醒范围检查得 `scope_denied`；
   派工令牌读别的任务的事件得 `not_found`，读本任务自己的事件才是 200。
 - 角色这一列：能用的只有会话绑定、任务列表与详情、领取、上报、建交付任务、知识检索与知识读取这八个接口，
-  写数据、查数据、列数据源这三个数据接口，外加网络入口（`POST /v1/mcp` 成功；`GET /v1/mcp` 是 405，因为不开推送流）。网络入口那两行发的是合法的
+  写数据、查数据、列数据源这三个数据接口，提建议、列建议、看建议这三个建议接口，外加网络入口（`POST /v1/mcp` 成功；`GET /v1/mcp` 是 405，因为不开推送流）。网络入口那两行发的是合法的
   `tools/list`，只有角色凭据能用；任何调用方带了 `Origin` 请求头都是 403 `origin_not_allowed`（表里没有单列，见下文）。
   知识读取在角色那一格是 `404 not_found`，是因为测试请求的条目对它不可见，与不存在相同。建交付任务那一格
   是成功，因为测试里的角色开了建任务的能力；没开时返回 403 `forbidden`。写数据、查数据那两格是成功，
-  因为测试里的角色开了 `data_put`、`data_query`，并且列在那个数据源的写入名单里。
+  因为测试里的角色开了 `data_put`、`data_query`，并且列在那个数据源的写入名单里。提建议那一格是 201，
+  因为测试里的角色开了 `task_propose`；建议只能由角色提，本人和其他调用方都是 403 `forbidden`。批准、驳回建议
+  只给本人。
 - 接入密钥这一列：只能往签发时那个数据源写数据（写数据那一格 200）；路径换成别的数据源是 403 `forbidden`，
   数据源文件的项目或来源和签发时不一样了是 401 `unauthorized`。其余接口除健康检查外一律 403 `forbidden`，
   被拒时账本不变。
@@ -216,6 +220,11 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `sources-remove`<br>`POST /v1/sources/:id/remove` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `source-keys-issue`<br>`POST /v1/sources/:id/keys` | `201` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `source-keys-revoke`<br>`POST /v1/source-keys/:key/revoke` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `suggestions-create`<br>`POST /v1/suggestions` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `201` | `403 forbidden` | `401 unauthorized` |
+| `suggestions-list`<br>`GET /v1/suggestions` | `200` | `403 forbidden` | `403 forbidden` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
+| `suggestions-show`<br>`GET /v1/suggestions/:id` | `200` | `403 forbidden` | `403 forbidden` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
+| `suggestions-approve`<br>`POST /v1/suggestions/:id/approve` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `suggestions-reject`<br>`POST /v1/suggestions/:id/reject` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 <!-- 生成的表到此为止 -->
 
 ### 各身份的附加条件
@@ -236,7 +245,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `POST /v1/inbox/:id/act` | 全部操作 | 仅 dismiss 且条目 `created_by` 为自己；其余 403 `user_only` | 403 `scope_denied` |
 | `POST /v1/briefs`（`brief_update`） | ✓ | 仅经**唤醒绑定 token** 认证的 `supervisor`：只能写绑定的 workspace（否则 403 `workspace_mismatch`），reply 唤醒 403 `reply_only_wake`；没有唤醒绑定的 supervisor（例如 user token 降级声明）403 `scope_denied`；其他身份 403 `role_not_allowed` | 403 `scope_denied` |
 | `GET /v1/briefs/context`（`ws_brief` 的中枢部分） | ✓ | ✓（经唤醒 token 认证的 supervisor 只能读绑定的 workspace，否则 403 `workspace_mismatch`） | 403 `scope_denied` |
-| `POST /v1/supervisor/questions`（`ask_user`）、`POST /v1/task-proposals`（`task_propose`）、`POST /v1/decisions/review`（`decision_review`） | 403 `role_not_allowed`（这三个操作只属于 supervisor；接受 / 驳回提案与答复提问走 `POST /v1/inbox/:id/act`，只有 user） | 仅经**唤醒绑定 token** 认证、非 reply 的 `supervisor`：只能作用于绑定的 workspace（否则 403 `workspace_mismatch`），reply 唤醒 403 `reply_only_wake`，没有唤醒绑定 403 `scope_denied`；`decision_review` 只限本次唤醒关联的决策（否则 403 `not_review_target`）；其他身份 403 `role_not_allowed` | 403 `role_not_allowed` |
+| `POST /v1/supervisor/questions`（`ask_user`）、`POST /v1/task-proposals`（`supervisor_task_propose`）、`POST /v1/decisions/review`（`decision_review`） | 403 `role_not_allowed`（这三个操作只属于 supervisor；接受 / 驳回提案与答复提问走 `POST /v1/inbox/:id/act`，只有 user） | 仅经**唤醒绑定 token** 认证、非 reply 的 `supervisor`：只能作用于绑定的 workspace（否则 403 `workspace_mismatch`），reply 唤醒 403 `reply_only_wake`，没有唤醒绑定 403 `scope_denied`；`decision_review` 只限本次唤醒关联的决策（否则 403 `not_review_target`）；其他身份 403 `role_not_allowed` | 403 `role_not_allowed` |
 | `POST /v1/merge-requests`（`pr_merge_request`） | 403 `role_not_allowed`（只属于 supervisor；批准 / 驳回合并条目走 `POST /v1/inbox/:id/act`，只有 user） | 仅经**唤醒绑定 token** 认证、非 reply 的 `supervisor`：资格由中枢按账本核对（`merge_not_eligible`），reply 唤醒 403 `reply_only_wake`，没有唤醒绑定 403 `scope_denied`；其他身份 403 `role_not_allowed` | 403 `scope_denied` |
 | `POST /v1/supervisor/respond`（`task_respond`） | 同上，非 supervisor 一律拒绝 | 仅经**唤醒绑定 token** 认证、**且是被分配该委托的 reply 唤醒**的 `supervisor`：核对在 store 同一事务内完成，不满足返回 `not_delegated` / `stale_block` / `invalid_arguments`；非 reply 唤醒与其他身份被拒绝 | 403 `scope_denied` |
 | `POST /v1/supervisor/wake`、`GET /v1/supervisor/status`（`raindown ask`、`raindown supervisor wake\|status`、Telegram `/ask`） | ✓ | 403 `user_only` | 403 `scope_denied` |
@@ -298,7 +307,7 @@ MCP 层的限制（`raindown mcp` 的 actor 不能是 user 或保留身份、没
 | 凭据 | `state/hub.token`（降级声明身份），或派工、唤醒令牌文件 | 只读 `RAINDOWN_HUB_TOKEN_FILE` 指向的角色凭据文件 |
 | 中枢地址 | 仅派工配置了令牌文件时采用环境里的中枢地址，其余默认取数据目录配置 | 只取数据目录 `config/hub.yaml`，环境里的地址、身份、令牌、派工变量一律不起作用 |
 | 每个请求带的身份头 | `X-Raindown-Actor` | 只带 `X-Raindown-Expect-Role: <标识>`（中枢核对凭据确实属于这个角色，不符 403 `role_mismatch`），不带声明身份 |
-| 能用的工具 | 按会话绑定列出 | 固定六个：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；角色开了哪项能力就多一个同名工具（`task_create`、`data_put`、`data_query`）。没有换手、签收、退回等工具 |
+| 能用的工具 | 按会话绑定列出 | 固定六个：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；角色开了哪项能力就多一个同名工具（`task_create`、`task_propose`、`data_put`、`data_query`）。没有换手、签收、退回等工具 |
 
 - **凭据缺失不会改用本人的权限**：没配 `RAINDOWN_HUB_TOKEN_FILE`、文件读不到或内容不是角色凭据时，会话照常启动，
   但每次调用都在本机直接返回 `credential_missing`（不发请求）。角色文件被移走返回 `role_unavailable`，登记不存在或

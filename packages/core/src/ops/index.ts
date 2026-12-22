@@ -44,11 +44,18 @@ import {
   sourceShowOp,
 } from './sources.ts'
 import {
+  suggestionApproveOp,
+  suggestionListOp,
+  suggestionRejectOp,
+  suggestionShowOp,
+  taskProposeOp,
+} from './suggestions.ts'
+import {
   askUserOp,
   decisionReviewOp,
   patrolReportOp,
   prMergeRequestOp,
-  taskProposeOp,
+  supervisorTaskProposeOp,
   taskRespondOp,
 } from './supervisor.ts'
 import {
@@ -76,6 +83,7 @@ export * from './report.ts'
 export * from './roles.ts'
 export * from './search.ts'
 export * from './sources.ts'
+export * from './suggestions.ts'
 export * from './supervisor.ts'
 export * from './tasks.ts'
 export * from './workspace.ts'
@@ -117,7 +125,7 @@ export const operations = [
   wsBriefOp,
   briefUpdateOp,
   askUserOp,
-  taskProposeOp,
+  supervisorTaskProposeOp,
   decisionReviewOp,
   patrolReportOp,
   prMergeRequestOp,
@@ -144,6 +152,11 @@ export const operations = [
   dataQueryOp,
   sourceProbeOp,
   taskEvidenceRecheckOp,
+  taskProposeOp,
+  suggestionListOp,
+  suggestionShowOp,
+  suggestionApproveOp,
+  suggestionRejectOp,
 ] as Operation<never, unknown>[]
 
 /**
@@ -177,5 +190,13 @@ export const COMMAND_GROUP_HELP: Readonly<Record<string, string>> = {
     '  或 --wake-no-auth，或 --wake-command=<程序> 加若干 --wake-arg=<参数>；--wake-self 改回自己来），',
     '  再用 role wake 试一次。能改角色文件的程序就能让中枢替你运行任意命令，只登记你信任的脚本。',
     '托管任务用的执行配置（config/roles/）是另一回事，不在这里管理。',
+  ].join('\n'),
+  suggestion: [
+    '建议是角色提给你的一件事（例如改一处配置），你批准后才会建任务。',
+    '- 用 suggestion list 看有哪些在等你，suggestion show 看全文和批准后要建的任务。',
+    '- 批准时带上 suggestion show 给的指纹：suggestion approve <编号> --fingerprint <指纹>。',
+    '  想换执行人、交付约定或改成只读，先用 show 加 --assignee、--deliverable、--readonly 再看一遍，',
+    '  用那一遍给的指纹批准。建议被角色取代或内容变了，批准会被拒，重新看一遍即可。',
+    '- 不做就用 suggestion reject 驳回。只有你本人能批准和驳回。',
   ].join('\n'),
 }

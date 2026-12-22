@@ -93,7 +93,7 @@ reserved:
 origin 由**中枢**根据账本计算并固化在任务上，不取自 supervisor 或模型可写的任何字段：
 
 - **instruction**：你的决定直接或间接引出的工作。可以建写类任务、请求合并，`auto_merge` 只对它生效。
-- **autonomous**：巡检、回看等 supervisor 自发的工作。**不能建写类任务**（`proposal_required`），只能用 `task_propose`
+- **autonomous**：巡检、回看等 supervisor 自发的工作。**不能建写类任务**（`proposal_required`），只能用 `supervisor_task_propose`
   提案等你接受；它请求的合并一律走你的批准。
 - **reply**：只能 `task_respond` 与只读操作，不能建任务、提案、提问、请求合并或写笔记。
 
@@ -201,7 +201,7 @@ supervisor **不能**：回复任务（`task_reply`）、接受或驳回提案�
 你回复后条目关闭为 `answered`，触发新的唤醒（origin 取提问所在唤醒）。7 天没人回答则关闭为 `expired` 并唤醒一次。
 同一 workspace 未回答的提问最多 3 个。
 
-**任务提案** `task_propose`：autonomous 唤醒不能直接建写类任务，只能提案。条目展示执行配置、执行器、仓库与 cwd、验收命令、目标全文；
+**任务提案** `supervisor_task_propose`：autonomous 唤醒不能直接建写类任务，只能提案。条目展示执行配置、执行器、仓库与 cwd、验收命令、目标全文；
 你**接受**后，中枢以 user 身份建任务（origin 为 instruction），**驳回**则唤醒 supervisor 知道结果。
 - Web 页面可以先改目标再接受；Web 页面目前**只能在本机访问**（`raindown ui`），Telegram 消息里不附链接，只注明"Web 页面仅本机可用"。
   手机访问 Web 是后续任务（tasks 4.10）。
@@ -276,7 +276,7 @@ autonomous 每天最多 4 次（`autonomous_wakes_per_day`），计入每日普�
 巡检唤醒做什么，分两类：
 
 **提示词引导的行为**（写在 `supervisor.md` 里，靠模型遵守，不是确定性保证）：读简报；看进行中 / 卡住 / 失败的任务、
-未合并的 PR、可能过时的知识条目、近期的 raw 与收件箱；写一份日报；发现需要写代码或改配置的问题就 `task_propose` 提案；
+未合并的 PR、可能过时的知识条目、近期的 raw 与收件箱；写一份日报；发现需要写代码或改配置的问题就 `supervisor_task_propose` 提案；
 最后更新简报。巡检唤醒的 `inputs.wake` 里有 `type: schedule.fired`、说明为"定时巡检（规则 …）"的事件，提示词据此判断这是巡检。
 
 **中枢实现的确定性功能**：
@@ -398,7 +398,7 @@ supervisor:
   `forced: config_unavailable`、转交原因 `config_unavailable`，条目不显示"supervisor 会"，report 单独计数、不计入一致率。
 - supervisor 自己判断要转交（`escalate`）的也会记录，但不计入一致率。
 
-**自主工作处于 observe 时**：只影响 autonomous 唤醒（巡检、决策回看）。其中的 `task_create_managed`、`task_propose`、
+**自主工作处于 observe 时**：只影响 autonomous 唤醒（巡检、决策回看）。其中的 `task_create_managed`、`supervisor_task_propose`、
 `pr_merge_request` 在各自的核对全部通过后不执行，只记录 `supervisor.observed_action{action, 参数摘要, reason}`
 （参数摘要遮蔽疑似密钥、最多 1000 字符），supervisor 收到错误码 `observe_not_executed`，说明以"observe：未执行"开头。
 instruction 与 reply 唤醒不受影响。autonomous observe **只覆盖这三个动作**；其他写类操作（`ask_user`、`decision_review`、
@@ -482,7 +482,7 @@ raindown task retry <task> --reason "审查会话崩溃"           # 让原任�
 | Interrupt："supervisor 唤醒无法创建" | 执行配置或配置临时不可读，已按 30 秒起翻倍退避重试 3 次；每天每 workspace 一条 |
 | Interrupt："超过 24 小时无法唤醒，已丢弃积压的事件" | 配置错误持续超过 24 小时；修好配置后重新下指令 |
 | supervisor 建任务被拒：`verify_not_allowed` | 没启用 `tool:Verify` 白名单，或命令含不允许的词；见第 12 节 |
-| `proposal_required` | autonomous 唤醒想建写类任务，只能 `task_propose` |
+| `proposal_required` | autonomous 唤醒想建写类任务，只能 `supervisor_task_propose` |
 | `merge_not_eligible` | 看 `details.reasons`：常见是审查不是最新的 approve、PR 不是 instruction 链上的产物、任务没上报分支 |
 | 合并失败 `checks_not_green` / `head_moved` / `merge_queue_unsupported` | 见第 6 节；flaky 检查需推新提交或手动合并 |
 | 卡住总是直接来到我的收件箱 | 没启用 `level: supervisor` 规则、命中的是受保护动作、不在委托范围（第 8 节），或 `delegate_replies: false`；提问不是 worker 经 `raindown_report` 上报的（条目显示"从终端推断"）；`push` 与 `pr.create` 目前本来就不委托；对应项开着 observe 时会以 `observe` 转交 |

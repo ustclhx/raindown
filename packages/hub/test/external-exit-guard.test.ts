@@ -131,6 +131,12 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'merge-requests-create': managed,
   'supervisor-respond': managed,
   'leases-ack-reply': managed,
+  // 建议（第 6 节）：提、列、看的自由文字过 externalExit；批准、驳回只给本人，返回编号与效果。
+  'suggestions-create': { exit: '返回的摘要标题过 externalExit（读者是提议的角色）' },
+  'suggestions-list': { exit: '摘要标题过 externalExit' },
+  'suggestions-show': { exit: '摘要标题、目标、理由、涉及哪里过 externalExit；候选与指纹只给本人' },
+  'suggestions-approve': userOnly,
+  'suggestions-reject': userOnly,
 }
 
 // 声明走出口的接口还必须关联一个实际运行的验收用例，避免只填一句说明。
@@ -210,6 +216,7 @@ afterEach(() => {
 /** 外读角色 fr（凭据 6）与另一个外读角色 fr2（凭据 7）；bot2（凭据 3）是不能读外部内容的普通角色。 */
 const FR = 6
 const BOT2 = 3
+const TRI = 8
 const boundToken = 9
 
 async function setup() {
@@ -225,8 +232,20 @@ async function setup() {
           workspaces: [WS],
           reads_external: true,
           claim_minutes: 60,
+          can: ['task_propose'],
         },
         creds: [FR],
+      },
+      // 不能读外部内容、开了"提建议"的角色：从带外部内容的任务提的建议，它自己读回来也只见固定提示。
+      tri: {
+        file: {
+          name: '分诊',
+          kind: 'automated',
+          workspaces: [WS],
+          can: ['task_propose'],
+          claim_minutes: 60,
+        },
+        creds: [TRI],
       },
     },
   })
@@ -471,6 +490,83 @@ describe('收件箱条目、选项与推送', () => {
         leaked: false,
         placeholder: false,
       })
+    },
+  )
+})
+
+describe('建议（第 6 节，suggestions "外部内容只经出口"）', () => {
+  exitTest(
+    ['suggestions-create', 'suggestions-list', 'suggestions-show'],
+    '外读角色提的建议：提议人（有资格）见原文，别的角色看不到，无资格读者被拒且不带原文；不能读外部内容的提议人只见固定提示；条目与推送只见固定提示；本人看原文',
+    async () => {
+      const e = await setup()
+      const who = await readers(e)
+      const made = await e.roleCall(FR, 'POST', '/v1/suggestions', {
+        workspace: WS,
+        kind: 'task',
+        task: { goal: `目标 ${MARK}` },
+        why: `理由 ${MARK}`,
+        touches: ['config'],
+        target: `位置 ${MARK}`,
+      })
+      expect(made.status).toBe(201)
+      // 提议的外读角色对自己的建议有读权，是有资格的读者：出口原样返回。
+      expect(made.text.includes(MARK)).toBe(true)
+      const id = made.body.data.suggestion.id as string
+      for (const path of ['/v1/suggestions', `/v1/suggestions/${id}`]) {
+        const own = await e.roleCall(FR, 'GET', path)
+        expect([own.status, own.text.includes(MARK)]).toEqual([200, true])
+        // 别的角色：列表里没有这一条，详情与不存在相同。
+        const other = await e.roleCall(BOT2, 'GET', path)
+        expect([other.text.includes(MARK), other.text.includes(id)]).toEqual([false, false])
+        for (const headers of Object.values(who)) {
+          expect(exited(await raw(e, path, headers))).toEqual({
+            status: 403,
+            leaked: false,
+            placeholder: false,
+          })
+        }
+        const mine = await raw(e, path, {})
+        expect([mine.status, mine.text.includes(MARK)]).toEqual([200, true])
+      }
+      // 收件箱条目 sug.<编号>：无资格读者只见固定提示；推送（Telegram 等渠道）同样。
+      for (const headers of [who.degraded, who.supervisor, who.binding] as Record<
+        string,
+        string
+      >[]) {
+        expect(exited(await raw(e, '/v1/inbox', headers))).toEqual({
+          status: 200,
+          leaked: false,
+          placeholder: true,
+        })
+      }
+      // 不能读外部内容的角色从带外部内容的任务提建议（照抄了外部文字）：建议带标记，它自己提、列、看
+      // 都只见固定提示；本人看原文。
+      const { task } = await externalQuestion(e)
+      const copied = await e.roleCall(TRI, 'POST', '/v1/suggestions', {
+        workspace: WS,
+        kind: 'task',
+        task: { goal: `照抄 ${MARK}` },
+        why: `理由 ${MARK}`,
+        touches: ['code'],
+        target: `位置 ${MARK}`,
+        from_task: task.id,
+      })
+      expect(exited(copied)).toEqual({ status: 201, leaked: false, placeholder: true })
+      const triId = copied.body.data.suggestion.id as string
+      for (const path of ['/v1/suggestions', `/v1/suggestions/${triId}`]) {
+        expect(exited(await e.roleCall(TRI, 'GET', path))).toEqual({
+          status: 200,
+          leaked: false,
+          placeholder: true,
+        })
+      }
+      expect((await raw(e, `/v1/suggestions/${triId}`, {})).text.includes(MARK)).toBe(true)
+      const item = e.store.getInboxItem(`sug.${id}`)
+      if (!item) throw new Error('没有建议条目')
+      const out = JSON.stringify(toOutbound(item, { ledger: e.store, snippetMax: 500 }))
+      expect([out.includes(MARK), out.includes(EXTERNAL_PLACEHOLDER)]).toEqual([false, true])
+      expect(listOpenItems(e.store).includes(MARK)).toBe(false)
     },
   )
 })

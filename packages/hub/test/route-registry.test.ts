@@ -221,18 +221,14 @@ describe('挂载守卫', () => {
 
   test('预期表里的路由挂上了（含与正式表同名的），守卫失败并写明怎么挪', async () => {
     const early = new Hono()
-    early.post('/v1/suggestions', (c) => c.text('early'))
     early.get('/v1/reports/daily', (c) => c.text('early'))
     const routes = await startedRoutes([{ path: '/', app: early }])
     expect(registryProblems(routes, ENDPOINTS, PUBLIC_AND_WEB_ROUTES)).toEqual([
-      pendingMountedProblem('suggestions-create', PENDING_ENDPOINTS['suggestions-create']),
       pendingMountedProblem('reports-daily', PENDING_ENDPOINTS['reports-daily']),
     ])
     // 固定整句锁定提示。
-    expect(
-      pendingMountedProblem('suggestions-create', PENDING_ENDPOINTS['suggestions-create']),
-    ).toBe(
-      '预期表里的接口 suggestions-create（POST /v1/suggestions）已经挂载：把它从 PENDING_ENDPOINTS 挪进 ENDPOINTS、把 PENDING_GUARD_TABLE 的同名行挪进 GUARD_TABLE，再运行 bun run schemas:gen',
+    expect(pendingMountedProblem('reports-daily', PENDING_ENDPOINTS['reports-daily'])).toBe(
+      '预期表里的接口 reports-daily（GET /v1/reports/daily）已经挂载：把它从 PENDING_ENDPOINTS 挪进 ENDPOINTS、把 PENDING_GUARD_TABLE 的同名行挪进 GUARD_TABLE，再运行 bun run schemas:gen',
     )
     // 预期表本身不挂载：生产组合里一条都没有（上面的默认用例已核，这里再按预期表逐条确认）。
     const plain = await startedRoutes()
@@ -243,12 +239,12 @@ describe('挂载守卫', () => {
     expect(
       pendingTableProblems(ENDPOINTS, PENDING_ENDPOINTS, GUARD_TABLE, PENDING_GUARD_TABLE),
     ).toEqual([])
-    expect(Object.keys(PENDING_ENDPOINTS)).toHaveLength(6)
+    expect(Object.keys(PENDING_ENDPOINTS)).toHaveLength(1)
     // 一行同时放进 ENDPOINTS 与预期表。
-    const both = { ...ENDPOINTS, 'suggestions-create': PENDING_ENDPOINTS['suggestions-create'] }
+    const both = { ...ENDPOINTS, 'reports-daily': PENDING_ENDPOINTS['reports-daily'] }
     expect(pendingTableProblems(both, PENDING_ENDPOINTS, GUARD_TABLE, PENDING_GUARD_TABLE)).toEqual(
       [
-        '接口 suggestions-create 同时在 ENDPOINTS 和 PENDING_ENDPOINTS：已经挂载的话，把它从 PENDING_ENDPOINTS 挪进 ENDPOINTS、把 PENDING_GUARD_TABLE 的同名行挪进 GUARD_TABLE，再运行 bun run schemas:gen；没挂载就从 ENDPOINTS 删掉',
+        '接口 reports-daily 同时在 ENDPOINTS 和 PENDING_ENDPOINTS：已经挂载的话，把它从 PENDING_ENDPOINTS 挪进 ENDPOINTS、把 PENDING_GUARD_TABLE 的同名行挪进 GUARD_TABLE，再运行 bun run schemas:gen；没挂载就从 ENDPOINTS 删掉',
       ],
     )
     // 守卫期望同时放进两张守卫表。

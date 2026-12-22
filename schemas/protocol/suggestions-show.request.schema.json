@@ -1,0 +1,39 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/suggestions-show.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "assignee": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "none"
+        },
+        {
+          "type": "string",
+          "const": "role:none"
+        },
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,23}$",
+          "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+        }
+      ],
+      "description": "none 表示不指派，名为 none 的角色写作 role:none，其余直接写角色标识"
+    },
+    "deliverable": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,47}$",
+      "description": "交付约定名，对应 config/deliverables/<名字>.yaml"
+    },
+    "readonly": {
+      "type": "string",
+      "enum": [
+        "true",
+        "false"
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "title": "GET /v1/suggestions/:id 查询参数"
+}

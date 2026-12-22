@@ -53,7 +53,7 @@ export const principalFile = z
       .refine(uniqueItems, { message: '能力不能重复' })
       .meta({
         description:
-          '另开的能力：task_create（建交付任务）、data_put（记录数据）、data_query（查数据）',
+          '另开的能力：task_create（建交付任务）、task_propose（提建议）、data_put（记录数据）、data_query（查数据）',
         uniqueItems: true,
       }),
     claim_minutes: z

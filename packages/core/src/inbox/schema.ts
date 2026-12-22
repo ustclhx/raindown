@@ -32,7 +32,7 @@ export const INBOX_LEVEL_RANK: Readonly<Record<InboxLevel, number>> = {
  * - `policy`：`auto-report` 策略的执行记录；
  * - `supervisor`：supervisor 的提问（`ask_user`，变更 ④ D11）；
  * - `digest`：每日摘要（3.3）；
- * - `task_proposal`：supervisor 的任务提案（`task_propose`，D11）。与知识修改提案 `proposal` 分开：
+ * - `task_proposal`：supervisor 的任务提案（`supervisor_task_propose`，D11）。与知识修改提案 `proposal` 分开：
  *   动作路由到中枢的提案接受 / 驳回，不受提案目录扫描（`proposal_removed`）影响；
  * - `merge_request`：supervisor 的合并请求等待用户批准（D10，4.8 接入）；
  * - `decision`：到期决策的回看提醒（D11：决策没有 workspace 或 workspace 未启用 supervisor 时）。

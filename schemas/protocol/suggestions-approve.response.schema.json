@@ -1,0 +1,61 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/suggestions-approve.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^sg-[0-9a-f]{12}$",
+          "description": "建议编号，由中枢在提建议时生成"
+        },
+        "effect": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "task"
+                },
+                "task": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                  "description": "批准时同批建出的任务"
+                },
+                "readonly": {
+                  "type": "boolean",
+                  "description": "建出的任务是否只读"
+                }
+              },
+              "required": [
+                "kind",
+                "task",
+                "readonly"
+              ],
+              "additionalProperties": false
+            }
+          ],
+          "description": "批准的效果：按 kind 区分"
+        }
+      },
+      "required": [
+        "id",
+        "effect"
+      ],
+      "additionalProperties": false,
+      "title": "POST /v1/suggestions/:id/approve"
+    }
+  },
+  "required": [
+    "ok",
+    "data"
+  ],
+  "additionalProperties": false
+}

@@ -2,7 +2,7 @@ import { expect } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { HubClient, loadPrincipal, type TaskView } from '@raindown/core'
+import { EMPTY_INBOX_CONFIG, HubClient, loadPrincipal, type TaskView } from '@raindown/core'
 import { initTempHome } from '../../core/test/helpers.ts'
 import { observationsPath, openObservations } from '../src/data/observations.ts'
 import { createEvidenceService, type EvidenceServiceOptions } from '../src/delivery/evidence.ts'
@@ -34,6 +34,8 @@ import { createProbeRoutes } from '../src/probe/routes.ts'
 import { createProbeService, type ProbeServiceOptions } from '../src/probe/service.ts'
 import { SecretRedactor } from '../src/secrets/redactor.ts'
 import { createTaskTokenAuthority } from '../src/server/lease-tokens.ts'
+import { createSuggestionRoutes } from '../src/suggestions/routes.ts'
+import { createSuggestionService } from '../src/suggestions/service.ts'
 import { createWorkerReportRoutes } from '../src/worker-report/routes.ts'
 import { anyRole, drafts, must, stepClock, sys } from './ledger-helpers.ts'
 import {
@@ -193,6 +195,20 @@ export async function deliveryEnv(
       ...(probes ? [{ path: '/', app: createProbeRoutes(probes) }] : []),
       { path: '/', app: createWorkerReportRoutes({ ledger: store, delivery }) },
       { path: '/', app: createInboxRoutes(inboxDeps) },
+      // 建议（add-observations-and-triage 第 6 节）：批准走同一个交付服务。
+      {
+        path: '/',
+        app: createSuggestionRoutes(
+          createSuggestionService({
+            ledger: store,
+            home,
+            delivery,
+            principals: (id: string) => loadPrincipal(home, id),
+            registeredSecrets,
+            levels: () => EMPTY_INBOX_CONFIG,
+          }),
+        ),
+      },
     ],
   })
   const client = (actor = 'user') =>

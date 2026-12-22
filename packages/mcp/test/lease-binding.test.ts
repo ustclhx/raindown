@@ -106,14 +106,24 @@ test.each([undefined, { workspace: 'ws/demo', task: 'wake-a', replyOnly: true }]
     })
     try {
       const names = (await client.listTools()).tools.map((tool) => tool.name)
-      // 只给本人的操作在任何会话都不列出（D12）；inbox_act 按动作授权，照常列出。
+      // 只给本人的操作在任何会话都不列出（D12）；inbox_act 按动作授权，照常列出。会话种类的筛法另见 binding.test.ts。
       expect(names).toEqual(
         operations
           .filter(
             (op) =>
               !op.userOnly &&
               op.name !== 'raindown_report' &&
-              (op.name !== 'event_get' || binding !== undefined),
+              (op.name !== 'event_get' || binding !== undefined) &&
+              // 只属于角色的 task_propose 都不列；主管会话另去掉数据源、采样与建议（add-observations-and-triage 6.1）。
+              op.name !== 'task_propose' &&
+              (binding === undefined ||
+                ![
+                  'source_list',
+                  'data_put',
+                  'data_query',
+                  'suggestion_list',
+                  'suggestion_show',
+                ].includes(op.name)),
           )
           .map((op) => op.name),
       )

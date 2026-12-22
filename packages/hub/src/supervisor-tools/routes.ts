@@ -28,7 +28,7 @@ import { askUser } from './questions.ts'
 import { proposeTask } from './task-proposals.ts'
 
 /**
- * `POST /v1/supervisor/questions`（ask_user）、`POST /v1/task-proposals`（task_propose）、
+ * `POST /v1/supervisor/questions`（ask_user）、`POST /v1/task-proposals`（supervisor_task_propose）、
  * `POST /v1/decisions/review`（decision_review）、`POST /v1/merge-requests`（pr_merge_request）、
  * `POST /v1/supervisor/patrol-report`（patrol_report，另限巡检唤醒）：
  * 只限非 reply 的 supervisor 唤醒 token（D6、D15）。
@@ -78,7 +78,7 @@ export function createSupervisorToolRoutes(deps: SupervisorToolsDeps): Hono {
     const input = await parse(c, taskProposeRequest)
     if (!input.ok) return respond(c, input, taskProposeData)
     const caller = checkWakeCaller(
-      'task_propose',
+      'supervisor_task_propose',
       actorOf(c),
       wakeCallerOf(c),
       input.data.draft.workspace,

@@ -941,7 +941,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           return fail(
             'failure',
             'proposal_required',
-            `巡检、回看等自发工作不能直接建写类任务（执行配置 ${contract.role}${contract.verify?.length ? '，带验收命令' : ''}），请用 task_propose 提交任务提案`,
+            `巡检、回看等自发工作不能直接建写类任务（执行配置 ${contract.role}${contract.verify?.length ? '，带验收命令' : ''}），请用 supervisor_task_propose 提交任务提案`,
             { field: 'role', role: contract.role, kind },
           )
         }

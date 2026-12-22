@@ -48,6 +48,9 @@ export const COMMAND_ACTION_MAPPINGS: readonly CommandActionMapping[] = [
   { prefix: ['raindown', 'source', 'probe'], action: 'source.manage' },
   { prefix: ['raindown', 'source', 'key'], action: 'source.manage' },
   { prefix: ['raindown', 'data', 'put'], action: 'data.put' },
+  // 批准或驳回角色提的建议（add-observations-and-triage D13）：替使用者做决定。list、show 是只读命令，不算。
+  { prefix: ['raindown', 'suggestion', 'approve'], action: 'suggestion.decide' },
+  { prefix: ['raindown', 'suggestion', 'reject'], action: 'suggestion.decide' },
   // 管理命令：中枢、token、策略、守护进程、MCP 服务、节点与初始化（raindown secrets 已映射为受保护的 secrets）。
   { prefix: ['raindown', 'hub'], action: 'raindown.admin' },
   { prefix: ['raindown', 'policy'], action: 'raindown.admin' },
@@ -86,6 +89,8 @@ export const hasLegacyPolicyAction = (action: string): boolean =>
  */
 export const RENAMED_RAINDOWN_TOOLS: Readonly<Record<string, string>> = {
   task_create_managed: 'task_create',
+  // 主管的任务提案（add-observations-and-triage D1）：旧名 task_propose 现在是角色的"提建议"工具。
+  supervisor_task_propose: 'task_propose',
 }
 export const RAINDOWN_TOOL_ACTIONS: Readonly<Record<string, string>> = {
   // 交付任务（add-delivery-tasks D13）：task_create 是交付任务，托管任务是 task_create_managed。
@@ -123,6 +128,9 @@ export const RAINDOWN_TOOL_ACTIONS: Readonly<Record<string, string>> = {
   // 中枢自己去查（add-observations-and-triage D6、D22）：本人专用、不生成工具，识别给托管执行器的预检用。
   source_probe: 'source.manage',
   task_evidence_recheck: 'source.manage',
+  // 建议的批准与驳回（add-observations-and-triage D13）：本人专用、不生成工具，识别给托管执行器的预检用。
+  suggestion_approve: 'suggestion.decide',
+  suggestion_reject: 'suggestion.decide',
 }
 
 /**

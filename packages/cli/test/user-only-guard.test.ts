@@ -35,6 +35,7 @@ const DECISION_ACTIONS = new Set([
   'resource.transfer',
   'delivery.decide',
   'delivery.handoff',
+  'suggestion.decide',
 ])
 
 /** 每个本人专用操作的一份合法输入（位置参数按操作定义的顺序，其余字段作为选项）。 */
@@ -71,6 +72,8 @@ const SAMPLES: Record<string, Record<string, string>> = {
   source_key_revoke: { key: ['tok', '0123456789ab'].join('_') },
   source_probe: { id: 'guard-site' },
   task_evidence_recheck: { id: 't_guard' },
+  suggestion_approve: { id: 'sg-0123456789ab', fingerprint: '0'.repeat(64) },
+  suggestion_reject: { id: 'sg-0123456789ab' },
 }
 
 const userOnlyOps = (ops: readonly Operation<never, unknown>[] = operations) =>
@@ -291,6 +294,9 @@ describe('本人专用守卫', () => {
       // 中枢自己去查（add-observations-and-triage 第 3 节）。
       source_probe: ['sources-probe'],
       task_evidence_recheck: ['task-evidence-recheck'],
+      // 批、驳建议（add-observations-and-triage 第 6 节）。
+      suggestion_approve: ['suggestions-approve'],
+      suggestion_reject: ['suggestions-reject'],
     })
     const hit = new Set(Object.values(hits).flat())
     expect(flagged(ENDPOINTS).sort()).toEqual(
@@ -318,6 +324,8 @@ describe('本人专用守卫', () => {
         'source-keys-revoke',
         'sources-probe',
         'task-evidence-recheck',
+        'suggestions-approve',
+        'suggestions-reject',
       ].sort(),
     )
     expect(flagged(ENDPOINTS).filter((name) => hit.has(name))).toEqual(flagged(ENDPOINTS))

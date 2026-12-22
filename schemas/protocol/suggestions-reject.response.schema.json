@@ -1,0 +1,36 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/suggestions-reject.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^sg-[0-9a-f]{12}$",
+          "description": "建议编号，由中枢在提建议时生成"
+        },
+        "state": {
+          "type": "string",
+          "const": "rejected"
+        }
+      },
+      "required": [
+        "id",
+        "state"
+      ],
+      "additionalProperties": false,
+      "title": "POST /v1/suggestions/:id/reject"
+    }
+  },
+  "required": [
+    "ok",
+    "data"
+  ],
+  "additionalProperties": false
+}

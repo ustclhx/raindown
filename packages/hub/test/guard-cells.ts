@@ -34,6 +34,22 @@ export interface Shared {
 
 const post = (path: string, body: unknown = {}): CellRequest => ({ path, method: 'POST', body })
 
+/** 看建议、被拒的批准与驳回共用一条（每角色每项目最多 20 条待批，D13）。 */
+const sharedSuggestion = new WeakMap<GuardHub, Promise<string>>()
+const oneSuggestion = (h: GuardHub) => {
+  const hit = sharedSuggestion.get(h) ?? h.suggested()
+  sharedSuggestion.set(h, hit)
+  return hit
+}
+
+/** 本人取一次详情拿到的指纹（批准用）。 */
+async function fingerprintOf(h: GuardHub, id: string): Promise<string> {
+  const r = await h.user(`/v1/suggestions/${id}`)
+  const fp = r.body?.data?.candidate?.fingerprint
+  if (typeof fp !== 'string') throw new Error(`${r.status} ${r.text}`)
+  return fp
+}
+
 export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
   'session-binding': async () => ({ path: '/v1/binding' }),
   // 角色那格由角色自己领取再上报（add-role-claims 第 5 节放行），其他格是本人的领取。
@@ -192,6 +208,31 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
     return post(`/v1/sources/${id}/remove`)
   },
   'source-keys-issue': async () => post('/v1/sources/site/keys'),
+  // 建议（第 6 节）：只有角色 bot 能提；批准、驳回每格各由 bot 提一条新的，本人那格处理它。
+  'suggestions-create': async () =>
+    post('/v1/suggestions', {
+      workspace: 'ws/demo',
+      kind: 'task',
+      task: { goal: '把健康检查超时从 2 秒调到 5 秒' },
+      why: '连续失败',
+      touches: ['config'],
+    }),
+  'suggestions-list': async () => ({ path: '/v1/suggestions' }),
+  'suggestions-show': async (h) => ({ path: `/v1/suggestions/${await oneSuggestion(h)}` }),
+  // 被拒的格共用一条（不累积待批数）；本人那格各提一条新的并处理掉它。
+  'suggestions-approve': async (h, caller) => {
+    const id = caller === 'user' ? await h.suggested() : await oneSuggestion(h)
+    return post(`/v1/suggestions/${id}/approve`, {
+      fingerprint: await fingerprintOf(h, id),
+      assignee: 'none',
+      readonly: false,
+    })
+  },
+  'suggestions-reject': async (h, caller) =>
+    post(
+      `/v1/suggestions/${caller === 'user' ? await h.suggested() : await oneSuggestion(h)}/reject`,
+      { reason: '已处理' },
+    ),
   // 每格先由本人签一份，本人那格撤销它；守卫表那份接入密钥不动。
   'source-keys-revoke': async (h) => {
     const r = await h.user('/v1/sources/site/keys', {})

@@ -14,7 +14,7 @@ import {
  * 真实中枢上的逐格比对在 role-visibility-guard.test.ts，挂载的双向守卫在 route-registry.test.ts。
  */
 
-test('九列的顺序与 D17 一致；接入密钥一列：健康检查与写数据 200，其余 70 个已有接口一律 forbidden', () => {
+test('九列的顺序与 D17 一致；接入密钥一列：健康检查与写数据 200，其余 75 个已有接口一律 forbidden', () => {
   expect(CALLERS.map((c) => CALLER_LABELS[c])).toEqual([
     '本人',
     '降级',
@@ -27,7 +27,7 @@ test('九列的顺序与 D17 一致；接入密钥一列：健康检查与写数
     '无令牌',
   ])
   const keyCells = Object.entries(GUARD_TABLE).map(([name, r]) => `${name} ${r.key}`)
-  expect(keyCells).toHaveLength(72)
+  expect(keyCells).toHaveLength(77)
   expect(
     keyCells.filter(
       (c) => c !== 'health 200' && c !== 'data-put 200' && !c.endsWith(' 403 forbidden'),
@@ -36,7 +36,7 @@ test('九列的顺序与 D17 一致；接入密钥一列：健康检查与写数
   expect(GUARD_TABLE.health.key).toBe('200')
 })
 
-test('D17 的 17 个接口（已挂 11 个、预期表 6 行）每行九格；按范围放行的恰好 6 个，接入密钥只能写数据', () => {
+test('D17 的 17 个接口（已挂 16 个、预期表 1 行）每行九格；按范围放行的恰好 6 个，接入密钥只能写数据', () => {
   expect(Object.keys(PENDING_GUARD_TABLE).sort()).toEqual(Object.keys(PENDING_ENDPOINTS).sort())
   for (const r of Object.values(PENDING_GUARD_TABLE)) expect(Object.keys(r)).toEqual([...CALLERS])
   const MOUNTED = [
@@ -51,8 +51,13 @@ test('D17 的 17 个接口（已挂 11 个、预期表 6 行）每行九格；�
     'source-keys-revoke',
     'sources-probe',
     'task-evidence-recheck',
+    'suggestions-create',
+    'suggestions-list',
+    'suggestions-show',
+    'suggestions-approve',
+    'suggestions-reject',
   ] as const
-  const all = {
+  const all: Record<string, { role: string }> = {
     ...PENDING_ENDPOINTS,
     ...Object.fromEntries(MOUNTED.map((n) => [n, ENDPOINTS[n]])),
   }
@@ -95,7 +100,7 @@ test('文档表九列都在、只有已挂载的接口：预期表的行不出�
   expect(pendingShown).toEqual([])
   // 有人把预期表塞给生成函数：没有正式期望的行直接报错，不会悄悄生成。
   expect(() => renderGuardTable({ ...ENDPOINTS, ...PENDING_ENDPOINTS })).toThrow(
-    '接口 suggestions-create 没有写进守卫表：在 GUARD_TABLE 里加一行',
+    '接口 reports-daily 没有写进守卫表：在 GUARD_TABLE 里加一行',
   )
 })
 
