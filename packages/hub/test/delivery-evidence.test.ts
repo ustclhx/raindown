@@ -429,6 +429,11 @@ describe('任务页（task-board-web"取证没通过的签收"，网页入口）
     expect(html.includes('中枢自己查的结果是没通过，我仍然签收')).toBe(true)
     expect(e.hidden(page.html, '_evidence_attempt')).toBe('1')
     expect(e.hidden(page.html, '_evidence_outcome')).toBe('fail')
+    // 看板上这张卡片带"取证没通过"小标（9B）
+    const board = (await e.get('/ui/board')).html
+    const at = board.indexOf(`data-task-id="${task.id}"`)
+    const card = at < 0 ? '' : board.slice(at, board.indexOf('</article>', at))
+    expect(card.includes('data-badge="evidence-failed"') && card.includes('取证没通过')).toBe(true)
     const before = e.eventCount()
     const bare = await e.post(`/ui/tasks/${task.id}/accept`, {
       _submission: submissionId,
