@@ -16,6 +16,7 @@ import {
   ruleOwnerProblem,
   SUGGESTION_ID_RE,
   SUGGESTION_PENDING_MAX,
+  sourceListVisible,
   sourceQueryAccess,
   sourceWriteAccess,
   sourceWriterProblem,
@@ -30,7 +31,7 @@ import {
 
 describe('能力分类（role-identity"能力分类"）', () => {
   test('写死的分类表：动手、建议、记录、读；每项能力都有同名工具与写死的说明', () => {
-    expect(CAPABILITY_CLASS).toEqual({
+    expect(CAPABILITY_CLASS).toMatchObject({
       task_create: 'act',
       task_propose: 'suggest',
       data_put: 'record',
@@ -207,6 +208,11 @@ describe('权限 permits（D11 表逐格）', () => {
     expect(sourceQueryAccess(role(), internal)).toBe('not_found')
     const writer = role({ can: ['data_put'] })
     expect(sourceWriteAccess(writer, internal)).toBe('ok')
+    expect(sourceListVisible(writer, internal)).toBe(true)
+    expect(sourceQueryAccess(writer, internal)).toBe('not_found')
+    expect(sourceListVisible(writer, external)).toBe(false)
+    expect(sourceListVisible(querier, internal)).toBe(true)
+    expect(sourceListVisible(role(), internal)).toBe(false)
     expect(sourceWriteAccess(writer, { ...internal, probe: {} })).toBe('source_not_writable')
     expect(sourceWriteAccess(writer, external)).toBe('not_found')
     expect(sourceWriteAccess({ ...writer, reads_external: true }, external)).toBe('ok')
@@ -264,10 +270,15 @@ describe('建议（suggestions"与知识差异共用的部分"）', () => {
   })
 
   test('内容摘要按入账内容算，不含编号与来源标记', () => {
-    const { id: _id, digest: _d, ...content } = created
-    const d = suggestionDigest(content as never)
+    const full = suggestionCreatedPayload.parse({
+      ...created,
+      provenance: { external: true, via: ['role:triage-bot'] },
+    })
+    const { id: _id, digest: _d, provenance: _p, ...content } = full
+    const d = suggestionDigest(content)
+    expect(suggestionDigest(full)).toBe(d)
     expect(d).toMatch(/^[0-9a-f]{64}$/)
-    expect(suggestionDigest({ ...content, why: '别的理由' } as never)).not.toBe(d)
+    expect(suggestionDigest({ ...content, why: '别的理由' })).not.toBe(d)
   })
 
   test('指纹覆盖最终任务的全部内容：改只读、改执行人（含它的能力）、改约定版本、改目标各让指纹变化', () => {

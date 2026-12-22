@@ -137,7 +137,9 @@ describe('来源标记（D12）', () => {
     expect(
       provenanceSchema.safeParse({ external: true, via: ['source:feed', 'source:feed'] }).success,
     ).toBe(false)
-    expect(provenanceSchema.safeParse({ external: true, via: ['kb:x'] }).success).toBe(false)
+    expect(provenanceSchema.safeParse({ external: true, via: ['__missing__:x'] }).success).toBe(
+      false,
+    )
     expect(parseVia('suggestion:sg-0123456789ab')).toEqual({
       kind: 'suggestion',
       id: 'sg-0123456789ab',

@@ -81,8 +81,11 @@ const BY_CODE: Record<string, (e: ErrorLike) => string> = {
   suggestion_closed: () =>
     '这条建议已经处理过了（批准、驳回或被新建议取代），这次没有生效。请刷新页面。',
   group_busy: () => '同一件事已经有一张任务在处理，这次没有新开。请先看那张任务。',
+  readonly_task: () => '这张任务只读，请换一个没有建任务权限的角色，或由你自己接手。',
+  review_conflict: () => '提交结果的人不能审查自己的结果，请换一个人审查。',
+  source_not_writable: () => '这个数据源不接受这次上传，请检查数据源和允许写入的名单。',
   evidence_not_passed: () =>
-    '自动检查的结果在你打开页面之后变了，这次没有签收。请刷新后看清最新结果，再确认签收。',
+    '自动检查还没通过，或检查结果已更新。这次没有签收，请刷新后查看最新结果，再确认签收。',
   external_task: () =>
     '这件事带有外部来的内容，只能交给能读外部内容的角色，这次没有生效。请换一个这样的角色，或者不指派。',
   external_reader_limit: () =>
@@ -91,15 +94,10 @@ const BY_CODE: Record<string, (e: ErrorLike) => string> = {
 
 /**
  * 只会回给角色、不会出现在网页上的错误码（add-observations-and-triage D11、D13）：
- * 角色用动手能力碰只读任务、审查人与交单人相同、待批建议已满、数据源不接受这个写入者。
+ * 只有角色能提建议，待批建议已满只会回给角色。
  * 网页的错误说明测试按这份清单与 BY_CODE 一起核：新增的错误码必须落在其中一处。
  */
-export const ROLE_ONLY_CODES = [
-  'readonly_task',
-  'review_conflict',
-  'too_many_suggestions',
-  'source_not_writable',
-] as const
+export const ROLE_ONLY_CODES = ['too_many_suggestions'] as const
 
 /** 返回中文说明；这个错误码没有登记时返回 null，由调用方沿用服务返回的说明。 */
 export function friendlyMessage(e: ErrorLike): string | null {

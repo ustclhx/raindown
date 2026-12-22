@@ -48,9 +48,14 @@ export const flipSamples = z
   .strictObject({
     lib: libraryId,
     rows: z.array(sampleRow).min(1).max(SAMPLE_ROWS_IN_EVENT_MAX),
-    total: z.number().int().min(1),
+    total: z.number().int().min(RULE_N_MIN).max(RULE_N_MAX),
   })
-  .refine((s) => s.total >= s.rows.length, { message: 'total 不能小于列出的行数' })
+  .refine(
+    (s) =>
+      s.rows.length === Math.min(s.total, SAMPLE_ROWS_IN_EVENT_MAX) &&
+      new Set(s.rows).size === s.rows.length,
+    { message: '要列出最近至多 10 条参与判定的采样，行号不能重复' },
+  )
 
 /** 这次翻转的边界：（收到时间，库标识，行号）。下一次判定只看它之后收到的采样。 */
 export const flipBound = z.strictObject({ received_at: timestamp, lib: libraryId, row: sampleRow })
@@ -63,32 +68,46 @@ const count = z.number().int().min(0)
 
 // ---------- 观察 ----------
 
-export const observationCrossedPayload = z.strictObject({
-  key: observationKey,
-  source: sourceId,
-  workspace: workspaceRef,
-  outcome: z.enum(['opened', 'attached']).meta({
-    description: 'opened 同批新开了任务；attached 加到同一分组里没结束的任务上',
-  }),
-  task: taskId,
-  n: ruleN,
-  samples: flipSamples,
-  bound: flipBound,
-  observed_at: timestamp,
-  day: countedDay,
-})
+const matchesBound = (p: {
+  samples: z.infer<typeof flipSamples>
+  bound: z.infer<typeof flipBound>
+}) => p.samples.lib === p.bound.lib && p.samples.rows.at(-1) === p.bound.row
+const boundError = { message: '翻转边界应指向最后一条参与判定的采样', path: ['bound'] }
 
-export const observationRecoveredPayload = z.strictObject({
-  key: observationKey,
-  crossed_seq: z.number().int().min(1).meta({ description: '对应那次越线事件的序号' }),
-  samples: flipSamples,
-  bound: flipBound,
-  observed_at: timestamp,
-  day: countedDay,
-  task: taskId
-    .optional()
-    .meta({ description: '同一分组里还没结束的任务；有它时同批后跟 task.observed' }),
-})
+export const observationCrossedPayload = z
+  .strictObject({
+    key: observationKey,
+    source: sourceId,
+    workspace: workspaceRef,
+    outcome: z.enum(['opened', 'attached']).meta({
+      description: 'opened 同批新开了任务；attached 加到同一分组里没结束的任务上',
+    }),
+    task: taskId,
+    n: ruleN,
+    samples: flipSamples,
+    bound: flipBound,
+    observed_at: timestamp,
+    day: countedDay,
+  })
+  .refine(matchesBound, boundError)
+  .refine((p) => p.samples.total === p.n, {
+    message: '参与判定的采样总数应等于 n',
+    path: ['samples', 'total'],
+  })
+
+export const observationRecoveredPayload = z
+  .strictObject({
+    key: observationKey,
+    crossed_seq: z.number().int().min(1).meta({ description: '对应那次越线事件的序号' }),
+    samples: flipSamples,
+    bound: flipBound,
+    observed_at: timestamp,
+    day: countedDay,
+    task: taskId
+      .optional()
+      .meta({ description: '同一分组里还没结束的任务；有它时同批后跟 task.observed' }),
+  })
+  .refine(matchesBound, boundError)
 
 export const taskObservedPayload = z.strictObject({
   task: taskId,
@@ -215,7 +234,16 @@ const ruleCount = z.strictObject({
 })
 
 export const reportAutomation = z.strictObject({
-  opened: z.array(z.strictObject({ role: principalId, rule: ruleId, task: taskId })),
+  opened: z.array(
+    z.strictObject({
+      role: principalId,
+      rule: ruleId,
+      task: taskId,
+      subject_key: observationKey.shape.subject_key
+        .optional()
+        .meta({ description: '数据规则开单时的对象摘要，日报只展示前六位' }),
+    }),
+  ),
   observations: count.meta({ description: '加到已有任务上的观察条数' }),
   limit_reached: z.array(ruleCount),
   misconfigured: z.array(ruleCount),
@@ -251,6 +279,7 @@ export const reportOther = z.strictObject({
 
 export const REPORT_ATTENTION_REASONS = [
   'gap',
+  'consecutive_unknown',
   'limit_reached',
   'misconfigured',
   'observation_limit',

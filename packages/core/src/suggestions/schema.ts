@@ -145,9 +145,11 @@ const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
 /** 建议的内容摘要（D13）：除编号、`digest` 与来源标记外的全部入账内容（已脱敏）的规范 JSON 的 SHA-256。 */
 export function suggestionDigest(
-  s: Omit<SuggestionCreated, 'id' | 'digest' | 'provenance'>,
+  s: Omit<SuggestionCreated, 'id' | 'digest' | 'provenance'> &
+    Partial<Pick<SuggestionCreated, 'id' | 'digest' | 'provenance'>>,
 ): string {
-  return sha256(canonicalJson(s))
+  const { id: _id, digest: _digest, provenance: _provenance, ...content } = s
+  return sha256(canonicalJson(content))
 }
 
 /** 执行人此刻的角色文件里进指纹的几项；`none` 表示不指派。 */

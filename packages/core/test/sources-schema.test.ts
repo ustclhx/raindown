@@ -239,6 +239,7 @@ describe('监测状态 sourceStatus（D7）', () => {
     status: StatusSample['status'],
     extra: Partial<StatusSample> = {},
   ): StatusSample => ({
+    row: 1,
     received_at: now - agoMs,
     expires_at: now + 86_400_000,
     workspace: 'ws/demo',
@@ -250,6 +251,11 @@ describe('监测状态 sourceStatus（D7）', () => {
   })
   const interval = 5 * 60_000
 
+  test('同毫秒按行号取最后一条，不依赖查询顺序', () => {
+    const rows = [s(0, 'ok', { row: 2 }), s(0, 'fail')]
+    expect(sourceStatus(rows, src, now).state).toBe('ok')
+    expect(sourceStatus(rows.reverse(), src, now).state).toBe('ok')
+  })
   test('四种状态逐行', () => {
     expect(sourceStatus([], src, now)).toEqual({ state: 'no_data' })
     expect(sourceStatus([s(60_000, 'ok')], src, now).state).toBe('ok')

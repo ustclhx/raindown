@@ -3,6 +3,7 @@ import {
   CHECKERS,
   checkDeliverableSpec,
   checkResult,
+  DATA_FIELD_HINT,
   DAY_COUNTED_EVENTS,
   decodeDataCursor,
   ENDPOINTS,
@@ -61,6 +62,7 @@ describe('11 种新事件的载荷（D17）', () => {
       'finished/unknown',
       'finished/pass',
     ])
+    expect(branches('observation.recovered')).toEqual(['with-task', 'without-task'])
     expect(branches('observation.crossed')).toEqual(['opened', 'attached'])
   })
 
@@ -125,12 +127,30 @@ describe('已有事件的扩展字段（D12、D14、D22）', () => {
         group: 'triage:triage-bot:site-down:0123456789abcdef',
         cond: '0123456789abcdef',
       },
-      review_of: { task: 't-20261221-080000-abc123', submission_id: 's-0123456789abcdef' },
       provenance: PROVENANCE,
-      suggestion: { id: 'sg-0123456789ab', fingerprint: 'a'.repeat(64) },
-      probe_snapshot: PROBE_SNAPSHOT,
     }
     expect(created.safeParse(full).success).toBe(true)
+    // 分别验证字段，不把本人批准与中枢建单拼到同一份样例里。写入者和同批关系由 1B 核对。
+    const review_of = { task: 't-20261221-080000-abc123', submission_id: 's-0123456789abcdef' }
+    expect(
+      created.safeParse({
+        ...full,
+        contract: { ...full.contract, deliverable: 'review', context: [`task:${review_of.task}`] },
+        automation: {
+          ...full.automation,
+          open: 'review',
+          group: `review:triage-bot:site-down:${review_of.task}:${review_of.submission_id}`,
+        },
+        review_of,
+      }).success,
+    ).toBe(true)
+    expect(
+      created.safeParse({
+        ...createdBase,
+        suggestion: { id: 'sg-0123456789ab', fingerprint: 'a'.repeat(64) },
+      }).success,
+    ).toBe(true)
+    expect(created.safeParse({ ...createdBase, probe_snapshot: PROBE_SNAPSHOT }).success).toBe(true)
     expect(created.safeParse(createdBase).success).toBe(true)
     expect(created.safeParse({ ...createdBase, readonly: false }).success).toBe(false)
     expect(
@@ -256,6 +276,29 @@ describe('17 个接口的预期表（D17）', () => {
     const cursor = encodeDataCursor({ lib: '0123456789abcdef', row: 42 })
     expect(decodeDataCursor(cursor)).toEqual({ lib: '0123456789abcdef', row: 42 })
     expect(decodeDataCursor('0123456789abcdef.0')).toBeNull()
+    expect(
+      P['data-query'].request.safeParse({ cursor: '0123456789abcdef.9999999999999999' }).success,
+    ).toBe(false)
+    const input = {
+      workspace: 'ws/demo',
+      kind: 'task',
+      task: { goal: '复核' },
+      why: '异常',
+      touches: ['code'],
+    }
+    expect(P['suggestions-create'].request.safeParse(input).success).toBe(true)
+    for (const bad of [
+      { touches: ['code', 'code'] },
+      { why: ' ' },
+      { task: { goal: 'a'.repeat(4001) } },
+    ])
+      expect(P['suggestions-create'].request.safeParse({ ...input, ...bad }).success).toBe(false)
+    expect(P['suggestions-show'].request.parse({ assignee: 'role:none' }).assignee).toBe(
+      'role:none',
+    )
+    expect(P['suggestions-reject'].request.safeParse({ reason: '😀'.repeat(2000) }).success).toBe(
+      true,
+    )
     expect(P['data-query'].request.parse({ cursor, limit: '50' }).limit).toBe(50)
     expect(P['data-query'].request.safeParse({ limit: '51' }).success).toBe(false)
     expect(P['data-query'].request.parse({}).limit).toBe(20)
@@ -293,6 +336,49 @@ describe('17 个接口的预期表（D17）', () => {
 
   test('实际响应样例：日报复用事件载荷、取证状态、探测结果', () => {
     const P = PENDING_ENDPOINTS
+    const ref = { lib: '0123456789abcdef', row: 1 }
+    const sample = {
+      ref,
+      received_at: '2026-12-21T08:00:00.000Z',
+      writer: 'user',
+      fields: [
+        { key: 0, value: false },
+        { key: 1, value: 7 },
+        { key: 2, value: [3] },
+      ],
+      text: [4, 5],
+    }
+    const query = {
+      source: 'feed',
+      samples: [
+        sample,
+        {
+          ref: { ...ref, row: 2 },
+          received_at: sample.received_at,
+          writer: 'hub',
+          status: 'unknown',
+          code: 'secret_missing',
+        },
+      ],
+      data: Array.from({ length: 6 }, (_, i) => ({ text: String(i), external: false })),
+      hint: DATA_FIELD_HINT,
+      next_cursor: null,
+    }
+    expect(P['data-query'].response.safeParse(query).success).toBe(true)
+    expect(
+      P['data-query'].response.safeParse({
+        ...query,
+        samples: [{ ...sample, fields: [{ key: 0, value: 'text' }] }],
+      }).success,
+    ).toBe(false)
+    expect(
+      P['sources-probe'].response.safeParse({
+        outcome: 'ok',
+        code: 'timeout',
+        duration_ms: 30,
+        ref,
+      }).success,
+    ).toBe(false)
     const report = VALID_PAYLOADS.find((f) => f.type === 'report.daily')?.payload
     expect(P['reports-daily'].response.safeParse({ report, stored: true }).success).toBe(true)
     expect(P['reports-daily'].response.safeParse({ report: null, stored: false }).success).toBe(

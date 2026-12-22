@@ -14,6 +14,7 @@ export const INTERRUPT_FACTOR = 2.5
 
 /** 算状态需要的一条采样的最少字段（时间都是毫秒）。 */
 export interface StatusSample {
+  row: number
   received_at: number
   expires_at: number
   workspace: string
@@ -61,7 +62,7 @@ export function sourceStatus(
 ): SourceState {
   const valid = samples
     .filter((s) => sampleCounts(s, source, nowMs))
-    .sort((a, b) => a.received_at - b.received_at)
+    .sort((a, b) => a.received_at - b.received_at || a.row - b.row)
   const last = valid.at(-1)
   if (!last) return { state: 'no_data' }
   const interval = expectedIntervalMs(source)

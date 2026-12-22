@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { ENDPOINTS, PENDING_ENDPOINTS } from '@raindown/core'
+import { boundActor, ENDPOINTS, EVENT_TYPES, PENDING_ENDPOINTS } from '@raindown/core'
 import {
   CALLER_LABELS,
   CALLERS,
@@ -62,6 +62,14 @@ test('预期表 17 行、每行九格；按范围放行的新接口恰好 6 个�
 })
 
 test('文档表只有已挂载的接口和能逐格比对的列：预期表的行与接入密钥一列都不出现', () => {
+  if (
+    ((EVENT_TYPES as readonly string[]).includes('observation.crossed') ||
+      !boundActor.safeParse(['key', 'tok_' + '0'.repeat(12)].join(':')).success) &&
+    PENDING_CALLERS.includes('key')
+  )
+    throw new Error(
+      '1B 已接入观察事件或保留接入密钥身份，请在 guard-harness 接入密钥并从 PENDING_CALLERS 移除 key，实际核对第九列并重新生成文档',
+    )
   expect(PENDING_CALLERS).toEqual(['key'])
   expect(LIVE_CALLERS).toEqual(CALLERS.filter((c) => c !== 'key'))
   const doc = renderGuardTable(ENDPOINTS)

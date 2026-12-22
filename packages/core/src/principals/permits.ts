@@ -140,7 +140,7 @@ export interface PermitSource {
 }
 
 /**
- * 查数据、列数据源（P5）：项目在范围、开了 `data_query`、外部的还要能读外部内容；否则与不存在相同。
+ * 查数据（P5）：项目在范围、开了 `data_query`、外部的还要能读外部内容；否则与不存在相同。
  * 本人不经这个函数（本人能查全部）。
  */
 export function sourceQueryAccess(role: PermitRole, source: PermitSource): 'ok' | 'not_found' {
@@ -168,6 +168,10 @@ export function sourceWriteAccess(
   if (source.origin === 'internal' && role.reads_external) return 'source_not_writable'
   return 'ok'
 }
+
+// 列表还要让只能写入的角色找得到目标。列出不代表可以读采样。
+export const sourceListVisible = (role: PermitRole, source: PermitSource): boolean =>
+  sourceQueryAccess(role, source) === 'ok' || sourceWriteAccess(role, source) === 'ok'
 
 /**
  * 登记数据源时一个写入者合不合格（D2 跨文件检查、P6、P7）：不合格返回说明（`invalid_data_source`）。

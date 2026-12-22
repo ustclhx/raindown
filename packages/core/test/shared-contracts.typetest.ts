@@ -178,13 +178,13 @@ export const oldTool: string = CAPABILITY_TOOLS.task_propose.tool
 // ---------- 加成员却漏写分派：过不了类型检查 ----------
 
 // @ts-expect-error 建议加了 kind 却没在 FINGERPRINT_PARTS 里写它的指纹内容
-FINGERPRINT_PARTS satisfies { [K in SuggestionKind | 'kb_diff']: unknown }
+FINGERPRINT_PARTS satisfies { [K in SuggestionKind | '__missing__']: unknown }
 // @ts-expect-error 能力加了一项却没在 CAPABILITY_CLASS 里归类
-CAPABILITY_CLASS satisfies Record<Capability | 'kb_propose', CapabilityClass>
+CAPABILITY_CLASS satisfies Record<Capability | '__missing__', CapabilityClass>
 // @ts-expect-error 能力加了一项却没写工具说明
-CAPABILITY_TOOLS satisfies Record<Capability | 'kb_propose', { tool: string; description: string }>
+CAPABILITY_TOOLS satisfies Record<Capability | '__missing__', { tool: string; description: string }>
 // @ts-expect-error 来源种类加了一项却没在 VIA_ID 里写编号格式
-VIA_ID satisfies Record<ProvenanceViaKind | 'kb', z.ZodType<string>>
+VIA_ID satisfies Record<ProvenanceViaKind | '__missing__', z.ZodType<string>>
 
 // ---------- 故意违规的夹具：改了已有成员的形状，守卫报错 ----------
 

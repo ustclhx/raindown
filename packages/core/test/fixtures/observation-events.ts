@@ -69,7 +69,7 @@ export const VALID_PAYLOADS: readonly PayloadFixture[] = [
       workspace: 'ws/demo',
       outcome: 'attached',
       task: TASK,
-      n: 3,
+      n: 12,
       samples: { lib: LIB, rows: [44, 45, 46, 47, 48, 49, 50, 51, 52, 53], total: 12 },
       bound: { ...BOUND, row: 53 },
       observed_at: AT,
@@ -87,6 +87,18 @@ export const VALID_PAYLOADS: readonly PayloadFixture[] = [
       observed_at: AT,
       day: DAY,
       task: TASK,
+    },
+  },
+  {
+    type: 'observation.recovered',
+    branch: 'without-task',
+    payload: {
+      key: KEY,
+      crossed_seq: 120,
+      samples: { lib: LIB, rows: [44, 45, 46], total: 3 },
+      bound: { ...BOUND, row: 46 },
+      observed_at: AT,
+      day: DAY,
     },
   },
   {
@@ -277,17 +289,19 @@ export const VALID_PAYLOADS: readonly PayloadFixture[] = [
           kind: 'push',
           pushed: counts(40, 2, 0),
           expected: 48,
-          unknown_reasons: [{ code: 'local_network', count: 1 }],
+          unknown_reasons: [],
           gaps: [{ from: '2026-12-20T10:00:00.000Z', to: '2026-12-20T12:00:00.000Z' }],
           insufficient: true,
         },
       ],
       automation: {
-        opened: [{ role: 'triage-bot', rule: 'site-down', task: TASK }],
+        opened: [
+          { role: 'triage-bot', rule: 'site-down', task: TASK, subject_key: KEY.subject_key },
+        ],
         observations: 4,
         limit_reached: [{ role: 'triage-bot', rule: 'site-down', count: 1 }],
         misconfigured: [{ role: 'reviewer', rule: 'audit', count: 1 }],
-        observation_limit: [{ role: 'triage-bot', rule: 'site-down', count: 2 }],
+        observation_limit: [{ role: 'triage-bot', rule: 'site-down', count: 1 }],
       },
       tasks: { created: 3, done: 2, failed: [TASK2] },
       waiting: { verifying: 1, questions: 1, suggestions: 2, unclaimed: 1 },
@@ -466,6 +480,37 @@ export const MISSING_FIELD: readonly PayloadFixture[] = [
 
 /** 跨分支串字段：每一份都是某个合法分支加上（或换成）另一个分支才有的字段。 */
 export const CROSS_BRANCH: readonly PayloadFixture[] = [
+  {
+    type: 'observation.crossed',
+    branch: '参与条数不等于 n',
+    payload: { ...valid('observation.crossed', 'opened'), n: 2 },
+  },
+  {
+    type: 'observation.crossed',
+    branch: '行号重复',
+    payload: {
+      ...valid('observation.crossed', 'opened'),
+      samples: { ...SAMPLES, rows: [41, 41, 43] },
+    },
+  },
+  {
+    type: 'observation.crossed',
+    branch: '不足十条却漏列',
+    payload: { ...valid('observation.crossed', 'opened'), samples: { ...SAMPLES, rows: [42, 43] } },
+  },
+  {
+    type: 'observation.crossed',
+    branch: '边界错库',
+    payload: {
+      ...valid('observation.crossed', 'opened'),
+      bound: { ...BOUND, lib: '1234567890abcdef' },
+    },
+  },
+  {
+    type: 'observation.crossed',
+    branch: '边界不是最后一行',
+    payload: { ...valid('observation.crossed', 'opened'), bound: { ...BOUND, row: 42 } },
+  },
   // automation.fired：三种触发各自的 target、结果、planned_at、task、detail_code 不能互串。
   {
     type: 'automation.fired',

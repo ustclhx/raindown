@@ -18,6 +18,7 @@ test('HTTP 状态：每个码都按 PROTOCOL_ERRORS 给出，不落进按类别�
 })
 
 test('网页文字：网页上可能出现的每个码都有专门的说明；只回给角色的码单独列出，两处不重叠', () => {
+  expect([...ROLE_ONLY_CODES]).toEqual(['too_many_suggestions'])
   const missing = OBSERVATION_ERROR_CODES.filter(
     (code) =>
       !(ROLE_ONLY_CODES as readonly string[]).includes(code) &&
