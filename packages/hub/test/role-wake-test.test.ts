@@ -182,7 +182,7 @@ describe('试一次叫醒：只回方式、结果码、用时和排查提示', (
       'secret_missing',
     ])
     expect(missing.body.data.hint.startsWith('鉴权引用的密钥取不到')).toBe(true)
-    expect(invalid.body.data.hint.startsWith('鉴权引用的密钥值不能放进请求头')).toBe(true)
+    expect(invalid.body.data.hint.startsWith('鉴权引用的密钥值含换行')).toBe(true)
     expect(missing.body.data.hint === invalid.body.data.hint).toBe(false)
     expect(ok200.received.length).toBe(before)
     expect(leaks(missing.text)).toEqual(NO_LEAKS)

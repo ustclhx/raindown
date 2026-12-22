@@ -7,6 +7,7 @@ import {
   roleSessionToolNames,
 } from '@raindown/core'
 import { sha256Hex } from '../src/index.ts'
+import { webWording } from '../src/ui/wording.tsx'
 import { REGISTERED } from './delivery-fixtures.ts'
 import { issueOnPage, type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
 
@@ -37,12 +38,12 @@ const configBlocks = (html: string): string[] => {
     unescapeHtml(m[1] as string),
   )
 }
-/** 代码块后面的说明条目（解开 HTML 实体）。 */
+/** 代码块后面的说明条目（解开 HTML 实体；网页把成对反引号画成 <code>，这里还原成反引号再比）。 */
 const configNotes = (html: string): string[] => {
   const start = html.indexOf('class="config-notes"')
   if (start < 0) return []
   return [...html.slice(start, html.indexOf('</ul>', start)).matchAll(/<li>([\s\S]*?)<\/li>/g)].map(
-    (m) => unescapeHtml(m[1] as string),
+    (m) => unescapeHtml((m[1] as string).replace(/<\/?code>/g, '`')),
   )
 }
 /** 切换工具的链接（解开 HTML 实体）。 */
@@ -67,7 +68,7 @@ const rendered = (e: UiEnv, tool: AgentTool, file: string, service = 'raindown')
 const expected = (e: UiEnv, tool: AgentTool, file: string, service = 'raindown') =>
   rendered(e, tool, file, service).blocks.map((b) => b.text)
 const expectedNotes = (e: UiEnv, tool: AgentTool, file: string, service = 'raindown') =>
-  rendered(e, tool, file, service).notes
+  rendered(e, tool, file, service).notes.map(webWording)
 
 /** 签发一份，返回编号、明文、凭据文件与结果页"下一步"的链接。 */
 async function issued(e: UiEnv, note: string) {

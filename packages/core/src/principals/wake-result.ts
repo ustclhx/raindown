@@ -91,11 +91,11 @@ export function wakeTestHint(
   if (result === 'ok') {
     return method === 'url'
       ? '地址回了成功。之后有活时，中枢会按这个地址通知它'
-      : '命令以退出码 0 结束。之后有活时，中枢会运行这条命令通知它'
+      : '命令正常结束。之后有活时，中枢会运行这条命令通知它'
   }
   if (result === 'secret_missing') {
     return secretReason === 'invalid'
-      ? '鉴权引用的密钥值不能放进请求头（含换行、首尾空白或非 ASCII 字符），这次没有发送：请用 raindown secrets set 重新存一个干净的值'
+      ? '鉴权引用的密钥值含换行、首尾空白，或者英文字母、数字、常见符号以外的字符（比如中文），不能放进请求头，这次没有发送：请用 raindown secrets set 重新存一个干净的值'
       : '鉴权引用的密钥取不到，这次没有发送：请用 raindown secrets set 存好这个路径的值，再用 raindown hub status 确认没有缺失'
   }
   if (result === 'redirect_refused') {
@@ -128,4 +128,37 @@ export function wakeTestHint(
     return `命令被信号 ${signal[1]} 结束：请在本机终端直接运行这条命令，看它为什么被结束`
   }
   return '这次叫醒没有成功'
+}
+
+/**
+ * 叫醒结果码的一句人话（网页上显示，结果码本身只放在属性里）。类型允许的每一种写法都有对应；
+ * 认不出的写法原样返回。
+ */
+export function wakeResultPhrase(result: string): string {
+  switch (result) {
+    case 'ok':
+      return '成功'
+    case 'redirect_refused':
+      return '对方要求跳转到别处，没有跟过去'
+    case 'timeout':
+      return '等回应超时'
+    case 'unreachable':
+      return '连不上这个地址'
+    case 'secret_missing':
+      return '取不到密钥，没有发出'
+    case 'spawn_failed':
+      return '程序启动不了'
+    case 'skipped':
+      return '已无需通知，没有发出'
+  }
+  const http = /^http_(\d{3})$/.exec(result)
+  if (http) {
+    const code = http[1]
+    if (code === '401' || code === '403') return `对方拒绝访问 ${code}`
+    return code?.startsWith('5') ? `对方返回错误 ${code}` : `对方返回 ${code}`
+  }
+  const exit = /^exit_(\d+)$/.exec(result)
+  if (exit) return `命令出错结束（退出码 ${exit[1]}）`
+  if (/^signal_\w+$/.test(result)) return '命令被中止'
+  return result
 }

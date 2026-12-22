@@ -99,7 +99,7 @@ export function parseWakeUrl(raw: string): { ok: true; url: URL } | { ok: false;
   if (url.username !== '' || url.password !== '') {
     return { ok: false, message: '地址里不能带用户名或密码；需要鉴权请用 authorization 引用' }
   }
-  if (raw.includes('#')) return { ok: false, message: '地址里不能带片段（# 之后的部分）' }
+  if (raw.includes('#')) return { ok: false, message: '地址里不能带 # 和它后面的内容' }
   return { ok: true, url }
 }
 
@@ -122,13 +122,19 @@ function commandProblems(
   command.forEach((item, i) => {
     const bytes = utf8Bytes(item)
     if (bytes < 1 || bytes > WAKE_COMMAND_ITEM_MAX_BYTES) {
-      out.push({ path: [i], message: `每一项要 1–${WAKE_COMMAND_ITEM_MAX_BYTES} 字节` })
+      out.push({
+        path: [i],
+        message:
+          i === 0
+            ? `程序路径不能为空，最长 ${WAKE_COMMAND_ITEM_MAX_BYTES} 字节`
+            : `每个参数不能为空，最长 ${WAKE_COMMAND_ITEM_MAX_BYTES} 字节（大约 170 个汉字）`,
+      })
     } else if (/[\0\n\r]/.test(item)) {
-      out.push({ path: [i], message: '不能含空字符或换行' })
+      out.push({ path: [i], message: '不能含换行或空字符' })
     }
   })
   if (command[0] !== undefined && !command[0].startsWith('/')) {
-    out.push({ path: [0], message: '第一项是要运行的程序，必须写绝对路径（以 / 开头）' })
+    out.push({ path: [0], message: '要运行的程序必须写以 / 开头的完整路径' })
   }
   const total = command.reduce((sum, item) => sum + utf8Bytes(item), 0)
   if (total > WAKE_COMMAND_TOTAL_MAX_BYTES) {
@@ -194,7 +200,7 @@ export const principalWake = z
       } else if (url && url.protocol !== 'https:' && !isNumericLoopbackHost(url)) {
         issue(
           ['authorization'],
-          '带鉴权时地址必须是 https，或主机是数字回环地址（127.0.0.0/8、[::1]）；localhost 等主机名不算',
+          '带密钥时，地址必须是 https:// 开头；如果用 http://，必须是 127.0.0.1 这样的本机数字地址（localhost 不行）',
         )
       }
     }

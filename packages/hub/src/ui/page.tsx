@@ -22,6 +22,8 @@ export interface UiItem {
   goal?: string
   /** 上报的推荐选项标签；回复仍使用原标签。 */
   recommended?: string
+  /** 没人来领条目：任务编号、指给的角色，以及角色此刻还在不在（不在时角色页打不开）。 */
+  pick?: { task_id: string; role: string; role_exists: boolean; role_name: string }
 }
 
 export interface BoardModel {
@@ -101,8 +103,11 @@ function relativeTime(iso: string, now: number): string {
 }
 
 /** 绝对时间（年月日时分）：给截止时间这类可能在将来的时刻用，"多久以前"只用于过去的时刻。 */
-export const AbsoluteTime: FC<{ iso: string }> = ({ iso }) => (
-  <time datetime={iso}>{absoluteTime(iso)}</time>
+export const AbsoluteTime: FC<{ iso: string; seconds?: boolean }> = ({ iso, seconds }) => (
+  <time datetime={iso}>
+    {absoluteTime(iso)}
+    {seconds ? `:${pad(new Date(iso).getSeconds())}` : ''}
+  </time>
 )
 
 export const Time: FC<{ iso: string; now: number }> = ({ iso, now }) => (
@@ -111,12 +116,15 @@ export const Time: FC<{ iso: string; now: number }> = ({ iso, now }) => (
   </time>
 )
 
+/** 卡片左上角的标签：任务来的按原因，其余按来源。 */
+const tagOf = (item: InboxItemView): string =>
+  item.source === 'task' && item.reason
+    ? (REASON_LABEL[item.reason] ?? item.reason)
+    : (SOURCE_LABEL[item.source] ?? item.source)
+
 const Meta: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
   const { item } = entry
-  const tag =
-    item.source === 'task' && item.reason
-      ? (REASON_LABEL[item.reason] ?? item.reason)
-      : (SOURCE_LABEL[item.source] ?? item.source)
+  const tag = tagOf(item)
   return (
     <div class="meta">
       {item.workspace ? <span class="ws">{item.workspace}</span> : null}
@@ -139,10 +147,61 @@ const Snippet: FC<{ text: string }> = ({ text }) => {
   )
 }
 
+/**
+ * 正文里的"来源：…"一行给推送和接口用；和卡片标签说的是同一件事时（没人来领、领取到期），网页上不再重复。
+ * 卡住的条目写的是谁上报的（worker 上报、从终端推断），标签里没有，照常显示。
+ */
+const webBody = (body: string, tag: string): string =>
+  body
+    .split('\n')
+    .filter((line) => line !== `来源：${tag}`)
+    .join('\n')
+
+/**
+ * 没人来领条目的正文（D15）：角色页那一行换成可点的链接，链接文字用角色名字；
+ * 角色已被删除时去掉"如果还在"那句和角色页一行，改说角色已经删除。链接按账本事实生成。
+ */
+const PickBody: FC<{ body: string; pick: NonNullable<UiItem['pick']> }> = ({ body, pick }) => {
+  const roleHref = `/ui/roles/${encodeURIComponent(pick.role)}#wake`
+  // 与任务页的叫法一致：有名字时写"角色 名字（标识）"。
+  const roleLabel =
+    pick.role_name !== pick.role ? `角色 ${pick.role_name}（${pick.role}）` : `角色 ${pick.role}`
+  const lines: Child[] = []
+  for (const text of body.split('\n')) {
+    if (text.startsWith('想调整它怎么收通知')) {
+      if (!pick.role_exists) continue
+      lines.push(
+        <>
+          想调整它怎么收通知、等多久，去
+          <a href={roleHref} data-pick-link="role">
+            {roleLabel}的角色页
+          </a>
+          。
+        </>,
+      )
+    } else if (text.startsWith('任务仍在待领；这个角色如果还在') && !pick.role_exists) {
+      lines.push(
+        <span data-pick-role-gone>任务仍在待领。角色 {pick.role} 已经删除，不会再来领了。</span>,
+      )
+    } else lines.push(text)
+  }
+  return (
+    <>
+      {lines.map((line, i) => (
+        <>
+          {i > 0 ? '\n' : ''}
+          {line}
+        </>
+      ))}
+    </>
+  )
+}
+
 export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
   const { item } = entry
   const actions: InboxAction[] = [...item.actions, 'dismiss']
   const replyable = item.actions.includes('reply')
+  const body = webBody(entry.body, tagOf(item))
   return (
     <article
       class={`card lvl-${item.level}`}
@@ -153,7 +212,11 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
     >
       <Meta entry={entry} now={now} />
       <h3 class="title">{entry.title}</h3>
-      {entry.body ? <div class="body">{entry.body}</div> : null}
+      {body ? (
+        <div class={entry.pick ? 'body pick-body' : 'body'}>
+          {entry.pick ? <PickBody body={body} pick={entry.pick} /> : body}
+        </div>
+      ) : null}
       {entry.snippet ? <Snippet text={entry.snippet} /> : null}
       {item.source === 'task' && item.reason === 'claim_expired' && item.task_id ? (
         <p class="handoff-link">
@@ -181,7 +244,16 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
           </textarea>
         </details>
       ) : null}
-      <div class={item.actions.length === 0 ? 'actions only-dismiss' : 'actions'}>
+      <div class={item.actions.length === 0 && !entry.pick ? 'actions only-dismiss' : 'actions'}>
+        {entry.pick ? (
+          <a
+            class="btn primary"
+            href={`/ui/tasks/${encodeURIComponent(entry.pick.task_id)}`}
+            data-pick-link="task"
+          >
+            去任务页处理
+          </a>
+        ) : null}
         {actions.map((a) => (
           <button
             type="button"

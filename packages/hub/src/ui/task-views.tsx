@@ -135,9 +135,13 @@ export interface BoardCard {
   kind: 'delivery' | 'managed'
   status: TaskView['status']
   stage: TaskStage | null
+  /** 阶段的补充说明（待领且通知后没人来领时有）；没有为 null。 */
+  note: string | null
   column: BoardColumn
   /** 交付任务为领取人；托管任务为节点与执行器；没有时为 null。 */
   who: string | null
+  /** 还没人领、但指给了角色的交付任务指给谁；其余为 null。 */
+  assignee: string | null
   updated_at: string
 }
 
@@ -184,7 +188,9 @@ const TaskCard: FC<{ card: BoardCard; now: number }> = ({ card, now }) => (
       <span class="tag">{KIND_LABEL[card.kind]}</span>
       <span class="stage">
         {card.stage ? TASK_STAGE_LABELS[card.stage] : STATUS_LABEL[card.status]}
+        {card.note ? `（${card.note}）` : ''}
       </span>
+      {card.assignee ? <span class="who">指给 {card.assignee}</span> : null}
       {card.who ? (
         <span class="who">
           {card.kind === 'delivery' ? '领取人 ' : ''}
@@ -290,7 +296,17 @@ export interface NewTaskModel {
   workspaces: string[]
   /** 合法的约定：名字、标题与版本。 */
   deliverables: { name: string; title: string; version: string }[]
-  values: { workspace: string; goal: string; deliverable: string; context: string; parent: string }
+  values: {
+    workspace: string
+    goal: string
+    deliverable: string
+    context: string
+    parent: string
+    /** 指给谁：角色标识；不指定为空。 */
+    assignee: string
+  }
+  /** "指给谁"的候选：按项目列出能进这个项目的角色，登记了叫醒方式的标“已设为收通知”。 */
+  assignees: { workspace: string; roles: { id: string; name: string; notified: boolean }[] }[]
   /** 每次渲染新生成的幂等键：重复提交同一张表单只建一张任务。 */
   key: string
   error?: PageError | null
@@ -331,6 +347,44 @@ const Choice: FC<{
           原来选的{what}「{selected}」现在不可用，请重新选择
         </p>
       ) : null}
+    </>
+  )
+}
+
+/**
+ * 指给谁（可不选）：按项目分组列出能进那个项目的角色，登记了叫醒方式的标"已设为收通知"。
+ * 选了不在所选项目里的角色时，由建任务服务拒绝并说明原因。脚本在场时只显示所选项目的那一组。
+ */
+const AssigneeChoice: FC<{ model: NewTaskModel }> = ({ model }) => {
+  const chosen = model.values.assignee
+  const listed = model.assignees.some((g) => g.roles.some((r) => r.id === chosen))
+  return (
+    <>
+      <label for="nt-assignee">指给谁（可不选）</label>
+      <select id="nt-assignee" name="assignee" data-assignee>
+        <option value="" selected={chosen === ''}>
+          不指定：能进这个项目的角色都能领，不通知谁
+        </option>
+        {chosen !== '' && !listed ? (
+          <option value={chosen} selected>
+            角色 {chosen}（现在不可用）
+          </option>
+        ) : null}
+        {model.assignees.map((g) => (
+          <optgroup label={`项目 ${g.workspace} 里的角色`} data-workspace={g.workspace}>
+            {g.roles.map((r) => (
+              <option value={r.id} selected={r.id === chosen}>
+                {r.name && r.name !== r.id ? `${r.name}（${r.id}）` : r.id}
+                {r.notified ? ' · 已设为收通知' : ''}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+      <p class="help">
+        指给一个角色后，只有它和你本人能领。标“已设为收通知”的，建好后 Raindown
+        会尝试通知它；其余的（自己来）要它自己来查。
+      </p>
     </>
   )
 }
@@ -383,6 +437,7 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
               selected={v.deliverable}
               submitted={model.submitted === true}
             />
+            <AssigneeChoice model={model} />
             <label for="nt-context">参考资料（一行一条，可不填）</label>
             <textarea
               id="nt-context"
@@ -399,6 +454,8 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
             </button>
           </form>
         </main>
+        {/* 同源外部脚本：按所选项目过滤"指给谁"。前半段的收件箱刷新在这一页找不到看板，直接退出。 */}
+        <script src="/ui/static/app.js" defer />
       </body>
     </Shell>
   )
@@ -465,6 +522,18 @@ export interface HandoffModel {
 export interface TaskPageModel {
   task: TaskView
   stage: TaskStage | null
+  /** 阶段的补充说明（core 的 taskStageNote）；没有为 null。 */
+  stage_note: string | null
+  /** 这一轮通知后没人来领（D13）：入队时记下的角色、起算时间和等待时长；不是这种情况为 null。 */
+  overdue: {
+    role: string
+    queued_at: string
+    pickup_minutes: number
+    /** 角色此刻还在（角色页打得开）。 */
+    role_exists: boolean
+  } | null
+  /** 这一轮由角色建单、仍在首轮待领时，建单的角色标识（D8）；其余为 null。 */
+  role_created: string | null
   claims: ClaimView[]
   submissions: SubmissionView[]
   /** 谁处理、谁交的、谁签收（中枢给的三行事实）；托管任务为 null。 */
@@ -823,7 +892,7 @@ const expiredBlock = (model: TaskPageModel) => model.blocked?.reason === 'claim_
 /** 操作区的标题：直接说当前这一步。 */
 function actionsTitle(model: TaskPageModel): string | null {
   const { task } = model
-  if (expiredBlock(model)) return '安排这张任务'
+  if (expiredBlock(model) || model.overdue) return '安排这张任务'
   if (task.status === 'queued') return '领取'
   if (task.status === 'blocked') return '回答问题'
   if (model.pending) return '验收'
@@ -874,7 +943,7 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
   const canReassign = h.modes.includes('reassign')
   return (
     <div class="handoff" id="handoff" data-section="handoff">
-      <h3>{queued ? (assigned ? '改派给某个角色' : '指给某个角色') : '换手'}</h3>
+      <h3>{queued ? (assigned ? '转给某个角色' : '指给某个角色') : '换手'}</h3>
       {h.previous?.role ? (
         <p class="previous" data-previous-call>
           上一位是{h.previous.label}。
@@ -935,7 +1004,7 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
           h.roles.length > 0 ? (
             <>
               <label for="f-handoff-to">
-                {queued ? (assigned ? '改派给哪个角色' : '指给哪个角色') : '转给哪个角色'}
+                {queued ? (assigned ? '转给哪个角色' : '指给哪个角色') : '转给哪个角色'}
               </label>
               <select id="f-handoff-to" name="to">
                 <option value="" selected={!h.roles.some((r) => r.id === h.to)}>
@@ -963,7 +1032,7 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
           ) : null}
           {canReassign && h.roles.length > 0 ? (
             <button type="submit" name="mode" value="reassign" class="btn secondary">
-              {queued ? (assigned ? '改派给所选角色' : '指给所选角色') : '转给所选角色'}
+              {queued ? (assigned ? '转给所选角色' : '指给所选角色') : '转给所选角色'}
             </button>
           ) : null}
           {h.modes.includes('release') ? (
@@ -1106,6 +1175,7 @@ const Contract: FC<{ model: TaskPageModel }> = ({ model }) => {
         <dt>状态</dt>
         <dd data-status={task.status}>
           {model.stage ? TASK_STAGE_LABELS[model.stage] : STATUS_LABEL[task.status]}
+          {model.stage_note ? `（${model.stage_note}）` : ''}
         </dd>
         {c.kind === 'delivery' ? (
           <>
@@ -1234,6 +1304,45 @@ const Blocked: FC<{ info: BlockedInfo | null; dueAt: string | null }> = ({ info,
     )
   ) : null
 
+/**
+ * 通知后没人来领（D13）：任务仍在待领，指给的角色之后来领照样能领；使用者可以转给别人、自己领或取消。
+ * 角色已删除时角色页打不开，不给它的链接。
+ */
+const PickupOverdue: FC<{ model: TaskPageModel }> = ({ model }) => {
+  const o = model.overdue
+  if (!o) return null
+  const who = personLabel(`role:${o.role}`, model.names)
+  return (
+    // 看板"去处理"的定位落在这里：先看到为什么等你安排，再看下面的操作。
+    <section class="blocked expired" id="actions" data-section="pickup-overdue">
+      <h2>通知后没人来领，等你安排</h2>
+      {o.role_exists ? (
+        <p>
+          这张任务指给了{who}，从 <AbsoluteTime iso={o.queued_at} /> 进入待领时起，已经等了至少{' '}
+          {o.pickup_minutes} 分钟，一直没人来领。任务仍在待领；{who}
+          只要配置正常、凭据有效、还能进这个项目，之后来领照样能领。
+        </p>
+      ) : (
+        <p>
+          这张任务原来指给了角色 {o.role}，从 <AbsoluteTime iso={o.queued_at} />{' '}
+          进入待领时起，已经等了至少 {o.pickup_minutes}{' '}
+          分钟，一直没人来领。这个角色已经删除，不会再来领了，别的角色也领不到。
+        </p>
+      )}
+      <p>
+        请在下面把它转给别的角色，或者点“领取”自己接手；不需要了也可以取消。
+        {o.role_exists ? (
+          <>
+            {' '}
+            想调整它怎么收通知、等多久，去
+            <a href={`/ui/roles/${encodeURIComponent(o.role)}#wake`}>{who}的角色页</a>。
+          </>
+        ) : null}
+      </p>
+    </section>
+  )
+}
+
 const CLAIM_END_LABEL: Record<ClaimEndReason, string> = {
   done: '已完成',
   failed: '任务失败',
@@ -1329,6 +1438,13 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
           <Contract model={model} />
           <RecordRows model={model} />
           <Blocked info={model.blocked} dueAt={model.claims.at(-1)?.due_at ?? null} />
+          <PickupOverdue model={model} />
+          {model.role_created ? (
+            <p class="page-notice" role="status" data-role-created={model.role_created}>
+              这张任务是{personLabel(`role:${model.role_created}`, model.names)}
+              建的，不是你本人建的：Raindown 不会通知指给的角色，到时间没人领也不会转给你。
+            </p>
+          ) : null}
           {delivery ? (
             reviewFirst ? (
               <>
@@ -1339,7 +1455,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
               </>
             ) : (
               <>
-                <Actions model={model} anchor />
+                <Actions model={model} anchor={model.overdue === null} />
                 <Deliverable task={task} />
                 <Claims model={model} />
                 <Submissions model={model} anchor={false} />

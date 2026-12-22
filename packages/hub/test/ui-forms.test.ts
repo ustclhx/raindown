@@ -280,7 +280,7 @@ describe('表单转换', () => {
     expect(e.store.taskSubmissions(task.id)).toHaveLength(0)
   })
 
-  test('重复项：控制字段取第一项，文本字段重复被拒且提示在字段旁，证据重复各算一条', async () => {
+  test('重复项：控制字段重复整张表单被拒，文本字段重复被拒且提示在字段旁，证据重复各算一条', async () => {
     const e = await setup()
     writeDeliverable(e, 'scored', scored)
     const task = await e.create({ deliverable: 'scored' })
@@ -296,10 +296,29 @@ describe('表单转换', () => {
     expect(fieldHtml(dupText.html, 'note')).toContain('「说明」应填写文本')
     expect(e.store.taskSubmissions(task.id)).toHaveLength(0)
 
+    // 领取编号、防重键、结论各自重复：不按出现顺序挑一个，整张表单拒绝，不交结果单。
+    const dupStatus: number[] = []
+    for (const dup of [
+      { _claim: [form._claim, 'c-0000000000000000'] },
+      { _key: [form._key, 'web-other'] },
+      { _summary: ['第一份结论', '第二份结论'] },
+    ]) {
+      const res = await e.post(`/ui/tasks/${task.id}/submit`, {
+        _claim: form._claim,
+        _key: form._key,
+        _summary: '第一份结论',
+        'field.refs': ['commit:abc1234', 'path:docs/a.md'],
+        ...dup,
+      })
+      dupStatus.push(res.status)
+    }
+    expect(dupStatus).toEqual([400, 400, 400])
+    expect(e.store.taskSubmissions(task.id)).toHaveLength(0)
+
     const r = await e.post(`/ui/tasks/${task.id}/submit`, {
-      _claim: [form._claim, 'c-0000000000000000'],
-      _key: [form._key, 'web-other'],
-      _summary: ['第一份结论', '第二份结论'],
+      _claim: form._claim,
+      _key: form._key,
+      _summary: '第一份结论',
       'field.refs': ['commit:abc1234', 'path:docs/a.md'],
     })
     expect(r.status).toBe(303)

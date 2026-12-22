@@ -199,15 +199,17 @@ export function pickBody(p: {
     p.pickup_minutes,
     Math.floor((Date.parse(p.overdue_at) - Date.parse(p.queued_at)) / 60_000),
   )
+  // 设定的等待时长与实际等了多久不同（比如中枢停过一阵）时才写出设定值。
+  const planned = waited === p.pickup_minutes ? '' : `（设定的等待时长是 ${p.pickup_minutes} 分钟）`
   return clipText(
     [
+      // 第一行与其他条目一样写来源，推送和接口照常带着；网页上不显示这一行。
       '来源：没人来领',
-      `这张任务入队时指给了角色${p.role}，从${localMinute(p.queued_at)}起等了${waited}分钟（入队时定的等待时长是${p.pickup_minutes}分钟），一直没人来领。`,
+      `这张任务指给了角色 ${p.role}，从 ${localMinute(p.queued_at)} 进入待领时起等了 ${waited} 分钟${planned}，一直没人来领。`,
       // 等待期间角色可能已被删除或撤掉凭据，这里不读角色文件，所以只说"如果还在、还有权限"。
       '任务仍在待领；这个角色如果还在、还有权限，之后来领照样能领。',
-      '你可以在任务页把它转给别的角色，或者点"领取"自己接手；不需要了也可以取消。',
-      `任务页：/ui/tasks/${encodeURIComponent(p.task_id)}`,
-      `角色页（角色还在时）：/ui/roles/${encodeURIComponent(p.role)}　想调整它怎么收通知、等多久，去这里。`,
+      '你可以在任务页转给别的角色、点“领取”自己接手，或者取消。',
+      `想调整它怎么收通知、等多久，去角色页：/ui/roles/${encodeURIComponent(p.role)}`,
       '有人接手、任务取消或重新放回待领之后，这条提醒会自动关闭。',
     ].join('\n'),
     INBOX_BODY_MAX,

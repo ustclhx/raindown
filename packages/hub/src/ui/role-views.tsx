@@ -1,17 +1,29 @@
 /** @jsxImportSource hono/jsx */
-import type {
-  AffectedGroup,
-  AffectedTasksView,
-  AgentConfig,
-  AgentTool,
-  PrincipalKind,
-  RoleCredentialView,
-  ShowRoleTrialData,
-  TrialCapability,
+import {
+  type AffectedGroup,
+  type AffectedTasksView,
+  AGENT_TOOLS,
+  type AgentConfig,
+  type AgentConnect,
+  NETWORK_AGENT_TOOLS,
+  type NetworkAgentTool,
+  PICKUP_MINUTES_DEFAULT,
+  PICKUP_MINUTES_MAX,
+  PICKUP_MINUTES_MIN,
+  type PrincipalKind,
+  type RoleCredentialView,
+  type RoleWakeView,
+  type ShowRoleTrialData,
+  type TrialCapability,
+  type TrialWakeView,
+  WAKE_COMMAND_ARGS_MAX,
+  type WakeRecentRecord,
+  wakeResultPhrase,
 } from '@raindown/core'
 import type { FC } from 'hono/jsx'
 import { AbsoluteTime, Shell, Time } from './page.tsx'
 import { ErrorBanner, type PageError, STATUS_LABEL, TopBar, taskHref } from './task-views.tsx'
+import { WebText } from './wording.tsx'
 
 /**
  * 角色页、接入向导、签发结果页与试单页的模板（add-role-claims 第 10A 节，D14、D15）。
@@ -30,10 +42,11 @@ export const KIND_TEXT: Record<PrincipalKind, string> = {
 }
 const CAPABILITY_TEXT: Record<string, string> = { task_create: '建交付任务' }
 
-const TOOL_TEXT: Record<AgentTool, string> = {
+const TOOL_TEXT: Record<NetworkAgentTool, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
   agy: 'Antigravity',
+  generic: '其他 bot（通用说明）',
 }
 
 /** 同一系统用户的说明（D14，PRD §11.2）：向导与角色详情页都写。 */
@@ -200,7 +213,7 @@ export const AffectedGroups: FC<{ affected: AffectedTasksView }> = ({ affected }
       <h2>操作当时需要安排的任务</h2>
       <p>
         Raindown
-        不会自动放回或改派这些任务。这份清单不会随刷新更新。请到任务页查看当前状态，再决定是否换手。
+        不会自动放回这些任务，也不会自动转给别的角色。这份清单不会随刷新更新。请到任务页查看当前状态，再决定是否换手。
       </p>
       {affected.map((g) => (
         <div class="affected-group" data-group={g.group}>
@@ -224,7 +237,7 @@ export const AffectedGroups: FC<{ affected: AffectedTasksView }> = ({ affected }
                 </span>
                 {g.actions.includes('change_assignee') ? (
                   <a class="btn small secondary" href={`${taskHref(t.id)}#handoff`}>
-                    去任务页改派
+                    去任务页转给别的角色
                   </a>
                 ) : g.actions.length > 0 ? (
                   <a class="btn small secondary" href={`${taskHref(t.id)}#handoff`}>
@@ -343,7 +356,7 @@ export interface WizardModel {
   problems: FieldProblems
 }
 
-const STEPS = ['基本设置', '预览', '凭据与配置', '跑试单', '看结果'] as const
+const STEPS = ['基本设置', '预览', '凭据与连法', '叫醒方式', '跑试单', '看结果'] as const
 
 const Steps: FC<{ current: number }> = ({ current }) => (
   <ol class="wizard-steps" data-wizard-step={String(current)}>
@@ -388,7 +401,20 @@ export const WizardPage: FC<{ model: WizardModel }> = ({ model }) => (
 
 /** 刚完成的操作的结果（成功后 303 回详情页时显示一次）。 */
 export type RoleResult =
-  | { kind: 'edited'; affected: AffectedTasksView }
+  | {
+      kind: 'edited'
+      affected: AffectedTasksView
+      /** 这次提交改了叫醒方式（选了"保持不变"以外的一项）。 */
+      wakeChanged: boolean
+    }
+  | {
+      kind: 'wake_test'
+      method: 'url' | 'command'
+      result: string
+      duration_ms: number
+      /** 一句排查提示（core 的 wakeTestHint，页面上把"中枢"写成 Raindown）。 */
+      hint: string
+    }
   | {
       kind: 'revoked'
       credential: string
@@ -407,7 +433,11 @@ export interface PreviewModel {
 }
 
 export interface ConfigModel {
-  tool: AgentTool
+  /** 连法：本机连接，或经网络入口。 */
+  connect: AgentConnect
+  /** 网络入口地址（`http://127.0.0.1:<端口>/v1/mcp`）；端口未知时为 null。 */
+  url: string | null
+  tool: NetworkAgentTool
   /** 输入框里回填的服务名（遮蔽后）。 */
   service: string
   /** 切换工具时带上的服务名：只带合法且不是缺省的。 */
@@ -461,9 +491,39 @@ export interface RoleDetailModel {
   revokeRetry: RevokeRetry | null
   preview: PreviewModel | null
   config: ConfigModel
+  /** 叫醒方式；角色文件有问题时为 null（不显示这一步）。 */
+  wake: WakeModel | null
   trial: TrialModel
   result: RoleResult | null
   now: number
+}
+
+/** 叫醒方式引用的密钥此刻取不取得到（只看这个角色的引用，读的是本人视图的 wake_secrets）。 */
+export type WakeSecretState =
+  | { state: 'not_initialized'; path: string }
+  | { state: 'missing'; path: string }
+  | { state: 'load_failed'; path: string }
+
+/** 改叫醒方式的表单：五种选项，输入框一律不预填；提交失败时只回填这次填写、且不像密钥的内容。 */
+export interface WakeFormValues {
+  mode: string
+  url: string
+  auth_kind: string
+  auth: string
+  command: string
+  args: string[]
+  pickup_minutes: string
+}
+
+export interface WakeModel {
+  /** 现在的叫醒设置（只读展示）；自己来为 null。 */
+  current: RoleWakeView | null
+  secret: WakeSecretState | null
+  /** 最近的叫醒记录（按时间先后，最多 20 条）。 */
+  recent: WakeRecentRecord[]
+  form: WakeFormValues
+  /** 表单旁的问题（服务按字段报的，已换成表单上的叫法）。 */
+  problems: string[]
 }
 
 const CredentialList: FC<{ model: RoleDetailModel }> = ({ model }) => (
@@ -548,7 +608,12 @@ const minutesText = (ms: number) =>
   ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} 秒` : `${Math.round(ms / 60_000)} 分钟`
 
 /** 一轮试单的结果：四步、所用凭据、服务用时、只点亮实测通过的能力。 */
-export const TrialResult: FC<{ trial: ShowRoleTrialData; now: number }> = ({ trial, now }) => {
+export const TrialResult: FC<{
+  trial: ShowRoleTrialData
+  now: number
+  /** 单独打开的试单结果页上、角色还在时的角色页地址；角色页里嵌的结果不给。 */
+  roleLink?: string | null
+}> = ({ trial, now, roleLink = null }) => {
   const ended = trialEnded(trial)
   return (
     <div class="trial-result" data-trial-run={trial.run_id}>
@@ -606,6 +671,7 @@ export const TrialResult: FC<{ trial: ShowRoleTrialData; now: number }> = ({ tri
           </li>
         ))}
       </ul>
+      <TrialWake wake={trial.wake} trialAt={trial.created_at} roleLink={roleLink} />
       {ended ? null : (
         <p class="fine">以上是打开页面这一刻的情况，不会自动更新。要看最新的，请刷新。</p>
       )}
@@ -613,27 +679,188 @@ export const TrialResult: FC<{ trial: ShowRoleTrialData; now: number }> = ({ tri
   )
 }
 
+const TRIAL_WAKE_METHOD = { url: '调用地址', command: '运行本机命令' } as const
+/** 没有真的对外发出的两种结果：取不到鉴权密钥、补发前核对已无需通知。 */
+const NOT_SENT = new Set(['secret_missing', 'skipped'])
+
+/**
+ * 试单里的叫醒情况（D16，与命令行 `describeTrialWake` 同一套分支：五步判定、六种显示状态）。
+ * 成功时的观察只比较"开始发送叫醒"与"领取"的先后，领取可以早于叫醒的结果返回；它不说明对方已读到通知，
+ * 也不证明领取是通知引起的。只有方式、时间和结果码，没有地址、命令和对方的响应。
+ */
+const TrialWake: FC<{ wake: TrialWakeView; trialAt: string; roleLink: string | null }> = ({
+  wake,
+  trialAt,
+  roleLink,
+}) => {
+  // 只在单独打开的试单结果页、角色还在时把"角色页"做成链接。
+  const rolePage = roleLink ? <a href={`${roleLink}#wake`}>角色页</a> : '角色页'
+  const body = (() => {
+    switch (wake.state) {
+      case 'not_applicable':
+        return <p>不适用：这个角色是自己来的，Raindown 不通知它。</p>
+      case 'not_woken':
+        return (
+          <p>
+            这次试单没有叫醒：试单开始时这个角色还是“自己来”。你现在已经改成收通知（
+            {TRIAL_WAKE_METHOD[wake.method]}），下一轮试单才会通知它。
+          </p>
+        )
+      case 'no_record':
+        return (
+          <p>
+            没有这次的叫醒记录（之后又叫醒过很多次、改过叫醒设置，或者 Raindown
+            重启过）。想看叫醒能不能用，请在{rolePage}点“试一次叫醒”，或者重跑试单。
+          </p>
+        )
+      case 'in_progress':
+        return (
+          <p>
+            叫醒还在进行（{TRIAL_WAKE_METHOD[wake.method]}，开始发送于{' '}
+            <AbsoluteTime iso={wake.started_at} />
+            ）。
+          </p>
+        )
+      case 'failed':
+        return (
+          <p>
+            叫醒没成功：{wakeResultPhrase(wake.result)}（{TRIAL_WAKE_METHOD[wake.method]}，
+            {NOT_SENT.has(wake.result) ? '开始尝试于' : '开始发送于'}{' '}
+            <AbsoluteTime iso={wake.started_at} />
+            ，用时 {durationText(wake.duration_ms)}）。到{rolePage}点“试一次叫醒”可以看到排查提示。
+          </p>
+        )
+      case 'succeeded': {
+        const returned = Date.parse(wake.started_at) + wake.duration_ms
+        // 四个时刻按先后排：试单开始、开始发送叫醒、叫醒的结果返回、它来领取（还没领就没有这一项）。
+        const order = [
+          { at: Date.parse(trialAt), text: '试单开始' },
+          { at: Date.parse(wake.started_at), text: '开始发送叫醒' },
+          { at: returned, text: '叫醒的结果返回' },
+          ...(wake.claimed_at ? [{ at: Date.parse(wake.claimed_at), text: '它来领取' }] : []),
+        ]
+          .map((x, i) => ({ ...x, i }))
+          .sort((a, b) => a.at - b.at || a.i - b.i)
+        return (
+          <>
+            <p>
+              叫醒成功（{TRIAL_WAKE_METHOD[wake.method]}，开始发送于{' '}
+              <AbsoluteTime iso={wake.started_at} seconds />
+              ，用时 {durationText(wake.duration_ms)}）。
+            </p>
+            <p data-wake-lit={wake.lit ? 'true' : 'false'}>
+              叫醒成功，领取晚于开始发送：
+              {wake.lit ? (
+                <>
+                  是（领取于 <AbsoluteTime iso={wake.claimed_at ?? ''} seconds />）
+                </>
+              ) : wake.claimed_at === null ? (
+                '还没有领取'
+              ) : (
+                <>
+                  否（领取于 <AbsoluteTime iso={wake.claimed_at} seconds />
+                  ，不晚于开始发送的时间）
+                </>
+              )}
+            </p>
+            {wake.claimed_at ? (
+              <p class="help" data-wake-order>
+                先后：{order.map((x) => x.text).join(' → ')}
+              </p>
+            ) : null}
+            <p class="fine">
+              这一项只比较开始发送叫醒的时间和领取的时间：不说明对方已经读到通知，也不证明领取是通知引起的。
+            </p>
+          </>
+        )
+      }
+    }
+  })()
+  return (
+    <div class="trial-wake" data-trial-wake={wake.state}>
+      <h3>叫醒情况</h3>
+      {body}
+    </div>
+  )
+}
+
 const configHref = (
   id: string,
-  tool: AgentTool,
+  connect: AgentConnect,
+  tool: NetworkAgentTool,
   credential: string | null,
   service: string | null,
 ) =>
-  `${roleHref(id)}?tool=${tool}${credential !== null ? `&credential=${encodeURIComponent(credential)}` : ''}${service ? `&service=${encodeURIComponent(service)}` : ''}#config`
+  `${roleHref(id)}?${connect === 'network' ? 'connect=network&' : ''}tool=${tool}${credential !== null ? `&credential=${encodeURIComponent(credential)}` : ''}${service ? `&service=${encodeURIComponent(service)}` : ''}#config`
+
+/** 私有网络转发的说明（D5）：网络入口只监听本机，别处的 bot 要连，按它自己架转发。 */
+export const PRIVATE_NETWORK_DOC =
+  'https://github.com/ustclhx/raindown/blob/main/docs/private-network.md'
+
+const CONNECT_TEXT: Record<AgentConnect, string> = {
+  local: '本机连接',
+  network: '网络入口',
+}
+
+/** 选了网络入口时的使用边界（D16，PRD §11.2）。 */
+const NetworkNotice: FC<{ url: string | null }> = ({ url }) => (
+  <div class="notice" data-section="network-notice">
+    <p>
+      网络入口地址：
+      {url ? <code class="wrap">{url}</code> : '（Raindown 还没启动好，暂时给不出地址）'}
+    </p>
+    <ul>
+      <li>凭据会放在 bot 所在的机器上，那台机器上的程序都能读到它。</li>
+      <li>撤销凭据立即生效；但那台机器上已经开始的运行，Raindown 停不下来。</li>
+      <li>
+        这个入口只能从这台电脑访问。别的机器上的 bot 要连进来，请按
+        <a href={PRIVATE_NETWORK_DOC}>私有网络说明</a>
+        自己搭一条只在私有网络里能访问的连接；不要把它开放到公网。
+      </li>
+    </ul>
+  </div>
+)
 
 const ConfigSection: FC<{ model: RoleDetailModel }> = ({ model }) => {
   const cfg = model.config
+  const tools: readonly NetworkAgentTool[] =
+    cfg.connect === 'network' ? NETWORK_AGENT_TOOLS : AGENT_TOOLS
   return (
-    <section class="config" id="config" data-section="config">
-      <h2>复制工具的配置</h2>
-      <nav class="layout-switch" aria-label="选工具">
-        {(['claude', 'codex', 'agy'] as const).map((t) => (
+    <section class="config" id="config" data-section="config" data-connect={cfg.connect}>
+      <h2>③ 连法：复制工具的配置</h2>
+      <p>先选它怎么连进来，再选工具。</p>
+      <nav class="layout-switch" aria-label="选连法">
+        {(['local', 'network'] as const).map((k) => (
           <a
-            href={configHref(model.id, t, cfg.link_credential, cfg.link_service)}
+            href={configHref(
+              model.id,
+              k,
+              k === 'local' && cfg.tool === 'generic' ? 'claude' : cfg.tool,
+              cfg.link_credential,
+              cfg.link_service,
+            )}
+            data-connect={k}
+            aria-current={k === cfg.connect ? 'true' : undefined}
+          >
+            {CONNECT_TEXT[k]}
+          </a>
+        ))}
+      </nav>
+      <p class="help">
+        {cfg.connect === 'local'
+          ? '本机连接：工具和 Raindown 在同一台电脑上，工具自己启动一个本机程序连进来。'
+          : '网络入口：工具按地址连进来，适合聊天软件里的机器人这类不能自己启动本机程序的工具。'}
+      </p>
+      {cfg.connect === 'network' ? <NetworkNotice url={cfg.url} /> : null}
+      <nav class="layout-switch" aria-label="选工具">
+        {tools.map((t) => (
+          <a
+            href={configHref(model.id, cfg.connect, t, cfg.link_credential, cfg.link_service)}
             data-tool={t}
             aria-current={t === cfg.tool ? 'true' : undefined}
           >
             {TOOL_TEXT[t]}
+            {cfg.connect === 'network' && t === 'agy' ? '（未实测）' : ''}
           </a>
         ))}
       </nav>
@@ -642,6 +869,9 @@ const ConfigSection: FC<{ model: RoleDetailModel }> = ({ model }) => {
       ) : (
         <>
           <form method="get" action={roleHref(model.id)} class="task-form" data-form="config">
+            {cfg.connect === 'network' ? (
+              <input type="hidden" name="connect" value="network" />
+            ) : null}
             <input type="hidden" name="tool" value={cfg.tool} />
             <label for="cfg-credential">用哪份凭据</label>
             <select id="cfg-credential" name="credential" required>
@@ -656,8 +886,15 @@ const ConfigSection: FC<{ model: RoleDetailModel }> = ({ model }) => {
                 </option>
               ))}
             </select>
-            <label for="cfg-service">服务名（同一个工具里接多个角色时换一个）</label>
-            <input id="cfg-service" name="service" value={cfg.service} maxlength={16} />
+            {cfg.tool === 'generic' ? (
+              // 通用说明不用服务名：不显示输入框，值照常带着，切回别的工具不丢。
+              <input type="hidden" name="service" value={cfg.service} />
+            ) : (
+              <>
+                <label for="cfg-service">服务名（同一个工具里接多个角色时换一个）</label>
+                <input id="cfg-service" name="service" value={cfg.service} maxlength={16} />
+              </>
+            )}
             <button type="submit" class="btn small secondary">
               更新下面的配置
             </button>
@@ -671,15 +908,38 @@ const ConfigSection: FC<{ model: RoleDetailModel }> = ({ model }) => {
             <div class="config-blocks" data-config-tool={cfg.result.tool}>
               {cfg.result.blocks.map((b) => (
                 <div class="config-block">
-                  <h3>{b.title}</h3>
+                  <h3>
+                    <WebText text={b.title} />
+                  </h3>
                   <pre class="cmd">{b.text}</pre>
                 </div>
               ))}
               <ul class="config-notes">
                 {cfg.result.notes.map((n) => (
-                  <li>{n}</li>
+                  <li>
+                    <WebText text={n} />
+                  </li>
                 ))}
               </ul>
+              {(cfg.result.steps ?? []).map((st) => (
+                <div class="config-steps" data-config-steps>
+                  <h3>
+                    <WebText text={st.title} />
+                  </h3>
+                  {st.intro ? (
+                    <p>
+                      <WebText text={st.intro} />
+                    </p>
+                  ) : null}
+                  <ol>
+                    {st.steps.map((x) => (
+                      <li>
+                        <WebText text={x} />
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              ))}
               <p class="fine">
                 这里只是生成文字，Raindown 不会改任何工具的配置文件，请自己复制过去。
               </p>
@@ -691,15 +951,371 @@ const ConfigSection: FC<{ model: RoleDetailModel }> = ({ model }) => {
   )
 }
 
+// ---------- 叫醒方式（add-bot-access D7、D12） ----------
+
+const WAKE_METHOD_TEXT = { url: '调用地址', command: '运行本机命令' } as const
+
+/** 用时：不到 1 秒写毫秒，否则写到 0.1 秒。 */
+export const durationText = (ms: number) =>
+  ms < 1000 ? `${ms} 毫秒` : `${(ms / 1000).toFixed(1)} 秒`
+
+/** 等待时长的说法统一为"从任务进入待领时起"。 */
+const pickupText = (minutes: number) =>
+  `从任务进入待领时起，${minutes} 分钟没人来领，就转给你安排。`
+
+/** 现在的叫醒设置（只读）。地址、命令、鉴权引用只在这个本人看的页面上出现，密钥值从不出现。 */
+const WakeCurrent: FC<{ wake: RoleWakeView | null }> = ({ wake }) =>
+  wake === null ? (
+    <p data-wake-current="self">
+      现在是<strong>自己来</strong>：有活时 Raindown 不通知它，由它自己来查、来领。
+    </p>
+  ) : 'url' in wake ? (
+    <dl data-wake-current="url">
+      <dt>方式</dt>
+      <dd>收通知：有活时 Raindown 调用这个地址</dd>
+      <dt>地址</dt>
+      <dd>
+        <code class="wrap">{wake.url}</code>
+      </dd>
+      <dt>密钥</dt>
+      <dd>
+        {wake.authorization ? (
+          <>
+            带密钥（取 <code class="wrap">{wake.authorization}</code> 里存的值）
+          </>
+        ) : (
+          '不带密钥'
+        )}
+      </dd>
+      <dt>没人来领</dt>
+      <dd>{pickupText(wake.pickup_minutes)}</dd>
+    </dl>
+  ) : (
+    <dl data-wake-current="command">
+      <dt>方式</dt>
+      <dd>收通知：有活时 Raindown 在这台电脑上以你的身份运行这条命令</dd>
+      <dt>程序</dt>
+      <dd>
+        <code class="wrap">{wake.command[0]}</code>
+      </dd>
+      {wake.command.length > 1 ? (
+        <>
+          <dt>参数</dt>
+          <dd>
+            <ol class="wake-args">
+              {wake.command.slice(1).map((a) => (
+                <li>
+                  <code class="wrap">{a}</code>
+                </li>
+              ))}
+            </ol>
+          </dd>
+        </>
+      ) : null}
+      <dt>没人来领</dt>
+      <dd>{pickupText(wake.pickup_minutes)}</dd>
+    </dl>
+  )
+
+/** 密钥此刻取不到时的提示（只说存放位置，不说值）。 */
+const WakeSecretWarning: FC<{ secret: WakeSecretState }> = ({ secret }) => (
+  <div class="page-error" role="alert" data-wake-secret={secret.state}>
+    {secret.state === 'load_failed' ? (
+      <p>
+        密钥库上次没能读出来。密钥位置 <code class="wrap">secret://{secret.path}</code>{' '}
+        现在用的是上一次成功读出的值；请在终端运行 <code>raindown doctor</code> 查看原因。
+      </p>
+    ) : (
+      <p>
+        密钥位置 <code class="wrap">secret://{secret.path}</code> 现在取不到值
+        {secret.state === 'not_initialized' ? '（密钥库还没有建立）' : ''}
+        ：有活时 Raindown 不会发出通知，它收不到。请在终端运行{' '}
+        <code class="wrap">raindown secrets set {secret.path}</code> 存好。
+      </p>
+    )}
+  </div>
+)
+
+/** 最近记录里的结果：结果码本身只放在属性上，可见文字用一句人话。 */
+const resultText = (r: string | null) =>
+  r === null
+    ? '还在进行'
+    : r === 'ok'
+      ? '成功'
+      : NOT_SENT.has(r)
+        ? wakeResultPhrase(r)
+        : `没成功：${wakeResultPhrase(r)}`
+
+/** 最近的叫醒（最新的在上面）。只有方式、结果码、用时和触发它的任务，没有对方的响应。 */
+const WakeRecent: FC<{ recent: WakeRecentRecord[]; now: number }> = ({ recent, now }) => (
+  <>
+    <h3>最近的叫醒</h3>
+    {recent.length === 0 ? (
+      <p class="empty-note">还没有叫醒记录。</p>
+    ) : (
+      <ul class="wake-recent">
+        {[...recent].reverse().map((r) => (
+          <li data-wake-record data-trigger={r.trigger} data-result={r.result ?? 'running'}>
+            <Time iso={r.started_at} now={now} /> ·{' '}
+            {r.trigger === 'test' ? '试一次' : '有活时自动通知'} · {WAKE_METHOD_TEXT[r.method]} ·{' '}
+            {resultText(r.result)}
+            {r.duration_ms === null ? '' : ` · 用时 ${durationText(r.duration_ms)}`}
+            {r.triggers.length > 0 ? (
+              <>
+                {' '}
+                · 任务{' '}
+                {r.triggers.map((t, i) => (
+                  <>
+                    {i > 0 ? '、' : ''}
+                    <a href={taskHref(t.task_id)}>{t.task_id}</a>
+                  </>
+                ))}
+                {r.more_triggers > 0 ? ` 等另外 ${r.more_triggers} 张` : ''}
+              </>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    )}
+    <p class="fine">只保留最近 20 次，Raindown 重启后清空。</p>
+  </>
+)
+
+/** 试一次叫醒的结果（操作当时的结果，刷新不会再试）。不能只凭"请求成功"写成对方已收到。 */
+const WakeTestResultNotice: FC<{ r: Extract<RoleResult, { kind: 'wake_test' }> }> = ({ r }) => {
+  const method = WAKE_METHOD_TEXT[r.method]
+  if (r.result === 'ok') {
+    const what = r.method === 'url' ? '对方的地址回了成功' : '命令正常结束'
+    return (
+      <div class="page-notice" role="status" data-wake-test="ok" data-result="ok">
+        <p>
+          试了一次叫醒（{method}）：{what}，用时 {durationText(r.duration_ms)}。
+        </p>
+        <p>这只说明{what}，不说明 bot 已经读到通知、会来领任务。要确认它真的会来，请跑一次试单。</p>
+      </div>
+    )
+  }
+  return (
+    <div class="page-error" role="alert" data-wake-test={r.result} data-result={r.result}>
+      <p>
+        {NOT_SENT.has(r.result)
+          ? `试了一次叫醒（${method}）：没有发出，${r.result === 'secret_missing' ? '取不到密钥' : '已无需通知'}。`
+          : `试了一次叫醒（${method}）：没成功，${wakeResultPhrase(r.result)}，用时 ${durationText(r.duration_ms)}。`}
+      </p>
+      <p>{r.hint}。</p>
+    </div>
+  )
+}
+
+const WAKE_MODES = [
+  ['keep', '保持不变'],
+  ['self', '自己来：不通知它，由它自己来查、来领'],
+  ['url', '收通知：调用一个地址'],
+  ['command', '收通知：在这台电脑上运行一条命令'],
+  ['minutes', '只改等待时长'],
+] as const
+
+/** 参数默认显示前几格，其余收进"更多参数"。 */
+const WAKE_ARGS_SHOWN = 4
+
+/** 改叫醒方式的表单：经 `form` 属性并进第 ① 步的角色修改表单，一起提交到同一个修改入口。 */
+const WakeForm: FC<{ form: WakeFormValues; problems: string[]; selfNow: boolean }> = ({
+  form,
+  problems,
+  selfNow,
+}) => {
+  const f = 'role-edit'
+  const args = Array.from({ length: WAKE_COMMAND_ARGS_MAX }, (_, i) => form.args[i] ?? '')
+  const argInput = (a: string, i: number) => (
+    <input
+      name="wake_arg"
+      form={f}
+      value={a}
+      aria-label={`第 ${i + 1} 个参数`}
+      placeholder={`第 ${i + 1} 个参数`}
+    />
+  )
+  // 现在是自己来时没有原来的目标，不给"只改等待时长"（直接提交照常被服务拒绝）。
+  const modes = WAKE_MODES.filter(([value]) => !(selfNow && value === 'minutes'))
+  return (
+    <div class="task-form wake-form" data-form="wake">
+      <Problems list={problems} />
+      <fieldset class="form-field" data-field="wake_mode">
+        <legend>改成</legend>
+        {modes.map(([value, text]) => (
+          <label for={`w-mode-${value}`}>
+            <input
+              type="radio"
+              id={`w-mode-${value}`}
+              name="wake_mode"
+              value={value}
+              form={f}
+              checked={form.mode === value}
+            />
+            {text}
+          </label>
+        ))}
+      </fieldset>
+      <div class="wake-fields" data-wake-fields="url">
+        <label for="w-url">地址</label>
+        <input id="w-url" name="wake_url" form={f} value={form.url} placeholder="https://" />
+        <fieldset class="form-field" data-field="wake_auth">
+          <legend>密钥（必选一项）</legend>
+          <label for="w-auth-none">
+            <input
+              type="radio"
+              id="w-auth-none"
+              name="wake_auth_kind"
+              value="none"
+              form={f}
+              checked={form.auth_kind === 'none'}
+            />
+            不带密钥
+          </label>
+          <label for="w-auth-secret">
+            <input
+              type="radio"
+              id="w-auth-secret"
+              name="wake_auth_kind"
+              value="secret"
+              form={f}
+              checked={form.auth_kind === 'secret'}
+            />
+            带密钥
+          </label>
+        </fieldset>
+        <div class="wake-secret-field" data-wake-secret-field>
+          <label for="w-auth">密钥存放的位置</label>
+          <input
+            id="w-auth"
+            name="wake_auth"
+            form={f}
+            value={form.auth}
+            placeholder="secret://bots/hook"
+          />
+          <p class="help">
+            这里只填密钥存放的位置（secret:// 开头，例如
+            secret://bots/hook），不填密钥本身：先在终端运行{' '}
+            <code>raindown secrets set bots/hook</code>（换成你的位置，不带 secret://）把值存好。
+          </p>
+          <p class="help">
+            带密钥时，地址必须是 https:// 开头；如果用 http://，必须是 127.0.0.1
+            这样的本机数字地址（localhost 不行）。
+          </p>
+        </div>
+      </div>
+      <div class="wake-fields danger-zone" data-wake-fields="command">
+        <p class="danger-note">
+          只登记你信任的程序：它会以你的身份在这台电脑上运行，你能做的它都能做。能改角色文件的程序，也能让
+          Raindown 替你运行任意命令，所以不要让 AI 工具能写 Raindown 的数据目录。
+        </p>
+        <label for="w-command">程序（以 / 开头的完整路径）</label>
+        <input
+          id="w-command"
+          name="wake_command"
+          form={f}
+          value={form.command}
+          placeholder="/usr/local/bin/notify-bot"
+        />
+        <fieldset class="form-field" data-field="wake_arg">
+          <legend>参数（可不填，每格一个，最多 {WAKE_COMMAND_ARGS_MAX} 个，原样交给程序）</legend>
+          <div class="wake-arg-list">
+            {args.slice(0, WAKE_ARGS_SHOWN).map((a, i) => argInput(a, i))}
+          </div>
+          <details
+            class="sample wake-more-args"
+            open={args.slice(WAKE_ARGS_SHOWN).some((a) => a !== '') ? true : undefined}
+          >
+            <summary>
+              更多参数（第 {WAKE_ARGS_SHOWN + 1}–{WAKE_COMMAND_ARGS_MAX} 个）
+            </summary>
+            <div class="wake-arg-list">
+              {args.slice(WAKE_ARGS_SHOWN).map((a, i) => argInput(a, i + WAKE_ARGS_SHOWN))}
+            </div>
+          </details>
+        </fieldset>
+        <p class="help">不要把密钥写进程序路径或参数，让程序自己从安全的位置读取。</p>
+      </div>
+      <div class="wake-fields" data-wake-fields="minutes">
+        <label for="w-minutes">等多久转给你（分钟）</label>
+        <input
+          id="w-minutes"
+          name="pickup_minutes"
+          form={f}
+          type="text"
+          inputmode="numeric"
+          value={form.pickup_minutes}
+        />
+        <p class="help">
+          从任务进入待领时起，这么久没人来领，就转给你安排（任务仍在待领，它之后来领照样能领）。填{' '}
+          {PICKUP_MINUTES_MIN} 到 {PICKUP_MINUTES_MAX}{' '}
+          的整数；选“只改等待时长”时必填，改地址或命令时不填就沿用原来的，原来没有就是{' '}
+          {PICKUP_MINUTES_DEFAULT} 分钟。
+        </p>
+      </div>
+      <button type="submit" class="btn primary" form={f}>
+        保存叫醒方式
+      </button>
+    </div>
+  )
+}
+
+const WakeSection: FC<{ model: RoleDetailModel; wake: WakeModel }> = ({ model, wake }) => {
+  const tested = model.result?.kind === 'wake_test' ? model.result : null
+  const saved = model.result?.kind === 'edited' && model.result.wakeChanged
+  return (
+    <section class="wake" id="wake" data-section="wake">
+      <h2>④ 叫醒方式</h2>
+      <p>
+        有活时要不要通知它。bot
+        不在这台电脑上，或者不会自己来查任务，就选“收通知”；会自己来查的，选“自己来”。你本人把任务指给它（新建、重试或放回）时，才会通知它并开始计时；角色建的任务，在你本人重试或放回之前不通知，到时间没人领也不会转给你。你把任务转给它、回答它的提问或退回它的结果单时，也会通知它。
+      </p>
+      {saved ? (
+        <p class="page-notice" role="status" data-wake-saved>
+          叫醒方式已保存。之后发通知时使用新设置，已在等待的任务不重新计时。
+        </p>
+      ) : null}
+      {tested ? <WakeTestResultNotice r={tested} /> : null}
+      <h3>现在的设置</h3>
+      <WakeCurrent wake={wake.current} />
+      {wake.secret ? <WakeSecretWarning secret={wake.secret} /> : null}
+      {wake.current ? (
+        <form
+          method="post"
+          action={`${roleHref(model.id)}/wake-test`}
+          enctype="multipart/form-data"
+          class="task-form"
+          data-form="wake-test"
+        >
+          <p class="help">
+            按现在的设置马上通知它一次，完成后告诉你结果和用时。不会建任务；不显示命令的输出，也不显示对方返回的内容。
+          </p>
+          <button type="submit" class="btn secondary">
+            试一次叫醒
+          </button>
+        </form>
+      ) : null}
+      <WakeRecent recent={wake.recent} now={model.now} />
+      <h3>修改叫醒方式</h3>
+      <p class="help">
+        选“调用一个地址”或“运行一条命令”时，输入框不会带出原来的内容，请把这次要保存的填全；等待时长不填就沿用原来的。新的等待时长只对之后进入待领的任务生效，已经在等的任务按原来的时长计时。
+      </p>
+      <WakeForm form={wake.form} problems={wake.problems} selfNow={wake.current === null} />
+    </section>
+  )
+}
+
 /**
  * 向导高亮的一步，按这个顺序取第一个成立的：
- * 已有结束的试单结果→5（即使地址里指定了配置，也以它为准）；地址里带了凭据参数、即指定了要看哪份配置→3
- * （手选旧编号、无效编号、空串都算，不表示刚签发过）；至少有一份未撤销的凭据→4；否则→3。
+ * 已有结束的试单结果→6（即使地址里指定了配置，也以它为准）；地址里带了凭据参数、即指定了要看哪份配置→3
+ * （手选旧编号、无效编号、空串都算，不表示刚签发过）；有还没结束的试单→5；至少有一份未撤销的凭据→4
+ * （选叫醒方式；自己来的角色可以跳过）；否则→3。
  */
 const currentStep = (model: RoleDetailModel): number => {
   const latest = model.trial.latest
-  if (latest && trialEnded(latest)) return 5
+  if (latest && trialEnded(latest)) return 6
   if (model.config.asked) return 3
+  if (latest) return 5
   return model.credentials.some((c) => !c.revoked_at) ? 4 : 3
 }
 
@@ -711,7 +1327,17 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
       <body>
         <TopBar current="roles" />
         <main class="task-page role-page" data-role-id={model.id}>
-          <ErrorBanner error={model.revokeRetry ? null : model.error} />
+          {model.error && !model.revokeRetry && (model.wake?.problems.length ?? 0) > 0 ? (
+            // 叫醒表单被拒：页顶只说去哪儿看，具体的红字在"④ 叫醒方式"里。
+            <div class="page-error" role="alert" data-error-code={model.error.code}>
+              <p>
+                叫醒方式有一项没填对，还没有保存。请到<a href="#wake">“④ 叫醒方式”</a>
+                看红字提示。
+              </p>
+            </div>
+          ) : (
+            <ErrorBanner error={model.revokeRetry ? null : model.error} />
+          )}
           {model.revokeRetry ? (
             <div class="page-error" role="alert" data-revoke-retry={model.revokeRetry.credential}>
               <p>
@@ -760,7 +1386,14 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
               已保存。{PERMISSION_NOTE}
             </p>
           ) : null}
-          {model.result ? <AffectedGroups affected={model.result.affected} /> : null}
+          {model.result && model.result.kind !== 'wake_test' ? (
+            <AffectedGroups affected={model.result.affected} />
+          ) : null}
+          {model.result?.kind === 'wake_test' ? (
+            <p class="page-notice" role="status" data-wake-tested>
+              试了一次叫醒，<a href="#wake">结果在“④ 叫醒方式”里</a>。
+            </p>
+          ) : null}
           <h1>{title}</h1>
           <p class="sid">
             角色标识 <code>{model.id}</code>
@@ -785,6 +1418,7 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
               action={roleHref(model.id)}
               enctype="multipart/form-data"
               class="task-form"
+              id="role-edit"
               data-form="role-edit"
             >
               <RoleFields
@@ -870,8 +1504,10 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
 
           {model.problems.length === 0 ? <ConfigSection model={model} /> : null}
 
+          {model.wake ? <WakeSection model={model} wake={model.wake} /> : null}
+
           <section class="trials" data-section="trials">
-            <h2>④ 跑试单、⑤ 看结果</h2>
+            <h2>⑤ 跑试单、⑥ 看结果</h2>
             <p>
               试单会建两张任务：一张指给它，一张故意不让它看。看它能不能领取、查看、被拒绝、交结果；领取和交结果要用同一份凭据。只有实测通过的能力，才会写“实测通过”。
             </p>
@@ -1076,7 +1712,7 @@ export const TrialPage: FC<{
               </pre>
             </>
           ) : null}
-          <TrialResult trial={trial} now={now} />
+          <TrialResult trial={trial} now={now} roleLink={roleFound ? roleHref(id) : null} />
           <p>
             {ended || mustRerun ? (
               <>

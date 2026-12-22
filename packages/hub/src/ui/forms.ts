@@ -30,6 +30,14 @@ export const newFormKey = (): string => `web-${randomUUID()}`
 /** 表单里的一项：只接受文字，同名多项按出现顺序保留。 */
 export type FormValues = Map<string, string[]>
 
+/**
+ * 全站网页表单里允许同名出现多次的项（多选框、参数格子）。其余的项只能出现一次：
+ * 重复时整张表单按不合法拒绝，不由出现顺序替人决定取哪一个。新增多值项时在这里登记。
+ * 结果单的字段（`field.` 开头）不在此列：重复是否合法由交付服务按字段类型判定。
+ */
+export const MULTI_VALUE_FIELDS: ReadonlySet<string> = new Set(['workspaces', 'can', 'wake_arg'])
+const mayRepeat = (name: string) => MULTI_VALUE_FIELDS.has(name) || name.startsWith(FIELD_PREFIX)
+
 /** 超过硬上限：错误码与 JSON 接口一致（`invalid_arguments`），路由按 `TOO_LARGE` 标记返回 413。 */
 export const TOO_LARGE = 'too_large'
 const tooLarge = (max: number) =>
@@ -94,6 +102,7 @@ export async function readLimitedForm(
   for (const [name, value] of entries) {
     if (++parts > maxParts || typeof value !== 'string') return badForm()
     const list = values.get(name) ?? []
+    if (list.length > 0 && !mayRepeat(name)) return badForm()
     // 浏览器提交多行文本时换行是 CRLF，统一成 LF，与命令行交的内容一致。
     list.push(value.replace(/\r\n?/g, '\n'))
     values.set(name, list)
@@ -101,7 +110,7 @@ export async function readLimitedForm(
   return ok(values)
 }
 
-/** 取一个控制字段（同名多项取第一项）；没有时为 undefined。 */
+/** 取一个单值项（读表单时已保证它至多出现一次）；没有时为 undefined。 */
 export const formValue = (form: FormValues, name: string): string | undefined => form.get(name)?.[0]
 
 /** 一行一条的多行文本：去掉每行首尾空白，丢掉空行。 */

@@ -107,7 +107,7 @@ describe('角色文件里的叫醒方式（D7）', () => {
     for (const url of rejected) {
       const problems = problemsOf({ url, authorization: auth })
       expect(problems.map((p) => p.path)).toEqual(['authorization'])
-      expect(problems[0]?.message?.includes('数字回环')).toBe(true)
+      expect(problems[0]?.message?.includes('本机数字地址')).toBe(true)
     }
     for (const url of [
       'http://127.0.0.2:8787/hook',
@@ -139,7 +139,7 @@ describe('角色文件里的叫醒方式（D7）', () => {
       ['ftp://bot.example/hook', 'http: 或 https:'],
       [`https://bot.example/${'a'.repeat(2048)}`, '2048'],
       ['https://u:p@bot.example/hook', '用户名或密码'],
-      ['https://bot.example/hook#x', '片段'],
+      ['https://bot.example/hook#x', '不能带 #'],
       ['不是地址', '写法不对'],
     ]
     for (const [url, hint] of cases) {
@@ -175,7 +175,7 @@ describe('角色文件里的叫醒方式（D7）', () => {
       { path: 'command', message: '命令最多 15 个参数' },
     ])
     expect(problemsOf({ command: sixteen.slice(0, 16) })).toEqual([])
-    expect(problemsOf({ command: ['poke-bot'] })[0]?.message).toContain('绝对路径')
+    expect(problemsOf({ command: ['poke-bot'] })[0]?.message).toContain('完整路径')
     expect(problemsOf({ command: ['/bin/x', 'a'.repeat(513)] })[0]?.path).toBe('command.1')
     expect(problemsOf({ command: ['/bin/x', ''] })[0]?.path).toBe('command.1')
     expect(problemsOf({ command: ['/bin/x', 'a\nb'] })[0]?.message).toContain('换行')
