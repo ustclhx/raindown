@@ -294,6 +294,7 @@ export const VALID_PAYLOADS: readonly PayloadFixture[] = [
           insufficient: true,
         },
       ],
+      invalid_sources: ['broken-site'],
       automation: {
         opened: [
           { role: 'triage-bot', rule: 'site-down', task: TASK, subject_key: KEY.subject_key },
@@ -325,6 +326,7 @@ export const VALID_PAYLOADS: readonly PayloadFixture[] = [
         'observation_limit',
         'task_failed',
         'insufficient',
+        'invalid_source',
       ],
       insufficient: true,
     },
@@ -619,6 +621,14 @@ export const CROSS_BRANCH: readonly PayloadFixture[] = [
     payload: { ...valid('task.observed', 'crossed'), kind: 'opened' },
   },
   // 日报：推送类不带计划与手动，探测类不带推送计数。
+  {
+    type: 'report.daily',
+    branch: '设置有问题的数据源只收标识',
+    payload: {
+      ...valid('report.daily', 'attention'),
+      invalid_sources: ['写坏的文件内容'],
+    },
+  },
   {
     type: 'report.daily',
     branch: '推送类带 planned',

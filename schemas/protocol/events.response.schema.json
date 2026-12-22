@@ -13460,6 +13460,14 @@
                 ]
               }
             },
+            "invalid_sources": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                "description": "数据源标识，也是文件名 config/sources/<标识>.yaml"
+              }
+            },
             "automation": {
               "type": "object",
               "properties": {
@@ -13736,7 +13744,7 @@
               "type": "boolean"
             },
             "attention_reasons": {
-              "maxItems": 8,
+              "maxItems": 9,
               "type": "array",
               "items": {
                 "type": "string",
@@ -13748,6 +13756,7 @@
                   "observation_limit",
                   "task_failed",
                   "insufficient",
+                  "invalid_source",
                   "digest_items"
                 ]
               }
@@ -13760,6 +13769,7 @@
             "date",
             "planned_at",
             "sources",
+            "invalid_sources",
             "automation",
             "tasks",
             "waiting",

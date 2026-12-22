@@ -19,6 +19,7 @@ import { probeCron } from '../src/probe/service.ts'
 import { plannedRuns } from '../src/reports/daily.ts'
 import { createScheduler } from '../src/scheduler/index.ts'
 import { MemoryChannel, specOf } from './channel-fixtures.ts'
+import { WS as DWS, deliveryEnv } from './delivery-fixtures.ts'
 import { type ProbeTarget, portReleased, startTarget } from './probe-target.ts'
 import { cleanRoots, writePrincipal } from './roles-fixtures.ts'
 import { FakeClock } from './server-fixtures.ts'
@@ -121,12 +122,13 @@ describe('全部正常的一天零打扰（daily-report"全部正常"，inbox"�
       ],
     })
     await h.restart()
-    // 装好那天（19 日）只跑了 1 分钟、没有采样：资料不足，有一条、推一次；这是 19 日的事，从此之后才看正常的日子。
+    // 装好那天（19 日）只跑了 1 分钟、没有采样：第一份日报写资料不足，但单凭这一条不进收件箱、不推送。
     await runTo(clock, probes, at(20, 8, 31))
     const first = await h.events()
-    expect(reportsOf(first).map((r) => [r.date, r.attention_reasons])).toEqual([
-      ['2026-12-19', ['insufficient']],
+    expect(reportsOf(first).map((r) => [r.date, r.insufficient, r.attention])).toEqual([
+      ['2026-12-19', true, false],
     ])
+    expect(renderDailyReport(reportsOf(first)[0] as DailyReport).includes('资料不足')).toBe(true)
     const count = (events: Ev[], p: (e: Ev) => boolean) => events.filter(p).length
     const tally = (events: Ev[]) => ({
       items: count(events, (e) => e.type === 'inbox.item_created'),
@@ -138,9 +140,9 @@ describe('全部正常的一天零打扰（daily-report"全部正常"，inbox"�
       automation: count(events, (e) => e.type === 'automation.fired'),
     })
     expect(tally(first)).toEqual({
-      items: 1,
-      pushed: 1,
-      sent: 1,
+      items: 0,
+      pushed: 0,
+      sent: 0,
       tasks: 0,
       observations: 0,
       automation: 0,
@@ -153,7 +155,7 @@ describe('全部正常的一天零打扰（daily-report"全部正常"，inbox"�
     const events = await h.events()
     const reports = reportsOf(events)
     expect(reports.map((r) => [r.date, r.attention, r.insufficient])).toEqual([
-      ['2026-12-19', true, true],
+      ['2026-12-19', false, true],
       ['2026-12-20', false, false],
       ['2026-12-21', false, false],
     ])
@@ -178,11 +180,11 @@ describe('全部正常的一天零打扰（daily-report"全部正常"，inbox"�
     await h.restart()
     await runTo(clock, probes, at(23, 8, 31))
     const after = await h.events()
-    expect(tally(after)).toEqual({ ...tally(first), items: 2, pushed: 2, sent: 2 })
+    expect(tally(after)).toEqual({ ...tally(first), items: 1, pushed: 1, sent: 1 })
     const items = after.filter((e) => e.type === 'inbox.item_created')
-    expect(items.map((e) => e.payload.item_id)).toEqual(['rpt.2026-12-19', 'rpt.2026-12-22'])
-    expect(channel.sentIds()).toEqual([['rpt.2026-12-19'], ['rpt.2026-12-22']])
-    const body = String(items[1]?.payload.body)
+    expect(items.map((e) => e.payload.item_id)).toEqual(['rpt.2026-12-22'])
+    expect(channel.sentIds()).toEqual([['rpt.2026-12-22']])
+    const body = String(items[0]?.payload.body)
     expect([
       body.includes('14:00 到 15:05 没有数据'),
       body.includes('停机'),
@@ -225,7 +227,7 @@ describe('资料不足、数据过期后日报还在、看今天到现在（dail
     expect([text21.includes('资料不足'), text21.includes('一切正常')]).toEqual([true, false])
     const items = () =>
       events.filter((e) => e.type === 'inbox.item_created').map((e) => e.payload.item_id)
-    expect(items()).toEqual(['rpt.2026-12-19', 'rpt.2026-12-20', 'rpt.2026-12-21'])
+    expect(items()).toEqual(['rpt.2026-12-20', 'rpt.2026-12-21'])
 
     // 另一次：22 日 09:00 停到 25 日 10:00，补算 24 日：资料不足、进收件箱，不写一切正常。
     await runTo(clock, probes, at(22, 9, 0))
@@ -242,12 +244,7 @@ describe('资料不足、数据过期后日报还在、看今天到现在（dail
       true,
     ])
     expect(renderDailyReport(d24 as DailyReport).includes('一切正常')).toBe(false)
-    expect(items()).toEqual([
-      'rpt.2026-12-19',
-      'rpt.2026-12-20',
-      'rpt.2026-12-21',
-      'rpt.2026-12-24',
-    ])
+    expect(items()).toEqual(['rpt.2026-12-20', 'rpt.2026-12-21', 'rpt.2026-12-24'])
 
     // 保留 2 天：20 日的采样已清除，5 天前的日报照常显示那天的次数与没有数据的时段。
     const db = await openDatabase(observationsPath(h.home))
@@ -431,4 +428,46 @@ describe('四个命名空间都登记并真实触发（scheduler）', () => {
     expect(clock.maxLiveSecond).toBe(1)
     expect(Math.abs(clock.createdSecond - createdBefore - seconds) <= 2).toBe(true)
   }, 180_000)
+})
+
+describe('设置有问题的数据源（daily-report"数据源设置写坏"）', () => {
+  test('写坏的数据源单列标识、进收件箱，不带文件内容；好的不列；修好后第二天不再出现', async () => {
+    const e = await deliveryEnv()
+    try {
+      const dir = join(raindownPaths(e.home).config, 'sources')
+      mkdirSync(dir, { recursive: true })
+      const good = stringify({ name: '官网', workspace: DWS, origin: 'internal', writers: [] })
+      writeFileSync(join(dir, 'site.yaml'), good)
+      // 写坏的文件里有一段文字，日报只写标识，不能带出它。
+      const marker = ['RD', 'BROKEN', 'FILE', '原文'].join('-')
+      writeFileSync(join(dir, 'broken.yaml'), `name: [${marker}\n`)
+      const day = 24 * 60 * MIN
+      const planned = e.clock.peek() + day
+      expect(await e.reports.fire(planned)).toBe(true)
+      const first = e.reports.latest()
+      const item = e.store.listInboxItems({ state: 'open' }).find((i) => i.id.startsWith('rpt.'))
+      const event = e.store
+        .eventsAfter(0, undefined, 100_000)
+        .find((x) => x.type === 'report.daily')
+      expect([
+        first?.invalid_sources,
+        first?.attention_reasons.includes('invalid_source'),
+        first?.sources.map((s) => s.id),
+        item?.body.includes('- broken：这个数据源的设置有问题，昨天没有监测'),
+        JSON.stringify(event).includes(marker),
+        String(item?.body).includes(marker),
+      ]).toEqual([['broken'], true, ['site'], true, false, false])
+      // 修好后第二天：不再列出。
+      writeFileSync(join(dir, 'broken.yaml'), good.replace('官网', '修好了'))
+      expect(await e.reports.fire(planned + day)).toBe(true)
+      const second = e.reports.latest()
+      expect([
+        second?.invalid_sources,
+        second?.attention_reasons.includes('invalid_source'),
+        second?.sources.map((s) => s.id).sort(),
+      ]).toEqual([[], false, ['broken', 'site']])
+    } finally {
+      e.cleanup()
+    }
+  })
 })

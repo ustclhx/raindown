@@ -94,6 +94,10 @@ export interface DailyReportInput {
    */
   runs_between: (everyMinutes: number, from: number, to: number) => number
   sources: readonly ReportSourceInput[]
+  /** `config/sources/` 里读不出来的数据源标识（算日报时的文件状态）。 */
+  invalid_sources: readonly string[]
+  /** 账本里已经有过日报：装好后的第一份日报单凭资料不足不算要看一眼。 */
+  earlier_reports: boolean
   automation: readonly ReportAutomationEvent[]
   tasks: z.infer<typeof reportTasks>
   waiting: z.infer<typeof reportWaiting>
@@ -293,12 +297,14 @@ export function buildDailyReport(input: DailyReportInput): DailyReport {
   if (automation.misconfigured.length > 0) reasons.push('misconfigured')
   if (automation.observation_limit.length > 0) reasons.push('observation_limit')
   if (input.tasks.failed.length > 0) reasons.push('task_failed')
-  if (insufficient) reasons.push('insufficient')
+  if (insufficient && input.earlier_reports) reasons.push('insufficient')
+  if (input.invalid_sources.length > 0) reasons.push('invalid_source')
   if (input.digest_items > 0) reasons.push('digest_items')
   return {
     date: input.date,
     planned_at: input.planned_at,
     sources,
+    invalid_sources: [...input.invalid_sources],
     automation,
     tasks: input.tasks,
     waiting: input.waiting,
@@ -321,6 +327,7 @@ export function reportAllClear(r: DailyReport): boolean {
   return (
     !r.attention &&
     !r.insufficient &&
+    r.invalid_sources.length === 0 &&
     r.sources.every(
       (s) => s.gaps.length === 0 && countsOf(s).every((c) => c.fail + c.unknown === 0),
     ) &&
@@ -388,6 +395,7 @@ const REASON_TEXT: Record<ReportAttentionReason, string> = {
   observation_limit: '有自动化规则因为来回变化太频繁，暂停了记录',
   task_failed: '有任务失败了',
   insufficient: '有数据源资料不足，没法确认是否正常',
+  invalid_source: '有数据源的设置有问题，没有监测',
   digest_items: '有只进日报的提醒',
 }
 
@@ -413,9 +421,12 @@ export function renderDailyReport(r: DailyReport, o: { today?: boolean } = {}): 
   } else {
     lines.push(`${when}没有要特别处理的事，下面是明细。`)
   }
-  if (r.sources.length > 0) {
+  if (r.sources.length + r.invalid_sources.length > 0) {
     lines.push('', '数据源：')
     for (const s of r.sources) lines.push(...sourceLines(s, r.date))
+    const day = o.today ? '今天' : '昨天'
+    for (const id of r.invalid_sources)
+      lines.push(`- ${id}：这个数据源的设置有问题，${day}没有监测`)
   }
   const auto: string[] = []
   if (a.opened.length > 0) {

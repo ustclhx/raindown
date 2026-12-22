@@ -69,6 +69,8 @@ function input(o: Partial<DailyReportInput> = {}): DailyReportInput {
     runs_between: (every, from, to) =>
       Math.ceil(to / (every * MIN)) - Math.ceil(from / (every * MIN)),
     sources: [probeSource()],
+    invalid_sources: [],
+    earlier_reports: true,
     automation: [],
     tasks: { created: 0, done: 0, failed: [] },
     waiting: { verifying: 0, questions: 0, suggestions: 0, unclaimed: 0 },
@@ -368,6 +370,55 @@ describe('资料不足', () => {
     // 对照：建库恰好在零点、补算差 1 毫秒到保留期，都不算资料不足。
     expect(build({ library_created_at: START }).insufficient).toBe(false)
     expect(build({ now: START + 7 * DAY - 1 }).insufficient).toBe(false)
+  })
+})
+
+describe('装好后的第一份日报', () => {
+  test('账本里还没有日报：单凭资料不足不进收件箱，但照样写资料不足、不写一切正常；已经有过日报之后又资料不足要看一眼', () => {
+    const fresh = { library_created_at: at(21, 9) }
+    const first = build({ ...fresh, earlier_reports: false })
+    const text = renderDailyReport(first)
+    expect([first.insufficient, first.attention, first.attention_reasons]).toEqual([
+      true,
+      false,
+      [],
+    ])
+    expect([text.includes('资料不足'), text.includes('一切正常')]).toEqual([true, false])
+    const later = build({ ...fresh, earlier_reports: true })
+    expect([later.attention, later.attention_reasons]).toEqual([true, ['insufficient']])
+    // 第一份里有别的理由（失败的任务）照样要看一眼。
+    const failed = build({
+      ...fresh,
+      earlier_reports: false,
+      tasks: { created: 1, done: 0, failed: ['t-1'] },
+    })
+    expect(failed.attention_reasons).toEqual(['task_failed'])
+  })
+})
+
+describe('设置有问题的数据源', () => {
+  test('读不出来的数据源单列标识、算要看一眼，写"这个数据源的设置有问题，昨天没有监测"；好的数据源照常、不列；没有坏的不写', () => {
+    const r = build({ invalid_sources: ['broken'] })
+    const text = renderDailyReport(r)
+    expect([r.invalid_sources, r.attention_reasons, r.sources.map((s) => s.id)]).toEqual([
+      ['broken'],
+      ['invalid_source'],
+      ['site'],
+    ])
+    expect([
+      text.includes('- broken：这个数据源的设置有问题，昨天没有监测'),
+      text.includes('有数据源的设置有问题，没有监测'),
+      text.includes('一切正常'),
+      text.includes('- site（ws/demo）'),
+    ]).toEqual([true, true, false, true])
+    const today = renderDailyReport(r, { today: true })
+    expect(today.includes('- broken：这个数据源的设置有问题，今天没有监测')).toBe(true)
+    const fixed = build()
+    expect([
+      fixed.invalid_sources,
+      fixed.attention,
+      renderDailyReport(fixed).includes('broken'),
+    ]).toEqual([[], false, false])
   })
 })
 

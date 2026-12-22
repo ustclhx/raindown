@@ -319,6 +319,7 @@ async function runSeed(seed: number) {
           date: dayOf(k),
           planned_at: '2026-10-24T00:00:00.000Z',
           sources: [],
+          invalid_sources: [],
           automation: {
             opened: [],
             observations: 0,

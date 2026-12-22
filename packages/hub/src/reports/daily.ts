@@ -123,14 +123,21 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
   const actor = o.actor ?? 'hub'
   let chain: Promise<unknown> = Promise.resolve()
 
-  async function sourceInputs(w: Window): Promise<ReportSourceInput[]> {
-    if (!o.home) return []
+  /** 读得出的数据源与它们的采样；读不出来的只留标识（文件名不是合法标识的本来就不是数据源，不列）。 */
+  async function sourceInputs(
+    w: Window,
+  ): Promise<{ sources: ReportSourceInput[]; invalid: string[] }> {
+    if (!o.home) return { sources: [], invalid: [] }
     const { entries } = await listSources(o.home)
     const store = o.observations?.() ?? null
     const end = Math.min(w.day_end, w.now)
     const out: ReportSourceInput[] = []
+    const invalid: string[] = []
     for (const e of entries) {
-      if (!e.ok) continue
+      if (!e.ok) {
+        if (e.id !== null) invalid.push(e.id)
+        continue
+      }
       const s = e.source
       const rows: ReportSample[] = (store ? store.statusRows(snapshotOf(s)) : [])
         .map((r) => {
@@ -166,7 +173,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
         next,
       })
     }
-    return out
+    return { sources: out, invalid }
   }
 
   /** 按事件里写入时定下的 `day` 选出这一天的自动化事件（重放不重算）。 */
@@ -189,6 +196,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
   async function compose(w: Window) {
     const store = o.observations?.() ?? null
     const end = Math.min(w.day_end, w.now)
+    const listed = await sourceInputs(w)
     const inDay = (at: string | null) => {
       if (at === null) return false
       const t = Date.parse(at)
@@ -227,7 +235,9 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
       library_created_at: store?.createdAt ?? null,
       expected_runs: (every) => plannedRuns(every, w.day_start, end),
       runs_between: plannedRuns,
-      sources: await sourceInputs(w),
+      sources: listed.sources,
+      invalid_sources: listed.invalid,
+      earlier_reports: ledger.latestDailyReport() !== null,
       automation: automationEvents(w),
       tasks: {
         created: tasks.filter((t) => inDay(t.created_at)).length,
