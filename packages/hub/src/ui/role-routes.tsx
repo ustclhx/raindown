@@ -778,14 +778,16 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         const counts = deps.ledger.automationDay(role.id, rule.id, day, since)
         const notes: string[] = []
         // 一到上限就写（不等下一次被拦）；受阻的不会补开：数据规则等下一批，定时规则错过的不补（D1）。
-        if (
-          counts.opened >= rule.per_day ||
-          counts.outcomes.includes('skipped_limit') ||
-          counts.outcomes.includes('limit_reached')
-        ) {
-          notes.push(`今天已开满 ${rule.per_day} 张：今天再满足条件也不开，明天也不会补开。`)
+        if (counts.opened >= rule.per_day) {
+          notes.push(`今天已开满 ${counts.opened} 张：今天再满足条件也不开，明天也不会补开。`)
         }
         const why: string[] = []
+        if (
+          counts.opened < rule.per_day &&
+          (counts.outcomes.includes('skipped_limit') || counts.outcomes.includes('limit_reached'))
+        ) {
+          why.push('当时已到每天的上限')
+        }
         if (counts.outcomes.includes('misconfigured')) {
           why.push(
             counts.detail !== undefined && Object.hasOwn(MISCONFIGURED_TEXT, counts.detail)

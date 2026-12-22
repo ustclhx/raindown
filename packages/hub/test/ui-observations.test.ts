@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { raindownPaths } from '@raindown/core'
+import { policyVersion, raindownPaths } from '@raindown/core'
+import { createAutomation } from '../src/automation/index.ts'
 import { OTHER_WS, WS } from './delivery-fixtures.ts'
+import { stepClock } from './ledger-helpers.ts'
 import { writePrincipal } from './roles-fixtures.ts'
-import { LAYOUTS, type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
+import { HOST, LAYOUTS, ORIGIN, type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
 /**
@@ -101,17 +103,26 @@ async function page(e: UiEnv, path: string) {
 const field = (html: string, name: string) =>
   new RegExp(`name="${name}" value="([^"]*)"`).exec(html)?.[1] ?? null
 
-/** 建议页上批准表单的全部隐藏字段（原样带回）。 */
+/** 读取批准按钮及同一表单里的实际选择，复选框未勾时不提交。 */
 function approveFields(html: string): Record<string, string> {
   const at = html.indexOf('data-form="suggestion-approve"')
   if (at < 0) return {}
   const form = html.slice(at, html.indexOf('</form>', at))
-  const out: Record<string, string> = {}
-  for (const m of form.matchAll(/name="([^"]+)" value="([^"]*)"/g)) {
-    out[m[1] as string] = unescapeHtml(m[2] as string)
+  const value = field(form, 'approval')
+  if (!value || !form.includes('formmethod="post"') || !form.includes('/approve"'))
+    throw new Error('批准按钮缺少提交信息')
+  const out: Record<string, string> = { approval: unescapeHtml(value) }
+  for (const key of ['assignee', 'deliverable']) {
+    const options = form.split(`<select id="sg-${key}"`)[1]?.split('</select>')[0]
+    const selected = options?.match(/<option value="([^"]*)" selected/)?.[1]
+    if (!selected) throw new Error('未找到预览的选择')
+    out[key] = unescapeHtml(selected)
   }
+  if (/<input [^>]*name="readonly"[^>]*checked/.test(form)) out.readonly = 'true'
   return out
 }
+const fingerprint = (f: Record<string, string>) =>
+  f.approval ? JSON.parse(f.approval).fingerprint : undefined
 
 const tasksNow = (e: UiEnv) => e.store.listTasks({ limit: -1 }).length
 
@@ -144,7 +155,7 @@ describe('建议页', () => {
       涉及: p.text.includes('配置'),
       谁提的: p.text.includes('角色 分诊（triage） 提的'),
       批准后建什么: p.text.includes('执行甲（aa）'),
-      带指纹: /^[0-9a-f]{64}$/.test(fields.fingerprint ?? ''),
+      带指纹: /^[0-9a-f]{64}$/.test(fingerprint(fields) ?? ''),
       指给aa: fields.assignee === 'aa',
       有驳回: p.html.includes('data-form="suggestion-reject"'),
     })
@@ -168,7 +179,7 @@ describe('建议页', () => {
     const id = await propose(e)
     const opened = await page(e, `/ui/suggestions/${id}`)
     const seen = approveFields(opened.html)
-    expect(seen.fingerprint).toBeDefined()
+    expect(fingerprint(seen)).toBeDefined()
     // 另一个标签页：把执行人 aa 的项目改掉（移出 WS）。
     await editRole(e, 'aa', [OTHER_WS])
     const before = tasksNow(e)
@@ -195,7 +206,7 @@ describe('建议页', () => {
     })
     const forced = await e.post(`/ui/suggestions/${id}/approve`, {
       ...seen,
-      fingerprint: '',
+      approval: '',
     })
     checks({
       硬交被拒: forced.status === 409,
@@ -205,11 +216,14 @@ describe('建议页', () => {
     // 换一个执行人：重新取指纹后批准成功。
     const other = await page(e, `/ui/suggestions/${id}?assignee=bb&deliverable=general`)
     const bb = approveFields(other.html)
-    checks({ 换人后有指纹: bb.assignee === 'bb' && bb.fingerprint !== seen.fingerprint })
+    checks({ 换人后有指纹: bb.assignee === 'bb' && fingerprint(bb) !== fingerprint(seen) })
     // 旧指纹（aa 那一组）不能拿来批新组合。
     const mixed = await e.post(`/ui/suggestions/${id}/approve`, {
       ...bb,
-      fingerprint: seen.fingerprint ?? '',
+      approval: JSON.stringify({
+        ...JSON.parse(bb.approval ?? '{}'),
+        fingerprint: fingerprint(seen),
+      }),
     })
     expect(mixed.status).toBe(409)
     expect(tasksNow(e)).toBe(before)
@@ -228,7 +242,7 @@ describe('建议页', () => {
     const id = await propose(e)
     await editRole(e, 'aa', [OTHER_WS])
     const blocked = await page(e, `/ui/suggestions/${id}`)
-    expect(approveFields(blocked.html).fingerprint).toBeUndefined()
+    expect(fingerprint(approveFields(blocked.html))).toBeUndefined()
     await editRole(e, 'aa', [WS, OTHER_WS])
     const back = await page(e, `/ui/suggestions/${id}`)
     const fields = approveFields(back.html)
@@ -556,4 +570,132 @@ describe('角色', () => {
     const empty = await page(e, '/ui/roles/bot2')
     expect(empty.text.includes('还没有自动化规则')).toBe(true)
   })
+})
+
+test('批准按当前选择复核，未重新预览不能建任务，两个标签页只有一个能成功', async () => {
+  const e = await setup()
+  const id = await propose(e)
+  const url = `/ui/suggestions/${id}`
+  const fields = approveFields((await page(e, url)).html)
+  const before = tasksNow(e)
+  for (const change of [{ assignee: 'bb' }, { readonly: 'true' }, { deliverable: 'other' }]) {
+    const stale = await e.post(`${url}/approve`, { ...fields, ...change })
+    expect(stale.status).toBe(409)
+    expect(tasksNow(e)).toBe(before)
+  }
+  const fresh = approveFields((await page(e, `${url}?assignee=bb&readonly=true`)).html)
+  expect(fresh.readonly).toBe('true')
+  const results = await Promise.all([
+    e.post(`${url}/approve`, fresh),
+    e.post(`${url}/approve`, fresh),
+  ])
+  expect(results.map((x) => x.status).sort()).toEqual([303, 409])
+  expect((await e.post(`${url}/approve`, fields)).status).toBe(409)
+  expect(tasksNow(e)).toBe(before + 1)
+})
+
+test('只读和角色能力冲突时预览说明原因，不给批准按钮', async () => {
+  const e = await setup()
+  const id = await propose(e)
+  const url = `/ui/suggestions/${id}`
+  const a = await page(e, `${url}?assignee=fr`)
+  expect(a.text.includes('只能接只读任务') && !a.html.includes('name="approval"')).toBe(true)
+  writePrincipal(e.home, 'bb', { kind: 'automated', workspaces: [WS], can: ['task_create'] })
+  const b = await page(e, `${url}?assignee=bb&readonly=true`)
+  expect(b.text.includes('不能接只读任务') && !b.html.includes('name="approval"')).toBe(true)
+})
+
+test('收起外部建议只关闭提醒，看板仍待批；驳回后原文仍在折叠里', async () => {
+  const e = await setup()
+  const mark = '测试折叠文字'
+  const id = await propose(e, FR, { task: { goal: `${mark}<b>示例</b>` } })
+  const r = await e.ui.request(`/ui/items/sug.${id}/act`, {
+    method: 'POST',
+    headers: { Origin: ORIGIN, Host: HOST, Cookie: e.session, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'dismiss' }),
+  })
+  expect(r.status).toBe(200)
+  expect((await r.text()).includes(mark)).toBe(false)
+  expect(e.store.getInboxItem(`sug.${id}`)?.state).toBe('closed')
+  expect(e.store.getSuggestion(id)?.state).toBe('pending')
+  const board = await page(e, '/ui/board')
+  expect(board.html.includes(id) && !board.html.includes(mark)).toBe(true)
+  const url = `/ui/suggestions/${id}`
+  expect((await e.post(`${url}/reject`)).status).toBe(303)
+  writePrincipal(e.home, 'fr', { kind: 'automated', workspaces: [OTHER_WS], reads_external: true })
+  const closed = await page(e, url)
+  const inside = closed.html.split('data-section="external"')[1]?.split('</details>')[0]
+  expect(inside?.includes(`${mark}&lt;b&gt;`)).toBe(true)
+  expect(closed.html.split('data-section="external"')[0]?.includes(mark)).toBe(false)
+  expect(closed.html.includes('你仍可决定批准或驳回')).toBe(false)
+})
+
+test('自动化按本地日算已开和未开成，调高上限后不把旧的受阻说成现在开满', async () => {
+  const clock = stepClock(new Date(2026, 11, 21, 23, 59).getTime(), 0)
+  const e = await uiEnv({ roles: true, clock })
+  envs.push(e)
+  const set = (per_day: number) =>
+    writePrincipal(e.home, 'watcher', {
+      kind: 'automated',
+      workspaces: [WS],
+      automation: [
+        {
+          id: 'daily',
+          when: { on: 'schedule', daily_at: '09:00', workspace: WS },
+          if: { check: 'always' },
+          // biome-ignore lint/suspicious/noThenProperty: 规则字段
+          then: { open: 'task', goal: '整理昨天的情况' },
+          per_day,
+        },
+      ],
+    })
+  set(1)
+  let ready = false
+  const a = createAutomation({
+    home: e.home,
+    ledger: e.store,
+    evidence: () => ({ kind: 'automated', reads_external: false }),
+    hasCredential: () => ready,
+    policyVersion: () => policyVersion([]),
+    registeredSecrets: e.registeredSecrets,
+    now: clock,
+  })
+  const fire = () => expect(a.fireSchedule('watcher', 'daily', new Date(clock())).ok).toBe(true)
+  const view = async () => (await page(e, '/ui/roles/watcher')).text
+  fire()
+  expect((await view()).includes('今天有满足条件却没开成的')).toBe(true)
+  ready = true
+  clock.advance(1000)
+  fire()
+  expect((await view()).includes('今天已开满 1 张')).toBe(true)
+  const task = e.store.listTasks({ limit: -1 })[0]
+  if (!task) throw new Error('没有开任务')
+  expect((await e.post(`/ui/tasks/${task.id}/cancel`, {})).status).toBe(303)
+  clock.advance(1000)
+  fire()
+  set(2)
+  const raised = await view()
+  expect(raised.includes('今天已开满')).toBe(false)
+  expect(raised.includes('当时已到每天的上限')).toBe(true)
+  clock.advance(60000)
+  const next = await page(e, '/ui/roles/watcher')
+  expect(next.html.includes('data-rule-today="0"') && !next.text.includes('没开成的')).toBe(true)
+})
+
+test('预览后角色权限和交付约定变更，批准显示两项变化，不建任务', async () => {
+  const e = await setup()
+  const url = `/ui/suggestions/${await propose(e)}`
+  const fields = approveFields((await page(e, url)).html)
+  const before = tasksNow(e)
+  writePrincipal(e.home, 'aa', {
+    kind: 'automated',
+    workspaces: [WS, OTHER_WS],
+    can: ['task_propose'],
+  })
+  const file = join(e.home, 'config', 'deliverables', 'general.yaml')
+  writeFileSync(file, readFileSync(file, 'utf8').replace(/^title: .*$/m, 'title: 改过的通用约定'))
+  const stale = await e.post(`${url}/approve`, fields)
+  expect(stale.status).toBe(409)
+  expect(stale.html.includes('权限变了') && stale.html.includes('已更新')).toBe(true)
+  expect(tasksNow(e)).toBe(before)
 })

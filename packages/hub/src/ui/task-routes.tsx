@@ -85,6 +85,7 @@ import {
   TaskPage,
   type TaskPageModel,
 } from './task-views.tsx'
+import { webWording } from './wording.tsx'
 
 /**
  * 看板、新建任务页、任务页与它们的写入口（add-delivery-tasks 第 7B 节，D14）。
@@ -214,8 +215,8 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     })
     return {
       code: error.code,
-      message: hide(friendlyMessage(error) ?? leadOf(error.message, problems)),
-      problems: problems.map(hide),
+      message: hide(webWording(friendlyMessage(error) ?? leadOf(error.message, problems))),
+      problems: problems.map((p) => hide(webWording(p))),
     }
   }
 
@@ -641,7 +642,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
             submission_id: ev.submission_id,
             attempt: ev.attempt,
             outcome,
-            text: evidenceOutcomeText({ outcome, code: ev.code ?? null }),
+            text: webWording(evidenceOutcomeText({ outcome, code: ev.code ?? null })),
           }
         })()
       : null
@@ -810,6 +811,15 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   ) => {
     const task = ledger.getTask(id)
     if (!task) return notFound(c)
+    if (
+      error.code === 'invalid_arguments' &&
+      (error.details as { field?: string } | undefined)?.field === 'evidence_ack'
+    ) {
+      return renderTask(c, task, failureStatus(error), {
+        error: pageError(error),
+        decision: { kind, submission_id: submissionId, text, problem: null },
+      })
+    }
     const textProblem = error.code === 'invalid_arguments'
     const hint = textProblem ? decisionHint(kind, text) : null
     return renderTask(c, task, failureStatus(error), {

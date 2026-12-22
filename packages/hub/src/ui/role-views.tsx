@@ -1417,7 +1417,8 @@ const AutomationSection: FC<{ id: string; automation: AutomationModel }> = ({ id
     ) : (
       <>
         <p class="help">
-          网页上只能看，要改请在终端运行 <code>raindown role edit {id} --automation-file</code>。
+          网页上只能看，要改请在终端运行{' '}
+          <code>raindown role edit {id} --automation-file 规则文件</code>。
         </p>
         <ol class="rules">
           {automation.rules.map((r) => (

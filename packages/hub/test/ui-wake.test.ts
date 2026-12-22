@@ -675,7 +675,7 @@ describe('新建任务：指给谁', () => {
       有指给谁: form.html.includes('name="assignee"'),
       aa已设为收通知: /value="aa"[^>]*>[^<]*已设为收通知/.test(form.html),
       bb不标通知: /value="bb"[^>]*>[^<·]*<\/option>/.test(form.html),
-      不指定是第一项: form.html.includes('不指定：能进这个项目的角色都能领，不通知谁'),
+      不指定是第一项: form.html.includes('不指定：由符合条件的角色领取，不通知谁'),
     })
     const made = await web.post('/ui/tasks', {
       _key: key,

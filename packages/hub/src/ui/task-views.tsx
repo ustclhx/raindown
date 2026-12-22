@@ -434,7 +434,7 @@ const AssigneeChoice: FC<{ model: NewTaskModel }> = ({ model }) => {
       <label for="nt-assignee">指给谁（可不选）</label>
       <select id="nt-assignee" name="assignee" data-assignee>
         <option value="" selected={chosen === ''}>
-          不指定：能进这个项目的角色都能领，不通知谁
+          不指定：由符合条件的角色领取，不通知谁
         </option>
         {chosen !== '' && !listed ? (
           <option value={chosen} selected>

@@ -435,10 +435,10 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       const s = payload.data
       const actor = roleActor(me.id)
       const body_ = [
-        `${me.name && me.name !== me.id ? `角色 ${me.name}（${me.id}）` : `角色 ${me.id} `}提的`,
+        `${me.id} 提的建议`,
         `理由：${why}`,
         `涉及：${req.touches.map((t) => TOUCH_TEXT[t]).join('、')}${target === undefined ? '' : `（${target}）`}`,
-        ...(req.from_task === undefined ? [] : [`来自任务 ${req.from_task}`]),
+        ...(req.from_task === undefined ? [] : [`出自任务 ${req.from_task}`]),
       ].join('\n')
       const events: EventInput[] = [
         { type: 'suggestion.created', workspace: req.workspace, payload: s },

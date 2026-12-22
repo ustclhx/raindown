@@ -26,7 +26,7 @@ export function evidenceOutcomeText(s: Pick<EvidenceStatus, 'outcome' | 'code'>)
     case 'fail':
       return '没通过'
     case 'unknown':
-      if (s.code === EVIDENCE_INTERRUPTED) return '没测成（Raindown 检查中途停了）'
+      if (s.code === EVIDENCE_INTERRUPTED) return '没测成（中枢在查的时候停了）'
       if (s.code === 'source_changed') return '没测成（数据源的设置和建任务时不一样了）'
       if (s.code !== null && Object.hasOwn(LOCAL_REASON_TEXT, s.code)) {
         return `没测成（${LOCAL_REASON_TEXT[s.code as LocalReasonCode]}）`

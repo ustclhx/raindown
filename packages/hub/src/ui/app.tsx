@@ -1,6 +1,7 @@
 /** @jsxImportSource hono/jsx */
 import {
   ENDPOINTS,
+  exitInboxItem,
   fail,
   INBOX_ACTIONS,
   INBOX_LEVELS,
@@ -199,6 +200,15 @@ async function boardModel(deps: InboxActionDeps, now: number): Promise<BoardMode
     const pending = item.task_id ? deps.ledger.pendingReply(item.task_id) : null
     // 账本写入前已脱敏；渲染前再过一遍，作为纵深防御。
     const shownTitle = withoutWorkspacePrefix(item.title, item.workspace)
+    let body = item.body
+    if (item.source === 'suggestion' && item.source_ref) {
+      const by = deps.ledger.getSuggestion(item.source_ref)?.by
+      if (by && body.startsWith(`${by} 提的建议\n`)) {
+        const author = byText(personLabel(`role:${by}`, await roleNames()))
+        body =
+          author + body.slice(body.indexOf('\n')).replace(/\n出自任务 ([^\n]+)$/u, '\n来自任务 $1')
+      }
+    }
     const entry: UiItem = {
       item,
       // 建议条目的标签已写"建议"，标题不再重复。
@@ -207,7 +217,7 @@ async function boardModel(deps: InboxActionDeps, now: number): Promise<BoardMode
           ? shownTitle.slice('建议：'.length)
           : shownTitle,
       ),
-      body: redactSecrets(item.body),
+      body: redactSecrets(body),
       snippet: snippetOf(deps, item),
       pending: pending ? { kind: pending.kind } : null,
     }
@@ -324,7 +334,19 @@ export function createUiApp(deps: UiAppDeps): Hono {
     )
     if (result.ok) await deps.settle?.()
     const fresh = result.ok ? (deps.inbox.ledger.getInboxItem(result.data.item.id) ?? null) : null
-    return respond(c, result.ok ? ok({ item: fresh ?? result.data.item }) : result, inboxActData)
+    if (!result.ok) return respond(c, result, inboxActData)
+    const item = fresh ?? result.data.item
+    return respond(
+      c,
+      ok({
+        item: exitInboxItem(
+          { kind: 'other' },
+          item,
+          deps.inbox.ledger.inboxItemProvenance(item.id),
+        ),
+      }),
+      inboxActData,
+    )
   })
 
   if (deps.delivery) {

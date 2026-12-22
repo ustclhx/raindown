@@ -49,6 +49,7 @@ export async function uiEnv(opts: Parameters<typeof deliveryEnv>[0] = {}) {
         app: createUiApp({
           sessions,
           inbox: e.inboxDeps,
+          ...(opts.clock ? { now: opts.clock } : {}),
           port: () => PORT,
           settle: async () => {
             await e.reactor?.idle()

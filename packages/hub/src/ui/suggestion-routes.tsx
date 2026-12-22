@@ -1,6 +1,7 @@
 /** @jsxImportSource hono/jsx */
 import {
   CHECKERS,
+  checkAssignee,
   hideSecrets,
   listDeliverables,
   listPrincipals,
@@ -9,16 +10,19 @@ import {
   type Principal,
   type RegisteredSecrets,
   type Result,
+  suggestionsShowRequest,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
 import { html } from 'hono/html'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
+import { z } from 'zod'
 import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import {
   assigneeOfChoice,
   choiceOfAssignee,
+  fingerprintOf,
   type SuggestionService,
   TOUCH_TEXT,
 } from '../suggestions/service.ts'
@@ -28,6 +32,7 @@ import { type FormValues, formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } fro
 import { SuggestionPage, type SuggestionPageModel, suggestionHref } from './suggestion-views.tsx'
 import type { UiGate } from './task-routes.tsx'
 import { MessagePage, type PageError, personLabel, taskHref } from './task-views.tsx'
+import { webWording } from './wording.tsx'
 
 /**
  * 建议页与它的批准、驳回入口（add-observations-and-triage D13、D18，第 9B 节）。
@@ -35,13 +40,13 @@ import { MessagePage, type PageError, personLabel, taskHref } from './task-views
  * - 读和写都调建议服务（与 `/v1/suggestions` 同一份）：展示内容、指纹、批准时的再核对都由服务裁决，
  *   网页不另写一套；身份固定为本人。
  * - 每个 `POST` 先查同源，再查会话，最后读表单。
- * - 批准被拒说"内容变了"时，按页面所见的执行人与约定（隐藏字段 `seen`，只用来说明，不参与裁决）
+ * - 批准被拒说"内容变了"时，按页面所见的执行人与约定（批准按钮中的快照，只用来说明，不参与裁决）
  *   与此刻的文件比，逐条写明是什么变了，再给出最新内容。
  */
 
 export interface SuggestionPagesDeps {
   suggestions: SuggestionService
-  ledger: Pick<LedgerStore, 'getSuggestion' | 'getTask'>
+  ledger: Pick<LedgerStore, 'getSuggestion'>
   home: string
   registeredSecrets: RegisteredSecrets
   now: () => number
@@ -53,7 +58,7 @@ type Failure = Extract<Result<unknown>, { ok: false }>['error']
 const page = (node: unknown) => html`<!doctype html>${node}`
 
 /** 批准表单认得的项。 */
-const APPROVE_FIELDS = new Set(['assignee', 'deliverable', 'readonly', 'fingerprint', 'seen'])
+const APPROVE_FIELDS = new Set(['assignee', 'deliverable', 'readonly', 'approval'])
 
 /** 所选角色或约定此刻不成立时的说明：发生了什么、怎么办。 */
 const CANDIDATE_TEXT: Record<string, string> = {
@@ -67,16 +72,21 @@ const CANDIDATE_TEXT: Record<string, string> = {
 const CHANGED_PROBLEM = '按现在的建法没法建任务，请在下方重新选择。'
 
 /** 页面所见的执行人与约定（批准被拒时用来说清是什么变了）。 */
-interface Seen {
-  assignee: {
-    id: string
-    kind: string
-    workspaces: string[]
-    can: string[]
-    reads_external: boolean
-  } | null
-  deliverable: { name: string; version: string }
-}
+const preview = z.strictObject({
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  assignee: z
+    .strictObject({
+      id: z.string(),
+      kind: z.string(),
+      workspaces: z.array(z.string()),
+      can: z.array(z.string()),
+      reads_external: z.boolean(),
+    })
+    .nullable(),
+  deliverable: z.strictObject({ name: z.string(), version: z.string() }),
+  readonly: z.boolean(),
+})
+type Seen = z.infer<typeof preview>
 
 const sameList = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n')
@@ -97,7 +107,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
 
   const pageError = (error: Failure): PageError => ({
     code: error.code,
-    message: hide(friendlyMessage(error) ?? error.message.split('\n')[0] ?? ''),
+    message: hide(webWording(friendlyMessage(error) ?? error.message.split('\n')[0] ?? '')),
     problems: [],
   })
 
@@ -106,34 +116,10 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     return entries.flatMap((e) => (e.ok ? [e.principal] : []))
   }
 
-  /** 页面所见的执行人与约定：按选择现读角色文件与约定副本。读不到的按"不成立"记，说明时照实比。 */
-  const seenOf = async (choice: string, deliverable: string): Promise<Seen | null> => {
-    const id = assigneeOfChoice(choice)
-    const pinned = loadDeliverable(deps.home, deliverable, {
-      registry: CHECKERS,
-      registeredSecrets: deps.registeredSecrets,
-    })
-    if (!pinned.ok) return null
-    let assignee: Seen['assignee'] = null
-    if (id !== null) {
-      const p = await loadPrincipal(deps.home, id)
-      if (!p.ok) return null
-      assignee = {
-        id: p.data.id,
-        kind: p.data.kind,
-        workspaces: [...p.data.workspaces],
-        can: [...p.data.can],
-        reads_external: p.data.reads_external,
-      }
-    }
-    return { assignee, deliverable: { name: pinned.data.name, version: pinned.data.version } }
-  }
-
   const parseSeen = (raw: string | undefined): Seen | null => {
     if (!raw) return null
     try {
-      const v = JSON.parse(raw) as Seen
-      return v && typeof v === 'object' && v.deliverable ? v : null
+      return preview.safeParse(JSON.parse(raw)).data ?? null
     } catch {
       return null
     }
@@ -182,7 +168,9 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       registry: CHECKERS,
       registeredSecrets: deps.registeredSecrets,
     })
-    const valid = listed.entries.flatMap((e) => (e.ok ? [{ name: e.name, title: e.title }] : []))
+    const valid = listed.entries.flatMap((e) =>
+      e.ok ? [{ name: e.name, title: e.title, version: e.version }] : [],
+    )
     return {
       all,
       names: new Map(all.map((r) => [r.id, r.name] as const)),
@@ -199,6 +187,12 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     status: number,
     extra: { error?: PageError | null; changed?: SuggestionPageModel['changed'] } = {},
   ) => {
+    if (!suggestionsShowRequest.safeParse(query).success)
+      return messagePage(c, 400, '没有打开这条建议', {
+        code: 'invalid_arguments',
+        message: '选择无效，请回到看板重新打开建议。',
+        problems: [],
+      })
     const record = deps.ledger.getSuggestion(id)
     if (!record) return notFound(c)
     const { all, names, valid, titles } = await lookups()
@@ -218,7 +212,53 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     const d = shown.data
     const content = d.content
     // 本人选的组合不成立时，退回去取的是缺省组合：它的指纹不能当成这一组合的给出去。
-    const cand = problem === null ? d.candidate : undefined
+    let cand = problem === null ? d.candidate : undefined
+    let seen: Seen | undefined
+    if (cand) {
+      const roleId = assigneeOfChoice(cand.assignee)
+      const role = all.find((r) => r.id === roleId) ?? null
+      const pinned = valid.find((v) => v.name === cand?.deliverable.name)
+      // 标签和指纹来自两次读取。只允许批准画面上这一份。
+      if (
+        !pinned ||
+        (roleId !== null && !role) ||
+        fingerprintOf(record, role, pinned, cand.readonly) !== cand.fingerprint ||
+        hide(cand.goal) !== cand.goal
+      ) {
+        problem = '预览和要建的任务不一致，无法批准。请刷新页面，核对目标、角色和交付约定。'
+        cand = undefined
+      } else {
+        const conflict =
+          role &&
+          checkAssignee(role, {
+            workspace: record.workspace,
+            readonly: cand.readonly,
+            external: false,
+          })
+        if (conflict) {
+          problem =
+            conflict === 'readonly_task'
+              ? '所选角色开了“建任务”，不能接只读任务。请取消勾选“只读”或换一个角色，再重新看。'
+              : '所选角色能读外部内容，只能接只读任务。请勾上“只读”或换一个角色，再重新看。'
+          cand = undefined
+        } else {
+          seen = {
+            fingerprint: cand.fingerprint,
+            readonly: cand.readonly,
+            deliverable: cand.deliverable,
+            assignee: role
+              ? {
+                  id: role.id,
+                  kind: role.kind,
+                  workspaces: role.workspaces,
+                  can: role.can,
+                  reads_external: role.reads_external,
+                }
+              : null,
+          }
+        }
+      }
+    }
     const pending = d.suggestion.state === 'pending'
     // 缺省组合也不成立时服务不给指纹：再问一次拿到原因。
     if (pending && !cand && problem === null) {
@@ -242,7 +282,6 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       : null
     const candidate = cand
       ? {
-          choice: cand.assignee,
           assignee:
             assigneeOfChoice(cand.assignee) === null
               ? null
@@ -251,18 +290,13 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
                     ? '（能读外部内容，只能接只读任务）'
                     : ''
                 }`,
-          deliverable: {
-            name: cand.deliverable.name,
-            version: cand.deliverable.version,
-            label: titles.get(cand.deliverable.name) ?? cand.deliverable.name,
-          },
+          deliverable: titles.get(cand.deliverable.name) ?? cand.deliverable.name,
           readonly: cand.readonly,
-          fingerprint: cand.fingerprint,
-          seen: JSON.stringify(await seenOf(cand.assignee, cand.deliverable.name)),
+          approval: JSON.stringify(seen),
         }
       : null
     const assignees = [
-      { value: 'none', label: '不指定：能进这个项目的角色都能领' },
+      { value: 'none', label: '不指定：由符合条件的角色领取' },
       ...all
         .filter((r) => r.workspaces.includes(record.workspace))
         .map((r) => ({
@@ -346,7 +380,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     const assignee = formValue(form, 'assignee') ?? 'none'
     const deliverable = formValue(form, 'deliverable') ?? ''
     const readonly = formValue(form, 'readonly') === 'true'
-    const fingerprint = formValue(form, 'fingerprint') ?? ''
+    const seen = parseSeen(formValue(form, 'approval'))
     const query = {
       assignee,
       ...(deliverable ? { deliverable } : {}),
@@ -362,7 +396,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       })
     }
     // 没有指纹（页面上这一组合本来就不能批）：按这一组合再看一次，原因照实说。
-    if (!fingerprint) {
+    if (!seen) {
       return render(c, id, query, 409, {
         error: {
           code: 'suggestion_changed',
@@ -371,8 +405,21 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
         },
       })
     }
+    if (
+      (seen.assignee?.id ?? null) !== assigneeOfChoice(assignee) ||
+      seen.deliverable.name !== deliverable ||
+      seen.readonly !== readonly
+    ) {
+      return render(c, id, query, 409, {
+        error: {
+          code: 'suggestion_changed',
+          message: '选择和刚才的任务预览不同，没有建任务。请核对更新后的预览再批准。',
+          problems: [],
+        },
+      })
+    }
     const r = await deps.suggestions.approve(id, {
-      fingerprint,
+      fingerprint: seen.fingerprint,
       assignee,
       ...(deliverable ? { deliverable } : {}),
       readonly,
@@ -386,7 +433,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     if (code === 'suggestion_changed' || Object.hasOwn(CANDIDATE_TEXT, code)) {
       const { names, titles } = await lookups()
       const reasons = await changes(
-        parseSeen(formValue(form, 'seen')),
+        seen,
         deps.ledger.getSuggestion(id)?.workspace ?? '',
         assignee,
         deliverable || 'general',

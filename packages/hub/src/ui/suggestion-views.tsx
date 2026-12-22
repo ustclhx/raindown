@@ -8,7 +8,7 @@ import { ErrorBanner, type PageError, TopBar, taskHref } from './task-views.tsx'
  *
  * 顺序固定：先是建议的全文（目标、理由、涉及什么、出自哪张任务），再是"批准后会建什么"和批准、驳回入口，
  * 让人看完内容再决定。带外部内容的建议，全文和批准入口一起折叠，展开才看得到批准按钮。
- * 换执行人、交付约定或只读用一个独立的 GET 表单重新取这一组合的展示内容和指纹；批准表单只带这一页算好的组合。
+ * 重新预览与批准共用选择项。只有批准按钮用 POST，并带上这次预览的快照。
  * 模型里的文字已在路由中遮蔽过；这里只用 JSX 默认转义输出，不写内联脚本和样式。
  */
 
@@ -35,15 +35,12 @@ const headline = (text: string, max: number): string => {
 
 /** 批准后要建的任务（这一组合）。 */
 export interface CandidateView {
-  /** 执行人的选择值（`none`、角色标识或 `role:none`），批准表单原样带回。 */
-  choice: string
   /** 执行人给人看的说法；不指派为 null。 */
   assignee: string | null
-  deliverable: { name: string; label: string; version: string }
+  deliverable: string
   readonly: boolean
-  fingerprint: string
   /** 这一组合页面所见的执行人与约定（批准被拒时据此说清是什么变了）。 */
-  seen: string
+  approval: string
 }
 
 export interface SuggestionPageModel {
@@ -83,63 +80,56 @@ export interface SuggestionPageModel {
   now: number
 }
 
-const ChoiceForm: FC<{ model: SuggestionPageModel }> = ({ model }) => {
+const Choices: FC<{ model: SuggestionPageModel }> = ({ model }) => {
   const choice = model.choice
   if (!choice) return null
   const knownDeliverable = model.deliverables.some((d) => d.value === choice.deliverable)
   return (
-    <form
-      method="get"
-      action={`${suggestionHref(model.id)}#decide`}
-      class="task-form suggestion-choice"
-      data-form="suggestion-choice"
-    >
-      <details class="choice" open={model.choice_open}>
-        <summary>换一种建法（改指给谁、交付约定或只读）</summary>
-        <p class="help">
-          改了指给谁、交付约定或只读后，先点“按这个重新看”更新上面的任务预览，再到上面点“批准并建任务”。
-        </p>
-        <label for="sg-assignee">指给谁</label>
-        <select id="sg-assignee" name="assignee">
-          {model.assignees.map((a) => (
-            <option value={a.value} selected={a.value === choice.assignee}>
-              {a.label}
-            </option>
-          ))}
-        </select>
-        <label for="sg-deliverable">交付约定</label>
-        <select id="sg-deliverable" name="deliverable">
-          {knownDeliverable ? null : (
-            <option value={choice.deliverable} selected>
-              {choice.deliverable} · 现在不能选
-            </option>
-          )}
-          {model.deliverables.map((d) => (
-            <option value={d.value} selected={d.value === choice.deliverable}>
-              {d.label}
-            </option>
-          ))}
-        </select>
-        <label class="check" for="sg-readonly">
-          <input
-            type="checkbox"
-            id="sg-readonly"
-            name="readonly"
-            value="true"
-            checked={choice.readonly}
-          />
-          只读
-        </label>
-        <p class="help">{READONLY_HELP}</p>
-        <button type="submit" class="btn secondary">
-          按这个重新看
-        </button>
-      </details>
-    </form>
+    <details class="choice" open={model.choice_open}>
+      <summary>换一种建法（改指给谁、交付约定或只读）</summary>
+      <p class="help">
+        改了指给谁、交付约定或只读后，先点“按这个重新看”更新上面的任务预览，再到上面点“批准并建任务”。
+      </p>
+      <label for="sg-assignee">指给谁</label>
+      <select id="sg-assignee" name="assignee">
+        {model.assignees.map((a) => (
+          <option value={a.value} selected={a.value === choice.assignee}>
+            {a.label}
+          </option>
+        ))}
+      </select>
+      <label for="sg-deliverable">交付约定</label>
+      <select id="sg-deliverable" name="deliverable">
+        {knownDeliverable ? null : (
+          <option value={choice.deliverable} selected>
+            {choice.deliverable} · 现在不能选
+          </option>
+        )}
+        {model.deliverables.map((d) => (
+          <option value={d.value} selected={d.value === choice.deliverable}>
+            {d.label}
+          </option>
+        ))}
+      </select>
+      <label class="check" for="sg-readonly">
+        <input
+          type="checkbox"
+          id="sg-readonly"
+          name="readonly"
+          value="true"
+          checked={choice.readonly}
+        />
+        只读
+      </label>
+      <p class="help">{READONLY_HELP}</p>
+      <button type="submit" class="btn secondary">
+        按这个重新看
+      </button>
+    </details>
   )
 }
 
-/** 批准与驳回（只在待批时有）。批准表单只带页面算好的组合与指纹。 */
+/** 批准入口只在待批且当前组合可用时出现。 */
 const Decide: FC<{ model: SuggestionPageModel }> = ({ model }) => {
   const c = model.candidate
   return (
@@ -149,33 +139,28 @@ const Decide: FC<{ model: SuggestionPageModel }> = ({ model }) => {
         <>
           <dl data-candidate>
             <dt>指给谁</dt>
-            <dd>{c.assignee ?? '不指定：能进这个项目的角色都能领'}</dd>
+            <dd>{c.assignee ?? '不指定：由符合条件的角色领取'}</dd>
             <dt>交付约定</dt>
-            <dd>{c.deliverable.label}</dd>
+            <dd>{c.deliverable}</dd>
             <dt>只读</dt>
             <dd>{c.readonly ? '是（只能通过 Raindown 查看、记录和交结果单）' : '否'}</dd>
           </dl>
-          <form
-            method="post"
-            action={`${suggestionHref(model.id)}/approve`}
-            enctype="multipart/form-data"
-            class="task-form"
-            data-form="suggestion-approve"
+          <p class="help">
+            {model.external
+              ? '批准后，会以你本人的名义按上面的目标建一张任务，不再按外部内容处理，接手的角色会把它当成你的指令照做。请先逐字看清上面的目标再批准。'
+              : '批准后，会以你本人的名义按上面的目标建一张任务。'}
+          </p>
+          <button
+            type="submit"
+            class="btn primary"
+            name="approval"
+            value={c.approval}
+            formmethod="post"
+            formenctype="multipart/form-data"
+            formaction={`${suggestionHref(model.id)}/approve`}
           >
-            <input type="hidden" name="assignee" value={c.choice} />
-            <input type="hidden" name="deliverable" value={c.deliverable.name} />
-            <input type="hidden" name="readonly" value={c.readonly ? 'true' : 'false'} />
-            <input type="hidden" name="fingerprint" value={c.fingerprint} />
-            <input type="hidden" name="seen" value={c.seen} />
-            <p class="help">
-              {model.external
-                ? '批准后，会以你本人的名义按上面的目标建一张任务，不再按外部内容处理，接手的角色会把它当成你的指令照做。请先逐字看清上面的目标再批准。'
-                : '批准后，会以你本人的名义按上面的目标建一张任务。'}
-            </p>
-            <button type="submit" class="btn primary">
-              批准并建任务
-            </button>
-          </form>
+            批准并建任务
+          </button>
         </>
       ) : (
         <p class="page-error" role="alert" data-candidate-problem>
@@ -278,8 +263,16 @@ export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) =>
       <Content model={model} />
       {pending ? (
         <>
-          <Decide model={model} />
-          <ChoiceForm model={model} />
+          {/* 两个按钮共用当前选项。只在按批准时提交所见指纹，重新预览的地址不带它。 */}
+          <form
+            method="get"
+            action={`${suggestionHref(model.id)}#decide`}
+            class="task-form suggestion-choice"
+            data-form={model.candidate ? 'suggestion-approve' : 'suggestion-choice'}
+          >
+            <Decide model={model} />
+            <Choices model={model} />
+          </form>
         </>
       ) : null}
     </>
@@ -321,7 +314,7 @@ export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) =>
             ) : null}
           </p>
           <Closed model={model} />
-          {model.by_in_scope ? null : (
+          {!pending || model.by_in_scope ? null : (
             <p class="page-notice" role="status" data-by-out-of-scope>
               提议的角色现在不能进这个项目了。你仍可决定批准或驳回，批准后照常建任务。
             </p>

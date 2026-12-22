@@ -501,7 +501,7 @@ describe('任务页（task-board-web"自动检查没通过的签收"，网页入
 
   test('"再查一次"按钮：查完回到任务页，状态变成第 2 次', async () => {
     const { e, t } = await setup({ status: 503 })
-    const { task } = await verifyingProbe(e)
+    const { task, submissionId } = await verifyingProbe(e)
     await e.evidence?.idle()
     t.status(200)
     const r = await e.post(`/ui/tasks/${task.id}/evidence`, {})
@@ -510,5 +510,16 @@ describe('任务页（task-board-web"自动检查没通过的签收"，网页入
     expect(html.includes('自动检查：通过（第 2 次）')).toBe(true)
     // 通过时签收区没有确认勾选。
     expect(html.includes('我仍然签收')).toBe(false)
+    const stale = await e.post(`/ui/tasks/${task.id}/accept`, {
+      _submission: submissionId,
+      _note: '同意',
+      _evidence_ack: 'yes',
+      _evidence_attempt: '1',
+      _evidence_outcome: 'fail',
+    })
+    expect(stale.status).toBe(400)
+    expect(webWordingProblems(stale.html)).toEqual([])
+    expect(stale.html.includes('自动检查已经通过')).toBe(true)
+    expect(e.store.getTask(task.id)?.status).toBe('verifying')
   })
 })
