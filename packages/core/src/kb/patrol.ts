@@ -3,7 +3,7 @@ import { parseFrontmatter } from '../frontmatter.ts'
 import { dateString } from '../schema/common.ts'
 import { extractLinks, type KbLink } from './links.ts'
 import { checkNormBudget, DEFAULT_NORM_LABELS, type NormRecord } from './norms.ts'
-import { type BrainPath, classifyBrainPath, type FsNodeType, fsNodeAllowed } from './paths.ts'
+import { type BrainPath, classifyBrainPath, type FsNodeType } from './paths.ts'
 import {
   checkSkillFolderSize,
   type NormHeader,
@@ -122,7 +122,8 @@ export function patrolBrain(snapshot: PatrolSnapshot, registry: PatrolRegistry):
 
   // 技能附件只有在同一文件夹有 SKILL.md 时才是条目。
   const skillRoots = new Set<string>()
-  for (const { p } of classified) if (p.kind === 'skill') skillRoots.add(p.id)
+  for (const { f, p } of classified)
+    if (p.kind === 'skill' && (f.type ?? 'file') === 'file') skillRoots.add(p.id)
   const skillCounts = new Map<string, number>()
 
   /** 快照里存在的条目标识（含外部调研与技能附件）。 */
@@ -132,7 +133,12 @@ export function patrolBrain(snapshot: PatrolSnapshot, registry: PatrolRegistry):
 
   for (const { f, p } of classified) {
     if (p.kind === 'reserved') continue
-    const typeOk = fsNodeAllowed(f.type ?? 'file')
+    const typeOk = (f.type ?? 'file') === 'file'
+    // 与 skillFolderValid 一样，文件数包括名字不合规的附件，但不读这些附件。
+    if (f.type !== 'directory' && f.path.startsWith('skills/')) {
+      const root = f.path.split('/', 2).join('/')
+      if (skillRoots.has(root)) skillCounts.set(root, (skillCounts.get(root) ?? 0) + 1)
+    }
     if (p.kind === 'legacy' || !typeOk || (p.kind === 'skill_file' && !skillRoots.has(p.root))) {
       issues.push(issueAt('legacy', f.path))
       continue
@@ -142,10 +148,6 @@ export function patrolBrain(snapshot: PatrolSnapshot, registry: PatrolRegistry):
       const exp = f.expiresOn
       if (isDate(exp) && today > dayNumber(exp)) issues.push(issueAt('research_expired', p.id))
       continue
-    }
-    if (p.kind === 'skill' || p.kind === 'skill_file') {
-      const root = p.kind === 'skill' ? p.id : p.root
-      skillCounts.set(root, (skillCounts.get(root) ?? 0) + 1)
     }
     const content = f.read()
     const checked = validateKbFile(f.path, content)
@@ -235,13 +237,13 @@ export function patrolBrain(snapshot: PatrolSnapshot, registry: PatrolRegistry):
       if (l.entry?.kind === 'research') continue // 不按外部出处的存在性报断链
       if (l.entry !== null) {
         if (!present.has(l.entry.id)) issues.push(issueAt('broken_link', e.id, l.target))
-      } else if (l.target.startsWith('raw/')) {
-        if (!snapshot.rawPaths.has(l.target) && !snapshot.rawPaths.has(`${l.target}.md`)) {
-          issues.push(issueAt('broken_link', e.id, l.target))
-        }
-      } else if (l.kind !== 'raw') {
-        issues.push(issueAt('broken_link', e.id, l.target))
-      } else if (!snapshot.rawPaths.has(l.target)) {
+      } else if (l.kind === 'raw') {
+        // sources 给的是完整原件路径，不能用同名的 Markdown 文件顶替。
+        if (!snapshot.rawPaths.has(l.target)) issues.push(issueAt('broken_link', e.id, l.target))
+      } else if (
+        !l.target.startsWith('raw/') ||
+        (!snapshot.rawPaths.has(l.target) && !snapshot.rawPaths.has(`${l.target}.md`))
+      ) {
         issues.push(issueAt('broken_link', e.id, l.target))
       }
     }

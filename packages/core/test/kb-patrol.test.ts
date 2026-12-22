@@ -688,3 +688,36 @@ describe('纯函数', () => {
     ])
   })
 })
+
+test('文件位置是目录、入口为链接时不读取目录和孤立附件', () => {
+  const { snapshot, reads } = build({
+    'internal/d.md': { type: 'directory' },
+    'skills/s/SKILL.md': { type: 'symlink' },
+    'skills/s/f': '附件',
+  })
+  expect(patrolBrain(snapshot, registry()).map((i) => i.kind)).toEqual([
+    'legacy',
+    'legacy',
+    'legacy',
+  ])
+  expect(reads).toEqual([])
+})
+
+test('不合规的附件仍占技能文件数，但巡检不读它', () => {
+  const { snapshot, reads } = build({
+    'skills/s/SKILL.md': doc({ name: 's', description: '技能' }),
+    ...Object.fromEntries(Array.from({ length: 49 }, (_, i) => [`skills/s/file${i}`, '附件'])),
+    'skills/s/.bad': '旧文件',
+  })
+  expect(shape(patrolBrain(snapshot, registry()))).toEqual([
+    ['invalid', 'skills/s', null],
+    ['legacy', 'skills/s/.bad', null],
+  ])
+  expect(reads).not.toContain('skills/s/.bad')
+})
+
+test('原件出处要精确存在，不能用另一个带扩展名的文件替代', () => {
+  expect(
+    shape(run({ 'internal/a.md': doc(project({ sources: ['raw/log'] })) }, ['raw/log.md'])),
+  ).toEqual([['broken_link', 'internal/a', 'raw/log']])
+})
