@@ -107,6 +107,12 @@ describe('验收 1：纯探测的正常一天', () => {
     // 走到 D+1 08:31（跨过 D+1 08:30 的日报）。每步恰好一条计划探测。
     await w.runTo(D + DAY + 8 * 60 * MIN + 31 * MIN, STEP, 1)
 
+    // 日报要读文件和知识库（git），与假时钟不同步：等 D 的日报入账再读数。
+    await waitFor('D 的日报入账', async () =>
+      (await w.events()).some((e) => e.type === 'report.daily' && e.payload?.date === DATE)
+        ? true
+        : undefined,
+    )
     await inboxIdle(w)
     const all = await w.events()
     const after = all.filter((e) => e.seq > startSeq)
@@ -228,8 +234,14 @@ describe('验收 7：监测中断不开"对方挂了"的任务', () => {
     }
   }
 
-  const reportOf = async (date: string) =>
-    (await w.events()).filter((e) => e.type === 'report.daily' && e.payload.date === date)
+  /** 等这一天的日报入账（日报要读文件和知识库，与假时钟不同步）再取。 */
+  const reportOf = (date: string) =>
+    waitFor(`${date} 的日报入账`, async () => {
+      const r = (await w.events()).filter(
+        (e) => e.type === 'report.daily' && e.payload.date === date,
+      )
+      return r.length > 0 ? r : undefined
+    })
 
   test('停机 2 小时、密钥缺失 4 次、推送超过 2.5 倍没收到：都写"监测中断"，不越线、不开任务、不叫醒；次日日报要看一眼、各一条条目；"失败 2、停机 1 小时、失败 1"不越线，再失败 2 次越线', async () => {
     w = await createWorld(X - 1000)
