@@ -15,6 +15,7 @@ import {
   type Result,
   readSource,
   type SampleWriterKind,
+  type SourceRead,
   type SourceSnapshot,
   sameSourceIdentity,
   snapshotOf,
@@ -30,6 +31,7 @@ import {
   sourceWriteAccess,
   subjectKey,
   TRIGGERING_WRITERS,
+  workspaceRefs,
 } from '@raindown/core'
 import { type Context, Hono } from 'hono'
 import type { z } from 'zod'
@@ -130,8 +132,9 @@ export function createDataRoutes(deps: DataRoutesDeps): Hono {
    * 本人：数据源存在、文件合法、不是探测类；接入密钥：快照与当前文件一致、不是探测类，否则 401；
    * 角色：先判可见（看不到 404），看得到但不能写 403 `source_not_writable`。
    */
-  async function writable(writer: Writer, id: string): Promise<Result<DataSource>> {
-    const read = await readSource(home, id)
+  // 先读项目、再读取文件，缺失、坏文件和不可见文件都经过同一轮项目读取。
+  const currentSource = async (id: string) => readSource(home, id, await workspaceRefs(home))
+  function writable(writer: Writer, id: string, read: SourceRead): Result<DataSource> {
     switch (writer.kind) {
       case 'key':
         if (
@@ -190,14 +193,7 @@ export function createDataRoutes(deps: DataRoutesDeps): Hono {
 
   /** 读完请求体之后按同一份凭据重新认定写入者：凭据已撤销 401，角色文件失效 `role_unavailable`。 */
   async function writerNow(c: Context, start: Writer): Promise<Result<Writer>> {
-    if (start.kind === 'user') return ok(start)
-    if (start.kind === 'key') {
-      const current = tokens.active(start.token_id)
-      if (!current?.source || !sameSourceIdentity(current.source, start.source)) {
-        return fail('failure', 'unauthorized', '未授权')
-      }
-      return ok(start)
-    }
+    if (start.kind !== 'role') return ok(start)
     const fresh = await currentCaller(c)
     if (!fresh.ok) return fresh
     if (fresh.data.kind !== 'role') return fail('failure', 'unauthorized', '未授权')
@@ -209,7 +205,7 @@ export function createDataRoutes(deps: DataRoutesDeps): Hono {
     const start = writerAtStart(c)
     if (!start) return respond(c, forbidden('写数据'), dataPutData)
     // 开始时：记下写入者与数据源快照（读请求体之前）。
-    const first = await writable(start, id)
+    const first = writable(start, id, await currentSource(id))
     if (!first.ok) return respond(c, first, dataPutData)
     const type = (c.req.header('content-type') ?? '').trim()
     if (!/^application\/json\s*(;.*)?$/i.test(type)) {
@@ -240,9 +236,19 @@ export function createDataRoutes(deps: DataRoutesDeps): Hono {
     const parsed = parsePutDataRequest(body.value, deps.now())
     if (!parsed.ok) return respond(c, parsed, dataPutData)
     // 读完请求体之后再核一次：凭据、写入者资格、数据源快照（只比开始与此刻）。
+    const workspaces = await workspaceRefs(home)
     const writer = await writerNow(c, start)
     if (!writer.ok) return respond(c, writer, dataPutData)
-    const second = await writable(writer.data, id)
+    const read = await readSource(home, id, workspaces)
+    // 文件读取后到写入之间同步核对登记表、资格和身份快照。
+    if (start.kind === 'key') {
+      const current = tokens.active(start.token_id)
+      if (!current?.source || !sameSourceIdentity(current.source, start.source))
+        return respond(c, fail('failure', 'unauthorized', '未授权'), dataPutData)
+    }
+    if (start.kind === 'role' && !tokens.active(start.caller.credential.id))
+      return respond(c, fail('failure', 'unauthorized', '未授权'), dataPutData)
+    const second = writable(writer.data, id, read)
     if (!second.ok) return respond(c, second, dataPutData)
     if (!sameSourceIdentity(snapshotOf(first.data), snapshotOf(second.data))) {
       return respond(
@@ -307,7 +313,7 @@ export function createDataRoutes(deps: DataRoutesDeps): Hono {
     const reader = readerOf(c)
     if (!reader) return respond(c, forbidden('查数据'), dataQueryData)
     // 先判可见，再看查询参数：看不到与不存在一个出口。
-    const read = await readSource(home, id)
+    const read = await currentSource(id)
     if (reader.kind === 'role') {
       if (
         read.state !== 'ok' ||

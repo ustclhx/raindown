@@ -156,3 +156,30 @@ describe('原文与分页（D5、D12）', () => {
     expect(pages > 1).toBe(true)
   })
 })
+
+test('单条最大采样含 JSON 转义时仍能逐条翻页，值不重不漏', async () => {
+  const h = await setup()
+  const fields = Object.fromEntries(
+    Array.from({ length: 16 }, (_, i) => [String(i).padStart(32, 'k'), '"'.repeat(256)]),
+  )
+  const item = { fields, subject: 'x'.repeat(64), text: '"'.repeat(4096) }
+  await put(h, 'feed', [
+    { ...item, value: 1 },
+    { ...item, value: 2 },
+    { ...item, value: 3 },
+    { ...item, value: 4 },
+  ])
+  let url = '/v1/data/feed'
+  const values: number[] = []
+  for (let i = 0; i < 4; i++) {
+    const r = await h.user(url)
+    expect(r.status).toBe(200)
+    expect(Buffer.byteLength(r.text)).toBeLessThanOrEqual(DATA_QUERY_BUDGET_BYTES)
+    expect(r.body.data.samples.length).toBeGreaterThan(0)
+    for (const sample of r.body.data.samples) values.push(sample.value)
+    const cursor = r.body.data.next_cursor
+    if (!cursor) break
+    url = `/v1/data/feed?cursor=${cursor}`
+  }
+  expect(values).toEqual([4, 3, 2, 1])
+})

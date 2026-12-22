@@ -2,7 +2,9 @@ import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { randomBytes } from 'node:crypto'
 import { existsSync, statSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { dataPutOp, dataQueryOp, raindownPaths } from '@raindown/core'
+import { dataPutOp, dataQueryOp, parseOperationInput, raindownPaths } from '@raindown/core'
+import { createSourceService } from '../src/data/sources.ts'
+import type { HubTokenStore } from '../src/server/tokens.ts'
 import {
   type DataHub,
   dataHome,
@@ -376,4 +378,68 @@ describe('读完请求体再核（D3）', () => {
     expect(r.status).toBe(200)
     expect(await sampleRows(h.home)).toBe(rows + 20)
   })
+})
+
+test('命令行和工具校验不回显未知键，不能在送到中枢之前静默丢弃字段', () => {
+  const marker = `x${randomBytes(10).toString('hex')}`
+  for (const args of [{ [marker]: true }, { fields: JSON.parse('{"__proto__":1}') }]) {
+    const r = parseOperationInput(dataPutOp, { source: 'feed', status: 'ok', ...args })
+    expect(r.ok).toBe(false)
+    expect(JSON.stringify(r).includes(marker)).toBe(false)
+  }
+})
+
+test('分块发送多字节文字，按收到的字节限制整批大小', async () => {
+  const h = await setup()
+  const chunk = new TextEncoder().encode('中'.repeat(1024))
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"samples":[{"text":"'))
+      for (let i = 0; i < 86; i++) controller.enqueue(chunk)
+      controller.enqueue(new TextEncoder().encode('"}]}'))
+      controller.close()
+    },
+  })
+  await unchanged(h, async () => {
+    const r = await fetch(`${h.hub.url}/v1/data/feed`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${h.userToken}`, 'Content-Type': 'application/json' },
+      body,
+    })
+    expect(r.status).toBe(413)
+  })
+})
+
+test('删除重试时仍保存登记表，只有保存成功才能删源', async () => {
+  const h = await setup()
+  // 仅模拟持久化结果。第一次操作已修改内存状态，第二次仍须写盘。
+  let saved = false
+  let calls = 0
+  const tokens = {
+    sourceKeys: () => [{ id: 'demo', revoked_at: calls === 0 ? null : '已撤销' }],
+    exclusive: async (fn: (tx: unknown) => Promise<unknown>) =>
+      fn({
+        revoke: async () => {
+          calls++
+          return { saved, outcomes: [] }
+        },
+      }),
+  } as unknown as HubTokenStore
+  const service = createSourceService({
+    home: h.home,
+    tokens,
+    store: () => {
+      throw new Error('删除不读采样')
+    },
+    readsExternal: () => false,
+    now: Date.now,
+  })
+  for (let i = 0; i < 2; i++) {
+    const r = await service.remove('feed')
+    expect(r).toMatchObject({ ok: false, error: { code: 'hub_tokens_write_failed' } })
+    expect((await h.user('/v1/sources/feed')).status).toBe(200)
+  }
+  saved = true
+  expect((await service.remove('feed')).ok).toBe(true)
+  expect(calls).toBe(3)
 })

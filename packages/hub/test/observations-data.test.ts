@@ -273,3 +273,17 @@ test('探测没测成可入库，同毫秒倒序翻页不丢行，时间起点�
     db.close()
   }
 })
+
+test('写锁阻塞清除时单独报告删除事务尚未执行', async () => {
+  const path = tempDb()
+  const store = await openObservations(path)
+  const writer = await openDatabase(path)
+  writer.exec('BEGIN IMMEDIATE')
+  try {
+    expect(store.purge([SITE]).busy).toBe(true)
+  } finally {
+    writer.exec('ROLLBACK')
+    writer.close()
+    store.close()
+  }
+})

@@ -102,7 +102,14 @@ export interface StoredSample {
   probe: Record<string, unknown> | null
 }
 
+type StatusRow = Pick<
+  StoredSample,
+  'row' | 'received_at' | 'expires_at' | 'workspace' | 'origin' | 'subject_key' | 'status' | 'probe'
+>
+
 export interface PurgeResult {
+  /** 删除事务未执行成功，区别于只有截断遇忙。 */
+  busy?: true
   deleted: number
   /** `wal_checkpoint(TRUNCATE)` 成功：删掉的行在磁盘上也没了。忙时为 false，留到下次。 */
   truncated: boolean
@@ -127,6 +134,8 @@ export interface ObservationsStore {
       limit?: number
     },
   ): StoredSample[]
+  /** 算状态不用取出原文、字段或对象名。 */
+  statusRows(source: SourceSnapshot): StatusRow[]
   /** 按采样引用取一条：库标识不同、行不在、过期或身份不一致都是 null。 */
   get(ref: SampleRef, source: SourceSnapshot): StoredSample | null
   /** 清除：删过期行，再按给出的当前配置删超量行；之后截断预写日志。 */
@@ -291,6 +300,14 @@ export async function openObservations(
       ).map(toSample)
     },
 
+    statusRows(source) {
+      const rows = conn
+        .prepare(
+          `SELECT id AS row,received_at,expires_at,workspace,origin,subject_key,status,probe FROM samples WHERE ${live}`,
+        )
+        .all(...identity(source), now()) as (Omit<StatusRow, 'probe'> & { probe: string | null })[]
+      return rows.map((r) => ({ ...r, probe: r.probe === null ? null : JSON.parse(r.probe) }))
+    },
     get(ref, source) {
       if (ref.lib !== meta.libraryId) return null
       const r = conn
@@ -314,7 +331,7 @@ export async function openObservations(
           })
         } catch (err) {
           if (!isSqliteBusy(err)) throw err
-          return { deleted: 0, truncated: false }
+          return { deleted: 0, truncated: false, busy: true }
         }
         // 零删除也截断；返回行的 busy 不为 0 表示有读者占着，留到下次。
         const row = conn.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get() as

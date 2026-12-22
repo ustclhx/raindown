@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readdir, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { linkSync, lstatSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdir, readdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { stringify } from 'yaml'
 import { issuesToProblems, parseYaml, readRegularFile } from '../deliverables/load.ts'
@@ -204,11 +205,51 @@ async function headContent(home: string, id: string): Promise<Result<string | nu
 const commit = (home: string, id: string, message: string) =>
   gitCommit(config(home), { paths: [repoPath(id)], author: raindownAuthor('user'), message })
 
-/** 撤下没提交成功的改动：恢复原文件（新建时删掉），并把索引恢复成 HEAD（写入前已核对两者一致）。 */
-async function restore(home: string, id: string, abs: string, before: string | null) {
-  if (before === null) await rm(abs, { force: true })
-  else await writeFile(abs, before)
-  await git(config(home), ['reset', '-q', '--', repoPath(id)])
+const changed = (id: string): Result<never> =>
+  fail(
+    'failure',
+    'source_write_failed',
+    `数据源文件在操作期间有变化，已保留现场，请检查 ${sourceFilePath(id)} 后重试`,
+  )
+
+/** 提交失败时只撤下自己的改动。用户已经写入的新内容、目录和链接不能碰。 */
+async function restore(
+  home: string,
+  id: string,
+  abs: string,
+  before: string | null,
+  written: string | null,
+): Promise<Result<never>> {
+  const reset = await git(config(home), ['reset', '-q', '--', repoPath(id)])
+  const failed = () =>
+    fail(
+      'failure',
+      'config_commit_failed',
+      `没有提交成功，未能完整恢复，请检查 ${sourceFilePath(id)} 和 config 暂存区`,
+    )
+  if (!dirReady(home).ok) return failed()
+  try {
+    if (written === null) {
+      if (lstatSync(abs, { throwIfNoEntry: false })) return changed(id)
+      if (before !== null) writeFileSync(abs, before, { flag: 'wx' })
+    } else {
+      const current = readRegularFile(abs, SOURCE_FILE_MAX_BYTES)
+      if (current.kind !== 'text' || current.text !== written) return changed(id)
+      if (before === null) unlinkSync(abs)
+      else {
+        const tmp = `${abs}.${randomUUID()}.tmp`
+        try {
+          writeFileSync(tmp, before, { flag: 'wx' })
+          renameSync(tmp, abs)
+        } finally {
+          await unlink(tmp).catch(() => {})
+        }
+      }
+    }
+  } catch {
+    return failed()
+  }
+  return reset.code === 0 ? commitFailed(id) : failed()
 }
 
 function dirReady(home: string): Result<string> {
@@ -246,10 +287,16 @@ async function writeNew(
   if (!staged.ok) return staged
   const head = await headContent(home, id)
   if (!head.ok) return head
+  const safe = dirReady(home)
+  if (!safe.ok) return safe
   await mkdir(dirPath, { recursive: true })
   const abs = join(dirPath, `${id}.yaml`)
+  // 先写完再排他发布，写到一半磁盘满也不会留下半份正式配置。
+  const tmp = join(dirPath, `.${id}.yaml.raindown-${randomUUID()}.tmp`)
   try {
-    await writeFile(abs, text, { flag: 'wx' })
+    await writeFile(tmp, text, { flag: 'wx' })
+    if (!dirReady(home).ok) return changed(id)
+    linkSync(tmp, abs)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
       return invalid(`数据源 ${id} 已经存在（${sourceFilePath(id)}）；要改它请用修改`, [
@@ -257,13 +304,14 @@ async function writeNew(
       ])
     }
     return fail('failure', 'source_write_failed', `没能写入数据源文件 ${sourceFilePath(id)}`)
+  } finally {
+    await unlink(tmp).catch(() => {})
   }
   const source = dataSourceOf(id, file)
   if (head.data === text) return ok(source)
   const committed = await commit(home, id, `source: 新建数据源 ${id}`)
   if (committed.ok) return ok(source)
-  await restore(home, id, abs, null)
-  return commitFailed(id)
+  return restore(home, id, abs, null, text)
 }
 
 /** 现有文件的原文与（尽量取出的）YAML 值；文件不在为 null。 */
@@ -330,7 +378,12 @@ async function rewrite(
   const tmp = join(dirPath, `.${id}.yaml.raindown-${randomUUID()}.tmp`)
   try {
     await writeFile(tmp, text, { flag: 'wx' })
-    await rename(tmp, abs)
+    const latest = dirReady(home).ok ? rawOf(abs) : null
+    if (!latest || latest === 'unreadable' || latest.text !== current.text) {
+      await unlink(tmp)
+      return changed(id)
+    }
+    renameSync(tmp, abs)
   } catch {
     await unlink(tmp).catch(() => {})
     return fail('failure', 'source_write_failed', `没能写入数据源文件 ${sourceFilePath(id)}`)
@@ -338,8 +391,7 @@ async function rewrite(
   if (head.data === text) return ok(source)
   const committed = await commit(home, id, `source: 修改数据源 ${id}`)
   if (!committed.ok) {
-    await restore(home, id, abs, current.text)
-    return commitFailed(id)
+    return restore(home, id, abs, current.text, text)
   }
   return ok(source)
 }
@@ -392,10 +444,19 @@ export const sourceInUse = (id: string, users: readonly SourceUser[]): Result<ne
 export async function checkSourceRemovable(home: string, id: string): Promise<Result<void>> {
   const dir = dirReady(home)
   if (!dir.ok) return dir
-  const exists =
-    sourceIdProblems(id).length === 0 &&
-    readRegularFile(join(dir.data, `${id}.yaml`), SOURCE_FILE_MAX_BYTES).kind !== 'absent'
-  if (!exists) return fail('failure', 'not_found', `没有数据源 ${redactSecrets(id)}`)
+  const current =
+    sourceIdProblems(id).length === 0
+      ? readRegularFile(join(dir.data, `${id}.yaml`), SOURCE_FILE_MAX_BYTES)
+      : { kind: 'absent' }
+  if (current.kind === 'absent')
+    return fail('failure', 'not_found', `没有数据源 ${redactSecrets(id)}`)
+  if (current.kind !== 'text')
+    return invalidFile(id, [
+      {
+        path: '',
+        message: '文件太大或不是 UTF-8 文本，请先手动修正，避免删除失败时无法恢复原文件',
+      },
+    ])
   const users = await sourceUsers(home, id)
   if (users.length > 0) return sourceInUse(id, users)
   const staged = await stagedGuard(home, id)
@@ -423,9 +484,13 @@ export async function removeSourceFile(home: string, id: string): Promise<Result
     if (!staged.ok) return keptAfterRevoke(staged.error.message)
     const head = await headContent(home, id)
     if (!head.ok) return keptAfterRevoke(head.error.message)
+    const users = await sourceUsers(home, id)
+    if (users.length) return keptAfterRevoke('有规则正在使用，请先移除引用')
+    if (!dirReady(home).ok) return changed(id)
     const before = readRegularFile(abs, SOURCE_FILE_MAX_BYTES)
+    if (before.kind !== 'text') return changed(id)
     try {
-      await unlink(abs)
+      unlinkSync(abs)
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return keptAfterRevoke('没能删除')
     }
@@ -433,7 +498,12 @@ export async function removeSourceFile(home: string, id: string): Promise<Result
     const committed = await commit(home, id, `source: 删除数据源 ${id}`)
     if (committed.ok) return ok(undefined)
     // 没提交成功：放回原文件，config 的提交保持不变（密钥已撤销，不恢复）。
-    await restore(home, id, abs, before.kind === 'text' ? before.text : head.data)
-    return keptAfterRevoke('没能提交到 config 仓库，已放回原文件')
+    const restored = await restore(home, id, abs, before.text, null)
+    return fail(
+      'failure',
+      'source_remove_failed',
+      '接入密钥已全部撤销，但删除失败。' +
+        (restored.ok ? '请检查数据源文件' : restored.error.message),
+    )
   })
 }

@@ -32,25 +32,32 @@ const sampleOptions = {
   text: z.string().optional().meta({ description: '原文，不超过 4096 字节' }),
 }
 
+// 与中枢的 sampleInput 保持一致。记录解析器会丢弃这个自有键，必须先检查。
+const inputRecord = z.preprocess(
+  (v, ctx) => {
+    if (v !== null && typeof v === 'object' && Object.hasOwn(v, '__proto__'))
+      ctx.addIssue({ code: 'custom', message: '采样中有不能使用的字段名' })
+    return v
+  },
+  z.record(z.string(), z.unknown()),
+)
+
 export const dataPutOp = defineOperation({
   name: 'data_put',
   cli: 'data put',
+  opaqueInput: true,
   summary:
     '往一个数据源写采样：写一条用 subject、status、value、text 等字段，一次写多条用 samples（1–100 条）；整批要么全收下要么全不收',
   input: z.strictObject({
     source: sourceId,
     ...sampleOptions,
-    fields: z.record(z.string(), z.unknown()).optional().meta({
+    fields: inputRecord.optional().meta({
       description: '最多 16 个键，值为数字、布尔或不超过 256 字的文字',
     }),
-    samples: z
-      .array(z.record(z.string(), z.unknown()))
-      .max(SAMPLES_PER_REQUEST_MAX)
-      .optional()
-      .meta({
-        description:
-          '一次写多条：每条可写 subject、observed_at、status、value、fields、text，至少写 status、value、fields、text 之一；和单条的字段不能同时用',
-      }),
+    samples: z.array(inputRecord).max(SAMPLES_PER_REQUEST_MAX).optional().meta({
+      description:
+        '一次写多条：每条可写 subject、observed_at、status、value、fields、text，至少写 status、value、fields、text 之一；和单条的字段不能同时用',
+    }),
   }),
   positional: ['source'],
   fileInput: true,
@@ -94,6 +101,9 @@ function sampleLine(d: DataQueryData, s: DataQueryData['samples'][number]): stri
     s.subject ? span(s.subject) : '（整体）',
     s.status ?? '',
     s.value === undefined ? '' : String(s.value),
+    ...(s.fields ?? []).map(
+      (f) => `${span([f.key])}=${Array.isArray(f.value) ? span(f.value) : String(f.value)}`,
+    ),
     s.text ? span(s.text) : '',
   ]
     .filter(Boolean)

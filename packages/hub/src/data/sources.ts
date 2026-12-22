@@ -98,14 +98,14 @@ export function sourceFileOf(s: DataSource): SourceFile {
 
 /** 监测状态（D7）：只算有效期内、身份快照与当前文件一致的采样。 */
 export function statusOf(store: ObservationsStore, s: DataSource, nowMs: number): SourceState {
-  const samples: StatusSample[] = store.read(snapshotOf(s)).map((r) => {
+  const samples: StatusSample[] = store.statusRows(snapshotOf(s)).map((r) => {
     const probe = probeFacts(r.probe)
     return {
       row: r.row,
       received_at: r.received_at,
       expires_at: r.expires_at,
       workspace: r.workspace,
-      origin: r.origin as StatusSample['origin'],
+      origin: r.origin,
       subject_key: r.subject_key,
       status: probe?.outcome ?? r.status,
       code: probe?.code ?? null,
@@ -236,12 +236,14 @@ export function createSourceService(deps: SourceServiceDeps): SourceService {
         const removable = await checkSourceRemovable(home, id)
         if (!removable.ok) return removable
         // 删除的次序（D2）：先撤销这个标识下全部有效的接入密钥并落盘，成功后才删文件。
-        const active = tokens
-          .sourceKeys(id)
-          .filter((k) => k.revoked_at === null)
-          .map((k) => k.id)
-        if (active.length > 0) {
-          const batch = await tx.revoke(active, { stopIfUnsaved: true })
+        const keys = tokens.sourceKeys(id)
+        const active = keys.filter((k) => k.revoked_at === null).map((k) => k.id)
+        // 上次写登记表失败也会留下内存撤销标记，重试删除时仍须确保全部记录落盘。
+        if (keys.length > 0) {
+          const batch = await tx.revoke(
+            keys.map((k) => k.id),
+            { stopIfUnsaved: true },
+          )
           if (!batch.saved) {
             return fail(
               'failure',
@@ -251,6 +253,14 @@ export function createSourceService(deps: SourceServiceDeps): SourceService {
           }
         }
         const removed = await removeSourceFile(home, id)
+        if (!removed.ok && keys.length && removed.error.code !== 'source_remove_failed') {
+          return fail(
+            removed.error.kind,
+            removed.error.code,
+            `接入密钥已全部撤销，但删除数据源未完成。${removed.error.message}`,
+            removed.error.details,
+          )
+        }
         return removed.ok ? ok({ id, revoked_keys: active }) : removed
       }),
 

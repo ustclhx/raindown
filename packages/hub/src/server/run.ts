@@ -201,7 +201,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
     return observations
   }
   /** 清除过期与超量的采样：按此刻合法的数据源文件取最多条数。 */
-  const purgeObservations = async () => {
+  const purgeObservations = async (startup = false) => {
     if (!observations) return
     const { entries } = await listSources(options.home)
     const r = observations.purge(
@@ -218,7 +218,11 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
           : [],
       ),
     )
-    if (!r.truncated) logger.warn('采样数据文件清除后没能截断预写日志，下次清除时再试')
+    if (r.busy) {
+      if (startup)
+        throw new Error('采样数据文件正被占用，启动前清除未完成。请关闭其他写入程序后重试')
+      logger.warn('采样数据文件正被占用，这次没有清除，下次清除时再试')
+    } else if (!r.truncated) logger.warn('采样数据文件清除后没能截断预写日志，下次清除时再试')
   }
   let config: HubConfig | undefined
   let protocol: NodeProtocol | undefined
@@ -267,16 +271,16 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       const token = await ensureHubToken(options.home)
       if (token.ok) redactor.add('state/hub.token', token.data)
       await secrets.reload()
-      ledger = await openLedger(raindownPaths(options.home).ledgerDb, {
-        now: () => clock.now(),
-        redact: redactor.redact,
-      })
       // 采样数据文件：开始接请求之前打开，并先清除一次（补上停机期间到期的）。
       observations = await openObservations(observationsPath(options.home), {
         now: () => clock.now(),
         logger,
       })
-      await purgeObservations()
+      await purgeObservations(true)
+      ledger = await openLedger(raindownPaths(options.home).ledgerDb, {
+        now: () => clock.now(),
+        redact: redactor.redact,
+      })
       policiesService = createPolicyService({ home: options.home, ledger, clock, logger })
       // 策略文件错误由 status 报告；后续判定继续失败关闭，定期检查会重试。
       const initialPolicies = await policiesService.load()

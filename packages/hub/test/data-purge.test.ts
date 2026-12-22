@@ -282,3 +282,34 @@ describe('维护期不拖住别的请求（D5）', () => {
     expect(statSync(wal).size).toBe(0)
   }, 120_000)
 })
+
+test('采样文件被写事务占用时不启动，不换库，释放后能启动', async () => {
+  const home = await dataHome(roots)
+  const first = await startDataHub(home)
+  await first.stop()
+  const db = await openDatabase(observationsPath(home))
+  const identity = () => db.prepare('SELECT library_id FROM meta').get()
+  const original = identity()
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const result = await startDataHub(home).then(
+      (h) => {
+        running.push(h)
+        return 'started'
+      },
+      (e: Error) => e.message,
+    )
+    expect(result).toContain('hub_start_failed')
+  } finally {
+    db.exec('ROLLBACK')
+    db.close()
+  }
+  const second = await startDataHub(home)
+  running.push(second)
+  const check = await openDatabase(observationsPath(home))
+  try {
+    expect(check.prepare('SELECT library_id FROM meta').get()).toEqual(original)
+  } finally {
+    check.close()
+  }
+}, 15000)

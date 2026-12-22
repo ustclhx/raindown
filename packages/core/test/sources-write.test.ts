@@ -284,3 +284,23 @@ describe('删除', () => {
     })
   })
 })
+
+test('提交失败时保留提交期间的手工修改，撤掉本次暂存', async () => {
+  expect((await createSource(home, 'feed', FEED, checks)).ok).toBe(true)
+  const before = await commits()
+  const hook = join(cfg(), '.git', 'hooks', 'pre-commit')
+  writeFileSync(hook, "#!/bin/sh\necho '# 手工修改' > sources/feed.yaml\nexit 1\n", { mode: 0o755 })
+  const r = await editSource(home, 'feed', { ...FEED, retention_days: 30 }, checks)
+  expect(r.ok).toBe(false)
+  expect(disk('feed')).toBe('# 手工修改\n')
+  expect(await commits()).toBe(before)
+  expect((await git(cfg(), ['diff', '--cached', '--quiet'])).code).toBe(0)
+})
+
+test('非 UTF-8 的未提交修改不能用 HEAD 的旧内容还原，删除前先报错', async () => {
+  expect((await createSource(home, 'feed', FEED, checks)).ok).toBe(true)
+  const bytes = Buffer.from([0xff, 0xfe])
+  writeFileSync(file('feed'), bytes)
+  expect((await checkSourceRemovable(home, 'feed')).ok).toBe(false)
+  expect(readFileSync(file('feed')).equals(bytes)).toBe(true)
+})
