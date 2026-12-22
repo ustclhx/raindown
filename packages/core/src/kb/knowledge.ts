@@ -6,10 +6,9 @@ import { dateString } from '../schema/common.ts'
 import { GLOBAL_WORKSPACE_REF } from '../search/visibility.ts'
 import {
   type GitReadOptions,
-  listTreeAtCommit,
   OBJECT_ID_RE,
-  readFileAt,
   readHeadCommit,
+  readPatrolTree,
   type TreeEntry,
 } from './git-read.ts'
 import {
@@ -197,17 +196,23 @@ export type KnowledgeSnapshot =
     }
   | { state: 'unavailable' }
 
-const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
-
 /** 一个技能文件夹在提交里的样子：入口与全部文件都是允许的普通文件或目录，文件数不超过 50。 */
-function skillTreeOk(root: string, entries: readonly TreeEntry[]): boolean {
+function skillTreeOk(
+  root: string,
+  entries: readonly TreeEntry[],
+  blobs: ReadonlyMap<string, Buffer>,
+): boolean {
   const inside = entries.filter((e) => e.path.startsWith(`${root}/`))
   if (inside.some((e) => !e.allowed)) return false
   const files = inside.filter((e) => e.type === 'blob')
   if (files.length > SKILL_FILES_MAX) return false
   return files.every((f) => {
     const p = classifyBrainPath(f.path)
-    return p.kind === 'skill' || p.kind === 'skill_file'
+    const bytes = blobs.get(f.oid)
+    return (
+      p.kind === 'skill' ||
+      (p.kind === 'skill_file' && bytes !== undefined && validateKbFile(f.path, bytes).ok)
+    )
   })
 }
 
@@ -220,12 +225,13 @@ export async function readKnowledgeAt(
   commit: string,
   opts: GitReadOptions = {},
 ): Promise<Result<Extract<KnowledgeSnapshot, { state: 'ok' }>>> {
-  const listed = await listTreeAtCommit(brainDir, commit, '', opts)
+  const listed = await readPatrolTree(brainDir, commit, opts, 'knowledge')
   if (!listed.ok) return listed
-  const entries = listed.data
-  const normPaths = entries
-    .filter((e) => e.type === 'blob' && e.allowed && classifyBrainPath(e.path).kind === 'norm')
-    .map((e) => e.path)
+  const { tree: entries, blobs } = listed.data
+  const normPaths = entries.filter(
+    (e) => e.type === 'blob' && e.allowed && classifyBrainPath(e.path).kind === 'norm',
+  )
+
   const roots = entries.filter(
     (e) =>
       e.type === 'tree' &&
@@ -234,19 +240,16 @@ export async function readKnowledgeAt(
       SKILL_NAME_RE.test(e.path.slice(TIER_DIRS.skill.length + 1)),
   )
   const norms: NormRecord[] = []
-  for (const path of normPaths) {
-    const read = await readFileAt(brainDir, { commit }, path, opts)
-    if (!read.ok) {
-      if (read.error.code === 'git_failed') return read
-      continue
-    }
-    const parsed = validateKbFile(path, read.data.text)
+  for (const { path, oid } of normPaths) {
+    const bytes = blobs.get(oid)
+    if (!bytes) continue
+    const parsed = validateKbFile(path, bytes)
     if (!parsed.ok || parsed.data.tier !== 'norm') continue
     norms.push({
       id: parsed.data.id,
       header: parsed.data.header,
       text: parsed.data.body.trim(),
-      digest: sha256(read.data.text),
+      digest: createHash('sha256').update(bytes).digest('hex'),
     })
   }
   const skills = new Map<string, KnowledgeSkill>()
@@ -256,13 +259,12 @@ export async function readKnowledgeAt(
     const entry = entries.find((e) => e.path === entryPath)
     let header: SkillHeader | null = null
     if (entry?.type === 'blob' && entry.allowed) {
-      const read = await readFileAt(brainDir, { commit }, entryPath, opts)
-      if (!read.ok && read.error.code === 'git_failed') return read
-      const parsed = read.ok ? validateKbFile(entryPath, read.data.text) : null
+      const bytes = blobs.get(entry.oid)
+      const parsed = bytes ? validateKbFile(entryPath, bytes) : null
       if (parsed?.ok && parsed.data.tier === 'skill') header = parsed.data.header
     }
     const workspace = header?.metadata?.workspace
-    const valid = header !== null && skillTreeOk(root.path, entries)
+    const valid = header !== null && skillTreeOk(root.path, entries, blobs)
     skills.set(name, {
       name,
       workspace: typeof workspace === 'string' ? workspace : null,

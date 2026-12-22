@@ -221,6 +221,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   let evidence: EvidenceService | undefined
   /** 配置核对（D8）：调度器建好后登记 `probe:` 与 `auto:`，之后 30 秒清扫里每次核对。 */
   let configSync: ConfigSync | undefined
+  let stopping = false
   /** 自动化规则（add-observations-and-triage 第 4 节）：接口挂载时建好，收数据口、探测与定时共用。 */
   let automation: Automation | undefined
   /** 交付后自动审查的触发（D15）：账本打开后订阅结果单，判定延后执行；停止时取消，排上的不再执行。 */
@@ -420,6 +421,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       })
       // 自动化规则（第 4 节）：首次签发的事实取自角色服务，凭据取自登记表，写账本与开任务都在中枢。
       automation = createAutomation({
+        stopping: () => stopping,
         home: options.home,
         ledger,
         evidence: (id) => principals.evidence(id),
@@ -454,6 +456,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       })
       // 交付服务（add-delivery-tasks D4–D8）：约定加载与结果单的登记值名单与账本写入用的相同。
       const delivery = createDeliveryService({
+        stopping: () => stopping,
         ledger,
         home: options.home,
         policy,
@@ -615,6 +618,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         {
           path: '/',
           app: createDataRoutes({
+            stopping: () => stopping,
             home: options.home,
             tokens,
             sources,
@@ -698,6 +702,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
             sources: {
               sources,
               store: activeObservations,
+              stopping: () => stopping,
               prepareWrite: async () => {
                 const judge = automation ? await automation.judge.prepare() : null
                 return (source, samples) =>
@@ -744,6 +749,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       }
     },
     onStop: async () => {
+      stopping = true
       // 叫醒最先停（D11）：停订阅、丢弃待发、取消在途地址请求、整组结束在途命令，之后才停其余部分、关账本。
       const stoppingWake = wake?.stop()
       // 探测与取证：停订阅、取消在途请求（被取消的那次不写结果，D6、D22）。

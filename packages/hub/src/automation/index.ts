@@ -87,6 +87,7 @@ export type JudgeBatch = {
 }
 
 export interface AutomationDeps {
+  stopping?: () => boolean
   home: string
   ledger: Pick<
     LedgerStore,
@@ -938,6 +939,7 @@ export function createAutomation(d: AutomationDeps): Automation {
             if (missed) return
             // 先取知识库快照；等待之后 `fireSchedule` 同步现读规则、主人、项目与计数再写账。
             const knowledge = await d.knowledge.take()
+            if (d.stopping?.()) return
             const r = fireSchedule(role, rule.id, planned, knowledge, cron)
             if (!r.ok)
               d.logger?.warn('定时规则没有记下', { role, rule: rule.id, code: r.error.code })

@@ -83,6 +83,7 @@ export function createDeliveryRoutes(
       const caller = fresh.data
       const r = await delivery.createTask(body.data, {
         caller,
+        ...(caller.kind === 'role' ? { recheck: () => confirmRoleRead(c, caller.principal) } : {}),
         ...(auth?.kind === 'wake' ? { wake: { task_id: auth.wake.task_id } } : {}),
       })
       const status = r.ok && r.data.created ? 201 : 200

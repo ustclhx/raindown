@@ -51,6 +51,9 @@ export async function observationBriefInput(
 ): Promise<BriefObservationInput | undefined> {
   const items = ledger.taskObservations(taskId, BRIEF_OBSERVATIONS_MAX)
   if (items.length === 0) return undefined
+  // 取满十条时才另查总数，算全部历史的省略数；不把全部观察取回来。
+  const total =
+    items.length < BRIEF_OBSERVATIONS_MAX ? items.length : ledger.taskObservationCount(taskId)
   const out: BriefSampleInput[] = []
   if (samples !== undefined) {
     const seen = new Set<string>()
@@ -74,9 +77,6 @@ export async function observationBriefInput(
       }
     }
   }
-  // 取满十条时才另查总数，算全部历史的省略数；不把全部观察取回来。
-  const total =
-    items.length < BRIEF_OBSERVATIONS_MAX ? items.length : ledger.taskObservationCount(taskId)
   return {
     items: items.map(({ samples: _samples, ...rest }) => rest),
     samples: out,

@@ -88,6 +88,7 @@ export interface SampleJudge {
 }
 
 export interface DataRoutesDeps {
+  stopping?: () => boolean
   home: string
   tokens: BoundTokenLookup
   sources: SourceService
@@ -324,6 +325,12 @@ export function createDataRoutes(deps: DataRoutesDeps): Hono {
         dataPutData,
       )
     }
+    if (deps.stopping?.())
+      return respond(
+        c,
+        fail('retryable', 'hub_busy', '中枢正在停止，这批没有收下，请稍后重试'),
+        dataPutData,
+      )
     return respond(
       c,
       ok(writeSamples(deps, judge, second.data, start.kind, parsed.data.samples)),

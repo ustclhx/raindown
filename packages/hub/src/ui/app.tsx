@@ -88,7 +88,7 @@ export interface UiAppDeps {
    */
   sources?: Pick<
     SourcePagesDeps,
-    'sources' | 'store' | 'prepareWrite' | 'probe' | 'keyFile' | 'reports'
+    'sources' | 'store' | 'stopping' | 'prepareWrite' | 'probe' | 'keyFile' | 'reports'
   >
   /**
    * 建议页（add-observations-and-triage 第 9B 节）：与 `/v1/suggestions` 同一个建议服务。

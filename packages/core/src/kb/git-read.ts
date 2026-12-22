@@ -149,11 +149,12 @@ export async function listTreeAtCommit(
   )
 }
 
-/** 日报只读同一棵提交树内合规的普通文件。按对象号分批，既不依赖工作区，也不运行检出过滤器。 */
+/** 日报和建单只读同一棵提交树内合规的普通文件。按对象号分批，既不依赖工作区，也不运行检出过滤器。 */
 export async function readPatrolTree(
   brainDir: string,
   commit: string,
   opts: GitReadOptions,
+  scope: 'patrol' | 'knowledge' = 'patrol',
 ): Promise<Result<{ tree: TreeEntry[]; blobs: Map<string, Buffer> }>> {
   const tree = await listTreeAtCommit(brainDir, commit, '', opts)
   if (!tree.ok) return tree
@@ -161,6 +162,8 @@ export async function readPatrolTree(
   for (const e of tree.data) {
     if (e.type !== 'blob' || e.mode === '120000') continue
     const kind = classifyBrainPath(e.path).kind
+    if (scope === 'knowledge' && kind !== 'norm' && kind !== 'skill' && kind !== 'skill_file')
+      continue
     if (kind === 'legacy' || kind === 'reserved') continue
     // 同一对象可能也被可信条目引用。只用于调研时不保留头部以后的字节。
     if (kind !== 'research') ids.set(e.oid, 'all')

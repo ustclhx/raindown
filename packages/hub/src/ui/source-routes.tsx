@@ -89,6 +89,7 @@ export interface SourcePagesDeps {
   home: string
   sources: SourceService
   store: () => ObservationsStore
+  stopping?: () => boolean
   /**
    * 收数据口同一段写入与判定（`data/routes.ts` 的 `writeSamples`）：先取好判定要的知识库快照
    * （add-reviewed-knowledge D15），返回读完数据源后同步调用的写入函数。
@@ -1000,6 +1001,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       if (Buffer.byteLength(JSON.stringify(parsed.data)) > DATA_PUT_BODY_MAX_BYTES)
         return tooLarge()
       // 读文件到写入之间没有等待：写入与判定在同一段同步代码里（与收数据口相同）。
+      if (deps.stopping?.()) return c.text('中枢正在停止，这批没有收下，请稍后重试', 503)
       const put = writeNow(read.source, parsed.data.samples)
       const ticket = keep(id, {
         title: `已收下 ${put.count} 条数据`,
