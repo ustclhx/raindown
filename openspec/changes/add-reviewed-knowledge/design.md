@@ -163,14 +163,14 @@ kb_diff: { id, tier, path, workspace, base, after_digest, skill_root: <技能根
 
 "不是本人也不是有资格的角色"包括：普通角色、派工令牌、唤醒令牌、主管、降级身份、本机未绑定的 agent 会话。
 
-**显式的读取上下文**：知识读取函数（检索、读取、字段查询、简报、受管区块）都收一个 `KbReader`：`{kind: 'user'}`（只来自本人命令行 `actor=user` 或已核实的本人网页会话）、`{kind: 'task', workspace}`、`{kind: 'role', principal}`、`{kind: 'local'}`（本机其他调用）。**缺省不给本人权限**：没传读取上下文的调用按 `local` 处理。中枢读完外部调研、返回给角色之前用 `principals/caller.ts` 的 `confirmRoleRead` 再核一次。
+**显式的读取上下文**：知识读取函数（检索、读取、字段查询、简报、受管区块）都收一个 `KbReader`：`{kind: 'user'}`（只来自本人命令行 `actor=user` 或已核实的本人网页会话）、`{kind: 'task', workspace}`、`{kind: 'role', principal}`、`{kind: 'local'}`（本机其他调用）。**缺省不给本人权限**：没传读取上下文的调用按 `local` 处理。中枢读完外部调研、返回给角色之前用 `principals/caller.ts` 的 `confirmRoleRead` 再核一次。角色主动检索外部调研或按外部调研标识读取时，无论是否命中都要复核。资格变化时丢弃原结果，按原凭据取得此刻的角色重读一次，返回前再次复核。凭据已撤销返回 `unauthorized`，角色不可用或再次变更返回 `role_unavailable`，不得返回先前读到的内容。
 
 **公开视图**：本人以外的读者读可信条目，一律拿到同一种公开视图：标识、级、标题、摘要、正文、按 D2 去掉外部调研项后的 `sources`、`verified_on` 等格式字段；**不返回**原始头部文本、文件摘要、字节数、提交号、写入者。因为 D2 要求非笔记的可信条目至少有一条非外部调研的出处，去掉之后与从没引用外部调研的条目同形。`note` 无出处或过滤后为空时统一省略 `sources`。按标识类型过滤，不依赖引用对象是否存在，检索与字段查询使用同一公开视图。
 
 **四处**：
 
 1. **写入**：D3 的入口表；`research/` 只有一个写入函数，路径由中枢生成；可信正文不能链接外部调研。守卫：`core/test/kb-write-matrix.test.ts`（每个写入口 × 每一级 × 身份逐格，扫描 `core/src/write/` 的导出，新增写函数没登记就失败）。
-2. **检索**：默认路径**从枚举开始**就跳过 `research/`（第 1B 节起；坏文件、同步失败、总数、排序、分页、索引统计都不受外部调研影响）。外部调研在 `state/index.db` 单独的 `research_entries`、`research_search` 两张表（第 2 节），只有 `core/src/search/research.ts` 引用它们。可信条目的字段值与全文都不收 `sources` 里的外部调研项。`kb_search` 带 `research: true` 时，响应**总有**一个单独的字段 `research: {hint, items}`：有资格时每项只有标识、项目、`expires_on`，标题、摘要、片段放进第 4 步的 `data` 结构；没资格时是固定的 `{hint, items: []}`。`kb_get` 读外部调研：有资格返回 `{id, tier: 'research', unverified: true, expired, data}`；没资格返回与"这条不存在"时同一请求相同的 `not_found`。
+2. **检索**：默认路径**从枚举开始**就跳过 `research/`（第 1B 节起；坏文件、同步失败、总数、排序、分页、索引统计都不受外部调研影响）。外部调研在 `state/index.db` 单独的 `research_entries`、`research_search` 两张表（第 2 节），只有 `core/src/search/research.ts` 引用它们。可信条目的字段值与全文都不收 `sources` 里的外部调研项。`kb_search` 带 `research: true` 时，响应**总有**一个单独的字段 `research: {hint, items}`：有资格时每项只有标识、项目、`expires_on`，标题、摘要、片段放进第 4 步的 `data` 结构；没资格时是固定的 `{hint, items: []}`。`kb_get` 读外部调研：有资格返回 `{id, tier: 'research', unverified: true, expired, hint, data}`，`hint` 与检索的未核实提示相同；没资格返回与"这条不存在"时同一请求相同的 `not_found`。
 3. **日志**：`log.md`、`brain` 的提交说明、中枢运行日志、扫描与 git 的错误输出里只出现外部调研的标识与错误码，没有标题、摘要、正文和出处；外部调研从不写进 `journal/`；写外部调研不产生账本事件。`log.md` 与提交历史只给本人审计，不经普通条目读取。
 4. **索引**：`index.md` 只列规范、内部知识、技能；`ws_resources`、`ws_brief`、受管区块、字段查询都不列外部调研；巡检和日报里外部调研只给本人看计数与标识。
 

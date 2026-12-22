@@ -126,12 +126,12 @@
 
 ## 2. 外部调研的存储与四处隔离（难，等 1B）
 
-- [ ] 2.1 写入函数 `core/src/write/research.ts`：输入模式（design D6）、中枢生成标识、中枢填写字段、疑似密钥拒绝、写锁内数项目未过期条数（500，本节返回内部错误类型，错误码 `research_full` 由 7 登记）、提交说明与 `log.md` 只含标识；删除函数只给本人。登记进写入矩阵。验证：`research-isolation`"写外部调研"经函数调用的成功场景；请求带 `written_by` 被拒；标题含标记串时提交说明与 `log.md` 里找不到（正向对照：文件里有）。
-- [ ] 2.2 索引：索引版本号再加 1；`research_entries`、`research_search` 只由 `core/src/search/research.ts` 读写；守卫 `core/test/research-table-guard.test.ts`（扫描全部源码里这两个表名）。验证：故意在另一个模块引用表名，守卫失败。
-- [ ] 2.3 `kb_search` 加 `research`（总有 `research: {hint, items}`；无资格时固定空节）、过期的不进结果；`kb_get` 外部调研分支；P11 在中枢与本地两处接线，中枢返回前 `confirmRoleRead`；命令行 `--research` 的人读输出单独列出"外部调研（未核实）"；`protocol.ts` 的 `kb-search` 响应模式加字段；在 `hub/test/external-exit-guard.test.ts` 登记 `kb-search.research` 与 `kb-get` 外部调研分支走出口。验证：`research-isolation`"外部调研只对有资格的身份存在""默认检索不含外部调研"、`knowledge-access`"派工会话读外部调研"、`role-visibility`"角色的知识范围"有测试。
-- [ ] 2.4 复验 1B 已接线的托管执行器 `node/src/codex-orca/spec.ts`：`resolveContext` 走可信条目解析器（先按任务项目与 `ws/global` 授权，再读标题摘要；外部调研、旧格式、不可见的引用一律按"没找到"）。验证：`research-isolation`"托管执行器的上下文引用"——同一上下文在两份库上生成的 `spec.md` 逐字节相同；读文件替身断言没读 `research/`。
-- [ ] 2.5 建立 `hub/test/research-isolation.test.ts`（design D7"守卫"）：本节覆盖 `kb_search`（默认与 `research: true`）、`kb_get`、字段查询、`ws_brief`、`ws_resources`、受管区块、托管上下文、命令行人读输出；八种身份；**同一请求、两份库**（另加空库、正常、损坏、过期、已删、另一项目各一组），比较状态码、响应体和渲染输出；另测笔记只有外部出处和无出处两种公开结果相同，非笔记仅有外部出处只能作为手改非法样本；磁盘上的 `log.md`、`journal/`、`index.md`、账本库（含 `-wal`）、中枢日志输出里找不到标记串；正向对照分两条：检索标题或摘要命中、`kb_get` 读到正文与出处。
-- [ ] 2.6 `kb-not-enabled.test.ts` 追加 2 段。
+- [x] 2.1 写入函数 `core/src/write/research.ts`：输入模式（design D6）、中枢生成标识、中枢填写字段、疑似密钥拒绝、写锁内数项目未过期条数（500，本节返回内部错误类型，错误码 `research_full` 由 7 登记）、提交说明与 `log.md` 只含标识；删除函数只给本人。登记进写入矩阵。验证：`research-isolation`"写外部调研"经函数调用的成功场景；请求带 `written_by` 被拒；标题含标记串时提交说明与 `log.md` 里找不到（正向对照：文件里有）。
+- [x] 2.2 索引：索引版本号再加 1；`research_entries`、`research_search` 只由 `core/src/search/research.ts` 读写；守卫 `core/test/research-table-guard.test.ts`（扫描全部源码里这两个表名）。验证：故意在另一个模块引用表名，守卫失败。
+- [x] 2.3 `kb_search` 加 `research`（总有 `research: {hint, items}`；无资格时固定空节）、过期的不进结果；`kb_get` 外部调研分支；P11 在中枢与本地两处接线，中枢返回前 `confirmRoleRead`；命令行 `--research` 的人读输出单独列出"外部调研（未核实）"；`protocol.ts` 的 `kb-search` 响应模式加字段；在 `hub/test/external-exit-guard.test.ts` 登记 `kb-search.research` 与 `kb-get` 外部调研分支走出口。验证：`research-isolation`"外部调研只对有资格的身份存在""默认检索不含外部调研"、`knowledge-access`"派工会话读外部调研"、`role-visibility`"角色的知识范围"有测试。
+- [x] 2.4 复验 1B 已接线的托管执行器 `node/src/codex-orca/spec.ts`：`resolveContext` 走可信条目解析器（先按任务项目与 `ws/global` 授权，再读标题摘要；外部调研、旧格式、不可见的引用一律按"没找到"）。验证：`research-isolation`"托管执行器的上下文引用"——同一上下文在两份库上生成的 `spec.md` 逐字节相同；读文件替身断言没读 `research/`。
+- [x] 2.5 建立 `hub/test/research-isolation.test.ts`（design D7"守卫"）：本节覆盖 `kb_search`（默认与 `research: true`）、`kb_get`、字段查询、`ws_brief`、`ws_resources`、受管区块、托管上下文、命令行人读输出；八种身份；**同一请求、两份库**（另加空库、正常、损坏、过期、已删、另一项目各一组），比较状态码、响应体和渲染输出；另测笔记只有外部出处和无出处两种公开结果相同，非笔记仅有外部出处只能作为手改非法样本；磁盘上的 `log.md`、`journal/`、`index.md`、账本库（含 `-wal`）、中枢日志输出里找不到标记串；正向对照分两条：检索标题或摘要命中、`kb_get` 读到正文与出处。
+- [x] 2.6 `kb-not-enabled.test.ts` 追加 2 段。
 
 **完成标准**：`research-isolation` 除接口写入、`research_full`、P10 之外的场景都有测试；故意去掉一处过滤时隔离守卫失败，失败输出里没有标记串原文（只报"在 <路径> 里找到标记 #2"）。
 

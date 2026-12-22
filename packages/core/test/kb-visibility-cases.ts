@@ -101,7 +101,7 @@ export async function runKbVisibilityCases(home: string) {
     for (const id of [...ENTRY_IDS, ...JOURNALS]) {
       const r = await getEntry(home, id, v)
       get[id] = r.ok ? 'ok' : `${r.error.code}:${r.error.message}`
-      if (r.ok && id.startsWith('journal/')) journalBodies[id] = r.data.body
+      if (r.ok && id.startsWith('journal/') && 'body' in r.data) journalBodies[id] = r.data.body
     }
     out[name] = {
       search: search.data.results.map((r) => r.id).sort(),

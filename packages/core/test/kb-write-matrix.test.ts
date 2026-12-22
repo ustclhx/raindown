@@ -11,6 +11,7 @@ import {
 } from '../src/write/api.ts'
 import { readBrief, writeBrief } from '../src/write/brief.ts'
 import { commitWrite } from '../src/write/commit.ts'
+import { removeResearch, writeResearch } from '../src/write/research.ts'
 import { commitSecretFiles } from '../src/write/secret-store.ts'
 import {
   commitCount,
@@ -90,6 +91,9 @@ const FIXED_WRITERS: Record<string, string> = {
   writeBrief: 'brain/briefs/ 的简报笔记，只有本人与主管',
   transferResource: '已有资源条目的 workspace，经统一写入口按身份裁决（非本人 ai_forbidden_file）',
   commitSecretFiles: 'config/ 的密文与公开配置，不碰知识库',
+  writeResearch:
+    'research/<项目>/ 下由它自己生成的新文件；本人与有资格的角色（P11），其余身份 unknown_workspace',
+  removeResearch: 'research/ 下已有的一条外部调研；只有本人，其余 ai_forbidden_file',
 }
 
 /** 不是写入口的导出：纯计算、读取、加锁或策略判定，写明原因。 */
@@ -125,8 +129,8 @@ const NOT_WRITERS: Record<string, string> = {
 
 async function writeModuleExports(): Promise<{ file: string; name: string }[]> {
   const out: { file: string; name: string }[] = []
-  for (const file of readdirSync(WRITE_DIR).sort()) {
-    if (!file.endsWith('.ts')) continue
+  for (const file of readdirSync(WRITE_DIR, { recursive: true, encoding: 'utf8' }).sort()) {
+    if (!/\.[cm]?[jt]sx?$/.test(file) || file.endsWith('.d.ts')) continue
     const mod = (await import(join(WRITE_DIR, file))) as Record<string, unknown>
     for (const [name, value] of Object.entries(mod)) {
       if (typeof value === 'function') out.push({ file, name })
@@ -141,10 +145,13 @@ export function unregisteredProblems(
   registered: ReadonlySet<string>,
 ): string[] {
   return exportsFound
-    .filter((e) => !registered.has(e.name))
+    .filter(
+      (e, i) =>
+        !registered.has(e.name) || exportsFound.findIndex((other) => other.name === e.name) !== i,
+    )
     .map(
       (e) =>
-        `core/src/write/${e.file} 导出了 ${e.name}，写入矩阵里没有登记：` +
+        `core/src/write/${e.file} 导出了 ${e.name}，写入矩阵里没有登记或与另一文件同名，请使用独立名称：` +
         '它会写知识库就在 core/test/kb-write-matrix.test.ts 的 PATH_WRITERS（按路径写）或 FIXED_WRITERS（固定位置）里加一项并补上逐格期望；' +
         '不会写就加进 NOT_WRITERS 并写明原因',
     )
@@ -173,10 +180,11 @@ describe('写入矩阵（每个写入口 × 每一级 × 每种身份）', () =>
       [
         { file: 'api.ts', name: 'writeEntry' },
         { file: 'extra.ts', name: 'sneakyWrite' },
+        { file: 'nested/extra.ts', name: 'writeEntry' },
       ],
       registeredNames(),
     )
-    expect(problems).toHaveLength(1)
+    expect(problems).toHaveLength(2)
     const explains =
       problems[0]?.includes('sneakyWrite') === true && problems[0].includes('PATH_WRITERS')
     expect(explains).toBe(true)
@@ -305,5 +313,70 @@ describe('写入矩阵（每个写入口 × 每一级 × 每种身份）', () =>
     const secrets = await commitSecretFiles(home, new Map())
     expect(secrets.ok).toBe(true)
     expect(await commitCount(join(home, 'brain'))).toBe(commits)
+  })
+
+  test('外部调研的写入与删除：只碰 research/；写入按读取身份（P11），删除只有本人', async () => {
+    const home = await initTempHome('raindown-matrix-research-')
+    const tierFiles = (prefix: RegExp) =>
+      JSON.stringify([...treeContents(join(home, 'brain'))].filter(([p]) => prefix.test(p)))
+    const trustedBefore = tierFiles(/^(norms|internal|skills)\//)
+    const input = {
+      workspace: 'ws/xuanxue-saas',
+      title: '矩阵',
+      summary: '矩阵',
+      body: '正文',
+      sources: ['https://example.com'],
+    }
+    const role = (over: Record<string, unknown>) => ({
+      kind: 'role' as const,
+      principal: {
+        id: 'aa',
+        workspaces: ['ws/xuanxue-saas'],
+        reads_external: true,
+        can: ['kb_research'],
+        ...over,
+      },
+    })
+    const writers = {
+      user: { kind: 'user' as const },
+      local: { kind: 'local' as const },
+      task: { kind: 'task' as const, workspace: 'ws/xuanxue-saas' },
+      'role:ordinary': role({ reads_external: false }),
+      'role:no-capability': role({ can: [] }),
+      'role:qualified': role({}),
+    }
+    const written: Record<string, string> = {}
+    const ids: string[] = []
+    for (const [who, writer] of Object.entries(writers)) {
+      const commits = await commitCount(join(home, 'brain'))
+      const r = await writeResearch(home, input, { writer })
+      if (r.ok) ids.push(r.data.id)
+      const moved = (await commitCount(join(home, 'brain'))) - commits
+      written[who] = `${r.ok ? 'ok' : r.error.code}${moved === (r.ok ? 1 : 0) ? '' : ' 提交数不对'}`
+    }
+    expect(written).toEqual({
+      user: 'ok',
+      local: 'unknown_workspace',
+      task: 'unknown_workspace',
+      'role:ordinary': 'unknown_workspace',
+      'role:no-capability': 'unknown_workspace',
+      'role:qualified': 'ok',
+    })
+    const removed: Record<string, string> = {}
+    for (const who of ['codex', 'supervisor', 'role:aa', 'user']) {
+      const r = await removeResearch(home, ids[0] as string, { actor: who })
+      removed[who] = r.ok ? 'ok' : r.error.code
+    }
+    expect(removed).toEqual({
+      codex: 'ai_forbidden_file',
+      supervisor: 'ai_forbidden_file',
+      'role:aa': 'ai_forbidden_file',
+      user: 'ok',
+    })
+    // 删除函数碰不到可信三级；可信三级在这一格前后不变。
+    const trustedDelete = await removeResearch(home, 'internal/domains/a', { actor: 'user' })
+    expect(trustedDelete.ok ? 'ok' : trustedDelete.error.code).toBe('invalid_path')
+    expect(tierFiles(/^(norms|internal|skills)\//)).toBe(trustedBefore)
+    expect(tierFiles(/^research\//).includes(ids[1] as string)).toBe(true)
   })
 })

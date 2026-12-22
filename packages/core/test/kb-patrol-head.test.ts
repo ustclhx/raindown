@@ -234,6 +234,21 @@ describe('对当前提交跑巡检（日报的知识一节）', () => {
     expect((await head(home)).issues.some((i) => i.kind === 'research_expired')).toBe(true)
   })
 
+  test('出处很长、到期日排在 4096 字节之后：工作区与提交都照样算过期', async () => {
+    const home = await fixture()
+    const file = join(home, 'brain/research/red/r-123456789abc.md')
+    mkdirSync(join(file, '..'), { recursive: true })
+    writeFileSync(
+      file,
+      `---\nsources: ["${'甲'.repeat(3000)}"]\nexpires_on: 2001-01-01\n---\n正文\n`,
+    )
+    await commitAll(home)
+    const expired = (r: { issues: { kind: string; id: string }[] }) =>
+      r.issues.filter((i) => i.kind === 'research_expired').map((i) => i.id)
+    expect(expired(await head(home))).toEqual(['research/red/r-123456789abc'])
+    expect(expired(await validate(home))).toEqual(['research/red/r-123456789abc'])
+  })
+
   test('读不到：没有 brain 目录、不是仓库、还没有提交，各给原因', async () => {
     const none = tempHome('raindown-patrol-head-none-')
     expect(await patrolHeadCommit(none, { today: TODAY })).toEqual({

@@ -4,9 +4,12 @@ import { join } from 'node:path'
 import { readTrustedEntry, scanBrain, type TrustedEntry } from '../entries.ts'
 import { raindownPaths } from '../home.ts'
 import { type KbReader, ownerView, publicView, readerOrLocal } from '../kb/access.ts'
+import { classifyEntryId } from '../kb/paths.ts'
 import { fail, ok, type Result } from '../result.ts'
 import type { GetOutput, QueryOutput, SearchInput, SearchOutput } from '../schema/search.ts'
 import { type Database, openDatabase, type SqlValue } from '../sqlite.ts'
+import { getResearch, resetResearchTables, searchResearch } from './research.ts'
+import { syncTransaction } from './sync.ts'
 import {
   encodeScopes,
   filterJournalBody,
@@ -22,9 +25,10 @@ import {
  *
  * 4（add-reviewed-knowledge 第 1B 节）：只收四级里合法的可信条目与工作日志，按级（`tier`）与内部知识的种类
  * （`type`）分列；字段值与全文都按公开视图收（不收 `sources` 里的外部调研项）；外部调研从枚举第一步就跳过。
+ * 5（第 2 节）：外部调研另有两张表，由 `search/research.ts` 独占读写，默认检索不碰它们。
  * 版本号变化时打开即整体重建。
  */
-const INDEX_VERSION = 4
+const INDEX_VERSION = 5
 const JOURNAL_FILE = /^\d{4}-\d{2}-\d{2}\.md$/
 
 function scalar(value: unknown): string | undefined {
@@ -127,8 +131,14 @@ function ensureSchema(db: Database): void {
     CREATE VIRTUAL TABLE search USING fts5(
       id UNINDEXED, title, summary, body, field_values, tokenize='trigram'
     );
-    PRAGMA user_version = ${INDEX_VERSION};
   `)
+  resetResearchTables(db)
+  db.exec(`PRAGMA user_version = ${INDEX_VERSION};`)
+}
+
+/** 读取时的选项：检索当时的时钟（外部调研的保质期按它判断），测试注入。 */
+export interface KbReadOptions {
+  now?: Date
 }
 
 /** 对比文件清单与 SHA-256；索引版本变化时整体重建。 */
@@ -146,7 +156,7 @@ export async function syncIndex(home: string): Promise<Result<undefined>> {
     await mkdir(paths.state, { recursive: true })
     db = await openDatabase(join(paths.state, 'index.db'))
     const index = db
-    index.transaction(() => {
+    syncTransaction(index, () => {
       ensureSchema(index)
       const previous = new Map(
         (
@@ -256,6 +266,7 @@ export async function searchIndex(
   home: string,
   input: SearchInput,
   reader?: KbReader,
+  opts: KbReadOptions = {},
 ): Promise<Result<SearchOutput>> {
   const visibility = visibilityOfReader(readerOrLocal(reader)) ?? undefined
   const synced = await syncIndex(home)
@@ -321,6 +332,11 @@ export async function searchIndex(
           limit,
         )
       : (statement.all(...params, limit, 0) as Row[])
+    // 外部调研（D7）：只在请求带 `research: true` 时有这一节；没资格的读者是固定空节，不碰外部调研。
+    const research =
+      input.research === true
+        ? await searchResearch(home, db, { query, limit }, reader, opts.now ?? new Date())
+        : undefined
     return ok({
       results: rows.map(({ body, field_values, type, ...row }) => ({
         ...row,
@@ -333,6 +349,7 @@ export async function searchIndex(
             )
           : row.snippet.replace(/\s+/g, ' ').trim(),
       })),
+      ...(research ? { research } : {}),
     })
   } catch (err) {
     return fail('failure', 'search_failed', `检索失败：${(err as Error).message}`)
@@ -380,16 +397,20 @@ export async function queryIndex(
 }
 
 /**
- * 按标识读一条知识，不依赖索引缓存。外部调研、旧格式、符号链接、格式不合法的文件与不存在相同（`not_found`），
- * 外部调研的标识不碰磁盘。本人拿完整记录，其他读者拿公开视图（D7）。
+ * 按标识读一条知识，不依赖索引缓存。旧格式、符号链接、格式不合法的文件与不存在相同（`not_found`），
+ * 外部调研先判资格再读文件。可信条目本人拿完整记录，其他读者拿公开视图（D7）。
  * 按项目过滤的读者：不可见的条目与不存在的条目返回同样的 not_found；journal 只保留可见的记录。
  */
 export async function getEntry(
   home: string,
   id: string,
   reader?: KbReader,
+  opts: KbReadOptions = {},
 ): Promise<Result<GetOutput>> {
   const r = readerOrLocal(reader)
+  // 外部调研（D7）：没资格的读者在碰磁盘之前就得到与不存在相同的 not_found。
+  if (classifyEntryId(id)?.kind === 'research')
+    return getResearch(home, id, r, opts.now ?? new Date())
   const visibility = visibilityOfReader(r)
   const notFound = fail('failure', 'not_found', `未找到条目：${id}`)
   if (id.startsWith('journal/')) {

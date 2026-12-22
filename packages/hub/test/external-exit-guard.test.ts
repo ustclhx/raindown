@@ -15,6 +15,7 @@ import {
   TRUSTED_TEXT_EVENT_TYPES,
   taskEvidenceRecheckData,
   taskEvidenceView,
+  writeResearch,
 } from '@raindown/core'
 import { z } from 'zod'
 import { briefContext } from '../src/briefs/index.ts'
@@ -92,8 +93,12 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'tasks-show': { exit: '详情、分段过 exitTaskView 与 toEventOut；角色的说明与历史走 data' },
   'events-get': { exit: 'toEventOut 带读者' },
   events: { exit: 'toEventOut 带读者（补发与实时同一个 send）' },
-  'kb-search': { no_external_text: '知识库：本变更不给知识标记' },
-  'kb-get': { no_external_text: '知识库：本变更不给知识标记' },
+  'kb-search': {
+    exit: '可信条目不含外部文字；research 一节的标题、摘要、片段清洗后包住进 data，只给本人与有资格的角色（P11）',
+  },
+  'kb-get': {
+    exit: '外部调研分支的正文与出处清洗后包住进 data，只给本人与有资格的角色；其余与不存在相同',
+  },
   'kb-query': { no_external_text: '知识库：本变更不给知识标记' },
   'tasks-cancel': { exit: '返回的任务视图过 exitTaskResult（源码核对）' },
   'tasks-retry': { exit: '返回的任务视图过 exitTaskResult（源码核对）' },
@@ -940,6 +945,61 @@ exitTest(
         expect([r.status, r.text.includes(MARK), outside.includes(MARK)]).toEqual([
           200,
           true,
+          false,
+        ])
+      }
+    } finally {
+      await h.stop()
+      cleanRoots(roots)
+    }
+  },
+)
+
+exitTest(
+  ['kb-search', 'kb-get'],
+  '外部调研（知识库第 2 节）：原文只给能读外部内容、范围包含它的角色，并且只在包裹里；普通角色与不存在相同',
+  async () => {
+    const roots: string[] = []
+    const home = await dataHome(roots)
+    const w = await writeResearch(
+      home,
+      {
+        workspace: 'ws/demo',
+        title: `调研 ${MARK}`,
+        summary: `摘要 ${MARK}`,
+        body: `正文 ${MARK}`,
+        sources: [`https://example.com/${encodeURIComponent(MARK)}`],
+      },
+      { writer: { kind: 'user' } },
+    )
+    if (!w.ok) throw new Error(w.error.code)
+    const h = await startDataHub(home)
+    try {
+      const search = { query: MARK.slice(0, 12), research: true }
+      const outsideFence = (text: string) =>
+        text.replace(/⟦外部内容 (RD-[0-9a-f]{16})⟧[\s\S]*?⟦\/外部内容 \1⟧/g, '')
+      const fr = await h.call('/v1/kb/search', ROLE_TOKENS.fr, { method: 'POST', body: search })
+      expect([fr.status, fr.text.includes(MARK), outsideFence(fr.text).includes(MARK)]).toEqual([
+        200,
+        true,
+        false,
+      ])
+      const frGet = await h.call('/v1/kb/get', ROLE_TOKENS.fr, {
+        method: 'POST',
+        body: { id: w.data.id },
+      })
+      expect([
+        frGet.status,
+        frGet.text.includes(MARK),
+        outsideFence(frGet.text).includes(MARK),
+      ]).toEqual([200, true, false])
+      for (const token of [ROLE_TOKENS.aa, ROLE_TOKENS.bb]) {
+        const r = await h.call('/v1/kb/search', token, { method: 'POST', body: search })
+        const g = await h.call('/v1/kb/get', token, { method: 'POST', body: { id: w.data.id } })
+        expect([r.status, r.text.includes(MARK), g.status, g.text.includes(MARK)]).toEqual([
+          200,
+          false,
+          404,
           false,
         ])
       }

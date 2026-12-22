@@ -1,4 +1,5 @@
 import {
+  classifyEntryId,
   ENDPOINTS,
   fail,
   getEntry,
@@ -9,6 +10,7 @@ import {
   kbQueryRequest,
   kbSearchOutput,
   kbSearchRequest,
+  type Principal,
   queryIndex,
   type Result,
   searchIndex,
@@ -18,6 +20,7 @@ import type { z } from 'zod'
 import { errorResponse } from '../app.ts'
 import { respond } from '../ledger/routes.ts'
 import { fieldIssues } from '../ledger/tasks.ts'
+import { confirmRoleRead, currentCaller } from '../principals/caller.ts'
 import { readLimitedJson } from '../server/body.ts'
 
 /**
@@ -36,6 +39,7 @@ import { readLimitedJson } from '../server/body.ts'
 export interface KbRoutesDeps {
   /** 中枢的 raindown-home；读取其 brain/ 与 state/index.db。 */
   home: string
+  now?: () => number
 }
 
 /** 请求体字节上限（先看 Content-Length，再边读边计数）：最长的合法请求也远小于它。 */
@@ -44,25 +48,24 @@ const BODY_MAX = 32 * 1024
 /**
  * 读取上下文由中枢按认证结果生成（add-role-claims D6；add-reviewed-knowledge D7），请求里不能传：
  * 派工令牌是 `task`（任务项目加 global、能按段读日志）；角色凭据是 `role`（角色文件里现在的项目、读不到日志）。
- * 两者都拿可信条目的公开视图，外部调研对它们不存在。其余身份没有读取上下文（403 `scope_denied`）。
+ * 两者都拿可信条目的公开视图，外部调研只给范围内能读外部内容的角色。其余身份没有读取上下文（403 `scope_denied`）。
  */
 function readerOf(c: Context): KbReader | null {
   const auth = c.get('auth')
   if (auth?.kind === 'task') return { kind: 'task', workspace: auth.task.workspace }
-  if (auth?.kind === 'role') {
-    const p = auth.principal
-    return {
-      kind: 'role',
-      principal: {
-        id: p.id,
-        workspaces: [...p.workspaces],
-        reads_external: p.reads_external,
-        can: [...p.can],
-      },
-    }
-  }
+  if (auth?.kind === 'role') return roleReader(auth.principal)
   return null
 }
+
+const roleReader = (p: Principal): KbReader => ({
+  kind: 'role',
+  principal: {
+    id: p.id,
+    workspaces: [...p.workspaces],
+    reads_external: p.reads_external,
+    can: [...p.can],
+  },
+})
 
 async function parseBody<S extends z.ZodType>(c: Context, schema: S): Promise<Result<z.infer<S>>> {
   const body = await readLimitedJson(c, BODY_MAX, '请求体不是合法的 JSON 或超过 32 KiB')
@@ -81,12 +84,18 @@ async function parseBody<S extends z.ZodType>(c: Context, schema: S): Promise<Re
 
 export function createKbRoutes(deps: KbRoutesDeps): Hono {
   const app = new Hono()
+  const now = deps.now ?? Date.now
 
-  /** 校验令牌种类与请求体后执行；三个路由共用。 */
+  /**
+   * 校验令牌种类与请求体后执行；三个路由共用。`touchesResearch` 为真（检索带 `research: true`、读外部调研）时，
+   * 角色读完、返回之前按原凭据再核一次资格（D7，`confirmRoleRead`）：读的过程中权限变了，就按此刻的角色重读一次，
+   * 结果与"它从没看得见那条外部调研"时相同；重读后再变就返回 `role_unavailable`。
+   */
   const route = <S extends z.ZodType, O>(
     schema: S,
     output: z.ZodType,
     run: (input: z.infer<S>, reader: KbReader) => Promise<Result<O>>,
+    touchesResearch: (input: z.infer<S>) => boolean = () => false,
   ) => {
     return async (c: Context) => {
       // 先认身份、定读取上下文，再读请求体。
@@ -95,19 +104,39 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
         return errorResponse(c, 'scope_denied', 'kb 读取路由只接受任务绑定令牌和角色凭据')
       const input = await parseBody(c, schema)
       if (!input.ok) return respond(c, input, output)
-      return respond(c, await run(input.data, reader), output)
+      const result = await run(input.data, reader)
+      const auth = c.get('auth')
+      if (auth?.kind !== 'role' || !touchesResearch(input.data)) return respond(c, result, output)
+      const confirmed = await confirmRoleRead(c, auth.principal)
+      if (confirmed.ok) return respond(c, result, output)
+      if (confirmed.error.code !== 'role_unavailable') return respond(c, confirmed, output)
+      const fresh = await currentCaller(c)
+      if (!fresh.ok) return respond(c, fresh, output)
+      if (fresh.data.kind !== 'role')
+        return respond(c, fail('failure', 'unauthorized', '未授权'), output)
+      const reread = await run(input.data, roleReader(fresh.data.principal))
+      const again = await confirmRoleRead(c, fresh.data.principal)
+      return respond(c, again.ok ? reread : again, output)
     }
   }
 
   app.post(
     ENDPOINTS['kb-search'].path,
-    route(kbSearchRequest, kbSearchOutput, (input, reader) =>
-      searchIndex(deps.home, input, reader),
+    route(
+      kbSearchRequest,
+      kbSearchOutput,
+      (input, reader) => searchIndex(deps.home, input, reader, { now: new Date(now()) }),
+      (input) => input.research === true,
     ),
   )
   app.post(
     ENDPOINTS['kb-get'].path,
-    route(kbGetRequest, kbGetOutput, (input, reader) => getEntry(deps.home, input.id, reader)),
+    route(
+      kbGetRequest,
+      kbGetOutput,
+      (input, reader) => getEntry(deps.home, input.id, reader, { now: new Date(now()) }),
+      (input) => classifyEntryId(input.id)?.kind === 'research',
+    ),
   )
   app.post(
     ENDPOINTS['kb-query'].path,

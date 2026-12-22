@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { RESEARCH_HEAD_BYTES } from '../entries.ts'
+import { researchHead } from '../entries.ts'
 import { git, headState, isRepoRoot } from '../git.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { classifyBrainPath, isCanonicalDir, skillRootOf, treeEntryAllowed } from './paths.ts'
@@ -157,14 +157,14 @@ export async function readPatrolTree(
 ): Promise<Result<{ tree: TreeEntry[]; blobs: Map<string, Buffer> }>> {
   const tree = await listTreeAtCommit(brainDir, commit, '', opts)
   if (!tree.ok) return tree
-  const ids = new Map<string, number>()
+  const ids = new Map<string, 'all' | 'head'>()
   for (const e of tree.data) {
     if (e.type !== 'blob' || e.mode === '120000') continue
     const kind = classifyBrainPath(e.path).kind
     if (kind === 'legacy' || kind === 'reserved') continue
     // 同一对象可能也被可信条目引用。只用于调研时不保留头部以后的字节。
-    if (kind !== 'research') ids.set(e.oid, Infinity)
-    else if (!ids.has(e.oid)) ids.set(e.oid, RESEARCH_HEAD_BYTES)
+    if (kind !== 'research') ids.set(e.oid, 'all')
+    else if (!ids.has(e.oid)) ids.set(e.oid, 'head')
   }
   const blobs = new Map<string, Buffer>()
   const all = [...ids.keys()]
@@ -185,10 +185,8 @@ export async function readPatrolTree(
       const [oid, type, size] = data.toString('ascii', offset, newline).split(' ')
       const end = newline + 1 + Number(size)
       if (oid !== id || type !== 'blob' || data[end] !== 10) return gitFailed('文件内容')
-      blobs.set(
-        id,
-        Buffer.from(data.subarray(newline + 1, Math.min(end, newline + 1 + (ids.get(id) ?? 0)))),
-      )
+      const content = data.subarray(newline + 1, end)
+      blobs.set(id, Buffer.from(ids.get(id) === 'head' ? researchHead(content) : content))
       offset = end + 1
     }
   }

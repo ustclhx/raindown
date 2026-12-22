@@ -34,6 +34,7 @@ import {
   type WriteRepo,
 } from './policy.ts'
 import { formatLogLine, isLogOp, type LogOp, renderIndex } from './render.ts'
+import { RESEARCH_WRITE } from './research-capability.ts'
 import { type SecretFinding, scanForSecrets } from './secrets.ts'
 
 /**
@@ -78,6 +79,8 @@ export interface WriteContext {
   [BRIEF_WRITE]?: true
   /** 资源换项目能力，只由 `transferResource` 设置（见 owner-change-capability.ts）。 */
   [OWNER_CHANGE]?: true
+  /** 外部调研写入能力，只由 `write/research.ts` 设置（见 research-capability.ts）。 */
+  [RESEARCH_WRITE]?: true
 }
 
 export interface WriteReceipt {
@@ -491,7 +494,10 @@ async function commitLocked(
     // 路径不合法时不能去读文件（可能越界），先单独判断。
     const pathBad = checkRepoPath(f.path)
     if (pathBad) return pathBad
-    const denied = checkPolicy(change.repo, f, ctx.actor, { briefWrite: ctx[BRIEF_WRITE] === true })
+    const denied = checkPolicy(change.repo, f, ctx.actor, {
+      briefWrite: ctx[BRIEF_WRITE] === true,
+      researchWrite: ctx[RESEARCH_WRITE] === true,
+    })
     if (denied) return denied
     if (brain && !(await canonicalOnDisk(dir, f.path))) {
       return fail(
@@ -554,6 +560,26 @@ async function commitLocked(
     text: p.newText,
     firstLine: p.firstLine,
   }))
+  // 同时扫描相邻字段拼合的文字，避免 YAML 的字段名和换行隔断同一段密钥。
+  if (ctx[RESEARCH_WRITE] && change.op === 'research') {
+    for (const p of planned) {
+      const doc = parseFrontmatter(p.newText)
+      if (doc.ok) {
+        const { title, summary, sources } = doc.data.data
+        const fields = [title, summary, doc.data.body, ...(sources as string[])].map((v) =>
+          String(v).trim(),
+        )
+        const text =
+          fields
+            .slice(1)
+            .map((v, i) => fields[i] + v)
+            .join('\n') +
+          '\n' +
+          fields.join('')
+        pieces.push({ file: rel(p.change.path), text, firstLine: 1 })
+      }
+    }
+  }
   if (logLine !== null) {
     pieces.push({
       file: 'brain/log.md',
