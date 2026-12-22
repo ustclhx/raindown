@@ -49,7 +49,7 @@ export interface ReportSample {
   code: string | null
   /** 计划探测写的采样；本人"再探一次"与其他写入者都不是。 */
   planned: boolean
-  /** 计划探测写进采样的间隔（分钟）；不是计划探测为 null。 */
+  /** 探测写进采样的间隔（分钟），手动探测也有；推送为 null。 */
   every_minutes: number | null
 }
 
@@ -67,6 +67,9 @@ export interface ReportSourceInput {
   previous: ReportSample | null
   /** 统计时段结束（含）之后第一条采样。 */
   next: ReportSample | null
+  /** 跨零点的一串没测成要看两端真正测到的采样，空档仍用紧邻采样。 */
+  previous_measured?: ReportSample | null
+  next_measured?: ReportSample | null
 }
 
 /** 参与日报的自动化事件（调用方已按事件里的 `day` 选出这一天的）。 */
@@ -79,7 +82,8 @@ export interface DailyReportInput {
   date: string
   /** 计划触发时刻（ISO）；`--today` 现算时是此刻。 */
   planned_at: string
-  /** 统计日的本地零点与下一个本地零点（毫秒）。 */
+  /** 前一天、统计日、次日的本地零点（毫秒）。 */
+  previous_day_start: number
   day_start: number
   day_end: number
   /** 算的时刻（毫秒）：统计到 `min(day_end, now)` 为止，晚补是否超过保留期也按它算。 */
@@ -96,6 +100,7 @@ export interface DailyReportInput {
   sources: readonly ReportSourceInput[]
   /** `config/sources/` 里读不出来的数据源标识（算日报时的文件状态）。 */
   invalid_sources: readonly string[]
+  source_directory_unavailable?: boolean
   /** 账本里已经有过日报：装好后的第一份日报单凭资料不足不算要看一眼。 */
   earlier_reports: boolean
   automation: readonly ReportAutomationEvent[]
@@ -123,14 +128,31 @@ interface SourceFacts {
   consecutiveUnknown: boolean
 }
 
-function sourceFacts(src: ReportSourceInput, input: DailyReportInput): SourceFacts {
+// 同一标识可以改采集方式。保留完整时间线判空档，跨方式的两点不能证明中间漏测。
+const modeOf = (s: ReportSample) => (s.code === null ? 'push' : 'probe')
+
+function sourceFacts(src: ReportSourceInput, input: DailyReportInput): SourceFacts[] {
   const end = Math.min(input.day_end, input.now)
   const day = src.samples.filter((s) => s.received_at >= input.day_start && s.received_at < end)
+  const kinds = new Set(day.map(modeOf))
+  if (!kinds.size) kinds.add(src.kind)
+  return [...kinds].map((kind) => factsForKind(src, input, day, end, kind, kinds.size > 1))
+}
+
+function factsForKind(
+  src: ReportSourceInput,
+  input: DailyReportInput,
+  day: ReportSample[],
+  end: number,
+  kind: ReportSourceInput['kind'],
+  mixed: boolean,
+): SourceFacts {
   const planned = zero()
   const manual = zero()
   const reasons = new Map<LocalReasonCode, number>()
   for (const s of day) {
-    tally(src.kind === 'probe' && s.planned ? planned : manual, s)
+    if (modeOf(s) !== kind) continue
+    tally(s.planned ? planned : manual, s)
     if (s.status === 'unknown' && isLocalReason(s.code)) {
       reasons.set(s.code, (reasons.get(s.code) ?? 0) + 1)
     }
@@ -146,40 +168,58 @@ function sourceFacts(src: ReportSourceInput, input: DailyReportInput): SourceFac
   // 空档：相邻采样（含前一天最后一条，到之后第一条或此刻为止）超过 2.5 倍间隔；显示时按这一天裁剪。
   const gaps: { from: number; to: number }[] = []
   let consecutiveUnknown = false
-  if (src.interval_ms !== null) {
-    const limit = INTERRUPT_FACTOR * src.interval_ms
-    const every = src.interval_ms / 60_000
-    /** a 到 b 是否超过 2.5 倍间隔（探测类还要真的漏了计划触发）。 */
-    const exceeds = (a: number, b: number) =>
-      b - a > limit && (src.kind !== 'probe' || input.runs_between(every, a, b) > INTERRUPT_FACTOR)
-    const tail = src.next?.received_at ?? input.now
+  {
+    // 用采样当时的间隔，不把今天的计划套到昨天。跨变更的两端取较长间隔，避免凭空报中断。
+    const fallback = src.kind === kind && src.interval_ms !== null ? src.interval_ms / 60_000 : null
+    const exceeds = (a: ReportSample, after: ReportSample | null) => {
+      if (modeOf(a) !== kind || (after ? modeOf(after) : src.kind) !== kind) return false
+      const b = after?.received_at ?? input.now
+      const every =
+        kind === 'probe'
+          ? Math.max(
+              a.every_minutes ?? after?.every_minutes ?? fallback ?? 0,
+              after?.every_minutes ?? 0,
+            )
+          : fallback
+      return (
+        every !== null &&
+        every > 0 &&
+        b - a.received_at > INTERRUPT_FACTOR * every * 60_000 &&
+        (kind !== 'probe' || input.runs_between(every, a.received_at, b) > INTERRUPT_FACTOR)
+      )
+    }
     const points = [...(src.previous ? [src.previous] : []), ...day]
-    if (points.length > 0) {
-      const times = [...points.map((p) => p.received_at), tail]
-      for (let i = 1; i < times.length; i++) {
-        const a = times[i - 1] as number
-        const b = times[i] as number
-        if (!exceeds(a, b)) continue
-        const from = Math.max(a, input.day_start)
-        const to = Math.min(b, end)
-        if (to > from) gaps.push({ from, to })
-      }
+    for (const [i, a] of points.entries()) {
+      const after = points[i + 1] ?? src.next
+      if (!exceeds(a, after)) continue
+      const from = Math.max(a.received_at, input.day_start)
+      const to = Math.min(after?.received_at ?? input.now, end)
+      if (to > from) gaps.push({ from, to })
     }
     // 连续没测成：一串没测成的采样，从它之前最后一次真正测到到之后第一次测到（或此刻）超过 2.5 倍。
     const real = (s: ReportSample | null) => s !== null && s.status !== 'unknown'
     for (let i = 0; i < day.length; i++) {
-      if (day[i]?.status !== 'unknown') continue
+      if (day[i]?.status !== 'unknown' || modeOf(day[i] as ReportSample) !== kind) continue
       let j = i
-      while (j + 1 < day.length && day[j + 1]?.status === 'unknown') j++
-      const before = i > 0 ? day[i - 1] : real(src.previous) ? src.previous : null
-      const start = before ? before.received_at : (day[i] as ReportSample).received_at
-      const after = j + 1 < day.length ? day[j + 1] : null
-      const stop = after
-        ? after.received_at
-        : real(src.next)
-          ? (src.next as ReportSample).received_at
-          : input.now
-      if (exceeds(start, stop)) consecutiveUnknown = true
+      while (
+        j + 1 < day.length &&
+        day[j + 1]?.status === 'unknown' &&
+        modeOf(day[j + 1] as ReportSample) === kind
+      )
+        j++
+      const before = i > 0 ? day[i - 1] : real(src.previous) ? src.previous : src.previous_measured
+      const start = before ?? (day[i] as ReportSample)
+      const after = day[j + 1] ?? src.next
+      // 单次没测成两旁若有缺采样，空档已单列，不能再当作连续多次没测成。
+      const repeated =
+        j > i ||
+        (i === 0 && src.previous?.status === 'unknown' && modeOf(src.previous) === kind) ||
+        (after?.status === 'unknown' && modeOf(after) === kind)
+      if (
+        repeated &&
+        exceeds(start, after?.status === 'unknown' ? (src.next_measured ?? null) : after)
+      )
+        consecutiveUnknown = true
       i = j
     }
   }
@@ -193,7 +233,14 @@ function sourceFacts(src: ReportSourceInput, input: DailyReportInput): SourceFac
 
   // 应有次数：只在能证明时写。
   let expected: number | undefined
-  if (src.kind === 'probe' && src.previous !== null) {
+  if (
+    kind === 'probe' &&
+    !mixed &&
+    src.previous !== null &&
+    modeOf(src.previous) === kind &&
+    src.previous.received_at >= input.previous_day_start &&
+    !insufficient
+  ) {
     const intervals = new Set(day.filter((s) => s.planned).map((s) => s.every_minutes))
     const only = [...intervals][0]
     if (intervals.size === 1 && typeof only === 'number') {
@@ -212,7 +259,7 @@ function sourceFacts(src: ReportSourceInput, input: DailyReportInput): SourceFac
     insufficient,
   }
   const report: DailyReportSource =
-    src.kind === 'probe'
+    kind === 'probe'
       ? { ...base, kind: 'probe', planned, manual }
       : { ...base, kind: 'push', pushed: manual }
   return { report, consecutiveUnknown }
@@ -286,10 +333,11 @@ function automationOf(events: readonly ReportAutomationEvent[]): DailyReport['au
 
 /** 算一份日报（纯函数，D16）。 */
 export function buildDailyReport(input: DailyReportInput): DailyReport {
-  const facts = input.sources.map((s) => sourceFacts(s, input))
+  const facts = input.sources.flatMap((s) => sourceFacts(s, input))
   const sources = facts.map((f) => f.report)
   const automation = automationOf(input.automation)
-  const insufficient = sources.some((s) => s.insufficient)
+  const insufficient =
+    input.source_directory_unavailable === true || sources.some((s) => s.insufficient)
   const reasons: ReportAttentionReason[] = []
   if (sources.some((s) => s.gaps.length > 0)) reasons.push('gap')
   if (facts.some((f) => f.consecutiveUnknown)) reasons.push('consecutive_unknown')
@@ -332,6 +380,9 @@ export function reportAllClear(r: DailyReport): boolean {
       (s) => s.gaps.length === 0 && countsOf(s).every((c) => c.fail + c.unknown === 0),
     ) &&
     r.automation.opened.length === 0 &&
+    r.tasks.created === 0 &&
+    r.other.decide_items === 0 &&
+    r.other.decision_reviews === 0 &&
     r.tasks.failed.length === 0 &&
     w.verifying + w.questions + w.suggestions + w.unclaimed === 0
   )
@@ -395,7 +446,7 @@ const REASON_TEXT: Record<ReportAttentionReason, string> = {
   observation_limit: '有自动化规则因为来回变化太频繁，暂停了记录',
   task_failed: '有任务失败了',
   insufficient: '有数据源资料不足，没法确认是否正常',
-  invalid_source: '有数据源的设置有问题，没有监测',
+  invalid_source: '有数据源的设置有问题，读不出来',
   digest_items: '有只进日报的提醒',
 }
 
@@ -412,8 +463,8 @@ export function renderDailyReport(r: DailyReport, o: { today?: boolean } = {}): 
   if (reportAllClear(r)) {
     lines.push(
       r.sources.length === 0
-        ? `${o.today ? '今天到现在' : '昨天'}一切正常：没有在监测的数据源；自动化没有开任务；没有在等你的事。`
-        : `${o.today ? '今天到现在' : '昨天'}一切正常：监测了 ${r.sources.length} 个数据源共 ${totalChecks} 次，都正常；自动化没有开任务；没有在等你的事。`,
+        ? `${when}一切正常：没有在监测的数据源；自动化没有开任务；没有在等你的事。`
+        : `${when}一切正常：监测了 ${new Set(r.sources.map((s) => s.id)).size} 个数据源共 ${totalChecks} 次，都正常；自动化没有开任务；没有在等你的事。`,
     )
   } else if (r.attention) {
     lines.push(`${when}有 ${r.attention_reasons.length} 件事要看一眼：`)
@@ -424,10 +475,13 @@ export function renderDailyReport(r: DailyReport, o: { today?: boolean } = {}): 
   if (r.sources.length + r.invalid_sources.length > 0) {
     lines.push('', '数据源：')
     for (const s of r.sources) lines.push(...sourceLines(s, r.date))
-    const day = o.today ? '今天' : '昨天'
     for (const id of r.invalid_sources)
-      lines.push(`- ${id}：这个数据源的设置有问题，${day}没有监测`)
+      lines.push(
+        `- ${id}：设置有问题，读不出来，没法知道${o.today ? '今天' : '这一天'}监测得怎样；请先改好设置`,
+      )
   }
+  if (r.insufficient && !r.sources.some((s) => s.insufficient))
+    lines.push('资料不足：无法读取数据源目录，请检查设置。')
   const auto: string[] = []
   if (a.opened.length > 0) {
     auto.push(
@@ -461,11 +515,11 @@ export function renderDailyReport(r: DailyReport, o: { today?: boolean } = {}): 
     x.quiet_blocked > 0 ? `只进日报的卡住任务 ${x.quiet_blocked} 个` : '',
     x.quiet_pickups > 0 ? `只进日报的没人来领 ${x.quiet_pickups} 个` : '',
     x.decision_reviews > 0 ? `到期待回看的决策 ${x.decision_reviews} 条` : '',
-    x.supervisor_replies > 0 ? `supervisor 代回复 ${x.supervisor_replies} 次` : '',
-    x.supervisor_cost_usd !== undefined ? `supervisor 花费约 $${x.supervisor_cost_usd}` : '',
-    x.decide_items > 0 ? `待处理的 Decide 条目 ${x.decide_items} 个` : '',
+    x.supervisor_replies > 0 ? `主管代回复 ${x.supervisor_replies} 次` : '',
+    x.supervisor_cost_usd !== undefined ? `主管花费约 $${x.supervisor_cost_usd}` : '',
+    x.decide_items > 0 ? `等你决定的事 ${x.decide_items} 个` : '',
     x.stale_knowledge > 0 ? `可能过时的知识条目 ${x.stale_knowledge} 个` : '',
-    x.patrol_reports > 0 ? `supervisor 巡检日报 ${x.patrol_reports} 份` : '',
+    x.patrol_reports > 0 ? `主管巡检日报 ${x.patrol_reports} 份` : '',
   ].filter(Boolean)
   if (other.length > 0) lines.push(`其他：${other.join('，')}。`)
   return lines.join('\n')

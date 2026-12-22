@@ -126,9 +126,15 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
   /** 读得出的数据源与它们的采样；读不出来的只留标识（文件名不是合法标识的本来就不是数据源，不列）。 */
   async function sourceInputs(
     w: Window,
-  ): Promise<{ sources: ReportSourceInput[]; invalid: string[] }> {
-    if (!o.home) return { sources: [], invalid: [] }
-    const { entries } = await listSources(o.home)
+  ): Promise<{ sources: ReportSourceInput[]; invalid: string[]; unavailable: boolean }> {
+    if (!o.home) return { sources: [], invalid: [], unavailable: false }
+    const listed = await listSources(o.home).catch((err: unknown) => {
+      if (!(err instanceof Error && 'code' in err)) throw err
+      return null
+    })
+    if (!listed || listed.dir.state === 'unsafe')
+      return { sources: [], invalid: [], unavailable: true }
+    const { entries } = listed
     const store = o.observations?.() ?? null
     const end = Math.min(w.day_end, w.now)
     const out: ReportSourceInput[] = []
@@ -150,17 +156,28 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
             status: facts?.outcome ?? r.status,
             code: facts?.code ?? null,
             planned,
-            every_minutes: planned && typeof every === 'number' ? every : null,
+            every_minutes: facts !== null && typeof every === 'number' ? every : null,
           }
         })
         .sort((a, b) => a.received_at - b.received_at || a.row - b.row)
       let previous: ReportSample | null = null
       let next: ReportSample | null = null
+      let previous_measured: ReportSample | null = null
+      let next_measured: ReportSample | null = null
       const samples: ReportSample[] = []
       for (const r of rows) {
-        if (r.received_at < w.day_start) previous = r
-        else if (r.received_at < end) samples.push(r)
-        else if (next === null) next = r
+        if (r.received_at > w.now) break
+        if (r.received_at < w.day_start) {
+          previous = r
+          if (r.status !== 'unknown') previous_measured = r
+        } else if (r.received_at < end) samples.push(r)
+        else {
+          next ??= r
+          if (r.status !== 'unknown') {
+            next_measured = r
+            break
+          }
+        }
       }
       out.push({
         id: s.id,
@@ -170,10 +187,12 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
         retention_ms: s.retention_days * DAY_MS,
         samples,
         previous,
+        previous_measured,
+        next_measured,
         next,
       })
     }
-    return { sources: out, invalid }
+    return { sources: out, invalid, unavailable: false }
   }
 
   /** 按事件里写入时定下的 `day` 选出这一天的自动化事件（重放不重算）。 */
@@ -197,13 +216,12 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     const store = o.observations?.() ?? null
     const end = Math.min(w.day_end, w.now)
     const listed = await sourceInputs(w)
-    const inDay = (at: string | null) => {
-      if (at === null) return false
-      const t = Date.parse(at)
-      return t >= w.day_start && t < end
+    let stale = 0
+    try {
+      stale = (await o.staleKnowledge?.()) ?? 0
+    } catch {
+      o.logger?.warn('统计过时知识条目失败')
     }
-    // 试单不算正常任务的新建、完成与失败（add-role-claims D13）。
-    const tasks = ledger.listTasks({ trial: 'exclude', limit: 1_000_000 })
     const open = ledger.listInboxItems({ state: 'open', limit: 100_000 })
     const policy = open.filter((i) => i.source === 'policy')
     const retries = open.filter((i) => i.source === 'task_retry' && i.level === 'digest')
@@ -220,15 +238,10 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
           e.payload.via === 'supervisor',
       )
     const costs = wakeCosts(ledger, { from: w.day_start, to: end })
-    let stale = 0
-    try {
-      stale = (await o.staleKnowledge?.()) ?? 0
-    } catch (err) {
-      o.logger?.warn('统计过时知识条目失败', String(err))
-    }
     const report = buildDailyReport({
       date: w.date,
       planned_at: w.planned_at,
+      previous_day_start: startOfLocalDay(w.day_start, -1),
       day_start: w.day_start,
       day_end: w.day_end,
       now: w.now,
@@ -237,19 +250,13 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
       runs_between: plannedRuns,
       sources: listed.sources,
       invalid_sources: listed.invalid,
+      source_directory_unavailable: listed.unavailable,
       earlier_reports: ledger.latestDailyReport() !== null,
       automation: automationEvents(w),
-      tasks: {
-        created: tasks.filter((t) => inDay(t.created_at)).length,
-        done: tasks.filter((t) => t.status === 'done' && inDay(t.finished_at)).length,
-        failed: tasks
-          .filter((t) => t.status === 'failed' && inDay(t.finished_at))
-          .map((t) => t.id)
-          .sort(),
-      },
+      tasks: ledger.dailyTaskCounts(iso(w.day_start), iso(end)),
       waiting: {
-        verifying: ledger.countTasks({ status: 'verifying' }),
-        questions: ledger.countTasks({ status: 'blocked' }),
+        verifying: ledger.countTasks({ status: 'verifying', trial: 'exclude' }),
+        questions: ledger.countTasks({ status: 'blocked', trial: 'exclude' }),
         suggestions: ledger.listSuggestions({ state: 'pending' }).length,
         unclaimed: open.filter((i) => i.source === 'pick').length,
       },
@@ -378,7 +385,9 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
         },
       })
       // 之前的日报条目（含升级前的旧摘要）被这一份取代；策略记录、巡检、重试写进日报后关闭。
-      for (const prev of c.open.filter((i) => i.source === 'digest')) {
+      for (const prev of c.open.filter(
+        (i) => i.source === 'digest' && (!i.id.startsWith('rpt.') || i.id < reportItemId(w.date)),
+      )) {
         drafts.push({
           type: 'inbox.item_closed',
           payload: { item_id: prev.id, reason: 'superseded' },

@@ -60,6 +60,7 @@ function input(o: Partial<DailyReportInput> = {}): DailyReportInput {
   return {
     date: '2026-12-21',
     planned_at: new Date(at(22, 8, 30)).toISOString(),
+    previous_day_start: at(20, 0),
     day_start: START,
     day_end: END,
     now: at(22, 8, 30),
@@ -104,7 +105,7 @@ const probe = (r: ReturnType<typeof build>, i = 0) => {
 }
 
 describe('全部正常', () => {
-  test('288 次计划探测都正常：应有 288 次、没有空档、不要看一眼；文案是"昨天一切正常"加数据源一行', () => {
+  test('288 次计划探测都正常：应有 288 次、没有空档、不要看一眼；文案是"2026-12-21 这一天一切正常"加数据源一行', () => {
     const r = build()
     const s = probe(r)
     expect([s.planned, s.manual, s.expected, s.gaps, s.insufficient]).toEqual([
@@ -118,7 +119,7 @@ describe('全部正常', () => {
     expect(reportAllClear(r)).toBe(true)
     const text = renderDailyReport(r)
     expect(text.split('\n')[0]).toBe(
-      '昨天一切正常：监测了 1 个数据源共 288 次，都正常；自动化没有开任务；没有在等你的事。',
+      '2026-12-21 这一天一切正常：监测了 1 个数据源共 288 次，都正常；自动化没有开任务；没有在等你的事。',
     )
     expect(text).toContain('- site（ws/demo）：计划探测 288 次正常；按间隔应有 288 次')
   })
@@ -236,8 +237,8 @@ describe('空档（"几点到几点没有数据"，不推算原因）', () => {
     expect(gaps.map((g) => Date.parse(g.from))).toEqual([5, 7, 9, 11, 13].map((h) => at(21, h)))
   })
 
-  test('23:59 与 00:00 的采样各归各的天', () => {
-    const late = sample(at(21, 23, 59))
+  test('23:59:59 与 00:00 的采样各归各的天', () => {
+    const late = sample(END - 1000)
     const midnight = sample(END)
     const r = build({
       sources: [probeSource({ samples: [...every5(START, END), late], next: midnight })],
@@ -397,7 +398,7 @@ describe('装好后的第一份日报', () => {
 })
 
 describe('设置有问题的数据源', () => {
-  test('读不出来的数据源单列标识、算要看一眼，写"这个数据源的设置有问题，昨天没有监测"；好的数据源照常、不列；没有坏的不写', () => {
+  test('读不出来的数据源单列标识、算要看一眼，写"设置有问题，读不出来"、不断言没有监测；好的数据源照常、不列；没有坏的不写', () => {
     const r = build({ invalid_sources: ['broken'] })
     const text = renderDailyReport(r)
     expect([r.invalid_sources, r.attention_reasons, r.sources.map((s) => s.id)]).toEqual([
@@ -406,13 +407,13 @@ describe('设置有问题的数据源', () => {
       ['site'],
     ])
     expect([
-      text.includes('- broken：这个数据源的设置有问题，昨天没有监测'),
-      text.includes('有数据源的设置有问题，没有监测'),
+      text.includes('- broken：设置有问题，读不出来，没法知道这一天监测得怎样'),
+      text.includes('有数据源的设置有问题，读不出来'),
       text.includes('一切正常'),
       text.includes('- site（ws/demo）'),
     ]).toEqual([true, true, false, true])
     const today = renderDailyReport(r, { today: true })
-    expect(today.includes('- broken：这个数据源的设置有问题，今天没有监测')).toBe(true)
+    expect(today.includes('- broken：设置有问题，读不出来，没法知道今天监测得怎样')).toBe(true)
     const fixed = build()
     expect([
       fixed.invalid_sources,
@@ -589,7 +590,7 @@ describe('自动化与其他段', () => {
     const r = build({ sources: [] })
     expect(r.insufficient).toBe(false)
     expect(renderDailyReport(r).split('\n')[0]).toBe(
-      '昨天一切正常：没有在监测的数据源；自动化没有开任务；没有在等你的事。',
+      '2026-12-21 这一天一切正常：没有在监测的数据源；自动化没有开任务；没有在等你的事。',
     )
   })
 
@@ -607,4 +608,89 @@ describe('自动化与其他段', () => {
       '今天到现在一切正常：监测了 1 个数据源共 181 次，都正常；自动化没有开任务；没有在等你的事。',
     )
   })
+})
+
+test('调快探测不把昨天正常的半小时计划误报成空档，调慢不漏掉旧空档', () => {
+  const half = (s: ReportSample) => ({ ...s, every_minutes: 30 })
+  const old = every5(START, END)
+    .filter((_, i) => i % 6 === 0)
+    .map(half)
+  const r = build({
+    expected_runs: () => 48,
+    sources: [probeSource({ samples: old, previous: half(sample(START - 30 * MIN)) })],
+  })
+  expect([probe(r).expected, r.attention]).toEqual([48, false])
+  const gap = every5(START, END, (t) => t > at(21, 14) && t < at(21, 14, 30))
+  const slowed = build({ sources: [probeSource({ interval_ms: 30 * MIN, samples: gap })] })
+  expect(slowed.attention_reasons).toEqual(['gap'])
+})
+test('只有前天的记录不能证明昨天的应有次数', () => {
+  const r = build({ sources: [probeSource({ previous: sample(at(19, 23)) })] })
+  expect(probe(r).expected).toBeUndefined()
+})
+test('有新任务、待决定事项或决策回看时不说一切正常，但不因此多推日报', () => {
+  for (const r of [
+    build({ tasks: { created: 1, done: 0, failed: [] } }),
+    build({ other: { ...input().other, decide_items: 1 } }),
+    build({ other: { ...input().other, decision_reviews: 1 } }),
+  ]) {
+    expect([reportAllClear(r), r.attention]).toEqual([false, false])
+  }
+})
+
+test('零点前后各一次没测成，跨日仍按连续一段算', () => {
+  const missed = (t: number) => sample(t, { status: 'unknown', code: 'local_network' })
+  const old = probeSource({
+    samples: [...every5(START, END - 5 * MIN), missed(END - 5 * MIN)],
+    next: missed(END),
+    next_measured: sample(END + 5 * MIN),
+  })
+  const current = probeSource({
+    previous: missed(START - 5 * MIN),
+    previous_measured: sample(START - 10 * MIN),
+    samples: [missed(START), ...every5(START + 5 * MIN, END)],
+  })
+  for (const s of [old, current])
+    expect(build({ sources: [s] }).attention_reasons).toEqual(['consecutive_unknown'])
+  const isolated = probeSource({
+    samples: [...every5(START, END - 20 * MIN), missed(END - 5 * MIN)],
+  })
+  expect(build({ sources: [isolated] }).attention_reasons).toEqual(['gap'])
+})
+
+test('数据源目录不可读与没有配置数据源不同', () => {
+  const r = build({ sources: [], source_directory_unavailable: true })
+  expect(r.attention_reasons).toEqual(['insufficient'])
+  expect(renderDailyReport(r)).toContain('无法读取数据源目录')
+})
+
+test('按采样当时的方式计数，改成推送不抹去当天的探测，也不跨两种方式报空档', () => {
+  const src = probeSource({
+    kind: 'push',
+    interval_ms: null,
+    samples: [
+      sample(START),
+      sample(START + MIN, { planned: false }),
+      sample(END - MIN, { code: null, planned: false, every_minutes: null }),
+    ],
+    next: null,
+  })
+  const r = build({ sources: [src] })
+  expect(r.sources).toMatchObject([
+    { kind: 'probe', planned: { ok: 1 }, manual: { ok: 1 }, gaps: [] },
+    { kind: 'push', pushed: { ok: 1 }, gaps: [] },
+  ])
+  expect(r.sources[0]).not.toHaveProperty('expected')
+  expect(renderDailyReport(r)).toContain('1 个数据源共 3 次')
+  const yesterday = build({
+    sources: [
+      {
+        ...src,
+        samples: every5(START, END, (t) => t > at(21, 14) && t < at(21, 16)),
+        next: sample(END),
+      },
+    ],
+  })
+  expect(yesterday.sources[0]?.kind).toBe('probe')
+  expect(yesterday.attention_reasons).toEqual(['gap'])
 })

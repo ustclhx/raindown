@@ -16,7 +16,7 @@ import { observationsPath, openObservations } from '../src/data/observations.ts'
 import { openLedger } from '../src/ledger/store.ts'
 import type { ProbeService } from '../src/probe/service.ts'
 import { probeCron } from '../src/probe/service.ts'
-import { plannedRuns } from '../src/reports/daily.ts'
+import { createDailyReports, plannedRuns } from '../src/reports/daily.ts'
 import { createScheduler } from '../src/scheduler/index.ts'
 import { MemoryChannel, specOf } from './channel-fixtures.ts'
 import { WS as DWS, deliveryEnv } from './delivery-fixtures.ts'
@@ -168,7 +168,7 @@ describe('全部正常的一天零打扰（daily-report"全部正常"，inbox"�
       288,
       [],
     ])
-    expect(renderDailyReport(reports[2] as DailyReport).startsWith('昨天一切正常')).toBe(true)
+    expect(renderDailyReport(reports[2] as DailyReport).includes('这一天一切正常')).toBe(true)
     expect(tally(events)).toEqual(tally(first))
     // 假时钟两天、576 次真实探测，几秒内走完。
     expect(quietMs).toBeLessThan(60_000)
@@ -249,9 +249,9 @@ describe('资料不足、数据过期后日报还在、看今天到现在（dail
     // 保留 2 天：20 日的采样已清除，5 天前的日报照常显示那天的次数与没有数据的时段。
     const db = await openDatabase(observationsPath(h.home))
     const left = (
-      db
-        .prepare('SELECT COUNT(*) AS n FROM samples WHERE received_at < ?')
-        .get(new Date(at(21)).toISOString()) as { n: number }
+      db.prepare('SELECT COUNT(*) AS n FROM samples WHERE received_at < ?').get(at(21)) as {
+        n: number
+      }
     ).n
     db.close()
     expect(left).toBe(0)
@@ -453,7 +453,7 @@ describe('设置有问题的数据源（daily-report"数据源设置写坏"）',
         first?.invalid_sources,
         first?.attention_reasons.includes('invalid_source'),
         first?.sources.map((s) => s.id),
-        item?.body.includes('- broken：这个数据源的设置有问题，昨天没有监测'),
+        item?.body.includes('- broken：设置有问题，读不出来，没法知道这一天监测得怎样'),
         JSON.stringify(event).includes(marker),
         String(item?.body).includes(marker),
       ]).toEqual([['broken'], true, ['site'], true, false, false])
@@ -470,4 +470,37 @@ describe('设置有问题的数据源（daily-report"数据源设置写坏"）',
       e.cleanup()
     }
   })
+})
+
+test('日报条目写失败整批回滚，两个实例同时补算只成功一次，回拨不取代新日期', async () => {
+  const e = await deliveryEnv()
+  try {
+    const dir = join(raindownPaths(e.home).config, 'sources')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'broken.yaml'), 'name: [')
+    const planned = at(22, 8, 30)
+    const options = { home: e.home, clock: { now: () => planned }, ledger: e.store }
+    const failWrite = createDailyReports({
+      ...options,
+      ledger: {
+        ...e.store,
+        appendMany: (batch, opts) => {
+          const item = batch.find((d) => d.type === 'inbox.item_created')
+          if (!item) throw new Error('没有同批日报条目')
+          return e.store.appendMany([...batch, item], opts)
+        },
+      },
+    })
+    expect(await failWrite.fire(planned)).toBe(false)
+    expect(e.store.latestDailyReport()).toBeNull()
+    expect(e.store.getInboxItem('rpt.2026-12-21')).toBeNull()
+    const a = createDailyReports(options)
+    const b = createDailyReports(options)
+    expect((await Promise.all([a.fire(planned), b.fire(planned)])).sort()).toEqual([false, true])
+    expect(e.store.eventsAfter(0).filter((e) => e.type === 'report.daily')).toHaveLength(1)
+    expect(await b.fire(at(21, 8, 30))).toBe(true)
+    expect(e.store.getInboxItem('rpt.2026-12-21')?.state).toBe('open')
+  } finally {
+    e.cleanup()
+  }
 })

@@ -294,7 +294,7 @@ export const reportDailyPayload = z
     date: dateString,
     planned_at: timestamp,
     sources: z.array(reportSource),
-    /** `config/sources/` 里读不出来的数据源（只有标识，不含文件内容）：这一天没有监测。 */
+    /** `config/sources/` 里算日报时读不出来的数据源（只有标识，不含文件内容）；读不出来不等于这一天没有监测。 */
     invalid_sources: z.array(sourceId),
     automation: reportAutomation,
     tasks: reportTasks,

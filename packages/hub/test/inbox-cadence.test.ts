@@ -311,7 +311,7 @@ describe('日报（取代每日摘要）', () => {
     expect([item.level, item.source, item.source_ref]).toEqual(['digest', 'digest', '2026-10-25'])
     expect(item.body).toContain('任务：新建 2 个，完成 1 个，失败 1 个（t-failed）。')
     expect(item.body).toContain('策略自动放行记录 1 条')
-    expect(item.body).toContain('待处理的 Decide 条目 1 个')
+    expect(item.body).toContain('等你决定的事 1 个')
     expect(item.body).toContain('raindown report show --date 2026-10-25')
     // 可能过时的知识条目是 0 时不写（只写有的事）。
     expect(item.body.includes('可能过时的知识条目')).toBe(false)
@@ -768,4 +768,20 @@ describe('推送记录（直接写事件）', () => {
     expect(after.inbox_items).toEqual(before.inbox_items)
     expect(after.channel_messages).toEqual(before.channel_messages)
   })
+})
+
+test('昨天失败的任务今天重试，不会抹掉昨天的失败和日报提醒', async () => {
+  const r = await rig(local(25, 15))
+  const f = drafts('t-retry')
+  must(r.ledger.append(f['task.created'] as EventInput, { actor: 'user' }))
+  must(
+    r.ledger.appendMany([f['task.started'], f['lease.granted']] as EventInput[], { actor: 'hub' }),
+  )
+  must(r.ledger.append(f['task.failed'] as EventInput, { actor: 'node:n1' }))
+  await r.clock.advance(local(26, 7) - r.clock.now())
+  must(r.ledger.append(f['task.requeued:manual'] as EventInput, { actor: 'hub' }))
+  await r.clock.advance(local(26, 8, 30) - r.clock.now())
+  await r.settle()
+  expect(r.ledger.dailyReport('2026-10-25')?.tasks.failed).toEqual(['t-retry'])
+  expect(r.ledger.getInboxItem('rpt.2026-10-25')?.state).toBe('open')
 })
