@@ -314,7 +314,8 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       }
       const req = parsed.data
       // 展示与入账用同一份净化后的文字（去掉不可见字符、规范化）。
-      const goal = sanitizeExternal(req.task.goal)
+      // 交付合同会去掉目标首尾空白，先处理再展示、计算摘要与指纹。
+      const goal = sanitizeExternal(req.task.goal).trim()
       const why = sanitizeExternal(req.why)
       const target = req.target === undefined ? undefined : sanitizeExternal(req.target)
       // 疑似密钥整条拒绝，只报字段名，不回显内容。

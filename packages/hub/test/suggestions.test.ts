@@ -8,8 +8,10 @@ import {
   SUGGESTION_PENDING_MAX,
   suggestionApproveOp,
   suggestionDigest,
+  suggestionListOp,
   suggestionShowOp,
 } from '@raindown/core'
+import { actOnInbox } from '../src/inbox/actions.ts'
 import { createSuggestionService } from '../src/suggestions/service.ts'
 import { deliveryEnv, type Env, OTHER_WS, REGISTERED, WS } from './delivery-fixtures.ts'
 import { writePrincipal } from './roles-fixtures.ts'
@@ -544,4 +546,164 @@ describe('批准与取代只有一个成功', () => {
     const r = await propose(e, TRIAGE, { replaces: id })
     expect([r.status, r.body.error?.code, seq(e)]).toEqual([409, 'suggestion_closed', before])
   })
+})
+
+test('目标和最终建单逐字一致，首尾空白按交付任务规则处理', async () => {
+  const e = await setup()
+  const id = await proposed(e, TRIAGE, { task: { goal: '  核对交付范围\n' } })
+  const { content, candidate } = (await show(e, id)).body.data
+  const r = await approve(e, id, { fingerprint: candidate.fingerprint })
+  expect(r.status).toBe(200)
+  const view = await e.show(r.body.data.effect.task)
+  expect([content.task.goal, candidate.goal]).toEqual([
+    view.task.contract.goal,
+    view.task.contract.goal,
+  ])
+})
+
+test('同时批准两次、批准与驳回同时发生，各只处理一次', async () => {
+  const e = await setup()
+  for (const reject of [false, true]) {
+    const id = await proposed(e)
+    const req = { fingerprint: await fingerprint(e, id) }
+    const results = await Promise.all([
+      approve(e, id, req),
+      reject ? e.call('POST', `/v1/suggestions/${id}/reject`, {}) : approve(e, id, req),
+    ])
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409])
+    expect(results.find((r) => r.status === 409)?.body.error.code).toBe('suggestion_closed')
+    expect(tasksFrom(e, id).length).toBe(state(e, id) === 'approved' ? 1 : 0)
+    expect(e.store.getInboxItem(`sug.${id}`)?.closed?.reason === state(e, id)).toBe(true)
+  }
+})
+
+test('并发争最后一个名额只收一条，跨项目替换与不存在相同', async () => {
+  const e = await setup()
+  const other = await proposed(e, TRIAGE, { workspace: OTHER_WS })
+  const hidden = await propose(e, TRIAGE, { replaces: other })
+  const missing = await propose(e, TRIAGE, { replaces: 'sg-ffffffffffff' })
+  expect([hidden.status, hidden.text === missing.text]).toEqual([404, true])
+  for (let i = 1; i < SUGGESTION_PENDING_MAX; i++) await proposed(e)
+  const both = await Promise.all([propose(e), propose(e)])
+  expect(both.map((r) => r.status).sort()).toEqual([201, 409])
+  expect(e.store.countPendingSuggestions(WS, 'triage')).toBe(SUGGESTION_PENDING_MAX)
+})
+
+test('提交期间凭据被撤销不入账', async () => {
+  const e = await setup()
+  const slow = e.slowRoleCall(TRIAGE, '/v1/suggestions', body())
+  await slow.opened
+  const revoked = await e.tokens?.revoke('tok_000000000006')
+  slow.release()
+  expect(revoked?.ok).toBe(true)
+  expect((await slow.response).status).toBe(401)
+  expect(e.store.countPendingSuggestions(WS, 'triage')).toBe(0)
+})
+
+test('本人批准和驳回使用与代交凭据被拒时相同的请求，旧条目和渠道动作不能处理建议', async () => {
+  const e = await setup()
+  for (const action of ['approve', 'reject']) {
+    const id = await proposed(e, FR)
+    const path = `/v1/suggestions/${id}/${action}`
+    const req =
+      action === 'approve'
+        ? { fingerprint: await fingerprint(e, id), assignee: 'none', readonly: false }
+        : { reason: '先不改' }
+    const before = seq(e)
+    expect((await e.roleCall(HELPER, 'POST', path, req)).status).toBe(403)
+    expect((await e.call('POST', `/v1/inbox/sug.${id}/act`, { action })).body.error?.code).toBe(
+      'action_not_available',
+    )
+    const channel = await actOnInbox(
+      e.inboxDeps,
+      `sug.${id}`,
+      { action: action === 'approve' ? 'approve' : 'reject', via: 'telegram' },
+      'user',
+    )
+    expect(channel.ok ? 'ok' : channel.error.code).toBe('action_not_available')
+    expect(seq(e)).toBe(before)
+    expect((await e.call('POST', path, req)).status).toBe(200)
+    expect(e.store.getSuggestion(id)?.payload.provenance?.external).toBe(true)
+  }
+})
+
+test('执行人已移出项目不能用旧指纹批准，改为不指派后可批', async () => {
+  const e = await setup()
+  const id = await proposed(e, TRIAGE, { task: { goal: GOAL, assignee: 'aa' } })
+  const old = await fingerprint(e, id)
+  writePrincipal(e.home, 'aa', { ...AA_FILE, workspaces: [OTHER_WS] })
+  const fresh = await fingerprint(e, id, '?assignee=none')
+  expect(old === fresh).toBe(false)
+  expect((await approve(e, id, { assignee: 'aa', fingerprint: old })).body.error?.code).toBe(
+    'role_not_authorized',
+  )
+  expect(tasksFrom(e, id)).toHaveLength(0)
+  expect((await approve(e, id, { fingerprint: fresh })).status).toBe(200)
+})
+
+test('换约定需重看，按新指纹批准仍要通过取证数据源检查', async () => {
+  const e = await setup()
+  const id = await proposed(e)
+  const old = await fingerprint(e, id)
+  writeFileSync(
+    join(e.home, 'config', 'deliverables', 'probe-check.yaml'),
+    `title: 修好官网
+fields:
+  - { name: output, label: 产出, type: text }
+checks:
+  - { checker: required_fields, params: { fields: [output] } }
+  - { checker: hub_probe, params: { source: site } }
+`,
+  )
+  const fresh = await fingerprint(e, id, '?deliverable=probe-check')
+  expect(old === fresh).toBe(false)
+  for (const [fp, code] of [
+    [old, 'suggestion_changed'],
+    [fresh, 'invalid_deliverable'],
+  ] as const) {
+    const r = await approve(e, id, { deliverable: 'probe-check', fingerprint: fp })
+    expect(r.body.error?.code).toBe(code)
+  }
+  expect(tasksFrom(e, id)).toHaveLength(0)
+  expect(state(e, id)).toBe('pending')
+})
+
+test('看过建议后原任务新增外部上报，只批准原先看到的目标', async () => {
+  const e = await setup()
+  const t = await e.create({ readonly: true })
+  const id = await proposed(e, TRIAGE, { from_task: t.id })
+  const fp = await fingerprint(e, id)
+  const claimed = await e.roleCall(FR, 'POST', `/v1/tasks/${t.id}/claim`, {})
+  const asked = await e.roleCall(FR, 'POST', `/v1/tasks/${t.id}/report`, {
+    claim_id: claimed.body.data.claim.claim_id,
+    status: 'question',
+    summary: '补充信息',
+    question: '如何处理',
+    options: [
+      { label: '甲', description: '选项一' },
+      { label: '乙', description: '选项二' },
+    ],
+    recommended: '甲',
+  })
+  expect(asked.status).toBe(200)
+  expect(e.store.taskObservation(t.id)?.external?.external).toBe(true)
+  const approved = await approve(e, id, { fingerprint: fp })
+  expect(approved.status).toBe(200)
+  const task = await e.show(approved.body.data.effect.task)
+  expect(task.task.contract.context).toEqual([`suggestion:${id}`, `task:${t.id}`])
+  expect(task.task.contract.goal === GOAL).toBe(true)
+  expect(e.store.taskObservation(t.id)?.external?.external).toBe(true)
+  expect(e.store.taskObservation(task.task.id)?.external).toBeNull()
+})
+
+test('命令行把外部多行文字和本人的批准命令分开，列表不展示原文', async () => {
+  const e = await setup()
+  const marker = '外部第二行'
+  const id = await proposed(e, FR, { task: { goal: `核对配置\n${marker}` } })
+  const list = await e.call('GET', '/v1/suggestions')
+  expect(suggestionListOp.human?.(list.body.data).includes(marker)).toBe(false)
+  const detail = suggestionShowOp.human?.((await show(e, id)).body.data)
+  expect(detail?.includes(`\n│ ${marker}`)).toBe(true)
+  expect(detail?.includes('目标不再标为外部内容')).toBe(true)
+  expect(detail?.includes(`\n批准：raindown suggestion approve ${id} `)).toBe(true)
 })

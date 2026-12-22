@@ -196,9 +196,16 @@ describe('出口清单', () => {
     const marked = Object.entries(eventPayloads)
       .filter(([, schema]) => {
         const json = z.toJSONSchema(schema as z.ZodType, { unrepresentable: 'any', io: 'output' })
-        return (
-          (json as { properties?: Record<string, unknown> }).properties?.provenance !== undefined
-        )
+        // 建议等按种类区分的联合把字段放在分支里，不能只查最外层。
+        function markedPayload(node: unknown): boolean {
+          if (!node || typeof node !== 'object') return false
+          const { properties, oneOf, anyOf, allOf } = node as Record<string, unknown>
+          return (
+            Boolean(properties && typeof properties === 'object' && 'provenance' in properties) ||
+            [oneOf, anyOf, allOf].some((parts) => Array.isArray(parts) && parts.some(markedPayload))
+          )
+        }
+        return markedPayload(json)
       })
       .map(([type]) => type)
       .sort()
@@ -569,6 +576,50 @@ describe('建议（第 6 节，suggestions "外部内容只经出口"）', () =>
       expect(listOpenItems(e.store).includes(MARK)).toBe(false)
     },
   )
+})
+
+test('外部建议和取代后的新建议在单条事件、补发与实时推送中只显示固定提示', async () => {
+  const e = await setup()
+  const who = await readers(e)
+  const request = {
+    workspace: WS,
+    kind: 'task',
+    task: { goal: MARK },
+    why: MARK,
+    target: MARK,
+    touches: ['code'],
+  }
+  const made = await e.roleCall(FR, 'POST', '/v1/suggestions', request)
+  const id = made.body.data.suggestion.id as string
+  const headers = who.supervisor as Record<string, string>
+  const end = e.store.seq()
+  for (const seq of [end - 1, end]) {
+    const r = await raw(e, `/v1/events/${seq}`, headers)
+    expect(r.text.includes(id)).toBe(true)
+    expect(exited(r)).toEqual({ status: 200, leaked: false, placeholder: true })
+  }
+  const stream = sseReader(
+    await e.app.request('/v1/events?after=0', {
+      headers: { Authorization: `Bearer ${testToken}`, ...who.degraded },
+    }),
+  )
+  try {
+    const through = async (seq: number) => {
+      let text = ''
+      while (!text.includes(`id: ${seq}\n`)) text += `${await stream.next()}\n`
+      expect([text.includes(MARK), text.includes(EXTERNAL_PLACEHOLDER)]).toEqual([false, true])
+    }
+    await through(end)
+    const replacement = await e.roleCall(FR, 'POST', '/v1/suggestions', {
+      ...request,
+      replaces: id,
+    })
+    expect(replacement.status).toBe(201)
+    expect(e.store.getSuggestion(id)?.payload.provenance?.external).toBe(true)
+    await through(e.store.seq())
+  } finally {
+    await stream.cancel()
+  }
 })
 
 describe('角色读任务说明与历史（role-visibility "角色看到的历史经过净化"）', () => {

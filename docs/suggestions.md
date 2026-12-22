@@ -7,8 +7,10 @@
 角色要开了"提建议"能力（`task_propose`），它的工具里才会出现 `task_propose`：
 
 ```sh
-raindown role edit triage-bot --can task_propose
+raindown role edit triage-bot --can data_query --can task_propose
 ```
+
+上例适用于已有查数据能力的分诊角色。`--can` 会替换原来的能力列表，想保留的能力也要一起写上。
 
 提的时候写：哪个项目、要做成什么（可以写建议的交付约定和执行人）、理由、涉及什么（代码、配置、规范、技能、其他，1–5 项），可以写涉及哪里、出自哪张任务、取代自己之前哪一条还没处理的建议。
 
@@ -25,7 +27,7 @@ raindown role edit triage-bot --can task_propose
 ```sh
 raindown suggestion list                 # 全部；--state pending 只看等你处理的
 raindown suggestion show sg-0123456789ab # 全文和批准后要建的任务
-raindown suggestion approve sg-0123456789ab --fingerprint <show 给的指纹>
+# 核对全文后，复制上一步显示的整条批准命令（包括执行人、约定和只读选项）
 raindown suggestion reject sg-0123456789ab --reason 先不改
 ```
 
@@ -40,4 +42,4 @@ raindown suggestion reject sg-0123456789ab --reason 先不改
 
 ## 外部内容
 
-能读外部内容的角色提的建议，或者出自带外部内容的任务的建议，会带上来源标记。别处显示它时只给一句固定说明，看板卡片上也只写"含外部内容的建议"；全文只有你本人和有资格的角色能看。你看过全文批准后，建出的任务不再带标记，建议本身仍保留标记。
+能读外部内容的角色提的建议，或者出自带外部内容的任务的建议，会带上来源标记。别处显示它时只给一句固定说明，看板卡片上也只写"含外部内容的建议"；全文只有你本人和有资格的角色能看。批准前，请读完引用内容，确认目标、执行人、交付约定和是否只读。系统只能核对指纹，无法判断你是否读完，请勿自动批准。批准后，新任务以你的名义创建，目标不再带外部标记。原建议和来源任务保留各自的标记，之后的上报不会复制到新任务里。

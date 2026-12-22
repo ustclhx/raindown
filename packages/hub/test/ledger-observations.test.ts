@@ -539,6 +539,17 @@ describe('伪造的配对：整批回滚', () => {
     expect(claims.find((c) => c.claim_id === claimIdOf(11))?.end_reason).toBe('superseded')
   })
 
+  test('未知的建议种类不能写进账本', async () => {
+    const { store } = await ledger()
+    const event = suggestionCreated(SG)
+    const unknown = {
+      ...event,
+      payload: { ...event.payload, kind: 'unknown' },
+    } as unknown as EventInput
+    expect(rejected(store, () => store.append(unknown, roleActor))).toBe('invalid_event')
+    must(store.append(event, roleActor))
+  })
+
   test('反方向：按建议建的任务没写批准、批准没有建单、需要提醒的日报没有收件箱条目、取代旧建议没写被取代', async () => {
     const { store } = await ledger()
     must(store.append(suggestionCreated(SG), roleActor))

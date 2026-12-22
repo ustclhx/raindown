@@ -22,6 +22,7 @@ export const EXTERNAL_TEXT_EVENT_TYPES = [
   'task.blocked',
   'task.failed',
   'inbox.item_created',
+  'suggestion.created',
 ] as const
 export type ExternalTextEventType = (typeof EXTERNAL_TEXT_EVENT_TYPES)[number]
 
@@ -107,6 +108,15 @@ export function mapEventText<P>(type: string, payload: P, f: TextMapper): P {
         out.result = { ...result, summary: f(result.summary as string, 'result.summary') }
       return out as P
     }
+    case 'suggestion.created': {
+      const task = p.task as Obj
+      return {
+        ...p,
+        task: { ...task, goal: f(task.goal as string, 'task.goal') },
+        why: f(p.why as string, 'why'),
+        ...(typeof p.target === 'string' ? { target: f(p.target, 'target') } : {}),
+      } as P
+    }
     case 'inbox.item_created': {
       const out: Obj = { ...p, title: f(p.title as string, 'title') }
       if (typeof p.body === 'string') out.body = f(p.body, 'body')
@@ -130,9 +140,9 @@ export function placeholderMapper(object: string): TextMapper {
   }
 }
 
-/** 一条事件的对象编号：任务事件用任务编号，收件箱条目用条目编号。 */
+/** 一条事件的对象编号：任务事件用任务编号，收件箱条目用条目编号，建议用建议编号。 */
 const objectOf = (event: { task_id?: string | undefined; payload: unknown }): string =>
-  event.task_id ?? String((event.payload as Obj).item_id ?? '')
+  event.task_id ?? String((event.payload as Obj).item_id ?? (event.payload as Obj).id ?? '')
 
 /**
  * 事件的出口：带标记、读者无资格时换掉载荷里的外部自由文字（D12）。详情、历史、事件流（实时、补发、

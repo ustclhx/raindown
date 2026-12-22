@@ -42,7 +42,7 @@ const TOUCH_TEXT: Record<string, string> = {
 }
 
 const summaryLine = (s: ListData['suggestions'][number]) =>
-  `${s.id}  ${STATE_TEXT[s.state]}  ${s.workspace}  ${s.by}  ${s.title}${s.external ? '  （来自外部数据）' : ''}`
+  `${s.id}  ${STATE_TEXT[s.state]}  ${s.workspace}  ${s.by}  ${s.external ? '含外部内容，请查看详情' : s.title}`
 
 export const taskProposeOp = defineOperation({
   name: 'task_propose',
@@ -129,22 +129,32 @@ export const suggestionListOp = defineOperation({
 function describeSuggestion(d: ShowData): string {
   const c = d.content
   const candidate = d.candidate
+  // 每行都标明引用范围，避免多行建议和下方的批准命令混在一起。
+  const quote = (text: string) => (d.suggestion.external ? text.replace(/^/gmu, '│ ') : text)
   return [
     summaryLine(d.suggestion),
     d.by_in_scope ? '' : '提议的角色已不在这个项目。',
-    `目标：${candidate?.goal ?? c.task.goal}`,
-    `理由：${c.why}`,
-    `涉及：${c.touches.map((t) => TOUCH_TEXT[t] ?? t).join('、')}${c.target ? `（${c.target}）` : ''}`,
+    d.suggestion.external ? '以下引用来自外部，请逐行核对。' : '',
+    quote(`目标：${candidate?.goal ?? c.task.goal}`),
+    quote(`理由：${c.why}`),
+    quote(
+      `涉及：${c.touches.map((t) => TOUCH_TEXT[t] ?? t).join('、')}${c.target ? `（${c.target}）` : ''}`,
+    ),
     c.from_task ? `出自任务：${c.from_task}` : '',
     c.replaces ? `取代：${c.replaces}` : '',
     d.effect ? `已建任务：${d.effect.task}${d.effect.readonly ? '（只读）' : ''}` : '',
     candidate
       ? [
           `批准后建的任务：执行人 ${candidate.assignee === 'none' ? '不指派' : candidate.assignee}；交付约定 ${candidate.deliverable.name}（版本 ${candidate.deliverable.version.slice(0, 12)}）；${candidate.readonly ? '只读' : '可改动'}`,
+          d.suggestion.external
+            ? '只有确认目标全文可信时才批准。新任务会以你的名义创建，目标不再标为外部内容。'
+            : '',
           `批准：raindown suggestion approve ${d.suggestion.id} --fingerprint ${candidate.fingerprint} --assignee ${candidate.assignee} --deliverable ${candidate.deliverable.name}${candidate.readonly ? ' --readonly' : ''}`,
-        ].join('\n')
+        ]
+          .filter(Boolean)
+          .join('\n')
       : d.suggestion.state === 'pending'
-        ? '现在的组合批不了（执行人或交付约定不可用）：用 --assignee、--deliverable、--readonly 换一种再看。'
+        ? '只有本人能批准。若本人看不到批准命令，请用 --assignee 或 --deliverable 换执行人或交付约定再看。'
         : '',
   ]
     .filter(Boolean)

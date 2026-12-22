@@ -227,6 +227,20 @@ describe('接口 × 身份（真实中枢，九种调用方）', () => {
     await h?.hub.stop()
   })
 
+  test('同一份批准或驳回请求，其余身份都拒绝后本人成功', async () => {
+    for (const name of ['suggestions-approve', 'suggestions-reject'] as const) {
+      const req = await CELL_REQUESTS[name](h, 'user', shared)
+      const before = await h.seq()
+      for (const caller of CALLERS) {
+        if (caller === 'user') continue
+        const r = await h.call(req.path, caller, { method: 'POST', body: req.body })
+        expect(cellOf(ENDPOINTS[name], r)).toBe(GUARD_TABLE[name][caller])
+      }
+      expect(await h.seq()).toBe(before)
+      expect((await h.user(req.path, req.body)).status).toBe(200)
+    }
+  })
+
   test('每个接口逐格断言状态码与错误码', async () => {
     const got: Record<string, GuardRow> = {}
     // 实际发出的请求数：每格一次，不多不少。
