@@ -27,7 +27,7 @@ export interface ReportPageModel {
   /** 今天：现算到此刻，不入账。 */
   today: boolean
   report: DailyReport | null
-  prev: string
+  prev: string | null
   /** 后一天；已经是今天时为 null。 */
   next: string | null
   /** 这一天没有日报时，最近的一份在哪天。 */
@@ -139,9 +139,11 @@ export const ReportPage: FC<{ model: ReportPageModel }> = ({ model }) => (
           {model.date} 日报{model.today ? '（今天到现在）' : ''}
         </h1>
         <p class="lead-actions report-days" data-report-days>
-          <a class="btn secondary small" href={`/ui/reports/${model.prev}`} data-day="prev">
-            前一天 {model.prev}
-          </a>
+          {model.prev ? (
+            <a class="btn secondary small" href={`/ui/reports/${model.prev}`} data-day="prev">
+              前一天 {model.prev}
+            </a>
+          ) : null}
           {model.next ? (
             <a class="btn secondary small" href={`/ui/reports/${model.next}`} data-day="next">
               后一天 {model.next}

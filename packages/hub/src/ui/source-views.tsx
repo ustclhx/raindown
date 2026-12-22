@@ -106,6 +106,7 @@ export interface ProjectRow {
 }
 
 export interface ProjectsModel {
+  notice: Notice | null
   projects: ProjectRow[]
   /** 文件有问题、读不出项目的数据源。 */
   broken: string[]
@@ -121,6 +122,7 @@ export const ProjectsPage: FC<{ model: ProjectsModel }> = ({ model }) => (
       <TopBar current="projects" />
       <main class="task-page projects-page">
         <h1>项目</h1>
+        <NoticeBox notice={model.notice} />
         {model.reports ? (
           <p class="lead-actions" data-report-link>
             {model.latestReport ? (
@@ -511,13 +513,7 @@ const SourceFields: FC<{
       <fieldset class="form-field" data-fields="probe">
         <legend>探测</legend>
         <label for="s-url">要探测的网址</label>
-        <input
-          id="s-url"
-          name="url"
-          value={v.url}
-          maxlength={2048}
-          placeholder="https://example.com/healthz"
-        />
+        <input id="s-url" name="url" value={v.url} placeholder="https://example.com/healthz" />
         <Problems list={problems.get('url')} />
         <label for="s-every">探测间隔</label>
         <select id="s-every" name="every_minutes">
@@ -535,7 +531,7 @@ const SourceFields: FC<{
             这个网址需要凭密钥才能访问时，先在终端用 raindown secrets set 存好，这里填 secret://
             开头的存放位置。
           </p>
-          <input id="s-auth" name="authorization" value={v.authorization} maxlength={200} />
+          <input id="s-auth" name="authorization" value={v.authorization} />
           <Problems list={problems.get('authorization')} />
           <label for="s-status">算正常的网页返回码（状态码，可不填）</label>
           <p class="help">
@@ -545,7 +541,9 @@ const SourceFields: FC<{
           <Problems list={problems.get('expect_status')} />
           <label for="s-text">页面里必须包含的文字（可不填）</label>
           <p class="help">不填时不检查内容；填了以后，返回内容里没出现这段字就算失败。</p>
-          <input id="s-text" name="expect_text" value={v.expect_text} maxlength={200} />
+          <textarea id="s-text" name="expect_text" rows={2}>
+            {v.expect_text}
+          </textarea>
           <Problems list={problems.get('expect_text')} />
         </details>
       </fieldset>
@@ -695,6 +693,7 @@ export interface SourcePageModel {
   failing: (string | null)[]
   samples: SampleRow[]
   keys: KeyRow[]
+  draft?: SourceFormValues
   usedBy: { role: string; rule: string }[]
   values: SourceFormValues
   writers: WriterChoice[]
@@ -764,8 +763,8 @@ const StatusSection: FC<{ model: SourcePageModel }> = ({ model }) => {
           {s.state === 'failing' && !model.failing.some((n) => n !== null) ? (
             <p data-failing>
               {model.kind === 'probe'
-                ? '最近一次探测失败，详情见下面第一条数据。'
-                : '最近一次收到的结果是失败。'}
+                ? '未指定对象的最近一次结果是失败，详情见下面的数据。'
+                : '未指定对象的数据最近一次结果是失败。'}
             </p>
           ) : null}
           {s.state === 'failing' && model.failing.some((n) => n !== null) ? (
@@ -923,7 +922,9 @@ const KeySection: FC<{ model: SourcePageModel }> = ({ model }) => (
                 <AbsoluteTime iso={k.revoked_at} />）
               </>
             ) : (
-              <span class="cred-state">有效</span>
+              <span class="cred-state">
+                {model.kind === 'push' ? '未撤销' : '未撤销，当前不能送数据'}
+              </span>
             )}
           </span>
           {k.revoked_at ? null : (
@@ -1016,14 +1017,12 @@ export const SourcePage: FC<{ model: SourcePageModel }> = ({ model }) => {
           {model.kind === 'push' ? (
             <section data-section="upload">
               <details
-                class="sample"
-                open={
-                  model.upload !== '' || model.error?.code === 'invalid_arguments'
-                    ? true
-                    : undefined
-                }
+                class={model.origin === 'external' ? 'external' : 'sample'}
+                open={model.origin !== 'external' && model.upload !== '' ? true : undefined}
               >
-                <summary>手动上传一批数据</summary>
+                <summary>
+                  手动上传一批数据{model.origin === 'external' ? '（外部内容）' : ''}
+                </summary>
                 <form
                   method="post"
                   action={`${sourceHref(model.id)}/upload`}
@@ -1099,7 +1098,7 @@ export const SourcePage: FC<{ model: SourcePageModel }> = ({ model }) => {
                 >
                   <p class="help">项目和来源建好后不能改，要换请新建一个数据源。</p>
                   <SourceFields
-                    values={model.values}
+                    values={model.draft ?? model.values}
                     problems={model.problems}
                     writers={model.writers}
                     creating={false}

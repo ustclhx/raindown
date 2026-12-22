@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
+import { localDate } from '@raindown/core'
 import { triageRule } from './automation-fixtures.ts'
 import {
   type DataHub,
@@ -414,8 +415,10 @@ describe('数据源页的写入口', () => {
     const keys = (await h.user('/v1/sources/feed')).body.data.keys
     expect(keys.length).toBe(1)
     // 签发页写明的密钥编号就是刚签发的那把（再交的那页也一样）。
-    expect(issued.html).toContain(`data-issued-key="${keys[0].id}"`)
-    expect(issued.html).toContain(`密钥编号 <code>${keys[0].id}</code>`)
+    expect(issued.location).toBeNull()
+    expect(h.logs.some((l) => l.includes(secret as string))).toBe(false)
+    expect(issued.html.includes(`data-issued-key="${keys[0].id}"`)).toBe(true)
+    expect(issued.html.includes(`密钥编号 <code>${keys[0].id}</code>`)).toBe(true)
     // 同一个随机值再交（刷新、后退重发）：不再签发，也不再显示明文。
     const again = await b.post('/ui/sources/feed/keys', { _once: once, note: '给日志系统' })
     expect(again.status).toBe(200)
@@ -462,6 +465,10 @@ describe('数据源页的写入口', () => {
     }[]
     expect(keys.every((k) => k.revoked_at !== null)).toBe(true)
     expect(keys.length).toBe(2)
+    expect(
+      (await h.call('/v1/data/feed', second.secret, { body: { samples: [{ status: 'ok' }] } }))
+        .status,
+    ).toBe(401)
     // 别的数据源的密钥编号：不属于这个数据源，404。
     expect((await b.post('/ui/sources/feed/keys/tok_000000000000/revoke', {})).status).toBe(404)
   })
@@ -497,7 +504,7 @@ describe('数据源页的写入口', () => {
     })
     expect(broken.status).toBe(422)
     expect(visibleText(broken.html)).toContain('第 2 行不是一条完整的 JSON')
-    expect(broken.html).toContain('{not json')
+    expect(broken.html.includes('{not json')).toBe(true)
     const wrong = await b.post('/ui/sources/feed/upload', {
       _once: fresh,
       lines: '{"status":"ok"}\n{"status":"bad"}',
@@ -564,18 +571,23 @@ describe('数据源页的写入口', () => {
     expect(put.status).toBe(200)
     const b = await browser(h)
     const page = await b.get('/ui/sources/news')
-    expect(page.html).toContain('class="state-line" data-state="failing"')
+    expect(page.html.includes('class="state-line" data-state="failing"')).toBe(true)
     // 对象名只出现在标了"外部内容"的折叠区里。
     const outside = page.html.replace(/<details class="external"[\s\S]*?<\/details>/g, '')
     expect(page.html.includes(mark)).toBe(true)
     expect(outside.includes(mark)).toBe(false)
-    expect(page.html).toContain('<summary>外部内容：对象名</summary>')
-    expect(page.html).toContain('<summary>外部内容：原文</summary>')
+    expect(page.html.includes('<summary>外部内容：对象名</summary>')).toBe(true)
+    expect(page.html.includes('<summary>外部内容：原文</summary>')).toBe(true)
     // 手改来源：旧采样不再算数，对象名不再显示。
     handEditSource(home, 'news', { name: '推送 news', workspace: WS, origin: 'internal' })
     const after = await b.get('/ui/sources/news')
     expect(after.html.includes(mark)).toBe(false)
-    expect(after.html).toContain('data-empty="data"')
+    expect(after.html.includes('data-empty="data"')).toBe(true)
+    handEditSource(home, 'news', { name: '推送 news', workspace: WS, origin: 'external' })
+    await h.clock.advance(7 * 86400000)
+    const expired = await (await browser(h)).get('/ui/sources/news')
+    expect(expired.html.includes(mark)).toBe(false)
+    expect(expired.html.includes('data-state="no_data"')).toBe(true)
   })
 
   test('每个新表单的跨站提交都被拒，什么也没变；同源的正向对照成功', async () => {
@@ -737,6 +749,10 @@ describe('日报页（task-board-web "日报页与建议页"）', () => {
     // 日期写错或不存在：404，写明怎么写。
     expect((await b.get('/ui/reports/2026-02-30')).status).toBe(404)
     expect((await b.get('/ui/reports/yesterday')).status).toBe(404)
+    expect((await b.get('/ui/reports/1000-01-01')).html).toContain('/ui/reports/0999-12-31')
+    const earliest = await b.get('/ui/reports/0000-01-01')
+    expect(earliest.status).toBe(200)
+    expect(earliest.html).not.toContain('data-day="prev"')
   })
 
   test('数据源写现在的名字、后面小字带标识；已删的只写标识；有失败次数的一行用失败颜色', async () => {
@@ -809,4 +825,208 @@ describe('日报页（task-board-web "日报页与建议页"）', () => {
     const project = /<section id="project-demo"[\s\S]*?<\/section>/.exec(report.html)?.[0] ?? ''
     expect(project.includes('broken')).toBe(false)
   })
+})
+
+describe('网页与服务的边界', () => {
+  test('未选来源不能建，另一组填错不影响推送，外部不能探测', async () => {
+    const h = await hubAt(await dataHome(roots))
+    const b = await browser(h)
+    const fields = {
+      id: 'feed',
+      name: '推送',
+      kind: 'push',
+      every_minutes: '错',
+      expect_status: '错',
+    }
+    const path = `${PROJECT}/sources`
+    expect((await b.post(path, fields)).status).toBe(422)
+    expect(
+      (
+        await b.post(path, {
+          ...fields,
+          origin: 'external',
+          kind: 'probe',
+          url: 'https://example.org',
+          every_minutes: '5',
+          expect_status: '',
+        })
+      ).status,
+    ).toBe(422)
+    expect((await b.post(path, { ...fields, origin: 'external' })).status).toBe(303)
+    expect((await h.user('/v1/sources/feed')).body.data.source.origin).toBe('external')
+  })
+
+  test('新建、修改被拒都不回显误填的密钥，设置摘要仍是已保存的值', async () => {
+    const h = await hubAt(await dataHome(roots))
+    const b = await browser(h)
+    await pushSource(h)
+    const mark = ['mistaken', 'private', 'value'].join('-')
+    const fields = {
+      name: '检查',
+      kind: 'probe',
+      url: 'https://example.org',
+      every_minutes: '5',
+      authorization: mark,
+      retention_days: '30',
+    }
+    const add = await b.post(`${PROJECT}/sources`, { ...fields, id: 'site', origin: 'internal' })
+    const edit = await b.post('/ui/sources/feed', fields)
+    expect([add.status, edit.status]).toEqual([422, 422])
+    expect([add, edit].some((r) => r.html.includes(mark))).toBe(false)
+    expect(visibleText(edit.html)).toContain('保留 7 天')
+    const valid = {
+      ...fields,
+      authorization: 'secret://ops/key',
+      expect_text: '  ',
+      expect_every_minutes: '错',
+      writers: 'fr',
+    }
+    expect((await b.post('/ui/sources/feed', valid)).status).toBe(303)
+    expect((await h.user('/v1/sources/feed')).body.data.source.probe.expect_text === '  ').toBe(
+      true,
+    )
+  })
+
+  test('上传按收数据口限制总字节、条数和每条原文，超限整批拒绝', async () => {
+    const h = await hubAt(await dataHome(roots))
+    await pushSource(h)
+    const b = await browser(h)
+    const path = '/ui/sources/feed'
+    const once = onceOf((await b.get(path)).html, 'upload')
+    const send = (lines: string) => b.post(`${path}/upload`, { _once: once, lines })
+    const row = JSON.stringify({ text: 'x'.repeat(4096) })
+    const unknown = await send('{"unexpected":1}')
+    expect(unknown.status).toBe(422)
+    expect(visibleText(unknown.html).includes('unexpected')).toBe(false)
+    expect((await send(Array(101).fill('{"value":1}').join('\n'))).status).toBe(422)
+    expect((await send(JSON.stringify({ text: 'x'.repeat(4097) }))).status).toBe(422)
+    expect((await send(Array(64).fill(row).join('\n'))).status).toBe(413)
+    expect(await sampleRows(h.home)).toBe(0)
+    expect((await send([row, ...Array(99).fill('{"value":1}')].join('\n'))).status).toBe(303)
+    expect(await sampleRows(h.home)).toBe(100)
+  })
+
+  test('接入密钥登记失败不留下可用密钥，提示对应的按钮', async () => {
+    const h = await hubAt(await dataHome(roots))
+    await pushSource(h)
+    const b = await browser(h)
+    const path = '/ui/sources/feed'
+    const once = onceOf((await b.get(path)).html, 'issue-key')
+    const dir = dirname((await h.issueKey('feed')).file)
+    chmodSync(dirname(dir), 0o500)
+    try {
+      const res = await b.post(`${path}/keys`, { _once: once })
+      expect(res.status).toBeGreaterThanOrEqual(400)
+      expect(res.html.includes('fhk_')).toBe(false)
+      expect((await h.user('/v1/sources/feed')).body.data.keys.length).toBe(1)
+      expect(visibleText(res.html).includes('签发一份凭据')).toBe(false)
+    } finally {
+      chmodSync(dirname(dir), 0o700)
+    }
+  })
+
+  test('外部原文、附加项转义并去掉控制符，上传出错的原文也保持折叠', async () => {
+    const h = await hubAt(await dataHome(roots))
+    await pushSource(h, 'news', 'external')
+    const b = await browser(h)
+    const path = '/ui/sources/news'
+    const mark = ['news', 'sample'].join('-')
+    await h.user('/v1/data/news', {
+      samples: [{ text: `${mark}\u202e<tag>`, fields: { item: `${mark}\u202e` }, status: 'ok' }],
+    })
+    const page = (await b.get(path)).html
+    expect(page.includes('data-state="ok"')).toBe(true)
+    expect(page.includes(`${mark}&lt;tag&gt;`) && !page.includes('\u202e')).toBe(true)
+    const bad = await b.post(`${path}/upload`, { _once: onceOf(page, 'upload'), lines: mark })
+    expect(bad.status).toBe(422)
+    expect(
+      bad.html.replace(/<details class="external"[^>]*>[\s\S]*?<\/details>/g, '').includes(mark),
+    ).toBe(false)
+  })
+})
+
+test('来源换了以后旧页不能把外部数据上传为内部，也不能给另一个来源签发密钥', async () => {
+  const h = await hubAt(await dataHome(roots))
+  await pushSource(h, 'news', 'external')
+  const b = await browser(h)
+  const path = '/ui/sources/news'
+  const old = (await b.get(path)).html
+  handEditSource(h.home, 'news', { name: '内部', workspace: WS, origin: 'internal' })
+  expect(
+    (await b.post(`${path}/upload`, { _once: onceOf(old, 'upload'), lines: '{"status":"ok"}' }))
+      .status,
+  ).toBe(409)
+  expect((await b.post(`${path}/keys`, { _once: onceOf(old, 'issue-key') })).status).toBe(409)
+  expect(await sampleRows(h.home)).toBe(0)
+  expect((await h.user('/v1/sources/news')).body.data.keys.length).toBe(0)
+})
+
+test('设置损坏时删除数据源，仍要提示没删掉的密钥文件', async () => {
+  const h = await hubAt(await dataHome(roots))
+  await pushSource(h)
+  const b = await browser(h)
+  const key = await h.issueKey('feed')
+  handEditSource(h.home, 'feed', { name: '坏了' })
+  const dir = dirname(key.file)
+  chmodSync(dir, 0o500)
+  try {
+    const r = await b.post('/ui/sources/feed/remove', {})
+    expect(r.status).toBe(303)
+    const html = (await b.get(r.location as string)).html
+    expect(html.includes('data-files-left') && html.includes(key.file)).toBe(true)
+    expect(
+      (await h.call('/v1/data/feed', key.secret, { body: { samples: [{ status: 'ok' }] } })).status,
+    ).toBe(401)
+  } finally {
+    chmodSync(dir, 0o700)
+  }
+})
+
+test('同一张表单在两个标签页同时提交，签发和上传都只生效一次', async () => {
+  const h = await hubAt(await dataHome(roots))
+  await pushSource(h)
+  const b = await browser(h)
+  const path = '/ui/sources/feed'
+  const page = (await b.get(path)).html
+  const issue = () => b.post(`${path}/keys`, { _once: onceOf(page, 'issue-key') })
+  const upload = () =>
+    b.post(`${path}/upload`, { _once: onceOf(page, 'upload'), lines: '{"value":1}' })
+  expect(
+    (await b.post(`${path}/keys`, { _once: onceOf(page, 'issue-key'), note: 'x'.repeat(201) }))
+      .status,
+  ).toBe(422)
+  const results = await Promise.all([issue(), issue(), upload(), upload()])
+  expect(results.filter((r) => r.html.includes('data-secret')).length).toBe(1)
+  expect(results.every((r) => [200, 202, 303].includes(r.status))).toBe(true)
+  expect((await h.user('/v1/sources/feed')).body.data.keys.length).toBe(1)
+  expect(await sampleRows(h.home)).toBe(1)
+  expect((await b.post(`${path}/upload`, { _once: '', lines: '{"value":1}' })).status).toBe(409)
+  expect(await sampleRows(h.home)).toBe(1)
+})
+
+test('今天同一个源先探测再推送只计一个，没有应有次数不猜，目录读不出单独说明', async () => {
+  const h = await hubAt(await dataHome(roots))
+  const t = await target()
+  await probeSource(h, t)
+  expect((await h.user('/v1/sources/demo-site/probe', {})).status).toBe(200)
+  expect(
+    (await h.user('/v1/sources/demo-site', { name: '改推送', origin: 'internal', workspace: WS }))
+      .status,
+  ).toBe(200)
+  expect((await h.user('/v1/data/demo-site', { samples: [{ status: 'ok' }] })).status).toBe(200)
+  const b = await browser(h)
+  const path = `/ui/reports/${localDate(new Date(h.clock.now()))}`
+  const html = (await b.get(path)).html
+  expect(html.match(/data-source="demo-site"/g)?.length).toBe(2)
+  expect(html.includes('1 个数据源') && !html.includes('按间隔应有')).toBe(true)
+  const dir = join(h.home, 'config', 'sources')
+  chmodSync(dir, 0o000)
+  try {
+    const unavailable = (await b.get(path)).html
+    expect(unavailable.includes('无法读取数据源目录') && !unavailable.includes('一切正常')).toBe(
+      true,
+    )
+  } finally {
+    chmodSync(dir, 0o700)
+  }
 })

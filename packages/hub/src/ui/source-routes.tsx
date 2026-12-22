@@ -2,22 +2,30 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import {
+  DATA_PUT_BODY_MAX_BYTES,
   type DataPutData,
   type DataSource,
+  dataSourceOf,
+  externalExit,
   hideSecrets,
   loadWorkspaces,
   localDate,
   type PutDataRequest,
   parsePutDataRequest,
+  parseWakeUrl,
   type RegisteredSecrets,
   type Result,
   readSource,
   SAMPLES_PER_REQUEST_MAX,
   type SourceDetailData,
   type SourceFile,
+  type SourceSnapshot,
+  sameSourceIdentity,
   sanitizeExternal,
   snapshotOf,
+  sourceKeyIssueRequest,
   subjectKey,
+  wakeSecretPath,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
 import { html } from 'hono/html'
@@ -130,6 +138,8 @@ const sourceWords = (text: string) =>
     .replace(/\bauthorization\b/g, '访问密钥存放位置')
     .replace(/\bexpect_every_minutes\b/g, '“预期多久收到一次”')
     .replace(/\bfields\b/g, '附加项')
+    .replace(/\bsubject\b/g, '对象')
+    .replace(/\borigin\b/g, '来源')
 
 /** 数据源服务报的问题路径 → 表单项。 */
 const fieldOf = (path: string): string => {
@@ -144,9 +154,12 @@ const fieldOf = (path: string): string => {
 }
 
 type OnceKind = 'probe' | 'upload' | 'issue'
-type Once =
-  | { source: string; kind: OnceKind; state: 'fresh' | 'pending' }
-  | { source: string; kind: OnceKind; state: 'done'; ticket: string | null; key?: KeyDone }
+type Once = {
+  source: SourceSnapshot
+  kind: OnceKind
+  state: 'fresh' | 'pending' | 'done'
+  key?: KeyDone
+}
 type KeyDone = { id: string; file: string }
 
 export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate): void {
@@ -172,11 +185,14 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     if (!ticket) return null
     const hit = results.get(ticket)
     if (!hit || hit.where !== where || deps.now() - hit.at > RESULT_TTL_MS) return null
+    results.delete(ticket)
     return hit.notice
   }
 
   const onces = new Map<string, Once>()
-  const newOnce = (source: string, kind: OnceKind): string => {
+  const newOnce = (current: DataSource | null, kind: OnceKind): string => {
+    if (!current) return ''
+    const source = snapshotOf(current)
     while (onces.size >= ONCE_MAX) {
       const oldest = onces.keys().next().value
       if (oldest === undefined) break
@@ -196,7 +212,10 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
 
   const pageError = (error: Failure): PageError => ({
     code: error.code,
-    message: hide(sourceWords(friendlyMessage(error) ?? error.message.split('\n')[0] ?? '')),
+    message:
+      error.code === 'config_commit_failed'
+        ? '数据源设置没能保存到变更记录。请检查数据源文件是否已恢复，再重新保存。'
+        : hide(sourceWords(friendlyMessage(error) ?? error.message.split('\n')[0] ?? '')),
     problems: [],
   })
 
@@ -251,7 +270,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
   const formOf = (form: FormValues): SourceFormValues => ({
     id: (formValue(form, 'id') ?? '').trim(),
     name: formValue(form, 'name') ?? '',
-    origin: formValue(form, 'origin') ?? 'internal',
+    origin: formValue(form, 'origin') ?? '',
     kind: formValue(form, 'kind') === 'push' ? 'push' : 'probe',
     retention_days: (formValue(form, 'retention_days') ?? '').trim(),
     max_samples: (formValue(form, 'max_samples') ?? '').trim(),
@@ -262,6 +281,15 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     authorization: (formValue(form, 'authorization') ?? '').trim(),
     expect_status: (formValue(form, 'expect_status') ?? '').trim(),
     expect_text: formValue(form, 'expect_text') ?? '',
+  })
+
+  // 即使因别的字段先被拒，也不能把误贴的密钥或带密码的网址送回浏览器。
+  const redisplay = (v: SourceFormValues): SourceFormValues => ({
+    ...v,
+    name: hide(v.name),
+    url: parseWakeUrl(v.url).ok ? hide(v.url) : '',
+    authorization: wakeSecretPath(v.authorization) === null ? '' : v.authorization,
+    expect_text: hide(v.expect_text),
   })
 
   const valuesOf = (file: SourceFile): SourceFormValues => ({
@@ -297,7 +325,13 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       problems.set(key, ['请填整数'])
       return undefined
     }
+    if (origin !== 'internal' && origin !== 'external') problems.set('origin', ['请选择内部或外部'])
     const raw: Record<string, unknown> = { name: v.name, workspace, origin }
+    if (v.kind === 'probe' && v.authorization && wakeSecretPath(v.authorization) === null) {
+      problems.set('authorization', [
+        '只能填 secret:// 开头的存放位置，不能直接填密钥。请先在终端用 raindown secrets set 存好，再填存放位置。',
+      ])
+    }
     const days = int('retention_days', v.retention_days)
     if (days !== undefined) raw.retention_days = days
     const max = int('max_samples', v.max_samples)
@@ -316,7 +350,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         if (codes.every((s) => /^\d{3}$/.test(s))) probe.expect_status = codes.map(Number)
         else problems.set('expect_status', ['状态码要写三位数字，用空格分开，例如 200 204'])
       }
-      if (v.expect_text.trim()) probe.expect_text = v.expect_text
+      if (v.expect_text) probe.expect_text = v.expect_text
       raw.probe = probe
     }
     return { raw, problems }
@@ -345,10 +379,27 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
   const stateOf = (s: SourceDetailData['status']): SourceStateView | null =>
     s === null ? null : (s as SourceStateView)
 
-  const sampleRows = (source: DataSource): { rows: SampleRow[]; failing: (string | null)[] } => {
+  const sampleText = (source: DataSource, text: string) =>
+    hide(
+      sanitizeExternal(
+        externalExit(
+          { kind: 'user' },
+          {
+            text,
+            object: source.id,
+            provenance:
+              source.origin === 'external'
+                ? { external: true, via: [`source:${source.id}`] }
+                : undefined,
+          },
+        ),
+      ),
+    )
+
+  const sampleRows = (source: DataSource): SampleRow[] => {
     const store = deps.store()
     const samples = store.read(snapshotOf(source), { descending: true, limit: SAMPLES_SHOWN })
-    const rows = samples.map((s): SampleRow => {
+    return samples.map((s): SampleRow => {
       const probe = probeFacts(s.probe)
       const httpStatus = typeof s.probe?.http_status === 'number' ? s.probe.http_status : null
       const ms = typeof s.probe?.duration_ms === 'number' ? s.probe.duration_ms : 0
@@ -358,13 +409,12 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         by: probe ? (probe.manual ? 'manual' : 'planned') : s.writer,
         status: s.status,
         probe: probe ? probeResultText(probe.code, httpStatus, ms) : null,
-        subject: s.subject === null ? null : hide(s.subject),
+        subject: s.subject === null ? null : sampleText(source, s.subject),
         value: s.value,
-        fields: s.fields === null ? null : hide(JSON.stringify(s.fields, null, 2)),
-        text: s.text === null ? null : hide(s.text),
+        fields: s.fields === null ? null : sampleText(source, JSON.stringify(s.fields, null, 2)),
+        text: s.text === null ? null : sampleText(source, s.text),
       }
     })
-    return { rows, failing: [] }
   }
 
   /** 失败中的对象名：每个对象取有效采样里最近的一条的原文；整体（没写对象）为 null。 */
@@ -378,23 +428,23 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         descending: true,
         limit: 1,
       })
-      return latest?.subject ? hide(latest.subject) : null
+      return latest?.subject ? sampleText(source, latest.subject) : null
     })
   }
 
   const sourceModel = async (
     id: string,
     detail: SourceDetailData,
-    extra: Partial<SourcePageModel> = {},
+    extra: Partial<SourcePageModel> & { retryUpload?: string } = {},
   ): Promise<SourcePageModel> => {
     const file = detail.source
-    const read = file ? await readSource(deps.home, id) : null
-    const source = read?.state === 'ok' ? read.source : null
+    // 标题、来源标记和采样必须来自同一份配置，不能在两次读取之间混入另一种来源。
+    const source = file ? dataSourceOf(id, file) : null
     const status = stateOf(detail.status)
-    const { rows } = source ? sampleRows(source) : { rows: [] }
+    const rows = source ? sampleRows(source) : []
     return {
       id,
-      name: file ? hide(file.name) : null,
+      name: file ? hide(sanitizeExternal(file.name)) : null,
       workspace: file?.workspace ?? null,
       origin: file?.origin ?? null,
       kind: file ? (file.probe ? 'probe' : 'push') : null,
@@ -420,9 +470,9 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       problems: new Map(),
       upload: '',
       once: {
-        probe: newOnce(id, 'probe'),
-        upload: newOnce(id, 'upload'),
-        issue: newOnce(id, 'issue'),
+        probe: newOnce(source, 'probe'),
+        upload: extra.retryUpload ?? newOnce(source, 'upload'),
+        issue: newOnce(source, 'issue'),
       },
       issueNote: '',
       notice: null,
@@ -437,7 +487,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     c: Context,
     id: string,
     status: number,
-    extra: Partial<SourcePageModel> = {},
+    extra: Partial<SourcePageModel> & { retryUpload?: string } = {},
   ) => {
     const shown = await deps.sources.show(id)
     if (!shown.ok) return c.html(page(<SourceNotFoundPage />), 404)
@@ -450,7 +500,9 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
   /** 本地日期加减天数（按日历走，夏令时长短日不影响）。 */
   const shiftDate = (date: string, days: number): string => {
     const [y, m, d] = date.split('-').map(Number) as [number, number, number]
-    return localDate(new Date(y, m - 1, d + days))
+    const shifted = new Date(0)
+    shifted.setUTCFullYear(y, m - 1, d + days)
+    return shifted.toISOString().slice(0, 10)
   }
   const today = () => localDate(new Date(deps.now()))
   /** 最近 7 天（不含今天）里有日报的日期，新的在前；没接上日报时为 null。 */
@@ -484,6 +536,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         <ProjectsPage
           model={{
             projects,
+            notice: recall(c, '/projects'),
             broken: sources.filter((s) => s.name === null).map((s) => s.id),
             latestReport: deps.reports?.latest()?.date ?? null,
             reports: deps.reports !== undefined,
@@ -504,7 +557,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         goal:
           s.payload.provenance || deps.ledger.inboxItemProvenance(`sug.${s.id}`)
             ? null
-            : hide(s.payload.task.goal),
+            : hide(sanitizeExternal(s.payload.task.goal)),
         by: s.by,
         at: s.created_at,
       }))
@@ -519,7 +572,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
                 : [
                     {
                       id: s.id,
-                      name: hide(s.name),
+                      name: hide(sanitizeExternal(s.name)),
                       origin: s.origin,
                       kind: s.kind,
                       status: s.status as SourceStateView | null,
@@ -575,7 +628,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
               date,
               today: isToday,
               report,
-              prev: shiftDate(date, -1),
+              prev: date === '0000-01-01' ? null : shiftDate(date, -1),
               next: date >= t ? null : shiftDate(date, 1),
               latest: report ? null : (reports.latest()?.date ?? null),
               names,
@@ -601,7 +654,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         <NewSourcePage
           model={{
             ref,
-            values: { ...values, name: hide(values.name), expect_text: hide(values.expect_text) },
+            values: redisplay(values),
             writers: await writerChoices(ref),
             problems,
             error,
@@ -688,18 +741,22 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       if (file === null) return sourcePage(c, id, 409, { error: pageError(invalidFile()) })
       const values = { ...formOf(form), id: '', origin: file.origin }
       if (unknownFields(form, SOURCE_FORM_FIELDS).length > 0) {
-        return sourcePage(c, id, 400, { values, error: badForm('保存') })
+        return sourcePage(c, id, 400, { draft: redisplay(values), error: badForm('保存') })
       }
       const { raw, problems } = rawOf(values, file.workspace, file.origin)
       if (problems.size > 0) {
-        return sourcePage(c, id, 422, { values, problems, error: notFilled(problems, '保存') })
+        return sourcePage(c, id, 422, {
+          draft: redisplay(values),
+          problems,
+          error: notFilled(problems, '保存'),
+        })
       }
       const r = await deps.sources.edit(id, raw)
       if (!r.ok) {
         if (r.error.code === 'not_found') return c.html(page(<SourceNotFoundPage />), 404)
         const fields = problemsOf(r.error)
         return sourcePage(c, id, statusOf(r.error.code, r.error.kind), {
-          values,
+          draft: redisplay(values),
           problems: fields,
           error: fields.size > 0 ? notFilled(fields, '保存') : pageError(r.error),
         })
@@ -728,15 +785,15 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     what: string,
   ): Promise<Response | null> => {
     const once = onces.get(value)
-    if (!once || once.source !== id || once.kind !== kind) {
-      return sourcePage(c, id, 409, {
+    const expired = () =>
+      sourcePage(c, id, 409, {
         error: {
           code: 'form_expired',
           message: `这一页已经过期，这次没有${what}。请看下面的最新状态，需要的话再点一次。`,
           problems: [],
         },
       })
-    }
+    if (!once || once.source.id !== id || once.kind !== kind) return expired()
     if (once.state === 'pending') {
       return c.html(page(<PendingPage source={id} what={what} />), 202)
     }
@@ -760,19 +817,39 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       })
       return c.redirect(sourceHref(id, ticket), 303)
     }
-    onces.set(value, { source: id, kind, state: 'pending' })
+    once.state = 'pending'
+    // 同名重建可能换了项目或来源。上传在写入前的那次读取中核对。
+    if (kind !== 'upload') {
+      const read = await readSource(deps.home, id)
+      if (read.state !== 'ok' || !sameSourceIdentity(once.source, read.source)) {
+        onces.delete(value)
+        return expired()
+      }
+    }
     return null
   }
   /** 没做成：这个随机值可以再用（什么也没发生过）。 */
-  const releaseOnce = (value: string, id: string, kind: OnceKind) =>
-    onces.set(value, { source: id, kind, state: 'fresh' })
+  const releaseOnce = (value: string) => {
+    const once = onces.get(value)
+    if (once) once.state = 'fresh'
+  }
+  const finishOnce = (value: string, key?: KeyDone) => {
+    const once = onces.get(value)
+    if (once) {
+      once.state = 'done'
+      if (key) once.key = key
+    }
+  }
 
   // ---------- 再探一次 ----------
 
   write('/sources/:id/probe', async (c, form) => {
     const id = c.req.param('id') ?? ''
     const value = formValue(form, '_once') ?? ''
-    if (probing.has(id) && onces.get(value)?.state !== 'pending') {
+    const held = await claimOnce(c, id, 'probe', value, '探测')
+    if (held) return held
+    if (probing.has(id)) {
+      releaseOnce(value)
       return sourcePage(c, id, 409, {
         error: {
           code: 'probe_running',
@@ -781,10 +858,8 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         },
       })
     }
-    const held = await claimOnce(c, id, 'probe', value, '探测')
-    if (held) return held
     if (!deps.probe) {
-      releaseOnce(value, id, 'probe')
+      releaseOnce(value)
       return sourcePage(c, id, 503, {
         error: {
           code: 'probe_unavailable',
@@ -801,7 +876,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       probing.delete(id)
     }
     if (!r.ok) {
-      releaseOnce(value, id, 'probe')
+      releaseOnce(value)
       if (r.error.code === 'not_found') return c.html(page(<SourceNotFoundPage />), 404)
       return sourcePage(c, id, statusOf(r.error.code, r.error.kind), { error: pageError(r.error) })
     }
@@ -810,7 +885,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       title: `探了一次，${probeResultText(reading.code, reading.http_status, reading.duration_ms)}`,
       lines: ['这次的结果记成了一条“手动再探”，见下面最近的数据。'],
     })
-    onces.set(value, { source: id, kind: 'probe', state: 'done', ticket })
+    finishOnce(value)
     return c.redirect(sourceHref(id, ticket), 303)
   })
 
@@ -821,18 +896,18 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     const samples: unknown[] = []
     const problems: string[] = []
     const lines = text.split('\n')
-    lines.forEach((line, i) => {
-      if (line.trim() === '') return
+    for (const [i, line] of lines.entries()) {
+      if (line.trim() === '') continue
+      if (samples.length + problems.length === SAMPLES_PER_REQUEST_MAX) {
+        return { samples, problems: [`一次最多 ${SAMPLES_PER_REQUEST_MAX} 行，请分几次上传`] }
+      }
       try {
         samples.push(JSON.parse(line))
       } catch {
         problems.push(`第 ${i + 1} 行不是一条完整的 JSON，请照上面的例子写在一行里`)
       }
-    })
-    if (samples.length + problems.length === 0) problems.push('没有填数据')
-    if (samples.length + problems.length > SAMPLES_PER_REQUEST_MAX) {
-      problems.push(`一次最多 ${SAMPLES_PER_REQUEST_MAX} 行，请分几次上传`)
     }
+    if (samples.length + problems.length === 0) problems.push('没有填数据')
     return { samples, problems }
   }
 
@@ -851,18 +926,18 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       const held = await claimOnce(c, id, 'upload', value, '上传')
       if (held) return held
       const rejected = (status: number, error: PageError) => {
-        releaseOnce(value, id, 'upload')
+        releaseOnce(value)
         // 被拒时保留填过的内容（遮蔽疑似密钥），用同一个随机值，改好再交只收一次。
         return sourcePage(c, id, status, {
           error,
           upload: hide(text),
-          once: { probe: newOnce(id, 'probe'), upload: value, issue: newOnce(id, 'issue') },
+          retryUpload: value,
         })
       }
       // 与收数据口的本人写入同一套判断：数据源存在、文件合法、不是探测类。
       const read = await readSource(deps.home, id, await workspaceRefs())
       if (read.state === 'absent') {
-        releaseOnce(value, id, 'upload')
+        releaseOnce(value)
         return c.html(page(<SourceNotFoundPage />), 404)
       }
       if (read.state === 'invalid') {
@@ -872,6 +947,16 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
           problems: [],
         })
       }
+      if (!sameSourceIdentity(onces.get(value)?.source, read.source)) {
+        onces.delete(value)
+        return sourcePage(c, id, 409, {
+          error: {
+            code: 'form_expired',
+            message: '数据源的项目或来源变了，这批没有收下。请核对数据源后再上传。',
+            problems: [],
+          },
+        })
+      }
       if (read.source.probe) {
         return rejected(409, {
           code: 'source_not_writable',
@@ -879,6 +964,13 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
           problems: [],
         })
       }
+      const tooLarge = () =>
+        rejected(413, {
+          code: 'body_too_large',
+          message: `整批数据超过 ${DATA_PUT_BODY_MAX_BYTES / 1024} KiB，这批没有收下。请分几次上传。`,
+          problems: [],
+        })
+      if (Buffer.byteLength(text) > DATA_PUT_BODY_MAX_BYTES) return tooLarge()
       const lines = linesOf(text)
       if (lines.problems.length > 0) {
         return rejected(422, {
@@ -898,13 +990,15 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
           problems: (problems ?? []).map(sampleProblem),
         })
       }
+      if (Buffer.byteLength(JSON.stringify(parsed.data)) > DATA_PUT_BODY_MAX_BYTES)
+        return tooLarge()
       // 读文件到写入之间没有等待：写入与判定在同一段同步代码里（与收数据口相同）。
       const put = deps.write(read.source, parsed.data.samples)
       const ticket = keep(id, {
         title: `已收下 ${put.count} 条数据`,
         lines: put.judged ? [] : put.note ? [sourceWords(put.note)] : [],
       })
-      onces.set(value, { source: id, kind: 'upload', state: 'done', ticket })
+      finishOnce(value)
       return c.redirect(sourceHref(id, ticket), 303)
     },
     { maxBytes: DATA_PUT_FORM_MAX_BYTES },
@@ -920,15 +1014,34 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     const held = await claimOnce(c, id, 'issue', value, '签发')
     if (held) return held
     const note = (formValue(form, 'note') ?? '').trim()
-    const r = await deps.sources.issueKey(id, note ? note : undefined)
+    const req = sourceKeyIssueRequest.safeParse(note ? { note } : {})
+    if (!req.success) {
+      releaseOnce(value)
+      return sourcePage(c, id, 422, {
+        error: {
+          code: 'invalid_arguments',
+          message: '备注最多写 200 个字，这次没有签发接入密钥。请缩短后再试。',
+          problems: [],
+        },
+      })
+    }
+    const r = await deps.sources.issueKey(id, req.data.note)
     if (!r.ok) {
-      releaseOnce(value, id, 'issue')
+      releaseOnce(value)
       if (r.error.code === 'not_found') return c.html(page(<SourceNotFoundPage />), 404)
       const files = (r.error.details as { files_not_removed?: unknown } | undefined)
         ?.files_not_removed
       return sourcePage(c, id, statusOf(r.error.code, r.error.kind), {
         error: {
           ...pageError(r.error),
+          ...(r.error.code === 'credential_not_issued'
+            ? {
+                message:
+                  Array.isArray(files) && files.length
+                    ? '接入密钥没有签发成功。请先手动删除下面的残留文件，再重新签发。'
+                    : '接入密钥没有签发成功，也没有留下记录。请检查数据目录能否写入，再点“签发一把接入密钥”。',
+              }
+            : {}),
           problems: Array.isArray(files)
             ? files.filter((f): f is string => typeof f === 'string').map(hide)
             : [],
@@ -937,13 +1050,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       })
     }
     const { key, secret, credential_file } = r.data
-    onces.set(value, {
-      source: id,
-      kind: 'issue',
-      state: 'done',
-      ticket: null,
-      key: { id: key.id, file: credential_file },
-    })
+    finishOnce(value, { id: key.id, file: credential_file })
     // 明文原样显示（遮蔽会把它换成标记）；其余文字照常遮蔽。
     return c.html(
       page(
@@ -1017,7 +1124,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
             : pageError(r.error),
       })
     }
-    const left = keyFilesLeft(keys)
+    const left = keyFilesLeft([...new Set([...keys, ...r.data.revoked_keys])])
     const notice: Notice = {
       title: `数据源 ${id} 已删除`,
       lines: [
@@ -1036,6 +1143,6 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     if (workspace && (await workspaceRefs()).includes(workspace)) {
       return c.redirect(projectHref(workspace, keep(workspace, notice)), 303)
     }
-    return c.redirect('/ui/projects', 303)
+    return c.redirect(`/ui/projects?result=${keep('/projects', notice)}`, 303)
   })
 }

@@ -7,6 +7,8 @@ import {
   PRINCIPAL_CAPABILITY_TEXT,
 } from '@raindown/core'
 import { Glob } from 'bun'
+import { WizardPage } from '../src/ui/role-views.tsx'
+import { visibleText } from './web-wording.ts'
 
 /**
  * 角色能力的叫法只有一处（`core/src/principals/types.ts` 的 `PRINCIPAL_CAPABILITY_TEXT`）：网页角色页、
@@ -18,6 +20,30 @@ const ROOT = join(import.meta.dir, '..', '..', '..')
 const files = (pattern: string) => [...new Glob(pattern).scanSync({ cwd: ROOT })]
 
 describe('能力名只有一处', () => {
+  test('角色表单每一项必须显示核心给这项能力的名字', async () => {
+    const html = String(
+      await WizardPage({
+        model: {
+          values: {
+            id: '',
+            name: '',
+            kind: 'automated',
+            workspaces: [],
+            can: [],
+            claim_minutes: '',
+          },
+          workspaces: [],
+          error: null,
+          problems: new Map(),
+        },
+      }),
+    )
+    for (const cap of PRINCIPAL_CAPABILITIES) {
+      const label = html.split(`<label for="r-can-${cap}">`)[1]?.split('</label>')[0] ?? ''
+      expect(visibleText(label).trim().split('（')[0]).toBe(PRINCIPAL_CAPABILITY_TEXT[cap])
+    }
+  })
+
   test('角色文件、接口、命令行的说明由同一张表拼出，每种能力都在', () => {
     for (const c of PRINCIPAL_CAPABILITIES) {
       expect(PRINCIPAL_CAPABILITIES_DESCRIPTION).toContain(
@@ -42,7 +68,11 @@ describe('能力名只有一处', () => {
       .filter((f) => f !== owner)
       .filter((f) => {
         const text = readFileSync(join(ROOT, f), 'utf8')
-        return names.some((n) => text.includes(n))
+        const checked =
+          f === 'packages/hub/src/ui/role-views.tsx'
+            ? Object.values(PRINCIPAL_CAPABILITY_TEXT)
+            : names
+        return checked.some((n) => text.includes(n))
       })
     expect(offenders).toEqual([])
   })
