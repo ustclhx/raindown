@@ -10,6 +10,8 @@ import {
   type InboxItemView,
   type LedgerEvent,
   listSources,
+  type PatrolIssue,
+  patrolHeadCommit,
   type ReportAutomationEvent,
   type ReportSample,
   type ReportSourceInput,
@@ -31,7 +33,7 @@ import { costLine, wakeCosts } from '../supervisor/cost.ts'
 import { isPatrolItem } from '../supervisor-tools/patrol.ts'
 
 /**
- * 日报（add-observations-and-triage D16；tasks 8.2、8.3）：`report:daily` 在摘要时间触发，取代原来的
+ * 日报（add-observations-and-triage D16；tasks 8.2、8.3；知识一节见 add-reviewed-knowledge D12）：`report:daily` 在摘要时间触发，取代原来的
  * `inbox:digest`。这里把中枢的材料读好交给 core 的纯函数 `buildDailyReport`，再写账本：
  *
  * - 日报日期是**计划触发时刻**本地日期的前一天（停机后补算也按计划时刻）；同一日期只记一次，重启、补跑、
@@ -212,10 +214,27 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     return out
   }
 
+  /**
+   * 对 `brain` 当前提交跑巡检（add-reviewed-knowledge D12）。读不到（没有目录、不是仓库、还没有提交）时
+   * 为 undefined：日报照常生成，只是没有知识一节；日志只写原因代码。
+   */
+  async function knowledgeIssues(w: Window): Promise<PatrolIssue[] | undefined> {
+    if (!o.home) return undefined
+    try {
+      const r = await patrolHeadCommit(o.home, { today: localDate(w.now) })
+      if (r.ok) return r.issues
+      o.logger?.warn('知识库读不到，这份日报没有知识一节', { reason: r.reason })
+    } catch {
+      o.logger?.warn('知识库巡检出错，这份日报没有知识一节')
+    }
+    return undefined
+  }
+
   async function compose(w: Window) {
     const store = o.observations?.() ?? null
     const end = Math.min(w.day_end, w.now)
     const listed = await sourceInputs(w)
+    const issues = await knowledgeIssues(w)
     let stale = 0
     try {
       stale = (await o.staleKnowledge?.()) ?? 0
@@ -276,6 +295,15 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
       },
       // 只进摘要的条目；日报与旧摘要自己的条目不算理由。
       digest_items: open.filter((i) => i.level === 'digest' && i.source !== 'digest').length,
+      // 新出现的知识问题与这一天之前最近一份日报比（中间缺几天也一样）。
+      ...(issues === undefined
+        ? {}
+        : {
+            knowledge: {
+              issues,
+              previous: ledger.latestDailyReport(w.date)?.knowledge ?? null,
+            },
+          }),
     })
     return {
       report,

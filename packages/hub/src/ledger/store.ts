@@ -447,8 +447,8 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   dailyReport(date: string): DailyReport | null
   /** 按当天发生过的事实计任务数，重试不抹掉之前的失败。 */
   dailyTaskCounts(from: string, to: string): DailyReport['tasks']
-  /** 最近一天的日报（按日期）；还没有为 null。 */
-  latestDailyReport(): DailyReport | null
+  /** 最近一天的日报（按日期）；给了 `before` 时只看早于这一天的。还没有为 null。 */
+  latestDailyReport(before?: string): DailyReport | null
   /**
    * 一个状态键此刻的监测状态（add-observations-and-triage D10，第 4 节补的读入口）：取自投影 `monitor_states`。
    * 从没翻转过为 null（按正常）。
@@ -3896,10 +3896,16 @@ function createStore(
       )
       return r ? storedReport(r.payload_json) : null
     },
-    latestDailyReport() {
-      const r = get<{ payload_json: string }>(
-        'SELECT payload_json FROM daily_reports ORDER BY date DESC LIMIT 1',
-      )
+    latestDailyReport(before) {
+      const r =
+        before === undefined
+          ? get<{ payload_json: string }>(
+              'SELECT payload_json FROM daily_reports ORDER BY date DESC LIMIT 1',
+            )
+          : get<{ payload_json: string }>(
+              'SELECT payload_json FROM daily_reports WHERE date < ? ORDER BY date DESC LIMIT 1',
+              before,
+            )
       return r ? storedReport(r.payload_json) : null
     },
     inboxItemProvenance(itemId) {

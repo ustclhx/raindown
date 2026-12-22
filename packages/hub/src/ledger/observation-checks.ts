@@ -13,7 +13,9 @@ import {
   type ObservationEventType,
   type PinnedDeliverable,
   parseRoleActor,
+  REPORT_KNOWLEDGE_NEW_MAX,
   type Result,
+  reportDailyWriteProblem,
   reviewGroup,
   roleActor,
   type SqlValue,
@@ -577,9 +579,16 @@ export function createObservationChecks(q: { get: Get; all: All }): ObservationC
         return null
       }
       case 'report.daily':
-        return get('SELECT 1 FROM daily_reports WHERE date = ?', draft.payload.date)
-          ? invalid('同一日期只有一份日报')
-          : null
+        if (get('SELECT 1 FROM daily_reports WHERE date = ?', draft.payload.date)) {
+          return invalid('同一日期只有一份日报')
+        }
+        // 知识一节的前后一致只在写入收口核对；重放只验结构，升级前写下的日报照原样重放。
+        if (batch === null) return null
+        {
+          const problem = reportDailyWriteProblem(draft)
+          if (problem !== null) return invalid(problem)
+        }
+        return knowledgeNewProblem(draft.payload)
       case 'task.auto_closed':
         return autoClosedProblem(draft, bound, batch)
       case 'task.evidence_checked':
@@ -587,6 +596,33 @@ export function createObservationChecks(q: { get: Get; all: All }): ObservationC
       default:
         return null
     }
+  }
+
+  /**
+   * 知识一节的"新出现"（add-reviewed-knowledge D12）：只能是这一份的 key 里、这一天之前最近一份日报没有的；
+   * 那份没有知识一节、或两份里任一份没列全时只能为空。
+   */
+  function knowledgeNewProblem(
+    p: Extract<LedgerEventDraft, { type: 'report.daily' }>['payload'],
+  ): Result<never> | null {
+    const k = p.knowledge
+    if (k === undefined) return null
+    const row = get<{ payload_json: string }>(
+      'SELECT payload_json FROM daily_reports WHERE date < ? ORDER BY date DESC LIMIT 1',
+      p.date,
+    )
+    const prev = row
+      ? (JSON.parse(row.payload_json) as { knowledge?: { keys: string[]; truncated: boolean } })
+          .knowledge
+      : undefined
+    let expected: string[] = []
+    if (prev !== undefined && !prev.truncated && !k.truncated) {
+      const known = new Set(prev.keys)
+      expected = k.keys.filter((key) => !known.has(key)).slice(0, REPORT_KNOWLEDGE_NEW_MAX)
+    }
+    return expected.join() === k.new.join()
+      ? null
+      : invalid('知识库新出现的问题要与上一份日报的知识一节对比得出')
   }
 
   function autoClosedProblem(
