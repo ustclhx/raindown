@@ -426,7 +426,7 @@ describe('status 与 env', () => {
     expect(h.out.join('\n')).toContain('不可达')
   })
 
-  test('env 输出目录、端口、角色页地址和角色会话的启动形式，不含 --actor', async () => {
+  test('env 输出目录、端口、角色页地址、角色会话的启动形式和网络入口地址，不含 --actor', async () => {
     const h = harness({ RAINDOWN_DEMO_PORT: '7999' })
     await main(['init'], h.deps)
     h.out.length = 0
@@ -440,6 +440,11 @@ describe('status 与 env', () => {
     expect(cmd).toBeDefined()
     expect(cmd).toContain(`RAINDOWN_HOME=${h.demoHome}`)
     expect(cmd).toContain('packages/cli/src/main.ts')
+    // 网络入口地址用演示端口（add-bot-access D20）；正向对照：默认端口不出现在这一行。
+    const entry = h.out.find((l) => l.includes('/v1/mcp'))
+    expect(entry).toBeDefined()
+    expect(entry).toContain('http://127.0.0.1:7999/v1/mcp')
+    expect(entry).not.toContain('7487')
   })
 
   test('env 的输出不出现裸的本人管理命令（照它另开终端会连到日常配置）', async () => {
@@ -464,7 +469,14 @@ describe('status 与 env', () => {
           '-c',
           line.replace(/^(rd|raindown) /, 'printf "%s\\n" '),
         ])
-        examples.push(run.stdout.toString().trimEnd().split('\n'))
+        // `--note=<备注>`（网络入口一节的写法）与 `--note <备注>` 等价：拆成两项再比较。
+        examples.push(
+          run.stdout
+            .toString()
+            .trimEnd()
+            .split('\n')
+            .flatMap((arg) => (arg.startsWith('--note=') ? ['--note', arg.slice(7)] : [arg])),
+        )
       }
     }
     expect(examples.length).toBeGreaterThanOrEqual(4)
