@@ -239,6 +239,8 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     wake,
     task: dispatch,
     role: roleSecret(2),
+    // 接入密钥要等 1B 在登记表里加上这种凭据；这一列现在不在真实中枢上比对（guard-table.ts 的 PENDING_CALLERS）。
+    key: null,
     none: null,
   }
   const call: GuardHub['call'] = (path, caller, o = {}) =>

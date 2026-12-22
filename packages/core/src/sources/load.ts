@@ -1,0 +1,160 @@
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import {
+  type DeliverablesDirState,
+  inspectConfigSubdir,
+  issuesToProblems,
+  parseYaml,
+  readRegularFile,
+} from '../deliverables/load.ts'
+import type { SpecProblem } from '../deliverables/types.ts'
+import { redactSecrets } from '../ledger/redact.ts'
+import { workspaceRefs } from '../principals/load.ts'
+import { fail, ok, type Result } from '../result.ts'
+import {
+  type DataSource,
+  dataSourceOf,
+  SOURCE_FILE_MAX_BYTES,
+  type SourceFile,
+  sourceFile,
+  sourceId,
+} from './schema.ts'
+
+/**
+ * 数据源文件的读取（add-observations-and-triage D2）：`config/sources/<标识>.yaml`。
+ *
+ * 读法照搬角色文件：目录不是链接、真实位置在本数据目录的 `config/` 下；文件用 lstat 判定，链接、目录
+ * 按"不存在"处理；不超过 16 KiB；YAML 禁用别名。每次现读，不缓存。不合法时报告文件与字段，说明里不带
+ * 文件内容。跨文件检查（写入者存在、能进项目、开了 data_put 等）在第 2 节的官方写入里做；手改的文件
+ * 在使用时现查。
+ */
+
+export const SOURCES_SUBDIR = 'sources'
+
+export type SourceProblem = SpecProblem
+
+export const inspectSourcesDir = (home: string): DeliverablesDirState =>
+  inspectConfigSubdir(home, SOURCES_SUBDIR)
+
+/** 数据源文件相对数据目录的路径（出错说明里用）。 */
+export const sourceFilePath = (id: string) => `config/${SOURCES_SUBDIR}/${id}.yaml`
+
+const problem = (path: string, message: string): SourceProblem => ({ path, message })
+
+/** 标识本身能不能用；不能用时返回问题。 */
+export function sourceIdProblems(id: string): SourceProblem[] {
+  const parsed = sourceId.safeParse(id)
+  return parsed.success ? [] : parsed.error.issues.map((i) => problem('id', i.message))
+}
+
+/**
+ * 校验一份数据源文件的内容（YAML 转出来的值）：格式按 `sourceFile`（strict），另核对项目存在。
+ * 通过时补齐缺省值。
+ */
+export function checkSourceFile(
+  raw: unknown,
+  workspaces: readonly string[],
+): { ok: true; file: SourceFile } | { ok: false; problems: SourceProblem[] } {
+  const parsed = sourceFile.safeParse(raw)
+  if (!parsed.success) return { ok: false, problems: issuesToProblems(parsed.error.issues, raw) }
+  if (!workspaces.includes(parsed.data.workspace)) {
+    return { ok: false, problems: [problem('workspace', `项目 ${parsed.data.workspace} 不存在`)] }
+  }
+  return { ok: true, file: parsed.data }
+}
+
+export type SourceRead =
+  | { state: 'absent' }
+  | { state: 'invalid'; problems: SourceProblem[] }
+  | { state: 'ok'; source: DataSource }
+
+/** 读一份数据源文件。`workspaces` 缺省时现读当前登记的项目。 */
+export async function readSource(
+  home: string,
+  id: string,
+  workspaces?: readonly string[],
+): Promise<SourceRead> {
+  if (sourceIdProblems(id).length > 0) return { state: 'absent' }
+  const dir = inspectSourcesDir(home)
+  if (dir.state !== 'ok') return { state: 'absent' }
+  const file = readRegularFile(join(dir.path, `${id}.yaml`), SOURCE_FILE_MAX_BYTES)
+  switch (file.kind) {
+    case 'absent':
+      return { state: 'absent' }
+    case 'too_large':
+      return {
+        state: 'invalid',
+        problems: [problem('', `数据源文件不能超过 ${SOURCE_FILE_MAX_BYTES / 1024} KiB`)],
+      }
+    case 'not_utf8':
+      return { state: 'invalid', problems: [problem('', '数据源文件不是 UTF-8 文本')] }
+  }
+  const yaml = parseYaml(file.text, '数据源文件')
+  if (!yaml.ok) return { state: 'invalid', problems: yaml.problems }
+  const checked = checkSourceFile(yaml.value, workspaces ?? (await workspaceRefs(home)))
+  if (!checked.ok) return { state: 'invalid', problems: checked.problems }
+  return { state: 'ok', source: dataSourceOf(id, checked.file) }
+}
+
+const describe = (problems: readonly SourceProblem[]) =>
+  problems.map((p) => (p.path ? `${p.path}：${p.message}` : p.message)).join('；')
+
+/**
+ * 读取并校验一个数据源。不存在（含标识不合法、目录不安全）返回 `not_found`；
+ * 不合法返回 `invalid_data_source`，说明写文件路径，`details.problems` 逐条给出字段与说明。
+ */
+export async function loadSource(home: string, id: string): Promise<Result<DataSource>> {
+  const read = await readSource(home, id)
+  if (read.state === 'ok') return ok(read.source)
+  if (read.state === 'absent') {
+    const shown = redactSecrets(id)
+    return fail('failure', 'not_found', `没有数据源 ${shown}`)
+  }
+  return fail(
+    'failure',
+    'invalid_data_source',
+    `数据源文件 ${sourceFilePath(id)} 有问题：${describe(read.problems)}`,
+    { file: sourceFilePath(id), problems: read.problems },
+  )
+}
+
+export type SourceListEntry =
+  | { file: string; id: string; ok: true; source: DataSource }
+  | { file: string; id: string | null; ok: false; problems: SourceProblem[] }
+
+/** 列出 `config/sources/` 下每个 `.yaml` 文件是否合法（按文件名排序）。 */
+export async function listSources(
+  home: string,
+): Promise<{ dir: DeliverablesDirState; entries: SourceListEntry[] }> {
+  const dir = inspectSourcesDir(home)
+  if (dir.state !== 'ok') return { dir, entries: [] }
+  const workspaces = await workspaceRefs(home)
+  const entries: SourceListEntry[] = []
+  for (const file of readdirSync(dir.path).sort()) {
+    if (!file.endsWith('.yaml') || file.startsWith('.')) continue
+    const id = file.slice(0, -'.yaml'.length)
+    const idProblems = sourceIdProblems(id)
+    if (idProblems.length > 0) {
+      entries.push({
+        file,
+        id: null,
+        ok: false,
+        problems: [problem('', '文件名不是合法的数据源标识'), ...idProblems],
+      })
+      continue
+    }
+    const read = await readSource(home, id, workspaces)
+    if (read.state === 'ok') entries.push({ file, id, ok: true, source: read.source })
+    else
+      entries.push({
+        file,
+        id,
+        ok: false,
+        problems:
+          read.state === 'invalid'
+            ? read.problems
+            : [problem('', '不是普通文件（链接、目录都不读取），已忽略')],
+      })
+  }
+  return { dir, entries }
+}

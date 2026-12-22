@@ -1,0 +1,460 @@
+import { z } from 'zod'
+import { COND_DIGEST_RE, SAMPLE_ROWS_IN_EVENT_MAX, SUBJECT_KEY_RE } from '../automation/checks.ts'
+import { RULE_N_MAX, RULE_N_MIN, RULE_OPENS, ruleId } from '../automation/schema.ts'
+import { MISCONFIGURED_CODES } from '../principals/permits.ts'
+import { principalId } from '../principals/types.ts'
+import { provenanceSchema } from '../provenance/types.ts'
+import { dateString, workspaceRef } from '../schema/common.ts'
+import {
+  EVIDENCE_INTERRUPTED,
+  evidenceCode,
+  evidenceOutcomeOf,
+  LOCAL_REASON_CODES,
+  libraryId,
+  sampleRow,
+} from '../sources/samples.ts'
+import { probeCriteriaDigestSchema, sourceId } from '../sources/schema.ts'
+import {
+  suggestionApprovedPayload,
+  suggestionCreatedPayload,
+  suggestionId,
+  suggestionRejectedPayload,
+  suggestionSupersededPayload,
+} from '../suggestions/schema.ts'
+import { taskId, timestamp } from './common.ts'
+import { submissionId } from './delivery.ts'
+
+/**
+ * 监测与分诊的新事件载荷（add-observations-and-triage D17）与已有事件的扩展字段（D12、D14、D22）。
+ *
+ * 1A 只定形状：这里的模式还没有并进 `eventPayloads`，账本不接受这些事件，也没有写入方。
+ * 1B 把 `OBSERVATION_EVENT_PAYLOADS` 并进 `eventPayloads`、把各扩展字段并进对应的已有事件，
+ * 再按 `OBSERVATION_EVENT_SCOPES` 与 `OBSERVATION_EVENT_WRITERS` 接写入收口。合法与反例夹具在
+ * `core/test/fixtures/observation-events.ts`，1B 直接复用。
+ */
+
+// ---------- 共用片段 ----------
+
+/** 状态键（D10）：（主人，规则标识，条件摘要，对象摘要）。 */
+export const observationKey = z.strictObject({
+  role: principalId,
+  rule: ruleId,
+  cond: z.string().regex(COND_DIGEST_RE),
+  subject_key: z.string().regex(SUBJECT_KEY_RE),
+})
+
+/** 参与判定的采样：同一个库里最近至多 10 个行号，`total` 是实际参与的总数。 */
+export const flipSamples = z
+  .strictObject({
+    lib: libraryId,
+    rows: z.array(sampleRow).min(1).max(SAMPLE_ROWS_IN_EVENT_MAX),
+    total: z.number().int().min(1),
+  })
+  .refine((s) => s.total >= s.rows.length, { message: 'total 不能小于列出的行数' })
+
+/** 这次翻转的边界：（收到时间，库标识，行号）。下一次判定只看它之后收到的采样。 */
+export const flipBound = z.strictObject({ received_at: timestamp, lib: libraryId, row: sampleRow })
+
+/** 参与当日计数的本地日期：写入时定下，重放不重算。 */
+export const countedDay = dateString.meta({ description: '参与当日计数的本地日期' })
+
+const ruleN = z.number().int().min(RULE_N_MIN).max(RULE_N_MAX)
+const count = z.number().int().min(0)
+
+// ---------- 观察 ----------
+
+export const observationCrossedPayload = z.strictObject({
+  key: observationKey,
+  source: sourceId,
+  workspace: workspaceRef,
+  outcome: z.enum(['opened', 'attached']).meta({
+    description: 'opened 同批新开了任务；attached 加到同一分组里没结束的任务上',
+  }),
+  task: taskId,
+  n: ruleN,
+  samples: flipSamples,
+  bound: flipBound,
+  observed_at: timestamp,
+  day: countedDay,
+})
+
+export const observationRecoveredPayload = z.strictObject({
+  key: observationKey,
+  crossed_seq: z.number().int().min(1).meta({ description: '对应那次越线事件的序号' }),
+  samples: flipSamples,
+  bound: flipBound,
+  observed_at: timestamp,
+  day: countedDay,
+  task: taskId
+    .optional()
+    .meta({ description: '同一分组里还没结束的任务；有它时同批后跟 task.observed' }),
+})
+
+export const taskObservedPayload = z.strictObject({
+  task: taskId,
+  kind: z.enum(['crossed', 'recovered']),
+  ref_seq: z.number().int().min(1).meta({ description: '同批的越线或恢复事件的序号' }),
+})
+
+// ---------- automation.fired（三种触发，各自限定字段与结果） ----------
+
+const firedBase = { role: principalId, rule: ruleId, day: countedDay }
+const detailCode = z.enum(MISCONFIGURED_CODES).meta({ description: '规则配错的固定原因码' })
+const dataTarget = z.strictObject({ source: sourceId })
+const deliveredTarget = z.strictObject({ task: taskId, submission_id: submissionId })
+const scheduleTarget = z.strictObject({ workspace: workspaceRef })
+
+const firedData = z.discriminatedUnion('outcome', [
+  z.strictObject({
+    ...firedBase,
+    trigger: z.literal('data'),
+    target: dataTarget,
+    outcome: z.enum(['limit_reached', 'observation_limit']),
+  }),
+  z.strictObject({
+    ...firedBase,
+    trigger: z.literal('data'),
+    target: dataTarget,
+    outcome: z.literal('misconfigured'),
+    detail_code: detailCode.optional(),
+  }),
+])
+
+const firedDelivered = z.discriminatedUnion('outcome', [
+  z.strictObject({
+    ...firedBase,
+    trigger: z.literal('delivered'),
+    target: deliveredTarget,
+    outcome: z.literal('opened'),
+    task: taskId,
+  }),
+  z.strictObject({
+    ...firedBase,
+    trigger: z.literal('delivered'),
+    target: deliveredTarget,
+    outcome: z.literal('skipped_limit'),
+  }),
+  z.strictObject({
+    ...firedBase,
+    trigger: z.literal('delivered'),
+    target: deliveredTarget,
+    outcome: z.literal('misconfigured'),
+    detail_code: detailCode.optional(),
+  }),
+])
+
+const firedSchedule = z.discriminatedUnion('outcome', [
+  z.strictObject({
+    ...firedBase,
+    trigger: z.literal('schedule'),
+    target: scheduleTarget,
+    planned_at: timestamp,
+    outcome: z.literal('opened'),
+    task: taskId,
+  }),
+  z.strictObject({
+    ...firedBase,
+    trigger: z.literal('schedule'),
+    target: scheduleTarget,
+    planned_at: timestamp,
+    outcome: z.literal('limit_reached'),
+  }),
+  z.strictObject({
+    ...firedBase,
+    trigger: z.literal('schedule'),
+    target: scheduleTarget,
+    planned_at: timestamp,
+    outcome: z.literal('misconfigured'),
+    detail_code: detailCode.optional(),
+  }),
+])
+
+export const automationFiredPayload = z.discriminatedUnion('trigger', [
+  firedData,
+  firedDelivered,
+  firedSchedule,
+])
+export type AutomationFired = z.infer<typeof automationFiredPayload>
+
+// ---------- 日报（D16） ----------
+
+export const reportCounts = z.strictObject({ ok: count, fail: count, unknown: count })
+
+/** 一段没有数据的区间（最多 5 段，不说原因）。 */
+export const reportGap = z.strictObject({ from: timestamp, to: timestamp })
+export const REPORT_GAPS_MAX = 5
+
+const reportSourceBase = {
+  id: sourceId,
+  workspace: workspaceRef,
+  gaps: z.array(reportGap).max(REPORT_GAPS_MAX),
+  expected: count.optional().meta({ description: '应有次数；只在能证明的范围内写' }),
+  unknown_reasons: z
+    .array(z.strictObject({ code: z.enum(LOCAL_REASON_CODES), count: z.number().int().min(1) }))
+    .max(LOCAL_REASON_CODES.length)
+    .meta({ description: '没测成采样自带的本机原因' }),
+  insufficient: z
+    .boolean()
+    .meta({ description: '资料不足：没有样本、库建于当天之后或晚补超过保留期' }),
+}
+
+export const reportSource = z.discriminatedUnion('kind', [
+  z.strictObject({
+    ...reportSourceBase,
+    kind: z.literal('probe'),
+    planned: reportCounts,
+    manual: reportCounts,
+  }),
+  z.strictObject({ ...reportSourceBase, kind: z.literal('push'), pushed: reportCounts }),
+])
+
+const ruleCount = z.strictObject({
+  role: principalId,
+  rule: ruleId,
+  count: z.number().int().min(1),
+})
+
+export const reportAutomation = z.strictObject({
+  opened: z.array(z.strictObject({ role: principalId, rule: ruleId, task: taskId })),
+  observations: count.meta({ description: '加到已有任务上的观察条数' }),
+  limit_reached: z.array(ruleCount),
+  misconfigured: z.array(ruleCount),
+  observation_limit: z.array(ruleCount),
+})
+
+export const reportTasks = z.strictObject({
+  created: count,
+  done: count,
+  failed: z.array(taskId).meta({ description: '昨天失败的任务（不含试单）' }),
+})
+
+export const reportWaiting = z.strictObject({
+  verifying: count.meta({ description: '等验收' }),
+  questions: count.meta({ description: '等回答' }),
+  suggestions: count.meta({ description: '待批建议' }),
+  unclaimed: count.meta({ description: '没人来领' }),
+})
+
+/** 原每日摘要的其他各段，只留计数。 */
+export const reportOther = z.strictObject({
+  policy: count,
+  retries: count,
+  quiet_blocked: count,
+  quiet_pickups: count,
+  decision_reviews: count,
+  supervisor_replies: count,
+  supervisor_cost_usd: z.number().min(0).optional(),
+  decide_items: count,
+  stale_knowledge: count,
+  patrol_reports: count,
+})
+
+export const REPORT_ATTENTION_REASONS = [
+  'gap',
+  'limit_reached',
+  'misconfigured',
+  'observation_limit',
+  'task_failed',
+  'insufficient',
+  'digest_items',
+] as const
+
+export const reportDailyPayload = z
+  .strictObject({
+    date: dateString,
+    planned_at: timestamp,
+    sources: z.array(reportSource),
+    automation: reportAutomation,
+    tasks: reportTasks,
+    waiting: reportWaiting,
+    other: reportOther,
+    attention: z.boolean(),
+    attention_reasons: z
+      .array(z.enum(REPORT_ATTENTION_REASONS))
+      .max(REPORT_ATTENTION_REASONS.length),
+    insufficient: z.boolean(),
+  })
+  .refine((r) => r.attention === r.attention_reasons.length > 0, {
+    message: 'attention 为真当且仅当列出了提醒理由',
+  })
+
+// ---------- 审查自动结束与取证 ----------
+
+export const taskAutoClosedPayload = z.discriminatedUnion('reason', [
+  z.strictObject({
+    task: taskId,
+    reason: z.literal('review_submitted'),
+    submission_id: submissionId,
+  }),
+  z.strictObject({
+    task: taskId,
+    reason: z.literal('superseded'),
+    by_task: taskId,
+    by_submission: submissionId,
+  }),
+])
+
+/** 中枢取证检查器的登记名（D22）。本节不进 `CHECKERS`，约定加载器仍不接受它（第 3 节接）。 */
+export const HUB_PROBE_CHECKER = 'hub_probe' as const
+
+/** 建单时固定的数据源快照与判据摘要（D14、D22）：只由中枢计算，请求不能提供。 */
+export const probeSnapshot = z.strictObject({
+  id: sourceId,
+  workspace: workspaceRef,
+  origin: z.literal('internal'),
+  criteria: probeCriteriaDigestSchema,
+})
+export type ProbeSnapshot = z.infer<typeof probeSnapshot>
+
+const evidenceBase = { task: taskId, submission_id: submissionId }
+
+/** 取证结论（D22）：通过、没通过、没测成；由结果码的分类推出（探测的 ok 即通过）。 */
+export const EVIDENCE_OUTCOMES = ['pass', 'fail', 'unknown'] as const
+export type EvidenceOutcome = (typeof EVIDENCE_OUTCOMES)[number]
+export function evidenceResultOf(code: string): EvidenceOutcome | null {
+  const outcome = evidenceOutcomeOf(code)
+  return outcome === 'ok' ? 'pass' : outcome
+}
+
+export const taskEvidenceCheckedPayload = z
+  .discriminatedUnion('phase', [
+    z.strictObject({
+      ...evidenceBase,
+      attempt: z
+        .number()
+        .int()
+        .min(2)
+        .meta({ description: '第 1 次的开始由 task.checked 的 pending 代表' }),
+      phase: z.literal('started'),
+      trigger: z.literal('manual'),
+      source: probeSnapshot,
+    }),
+    z.strictObject({
+      ...evidenceBase,
+      attempt: z.number().int().min(1),
+      phase: z.literal('finished'),
+      outcome: z.enum(EVIDENCE_OUTCOMES),
+      code: evidenceCode,
+      http_status: z.number().int().min(100).max(599).optional(),
+      duration_ms: z.number().int().min(0).optional(),
+    }),
+  ])
+  .superRefine((p, ctx) => {
+    if (p.phase === 'finished' && evidenceResultOf(p.code) !== p.outcome) {
+      ctx.addIssue({ code: 'custom', path: ['outcome'], message: '取证结果与结果码的分类不一致' })
+    }
+  })
+
+/** 停机时作废在途尝试用的结果码（投影规则，不写事件）。 */
+export { EVIDENCE_INTERRUPTED }
+
+// ---------- 已有事件的扩展字段（1B 并进 eventPayloads） ----------
+
+/** `task.created.automation`（D14）。 */
+export const automationMark = z.strictObject({
+  role: principalId,
+  rule: ruleId,
+  open: z.enum(RULE_OPENS),
+  group: z.string().min(1).max(300),
+  cond: z.string().regex(COND_DIGEST_RE),
+})
+
+export const reviewOf = z.strictObject({ task: taskId, submission_id: submissionId })
+
+export const suggestionMark = z.strictObject({
+  id: suggestionId,
+  fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+})
+
+/** `task.created` 新增的字段（D14）：都可省；写入者约束由 1B 在写入收口检查。 */
+export const TASK_CREATED_EXTENSION = {
+  readonly: z.literal(true).optional().meta({ description: '只读任务：只能诊断和交结果单' }),
+  automation: automationMark.optional(),
+  review_of: reviewOf.optional(),
+  provenance: provenanceSchema.optional(),
+  suggestion: suggestionMark.optional(),
+  probe_snapshot: probeSnapshot.optional(),
+} as const
+
+/** `task.submitted`、`task.blocked`、`task.failed`、`inbox.item_created` 新增的可选来源标记（D12、D17）。 */
+export const PROVENANCE_EXTENSION = { provenance: provenanceSchema.optional() } as const
+
+/** 签收时对没通过的取证的确认（D22）：只接受 pending、fail、unknown。 */
+export const evidenceAck = z.strictObject({
+  attempt: z.number().int().min(1),
+  outcome: z.enum(['pending', 'fail', 'unknown']),
+})
+export type EvidenceAck = z.infer<typeof evidenceAck>
+
+export const TASK_ACCEPTED_EXTENSION = { evidence_ack: evidenceAck.optional() } as const
+
+/** `task.checked.results` 里中枢取证的在途项：只有 hub_probe 可以而且必须是 pending。 */
+export const hubProbePendingResult = z.strictObject({
+  index: z.number().int().min(0),
+  checker: z.literal(HUB_PROBE_CHECKER),
+  phase: z.literal('review'),
+  outcome: z.literal('pending'),
+})
+
+/** 约定里中枢取证检查的写法（D22）：不能写地址，每份约定最多一项。 */
+export const hubProbeCheckSpec = z.strictObject({
+  checker: z.literal(HUB_PROBE_CHECKER),
+  params: z.strictObject({ source: sourceId }),
+})
+
+// ---------- 登记 ----------
+
+export const OBSERVATION_EVENT_PAYLOADS = {
+  'observation.crossed': observationCrossedPayload,
+  'observation.recovered': observationRecoveredPayload,
+  'task.observed': taskObservedPayload,
+  'automation.fired': automationFiredPayload,
+  'suggestion.created': suggestionCreatedPayload,
+  'suggestion.approved': suggestionApprovedPayload,
+  'suggestion.rejected': suggestionRejectedPayload,
+  'suggestion.superseded': suggestionSupersededPayload,
+  'report.daily': reportDailyPayload,
+  'task.auto_closed': taskAutoClosedPayload,
+  'task.evidence_checked': taskEvidenceCheckedPayload,
+} as const
+export type ObservationEventType = keyof typeof OBSERVATION_EVENT_PAYLOADS
+export const OBSERVATION_EVENT_TYPES = Object.keys(
+  OBSERVATION_EVENT_PAYLOADS,
+) as ObservationEventType[]
+
+/** 作用域按事件类型固定（D17）：三个 task.* 用 task，日报全局，其余用 workspace。 */
+export const OBSERVATION_EVENT_SCOPES = {
+  'observation.crossed': 'workspace',
+  'observation.recovered': 'workspace',
+  'task.observed': 'task',
+  'automation.fired': 'workspace',
+  'suggestion.created': 'workspace',
+  'suggestion.approved': 'workspace',
+  'suggestion.rejected': 'workspace',
+  'suggestion.superseded': 'workspace',
+  'report.daily': 'none',
+  'task.auto_closed': 'task',
+  'task.evidence_checked': 'task',
+} as const satisfies Record<ObservationEventType, 'task' | 'workspace' | 'none'>
+
+/** 谁能写（D13、D17）：hub 中枢；user 本人；role 提建议的角色本身。 */
+export const OBSERVATION_EVENT_WRITERS = {
+  'observation.crossed': 'hub',
+  'observation.recovered': 'hub',
+  'task.observed': 'hub',
+  'automation.fired': 'hub',
+  'suggestion.created': 'role',
+  'suggestion.approved': 'user',
+  'suggestion.rejected': 'user',
+  'suggestion.superseded': 'role',
+  'report.daily': 'hub',
+  'task.auto_closed': 'hub',
+  'task.evidence_checked': 'hub',
+} as const satisfies Record<ObservationEventType, 'hub' | 'user' | 'role'>
+
+/** 参与当日计数、必须带 `day` 的事件。 */
+export const DAY_COUNTED_EVENTS = [
+  'observation.crossed',
+  'observation.recovered',
+  'automation.fired',
+] as const satisfies readonly ObservationEventType[]

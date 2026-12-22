@@ -2,7 +2,13 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ENDPOINTS, type EndpointDef, initRaindownHome, routeKey } from '@raindown/core'
+import {
+  ENDPOINTS,
+  type EndpointDef,
+  initRaindownHome,
+  PENDING_ENDPOINTS,
+  routeKey,
+} from '@raindown/core'
 import { Hono } from 'hono'
 import { type RunningHub, runHub } from '../src/index.ts'
 import { endpointGuard } from '../src/ledger/routes.ts'
@@ -13,6 +19,12 @@ import {
   staticRouteKeys,
   userOnly,
 } from '../src/server/auth.ts'
+import {
+  GUARD_TABLE,
+  PENDING_GUARD_TABLE,
+  pendingMountedProblem,
+  pendingTableProblems,
+} from './guard-table.ts'
 
 /**
  * 挂载守卫（add-role-claims D4、tasks 0A.7）：取生产组合（`runHub`）实际挂载后的全部方法与路径，
@@ -69,6 +81,7 @@ function registryProblems(
   routes: readonly MountedRoute[],
   endpoints: Readonly<Record<string, Pick<EndpointDef, 'method' | 'path'>>>,
   web: readonly string[],
+  pending: Readonly<Record<string, Pick<EndpointDef, 'method' | 'path'>>> = PENDING_ENDPOINTS,
 ): string[] {
   const problems: string[] = []
   // 报错时写原始模板：同一模板分层注册的处理器只报一次。
@@ -88,8 +101,17 @@ function registryProblems(
     const [method = '', path = ''] = entry.split(' ')
     listed.set(routeKey(method, path), `网页路由 ${entry} `)
   }
+  // 预期表（PENDING_ENDPOINTS）里的接口还没到挂载的时候：挂上了就报，并写明要挪到哪。
+  const waiting = new Map<string, string>()
+  for (const [name, def] of Object.entries(pending)) {
+    if (!Object.hasOwn(endpoints, name)) {
+      waiting.set(routeKey(def.method, def.path), pendingMountedProblem(name, def))
+    }
+  }
   for (const key of mounted) {
-    if (!listed.has(key)) problems.push(unclassified(shown.get(key) ?? key))
+    const early = waiting.get(key)
+    if (early) problems.push(early)
+    else if (!listed.has(key)) problems.push(unclassified(shown.get(key) ?? key))
   }
   for (const [key, what] of listed) {
     if (!mounted.has(key)) problems.push(`${what}登记了但没有挂载：删掉这条登记，或把路由挂上`)
@@ -195,6 +217,64 @@ describe('挂载守卫', () => {
       ['网页路由 GET /ui/gone 登记了但没有挂载：删掉这条登记，或把路由挂上'],
     )
   }, 30_000)
+
+  test('预期表里的路由挂上了（含与正式表同名的），守卫失败并写明怎么挪', async () => {
+    const early = new Hono()
+    early.post('/v1/suggestions', (c) => c.text('early'))
+    early.get('/v1/data/:name', (c) => c.text('early'))
+    const routes = await startedRoutes([{ path: '/', app: early }])
+    expect(registryProblems(routes, ENDPOINTS, PUBLIC_AND_WEB_ROUTES)).toEqual([
+      pendingMountedProblem('suggestions-create', PENDING_ENDPOINTS['suggestions-create']),
+      pendingMountedProblem('data-query', PENDING_ENDPOINTS['data-query']),
+    ])
+    // 固定整句锁定提示。
+    expect(
+      pendingMountedProblem('suggestions-create', PENDING_ENDPOINTS['suggestions-create']),
+    ).toBe(
+      '预期表里的接口 suggestions-create（POST /v1/suggestions）已经挂载：把它从 PENDING_ENDPOINTS 挪进 ENDPOINTS、把 PENDING_GUARD_TABLE 的同名行挪进 GUARD_TABLE，再运行 bun run schemas:gen',
+    )
+    // 预期表本身不挂载：生产组合里一条都没有（上面的默认用例已核，这里再按预期表逐条确认）。
+    const plain = await startedRoutes()
+    expect(registryProblems(plain, ENDPOINTS, PUBLIC_AND_WEB_ROUTES)).toEqual([])
+  }, 30_000)
+
+  test('预期表的数据守卫：与正式表不重名、不同路由，守卫期望一一对应；故意放两处就失败', () => {
+    expect(
+      pendingTableProblems(ENDPOINTS, PENDING_ENDPOINTS, GUARD_TABLE, PENDING_GUARD_TABLE),
+    ).toEqual([])
+    expect(Object.keys(PENDING_ENDPOINTS)).toHaveLength(17)
+    // 一行同时放进 ENDPOINTS 与预期表。
+    const both = { ...ENDPOINTS, 'data-put': PENDING_ENDPOINTS['data-put'] }
+    expect(pendingTableProblems(both, PENDING_ENDPOINTS, GUARD_TABLE, PENDING_GUARD_TABLE)).toEqual(
+      [
+        '接口 data-put 同时在 ENDPOINTS 和 PENDING_ENDPOINTS：已经挂载的话，把它从 PENDING_ENDPOINTS 挪进 ENDPOINTS、把 PENDING_GUARD_TABLE 的同名行挪进 GUARD_TABLE，再运行 bun run schemas:gen；没挂载就从 ENDPOINTS 删掉',
+      ],
+    )
+    // 守卫期望同时放进两张守卫表。
+    const guardBoth = { ...GUARD_TABLE, 'reports-daily': PENDING_GUARD_TABLE['reports-daily'] }
+    expect(
+      pendingTableProblems(ENDPOINTS, PENDING_ENDPOINTS, guardBoth, PENDING_GUARD_TABLE),
+    ).toEqual([
+      '接口 reports-daily 同时在 GUARD_TABLE 和 PENDING_GUARD_TABLE：只能留一处，把它从 PENDING_ENDPOINTS 挪进 ENDPOINTS、把 PENDING_GUARD_TABLE 的同名行挪进 GUARD_TABLE，再运行 bun run schemas:gen',
+    ])
+    // 预期表的路由与已有接口相同、预期表少了守卫期望、守卫期望多出一行。
+    const { 'reports-daily': _r, ...fewerGuards } = PENDING_GUARD_TABLE
+    const clash = {
+      ...PENDING_ENDPOINTS,
+      'tasks-peek': { method: 'GET', path: '/v1/tasks/:x' },
+    } as const
+    expect(
+      pendingTableProblems(ENDPOINTS, clash, GUARD_TABLE, {
+        ...fewerGuards,
+        'gone-row': PENDING_GUARD_TABLE['reports-daily'],
+      }),
+    ).toEqual([
+      '预期表里的接口 reports-daily 没有守卫期望：在 PENDING_GUARD_TABLE 里给九种调用方各写一格',
+      '预期表里的接口 tasks-peek（GET /v1/tasks/:x）和已有接口 tasks-show 是同一个路由：换一个路径',
+      '预期表里的接口 tasks-peek 没有守卫期望：在 PENDING_GUARD_TABLE 里给九种调用方各写一格',
+      'PENDING_GUARD_TABLE 里的 gone-row 不在 PENDING_ENDPOINTS：挂载了就挪进 GUARD_TABLE，否则删掉这一行',
+    ])
+  })
 
   test('只挂了守卫、没有业务处理的接口，守卫判为没有挂载', async () => {
     const guardOnly = new Hono()
