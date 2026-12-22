@@ -37,7 +37,8 @@ async function hubKb<T>(
   name: 'kb-search' | 'kb-get' | 'kb-query',
   input: unknown,
 ): Promise<Result<T>> {
-  // 角色会话：凭据只来自角色凭据文件（缺了 HubClient 在本地报 credential_missing），不回退本地读取。
+  // 角色会话：本机会话的凭据只来自角色凭据文件（缺了 HubClient 在本地报 credential_missing）；
+  // 网络入口的调用经网络通道带着这次请求的凭据重走 /v1（缺了在入口就是 401）。两种都不回退本地读取。
   if (roleSessionOf(ctx.binding))
     return new HubClient(ctx).request(name, input) as Promise<Result<T>>
   // 只用派工令牌：没有令牌文件时 HubClient 会回退到其他中枢凭证，这里直接拒绝。
