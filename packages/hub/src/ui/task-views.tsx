@@ -1155,8 +1155,13 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
           {model.blocked?.question
             ? external(
                 model.external,
-                model.blocked.question.options.map((o) => (
-                  <button type="submit" name="_option" value={o.label} class="btn secondary">
+                model.blocked.question.options.map((o, i) => (
+                  <button
+                    type="submit"
+                    name="_option"
+                    value={model.external ? String(i + 1) : o.label}
+                    class="btn secondary"
+                  >
                     {o.label}：{o.description}
                     {o.label === model.blocked?.question?.recommended ? '（推荐）' : ''}
                   </button>
@@ -1546,6 +1551,11 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
           <h1 class="goal">{goal}</h1>
           <p class="sid">
             <code>{task.id}</code>
+            {model.external ? (
+              <span class="tag external" data-external="true">
+                含外部内容
+              </span>
+            ) : null}
           </p>
           <Contract model={model} />
           <RecordRows model={model} />

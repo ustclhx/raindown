@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { WS } from './delivery-fixtures.ts'
 import { hubTriage } from './hub-task-fixtures.ts'
-import { roleSecret, writePrincipal } from './roles-fixtures.ts'
+import { boundSecret, roleSecret, writePrincipal } from './roles-fixtures.ts'
 import { testToken } from './server-fixtures.ts'
 import { cardHtml, HOST, type UiEnv, uiEnv } from './ui-fixtures.ts'
 
@@ -24,6 +24,7 @@ afterEach(() => {
 async function setup() {
   const e = await uiEnv({
     roles: true,
+    boundToken: 9,
     extraRoles: {
       fr: {
         file: {
@@ -153,4 +154,67 @@ describe('持有人已不能继续（D11）', () => {
     const page = await e.get(`/ui/tasks/${id}`)
     expect(page.html.includes(HINT)).toBe(true)
   })
+})
+
+test('外部问题在收件箱和局部刷新里标明来源，选项答复不复制外部标签', async () => {
+  const e = await setup()
+  const { id } = await e.create({ readonly: true })
+  const path = `/v1/tasks/${id}`
+  const c = await e.roleCall(FR, 'POST', `${path}/claim`, {})
+  const asked = await e.roleCall(FR, 'POST', `${path}/report`, {
+    claim_id: c.body.data.claim.claim_id,
+    status: 'question',
+    summary: '确认',
+    question: `${MARK}\u202e`,
+    options: [
+      { label: MARK, description: '说明' },
+      { label: '乙', description: '其他' },
+    ],
+    recommended: MARK,
+  })
+  expect(asked.status).toBe(200)
+  await e.reactor?.idle()
+  for (const url of ['/ui', '/ui/items', `/ui/tasks/${id}`]) {
+    const page = await e.get(url)
+    expect([
+      page.status,
+      page.html.includes('\u202e'),
+      outsideFolds(page.html).includes(MARK),
+      page.html.includes('含外部内容'),
+    ]).toEqual([200, false, false, true])
+  }
+  const wake = await e.wakeToken('instruction')
+  for (const url of [
+    '/ui',
+    '/ui/items',
+    '/ui/board',
+    '/ui/tasks/new',
+    `/ui/tasks/${id}`,
+    '/ui/roles',
+    '/ui/roles/new/start',
+    '/ui/roles/fr',
+    '/ui/roles/fr/trials/invalid',
+  ]) {
+    for (const headers of [
+      { Authorization: `Bearer ${testToken}`, 'X-Raindown-Actor': 'claude' },
+      ...[roleSecret(TB), wake.token, boundSecret(9)].map((token) => ({
+        Authorization: `Bearer ${token}`,
+      })),
+    ]) {
+      const page = await e.ui.request(url, { headers: { Host: HOST, ...headers } })
+      expect((await page.text()).includes(MARK)).toBe(false)
+    }
+  }
+  const option = /name="_option" value="([^"]+)"/.exec((await e.get(`/ui/tasks/${id}`)).html)?.[1]
+  if (!option) throw new Error('没有选项按钮')
+  const replied = await e.post(`/ui/tasks/${id}/reply`, { _option: option })
+  expect(replied.status).toBe(303)
+  for (const suffix of ['', '?section=history']) {
+    const r = await e.roleCall(TB, 'GET', path + suffix)
+    expect([r.status, r.text.includes(MARK), r.text.includes('第 1 项')]).toEqual([
+      200,
+      false,
+      true,
+    ])
+  }
 })

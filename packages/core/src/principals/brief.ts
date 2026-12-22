@@ -6,6 +6,7 @@ import { type TaskStage, taskStageSchema } from '../ledger/stage.ts'
 import type { TaskView } from '../ledger/task.ts'
 import { DATA_FIELD_HINT } from '../provenance/exit.ts'
 import type { FenceRandom } from '../provenance/fence.ts'
+import { sanitizeExternal } from '../provenance/sanitize.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
 import { sourceId } from '../sources/schema.ts'
@@ -606,7 +607,13 @@ function observationOf(input: BriefObservationInput): {
     const ref = sampleDataRef(s.source, s.row)
     const raw: string[] = []
     if (s.subject !== undefined) raw.push(`对象：${s.subject}`)
-    if (s.fields !== undefined) raw.push(`字段：${JSON.stringify(s.fields)}`)
+    if (s.fields !== undefined) {
+      // 先清掉控制符，避免 JSON 把它们转为可见的转义序列。
+      const fields = JSON.stringify(s.fields, (_key, value: unknown) =>
+        typeof value === 'string' ? sanitizeExternal(value) : value,
+      )
+      raw.push(`字段：${fields}`)
+    }
     if (s.text !== undefined) raw.push(`原文：${s.text}`)
     if (raw.length > 0) texts.push({ ref, text: raw.join('\n') })
     return {
@@ -629,7 +636,7 @@ const shellTooLarge = (what: string, limit: number) =>
   )
 
 /**
- * 领到的任务说明（D8）。先放合法骨架：标识、状态、领取、三行记录、最长的 `more`、空数组，
+ * 领到的任务说明（D8）。先放合法骨架：标识、状态、领取、三行记录、最长的 `more`、最近十条观察、其余空数组，
  * 截短标记取编码最长的 `false`，省略计数取可能的最大值（计数升位也放得下）；然后按
  * 置顶 → 目标 → 上下文 → 约定 → 历史的顺序逐段放，每放一段都量一次整体编码。
  * 最后换成实际的计数、标记和 `more`，只会更短，所以结果一定不超过 8192 字节；
@@ -687,7 +694,11 @@ export function taskBrief(
     ...(observation === undefined
       ? {}
       : {
-          observation: { items: [], samples: [], samples_omitted: observation.samples.length },
+          observation: {
+            items: observation.items,
+            samples: [],
+            samples_omitted: observation.samples.length,
+          },
         }),
     ...(slices.length > 0
       ? { data: { hint: DATA_FIELD_HINT, items: [], omitted: slices.length } as BriefData }
@@ -744,8 +755,6 @@ export function taskBrief(
   // 观察：最近 10 条记录与相关采样（只有编号、状态、数值），放不下的采样计入省略数。
   if (observation !== undefined && brief.observation !== undefined) {
     let section: NonNullable<TaskBrief['observation']> = brief.observation
-    const withItems = { ...section, items: observation.items }
-    if (fits({ ...brief, observation: withItems })) section = withItems
     for (const sample of observation.samples) {
       const next = { ...section, samples: [...section.samples, sample] }
       if (!fits({ ...brief, observation: next })) break

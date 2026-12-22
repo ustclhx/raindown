@@ -95,7 +95,8 @@ export const responseFenceTag = (
   random: FenceRandom = defaultFenceRandom,
 ): string =>
   newFenceTag(
-    slices.map((s) => s.text),
+    // 同一段文字可能恰好在标记中间分片。不同段用清洗后不可能出现的字符隔开。
+    [slices.map((s) => (s.part === 0 ? `\0${s.text}` : s.text)).join('')],
     random,
   )
 

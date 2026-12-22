@@ -20,6 +20,7 @@ import {
   type RegisteredSecrets,
   type Result,
   type SheetProblem,
+  sanitizeExternal,
   type TaskView,
   taskStageNote,
   wakePlanOf,
@@ -105,7 +106,7 @@ export interface TaskPagesDeps {
   settle?: () => Promise<void>
   now: () => number
   /** 角色管理服务：换手区的上一位最近调用时间（add-role-claims D11）。没有时不显示这一行。 */
-  principals?: Pick<PrincipalService, 'lastUsedAt'>
+  principals?: Pick<PrincipalService, 'lastUsedAt' | 'evidence'>
   /** 换手或到期后旧领取被拒的计数（与交付服务同一份）。 */
   rejections?: RejectionLog
   /** 中枢取证的"再查一次"（add-observations-and-triage D22）：与接口同一个服务。没有时不显示按钮。 */
@@ -492,9 +493,16 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
         ? (task.contract.assignee ?? null)
         : null
     const holder = holderId === null ? undefined : ctx.roles.find((r) => r.id === holderId)
+    const fixed = holderId ? deps.principals?.evidence(holderId) : null
     const holderIneligible =
-      holder && permitTask && !terminal && checkAssignee(permitRoleOf(holder), permitTask) !== null
-        ? holder.id
+      holderId &&
+      permitTask &&
+      !terminal &&
+      !isTrial &&
+      (!holder ||
+        (fixed && (fixed.kind !== holder.kind || fixed.reads_external !== holder.reads_external)) ||
+        checkAssignee(permitRoleOf(holder), permitTask) !== null)
+        ? holderId
         : null
     const voidedByHandoff = events.flatMap((e) =>
       e.type === 'task.handed_off' && e.payload.voided_submission_id !== undefined
@@ -526,6 +534,8 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
           : [],
       ),
     )
+    const clean = <T,>(value: T): T =>
+      permitTask?.external ? redactDeep(value, sanitizeExternal) : value
     const model: Omit<TaskPageModel, 'submit' | 'decision' | 'names' | 'evidence_acks'> = hideDeep({
       task,
       stage,
@@ -533,7 +543,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       overdue,
       role_created: roleCreated,
       claims: detail?.claims ?? [],
-      submissions: detail?.submissions ?? [],
+      submissions: clean(detail?.submissions ?? []),
       record: detail?.record ?? null,
       voided_by_handoff: voidedByHandoff,
       voided_now: extra.voided && voidedByHandoff.includes(extra.voided) ? extra.voided : null,
@@ -541,7 +551,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       rejected: detail?.rejected ?? [],
       external: permitTask?.external ?? false,
       holder_ineligible: holderIneligible,
-      blocked,
+      blocked: clean(blocked),
       attempts: foldTaskAttempts(task, events),
       pending:
         delivery && task.status === 'verifying'
@@ -827,7 +837,12 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     const { task, res } = deliveryTaskOr404(c)
     if (!task) return res
     const option = formValue(form, '_option')
-    const text = option ?? formValue(form, '_text') ?? ''
+    // 带标记的问题只提交选项位置，正文里不放未经清洗的标签。
+    const label =
+      option && ledger.taskObservation(task.id)?.external
+        ? task.blocked?.question?.options[Number(option) - 1]?.label
+        : option
+    const text = label ?? formValue(form, '_text') ?? ''
     const r = deps.tasks.replyTask(
       task.id,
       { kind: 'text', ...(text.trim() ? { text } : {}) },

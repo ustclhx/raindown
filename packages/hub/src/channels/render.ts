@@ -88,8 +88,9 @@ function blockedSource(item: InboxItemView, ledger: RenderOptions['ledger']) {
 
 export function toOutbound(stored: InboxItemView, o: RenderOptions): OutboundItem {
   const redact = o.redact ?? redactSecrets
-  const item = exitInboxItem(PUSH_READER, stored, o.ledger.inboxItemProvenance(stored.id))
-  const blocked = blockedSource(item, o.ledger)
+  const provenance = o.ledger.inboxItemProvenance(stored.id)
+  const item = exitInboxItem(PUSH_READER, stored, provenance)
+  const blocked = provenance ? null : blockedSource(item, o.ledger)
   const source = blocked === null ? null : exitEvent(PUSH_READER, blocked)
   let text = item.body
   let snippet: string | null = null
@@ -110,10 +111,15 @@ export function toOutbound(stored: InboxItemView, o: RenderOptions): OutboundIte
     workspace: item.workspace,
     task_id: item.task_id,
     title: redact(item.title),
-    text: clipText(redact(text), INBOX_BODY_MAX),
+    text: clipText(
+      redact(provenance ? '请在电脑上打开 Raindown，按编号到任务页查看。' : text),
+      INBOX_BODY_MAX,
+    ),
     snippet,
     actions: item.state === 'open' ? [...item.actions] : [],
-    ...(item.state === 'open' && item.options ? { options: item.options.map(redact) } : {}),
+    ...(!provenance && item.state === 'open' && item.options
+      ? { options: item.options.map(redact) }
+      : {}),
     ...(item.state === 'open' && source?.payload.reason === 'question' && source.payload.question
       ? { recommended: redact(source.payload.question.recommended) }
       : {}),

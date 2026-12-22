@@ -373,7 +373,9 @@ function payloadFor(event: TaskEventOut): RoleEventView['payload'] | null {
 export function roleEventView(event: TaskEventOut): RoleEventView | null {
   const payload = payloadFor(event)
   if (payload === null) return null
-  const marked = (event.payload as { provenance?: unknown }).provenance !== undefined
+  const marked =
+    event.type !== 'task.created' &&
+    (event.payload as { provenance?: unknown }).provenance !== undefined
   return {
     seq: event.seq,
     ts: event.ts,

@@ -1169,6 +1169,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         }
         return claimInactive(claim.claim_id, claim.end_reason)
       }
+      // 领取规则每次动作都核（D11）：领取之后加了动手能力、任务后来带上外部内容，都在这里挡住，不写账本。
+      // 在解析上报之前：被拒的持有人得不到任何字段问题。
+      const permitted = permitCheck(caller, task)
+      if (!permitted.ok) return permitted
       // 有效但已到期：当场写到期，再返回 claim_inactive（D10）。
       if (task.status === 'running' && isClaimDue(claim, at)) {
         const expired = writeExpiry(task, claim, at)
@@ -1176,10 +1180,6 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         rejections.record(claim.claim_id, 'expired', at)
         return claimInactive(claim.claim_id, 'expired')
       }
-      // 领取规则每次动作都核（D11）：领取之后加了动手能力、任务后来带上外部内容，都在这里挡住，不写账本。
-      // 在解析上报之前：被拒的持有人得不到任何字段问题。
-      const permitted = permitCheck(caller, task)
-      if (!permitted.ok) return permitted
       const parsed = deliveryReportRequest.safeParse(body)
       if (!parsed.success) {
         const status = (body as Record<string, unknown>).status
@@ -1482,6 +1482,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           // 换手转给也按领取规则检查（D11）：转给领不了的角色当场拒绝。
           const code = checkAssignee(permitRoleOf(target), permitTaskOf(task as DeliveryTaskView))
           if (code !== null) return assigneeFailure(code, target.id)
+        }
+        if (input.mode === 'takeover') {
+          const permitted = permitCheck(opts.caller, task as DeliveryTaskView)
+          if (!permitted.ok) return permitted
         }
         const stopClaim = ledger.handoffStopClaim(id)
         if (stopClaim !== null && input.stop_confirmed !== true) {

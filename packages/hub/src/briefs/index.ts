@@ -5,6 +5,8 @@ import {
   briefUpdateData,
   briefUpdateRequest,
   ENDPOINTS,
+  type ExitReader,
+  exitInboxItem,
   fail,
   ok,
   type Result,
@@ -15,6 +17,7 @@ import {
 import { type Context, Hono } from 'hono'
 import { jsonBody, respond } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
+import { exitReaderFrom } from '../principals/caller.ts'
 
 /**
  * 简报笔记与简报中枢数据（design D7、D8、D15）。
@@ -45,7 +48,7 @@ export function wakeBinding(c: Context): SupervisorBinding | null {
 }
 
 export interface BriefRoutesDeps {
-  ledger: Pick<LedgerStore, 'openTasks' | 'listInboxItems' | 'recentEvents'>
+  ledger: Pick<LedgerStore, 'openTasks' | 'listInboxItems' | 'recentEvents' | 'inboxItemProvenance'>
   home: string
   /**
    * 解析 supervisor 调用方的唤醒绑定（design D6：由中枢按唤醒绑定 token 认定，不信任请求声明）。
@@ -70,6 +73,7 @@ const clipLine = (text: string, max: number) => {
 export function briefContext(
   ledger: BriefRoutesDeps['ledger'],
   workspace: string,
+  reader: ExitReader = { kind: 'other' },
 ): BriefContextData {
   const tasks = ledger.openTasks(workspace, TASK_LIMIT).map((t) => ({
     id: t.id,
@@ -81,6 +85,7 @@ export function briefContext(
   }))
   const inbox = ledger
     .listInboxItems({ state: 'open', workspace, limit: INBOX_LIMIT })
+    .map((i) => exitInboxItem(reader, i, ledger.inboxItemProvenance(i.id)))
     .map((i) => ({
       short_id: i.short_id,
       level: i.level,
@@ -195,7 +200,11 @@ export function createBriefRoutes(deps: BriefRoutesDeps): Hono {
         briefContextData,
       )
     }
-    return respond(c, ok(briefContext(deps.ledger, parsed.data.workspace)), briefContextData)
+    return respond(
+      c,
+      ok(briefContext(deps.ledger, parsed.data.workspace, exitReaderFrom(c))),
+      briefContextData,
+    )
   })
   return app
 }

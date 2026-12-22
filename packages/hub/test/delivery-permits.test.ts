@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { EXTERNAL_PLACEHOLDER } from '@raindown/core'
+import { EXTERNAL_PLACEHOLDER, policyVersion } from '@raindown/core'
+import { hubTaskCreated } from '../src/delivery/hub-task.ts'
 import { generateTaskId } from '../src/ledger/tasks.ts'
 import { deliveryEnv, type Env, ROLES, WS } from './delivery-fixtures.ts'
 import { hubTask } from './hub-task-fixtures.ts'
@@ -304,4 +305,78 @@ describe('来源标记（provenance）', () => {
     expect(markOf(e, id, 'task.submitted')?.via).toEqual([`task:${id}`, 'role:fr2'])
     expect(e.store.taskObservation(id)?.external?.external).toBe(true)
   })
+})
+
+test('代交者加了建任务能力，即使已到截止时间也先拒绝上报，不写到期事件', async () => {
+  const e = await setup()
+  const { id } = await e.create({ readonly: true })
+  const c = (await claim(e, 1, id)).body.data.claim.claim_id
+  writePrincipal(e.home, 'helper', { ...ROLES.helper.file, can: ['task_create'] })
+  e.clock.advance(61 * 60_000)
+  const seq = e.store.seq()
+  for (const body of [
+    sheet(c),
+    { claim_id: c, status: 'blocked', summary: '卡住', missing: '资料', tried: '查找' },
+  ]) {
+    const result = await report(e, 1, id, body)
+    expect([result.status, code(result), e.store.seq() === seq]).toEqual([
+      403,
+      'readonly_task',
+      true,
+    ])
+  }
+})
+
+test('带外部内容的原任务派生的审查仍带标记，原交单人不能接手审查', async () => {
+  const e = await setup()
+  const { id } = await e.create({ readonly: true })
+  const c = (await claim(e, FR, id)).body.data.claim.claim_id
+  const sub = (await report(e, FR, id, sheet(c))).body.data.submission.submission_id
+  const review = generateTaskId(e.clock())
+  const target = { task: id, submission_id: sub }
+  const draft = hubTaskCreated(review, {
+    workspace: WS,
+    goal: '审查结果',
+    deliverable: pinnedGeneral,
+    role: 'fr2',
+    rule: 'audit',
+    open: 'review',
+    cond: '0123456789abcdef',
+    review_of: target,
+    mark: {
+      target: 'review_task',
+      reviewed: {
+        task: id,
+        task_external: e.store.taskObservation(id)?.external != null,
+        submission_external: false,
+      },
+    },
+    policyVersion: policyVersion([]),
+  })
+  must(
+    e.store.appendMany(
+      [
+        draft,
+        {
+          type: 'automation.fired',
+          workspace: WS,
+          payload: {
+            role: 'fr2',
+            rule: 'audit',
+            day: '2026-10-24',
+            trigger: 'delivered',
+            target,
+            outcome: 'opened',
+            task: review,
+          },
+        },
+      ],
+      { actor: 'hub' },
+    ),
+  )
+  expect(markOf(e, review, 'task.created')?.via).toEqual([`task:${id}`])
+  const seq = e.store.seq()
+  const r = await handoff(e, review, { mode: 'reassign', to: 'fr', seen_claim_id: null })
+  expect([r.status, code(r), e.store.seq() === seq]).toEqual([403, 'review_conflict', true])
+  expect((await claim(e, FR2, review)).status).toBe(200)
 })

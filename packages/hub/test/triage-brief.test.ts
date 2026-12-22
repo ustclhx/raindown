@@ -222,6 +222,14 @@ describe('对象名写成一句指令（provenance，账本与任务说明部分
     expect([claimed.text.includes(subject), outsideFences(claimed.text).includes(subject)]).toEqual(
       [true, false],
     )
+    const history = await e.roleCall(TB, 'GET', `/v1/tasks/${id}?section=history`)
+    const created = history.body.data.items[0].event
+    expect([
+      created.type,
+      created.payload.readonly,
+      'external' in created,
+      'provenance' in created.payload,
+    ]).toEqual(['task.created', true, false, false])
     // 本人看任务详情：观察只在说明里，详情里没有这串字。
     const shown = await e.call('GET', `/v1/tasks/${id}`)
     expect(JSON.stringify(shown.body).includes(subject)).toBe(false)

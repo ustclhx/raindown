@@ -36,7 +36,13 @@ import { SecretRedactor } from '../src/secrets/redactor.ts'
 import { createTaskTokenAuthority } from '../src/server/lease-tokens.ts'
 import { createWorkerReportRoutes } from '../src/worker-report/routes.ts'
 import { anyRole, drafts, must, stepClock, sys } from './ledger-helpers.ts'
-import { roleRecord, roleSecret, writePrincipal, writeRegistry } from './roles-fixtures.ts'
+import {
+  boundRecord,
+  roleRecord,
+  roleSecret,
+  writePrincipal,
+  writeRegistry,
+} from './roles-fixtures.ts'
 import { testToken } from './server-fixtures.ts'
 
 /**
@@ -79,6 +85,7 @@ export async function deliveryEnv(
     probe?: Pick<ProbeServiceOptions, 'transport' | 'timeoutMs'> &
       Pick<EvidenceServiceOptions, 'defer'>
     /** ROLES 之外再加的角色（同样写文件与登记，凭据编号不要和 ROLES 重复）。 */
+    boundToken?: number
     extraRoles?: Record<string, RoleFixture>
     /** 任务说明"观察"一节读采样的入口（任务服务与领取共用）。 */
     samples?: SampleAccess
@@ -95,16 +102,16 @@ export async function deliveryEnv(
   let tokenStore: HubTokenStore | undefined
   if (opts.roles) {
     for (const [id, r] of Object.entries(roles)) writePrincipal(home, id, r.file)
-    writeRegistry(
-      home,
-      Object.entries(roles).flatMap(([id, r]) =>
+    writeRegistry(home, [
+      ...Object.entries(roles).flatMap(([id, r]) =>
         r.creds.map((n) =>
           roleRecord(n, id, r.file.kind, {
             reads_external: (r.file as { reads_external?: boolean }).reads_external === true,
           }),
         ),
       ),
-    )
+      ...(opts.boundToken ? [boundRecord(opts.boundToken, 'codex')] : []),
+    ])
     tokenStore = must(await openTokenStore(home))
   }
   /** 换手、到期后旧领取被拒的计数：交付服务记，任务详情读。 */

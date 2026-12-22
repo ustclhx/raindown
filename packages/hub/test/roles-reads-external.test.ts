@@ -8,6 +8,8 @@ import { parse } from 'yaml'
 import { hubTokensPath, type RunningHub, runHub } from '../src/index.ts'
 import { callMsg, type RpcDoc, startEntryHub } from './mcp-entry-fixtures.ts'
 import {
+  boundRecord,
+  boundSecret,
   cleanRoots,
   commitPrincipals,
   credId,
@@ -57,6 +59,7 @@ async function seeded() {
   writePrincipal(home, 'fr', { name: '读外部', kind: 'automated', reads_external: true })
   writePrincipal(home, 'bb', { name: '新角色', kind: 'automated' })
   writeRegistry(home, [
+    boundRecord(9, 'codex'),
     roleRecord(AA, 'aa', 'automated'),
     roleRecord(FR, 'fr', 'automated', { reads_external: true }),
   ])
@@ -77,11 +80,15 @@ async function start(home: string) {
   hub = started.data
   const userToken = readFileSync(raindownPaths(home).hubToken, 'utf8').trim()
   const url = hub.url
-  const call = async (path: string, o: { token?: string; body?: unknown } = {}): Promise<Reply> => {
+  const call = async (
+    path: string,
+    o: { actor?: string; token?: string; body?: unknown } = {},
+  ): Promise<Reply> => {
     const res = await fetch(`${url}${path}`, {
       method: o.body === undefined ? 'GET' : 'POST',
       headers: {
         Authorization: `Bearer ${o.token ?? userToken}`,
+        ...(o.actor ? { 'X-Raindown-Actor': o.actor } : {}),
         'Content-Type': 'application/json',
       },
       ...(o.body === undefined ? {} : { body: JSON.stringify(o.body) }),
@@ -215,6 +222,10 @@ describe('手改文件（D11）', () => {
     expect(status.body.data.role_conflicts).toEqual([
       { role: 'aa', file: 'config/principals/aa.yaml', field: 'reads_external' },
     ])
+    for (const opts of [{ actor: 'claude' }, { token: boundSecret(9) }]) {
+      const other = await call('/v1/hub/status', opts)
+      expect([other.status, 'role_conflicts' in other.body.data]).toEqual([200, false])
+    }
     // fr 改成普通角色（去掉字段）同样不能用。
     handEdit(home, 'fr', { reads_external: false })
     expect(await binding(FR)).toBe(403)

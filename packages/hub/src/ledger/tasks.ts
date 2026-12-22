@@ -1756,6 +1756,12 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       const base = { task_id: id, workspace: task.workspace }
       // 交付任务（D7）：同一批写回复与解除卡住，任务直接回到进行中，领取不变，不重新排队、不经节点。
       if (task.contract.kind === 'delivery') {
+        // 外部问题的选项不是本人写的。只记选中第几项，避免把标签变成可信的本人回复。
+        const choice = task.blocked?.question?.options.findIndex((o) => o.label === text) ?? -1
+        const answer =
+          choice >= 0 && ledger.taskObservation(id)?.external != null
+            ? `我选择上一个问题的第 ${choice + 1} 项`
+            : text
         const written = ledger.appendMany(
           [
             {
@@ -1765,7 +1771,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
                 reply_id: replyId,
                 kind,
                 via: opts.via ?? 'cli',
-                ...(text === undefined ? {} : { text }),
+                ...(answer === undefined ? {} : { text: answer }),
               },
             },
             { ...base, type: 'task.unblocked', payload: { reply_id: replyId } },

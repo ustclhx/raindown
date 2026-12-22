@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   DATA_FIELD_HINT,
@@ -11,15 +11,19 @@ import {
   TRUSTED_TEXT_EVENT_TYPES,
 } from '@raindown/core'
 import { z } from 'zod'
+import { briefContext } from '../src/briefs/index.ts'
 import { toOutbound } from '../src/channels/render.ts'
+import { listOpenItems } from '../src/channels/telegram/commands.ts'
 import { deliveryEnv, type Env, WS } from './delivery-fixtures.ts'
+import { callMsg, startEntryHub, toolDoc } from './mcp-entry-fixtures.ts'
+import { boundSecret, cleanRoots, roleRecord, roleSecret } from './roles-fixtures.ts'
 import { sseReader, testToken } from './server-fixtures.ts'
 
 /**
  * 外部内容的出口守卫（add-observations-and-triage D12、5.2；provenance "外部内容只有一个出口"
  * "从历史和事件流绕""新接口没声明""去掉一处出口调用"，role-visibility "角色看到的历史经过净化"）。
  *
- * 1. 清单：`ENDPOINTS` 里响应模式带自由文字（没有枚举、格式、正则限制的字符串）的接口，每个都要在
+ * 1. 清单：`ENDPOINTS` 里的全部接口，每个都要在
  *    `DECLARED` 里声明"走出口"或"不含外部自由文字"；新接口没声明、或清单里有不存在的接口都失败。
  *    带来源标记的事件类型同样要在 `EXTERNAL_TEXT_EVENT_TYPES` 或 `TRUSTED_TEXT_EVENT_TYPES` 里。
  * 2. 逐出口验收：能读外部内容的角色 fr 在只读任务上提问，问题、选项、摘要里都有标记串 `MARK`；
@@ -50,6 +54,13 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'inbox-act': { exit: '返回的条目过 exitInboxItem' },
   'policy-check': { no_external_text: '策略判定：规则写的说明' },
   health: config,
+  'hub-rebuild': userOnly,
+  'role-trials-show': userOnly,
+  'telegram-unlink': userOnly,
+  'tasks-unsubscribe': managed,
+  'nodes-isolation-notice': managed,
+  mcp: { exit: '网络入口复用角色接口，验证外层与诊断记录' },
+  'mcp-stream': { no_external_text: '不支持订阅' },
   'hub-status': config,
   'hub-tokens-issue': config,
   'hub-tokens-list': config,
@@ -90,7 +101,7 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'leases-renew': managed,
   'leases-complete': managed,
   'briefs-update': { no_external_text: '项目简报：本人与主管写的文字' },
-  'briefs-context': { no_external_text: '项目简报：本人与主管写的文字，任务只给编号与状态' },
+  'briefs-context': { exit: '项目简报里的收件箱标题' },
   'supervisor-ask': managed,
   'supervisor-patrol-report': managed,
   'task-proposals-create': managed,
@@ -100,44 +111,31 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'leases-ack-reply': managed,
 }
 
-/** JSON Schema 里有没有自由文字：没有枚举、常量、正则、格式限制的字符串。 */
-function hasFreeText(schema: unknown): boolean {
-  const seen = new Set<unknown>()
-  const walk = (n: unknown): boolean => {
-    if (n === null || typeof n !== 'object' || seen.has(n)) return false
-    seen.add(n)
-    const node = n as Record<string, unknown>
-    const types = Array.isArray(node.type) ? node.type : [node.type]
-    if (
-      types.includes('string') &&
-      node.enum === undefined &&
-      node.const === undefined &&
-      node.pattern === undefined &&
-      node.format === undefined
-    )
-      return true
-    return Object.values(node).some((v) => (Array.isArray(v) ? v.some(walk) : walk(v)))
-  }
-  return walk(schema)
+// 声明走出口的接口还必须关联一个实际运行的验收用例，避免只填一句说明。
+const checked = new Set<string>()
+function exitTest(
+  names: readonly (keyof typeof ENDPOINTS)[],
+  title: string,
+  run: () => void | Promise<void>,
+) {
+  for (const name of names) checked.add(name)
+  test(title, run)
 }
 
-const responseSchema = (def: unknown): z.ZodType | undefined =>
-  (def as { response?: z.ZodType }).response
-
+// 无响应模式的网络入口、开放字段和带正则的字符串也可能返回原文，所有接口都要登记。
 /** 清单核对：返回要报的问题（空数组为通过）。 */
 export function exitListProblems(
   endpoints: Readonly<Record<string, unknown>>,
   declared: Readonly<Record<string, Declaration>>,
 ): string[] {
   const problems: string[] = []
-  for (const [name, def] of Object.entries(endpoints)) {
-    const schema = responseSchema(def)
-    if (schema === undefined) continue
-    const json = z.toJSONSchema(schema, { unrepresentable: 'any', io: 'output' })
-    if (hasFreeText(json) && !(name in declared))
+  for (const name of Object.keys(endpoints)) {
+    if (!Object.hasOwn(declared, name))
       problems.push(`接口 ${name} 返回自由文字：在出口清单里声明这个接口走出口或不含自由文字`)
   }
-  for (const name of Object.keys(declared)) {
+  for (const [name, entry] of Object.entries(declared)) {
+    if ('exit' in entry && !checked.has(name))
+      problems.push(`接口 ${name} 声明走出口，请用 exitTest 登记实际验收用例`)
     if (!(name in endpoints)) problems.push(`出口清单里的 ${name} 不是现有接口：删掉这一行`)
   }
   return problems
@@ -157,6 +155,9 @@ describe('出口清单', () => {
         response: z.object({ note: z.string() }),
       },
     }
+    expect(
+      exitListProblems(withNew, { ...DECLARED, 'fixture-new-text': { exit: '只有声明' } }),
+    ).toEqual(['接口 fixture-new-text 声明走出口，请用 exitTest 登记实际验收用例'])
     const problems = exitListProblems(withNew, DECLARED)
     expect(problems).toEqual([
       '接口 fixture-new-text 返回自由文字：在出口清单里声明这个接口走出口或不含自由文字',
@@ -187,10 +188,12 @@ afterEach(() => {
 /** 外读角色 fr（凭据 6）与另一个外读角色 fr2（凭据 7）；bot2（凭据 3）是不能读外部内容的普通角色。 */
 const FR = 6
 const BOT2 = 3
+const boundToken = 9
 
 async function setup() {
   const e = await deliveryEnv({
     roles: true,
+    boundToken,
     reactor: true,
     extraRoles: {
       fr: {
@@ -235,14 +238,28 @@ async function externalQuestion(e: Env) {
 
 /** 本人建一张只读任务，fr 领取后交结果单：结果单带标记，任务停在等签收。 */
 async function externalSubmission(e: Env) {
-  const task = await e.create({ readonly: true })
+  writeFileSync(
+    join(e.home, 'config', 'deliverables', 'with-link.yaml'),
+    `title: 附证据
+fields:
+  - name: output
+    label: 结果
+    type: text
+  - name: link
+    label: 证据
+    type: evidence
+checks:
+  - checker: human_confirm
+`,
+  )
+  const task = await e.create({ readonly: true, deliverable: 'with-link' })
   const claimed = await e.roleCall(FR, 'POST', `/v1/tasks/${task.id}/claim`, {})
   const claimId = claimed.body.data.claim.claim_id as string
   const sent = await e.roleCall(FR, 'POST', `/v1/tasks/${task.id}/report`, {
     claim_id: claimId,
     status: 'ready',
     summary: `结论 ${MARK}`,
-    fields: { output: `正文 ${MARK}` },
+    fields: { output: `正文 ${MARK}`, link: [`path:docs/${MARK}.md`] },
   })
   if (sent.status !== 200) throw new Error(`fr 交结果失败：${sent.body.error?.code}`)
   return task
@@ -265,11 +282,11 @@ const exited = (r: { status: number; text: string }) => ({
 /** 各种无资格的非角色读者。 */
 async function readers(e: Env) {
   const wake = await e.wakeToken('instruction')
-  const binding = await e.managedLease()
+
   return {
     degraded: { 'X-Raindown-Actor': 'claude' },
     supervisor: { Authorization: `Bearer ${wake.token}` },
-    binding: { Authorization: `Bearer ${binding.token}` },
+    binding: { Authorization: `Bearer ${boundSecret(boundToken)}` },
   } as Record<string, Record<string, string>>
 }
 
@@ -278,109 +295,162 @@ const outsideFences = (text: string) =>
   text.replace(/⟦外部内容 (RD-[0-9a-f]{16})⟧[\s\S]*?⟦\/外部内容 \1⟧/g, '')
 
 describe('任务详情、分段与列表（降级身份、普通绑定、主管）', () => {
-  test('详情、events 与 summary 分段、列表：无资格读者只见固定提示，本人看得到原文', async () => {
-    const e = await setup()
-    const { task } = await externalQuestion(e)
-    const sheet = await externalSubmission(e)
-    const who = await readers(e)
-    const paths = [
-      `/v1/tasks/${task.id}`,
-      `/v1/tasks/${sheet.id}`,
-      `/v1/tasks/${task.id}?section=events`,
-      `/v1/tasks/${task.id}?section=summary`,
-      `/v1/tasks?workspace=${encodeURIComponent(WS)}`,
-    ]
-    for (const path of paths) {
-      expect(exited(await raw(e, path, {}))).toMatchObject({ status: 200, leaked: true })
-      for (const [name, headers] of Object.entries(who)) {
-        const r = exited(await raw(e, path, headers))
-        // 普通绑定读不到别的任务时（403/404）也算没漏；读到了就必须是固定提示。
-        expect({ name, path, ...r, placeholder: r.status === 200 ? r.placeholder : true }).toEqual({
-          name,
-          path,
-          status: r.status,
-          leaked: false,
-          placeholder: true,
-        })
+  exitTest(
+    ['tasks-list', 'tasks-show'],
+    '详情、events 与 summary 分段、列表：无资格读者只见固定提示，本人看得到原文',
+    async () => {
+      const e = await setup()
+      const { task } = await externalQuestion(e)
+      const sheet = await externalSubmission(e)
+      const history = await e.roleCall(BOT2, 'GET', `/v1/tasks/${sheet.id}?section=history`)
+      expect(exited(history)).toEqual({ status: 200, leaked: false, placeholder: true })
+      const own = await e.roleCall(FR, 'GET', `/v1/tasks/${sheet.id}?section=history`)
+      expect([
+        own.text.includes(`docs/${MARK}.md`),
+        outsideFences(own.text).includes(MARK),
+      ]).toEqual([true, false])
+      const who = await readers(e)
+      const paths = [
+        `/v1/tasks/${task.id}`,
+        `/v1/tasks/${sheet.id}`,
+        `/v1/tasks/${task.id}?section=events`,
+        `/v1/tasks/${task.id}?section=summary`,
+        `/v1/tasks?workspace=${encodeURIComponent(WS)}`,
+      ]
+      for (const path of paths) {
+        expect(exited(await raw(e, path, {}))).toMatchObject({ status: 200, leaked: true })
+        for (const [name, headers] of Object.entries(who)) {
+          const r = exited(await raw(e, path, headers))
+          expect({ name, path, ...r }).toEqual({
+            name,
+            path,
+            status: 200,
+            leaked: false,
+            placeholder: true,
+          })
+        }
       }
-    }
-  })
+    },
+  )
 })
 
 describe('事件（单条、补发、实时，含派生的收件箱事件）', () => {
-  test('主管与降级身份读单条事件、事件流补发和实时推送都只见固定提示；本人看得到原文', async () => {
-    const e = await setup()
-    const { task } = await externalQuestion(e)
-    const events = e.store.eventsAfter(0, undefined, 10_000)
-    const blocked = events.find((x) => x.type === 'task.blocked' && x.task_id === task.id)
-    const item = events.find((x) => x.type === 'inbox.item_created' && x.task_id === task.id)
-    const marked = [blocked?.seq, item?.seq].map(Number)
-    expect(marked.every((s) => s > 0)).toBe(true)
-    const who = await readers(e)
-    for (const seq of marked) {
-      expect(exited(await raw(e, `/v1/events/${seq}`, {}))).toMatchObject({ leaked: true })
-      const r = exited(await raw(e, `/v1/events/${seq}`, who.supervisor as Record<string, string>))
-      expect(r).toEqual({ status: 200, leaked: false, placeholder: true })
-    }
+  exitTest(
+    ['events', 'events-get'],
+    '主管与降级身份读单条事件、事件流补发和实时推送都只见固定提示；本人看得到原文',
+    async () => {
+      const e = await setup()
+      const { task } = await externalQuestion(e)
+      const events = e.store.eventsAfter(0, undefined, 10_000)
+      const blocked = events.find((x) => x.type === 'task.blocked' && x.task_id === task.id)
+      const item = events.find((x) => x.type === 'inbox.item_created' && x.task_id === task.id)
+      const marked = [blocked?.seq, item?.seq].map(Number)
+      expect(marked.every((s) => s > 0)).toBe(true)
+      const who = await readers(e)
+      for (const seq of marked) {
+        expect(exited(await raw(e, `/v1/events/${seq}`, {}))).toMatchObject({ leaked: true })
+        const r = exited(
+          await raw(e, `/v1/events/${seq}`, who.supervisor as Record<string, string>),
+        )
+        expect(r).toEqual({ status: 200, leaked: false, placeholder: true })
+      }
 
-    // 事件流：补发到当前末尾，再写一条新的带标记提问看实时推送。
-    for (const headers of [who.supervisor, who.degraded] as Record<string, string>[]) {
-      const res = await e.app.request('/v1/events?after=0', {
-        headers: { Authorization: `Bearer ${testToken}`, ...headers },
-      })
-      expect(res.status).toBe(200)
-      const stream = sseReader(res)
-      let replay = ''
-      const end = e.store.seq()
-      while (!replay.includes(`id: ${end}\n`)) replay += `${await stream.next()}\n`
-      expect([replay.includes(MARK), replay.includes(EXTERNAL_PLACEHOLDER)]).toEqual([false, true])
-      const live = await externalQuestion(e)
-      const liveEnd = e.store.seq()
-      let pushed = ''
-      while (!pushed.includes(`id: ${liveEnd}\n`)) pushed += `${await stream.next()}\n`
-      expect(pushed.includes(live.task.id)).toBe(true)
-      expect([pushed.includes(MARK), pushed.includes(EXTERNAL_PLACEHOLDER)]).toEqual([false, true])
-      await stream.cancel()
-    }
-  })
+      for (const headers of [
+        who.binding,
+        who.degraded,
+        { Authorization: `Bearer ${roleSecret(BOT2)}` },
+      ]) {
+        const denied = await raw(e, `/v1/events/${marked[0]}`, headers ?? {})
+        expect([denied.status, denied.text.includes(MARK)]).toEqual([403, false])
+      }
+      for (const path of ['/v1/events', '/v1/inbox']) {
+        const denied = await e.roleCall(BOT2, 'GET', path)
+        expect([denied.status, denied.text.includes(MARK)]).toEqual([403, false])
+      }
+      // 事件流：补发到当前末尾，再写一条新的带标记提问看实时推送。
+      for (const headers of [who.supervisor, who.degraded, who.binding] as Record<
+        string,
+        string
+      >[]) {
+        const res = await e.app.request('/v1/events?after=0', {
+          headers: { Authorization: `Bearer ${testToken}`, ...headers },
+        })
+        expect(res.status).toBe(200)
+        const stream = sseReader(res)
+        let replay = ''
+        const end = e.store.seq()
+        while (!replay.includes(`id: ${end}\n`)) replay += `${await stream.next()}\n`
+        expect([replay.includes(MARK), replay.includes(EXTERNAL_PLACEHOLDER)]).toEqual([
+          false,
+          true,
+        ])
+        const live = await externalQuestion(e)
+        const liveEnd = e.store.seq()
+        let pushed = ''
+        while (!pushed.includes(`id: ${liveEnd}\n`)) pushed += `${await stream.next()}\n`
+        expect(pushed.includes(live.task.id)).toBe(true)
+        expect([pushed.includes(MARK), pushed.includes(EXTERNAL_PLACEHOLDER)]).toEqual([
+          false,
+          true,
+        ])
+        await stream.cancel()
+      }
+    },
+  )
 })
 
 describe('收件箱条目、选项与推送', () => {
-  test('条目列表与操作返回：无资格读者只见固定提示（选项互不相同）；推送同样；本人看得到原文', async () => {
-    const e = await setup()
-    const { task } = await externalQuestion(e)
-    const who = await readers(e)
-    expect(exited(await raw(e, '/v1/inbox', {}))).toMatchObject({ leaked: true })
-    for (const headers of [who.degraded, who.supervisor] as Record<string, string>[]) {
-      const r = await raw(e, '/v1/inbox', headers)
-      expect(exited(r)).toEqual({ status: 200, leaked: false, placeholder: true })
-      const listed = JSON.parse(r.text).data.items.find(
-        (i: { task_id: string }) => i.task_id === task.id,
-      )
-      expect(new Set(listed.options).size).toBe(listed.options.length)
-    }
-    // 推送：渠道按无资格读者处理。
-    const item = e.store.listInboxItems({ task_id: task.id, state: 'open' })[0]
-    if (!item) throw new Error('没有条目')
-    const out = JSON.stringify(toOutbound(item, { ledger: e.store, snippetMax: 500 }))
-    expect([out.includes(MARK), out.includes(EXTERNAL_PLACEHOLDER)]).toEqual([false, true])
-    // 操作返回的条目：非本人只能忽略自己建的条目，这一条拿不到（被拒也不带原文）；出口调用另由源码核对。
-    const acted = await e.app.request(`/v1/inbox/${item.id}/act`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${testToken}`,
-        'X-Raindown-Actor': 'claude',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ action: 'dismiss' }),
-    })
-    const actedText = await acted.text()
-    expect(exited({ status: acted.status, text: actedText })).toEqual({
-      status: 403,
-      leaked: false,
-      placeholder: false,
-    })
-  })
+  exitTest(
+    ['inbox-list', 'briefs-context'],
+    '条目列表与操作返回：无资格读者只见固定提示（选项互不相同）；推送同样；本人看得到原文',
+    async () => {
+      const e = await setup()
+      const { task } = await externalQuestion(e)
+      const who = await readers(e)
+      expect(exited(await raw(e, '/v1/inbox', {}))).toMatchObject({ leaked: true })
+      for (const headers of [who.degraded, who.supervisor, who.binding] as Record<
+        string,
+        string
+      >[]) {
+        const r = await raw(e, '/v1/inbox', headers)
+        expect(exited(r)).toEqual({ status: 200, leaked: false, placeholder: true })
+        const listed = JSON.parse(r.text).data.items.find(
+          (i: { task_id: string }) => i.task_id === task.id,
+        )
+        expect(new Set(listed.options).size).toBe(listed.options.length)
+      }
+      // 推送：渠道按无资格读者处理。
+      const item = e.store.listInboxItems({ task_id: task.id, state: 'open' })[0]
+      if (!item) throw new Error('没有条目')
+      expect(
+        briefContext(e.store, WS).inbox.some((i) => i.title.includes(EXTERNAL_PLACEHOLDER)),
+      ).toBe(true)
+      const push = toOutbound(item, { ledger: e.store, snippetMax: 500 })
+      expect([
+        push.options === undefined,
+        push.text.includes('任务页'),
+        listOpenItems(e.store).includes(EXTERNAL_PLACEHOLDER),
+      ]).toEqual([true, true, true])
+      const out = JSON.stringify(push)
+      expect([out.includes(MARK), out.includes(EXTERNAL_PLACEHOLDER)]).toEqual([false, true])
+      // 操作返回的条目：非本人只能忽略自己建的条目，这一条拿不到（被拒也不带原文）；出口调用另由源码核对。
+      const acted = await e.app.request(`/v1/inbox/${item.id}/act`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${testToken}`,
+          'X-Raindown-Actor': 'claude',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ action: 'dismiss' }),
+      })
+      const actedText = await acted.text()
+      expect(exited({ status: acted.status, text: actedText })).toEqual({
+        status: 403,
+        leaked: false,
+        placeholder: false,
+      })
+    },
+  )
 })
 
 describe('角色读任务说明与历史（role-visibility "角色看到的历史经过净化"）', () => {
@@ -428,42 +498,172 @@ describe('错误细节与回执', () => {
     expect([bad.status, bad.text.includes(MARK)]).toEqual([400, false])
   })
 
-  test('重复提交的原回执：只有白名单字段、没有原结果单；别人拿同一领取交不到回执', async () => {
-    const e = await setup()
-    const task = await e.create({ readonly: true })
-    const claimed = await e.roleCall(FR, 'POST', `/v1/tasks/${task.id}/claim`, {})
-    const claimId = claimed.body.data.claim.claim_id as string
-    const sheet = {
-      claim_id: claimId,
-      status: 'ready',
-      summary: `结论 ${MARK}`,
-      fields: { output: `正文 ${MARK}` },
-      idempotency_key: 'k-1',
-    }
-    const once = await e.roleCall(FR, 'POST', `/v1/tasks/${task.id}/report`, sheet)
-    const twice = await e.roleCall(FR, 'POST', `/v1/tasks/${task.id}/report`, sheet)
-    expect([once.status, twice.status, twice.body.data.submission.duplicate]).toEqual([
-      200,
-      200,
-      true,
-    ])
-    for (const r of [once, twice]) {
-      const keys = Object.keys(r.body.data.submission)
-      expect(keys.every((k) => (RECEIPT_FIELDS as readonly string[]).includes(k))).toBe(true)
-      expect(r.text.includes(MARK)).toBe(false)
-    }
-    const other = await e.roleCall(BOT2, 'POST', `/v1/tasks/${task.id}/report`, sheet)
-    expect([other.status === 200, other.text.includes(MARK)]).toEqual([false, false])
-  })
+  exitTest(
+    ['tasks-report'],
+    '重复提交的原回执：只有白名单字段、没有原结果单；别人拿同一领取交不到回执',
+    async () => {
+      const e = await setup()
+      const task = await e.create({ readonly: true })
+      const claimed = await e.roleCall(FR, 'POST', `/v1/tasks/${task.id}/claim`, {})
+      const claimId = claimed.body.data.claim.claim_id as string
+      const sheet = {
+        claim_id: claimId,
+        status: 'ready',
+        summary: `结论 ${MARK}`,
+        fields: { output: `正文 ${MARK}` },
+        idempotency_key: 'k-1',
+      }
+      const once = await e.roleCall(FR, 'POST', `/v1/tasks/${task.id}/report`, sheet)
+      const twice = await e.roleCall(FR, 'POST', `/v1/tasks/${task.id}/report`, sheet)
+      expect([once.status, twice.status, twice.body.data.submission.duplicate]).toEqual([
+        200,
+        200,
+        true,
+      ])
+      for (const r of [once, twice]) {
+        const keys = Object.keys(r.body.data.submission)
+        expect(keys.every((k) => (RECEIPT_FIELDS as readonly string[]).includes(k))).toBe(true)
+        expect(r.text.includes(MARK)).toBe(false)
+      }
+      const other = await e.roleCall(BOT2, 'POST', `/v1/tasks/${task.id}/report`, sheet)
+      expect([other.status === 200, other.text.includes(MARK)]).toEqual([false, false])
+    },
+  )
 
-  test('源码核对：没有原文可注入的出口调用一处都不少', () => {
-    const src = (p: string) => readFileSync(join(import.meta.dir, '..', 'src', p), 'utf8')
-    const count = (text: string, call: string) => text.split(call).length - 1
-    expect({
-      ledgerRoutes: count(src('ledger/routes.ts'), 'exitTaskResult(c, ledger,'),
-      deliveryRoutes: count(src('delivery/routes.ts'), 'exitTaskResult(c, ledger,'),
-      receipts: count(src('delivery/service.ts'), 'exitReceipt(exitReaderOf(caller),'),
-      inboxRoutes: count(src('inbox/routes.ts'), 'exit(c, '),
-    }).toEqual({ ledgerRoutes: 3, deliveryRoutes: 2, receipts: 2, inboxRoutes: 2 })
+  exitTest(
+    [
+      'tasks-create',
+      'delivery-tasks-create',
+      'tasks-cancel',
+      'tasks-retry',
+      'tasks-claim',
+      'inbox-act',
+    ],
+    '源码核对：没有原文可注入的出口调用一处都不少',
+    () => {
+      const src = (p: string) => readFileSync(join(import.meta.dir, '..', 'src', p), 'utf8')
+      const count = (text: string, call: string) => text.split(call).length - 1
+      expect({
+        ledgerRoutes: count(src('ledger/routes.ts'), 'exitTaskResult(c, ledger,'),
+        deliveryRoutes: count(src('delivery/routes.ts'), 'exitTaskResult(c, ledger,'),
+        receipts: count(src('delivery/service.ts'), 'exitReceipt(exitReaderOf(caller),'),
+        inboxRoutes: count(src('inbox/routes.ts'), 'exit(c, '),
+      }).toEqual({ ledgerRoutes: 3, deliveryRoutes: 2, receipts: 2, inboxRoutes: 2 })
+    },
+  )
+})
+
+exitTest(
+  ['mcp'],
+  '网络入口外层、失败说明和诊断记录不带外部原文，外读者能在包裹里看到失败原因',
+  async () => {
+    const roots: string[] = []
+    const logs: string[] = []
+    const log = (...args: unknown[]) => logs.push(JSON.stringify(args))
+    const h = await startEntryHub(roots, {
+      hub: { logger: { info: log, warn: log } },
+      principals: {
+        aa: { name: '普通', kind: 'automated', can: ['task_create'] },
+        fr: { name: '外读', kind: 'automated', reads_external: true },
+      },
+      registry: [
+        roleRecord(2, 'aa', 'automated'),
+        roleRecord(FR, 'fr', 'automated', { reads_external: true }),
+      ],
+    })
+    try {
+      const tools = (await h.rpc({ jsonrpc: '2.0', id: 'tools', method: 'tools/list' })).json()
+        .result.tools
+      const creator = tools.find((t: { name: string }) => t.name === 'task_create')
+      expect([
+        tools.length,
+        !!creator,
+        JSON.stringify(creator?.inputSchema ?? {}).includes('readonly'),
+      ]).toEqual([7, true, false])
+      const created = await h.user('/v1/delivery-tasks', {
+        workspace: 'ws/demo',
+        goal: '复核',
+        readonly: true,
+      })
+      const id = created.body.data.task.id
+      const fr = { token: roleSecret(FR) }
+      const claim = toolDoc((await h.rpc(callMsg('task_claim', { id }), fr)).json())
+      const sent = await h.rpc(
+        callMsg('raindown_report', {
+          id,
+          claim_id: claim.body.data.claim.claim_id,
+          status: 'failed',
+          summary: MARK,
+          reason: MARK,
+        }),
+        fr,
+      )
+      expect(toolDoc(sent.json()).isError).toBe(false)
+      for (const args of [{ id }, { id, section: 'history' }]) {
+        const r = await h.rpc(callMsg('task_show', args))
+        expect([
+          toolDoc(r.json()).isError,
+          r.text.includes(MARK),
+          r.text.includes(EXTERNAL_PLACEHOLDER),
+        ]).toEqual([false, false, true])
+        const ok = await h.rpc(callMsg('task_show', args), fr)
+        expect([ok.text.includes(MARK), outsideFences(ok.text).includes(MARK)]).toEqual([
+          true,
+          false,
+        ])
+      }
+      expect(JSON.stringify([h.traces, logs]).includes(MARK)).toBe(false)
+    } finally {
+      await h.hub.stop()
+      cleanRoots(roots)
+    }
+  },
+)
+
+test('大量引号、反斜线和制表符转义后，历史每页仍前进且能还原净化后的原文', async () => {
+  const e = await setup()
+  writeFileSync(
+    join(e.home, 'config', 'deliverables', 'long-text.yaml'),
+    `title: 长文
+fields:
+  - name: output
+    label: 结果
+    type: text
+    max_length: 4000
+checks:
+  - checker: human_confirm
+`,
+  )
+  const { id } = await e.create({ readonly: true, deliverable: 'long-text' })
+  const path = `/v1/tasks/${id}`
+  const claim = await e.roleCall(FR, 'POST', `${path}/claim`, {})
+  const content = `开头${'"\\\t'.repeat(1100)}结尾`
+  const sent = await e.roleCall(FR, 'POST', `${path}/report`, {
+    claim_id: claim.body.data.claim.claim_id,
+    status: 'ready',
+    summary: MARK,
+    fields: { output: `${content}\u202e` },
   })
+  expect(sent.status).toBe(200)
+  let query = '?section=history'
+  let restored = ''
+  const cursors = new Set<string>()
+  while (query) {
+    expect(cursors.has(query)).toBe(false)
+    cursors.add(query)
+    const r = await e.roleCall(FR, 'GET', path + query)
+    expect(r.status).toBe(200)
+    const page = r.body.data
+    expect(Buffer.byteLength(JSON.stringify(page)) <= 8192 && page.items.length > 0).toBe(true)
+    for (const item of page.items) {
+      if (!item.ref?.includes('fields.output')) continue
+      const part = /^⟦外部内容 (RD-[0-9a-f]{16})⟧([\s\S]*)⟦\/外部内容 \1⟧$/.exec(item.data)?.[2]
+      if (!part) throw new Error('原文片缺少配对标记')
+      restored += part
+    }
+    query = page.next
+      ? `?section=history&until_seq=${page.until_seq}&seq=${page.next.seq}&part=${page.next.part}`
+      : ''
+  }
+  expect([cursors.size > 1, restored === content]).toEqual([true, true])
 })

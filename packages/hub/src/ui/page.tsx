@@ -11,6 +11,7 @@ import type { Child, FC } from 'hono/jsx'
 
 /** 页面上的一个条目：正文与输出片段已在路由中脱敏。 */
 export interface UiItem {
+  external?: boolean
   item: InboxItemView
   title: string
   body: string
@@ -211,7 +212,15 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
       data-state="open"
     >
       <Meta entry={entry} now={now} />
-      <h3 class="title">{entry.title}</h3>
+      <h3 class="title">
+        {entry.external && item.task_id ? (
+          <a href={`/ui/tasks/${encodeURIComponent(item.task_id)}`}>
+            含外部内容，去任务页查看并回复（{item.task_id}）
+          </a>
+        ) : (
+          entry.title
+        )}
+      </h3>
       {body ? (
         <div class={entry.pick ? 'body pick-body' : 'body'}>
           {entry.pick ? <PickBody body={body} pick={entry.pick} /> : body}

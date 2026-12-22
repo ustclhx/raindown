@@ -305,6 +305,7 @@ describe('简报的中枢数据', () => {
     const ledger = {
       openTasks: () => [],
       listInboxItems: () => [],
+      inboxItemProvenance: () => null,
       recentEvents: () => events,
     }
     const ctx = briefContext(ledger, WS)
