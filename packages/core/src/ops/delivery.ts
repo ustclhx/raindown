@@ -343,7 +343,7 @@ const CHECK_OUTCOME_LABEL: Record<CheckResult['outcome'], string> = {
   pass: '通过',
   fail: '不通过',
   needs_human: '需要人看',
-  pending: '中枢正在查',
+  pending: '提交时已安排检查',
 }
 
 /** 身份的显示：`user` 写"你本人"，`role:<标识>` 写"角色 <标识>"，其余原样。 */
@@ -461,6 +461,9 @@ function describeEvidence(
   const lines: string[] = []
   const e = delivery.evidence
   if (e) {
+    const source = delivery.deliverable.spec.checks.find((check) => check.checker === 'hub_probe')
+      ?.params.source
+    if (typeof source === 'string') lines.push(`中枢检查的是数据源 ${source} 登记的地址。`)
     const outcome = e.state === 'running' ? 'pending' : e.state
     lines.push(
       `中枢取证（结果单 ${e.submission_id}）：${evidenceOutcomeText({ outcome, code: e.code ?? null })}（第 ${e.attempt} 次）`,
@@ -470,6 +473,7 @@ function describeEvidence(
     )
     if (pending && outcome !== 'pass') {
       lines.push(
+        '    签收后任务就会完成，即使之后检查没通过也不会自动重开。',
         `    让中枢再查一次：raindown task evidence ${task.id}`,
         `    仍要签收：raindown task accept ${task.id} --submission-id ${e.submission_id} --accept-unverified --evidence-attempt ${e.attempt} --evidence-outcome ${outcome}`,
       )

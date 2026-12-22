@@ -109,7 +109,9 @@ export interface TaskPagesDeps {
 function evidenceAckOf(form: FormValues): EvidenceAck {
   const attempt = Number(formValue(form, '_evidence_attempt') ?? '')
   const raw = formValue(form, '_evidence_outcome')
-  const outcome = raw === 'pending' || raw === 'fail' || raw === 'unknown' ? raw : 'unknown'
+  if (raw !== 'pending' && raw !== 'fail' && raw !== 'unknown')
+    return { attempt: 0, outcome: 'unknown' }
+  const outcome = raw
   return { attempt: Number.isInteger(attempt) && attempt >= 1 ? attempt : 0, outcome }
 }
 

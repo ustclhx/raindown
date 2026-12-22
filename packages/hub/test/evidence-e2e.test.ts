@@ -232,6 +232,8 @@ describe('命令行入口', () => {
     await services?.evidence.idle()
     const show = await human('task', 'show', id)
     expect(show.text.includes(`中枢取证（结果单 ${submission}）：没通过（第 1 次）`)).toBe(true)
+    expect(show.text.includes('中枢正在查')).toBe(false)
+    expect(show.text.includes(`数据源 ${SOURCE} 登记的地址`)).toBe(true)
     const line = `raindown task accept ${id} --submission-id ${submission} --accept-unverified --evidence-attempt 1 --evidence-outcome fail`
     expect(show.text.includes(line)).toBe(true)
     const bare = await cli('task', 'accept', id, '--submission-id', submission)

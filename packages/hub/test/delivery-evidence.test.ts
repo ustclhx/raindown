@@ -370,6 +370,16 @@ describe('取证没通过时签收要另外确认（delivery-tasks，接口入�
     expect(ok.status).toBe(200)
   })
 
+  test('非标准状态码也要完成取证，允许下一次再查', async () => {
+    const { e, t } = await setup({ status: 700 })
+    const { task } = await verifyingProbe(e)
+    await e.evidence?.idle()
+    expect(finishedOf(e, task.id)[0]?.code).toBe('unreachable')
+    t.status(200)
+    expect((await e.post(`/ui/tasks/${task.id}/evidence`, {})).status).toBe(303)
+    expect(finishedOf(e, task.id)[1]?.outcome).toBe('pass')
+  })
+
   test('再查一次后通过：靶子恢复 200，再查一次记通过，不带确认签收成功', async () => {
     const { e, t } = await setup({ status: 503 })
     const { task, submissionId } = await verifyingProbe(e)
@@ -413,6 +423,8 @@ describe('任务页（task-board-web"取证没通过的签收"，网页入口）
     await e.evidence?.idle()
     const page = await e.get(`/ui/tasks/${task.id}`)
     const html = unescapeHtml(page.html)
+    expect(html.includes('中枢正在查')).toBe(false)
+    expect(html.includes(`数据源 ${SOURCE} 登记的地址`)).toBe(true)
     expect(html.includes('中枢自己查：没通过（第 1 次）')).toBe(true)
     expect(html.includes('中枢自己查的结果是没通过，我仍然签收')).toBe(true)
     expect(e.hidden(page.html, '_evidence_attempt')).toBe('1')
@@ -440,6 +452,27 @@ describe('任务页（task-board-web"取证没通过的签收"，网页入口）
     expect(ok.status).toBe(303)
     const done = unescapeHtml((await e.get(`/ui/tasks/${task.id}`)).html)
     expect(done.includes('签收时中枢取证：没通过（已确认）')).toBe(true)
+  })
+
+  test('没测成时必须明确确认状态，缺失或无效都不能代填', async () => {
+    const q = heldDefer()
+    const { e, t } = await setup({ defer: q.defer })
+    const { task, submissionId } = await verifyingProbe(e)
+    writeSource(e, SOURCE, t.url('/changed'))
+    q.runAll()
+    await e.evidence?.idle()
+    const before = e.eventCount()
+    const post = (state?: string) =>
+      e.post(`/ui/tasks/${task.id}/accept`, {
+        _submission: submissionId,
+        _evidence_ack: 'yes',
+        _evidence_attempt: '1',
+        ...(state ? { _evidence_outcome: state } : {}),
+      })
+    expect((await post()).status).toBe(400)
+    expect((await post('invalid')).status).toBe(400)
+    expect(e.eventCount()).toBe(before)
+    expect((await post('unknown')).status).toBe(303)
   })
 
   test('勾选时页面所见的状态已经变了：页面说明结果变了，不签收', async () => {

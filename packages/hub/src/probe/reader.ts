@@ -10,6 +10,7 @@
  *   是否命中与读了多少字节。
  * - 总超时 10 秒（含读响应体）；停机时由 `signal` 取消，结果为 `cancelled`，调用方不写它。
  */
+import { createSocket } from 'node:dgram'
 import {
   isNumericLoopbackHost,
   type ProbeOutcome,
@@ -31,7 +32,7 @@ export const PROBE_BODY_MAX_BYTES = 64 * 1024
 export interface ProbeReading {
   code: string
   outcome: ProbeOutcome
-  /** 对方回的状态码；没拿到响应（连不上、超时、本机原因）为 null。 */
+  /** 对方回的状态码；没有收到合法响应头时为 null。 */
   http_status: number | null
   duration_ms: number
   /** 是否命中期望文字；没登记 `expect_text` 或没读响应体时为 null。 */
@@ -53,6 +54,28 @@ export interface ReadProbeOptions {
   now?: () => number
   timeoutMs?: number
   transport?: ProbeTransport
+  hasRoute?: () => Promise<boolean>
+}
+
+// UDP connect 只让内核选路，不发送数据。用数字文档地址，不查域名。
+// Bun 在没有路时也可能回调成功，必须确认内核确实选出了源地址。
+function hasRouteTo(type: 'udp4' | 'udp6', address: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = createSocket(type)
+    const finish = (ok: boolean) => {
+      socket.close()
+      resolve(ok)
+    }
+    socket.once('error', () => finish(false))
+    socket.connect(9, address, (err?: Error) => {
+      const local = !err && socket.address().address
+      finish(!!local && local !== '0.0.0.0' && local !== '::')
+    })
+  })
+}
+
+async function hasRoute() {
+  return (await hasRouteTo('udp4', '192.0.2.1')) || (await hasRouteTo('udp6', '2001:db8::1'))
 }
 
 /** 系统错误码到结果码（address-probe"探测结果"）。本机网络不可用的码在隔离环境里实测采集（tasks 3.3）。 */
@@ -64,11 +87,13 @@ export function probeErrorCode(err: unknown): string {
   switch (code) {
     case 'ECONNREFUSED':
       return 'refused'
+    case 'DNS_ENOTFOUND':
     case 'ENOTFOUND':
       return 'dns_not_found'
     // 本机网络不可用：Linux 断网（容器 --network none）时域名解析报 EAI_AGAIN、连外网数字地址报 ENETUNREACH。
     case 'EAI_AGAIN':
     case 'ENETUNREACH':
+    case 'EADDRNOTAVAIL':
     case 'ENETDOWN':
       return 'local_network'
     case 'ECONNRESET':
@@ -133,17 +158,26 @@ export async function readProbe(
   const needle = probe.expect_text === undefined ? null : Buffer.from(probe.expect_text, 'utf8')
   type Outcome = ProbeReading | typeof PROBE_CANCELLED
   const send = o.transport ?? directRequest
-  return send<Outcome>({
+  let status: number | null = null
+  let bytes = 0
+  const failed = (code: string) => done(code, { http_status: status, bytes })
+  const result = await send<Outcome | 'check_host_route'>({
     url,
     method: 'GET',
     headers,
     timeoutMs: o.timeoutMs ?? PROBE_TIMEOUT_MS,
     signal: o.signal,
-    timeout: () => done('timeout'),
+    timeout: () => failed('timeout'),
     aborted: () => PROBE_CANCELLED,
-    error: (err) => done(probeErrorCode(err)),
+    error: (err) =>
+      (err as { code?: string } | null)?.code === 'EHOSTUNREACH'
+        ? 'check_host_route'
+        : failed(probeErrorCode(err)),
     response(res, finish) {
-      const status = res.statusCode ?? 0
+      const received = res.statusCode ?? 0
+      // 账本与采样只接受 100–599，非标准响应不能让取证一直停在正在查。
+      if (received < 100 || received > 599) return finish(done('unreachable'))
+      status = received
       if (!statusExpected(status, probe.expect_status)) {
         // 跳转不跟随：3xx 不在期望里就是 http_<码>。不读响应体。
         finish(done(`http_${status}`, { http_status: status }))
@@ -159,30 +193,34 @@ export async function readProbe(
         return
       }
       // 边读边数：只保留前 64 KiB 用于匹配，到上限立即结束（传输函数随之断开连接）。
-      const chunks: Buffer[] = []
-      let bytes = 0
+      const body = Buffer.allocUnsafe(PROBE_BODY_MAX_BYTES)
       const verdict = (matched: boolean) =>
         finish(done(matched ? 'ok' : 'text_missing', { http_status: status, matched, bytes }))
-      const found = () => Buffer.concat(chunks, bytes).includes(needle)
+      let complete = false
       res.on('data', (chunk: Buffer) => {
         const room = PROBE_BODY_MAX_BYTES - bytes
-        if (room <= 0) return
+        if (complete || room <= 0) return
         const part = chunk.length > room ? chunk.subarray(0, room) : chunk
-        chunks.push(part)
+        const start = Math.max(0, bytes - needle.length + 1)
+        part.copy(body, bytes)
         bytes += part.length
-        if (found()) {
-          chunks.length = 0
-          verdict(true)
-        } else if (bytes >= PROBE_BODY_MAX_BYTES) {
-          chunks.length = 0
-          verdict(false)
+        const matched = body.subarray(start, bytes).includes(needle)
+        if (matched || bytes >= PROBE_BODY_MAX_BYTES) {
+          complete = true
+          verdict(matched)
         }
       })
       res.on('end', () => {
-        const matched = found()
-        chunks.length = 0
-        verdict(matched)
+        if (!complete) verdict(false)
       })
     },
   })
+  if (result === PROBE_CANCELLED) return result
+  if (result !== 'check_host_route' && result.code !== 'dns_not_found') return result
+  // macOS 断网和域名不存在可能同报 ENOTFOUND。只在错误有歧义时查路由。
+  const online = await (o.hasRoute ?? hasRoute)()
+  if (o.signal?.aborted) return PROBE_CANCELLED
+  return failed(
+    online ? (result === 'check_host_route' ? 'unreachable' : 'dns_not_found') : 'local_network',
+  )
 }

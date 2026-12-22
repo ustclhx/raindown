@@ -626,10 +626,11 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
     },
     onStop: async () => {
       // 叫醒最先停（D11）：停订阅、丢弃待发、取消在途地址请求、整组结束在途命令，之后才停其余部分、关账本。
-      await wake?.stop()
+      const stoppingWake = wake?.stop()
       // 探测与取证：停订阅、取消在途请求（被取消的那次不写结果，D6、D22）。
       evidence?.stop()
       probes?.stop()
+      await stoppingWake
       await policiesService?.stop()
       await existingPr?.stop()
       await prWatcher?.stop()

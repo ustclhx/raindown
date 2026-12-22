@@ -619,7 +619,7 @@ const CheckLine: FC<{ result: CheckResult }> = ({ result }) => (
         {result.outcome === 'pass'
           ? '通过'
           : result.outcome === 'pending'
-            ? '中枢正在查'
+            ? '提交时已安排检查'
             : `不通过（${result.problems.map((p) => p.message).join('；')}）`}
       </>
     )}
@@ -733,6 +733,7 @@ const checkSentence = (ch: DeliverableSpec['checks'][number]): string => {
     ? CHECKERS[ch.checker as keyof typeof CHECKERS].phase
     : 'intake'
   const prompt = typeof ch.params.prompt === 'string' ? ch.params.prompt : ''
+  if (ch.checker === 'hub_probe') return `提交后：中枢检查数据源 ${ch.params.source} 登记的地址`
   if (ch.checker === 'required_fields') return '交的时候：必填项要填齐'
   if (ch.checker === 'human_confirm') return `验收时：要本人${prompt}`
   return `${when === 'review' ? '验收时' : '交的时候'}：${checkerLabel(ch.checker)}`
@@ -1167,7 +1168,8 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
                 <input type="hidden" name="_evidence_outcome" value={unverified.outcome} />
                 <label class="check" data-evidence-ack-box>
                   <input type="checkbox" name="_evidence_ack" value="yes" />
-                  中枢自己查的结果是{unverified.text}，我仍然签收
+                  中枢自己查的结果是{unverified.text}
+                  ，我仍然签收。签收后任务就会完成，即使之后检查没通过也不会自动重开。
                 </label>
               </>
             ) : null}

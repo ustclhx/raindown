@@ -246,6 +246,15 @@ describe('探测请求的做法', () => {
     expect(r.duration_ms).toBeGreaterThanOrEqual(90)
   })
 
+  test('收到部分正文后仍按总时限结束，记录已读字节和状态码', async () => {
+    const t = await target((_q, res) => {
+      res.writeHead(200)
+      res.write('x')
+    })
+    const r = await read({ url: t.url(), every_minutes: 5, expect_text: 'ok' }, { timeoutMs: 150 })
+    expect(r).toMatchObject({ code: 'timeout', http_status: 200, bytes: 1, matched: null })
+  })
+
   test('停机取消：结果是 cancelled，不是失败', async () => {
     const t = await target()
     t.hold()
@@ -282,6 +291,21 @@ describe('结果分类', () => {
       )
       expect(r.code).toBe('local_network')
       expect(r.outcome).toBe('unknown')
+    }
+  })
+
+  test('域名解析或主机不可达时用本机路由区分断网与对方失败', async () => {
+    for (const code of ['ENOTFOUND', 'DNS_ENOTFOUND', 'EHOSTUNREACH']) {
+      for (const online of [false, true]) {
+        const r = await read(
+          { url: 'http://example.invalid', every_minutes: 5 },
+          { transport: failing(code), hasRoute: async () => online },
+        )
+        expect(r.code).toBe(
+          !online ? 'local_network' : code === 'EHOSTUNREACH' ? 'unreachable' : 'dns_not_found',
+        )
+        expect(r.outcome).toBe(online ? 'fail' : 'unknown')
+      }
     }
   })
 

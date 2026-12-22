@@ -12,7 +12,7 @@ import {
 import { stringify } from 'yaml'
 import { observationsPath, openObservations } from '../src/data/observations.ts'
 import { openLedger, type RunningHub, runHub } from '../src/index.ts'
-import { startTarget } from './probe-target.ts'
+import { portReleased, startTarget } from './probe-target.ts'
 import { cleanRoots, roleHome, writePrincipal } from './roles-fixtures.ts'
 
 /**
@@ -212,5 +212,6 @@ test('探测段（第 3 节）：计划探测写下一条 fail，不产生任何
     ).toEqual([])
   } finally {
     await target.close()
+    expect(await portReleased(target.port)).toBe(true)
   }
 })
