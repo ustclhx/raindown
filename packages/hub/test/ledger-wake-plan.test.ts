@@ -79,6 +79,21 @@ describe('入队事件的叫醒计划：账本校验（D8"夹带与校验"）', 
         { actor: 'role:aa' },
       ),
     )
+    // 中枢写的重新排队带计划：放宽只给带 automation 的建单（add-observations-and-triage D14）。
+    expect(
+      rejected(
+        store,
+        [
+          {
+            task_id: 't-r',
+            workspace: WS,
+            type: 'task.requeued',
+            payload: { reason: 'manual', wake_plan: plan('aa', 5) },
+          } as EventInput,
+        ],
+        { actor: 'hub' },
+      ),
+    ).toBe('actor_mismatch')
     const retried = must(
       store.append(
         {

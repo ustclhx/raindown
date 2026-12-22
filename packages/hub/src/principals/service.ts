@@ -50,7 +50,7 @@ import { closeRoleTrials, type TrialLedger } from './trial.ts'
 export interface PrincipalServiceDeps {
   home: string
   tokens: HubTokenStore
-  ledger: Pick<LedgerStore, 'roleCredentialKind' | 'roleHeldTasks'> &
+  ledger: Pick<LedgerStore, 'roleCredentialEvidence' | 'roleHeldTasks'> &
     Pick<TrialLedger, 'appendMany' | 'trialRun' | 'roleOpenTrialRuns'>
   /**
    * 这个角色最近的叫醒记录（add-bot-access D12，取自叫醒发送器的 `recent`，不含设置指纹）。
@@ -84,6 +84,11 @@ export interface PrincipalService {
    * 都没有时为 null，任何类别都允许。
    */
   kindEvidence(id: string): PrincipalKind | null
+  /**
+   * 这个标识已经固定下来的事实（D2；add-observations-and-triage D12），与 `kindEvidence` 同一个依据：
+   * 按 D11 取首次签发记录（含已撤销的），没有才取账本的第一份凭据快照。旧记录缺字段按否。
+   */
+  evidence(id: string): { kind: PrincipalKind; reads_external: boolean } | null
   /**
    * 这个标识名下全部凭据（含已撤销的）最近一次调用中枢的时间里最晚的那个；只读登记表，
    * 不依赖角色文件还在（删除角色之后任务页的换手区仍要显示）。没有任何记录时为 null。
@@ -144,8 +149,10 @@ const wakeOf = (wake: WakeConfig | undefined): WakeConfig | null =>
 export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalService {
   const { home, tokens, ledger } = deps
 
-  const kindEvidence = (id: string): PrincipalKind | null =>
-    tokens.issuedKind(id) ?? ledger.roleCredentialKind(id)
+  const evidence = (id: string): { kind: PrincipalKind; reads_external: boolean } | null => {
+    return tokens.issuedEvidence(id) ?? ledger.roleCredentialEvidence(id)
+  }
+  const kindEvidence = (id: string): PrincipalKind | null => evidence(id)?.kind ?? null
 
   const credentialView = (t: HubTokenView): RoleCredentialView => ({
     id: t.id,
@@ -226,6 +233,7 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
 
   return {
     kindEvidence,
+    evidence,
     lastUsedAt,
     affectedWithoutCredentials: (id) =>
       tokens.roleCredentials(id).some((c) => c.revoked_at === null) ? [] : affected(id),

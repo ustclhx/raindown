@@ -31,6 +31,7 @@ import {
   kbSearchOutput,
   kbSearchRequest,
 } from '../schema/search.ts'
+import { sourceId, sourceOrigin } from '../sources/schema.ts'
 import { taskAttempt } from './attempts.ts'
 import {
   actor,
@@ -569,11 +570,22 @@ export const isNodeActor = (a: string) => a.toLowerCase().startsWith('node:')
 export const isRoleActorName = (a: string) => a.toLowerCase().startsWith('role:')
 
 /**
+ * 接入密钥（add-observations-and-triage D4）：身份 `key:<编号>`，明文前缀 `fhk_`。身份前缀与种类双向一致：
+ * `key:` 身份只能是接入密钥，接入密钥只能是 `key:` 身份；普通令牌不能用 `key:` 身份（不区分大小写），
+ * 也不能声明它。
+ */
+export const KEY_ACTOR_PREFIX = 'key:'
+export const SOURCE_KEY_TOKEN_PREFIX = 'fhk_'
+export const isKeyActorName = (a: string) => a.toLowerCase().startsWith(KEY_ACTOR_PREFIX)
+export const keyActor = (id: string) => `${KEY_ACTOR_PREFIX}${id}`
+
+/**
  * user token 用 `X-Raindown-Actor` 降级时可以声明的身份：除精确的 `user` 外，
- * 不能是保留身份或其大小写变体，也不能是 `node:*` 或 `role:*`。
+ * 不能是保留身份或其大小写变体，也不能是 `node:*`、`role:*` 或 `key:*`。
  */
 export const isDeclarableActor = (a: string) =>
-  a === 'user' || (!isReservedName(a) && !isNodeActor(a) && !isRoleActorName(a))
+  a === 'user' ||
+  (!isReservedName(a) && !isNodeActor(a) && !isRoleActorName(a) && !isKeyActorName(a))
 
 export const isHubIssuedActor = (a: string) =>
   (HUB_ISSUED_ACTORS as readonly string[]).includes(a.toLowerCase())
@@ -602,6 +614,9 @@ export const boundActor = actor
   .refine((a) => !isRoleActorName(a), {
     message: '角色身份 role:* 只由中枢按角色凭据认定，不能签发为绑定 token',
   })
+  .refine((a) => !isKeyActorName(a), {
+    message: '接入密钥身份 key:* 只属于数据源的接入密钥，不能签发为绑定 token',
+  })
 
 /**
  * 登记表里角色凭据记录的角色字段（add-role-claims D3）：角色标识、签发时的类别、是否代交凭据
@@ -612,9 +627,22 @@ export const tokenRoleRef = z
     id: principalId,
     kind: z.enum(PRINCIPAL_KINDS),
     delegate: z.boolean().meta({ description: '代交凭据（人带着的 agent 代使用者交）' }),
+    reads_external: z.boolean().optional().meta({
+      description:
+        '签发时这个角色能不能读外部内容（add-observations-and-triage D11）；旧记录没有这个字段，按不能算',
+    }),
   })
   .meta({ title: '角色凭据的角色' })
 export type TokenRoleRef = z.infer<typeof tokenRoleRef>
+
+/**
+ * 登记表里接入密钥记录的数据源（add-observations-and-triage D4）：签发时的数据源标识、项目与来源。
+ * 记录的身份为 `key:<编号>`。
+ */
+export const tokenSourceRef = z
+  .strictObject({ id: sourceId, workspace: workspaceRef, origin: sourceOrigin })
+  .meta({ title: '接入密钥的数据源', description: '签发时数据源的标识、项目与来源' })
+export type TokenSourceRef = z.infer<typeof tokenSourceRef>
 
 /** token 记录的公开视图：不含摘要。 */
 export const hubTokenView = z
@@ -628,6 +656,7 @@ export const hubTokenView = z
     role: tokenRoleRef
       .optional()
       .meta({ description: '角色凭据才有：所属角色、签发时的类别与代交标记' }),
+    source: tokenSourceRef.optional().meta({ description: '接入密钥才有：签发时的数据源快照' }),
   })
   .meta({ title: 'Hub token' })
 export type HubTokenView = z.infer<typeof hubTokenView>

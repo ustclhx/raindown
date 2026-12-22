@@ -59,7 +59,10 @@
             "expired",
             "dismissed",
             "acted",
-            "digested"
+            "digested",
+            "approved",
+            "rejected",
+            "day_over"
           ],
           "description": "条目关闭原因"
         },

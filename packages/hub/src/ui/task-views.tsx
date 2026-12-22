@@ -604,7 +604,9 @@ const CheckLine: FC<{ result: CheckResult }> = ({ result }) => (
         {checkerLabel(result.checker)}：
         {result.outcome === 'pass'
           ? '通过'
-          : `不通过（${result.problems.map((p) => p.message).join('；')}）`}
+          : result.outcome === 'pending'
+            ? '中枢正在查'
+            : `不通过（${result.problems.map((p) => p.message).join('；')}）`}
       </>
     )}
   </li>
@@ -616,6 +618,7 @@ const SUBMISSION_STATE_LABEL: Record<SubmissionView['state'], string> = {
   returned: '已退回',
   void: '已作废',
   trial_closed: '试单自动结束，不需要验收',
+  auto_closed: '审查交了就结束，不需要验收',
 }
 
 const Submission: FC<{
@@ -1350,6 +1353,8 @@ const CLAIM_END_LABEL: Record<ClaimEndReason, string> = {
   expired: '已到期',
   handed_off: '已换手',
   trial_finished: '试单结束',
+  auto_closed: '审查交了就结束',
+  superseded: '被新的结果单取代',
 }
 
 const Claims: FC<{ model: TaskPageModel }> = ({ model }) => (

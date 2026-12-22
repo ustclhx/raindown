@@ -27,7 +27,9 @@
               "decision",
               "pr_comment",
               "isolation",
-              "pick"
+              "pick",
+              "suggestion",
+              "automation"
             ]
           },
           "workspace": {

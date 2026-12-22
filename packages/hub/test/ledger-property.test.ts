@@ -3,10 +3,12 @@ import {
   BLOCKED_REASONS,
   MANAGED_BLOCKED_REASONS,
   ok,
+  subjectKey,
   type TaskStatus,
   TRIAL_CONFIRM_PROMPT,
   TRIAL_DELIVERABLE,
   TRIAL_DENIED_CODE,
+  triageGroup,
   trialDecoyContract,
   trialMainContract,
 } from '@raindown/core'
@@ -124,8 +126,234 @@ async function runSeed(seed: number) {
   /** 叫醒计划：等待时长 1–3 分钟。 */
   const wakePlan = (role: string) => ({ role, pickup_minutes: 1 + Math.floor(rnd() * 3) })
 
+  /**
+   * 监测与分诊（add-observations-and-triage 1B.2）：一个状态键的越线、恢复、再越线，分诊任务进入公共任务池
+   * （随后可能被领取、取消），以及建议、日报、自动化记录，都按写入收口的配对规则成批写入。
+   */
+  const MON_ROLE = 'ops'
+  const MON_COND = '0123456789abcdef'
+  const monKey = {
+    role: MON_ROLE,
+    rule: 'site-down',
+    cond: MON_COND,
+    subject_key: subjectKey('home'),
+  }
+  const monitor = {
+    state: 'normal' as 'normal' | 'crossed',
+    crossedSeq: 0,
+    task: null as string | null,
+    suggestions: [] as string[],
+    counter: 0,
+  }
+  const lib = '0123456789abcdef'
+  const monWindow = (from: number) => ({ lib, rows: [from, from + 1, from + 2], total: 3 })
+  const dayOf = (k: number) =>
+    new Date(Date.UTC(2026, 0, 1) + k * 86_400_000).toISOString().slice(0, 10)
+  const observation = (type: 'observation.crossed' | 'observation.recovered', extra: object) =>
+    ({
+      type,
+      workspace: 'ws/a',
+      payload: {
+        key: monKey,
+        ...(type === 'observation.crossed' ? { source: 'site', workspace: 'ws/a', n: 3 } : {}),
+        samples: monWindow(1),
+        bound: { received_at: '2026-10-24T00:00:00.000Z', lib, row: 3 },
+        observed_at: '2026-10-24T00:00:00.000Z',
+        day: '2026-10-24',
+        ...extra,
+      },
+    }) as EventInput
+  const observedOn = (task: string, kind: 'crossed' | 'recovered') =>
+    ({
+      type: 'task.observed',
+      task_id: task,
+      workspace: 'ws/a',
+      payload: { task, kind, ref_seq: store.seq() + 1 },
+    }) as EventInput
+  const monitorStep = () => {
+    const k = ++monitor.counter
+    const live =
+      monitor.task !== null && !['done', 'failed', 'cancelled'].includes(statusOf(monitor.task))
+    const roll = rnd()
+    if (roll < 0.4) {
+      if (monitor.state === 'crossed') {
+        const withTask = live && monitor.task !== null
+        write('observation.recovered', [
+          observation('observation.recovered', {
+            crossed_seq: monitor.crossedSeq,
+            ...(withTask ? { task: monitor.task } : {}),
+          }),
+          ...(withTask ? [observedOn(monitor.task as string, 'recovered')] : []),
+        ])
+        monitor.state = 'normal'
+        return
+      }
+      if (live && monitor.task !== null) {
+        const seq = store.seq() + 1
+        write('observation.crossed(attached)', [
+          observation('observation.crossed', { outcome: 'attached', task: monitor.task }),
+          observedOn(monitor.task, 'crossed'),
+        ])
+        monitor.state = 'crossed'
+        monitor.crossedSeq = seq
+        return
+      }
+      const id = `t-${seed}-${tasks.length}`
+      write('observation.crossed(opened)', [
+        {
+          type: 'task.created',
+          task_id: id,
+          workspace: 'ws/a',
+          payload: {
+            contract: deliveryContractOf({
+              workspace: 'ws/a',
+              goal: '看一下站点',
+              assignee: MON_ROLE,
+            }),
+            deliverable: pinnedGeneral,
+            readonly: true,
+            automation: {
+              role: MON_ROLE,
+              rule: 'site-down',
+              open: 'triage',
+              group: triageGroup(MON_ROLE, 'site-down', MON_COND),
+              cond: MON_COND,
+            },
+            ...(chance(0.5) ? { wake_plan: wakePlan(MON_ROLE) } : {}),
+          },
+        } as EventInput,
+        observation('observation.crossed', { outcome: 'opened', task: id }),
+      ])
+      tasks.push({ id, ws: 'ws/a', kind: 'delivery', assignee: MON_ROLE })
+      monitor.state = 'crossed'
+      monitor.crossedSeq = store.seq()
+      monitor.task = id
+      return
+    }
+    if (roll < 0.6) {
+      const id = `sg-${(seed * 1000 + k).toString(16).padStart(12, '0')}`
+      write(
+        'suggestion.created',
+        [
+          {
+            type: 'suggestion.created',
+            workspace: 'ws/a',
+            payload: {
+              id,
+              workspace: 'ws/a',
+              by: MON_ROLE,
+              kind: 'task',
+              task: { goal: '复核', deliverable: 'general' },
+              why: '连续失败',
+              touches: ['config'],
+              target: '站点',
+              digest: 'a'.repeat(64),
+            },
+          } as EventInput,
+        ],
+        `role:${MON_ROLE}`,
+      )
+      monitor.suggestions.push(id)
+      return
+    }
+    if (roll < 0.75 && monitor.suggestions.length > 0) {
+      const sg = monitor.suggestions.shift() as string
+      if (chance(0.5)) {
+        write(
+          'suggestion.rejected',
+          [{ type: 'suggestion.rejected', workspace: 'ws/a', payload: { id: sg } } as EventInput],
+          'user',
+        )
+        return
+      }
+      const id = `t-${seed}-${tasks.length}`
+      write(
+        'suggestion.approved',
+        [
+          {
+            type: 'task.created',
+            task_id: id,
+            workspace: 'ws/a',
+            payload: {
+              contract: deliveryContractOf({ workspace: 'ws/a', goal: '按建议复核' }),
+              deliverable: pinnedGeneral,
+              suggestion: { id: sg, fingerprint: 'b'.repeat(64) },
+            },
+          } as EventInput,
+          {
+            type: 'suggestion.approved',
+            workspace: 'ws/a',
+            payload: {
+              id: sg,
+              fingerprint: 'b'.repeat(64),
+              effect: { kind: 'task', task: id, readonly: false },
+            },
+          } as EventInput,
+        ],
+        'user',
+      )
+      tasks.push({ id, ws: 'ws/a', kind: 'delivery' })
+      return
+    }
+    if (roll < 0.9) {
+      write('automation.fired', [
+        {
+          type: 'automation.fired',
+          workspace: 'ws/a',
+          payload: {
+            role: MON_ROLE,
+            rule: 'site-down',
+            day: dayOf(k),
+            trigger: 'data',
+            target: { source: 'site' },
+            outcome: 'limit_reached',
+          },
+        } as EventInput,
+      ])
+      return
+    }
+    write('report.daily', [
+      {
+        type: 'report.daily',
+        payload: {
+          date: dayOf(k),
+          planned_at: '2026-10-24T00:00:00.000Z',
+          sources: [],
+          automation: {
+            opened: [],
+            observations: 0,
+            limit_reached: [],
+            misconfigured: [],
+            observation_limit: [],
+          },
+          tasks: { created: 0, done: 0, failed: [] },
+          waiting: { verifying: 0, questions: 0, suggestions: 0, unclaimed: 0 },
+          other: {
+            policy: 0,
+            retries: 0,
+            quiet_blocked: 0,
+            quiet_pickups: 0,
+            decision_reviews: 0,
+            supervisor_replies: 0,
+            supervisor_cost_usd: 0,
+            decide_items: 0,
+            stale_knowledge: 0,
+            patrol_reports: 0,
+          },
+          attention: false,
+          attention_reasons: [],
+          insufficient: false,
+        },
+      } as EventInput,
+    ])
+  }
+
   try {
     for (let step = 0; step < STEPS; step++) {
+      if (tasks.length > 0 && chance(0.06)) {
+        monitorStep()
+        continue
+      }
       const roll = rnd()
       if (tasks.length > 0 && roll < 0.015) {
         // 试单（D13）：同一批先主任务、后诱饵，由使用者建；重跑时开新的一轮。
@@ -1256,6 +1484,14 @@ describe('性质：增量投影 == 重建投影', () => {
       'trial.finished(decoy)',
       'trial.superseded',
       'trial.rejected',
+      'observation.crossed(opened)',
+      'observation.crossed(attached)',
+      'observation.recovered',
+      'suggestion.created',
+      'suggestion.approved',
+      'suggestion.rejected',
+      'automation.fired',
+      'report.daily',
     ]
     expect(kinds.filter((k) => (coverage.get(k) ?? 0) === 0)).toEqual([])
   }, 120_000)

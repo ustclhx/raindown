@@ -6,3 +6,6 @@ coverage/
 *.swp
 *.swo
 .claude/worktrees/
+# 打开数据库时留下的临时文件；夹具里确实需要的用 git add -f
+*.db-shm
+*.db-wal

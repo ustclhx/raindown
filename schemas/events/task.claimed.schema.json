@@ -86,6 +86,10 @@
                 "delegate": {
                   "type": "boolean",
                   "description": "是否代交凭据（人参与的角色才是）"
+                },
+                "reads_external": {
+                  "description": "签发时这份凭据能不能读外部内容（add-observations-and-triage D11）；旧快照没有这个字段，按不能算",
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -95,7 +99,7 @@
                 "delegate"
               ],
               "additionalProperties": false,
-              "description": "角色凭据快照：编号、所属角色、签发时的类别、是否代交"
+              "description": "角色凭据快照：编号、所属角色、签发时的类别、是否代交、能否读外部内容"
             }
           ],
           "description": "领取用的凭据：本人凭据或角色凭据快照（不能为空，D9）"

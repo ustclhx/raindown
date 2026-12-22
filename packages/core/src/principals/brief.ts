@@ -386,6 +386,8 @@ export function roleEventText(v: RoleEventView): string {
     }
     case 'task.claim_expired':
       return `领取 ${v.payload.claim_id} 到了截止时间 ${v.payload.due_at}，交还使用者安排`
+    case 'task.observed':
+      return v.payload.kind === 'crossed' ? '监测又一次越线，记到这张任务' : '监测已恢复正常'
   }
 }
 

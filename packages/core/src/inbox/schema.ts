@@ -55,6 +55,9 @@ export const INBOX_SOURCES = [
   'pr_comment',
   'isolation',
   'pick',
+  // add-observations-and-triage D17：待批建议、自动化受阻（上限、配置不当、翻转太多）。
+  'suggestion',
+  'automation',
 ] as const
 export type InboxSource = (typeof INBOX_SOURCES)[number]
 export const inboxSource = z.enum(INBOX_SOURCES).meta({ description: '条目来源' })
@@ -107,6 +110,11 @@ export const INBOX_CLOSE_REASONS = [
   'dismissed',
   'acted',
   'digested',
+  // add-observations-and-triage D17：建议被批准、被驳回；自动化受阻的条目到了第二天关掉。
+  // 建议被新建议取代复用已有的 superseded。
+  'approved',
+  'rejected',
+  'day_over',
 ] as const
 export type InboxCloseReason = (typeof INBOX_CLOSE_REASONS)[number]
 export const inboxCloseReason = z.enum(INBOX_CLOSE_REASONS).meta({ description: '条目关闭原因' })

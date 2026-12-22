@@ -285,6 +285,7 @@ const SUBMISSION_STATE_LABEL: Record<SubmissionView['state'], string> = {
   returned: '已退回',
   void: '已作废（任务已取消或换人接手）',
   trial_closed: '试单自动结束，不需要验收',
+  auto_closed: '审查交了就结束，不需要验收',
 }
 const CLAIM_END_LABEL: Record<NonNullable<ClaimView['end_reason']>, string> = {
   done: '已签收完成',
@@ -293,11 +294,14 @@ const CLAIM_END_LABEL: Record<NonNullable<ClaimView['end_reason']>, string> = {
   expired: '领取到期，交还给你安排',
   handed_off: '已换人接手',
   trial_finished: '试单结束',
+  auto_closed: '审查交了就结束',
+  superseded: '原任务有了新的结果单，这份审查被取代',
 }
 const CHECK_OUTCOME_LABEL: Record<CheckResult['outcome'], string> = {
   pass: '通过',
   fail: '不通过',
   needs_human: '需要人看',
+  pending: '中枢正在查',
 }
 
 /** 身份的显示：`user` 写"你本人"，`role:<标识>` 写"角色 <标识>"，其余原样。 */

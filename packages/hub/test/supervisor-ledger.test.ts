@@ -996,7 +996,7 @@ describe('旧账本迁移：origin、branch、mandate 与 fetched_at 列', () =>
       const db = await openDatabase(path)
       db.exec(
         LEDGER_DDL.replace(
-          ',\n  origin           TEXT,\n  mandate_json     TEXT,\n  branch           TEXT,\n  worktree         TEXT,\n  repo_snapshot_json TEXT,\n  pickup_overdue_seq INTEGER\n',
+          ',\n  origin           TEXT,\n  mandate_json     TEXT,\n  branch           TEXT,\n  worktree         TEXT,\n  repo_snapshot_json TEXT,\n  pickup_overdue_seq INTEGER,\n  readonly         INTEGER NOT NULL DEFAULT 0,\n  automation_group TEXT,\n  external         TEXT,\n  evidence         TEXT\n',
           '\n',
         ).replace(',\n  fetched_at   TEXT', ''),
       )

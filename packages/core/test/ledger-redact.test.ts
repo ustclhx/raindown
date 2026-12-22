@@ -82,6 +82,15 @@ describe('中枢绑定 token 与名单标签', () => {
     )
   })
 
+  test('fhk_ 前缀的接入密钥被替换，命中高置信度规则（add-observations-and-triage D4）', () => {
+    // 样例在运行时拼出，不写成整段字面量。
+    const key = `${'fh'}k_${randomBytes(32).toString('base64url')}`
+    const out = redactSecrets(`token ${key} end`)
+    expect(out === 'token [REDACTED:raindown-source-key] end').toBe(true)
+    expect(out.includes(key)).toBe(false)
+    expect(HIGH_CONFIDENCE_RULES).toContain('raindown-source-key')
+  })
+
   test('fhr_ 前缀的角色凭据被替换，命中高置信度规则（add-role-claims D3）', () => {
     const role = `fhr_${randomBytes(32).toString('base64url')}`
     expect(redactSecrets(`token ${role} end`)).toBe('token [REDACTED:raindown-role-credential] end')

@@ -22,14 +22,7 @@ import {
   type Reply,
   startGuardHub,
 } from './guard-harness.ts'
-import {
-  type Cell,
-  GUARD_TABLE,
-  LIVE_CALLERS,
-  type LiveRow,
-  liveRow,
-  liveView,
-} from './guard-table.ts'
+import { CALLERS, type Cell, GUARD_TABLE, type GuardRow, row } from './guard-table.ts'
 import {
   cleanRoots,
   roleHome,
@@ -42,7 +35,7 @@ import {
 /**
  * "接口 × 身份"守卫（add-role-claims 4.6；role-visibility "接口与身份的守卫""角色凭据默认拒绝"）。
  *
- * 在真实中枢（`runHub`）上，八种调用方各拿真实凭据，逐个请求每个接口，断言状态码与错误码。
+ * 在真实中枢（`runHub`）上，九种调用方各拿真实凭据，逐个请求每个接口，断言状态码与错误码。
  * 期望是共享的纯数据 `guard-table.ts`（也用来生成 `docs/hub-auth.md` 的表）；每格按接口的信封取机器码（`cellOf`）。
  * 表里标"基准"的格（tasks.md 第 4 节）在本节改行为之前先对原代码实跑，按实际结果写进来；之后任何改动都要改表。
  * 第 4 节验读取、默认拒绝和"看不到 = 不存在"；第 5 节放行角色的领取、上报、建任务（写成功与隐藏对照见
@@ -209,7 +202,7 @@ function fixedName(message: unknown): string {
   return code ? `认证 ${code}` : '其他'
 }
 
-describe('接口 × 身份（真实中枢，八种调用方）', () => {
+describe('接口 × 身份（真实中枢，九种调用方）', () => {
   let h: GuardHub
   let shared: Shared
   beforeAll(async () => {
@@ -223,7 +216,11 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
   })
 
   test('每个接口逐格断言状态码与错误码', async () => {
-    const got: Record<string, LiveRow> = {}
+    const got: Record<string, GuardRow> = {}
+    // 实际发出的请求数：每格一次，不多不少。
+    let requests = 0
+    // 接入密钥一列（add-observations-and-triage D4）：被拒的格子账本序号不变。
+    const keyWrote: string[] = []
     // 网络入口每格交给角色服务的次数：只有角色那格的 POST 是 1，其他格（含 GET 的 405）都是 0。
     const handledBy: string[] = []
     // 网络入口两行逐格：服务端请求体是否被读过（服务端请求对象的 bodyUsed）、交给角色服务几次、内部请求几次。
@@ -233,8 +230,9 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
     const wakeTestedBy: string[] = []
     for (const name of Object.keys(ENDPOINTS) as EndpointName[]) {
       const cells: Cell[] = []
-      for (const caller of LIVE_CALLERS) {
+      for (const caller of CALLERS) {
         const req = await CELL_REQUESTS[name](h, caller, shared)
+        const seqBefore = caller === 'key' ? await h.seq() : 0
         const wakeBefore = h.wakeTested()
         const before = h.mcpHandled()
         const internalBefore = h.mcpInternal()
@@ -261,14 +259,16 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
             `说明 ${fixedName(r.body?.error?.message)}`,
           ].join('，')
         }
+        requests++
+        if (caller === 'key' && (await h.seq()) !== seqBefore) keyWrote.push(name)
         if (name === 'mcp' && caller === 'role') roleList = r
         cells.push(cellOf(ENDPOINTS[name], r))
       }
-      got[name] = liveRow(...cells)
+      got[name] = row(...cells)
     }
-    expect(got).toEqual(
-      Object.fromEntries(Object.entries(GUARD_TABLE).map(([n, r]) => [n, liveView(r)])),
-    )
+    expect(got).toEqual({ ...GUARD_TABLE })
+    expect(requests).toBe(Object.keys(ENDPOINTS).length * CALLERS.length)
+    expect(keyWrote).toEqual([])
     expect(handledBy).toEqual(['mcp role 1'])
     expect(wakeTestedBy).toEqual(['role-wake-test user 1'])
     // 被拒的格子（含 GET 的 405）请求体没被任何代码读过、没交给角色服务、没有内部请求；
@@ -280,12 +280,13 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
       bound: '只接受角色凭据',
       wake: '只接受角色凭据',
       task: '认证 forbidden',
+      key: '认证 forbidden',
       node: '认证 scope_denied',
       none: '认证 unauthorized',
     }
     const expectedCells: Record<string, string> = {}
     for (const name of ['mcp', 'mcp-stream'])
-      for (const caller of LIVE_CALLERS)
+      for (const caller of CALLERS)
         expectedCells[`${name} ${caller}`] =
           `记录 1，读体 false，读到字节 false，处理 0，内部 0，说明 ${textOf[caller]}`
     expectedCells['mcp role'] = '记录 1，读体 true，读到字节 true，处理 1，内部 0，说明 无'
@@ -342,11 +343,11 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
     expect(await entry('user', { body: call })).toBe('403 forbidden，读体 false，处理 0，内部 0')
   })
 
-  test('网络入口带 Origin：八种调用方（含不带令牌）一律 403 origin_not_allowed，不交给角色服务', async () => {
+  test('网络入口带 Origin：九种调用方（含不带令牌）一律 403 origin_not_allowed，不交给角色服务', async () => {
     const got: Record<string, string> = {}
     const before = h.mcpHandled()
     for (const name of ['mcp', 'mcp-stream'] as const) {
-      for (const caller of LIVE_CALLERS) {
+      for (const caller of CALLERS) {
         const req = await CELL_REQUESTS[name](h, caller, shared)
         const r = await h.call(req.path, caller, {
           method: req.method ?? 'GET',
@@ -356,7 +357,7 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
         got[`${name} ${caller}`] = cellOf(ENDPOINTS[name], r)
       }
     }
-    expect(Object.keys(got).length).toBe(LIVE_CALLERS.length * 2)
+    expect(Object.keys(got).length).toBe(CALLERS.length * 2)
     expect(new Set(Object.values(got))).toEqual(new Set(['403 origin_not_allowed']))
     expect(h.mcpHandled()).toBe(before)
   })

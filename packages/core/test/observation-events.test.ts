@@ -41,9 +41,11 @@ const parses = (type: keyof typeof OBSERVATION_EVENT_PAYLOADS, payload: unknown)
   OBSERVATION_EVENT_PAYLOADS[type].safeParse(payload).success
 
 describe('11 种新事件的载荷（D17）', () => {
-  test('恰好 11 种，都还没进账本的事件表（1B 接）', () => {
+  test('恰好 11 种，都已进账本的事件表', () => {
     expect(OBSERVATION_EVENT_TYPES).toHaveLength(11)
-    expect(OBSERVATION_EVENT_TYPES.filter((t) => (EVENT_TYPES as string[]).includes(t))).toEqual([])
+    expect(OBSERVATION_EVENT_TYPES.filter((t) => !(EVENT_TYPES as string[]).includes(t))).toEqual(
+      [],
+    )
   })
 
   test('每种事件的每个分支都有完整的合法夹具，都能被严格模式解析', () => {
@@ -116,7 +118,7 @@ describe('已有事件的扩展字段（D12、D14、D22）', () => {
   }
   const created = eventPayloads['task.created'].safeExtend(TASK_CREATED_EXTENSION)
 
-  test('task.created 新字段并进去后能解析；旧事件不带它们照样合法；现有事件表不接受它们', () => {
+  test('task.created 新字段并进去后能解析；旧事件不带它们照样合法；账本事件表也接受', () => {
     const full = {
       ...createdBase,
       readonly: true,
@@ -163,7 +165,8 @@ describe('已有事件的扩展字段（D12、D14、D22）', () => {
       created.safeParse({ ...createdBase, probe_snapshot: { ...PROBE_SNAPSHOT, url: 'https://x' } })
         .success,
     ).toBe(false)
-    expect(eventPayloads['task.created'].safeParse(full).success).toBe(false)
+    // 1B 起账本的 task.created 已并入这些字段。
+    expect(eventPayloads['task.created'].safeParse(full).success).toBe(true)
   })
 
   test('上报与收件箱的可选来源标记；签收的取证确认只接受 pending、fail、unknown', () => {
@@ -194,7 +197,9 @@ describe('已有事件的扩展字段（D12、D14、D22）', () => {
     expect(hubProbePendingResult.safeParse({ ...pending, checker: 'human_confirm' }).success).toBe(
       false,
     )
-    expect(checkResult.safeParse(pending).success).toBe(false)
+    // 1B 起账本的检查结果接受这一项；别的检查器仍不能用 pending。
+    expect(checkResult.safeParse(pending).success).toBe(true)
+    expect(checkResult.safeParse({ ...pending, checker: 'human_confirm' }).success).toBe(false)
   })
 
   test('中枢取证检查器的写法只有数据源标识；本节的约定加载器不接受它', () => {

@@ -16,8 +16,10 @@ import {
   TASK_EVENT_RULES,
   TASK_STATUSES,
   type TaskStatus,
+  TERMINAL_STATUSES,
   withDeliverableDefaults,
 } from '../src/index.ts'
+import { MISSING_FIELD, VALID_PAYLOADS } from './fixtures/observation-events.ts'
 
 const ts = '2026-10-24T08:00:00.000Z'
 const contract = { goal: 'g', workspace: 'ws/product-res', role: 'developer', executor: 'fake' }
@@ -626,6 +628,46 @@ const samples: Record<
       },
     },
   },
+  // 监测与分诊的 11 种新事件（add-observations-and-triage 1B）：载荷取 1A 的夹具，信封按作用域固定。
+  ...observationSamples(),
+}
+
+/** 新事件的样例：合法取每种事件的第一份夹具，非法取缺字段的那份；信封按作用域收紧（D17）。 */
+function observationSamples() {
+  const ws = 'ws/demo'
+  const envelopeOf = (type: string, payload: Record<string, unknown>) => {
+    const scope = EVENT_SCOPES[type as EventType]
+    return scope === 'task'
+      ? { workspace: ws, task_id: String(payload.task), payload }
+      : scope === 'workspace'
+        ? { workspace: ws, payload }
+        : { payload }
+  }
+  const out: Record<string, { valid: Record<string, unknown>; invalid: Record<string, unknown> }> =
+    {}
+  for (const f of VALID_PAYLOADS) {
+    if (out[f.type]) continue
+    const missing = MISSING_FIELD.find((m) => m.type === f.type)
+    if (!missing) throw new Error(`${f.type} 没有缺字段夹具`)
+    out[f.type] = {
+      valid: envelopeOf(f.type, f.payload),
+      invalid: envelopeOf(f.type, missing.payload),
+    }
+  }
+  return out as Record<
+    | 'observation.crossed'
+    | 'observation.recovered'
+    | 'task.observed'
+    | 'automation.fired'
+    | 'suggestion.created'
+    | 'suggestion.approved'
+    | 'suggestion.rejected'
+    | 'suggestion.superseded'
+    | 'report.daily'
+    | 'task.auto_closed'
+    | 'task.evidence_checked',
+    { valid: Record<string, unknown>; invalid: Record<string, unknown> }
+  >
 }
 
 const envelope = (type: EventType, body: Record<string, unknown>) => ({
@@ -819,6 +861,9 @@ describe('事件 schema', () => {
       'task.pickup_overdue',
       'task.trial_observed',
       'task.trial_finished',
+      'task.observed',
+      'task.auto_closed',
+      'task.evidence_checked',
     ])
     expect([...DELIVERY_TASK_EVENT_TYPES].sort() as string[]).toEqual(
       [
@@ -971,6 +1016,16 @@ describe('事件触发的状态转换', () => {
     ],
     'supervisor.wake_started': [['queued', 'queued']],
     'task.pickup_overdue': [['queued', 'queued']],
+    // 监测与分诊（add-observations-and-triage D15、D22）：观察不改状态；交了就结束只在等验收时
+    // （样例是 review_submitted），被取代从任何没结束的状态结束；取证记录不改状态。
+    'task.observed': [
+      ['queued', 'queued'],
+      ['running', 'running'],
+      ['verifying', 'verifying'],
+      ['blocked', 'blocked'],
+    ],
+    'task.auto_closed': [['verifying', 'done']],
+    'task.evidence_checked': TASK_STATUSES.map((status) => [status, status]),
   }
 
   test('规则覆盖全部任务事件', () => {
@@ -1028,6 +1083,20 @@ describe('事件触发的状态转换', () => {
     expect(
       checkTaskEvent('verifying', { type: 'task.failed', payload: { message: '放弃' } } as never),
     ).toEqual({ ok: true, data: 'failed' })
+  })
+
+  test('自动结束的去向由原因算出：被取代的审查从任何没结束的状态取消', () => {
+    const superseded = {
+      task: 't-1',
+      reason: 'superseded',
+      by_task: 't-2',
+      by_submission: 's-0123456789abcdef',
+    }
+    for (const from of TASK_STATUSES) {
+      const r = checkTaskEvent(from, { type: 'task.auto_closed', payload: superseded } as never)
+      if ((TERMINAL_STATUSES as readonly string[]).includes(from)) expect(r.ok).toBe(false)
+      else expect(r).toEqual({ ok: true, data: 'cancelled' })
+    }
   })
 
   test('换手与试单结束的去向由载荷算出（add-role-claims D17）', () => {

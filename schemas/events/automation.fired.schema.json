@@ -1,0 +1,572 @@
+{
+  "$id": "https://raindown.local/schemas/events/automation.fired.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991,
+      "description": "账本序号，单调递增"
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+      "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+    },
+    "type": {
+      "type": "string",
+      "const": "automation.fired"
+    },
+    "workspace": {
+      "type": "string",
+      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+      "description": "workspace 标识，形如 ws/<id>"
+    },
+    "actor": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+      "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+    },
+    "payload": {
+      "oneOf": [
+        {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                  "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                },
+                "rule": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                  "description": "规则标识，角色内唯一"
+                },
+                "day": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "description": "参与当日计数的本地日期"
+                },
+                "trigger": {
+                  "type": "string",
+                  "const": "data"
+                },
+                "target": {
+                  "type": "object",
+                  "properties": {
+                    "source": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                      "description": "数据源标识，也是文件名 config/sources/<标识>.yaml"
+                    }
+                  },
+                  "required": [
+                    "source"
+                  ],
+                  "additionalProperties": false
+                },
+                "outcome": {
+                  "type": "string",
+                  "enum": [
+                    "limit_reached",
+                    "observation_limit"
+                  ]
+                }
+              },
+              "required": [
+                "role",
+                "rule",
+                "day",
+                "trigger",
+                "target",
+                "outcome"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                  "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                },
+                "rule": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                  "description": "规则标识，角色内唯一"
+                },
+                "day": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "description": "参与当日计数的本地日期"
+                },
+                "trigger": {
+                  "type": "string",
+                  "const": "data"
+                },
+                "target": {
+                  "type": "object",
+                  "properties": {
+                    "source": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                      "description": "数据源标识，也是文件名 config/sources/<标识>.yaml"
+                    }
+                  },
+                  "required": [
+                    "source"
+                  ],
+                  "additionalProperties": false
+                },
+                "outcome": {
+                  "type": "string",
+                  "const": "misconfigured"
+                },
+                "detail_code": {
+                  "type": "string",
+                  "enum": [
+                    "role_invalid",
+                    "act_capability",
+                    "external_reader_required",
+                    "source_missing",
+                    "source_not_in_scope",
+                    "source_invalid",
+                    "workspace_not_allowed",
+                    "deliverable_missing",
+                    "deliverable_has_hub_probe",
+                    "impossible_condition",
+                    "reads_external_mismatch"
+                  ],
+                  "description": "规则配错的固定原因码"
+                }
+              },
+              "required": [
+                "role",
+                "rule",
+                "day",
+                "trigger",
+                "target",
+                "outcome"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                  "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                },
+                "rule": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                  "description": "规则标识，角色内唯一"
+                },
+                "day": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "description": "参与当日计数的本地日期"
+                },
+                "trigger": {
+                  "type": "string",
+                  "const": "delivered"
+                },
+                "target": {
+                  "type": "object",
+                  "properties": {
+                    "task": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                      "description": "任务 id，由中枢在创建时分配"
+                    },
+                    "submission_id": {
+                      "type": "string",
+                      "pattern": "^s-[0-9a-f]{16}$",
+                      "description": "结果单的提交编号，由中枢在交结果时生成"
+                    }
+                  },
+                  "required": [
+                    "task",
+                    "submission_id"
+                  ],
+                  "additionalProperties": false
+                },
+                "outcome": {
+                  "type": "string",
+                  "const": "opened"
+                },
+                "task": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                  "description": "任务 id，由中枢在创建时分配"
+                }
+              },
+              "required": [
+                "role",
+                "rule",
+                "day",
+                "trigger",
+                "target",
+                "outcome",
+                "task"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                  "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                },
+                "rule": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                  "description": "规则标识，角色内唯一"
+                },
+                "day": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "description": "参与当日计数的本地日期"
+                },
+                "trigger": {
+                  "type": "string",
+                  "const": "delivered"
+                },
+                "target": {
+                  "type": "object",
+                  "properties": {
+                    "task": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                      "description": "任务 id，由中枢在创建时分配"
+                    },
+                    "submission_id": {
+                      "type": "string",
+                      "pattern": "^s-[0-9a-f]{16}$",
+                      "description": "结果单的提交编号，由中枢在交结果时生成"
+                    }
+                  },
+                  "required": [
+                    "task",
+                    "submission_id"
+                  ],
+                  "additionalProperties": false
+                },
+                "outcome": {
+                  "type": "string",
+                  "const": "skipped_limit"
+                }
+              },
+              "required": [
+                "role",
+                "rule",
+                "day",
+                "trigger",
+                "target",
+                "outcome"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                  "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                },
+                "rule": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                  "description": "规则标识，角色内唯一"
+                },
+                "day": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "description": "参与当日计数的本地日期"
+                },
+                "trigger": {
+                  "type": "string",
+                  "const": "delivered"
+                },
+                "target": {
+                  "type": "object",
+                  "properties": {
+                    "task": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                      "description": "任务 id，由中枢在创建时分配"
+                    },
+                    "submission_id": {
+                      "type": "string",
+                      "pattern": "^s-[0-9a-f]{16}$",
+                      "description": "结果单的提交编号，由中枢在交结果时生成"
+                    }
+                  },
+                  "required": [
+                    "task",
+                    "submission_id"
+                  ],
+                  "additionalProperties": false
+                },
+                "outcome": {
+                  "type": "string",
+                  "const": "misconfigured"
+                },
+                "detail_code": {
+                  "type": "string",
+                  "enum": [
+                    "role_invalid",
+                    "act_capability",
+                    "external_reader_required",
+                    "source_missing",
+                    "source_not_in_scope",
+                    "source_invalid",
+                    "workspace_not_allowed",
+                    "deliverable_missing",
+                    "deliverable_has_hub_probe",
+                    "impossible_condition",
+                    "reads_external_mismatch"
+                  ],
+                  "description": "规则配错的固定原因码"
+                }
+              },
+              "required": [
+                "role",
+                "rule",
+                "day",
+                "trigger",
+                "target",
+                "outcome"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                  "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                },
+                "rule": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                  "description": "规则标识，角色内唯一"
+                },
+                "day": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "description": "参与当日计数的本地日期"
+                },
+                "trigger": {
+                  "type": "string",
+                  "const": "schedule"
+                },
+                "target": {
+                  "type": "object",
+                  "properties": {
+                    "workspace": {
+                      "type": "string",
+                      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                      "description": "workspace 标识，形如 ws/<id>"
+                    }
+                  },
+                  "required": [
+                    "workspace"
+                  ],
+                  "additionalProperties": false
+                },
+                "planned_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                  "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                },
+                "outcome": {
+                  "type": "string",
+                  "const": "opened"
+                },
+                "task": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                  "description": "任务 id，由中枢在创建时分配"
+                }
+              },
+              "required": [
+                "role",
+                "rule",
+                "day",
+                "trigger",
+                "target",
+                "planned_at",
+                "outcome",
+                "task"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                  "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                },
+                "rule": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                  "description": "规则标识，角色内唯一"
+                },
+                "day": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "description": "参与当日计数的本地日期"
+                },
+                "trigger": {
+                  "type": "string",
+                  "const": "schedule"
+                },
+                "target": {
+                  "type": "object",
+                  "properties": {
+                    "workspace": {
+                      "type": "string",
+                      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                      "description": "workspace 标识，形如 ws/<id>"
+                    }
+                  },
+                  "required": [
+                    "workspace"
+                  ],
+                  "additionalProperties": false
+                },
+                "planned_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                  "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                },
+                "outcome": {
+                  "type": "string",
+                  "const": "limit_reached"
+                }
+              },
+              "required": [
+                "role",
+                "rule",
+                "day",
+                "trigger",
+                "target",
+                "planned_at",
+                "outcome"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                  "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                },
+                "rule": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                  "description": "规则标识，角色内唯一"
+                },
+                "day": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "description": "参与当日计数的本地日期"
+                },
+                "trigger": {
+                  "type": "string",
+                  "const": "schedule"
+                },
+                "target": {
+                  "type": "object",
+                  "properties": {
+                    "workspace": {
+                      "type": "string",
+                      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                      "description": "workspace 标识，形如 ws/<id>"
+                    }
+                  },
+                  "required": [
+                    "workspace"
+                  ],
+                  "additionalProperties": false
+                },
+                "planned_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                  "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                },
+                "outcome": {
+                  "type": "string",
+                  "const": "misconfigured"
+                },
+                "detail_code": {
+                  "type": "string",
+                  "enum": [
+                    "role_invalid",
+                    "act_capability",
+                    "external_reader_required",
+                    "source_missing",
+                    "source_not_in_scope",
+                    "source_invalid",
+                    "workspace_not_allowed",
+                    "deliverable_missing",
+                    "deliverable_has_hub_probe",
+                    "impossible_condition",
+                    "reads_external_mismatch"
+                  ],
+                  "description": "规则配错的固定原因码"
+                }
+              },
+              "required": [
+                "role",
+                "rule",
+                "day",
+                "trigger",
+                "target",
+                "planned_at",
+                "outcome"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "required": [
+    "seq",
+    "ts",
+    "type",
+    "workspace",
+    "actor",
+    "payload"
+  ],
+  "additionalProperties": false,
+  "title": "automation.fired"
+}

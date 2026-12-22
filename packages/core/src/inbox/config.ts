@@ -314,6 +314,8 @@ export function defaultInboxLevel(q: LevelQuery): InboxLevel {
     case 'task_proposal':
     case 'merge_request':
     case 'pr_comment':
+    case 'suggestion':
+    case 'automation':
       return 'decide'
     case 'policy':
     case 'digest':

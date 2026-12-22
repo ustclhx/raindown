@@ -53,6 +53,18 @@ export function isSqliteBusy(err: unknown): boolean {
   return false
 }
 
+/**
+ * 判断错误是否为文件损坏：`SQLITE_CORRUPT` 或 `SQLITE_NOTADB`（不是数据库文件）。只有这两种可以当作"坏了"，
+ * 忙、无权限、磁盘满等其他错误一律不算。兼容 bun:sqlite（code 字符串，可能带扩展后缀）与 node:sqlite（errcode）。
+ */
+export function isSqliteCorrupt(err: unknown): boolean {
+  const e = err as { code?: unknown; errcode?: unknown } | null
+  if (!e || typeof e !== 'object') return false
+  if (typeof e.code === 'string' && /^SQLITE_(CORRUPT|NOTADB)(_|$)/.test(e.code)) return true
+  if (typeof e.errcode === 'number' && [11, 26].includes(e.errcode & 0xff)) return true
+  return false
+}
+
 async function openBun(path: string): Promise<Database> {
   const { Database: BunDatabase } = await import('bun:sqlite')
   const db = new BunDatabase(path, { create: true })

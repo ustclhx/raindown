@@ -43,8 +43,12 @@ export const roleCredentialSnapshot = z
     role_id: principalId,
     kind: z.enum(['human', 'automated']).meta({ description: '签发时角色的类别' }),
     delegate: z.boolean().meta({ description: '是否代交凭据（人参与的角色才是）' }),
+    reads_external: z.boolean().optional().meta({
+      description:
+        '签发时这份凭据能不能读外部内容（add-observations-and-triage D11）；旧快照没有这个字段，按不能算',
+    }),
   })
-  .meta({ description: '角色凭据快照：编号、所属角色、签发时的类别、是否代交' })
+  .meta({ description: '角色凭据快照：编号、所属角色、签发时的类别、是否代交、能否读外部内容' })
 export type RoleCredentialSnapshot = z.infer<typeof roleCredentialSnapshot>
 
 /** 领取或交结果用的凭据：本人凭据，或角色凭据快照。 */
@@ -63,7 +67,9 @@ export const claimState = z.enum(CLAIM_STATES).meta({ description: '领取状态
 
 /**
  * 领取结束的原因：签收完成 `done`、失败 `failed`、取消 `cancelled`、到期 `expired`、
- * 换手 `handed_off`、试单结束 `trial_finished`（add-role-claims D10–D13）。
+ * 换手 `handed_off`、试单结束 `trial_finished`（add-role-claims D10–D13）；
+ * 审查任务交了就结束 `auto_closed`、审查被原任务的新结果单取代 `superseded`
+ * （add-observations-and-triage D15：只有仍有效的领取会以它结束，已过期或已换手的保留原因）。
  * 只有 `active` 与 `done` 的领取能取回旧回执，其余在查键前返回 `claim_inactive`。
  */
 export const CLAIM_END_REASONS = [
@@ -73,11 +79,13 @@ export const CLAIM_END_REASONS = [
   'expired',
   'handed_off',
   'trial_finished',
+  'auto_closed',
+  'superseded',
 ] as const
 export type ClaimEndReason = (typeof CLAIM_END_REASONS)[number]
 export const claimEndReason = z.enum(CLAIM_END_REASONS).meta({
   description:
-    '领取结束的原因：done 签收完成、failed 失败、cancelled 取消、expired 到期、handed_off 换手、trial_finished 试单结束',
+    '领取结束的原因：done 签收完成、failed 失败、cancelled 取消、expired 到期、handed_off 换手、trial_finished 试单结束、auto_closed 审查交了就结束、superseded 审查被新结果单取代',
 })
 
 /** 一次领取（`task show` 的领取记录、任务视图里的有效领取）。 */
@@ -235,8 +243,19 @@ export const checkResult = z
       outcome: z.literal('needs_human'),
       prompt: z.string(),
     }),
+    // 中枢取证（add-observations-and-triage D22）：结果单入账时第 1 次取证还在路上，只有这个检查器
+    // 可以而且必须是 pending；单独一个分支，不并进 pass 等旧分支。
+    z.strictObject({
+      index: checkResultBase.index,
+      checker: z.literal('hub_probe').meta({ description: '中枢取证' }),
+      phase: z.literal('review'),
+      outcome: z.literal('pending'),
+    }),
   ])
-  .meta({ description: '一条检查的结果：pass 通过、fail 不通过、needs_human 需要人看' })
+  .meta({
+    description:
+      '一条检查的结果：pass 通过、fail 不通过、needs_human 需要人看、pending 中枢取证在路上（只有 hub_probe）',
+  })
 export type CheckResult = z.infer<typeof checkResult>
 
 // ---------- 提交与回执（D5、D8） ----------
@@ -264,11 +283,12 @@ export const SUBMISSION_STATES = [
   'returned',
   'void',
   'trial_closed',
+  'auto_closed',
 ] as const
 export type SubmissionState = (typeof SUBMISSION_STATES)[number]
 export const submissionState = z.enum(SUBMISSION_STATES).meta({
   description:
-    '结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 作废（取消或换手）、trial_closed 试单自动结束',
+    '结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 作废（取消或换手）、trial_closed 试单自动结束、auto_closed 审查交了就结束（没有签收人）',
 })
 
 /** 结果单的代交对象：人参与的角色用代交凭据交时为 user，其余为空（add-role-claims D12）。 */

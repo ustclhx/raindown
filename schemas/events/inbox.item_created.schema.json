@@ -67,7 +67,9 @@
             "decision",
             "pr_comment",
             "isolation",
-            "pick"
+            "pick",
+            "suggestion",
+            "automation"
           ],
           "description": "条目来源"
         },
@@ -131,6 +133,34 @@
           "type": "string",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "provenance": {
+          "type": "object",
+          "properties": {
+            "external": {
+              "type": "boolean",
+              "const": true,
+              "description": "这里面有外部内容"
+            },
+            "via": {
+              "minItems": 1,
+              "maxItems": 8,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion"
+              },
+              "description": "从哪来，去重，1–8 项",
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "external",
+            "via"
+          ],
+          "additionalProperties": false,
+          "title": "Provenance",
+          "description": "来源标记：只由中枢在写事件时计算，外部请求不能提供；换手、放回不洗掉，只有本人批准建议能摘"
         }
       },
       "required": [

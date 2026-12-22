@@ -6,7 +6,6 @@ import {
   GUARD_TABLE,
   GUARD_TABLE_HEADER,
   type GuardRow,
-  LIVE_CALLERS,
   row,
 } from '../packages/hub/test/guard-table.ts'
 
@@ -64,7 +63,7 @@ function docProblems(
     if (doc.route !== `${def.method} ${def.path}`) {
       problems.push(`${name} 的方法或路径不对：${SYNC_HINT}`)
     }
-    const cells = want ? LIVE_CALLERS.map((c) => want[c]) : []
+    const cells = want ? CALLERS.map((c) => want[c]) : []
     if (JSON.stringify(doc.cells) !== JSON.stringify(cells)) {
       problems.push(`${name} 这一行和守卫表不一致：${SYNC_HINT}`)
     }
@@ -79,7 +78,7 @@ test('hub-auth.md 的"身份 × 接口"表与 GUARD_TABLE 逐格一致，接口�
   // 先验解析真的读到了东西：行数与接口数相同，每行八格。
   const { rows } = docTable(text)
   expect(Object.keys(rows)).toHaveLength(Object.keys(ENDPOINTS).length)
-  for (const r of Object.values(rows)) expect(r.cells).toHaveLength(LIVE_CALLERS.length)
+  for (const r of Object.values(rows)) expect(r.cells).toHaveLength(CALLERS.length)
   expect(docProblems(text, GUARD_TABLE, ENDPOINTS)).toEqual([])
 })
 

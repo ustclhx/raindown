@@ -487,3 +487,64 @@ export const DAY_COUNTED_EVENTS = [
   'observation.recovered',
   'automation.fired',
 ] as const satisfies readonly ObservationEventType[]
+
+// ---------- 取证状态与签收确认（D22，1B）：网页、接口、命令行与账本共用 ----------
+
+/** 一次取证尝试的事实（按任务历史算，不看投影）。 */
+export interface EvidenceAttemptFact {
+  submission_id: string
+  attempt: number
+  /** 开始的序号：第 1 次是带 pending 的 task.checked，之后是 phase: started。 */
+  started_seq: number
+  /** 完成的结果；没完成时为 null。 */
+  finished: { outcome: EvidenceOutcome; code: string } | null
+  /** 开始之后、完成之前有过 hub.started：按没测成（interrupted）作废，之后不接受它的完成。 */
+  voided: boolean
+}
+
+/** 一份结果单当前的取证状态：编号最大的那次尝试；在途为 pending，作废为 unknown。 */
+export interface EvidenceStatus {
+  attempt: number
+  outcome: 'pending' | EvidenceOutcome
+  code: string | null
+}
+
+/** 某份结果单的取证状态；没有任何尝试时为 null。 */
+export function evidenceStatusOf(
+  attempts: readonly EvidenceAttemptFact[],
+  submissionId: string,
+): EvidenceStatus | null {
+  let latest: EvidenceAttemptFact | null = null
+  for (const a of attempts) {
+    if (a.submission_id !== submissionId) continue
+    if (latest === null || a.attempt > latest.attempt) latest = a
+  }
+  if (latest === null) return null
+  if (latest.finished) {
+    return { attempt: latest.attempt, outcome: latest.finished.outcome, code: latest.finished.code }
+  }
+  return latest.voided
+    ? { attempt: latest.attempt, outcome: 'unknown', code: EVIDENCE_INTERRUPTED }
+    : { attempt: latest.attempt, outcome: 'pending', code: null }
+}
+
+/**
+ * 签收时的取证确认（D22）：签收接口与账本用同一个判断。返回问题种类，没问题时为 null：
+ * - `not_allowed`：没有中枢取证，或取证已通过，却带了确认（接口返回 400）；
+ * - `required`：取证没通过（在途、没通过、没测成）却没带确认（接口返回 409 `evidence_not_passed`）；
+ * - `changed`：带的编号或状态与当前不一致（409 `evidence_not_passed`，"请刷新后再确认"）。
+ */
+export type EvidenceAckProblem = 'not_allowed' | 'required' | 'changed'
+export function evidenceAckProblem(input: {
+  hub_probe: boolean
+  status: EvidenceStatus | null
+  ack: EvidenceAck | undefined
+}): EvidenceAckProblem | null {
+  const { hub_probe, status, ack } = input
+  if (!hub_probe) return ack === undefined ? null : 'not_allowed'
+  if (status?.outcome === 'pass') return ack === undefined ? null : 'not_allowed'
+  if (ack === undefined) return 'required'
+  return status !== null && ack.attempt === status.attempt && ack.outcome === status.outcome
+    ? null
+    : 'changed'
+}

@@ -1888,6 +1888,149 @@
           "additionalProperties": false,
           "title": "Wake plan",
           "description": "中枢在入队时计算的叫醒计划；调用方不能提供，旧事件没有这个字段"
+        },
+        "readonly": {
+          "description": "只读任务：只能诊断和交结果单",
+          "type": "boolean",
+          "const": true
+        },
+        "automation": {
+          "type": "object",
+          "properties": {
+            "role": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,23}$",
+              "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+            },
+            "rule": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,31}$",
+              "description": "规则标识，角色内唯一"
+            },
+            "open": {
+              "type": "string",
+              "enum": [
+                "triage",
+                "review",
+                "task"
+              ]
+            },
+            "group": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "cond": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$"
+            }
+          },
+          "required": [
+            "role",
+            "rule",
+            "open",
+            "group",
+            "cond"
+          ],
+          "additionalProperties": false
+        },
+        "review_of": {
+          "type": "object",
+          "properties": {
+            "task": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+              "description": "任务 id，由中枢在创建时分配"
+            },
+            "submission_id": {
+              "type": "string",
+              "pattern": "^s-[0-9a-f]{16}$",
+              "description": "结果单的提交编号，由中枢在交结果时生成"
+            }
+          },
+          "required": [
+            "task",
+            "submission_id"
+          ],
+          "additionalProperties": false
+        },
+        "provenance": {
+          "type": "object",
+          "properties": {
+            "external": {
+              "type": "boolean",
+              "const": true,
+              "description": "这里面有外部内容"
+            },
+            "via": {
+              "minItems": 1,
+              "maxItems": 8,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion"
+              },
+              "description": "从哪来，去重，1–8 项",
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "external",
+            "via"
+          ],
+          "additionalProperties": false,
+          "title": "Provenance",
+          "description": "来源标记：只由中枢在写事件时计算，外部请求不能提供；换手、放回不洗掉，只有本人批准建议能摘"
+        },
+        "suggestion": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^sg-[0-9a-f]{12}$",
+              "description": "建议编号，由中枢在提建议时生成"
+            },
+            "fingerprint": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "id",
+            "fingerprint"
+          ],
+          "additionalProperties": false
+        },
+        "probe_snapshot": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,31}$",
+              "description": "数据源标识，也是文件名 config/sources/<标识>.yaml"
+            },
+            "workspace": {
+              "type": "string",
+              "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+              "description": "workspace 标识，形如 ws/<id>"
+            },
+            "origin": {
+              "type": "string",
+              "const": "internal"
+            },
+            "criteria": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "探测判据（地址、期望状态与文字）规范 JSON 的 SHA-256"
+            }
+          },
+          "required": [
+            "id",
+            "workspace",
+            "origin",
+            "criteria"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
