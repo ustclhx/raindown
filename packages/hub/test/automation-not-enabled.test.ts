@@ -18,7 +18,7 @@ import { cleanRoots, roleHome, writePrincipal } from './roles-fixtures.ts'
  * "还没打开"的断言（add-observations-and-triage tasks"还没打开"；1B 建立，之后只追加、不放宽）。
  *
  * 1B：带规则（连续失败 1 次 → 分诊）的角色文件和一个数据源都在，经生产路径写一条 fail
- * （1B 时是采样文件的写入函数，第 2 节起改为真实的 `POST /v1/data/:source`），账本里没有
+ * （1B 时是采样文件的写入函数，第 2 节起是真实的 `POST /v1/data/:source`），账本里没有
  * `observation.*`、`automation.fired`，任务数不变。正向对照：直接调用 1A 的判定函数，结果是越线。
  */
 
@@ -68,16 +68,23 @@ test('数据段：写一条 fail 不产生任何监测或自动化事件，任�
     ).data.tasks.length
   const before = await tasks()
 
-  const store = await openObservations(observationsPath(home))
-  store.write(source.data, 'key', [{ subject: 'home', status: 'fail' }])
-  const window = store.read(snapshotOf(source.data))
-  store.close()
-  expect(window.map((s) => s.status)).toEqual(['fail'])
+  // 经真实的收数据口写（本人是能触发规则的写入者）。
+  const put = await fetch(`${hub.url}/v1/data/site`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${userToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ samples: [{ subject: 'home', status: 'fail' }] }),
+  })
+  const putBody = (await put.json()) as { data: { judged: boolean } }
+  expect([put.status, putBody.data.judged]).toEqual([200, false])
   // 给后台一点时间：即使有监听者也来得及写。
   await Bun.sleep(200)
   expect(await tasks()).toBe(before)
   await hub.stop()
   hub = null
+  const store = await openObservations(observationsPath(home))
+  const window = store.read(snapshotOf(source.data))
+  store.close()
+  expect(window.map((s) => [s.status, s.writer])).toEqual([['fail', 'user']])
 
   const ledger = await openLedger(raindownPaths(home).ledgerDb)
   const types = ledger.eventsAfter(0, {}, 10_000).map((e) => e.type)

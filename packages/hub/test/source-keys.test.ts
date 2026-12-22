@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { ENDPOINTS, PENDING_ENDPOINTS, raindownPaths } from '@raindown/core'
+import { ENDPOINTS, raindownPaths } from '@raindown/core'
 import { Hono } from 'hono'
 import {
   credentialFilePath,
@@ -183,23 +183,23 @@ describe('登记表的三种记录', () => {
 
 describe('接入密钥的放行判定', () => {
   test('只放行唯一命中的写数据接口，而且路径里的数据源等于签发时那个', async () => {
-    // 写数据接口第 2 节才挂载：这里用包含它的接口表判定，生产接口表里没有它时一律拒绝。
-    const withPut = { ...ENDPOINTS, 'data-put': PENDING_ENDPOINTS['data-put'] }
-    const index = endpointIndex(withPut)
-    const paths = Object.fromEntries(Object.entries(withPut).map(([n, d]) => [n, d.path]))
+    // 用不含写数据接口的接口表做反例：没有它时一律拒绝。
+    const { 'data-put': _put, ...withoutPut } = ENDPOINTS
+    const index = endpointIndex(withoutPut)
+    const paths = Object.fromEntries(Object.entries(withoutPut).map(([n, d]) => [n, d.path]))
     const app = new Hono()
     const decide = (c: Parameters<typeof keyRouteAllowed>[0]) =>
       c.json({
-        mounted: keyRouteAllowed(c, SOURCE, index, paths),
-        production: keyRouteAllowed(c, SOURCE),
+        current: keyRouteAllowed(c, SOURCE),
+        withoutPut: keyRouteAllowed(c, SOURCE, index, paths),
       })
     app.post('/v1/data/:source', decide)
     app.get('/v1/tasks', decide)
     const ask = async (method: string, path: string) =>
       (await (await app.request(path, { method })).json()) as Record<string, boolean>
-    expect(await ask('POST', '/v1/data/site')).toEqual({ mounted: true, production: false })
-    expect(await ask('POST', '/v1/data/other')).toEqual({ mounted: false, production: false })
-    expect(await ask('GET', '/v1/tasks')).toEqual({ mounted: false, production: false })
+    expect(await ask('POST', '/v1/data/site')).toEqual({ current: true, withoutPut: false })
+    expect(await ask('POST', '/v1/data/other')).toEqual({ current: false, withoutPut: false })
+    expect(await ask('GET', '/v1/tasks')).toEqual({ current: false, withoutPut: false })
   })
 })
 

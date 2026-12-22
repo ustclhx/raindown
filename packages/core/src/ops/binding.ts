@@ -65,7 +65,11 @@ export const ROLE_SESSION_TOOLS = [
 ] as const
 
 /** 角色能力开关对应的工具：角色的 `can` 里有这一项时，会话多列出这个工具。 */
-export const ROLE_CAPABILITY_TOOLS = { task_create: 'task_create' } as const
+export const ROLE_CAPABILITY_TOOLS = {
+  task_create: 'task_create',
+  data_put: 'data_put',
+  data_query: 'data_query',
+} as const
 
 /**
  * 角色会话里替换操作通用说明的工具说明（D7）：代码常量，不随角色配置变化，
@@ -78,6 +82,8 @@ export const ROLE_SESSION_SUMMARIES: Readonly<Record<string, string>> = {
     '检索你能看的知识条目（按你能进的项目过滤）。角色读不到工作日志：即使传 includeJournal=true 也不会返回日志',
   // 能力对应工具的说明只写在能力表里一处（principals/types.ts 的 CAPABILITY_TOOLS）。
   task_create: CAPABILITY_TOOLS.task_create.description,
+  data_put: CAPABILITY_TOOLS.data_put.description,
+  data_query: CAPABILITY_TOOLS.data_query.description,
   task_show:
     '查看一张任务。不带 section 时返回一份不超过 8 KB 的任务说明（目标、领取、谁处理、置顶的提问与留言）；要读更多用 section：section=contract 读完整的目标、上下文和交付约定（交结果单前先读），section=history 分页读历史，首次不带游标，续页把上一页的 until_seq、next.seq、next.part 分别填到 until_seq、seq、part',
   raindown_report:

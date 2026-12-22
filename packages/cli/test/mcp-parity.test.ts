@@ -59,6 +59,8 @@ const SAMPLE_INPUTS: Record<string, Json> = {
   pr_merge_request: { pr: 'https://github.com/acme/demo/pull/7', review_task: 't-parity' },
   // 凭据编号带正则，schema 采样器构造不出；只给本人：命令行非本人 user_only，MCP 不提供。
   role_credential_revoke: { id: 'tok_0123456789ab' },
+  // 接入密钥编号同样带正则；只给本人。
+  source_key_revoke: { key: ['tok', '0123456789ab'].join('_') },
   // content 与 file 二选一，schema 采样器无法推断。
   kb_propose: {
     target: 'notes/parity',

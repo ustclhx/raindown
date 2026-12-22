@@ -840,18 +840,21 @@ describe('受影响任务按组列出（D2、D16）', () => {
 })
 
 describe('只有角色的签发入口能产生角色记录（第 9B 节起；第 2 节的保证改为"只有这一条入口"）', () => {
-  /** 响应里带明文凭据的接口：普通令牌的签发与角色凭据的签发。 */
+  /** 响应里带明文凭据的接口：普通令牌、角色凭据与接入密钥的签发。 */
   const issuing = Object.entries(ENDPOINTS)
     .filter(([, d]) =>
       /"secret"/.test(JSON.stringify(z.toJSONSchema(d.response, { unrepresentable: 'any' }))),
     )
     .map(([name]) => name)
 
-  test('遍历接口与操作：会返回明文凭据的只有两个接口，签发角色凭据的操作只有 role_credential_issue', () => {
-    expect(issuing).toEqual(['hub-tokens-issue', 'role-credentials-issue'])
+  test('遍历接口与操作：会返回明文凭据的只有三个接口，签发角色凭据的操作只有 role_credential_issue', () => {
+    expect(issuing).toEqual(['hub-tokens-issue', 'role-credentials-issue', 'source-keys-issue'])
+    // 接入密钥的签发（add-observations-and-triage D4）只产生绑定数据源的记录，请求体只收备注，不能带角色。
     expect(operations.filter((op) => /\bissue\b/.test(op.cli)).map((op) => op.name)).toEqual([
       'role_credential_issue',
+      'source_key_issue',
     ])
+    expect(Object.keys(ENDPOINTS['source-keys-issue'].request.shape)).toEqual(['note'])
     // 它是本人专用、只调这一个接口（user-only-guard.test.ts 实测命中）。
     expect(operations.find((op) => op.name === 'role_credential_issue')?.userOnly).toBe(true)
     expect(ENDPOINTS['role-credentials-issue']).toMatchObject({ role: 'deny', userOnly: true })
@@ -863,7 +866,9 @@ describe('只有角色的签发入口能产生角色记录（第 9B 节起；第
     commitPrincipals(home)
     const { call } = await startHub(home)
     const role = { id: 'helper', kind: 'human', delegate: true }
-    const plain = issuing.filter((name) => name !== 'role-credentials-issue')
+    const plain = issuing.filter(
+      (name) => name !== 'role-credentials-issue' && name !== 'source-keys-issue',
+    )
     expect(plain).toEqual(['hub-tokens-issue'])
     for (const name of plain) {
       const def = ENDPOINTS[name as keyof typeof ENDPOINTS]

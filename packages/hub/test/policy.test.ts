@@ -510,3 +510,22 @@ test('push_to / gh_scope 上下文：任务分支与 worktree 取自投影，环
   expect((await level({ ...gh, ...ghEnv }, token)).level).toBe('user')
   expect((await level({ ...gh, ...ghEnv, command_cwd: '/w/x' })).level).toBe('user')
 })
+
+test('写采样按完整命令判定，审计事件只记工具与动作，不保存采样文字', async () => {
+  const { user, task, request } = await setup([
+    {
+      scope: 'ws/xuanxue-saas',
+      action: 'data.put',
+      when: { command_prefix: 'raindown data put feed' },
+      level: 'auto',
+    },
+  ])
+  const marker = crypto.randomUUID()
+  const d = must(
+    await user.checkPolicy({ ...request, command: `raindown data put feed --text ${marker}` }),
+  )
+  expect(d.actions.some((a) => a.action === 'data.put' && a.level === 'auto')).toBe(true)
+  const event = must(await user.showTask(task.id)).events.at(-1)
+  expect(event?.type).toBe('policy.decided')
+  expect(JSON.stringify(event).includes(marker)).toBe(false)
+})

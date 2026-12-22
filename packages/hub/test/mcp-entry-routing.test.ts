@@ -40,6 +40,8 @@ export const ROUTES: Readonly<Record<string, readonly EndpointName[]>> = {
   kb_search: ['kb-search'],
   kb_get: ['kb-get'],
   task_create: ['delivery-tasks-create'],
+  data_put: ['data-put'],
+  data_query: ['data-query'],
 }
 
 /** 守卫的判定：角色会话会列出的每个工具（含全部能力开关对应的）都要在路由表里，表里也不能有多余的。 */
@@ -92,12 +94,23 @@ describe('路由表', () => {
 })
 
 describe('按工具核对内部请求', () => {
-  test('逐个调用六个工具与开启能力后的 task_create：内部接口与次数与表一致，凭据等于外层、预期角色等于 aa', async () => {
+  test('逐个调用六个工具与开启能力后的 task_create、data_put、data_query：内部接口与次数与表一致，凭据等于外层、预期角色等于 aa', async () => {
     const h = await start({
       principals: {
-        aa: { name: '甲', kind: 'automated', workspaces: ['ws/demo'], can: ['task_create'] },
+        aa: {
+          name: '甲',
+          kind: 'automated',
+          workspaces: ['ws/demo'],
+          can: ['task_create', 'data_put', 'data_query'],
+        },
       },
     })
+    // aa 在这个内部数据源的写入名单里：data_put、data_query 都能成功。
+    mkdirSync(join(raindownPaths(h.home).config, 'sources'), { recursive: true })
+    writeFileSync(
+      join(raindownPaths(h.home).config, 'sources', 'site.yaml'),
+      'name: 官网\nworkspace: ws/demo\norigin: internal\nwriters: [aa]\n',
+    )
     const created = await h.user('/v1/delivery-tasks', { goal: '整理周报', workspace: 'ws/demo' })
     const id = created.body.data.task.id as string
     const args: Record<string, Record<string, unknown>> = {
@@ -108,9 +121,11 @@ describe('按工具核对内部请求', () => {
       kb_search: { query: '周报' },
       kb_get: { id: 'concepts/none' },
       task_create: { goal: '另一张', workspace: 'ws/demo' },
+      data_put: { source: 'site', status: 'ok', value: 1 },
+      data_query: { source: 'site' },
     }
     const tools = roleSessionToolNames(ALL_CAPS)
-    expect(tools.length).toBe(7)
+    expect(tools.length).toBe(9)
     const got: Record<string, unknown> = {}
     const want: Record<string, unknown> = {}
     let claimId = ''

@@ -5,6 +5,7 @@ import {
   type EndpointDef,
   type EndpointName,
   fail,
+  fillPath,
   HEADERS,
   isHttpDeclarableActor,
   isHubIssuedActor,
@@ -148,7 +149,7 @@ const KEY_ENDPOINTS: readonly string[] = ['data-put']
 
 /**
  * 接入密钥在读请求体之前的放行判定（D4）：与角色凭据同一套"唯一模板"规则，命中的接口必须是 `data-put`，
- * 而且路径里的数据源等于登记表里签发时的快照；否则返回 false。`index` 只在测试里换成包含未挂载接口的接口表。
+ * 而且路径逐字是登记表里签发时那个数据源（百分号编码的同名写法不算）；否则返回 false。`index` 只在测试里换成包含未挂载接口的接口表。
  */
 export function keyRouteAllowed(
   c: Context,
@@ -164,8 +165,14 @@ export function keyRouteAllowed(
   const hit = index.get([...templates][0] as string)
   if (!hit || !KEY_ENDPOINTS.includes(hit.name)) return false
   const path = paths[hit.name]
-  const m = path === undefined ? null : matchPath(path, c.req.path)
-  return m?.ok === true && m.params.source === source.id
+  if (path === undefined) return false
+  const m = matchPath(path, c.req.path)
+  // 原始路径要逐字就是签发时那个数据源（`c.req.path` 已解码）：百分号编码的同名写法也拒绝。
+  return (
+    m?.ok === true &&
+    m.params.source === source.id &&
+    new URL(c.req.url).pathname === fillPath(path, { source: source.id })
+  )
 }
 const ENDPOINT_PATHS: Readonly<Record<string, string>> = Object.fromEntries(
   Object.entries(ENDPOINTS).map(([name, def]) => [name, def.path]),

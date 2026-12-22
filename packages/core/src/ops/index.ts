@@ -1,4 +1,5 @@
 import { briefUpdateOp } from './brief.ts'
+import { dataPutOp, dataQueryOp } from './data.ts'
 import {
   taskAcceptOp,
   taskClaimOp,
@@ -33,6 +34,15 @@ import {
 } from './roles.ts'
 import { kbGetOp, kbQueryOp, kbSearchOp } from './search.ts'
 import {
+  sourceAddOp,
+  sourceEditOp,
+  sourceKeyIssueOp,
+  sourceKeyRevokeOp,
+  sourceListOp,
+  sourceRemoveOp,
+  sourceShowOp,
+} from './sources.ts'
+import {
   askUserOp,
   decisionReviewOp,
   patrolReportOp,
@@ -53,6 +63,7 @@ import { resourceTransferOp, wsBriefOp, wsListOp, wsResourcesOp } from './worksp
 
 export * from './binding.ts'
 export * from './brief.ts'
+export * from './data.ts'
 export * from './delivery.ts'
 export * from './events.ts'
 export * from './inbox.ts'
@@ -62,6 +73,7 @@ export * from './proposals.ts'
 export * from './report.ts'
 export * from './roles.ts'
 export * from './search.ts'
+export * from './sources.ts'
 export * from './supervisor.ts'
 export * from './tasks.ts'
 export * from './workspace.ts'
@@ -119,6 +131,15 @@ export const operations = [
   roleTrialStartOp,
   roleTrialShowOp,
   roleWakeTestOp,
+  sourceListOp,
+  sourceShowOp,
+  sourceAddOp,
+  sourceEditOp,
+  sourceRemoveOp,
+  sourceKeyIssueOp,
+  sourceKeyRevokeOp,
+  dataPutOp,
+  dataQueryOp,
 ] as Operation<never, unknown>[]
 
 /**

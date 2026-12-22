@@ -36,7 +36,8 @@ import { EVIDENCE_OUTCOMES, evidenceAck, reportDailyPayload } from './observatio
 /**
  * 监测与分诊新增 17 个接口的请求与响应模式（add-observations-and-triage D3–D6、D13、D16、D22）。
  *
- * 这些接口还没挂载：它们登记在 `protocol.ts` 的 `PENDING_ENDPOINTS`，不在 `ENDPOINTS` 里。
+ * 已挂载的在 `protocol.ts` 的 `ENDPOINTS`（第 2 节：收数据、查数据、数据源管理与接入密钥），
+ * 还没挂载的在 `PENDING_ENDPOINTS`。
  * 本文件不在运行时引用 `protocol.ts`（protocol.ts 引用本文件），需要的基础格式在这里各自定义。
  */
 
@@ -154,6 +155,7 @@ export const dataQueryData = z
       .meta({ description: '还有更旧的数据时给出；放不下也会换页' }),
   })
   .meta({ title: 'GET /v1/data/:source' })
+export type DataQueryData = z.infer<typeof dataQueryData>
 
 // ---------- 数据源（D2、D4、D6、D7） ----------
 
@@ -189,7 +191,9 @@ export const sourceSummaryView = z.strictObject({
   workspace: workspaceRef.nullable(),
   origin: sourceOrigin.nullable(),
   kind: z.enum(['probe', 'push']).nullable(),
-  status: sourceStateView.nullable().meta({ description: '文件不合法时为 null' }),
+  status: sourceStateView
+    .nullable()
+    .meta({ description: '文件不合法时为 null；角色只能写、不能查这个数据源时也为 null' }),
   problems: z.array(z.strictObject({ path: z.string(), message: z.string() })),
 })
 
@@ -199,6 +203,7 @@ export const sourcesListRequest = z
 export const sourcesListData = z
   .strictObject({ sources: z.array(sourceSummaryView) })
   .meta({ title: 'GET /v1/sources' })
+export type SourcesListData = z.infer<typeof sourcesListData>
 
 export const sourceDetailData = z
   .strictObject({
@@ -213,6 +218,7 @@ export const sourceDetailData = z
       .meta({ description: '引用这个数据源的自动化规则' }),
   })
   .meta({ title: 'GET /v1/sources/:id' })
+export type SourceDetailData = z.infer<typeof sourceDetailData>
 
 export const sourcesAddRequest = sourceFile
   .safeExtend({ id: sourceId })
@@ -230,6 +236,7 @@ export const sourcesRemoveData = z
     revoked_keys: z.array(sourceKeyId).meta({ description: '随数据源一起撤销的接入密钥' }),
   })
   .meta({ title: 'POST /v1/sources/:id/remove' })
+export type SourcesRemoveData = z.infer<typeof sourcesRemoveData>
 
 export const sourceKeyIssueRequest = z
   .strictObject({ note: z.string().trim().min(1).max(200).optional() })
@@ -248,6 +255,8 @@ export const sourceKeyRevokeRequest = z
 export const sourceKeyRevokeData = z
   .strictObject({ key: sourceKeyView })
   .meta({ title: 'POST /v1/source-keys/:key/revoke' })
+export type SourceKeyIssueData = z.infer<typeof sourceKeyIssueData>
+export type SourceKeyRevokeData = z.infer<typeof sourceKeyRevokeData>
 
 export const sourceProbeRequest = z
   .strictObject({})

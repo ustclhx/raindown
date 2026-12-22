@@ -318,7 +318,7 @@ describe('收回能力与输出（D2、D3）', () => {
 
 describe('命令清单', () => {
   // 第 6 节加了试单的两个命令；第 9B 节加了签发与生成配置；add-bot-access 3B-1 加了试一次叫醒。
-  test('角色与令牌相关的命令只有这十四个；签发角色凭据的只有 role credential issue', () => {
+  test('角色与令牌相关的命令只有这十四个；签发角色凭据的只有 role credential issue，签发接入密钥的只有 source key issue', () => {
     const names = commands
       .map((c) => c.name)
       .filter((n) => /^(role|hub token)\b/.test(n))
@@ -346,7 +346,7 @@ describe('命令清单', () => {
         .map((c) => c.name)
         .filter((n) => /\bissue\b/.test(n))
         .sort(),
-    ).toEqual(['hub token issue', 'role credential issue'])
+    ).toEqual(['hub token issue', 'role credential issue', 'source key issue'])
     // 全部命令里名字带 trial 的恰好是试单这两个，没有别的入口。
     expect(
       commands

@@ -305,6 +305,8 @@ export const PROTOCOL_ERRORS = {
   role_kind_immutable: { status: 409, kind: 'failure' },
   /** config 仓库里这个角色文件有已暂存的改动，先提交或取消暂存再改（D2）。 */
   role_file_staged: { status: 409, kind: 'failure' },
+  /** config 仓库里这个数据源文件有已暂存的改动，先提交或取消暂存再改（add-observations-and-triage D2）。 */
+  source_file_staged: { status: 409, kind: 'failure' },
   /** 指派、转交的目标角色不能进这个项目（D9、D11）。 */
   role_not_authorized: { status: 409, kind: 'failure' },
   /** 任务指给了别的角色（D9）。 */
@@ -2134,10 +2136,10 @@ const roleFields = {
     .array(z.string().max(200))
     .max(200)
     .meta({ description: '能进的项目（ws/<id>），1–64 个' }),
-  can: z
-    .array(z.string().max(40))
-    .max(10)
-    .meta({ description: '另开的能力；本期只有 task_create' }),
+  can: z.array(z.string().max(40)).max(10).meta({
+    description:
+      '另开的能力：task_create（建交付任务）、data_put（记录数据）、data_query（查数据）',
+  }),
   claim_minutes: z.number().meta({ description: '领取时长（分钟），5–10080，缺省 120' }),
 }
 
@@ -3040,11 +3042,89 @@ export const ENDPOINTS = {
     request: ackReplyRequest,
     response: ackReplyData,
   },
+  // 监测与分诊第 2 节（add-observations-and-triage D3–D5、D17）：数据源管理、接入密钥与收数据口。
+  'data-put': {
+    method: 'POST',
+    path: '/v1/data/:source',
+    auth: true,
+    role: 'scoped',
+    request: dataPutRequest,
+    response: dataPutData,
+  },
+  'data-query': {
+    method: 'GET',
+    path: '/v1/data/:source',
+    auth: true,
+    role: 'scoped',
+    request: dataQueryRequest,
+    response: dataQueryData,
+  },
+  'sources-list': {
+    method: 'GET',
+    path: '/v1/sources',
+    auth: true,
+    role: 'scoped',
+    request: sourcesListRequest,
+    response: sourcesListData,
+  },
+  'sources-show': {
+    method: 'GET',
+    path: '/v1/sources/:id',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    response: sourceDetailData,
+  },
+  'sources-add': {
+    method: 'POST',
+    path: '/v1/sources',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: sourcesAddRequest,
+    response: sourceDetailData,
+  },
+  'sources-edit': {
+    method: 'POST',
+    path: '/v1/sources/:id',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: sourcesEditRequest,
+    response: sourceDetailData,
+  },
+  'sources-remove': {
+    method: 'POST',
+    path: '/v1/sources/:id/remove',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: sourcesRemoveRequest,
+    response: sourcesRemoveData,
+  },
+  'source-keys-issue': {
+    method: 'POST',
+    path: '/v1/sources/:id/keys',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: sourceKeyIssueRequest,
+    response: sourceKeyIssueData,
+  },
+  'source-keys-revoke': {
+    method: 'POST',
+    path: '/v1/source-keys/:key/revoke',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: sourceKeyRevokeRequest,
+    response: sourceKeyRevokeData,
+  },
 } as const satisfies Record<string, EndpointDef>
 export type EndpointName = keyof typeof ENDPOINTS
 
 /**
- * 已定好形状、还没挂载的接口（add-observations-and-triage D17 的 17 个）。
+ * 已定好形状、还没挂载的接口（add-observations-and-triage D17 的 17 个里还没挂载的那些；第 2 节已挂 9 个）。
  *
  * 它们不在 `ENDPOINTS` 里，所以不进路由、`HubClient`、模式导出和守卫文档。挂载某一行时，把它从这里
  * 挪进 `ENDPOINTS`（去掉 `errors`），同时把 `hub/test/guard-table.ts` 里 `PENDING_GUARD_TABLE`
@@ -3057,98 +3137,6 @@ export interface PendingEndpointDef extends EndpointDef {
 }
 
 export const PENDING_ENDPOINTS = {
-  'data-put': {
-    method: 'POST',
-    path: '/v1/data/:source',
-    auth: true,
-    role: 'scoped',
-    request: dataPutRequest,
-    response: dataPutData,
-    errors: [
-      'invalid_arguments',
-      'not_found',
-      'source_not_writable',
-      'body_too_large',
-      'unsupported_media_type',
-    ],
-  },
-  'data-query': {
-    method: 'GET',
-    path: '/v1/data/:source',
-    auth: true,
-    role: 'scoped',
-    request: dataQueryRequest,
-    response: dataQueryData,
-    errors: ['invalid_arguments', 'not_found'],
-  },
-  'sources-list': {
-    method: 'GET',
-    path: '/v1/sources',
-    auth: true,
-    role: 'scoped',
-    request: sourcesListRequest,
-    response: sourcesListData,
-    errors: ['invalid_arguments', 'unknown_workspace'],
-  },
-  'sources-show': {
-    method: 'GET',
-    path: '/v1/sources/:id',
-    auth: true,
-    role: 'deny',
-    userOnly: true,
-    response: sourceDetailData,
-    errors: ['not_found'],
-  },
-  'sources-add': {
-    method: 'POST',
-    path: '/v1/sources',
-    auth: true,
-    role: 'deny',
-    userOnly: true,
-    request: sourcesAddRequest,
-    response: sourceDetailData,
-    errors: ['invalid_arguments', 'invalid_data_source', 'unknown_workspace'],
-  },
-  'sources-edit': {
-    method: 'POST',
-    path: '/v1/sources/:id',
-    auth: true,
-    role: 'deny',
-    userOnly: true,
-    request: sourcesEditRequest,
-    response: sourceDetailData,
-    errors: ['invalid_arguments', 'not_found', 'invalid_data_source'],
-  },
-  'sources-remove': {
-    method: 'POST',
-    path: '/v1/sources/:id/remove',
-    auth: true,
-    role: 'deny',
-    userOnly: true,
-    request: sourcesRemoveRequest,
-    response: sourcesRemoveData,
-    errors: ['not_found', 'source_in_use'],
-  },
-  'source-keys-issue': {
-    method: 'POST',
-    path: '/v1/sources/:id/keys',
-    auth: true,
-    role: 'deny',
-    userOnly: true,
-    request: sourceKeyIssueRequest,
-    response: sourceKeyIssueData,
-    errors: ['invalid_arguments', 'not_found', 'invalid_data_source', 'secret_suspected'],
-  },
-  'source-keys-revoke': {
-    method: 'POST',
-    path: '/v1/source-keys/:key/revoke',
-    auth: true,
-    role: 'deny',
-    userOnly: true,
-    request: sourceKeyRevokeRequest,
-    response: sourceKeyRevokeData,
-    errors: ['not_found'],
-  },
   'sources-probe': {
     method: 'POST',
     path: '/v1/sources/:id/probe',

@@ -54,7 +54,9 @@
                       "items": {
                         "type": "string",
                         "enum": [
-                          "task_create"
+                          "task_create",
+                          "data_put",
+                          "data_query"
                         ]
                       }
                     },

@@ -16,6 +16,7 @@ import {
   ROLE_TOKEN_PREFIX,
   raindownPaths,
   roleActor,
+  SOURCE_KEY_TOKEN_PREFIX,
   sanitizeText,
   type TokenRoleRef,
   type TokenSourceRef,
@@ -115,6 +116,12 @@ export interface TokenTx {
    */
   issueRole(req: { role: string; kind: PrincipalKind; note?: string }): Promise<Result<IssuedRole>>
   /**
+   * 签发一把接入密钥（add-observations-and-triage D4）：步骤与 `issueRole` 相同（排他写 0600 临时文件 → 改名 →
+   * 登记表落盘 → 落盘成功后才能认证），登记表记录为 `{ actor: 'key:<编号>', source: 签发时的数据源快照 }`。
+   * 数据源是否存在、能不能签由调用方在同一个队列回调里先核对。这是接入密钥唯一的产生途径。
+   */
+  issueKey(req: { source: TokenSourceRef; note?: string }): Promise<Result<IssuedRole>>
+  /**
    * 撤销一组记录（D3 的同一个撤销过程）：内存 → 登记表 → 凭据文件。
    * `stopIfUnsaved` 时登记表落盘失败就不删凭据文件（删除角色按 D2 的次序停止）。
    */
@@ -141,6 +148,8 @@ export interface HubTokenStore extends BoundTokenLookup {
   revoke(id: string): Promise<Result<RevokeOutcome>>
   /** 某个角色的全部凭据记录（含已撤销的），按签发时间。 */
   roleCredentials(roleId: string): HubTokenView[]
+  /** 签发给某个数据源标识的全部接入密钥记录（含已撤销的），按签发时间。 */
+  sourceKeys(sourceId: string): HubTokenView[]
   /**
    * 登记表里这个角色签发时固定的事实（含已撤销的记录）：类别和能否读外部内容都取最早一条，
    * 缺字段按否。从没签发过为 null。D2 的类别依据与 add-observations-and-triage D12 的外读依据之一。
@@ -408,60 +417,81 @@ export async function openTokenStore(
     return id
   }
 
+  /**
+   * 签发一份带明文文件的凭据（角色凭据与接入密钥共用，add-role-claims D3 的第 2–5 步）：
+   * 排他写临时文件 → 改名成正式文件 → 登记表落盘 → 落盘成功后才放进可认证集合并返回。
+   * 第 2–4 步任何一步失败都删掉本次创建的文件，登记表和内存里都没有这条记录。
+   */
+  const issueWithFile = async (
+    prefix: string,
+    build: (id: string, secret: string) => TokenRecord,
+  ): Promise<Result<IssuedRole>> => {
+    const dir = credentialsDir(home)
+    const id = freshId()
+    const secret = `${prefix}${randomBytes(32).toString('base64url')}`
+    const tmp = join(dir, `.${id}.tmp`)
+    const file = credentialFilePath(home, id)
+    const dirProblem = `没能在 ${dir} 里写凭据文件，请检查这个目录的权限`
+    /** 本次创建、失败时要删掉的文件：独占创建成功后才有，改名后换成正式文件。 */
+    let owned: string | null = null
+    /** 失败收尾：删掉本次创建的文件；只有"已经不在"算删掉，删不掉就如实报告路径。 */
+    const abort = async (why: string) => {
+      if (owned === null) return notIssued(why)
+      try {
+        await fs.unlink(owned)
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return notIssuedLeftover(why, owned)
+      }
+      return notIssued(why)
+    }
+    // 第 2 步：目录 0700；明文排他写进临时文件（0600）。建目录、独占创建失败时还没有本次的文件，
+    // 同名文件（如果有）不是这次创建的，不删。
+    try {
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+      await fs.chmod(dir, 0o700)
+    } catch {
+      return notIssued(dirProblem)
+    }
+    let handle: Awaited<ReturnType<typeof open>>
+    try {
+      handle = await fs.open(tmp, 'wx', 0o600)
+    } catch {
+      return notIssued(dirProblem)
+    }
+    owned = tmp
+    try {
+      await handle.writeFile(`${secret}\n`)
+    } catch {
+      await handle.close().catch(() => {})
+      return abort(dirProblem)
+    }
+    try {
+      await handle.close()
+    } catch {
+      return abort(dirProblem)
+    }
+    // 第 3 步：改名成正式文件。
+    try {
+      await fs.rename(tmp, file)
+    } catch {
+      return abort(dirProblem)
+    }
+    owned = file
+    const record = build(id, secret)
+    // 第 4 步：登记表落盘（内存里的记录还没变）。
+    try {
+      await writeNow([...records, record])
+    } catch {
+      return abort('没能写进登记表')
+    }
+    // 第 5 步：落盘成功后才放进可认证集合。
+    records = [...records, record]
+    return ok({ token: view(record), file, secret })
+  }
+
   const tx: TokenTx = {
-    async issueRole(req) {
-      const dir = credentialsDir(home)
-      const id = freshId()
-      const secret = `${ROLE_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
-      const tmp = join(dir, `.${id}.tmp`)
-      const file = credentialFilePath(home, id)
-      const dirProblem = `没能在 ${dir} 里写凭据文件，请检查这个目录的权限`
-      /** 本次创建、失败时要删掉的文件：独占创建成功后才有，改名后换成正式文件。 */
-      let owned: string | null = null
-      /** 失败收尾：删掉本次创建的文件；只有"已经不在"算删掉，删不掉就如实报告路径。 */
-      const abort = async (why: string) => {
-        if (owned === null) return notIssued(why)
-        try {
-          await fs.unlink(owned)
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return notIssuedLeftover(why, owned)
-        }
-        return notIssued(why)
-      }
-      // 第 2 步：目录 0700；明文排他写进临时文件（0600）。建目录、独占创建失败时还没有本次的文件，
-      // 同名文件（如果有）不是这次创建的，不删。
-      try {
-        await mkdir(dir, { recursive: true, mode: 0o700 })
-        await fs.chmod(dir, 0o700)
-      } catch {
-        return notIssued(dirProblem)
-      }
-      let handle: Awaited<ReturnType<typeof open>>
-      try {
-        handle = await fs.open(tmp, 'wx', 0o600)
-      } catch {
-        return notIssued(dirProblem)
-      }
-      owned = tmp
-      try {
-        await handle.writeFile(`${secret}\n`)
-      } catch {
-        await handle.close().catch(() => {})
-        return abort(dirProblem)
-      }
-      try {
-        await handle.close()
-      } catch {
-        return abort(dirProblem)
-      }
-      // 第 3 步：改名成正式文件。
-      try {
-        await fs.rename(tmp, file)
-      } catch {
-        return abort(dirProblem)
-      }
-      owned = file
-      const record: TokenRecord = {
+    issueRole: (req) =>
+      issueWithFile(ROLE_TOKEN_PREFIX, (id, secret) => ({
         id,
         actor: roleActor(req.role),
         sha256: sha256Hex(secret),
@@ -470,17 +500,19 @@ export async function openTokenStore(
         last_used_at: null,
         revoked_at: null,
         role: { id: req.role, kind: req.kind, delegate: req.kind === 'human' },
-      }
-      // 第 4 步：登记表落盘（内存里的记录还没变）。
-      try {
-        await writeNow([...records, record])
-      } catch {
-        return abort('没能写进登记表')
-      }
-      // 第 5 步：落盘成功后才放进可认证集合。
-      records = [...records, record]
-      return ok({ token: view(record), file, secret })
-    },
+      })),
+
+    issueKey: (req) =>
+      issueWithFile(SOURCE_KEY_TOKEN_PREFIX, (id, secret) => ({
+        id,
+        actor: keyActor(id),
+        sha256: sha256Hex(secret),
+        issued_at: iso(),
+        ...cleanNote(req.note),
+        last_used_at: null,
+        revoked_at: null,
+        source: { id: req.source.id, workspace: req.source.workspace, origin: req.source.origin },
+      })),
 
     async revoke(ids, o = {}) {
       const found = records.filter((r) => ids.includes(r.id))
@@ -561,6 +593,8 @@ export async function openTokenStore(
     },
 
     roleCredentials: (roleId) => records.filter((r) => r.role?.id === roleId).map(view),
+
+    sourceKeys: (sourceId) => records.filter((r) => r.source?.id === sourceId).map(view),
 
     issuedEvidence: (roleId) => {
       const first = records.find((r) => r.role?.id === roleId)?.role

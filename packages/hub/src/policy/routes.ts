@@ -187,7 +187,8 @@ export function createPolicyRoutes(deps: {
         task_id,
         payload: {
           task_id,
-          request: { ...request, actions, ...env },
+          // 写采样的命令参数含原文与对象名。先用完整输入做判定，入账只保留工具、动作和环境事实。
+          request: { ...(actions.includes('data.put') ? { tool } : request), actions, ...env },
           ...decision,
           policy_version: loaded.data.version,
           matched_rules: auditRules(decision.matched_rules),

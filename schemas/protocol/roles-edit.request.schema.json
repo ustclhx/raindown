@@ -29,7 +29,7 @@
         "type": "string",
         "maxLength": 40
       },
-      "description": "另开的能力；本期只有 task_create"
+      "description": "另开的能力：task_create（建交付任务）、data_put（记录数据）、data_query（查数据）"
     },
     "claim_minutes": {
       "type": "number",

@@ -1,0 +1,14 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/source-keys-issue.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "note": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    }
+  },
+  "additionalProperties": false,
+  "title": "POST /v1/sources/:id/keys 请求体"
+}

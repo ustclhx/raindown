@@ -89,10 +89,14 @@ export const CAPABILITY_TOOLS = {
 } as const satisfies Record<Capability, { tool: string; description: string }>
 
 /**
- * 角色文件现在接受的能力（加载器的白名单）：本期先只有建交付任务；`data_put`、`data_query` 在第 2 节、
- * `task_propose` 在第 6 节加进来。必须是 `CAPABILITIES` 的子集。
+ * 角色文件现在接受的能力（加载器的白名单）：建交付任务、记录数据、查数据；`task_propose` 在第 6 节加进来。
+ * 必须是 `CAPABILITIES` 的子集。
  */
-export const PRINCIPAL_CAPABILITIES = ['task_create'] as const satisfies readonly Capability[]
+export const PRINCIPAL_CAPABILITIES = [
+  'task_create',
+  'data_put',
+  'data_query',
+] as const satisfies readonly Capability[]
 export type PrincipalCapability = (typeof PRINCIPAL_CAPABILITIES)[number]
 
 /**
@@ -333,10 +337,11 @@ export const principalFile = z
         description: `能进哪些项目，1–${PRINCIPAL_WORKSPACES_MAX} 个，不重复`,
         uniqueItems: true,
       }),
-    can: z
-      .array(z.enum(PRINCIPAL_CAPABILITIES))
-      .refine(unique, { message: '能力不能重复' })
-      .meta({ description: '另开的能力；本期只能写 task_create', uniqueItems: true }),
+    can: z.array(z.enum(PRINCIPAL_CAPABILITIES)).refine(unique, { message: '能力不能重复' }).meta({
+      description:
+        '另开的能力：task_create（建交付任务）、data_put（记录数据）、data_query（查数据）',
+      uniqueItems: true,
+    }),
     claim_minutes: z
       .number()
       .int('领取时长要是整数分钟')

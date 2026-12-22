@@ -138,24 +138,24 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   // 角色那格另断言工具清单非空且正确、带回请求 id（role-visibility-guard.test.ts）。带 Origin 的一组另测。
   mcp: row(F, F, F, SD, F, F, '200', F, U),
   'mcp-stream': row(F, F, F, SD, F, F, '405 method_not_allowed', F, U),
-}
-
-/**
- * 还没挂载的 17 个接口的期望（add-observations-and-triage D17）。"范围"格按挂载后的正例写；
- * 本人专用的几行照现有同类接口 `role-wake-test`。挂载某一行时整行挪进 `GUARD_TABLE`，
- * 同时把接口从 `PENDING_ENDPOINTS` 挪进 `ENDPOINTS`，再跑 `bun run schemas:gen`。
- */
-export const PENDING_GUARD_TABLE: Readonly<Record<PendingEndpointName, GuardRow>> = {
-  // 接入密钥只在路径与自己的数据源快照一致时 200，其他数据源 403、快照失配 401（第 2 节另测）。
+  // 接入密钥只在路径与自己的数据源快照一致时 200，其他数据源 403、快照失配 401（另测）。
   'data-put': row('200', F, F, SD, F, F, '200', '200', U),
   'data-query': row('200', F, F, SD, F, F, '200', F, U),
   'sources-list': row('200', F, F, SD, F, F, '200', F, U),
   'sources-show': row('200', UO, UO, SD, UO, F, F, F, U),
-  'sources-add': row('200', UO, UO, SD, UO, F, F, F, U),
+  'sources-add': row('201', UO, UO, SD, UO, F, F, F, U),
   'sources-edit': row('200', UO, UO, SD, UO, F, F, F, U),
   'sources-remove': row('200', UO, UO, SD, UO, F, F, F, U),
-  'source-keys-issue': row('200', UO, UO, SD, UO, F, F, F, U),
+  'source-keys-issue': row('201', UO, UO, SD, UO, F, F, F, U),
   'source-keys-revoke': row('200', UO, UO, SD, UO, F, F, F, U),
+}
+
+/**
+ * 还没挂载的接口的期望（add-observations-and-triage D17 的 17 个里剩下的）。"范围"格按挂载后的正例写；
+ * 本人专用的几行照现有同类接口 `role-wake-test`。挂载某一行时整行挪进 `GUARD_TABLE`，
+ * 同时把接口从 `PENDING_ENDPOINTS` 挪进 `ENDPOINTS`，再跑 `bun run schemas:gen`。
+ */
+export const PENDING_GUARD_TABLE: Readonly<Record<PendingEndpointName, GuardRow>> = {
   'sources-probe': row('200', UO, UO, SD, UO, F, F, F, U),
   // 建议只能由角色提：本人也是 forbidden。
   'suggestions-create': row(F, F, F, SD, F, F, '201', F, U),

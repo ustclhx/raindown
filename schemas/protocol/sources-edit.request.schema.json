@@ -1,0 +1,108 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/sources-edit.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "显示名，1–40 个字",
+      "minLength": 1,
+      "maxLength": 40
+    },
+    "workspace": {
+      "type": "string",
+      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+      "description": "归哪个项目；登记后官方入口不能改"
+    },
+    "origin": {
+      "type": "string",
+      "enum": [
+        "internal",
+        "external"
+      ],
+      "description": "internal 内部、external 外部；登记后官方入口不能改，要换请新登记一个数据源"
+    },
+    "retention_days": {
+      "default": 7,
+      "description": "数据保留天数，2–90，缺省 7",
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 90
+    },
+    "max_samples": {
+      "default": 10000,
+      "description": "最多存多少条，100–100000，缺省 10000；探测类不能小于两天的探测次数",
+      "type": "integer",
+      "minimum": 100,
+      "maximum": 100000
+    },
+    "writers": {
+      "description": "推送类：能用 data_put 写进来的角色，0–16 个；与 probe 互斥",
+      "uniqueItems": true,
+      "maxItems": 16,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{1,23}$",
+        "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+      }
+    },
+    "expect_every_minutes": {
+      "description": "推送类可选：多久没收到算\"监测中断\"的基准间隔（分钟），1–1440；与 probe 互斥",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1440
+    },
+    "probe": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "要读的地址：http: 或 https:，不超过 2048 字符，不带用户名密码与片段"
+        },
+        "every_minutes": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "探测间隔（分钟），只能是 1、2、3、4、5、6、10、12、15、20、30、60、120、180、240、360、720、1440 之一"
+        },
+        "authorization": {
+          "description": "可选：secret://<路径> 引用，探测时放进 Authorization: Bearer <值>；写了它时地址须是 https 或数字回环地址",
+          "type": "string"
+        },
+        "expect_status": {
+          "description": "期望的状态码，缺省 200–299 都算正常",
+          "uniqueItems": true,
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 599
+          }
+        },
+        "expect_text": {
+          "description": "可选：响应前 64 KiB 里要包含的文字，1–200 个字",
+          "minLength": 1,
+          "maxLength": 200,
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "every_minutes"
+      ],
+      "additionalProperties": false,
+      "description": "固定地址探测：中枢按间隔读这个地址，只能用于内部数据源"
+    }
+  },
+  "required": [
+    "name",
+    "workspace",
+    "origin"
+  ],
+  "additionalProperties": false,
+  "title": "POST /v1/sources/:id 请求体",
+  "description": "整份新内容；项目不能改（与原来不同返回 invalid_data_source）"
+}

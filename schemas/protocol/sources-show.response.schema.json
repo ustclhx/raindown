@@ -1,0 +1,360 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/sources-show.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,31}$",
+          "description": "数据源标识，也是文件名 config/sources/<标识>.yaml"
+        },
+        "file": {
+          "type": "string",
+          "description": "数据源文件的位置"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "显示名，1–40 个字",
+                  "minLength": 1,
+                  "maxLength": 40
+                },
+                "workspace": {
+                  "type": "string",
+                  "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                  "description": "归哪个项目；登记后官方入口不能改"
+                },
+                "origin": {
+                  "type": "string",
+                  "enum": [
+                    "internal",
+                    "external"
+                  ],
+                  "description": "internal 内部、external 外部；登记后官方入口不能改，要换请新登记一个数据源"
+                },
+                "retention_days": {
+                  "default": 7,
+                  "description": "数据保留天数，2–90，缺省 7",
+                  "type": "integer",
+                  "minimum": 2,
+                  "maximum": 90
+                },
+                "max_samples": {
+                  "default": 10000,
+                  "description": "最多存多少条，100–100000，缺省 10000；探测类不能小于两天的探测次数",
+                  "type": "integer",
+                  "minimum": 100,
+                  "maximum": 100000
+                },
+                "writers": {
+                  "description": "推送类：能用 data_put 写进来的角色，0–16 个；与 probe 互斥",
+                  "uniqueItems": true,
+                  "maxItems": 16,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                    "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                  }
+                },
+                "expect_every_minutes": {
+                  "description": "推送类可选：多久没收到算\"监测中断\"的基准间隔（分钟），1–1440；与 probe 互斥",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1440
+                },
+                "probe": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string",
+                      "description": "要读的地址：http: 或 https:，不超过 2048 字符，不带用户名密码与片段"
+                    },
+                    "every_minutes": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "探测间隔（分钟），只能是 1、2、3、4、5、6、10、12、15、20、30、60、120、180、240、360、720、1440 之一"
+                    },
+                    "authorization": {
+                      "description": "可选：secret://<路径> 引用，探测时放进 Authorization: Bearer <值>；写了它时地址须是 https 或数字回环地址",
+                      "type": "string"
+                    },
+                    "expect_status": {
+                      "description": "期望的状态码，缺省 200–299 都算正常",
+                      "uniqueItems": true,
+                      "minItems": 1,
+                      "maxItems": 20,
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 100,
+                        "maximum": 599
+                      }
+                    },
+                    "expect_text": {
+                      "description": "可选：响应前 64 KiB 里要包含的文字，1–200 个字",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "url",
+                    "every_minutes"
+                  ],
+                  "additionalProperties": false,
+                  "description": "固定地址探测：中枢按间隔读这个地址，只能用于内部数据源"
+                }
+              },
+              "required": [
+                "name",
+                "workspace",
+                "origin",
+                "retention_days",
+                "max_samples"
+              ],
+              "additionalProperties": false,
+              "title": "数据源文件",
+              "description": "数据从哪来、归哪个项目、存多久、谁能写或探测哪个地址：config/sources/<标识>.yaml"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "文件不合法时为 null"
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "message"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "status": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "const": "no_data"
+                    }
+                  },
+                  "required": [
+                    "state"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "const": "interrupted"
+                    },
+                    "since": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                      "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "secret_missing",
+                        "local_network"
+                      ]
+                    },
+                    "last_received_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                      "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "since",
+                    "last_received_at"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "const": "failing"
+                    },
+                    "failing_subjects": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{12}$"
+                      },
+                      "description": "失败对象的摘要（不给原名）"
+                    },
+                    "last_received_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                      "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "failing_subjects",
+                    "last_received_at"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "const": "ok"
+                    },
+                    "last_received_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                      "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "last_received_at"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^tok_[0-9a-f]{12}$",
+                "description": "接入密钥的编号（不是密钥本身）"
+              },
+              "issued_at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+              },
+              "note": {
+                "type": "string"
+              },
+              "last_used_at": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                    "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "revoked_at": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                    "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "issued_at",
+              "last_used_at",
+              "revoked_at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "used_by": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "role": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+              },
+              "rule": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "role",
+              "rule"
+            ],
+            "additionalProperties": false
+          },
+          "description": "引用这个数据源的自动化规则"
+        }
+      },
+      "required": [
+        "id",
+        "file",
+        "source",
+        "problems",
+        "status",
+        "keys",
+        "used_by"
+      ],
+      "additionalProperties": false,
+      "title": "GET /v1/sources/:id"
+    }
+  },
+  "required": [
+    "ok",
+    "data"
+  ],
+  "additionalProperties": false
+}

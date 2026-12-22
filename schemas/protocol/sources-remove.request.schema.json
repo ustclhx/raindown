@@ -1,0 +1,8 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/sources-remove.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false,
+  "title": "POST /v1/sources/:id/remove 请求体"
+}
