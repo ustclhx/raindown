@@ -13,6 +13,7 @@ import {
   withDeliverableDefaults,
 } from '@raindown/core'
 import { VALID_PAYLOADS } from '../../core/test/fixtures/observation-events.ts'
+import { createDeliveryService } from '../src/delivery/service.ts'
 import { type EventInput, type LedgerStore, openLedger } from '../src/index.ts'
 import {
   claimIdOf,
@@ -52,9 +53,11 @@ const codeOf = (r: { ok: boolean; error?: { code: string } }) =>
 /** 断言这次写入被拒绝、账本序号不变；返回错误码。 */
 function rejected(store: LedgerStore, write: () => { ok: boolean; error?: { code: string } }) {
   const seq = store.seq()
+  const before = store.snapshot()
   const r = write()
   expect(r.ok).toBe(false)
   expect(store.seq()).toBe(seq)
+  expect(store.snapshot()).toEqual(before)
   return codeOf(r)
 }
 
@@ -140,7 +143,7 @@ function openTriage(store: LedgerStore, id: string): number {
 
 // 审查：原任务 O 交了结果单，自动化开审查任务 R。
 const REVIEWER = 'reviewer'
-function reviewCreated(id: string, of: string, sub: string, over: Record<string, unknown> = {}) {
+function reviewCreated(id: string, of: string, sub: string, rule = 'audit') {
   return {
     type: 'task.created',
     task_id: id,
@@ -151,23 +154,22 @@ function reviewCreated(id: string, of: string, sub: string, over: Record<string,
       readonly: true,
       automation: {
         role: REVIEWER,
-        rule: 'audit',
+        rule,
         open: 'review',
-        group: reviewGroup(REVIEWER, 'audit', of, sub),
+        group: reviewGroup(REVIEWER, rule, of, sub),
         cond: COND,
       },
       review_of: { task: of, submission_id: sub },
-      ...over,
     },
   } as EventInput
 }
-const firedReview = (task: string, of: string, sub: string): EventInput =>
+const firedReview = (task: string, of: string, sub: string, rule = 'audit'): EventInput =>
   ({
     type: 'automation.fired',
     workspace: WS,
     payload: {
       role: REVIEWER,
-      rule: 'audit',
+      rule,
       day: DAY,
       trigger: 'delivered',
       target: { task: of, submission_id: sub },
@@ -477,8 +479,8 @@ describe('伪造的配对：整批回滚', () => {
     must(
       store.appendMany(
         [
-          reviewCreated('t_r2', 't_o', submissionIdOf(1)),
-          firedReview('t_r2', 't_o', submissionIdOf(1)),
+          reviewCreated('t_r2', 't_o', submissionIdOf(1), 'second-audit'),
+          firedReview('t_r2', 't_o', submissionIdOf(1), 'second-audit'),
         ],
         hub,
       ),
@@ -575,7 +577,7 @@ describe('伪造的配对：整批回滚', () => {
 })
 
 describe('普通任务不能自动结束', () => {
-  test('普通任务、分诊任务、写入者不是中枢、交了就结束没紧跟提交与检查：都被拒，任务仍等验收', async () => {
+  test('普通任务、分诊任务、写入者不是中枢、交了就结束没紧跟提交与检查：都被拒，普通任务仍等验收，审查仍在进行', async () => {
     const { store } = await ledger()
     createDelivery(store, 't_p')
     submit(store, 't_p', 1)
@@ -605,14 +607,16 @@ describe('普通任务不能自动结束', () => {
       ),
     ).toBe('actor_mismatch')
     // 不在同一批里紧跟提交与检查。
-    must(
-      store.appendMany([d['task.submitted'], d['task.checked']], {
-        ...user,
-        actors: ['user', 'hub'],
-      }),
-    )
+    expect(
+      rejected(store, () =>
+        store.appendMany([d['task.submitted'], d['task.checked']], {
+          ...user,
+          actors: ['user', 'hub'],
+        }),
+      ),
+    ).toBe('invalid_event')
     expect(rejected(store, () => store.append(closed, hub))).toBe('invalid_transition')
-    expect(store.getTask('t_r')?.status).toBe('verifying')
+    expect(store.getTask('t_r')?.status).toBe('running')
   })
 
   test('审查任务交了就结束：领取与结果单记为 auto_closed，任务完成', async () => {
@@ -864,8 +868,8 @@ function richHistory(store: LedgerStore) {
   must(
     store.appendMany(
       [
-        reviewCreated('t_r2', 't_o', submissionIdOf(1)),
-        firedReview('t_r2', 't_o', submissionIdOf(1)),
+        reviewCreated('t_r2', 't_o', submissionIdOf(1), 'second-audit'),
+        firedReview('t_r2', 't_o', submissionIdOf(1), 'second-audit'),
       ],
       hub,
     ),
@@ -1003,8 +1007,8 @@ describe('旧数据目录升级', () => {
     must(
       store.appendMany(
         [
-          reviewCreated('t_r2', 't_o', submissionIdOf(101)),
-          firedReview('t_r2', 't_o', submissionIdOf(101)),
+          reviewCreated('t_r2', 't_o', submissionIdOf(101), 'second-audit'),
+          firedReview('t_r2', 't_o', submissionIdOf(101), 'second-audit'),
         ],
         hub,
       ),
@@ -1108,4 +1112,271 @@ describe('旧数据目录升级', () => {
     again.close()
     expect(after).toEqual(before)
   })
+})
+
+test('不能把分诊说成定时、把开单当附加观察，或拿别的项目恢复', async () => {
+  const { store } = await ledger()
+  const fake = {
+    type: 'automation.fired',
+    workspace: WS,
+    payload: {
+      trigger: 'schedule',
+      role: TRIAGE_ROLE,
+      rule: RULE,
+      day: DAY,
+      planned_at: AT,
+      target: { workspace: WS },
+      outcome: 'opened',
+      task: 't_a',
+    },
+  } as EventInput
+  rejected(store, () => store.appendMany([triageCreated('t_a'), fake], hub))
+  rejected(store, () =>
+    store.appendMany(
+      [triageCreated('t_a', COND, { readonly: undefined }), crossed('opened', 't_a')],
+      hub,
+    ),
+  )
+  rejected(store, () =>
+    store.appendMany(
+      [triageCreated('t_a'), crossed('opened', 't_a'), observed('t_a', 'crossed', store.seq() + 2)],
+      hub,
+    ),
+  )
+  const seq = openTriage(store, 't_a')
+  rejected(store, () => store.append({ ...recovered(seq), workspace: 'ws/other' }, hub))
+  rejected(store, () => store.append(observed('t_a', 'crossed', seq), hub))
+  rejected(store, () =>
+    store.appendMany(
+      [recovered(seq, 't_a'), hubStarted, observed('t_a', 'recovered', store.seq() + 1)],
+      hub,
+    ),
+  )
+  const written = must(
+    store.appendMany(
+      [
+        hubStarted,
+        recovered(seq, 't_a'),
+        {
+          type: 'task.observed',
+          task_id: 't_a',
+          workspace: WS,
+          payload: { task: 't_a', kind: 'recovered' },
+        },
+      ],
+      hub,
+    ),
+  )
+  expect(written[2]?.payload).toMatchObject({ ref_seq: written[1]?.seq })
+  expect(store.taskObservation('t_a')?.readonly).toBe(true)
+})
+
+test('审查必须对应本次触发的原任务与结果单，同规则不能重复审同一份', async () => {
+  const { store } = await ledger()
+  withReview(store, 't_o', 1, 't_r1')
+  createDelivery(store, 't_x')
+  submit(store, 't_x', 5)
+  const sub = submissionIdOf(1)
+  rejected(store, () =>
+    store.appendMany(
+      [reviewCreated('t_again', 't_o', sub), firedReview('t_again', 't_o', sub)],
+      hub,
+    ),
+  )
+  rejected(store, () =>
+    store.appendMany(
+      [
+        reviewCreated('t_r2', 't_o', sub, 'second-audit'),
+        firedReview('t_r2', 't_x', submissionIdOf(5), 'second-audit'),
+      ],
+      hub,
+    ),
+  )
+  rejected(store, () =>
+    store.appendMany(
+      [
+        reviewCreated('t_r2', 't_o', sub, 'second-audit'),
+        firedReview('t_r2', 't_o', submissionIdOf(5), 'second-audit'),
+      ],
+      hub,
+    ),
+  )
+})
+
+test('建议不能跨项目处理，批准必须紧跟建单；日报条目也要有对应日报', async () => {
+  const { store } = await ledger()
+  must(store.append(suggestionCreated(SG), roleActor))
+  const [c, a] = approvedTask('t_s', SG) as [EventInput, EventInput]
+  rejected(store, () => store.appendMany([c, { ...a, workspace: 'ws/other' }], user))
+  rejected(store, () => store.appendMany([c, deliveryDrafts('t_s')['task.claimed'], a], user))
+  rejected(store, () => store.append(dailyItem(DAY), hub))
+  rejected(store, () => store.appendMany([daily(DAY, false), dailyItem(DAY)], hub))
+})
+
+test('旧取证晚到不覆盖新结果单，签收后完成不改确认，重建相同', async () => {
+  const { store } = await ledger()
+  const id = 't_probe',
+    s1 = probeTask(store, id, 1)
+  must(store.append(deliveryDrafts(id, { submission: s1 })['task.returned'], user))
+  const s2 = submissionIdOf(2)
+  const d = deliveryDrafts(id, { claim: claimIdOf(1), submission: s2, key: 'ef' })
+  const events = store.taskEvents(id)
+  const old = events.find((e) => e.type === 'task.submitted')
+  const check = events.find((e) => e.type === 'task.checked')
+  if (old?.type !== 'task.submitted' || check?.type !== 'task.checked')
+    throw new Error('缺提交或检查')
+  const second = {
+    ...d['task.submitted'],
+    payload: {
+      ...old.payload,
+      submission_id: s2,
+      submit_key: d['task.submitted'].payload.submit_key,
+    },
+  }
+  rejected(store, () => store.append(second, user))
+  must(
+    store.appendMany(
+      [second, { ...d['task.checked'], payload: { ...check.payload, submission_id: s2 } }],
+      { ...user, actors: ['user', 'hub'] },
+    ),
+  )
+  must(store.append(finished(id, s1, 1), hub))
+  expect(store.taskObservation(id)?.evidence).toMatchObject({
+    submission_id: s2,
+    outcome: 'pending',
+  })
+  const ack = { attempt: 1, outcome: 'pending' }
+  must(store.append(accepted(id, s2, ack), user))
+  must(store.append(finished(id, s2, 1, 'pass', 'ok'), hub))
+  expect(store.latestTaskEvent(id, 'task.accepted')?.payload).toMatchObject({ evidence_ack: ack })
+  expect(store.evidenceAttempts(id).map((a) => a.finished?.outcome)).toEqual(['fail', 'pass'])
+  const before = store.snapshot()
+  must(store.rebuild())
+  expect(store.snapshot()).toEqual(before)
+})
+
+test('取代不改旧领取的到期、换手原因，已完结不能再取代', async () => {
+  for (const mode of ['expired', 'handed_off', 'active'] as const) {
+    const { store, dir } = await ledger()
+    withReview(store, 't_o', 1, 't_r')
+    const claim = claimIdOf(10),
+      due = '2026-10-25T00:00:00.000Z',
+      base = { task_id: 't_r', workspace: WS }
+    const actor = 'role:reviewer'
+    if (mode === 'active') claimOnly(store, 't_r', 10)
+    else
+      must(
+        store.append(
+          {
+            ...base,
+            type: 'task.claimed',
+            payload: {
+              claim_id: claim,
+              claimant: actor,
+              credential: {
+                kind: 'automated',
+                delegate: false,
+                role_id: REVIEWER,
+                id: `tok_${'c'.repeat(12)}`,
+              },
+              due_at: due,
+            },
+          },
+          { actor },
+        ),
+      )
+    if (mode === 'expired')
+      must(
+        store.append(
+          { ...base, type: 'task.claim_expired', payload: { claim_id: claim, due_at: due } },
+          { ...hub, at: Date.parse(due) },
+        ),
+      )
+    if (mode === 'handed_off')
+      must(
+        store.append(
+          {
+            ...base,
+            type: 'task.handed_off',
+            payload: {
+              mode: 'reassign',
+              from_claim_id: claim,
+              previous_claim_id: claim,
+              previous_claimant: actor,
+              stop_confirmed_claim_id: claim,
+              to_claim: { claim_id: claimIdOf(11), claimant: 'role:other', due_at: due },
+            },
+          },
+          user,
+        ),
+      )
+    must(store.append(deliveryDrafts('t_o')['task.returned'], user))
+    const d = deliveryDrafts('t_o', { submission: submissionIdOf(2), key: 'ef' })
+    const sub = [d['task.submitted'], d['task.checked']]
+    const close = superseded('t_r', 't_o', submissionIdOf(2))
+    const resubmit = (extra: EventInput[]) =>
+      store.appendMany([...sub, ...extra], {
+        ...user,
+        actors: ['user', 'hub', ...extra.map(() => 'hub')],
+      })
+    rejected(store, () => resubmit([close, close]))
+    rejected(store, () =>
+      store.appendMany([...sub, deliveryDrafts('t_r')['task.cancelled']], {
+        ...user,
+        actors: ['user', 'hub', 'user'],
+      }),
+    )
+    expect(store.openReviewTaskIds('t_o')).toEqual(['t_r'])
+    must(resubmit([close]))
+    expect(store.openReviewTaskIds('t_o')).toEqual([])
+    rejected(store, () => store.append(close, hub))
+    const ends = store
+      .taskClaims('t_r')
+      .map((c) => c.end_reason)
+      .sort()
+    expect(ends).toEqual(
+      mode === 'handed_off'
+        ? ['handed_off', 'superseded']
+        : [mode === 'expired' ? 'expired' : 'superseded'],
+    )
+    if (mode === 'active') {
+      const service = createDeliveryService({
+        ledger: store,
+        home: dir,
+        workspaceExists: () => true,
+      })
+      for (const status of ['ready', 'progress', 'blocked', 'failed']) {
+        const result = service.report(
+          't_r',
+          { claim_id: claim, status },
+          { caller: { kind: 'user' } },
+        )
+        expect(result).toMatchObject({
+          ok: false,
+          error: { code: 'claim_inactive', details: { reason: 'superseded' } },
+        })
+      }
+    }
+    const before = store.snapshot()
+    must(store.rebuild())
+    expect(store.snapshot()).toEqual(before)
+  }
+})
+
+test('重建也按严格结构解析全局观察事件，失败时保留原投影', async () => {
+  const { store, path } = await ledger()
+  const valid = daily('2026-10-23', false)
+  must(store.append(valid, hub))
+  const db = await openDatabase(path)
+  try {
+    db.prepare('INSERT INTO events (ts,type,actor,payload_json) VALUES (?,?,?,?)').run(
+      '2026-10-24T00:00:00.000Z',
+      'report.daily',
+      'hub',
+      JSON.stringify({ ...valid.payload, date: '2026-10-24', unexpected: true }),
+    )
+  } finally {
+    db.close()
+  }
+  expect(rejected(store, () => store.rebuild())).toBe('ledger_inconsistent')
 })

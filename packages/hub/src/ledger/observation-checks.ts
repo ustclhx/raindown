@@ -78,6 +78,7 @@ export interface ObservationChecks {
     bound: number,
     batch: readonly LedgerEvent[] | null,
   ): Result<never> | null
+  openReviews(taskId: string): string[]
   /** 写入收口：一批写完之后核对同批配对。 */
   finishBatch(written: readonly LedgerEvent[]): Result<never> | null
   /** 某张任务在序号上界之前的全部取证尝试（D22：按任务历史回查，不只看投影）。 */
@@ -214,6 +215,8 @@ export function createObservationChecks(q: { get: Get; all: All }): ObservationC
     }
     const a = p.automation
     if (a !== undefined) {
+      if (!p.readonly || c.owner !== USER_ACTOR || c.trial)
+        return invalid('自动化任务必须是本人负责的非试单只读任务')
       const expected =
         a.open === 'triage'
           ? triageGroup(a.role, a.rule, a.cond)
@@ -229,7 +232,25 @@ export function createObservationChecks(q: { get: Get; all: All }): ObservationC
       const target = created(p.review_of.task, bound)
       if (target?.kind !== 'delivery') return invalid('审查对象必须是一张交付任务')
       if (target.workspace !== c.workspace) return invalid('审查任务要与原任务在同一个项目')
-      if (!submissionOf(p.review_of.task, p.review_of.submission_id)) {
+      if (
+        get(
+          `SELECT 1 FROM events WHERE type='task.created' AND json_extract(payload_json,'$.review_of.task')=? AND seq<? AND json_extract(payload_json,'$.automation.group')=? LIMIT 1`,
+          p.review_of.task,
+          bound,
+          p.automation?.group ?? null,
+        )
+      )
+        return invalid('同一份结果单的同一条规则不能重复建审查任务')
+      if (
+        target.payload.automation ||
+        (target.payload.contract.kind === 'delivery' && target.payload.contract.trial)
+      )
+        return invalid('不能审查试单或自动化任务')
+      const latest = get<{ submission_id: string }>(
+        'SELECT submission_id FROM task_submissions WHERE task_id=? ORDER BY submitted_seq DESC LIMIT 1',
+        p.review_of.task,
+      )
+      if (latest?.submission_id !== p.review_of.submission_id) {
         return invalid('审查对象的结果单不属于原任务')
       }
       if (hubProbeChecks(p.deliverable).length > 0) return invalid('审查任务的约定不能含中枢取证')
@@ -373,6 +394,14 @@ export function createObservationChecks(q: { get: Get; all: All }): ObservationC
         )
         if (state?.state !== 'crossed') return invalid('这个状态键当前没有越线，不能写恢复')
         if (state.crossed_seq !== p.crossed_seq) return invalid('crossed_seq 不是这次越线')
+        if (
+          !get(
+            'SELECT 1 FROM events WHERE seq = ? AND workspace = ?',
+            p.crossed_seq,
+            draft.workspace ?? null,
+          )
+        )
+          return invalid('恢复与越线必须在同一个项目')
         if (p.samples.total !== state.n) return invalid('恢复用的条数要与那次越线的 n 相同')
         if (p.task !== undefined) {
           const t = automationTask(p.task, draft.workspace, bound)
@@ -396,9 +425,12 @@ export function createObservationChecks(q: { get: Get; all: All }): ObservationC
         const want = p.kind === 'crossed' ? 'observation.crossed' : 'observation.recovered'
         if (ref?.type !== want) return invalid('ref_seq 要指向种类相同的观察事件')
         const rp = JSON.parse(ref.payload_json) as {
+          outcome?: string
           task?: string
           key: { role: string; rule: string; cond: string }
         }
+        if (p.kind === 'crossed' && rp.outcome !== 'attached')
+          return invalid('只有附加到已有任务的越线才写观察')
         if (rp.task !== p.task) return invalid('观察事件指向的不是这张任务')
         const t = created(p.task, bound)
         const group = triageGroup(rp.key.role, rp.key.rule, rp.key.cond)
@@ -433,7 +465,11 @@ export function createObservationChecks(q: { get: Get; all: All }): ObservationC
         }
         if (p.trigger === 'delivered') {
           const target = created(p.target.task, bound)
-          if (!target || target.workspace !== draft.workspace) {
+          if (
+            !target ||
+            target.workspace !== draft.workspace ||
+            !submissionOf(p.target.task, p.target.submission_id)
+          ) {
             return invalid('审查触发的原任务不在这个项目')
           }
         }
@@ -443,7 +479,14 @@ export function createObservationChecks(q: { get: Get; all: All }): ObservationC
           if (!a || a.role !== p.role || a.rule !== p.rule) {
             return invalid('opened 指向的任务必须带同一条规则的自动化标记')
           }
-          if ((p.trigger === 'delivered') !== (a.open === 'review')) {
+          const review = t?.payload.review_of
+          if (
+            p.trigger === 'schedule'
+              ? a.open !== 'task'
+              : a.open !== 'review' ||
+                review?.task !== p.target.task ||
+                review.submission_id !== p.target.submission_id
+          ) {
             return invalid('触发种类与任务的自动化种类对不上')
           }
           if (openedBefore(p.task, bound)) return invalid('这张任务已经由别的触发开过')
@@ -474,16 +517,18 @@ export function createObservationChecks(q: { get: Get; all: All }): ObservationC
       }
       case 'suggestion.approved':
       case 'suggestion.rejected': {
-        const s = get<{ state: string }>(
-          'SELECT state FROM suggestions WHERE id = ?',
+        const s = get<{ state: string; workspace: string }>(
+          'SELECT state,workspace FROM suggestions WHERE id = ?',
           draft.payload.id,
         )
         if (s?.state !== 'pending') return invalid('建议只能处理一次')
+        if (s.workspace !== draft.workspace) return invalid('建议与处理事件必须在同一项目')
         if (draft.type === 'suggestion.rejected') return null
         const p = draft.payload
         const t = created(p.effect.task, bound)
         if (
           !t ||
+          t.workspace !== s.workspace ||
           t.actor !== USER_ACTOR ||
           t.payload.suggestion?.id !== p.id ||
           t.payload.suggestion.fingerprint !== p.fingerprint ||
@@ -491,7 +536,10 @@ export function createObservationChecks(q: { get: Get; all: All }): ObservationC
         ) {
           return invalid('批准的效果与建出的任务对不上')
         }
-        if (batch !== null && batch.at(-1)?.task_id !== p.effect.task) {
+        if (
+          batch !== null &&
+          (batch.at(-1)?.type !== 'task.created' || batch.at(-1)?.task_id !== p.effect.task)
+        ) {
           return invalid('批准要与建出的任务同批写入，紧跟在任务之后')
         }
         return null
@@ -509,6 +557,7 @@ export function createObservationChecks(q: { get: Get; all: All }): ObservationC
         if (old?.state !== 'pending') return invalid('只能取代还没处理的建议')
         if (
           !next ||
+          draft.workspace !== old.workspace ||
           next.workspace !== old.workspace ||
           next.by_role !== old.by_role ||
           (JSON.parse(next.payload_json) as { replaces?: string }).replaces !== p.id
@@ -518,7 +567,11 @@ export function createObservationChecks(q: { get: Get; all: All }): ObservationC
         if (draft.actor !== roleActor(old.by_role)) {
           return actorMismatch(draft.type, draft.actor, `role:${old.by_role}`)
         }
-        if (batch !== null && batch.at(-1)?.type !== 'suggestion.created') {
+        const previous = batch?.at(-1)
+        if (
+          batch !== null &&
+          (previous?.type !== 'suggestion.created' || previous.payload.id !== p.by)
+        ) {
           return invalid('取代要紧跟新建议同批写入')
         }
         return null
@@ -645,6 +698,15 @@ export function createObservationChecks(q: { get: Get; all: All }): ObservationC
 
   // ---------- 写入收口：同批配对 ----------
 
+  // 用 events_review_of 索引，在新提交入账时记下应取代的任务，不能按批末状态反推。
+  function openReviews(taskId: string) {
+    return all<{ id: string }>(
+      `SELECT t.id FROM events c JOIN tasks t ON t.id=c.task_id
+      WHERE c.type='task.created' AND json_extract(c.payload_json,'$.review_of.task')=?
+      AND t.status NOT IN ('done','failed','cancelled')`,
+      taskId,
+    ).map((r) => r.id)
+  }
   function finishBatch(written: readonly LedgerEvent[]): Result<never> | null {
     const after = (i: number) => written.slice(i + 1)
     for (const [i, e] of written.entries()) {
@@ -699,24 +761,48 @@ export function createObservationChecks(q: { get: Get; all: All }): ObservationC
           return invalid('需要提醒的日报要同批生成它的收件箱条目')
         }
       }
-      if (e.type === 'task.submitted') {
-        // 原任务的新结果单要在同一批里取代它全部没结束的旧审查（D15）。
-        const open = all<{ id: string }>(
-          `SELECT t.id FROM events c JOIN tasks t ON t.id = c.task_id
-           WHERE c.type = 'task.created' AND json_extract(c.payload_json, '$.review_of.task') = ?
-             AND t.status NOT IN ('done', 'failed', 'cancelled') AND c.seq < ?`,
-          e.task_id ?? null,
-          e.seq,
+      if (e.type === 'inbox.item_created' && e.payload.item_id.startsWith('rpt.')) {
+        const date = e.payload.item_id.slice(4)
+        if (
+          e.payload.source !== 'digest' ||
+          e.payload.source_ref !== date ||
+          e.payload.level !== 'digest' ||
+          !written
+            .slice(0, i)
+            .some(
+              (x) => x.type === 'report.daily' && x.payload.date === date && x.payload.attention,
+            )
         )
-        if (open.length > 0) {
-          return invalid('原任务有了新结果单，要在同一批里取代它全部没结束的审查', {
-            reviews: open.map((r) => r.id),
-          })
+          return invalid('日报提醒必须对应同批在先且需要提醒的日报')
+      }
+      if (e.type === 'task.submitted' && e.task_id) {
+        const meta = get<{ review: number; probe: number }>(
+          `SELECT json_extract(payload_json,'$.review_of') IS NOT NULL AS review,
+           json_extract(payload_json,'$.probe_snapshot') IS NOT NULL AS probe
+           FROM events WHERE type='task.created' AND task_id=? LIMIT 1`,
+          e.task_id,
+        )
+        if (meta?.review || meta?.probe) {
+          const check = written[i + 1],
+            close = written[i + 2]
+          if (
+            check?.type !== 'task.checked' ||
+            check.task_id !== e.task_id ||
+            check.payload.submission_id !== e.payload.submission_id
+          )
+            return invalid('审查和取证任务的提交必须同批紧跟检查')
+          if (
+            meta.review &&
+            (close?.type !== 'task.auto_closed' ||
+              close.task_id !== e.task_id ||
+              close.payload.reason !== 'review_submitted')
+          )
+            return invalid('审查任务提交后必须同批自动结束')
         }
       }
     }
     return null
   }
 
-  return { validate, finishBatch, evidenceAttempts }
+  return { validate, finishBatch, evidenceAttempts, openReviews }
 }

@@ -20,6 +20,8 @@ import {
   type EventOf,
   type EventPayload,
   type EventType,
+  type EvidenceAttemptFact,
+  type EvidenceStatus,
   eventPayloads,
   fail,
   findChecker,
@@ -42,9 +44,11 @@ import {
   type NodeView,
   type NormalizedField,
   normalizePrUrl,
+  OBSERVATION_EVENT_SCOPES,
   ok,
   openDatabase,
   type PinnedDeliverable,
+  type Provenance,
   type PrSubscriptionView,
   parseLedgerEventDraft,
   parseRoleActor,
@@ -113,7 +117,9 @@ export type EventInput = {
     task_id?: string
     actor?: string
     /** 调用方形态：带默认值的字段可省略，写入时由 schema 补齐。 */
-    payload: z.input<(typeof eventPayloads)[T]>
+    payload: T extends 'task.observed'
+      ? Omit<EventPayload<'task.observed'>, 'ref_seq'> & { ref_seq?: number }
+      : z.input<(typeof eventPayloads)[T]>
   }
 }[EventType]
 
@@ -270,6 +276,16 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   eventsByPayload(type: EventType, key: string, value: string): LedgerEvent[]
 
   getTask(id: string): TaskView | null
+  /** 仅供中枢内部检查，不混入对外任务视图。 */
+  taskObservation(id: string): {
+    readonly: boolean
+    automation_group: string | null
+    external: Provenance | null
+    evidence: (EvidenceStatus & { submission_id: string }) | null
+  } | null
+  /** 组装原任务重交批次时，取出要一起结束的审查任务。 */
+  openReviewTaskIds(taskId: string): string[]
+  evidenceAttempts(taskId: string): EvidenceAttemptFact[]
   /** 托管任务；不存在或是交付任务时为 null。读执行器、角色等托管专有字段的路径用它。 */
   getManagedTask(id: string): ManagedTaskView | null
   /**
@@ -352,8 +368,7 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
 
   // ---- 角色管理用的查询（add-role-claims D2） ----
   /**
-   * 账本里用这个角色的凭据写入过的事实（领取、结果单上的凭据快照）：类别取最早一条；能读外部内容只要有一条为真
-   * 就算，缺字段按否（add-observations-and-triage D12）。没有为 null。
+   * 账本里用这个角色的凭据写入过的事实（领取、结果单上的凭据快照）：类别和能读外部内容均取最早一条，缺字段按否（add-observations-and-triage D12）。没有为 null。
    * 使用者转交产生的空凭据领取、指派与试单目标只记标识，不算依据。
    */
   roleCredentialEvidence(
@@ -3147,7 +3162,13 @@ function createStore(
   }
 
   function writeBatch(drafts: readonly EventInput[], o: AppendOptions, ts: string): LedgerEvent[] {
-    return drafts.map((d, i) => {
+    const required = new Map<string, string[]>()
+    const written = drafts.map((d, i) => {
+      if (d.type === 'task.submitted' && d.task_id) {
+        const reviews = observation.openReviews(d.task_id)
+        if (reviews.length && d.payload?.submission_id)
+          required.set(d.payload.submission_id, reviews)
+      }
       // 已结束任务上的输入只能与恢复同一事务写入，并紧跟 task.requeued{reason: input}。
       // 只对托管任务：交付任务收到它时由种类检查统一返回 wrong_task_kind。
       if (d.type === 'task.input_added' && d.task_id !== undefined) {
@@ -3169,8 +3190,32 @@ function createStore(
           )
         }
       }
-      return writeOne({ ...d, actor: o.actors?.[i] ?? o.actor }, ts)
+      const actor = o.actors?.[i] ?? o.actor
+      if (d.type === 'task.observed' && d.payload?.ref_seq === undefined) {
+        return writeOne(
+          { ...d, actor, payload: { ...d.payload, ref_seq: obsBatch?.at(-1)?.seq } },
+          ts,
+        )
+      }
+      return writeOne({ ...d, actor }, ts)
     })
+    for (const [submission, ids] of required) {
+      const closed = new Set(
+        written.flatMap((e) =>
+          e.type === 'task.auto_closed' &&
+          e.payload.reason === 'superseded' &&
+          e.payload.by_submission === submission
+            ? [e.task_id]
+            : [],
+        ),
+      )
+      const reviews = ids.filter((id) => !closed.has(id))
+      if (reviews.length)
+        throw new Abort(
+          invalidEvent('原任务有了新结果单，要在同一批里取代它全部没结束的审查', { reviews }),
+        )
+    }
+    return written
   }
 
   function eventsAfter(after: number, filter: EventFilter = {}, limit = 500): LedgerEvent[] {
@@ -3225,9 +3270,9 @@ function createStore(
             ),
           )
         // 交付任务的事件（建任务及其任务事件）重放前按写入时同样的严格结构解析；
-        // 只解析、不按今天的名单重新脱敏。托管历史保持原样重放。
+        // 新观察事件也严格解析（含全局与项目作用域）。不按今天的名单重新脱敏，托管历史保持原样重放。
         let replay = event
-        if (isDeliveryHistory(event)) {
+        if (Object.hasOwn(OBSERVATION_EVENT_SCOPES, event.type) || isDeliveryHistory(event)) {
           const { seq: _seq, ts: _ts, ...draft } = event
           const parsed = parseLedgerEventDraft(draft)
           if (!parsed.ok) throw inconsistent(parsed.error)
@@ -3400,6 +3445,24 @@ function createStore(
     },
     appendMany,
     withTaskSnapshot,
+    openReviewTaskIds: observation.openReviews,
+    evidenceAttempts: (id) => observation.evidenceAttempts(id, nextSeq()),
+    taskObservation(id) {
+      const row = get<{
+        readonly: number
+        automation_group: string | null
+        external: string | null
+        evidence: string | null
+      }>('SELECT readonly,automation_group,external,evidence FROM tasks WHERE id = ?', id)
+      return row
+        ? {
+            readonly: row.readonly === 1,
+            automation_group: row.automation_group,
+            external: row.external === null ? null : JSON.parse(row.external),
+            evidence: row.evidence === null ? null : JSON.parse(row.evidence),
+          }
+        : null
+    },
     rebuild,
 
     getTask(id) {
@@ -3523,19 +3586,18 @@ function createStore(
       ).map(rowToTask)
     },
     roleCredentialEvidence(roleId) {
-      const facts = all<{ kind: 'human' | 'automated'; ext: number | null }>(
+      const first = get<{ kind: 'human' | 'automated'; ext: number | null }>(
         `SELECT json_extract(credential_json, '$.kind') AS kind,
-                json_extract(credential_json, '$.reads_external') AS ext FROM task_claims
+                json_extract(credential_json, '$.reads_external') AS ext,claimed_seq AS pos FROM task_claims
            WHERE credential_json IS NOT NULL AND json_extract(credential_json, '$.role_id') = ?
          UNION ALL
          SELECT json_extract(credential_json, '$.kind'),
-                json_extract(credential_json, '$.reads_external') FROM task_submissions
-           WHERE json_extract(credential_json, '$.role_id') = ?`,
+                json_extract(credential_json, '$.reads_external'),submitted_seq FROM task_submissions
+           WHERE json_extract(credential_json, '$.role_id') = ? ORDER BY pos LIMIT 1`,
         roleId,
         roleId,
       )
-      const first = facts[0]
-      return first ? { kind: first.kind, reads_external: facts.some((f) => f.ext === 1) } : null
+      return first ? { kind: first.kind, reads_external: first.ext === 1 } : null
     },
     roleHeldTasks(roleId) {
       const actor = roleActor(roleId)

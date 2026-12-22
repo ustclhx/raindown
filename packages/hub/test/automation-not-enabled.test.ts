@@ -72,6 +72,7 @@ test('数据段：写一条 fail 不产生任何监测或自动化事件，任�
   store.write(source.data, 'key', [{ subject: 'home', status: 'fail' }])
   const window = store.read(snapshotOf(source.data))
   store.close()
+  expect(window.map((s) => s.status)).toEqual(['fail'])
   // 给后台一点时间：即使有监听者也来得及写。
   await Bun.sleep(200)
   expect(await tasks()).toBe(before)
@@ -83,7 +84,11 @@ test('数据段：写一条 fail 不产生任何监测或自动化事件，任�
   ledger.close()
   expect(
     types.filter(
-      (t) => t.startsWith('observation.') || t === 'automation.fired' || t === 'task.observed',
+      (t) =>
+        t === 'task.created' ||
+        t.startsWith('observation.') ||
+        t === 'automation.fired' ||
+        t === 'task.observed',
     ),
   ).toEqual([])
 
@@ -105,7 +110,7 @@ test('数据段：写一条 fail 不产生任何监测或自动化事件，任�
       writer: s.writer,
       source: s.source,
       workspace: s.workspace,
-      origin: s.origin as 'internal' | 'external',
+      origin: s.origin,
       subject_key: s.subject_key,
       status: s.status,
       value: s.value,

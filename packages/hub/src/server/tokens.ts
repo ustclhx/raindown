@@ -142,7 +142,7 @@ export interface HubTokenStore extends BoundTokenLookup {
   /** 某个角色的全部凭据记录（含已撤销的），按签发时间。 */
   roleCredentials(roleId: string): HubTokenView[]
   /**
-   * 登记表里这个角色签发时固定的事实（含已撤销的记录）：类别取最早一条；能读外部内容只要有一条为真就算，
+   * 登记表里这个角色签发时固定的事实（含已撤销的记录）：类别和能否读外部内容都取最早一条，
    * 缺字段按否。从没签发过为 null。D2 的类别依据与 add-observations-and-triage D12 的外读依据之一。
    */
   issuedEvidence(roleId: string): { kind: PrincipalKind; reads_external: boolean } | null
@@ -563,10 +563,9 @@ export async function openTokenStore(
     roleCredentials: (roleId) => records.filter((r) => r.role?.id === roleId).map(view),
 
     issuedEvidence: (roleId) => {
-      const mine = records.filter((r) => r.role?.id === roleId)
-      const first = mine[0]?.role
+      const first = records.find((r) => r.role?.id === roleId)?.role
       if (!first) return null
-      return { kind: first.kind, reads_external: mine.some((r) => r.role?.reads_external === true) }
+      return { kind: first.kind, reads_external: first.reads_external ?? false }
     },
 
     credentialPath: (id) => credentialFilePath(home, id),

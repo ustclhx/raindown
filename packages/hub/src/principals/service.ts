@@ -86,8 +86,7 @@ export interface PrincipalService {
   kindEvidence(id: string): PrincipalKind | null
   /**
    * 这个标识已经固定下来的事实（D2；add-observations-and-triage D12），与 `kindEvidence` 同一个依据：
-   * 登记表里的签发记录（含已撤销的）优先，否则账本里用角色凭据写入的事实。`reads_external` 只要任一依据为真
-   * 就是真，缺字段按否。都没有时为 null。
+   * 按 D11 取首次签发记录（含已撤销的），没有才取账本的第一份凭据快照。旧记录缺字段按否。
    */
   evidence(id: string): { kind: PrincipalKind; reads_external: boolean } | null
   /**
@@ -151,14 +150,7 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
   const { home, tokens, ledger } = deps
 
   const evidence = (id: string): { kind: PrincipalKind; reads_external: boolean } | null => {
-    const issued = tokens.issuedEvidence(id)
-    const written = ledger.roleCredentialEvidence(id)
-    const base = issued ?? written
-    if (!base) return null
-    return {
-      kind: base.kind,
-      reads_external: issued?.reads_external === true || written?.reads_external === true,
-    }
+    return tokens.issuedEvidence(id) ?? ledger.roleCredentialEvidence(id)
   }
   const kindEvidence = (id: string): PrincipalKind | null => evidence(id)?.kind ?? null
 

@@ -11,7 +11,9 @@ import {
   runHub,
   sha256Hex,
 } from '../src/index.ts'
+import { createPrincipalService } from '../src/principals/service.ts'
 import { endpointIndex, keyRouteAllowed } from '../src/server/auth.ts'
+import { claimIdOf, createDelivery, must, tempLedger, WS } from './ledger-helpers.ts'
 import { cleanRoots, roleHome, roleRecord, writeRegistry } from './roles-fixtures.ts'
 
 /**
@@ -199,4 +201,55 @@ describe('接入密钥的放行判定', () => {
     expect(await ask('POST', '/v1/data/other')).toEqual({ mounted: false, production: false })
     expect(await ask('GET', '/v1/tasks')).toEqual({ mounted: false, production: false })
   })
+})
+
+test('外读证据取首次签发，含已撤销记录；没有登记时用最早的账本依据', async () => {
+  const home = await roleHome(roots)
+  const registered = roleRecord(1, 'bot', 'automated', { revoked: true })
+  const newer = roleRecord(2, 'bot', 'automated')
+  newer.role = { id: 'bot', kind: 'automated', delegate: false, reads_external: true }
+  writeRegistry(home, [registered, newer])
+  const tokens = await openTokenStore(home)
+  if (!tokens.ok) throw new Error('无法读取临时登记表')
+  const t = await tempLedger()
+  try {
+    const service = createPrincipalService({ tokens: tokens.data, ledger: t.store, home })
+    let n = 0
+    for (const role of ['bot', 'unlisted', 'firstfalse']) {
+      for (const reads_external of [role !== 'firstfalse', role === 'firstfalse']) {
+        const id = `t-history${++n}`
+        createDelivery(t.store, id)
+        const actor = `role:${role}`
+        must(
+          t.store.append(
+            {
+              type: 'task.claimed',
+              workspace: WS,
+              task_id: id,
+              payload: {
+                claim_id: claimIdOf(n),
+                claimant: actor,
+                credential: {
+                  role_id: role,
+                  id: `tok_${n.toString().padStart(12, '0')}`,
+                  kind: 'automated',
+                  delegate: false,
+                  reads_external,
+                },
+                due_at: '2026-10-25T00:00:00.000Z',
+              },
+            },
+            { actor },
+          ),
+        )
+      }
+      expect(t.store.roleCredentialEvidence(role)?.reads_external).toBe(role !== 'firstfalse')
+    }
+    expect(service.evidence('bot')?.reads_external).toBe(false)
+    expect(service.evidence('unlisted')?.reads_external).toBe(true)
+    expect(service.evidence('absent')).toBeNull()
+  } finally {
+    t.cleanup()
+    await tokens.data.close()
+  }
 })

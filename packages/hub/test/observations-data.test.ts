@@ -254,3 +254,22 @@ describe('重建投影不碰数据文件', () => {
     store.close()
   })
 })
+
+test('探测没测成可入库，同毫秒倒序翻页不丢行，时间起点包含等号', async () => {
+  let now = 1
+  const db = await openObservations(tempDb(), { now: () => now })
+  try {
+    const source = { ...SITE, origin: 'internal' as const }
+    db.write(source, 'hub', [{ status: 'fail' }])
+    now = 2
+    const rows = db.write(source, 'hub', [{ status: 'unknown' }, { status: 'ok' }])
+    const page = db.read(source, { descending: true, since: 2, limit: 1 })
+    if (!page[0] || rows[1] === undefined) throw new Error('缺少第一页')
+    expect(page[0].row).toBe(rows[1])
+    expect(
+      db.read(source, { descending: true, since: 2, before: page[0].row }).map((s) => s.status),
+    ).toEqual(['unknown'])
+  } finally {
+    db.close()
+  }
+})

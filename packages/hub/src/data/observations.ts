@@ -6,9 +6,9 @@ import {
   isSqliteBusy,
   isSqliteCorrupt,
   openDatabase,
+  type ProbeOutcome,
   raindownPaths,
   type SampleRef,
-  type SampleStatus,
   type SampleWriterKind,
   type SourceSnapshot,
   subjectKey,
@@ -75,7 +75,7 @@ export interface NewSample {
   subject?: string
   /** 观测时间（毫秒）；缺省为收到的时间。 */
   observed_at?: number
-  status?: SampleStatus
+  status?: ProbeOutcome
   value?: number
   fields?: Record<string, number | boolean | string>
   text?: string
@@ -88,13 +88,13 @@ export interface StoredSample {
   row: number
   source: string
   workspace: string
-  origin: string
+  origin: SourceSnapshot['origin']
   subject: string | null
   subject_key: string
   received_at: number
   observed_at: number
   expires_at: number
-  status: SampleStatus | null
+  status: ProbeOutcome | null
   value: number | null
   fields: Record<string, number | boolean | string> | null
   text: string | null
@@ -115,10 +115,17 @@ export interface ObservationsStore {
   readonly createdAt: number
   /** 写一批采样（一个事务），并按同一源、项目、来源删超出 `max_samples` 的最早行。返回各条的行号。 */
   write(source: SampleSource, writer: SampleWriterKind, samples: readonly NewSample[]): number[]
-  /** 按身份快照读，只读没过期的；可按对象摘要筛、从某个行号之后读。按行号升序。 */
+  /** 按未过期的同快照读。默认升序；查询翻页用 descending 和 before，since 是收到时间（毫秒，含）。 */
   read(
     source: SourceSnapshot,
-    o?: { subject_key?: string; after?: number; limit?: number },
+    o?: {
+      subject_key?: string
+      after?: number
+      before?: number
+      since?: number
+      descending?: boolean
+      limit?: number
+    },
   ): StoredSample[]
   /** 按采样引用取一条：库标识不同、行不在、过期或身份不一致都是 null。 */
   get(ref: SampleRef, source: SourceSnapshot): StoredSample | null
@@ -138,13 +145,13 @@ interface Row {
   id: number
   source: string
   workspace: string
-  origin: string
+  origin: SourceSnapshot['origin']
   subject: string | null
   subject_key: string
   received_at: number
   observed_at: number
   expires_at: number
-  status: SampleStatus | null
+  status: ProbeOutcome | null
   value: number | null
   fields: string | null
   text: string | null
@@ -267,9 +274,19 @@ export async function openObservations(
         where.push('id > ?')
         params.push(o.after)
       }
+      if (o.before !== undefined) {
+        where.push('id < ?')
+        params.push(o.before)
+      }
+      if (o.since !== undefined) {
+        where.push('received_at >= ?')
+        params.push(o.since)
+      }
       return (
         conn
-          .prepare(`SELECT * FROM samples WHERE ${where.join(' AND ')} ORDER BY id LIMIT ?`)
+          .prepare(
+            `SELECT * FROM samples WHERE ${where.join(' AND ')} ORDER BY id ${o.descending ? 'DESC' : 'ASC'} LIMIT ?`,
+          )
           .all(...params, o.limit ?? -1) as Row[]
       ).map(toSample)
     },
