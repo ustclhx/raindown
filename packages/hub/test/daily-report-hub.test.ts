@@ -99,6 +99,24 @@ type Ev = Awaited<ReturnType<WakeHub['events']>>[number]
 const reportsOf = (events: Ev[]) =>
   events.filter((e) => e.type === 'report.daily').map((e) => e.payload as DailyReport)
 
+/**
+ * 等到 `date` 那天的日报入账（算日报要读文件，和假时钟的推进不同步），返回那时的全部事件。
+ * 到点之后读日报都用它，不要直接 `h.events()`；还要等推送的再给 `also`。
+ */
+async function eventsWithReport(
+  h: WakeHub,
+  date: string,
+  also: (events: Ev[]) => boolean = () => true,
+) {
+  const deadline = Date.now() + 10_000
+  for (;;) {
+    const events = await h.events()
+    if (reportsOf(events).some((r) => r.date === date) && also(events)) return events
+    if (Date.now() > deadline) throw new Error(`等待 ${date} 的日报入账超时`)
+    await Bun.sleep(5)
+  }
+}
+
 describe('全部正常的一天零打扰（daily-report"全部正常"，inbox"全部正常的一天"）', () => {
   test('假时钟走两天多：日报都不需要看一眼，收件箱、推送、任务、观察与自动化记录都是 0；有空档的一天恰好一条、一次推送', async () => {
     const clock = new FakeClock(at(19, 23, 59))
@@ -124,7 +142,7 @@ describe('全部正常的一天零打扰（daily-report"全部正常"，inbox"�
     await h.restart()
     // 装好那天（19 日）只跑了 1 分钟、没有采样：第一份日报写资料不足，但单凭这一条不进收件箱、不推送。
     await runTo(clock, probes, at(20, 8, 31))
-    const first = await h.events()
+    const first = await eventsWithReport(h, '2026-12-19')
     expect(reportsOf(first).map((r) => [r.date, r.insufficient, r.attention])).toEqual([
       ['2026-12-19', true, false],
     ])
@@ -152,7 +170,7 @@ describe('全部正常的一天零打扰（daily-report"全部正常"，inbox"�
     const started = performance.now()
     await runTo(clock, probes, at(22, 8, 31))
     const quietMs = performance.now() - started
-    const events = await h.events()
+    const events = await eventsWithReport(h, '2026-12-21')
     const reports = reportsOf(events)
     expect(reports.map((r) => [r.date, r.attention, r.insufficient])).toEqual([
       ['2026-12-19', false, true],
@@ -179,7 +197,9 @@ describe('全部正常的一天零打扰（daily-report"全部正常"，inbox"�
     clock.time = at(22, 15, 0) + 1000
     await h.restart()
     await runTo(clock, probes, at(23, 8, 31))
-    const after = await h.events()
+    const after = await eventsWithReport(h, '2026-12-22', (all) =>
+      all.some((e) => e.type === 'inbox.pushed'),
+    )
     expect(tally(after)).toEqual({ ...tally(first), items: 1, pushed: 1, sent: 1 })
     const items = after.filter((e) => e.type === 'inbox.item_created')
     expect(items.map((e) => e.payload.item_id)).toEqual(['rpt.2026-12-22'])
@@ -213,7 +233,7 @@ describe('资料不足、数据过期后日报还在、看今天到现在（dail
     for (const f of [obs, `${obs}-wal`, `${obs}-shm`]) rmSync(f, { force: true })
     await h.restart()
     await runTo(clock, probes, at(22, 8, 31))
-    let events = await h.events()
+    let events = await eventsWithReport(h, '2026-12-21')
     const byDate = (d: string) => reportsOf(events).find((r) => r.date === d)
     const d20 = byDate('2026-12-20')
     const d21 = byDate('2026-12-21')
@@ -236,7 +256,7 @@ describe('资料不足、数据过期后日报还在、看今天到现在（dail
     await h.restart()
     await clock.advance(MIN)
     await settle(probes)
-    events = await h.events()
+    events = await eventsWithReport(h, '2026-12-24')
     const d24 = byDate('2026-12-24')
     expect([d24?.planned_at, d24?.insufficient, d24?.attention]).toEqual([
       new Date(at(25, 8, 30)).toISOString(),
