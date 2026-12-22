@@ -275,7 +275,8 @@ export function patrolBrain(snapshot: PatrolSnapshot, registry: PatrolRegistry):
   for (const e of entries) {
     if (e.tier !== 'internal' || !reportable(e)) continue
     const type = e.header.type
-    if (type === 'resource') {
+    // 决策是当时的记录、笔记不要求核实，都不谈过期。
+    if (type === 'project' || type === 'plan' || type === 'resource') {
       const v = e.header.verified_on
       const stale = !isDate(v) || today - dayNumber(v) > staleDays
       if (stale) issues.push(issueAt('stale', e.id))

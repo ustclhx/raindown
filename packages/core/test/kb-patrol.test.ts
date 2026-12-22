@@ -40,7 +40,7 @@ const plan = (over: Record<string, unknown> = {}) => ({
   summary: '本月发布',
   workspace: 'ws/demo',
   sources: ['用户确认（2026-12-01）'],
-  verified_on: null,
+  verified_on: addDays(TODAY, -30),
   ...over,
 })
 const project = (over: Record<string, unknown> = {}) => ({
@@ -49,7 +49,7 @@ const project = (over: Record<string, unknown> = {}) => ({
   summary: '入口',
   workspace: 'ws/demo',
   sources: ['用户确认（2026-12-01）'],
-  verified_on: null,
+  verified_on: addDays(TODAY, -30),
   ...over,
 })
 const note = (over: Record<string, unknown> = {}) => ({
@@ -370,14 +370,31 @@ describe('八类各有只触发这一类的最小反例和合法对照', () => {
     expect(run(files(addDays(TODAY, 5)))).toEqual([])
   })
 
-  test('stale 只看资源：项目、计划、决策、笔记没核实不报', () => {
-    expect(
-      run({
-        'internal/p.md': hub('internal/a'),
-        'internal/a.md': doc(plan(), '[[internal/n]]\n'),
-        'internal/n.md': doc(note({ verified_on: null })),
-      }),
-    ).toEqual([])
+  test('stale：项目说明、计划和资源一样看核实日期；决策与笔记不看', () => {
+    const old = addDays(TODAY, -91)
+    const decision = {
+      type: 'decision',
+      title: '换托管',
+      summary: '迁到新托管',
+      workspace: 'ws/demo',
+      sources: ['task:t-1'],
+      verified_on: null,
+      status: 'proposed',
+      expected_outcome: '更快',
+    }
+    const files = (v: string | null) => ({
+      'internal/p.md': doc(project({ verified_on: v }), '[[internal/a]] [[internal/d]]\n'),
+      'internal/a.md': doc(plan({ verified_on: v }), '[[internal/n]]\n'),
+      'internal/d.md': doc(decision),
+      'internal/n.md': doc(note({ verified_on: null })),
+    })
+    for (const v of [old, null]) {
+      expect(shape(run(files(v)))).toEqual([
+        ['stale', 'internal/a', null],
+        ['stale', 'internal/p', null],
+      ])
+    }
+    expect(run(files(addDays(TODAY, -90)))).toEqual([])
   })
 
   test('orphan：没人链接的计划报；有入口链接的项目说明、规范、技能、被笔记链接的资源不报', () => {
