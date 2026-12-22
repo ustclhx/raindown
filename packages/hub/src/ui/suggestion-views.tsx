@@ -242,21 +242,23 @@ const Closed: FC<{ model: SuggestionPageModel }> = ({ model }) => {
 }
 
 const Content: FC<{ model: SuggestionPageModel }> = ({ model }) => (
-  <dl class="fields" data-section="content">
-    <dt>目标</dt>
-    <dd>
-      <pre class="field-text">{model.goal}</pre>
-    </dd>
-    <dt>理由</dt>
-    <dd>
-      <pre class="field-text">{model.why}</pre>
-    </dd>
-    <dt>涉及什么</dt>
-    <dd>
-      {model.touches}
-      {model.target ? `：${model.target}` : ''}
-    </dd>
-  </dl>
+  <section data-section="content">
+    <dl class="fields">
+      <dt>目标</dt>
+      <dd>
+        <pre class="field-text">{model.goal}</pre>
+      </dd>
+      <dt>理由</dt>
+      <dd>
+        <pre class="field-text">{model.why}</pre>
+      </dd>
+      <dt>涉及什么</dt>
+      <dd>
+        {model.touches}
+        {model.target ? `：${model.target}` : ''}
+      </dd>
+    </dl>
+  </section>
 )
 
 export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) => {
