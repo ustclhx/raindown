@@ -128,7 +128,17 @@ describe('kb validate 换成巡检', () => {
     expect(dirty.uncommitted).toBe(true)
     expect(formatValidationReport(dirty)).toContain('有未提交的改动')
     await git(join(home, 'brain'), ['add', '-A'])
-    await git(join(home, 'brain'), ['commit', '-qm', 'x'])
+    // 云端没有全局的 git 身份：提交时临时给一个。
+    const commit = await git(join(home, 'brain'), [
+      '-c',
+      'user.name=test',
+      '-c',
+      'user.email=test@example.invalid',
+      'commit',
+      '-qm',
+      'x',
+    ])
+    expect(commit.code).toBe(0)
     expect((await validate(home)).uncommitted).toBe(false)
     const w = await writeEntry(
       home,
