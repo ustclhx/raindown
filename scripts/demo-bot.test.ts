@@ -198,6 +198,11 @@ describe('参数与演示目录', () => {
       ['Bad_Role', '--credential-file=/x', '--once'],
       ['aa', '--credential-file=/x', '--listen=70000'],
       ['aa', '--credential-file=/x', '--once', '--what'],
+      // --task 只和 --once 一起用，编号要像编号
+      ['aa', '--credential-file=/x', '--listen=1', '--task=t-1'],
+      ['aa', '--credential-file=/x', '--task=t-1'],
+      ['aa', '--credential-file=/x', '--once', '--task=bad id'],
+      ['aa', '--credential-file=/x', '--once', '--task='],
     ]
     for (const argv of bad) {
       const r = parseBotArgs(argv)
@@ -205,6 +210,16 @@ describe('参数与演示目录', () => {
     }
     const ok = parseBotArgs(['aa', '--credential-file', '/x', '--listen', '0', '--ignore'])
     expect(ok.ok && ok.value).toMatchObject({ role: 'aa', listen: 0, ignore: true, once: false })
+    const one = parseBotArgs([
+      'aa',
+      '--credential-file=/x',
+      '--once',
+      '--task',
+      't-20260101-000000-000000',
+    ])
+    expect(one.ok && one.value).toMatchObject({ once: true, task: 't-20260101-000000-000000' })
+    const plain = parseBotArgs(['aa', '--credential-file=/x', '--once'])
+    expect(plain.ok && plain.value).toMatchObject({ task: null })
   })
 })
 
