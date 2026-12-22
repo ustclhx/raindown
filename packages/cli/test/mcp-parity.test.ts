@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { type Operation, operations } from '@raindown/core'
+import { type Operation, operations, ROLE_ONLY_TOOLS } from '@raindown/core'
 import { toolInputSchema } from '@raindown/mcp'
 import { writeEntry } from '../../core/test/helpers.ts'
 import { callJson, connect, initTempHome } from '../../mcp/test/helpers.ts'
@@ -51,7 +51,7 @@ const SAMPLE_INPUTS: Record<string, Json> = {
   // base_hash 是 sha256 十六进制，schema 采样器构造不出；MCP actor 不是 supervisor，两端同为 role_not_allowed。
   brief_update: { workspace: 'product-res', text: '笔记', base_hash: '0'.repeat(64) },
   // 合同草稿与决策路径带正则，schema 采样器构造不出；MCP actor 不是 supervisor，两端同为 role_not_allowed。
-  task_propose: {
+  supervisor_task_propose: {
     draft: { goal: '一致性提案', workspace: 'ws/product-res', role: 'dev', executor: 'fake' },
   },
   decision_review: { path: 'decisions/2026-10-26-parity.md', text: '一致性回看' },
@@ -124,7 +124,7 @@ const kebab = (key: string) => key.replace(/[A-Z_]/g, (c) => `-${c === '_' ? '' 
 
 /** 按 CLI 的映射规则（位置参数 + kebab-case 选项）把输入对象还原成 argv。 */
 function toArgv(op: Operation<never, unknown>, input: Json): string[] {
-  // 对象字段（例如 task_propose 的 draft）没有对应的命令行选项：经 --file 传入完整 JSON。
+  // 对象字段（例如 supervisor_task_propose 的 draft）没有对应的命令行选项：经 --file 传入完整 JSON。
   if (
     op.fileInput &&
     Object.values(input).some((v) => v !== null && typeof v === 'object' && !Array.isArray(v))
@@ -218,6 +218,16 @@ describe('CLI 与 MCP 结果一致', () => {
         // 只给本人的操作（D12）：MCP 不提供这个工具；命令行以非本人身份被拒，两端都不写入。
         expect(cliDoc).toMatchObject({ ok: false, error: { code: 'user_only' } })
         expect(out.exitCode).toBe(1)
+        expect(mcpDoc).toMatchObject({ ok: false, error: { code: 'unknown_tool' } })
+        expect(isError).toBe(true)
+        expect(snapshot(cliHome)).toEqual(cliBefore)
+        expect(snapshot(mcpHome)).toEqual(mcpBefore)
+        return
+      }
+      if ((ROLE_ONLY_TOOLS as readonly string[]).includes(op.name)) {
+        // 只属于角色会话的工具（第 6 节 task_propose）：使用者自己的 MCP 会话不列出；命令行照常发到中枢
+        // （这里没有中枢），两端都不写入。角色会话里的列出与调用见 mcp 的角色会话测试。
+        expect(cliDoc.ok).toBe(false)
         expect(mcpDoc).toMatchObject({ ok: false, error: { code: 'unknown_tool' } })
         expect(isError).toBe(true)
         expect(snapshot(cliHome)).toEqual(cliBefore)

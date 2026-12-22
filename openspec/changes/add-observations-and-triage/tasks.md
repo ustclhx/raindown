@@ -160,12 +160,12 @@
 
 ## 6. 建议与主管工具改名（难）
 
-- [ ] 6.1 主管旧工具改名 `supervisor_task_propose`：只改工具名，历史动作值、统计键、`task_proposal.*` 事件与收件箱来源不动；`mcp/src/server.ts` 按会话种类过滤（主管看不到新 `task_propose`）；`core/src/ops/binding.ts` 的能力与操作同节启用；`hub/src/ledger/tasks.ts` 的提示文字。验证：`task-proposal` 原场景加"旧名字不再给主管"有测试；旧账本（含主管动作值 `task_propose`）照常重放；按旧名搜一遍，只剩角色工具、历史动作值和本变更文档。
-- [ ] 6.2 角色工具 `task_propose` 与 `POST /v1/suggestions`：范围、执行人、约定、`from_task` 与 `replaces` 同项目且非试单、看不见按不存在、疑似密钥拒绝、20 条上限（同项目替换按净增量）、来源标记、`digest` 按入账内容。验证：`suggestions`"分诊后提修法""出自看不到的任务""取代"有测试；上限在第 20、21 条边界。
-- [ ] 6.3 列与看按当前范围再核；`GET /v1/suggestions/:id` 接受候选 `assignee`、`deliverable`、`readonly`，本人返回该组合的指纹；标题与理由走出口并在出口守卫里声明。提议人被移出项目后本人仍能看能批，详情写"提议的角色已不在这个项目"，指纹只给本人。验证：`suggestions`"移出项目后"、`role-visibility`"别人的建议"有测试。
-- [ ] 6.4 批准与驳回（本人专用；代交 `forbidden`、降级 `user_only`）：按同一组合重算指纹、`suggestion_changed`、批准与取代只有一个成功、同批写批准与任务、`checkAssignee`、`provenance_cleared`、`effect` 按 `kind`。验证：`suggestions`"人带的助手代批""执行人的范围变了""交付约定换了版本""执行人只能接只读任务""拿不勾只读的指纹批只读""批准时换了执行人"、`delivery-tasks`"四处指派一致"批准部分、`provenance`"批准摘标记"有测试；`suggestion_changed` 的测试先断言新旧指纹确实不同。
-- [ ] 6.5 收件箱来源 `suggestion`、`sug.<编号>`、关闭原因；策略 `suggestion.decide`。验证：`inbox`"建议生成条目"、`policy-engine`"agent 代批建议"有测试。
-- [ ] 6.6 现有页面上建议的保护："等你"里的建议卡片与条目只经出口显示目标、执行对象与自由文字，9B 只排版。验证：无资格读者在现有看板上看不到外部建议的原文。
+- [x] 6.1 主管旧工具改名 `supervisor_task_propose`：只改工具名，历史动作值、统计键、`task_proposal.*` 事件与收件箱来源不动；`mcp/src/server.ts` 按会话种类过滤（主管看不到新 `task_propose`）；`core/src/ops/binding.ts` 的能力与操作同节启用；`hub/src/ledger/tasks.ts` 的提示文字。验证：`task-proposal` 原场景加"旧名字不再给主管"有测试；旧账本（含主管动作值 `task_propose`）照常重放；按旧名搜一遍，只剩角色工具、历史动作值和本变更文档。
+- [x] 6.2 角色工具 `task_propose` 与 `POST /v1/suggestions`：范围、执行人、约定、`from_task` 与 `replaces` 同项目且非试单、看不见按不存在、疑似密钥拒绝、20 条上限（同项目替换按净增量）、来源标记、`digest` 按入账内容。验证：`suggestions`"分诊后提修法""出自看不到的任务""取代"有测试；上限在第 20、21 条边界。
+- [x] 6.3 列与看按当前范围再核；`GET /v1/suggestions/:id` 接受候选 `assignee`、`deliverable`、`readonly`，本人返回该组合的指纹；标题与理由走出口并在出口守卫里声明。提议人被移出项目后本人仍能看能批，详情写"提议的角色已不在这个项目"，指纹只给本人。验证：`suggestions`"移出项目后"、`role-visibility`"别人的建议"有测试。
+- [x] 6.4 批准与驳回（本人专用；代交 `forbidden`、降级 `user_only`）：按同一组合重算指纹、`suggestion_changed`、批准与取代只有一个成功、同批写批准与任务、`checkAssignee`、`provenance_cleared`、`effect` 按 `kind`。验证：`suggestions`"人带的助手代批""执行人的范围变了""交付约定换了版本""执行人只能接只读任务""拿不勾只读的指纹批只读""批准时换了执行人"、`delivery-tasks`"四处指派一致"批准部分、`provenance`"批准摘标记"有测试；`suggestion_changed` 的测试先断言新旧指纹确实不同。
+- [x] 6.5 收件箱来源 `suggestion`、`sug.<编号>`、关闭原因；策略 `suggestion.decide`。验证：`inbox`"建议生成条目"、`policy-engine`"agent 代批建议"有测试。
+- [x] 6.6 现有页面上建议的保护："等你"里的建议卡片与条目只经出口显示目标、执行对象与自由文字，9B 只排版。验证：无资格读者在现有看板上看不到外部建议的原文。
 
 **完成标准**：`suggestions` 全部场景有测试；守卫表建议五行实测。
 

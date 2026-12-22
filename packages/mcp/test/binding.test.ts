@@ -93,6 +93,66 @@ describe('绑定参数', () => {
   })
 })
 
+describe('按会话种类列工具（add-observations-and-triage 6.1，task-proposal "旧名字不再给主管"）', () => {
+  const names = async (binding?: { kind?: 'task' | 'wake'; workspace: string; task?: string }) => {
+    const client = await connect({
+      actor: binding ? 'supervisor' : 'claude',
+      home: await home(),
+      ...(binding ? { binding } : {}),
+    })
+    return (await client.listTools()).tools.map((t) => t.name)
+  }
+
+  test('主管会话有 supervisor_task_propose，没有 task_propose，也没有数据源、采样与建议工具；按旧名调用是 unknown_tool', async () => {
+    const supervisor = await names({ kind: 'wake', workspace: 'ws/product-res', task: 't-1' })
+    expect(supervisor).toContain('supervisor_task_propose')
+    for (const hidden of [
+      'task_propose',
+      'source_list',
+      'data_put',
+      'data_query',
+      'suggestion_list',
+      'suggestion_show',
+      'suggestion_approve',
+    ])
+      expect(`${hidden} ${supervisor.includes(hidden)}`).toBe(`${hidden} false`)
+    // 命令行起的主管会话不带 kind，同样按主管会话筛。
+    const plain = await names({ workspace: 'ws/product-res', task: 't-1' })
+    expect(plain).toEqual(supervisor)
+    const h = await home()
+    const requests = await recordingHub(h)
+    const client = await connect({
+      actor: 'supervisor',
+      home: h,
+      binding: { kind: 'wake', workspace: 'ws/product-res', task: 't-1' },
+    })
+    const { isError, doc } = await callJson(client, 'task_propose', {
+      draft: contract(),
+    })
+    expect(isError).toBe(true)
+    expect(doc).toMatchObject({ ok: false, error: { code: 'unknown_tool' } })
+    expect(requests).toHaveLength(0)
+  })
+
+  test('使用者自己的会话照旧列出数据源与采样工具、列出看建议，不列只属于角色的 task_propose；worker 会话两样都没有', async () => {
+    const own = await names()
+    for (const listed of [
+      'supervisor_task_propose',
+      'source_list',
+      'data_put',
+      'data_query',
+      'suggestion_list',
+      'suggestion_show',
+    ])
+      expect(`${listed} ${own.includes(listed)}`).toBe(`${listed} true`)
+    expect(own.includes('task_propose')).toBe(false)
+    const worker = await names({ kind: 'task', workspace: 'ws/product-res', task: 't-1' })
+    expect(worker.includes('task_propose') || worker.includes('supervisor_task_propose')).toBe(
+      false,
+    )
+  })
+})
+
 describe('task_create_managed', () => {
   test('绑定 --task t-1 的会话未写 parent：请求以 parent: t-1 发送', async () => {
     const h = await home()
@@ -201,14 +261,18 @@ describe('brief_update', () => {
   })
 })
 
-describe('ask_user / task_propose（#59 遗留：本地 bind 预检）', () => {
+describe('ask_user / supervisor_task_propose（#59 遗留：本地 bind 预检）', () => {
   test.each([
     [
       'ask_user',
       { workspace: 'xuanxue-saas', question: '用哪个方案？' },
       { workspace: 'product-res', question: '用哪个方案？' },
     ],
-    ['task_propose', { draft: contract({ workspace: 'ws/xuanxue-saas' }) }, { draft: contract() }],
+    [
+      'supervisor_task_propose',
+      { draft: contract({ workspace: 'ws/xuanxue-saas' }) },
+      { draft: contract() },
+    ],
   ] as const)(
     '%s 写别的 workspace：workspace_mismatch，不发请求；绑定的照常发出',
     async (tool, other, own) => {
@@ -294,6 +358,8 @@ describe('reply 唤醒（--reply-only）', () => {
         'source_list',
         'source_show',
         'data_query',
+        'suggestion_list',
+        'suggestion_show',
         'task_list',
         'task_show',
         'ws_brief',

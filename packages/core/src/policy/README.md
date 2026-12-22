@@ -108,10 +108,10 @@ raindown MCP 工具（`mcp__raindown__<操作名>`）中会扩大权限或替用
 `task_reply` → `task.reply`、`task_respond` → `task.respond`、`kb_proposals_accept` / `kb_proposals_reject` → `proposal.decide`、
 `resource_transfer` → `resource.transfer`；交付任务的 `task_create` → `delivery.create`、`task_claim` → `delivery.claim`、
 `task_accept` / `task_return` → `delivery.decide`、换手 `task_handoff` → `delivery.handoff`；角色管理的 `role_add` / `role_edit` / `role_remove` /
-`role_credential_issue` / `role_credential_revoke` / 跑试单 `role_trial_start` → `role.manage`（生成配置的 `role_config` 只输出文字，不算）（这些操作只给本人、不生成工具，识别给托管执行器的预检用）。
+`role_credential_issue` / `role_credential_revoke` / 跑试单 `role_trial_start` → `role.manage`（生成配置的 `role_config` 只输出文字，不算）；批、驳建议的 `suggestion_approve` / `suggestion_reject` → `suggestion.decide`（这些操作只给本人、不生成工具，识别给托管执行器的预检用）。
 Bash 调 raindown CLI 时识别为同样的动作
 （`raindown task create|cancel|retry|reply|respond`、`raindown task new|claim|accept|return|handoff`、`raindown kb proposals accept|reject`、`raindown resource transfer`、
-`raindown role add|edit|remove|credential|trial`；`raindown role list|show|config` 不算）；
+`raindown role add|edit|remove|credential|trial`、`raindown suggestion approve|reject`；`raindown role list|show|config`、`raindown suggestion list|show` 不算）；
 `raindown hub`、`raindown policy`、`raindown daemon`、`raindown mcp`、`raindown node`、`raindown init` 识别为
 `raindown.admin`，`raindown secrets` 识别为 `secrets`。raindown 可执行文件按 basename 识别
 （`/Users/x/.bun/bin/raindown`），`bunx|npx|pnpx raindown`、`bun x raindown`、`bun [run] <脚本>.ts`、

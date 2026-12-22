@@ -218,3 +218,63 @@ test('外部问题在收件箱和局部刷新里标明来源，选项答复不�
     ])
   }
 })
+
+describe('看板上的建议（add-observations-and-triage 6.6）', () => {
+  /** 看板上某条收件箱条目的卡片。 */
+  const itemHtml = (html: string, itemId: string) => {
+    const start = html.indexOf(`id="item-${itemId}"`)
+    if (start < 0) throw new Error(`看板上没有 ${itemId}`)
+    return html.slice(start, html.indexOf('</article>', start))
+  }
+
+  test('外读角色提的建议：看板卡片只给固定说明，不显示目标、执行对象与理由；不带标记的建议照常显示目标', async () => {
+    const e = await uiEnv({
+      roles: true,
+      extraRoles: {
+        fr: {
+          file: {
+            name: '外部读者',
+            kind: 'automated',
+            workspaces: [WS],
+            reads_external: true,
+            can: ['task_propose'],
+          },
+          creds: [FR],
+        },
+        pp: {
+          file: { name: '提议者', kind: 'automated', workspaces: [WS], can: ['task_propose'] },
+          creds: [7],
+        },
+      },
+    })
+    envs.push(e)
+    const propose = (n: number, goal: string) =>
+      e.roleCall(n, 'POST', '/v1/suggestions', {
+        workspace: WS,
+        kind: 'task',
+        task: { goal, assignee: 'pp' },
+        why: `理由 ${goal}`,
+        touches: ['config'],
+        target: goal,
+      })
+    const external = await propose(FR, `调整超时 ${MARK}`)
+    const plain = await propose(7, '把健康检查超时调到 5 秒')
+    expect([external.status, plain.status]).toEqual([201, 201])
+    const extId = external.body.data.suggestion.id as string
+    // 收件箱看板（"等你"）与局部刷新的片段。
+    const board = await e.get('/ui')
+    const items = await e.get('/ui/items')
+    expect([board.status, items.status, items.html.includes(MARK)]).toEqual([200, 200, false])
+    const card = itemHtml(board.html, `sug.${extId}`)
+    expect([
+      board.html.includes(MARK),
+      card.includes('含外部内容的建议'),
+      card.includes('pp'),
+    ]).toEqual([false, true, false])
+    // 正向对照：不带标记的建议在看板上显示目标。
+    const plainCard = itemHtml(board.html, `sug.${plain.body.data.suggestion.id}`)
+    expect(plainCard.includes('把健康检查超时调到 5 秒')).toBe(true)
+    // 没有会话也拿不到原文。
+    expect((await e.get('/ui', { cookie: null })).html.includes(MARK)).toBe(false)
+  })
+})

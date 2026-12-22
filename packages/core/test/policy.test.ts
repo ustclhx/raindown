@@ -1381,6 +1381,30 @@ describe('交付任务的策略识别（add-delivery-tasks D13）', () => {
     }
   })
 
+  test('agent 代批建议：suggestion approve / reject 识别为受保护的 suggestion.decide，没有显式放行就要人批（policy-engine "agent 代批建议"）', () => {
+    const cases: [string, string][] = [
+      ['raindown suggestion approve sg-0123456789ab --fingerprint abc', 'suggestion.decide'],
+      ['raindown suggestion reject sg-0123456789ab --reason 不做', 'suggestion.decide'],
+      ['npx raindown --actor user suggestion approve sg-0123456789ab', 'suggestion.decide'],
+    ]
+    for (const [command, action] of cases) {
+      expect(classifyAction({ tool: 'Bash', command })).toEqual(['tool:Bash', action])
+      expect(judge([rule('*', 'tool:Bash')], { tool: 'Bash', command }).level).toBe('user')
+      for (const rules of [[rule('*', '*')], [rule('dev', '*')], [rule('*', action)]]) {
+        expect(judge(rules, { tool: 'Bash', command }).level).toBe('draft-approve')
+      }
+      expect(
+        judge([rule('dev', action), rule('dev', 'tool:Bash')], { tool: 'Bash', command }).level,
+      ).toBe('auto')
+    }
+    expect(GUARDED_ACTIONS).toContain('suggestion.decide')
+    expect(RAINDOWN_TOOL_ACTIONS.suggestion_approve).toBe('suggestion.decide')
+    expect(RAINDOWN_TOOL_ACTIONS.suggestion_reject).toBe('suggestion.decide')
+    // 看建议是只读的，不产生动作。
+    for (const command of ['raindown suggestion list', 'raindown suggestion show sg-0123456789ab'])
+      expect(classifyAction({ tool: 'Bash', command })).toEqual(['tool:Bash'])
+  })
+
   test('跑试单是受保护的 role.manage：命令与工具名都识别出来，通配 auto 交给使用者，精确规则才放行（add-role-claims 6.7）', () => {
     const command = 'raindown role trial start bot-a'
     const viaTool = { tool: 'mcp__raindown__role_trial_start' }

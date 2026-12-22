@@ -46,7 +46,7 @@ describe('能力分类（role-identity"能力分类"）', () => {
     expect(hasActCapability(['unknown'])).toBe(false)
   })
 
-  test('手改出新字段的角色文件：reads_external、automation 已接受，其余还没开放的字段与能力仍按未知键或不合法报出；data_put、data_query 第 2 节起接受', () => {
+  test('手改出新字段的角色文件：reads_external、automation 已接受，其余还没开放的字段仍按未知键报出；data_put、data_query 第 2 节起接受，task_propose 第 6 节起接受', () => {
     const base = {
       name: '分诊',
       kind: 'automated',
@@ -70,7 +70,8 @@ describe('能力分类（role-identity"能力分类"）', () => {
     expect(invalid.every((p) => p.startsWith('automation.0'))).toBe(true)
     expect(problems({ can: ['task_create'] })).toEqual([])
     expect(problems({ can: ['data_put', 'data_query'] })).toEqual([])
-    expect(problems({ can: ['task_propose'] })).toEqual(['can.0'])
+    // 第 6 节起接受 task_propose（提建议）。
+    expect(problems({ can: ['task_propose'] })).toEqual([])
   })
 })
 

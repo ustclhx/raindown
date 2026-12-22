@@ -495,11 +495,16 @@ describe('端点清单与 JSON Schema 导出', () => {
       'POST /v1/sources/:id/remove',
       'POST /v1/sources/:id/keys',
       'POST /v1/source-keys/:key/revoke',
+      'POST /v1/suggestions',
+      'GET /v1/suggestions',
+      'GET /v1/suggestions/:id',
+      'POST /v1/suggestions/:id/approve',
+      'POST /v1/suggestions/:id/reject',
     ])
     expect(Object.values(ENDPOINTS).filter((d) => !d.auth)).toHaveLength(1)
   })
 
-  test('每个接口都声明角色凭据能否调用；按范围放行的只有十三个（add-role-claims D4，add-bot-access 加网络入口两条，add-observations-and-triage 加数据三条）', () => {
+  test('每个接口都声明角色凭据能否调用；按范围放行的只有十六个（add-role-claims D4，add-bot-access 加网络入口两条，add-observations-and-triage 加数据三条、建议三条）', () => {
     for (const def of Object.values(ENDPOINTS)) {
       expect(ENDPOINT_ROLE_ACCESS).toContain(def.role)
     }
@@ -521,6 +526,9 @@ describe('端点清单与 JSON Schema 导出', () => {
         'data-put',
         'data-query',
         'sources-list',
+        'suggestions-create',
+        'suggestions-list',
+        'suggestions-show',
       ].sort(),
     )
   })

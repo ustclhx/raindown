@@ -13,7 +13,7 @@ import { HUB_ACTOR } from '../ledger/supervisor-checks.ts'
 /**
  * observe 模式下 autonomous 唤醒的写类动作（add-harness-neutral-coordination D10，tasks 7.3）。
  *
- * `task_create`、`task_propose`、`pr_merge_request` 在各自的核对全部通过、即将写入之前调用：
+ * `task_create`、`supervisor_task_propose`（动作值仍记 `task_propose`）、`pr_merge_request` 在各自的核对全部通过、即将写入之前调用：
  * 只写 `supervisor.observed_action{action, args 摘要, reason}`（hub 身份），**不执行**，
  * 返回给 supervisor 的结果是错误码 `observe_not_executed`，说明以"observe：未执行"开头。
  * instruction 与 reply 唤醒不受影响（调用方按唤醒的 origin 判断）。

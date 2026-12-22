@@ -97,6 +97,8 @@ const USER_ONLY_WHAT: Partial<Record<EndpointName, string>> = {
   'tasks-handoff': '换手',
   'task-evidence-recheck': '让中枢再查一次',
   'sources-probe': '再探一次',
+  'suggestions-approve': '批准建议',
+  'suggestions-reject': '驳回建议',
 }
 
 /**

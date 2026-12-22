@@ -63,6 +63,8 @@ import {
   roleActor,
   type SqlValue,
   type SubmissionView,
+  type SuggestionCreated,
+  type SuggestionEffect,
   sanitizeText,
   type TaskKind,
   type TaskResume,
@@ -123,6 +125,28 @@ export type EventInput = {
       : z.input<(typeof eventPayloads)[T]>
   }
 }[EventType]
+
+/** 投影里的一条建议（add-observations-and-triage D13）。 */
+export interface SuggestionRecord {
+  id: string
+  workspace: string
+  by: string
+  state: 'pending' | 'approved' | 'rejected' | 'superseded'
+  /** 入账的 `suggestion.created` 载荷。 */
+  payload: SuggestionCreated
+  created_seq: number
+  created_at: string
+  decided_at: string | null
+  decided_by: string | null
+  effect: SuggestionEffect | null
+  superseded_by: string | null
+}
+
+export interface SuggestionFilter {
+  workspace?: string | undefined
+  by?: string | undefined
+  state?: SuggestionRecord['state'] | undefined
+}
 
 export interface AppendOptions {
   /** 操作者，写入事件信封的 `actor`。 */
@@ -399,6 +423,12 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   }[]
   /** 收件箱条目的来源标记（D12：派生的条目记下来源标记，出口据此处理）；没有为 null。 */
   inboxItemProvenance(itemId: string): Provenance | null
+  /** 一条建议（add-observations-and-triage D13，第 6 节补的读入口，取自投影 `suggestions`）；没有为 null。 */
+  getSuggestion(id: string): SuggestionRecord | null
+  /** 按条件列建议，新的在前。 */
+  listSuggestions(filter?: SuggestionFilter): SuggestionRecord[]
+  /** 这个角色在这个项目里还没处理的建议条数（每角色每项目最多 20 条，D13）。 */
+  countPendingSuggestions(workspace: string, by: string): number
   /**
    * 一个状态键此刻的监测状态（add-observations-and-triage D10，第 4 节补的读入口）：取自投影 `monitor_states`。
    * 从没翻转过为 null（按正常）。
@@ -3746,6 +3776,40 @@ function createStore(
       }
       return { opened, flips, outcomes: [...outcomes], ...(detail ? { detail } : {}) }
     },
+    getSuggestion(id) {
+      const r = get<SuggestionRow>(`SELECT ${SUGGESTION_COLUMNS} FROM suggestions WHERE id = ?`, id)
+      return r ? suggestionRecord(r) : null
+    },
+    listSuggestions(filter = {}) {
+      const where: string[] = []
+      const params: SqlValue[] = []
+      if (filter.workspace !== undefined) {
+        where.push('workspace = ?')
+        params.push(filter.workspace)
+      }
+      if (filter.by !== undefined) {
+        where.push('by_role = ?')
+        params.push(filter.by)
+      }
+      if (filter.state !== undefined) {
+        where.push('state = ?')
+        params.push(filter.state)
+      }
+      return all<SuggestionRow>(
+        `SELECT ${SUGGESTION_COLUMNS} FROM suggestions${where.length ? ` WHERE ${where.join(' AND ')}` : ''}
+         ORDER BY created_seq DESC`,
+        ...params,
+      ).map(suggestionRecord)
+    },
+    countPendingSuggestions(workspace, by) {
+      return (
+        get<{ n: number }>(
+          `SELECT COUNT(*) AS n FROM suggestions WHERE workspace = ? AND by_role = ? AND state = 'pending'`,
+          workspace,
+          by,
+        )?.n ?? 0
+      )
+    },
     inboxItemProvenance(itemId) {
       const r = get<{ provenance_json: string | null }>(
         'SELECT provenance_json FROM inbox_items WHERE id = ?',
@@ -4302,3 +4366,34 @@ function createStore(
     [UPGRADE_CONSTRAINTS]: upgradeConstraints,
   }
 }
+
+const SUGGESTION_COLUMNS =
+  'id, workspace, by_role, state, payload_json, created_seq, created_at, decided_at, decided_by, effect_json, superseded_by'
+
+interface SuggestionRow {
+  id: string
+  workspace: string
+  by_role: string
+  state: SuggestionRecord['state']
+  payload_json: string
+  created_seq: number
+  created_at: string
+  decided_at: string | null
+  decided_by: string | null
+  effect_json: string | null
+  superseded_by: string | null
+}
+
+const suggestionRecord = (r: SuggestionRow): SuggestionRecord => ({
+  id: r.id,
+  workspace: r.workspace,
+  by: r.by_role,
+  state: r.state,
+  payload: JSON.parse(r.payload_json) as SuggestionCreated,
+  created_seq: r.created_seq,
+  created_at: r.created_at,
+  decided_at: r.decided_at,
+  decided_by: r.decided_by,
+  effect: r.effect_json ? (JSON.parse(r.effect_json) as SuggestionEffect) : null,
+  superseded_by: r.superseded_by,
+})

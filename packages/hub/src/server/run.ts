@@ -85,6 +85,8 @@ import { redactingLogger } from '../secrets/logger.ts'
 import { SecretRedactor } from '../secrets/redactor.ts'
 import { createHubSecrets, type HubSecretsOptions } from '../secrets/service.ts'
 import { currentRuntime } from '../serve.ts'
+import { createSuggestionRoutes } from '../suggestions/routes.ts'
+import { createSuggestionService } from '../suggestions/service.ts'
 import { createDelegationService, type DelegationService } from '../supervisor/delegation.ts'
 import { createSupervisorRoutes } from '../supervisor/routes.ts'
 import {
@@ -576,6 +578,20 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
           }),
         },
         { path: '/', app: createPrincipalRoutes(principals, trials) },
+        // 建议（add-observations-and-triage 第 6 节）：批准走同一个交付服务建任务。
+        {
+          path: '/',
+          app: createSuggestionRoutes(
+            createSuggestionService({
+              ledger,
+              home: options.home,
+              delivery,
+              principals: readPrincipalFrom(options),
+              registeredSecrets: knownSecretRedactor(redactor.redact),
+              levels: () => inbox?.config() ?? EMPTY_INBOX_CONFIG,
+            }),
+          ),
+        },
         { path: '/', app: createTaskRoutes({ ledger, tasks, logger }) },
         {
           path: '/',

@@ -46,6 +46,7 @@
                 "type": "string",
                 "enum": [
                   "task_create",
+                  "task_propose",
                   "data_put",
                   "data_query"
                 ]

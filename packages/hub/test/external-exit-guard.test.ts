@@ -131,6 +131,12 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'merge-requests-create': managed,
   'supervisor-respond': managed,
   'leases-ack-reply': managed,
+  // 建议（第 6 节）：提、列、看的自由文字过 externalExit；批准、驳回只给本人，返回编号与效果。
+  'suggestions-create': { exit: '返回的摘要标题过 externalExit（读者是提议的角色）' },
+  'suggestions-list': { exit: '摘要标题过 externalExit' },
+  'suggestions-show': { exit: '摘要标题、目标、理由、涉及哪里过 externalExit；候选与指纹只给本人' },
+  'suggestions-approve': userOnly,
+  'suggestions-reject': userOnly,
 }
 
 // 声明走出口的接口还必须关联一个实际运行的验收用例，避免只填一句说明。
@@ -190,9 +196,16 @@ describe('出口清单', () => {
     const marked = Object.entries(eventPayloads)
       .filter(([, schema]) => {
         const json = z.toJSONSchema(schema as z.ZodType, { unrepresentable: 'any', io: 'output' })
-        return (
-          (json as { properties?: Record<string, unknown> }).properties?.provenance !== undefined
-        )
+        // 建议等按种类区分的联合把字段放在分支里，不能只查最外层。
+        function markedPayload(node: unknown): boolean {
+          if (!node || typeof node !== 'object') return false
+          const { properties, oneOf, anyOf, allOf } = node as Record<string, unknown>
+          return (
+            Boolean(properties && typeof properties === 'object' && 'provenance' in properties) ||
+            [oneOf, anyOf, allOf].some((parts) => Array.isArray(parts) && parts.some(markedPayload))
+          )
+        }
+        return markedPayload(json)
       })
       .map(([type]) => type)
       .sort()
@@ -210,6 +223,7 @@ afterEach(() => {
 /** 外读角色 fr（凭据 6）与另一个外读角色 fr2（凭据 7）；bot2（凭据 3）是不能读外部内容的普通角色。 */
 const FR = 6
 const BOT2 = 3
+const TRI = 8
 const boundToken = 9
 
 async function setup() {
@@ -225,8 +239,20 @@ async function setup() {
           workspaces: [WS],
           reads_external: true,
           claim_minutes: 60,
+          can: ['task_propose'],
         },
         creds: [FR],
+      },
+      // 不能读外部内容、开了"提建议"的角色：从带外部内容的任务提的建议，它自己读回来也只见固定提示。
+      tri: {
+        file: {
+          name: '分诊',
+          kind: 'automated',
+          workspaces: [WS],
+          can: ['task_propose'],
+          claim_minutes: 60,
+        },
+        creds: [TRI],
       },
     },
   })
@@ -473,6 +499,127 @@ describe('收件箱条目、选项与推送', () => {
       })
     },
   )
+})
+
+describe('建议（第 6 节，suggestions "外部内容只经出口"）', () => {
+  exitTest(
+    ['suggestions-create', 'suggestions-list', 'suggestions-show'],
+    '外读角色提的建议：提议人（有资格）见原文，别的角色看不到，无资格读者被拒且不带原文；不能读外部内容的提议人只见固定提示；条目与推送只见固定提示；本人看原文',
+    async () => {
+      const e = await setup()
+      const who = await readers(e)
+      const made = await e.roleCall(FR, 'POST', '/v1/suggestions', {
+        workspace: WS,
+        kind: 'task',
+        task: { goal: `目标 ${MARK}` },
+        why: `理由 ${MARK}`,
+        touches: ['config'],
+        target: `位置 ${MARK}`,
+      })
+      expect(made.status).toBe(201)
+      // 提议的外读角色对自己的建议有读权，是有资格的读者：出口原样返回。
+      expect(made.text.includes(MARK)).toBe(true)
+      const id = made.body.data.suggestion.id as string
+      for (const path of ['/v1/suggestions', `/v1/suggestions/${id}`]) {
+        const own = await e.roleCall(FR, 'GET', path)
+        expect([own.status, own.text.includes(MARK)]).toEqual([200, true])
+        // 别的角色：列表里没有这一条，详情与不存在相同。
+        const other = await e.roleCall(BOT2, 'GET', path)
+        expect([other.text.includes(MARK), other.text.includes(id)]).toEqual([false, false])
+        for (const headers of Object.values(who)) {
+          expect(exited(await raw(e, path, headers))).toEqual({
+            status: 403,
+            leaked: false,
+            placeholder: false,
+          })
+        }
+        const mine = await raw(e, path, {})
+        expect([mine.status, mine.text.includes(MARK)]).toEqual([200, true])
+      }
+      // 收件箱条目 sug.<编号>：无资格读者只见固定提示；推送（Telegram 等渠道）同样。
+      for (const headers of [who.degraded, who.supervisor, who.binding] as Record<
+        string,
+        string
+      >[]) {
+        expect(exited(await raw(e, '/v1/inbox', headers))).toEqual({
+          status: 200,
+          leaked: false,
+          placeholder: true,
+        })
+      }
+      // 不能读外部内容的角色从带外部内容的任务提建议（照抄了外部文字）：建议带标记，它自己提、列、看
+      // 都只见固定提示；本人看原文。
+      const { task } = await externalQuestion(e)
+      const copied = await e.roleCall(TRI, 'POST', '/v1/suggestions', {
+        workspace: WS,
+        kind: 'task',
+        task: { goal: `照抄 ${MARK}` },
+        why: `理由 ${MARK}`,
+        touches: ['code'],
+        target: `位置 ${MARK}`,
+        from_task: task.id,
+      })
+      expect(exited(copied)).toEqual({ status: 201, leaked: false, placeholder: true })
+      const triId = copied.body.data.suggestion.id as string
+      for (const path of ['/v1/suggestions', `/v1/suggestions/${triId}`]) {
+        expect(exited(await e.roleCall(TRI, 'GET', path))).toEqual({
+          status: 200,
+          leaked: false,
+          placeholder: true,
+        })
+      }
+      expect((await raw(e, `/v1/suggestions/${triId}`, {})).text.includes(MARK)).toBe(true)
+      const item = e.store.getInboxItem(`sug.${id}`)
+      if (!item) throw new Error('没有建议条目')
+      const out = JSON.stringify(toOutbound(item, { ledger: e.store, snippetMax: 500 }))
+      expect([out.includes(MARK), out.includes(EXTERNAL_PLACEHOLDER)]).toEqual([false, true])
+      expect(listOpenItems(e.store).includes(MARK)).toBe(false)
+    },
+  )
+})
+
+test('外部建议和取代后的新建议在单条事件、补发与实时推送中只显示固定提示', async () => {
+  const e = await setup()
+  const who = await readers(e)
+  const request = {
+    workspace: WS,
+    kind: 'task',
+    task: { goal: MARK },
+    why: MARK,
+    target: MARK,
+    touches: ['code'],
+  }
+  const made = await e.roleCall(FR, 'POST', '/v1/suggestions', request)
+  const id = made.body.data.suggestion.id as string
+  const headers = who.supervisor as Record<string, string>
+  const end = e.store.seq()
+  for (const seq of [end - 1, end]) {
+    const r = await raw(e, `/v1/events/${seq}`, headers)
+    expect(r.text.includes(id)).toBe(true)
+    expect(exited(r)).toEqual({ status: 200, leaked: false, placeholder: true })
+  }
+  const stream = sseReader(
+    await e.app.request('/v1/events?after=0', {
+      headers: { Authorization: `Bearer ${testToken}`, ...who.degraded },
+    }),
+  )
+  try {
+    const through = async (seq: number) => {
+      let text = ''
+      while (!text.includes(`id: ${seq}\n`)) text += `${await stream.next()}\n`
+      expect([text.includes(MARK), text.includes(EXTERNAL_PLACEHOLDER)]).toEqual([false, true])
+    }
+    await through(end)
+    const replacement = await e.roleCall(FR, 'POST', '/v1/suggestions', {
+      ...request,
+      replaces: id,
+    })
+    expect(replacement.status).toBe(201)
+    expect(e.store.getSuggestion(id)?.payload.provenance?.external).toBe(true)
+    await through(e.store.seq())
+  } finally {
+    await stream.cancel()
+  }
 })
 
 describe('角色读任务说明与历史（role-visibility "角色看到的历史经过净化"）', () => {

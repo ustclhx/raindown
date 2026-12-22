@@ -1014,6 +1014,12 @@ describe('raindown supervisor report（7.4）', () => {
       task_propose: 1,
       pr_merge_request: 0,
     })
+    // 主管工具改名为 supervisor_task_propose 后（add-observations-and-triage 6.1），历史动作值仍是
+    // task_propose：旧账本照常重放，统计不变。
+    must(env.store.rebuild())
+    expect(
+      supervisorReport(env.store, ALL_TIME, env.clock.now()).workspaces[0]?.observed_actions,
+    ).toEqual(report.workspaces[0]?.observed_actions)
     // 时间范围之外与其他 workspace 不计入。
     const future = supervisorReport(
       env.store,

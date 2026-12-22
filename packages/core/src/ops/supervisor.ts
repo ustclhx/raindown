@@ -67,7 +67,7 @@ export const askUserOp = defineOperation({
   human: ({ item }) => `已发出提问 #${item.short_id}：${item.title}`,
 })
 
-export const taskProposeInput = z.strictObject({
+export const supervisorTaskProposeInput = z.strictObject({
   draft: createTaskRequest.describe(
     '接受后要建的任务合同草稿：workspace 必须是本次唤醒绑定的，cwd / inputs.repo 在登记仓库内',
   ),
@@ -83,23 +83,28 @@ export const taskProposeInput = z.strictObject({
   metric: z.string().trim().min(1).max(2000).optional().describe('衡量指标'),
   review_date: dateString.optional().describe('回看日期 YYYY-MM-DD：晚于今天，且不超过 180 天'),
 })
-export type TaskProposeInput = z.infer<typeof taskProposeInput>
+export type SupervisorTaskProposeInput = z.infer<typeof supervisorTaskProposeInput>
 
 const DECISION_FIELDS = ['title', 'expected_outcome', 'metric', 'review_date'] as const
 
-export const taskProposeOp = defineOperation({
-  name: 'task_propose',
+/**
+ * 主管的任务提案（add-observations-and-triage D1：原名 `task_propose`，只改了工具名）。
+ * 历史动作值、统计键、`task_proposal.*` 事件与收件箱来源 `task_proposal` 都不变；
+ * `task_propose` 这个名字现在是角色的"提建议"工具（见 `ops/suggestions.ts`）。
+ */
+export const supervisorTaskProposeOp = defineOperation({
+  name: 'supervisor_task_propose',
   cli: 'supervisor propose',
   summary: '经中枢提交任务提案，由用户在收件箱接受后才建任务；可附决策与回看日期',
-  input: taskProposeInput,
+  input: supervisorTaskProposeInput,
   fileInput: true,
   // 会话绑定（tasks 4.1）：草稿只能是绑定 workspace 的任务；中枢仍按唤醒 token 校验。
-  bind: (input: TaskProposeInput, binding) => {
+  bind: (input: SupervisorTaskProposeInput, binding) => {
     const ws = checkBoundWorkspace(input.draft.workspace, binding)
     return ws.ok ? ok(input) : ws
   },
-  run: async (input: TaskProposeInput, ctx) => {
-    const denied = supervisorOnly('task_propose', ctx)
+  run: async (input: SupervisorTaskProposeInput, ctx) => {
+    const denied = supervisorOnly('supervisor_task_propose', ctx)
     if (denied) return denied
     const given = DECISION_FIELDS.filter((k) => input[k] !== undefined)
     if (given.length > 0 && given.length < DECISION_FIELDS.length) {

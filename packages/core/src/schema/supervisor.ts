@@ -76,7 +76,7 @@ export const supervisorObserveSchema = z
     }),
     autonomous: z.boolean().default(false).meta({
       description:
-        'true：autonomous 唤醒中的建托管任务、task_propose、pr_merge_request 只写 supervisor.observed_action，不执行',
+        'true：autonomous 唤醒中的建托管任务、supervisor_task_propose、pr_merge_request 只写 supervisor.observed_action，不执行',
     }),
   })
   .meta({ title: 'Supervisor observe', description: 'observe 模式：逐项只记录不执行（D10）' })

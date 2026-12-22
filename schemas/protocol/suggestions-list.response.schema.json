@@ -1,0 +1,86 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/suggestions-list.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "suggestions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^sg-[0-9a-f]{12}$",
+                "description": "建议编号，由中枢在提建议时生成"
+              },
+              "workspace": {
+                "type": "string",
+                "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                "description": "workspace 标识，形如 ws/<id>"
+              },
+              "by": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+              },
+              "kind": {
+                "type": "string",
+                "const": "task"
+              },
+              "title": {
+                "type": "string",
+                "description": "经出口函数处理的目标摘要"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "approved",
+                  "rejected",
+                  "superseded"
+                ]
+              },
+              "created_at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+              },
+              "external": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "workspace",
+              "by",
+              "kind",
+              "title",
+              "state",
+              "created_at",
+              "external"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "suggestions"
+      ],
+      "additionalProperties": false,
+      "title": "GET /v1/suggestions"
+    }
+  },
+  "required": [
+    "ok",
+    "data"
+  ],
+  "additionalProperties": false
+}

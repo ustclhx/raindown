@@ -25,7 +25,7 @@ import {
   roleActor,
   roleSessionToolDescriptions,
   roleToolInput,
-  taskBindingAllows,
+  sessionAllows,
   taskId,
   toJsonDocument,
   USER_ACTOR,
@@ -168,14 +168,10 @@ export function createRaindownMcpServer(opts: RaindownMcpServerOptions): Server 
   const bound = resolveMcpBinding(opts.binding)
   if (!bound.ok) throw new RaindownMcpConfigError(bound.error)
   const binding = bound.binding
-  // 只给本人的操作（D12）在任何会话里都先去掉，再按绑定筛选：不列出，按名调用也是 unknown_tool。
+  // 只给本人的操作（D12）在任何会话里都先去掉，再按会话种类筛选（sessionAllows）：不列出，按名调用也是 unknown_tool。
   const ops = (opts.operations ?? allOperations)
     .filter((op) => !op.userOnly)
-    .filter((op) =>
-      binding?.kind === 'task'
-        ? taskBindingAllows(op)
-        : op.name !== 'raindown_report' && (op.name !== 'event_get' || binding?.task !== undefined),
-    )
+    .filter((op) => sessionAllows(op, binding))
   return buildServer(ops, ops.map(toolFromOperation), opts.home, opts.actor, binding)
 }
 

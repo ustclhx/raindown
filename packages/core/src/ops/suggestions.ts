@@ -1,0 +1,253 @@
+import { z } from 'zod'
+import { HubClient } from '../daemon/client.ts'
+import type {
+  suggestionsApproveData,
+  suggestionsCreateData,
+  suggestionsListData,
+  suggestionsRejectData,
+  suggestionsShowData,
+} from '../ledger/observation-protocol.ts'
+import { CAPABILITY_TOOLS } from '../principals/types.ts'
+import { defineOperation, type OpContext, requireUser } from './operation.ts'
+
+/**
+ * 建议（add-observations-and-triage D13）：开了 `task_propose` 的角色提，使用者本人看、批、驳。
+ *
+ * `task_propose` 只在开了这项能力的角色会话里出现（`ROLE_CAPABILITY_TOOLS`）；列、看按调用者的范围给
+ * （接口是 scoped，主管会话不列出）；批、驳只给本人（`userOnly`，MCP 不列出）。批准要带本人看详情时拿到的指纹：详情里的组合（执行人、交付约定版本、
+ * 只读）变了，中枢就拒绝（`suggestion_changed`），先重新看一遍。
+ */
+
+const client = (ctx: OpContext) => new HubClient(ctx)
+
+type CreateData = z.infer<typeof suggestionsCreateData>
+type ListData = z.infer<typeof suggestionsListData>
+type ShowData = z.infer<typeof suggestionsShowData>
+type ApproveData = z.infer<typeof suggestionsApproveData>
+type RejectData = z.infer<typeof suggestionsRejectData>
+
+const STATE_TEXT = {
+  pending: '等你处理',
+  approved: '已批准',
+  rejected: '已驳回',
+  superseded: '已被取代',
+} as const
+
+const TOUCH_TEXT: Record<string, string> = {
+  code: '代码',
+  config: '配置',
+  spec: '规范',
+  skill: '技能',
+  other: '其他',
+}
+
+const summaryLine = (s: ListData['suggestions'][number]) =>
+  `${s.id}  ${STATE_TEXT[s.state]}  ${s.workspace}  ${s.by}  ${s.external ? '含外部内容，请查看详情' : s.title}`
+
+export const taskProposeOp = defineOperation({
+  name: 'task_propose',
+  cli: 'suggestion propose',
+  summary: CAPABILITY_TOOLS.task_propose.description,
+  input: z.strictObject({
+    workspace: z.string().max(200).meta({ description: '哪个项目（ws/<id>）' }),
+    goal: z.string().max(4000).meta({ description: '要做成什么' }),
+    deliverable: z
+      .string()
+      .max(200)
+      .optional()
+      .meta({ description: '交付约定名；不写按建任务的规则' }),
+    assignee: z
+      .string()
+      .max(200)
+      .optional()
+      .meta({ description: '建议的执行人（角色标识）；不写表示不指派' }),
+    why: z.string().max(4000).meta({ description: '理由' }),
+    touches: z
+      .array(z.string().max(16))
+      .max(5)
+      .meta({ description: '涉及什么：code、config、spec、skill、other 中 1–5 项' }),
+    target: z.string().max(400).optional().meta({ description: '涉及哪里（文字）' }),
+    from_task: z.string().max(200).optional().meta({ description: '出自哪张任务' }),
+    replaces: z
+      .string()
+      .max(200)
+      .optional()
+      .meta({ description: '取代自己之前一条还没处理的建议（填它的编号）' }),
+  }),
+  positional: ['goal'],
+  run: async (
+    input: {
+      workspace: string
+      goal: string
+      deliverable?: string
+      assignee?: string
+      why: string
+      touches: string[]
+      target?: string
+      from_task?: string
+      replaces?: string
+    },
+    ctx,
+  ) => {
+    const { goal, deliverable, assignee, ...rest } = input
+    return client(ctx).request('suggestions-create', {
+      ...rest,
+      kind: 'task',
+      task: {
+        goal,
+        ...(deliverable === undefined ? {} : { deliverable }),
+        ...(assignee === undefined ? {} : { assignee }),
+      },
+    })
+  },
+  human: (d: CreateData) =>
+    [`已提建议 ${d.suggestion.id}，等使用者处理。`, d.superseded ? `取代了 ${d.superseded}。` : '']
+      .filter(Boolean)
+      .join('\n'),
+})
+
+export const suggestionListOp = defineOperation({
+  name: 'suggestion_list',
+  cli: 'suggestion list',
+  summary: '列出建议：编号、状态、项目、提议的角色和目标。使用者本人看到全部；角色只看到自己提的',
+  input: z.strictObject({
+    workspace: z.string().max(200).optional().meta({ description: '只看这个项目（ws/<id>）' }),
+    state: z
+      .string()
+      .max(16)
+      .optional()
+      .meta({ description: 'pending、approved、rejected、superseded 之一' }),
+  }),
+  access: 'read',
+  run: async (input: { workspace?: string; state?: string }, ctx) =>
+    client(ctx).request('suggestions-list', input),
+  human: ({ suggestions }: ListData) =>
+    suggestions.length === 0 ? '没有建议。' : suggestions.map(summaryLine).join('\n'),
+})
+
+/** 详情的人读格式：原文（外部来的仍带包裹标记）、候选组合与批准命令。 */
+function describeSuggestion(d: ShowData): string {
+  const c = d.content
+  const candidate = d.candidate
+  // 每行都标明引用范围，避免多行建议和下方的批准命令混在一起。
+  const quote = (text: string) => (d.suggestion.external ? text.replace(/^/gmu, '│ ') : text)
+  return [
+    summaryLine(d.suggestion),
+    d.by_in_scope ? '' : '提议的角色已不在这个项目。',
+    d.suggestion.external ? '以下引用来自外部，请逐行核对。' : '',
+    quote(`目标：${candidate?.goal ?? c.task.goal}`),
+    quote(`理由：${c.why}`),
+    quote(
+      `涉及：${c.touches.map((t) => TOUCH_TEXT[t] ?? t).join('、')}${c.target ? `（${c.target}）` : ''}`,
+    ),
+    c.from_task ? `出自任务：${c.from_task}` : '',
+    c.replaces ? `取代：${c.replaces}` : '',
+    d.effect ? `已建任务：${d.effect.task}${d.effect.readonly ? '（只读）' : ''}` : '',
+    candidate
+      ? [
+          `批准后建的任务：执行人 ${candidate.assignee === 'none' ? '不指派' : candidate.assignee}；交付约定 ${candidate.deliverable.name}（版本 ${candidate.deliverable.version.slice(0, 12)}）；${candidate.readonly ? '只读' : '可改动'}`,
+          d.suggestion.external
+            ? '只有确认目标全文可信时才批准。新任务会以你的名义创建，目标不再标为外部内容。'
+            : '',
+          `批准：raindown suggestion approve ${d.suggestion.id} --fingerprint ${candidate.fingerprint} --assignee ${candidate.assignee} --deliverable ${candidate.deliverable.name}${candidate.readonly ? ' --readonly' : ''}`,
+        ]
+          .filter(Boolean)
+          .join('\n')
+      : d.suggestion.state === 'pending'
+        ? '只有本人能批准。若本人看不到批准命令，请用 --assignee 或 --deliverable 换执行人或交付约定再看。'
+        : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+export const suggestionShowOp = defineOperation({
+  name: 'suggestion_show',
+  cli: 'suggestion show',
+  summary:
+    '查看一条建议的全文；使用者本人另看到批准后要建的任务和指纹，可换执行人、交付约定、只读看另一种组合，批准时带上这里给的指纹',
+  input: z.strictObject({
+    id: z.string().max(200),
+    assignee: z
+      .string()
+      .max(200)
+      .optional()
+      .meta({ description: '换一个执行人（角色标识，none 表示不指派）' }),
+    deliverable: z.string().max(200).optional().meta({ description: '换一个交付约定' }),
+    readonly: z.boolean().optional().meta({ description: '按只读任务看' }),
+  }),
+  positional: ['id'],
+  access: 'read',
+  run: async (
+    input: { id: string; assignee?: string; deliverable?: string; readonly?: boolean },
+    ctx,
+  ) => {
+    const { id, readonly, ...rest } = input
+    return client(ctx).request(
+      'suggestions-show',
+      { ...rest, ...(readonly === undefined ? {} : { readonly: String(readonly) }) },
+      { id },
+    )
+  },
+  human: describeSuggestion,
+})
+
+export const suggestionApproveOp = defineOperation({
+  name: 'suggestion_approve',
+  cli: 'suggestion approve',
+  summary:
+    '批准一条建议并按详情里的组合建任务（只限使用者本人）；要带 suggestion show 给的指纹，组合变了就要重新看',
+  input: z.strictObject({
+    id: z.string().max(200),
+    fingerprint: z.string().max(64).meta({ description: 'suggestion show 给的指纹' }),
+    assignee: z
+      .string()
+      .max(200)
+      .optional()
+      .meta({ description: '执行人（角色标识）；不写或写 none 表示不指派' }),
+    deliverable: z.string().max(200).optional().meta({ description: '交付约定' }),
+    readonly: z.boolean().optional().meta({ description: '建只读任务' }),
+  }),
+  positional: ['id'],
+  userOnly: true,
+  run: async (
+    input: {
+      id: string
+      fingerprint: string
+      assignee?: string
+      deliverable?: string
+      readonly?: boolean
+    },
+    ctx,
+  ) => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    const { id, assignee, readonly, ...rest } = input
+    return client(ctx).request(
+      'suggestions-approve',
+      { ...rest, assignee: assignee ?? 'none', readonly: readonly ?? false },
+      { id },
+    )
+  },
+  human: (d: ApproveData) =>
+    `已批准 ${d.id}，建了任务 ${d.effect.task}${d.effect.readonly ? '（只读）' : ''}。`,
+})
+
+export const suggestionRejectOp = defineOperation({
+  name: 'suggestion_reject',
+  cli: 'suggestion reject',
+  summary: '驳回一条建议（只限使用者本人）',
+  input: z.strictObject({
+    id: z.string().max(200),
+    reason: z.string().max(4000).optional().meta({ description: '驳回理由' }),
+  }),
+  positional: ['id'],
+  userOnly: true,
+  run: async (input: { id: string; reason?: string }, ctx) => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    const { id, ...rest } = input
+    return client(ctx).request('suggestions-reject', rest, { id })
+  },
+  human: (d: RejectData) => `已驳回 ${d.id}。`,
+})

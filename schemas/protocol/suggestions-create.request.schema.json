@@ -1,0 +1,91 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/suggestions-create.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "workspace": {
+      "type": "string",
+      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+      "description": "workspace 标识，形如 ws/<id>"
+    },
+    "kind": {
+      "type": "string",
+      "const": "task"
+    },
+    "task": {
+      "type": "object",
+      "properties": {
+        "goal": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "description": "要做成什么"
+        },
+        "deliverable": {
+          "description": "交付约定名；缺省按建任务的规则",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,47}$"
+        },
+        "assignee": {
+          "description": "建议的执行人；不写表示不指派",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,23}$"
+        }
+      },
+      "required": [
+        "goal"
+      ],
+      "additionalProperties": false,
+      "description": "要做的一件事"
+    },
+    "why": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000,
+      "description": "理由"
+    },
+    "touches": {
+      "minItems": 1,
+      "maxItems": 5,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "code",
+          "config",
+          "spec",
+          "skill",
+          "other"
+        ]
+      },
+      "description": "涉及什么：code、config、spec、skill、other 中 1–5 项",
+      "uniqueItems": true
+    },
+    "target": {
+      "description": "涉及哪里（文字）",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "from_task": {
+      "description": "出自哪张任务；同项目、不是试单、提议者当时看得见",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+    },
+    "replaces": {
+      "description": "取代自己之前一条还没处理的建议",
+      "type": "string",
+      "pattern": "^sg-[0-9a-f]{12}$"
+    }
+  },
+  "required": [
+    "workspace",
+    "kind",
+    "task",
+    "why",
+    "touches"
+  ],
+  "additionalProperties": false,
+  "title": "POST /v1/suggestions 请求体",
+  "description": "字段限制与 suggestion.created 相同，由中枢按事件模式核"
+}

@@ -73,7 +73,7 @@ export const CAPABILITY_TOOLS = {
   task_propose: {
     tool: 'task_propose',
     description:
-      '发现要改代码、配置、规范或技能的事时，提一条建议，由使用者本人批准或驳回：写项目（workspace）、要做的事（task.goal，可选交付约定与执行人）、理由（why）、涉及什么（touches：code、config、spec、skill、other），可写出自哪张任务（from_task）、取代自己之前哪一条还没处理的建议（replaces）。批准后才会建任务；每个项目最多 20 条待批',
+      '发现要改代码、配置、规范或技能的事时，提一条建议，由使用者本人批准或驳回：写项目（workspace）、要做的事（goal，可选交付约定 deliverable 与执行人 assignee）、理由（why）、涉及什么（touches：code、config、spec、skill、other），可写出自哪张任务（from_task）、取代自己之前哪一条还没处理的建议（replaces）。批准后才会建任务；每个项目最多 20 条待批',
   },
   data_put: {
     tool: 'data_put',
@@ -88,11 +88,12 @@ export const CAPABILITY_TOOLS = {
 } as const satisfies Record<Capability, { tool: string; description: string }>
 
 /**
- * 角色文件现在接受的能力（加载器的白名单）：建交付任务、记录数据、查数据；`task_propose` 在第 6 节加进来。
+ * 角色文件接受的能力（加载器的白名单）：建交付任务、提建议、记录数据、查数据。
  * 必须是 `CAPABILITIES` 的子集。
  */
 export const PRINCIPAL_CAPABILITIES = [
   'task_create',
+  'task_propose',
   'data_put',
   'data_query',
 ] as const satisfies readonly Capability[]
@@ -108,7 +109,7 @@ export const principalReadsExternal = z.boolean().default(false).meta({
 
 /**
  * 角色文件的新字段（D9、D11）的类型。各节接受字段时把对应的模式并进 `principalFile`：
- * 能力在第 2、6 节，`reads_external` 已接受（第 5 节），`automation` 已接受（第 4 节，规则模式见 `automation/schema.ts`）。
+ * 能力已全部接受（第 2、6 节），`reads_external` 已接受（第 5 节），`automation` 已接受（第 4 节，规则模式见 `automation/schema.ts`）。
  */
 export interface PrincipalObservationFields {
   can: Capability[]

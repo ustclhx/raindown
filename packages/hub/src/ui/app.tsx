@@ -146,10 +146,17 @@ async function boardModel(deps: InboxActionDeps, now: number): Promise<BoardMode
   >
   const waiting: UiItem[] = []
   for (const item of deps.ledger.listInboxItems({ state: 'open', limit: -1 })) {
-    if (item.task_id && item.source === 'task' && deps.ledger.inboxItemProvenance(item.id)) {
+    // 带外部内容的任务条目与建议条目（add-observations-and-triage 6.6）：看板只给固定说明，不显示目标、
+    // 执行对象与自由文字；建议的全文在建议详情里看（建议页由 9B 排版）。
+    const folded =
+      (item.task_id && item.source === 'task') || item.source === 'suggestion'
+        ? deps.ledger.inboxItemProvenance(item.id)
+        : undefined
+    if (folded) {
       levels[item.level].push({
         item: { ...item, options: [], actions: [] },
-        title: '含外部内容',
+        title:
+          item.source === 'suggestion' ? `含外部内容的建议（${item.source_ref}）` : '含外部内容',
         body: '',
         pending: null,
         snippet: null,

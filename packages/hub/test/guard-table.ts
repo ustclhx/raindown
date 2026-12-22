@@ -152,6 +152,13 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   'sources-remove': row('200', UO, UO, SD, UO, F, F, F, U),
   'source-keys-issue': row('201', UO, UO, SD, UO, F, F, F, U),
   'source-keys-revoke': row('200', UO, UO, SD, UO, F, F, F, U),
+  // 建议（第 6 节）：只能由开了 task_propose 的角色提，本人也是 forbidden；角色只列、看自己提的（不带指纹）。
+  // 批准与驳回只给本人：每格各由角色 bot 提一条新的，本人那格批准或驳回它。
+  'suggestions-create': row(F, F, F, SD, F, F, '201', F, U),
+  'suggestions-list': row('200', F, F, SD, F, F, '200', F, U),
+  'suggestions-show': row('200', F, F, SD, F, F, '200', F, U),
+  'suggestions-approve': row('200', UO, UO, SD, UO, F, F, F, U),
+  'suggestions-reject': row('200', UO, UO, SD, UO, F, F, F, U),
 }
 
 /**
@@ -160,12 +167,6 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
  * 同时把接口从 `PENDING_ENDPOINTS` 挪进 `ENDPOINTS`，再跑 `bun run schemas:gen`。
  */
 export const PENDING_GUARD_TABLE: Readonly<Record<PendingEndpointName, GuardRow>> = {
-  // 建议只能由角色提：本人也是 forbidden。
-  'suggestions-create': row(F, F, F, SD, F, F, '201', F, U),
-  'suggestions-list': row('200', F, F, SD, F, F, '200', F, U),
-  'suggestions-show': row('200', F, F, SD, F, F, '200', F, U),
-  'suggestions-approve': row('200', UO, UO, SD, UO, F, F, F, U),
-  'suggestions-reject': row('200', UO, UO, SD, UO, F, F, F, U),
   'reports-daily': row('200', UO, UO, SD, UO, F, F, F, U),
 }
 

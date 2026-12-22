@@ -199,6 +199,18 @@ export interface CreateDeliveryOptions {
   caller: Caller
   /** 调用方所在的唤醒：只由路由按唤醒绑定 token 填入。 */
   wake?: { task_id: string }
+  /**
+   * 本人批准建议时建任务（add-observations-and-triage D13，第 6 节）：任务带 `suggestion` 标记，
+   * 与 `after` 给出的事件（批准、关收件箱条目）同批写入。`verify` 在写入前的同步段里调用，拿这次建任务
+   * 实际读到的执行人角色文件与约定副本重算指纹、核建议仍待批，不通过就整批不写。只给本人。
+   */
+  suggestion?: SuggestionApproval
+}
+
+export interface SuggestionApproval {
+  mark: { id: string; fingerprint: string }
+  verify(assigned: Principal | null, pinned: PinnedDeliverable): Result<null>
+  after(taskId: string): { events: EventInput[]; actors: string[] }
 }
 
 export interface DeliveryService {
@@ -991,27 +1003,35 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         { kind: 'delivery', assignee: contract.assignee ?? null, trial_part: null },
         assigned,
       )
-      const written = ledger.append(
-        {
-          type: 'task.created',
-          task_id: id,
-          workspace: contract.workspace,
-          payload: {
-            contract: stored,
-            mandate: {
-              created_by: actor,
-              origin: actor,
-              policy_version: policy.version,
-              matched_rules: auditRules(decided.matched_rules),
-            },
-            deliverable: pinned.data,
-            ...(probeSnapshot.data ? { probe_snapshot: probeSnapshot.data } : {}),
-            ...(readonly ? { readonly: true } : {}),
-            ...(wakePlan ? { wake_plan: wakePlan } : {}),
+      const approval = opts.suggestion
+      if (approval) {
+        if (caller.kind !== 'user') return fail('failure', 'user_only', '只有使用者本人能批准建议')
+        const verified = approval.verify(assigned, pinned.data)
+        if (!verified.ok) return verified
+      }
+      const created: EventInput = {
+        type: 'task.created',
+        task_id: id,
+        workspace: contract.workspace,
+        payload: {
+          contract: stored,
+          mandate: {
+            created_by: actor,
+            origin: actor,
+            policy_version: policy.version,
+            matched_rules: auditRules(decided.matched_rules),
           },
+          deliverable: pinned.data,
+          ...(probeSnapshot.data ? { probe_snapshot: probeSnapshot.data } : {}),
+          ...(readonly ? { readonly: true } : {}),
+          ...(approval ? { suggestion: approval.mark } : {}),
+          ...(wakePlan ? { wake_plan: wakePlan } : {}),
         },
-        { actor },
-      )
+      }
+      const tail = approval?.after(id)
+      const written = tail
+        ? ledger.appendMany([created, ...tail.events], { actor, actors: [actor, ...tail.actors] })
+        : ledger.append(created, { actor })
       if (!written.ok) return written
       const task = ledger.getTask(id)
       return task

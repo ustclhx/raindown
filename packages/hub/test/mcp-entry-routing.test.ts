@@ -42,6 +42,7 @@ export const ROUTES: Readonly<Record<string, readonly EndpointName[]>> = {
   task_create: ['delivery-tasks-create'],
   data_put: ['data-put'],
   data_query: ['data-query'],
+  task_propose: ['suggestions-create'],
 }
 
 /** 守卫的判定：角色会话会列出的每个工具（含全部能力开关对应的）都要在路由表里，表里也不能有多余的。 */
@@ -94,14 +95,14 @@ describe('路由表', () => {
 })
 
 describe('按工具核对内部请求', () => {
-  test('逐个调用六个工具与开启能力后的 task_create、data_put、data_query：内部接口与次数与表一致，凭据等于外层、预期角色等于 aa', async () => {
+  test('逐个调用六个工具与开启能力后的 task_create、task_propose、data_put、data_query：内部接口与次数与表一致，凭据等于外层、预期角色等于 aa', async () => {
     const h = await start({
       principals: {
         aa: {
           name: '甲',
           kind: 'automated',
           workspaces: ['ws/demo'],
-          can: ['task_create', 'data_put', 'data_query'],
+          can: ['task_create', 'task_propose', 'data_put', 'data_query'],
         },
       },
     })
@@ -123,9 +124,15 @@ describe('按工具核对内部请求', () => {
       task_create: { goal: '另一张', workspace: 'ws/demo' },
       data_put: { source: 'site', status: 'ok', value: 1 },
       data_query: { source: 'site' },
+      task_propose: {
+        workspace: 'ws/demo',
+        goal: '把健康检查超时调到 5 秒',
+        why: '连续失败',
+        touches: ['config'],
+      },
     }
     const tools = roleSessionToolNames(ALL_CAPS)
-    expect(tools.length).toBe(9)
+    expect(tools.length).toBe(10)
     const got: Record<string, unknown> = {}
     const want: Record<string, unknown> = {}
     let claimId = ''

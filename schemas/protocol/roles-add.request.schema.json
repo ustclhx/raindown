@@ -34,7 +34,7 @@
         "type": "string",
         "maxLength": 40
       },
-      "description": "另开的能力：task_create（建交付任务）、data_put（记录数据）、data_query（查数据）"
+      "description": "另开的能力：task_create（建交付任务）、task_propose（提建议）、data_put（记录数据）、data_query（查数据）"
     },
     "claim_minutes": {
       "type": "number",

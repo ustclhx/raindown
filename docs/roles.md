@@ -14,7 +14,7 @@
 | 名字 | 给你看的，最多 40 个字 |
 | 类别 | **人带着的 agent**（`human`）：你坐在旁边用它，它交的结果单会写明"代你交"；**自动化**（`automated`）：没人盯着，自己跑 |
 | 项目 | 它能进哪些项目（`ws/<名字>`）。进不去的项目里的任务，对它来说就是不存在 |
-| 另开的能力 | 默认没有。可以开：建任务（`task_create`）、往数据源写数据（`data_put`）、查数据源的数据（`data_query`）；写和查还要数据源那边允许，见 [data-sources.md](data-sources.md) |
+| 另开的能力 | 默认没有。可以开：建任务（`task_create`）、提建议（`task_propose`，由你批准后才建任务，见 [suggestions.md](suggestions.md)）、往数据源写数据（`data_put`）、查数据源的数据（`data_query`）；写和查还要数据源那边允许，见 [data-sources.md](data-sources.md) |
 | 领取时长 | 领一张任务后给它多久（5 分钟到 7 天，缺省 120 分钟） |
 | 能读外部内容 | 默认不能。用命令行建角色时加 `--reads-external` 才能读外部文字。查外部采样还要开 `data_query` 并能进入对应项目。除试单外，这类角色只能领只读任务，也不能开建任务。建好后不能用编辑命令更改此项 |
 
@@ -39,7 +39,7 @@ raindown role trial start helper-a
 
 **不在这台电脑上起进程的 bot**（自己常驻的程序、托管在别处的 agent）改用**网络入口**：第 3 步加 `--network`（`--tool claude|codex|agy|generic`，`generic` 是给其他 bot 的通用说明），工具经中枢的 `/v1/mcp` 地址连接，每次请求在请求头里带上这份凭据。网络入口和中枢同一个端口、**只在这台电脑上能连**；bot 在别的电脑上时，按 [private-network.md](private-network.md) 在你自己的私有网络里转发，不要发布到公网。
 
-接好之后，工具里会出现六个固定的工具：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；开了哪项能力就多一个同名工具：`task_create`、`data_put`、`data_query`。前几个的用途见 [delivery-tasks.md](delivery-tasks.md)，后两个见 [data-sources.md](data-sources.md)。
+接好之后，工具里会出现六个固定的工具：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；开了哪项能力就多一个同名工具：`task_create`、`task_propose`、`data_put`、`data_query`。前几个的用途见 [delivery-tasks.md](delivery-tasks.md)，`task_propose` 见 [suggestions.md](suggestions.md)，后两个见 [data-sources.md](data-sources.md)。
 
 **收回能力立即生效，重开会话才会更新工具清单。** 本机工具的工具清单只在会话启动时定一次：你在角色页新开了建任务，已经打开的会话里不会多出这个工具；反过来收回能力，旧会话里这个工具还在，但中枢会拒绝它。经网络入口连接的 bot 每次拉工具清单都按当时的能力给出。项目范围不受这个限制，改了立即生效。
 

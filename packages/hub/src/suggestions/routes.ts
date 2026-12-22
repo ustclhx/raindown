@@ -1,0 +1,94 @@
+import {
+  ENDPOINTS,
+  fail,
+  type Result,
+  suggestionsApproveData,
+  suggestionsCreateData,
+  suggestionsListData,
+  suggestionsRejectData,
+  suggestionsShowData,
+} from '@raindown/core'
+import { type Context, Hono } from 'hono'
+import { endpointGuard, jsonBody, respond } from '../ledger/routes.ts'
+import { callerFrom, currentCaller } from '../principals/caller.ts'
+import type { SuggestionReader, SuggestionService } from './service.ts'
+
+/**
+ * 建议的五个接口（add-observations-and-triage D13、D17，第 6 节）：
+ * - `POST /v1/suggestions`：只给开了 `task_propose` 的角色（本人与其他身份 403 `forbidden`）；
+ * - `GET /v1/suggestions`、`GET /v1/suggestions/:id`：本人看全部（详情带指纹），角色只看自己提的；
+ * - `POST /v1/suggestions/:id/approve|reject`：只给本人（`userOnly`）。
+ */
+
+const forbidden = (what: string): Result<never> =>
+  fail('failure', 'forbidden', `这个身份不能${what}`)
+
+/** 列、看建议的读者：本人或角色；其他身份为 null（403）。 */
+function readerOf(c: Context): SuggestionReader | null {
+  const auth = c.get('auth')
+  if (!auth) return null
+  if (auth.kind === 'role') return { kind: 'role', principal: auth.principal }
+  return callerFrom(auth, c.get('actor') ?? 'unknown').kind === 'user' ? { kind: 'user' } : null
+}
+
+export function createSuggestionRoutes(service: SuggestionService): Hono {
+  const app = new Hono()
+
+  app.post(ENDPOINTS['suggestions-create'].path, endpointGuard('suggestions-create'), async (c) => {
+    const auth = c.get('auth')
+    const caller = auth ? callerFrom(auth, c.get('actor') ?? 'unknown') : null
+    // 读请求体之前先判身份与能力：不是角色、或没开"提建议"的角色一律 403。
+    if (caller?.kind !== 'role') {
+      return respond(c, forbidden('提建议：只有开了"提建议"能力的角色能提'), suggestionsCreateData)
+    }
+    if (!caller.principal.can.includes('task_propose')) {
+      return respond(
+        c,
+        fail('failure', 'forbidden', '只有开了"提建议"能力的角色能提建议'),
+        suggestionsCreateData,
+      )
+    }
+    const body = await jsonBody(c, false)
+    if (!body.ok) return respond(c, body, suggestionsCreateData)
+    return respond(
+      c,
+      await service.create(caller, body.data, () => currentCaller(c)),
+      suggestionsCreateData,
+      201,
+    )
+  })
+
+  app.get(ENDPOINTS['suggestions-list'].path, endpointGuard('suggestions-list'), (c) => {
+    const reader = readerOf(c)
+    if (!reader) return respond(c, forbidden('看建议'), suggestionsListData)
+    return respond(c, service.list(reader, c.req.query()), suggestionsListData)
+  })
+
+  app.get(ENDPOINTS['suggestions-show'].path, endpointGuard('suggestions-show'), async (c) => {
+    const reader = readerOf(c)
+    if (!reader) return respond(c, forbidden('看建议'), suggestionsShowData)
+    return respond(
+      c,
+      await service.show(reader, c.req.param('id'), c.req.query()),
+      suggestionsShowData,
+    )
+  })
+
+  app.post(
+    ENDPOINTS['suggestions-approve'].path,
+    endpointGuard('suggestions-approve'),
+    async (c) => {
+      const body = await jsonBody(c, false)
+      if (!body.ok) return respond(c, body, suggestionsApproveData)
+      return respond(c, await service.approve(c.req.param('id'), body.data), suggestionsApproveData)
+    },
+  )
+
+  app.post(ENDPOINTS['suggestions-reject'].path, endpointGuard('suggestions-reject'), async (c) => {
+    const body = await jsonBody(c, true)
+    if (!body.ok) return respond(c, body, suggestionsRejectData)
+    return respond(c, service.reject(c.req.param('id'), body.data), suggestionsRejectData)
+  })
+
+  return app
+}

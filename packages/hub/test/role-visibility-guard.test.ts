@@ -70,6 +70,12 @@ const SCOPED_CASES: Readonly<Record<string, string>> = {
     '开了 data_query、项目在范围内的角色查得到；外部数据源而角色不能读外部内容、项目不在范围、不存在三者返回体逐字相同（data-query.test.ts）',
   'sources-list':
     '只列角色能读或能写的数据源；只能写不能查的不给状态；看不到的不出现（data-query.test.ts）',
+  'suggestions-create':
+    '开了 task_propose、项目在范围内的角色提成功；出自的任务在别的项目或不存在、取代别人的建议与不存在都逐字节相同（404），账本不变（suggestions.test.ts）',
+  'suggestions-list':
+    '只列自己提的、项目仍在范围里的建议；别人的、移出项目后的都不出现（suggestions.test.ts）',
+  'suggestions-show':
+    '自己提的、项目仍在范围里的返回内容但没有指纹；别人的、移出项目后的与不存在逐字节相同（suggestions.test.ts）',
 }
 
 const scopedHint = (name: string) =>
@@ -126,7 +132,7 @@ const POSITIVE_ELSEWHERE: Readonly<Record<string, readonly [string, string]>> = 
 }
 
 describe('守卫自检', () => {
-  test('两张表与 ENDPOINTS 双向一致；scoped 的恰好是规定的十一个加网络入口两个', () => {
+  test('两张表与 ENDPOINTS 双向一致；scoped 的恰好是规定的十四个加网络入口两个', () => {
     expect(guardProblems(ENDPOINTS, GUARD_TABLE, SCOPED_CASES)).toEqual([])
     expect(
       Object.entries(ENDPOINTS)
@@ -221,6 +227,20 @@ describe('接口 × 身份（真实中枢，九种调用方）', () => {
     await h?.hub.stop()
   })
 
+  test('同一份批准或驳回请求，其余身份都拒绝后本人成功', async () => {
+    for (const name of ['suggestions-approve', 'suggestions-reject'] as const) {
+      const req = await CELL_REQUESTS[name](h, 'user', shared)
+      const before = await h.seq()
+      for (const caller of CALLERS) {
+        if (caller === 'user') continue
+        const r = await h.call(req.path, caller, { method: 'POST', body: req.body })
+        expect(cellOf(ENDPOINTS[name], r)).toBe(GUARD_TABLE[name][caller])
+      }
+      expect(await h.seq()).toBe(before)
+      expect((await h.user(req.path, req.body)).status).toBe(200)
+    }
+  })
+
   test('每个接口逐格断言状态码与错误码', async () => {
     const got: Record<string, GuardRow> = {}
     // 实际发出的请求数：每格一次，不多不少。
@@ -300,7 +320,7 @@ describe('接口 × 身份（真实中枢，九种调用方）', () => {
       '记录 1，读体 false，读到字节 false，处理 0，内部 0，说明 不开推送流'
     expect(entryCells).toEqual(expectedCells)
     // 角色那格的 200 不只是状态码：合法的 tools/list 结果、带回请求 id、工具清单非空且是这个角色该有的
-    // （六个基础工具，开了建任务、记录数据、查数据的能力多 task_create、data_put、data_query）。
+    // （六个基础工具，开了建任务、提建议、记录数据、查数据的能力多 task_create、task_propose、data_put、data_query）。
     expect(roleList?.body.jsonrpc).toBe('2.0')
     expect(roleList?.body.id).toBe(MCP_LIST_ID)
     const names = (roleList?.body.result?.tools ?? []).map((t: { name: string }) => t.name)
@@ -312,6 +332,7 @@ describe('接口 × 身份（真实中枢，九种调用方）', () => {
       'kb_search',
       'kb_get',
       'task_create',
+      'task_propose',
       'data_put',
       'data_query',
     ])

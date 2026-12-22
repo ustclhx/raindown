@@ -2174,7 +2174,7 @@ const roleFields = {
     .meta({ description: '能进的项目（ws/<id>），1–64 个' }),
   can: z.array(z.string().max(40)).max(10).meta({
     description:
-      '另开的能力：task_create（建交付任务）、data_put（记录数据）、data_query（查数据）',
+      '另开的能力：task_create（建交付任务）、task_propose（提建议）、data_put（记录数据）、data_query（查数据）',
   }),
   claim_minutes: z.number().meta({ description: '领取时长（分钟），5–10080，缺省 120' }),
   reads_external: z.boolean().meta({
@@ -3188,11 +3188,54 @@ export const ENDPOINTS = {
     request: sourceKeyRevokeRequest,
     response: sourceKeyRevokeData,
   },
+  // 建议（add-observations-and-triage 第 6 节）：角色提、列、看自己的；本人列、看（含指纹）、批准、驳回。
+  'suggestions-create': {
+    method: 'POST',
+    path: '/v1/suggestions',
+    auth: true,
+    role: 'scoped',
+    request: suggestionsCreateRequest,
+    response: suggestionsCreateData,
+  },
+  'suggestions-list': {
+    method: 'GET',
+    path: '/v1/suggestions',
+    auth: true,
+    role: 'scoped',
+    request: suggestionsListRequest,
+    response: suggestionsListData,
+  },
+  'suggestions-show': {
+    method: 'GET',
+    path: '/v1/suggestions/:id',
+    auth: true,
+    role: 'scoped',
+    request: suggestionsShowRequest,
+    response: suggestionsShowData,
+  },
+  'suggestions-approve': {
+    method: 'POST',
+    path: '/v1/suggestions/:id/approve',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: suggestionsApproveRequest,
+    response: suggestionsApproveData,
+  },
+  'suggestions-reject': {
+    method: 'POST',
+    path: '/v1/suggestions/:id/reject',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: suggestionsRejectRequest,
+    response: suggestionsRejectData,
+  },
 } as const satisfies Record<string, EndpointDef>
 export type EndpointName = keyof typeof ENDPOINTS
 
 /**
- * 已定好形状、还没挂载的接口（add-observations-and-triage D17 的 17 个里还没挂载的那些；第 2 节已挂 9 个）。
+ * 已定好形状、还没挂载的接口（add-observations-and-triage D17 的 17 个里还没挂载的那些；第 2、3、6 节已挂 16 个）。
  *
  * 它们不在 `ENDPOINTS` 里，所以不进路由、`HubClient`、模式导出和守卫文档。挂载某一行时，把它从这里
  * 挪进 `ENDPOINTS`（去掉 `errors`），同时把 `hub/test/guard-table.ts` 里 `PENDING_GUARD_TABLE`
@@ -3205,72 +3248,6 @@ export interface PendingEndpointDef extends EndpointDef {
 }
 
 export const PENDING_ENDPOINTS = {
-  'suggestions-create': {
-    method: 'POST',
-    path: '/v1/suggestions',
-    auth: true,
-    role: 'scoped',
-    request: suggestionsCreateRequest,
-    response: suggestionsCreateData,
-    errors: [
-      'invalid_arguments',
-      'not_found',
-      'unknown_workspace',
-      'unknown_role',
-      'deliverable_not_found',
-      'suggestion_closed',
-      'too_many_suggestions',
-      'secret_suspected',
-    ],
-  },
-  'suggestions-list': {
-    method: 'GET',
-    path: '/v1/suggestions',
-    auth: true,
-    role: 'scoped',
-    request: suggestionsListRequest,
-    response: suggestionsListData,
-    errors: ['invalid_arguments'],
-  },
-  'suggestions-show': {
-    method: 'GET',
-    path: '/v1/suggestions/:id',
-    auth: true,
-    role: 'scoped',
-    request: suggestionsShowRequest,
-    response: suggestionsShowData,
-    errors: ['invalid_arguments', 'not_found', 'deliverable_not_found'],
-  },
-  'suggestions-approve': {
-    method: 'POST',
-    path: '/v1/suggestions/:id/approve',
-    auth: true,
-    role: 'deny',
-    userOnly: true,
-    request: suggestionsApproveRequest,
-    response: suggestionsApproveData,
-    errors: [
-      'invalid_arguments',
-      'not_found',
-      'suggestion_changed',
-      'suggestion_closed',
-      'role_not_authorized',
-      'external_task',
-      'external_reader_limit',
-      'readonly_task',
-      'deliverable_not_found',
-    ],
-  },
-  'suggestions-reject': {
-    method: 'POST',
-    path: '/v1/suggestions/:id/reject',
-    auth: true,
-    role: 'deny',
-    userOnly: true,
-    request: suggestionsRejectRequest,
-    response: suggestionsRejectData,
-    errors: ['invalid_arguments', 'not_found', 'suggestion_closed'],
-  },
   'reports-daily': {
     method: 'GET',
     path: '/v1/reports/daily',
