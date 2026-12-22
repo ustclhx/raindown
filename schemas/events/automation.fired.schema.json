@@ -141,7 +141,8 @@
                     "deliverable_has_hub_probe",
                     "impossible_condition",
                     "reads_external_mismatch",
-                    "no_credential"
+                    "no_credential",
+                    "deliverable_probe_invalid"
                   ],
                   "description": "规则配错的固定原因码"
                 }
@@ -340,7 +341,8 @@
                     "deliverable_has_hub_probe",
                     "impossible_condition",
                     "reads_external_mismatch",
-                    "no_credential"
+                    "no_credential",
+                    "deliverable_probe_invalid"
                   ],
                   "description": "规则配错的固定原因码"
                 }
@@ -541,7 +543,8 @@
                     "deliverable_has_hub_probe",
                     "impossible_condition",
                     "reads_external_mismatch",
-                    "no_credential"
+                    "no_credential",
+                    "deliverable_probe_invalid"
                   ],
                   "description": "规则配错的固定原因码"
                 }

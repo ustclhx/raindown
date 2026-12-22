@@ -208,6 +208,8 @@ export const MISCONFIGURED_CODES = [
   'reads_external_mismatch',
   // 第 4 节加：规则主人没有有效凭据，开了任务也领不了（只提醒本人，不改监测状态）。
   'no_credential',
+  // 第 7 节加：分诊、定时规则的约定里的中枢取证指向的数据源不能用（与"审查约定带中枢取证"分开说）。
+  'deliverable_probe_invalid',
 ] as const
 export type MisconfiguredCode = (typeof MISCONFIGURED_CODES)[number]
 

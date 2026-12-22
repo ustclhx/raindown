@@ -162,6 +162,9 @@ export function pickRoundEndReason(e: LedgerEvent): InboxCloseReason | null {
       return 'task_done'
     case 'task.failed':
       return 'task_failed'
+    // 审查任务的自动结束（add-observations-and-triage D15）：交了就结束算完成，被新结果单取代算取代。
+    case 'task.auto_closed':
+      return e.payload.reason === 'review_submitted' ? 'task_done' : 'superseded'
     case 'task.blocked':
     case 'task.claim_expired':
       return 'superseded'
@@ -1049,7 +1052,10 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
       else if (e.type === 'task.claim_expired') onClaimExpired(e)
       else if (e.type === 'task.handed_off') onHandedOff(e)
       else if (e.type === 'task.trial_finished') onTrialFinished(e)
-      else if (e.type === 'task.reply_dropped') onReplyDropped(e)
+      else if (e.type === 'task.auto_closed') {
+        // 审查任务交了就结束或被取代（D15）：关掉它的提问、卡住、到期等条目。
+        onTaskLeft(e, e.payload.reason === 'review_submitted' ? 'task_done' : 'superseded')
+      } else if (e.type === 'task.reply_dropped') onReplyDropped(e)
       else if (e.type === 'task.out_of_band') onOutOfBand(e)
       else if (e.type === 'policy.decided') onPolicyDecided(e)
       else if (e.type === 'task.policy_changed') onTaskPolicyChanged(e)

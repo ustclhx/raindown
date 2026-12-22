@@ -134,6 +134,7 @@ export type DeliveryLedger = Pick<
   | 'evidenceAttempts'
   | 'taskObservation'
   | 'reviewOf'
+  | 'openReviewTaskIds'
 >
 
 /**
@@ -419,7 +420,9 @@ export function claimInactive(claimId: string, reason: ClaimEndReason | null): R
       ? '这张任务已经交给别人了，不再归你。请停手，不要再改动它的任何产出'
       : reason === 'expired'
         ? '领取已过截止时间，任务已交还使用者安排。请停手'
-        : `领取 ${claimId} 已经失效（${reason === 'failed' ? '任务失败' : reason === 'cancelled' ? '任务取消' : '领取已结束'}）；请用 task show 查看当前领取`
+        : reason === 'superseded'
+          ? '被审的任务又交了一份新的结果单，这张审查任务已被取代、自动结束。请停手，不用再交'
+          : `领取 ${claimId} 已经失效（${reason === 'failed' ? '任务失败' : reason === 'cancelled' ? '任务取消' : '领取已结束'}）；请用 task show 查看当前领取`
   return fail('failure', 'claim_inactive', message, { reason: reason ?? 'ended' })
 }
 
@@ -790,6 +793,37 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       return roleNotAuthorized(roleId, workspace)
     }
     return loaded
+  }
+
+  /**
+   * 审查的结束（add-observations-and-triage D15），与结果单、检查同一个写批次：
+   * - 这张是自动化开的审查任务（带 `automation.open = review` 与 `review_of`）：交了就结束，
+   *   紧跟检查写 `task.auto_closed{ review_submitted }`；名叫 review 的普通任务不算。
+   * - 这张是被审的原任务：它所有没结束的旧审查都以"被取代"结束，与有没有规则、谁交的无关；
+   *   没有旧审查时一条也不加。账本在同一事务里再核一遍，漏一张整批回滚。
+   */
+  function reviewCloseDrafts(task: DeliveryTaskView, submissionId: string): EventInput[] {
+    if (ledger.reviewOf(task.id) !== null) {
+      return [
+        {
+          task_id: task.id,
+          workspace: task.workspace,
+          type: 'task.auto_closed',
+          payload: { task: task.id, reason: 'review_submitted', submission_id: submissionId },
+        },
+      ]
+    }
+    return ledger.openReviewTaskIds(task.id).map((review) => ({
+      task_id: review,
+      workspace: task.workspace,
+      type: 'task.auto_closed',
+      payload: {
+        task: review,
+        reason: 'superseded',
+        by_task: task.id,
+        by_submission: submissionId,
+      },
+    }))
   }
 
   /**
@@ -1182,8 +1216,12 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           `领取 ${claim.claim_id} 不是用这份凭据领的；试单要用领取时的那份凭据交`,
         )
       }
-      // 结束了的领取（签收完成除外）在查找提交之前拒绝；换手、到期后还来写的记次数（D11）。
-      if (claim.state === 'ended' && claim.end_reason !== 'done') {
+      // 结束了的领取（签收完成与审查交了就结束除外）在查找提交之前拒绝；换手、到期后还来写的记次数（D11）。
+      if (
+        claim.state === 'ended' &&
+        claim.end_reason !== 'done' &&
+        claim.end_reason !== 'auto_closed'
+      ) {
         if (claim.end_reason === 'handed_off' || claim.end_reason === 'expired') {
           rejections.record(claim.claim_id, claim.end_reason, at)
         }
@@ -1348,6 +1386,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         submitted,
         { ...base, type: 'task.checked', payload: { submission_id: submissionId, results } },
         ...trialFinishDrafts(task, submitted, at),
+        ...reviewCloseDrafts(task, submissionId),
       ]
       const written = ledger.appendMany(drafts, {
         actor,

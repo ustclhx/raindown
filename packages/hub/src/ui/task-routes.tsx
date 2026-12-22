@@ -17,9 +17,11 @@ import {
   listDeliverables,
   listPrincipals,
   loadWorkspaces,
+  MISCONFIGURED_TEXT,
   type RegisteredSecrets,
   type Result,
   type SheetProblem,
+  type SubmissionView,
   sanitizeExternal,
   type TaskView,
   taskStageNote,
@@ -71,6 +73,9 @@ import {
   NewTaskPage,
   type PageError,
   personLabel,
+  type ReviewLine,
+  type ReviewSection,
+  type ReviewTaskInfo,
   type RoleNames,
   type SubmitFormModel,
   TaskPage,
@@ -379,6 +384,81 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     }
   }
 
+  /**
+   * 被审查的任务的"审查"一节（add-observations-and-triage D15）：按结果单列出审查判定记下的事实——
+   * 开了的看审查任务现在的状态，受限没开写明原因；从没有过审查记录的任务为 null。只显示，不据此做任何动作。
+   */
+  const reviewSections = (
+    taskId: string,
+    submissions: readonly SubmissionView[],
+  ): ReviewSection[] | null => {
+    const records = ledger.reviewRecords(taskId)
+    if (records.length === 0) return null
+    const lineOf = (r: (typeof records)[number]): ReviewLine | null => {
+      if (r.outcome === 'skipped_limit') return { kind: 'limit', role: r.role, rule: r.rule }
+      if (r.outcome === 'misconfigured') {
+        const reason =
+          r.detail_code !== null && Object.hasOwn(MISCONFIGURED_TEXT, r.detail_code)
+            ? MISCONFIGURED_TEXT[r.detail_code as keyof typeof MISCONFIGURED_TEXT]
+            : '规则现在不能执行'
+        return { kind: 'misconfigured', role: r.role, rule: r.rule, reason }
+      }
+      const review = r.task === null ? null : ledger.getTask(r.task)
+      if (!review) return null
+      const base = { role: r.role, task: review.id }
+      switch (review.status) {
+        case 'done': {
+          const sub = ledger.taskSubmissions(review.id).findLast((x) => x.state === 'auto_closed')
+          const external = ledger.taskObservation(review.id)?.external != null
+          const spec = review.deliverable?.spec
+          const opinion = sub && spec ? { sub, spec } : null
+          return {
+            kind: 'done',
+            ...base,
+            opinion: external && opinion ? redactDeep(opinion, sanitizeExternal) : opinion,
+            external,
+          }
+        }
+        case 'failed':
+          return { kind: 'failed', ...base }
+        case 'cancelled': {
+          const closed = ledger.latestTaskEvent(review.id, 'task.auto_closed')
+          return {
+            kind:
+              closed?.type === 'task.auto_closed' && closed.payload.reason === 'superseded'
+                ? 'superseded'
+                : 'cancelled',
+            ...base,
+          }
+        }
+        default:
+          return { kind: 'waiting', ...base }
+      }
+    }
+    return submissions.map((sub, i) => ({
+      submission_id: sub.submission_id,
+      nth: i + 1,
+      lines: records
+        .filter((r) => r.submission_id === sub.submission_id)
+        .flatMap((r) => {
+          const line = lineOf(r)
+          return line ? [line] : []
+        }),
+    }))
+  }
+
+  /** 这张任务是审查任务时：审的是哪一份结果单、怎么结束的（D15）。 */
+  const reviewTaskInfo = (taskId: string): ReviewTaskInfo | null => {
+    const of = ledger.reviewOf(taskId)
+    if (!of) return null
+    const closed = ledger.latestTaskEvent(taskId, 'task.auto_closed')
+    return {
+      task: of.task,
+      submission_id: of.submission_id,
+      closed: closed?.type === 'task.auto_closed' ? closed.payload.reason : null,
+    }
+  }
+
   /** 读取任务页模型；`submit` 给出时用它代替空白的交结果表单（失败后保留输入）。 */
   const taskModel = (
     task: TaskView,
@@ -558,6 +638,8 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
           ? (ledger.pendingSubmission(task.id)?.submission_id ?? null)
           : null,
       evidence,
+      reviews: delivery ? reviewSections(task.id, detail?.submissions ?? []) : null,
+      review_task: reviewTaskInfo(task.id),
       error: extra.error ?? null,
       now: deps.now(),
     })

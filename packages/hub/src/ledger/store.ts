@@ -310,6 +310,19 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   } | null
   /** 组装原任务重交批次时，取出要一起结束的审查任务。 */
   openReviewTaskIds(taskId: string): string[]
+  /**
+   * 一张任务的审查记录（add-observations-and-triage D15，第 7 节补的只读入口，只给原任务页显示）：
+   * 审查判定写下的 `automation.fired{ trigger: delivered }`，按先后；开了的带审查任务编号。
+   */
+  reviewRecords(taskId: string): {
+    seq: number
+    submission_id: string
+    role: string
+    rule: string
+    outcome: 'opened' | 'skipped_limit' | 'misconfigured'
+    task: string | null
+    detail_code: string | null
+  }[]
   evidenceAttempts(taskId: string): EvidenceAttemptFact[]
   /** 托管任务；不存在或是交付任务时为 null。读执行器、角色等托管专有字段的路径用它。 */
   getManagedTask(id: string): ManagedTaskView | null
@@ -3526,6 +3539,31 @@ function createStore(
     appendMany,
     withTaskSnapshot,
     openReviewTaskIds: observation.openReviews,
+    reviewRecords(taskId) {
+      return all<{
+        seq: number
+        submission_id: string
+        role: string
+        rule: string
+        outcome: 'opened' | 'skipped_limit' | 'misconfigured'
+        task: string | null
+        detail_code: string | null
+      }>(
+        `SELECT seq,
+                json_extract(payload_json, '$.target.submission_id') AS submission_id,
+                json_extract(payload_json, '$.role') AS role,
+                json_extract(payload_json, '$.rule') AS rule,
+                json_extract(payload_json, '$.outcome') AS outcome,
+                json_extract(payload_json, '$.task') AS task,
+                json_extract(payload_json, '$.detail_code') AS detail_code
+           FROM events
+          WHERE type = 'automation.fired'
+            AND json_extract(payload_json, '$.trigger') = 'delivered'
+            AND json_extract(payload_json, '$.target.task') = ?
+          ORDER BY seq`,
+        taskId,
+      )
+    },
     evidenceAttempts: (id) => observation.evidenceAttempts(id, nextSeq()),
     taskObservation(id) {
       const row = get<{

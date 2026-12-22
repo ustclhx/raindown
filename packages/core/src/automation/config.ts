@@ -49,7 +49,9 @@ export const MISCONFIGURED_TEXT: Readonly<Record<MisconfiguredCode, string>> = {
   source_invalid: '规则引用的数据源文件有问题',
   workspace_not_allowed: '定时规则写的项目不在这个角色能进的项目里',
   deliverable_missing: '规则用的交付约定不存在或有问题',
-  deliverable_has_hub_probe: '规则用的交付约定里有中枢取证，这种规则不能用它',
+  deliverable_has_hub_probe: '审查规则用的交付约定里有中枢取证，审查任务不能用这种约定',
+  deliverable_probe_invalid:
+    '规则用的交付约定里的中枢取证指向的数据源不能用：要和任务在同一个项目、是内部的、并且设了探测',
   impossible_condition: '规则的条件永远凑不齐',
   reads_external_mismatch: '角色文件里"能不能读外部内容"和第一次签发凭据时不一样',
   no_credential: '这个角色还没有有效的凭据，开了任务它也领不了',
