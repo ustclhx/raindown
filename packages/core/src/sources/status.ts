@@ -5,7 +5,7 @@ import type { DataSource, SourceOrigin } from './schema.ts'
  * 监测状态（add-observations-and-triage D7）：网页、命令行、日报共用的纯函数。
  *
  * 只算有效期内、身份快照与当前数据源文件一致的采样。状态四种，按顺序取第一个成立的：
- * 暂无数据 → 监测中断 → 失败中 → 正常。监测中断只陈述事实"<时间>以来没有数据"，只有最近一条采样
+ * 暂无数据 → 监测中断 → 失败中 → 正常。监测中断只陈述事实"自 <时间> 起没收到新数据"，只有最近一条采样
  * 自己带了本机原因（`secret_missing`、`local_network`）才写原因，不推算"中枢停过"。
  */
 
@@ -30,7 +30,7 @@ export type SourceState =
   | { state: 'no_data' }
   | {
       state: 'interrupted'
-      /** "<时间>以来没有数据"：最后一条真正测到（ok 或 fail，或推送的）采样的收到时间。 */
+      /** "自 <时间> 起没收到新数据"：最后一条真正测到（ok 或 fail，或推送的）采样的收到时间。 */
       since: number
       /** 只有最近一条采样自己带了本机原因时才有。 */
       reason?: LocalReasonCode

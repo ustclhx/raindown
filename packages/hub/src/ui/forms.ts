@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import { type DeliverableSpec, fail, ok, type Result, SUBMISSION_MAX_BYTES } from '@raindown/core'
+import {
+  DATA_PUT_BODY_MAX_BYTES,
+  type DeliverableSpec,
+  fail,
+  ok,
+  type Result,
+  SUBMISSION_MAX_BYTES,
+} from '@raindown/core'
 import type { Context } from 'hono'
 
 /**
@@ -21,6 +28,8 @@ export const FIELD_PREFIX = 'field.'
 export const SUBMIT_FORM_MAX_BYTES = SUBMISSION_MAX_BYTES + 64 * 1024
 /** 其他表单（建任务、回答、签收、退回、领取、取消）的硬上限。 */
 export const SMALL_FORM_MAX_BYTES = 96 * 1024
+/** 数据源页"上传"表单的硬上限：一批数据的上限（256 KiB）再加传输开销。 */
+export const DATA_PUT_FORM_MAX_BYTES = DATA_PUT_BODY_MAX_BYTES + 16 * 1024
 /** 一张表单最多多少项：约定最多 20 个字段，加上控制字段与提交按钮还很宽裕。 */
 const FORM_PARTS_MAX = 64
 
@@ -35,7 +44,12 @@ export type FormValues = Map<string, string[]>
  * 重复时整张表单按不合法拒绝，不由出现顺序替人决定取哪一个。新增多值项时在这里登记。
  * 结果单的字段（`field.` 开头）不在此列：重复是否合法由交付服务按字段类型判定。
  */
-export const MULTI_VALUE_FIELDS: ReadonlySet<string> = new Set(['workspaces', 'can', 'wake_arg'])
+export const MULTI_VALUE_FIELDS: ReadonlySet<string> = new Set([
+  'workspaces',
+  'can',
+  'wake_arg',
+  'writers',
+])
 const mayRepeat = (name: string) => MULTI_VALUE_FIELDS.has(name) || name.startsWith(FIELD_PREFIX)
 
 /** 超过硬上限：错误码与 JSON 接口一致（`invalid_arguments`），路由按 `TOO_LARGE` 标记返回 413。 */

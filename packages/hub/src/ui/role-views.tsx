@@ -11,6 +11,7 @@ import {
   PICKUP_MINUTES_MAX,
   PICKUP_MINUTES_MIN,
   PRINCIPAL_CAPABILITIES,
+  PRINCIPAL_CAPABILITY_TEXT,
   type PrincipalCapability,
   type PrincipalKind,
   type RoleCredentialView,
@@ -42,12 +43,12 @@ export const KIND_TEXT: Record<PrincipalKind, string> = {
   human: '人带着的 AI 工具（代你交结果）',
   automated: '自动化的 AI 工具（自己交结果）',
 }
-const CAPABILITY_TEXT: Record<PrincipalCapability, string> = {
-  task_create: '建交付任务',
-  task_propose: '提建议（由你批准后才建任务）',
-  data_put: '往数据源写数据',
-  data_query: '查数据源的数据',
+/** 能力名取自核心的同一张表；这里只补页面上的半句说明。 */
+const CAPABILITY_HINT: Partial<Record<PrincipalCapability, string>> = {
+  task_propose: '（由你批准后才建任务）',
 }
+const CAPABILITY_TEXT = (c: PrincipalCapability) =>
+  `${PRINCIPAL_CAPABILITY_TEXT[c]}${CAPABILITY_HINT[c] ?? ''}`
 
 const TOOL_TEXT: Record<NetworkAgentTool, string> = {
   claude: 'Claude Code',
@@ -174,7 +175,7 @@ const RoleFields: FC<{
               value={cap}
               checked={values.can.includes(cap)}
             />
-            {CAPABILITY_TEXT[cap]}
+            {CAPABILITY_TEXT(cap)}
           </label>
         ))}
         {withId ? null : <p class="help">{PERMISSION_NOTE}</p>}
@@ -311,7 +312,7 @@ export const RolesPage: FC<{ roles: RoleListItem[]; now: number }> = ({ roles, n
           角色是能领交付任务的身份。新建一个角色、接到本机的 AI
           工具上，它就能以这个身份领任务、交结果单。
         </p>
-        <p>
+        <p class="lead-actions">
           <a class="btn primary" href="/ui/roles/new/start" data-action="wizard">
             新建角色
           </a>
@@ -1452,7 +1453,11 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
                   另外能做什么：
                   {model.preview.can.length > 0
                     ? model.preview.can
-                        .map((c) => CAPABILITY_TEXT[c as PrincipalCapability] ?? c)
+                        .map((c) =>
+                          (PRINCIPAL_CAPABILITIES as readonly string[]).includes(c)
+                            ? CAPABILITY_TEXT(c as PrincipalCapability)
+                            : c,
+                        )
                         .join('、')
                     : '没有'}
                 </li>

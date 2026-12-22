@@ -1,6 +1,7 @@
 import {
   type Caller,
   DATA_PUT_BODY_MAX_BYTES,
+  type DataPutData,
   type DataSource,
   dataPutData,
   dataQueryData,
@@ -11,6 +12,8 @@ import {
   hubTokenId,
   keyAcceptsSource,
   ok,
+  PRINCIPAL_CAPABILITY_TEXT,
+  type PutDataRequest,
   parsePutDataRequest,
   type Result,
   readSource,
@@ -123,6 +126,54 @@ function queryProblem(error: z.ZodError): Result<never> {
   )
 }
 
+/**
+ * 写一批已校验过的采样并同步判定（D5）：从写采样到返回没有 `await`，写采样与判定在同一段同步代码里。
+ * 收数据口与网页上传（第 9A 节）共用；调用方负责在这之前核对写入者与数据源快照。
+ */
+export function writeSamples(
+  deps: Pick<DataRoutesDeps, 'store' | 'judge'>,
+  source: DataSource,
+  kind: SampleWriterKind,
+  input: PutDataRequest['samples'],
+): DataPutData {
+  const samples: NewSample[] = input.map((s) => ({
+    ...(s.subject === undefined ? {} : { subject: s.subject }),
+    ...(s.observed_at === undefined ? {} : { observed_at: Date.parse(s.observed_at) }),
+    ...(s.status === undefined ? {} : { status: s.status }),
+    ...(s.value === undefined ? {} : { value: s.value }),
+    ...(s.fields === undefined ? {} : { fields: s.fields }),
+    ...(s.text === undefined ? {} : { text: s.text }),
+  }))
+  const store = deps.store()
+  const rows = store.write(
+    {
+      ...snapshotOf(source),
+      retention_days: source.retention_days,
+      max_samples: source.max_samples,
+    },
+    kind,
+    samples,
+  )
+  const verdict = !TRIGGERING_WRITERS.includes(kind)
+    ? { judged: false, note: ROLE_JUDGE_NOTE }
+    : deps.judge
+      ? deps.judge({
+          source,
+          writer: kind,
+          store,
+          rows,
+          subject_keys: [...new Set(samples.map((s) => subjectKey(s.subject)))],
+        })
+      : { judged: false }
+  return {
+    source: source.id,
+    count: rows.length,
+    refs: { lib: store.libraryId, rows },
+    judged: verdict.judged,
+    ...(verdict.note === undefined ? {} : { note: verdict.note }),
+  }
+}
+
 export function createDataRoutes(deps: DataRoutesDeps): Hono {
   const { home, tokens, sources } = deps
   const app = new Hono()
@@ -172,7 +223,7 @@ export function createDataRoutes(deps: DataRoutesDeps): Hono {
           return fail(
             'failure',
             'source_not_writable',
-            '你不能往这个数据源写数据：要列在它的写入名单里、开了记录数据（data_put）的能力，来源也要和你能不能读外部内容相符',
+            `你不能往这个数据源写数据：要列在它的写入名单里、开了“${PRINCIPAL_CAPABILITY_TEXT.data_put}”的能力，来源也要和你能不能读外部内容相符`,
           )
         }
         return ok(read.source)
@@ -263,47 +314,9 @@ export function createDataRoutes(deps: DataRoutesDeps): Hono {
         dataPutData,
       )
     }
-    const source = second.data
-    const samples: NewSample[] = parsed.data.samples.map((s) => ({
-      ...(s.subject === undefined ? {} : { subject: s.subject }),
-      ...(s.observed_at === undefined ? {} : { observed_at: Date.parse(s.observed_at) }),
-      ...(s.status === undefined ? {} : { status: s.status }),
-      ...(s.value === undefined ? {} : { value: s.value }),
-      ...(s.fields === undefined ? {} : { fields: s.fields }),
-      ...(s.text === undefined ? {} : { text: s.text }),
-    }))
-    // 从这里到返回没有 await：写采样与判定在同一段同步代码里（D5）。
-    const store = deps.store()
-    const kind: SampleWriterKind = start.kind
-    const rows = store.write(
-      {
-        ...snapshotOf(source),
-        retention_days: source.retention_days,
-        max_samples: source.max_samples,
-      },
-      kind,
-      samples,
-    )
-    const verdict = !TRIGGERING_WRITERS.includes(kind)
-      ? { judged: false, note: ROLE_JUDGE_NOTE }
-      : deps.judge
-        ? deps.judge({
-            source,
-            writer: kind,
-            store,
-            rows,
-            subject_keys: [...new Set(samples.map((s) => subjectKey(s.subject)))],
-          })
-        : { judged: false }
     return respond(
       c,
-      ok({
-        source: id,
-        count: rows.length,
-        refs: { lib: store.libraryId, rows },
-        judged: verdict.judged,
-        ...(verdict.note === undefined ? {} : { note: verdict.note }),
-      }),
+      ok(writeSamples(deps, second.data, start.kind, parsed.data.samples)),
       dataPutData,
     )
   })

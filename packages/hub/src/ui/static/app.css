@@ -702,7 +702,7 @@ body.center {
   color: var(--faint);
 }
 
-/* 页头导航（看板、需要我的、新建任务） */
+/* 页头导航（项目、看板、需要我的、角色） */
 
 .site-nav {
   display: flex;
@@ -1398,6 +1398,7 @@ body:has(.layout-list) .top {
 }
 
 a.btn {
+  color: var(--text);
   text-decoration: none;
 }
 
@@ -2138,4 +2139,79 @@ a.btn {
 
 .task-page details.external[open] > summary {
   margin-bottom: 6px;
+}
+
+/* 面包屑与项目、数据源页（add-observations-and-triage 9A） */
+
+.crumbs {
+  margin: 4px 0 10px;
+  font-size: 13.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.crumbs [aria-current="page"] {
+  color: var(--text);
+}
+
+.task-page .samples {
+  list-style: none;
+  padding: 0;
+}
+
+.task-page .samples > li {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.task-page .samples > li:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+/* 页面标题下的一行按钮、说明行，卡片里列表后的按钮：和下面的卡片、上面的列表隔开。 */
+.task-page > .lead-actions,
+.task-page > .source-facts {
+  margin: 0 0 14px;
+}
+
+.task-page section > .section-actions {
+  margin: 12px 0 0;
+}
+
+.task-page .probe-action {
+  margin: 12px 0 0;
+}
+
+/* 状态颜色：失败中（对方出错）用红，监测中断（没有数据）用琥珀；正常、暂无数据保持灰。 */
+.task-page .state-line[data-state="failing"] b,
+.task-page .state[data-state="failing"],
+.task-page .attention[data-alert] {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.task-page .state-line[data-state="interrupted"] b,
+.task-page .state[data-state="interrupted"] {
+  color: var(--dec-text);
+  font-weight: 600;
+}
+
+/* 数据源表单：按"数据怎么来"只显示对应的一组；不认识 :has 的浏览器两组都显示（服务端只取所选那组）。 */
+@supports selector(:has(*)) {
+  .task-page form:has(#s-kind-probe:checked) [data-fields="push"],
+  .task-page form:has(#s-kind-push:checked) [data-fields="probe"] {
+    display: none;
+  }
+}
+
+/* 日报页：一句总的话加粗；前一天、后一天两个按钮并排。 */
+.task-page .report-headline {
+  font-weight: 600;
+}
+
+.task-page > .report-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }

@@ -243,6 +243,17 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
       <body class="wide">
         <TopBar current="board" />
         <div class="board-tools">
+          <a
+            class="btn primary small"
+            href={
+              model.workspace
+                ? `/ui/tasks/new?workspace=${encodeURIComponent(model.workspace)}`
+                : '/ui/tasks/new'
+            }
+            data-action="new-task"
+          >
+            新建任务
+          </a>
           <nav class="layout-switch" aria-label="排列">
             {BOARD_LAYOUTS.map((l) => (
               <a

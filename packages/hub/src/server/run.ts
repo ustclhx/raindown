@@ -41,7 +41,7 @@ import {
 import { createTelegramRoutes } from '../channels/telegram/routes.ts'
 import type { ChannelSpec } from '../channels/types.ts'
 import { type ObservationsStore, observationsPath, openObservations } from '../data/observations.ts'
-import { createDataRoutes } from '../data/routes.ts'
+import { createDataRoutes, writeSamples } from '../data/routes.ts'
 import { createSourceService, hubSampleAccess } from '../data/sources.ts'
 import { createEvidenceService, type EvidenceService } from '../delivery/evidence.ts'
 import { startClaimExpiry } from '../delivery/expiry.ts'
@@ -685,6 +685,28 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
               rejections,
               // 再查一次（add-observations-and-triage D22）：与接口同一个取证服务。
               ...(evidence ? { evidence } : {}),
+            },
+            // 项目与数据源页（add-observations-and-triage 9A）：与接口同一个数据源服务、采样文件、探测服务，
+            // 上传走收数据口同一段写入与判定。
+            sources: {
+              sources,
+              store: activeObservations,
+              write: (source, samples) =>
+                writeSamples(
+                  {
+                    store: activeObservations,
+                    ...(automation ? { judge: automation.judge } : {}),
+                  },
+                  source,
+                  'user',
+                  samples,
+                ),
+              ...(probes
+                ? { probe: (id: string) => (probes as ProbeService).probe(id, 'manual') }
+                : {}),
+              keyFile: (id) => tokens.credentialPath(id),
+              // 日报页（第 8 节）：与 GET /v1/reports/daily 同一份日报。
+              ...(reports ? { reports } : {}),
             },
             // 角色页（add-role-claims 10A）：与 /v1 的角色接口共用同一份角色服务与试单服务。
             // 网页的试一次叫醒与缺少密钥的提示（add-bot-access 第 6 节）：与接口同一个发送入口、同一个诊断。

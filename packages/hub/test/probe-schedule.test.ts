@@ -279,7 +279,7 @@ describe('官方写入后立即核对，数据源列表与详情显示监测状�
     expect(t.requests.length).toBe(1)
   })
 
-  test('中枢停了两小时：列表与详情写"<时间>以来没有数据"、不写原因；密钥缺失写原因；探测成功后正常', async () => {
+  test('中枢停了两小时：列表与详情写"自 <时间> 起没收到新数据"、不写原因；密钥缺失写原因；探测成功后正常', async () => {
     const h = await home()
     const t = await target()
     writeSource(h, 'demo-site', t.url(), 5)
@@ -307,11 +307,11 @@ describe('官方写入后立即核对，数据源列表与详情显示监测状�
       last_received_at: last,
     })
     const text = sourceShowOp.human?.(shown.body.data as never) ?? ''
-    expect(text.includes(`状态：监测中断（${last} 以来没有数据）`)).toBe(true)
+    expect(text.includes(`状态：监测中断（自 ${last} 起没收到新数据）`)).toBe(true)
     expect(text.includes('原因')).toBe(false)
     const list = await again.call('GET', '/v1/sources')
     const listed = sourceListOp.human?.(list.body.data as never) ?? ''
-    expect(listed.includes(`监测中断（${last} 以来没有数据）`)).toBe(true)
+    expect(listed.includes(`监测中断（自 ${last} 起没收到新数据）`)).toBe(true)
     expect(listed.includes('原因：取不到登记的密钥')).toBe(true)
     // 下一次探测成功后正常。
     expect((await again.call('POST', '/v1/sources/demo-site/probe', {})).body.data.code).toBe('ok')

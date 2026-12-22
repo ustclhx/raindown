@@ -110,7 +110,7 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     join(home, 'config', 'roles', 'dev.yaml'),
     'name: dev\nexecutor: fake\nprompt: 测试\n',
   )
-  // 角色开了建任务、提建议、记录数据、查数据的能力：守卫表里这几格验角色成功（add-role-claims 第 5 节、
+  // 角色开了建任务、提建议、往数据源写数据、查数据的能力：守卫表里这几格验角色成功（add-role-claims 第 5 节、
   // add-observations-and-triage 第 2、6 节）。
   writePrincipal(home, GUARD_ROLE, {
     name: '自动评审',

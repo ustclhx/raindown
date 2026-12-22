@@ -243,21 +243,41 @@ describe('页头导航与排列入口（第 7A 节）', () => {
   const current = (html: string) =>
     [...html.matchAll(/<a href="([^"]+)" aria-current="page">([^<]+)<\/a>/g)].map((m) => m[2])
 
-  test('三个页面都有看板、需要我的、新建任务，并标出当前所在页', async () => {
+  // 导航改成四项（add-observations-and-triage D18、第 9A 节）："新建任务"移出导航，改在看板页头与项目页上的按钮；
+  // 新建任务页标"看板"。原断言"三个页面都有看板、需要我的、新建任务"按新导航改写。
+  test('每页导航恰好是项目、看板、需要我的、角色，并标出当前所在页；新建任务在看板页头', async () => {
     const e = await setup()
     const task = await e.create()
+    const nav = (html: string) =>
+      [
+        ...(/<nav class="site-nav"[^>]*>([\s\S]*?)<\/nav>/.exec(html)?.[1] ?? '').matchAll(
+          /<a href="([^"]+)"[^>]*>([^<]+)<\/a>/g,
+        ),
+      ].map((m) => `${m[2]} ${m[1]}`)
     for (const [path, name] of [
       ['/ui/board', '看板'],
       ['/ui', '需要我的'],
-      ['/ui/tasks/new', '新建任务'],
+      ['/ui/tasks/new', '看板'],
       [`/ui/tasks/${task.id}`, null],
     ] as const) {
       const page = await e.get(path)
       expect(page.status).toBe(200)
-      for (const label of ['看板', '需要我的', '新建任务'])
-        expect(page.html).toContain(`>${label}</a>`)
+      expect(nav(page.html)).toEqual([
+        '项目 /ui/projects',
+        '看板 /ui/board',
+        '需要我的 /ui',
+        '角色 /ui/roles',
+      ])
       expect(current(page.html)).toEqual(name === null ? [] : [name])
     }
+    const board = await e.get('/ui/board')
+    expect(board.html).toMatch(
+      /<a class="btn primary small" href="\/ui\/tasks\/new" data-action="new-task">新建任务<\/a>/,
+    )
+    const filtered = await e.get(`/ui/board?workspace=${encodeURIComponent(WS)}`)
+    expect(filtered.html).toContain(
+      `href="/ui/tasks/new?workspace=${encodeURIComponent(WS)}" data-action="new-task"`,
+    )
   })
 
   test('排列入口标出当前所选，且不依赖脚本和内联样式', async () => {

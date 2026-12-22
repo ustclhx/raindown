@@ -320,7 +320,7 @@ describe('接口 × 身份（真实中枢，九种调用方）', () => {
       '记录 1，读体 false，读到字节 false，处理 0，内部 0，说明 不开推送流'
     expect(entryCells).toEqual(expectedCells)
     // 角色那格的 200 不只是状态码：合法的 tools/list 结果、带回请求 id、工具清单非空且是这个角色该有的
-    // （六个基础工具，开了建任务、提建议、记录数据、查数据的能力多 task_create、task_propose、data_put、data_query）。
+    // （六个基础工具，开了建任务、提建议、往数据源写数据、查数据的能力多 task_create、task_propose、data_put、data_query）。
     expect(roleList?.body.jsonrpc).toBe('2.0')
     expect(roleList?.body.id).toBe(MCP_LIST_ID)
     const names = (roleList?.body.result?.tools ?? []).map((t: { name: string }) => t.name)
