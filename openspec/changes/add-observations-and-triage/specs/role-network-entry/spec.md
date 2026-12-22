@@ -9,7 +9,7 @@
 
 #### Scenario: 读取与错误逐字相同
 - **WHEN** 对同一份数据经两边分别调 `task_list`、`task_show`（一张看得到的、一张别的项目的、一个不存在的编号）、`kb_search`、`kb_get`、参数错误的 `task_claim`、对已失效领取的 `raindown_report`
-- **THEN** 每一对返回的 `content[0].text` 与 `isError` 逐字节相同；别的项目的任务与不存在的编号都是 `not_found`
+- **THEN** 含外部包裹的正文先按上述要求仅规范化成对随机标记，再检查每一对返回的 `content[0].text` 与 `isError` 逐字节相同；别的项目的任务与不存在的编号都是 `not_found`
 
 #### Scenario: 看不见与不存在分不出来
 - **WHEN** 准备两份数据，用**同一个**任务编号：一份里它是别的项目的真实任务，另一份里它不存在；角色经网络入口各读一次；另有一张看得见的任务作正例

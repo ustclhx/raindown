@@ -45,18 +45,26 @@
 ## ADDED Requirements
 
 ### Requirement: 观察、自动化、建议与日报事件
-账本 SHALL 认识十一种新事件：`observation.crossed`、`observation.recovered`、`task.observed`、`automation.fired`、`suggestion.created`、`suggestion.approved`、`suggestion.rejected`、`suggestion.superseded`、`report.daily`、`task.auto_closed`、`task.evidence_checked`。每种事件的载荷模式严格，写入者限定（观察、自动化、日报、审查自动结束与中枢取证只能是 `hub`；提建议与撤换只能是提建议的角色；批准与驳回只能是 `user`），校验分两处：同批的配对关系（`opened` 的越线前有同批的 `task.created`、`task.observed` 前有同批的观察事件、批准前有同批建出的任务、撤换与新建议同批、审查自动结束紧跟同批的提交与检查、日报与它的收件箱条目同批）只在写入收口检查，缺配对整批回滚；重放时逐条只验此前的固定事实（同一状态键先越线才能恢复、`opened` 的任务带对应分组与条件摘要的 `automation`、建议只能被处理一次、同一日期只有一份日报、取证结果属于本任务的结果单且约定副本里有中枢取证、`attempt` 是这份结果单已发起的某一次），不读文件、不看权限、不按重放机器的时区重算日期。事件里 MUST NOT 出现采样原文、数值以外的外部内容或对象名原文（只记对象摘要）；越线事件只记采样编号（最多 10 个）与总数。
+账本 SHALL 认识十一种新事件：`observation.crossed`、`observation.recovered`、`task.observed`、`automation.fired`、`suggestion.created`、`suggestion.approved`、`suggestion.rejected`、`suggestion.superseded`、`report.daily`、`task.auto_closed`、`task.evidence_checked`。每种事件的载荷模式严格，写入者限定（观察、自动化、日报、审查自动结束与中枢取证只能是 `hub`；提建议与撤换只能是提建议的角色；批准与驳回只能是 `user`），校验分两处：同批的配对关系（`opened` 的越线前有同批的 `task.created`、`task.observed` 前有同批的观察事件、批准前有同批建出的任务、撤换与新建议同批、审查自动结束紧跟同批的提交与检查、日报与它的收件箱条目同批）只在写入收口检查，缺配对整批回滚；重放时逐条只验此前的固定事实（同一状态键先越线才能恢复、`opened` 的任务带对应分组与条件摘要的 `automation`、建议只能被处理一次、同一日期只有一份日报、取证属于本任务的结果单且约定副本里有中枢取证），不读文件、不看权限、不按重放机器的时区重算日期；参与当日计数的事件 MUST 在写入时记下本地日期 `day`。孤立的自动建单（带 `automation` 的 `task.created` 同批没有 `opened` 的越线或 `automation.fired`）、`attached` 没有观察、观察指向不同分组、与 `by_task` 对不上的 `superseded`、普通任务冒用 `review_of` MUST 整批回滚。`task.observed` 带 `ref_seq` 指向同批的观察事件。`task.evidence_checked` 分开始与完成两种载荷：第 1 次的开始由结果单入账同批 `task.checked` 中这一项的 `pending` 代表；之后每次先写编号递增的开始，同一份结果单前一次已完成或已作废才能开始下一次，每次尝试只完成一次；开始了没完成的尝试在下一条 `hub.started` 时按没测成（`interrupted`）作废，编号保留，之后不接受它的完成。采样的 `text`、`value`、`fields` 及对象名原文 MUST NOT 复制进事件（只记对象摘要）。带来源标记的角色上报和建议按 provenance 处理；越线事件只记采样编号（最多 10 个）与总数。
 
 #### Scenario: 不合规的观察事件
 - **WHEN** 测试分别构造：角色写 `observation.crossed`、状态键当前已越线时再写越线、没有越线就写恢复、`opened` 指向不带 `automation` 的任务、同一日期第二份日报、单独写一条 `opened` 而同批没有 `task.created`
 - **THEN** 都被账本拒绝，账本序号不变
+
+#### Scenario: 伪造的配对
+- **WHEN** 测试分别构造：带 `automation` 的 `task.created` 单独入账；`attached` 的越线后面没有 `task.observed`；`superseded` 的 `by_task` 不是审查对象；不带 `automation` 的任务带 `review_of`
+- **THEN** 都整批回滚，账本序号不变
+
+#### Scenario: 取证在途时停机
+- **WHEN** 第 2 次取证写了开始还没完成，中枢重启（写入 `hub.started`），之后旧请求的完成才到
+- **THEN** 第 2 次按没测成（`interrupted`）作废，完成事件被拒；重放得出同样的状态
 
 #### Scenario: 重放不依赖写入时的检查
 - **WHEN** 一个含越线、批准建议和审查自动结束的账本，在时区不同、角色文件已删的机器上重建投影
 - **THEN** 重放成功，重建前后逐行相同
 
 ### Requirement: 任务合同上的自动化字段
-`task.created` SHALL 可带中枢计算的可选字段 `readonly`、`automation{ role, rule, open, group }`、`review_of{ task, submission_id }`、`provenance`、`suggestion{ id, fingerprint }`；`readonly` 的写入者是 `hub`（自动化），或 `user`（本人手建时选的）；`automation`、`review_of`、`provenance` 只有写入者 `hub` 能带（使用者批准建议建的任务不带来源标记，这就是"人审摘标记"）；`suggestion` 只有写入者 `user` 能带，且同一批里必须有对应的 `suggestion.approved`。建任务的外部请求只能带 `readonly`（且只有本人），其余字段与重试、换手请求夹带任何这些字段 MUST 被拒。`task.accepted` 多一个可选的 `evidence_ack{ attempt, outcome }`，账本核对它等于签收之前那份结果单当前的取证尝试与状态（在途为"正在查"，没有任何尝试为"没查成"），且只能出现在约定带中枢取证的任务上；状态是"通过"时不能带。旧事件没有这些字段时照常重放。
+`task.created` SHALL 可带中枢计算的可选字段 `readonly`、`automation{ role, rule, open, group, cond }`、`review_of{ task, submission_id }`、`provenance`、`suggestion{ id, fingerprint }`；`readonly` 的写入者是 `hub`（自动化），或 `user`（本人手建时选的）；`automation`、`review_of`、`provenance` 只有写入者 `hub` 能带（使用者批准建议建的任务不带来源标记，这就是"人审摘标记"）；`suggestion` 只有写入者 `user` 能带，且同一批里必须有对应的 `suggestion.approved`。建任务的外部请求只能带 `readonly`（且只有本人），其余字段与重试、换手请求夹带任何这些字段 MUST 被拒。`task.accepted` 多一个可选的 `evidence_ack{ attempt, outcome }`，账本核对它的编号与状态都等于签收之前那份结果单当前的取证（在途为"正在查"，作废为"没测成"），与签收接口用同一个判断函数，且只能出现在约定带中枢取证的任务上；状态是"通过"时不能带。签收之后才到的完成不改已签收的记录。旧事件没有这些字段时照常重放。
 
 #### Scenario: 请求夹带自动化字段
 - **WHEN** 使用者建任务的请求体带 `automation`；角色建任务带 `readonly: true`
@@ -67,8 +75,12 @@
 - **THEN** 都被账本拒绝
 
 ### Requirement: 新增的投影可重建
-投影 `monitor_states`、`suggestions`、`daily_reports` 以及 `tasks` 的 `readonly`、`automation_group`、`external`、`evidence` 四列 SHALL 只由账本事件算出，删掉重建后与重建前逐行相同。领取结束原因与结果单状态的约束加了 `auto_closed`，旧数据目录升级后 MUST 重建投影（写进迁移说明），不只加列。
+投影 `monitor_states`、`suggestions`、`daily_reports` 以及 `tasks` 的 `readonly`、`automation_group`、`external`、`evidence` 四列 SHALL 只由账本事件算出，删掉重建后与重建前逐行相同。领取结束原因与结果单状态的 `CHECK` 加了 `auto_closed`，现有重建只清行、不改表定义，所以旧数据目录升级时 MUST 在一个事务里删掉这两张表、按新定义重建表和索引并从账本重放，失败整体回滚、中枢不启动。
 
 #### Scenario: 重建
 - **WHEN** 跑完一组含越线、恢复、建议、日报的账本后删掉投影重建
 - **THEN** 重建前后逐行相同
+
+#### Scenario: 旧数据目录升级
+- **WHEN** 一个上一版本的数据目录（领取与结果单是旧约束）升级后，审查任务 R 交了结果单
+- **THEN** R 真的自动结束（领取与结果单记为 `auto_closed`）；重启一次、再重建一次投影，全部投影与升级后逐行相同；正向对照：在重建事务里注入失败，两张表保持旧定义、中枢不启动

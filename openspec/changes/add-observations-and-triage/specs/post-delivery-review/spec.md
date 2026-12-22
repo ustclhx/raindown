@@ -20,7 +20,7 @@
 - **THEN** 不补开审查任务；之后 aa 重交一份结果单时照常开审查
 
 ### Requirement: 审查任务交了就结束
-自动化开的审查任务（`automation.open = review` 且带审查对象）交了通过必填字段检查的结果单时，中枢 SHALL 在同一个写批次里写结果单、检查和 `task.auto_closed{ reason: review_submitted }`，任务直接 `done`，领取与结果单的结束状态为 `auto_closed`，不等使用者签收、不记签收人、不标本人确认；同一份结果单重交返回原回执。分诊任务与定时任务 MUST NOT 这样结束。审查任务提问、报卡住、报失败、领取到期、没人来领时，照交付任务的现有规则落到使用者这里（回答、重试或取消、换手、到时转给你）。审查规则选的交付约定 MUST NOT 带中枢取证检查器。
+自动化开的审查任务（`automation.open = review` 且带审查对象）交了通过必填字段检查的结果单时，中枢 SHALL 在同一个写批次里写结果单、检查和 `task.auto_closed{ reason: review_submitted }`，任务直接 `done`，领取与结果单的结束状态为 `auto_closed`，不等使用者签收、不记签收人、不标本人确认；同一份结果单重交返回原回执。分诊任务与定时任务 MUST NOT 这样结束。审查任务提问、报卡住、报失败、领取到期、没人来领时，照交付任务的现有规则落到使用者这里（回答、失败后仅在原结果单仍为最新时重试、未结束时取消或换手、有叫醒计划时到时转给你）。审查规则选的交付约定 MUST NOT 带中枢取证检查器。
 
 #### Scenario: 交了就结束
 - **WHEN** reviewer 在 R 上交了一份字段齐全的结果单
@@ -46,7 +46,7 @@
 - **THEN** 签收成功；T 的任务页写"审查还没交"；R 仍在待领
 
 ### Requirement: 一张审查只审一份结果单
-审查任务是自动化开的，它的结果单 MUST NOT 触发任何规则，包括约定名单含 `review` 的审查规则。一张审查任务 SHALL 只审一份结果单。原任务重交时，没结束的旧审查 MUST 由中枢以"被取代"结束（`task.auto_closed{ reason: superseded }`，任务变为 `cancelled`），再为新结果单开一张（计入每日上限；到了上限只取代、不新开，原任务页写明"这次重交没有开审查：今天的审查额度用完了"）。旧审查的持有人再交结果单，按已结束处理。审查任务的实际持有人 MUST NOT 是被审结果单的交单人（换手、放回之后也一样），违反时返回 403 `review_conflict`。
+审查任务是自动化开的，它的结果单 MUST NOT 触发任何规则，包括约定名单含 `review` 的审查规则。一张审查任务 SHALL 只审一份结果单。原任务重交时，原任务所有没结束的旧审查 MUST 在新结果单入账的**同一个事务**里以"被取代"结束（`task.auto_closed{ reason: superseded }`，任务变为 `cancelled`），连同领取、提醒和待叫醒；这与有没有匹配的规则、谁交的结果单、规则是否还在都无关。新审查由提交后的订阅另行触发，建单前 MUST 再核这份结果单仍是最新的，停机漏掉的不补（计入每日上限；到了上限不新开，原任务页写明"这次重交没有开审查：今天的审查额度用完了"）。已经失败的旧审查在新结果单出现后 MUST NOT 能重试（`invalid_transition`）。旧审查的持有人再交结果单返回现有的 409 `claim_inactive`（`details.reason: superseded`），不写事件。审查任务的实际持有人 MUST NOT 是被审结果单的交单人（换手、放回之后也一样），违反时返回 403 `review_conflict`。
 
 #### Scenario: 审查任务不会再触发审查
 - **WHEN** 另一个角色 r2 的审查规则名单是 `review`、`general`，reviewer 在 R（约定 `review`）上交了结果单
@@ -54,7 +54,15 @@
 
 #### Scenario: 退回后重交
 - **WHEN** R 还没结束时，使用者退回 T，aa 重交了一份结果单
-- **THEN** R 变为 `cancelled`，原因"被新的结果单取代"；开出新的审查任务 R2，审查对象是新的那份；reviewer 再在 R 上交结果单按已结束处理
+- **THEN** 重交入账的同一个事务里 R 变为 `cancelled`，原因"被新的结果单取代"，R 的领取与提醒一并结束；订阅随后开出新的审查任务 R2，审查对象是新的那份；reviewer 再在 R 上交结果单返回 409 `claim_inactive`，账本不变
+
+#### Scenario: 规则删了也会取代
+- **WHEN** R 还没结束时，使用者删掉了 reviewer 的审查规则，然后 aa 重交
+- **THEN** R 仍在同一个事务里变为 `cancelled`；不开新审查
+
+#### Scenario: 失败的旧审查不能再试
+- **WHEN** R 已经 `failed`，aa 重交了新结果单，使用者对 R 点重试
+- **THEN** 返回 `invalid_transition`，R 仍是 `failed`
 
 #### Scenario: 交单人来审自己
 - **WHEN** 能领审查任务的角色 aa 设法领到审 aa 自己结果单的审查任务

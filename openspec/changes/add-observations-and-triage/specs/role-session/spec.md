@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: 角色会话的工具
-所有角色会话 SHALL 列出且只列出六个工具：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；角色开了另外的能力时再列出同名工具：`task_create`（建交付任务）、`task_propose`（提建议）、`data_put`（往数据源写）、`data_query`（查数据源）。名单之外的工具（含签收、退回、回复、取消、重试、换手、收件箱、知识写入与知识提案、角色管理、建议的批准与驳回、数据源管理）MUST NOT 列出，按名调用返回 `unknown_tool`。工具名与说明 MUST 取自代码里的定义，不随角色配置变化。角色会话的知识读取 MUST 经中枢执行，不读本地数据目录。
+所有角色会话 SHALL 列出且只列出六个工具：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；角色开了另外的能力时再列出同名工具：`task_create`（建交付任务）、`task_propose`（提建议）、`data_put`（往数据源写）、`data_query`（查数据源）。名单之外的工具（含签收、退回、回复、取消、重试、换手、收件箱、知识写入与知识提案、角色管理、建议的批准与驳回、数据源管理）MUST NOT 列出，按名调用返回 `unknown_tool`。工具名与说明 MUST 取自代码里的定义，不随角色配置变化；工具的输入模式由操作模式去掉只有使用者本人能用的字段生成（`task_create` 工具里没有 `readonly`）。角色会话的知识读取 MUST 经中枢执行，不读本地数据目录。
 
 #### Scenario: 列出工具
 - **WHEN** 一个没开任何能力的角色会话列出工具
@@ -9,7 +9,7 @@
 
 #### Scenario: 开了建任务
 - **WHEN** 角色的能力里有 `task_create`，重开会话后列出工具
-- **THEN** 列出七个工具，多出的是 `task_create`
+- **THEN** 列出七个工具，多出的是 `task_create`，它的输入模式里没有 `readonly`；角色凭据直接调建任务接口带 `readonly` 返回 403 `user_only`
 
 #### Scenario: 说明不掺数据
 - **WHEN** 两个名字、项目都不同、都没开能力的角色各开一个会话列出工具

@@ -64,7 +64,7 @@
 - **THEN** 返回 `invalid_role`，文件不变
 
 ### Requirement: 能不能读外部内容在建角色时定死
-`reads_external` SHALL 像类别一样在建角色时定下（`raindown role add … --reads-external`、网页新建角色表单），之后官方入口 MUST 拒绝修改（`invalid_role`，说明"要换就新建一个角色"）。签发角色凭据时 SHALL 记下当时的 `reads_external`；角色文件里的值与凭据记下的不一致（手改）时，凭据每次调用返回 403 `role_unavailable`。能力 `can` 仍可改，改后的效果由领取与上报时的每次检查挡住（见 delivery-tasks）。
+`reads_external` SHALL 像类别一样在建角色时定下（`raindown role add … --reads-external`、网页新建角色表单），之后官方入口 MUST 拒绝修改（`invalid_role`，说明"要换就新建一个角色"）。它从**第一次签发凭据起**固定，和类别 `kind` 用同一套机制、同一个判断入口：证据是登记表里这个角色的签发记录（含已撤销的）中记下的值，没有时取账本里领取与结果单的凭据快照；缺这个字段按 `false`。新增角色、修改角色、签发凭据、每次认证、`raindown doctor` 和自动化执行都 MUST 用它核对：文件值与证据不一致时，官方入口返回 `invalid_role`，凭据调用返回 403 `role_unavailable`，自动化记 `misconfigured`。第一次签发之前手改文件不算违规。能力 `can` 仍可改，改后的效果由领取与上报时的每次检查挡住（见 delivery-tasks）。
 
 #### Scenario: 想把能读外部内容的角色改成普通角色
 - **WHEN** 使用者对 feed-reader 执行 `raindown role edit feed-reader --reads-external false`
@@ -73,6 +73,18 @@
 #### Scenario: 手改 reads_external
 - **WHEN** 使用者手改普通角色 aa 的文件，加上 `reads_external: true`
 - **THEN** aa 已签发的凭据之后每次调用返回 403 `role_unavailable`；`raindown doctor` 报告该文件的 `reads_external` 字段
+
+#### Scenario: 手改后重签
+- **WHEN** 手改 aa 加上 `reads_external: true` 后，使用者撤销旧凭据、再签发一把
+- **THEN** 签发返回 `invalid_role`，说明"要换就新建一个角色"；正向对照：从没签发过凭据的新角色 bb 手改后签发成功，之后固定为 true
+
+#### Scenario: 删掉后同名重建
+- **WHEN** 普通角色 aa 签发过凭据后被删，使用者用同名 aa 新建能读外部内容的角色
+- **THEN** 返回 `invalid_role`（撤销的签发记录与账本里的领取证据都还在）
+
+#### Scenario: 旧领取续交与旧库升级
+- **WHEN** 上一版本的数据目录升级（签发记录与凭据快照都没有 `reads_external`），aa 带升级前的领取续交结果单
+- **THEN** 缺字段按 `false`，aa 文件也是 `false`，续交照常；若 aa 文件被手改成 true，续交返回 403 `role_unavailable`
 
 ### Requirement: 能读外部内容的角色可以登记带密钥的叫醒
 能读外部内容的角色 SHALL 可以登记带密钥引用（`secret://…`）的地址叫醒：密钥只由中枢在调用对方地址时放进请求头，不交给角色。角色会话的任何工具结果、任务说明、角色能调用的任何接口返回里 MUST NOT 出现这个密钥的值。
