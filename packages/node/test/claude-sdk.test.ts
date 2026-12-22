@@ -544,7 +544,7 @@ describe('注入 Raindown MCP', () => {
     const names = new Set(operations.map((op) => op.name))
     for (const n of RAINDOWN_MCP_AUTO_ALLOWED) expect(names.has(n)).toBe(true)
     // executor-claude-sdk"不经审批放行的 raindown 工具"：没有已删除的 kb_propose（add-reviewed-knowledge 1B.6）。
-    expect([...RAINDOWN_MCP_AUTO_ALLOWED].sort()).toEqual(
+    expect([...(RAINDOWN_MCP_AUTO_ALLOWED as readonly string[])].sort()).toEqual(
       [
         'kb_search',
         'kb_get',
