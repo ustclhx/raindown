@@ -245,8 +245,8 @@ describe('Decide', () => {
     expect(r.channel.sent).toHaveLength(1)
     await r.clock.advance(local(27, 9) - r.clock.now())
     await r.settle()
-    // 08:30 的每日摘要也会推送；这里只看 Decide 合并消息
-    expect(r.channel.sentIds().filter((ids) => !ids[0]?.startsWith('dig.'))).toEqual([
+    // 有事的日子 08:30 的日报条目也会推送；这里只看 Decide 合并消息
+    expect(r.channel.sentIds().filter((ids) => !ids[0]?.startsWith('rpt.'))).toEqual([
       ['sup.a', 'sup.b', 'sup.c'],
       ['sup.d'],
     ])
@@ -275,8 +275,8 @@ describe('Decide', () => {
   })
 })
 
-describe('每日摘要', () => {
-  test('08:30 生成并推送：昨天完成与失败的任务、auto-report 记录、待处理 Decide 数、过时知识数', async () => {
+describe('日报（取代每日摘要）', () => {
+  test('08:30 算前一天的日报：有失败的任务和策略记录时生成 rpt.<日报日期> 并推送；正常的一天不进收件箱；有事的下一天取代前一份', async () => {
     const r = await rig(local(25, 15))
     // 昨天（25 日）完成一个、失败一个
     const done = drafts('t-done')
@@ -301,38 +301,57 @@ describe('每日摘要', () => {
 
     await r.clock.advance(local(26, 8, 30) - r.clock.now())
     await r.settle()
-    const digest = r.ledger.getInboxItem('dig.2026-10-26') as InboxItemView
-    expect(digest).not.toBeNull()
-    expect(digest.level).toBe('digest')
-    expect(digest.source).toBe('digest')
-    expect(digest.body).toContain('昨天（2026-10-25）完成 1 个任务，失败 1 个。')
-    expect(digest.body).toContain('(t-done)'.replace('(', '（').replace(')', '）'))
-    expect(digest.body).toContain('策略自动放行记录 1 条。')
-    expect(digest.body).toContain('待处理的 Decide 条目 1 个。')
-    expect(digest.body).toContain('可能过时的知识条目 0 个。')
-    // 策略记录写进摘要后关闭
+    // 日报日期是计划时刻（26 日 08:30）的前一天；不再生成旧的 dig.<生成日>。
+    expect(r.ledger.getInboxItem('dig.2026-10-26')).toBeNull()
+    const report = r.ledger.dailyReport('2026-10-25')
+    expect(report?.attention_reasons).toEqual(['task_failed', 'digest_items'])
+    expect(report?.tasks).toEqual({ created: 2, done: 1, failed: ['t-failed'] })
+    const item = r.ledger.getInboxItem('rpt.2026-10-25') as InboxItemView
+    expect(item).not.toBeNull()
+    expect([item.level, item.source, item.source_ref]).toEqual(['digest', 'digest', '2026-10-25'])
+    expect(item.body).toContain('任务：新建 2 个，完成 1 个，失败 1 个（t-failed）。')
+    expect(item.body).toContain('策略自动放行记录 1 条')
+    expect(item.body).toContain('待处理的 Decide 条目 1 个')
+    expect(item.body).toContain('raindown report show --date 2026-10-25')
+    // 可能过时的知识条目是 0 时不写（只写有的事）。
+    expect(item.body.includes('可能过时的知识条目')).toBe(false)
+    // 策略记录写进日报后关闭
     expect(r.ledger.getInboxItem('pol.1')?.closed?.reason).toBe('digested')
-    // 摘要单独推送；Decide 在 18:00 前的时间点之前生成，也随之合并推送（09:00 之前不推）
-    expect(r.channel.sentIds()).toContainEqual(['dig.2026-10-26'])
+    // 日报条目单独推送；Decide 在 18:00 前的时间点之前生成，也随之合并推送（09:00 之前不推）
+    expect(r.channel.sentIds()).toContainEqual(['rpt.2026-10-25'])
     expect(r.channel.sentIds()).toContainEqual(['sup.d1'])
 
-    // 第二天的摘要取代前一份
+    // 26 日什么都没发生：27 日 08:30 只记日报，不进收件箱、不推送，前一份日报条目也不动。
+    const sent = r.channel.sentIds().length
     await r.clock.advance(local(27, 8, 30) - r.clock.now())
     await r.settle()
-    expect(r.ledger.getInboxItem('dig.2026-10-26')?.closed?.reason).toBe('superseded')
-    expect(r.ledger.getInboxItem('dig.2026-10-27')?.state).toBe('open')
-    // 已推送的旧摘要消息改为"已被新的条目取代"
+    expect(r.ledger.dailyReport('2026-10-26')?.attention).toBe(false)
+    expect(r.ledger.getInboxItem('rpt.2026-10-26')).toBeNull()
+    expect(r.ledger.getInboxItem('rpt.2026-10-25')?.state).toBe('open')
+    expect(r.channel.sentIds()).toHaveLength(sent)
+
+    // 27 日又有一条策略记录：28 日的日报条目取代前一份。
+    createItem(r.ledger, 'pol.2', 'digest', { source: 'policy' })
+    await r.clock.advance(local(28, 8, 30) - r.clock.now())
+    await r.settle()
+    expect(r.ledger.getInboxItem('rpt.2026-10-25')?.closed?.reason).toBe('superseded')
+    expect(r.ledger.getInboxItem('rpt.2026-10-27')?.state).toBe('open')
+    // 已推送的旧日报消息改为"已被新的条目取代"
     const upd = r.channel.updates.find(
-      (u) => u.message.kind === 'item' && u.message.item.id === 'dig.2026-10-26',
+      (u) => u.message.kind === 'item' && u.message.item.id === 'rpt.2026-10-25',
     )
     expect(upd?.message.kind === 'item' && upd.message.item.closed?.label).toBe('已被新的条目取代')
 
     // 重复触发不会生成第二份
-    await r.inbox.pusher.fireDigest()
+    const reports = () => r.ledger.eventsAfter(0).filter((e) => e.type === 'report.daily').length
+    expect(reports()).toBe(3)
+    await r.inbox.pusher.fireReport()
+    await r.inbox.pusher.fireReport(local(28, 8, 30))
+    expect(reports()).toBe(3)
     expect(r.ledger.listInboxItems({ source: 'digest', limit: 100 })).toHaveLength(2)
   })
 
-  test('用户把 no_progress 调为 Digest：不单独推送，只出现在每日摘要中', async () => {
+  test('用户把 no_progress 调为 Digest：不单独推送，只出现在日报里；仍卡住的任务条目不被日报关掉', async () => {
     const r = await rig(local(26, 10))
     mkdirSync(join(r.home, 'config'), { recursive: true })
     writeFileSync(
@@ -349,20 +368,57 @@ describe('每日摘要', () => {
 
     await r.clock.advance(local(27, 8, 30) - r.clock.now())
     await r.settle()
-    const digest = r.ledger.getInboxItem('dig.2026-10-27') as InboxItemView
-    expect(digest.body).toContain('只进摘要的卡住任务 1 个')
-    expect(r.channel.sentIds()).toEqual([['dig.2026-10-27']])
-    // 卡住的任务条目仍保持打开，直到任务恢复
+    const item = r.ledger.getInboxItem('rpt.2026-10-26') as InboxItemView
+    expect(item.body).toContain('只进日报的卡住任务 1 个')
+    expect(r.channel.sentIds()).toEqual([['rpt.2026-10-26']])
+    // 卡住的任务条目仍保持打开，直到任务恢复；第二天它还开着，日报照样提醒、照样不关它。
+    expect(r.ledger.getInboxItem(id)?.state).toBe('open')
+    await r.clock.advance(local(28, 8, 30) - r.clock.now())
+    await r.settle()
+    expect(r.ledger.getInboxItem('rpt.2026-10-27')?.state).toBe('open')
     expect(r.ledger.getInboxItem(id)?.state).toBe('open')
   })
 
-  test('中枢停机期间错过了摘要时间：重启后补发一份', async () => {
+  test('升级当天：旧版已生成今天的 dig.<今天> 摘要条目，新版仍算出日报，rpt.<日报日期> 不与它重号，旧条目被取代、不重推', async () => {
     const r = await rig(local(26, 7))
-    createItem(r.ledger, 'sup.x', 'decide')
+    createItem(r.ledger, 'pol.1', 'digest', { source: 'policy' })
+    // 旧版在 26 日 08:30 生成的每日摘要条目（来源"每日摘要"，编号按生成日）。
+    must(
+      r.ledger.append(
+        {
+          type: 'inbox.item_created',
+          payload: {
+            item_id: 'dig.2026-10-26',
+            level: 'digest',
+            source: 'digest',
+            source_ref: '2026-10-26',
+            title: '每日摘要 2026-10-26',
+            body: '旧版摘要',
+          },
+        },
+        { actor: 'hub' },
+      ),
+    )
+    // 旧版当时已经推送过它。
+    must(
+      r.ledger.append(
+        {
+          type: 'inbox.pushed',
+          payload: {
+            channel: 'memory',
+            ref: 'old-1',
+            op: 'send',
+            kind: 'item',
+            item_ids: ['dig.2026-10-26'],
+          },
+        },
+        { actor: 'hub' },
+      ),
+    )
     await r.settle()
     await r.inbox.stop()
     r.scheduler.stop()
-    // 中枢停到 10:00 才重启：用同一个账本重新起一套
+    // 新版 26 日 10:00 启动：补算 25 日的日报。
     r.clock.time = local(26, 10)
     const { createScheduler, startInbox } = await import('../src/index.ts')
     const scheduler = await createScheduler({ ledger: r.ledger, clock: r.clock, home: r.home })
@@ -381,12 +437,59 @@ describe('每日摘要', () => {
     })
     await r.clock.advance(0)
     await inbox.pusher.tick()
-    expect(r.ledger.getInboxItem('dig.2026-10-26')?.state).toBe('open')
-    expect(channel.sentIds()).toContainEqual(['dig.2026-10-26'])
+    expect(r.ledger.dailyReport('2026-10-25')?.attention_reasons).toEqual(['digest_items'])
+    expect(r.ledger.getInboxItem('rpt.2026-10-25')?.state).toBe('open')
+    expect(r.ledger.getInboxItem('dig.2026-10-26')?.closed?.reason).toBe('superseded')
+    expect(r.ledger.getInboxItem('pol.1')?.closed?.reason).toBe('digested')
+    expect(channel.sentIds()).toEqual([['rpt.2026-10-25']])
+  })
+
+  test('停机错过：摘要时间 08:30 中枢没运行、10:00 启动，补算前一天的日报；再重启不重复', async () => {
+    const r = await rig(local(26, 7))
+    createItem(r.ledger, 'sup.x', 'decide')
+    await r.settle()
+    await r.inbox.stop()
+    r.scheduler.stop()
+    const { createScheduler, startInbox } = await import('../src/index.ts')
+    /** 中枢停到 at 才重启：用同一个账本重新起一套。 */
+    const restart = async (at: number) => {
+      r.clock.time = at
+      const scheduler = await createScheduler({ ledger: r.ledger, clock: r.clock, home: r.home })
+      const channel = new MemoryChannel()
+      const inbox = await startInbox({
+        ledger: r.ledger,
+        home: r.home,
+        clock: r.clock,
+        watch: false,
+        scheduler,
+        channels: [specOf(channel)],
+      })
+      await r.clock.advance(0)
+      await inbox.pusher.tick()
+      return {
+        channel,
+        stop: async () => {
+          await inbox.stop()
+          scheduler.stop()
+        },
+      }
+    }
+    const first = await restart(local(26, 10))
+    const reports = () => r.ledger.eventsAfter(0).filter((e) => e.type === 'report.daily')
+    expect(reports().map((e) => [e.payload.date, e.payload.planned_at])).toEqual([
+      ['2026-10-25', new Date(local(26, 8, 30)).toISOString()],
+    ])
+    // 那天没有要看一眼的事：只记日报，没有条目、没有推送。
+    expect(r.ledger.getInboxItem('rpt.2026-10-25')).toBeNull()
+    expect(first.channel.sentIds().filter((ids) => ids[0]?.startsWith('rpt.'))).toEqual([])
+    await first.stop()
+    const second = await restart(local(26, 11))
+    cleanups.unshift(second.stop)
+    expect(reports()).toHaveLength(1)
   })
 })
 
-describe('重试通知的推送与摘要', () => {
+describe('重试通知的推送与日报', () => {
   const retryBody = (initiator: string) =>
     `重试派工：已排队，等待下一次派工。\n发起者：${initiator}\n上次结局：failed\n理由：修复权限后重试`
 
@@ -420,7 +523,7 @@ describe('重试通知的推送与摘要', () => {
     )
   }
 
-  test('user 不立即推送，摘要包含重试全文并关闭；supervisor 立即推送且不被摘要消费', async () => {
+  test('user 不立即推送，日报条目包含重试全文并关闭；supervisor 立即推送且不被日报消费', async () => {
     const r = await rig(local(26, 10))
     mkdirSync(join(r.home, 'config'), { recursive: true })
     writeFileSync(join(r.home, 'config', 'inbox.yaml'), 'quiet_hours: false\n')
@@ -433,15 +536,15 @@ describe('重试通知的推送与摘要', () => {
 
     await r.clock.advance(local(27, 8, 30) - r.clock.now())
     await r.settle()
-    const digest = r.ledger.getInboxItem('dig.2026-10-27') as InboxItemView
+    const digest = r.ledger.getInboxItem('rpt.2026-10-26') as InboxItemView
     expect(digest.body).toContain('任务重新排队 retry.user')
     expect(digest.body).toContain(retryBody('user'))
     expect(digest.body).not.toContain('任务重新排队 retry.supervisor')
     expect(r.ledger.getInboxItem('retry.user')?.closed?.reason).toBe('digested')
     expect(r.ledger.getInboxItem('retry.supervisor')?.state).toBe('open')
-    await r.inbox.pusher.fireDigest()
-    expect(r.ledger.getInboxItem('dig.2026-10-27')?.body).toBe(digest.body)
-    expect(r.channel.sentIds()).toEqual([['retry.supervisor'], ['dig.2026-10-27']])
+    await r.inbox.pusher.fireReport()
+    expect(r.ledger.getInboxItem('rpt.2026-10-26')?.body).toBe(digest.body)
+    expect(r.channel.sentIds()).toEqual([['retry.supervisor'], ['rpt.2026-10-26']])
     expect(
       r.ledger
         .eventsAfter(0)
@@ -464,8 +567,8 @@ describe('重试通知的推送与摘要', () => {
     await r.settle()
     await r.inbox.pusher.tick()
     expect(r.channel.sentIds()).toEqual([['retry.promoted']])
-    await r.inbox.pusher.fireDigest()
-    const digest = r.ledger.getInboxItem('dig.2026-10-26') as InboxItemView
+    await r.inbox.pusher.fireReport()
+    const digest = r.ledger.getInboxItem('rpt.2026-10-25') as InboxItemView
     expect(digest.body).toContain('任务重新排队 retry.demoted')
     expect(digest.body).toContain(retryBody('supervisor'))
     expect(r.ledger.getInboxItem('retry.demoted')?.closed?.reason).toBe('digested')
@@ -523,8 +626,8 @@ describe('静默时段覆盖所有推送', () => {
   })
 })
 
-describe('补发摘要按计划日期', () => {
-  test('D 日 08:30 前停机、D+1 00:30 重启：生成 dig.D 并顺延到 08:00 推送；D+1 08:30 生成 dig.D+1', async () => {
+describe('补发日报按计划时刻', () => {
+  test('跨过午夜才补：D 日 08:30 前停机、D+1 00:10 重启，补算的是 D-1 的日报并顺延到 08:00 推送；D+1 08:30 算 D 的', async () => {
     const r = await rig(local(26, 8))
     // 停机前最后一条事件在 08:29
     r.clock.time = local(26, 8, 29)
@@ -533,7 +636,7 @@ describe('补发摘要按计划日期', () => {
     await r.inbox.stop()
     r.scheduler.stop()
 
-    r.clock.time = local(27, 0, 30)
+    r.clock.time = local(27, 0, 10)
     const { createScheduler, startInbox } = await import('../src/index.ts')
     const scheduler = await createScheduler({ ledger: r.ledger, clock: r.clock, home: r.home })
     const channel = new MemoryChannel()
@@ -551,23 +654,25 @@ describe('补发摘要按计划日期', () => {
     })
     await r.clock.advance(0)
     await inbox.pusher.tick()
-    const digest = r.ledger.getInboxItem('dig.2026-10-26') as InboxItemView
+    // 计划时刻是 26 日 08:30，日报日期是它的前一天 25 日，不是重启当天的前一天 26 日。
+    const digest = r.ledger.getInboxItem('rpt.2026-10-25') as InboxItemView
     expect(digest).not.toBeNull()
-    // 覆盖范围是 D 的"昨天"（25 日），不是重启当天
-    expect(digest.body).toContain('昨天（2026-10-25）')
-    expect(r.ledger.getInboxItem('dig.2026-10-27')).toBeNull()
+    expect(digest.body).toContain('raindown report show --date 2026-10-25')
+    expect(r.ledger.dailyReport('2026-10-26')).toBeNull()
+    expect(r.ledger.getInboxItem('rpt.2026-10-26')).toBeNull()
     expect(digest.deferred_until).toBe(new Date(local(27, 8)).toISOString())
     expect(channel.sent).toHaveLength(0)
 
     await r.clock.advance(local(27, 8) - r.clock.now())
     await r.settle()
-    expect(channel.sentIds()).toEqual([['dig.2026-10-26']])
+    expect(channel.sentIds()).toEqual([['rpt.2026-10-25']])
 
     await r.clock.advance(local(27, 8, 30) - r.clock.now())
     await r.settle()
-    expect(r.ledger.getInboxItem('dig.2026-10-27')?.body).toContain('昨天（2026-10-26）')
-    expect(r.ledger.getInboxItem('dig.2026-10-26')?.closed?.reason).toBe('superseded')
-    expect(channel.sentIds()).toEqual([['dig.2026-10-26'], ['dig.2026-10-27']])
+    // sup.last 仍开着（只进日报的条目），26 日的日报照样提醒，并取代前一份。
+    expect(r.ledger.getInboxItem('rpt.2026-10-26')?.body).toContain('--date 2026-10-26')
+    expect(r.ledger.getInboxItem('rpt.2026-10-25')?.closed?.reason).toBe('superseded')
+    expect(channel.sentIds()).toEqual([['rpt.2026-10-25'], ['rpt.2026-10-26']])
   })
 })
 

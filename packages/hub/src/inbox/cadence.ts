@@ -4,13 +4,13 @@ import type { InboxCadence, InboxItemView } from '@raindown/core'
  * 推送节奏的纯函数（inbox spec "推送节奏"；add-m1-inbox 3.3）。时间都按系统本地时区。
  *
  * 判断"现在该推什么"不依赖内存状态，只看条目投影与当前时间，所以重启、渠道恢复后都能补推：
- * - **静默时段内什么都不推**（Interrupt、Decide 合并消息、每日摘要都顺延到时段结束），
+ * - **静默时段内什么都不推**（Interrupt、Decide 合并消息、日报都顺延到时段结束），
  *   包括渠道在凌晨恢复、机器在凌晨醒来补发的情况；
  * - **Interrupt**：立即推送；有 `deferred_until` 时到点才推送；
- * - **每日摘要条目**（来源 digest）：生成后推送，同样遵守 `deferred_until`；
+ * - **日报条目**（来源 digest）：生成后推送，同样遵守 `deferred_until`；
  * - **Decide**：最近一个 Decide 时间点之前生成、还没推送到该渠道的条目，合并成一条消息推送；
  *   未推送的 Decide 条目达到阈值时提前推送；
- * - 其他 Digest 级条目（策略记录、调低到 Digest 的卡住任务）不单独推送，只进每日摘要。
+ * - 其他 Digest 级条目（策略记录、调低到 Digest 的卡住任务）不单独推送，只进日报。
  */
 
 /** `HH:MM` → 当天的分钟数。 */
@@ -93,14 +93,14 @@ export const BATCH_MAX = 20
 const onChannel = (item: InboxItemView, channel: string) =>
   item.channels.some((c) => c.channel === channel)
 
-/** 单独推送的条目（Interrupt、每日摘要）现在是否该推送。 */
+/** 单独推送的条目（Interrupt、日报）现在是否该推送。 */
 export function interruptDue(item: InboxItemView, now: number, cadence: InboxCadence): boolean {
   if (isQuiet(now, cadence.quiet)) return false
   return item.deferred_until === null || Date.parse(item.deferred_until) <= now
 }
 
 /**
- * 某个渠道现在要推送的消息（按 Interrupt、每日摘要、Decide 的顺序）。
+ * 某个渠道现在要推送的消息（按 Interrupt、日报、Decide 的顺序）。
  * `open` 是全部未关闭的条目；已推送到该渠道的条目不会再推送。
  */
 export function planPushes(

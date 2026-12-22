@@ -10,6 +10,7 @@ import {
   evidenceOutcomeOf,
   isProbeCode,
   RECEIPT_FIELDS,
+  reportShowOp,
   sourceProbeData,
   TRUSTED_TEXT_EVENT_TYPES,
   taskEvidenceRecheckData,
@@ -137,6 +138,10 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'suggestions-show': { exit: '摘要标题、目标、理由、涉及哪里过 externalExit；候选与指纹只给本人' },
   'suggestions-approve': userOnly,
   'suggestions-reject': userOnly,
+  // 日报（第 8 节）：只有计数、编号、时间段和对象摘要；条目正文附带的其他条目过 exitInboxItem。
+  'reports-daily': {
+    exit: '日报条目附带的其他条目标题与正文过 exitInboxItem；日报本身只有计数与摘要',
+  },
 }
 
 // 声明走出口的接口还必须关联一个实际运行的验收用例，避免只填一句说明。
@@ -496,6 +501,79 @@ describe('收件箱条目、选项与推送', () => {
         status: 403,
         leaked: false,
         placeholder: false,
+      })
+    },
+  )
+})
+
+describe('日报（第 8 节，daily-report "外部内容不进日报"）', () => {
+  exitTest(
+    ['reports-daily'],
+    '带外部标记的只进日报条目：日报事件、日报条目、推送、接口与命令行输出都不带原文，条目里换成固定提示',
+    async () => {
+      const e = await setup()
+      const { task } = await externalQuestion(e)
+      const asked = e.store
+        .eventsAfter(0, undefined, 10_000)
+        .find((x) => x.type === 'inbox.item_created' && x.task_id === task.id)
+      if (asked?.type !== 'inbox.item_created') throw new Error('没有带标记的条目')
+      // 同一份带标记的内容再记成一条只进日报的重试条目（正文会被日报附带列出）。
+      e.store.appendMany(
+        [
+          {
+            type: 'inbox.item_created',
+            task_id: task.id,
+            workspace: WS,
+            payload: {
+              ...asked.payload,
+              item_id: 'retry.exit-guard',
+              level: 'digest',
+              source: 'task_retry',
+              title: `重试 ${MARK}`,
+              body: `正文 ${MARK}`,
+              actions: [],
+            },
+          },
+        ],
+        { actor: 'hub' },
+      )
+      const planned = e.clock.peek() + 24 * 60 * 60 * 1000
+      expect(await e.reports.fire(planned)).toBe(true)
+      const events = e.store.eventsAfter(0, undefined, 100_000)
+      const report = events.find((x) => x.type === 'report.daily')
+      const item = e.store.listInboxItems({ state: 'open' }).find((i) => i.id.startsWith('rpt.'))
+      if (!report || !item) throw new Error('没有日报或日报条目')
+      const push = JSON.stringify(toOutbound(item, { ledger: e.store, snippetMax: 4000 }))
+      const date = (report.payload as { date: string }).date
+      const api = await raw(e, `/v1/reports/daily?date=${date}`, {})
+      const today = await raw(e, '/v1/reports/daily?today=true', {})
+      const cli = {
+        home: e.home,
+        actor: 'user',
+        via: 'cli' as const,
+        token: testToken,
+        fetch: async (req: Request) => e.app.fetch(req),
+      }
+      const shown = await reportShowOp.run({ date }, cli)
+      const human = shown.ok ? String(reportShowOp.human?.(shown.data)) : ''
+      expect({
+        report: JSON.stringify(report).includes(MARK),
+        title: item.title.includes(MARK),
+        body: item.body.includes(MARK),
+        placeholder: item.body.includes(EXTERNAL_PLACEHOLDER),
+        push: push.includes(MARK),
+        api: [api.status, api.text.includes(MARK)],
+        today: [today.status, today.text.includes(MARK)],
+        cli: [shown.ok, human.includes(date), human.includes(MARK)],
+      }).toEqual({
+        report: false,
+        title: false,
+        body: false,
+        placeholder: true,
+        push: false,
+        api: [200, false],
+        today: [200, false],
+        cli: [true, true, false],
       })
     },
   )

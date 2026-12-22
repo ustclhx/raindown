@@ -225,6 +225,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `suggestions-show`<br>`GET /v1/suggestions/:id` | `200` | `403 forbidden` | `403 forbidden` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
 | `suggestions-approve`<br>`POST /v1/suggestions/:id/approve` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `suggestions-reject`<br>`POST /v1/suggestions/:id/reject` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `reports-daily`<br>`GET /v1/reports/daily` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 <!-- 生成的表到此为止 -->
 
 ### 各身份的附加条件

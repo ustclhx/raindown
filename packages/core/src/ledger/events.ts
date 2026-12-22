@@ -509,7 +509,7 @@ export const eventPayloads = {
       text: z.string().min(1).max(16_384).optional().meta({ description: '回复文字或拒绝理由' }),
       reason: z.string().min(1).max(REPLY_REASON_MAX).optional().meta({
         description:
-          'supervisor 代回复时给出的理由（D15，只用于 via: supervisor）；只进用户可见的每日摘要，不进简报',
+          'supervisor 代回复时给出的理由（D15，只用于 via: supervisor）；只进用户可见的日报，不进简报',
       }),
     })
     .refine((p) => p.kind !== 'text' || p.text !== undefined, {

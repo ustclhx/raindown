@@ -25,13 +25,13 @@ import type { SupervisorToolsDeps } from './common.ts'
 /**
  * 巡检日报（add-m1-supervisor design D13；scheduler spec "每日巡检"；tasks 6.2）。
  *
- * 日报进入每日摘要需要一个确定性的通道：supervisor 调用 `patrol_report`，中枢
+ * 巡检日报进入每天的日报需要一个确定性的通道：supervisor 调用 `patrol_report`，中枢
  * 1. 核对调用方是合并了巡检触发的非 reply 唤醒（`checkWakeCaller` 已排除 reply 唤醒），
  *    且本次唤醒尚未提交过日报；
  * 2. 正文先脱敏、转义行首标题标记，再以 supervisor 身份经写入层追加一条 journal（与 `kb_journal` 写的是
  *    同一份 journal；首行带唤醒 id，账本写入失败后重试不会重复追加）；
  * 3. 写一条 Digest 级、`source: supervisor` 的条目 `patrol.<唤醒任务 id>`（不推送），
- *    每日摘要生成时把它列入"supervisor 巡检日报"一节并以 `digested` 关闭。
+ *    日报生成时把它列入"supervisor 巡检日报"一节并以 `digested` 关闭。
  *
  * 不扩大权限：journal 本来就允许 supervisor 写；条目只是 Digest 级的展示，没有任何动作；
  * 每次巡检唤醒最多一份，受每日 autonomous 唤醒上限约束。
@@ -145,7 +145,7 @@ export async function reportPatrol(
         workspace: input.workspace,
         payload: {
           item_id: id,
-          // 固定 Digest：日报只进每日摘要，不单独推送（不受 levels 配置调高）。
+          // 固定 Digest：巡检日报只进每天的日报，不单独推送（不受 levels 配置调高）。
           level: 'digest',
           source: 'supervisor',
           source_ref: wake.task_id,

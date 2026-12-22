@@ -1,0 +1,434 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  type DailyReport,
+  loadSource,
+  openDatabase,
+  raindownPaths,
+  renderDailyReport,
+  reportShowOp,
+  snapshotOf,
+} from '@raindown/core'
+import { stringify } from 'yaml'
+import { observationsPath, openObservations } from '../src/data/observations.ts'
+import { openLedger } from '../src/ledger/store.ts'
+import type { ProbeService } from '../src/probe/service.ts'
+import { probeCron } from '../src/probe/service.ts'
+import { plannedRuns } from '../src/reports/daily.ts'
+import { createScheduler } from '../src/scheduler/index.ts'
+import { MemoryChannel, specOf } from './channel-fixtures.ts'
+import { type ProbeTarget, portReleased, startTarget } from './probe-target.ts'
+import { cleanRoots, writePrincipal } from './roles-fixtures.ts'
+import { FakeClock } from './server-fixtures.ts'
+import { startWakeHub, type WakeHub, WS } from './wake-hub-fixtures.ts'
+
+/**
+ * 日报在真实中枢里（add-observations-and-triage 第 8 节）：假时钟走完整天（含计划探测），全部正常的一天
+ * 零打扰（不进收件箱、不推送、不开任务）；有空档的一天恰好一条条目、一次推送；资料不足；数据过期后
+ * 日报还在；看今天到现在不记账本；夏令时那天的应有次数；scheduler"四个命名空间都登记并真实触发"。
+ */
+
+const MIN = 60_000
+const roots: string[] = []
+const hubs: WakeHub[] = []
+const targets: ProbeTarget[] = []
+afterEach(async () => {
+  for (const h of hubs.splice(0)) await h.stop()
+  for (const t of targets.splice(0)) {
+    await t.close()
+    expect(await portReleased(t.port)).toBe(true)
+  }
+  cleanRoots(roots)
+})
+
+const at = (d: number, h = 0, m = 0) => new Date(2026, 11, d, h, m, 0).getTime()
+
+function writeSource(home: string, id: string, body: Record<string, unknown>) {
+  mkdirSync(join(raindownPaths(home).config, 'sources'), { recursive: true })
+  writeFileSync(
+    join(raindownPaths(home).config, 'sources', `${id}.yaml`),
+    stringify({ name: id, workspace: WS, origin: 'internal', ...body }),
+  )
+}
+
+async function target() {
+  const t = await startTarget()
+  targets.push(t)
+  return t
+}
+
+/** 起一个带探测的真实中枢；`probes()` 是当前这次启动的探测服务（重启后换新）。 */
+async function probeHub(clock: FakeClock, channel = new MemoryChannel()) {
+  let probes: ProbeService | undefined
+  const h = await startWakeHub(roots, [{ id: 'aa', n: 2 }], {
+    clock,
+    probe: {
+      onReady: (s) => {
+        probes = s.probes
+      },
+    },
+    inbox: { watch: false, channels: [specOf(channel)] },
+  })
+  hubs.push(h)
+  return { h, channel, probes: () => probes }
+}
+
+/** 等这一刻触发的探测写完（真实网络）。 */
+async function settle(probes: () => ProbeService | undefined) {
+  const deadline = Date.now() + 10_000
+  await Bun.sleep(1)
+  while ((probes()?.inflight() ?? 0) > 0) {
+    if (Date.now() > deadline) throw new Error('等待探测写完超时')
+    await Bun.sleep(2)
+  }
+}
+
+/** 每 5 分钟一步把假时钟推到 `until`，每步等探测写完。 */
+async function runTo(clock: FakeClock, probes: () => ProbeService | undefined, until: number) {
+  while (clock.time < until) {
+    const step = Math.min(5 * MIN - (clock.time % (5 * MIN)), until - clock.time)
+    await clock.advance(step)
+    await settle(probes)
+  }
+}
+
+type Ev = Awaited<ReturnType<WakeHub['events']>>[number]
+const reportsOf = (events: Ev[]) =>
+  events.filter((e) => e.type === 'report.daily').map((e) => e.payload as DailyReport)
+
+describe('全部正常的一天零打扰（daily-report"全部正常"，inbox"全部正常的一天"）', () => {
+  test('假时钟走两天多：日报都不需要看一眼，收件箱、推送、任务、观察与自动化记录都是 0；有空档的一天恰好一条、一次推送', async () => {
+    const clock = new FakeClock(at(19, 23, 59))
+    const t = await target()
+    const { h, channel, probes } = await probeHub(clock)
+    writeSource(h.home, 'site', { probe: { url: t.url(), every_minutes: 5 } })
+    // 有一条分诊规则：全部正常时它从不越线。
+    writePrincipal(h.home, 'aa', {
+      name: '角色 aa',
+      kind: 'automated',
+      workspaces: [WS],
+      can: [],
+      automation: [
+        {
+          id: 'site-down',
+          when: { on: 'data', source: 'site' },
+          if: { check: 'consecutive_failures', n: 3 },
+          // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
+          then: { open: 'triage', goal: '看一下 {source}' },
+        },
+      ],
+    })
+    await h.restart()
+    // 装好那天（19 日）只跑了 1 分钟、没有采样：资料不足，有一条、推一次；这是 19 日的事，从此之后才看正常的日子。
+    await runTo(clock, probes, at(20, 8, 31))
+    const first = await h.events()
+    expect(reportsOf(first).map((r) => [r.date, r.attention_reasons])).toEqual([
+      ['2026-12-19', ['insufficient']],
+    ])
+    const count = (events: Ev[], p: (e: Ev) => boolean) => events.filter(p).length
+    const tally = (events: Ev[]) => ({
+      items: count(events, (e) => e.type === 'inbox.item_created'),
+      // 新发的推送（旧条目被取代后改写原消息不算新推送）。
+      pushed: count(events, (e) => e.type === 'inbox.pushed' && e.payload.op === 'send'),
+      sent: channel.sent.length,
+      tasks: count(events, (e) => e.type === 'task.created'),
+      observations: count(events, (e) => e.type.startsWith('observation.')),
+      automation: count(events, (e) => e.type === 'automation.fired'),
+    })
+    expect(tally(first)).toEqual({
+      items: 1,
+      pushed: 1,
+      sent: 1,
+      tasks: 0,
+      observations: 0,
+      automation: 0,
+    })
+
+    // 20、21 两天全部正常（含计划探测）：两份日报，收件箱、推送、任务、观察与自动化记录都不增加。
+    const started = performance.now()
+    await runTo(clock, probes, at(22, 8, 31))
+    const quietMs = performance.now() - started
+    const events = await h.events()
+    const reports = reportsOf(events)
+    expect(reports.map((r) => [r.date, r.attention, r.insufficient])).toEqual([
+      ['2026-12-19', true, true],
+      ['2026-12-20', false, false],
+      ['2026-12-21', false, false],
+    ])
+    const day = reports[2]?.sources[0]
+    const planned = day?.kind === 'probe' ? day.planned : null
+    expect([day?.kind, planned?.ok, planned?.fail, day?.expected, day?.gaps]).toEqual([
+      'probe',
+      288,
+      0,
+      288,
+      [],
+    ])
+    expect(renderDailyReport(reports[2] as DailyReport).startsWith('昨天一切正常')).toBe(true)
+    expect(tally(events)).toEqual(tally(first))
+    // 假时钟两天、576 次真实探测，几秒内走完。
+    expect(quietMs).toBeLessThan(60_000)
+
+    // 正对照：22 日 14:00–15:00 停机（停机错过的探测不补），23 日 08:30 恰好多一条日报条目、一次推送。
+    await runTo(clock, probes, at(22, 14, 0) + 1000)
+    await h.hub.stop()
+    clock.time = at(22, 15, 0) + 1000
+    await h.restart()
+    await runTo(clock, probes, at(23, 8, 31))
+    const after = await h.events()
+    expect(tally(after)).toEqual({ ...tally(first), items: 2, pushed: 2, sent: 2 })
+    const items = after.filter((e) => e.type === 'inbox.item_created')
+    expect(items.map((e) => e.payload.item_id)).toEqual(['rpt.2026-12-19', 'rpt.2026-12-22'])
+    expect(channel.sentIds()).toEqual([['rpt.2026-12-19'], ['rpt.2026-12-22']])
+    const body = String(items[1]?.payload.body)
+    expect([
+      body.includes('14:00 到 15:05 没有数据'),
+      body.includes('停机'),
+      body.includes('/ui/reports/2026-12-22'),
+    ]).toEqual([true, false, true])
+    expect(reportsOf(after).at(-1)?.attention_reasons).toEqual(['gap'])
+  }, 120_000)
+})
+
+describe('资料不足、数据过期后日报还在、看今天到现在（daily-report）', () => {
+  test('中午换成空库：资料不足、进收件箱；停 3 天补算也是资料不足；5 天前的日报在采样清除后照常显示；--today 不记账本', async () => {
+    const clock = new FakeClock(at(19, 23, 59))
+    const t = await target()
+    const { h, probes } = await probeHub(clock)
+    writeSource(h.home, 'site', { retention_days: 2, probe: { url: t.url(), every_minutes: 5 } })
+    await h.restart()
+    // 20 日中间停两小时，留一段没有数据的时段。
+    await runTo(clock, probes, at(20, 14, 0) + 1000)
+    await h.hub.stop()
+    clock.time = at(20, 16, 0) + 1000
+    await h.restart()
+    // 21 日中午采样文件换成空库，下午继续正常采样。
+    await runTo(clock, probes, at(21, 12, 0) + 1000)
+    await h.hub.stop()
+    const obs = observationsPath(h.home)
+    for (const f of [obs, `${obs}-wal`, `${obs}-shm`]) rmSync(f, { force: true })
+    await h.restart()
+    await runTo(clock, probes, at(22, 8, 31))
+    let events = await h.events()
+    const byDate = (d: string) => reportsOf(events).find((r) => r.date === d)
+    const d20 = byDate('2026-12-20')
+    const d21 = byDate('2026-12-21')
+    expect([d20?.attention_reasons, d20?.insufficient]).toEqual([['gap'], false])
+    expect([
+      d21?.attention,
+      d21?.insufficient,
+      d21?.attention_reasons.includes('insufficient'),
+    ]).toEqual([true, true, true])
+    const text21 = renderDailyReport(d21 as DailyReport)
+    expect([text21.includes('资料不足'), text21.includes('一切正常')]).toEqual([true, false])
+    const items = () =>
+      events.filter((e) => e.type === 'inbox.item_created').map((e) => e.payload.item_id)
+    expect(items()).toEqual(['rpt.2026-12-19', 'rpt.2026-12-20', 'rpt.2026-12-21'])
+
+    // 另一次：22 日 09:00 停到 25 日 10:00，补算 24 日：资料不足、进收件箱，不写一切正常。
+    await runTo(clock, probes, at(22, 9, 0))
+    await h.hub.stop()
+    clock.time = at(25, 10, 0)
+    await h.restart()
+    await clock.advance(MIN)
+    await settle(probes)
+    events = await h.events()
+    const d24 = byDate('2026-12-24')
+    expect([d24?.planned_at, d24?.insufficient, d24?.attention]).toEqual([
+      new Date(at(25, 8, 30)).toISOString(),
+      true,
+      true,
+    ])
+    expect(renderDailyReport(d24 as DailyReport).includes('一切正常')).toBe(false)
+    expect(items()).toEqual([
+      'rpt.2026-12-19',
+      'rpt.2026-12-20',
+      'rpt.2026-12-21',
+      'rpt.2026-12-24',
+    ])
+
+    // 保留 2 天：20 日的采样已清除，5 天前的日报照常显示那天的次数与没有数据的时段。
+    const db = await openDatabase(observationsPath(h.home))
+    const left = (
+      db
+        .prepare('SELECT COUNT(*) AS n FROM samples WHERE received_at < ?')
+        .get(new Date(at(21)).toISOString()) as { n: number }
+    ).n
+    db.close()
+    expect(left).toBe(0)
+    const shown = await h.call('GET', '/v1/reports/daily?date=2026-12-20', h.userToken)
+    expect([shown.status, shown.body.data.stored]).toEqual([200, true])
+    expect(shown.body.data.report).toEqual(d20)
+    const page = renderDailyReport(shown.body.data.report)
+    expect([page.includes('14:00 到 16:05 没有数据'), /计划探测 \d+ 次正常/.test(page)]).toEqual([
+      true,
+      true,
+    ])
+
+    // 看今天到现在：有今天的次数，账本没有新事件；命令行同样。
+    await runTo(clock, probes, at(25, 11, 0))
+    const before = (await h.events()).length
+    const today = await h.call('GET', '/v1/reports/daily?today=true', h.userToken)
+    const cli = {
+      home: h.home,
+      actor: 'user',
+      via: 'cli' as const,
+      token: h.userToken,
+      fetch: (req: Request) =>
+        fetch(new Request(req.url.replace(/^https?:\/\/[^/]+/, h.hub.url), req)),
+    }
+    const shownToday = await reportShowOp.run({ today: true }, cli)
+    const human = shownToday.ok ? String(reportShowOp.human?.(shownToday.data)) : ''
+    expect([
+      today.status,
+      today.body.data.stored,
+      today.body.data.report.date,
+      today.body.data.report.sources[0].planned.ok,
+      human.startsWith('今天（2026-12-25）到现在'),
+    ]).toEqual([200, false, '2026-12-25', 11, true])
+    expect((await h.events()).length).toBe(before)
+  }, 180_000)
+})
+
+describe('夏令时那天的应有次数（D16"日期按中枢本地时区"）', () => {
+  const zone = process.env.TZ
+  afterEach(() => {
+    if (zone === undefined) delete process.env.TZ
+    else process.env.TZ = zone
+  })
+
+  test('纽约时间：短的一天 23 小时、长的一天 25 小时；应有次数与调度器真实触发次数一致（定时库不在重复的一小时里再触发）', async () => {
+    process.env.TZ = 'America/New_York'
+    const day = (y: number, m: number, d: number) => new Date(y, m, d).getTime()
+    const short = [day(2026, 2, 8), day(2026, 2, 9)] as const
+    const long = [day(2026, 10, 1), day(2026, 10, 2)] as const
+    expect([(short[1] - short[0]) / 3_600_000, (long[1] - long[0]) / 3_600_000]).toEqual([23, 25])
+    expect([plannedRuns(5, ...short), plannedRuns(5, ...long), plannedRuns(60, ...long)]).toEqual([
+      276, 288, 24,
+    ])
+    // 调度器同一个表达式在长的一天里真实触发几次。
+    const root = mkdtempSync(join(tmpdir(), 'raindown-dst-'))
+    roots.push(root)
+    const ledger = await openLedger(join(root, 'ledger.db'))
+    const clock = new FakeClock(long[0] - 1000)
+    const scheduler = await createScheduler({ ledger, clock, home: root })
+    const fired: number[] = []
+    scheduler.setInternalRules('probe:', [
+      { id: 'probe:dst', cron: probeCron(5), onFire: (p) => void fired.push(p.getTime()) },
+    ])
+    await clock.advance(long[1] - long[0])
+    scheduler.stop()
+    ledger.close()
+    expect(fired.filter((t) => t >= long[0] && t < long[1]).length).toBe(plannedRuns(5, ...long))
+  })
+})
+
+/** 带单调时钟的假时钟（打开睡眠检测），统计 1 秒的重复计时：同时存在几个、一共建了几次。 */
+class CountingClock extends FakeClock {
+  monotonic = () => this.time
+  private live = new Map<number, number>()
+  private seq = 0
+  maxLiveSecond = 0
+  createdSecond = 0
+  override setTimeout(callback: () => void | Promise<void>, delayMs: number) {
+    const id = ++this.seq
+    this.live.set(id, delayMs)
+    if (delayMs === 1000) {
+      this.createdSecond++
+      const n = [...this.live.values()].filter((d) => d === 1000).length
+      this.maxLiveSecond = Math.max(this.maxLiveSecond, n)
+    }
+    const cancel = super.setTimeout(async () => {
+      this.live.delete(id)
+      await callback()
+    }, delayMs)
+    return () => {
+      this.live.delete(id)
+      cancel()
+    }
+  }
+}
+
+describe('四个命名空间都登记并真实触发（scheduler）', () => {
+  test('2 个探测、1 条每日定时规则、日报、采样清除各自按间隔触发；每秒的检查只有一个重复计时', async () => {
+    const start = at(21, 8, 0) + 30_000
+    const clock = new CountingClock(start)
+    const a = await target()
+    const b = await target()
+    const { h, probes } = await probeHub(clock)
+    writeSource(h.home, 'demo-site', { probe: { url: a.url(), every_minutes: 5 } })
+    writeSource(h.home, 'other-site', { probe: { url: b.url(), every_minutes: 5 } })
+    writeSource(h.home, 'feed', { retention_days: 2, writers: [] })
+    writePrincipal(h.home, 'aa', {
+      name: '角色 aa',
+      kind: 'automated',
+      workspaces: [WS],
+      can: [],
+      automation: [
+        {
+          id: 'morning',
+          when: { on: 'schedule', daily_at: '09:00', workspace: WS },
+          if: { check: 'always' },
+          // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
+          then: { open: 'task', goal: '整理昨天的情况' },
+        },
+      ],
+    })
+    // 一条两天前收到、08:05 过期的采样（另开一个连接写入）：启动时的清除留着它，09:07 的定时清除删掉它。
+    const feed = await loadSource(h.home, 'feed')
+    if (!feed.ok) throw new Error(feed.error.code)
+    const writer = await openObservations(observationsPath(h.home), {
+      now: () => start - 2 * 24 * 60 * MIN + 5 * MIN,
+    })
+    writer.write(
+      { ...snapshotOf(feed.data), retention_days: 2, max_samples: feed.data.max_samples },
+      'user',
+      [{ status: 'ok' }],
+    )
+    writer.close()
+    await h.restart()
+    const feedRows = async () => {
+      const db = await openDatabase(observationsPath(h.home))
+      try {
+        return (
+          db.prepare("SELECT COUNT(*) AS n FROM samples WHERE source = 'feed'").get() as {
+            n: number
+          }
+        ).n
+      } finally {
+        db.close()
+      }
+    }
+    expect(await feedRows()).toBe(1)
+    const createdBefore = clock.createdSecond
+    const end = at(22, 9, 10)
+    // 21 日 09:00 开的任务结束后，22 日 09:00 才会再开（分组里有没结束的任务时不开）。
+    await runTo(clock, probes, at(21, 9, 10))
+    const opened = (await h.events()).find((e) => e.type === 'task.created')
+    const cancel = await h.call('POST', `/v1/tasks/${opened?.task_id}/cancel`, h.userToken, {})
+    expect(cancel.status).toBe(200)
+    await runTo(clock, probes, end)
+    const events = await h.events()
+    const fires = plannedRuns(5, start, end + 1)
+    expect([a.requests.length, b.requests.length]).toEqual([fires, fires])
+    expect(
+      events
+        .filter((e) => e.type === 'automation.fired')
+        .map((e) => [e.payload.rule, e.payload.outcome, e.payload.planned_at]),
+    ).toEqual([
+      ['morning', 'opened', new Date(at(21, 9, 0)).toISOString()],
+      ['morning', 'opened', new Date(at(22, 9, 0)).toISOString()],
+    ])
+    expect(reportsOf(events).map((r) => [r.date, r.planned_at])).toEqual([
+      ['2026-12-20', new Date(at(21, 8, 30)).toISOString()],
+      ['2026-12-21', new Date(at(22, 8, 30)).toISOString()],
+    ])
+    expect(await feedRows()).toBe(0)
+    // 每秒的检查：任何时刻只有一个 1 秒的重复计时，一秒建一次。
+    const seconds = (end - start) / 1000
+    expect(clock.maxLiveSecond).toBe(1)
+    expect(Math.abs(clock.createdSecond - createdBefore - seconds) <= 2).toBe(true)
+  }, 180_000)
+})

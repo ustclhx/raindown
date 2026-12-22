@@ -11,6 +11,7 @@ import {
 import { type ChannelManager, createChannelManager } from '../channels/manager.ts'
 import type { ChannelSpec, InboxActFn } from '../channels/types.ts'
 import type { LedgerStore } from '../ledger/store.ts'
+import type { DailyReports } from '../reports/daily.ts'
 import type { Scheduler } from '../scheduler/index.ts'
 import type { HubClock } from '../server/clock.ts'
 import type { HubLogger } from '../server/maintenance.ts'
@@ -40,7 +41,7 @@ export interface InboxServiceOptions {
   /** 提案定时扫描间隔，默认 60 秒。 */
   proposalIntervalMs?: number
   debounceMs?: number
-  /** 内部定时规则（Decide 时间点、静默结束、每日摘要）挂在调度器上。 */
+  /** 内部定时规则（Decide 时间点、静默结束、日报）挂在调度器上。 */
   scheduler?: Pick<Scheduler, 'setInternalRules'>
   /** 推送渠道（Telegram 等由 5.x 注册）。 */
   channels?: readonly ChannelSpec[]
@@ -50,7 +51,8 @@ export interface InboxServiceOptions {
   resolve?: <T>(value: T) => { value: T; missing: string[] }
   /** 渠道退避参数（测试用）。 */
   backoff?: { baseMs?: number; maxMs?: number }
-  staleKnowledge?: () => number | Promise<number>
+  /** 日报（add-observations-and-triage D16）：中枢组装时带上数据源与采样文件；不给时只按账本算。 */
+  reports?: DailyReports
   /** 暂缓推送的条目（D15 代回复委托中），见 `ChannelManagerOptions.held`。 */
   held?: (item: InboxItemView) => boolean
 }
@@ -119,7 +121,7 @@ export async function startInbox(o: InboxServiceOptions): Promise<InboxService> 
     config,
     flush: () => channels.flush(),
     ...(o.scheduler ? { scheduler: o.scheduler } : {}),
-    ...(o.staleKnowledge ? { staleKnowledge: o.staleKnowledge } : {}),
+    ...(o.reports ? { reports: o.reports } : {}),
     ...(o.logger ? { logger: o.logger } : {}),
   })
   const activePusher = pusher

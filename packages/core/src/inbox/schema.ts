@@ -10,11 +10,11 @@ import { workspaceRef } from '../schema/common.ts'
  * 折叠成 `inbox_items` 表，可随时从事件重建。这里只放数据形状，业务规则见 hub 的反应器。
  */
 
-/** 条目级别：Interrupt 立即推送、Decide 成批推送、Digest 进每日摘要（inbox spec "推送节奏"）。 */
+/** 条目级别：Interrupt 立即推送、Decide 成批推送、Digest 进日报（inbox spec "推送节奏"）。 */
 export const INBOX_LEVELS = ['interrupt', 'decide', 'digest'] as const
 export type InboxLevel = (typeof INBOX_LEVELS)[number]
 export const inboxLevel = z.enum(INBOX_LEVELS).meta({
-  description: '条目级别：interrupt 立即推送，decide 成批推送，digest 写进每日摘要',
+  description: '条目级别：interrupt 立即推送，decide 成批推送，digest 写进日报',
 })
 
 /** 级别的显示顺序（列表排序用）：interrupt 最前。 */
@@ -31,7 +31,7 @@ export const INBOX_LEVEL_RANK: Readonly<Record<InboxLevel, number>> = {
  * - `proposal`：待确认的修改提案（state/proposals/，不在账本中）；
  * - `policy`：`auto-report` 策略的执行记录；
  * - `supervisor`：supervisor 的提问（`ask_user`，变更 ④ D11）；
- * - `digest`：每日摘要（3.3）；
+ * - `digest`：日报（3.3）；
  * - `task_proposal`：supervisor 的任务提案（`supervisor_task_propose`，D11）。与知识修改提案 `proposal` 分开：
  *   动作路由到中枢的提案接受 / 驳回，不受提案目录扫描（`proposal_removed`）影响；
  * - `merge_request`：supervisor 的合并请求等待用户批准（D10，4.8 接入）；
@@ -92,7 +92,7 @@ export const inboxVia = z.enum(INBOX_VIA).meta({ description: '操作发起的�
  * - `proposal_accepted` / `proposal_rejected` / `proposal_removed`：提案已处理或已不存在；
  * - `answered`：提问已被答复（变更 ④）；`expired`：提问 7 天未答复（D11）；
  * - `dismissed`：用户忽略（3.2）；`acted`：用户在条目上执行了操作（3.2）；
- * - `digested`：策略执行记录、重试派工或巡检日报已写进每日摘要（3.3），不再单独保留。
+ * - `digested`：策略执行记录、重试派工或巡检日报已写进日报（3.3），不再单独保留。
  */
 export const INBOX_CLOSE_REASONS = [
   'task_running',
@@ -167,7 +167,7 @@ export const channelRef = z
   .meta({ description: '渠道内的消息引用，由渠道生成' })
 
 /**
- * 推送的消息形态：`item` 是单个条目（Interrupt、每日摘要），`batch` 是多条 Decide 合并成的一条消息。
+ * 推送的消息形态：`item` 是单个条目（Interrupt、日报），`batch` 是多条 Decide 合并成的一条消息。
  */
 export const CHANNEL_MESSAGE_KINDS = ['item', 'batch'] as const
 export type ChannelMessageKind = (typeof CHANNEL_MESSAGE_KINDS)[number]

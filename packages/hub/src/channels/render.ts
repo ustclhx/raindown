@@ -55,7 +55,7 @@ const REASON_LABEL: Readonly<Record<InboxCloseReason, string>> = {
   expired: '已过期（7 天未答复）',
   dismissed: '已忽略',
   acted: '已处理',
-  digested: '已写入每日摘要',
+  digested: '已写入日报',
   approved: '已处理（建议已批准）',
   rejected: '已处理（建议已驳回）',
   day_over: '已过期（当天已结束）',

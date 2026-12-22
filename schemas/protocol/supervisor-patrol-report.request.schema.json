@@ -12,7 +12,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 3500,
-      "description": "巡检日报正文：写入 journal，并作为 Digest 条目进入每日摘要"
+      "description": "巡检日报正文：写入 journal，并作为 Digest 条目进入日报"
     }
   },
   "required": [

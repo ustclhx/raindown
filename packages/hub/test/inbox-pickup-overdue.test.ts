@@ -660,8 +660,8 @@ describe('查没人来领条目时不截断', () => {
   })
 })
 
-describe('配置成每日摘要', () => {
-  test('来源 pick 覆盖为每日摘要：摘要里列出它、单发计划为零、条目仍开着；被领走或忽略之后次日的摘要不再列出', async () => {
+describe('配置成只进日报', () => {
+  test('来源 pick 覆盖为 digest 级：日报条目里列出它、单发计划为零、条目仍开着；被领走或忽略之后次日的日报不再列出', async () => {
     const config = must(parseInboxConfig({ levels: [{ source: 'pick', level: 'digest' }] }))
     const r = await rig({ config })
     const a = await overdueTask(r, 't-a', { goal: '整理甲' })
@@ -676,23 +676,27 @@ describe('配置成每日摘要', () => {
     expect(open.filter((i) => i.source === 'pick')).toHaveLength(2)
     expect(planPushes(open, 'a', T0 + minutes(10), inboxCadence(config))).toEqual([])
 
+    /** 计划时刻 at 的日报（日期是它的前一天）：返回那天的日报与条目正文。 */
     const digestBody = async (at: number) => {
       r.set(at)
       clock.time = at
-      await pusher.fireDigest(at)
-      const date = new Date(at)
+      await pusher.fireReport(at)
+      const date = new Date(at - 24 * 60 * 60 * 1000)
       const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-      return r.store.getInboxItem(`dig.${day}`)?.body ?? null
+      return {
+        report: r.store.dailyReport(day),
+        body: r.store.getInboxItem(`rpt.${day}`)?.body ?? null,
+      }
     }
-    const first = await digestBody(T0 + minutes(30))
-    expect(first).toContain('通知后没人来领的任务 2 个：')
+    const { body: first } = await digestBody(T0 + minutes(30))
+    expect(first).toContain('通知后没人来领、只进日报的任务 2 个：')
     expect(first).toContain('- 没人来领：整理甲')
     expect(first).toContain('- 没人来领：整理乙')
-    // 进摘要之后条目不关闭。
+    // 进日报之后条目不关闭。
     expect(r.summary('t-a')).toEqual([[`pick.${a.overdue}`, 'open', null]])
     expect(r.summary('t-b')).toEqual([[`pick.${b.overdue}`, 'open', null]])
 
-    // 甲被领走、乙被忽略：次日的摘要不再列出。
+    // 甲被领走、乙被忽略：次日的日报不再列出（那天没别的事，日报照记、不进收件箱）。
     await claim(r, 't-a', 1, T0 + minutes(40))
     await r.append(
       {
@@ -705,14 +709,15 @@ describe('配置成每日摘要', () => {
       T0 + minutes(41),
     )
     const next = await digestBody(T0 + minutes(30) + minutes(24 * 60))
-    expect(next).not.toBeNull()
-    expect(next?.includes('没人来领')).toBe(false)
+    expect(next.report).not.toBeNull()
+    expect([next.report?.other.quiet_pickups, next.report?.waiting.unclaimed]).toEqual([0, 0])
+    expect(next.body?.includes('没人来领') ?? false).toBe(false)
   })
 
-  test('别的段落把摘要撑到长度上限时，没人来领仍然列得出来（第二轮复核）', async () => {
+  test('别的段落把日报条目撑到长度上限时，没人来领仍然列得出来（第二轮复核）', async () => {
     const config = must(parseInboxConfig({ levels: [{ source: 'pick', level: 'digest' }] }))
     const r = await rig({ config })
-    // 五条每日摘要级的重试提醒，每条正文 900 多字：光这一段就超过摘要的长度上限。
+    // 五条只进日报的重试提醒，每条正文 900 多字：光这一段就超过条目正文的长度上限。
     for (let i = 0; i < 5; i++) {
       const created = await r.append(createdDraft(`t-r${i}`, { assignee: 'aa' }), 'user', T0)
       await r.append(
@@ -739,14 +744,14 @@ describe('配置成每日摘要', () => {
     const pusher = createInboxPusher({ ledger: r.store, clock, config: () => config })
     cleanups.push(() => pusher.stop())
     r.set(T0 + minutes(30))
-    await pusher.fireDigest(T0 + minutes(30))
+    await pusher.fireReport(T0 + minutes(30))
     const digest = r.store
       .listInboxItems({ state: 'open', limit: -1 })
-      .find((i) => i.id.startsWith('dig.'))
-    // 正向对照：摘要确实被撑到了上限，重试那一段确实在里面。
+      .find((i) => i.id.startsWith('rpt.'))
+    // 正向对照：条目确实被撑到了上限，重试那一段确实在里面。
     expect(digest?.body.length).toBe(INBOX_BODY_MAX)
     expect(digest?.body.includes('任务重试派工 5 条：')).toBe(true)
-    expect(digest?.body.includes('通知后没人来领的任务 1 个：')).toBe(true)
+    expect(digest?.body.includes('通知后没人来领、只进日报的任务 1 个：')).toBe(true)
     expect(digest?.body.includes('- 没人来领：整理甲')).toBe(true)
     expect(r.summary('t-a')).toEqual([[`pick.${a.overdue}`, 'open', null]])
   })

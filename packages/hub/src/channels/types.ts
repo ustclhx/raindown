@@ -46,7 +46,7 @@ export interface OutboundItem {
 
 /**
  * 一条外发消息：
- * - `item`：单个条目（Interrupt、每日摘要）；
+ * - `item`：单个条目（Interrupt、日报）；
  * - `batch`：多个 Decide 条目合并成的一条消息。
  */
 export type ChannelMessage =

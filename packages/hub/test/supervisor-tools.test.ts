@@ -1293,7 +1293,7 @@ describe('巡检日报 patrol_report 与 supervisor 花费（D13；tasks 6.2）'
     expect(existsSync(journalDir)).toBe(false)
   })
 
-  test('每日摘要列出巡检日报并以 digested 关闭；按 workspace 汇总昨天结束的唤醒花费（含 reply）', async () => {
+  test('日报条目列出巡检日报并以 digested 关闭；按 workspace 汇总那天结束的唤醒花费（含 reply）', async () => {
     const { ledger, wake, ctx, protocol, clock } = await setup()
     const finish = (w: Awaited<ReturnType<typeof wake>>, usd?: number) =>
       must(
@@ -1320,8 +1320,10 @@ describe('巡检日报 patrol_report 与 supervisor 花费（D13；tasks 6.2）'
     finish(await wake('instruction'))
     finish(await wake('instruction', { ws: OTHER }), 0.004)
     const pusher = createInboxPusher({ ledger, clock, config: () => EMPTY_INBOX_CONFIG })
-    await pusher.fireDigest(clock.now() + 24 * 3600 * 1000)
+    // 巡检日报是只进日报的条目：第二天的日报有事、生成条目，列出巡检日报与当天的花费。
+    await pusher.fireReport(clock.now() + 24 * 3600 * 1000)
     const digest = ledger.listInboxItems({ source: 'digest', limit: -1 })[0]
+    expect(digest?.id.startsWith('rpt.')).toBe(true)
     const body = digest?.body ?? ''
     expect(body).toContain('supervisor 巡检日报 1 份')
     expect(body).toContain(`[${WS}] 巡检日报`)

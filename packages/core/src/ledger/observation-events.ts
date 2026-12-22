@@ -263,7 +263,7 @@ export const reportWaiting = z.strictObject({
   unclaimed: count.meta({ description: '没人来领' }),
 })
 
-/** 原每日摘要的其他各段，只留计数。 */
+/** 原日报的其他各段，只留计数。 */
 export const reportOther = z.strictObject({
   policy: count,
   retries: count,

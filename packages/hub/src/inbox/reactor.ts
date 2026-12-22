@@ -39,7 +39,7 @@ import { blockedText } from './blocked.ts'
  * - `task.claim_expired` → 开一条"领取到期"条目（没有回复动作；试单不开，add-role-claims D10）；
  * - `task.unblocked`、`task.requeued*`、换手、试单结束、终态 → 关闭该任务未关闭的条目（换手连提问一起关）；
  * - `task.requeued(manual)` → 独立重试通知（记录发起者与上一派工事实）；
- * - `policy.decided` 的 auto-report → Digest 条目（不随任务状态关闭，由每日摘要 3.3 处理）；
+ * - `policy.decided` 的 auto-report → Digest 条目（不随任务状态关闭，由日报 3.3 处理）；
  * - `task.pickup_overdue` → 开一条"没人来领"条目（`pick` 来源，没有回复动作，add-bot-access D15），
  *   这一轮结束（领走或转手、取消、再次入队）时按序号关闭；其他来源的条目不受它影响。
  *

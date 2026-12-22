@@ -367,10 +367,13 @@ describe('内部定时规则（add-m1-inbox D8）', () => {
     expect(fired).toEqual([['2026-10-24T11:00:00.000Z', true]])
   })
 
-  test('schedules.yaml 不能使用 inbox: 前缀', async () => {
-    const f = await fixture([rule({ id: 'inbox:mine' }), rule()])
+  test('schedules.yaml 不能使用内部规则的前缀（inbox:、probe:、auto:、report:、data:）', async () => {
+    const ids = ['inbox:mine', 'probe:mine', 'auto:mine', 'report:daily', 'data:purge']
+    const f = await fixture([...ids.map((id) => rule({ id })), rule()])
     const scheduler = await f.start()
-    expect(scheduler.errors()).toMatchObject([{ rule_id: 'inbox:mine', code: 'reserved_rule_id' }])
+    expect(scheduler.errors().map((e) => [e.rule_id, e.code])).toEqual(
+      ids.map((id) => [id, 'reserved_rule_id']),
+    )
     expect(scheduler.loaded()).toBe(1)
   })
 })

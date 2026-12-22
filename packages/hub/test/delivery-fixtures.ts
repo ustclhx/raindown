@@ -32,6 +32,8 @@ import { knownSecretRedactor } from '../src/ledger/scrub.ts'
 import { createNodeService } from '../src/nodes/service.ts'
 import { createProbeRoutes } from '../src/probe/routes.ts'
 import { createProbeService, type ProbeServiceOptions } from '../src/probe/service.ts'
+import { createDailyReports } from '../src/reports/daily.ts'
+import { createReportRoutes } from '../src/reports/routes.ts'
 import { SecretRedactor } from '../src/secrets/redactor.ts'
 import { createTaskTokenAuthority } from '../src/server/lease-tokens.ts'
 import { createSuggestionRoutes } from '../src/suggestions/routes.ts'
@@ -168,6 +170,13 @@ export async function deliveryEnv(
   reactor?.start()
   /** 收件箱操作的依赖（路由、网页与渠道入口共用）。 */
   const inboxDeps = { ledger: store, home, tasks, scanProposals: async () => {} }
+  /** 日报（add-observations-and-triage 第 8 节）：测试直接 `reports.fire(计划时刻)`。 */
+  const reports = createDailyReports({
+    ledger: store,
+    clock: { now: clock },
+    home,
+    observations: () => observations ?? null,
+  })
   const app = createHubApp({
     token: testToken,
     ledger: store,
@@ -195,6 +204,7 @@ export async function deliveryEnv(
       ...(probes ? [{ path: '/', app: createProbeRoutes(probes) }] : []),
       { path: '/', app: createWorkerReportRoutes({ ledger: store, delivery }) },
       { path: '/', app: createInboxRoutes(inboxDeps) },
+      { path: '/', app: createReportRoutes(reports) },
       // 建议（add-observations-and-triage 第 6 节）：批准走同一个交付服务。
       {
         path: '/',
@@ -431,6 +441,7 @@ export async function deliveryEnv(
     taskTokens,
     reactor,
     inboxDeps,
+    reports,
     app,
     clock,
     client,

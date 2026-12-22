@@ -9,6 +9,7 @@ import {
   type Credential,
   canonicalJson,
   checkTaskEvent,
+  type DailyReport,
   type Database,
   DELEGATION_ENDING_EVENTS,
   DELIVERY_ONLY_EVENT_TYPES,
@@ -285,7 +286,7 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   countAutoDecisions(sinceIso: string): number
   /** 某 workspace 中给定类型的最近 limit 条事件，按 seq 倒序（简报的代回复记录等）。 */
   recentEvents(workspace: string, types: readonly EventType[], limit: number): LedgerEvent[]
-  /** 某类型在时间窗 [fromIso, toIso) 内的事件，按 seq 升序，最多 limit 条（每日摘要等）。 */
+  /** 某类型在时间窗 [fromIso, toIso) 内的事件，按 seq 升序，最多 limit 条（日报等）。 */
   /** 某类型、`ts` 在 [fromIso, toIso) 内、seq > afterSeq（缺省 0）的事件，按 seq 升序，最多 limit 条。 */
   eventsBetween(
     type: EventType,
@@ -442,6 +443,10 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   listSuggestions(filter?: SuggestionFilter): SuggestionRecord[]
   /** 这个角色在这个项目里还没处理的建议条数（每角色每项目最多 20 条，D13）。 */
   countPendingSuggestions(workspace: string, by: string): number
+  /** 某一天入账的日报（add-observations-and-triage D16，第 8 节补的读入口，取自投影 `daily_reports`）；没有为 null。 */
+  dailyReport(date: string): DailyReport | null
+  /** 最近一天的日报（按日期）；还没有为 null。 */
+  latestDailyReport(): DailyReport | null
   /**
    * 一个状态键此刻的监测状态（add-observations-and-triage D10，第 4 节补的读入口）：取自投影 `monitor_states`。
    * 从没翻转过为 null（按正常）。
@@ -3847,6 +3852,19 @@ function createStore(
           by,
         )?.n ?? 0
       )
+    },
+    dailyReport(date) {
+      const r = get<{ payload_json: string }>(
+        'SELECT payload_json FROM daily_reports WHERE date = ?',
+        date,
+      )
+      return r ? (JSON.parse(r.payload_json) as DailyReport) : null
+    },
+    latestDailyReport() {
+      const r = get<{ payload_json: string }>(
+        'SELECT payload_json FROM daily_reports ORDER BY date DESC LIMIT 1',
+      )
+      return r ? (JSON.parse(r.payload_json) as DailyReport) : null
     },
     inboxItemProvenance(itemId) {
       const r = get<{ provenance_json: string | null }>(

@@ -1618,8 +1618,8 @@ describe('收件箱：委托期间不推送（inbox spec "委托给 supervisor �
   })
 })
 
-describe('每日摘要列出 supervisor 代回复的内容', () => {
-  test('摘要含决定、任务、回答原文与理由', async () => {
+describe('日报列出 supervisor 代回复', () => {
+  test('有事的那天日报条目含决定、任务、回答原文与理由', async () => {
     const env = await setup()
     const channel = new MemoryChannel()
     const inbox = await startInbox({
@@ -1634,10 +1634,28 @@ describe('每日摘要列出 supervisor 代回复的内容', () => {
     cleanups.push(() => inbox.stop())
     const { id, blockSeq, caller } = await delegatedQuestion(env)
     must(respond(env, caller, { task_id: id, block_seq: blockSeq, text: '选 A：只改 README' }))
-    // 第二天 08:30 的摘要覆盖"昨天"。
-    await inbox.pusher.fireDigest(new Date(2026, 9, 27, 8, 30).getTime())
-    const digest = env.store.getInboxItem('dig.2026-10-27')
-    expect(digest?.body).toContain('supervisor 代回复 1 次')
+    // 同一天还有一条策略记录（只进日报）：那天要看一眼，第二天 08:30 的日报条目列出代回复的原文。
+    // （代回复本身不算理由，只有它的一天只记次数、不进收件箱，见 daily-report 的测试。）
+    must(
+      env.store.append(
+        {
+          type: 'inbox.item_created',
+          payload: {
+            item_id: 'pol.reply-day',
+            level: 'digest',
+            source: 'policy',
+            source_ref: 'pol.reply-day',
+            title: '策略放行',
+            body: '自动放行了一次',
+          },
+        },
+        { actor: 'hub' },
+      ),
+    )
+    await inbox.pusher.fireReport(new Date(2026, 9, 27, 8, 30).getTime())
+    expect(env.store.dailyReport('2026-10-26')?.other.supervisor_replies).toBe(1)
+    const digest = env.store.getInboxItem('rpt.2026-10-26')
+    expect(digest).not.toBeNull()
     expect(digest?.body).toContain(`回答 ${id}【待送达】：选 A：只改 README`)
     expect(digest?.body).toContain('理由：目标只限 README')
   })

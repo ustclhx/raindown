@@ -1,0 +1,32 @@
+import { ENDPOINTS, fail, ok, reportsDailyData, reportsDailyRequest } from '@raindown/core'
+import { Hono } from 'hono'
+import { endpointGuard, respond } from '../ledger/routes.ts'
+import type { DailyReports } from './daily.ts'
+
+/**
+ * 看日报（add-observations-and-triage D16；daily-report"在哪看"）：`GET /v1/reports/daily`，只给使用者本人
+ * （其他身份在 `endpointGuard` 就被拒）。不带参数给最近一天；`date` 给那一天已入账的；`today=true` 现算
+ * 今天到此刻，不入账。日报只有计数、编号、时间段和对象摘要，没有外部原文。
+ */
+export function createReportRoutes(reports: DailyReports): Hono {
+  const app = new Hono()
+  app.get(ENDPOINTS['reports-daily'].path, endpointGuard('reports-daily'), async (c) => {
+    const q = reportsDailyRequest.safeParse(c.req.query())
+    if (!q.success) {
+      return respond(
+        c,
+        fail(
+          'usage',
+          'invalid_arguments',
+          '日期要写成 YYYY-MM-DD；看今天到现在用 today=true，两者只能给一个',
+        ),
+        reportsDailyData,
+      )
+    }
+    if (q.data.today)
+      return respond(c, ok({ report: await reports.today(), stored: false }), reportsDailyData)
+    const report = q.data.date === undefined ? reports.latest() : reports.stored(q.data.date)
+    return respond(c, ok({ report, stored: report !== null }), reportsDailyData)
+  })
+  return app
+}

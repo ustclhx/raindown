@@ -74,6 +74,13 @@ const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   'GET /ui/roles/:id/trials/:run',
 ]
 
+/**
+ * 预期表守卫用的夹具行：正式的预期表在第 8 节挂上日报后为空，下一个变更再往里加。
+ * 守卫的双向判定用这一行验证，不依赖正式表里还剩哪个接口。
+ */
+const PENDING = { 'fixture-later': { method: 'GET', path: '/v1/fixture-later' } } as const
+const PENDING_GUARDS = { 'fixture-later': GUARD_TABLE['reports-daily'] }
+
 const unclassified = (route: string) =>
   `新路由 ${route} 没有归类：中枢接口登记进 ENDPOINTS 并声明 role，网页路由登记进公开与网页路由表`
 
@@ -221,52 +228,50 @@ describe('挂载守卫', () => {
 
   test('预期表里的路由挂上了（含与正式表同名的），守卫失败并写明怎么挪', async () => {
     const early = new Hono()
-    early.get('/v1/reports/daily', (c) => c.text('early'))
+    early.get('/v1/fixture-later', (c) => c.text('early'))
     const routes = await startedRoutes([{ path: '/', app: early }])
-    expect(registryProblems(routes, ENDPOINTS, PUBLIC_AND_WEB_ROUTES)).toEqual([
-      pendingMountedProblem('reports-daily', PENDING_ENDPOINTS['reports-daily']),
+    expect(registryProblems(routes, ENDPOINTS, PUBLIC_AND_WEB_ROUTES, PENDING)).toEqual([
+      pendingMountedProblem('fixture-later', PENDING['fixture-later']),
     ])
     // 固定整句锁定提示。
-    expect(pendingMountedProblem('reports-daily', PENDING_ENDPOINTS['reports-daily'])).toBe(
-      '预期表里的接口 reports-daily（GET /v1/reports/daily）已经挂载：把它从 PENDING_ENDPOINTS 挪进 ENDPOINTS、把 PENDING_GUARD_TABLE 的同名行挪进 GUARD_TABLE，再运行 bun run schemas:gen',
+    expect(pendingMountedProblem('fixture-later', PENDING['fixture-later'])).toBe(
+      '预期表里的接口 fixture-later（GET /v1/fixture-later）已经挂载：把它从 PENDING_ENDPOINTS 挪进 ENDPOINTS、把 PENDING_GUARD_TABLE 的同名行挪进 GUARD_TABLE，再运行 bun run schemas:gen',
     )
     // 预期表本身不挂载：生产组合里一条都没有（上面的默认用例已核，这里再按预期表逐条确认）。
     const plain = await startedRoutes()
-    expect(registryProblems(plain, ENDPOINTS, PUBLIC_AND_WEB_ROUTES)).toEqual([])
+    expect(registryProblems(plain, ENDPOINTS, PUBLIC_AND_WEB_ROUTES, PENDING)).toEqual([])
   }, 30_000)
 
   test('预期表的数据守卫：与正式表不重名、不同路由，守卫期望一一对应；故意放两处就失败', () => {
+    // 正式的预期表在第 8 节挂上日报后为空：它与守卫期望照样一一对应。
+    expect(Object.keys(PENDING_ENDPOINTS)).toHaveLength(0)
     expect(
       pendingTableProblems(ENDPOINTS, PENDING_ENDPOINTS, GUARD_TABLE, PENDING_GUARD_TABLE),
     ).toEqual([])
-    expect(Object.keys(PENDING_ENDPOINTS)).toHaveLength(1)
+    expect(pendingTableProblems(ENDPOINTS, PENDING, GUARD_TABLE, PENDING_GUARDS)).toEqual([])
     // 一行同时放进 ENDPOINTS 与预期表。
-    const both = { ...ENDPOINTS, 'reports-daily': PENDING_ENDPOINTS['reports-daily'] }
-    expect(pendingTableProblems(both, PENDING_ENDPOINTS, GUARD_TABLE, PENDING_GUARD_TABLE)).toEqual(
-      [
-        '接口 reports-daily 同时在 ENDPOINTS 和 PENDING_ENDPOINTS：已经挂载的话，把它从 PENDING_ENDPOINTS 挪进 ENDPOINTS、把 PENDING_GUARD_TABLE 的同名行挪进 GUARD_TABLE，再运行 bun run schemas:gen；没挂载就从 ENDPOINTS 删掉',
-      ],
-    )
+    const both = { ...ENDPOINTS, 'fixture-later': PENDING['fixture-later'] }
+    expect(pendingTableProblems(both, PENDING, GUARD_TABLE, PENDING_GUARDS)).toEqual([
+      '接口 fixture-later 同时在 ENDPOINTS 和 PENDING_ENDPOINTS：已经挂载的话，把它从 PENDING_ENDPOINTS 挪进 ENDPOINTS、把 PENDING_GUARD_TABLE 的同名行挪进 GUARD_TABLE，再运行 bun run schemas:gen；没挂载就从 ENDPOINTS 删掉',
+    ])
     // 守卫期望同时放进两张守卫表。
-    const guardBoth = { ...GUARD_TABLE, 'reports-daily': PENDING_GUARD_TABLE['reports-daily'] }
-    expect(
-      pendingTableProblems(ENDPOINTS, PENDING_ENDPOINTS, guardBoth, PENDING_GUARD_TABLE),
-    ).toEqual([
-      '接口 reports-daily 同时在 GUARD_TABLE 和 PENDING_GUARD_TABLE：只能留一处，把它从 PENDING_ENDPOINTS 挪进 ENDPOINTS、把 PENDING_GUARD_TABLE 的同名行挪进 GUARD_TABLE，再运行 bun run schemas:gen',
+    const guardBoth = { ...GUARD_TABLE, 'fixture-later': PENDING_GUARDS['fixture-later'] }
+    expect(pendingTableProblems(ENDPOINTS, PENDING, guardBoth, PENDING_GUARDS)).toEqual([
+      '接口 fixture-later 同时在 GUARD_TABLE 和 PENDING_GUARD_TABLE：只能留一处，把它从 PENDING_ENDPOINTS 挪进 ENDPOINTS、把 PENDING_GUARD_TABLE 的同名行挪进 GUARD_TABLE，再运行 bun run schemas:gen',
     ])
     // 预期表的路由与已有接口相同、预期表少了守卫期望、守卫期望多出一行。
-    const { 'reports-daily': _r, ...fewerGuards } = PENDING_GUARD_TABLE
+    const { 'fixture-later': _r, ...fewerGuards } = PENDING_GUARDS
     const clash = {
-      ...PENDING_ENDPOINTS,
+      ...PENDING,
       'tasks-peek': { method: 'GET', path: '/v1/tasks/:x' },
     } as const
     expect(
       pendingTableProblems(ENDPOINTS, clash, GUARD_TABLE, {
         ...fewerGuards,
-        'gone-row': PENDING_GUARD_TABLE['reports-daily'],
+        'gone-row': PENDING_GUARDS['fixture-later'],
       }),
     ).toEqual([
-      '预期表里的接口 reports-daily 没有守卫期望：在 PENDING_GUARD_TABLE 里给九种调用方各写一格',
+      '预期表里的接口 fixture-later 没有守卫期望：在 PENDING_GUARD_TABLE 里给九种调用方各写一格',
       '预期表里的接口 tasks-peek（GET /v1/tasks/:x）和已有接口 tasks-show 是同一个路由：换一个路径',
       '预期表里的接口 tasks-peek 没有守卫期望：在 PENDING_GUARD_TABLE 里给九种调用方各写一格',
       'PENDING_GUARD_TABLE 里的 gone-row 不在 PENDING_ENDPOINTS：挂载了就挪进 GUARD_TABLE，否则删掉这一行',

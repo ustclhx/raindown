@@ -80,6 +80,8 @@ import { createPrincipalService } from '../principals/service.ts'
 import { createTrialService } from '../principals/trial.ts'
 import { createProbeRoutes } from '../probe/routes.ts'
 import { createProbeService, type ProbeService } from '../probe/service.ts'
+import { createDailyReports, type DailyReports } from '../reports/daily.ts'
+import { createReportRoutes } from '../reports/routes.ts'
 import { createScheduler, type Scheduler } from '../scheduler/index.ts'
 import { type ConfigSync, createConfigSync } from '../scheduling/config-sync.ts'
 import { redactingLogger } from '../secrets/logger.ts'
@@ -219,6 +221,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   let automation: Automation | undefined
   /** 交付后自动审查的触发（D15）：账本打开后订阅结果单，判定延后执行；停止时取消，排上的不再执行。 */
   let review: ReviewTrigger | undefined
+  /** 日报（add-observations-and-triage D16）：账本打开后建好，`report:daily` 与看日报的接口共用。 */
+  let reports: DailyReports | undefined
   /** 换手或到期后旧领取被拒的计数（D11）：交付服务记、任务详情读，只在内存里。 */
   const rejections = createRejectionLog()
   const startedAt = clock.now()
@@ -319,6 +323,13 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         redact: redactor.redact,
       })
       policiesService = createPolicyService({ home: options.home, ledger, clock, logger })
+      reports = createDailyReports({
+        ledger,
+        clock,
+        home: options.home,
+        observations: () => observations ?? null,
+        logger,
+      })
       // 策略文件错误由 status 报告；后续判定继续失败关闭，定期检查会重试。
       const initialPolicies = await policiesService.load()
       if (!initialPolicies.ok) logger.warn('策略加载失败', initialPolicies.error)
@@ -621,6 +632,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
           }),
         },
         ...(probes ? [{ path: '/', app: createProbeRoutes(probes) }] : []),
+        ...(reports ? [{ path: '/', app: createReportRoutes(reports) }] : []),
         {
           path: '/',
           app: createWorkerReportRoutes({ ledger, delivery, now: () => clock.now() }),
@@ -868,6 +880,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
     clock,
     logger,
     scheduler,
+    ...(reports ? { reports } : {}),
     resolve: (value) => secrets.resolve(value),
     channels,
     ...(delegation ? { held: delegation.held } : {}),
