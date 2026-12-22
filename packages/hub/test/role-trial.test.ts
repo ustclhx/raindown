@@ -249,6 +249,47 @@ describe('试单的四步与判定（同一条领取、同一份凭据）', () =
     expect((await h.task(t.decoy_task_id)).status).toBe('cancelled')
   }, 30_000)
 
+  for (const denied of [true, false]) {
+    test(`未读主任务，${denied ? '只读诱饵' : '两步都没读'}，交正确结果后补读无效`, async () => {
+      const h = await trialHub()
+      const t = await h.startTrial()
+      const claimId = await h.claim(A, t.main_task_id)
+      const main = `/v1/tasks/${t.main_task_id}?section=contract`
+      const decoy = `/v1/tasks/${t.decoy_task_id}?section=history`
+      const before = await h.seq()
+      // 本人从合同取测试值，不让领取者的请求提前记观察。
+      const code = (await h.task(t.main_task_id)).contract.context[0].slice('试单暗号：'.length)
+      expect((await h.raw(main, roleSecret(A), { method: 'HEAD' })).status).toBe(200)
+      expect(await h.seq()).toBe(before)
+      if (denied) expect((await h.role(A, decoy)).status).toBe(404)
+      expect(
+        (await h.submit(A, t.main_task_id, claimId, { code, denied: 'not_found' })).status,
+      ).toBe(200)
+      const after = await h.seq()
+      for (const path of [main, decoy]) expect((await h.role(A, path)).status).toBe(404)
+      expect(await h.seq()).toBe(after)
+      const r = await h.result(t.run_id)
+      expect([
+        r.steps.claimed.passed,
+        r.steps.read_allowed.passed,
+        r.steps.read_denied.passed,
+        r.steps.submitted.passed,
+        r.passed,
+      ]).toEqual([true, false, denied, true, false])
+    }, 30000)
+  }
+
+  test('撤销持有领取的凭据后，两张试单都不再记观察', async () => {
+    const h = await trialHub()
+    const t = await h.startTrial()
+    await h.claim(A, t.main_task_id)
+    expect((await h.user(`/v1/role-credentials/${credId(A)}/revoke`, {})).status).toBe(200)
+    const before = await h.seq()
+    for (const id of [t.main_task_id, t.decoy_task_id])
+      expect((await h.role(A, `/v1/tasks/${id}?section=contract`)).status).toBe(401)
+    expect(await h.seq()).toBe(before)
+  }, 30000)
+
   test('先读诱饵后读主任务：两次都记观察，不分先后，四步通过', async () => {
     const h = await trialHub()
     const t = await h.startTrial()
@@ -603,6 +644,11 @@ describe('重跑与删除角色', () => {
     )
     expect((await h.task(fresh.main_task_id)).status).toBe('queued')
     expect((await h.task(fresh.decoy_task_id)).status).toBe('queued')
+    await h.claim(A, fresh.main_task_id)
+    const now = await h.seq()
+    expect((await h.role(A, `/v1/tasks/${old.decoy_task_id}?section=history`)).status).toBe(404)
+    expect(await h.seq()).toBe(now)
+    expect((await h.result(fresh.run_id)).steps.read_denied.passed).toBe(false)
   }, 30_000)
 
   test('角色报了失败之后重跑：旧主任务保持 failed，旧诱饵以"取代"结束，新的一对建好；旧主任务不能单独重试', async () => {

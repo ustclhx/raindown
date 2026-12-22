@@ -5,7 +5,7 @@
 - 实测日期 2026-12-19。版本：Claude Code 2.1.340、codex-cli 0.177.4、Antigravity（agy）1.6.1、Bun 1.4.2。
 - 以下以第二轮复测为主，首轮观察、官方资料和代码推断另行标明。这一轮只用临时目录、临时 `RAINDOWN_HOME`、各工具的项目级配置或命令行临时参数，没有改任何工具的全局配置。第一轮越界的做法和它的影响写在文末"第一轮测试越过全局配置边界"一节。
 - 文中"步骤"里的 `raindown mcp --actor <名字>` 是实测当时用的未绑定会话，用来测各工具对 MCP 的支持；以下本机实测把工具接成角色时用 `raindown mcp --role <标识>`，写法见"每家可粘贴的配置"；网络方式见下文。
-- 标"未核实"的结论这一轮没有拿到证据，向导不要依赖它们。网络方式一节来自官方文档，单独标了"文档所述，未实测"。
+- 标"未核实"的结论这一轮没有拿到证据，向导不要依赖它们。网络方式一节区分官方文档和实际跑过的接入方式。
 - 路径写成占位符：`<工作树>` 是本仓库的检出目录，`<临时目录>` 是本轮用的临时目录。下文命令里的路径如果含空格，要加引号。
 - 把工具真正接成角色（`raindown mcp --role`、网页签发的角色凭据、试单）的实测在下一节；再往下各节是 2026-12-19 用未绑定会话测各家对 MCP 支持的记录。
 
@@ -485,7 +485,9 @@ RAINDOWN_HUB_TOKEN_FILE=<0600 文件> + RAINDOWN_LEASE_TOKEN_FILE="" + FLOW_LEAS
 
 直连时 `raindown mcp` 初始化约 0.11 秒。三家都同时登记了多个条目，主条目检索命中 `notes/demo-deploy`，指向未初始化目录的条目返回 `not_initialized`。部分调用分两次运行完成。
 
-## 网络方式（Streamable HTTP）：文档所述，未实测
+## 网络方式（Streamable HTTP）
+
+下面列的是文档写法。Antigravity 经 ACP 传入 HTTP 服务已跑通试单，工作区文件的网络写法尚未实测。
 
 - Claude Code（[文档](https://code.claude.com/docs/en/mcp)）：`claude mcp add --transport http <名字> <地址> --header "Authorization: Bearer …"`；`.mcp.json` 里写 `"type":"http","url":…,"headers":{…}`，`headers` 支持 `${VAR}` 展开；也可以用 `headersHelper` 在连接时运行本机命令生成请求头。
 - Codex（[文档](https://developers.openai.com/codex/mcp)、[配置参考](https://developers.openai.com/codex/config-reference)）：`codex mcp add <名字> --url <地址> --bearer-token-env-var <变量名>`；配置键 `url`、`bearer_token_env_var`、`http_headers`、`env_http_headers`、`http_headers_helper`。
@@ -662,7 +664,7 @@ tools.kb_get.approval_mode = "approve"
 
 ### 网络方式可粘贴的配置
 
-下面四段由 `raindown role config <角色标识> --tool claude|codex|agy|generic --network --credential-file <凭据文件>` 生成：工具经中枢的网络入口连接，命令会填好这台电脑上的入口地址和这个角色实际会列出的工具。网络入口只在这台电脑上监听；bot 在别的电脑上时，按 [private-network.md](private-network.md) 只在你自己的私有网络里转发 `/v1/mcp`，不要发布到公网。网络方式在三家工具里都还没有实测（见上文"网络方式（Streamable HTTP）：文档所述，未实测"）。这里用占位符，按没开额外能力的角色（六个工具）生成。以下示例里没有真实凭据。Claude Code、Codex 的试用命令和通用自检在运行时才从文件里读凭据。Antigravity 的工作区示例里只有占位符，填入真值之后那个文件里就有凭据了，不要提交它。
+下面四段由 `raindown role config <角色标识> --tool claude|codex|agy|generic --network --credential-file <凭据文件>` 生成：工具经中枢的网络入口连接，命令会填好这台电脑上的入口地址和这个角色实际会列出的工具。网络入口只在这台电脑上监听；bot 在别的电脑上时，按 [private-network.md](private-network.md) 只在你自己的私有网络里转发 `/v1/mcp`，不要发布到公网。实测范围见上文"网络方式（Streamable HTTP）"。这里用占位符，按没开额外能力的角色（六个工具）生成。以下示例里没有真实凭据。Claude Code、Codex 的试用命令和通用自检在运行时才从文件里读凭据。Antigravity 的工作区示例里只有占位符，填入真值之后那个文件里就有凭据了，不要提交它。
 
 **Claude Code**
 
@@ -878,7 +880,7 @@ bot 不在这台电脑上时：
   - 工具调用失败（例如凭据文件不存在、令牌不对）：直连时 MCP 以 `isError` 返回 `token_file_missing`、`unauthorized` 这样的原因；本轮在三家里看到的工具调用失败也都是原文转给模型。
   - 服务起不来（例如派工凭据失效）：Claude Code 只告诉模型"连接失败"，Codex 里这个服务的工具数是 0 且没有任何提示，Antigravity 会在调用时把原因转给模型。所以向导要自己提供一个接入后的检查步骤，不能指望使用者从模型那里看到原因。
 - **按角色发凭据**：角色会话（`raindown mcp --role`）明确绑定一份凭据，凭据缺失或读不到时每次调用都返回 `credential_missing`，**不退回使用者令牌**。2026-12-20 在 Claude Code 和 Codex 里实测：数据目录里留着有效的本人令牌，去掉凭据变量后调用全部被拒，中枢没有收到请求（见"接成角色的实测"）。上面"直接对话的对照"里"不设任何凭据变量也能调通"是 2026-12-19 未绑定会话的行为。
-- 网络方式下三家都支持在请求头里带令牌（文档所述），写法各不相同；生成的写法见"网络方式可粘贴的配置"，三家都还没有实测。网络方式每次请求都带凭据：Claude Code、Codex 的试用命令启动时把凭据文件的内容读进 `RAINDOWN_ROLE_TOKEN` 交给工具（Raindown 自己不读这个变量）；Antigravity 的配置只给占位符，要按它自己的说明填；其他工具也按各自的说明配置。把凭据填进配置文件后，那个文件里就有明文，不要提交。撤销后网络入口直接回 401。
+- 网络方式下三家都支持在请求头里带令牌（文档所述），写法各不相同；生成的写法见"网络方式可粘贴的配置"。网络方式每次请求都带凭据：Claude Code、Codex 的试用命令启动时把凭据文件的内容读进 `RAINDOWN_ROLE_TOKEN` 交给工具（Raindown 自己不读这个变量）；Antigravity 的配置只给占位符，要按它自己的说明填；其他工具也按各自的说明配置。把凭据填进配置文件后，那个文件里就有明文，不要提交。撤销后网络入口直接回 401。
 
 ## 第一轮测试越过全局配置边界
 

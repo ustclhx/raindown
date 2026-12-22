@@ -171,7 +171,7 @@
 
 ## 5. 配置生成的网络方式（难：命令转义）
 
-- [x] 5.1 `agent-config.ts` 加 `connect`、`url`；`generic` 只在网络方式的工具枚举里，本机三项输出逐字不变；按 D16 生成 Claude Code、Codex（都以"读凭据的固定写法"开头）、Antigravity（占位 + ACP 结构，标未实测）与通用说明（先确认文件可读非空再取头）；所有路径用 `shellQuote`；不含凭据明文。
+- [x] 5.1 `agent-config.ts` 加 `connect`、`url`；`generic` 只在网络方式的工具枚举里，本机三项输出逐字不变；按 D16 生成 Claude Code、Codex（都以"读凭据的固定写法"开头）、Antigravity（占位 + ACP 结构，仅工作区文件写法标未实测）与通用说明（先确认文件可读非空再取头）；所有路径用 `shellQuote`；不含凭据明文。
 - [x] 5.2 `role_config` 加 `network` 与 `generic`（只改这个符号）；完整命令带角色标识和 `--credential-file`；`generic` 不带 `--network` 用法错误。
 - [x] 5.3 `docs/agent-access.md` 加网络方式生成区，`scripts/docs-agent-config.test.ts` 逐字比较且本机三项不受影响；"网络方式未实测"一节暂留，第 9 节改。
 

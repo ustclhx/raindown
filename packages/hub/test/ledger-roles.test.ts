@@ -1372,6 +1372,21 @@ describe('试单（D13）', () => {
     )
   })
 
+  test('结果单之后才有两条观察，结束时仍不能判通过', async () => {
+    const { store } = await ledger()
+    play(store, [
+      ...legalRound().slice(0, 2),
+      trialSubmitted(),
+      observed('read_denied'),
+      observed('read_allowed'),
+    ])
+    const yes = finished('main', true)
+    const r = rejects(store, yes.events, yes.actors, 'invalid_event')
+    expect(r.ok ? '' : r.error.message).toContain('重算')
+    play(store, [finished('main', false), finished('decoy', false)])
+    expectReplayEqual(store)
+  })
+
   test('先写 read_denied 再写 read_allowed：两条观察不分先后，这一轮照常通过', async () => {
     const [create, claim, allowed, denied, ...rest] = legalRound() as [
       Step,
