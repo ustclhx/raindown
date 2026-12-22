@@ -19,7 +19,7 @@
 
 **合并顺序**：现在 1、2 并行（第 1 节先提交 1.0，第 2 节从它开分支、在第 1 节之后合并）；第 5 步第 6 节合并后开 3；第 5 步第 5、6 节合并后开 4（3、4 可并行）；5 → 6 → 7 → 8 → 9 → 10（6 在 4 与第 5 步第 5、7 节之后即可开，可与 5 并行）。后合并的一方解决冲突、重跑全部检查。
 
-**现在能开的两节为什么不撞第 5 步**：第 1 节只新建 `core/src/outcomes/*`、`core/src/ledger/outcome-events.ts` 与各自测试，只读引用 `core/src/automation/checks.ts`（`thresholdOperand` 与 DATA_CHECKS.threshold.crosses）、`core/src/sources/*`、`core/src/kb/schema.ts`、`core/src/reports/daily.ts` 的现有导出，不注册进 `core/src/schema/index.ts`、不并进 `eventPayloads`、不生成 `schemas/`。第 2 节只改 `hub/src/probe/service.ts`、`hub/src/data/{facts,observations}.ts` 与测试；第 5 步各节规划里都没有这三个文件。
+**现在能开的两节为什么不撞第 5 步**：第 1 节除 1.0 在 core/src/index.ts 导出共用类型外只新建 `core/src/outcomes/*`、`core/src/ledger/outcome-events.ts` 与各自测试，只读引用 `core/src/automation/checks.ts`（`thresholdOperand` 与 DATA_CHECKS.threshold.crosses）、`core/src/sources/*`、`core/src/kb/schema.ts`、`core/src/reports/daily.ts` 的现有导出，不注册进 `core/src/schema/index.ts`、不并进 `eventPayloads`、不生成 `schemas/`。第 2 节只改 `hub/src/probe/service.ts`、`hub/src/data/{facts,observations}.ts` 与测试；第 5 步各节规划里都没有这三个文件。
 
 **中间版本**（每节合并时有断言证明，放在 `hub/test/outcomes-not-enabled.test.ts`，第 3 节建立，之后只反转、不放宽）：
 - 3 之前：决策写 `measure` 被第 5 步的规则拒绝（第 5 步已有测试，不重复）。
@@ -40,7 +40,7 @@
 | `hub/src/probe/service.ts`、`hub/src/data/{facts,observations}.ts` | 2 独占 | — | `measureRows` 只给第 5 节用，不进任何对外返回；行类型来自 `core/src/outcomes/rows.ts` |
 | `core/src/kb/schema.ts`、`core/test/kb-schema.test.ts`、`schemas/kb/*`（生成）、`brain/AGENTS.md` 字段说明的生成 | 3 | 1A、1B（已合并）、6（校验接进 `kb_diff`） | 只改 `decisionHeader` 与 `DECISION_RESERVED_KEYS`；`core/test/kb-patrol.test.ts` 的 `measure: 'x'` 仍无效，不改 |
 | `core/src/write/commit.ts`（`validateEntries` 加度量数据源检查） | 3 | 1B（已合并）、6 | 只在本人写入与批准的路径上查；角色提差异的校验不调它 |
-| `core/src/ledger/events.ts`、`core/src/ledger/observation-events.ts`、`core/src/schema/index.ts` | 4（三种事件）→ 5（`report.daily` 加可选 `outcomes`） | 5、6、8A（已合并） | 只加成员；后合者 `schemas:gen` |
+| `core/src/ledger/events.ts`、`core/src/ledger/observation-events.ts`、`core/src/schema/index.ts` | 4（三种事件和 report.daily 可选 outcomes 模式）→ 5（生成日报行） | 5、6、8A（已合并） | 只加成员；后合者 `schemas:gen` |
 | `hub/src/ledger/{schema,apply,store}.ts` | 4 | 5、6 | 新表与索引用"打开时建"，与第 4 步补列清单同一做法 |
 | `hub/src/reports/daily.ts`、`core/src/reports/daily.ts` | 5 | 8A（已合并） | 在 `prepare` 里加读取、在 `compose` 里加构造，同一次 `appendMany` |
 | `core/src/inbox/schema.ts`（来源枚举加 `outcome`）、`hub/src/inbox/{actions,reactor}.ts` | 5 | 6 | 只加成员 |
@@ -57,12 +57,12 @@
 
 ```ts
 // core/src/outcomes/rows.ts —— 第 1 节先单独提交，第 2 节从这里开分支
-export interface SourceIdentity { id: string; workspace: string; origin: 'internal' | 'external' }
+export type SourceIdentity = SourceSnapshot  // core/src/sources/schema.ts
 export type MeasureField = 'value' | `fields.${string}`
 export interface MeasureRow {
   row: number
   received_at: number
-  observed_at: number | null      // 推送方给了观测时间才有；存下来与收到时间相同的记为 null
+  observed_at: number | null      // 显式传入即保留（包括恰等于收到时间），未传为 null
   writer: SampleWriterKind
   manual: boolean
   subject: string | null
@@ -91,6 +91,7 @@ export function measureSourceProblem(decisionWorkspace: string, source: DataSour
 export type SourceRead = { kind: 'ok'; source: DataSource } | { kind: 'missing' } | { kind: 'invalid' }
 export type UnfixableReason = 'source_missing' | 'source_invalid' | 'source_other_workspace' | 'source_external'
   | 'no_interval' | 'field_unsupported' | 'samples_unreachable' | 'window_started' | 'too_many'
+// DecisionWithMeasure 至少包含项目、决策标识、标题、提交号、度量、判定日和完整任务引用，供 fixed 快照使用。
 export interface FixContext {
   today: string; nextBatchDate: string; timezone: string
   pendingTotal: number; decisionHasPending: boolean; judgedDigests: ReadonlySet<string>
@@ -106,11 +107,12 @@ export function fixability(decision: DecisionWithMeasure, source: SourceRead, ct
 export type DayReason = 'timezone_changed' | 'source_missing' | 'source_changed' | 'not_covered' | 'no_samples' | 'gap'
 export type SampleClass = 'ok' | 'bad' | 'unknown' | 'excluded'
 export function classifySample(fixed: OutcomeFixed, row: MeasureRow): SampleClass
-export function widenRange(dayStart: number, dayEnd: number, intervalMs: number, now: number): { from: number; to: number }
+export function widenRange(dayStart: number, dayEnd: number, intervalMs: number, now: number): { from: number; to: number }  // 计算未取整的放宽区间。推送读库左界另向前取整到当地日初。
 export interface DayInput {
   fixed: OutcomeFixed; date: string; dayStart: number; dayEnd: number; now: number; timezone: string
   source: SourceRead; read: MeasureRead            // read 按 widenRange 的范围取
   runsBetween: (everyMinutes: number, from: number, to: number) => number
+  localDate: (receivedAt: number) => string  // 放宽范围可能跨多个当地日，按收到日去重
 }
 export interface DayTally {
   complete: boolean; reasons: DayReason[]; counted: number; bad: number; unknown: number
@@ -148,24 +150,24 @@ measureRows(identity: SourceIdentity, from: number, to: number, now: number, fie
 
 ## 1. 定死数据结构（难，现在开）
 
-只写类型、模式、纯函数与夹具，不改已有文件、不注册模式、不接中枢、不写账本。先单独提交 1.0，第 2 节从这个提交开分支。
+只写类型、模式、纯函数与夹具，仅 1.0 在 core/src/index.ts 加类型导出、不注册模式、不接中枢、不写账本。先单独提交 1.0，第 2 节从这个提交开分支。
 
-- [ ] 1.0 `core/src/outcomes/rows.ts`：`SourceIdentity`、`MeasureField`、`MeasureRow`、`MeasureRead`（签名见上）。第 1、2 节共用，之后不改形状。
+- [ ] 1.0 `core/src/outcomes/rows.ts`：`SourceIdentity`、`MeasureField`、`MeasureRow`、`MeasureRead`（签名见上）。第 1、2 节共用，之后不改形状。 在 core/src/index.ts 用 export type 导出这四种类型，让 hub 能从 @raindown/core 导入；第 5 节接线前一并导出所需运行时函数。
 - [ ] 1.1 `core/src/outcomes/measure.ts`：design D1 的 `measure` 严格模式（未知键拒绝；`threshold` 与 `metric` 的搭配；`baseline`、`target` 必填、0–100 最多两位小数，按十进制小数位转万分整数，0.29 → 29）；`judge_on` 与 `decided_on` 的比较；度量摘要（度量加判定日的规范 JSON 的 sha256，键排序、数字规范化）；观察期计算；`earliestJudgeOn`（下一批日期 + 1 + 观察天数）；`VERDICT_REJECT_MESSAGE`。验证：每个字段的边界（0/100/100.01、两位/三位小数、1/90/91 天、1/1000000/1000001）；`fail_rate` 写了 `threshold` 被拒；同一度量键顺序打乱摘要相同、目标 2 与 2.0 摘要相同；`targetBasisPoints(0.29) === 29`；错误说明不回显值（夹具值含标记串）。
 - [ ] 1.2 `core/src/outcomes/source-check.ts` 与 `fixability.ts`：`measureSourceProblem` 写入时与定下时共用（数据源不存在返回 `null`，由调用方决定放行或报 `source_missing`）。`fixability` 按 design D3 表返回定下内容、`skip`（已有在测，或同一写法有过到期判定；只有截断判定的不挡）或原因码；`window_started` 带最早可行的判定日；`samples_unreachable` 用调用方传入的 `maxPlannedRuns`；任务引用超过 20 个时只留前 20 个并记 `tasks_truncated`。验证：每个原因一个只触发它的样例与一个合法对照；观察期第一天等于 `today` 时 `window_started`、晚一天时可定下；第 20 项可定、第 21 项 `too_many`；`maxPlannedRuns` 等于 `min_samples` 时可定、少 1 时 `samples_unreachable`；探测写了 `subject` 或 `fields.<键>` 报 `field_unsupported`；推送 `expect_every_minutes: 1440` 可定。纽约时区 2026-03-08 / 2026-11-01 每 5、15、60、120、1440 分钟的 `plannedRuns` 分别是 276/288、92/96、23/24、12/12、1/1——这组数在第 5 节接线测试里核对，纯函数只吃传入值。
-- [ ] 1.3 `core/src/outcomes/tally.ts`：`classifySample`（探测只认计划探测；推送只认接入密钥与本人；对象过滤；`unknown` 一律不算数；`number` 为 null 的不算数）；`widenRange`（向两边各放宽 2.5 倍间隔，后端不超过 `now`）；`tallyDay` 按 design D4：先判 `timezone_changed`（成立就只记这一条），再 `source_missing`、`source_changed`、`not_covered`（`covered_after` 不早于 `dayStart`）、`no_samples`，最后在放宽的范围里对算数的采样找空档（同一收到日内按（对象，观测时间）去重、`observed_at` 为 null 的不去重；间隔取两端 `every_minutes` 较长者或定下时的推送间隔；探测要求其间 `runsBetween` ≥ 3；没有更早的算数采样时空档起点取放宽范围起点与 `covered_after` 中较晚者，没有更晚的时终点取放宽范围终点），裁到这一天，空档最多列 5 段，原因照实记。`INTERRUPT_FACTOR` 引用 `core/src/sources/status.ts`，越线比较引用 `core/src/automation/checks.ts`，不复制常量，不让 core 依赖 hub。验证：`decision-outcomes`"计数口径""每天记下计数""数据从什么时刻起是全的"的每个 Scenario 一例；无前序且中午才有第一条；手动探测填空；角色先到与本人同键；带数值的 `unknown`；23:50 正常、23:55 与 00:00 没测成、00:05 正常 → 两天各一段；前一天 23:00 后停到 00:10 → 这一天也有空档（只从 0 点算会漏掉，留作回归用例）；保留 2 天、每天 07:00 推一次、前一天那条已到期 → 完整；夏令时拨快与拨慢两天（`TZ=America/New_York`，固定日期，23 与 25 小时都完整）；没给观测时间的 100 条算 100 条；时区变了只记一条原因。
-- [ ] 1.4 `core/src/outcomes/judge.ts`、`cut.ts`、`view.ts`：`judgeOutcome`（缺天列 `not_tallied`、条数不够写有多少要多少、整数比较）、`cutOutcome`、`checkJudgement`（没有截断原因时判定日期不早于判定日、结论与缺什么按计数重算一致；有截断原因时判定日期早于判定日、结论证据不足）、`cutReason`（读不到与格式不合法返回 `null`；不在了、换了类型或项目 → `decision_removed`；不再 approved → `decision_withdrawn`；摘要不同或删了度量 → `measure_changed`）、`outcomeView`（合计、比例万分数（零分母为 null）、是否补判、已记天数，网页、命令行、日报共用）。验证：目标 2、至少 100：100/1 达标、100/2 达标、100/3 未达标、20/0 证据不足；观察 3 天其中一天不完整 → 证据不足且只列那一天；合计 99 → 证据不足；`checkJudgement` 对改过结论或缺什么的判定返回不一致（正向对照：原样通过）；带截断原因却给了达标、判定日期已到却带截断原因都不一致；`cutReason` 每种输入一例，只改正文、标题、`sources` 不截断。
-- [ ] 1.5 `core/src/outcomes/words.ts`：度量一句话、结论一句话、六个每天原因与 `not_tallied`、九个不能定下原因、三个截断原因的说法与改法、"下次判定"与"定下口径"的实际时间；全部写给不懂技术的人，不出现原因码与英文键。验证：遍历每个原因枚举都有说法（漏一个测试失败并写明在哪补）；design D8 里的示例句由这里生成后逐字比对；角色用的固定模板里没有标题以外的配置名。
+- [ ] 1.3 `core/src/outcomes/tally.ts`：`classifySample`（先排除手动、写入者和对象不符，再由 tallyDay 去重；unknown 单独记；fail_rate 只按 ok/fail，允许 number 为 null；只有 over_threshold 要求 number 非空，用这个已取出的数按 value 比较，不再取 fields）；`widenRange`（向两边各放宽 2.5 倍间隔，后端不超过 `now`）；`tallyDay` 按 design D4：先判 `timezone_changed`（成立就只记这一条），再 `source_missing`、`source_changed`、`not_covered`（`covered_after` 不早于 `dayStart`）、`no_samples`，最后在放宽的范围里对算数的采样找空档（同一收到日内按（对象，观测时间）去重、`observed_at` 为 null 的不去重；间隔取两端 `every_minutes` 较长者或定下时的推送间隔；探测要求其间 `runsBetween` ≥ 3；没有更早的算数采样时空档起点取放宽范围起点与 `covered_after` 中较晚者，没有更晚的时终点取放宽范围终点），裁到这一天，空档最多列 5 段，原因照实记。`INTERRUPT_FACTOR` 引用 `core/src/sources/status.ts`，越线比较引用 `core/src/automation/checks.ts`，不复制常量，不让 core 依赖 hub。验证：`decision-outcomes`"计数口径""每天记下计数""数据从什么时刻起是全的"的每个 Scenario 一例；无前序且中午才有第一条；手动探测填空；角色先到与本人同键；带数值的 `unknown`；23:50 正常、23:55 与 00:00 没测成、00:05 正常 → 两天各一段；前一天 23:00 后停到 00:10 → 这一天也有空档（只从 0 点算会漏掉，留作回归用例）；保留 2 天、每天 07:00 推一次、前一天那条已到期 → 完整；夏令时拨快与拨慢两天（`TZ=America/New_York`，固定日期，23 与 25 小时都完整）；没给观测时间的 100 条算 100 条；时区变了只记一条原因。 放宽只为找端点，计数、坏数、没测成和采样口径检查均限当天。先按写入者、对象、手动过滤，再按收到日去重，最后判算数。推送的左界向前取整到所在当地日零点后读取，按整日去重后再截回原放宽范围；否则前一天范围外的首条会让范围内的重试看似新数据。若前日首条可能已被删（覆盖起点落在该日），该日的显式时间推送不能单独证明空档已填。探测读取前无法知道两端间隔，按允许的最大探测间隔放宽，找到最近的有效端点后仍用两端实际间隔较长者判，只有一端用这一端。没有有效端点时记 no_samples，不猜探测间隔。只记录与当天有正长度交集的空档。 验前日 20:00 首条、23:59 重试，次日 01:00 才到首条，间隔 60 分钟，次日仍有空档。
+- [ ] 1.4 `core/src/outcomes/judge.ts`、`cut.ts`、`view.ts`：`judgeOutcome`（缺天列 `not_tallied`、条数不够写有多少要多少、整数比较）、`cutOutcome`、`checkJudgement`（没有截断原因时判定日期不早于判定日、结论与缺什么按计数重算一致；有截断原因时判定日期早于判定日、结论证据不足）、`cutReason`（读不到与格式不合法返回 `null`；不在了、换了类型或项目 → `decision_removed`；不再 approved → `decision_withdrawn`；摘要不同或删了度量 → `measure_changed`）、`outcomeView`（合计、比例万分数（零分母为 null）、是否补判、已记天数，网页、命令行、日报共用）。验证：目标 2、至少 100：100/1 达标、100/2 达标、100/3 未达标、20/0 证据不足；观察 3 天其中一天不完整 → 证据不足且只列那一天；合计 99 → 证据不足；同时缺日和不足时两项均列，截断不附缺项；`checkJudgement` 对改过结论或缺什么的判定返回不一致（正向对照：原样通过）；带截断原因却给了达标、判定日期已到却带截断原因都不一致；`cutReason` 每种输入一例，只改正文、标题、`sources` 不截断。
+- [ ] 1.5 `core/src/outcomes/words.ts`：度量一句话、结论一句话、六个每天原因与 `not_tallied`、九个不能定下原因、三个截断原因的说法与改法、"下次判定"与"定下口径"的实际时间；全部写给不懂技术的人，不出现原因码与英文键。验证：遍历每个原因枚举都有说法（漏一个测试失败并写明在哪补）；design D8 里的示例句由这里生成后逐字比对；角色用的固定模板里没有旧标题或配置名。
 - [ ] 1.6 `core/src/ledger/outcome-events.ts`：三种事件载荷模式与合法、反例夹具（含每种字段越界）。`outcome.tallied` 只有编号、日期、是否完整、原因、算数、坏、没测成、空档（≤5）；`outcome.judged` 只有编号、结论、缺什么（逐天日期与原因、可选的"有多少、要多少"）、可选截断原因、判定日期——比例、合计、补判、应有次数都不进载荷。正例允许固定配置 `measure.threshold.value` 与判据摘要；反例在三种事件里注入样本的 `value`、`fields`、`text` 均拒绝。
 
-**完成标准**：上面每个模块有纯函数测试；不改已有文件；没有新挂载的路由；`schemas/` 没有变化。
+**完成标准**：上面每个模块有纯函数测试；仅 core/src/index.ts 加类型导出；没有新挂载的路由；`schemas/` 没有变化。
 
 ## 2. 采样记判据与读函数（易，现在开，从第 1 节的 1.0 提交开分支，第 1 节之后合并）
 
 - [ ] 2.1 `hub/src/probe/service.ts`：`ProbeSampleDetail` 加 `criteria`（出发与返回核对用的同一个判据摘要），计划探测与手动探测都写。验证：`address-probe`"采样记下探测判据"——改地址前后两条采样 `criteria` 不同；只改间隔相同（正向对照：两条都有 `criteria` 键）；取证不写采样（原测试照过）。
 - [ ] 2.2 `hub/src/data/facts.ts`：`probeFacts` 沿用现有白名单，只补回归测试，返回里不带 `criteria`（角色经 `data_query` 看不到）。验证：角色与本人查探测数据源的返回里都没有 `criteria` 键；正向对照：直接读采样库那条记录有。
-- [ ] 2.3 `hub/src/data/observations.ts` 覆盖起点：采样库加表 `coverage(source, workspace, origin, covered_after, last_received_at)`（打开时建），只增不减。到期清除与超量删除在同一个事务里按身份取被删行最大的收到时间推进 `covered_after`；某个身份第一次写入时插入这一行、`covered_after` 取此刻；写入时收到时间比 `last_received_at` 早一分钟以上，`covered_after` 推到原来的 `last_received_at`；`last_received_at` 取最大值。验证：保留 2 天、每天 07:00 推一次，次日 08:30 读到的 `covered_after` 是前一天 07:00、早于这一天 0 点；每小时 5 条、第一小时后保留从 2 改 90，第三天 01:00 读到的 `covered_after` 落在第一天第一小时（不论那 5 条已物理删除还是只是到期）；超量写入后等于被删最后一条的收到时间；升级（旧库没有这张表）后第一次写入时刻；换库后从新库第一次写入算；D+1 00:05 写入后拨回 D 23:55 再写 → `covered_after` 为 D+1 00:05；正向对照：没删过、没回拨时 `covered_after` 等于第一次写入时刻；写入的耗时测试照过；表里没有采样原文。
-- [ ] 2.4 `hub/src/data/observations.ts` 读函数：`measureRows(identity, from, to, now, field)` 返回 `[from, to)` 里未到期的行（`MeasureRow`，不带 `text`；`number` 按 `field` 取有限数；`observed_at` 与收到时间相同时为 null；探测行带 `manual`、`every_minutes`、`criteria`）和读取时的 `covered_after`（与"已到期未删行里最大的收到时间"取大的；这一行不存在时取 `now`）。验证：边界时刻（正好 `from` 的属于、正好 `to` 的不属于）；到期未删的行不返回但推进 `covered_after`；不同身份互不影响；返回里没有 `text` 与整个 `fields`。
+- [ ] 2.3 `hub/src/data/observations.ts` 覆盖起点：采样库加表 `coverage(source, workspace, origin, covered_after, last_received_at)`（打开时建），只增不减。到期清除与超量删除在同一个事务里按身份取被删行最大的收到时间推进 `covered_after`；某个身份第一次写入时插入这一行、`covered_after` 取此刻；写入时收到时间比 `last_received_at` 早一分钟以上，`covered_after` 推到原来的 `last_received_at`；`last_received_at` 取最大值。验证：保留 2 天、每天 07:00 推一次，次日 08:30 读到的 `covered_after` 是前一天 07:00、早于这一天 0 点；每小时 5 条、第一小时后保留从 2 改 90，第三天 01:00 读到的 `covered_after` 落在第一天第一小时（不论那 5 条已物理删除还是只是到期）；超量写入后等于被删最后一条的收到时间；升级（旧库没有这张表）后第一次写入时刻；换库后从新库第一次写入算；D+1 00:05 写入后拨回 D 23:55 再写 → `covered_after` 为 D+1 00:05；正向对照：没删过、没回拨时 `covered_after` 等于第一次写入时刻；写入的耗时测试照过；表里没有采样原文。 初始化覆盖行与首次写入或清除同事务。升级后先清除再写入、同身份多条乱序删除取最大时间也要验。
+- [ ] 2.4 `hub/src/data/observations.ts` 读函数：`measureRows(identity, from, to, now, field)` 返回 `[from, to)` 里未到期的行（`MeasureRow`，不带 `text`；`number` 按 `field` 取有限数；只有未显式传入时 observed_at 为 null；写入时在 samples 加 observed_explicit 位，按请求是否提供 observed_at 写入，不能由两个时间戳是否相等推断。旧库打开时幂等补列；旧行只能以两时刻不等推断显式，升级前行不作观察日计数。原有查询仍返回原来的时间戳。；探测行带 `manual`、`every_minutes`、`criteria`）和读取时的 `covered_after`（与"已到期未删行里最大的收到时间"取大的；这一行不存在时取 `now`）。验证：边界时刻（正好 `from` 的属于、正好 `to` 的不属于）；到期未删的行不返回但推进 `covered_after`；不同身份互不影响；返回里没有 `text` 与整个 `fields`。 显式时间等于收到时间再重试只算一条；同批省略时间 100 条均保留。
 
 **完成标准**：现有探测、查数据、日报测试全过；没有改动任何对外返回的模式（`schemas:check` 无变化）。
 
@@ -180,18 +182,18 @@ measureRows(identity: SourceIdentity, from: number, to: number, now: number, fie
 
 ## 4. 账本接线（难，等 1 与第 5 步第 5、6 节）
 
-- [ ] 4.1 `core/src/ledger/events.ts`：三种事件并进 `eventPayloads`，作用域 workspace、写入者只许中枢；`bun run schemas:gen`。
+- [ ] 4.1 `core/src/ledger/events.ts`：三种事件并进 `eventPayloads`，作用域 workspace、写入者只许中枢；`bun run schemas:gen`。 本节一并接入 core/src/ledger/observation-events.ts 的日报 outcomes 可选模式，4.3 才能测试正反两种配对；5.2 负责实际生成。
 - [ ] 4.2 `hub/src/ledger/schema.ts`：投影表 `outcomes`（design D7 的列）、`(workspace, decision) WHERE state='pending'` 部分唯一索引、`(workspace, state, judge_on)` 索引、`events` 上 `outcome.tallied` 的（编号，日期）部分唯一索引；打开旧账本时建。
-- [ ] 4.3 `hub/src/ledger/apply.ts`、`store.ts`：写入收口按 design D7 表校验（用 1.4 的 `checkJudgement`），重放只验结构；投影由事件重建；读函数 `outcomeById`、`outcomesByWorkspace`、`pendingOutcomes`、`talliesOf(record)`、`fixedDigests(workspace, decision)`。验证：`decision-outcomes`"成效的账本事件"四个 Scenario；同一决策第二份在测被拒；同一写法只有截断判定时可再定下、有到期判定时被拒；计数日期在观察期外或这一天未结束被拒；重建投影前后逐行相同（先断言非空）；旧账本（没有这张表）打开后照常重放。 另验作用域与固定项目不同、坏数超过总数、同批重复、日报成效行与本批判定不一一对应、在测第 21 份，都整批回滚；判定载荷里出现比例或合计字段被模式拒绝。
+- [ ] 4.3 `hub/src/ledger/apply.ts`、`store.ts`：写入收口按 design D7 表校验（用 1.4 的 `checkJudgement`），重放只验结构；投影由事件重建；读函数 `outcomeById`、`outcomesByWorkspace`、`pendingOutcomes`、`talliesOf(record)`、`fixedDigests(workspace, decision)`。验证：`decision-outcomes`"成效的账本事件"四个 Scenario；同一决策第二份在测被拒；同一写法只有截断判定时可再定下、有到期判定时被拒；计数日期在观察期外或这一天未结束被拒；重建投影前后逐行相同（先断言非空）；旧账本（没有这张表）打开后照常重放。 另验作用域与固定项目不同、坏数超过总数、同批重复、日报成效行与本批判定不一一对应、在测第 21 份，都整批回滚；判定载荷里出现比例或合计字段被模式拒绝。 另验伪造判定日期、日报同编号但结论相反、截断夹带缺日，均整批回滚。
 
 **完成标准**：收口的每条拒绝各有一例与一个正向对照；账本里找不到 `value`、`fields`、`text` 的标记串（夹具故意把它们放进计数的输入）。
 
 ## 5. 日报那一批里定下、补记、判定（难，等 2、3、4）
 
-- [ ] 5.1 `hub/src/reports/daily.ts` 的 `prepare`：整批开始时取一次实际时间，算出 `today`（D3），这一批都用它；读 `brain` 当前提交（`readPatrolTree`，与巡检同一快照，按提交号缓存），读各数据源文件；对在测度量按观察期里已结束、未记的每一天，用 `widenRange` 放宽后调 `measureRows`，日界与 `runsBetween` 用 `hub/src/inbox/cadence.ts` 和日报的 `plannedRuns`；探测类定下前按逐天 `plannedRuns` 求出 `maxPlannedRuns`；采样文件没打开时跳过计数；读 `brain` 失败时记下"读不到"（不截断、不定下、不关 `ocx` 条目）。`compose`（同步）：用 1.2–1.4 构造事件与收件箱条目，和日报一起进同一次 `appendMany`。顺序（design D6）：每份在测的先补记；观察期已全部结束的到期判定；没结束的按 `cutReason` 截断；最后按 D3 定下新写法（观察期最早从明天开始）。"没能生效"条目按决策标识排序、每批最多新开 20 条；单条条目载荷坏了或放不下，跳过那一条并写日志，不让整批失败。 用 22 日摘要补发时实际已到 23 日凌晨、23 日到期的夹具验照旧口径判；核对日报行与判定一一对应，漏行或多行回滚。今日预览不写成效。
-- [ ] 5.2 日报：`core/src/reports/daily.ts` 的载荷加可选 `outcomes`（这一批判出的每份一行，含截断），`core/src/ledger/observation-events.ts` 的 `report.daily` 模式同步（可选字段，旧日报照常重放）；日报的"要看一眼"理由清单不变；有事的日子收件箱条目正文带这几行。验证：`daily-report`"日报列出当天的成效判定"两个 Scenario；达标那天日报不进收件箱（正向对照：同一天另有一张失败任务时进，正文带成效一行）。 验 20 个最长标题和长原因列表，收件箱截短仍可打开完整日报。
-- [ ] 5.3 收件箱（每批最多新开 20 条 `ocx`，读失败不关）：`core/src/inbox/schema.ts` 来源枚举加 `outcome`；未达标、到期证据不足条目 `oc.<编号>`，截断不发，不能定下条目 `ocx.<项目、决策标识和写法摘要的规范元组哈希前 12 位>`；`ocx` 条目在定下或写法变了时关闭（原因 `resolved`）；达标不发；默认级别 Decide。
-- [ ] 5.4 验证（中枢级测试，假时钟、临时目录）：`decision-outcomes`"定下口径""观察期里改口径就截断""每天记下计数""到期判定"全部 Scenario；`inbox`"成效条目"四个 Scenario；`decision-outcomes`"没能生效的提醒有上限"两个 Scenario；纽约时区 2026-03-08 / 2026-11-01 每 5、15、60、120、1440 分钟的 `plannedRuns` 实算为 276/288、92/96、23/24、12/12、1/1，与 `hub/test/daily-report-hub.test.ts` 的真实调度对照一致；批准后下一批定下、观察期从再下一天开始；观察期里改目标 → 原记录截断且没有 oc.，新写法同一批定下或报 window_started 并发一条 ocx.；观察期结束后才改 → 照判；`brain` 目录临时改成不是仓库的一天 → 不截断，恢复后照旧在测；停机 3 天后补判、页面显示补判（由日期推出）；22 日那次补发到 23 日 07:00 才跑、23 日到期 → 照常判；判定那一批写入失败（注入失败）后日报、计数、判定都不在、重启后即使同日未补发，下次新日报后也只有一条判定；同一天重复触发 `fireOnce` 只写一次；时钟回拨后不重判。
+- [ ] 5.1 `hub/src/reports/daily.ts` 的 `prepare`：整批开始时取一次实际时间，算出 `today`（D3），这一批都用它；读 `brain` 当前提交（`readPatrolTree`，与巡检同一快照，按提交号缓存），读各数据源文件；对在测度量按观察期里已结束、未记的每一天，用 `widenRange` 放宽后调 `measureRows`，日界与 `runsBetween` 用 `hub/src/inbox/cadence.ts` 和日报的 `plannedRuns`；探测类定下前按逐天 `plannedRuns` 求出 `maxPlannedRuns`；采样文件没打开时跳过计数；读 `brain` 失败时记下"读不到"（不截断、不定下、不关 `ocx` 条目）。`compose`（同步）：用 1.2–1.4 构造事件与收件箱条目，和日报一起进同一次 `appendMany`。顺序（design D6）：每份在测的先补记；观察期已全部结束的到期判定；没结束的按 `cutReason` 截断；最后按 D3 定下新写法（观察期最早从明天开始）。"没能生效"条目按决策标识排序、每批最多新开 20 条；单条条目载荷坏了或放不下，跳过那一条并写日志，不让整批失败。 用 22 日摘要补发时实际已到 23 日凌晨、23 日到期的夹具验照旧口径判；核对日报行与判定一一对应，漏行或多行回滚。今日预览不写成效。 传入当地日期函数；探测按最大合法间隔放宽，推送从放宽左界所在日零点读，按 D4 去重再裁剪。
+- [ ] 5.2 日报：`core/src/reports/daily.ts` 的载荷加可选 `outcomes`（这一批判出的每份一行，含截断），`core/src/ledger/observation-events.ts` 的 `report.daily` 模式沿用 4.1（可选字段，旧日报照常重放）；日报的"要看一眼"理由清单不变；有事的日子收件箱条目正文带这几行。验证：`daily-report`"日报列出当天的成效判定"两个 Scenario；达标那天日报不进收件箱（正向对照：同一天另有一张失败任务时进，正文带成效一行）。 验 20 个最长标题和长原因列表，收件箱截短仍可打开完整日报。
+- [ ] 5.3 收件箱（每批最多新开 20 条 `ocx`，读失败不关）：`core/src/inbox/schema.ts` 来源枚举加 `outcome`；未达标、到期证据不足条目 `oc.<编号>`，截断不发，不能定下条目 `ocx.<项目、决策标识和写法摘要的规范元组哈希前 12 位>`；`ocx` 条目在定下或写法变了时关闭（原因 `resolved`）；达标不发；默认级别 Decide。 先排除已发编号再取 20 条；扫描确认删除、撤回或去掉度量也关闭，解析失败不关。
+- [ ] 5.4 验证（中枢级测试，假时钟、临时目录）：`decision-outcomes`"定下口径""观察期里改口径就截断""每天记下计数""到期判定"全部 Scenario；`inbox`"成效条目"四个 Scenario；`decision-outcomes`"没能生效的提醒有上限"两个 Scenario；纽约时区 2026-03-08 / 2026-11-01 每 5、15、60、120、1440 分钟的 `plannedRuns` 实算为 276/288、92/96、23/24、12/12、1/1，其中每 5 分钟长日另有 `hub/test/daily-report-hub.test.ts` 的真实调度对照；批准后下一批定下、观察期从再下一天开始；观察期里改目标 → 原记录截断且没有 oc.，新写法同一批定下或报 window_started 并发一条 ocx.；观察期结束后才改 → 照判；`brain` 目录临时改成不是仓库的一天 → 不截断，恢复后照旧在测；停机 3 天后补判、页面显示补判（由日期推出）；22 日那次补发到 23 日 07:00 才跑、23 日到期 → 照常判；判定那一批写入失败（注入失败）后日报、计数、判定都不在、重启后即使同日未补发，下次新日报后也只有一条判定；同一天重复触发 `fireOnce` 只写一次；时钟回拨后不重判。
 - [ ] 5.5 3.4 的中间版本断言反转。
 
 **完成标准**：判定不调用模型（假 `claude`、`codex` 程序计数为 0）；日报原有测试全过，没有成效时日报载荷与之前逐字节相同。
@@ -229,9 +231,9 @@ measureRows(identity: SourceIdentity, from: number, to: number, now: number, fie
 
 - [ ] 9.1 交付合格但未达标（一路追到成效）：靶子连续 503 → 自动开分诊任务（第 4 步 `observations-e2e-fault` 的做法）；分诊角色提建议、本人批准出修复任务；本人先写带修复任务引用的已批准决策（暂不设度量，供 9.2 读）；修复任务按 `demo-fix` 约定交结果单、中枢取证通过、本人签收（第 4 步 `observations-e2e-evidence` 的做法）；本人为原决策补度量（`sources` 含修复任务，`fail_rate`，基线 5，目标 2，观察 1 天，至少 100）；先让站点恢复，确认下一批日报已定下且覆盖观察日从零点起的计划探测；观察日靶子每 5 分钟一次、普通日 288 次中分散失败 6 次（6/288 > 2%，避开连续故障触发）；到期判未达标、收件箱有 `oc.` 条目、日报"成效"一节有这一行。再从分诊任务页 HTML 取链接逐跳走到成效页与决策条目页（`task-board-web`"从故障一路点到成效"）。
 - [ ] 9.2 换工具接手：9.1 的修复任务先由工具 A 的会话领取、交第一版被本人退回；关掉 A；工具 B 用同一角色凭据继续原有效领取（核对领取编号未换），读到退回理由与决策，交第二版被签收；判定之后工具 B 的会话 `kb_get` 这条决策，读到"未达标"和那句人话（正向对照：判定前读到的是"在测"）。换手机制本身引用 `packages/cli/test/roles-e2e.test.ts` 的"关掉的工具…接着交"与"旧工具还在动"两例，这里只验在成效链条里能接上。
-- [ ] 9.3 三组数据三种结论：三个数据源同一观察日——探测每 5 分钟（288 次）失败 2 次 → 达标（等于目标的边界由 1.4 的纯函数测试覆盖）；推送 100 条（观测时间各不相同、全天均匀到达）坏 3 条 → 未达标；推送只到 20 条（`expect_every_minutes: 60`，全天均匀推，每天完整）→ 证据不足（"只有 20 次，至少要 100 次"）。探测每 15 分钟、至少 100 次的度量在定下时就被拒（`samples_unreachable`，收件箱一条）。另一个库：观察日中途改探测地址 → 证据不足（口径改过）；观察 3 天的度量在第 2 天把目标改松 → 第二天早上截断为证据不足、旧记录 0 条 oc.、新写法未改判定日恰好 1 条 ocx.；观察日 14:00–16:00 停中枢 → 证据不足（列出空档）且**不是**未达标。
+- [ ] 9.3 三组数据三种结论：三个数据源均在观察日前已有写入，跨日保持正常频率（含观察日前后各一段，避免边缘空档），同一观察日——探测每 5 分钟（288 次）失败 2 次 → 达标（等于目标的边界由 1.4 的纯函数测试覆盖）；推送 100 条（观测时间各不相同、全天均匀到达）坏 3 条 → 未达标；推送只到 20 条（`expect_every_minutes: 60`，全天均匀推，每天完整）→ 证据不足（"只有 20 次，至少要 100 次"）。探测每 15 分钟、至少 100 次的度量在定下时就被拒（`samples_unreachable`，收件箱一条）。另一个库：观察日中途改探测地址 → 证据不足（口径改过）；观察 3 天的度量在第 2 天把目标改松 → 第二天早上截断为证据不足、旧记录 0 条 oc.、新写法未改判定日恰好 1 条 ocx.；观察日 14:00–16:00 停中枢 → 证据不足（列出空档）且**不是**未达标。
 - [ ] 9.4 恢复备份后已撤权限不复活：签发角色凭据、让它领一张任务；做一份账本备份；撤销凭据、从角色文件拿掉 `task_create` 和 `ws/demo`；停中枢、把备份放回 `state/ledger-v2.db`、启动。断言：旧凭据 401；新签的凭据建任务 403；`ws/demo` 的任务对它与不存在相同；备份里它持有的那张领取上的上报、交结果单被拒。正向对照：恢复前用旧凭据确实能领任务。 用真实在线备份并核对备份含有效领取；恢复时不回滚登记表与配置，保留另一可见项目，另用新凭据在该项目验建任务被拒，单独去掉领取资格但保留可见性验持有动作，排除过期、凭据失效与不可见造成的假通过。
-- [ ] 9.5 动作不重做：9.1 判定与条目生成之后做一份备份；放回同一份备份重启两次：判定、日报、`oc.` 条目、分诊任务、修复任务各仍只有一份；同一结果单重复提交返回同一回执（引用 `delivery-tasks` 已有的重复提交测试的做法）。正向对照：第一次启动确实补发过一次日报（事件序号增加且日期相同时不写）。另一组：观察 3 天的度量记下第 1 天后做一份备份；停中枢、删掉采样文件、放回备份、启动：第 1 天的计数仍在且不重算，丢了采样的那一天记 `not_covered`，之后的天正常补记，到期证据不足、只列那一天；同样的备份在采样文件还在时放回 → 所有天完整、到期正常判（`hub-daemon`"观察到一半时恢复""只放回账本"）。 比对备份前后业务编号与事件，重交保持原身份、领取、提交键及内容；补发正例用另一日期。第二组第 2 天中午换库，完整采满第 3 天；保留采样的对照组停机短于空档阈值。
+- [ ] 9.5 动作不重做：9.1 判定与条目生成之后做一份备份；放回同一份备份重启两次：判定、日报、`oc.` 条目、分诊任务、修复任务各仍只有一份；同一结果单重复提交返回同一回执（引用 `delivery-tasks` 已有的重复提交测试的做法）。正向对照：第一次启动确实补发过一次日报（事件序号增加且日期相同时不写）。另一组：观察 3 天的度量记下第 1 天后做一份备份；停中枢、删掉采样文件、放回备份、启动：第 1 天的计数仍在且不重算，丢了采样的那一天记 `not_covered`，之后的天正常补记，到期证据不足、只列那一天；同样的备份在采样文件还在时放回 → 所有天完整、到期正常判（`hub-daemon`"观察到一半时恢复""只放回账本"）。 比对备份前后业务编号与事件，重交保持原身份、领取、提交键及内容；补发正例用另一日期。第二组第 2 天中午换库，当天恢复写入并持续采满第 3 天；保留采样的对照组停机短于空档阈值。
 - [ ] 9.6 整天正常零打扰：一份在测度量下跑满一天 288 次正常探测（第 4 步 `observations-e2e-quiet` 的做法）：0 个新任务、0 次模型调用、0 条收件箱条目、0 次推送；这一天之后的那一批只新增一份日报、一条计数、一条到期判定（定下事件在前一天另算，不断言全账本无新增）；到期判达标，仍 0 条条目，日报"成效"一节有一行达标。正向对照沿用 `scripts/observations-e2e-quiet.test.ts` 已有的那一组。正向对照见"三类问题"。
 - [ ] 9.7 从空仓库交出首个提交能被验收：演示的空仓库 `sandbox-repo`（`git init` 后无提交）；测试扮演的角色在里面提交第一个提交；一份要求填"仓库路径""提交号"、由人确认的交付约定；角色交结果单；本人签收。测试另用 `git rev-list --parents -n 1 HEAD` 核对只有一列且等于结果单提交号，并在角色提交前核对仓库还没有 HEAD，以此确认这个提交号确实是该仓库的第一个提交（中枢本身不核对，已定由本人确认，见 design D11）。
 - [ ] 9.8 时间边界：中枢时区设为 `America/New_York`，观察期跨夏令时切换那一天 → 完整、不报空档；判定日那天 08:30 中枢关着、10:00 启动 → 照常判、不标补判；关到判定日后 3 天 → 补判；判定后把假时钟拨回判定日前一天再前进 → 不重判、已记天不变；另设未记日发生跨午夜写入倒退（D+1 00:05 → D 23:55 → D+1 00:10），D 与 D+1 都记 `not_covered`；保留 2 天、每天 07:00 推一次 → 完整；第一小时后把保留从 2 天改成 90 天、第三天 01:00 补记 → `not_covered`、到期证据不足；升级当天 → `not_covered`。
@@ -244,7 +246,7 @@ measureRows(identity: SourceIdentity, from: number, to: number, now: number, fie
 
 **前置**：`bun install` 完成。只用新建的临时目录，不碰 `~/raindown-home`、`~/flow-home` 和全局配置；不需要模型。全部命令在仓库根目录、同一个 zsh 窗口里按顺序执行。下面的命令由第 8、9 节作者在全新临时目录里实际跑通后定稿（照第 5 步第 11 节的写法：先单独建目录、`readonly` 记下，函数 `dm`、`rd`、`stopall`、`cleanup` 用 `env -i` 与假主目录，只删本次建的目录）。
 
-- [ ] 10.1 A 段（真实时钟）：`dm init` 并启动演示中枢；网页打开 demo 项目页 → 顶部是空状态说明（截图）。在知识页新建一条决策，度量选"失败的比例"、数据源 demo-site、目标 2、观察 1 天、至少 100 次，判定日用预填的最早日期（下一次算日报的日期 + 1 + 观察天数）→ 保存成功，项目页写"<下一次算日报的实际日期与时间> 定下口径"（截图）。再建一条度量选"越过某个数的比例"但不填越线条件 → 表单在该处写明要填什么（截图）。用 `rd kb write` 直接写一条带 `verdict: met` 的决策 → 被拒，说明结论不能写在文件里（贴输出）；再写一条度量指向外部数据源 demo-feed 的 → 被拒，说明只能用这个项目的内部数据源（贴输出）。
+- [ ] 10.1 A 段（真实时钟）：`dm init` 并启动演示中枢；网页打开 demo 项目页 → 顶部是空状态说明（截图）。在知识页新建一条决策，度量选"失败的比例"、数据源 demo-site、基线 5、目标 2、观察 1 天、至少 100 次，判定日用预填的最早日期（下一次算日报的日期 + 1 + 观察天数）→ 保存成功，项目页写"<下一次算日报的实际日期与时间> 定下口径"（截图）。再建一条度量选"越过某个数的比例"但不填越线条件 → 表单在该处写明要填什么（截图）。用 `rd kb write` 直接写一条带 `verdict: met` 的决策 → 被拒，说明结论不能写在文件里（贴输出）；再写一条度量指向外部数据源 demo-feed 的 → 被拒，说明只能用这个项目的内部数据源（贴输出）。
 - [ ] 10.2 用尚未生成对应日报的临时环境，将摘要时间设到当天稍后（若已跨日则重建夹具），等过这个时间，核对项目页与 `rd outcome list` 已定下，且这次扫描早于观察期第一天（表单预填的判定日按下一批实际日期推出）。截断用 10.3 的多日夹具验，同一日期重复调摘要时间不生成第二份日报。
 - [ ] 10.3 B 段（载入端到端留下的数据）：停演示中枢；`RAINDOWN_E2E_KEEP_HOME="$T/e2e" bun test scripts/outcomes-e2e-*.test.ts`；按场景清单逐个启动对应子目录的中枢，逐组停掉再切换。网页 demo 项目页 → 各组最近已判合起来有达标、未达标、证据不足、补判、中途截断各一（截图）；日报页"成效"一节列着当天判出的几行（截图）；点证据不足 → 成效页写明哪一天缺什么（截图）；从分诊任务页开始只点链接走到建议、修复任务、成效页、决策条目页（每一跳截图）；收件箱里有"成效未达标""成效证据不足"，没有达标与旧记录截断的 oc.，新写法无效时另有 ocx.（截图）；任务页约定一节的观察期是新说法（截图）。
 - [ ] 10.4 手机宽度与深色模式下各看一次项目页顶部与成效页（截图）。
