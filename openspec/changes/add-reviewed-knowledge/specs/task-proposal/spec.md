@@ -1,11 +1,15 @@
 ## MODIFIED Requirements
 
 ### Requirement: 接受时记录决策
-提案带决策字段时，接受 SHALL 以 user 身份写入内部知识 `internal/decisions/<日期>-<slug>-<提案标识>.md`：`type: decision`、`status: approved`、`expected_outcome`、`decided_on`（接受当天）、`workspace`、`sources: [task:<任务编号>]`、`verified_on` 为空；提案里的指标与回看日期写进正文。任务合同 `context` MUST 引用该决策。
+提案带决策字段时，提议时 SHALL 把决策路径算成 `internal/decisions/<日期>-<提案标识>.md`（不带标题，保证不超过 64 字符）存进 `task_proposal.created`；`task_proposal.created.decision_path` 的写入收口只接受 `internal/decisions/`，重放新旧两种路径都接受。接受时以 user 身份写入该内部知识：`type: decision`、`status: approved`、`expected_outcome`、`decided_on`（接受当天）、`workspace`、`sources: [task:<任务编号>]`、`verified_on` 为空；提案里的指标与回看日期写进正文。任务合同 `context` MUST 引用该决策。
 
 #### Scenario: 生成决策条目
 - **WHEN** 用户接受带决策字段的提案
-- **THEN** brain 中新增 `internal/decisions/` 下的决策条目并提交，按新格式校验通过，任务合同 `context` 包含其路径
+- **THEN** brain 中新增 `internal/decisions/<日期>-<提案标识>.md` 并提交，按新格式校验通过，任务合同 `context` 包含其路径
+
+#### Scenario: 升级前提出的旧路径提案
+- **WHEN** 升级前提出、存的决策路径在 `decisions/` 下的提案，升级后被接受
+- **THEN** 在建任务之前就返回 `invalid_arguments`（"这份提案是旧格式，请驳回后重提"），账本没有新任务，`brain` 没有新提交；驳回它照常成功
 
 ## REMOVED Requirements
 

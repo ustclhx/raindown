@@ -27,8 +27,12 @@
 ## ADDED Requirements
 
 ### Requirement: 知识写入命令识别
-动作识别 SHALL 把 `raindown kb write`、`raindown kb remove`、`raindown kb research remove` 识别为 `kb.write`，它是不可自动放行的动作，只有显式规则能放行；知识差异的批准与驳回沿用 `suggestion.decide`。`raindown kb search|get|validate` 与 `raindown kb research add` 不产生 `kb.write`（外部调研写入不改变可信内容）。动作 `proposal.decide` 不再存在。
+动作识别 SHALL 把 `raindown kb write`、`raindown kb remove`、`raindown kb research add`、`raindown kb research remove` 识别为 `kb.write`（这些都是本人命令，agent 在托管会话里借用本人身份执行就交给用户），它是不可自动放行的动作，只有显式规则能放行；知识差异的批准与驳回沿用 `suggestion.decide`。`raindown kb search|get|validate` 不产生 `kb.write`。角色写外部调研走 `kb_research` 工具，按能力与范围判，不经这条识别。动作 `proposal.decide` 不再存在。
 
 #### Scenario: agent 冒充本人写规范
 - **WHEN** 一个 agent 在托管会话里执行 `raindown kb write norms/x --file x.md`，策略没有显式放行规则
 - **THEN** 识别为 `kb.write`，交给用户；`scope: * action: * level: auto` 的通配规则也不能放行它
+
+#### Scenario: agent 借本人命令写外部调研
+- **WHEN** 一个 agent 在托管会话里执行 `raindown kb research add --workspace ws/demo …`，策略没有显式放行规则
+- **THEN** 识别为 `kb.write`，交给用户
