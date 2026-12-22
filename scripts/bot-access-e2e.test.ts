@@ -114,6 +114,14 @@ const callMsg = (name: string, args: Json = {}, id: number | string = 1) => ({
   method: 'tools/call',
   params: { name, arguments: args },
 })
+function parseRpc(text: string): Json {
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new Error('中枢没有返回合法的 JSON')
+  }
+}
+
 const toolText = (rpc: Json): string => rpc?.result?.content?.[0]?.text ?? ''
 const toolDoc = (rpc: Json): Json => {
   try {
@@ -224,13 +232,15 @@ async function stopHub() {
 /** 起常驻 bot（换掉之前那个），等就绪那一行，再让接收端把 aa 的通知转给它。 */
 async function startBot(extra: string[]) {
   if (bot) expect(await bot.stop()).toBe(0)
-  const botPort = await freePort()
+
   bot = sb.spawn(
     'bot',
-    [BUN, DEMO, 'bot', 'aa', '--credential-file', cred.aa, '--listen', String(botPort), ...extra],
+    [BUN, DEMO, 'bot', 'aa', '--credential-file', cred.aa, '--listen', '0', ...extra],
     demoEnv(),
   )
-  await bot.line('bot 就绪', (l) => l.startsWith(READY_PREFIX))
+  const ready = await bot.line('bot 就绪', (l) => l.startsWith(READY_PREFIX))
+  const botPort = Number(ready.match(/127\.0\.0\.1:(\d+)/)?.[1])
+  expect(botPort > 0).toBe(true)
   rx.forward('aa', botPort)
 }
 
@@ -320,14 +330,16 @@ describe('bot 接入：不开模型的端到端', () => {
     // 按说明：地址、每次请求带 `Authorization: Bearer <凭据>`，开发包客户端连上并拉工具清单。
     const client = new Client({ name: 'e2e-check', version: '1' })
     client.onerror = () => {}
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL(entry), {
-        requestInit: { headers: { Authorization: `Bearer ${tokenOf(cred.aa)}` } },
-      }),
-    )
     try {
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(entry), {
+          requestInit: { headers: { Authorization: `Bearer ${tokenOf(cred.aa)}` } },
+        }),
+      )
       const names = (await client.listTools()).tools.map((t) => t.name)
       expect(JSON.stringify(names) === JSON.stringify(TOOLS)).toBe(true)
+    } catch {
+      throw new Error('开发包连接或工具清单不符合预期')
     } finally {
       await client.close()
     }
@@ -338,6 +350,8 @@ describe('bot 接入：不开模型的端到端', () => {
     const started = await rd(['role', 'trial', 'start', 'aa'])
     expect(started.code).toBe(0)
     const run = started.json.data.run_id as string
+    // bot 可能在地址回应前交单，等发送完成后再读观察。
+    expect(await finished(started.json.data.main_task_id)).toBe('ok')
     const shown: Json = await waitFor('试单结束', async () => {
       const r = await api('GET', `/v1/roles/aa/trials/${run}`)
       return r.body?.data?.finished ? r.body.data : undefined
@@ -346,7 +360,8 @@ describe('bot 接入：不开模型的端到端', () => {
     expect([
       shown.passed,
       shown.finished.passed,
-      Object.values(shown.steps).every((s: Json) => s.passed === true),
+      Object.keys(shown.steps).length === 4 &&
+        Object.values(shown.steps).every((s: Json) => s.passed === true),
       shown.wake.state,
       shown.wake.lit,
       rx.count('aa') - n0,
@@ -360,7 +375,7 @@ describe('bot 接入：不开模型的端到端', () => {
     const t1 = await newTask('整理一份周报（8.3 指派）', { assignee: 'aa' })
     ids.t1 = t1
     const created = (await ledgerEvents(t1)).find((e) => e.type === 'task.created')
-    expect(planOf(created)?.role).toBe('aa')
+    expect(planOf(created)?.role === 'aa').toBe(true)
     expect(await finished(t1)).toBe('ok')
     const arrival = rx.arrivals('aa')[n0]
     expect([rx.count('aa') - n0, arrival?.formatOk, arrival?.status]).toEqual([1, true, 200])
@@ -368,12 +383,12 @@ describe('bot 接入：不开模型的端到端', () => {
     const events = await ledgerEvents(t1)
     const claims = events.filter((e) => e.type === 'task.claimed')
     const submitted = events.filter((e) => e.type === 'task.submitted')
-    expect([claims.length, claims[0]?.actor, submitted.length, submitted[0]?.actor]).toEqual([
-      1,
-      'role:aa',
-      1,
-      'role:aa',
-    ])
+    expect([
+      claims.length,
+      claims[0]?.actor === 'role:aa',
+      submitted.length,
+      submitted[0]?.actor === 'role:aa',
+    ]).toEqual([1, true, 1, true])
     // 使用者签收。
     const accepted = await rd([
       'task',
@@ -404,14 +419,22 @@ describe('bot 接入：不开模型的端到端', () => {
     expect([
       rx.count('aa') - n1,
       uCreated !== undefined,
-      planOf(uCreated),
+      planOf(uCreated) === null,
       after.some((w) => w.triggers.some((t: Json) => t.task_id === unassigned)),
       uEvents.filter((e) => e.type === 'task.claimed').length,
       (await taskOf(unassigned)).task.status,
-    ]).toEqual([1, true, null, false, 0, 'queued'])
+    ]).toEqual([1, true, true, false, 0, 'queued'])
     // bot 做过的每一遍都没有失败（失败数不是 0 时开头照样是"这一遍做完"，所以读失败数）。
-    const done = passes(bot as Proc)
-    expect([done.length > 0, done.every(([, failed]) => failed === 0)]).toEqual([true, true])
+    // 试单、指派单、对照单各一遍。状态先于 bot 的完成行可见。
+    const p = bot as Proc
+    await waitFor('三遍都结束', () =>
+      p.count((l) => PASS_DONE.test(l) || l.startsWith('这一遍没做成：')) >= 3 ? true : undefined,
+    )
+    expect([
+      passes(p).length,
+      passes(p).every(([, failed]) => failed === 0),
+      p.count((l) => l.startsWith('这一遍没做成：')),
+    ]).toEqual([3, true, 0])
   }, 90_000)
 
   test('8.5 命令方式：临时脚本以 --once 跑 bot，指派的任务被领取交单、脚本恰好跑一次', async () => {
@@ -461,13 +484,13 @@ describe('bot 接入：不开模型的端到端', () => {
     const submitted = events.filter((e) => e.type === 'task.submitted')
     const logLines = readFileSync(log, 'utf8').split('\n')
     expect([
-      claims.map((e) => e.actor),
-      submitted.length,
+      claims.map((e) => e.actor === 'role:cc'),
+      submitted.map((e) => e.actor === 'role:cc'),
       readFileSync(runs, 'utf8')
         .split('\n')
         .filter((l) => l === 'run').length,
       logLines.some((l) => l === '这一遍做完：处理 1 张，失败 0 张'),
-    ]).toEqual([['role:cc'], 1, 1, true])
+    ]).toEqual([[true], [true], 1, true])
     const accepted = await rd([
       'task',
       'accept',
@@ -486,7 +509,10 @@ describe('bot 接入：不开模型的端到端', () => {
       `--wake-url=${rx.url('aa')}`,
       '--wake-auth=secret://bots/demo',
     ])
-    expect([edit.code, edit.json?.data?.wake?.authorization]).toEqual([0, 'secret://bots/demo'])
+    expect([edit.code, edit.json?.data?.wake?.authorization === 'secret://bots/demo']).toEqual([
+      0,
+      true,
+    ])
     await startBot(['--expect-auth-file', secretFile])
     rx.expectAuth('aa', secretValue)
 
@@ -508,11 +534,16 @@ describe('bot 接入：不开模型的端到端', () => {
         (await rd(['role', 'wake', 'aa'])).json?.data?.result === 'http_401' ? true : undefined,
       40_000,
     )
+    // 等旧进程收完换值前成功的试发。错值和恢复正例共用一个新进程。
+    await startBot(['--expect-auth-file', secretFile])
     const n1 = rx.count('aa')
     const bad = await newTask('带鉴权的通知（8.6 错值）', { assignee: 'aa' })
     ids.wrongAuth = bad
     expect(await finished(bad)).toBe('http_401')
     const a1 = rx.arrivals('aa')[n1]
+    const p = bot as Proc
+    await p.line('拒绝错值', (l) => l.startsWith('拒绝了一个通知：鉴权不对'))
+    expect(p.count((l) => l === '收到通知，开始处理')).toBe(0)
     expect([
       rx.count('aa') - n1,
       a1?.formatOk,
@@ -565,7 +596,7 @@ describe('bot 接入：不开模型的端到端', () => {
       const remote = async (method: string, params?: Json): Promise<Json> => {
         const r = await net(token, { jsonrpc: '2.0', id: 1, method, ...(params ? { params } : {}) })
         expect(r.status).toBe(200)
-        return JSON.parse(r.text)
+        return parseRpc(r.text)
       }
       // 清单。
       const lt = (await local('tools/list')).result?.tools
@@ -613,10 +644,10 @@ describe('bot 接入：不开模型的端到端', () => {
         expect([what, toolText(l).length > 0, toolText(n).length > 0]).toEqual([what, true, true])
         expect([
           what,
-          toolText(n) === toolText(l),
+          JSON.stringify(n.result?.content) === JSON.stringify(l.result?.content),
           n.result?.isError === l.result?.isError,
         ]).toEqual([what, true, true])
-        expect([what, pick(toolDoc(n))]).toEqual([what, want])
+        expect([what, pick(toolDoc(n)) === want]).toEqual([what, true])
       }
     } finally {
       await session.stop()
@@ -654,8 +685,8 @@ describe('bot 接入：不开模型的端到端', () => {
       edit.code,
       edit.json?.data?.wake?.pickup_minutes,
       edit.json?.data?.wake?.url === rx.url('aa'),
-      edit.json?.data?.wake?.authorization,
-    ]).toEqual([0, 1, true, 'secret://bots/demo'])
+      edit.json?.data?.wake?.authorization === 'secret://bots/demo',
+    ]).toEqual([0, 1, true, true])
     // 演示目录里没有指给 aa、还在待领的任务（固定时钟的中枢启动时不会有别的任务被判没人来领）。
     const list = await api('GET', `/v1/tasks?workspace=${encodeURIComponent(WS)}&kind=delivery`)
     expect(list.status).toBe(200)
@@ -670,6 +701,7 @@ describe('bot 接入：不开模型的端到端', () => {
     expect(started.code).toBe(0)
     trial.run = started.json.data.run_id
     trial.main = started.json.data.main_task_id
+    expect(await finished(trial.main)).toBe('ok')
     const before: Json = await waitFor('重启前的试单结束', async () => {
       const r = await api('GET', `/v1/roles/aa/trials/${trial.run}`)
       return r.body?.data?.finished ? r.body.data : undefined
@@ -714,8 +746,10 @@ describe('bot 接入：不开模型的端到端', () => {
     await statusIs(t, 'verifying')
     expect([
       rx.count('aa') - n0,
-      (await ledgerEvents(t)).filter((e) => e.type === 'task.claimed').map((e) => e.actor),
-    ]).toEqual([1, ['role:aa']])
+      (await ledgerEvents(t))
+        .filter((e) => e.type === 'task.claimed')
+        .map((e) => e.actor === 'role:aa'),
+    ]).toEqual([1, [true]])
   }, 120_000)
 
   /** 8.7：两份数据里同一个编号的工具正文。 */
@@ -731,10 +765,10 @@ describe('bot 接入：不开模型的端到端', () => {
     expect((await api('GET', `/v1/tasks/${cross.id}`)).status).toBe(200)
     const r = await net(tokenOf(cred.aa), showCross())
     cross.visible = r.text
-    expect([r.status, toolDoc(JSON.parse(r.text))?.error?.code]).toEqual([200, 'not_found'])
+    expect([r.status, toolDoc(parseRpc(r.text))?.error?.code === 'not_found']).toEqual([200, true])
     // 正例：同项目的任务读得到。
     const same = await net(tokenOf(cred.aa), callMsg('task_show', { id: ids.t1 }))
-    expect([same.status, toolDoc(JSON.parse(same.text))?.data?.id === ids.t1]).toEqual([200, true])
+    expect([same.status, toolDoc(parseRpc(same.text))?.data?.id === ids.t1]).toEqual([200, true])
   }, 60_000)
 
   /** 8.10 一次：从快照起固定时钟的中枢，本人放回快照里那张任务，接收端回 `status`，推进时钟后取三样结果。 */
@@ -765,10 +799,10 @@ describe('bot 接入：不开模型的端到端', () => {
       expect([
         release?.type,
         release?.payload.mode,
-        planOf(release)?.role,
+        planOf(release)?.role === 'aa' && planOf(release)?.pickup_minutes === 1,
         rx.count('aa') - n0,
         result,
-      ]).toEqual(['task.handed_off', 'release', 'aa', 1, status === 200 ? 'ok' : `http_${status}`])
+      ]).toEqual(['task.handed_off', 'release', true, 1, status === 200 ? 'ok' : `http_${status}`])
 
       await advance(h, tag)
       const overdue = await waitFor('没人来领的事件', async () =>
@@ -795,9 +829,31 @@ describe('bot 接入：不开模型的端到端', () => {
       // 8.7 的第二份数据：这里没有那张另一个项目的任务。
       const userRead = await api('GET', `/v1/tasks/${cross.id}`)
       const r = await net(tokenOf(cred.aa), showCross())
-      expect([userRead.status, r.status]).toEqual([404, 200])
+      expect([
+        userRead.status,
+        r.status,
+        toolDoc(parseRpc(r.text))?.error?.code === 'not_found',
+      ]).toEqual([404, 200, true])
       cross.missing.push(r.text)
-      return { overdue, task, item }
+      // 本人接口的任务详情没有 pickup_overdue_seq。另读各自副本的完整投影。
+      const db = await openDatabase(raindownPaths(copy).ledgerDb)
+      try {
+        const row = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as Json
+        expect(typeof overdue.seq === 'number' && row?.pickup_overdue_seq === overdue.seq).toBe(
+          true,
+        )
+        const inbox = db
+          .prepare("SELECT * FROM inbox_items WHERE task_id = ? AND source = 'pick'")
+          .all(id) as Json[]
+        expect([
+          inbox.length,
+          inbox[0]?.id === item.id,
+          inbox[0]?.source_seq === overdue.seq,
+        ]).toEqual([1, true, true])
+        return { overdue, task, item, row, inbox: inbox[0] }
+      } finally {
+        db.close()
+      }
     } finally {
       expect(await h.stop()).toBe(0)
     }
@@ -809,8 +865,10 @@ describe('bot 接入：不开模型的端到端', () => {
     const b = await snapshotRun(snaps.b, 500, 'run-500')
     for (const [what, x, y] of [
       ['没人来领的事件', a.overdue, b.overdue],
-      ['任务投影', a.task, b.task],
+      ['任务详情', a.task, b.task],
+      ['任务投影', a.row, b.row],
       ['收件箱条目', a.item, b.item],
+      ['收件箱投影', a.inbox, b.inbox],
     ] as const) {
       const same = JSON.stringify(x) === JSON.stringify(y)
       // 不相同时只报字段路径，不打印值。
@@ -839,7 +897,7 @@ describe('bot 接入：不开模型的端到端', () => {
     const id = await newTask('通知了不来（8.4）', { assignee: 'aa' })
     const created = (await ledgerEvents(id)).find((e) => e.type === 'task.created')
     const plan = planOf(created)
-    expect([plan?.role, plan?.pickup_minutes]).toEqual(['aa', 1])
+    expect([plan?.role === 'aa', plan?.pickup_minutes]).toEqual([true, 1])
     expect(await finished(id)).toBe('ok')
     await waitFor('bot 按 --ignore 不处理', () =>
       (bot?.count((l) => l === IGNORED_LINE) ?? 0) === ignored0 + 1 ? true : undefined,
@@ -899,8 +957,10 @@ describe('bot 接入：不开模型的端到端', () => {
       closed[0]?.id === open[0]?.id,
       closed[0]?.state,
       (await picks('open')).length,
-      (await ledgerEvents(id)).filter((e) => e.type === 'task.claimed').map((e) => e.actor),
-    ]).toEqual([1, true, 'closed', 0, ['role:aa']])
+      (await ledgerEvents(id))
+        .filter((e) => e.type === 'task.claimed')
+        .map((e) => e.actor === 'role:aa'),
+    ]).toEqual([1, true, 'closed', 0, [true]])
   }, 90_000)
 
   test('8.11 撤销（最后一步）：同一个套接字上，撤销前成功，撤销后 401', async () => {
@@ -913,7 +973,7 @@ describe('bot 接入：不开模型的端到端', () => {
       const token = tokenOf(cred.aa)
       const first = await client.send(token, callMsg('task_list'))
       const localPort = client.socket.localPort
-      expect([first.status, toolDoc(JSON.parse(first.text))?.ok]).toEqual([200, true])
+      expect([first.status, toolDoc(parseRpc(first.text))?.ok]).toEqual([200, true])
       const revoked = await api('POST', `/v1/role-credentials/${cred.aaId}/revoke`, {})
       expect(revoked.status).toBe(200)
       const second = await client.send(token, callMsg('task_list'))
@@ -923,11 +983,11 @@ describe('bot 接入：不开模型的端到端', () => {
       } catch {}
       expect([
         second.status,
-        code,
+        code === 'unauthorized',
         closes,
         client.socket.localPort === localPort,
         client.pending(),
-      ]).toEqual([401, 'unauthorized', 0, true, 0])
+      ]).toEqual([401, true, 0, true, 0])
     } finally {
       client.socket.destroy()
     }

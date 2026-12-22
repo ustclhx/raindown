@@ -146,7 +146,7 @@ export function createSandbox(): Sandbox {
     [
       '-c',
       `while kill -0 ${process.pid} 2>/dev/null; do sleep 0.5; done; ` +
-        `for g in $(cat '${groups}' 2>/dev/null); do kill -KILL -- "-$g" 2>/dev/null; done; ` +
+        `for g in $(cat '${groups}' 2>/dev/null); do /bin/kill -KILL -- "-$g" 2>/dev/null; done; ` +
         `rm -rf '${root}'`,
     ],
     { detached: true, stdio: 'ignore', env: { PATH: '/usr/bin:/bin' } },
