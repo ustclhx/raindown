@@ -49,7 +49,7 @@
 - **THEN** 调用返回 `credential_missing`，不读取使用者令牌
 
 ### Requirement: 角色会话的工具
-所有角色会话 SHALL 列出且只列出六个工具：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；角色开了"建交付任务"时再列出 `task_create`。名单之外的工具（含签收、退回、回复、取消、重试、换手、收件箱、知识写入与提案、角色管理）MUST NOT 列出，按名调用返回 `unknown_tool`。工具名与说明 MUST 取自代码里的定义，不随角色配置变化。角色会话的知识读取 MUST 经中枢执行，不读本地数据目录。
+所有角色会话 SHALL 列出且只列出六个工具：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；角色开了"建任务"时再列出 `task_create`。名单之外的工具（含签收、退回、回复、取消、重试、换手、收件箱、知识写入与提案、角色管理）MUST NOT 列出，按名调用返回 `unknown_tool`。工具名与说明 MUST 取自代码里的定义，不随角色配置变化。角色会话的知识读取 MUST 经中枢执行，不读本地数据目录。
 
 #### Scenario: 列出工具
 - **WHEN** 一个没开任何能力的角色会话列出工具

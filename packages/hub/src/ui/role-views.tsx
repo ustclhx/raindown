@@ -14,6 +14,7 @@ import {
   PRINCIPAL_CAPABILITY_TEXT,
   type PrincipalCapability,
   type PrincipalKind,
+  quotedCapability,
   type RoleCredentialView,
   type RoleWakeView,
   type ShowRoleTrialData,
@@ -77,6 +78,8 @@ export interface RoleFormValues {
   workspaces: string[]
   can: string[]
   claim_minutes: string
+  /** 能不能读外部内容（D11）：只在新建时选，之后只读显示。 */
+  reads_external: boolean
 }
 
 /** 字段旁的问题：键是表单项（id、name、kind、workspaces、can、claim_minutes），其余放在表单顶部。 */
@@ -90,6 +93,15 @@ const Problems: FC<{ list: string[] | undefined }> = ({ list }) =>
       ))}
     </ul>
   ) : null
+
+/** 新建角色时"能读外部内容"的说明（D11）。 */
+const READS_EXTERNAL_HELP = `能读外部数据源和外部写来的内容，但只能接只读任务、不能开${quotedCapability('task_create')}。建好后不能改；以后要改只能新建角色。`
+/** 能读外部内容时"建任务"变灰的原因。 */
+export const READS_EXTERNAL_ACT_NOTE = `能读外部内容的角色不能开${quotedCapability('task_create')}`
+/** 新建时两项都勾着：标出来，说清怎么改（样式表按勾选状态显示，不用脚本）。 */
+export const READS_EXTERNAL_BOTH_NOTE = `这两项不能同时勾：请先取消勾选${quotedCapability('task_create')}，或取消勾选“能读外部内容”。`
+/** 新建时两项都勾着保存被拒：网页上的说法（命令行另有一句）。 */
+export const READS_EXTERNAL_BOTH_REJECTED = `能读外部内容的角色不能开${quotedCapability('task_create')}，它只能查看、记录和提建议。请取消勾选${quotedCapability('task_create')}，或取消勾选“能读外部内容”。`
 
 /** 改了权限之后的提醒：保存成功的提示条和表单里的说明共用。 */
 const PERMISSION_NOTE = '权限立即生效。已经接好的工具要关掉重开，才会看到新增或去掉的功能。'
@@ -164,20 +176,64 @@ const RoleFields: FC<{
         ))}
         <Problems list={problems.get('workspaces')} />
       </fieldset>
-      <fieldset class="form-field" data-field="can">
-        <legend>另外能做什么</legend>
-        {PRINCIPAL_CAPABILITIES.map((cap) => (
-          <label for={`r-can-${cap}`}>
+      {withId ? (
+        <fieldset class="form-field" data-field="reads_external">
+          <legend>能不能读外部内容</legend>
+          <label for="r-reads-external">
             <input
               type="checkbox"
-              id={`r-can-${cap}`}
-              name="can"
-              value={cap}
-              checked={values.can.includes(cap)}
+              id="r-reads-external"
+              name="reads_external"
+              value="yes"
+              checked={values.reads_external}
             />
-            {CAPABILITY_TEXT(cap)}
+            能读外部内容
           </label>
-        ))}
+          <p class="help">{READS_EXTERNAL_HELP}</p>
+          <Problems list={problems.get('reads_external')} />
+        </fieldset>
+      ) : (
+        <fieldset class="form-field" data-field="reads_external">
+          <legend>能不能读外部内容</legend>
+          <p data-reads-external={values.reads_external ? 'yes' : 'no'}>
+            {values.reads_external ? '能读外部内容' : '不读外部内容'}
+            （建好后不能改，要换请新建角色）
+          </p>
+        </fieldset>
+      )}
+      <fieldset class="form-field" data-field="can">
+        <legend>另外能做什么</legend>
+        {PRINCIPAL_CAPABILITIES.map((cap) => {
+          // 能读外部内容的角色不能开"建任务"（P1）：变灰并写明原因。只在没勾上时禁用——禁用的勾选框不随表单提交，
+          // 勾着的要留给人自己取消，免得悄悄去掉；勾着保存会被服务拒绝并说明。
+          // 新建时"能读外部内容"还能改，变灰和原因随它走，由样式表按勾选状态处理（页面不用脚本）；
+          // 修改时它已定下，这里直接画好。
+          const act = cap === 'task_create'
+          const muted = act && values.reads_external && !withId
+          const checked = values.can.includes(cap)
+          return (
+            <label for={`r-can-${cap}`} class={muted ? 'muted' : undefined} data-can={cap}>
+              <input
+                type="checkbox"
+                id={`r-can-${cap}`}
+                name="can"
+                value={cap}
+                checked={checked}
+                disabled={muted && !checked}
+              />
+              {CAPABILITY_TEXT(cap)}
+            </label>
+          )
+        })}
+        <p class="help" data-reads-external-note hidden={!withId && !values.reads_external}>
+          {READS_EXTERNAL_ACT_NOTE}
+        </p>
+        {/* 提交后已被拒、下面有红字时不再重复这句。 */}
+        {withId && !problems.get('can')?.length ? (
+          <p class="help warn" data-reads-external-both>
+            {READS_EXTERNAL_BOTH_NOTE}
+          </p>
+        ) : null}
         {withId ? null : <p class="help">{PERMISSION_NOTE}</p>}
         <Problems list={problems.get('can')} />
       </fieldset>
@@ -505,7 +561,28 @@ export interface RoleDetailModel {
   wake: WakeModel | null
   trial: TrialModel
   result: RoleResult | null
+  /** 自动化区（D9、D18）：只读显示；不是自动化类别的角色为 null。 */
+  automation: AutomationModel | null
   now: number
+}
+
+/** 角色页的自动化区：每条规则三句话、每天上限、今天开了几张、配置问题在哪一项。 */
+export interface AutomationModel {
+  rules: {
+    id: string
+    when_text: string
+    if_text: string
+    then_text: string
+    per_day: number
+    /** 今天（Raindown 所在地的日期）自动开了几张。 */
+    today: number
+    /** 今天有没开成的：到了上限，或者当时配置有问题（写明原因）。 */
+    today_notes: string[]
+    /** 此刻的配置问题：哪一项、什么问题。 */
+    problems: { item: string; message: string }[]
+  }[]
+  /** 写死的限额说明。 */
+  limits: string
 }
 
 /** 叫醒方式引用的密钥此刻取不取得到（只看这个角色的引用，读的是本人视图的 wake_secrets）。 */
@@ -601,7 +678,7 @@ const CAPABILITY_LABEL: Record<TrialCapability, string> = {
   task_list: '列出任务',
   kb_search: '检索知识',
   kb_get: '读取知识',
-  task_create: '建任务',
+  task_create: PRINCIPAL_CAPABILITY_TEXT.task_create,
   other_workspaces: '看不到别的项目',
 }
 const CAPABILITY_STATE: Record<ShowRoleTrialData['capabilities'][number]['state'], string> = {
@@ -1328,6 +1405,69 @@ const currentStep = (model: RoleDetailModel): number => {
   return model.credentials.some((c) => !c.revoked_at) ? 4 : 3
 }
 
+/** 自动化区（D18）：只显示，不在网页上改；改规则用命令行。 */
+const AutomationSection: FC<{ id: string; automation: AutomationModel }> = ({ id, automation }) => (
+  <section class="automation" id="automation" data-section="automation">
+    <h2>自动化</h2>
+    {automation.rules.length === 0 ? (
+      <p class="empty-note">
+        还没有自动化规则。网页上只能查看，要添加请在终端运行{' '}
+        <code>raindown role edit {id} --automation-file 规则文件</code>。
+      </p>
+    ) : (
+      <>
+        <p class="help">
+          网页上只能看，要改请在终端运行{' '}
+          <code>raindown role edit {id} --automation-file 规则文件</code>。
+        </p>
+        <ol class="rules">
+          {automation.rules.map((r) => (
+            <li data-rule={r.id}>
+              <h3>
+                规则 <code>{r.id}</code>
+              </h3>
+              <dl>
+                <dt>什么时候</dt>
+                <dd>{r.when_text}</dd>
+                <dt>满足什么</dt>
+                <dd>{r.if_text}</dd>
+                <dt>做什么</dt>
+                <dd>{r.then_text}</dd>
+                <dt>今天已开</dt>
+                <dd data-rule-today={String(r.today)}>
+                  {r.today} / {r.per_day} 张
+                </dd>
+              </dl>
+              {r.today_notes.length > 0 ? (
+                <ul class="rule-notes" data-rule-today-notes>
+                  {r.today_notes.map((n) => (
+                    <li>{n}</li>
+                  ))}
+                </ul>
+              ) : null}
+              {r.problems.length > 0 ? (
+                <div class="page-error" role="alert" data-rule-problems>
+                  <p>这条规则的配置有问题，满足条件也不会开任务。请按下面改好：</p>
+                  <ul>
+                    {r.problems.map((p) => (
+                      <li>
+                        {p.item}：{p.message}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </li>
+          ))}
+        </ol>
+        <p class="help" data-rule-limits>
+          {automation.limits}
+        </p>
+      </>
+    )}
+  </section>
+)
+
 export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
   const title = model.name ?? model.id
   const latest = model.trial.latest
@@ -1442,6 +1582,10 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
               </button>
             </form>
           </section>
+
+          {model.automation ? (
+            <AutomationSection id={model.id} automation={model.automation} />
+          ) : null}
 
           {model.preview ? (
             <section class="preview" data-section="preview">

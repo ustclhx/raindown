@@ -6,11 +6,12 @@ import type { EventInput } from '../src/index.ts'
 import { WS } from './delivery-fixtures.ts'
 import { type ProbeTarget, portReleased, startTarget } from './probe-target.ts'
 import { type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
+import { webWordingProblems } from './web-wording.ts'
 
 /**
  * 中枢取证与签收确认（add-observations-and-triage 第 3 节 3.10–3.12，D22）：交付服务、取证服务、读取器和
  * 网页都是真实的，靶子是本机临时服务器。覆盖 delivery-tasks"中枢取证""取证没通过时签收要另外确认"、
- * deliverable-spec"中枢取证指向外部数据源"、task-board-web"取证没通过的签收"。
+ * deliverable-spec"中枢取证指向外部数据源"、task-board-web"自动检查没通过的签收"。
  * 命令行入口与真实重启在 evidence-e2e.test.ts。
  */
 
@@ -225,10 +226,10 @@ describe('中枢取证（delivery-tasks）', () => {
       attempt: 1,
       outcome: 'unknown',
     })
-    // 任务页：没测成（中枢在查的时候停了）和"再查一次"按钮。
+    // 任务页：没测成（Raindown 检查中途停了）和"再查一次"按钮。
     const page = await e.get(`/ui/tasks/${task.id}`)
     const html = unescapeHtml(page.html)
-    expect(html.includes('没测成（中枢在查的时候停了）')).toBe(true)
+    expect(html.includes('没测成（Raindown 检查中途停了）')).toBe(true)
     expect(html.includes('data-form="evidence"') && html.includes('再查一次')).toBe(true)
     // 没有自动补查。
     expect(t.requests).toHaveLength(0)
@@ -412,11 +413,11 @@ describe('取证没通过时签收要另外确认（delivery-tasks，接口入�
       evidence_ack: { attempt: 2, outcome: 'pending' },
     })
     const page = unescapeHtml((await e.get(`/ui/tasks/${task.id}`)).html)
-    expect(page.includes('签收时中枢取证：正在查（已确认）· 第 2 次')).toBe(true)
+    expect(page.includes('签收时自动检查：正在查（已确认）· 第 2 次')).toBe(true)
   })
 })
 
-describe('任务页（task-board-web"取证没通过的签收"，网页入口）', () => {
+describe('任务页（task-board-web"自动检查没通过的签收"，网页入口）', () => {
   test('不勾确认点签收：页面写明要先勾选，任务仍等验收；勾上再签收成功，签收记录写"没通过（已确认）"', async () => {
     const { e } = await setup({ status: 503 })
     const { task, submissionId } = await verifyingProbe(e)
@@ -425,10 +426,19 @@ describe('任务页（task-board-web"取证没通过的签收"，网页入口）
     const html = unescapeHtml(page.html)
     expect(html.includes('中枢正在查')).toBe(false)
     expect(html.includes(`数据源 ${SOURCE} 登记的地址`)).toBe(true)
-    expect(html.includes('中枢自己查：没通过（第 1 次）')).toBe(true)
-    expect(html.includes('中枢自己查的结果是没通过，我仍然签收')).toBe(true)
+    expect(html.includes('自动检查：没通过（第 1 次）')).toBe(true)
+    expect(html.includes('自动检查结果是没通过，我仍然签收')).toBe(true)
     expect(e.hidden(page.html, '_evidence_attempt')).toBe('1')
     expect(e.hidden(page.html, '_evidence_outcome')).toBe('fail')
+    // 看板上这张卡片带"自动检查没通过"小标（9B）；任务页和看板都过网页用语守卫（不写"中枢""取证"）。
+    const board = (await e.get('/ui/board')).html
+    const at = board.indexOf(`data-task-id="${task.id}"`)
+    const card = at < 0 ? '' : board.slice(at, board.indexOf('</article>', at))
+    expect(card.includes('data-badge="evidence-failed"') && card.includes('自动检查没通过')).toBe(
+      true,
+    )
+    expect(webWordingProblems(page.html).map((p) => p.word)).toEqual([])
+    expect(webWordingProblems(board).map((p) => p.word)).toEqual([])
     const before = e.eventCount()
     const bare = await e.post(`/ui/tasks/${task.id}/accept`, {
       _submission: submissionId,
@@ -437,9 +447,7 @@ describe('任务页（task-board-web"取证没通过的签收"，网页入口）
       _evidence_outcome: 'fail',
     })
     expect(bare.status).toBe(409)
-    expect(unescapeHtml(bare.html).includes('中枢自己查的结果没通过，要签收请先勾选确认')).toBe(
-      true,
-    )
+    expect(unescapeHtml(bare.html).includes('自动检查结果没通过，要签收请先勾选确认')).toBe(true)
     expect(e.eventCount()).toBe(before)
     expect(e.store.getTask(task.id)?.status).toBe('verifying')
     const ok = await e.post(`/ui/tasks/${task.id}/accept`, {
@@ -451,7 +459,7 @@ describe('任务页（task-board-web"取证没通过的签收"，网页入口）
     })
     expect(ok.status).toBe(303)
     const done = unescapeHtml((await e.get(`/ui/tasks/${task.id}`)).html)
-    expect(done.includes('签收时中枢取证：没通过（已确认）')).toBe(true)
+    expect(done.includes('签收时自动检查：没通过（已确认）')).toBe(true)
   })
 
   test('没测成时必须明确确认状态，缺失或无效都不能代填', async () => {
@@ -487,20 +495,31 @@ describe('任务页（task-board-web"取证没通过的签收"，网页入口）
       _evidence_outcome: 'pending',
     })
     expect(r.status).toBe(409)
-    expect(unescapeHtml(r.html).includes('中枢自己查的结果变了，现在是没通过')).toBe(true)
+    expect(unescapeHtml(r.html).includes('自动检查结果变了，现在是没通过')).toBe(true)
     expect(e.eventCount()).toBe(before)
   })
 
   test('"再查一次"按钮：查完回到任务页，状态变成第 2 次', async () => {
     const { e, t } = await setup({ status: 503 })
-    const { task } = await verifyingProbe(e)
+    const { task, submissionId } = await verifyingProbe(e)
     await e.evidence?.idle()
     t.status(200)
     const r = await e.post(`/ui/tasks/${task.id}/evidence`, {})
     expect(r.status).toBe(303)
     const html = unescapeHtml((await e.get(`/ui/tasks/${task.id}`)).html)
-    expect(html.includes('中枢自己查：通过（第 2 次）')).toBe(true)
+    expect(html.includes('自动检查：通过（第 2 次）')).toBe(true)
     // 通过时签收区没有确认勾选。
     expect(html.includes('我仍然签收')).toBe(false)
+    const stale = await e.post(`/ui/tasks/${task.id}/accept`, {
+      _submission: submissionId,
+      _note: '同意',
+      _evidence_ack: 'yes',
+      _evidence_attempt: '1',
+      _evidence_outcome: 'fail',
+    })
+    expect(stale.status).toBe(400)
+    expect(webWordingProblems(stale.html)).toEqual([])
+    expect(stale.html.includes('自动检查已经通过')).toBe(true)
+    expect(e.store.getTask(task.id)?.status).toBe('verifying')
   })
 })

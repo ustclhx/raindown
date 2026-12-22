@@ -884,6 +884,10 @@ body.wide .top {
   color: var(--dec-text);
 }
 
+.task-card .meta .tag.warn {
+  color: var(--danger);
+}
+
 .task-card .meta .stage {
   color: var(--col);
   font-weight: 600;
@@ -1144,8 +1148,14 @@ body:has(.layout-list) .top {
   font-size: 12px;
 }
 
+.task-page .sid .tag {
+  margin-left: 8px;
+}
+
 .task-page > section,
-.task-page > .task-form {
+.task-page :where(details.external) > section,
+.task-page > .task-form,
+.task-page :where(details.external) > .task-form {
   margin: 0 0 14px;
   padding: 14px 16px;
   border: 1px solid var(--border);
@@ -1221,7 +1231,8 @@ body:has(.layout-list) .top {
   background: var(--int-bg);
 }
 
-.task-page > .actions[data-section] {
+.task-page > .actions[data-section],
+.task-page :where(details.external) > .actions[data-section] {
   display: block;
   margin-top: 0;
   scroll-margin-top: 72px;
@@ -1751,6 +1762,81 @@ a.btn {
 .task-page fieldset.form-field > .help,
 .task-page fieldset.form-field > .field-problems {
   flex: 1 1 100%;
+}
+
+/* 不能选的能力（能读外部内容的角色不能开"建任务"）：变灰，原因写在下面。
+   新建角色时随勾选状态变化，不用脚本："建任务"没勾时变灰、点不动；两项都勾着时不变灰，
+   用警示色标出并说清怎么改（禁用的勾选框不随表单提交，所以勾着的不禁用）。 */
+.task-page fieldset.form-field > label.muted,
+form[data-form="role-create"]:has(#r-reads-external:checked)
+  label[data-can="task_create"]:has(input:not(:checked)) {
+  color: var(--faint);
+  pointer-events: none;
+}
+
+form[data-form="role-create"]:has(#r-reads-external:checked)
+  label[data-can="task_create"]:has(input:checked) {
+  color: var(--danger);
+}
+
+form[data-form="role-create"] [data-reads-external-note],
+form[data-form="role-create"] [data-reads-external-both] {
+  display: none;
+}
+
+form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_create:not(:checked))
+  [data-reads-external-note],
+form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_create:checked)
+  [data-reads-external-both] {
+  display: block;
+}
+
+.task-page .help.warn {
+  color: var(--danger);
+}
+
+/* 建议页"来自任务……"一行和下面的卡片隔开 */
+.task-page .help[data-section="origin"] {
+  margin-bottom: 12px;
+}
+
+/* 建议页"换一种建法"：能批时收起 */
+.task-page details.choice > summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.task-page details.choice:where([open]) > summary {
+  margin-bottom: 8px;
+}
+
+/* 建议页：批准区和"换一种建法"共用一张表单卡片，上下排，中间一条分隔线 */
+.task-page form.suggestion-choice > .suggestion-decide {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  width: 100%;
+}
+
+.task-page form.suggestion-choice > details.choice {
+  width: 100%;
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.task-page .choice-fields {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+/* 任务页只读：紧跟小标的一行小字 */
+.task-page .readonly-note {
+  margin: -10px 0 14px;
 }
 
 .task-page .task-form {

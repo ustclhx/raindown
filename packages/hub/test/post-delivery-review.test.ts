@@ -934,3 +934,42 @@ test('审查改派后按实际交单人署名，原任务签收后不再提示�
     署名: after.text.includes('（bb） 给出，不是签收'),
   })
 })
+
+test('自动开出的审查任务（9B）：任务页标只读、写明由谁的哪条规则开出，看板卡片标只读；规则主人的角色页写三句话与今天开了几张', async () => {
+  const env = await start()
+  const { t, r } = await reviewed(env)
+  const get = await browser(env.h)
+  const page = await get(`/ui/tasks/${r}`)
+  const original = await get(`/ui/tasks/${t}`)
+  const board = await get('/ui/board')
+  const cardOf = (id: string) => {
+    const at = board.html.indexOf(`data-task-id="${id}"`)
+    return at < 0 ? '' : board.html.slice(at, board.html.indexOf('</article>', at))
+  }
+  const role = await get('/ui/roles/reviewer')
+  const rule = (() => {
+    const at = role.html.indexOf('data-rule="audit"')
+    return at < 0
+      ? ''
+      : visibleText(unescapeHtml(role.html.slice(at, role.html.indexOf('</li>', at))))
+  })()
+  checks({
+    页面都打开了: [page, original, board, role].every((p) => p.status === 200),
+    只读小标:
+      page.html.includes('data-badge="readonly"') &&
+      page.text.includes('只能通过 Raindown 查看、记录和交结果单'),
+    规则开出: page.text.includes('由角色 角色 reviewer（reviewer）的自动化规则 audit 自动开出'),
+    原任务不标只读: !original.html.includes('data-badge="readonly"'),
+    原任务不写自动开出: !original.html.includes('data-automation-origin'),
+    看板卡片标只读: cardOf(r).includes('data-badge="readonly"'),
+    看板原任务不标: cardOf(t) !== '' && !cardOf(t).includes('data-badge="readonly"'),
+    自动化区: role.html.includes('data-section="automation"'),
+    什么时候: rule.includes('有人交了结果单时'),
+    满足什么: rule.includes('交付约定是 ') && !rule.includes('之一') && !rule.includes('general'),
+    做什么: rule.includes('开一张只读的审查任务'),
+    今天开了一张: role.html.includes('data-rule-today="1"') && /1 \/ \d+ 张/.test(rule),
+    固定限额: role.text.includes('同一件事没处理完不会重复开'),
+    配置没问题: !role.html.includes('data-rule-problems'),
+    网页用语: [page, original, board, role].every((p) => webWordingProblems(p.html).length === 0),
+  })
+})

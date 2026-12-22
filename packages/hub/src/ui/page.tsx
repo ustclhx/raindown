@@ -62,6 +62,8 @@ const SOURCE_LABEL: Record<string, string> = {
   merge_request: '合并请求',
   decision: '决策回看',
   pick: '没人来领',
+  suggestion: '建议',
+  automation: '自动化规则',
 }
 
 export const ACTION_LABEL: Record<InboxAction, string> = {
@@ -130,6 +132,11 @@ const Meta: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
     <div class="meta">
       {item.workspace ? <span class="ws">{item.workspace}</span> : null}
       <span class="tag">{tag}</span>
+      {entry.external && item.source === 'suggestion' ? (
+        <span class="tag external" data-external="true">
+          含外部内容
+        </span>
+      ) : null}
       <span class="sid" title={item.id}>
         #{item.short_id}
       </span>
@@ -213,7 +220,11 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
     >
       <Meta entry={entry} now={now} />
       <h3 class="title">
-        {entry.external && item.task_id ? (
+        {item.source === 'suggestion' && item.source_ref ? (
+          <a href={`/ui/suggestions/${encodeURIComponent(item.source_ref)}`} data-suggestion-link>
+            {entry.title}
+          </a>
+        ) : entry.external && item.task_id ? (
           <a href={`/ui/tasks/${encodeURIComponent(item.task_id)}`}>
             含外部内容，去任务页查看并回复（{item.task_id}）
           </a>
@@ -253,7 +264,13 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
           </textarea>
         </details>
       ) : null}
-      <div class={item.actions.length === 0 && !entry.pick ? 'actions only-dismiss' : 'actions'}>
+      <div
+        class={
+          item.actions.length === 0 && !entry.pick && item.source !== 'suggestion'
+            ? 'actions only-dismiss'
+            : 'actions'
+        }
+      >
         {entry.pick ? (
           <a
             class="btn primary"
@@ -263,13 +280,23 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
             去任务页处理
           </a>
         ) : null}
+        {item.source === 'suggestion' && item.source_ref ? (
+          <a
+            class="btn primary"
+            href={`/ui/suggestions/${encodeURIComponent(item.source_ref)}`}
+            data-suggestion-link="button"
+          >
+            去查看并决定
+          </a>
+        ) : null}
         {actions.map((a) => (
           <button
             type="button"
             class={`btn ${ACTION_TONE[a]}${a === 'dismiss' ? ' push' : ''}`}
             data-act={a}
           >
-            {ACTION_LABEL[a]}
+            {/* 建议条目：只收起这条提醒，不驳回建议，看板上的待批建议还在 */}
+            {a === 'dismiss' && item.source === 'suggestion' ? '收起提醒' : ACTION_LABEL[a]}
           </button>
         ))}
       </div>

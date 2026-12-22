@@ -19,6 +19,7 @@ import {
   ok,
   type PinnedDeliverable,
   type Principal,
+  quotedCapability,
   type RegisteredSecrets,
   type Result,
   resolveInboxLevel,
@@ -123,7 +124,7 @@ const changed = (): Result<never> =>
     '这条建议涉及的内容变了，请重新看一遍再批（重新取一次详情，用新的指纹批准）',
   )
 const noCapability = (): Result<never> =>
-  fail('failure', 'forbidden', '只有开了"提建议"能力的角色能提建议')
+  fail('failure', 'forbidden', `只有开了${quotedCapability('task_propose')}能力的角色能提建议`)
 
 /** 角色此刻能不能提建议、能不能进这个项目。 */
 function proposerProblem(p: Principal, workspace: string): Result<never> | null {

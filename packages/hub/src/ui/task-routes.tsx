@@ -1,5 +1,6 @@
 /** @jsxImportSource hono/jsx */
 import {
+  BRIEF_OBSERVATIONS_MAX,
   boardColumn,
   CHECKERS,
   checkAssignee,
@@ -18,11 +19,13 @@ import {
   listPrincipals,
   loadWorkspaces,
   MISCONFIGURED_TEXT,
+  quotedCapability,
   type RegisteredSecrets,
   type Result,
   type SheetProblem,
   type SubmissionView,
   sanitizeExternal,
+  subjectLabel,
   type TaskView,
   taskStageNote,
   wakePlanOf,
@@ -82,6 +85,7 @@ import {
   TaskPage,
   type TaskPageModel,
 } from './task-views.tsx'
+import { webWording } from './wording.tsx'
 
 /**
  * 看板、新建任务页、任务页与它们的写入口（add-delivery-tasks 第 7B 节，D14）。
@@ -138,6 +142,7 @@ const CREATE_FORM_FIELDS = new Set([
   'context',
   'parent',
   'assignee',
+  'readonly',
 ])
 /** 换手表单认得的项。 */
 const HANDOFF_FORM_FIELDS = new Set([
@@ -210,8 +215,8 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     })
     return {
       code: error.code,
-      message: hide(friendlyMessage(error) ?? leadOf(error.message, problems)),
-      problems: problems.map(hide),
+      message: hide(webWording(friendlyMessage(error) ?? leadOf(error.message, problems))),
+      problems: problems.map((p) => hide(webWording(p))),
     }
   }
 
@@ -239,6 +244,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
 
   const card = (task: TaskView, names: RoleNames): BoardCard => {
     const stage = readTaskStage(ledger, task)
+    const marks = ledger.taskObservation(task.id)
     const c = task.contract
     const who =
       c.kind === 'delivery'
@@ -262,7 +268,9 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
         c.kind === 'delivery' && who === null && c.assignee !== undefined
           ? personLabel(`role:${c.assignee}`, names)
           : null,
-      external: ledger.taskObservation(task.id)?.external != null,
+      external: marks?.external != null,
+      readonly: marks?.readonly === true,
+      evidence_failed: marks?.evidence?.outcome === 'fail',
       updated_at: task.updated_at,
     }
   }
@@ -297,11 +305,27 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     const done = ledger.recentFinishedTasks({ ...filter, limit: BOARD_DONE_LIMIT })
     const names = namesOf(await loadRoles())
     const cards = hideDeep([...open, ...done].map((t) => card(t, names)))
+    // 待批的建议（D18）：同一个项目筛选；带外部内容的只写固定说明，全文在建议页看。
+    const suggestions = hideDeep(
+      ledger
+        .listSuggestions({ state: 'pending', ...(workspace === null ? {} : { workspace }) })
+        .map((s) => ({
+          id: s.id,
+          workspace: s.workspace,
+          goal:
+            s.payload.provenance === undefined
+              ? s.payload.task.goal.replace(/\s+/g, ' ').trim()
+              : null,
+          by: personLabel(`role:${s.by}`, names),
+          created_at: s.created_at,
+        })),
+    )
     const model = {
       layout,
       workspace: workspace === null ? null : hide(workspace),
       workspaces: hideDeep(await workspaceRefs()),
       cards,
+      suggestions,
       now: deps.now(),
     }
     return c.html(page(<BoardPage model={model} />))
@@ -329,7 +353,12 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
         workspace: ws,
         roles: roles
           .filter((r) => r.workspaces.includes(ws))
-          .map((r) => ({ id: r.id, name: r.name, notified: r.wake !== undefined })),
+          .map((r) => ({
+            id: r.id,
+            name: r.name,
+            notified: r.wake !== undefined,
+            external: r.reads_external,
+          })),
       }))
       .filter((g) => g.roles.length > 0)
     return {
@@ -354,6 +383,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       context: '',
       parent: c.req.query('parent') ?? '',
       assignee: '',
+      readonly: false,
     })
     return c.html(page(<NewTaskPage model={model} />))
   })
@@ -612,7 +642,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
             submission_id: ev.submission_id,
             attempt: ev.attempt,
             outcome,
-            text: evidenceOutcomeText({ outcome, code: ev.code ?? null }),
+            text: webWording(evidenceOutcomeText({ outcome, code: ev.code ?? null })),
           }
         })()
       : null
@@ -628,6 +658,8 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
           : [],
       ),
     )
+    // 建单事件（D14）：自动开出的规则、由哪条建议批出。
+    const created = events.find((e) => e.type === 'task.created')
     const clean = <T,>(value: T): T =>
       permitTask?.external ? redactDeep(value, sanitizeExternal) : value
     const model: Omit<TaskPageModel, 'submit' | 'decision' | 'names' | 'evidence_acks'> = hideDeep({
@@ -656,12 +688,28 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
         delivery &&
         !isTrial &&
         detail?.submissions.length &&
-        !events.some((e) => e.type === 'task.created' && e.payload.automation)
+        !(created?.type === 'task.created' && created.payload.automation)
           ? reviewSections(task.id, detail.submissions, () =>
               hasReviewRule(deps.home, task.workspace, task.deliverable?.name ?? ''),
             )
           : null,
       review_task: reviewTaskInfo(task.id),
+      readonly: permitTask?.readonly ?? false,
+      automation:
+        created?.type === 'task.created' && created.payload.automation
+          ? { role: created.payload.automation.role, rule: created.payload.automation.rule }
+          : null,
+      from_suggestion:
+        created?.type === 'task.created' ? (created.payload.suggestion?.id ?? null) : null,
+      observations: ledger
+        .taskObservations(task.id, BRIEF_OBSERVATIONS_MAX)
+        .map(({ seq, at, kind, source, subject_key }) => ({
+          seq,
+          at,
+          kind,
+          source,
+          subject: subjectLabel(subject_key),
+        })),
       error: extra.error ?? null,
       now: deps.now(),
     })
@@ -763,6 +811,15 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   ) => {
     const task = ledger.getTask(id)
     if (!task) return notFound(c)
+    if (
+      error.code === 'invalid_arguments' &&
+      (error.details as { field?: string } | undefined)?.field === 'evidence_ack'
+    ) {
+      return renderTask(c, task, failureStatus(error), {
+        error: pageError(error),
+        decision: { kind, submission_id: submissionId, text, problem: null },
+      })
+    }
     const textProblem = error.code === 'invalid_arguments'
     const hint = textProblem ? decisionHint(kind, text) : null
     return renderTask(c, task, failureStatus(error), {
@@ -806,6 +863,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
           context: formValue(form, 'context') ?? '',
           parent: (formValue(form, 'parent') ?? '').trim(),
           assignee: (formValue(form, 'assignee') ?? '').trim(),
+          readonly: formValue(form, 'readonly') === 'yes',
         },
         {
           code: 'invalid_arguments',
@@ -823,6 +881,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       context: formValue(form, 'context') ?? '',
       parent: (formValue(form, 'parent') ?? '').trim(),
       assignee: (formValue(form, 'assignee') ?? '').trim(),
+      readonly: formValue(form, 'readonly') === 'yes',
     }
     const context = formLines(values.context)
     const key = formValue(form, '_key')
@@ -849,13 +908,21 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
         ...(values.parent ? { parent: values.parent } : {}),
         // 指给谁：不选就是没指定；选了交给建任务服务核对（存在、能进这个项目），网页不另写一套。
         ...(values.assignee ? { assignee: values.assignee } : {}),
+        // 只读（D14）：本人手建的只读任务，与命令行 --readonly 同一个字段。
+        ...(values.readonly ? { readonly: true } : {}),
         ...(key ? { idempotency_key: key } : {}),
       },
       { caller: USER_CALLER },
     )
     if (r.ok) return done(c, r.data.task.id)
     // 指给谁被拒：按建任务服务给的原因说明（角色进不了所选项目、已删除或暂时不能用；标识写法不对）。
+    const permitText: Record<string, string> = {
+      external_reader_limit:
+        '任务没有创建：所选角色能读外部内容，只能接只读任务。请勾上“只读”，或换一个角色。',
+      readonly_task: `任务没有创建：所选角色开了${quotedCapability('task_create')}，不能接只读任务。请换一个角色，或取消勾选“只读”。`,
+    }
     const assigneeRejected =
+      Object.hasOwn(permitText, r.error.code) ||
       r.error.code === 'role_not_authorized' ||
       (r.error.code === 'invalid_arguments' &&
         Array.isArray(r.error.details) &&
@@ -863,8 +930,9 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     const error = assigneeRejected
       ? {
           code: r.error.code,
-          message:
-            r.error.code === 'role_not_authorized'
+          message: Object.hasOwn(permitText, r.error.code)
+            ? (permitText[r.error.code] as string)
+            : r.error.code === 'role_not_authorized'
               ? '任务没有创建：“指给谁”选的角色进不了所选的项目，或者已经删除、暂时不能用。请另选一个能进这个项目的角色，或者选“不指定”。'
               : '任务没有创建：“指给谁”选的角色无效。请刷新页面后重新选择。',
           problems: [],
@@ -979,8 +1047,8 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       const now = details?.outcome ? EVIDENCE_ACK_TEXT[details.outcome] : '还没查'
       const message =
         formValue(form, '_evidence_ack') === 'yes'
-          ? `中枢自己查的结果变了，现在是${now}。这次没有签收，请看清后重新勾选确认。`
-          : `中枢自己查的结果${now}，要签收请先勾选确认`
+          ? `自动检查结果变了，现在是${now}。这次没有签收，请看清后重新勾选确认。`
+          : `自动检查结果${now}，要签收请先勾选确认`
       return renderTask(c, fresh, failureStatus(r.error), {
         error: { code: r.error.code, message, problems: [] },
         decision: { kind: 'accept', submission_id: submissionId, text: note, problem: null },

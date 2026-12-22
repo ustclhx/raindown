@@ -594,6 +594,15 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
           configSync?.sync()
         },
       })
+      // 建议（add-observations-and-triage D13）：接口与网页建议页共用同一个服务。
+      const suggestions = createSuggestionService({
+        ledger,
+        home: options.home,
+        delivery,
+        principals: readPrincipalFrom(options),
+        registeredSecrets: knownSecretRedactor(redactor.redact),
+        levels: () => inbox?.config() ?? EMPTY_INBOX_CONFIG,
+      })
       const mount = [
         { path: '/', app: status },
         {
@@ -612,16 +621,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         // 建议（add-observations-and-triage 第 6 节）：批准走同一个交付服务建任务。
         {
           path: '/',
-          app: createSuggestionRoutes(
-            createSuggestionService({
-              ledger,
-              home: options.home,
-              delivery,
-              principals: readPrincipalFrom(options),
-              registeredSecrets: knownSecretRedactor(redactor.redact),
-              levels: () => inbox?.config() ?? EMPTY_INBOX_CONFIG,
-            }),
-          ),
+          app: createSuggestionRoutes(suggestions),
         },
         { path: '/', app: createTaskRoutes({ ledger, tasks, logger }) },
         {
@@ -717,6 +717,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
               wakeTest,
               wakeSecrets: (refs) => secrets.wakeSecrets(refs),
             },
+            // 建议页（add-observations-and-triage 第 9B 节）：与 /v1/suggestions 同一个建议服务。
+            suggestions,
           }),
         },
         {

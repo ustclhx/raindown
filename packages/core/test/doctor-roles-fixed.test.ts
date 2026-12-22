@@ -50,7 +50,7 @@ test('手改出冲突的文件：能读外部内容的角色加了"建任务"，
   const check = (await checksOf()).find((c) => c.id === 'principal.feed-reader')
   expect(check?.ok).toBe(false)
   expect(check?.message.includes('config/principals/feed-reader.yaml') ?? false).toBe(true)
-  expect(check?.message.includes('can 能读外部内容的角色不能开"建任务"') ?? false).toBe(true)
+  expect(check?.message.includes('can 能读外部内容的角色不能开“建任务”') ?? false).toBe(true)
   expect(check?.hint?.includes('role_unavailable') ?? false).toBe(true)
 })
 

@@ -16,15 +16,15 @@ const WEEKDAY_TEXT = {
 
 const OP_TEXT = { gt: '大于', gte: '不小于', lt: '小于', lte: '不大于' } as const
 
-/** 同类规则共有的三条限制，写死，不能配置。 */
+/** 所有规则共有的固定限制，写死，不能配置（命令行与网页角色页共用这一句）。 */
 export const RULE_FIXED_LIMITS =
-  '同类同时只开一张、只触发一跳（自动开的任务和角色写的数据都不再触发规则）、不响应自己的产物'
+  '同一件事没处理完不会重复开；自动开的任务和角色写的数据不会再触发规则，也不会因为自己交的结果而触发。'
 
 export function ruleWhenText(rule: AutomationRule): string {
   const w = rule.when
   switch (w.on) {
     case 'data':
-      return `数据源 ${w.source} 进数据时`
+      return `数据源 ${w.source} 收到新数据时`
     case 'delivered':
       return '有人交了结果单时'
     case 'schedule':
@@ -41,7 +41,15 @@ export function ruleWhenText(rule: AutomationRule): string {
   }
 }
 
-export function ruleIfText(rule: AutomationRule): string {
+/** 名字列成"A、B 或 C"。 */
+const orList = (names: readonly string[]): string =>
+  names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join('、')} 或 ${names.at(-1)}`
+
+/** `titleOf`：把交付约定的名字换成显示用的标题（网页传；命令行不传，显示名字）。 */
+export function ruleIfText(
+  rule: AutomationRule,
+  titleOf: (name: string) => string = (n) => n,
+): string {
   const c = rule.if
   const only = 'subject' in c && c.subject !== undefined ? `（只看对象 ${c.subject}）` : ''
   switch (c.check) {
@@ -50,18 +58,21 @@ export function ruleIfText(rule: AutomationRule): string {
     case 'threshold':
       return `${c.field} 连续 ${c.n} 次${OP_TEXT[c.op]} ${c.value}${only}`
     case 'deliverable_is':
-      return `交付约定是 ${c.names.join('、')} 之一`
+      return `交付约定是 ${orList(c.names.map(titleOf))}`
     case 'always':
-      return '每次都'
+      return '没有额外条件'
   }
 }
 
 const OPEN_TEXT = { triage: '分诊任务', review: '审查任务', task: '定时任务' } as const
 
-export function ruleThenText(rule: AutomationRule): string {
-  return `开一张只读的${OPEN_TEXT[rule.then.open]}（约定 ${ruleDeliverable(rule)}，每天最多 ${rule.per_day} 张）：${rule.then.goal}`
+export function ruleThenText(
+  rule: AutomationRule,
+  titleOf: (name: string) => string = (n) => n,
+): string {
+  return `开一张只读的${OPEN_TEXT[rule.then.open]}（交付约定：${titleOf(ruleDeliverable(rule))}）：${rule.then.goal}`
 }
 
-/** 一条规则的三句话，一行。 */
+/** 一条规则的三句话加每天上限，一行（命令行用）。 */
 export const describeRule = (rule: AutomationRule): string =>
-  `${rule.id}：${ruleWhenText(rule)}；${ruleIfText(rule)}；${ruleThenText(rule)}`
+  `${rule.id}：${ruleWhenText(rule)}；${ruleIfText(rule)}；${ruleThenText(rule)}；每天最多 ${rule.per_day} 张`

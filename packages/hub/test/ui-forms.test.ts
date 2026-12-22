@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { DECISION_TEXT_MAX } from '@raindown/core'
+import { DECISION_TEXT_MAX, listDeliverables } from '@raindown/core'
 import { WS } from './delivery-fixtures.ts'
 import { fieldHtml, type UiEnv, uiEnv } from './ui-fixtures.ts'
 
@@ -218,8 +218,10 @@ describe('建任务时约定与项目必须由使用者选定', () => {
     expect(fixed.status).toBe(303)
     const [task] = e.store.listTasks({ limit: -1 })
     expect(task?.deliverable?.name).toBe('monthly')
-    const fresh = await e.get('/ui/tasks/new')
-    expect(fresh.html).toMatch(new RegExp(`版本 ${task?.deliverable?.version}`))
+    const current = listDeliverables(e.home, { registeredSecrets: (t) => t }).entries.find(
+      (d) => d.name === 'monthly',
+    )
+    expect(current?.ok === true ? current.version : null).toBe(task?.deliverable?.version ?? '')
   })
 
   test('原选的约定文件被删、项目被删：两个下拉框都放占位项并提示，不建任务', async () => {

@@ -20,6 +20,10 @@ const REPLACEMENTS: readonly [string | RegExp, string][] = [
   ['请改用 authorization 引用，或让你信任的脚本', '请改用“带密钥”，或让你信任的程序'],
   ['鉴权引用的密钥', '密钥'],
   ['鉴权引用', '密钥'],
+  ['中枢在查的时候停了', 'Raindown 检查中途停了'],
+  ['中枢取证', '自动检查'],
+  ['取证', '自动检查'],
+  ['执行人', '所选角色'],
   ['Raindown 中枢', 'Raindown '],
   ['中枢', ' Raindown '],
 ]

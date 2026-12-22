@@ -177,6 +177,14 @@ export async function deliveryEnv(
     home,
     observations: () => observations ?? null,
   })
+  const suggestions = createSuggestionService({
+    ledger: store,
+    home,
+    delivery,
+    principals: (id: string) => loadPrincipal(home, id),
+    registeredSecrets,
+    levels: () => EMPTY_INBOX_CONFIG,
+  })
   const app = createHubApp({
     token: testToken,
     ledger: store,
@@ -205,20 +213,8 @@ export async function deliveryEnv(
       { path: '/', app: createWorkerReportRoutes({ ledger: store, delivery }) },
       { path: '/', app: createInboxRoutes(inboxDeps) },
       { path: '/', app: createReportRoutes(reports) },
-      // 建议（add-observations-and-triage 第 6 节）：批准走同一个交付服务。
-      {
-        path: '/',
-        app: createSuggestionRoutes(
-          createSuggestionService({
-            ledger: store,
-            home,
-            delivery,
-            principals: (id: string) => loadPrincipal(home, id),
-            registeredSecrets,
-            levels: () => EMPTY_INBOX_CONFIG,
-          }),
-        ),
-      },
+      // 建议（add-observations-and-triage 第 6 节）：批准走同一个交付服务；网页建议页用同一个服务。
+      { path: '/', app: createSuggestionRoutes(suggestions) },
     ],
   })
   const client = (actor = 'user') =>
@@ -442,6 +438,7 @@ export async function deliveryEnv(
     reactor,
     inboxDeps,
     reports,
+    suggestions,
     app,
     clock,
     client,

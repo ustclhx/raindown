@@ -58,6 +58,7 @@ import {
   planWake,
   policyVersion,
   probeCriteriaDigest,
+  quotedCapability,
   type RegisteredSecrets,
   type RejectedAfterEnd,
   type Result,
@@ -462,8 +463,7 @@ const PERMIT_HOLDER_TEXT: Record<PermitCode, string> = {
     '这张任务含外部内容，只有能读外部内容的角色能领或继续处理。请停手，由使用者接管或改派',
   external_reader_limit:
     '你能读外部内容，只能领只读任务；这张任务不是只读的。请停手，由使用者接管或改派',
-  readonly_task:
-    '这张任务只读，有"建任务"这类动手能力的角色不能领或继续处理。请停手，由使用者接管或改派',
+  readonly_task: `这张任务只读，开了${quotedCapability('task_create')}这类动手能力的角色不能领或继续处理。请停手，由使用者接管或改派`,
   review_conflict:
     '这是一张审查任务，被审的结果单是你交的，不能由你来审。请停手，由使用者改派给别人',
 }

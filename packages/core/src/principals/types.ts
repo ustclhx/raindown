@@ -88,7 +88,7 @@ export const CAPABILITY_TOOLS = {
 } as const satisfies Record<Capability, { tool: string; description: string }>
 
 /**
- * 角色文件接受的能力（加载器的白名单）：建交付任务、提建议、往数据源写数据、查数据源的数据。
+ * 角色文件接受的能力（加载器的白名单）：建任务、提建议、往数据源写数据、查数据源的数据。
  * 必须是 `CAPABILITIES` 的子集。
  */
 export const PRINCIPAL_CAPABILITIES = [
@@ -104,11 +104,15 @@ export type PrincipalCapability = (typeof PRINCIPAL_CAPABILITIES)[number]
  * （`hub/test/capability-names.test.ts` 守着）。
  */
 export const PRINCIPAL_CAPABILITY_TEXT: Readonly<Record<PrincipalCapability, string>> = {
-  task_create: '建交付任务',
+  task_create: '建任务',
   task_propose: '提建议',
   data_put: '往数据源写数据',
   data_query: '查数据源的数据',
 }
+
+/** 句子里提到一种能力时的写法（带中文引号），例如 `不能开“建任务”`。 */
+export const quotedCapability = (c: PrincipalCapability): string =>
+  `“${PRINCIPAL_CAPABILITY_TEXT[c]}”`
 
 /** 角色文件、接口与命令行里 `can` 一项的说明。 */
 export const PRINCIPAL_CAPABILITIES_DESCRIPTION = `另开的能力：${PRINCIPAL_CAPABILITIES.map(

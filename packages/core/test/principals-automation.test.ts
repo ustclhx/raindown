@@ -96,9 +96,9 @@ describe('写入与读回', () => {
     const [saved] = loaded.data.automation ?? []
     if (!saved) throw new Error('规则没读回来')
     expect(describeRule(saved).includes('demo-site')).toBe(true)
-    expect(RULE_FIXED_LIMITS.includes('同类同时只开一张')).toBe(true)
-    expect(RULE_FIXED_LIMITS.includes('只触发一跳')).toBe(true)
-    expect(RULE_FIXED_LIMITS.includes('不响应自己的产物')).toBe(true)
+    expect(RULE_FIXED_LIMITS.includes('同一件事没处理完不会重复开')).toBe(true)
+    expect(RULE_FIXED_LIMITS.includes('不会再触发规则')).toBe(true)
+    expect(RULE_FIXED_LIMITS.includes('不会因为自己交的结果而触发')).toBe(true)
     // 改别的字段不丢规则；给空列表清掉规则。
     expect((await editPrincipal(home, 'tb', { name: '改名' }, noEvidence)).ok).toBe(true)
     const kept = await loadPrincipal(home, 'tb')
@@ -169,10 +169,10 @@ describe('写入检查（D9）', () => {
   test('有建任务能力的角色写规则；写了规则的角色加"建任务"', async () => {
     await rejected(
       { can: ['task_create'], automation: [rule()] },
-      '写了自动化规则的角色不能开"建任务"：自动化开的任务都是只读的',
+      '写了自动化规则的角色不能开“建任务”：自动化开的任务都是只读的',
     )
     expect((await editPrincipal(home, 'tb', { automation: [rule()] }, noEvidence)).ok).toBe(true)
-    await rejected({ can: ['task_create'] }, '写了自动化规则的角色不能开"建任务"')
+    await rejected({ can: ['task_create'] }, '写了自动化规则的角色不能开“建任务”')
   })
 
   test('交了结果单时开审查的规则（on: delivered，第 7 节起接受）：写进、读回逐项相同；约定带中枢取证被拒', async () => {
@@ -200,7 +200,7 @@ describe('写入检查（D9）', () => {
     )
     // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
     const probed = { ...review, then: { ...review.then, deliverable: 'probe-review' } }
-    await rejected({ automation: [probed] }, '中枢取证', 'automation.0.then.deliverable')
+    await rejected({ automation: [probed] }, '自动检查', 'automation.0.then.deliverable')
   })
 
   test('外部数据源的规则主人要能读外部内容；数据源不存在、不在角色的项目里', async () => {

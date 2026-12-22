@@ -11,6 +11,6 @@
 - **WHEN** 以 `RAINDOWN_DEMO_HOME=~/raindown-home` 执行 `bun run demo target` 与 `bun run demo target fail`
 - **THEN** 都以退出码 2 结束，该目录没有任何变化（沿用"拒绝默认数据目录"的判断）
 
-#### Scenario: 当场演示取证没通过
+#### Scenario: 当场演示自动检查没通过
 - **WHEN** 靶子处于 fail，使用者建一张约定为 `demo-fix`、指给 aa 的任务，用 `bun run demo bot aa --credential-file=<aa 的凭据文件> --once --task <编号>` 让演示 bot 扮演 aa 交结果单并写"已恢复"
-- **THEN** 任务页写"中枢自己查的结果没通过"；不勾确认签收被拒，勾上确认（带页面所见的第几次与状态）签收成功；另一张同样的任务在 `bun run demo target ok` 后点"再查一次"变为通过，普通签收成功
+- **THEN** 任务页写"自动检查结果没通过"；不勾确认签收被拒，勾上确认（带页面所见的第几次与状态）签收成功；另一张同样的任务在 `bun run demo target ok` 后点"再查一次"变为通过，普通签收成功

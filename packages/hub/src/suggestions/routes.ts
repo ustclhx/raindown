@@ -1,6 +1,7 @@
 import {
   ENDPOINTS,
   fail,
+  quotedCapability,
   type Result,
   suggestionsApproveData,
   suggestionsCreateData,
@@ -39,12 +40,20 @@ export function createSuggestionRoutes(service: SuggestionService): Hono {
     const caller = auth ? callerFrom(auth, c.get('actor') ?? 'unknown') : null
     // 读请求体之前先判身份与能力：不是角色、或没开"提建议"的角色一律 403。
     if (caller?.kind !== 'role') {
-      return respond(c, forbidden('提建议：只有开了"提建议"能力的角色能提'), suggestionsCreateData)
+      return respond(
+        c,
+        forbidden(`提建议：只有开了${quotedCapability('task_propose')}能力的角色能提`),
+        suggestionsCreateData,
+      )
     }
     if (!caller.principal.can.includes('task_propose')) {
       return respond(
         c,
-        fail('failure', 'forbidden', '只有开了"提建议"能力的角色能提建议'),
+        fail(
+          'failure',
+          'forbidden',
+          `只有开了${quotedCapability('task_propose')}能力的角色能提建议`,
+        ),
         suggestionsCreateData,
       )
     }

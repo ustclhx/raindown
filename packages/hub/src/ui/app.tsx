@@ -1,11 +1,13 @@
 /** @jsxImportSource hono/jsx */
 import {
   ENDPOINTS,
+  exitInboxItem,
   fail,
   INBOX_ACTIONS,
   INBOX_LEVELS,
   type InboxItemView,
   inboxActData,
+  listPrincipals,
   ok,
   readPrincipal,
   redactSecrets,
@@ -21,13 +23,16 @@ import { z } from 'zod'
 import { actOnInbox, type InboxActionDeps } from '../inbox/actions.ts'
 import { respond } from '../ledger/routes.ts'
 import { asMiddleware, userOnly } from '../server/auth.ts'
+import type { SuggestionService } from '../suggestions/service.ts'
 import { proposalOf } from '../supervisor-tools/task-proposals.ts'
 import { APP_CSS, APP_JS, ICON_SVG } from './assets.ts'
 import { Board, type BoardModel, BoardPage, LoginPage, type UiItem } from './page.tsx'
 import { mountRolePages, type RolePagesDeps } from './role-routes.tsx'
 import { SESSION_TTL_MS, type UiSessions } from './sessions.ts'
 import { mountSourcePages, type SourcePagesDeps } from './source-routes.tsx'
+import { mountSuggestionPages } from './suggestion-routes.tsx'
 import { mountTaskPages, type TaskPagesDeps } from './task-routes.tsx'
+import { personLabel } from './task-views.tsx'
 
 /**
  * "需要我的"页面（add-m1-inbox 6.1，design D5；inbox-web spec）。
@@ -80,6 +85,11 @@ export interface UiAppDeps {
    * 探测服务与收数据口的写入。需要同时提供 `delivery`；未提供时这些页面不挂载。
    */
   sources?: Pick<SourcePagesDeps, 'sources' | 'store' | 'write' | 'probe' | 'keyFile' | 'reports'>
+  /**
+   * 建议页（add-observations-and-triage 第 9B 节）：与 `/v1/suggestions` 同一个建议服务。
+   * 需要同时提供 `delivery`；未提供时建议页不挂载。
+   */
+  suggestions?: SuggestionService
 }
 
 const uiActRequest = z.strictObject({
@@ -91,6 +101,9 @@ const uiActRequest = z.strictObject({
 function uiError(c: Context, status: ContentfulStatusCode, code: string, message: string) {
   return c.json(toJsonDocument(fail('failure', code, message)), status)
 }
+
+/** 收件箱里"谁提的"：名字以全角括号收尾时不空格，和建议入收件箱时写的一样。 */
+const byText = (label: string) => `${label}${label.endsWith('）') ? '' : ' '}提的`
 
 const allowedHosts = (port: number) => [`127.0.0.1:${port}`, `localhost:${port}`]
 
@@ -151,6 +164,16 @@ async function boardModel(deps: InboxActionDeps, now: number): Promise<BoardMode
     UiItem[]
   >
   const waiting: UiItem[] = []
+  // 建议条目写提议的角色名字（只读一次角色文件）。
+  let names: Map<string, string> | undefined
+  const roleNames = async () => {
+    names ??= new Map(
+      (await listPrincipals(deps.home)).entries.flatMap((e) =>
+        e.ok ? [[e.principal.id, e.principal.name] as const] : [],
+      ),
+    )
+    return names
+  }
   for (const item of deps.ledger.listInboxItems({ state: 'open', limit: -1 })) {
     // 带外部内容的任务条目与建议条目（add-observations-and-triage 6.6）：看板只给固定说明，不显示目标、
     // 执行对象与自由文字；建议的全文在建议详情里看（建议页由 9B 排版）。
@@ -159,11 +182,15 @@ async function boardModel(deps: InboxActionDeps, now: number): Promise<BoardMode
         ? deps.ledger.inboxItemProvenance(item.id)
         : undefined
     if (folded) {
+      // 建议条目只写提议的角色（账本里的标识，不是外部文字）。
+      const by =
+        item.source === 'suggestion' && item.source_ref
+          ? deps.ledger.getSuggestion(item.source_ref)?.by
+          : undefined
       levels[item.level].push({
         item: { ...item, options: [], actions: [] },
-        title:
-          item.source === 'suggestion' ? `含外部内容的建议（${item.source_ref}）` : '含外部内容',
-        body: '',
+        title: item.source === 'suggestion' ? '含外部内容的建议' : '含外部内容',
+        body: by ? byText(personLabel(`role:${by}`, await roleNames())) : '',
         pending: null,
         snippet: null,
         external: true,
@@ -172,10 +199,25 @@ async function boardModel(deps: InboxActionDeps, now: number): Promise<BoardMode
     }
     const pending = item.task_id ? deps.ledger.pendingReply(item.task_id) : null
     // 账本写入前已脱敏；渲染前再过一遍，作为纵深防御。
+    const shownTitle = withoutWorkspacePrefix(item.title, item.workspace)
+    let body = item.body
+    if (item.source === 'suggestion' && item.source_ref) {
+      const by = deps.ledger.getSuggestion(item.source_ref)?.by
+      if (by && body.startsWith(`${by} 提的建议\n`)) {
+        const author = byText(personLabel(`role:${by}`, await roleNames()))
+        body =
+          author + body.slice(body.indexOf('\n')).replace(/\n出自任务 ([^\n]+)$/u, '\n来自任务 $1')
+      }
+    }
     const entry: UiItem = {
       item,
-      title: redactSecrets(withoutWorkspacePrefix(item.title, item.workspace)),
-      body: redactSecrets(item.body),
+      // 建议条目的标签已写"建议"，标题不再重复。
+      title: redactSecrets(
+        item.source === 'suggestion' && shownTitle.startsWith('建议：')
+          ? shownTitle.slice('建议：'.length)
+          : shownTitle,
+      ),
+      body: redactSecrets(body),
       snippet: snippetOf(deps, item),
       pending: pending ? { kind: pending.kind } : null,
     }
@@ -292,7 +334,19 @@ export function createUiApp(deps: UiAppDeps): Hono {
     )
     if (result.ok) await deps.settle?.()
     const fresh = result.ok ? (deps.inbox.ledger.getInboxItem(result.data.item.id) ?? null) : null
-    return respond(c, result.ok ? ok({ item: fresh ?? result.data.item }) : result, inboxActData)
+    if (!result.ok) return respond(c, result, inboxActData)
+    const item = fresh ?? result.data.item
+    return respond(
+      c,
+      ok({
+        item: exitInboxItem(
+          { kind: 'other' },
+          item,
+          deps.inbox.ledger.inboxItemProvenance(item.id),
+        ),
+      }),
+      inboxActData,
+    )
   })
 
   if (deps.delivery) {
@@ -326,6 +380,20 @@ export function createUiApp(deps: UiAppDeps): Hono {
           ledger: deps.inbox.ledger,
           ...(deps.roles ? { principals: deps.roles.principals } : {}),
           registeredSecrets: deps.delivery.registeredSecrets,
+          now,
+        },
+        gate,
+      )
+    }
+    if (deps.suggestions) {
+      mountSuggestionPages(
+        app,
+        {
+          suggestions: deps.suggestions,
+          ledger: deps.inbox.ledger,
+          home: deps.inbox.home,
+          registeredSecrets: deps.delivery.registeredSecrets,
+          ...(deps.settle ? { settle: deps.settle } : {}),
           now,
         },
         gate,
