@@ -45,4 +45,4 @@
 
 #### Scenario: 自动化开的任务
 - **WHEN** 收通知的角色 triage-bot 的规则在 demo-site 连续失败 3 次后开出一张分诊任务；之后又有 97 次失败
-- **THEN** 这条 `task.created` 带 `wake_plan`，triage-bot 恰好收到一次通知；后面的失败只加观察，不再通知；每日上限同时是叫醒上限
+- **THEN** 这条 `task.created` 带 `wake_plan`，triage-bot 恰好收到一次通知；后面的失败只存采样，不再写观察或通知；每日上限限制自动新建任务引起的叫醒

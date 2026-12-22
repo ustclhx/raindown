@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: 角色对象
-系统 SHALL 支持两类角色：自动化的（`automated`）和人参与的（`human`，人带着的 agent）。每个角色由数据目录下 `config/principals/<标识>.yaml` 一个文件定义，包含：显示名、类别、负责人、能进的项目（1–64 个）、另开的能力（`task_create`、`task_propose`、`data_put`、`data_query`，类别见"能力分类"）、是否能读外部内容 `reads_external`（缺省否）、可选的自动化规则 `automation`（最多 8 条，见 automation-rules）、领取时长（分钟，5–10080，缺省 120）、可选的叫醒方式 `wake`（见 role-wake：调用一个地址或执行一条本机命令，以及通知后多久没来领就转给使用者 `pickup_minutes`；不写表示自己来）。标识为 2–24 个小写字母、数字或连字符、以字母开头，不得是保留身份，也不得是命令行子命令名（`list`、`show`、`add`、`edit`、`remove`、`credential`、`config`、`trial`、`start`）。负责人本期 MUST 是使用者本人，两类角色都必须记录。使用者本人不是配置出来的角色，仍以使用者令牌和网页会话行事。文件格式严格，未知键、不合法的值、不存在的项目 MUST 报告文件与字段，该角色不生效。
+系统 SHALL 支持两类角色：自动化的（`automated`）和人参与的（`human`，人带着的 agent）。每个角色由数据目录下 `config/principals/<标识>.yaml` 一个文件定义，包含：显示名、类别、负责人、能进的项目（1–64 个）、另开的能力（`task_create`、`task_propose`、`data_put`、`data_query`，类别见"能力分类"）、是否能读外部内容 `reads_external`（缺省否；建角色时定下，之后不能改，见"能不能读外部内容在建角色时定死"）、可选的自动化规则 `automation`（最多 8 条，见 automation-rules）、领取时长（分钟，5–10080，缺省 120）、可选的叫醒方式 `wake`（见 role-wake：调用一个地址或执行一条本机命令，以及通知后多久没来领就转给使用者 `pickup_minutes`；不写表示自己来）。标识为 2–24 个小写字母、数字或连字符、以字母开头，不得是保留身份，也不得是命令行子命令名（`list`、`show`、`add`、`edit`、`remove`、`credential`、`config`、`trial`、`start`）。负责人本期 MUST 是使用者本人，两类角色都必须记录。使用者本人不是配置出来的角色，仍以使用者令牌和网页会话行事。文件格式严格，未知键、不合法的值、不存在的项目 MUST 报告文件与字段，该角色不生效。
 
 #### Scenario: 建一个人带 agent 的角色
 - **WHEN** 使用者执行 `raindown role add helper --name 写作助手 --kind human --workspace ws/demo`
@@ -52,7 +52,7 @@
 `reads_external: true` 的角色 MUST NOT 开动手类能力；写了自动化规则的角色同样 MUST NOT 开动手类能力。网页、命令行和接口写入这样的角色文件 MUST 返回 `invalid_role`，说明哪一项冲突、该怎么改，原文件和 `config/` 提交都不变；手改出这样的文件时，该角色每次调用返回 403 `role_unavailable`，`raindown doctor` 报告文件与字段。Raindown 不把任何密钥交给角色；以后加的、会把密钥交给角色的能力一律归动手类。
 
 #### Scenario: 能读外部内容的角色加"建任务"
-- **WHEN** 使用者对 `reads_external: true` 的角色 feed-reader 执行 `raindown role edit feed-reader --can task_create`
+- **WHEN** 使用者对建角色时就定为能读外部内容的 feed-reader 执行 `raindown role edit feed-reader --can task_create`
 - **THEN** 返回 `invalid_role`，说明"能读外部内容的角色不能开'建任务'"；角色文件与 `config/` 提交都不变
 
 #### Scenario: 手改出冲突的文件
@@ -62,6 +62,17 @@
 #### Scenario: 写了规则的角色加"建任务"
 - **WHEN** 对写了自动化规则的角色 triage-bot 加 `task_create`
 - **THEN** 返回 `invalid_role`，文件不变
+
+### Requirement: 能不能读外部内容在建角色时定死
+`reads_external` SHALL 像类别一样在建角色时定下（`raindown role add … --reads-external`、网页新建角色表单），之后官方入口 MUST 拒绝修改（`invalid_role`，说明"要换就新建一个角色"）。签发角色凭据时 SHALL 记下当时的 `reads_external`；角色文件里的值与凭据记下的不一致（手改）时，凭据每次调用返回 403 `role_unavailable`。能力 `can` 仍可改，改后的效果由领取与上报时的每次检查挡住（见 delivery-tasks）。
+
+#### Scenario: 想把能读外部内容的角色改成普通角色
+- **WHEN** 使用者对 feed-reader 执行 `raindown role edit feed-reader --reads-external false`
+- **THEN** 返回 `invalid_role`，说明"能不能读外部内容在建角色时定下，要换就新建一个角色"；文件与 `config/` 提交不变
+
+#### Scenario: 手改 reads_external
+- **WHEN** 使用者手改普通角色 aa 的文件，加上 `reads_external: true`
+- **THEN** aa 已签发的凭据之后每次调用返回 403 `role_unavailable`；`raindown doctor` 报告该文件的 `reads_external` 字段
 
 ### Requirement: 能读外部内容的角色可以登记带密钥的叫醒
 能读外部内容的角色 SHALL 可以登记带密钥引用（`secret://…`）的地址叫醒：密钥只由中枢在调用对方地址时放进请求头，不交给角色。角色会话的任何工具结果、任务说明、角色能调用的任何接口返回里 MUST NOT 出现这个密钥的值。

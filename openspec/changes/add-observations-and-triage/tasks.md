@@ -2,287 +2,288 @@
 
 ## 分工与依赖
 
-每一节由一个人做、开一个合并请求。"难"的节由主管亲自验收（读 diff、自己跑测试、按完成标准逐条核对）；"易"的节按完成标准核对即可。
+每节一个人、一个合并请求。"难"的节主管亲自验收（读 diff、自己跑测试、逐条核对完成标准）。
 
 | 节 | 内容 | 难度 | 依赖（必须先合并） |
 |---|---|---|---|
-| 1A | 定死数据结构和接口（纯类型与纯函数，不接线）：数据源文件、采样与收数据请求、探测设置与结果码、角色文件新字段与能力分类、自动化规则与判定登记表、限额与分组键、新事件载荷、★建议、★来源标记与返回格式、★权限规则 P1–P8 的判定函数、分诊与审查任务的合同形状、中枢取证检查器的登记与约定模式、指派检查函数、错误码（11 个）、17 个接口的清单条目与守卫表期望（九种调用方） | 难 | — |
-| 1B | 账本与存储：11 种事件接进联合类型与校验（含审查自动结束的状态转换）、`task.created` 新字段（`readonly` 允许本人）、`task.accepted.evidence_ack`、三张投影与 `tasks` 四列、角色历史白名单；登记表的接入密钥记录种类与认证分支；守卫表第九列；数据区表与清除函数（不接定时）；建立 `automation-not-enabled.test.ts` | 难 | 1A |
-| 2 | 数据源管理（文件写入、接口、命令行、操作）、接入密钥签发与撤销、收数据口、查数据、来源不能伪造 | 难 | 1B |
-| 3 | 固定地址读取器、再探一次、监测状态与中断、配置核对（30 秒）、`probe:` 与 `data:purge` 接进调度器、启动前清除与停机取消、备份剔除数据区；**中枢取证**（D22：结果单入账后探一次、再查一次、停机补查、签收的确认与 `evidence_not_passed`、命令行）；实测本机断网错误码 | 难 | 1B（与 2 并行开发，2 先合并） |
-| 5 | 来源标记的计算与传递、领取规则 P2–P4（含试单豁免）、本人手建只读任务、四处指派检查（建任务、重试、换手转给；批准建议那处由 6 调用）、返回给 agent 的分字段清洗包裹（含外部数据源的对象名与字段名）、任务说明"观察"一节与只读提示 | 难 | 1B |
-| 4 | 自动化规则求值：越线与恢复（整批最后状态、按收到先后、迟到不参与、恢复对称）、去重与复发、每日上限、每天 50 次翻转上限、只触发一跳、定时规则、自动化任务叫醒主人、规则写入检查（目标字节数、外部数据源不许 `{subject}`、16 KiB 报错、审查约定不能带中枢取证）；`init` 写 `triage.yaml`、`review.yaml`；反转"还没打开"的数据规则部分；实测读角色文件的开销 | 难 | 2、3、5 |
-| 6 | 建议：`task_propose` 新语义、主管旧工具改名 `supervisor_task_propose`、五个接口、指纹批准（含"只读"勾选与指派检查）、收件箱条目、策略识别 | 难 | 1B、5（与 4 并行开发，4 先合并） |
-| 7 | 交付后自动审查：触发、一跳、重交、**审查任务交了就由中枢结束**、审查不改变原任务；反转"还没打开"的审查部分 | 难 | 4、6 |
-| 8 | 日报：纯函数、`report:daily` 取代 `inbox:digest`、只在有事时进收件箱、命令行与接口 | 难 | 3、4 |
-| 9A | 网页：导航改为四项（项目、看板、需要我的、角色）与"新建任务"按钮、项目列表、项目页、数据源页、日报页 | 易 | 8 |
-| 9B | 网页：角色页（能力、能读外部内容、自动化区）、建议页、看板"等你"里的建议卡片（三种排列）、新建任务页"只读"、任务页与看板的标记、任务页的中枢取证与签收确认 | 易 | 7、8（与 9A 并行，9A 先合并） |
-| 10 | 演示与文档：演示靶子、演示数据源与角色、演示 bot 处理只读任务、`demo env`、`docs/*` | 易（文档）/ 难（演示靶子的目录检查） | 9A、9B |
-| 11 | 不开模型的端到端测试（假时钟），逐条覆盖七项验收 | 难 | 1A–10 |
-| 12 | 演示环境手工验收（临时数据目录） | 难（主管亲自核对证据） | 11 |
+| 1A | 定死数据结构和接口（类型、模式、纯函数，不接线）：数据源与采样、探测结果码、角色文件新字段的类型与能力分类、规则与三态判定、条件摘要与分组键、新事件载荷、★建议、★来源标记、★P1–P9 判定函数、合同形状、中枢取证检查器的类型、指派检查、13 个错误码、17 个接口的预期表；**通用清洗与切片、包裹函数实现完** | 难 | — |
+| 1B | 账本与存储：11 种事件与校验（写入收口与重放分开）、`ledger.appendBatch`、`task.auto_closed` 状态转换与两处约束、三张投影与 `tasks` 四列、角色历史白名单（改 `core/src/principals/role-events.ts`）；`observations.db` 的建库、写读与读时过滤；登记表的接入密钥记录与认证分支；守卫第九列；建立 `automation-not-enabled.test.ts` | 难 | 1A |
+| 2 | 数据源管理、接入密钥签发与撤销、收数据口、查数据、列数据源、来源不能伪造；角色文件接受 `data_put`、`data_query`；**启动前清除与 `data:purge`** | 难 | 1B |
+| 3 | 固定地址读取器、再探一次、监测状态、配置核对、`probe:` 登记、停机取消；**中枢取证**（约定接受 `hub_probe`、尝试编号、再查一次、签收门槛、命令行）；隔离环境采集断网错误码 | 难 | 1B |
+| 5 | 来源标记与累计、出口函数与守卫、P2–P4/P9 每次动作都核、本人手建只读、四处指派检查、任务说明"观察"一节；角色文件接受 `reads_external`（建角色时定死） | 难 | 1B |
+| 4 | 规则求值：三态判定、去重与复发、限额与配置不当不改状态、50 次翻转上限只停写、一跳、定时规则（必须写项目）、自动化任务叫醒、规则写入检查、`group_busy`；`init` 写 `triage.yaml`、`review.yaml`；反转数据段 | 难 | 2、3、5 |
+| 6 | 建议：新 `task_propose`、主管工具改名、五个接口、按范围再核、指纹（候选组合）批准、收件箱条目、策略识别 | 难 | 5、4 |
+| 7 | 交付后审查：触发与 `automation.fired`、一份结果单一张、被取代、P9、交了就结束；反转审查段 | 难 | 4、6 |
+| 8 | 日报：纯函数、`report:daily` 取代 `inbox:digest`、同批条目与关闭、命令行与接口 | 难 | 7 |
+| 9A | 网页：导航四项与"新建任务"按钮、项目列表、项目页、数据源页、日报页 | 易 | 8 |
+| 9B | 网页：新建角色表单与角色页、建议页、看板"等你"的建议卡片、新建任务页"只读"、任务页与看板的标记、取证与签收确认 | 易 | 8（与 9A 并行开发，9A 先合并） |
+| 10 | 演示与文档统稿：演示靶子、演示数据源与角色、`demo-roles.env`、演示 bot `--task`、`docs/observations.md` | 易（文档）/ 难（靶子目录检查） | 9A、9B |
+| 11 | 不开模型的端到端测试，逐条覆盖七项验收与 A、B、C | 难 | 1A–10 |
+| 12 | 演示环境手工验收（从全新临时目录开始） | 难（主管亲自核对证据） | 11 |
 
-**合并顺序**（design D21）：1A → 1B → 2 → 3 → 5 → 4 → 6 → 7 → 8 → 9A → 9B → 10 → 11 → 12。1B 合并后 2、3、5、6 可以并行开发，按这个次序合并；9A、9B 可以并行开发。后合并的一方负责在新主分支上解决冲突并重跑全部检查。
+**合并顺序**（design D21）：1A → 1B → 2 → 3 → 5 → 4 → 6 → 7 → 8 → 9A → 9B → 10 → 11 → 12。1B 合并后只有 2、3、5 并行开发；之后一节接一节，只有 9A、9B 可以并行开发。后合并的一方解决冲突并重跑全部检查。
 
-**中间版本**（每节合并时有断言证明）：
-- 1A 合并后：角色文件、数据源文件的模式认识新字段，手改的文件能被读取和诊断；能力分类表、判定登记表、P1–P8 判定函数可被调用；没有新接口挂载，没有定时，规则不会触发。网页和命令行还不能写新字段（`role add/edit` 的新选项在第 4 节开放，`source` 命令在第 2 节开放）。
-- 1B 合并后：账本认识新事件，只有测试夹具能写；数据区表存在但没有写入路径；登记表认识接入密钥记录，但没有签发入口。
-- 2、3、5 合并后：数据能进来、能被探测，交付的中枢取证可用，本人能建只读任务，领取与指派规则已生效；**规则求值没有接线**。
-- **"还没打开"的断言**放在 `hub/test/automation-not-enabled.test.ts`，1B 建立，之后的节只在有新断言时追加、不放宽，不改别人写的段落：
-  - 1B 起：用测试夹具写一个带 `automation`（连续失败 1 次 → 分诊）的角色文件和一个数据源，经生产路径（第 2 节合并后改为真实的 `POST /v1/data/:source`；1B 时直接调用数据区写入函数）写入一条 `fail`，断言账本里没有 `observation.*`、`automation.fired`，任务数不变；正向对照：直接调用 1A 的判定函数，结果是"越线"。
-  - 3 起追加：推进假时钟跨过一次探测，断言同样没有观察事件和新任务。
-  - 7 前追加"审查不触发"：一个 `general` 约定的结果单经真实接口交上来，有 `when: delivered` 规则的角色存在，断言没有新任务；用测试夹具写的、带 `automation.open = review` 的 `verifying` 任务交结果单，断言没有 `task.auto_closed`（7 才接线）。
-- 4 合并时把"数据规则"那一段反转为"已打开"（越线恰好一张、一条 `observation.crossed{outcome: opened}`）；7 合并时把"审查"那一段反转（恰好一张审查任务；审查任务交了恰好一条 `task.auto_closed`）。按路径分开写，提交说明写明反转。
-- 8 合并之前，收件箱的每日摘要还是旧行为；8 合并时改写相关断言并在提交说明逐条写明。
+**中间版本**见 design D21，每节合并时有断言证明；2 合并后外部数据源只有本人和接入密钥能写、只有本人能查（第 5 节之前没有能读外部内容的角色）。2、3、5 合并后**规则求值没有接线**：
+- **"还没打开"的断言**放在 `hub/test/automation-not-enabled.test.ts`，1B 建立，之后只追加、不放宽：
+  - 1B 起：测试夹具写一个带规则（连续失败 1 次 → 分诊）的角色文件和一个数据源，经生产路径（1B 时调用 `observations.db` 的写入函数，2 起改为真实 `POST /v1/data/:source`）写一条 `fail`，断言没有 `observation.*`、`automation.fired`，任务数不变；正向对照：直接调用 1A 的判定函数结果是越线。
+  - 3 起追加：推进假时钟跨过一次探测，同样没有观察事件和新任务。
+  - 7 前追加：一份 `general` 结果单经真实接口交上来、有 `when: delivered` 规则的角色存在，断言没有新任务；测试夹具写的带 `automation.open = review` 与 `review_of` 的任务交合格结果单，先断言回执成功、检查已入账，再断言没有 `task.auto_closed`。
+- 4 合并时反转数据段（越线恰好一张、一条 `observation.crossed{opened}`）；7 合并时反转审查段。提交说明写明反转。
+- 8 合并之前每日摘要是旧行为；8 合并时改写相关断言并在提交说明逐条写明。
 
-**每节合并的条件**：`env -u CLAUDE_CONFIG_DIR -u CLAUDE_SECURESTORAGE_CONFIG_DIR TERM=xterm-256color bun test`、`bun run lint`、`bun run typecheck`、`bun run schemas:check` 全过；改了模式就在本节 `bun run schemas:gen` 并提交；在仓库根目录 `gitleaks dir --no-banner --redact packages docs scripts` 无发现；开合并请求后看自动检查，失败先修。现有测试不删、不放宽断言；行为按本变更有意改变时（每日摘要、主管工具改名）允许改写，提交说明逐条写明。所有测试用临时目录与临时 `RAINDOWN_HOME`，不读写 `~/raindown-home`、`~/flow-home`，不碰 `~/Library/LaunchAgents` 与任何工具的全局配置。角色标识样例用合法的 `aa`、`bb`、`triage-bot` 等。
+**每节合并的条件**：`env -u CLAUDE_CONFIG_DIR -u CLAUDE_SECURESTORAGE_CONFIG_DIR TERM=xterm-256color bun test`、`bun run lint`、`bun run typecheck`、`bun run schemas:check` 全过（改了模式先 `bun run schemas:gen`）；`gitleaks dir --no-banner --redact packages docs scripts` 无发现；自动检查与合并后主分支流水线成功。现有测试不删、不放宽；有意改变的行为（每日摘要、主管工具改名、导航）改写断言并在提交说明逐条写明。测试只用临时目录与临时 `RAINDOWN_HOME`，不碰 `~/raindown-home`、`~/flow-home`、`~/Library/LaunchAgents` 与全局配置。
 
 ### 共改文件、收口人与接缝
 
-下表是唯一依据，各节不自行判断。"收口"指这一节合并后，后面的节只能按"接缝"一列说的方式再改。
+下表是唯一依据，没有例外。
 
 | 文件 | 改它的节（按合并先后） | 接缝 |
 |---|---|---|
-| `core/src/principals/types.ts`（能力表、能力分类）、`core/src/provenance/`、`core/src/suggestions/`（★共用） | 1A 建立 → 5（`provenance/` 的实现）→ 6（`suggestions/` 的实现） | 1A 定死类型与函数签名；5、6 只填实现，不改导出的类型；下一个变更只在联合类型和表里**加成员** |
-| `core/src/principals/{load,write}.ts` | 1A（模式）→ 4（`role add/edit` 选项要用的编辑函数 `applyAutomationEdit`） | 2、3、5、6 只调用 |
-| `core/src/sources/` | 1A（模式、纯函数 `sourceStatus`）→ 2（`write.ts`）→ 3（探测设置的读取） | |
-| `core/src/automation/` | 1A（规则模式、判定登记表 `checks.ts`、限额与分组键函数）→ 4（求值） | 7 只加审查规则的调用，不改判定登记表 |
-| `core/src/ledger/{events,task,protocol}.ts` | 1A（载荷类型、错误码、接口条目）→ 1B（接进联合类型与校验、状态转换）→ 3（签收请求的 `evidence_ack`、再查一次的响应）→ 5（建任务请求的 `readonly`）→ 6（主管工具改名的协议名） | 每个后合者在新主分支上 `bun run schemas:gen`；外部请求模式任何一节都不加中枢计算的字段 |
-| `schemas/`（生成物）、`docs/hub-auth.md` 生成表 | 跟随上一行 | 只由生成命令改 |
-| `hub/src/ledger/{schema,apply,store}.ts` | 1B 独占 | 之后只调用 1B 提供的写入口；4 需要而 1B 没提供的入口，由 4 在本文件里加并在合并请求写明 |
-| `hub/src/server/{tokens,auth}.ts` | 1B 独占（接入密钥记录与认证分支） | 2 只调用签发与撤销函数 |
-| `hub/test/{guard-table.ts,guard-harness.ts,role-visibility-guard.test.ts}`、`scripts/docs-hub-auth.test.ts` | 1A（期望数据加第九列与 17 行）→ 1B（第九列接进测试工具）→ 2、3、6、8（各自接口挂载时把对应行从"未挂载"改为实际请求） | 期望是 1A 定下的共享数据；后面的节只能把本节接口的行从"未挂载"改成实测，不改别的行 |
-| `hub/src/app.ts` | 2 → 3 → 6 → 8（各自挂本节接口） | 只加挂载，不改已有挂载顺序 |
-| `hub/src/data/` | 1B（表与清除函数）→ 2（收数据口、查数据）→ 3（读时过滤接进状态） | |
-| `hub/src/probe/`、叫醒与读取器共用的传输函数 | 3 独占 | 抽共用传输函数时叫醒的现有测试必须原样通过 |
-| `hub/src/server/{run,maintenance}.ts` | 3（启动前清除、停机取消、备份剔除、配置核对）→ 4（规则核对接入同一个核对函数）→ 8（`report:daily` 登记） | 4、8 只往 3 建立的核对函数和登记列表里加项 |
-| `hub/src/scheduler/index.ts` | 不改机制；3、4、8 只调用 `setInternalRules` | 任何一节都不加第二个计时机制 |
-| `hub/src/delivery/service.ts`、`core/src/principals/brief.ts`、`core/src/principals/role-events.ts` | 3（交结果后的取证订阅、签收的确认）→ 5（领取与指派规则、本人只读、来源标记、任务说明）→ 4（自动化任务建单与叫醒计划写入点）→ 7（审查任务建单与自动结束） | 4、7 用 5 提供的建单辅助函数与指派检查，不改领取规则；7 的自动结束只在交结果的同一写批次里追加事件，不改 3 的取证订阅 |
-| `core/src/deliverables/{schema,checkers}.ts`、`core/src/init.ts` | 1A（中枢取证检查器的模式）→ 3（执行）→ 4（`triage.yaml`、`review.yaml`）→ 10（`demo-fix.yaml` 只在演示初始化里） | |
+| `core/src/principals/types.ts`、`core/src/provenance/`、`core/src/suggestions/`（★共用） | 1A 建立（含清洗、切片、包裹的实现）→ 5（`deriveProvenance` 与出口函数的实现）→ 6（`suggestions/` 的实现） | 1A 定死类型与签名；后面只填实现，不改导出的类型；下一个变更只在联合类型和表里**加成员** |
+| `core/src/principals/{load,write}.ts` | 1A（类型）→ 2（接受 `data_put`、`data_query`）→ 5（接受 `reads_external`，建后不能改）→ 4（`automation` 与编辑函数） | 每节接受字段的同时，`write.ts` 的手拼输出与读回逐项相同（不丢字段的往返测试） |
+| `core/src/principals/role-events.ts`、`core/src/principals/brief.ts` | 1B（历史白名单）→ 5（出口函数、"观察"一节） | |
+| `core/src/sources/` | 1A（模式、`sourceStatus`）→ 2（`write.ts`、身份快照比较）→ 3（探测设置读取） | |
+| `core/src/automation/` | 1A（规则模式、`checks.ts` 三态、条件摘要、分组键）→ 4（求值） | 7 只加审查规则的调用 |
+| `core/src/ledger/{events,task,protocol}.ts` | 1A（载荷、错误码、预期接口表）→ 1B（联合类型、校验、状态转换）→ 2、3、5、6、8（各自接口挂载时从预期表移进 `ENDPOINTS`）→ 3（`evidence_ack`）→ 5（`readonly`）→ 6（主管协议名） | 每个后合者在新主分支 `bun run schemas:gen`；外部请求模式不加中枢计算的字段 |
+| `hub/src/ledger/{schema,apply,store}.ts`、`core/src/ledger/delivery.ts` | 1B 独占 | 后面的节只调用 1B 的写入口；缺入口回 1B 的接缝补，在合并请求写明 |
+| `hub/src/server/{tokens,auth}.ts` | 1B 独占 | 2 只调用签发与撤销函数 |
+| `hub/src/data/`（`observations.db`） | 1B（建库、写读、读时过滤、清除函数）→ 2（收数据口、查数据、清除接定时） | |
+| `hub/test/{guard-table.ts,guard-harness.ts,role-visibility-guard.test.ts}`、`hub/test/external-exit-guard.test.ts`、`scripts/docs-hub-auth.test.ts` | 1A（预期表 17 行与第九列）→ 1B（第九列接进测试工具）→ 2、3、6、8（挂载时把本节行从预期表移进实测）→ 5（建立出口守卫）→ 6、7、8（新出口各自声明） | 只改本节的行 |
+| `hub/src/app.ts`、`hub/src/server/run.ts`（组装、启动、退出、订阅） | 2（收数据与数据源接口、启动前清除、`data:purge`）→ 3（`probe:`、停机取消、取证订阅、再查一次接口）→ 4（`auto:`、求值接线）→ 6（建议接口）→ 7（审查订阅）→ 8（`report:daily`、日报接口） | 只加挂载和登记，不改已有顺序 |
+| `hub/src/probe/`、叫醒与读取器共用的传输函数 | 3 独占 | 叫醒现有测试原样通过 |
+| `hub/src/delivery/expiry.ts`（30 秒清扫里的配置核对） | 3（建立核对函数）→ 4（加 `auto:`） | 4 只往核对函数里加一组 |
+| `hub/src/scheduler/index.ts`、`hub/src/scheduling/every.ts` | 不改机制 | 只调用 `setInternalRules`；`every()` 的调用方是登记名单，新加要改名单 |
+| `hub/src/delivery/service.ts` | 3（取证订阅、签收门槛）→ 5（`permits` 每次动作、指派检查、本人只读、来源标记）→ 4（自动化建单与叫醒计划）→ 7（审查建单、取代、自动结束） | 4、7 用 5 的建单辅助函数，不改领取规则 |
+| `core/src/deliverables/{schema,load,checkers}.ts`、`core/src/init.ts` | 1A（`hub_probe` 类型，加载器不接受）→ 3（加载器接受、执行）→ 4（`triage.yaml`、`review.yaml`）→ 10（`demo-fix.yaml` 只在演示初始化） | |
 | `hub/src/automation/` | 4 建立 → 7（审查触发） | |
-| `core/src/ops/supervisor.ts`、`hub/src/supervisor-tools/*`、`node/src/claude-sdk.ts`、`core/src/role-templates.ts`、`docs/supervisor.md` | 6 独占（改名） | |
-| `core/src/inbox/schema.ts`、`hub/src/inbox/{reactor,pusher}.ts` | 6（来源 `suggestion`、关闭原因）→ 4 之后的 `automation` 来源由 4 加 → 8（摘要换成日报） | 4 先合并时 4 加 `automation`，6 接续加 `suggestion`；8 只改 `pusher.ts` 的摘要部分 |
-| `core/src/policy/actions.ts`、`cli/test/user-only-guard.test.ts`、`cli/test/mcp-parity.test.ts` | 2（`source.manage`、`data.put`）→ 6（`suggestion.decide`）→ 8（`report show` 只读） | 只加条目 |
-| `hub/src/ui/*`、`hub/test/web-wording.ts`、`hub/test/ui-board.test.ts` | 9A → 9B | 9A 收口导航（四项、"新建任务"按钮）与项目、数据源、日报页，并改写 `ui-board.test.ts`"三个页面都有看板、需要我的、新建任务"那组断言；9B 只加角色页、建议页、新建任务页"只读"、任务页与看板（含"等你"里的建议卡片） |
-| `scripts/demo*.ts`、`docs/*`（非生成区） | 10 独占 | 2–8 的合并请求只在 `docs/` 改本节新增的命令说明，不改演示脚本 |
-| `hub/test/automation-not-enabled.test.ts` | 1B 建立 → 3 追加 → 4 反转数据段 → 7 前追加并在 7 反转审查段 | 只追加不放宽 |
+| `core/src/ops/supervisor.ts`、`mcp/src/server.ts`（按会话种类过滤）、`hub/src/supervisor-tools/*`、`hub/src/ledger/tasks.ts` 的提示文字、`node/src/claude-sdk.ts`、`core/src/role-templates.ts` | 6 独占 | |
+| `core/src/inbox/schema.ts`、`hub/src/inbox/{reactor,pusher}.ts` | 4（`automation`）→ 6（`suggestion`）→ 7（审查相关条目关闭）→ 8（摘要换成日报） | 固定 4 → 6 → 7 → 8 |
+| `core/src/policy/actions.ts`、`cli/test/user-only-guard.test.ts`、`cli/test/mcp-parity.test.ts` | 2 → 3 → 6 → 8 | 只加条目 |
+| `hub/src/ui/*`、`hub/test/web-wording.ts`、`hub/test/ui-board.test.ts` | 9A → 9B | 9A 收口导航与项目、数据源、日报页，改写 `ui-board.test.ts` 第 246 行"三个页面都有看板、需要我的、新建任务"那组断言；9B 只加其余页面 |
+| `docs/*`（非生成区） | 2–8 各自写本节新增命令的说明 → 10 统稿 | 10 不改行为说明的事实，只合并和校对 |
+| `hub/test/automation-not-enabled.test.ts` | 1B 建立 → 3 追加 → 4 反转数据段 → 7 前追加并在 7 反转 | 只追加不放宽 |
 
 ### 三类反复出现的问题，每节都要先防住
 
-- **页面或文档说的与实际不符**：文档里的配置字段、命令、错误码和数字（接口数 78、按范围放行 15、九种调用方、11 种新事件、11 个新错误码、保留期 2–90 天、探测间隔可选值、每日上限 1–20、每角色最多 20 条待批建议、任务说明 8 KB、原文 1024/4096 字节）由守卫从代码生成或逐字比较；网页说法在真实挂载的应用上断言，9A、9B、10 在浏览器里从入口点进去走一遍，手机宽度和深浅色各看一次。改了说法后按旧说法搜一遍（"八种调用方""61 个接口""每日摘要""每天 08:30 推送摘要""`task_propose` 是主管的""只有建交付任务一项能力""本期只有""一律等使用者签收""只有试单主任务能不经签收完成""只登记两种检查器""只有写入者 hub 能带"、导航里的"新建任务"）。给人照抄的命令，写进文档之前在临时目录里实际跑一遍。
-- **目标坏了断言照样通过**：每个"被拒""不出现""不变""零次"的断言都有正向对照（同一个夹具改一处就会出现）；固定先验状态、断言集合非空、断言预期的键存在；用可观察的完成点（假时钟推进后等事件序号或回执），不用固定睡眠；"逐字相同"先断言两边非空并另断言期望值；计数为零的断言同时断言计数器被调用过（例："0 次模型调用"同时断言假的模型客户端已安装、正向对照里被调用过）；守卫类测试带一个故意违规的夹具证明它会失败；去重测试设计成"不去重就一定失败"（例：100 次失败里至少有一次跨重启、至少有两个对象）。
-- **失败的测试把凭据或响应原文打进公开日志**：断言只比较状态码、错误码、布尔值、计数和标识；采样原文、探测响应、接入密钥明文一律不作为 `expect` 的实际值，需要比较时先在测试里算摘要或布尔值再断言；失败分支用故意改坏的夹具在子进程里跑一次，捕获全部输出（含异常栈），检查没有随机凭据、采样标记串和探测响应体；凭据样例和像密钥的样例运行时拼接，不写整段字面量。截图只留本机。
+- **页面或文档说的与实际不符**：文档里的字段、命令、错误码和数字（接口 78、按范围放行 16、九种调用方、守卫 702 格、11 种新事件、13 个新错误码、保留期 2–90 天、探测间隔可选值、每日上限 1–20、每角色每项目 20 条待批建议、任务说明 8 KB、原文 1024/4096 字节）由守卫从代码生成或逐字比较；网页说法在真实挂载的应用上断言。改了说法后按旧说法搜一遍（"八种调用方""61 个接口""每日摘要""每天 08:30 推送摘要""`task_propose` 是主管的""只有建交付任务一项能力""一律等使用者签收""只有试单主任务能不经签收完成""只登记两种检查器""只有写入者 hub 能带"、导航里的"新建任务"、"一个 SQLite 文件"）。给人照抄的命令，写进文档前在全新临时目录里实际跑一遍。
+- **目标坏了断言照样通过**：每个"被拒""不出现""不变""零次"都有正向对照；断言集合非空、预期的键存在；等可观察的完成点（事件序号、写入队列清空、延后订阅完成），不用固定睡眠；"逐字相同"先断言非空并另断言期望值；守卫带故意违规的夹具；去重测试设计成"不去重就一定失败"。
+- **失败的测试把凭据或原文打进公开日志**：断言只比较状态码、错误码、布尔值、计数和标识；原文与明文要比较先算摘要或布尔值；像密钥的样例运行时拼接。
 
 ## 1A. 定死数据结构和接口（难）
 
-本节只写类型、模式、纯函数和数据表，不挂接口、不接定时、不写账本。★ 标记的三项与下一个变更 `add-reviewed-knowledge` 共用，另在 1A.10 单独验收。
+本节只写类型、模式、纯函数和数据表，不挂接口、不接定时、不写账本，文件模式不接受新字段。★ 三项与下一个变更共用。
 
-- [ ] 1A.1 数据源文件模式 `core/src/sources/schema.ts`（D2 全部字段与互斥规则、标识规则与保留名、16 KiB 渲染后上限）与读取函数（报告文件与字段）。验证：模式单元测试逐字段的合法、非法、边界（保留期 1/2/90/91、探测间隔 7 被拒、`probe` 与 `writers` 并存被拒、外部数据源带 `probe` 被拒）。
-- [ ] 1A.2 采样与收数据请求模式（D3，含拒收的来源类字段名清单）、探测结果码枚举与分类表（D6）、`sourceStatus` 纯函数（D7）。验证：`sourceStatus` 的逐行用例覆盖四种状态与 2.5 倍边界（恰好 2.5 倍不算中断、多 1 毫秒算）。
-- [ ] 1A.3 角色文件加 `reads_external`、三项能力、`automation`（≤8 条）；能力分类表 `CAPABILITY_CLASS`（类型上要求每项能力都有类别）；`ROLE_SESSION_SUMMARIES` 加四个工具的写死说明。验证：P1、P8 的单文件规则在模式里拒绝（`invalid_role`）；类型负例夹具证明漏写类别时类型检查失败；普通角色工具清单仍是六个。
-- [ ] 1A.4 自动化规则模式与判定登记表 `core/src/automation/checks.ts`（D9 的三种组合、`consecutive_failures`、`threshold`、`deliverable_is`、`always`；没有表达式）；分组键函数与每日上限键函数（D9）；越线与恢复判定纯函数（D10 状态键、中断清零、时间缺口）。验证：判定函数逐行用例；写表达式字符串的规则被模式拒绝。
-- [ ] 1A.5 ★ 来源标记 `core/src/provenance/`：类型（`via` 联合，最多 8 项与 `more`）、`deriveProvenance` 的签名与 D12 推导表的用例（实现由第 5 节完成，本节测试标 `todo` 的不算；本节只交类型与推导表数据）、`fence.ts` 的签名与常量（清洗类别、1024/4096 字节、`RD-` 加 16 位十六进制）。验证：类型测试；推导表是可被第 5 节测试逐行读取的纯数据。
-- [ ] 1A.6 ★ 建议 `core/src/suggestions/`：编号、`suggestion.*` 载荷（内容部分为以 `kind` 区分的联合，当前只有 `task`）、指纹函数签名（按 `kind` 分派）、每角色每项目 20 条上限常量。验证：未知 `kind` 被模式拒绝；类型负例夹具证明给联合加成员而不加指纹分派时类型检查失败。
-- [ ] 1A.7 ★ 权限：P1–P8 的判定函数 `core/src/principals/permits.ts`（输入为角色文件、数据源文件、任务投影的最小字段；输出错误码），P2–P4 的取码顺序。验证：逐行用例覆盖 D11 表的每一格及三条同时不满足时取 `external_task`。
-- [ ] 1A.8 新事件载荷类型（11 种，D17 表）与 `task.created` 新字段类型（D14）、`task.submitted.provenance`、`task.accepted.evidence_ack`；中枢取证检查器 `hub_probe{ source }` 加进检查器登记表与约定模式（不接受地址等其他参数）；指派检查函数 `checkAssignee`（D11，纯函数）；分诊与审查任务的合同形状构造函数（目标占位填充、`context`）。验证：构造函数用例；占位 `{source}{subject}{task}` 之外的花括号原样保留。
-- [ ] 1A.9 错误码（D17 的 11 个）进 `protocol.ts`；17 个接口的 `ENDPOINTS` 条目（`role`、`userOnly`、`response`）先登记为"未挂载"；守卫表期望数据 `hub/test/guard-table.ts` 加第九列"接入密钥"与 17 行（D17 表），`scripts/docs-hub-auth.test.ts` 能解析。验证：`bun run schemas:gen` 后 `docs/hub-auth.md` 表出现 78 行、九列；守卫测试对"未挂载"的行断言路由不存在。
-- [ ] 1A.10 ★ 共用三项的验收：在合并请求里列出 `core/src/principals/types.ts` 能力表、`core/src/provenance/`、`core/src/suggestions/` 的全部导出，标明"下一个变更只加成员"的位置（`via` 联合、`kind` 联合、能力表、指纹分派）；`core/test/shared-contracts.test.ts` 对这三处导出做快照（快照里只有名字与形状，不含样例值），以后改已有成员会让快照失败、报错写明"这是与下一个变更共用的结构，只能加成员"。
+- [ ] 1A.1 数据源文件模式 `core/src/sources/schema.ts`（D2 全部字段、互斥、标识规则与保留名、16 KiB、探测类 `max_samples` 下限）与读取函数（报告文件与字段）。验证：逐字段合法、非法、边界（保留期 1/2/90/91、间隔 7 被拒、`probe` 与 `writers` 并存被拒、外部带 `probe` 被拒、每 5 分钟探测时 `max_samples` 575 被拒 576 通过）。
+- [ ] 1A.2 采样与收数据请求模式（D3，严格、未知键整批拒绝、错误说明不回显动态键和值）、探测结果码与分类表（D6）、`sourceStatus`（D7，只算快照一致的采样，"<时间>以来没有数据"，只有采样自带的本机原因）。验证：`sourceStatus` 逐行用例覆盖四种状态与 2.5 倍边界（恰好 2.5 倍不算中断、多 1 毫秒算）；`fields` 键名带标记串时的错误说明里找不到它。
+- [ ] 1A.3 角色文件新字段的**类型**、能力分类表 `CAPABILITY_CLASS`、四个工具的写死说明。验证：漏写类别时类型检查失败（负例夹具）；手改出新字段的文件仍按未知键报出。
+- [ ] 1A.4 规则模式与判定登记表 `core/src/automation/checks.ts`：三态 `crossed | recovered | hold`、窗口过滤（同源、快照一致、同对象、触发资格、上次翻转之后、迟到不参与）、unknown 截断；条件摘要、状态键、分组键（含审查的提交编号）、每日上限键；占位只认 `{source}`、`{task}`，按最长展开检查 4000 字节；不可能凑齐的条件判断。验证：判定逐行用例（含 n=3 已越线收到一条 ok 为 hold）；表达式字符串被模式拒绝；`{subject}` 被拒。
+- [ ] 1A.5 ★ 来源标记 `core/src/provenance/`：类型、`deriveProvenance` 签名与推导表数据（D12，含带自由文字的上报）；**清洗与切片 `sanitize.ts`、包裹 `fence.ts` 完整实现**（去掉 `Cf`/`Co`/`Cc` 保留换行制表、NFC、按完整字符切成稳定的片、每次响应新标记、撞上重生成、预算含包裹、放不下换页）；出口函数签名 `exit.ts`。验证：清洗与切片逐例（双向控制、零宽、标签字符、代理对、在多字节字符和转义引号处切）；同一原文两次切片相同、两次标记不同；可注入随机源构造"标记猜中"；剩余空间小于一个包裹时换页且游标前进。
+- [ ] 1A.6 ★ 建议 `core/src/suggestions/`：编号、载荷（内容与 `effect` 都以 `kind` 区分，任务编号只在 `kind: task` 里）、指纹函数（规范 JSON 覆盖最终任务全部内容含只读，执行人明确 `none`）、上限常量。验证：未知 `kind` 被拒；给联合加成员而不加指纹分派时类型检查失败（穷尽检查）；改只读、改执行人、改约定版本各让指纹变化。
+- [ ] 1A.7 ★ 权限：`core/src/principals/permits.ts`（P1–P9，输入为角色文件、数据源文件、任务投影的最小字段，输出错误码；取码顺序 P4 → P3 → P2 → P9）与 `checkAssignee`。验证：逐行用例覆盖 D11 表每一格；P4 与 P2 同时不满足取 `external_task`；P2 与 P3 互斥。
+- [ ] 1A.8 新事件载荷（11 种，D17）、`task.created` 新字段（D14）、`task.submitted.provenance`、`task.accepted.evidence_ack{ attempt, outcome }`；中枢取证检查器 `{ checker: hub_probe, params: { source } }` 的类型（约定加载器本节不接受）；分诊、审查、定时任务的合同形状构造函数。验证：构造函数用例；`{source}{task}` 之外的花括号原样保留。
+- [ ] 1A.9 13 个错误码进 `protocol.ts`；17 个接口放进**独立的预期表**（方法、路径、角色、`userOnly`、请求、响应、错误模式，含查询游标、返回预算、建议候选参数、取证确认），不进 `ENDPOINTS`；守卫期望数据加第九列与 17 行。双向守卫：预期表里的行不能挂载、`ENDPOINTS` 里的行必须挂载，没有"待做"标记能让测试通过。验证：故意把一行同时放两处、或挂载预期表里的路由，守卫失败并写明怎么改。
+- [ ] 1A.10 ★ 共用三项的验收：合并请求列出三处导出与"只能加成员"的位置；`core/test/shared-contracts.test.ts` 用旧调用方的可编译夹具、联合分派穷尽检查和实际协议样例守住。验证：改一个已有成员的形状让夹具编译失败、报错写明"只能加成员"。
 
-**完成标准**：`role-identity`"能力分类""能读外部内容的角色不能动手"（模式层）、`automation-rules`"规则的三句话"中"写了一个表达式""有建任务能力的角色写规则"、`suggestions`"与知识差异共用的部分"有测试；没有新挂载的路由（守卫测试的路由对比通过）；1A.10 的快照测试带一个故意改坏的夹具证明会失败。
+**完成标准**：`role-identity`"能力分类"、`automation-rules`"写了一个表达式""目标里写对象名"（模式层）、`suggestions`"与知识差异共用的部分"有测试；没有新挂载的路由；1A.9、1A.10 各带故意违规的夹具。
 
-## 1B. 账本、登记表与数据区（难）
+## 1B. 账本、登记表与数据文件（难）
 
-- [ ] 1B.1 11 种事件接进 `eventPayloads`、作用域表与写入者限定；账本校验只按账本与投影（D17 校验列）；`task.auto_closed` 接进交付任务的状态转换（`verifying → done`，只对带 `automation.open = review` 的任务）；`task.created` 新字段的写入者约束（`readonly` 为 `hub` 或 `user`，`automation`、`review_of`、`provenance` 只有 `hub`，`suggestion` 只有 `user` 且同批有 `suggestion.approved`）；`task.accepted.evidence_ack` 与最新取证状态一致；`wake_plan` 校验放宽一处（写入者 `hub` 且带 `automation`）。验证：`task-ledger`"不合规的观察事件""请求夹带自动化字段""签收的取证确认与事实不符""普通任务不能自动结束""自动化开的任务带叫醒计划"有测试。
-- [ ] 1B.2 投影 `monitor_states`、`suggestions`、`daily_reports` 与 `tasks` 四列 `readonly`、`automation_group`、`external`、`evidence`（补列清单）；`ledger-property` 生成器产生非空的新事件样本，两轮重放比较。验证：`task-ledger`"重建"有测试；旧账本（没有任何新事件）启动与重建回归。
-- [ ] 1B.3 角色历史白名单加 `task.observed`（只留种类与时间），`task.created` 角色视图加 `readonly`、不加其他新字段。验证：角色读历史的测试断言键集合逐项相等（不是"包含"）。
-- [ ] 1B.4 登记表接入密钥记录：可选 `source: { id }`、身份 `key:<编号>` 加进保留身份、明文前缀加进高置信遮蔽规则；`hubAuth` 认出 `key` 身份后只放行 `data-put` 且路径标识等于绑定的数据源；不接受查询参数、请求体、Cookie 里的密钥。本节只提供签发与撤销函数，入口在第 2 节。验证：认证单元测试；遮蔽规则用运行时拼出的样例。
-- [ ] 1B.5 守卫测试工具接入第九种调用方，现有 61 行的"接入密钥"格全部实际发请求，期望 403 `forbidden`，`POST /v1/mcp`、`GET /v1/mcp` 两行同样；被拒格子操作调用次数为 0。验证：`role-visibility`"接入密钥一列"中除 `data-put` 外的部分有测试；带一个"表里漏写第九格"的夹具证明守卫失败、报错写明"需要写明九种调用方的结果"。
-- [ ] 1B.6 数据区表 `samples`（D5）建在中枢数据库，不进 `PROJECTION_TABLES`；写入函数、按数据源读（带读时过滤）、清除函数（过期、超量、`secure_delete`、`wal_checkpoint(TRUNCATE)`），不接定时、不接接口。验证：重建投影前后 `samples` 行数不变；清除后在数据库文件和 `-wal` 文件的字节里找不到运行时生成的标记串（正向对照：清除前能找到）。
-- [ ] 1B.7 建立 `hub/test/automation-not-enabled.test.ts`（见"中间版本"）。
+- [ ] 1B.1 11 种事件接进 `eventPayloads`、作用域与写入者限定；**同批配对只在写入收口检查**（照 `trialBatch`，缺配对整批回滚），**重放只验此前的固定事实**（D17 表）；`ledger.appendBatch(events, guard)` 同步入口；`task.auto_closed` 两种原因的状态转换，领取结束原因与结果单状态的 `CHECK` 加 `auto_closed`，`apply.ts` 与 `core/src/ledger/delivery.ts` 把试单结束与审查结束分开；`task.created` 新字段的写入者约束；`evidence_ack` 双向一致；`wake_plan` 放宽一处（hub 且带 `automation` 的 `task.created`）。验证：`task-ledger`"不合规的观察事件""重放不依赖写入时的检查""请求夹带自动化字段""签收的取证确认与事实不符""普通任务不能自动结束""不合规的叫醒计划""自动化开的任务带叫醒计划"有测试；重放测试的账本超过 1000 行，配对跨过分页边界。
+- [ ] 1B.2 投影 `monitor_states`、`suggestions`、`daily_reports`，`tasks` 四列；约束变化按**重建投影**升级（迁移说明写进 `docs/`，旧数据目录用重建命令验证）；`ledger-property` 生成器产生非空的新事件样本。验证：`task-ledger`"重建"有测试；用升级前的数据目录（含已结束领取与已签收结果单）启动、重建、再读，任务投影与升级前相同。
+- [ ] 1B.3 角色历史白名单（`core/src/principals/role-events.ts`）加 `task.observed`（只留种类与时间），`task.created` 角色视图加 `readonly`。验证：键集合逐项相等（不是"包含"）。
+- [ ] 1B.4 登记表三种互斥记录（普通、角色、接入密钥 `source{ id, workspace, origin }`）、身份前缀与种类双向一致、`protocol.ts` 身份模式；`tokens.ts` 专认角色凭据的四处（记录校验、启动清理孤立明文文件、撤销删文件、认证返回）按种类处理；`fhk_` 进高置信遮蔽规则；`auth.ts` 认出 `key` 身份后保留身份头、预期角色头与唯一模板判定，只放行 `data-put` 且路径等于快照里的数据源，只读 `Authorization: Bearer`。验证：`hub-daemon`"普通令牌冒用接入密钥身份"、`data-sources`"重启后密钥仍有效"（用测试夹具写的记录）有测试；遮蔽规则用运行时拼出的样例。
+- [ ] 1B.5 守卫测试工具接入第九种调用方：现有 61 行的接入密钥格全部实际发请求，健康检查 200，其余 403 `forbidden`；被拒格子操作调用次数为 0。验证：`role-visibility`"接入密钥一列"中 `data-put` 以外部分有测试；"漏写第九格"的夹具证明守卫失败。
+- [ ] 1B.6 `hub/src/data/`：`state/observations.db` 经 `openDatabase` 打开，D5 的表与索引（`AUTOINCREMENT`）；写入函数存身份快照与 `expires_at`；读取带 `expires_at > now` 与快照一致；清除函数（过期、超量、连接一直开 `secure_delete`、清完 `wal_checkpoint(TRUNCATE)` 并检查返回行，忙就留到下次）；文件丢失或损坏时按空库重建。不接定时、不接接口。验证：无长读者时清除后主文件与 `-wal` 里找不到运行时标记串（清除前能找到）；有长读者时截断返回忙、下一次清掉；删掉文件后重开为空库；改保留期后已过期的行仍读不到。
+- [ ] 1B.7 建立 `hub/test/automation-not-enabled.test.ts`。
 
-**完成标准**：`data-sources`"重建投影"、`task-ledger` 三条新增要求有测试；`bun run schemas:gen` 后提交；守卫测试通过且第九列每格都实际发了请求（测试工具里断言发出的请求数等于格子数）。
+**完成标准**：`task-ledger` 新增要求、`data-sources`"重建投影"有测试；`bun run schemas:gen` 后提交；守卫测试里断言发出的请求数等于格子数。
 
 ## 2. 数据源管理与收数据口（难）
 
-- [ ] 2.1 `core/src/sources/write.ts`：按 `principals/write.ts` 的写法（排他写或改名、`config/` 提交、失败恢复、写锁）；跨文件检查（D2）；删除先撤密钥再删文件；`source_in_use` 列出引用的规则。验证：`data-sources`"建一个探测数据源""外部数据源配了不能读外部内容的写入者""删除被规则引用的数据源""删除数据源"有测试；写失败时原文件与 `config/` 提交都不变。
-- [ ] 2.2 操作 `source_list/show/add/edit/remove`、`source_key_issue/revoke`（本人专用的加 `userOnly`、进 `user-only-guard.test.ts`）；接口挂载；命令行 `raindown source ...` 与 `COMMAND_GROUP_HELP` 的 `source` 组；策略识别 `source.manage`。验证：守卫表这几行改为实测；`policy-engine`"数据源、建议与收数据的命令识别"中 `source` 与 `data put` 部分有测试。
-- [ ] 2.3 接入密钥签发与撤销：唯一入口 `POST /v1/sources/:id/keys`，明文只在一次性结果里出现，落盘 0600；撤销先在内存生效。验证：`data-sources`"用密钥读任务""撤销后推送"有测试；密钥文件权限断言。
-- [ ] 2.4 收数据口 `POST /v1/data/:source`（三种写入身份、整批原子、256 KiB、角色看不到的返回与不存在相同、`source_not_writable`）；操作 `data_put`（角色工具按能力列出）与 `raindown data put`（JSON Lines 与单条两种写法）。验证：`data-sources`"本人用命令行推一条""一批里有一条不合法""不在写入名单的角色"有测试。
-- [ ] 2.5 来源不能伪造（D3 的四条，逐条一组测试，每组被拒时断言数据区行数与账本序号不变，成功时断言查询结果的来源由数据源文件决定）。验证：`data-sources`"伪装成内部来源""角色绕道写内部"有测试；另加一个"请求头声称内部"的组（200、结果仍为外部）。
-- [ ] 2.6 查数据 `GET /v1/data/:source` 与操作 `data_query`、`raindown data query`：读时过滤、外部数据源只给能读外部内容的角色（P5），原文进 `data` 字段并按第 5 节的包裹函数输出（5 未合并时先调用 1A 的签名、本节测试只断言字段分离，包裹断言在第 5 节补）。验证：`data-sources`"不能读外部内容的角色查外部数据源"有测试（两次 404 返回体除请求编号外逐字相同，先断言两边非空）。
-- [ ] 2.7 列数据源 `GET /v1/sources` 的角色范围。验证：`role-visibility`"不能读外部内容的角色查外部数据源"中列表部分有测试。
+- [ ] 2.1 `core/src/sources/write.ts`：照 `principals/write.ts`（排他写或改名、`config/` 提交、失败恢复、写锁）；跨文件检查（D2）；`workspace`、`origin` 官方入口不能改；删除先撤密钥再删文件；`source_in_use`。验证：`data-sources`"建一个探测数据源""外部数据源配了不能读外部内容的写入者"（用测试夹具写的外读角色文件）、"删除被规则引用的数据源""删除数据源""官方入口改项目"有测试；写失败时原文件与 `config/` 提交都不变。
+- [ ] 2.2 操作 `source_list/show/add/edit/remove`、`source_key_issue/revoke`（本人专用加 `userOnly`）；接口挂载（`POST /v1/sources/:id`、`POST /v1/sources/:id/remove`、`POST /v1/source-keys/:key/revoke`），预期表的行移进 `ENDPOINTS`；命令行 `raindown source …`；策略 `source.manage`；`docs/` 写本节命令。验证：守卫这几行实测；`policy-engine` 中 `source`、`data put` 部分有测试。
+- [ ] 2.3 接入密钥签发与撤销：唯一入口 `POST /v1/sources/:id/keys`，记下快照，明文只在一次性结果里出现、落盘 0600；`--json` 返回编号与凭据文件路径；撤销先在内存生效。验证：`data-sources`"用密钥读任务""撤销后推送""重启后密钥仍有效"有测试；文件权限断言。
+- [ ] 2.4 收数据口 `POST /v1/data/:source`：三种写入身份、读完请求体再核（撤销、删源、移出项目）、整批原子、256 KiB、看不到 404、`source_not_writable`；采样写身份快照；同步判定入口留空（4 接线）。操作 `data_put` 与 `raindown data put`；角色文件接受 `data_put`、`data_query`（`write.ts` 往返不丢字段）。验证：`data-sources`"本人用命令行推一条""一批里有一条不合法""不在写入名单的角色"有测试；慢请求途中撤销密钥，整批拒绝、行数不变。
+- [ ] 2.5 来源不能伪造（D3 四条，逐条一组，被拒时断言行数与账本序号不变）。验证：`data-sources`"伪装成内部来源""角色绕道写内部"（外读角色用测试夹具文件）、"手改来源""删掉后换项目同名重建"有测试。
+- [ ] 2.6 查数据 `GET /v1/data/:source`、`data_query`、`raindown data query`：读时过滤、快照一致、P5、原文进 `data` 并用 1A 的清洗与包裹输出、每页 50 条与 64 KiB 含包裹。验证：`data-sources`"不能读外部内容的角色查外部数据源"（两次 404 返回体除请求编号外逐字相同，先断言非空）、"原文被包住"（本人查）有测试。
+- [ ] 2.7 列数据源 `GET /v1/sources` 的角色范围。验证：`role-visibility`"不能读外部内容的角色查外部数据源"列表部分有测试。
+- [ ] 2.8 启动前清除（`run.ts` 里监听之前）与 `data:purge` 每小时登记。验证：`data-sources`"到了保留期""中枢停着时到期""超过最多条数"、`hub-daemon`"停机期间过期""采样文件被删"有测试；"到了保留期"的备份断言：备份文件存在、能打开、含一条已知账本事件、搜不到标记串；监听之前直接查表确认已删。
 
-**完成标准**：`data-sources` 除"数据只用这一次"中依赖定时的场景、"原文被包住"外全部有测试；`role-visibility`"新接口的格子"中本节 9 个接口改为实测；`automation-not-enabled.test.ts` 的 1B 段改用真实收数据口后仍通过。
+**完成标准**：`data-sources` 全部场景有测试（探测相关的除外）；守卫表本节接口实测；`automation-not-enabled.test.ts` 改用真实收数据口后仍通过。
 
-## 3. 读取器、监测中断与内置定时（难）
+## 3. 读取器、监测状态与中枢取证（难）
 
-- [ ] 3.1 把叫醒与读取器共用的传输部分抽到一处（直连、新建 `Agent`、URL 解析一次、鉴权取值）；叫醒现有测试原样通过。验证：`bun test packages/hub/test` 中叫醒相关测试零改动通过。
-- [ ] 3.2 读取器 `hub/src/probe/`（D6 全表）：`GET`、固定请求头、不跟随跳转、64 KiB 上限边读边计数、不解压、10 秒总超时、不重试、结果分类；采样写入者 `hub`，不存响应头与内容。验证：`address-probe`"设了代理环境变量""对方跳转""超大响应""压缩的响应""密钥缺失"有测试，用本机临时服务器；超大响应断言读到的字节数不超过 64 KiB 加一个块。
-- [ ] 3.3 `local_network` 实测：在本机断开网络（关闭 Wi-Fi 与有线）后对一个域名和一个外网数字地址各探一次，记下实际错误码，写进合并请求；与 D6 推测的三个码不同时按实测改分类表，不改规则。验证：`address-probe`"本机断网"用注入错误码的测试覆盖实测到的码；合并请求附实测记录（只写错误码和系统版本）。
-- [ ] 3.4 没有能指定地址的入口：守卫或测试遍历全部接口与操作的输入模式，断言没有任何字段能成为读取器的地址。验证：`address-probe`"没有能指定地址的入口"有测试，带一个"给某个操作加 `url` 字段并传给读取器"的故意违规夹具证明会失败。
-- [ ] 3.5 再探一次 `POST /v1/sources/:id/probe`、`raindown source probe`、`probe_not_configured`。验证：`address-probe`"改完地址立刻验证"有测试；守卫表这一行改为实测。
-- [ ] 3.6 配置核对函数（启动时、官方写入后、每 30 秒）：数据源文件变化时重新登记 `probe:` 内部规则，没有变化不重登记；`every.ts` 只加这一个 30 秒扫描。验证：`scheduler`"手改探测间隔""只有一个调度器"有测试（后者的守卫按文件搜新增的 `setInterval`、`setTimeout` 调用，以现有调用为欠账名单，只许减少）。
-- [ ] 3.7 `data:purge` 每小时、启动时在监听之前清一次、停机取消在途探测且不写结果、备份副本清空数据区再 `VACUUM`。验证：`hub-daemon`"停机期间过期""停机时探测在路上"、`data-sources`"到了保留期""中枢停着时到期""超过最多条数"有测试。
-- [ ] 3.8 监测状态接进数据源列表与详情的返回；中断原因（中枢没在运行由 `hub.started` 与上一条事件推得、密钥缺失、本机断网、没收到推送）。验证：`monitoring`"中枢停了两小时""推送方不推了"有测试。
+- [ ] 3.1 叫醒与读取器共用传输函数（D6）；心跳不碰。验证：叫醒测试零改动通过。
+- [ ] 3.2 读取器 `hub/src/probe/`（D6 全表），探测采样写入者 `hub`，不存响应头与内容。验证：`address-probe`"设了代理环境变量""对方跳转""超大响应""压缩的响应""密钥缺失"有测试；64 KiB 用两例证明：期望文字恰好在界外 1 字节开始（`text_missing`），期望文字跨两个块、结束于界内（命中）；另断言实际参与匹配的字节数不超过 65536 且到界后停止读取（服务器端看到连接被断开）。
+- [ ] 3.3 `local_network`：在容器或虚拟机里断网，对域名和外网数字地址各探一次，记下系统错误码写进合并请求（只写错误码和系统版本），不断开开发机网络；按实测改分类表。验证：`address-probe`"本机断网"用注入同样错误码的测试覆盖。
+- [ ] 3.4 只读登记的地址：起两台本地靶子，A 登记在数据源里、B 不登记；分别走计划探测、"再探一次"、中枢取证，并尝试经每个接受文字的接口和约定字段塞进 B 的地址。断言 B 收到的连接数为 0、A 每条路径都收到。验证：`address-probe`"没有能指定地址的入口"有测试；正向对照：把 B 登记进另一个数据源后，探它时 B 收到连接。
+- [ ] 3.5 再探一次 `POST /v1/sources/:id/probe`、`raindown source probe`（客户端 15 秒超时）、`probe_not_configured`。验证：`address-probe`"改完地址立刻验证"有测试；守卫实测。
+- [ ] 3.6 配置核对函数（启动、官方写入后、`delivery/expiry.ts` 30 秒清扫里同步读文件），变化才 `setInternalRules`。验证：`scheduler`"手改探测间隔""四个命名空间都登记并真实触发"有测试；同一配置反复核对 10 次，触发次数不变、没有多出的重复计时（统计 `every()` 的调用次数）；`every()` 调用方名单守卫：新增调用方不在名单里即失败。
+- [ ] 3.7 停机取消在途探测、不写结果；`probe:` 停机错过不补。验证：`hub-daemon`"停机时探测在路上"有测试。
+- [ ] 3.8 监测状态接进数据源列表与详情（只写"<时间>以来没有数据"，只用采样自带的本机原因）。验证：`monitoring`"中枢停了两小时""密钥缺失""推送方不推了"有测试；"安静运行 10 小时后停 1 分钟"不显示中断超过 1 分钟的推断。
 - [ ] 3.9 `automation-not-enabled.test.ts` 追加探测段。
-- [ ] 3.10 中枢取证（D22）：建任务时检查取证数据源（同项目、内部、带探测，否则 `invalid_deliverable`）；交结果后的延后订阅调读取器探一次并写 `task.evidence_checked`（网络请求不在写事务里，回执不等探测）；取证不写数据区、不改监测状态、不触发规则；数据源读不到记 `source_unavailable`。验证：`deliverable-spec`"中枢取证指向外部数据源""约定里写地址"、`delivery-tasks`"回执不等探测"有测试；"不写数据区"断言探测前后 `samples` 行数不变，正向对照是同一靶子的计划探测会多一行。
-- [ ] 3.11 再查一次 `POST /v1/tasks/:id/evidence`、操作 `task_evidence_recheck`（本人专用）、`raindown task evidence`、每份结果单 20 次上限；守卫表这一行改为实测；策略识别。验证：`delivery-tasks`"再查一次后通过"、`policy-engine` 中 `task evidence` 部分有测试。
-- [ ] 3.12 签收的确认：`task_accept` 加 `evidence_ack`、命令行 `--accept-unverified`、`evidence_not_passed`；没有取证检查器的任务带它 400。验证：`delivery-tasks`"交付方说已恢复，中枢查的没通过"有测试（靶子 503、结果单写"已恢复"），不带确认的签收断言账本序号不变，带确认的断言 `evidence_ack.outcome` 为 fail。
-- [ ] 3.13 停机补查：启动后对仍在 `verifying`、这份结果单没有取证结果的任务各查一次；已签收或退回的不查。验证：`delivery-tasks`"停机后补查"有测试，并有"再重启不再补查"的计数断言。
+- [ ] 3.10 中枢取证（D22）：约定加载器接受 `hub_probe`（每份最多一项，参数只有 `source`）；建任务时检查并固定快照（否则 `invalid_deliverable`）；`task.checked` 里记"等中枢查"；交结果后的延后订阅探一次写 `task.evidence_checked{ attempt }`，执行前核快照；网络请求不在写事务里；不写采样、不改监测状态、不触发规则。验证：`deliverable-spec`"中枢取证指向外部数据源""约定里写地址"、`delivery-tasks`"回执不等探测"有测试（靶子暂停响应，先拿到回执再放行）；"不写采样"断言探测前后行数不变，正向对照是同一靶子的计划探测会多一行（测试里关掉同一时刻的计划探测）。
+- [ ] 3.11 再查一次 `POST /v1/tasks/:id/evidence`、`task_evidence_recheck`（本人专用）、`raindown task evidence`；同一份结果单同时只有一次在查，没有次数上限；策略识别。验证：`delivery-tasks`"再查一次后通过""停机时还没查""旧尝试晚到"有测试（真实乱序：S1 的靶子请求挂住，重交 S2 并完成，再放行 S1）。
+- [ ] 3.12 签收门槛：`evidence_ack{ attempt, outcome }`、命令行 `--accept-unverified --evidence-attempt <n>`、`evidence_not_passed`；在 `delivery/service.ts` 签收汇合点检查，网页、接口、命令行三个入口都经过。验证：`delivery-tasks`"交付方说已恢复，中枢查的没通过""确认之后状态变了"有测试，三个入口各跑一次；不带确认断言账本序号不变；没有取证检查器的任务带它 400。
 
-**完成标准**：`address-probe`、`monitoring`"监测状态"、`hub-daemon`、`scheduler` 的场景与 `delivery-tasks`"中枢取证""取证没通过时签收要另外确认"全部有测试；探测测试的临时服务器在每个测试结束后关闭（断言端口释放）；探测响应体只以"是否命中"和字节数出现在断言里。
+**完成标准**：`address-probe`、`monitoring`"监测状态"、`hub-daemon`"停机时探测在路上"、`scheduler` 的场景与 `delivery-tasks`"中枢取证""取证没通过时签收要另外确认"有测试；临时服务器每个测试结束后关闭（断言端口释放）；探测响应体只以"是否命中"和字节数出现在断言里。
 
-## 5. 来源标记与领取规则（难）
+## 5. 来源标记、出口函数与领取规则（难）
 
-- [ ] 5.1 `deriveProvenance` 实现（D12 推导表逐行）；`tasks.external` 由 `task.created` 与之后的 `task.submitted` 算出；结果单的标记由中枢算、请求夹带被拒。验证：`provenance`"外部数据源引出的分诊""请求里夹带标记""换人"、`delivery-tasks`"夹带来源标记"有测试。
-- [ ] 5.2 `fence.ts`：分字段、去掉 `Cf`/`Co`/`Cc`（保留换行与制表）、NFC、按完整字符截断并标 `truncated`、每次响应新标记、撞上重生成、不能读外部内容的角色看到 `withheld`。验证：`provenance`"原文里藏了指令和不可见字符""标记猜中""普通角色看带标记的任务"、`data-sources`"原文被包住"有测试；"标记猜中"用可注入的随机源构造。
-- [ ] 5.3 领取规则 P2–P4 接进 `task_claim`；试单豁免 P3；取码顺序。验证：`delivery-tasks`"能建任务的角色领只读任务""能读外部内容的角色领普通任务""普通角色领含外部内容的任务""能读外部内容的角色跑试单"有测试，每个被拒用例断言账本序号不变，并有同一张任务被合格身份领走的正向对照。
-- [ ] 5.6 本人手建只读任务：`task_create` 加 `readonly`（只有本人；角色带它 403 `user_only`）、命令行 `--readonly`；建任务、重试、换手转给三处调用 `checkAssignee`（批准建议那处在 6.4）。验证：`delivery-tasks`"本人建只读任务""角色建任务带只读""四处指派一致"（除批准建议外的三处）有测试。
-- [ ] 5.7 外部数据源的对象名与字段名按原文处理：D12 列出的 ①–⑪ 处逐处一组测试（给 agent 的进 `data` 并包住；给人的标"来自外部"）。验证：`provenance`"对象名写成一句指令"有测试；带一个"把对象名放回可信字段"的改坏夹具证明测试会失败。
-- [ ] 5.4 任务说明（`brief.ts`）加"观察"一节（最近 10 条、仍在保留期内的原文进 `data`、过期写"原始数据已按保留期清除"）与写死的只读提示；8 KB 预算（`data` 超出时整段省略标 `omitted`）。验证：`automation-rules`"分诊任务的样子"中说明部分有测试；构造原文超预算的夹具断言总长不超过 8192 字节。
-- [ ] 5.5 为第 4、7 节提供建单辅助函数（中枢写入、带 `readonly`、`automation`、`provenance`、`review_of`），本节只用测试夹具调用。
+- [ ] 5.1 `deriveProvenance` 实现（D12），带自由文字的上报（结果单与证据、提问、报卡住、报失败）按写入者打标并累计到 `tasks.external`；请求夹带被拒。验证：`provenance`"外部数据源引出的分诊""只提问不交结果""请求里夹带标记""换人"、`delivery-tasks`"夹带来源标记"有测试。
+- [ ] 5.2 出口函数 `core/src/provenance/exit.ts` 接到任务详情与说明、历史、事件流（实时、补发、单条）、收件箱条目与推送；建立 `hub/test/external-exit-guard.test.ts`：按 `ENDPOINTS` 响应模式里的文本字段列出全部返回自由文字的接口，每项声明"走出口"或"不含自由文字"，未声明即失败。建议、日报的出口由 6、8 各自声明并测试。验证：`provenance`"从历史和事件流绕""新接口没声明""原文里藏了指令和不可见字符""标记猜中"、`role-visibility`"角色看到的历史经过净化"有测试；降级身份、普通绑定、主管、普通角色各读一遍，正向对照是本人能看到原文。
+- [ ] 5.3 `permits` 接进首次领取、重复领取、代交、提问、报卡住、报失败、交结果、`data_put`；P9；试单豁免 P3；不合格时任务页给本人的提示。验证：`delivery-tasks`"能建任务的角色领只读任务""能读外部内容的角色领普通任务""普通角色领含外部内容的任务""领取之后加了动手能力""能读外部内容的角色跑试单"有测试；P4 用例：给足有效采样让外部规则越线开单，领取者能看见这张任务、能进项目、没有动手能力，只因不能读外部内容被拒，正向对照换成外读角色成功。
+- [ ] 5.4 本人手建只读任务：`task_create` 加 `readonly`、命令行 `--readonly`；建任务、重试、换手转给三处调用 `checkAssignee`（批准建议在 6.4）。验证：`delivery-tasks`"本人建只读任务""角色建任务带只读""四处指派一致"（除批准建议外）有测试。
+- [ ] 5.5 角色文件接受 `reads_external`（只在建角色时，`role add --reads-external`；`role edit` 改它 `invalid_role`）；签发凭据时记下，不一致 `role_unavailable`；P1、P8 写入检查。验证：`role-identity`"想把能读外部内容的角色改成普通角色""手改 reads_external""能读外部内容的角色加'建任务'""手改出冲突的文件""密钥只给对方地址"有测试（密钥值与引用名都不在成功返回里，接收端正向核对收到密钥）。
+- [ ] 5.6 对象名只存摘要：账本、投影、事件只有 `subject_key`；给有资格者的原文进 `data`。验证：`provenance`"对象名写成一句指令"中账本与任务说明部分有测试；网页、日报、建议各出口由 9A、9B、8、6 各自验收。
+- [ ] 5.7 任务说明（`brief.ts`）"观察"一节（最近 10 条，对象写"某个对象"加短摘要，有效采样原文进 `data`，过期写"原始数据已按保留期清除"）与只读提示；8 KB 含包裹。验证：`automation-rules`"分诊任务的样子"中说明部分、`role-session`"带观察和外部原文的分诊任务"有测试；本机会话与网络入口对比时先把成对的随机标记换成同一占位（`role-network-entry` 修改后的场景）。
+- [ ] 5.8 为 4、7 提供建单辅助函数（中枢写入、带 `readonly`、`automation`、`provenance`、`review_of`），本节只用测试夹具调用。
 
-**完成标准**：`provenance` 全部场景、`delivery-tasks` 两条新增要求有测试；`fence.ts` 的输出在 `task_show`、`task_claim`、`data_query`、`task_list` 四处都被调用（测试逐处断言 `data` 字段存在且原文被包住）。
+**完成标准**：`provenance` 中本节负责的场景、`delivery-tasks` 两条新增要求、`role-identity` 外读相关场景有测试；出口守卫带一个"新增文字接口未声明"的故意违规夹具。
 
 ## 4. 自动化规则、去重与分诊（难）
 
-- [ ] 4.1 `role add/edit` 的 `--automation-file`、`--automation-clear`、`--reads-external`、`--no-reads-external`、新能力；角色接口请求体加字段；跨文件检查（规则引用的数据源存在且在主人范围内、外部数据源要求主人能读外部内容）。验证：`role-identity`"新字段写进角色文件""能读外部内容的角色加'建任务'""写了规则的角色加'建任务'"、`automation-rules`"写一条分诊规则"有测试。
-- [ ] 4.2 数据规则求值：收数据口写入后、探测写入后同步求值（角色写入的采样不求值）；一个写事务里"读状态、判定、写事件"；越线开任务或挂到已开的任务、恢复加观察、复发规则、每日上限与 `limit_reached`、`misconfigured`；自动化任务的 `wake_plan`。验证：`automation-rules`"重复 100 次只有 1 张，跨一次重启""恢复""同时到达""恢复后又坏了""一条规则管几个对象""抖动的数据源""手改出配置不当的规则"、`role-wake`"自动化开的任务"有测试。
-- [ ] 4.3 定时规则：`auto:` 内部规则接进第 3 节的核对函数；错过补最近一次并计入上限。验证：`automation-rules`"每天早上的汇总任务"有测试。
-- [ ] 4.4 一跳与不响应自己：自动化任务的结果单、自动化任务里写入的采样都不触发规则。验证：`automation-rules`"分诊的产物"有测试。
-- [ ] 4.5 收件箱来源 `automation`（每角色每规则每天一条）。验证：`inbox`"规则到了上限"有测试。
-- [ ] 4.6 `raindown init` 与演示初始化写 `triage.yaml`、`review.yaml`；缺失时写规则报 `unknown_deliverable`。验证：`init` 测试断言两份文件存在且能被约定模式读取。
-- [ ] 4.7 实测每批写入读全部角色文件的开销（每秒 10 批、20 个角色文件），超过 50 毫秒才加按目录修改时间的缓存；结论写进合并请求。
-- [ ] 4.8 反转 `automation-not-enabled.test.ts` 的数据段。
-- [ ] 4.9 求值细节：整批写完后判一次、按收到的先后排序、`observed_at` 早于上次翻转的采样不参与、恢复要连续 n 条。验证：`automation-rules`"一批里先坏后好""迟到的旧失败""恢复"有测试，各带正向对照。
-- [ ] 4.10 每条规则每天 50 次翻转上限与 `automation.fired{ trigger: data, outcome: observation_limit }`、冻结与次日继续、收件箱与日报的说明。验证：`automation-rules`"来回抖"有测试（假时钟跑满一天，断言恰好 50 次与 1 条上限事件）。
-- [ ] 4.11 规则写入检查：目标按字节计、外部数据源不许 `{subject}`、16 KiB 报错带实际字节数、审查约定不能带中枢取证。验证：`automation-rules`"外部数据源的目标里写对象名""角色文件写满"有测试。
+- [ ] 4.1 `role add/edit` 的 `--automation-file`、`--automation-clear`、新能力；角色接口请求体加字段；角色文件接受 `automation`（往返不丢字段）；写入检查（D9：定时必须写项目且主人能进、占位与 4000 字节最坏展开、不可能凑齐的条件、外部源主人能读外部内容、审查约定不带取证、缺约定 `invalid_role` 指出 `deliverable`、16 KiB 报实际字节数）。验证：`role-identity`"新字段写进角色文件""写了规则的角色加'建任务'"、`automation-rules`"写一条分诊规则""目标里写对象名""凑不齐的条件""角色文件写满"有测试。
+- [ ] 4.2 数据规则求值接进收数据口与探测写入后的同一段同步代码（写采样 → 取窗口 → 判定 → `appendBatch`，中间没有 `await`；角色写的不求值）；越线开任务或挂到已开的任务、恢复加观察、复发；自动化任务的 `wake_plan`。验证：`automation-rules`"重复 100 次只有 1 张，跨一次重启""恢复""同时到达""恢复后又坏了""一条规则管几个对象"（n=1）、`role-wake`"自动化开的任务"有测试；在写采样与写账本之间注入崩溃，下一批到达时照常判定（只丢一批）。
+- [ ] 4.3 上限与配置不当：不写越线、状态仍正常，每规则每天一条 `automation.fired` 与收件箱条目；次日照常判定。验证：`automation-rules`"抖动的数据源""手改出配置不当的规则"、`inbox`"规则到了上限"有测试。
+- [ ] 4.4 50 次翻转上限：第 51 次起只停写，一条 `observation_limit`，不冻结；次日第一批按窗口判定。验证：`automation-rules`"来回抖"有测试（恰好 50 次与 1 条上限事件；次日第一批若仍越线不重开）。
+- [ ] 4.5 失败任务重试查分组：写事务里同分组有没结束的任务就 409 `group_busy`。验证：`automation-rules`"重试撞上同一故障"、`delivery-tasks`"失败的分诊任务重试撞上新故障"有测试。
+- [ ] 4.6 定时规则：`auto:` 接进 3.6 的核对函数；停机错过不补；分组占用时跳过。验证：`automation-rules`"每天早上的汇总任务"、`scheduler`"停机错过定时规则"有测试。
+- [ ] 4.7 一跳与不响应自己。验证：`automation-rules`"分诊的产物"有测试。
+- [ ] 4.8 `raindown init` 与演示初始化写 `triage.yaml`、`review.yaml`。验证：两份文件能被约定加载器读取。
+- [ ] 4.9 求值细节：整批写完后判一次、按收到先后、迟到不参与、恢复对称。验证：`automation-rules`"一批里先坏后好""迟到的旧失败"有测试，各带正向对照。
+- [ ] 4.10 实测每批读全部角色文件的开销（每秒 10 批、20 个文件），超过 50 毫秒才按内容摘要缓存。
+- [ ] 4.11 反转 `automation-not-enabled.test.ts` 的数据段。
 
-**完成标准**：`automation-rules` 除"正常的一天"（第 11 节）外全部有测试；"100 次只有 1 张"的测试里至少一次重启、至少两个对象，并有"去掉分组检查就失败"的改坏夹具；被拒和上限用例都断言没有多余的叫醒请求（测试接收端计数，正向对照里计数为 1）。
+**完成标准**：`automation-rules` 除"正常的一天"外全部有测试；"100 次只有 1 张"带"去掉分组检查就失败"的改坏夹具；被拒和上限用例断言叫醒接收端计数为 0，正向对照为 1。
 
 ## 6. 建议与主管工具改名（难）
 
-- [ ] 6.1 主管旧工具改名 `supervisor_task_propose`：`core/src/ops/supervisor.ts`、`core/src/role-templates.ts`、`hub/src/supervisor-tools/*`、`hub/src/supervisor/{report,observe}.ts`、`node/src/claude-sdk.ts`、`cli/src/commands/supervisor.ts`、`docs/{prd,executors,hub-auth,supervisor}.md`；事件名 `task_proposal.*` 不改。验证：`task-proposal`三个原场景加"旧名字不再给主管"有测试；按旧名 `task_propose` 搜一遍，只剩角色工具与本变更文档。
-- [ ] 6.2 角色工具 `task_propose` 与 `POST /v1/suggestions`：范围、执行人、约定、`from_task` 看不见按不存在、`replaces`、疑似密钥拒绝、20 条上限、来源标记。验证：`suggestions`"分诊后提修法""出自看不到的任务""取代"有测试；上限用例在第 20、21 条边界。
-- [ ] 6.3 列与看（本人含指纹、角色只看自己的、无指纹）。验证：`role-visibility`"别人的建议"有测试。
-- [ ] 6.4 批准与驳回（本人专用；代交凭据、降级身份 `user_only`）：指纹重算、`suggestion_changed`、`suggestion_closed`、改执行人或约定按改后的值算、批准同批写建议事件与任务、批准表单的"只读"勾选、建出的任务用 `checkAssignee` 检查执行人、不带来源标记并记 `provenance_cleared`。验证：`suggestions`"执行人只能接只读任务"、`delivery-tasks`"四处指派一致"的批准建议部分、`suggestions`"人带的助手代批""执行人的范围变了""交付约定换了版本""批准时换了执行人"、`provenance`"批准摘标记"有测试。
-- [ ] 6.5 收件箱来源 `suggestion`、条目 `sug.<编号>`、关闭原因；策略识别 `suggestion.decide`。验证：`inbox`"建议生成条目"、`policy-engine`"agent 代批建议"有测试。
+- [ ] 6.1 主管旧工具改名 `supervisor_task_propose`：只改工具名，历史动作值、统计键、`task_proposal.*` 事件与收件箱来源不动；`mcp/src/server.ts` 按会话种类过滤（主管看不到新 `task_propose`）；`core/src/ops/binding.ts` 的能力与操作同节启用；`hub/src/ledger/tasks.ts` 的提示文字。验证：`task-proposal` 原场景加"旧名字不再给主管"有测试；旧账本（含主管动作值 `task_propose`）照常重放；按旧名搜一遍，只剩角色工具、历史动作值和本变更文档。
+- [ ] 6.2 角色工具 `task_propose` 与 `POST /v1/suggestions`：范围、执行人、约定、`from_task` 与 `replaces` 同项目且非试单、看不见按不存在、疑似密钥拒绝、20 条上限（同项目替换按净增量）、来源标记、`digest` 按入账内容。验证：`suggestions`"分诊后提修法""出自看不到的任务""取代"有测试；上限在第 20、21 条边界。
+- [ ] 6.3 列与看按当前范围再核；`GET /v1/suggestions/:id` 接受候选 `assignee`、`deliverable`、`readonly`，本人返回该组合的指纹；标题与理由走出口并在出口守卫里声明。验证：`suggestions`"移出项目后"、`role-visibility`"别人的建议"有测试。
+- [ ] 6.4 批准与驳回（本人专用；代交 `forbidden`、降级 `user_only`）：按同一组合重算指纹、`suggestion_changed`、批准与取代只有一个成功、同批写批准与任务、`checkAssignee`、`provenance_cleared`、`effect` 按 `kind`。验证：`suggestions`"人带的助手代批""执行人的范围变了""交付约定换了版本""执行人只能接只读任务""拿不勾只读的指纹批只读""批准时换了执行人"、`delivery-tasks`"四处指派一致"批准部分、`provenance`"批准摘标记"有测试；`suggestion_changed` 的测试先断言新旧指纹确实不同。
+- [ ] 6.5 收件箱来源 `suggestion`、`sug.<编号>`、关闭原因；策略 `suggestion.decide`。验证：`inbox`"建议生成条目"、`policy-engine`"agent 代批建议"有测试。
 
-**完成标准**：`suggestions` 全部场景有测试；守卫表建议五行改为实测；`suggestion_changed` 的测试先断言旧指纹确实与新指纹不同（防止两边都算错仍通过）。
+**完成标准**：`suggestions` 全部场景有测试；守卫表建议五行实测。
 
 ## 7. 交付后自动审查（难）
 
-- [ ] 7.1 订阅 `task.submitted`（提交之后、延后执行）；触发条件（D15）；分组含原任务；重交加 `resubmitted` 观察；审查任务结束后再交开新的。验证：`post-delivery-review`"角色交了结果单""本人交的、规则主人交的""退回后重交"有测试。
-- [ ] 7.2 停机补开：启动时对停机期间提交、还没有审查分组的结果单补开（按上限）。验证：`post-delivery-review`"停机补开"有测试。
-- [ ] 7.5 审查任务交了就结束：交结果单的同一写批次里追加 `task.auto_closed`（只对 `automation.open = review`）；提问、报卡住、报失败、领取到期、没人来领照现有规则落到使用者。验证：`post-delivery-review`"交了就结束""审查任务提问""分诊任务不自动结束"、`delivery-tasks`"审查任务不停在等你验收"、`role-onboarding`"交了结果单试单就结束"原有场景有测试；看板"等你"与收件箱条目数在审查交单前后相同，正向对照是分诊任务交单后"等你"多一张。
-- [ ] 7.3 审查不改变原任务：账本层面断言**审查任务自动结束前后**原任务事件序列逐条不变、没有新的 `task.accepted`、`task.returned`、`merge_request.approved`；代码里没有"读审查结论再做动作"的路径（守卫：搜审查约定字段名在 `hub/src` 中只出现在显示代码）。验证：`post-delivery-review`"审查说可以""不等审查就签收""审查任务不会再触发审查""原任务带外部内容"有测试。
-- [ ] 7.4 反转 `automation-not-enabled.test.ts` 的审查段。
+- [ ] 7.1 订阅 `task.submitted`（延后执行，`run.ts` 里组装与退出时取消）；触发条件（D15）；每次判定写 `automation.fired{ trigger: delivered }`；不补扫。验证：`post-delivery-review`"角色交了结果单""本人交的、规则主人交的""停机时没来得及审"有测试。
+- [ ] 7.2 一份结果单一张：重交时旧审查 `task.auto_closed{ reason: superseded }` → `cancelled`，再开新的；到上限只取代，原任务页写明；旧持有人再交按已结束。验证：`post-delivery-review`"退回后重交"有测试，含到上限的一组。
+- [ ] 7.3 P9：审查持有人不能是被审结果单的交单人，领取及之后每次动作都核。验证：`post-delivery-review`"交单人来审自己"有测试。
+- [ ] 7.4 交了就结束：同一写批次 `task.submitted` → `task.checked` → `task.auto_closed{ review_submitted }`；领取与结果单 `auto_closed`；同一份重交返回原回执；关闭提醒；其他结局照现有规则。验证：`post-delivery-review`"交了就结束""审查任务提问""分诊任务不自动结束"、`delivery-tasks`"审查任务不停在等你验收""审查自动结束后网络重交"、`role-onboarding` 原场景有测试；只是约定名叫 `review` 的普通任务不自动结束。
+- [ ] 7.5 审查不改变原任务：等订阅完成后比较原任务事件序列与实际批准记录（`merge_request.approved` 等）前后逐条相同；代码里没有"读审查结论再做动作"的路径（守卫：审查约定字段名在 `hub/src` 只出现在显示代码）。验证：`post-delivery-review`"审查说可以""不等审查就签收""审查任务不会再触发审查"（用第二名独立审查者 r2 匹配 `review`，避免"不响应自己"掩盖二跳）、"原任务带外部内容"有测试；正向对照：签收原任务后出现 `task.accepted`。
+- [ ] 7.6 反转 `automation-not-enabled.test.ts` 的审查段。
 
-**完成标准**：`post-delivery-review` 全部场景有测试；"审查说可以"的测试有正向对照（使用者签收原任务后确实出现 `task.accepted`），证明断言能看到这类事件；按"审查任务被签收""签收审查"搜一遍代码、文档、网页文字为零。
+**完成标准**：`post-delivery-review` 全部场景有测试；"签收审查"之类说法搜一遍为零。
 
 ## 8. 日报（难）
 
-- [ ] 8.1 纯函数 `buildDailyReport`（D16）与 `report.daily` 事件；中断分钟与原因（D7）；`attention` 条件。验证：`daily-report`"停机错过""数据过期后日报还在""有中断的一天"有测试。
-- [ ] 8.2 `report:daily` 内部规则取代 `inbox:digest`；`attention` 为真才生成 `dig.<日期>` 并关闭写进去的 Digest 级条目；全部正常的一天零条目零推送。原摘要里的各段并入日报的"其他"。验证：`inbox`"全部正常的一天"、`daily-report`"全部正常"有测试；原摘要的测试按新行为改写，提交说明逐条写明。
-- [ ] 8.3 `GET /v1/reports/daily`、`raindown report show [--date|--today]`。验证：`daily-report`"看今天到现在"有测试；守卫表这一行改为实测。
+- [ ] 8.1 纯函数 `buildDailyReport`（D16）：日期取计划时刻前一天；实有次数、手动标记、应有次数的条件、空档"几点到几点没有数据"（含前一天最后一条，最多 5 段）、不推算原因、资料不足；对象写摘要。验证：`daily-report`"停机错过""跨过午夜才补""数据过期后日报还在""有空档的一天"有测试；新数据源半天、当天改间隔、从未推过、只保留 100 条而探测 288 次各一例，都不写错误的应有次数。
+- [ ] 8.2 `report:daily` 取代 `inbox:digest`；`attention` 为真时同批写 `report.daily` 与 `dig.<日报日期>`，只关策略、巡检、重试三类，不关仍卡住的任务；全部正常的文案另判；日报出口在出口守卫里声明。验证：`inbox`"全部正常的一天"、`daily-report`"全部正常"有测试；旧摘要不再发送（推送计数）；原摘要测试按新行为改写，提交说明逐条写明。
+- [ ] 8.3 `GET /v1/reports/daily`、`raindown report show [--date|--today]`。验证：`daily-report`"看今天到现在"有测试；守卫实测。
 
-**完成标准**：`daily-report` 全部场景有测试；按"每日摘要""08:30 推送摘要"搜一遍代码、文档、网页文字，只剩改写后的说法。
+**完成标准**：`daily-report` 全部场景有测试；按"每日摘要""08:30 推送摘要"搜一遍只剩改写后的说法。
 
 ## 9A. 网页：项目、数据源、日报（易）
 
-- [ ] 9A.1 导航改为"项目、看板、需要我的、角色"四项，"新建任务"移到看板页头与项目页的按钮（项目页预选项目）；改写 `hub/test/ui-board.test.ts`"三个页面都有看板、需要我的、新建任务"那组断言（再按"新建任务"在 `hub/test` 搜一遍导航断言）；`/ui/projects`、`/ui/projects/<id>`、`/ui/sources/<id>`、`/ui/reports/<日期>`，面包屑；写表单沿用同源检查与会话 Cookie。验证：`task-board-web`"导航是四项""从导航进到数据源""监测中断的显示""被引用的数据源不能删"在真实挂载的应用上有测试；跨站提交被拒的测试覆盖每个新表单。
-- [ ] 9A.2 数据源页的签发接入密钥用一次性结果页（同角色凭据）；上传 JSON Lines；"再探一次"。验证：结果页不缓存（响应头断言），刷新后不再显示明文。
-- [ ] 9A.3 `hub/test/web-wording.ts` 加禁用词（`origin`、`subject`、`provenance`、`readonly`、`automation`、`fingerprint` 等），错误按错误码换成"发生了什么、接下来做什么"。验证：守卫带一个含禁用词的故意违规页面证明会失败。
-- [ ] 9A.4 浏览器走查（Ego Lite，派给有浏览器的 worker 或自己做）：从首页点"项目"进到数据源页、日报页，看地址栏与标题，手机宽度与深浅色各看一次；截图只留本机。
+- [ ] 9A.1 导航四项与"新建任务"按钮（项目页预选项目），改写 `hub/test/ui-board.test.ts` 第 246 行那组断言并按"新建任务"在 `hub/test` 搜一遍；`/ui/projects`、`/ui/projects/<id>`、`/ui/sources/<id>`、`/ui/reports/<日期>`、面包屑；写表单沿用同源检查与会话 Cookie。验证：`task-board-web`"导航是四项""从导航进到数据源""监测中断的显示""被引用的数据源不能删"在真实挂载的应用上有测试；每个新表单的跨站提交被拒。
+- [ ] 9A.2 数据源页：接入密钥一次性结果页（同角色凭据，不缓存、刷新后不再显示明文）、上传 JSON Lines、"再探一次"；对象名只在有效采样里显示。
+- [ ] 9A.3 `hub/test/web-wording.ts` 加禁用词（`origin`、`subject`、`provenance`、`readonly`、`automation`、`fingerprint`），错误按错误码换成"发生了什么、接下来做什么"。验证：含禁用词的故意违规页面证明守卫会失败。
+- [ ] 9A.4 浏览器走查（Ego Lite）：从首页点进数据源页、日报页，看地址栏与标题，手机宽度与深浅色各一次。
 
-**完成标准**：`task-board-web`"顶层导航""项目页与数据源页"、"日报页与建议页"中日报部分有测试；走查结论写进合并请求。
+**完成标准**：`task-board-web`"顶层导航""项目页与数据源页"与日报页部分有测试；走查结论写进合并请求。
 
-## 9B. 网页：角色页、建议页、任务页与看板（易）
+## 9B. 网页：角色、建议、任务页与看板（易）
 
-- [ ] 9B.1 角色页：四项能力、"能读外部内容"开关（打开时"建任务"变灰并写原因）、自动化区（三句话各一个选择加参数、每天最多几张、固定限额说明、今天开了几张、配置问题）。验证：`task-board-web`"打开'能读外部内容'"有测试。
-- [ ] 9B.2 建议页：内容、理由、涉及什么、来源提示、批准（改执行人或约定后重新取指纹）、驳回；内容变了的提示。验证：`task-board-web`"先改执行人范围再批"有测试。
-- [ ] 9B.3 任务页与看板：只读、自动开出、观察、含外部内容折叠、审查一节与签收区提示（审查自动结束后写"审查已完成"）、链接回建议；中枢取证结果、"再查一次"、不是"通过"时签收区的确认勾选；看板三个小标。验证：`task-board-web`"被审查的任务""取证没通过的签收"有测试。
-- [ ] 9B.5 看板"等你"里的待批建议卡片（清单、四列、按项目三种排列，项目筛选生效，批准后消失）。验证：`task-board-web`"待批的建议在等你里"有测试，三种排列各断言一次。
-- [ ] 9B.6 新建任务页的"只读"勾选与指错执行人时的说明。验证：`task-board-web`"指给能读外部内容的角色没勾只读"有测试。
-- [ ] 9B.4 界面文字请 Gemini 当顾问改一遍（给它页面的读者、要让人做成什么、现在的文字），按功能实际行为核实后采纳；浏览器走查同 9A.4。
+- [ ] 9B.1 新建角色表单的"能读外部内容"（选中时"建任务"变灰）；保存时服务端核组合，被拒不改文件；角色页只显示、不能改；自动化区。验证：`task-board-web`"新建能读外部内容的角色"有测试，断言真实浏览器发出的请求体与文件结果（变灰的复选框不随表单提交，不能静默关掉已有能力：编辑页不出现这种组合）。
+- [ ] 9B.2 建议页：改执行人、约定或只读后重新取指纹；内容变了的提示。验证：`task-board-web`"先改执行人范围再批"有测试（刷新后先被拒，恢复项目或换人后才成功）。
+- [ ] 9B.3 任务页与看板：只读、自动开出、观察、含外部内容折叠、审查一节（被取代、额度用完没开）、持有人不合格的提示、链接回建议；取证（第几次与状态、"再查一次"、签收确认带所见尝试）；看板三个小标。验证：`task-board-web`"被审查的任务""取证没通过的签收"有测试。
+- [ ] 9B.4 看板"等你"里的待批建议卡片（三种排列、项目筛选、批准后消失）。验证：`task-board-web`"待批的建议在等你里"三种排列各断言一次。
+- [ ] 9B.5 新建任务页"只读"与指错执行人的说明。验证：`task-board-web`"指给能读外部内容的角色没勾只读"有测试。
+- [ ] 9B.6 浏览器走查同 9A.4。
 
 **完成标准**：`task-board-web` 剩余场景有测试；可见文字守卫通过；走查结论写进合并请求。
 
-## 10. 演示与文档（易；演示靶子的目录检查为难）
+## 10. 演示与文档统稿（易；靶子目录检查为难）
 
-- [ ] 10.1 `bun run demo init` 建 D19 的数据源、角色、约定（含带中枢取证的 `demo-fix.yaml`）；`scripts/demo-target.ts` 与 `bun run demo target [ok|fail]`，沿用"拒绝默认数据目录"的判断。验证：`demo-environment`"靶子拒绝默认数据目录"有测试（直接指向与符号链接两种）。
-- [ ] 10.2 `scripts/demo-bot.ts` 处理只读任务（按约定字段填固定文字交结果单；扮演 `triage-bot` 时提一条建议）；`bun run demo env` 输出靶子地址和推送命令示例（密钥位置用占位，不含明文）。验证：`demo-environment`"当场演示一次故障""当场演示取证没通过"在演示目录里用假时钟跑一遍的测试。
-- [ ] 10.3 文档：新增 `docs/observations.md`（数据源、收数据、接入密钥、探测、监测中断、自动化规则三句话与固定限额、分诊、审查、建议、日报、能读外部内容）；改 `docs/roles.md`、`docs/hub-auth.md`、`docs/delivery-tasks.md`、`docs/demo.md`、`docs/private-network.md`（只转发 `/v1/data/<标识>`）、`docs/supervisor.md`。字段、命令、错误码、数字由守卫与代码比较（沿用现有文档守卫的做法）。给人照抄的命令先在临时目录跑一遍。验证：文档守卫通过；按旧说法清单（见"三类问题"）搜一遍为零。
+- [ ] 10.1 `bun run demo init` 建 D19 的数据源、角色（含 `aa`）、约定（含 `demo-fix.yaml`），签发各角色凭据与 `demo-feed` 的一把接入密钥，路径写进 `state/demo-roles.env`（不含明文）；`scripts/demo-target.ts` 与 `bun run demo target [ok|fail]`，沿用"拒绝默认数据目录"。验证：`demo-environment`"靶子拒绝默认数据目录"有测试（直接指向与符号链接两种）；`demo-roles.env` 里没有任何明文（按凭据文件内容逐个搜）。
+- [ ] 10.2 `scripts/demo-bot.ts` 加 `--task <编号>`（只领这一张，避免领走别的），按约定字段交固定文字（`general`、`demo-fix`、只读的分诊与审查）；扮演 `triage-bot` 时提一条建议；`bun run demo env` 输出靶子地址和推送示例（只给文件位置）。验证：`demo-environment`"当场演示一次故障""当场演示取证没通过"在演示目录用假时钟跑一遍的测试。
+- [ ] 10.3 文档统稿：`docs/observations.md`（数据源、收数据、接入密钥、探测、监测中断、规则三句话与固定限额、分诊、审查、建议、日报、能读外部内容）；合并 2–8 各节写的命令说明；`docs/prd.md` §3 改为"账本一个数据库文件，搜索索引和临时数据各一个可以随时丢弃的文件"；`docs/private-network.md`（只转发 `/v1/data/<标识>`）；迁移说明（升级后重建投影）。验证：文档守卫通过；按旧说法清单搜一遍为零；照抄命令在全新临时目录跑过。
 
-**完成标准**：`demo-environment` 新增场景有测试；文档里的每条命令在临时目录跑过（合并请求列出跑过的命令，凭据位置用占位）。
+**完成标准**：`demo-environment` 新增场景有测试；合并请求列出跑过的命令。
 
 ## 11. 不开模型的端到端测试（难）
 
-用 `scripts/observations-e2e-hub.ts`（照 `scripts/bot-access-e2e-hub.ts`：子进程中枢、假时钟、标准输入 `advance <毫秒> <标记>`）与本机临时靶子服务器。每个测试用临时 `RAINDOWN_HOME`；`PATH` 前面放一个目录，里面的 `claude`、`codex` 假程序被调用时写一个标记文件；另外对叫醒接收端、派工、主管唤醒各装计数器。"0 次模型调用"= 这些计数全为 0 且标记文件不存在；正向对照：同一套装置下派一张指给收通知角色的任务，计数为 1。
+用 `scripts/observations-e2e-hub.ts`（照 `scripts/bot-access-e2e-hub.ts`：子进程中枢、假时钟）与本机临时靶子。**推进规则**：从目标日前一天 23:59:59 起逐个计划时刻推进，每步等采样入库、写入队列与延后订阅清空（读事件序号与队列长度）再读数，不靠固定睡眠。计数器：`PATH` 前放 `claude`、`codex` 两个假程序（被调用时写标记文件）、叫醒接收端、派工、主管唤醒；"0 次模型调用"= 全部为 0 且标记文件不存在；**每个计数器各有一次正向对照**（两个假程序各被一张对应任务触发一次）。
 
-- [ ] 11.1 验收 1（288 次全部正常）：数据源 `site` 每 5 分钟探测、靶子一直回 200、`triage-bot` 有"连续失败 3 次 → 分诊"规则；从 D 日 00:00 推进到 D+1 日 08:30 之后。断言：D 日的采样恰好 288 条（00:00 那次算 D 日，24:00 那次算 D+1 日）；新任务 0、`observation.*` 0、`automation.fired` 0、模型调用 0、收件箱新条目 0、推送 0；`report.daily{date: D}` 恰好 1 条、`attention: false`，日报页写"昨天一切正常"。正向对照：同一装置下第二天让靶子回 503 三次，出现 1 张任务。
-- [ ] 11.2 验收 2（同一故障 100 次 = 1 张，跨重启）：靶子回 503，推进 50 次探测；停掉中枢、再启动；再推进 50 次。断言：任务恰好 1 张、`observation.crossed{opened}` 1 条、`attached` 97 条、`task.observed` 97 条；重启前后 `monitor_states` 相同；叫醒接收端恰好 1 次。另一组两个对象（`subject` a、b）各坏一次，得到 2 张。
-- [ ] 11.3 验收 3（伪造的内部来源改不了来源）：外部数据源 `feed` 的接入密钥分别发"请求体带 `origin: internal`"（400、零写入）、"请求头声称内部"（200、查询结果为外部）、"写内部数据源"（403、零写入）；由 `feed` 越线开出的分诊任务带来源标记，不能读外部内容的角色领它 403 `external_task`。
-- [ ] 11.4 验收 4（审查意见不是验收也不是合并的批准、审查不触发审查、审查交了就结束）：角色交 `general` 结果单 → 1 张审查任务；审查交"没发现问题"，同一批里 `task.auto_closed`、审查任务 `done`、没有 `task.accepted`，看板"等你"与收件箱条目数不变；断言原任务事件序列在审查自动结束前后逐条不变、没有新的 `task.accepted`、`task.returned`、`merge_request.approved`；审查任务的结果单没有触发第二张审查（即使规则的约定名包含 `review`）。正向对照：使用者签收原任务后出现 `task.accepted`。
-- [ ] 11.5 验收 5（外部阅读角色不能配写权限或密钥）：对 `reads_external: true` 的角色，经网页表单、命令行、接口三条路分别加 `task_create`，都是 `invalid_role`、文件与 `config/` 提交不变；手改文件后该角色每次调用 403 `role_unavailable`；给它的叫醒配置里的密钥引用不会成为它能读到的东西（角色读自己的任何接口都不含 `authorization`）；作为内部数据源的写入者被拒。
-- [ ] 11.6 验收 6（数据到保留期被清、账本与知识库无原文）：保留 2 天的数据源写入含运行时生成标记串的采样；断言账本全部事件、`brain/`、`raw/`、中枢日志里找不到标记串；推进到 2 天加 1 小时后，`data_query` 查不到，数据库文件和 `-wal` 文件的字节里找不到；停机跨过到期再启动，监听前已清（启动后第一个请求就查不到）；备份副本数据区为空。正向对照：到期前数据库文件里能找到标记串。
-- [ ] 11.7 验收 7（监测自己中断显示"监测中断"、不开"对方挂了"的任务）：三组——中枢停机 2 小时（靶子同时回 503）、密钥缺失、推送类超过 2.5 倍没收到。断言：数据源状态"监测中断"并写原因；没有越线事件、没有新任务、没有叫醒；第二天日报 `attention: true`、写明中断分钟与原因，收件箱 1 条日报条目。另一组"失败、中断、失败、失败"不越线（中断清零）。
-- [ ] 11.9 补充 A（审查任务的其他结局）：审查任务提问 → 收件箱等你回答的条目；报失败 → 使用者重试后再交，自动结束；领取到期 → "等你安排"。
-- [ ] 11.10 补充 B（中枢取证）：靶子回 503，演示约定带中枢取证，角色交结果单写"已恢复"；断言回执先于探测返回、取证记"没通过"、不带确认的签收 409 `evidence_not_passed` 且账本序号不变、带确认的签收成功并记 `evidence_ack.outcome: fail`；另一组靶子恢复后"再查一次"记通过、普通签收成功；另一组结果单入账后立即停机，重启补查恰好一次；另一组本机原因（密钥缺失）记"没测成"，不算没通过。取证探测前后数据区行数不变、没有观察事件。
-- [ ] 11.11 补充 C（手建只读）：本人建只读任务指给 `reads_external` 的角色，它能领能交；不勾只读当场 403 `external_reader_limit`；重试、换手转给、批准建议三处同样；角色建任务带只读 403 `user_only`；能读外部内容的角色跑通试单。
-- [ ] 11.8 失败输出检查：故意改坏 11.3 与 11.6 的一个断言，在子进程里跑，捕获全部输出（含异常栈），断言没有接入密钥明文、标记串和探测响应体。
+- [ ] 11.1 验收 1（纯探测的正常一天）：只有一个每 5 分钟探测的数据源 `site`（靶子一直 200）和 `triage-bot` 的分诊规则；没有主管、定时规则和遗留条目；先运行满一天再取下一天 D。断言（按日期过滤）：D 日计划采样 288 条；新任务、`observation.*`、`automation.fired`、收件箱新条目、推送、模型调用各 0；D 日账本里只有前一天的 `report.daily`、备份和启动类事件（逐类列出）；D+1 08:30 后 `report.daily{date: D}` 恰好 1 条、`attention: false`，日报页"昨天一切正常"。正向对照：次日让靶子回 503 三次，出现 1 张任务。
+- [ ] 11.2 验收 2（同一故障 100 次 = 1 张，跨重启）：n=3，靶子回 503；推进 50 次探测、停中枢、启动、再推进 50 次（停机期间与重启后第一次真实 503 分开记，控制下一计划时刻）。断言：第 3 次开 1 张，之后 97 次保持；`opened` 1、`attached` 0、`task.observed` 0；失败采样 100 条；重启前后 `monitor_states` 相同；叫醒接收端恰好 1 次（接收端已配置）。再让靶子恢复 3 次、任务未结束时再坏 3 次：`attached` 1、观察 2（恢复、又出现）。另一组推送规则 n=1、对象 a、b 各坏一次：1 张任务、1 次 opened、1 次 attached。
+- [ ] 11.3 验收 3（伪造的内部来源改不了来源）：`feed` 的接入密钥发三种伪造（400 零写入、200 仍为外部、写内部 403 零写入）；再给足有效失败采样让外部规则越线开单；安排一个能看见这张任务、能进项目、没有动手能力、只是不能读外部内容的角色领取 → 403 `external_task`；正向对照：外读角色领取成功。
+- [ ] 11.4 验收 4（审查意见不是验收也不是合并的批准）：aa 交 `general` 结果单 → reviewer 的 1 张审查；第二名审查者 r2 的规则匹配 `review`；等订阅完成；reviewer 交"没发现问题"：同批 `task.auto_closed`、审查 `done`、没有 `task.accepted`、"等你"与收件箱条目数不变；原任务事件序列与批准记录前后逐条相同；r2 没有收到二跳审查。正向对照：签收原任务后出现 `task.accepted`；r2 对一份普通 `review` 约定任务的结果单会开审查。
+- [ ] 11.5 验收 5（外部阅读角色不能配写权限或密钥）：feed-reader 经网页、命令行、接口三条路加 `task_create` 都 `invalid_role`、文件与提交不变；改 `reads_external` 被拒；手改后 `role_unavailable`；叫醒密钥值与引用名不在它任何成功返回里，接收端正向确认收到密钥；作为内部数据源写入者被拒。
+- [ ] 11.6 验收 6（到期被清、账本与知识库无原文）：保留 2 天的数据源写入运行时标记串；到期前主文件或 `-wal` 命中标记串（正向对照），账本全部事件、账本备份、`brain/`、`raw/`、中枢日志里找不到；推进 2 天加 1 小时后 `data_query` 查不到、下一次整点清除后两个文件都找不到；停机跨过到期再启动，监听前直接查底表已删；备份文件存在、能打开、含一条已知账本事件。
+- [ ] 11.7 验收 7（监测中断不开"对方挂了"的任务）：三组——中枢停机 2 小时（靶子同时回 503）、密钥缺失、推送类超过 2.5 倍没收到。断言：状态"监测中断"并写"<时间>以来没有数据"（密钥缺失组写原因）；没有越线、新任务、叫醒；第二天日报 `attention: true`、写"几点到几点没有数据"，收件箱 1 条日报条目。另一组"失败 2、停机 1 小时、失败 1"不越线，再失败 2 次越线。
+- [ ] 11.8 补充 A（审查任务的其他结局）：提问 → 等你回答；报卡住；有叫醒却没人领 → 到时转给你；领取到期 → 等你安排后重领；报失败 → 重试后再交、自动结束。
+- [ ] 11.9 补充 B（中枢取证）：靶子暂停响应，交结果单后先拿到回执再放行；关掉同一时刻的计划探测；记"没通过"；三个签收入口不带确认都 409 且账本不变，带所见尝试与状态成功；恢复后再查一次通过、普通签收成功；真实乱序（S1 挂住、S2 完成、再放 S1）不改 S2 的状态；结果单入账后立即停机，重启后显示"没查成（中枢在查之前停了）"、不自动补查；密钥缺失记"没测成"。取证前后采样行数不变、没有观察事件。
+- [ ] 11.10 补充 C（手建只读）：本人建只读任务指给外读角色，它能领能交；不勾只读当场 403 `external_reader_limit`；重试、换手转给、批准建议三处同样；角色直接调接口带只读 403 `user_only`；角色会话里没有能带只读的工具；带叫醒密钥的外读角色跑通试单；每个失败用例断言没有任务和文件变化。
+- [ ] 11.11 失败输出检查：让一个靶子返回含独立标记的响应体并确认读取器真的收到了它；故意改坏 11.3 与 11.6 的一个断言在子进程里跑，先断言子进程非零退出，再在捕获的全部输出（含异常栈）里搜不到接入密钥明文、采样标记串和响应体标记。
 
-**完成标准**：七项验收与 A、B、C 三组补充各有一个测试文件或一个 `describe`，名字与编号对应；每项都有正向对照；全套在本机 `bun test` 里 2 分钟内跑完（假时钟，不用真实睡眠）。
+**完成标准**：七项验收与 A、B、C 各一个 `describe`、各有正向对照；全套 2 分钟内跑完。
 
 ## 12. 演示环境手工验收（难，主管亲自核对证据）
 
-**前置条件**：`bun install` 完成。只用临时目录，不读写 `~/raindown-home`、`~/flow-home`，不改任何全局配置。本节所有验收都不需要模型（演示 bot 是脚本），所以没有"要模型才能验"的项。截图和证据留在本机，接入密钥明文、采样原文不贴进合并请求。标"实现后才有"的命令，开始前先在临时目录里跑一遍。
+**前置**：`bun install` 完成。只用新建的临时目录，不碰 `~/raindown-home`、`~/flow-home` 和全局配置；不需要模型。全部命令在仓库根目录、同一个 zsh 窗口里按顺序执行。
 
-- [ ] 12.1 准备（代码目录，新开一个 zsh 窗口）。先单独运行这一行，看到"临时目录就绪"才往下：
+- [ ] 12.1 准备。先单独运行这一行，看到"临时目录就绪"才往下：
   ```sh
   T="$(mktemp -d /tmp/raindown-obsXXXXXX)" && test -d "$T" && mkdir "$T/home" && export T && readonly RD_RUN_ROOT="$T" && echo "临时目录就绪：$T"
   ```
   然后：
   ```sh
-  export RAINDOWN_DEMO_HOME="$T/demo" RAINDOWN_DEMO_PORT=<空闲端口> REPO="$PWD"
-  env -i HOME="$T/home" PATH="$PATH" RAINDOWN_DEMO_HOME="$RAINDOWN_DEMO_HOME" RAINDOWN_DEMO_PORT="$RAINDOWN_DEMO_PORT" bun run demo init
+  export REPO="$PWD" RAINDOWN_DEMO_HOME="$T/demo" RAINDOWN_DEMO_PORT=17487
+  dm() ( env -i HOME="$T/home" PATH="$PATH" RAINDOWN_DEMO_HOME="$RAINDOWN_DEMO_HOME" RAINDOWN_DEMO_PORT="$RAINDOWN_DEMO_PORT" bun run --cwd "$REPO" demo "$@" )
   rd() ( env -i HOME="$T/home" PATH="$PATH" RAINDOWN_HOME="$RAINDOWN_DEMO_HOME" bun "$REPO/packages/cli/src/main.ts" "$@" )
-  env -i HOME="$T/home" PATH="$PATH" RAINDOWN_DEMO_HOME="$RAINDOWN_DEMO_HOME" RAINDOWN_DEMO_PORT="$RAINDOWN_DEMO_PORT" bun run demo target >"$T/target.log" 2>&1 &
-  TARGET_PID=$!
-  env -i HOME="$T/home" PATH="$PATH" RAINDOWN_DEMO_HOME="$RAINDOWN_DEMO_HOME" RAINDOWN_DEMO_PORT="$RAINDOWN_DEMO_PORT" bun run demo start >"$T/hub.log" 2>&1 &
-  HUB_PID=$!
+  cleanup() {
+    kill "${BOT_PID:-}" "${HUB_PID:-}" "${TARGET_PID:-}" 2>/dev/null
+    for p in ${BOT_PID:-} ${HUB_PID:-} ${TARGET_PID:-}; do while kill -0 "$p" 2>/dev/null; do sleep 0.2; done; done
+    for port in "$RAINDOWN_DEMO_PORT" "$((RAINDOWN_DEMO_PORT+1))"; do while lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; do sleep 0.2; done; done
+    case "${RD_RUN_ROOT:-}" in /tmp/raindown-obs?*) test "${T:-}" = "$RD_RUN_ROOT" && test -d "$RD_RUN_ROOT" && rm -rf "$RD_RUN_ROOT" && echo "已清理 $RD_RUN_ROOT";; *) echo "没有记下本次创建的目录，没有删除";; esac
+  }
+  lsof -nP -iTCP:17487 -sTCP:LISTEN || lsof -nP -iTCP:17488 -sTCP:LISTEN || echo 端口空闲
+  dm init && . "$RAINDOWN_DEMO_HOME/state/demo-roles.env" || cleanup
+  dm target >"$T/target.log" 2>&1 & TARGET_PID=$!
+  dm start >"$T/hub.log" 2>&1 & HUB_PID=$!
   for i in {1..100}; do curl -fsS "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/health" >/dev/null 2>&1 && break; sleep 0.2; done
-  curl -fsS "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/health" >/dev/null && echo 中枢就绪
-  rd source list
+  curl -fsS "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/health" >/dev/null && echo 中枢就绪 || cleanup
+  rd source list && rd role show triage-bot
   ```
-  预期：列出 `demo-site`（内部，正常或暂无数据）与 `demo-feed`（外部）；`rd role show triage-bot` 显示规则"demo-site 连续失败 3 次 → 分诊"。
-- [ ] 12.2 伪装来源被拒（实现后才有）：`rd source key issue demo-feed --json` 把一次性结果里的密钥写进 `$T/feed-header`（文件内容是一行 `Authorization: Bearer <密钥>`，用 `umask 077` 生成，不在命令行参数里出现明文）；然后
+  端口被占用时把 `17487` 换成另一个空闲端口（两处）再从头来。预期：列出 `demo-site`（内部）与 `demo-feed`（外部）；`triage-bot` 显示规则"demo-site 连续失败 3 次 → 分诊"。网页：运行 `dm ui`，把输出的一次性链接在浏览器打开（60 秒内有效）。
+- [ ] 12.2 伪装来源被拒：
   ```sh
+  (umask 077; printf 'Authorization: Bearer %s\n' "$(cat "$FEED_KEY_FILE")" >"$T/feed-header")
   curl -sS -o /dev/null -w '%{http_code}\n' -H @"$T/feed-header" -H 'Content-Type: application/json' \
     --data '{"samples":[{"status":"fail","text":"演示","origin":"internal"}]}' "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/data/demo-feed"
   curl -sS -o /dev/null -w '%{http_code}\n' -H @"$T/feed-header" -H 'Content-Type: application/json' \
     --data '{"samples":[{"status":"ok","text":"演示"}]}' "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/data/demo-site"
+  rd data query demo-feed
   ```
-  预期：第一条 400，第二条 403；`rd data query demo-feed --json` 里没有这两次的写入。
-- [ ] 12.3 故障与去重：`bun run demo target fail`（带同样的 `env -i` 前缀）；接收窗口 `bun run demo bot triage-bot`（实现后才有）。等 3 分钟。预期：看板出现 1 张"只读"的分诊任务，任务页写"由 triage-bot 的规则自动开出"；再等 3 分钟，仍只有这 1 张，"观察"一节多了几条；演示 bot 交了结果单并提了一条建议。`bun run demo target ok`，1 分钟后任务页多一条"恢复"。
-- [ ] 12.4 建议：在"需要我的"里打开建议；另开一个标签把建议的执行人从项目里移出；回到建议页点批准。预期：页面写"这条建议涉及的内容变了……请重新看一遍再批"，没有建任务；把执行人加回、刷新后批准，生成一张链接回建议的任务。
-- [ ] 12.5 交付后审查：`rd task new 审查演示 --workspace ws/demo --assignee aa`，用演示 bot 扮演 `aa` 交结果单。预期：出现一张 `reviewer` 的审查任务；原任务页有"审查"一节写"审查还没交，你可以现在签收"；演示 bot 扮演 `reviewer` 交审查后，审查任务直接是"完成"（任务页写"由 Raindown 自动结束，不需要你签收"），看板"等你"里没有它；原任务仍等你验收，页面显示审查意见；签收原任务成功。
-- [ ] 12.10 中枢取证（实现后才有）：`bun run demo target fail`；`rd task new 修复演示 --workspace ws/demo --assignee aa --deliverable demo-fix`，演示 bot 扮演 `aa` 交结果单（写"已恢复"）。预期：任务页写"中枢自己查的结果没通过"；`rd task accept <编号> --submission-id <编号>` 返回 `evidence_not_passed`；`bun run demo target ok` 后 `rd task evidence <编号>`，任务页变为"通过"，不加确认签收成功。另做一次：不恢复靶子，网页上勾选确认后签收成功，签收记录写"签收时中枢取证：没通过（已确认）"。
-- [ ] 12.11 手建只读任务：网页新建任务页指给 `feed-reader`、不勾"只读"提交。预期：页面写明怎么改、没有建任务；勾上后建成，`bun run demo bot feed-reader` 能领能交。
-- [ ] 12.6 外部阅读角色不能动手：`rd role edit feed-reader --can task_create`。预期：`invalid_role`，说明"能读外部内容的角色不能开'建任务'"；角色页上"建任务"是灰的并写原因。
-- [ ] 12.7 监测中断：`kill "$HUB_PID"`，等 5 分钟，再按 12.1 的方式启动中枢。预期：数据源页显示"监测中断"、原因"中枢没在运行"；没有新的分诊任务；`rd report show --today` 写明中断分钟。
-- [ ] 12.8 日报：`rd report show --today`。预期：按项目分节，写明监测次数、中断、自动化开了几张、在等你的事；文字与数据源页、任务页一致。
-- [ ] 12.9 清理：
-  ```sh
-  kill "$HUB_PID" "$TARGET_PID"
-  for i in {1..50}; do curl -fsS "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/health" >/dev/null 2>&1 || break; sleep 0.2; done
-  if curl -fsS "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/health" >/dev/null 2>&1; then echo 中枢仍在运行，先不要删目录; else case "${RD_RUN_ROOT:-}" in /tmp/raindown-obs?*) if test "${T:-}" = "$RD_RUN_ROOT" && test -d "$RD_RUN_ROOT"; then rm -rf "$RD_RUN_ROOT" && echo "已清理 $RD_RUN_ROOT"; else echo "T 不是本次创建的目录，没有删除"; fi;; *) echo "这个窗口没有记下本次创建的目录，没有删除";; esac; fi
-  ```
+  预期：400、403；查询里没有这两次的写入。
+- [ ] 12.3 故障与去重：`dm target fail`，等 3 分钟。预期：看板出现 1 张"只读"的分诊任务，任务页写"由 triage-bot 的规则自动开出"。记下编号 `TASK=<编号>`，然后 `dm bot triage-bot --credential-file="$CRED_TRIAGE_BOT" --once --task "$TASK"`。预期：结果单交上、有一条建议。再等 3 分钟：仍只有这 1 张，"观察"一节不增加，数据源页多了失败采样。`dm target ok`，等 3 次计划探测成功后任务页多一条"恢复"。
+- [ ] 12.4 建议：在"需要我的"里打开建议；另开一个标签把执行人 `aa` 的项目 `ws/demo` 移出；回到建议页点批准。预期：页面写"这条建议涉及的内容变了……"，没有建任务；刷新后再批仍被拒（执行人不能进这个项目）；把 `ws/demo` 加回 `aa`、刷新后批准成功，生成一张链接回建议的任务。
+- [ ] 12.5 交付后审查：`rd task new 审查演示 --workspace ws/demo --assignee aa`，记下 `T2=<编号>`；`dm bot aa --credential-file="$CRED_AA" --once --task "$T2"`。预期：出现一张 `reviewer` 的审查任务，记下 `R=<编号>`；原任务页"审查"一节写"审查还没交，你可以现在签收"。`dm bot reviewer --credential-file="$CRED_REVIEWER" --once --task "$R"`。预期：审查任务直接"完成"，任务页写"由 Raindown 自动结束，不需要你签收"，看板"等你"里没有它；原任务仍等你验收、显示审查意见；签收原任务成功。
+- [ ] 12.6 中枢取证：`dm target fail`；`rd task new 修复演示 --workspace ws/demo --assignee aa --deliverable demo-fix`，记下 `T3`；`dm bot aa --credential-file="$CRED_AA" --once --task "$T3"`。预期：任务页写"中枢自己查的结果没通过（第 1 次）"；`rd task accept "$T3" --submission-id <页面上的提交编号>` 返回 `evidence_not_passed`；`rd task accept "$T3" --submission-id <提交编号> --accept-unverified --evidence-attempt 1` 成功，签收记录写"签收时中枢取证：没通过（已确认）"。再建一张同样的任务走到"没通过"，`dm target ok` 后 `rd task evidence <编号>`，页面变为"通过（第 2 次）"，不加确认签收成功。
+- [ ] 12.7 手建只读：网页新建任务页指给 `feed-reader`、不勾"只读"提交。预期：页面写明怎么改、没有建任务；勾上后建成，记下 `T4`；`dm bot feed-reader --credential-file="$CRED_FEED_READER" --once --task "$T4"` 能领能交。
+- [ ] 12.8 外部阅读角色不能动手：`rd role edit feed-reader --can task_create`、`rd role edit feed-reader --reads-external false`。预期：都是 `invalid_role` 并写明原因；角色页上"能读外部内容"只显示不能改。
+- [ ] 12.9 监测中断：`kill "$HUB_PID"; while kill -0 "$HUB_PID" 2>/dev/null; do sleep 0.2; done`，等 5 分钟，`dm start >"$T/hub.log" 2>&1 & HUB_PID=$!`，按 12.1 的循环等就绪后立刻打开数据源页。预期：显示"监测中断"和"<时间>以来没有数据"，不写原因；没有新的分诊任务；`rd report show --today` 写出这段没有数据的时间。
+- [ ] 12.10 日报：`rd report show --today`。预期：按项目分节，写明监测次数、没有数据的时段、自动化开了几张、在等你的事；与数据源页、任务页一致。
+- [ ] 12.11 清理：`cleanup`。预期："已清理 /tmp/raindown-obs…"；`lsof` 两个端口都没有监听。
 
-**只能靠端到端测试的**：跑满一天 288 次（真实时钟要一天）、数据到期清除（最短保留期 2 天）——证据指向第 11 节 11.1、11.6 的测试名与运行结果。
+**只能靠端到端测试的**：跑满一天、数据到期清除——证据指向 11.1、11.6。
 
-**证据**：每一项写进合并请求：命令（密钥位置用占位）、开始与结束时间、相关事件的类型与序号、页面上看到的文字；不贴密钥、不贴采样原文，截图只留本机。
+**证据**：每项写进合并请求：命令（密钥位置用占位）、时间、相关事件的类型与序号、页面文字；不贴密钥和采样原文。
 
 ## Workflow follow-up
 
-- 第 12 节通过后按 OpenSpec 流程归档本变更，规格并入主规格。
-- 下一个变更 `add-reviewed-knowledge` 开工前，先读 1A.10 列出的共用结构。
+- 第 12 节通过后归档本变更；下一个变更开工前先读 1A.10 列出的共用结构。

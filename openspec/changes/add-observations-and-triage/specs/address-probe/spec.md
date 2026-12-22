@@ -31,7 +31,7 @@
 - **THEN** 不解压，结果码 `encoding_unsupported`
 
 ### Requirement: 探测结果
-每次探测 SHALL 写一条采样（写入者为中枢）：状态、结果码、HTTP 状态码、用时（同时作为数值）、是否命中期望文字、读了多少字节。状态码在 `expect_status`（缺省 200–299）里且（登记了时）包含期望文字为 `ok`；对方的错误（`http_<码>`、`text_missing`、`encoding_unsupported`、`timeout`、`refused`、`dns_not_found`、`tls_error`、`reset`、`unreachable`）为 `fail`；本机原因没测成（`secret_missing`、本机网络不可用 `local_network`）为 `unknown`，算监测中断，不算对方出错。
+计划探测和本人手动探测 SHALL 各写一条采样（交付取证不写采样）（写入者为中枢）：状态、结果码、HTTP 状态码、用时（同时作为数值）、是否命中期望文字、读了多少字节。状态码在 `expect_status`（缺省 200–299）里且（登记了时）包含期望文字为 `ok`；对方的错误（`http_<码>`、`text_missing`、`encoding_unsupported`、`timeout`、`refused`、`dns_not_found`、`tls_error`、`reset`、`unreachable`）为 `fail`；本机原因没测成（`secret_missing`、本机网络不可用 `local_network`）为 `unknown`，算监测中断，不算对方出错。
 
 #### Scenario: 密钥缺失
 - **WHEN** 登记的 `authorization` 在密钥库里取不到
@@ -42,7 +42,7 @@
 - **THEN** 采样状态 `unknown`、结果码 `local_network`，不算失败
 
 ### Requirement: 再探一次
-使用者本人 SHALL 能立即探测一次（网页数据源页按钮、`raindown source probe <标识>`、本人专用接口），按同样的做法写一条采样、按同样的规则求值，返回结果码和用时，不返回响应内容。没有探测设置的数据源返回 409 `probe_not_configured`。角色不能触发探测。
+使用者本人 SHALL 能立即探测一次（网页数据源页按钮、`raindown source probe <标识>`、本人专用接口），按同样的做法写一条采样、按同样的规则求值，返回结果码和用时，不返回响应内容；命令行为这一次单独等待最多 15 秒。没有探测设置的数据源返回 409 `probe_not_configured`。角色不能触发探测。
 
 #### Scenario: 改完地址立刻验证
 - **WHEN** 使用者把探测地址改成一个回 503 的地址后点"再探一次"
