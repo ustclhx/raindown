@@ -62,6 +62,8 @@ const SOURCE_LABEL: Record<string, string> = {
   merge_request: '合并请求',
   decision: '决策回看',
   pick: '没人来领',
+  suggestion: '建议',
+  automation: '自动化规则',
 }
 
 export const ACTION_LABEL: Record<InboxAction, string> = {
@@ -213,7 +215,11 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
     >
       <Meta entry={entry} now={now} />
       <h3 class="title">
-        {entry.external && item.task_id ? (
+        {item.source === 'suggestion' && item.source_ref ? (
+          <a href={`/ui/suggestions/${encodeURIComponent(item.source_ref)}`} data-suggestion-link>
+            {entry.title}
+          </a>
+        ) : entry.external && item.task_id ? (
           <a href={`/ui/tasks/${encodeURIComponent(item.task_id)}`}>
             含外部内容，去任务页查看并回复（{item.task_id}）
           </a>
@@ -253,7 +259,13 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
           </textarea>
         </details>
       ) : null}
-      <div class={item.actions.length === 0 && !entry.pick ? 'actions only-dismiss' : 'actions'}>
+      <div
+        class={
+          item.actions.length === 0 && !entry.pick && item.source !== 'suggestion'
+            ? 'actions only-dismiss'
+            : 'actions'
+        }
+      >
         {entry.pick ? (
           <a
             class="btn primary"
@@ -261,6 +273,15 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
             data-pick-link="task"
           >
             去任务页处理
+          </a>
+        ) : null}
+        {item.source === 'suggestion' && item.source_ref ? (
+          <a
+            class="btn primary"
+            href={`/ui/suggestions/${encodeURIComponent(item.source_ref)}`}
+            data-suggestion-link="button"
+          >
+            去建议页看全文再批
           </a>
         ) : null}
         {actions.map((a) => (

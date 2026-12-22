@@ -21,12 +21,14 @@ import { z } from 'zod'
 import { actOnInbox, type InboxActionDeps } from '../inbox/actions.ts'
 import { respond } from '../ledger/routes.ts'
 import { asMiddleware, userOnly } from '../server/auth.ts'
+import type { SuggestionService } from '../suggestions/service.ts'
 import { proposalOf } from '../supervisor-tools/task-proposals.ts'
 import { APP_CSS, APP_JS, ICON_SVG } from './assets.ts'
 import { Board, type BoardModel, BoardPage, LoginPage, type UiItem } from './page.tsx'
 import { mountRolePages, type RolePagesDeps } from './role-routes.tsx'
 import { SESSION_TTL_MS, type UiSessions } from './sessions.ts'
 import { mountSourcePages, type SourcePagesDeps } from './source-routes.tsx'
+import { mountSuggestionPages } from './suggestion-routes.tsx'
 import { mountTaskPages, type TaskPagesDeps } from './task-routes.tsx'
 
 /**
@@ -80,6 +82,11 @@ export interface UiAppDeps {
    * 探测服务与收数据口的写入。需要同时提供 `delivery`；未提供时这些页面不挂载。
    */
   sources?: Pick<SourcePagesDeps, 'sources' | 'store' | 'write' | 'probe' | 'keyFile' | 'reports'>
+  /**
+   * 建议页（add-observations-and-triage 第 9B 节）：与 `/v1/suggestions` 同一个建议服务。
+   * 需要同时提供 `delivery`；未提供时建议页不挂载。
+   */
+  suggestions?: SuggestionService
 }
 
 const uiActRequest = z.strictObject({
@@ -326,6 +333,20 @@ export function createUiApp(deps: UiAppDeps): Hono {
           ledger: deps.inbox.ledger,
           ...(deps.roles ? { principals: deps.roles.principals } : {}),
           registeredSecrets: deps.delivery.registeredSecrets,
+          now,
+        },
+        gate,
+      )
+    }
+    if (deps.suggestions) {
+      mountSuggestionPages(
+        app,
+        {
+          suggestions: deps.suggestions,
+          ledger: deps.inbox.ledger,
+          home: deps.inbox.home,
+          registeredSecrets: deps.delivery.registeredSecrets,
+          ...(deps.settle ? { settle: deps.settle } : {}),
           now,
         },
         gate,

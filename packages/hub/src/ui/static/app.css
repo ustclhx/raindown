@@ -884,6 +884,10 @@ body.wide .top {
   color: var(--dec-text);
 }
 
+.task-card .meta .tag.warn {
+  color: var(--danger);
+}
+
 .task-card .meta .stage {
   color: var(--col);
   font-weight: 600;
@@ -1144,8 +1148,14 @@ body:has(.layout-list) .top {
   font-size: 12px;
 }
 
+.task-page .sid .tag {
+  margin-left: 8px;
+}
+
 .task-page > section,
-.task-page > .task-form {
+.task-page :where(details.external) > section,
+.task-page > .task-form,
+.task-page :where(details.external) > .task-form {
   margin: 0 0 14px;
   padding: 14px 16px;
   border: 1px solid var(--border);
@@ -1221,7 +1231,8 @@ body:has(.layout-list) .top {
   background: var(--int-bg);
 }
 
-.task-page > .actions[data-section] {
+.task-page > .actions[data-section],
+.task-page :where(details.external) > .actions[data-section] {
   display: block;
   margin-top: 0;
   scroll-margin-top: 72px;
@@ -1751,6 +1762,26 @@ a.btn {
 .task-page fieldset.form-field > .help,
 .task-page fieldset.form-field > .field-problems {
   flex: 1 1 100%;
+}
+
+/* 不能选的能力（能读外部内容的角色不能开"建任务"）：变灰，原因写在下面。
+   新建角色时随"能读外部内容"的勾选状态变化，不用脚本；没勾上的点不动，已勾上的仍能取消（禁用的勾选框不随表单提交）。 */
+.task-page fieldset.form-field > label.muted,
+form[data-form="role-create"]:has(#r-reads-external:checked) label[data-can="task_create"] {
+  color: var(--faint);
+}
+
+form[data-form="role-create"]:has(#r-reads-external:checked)
+  label[data-can="task_create"]:has(input:not(:checked)) {
+  pointer-events: none;
+}
+
+form[data-form="role-create"] [data-reads-external-note] {
+  display: none;
+}
+
+form[data-form="role-create"]:has(#r-reads-external:checked) [data-reads-external-note] {
+  display: block;
 }
 
 .task-page .task-form {

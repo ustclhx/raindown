@@ -84,6 +84,10 @@ const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   'POST /ui/sources/:id/keys',
   'POST /ui/sources/:id/keys/:key/revoke',
   'POST /ui/sources/:id/remove',
+  // 建议页（add-observations-and-triage 第 9B 节）
+  'GET /ui/suggestions/:id',
+  'POST /ui/suggestions/:id/approve',
+  'POST /ui/suggestions/:id/reject',
 ]
 
 /**

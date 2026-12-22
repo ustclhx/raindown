@@ -14,6 +14,8 @@ import {
   jsonBytes,
   loadDeliverable,
   loadWorkspaces,
+  localDate,
+  MISCONFIGURED_TEXT,
   NETWORK_AGENT_TOOLS,
   NETWORK_ENTRY_PATH,
   type NetworkAgentTool,
@@ -27,11 +29,17 @@ import {
   type Result,
   type RoleSummaryView,
   type RoleWakeView,
+  RULE_FIXED_LIMITS,
   raindownLaunch,
   readPrincipal,
   renderAgentConfig,
   roleSessionToolDescriptions,
   roleSessionToolNames,
+  ruleConfigProblems,
+  ruleFilesSync,
+  ruleIfText,
+  ruleThenText,
+  ruleWhenText,
   type ShowRoleTrialData,
   trialPrompt,
   WAKE_COMMAND_ARGS_MAX,
@@ -58,6 +66,7 @@ import {
   TOO_LARGE,
 } from './forms.ts'
 import {
+  type AutomationModel,
   type ConfigModel,
   type FieldProblems,
   IssuedPage,
@@ -97,7 +106,7 @@ import { webWording } from './wording.tsx'
 export interface RolePagesDeps {
   principals: PrincipalService
   trials: TrialService
-  ledger: Pick<LedgerStore, 'roleLatestTrialRun'>
+  ledger: Pick<LedgerStore, 'roleLatestTrialRun' | 'automationDay'>
   home: string
   registeredSecrets: RegisteredSecrets
   now: () => number
@@ -138,8 +147,19 @@ const ONCE_MAX = 256
 const KIND_MISMATCH_LIST_TEXT = '文件里的类别与已锁定的类别不一致，请打开角色页查看。'
 const KIND_ISSUE_TEXT = '这次没有签发凭据。请先把角色类别恢复为原来的类别。'
 const KIND_CHOICE_HINT = '请在两种类别里选一种。'
-const FIELD_KEYS = ['id', 'name', 'kind', 'workspaces', 'can', 'claim_minutes'] as const
-const ROLE_FORM_FIELDS = new Set<string>(FIELD_KEYS)
+const FIELD_KEYS = [
+  'id',
+  'name',
+  'kind',
+  'workspaces',
+  'can',
+  'claim_minutes',
+  'reads_external',
+] as const
+/** 修改表单认得的项：没有 reads_external（建好后不能改，D11）。 */
+const ROLE_FORM_FIELDS = new Set<string>(FIELD_KEYS.filter((k) => k !== 'reads_external'))
+/** 新建表单另认"能读外部内容"。 */
+const ROLE_CREATE_FORM_FIELDS = new Set<string>(FIELD_KEYS)
 /** 角色表单每个选中的项目单占一项：项目上限再留出标识、名字、类别、能力和领取时长。 */
 const ROLE_FORM_PARTS_MAX = PRINCIPAL_WORKSPACES_MAX + 5
 const CLAIM_MINUTES_HINT = '领取时长要在 5 分钟到 7 天（10080 分钟）之间，填整数分钟'
@@ -185,6 +205,16 @@ const wakeWords = (text: string) =>
 /** 编辑函数（applyWakeEdit）的用法错误写的是命令行选项；网页只会因为没选鉴权走到这里。 */
 const WAKE_USAGE_TEXT =
   '选了“收通知：调用一个地址”时，请选要不要带密钥：不带密钥，或者带密钥并填 secret:// 开头的存放位置。'
+
+/** 规则问题的路径（`automation.0.when.source`）→ 页面上的哪一项。 */
+const RULE_ITEM_TEXT = new Map([
+  ['when', '什么时候'],
+  ['if', '满足什么'],
+  ['then', '做什么'],
+  ['per_day', '每天最多'],
+])
+const ruleItemText = (path: string): string =>
+  RULE_ITEM_TEXT.get(path.split('.')[2] ?? '') ?? '整条规则'
 
 /** 预览里的样例任务目标。 */
 const SAMPLE_GOAL =
@@ -314,6 +344,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     workspaces: form.get('workspaces') ?? [],
     can: form.get('can') ?? [],
     claim_minutes: (formValue(form, 'claim_minutes') ?? '').trim(),
+    reads_external: formValue(form, 'reads_external') === 'yes',
   })
 
   /** 表单里的领取时长：空的不填（新建时缺省 120），整数分钟才交给服务；其余在页面上直接提示。 */
@@ -413,6 +444,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     workspaces: [],
     can: [],
     claim_minutes: '120',
+    reads_external: false,
   })
 
   const wizard = async (
@@ -446,7 +478,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     '/roles',
     async (c, form) => {
       const values = formOf(form)
-      if (unknownFields(form, ROLE_FORM_FIELDS).length > 0) {
+      if (unknownFields(form, ROLE_CREATE_FORM_FIELDS).length > 0) {
         return wizard(c, 400, values, badForm(), new Map())
       }
       const minutes = minutesOf(values.claim_minutes)
@@ -466,6 +498,8 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         workspaces: values.workspaces,
         can: values.can,
         ...(minutes.value === undefined ? {} : { claim_minutes: minutes.value }),
+        // 只在新建时定下（D11）；不勾就是不读外部内容。能力组合由服务核对，被拒不写文件。
+        ...(values.reads_external ? { reads_external: true } : {}),
       })
       if (r.ok) return c.redirect(roleHref(r.data.role.id), 303)
       const problems = fieldProblems(r.error)
@@ -706,6 +740,52 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     return status.last_load === 'failed' ? { state: 'load_failed', path: shownPath } : null
   }
 
+  /**
+   * 自动化区（D9、D18）：每条规则的三句话与每天上限；今天开了几张、今天没开成的原因取账本的当天计数；
+   * 此刻的配置问题与写入、触发时同一个判断，写明是哪一条哪一项。不是自动化类别的角色没有这一区。
+   */
+  const automationModel = async (role: Principal): Promise<AutomationModel | null> => {
+    if (role.kind !== 'automated') return null
+    const rules = role.automation ?? []
+    const workspaces = await workspaceRefs()
+    const at = deps.now()
+    const day = localDate(new Date(at))
+    // 只为走索引：当天之前足够早的时刻（与求值处同一个下界）。
+    const since = new Date(at - 3 * 86_400_000).toISOString()
+    return {
+      limits: RULE_FIXED_LIMITS,
+      rules: rules.map((rule, i) => {
+        const counts = deps.ledger.automationDay(role.id, rule.id, day, since)
+        const notes: string[] = []
+        if (counts.outcomes.includes('skipped_limit'))
+          notes.push(`今天已经开满 ${rule.per_day} 张，之后再满足条件也不开，明天再算。`)
+        if (counts.outcomes.includes('misconfigured')) {
+          const why =
+            counts.detail !== undefined && Object.hasOwn(MISCONFIGURED_TEXT, counts.detail)
+              ? MISCONFIGURED_TEXT[counts.detail]
+              : '规则当时不能执行'
+          notes.push(`今天有满足条件却没开成的：${why}。`)
+        }
+        const problems = ruleConfigProblems(
+          rule,
+          i,
+          role,
+          ruleFilesSync(deps.home, rule, workspaces, deps.registeredSecrets),
+        ).map((p) => ({ item: ruleItemText(p.path), message: p.message }))
+        return {
+          id: rule.id,
+          when_text: ruleWhenText(rule),
+          if_text: ruleIfText(rule),
+          then_text: ruleThenText(rule),
+          per_day: rule.per_day,
+          today: counts.opened,
+          today_notes: notes,
+          problems,
+        }
+      }),
+    }
+  }
+
   const detail = async (
     c: Context,
     id: string,
@@ -741,6 +821,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       workspaces: role?.workspaces ?? [],
       can: role?.can ?? [],
       claim_minutes: role ? String(role.claim_minutes) : '',
+      reads_external: role?.reads_external ?? false,
     }
     // 类别锁定时，表单显示的就是实际会保存的那一个（提交端也按它补）。
     const values: RoleFormValues = lockedKind === null ? typed : { ...typed, kind: lockedKind }
@@ -785,6 +866,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         credentials,
         preview: role ? await preview(role) : null,
         result: extra.result ?? (stored?.kind === 'result' ? stored.result : null),
+        automation: role ? await automationModel(role) : null,
       }),
       // 配置与试单提示词是要原样复制的文字：不整段遮蔽，生成前已逐项检查过输入。
       config: configModel(c, role, active),
@@ -943,7 +1025,13 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     '/roles/:id',
     async (c, form) => {
       const id = c.req.param('id') ?? ''
-      const values = { ...formOf(form), id }
+      // 修改表单没有"能读外部内容"：显示用现有文件里的值，提交时不带给服务（保持原值）。
+      const current = await readPrincipal(deps.home, id)
+      const values = {
+        ...formOf(form),
+        id,
+        reads_external: current.state === 'ok' && current.principal.reads_external,
+      }
       // 类别已锁定时页面上的单选框是禁用的（禁用的不会随表单提交）：整个字段没带才沿用原来的类别。
       const locked = deps.principals.kindEvidence(id)
       if (locked !== null && !form.has('kind')) values.kind = locked

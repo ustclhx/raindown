@@ -26,6 +26,7 @@ import {
 import type { Child, FC } from 'hono/jsx'
 import { BOARD_LAYOUTS, type BoardLayout, FIELD_PREFIX } from './forms.ts'
 import { AbsoluteTime, Shell, SiteNav, type SiteSection, Time } from './page.tsx'
+import { type SuggestionCard, SuggestionCardView } from './suggestion-views.tsx'
 
 /**
  * 看板、新建任务页与任务页的最小可用模板（add-delivery-tasks 第 7B 节，D14）。
@@ -144,6 +145,10 @@ export interface BoardCard {
   assignee: string | null
   /** 这张任务带外部内容（add-observations-and-triage D12）：卡片上标一下。 */
   external: boolean
+  /** 只读任务（D14）：卡片上标一下。 */
+  readonly: boolean
+  /** 最近一次中枢取证没通过（D22）：卡片上标一下。 */
+  evidence_failed: boolean
   updated_at: string
 }
 
@@ -155,6 +160,8 @@ export interface BoardModel {
   workspaces: string[]
   /** 未结束的任务全部、完成的取最近 50 张；同一份数据给三种排列用。 */
   cards: BoardCard[]
+  /** 待批的建议（D18）：放在"等你"一组，三种排列都有，项目筛选同样生效。 */
+  suggestions: SuggestionCard[]
   now: number
 }
 
@@ -188,9 +195,19 @@ const TaskCard: FC<{ card: BoardCard; now: number }> = ({ card, now }) => (
     <div class="meta">
       <span class="ws">{card.workspace}</span>
       <span class="tag">{KIND_LABEL[card.kind]}</span>
+      {card.readonly ? (
+        <span class="tag" data-badge="readonly">
+          只读
+        </span>
+      ) : null}
       {card.external ? (
-        <span class="tag external" data-external="true">
+        <span class="tag external" data-external="true" data-badge="external">
           含外部内容
+        </span>
+      ) : null}
+      {card.evidence_failed ? (
+        <span class="tag warn" data-badge="evidence-failed">
+          取证没通过
         </span>
       ) : null}
       <span class="stage">
@@ -214,30 +231,40 @@ const TaskCard: FC<{ card: BoardCard; now: number }> = ({ card, now }) => (
   </article>
 )
 
-const Group: FC<{ column: BoardColumn; cards: BoardCard[]; now: number }> = ({
-  column,
-  cards,
-  now,
-}) => (
+const Group: FC<{
+  column: BoardColumn
+  cards: BoardCard[]
+  suggestions?: SuggestionCard[]
+  now: number
+}> = ({ column, cards, suggestions = [], now }) => (
   <section class={`board-group col-${column}`} data-group={column}>
     <h2>
       {BOARD_COLUMN_LABELS[column]}
-      <span class="count">{cards.length}</span>
+      <span class="count">{cards.length + suggestions.length}</span>
     </h2>
-    {cards.length === 0 ? <p class="empty-note">没有任务</p> : null}
+    {cards.length + suggestions.length === 0 ? <p class="empty-note">没有任务</p> : null}
+    {suggestions.map((card) => (
+      <SuggestionCardView card={card} now={now} />
+    ))}
     {cards.map((card) => (
       <TaskCard card={card} now={now} />
     ))}
   </section>
 )
 
+/** 只有"等你"一组带建议卡片。 */
+const suggestionsFor = (column: BoardColumn, list: SuggestionCard[]) =>
+  column === 'waiting_you' ? list : []
+
 const byColumn = (cards: BoardCard[], column: BoardColumn) =>
   cards.filter((c) => c.column === column)
 
 export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
-  const { cards, now, layout } = model
-  const waiting = byColumn(cards, 'waiting_you').length
-  const projects = [...new Set(cards.map((c) => c.workspace))].sort()
+  const { cards, now, layout, suggestions } = model
+  const waiting = byColumn(cards, 'waiting_you').length + suggestions.length
+  const projects = [
+    ...new Set([...cards.map((c) => c.workspace), ...suggestions.map((s) => s.workspace)]),
+  ].sort()
   return (
     <Shell title={waiting > 0 ? `(${waiting}) 看板 · Raindown` : '看板 · Raindown'}>
       <body class="wide">
@@ -280,7 +307,7 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
           </nav>
         </div>
         <main class={`board-tasks layout-${layout}`} data-layout={layout}>
-          {cards.length === 0 ? (
+          {cards.length === 0 && suggestions.length === 0 ? (
             <p class="empty-note board-empty">
               {model.workspace === null ? '还没有任务' : '这个项目下还没有任务'}
             </p>
@@ -293,14 +320,27 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
                     <h2 class="project-name">{ws}</h2>
                     <div class="project-groups">
                       {BOARD_COLUMNS.map((col) => (
-                        <Group column={col} cards={byColumn(row, col)} now={now} />
+                        <Group
+                          column={col}
+                          cards={byColumn(row, col)}
+                          suggestions={suggestionsFor(
+                            col,
+                            suggestions.filter((s) => s.workspace === ws),
+                          )}
+                          now={now}
+                        />
                       ))}
                     </div>
                   </section>
                 )
               })
             : (layout === 'list' ? LIST_ORDER : BOARD_COLUMNS).map((col) => (
-                <Group column={col} cards={byColumn(cards, col)} now={now} />
+                <Group
+                  column={col}
+                  cards={byColumn(cards, col)}
+                  suggestions={suggestionsFor(col, suggestions)}
+                  now={now}
+                />
               ))}
         </main>
       </body>
@@ -322,9 +362,17 @@ export interface NewTaskModel {
     parent: string
     /** 指给谁：角色标识；不指定为空。 */
     assignee: string
+    /** 只读任务（D14）。 */
+    readonly: boolean
   }
-  /** "指给谁"的候选：按项目列出能进这个项目的角色，登记了叫醒方式的标“已设为收通知”。 */
-  assignees: { workspace: string; roles: { id: string; name: string; notified: boolean }[] }[]
+  /**
+   * "指给谁"的候选：按项目列出能进这个项目的角色，登记了叫醒方式的标“已设为收通知”，能读外部内容的标出来
+   * （它只能接只读任务）。
+   */
+  assignees: {
+    workspace: string
+    roles: { id: string; name: string; notified: boolean; external: boolean }[]
+  }[]
   /** 每次渲染新生成的幂等键：重复提交同一张表单只建一张任务。 */
   key: string
   error?: PageError | null
@@ -394,6 +442,7 @@ const AssigneeChoice: FC<{ model: NewTaskModel }> = ({ model }) => {
               <option value={r.id} selected={r.id === chosen}>
                 {r.name && r.name !== r.id ? `${r.name}（${r.id}）` : r.id}
                 {r.notified ? ' · 已设为收通知' : ''}
+                {r.external ? ' · 能读外部内容，只接只读任务' : ''}
               </option>
             ))}
           </optgroup>
@@ -456,6 +505,17 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
               submitted={model.submitted === true}
             />
             <AssigneeChoice model={model} />
+            <label class="check" for="nt-readonly" data-field="readonly">
+              <input
+                type="checkbox"
+                id="nt-readonly"
+                name="readonly"
+                value="yes"
+                checked={v.readonly}
+              />
+              只读
+            </label>
+            <p class="help">领这张任务的只能读和记录；能读外部内容的角色只能接只读任务。</p>
             <label for="nt-context">参考资料（一行一条，可不填）</label>
             <textarea
               id="nt-context"
@@ -598,6 +658,20 @@ export interface TaskPageModel {
   reviews: ReviewSection[] | null
   /** 这张任务本身是自动化开的审查任务时：审的是哪张任务的哪一份结果单、怎么结束的；其余为 null。 */
   review_task: ReviewTaskInfo | null
+  /** 只读任务（D14）：领它的只能读和记录。 */
+  readonly: boolean
+  /** 自动化开的任务（D14）：哪个角色的哪条规则开的；其余为 null。 */
+  automation: { role: string; rule: string } | null
+  /** 由建议批出的任务（D13）：建议编号；其余为 null。 */
+  from_suggestion: string | null
+  /** 监测记到这张任务上的越线与恢复（D14 的"观察"），新的在前；对象只写摘要。 */
+  observations: {
+    seq: number
+    at: string
+    kind: 'crossed' | 'recovered'
+    source: string
+    subject: string
+  }[]
   error?: PageError | null
   now: number
 }
@@ -1674,6 +1748,24 @@ const ReviewTaskNotice: FC<{ info: ReviewTaskInfo }> = ({ info }) => (
   </p>
 )
 
+/** 观察（D14）：监测记到这张任务上的越线与恢复。对象只写摘要，采样原文到数据源页看。 */
+const Observations: FC<{ model: TaskPageModel }> = ({ model }) =>
+  model.observations.length > 0 ? (
+    <section class="observations" data-section="observations">
+      <h2>观察</h2>
+      <p class="help">监测记到这张任务上的最近 {model.observations.length} 条，新的在前。</p>
+      <ul>
+        {model.observations.map((o) => (
+          <li data-observation={o.kind} data-seq={String(o.seq)}>
+            <Time iso={o.at} now={model.now} /> · 数据源{' '}
+            <a href={`/ui/sources/${encodeURIComponent(o.source)}`}>{o.source}</a> · {o.subject} ·{' '}
+            {o.kind === 'crossed' ? '越线' : '恢复正常'}
+          </li>
+        ))}
+      </ul>
+    </section>
+  ) : null
+
 const Submissions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor }) => {
   const spec = model.task.deliverable?.spec
   const last = model.submissions.length - 1
@@ -1728,12 +1820,37 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
           <h1 class="goal">{goal}</h1>
           <p class="sid">
             <code>{task.id}</code>
+            {model.readonly ? (
+              <span class="tag" data-badge="readonly">
+                只读
+              </span>
+            ) : null}
             {model.external ? (
               <span class="tag external" data-external="true">
                 含外部内容
               </span>
             ) : null}
           </p>
+          {model.readonly ? (
+            <p class="page-notice" role="status" data-readonly-note>
+              这张任务只读：领它的只能读和记录、交结果单，不能动手改东西。
+            </p>
+          ) : null}
+          {model.automation ? (
+            <p class="page-notice" role="status" data-automation-origin>
+              由{personLabel(`role:${model.automation.role}`, model.names)}的规则{' '}
+              {model.automation.rule} 自动开出。
+            </p>
+          ) : null}
+          {model.from_suggestion ? (
+            <p class="page-notice" role="status" data-from-suggestion={model.from_suggestion}>
+              这张任务是你批准建议{' '}
+              <a href={`/ui/suggestions/${encodeURIComponent(model.from_suggestion)}`}>
+                {model.from_suggestion}
+              </a>{' '}
+              后建的。
+            </p>
+          ) : null}
           <Contract model={model} />
           <RecordRows model={model} />
           <Blocked
@@ -1760,12 +1877,14 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
                 <Submissions model={model} anchor />
                 <Reviews model={model} />
                 <Actions model={model} anchor={false} />
+                <Observations model={model} />
                 <Deliverable task={task} />
                 <Claims model={model} />
               </>
             ) : (
               <>
                 <Actions model={model} anchor={model.overdue === null} />
+                <Observations model={model} />
                 <Deliverable task={task} />
                 <Claims model={model} />
                 <Submissions model={model} anchor={false} />
