@@ -288,7 +288,6 @@ export async function openObservations(
          WHERE ${where} GROUP BY source, workspace, origin`,
       )
       .all(...params) as { source: string; workspace: string; origin: string; latest: number }[]
-    if (groups.length === 0) return 0
     for (const g of groups) {
       ensureCoverage(g.source, g.workspace, g.origin, now())
       conn
