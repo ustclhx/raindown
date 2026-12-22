@@ -20,7 +20,7 @@ import {
 } from './commit.ts'
 import { type WriteLock, withWriteLock } from './lock.ts'
 import { OWNER_CHANGE } from './owner-change-capability.ts'
-import { LEGACY_PATH_MESSAGE, RESEARCH_WRITE_MESSAGE } from './policy.ts'
+import { checkPolicy, LEGACY_PATH_MESSAGE, RESEARCH_WRITE_MESSAGE } from './policy.ts'
 import type { LogOp } from './render.ts'
 
 /**
@@ -96,6 +96,8 @@ export async function writeEntry(
 ): Promise<Result<WriteEntryReceipt>> {
   const path = entryPath(input.id)
   if (!path.ok) return path
+  const denied = checkPolicy('brain', { op: 'create', path: path.data, content: '' }, opts.actor)
+  if (denied) return denied
   const notReady = checkRepoReady(home, 'brain')
   if (notReady) return notReady
   const content = 'content' in input ? input.content : renderEntry(input.frontmatter, input.body)

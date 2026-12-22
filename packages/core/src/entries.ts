@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { lstat, open, readdir, readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { raindownPaths } from './home.ts'
 import {
   type BrainPath,
@@ -297,8 +297,12 @@ export const scanHomeBrain = (home: string): Promise<Result<BrainScan>> =>
  */
 export async function pathReadable(brainDir: string, path: string): Promise<boolean> {
   const segs = path.split('/')
+  if (classifyBrainPath(path).kind === 'legacy' || (await lstatType(brainDir)) !== 'directory')
+    return false
   let abs = brainDir
   for (let i = 0; i < segs.length; i++) {
+    // 文件系统可能忽略大小写；直接读取必须与目录枚举承认完全相同的名字。
+    if (!(await readdir(abs)).includes(segs[i] as string)) return false
     abs = join(abs, segs[i] as string)
     const type = await lstatType(abs)
     const last = i === segs.length - 1
@@ -337,6 +341,11 @@ export async function readTrustedEntry(
   const path = entryIdToPath(id) as string
   const readEntry = async (entryPath: string): Promise<TrustedEntry | null> => {
     if (!(await pathReadable(brainDir, entryPath))) return null
+    if (
+      entryPath.endsWith('/SKILL.md') &&
+      !checkSkillFolderSize(await countSkillFiles(join(brainDir, dirname(entryPath)))).ok
+    )
+      return null
     const bytes = new Uint8Array(await readFile(join(brainDir, entryPath)))
     const r = trustedEntryOf(entryPath, bytes)
     return r.ok ? r.entry : null
@@ -392,7 +401,12 @@ export async function researchExpiresOn(abs: string): Promise<string | null> {
 export async function listResearchFiles(brainDir: string): Promise<LegacyFile[]> {
   const out: LegacyFile[] = []
   const root = join(brainDir, TIER_DIRS.research)
-  if ((await lstatType(root)) !== 'directory') return out
+  if (
+    (await lstatType(root)) !== 'directory' ||
+    (await hasGitMarker(root)) ||
+    !(await readdir(brainDir)).includes(TIER_DIRS.research)
+  )
+    return out
   async function walk(abs: string, rel: string) {
     for (const item of await readdir(abs, { withFileTypes: true })) {
       const path = `${rel}/${item.name}`
@@ -411,7 +425,7 @@ export async function listResearchFiles(brainDir: string): Promise<LegacyFile[]>
 /** `state/proposals/` 里旧提案的个数（只数文件，不读）。 */
 export async function countLegacyProposals(home: string): Promise<number> {
   const dir = join(raindownPaths(home).state, 'proposals')
-  if (!existsSync(dir)) return 0
+  if (!existsSync(dir) || (await lstatType(dir)) !== 'directory') return 0
   try {
     return (await readdir(dir, { withFileTypes: true })).filter(
       (d) => d.isFile() && d.name.endsWith('.json'),
@@ -419,4 +433,21 @@ export async function countLegacyProposals(home: string): Promise<number> {
   } catch {
     return 0
   }
+}
+
+export async function countSkillFiles(dir: string): Promise<number> {
+  let n = 0
+  try {
+    for (const item of await readdir(dir, { withFileTypes: true })) {
+      if (item.isDirectory()) {
+        const sub = join(dir, item.name)
+        if (!(await hasGitMarker(sub))) n += await countSkillFiles(sub)
+      } else n++
+    }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return 0
+    throw err
+  }
+  return n
 }

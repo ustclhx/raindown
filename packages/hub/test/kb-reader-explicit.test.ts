@@ -1,107 +1,89 @@
-import { describe, expect, test } from 'bun:test'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { expect, test } from 'bun:test'
 import { join, relative } from 'node:path'
+import ts from 'typescript'
 
-/**
- * 读取身份必传（add-reviewed-knowledge D7、1B.4；research-isolation"知识读取带显式的读取上下文"）：
- * `searchIndex`、`getEntry`、`queryIndex` 的第三个参数是读取身份，接口缺省按 `local`（本机）处理。
- * 中枢的每个非本人出口都必须显式传——漏传就会把派工令牌或角色当成本机读者。这条检查扫描各包源码里的每处调用，
- * 少了第三个参数就失败，并写明怎么改。
- */
-
-const ROOT = join(import.meta.dir, '../..')
-const SCANNED = ['hub/src', 'core/src', 'mcp/src', 'cli/src', 'node/src']
-const READERS = ['searchIndex', 'getEntry', 'queryIndex'] as const
-
-function sourceFiles(dir: string): string[] {
-  const out: string[] = []
-  for (const name of readdirSync(dir)) {
-    const p = join(dir, name)
-    if (statSync(p).isDirectory()) out.push(...sourceFiles(p))
-    else if (/\.tsx?$/.test(name)) out.push(p)
+// 用签名声明定位知识读取，覆盖改名、命名空间、跨包转导出与函数别名。
+// 本地库仍允许省略身份；各包生产调用必须显式选择，不能靠这个缺省。
+test('知识读取显式传身份，换名字或转导出也要检查', () => {
+  const root = join(import.meta.dir, '../..')
+  const api = join(root, 'core/src/search/index-db.ts')
+  const files = ts.sys.readDirectory(root, ['.ts', '.tsx'], ['**/node_modules/**'], ['*/src/**/*'])
+  const fixture = join(root, 'hub/src/__reader_example.ts')
+  const bridge = join(root, 'hub/src/__reader_bridge.ts')
+  const samples = new Map([
+    [bridge, "export { getEntry as read } from '@raindown/core'"],
+    [
+      fixture,
+      `
+ import {read as fetchEntry} from './__reader_bridge.ts'
+ import * as kb from '@raindown/core'
+ const get=kb.getEntry
+ const wrapper=(id:string)=>fetchEntry('home',id)
+ kb.queryIndex('home',[])
+ get('home','id',undefined)
+ fetchEntry(...args)
+ get('home','id',{kind:'local'})
+ `,
+    ],
+  ])
+  const opts: ts.CompilerOptions = {
+    target: ts.ScriptTarget.ESNext,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    types: [],
+    noLib: true,
+    baseUrl: root,
+    paths: { '@raindown/core': ['core/src/index.ts'] },
   }
-  return out
-}
-
-/** 从 `(` 之后取到配对的 `)`，按顶层逗号切参数（忽略字符串里的括号和逗号）。 */
-function topLevelArgs(text: string, open: number): string[] {
-  const args: string[] = []
-  let depth = 0
-  let quote: string | null = null
-  let start = open + 1
-  for (let i = open + 1; i < text.length; i++) {
-    const c = text[i] as string
-    if (quote) {
-      if (c === '\\') i++
-      else if (c === quote) quote = null
-      continue
-    }
-    if (c === "'" || c === '"' || c === '`') quote = c
-    else if ('([{'.includes(c)) depth++
-    else if (')]}'.includes(c)) {
-      if (depth === 0) {
-        args.push(text.slice(start, i))
-        break
-      }
-      depth--
-    } else if (c === ',' && depth === 0) {
-      args.push(text.slice(start, i))
-      start = i + 1
-    }
-  }
-  return args.map((a) => a.trim()).filter((a) => a !== '')
-}
-
-/** 一段源码里漏传读取身份的调用，每条带位置和改法。 */
-export function missingReaderProblems(file: string, text: string): string[] {
+  const host = ts.createCompilerHost(opts)
+  const read = host.readFile,
+    exists = host.fileExists
+  host.readFile = (f) => samples.get(f) ?? read(f)
+  host.fileExists = (f) => samples.has(f) || exists(f)
+  const program = ts.createProgram([...files, ...samples.keys()], opts, host)
+  const checker = program.getTypeChecker()
   const problems: string[] = []
-  const re = new RegExp(`(?<![\\w.])(${READERS.join('|')})\\(`, 'g')
-  for (const m of text.matchAll(re)) {
-    const before = text.slice(Math.max(0, (m.index ?? 0) - 16), m.index)
-    if (/function\s*$/.test(before)) continue
-    const args = topLevelArgs(text, (m.index ?? 0) + (m[0]?.length ?? 1) - 1)
-    if (args.length >= 3) continue
-    const line = text.slice(0, m.index).split('\n').length
-    problems.push(
-      `${file}:${line} 调用 ${m[1]} 没传读取身份：第三个参数要显式给 KbReader——` +
-        "派工令牌 { kind: 'task', workspace }，角色 { kind: 'role', principal }，本人 { kind: 'user' }，" +
-        '本机其他调用 LOCAL_READER；中枢的非本人出口不能靠缺省',
-    )
-  }
-  return problems
-}
-
-describe('读取身份必传', () => {
-  test('各包源码里每处检索、读取、字段查询都显式传了读取身份', () => {
-    const problems: string[] = []
-    let calls = 0
-    for (const dir of SCANNED) {
-      for (const file of sourceFiles(join(ROOT, dir))) {
-        const text = readFileSync(file, 'utf8')
-        const rel = relative(ROOT, file)
-        if (rel.startsWith('core/src/search/')) continue // 定义处
-        calls += [...text.matchAll(/(?<![\w.])(searchIndex|getEntry|queryIndex)\(/g)].length
-        problems.push(...missingReaderProblems(rel, text))
+  let calls = 0,
+    examples = 0
+  for (const name of [...files, fixture]) {
+    const source = program.getSourceFile(name)
+    if (!source) throw Error(name)
+    const location = (n: ts.Node) => source.getLineAndCharacterOfPosition(n.getStart()).line + 1
+    function visit(n: ts.Node) {
+      if (ts.isCallExpression(n)) {
+        const d = checker.getResolvedSignature(n)?.declaration
+        if (
+          d &&
+          ts.isFunctionDeclaration(d) &&
+          d.getSourceFile().fileName === api &&
+          ['getEntry', 'queryIndex', 'searchIndex'].includes(d.name?.text ?? '')
+        ) {
+          if (name !== fixture) calls++
+          const third = n.arguments[2]
+          if (
+            !third ||
+            n.arguments.some(ts.isSpreadElement) ||
+            third.getText() === 'undefined' ||
+            third.kind === ts.SyntaxKind.NullKeyword
+          ) {
+            if (name === fixture) examples++
+            else
+              problems.push(
+                `${relative(root, name)}:${location(n)} 请把当前 KbReader 直接写在第三个参数，派工和角色用认证所得的身份，本机其他调用用 LOCAL_READER`,
+              )
+          }
+        }
       }
+      ts.forEachChild(n, visit)
     }
-    // 至少覆盖中枢的三个出口和本机操作的三处。
-    expect(calls).toBeGreaterThanOrEqual(6)
-    expect(problems).toEqual([])
-  })
-
-  test('正向对照：漏传、只传两个参数都会被报出，并写明怎么改；传了的不报', () => {
-    const src = [
-      'route(a, b, (input, reader) => searchIndex(deps.home, input))',
-      "getEntry(home, ids.join(','))",
-      'queryIndex(deps.home, input.filters, reader)',
-      'export async function searchIndex(home: string, input: X, reader?: KbReader) {}',
-    ].join('\n')
-    const problems = missingReaderProblems('hub/src/kb/index.ts', src)
-    expect(problems).toHaveLength(2)
-    const explains =
-      problems[0]?.includes('hub/src/kb/index.ts:1') === true &&
-      problems[0].includes("kind: 'task'") &&
-      problems[1]?.includes(':2') === true
-    expect(explains).toBe(true)
-  })
-})
+    visit(source)
+    if (
+      !['core/src/write/api.ts', 'core/src/write/commit.ts'].includes(relative(root, name)) &&
+      /['"][^'"]*owner-change-capability(?:\.ts)?['"]/.test(source.text)
+    )
+      problems.push(`${name} 资源换项目请走 transferResource`)
+  }
+  expect(examples).toBe(4)
+  expect(calls).toBeGreaterThanOrEqual(6)
+  expect(problems).toEqual([])
+}, 30000)

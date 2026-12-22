@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { type InboxItemView, inboxListData, inboxListOp } from '@raindown/core'
+import { toOutbound } from '../src/channels/render.ts'
 import { listOpenItems } from '../src/channels/telegram/commands.ts'
+import { readInboxItem } from '../src/inbox/read.ts'
 import {
   createHubApp,
   createInboxReactor,
@@ -426,6 +428,10 @@ describe('收件箱操作与查询（3.2）', () => {
     expect(projection()).toBe(whole)
     const after = ctx.store.getInboxItem('prop.p-old')
     expect(after).toMatchObject({ source: 'proposal', title: '修改提案：notes/mobile' })
+    if (!after) throw Error('旧提案丢失')
+    expect(readInboxItem(ctx.store, after).actions).toEqual([])
+    expect(toOutbound(after, { ledger: ctx.store, snippetMax: 0 }).actions).toEqual([])
+    expect(projection()).toBe(whole)
     for (const action of ['accept', 'reject']) {
       const r = await ctx.act('prop.p-old', { action })
       const body = (await r.json()) as { error?: { code: string } }

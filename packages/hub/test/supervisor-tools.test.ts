@@ -45,10 +45,9 @@ import {
   rejectTaskProposal,
   renderTelegramMessage,
   reportPatrol,
-  reviewDue,
   SecretRedactor,
   type SupervisorToolsDeps,
-  scanDecisionReviews,
+  startSupervisorTools,
   toOutbound,
   wakeCosts,
 } from '../src/index.ts'
@@ -537,7 +536,7 @@ describe('supervisor_task_propose 与收件箱接受 / 驳回（4.5、4.6）', (
     const path = accepted.payload.decision_path as string
     expect(path).toMatch(/^internal\/decisions\/\d{4}-\d{2}-\d{2}-[0-9a-z]+\.md$/)
     expect(path.length).toBeLessThanOrEqual(64)
-    expect(task?.contract.context).toContain(path)
+    expect(task?.contract.context).toContain(path.slice(0, -3))
     const text = readFileSync(join(home, 'brain', path), 'utf8')
     // 按新格式校验通过（knowledge-tiers 内部知识·决策）。
     expect(validateKbFile(path, text).ok).toBe(true)
@@ -791,14 +790,6 @@ describe('决策回看已停用（add-reviewed-knowledge D14）', () => {
     cwd: repo,
   })
 
-  test('reviewDue：早于今天到期；当天 09:00 之后到期', () => {
-    const at = (h: number) => new Date(2026, 9, 26, h, 0, 0)
-    expect(reviewDue('2026-10-25', at(1))).toBe(true)
-    expect(reviewDue('2026-10-26', at(8))).toBe(false)
-    expect(reviewDue('2026-10-26', at(9))).toBe(true)
-    expect(reviewDue('2026-10-27', at(23))).toBe(false)
-  })
-
   test('新格式决策不触发回看：账本没有 decision.review_due，supervisor 没有被唤醒；旧路径的决策是旧格式文件，也不触发', async () => {
     const { home, ledger, tools, ctx, wake } = await setup()
     must(
@@ -825,10 +816,25 @@ describe('决策回看已停用（add-reviewed-knowledge D14）', () => {
       `---\ntype: decision\nstatus: approved\nreview_date: 2026-10-20\nworkspace: ${WS}\n---\n`,
     )
     const tasksBefore = ledger.listTasks({ limit: -1 }).length
-    const r = must(await scanDecisionReviews(tools))
-    expect(r).toEqual({ due: [], digest: [] })
+    must(
+      ledger.append(
+        {
+          type: 'inbox.item_created',
+          payload: {
+            item_id: 'dec.previous',
+            level: 'digest',
+            source: 'decision',
+            source_ref: 'decisions/old.md',
+            title: '历史决策',
+          },
+        },
+        { actor: 'hub' },
+      ),
+    )
+    const service = await startSupervisorTools(tools, {})
+    service.stop()
     expect(ledger.eventsByPayload('decision.review_due', 'workspace', WS)).toEqual([])
-    expect(ledger.listInboxItems({ source: 'decision', limit: -1 })).toEqual([])
+    expect(ledger.getInboxItem('dec.previous')?.state).toBe('open')
     expect(ledger.listTasks({ limit: -1 }).length).toBe(tasksBefore)
     // 旧唤醒里的 decision_review：停用，返回 not_review_target。
     const w = await wake('autonomous')
@@ -840,6 +846,33 @@ describe('决策回看已停用（add-reviewed-knowledge D14）', () => {
         ),
       ),
     ).toBe('not_review_target')
+  })
+
+  test('接受时修改的目标不能写入决策时，任务和收件箱都不变', async () => {
+    const { ledger, inbox, repo, wake, ctx } = await setup()
+    const w = await wake('autonomous')
+    const { item } = must(
+      await supervisorTaskProposeOp.run(
+        {
+          draft: draft(repo) as never,
+          title: '升级',
+          expected_outcome: '生效',
+          metric: '延迟',
+          review_date: '2026-11-25',
+        },
+        ctx(w.token),
+      ),
+    )
+    const before = ledger.listTasks({ limit: -1 }).length
+    const r = await actOnInbox(
+      inbox,
+      item.id,
+      { action: 'accept', via: 'cli', goal: '参考 [[research/red/r-111111111111]]' },
+      'user',
+    )
+    expect(code(r)).toBe('validation_failed')
+    expect(ledger.listTasks({ limit: -1 })).toHaveLength(before)
+    expect(ledger.getInboxItem(item.id)?.state).toBe('open')
   })
 
   test('升级前提出的旧路径提案：接受在建任务之前返回 invalid_arguments，账本没有新任务、brain 没有新提交；驳回照常成功', async () => {
@@ -900,7 +933,12 @@ describe('决策回看已停用（add-reviewed-knowledge D14）', () => {
     const brain = join(home, 'brain')
     const commits = await commitCount(brain)
     const log = readFileSync(join(brain, 'log.md'), 'utf8')
-    const r = await actOnInbox(inbox, legacy.id, { action: 'accept', via: 'cli' }, 'user')
+    const seq = ledger.eventsAfter(0, {}, 1000).length
+    const accept = () => actOnInbox(inbox, legacy.id, { action: 'accept', via: 'cli' }, 'user')
+    for (const result of await Promise.all([accept(), accept()]))
+      expect(code(result)).toBe('invalid_arguments')
+    const r = await accept()
+    expect(ledger.eventsAfter(0, {}, 1000).length).toBe(seq)
     expect(code(r)).toBe('invalid_arguments')
     expect(!r.ok && r.error.message).toBe('这份提案是旧格式，请驳回后重提')
     expect(ledger.listTasks({ limit: -1 }).length).toBe(tasksBefore)

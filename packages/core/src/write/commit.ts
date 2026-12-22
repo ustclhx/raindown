@@ -12,7 +12,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { scanBrain } from '../entries.ts'
+import { countSkillFiles, pathReadable, scanBrain } from '../entries.ts'
 import { parseFrontmatter } from '../frontmatter.ts'
 import { type GitOptions, git, gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
@@ -356,7 +356,7 @@ class Rollback {
     await this.ensureDir(dirname(abs))
     const mode = before === null ? 0o644 : (await lstat(abs)).mode & 0o7777
     const tmp = `${abs}.raindown-${process.pid}-${Date.now()}.tmp`
-    await writeFile(tmp, content, { mode })
+    await writeFile(tmp, content, { mode, flag: 'wx' })
     await chmod(tmp, mode)
     await rename(tmp, abs)
   }
@@ -443,6 +443,7 @@ export async function commitWrite(
  * 不存在的段之后由写入新建。不跟随符号链接。
  */
 async function canonicalOnDisk(dir: string, path: string): Promise<boolean> {
+  if (!(await lstat(dir)).isDirectory()) return false
   const segs = path.split('/')
   let abs = dir
   for (let i = 0; i < segs.length; i++) {
@@ -451,7 +452,7 @@ async function canonicalOnDisk(dir: string, path: string): Promise<boolean> {
     try {
       names = await readdir(abs)
     } catch {
-      return true
+      return false
     }
     if (!names.includes(name)) {
       // 不存在，或者只有大小写不同的同名项。
@@ -461,7 +462,7 @@ async function canonicalOnDisk(dir: string, path: string): Promise<boolean> {
     const st = await lstat(abs)
     if (i === segs.length - 1) return st.isFile()
     if (!st.isDirectory()) return false
-    if ((await readdir(abs)).includes('.git')) return false
+    if ((await readdir(abs)).some((n) => n.toLowerCase() === '.git')) return false
   }
   return true
 }
@@ -477,6 +478,12 @@ async function commitLocked(
   const now = ctx.now ?? new Date()
   const rel = (p: string) => `${change.repo}/${p}`
 
+  const generated = ['log.md', 'index.md']
+  if (
+    brain &&
+    !(await Promise.all(generated.map((path) => canonicalOnDisk(dir, path)))).every(Boolean)
+  )
+    return fail('usage', 'invalid_path', '请检查知识库的日志和索引是否为普通文件')
   // 1. 策略检查（AI 写入边界、只追加规则）。
   const planned: Planned[] = []
   for (const f of change.files) {
@@ -484,6 +491,8 @@ async function commitLocked(
     // 路径不合法时不能去读文件（可能越界），先单独判断。
     const pathBad = checkRepoPath(f.path)
     if (pathBad) return pathBad
+    const denied = checkPolicy(change.repo, f, ctx.actor, { briefWrite: ctx[BRIEF_WRITE] === true })
+    if (denied) return denied
     if (brain && !(await canonicalOnDisk(dir, f.path))) {
       return fail(
         'usage',
@@ -492,8 +501,6 @@ async function commitLocked(
       )
     }
     const before = await readText(abs)
-    const denied = checkPolicy(change.repo, f, ctx.actor, { briefWrite: ctx[BRIEF_WRITE] === true })
-    if (denied) return denied
     planned.push(plan(f, abs, before))
   }
 
@@ -523,10 +530,12 @@ async function commitLocked(
         head: async (path) => {
           if (head === null) return null
           const r = await readFileAt(dir, { commit: head }, path, gitRead)
+          if (!r.ok && r.error.code !== 'not_found')
+            throw new RaindownWriteError(r.error.code, r.error.message)
           return r.ok ? r.data.text : null
         },
-        exists: async (path) => (await readText(join(dir, path))) !== null,
-        skillFileCount: (root) => countFiles(join(dir, root)),
+        exists: (path) => pathReadable(dir, path),
+        skillFileCount: (root) => countSkillFiles(join(dir, root)),
       })
       if (issues.length > 0) {
         return fail('failure', 'validation_failed', `条目校验未通过：${describeIssues(issues)}`, {
@@ -563,6 +572,17 @@ async function commitLocked(
     )
   }
 
+  // 扫描与读取提交会等待外部进程，落盘前再核对目录与工作区基线。
+  if (brain) {
+    for (const path of [...generated, ...planned.map((p) => p.change.path)]) {
+      if (!(await canonicalOnDisk(dir, path)))
+        return fail('usage', 'invalid_path', '知识库路径已变化，请检查后重试')
+    }
+    for (const p of planned) {
+      if ((await readText(p.abs)) !== p.before)
+        return fail('failure', 'base_conflict', '扫描期间文件已变化，请重新读取后再写')
+    }
+  }
   // 4–7. 写文件 → index → log → 提交；任何失败都回滚。
   const rollback = new Rollback()
   const committed: string[] = planned.map((p) => p.change.path)
@@ -608,22 +628,6 @@ async function commitLocked(
     if (err instanceof RaindownWriteError) return fail('failure', err.code, err.message)
     throw err
   }
-}
-
-/** 目录下（递归）的文件个数；目录不存在为 0。不跟随符号链接。 */
-async function countFiles(dir: string): Promise<number> {
-  let n = 0
-  try {
-    for (const item of await readdir(dir, { withFileTypes: true })) {
-      if (item.isDirectory()) n += await countFiles(join(dir, item.name))
-      else n++
-    }
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code
-    if (code === 'ENOENT' || code === 'ENOTDIR') return 0
-    throw err
-  }
-  return n
 }
 
 class RaindownWriteError extends Error {

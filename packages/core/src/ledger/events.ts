@@ -234,7 +234,7 @@ export function decisionPathWriteProblem(draft: { type: string; payload: unknown
   return '决策路径要写在 internal/decisions/ 下；旧路径只在重放历史时接受'
 }
 
-/** 任务提案附带的决策（D11）：接受时写入 brain/decisions/，到回看日期唤醒 supervisor 回看。 */
+/** 任务提案附带的决策（D11）：接受时写入 brain/internal/decisions/，原定回看日期保留在正文。 */
 export const taskProposalDecision = z
   .strictObject({
     title: z.string().trim().min(1).max(200),

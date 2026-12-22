@@ -24,6 +24,7 @@ import {
   type TaskProposalDraft,
   type TaskProposeRequest,
   type TaskView,
+  trustedEntryOf,
   writeEntry,
 } from '@raindown/core'
 import {
@@ -357,7 +358,25 @@ export async function acceptTaskProposal(
   if (p.decision && !decisionPath) {
     return fail('failure', 'internal_error', `任务提案 ${p.proposal_id} 缺少决策路径`)
   }
-  if (decisionPath) draft.context = [...(draft.context ?? []), decisionPath]
+  // 目标可以在接受时改动；先验证会写进决策正文的实际文字，避免建单后才报格式错。
+  const decision = p.decision && {
+    ...p.decision,
+    workspace: draft.workspace,
+    decided_on: localDate(new Date(deps.now())),
+    goal: draft.goal,
+    ...(p.reason ? { reason: p.reason } : {}),
+  }
+  if (decision && decisionPath) {
+    const preview = renderDecision({ ...decision, task_id: 't-preview' })
+    const checkedEntry = trustedEntryOf(decisionPath, Buffer.from(preview))
+    if (!checkedEntry.ok)
+      return fail(
+        'failure',
+        'validation_failed',
+        '决策格式不合规，请检查正文是否引用外部调研，修正目标或驳回重提。',
+      )
+  }
+  if (decisionPath) draft.context = [...(draft.context ?? []), decisionPath.replace(/\.md$/, '')]
   const created = await deps.tasks.createTask(draft, {
     actor: 'user',
     origin: 'instruction',
@@ -385,7 +404,7 @@ export async function acceptTaskProposal(
     }
   }
 
-  if (p.decision && decisionPath) {
+  if (decision && decisionPath) {
     const abs = join(raindownPaths(deps.home).brain, decisionPath)
     if (existsSync(abs)) {
       // 重试：已由本任务写过则跳过；被别的内容占用则拒绝（不覆盖）。归属按 frontmatter 精确比较。
@@ -403,18 +422,16 @@ export async function acceptTaskProposal(
         {
           id: decisionPath.replace(/\.md$/, ''),
           content: renderDecision({
-            ...p.decision,
+            ...decision,
             workspace: task.workspace,
-            decided_on: localDate(new Date(deps.now())),
-            task_id: task.id,
             goal: task.contract.goal,
-            ...(p.reason ? { reason: p.reason } : {}),
+            task_id: task.id,
           }),
         },
         {
           actor: 'user',
           expectedBaseHash: null,
-          summary: `接受任务提案 ${p.proposal_id}，记录决策 ${p.decision.title}`,
+          summary: `接受任务提案 ${p.proposal_id}，记录决策 ${decision.title}`,
         },
       )
       if (!written.ok) return written
