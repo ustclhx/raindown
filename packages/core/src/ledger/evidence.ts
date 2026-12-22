@@ -26,7 +26,7 @@ export function evidenceOutcomeText(s: Pick<EvidenceStatus, 'outcome' | 'code'>)
     case 'fail':
       return '没通过'
     case 'unknown':
-      if (s.code === EVIDENCE_INTERRUPTED) return '没测成（中枢在查的时候停了）'
+      if (s.code === EVIDENCE_INTERRUPTED) return '没测成（Raindown 检查中途停了）'
       if (s.code === 'source_changed') return '没测成（数据源的设置和建任务时不一样了）'
       if (s.code !== null && Object.hasOwn(LOCAL_REASON_TEXT, s.code)) {
         return `没测成（${LOCAL_REASON_TEXT[s.code as LocalReasonCode]}）`
@@ -39,7 +39,7 @@ export function evidenceOutcomeText(s: Pick<EvidenceStatus, 'outcome' | 'code'>)
 export const evidenceStatusText = (s: EvidenceStatus): string =>
   `${evidenceOutcomeText(s)}（第 ${s.attempt} 次）`
 
-/** 签收确认里记下的状态（pending、fail、unknown）的说法：签收记录上显示"签收时中枢取证：没通过（已确认）"。 */
+/** 签收确认里记下的状态（pending、fail、unknown）的说法：命令行签收记录写"签收时中枢取证：没通过（已确认）"，网页写"签收时自动检查：没通过（已确认）"。 */
 export const EVIDENCE_ACK_TEXT: Readonly<Record<'pending' | 'fail' | 'unknown', string>> = {
   pending: '正在查',
   fail: '没通过',

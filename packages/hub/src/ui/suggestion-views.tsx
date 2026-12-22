@@ -17,10 +17,20 @@ export const suggestionHref = (id: string) => `/ui/suggestions/${encodeURICompon
 export type SuggestionState = 'pending' | 'approved' | 'rejected' | 'superseded'
 
 const STATE_TEXT: Record<SuggestionState, string> = {
-  pending: '等你处理',
+  pending: '待批准',
   approved: '已批准',
   rejected: '已驳回',
   superseded: '已被取代',
+}
+
+/** 只读的说明（新建任务页同一句；只管经 Raindown 做的事）。 */
+export const READONLY_HELP =
+  '只想让对方查看、调研或汇总时勾上；指给能读外部内容的角色时必须勾。只管通过 Raindown 做的事，管不到工具直接改本机文件。'
+
+/** 标题用的一行摘要：取第一行，超长截断。 */
+const headline = (text: string, max: number): string => {
+  const line = (text.split('\n').find((l) => l.trim() !== '') ?? '').trim()
+  return line.length > max ? `${line.slice(0, max)}…` : line
 }
 
 /** 批准后要建的任务（这一组合）。 */
@@ -59,6 +69,8 @@ export interface SuggestionPageModel {
   superseded_by: string | null
   /** 当前选的组合；待批时才有。 */
   choice: { assignee: string; deliverable: string; readonly: boolean } | null
+  /** "换一种建法"是否展开：能批且没改过选择时收起。 */
+  choice_open: boolean
   /** 这一组合能批时的展示内容与指纹；组合不成立时为 null，`problem` 写明原因与怎么办。 */
   candidate: CandidateView | null
   problem: string | null
@@ -74,58 +86,55 @@ export interface SuggestionPageModel {
 const ChoiceForm: FC<{ model: SuggestionPageModel }> = ({ model }) => {
   const choice = model.choice
   if (!choice) return null
-  const known = model.assignees.some((a) => a.value === choice.assignee)
   const knownDeliverable = model.deliverables.some((d) => d.value === choice.deliverable)
   return (
     <form
       method="get"
-      action={suggestionHref(model.id)}
+      action={`${suggestionHref(model.id)}#decide`}
       class="task-form suggestion-choice"
       data-form="suggestion-choice"
     >
-      <h3>换一种建法</h3>
-      <p class="help">
-        改了执行人、交付约定或只读之后，先点“按这个重新看”，再核对下面的内容并批准。
-      </p>
-      <label for="sg-assignee">指给谁</label>
-      <select id="sg-assignee" name="assignee">
-        {known ? null : (
-          <option value={choice.assignee} selected>
-            {choice.assignee === 'none' ? '不指定' : `角色 ${choice.assignee}（现在不能用）`}
-          </option>
-        )}
-        {model.assignees.map((a) => (
-          <option value={a.value} selected={a.value === choice.assignee}>
-            {a.label}
-          </option>
-        ))}
-      </select>
-      <label for="sg-deliverable">交付约定</label>
-      <select id="sg-deliverable" name="deliverable">
-        {knownDeliverable ? null : (
-          <option value={choice.deliverable} selected>
-            {choice.deliverable}（现在不能用）
-          </option>
-        )}
-        {model.deliverables.map((d) => (
-          <option value={d.value} selected={d.value === choice.deliverable}>
-            {d.label}
-          </option>
-        ))}
-      </select>
-      <label class="check" for="sg-readonly">
-        <input
-          type="checkbox"
-          id="sg-readonly"
-          name="readonly"
-          value="true"
-          checked={choice.readonly}
-        />
-        只读（领这张任务的只能读和记录；能读外部内容的角色只能接只读任务）
-      </label>
-      <button type="submit" class="btn secondary">
-        按这个重新看
-      </button>
+      <details class="choice" open={model.choice_open}>
+        <summary>换一种建法（改指给谁、交付约定或只读）</summary>
+        <p class="help">
+          改了指给谁、交付约定或只读后，先点“按这个重新看”更新上面的任务预览，再到上面点“批准并建任务”。
+        </p>
+        <label for="sg-assignee">指给谁</label>
+        <select id="sg-assignee" name="assignee">
+          {model.assignees.map((a) => (
+            <option value={a.value} selected={a.value === choice.assignee}>
+              {a.label}
+            </option>
+          ))}
+        </select>
+        <label for="sg-deliverable">交付约定</label>
+        <select id="sg-deliverable" name="deliverable">
+          {knownDeliverable ? null : (
+            <option value={choice.deliverable} selected>
+              {choice.deliverable} · 现在不能选
+            </option>
+          )}
+          {model.deliverables.map((d) => (
+            <option value={d.value} selected={d.value === choice.deliverable}>
+              {d.label}
+            </option>
+          ))}
+        </select>
+        <label class="check" for="sg-readonly">
+          <input
+            type="checkbox"
+            id="sg-readonly"
+            name="readonly"
+            value="true"
+            checked={choice.readonly}
+          />
+          只读
+        </label>
+        <p class="help">{READONLY_HELP}</p>
+        <button type="submit" class="btn secondary">
+          按这个重新看
+        </button>
+      </details>
     </form>
   )
 }
@@ -144,7 +153,7 @@ const Decide: FC<{ model: SuggestionPageModel }> = ({ model }) => {
             <dt>交付约定</dt>
             <dd>{c.deliverable.label}</dd>
             <dt>只读</dt>
-            <dd>{c.readonly ? '是，领它的只能读和记录' : '不是'}</dd>
+            <dd>{c.readonly ? '是（只能通过 Raindown 查看、记录和交结果单）' : '否'}</dd>
           </dl>
           <form
             method="post"
@@ -160,8 +169,8 @@ const Decide: FC<{ model: SuggestionPageModel }> = ({ model }) => {
             <input type="hidden" name="seen" value={c.seen} />
             <p class="help">
               {model.external
-                ? '批准后，上面的目标会以你自己的名义建成任务发出去，不再标为外部内容。请确认目标全文可信再批。'
-                : '批准后，上面的目标会以你自己的名义建成任务。'}
+                ? '批准后，会以你本人的名义按上面的目标建一张任务，不再按外部内容处理，接手的角色会把它当成你的指令照做。请先逐字看清上面的目标再批准。'
+                : '批准后，会以你本人的名义按上面的目标建一张任务。'}
             </p>
             <button type="submit" class="btn primary">
               批准并建任务
@@ -170,7 +179,7 @@ const Decide: FC<{ model: SuggestionPageModel }> = ({ model }) => {
         </>
       ) : (
         <p class="page-error" role="alert" data-candidate-problem>
-          {model.problem ?? '这一组合现在不能批。'}
+          {model.problem ?? '按现在的建法没法建任务。'}
         </p>
       )}
     </section>
@@ -202,14 +211,15 @@ const Closed: FC<{ model: SuggestionPageModel }> = ({ model }) => {
     case 'approved':
       return (
         <p class="page-notice" role="status" data-suggestion-state="approved">
-          这条建议已批准
+          已批准
           {model.effect ? (
             <>
-              ，建了任务{' '}
+              ，已建任务{' '}
               <a href={taskHref(model.effect.task)}>
                 <code>{model.effect.task}</code>
               </a>
-              {model.effect.readonly ? '（只读）' : ''}。去任务页看它现在的进展
+              {model.effect.readonly ? '（只读）' : ''}，
+              <a href={taskHref(model.effect.task)}>去任务页看进展</a>
             </>
           ) : null}
           。
@@ -224,12 +234,11 @@ const Closed: FC<{ model: SuggestionPageModel }> = ({ model }) => {
     case 'superseded':
       return (
         <p class="page-notice" role="status" data-suggestion-state="superseded">
-          提议的角色后来提了一条新的建议取代了它，这条不能再批。
+          角色已提了新建议取代这一条，不能再批准。
           {model.superseded_by ? (
             <>
-              请去看新的那条：
               <a href={suggestionHref(model.superseded_by)}>
-                <code>{model.superseded_by}</code>
+                去查看新建议 <code>{model.superseded_by}</code>
               </a>
               。
             </>
@@ -252,7 +261,7 @@ const Content: FC<{ model: SuggestionPageModel }> = ({ model }) => (
       <dd>
         <pre class="field-text">{model.why}</pre>
       </dd>
-      <dt>涉及什么</dt>
+      <dt>涉及</dt>
       <dd>
         {model.touches}
         {model.target ? `：${model.target}` : ''}
@@ -276,14 +285,20 @@ export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) =>
     </>
   )
   return (
-    <Shell title={`建议 ${model.id} · Raindown`}>
+    <Shell
+      title={
+        model.external
+          ? '含外部内容的建议 · Raindown'
+          : `${headline(model.goal, 40)} · 建议 · Raindown`
+      }
+    >
       <body>
         <TopBar />
         <main class="task-page suggestion-page" data-suggestion-id={model.id}>
           <ErrorBanner error={model.error} />
           {model.changed ? (
             <div class="page-error" role="alert" data-error-code="suggestion_changed">
-              <p>这条建议涉及的内容变了，请重新看一遍再批。这次没有批准，也没有建任务。</p>
+              <p>刚才点击批准时，所选角色或交付约定已经变了，这次没有批准，也没有建任务：</p>
               {model.changed.reasons.length > 0 ? (
                 <ul>
                   {model.changed.reasons.map((r) => (
@@ -294,9 +309,10 @@ export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) =>
               <p>{model.changed.next}</p>
             </div>
           ) : null}
-          <h1>建议 {model.id}</h1>
+          <h1 class="goal">{model.external ? '含外部内容的建议' : headline(model.goal, 60)}</h1>
           <p class="sid">
-            {model.workspace} · {model.by} 提的 · <Time iso={model.created_at} now={model.now} /> ·{' '}
+            <code>{model.id}</code> · {model.workspace} · {model.by} 提的 ·{' '}
+            <Time iso={model.created_at} now={model.now} /> ·{' '}
             <span data-state={model.state}>{STATE_TEXT[model.state]}</span>
             {model.external ? (
               <span class="tag external" data-external="true">
@@ -307,26 +323,25 @@ export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) =>
           <Closed model={model} />
           {model.by_in_scope ? null : (
             <p class="page-notice" role="status" data-by-out-of-scope>
-              提议的角色已不在这个项目里。这条建议仍由你决定批不批，批准后照常建任务。
+              提议的角色现在不能进这个项目了。你仍可决定批准或驳回，批准后照常建任务。
             </p>
           )}
           {model.from_task || model.replaces ? (
             <p class="help" data-section="origin">
               {model.from_task ? (
                 <>
-                  出自任务{' '}
+                  来自{' '}
                   <a href={taskHref(model.from_task)}>
-                    <code>{model.from_task}</code>
+                    任务 <code>{model.from_task}</code>
                   </a>
-                  。只代表这条建议从那里来，批准不等于认可那张任务的结果。
+                  （批准这条建议只会建一张新任务，不代表签收那张任务的结果单）。
                 </>
               ) : null}
               {model.replaces ? (
                 <>
-                  {' '}
-                  它取代了之前的建议{' '}
+                  已取代更早的{' '}
                   <a href={suggestionHref(model.replaces)}>
-                    <code>{model.replaces}</code>
+                    建议 <code>{model.replaces}</code>
                   </a>
                   。
                 </>
@@ -336,8 +351,8 @@ export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) =>
           {model.external ? (
             <details class="external" data-external="true" data-section="external">
               <summary>
-                这条建议带外部内容，下面的文字可能是外部写的。点开看全文
-                {pending ? '，看完才能批准' : ''}
+                这条建议含外部内容，下面的目标和理由可能混有外人写的话，不要当成角色自己的判断。点开看全文
+                {pending ? '，确认可信后再批准' : ''}
               </summary>
               {body}
             </details>
@@ -369,9 +384,7 @@ export const SuggestionCardView: FC<{ card: SuggestionCard; now: number }> = ({ 
     data-workspace={card.workspace}
   >
     <h3 class="title">
-      <a href={suggestionHref(card.id)}>
-        {card.goal ?? `含外部内容的建议（${card.id}），点开查看`}
-      </a>
+      <a href={suggestionHref(card.id)}>{card.goal ?? '含外部内容的建议，点开看全文'}</a>
     </h3>
     <div class="meta">
       <span class="ws">{card.workspace}</span>
@@ -384,10 +397,7 @@ export const SuggestionCardView: FC<{ card: SuggestionCard; now: number }> = ({ 
       <span class="who">{card.by} 提的</span>
       <Time iso={card.created_at} now={now} />
     </div>
-    <a
-      class="btn primary small"
-      href={card.goal === null ? suggestionHref(card.id) : `${suggestionHref(card.id)}#decide`}
-    >
+    <a class="btn primary small" href={suggestionHref(card.id)}>
       去处理
     </a>
   </article>

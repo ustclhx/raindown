@@ -37,13 +37,11 @@ const submissions = (e: UiEnv, id: string) => e.store.taskSubmissions(id)
 const typesOf = (e: UiEnv, id: string) => e.types(id)
 
 describe('新建任务页', () => {
-  test('只列合法的约定并显示标题与版本；建好后 303 到任务页，重复提交同一张表单只建一张', async () => {
+  test('只列合法的约定、只显示标题；建好后 303 到任务页，重复提交同一张表单只建一张', async () => {
     const e = await setup()
     const page = await e.get('/ui/tasks/new')
     expect(page.status).toBe(200)
-    expect(page.html).toMatch(
-      /<option value="general" selected="">通用交付（general · 版本 [0-9a-f]{16}）/,
-    )
+    expect(page.html).toContain('<option value="general" selected="">通用交付</option>')
     writeFileSync(deliverableFile(e, 'broken'), 'title: [\n')
     expect((await e.get('/ui/tasks/new')).html).not.toContain('value="broken"')
     const form = {

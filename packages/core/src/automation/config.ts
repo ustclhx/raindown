@@ -3,7 +3,7 @@ import { loadDeliverable } from '../deliverables/load.ts'
 import { NO_REGISTERED_SECRETS, type RegisteredSecrets } from '../deliverables/secrets.ts'
 import type { PinnedDeliverable } from '../deliverables/types.ts'
 import { type MisconfiguredCode, ruleOwnerProblem } from '../principals/permits.ts'
-import type { Capability, PrincipalKind } from '../principals/types.ts'
+import { type Capability, type PrincipalKind, quotedCapability } from '../principals/types.ts'
 import type { Result } from '../result.ts'
 import { readSourceSync, type SourceRead } from '../sources/load.ts'
 import { type AutomationRule, impossibleConditionProblem, ruleDeliverable } from './schema.ts'
@@ -42,18 +42,18 @@ export interface RuleProblem {
 /** 问题码给人看的一句话（收件箱条目与 doctor 用）。 */
 export const MISCONFIGURED_TEXT: Readonly<Record<MisconfiguredCode, string>> = {
   role_invalid: '角色文件有问题，这个角色现在不能用',
-  act_capability: '角色开了"建任务"，写了自动化规则的角色不能开它',
+  act_capability: `角色开了${quotedCapability('task_create')}，写了自动化规则的角色不能开它`,
   external_reader_required: '这条规则要开的任务含外部内容，但这个角色不能读外部内容',
   source_missing: '规则引用的数据源不存在',
   source_not_in_scope: '规则引用的数据源不在这个角色能进的项目里',
   source_invalid: '规则引用的数据源文件有问题',
   workspace_not_allowed: '定时规则写的项目不在这个角色能进的项目里',
   deliverable_missing: '规则用的交付约定不存在或有问题',
-  deliverable_has_hub_probe: '审查规则用的交付约定里有中枢取证，审查任务不能用这种约定',
+  deliverable_has_hub_probe: '审查规则用的交付约定里有自动检查，审查任务不能用这种约定',
   deliverable_probe_invalid:
-    '规则用的交付约定里的中枢取证指向的数据源不能用：要和任务在同一个项目、是内部的、并且设了探测',
+    '规则用的交付约定里的自动检查指向的数据源不能用：要和任务在同一个项目、是内部的、并且设了探测',
   impossible_condition: '规则的条件永远凑不齐',
-  reads_external_mismatch: '角色文件里"能不能读外部内容"和第一次签发凭据时不一样',
+  reads_external_mismatch: '角色文件里“能不能读外部内容”和第一次签发凭据时不一样',
   no_credential: '这个角色还没有有效的凭据，开了任务它也领不了',
 }
 
@@ -86,7 +86,7 @@ export function ruleConfigProblems(
         push(
           'when.source',
           'source_not_in_scope',
-          `数据源 ${id} 在项目 ${src.workspace}，这个角色不能进；先把项目加进角色的范围`,
+          `数据源 ${id} 属于项目 ${src.workspace}，这个角色现在不能进。请先把 ${src.workspace} 加进它能进的项目。`,
         )
       }
       const impossible = impossibleConditionProblem(rule, src)
@@ -97,12 +97,16 @@ export function ruleConfigProblems(
     push(
       'when.workspace',
       'workspace_not_allowed',
-      `项目 ${rule.when.workspace} 不在这个角色能进的项目里；定时任务开在规则写明的项目里，主人要能进`,
+      `定时规则写的项目 ${rule.when.workspace}，这个角色现在不能进。请先把 ${rule.when.workspace} 加进它能进的项目。`,
     )
   }
   const owned = ruleOwnerProblem(owner, opensExternal)
   if (owned === 'act_capability') {
-    push('', 'act_capability', '写了自动化规则的角色不能开"建任务"：自动化开的任务都是只读的')
+    push(
+      '',
+      'act_capability',
+      `写了自动化规则的角色不能开${quotedCapability('task_create')}：自动化开的任务都是只读的`,
+    )
   } else if (owned === 'external_reader_required') {
     push(
       'when.source',
@@ -120,7 +124,7 @@ export function ruleConfigProblems(
     push(
       'then.deliverable',
       'deliverable_has_hub_probe',
-      `交付约定 ${ruleDeliverable(rule)} 里有中枢取证，审查任务不能用它；换一份约定`,
+      `交付约定 ${ruleDeliverable(rule)} 里有自动检查，审查任务不能用它，请换一份交付约定。`,
     )
   }
   return out

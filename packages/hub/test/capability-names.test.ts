@@ -31,6 +31,7 @@ describe('能力名只有一处', () => {
             workspaces: [],
             can: [],
             claim_minutes: '',
+            reads_external: false,
           },
           workspaces: [],
           error: null,
@@ -39,7 +40,8 @@ describe('能力名只有一处', () => {
       }),
     )
     for (const cap of PRINCIPAL_CAPABILITIES) {
-      const label = html.split(`<label for="r-can-${cap}">`)[1]?.split('</label>')[0] ?? ''
+      const label =
+        new RegExp(`<label for="r-can-${cap}"[^>]*>([\\s\\S]*?)</label>`).exec(html)?.[1] ?? ''
       expect(visibleText(label).trim().split('（')[0]).toBe(PRINCIPAL_CAPABILITY_TEXT[cap])
     }
   })
@@ -64,14 +66,16 @@ describe('能力名只有一处', () => {
   test('能力名的字面只写在核心那张表里：别处要用就从 @raindown/core 取 PRINCIPAL_CAPABILITY_TEXT', () => {
     const owner = 'packages/core/src/principals/types.ts'
     const names = [PRINCIPAL_CAPABILITY_TEXT.data_put, PRINCIPAL_CAPABILITY_TEXT.data_query]
+    // "建任务"也是普通说法（"不会建任务"），所以只拦句子里当能力名引用的写法：要写成 quotedCapability('task_create')。
+    const quoted = Object.values(PRINCIPAL_CAPABILITY_TEXT).flatMap((n) => [`“${n}”`, `"${n}"`])
     const offenders = files('packages/*/src/**/*.{ts,tsx}')
       .filter((f) => f !== owner)
       .filter((f) => {
         const text = readFileSync(join(ROOT, f), 'utf8')
-        const checked =
-          f === 'packages/hub/src/ui/role-views.tsx'
-            ? Object.values(PRINCIPAL_CAPABILITY_TEXT)
-            : names
+          .split('\n')
+          .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
+          .join('\n')
+        const checked = [...quoted, ...names]
         return checked.some((n) => text.includes(n))
       })
     expect(offenders).toEqual([])

@@ -20,6 +20,7 @@ import {
   PRINCIPAL_CAPABILITIES_DESCRIPTION,
   PRINCIPAL_KINDS,
   principalId,
+  quotedCapability,
   WAKE_COMMAND_ARGS_MAX,
 } from '../principals/types.ts'
 import { WAKE_METHODS, wakeRecentRecord, wakeResultCode } from '../principals/wake-result.ts'
@@ -816,10 +817,12 @@ export const createDeliveryTaskRequest = z
     assignee: principalId.optional().meta({
       description: '指给的角色标识：指给它后其他角色不能领，你本人仍能领；要能进这个项目',
     }),
-    readonly: z.boolean().optional().meta({
-      description:
-        '只读任务（只有使用者本人能选）：只能诊断和交结果单，有"建任务"能力的角色不能领；能读外部内容的角色只能领只读任务',
-    }),
+    readonly: z
+      .boolean()
+      .optional()
+      .meta({
+        description: `只读任务（只有使用者本人能选）：只能诊断和交结果单，开了${quotedCapability('task_create')}的角色不能领；能读外部内容的角色只能领只读任务`,
+      }),
   })
   .meta({ title: 'Raindown delivery task request', description: '建交付任务时提交的请求' })
 export type CreateDeliveryTaskRequest = z.input<typeof createDeliveryTaskRequest>

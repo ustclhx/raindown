@@ -4,6 +4,7 @@ import {
   hasActCapability,
   PRINCIPAL_CAPABILITY_TEXT,
   type PrincipalKind,
+  quotedCapability,
 } from './types.ts'
 
 /**
@@ -95,14 +96,17 @@ export function checkAssignee(
 
 /** 指派被拒时给人看的怎么改（四处共用）。 */
 export const ASSIGNEE_FIX: Readonly<Record<PermitCode | 'role_not_authorized', string>> = {
-  role_not_authorized: '这个角色不能进这个项目：先把项目加进它的范围，或换一个执行人',
-  external_task: '这张任务含外部内容，只有能读外部内容的角色能接：换一个执行人，或你自己接手',
-  external_reader_limit: '这个角色能读外部内容，只能接只读任务：加上只读再试，或换一个执行人',
-  readonly_task: '这张任务只读，这个角色有"建任务"能力不能接：换一个没有动手能力的执行人',
-  review_conflict: '审查任务不能交给被审结果单的交单人：换一个执行人',
+  role_not_authorized: '这个角色不能进这个项目：先把项目加进它能进的项目，或换一个角色',
+  external_task: '这张任务含外部内容，只有能读外部内容的角色能接：换一个角色，或你自己接手',
+  external_reader_limit: '这个角色能读外部内容，只能接只读任务：加上只读再试，或换一个角色',
+  readonly_task: `这张任务只读，这个角色开了${quotedCapability('task_create')}，不能接：换一个没开${quotedCapability('task_create')}的角色`,
+  review_conflict: '审查任务不能交给被审结果单的交单人：换一个角色',
 }
 
 /** 角色文件自身的冲突（P1、P8 的文件部分）：返回逐条问题，没有冲突为空。 */
+/** 能读外部内容又开了"建任务"：写入时拒绝的说明（命令行与修改页用；网页新建表单另写勾选框的说法）。 */
+export const READS_EXTERNAL_ACT_MESSAGE = `能读外部内容的角色不能开${quotedCapability('task_create')}：它只能查看、记录和提建议。去掉${quotedCapability('task_create')}，或新建一个不读外部内容的角色`
+
 export function roleFileConflicts(
   role: Pick<PermitRole, 'kind' | 'can' | 'reads_external' | 'automation_rules'>,
 ): { path: string; message: string }[] {
@@ -111,8 +115,7 @@ export function roleFileConflicts(
   if (role.reads_external && act) {
     out.push({
       path: 'can',
-      message:
-        '能读外部内容的角色不能开"建任务"：它只能读、记录、提建议。去掉"建任务"，或新建一个不读外部内容的角色',
+      message: READS_EXTERNAL_ACT_MESSAGE,
     })
   }
   const rules = role.automation_rules ?? 0
@@ -122,7 +125,7 @@ export function roleFileConflicts(
   if (rules > 0 && act) {
     out.push({
       path: 'can',
-      message: '写了自动化规则的角色不能开"建任务"：自动化开的任务都是只读的',
+      message: `写了自动化规则的角色不能开${quotedCapability('task_create')}：自动化开的任务都是只读的`,
     })
   }
   return out

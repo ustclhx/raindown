@@ -12,6 +12,7 @@ import {
   hideSecrets,
   isTerminalStatus,
   jsonBytes,
+  listDeliverables,
   loadDeliverable,
   loadWorkspaces,
   localDate,
@@ -25,6 +26,7 @@ import {
   PRINCIPAL_WORKSPACES_MAX,
   type Principal,
   policyVersion,
+  READS_EXTERNAL_ACT_MESSAGE,
   type RegisteredSecrets,
   type Result,
   type RoleSummaryView,
@@ -57,6 +59,7 @@ import { roleBriefOf } from '../ledger/tasks.ts'
 import type { PrincipalService } from '../principals/service.ts'
 import type { TrialContinuation, TrialService } from '../principals/trial.ts'
 import { redactDeep } from '../secrets/redactor.ts'
+import { deliverableLabels } from './deliverable-label.ts'
 import { friendlyMessage } from './error-text.ts'
 import {
   type FormValues,
@@ -72,6 +75,7 @@ import {
   IssuedPage,
   IssuingPage,
   type PreviewModel,
+  READS_EXTERNAL_BOTH_REJECTED,
   RemovedPage,
   type RevokeRetry,
   type RoleDetailModel,
@@ -503,6 +507,14 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       })
       if (r.ok) return c.redirect(roleHref(r.data.role.id), 303)
       const problems = fieldProblems(r.error)
+      // 新建表单上两项都勾着被拒：按勾选框的说法写怎么改（命令行与修改页用核心那一句）。
+      const can = problems.get('can')
+      if (can) {
+        problems.set(
+          'can',
+          can.map((m) => (m === READS_EXTERNAL_ACT_MESSAGE ? READS_EXTERNAL_BOTH_REJECTED : m)),
+        )
+      }
       return wizard(c, 422, values, pageError(r.error), problems)
     },
     ROLE_FORM_PARTS_MAX,
@@ -752,19 +764,40 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     const day = localDate(new Date(at))
     // 只为走索引：当天之前足够早的时刻（与求值处同一个下界）。
     const since = new Date(at - 3 * 86_400_000).toISOString()
+    // 交付约定在网页上只写标题（同名时带名字）；读不到的照写名字。
+    const titles = deliverableLabels(
+      listDeliverables(deps.home, {
+        registry: CHECKERS,
+        registeredSecrets: deps.registeredSecrets,
+      }).entries.flatMap((e) => (e.ok ? [{ name: e.name, title: e.title }] : [])),
+    )
+    const titleOf = (name: string) => titles.get(name) ?? name
     return {
       limits: RULE_FIXED_LIMITS,
       rules: rules.map((rule, i) => {
         const counts = deps.ledger.automationDay(role.id, rule.id, day, since)
         const notes: string[] = []
-        if (counts.outcomes.includes('skipped_limit'))
-          notes.push(`今天已经开满 ${rule.per_day} 张，之后再满足条件也不开，明天再算。`)
+        // 一到上限就写（不等下一次被拦）；受阻的不会补开：数据规则等下一批，定时规则错过的不补（D1）。
+        if (
+          counts.opened >= rule.per_day ||
+          counts.outcomes.includes('skipped_limit') ||
+          counts.outcomes.includes('limit_reached')
+        ) {
+          notes.push(`今天已开满 ${rule.per_day} 张：今天再满足条件也不开，明天也不会补开。`)
+        }
+        const why: string[] = []
         if (counts.outcomes.includes('misconfigured')) {
-          const why =
+          why.push(
             counts.detail !== undefined && Object.hasOwn(MISCONFIGURED_TEXT, counts.detail)
               ? MISCONFIGURED_TEXT[counts.detail]
-              : '规则当时不能执行'
-          notes.push(`今天有满足条件却没开成的：${why}。`)
+              : '规则当时不能执行',
+          )
+        }
+        if (counts.outcomes.includes('observation_limit')) {
+          why.push('今天来回变化太频繁，已暂停记录')
+        }
+        if (why.length > 0) {
+          notes.push(`今天有满足条件却没开成的：${why.join('；')}。跳过的不会补开。`)
         }
         const problems = ruleConfigProblems(
           rule,
@@ -775,8 +808,8 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         return {
           id: rule.id,
           when_text: ruleWhenText(rule),
-          if_text: ruleIfText(rule),
-          then_text: ruleThenText(rule),
+          if_text: ruleIfText(rule, titleOf),
+          then_text: ruleThenText(rule, titleOf),
           per_day: rule.per_day,
           today: counts.opened,
           today_notes: notes,

@@ -14,7 +14,7 @@ import { cardHtml, HOST, type UiEnv, uiEnv } from './ui-fixtures.ts'
 const TB = 3
 const FR = 6
 const MARK = ['外部', '原文', '标记串'].join('-')
-const HINT = '现在的持有人已不能继续，请接管或改派'
+const HINT = '当前角色已不能继续处理这张任务，请在下方接管或转给别的角色。'
 
 const envs: UiEnv[] = []
 afterEach(() => {

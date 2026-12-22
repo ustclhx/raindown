@@ -99,7 +99,7 @@ test('role add --automation-file：规则写进角色文件、读回逐项相同
   expect(shown.exitCode).toBe(0)
   expect(shown.stdout.includes('site-down')).toBe(true)
   expect(shown.stdout.includes('demo-site')).toBe(true)
-  expect(shown.stdout.includes('同类同时只开一张')).toBe(true)
+  expect(shown.stdout.includes('同一件事没处理完不会重复开')).toBe(true)
 
   // 写成 automation: 下面一组也认；--automation-clear 清掉；两个一起用是用法错误。
   const wrapped = join(home, '..', 'wrapped.yaml')

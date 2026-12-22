@@ -32,6 +32,7 @@ import {
   PICKUP_MINUTES_MAX,
   PICKUP_MINUTES_MIN,
   PRINCIPAL_CAPABILITIES_DESCRIPTION,
+  quotedCapability,
   WAKE_COMMAND_ARGS_MAX,
 } from '../principals/types.ts'
 import { WAKE_TEST_CLI_TIMEOUT_MS, type WakeEditInput } from '../principals/wake.ts'
@@ -91,11 +92,13 @@ function describeRole(role: PrincipalView): string {
     `类别：${kindLabel(role.kind)}`,
     `项目：${role.workspaces.join('、')}`,
     `另开的能力：${role.can.length > 0 ? role.can.join('、') : '无'}`,
-    ...(role.reads_external ? ['能读外部内容：是（只能领只读任务，不能开"建任务"）'] : []),
+    ...(role.reads_external
+      ? [`能读外部内容：是（只能领只读任务，不能开${quotedCapability('task_create')}）`]
+      : []),
     `领取时长：${role.claim_minutes} 分钟`,
     ...(role.automation && role.automation.length > 0
       ? [
-          `自动化规则（${RULE_FIXED_LIMITS}）：`,
+          `自动化规则（${RULE_FIXED_LIMITS}）`,
           ...role.automation.map((r) => `  ${describeRule(r)}`),
         ]
       : []),
@@ -304,10 +307,12 @@ export const roleAddOp = defineOperation({
     workspace: fields.workspace,
     can: fields.can.optional(),
     claim_minutes: fields.claim_minutes.optional(),
-    reads_external: z.boolean().optional().meta({
-      description:
-        '这个角色能读外部内容（外部数据源、外部来的文字）：只能在新建时选，之后不能改；它不能开"建任务"，只能领只读任务',
-    }),
+    reads_external: z
+      .boolean()
+      .optional()
+      .meta({
+        description: `这个角色能读外部内容（外部数据源、外部来的文字）：只能在新建时选，之后不能改；它不能开${quotedCapability('task_create')}，只能领只读任务`,
+      }),
     ...automationOptions,
     ...wakeOptions,
   }),

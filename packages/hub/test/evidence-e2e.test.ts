@@ -285,7 +285,7 @@ describe('停机与重启', () => {
     await Bun.sleep(100)
     expect(t.requests).toHaveLength(0)
     const show = await human('task', 'show', id)
-    expect(show.text.includes('没测成（中枢在查的时候停了）（第 1 次）')).toBe(true)
+    expect(show.text.includes('没测成（Raindown 检查中途停了）（第 1 次）')).toBe(true)
     const r = await cli('task', 'evidence', id)
     expect(r.doc.data).toMatchObject({ evidence: { attempt: 2, state: 'pass' } })
     expect(t.requests).toHaveLength(1)
@@ -335,7 +335,7 @@ describe('停机与重启', () => {
     ).toHaveLength(0)
     await startHub()
     const show = await human('task', 'show', id)
-    expect(show.text.includes('没测成（中枢在查的时候停了）（第 1 次）')).toBe(true)
+    expect(show.text.includes('没测成（Raindown 检查中途停了）（第 1 次）')).toBe(true)
   })
 })
 

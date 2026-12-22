@@ -22,6 +22,7 @@ import {
   type SuggestionService,
   TOUCH_TEXT,
 } from '../suggestions/service.ts'
+import { deliverableLabels } from './deliverable-label.ts'
 import { friendlyMessage } from './error-text.ts'
 import { type FormValues, formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } from './forms.ts'
 import { SuggestionPage, type SuggestionPageModel, suggestionHref } from './suggestion-views.tsx'
@@ -54,13 +55,16 @@ const page = (node: unknown) => html`<!doctype html>${node}`
 /** 批准表单认得的项。 */
 const APPROVE_FIELDS = new Set(['assignee', 'deliverable', 'readonly', 'fingerprint', 'seen'])
 
-/** 执行人或约定此刻不成立时的说明：发生了什么、怎么办。 */
+/** 所选角色或约定此刻不成立时的说明：发生了什么、怎么办。 */
 const CANDIDATE_TEXT: Record<string, string> = {
   role_not_authorized:
-    '指给的角色不能进这个项目（可能已被删除、暂时不能用，或项目被移出了它的范围）。请在下面换一个执行人或选“不指定”；也可以先到角色页把这个项目加回它的范围，再回来刷新。',
-  unknown_deliverable: '选的交付约定现在不能用了。请在下面换一个交付约定再看。',
-  invalid_deliverable: '选的交付约定写得有问题，暂时不能用。请在下面换一个，或先改好约定文件。',
+    '所选角色现在不能进这个项目（可能已删除、不可用，或未勾选此项目）。请在下方换一个角色或选“不指定”，也可以到角色页的“能进哪些项目”里勾上它后回来刷新。',
+  unknown_deliverable: '所选的交付约定现在不能用了，请在下方换一个再看。',
+  invalid_deliverable: '所选的交付约定写得有问题，暂时不能用。请在下方换一个，或先改好对应文件。',
 }
+
+/** 批准时发现变了：顶部已写明原因，批准区只留一句怎么办。 */
+const CHANGED_PROBLEM = '按现在的建法没法建任务，请在下方重新选择。'
 
 /** 页面所见的执行人与约定（批准被拒时用来说清是什么变了）。 */
 interface Seen {
@@ -141,20 +145,22 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     workspace: string,
     choice: string,
     deliverable: string,
+    names: ReadonlyMap<string, string>,
+    titles: ReadonlyMap<string, string>,
   ): Promise<string[]> => {
     if (seen === null) return []
     const out: string[] = []
     const id = assigneeOfChoice(choice)
     if (id !== null && seen.assignee !== null) {
       const now = await loadPrincipal(deps.home, id)
-      const who = `指给的角色 ${id} `
+      const who = personLabel(`role:${id}`, names)
       if (!now.ok) out.push(`${who}现在不能用了（已删除，或角色文件有问题）`)
       else {
         const p = now.data
         if (!p.workspaces.includes(workspace)) out.push(`${who}已不能进项目 ${workspace}`)
         else if (!sameList(p.workspaces, seen.assignee.workspaces)) out.push(`${who}能进的项目变了`)
-        if (!sameList(p.can, seen.assignee.can)) out.push(`${who}另外能做的事变了`)
-        if (p.kind !== seen.assignee.kind) out.push(`${who}的类别变了`)
+        if (!sameList(p.can, seen.assignee.can)) out.push(`${who}权限变了`)
+        if (p.kind !== seen.assignee.kind) out.push(`${who}类别变了`)
         if (p.reads_external !== seen.assignee.reads_external)
           out.push(`${who}能不能读外部内容变了`)
       }
@@ -163,10 +169,26 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       registry: CHECKERS,
       registeredSecrets: deps.registeredSecrets,
     })
-    if (!pinned.ok) out.push(`交付约定 ${deliverable} 现在不能用了`)
-    else if (pinned.data.version !== seen.deliverable.version)
-      out.push(`交付约定 ${deliverable} 改过了，现在是新的版本`)
+    const title = titles.get(deliverable) ?? deliverable
+    if (!pinned.ok) out.push(`交付约定 ${title} 现在不能用了`)
+    else if (pinned.data.version !== seen.deliverable.version) out.push(`交付约定 ${title} 已更新`)
     return out
+  }
+
+  /** 角色名字表与交付约定的显示名（只写标题，同名时带名字）。 */
+  const lookups = async () => {
+    const all = await roles()
+    const listed = listDeliverables(deps.home, {
+      registry: CHECKERS,
+      registeredSecrets: deps.registeredSecrets,
+    })
+    const valid = listed.entries.flatMap((e) => (e.ok ? [{ name: e.name, title: e.title }] : []))
+    return {
+      all,
+      names: new Map(all.map((r) => [r.id, r.name] as const)),
+      valid,
+      titles: deliverableLabels(valid),
+    }
   }
 
   /** 读取并渲染建议页。`choice` 是要看的组合（地址里的查询参数，或批准表单带回的）。 */
@@ -179,8 +201,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
   ) => {
     const record = deps.ledger.getSuggestion(id)
     if (!record) return notFound(c)
-    const all = await roles()
-    const names = new Map(all.map((r) => [r.id, r.name] as const))
+    const { all, names, valid, titles } = await lookups()
     // 本人看详情：先按这一组合取；组合不成立时再按缺省取一次，照常显示全文。
     let shown = await deps.suggestions.show({ kind: 'user' }, id, query)
     let problem: string | null = null
@@ -205,16 +226,12 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
         assignee: choiceOfAssignee(content.task.assignee),
       })
       problem = again.ok
-        ? '这一组合现在不能批。请在下面换一个执行人或交付约定再看。'
+        ? '按现在的建法没法建任务，请在下方换一个角色或交付约定再看。'
         : (CANDIDATE_TEXT[again.error.code] ?? pageError(again.error).message)
     }
-    const listed = listDeliverables(deps.home, {
-      registry: CHECKERS,
-      registeredSecrets: deps.registeredSecrets,
-    })
-    const deliverables = listed.entries.flatMap((e) =>
-      e.ok ? [{ value: e.name, label: `${e.title}（${e.name} · 版本 ${e.version}）` }] : [],
-    )
+    // 批准时发现变了：顶部横幅已逐条写明，批准区不再重复原因。
+    if (problem !== null && extra.changed) problem = CHANGED_PROBLEM
+    const deliverables = valid.map((e) => ({ value: e.name, label: titles.get(e.name) ?? e.title }))
     const choice = pending
       ? {
           assignee: query.assignee ?? cand?.assignee ?? choiceOfAssignee(content.task.assignee),
@@ -237,9 +254,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
           deliverable: {
             name: cand.deliverable.name,
             version: cand.deliverable.version,
-            label:
-              deliverables.find((x) => x.value === cand.deliverable.name)?.label ??
-              `${cand.deliverable.name}（版本 ${cand.deliverable.version}）`,
+            label: titles.get(cand.deliverable.name) ?? cand.deliverable.name,
           },
           readonly: cand.readonly,
           fingerprint: cand.fingerprint,
@@ -257,6 +272,15 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
           }`,
         })),
     ]
+    // 原选的角色已不在可选之列（不能进这个项目、已删除或文件有问题）：照写它是谁，标明现在不能选。
+    if (choice && !assignees.some((a) => a.value === choice.assignee)) {
+      const id = choice.assignee.replace(/^role:/, '')
+      const name = names.get(id)
+      assignees.unshift({
+        value: choice.assignee,
+        label: `${name && name !== id ? `${name}（${id}）` : id} · 现在不能选`,
+      })
+    }
     const model: SuggestionPageModel = hideAll({
       id: d.suggestion.id,
       state: d.suggestion.state,
@@ -274,6 +298,8 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       effect: d.effect ? { task: d.effect.task, readonly: d.effect.readonly } : null,
       superseded_by: record.superseded_by,
       choice,
+      // 能批、也没改过选择时"换一种建法"收起；不能批、刚按新选择重新看过或批准时变了，就展开。
+      choice_open: !cand || Object.keys(query).length > 0 || extra.changed !== undefined,
       candidate,
       problem: pending && !cand ? problem : null,
       assignees,
@@ -340,7 +366,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       return render(c, id, query, 409, {
         error: {
           code: 'suggestion_changed',
-          message: '这一组合现在不能批，这次没有批准。请看下面的说明换一个执行人或交付约定。',
+          message: '按现在的建法没法建任务，这次没有批准。请在下方换一个角色或交付约定。',
           problems: [],
         },
       })
@@ -358,18 +384,23 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     const code = r.error.code
     // 页面所见的组合已经不成立，或指纹对不上：都是"打开页面之后变了"（D13）。
     if (code === 'suggestion_changed' || Object.hasOwn(CANDIDATE_TEXT, code)) {
+      const { names, titles } = await lookups()
       const reasons = await changes(
         parseSeen(formValue(form, 'seen')),
         deps.ledger.getSuggestion(id)?.workspace ?? '',
         assignee,
         deliverable || 'general',
+        names,
+        titles,
       )
       return render(c, id, query, 409, {
         changed: {
-          reasons: reasons.map(hide),
+          reasons: (reasons.length > 0 ? reasons : ['所选角色或交付约定与打开页面时不一致']).map(
+            hide,
+          ),
           next: Object.hasOwn(CANDIDATE_TEXT, code)
-            ? '下面是最新内容。这一组合现在不能批，请按下面的说明换一个执行人或交付约定再看。'
-            : '下面是最新内容和批准后会建的任务，看过后再点批准。',
+            ? '按现在的建法没法建任务，请在下方“换一种建法”另选角色或交付约定，点“按这个重新看”后再批准。'
+            : '下方已更新为最新设置，核对后再点“批准并建任务”。',
         },
       })
     }
@@ -378,7 +409,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
         error: {
           code,
           message:
-            '这次没有批准：指给的角色能读外部内容，只能接只读任务。请在下面勾上“只读”或换一个执行人，按这个重新看后再批。',
+            '这次没有批准：所选角色能读外部内容，只能接只读任务。请在下方勾上“只读”或换一个角色，点“按这个重新看”后再批准。',
           problems: [],
         },
       })

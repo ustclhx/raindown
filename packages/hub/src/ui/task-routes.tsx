@@ -19,6 +19,7 @@ import {
   listPrincipals,
   loadWorkspaces,
   MISCONFIGURED_TEXT,
+  quotedCapability,
   type RegisteredSecrets,
   type Result,
   type SheetProblem,
@@ -907,9 +908,8 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     // 指给谁被拒：按建任务服务给的原因说明（角色进不了所选项目、已删除或暂时不能用；标识写法不对）。
     const permitText: Record<string, string> = {
       external_reader_limit:
-        '这个角色能读外部内容，只能接只读任务：勾上“只读”再建，或换一个执行人。任务没有创建。',
-      readonly_task:
-        '这张任务是只读的，“指给谁”选的角色开了“建任务”，不能接只读任务：换一个没有“建任务”的角色，或者去掉“只读”。任务没有创建。',
+        '任务没有创建：所选角色能读外部内容，只能接只读任务。请勾上“只读”，或换一个角色。',
+      readonly_task: `任务没有创建：所选角色开了${quotedCapability('task_create')}，不能接只读任务。请换一个角色，或取消勾选“只读”。`,
     }
     const assigneeRejected =
       Object.hasOwn(permitText, r.error.code) ||
@@ -1037,8 +1037,8 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       const now = details?.outcome ? EVIDENCE_ACK_TEXT[details.outcome] : '还没查'
       const message =
         formValue(form, '_evidence_ack') === 'yes'
-          ? `中枢自己查的结果变了，现在是${now}。这次没有签收，请看清后重新勾选确认。`
-          : `中枢自己查的结果${now}，要签收请先勾选确认`
+          ? `自动检查结果变了，现在是${now}。这次没有签收，请看清后重新勾选确认。`
+          : `自动检查结果${now}，要签收请先勾选确认`
       return renderTask(c, fresh, failureStatus(r.error), {
         error: { code: r.error.code, message, problems: [] },
         decision: { kind: 'accept', submission_id: submissionId, text: note, problem: null },

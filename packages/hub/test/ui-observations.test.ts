@@ -138,7 +138,7 @@ describe('建议页', () => {
     const fields = approveFields(p.html)
     checks({
       打开: p.status === 200,
-      标题: /<title>建议 sg-[0-9a-f]{12} · Raindown<\/title>/.test(p.html),
+      标题: p.html.includes(' · 建议 · Raindown</title>'),
       全文在前: goalAt > 0 && approveAt > goalAt,
       理由: p.html.includes('最近一周连续失败都是超时'),
       涉及: p.text.includes('配置'),
@@ -163,7 +163,7 @@ describe('建议页', () => {
     })
   })
 
-  test('先改执行人范围再批：先写"内容变了"并说清变了什么、没建任务；刷新后写"指给的角色不能进这个项目"；把项目加回或换人后批准成功', async () => {
+  test('先改所选角色能进的项目再批：先写"已经变了"并说清变了什么、没建任务；刷新后写"所选角色现在不能进这个项目"；把项目加回或换人后批准成功', async () => {
     const e = await setup()
     const id = await propose(e)
     const opened = await page(e, `/ui/suggestions/${id}`)
@@ -177,17 +177,21 @@ describe('建议页', () => {
     const staleText = visibleText(unescapeHtml(stale.html))
     checks({
       状态码: stale.status === 409,
-      内容变了: staleText.includes('这条建议涉及的内容变了，请重新看一遍再批'),
-      说清变了什么: staleText.includes(`指给的角色 aa 已不能进项目 ${WS}`),
+      内容变了: staleText.includes(
+        '刚才点击批准时，所选角色或交付约定已经变了，这次没有批准，也没有建任务',
+      ),
+      说清变了什么: staleText.includes(`（aa）已不能进项目 ${WS}`),
       显示最新内容: stale.html.includes(GOAL),
+      用语: webWordingProblems(stale.html).length === 0,
       没建任务: tasksNow(e) === before,
       账本没动: e.eventCount() === events,
     })
     // 刷新：这一组合不成立，写明原因；没有能用的指纹，硬交也不成。
     const fresh = await page(e, `/ui/suggestions/${id}`)
     checks({
-      写明不能进: fresh.text.includes('指给的角色不能进这个项目'),
+      写明不能进: fresh.text.includes('所选角色现在不能进这个项目'),
       没有批准表单: !fresh.html.includes('data-form="suggestion-approve"'),
+      原选的角色照写是谁: fresh.text.includes('执行甲（aa） · 现在不能选'),
     })
     const forced = await e.post(`/ui/suggestions/${id}/approve`, {
       ...seen,
@@ -195,7 +199,7 @@ describe('建议页', () => {
     })
     checks({
       硬交被拒: forced.status === 409,
-      硬交写原因: visibleText(unescapeHtml(forced.html)).includes('指给的角色不能进这个项目'),
+      硬交写原因: visibleText(unescapeHtml(forced.html)).includes('所选角色现在不能进这个项目'),
       仍没建: tasksNow(e) === before,
     })
     // 换一个执行人：重新取指纹后批准成功。
@@ -245,7 +249,7 @@ describe('建议页', () => {
       折叠: details > 0,
       全文在折叠里: p.html.indexOf(GOAL) > details && p.html.indexOf(GOAL) < close,
       批准在折叠里: approveAt > details && approveAt < close,
-      写明以你的名义: p.text.includes('会以你自己的名义建成任务发出去'),
+      写明以你的名义: p.text.includes('会以你本人的名义按上面的目标建一张任务'),
       看板卡片在: board.html.includes(`data-suggestion-id="${id}"`),
       看板不露目标: !board.html.includes(GOAL),
       收件箱链接到建议页: inbox.html.includes(`/ui/suggestions/${id}`),
@@ -269,7 +273,7 @@ describe('建议页', () => {
     await editRole(e, 'triage', [OTHER_WS])
     const out = await page(e, `/ui/suggestions/${second}`)
     checks({
-      写明不在项目: out.text.includes('提议的角色已不在这个项目里'),
+      写明不在项目: out.text.includes('提议的角色现在不能进这个项目了'),
       仍能批: out.html.includes('data-form="suggestion-approve"'),
     })
     const rejected = await e.post(`/ui/suggestions/${second}/reject`, { reason: '先不改' })
@@ -351,7 +355,7 @@ describe('看板', () => {
     }
   })
 
-  test('小标只有只读、含外部内容、取证没通过三个；只读任务的卡片标只读，普通任务不标', async () => {
+  test('小标只有只读、含外部内容、自动检查没通过三个；只读任务的卡片标只读，普通任务不标', async () => {
     const e = await setup()
     const plain = await e.create()
     const ro = (
@@ -377,7 +381,7 @@ describe('看板', () => {
     const t = await page(e, `/ui/tasks/${ro}`)
     checks({
       任务页标只读: t.html.includes('data-badge="readonly"'),
-      写明只读: t.text.includes('这张任务只读'),
+      写明只读: t.text.includes('只能通过 Raindown 查看、记录和交结果单'),
       没有自动开出: !t.html.includes('data-automation-origin'),
     })
   })
@@ -390,7 +394,7 @@ describe('新建任务页的只读', () => {
     const key = field(form.html, '_key') ?? ''
     checks({
       有只读勾选: form.html.includes('name="readonly"'),
-      说明: form.text.includes('领这张任务的只能读和记录；能读外部内容的角色只能接只读任务'),
+      说明: form.text.includes('指给能读外部内容的角色时必须勾'),
       标出外读角色: form.text.includes('外部读者（fr） · 能读外部内容，只接只读任务'),
     })
     const before = tasksNow(e)
@@ -408,7 +412,7 @@ describe('新建任务页的只读', () => {
     checks({
       被拒: bad.status === 403 || bad.status === 422 || bad.status === 409,
       写明原因: text.includes(
-        '这个角色能读外部内容，只能接只读任务：勾上“只读”再建，或换一个执行人',
+        '任务没有创建：所选角色能读外部内容，只能接只读任务。请勾上“只读”，或换一个角色。',
       ),
       保留目标: bad.html.includes('看看昨天的告警'),
       保留执行人: /<option value="fr" selected/.test(bad.html),
@@ -452,8 +456,9 @@ describe('角色', () => {
     const both = await e.post('/ui/roles', { ...base, can: 'task_create' })
     checks({
       组合被拒: both.status === 422,
-      写明: visibleText(unescapeHtml(both.html)).includes('能读外部内容的角色不能开"建任务"'),
+      写明: visibleText(unescapeHtml(both.html)).includes('能读外部内容的角色不能开“建任务”'),
       没写文件: !existsSync(principalFile(e, 'feed')),
+      不重复提示: !both.html.includes('data-reads-external-both'),
       保留勾选: /id="r-reads-external"[^>]*checked/.test(both.html),
     })
     const made = await e.post('/ui/roles', { ...base, can: 'data_query' })
@@ -464,7 +469,7 @@ describe('角色', () => {
       文件里能读外部: /^reads_external: true$/m.test(file),
       文件里没有建任务: !file.includes('task_create'),
       文件里有查数据: file.includes('data_query'),
-      角色页只显示: role.text.includes('能读外部内容（建角色时定下，要换就新建一个角色）'),
+      角色页只显示: role.text.includes('能读外部内容（建好后不能改，要换请新建角色）'),
       没有开关: !role.html.includes('name="reads_external"'),
       建任务变灰且不能勾:
         /<label[^>]*class="muted"[^>]*data-can="task_create"[^>]*>\s*<input[^>]*disabled/.test(
@@ -501,7 +506,7 @@ describe('角色', () => {
     const e = await setup()
     const role = await page(e, '/ui/roles/bot')
     checks({
-      写明: role.text.includes('不读外部内容（建角色时定下，要换就新建一个角色）'),
+      写明: role.text.includes('不读外部内容（建好后不能改，要换请新建角色）'),
       建任务可勾: /data-can="task_create"[^>]*>\s*<input(?![^>]*disabled)[^>]*checked/.test(
         role.html,
       ),
@@ -539,8 +544,8 @@ describe('角色', () => {
           )
     checks({
       有这条: at > 0,
-      第几条: role.text.includes('第 1 条规则'),
-      什么时候: rule.includes('数据源 nosuch 进数据时'),
+      第几条: role.html.includes('规则 <code>down</code>'),
+      什么时候: rule.includes('数据源 nosuch 收到新数据时'),
       满足什么: rule.includes('连续失败 3 次'),
       做什么: rule.includes('开一张只读的分诊任务'),
       每天最多: rule.includes('2 张'),

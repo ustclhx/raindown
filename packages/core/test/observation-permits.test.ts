@@ -179,7 +179,7 @@ describe('权限 permits（D11 表逐格）', () => {
         reads_external: false,
         automation_rules: 1,
       }).map((p) => p.message),
-    ).toEqual(['写了自动化规则的角色不能开"建任务"：自动化开的任务都是只读的'])
+    ).toEqual(['写了自动化规则的角色不能开“建任务”：自动化开的任务都是只读的'])
     expect(
       roleFileConflicts({ kind: 'human', can: [], reads_external: false, automation_rules: 1 }).map(
         (p) => p.path,

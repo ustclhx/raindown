@@ -14,6 +14,7 @@ import {
   PRINCIPAL_CAPABILITY_TEXT,
   type PrincipalCapability,
   type PrincipalKind,
+  quotedCapability,
   type RoleCredentialView,
   type RoleWakeView,
   type ShowRoleTrialData,
@@ -94,10 +95,13 @@ const Problems: FC<{ list: string[] | undefined }> = ({ list }) =>
   ) : null
 
 /** 新建角色时"能读外部内容"的说明（D11）。 */
-const READS_EXTERNAL_HELP =
-  '它能读外部数据源和外部写来的内容，但只能接只读任务、不能开“建任务”。建好后不能改，要换就新建一个角色。'
+const READS_EXTERNAL_HELP = `能读外部数据源和外部写来的内容，但只能接只读任务、不能开${quotedCapability('task_create')}。建好后不能改；以后要改只能新建角色。`
 /** 能读外部内容时"建任务"变灰的原因。 */
-export const READS_EXTERNAL_ACT_NOTE = '能读外部内容的角色不能开“建任务”'
+export const READS_EXTERNAL_ACT_NOTE = `能读外部内容的角色不能开${quotedCapability('task_create')}`
+/** 新建时两项都勾着：标出来，说清怎么改（样式表按勾选状态显示，不用脚本）。 */
+export const READS_EXTERNAL_BOTH_NOTE = `这两项不能同时勾：请先取消勾选${quotedCapability('task_create')}，或取消勾选“能读外部内容”。`
+/** 新建时两项都勾着保存被拒：网页上的说法（命令行另有一句）。 */
+export const READS_EXTERNAL_BOTH_REJECTED = `能读外部内容的角色不能开${quotedCapability('task_create')}，它只能查看、记录和提建议。请取消勾选${quotedCapability('task_create')}，或取消勾选“能读外部内容”。`
 
 /** 改了权限之后的提醒：保存成功的提示条和表单里的说明共用。 */
 const PERMISSION_NOTE = '权限立即生效。已经接好的工具要关掉重开，才会看到新增或去掉的功能。'
@@ -189,12 +193,13 @@ const RoleFields: FC<{
           <Problems list={problems.get('reads_external')} />
         </fieldset>
       ) : (
-        <div class="form-field" data-field="reads_external">
+        <fieldset class="form-field" data-field="reads_external">
+          <legend>能不能读外部内容</legend>
           <p data-reads-external={values.reads_external ? 'yes' : 'no'}>
             {values.reads_external ? '能读外部内容' : '不读外部内容'}
-            （建角色时定下，要换就新建一个角色）
+            （建好后不能改，要换请新建角色）
           </p>
-        </div>
+        </fieldset>
       )}
       <fieldset class="form-field" data-field="can">
         <legend>另外能做什么</legend>
@@ -223,6 +228,12 @@ const RoleFields: FC<{
         <p class="help" data-reads-external-note hidden={!withId && !values.reads_external}>
           {READS_EXTERNAL_ACT_NOTE}
         </p>
+        {/* 提交后已被拒、下面有红字时不再重复这句。 */}
+        {withId && !problems.get('can')?.length ? (
+          <p class="help warn" data-reads-external-both>
+            {READS_EXTERNAL_BOTH_NOTE}
+          </p>
+        ) : null}
         {withId ? null : <p class="help">{PERMISSION_NOTE}</p>}
         <Problems list={problems.get('can')} />
       </fieldset>
@@ -667,7 +678,7 @@ const CAPABILITY_LABEL: Record<TrialCapability, string> = {
   task_list: '列出任务',
   kb_search: '检索知识',
   kb_get: '读取知识',
-  task_create: '建任务',
+  task_create: PRINCIPAL_CAPABILITY_TEXT.task_create,
   other_workspaces: '看不到别的项目',
 }
 const CAPABILITY_STATE: Record<ShowRoleTrialData['capabilities'][number]['state'], string> = {
@@ -1400,20 +1411,19 @@ const AutomationSection: FC<{ id: string; automation: AutomationModel }> = ({ id
     <h2>自动化</h2>
     {automation.rules.length === 0 ? (
       <p class="empty-note">
-        还没有自动化规则。网页上不能改规则，要加请在终端运行{' '}
+        还没有自动化规则。网页上只能查看，要添加请在终端运行{' '}
         <code>raindown role edit {id} --automation-file 规则文件</code>。
       </p>
     ) : (
       <>
         <p class="help">
-          每条规则写成三句话：什么时候、满足什么、做什么。固定的限制：{automation.limits}
-          。网页上只能看，要改请在终端用 <code>raindown role edit {id} --automation-file</code>。
+          网页上只能看，要改请在终端运行 <code>raindown role edit {id} --automation-file</code>。
         </p>
         <ol class="rules">
-          {automation.rules.map((r, i) => (
+          {automation.rules.map((r) => (
             <li data-rule={r.id}>
               <h3>
-                第 {i + 1} 条规则 <code>{r.id}</code>
+                规则 <code>{r.id}</code>
               </h3>
               <dl>
                 <dt>什么时候</dt>
@@ -1422,10 +1432,10 @@ const AutomationSection: FC<{ id: string; automation: AutomationModel }> = ({ id
                 <dd>{r.if_text}</dd>
                 <dt>做什么</dt>
                 <dd>{r.then_text}</dd>
-                <dt>每天最多</dt>
-                <dd>{r.per_day} 张</dd>
-                <dt>今天开了</dt>
-                <dd data-rule-today={String(r.today)}>{r.today} 张</dd>
+                <dt>今天已开</dt>
+                <dd data-rule-today={String(r.today)}>
+                  {r.today} / {r.per_day} 张
+                </dd>
               </dl>
               {r.today_notes.length > 0 ? (
                 <ul class="rule-notes" data-rule-today-notes>
@@ -1436,7 +1446,7 @@ const AutomationSection: FC<{ id: string; automation: AutomationModel }> = ({ id
               ) : null}
               {r.problems.length > 0 ? (
                 <div class="page-error" role="alert" data-rule-problems>
-                  <p>这条规则现在配置有问题，到时候不会开任务：</p>
+                  <p>这条规则的配置有问题，满足条件也不会开任务。请按下面改好：</p>
                   <ul>
                     {r.problems.map((p) => (
                       <li>
@@ -1449,6 +1459,9 @@ const AutomationSection: FC<{ id: string; automation: AutomationModel }> = ({ id
             </li>
           ))}
         </ol>
+        <p class="help" data-rule-limits>
+          {automation.limits}
+        </p>
       </>
     )}
   </section>

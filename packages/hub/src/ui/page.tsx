@@ -132,6 +132,11 @@ const Meta: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
     <div class="meta">
       {item.workspace ? <span class="ws">{item.workspace}</span> : null}
       <span class="tag">{tag}</span>
+      {entry.external && item.source === 'suggestion' ? (
+        <span class="tag external" data-external="true">
+          含外部内容
+        </span>
+      ) : null}
       <span class="sid" title={item.id}>
         #{item.short_id}
       </span>
@@ -281,7 +286,7 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
             href={`/ui/suggestions/${encodeURIComponent(item.source_ref)}`}
             data-suggestion-link="button"
           >
-            去建议页看全文再批
+            去查看并决定
           </a>
         ) : null}
         {actions.map((a) => (
@@ -290,7 +295,8 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
             class={`btn ${ACTION_TONE[a]}${a === 'dismiss' ? ' push' : ''}`}
             data-act={a}
           >
-            {ACTION_LABEL[a]}
+            {/* 建议条目：只收起这条提醒，不驳回建议，看板上的待批建议还在 */}
+            {a === 'dismiss' && item.source === 'suggestion' ? '收起提醒' : ACTION_LABEL[a]}
           </button>
         ))}
       </div>
