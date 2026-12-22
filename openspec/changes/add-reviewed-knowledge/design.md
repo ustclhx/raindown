@@ -242,7 +242,7 @@ kb_diff: { id, tier, path, workspace, base, after_digest, skill_root: <技能根
 | `norm_too_long` 规范超长 | 某个"项目 × 约定"组合合计超过 3072 字节（手改绕过了写入检查） | 组合合计 3071 字节 | 新出现时 |
 | `broken_link` 断链 | `[[internal/nope]]`；`enforced_by: {checker: nope}`；`deliverables: [nope]` | 代码块里的 `[[x]]`；指向存在的 `raw/` 文件 | 新出现时 |
 | `no_source` 没出处 | 手改出来的 `resource`，出处只有外部调研 | `sources: ["用户确认（2026-12-01）"]` | 新出现时 |
-| `stale` 过期 | `verified_on` 为空的 `resource` | 30 天前核实的 | 新出现时 |
+| `stale` 过期（只看项目说明、计划、资源） | `verified_on` 为空或早于过期天数的 `resource` | 30 天前核实的；决策与笔记 | 新出现时 |
 | `orphan` 孤页 | 一条没有任何可信条目链接它的 `plan` | `type: project`（入口）；规范、技能；被一条笔记链接的资源 | **不提醒** |
 | `research_expired` | 过了 `expires_on` 的外部调研 | 没过期的 | **不提醒** |
 

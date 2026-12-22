@@ -99,7 +99,7 @@
 
 ## 3. 巡检纯函数（易，现在开，从 1A 的分支开）
 
-- [ ] 3.1 `core/src/kb/patrol.ts`：`patrolBrain(snapshot, registry)`（design D12）：输入是文件快照（工作区与提交分开构造，带可执行位）、`raw/` 存在的路径集合、登记表与当前日期；八类判定、每个条目只报最优先的一类（`invalid` > `legacy` > `norm_too_long` > `broken_link` > `no_source` > `stale` > `orphan` > `research_expired`）、`key`、按 `(kind, id, target)` 稳定排序。外部调研只读头部的 `expires_on`。先分类旧路径；仅出处语义不满足单列 no_source；组合按首个放不下的规范与组合名归因，见 D12。验证：`knowledge-patrol`"五类问题都能发现""合法的不误报""格式错误单独报"——每类一个**只触发这一类**的最小样例（`norm_too_long` 用两条正文各 1500 字节的合法全局规范凑成组合超 3072，不用单条超长；`no_source` 用格式合法、出处全是外部调研的资源；`orphan` 的对照有入口链接）、每类一个合法对照（含 `invalid`）；同一问题两次运行 `key` 相同；输入顺序打乱结果不变；读取替身断言没有读外部调研正文。
+- [x] 3.1 `core/src/kb/patrol.ts`：`patrolBrain(snapshot, registry)`（design D12）：输入是文件快照（工作区与提交分开构造，带可执行位）、`raw/` 存在的路径集合、登记表与当前日期；八类判定、每个条目只报最优先的一类（`invalid` > `legacy` > `norm_too_long` > `broken_link` > `no_source` > `stale` > `orphan` > `research_expired`）、`key`、按 `(kind, id, target)` 稳定排序。外部调研只读头部的 `expires_on`。先分类旧路径；仅出处语义不满足单列 no_source；组合按首个放不下的规范与组合名归因，见 D12。验证：`knowledge-patrol`"五类问题都能发现""合法的不误报""格式错误单独报"——每类一个**只触发这一类**的最小样例（`norm_too_long` 用两条正文各 1500 字节的合法全局规范凑成组合超 3072，不用单条超长；`no_source` 用格式合法、出处全是外部调研的资源；`orphan` 的对照有入口链接）、每类一个合法对照（含 `invalid`）；同一问题两次运行 `key` 相同；输入顺序打乱结果不变；读取替身断言没有读外部调研正文。
 
 **完成标准**：只新增 `patrol.ts` 与测试；不改命令行（1B 接）。
 
