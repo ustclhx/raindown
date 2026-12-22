@@ -778,6 +778,22 @@ describe('bot 接入：不开模型的端到端', () => {
     const h = await startClockHub(copy)
     try {
       const id = ids.snapshot as string
+      // 启动后自己写的两批（备份、补算日报）与放回抢先后，会让两次的事件编号错开：都写完再放回。
+      await waitFor('启动后的备份与日报写完', async () => {
+        const db = await openDatabase(raindownPaths(copy).ledgerDb)
+        try {
+          const types = (
+            db
+              .prepare(
+                "SELECT type FROM events WHERE seq > (SELECT MAX(seq) FROM events WHERE type = 'hub.started')",
+              )
+              .all() as Json[]
+          ).map((e) => e.type)
+          return (types.includes('hub.backup_done') && types.includes('report.daily')) || undefined
+        } finally {
+          db.close()
+        }
+      })
       const shown = await taskOf(id)
       const submitted = (shown.events as Json[]).filter((e) => e.type === 'task.submitted').at(-1)
       expect([
