@@ -29,6 +29,7 @@ import {
 } from '@raindown/core'
 import { Hono } from 'hono'
 import { type Automation, createAutomation } from '../automation/index.ts'
+import { createReviewTrigger, type ReviewTrigger } from '../automation/review.ts'
 import { createBriefRoutes, wakeBinding } from '../briefs/index.ts'
 import { buildStatusSnapshot } from '../channels/telegram/commands.ts'
 import { createTelegramLinks, type TelegramLinks } from '../channels/telegram/link.ts'
@@ -145,6 +146,14 @@ export interface RunHubOptions
     /** 拿到中枢里的探测与取证服务（测试等它们清空）。 */
     onReady?: (s: { probes: ProbeService; evidence: EvidenceService }) => void
   }
+  /**
+   * 交付后自动审查的注入点（测试用，add-observations-and-triage 第 7 节）：控制延后的审查判定（摆出"判定还没
+   * 执行就停机""两个回调倒序"），拿到触发器等它清空。生产不传。
+   */
+  review?: {
+    defer?: (fn: () => void) => void
+    onReady?: (s: { trigger: ReviewTrigger }) => void
+  }
   /** 收件箱的注入点（测试用）。 */
   inbox?: {
     /** 是否监听 config/inbox.yaml 与提案目录，默认 true。 */
@@ -208,6 +217,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   let configSync: ConfigSync | undefined
   /** 自动化规则（add-observations-and-triage 第 4 节）：接口挂载时建好，收数据口、探测与定时共用。 */
   let automation: Automation | undefined
+  /** 交付后自动审查的触发（D15）：账本打开后订阅结果单，判定延后执行；停止时取消，排上的不再执行。 */
+  let review: ReviewTrigger | undefined
   /** 换手或到期后旧领取被拒的计数（D11）：交付服务记、任务详情读，只在内存里。 */
   const rejections = createRejectionLog()
   const startedAt = clock.now()
@@ -363,6 +374,15 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       })
       evidence.start()
       options.probe?.onReady?.({ probes, evidence })
+      // 交付后自动审查：结果单入账后延后判定（自动化在接口挂载时建好，之前入账的结果单不会有）。
+      review = createReviewTrigger({
+        ledger,
+        automation: () => automation ?? null,
+        logger,
+        ...(options.review?.defer ? { defer: options.review.defer } : {}),
+      })
+      review.start()
+      options.review?.onReady?.({ trigger: review })
       return ledger
     },
     routes: (_ledger, { tokens }) => {
@@ -691,6 +711,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       // 探测与取证：停订阅、取消在途请求（被取消的那次不写结果，D6、D22）。
       evidence?.stop()
       probes?.stop()
+      // 审查：停订阅，排上了还没执行的判定不再执行（不补扫）。
+      review?.stop()
       await stoppingWake
       await policiesService?.stop()
       await existingPr?.stop()

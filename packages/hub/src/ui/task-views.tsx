@@ -581,8 +581,41 @@ export interface TaskPageModel {
   evidence: EvidenceModel | null
   /** 签收时确认过的取证：结果单编号 → "没通过（已确认）· 第 1 次"这样的说法。 */
   evidence_acks: ReadonlyMap<string, string>
+  /**
+   * 这张任务的结果单被自动审查的情况（add-observations-and-triage D15），按结果单列出；不参与审查的任务为 null。
+   */
+  reviews: ReviewSection[] | null
+  /** 这张任务本身是自动化开的审查任务时：审的是哪张任务的哪一份结果单、怎么结束的；其余为 null。 */
+  review_task: ReviewTaskInfo | null
   error?: PageError | null
   now: number
+}
+
+/** 一份结果单的一条审查记录（D15）：没开、已开待交、受限没开、被取代、失败、已完成。 */
+export type ReviewLine =
+  | { kind: 'waiting'; actor: string | null; task: string }
+  | { kind: 'failed' | 'superseded' | 'cancelled'; task: string }
+  | {
+      kind: 'done'
+      task: string
+      /** 审查任务交的结果单（交了就结束的那一份）与它的约定副本，原样按字段显示，不按字段名做任何判断。 */
+      opinion: { sub: SubmissionView; spec: DeliverableSpec } | null
+      external: boolean
+    }
+  | { kind: 'limit'; role: string; rule: string }
+  | { kind: 'misconfigured'; role: string; rule: string; reason: string }
+
+export interface ReviewSection {
+  submission_id: string
+  /** 第几份结果单（从 1 数）。 */
+  nth: number
+  lines: ReviewLine[]
+}
+
+export interface ReviewTaskInfo {
+  task: string
+  submission_id: string
+  closed: 'review_submitted' | 'superseded' | null
 }
 
 /** 约定副本里由必填检查要求的字段名。 */
@@ -1185,6 +1218,13 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
             data-form="accept"
           >
             <input type="hidden" name="_submission" value={model.pending} />
+            {model.reviews
+              ?.find((r) => r.submission_id === model.pending)
+              ?.lines.some((l) => l.kind === 'waiting') ? (
+              <p class="review-note" data-review-pending>
+                审查还没交，你可以现在签收
+              </p>
+            ) : null}
             <label for="f-note">签收备注（可不填，最多 {DECISION_TEXT_MAX} 字）</label>
             <textarea
               id="f-note"
@@ -1497,6 +1537,132 @@ const Claims: FC<{ model: TaskPageModel }> = ({ model }) => (
   </section>
 )
 
+const ReviewOpinion: FC<{
+  opinion: { sub: SubmissionView; spec: DeliverableSpec }
+  external: boolean
+}> = ({ opinion, external: isExternal }) => {
+  const labels = new Map(opinion.spec.fields.map((f) => [f.name, f.label]))
+  return (
+    <>
+      {external(
+        isExternal,
+        <dl class="fields">
+          <dt>结论</dt>
+          <dd>{opinion.sub.summary}</dd>
+          {opinion.sub.fields.map((f) => (
+            <>
+              <dt>{labels.get(f.name) ?? f.name}</dt>
+              <dd>
+                <FieldValue field={f} />
+              </dd>
+            </>
+          ))}
+        </dl>,
+      )}
+    </>
+  )
+}
+
+const ReviewLineView: FC<{ line: ReviewLine; nth: number; names: RoleNames }> = ({
+  line,
+  nth,
+  names,
+}) => {
+  const who = 'role' in line ? personLabel(`role:${line.role}`, names) : null
+  const link =
+    'task' in line ? (
+      <a href={taskHref(line.task)}>
+        <code>{line.task}</code>
+      </a>
+    ) : null
+  switch (line.kind) {
+    case 'waiting':
+      return (
+        <li data-review="waiting">
+          已开审查任务 {link}
+          {line.actor ? <>，由 {personLabel(line.actor, names)} 来审</> : null}。审查还没交。
+        </li>
+      )
+    case 'done':
+      return (
+        <li data-review="done">
+          <p>
+            审查已完成（审查任务 {link}）。审查意见：
+            {line.opinion ? (
+              <>由 {personLabel(line.opinion.sub.submitted_by, names)} 给出，</>
+            ) : null}
+            不是签收。
+          </p>
+          {line.opinion ? <ReviewOpinion opinion={line.opinion} external={line.external} /> : null}
+        </li>
+      )
+    case 'failed':
+      return <li data-review="failed">审查任务 {link} 失败了，没有给出意见。</li>
+    case 'superseded':
+      return (
+        <li data-review="superseded">
+          审查任务 {link} 已被新的结果单取代，自动结束，没有给出意见。
+        </li>
+      )
+    case 'cancelled':
+      return <li data-review="cancelled">审查任务 {link} 已取消，没有给出意见。</li>
+    case 'limit':
+      return (
+        <li data-review="limit">
+          {nth > 1 ? '这次重交' : '这份结果单'}没有开审查：今天的审查额度用完了（{who} 的规则{' '}
+          {line.rule}）。
+        </li>
+      )
+    case 'misconfigured':
+      return (
+        <li data-review="misconfigured">
+          没有开审查：{who} 的规则 {line.rule} 配置有问题（{line.reason}）。
+        </li>
+      )
+  }
+}
+
+/** 被审查的任务的"审查"一节（D15）：按结果单列出审查记录；审查意见只供参考，不是签收。 */
+const Reviews: FC<{ model: TaskPageModel }> = ({ model }) =>
+  model.reviews ? (
+    <section class="reviews" data-section="reviews">
+      <h2>审查</h2>
+      <p class="review-note">审查意见只供参考，不是签收。</p>
+      {model.reviews.map((r) => (
+        <article data-review-submission={r.submission_id}>
+          <h3>第 {r.nth} 份结果单</h3>
+          {r.lines.length === 0 ? (
+            <p class="empty-note" data-review="none">
+              这份结果单没有审查记录
+            </p>
+          ) : (
+            <ul>
+              {r.lines.map((line) => (
+                <ReviewLineView line={line} nth={r.nth} names={model.names} />
+              ))}
+            </ul>
+          )}
+        </article>
+      ))}
+    </section>
+  ) : null
+
+/** 审查任务自己的说明（D15）：审的是哪一份结果单；交了就由 Raindown 结束，不需要签收。 */
+const ReviewTaskNotice: FC<{ info: ReviewTaskInfo }> = ({ info }) => (
+  <p class="page-notice" role="status" data-review-task={info.closed ?? 'open'}>
+    {info.closed === 'review_submitted'
+      ? '审查已交，由 Raindown 自动结束，不需要你签收。'
+      : info.closed === 'superseded'
+        ? '被审的任务交了新的结果单，这张审查任务已被取代、自动结束。'
+        : '这是一张审查任务：交了结果单就由 Raindown 自动结束，不需要你签收。'}{' '}
+    审查对象：任务{' '}
+    <a href={taskHref(info.task)}>
+      <code>{info.task}</code>
+    </a>{' '}
+    的结果单 <code>{info.submission_id}</code>。审查意见只供参考，不是对原任务的签收。
+  </p>
+)
+
 const Submissions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor }) => {
   const spec = model.task.deliverable?.spec
   const last = model.submissions.length - 1
@@ -1570,6 +1736,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
               现在的持有人已不能继续，请接管或改派
             </p>
           ) : null}
+          {model.review_task ? <ReviewTaskNotice info={model.review_task} /> : null}
           {model.role_created ? (
             <p class="page-notice" role="status" data-role-created={model.role_created}>
               这张任务是{personLabel(`role:${model.role_created}`, model.names)}
@@ -1580,6 +1747,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
             reviewFirst ? (
               <>
                 <Submissions model={model} anchor />
+                <Reviews model={model} />
                 <Actions model={model} anchor={false} />
                 <Deliverable task={task} />
                 <Claims model={model} />
@@ -1590,6 +1758,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
                 <Deliverable task={task} />
                 <Claims model={model} />
                 <Submissions model={model} anchor={false} />
+                <Reviews model={model} />
               </>
             )
           ) : (

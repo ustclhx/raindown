@@ -15,8 +15,10 @@ import { openLedger, type RunningHub, runHub } from '../src/index.ts'
 import { portReleased, startTarget } from './probe-target.ts'
 import {
   cleanRoots,
+  commitPrincipals,
   roleHome,
   roleRecord,
+  roleSecret,
   writeCredentialFile,
   writePrincipal,
   writeRegistry,
@@ -27,7 +29,11 @@ import {
  *
  * 数据段（第 4 节已反转）：带规则（连续失败 1 次 → 分诊）的角色有有效凭据、数据源在，经真实的
  * `POST /v1/data/:source` 或计划探测写一条 fail，恰好开出一张任务、一条 `observation.crossed{ opened }`，
- * 没有别的自动化事件。审查段在第 7 节反转。
+ * 没有别的自动化事件。
+ *
+ * 审查段（第 7 节已反转）：有 `when: delivered` 规则的角色存在时，一份 `general` 结果单经真实接口交上来，恰好开出
+ * 一张审查任务、一条 `automation.fired{ trigger: delivered, outcome: opened }`；审查任务交了合格结果单，回执成功、
+ * 检查已入账，并在同一批里有 `task.auto_closed{ review_submitted }`。
  */
 
 const roots: string[] = []
@@ -227,4 +233,99 @@ test('探测段（第 3 节）：计划探测写下一条 fail，恰好开一张
     await target.close()
     expect(await portReleased(target.port)).toBe(true)
   }
+})
+
+test('审查段（第 7 节）：交一份 general 结果单恰好开一张审查任务；审查任务交了合格结果单在同一批里自动结束', async () => {
+  const home = await roleHome(roots)
+  writePrincipal(home, 'aa', { name: '干活', kind: 'automated' })
+  writePrincipal(home, 'reviewer', {
+    name: '审查',
+    kind: 'automated',
+    automation: [
+      {
+        id: 'audit',
+        when: { on: 'delivered' },
+        if: { check: 'deliverable_is', names: ['general'] },
+        // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
+        then: { open: 'review', goal: '看一下 {task}' },
+      },
+    ],
+  })
+  commitPrincipals(home)
+  writeRegistry(home, [roleRecord(1, 'aa', 'automated'), roleRecord(2, 'reviewer', 'automated')])
+  writeCredentialFile(home, 1)
+  writeCredentialFile(home, 2)
+  const started = await runHub({
+    home,
+    port: 0,
+    logger: { info() {}, warn() {} },
+    secrets: { watch: false },
+    inbox: { watch: false },
+  })
+  if (!started.ok) throw new Error(started.error.message)
+  hub = started.data
+  const userToken = (await Bun.file(raindownPaths(home).hubToken).text()).trim()
+  const call = async (path: string, token: string, body: unknown) => {
+    const res = await fetch(`${hub?.url}${path}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    // biome-ignore lint/suspicious/noExplicitAny: 测试里读任意 JSON
+    return { status: res.status, body: (await res.json()) as any }
+  }
+  const created = await call('/v1/delivery-tasks', userToken, {
+    goal: '整理周报',
+    workspace: 'ws/demo',
+  })
+  const t = created.body.data.task.id as string
+  const claimed = await call(`/v1/tasks/${t}/claim`, roleSecret(1), {})
+  const sent = await call(`/v1/tasks/${t}/report`, roleSecret(1), {
+    claim_id: claimed.body.data.claim.claim_id,
+    status: 'ready',
+    summary: '整理好了',
+    fields: { output: '见第三节' },
+  })
+  expect(sent.status).toBe(200)
+  // 审查判定在提交之后延后执行：等账本里出现开单。
+  const ledgerEvents = async () => {
+    const ledger = await openLedger(raindownPaths(home).ledgerDb)
+    try {
+      return ledger.eventsAfter(0, {}, 10_000)
+    } finally {
+      ledger.close()
+    }
+  }
+  let events = await ledgerEvents()
+  for (let i = 0; i < 100 && !events.some((e) => e.type === 'automation.fired'); i++) {
+    await Bun.sleep(20)
+    events = await ledgerEvents()
+  }
+  const reviews = events.filter(
+    (e) => e.type === 'task.created' && (e.payload as { review_of?: unknown }).review_of,
+  )
+  expect(reviews.length).toBe(1)
+  expect(
+    events
+      .filter((e) => e.type === 'automation.fired')
+      .map((e) => {
+        const p = e.payload as { trigger: string; outcome: string }
+        return `${p.trigger}:${p.outcome}`
+      }),
+  ).toEqual(['delivered:opened'])
+  // 审查任务交合格结果单：回执成功、检查已入账，同一批里自动结束。
+  const r = reviews[0]?.task_id as string
+  const rc = await call(`/v1/tasks/${r}/claim`, roleSecret(2), {})
+  const rs = await call(`/v1/tasks/${r}/report`, roleSecret(2), {
+    claim_id: rc.body.data.claim.claim_id,
+    status: 'ready',
+    summary: '看过了',
+    fields: { conclusion: '没发现问题', comments: '看了第三节' },
+  })
+  expect(rs.status).toBe(200)
+  await hub.stop()
+  hub = null
+  const tail = (await ledgerEvents()).filter((e) => e.task_id === r).slice(-3)
+  expect(tail.map((e) => e.type)).toEqual(['task.submitted', 'task.checked', 'task.auto_closed'])
+  expect((tail[2]?.payload as { reason?: string } | undefined)?.reason).toBe('review_submitted')
 })

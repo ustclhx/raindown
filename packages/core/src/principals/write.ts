@@ -68,7 +68,7 @@ export interface PrincipalInput {
   wake?: WakeConfig | null | undefined
   /**
    * 自动化规则（add-observations-and-triage D9）：整组替换；空数组清除。`undefined` 保持文件里原有的规则。
-   * 写入时逐条核对引用的数据源、项目和交付约定；交了结果单时开审查的规则（`on: delivered`）第 7 节才接受。
+   * 写入时逐条核对引用的数据源、项目和交付约定。
    */
   automation?: unknown[] | undefined
 }
@@ -159,10 +159,6 @@ function renderChecked(id: string, principal: Principal): Result<string> {
   ])
 }
 
-/** 交了结果单时开审查的规则第 7 节才开放（D21）：官方入口先拒绝，手写的文件照常读取。 */
-const REVIEW_RULE_NOT_OPEN =
-  '交了结果单时开审查的规则（on: delivered）还没开放，现在只能写数据规则和定时规则'
-
 /**
  * 校验要写出的内容：标识 → 格式 → 项目存在 → 类别依据。通过时返回要写出的角色。
  * `base` 是修改时现有文件的内容（可能本身不合法），新建时为空。
@@ -236,14 +232,8 @@ async function prepare(
       workspaces: missing,
     })
   }
-  // 自动化规则（D9）：官方入口只接受已经开放的组合，再逐条核对引用的数据源、项目与交付约定。
+  // 自动化规则（D9）：逐条核对引用的数据源、项目与交付约定（审查规则的约定不能带中枢取证）。
   const rules = parsed.data.automation ?? []
-  if (input.automation !== undefined) {
-    const review = rules.findIndex((r) => r.when.on === 'delivered')
-    if (review >= 0) {
-      return invalid(id, [{ path: `automation.${review}.when.on`, message: REVIEW_RULE_NOT_OPEN }])
-    }
-  }
   const ruleProblems = rulesConfigProblems(home, { id, ...parsed.data }, rules, refs).map(
     ({ path, message }) => ({ path, message }),
   )

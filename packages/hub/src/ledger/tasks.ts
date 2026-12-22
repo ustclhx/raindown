@@ -663,6 +663,20 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           { from: current.status, type: 'task.requeued' },
         )
       }
+      // 审查任务只审一份结果单（add-observations-and-triage D15）：原任务已经有了更新的结果单，
+      // 失败的旧审查不能再试——新的那份由提交后的判定另开审查。
+      const review = ledger.reviewOf(task.id)
+      if (
+        review !== null &&
+        ledger.taskSubmissions(review.task).at(-1)?.submission_id !== review.submission_id
+      ) {
+        return fail(
+          'failure',
+          'invalid_transition',
+          `这张审查任务审的是任务 ${review.task} 的旧结果单，那张任务已经交了新的一份，旧审查不能再试`,
+          { from: current.status, type: 'task.requeued' },
+        )
+      }
       // 自动化开的任务（add-observations-and-triage D10）：同一分组已有没结束的任务时不重试，
       // 在写事务里核对，与中枢开单同一把锁，避免同一个故障同时有两张进行中的任务。
       const group = ledger.taskObservation(task.id)?.automation_group ?? null

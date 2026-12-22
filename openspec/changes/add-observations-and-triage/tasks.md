@@ -171,12 +171,12 @@
 
 ## 7. 交付后自动审查（难）
 
-- [ ] 7.1 角色文件接受 `on: delivered`（审查规则的生产入口在本节开）；订阅 `task.submitted`（延后执行，`run.ts` 里组装与退出时取消）；触发条件（D15）；每次判定写 `automation.fired{ trigger: delivered }`；不补扫。验证：`post-delivery-review`"角色交了结果单""本人交的、规则主人交的""停机时没来得及审"有测试。
-- [ ] 7.2 一份结果单一张：新结果单入账的同一事务里，原任务所有没结束的旧审查 `task.auto_closed{ reason: superseded }` → `cancelled`（连同领取、提醒、待叫醒，与规则在不在、谁交的无关）；新审查由订阅触发、建单前核结果单仍是最新；失败的旧审查不能重试（`invalid_transition`）；旧持有人再交 409 `claim_inactive`；到上限不新开，原任务页写明。验证：`post-delivery-review`"退回后重交""规则删了也会取代""失败的旧审查不能再试"有测试，含到上限的一组；反例：暂停订阅并在原提交事务返回时直接读旧审查、领取、提醒和待叫醒，漏取代任一项即失败；再验两个提交回调倒序时只开最新审查。
-- [ ] 7.3 P9：审查持有人不能是被审结果单的交单人，领取及之后每次动作都核。验证：`post-delivery-review`"交单人来审自己"有测试。
-- [ ] 7.4 交了就结束：同一写批次 `task.submitted` → `task.checked` → `task.auto_closed{ review_submitted }`；领取与结果单 `auto_closed`；同一份重交返回原回执；关闭提醒；其他结局照现有规则。验证：`post-delivery-review`"交了就结束""审查任务提问""分诊任务不自动结束"、`delivery-tasks`"审查任务不停在等你验收""审查自动结束后网络重交"、`role-onboarding` 原场景有测试；只是约定名叫 `review` 的普通任务不自动结束。
-- [ ] 7.5 审查不改变原任务：等订阅完成后比较原任务事件序列与实际批准记录（`merge_request.approved` 等）前后逐条相同；代码里没有"读审查结论再做动作"的路径（守卫：审查约定字段名在 `hub/src` 只出现在显示代码）。验证：`post-delivery-review`"审查说可以""不等审查就签收""审查任务不会再触发审查"（用第二名独立审查者 r2 匹配 `review`，避免"不响应自己"掩盖二跳）、"原任务带外部内容"有测试；正向对照：签收原任务后出现 `task.accepted`。
-- [ ] 7.6 反转 `automation-not-enabled.test.ts` 的审查段。
+- [x] 7.1 角色文件接受 `on: delivered`（审查规则的生产入口在本节开）；订阅 `task.submitted`（延后执行，`run.ts` 里组装与退出时取消）；触发条件（D15）；每次判定写 `automation.fired{ trigger: delivered }`；不补扫。验证：`post-delivery-review`"角色交了结果单""本人交的、规则主人交的""停机时没来得及审"有测试。
+- [x] 7.2 一份结果单一张：新结果单入账的同一事务里，原任务所有没结束的旧审查 `task.auto_closed{ reason: superseded }` → `cancelled`（连同领取、提醒、待叫醒，与规则在不在、谁交的无关）；新审查由订阅触发、建单前核结果单仍是最新；失败的旧审查不能重试（`invalid_transition`）；旧持有人再交 409 `claim_inactive`；到上限不新开，原任务页写明。验证：`post-delivery-review`"退回后重交""规则删了也会取代""失败的旧审查不能再试"有测试，含到上限的一组；反例：暂停订阅并在原提交事务返回时直接读旧审查、领取、提醒和待叫醒，漏取代任一项即失败；再验两个提交回调倒序时只开最新审查。
+- [x] 7.3 P9：审查持有人不能是被审结果单的交单人，领取及之后每次动作都核。验证：`post-delivery-review`"交单人来审自己"有测试。
+- [x] 7.4 交了就结束：同一写批次 `task.submitted` → `task.checked` → `task.auto_closed{ review_submitted }`；领取与结果单 `auto_closed`；同一份重交返回原回执；关闭提醒；其他结局照现有规则。验证：`post-delivery-review`"交了就结束""审查任务提问""分诊任务不自动结束"、`delivery-tasks`"审查任务不停在等你验收""审查自动结束后网络重交"、`role-onboarding` 原场景有测试；只是约定名叫 `review` 的普通任务不自动结束。
+- [x] 7.5 审查不改变原任务：等订阅完成后比较原任务事件序列与实际批准记录（`merge_request.approved` 等）前后逐条相同；代码里没有"读审查结论再做动作"的路径（守卫：审查约定字段名在 `hub/src` 只出现在显示代码）。验证：`post-delivery-review`"审查说可以""不等审查就签收""审查任务不会再触发审查"（用第二名独立审查者 r2 匹配 `review`，避免"不响应自己"掩盖二跳）、"原任务带外部内容"有测试；正向对照：签收原任务后出现 `task.accepted`。
+- [x] 7.6 反转 `automation-not-enabled.test.ts` 的审查段。
 
 **完成标准**：`post-delivery-review` 全部场景有测试；"签收审查"之类说法搜一遍为零。
 

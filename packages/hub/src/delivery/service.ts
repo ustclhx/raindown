@@ -134,6 +134,8 @@ export type DeliveryLedger = Pick<
   | 'evidenceAttempts'
   | 'taskObservation'
   | 'reviewOf'
+  | 'openReviewTaskIds'
+  | 'listInboxItems'
 >
 
 /**
@@ -419,7 +421,9 @@ export function claimInactive(claimId: string, reason: ClaimEndReason | null): R
       ? '这张任务已经交给别人了，不再归你。请停手，不要再改动它的任何产出'
       : reason === 'expired'
         ? '领取已过截止时间，任务已交还使用者安排。请停手'
-        : `领取 ${claimId} 已经失效（${reason === 'failed' ? '任务失败' : reason === 'cancelled' ? '任务取消' : '领取已结束'}）；请用 task show 查看当前领取`
+        : reason === 'superseded'
+          ? '被审的任务又交了一份新的结果单，这张审查任务已被取代、自动结束。请停手，不用再交'
+          : `领取 ${claimId} 已经失效（${reason === 'failed' ? '任务失败' : reason === 'cancelled' ? '任务取消' : '领取已结束'}）；请用 task show 查看当前领取`
   return fail('failure', 'claim_inactive', message, { reason: reason ?? 'ended' })
 }
 
@@ -578,13 +582,13 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
    * 领取规则（D11，P4 → P3 → P2 → P9）：首次领取、重复领取、代交、提问、报卡住、报失败、交结果每次都核，
    * 被拒时不写账本。本人只受 P9 约束；其他身份在这之前已被身份检查挡住。
    */
-  const permitCheck = (caller: Caller, task: DeliveryTaskView): Result<null> => {
+  const permitCheck = (caller: Caller, target: PermitTask): Result<null> => {
     if (caller.kind === 'other') return ok(null)
     const code = permits(
       caller.kind === 'user'
         ? { kind: 'user' }
         : { kind: 'role', role: permitRoleOf(caller.principal) },
-      permitTaskOf(task),
+      target,
     )
     return code === null ? ok(null) : permitFailure(code)
   }
@@ -592,13 +596,13 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
   /** 带自由文字的上报的来源标记（D12）：写入者能读外部内容，或任务已带外部内容时带。 */
   const reportProvenance = (
     caller: Caller,
-    task: DeliveryTaskView,
+    task: { id: string; external: boolean },
     report: 'submitted' | 'question' | 'blocked' | 'failed',
   ): Provenance | undefined =>
     deriveProvenance({
       target: 'report',
       report,
-      task: { id: task.id, external: ledger.taskObservation(task.id)?.external != null },
+      task,
       writer:
         caller.kind === 'role'
           ? {
@@ -790,6 +794,62 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       return roleNotAuthorized(roleId, workspace)
     }
     return loaded
+  }
+
+  /**
+   * 审查的结束（add-observations-and-triage D15），与结果单、检查同一个写批次：
+   * - 这张是自动化开的审查任务（带 `automation.open = review` 与 `review_of`）：交了就结束，
+   *   紧跟检查写 `task.auto_closed{ review_submitted }`；名叫 review 的普通任务不算。
+   * - 这张是被审的原任务：它所有没结束的旧审查都以"被取代"结束，与有没有规则、谁交的无关；
+   *   没有旧审查时一条也不加。账本在同一事务里再核一遍，漏一张整批回滚。
+   */
+  function reviewCloseDrafts(
+    task: DeliveryTaskView,
+    submissionId: string,
+    isReview: boolean,
+  ): EventInput[] {
+    if (isReview) {
+      return [
+        {
+          task_id: task.id,
+          workspace: task.workspace,
+          type: 'task.auto_closed',
+          payload: { task: task.id, reason: 'review_submitted', submission_id: submissionId },
+        },
+      ]
+    }
+    const ids = ledger.openReviewTaskIds(task.id)
+    const closes = ids.map<EventInput>((review) => ({
+      task_id: review,
+      workspace: task.workspace,
+      type: 'task.auto_closed',
+      payload: {
+        task: review,
+        reason: 'superseded',
+        by_task: task.id,
+        by_submission: submissionId,
+      },
+    }))
+    // D15：已开的卡住、到期与待领提醒也要同批关闭。不能用 cause_seq 推进反应器的续跑位置，
+    // 它还可能没处理完更早的事件。反应器只会给仍然卡住或待领的任务新开提醒。
+    const reminders: EventInput[] = []
+    for (const id of ids) {
+      for (const item of ledger.listInboxItems({ task_id: id, state: 'open', limit: -1 })) {
+        if (item.source !== 'task' && item.source !== 'pick') continue
+        reminders.push({
+          type: 'inbox.item_closed',
+          task_id: id,
+          workspace: task.workspace,
+          payload: {
+            item_id: item.id,
+            reason: 'superseded',
+            cause_actor: 'hub',
+            note: '原任务交了新结果单，旧审查已结束。',
+          },
+        })
+      }
+    }
+    return [...closes, ...reminders]
   }
 
   /**
@@ -1063,7 +1123,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       if (!found.ok) return found
       const task = found.data
       // 领取规则（D11）：看得到之后、任何领取判断之前；重复领取同样要过。
-      const permitted = permitCheck(caller, task)
+      const permitted = permitCheck(caller, permitTaskOf(task))
       if (!permitted.ok) return permitted
       const active = ledger.activeClaim(id)
       if (caller.kind === 'role') {
@@ -1182,8 +1242,12 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           `领取 ${claim.claim_id} 不是用这份凭据领的；试单要用领取时的那份凭据交`,
         )
       }
-      // 结束了的领取（签收完成除外）在查找提交之前拒绝；换手、到期后还来写的记次数（D11）。
-      if (claim.state === 'ended' && claim.end_reason !== 'done') {
+      // 结束了的领取（签收完成与审查交了就结束除外）在查找提交之前拒绝；换手、到期后还来写的记次数（D11）。
+      if (
+        claim.state === 'ended' &&
+        claim.end_reason !== 'done' &&
+        claim.end_reason !== 'auto_closed'
+      ) {
         if (claim.end_reason === 'handed_off' || claim.end_reason === 'expired') {
           rejections.record(claim.claim_id, claim.end_reason, at)
         }
@@ -1191,7 +1255,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       }
       // 领取规则每次动作都核（D11）：领取之后加了动手能力、任务后来带上外部内容，都在这里挡住，不写账本。
       // 在解析上报之前：被拒的持有人得不到任何字段问题。
-      const permitted = permitCheck(caller, task)
+      const target = permitTaskOf(task)
+      const permitted = permitCheck(caller, target)
       if (!permitted.ok) return permitted
       // 有效但已到期：当场写到期，再返回 claim_inactive（D10）。
       if (task.status === 'running' && isClaimDue(claim, at)) {
@@ -1228,7 +1293,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         let draft: EventInput
         // 带自由文字的上报按写入者打来源标记（D12），由中枢算，请求里不能带。
         const mark = (kind: 'question' | 'blocked' | 'failed') => {
-          const provenance = reportProvenance(caller, task, kind)
+          const provenance = reportProvenance(caller, { id, external: target.external }, kind)
           return provenance === undefined ? {} : { provenance }
         }
         if (report.status === 'question') {
@@ -1327,7 +1392,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         caller.kind === 'role' && caller.credential.kind === 'human' && caller.credential.delegate
           ? USER_ACTOR
           : null
-      const provenance = reportProvenance(caller, task, 'submitted')
+      const provenance = reportProvenance(caller, { id, external: target.external }, 'submitted')
       const submitted: EventInput = {
         ...base,
         type: 'task.submitted',
@@ -1348,6 +1413,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         submitted,
         { ...base, type: 'task.checked', payload: { submission_id: submissionId, results } },
         ...trialFinishDrafts(task, submitted, at),
+        ...reviewCloseDrafts(task, submissionId, target.review_submitter != null),
       ]
       const written = ledger.appendMany(drafts, {
         actor,
@@ -1504,7 +1570,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           if (code !== null) return assigneeFailure(code, target.id)
         }
         if (input.mode === 'takeover') {
-          const permitted = permitCheck(opts.caller, task as DeliveryTaskView)
+          const permitted = permitCheck(opts.caller, permitTaskOf(task as DeliveryTaskView))
           if (!permitted.ok) return permitted
         }
         const stopClaim = ledger.handoffStopClaim(id)

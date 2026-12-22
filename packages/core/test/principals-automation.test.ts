@@ -175,7 +175,7 @@ describe('写入检查（D9）', () => {
     await rejected({ can: ['task_create'] }, '写了自动化规则的角色不能开"建任务"')
   })
 
-  test('交了结果单时开审查的规则（on: delivered）本节还不接受', async () => {
+  test('交了结果单时开审查的规则（on: delivered，第 7 节起接受）：写进、读回逐项相同；约定带中枢取证被拒', async () => {
     const review = {
       id: 'review',
       when: { on: 'delivered' },
@@ -183,7 +183,24 @@ describe('写入检查（D9）', () => {
       // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
       then: { open: 'review', goal: '看一下 {task}' },
     }
-    await rejected({ automation: [review] }, '还没开放', 'automation.0.when.on')
+    expect((await editPrincipal(home, 'tb', { automation: [review] }, noEvidence)).ok).toBe(true)
+    const loaded = await loadPrincipal(home, 'tb')
+    if (!loaded.ok) throw new Error(loaded.error.message)
+    expect(loaded.data.automation as unknown).toEqual([{ ...review, per_day: 3 }])
+    // 审查规则的约定不能带中枢取证（D9、D15）。
+    writeFileSync(
+      join(home, 'config', 'deliverables', 'probe-review.yaml'),
+      stringify({
+        title: '带取证的审查',
+        description: '测试',
+        fields: [{ name: 'output', label: '产出', type: 'text', max_length: 100 }],
+        checks: [{ checker: 'hub_probe', params: { source: 'demo-site' } }],
+        observation: null,
+      }),
+    )
+    // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
+    const probed = { ...review, then: { ...review.then, deliverable: 'probe-review' } }
+    await rejected({ automation: [probed] }, '中枢取证', 'automation.0.then.deliverable')
   })
 
   test('外部数据源的规则主人要能读外部内容；数据源不存在、不在角色的项目里', async () => {

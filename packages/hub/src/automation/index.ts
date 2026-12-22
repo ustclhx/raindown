@@ -34,6 +34,7 @@ import {
   subjectKey,
   TRIGGERING_WRITERS,
   triageGroup,
+  USER_ACTOR,
   type WindowSample,
   workspaceRefsSync,
 } from '@raindown/core'
@@ -89,6 +90,10 @@ export interface AutomationDeps {
     | 'automationDay'
     | 'getInboxItem'
     | 'listInboxItems'
+    | 'getTask'
+    | 'latestTaskEvent'
+    | 'taskSubmissions'
+    | 'taskObservation'
   >
   /** 首次签发固定下来的事实（`principals.evidence`）；还没签发过为 null。 */
   evidence(id: string): { kind: PrincipalKind; reads_external: boolean } | null
@@ -113,10 +118,27 @@ export interface Automation {
   fireSchedule(role: string, rule: string, planned: Date): Result<{ written: number }>
   /** 关掉日期已经过去的受阻条目（`auto:day-over` 的回调）；返回关了几条。 */
   closeDayOver(): number
+  /**
+   * 一份结果单入账之后的审查判定（`on: delivered`，D15）：由提交后的订阅延后调用，不补扫。
+   * `submissionExternal` 是这份结果单自己带不带来源标记。返回写了几条事件。
+   */
+  fireDelivered(
+    taskId: string,
+    submissionId: string,
+    submissionExternal: boolean,
+  ): Result<{ written: number }>
 }
 
 /** 受阻原因：额度用完、配置不当、翻转太多。 */
 type Blocked = 'limit_reached' | 'misconfigured' | 'observation_limit'
+
+/** 当天记过的原因 → 受阻条目里的原因（审查到了上限记 `skipped_limit`，条目里与"额度用完"同一句）。 */
+const blockedOf = (outcome: string): Blocked | null =>
+  outcome === 'skipped_limit'
+    ? 'limit_reached'
+    : outcome === 'limit_reached' || outcome === 'misconfigured' || outcome === 'observation_limit'
+      ? outcome
+      : null
 
 /** 本批里一条规则的当日计数（从账本读一次，之后在内存里累加）。 */
 interface DayCounts {
@@ -148,12 +170,12 @@ function blockedText(
     case 'limit_reached':
       return {
         title: '今天开的任务到上限了',
-        body: `${name}今天已经开了 ${o.opened} 张${OPEN_LABEL[o.rule.then.open]}任务，到了每天最多 ${o.rule.per_day} 张的上限，之后再出现的情况今天不再开任务，也不记成新的故障。明天零点起恢复。如果确实需要多开，可以调高这条规则的 per_day。`,
+        body: `${name}今天已经开了 ${o.opened} 张${OPEN_LABEL[o.rule.then.open]}任务，到了每天最多 ${o.rule.per_day} 张的上限，${o.rule.when.on === 'delivered' ? '今天后续的交付不再开审查任务。' : '之后再出现的情况今天不再开任务，也不记成新的故障。'}明天零点起恢复。如果确实需要多开，可以调高这条规则的 per_day。`,
       }
     case 'misconfigured':
       return {
         title: '配置有问题',
-        body: `${name}今天曾因配置有问题未开任务：${o.detail ? MISCONFIGURED_TEXT[o.detail] : '规则现在不能执行'}。${o.detail === 'no_credential' ? '请为角色签发有效凭据并交给它' : '请检查角色和相关设置，可运行 raindown doctor 排查配置'}，之后下一批数据或下一次到点会照常判定。`,
+        body: `${name}今天曾因配置有问题未开任务：${o.detail ? MISCONFIGURED_TEXT[o.detail] : '规则现在不能执行'}。${o.detail === 'no_credential' ? '请为角色签发有效凭据并交给它' : '请检查角色和相关设置，可运行 raindown doctor 排查配置'}，${o.rule.when.on === 'delivered' ? '下次有符合规则的结果单时会重新判断' : '之后下一批数据或下一次到点会照常判定'}。`,
       }
     case 'observation_limit':
       return {
@@ -257,7 +279,7 @@ export function createAutomation(d: AutomationDeps): Automation {
       const read = typeof id === 'string' ? readSourceSync(d.home, id, workspaces) : null
       const src = read?.state === 'ok' ? read.source : null
       if (!src?.probe || src.origin !== 'internal' || src.workspace !== workspace) {
-        return { ok: false, code: 'deliverable_has_hub_probe' }
+        return { ok: false, code: 'deliverable_probe_invalid' }
       }
       probeSnapshot = {
         id: src.id,
@@ -344,7 +366,10 @@ export function createAutomation(d: AutomationDeps): Automation {
   }
 
   /** 当天已经记过的受阻原因（含本批）；收件箱正文按它们合成。 */
-  const reasonsOf = (counts: DayCounts) => REASON_ORDER.filter((r) => counts.outcomes.has(r))
+  const reasonsOf = (counts: DayCounts) => {
+    const have = new Set([...counts.outcomes].map(blockedOf))
+    return REASON_ORDER.filter((r) => have.has(r))
+  }
 
   function judgeBatch(batch: JudgeBatch): { judged: boolean; note?: string } {
     if (!TRIGGERING_WRITERS.includes(batch.writer)) return { judged: false }
@@ -672,6 +697,133 @@ export function createAutomation(d: AutomationDeps): Automation {
     return ok({ written: written.data.length })
   }
 
+  /**
+   * 审查判定（D15）：逐条 `when: delivered` 规则看原任务与这份结果单——交付任务、不是试单、不是自动化开的、
+   * 不是规则主人建的；项目在主人范围；固定约定名在 `names` 里；交单的不是主人、也不是本人。匹配的每条规则
+   * 都写一条 `automation.fired{ trigger: delivered }`：开了（同批建单）、到了上限、或配置有问题。
+   * 全部判完一次写入；写事务里再核这份结果单仍是原任务最新的一份，不是就什么也不写（新的那份另有判定）。
+   */
+  function fireDelivered(
+    taskId: string,
+    submissionId: string,
+    submissionExternal: boolean,
+  ): Result<{ written: number }> {
+    const task = d.ledger.getTask(taskId)
+    if (task?.contract.kind !== 'delivery' || task.contract.trial) return ok({ written: 0 })
+    const created = d.ledger.latestTaskEvent(taskId, 'task.created')
+    if (created?.type !== 'task.created' || created.payload.automation !== undefined) {
+      return ok({ written: 0 })
+    }
+    const latest = () => d.ledger.taskSubmissions(taskId).at(-1)?.submission_id ?? null
+    const sub = d.ledger.taskSubmissions(taskId).find((s) => s.submission_id === submissionId)
+    if (!sub || latest() !== submissionId) return ok({ written: 0 })
+    // 本人交的不审（D15）。
+    if (sub.submitted_by === USER_ACTOR) return ok({ written: 0 })
+    const at = d.now()
+    const day = localDate(new Date(at))
+    const since = new Date(at - 3 * DAY_MS).toISOString()
+    const workspaces = workspaceRefsSync(d.home)
+    const deliverableName = task.deliverable?.name
+    const taskExternal = d.ledger.taskObservation(taskId)?.external != null
+    const opensExternal = taskExternal || submissionExternal
+    const target = { task: taskId, submission_id: submissionId }
+    const drafts: EventInput[] = []
+    const inbox = new Map<string, EventInput>()
+    for (const { entry, rule, index } of allRules(workspaces)) {
+      if (rule.when.on !== 'delivered' || rule.if.check !== 'deliverable_is') continue
+      const role = entry.id
+      const owner = `role:${role}`
+      // 不响应自己的产物：主人自己交的、自己建的都不审。
+      if (sub.submitted_by === owner || created.actor === owner) continue
+      if (deliverableName === undefined || !rule.if.names.includes(deliverableName)) continue
+      // 项目要在主人范围（角色文件坏了读不出范围时照样往下走，由"能不能执行"记配置有问题）。
+      if (entry.ok && !entry.principal.workspaces.includes(task.workspace)) continue
+      const r = d.ledger.automationDay(role, rule.id, day, since)
+      const counts: DayCounts = { ...r, outcomes: new Set(r.outcomes) }
+      const base = { role, rule: rule.id, day, trigger: 'delivered' as const, target }
+      let ready = readiness(entry, rule, index, workspaces)
+      // 原任务或这份结果单带外部内容：审查任务也带标记，主人必须能读外部内容（D15、P8）。
+      if (ready.ok && entry.ok && opensExternal && !entry.principal.reads_external) {
+        ready = { ok: false, code: 'external_reader_required' }
+      }
+      const block = (outcome: 'skipped_limit' | 'misconfigured', detail?: MisconfiguredCode) => {
+        counts.outcomes.add(outcome)
+        if (detail) counts.detail = detail
+        drafts.push({
+          type: 'automation.fired',
+          workspace: task.workspace,
+          payload: {
+            ...base,
+            outcome,
+            ...(outcome === 'misconfigured' && detail ? { detail_code: detail } : {}),
+          },
+        })
+        blockedInbox(drafts, inbox, {
+          role,
+          rule,
+          day,
+          workspace: task.workspace,
+          reasons: reasonsOf(counts),
+          opened: counts.opened,
+          ...(counts.detail ? { detail: counts.detail } : {}),
+        })
+      }
+      if (!ready.ok) {
+        block('misconfigured', ready.code)
+        continue
+      }
+      if (counts.opened >= rule.per_day) {
+        block('skipped_limit')
+        continue
+      }
+      const id = newTaskId(at)
+      drafts.push(
+        hubTaskCreated(id, {
+          workspace: task.workspace,
+          goal: expandGoal(rule.then.goal, { task: taskId }),
+          // 上下文指向原任务（D9），另一行写明审查的是哪一份结果单（一张审查只审一份）。
+          context: [`task:${taskId}`, `审查对象：任务 ${taskId} 的这份结果单 ${submissionId}`],
+          deliverable: ready.deliverable,
+          role,
+          rule: rule.id,
+          open: 'review',
+          cond: conditionDigest(rule),
+          review_of: target,
+          mark: {
+            target: 'review_task',
+            reviewed: {
+              task: taskId,
+              task_external: taskExternal,
+              submission_external: submissionExternal,
+            },
+          },
+          policyVersion: d.policyVersion(),
+          ...(ready.wakePlan ? { wakePlan: ready.wakePlan } : {}),
+        }),
+        {
+          type: 'automation.fired',
+          workspace: task.workspace,
+          payload: { ...base, outcome: 'opened', task: id },
+        },
+      )
+    }
+    if (drafts.length === 0) return ok({ written: 0 })
+    const written = d.ledger.appendMany(drafts, {
+      actor: 'hub',
+      at,
+      // 建单前再核：这份结果单仍是原任务最新的一份（期间重交了就不审旧的）。
+      check: () =>
+        latest() === submissionId
+          ? ok(null)
+          : fail('failure', 'stale_submission', '这份结果单已经不是最新的，不再开审查'),
+    })
+    if (!written.ok) {
+      if (written.error.code === 'stale_submission') return ok({ written: 0 })
+      return written
+    }
+    return ok({ written: written.data.length })
+  }
+
   function closeDayOver(): number {
     const today = localDate(new Date(d.now()))
     let closed = 0
@@ -748,5 +900,5 @@ export function createAutomation(d: AutomationDeps): Automation {
     },
   }
 
-  return { judge: safeJudge, rules, fireSchedule, closeDayOver }
+  return { judge: safeJudge, rules, fireSchedule, closeDayOver, fireDelivered }
 }

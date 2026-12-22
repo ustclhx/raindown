@@ -131,6 +131,8 @@ export interface WakeRoleSpec {
   /** 叫醒方式；不给就是自己来。 */
   wake?: Record<string, unknown>
   workspaces?: string[]
+  /** 能读外部内容（角色文件与签发记录一致地写上）。 */
+  reads_external?: boolean
 }
 
 export interface WakeHub {
@@ -170,11 +172,19 @@ export async function startWakeHub(
       workspaces: r.workspaces ?? [WS],
       can: r.can ?? [],
       ...(r.wake ? { wake: r.wake } : {}),
+      ...(r.reads_external ? { reads_external: true } : {}),
     })
   }
   commitPrincipals(home)
   writeRegistry(home, [
-    ...roles.map((r) => roleRecord(r.n, r.id, r.kind ?? 'automated')),
+    ...roles.map((r) =>
+      roleRecord(
+        r.n,
+        r.id,
+        r.kind ?? 'automated',
+        r.reads_external ? { reads_external: true } : {},
+      ),
+    ),
     ...(opts.extraRecords ?? []),
   ])
   for (const r of roles) writeCredentialFile(home, r.n)
