@@ -10,10 +10,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: 8.30.1
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+
+      - name: Install gitleaks
+        run: |
+          curl -sSfL --retry 5 --retry-delay 5 --retry-all-errors "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz -C /usr/local/bin gitleaks
+          gitleaks version
+
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
+      - run: bun run typecheck
+      - run: bun run schemas:check
+
+      # 仓库自身也不能带密钥。
+      - name: Scan repository for secrets
+        run: gitleaks git --no-banner --redact .
+
+  # 全部测试文件分成几份，各用一台机器同时跑；份数改了只改 shard 与 SHARDS。
+  test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
+      SHARDS: 4
       GITLEAKS_VERSION: 8.30.1
       SOPS_VERSION: 3.13.3
       AGE_VERSION: 1.3.2
@@ -58,11 +91,4 @@ jobs:
           zsh --version
 
       - run: bun install --frozen-lockfile
-      - run: bun run lint
-      - run: bun run typecheck
-      - run: bun run schemas:check
-      - run: bun test
-
-      # 仓库自身也不能带密钥。
-      - name: Scan repository for secrets
-        run: gitleaks git --no-banner --redact .
+      - run: bun test --shard=${{ matrix.shard }}/${{ env.SHARDS }}
