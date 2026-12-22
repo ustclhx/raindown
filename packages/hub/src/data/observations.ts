@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS samples (
   subject_key TEXT NOT NULL,
   received_at INTEGER NOT NULL,
   observed_at INTEGER NOT NULL,
+  observed_explicit INTEGER NOT NULL DEFAULT 0,
   expires_at  INTEGER NOT NULL,
   status      TEXT,
   value       REAL,
@@ -222,6 +223,13 @@ function init(db: Database, now: number): { libraryId: string; createdAt: number
   db.exec('PRAGMA secure_delete = ON')
   return db.transaction(() => {
     db.exec(DDL)
+    // 旧库的 samples 没有 observed_explicit：幂等补列。旧行无从得知当时请求里给没给，
+    // 只能以两个时刻不等推断为明确给过（成效统计的去重靠它，宁可少去重，不把一批省略时间的合成一条）。
+    const cols = db.prepare('PRAGMA table_info(samples)').all() as { name: string }[]
+    if (!cols.some((c) => c.name === 'observed_explicit')) {
+      db.exec('ALTER TABLE samples ADD COLUMN observed_explicit INTEGER NOT NULL DEFAULT 0')
+      db.exec('UPDATE samples SET observed_explicit = 1 WHERE observed_at <> received_at')
+    }
     const meta = db.prepare('SELECT library_id, created_at FROM meta LIMIT 1').get() as
       | { library_id: string; created_at: number }
       | undefined
@@ -311,8 +319,8 @@ export async function openObservations(
       const expires = received + source.retention_days * DAY_MS
       const insert = conn.prepare(
         `INSERT INTO samples (source, workspace, origin, subject, subject_key, received_at,
-           observed_at, expires_at, status, value, fields, text, writer, probe)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+           observed_at, observed_explicit, expires_at, status, value, fields, text, writer, probe)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
       )
       return conn.transaction(() => {
         // 覆盖起点：第一次写入取此刻；时钟往回拨过一分钟以上，推到原来见过的最大收到时间。
@@ -334,6 +342,7 @@ export async function openObservations(
             subjectKey(s.subject),
             received,
             s.observed_at ?? received,
+            s.observed_at === undefined ? 0 : 1,
             expires,
             s.status ?? null,
             s.value ?? null,
@@ -400,7 +409,7 @@ export async function openObservations(
     measureRows(id, from, to, at, field) {
       const rows = conn
         .prepare(
-          `SELECT id, received_at, observed_at, subject, status, value, fields, writer, probe FROM samples
+          `SELECT id, received_at, observed_at, observed_explicit, subject, status, value, fields, writer, probe FROM samples
            WHERE source = ? AND workspace = ? AND origin = ? AND expires_at > ?
              AND received_at >= ? AND received_at < ?
            ORDER BY received_at, id`,
@@ -409,6 +418,7 @@ export async function openObservations(
         id: number
         received_at: number
         observed_at: number
+        observed_explicit: number
         subject: string | null
         status: ProbeOutcome | null
         value: number | null
@@ -428,7 +438,7 @@ export async function openObservations(
         return {
           row: r.id,
           received_at: r.received_at,
-          observed_at: r.observed_at === r.received_at ? null : r.observed_at,
+          observed_at: r.observed_explicit === 1 ? r.observed_at : null,
           writer: r.writer,
           manual: probe?.manual === true,
           subject: r.subject,

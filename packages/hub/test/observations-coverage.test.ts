@@ -339,6 +339,110 @@ describe('读函数 measureRows', () => {
   })
 })
 
+describe('覆盖起点的补充场景', () => {
+  test('升级后先清除再写入：覆盖起点取清除那一刻，后面的写入不改它；同身份多条乱序删除取最大', async () => {
+    const path = tempDb()
+    const db = await openDatabase(path)
+    db.exec(`CREATE TABLE meta (library_id TEXT NOT NULL, created_at INTEGER NOT NULL);
+      INSERT INTO meta VALUES ('0123456789abcdef', ${D0});
+      CREATE TABLE samples (id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, workspace TEXT NOT NULL,
+        origin TEXT NOT NULL, subject TEXT, subject_key TEXT NOT NULL, received_at INTEGER NOT NULL,
+        observed_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, status TEXT, value REAL, fields TEXT,
+        text TEXT, writer TEXT NOT NULL, probe TEXT);`)
+    // 行号小的收到时间反而晚：删除时要取最大的收到时间，不是最后一行的。
+    for (const [at, exp] of [
+      [D0 + 5 * HOUR, D0 + 6 * HOUR],
+      [D0 + 1 * HOUR, D0 + 2 * HOUR],
+      [D0 + 3 * HOUR, D0 + 4 * HOUR],
+    ] as const) {
+      db.exec(`INSERT INTO samples (source, workspace, origin, subject_key, received_at, observed_at, expires_at, value, writer)
+        VALUES ('site', 'ws/demo', 'internal', '', ${at}, ${at}, ${exp}, 1, 'hub')`)
+    }
+    db.close()
+    const s = await open(path)
+    s.clock.t = D0 + 20 * HOUR
+    s.store.purge([SRC])
+    // 清除那一刻（20 小时）比被删行最晚的收到时间（5 小时）晚，取清除那一刻。
+    expect(read(s).covered_after).toBe(D0 + 20 * HOUR)
+    s.clock.t = D0 + 21 * HOUR
+    s.store.write(SRC, 'hub', [{ value: 1 }])
+    expect(read(s).covered_after).toBe(D0 + 20 * HOUR)
+    s.store.close()
+  })
+
+  test('到期未删行与被删行的最大收到时间在全库按身份取，不受读取范围限制', async () => {
+    const s = await open()
+    s.clock.t = D0
+    s.store.write(SRC, 'hub', [{ value: 1 }])
+    s.clock.t = D0 + 30 * MIN
+    s.store.write(SRC, 'hub', [{ value: 1 }])
+    s.clock.t = D0 + 10 * DAY
+    s.store.write(SRC, 'hub', [{ value: 1 }])
+    // 读取范围只含最新那条，前两条已到期未删：覆盖起点仍是第二条的时间。
+    const r = s.store.measureRows(ID, D0 + 9 * DAY, D0 + 11 * DAY, s.clock.t, 'value')
+    expect(r.rows).toHaveLength(1)
+    expect(r.covered_after).toBe(D0 + 30 * MIN)
+    // 物理删除后范围再窄也一样。
+    s.store.purge([SRC])
+    const r2 = s.store.measureRows(ID, D0 + 9 * DAY, D0 + 11 * DAY, s.clock.t, 'value')
+    expect(r2.covered_after).toBe(D0 + 30 * MIN)
+    s.store.close()
+  })
+})
+
+describe('observed_explicit：明确给了观测时间', () => {
+  test('按请求有没给记，不看两个时间是否相等；原有查询返回的时间戳不变', async () => {
+    const s = await open()
+    s.clock.t = D0 + HOUR
+    s.store.write(SRC, 'key', [
+      { value: 1, observed_at: D0 + HOUR }, // 明确给了，恰好等于收到时间
+      { value: 2 }, // 没给
+      { value: 3, observed_at: D0 },
+    ])
+    s.clock.t = D0 + HOUR + MIN
+    s.store.write(SRC, 'key', [{ value: 4, observed_at: D0 + HOUR }]) // 同日重试，明确给了同一个时间
+    const rows = s.store.measureRows(ID, 0, D0 + DAY, s.clock.t, 'value').rows
+    expect(rows.map((r) => r.observed_at)).toEqual([D0 + HOUR, null, D0, D0 + HOUR])
+    // 原有读取接口返回的仍是原来的时间戳。
+    const old = s.store.read(ID)
+    expect(old.map((r) => r.observed_at)).toEqual([D0 + HOUR, D0 + HOUR, D0, D0 + HOUR])
+    expect('observed_explicit' in (old[0] as object)).toBe(false)
+    // 同批省略时间的 100 条都是 null。
+    s.store.write(
+      SRC,
+      'key',
+      Array.from({ length: 100 }, (_, k) => ({ value: k })),
+    )
+    const tail = s.store.measureRows(ID, D0 + HOUR + MIN, D0 + DAY, s.clock.t, 'value').rows
+    expect(tail.filter((r) => r.observed_at === null)).toHaveLength(100)
+    s.store.close()
+  })
+
+  test('旧库打开时幂等补列：旧行两时刻不等的算明确给过，相等的不算；重开不再变', async () => {
+    const path = tempDb()
+    const db = await openDatabase(path)
+    db.exec(`CREATE TABLE meta (library_id TEXT NOT NULL, created_at INTEGER NOT NULL);
+      INSERT INTO meta VALUES ('0123456789abcdef', ${D0});
+      CREATE TABLE samples (id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, workspace TEXT NOT NULL,
+        origin TEXT NOT NULL, subject TEXT, subject_key TEXT NOT NULL, received_at INTEGER NOT NULL,
+        observed_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, status TEXT, value REAL, fields TEXT,
+        text TEXT, writer TEXT NOT NULL, probe TEXT);
+      INSERT INTO samples (source, workspace, origin, subject_key, received_at, observed_at, expires_at, value, writer)
+        VALUES ('site', 'ws/demo', 'internal', '', ${D0 + HOUR}, ${D0}, ${D0 + 9 * DAY}, 1, 'key'),
+               ('site', 'ws/demo', 'internal', '', ${D0 + HOUR}, ${D0 + HOUR}, ${D0 + 9 * DAY}, 2, 'key');`)
+    db.close()
+    for (let round = 0; round < 2; round++) {
+      const s = await open(path)
+      s.clock.t = D0 + 2 * HOUR
+      const rows = s.store.measureRows(ID, 0, D0 + DAY, s.clock.t, 'value').rows
+      expect(rows.map((r) => r.observed_at).slice(0, 2)).toEqual([D0, null])
+      expect(rows).toHaveLength(round === 0 ? 2 : 3)
+      if (round === 0) s.store.write(SRC, 'key', [{ value: 3, observed_at: D0 + 2 * HOUR }])
+      s.store.close()
+    }
+  })
+})
+
 describe('检查：删采样的路径都要推进覆盖起点', () => {
   test('observations.ts 里只有 deleteSamples 一处 DELETE FROM samples', () => {
     const file = join(import.meta.dir, '../src/data/observations.ts')
