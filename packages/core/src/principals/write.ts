@@ -3,12 +3,14 @@ import { linkSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { stringify } from 'yaml'
+import { rulesConfigProblems } from '../automation/config.ts'
 import { parseYaml, readRegularFile } from '../deliverables/load.ts'
 import { git, gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
 import { redactSecrets } from '../ledger/redact.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { withWriteLock } from '../write/lock.ts'
+import { principalFile } from './file.ts'
 import {
   checkPrincipalFile,
   inspectPrincipalsDir,
@@ -25,7 +27,6 @@ import {
   PRINCIPAL_NAME_MAX,
   type Principal,
   type PrincipalKind,
-  principalFile,
   type WakeConfig,
   wakeConfigOf,
 } from './types.ts'
@@ -65,6 +66,11 @@ export interface PrincipalInput {
    * `null` 清除（自己来），其余整体写入。
    */
   wake?: WakeConfig | null | undefined
+  /**
+   * 自动化规则（add-observations-and-triage D9）：整组替换；空数组清除。`undefined` 保持文件里原有的规则。
+   * 写入时逐条核对引用的数据源、项目和交付约定；交了结果单时开审查的规则（`on: delivered`）第 7 节才接受。
+   */
+  automation?: unknown[] | undefined
 }
 
 /**
@@ -124,6 +130,9 @@ function render(principal: Principal): string {
       claim_minutes: principal.claim_minutes,
       ...(principal.reads_external ? { reads_external: true } : {}),
       ...(principal.wake === undefined ? {} : { wake: renderWake(principal.wake) }),
+      ...(principal.automation === undefined || principal.automation.length === 0
+        ? {}
+        : { automation: principal.automation }),
     })
   )
 }
@@ -134,17 +143,25 @@ function render(principal: Principal): string {
  */
 function renderChecked(id: string, principal: Principal): Result<string> {
   const text = render(principal)
-  if (Buffer.byteLength(text, 'utf8') <= PRINCIPAL_FILE_MAX_BYTES) return ok(text)
+  const bytes = Buffer.byteLength(text, 'utf8')
+  if (bytes <= PRINCIPAL_FILE_MAX_BYTES) return ok(text)
+  const command = principal.wake !== undefined && 'command' in principal.wake
+  const rules = (principal.automation?.length ?? 0) > 0
   return invalid(id, [
     {
-      path: principal.wake !== undefined && 'command' in principal.wake ? 'wake.command' : '',
-      message:
-        principal.wake !== undefined && 'command' in principal.wake
-          ? `叫醒命令转义后太长：写出的角色文件会超过 ${PRINCIPAL_FILE_MAX_BYTES / 1024} KiB，请缩短命令参数（控制字符写进文件时会被转义成好几倍长）`
-          : `写出的角色文件会超过 ${PRINCIPAL_FILE_MAX_BYTES / 1024} KiB`,
+      path: command && !rules ? 'wake.command' : '',
+      message: rules
+        ? `写出的角色文件有 ${bytes} 字节，超过 ${PRINCIPAL_FILE_MAX_BYTES / 1024} KiB（${PRINCIPAL_FILE_MAX_BYTES} 字节）：请缩短规则的目标文字、减少规则，或缩短叫醒命令（控制字符写进文件时会被转义成好几倍长）`
+        : command
+          ? `叫醒命令转义后太长：写出的角色文件有 ${bytes} 字节，会超过 ${PRINCIPAL_FILE_MAX_BYTES / 1024} KiB，请缩短命令参数（控制字符写进文件时会被转义成好几倍长）`
+          : `写出的角色文件有 ${bytes} 字节，会超过 ${PRINCIPAL_FILE_MAX_BYTES / 1024} KiB`,
     },
   ])
 }
+
+/** 交了结果单时开审查的规则第 7 节才开放（D21）：官方入口先拒绝，手写的文件照常读取。 */
+const REVIEW_RULE_NOT_OPEN =
+  '交了结果单时开审查的规则（on: delivered）还没开放，现在只能写数据规则和定时规则'
 
 /**
  * 校验要写出的内容：标识 → 格式 → 项目存在 → 类别依据。通过时返回要写出的角色。
@@ -169,7 +186,12 @@ async function prepare(
     }
   }
   for (const [key, value] of Object.entries(input)) {
-    if (key !== 'wake' && value !== undefined) raw[key] = value
+    if (key !== 'wake' && key !== 'automation' && value !== undefined) raw[key] = value
+  }
+  // 自动化规则整组替换；空数组清除这一项（写回时不写出）。
+  if (input.automation !== undefined) {
+    if (input.automation.length === 0) delete raw.automation
+    else raw.automation = input.automation
   }
   // 叫醒方式：没给保持原文件里的值（改其他字段时原样保留），null 清除，其余整体替换。
   if (input.wake === null) delete raw.wake
@@ -197,7 +219,10 @@ async function prepare(
     )
   }
   // 能力冲突（P1、P8 的文件部分，add-observations-and-triage D11）：与手改文件的校验同一个判断。
-  const conflicts = roleFileConflicts(parsed.data)
+  const conflicts = roleFileConflicts({
+    ...parsed.data,
+    automation_rules: parsed.data.automation?.length ?? 0,
+  })
   if (conflicts.length > 0) return invalid(id, conflicts)
   // 地址与命令里不能有疑似密钥（D7）：说明只写规则名，不回显命中的值。
   if (parsed.data.wake !== undefined) {
@@ -211,6 +236,18 @@ async function prepare(
       workspaces: missing,
     })
   }
+  // 自动化规则（D9）：官方入口只接受已经开放的组合，再逐条核对引用的数据源、项目与交付约定。
+  const rules = parsed.data.automation ?? []
+  if (input.automation !== undefined) {
+    const review = rules.findIndex((r) => r.when.on === 'delivered')
+    if (review >= 0) {
+      return invalid(id, [{ path: `automation.${review}.when.on`, message: REVIEW_RULE_NOT_OPEN }])
+    }
+  }
+  const ruleProblems = rulesConfigProblems(home, { id, ...parsed.data }, rules, refs).map(
+    ({ path, message }) => ({ path, message }),
+  )
+  if (ruleProblems.length > 0) return invalid(id, ruleProblems)
   const fixed = evidence(id)
   if (fixed !== null && fixed.kind !== parsed.data.kind) return kindImmutable(id, fixed.kind)
   // 从第一次签发凭据起固定（D11）：与依据不一致时，新建（同名重建）和修改都拒绝。

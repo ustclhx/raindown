@@ -1,7 +1,6 @@
 import { z } from 'zod'
 import type { AutomationRule } from '../automation/schema.ts'
 import { HUB_ISSUED_ACTORS, RESERVED_ACTORS } from '../ledger/common.ts'
-import { workspaceRef } from '../schema/common.ts'
 import { secretPathSchema } from '../secret-path.ts'
 
 /**
@@ -109,7 +108,7 @@ export const principalReadsExternal = z.boolean().default(false).meta({
 
 /**
  * 角色文件的新字段（D9、D11）的类型。各节接受字段时把对应的模式并进 `principalFile`：
- * 能力在第 2、6 节，`reads_external` 已接受（第 5 节），`automation` 在第 4 节（规则模式见 `automation/schema.ts`）。
+ * 能力在第 2、6 节，`reads_external` 已接受（第 5 节），`automation` 已接受（第 4 节，规则模式见 `automation/schema.ts`）。
  */
 export interface PrincipalObservationFields {
   can: Capability[]
@@ -123,7 +122,7 @@ export const CLAIM_MINUTES_MIN = 5
 export const CLAIM_MINUTES_MAX = 10_080
 export const CLAIM_MINUTES_DEFAULT = 120
 
-const codePoints = (text: string) => [...text].length
+export const codePoints = (text: string) => [...text].length
 
 export const principalId = z
   .string()
@@ -133,7 +132,7 @@ export const principalId = z
   })
   .meta({ description: '角色标识，也是文件名 config/principals/<标识>.yaml' })
 
-const unique = (items: readonly string[]) => new Set(items).size === items.length
+export const uniqueItems = (items: readonly string[]) => new Set(items).size === items.length
 
 // ---------- 叫醒方式（add-bot-access D7）：角色文件里可选的 `wake` ----------
 
@@ -308,57 +307,6 @@ export function wakeConfigOf(w: z.infer<typeof principalWake>): WakeConfig {
   }
 }
 
-/** 角色文件 `config/principals/<标识>.yaml` 的内容（D2）。标识取自文件名，不写在文件里。 */
-export const principalFile = z
-  .strictObject({
-    name: z
-      .string()
-      .refine((name) => codePoints(name) >= 1 && codePoints(name) <= PRINCIPAL_NAME_MAX, {
-        message: `显示名要 1–${PRINCIPAL_NAME_MAX} 个字`,
-      })
-      // 运行时按码点计数；导出的 JSON Schema 另写上同样的长度限制。
-      .meta({
-        description: `显示名，1–${PRINCIPAL_NAME_MAX} 个字`,
-        minLength: 1,
-        maxLength: PRINCIPAL_NAME_MAX,
-      }),
-    kind: z.enum(PRINCIPAL_KINDS).meta({
-      description:
-        'human：人带着的 agent；automated：自动化。一经签发凭据或用角色凭据写进账本就不能再变',
-    }),
-    owner: z.literal('user').meta({ description: '负责人；本期只能是 user（使用者本人）' }),
-    workspaces: z
-      .array(workspaceRef)
-      .min(1, '至少要能进一个项目')
-      .max(PRINCIPAL_WORKSPACES_MAX, `最多 ${PRINCIPAL_WORKSPACES_MAX} 个项目`)
-      .refine(unique, { message: '项目不能重复' })
-      .meta({
-        description: `能进哪些项目，1–${PRINCIPAL_WORKSPACES_MAX} 个，不重复`,
-        uniqueItems: true,
-      }),
-    can: z.array(z.enum(PRINCIPAL_CAPABILITIES)).refine(unique, { message: '能力不能重复' }).meta({
-      description:
-        '另开的能力：task_create（建交付任务）、data_put（记录数据）、data_query（查数据）',
-      uniqueItems: true,
-    }),
-    claim_minutes: z
-      .number()
-      .int('领取时长要是整数分钟')
-      .min(CLAIM_MINUTES_MIN, `领取时长至少 ${CLAIM_MINUTES_MIN} 分钟`)
-      .max(CLAIM_MINUTES_MAX, `领取时长最多 ${CLAIM_MINUTES_MAX} 分钟`)
-      .default(CLAIM_MINUTES_DEFAULT)
-      .meta({
-        description: `领取时长（分钟），${CLAIM_MINUTES_MIN}–${CLAIM_MINUTES_MAX}，缺省 ${CLAIM_MINUTES_DEFAULT}`,
-      }),
-    reads_external: principalReadsExternal,
-    wake: principalWake.optional(),
-  })
-  .meta({
-    title: '角色文件',
-    description: '能领任务的身份：config/principals/<标识>.yaml。改这个文件立即生效',
-  })
-export type PrincipalFile = z.infer<typeof principalFile>
-
 /** 加载后的角色：文件内容加上取自文件名的标识。 */
 export interface Principal {
   id: string
@@ -372,6 +320,11 @@ export interface Principal {
   claim_minutes: number
   /** 叫醒方式（D7）；没有表示自己来。只出现在本人专用的响应里。 */
   wake?: WakeConfig
+  /**
+   * 自动化规则（add-observations-and-triage D9）：只有自动化类别能写，最多 8 条；没写为空。
+   * 文件里没有这一项时不带；写回时空的也不写出。
+   */
+  automation?: AutomationRule[] | undefined
 }
 
 /** 角色身份的前缀：账本与接口里写成 `role:<标识>`（D1、D4）。 */

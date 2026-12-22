@@ -44,6 +44,12 @@
       "type": "boolean",
       "description": "能不能读外部内容：只能在建角色时选，之后不能改；能读外部内容的角色只能读、记录、提建议，只能领只读任务"
     },
+    "automation": {
+      "maxItems": 64,
+      "type": "array",
+      "items": {},
+      "description": "自动化规则（只有自动化类别能写，最多 8 条），整组替换；空数组清除。现在只接受数据规则（on: data）和定时规则（on: schedule）"
+    },
     "wake_url": {
       "description": "有活时调用这个地址；必须同时给 wake_auth 或 wake_no_auth",
       "type": "string",

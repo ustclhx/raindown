@@ -3,6 +3,7 @@ import { accessSync, constants, existsSync, lstatSync, readFileSync, statSync } 
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { z } from 'zod'
+import { rulesConfigProblems } from './automation/config.ts'
 import { loadNodeConfig } from './daemon/config.ts'
 import { checkDaemonPlists, LEGACY_DAEMON_LABELS, launchAgentsDirectory } from './daemon/plist.ts'
 import { listDeliverables } from './deliverables/load.ts'
@@ -26,7 +27,7 @@ import type { HubStatusData, NodeView, WakeSecretsStatusData } from './ledger/pr
 import { redactSecrets } from './ledger/redact.ts'
 import { loadPoliciesConfig } from './policy/config.ts'
 import { policyVersion } from './policy/version.ts'
-import { listPrincipals } from './principals/load.ts'
+import { listPrincipals, workspaceRefsSync } from './principals/load.ts'
 import { wakeSecretPath } from './principals/types.ts'
 import { wakeSecretMessage, wakeSecretRules } from './principals/wake.ts'
 import { fail, ok, type Result } from './result.ts'
@@ -476,6 +477,32 @@ async function principalChecks(home: string, opts: DoctorOptions): Promise<Docto
       message: `角色 config/principals/${e.file} 的叫醒方式：${wakeSecretMessage(rules)}`,
       hint: '把密钥从文件里拿掉，改用 authorization 引用；已经写进文件或 config 仓库历史的密钥请到发放方作废重发',
     })
+  }
+  // 自动化规则（add-observations-and-triage 第 4 节）：数据源、交付约定、项目现在还对不对。
+  // 规则写入时查过一次，之后数据源或约定可能被改；这里与执行时同一套检查。
+  if (entries.some((e) => e.ok && (e.principal.automation?.length ?? 0) > 0)) {
+    const workspaces = workspaceRefsSync(home)
+    for (const e of entries) {
+      if (!e.ok || !e.principal.automation?.length) continue
+      const problems = rulesConfigProblems(home, e.principal, e.principal.automation, workspaces)
+      checks.push(
+        problems.length === 0
+          ? {
+              id: `principal.${e.id}.automation`,
+              ok: true,
+              message: `角色 ${e.file} 的 ${e.principal.automation.length} 条自动化规则可以执行`,
+            }
+          : {
+              id: `principal.${e.id}.automation`,
+              ok: false,
+              severity: 'error',
+              message: `角色 config/principals/${e.file} 的自动化规则有问题：${problems
+                .map((p) => `${p.path} ${p.message}`)
+                .join('；')}`,
+              hint: '有问题的规则到点或数据变坏时不会开任务，只在收件箱提醒一次；按说明改好角色文件或相关的数据源、交付约定',
+            },
+      )
+    }
   }
   const refs = entries.some(
     (e) =>

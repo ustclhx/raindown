@@ -1,0 +1,150 @@
+import { HUB_PROBE_CHECKER_ID } from '../deliverables/checkers.ts'
+import { loadDeliverable } from '../deliverables/load.ts'
+import { NO_REGISTERED_SECRETS, type RegisteredSecrets } from '../deliverables/secrets.ts'
+import type { PinnedDeliverable } from '../deliverables/types.ts'
+import { type MisconfiguredCode, ruleOwnerProblem } from '../principals/permits.ts'
+import type { Capability, PrincipalKind } from '../principals/types.ts'
+import type { Result } from '../result.ts'
+import { readSourceSync, type SourceRead } from '../sources/load.ts'
+import { type AutomationRule, impossibleConditionProblem, ruleDeliverable } from './schema.ts'
+
+/**
+ * 一条规则此刻配得对不对（add-observations-and-triage D9、P8）：写入时（官方入口）、`raindown doctor` 和
+ * 触发时（中枢现查）共用这一个判断。写入时不对就 `invalid_role`，触发时不对就不开任务、记 `misconfigured`
+ * （问题码写进 `automation.fired.detail_code`）。
+ *
+ * 只看规则引用的文件：数据源、交付约定、主人能进的项目与能力。能不能读外部内容与首次签发的证据是否一致、
+ * 有没有有效凭据由中枢另核（它们要读登记表）。
+ */
+
+export interface RuleOwner {
+  id: string
+  kind: PrincipalKind
+  workspaces: readonly string[]
+  can: readonly (Capability | string)[]
+  reads_external: boolean
+}
+
+/** 一条规则用到的文件：数据规则的数据源、规则用的交付约定。 */
+export interface RuleFiles {
+  /** 数据规则引用的数据源；别的规则为 null。 */
+  source: SourceRead | null
+  deliverable: Result<PinnedDeliverable>
+}
+
+export interface RuleProblem {
+  /** 角色文件里的字段路径，例如 `automation.0.when.source`。 */
+  path: string
+  message: string
+  code: MisconfiguredCode
+}
+
+/** 问题码给人看的一句话（收件箱条目与 doctor 用）。 */
+export const MISCONFIGURED_TEXT: Readonly<Record<MisconfiguredCode, string>> = {
+  role_invalid: '角色文件有问题，这个角色现在不能用',
+  act_capability: '角色开了"建任务"，写了自动化规则的角色不能开它',
+  external_reader_required: '规则看的是外部数据源，但这个角色不能读外部内容',
+  source_missing: '规则引用的数据源不存在',
+  source_not_in_scope: '规则引用的数据源不在这个角色能进的项目里',
+  source_invalid: '规则引用的数据源文件有问题',
+  workspace_not_allowed: '定时规则写的项目不在这个角色能进的项目里',
+  deliverable_missing: '规则用的交付约定不存在或有问题',
+  deliverable_has_hub_probe: '规则用的交付约定里有中枢取证，这种规则不能用它',
+  impossible_condition: '规则的条件永远凑不齐',
+  reads_external_mismatch: '角色文件里"能不能读外部内容"和第一次签发凭据时不一样',
+  no_credential: '这个角色还没有有效的凭据，开了任务它也领不了',
+}
+
+const hasHubProbe = (d: PinnedDeliverable) =>
+  d.spec.checks.some((c) => c.checker === HUB_PROBE_CHECKER_ID)
+
+/** 第 `i` 条规则的问题；没问题为空。 */
+export function ruleConfigProblems(
+  rule: AutomationRule,
+  i: number,
+  owner: RuleOwner,
+  files: RuleFiles,
+): RuleProblem[] {
+  const at = (path: string) => `automation.${i}${path ? `.${path}` : ''}`
+  const out: RuleProblem[] = []
+  const push = (path: string, code: MisconfiguredCode, message: string) =>
+    out.push({ path: at(path), code, message })
+  let opensExternal = false
+  if (rule.when.on === 'data') {
+    const id = rule.when.source
+    const read = files.source
+    if (read === null || read.state === 'absent') {
+      push('when.source', 'source_missing', `数据源 ${id} 不存在`)
+    } else if (read.state === 'invalid') {
+      push('when.source', 'source_invalid', `数据源 ${id} 的文件有问题，请先改好它`)
+    } else {
+      const src = read.source
+      opensExternal = src.origin === 'external'
+      if (!owner.workspaces.includes(src.workspace)) {
+        push(
+          'when.source',
+          'source_not_in_scope',
+          `数据源 ${id} 在项目 ${src.workspace}，这个角色不能进；先把项目加进角色的范围`,
+        )
+      }
+      const impossible = impossibleConditionProblem(rule, src)
+      if (impossible) push('if.n', 'impossible_condition', impossible)
+    }
+  }
+  if (rule.when.on === 'schedule' && !owner.workspaces.includes(rule.when.workspace)) {
+    push(
+      'when.workspace',
+      'workspace_not_allowed',
+      `项目 ${rule.when.workspace} 不在这个角色能进的项目里；定时任务开在规则写明的项目里，主人要能进`,
+    )
+  }
+  const owned = ruleOwnerProblem(owner, opensExternal)
+  if (owned === 'act_capability') {
+    push('', 'act_capability', '写了自动化规则的角色不能开"建任务"：自动化开的任务都是只读的')
+  } else if (owned === 'external_reader_required') {
+    push(
+      'when.source',
+      'external_reader_required',
+      '这条规则看的是外部数据源，开出的任务含外部内容：规则的主人必须能读外部内容',
+    )
+  }
+  if (!files.deliverable.ok) {
+    push(
+      'then.deliverable',
+      'deliverable_missing',
+      `交付约定 ${ruleDeliverable(rule)} 不存在或有问题：用 raindown init 补齐或自己写一份`,
+    )
+  } else if (rule.then.open === 'review' && hasHubProbe(files.deliverable.data)) {
+    push(
+      'then.deliverable',
+      'deliverable_has_hub_probe',
+      `交付约定 ${ruleDeliverable(rule)} 里有中枢取证，审查任务不能用它；换一份约定`,
+    )
+  }
+  return out
+}
+
+/** 同步读出一条规则用到的文件（触发时现读）。 */
+export function ruleFilesSync(
+  home: string,
+  rule: AutomationRule,
+  workspaces: readonly string[],
+  registeredSecrets: RegisteredSecrets = NO_REGISTERED_SECRETS,
+): RuleFiles {
+  return {
+    source: rule.when.on === 'data' ? readSourceSync(home, rule.when.source, workspaces) : null,
+    deliverable: loadDeliverable(home, ruleDeliverable(rule), { registeredSecrets }),
+  }
+}
+
+/** 一个角色全部规则的问题（写入时与 doctor 用）。 */
+export function rulesConfigProblems(
+  home: string,
+  owner: RuleOwner,
+  rules: readonly AutomationRule[],
+  workspaces: readonly string[],
+): RuleProblem[] {
+  return rules.flatMap((rule, i) =>
+    ruleConfigProblems(rule, i, owner, ruleFilesSync(home, rule, workspaces)),
+  )
+}

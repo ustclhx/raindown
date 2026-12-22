@@ -13,14 +13,21 @@ import { stringify } from 'yaml'
 import { observationsPath, openObservations } from '../src/data/observations.ts'
 import { openLedger, type RunningHub, runHub } from '../src/index.ts'
 import { portReleased, startTarget } from './probe-target.ts'
-import { cleanRoots, roleHome, writePrincipal } from './roles-fixtures.ts'
+import {
+  cleanRoots,
+  roleHome,
+  roleRecord,
+  writeCredentialFile,
+  writePrincipal,
+  writeRegistry,
+} from './roles-fixtures.ts'
 
 /**
  * "还没打开"的断言（add-observations-and-triage tasks"还没打开"；1B 建立，之后只追加、不放宽）。
  *
- * 1B：带规则（连续失败 1 次 → 分诊）的角色文件和一个数据源都在，经生产路径写一条 fail
- * （1B 时是采样文件的写入函数，第 2 节起是真实的 `POST /v1/data/:source`），账本里没有
- * `observation.*`、`automation.fired`，任务数不变。正向对照：直接调用 1A 的判定函数，结果是越线。
+ * 数据段（第 4 节已反转）：带规则（连续失败 1 次 → 分诊）的角色有有效凭据、数据源在，经真实的
+ * `POST /v1/data/:source` 或计划探测写一条 fail，恰好开出一张任务、一条 `observation.crossed{ opened }`，
+ * 没有别的自动化事件。审查段在第 7 节反转。
  */
 
 const roots: string[] = []
@@ -39,9 +46,32 @@ const RULE = {
   then: { open: 'triage', goal: '看一下 {source}' },
 }
 
-test('数据段：写一条 fail 不产生任何监测或自动化事件，任务数不变；判定函数本身会判越线', async () => {
-  const home = await roleHome(roots)
+/** 规则主人有一份有效的角色凭据（夹具写进登记表）；没有凭据的规则只记"配置有问题"。 */
+function ruleOwner(home: string) {
   writePrincipal(home, 'triage-bot', { name: '分诊', kind: 'automated', automation: [RULE] })
+  writeRegistry(home, [roleRecord(1, 'triage-bot', 'automated')])
+  writeCredentialFile(home, 1)
+}
+
+/** 自动化相关的事件：恰好一张任务、紧跟一条开单的越线。 */
+const AUTOMATION_TYPES = (types: { type: string; payload: unknown }[]) =>
+  types
+    .filter(
+      (e) =>
+        e.type === 'task.created' ||
+        e.type.startsWith('observation.') ||
+        e.type === 'automation.fired' ||
+        e.type === 'task.observed',
+    )
+    .map((e) =>
+      e.type === 'observation.crossed'
+        ? `${e.type}:${(e.payload as { outcome: string }).outcome}`
+        : e.type,
+    )
+
+test('数据段：写一条 fail 恰好开一张分诊任务、一条开单的越线；判定函数本身也判越线', async () => {
+  const home = await roleHome(roots)
+  ruleOwner(home)
   mkdirSync(join(raindownPaths(home).config, 'sources'), { recursive: true })
   writeFileSync(
     join(raindownPaths(home).config, 'sources', 'site.yaml'),
@@ -76,10 +106,9 @@ test('数据段：写一条 fail 不产生任何监测或自动化事件，任�
     body: JSON.stringify({ samples: [{ subject: 'home', status: 'fail' }] }),
   })
   const putBody = (await put.json()) as { data: { judged: boolean } }
-  expect([put.status, putBody.data.judged]).toEqual([200, false])
-  // 给后台一点时间：即使有监听者也来得及写。
+  expect([put.status, putBody.data.judged]).toEqual([200, true])
   await Bun.sleep(200)
-  expect(await tasks()).toBe(before)
+  expect(await tasks()).toBe(before + 1)
   await hub.stop()
   hub = null
   const store = await openObservations(observationsPath(home))
@@ -88,19 +117,11 @@ test('数据段：写一条 fail 不产生任何监测或自动化事件，任�
   expect(window.map((s) => [s.status, s.writer])).toEqual([['fail', 'user']])
 
   const ledger = await openLedger(raindownPaths(home).ledgerDb)
-  const types = ledger.eventsAfter(0, {}, 10_000).map((e) => e.type)
+  const types = ledger.eventsAfter(0, {}, 10_000)
   ledger.close()
-  expect(
-    types.filter(
-      (t) =>
-        t === 'task.created' ||
-        t.startsWith('observation.') ||
-        t === 'automation.fired' ||
-        t === 'task.observed',
-    ),
-  ).toEqual([])
+  expect(AUTOMATION_TYPES(types)).toEqual(['task.created', 'observation.crossed:opened'])
 
-  // 正向对照：同样这条采样，1A 的判定函数判越线。
+  // 判定函数本身：同样这条采样，1A 的判定函数判越线。
   if (rule.if.check !== 'consecutive_failures') throw new Error('夹具规则应是连续失败')
   const verdict = judge({
     check: rule.if,
@@ -128,9 +149,9 @@ test('数据段：写一条 fail 不产生任何监测或自动化事件，任�
   expect(verdict.verdict).toBe('crossed')
 })
 
-test('探测段（第 3 节）：计划探测写下一条 fail，不产生任何监测或自动化事件，任务数不变', async () => {
+test('探测段（第 3 节）：计划探测写下一条 fail，恰好开一张分诊任务、一条开单的越线', async () => {
   const home = await roleHome(roots)
-  writePrincipal(home, 'triage-bot', { name: '分诊', kind: 'automated', automation: [RULE] })
+  ruleOwner(home)
   const target = await startTarget((_q, res) => {
     res.statusCode = 503
     res.end()
@@ -199,17 +220,9 @@ test('探测段（第 3 节）：计划探测写下一条 fail，不产生任何
     store.close()
     expect(window.map((s) => [s.status, s.writer])).toEqual([['fail', 'hub']])
     const ledger = await openLedger(raindownPaths(home).ledgerDb)
-    const types = ledger.eventsAfter(0, {}, 10_000).map((e) => e.type)
+    const types = ledger.eventsAfter(0, {}, 10_000)
     ledger.close()
-    expect(
-      types.filter(
-        (t) =>
-          t === 'task.created' ||
-          t.startsWith('observation.') ||
-          t === 'automation.fired' ||
-          t === 'task.observed',
-      ),
-    ).toEqual([])
+    expect(AUTOMATION_TYPES(types)).toEqual(['task.created', 'observation.crossed:opened'])
   } finally {
     await target.close()
     expect(await portReleased(target.port)).toBe(true)
