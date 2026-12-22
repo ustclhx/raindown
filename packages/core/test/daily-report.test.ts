@@ -570,7 +570,7 @@ describe('自动化与其他段', () => {
     )
     expect(text).toContain('t-2（morning 的规则 daily）')
     expect(text.includes('home')).toBe(false)
-    expect(text).toContain('往已有任务上加了 2 条观察')
+    expect(text).toContain('往已有任务上加了 2 条监测记录')
   })
 
   test('只有开单没有受阻：不算要看一眼，但不写"一切正常"', () => {

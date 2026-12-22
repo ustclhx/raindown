@@ -18,6 +18,7 @@ import {
   type World,
   WS,
   waitFor,
+  webSession,
 } from './observations-e2e-fixtures.ts'
 
 /**
@@ -172,6 +173,12 @@ describe('验收 2：同一故障 100 次 = 1 张，跨重启', () => {
       count(ev2, (e) => e.type === 'observation.recovered'),
       ev2.filter((e) => e.type === 'task.observed').map((e) => e.payload.kind),
     ]).toEqual([1, 1, 1, 1, ['recovered', 'crossed']])
+    // 任务页的监测记录：探测没有对象名，不写"某个对象"。
+    const siteTask = String(ev2.find((e) => e.type === 'task.created')?.task_id)
+    const taskPage = (await (await webSession(w)).get(`/ui/tasks/${siteTask}`)).html
+    expect([taskPage.split('data-observation=').length - 1, taskPage.includes('某个对象')]).toEqual(
+      [3, false],
+    )
 
     // 推送规则 n=1：对象 a、b 各坏一次，1 张任务、1 次 opened、1 次 attached。
     expect(w.rx.count('triage-bot')).toBe(1)

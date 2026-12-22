@@ -35,7 +35,9 @@ export const reportShowOp = defineOperation({
     if (report === null) {
       return '这一天还没有日报。日报每天在摘要时间（默认 08:30）算前一天的；想看今天到现在，用 raindown report show --today。'
     }
-    const head = stored ? `日报 ${report.date}` : `今天（${report.date}）到现在，没有记下来`
+    const head = stored
+      ? `日报 ${report.date}`
+      : `今天（${report.date}）到现在（现算的，明天早上才出正式日报）`
     return `${head}\n\n${renderDailyReport(report, { today: !stored })}`
   },
 })

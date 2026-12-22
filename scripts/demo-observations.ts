@@ -51,7 +51,7 @@ const rolePath = (home: string, id: string) =>
 /** 修好演示官网：必填产出，再加中枢自己去查 `demo-site` 现在通不通。 */
 const DEMO_FIX_YAML = `# 演示用的交付约定：交结果单后，中枢会自己再查一次演示官网通不通，不只听交付方怎么说。
 title: 修好演示官网
-description: 把演示官网修好，交结果单时写明做了什么；中枢会自己再查一次。
+description: 把演示官网修好，交结果单时写明做了什么；Raindown 会自己再查一次。
 fields:
   - name: output
     label: 做了什么

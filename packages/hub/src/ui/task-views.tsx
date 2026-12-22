@@ -676,7 +676,8 @@ export interface TaskPageModel {
     at: string
     kind: 'crossed' | 'recovered'
     source: string
-    subject: string
+    /** 没写对象名（数据源整体）为 null。 */
+    subject: string | null
   }[]
   error?: PageError | null
   now: number
@@ -846,9 +847,12 @@ const Submission: FC<{
       )}
       {sub.checks ? (
         <ul class="checks">
-          {sub.checks.map((r) => (
-            <CheckLine result={r} />
-          ))}
+          {sub.checks
+            // 审查交了就结束，没有人要签收，不列"要本人确认"。
+            .filter((r) => sub.state !== 'auto_closed' || r.outcome !== 'needs_human')
+            .map((r) => (
+              <CheckLine result={r} />
+            ))}
         </ul>
       ) : null}
       {evidence ? (
@@ -894,7 +898,7 @@ const checkSentence = (ch: DeliverableSpec['checks'][number]): string => {
   return `${when === 'review' ? '验收时' : '交的时候'}：${checkerLabel(ch.checker)}`
 }
 
-const Deliverable: FC<{ task: TaskView }> = ({ task }) => {
+const Deliverable: FC<{ task: TaskView; review: boolean }> = ({ task, review }) => {
   const d = task.deliverable
   if (!d) return null
   const required = requiredFieldNames(d.spec)
@@ -913,9 +917,11 @@ const Deliverable: FC<{ task: TaskView }> = ({ task }) => {
         ))}
       </ul>
       <ul class="spec-checks">
-        {d.spec.checks.map((ch) => (
-          <li>{checkSentence(ch)}</li>
-        ))}
+        {d.spec.checks
+          .filter((ch) => !review || ch.checker !== 'human_confirm')
+          .map((ch) => (
+            <li>{checkSentence(ch)}</li>
+          ))}
       </ul>
       {d.spec.observation ? (
         <p class="observation" data-observation={String(d.spec.observation.days)}>
@@ -1518,7 +1524,7 @@ const RecordRows: FC<{ model: TaskPageModel }> = ({ model }) => {
           r.signed.self_confirmed,
           r.submitted?.on_behalf_of === 'user',
         )}`
-      : r.submitted === null && subs.length > 0
+      : model.review_task || (r.submitted === null && subs.length > 0)
         ? '无需签收'
         : '还没有签收'
   return (
@@ -1786,7 +1792,8 @@ const Observations: FC<{ model: TaskPageModel }> = ({ model }) =>
           <li data-observation={o.kind} data-seq={String(o.seq)}>
             <Time iso={o.at} now={model.now} /> ·{' '}
             <a href={`/ui/sources/${encodeURIComponent(o.source)}`}>数据源 {o.source}</a> ·{' '}
-            {o.subject} · {o.kind === 'crossed' ? '出现异常' : '恢复正常'}
+            {o.subject === null ? '' : `${o.subject} · `}
+            {o.kind === 'crossed' ? '出现异常' : '恢复正常'}
           </li>
         ))}
       </ul>
@@ -1890,14 +1897,14 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
                 <Reviews model={model} />
                 <Actions model={model} anchor={false} />
                 <Observations model={model} />
-                <Deliverable task={task} />
+                <Deliverable task={task} review={model.review_task !== null} />
                 <Claims model={model} />
               </>
             ) : (
               <>
                 <Actions model={model} anchor={model.overdue === null} />
                 <Observations model={model} />
-                <Deliverable task={task} />
+                <Deliverable task={task} review={model.review_task !== null} />
                 <Claims model={model} />
                 <Submissions model={model} anchor={false} />
                 <Reviews model={model} />
