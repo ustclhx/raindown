@@ -18,6 +18,7 @@ export interface HubTaskFixture {
   cond?: string
   subject?: string
   rows?: number[]
+  lib?: string
 }
 
 /**
@@ -55,8 +56,8 @@ export function hubTriage(store: LedgerStore, o: HubTaskFixture) {
       outcome: 'opened',
       task: id,
       n: rows.length,
-      samples: { lib: FIXTURE_LIB, rows, total: rows.length },
-      bound: { received_at: AT, lib: FIXTURE_LIB, row: rows.at(-1) as number },
+      samples: { lib: o.lib ?? FIXTURE_LIB, rows, total: rows.length },
+      bound: { received_at: AT, lib: o.lib ?? FIXTURE_LIB, row: rows.at(-1) as number },
       observed_at: AT,
       day: '2026-12-21',
     },

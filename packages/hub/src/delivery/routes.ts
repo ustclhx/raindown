@@ -20,7 +20,7 @@ import type { SampleAccess } from '../ledger/observation-brief.ts'
 import { endpointGuard, exitTaskResult, jsonBody, respond } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { roleBriefOf } from '../ledger/tasks.ts'
-import { callerFrom, currentCaller } from '../principals/caller.ts'
+import { callerFrom, confirmRoleRead, currentCaller } from '../principals/caller.ts'
 import type { EvidenceService } from './evidence.ts'
 import { type DeliveryService, roleCreatedTask } from './service.ts'
 
@@ -121,7 +121,11 @@ export function createDeliveryRoutes(
     if (!r.ok) return respond(c, r, roleClaimTaskData)
     // 领取成功后按最新快照生成任务说明（D8）。说明生成失败时领取照样有效：如实告诉调用方，不当成没领到。
     const { task, claim, claimed } = r.data
-    const brief = await roleBriefOf(ledger, caller.principal, task, o.samples)
+    let brief = await roleBriefOf(ledger, caller.principal, task, o.samples)
+    if (brief.ok && brief.data.observation) {
+      const current = await confirmRoleRead(c, caller.principal)
+      if (!current.ok) brief = current
+    }
     const data: Result<RoleClaimTaskData> = ok({
       claim: {
         claim_id: claim.claim_id,

@@ -3,6 +3,7 @@ import { DATA_FIELD_HINT, READONLY_TASK_NOTE, SAMPLE_PURGED_TEXT, subjectKey } f
 import type { SampleAccess, SampleRecord } from '../src/ledger/observation-brief.ts'
 import { deliveryEnv, type Env, WS } from './delivery-fixtures.ts'
 import { hubTriage } from './hub-task-fixtures.ts'
+import { writePrincipal } from './roles-fixtures.ts'
 
 /**
  * 分诊任务的说明（add-observations-and-triage 5.6、5.7）：automation-rules "分诊任务的样子"中说明部分、
@@ -42,6 +43,7 @@ async function setup(stub: ReturnType<typeof sampleStub>) {
       fr: {
         file: {
           name: '外部读者',
+          can: ['data_query'],
           kind: 'automated',
           workspaces: [WS],
           reads_external: true,
@@ -54,6 +56,46 @@ async function setup(stub: ReturnType<typeof sampleStub>) {
   envs.push(e)
   return e
 }
+
+test('读观察期间取消查询权：领取仍生效，领取回执和任务详情都不返回旧说明', async () => {
+  const stub = sampleStub()
+  stub.queriers.add('fr')
+  const mark = '观察原文标记'
+  stub.rows.set(1, { at: '2026-12-21T07:50:00.000Z', status: 'fail', text: mark })
+  const e = await setup(stub)
+  const { id } = hubTriage(e.store, { workspace: WS, role: 'fr', rows: [1] })
+  const open = stub.access.open
+  const permit = (allowed: boolean) =>
+    writePrincipal(e.home, 'fr', {
+      kind: 'automated',
+      workspaces: [WS],
+      reads_external: true,
+      can: allowed ? ['data_query'] : [],
+    })
+  stub.access.open = async (...args) => {
+    const view = await open(...args)
+    permit(false)
+    return view
+  }
+  const claim = await e.roleCall(FR, 'POST', `/v1/tasks/${id}/claim`, {})
+  expect([
+    claim.status,
+    claim.body.data?.claimed,
+    claim.body.data?.brief === null,
+    JSON.stringify(claim.body).includes(mark),
+  ]).toEqual([200, true, true, false])
+  permit(true)
+  const show = () => e.roleCall(FR, 'GET', `/v1/tasks/${id}`)
+  const denied = await show()
+  expect([
+    denied.status,
+    denied.body.error?.code,
+    JSON.stringify(denied.body).includes(mark),
+  ]).toEqual([403, 'role_unavailable', false])
+  stub.access.open = open
+  permit(true)
+  expect(JSON.stringify((await show()).body).includes(mark)).toBe(true)
+})
 
 const bytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v))
 const tagOf = (text: string) => /⟦外部内容 (RD-[0-9a-f]{16})⟧/.exec(text)?.[1] ?? ''

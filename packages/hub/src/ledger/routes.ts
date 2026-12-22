@@ -34,7 +34,7 @@ import {
 import { type Context, Hono, type MiddlewareHandler } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { z } from 'zod'
-import { callerFrom, exitReaderFrom } from '../principals/caller.ts'
+import { callerFrom, confirmRoleRead, exitReaderFrom } from '../principals/caller.ts'
 import { observeDecoyRead, observeMainRead } from '../principals/trial.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import { asMiddleware, userOnly } from '../server/auth.ts'
@@ -243,6 +243,10 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
       }
       const query = c.req.query()
       const shown = await tasks.roleShowTask(auth.principal, id, query)
+      if (shown.ok && 'observation' in shown.data) {
+        const current = await confirmRoleRead(c, auth.principal)
+        if (!current.ok) return respond(c, current, roleTaskShowData)
+      }
       // 读主任务成功（任务说明、合同或历史）：记"读一条允许的"。
       if (shown.ok && reading) {
         observeMainRead(ledger, found.task, auth.credential.id, logger)

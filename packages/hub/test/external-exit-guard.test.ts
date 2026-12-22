@@ -727,6 +727,13 @@ exitTest(
 
 describe('取证与探测只收固定码（第 3 节）', () => {
   test('取证状态与结果、探测回执的文字字段只收固定码，标记串过不了校验；对象不收多余字段', () => {
+    const valid = {
+      submission_id: 's-0123456789abcdef',
+      attempt: 1,
+      state: 'fail',
+      code: 'http_503',
+    }
+    expect(taskEvidenceView.safeParse(valid).success).toBe(true)
     const closed = [
       isProbeCode(MARK),
       evidenceOutcomeOf(MARK) !== null,
@@ -734,7 +741,7 @@ describe('取证与探测只收固定码（第 3 节）', () => {
       taskEvidenceView.shape.code.safeParse(MARK).success,
       sourceProbeData.shape.code.safeParse(MARK).success,
       sourceProbeData.shape.outcome.safeParse(MARK).success,
-      taskEvidenceView.safeParse({ note: MARK }).success,
+      taskEvidenceView.safeParse({ ...valid, note: MARK }).success,
       taskEvidenceRecheckData.shape.evidence === taskEvidenceView,
     ]
     expect(closed).toEqual([false, false, false, false, false, false, false, true])

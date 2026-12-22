@@ -130,7 +130,8 @@ const describe = (problems: readonly PrincipalProblem[]) =>
  * 不合法返回 `invalid_role`，`details.problems` 逐条给出字段与说明。
  */
 export async function loadPrincipal(home: string, id: string): Promise<Result<Principal>> {
-  const read = await readPrincipal(home, id)
+  // 等项目列表读完才取角色文件，避免等待期间权限变更后仍用旧文件。
+  const read = await readPrincipal(home, id, await workspaceRefs(home))
   if (read.state === 'ok') return ok(read.principal)
   if (read.state === 'absent') {
     // 标识可能是请求里随手填的文字：错误说明按展示文本遮蔽（查询仍用原标识）。
