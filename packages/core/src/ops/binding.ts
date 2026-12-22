@@ -1,3 +1,4 @@
+import { CAPABILITY_TOOLS } from '../principals/types.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { WS_REF_RE } from '../schema/common.ts'
 import type { OpBinding, Operation, RoleBinding, WorkspaceBinding } from './operation.ts'
@@ -75,8 +76,8 @@ export const ROLE_SESSION_SUMMARIES: Readonly<Record<string, string>> = {
     '列出你能进的项目里你看得到的交付任务，包括指给你、仍在进行的试单主任务。可传 workspace、status、mine、offset、limit；只看你能领的和你持有的任务时传 mine=true。默认每页 20 条，最多 50 条；还有更多时返回 has_more 和 next_offset',
   kb_search:
     '检索你能看的知识条目（按你能进的项目过滤）。角色读不到工作日志：即使传 includeJournal=true 也不会返回日志',
-  task_create:
-    '在你能进的项目里建一张交付任务：写清目标（goal）和项目（workspace），可用 assignee 指给某个角色（指给它后其他角色不能领）。任务由人或角色领取、交结果单，最后由使用者本人签收；用同一个 idempotency_key 重试会返回原来那张任务',
+  // 能力对应工具的说明只写在能力表里一处（principals/types.ts 的 CAPABILITY_TOOLS）。
+  task_create: CAPABILITY_TOOLS.task_create.description,
   task_show:
     '查看一张任务。不带 section 时返回一份不超过 8 KB 的任务说明（目标、领取、谁处理、置顶的提问与留言）；要读更多用 section：section=contract 读完整的目标、上下文和交付约定（交结果单前先读），section=history 分页读历史，首次不带游标，续页把上一页的 until_seq、next.seq、next.part 分别填到 until_seq、seq、part',
   raindown_report:

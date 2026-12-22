@@ -22,7 +22,14 @@ import {
   type Reply,
   startGuardHub,
 } from './guard-harness.ts'
-import { CALLERS, type Cell, GUARD_TABLE, type GuardRow, row } from './guard-table.ts'
+import {
+  type Cell,
+  GUARD_TABLE,
+  LIVE_CALLERS,
+  type LiveRow,
+  liveRow,
+  liveView,
+} from './guard-table.ts'
 import {
   cleanRoots,
   roleHome,
@@ -79,7 +86,7 @@ function guardProblems(
   for (const [name, def] of Object.entries(endpoints)) {
     if (!(name in table)) {
       problems.push(
-        `新接口 ${name} 没有写进接口 × 身份表：在 guard-table.ts 的 GUARD_TABLE 里给八种调用方各写一格状态码与错误码`,
+        `新接口 ${name} 没有写进接口 × 身份表：在 guard-table.ts 的 GUARD_TABLE 里给九种调用方各写一格状态码与错误码`,
       )
     }
     if (def.role === 'scoped' && !(name in cases)) problems.push(scopedHint(name))
@@ -181,7 +188,7 @@ describe('守卫自检', () => {
       '新接口 tasks-export 按范围放行，请在可见范围用例表里加一条：角色看得到什么、看不到时与不存在是否相同',
     ])
     expect(guardProblems(fake, GUARD_TABLE, SCOPED_CASES)).toEqual([
-      '新接口 tasks-export 没有写进接口 × 身份表：在 guard-table.ts 的 GUARD_TABLE 里给八种调用方各写一格状态码与错误码',
+      '新接口 tasks-export 没有写进接口 × 身份表：在 guard-table.ts 的 GUARD_TABLE 里给九种调用方各写一格状态码与错误码',
       scopedHint('tasks-export'),
     ])
     const { 'kb-get': _drop, ...fewer } = SCOPED_CASES
@@ -216,7 +223,7 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
   })
 
   test('每个接口逐格断言状态码与错误码', async () => {
-    const got: Record<string, GuardRow> = {}
+    const got: Record<string, LiveRow> = {}
     // 网络入口每格交给角色服务的次数：只有角色那格的 POST 是 1，其他格（含 GET 的 405）都是 0。
     const handledBy: string[] = []
     // 网络入口两行逐格：服务端请求体是否被读过（服务端请求对象的 bodyUsed）、交给角色服务几次、内部请求几次。
@@ -226,7 +233,7 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
     const wakeTestedBy: string[] = []
     for (const name of Object.keys(ENDPOINTS) as EndpointName[]) {
       const cells: Cell[] = []
-      for (const caller of CALLERS) {
+      for (const caller of LIVE_CALLERS) {
         const req = await CELL_REQUESTS[name](h, caller, shared)
         const wakeBefore = h.wakeTested()
         const before = h.mcpHandled()
@@ -257,9 +264,11 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
         if (name === 'mcp' && caller === 'role') roleList = r
         cells.push(cellOf(ENDPOINTS[name], r))
       }
-      got[name] = row(...cells)
+      got[name] = liveRow(...cells)
     }
-    expect(got).toEqual(GUARD_TABLE as Record<string, GuardRow>)
+    expect(got).toEqual(
+      Object.fromEntries(Object.entries(GUARD_TABLE).map(([n, r]) => [n, liveView(r)])),
+    )
     expect(handledBy).toEqual(['mcp role 1'])
     expect(wakeTestedBy).toEqual(['role-wake-test user 1'])
     // 被拒的格子（含 GET 的 405）请求体没被任何代码读过、没交给角色服务、没有内部请求；
@@ -276,7 +285,7 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
     }
     const expectedCells: Record<string, string> = {}
     for (const name of ['mcp', 'mcp-stream'])
-      for (const caller of CALLERS)
+      for (const caller of LIVE_CALLERS)
         expectedCells[`${name} ${caller}`] =
           `记录 1，读体 false，读到字节 false，处理 0，内部 0，说明 ${textOf[caller]}`
     expectedCells['mcp role'] = '记录 1，读体 true，读到字节 true，处理 1，内部 0，说明 无'
@@ -337,7 +346,7 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
     const got: Record<string, string> = {}
     const before = h.mcpHandled()
     for (const name of ['mcp', 'mcp-stream'] as const) {
-      for (const caller of CALLERS) {
+      for (const caller of LIVE_CALLERS) {
         const req = await CELL_REQUESTS[name](h, caller, shared)
         const r = await h.call(req.path, caller, {
           method: req.method ?? 'GET',
@@ -347,7 +356,7 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
         got[`${name} ${caller}`] = cellOf(ENDPOINTS[name], r)
       }
     }
-    expect(Object.keys(got).length).toBe(CALLERS.length * 2)
+    expect(Object.keys(got).length).toBe(LIVE_CALLERS.length * 2)
     expect(new Set(Object.values(got))).toEqual(new Set(['403 origin_not_allowed']))
     expect(h.mcpHandled()).toBe(before)
   })

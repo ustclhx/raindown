@@ -69,6 +69,39 @@ import {
   taskProposalId,
 } from './events.ts'
 import { isolationProbeReport, readIsolationProbeReport } from './isolation-probe.ts'
+import {
+  dataPutData,
+  dataPutRequest,
+  dataQueryData,
+  dataQueryRequest,
+  reportsDailyData,
+  reportsDailyRequest,
+  sourceDetailData,
+  sourceKeyIssueData,
+  sourceKeyIssueRequest,
+  sourceKeyRevokeData,
+  sourceKeyRevokeRequest,
+  sourceProbeData,
+  sourceProbeRequest,
+  sourcesAddRequest,
+  sourcesEditRequest,
+  sourcesListData,
+  sourcesListRequest,
+  sourcesRemoveData,
+  sourcesRemoveRequest,
+  suggestionsApproveData,
+  suggestionsApproveRequest,
+  suggestionsCreateData,
+  suggestionsCreateRequest,
+  suggestionsListData,
+  suggestionsListRequest,
+  suggestionsRejectData,
+  suggestionsRejectRequest,
+  suggestionsShowData,
+  suggestionsShowRequest,
+  taskEvidenceRecheckData,
+  taskEvidenceRecheckRequest,
+} from './observation-protocol.ts'
 import { deliveredInput, lenientInputs } from './pr-input.ts'
 import {
   prSubscriptionView,
@@ -297,8 +330,52 @@ export const PROTOCOL_ERRORS = {
   wake_not_configured: { status: 409, kind: 'failure' },
   /** 这个角色有一次叫醒正在进行（D12）。 */
   wake_busy: { status: 409, kind: 'failure' },
+  // 监测与分诊（add-observations-and-triage D11、D17、D22）。清单另见 `OBSERVATION_ERROR_CODES`。
+  /** 这个数据源不接受这个写入者：探测类、不在写入名单、或外部数据源的写入者不能读外部内容（P6、P7）。 */
+  source_not_writable: { status: 403, kind: 'failure' },
+  /** 只读任务不能用动手类能力（P2）。 */
+  readonly_task: { status: 403, kind: 'failure' },
+  /** 能读外部内容的角色只能处理只读任务（P3）。 */
+  external_reader_limit: { status: 403, kind: 'failure' },
+  /** 带外部内容的任务只能交给能读外部内容的角色（P4）。 */
+  external_task: { status: 403, kind: 'failure' },
+  /** 审查任务的持有人不能是被审结果单的交单人（P9）。 */
+  review_conflict: { status: 403, kind: 'failure' },
+  /** 数据源文件不合法（details 写明文件与字段）。 */
+  invalid_data_source: { status: 422, kind: 'failure' },
+  /** 数据源还被自动化规则引用，不能删。 */
+  source_in_use: { status: 409, kind: 'failure' },
+  /** 这个数据源没有探测设置。 */
+  probe_not_configured: { status: 409, kind: 'failure' },
+  /** 建议的内容或候选组合变了，指纹对不上：请刷新后再批。 */
+  suggestion_changed: { status: 409, kind: 'failure' },
+  /** 建议已经批准、驳回或被取代。 */
+  suggestion_closed: { status: 409, kind: 'failure' },
+  /** 这个角色在这个项目里的待批建议已满。 */
+  too_many_suggestions: { status: 409, kind: 'failure' },
+  /** 同一分组已经有一张没结束的任务。 */
+  group_busy: { status: 409, kind: 'failure' },
+  /** 中枢取证还没通过，签收要带与当前一致的确认（D22）。 */
+  evidence_not_passed: { status: 409, kind: 'failure' },
 } as const satisfies Record<string, { status: number; kind: 'usage' | 'failure' | 'retryable' }>
 export type ProtocolErrorCode = keyof typeof PROTOCOL_ERRORS
+
+/** 监测与分诊新增的 13 个错误码（D17）：HTTP 状态、退出码与网页文字都要逐个覆盖，测试按这份清单核。 */
+export const OBSERVATION_ERROR_CODES = [
+  'source_not_writable',
+  'readonly_task',
+  'external_reader_limit',
+  'external_task',
+  'review_conflict',
+  'invalid_data_source',
+  'source_in_use',
+  'probe_not_configured',
+  'suggestion_changed',
+  'suggestion_closed',
+  'too_many_suggestions',
+  'group_busy',
+  'evidence_not_passed',
+] as const satisfies readonly ProtocolErrorCode[]
 
 /** 客户端侧（HubClient）专用：连接被拒绝或超时，不会出现在中枢响应中。 */
 export const HUB_UNAVAILABLE = 'hub_unavailable'
@@ -2936,3 +3013,208 @@ export const ENDPOINTS = {
   },
 } as const satisfies Record<string, EndpointDef>
 export type EndpointName = keyof typeof ENDPOINTS
+
+/**
+ * 已定好形状、还没挂载的接口（add-observations-and-triage D17 的 17 个）。
+ *
+ * 它们不在 `ENDPOINTS` 里，所以不进路由、`HubClient`、模式导出和守卫文档。挂载某一行时，把它从这里
+ * 挪进 `ENDPOINTS`（去掉 `errors`），同时把 `hub/test/guard-table.ts` 里 `PENDING_GUARD_TABLE`
+ * 的同名行挪进 `GUARD_TABLE`，再跑 `bun run schemas:gen`。`hub/test/route-registry.test.ts` 双向守着：
+ * 这里的行不能挂载，也不能同时出现在 `ENDPOINTS`。
+ */
+export interface PendingEndpointDef extends EndpointDef {
+  /** 这个接口会返回的错误码（除通用的 unauthorized、forbidden、scope_denied、user_only 外）。 */
+  errors: readonly ProtocolErrorCode[]
+}
+
+export const PENDING_ENDPOINTS = {
+  'data-put': {
+    method: 'POST',
+    path: '/v1/data/:source',
+    auth: true,
+    role: 'scoped',
+    request: dataPutRequest,
+    response: dataPutData,
+    errors: [
+      'invalid_arguments',
+      'not_found',
+      'source_not_writable',
+      'body_too_large',
+      'unsupported_media_type',
+    ],
+  },
+  'data-query': {
+    method: 'GET',
+    path: '/v1/data/:source',
+    auth: true,
+    role: 'scoped',
+    request: dataQueryRequest,
+    response: dataQueryData,
+    errors: ['invalid_arguments', 'not_found'],
+  },
+  'sources-list': {
+    method: 'GET',
+    path: '/v1/sources',
+    auth: true,
+    role: 'scoped',
+    request: sourcesListRequest,
+    response: sourcesListData,
+    errors: ['invalid_arguments', 'unknown_workspace'],
+  },
+  'sources-show': {
+    method: 'GET',
+    path: '/v1/sources/:id',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    response: sourceDetailData,
+    errors: ['not_found'],
+  },
+  'sources-add': {
+    method: 'POST',
+    path: '/v1/sources',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: sourcesAddRequest,
+    response: sourceDetailData,
+    errors: ['invalid_arguments', 'invalid_data_source', 'unknown_workspace'],
+  },
+  'sources-edit': {
+    method: 'POST',
+    path: '/v1/sources/:id',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: sourcesEditRequest,
+    response: sourceDetailData,
+    errors: ['invalid_arguments', 'not_found', 'invalid_data_source'],
+  },
+  'sources-remove': {
+    method: 'POST',
+    path: '/v1/sources/:id/remove',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: sourcesRemoveRequest,
+    response: sourcesRemoveData,
+    errors: ['not_found', 'source_in_use'],
+  },
+  'source-keys-issue': {
+    method: 'POST',
+    path: '/v1/sources/:id/keys',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: sourceKeyIssueRequest,
+    response: sourceKeyIssueData,
+    errors: ['invalid_arguments', 'not_found', 'invalid_data_source', 'secret_suspected'],
+  },
+  'source-keys-revoke': {
+    method: 'POST',
+    path: '/v1/source-keys/:key/revoke',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: sourceKeyRevokeRequest,
+    response: sourceKeyRevokeData,
+    errors: ['not_found'],
+  },
+  'sources-probe': {
+    method: 'POST',
+    path: '/v1/sources/:id/probe',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: sourceProbeRequest,
+    response: sourceProbeData,
+    errors: ['not_found', 'invalid_data_source', 'probe_not_configured'],
+  },
+  'suggestions-create': {
+    method: 'POST',
+    path: '/v1/suggestions',
+    auth: true,
+    role: 'scoped',
+    request: suggestionsCreateRequest,
+    response: suggestionsCreateData,
+    errors: [
+      'invalid_arguments',
+      'not_found',
+      'unknown_workspace',
+      'unknown_role',
+      'deliverable_not_found',
+      'suggestion_closed',
+      'too_many_suggestions',
+      'secret_suspected',
+    ],
+  },
+  'suggestions-list': {
+    method: 'GET',
+    path: '/v1/suggestions',
+    auth: true,
+    role: 'scoped',
+    request: suggestionsListRequest,
+    response: suggestionsListData,
+    errors: ['invalid_arguments'],
+  },
+  'suggestions-show': {
+    method: 'GET',
+    path: '/v1/suggestions/:id',
+    auth: true,
+    role: 'scoped',
+    request: suggestionsShowRequest,
+    response: suggestionsShowData,
+    errors: ['invalid_arguments', 'not_found', 'deliverable_not_found'],
+  },
+  'suggestions-approve': {
+    method: 'POST',
+    path: '/v1/suggestions/:id/approve',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: suggestionsApproveRequest,
+    response: suggestionsApproveData,
+    errors: [
+      'invalid_arguments',
+      'not_found',
+      'suggestion_changed',
+      'suggestion_closed',
+      'role_not_authorized',
+      'external_task',
+      'external_reader_limit',
+      'readonly_task',
+      'deliverable_not_found',
+    ],
+  },
+  'suggestions-reject': {
+    method: 'POST',
+    path: '/v1/suggestions/:id/reject',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: suggestionsRejectRequest,
+    response: suggestionsRejectData,
+    errors: ['invalid_arguments', 'not_found', 'suggestion_closed'],
+  },
+  'reports-daily': {
+    method: 'GET',
+    path: '/v1/reports/daily',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: reportsDailyRequest,
+    response: reportsDailyData,
+    errors: ['invalid_arguments'],
+  },
+  'task-evidence-recheck': {
+    method: 'POST',
+    path: '/v1/tasks/:id/evidence',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: taskEvidenceRecheckRequest,
+    response: taskEvidenceRecheckData,
+    errors: ['not_found', 'not_verifying', 'invalid_transition'],
+  },
+} as const satisfies Record<string, PendingEndpointDef>
+export type PendingEndpointName = keyof typeof PENDING_ENDPOINTS

@@ -65,7 +65,39 @@ const BY_CODE: Record<string, (e: ErrorLike) => string> = {
     '这次没有保存：角色设置没能记录进数据目录的变更记录，已经恢复成原来的样子。请检查数据目录的状态后再试。',
   unknown_workspace: () =>
     '所选的项目不存在或已被移除，这次没有生效。请刷新页面，重新选择项目后再试。',
+  // 监测与分诊（add-observations-and-triage D17）。只会回给角色的几个码见 ROLE_ONLY_CODES。
+  invalid_data_source: (e) => {
+    const n = (e.details as { problems?: unknown[] } | undefined)?.problems?.length
+    return n
+      ? `数据源设置有 ${n} 个问题，这次没有保存。请按下面的红字改好后再试。`
+      : '这个数据源的设置有问题，这次没有生效。请先把数据源设置改好。'
+  },
+  source_in_use: () =>
+    '这个数据源还有自动化规则在用，这次没有删除。请先到相关角色里去掉引用它的规则，再删除。',
+  probe_not_configured: () =>
+    '这个数据源没有设置要检查的地址，所以没法再查一次。请先在数据源设置里填好地址。',
+  suggestion_changed: () =>
+    '这条建议或你选的执行方式在你打开页面之后变了，这次没有批准。请刷新页面，看清最新内容后再批。',
+  suggestion_closed: () =>
+    '这条建议已经处理过了（批准、驳回或被新建议取代），这次没有生效。请刷新页面。',
+  group_busy: () => '同一件事已经有一张任务在处理，这次没有新开。请先看那张任务。',
+  readonly_task: () => '这张任务只读，请换一个没有建任务权限的角色，或由你自己接手。',
+  review_conflict: () => '提交结果的人不能审查自己的结果，请换一个人审查。',
+  source_not_writable: () => '这个数据源不接受这次上传，请检查数据源和允许写入的名单。',
+  evidence_not_passed: () =>
+    '自动检查还没通过，或检查结果已更新。这次没有签收，请刷新后查看最新结果，再确认签收。',
+  external_task: () =>
+    '这件事带有外部来的内容，只能交给能读外部内容的角色，这次没有生效。请换一个这样的角色，或者不指派。',
+  external_reader_limit: () =>
+    '能读外部内容的角色只能做只读任务，这次没有生效。请勾选“只读”，或换一个角色。',
 }
+
+/**
+ * 只会回给角色、不会出现在网页上的错误码（add-observations-and-triage D11、D13）：
+ * 只有角色能提建议，待批建议已满只会回给角色。
+ * 网页的错误说明测试按这份清单与 BY_CODE 一起核：新增的错误码必须落在其中一处。
+ */
+export const ROLE_ONLY_CODES = ['too_many_suggestions'] as const
 
 /** 返回中文说明；这个错误码没有登记时返回 null，由调用方沿用服务返回的说明。 */
 export function friendlyMessage(e: ErrorLike): string | null {

@@ -9,6 +9,7 @@
 export * from './agent-config.ts'
 export * from './brief.ts'
 export * from './load.ts'
+export * from './permits.ts'
 export * from './role-events.ts'
 export * from './trial.ts'
 export * from './types.ts'
