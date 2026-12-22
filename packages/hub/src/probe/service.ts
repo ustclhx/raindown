@@ -42,6 +42,8 @@ export interface ProbeSampleDetail {
   /** 本人"再探一次"写的为 true，计划探测为 false（查数据与监测状态按 `manual` 读）。 */
   manual: boolean
   every_minutes: number
+  /** 出发与返回核对用的那个判据摘要；成效统计靠它认出探测的地址或期望中途改过（只在中枢内用，不给角色看）。 */
+  criteria: string
 }
 
 export interface ProbeSourceResult {
@@ -182,6 +184,7 @@ export function createProbeService(o: ProbeServiceOptions): ProbeService {
       bytes: reading.bytes,
       manual: trigger === 'manual',
       every_minutes: src.probe.every_minutes,
+      criteria,
     }
     const [row] = store.write(
       {
