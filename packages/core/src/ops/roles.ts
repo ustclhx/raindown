@@ -31,6 +31,7 @@ import {
 import {
   PICKUP_MINUTES_MAX,
   PICKUP_MINUTES_MIN,
+  PRINCIPAL_CAPABILITIES_DESCRIPTION,
   WAKE_COMMAND_ARGS_MAX,
 } from '../principals/types.ts'
 import { WAKE_TEST_CLI_TIMEOUT_MS, type WakeEditInput } from '../principals/wake.ts'
@@ -156,8 +157,7 @@ const fields = {
     .max(200)
     .meta({ description: '能进的项目（ws/<id>），可以写多次' }),
   can: z.array(z.string().max(40)).max(10).meta({
-    description:
-      '另开的能力：task_create（建交付任务）、task_propose（提建议）、data_put（记录数据）、data_query（查数据）',
+    description: PRINCIPAL_CAPABILITIES_DESCRIPTION,
   }),
   claim_minutes: z.number().meta({ description: '领取时长（分钟），5–10080，缺省 120' }),
 }

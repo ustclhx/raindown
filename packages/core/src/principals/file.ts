@@ -7,6 +7,7 @@ import {
   CLAIM_MINUTES_MIN,
   codePoints,
   PRINCIPAL_CAPABILITIES,
+  PRINCIPAL_CAPABILITIES_DESCRIPTION,
   PRINCIPAL_KINDS,
   PRINCIPAL_NAME_MAX,
   PRINCIPAL_WORKSPACES_MAX,
@@ -52,8 +53,7 @@ export const principalFile = z
       .array(z.enum(PRINCIPAL_CAPABILITIES))
       .refine(uniqueItems, { message: '能力不能重复' })
       .meta({
-        description:
-          '另开的能力：task_create（建交付任务）、task_propose（提建议）、data_put（记录数据）、data_query（查数据）',
+        description: PRINCIPAL_CAPABILITIES_DESCRIPTION,
         uniqueItems: true,
       }),
     claim_minutes: z

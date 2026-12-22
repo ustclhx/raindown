@@ -35,7 +35,7 @@ function stateText(status: SourceSummary['status']): string {
   if (status.state === 'interrupted') {
     // 只写事实；原因只取最近一条采样自己带的本机原因（D7），不推算"中枢停过"。
     const why = status.reason ? `；原因：${LOCAL_REASON_TEXT[status.reason]}` : ''
-    return `${STATE_TEXT.interrupted}（${status.since} 以来没有数据${why}）`
+    return `${STATE_TEXT.interrupted}（自 ${status.since} 起没收到新数据${why}）`
   }
   return STATE_TEXT[status.state]
 }

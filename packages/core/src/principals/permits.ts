@@ -1,5 +1,10 @@
 import type { SourceOrigin } from '../sources/schema.ts'
-import { type Capability, hasActCapability, type PrincipalKind } from './types.ts'
+import {
+  type Capability,
+  hasActCapability,
+  PRINCIPAL_CAPABILITY_TEXT,
+  type PrincipalKind,
+} from './types.ts'
 
 /**
  * 权限判定（add-observations-and-triage D11，★ 与下一个变更共用）：P1–P9 的纯函数。
@@ -185,7 +190,8 @@ export function sourceWriterProblem(
   if (!writer) return `写入者 ${writerId} 不存在`
   if (!writer.workspaces.includes(source.workspace))
     return `写入者 ${writerId} 不能进这个数据源的项目`
-  if (!writer.can.includes('data_put')) return `写入者 ${writerId} 没开"记录数据"能力（data_put）`
+  if (!writer.can.includes('data_put'))
+    return `写入者 ${writerId} 没开“${PRINCIPAL_CAPABILITY_TEXT.data_put}”的能力`
   if (source.origin === 'external' && !writer.reads_external)
     return '外部数据源只能由能读外部内容的角色写入'
   if (source.origin === 'internal' && writer.reads_external)

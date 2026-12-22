@@ -95,19 +95,25 @@ export function createProbeService(o: ProbeServiceOptions): ProbeService {
   let stopped = false
   let inflight = 0
 
-  const read = async (probe: Parameters<typeof readProbe>[0]) => {
+  const read = (probe: Parameters<typeof readProbe>[0]) =>
+    readProbe(probe, {
+      secret: o.secret,
+      signal: controller.signal,
+      now,
+      ...(o.transport ? { transport: o.transport } : {}),
+      ...(o.timeoutMs === undefined ? {} : { timeoutMs: o.timeoutMs }),
+    })
+
+  /**
+   * 在途计数覆盖一次探测的全程：出发前读设置、访问对方、返回后再读设置、写采样与判定。
+   * 只数访问对方那一段时，计时器刚触发、还在读设置的探测数成 0，等"在途清空"的人会在采样写下之前就往下走。
+   * 计数在调用的同步部分里加上（计划探测由定时器同步调用），触发后立刻可见。
+   */
+  const tracked = <T>(run: () => Promise<T>): Promise<T> => {
     inflight++
-    try {
-      return await readProbe(probe, {
-        secret: o.secret,
-        signal: controller.signal,
-        now,
-        ...(o.transport ? { transport: o.transport } : {}),
-        ...(o.timeoutMs === undefined ? {} : { timeoutMs: o.timeoutMs }),
-      })
-    } finally {
+    return run().finally(() => {
       inflight--
-    }
+    })
   }
 
   /** 现读数据源；读不到、不合法、不带探测都返回问题。 */
@@ -116,7 +122,11 @@ export function createProbeService(o: ProbeServiceOptions): ProbeService {
     return r
   }
 
-  async function probe(id: string, trigger: ProbeTrigger): Promise<Result<ProbeSourceResult>> {
+  function probe(id: string, trigger: ProbeTrigger): Promise<Result<ProbeSourceResult>> {
+    return tracked(() => probeOnce(id, trigger))
+  }
+
+  async function probeOnce(id: string, trigger: ProbeTrigger): Promise<Result<ProbeSourceResult>> {
     if (stopped) return fail('retryable', 'hub_busy', '中枢正在停止，没有探测')
     const before = await current(id)
     if (before.state === 'absent') return fail('failure', 'not_found', `没有数据源 ${id}`)
@@ -208,33 +218,37 @@ export function createProbeService(o: ProbeServiceOptions): ProbeService {
       ),
   }
 
+  async function evidenceOnce(
+    snapshot: ProbeSnapshot,
+  ): Promise<EvidenceReading | typeof PROBE_CANCELLED> {
+    if (stopped) return PROBE_CANCELLED
+    const want: SourceSnapshot = {
+      id: snapshot.id,
+      workspace: snapshot.workspace,
+      origin: snapshot.origin,
+    }
+    // 读不到、不合法、不再带探测、变成外部、与建任务时固定的快照不一致：都记没测成。
+    const matches = (r: Awaited<ReturnType<typeof current>>) =>
+      r.state === 'ok' &&
+      r.source.probe !== undefined &&
+      r.source.origin === 'internal' &&
+      sameSourceIdentity(want, snapshotOf(r.source)) &&
+      probeCriteriaDigest(r.source.probe) === snapshot.criteria
+    const before = await current(snapshot.id)
+    if (!matches(before) || before.state !== 'ok' || !before.source.probe) {
+      return { code: 'source_changed', outcome: 'unknown' }
+    }
+    const reading = await read(before.source.probe)
+    if (reading === PROBE_CANCELLED || stopped) return PROBE_CANCELLED
+    const after = await current(snapshot.id)
+    if (!matches(after)) return { code: 'source_changed', outcome: 'unknown' }
+    return reading
+  }
+
   return {
     rules,
     probe,
-    async evidence(snapshot) {
-      if (stopped) return PROBE_CANCELLED
-      const want: SourceSnapshot = {
-        id: snapshot.id,
-        workspace: snapshot.workspace,
-        origin: snapshot.origin,
-      }
-      // 读不到、不合法、不再带探测、变成外部、与建任务时固定的快照不一致：都记没测成。
-      const matches = (r: Awaited<ReturnType<typeof current>>) =>
-        r.state === 'ok' &&
-        r.source.probe !== undefined &&
-        r.source.origin === 'internal' &&
-        sameSourceIdentity(want, snapshotOf(r.source)) &&
-        probeCriteriaDigest(r.source.probe) === snapshot.criteria
-      const before = await current(snapshot.id)
-      if (!matches(before) || before.state !== 'ok' || !before.source.probe) {
-        return { code: 'source_changed', outcome: 'unknown' }
-      }
-      const reading = await read(before.source.probe)
-      if (reading === PROBE_CANCELLED || stopped) return PROBE_CANCELLED
-      const after = await current(snapshot.id)
-      if (!matches(after)) return { code: 'source_changed', outcome: 'unknown' }
-      return reading
-    },
+    evidence: (snapshot) => tracked(() => evidenceOnce(snapshot)),
     inflight: () => inflight,
     stop() {
       stopped = true

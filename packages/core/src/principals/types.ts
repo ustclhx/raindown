@@ -88,7 +88,7 @@ export const CAPABILITY_TOOLS = {
 } as const satisfies Record<Capability, { tool: string; description: string }>
 
 /**
- * 角色文件接受的能力（加载器的白名单）：建交付任务、提建议、记录数据、查数据。
+ * 角色文件接受的能力（加载器的白名单）：建交付任务、提建议、往数据源写数据、查数据源的数据。
  * 必须是 `CAPABILITIES` 的子集。
  */
 export const PRINCIPAL_CAPABILITIES = [
@@ -98,6 +98,22 @@ export const PRINCIPAL_CAPABILITIES = [
   'data_query',
 ] as const satisfies readonly Capability[]
 export type PrincipalCapability = (typeof PRINCIPAL_CAPABILITIES)[number]
+
+/**
+ * 能力给人看的名字：网页角色页、接口与命令行的说明、报错都从这里取，同一种能力只有一个叫法
+ * （`hub/test/capability-names.test.ts` 守着）。
+ */
+export const PRINCIPAL_CAPABILITY_TEXT: Readonly<Record<PrincipalCapability, string>> = {
+  task_create: '建交付任务',
+  task_propose: '提建议',
+  data_put: '往数据源写数据',
+  data_query: '查数据源的数据',
+}
+
+/** 角色文件、接口与命令行里 `can` 一项的说明。 */
+export const PRINCIPAL_CAPABILITIES_DESCRIPTION = `另开的能力：${PRINCIPAL_CAPABILITIES.map(
+  (c) => `${c}（${PRINCIPAL_CAPABILITY_TEXT[c]}）`,
+).join('、')}`
 
 /**
  * 是否能读外部内容（D11）：从第一次签发凭据起固定，与 `kind` 用同一个证据入口。缺省为否。

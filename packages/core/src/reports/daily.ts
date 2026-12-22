@@ -410,8 +410,8 @@ function countsText(label: string, c: ReportCounts): string {
   return `${label} ${parts.join('、')}`
 }
 
-function sourceLines(s: DailyReportSource, date: string): string[] {
-  const head = `- ${s.id}（${s.workspace}）：`
+/** 一个数据源这一天的次数（一行，各部分用"；"连起来）。 */
+export function reportSourceSummary(s: DailyReportSource): string {
   const parts: string[] = []
   if (s.kind === 'probe') {
     parts.push(countsText('计划探测', s.planned))
@@ -423,20 +423,38 @@ function sourceLines(s: DailyReportSource, date: string): string[] {
       `收到 ${sum(c)} 条${c.fail > 0 ? `，其中 ${c.fail} 条是失败` : ''}${c.unknown > 0 ? `，${c.unknown} 条没测成` : ''}`,
     )
   }
-  const lines = [`${head}${parts.join('；')}`]
+  return parts.join('；')
+}
+
+/** 资料不足（某个数据源）。 */
+export const REPORT_SOURCE_INSUFFICIENT_TEXT =
+  '资料不足：这一天的数据不全（没有数据、数据文件中途换过，或已经过了保留天数），上面的次数不完整'
+/** 资料不足（数据源目录读不出，没有数据源行）。 */
+export const REPORT_DIRECTORY_UNAVAILABLE_TEXT = '资料不足：无法读取数据源目录，请检查设置。'
+
+/** 一个数据源次数之外的几行：没测成的原因、没有数据的时段、资料不足。 */
+export function reportSourceNotes(s: DailyReportSource, date: string): string[] {
+  const lines: string[] = []
   if (s.unknown_reasons.length > 0) {
     lines.push(
-      `  没测成的原因：${s.unknown_reasons.map((r) => `${LOCAL_REASON_TEXT[r.code]} ${r.count} 次`).join('、')}`,
+      `没测成的原因：${s.unknown_reasons.map((r) => `${LOCAL_REASON_TEXT[r.code]} ${r.count} 次`).join('、')}`,
     )
   }
-  for (const g of s.gaps) lines.push(`  ${clock(g.from, date)} 到 ${clock(g.to, date)} 没有数据`)
-  if (s.insufficient) {
-    lines.push(
-      '  资料不足：这一天的采样不全（没有采样、采样文件中途换过，或已经过了保留期），上面的次数不完整',
-    )
-  }
+  for (const g of s.gaps) lines.push(`${clock(g.from, date)} 到 ${clock(g.to, date)} 没有数据`)
+  if (s.insufficient) lines.push(REPORT_SOURCE_INSUFFICIENT_TEXT)
   return lines
 }
+
+function sourceLines(s: DailyReportSource, date: string): string[] {
+  return [
+    `- ${s.id}（${s.workspace}）：${reportSourceSummary(s)}`,
+    ...reportSourceNotes(s, date).map((l) => `  ${l}`),
+  ]
+}
+
+/** 设置读不出来的数据源（只有标识）。 */
+export const reportInvalidSourceText = (o: { today?: boolean } = {}) =>
+  `设置有问题，读不出来，没法知道${o.today ? '今天' : '这一天'}监测得怎样；请先改好设置`
 
 const REASON_TEXT: Record<ReportAttentionReason, string> = {
   gap: '有一段时间没有收到数据',
@@ -454,34 +472,35 @@ function ruleList(list: readonly RuleCount[]): string {
   return list.map((r) => `${r.role} 的规则 ${r.rule}（${r.count} 次）`).join('、')
 }
 
-/** 日报给人看的正文：发生了什么、要不要管、去哪看。 */
-export function renderDailyReport(r: DailyReport, o: { today?: boolean } = {}): string {
+/** 日报开头：一句总的话，要看一眼时再列出理由。 */
+export function reportHeadline(
+  r: DailyReport,
+  o: { today?: boolean } = {},
+): { text: string; reasons: string[] } {
   const when = o.today ? '今天到现在' : `${r.date} 这一天`
-  const lines: string[] = []
-  const a = r.automation
   const totalChecks = r.sources.reduce((n, s) => n + countsOf(s).reduce((m, c) => m + sum(c), 0), 0)
   if (reportAllClear(r)) {
-    lines.push(
-      r.sources.length === 0
-        ? `${when}一切正常：没有在监测的数据源；自动化没有开任务；没有在等你的事。`
-        : `${when}一切正常：监测了 ${new Set(r.sources.map((s) => s.id)).size} 个数据源共 ${totalChecks} 次，都正常；自动化没有开任务；没有在等你的事。`,
-    )
-  } else if (r.attention) {
-    lines.push(`${when}有 ${r.attention_reasons.length} 件事要看一眼：`)
-    for (const reason of r.attention_reasons) lines.push(`- ${REASON_TEXT[reason]}`)
-  } else {
-    lines.push(`${when}没有要特别处理的事，下面是明细。`)
+    return {
+      text:
+        r.sources.length === 0
+          ? `${when}一切正常：没有在监测的数据源；自动化没有开任务；没有在等你的事。`
+          : `${when}一切正常：监测了 ${new Set(r.sources.map((s) => s.id)).size} 个数据源共 ${totalChecks} 次，都正常；自动化没有开任务；没有在等你的事。`,
+      reasons: [],
+    }
   }
-  if (r.sources.length + r.invalid_sources.length > 0) {
-    lines.push('', '数据源：')
-    for (const s of r.sources) lines.push(...sourceLines(s, r.date))
-    for (const id of r.invalid_sources)
-      lines.push(
-        `- ${id}：设置有问题，读不出来，没法知道${o.today ? '今天' : '这一天'}监测得怎样；请先改好设置`,
-      )
+  if (r.attention) {
+    return {
+      text: `${when}有 ${r.attention_reasons.length} 件事要看一眼：`,
+      reasons: r.attention_reasons.map((reason) => REASON_TEXT[reason]),
+    }
   }
-  if (r.insufficient && !r.sources.some((s) => s.insufficient))
-    lines.push('资料不足：无法读取数据源目录，请检查设置。')
+  return { text: `${when}没有要特别处理的事，下面是明细。`, reasons: [] }
+}
+
+/** 数据源之后的几行：自动化、任务、在等你的事、其他。 */
+export function reportTailLines(r: DailyReport): string[] {
+  const lines: string[] = []
+  const a = r.automation
   const auto: string[] = []
   if (a.opened.length > 0) {
     auto.push(
@@ -495,7 +514,7 @@ export function renderDailyReport(r: DailyReport, o: { today?: boolean } = {}): 
   if (a.observation_limit.length > 0) {
     auto.push(`来回变化太频繁、暂停了记录：${ruleList(a.observation_limit)}`)
   }
-  lines.push('', auto.length > 0 ? `自动化：${auto.join('；')}。` : '自动化：没有开任务。')
+  lines.push(auto.length > 0 ? `自动化：${auto.join('；')}。` : '自动化：没有开任务。')
   const t = r.tasks
   lines.push(
     `任务：新建 ${t.created} 个，完成 ${t.done} 个，失败 ${t.failed.length} 个${t.failed.length > 0 ? `（${t.failed.join('、')}）` : ''}。`,
@@ -522,5 +541,20 @@ export function renderDailyReport(r: DailyReport, o: { today?: boolean } = {}): 
     x.patrol_reports > 0 ? `主管巡检日报 ${x.patrol_reports} 份` : '',
   ].filter(Boolean)
   if (other.length > 0) lines.push(`其他：${other.join('，')}。`)
+  return lines
+}
+
+/** 日报给人看的正文：发生了什么、要不要管、去哪看。 */
+export function renderDailyReport(r: DailyReport, o: { today?: boolean } = {}): string {
+  const head = reportHeadline(r, o)
+  const lines: string[] = [head.text, ...head.reasons.map((x) => `- ${x}`)]
+  if (r.sources.length + r.invalid_sources.length > 0) {
+    lines.push('', '数据源：')
+    for (const s of r.sources) lines.push(...sourceLines(s, r.date))
+    for (const id of r.invalid_sources) lines.push(`- ${id}：${reportInvalidSourceText(o)}`)
+  }
+  if (r.insufficient && !r.sources.some((s) => s.insufficient))
+    lines.push(REPORT_DIRECTORY_UNAVAILABLE_TEXT)
+  lines.push('', ...reportTailLines(r))
   return lines.join('\n')
 }

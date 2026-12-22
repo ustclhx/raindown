@@ -97,10 +97,10 @@ type SampleKey = (typeof SAMPLE_KEYS)[number]
 /** 每个字段出错时的固定说明（不含任何写进来的值）。 */
 export const SAMPLE_FIELD_MESSAGES: Readonly<Record<SampleKey, string>> = {
   subject: '对象名只能是 1–64 个字母、数字或 ._:/-',
-  observed_at: '观测时间要写成 ISO 8601，且不能早于 7 天、不能晚于 5 分钟',
+  observed_at: '观测时间要写成 2026-12-23T08:00:00+08:00 这样，且不能早于 7 天、不能晚于 5 分钟',
   status: '状态只能是 ok 或 fail',
   value: '数值要是有限的数字',
-  fields: `fields 最多 ${SAMPLE_FIELDS_MAX} 个键，键只能用 1–32 个小写字母、数字或下划线，值只能是数字、布尔或不超过 ${SAMPLE_FIELD_TEXT_MAX} 字的文字`,
+  fields: `fields 最多 ${SAMPLE_FIELDS_MAX} 项，项名只能用 1–32 个小写字母、数字或下划线，值只能是数字、true 或 false，或不超过 ${SAMPLE_FIELD_TEXT_MAX} 字的文字`,
   text: `原文不能超过 ${SAMPLE_TEXT_MAX_BYTES} 字节`,
 }
 
@@ -148,17 +148,17 @@ export function sampleProblemsOf(issues: readonly z.core.$ZodIssue[]): SamplePro
       add(
         `samples.${index}`,
         issue.code === 'unrecognized_keys'
-          ? '这条采样有不认识的字段：只能写 subject、observed_at、status、value、fields、text，来源由数据源登记决定'
+          ? '这条数据有不认识的字段：只能写 subject、observed_at、status、value、fields、text，来源由数据源登记决定'
           : issue.code === 'custom'
             ? 'status、value、fields、text 至少要写一个'
-            : '每条采样要是一个对象',
+            : '每条数据要用大括号写成 {…}',
       )
       continue
     }
     if (typeof key === 'string' && (SAMPLE_KEYS as readonly string[]).includes(key)) {
       add(`samples.${index}.${key}`, SAMPLE_FIELD_MESSAGES[key as SampleKey])
     } else {
-      add(`samples.${index}`, '这条采样有不认识的字段')
+      add(`samples.${index}`, '这条数据有不认识的字段')
     }
   }
   return [...out].map(([path, message]) => ({ path, message }))

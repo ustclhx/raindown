@@ -382,23 +382,46 @@ export const Shell: FC<{ title: string; children?: Child }> = ({ title, children
   </html>
 )
 
-export type SiteSection = 'board' | 'inbox' | 'new' | 'roles'
+export type SiteSection = 'projects' | 'board' | 'inbox' | 'new' | 'roles'
 
-/** 页头的页面导航：当前所在的页用 aria-current 标出。 */
-export const SiteNav: FC<{ current?: SiteSection | undefined }> = ({ current }) => (
-  <nav class="site-nav" aria-label="页面">
-    <a href="/ui/board" aria-current={current === 'board' ? 'page' : undefined}>
-      看板
-    </a>
-    <a href="/ui" aria-current={current === 'inbox' ? 'page' : undefined}>
-      需要我的
-    </a>
-    <a href="/ui/roles" aria-current={current === 'roles' ? 'page' : undefined}>
-      角色
-    </a>
-    <a href="/ui/tasks/new" aria-current={current === 'new' ? 'page' : undefined}>
-      新建任务
-    </a>
+/**
+ * 页头的页面导航（add-observations-and-triage D18）：四项"项目、看板、需要我的、角色"，当前所在的页用
+ * aria-current 标出。"新建任务"不在导航里，在看板页头和项目页上各有一个按钮；新建任务页标"看板"。
+ */
+export const SiteNav: FC<{ current?: SiteSection | undefined }> = ({ current }) => {
+  const at = (s: SiteSection) =>
+    current === s || (s === 'board' && current === 'new') ? 'page' : undefined
+  return (
+    <nav class="site-nav" aria-label="页面">
+      <a href="/ui/projects" aria-current={at('projects')}>
+        项目
+      </a>
+      <a href="/ui/board" aria-current={at('board')}>
+        看板
+      </a>
+      <a href="/ui" aria-current={at('inbox')}>
+        需要我的
+      </a>
+      <a href="/ui/roles" aria-current={at('roles')}>
+        角色
+      </a>
+    </nav>
+  )
+}
+
+/** 面包屑（D18）：项目 › <项目> › <数据源 / 日报 / 建议>；最后一项是当前页，不做链接。 */
+export const Crumbs: FC<{ trail: { label: string; href?: string }[] }> = ({ trail }) => (
+  <nav class="crumbs" aria-label="位置">
+    {trail.map((t, i) => (
+      <>
+        {i > 0 ? <span aria-hidden="true"> › </span> : null}
+        {t.href && i < trail.length - 1 ? (
+          <a href={t.href}>{t.label}</a>
+        ) : (
+          <span aria-current="page">{t.label}</span>
+        )}
+      </>
+    ))}
   </nav>
 )
 

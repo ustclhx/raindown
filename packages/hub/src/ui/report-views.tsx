@@ -1,0 +1,187 @@
+/** @jsxImportSource hono/jsx */
+import {
+  type DailyReport,
+  type DailyReportSource,
+  REPORT_DIRECTORY_UNAVAILABLE_TEXT,
+  reportAllClear,
+  reportHeadline,
+  reportInvalidSourceText,
+  reportSourceNotes,
+  reportSourceSummary,
+  reportTailLines,
+} from '@raindown/core'
+import type { FC } from 'hono/jsx'
+import { Crumbs, Shell } from './page.tsx'
+import { reportAnchor, sourceHref } from './source-views.tsx'
+import { TopBar } from './task-views.tsx'
+
+/**
+ * 日报页 `/ui/reports/<日期>`（add-observations-and-triage D16、D18）：按项目分节显示程序算出的日报。
+ *
+ * 文字全部取自核心的日报函数（`reportHeadline`、`reportSourceSummary` 等），与收件箱条目、
+ * `raindown report show` 同一套说法；页面只负责分节和链接。日报里没有外部原文（只有计数、编号、时间段和对象摘要）。
+ */
+
+export interface ReportPageModel {
+  date: string
+  /** 今天：现算到此刻，不入账。 */
+  today: boolean
+  report: DailyReport | null
+  prev: string | null
+  /** 后一天；已经是今天时为 null。 */
+  next: string | null
+  /** 这一天没有日报时，最近的一份在哪天。 */
+  latest: string | null
+  /** 数据源现在的名字（按标识）；已删或设置读不出的不在里面，页面只写标识。 */
+  names: ReadonlyMap<string, string>
+}
+
+const KIND_TEXT = { probe: '探测', push: '推送' } as const
+
+/** 这一行有失败次数（计划、手动或收到的失败）：用和项目页一样的失败颜色。 */
+const hasFailures = (s: DailyReportSource) =>
+  s.kind === 'probe' ? s.planned.fail + s.manual.fail > 0 : s.pushed.fail > 0
+
+/** 按项目分组；同一数据源当天换过采集方式时有两行，个数按标识算。 */
+function byProject(sources: readonly DailyReportSource[]): [string, DailyReportSource[]][] {
+  const groups = new Map<string, DailyReportSource[]>()
+  for (const s of sources) groups.set(s.workspace, [...(groups.get(s.workspace) ?? []), s])
+  return [...groups].sort(([a], [b]) => a.localeCompare(b))
+}
+
+/** 数据源写现在的名字，后面小字带标识；已删或读不出（没有名字）时只写标识。 */
+const SourceLabel: FC<{ id: string; names: ReadonlyMap<string, string> }> = ({ id, names }) => {
+  const name = names.get(id)
+  return name === undefined ? (
+    <a href={sourceHref(id)}>{id}</a>
+  ) : (
+    <>
+      <a href={sourceHref(id)}>{name}</a> <span class="sid">标识 {id}</span>
+    </>
+  )
+}
+
+const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model, report: r }) => {
+  const head = reportHeadline(r, { today: model.today })
+  const directoryUnavailable = r.insufficient && !r.sources.some((s) => s.insufficient)
+  return (
+    <>
+      <section data-section="summary" data-all-clear={reportAllClear(r) ? 'true' : undefined}>
+        <p class="report-headline">{head.text}</p>
+        {head.reasons.length > 0 ? (
+          <ul data-reasons>
+            {head.reasons.map((x) => (
+              <li>{x}</li>
+            ))}
+          </ul>
+        ) : null}
+        {directoryUnavailable ? (
+          <p data-directory-unavailable>{REPORT_DIRECTORY_UNAVAILABLE_TEXT}</p>
+        ) : null}
+      </section>
+
+      {byProject(r.sources).map(([ref, rows]) => (
+        <section id={reportAnchor(ref)} data-project={ref}>
+          <h2>{ref}</h2>
+          <p class="meta">{new Set(rows.map((s) => s.id)).size} 个数据源</p>
+          <ul class="samples">
+            {rows.map((s) => (
+              <li data-source={s.id} data-kind={s.kind}>
+                <SourceLabel id={s.id} names={model.names} />
+                <span
+                  class={hasFailures(s) ? 'meta state' : 'meta'}
+                  data-state={hasFailures(s) ? 'failing' : undefined}
+                >
+                  {KIND_TEXT[s.kind]} · {reportSourceSummary(s)}
+                </span>
+                {reportSourceNotes(s, r.date).map((line) => (
+                  <span class="meta report-note">{line}</span>
+                ))}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+
+      {r.invalid_sources.length > 0 ? (
+        <section data-section="invalid-sources">
+          <h2>设置读不出来的数据源</h2>
+          <ul>
+            {r.invalid_sources.map((id) => (
+              <li data-invalid-source={id}>
+                <SourceLabel id={id} names={model.names} />：
+                {reportInvalidSourceText({ today: model.today })}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      <section data-section="tail">
+        <h2>自动化、任务和等你的事</h2>
+        {reportTailLines(r).map((line) => (
+          <p>{line}</p>
+        ))}
+      </section>
+    </>
+  )
+}
+
+export const ReportPage: FC<{ model: ReportPageModel }> = ({ model }) => (
+  <Shell title={`${model.date} 日报 · Raindown`}>
+    <body>
+      <TopBar current="projects" />
+      <main class="task-page report-page" data-report={model.date}>
+        <Crumbs
+          trail={[{ label: '项目', href: '/ui/projects' }, { label: `日报 ${model.date}` }]}
+        />
+        <h1>
+          {model.date} 日报{model.today ? '（今天到现在）' : ''}
+        </h1>
+        <p class="lead-actions report-days" data-report-days>
+          {model.prev ? (
+            <a class="btn secondary small" href={`/ui/reports/${model.prev}`} data-day="prev">
+              前一天 {model.prev}
+            </a>
+          ) : null}
+          {model.next ? (
+            <a class="btn secondary small" href={`/ui/reports/${model.next}`} data-day="next">
+              后一天 {model.next}
+            </a>
+          ) : null}
+        </p>
+        {model.report ? (
+          <ReportBody model={model} report={model.report} />
+        ) : (
+          <section data-section="summary">
+            <p class="empty-note" data-empty="report">
+              这一天没有日报。日报每天早上算出前一天的一份；装好之前的日子，或者这一天的日报还没算出来时，就没有。
+            </p>
+            {model.latest ? (
+              <p>
+                <a href={`/ui/reports/${model.latest}`}>看最近的一份（{model.latest}）</a>
+              </p>
+            ) : null}
+          </section>
+        )}
+      </main>
+    </body>
+  </Shell>
+)
+
+export const ReportNotFoundPage: FC = () => (
+  <Shell title="找不到这份日报 · Raindown">
+    <body>
+      <TopBar current="projects" />
+      <main class="task-page">
+        <Crumbs trail={[{ label: '项目', href: '/ui/projects' }, { label: '日报' }]} />
+        <div class="page-error" role="alert" data-error-code="invalid_arguments">
+          <p>地址里的日期不对，要写成 2026-12-22 这样。请回到项目列表，从“日报”进去。</p>
+        </div>
+        <p>
+          <a href="/ui/projects">回到项目列表</a>
+        </p>
+      </main>
+    </body>
+  </Shell>
+)

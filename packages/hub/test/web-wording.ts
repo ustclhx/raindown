@@ -3,6 +3,7 @@
  * 没渲染的反引号不能出现在可见文字里。代码块（`<pre>`、`<code>`）里的命令与配置原样保留，不在检查范围内。
  *
  * 用法：`ui-wake.test.ts` 的网页会话对每个取回的页面调用 `webWordingProblems`；
+ * 项目列表、项目页、数据源页由 `ui-sources.test.ts` 在真实中枢上逐页检查；
  * 那组测试走遍角色页（各种叫醒方式与试一次叫醒的结果）、试单页、新建任务页、任务页（两种提示）、看板、
  * 需要我的（没人来领，含角色已删除）。
  */
@@ -19,6 +20,13 @@ export const FORBIDDEN_WEB_WORDS: readonly [RegExp, string][] = [
   [/退出码 ?0/, '写成“正常结束”'],
   [/非 ?ASCII/, '写成“英文字母、数字、常见符号以外的字符（比如中文）”'],
   [/`[^`\n]+`/, '成对反引号要显示成行内代码：用 WebText 渲染说明文字'],
+  // 监测与分诊的内部叫法（add-observations-and-triage 9A.3）：页面上写成中文说法。
+  [/\borigin\b/i, '写成“来源”（内部／外部）'],
+  [/\bsubject\b/i, '写成“对象”'],
+  [/\bprovenance\b/i, '写成“含外部内容”'],
+  [/\breadonly\b/i, '写成“只读”'],
+  [/\bautomation\b/i, '写成“自动化”'],
+  [/\bfingerprint\b/i, '不显示；内容变了时写“这条建议涉及的内容变了，请重新看一遍再批”'],
   [
     /\b(?:http_\d|secret_missing|redirect_refused|spawn_failed|unreachable|timeout|exit_\d|signal_|skipped)/,
     '英文结果码只放在 data-result 属性里，可见文字用 wakeResultPhrase 写成短语',
