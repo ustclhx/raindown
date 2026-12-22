@@ -35,6 +35,12 @@ export {
 } from './kb/paths.ts'
 export * from './ledger/index.ts'
 export * from './ops/index.ts'
+export type {
+  MeasureField,
+  MeasureRead,
+  MeasureRow,
+  SourceIdentity,
+} from './outcomes/rows.ts'
 export * from './policy/index.ts'
 export * from './principals/index.ts'
 export * from './provenance/index.ts'
