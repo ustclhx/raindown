@@ -663,12 +663,23 @@ describe('日报页（task-board-web "日报页与建议页"）', () => {
     const [y, m, d] = date.split('-').map(Number) as [number, number, number]
     return dayOf(new Date(y, m - 1, d + days).getTime())
   }
-  /** 推到第二天 08:31：日报在 08:30 算出前一天的一份（真实定时器）。 */
+  /**
+   * 推到第二天 08:31，并等前一天的日报入账：08:30 的定时器只是开始算（异步），推进时钟返回时还不一定写完，
+   * 所以等"那一天的日报已入账"这件事本身，而不是等一段时间。
+   */
   const nextMorning = async (h: DataHub) => {
     const now = h.clock.now()
     const d = new Date(now)
     const target = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 8, 31).getTime()
     await h.clock.advance(target - now)
+    const date = dayOf(now)
+    const deadline = Date.now() + 10_000
+    for (;;) {
+      const r = await h.user(`/v1/reports/daily?date=${date}`)
+      if (r.status === 200 && r.body.data?.stored === true) return
+      if (Date.now() > deadline) throw new Error(`等 ${date} 的日报入账超时`)
+      await Bun.sleep(5)
+    }
   }
 
   test('从项目列表的"日报"进到前一天的日报：按项目分节、有前一天后一天、全部正常写规格那句话；项目页有最近 7 天', async () => {
@@ -714,7 +725,7 @@ describe('日报页（task-board-web "日报页与建议页"）', () => {
     )
     // 按项目分节：ws/demo 一节，锚点给项目页用；数据源行链接到数据源页。
     expect(report.html).toContain('<section id="project-demo" data-project="ws/demo">')
-    expect(report.html).toContain('<a href="/ui/sources/feed">feed</a>')
+    expect(report.html).toContain('<a href="/ui/sources/feed">推送 feed</a>')
     expect(visibleText(report.html)).toContain('收到 2 条')
     // 项目页：最近 7 天日报里有这一天，链到这一节。
     expect((await b.get(PROJECT)).html).toContain(`href="/ui/reports/${day}#project-demo"`)
@@ -726,6 +737,44 @@ describe('日报页（task-board-web "日报页与建议页"）', () => {
     // 日期写错或不存在：404，写明怎么写。
     expect((await b.get('/ui/reports/2026-02-30')).status).toBe(404)
     expect((await b.get('/ui/reports/yesterday')).status).toBe(404)
+  })
+
+  test('数据源写现在的名字、后面小字带标识；已删的只写标识；有失败次数的一行用失败颜色', async () => {
+    const h = await hubAt(await dataHome(roots))
+    await pushSource(h)
+    await pushSource(h, 'gone')
+    await nextMorning(h)
+    const put = (id: string, statuses: string[]) =>
+      h.user(`/v1/data/${id}`, { samples: statuses.map((status) => ({ status })) })
+    expect((await put('feed', ['ok', 'fail'])).status).toBe(200)
+    expect((await put('gone', ['ok'])).status).toBe(200)
+    const day = dayOf(h.clock.now())
+    const b = await browser(h)
+    // 日报入账之后再改名、删除：页面上跟着写新名字；删掉的 gone 那一行只写标识。
+    await nextMorning(h)
+    expect(
+      (
+        await b.post('/ui/sources/feed', {
+          name: '下单日志',
+          kind: 'push',
+          retention_days: '7',
+          max_samples: '10000',
+        })
+      ).status,
+    ).toBe(303)
+    expect((await b.post('/ui/sources/gone/remove', {})).status).toBe(303)
+    const report = await b.get(`/ui/reports/${day}`)
+    expect(report.status).toBe(200)
+    const row = (id: string) =>
+      new RegExp(`<li data-source="${id}"[^>]*>([\\s\\S]*?)</li>`).exec(report.html)?.[1] ?? ''
+    const feed = row('feed')
+    expect(feed).toContain('<a href="/ui/sources/feed">下单日志</a>')
+    expect(visibleText(feed)).toContain('标识 feed')
+    expect(feed).toContain('class="meta state" data-state="failing"')
+    const gone = row('gone')
+    expect(gone).toContain('<a href="/ui/sources/gone">gone</a>')
+    expect(visibleText(gone).includes('标识')).toBe(false)
+    expect(gone.includes('data-state="failing"')).toBe(false)
   })
 
   test('还没有日报：项目列表写明还没有，项目页最近 7 天写明还没有', async () => {

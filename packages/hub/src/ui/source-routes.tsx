@@ -15,6 +15,7 @@ import {
   SAMPLES_PER_REQUEST_MAX,
   type SourceDetailData,
   type SourceFile,
+  sanitizeExternal,
   snapshotOf,
   subjectKey,
 } from '@raindown/core'
@@ -558,6 +559,15 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       const t = today()
       const isToday = date === t
       const report = isToday ? await reports.today() : date > t ? null : reports.stored(date)
+      // 名字取现在的设置（日报只存标识）；读不出名字的只写标识。数据源目录读不出时列表会抛错，
+      // 日报照样显示（写资料不足），名字全部退回标识。
+      const names = new Map<string, string>()
+      if (report) {
+        const listed = await deps.sources.list({ kind: 'user' }).catch(() => null)
+        for (const s of listed?.ok ? listed.data.sources : []) {
+          if (s.name !== null) names.set(s.id, hide(sanitizeExternal(s.name)))
+        }
+      }
       return c.html(
         page(
           <ReportPage
@@ -568,6 +578,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
               prev: shiftDate(date, -1),
               next: date >= t ? null : shiftDate(date, 1),
               latest: report ? null : (reports.latest()?.date ?? null),
+              names,
             }}
           />,
         ),

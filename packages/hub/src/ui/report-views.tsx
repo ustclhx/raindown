@@ -32,15 +32,33 @@ export interface ReportPageModel {
   next: string | null
   /** 这一天没有日报时，最近的一份在哪天。 */
   latest: string | null
+  /** 数据源现在的名字（按标识）；已删或设置读不出的不在里面，页面只写标识。 */
+  names: ReadonlyMap<string, string>
 }
 
 const KIND_TEXT = { probe: '探测', push: '推送' } as const
+
+/** 这一行有失败次数（计划、手动或收到的失败）：用和项目页一样的失败颜色。 */
+const hasFailures = (s: DailyReportSource) =>
+  s.kind === 'probe' ? s.planned.fail + s.manual.fail > 0 : s.pushed.fail > 0
 
 /** 按项目分组；同一数据源当天换过采集方式时有两行，个数按标识算。 */
 function byProject(sources: readonly DailyReportSource[]): [string, DailyReportSource[]][] {
   const groups = new Map<string, DailyReportSource[]>()
   for (const s of sources) groups.set(s.workspace, [...(groups.get(s.workspace) ?? []), s])
   return [...groups].sort(([a], [b]) => a.localeCompare(b))
+}
+
+/** 数据源写现在的名字，后面小字带标识；已删或读不出（没有名字）时只写标识。 */
+const SourceLabel: FC<{ id: string; names: ReadonlyMap<string, string> }> = ({ id, names }) => {
+  const name = names.get(id)
+  return name === undefined ? (
+    <a href={sourceHref(id)}>{id}</a>
+  ) : (
+    <>
+      <a href={sourceHref(id)}>{name}</a> <span class="sid">标识 {id}</span>
+    </>
+  )
 }
 
 const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model, report: r }) => {
@@ -69,8 +87,11 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
           <ul class="samples">
             {rows.map((s) => (
               <li data-source={s.id} data-kind={s.kind}>
-                <a href={sourceHref(s.id)}>{s.id}</a>
-                <span class="meta">
+                <SourceLabel id={s.id} names={model.names} />
+                <span
+                  class={hasFailures(s) ? 'meta state' : 'meta'}
+                  data-state={hasFailures(s) ? 'failing' : undefined}
+                >
                   {KIND_TEXT[s.kind]} · {reportSourceSummary(s)}
                 </span>
                 {reportSourceNotes(s, r.date).map((line) => (
@@ -88,7 +109,8 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
           <ul>
             {r.invalid_sources.map((id) => (
               <li data-invalid-source={id}>
-                <a href={sourceHref(id)}>{id}</a>：{reportInvalidSourceText({ today: model.today })}
+                <SourceLabel id={id} names={model.names} />：
+                {reportInvalidSourceText({ today: model.today })}
               </li>
             ))}
           </ul>
