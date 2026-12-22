@@ -1,4 +1,4 @@
-import type { EventPayload } from '@raindown/core'
+import { type EventPayload, readPrincipalsForAutomation, workspaceRefsSync } from '@raindown/core'
 import type { LedgerStore } from '../ledger/store.ts'
 import type { Automation } from './index.ts'
 
@@ -25,6 +25,20 @@ export interface ReviewTrigger {
   idle(): Promise<void>
   /** 停订阅；排上了还没执行的判定不再执行（不补）。 */
   stop(): void
+}
+
+/** 现在有没有审查规则管得到这个项目的这种约定。只供任务页决定要不要写"没有审查记录"，不参与判定。 */
+export function hasReviewRule(home: string, workspace: string, deliverable: string): boolean {
+  return readPrincipalsForAutomation(home, workspaceRefsSync(home)).some((entry) => {
+    if (entry.ok && !entry.principal.workspaces.includes(workspace)) return false
+    const rules = entry.ok ? (entry.principal.automation ?? []) : entry.automation
+    return rules.some(
+      (rule) =>
+        rule.when.on === 'delivered' &&
+        rule.if.check === 'deliverable_is' &&
+        rule.if.names.includes(deliverable),
+    )
+  })
 }
 
 export function createReviewTrigger(o: ReviewTriggerOptions): ReviewTrigger {

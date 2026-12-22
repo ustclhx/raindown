@@ -582,8 +582,7 @@ export interface TaskPageModel {
   /** 签收时确认过的取证：结果单编号 → "没通过（已确认）· 第 1 次"这样的说法。 */
   evidence_acks: ReadonlyMap<string, string>
   /**
-   * 这张任务的结果单被自动审查的情况（add-observations-and-triage D15），按结果单列出；这张任务从没有过审查
-   * 记录时为 null（不显示"审查"一节）。
+   * 这张任务的结果单被自动审查的情况（add-observations-and-triage D15），按结果单列出；不参与审查的任务为 null。
    */
   reviews: ReviewSection[] | null
   /** 这张任务本身是自动化开的审查任务时：审的是哪张任务的哪一份结果单、怎么结束的；其余为 null。 */
@@ -594,10 +593,10 @@ export interface TaskPageModel {
 
 /** 一份结果单的一条审查记录（D15）：没开、已开待交、受限没开、被取代、失败、已完成。 */
 export type ReviewLine =
-  | { kind: 'waiting' | 'failed' | 'superseded' | 'cancelled'; role: string; task: string }
+  | { kind: 'waiting'; actor: string | null; task: string }
+  | { kind: 'failed' | 'superseded' | 'cancelled'; task: string }
   | {
       kind: 'done'
-      role: string
       task: string
       /** 审查任务交的结果单（交了就结束的那一份）与它的约定副本，原样按字段显示，不按字段名做任何判断。 */
       opinion: { sub: SubmissionView; spec: DeliverableSpec } | null
@@ -1569,7 +1568,7 @@ const ReviewLineView: FC<{ line: ReviewLine; nth: number; names: RoleNames }> = 
   nth,
   names,
 }) => {
-  const who = personLabel(`role:${line.role}`, names)
+  const who = 'role' in line ? personLabel(`role:${line.role}`, names) : null
   const link =
     'task' in line ? (
       <a href={taskHref(line.task)}>
@@ -1580,24 +1579,25 @@ const ReviewLineView: FC<{ line: ReviewLine; nth: number; names: RoleNames }> = 
     case 'waiting':
       return (
         <li data-review="waiting">
-          已开审查任务 {link}，由 {who} 来审。审查还没交，你可以现在签收，不用等它。
+          已开审查任务 {link}
+          {line.actor ? <>，由 {personLabel(line.actor, names)} 来审</> : null}。审查还没交。
         </li>
       )
     case 'done':
       return (
         <li data-review="done">
           <p>
-            审查已完成（审查任务 {link}）。审查意见：由 {who} 给出，不是签收，要不要签收仍由你决定。
+            审查已完成（审查任务 {link}）。审查意见：
+            {line.opinion ? (
+              <>由 {personLabel(line.opinion.sub.submitted_by, names)} 给出，</>
+            ) : null}
+            不是签收。
           </p>
           {line.opinion ? <ReviewOpinion opinion={line.opinion} external={line.external} /> : null}
         </li>
       )
     case 'failed':
-      return (
-        <li data-review="failed">
-          审查任务 {link} 失败了，{who} 没有给出意见。你可以照常签收或退回。
-        </li>
-      )
+      return <li data-review="failed">审查任务 {link} 失败了，没有给出意见。</li>
     case 'superseded':
       return (
         <li data-review="superseded">
@@ -1627,9 +1627,7 @@ const Reviews: FC<{ model: TaskPageModel }> = ({ model }) =>
   model.reviews ? (
     <section class="reviews" data-section="reviews">
       <h2>审查</h2>
-      <p class="review-note">
-        审查是另一个角色看过之后给的参考意见，不是签收；签收或退回仍由你决定。
-      </p>
+      <p class="review-note">审查意见只供参考，不是签收。</p>
       {model.reviews.map((r) => (
         <article data-review-submission={r.submission_id}>
           <h3>第 {r.nth} 份结果单</h3>

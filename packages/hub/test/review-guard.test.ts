@@ -7,8 +7,8 @@ import { initRaindownHome, loadDeliverable, NO_REGISTERED_SECRETS } from '@raind
 /**
  * 审查意见不是验收（add-observations-and-triage D15；tasks 7.5、第 7 节完成标准）的两道守卫：
  *
- * 1. 中枢里没有"读审查结论再做动作"的路径：审查约定的字段名与结论选项，在 `packages/hub/src` 里只能出现在
- *    显示代码（`ui/`）。要据审查意见做任何决定（签收、退回、批准合并……）就得按字段名或选项去读它，这里会拦住。
+ * 1. 中枢里没有"读审查结论再做动作"的路径：审查约定的字段名与结论选项，在 `packages/hub/src` 里不能按名字读取。
+ *    页面按约定通用地显示各字段，路由同样不能按结论做决定。
  * 2. 界面、文档和代码里不出现把审查说成验收的说法（"签收审查""审查通过即可"一类）。
  *
  * 失败时说明写清是哪个文件、哪个词、该怎么改，不打印文件原文。
@@ -59,6 +59,7 @@ export function reviewReads(
   const hits: string[] = []
   for (const w of vocab.fields) {
     if (
+      new RegExp(`\\{[^{}]*?\\b${esc(w)}\\b[^{}]*\\}\\s*=`).test(source) ||
       new RegExp(`(['"\`])${esc(w)}\\1|\\.${esc(w)}\\b|\\[\\s*(['"\`])${esc(w)}\\2\\s*\\]`).test(
         source,
       )
@@ -75,11 +76,9 @@ export function reviewReads(
  * 与审查无关、恰好同名的已有用法（只许删、不许加）：GitHub 检查结果自带的 `conclusion` 字段。
  * 每条都必须仍然命中，改掉了就从表里删。
  */
-const UNRELATED: readonly { file: string; word: string; why: string }[] = [
-  { file: 'pr/watcher.ts', word: 'conclusion', why: 'GitHub check run 的结论字段' },
-]
+const CHECK_RUN = "const conclusion = (c.conclusion ?? 'unknown').toLowerCase()"
 
-test('中枢里审查约定的字段名与结论选项只出现在显示代码（ui/）', async () => {
+test('中枢里审查约定的字段名与结论选项不能用来做决定', async () => {
   const vocab = await reviewVocabulary()
   // 期望值非空：约定里确有这些字段与选项。
   expect(vocab.fields.length).toBeGreaterThan(0)
@@ -87,23 +86,22 @@ test('中枢里审查约定的字段名与结论选项只出现在显示代码�
   const files = walk(HUB_SRC, ['.ts', '.tsx'])
   expect(files.length).toBeGreaterThan(50)
   const problems: string[] = []
-  const used = new Set<number>()
+  let used = false
   for (const file of files) {
     const rel = relative(HUB_SRC, file)
-    if (rel.startsWith('ui/')) continue
-    for (const word of reviewReads(readFileSync(file, 'utf8'), vocab)) {
-      const known = UNRELATED.findIndex((u) => u.file === rel && u.word === word)
-      if (known >= 0) {
-        used.add(known)
-        continue
-      }
+    let source = readFileSync(file, 'utf8')
+    if (rel === 'pr/watcher.ts' && source.includes(CHECK_RUN)) {
+      used = true
+      source = source.replace(CHECK_RUN, '')
+    }
+    for (const word of reviewReads(source, vocab)) {
       problems.push(
-        `${rel} 按名字读了审查约定的"${word}"：审查意见只是参考，中枢不能据它做任何动作（签收、退回、批准、重试……）。只在 ui/ 里显示它；确实与审查无关的同名用法，写进本测试的 UNRELATED 并说明原因`,
+        `${rel} 按名字读了审查约定的"${word}"：审查意见只是参考，中枢不能据它做任何动作（签收、退回、批准、重试……）。请按约定通用地显示字段，不要读取具体结论`,
       )
     }
   }
   expect(problems).toEqual([])
-  expect(UNRELATED.filter((_, i) => !used.has(i)).map((u) => u.file)).toEqual([])
+  expect(used).toBe(true)
 })
 
 test('守卫本身：一段"按审查结论签收"的源码会被认出来；不相干的文字不会', async () => {
@@ -111,6 +109,7 @@ test('守卫本身：一段"按审查结论签收"的源码会被认出来；不
   const bad = [
     "if (sub.fields.find((f) => f.name === 'conclusion')?.value === '没发现问题') accept(task)",
     'const ok = opinion.conclusion',
+    'const { conclusion: result } = opinion; if (result) accept(task)',
     "const v = fields['comments']",
   ]
   for (const src of bad) expect(reviewReads(src, vocab).length).toBeGreaterThan(0)

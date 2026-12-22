@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { openDatabase, raindownPaths } from '@raindown/core'
 import type { ReviewTrigger } from '../src/automation/review.ts'
 import { cleanRoots, roleSecret, writePrincipal } from './roles-fixtures.ts'
 import { unescapeHtml } from './ui-fixtures.ts'
@@ -244,6 +245,16 @@ describe('什么样的交付会触发审查', () => {
     env.setHold(false)
     await env.h.restart()
     // 停机前排上的那次即使之后被调起，也不再执行（订阅已停）。
+    expect(
+      (await (await browser(env.h))(`/ui/tasks/${t}`)).text.includes('这份结果单没有审查记录'),
+    ).toBe(true)
+    // 没有规则管这种约定时，不为它多出一节（上面是正向对照）。
+    const reviewer = SPECS.reviewer as WakeRoleSpec
+    setRules(env.h, reviewer, [reviewRule({ if: { check: 'deliverable_is', names: ['another'] } })])
+    expect((await (await browser(env.h))(`/ui/tasks/${t}`)).text.includes('没有审查记录')).toBe(
+      false,
+    )
+    setRules(env.h, reviewer, [reviewRule()])
     for (const fn of env.held.splice(0)) fn()
     await env.idle()
     expect((await env.reviewsOf(t)).length).toBe(0)
@@ -517,6 +528,24 @@ describe('一张审查只审一份结果单', () => {
         .status,
     ).toBe(200)
     const tClaim = (await taskOf(env, t)).claim.claim_id as string
+    // 只阻止关闭提醒。如果是另一个事务，重交就会错误地成功。
+    const db = await openDatabase(raindownPaths(env.h.home).ledgerDb)
+    try {
+      db.exec(`CREATE TRIGGER fail_close BEFORE INSERT ON events WHEN NEW.type='inbox.item_closed'
+        BEGIN SELECT RAISE(ABORT, 'fail_close'); END`)
+      const failed = await env.report(t, AA, {
+        claim_id: tClaim,
+        status: 'ready',
+        summary: '补好了',
+        fields: { output: '见第四节' },
+      })
+      expect(failed.status).toBeGreaterThanOrEqual(400)
+      expect((await taskOf(env, r)).status).toBe('blocked')
+      expect((await taskOf(env, t)).status).toBe('running')
+    } finally {
+      db.exec('DROP TRIGGER IF EXISTS fail_close')
+      db.close()
+    }
     const again = await env.report(t, AA, {
       claim_id: tClaim,
       status: 'ready',
@@ -738,6 +767,18 @@ describe('谁来审', () => {
     )
     expect(items.length).toBe(1)
     expect(String(items[0]?.payload.title).includes('配置有问题')).toBe(true)
+    expect(String(items[0]?.payload.body).includes('任务含外部内容')).toBe(true)
+    const r = reviews[0]?.id as string
+    const c = await env.claim(r, 6)
+    expect((await env.report(r, 6, reviewSheet(c.body.data.claim.claim_id))).status).toBe(200)
+    await env.idle()
+    const opinion = (await env.events()).find((e) => e.type === 'task.submitted' && e.task_id === r)
+    const page = await (await browser(env.h))(`/ui/tasks/${t}`)
+    checks({
+      意见带标记: opinion?.payload.provenance?.external === true,
+      意见折叠: page.html.includes('看了第三节') && !page.text.includes('看了第三节'),
+      写明原因: page.text.includes('任务含外部内容'),
+    })
   })
 })
 
@@ -866,4 +907,30 @@ describe('原任务页与审查任务页', () => {
       第二份没有记录: page.text.includes('这份结果单没有审查记录'),
     })
   }, 30_000)
+})
+
+test('审查改派后按实际交单人署名，原任务签收后不再提示可以现在签收', async () => {
+  const env = await start()
+  const { t, s, r } = await reviewed(env)
+  const get = await browser(env.h)
+  expect(
+    (
+      await env.user('POST', `/v1/tasks/${r}/handoff`, {
+        mode: 'reassign',
+        to: 'bb',
+        seen_claim_id: null,
+      })
+    ).status,
+  ).toBe(200)
+  const c = await env.claim(r, BB)
+  expect(c.status).toBe(200)
+  expect((await env.user('POST', `/v1/tasks/${t}/accept`, { submission_id: s })).status).toBe(200)
+  const waiting = await get(`/ui/tasks/${t}`)
+  expect((await env.report(r, BB, reviewSheet(c.body.data.claim.claim_id))).status).toBe(200)
+  const after = await get(`/ui/tasks/${t}`)
+  checks({
+    实际持有人: waiting.text.includes('（bb） 来审'),
+    已签收: waiting.text.includes('审查还没交') && !waiting.text.includes('你可以现在签收'),
+    署名: after.text.includes('（bb） 给出，不是签收'),
+  })
 })

@@ -43,7 +43,7 @@ export interface RuleProblem {
 export const MISCONFIGURED_TEXT: Readonly<Record<MisconfiguredCode, string>> = {
   role_invalid: '角色文件有问题，这个角色现在不能用',
   act_capability: '角色开了"建任务"，写了自动化规则的角色不能开它',
-  external_reader_required: '规则看的是外部数据源，但这个角色不能读外部内容',
+  external_reader_required: '这条规则要开的任务含外部内容，但这个角色不能读外部内容',
   source_missing: '规则引用的数据源不存在',
   source_not_in_scope: '规则引用的数据源不在这个角色能进的项目里',
   source_invalid: '规则引用的数据源文件有问题',

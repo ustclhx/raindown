@@ -170,12 +170,12 @@ function blockedText(
     case 'limit_reached':
       return {
         title: '今天开的任务到上限了',
-        body: `${name}今天已经开了 ${o.opened} 张${OPEN_LABEL[o.rule.then.open]}任务，到了每天最多 ${o.rule.per_day} 张的上限，之后再出现的情况今天不再开任务，也不记成新的故障。明天零点起恢复。如果确实需要多开，可以调高这条规则的 per_day。`,
+        body: `${name}今天已经开了 ${o.opened} 张${OPEN_LABEL[o.rule.then.open]}任务，到了每天最多 ${o.rule.per_day} 张的上限，${o.rule.when.on === 'delivered' ? '今天后续的交付不再开审查任务。' : '之后再出现的情况今天不再开任务，也不记成新的故障。'}明天零点起恢复。如果确实需要多开，可以调高这条规则的 per_day。`,
       }
     case 'misconfigured':
       return {
         title: '配置有问题',
-        body: `${name}今天曾因配置有问题未开任务：${o.detail ? MISCONFIGURED_TEXT[o.detail] : '规则现在不能执行'}。${o.detail === 'no_credential' ? '请为角色签发有效凭据并交给它' : '请检查角色和相关设置，可运行 raindown doctor 排查配置'}，之后下一批数据或下一次到点会照常判定。`,
+        body: `${name}今天曾因配置有问题未开任务：${o.detail ? MISCONFIGURED_TEXT[o.detail] : '规则现在不能执行'}。${o.detail === 'no_credential' ? '请为角色签发有效凭据并交给它' : '请检查角色和相关设置，可运行 raindown doctor 排查配置'}，${o.rule.when.on === 'delivered' ? '下次有符合规则的结果单时会重新判断' : '之后下一批数据或下一次到点会照常判定'}。`,
       }
     case 'observation_limit':
       return {

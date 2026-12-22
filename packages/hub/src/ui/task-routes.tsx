@@ -31,6 +31,7 @@ import type { Context, Hono } from 'hono'
 import { getCookie, setCookie } from 'hono/cookie'
 import { html } from 'hono/html'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
+import { hasReviewRule } from '../automation/review.ts'
 import type { EvidenceService } from '../delivery/evidence.ts'
 import {
   type DeliveryService,
@@ -386,14 +387,17 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
 
   /**
    * 被审查的任务的"审查"一节（add-observations-and-triage D15）：按结果单列出审查判定记下的事实——
-   * 开了的看审查任务现在的状态，受限没开写明原因；从没有过审查记录的任务为 null。只显示，不据此做任何动作。
+   * 开了的看审查任务现在的状态，受限没开写明原因。一条记录都没有时，只有现在有审查规则管得到、又有角色交过
+   * 结果单才显示"没有审查记录"（不猜原因）；没配过审查的任务不多这一节。只显示，不据此做任何动作。
    */
   const reviewSections = (
     taskId: string,
     submissions: readonly SubmissionView[],
+    covered: () => boolean,
   ): ReviewSection[] | null => {
     const records = ledger.reviewRecords(taskId)
-    if (records.length === 0) return null
+    if (!records.length && !(submissions.some((s) => s.submitted_by !== WEB_ACTOR) && covered()))
+      return null
     const lineOf = (r: (typeof records)[number]): ReviewLine | null => {
       if (r.outcome === 'skipped_limit') return { kind: 'limit', role: r.role, rule: r.rule }
       if (r.outcome === 'misconfigured') {
@@ -405,7 +409,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       }
       const review = r.task === null ? null : ledger.getTask(r.task)
       if (!review) return null
-      const base = { role: r.role, task: review.id }
+      const base = { task: review.id }
       switch (review.status) {
         case 'done': {
           const sub = ledger.taskSubmissions(review.id).findLast((x) => x.state === 'auto_closed')
@@ -432,7 +436,17 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
           }
         }
         default:
-          return { kind: 'waiting', ...base }
+          return {
+            kind: 'waiting',
+            ...base,
+            actor:
+              review.claim?.claimant ??
+              (review.status === 'queued' &&
+              review.contract.kind === 'delivery' &&
+              review.contract.assignee
+                ? `role:${review.contract.assignee}`
+                : null),
+          }
       }
     }
     return submissions.map((sub, i) => ({
@@ -638,7 +652,15 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
           ? (ledger.pendingSubmission(task.id)?.submission_id ?? null)
           : null,
       evidence,
-      reviews: delivery ? reviewSections(task.id, detail?.submissions ?? []) : null,
+      reviews:
+        delivery &&
+        !isTrial &&
+        detail?.submissions.length &&
+        !events.some((e) => e.type === 'task.created' && e.payload.automation)
+          ? reviewSections(task.id, detail.submissions, () =>
+              hasReviewRule(deps.home, task.workspace, task.deliverable?.name ?? ''),
+            )
+          : null,
       review_task: reviewTaskInfo(task.id),
       error: extra.error ?? null,
       now: deps.now(),
