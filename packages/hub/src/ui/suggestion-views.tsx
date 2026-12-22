@@ -1,6 +1,7 @@
 /** @jsxImportSource hono/jsx */
 import type { Child, FC } from 'hono/jsx'
-import { Shell, Time } from './page.tsx'
+import { Crumbs, Shell, Time } from './page.tsx'
+import { projectHref } from './source-views.tsx'
 import { ErrorBanner, type PageError, TopBar, taskHref } from './task-views.tsx'
 
 /**
@@ -286,8 +287,15 @@ export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) =>
       }
     >
       <body>
-        <TopBar />
+        <TopBar current="board" />
         <main class="task-page suggestion-page" data-suggestion-id={model.id}>
+          <Crumbs
+            trail={[
+              { label: '项目', href: '/ui/projects' },
+              { label: model.workspace, href: projectHref(model.workspace) },
+              { label: '建议' },
+            ]}
+          />
           <ErrorBanner error={model.error} />
           {model.changed ? (
             <div class="page-error" role="alert" data-error-code="suggestion_changed">

@@ -1795,6 +1795,11 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   color: var(--danger);
 }
 
+/* 建议页"来自任务……"一行和下面的卡片隔开 */
+.task-page .help[data-section="origin"] {
+  margin-bottom: 12px;
+}
+
 /* 建议页"换一种建法"：能批时收起 */
 .task-page details.choice > summary {
   cursor: pointer;

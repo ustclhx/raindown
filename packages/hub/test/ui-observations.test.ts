@@ -150,6 +150,8 @@ describe('建议页', () => {
     checks({
       打开: p.status === 200,
       标题: p.html.includes(' · 建议 · Raindown</title>'),
+      导航高亮看板: /<a href="\/ui\/board" aria-current="page">看板<\/a>/.test(p.html),
+      面包屑: /class="crumbs"[\s\S]*?项目[\s\S]*?ws\/product-res[\s\S]*?建议/.test(p.html),
       全文在前: goalAt > 0 && approveAt > goalAt,
       理由: p.html.includes('最近一周连续失败都是超时'),
       涉及: p.text.includes('配置'),

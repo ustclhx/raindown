@@ -8,6 +8,7 @@ import {
   loadDeliverable,
   loadPrincipal,
   type Principal,
+  quotedCapability,
   type RegisteredSecrets,
   type Result,
   suggestionsShowRequest,
@@ -238,7 +239,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
         if (conflict) {
           problem =
             conflict === 'readonly_task'
-              ? '所选角色开了“建任务”，不能接只读任务。请取消勾选“只读”或换一个角色，再重新看。'
+              ? `所选角色开了${quotedCapability('task_create')}，不能接只读任务。请取消勾选“只读”或换一个角色，再重新看。`
               : '所选角色能读外部内容，只能接只读任务。请勾上“只读”或换一个角色，再重新看。'
           cand = undefined
         } else {
