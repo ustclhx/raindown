@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { linkSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { stringify } from 'yaml'
 import { parseYaml, readRegularFile } from '../deliverables/load.ts'
@@ -279,11 +280,50 @@ export async function checkPrincipalRemovable(home: string, id: string): Promise
   return head.ok ? ok(undefined) : head
 }
 
-/** 撤下没提交成功的改动：恢复原文件（新建时删掉），并把这一项的索引恢复成 HEAD（写入前已核对两者一致）。 */
-async function restore(home: string, id: string, abs: string, before: string | null) {
-  if (before === null) await rm(abs, { force: true })
-  else await writeFile(abs, before)
-  await git(raindownPaths(home).config, ['reset', '-q', '--', repoPath(id)])
+const changed = (id: string): Result<never> =>
+  fail(
+    'failure',
+    'role_write_failed',
+    `角色文件在操作期间有变化，已保留现场，请检查 ${principalFilePath(id)} 后重试`,
+  )
+
+/**
+ * 撤下没提交成功的改动：只还原自己写下的内容（新建时删掉、修改时放回原文），并把这一项的索引恢复成 HEAD
+ * （写入前已核对两者一致）。文件已经不是这次写下的内容（使用者或别的编辑器在这期间改过）时不碰它，
+ * 如实说明保留了现场。
+ */
+async function restore(
+  home: string,
+  id: string,
+  abs: string,
+  before: string | null,
+  written: string,
+): Promise<Result<never>> {
+  const reset = await git(config(home), ['reset', '-q', '--', repoPath(id)])
+  const failed = () =>
+    fail(
+      'failure',
+      'config_commit_failed',
+      `角色 ${id} 没能提交到 config 仓库，也没能完整恢复；请检查 ${principalFilePath(id)} 和 config 暂存区`,
+    )
+  if (!dirReady(home).ok) return failed()
+  try {
+    const current = readRegularFile(abs, PRINCIPAL_FILE_MAX_BYTES)
+    if (current.kind !== 'text' || current.text !== written) return changed(id)
+    if (before === null) unlinkSync(abs)
+    else {
+      const tmp = `${abs}.${randomUUID()}.tmp`
+      try {
+        writeFileSync(tmp, before, { flag: 'wx' })
+        renameSync(tmp, abs)
+      } finally {
+        await unlink(tmp).catch(() => {})
+      }
+    }
+  } catch {
+    return failed()
+  }
+  return reset.code === 0 ? commitFailed(id) : failed()
 }
 
 const commitFailed = (id: string): Result<never> =>
@@ -327,20 +367,25 @@ export async function createPrincipal(
     const text = rendered.data
     await mkdir(dir.data, { recursive: true })
     const abs = join(dir.data, `${id}.yaml`)
+    // 先写完临时文件再用硬链接排他发布：写到一半出错也不会留下半份角色文件，已有同名文件时不覆盖。
+    const tmp = join(dir.data, `.${id}.yaml.raindown-${randomUUID()}.tmp`)
     try {
-      await writeFile(abs, text, { flag: 'wx' })
+      await writeFile(tmp, text, { flag: 'wx' })
+      if (!dirReady(home).ok) return changed(id)
+      linkSync(tmp, abs)
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
         return fail('failure', 'role_exists', `角色 ${id} 已经存在（${principalFilePath(id)}）`)
       }
       return fail('failure', 'role_write_failed', `没能写入角色文件 ${principalFilePath(id)}`)
+    } finally {
+      await unlink(tmp).catch(() => {})
     }
     // 写入后与 HEAD 一致（例如恢复手动移走的原角色）：没有可提交的变化，直接成功。
     if (head.data === text) return ok(prepared.data)
     const committed = await commit(home, id, `role: 新建角色 ${id}`)
     if (committed.ok) return ok(prepared.data)
-    await restore(home, id, abs, null)
-    return commitFailed(id)
+    return restore(home, id, abs, null, text)
   })
 }
 
@@ -405,17 +450,20 @@ export async function editPrincipal(
     const tmp = join(dir.data, `.${id}.yaml.raindown-${randomUUID()}.tmp`)
     try {
       await writeFile(tmp, text, { flag: 'wx' })
-      await rename(tmp, abs)
+      // 发布前再核一次原文件：读取之后被手改了就不覆盖。
+      const latest = dirReady(home).ok ? readRegularFile(abs, PRINCIPAL_FILE_MAX_BYTES) : null
+      if (latest?.kind !== 'text' || latest.text !== current.text) {
+        await unlink(tmp)
+        return changed(id)
+      }
+      renameSync(tmp, abs)
     } catch {
       await unlink(tmp).catch(() => {})
       return fail('failure', 'role_write_failed', `没能写入角色文件 ${principalFilePath(id)}`)
     }
     if (head.data === text) return ok(result)
     const committed = await commit(home, id, `role: 修改角色 ${id}`)
-    if (!committed.ok) {
-      await restore(home, id, abs, current.text)
-      return commitFailed(id)
-    }
+    if (!committed.ok) return restore(home, id, abs, current.text, text)
     return ok(result)
   })
 }
