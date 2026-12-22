@@ -338,7 +338,6 @@ async function runSeed(seed: number) {
             supervisor_replies: 0,
             supervisor_cost_usd: 0,
             decide_items: 0,
-            stale_knowledge: 0,
             patrol_reports: 0,
           },
           attention: false,

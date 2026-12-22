@@ -10,6 +10,8 @@ import {
   type InboxItemView,
   type LedgerEvent,
   listSources,
+  type PatrolIssue,
+  patrolHeadCommit,
   type ReportAutomationEvent,
   type ReportSample,
   type ReportSourceInput,
@@ -31,7 +33,7 @@ import { costLine, wakeCosts } from '../supervisor/cost.ts'
 import { isPatrolItem } from '../supervisor-tools/patrol.ts'
 
 /**
- * 日报（add-observations-and-triage D16；tasks 8.2、8.3）：`report:daily` 在摘要时间触发，取代原来的
+ * 日报（add-observations-and-triage D16；tasks 8.2、8.3；知识一节见 add-reviewed-knowledge D12）：`report:daily` 在摘要时间触发，取代原来的
  * `inbox:digest`。这里把中枢的材料读好交给 core 的纯函数 `buildDailyReport`，再写账本：
  *
  * - 日报日期是**计划触发时刻**本地日期的前一天（停机后补算也按计划时刻）；同一日期只记一次，重启、补跑、
@@ -51,11 +53,6 @@ export interface DailyReportsOptions {
   home?: string
   /** 采样数据文件；没打开为 null（有数据源时写资料不足）。 */
   observations?: () => ObservationsStore | null
-  /**
-   * 可能过时的知识条目数量。
-   * TODO(add-m1-inbox)：core 还没有判断知识条目过时的函数，接入前返回 0。
-   */
-  staleKnowledge?: () => number | Promise<number>
   logger?: Pick<HubLogger, 'warn'>
   actor?: string
 }
@@ -72,6 +69,8 @@ export interface DailyReports {
   stored(date: string): DailyReport | null
   /** 已入账的最近一天；没有为 null。 */
   latest(): DailyReport | null
+  /** 关账本前等已触发的日报完成。 */
+  drain(): Promise<void>
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -212,16 +211,31 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     return out
   }
 
-  async function compose(w: Window) {
-    const store = o.observations?.() ?? null
-    const end = Math.min(w.day_end, w.now)
-    const listed = await sourceInputs(w)
-    let stale = 0
+  /**
+   * 对 `brain` 当前提交跑巡检（add-reviewed-knowledge D12）。读不到（没有目录、不是仓库、还没有提交）时
+   * 为 undefined：日报照常生成，只是没有知识一节；日志只写原因代码。
+   */
+  async function knowledgeIssues(w: Window): Promise<PatrolIssue[] | undefined> {
+    if (!o.home) return undefined
     try {
-      stale = (await o.staleKnowledge?.()) ?? 0
+      const r = await patrolHeadCommit(o.home, { today: localDate(w.now) })
+      if (r.ok) return r.issues
+      o.logger?.warn('知识库读不到，这份日报没有知识一节', { reason: r.reason })
     } catch {
-      o.logger?.warn('统计过时知识条目失败')
+      o.logger?.warn('知识库巡检出错，这份日报没有知识一节')
     }
+    return undefined
+  }
+
+  async function prepare(w: Window) {
+    const listed = await sourceInputs(w)
+    const issues = await knowledgeIssues(w)
+    return { listed, issues }
+  }
+  // 从取上一份知识统计到入账不再让出执行权。
+  function compose(w: Window, { listed, issues }: Awaited<ReturnType<typeof prepare>>) {
+    const end = Math.min(w.day_end, w.now)
+    const store = o.observations?.() ?? null
     const open = ledger.listInboxItems({ state: 'open', limit: 100_000 })
     const policy = open.filter((i) => i.source === 'policy')
     const retries = open.filter((i) => i.source === 'task_retry' && i.level === 'digest')
@@ -271,11 +285,19 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
           ? { supervisor_cost_usd: roundUsd(costs.reduce((n, c) => n + c.usd, 0)) }
           : {}),
         decide_items: open.filter((i) => i.level === 'decide').length,
-        stale_knowledge: stale,
         patrol_reports: patrols.length,
       },
       // 只进摘要的条目；日报与旧摘要自己的条目不算理由。
       digest_items: open.filter((i) => i.level === 'digest' && i.source !== 'digest').length,
+      // 新出现的知识问题与这一天之前最近一份有知识统计的日报比（中间缺几天也一样）。
+      ...(issues === undefined
+        ? {}
+        : {
+            knowledge: {
+              issues,
+              previous: ledger.latestKnowledgeReport(w.date)?.knowledge ?? null,
+            },
+          }),
     })
     return {
       report,
@@ -292,7 +314,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
   }
 
   /** 条目正文：日报本身，再附上原摘要列出的那几段（标题与正文都经出口函数）。 */
-  function itemBody(c: Awaited<ReturnType<typeof compose>>): string {
+  function itemBody(c: ReturnType<typeof compose>): string {
     const { report: r } = c
     const exit = (i: InboxItemView) =>
       exitInboxItem({ kind: 'other' }, i, ledger.inboxItemProvenance(i.id))
@@ -365,8 +387,9 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
       now: Math.max(clock.now(), planned),
     }
     if (ledger.dailyReport(w.date)) return false
-    const c = await compose(w)
+    const inputs = await prepare(w)
     if (ledger.dailyReport(w.date)) return false
+    const c = compose(w, inputs)
     const { report } = c
     const drafts: EventInput[] = [{ type: 'report.daily', payload: report }]
     if (report.attention) {
@@ -426,9 +449,12 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
         day_end: startOfLocalDay(now, 1),
         now,
       }
-      return (await compose(w)).report
+      return compose(w, await prepare(w)).report
     },
     stored: (date) => ledger.dailyReport(date),
     latest: () => ledger.latestDailyReport(),
+    drain: async () => {
+      await chain
+    },
   }
 }

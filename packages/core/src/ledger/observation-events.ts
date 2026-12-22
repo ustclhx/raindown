@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { COND_DIGEST_RE, SAMPLE_ROWS_IN_EVENT_MAX, SUBJECT_KEY_RE } from '../automation/checks.ts'
 import { RULE_N_MAX, RULE_N_MIN, RULE_OPENS, ruleId } from '../automation/schema.ts'
+import { PATROL_KINDS, type PatrolKind } from '../kb/patrol.ts'
 import { MISCONFIGURED_CODES } from '../principals/permits.ts'
 import { principalId } from '../principals/types.ts'
 import { provenanceSchema } from '../provenance/types.ts'
@@ -273,7 +274,6 @@ export const reportOther = z.strictObject({
   supervisor_replies: count,
   supervisor_cost_usd: z.number().min(0).optional(),
   decide_items: count,
-  stale_knowledge: count,
   patrol_reports: count,
 })
 
@@ -287,7 +287,45 @@ export const REPORT_ATTENTION_REASONS = [
   'insufficient',
   'invalid_source',
   'digest_items',
+  'knowledge_new',
 ] as const
+
+/**
+ * 日报的知识一节（add-reviewed-knowledge D12）：对 `brain` 当前提交跑一遍巡检，只留计数与问题摘要
+ * （`key`），不带标题、正文、出处与错误原文；外部调研只出现在 `research_expired` 计数里。
+ */
+export const REPORT_KNOWLEDGE_KEYS_MAX = 500
+export const REPORT_KNOWLEDGE_NEW_MAX = 50
+/** 新出现时要提醒的几类；`legacy`、`orphan`、`research_expired` 只计数。 */
+export const KNOWLEDGE_ALERT_KINDS = [
+  'invalid',
+  'norm_too_long',
+  'broken_link',
+  'no_source',
+  'stale',
+] as const satisfies readonly PatrolKind[]
+
+const patrolIssueKey = z
+  .string()
+  .regex(/^[0-9a-f]{12}$/, '应为 12 位小写十六进制')
+  .meta({ description: '巡检问题的摘要（类、标识、目标的 sha256 前 12 位）' })
+
+export const reportKnowledge = z.strictObject({
+  counts: z
+    .strictObject(
+      Object.fromEntries(PATROL_KINDS.map((k) => [k, count])) as Record<PatrolKind, typeof count>,
+    )
+    .meta({ description: '每类问题的条数' }),
+  keys: z
+    .array(patrolIssueKey)
+    .max(REPORT_KNOWLEDGE_KEYS_MAX)
+    .meta({ description: '要提醒的几类按巡检的稳定顺序排的 key，最多 500 个' }),
+  truncated: z.boolean().meta({ description: '要提醒的问题超过 500 个，keys 没列全' }),
+  new: z.array(patrolIssueKey).max(REPORT_KNOWLEDGE_NEW_MAX).meta({
+    description:
+      '这次有、此前最近一份有知识统计的日报没有的 key（最多 50 个）；两份里任一份没列全时为空',
+  }),
+})
 
 export const reportDailyPayload = z
   .strictObject({
@@ -305,10 +343,36 @@ export const reportDailyPayload = z
       .array(z.enum(REPORT_ATTENTION_REASONS))
       .max(REPORT_ATTENTION_REASONS.length),
     insufficient: z.boolean(),
+    knowledge: reportKnowledge
+      .optional()
+      .meta({ description: '知识一节；知识库读不到（没有目录、不是仓库、还没有提交）时没有' }),
   })
   .refine((r) => r.attention === r.attention_reasons.length > 0, {
     message: 'attention 为真当且仅当列出了提醒理由',
   })
+
+/**
+ * 写入收口（add-reviewed-knowledge D12）：新写入的日报，知识一节要前后一致。中枢账本只在写入时调用
+ * （`hub/src/ledger/observation-checks.ts`），重放只验结构。返回问题说明，合法时为 null。
+ */
+export function reportDailyWriteProblem(draft: { type: string; payload: unknown }): string | null {
+  if (draft.type !== 'report.daily') return null
+  const r = draft.payload as z.infer<typeof reportDailyPayload>
+  const k = r.knowledge
+  const flagged = r.attention_reasons.includes('knowledge_new')
+  if (k === undefined) return flagged ? '没有知识一节时不能以"知识库有新问题"提醒' : null
+  const alerts = KNOWLEDGE_ALERT_KINDS.reduce((n, kind) => n + k.counts[kind], 0)
+  const keys = new Set(k.keys)
+  if (keys.size !== k.keys.length || new Set(k.new).size !== k.new.length) return 'key 不能重复'
+  if (k.truncated !== alerts > REPORT_KNOWLEDGE_KEYS_MAX) return 'truncated 要与要提醒的问题数一致'
+  if (k.keys.length !== Math.min(alerts, REPORT_KNOWLEDGE_KEYS_MAX)) {
+    return 'keys 要列出要提醒的全部问题（最多 500 个）'
+  }
+  if (k.new.some((key) => !keys.has(key))) return '新出现的问题要在这一份的 keys 里'
+  if (k.truncated && k.new.length > 0) return '没列全时不判断新增'
+  if (flagged !== k.new.length > 0) return '有新出现的问题时才以"知识库有新问题"提醒'
+  return null
+}
 
 // ---------- 审查自动结束与取证 ----------
 

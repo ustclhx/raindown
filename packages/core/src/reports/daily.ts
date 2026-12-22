@@ -1,5 +1,6 @@
 import type { z } from 'zod'
 import { subjectLabel, WHOLE_SOURCE_KEY } from '../automation/checks.ts'
+import { PATROL_KINDS, type PatrolIssue, type PatrolKind } from '../kb/patrol.ts'
 import type {
   AutomationFired,
   observationCrossedPayload,
@@ -7,12 +8,18 @@ import type {
   REPORT_ATTENTION_REASONS,
   reportCounts,
   reportDailyPayload,
+  reportKnowledge,
   reportOther,
   reportSource,
   reportTasks,
   reportWaiting,
 } from '../ledger/observation-events.ts'
-import { REPORT_GAPS_MAX } from '../ledger/observation-events.ts'
+import {
+  KNOWLEDGE_ALERT_KINDS,
+  REPORT_GAPS_MAX,
+  REPORT_KNOWLEDGE_KEYS_MAX,
+  REPORT_KNOWLEDGE_NEW_MAX,
+} from '../ledger/observation-events.ts'
 import { LOCAL_REASON_CODES, LOCAL_REASON_TEXT, type LocalReasonCode } from '../sources/samples.ts'
 import { INTERRUPT_FACTOR } from '../sources/status.ts'
 
@@ -34,6 +41,7 @@ import { INTERRUPT_FACTOR } from '../sources/status.ts'
 export type DailyReport = z.infer<typeof reportDailyPayload>
 export type DailyReportSource = z.infer<typeof reportSource>
 export type ReportCounts = z.infer<typeof reportCounts>
+export type ReportKnowledge = z.infer<typeof reportKnowledge>
 export type ReportAttentionReason = (typeof REPORT_ATTENTION_REASONS)[number]
 
 /** 日报的收件箱条目编号（新前缀，不与旧每日摘要的 `dig.<生成日>` 重号）。 */
@@ -109,6 +117,11 @@ export interface DailyReportInput {
   other: z.infer<typeof reportOther>
   /** 开着的只进摘要的条目数（日报与旧摘要自己的不算）。 */
   digest_items: number
+  /**
+   * 知识一节的材料（add-reviewed-knowledge D12）：`brain` 当前提交的巡检结果，和这一天之前最近一份有知识统计的日报的
+   * 知识一节（从来没有这一节为 null）。知识库读不到时不给，日报就没有知识一节。
+   */
+  knowledge?: { issues: readonly PatrolIssue[]; previous: ReportKnowledge | null }
 }
 
 const zero = (): ReportCounts => ({ ok: 0, fail: 0, unknown: 0 })
@@ -331,6 +344,30 @@ function automationOf(events: readonly ReportAutomationEvent[]): DailyReport['au
   }
 }
 
+const ALERT = new Set<PatrolKind>(KNOWLEDGE_ALERT_KINDS)
+
+/**
+ * 知识一节（D12）：计数八类都算；`keys` 只列要提醒的几类，按巡检的稳定顺序，最多 500 个；`new` 是这次有、
+ * 上一份没有的 key（最多 50 个）。两份里任何一份没列全时不判断新增；从来没有这一节时全部算已知。
+ * 同一问题修好后又出现，上一份里没有它，算新出现。
+ */
+export function buildReportKnowledge(
+  issues: readonly PatrolIssue[],
+  previous: ReportKnowledge | null,
+): ReportKnowledge {
+  const counts = Object.fromEntries(PATROL_KINDS.map((k) => [k, 0])) as ReportKnowledge['counts']
+  for (const i of issues) counts[i.kind]++
+  const alerts = issues.filter((i) => ALERT.has(i.kind)).map((i) => i.key)
+  const truncated = alerts.length > REPORT_KNOWLEDGE_KEYS_MAX
+  const keys = alerts.slice(0, REPORT_KNOWLEDGE_KEYS_MAX)
+  let fresh: string[] = []
+  if (previous !== null && !previous.truncated && !truncated) {
+    const known = new Set(previous.keys)
+    fresh = keys.filter((k) => !known.has(k)).slice(0, REPORT_KNOWLEDGE_NEW_MAX)
+  }
+  return { counts, keys, truncated, new: fresh }
+}
+
 /** 算一份日报（纯函数，D16）。 */
 export function buildDailyReport(input: DailyReportInput): DailyReport {
   const facts = input.sources.flatMap((s) => sourceFacts(s, input))
@@ -348,6 +385,11 @@ export function buildDailyReport(input: DailyReportInput): DailyReport {
   if (insufficient && input.earlier_reports) reasons.push('insufficient')
   if (input.invalid_sources.length > 0) reasons.push('invalid_source')
   if (input.digest_items > 0) reasons.push('digest_items')
+  const knowledge =
+    input.knowledge === undefined
+      ? undefined
+      : buildReportKnowledge(input.knowledge.issues, input.knowledge.previous)
+  if (knowledge !== undefined && knowledge.new.length > 0) reasons.push('knowledge_new')
   return {
     date: input.date,
     planned_at: input.planned_at,
@@ -360,6 +402,7 @@ export function buildDailyReport(input: DailyReportInput): DailyReport {
     attention: reasons.length > 0,
     attention_reasons: reasons,
     insufficient,
+    ...(knowledge === undefined ? {} : { knowledge }),
   }
 }
 
@@ -465,6 +508,7 @@ const REASON_TEXT: Record<ReportAttentionReason, string> = {
   insufficient: '有数据源资料不足，没法确认是否正常',
   invalid_source: '有数据源的设置有问题，读不出来',
   digest_items: '有只进日报的提醒',
+  knowledge_new: '知识库有新问题',
 }
 
 function ruleList(list: readonly RuleCount[]): string {
@@ -536,11 +580,45 @@ export function reportTailLines(r: DailyReport): string[] {
     x.supervisor_replies > 0 ? `主管代回复 ${x.supervisor_replies} 次` : '',
     x.supervisor_cost_usd !== undefined ? `主管花费约 $${x.supervisor_cost_usd}` : '',
     x.decide_items > 0 ? `等你决定的事 ${x.decide_items} 个` : '',
-    x.stale_knowledge > 0 ? `可能过时的知识条目 ${x.stale_knowledge} 个` : '',
     x.patrol_reports > 0 ? `主管巡检日报 ${x.patrol_reports} 份` : '',
   ].filter(Boolean)
   if (other.length > 0) lines.push(`其他：${other.join('，')}。`)
   return lines
+}
+
+/** 知识一节各类的叫法（给人看）。 */
+const KNOWLEDGE_KIND_TEXT: Record<PatrolKind, string> = {
+  invalid: '格式错误',
+  legacy: '旧格式文件',
+  norm_too_long: '规范太长',
+  broken_link: '链接断了',
+  no_source: '没写出处',
+  stale: '很久没核实',
+  orphan: '没有条目链接到它',
+  research_expired: '外部调研过了保质期',
+}
+
+/** 要提醒的问题太多、没列全时的说法。 */
+export const REPORT_KNOWLEDGE_TRUNCATED_TEXT = `知识库问题超过 ${REPORT_KNOWLEDGE_KEYS_MAX} 条，没列全，请到知识页看。`
+
+/**
+ * 知识一节的一行（D12）；没有知识一节时为 null。只写各类的条数，不写是哪些条目：具体的到知识页"需要整理"看。
+ */
+export function reportKnowledgeLine(r: DailyReport): string | null {
+  const k = r.knowledge
+  if (k === undefined) return null
+  const parts = PATROL_KINDS.filter((kind) => k.counts[kind] > 0).map(
+    (kind) => `${KNOWLEDGE_KIND_TEXT[kind]} ${k.counts[kind]} 处`,
+  )
+  if (parts.length === 0) return '知识库：没有发现要整理的地方。'
+  const total = PATROL_KINDS.reduce((n, kind) => n + k.counts[kind], 0)
+  const n = k.new.length
+  const fresh =
+    n === 0 ? '' : `，其中${n >= REPORT_KNOWLEDGE_NEW_MAX ? '至少' : ''} ${n} 处是新出现的`
+  const tail = k.truncated
+    ? REPORT_KNOWLEDGE_TRUNCATED_TEXT
+    : '具体是哪些，到网页知识页"需要整理"（/ui/knowledge/patrol）看。'
+  return `知识库：有 ${total} 处要整理（${parts.join('、')}）${fresh}。${tail}`
 }
 
 /** 日报给人看的正文：发生了什么、要不要管、去哪看。 */
@@ -555,5 +633,7 @@ export function renderDailyReport(r: DailyReport, o: { today?: boolean } = {}): 
   if (r.insufficient && !r.sources.some((s) => s.insufficient))
     lines.push(REPORT_DIRECTORY_UNAVAILABLE_TEXT)
   lines.push('', ...reportTailLines(r))
+  const knowledge = reportKnowledgeLine(r)
+  if (knowledge !== null) lines.push(knowledge)
   return lines.join('\n')
 }

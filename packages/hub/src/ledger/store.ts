@@ -447,8 +447,10 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   dailyReport(date: string): DailyReport | null
   /** 按当天发生过的事实计任务数，重试不抹掉之前的失败。 */
   dailyTaskCounts(from: string, to: string): DailyReport['tasks']
-  /** 最近一天的日报（按日期）；还没有为 null。 */
+  /** 最近一天的日报（按日期）。还没有为 null。 */
   latestDailyReport(): DailyReport | null
+  /** 早于指定日期、含知识一节的最近一份日报。 */
+  latestKnowledgeReport(before: string): DailyReport | null
   /**
    * 一个状态键此刻的监测状态（add-observations-and-triage D10，第 4 节补的读入口）：取自投影 `monitor_states`。
    * 从没翻转过为 null（按正常）。
@@ -2329,7 +2331,14 @@ function createStore(
   let trialBatch: { mains: Map<string, string>; decoys: Set<string> } | null = null
   /** 这一批已经写入的事件（只在写入时非空；重放为 null，配对核对只在写入收口做）。 */
   let obsBatch: LedgerEvent[] | null = null
-  const observation = createObservationChecks({ get, all })
+  function latestKnowledgeReport(before: string): DailyReport | null {
+    const row = get<{ payload_json: string }>(
+      "SELECT payload_json FROM daily_reports WHERE date < ? AND json_type(payload_json, '$.knowledge') = 'object' ORDER BY date DESC LIMIT 1",
+      before,
+    )
+    return row ? storedReport(row.payload_json) : null
+  }
+  const observation = createObservationChecks({ get, all, latestKnowledgeReport })
 
   /**
    * 建试单（D13）。写入时：写入者是使用者本人；约定是内置试单约定；合同是固定模板；同一 `run_id`
@@ -3902,6 +3911,7 @@ function createStore(
       )
       return r ? storedReport(r.payload_json) : null
     },
+    latestKnowledgeReport,
     inboxItemProvenance(itemId) {
       const r = get<{ provenance_json: string | null }>(
         'SELECT provenance_json FROM inbox_items WHERE id = ?',

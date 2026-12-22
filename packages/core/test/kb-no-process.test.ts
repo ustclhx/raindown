@@ -7,7 +7,7 @@ import ts from 'typescript'
  * 静态检查（add-reviewed-knowledge design D9"绝不执行"）：知识模块、检索、写入口与中枢的知识路由
  * 不得直接或经通用进程封装启动进程——`core/src/git.ts` 里启动进程的函数（`execCommand`、`git()` 等）、
  * `Bun.spawn`/`spawnSync`/`$`、`node:child_process`，以及它们的别名导入、转导出、包入口、命名空间导入、
- * 解构与动态导入。只允许 `core/src/kb/git-read.ts` 的四个窄函数，与下面逐处登记的现有用途。
+ * 解构与动态导入。只允许 `core/src/kb/git-read.ts` 的窄函数，与下面逐处登记的现有用途。
  *
  * 用 TypeScript 的类型检查器把每个标识符解析到它真正的声明，所以改名、转导出都绕不过去。
  */
@@ -39,13 +39,13 @@ const CHILD_PROCESS_MODULES = new Set(['child_process', 'node:child_process'])
 /**
  * 逐处登记的现有用途（文件 → 符号 → 出现次数，含导入那一处）。只许减少：数字变小时请把这里改小，
  * 新增一处就要在评审里说明为什么不能用 git-read.ts。
- * - `kb/git-read.ts`：四个窄函数本身；
+ * - `kb/git-read.ts`：窄函数本身（含巡检按提交批量读文件）；
  * - `write/commit.ts`、`write/secret-store.ts`：现有统一写入口的提交与失败时的 `reset`；
  * - `write/brief.ts`：主管笔记写入前的只读 git（`ls-tree`、`cat-file`）与仓库状态；
  * - `write/secrets.ts`：写入前的密钥扫描。
  */
 const ALLOWED: Record<string, Record<string, number>> = {
-  'packages/core/src/kb/git-read.ts': { git: 5, headState: 2 },
+  'packages/core/src/kb/git-read.ts': { git: 6, headState: 2 },
   'packages/core/src/write/brief.ts': { git: 3, headState: 2 },
   'packages/core/src/write/commit.ts': { git: 2, gitCommit: 2 },
   'packages/core/src/write/secret-store.ts': { git: 2, gitCommit: 2 },

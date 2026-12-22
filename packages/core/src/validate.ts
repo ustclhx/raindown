@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { readdir } from 'node:fs/promises'
+import { lstat, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { CHECKERS } from './deliverables/checkers.ts'
@@ -9,12 +9,27 @@ import {
   type BrainScan,
   listResearchFiles,
   researchExpiresOn,
+  researchExpiresOnHead,
   scanBrain,
   type TrustedEntry,
+  trustedEntryOf,
 } from './entries.ts'
 import { git, isRepoRoot } from './git.ts'
 import { raindownPaths } from './home.ts'
-import type { FsNodeType } from './kb/paths.ts'
+import {
+  type GitReadOptions,
+  readHeadCommit,
+  readPatrolTree,
+  type TreeEntry,
+} from './kb/git-read.ts'
+import {
+  type BrainPath,
+  classifyBrainPath,
+  type FsNodeType,
+  RESERVED_DIRS,
+  RESERVED_FILES,
+  TIER_DIRS,
+} from './kb/paths.ts'
 import {
   DEFAULT_PATROL_STALE_DAYS,
   PATROL_KINDS,
@@ -34,6 +49,8 @@ import { loadWorkspaces, type Workspace } from './workspaces.ts'
  * 另报"有未提交的改动"。外部调研只给巡检它的标识与到期日（不读正文）；输出里外部调研只有标识。
  * 项目引用（条目写的 `workspace` 没定义、资源归到职能 workspace）在巡检之上按格式错误（`invalid`）报。
  */
+
+export type { PatrolIssue, PatrolKind } from './kb/patrol.ts'
 
 export const DEFAULT_STALE_DAYS = DEFAULT_PATROL_STALE_DAYS
 
@@ -213,22 +230,156 @@ export async function validateBrain(
       expiresOn: f.type === 'file' ? await researchExpiresOn(join(brainDir, f.path)) : null,
     })),
   )
-  const issues = mergeInvalid(
-    patrolBrain(
-      { files: patrolFilesOf(brainDir, scan.data, research), rawPaths: await rawPaths(home) },
-      await patrolRegistry(home, today, staleDays),
-    ),
-    workspaceRefIssues(scan.data.entries, new Map(wsResult.data.workspaces.map((w) => [w.ref, w]))),
+  const issues = await patrolWith(
+    home,
+    patrolFilesOf(brainDir, scan.data, research),
+    scan.data.entries,
+    wsResult.data.workspaces,
+    today,
+    staleDays,
   )
-  const counts = Object.fromEntries(PATROL_KINDS.map((k) => [k, 0])) as Record<PatrolKind, number>
-  for (const i of issues) counts[i.kind]++
   return ok({
     issues,
-    counts,
+    counts: patrolCounts(issues),
     uncommitted: await hasUncommitted(brainDir),
     today,
     stale_days: staleDays,
   })
+}
+
+/** 每类问题的条数（八类都有，没有的为 0）。 */
+export function patrolCounts(issues: readonly PatrolIssue[]): Record<PatrolKind, number> {
+  const counts = Object.fromEntries(PATROL_KINDS.map((k) => [k, 0])) as Record<PatrolKind, number>
+  for (const i of issues) counts[i.kind]++
+  return counts
+}
+
+/** 工作区与提交快照共用的后半段：登记表、`raw/`、巡检、项目引用并进格式错误。 */
+async function patrolWith(
+  home: string,
+  files: PatrolFile[],
+  entries: readonly TrustedEntry[],
+  workspaces: readonly Workspace[],
+  today: string,
+  staleDays: number,
+): Promise<PatrolIssue[]> {
+  return mergeInvalid(
+    patrolBrain(
+      { files, rawPaths: await rawPaths(home) },
+      await patrolRegistry(home, today, staleDays),
+    ),
+    workspaceRefIssues(entries, new Map(workspaces.map((w) => [w.ref, w]))),
+  )
+}
+
+const TRUSTED_ROOTS = new Set<string>([TIER_DIRS.norm, TIER_DIRS.internal, TIER_DIRS.skill])
+
+/** 提交树里一项的真实类型：普通文件、符号链接、子模块（嵌套仓库，按其他对象）、目录。 */
+function treeNodeType(e: TreeEntry): FsNodeType {
+  if (e.type === 'tree') return 'directory'
+  if (e.type === 'blob') return e.mode === '120000' ? 'symlink' : 'file'
+  return 'other'
+}
+
+/**
+ * 提交快照（D12"工作区快照与提交快照分开构造"）：按 `git ls-tree` 列出的树，套用与 `scanBrain` 相同的
+ * 取舍——根上的隐藏项、保留名不进；四个级目录以外只有 `.md` 算旧格式文件；级目录里的符号链接、子模块
+ * 按旧格式文件；外部调研只带头部的到期日。可信级文件的内容按需读出。
+ */
+function commitPatrolFiles(
+  tree: readonly TreeEntry[],
+  blobs: ReadonlyMap<string, Buffer>,
+): { files: PatrolFile[]; entries: TrustedEntry[] } {
+  function content(e: TreeEntry) {
+    const bytes = blobs.get(e.oid)
+    if (!bytes) throw new Error('提交树缺少文件内容')
+    return bytes
+  }
+  const files: PatrolFile[] = []
+  const entries: TrustedEntry[] = []
+  const never = (): string => {
+    throw new Error('巡检不读旧格式文件与外部调研的内容')
+  }
+  for (const e of tree) {
+    const type = treeNodeType(e)
+    if (type === 'directory') continue
+    const segs = e.path.split('/')
+    const root = segs[0] as string
+    if (root.startsWith('.')) continue
+    if (
+      segs.length === 1 &&
+      type === 'file' &&
+      (RESERVED_FILES as readonly string[]).includes(root)
+    )
+      continue
+    if (segs.length > 1 && (RESERVED_DIRS as readonly string[]).includes(root)) continue
+    if (root === TIER_DIRS.research) {
+      if (segs.length === 1) continue
+      let expiresOn: string | null = null
+      if (type === 'file' && classifyBrainPath(e.path).kind === 'research') {
+        expiresOn = researchExpiresOnHead(content(e))
+      }
+      files.push({ path: e.path, type, read: never, expiresOn })
+      continue
+    }
+    if (!TRUSTED_ROOTS.has(root)) {
+      // 级目录以外：隐藏路径与子模块不看，只有 .md 算旧格式文件。
+      if (type === 'other' || segs.some((x) => x.startsWith('.'))) continue
+      if (e.path.endsWith('.md')) files.push({ path: e.path, type, read: never })
+      continue
+    }
+    const p = classifyBrainPath(e.path) as BrainPath
+    if (type !== 'file' || p.kind === 'legacy') {
+      files.push({ path: e.path, type, read: never })
+      continue
+    }
+    const bytes = content(e)
+    files.push({ path: e.path, executable: e.mode === '100755', read: () => bytes })
+    if (p.kind === 'norm' || p.kind === 'internal' || p.kind === 'skill') {
+      const r = trustedEntryOf(e.path, bytes)
+      if (r.ok) entries.push(r.entry)
+    }
+  }
+  return { files, entries }
+}
+
+/** 对 `brain` 当前提交跑巡检的结果；`reason` 说明为什么跑不了。 */
+export type HeadPatrol =
+  | { ok: true; commit: string; issues: PatrolIssue[] }
+  | { ok: false; reason: 'not_initialized' | 'not_repository' | 'no_commit' | 'unreadable' }
+
+/**
+ * 对 `brain/` 当前提交跑巡检（日报的知识一节，D12）：与 `kb validate` 同一个巡检、同一套登记表与项目引用，
+ * 只是快照取自提交而不是工作区。不调用模型、不写任何东西。
+ */
+export async function patrolHeadCommit(
+  home: string,
+  opts: ValidateOptions & { git?: GitReadOptions } = {},
+): Promise<HeadPatrol> {
+  const staleDays = opts.staleDays ?? DEFAULT_STALE_DAYS
+  const today = opts.today ?? localDate()
+  const brainDir = raindownPaths(home).brain
+  const dir = await lstat(brainDir).catch(() => null)
+  if (dir === null || !dir.isDirectory()) return { ok: false, reason: 'not_initialized' }
+  if (!isRepoRoot(brainDir)) return { ok: false, reason: 'not_repository' }
+  const gitOpts = opts.git ?? {}
+  const head = await readHeadCommit(brainDir, gitOpts)
+  if (!head.ok) return { ok: false, reason: 'unreadable' }
+  if (head.data === null) return { ok: false, reason: 'no_commit' }
+  const tree = await readPatrolTree(brainDir, head.data, gitOpts)
+  if (!tree.ok) return { ok: false, reason: 'unreadable' }
+  const ws = await loadWorkspaces(home)
+  if (!ws.ok) return { ok: false, reason: 'unreadable' }
+  const snap = commitPatrolFiles(tree.data.tree, tree.data.blobs)
+  const issues = await patrolWith(
+    home,
+    snap.files,
+    snap.entries,
+    ws.data.workspaces,
+    today,
+    staleDays,
+  )
+  return { ok: true, commit: head.data, issues }
 }
 
 /**

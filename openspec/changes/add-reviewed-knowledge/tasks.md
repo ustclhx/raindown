@@ -167,8 +167,8 @@
 
 ## 8A. 日报的知识一段（难，等 1B、3 与第 4 步第 8 节）
 
-- [ ] 8A.1 `report.daily` 加可选 `knowledge: {counts, keys, truncated, new}`（design D12）；日报生成时对当前提交跑巡检；`keys` 最多 500 按稳定顺序；两份里任何一份 `truncated` 为真时不判新增、不提醒，只报"没列全"；上一份没有这一段时全部算已知；`legacy`、`orphan`、`research_expired` 只计数不提醒；`new` 非空时多一条理由"知识库有新问题"。验证：`knowledge-patrol`"真正无问题的一天""只有旧问题的一天""新出现的问题提醒一次""升级当天不提醒""问题太多"、`daily-report`增量有测试。
-- [ ] 8A.2 `research-isolation.test.ts` 追加日报路径（外部调研只出现计数与 key）。
+- [x] 8A.1 `report.daily` 加可选 `knowledge: {counts, keys, truncated, new}`（design D12）；日报生成时对当前提交跑巡检；`keys` 最多 500 按稳定顺序；两份里任何一份 `truncated` 为真时不判新增、不提醒，仅本份截断时写"没列全"；与此前最近一份含知识一节的日报比，从未有过才全部算已知；`legacy`、`orphan`、`research_expired` 只计数不提醒；`new` 非空时多一条理由"知识库有新问题"。验证：`knowledge-patrol`"真正无问题的一天""只有旧问题的一天""新出现的问题提醒一次""升级当天不提醒""问题太多"、`daily-report`增量有测试。
+- [x] 8A.2 `research-isolation.test.ts` 追加日报路径（外部调研只出现计数与 key）。
 
 **完成标准**：日报的知识段只含计数与 `key`；日报页的显示留给 8B。
 

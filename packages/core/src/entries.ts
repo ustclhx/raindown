@@ -371,22 +371,27 @@ export async function readTrustedEntry(
   return entry === null ? notFound : ok({ kind: 'entry', entry })
 }
 
+export const RESEARCH_HEAD_BYTES = 4096
+/** 从外部调研文件的字节里只取开头的头部 `expires_on`（工作区与提交快照共用）；其余内容不看。 */
+export function researchExpiresOnHead(bytes: Uint8Array): string | null {
+  const head = Buffer.from(bytes.subarray(0, RESEARCH_HEAD_BYTES)).toString('utf8')
+  const m = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---/.exec(head)
+  if (!m) return null
+  const line = /^expires_on:[ \t]*['"]?(\d{4}-\d{2}-\d{2})['"]?[ \t]*$/m.exec(m[1] ?? '')
+  return line ? (line[1] as string) : null
+}
+
 /**
  * 外部调研的到期日（只给巡检）：只读文件开头的头部里 `expires_on` 一行，不读正文，不解析其余字段。
  * 读不出来给 null。
  */
-const RESEARCH_HEAD_BYTES = 4096
 export async function researchExpiresOn(abs: string): Promise<string | null> {
   let fh: Awaited<ReturnType<typeof open>> | undefined
   try {
     fh = await open(abs, 'r')
     const buf = Buffer.alloc(RESEARCH_HEAD_BYTES)
     const { bytesRead } = await fh.read(buf, 0, RESEARCH_HEAD_BYTES, 0)
-    const head = buf.subarray(0, bytesRead).toString('utf8')
-    const m = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---/.exec(head)
-    if (!m) return null
-    const line = /^expires_on:[ \t]*['"]?(\d{4}-\d{2}-\d{2})['"]?[ \t]*$/m.exec(m[1] ?? '')
-    return line ? (line[1] as string) : null
+    return researchExpiresOnHead(buf.subarray(0, bytesRead))
   } catch {
     return null
   } finally {
