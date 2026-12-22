@@ -91,4 +91,5 @@ jobs:
           zsh --version
 
       - run: bun install --frozen-lockfile
-      - run: bun test --shard=${{ matrix.shard }}/${{ env.SHARDS }}
+      # 不少测试要真实启动多个进程，云端机器慢时会超过默认的 5 秒；测试自己写了时限的不受影响。
+      - run: bun test --timeout=15000 --shard=${{ matrix.shard }}/${{ env.SHARDS }}
