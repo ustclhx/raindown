@@ -208,6 +208,16 @@ export function resolveBotHome(
   const home = raw === '~' ? realHome : raw.startsWith('~/') ? join(realHome, raw.slice(2)) : raw
   const checked = checkDemoHome(resolve(home), realHome)
   if (!checked.ok) return checked
+  if (args.demoHome && env.RAINDOWN_DEMO_HOME?.trim()) {
+    const other = resolveBotHome({ demoHome: null }, env, realHome)
+    if (!other.ok) return other
+    if (other.value !== checked.value)
+      return {
+        ok: false,
+        exit: BOT_EXIT.usage,
+        message: '--demo-home 与 RAINDOWN_DEMO_HOME 指向不同目录，请统一后重试。',
+      }
+  }
   if (!existsSync(join(raindownPaths(checked.value).state, DEMO_MARKER))) {
     return {
       ok: false,
@@ -221,14 +231,15 @@ export function resolveBotHome(
 /** 读角色凭据：只进内存。失败说明不含文件内容。 */
 export function readCredential(path: string, realHome: string): Parsed<string> {
   const fail = (message: string): Parsed<never> => ({ ok: false, exit: BOT_EXIT.failure, message })
-  if (!checkDemoHome(path, realHome).ok) {
+  const checked = checkDemoHome(path, realHome)
+  if (!checked.ok) {
     return fail(
       '凭据文件在默认数据目录里或路径无法确认，拒绝读取：演示 bot 只用演示目录签发的凭据。',
     )
   }
   let text: string
   try {
-    text = readFileSync(path, 'utf8')
+    text = readFileSync(checked.value, 'utf8')
   } catch {
     return fail('凭据文件读不到：请检查 --credential-file 的路径和权限。')
   }
@@ -242,12 +253,13 @@ export function readCredential(path: string, realHome: string): Parsed<string> {
 /** 读鉴权文件：去掉末尾一个换行，其余原样。只进内存。 */
 export function readExpectAuth(path: string, realHome: string): Parsed<string> {
   const fail = (message: string): Parsed<never> => ({ ok: false, exit: BOT_EXIT.failure, message })
-  if (!checkDemoHome(path, realHome).ok) {
+  const checked = checkDemoHome(path, realHome)
+  if (!checked.ok) {
     return fail('鉴权文件在默认数据目录里或路径无法确认，拒绝读取。')
   }
   let text: string
   try {
-    text = readFileSync(path, 'utf8')
+    text = readFileSync(checked.value, 'utf8')
   } catch {
     return fail('鉴权文件读不到：请检查 --expect-auth-file 的路径和权限。')
   }
@@ -535,7 +547,7 @@ async function handleTask(client: Client, id: string, role: string): Promise<Tas
         fields: { code, denied: deniedCode },
       })
     } else {
-      await must(client, 'raindown_report', {
+      const receipt = await must(client, 'raindown_report', {
         id,
         claim_id: claimId,
         status: 'ready',
@@ -543,11 +555,15 @@ async function handleTask(client: Client, id: string, role: string): Promise<Tas
         fields: fillSheet(id, contract.deliverable),
       })
       // 扮演分诊角色时，处理完分诊任务再提一条建议（只提，批不批由使用者定）。
-      if (role === 'triage-bot' && contract.deliverable?.name === 'triage') {
+      if (
+        role === 'triage-bot' &&
+        contract.deliverable?.name === 'triage' &&
+        receipt.submission?.duplicate === false
+      ) {
         await must(client, 'task_propose', {
           workspace: DEMO_WS,
-          goal: '给演示官网加一个每分钟的健康检查提醒，掉线时第一时间知道',
-          why: `任务 ${id} 里演示官网连续没探通；提前发现比事后排查省事`,
+          goal: '核对演示官网最近一次发布记录，排查故障原因',
+          why: `任务 ${id} 里演示官网连续没探通；先确认故障是否与最近的发布有关`,
           touches: ['config'],
           from_task: id,
         })

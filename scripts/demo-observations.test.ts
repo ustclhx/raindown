@@ -20,8 +20,7 @@ import { runCli } from '../packages/cli/src/run.ts'
 import { useIsolatedEnv } from '../packages/cli/test/isolated-env.ts'
 import { listPrincipals, listSources, raindownPaths } from '../packages/core/src/index.ts'
 import type { EvidenceService } from '../packages/hub/src/delivery/evidence.ts'
-import { type RunningHub, runHub } from '../packages/hub/src/index.ts'
-import type { ProbeService } from '../packages/hub/src/probe/service.ts'
+import { runHub } from '../packages/hub/src/index.ts'
 import { FakeClock } from '../packages/hub/test/server-fixtures.ts'
 import { type DemoDeps, defaultDeps, EXIT, main, probePort } from './demo.ts'
 import { BOT_EXIT, botMain, fillSheet } from './demo-bot.ts'
@@ -93,7 +92,7 @@ function snapshot(dir: string): Record<string, string> {
       if (e.isDirectory()) {
         out[`${key}/`] = ''
         walk(p)
-      } else if (e.isFile()) out[key] = readFileSync(p, 'utf8')
+      } else if (e.isFile()) out[key] = Bun.SHA256.hash(readFileSync(p), 'hex')
       else out[key] = `<${e.isSymbolicLink() ? 'link' : 'other'}>`
     }
   }
@@ -129,7 +128,10 @@ describe('init 建演示用的数据源、角色和凭据', () => {
     )
     expect(Object.keys(roles).sort()).toEqual(DEMO_ROLES.map((x) => x.id).sort())
     expect(roles['triage-bot']).toMatchObject({ can: ['data_query', 'task_propose'] })
-    expect(roles['feed-reader']).toMatchObject({ can: ['data_put', 'data_query'] })
+    expect(roles['feed-reader']).toMatchObject({
+      reads_external: true,
+      can: ['data_put', 'data_query'],
+    })
     const triageRule = roles['triage-bot']?.automation?.[0]
     expect(triageRule?.then).toMatchObject({ open: 'triage' })
     expect(triageRule?.if).toMatchObject({ check: 'consecutive_failures', n: 3 })
@@ -193,6 +195,8 @@ describe('init 建演示用的数据源、角色和凭据', () => {
     expect(envOut.includes(targetHealthUrl(port))).toBe(true)
     expect(envOut.includes(`/v1/data/${FEED_SOURCE}`)).toBe(true)
     expect(envOut.includes(`$${FEED_KEY_ENV}`)).toBe(true)
+    expect(envOut.includes('-H @-')).toBe(true)
+    expect(envOut.includes('$(cat')).toBe(false)
   }, 30_000)
 
   test('起不来中枢时说清楚、不留半截（端口被占用）', async () => {
@@ -206,6 +210,17 @@ describe('init 建演示用的数据源、角色和凭据', () => {
     expect(await main(['init'], r.deps)).toBe(EXIT.failure)
     expect(r.err.join('\n')).toContain(String(port))
     expect(existsSync(roleEnvPath(demo))).toBe(false)
+    expect(await main(['env'], r.deps)).toBe(EXIT.failure)
+    await new Promise<void>((resolve) => srv.close(() => resolve()))
+    expect(await main(['init'], r.deps)).toBe(EXIT.ok)
+    const credentials = () => snapshot(join(demo, 'state', 'credentials'))
+    const before = credentials()
+    writeFileSync(roleEnvPath(demo), '# 中断')
+    expect(await main(['init'], r.deps)).toBe(EXIT.ok)
+    expect(credentials()).toEqual(before)
+    expect(await main(['env'], r.deps)).toBe(EXIT.ok)
+    expect(await main(['reset', '--yes'], r.deps)).toBe(EXIT.ok)
+    expect(await main(['env'], r.deps)).toBe(EXIT.ok)
   }, 30_000)
 })
 
@@ -237,12 +252,16 @@ describe('靶子拒绝默认数据目录', () => {
       父目录是链接: join(outside, 'link-to-home', 'raindown-home'),
       悬空链接: join(outside, 'dangling'),
       大小写变体: join(fakeHome, 'RAINDOWN-Home'),
+      兼容字符: join(fakeHome, 'ｒaindown-home'),
       大小写变体里面: join(fakeHome, 'Flow-HOME', 'demo'),
     }
     const before = snapshot(fakeHome)
+    const linked = join(outside, 'linked')
+    mkdirSync(linked)
+    symlinkSync(join(fakeHome, 'flow-home', 'state'), join(linked, 'state'))
     const beforeOutside = snapshot(outside)
-    for (const [label, home] of Object.entries(cases)) {
-      for (const args of [['target'], ['target', 'fail'], ['target', 'ok']]) {
+    for (const [label, home] of Object.entries({ ...cases, 内部链接: linked })) {
+      for (const args of [['init'], ['env'], ['target'], ['target', 'fail'], ['target', 'ok']]) {
         const r = runner({ RAINDOWN_DEMO_HOME: home }, fakeHome)
         expect(await main(args, r.deps), `${label} ${args.join(' ')}`).toBe(EXIT.usage)
         expect(r.err.join('\n'), label).toContain('默认数据目录')
@@ -286,6 +305,24 @@ describe('靶子拒绝默认数据目录', () => {
     ]) {
       expect(await main(bad, runner(env, fakeHome).deps)).toBe(EXIT.usage)
     }
+    const before = snapshot(join(fakeHome, 'flow-home'))
+    const mismatch = runner({ RAINDOWN_DEMO_HOME: join(fakeHome, 'flow-home') }, fakeHome)
+    expect(
+      await main(
+        ['bot', 'aa', '--once', '--credential-file=missing', `--demo-home=${demo}`],
+        mismatch.deps,
+      ),
+    ).toBe(BOT_EXIT.usage)
+    // 读完参数后切换外层别名，仍只操作一开始解析出的演示目录。
+    const alias = join(fakeHome, 'alias')
+    symlinkSync(demo, alias)
+    const changing = runner({ RAINDOWN_DEMO_HOME: alias }, fakeHome)
+    const pending = main(['target', 'fail'], changing.deps)
+    rmSync(alias)
+    symlinkSync(join(fakeHome, 'flow-home'), alias)
+    expect(await pending).toBe(EXIT.ok)
+    expect(readTargetMode(demo)).toBe('fail')
+    expect(snapshot(join(fakeHome, 'flow-home'))).toEqual(before)
     // 不是演示目录（没有标记）：拒绝，也不写。
     const plain = join(fakeHome, 'plain')
     mkdirSync(plain)
@@ -429,20 +466,14 @@ type Json = Record<string, any>
 
 interface Demo {
   home: string
-  port: number
-  clock: FakeClock
-  hub: RunningHub
-  probes: ProbeService
   evidence: EvidenceService
   creds: Record<string, string>
   /** 靶子是否在响应 503。 */
-  setTarget(mode: 'ok' | 'fail'): void
+  setTarget(mode: 'ok' | 'fail'): Promise<void>
   cli(...args: string[]): Promise<{ exit: number; doc: Json; text: string }>
   /** 往前走 n 分钟，每分钟等这一次探测写完（采样条数涨了 1）再继续。 */
   minutes(n: number): Promise<void>
   samples(): Promise<number>
-  /** 等账本序号两次读到一样（自动化判定与写入都做完了）。 */
-  settle(): Promise<void>
 }
 
 async function startDemo(): Promise<Demo> {
@@ -455,7 +486,6 @@ async function startDemo(): Promise<Demo> {
   cleanups.push(() => target.close())
   process.env.RAINDOWN_HOME = home
   const clock = new FakeClock(Math.floor(Date.now() / 60_000) * 60_000)
-  let probes: ProbeService | undefined
   let evidence: EvidenceService | undefined
   const started = await runHub({
     home,
@@ -465,7 +495,6 @@ async function startDemo(): Promise<Demo> {
     inbox: { watch: false },
     probe: {
       onReady: (s) => {
-        probes = s.probes
         evidence = s.evidence
       },
     },
@@ -485,6 +514,7 @@ async function startDemo(): Promise<Demo> {
     try {
       doc = JSON.parse(out.stdout)
     } catch {}
+    if (args[0] !== 'task' || args[1] !== 'show') return { exit: out.exitCode, doc, text: '' }
     const human = await runCli(args, commands)
     return { exit: out.exitCode, doc, text: `${human.stdout}\n${human.stderr}` }
   }
@@ -505,20 +535,15 @@ async function startDemo(): Promise<Demo> {
   }
   return {
     home,
-    port,
-    clock,
-    hub,
-    get probes() {
-      return probes as ProbeService
-    },
     get evidence() {
       return evidence as EvidenceService
     },
     creds: env,
-    setTarget: (mode) => writeFileSync(targetStatePath(home), `{"mode":"${mode}"}\n`),
+    async setTarget(mode) {
+      expect(await main(['target', mode], r.deps)).toBe(EXIT.ok)
+    },
     cli,
     samples,
-    settle,
     async minutes(n) {
       for (let i = 0; i < n; i++) {
         const before = await samples()
@@ -540,12 +565,14 @@ describe('在演示目录用假时钟跑：当场演示一次故障', () => {
       return all.filter((t) => String(t.contract?.goal ?? '').includes('演示官网连续'))
     }
     // 正常时：探几次，不开任务（正向对照的另一面）。
-    d.setTarget('ok')
+    await d.setTarget('ok')
     await d.minutes(2)
     expect(await triageTasks()).toHaveLength(0)
 
-    d.setTarget('fail')
-    await d.minutes(3)
+    await d.setTarget('fail')
+    await d.minutes(2)
+    expect(await triageTasks()).toHaveLength(0)
+    await d.minutes(1)
     const opened = await triageTasks()
     expect(opened).toHaveLength(1)
     const id = opened[0]?.id as string
@@ -570,11 +597,11 @@ describe('在演示目录用假时钟跑：当场演示一次故障', () => {
     expect(await triageTasks()).toHaveLength(1)
     expect(await d.samples()).toBe(samplesBefore + 3)
     const q = await d.cli('data', 'query', SITE_SOURCE, '--limit', '50')
-    expect(JSON.stringify(q.doc).includes('http_503')).toBe(true)
+    expect(q.doc.data.samples.filter((s: Json) => s.code === 'http_503')).toHaveLength(6)
     expect(await observed()).toEqual([])
 
     // 恢复：连续 3 次成功后任务多一条"恢复"。
-    d.setTarget('ok')
+    await d.setTarget('ok')
     await d.minutes(2)
     expect(await observed()).toEqual([])
     await d.minutes(1)
@@ -586,7 +613,7 @@ describe('在演示目录用假时钟跑：当场演示一次故障', () => {
 describe('在演示目录用假时钟跑：扮演 triage-bot 提建议', () => {
   test('领自动开出的分诊任务交结果单，再提一条建议；aa 领不了它', async () => {
     const d = await startDemo()
-    d.setTarget('fail')
+    await d.setTarget('fail')
     await d.minutes(3)
     const list = await d.cli('task', 'list', '--workspace', 'ws/demo', '--limit', '50')
     const tasks = (list.doc.data?.tasks ?? []) as Json[]
@@ -617,6 +644,7 @@ describe('在演示目录用假时钟跑：扮演 triage-bot 提建议', () => {
     expect((await d.cli('suggestion', 'list')).doc.data?.suggestions ?? []).toHaveLength(0)
     const done = await run('triage-bot')
     expect(done.code).toBe(BOT_EXIT.ok)
+    expect((await run('triage-bot')).code).toBe(BOT_EXIT.ok)
     const suggestions = ((await d.cli('suggestion', 'list')).doc.data?.suggestions ?? []) as Json[]
     expect(suggestions).toHaveLength(1)
     expect(JSON.stringify(suggestions[0]).includes('triage-bot')).toBe(true)
@@ -647,7 +675,7 @@ describe('在演示目录用假时钟跑：演示 bot --task 与取证没通过'
 
   test('--task 只领那一张；领不到说清原因、不去领别的；取证没通过要带所见确认才能签收；恢复后再查一次通过', async () => {
     const d = await startDemo()
-    d.setTarget('fail')
+    await d.setTarget('fail')
     const make = async (title: string) => {
       const r = await d.cli(
         'task',
@@ -666,6 +694,7 @@ describe('在演示目录用假时钟跑：演示 bot --task 与取证没通过'
     const first = await make('修好演示官网')
     const second = await make('修好演示官网（另一张）')
 
+    expect((await d.cli('task', 'list', '--workspace', 'ws/demo')).doc.data.tasks).toHaveLength(2)
     // 只领第一张：第二张原样留着。
     const done = await bot(d, 'aa', ['--task', first])
     expect(done.code).toBe(BOT_EXIT.ok)
@@ -677,6 +706,7 @@ describe('在演示目录用假时钟跑：演示 bot --task 与取证没通过'
     // 取证没通过：任务页写明，不勾确认签收被拒，带所见的第几次与状态签收成功。
     await d.evidence.idle()
     const shown = await d.cli('task', 'show', first)
+    expect(JSON.stringify(shown.doc).includes('已恢复')).toBe(true)
     expect(shown.text.includes('中枢取证')).toBe(true)
     expect(shown.text.includes('没通过')).toBe(true)
     const submission = (shown.text.match(/s-[A-Za-z0-9._-]+/) ?? [])[0] as string
@@ -702,9 +732,11 @@ describe('在演示目录用假时钟跑：演示 bot --task 与取证没通过'
     const third = await bot(d, 'aa', ['--task', second])
     expect(third.code).toBe(BOT_EXIT.ok)
     await d.evidence.idle()
-    d.setTarget('ok')
+    expect((await d.cli('task', 'show', second)).text.includes('没通过')).toBe(true)
+    await d.setTarget('ok')
     const again = await d.cli('task', 'evidence', second)
     expect(again.exit).toBe(0)
+    expect(again.doc.data.evidence.attempt).toBe(2)
     expect(again.doc.data?.evidence?.state).toBe('pass')
     const shown2 = await d.cli('task', 'show', second)
     const submission2 = (shown2.text.match(/s-[A-Za-z0-9._-]+/) ?? [])[0] as string

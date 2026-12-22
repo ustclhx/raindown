@@ -38,13 +38,14 @@ raindown source probe site-health
 **2. 别人推进来**：三种身份能写，一把接入密钥只能写一个数据源。
 
 ```sh
+raindown source add feed --name 外部订阅 --workspace ws/demo --origin external
 raindown source key issue feed --note 订阅系统
 ```
 
 签发后命令行只告诉你密钥编号和密钥文件的位置，不显示密钥本身。外部系统推送时把文件内容放进请求头：
 
 ```sh
-curl -X POST http://127.0.0.1:<端口>/v1/data/feed -H "Authorization: Bearer $(cat <密钥文件>)" -H 'Content-Type: application/json' -d '{"samples":[{"subject":"orders","value":42}]}'
+sed 's/^/Authorization: Bearer /' "<密钥文件>" | curl -X POST "http://127.0.0.1:<端口>/v1/data/feed" -H @- -H 'Content-Type: application/json' -d '{"samples":[{"subject":"orders","value":42}]}'
 ```
 
 不需要密钥的写法有两种：你本人用 `raindown data put feed --status fail --text 第一条`，或者开了"往数据源写数据"的角色在会话里用 `data_put`。三种身份的区别、每批多大、怎么撤销，见 [数据源与采样](data-sources.md)。

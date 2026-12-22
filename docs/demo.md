@@ -10,7 +10,7 @@ bun run demo start
 bun run demo ui
 ```
 
-`init` 创建演示环境，可重复执行，不会改动已有内容（第一次会临时起一下中枢来建数据源和角色，所以要演示端口空闲）；`start` 启动演示中枢，窗口保持打开，`Ctrl+C` 停止；`ui` 要另开一个终端运行，输出登录网页的链接。想演示故障，再另开一个终端运行 `bun run demo target` 启动演示靶子。
+`init` 创建演示环境，可重复执行，会补齐缺少的配置和凭据，凭据路径文件不完整时会重建（第一次会临时起一下中枢来建数据源和角色，所以要演示端口空闲）；`start` 启动演示中枢，窗口保持打开，`Ctrl+C` 停止；`ui` 要另开一个终端运行，输出登录网页的链接。请在启动中枢前或刚启动时，另开一个终端运行 `bun run demo target`，保持这个窗口打开。否则连续三次连不上演示官网就会自动开一张故障任务。
 
 演示环境里已经有两个样例项目 `ws/demo` 和 `ws/demo-other`（后者用来演示“角色看不到没开放给它的项目”），以及一个空的模拟仓库 `sandbox-repo`（挂在 `ws/demo` 下），主管和通知渠道都是关的。
 
@@ -19,7 +19,7 @@ bun run demo ui
 | 名字 | 是什么 |
 |---|---|
 | `demo-site`（演示官网） | 内部数据源：每 1 分钟探一次本机的演示靶子 |
-| `demo-feed`（演示订阅） | 外部数据源：来自外部的内容，只有 `feed-reader` 能往里写 |
+| `demo-feed`（演示订阅） | 外部数据源：来自外部的内容，演示角色中只有 `feed-reader` 能写，你本人和持有该源接入密钥的程序也能写 |
 | `triage-bot`（分诊助手） | 能查数据、提建议；规则：演示官网连续 3 次没探通，就自动开一张只读的分诊任务 |
 | `reviewer`（审查助手） | 规则：有人交了"通用"约定的结果单，就自动开一张只读的审查任务 |
 | `feed-reader`（订阅读取员） | 能读外部内容，能往数据源写数据、查数据 |
@@ -50,17 +50,17 @@ bun run demo ui
 ## 位置和端口
 
 - 数据目录：`~/raindown-demo`。换位置用环境变量 `RAINDOWN_DEMO_HOME`。
-- 端口：`7487`。换端口用 `RAINDOWN_DEMO_PORT`，只在第一次 `init` 时写进配置，之后改变量、重复 `init` 都不会覆盖。已经初始化过、想换端口的，优先另建一个演示目录（改 `RAINDOWN_DEMO_HOME`）；确实要在原目录换，要在 `reset --yes` 之前先把新端口设好（reset 会自己重新 init），但这会丢掉原来的演示内容。
+- 端口：`7487`，靶子用下一个端口（默认 `7488`），请为两者留出空闲端口。换端口用 `RAINDOWN_DEMO_PORT`，只在第一次 `init` 时写进配置，之后改变量、重复 `init` 都不会覆盖。已经初始化过、想换端口的，优先另建一个演示目录（改 `RAINDOWN_DEMO_HOME`）；确实要在原目录换，要在 `reset --yes` 之前先把新端口设好（reset 会自己重新 init），但这会丢掉原来的演示内容。
 - 端口已被别的程序占用时，`start` 会报错退出，不会去结束对方。
 - 演示目录是**上一版**建的（`state/` 下有 `ledger.db`）：新版的账本和它不兼容，`start` 和 `status` 都会拒绝并提示另建一个演示目录，旧文件原样保留、不会被改动。做法：把 `RAINDOWN_DEMO_HOME` 设成一个新的文件夹，再 `init`、`start`。
-- 已经初始化过、只有 `ws/demo` 的老演示目录，再运行一次 `init` 会补上 `ws/demo-other`，其余内容不变。
+- 已经初始化过、只有 `ws/demo` 的老演示目录，再运行一次 `init` 会补上 `ws/demo-other`，和缺少的监测配置、角色及凭据。
 
 ## 它不会碰什么
 
 - 不会碰你日常使用的数据目录 `~/raindown-home` 和 `~/flow-home`：演示目录如果等于、包含或位于它们（包括通过快捷方式绕过去的、只差大小写的），所有命令（含 `target`）都会拒绝运行，一个文件都不写。
 - `reset --yes` 只删除带演示标记的目录，删之前还会确认中枢没有在运行。
 - 启动时不会继承你终端里已有的 Raindown 令牌、中枢地址或数据目录设置，演示进程不会连到别的中枢。
-- 不带任何密钥，不会向外发消息。
+- 只签发本次演示用的凭据和接入密钥。请勿分享演示目录。初始化时若提示已有中枢凭据，请换到没有设置这些变量的终端。
 
 ## 当场演示
 
@@ -79,7 +79,7 @@ bun run demo init
 bun run demo start
 ```
 
-然后打开**另一个终端**（Bash 或 zsh 都可以），进入代码目录，把 `init` 打印的**绝对路径**直接复制过来设成演示目录——**不要在这个终端里再运行一次 `mktemp`**，那会得到另一个空目录：
+另开一个终端，设好同一个 `RAINDOWN_DEMO_HOME` 并运行 `bun run demo target`，以免演示时另开故障任务。然后打开**另一个终端**（Bash 或 zsh 都可以），进入代码目录，把 `init` 打印的**绝对路径**直接复制过来设成演示目录——**不要在这个终端里再运行一次 `mktemp`**，那会得到另一个空目录：
 
 ```bash
 export RAINDOWN_DEMO_HOME=<init 打印的演示目录绝对路径>
@@ -316,7 +316,7 @@ rd task accept <周报> --submission-id <结果单编号>
 
 ### 收尾
 
-演示完 `Ctrl+C` 停掉中枢。想清空重来：`bun run demo reset --yes`（会删除演示目录并重建，只对带演示标记的目录生效）。
+演示完在靶子和中枢的窗口分别按 `Ctrl+C` 停掉它们。想清空重来：`bun run demo reset --yes`（会删除演示目录并重建，只对带演示标记的目录生效）。
 
 ## 监测与分诊：当场演示一次故障
 
@@ -351,6 +351,7 @@ rd() (
   test -f "$RAINDOWN_DEMO_HOME/state/demo-instance.json" || return 2
   env -i HOME="$HOME" PATH="$PATH" RAINDOWN_HOME="$RAINDOWN_DEMO_HOME" bun packages/cli/src/main.ts "$@"
 )
+export RAINDOWN_DEMO_PORT=$(sed -n 's/^port: //p' "$RAINDOWN_DEMO_HOME/config/hub.yaml")
 . "$RAINDOWN_DEMO_HOME/state/demo-roles.env"
 rd source list
 ```
@@ -420,7 +421,7 @@ rd suggestion list
 ### 5. 往外部数据源推一条数据
 
 ```bash
-curl -X POST "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/data/demo-feed" -H "Authorization: Bearer $(cat "$FEED_KEY_FILE")" -H 'Content-Type: application/json' -d '{"samples":[{"subject":"orders","value":42}]}'
+sed 's/^/Authorization: Bearer /' "$FEED_KEY_FILE" | curl -X POST "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/data/demo-feed" -H @- -H 'Content-Type: application/json' -d '{"samples":[{"subject":"orders","value":42}]}'
 rd data query demo-feed
 ```
 
@@ -453,19 +454,25 @@ bun run demo bot aa --credential-file="$CRED_AA" --once --task=<修复任务>
 rd task show <修复任务>
 ```
 
-建出来的任务编号记作 `<修复任务>`。bot 交的结果单写"已恢复"。**预期**：`task show` 里"中枢取证"一栏写着没通过，并给出一条带 `--accept-unverified` 的签收命令。不带确认直接签收会被拒绝：
+建出来的任务编号记作 `<修复任务>`。bot 交的结果单写"已恢复"。如果中枢还在查，请重复上面的 `rd task show`，等到显示结果再继续。**预期**：`task show` 里"中枢取证"一栏写着没通过，并给出一条带 `--accept-unverified` 的签收命令。不带确认直接签收会被拒绝：
 
 ```bash
 rd task accept <修复任务> --submission-id=<结果单编号>
 ```
 
-**预期**：`evidence_not_passed`。照 `task show` 给出的整条命令（带第几次和状态的确认）签收才成功。
+**预期**：`evidence_not_passed`。照 `task show` 给出的命令签收，保留第几次和状态的确认参数。**把开头的 `raindown` 换成 `rd`**，确保操作演示目录。
 
 另一张同样的任务，靶子恢复后再查一次就通过：
 
 ```bash
 rd task new 修好演示官网（另一张） --workspace=ws/demo --deliverable=demo-fix --assignee=aa
 bun run demo bot aa --credential-file="$CRED_AA" --once --task=<另一张>
+rd task show <另一张>
+```
+
+等这张任务也显示取证没通过，记下这张任务自己的结果单编号，再执行下面三行。
+
+```bash
 bun run demo target ok
 rd task evidence <另一张>
 rd task accept <另一张> --submission-id=<结果单编号>
@@ -487,7 +494,7 @@ rd task accept <另一张> --submission-id=<结果单编号>
 
 ### 准备
 
-开三个终端，都先进入代码目录。`7599`、`7601` 只是例子，换成空闲的端口。
+开四个终端，都先进入代码目录。`7599`（中枢）、`7600`（靶子）和 `7601`（bot）都要空闲，换端口时靶子总用中枢的下一个端口。
 
 **终端 1**：起演示中枢，窗口保持打开。
 
@@ -497,6 +504,8 @@ export RAINDOWN_DEMO_PORT=7599
 bun run demo init
 bun run demo start
 ```
+
+**终端 4**：设好同一个 `RAINDOWN_DEMO_HOME` 并运行 `bun run demo target`，以免演示时另开故障任务。
 
 **终端 2**：运行你本人的命令。把 `init` 打印的**绝对路径**直接复制过来设成演示目录（不要再运行一次 `mktemp`），然后定义两个小函数：`rd` 和上一节一样，运行你本人的命令、只连演示目录；`mcp` 代替 bot 直接向网络入口发一条消息，用法是 `mcp <凭据文件> <JSON 请求>`，凭据文件的内容只经标准输入进请求头，不出现在命令行里。
 
@@ -517,7 +526,7 @@ mcp() (
 bun run demo env
 ```
 
-`bun run demo env` 的最后两行写着网络入口地址 `http://127.0.0.1:7599/v1/mcp`：它和中枢同一个端口，只在这台电脑上能连。
+`bun run demo env` 的“网络入口”一行写着地址 `http://127.0.0.1:7599/v1/mcp`：它和中枢同一个端口，只在这台电脑上能连。
 
 **终端 3**：留给 bot。同样先设好同一个演示目录：
 
@@ -687,4 +696,4 @@ rd role wake bot-n
 
 ### 收尾
 
-先在终端 3 按 `Ctrl+C` 停掉 bot，再在终端 1 按 `Ctrl+C` 停掉中枢。演示目录在 `/tmp` 下，不用了可以直接删掉，或者 `bun run demo reset --yes` 清空重来。
+在终端 3、4、1 分别按 `Ctrl+C` 停掉仍在运行的 bot、靶子和中枢。演示目录在 `/tmp` 下，不用了可以直接删掉，或者 `bun run demo reset --yes` 清空重来。

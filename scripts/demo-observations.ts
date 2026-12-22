@@ -7,7 +7,7 @@
  * 所以初始化过程不会留下任何采样或自动化记录。
  */
 import { existsSync, mkdirSync } from 'node:fs'
-import { chmod, rm, writeFile } from 'node:fs/promises'
+import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   gitCommit,
@@ -17,7 +17,9 @@ import {
   raindownAuthor,
   raindownPaths,
 } from '../packages/core/src/index.ts'
-import { type HubClock, runHub } from '../packages/hub/src/index.ts'
+import { credentialFilePath, type HubClock, runHub, sha256Hex } from '../packages/hub/src/index.ts'
+
+import { readTokenRegistry } from '../packages/hub/src/server/tokens.ts'
 
 export const DEMO_WS = 'ws/demo'
 export const SITE_SOURCE = 'demo-site'
@@ -96,15 +98,48 @@ function shellQuote(s: string): string {
   return /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`
 }
 
-/** 全部都建好了：不用再起中枢。 */
-function complete(home: string): boolean {
-  return [
-    roleEnvPath(home),
-    deliverablePath(home, 'demo-fix'),
-    sourcePath(home, SITE_SOURCE),
-    sourcePath(home, FEED_SOURCE),
-    ...DEMO_ROLES.map((r) => rolePath(home, r.id)),
-  ].every(existsSync)
+// 中断后可能已有部分签发成功。只复用本演示签发、仍有效、文件与登记相符的凭据。
+async function existingFiles(home: string) {
+  const registry = await readTokenRegistry(home)
+  const files = new Map<string, string>()
+  if (!registry.ok) return files
+  for (const token of registry.data ?? []) {
+    if (token.revoked_at || token.note !== '演示环境') continue
+    const role = DEMO_ROLES.find((r) => r.id === token.role?.id && token.role.kind === 'automated')
+    const source = token.source
+    const key =
+      role?.env ??
+      (source?.id === FEED_SOURCE && source.workspace === DEMO_WS && source.origin === 'external'
+        ? FEED_KEY_ENV
+        : null)
+    if (!key) continue
+    const file = credentialFilePath(home, token.id)
+    if (existsSync(file) && sha256Hex((await readFile(file, 'utf8')).trim()) === token.sha256)
+      files.set(key, file)
+  }
+  return files
+}
+
+function envText(home: string, files: Map<string, string>) {
+  const lines = [...DEMO_ROLES.map((r) => r.env), FEED_KEY_ENV].map(
+    (k) => `${k}=${shellQuote(files.get(k) ?? '')}`,
+  )
+  return `# 演示环境各角色的凭据文件位置（只有位置，没有凭据本身）。用法：. ${shellQuote(roleEnvPath(home))}\n${lines.join('\n')}\n`
+}
+
+export async function observationsReady(home: string, files?: Map<string, string>) {
+  const known = files ?? (await existingFiles(home))
+  return (
+    known.size === DEMO_ROLES.length + 1 &&
+    [
+      roleEnvPath(home),
+      deliverablePath(home, 'demo-fix'),
+      sourcePath(home, SITE_SOURCE),
+      sourcePath(home, FEED_SOURCE),
+      ...DEMO_ROLES.map((r) => rolePath(home, r.id)),
+    ].every(existsSync) &&
+    (await readFile(roleEnvPath(home), 'utf8')) === envText(home, known)
+  )
 }
 
 /**
@@ -112,7 +147,8 @@ function complete(home: string): boolean {
  * `port` 是演示中枢的端口，靶子在它加一。
  */
 export async function provisionObservations(home: string, port: number): Promise<Provisioned> {
-  if (complete(home)) return { ok: true, created: [] }
+  const files = await existingFiles(home)
+  if (await observationsReady(home, files)) return { ok: true, created: [] }
   const paths = raindownPaths(home)
   const created: string[] = []
 
@@ -209,27 +245,27 @@ export async function provisionObservations(home: string, port: number): Promise
     }
 
     // 凭据与接入密钥：路径写进 demo-roles.env，文件里没有明文。
-    const lines: string[] = []
+
     for (const r of DEMO_ROLES) {
+      if (files.has(r.env)) continue
       const issued = await step(`${r.id} 的凭据`, 'role_credential_issue', {
         id: r.id,
         note: '演示环境',
       })
       const file = (issued.credential as { file: string }).file
-      lines.push(`${r.env}=${shellQuote(file)}`)
+      files.set(r.env, file)
     }
-    const key = await step(`${FEED_SOURCE} 的接入密钥`, 'source_key_issue', {
-      id: FEED_SOURCE,
-      note: '演示环境',
-    })
-    lines.push(`${FEED_KEY_ENV}=${shellQuote(key.credential_file as string)}`)
+    if (!files.has(FEED_KEY_ENV)) {
+      const key = await step(`${FEED_SOURCE} 的接入密钥`, 'source_key_issue', {
+        id: FEED_SOURCE,
+        note: '演示环境',
+      })
+      files.set(FEED_KEY_ENV, key.credential_file as string)
+    }
     const envPath = roleEnvPath(home)
-    await writeFile(
-      envPath,
-      `# 演示环境各角色的凭据文件位置（只有位置，没有凭据本身）。用法：. ${shellQuote(envPath)}\n${lines.join('\n')}\n`,
-      { mode: 0o600 },
-    )
-    await chmod(envPath, 0o600).catch(() => {})
+    const tmp = `${envPath}.${crypto.randomUUID()}.tmp`
+    await writeFile(tmp, envText(home, files), { mode: 0o600, flag: 'wx' })
+    await rename(tmp, envPath)
     created.push(`state/${ROLE_ENV_FILE}`)
     return { ok: true, created }
   } catch (err) {

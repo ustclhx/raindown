@@ -5,10 +5,18 @@
  * （add-observations-and-triage D19），实现在 `demo-target.ts`；监测与分诊用的数据源、角色和凭据在 `demo-observations.ts`。
  *
  * 演示环境是开发和验收用的工具，不是产品功能：独立的数据目录、独立的端口、一个样例项目和一个空的模拟仓库，
- * 不启用主管、不配置通知渠道、不带任何密钥。所有会碰文件或起进程的步骤都先过"拒绝默认数据目录"检查。
+ * 不启用主管、不配置通知渠道、只签发演示凭据。所有会碰文件或起进程的步骤都先过"拒绝默认数据目录"检查。
  */
 import { type ChildProcess, spawn as nodeSpawn } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, rmSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+} from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { homedir } from 'node:os'
@@ -29,6 +37,7 @@ import { acquireHubLock } from '../packages/hub/src/index.ts'
 import {
   FEED_KEY_ENV,
   FEED_SOURCE,
+  observationsReady,
   provisionObservations,
   roleEnvPath,
   targetHealthUrl,
@@ -88,8 +97,8 @@ export function resolveDemoLocation(env: Env, realHome: string): Checked<DemoLoc
   const rawPort = env.RAINDOWN_DEMO_PORT?.trim()
   if (!rawPort) return { ok: true, value: { home, port: DEFAULT_DEMO_PORT } }
   const port = Number(rawPort)
-  if (!/^\d+$/.test(rawPort) || port < 1 || port > 65535) {
-    return refuse(`RAINDOWN_DEMO_PORT 不是合法端口：${rawPort}`)
+  if (!/^\d+$/.test(rawPort) || port < 1 || port > 65534) {
+    return refuse(`RAINDOWN_DEMO_PORT 不是合法端口（请给靶子留出下一个端口）：${rawPort}`)
   }
   return { ok: true, value: { home, port } }
 }
@@ -135,7 +144,7 @@ function related(a: string, b: string): boolean {
     const rel = relative(outer, inner)
     return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
   }
-  const fold = (p: string) => p.normalize('NFC').toLowerCase()
+  const fold = (p: string) => p.normalize('NFKC').toLowerCase()
   return inside(a, b) || inside(b, a) || inside(fold(a), fold(b)) || inside(fold(b), fold(a))
 }
 
@@ -145,15 +154,29 @@ export function checkDemoHome(demoHome: string, realHome: string): Checked<strin
   let protectedDirs: string[]
   try {
     resolved = realResolve(demoHome)
-    protectedDirs = ['raindown-home', 'flow-home'].map((n) => realResolve(join(realHome, n)))
+    protectedDirs = ['raindown-home', 'flow-home'].flatMap((n) => [
+      join(realHome, n),
+      realResolve(join(realHome, n)),
+    ])
   } catch (err) {
     return refuse(`无法解析演示目录 ${demoHome}：${(err as Error).message}`)
   }
-  const hit = protectedDirs.find((d) => related(resolved, d))
+  const hit = protectedDirs.find((d) => related(resolved, d) || related(resolve(demoHome), d))
   if (hit) {
     return refuse(
       `拒绝使用 ${demoHome} 作为演示目录：它解析到 ${resolved}，与默认数据目录 ${hit} 重叠。请换一个目录（RAINDOWN_DEMO_HOME）。`,
     )
+  }
+  // 根目录的别名已经展开。演示环境自己创建的子目录不需要链接，包含悬空链接也拒绝。
+  try {
+    const visit = (path: string) => {
+      const st = lstatSync(path)
+      if (st.isSymbolicLink()) throw new Error('演示目录内有符号链接，请换用独立目录')
+      if (st.isDirectory()) for (const name of readdirSync(path)) visit(join(path, name))
+    }
+    if (existsSync(resolved)) visit(resolved)
+  } catch (err) {
+    return refuse(`无法确认演示目录与默认数据目录隔离：${(err as Error).message}`)
   }
   return { ok: true, value: resolved }
 }
@@ -326,6 +349,8 @@ type Command = (typeof COMMANDS)[number]
 /** 演示中枢的端口以 `config/hub.yaml` 为准（`init` 写入），而不是调用时的环境变量。 */
 async function hubPort(home: string): Promise<Checked<number>> {
   const cfg = await loadHubConfig(home)
+  if (cfg.ok && cfg.data.port === 65535)
+    return refuse('请给演示靶子留出下一个端口，演示端口最大为 65534。')
   return cfg.ok
     ? { ok: true, value: cfg.data.port }
     : refuse(`无法读取 ${raindownPaths(home).hubConfig}：${cfg.error.message}`, EXIT.failure)
@@ -355,7 +380,22 @@ function runChild(ctx: Ctx, argv: string[], opts: { forwardSignals: boolean }): 
   })
 }
 
+function sameDemoHome(ctx: Ctx) {
+  const checked = checkDemoHome(ctx.home, ctx.deps.homeDir)
+  if (!checked.ok || checked.value !== ctx.home) {
+    ctx.deps.err('演示目录已改变，请重新检查目录。')
+    return false
+  }
+  return true
+}
+
 async function cmdInit(ctx: Ctx): Promise<number> {
+  const notice = await legacyLedgerNotice(ctx.home)
+  if (notice) {
+    ctx.deps.err(notice)
+    return EXIT.failure
+  }
+  if (!sameDemoHome(ctx)) return EXIT.usage
   const r = await initDemo(ctx.home, ctx.port)
   if (!r.ok) {
     ctx.deps.err(r.message)
@@ -367,11 +407,7 @@ async function cmdInit(ctx: Ctx): Promise<number> {
     ctx.deps.err(port.message)
     return port.exit
   }
-  const notice = await legacyLedgerNotice(ctx.home)
-  if (notice) {
-    ctx.deps.err(notice)
-    return EXIT.failure
-  }
+  if (!sameDemoHome(ctx)) return EXIT.usage
   const provisioned = (await ctx.deps.provision?.(ctx.home, port.value)) ?? {
     ok: true as const,
     created: [],
@@ -424,7 +460,7 @@ async function cmdStart(ctx: Ctx): Promise<number> {
   }
   if ((await ctx.deps.probePort(port.value)) === 'busy') {
     ctx.deps.err(
-      `端口 ${port.value} 已被占用，演示中枢没有启动（脚本不会结束占用它的进程）。换个端口请先 reset，再用 RAINDOWN_DEMO_PORT 重新 init。`,
+      `端口 ${port.value} 已被占用，演示中枢没有启动（脚本不会结束占用它的进程）。换端口请先设 RAINDOWN_DEMO_PORT 和新的 RAINDOWN_DEMO_HOME，再运行 bun run demo init。`,
     )
     return EXIT.failure
   }
@@ -484,6 +520,11 @@ async function cmdEnv(ctx: Ctx): Promise<number> {
     ctx.deps.err(port.message)
     return port.exit
   }
+  if (!sameDemoHome(ctx)) return EXIT.usage
+  if (ctx.deps.provision && !(await observationsReady(ctx.home))) {
+    ctx.deps.err('演示凭据尚未就绪，请重新执行 bun run demo init。')
+    return EXIT.failure
+  }
   const quote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`)
   const command = [
     `RAINDOWN_HOME=${quote(ctx.home)}`,
@@ -521,7 +562,7 @@ async function cmdEnv(ctx: Ctx): Promise<number> {
     `往 ${FEED_SOURCE} 推一条数据的命令示例（把引号里的文件内容当作密钥交给中枢，屏幕上不显示）：`,
   )
   ctx.deps.out(
-    `  curl -X POST http://127.0.0.1:${port.value}/v1/data/${FEED_SOURCE} -H "Authorization: Bearer $(cat "$${FEED_KEY_ENV}")" -H 'Content-Type: application/json' -d '{"samples":[{"subject":"orders","value":42}]}'`,
+    `  sed 's/^/Authorization: Bearer /' "$${FEED_KEY_ENV}" | curl -X POST http://127.0.0.1:${port.value}/v1/data/${FEED_SOURCE} -H @- -H 'Content-Type: application/json' -d '{"samples":[{"subject":"orders","value":42}]}'`,
   )
   return EXIT.ok
 }
@@ -538,6 +579,7 @@ async function cmdTarget(ctx: Ctx, mode: TargetMode | null): Promise<number> {
     ctx.deps.err(port.message)
     return port.exit
   }
+  if (!sameDemoHome(ctx)) return EXIT.usage
   const address = targetHealthUrl(port.value)
   if (mode !== null) {
     writeTargetMode(ctx.home, mode)
@@ -592,13 +634,14 @@ async function cmdReset(ctx: Ctx, confirmed: boolean): Promise<number> {
     return EXIT.failure
   }
   await lock.data.release()
-  rmSync(ctx.home, { recursive: true, force: true })
-  const port = ctx.port
-  const r = await initDemo(ctx.home, port)
-  if (!r.ok) {
-    ctx.deps.err(r.message)
-    return r.exit
+  if (ctx.deps.provision && (await ctx.deps.probePort(ctx.port)) === 'busy') {
+    ctx.deps.err(`端口 ${ctx.port} 已被占用，没有重置演示目录。`)
+    return EXIT.failure
   }
+  if (!sameDemoHome(ctx)) return EXIT.usage
+  rmSync(ctx.home, { recursive: true, force: true })
+  const code = await cmdInit(ctx)
+  if (code !== EXIT.ok) return code
   ctx.deps.out(`已重置：${ctx.home}`)
   return EXIT.ok
 }
@@ -652,6 +695,15 @@ export async function main(argv: string[], deps: DemoDeps = defaultDeps()): Prom
   if (!checked.ok) {
     deps.err(checked.message)
     return checked.exit
+  }
+  if (deps.provision && (sub === 'init' || (sub === 'reset' && rest.includes('--yes')))) {
+    const inherited = Object.keys(process.env).find(
+      (k) => /^(RAINDOWN|FLOW)_(HUB_TOKEN(_FILE)?|LEASE_TOKEN_FILE)$/.test(k) && process.env[k],
+    )
+    if (inherited) {
+      deps.err(`请在没有设置中枢凭据的终端初始化演示环境（先取消 ${inherited}）。`)
+      return EXIT.usage
+    }
   }
   // 之后一律用解析符号链接后的真实路径，避免检查之后目标被换掉。
   const ctx: Ctx = { home: checked.value, port: loc.value.port, deps }

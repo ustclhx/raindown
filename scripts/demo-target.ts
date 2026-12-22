@@ -10,7 +10,14 @@
  * - 回的内容是固定的几个字，不回显请求里的任何东西；
  * - 只读写演示目录里的这一个状态文件。拒绝默认数据目录的检查由调用方（`demo.ts`）在任何读写之前做。
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { join } from 'node:path'
 import { raindownPaths } from '../packages/core/src/index.ts'
@@ -22,8 +29,11 @@ export const targetStatePath = (home: string) => join(raindownPaths(home).state,
 /** 现在的状态；文件不存在算正常，文件坏了算故障（别让一个坏文件看起来像一切正常）。 */
 export function readTargetMode(home: string): TargetMode {
   const path = targetStatePath(home)
-  if (!existsSync(path)) return 'ok'
   try {
+    const state = raindownPaths(home).state
+    if (realpathSync.native(state) !== state) return 'fail'
+    if (!existsSync(path)) return 'ok'
+    if (!lstatSync(path).isFile()) return 'fail'
     const mode = (JSON.parse(readFileSync(path, 'utf8')) as { mode?: unknown }).mode
     return mode === 'ok' ? 'ok' : 'fail'
   } catch {
@@ -34,9 +44,9 @@ export function readTargetMode(home: string): TargetMode {
 /** 先写临时文件再改名：靶子读到的不是半截。 */
 export function writeTargetMode(home: string, mode: TargetMode): void {
   const path = targetStatePath(home)
-  mkdirSync(raindownPaths(home).state, { recursive: true })
-  const tmp = `${path}.${process.pid}.tmp`
-  writeFileSync(tmp, `${JSON.stringify({ mode })}\n`)
+
+  const tmp = `${path}.${crypto.randomUUID()}.tmp`
+  writeFileSync(tmp, `${JSON.stringify({ mode })}\n`, { flag: 'wx' })
   renameSync(tmp, path)
 }
 
