@@ -9,8 +9,8 @@
 | 1A | 定死数据结构（纯函数，不接线）：四级路径与规范形式、各级头部模式、链接解析、P10/P11 判定、规范适用与预算、技能树编号与固定记录、经验的选取与打包、只读窄 git 函数 | 难 | — | **能** |
 | 3 | 巡检纯函数：八类判定、优先级、稳定排序、最小正反样例（不接命令行） | 易 | 1A（从 1A 的分支开，1A 合并后合并） | **能** |
 | 4 | 任务说明新布局的纯函数：新顺序、观察后移、置顶收短、规范 3072 / 技能 512 / 目标 1000、壳的上界断言（不改 `brief.ts`） | 难 | — | **能** |
-| 1B | 知识库换成四级并接线：枚举、校验、写入口按级裁决与写入矩阵、`index.md`、`log.md`、`brain/AGENTS.md`、简报/资源/受管区块、默认读取跳过外部调研、读取上下文与公开视图、旧提案停用并删除、主管决策新路径、`kb validate` 换成巡检、`doctor` 旧库提示、模式注册 | 难 | 1A、3；第 4 步第 4、6、7 节 | 否 |
-| 2 | 外部调研的存储与四处隔离：写入函数、两张单独的索引表、`kb_search research`、`kb_get` 外部调研分支、托管上下文解析器、出口守卫登记、两份库对照的隔离守卫 | 难 | 1B | 否 |
+| 1B | 知识库换成四级并接线：枚举、校验、写入口按级裁决与写入矩阵、`index.md`、`log.md`、`brain/AGENTS.md`、简报/资源/受管区块、默认读取跳过外部调研、托管上下文解析器、读取上下文与公开视图、旧提案停用并删除、主管决策新路径、`kb validate` 换成巡检、`doctor` 旧库提示、模式注册 | 难 | 1A、3；第 4 步第 4、6、7 节 | 否 |
+| 2 | 外部调研的存储与四处隔离：写入函数、两张单独的索引表、`kb_search research`、`kb_get` 外部调研分支、托管上下文隔离复验、出口守卫登记、两份库对照的隔离守卫 | 难 | 1B | 否 |
 | 5 | 规范与技能随任务固定：快照、`task.created.knowledge`、全部建单入口、合同 `skills`、`kb_get … task`、任务说明接线（含观察后移）、`norm_budget_exceeded` | 难 | 2、4；第 4 步第 8 节 | 否 |
 | 6 | 知识差异：共用三处加成员、按种类判能力、提/看/批/驳/取代与补完、写锁覆盖驳回与取代、本人写入命令、`kb_base_changed` | 难 | 5 | 否 |
 | 7 | 开放角色写外部调研：能力 `kb_research` 与 P10、`POST /v1/kb/research`、`research_full`、本人命令 | 难 | 6 | 否 |
@@ -25,7 +25,7 @@
 **现在能开的三节为什么不撞第 4 步**：1A、3、4 只新建文件（`core/src/kb/*`、`core/src/principals/brief-layout.ts` 与各自测试），只读引用 `core/src/git.ts`、`core/src/principals/brief.ts`、`core/src/provenance/`、`core/src/suggestions/` 的现有导出，不注册进 `core/src/schema/index.ts`（第 4 步第 4、6 节在改），不生成 `schemas/`，不挂路由。ot-4/6/7 都没有改 `principals/brief.ts`、`core/src/git.ts`、`search/*`、`entries.ts`、`cli/src/commands/kb-validate.ts`。
 
 **中间版本**（每节合并时有断言证明，放在 `hub/test/kb-not-enabled.test.ts`，1B 建立，之后只追加、不放宽）：
-- 1B 起：没有任何提案流程（旧的 `kb_propose` 本机操作、`kb_proposals_*`、`raindown kb proposals …`、收件箱提案监听都不存在，调用返回未知操作或未登记路由）；角色文件写 `can: [kb_propose]` 或 `can: [kb_research]` 由**现有能力白名单**拒绝（不加专用拒绝表、不加专用文案），正向对照：同一个角色写一个已开放的能力保存成功；默认读取完全跳过 `research/`（目录里放一条外部调研和一条坏的外部调研，默认检索、字段查询、简报、受管区块、`index.md`、`kb validate` 的输出与删掉这两条后的同一请求逐字节相同）；可信条目对非本人只给公开视图。
+- 1B 起：没有知识提案流程（旧的 `kb_propose` 本机操作、`kb_proposals_*`、`raindown kb proposals …`、收件箱提案监听都不存在，调用返回未知操作或未登记路由）；角色文件写 `can: [kb_propose]` 或 `can: [kb_research]` 由**现有能力白名单**拒绝（不加专用拒绝表、不加专用文案），正向对照：同一个角色写一个已开放的能力保存成功；默认读取完全跳过 `research/`（目录里放一条外部调研和一条坏的外部调研，默认检索、字段查询、简报、受管区块、`index.md` 的输出与删掉这两条后的同一请求逐字节相同）；可信条目对非本人只给公开视图。
 - 2 起追加：外部调研只能由写入函数产生；`POST /v1/kb/research` 不存在；`kb_search research: true` 对无资格身份返回固定空节；读出口已登记。
 - 5 之前：`task.created` 不带 `knowledge`（经真实建单接口建一张，断言事件里没有这个键；正向对照：`brain` 当前提交里确有一条适用规范）。5 合并时把这一段改为"带"，提交说明写明反转。
 - 6 合并时反转 `kb_propose` 段；7 合并时反转 `kb_research` 段。
@@ -56,7 +56,7 @@
 | `core/src/ledger/protocol.ts`、`core/src/ledger/task.ts` | 2（`kb-search` 响应加 `research`）→ 5（合同 `skills`、`norm_budget_exceeded`）→ 6（`kb_base_changed`）→ 7（`research_full`、新接口模式） | 4、6 | 外部请求模式不加中枢计算的字段 |
 | `hub/src/supervisor-tools/task-proposals.ts` | 1B（新路径、旧路径提案在建任务前拒绝） | 6 | |
 | `node/src/claude-sdk.ts` | 1B（免审批名单删 `kb_propose`） | 6 | |
-| `node/src/codex-orca/spec.ts` | 2 独占 | — | |
+| `node/src/codex-orca/spec.ts` | 1B 接线，2 补隔离断言 | — | |
 | `hub/src/kb/` | 1B（读取上下文、公开视图）→ 2（P11、`confirmRoleRead`）→ 5（`task` 参数） | — | |
 | `cli/src/commands/kb-validate.ts`、`cli/src/commands/index.ts` | 1B（`kb validate` 换成 3 的巡检）→ 6（跳过只给角色的操作） | — | |
 | `hub/src/delivery/service.ts`、`hub/src/delivery/hub-task.ts`、`hub/src/automation/index.ts`、`hub/src/automation/review.ts`、`hub/src/ledger/tasks.ts` | 5（建单前取快照、同步段构造 `knowledge`、说明组装） | 4、6、7 | 共用纯函数从同一份快照构造；"采样已写入"到"写账"之间不插入等待 |
@@ -86,36 +86,36 @@
 
 只写类型、模式、纯函数与只读 git 函数，不改现有条目代码、不注册模式、不接中枢、不写账本。
 
-- [ ] 1A.1 `core/src/kb/paths.ts`：路径按组件判定级（`norm`、`internal`、`skill`、`skill_file`、`research`、`reserved`、`legacy`），只认规范形式（大小写、Unicode 归一、`.`/`..`、重复斜杠、尾斜杠、非 `.md` 扩展名、以点开头的附件名、超过 200 字符一律非法），名字规则（小写字母、数字、连字符，1–64，字母或数字开头），条目标识与路径互转，外部调研路径生成（随机源可注入）。验证：`knowledge-tiers`"只认规范形式，不跟随链接"的全部变体各一例；生成的路径再判定得到 `research`。
-- [ ] 1A.2 `core/src/kb/schema.ts`：四级头部的严格模式（design D2 全部字段与上限：规范正文 1500 字节、文件 4 KiB，其余可信文件 64 KiB，技能最多 50 个文件；`decision` 拒绝 `measure`/`judge_on`/`verdict` 并写明"这一项由决策度量那一步启用"；`enforced_by` 二选一；技能 `metadata` 只允许字符串；非笔记的内部知识至少一条不是外部调研的出处；外部调研的中枢填写字段），字段说明生成函数，JSON Schema 导出函数（本节不注册）。对照技能通行格式的公开说明核一次 `SKILL.md` 允许的键，不符时以公开说明为准，并同步改 design D2 与 `knowledge-tiers`。验证：每级每个必填字段缺失、每个上限的边界（1499/1500/1501 字节；4096/4097 字节；描述 1024/1025 字）、未知键、`note` 不要求 `sources`、非笔记只有外部调研出处被拒；错误说明不回显字段值（夹具值含标记串，断言说明里找不到）。
+- [ ] 1A.1 `core/src/kb/paths.ts`：路径按组件判定级（`norm`、`internal`、`skill`、`skill_file`、`research`、`reserved`、`legacy`），只认规范形式（大小写、Unicode 归一、`.`/`..`、重复斜杠、尾斜杠、技能附件以外的条目文件须以 `.md` 结尾；附件每段只含小写字母、数字、点、连字符、下划线，不能以点开头，保留扩展名，整个附件标识最多 200 字符），名字规则（小写字母、数字、连字符，1–64，字母或数字开头），条目标识与路径互转，外部调研路径生成（随机源可注入）。验证：`knowledge-tiers`"只认规范形式，不跟随链接"的全部变体各一例；生成的路径再判定得到 `research`。
+- [ ] 1A.2 `core/src/kb/schema.ts`：四级头部的严格模式（resource 允许保留自定义字段，公共字段照验；design D2 全部字段与上限：规范正文 1500 字节、文件 4 KiB，其余可信文件 64 KiB，技能最多 50 个文件；`decision` 拒绝 `measure`/`judge_on`/`verdict` 并写明"这一项由决策度量那一步启用"；`enforced_by` 二选一；技能 `metadata` 只允许字符串；非笔记的内部知识至少一条不是外部调研的出处，单独标识这项语义错误供 3 判 no_source；外部调研的中枢填写字段），字段说明生成函数，JSON Schema 导出函数（本节不注册）。对照技能通行格式的公开说明核一次 `SKILL.md` 允许的键，不符时以公开说明为准，并同步改 design D2 与 `knowledge-tiers`。验证：每级每个必填字段缺失、每个上限的边界（1499/1500/1501 字节；4096/4097 字节；描述 1024/1025 字）、未知键、`note` 不要求 `sources`、非笔记只有外部调研出处被拒；错误说明不回显字段值（夹具值含标记串，断言说明里找不到）。
 - [ ] 1A.3 `core/src/kb/links.ts`：从正文与 `sources` 抽出链接（`[[标识]]`、相对 `.md` 链接、`sources` 里的条目标识与 `raw/` 路径；代码块与行内代码里的不算；`task:<编号>`、网址、"用户确认（日期）"不算），"可信正文链接外部调研"的判定，公开视图用的"去掉外部调研出处"。验证：围栏、缩进、行内代码各一例不算；`../norms/x.md` 解析到 `norms/x`；去掉外部调研项后与从没引用外部调研的条目同形。
-- [ ] 1A.4 `core/src/kb/access.ts`：`KbReader` 类型（`user`、`task`、`role`、`local`）、P10 与 P11 纯函数（输入是第 4 步的调用方描述与角色文件最小字段）、公开视图的构造（不含原始头部、文件摘要、字节数、提交号、写入者）。验证：逐行覆盖 design D7 的七种身份；缺省读取上下文按 `local`；`ws/global` 的外部调研只有范围里写了 `ws/global` 的有资格角色看得见。
-- [ ] 1A.5 `core/src/kb/norms.ts`：适用判定（`workspace`、`deliverables`、`effective_on` ≤ 当天）、排序、按"规范整节最终紧凑 JSON 增量（说明与事件两种序列化取较大者）"累加到 3072 字节的打包（放不下整条计入 `norms_omitted`，不截短）、预算检查（全部已批准规范当作同时生效；组合是出现过的项目加"其余项目" × 出现过的约定加"其余约定"；返回超了哪个组合、超多少）、`check` 生成（只有约定确实用了那个检查器或策略里确有那个动作才是 `checker`/`policy`）。验证：恰好 3072 放下、3073 不放；手改进来的超长规范计入 `omitted`；明天生效的规范今天不生效但算进预算；新项目落在"其余项目"桶；登记了检查器但约定没用它时是"需要人核对"。
-- [ ] 1A.6 `core/src/kb/skills.ts`：技能根判定、树编号读取（经 1A.8）、固定记录 `{id, tree, version, description}`（描述短副本 ≤200 字节）、技能节按 512 字节分配（名字与版本必送、描述按余量截短）。验证：只改附件时树编号变、`metadata.version` 不变；删入口留附件判为无效技能；三个最长名字加空描述放得下。
+- [ ] 1A.4 `core/src/kb/access.ts`：`KbReader` 类型（`user`、`task`、`role`、`local`）、P10 与 P11 纯函数（输入是第 4 步的调用方描述与角色文件最小字段）、公开视图的构造（不含原始头部、文件摘要、字节数、提交号、写入者）。验证：逐行覆盖 design D7 的八种身份；缺省读取上下文按 `local`；`ws/global` 的外部调研只有范围里写了 `ws/global` 的有资格角色看得见。
+- [ ] 1A.5 `core/src/kb/norms.ts`：适用判定（`workspace`、`deliverables`、`effective_on` ≤ 当天）、排序、按"规范整节最终紧凑 JSON 增量（说明与事件两种序列化取较大者）"累加到 3072 字节的打包（放不下整条计入 `norms_omitted`，不截短）、预算检查（全部已批准规范当作同时生效；组合是出现过的项目加"其余项目" × 出现过的约定加"其余约定"；返回超了哪个组合、超多少）、`check` 生成（只有约定确实用了那个检查器或策略里确有那个动作才是 `checker`/`policy`）。验证：恰好 3072 放下、3073 不放；手改进来的超长规范计入 `omitted`；明天生效的规范今天不生效但算进预算；新项目落在"其余项目"桶；登记了检查器但约定没用它时是"需要人核对"。 按 D8 分别计两种序列化的完整字段增量，另验约定后加检查器、同一任务后改显示名，已批组合不溢出、已固定说明不变。
+- [ ] 1A.6 `core/src/kb/skills.ts`：技能根判定、树编号读取（经 1A.8）、固定记录 `{id, tree, version, description}`（描述短副本 ≤200 字节）、技能节按 512 字节分配（名字与版本必送、描述按余量截短）。验证：只改附件时树编号变、`metadata.version` 不变；删入口留附件判为无效技能；三个最长标识、三份最大合法显示版本、提示、空描述和 omitted: 0 合计 503 字节；另测无版本、超长版本、附件 run.sh 和 readme.md 往返不改名。
 - [ ] 1A.7 `core/src/kb/experience.ts`：从投影行选经验（同项目、`submitted_by = role:<标识>`、结果单 `accepted`、任务 `done`、此刻可见，排除试单、自动结束的审查、本人交的），按 `decided_seq` 倒序取 5 张，目标 120 字节、结论 200 字节按完整字符截断，整节 1024 字节；带来源标记的条目目标与结论只进 `data`。验证：design D11"不进经验的"每一类一个反例；签收后撤掉项目的那张不出现；截断不切坏多字节字符。
-- [ ] 1A.8 `core/src/kb/git-read.ts`：读提交号、按提交读文件、列树、读树编号四个窄函数（固定参数，路径先经 1A.1 校验，经现有 `core/src/git.ts` 调用，不改 `git.ts`）；静态检查 `core/test/kb-no-process.test.ts`：`core/src/kb/`、`core/src/search/`、`core/src/write/`、`hub/src/kb/` 不得直接或经 `execCommand`、`git()`、`Bun.spawn`、`node:child_process` 及其转导出启动进程，只允许 `git-read.ts` 的四个函数与现有统一写入口。验证：故意违规的夹具（别名导入、转导出、`Bun.spawn`）各让检查失败，报错写明"知识模块不得启动子进程，请用 core/src/kb/git-read.ts 里的函数"；临时仓库里读到的树编号与 `git rev-parse <提交>:<路径>` 一致。
+- [ ] 1A.8 `core/src/kb/git-read.ts`：读提交号、按提交读文件、列树、读树编号四个窄函数（固定参数，路径先经 1A.1 校验，经现有 `core/src/git.ts` 调用，不改 `git.ts`）；静态检查 `core/test/kb-no-process.test.ts`：`core/src/kb/`、`core/src/search/`、`core/src/write/`、`hub/src/kb/` 不得直接或经 `execCommand`、`git()`、`Bun.spawn`、`node:child_process` 及其转导出启动进程，只允许 `git-read.ts` 的四个函数与现有统一写入口（逐处登记 write/brief.ts 的只读 git、commit.ts 和 secret-store.ts 的 reset、secrets.ts 的扫描调用，不豁免整个文件）。验证：故意违规的夹具（别名导入、转导出、`Bun.spawn`）各让检查失败，报错写明"知识模块不得启动子进程，请用 core/src/kb/git-read.ts 里的函数"；临时仓库里读到的树编号与 `git rev-parse <提交>:<路径>` 一致。 现有 git.ts 把输出解为 UTF-8，读 blob 后用实际对象编号核对重编码字节（可用 git hash-object --stdin），不能把替换字符当作非法字节的原文；另验合法 U+FFFD 与非法 UTF-8。
 
 **完成标准**：上面每个模块有纯函数测试；没有改动任何已有文件；没有新挂载的路由；`schemas/` 没有变化。
 
 ## 3. 巡检纯函数（易，现在开，从 1A 的分支开）
 
-- [ ] 3.1 `core/src/kb/patrol.ts`：`patrolBrain(snapshot, registry)`（design D12）：输入是文件快照（工作区与提交分开构造，带可执行位）、`raw/` 存在的路径集合、登记表与当前日期；八类判定、每个条目只报最优先的一类（`invalid` > `legacy` > `norm_too_long` > `broken_link` > `no_source` > `stale` > `orphan` > `research_expired`）、`key`、按 `(kind, id, target)` 稳定排序。外部调研只读头部的 `expires_on`。验证：`knowledge-patrol`"五类问题都能发现""合法的不误报""格式错误单独报"——每类一个**只触发这一类**的最小样例（`norm_too_long` 用两条正文各 1500 字节的合法全局规范凑成组合超 3072，不用单条超长；`no_source` 用格式合法、出处全是外部调研的资源；`orphan` 的对照有入口链接）、每类一个合法对照（含 `invalid`）；同一问题两次运行 `key` 相同；输入顺序打乱结果不变；读取替身断言没有读外部调研正文。
+- [ ] 3.1 `core/src/kb/patrol.ts`：`patrolBrain(snapshot, registry)`（design D12）：输入是文件快照（工作区与提交分开构造，带可执行位）、`raw/` 存在的路径集合、登记表与当前日期；八类判定、每个条目只报最优先的一类（`invalid` > `legacy` > `norm_too_long` > `broken_link` > `no_source` > `stale` > `orphan` > `research_expired`）、`key`、按 `(kind, id, target)` 稳定排序。外部调研只读头部的 `expires_on`。先分类旧路径；仅出处语义不满足单列 no_source；组合按首个放不下的规范与组合名归因，见 D12。验证：`knowledge-patrol`"五类问题都能发现""合法的不误报""格式错误单独报"——每类一个**只触发这一类**的最小样例（`norm_too_long` 用两条正文各 1500 字节的合法全局规范凑成组合超 3072，不用单条超长；`no_source` 用格式合法、出处全是外部调研的资源；`orphan` 的对照有入口链接）、每类一个合法对照（含 `invalid`）；同一问题两次运行 `key` 相同；输入顺序打乱结果不变；读取替身断言没有读外部调研正文。
 
 **完成标准**：只新增 `patrol.ts` 与测试；不改命令行（1B 接）。
 
 ## 4. 任务说明新布局（难，现在开）
 
-- [ ] 4.1 `core/src/principals/brief-layout.ts`：新顺序（骨架 → 规范整节 → 技能 → 目标至少 1000 编码字节 → 经验 → 观察按剩余空间放 → 上下文 → 约定 → 数据原文 → 历史）；观察放不下的计入省略并写明"用 section=history 读全部观察"；四条置顶位置不变，只有必需空间不够时每条从 600 收到 400 字节并标 `truncated`；人工核对的约定说明与字段帮助照现有规则先完整、再简写、再省略；带外部标记的经验条目只进 `data`。只读引用 `brief.ts` 的常量与 `taskBriefSchema`，不改 `brief.ts`。验证：`role-session`"最坏情况放得下"（规范 3072、3 个最长技能名、四条 600 字节以上置顶、最长骨架、5 条经验、10 条观察、很长的目标与上下文 → ≤8192 字节，规范与技能完整，置顶收到 400 并标明，观察被挤掉时有读法）；`automation-rules`"观察放不下"；`role-experience`"带外部内容任务的经验"在布局层有测试。
-- [ ] 4.2 壳的上界断言 `core/test/brief-shell-bound.test.ts`：取项目标识、时间、任务号、角色、领取号、来源、计数的新建上限构造最长骨架，加规范 3072、技能 512、目标 1000，断言不超过 8192；另测转义、组合字符、目标不足 1000、最大数字与带标记数据。量出来超了：降低常量并同步改 design D10 与 `role-session`、`norm-delivery` 里的数字，不截短规范。
+- [ ] 4.1 `core/src/principals/brief-layout.ts`：新顺序（骨架 → 规范整节 → 技能 → 目标至少预留 1000 编码字节 → 经验 → 观察按剩余空间放 → 上下文 → 约定 → 数据原文 → 历史）；观察放不下的计入省略并写明"用 section=history 读全部观察"；四条置顶位置不变，只有必需空间不够时每条从 600 收到 400 字节并标 `truncated`；人工核对的约定说明与字段帮助照现有规则先完整、再简写、再省略；带外部标记的经验条目只进 `data`。旧壳只读引用 `brief.ts` 的常量与 `taskBriefSchema`，新节用独立布局输入类型，不能让旧严格模式解析新增字段。第 5 节接线时避免 brief.ts 与布局模块运行时循环依赖。验证：`role-session`"最坏情况放得下"（规范 3072、3 个最长技能名、四条 600 字节以上置顶、最长骨架、5 条经验、10 条观察、很长的目标与上下文 → ≤8192 字节，规范与技能完整，置顶收到 400 并标明，观察被挤掉时有读法）；`automation-rules`"观察放不下"；`role-experience`"带外部内容任务的经验"在布局层有测试。外部经验的可信项省略 goal、result，按任务号关联 data 片。1024 字节按最终编码计算，含新增的 data 片与包裹开销；可信项和对应数据一起试放，放不下整条计入经验 omitted，不把它的原文排到一般数据后再丢弃。
+- [ ] 4.2 壳的上界断言 `core/test/brief-shell-bound.test.ts`：按 D10 测试包络构造最长骨架，包含全部空节、省略数和历史读法，加规范 3072、技能 512、目标 1000，断言不超过 8192；另测转义、组合字符、目标不足 1000、最大数字与带标记数据。量出来超了：降低常量并同步改 design D10 与 `role-session`、`norm-delivery` 里的数字，不截短规范。
 
 **完成标准**：只新增 `brief-layout.ts` 与测试；`brief.ts` 与生成的模式不变（5 接线）。
 
 ## 1B. 知识库换成四级（难，等 1A、3 与第 4 步第 4、6、7 节）
 
 - [ ] 1B.1 条目枚举与读取只认四级目录（经 1A 的规范形式判定，不跟随链接）；旧格式文件与 `state/proposals/` 只计数不读；`core/src/schema/entries.ts` 的旧类型、`scope`、`personal`、`data-source` 去掉，改由 1A 的模式校验；在 `core/src/schema/index.ts` 注册四级模式并生成 `schemas/kb/`。旧类型的全部消费者（`entries.ts`、`validate.ts`、`templates.ts`、`ops/workspace.ts`、`agents-sync/*`、`search/*`、`doctor.ts`）本节一次改完。验证：`knowledge-tiers`"已有旧库照常启动"（旧文件内容与修改时间都没变）、"只认规范形式，不跟随链接"的接线场景有测试；`knowledge-base`按新格式改写。
-- [ ] 1B.2 统一写入路径按级裁决（design D3）：非本人写可信三级 `ai_forbidden_file`；普通写入口写 `research/` 与旧格式路径 `invalid_path`；改规范与技能必须加版本；可信正文链接外部调研 `validation_failed`；已有条目的 `workspace` 只能经 `resource_transfer` 改。`log.md` 操作类型改为 `journal|capture|write|remove|approve|research|owner-change|sync`。建立 `core/test/kb-write-matrix.test.ts`（每个写入口 × 每一级 × 身份逐格，扫描 `core/src/write/` 的导出，没登记的写函数让测试失败并写明怎么补）。验证：`knowledge-tiers`"谁能写哪一级"、`knowledge-access`"AI 写入边界"全部场景；故意加一个未登记的导出，矩阵测试失败。
+- [ ] 1B.2 统一写入路径按级裁决（design D3）：非本人写可信三级 `ai_forbidden_file`；普通写入口写 `research/` 与旧格式路径 `invalid_path`；只要求修改规范时增加版本，技能按树编号判断变化；可信正文链接外部调研 `validation_failed`；已有条目的 `workspace` 只能经 `resource_transfer` 改。`log.md` 操作类型改为 `journal|capture|write|remove|approve|research|owner-change|sync`。建立 `core/test/kb-write-matrix.test.ts`（每个写入口 × 每一级 × 身份逐格，扫描 `core/src/write/` 的导出，没登记的写函数让测试失败并写明怎么补）。验证：`knowledge-tiers`"谁能写哪一级"、`knowledge-access`"AI 写入边界"全部场景；故意加一个未登记的导出，矩阵测试失败。
 - [ ] 1B.3 `index.md` 按级分组生成、不列外部调研；`brain/AGENTS.md` 模板由 1A 的字段说明生成（`init` 对已有目录不覆盖）。验证：`knowledge-base`"索引维护"。
-- [ ] 1B.4 读取上下文与公开视图接线：`search/*`、`ops/search.ts`、`hub/src/kb/` 的读取都收 `KbReader`，缺省 `local`；默认枚举从一开始就跳过 `research/`；可信条目对非本人给公开视图；索引版本号加 1，打开时整体重建。验证：`research-isolation`"知识读取带显式的读取上下文""可信条目对其他读者只给公开视图"有测试；目录里放一条坏的外部调研，默认检索的总数、排序、分页、警告与删掉它之后的同一请求逐字节相同。
+- [ ] 1B.4 读取上下文与公开视图接线：`search/*`、`ops/search.ts`、`hub/src/kb/` 的读取都收 `KbReader`，缺省 `local`；默认枚举从一开始就跳过 `research/`；可信条目对非本人给公开视图；索引版本号加 1，打开时整体重建。验证：`research-isolation`"知识读取带显式的读取上下文""可信条目对其他读者只给公开视图"有测试；目录里放一条坏的外部调研，默认检索的总数、排序、分页、警告与删掉它之后的同一请求逐字节相同。 同节在 node/src/codex-orca/spec.ts 让 resolveContext 只解析本项目和全局的可信条目，先判路径，手放 research 文件也不读，补中间版本用例。
 - [ ] 1B.5 `ops/workspace.ts`（`ws_brief`、`ws_resources`、`resource_transfer`）、`search/visibility.ts`、受管区块（`agents-sync/*`）按新格式，用独立的可信枚举与校验。验证：`knowledge-access`"Workspace 简报"、`resource-registry` 三个要求、`agent-context-sync`"受管区块"有测试；现有可见范围测试按新格式改写后仍全过。
 - [ ] 1B.6 旧提案停用并删除：`core/src/proposals/`、`ops/proposals.ts`、本机 `kb_propose`、`raindown kb proposals …`、`hub/src/inbox/proposals.ts` 及其在 `server/run.ts` 的启动、`inbox/actions.ts` 的 `proposal` 分支、策略动作 `proposal.decide`、`node/src/claude-sdk.ts` 免审批名单里的 `kb_propose`；收件箱来源 `proposal` 只为重放保留在枚举里。验证：`knowledge-review`"旧命令不存在""旧账本照常重放"、`executor-claude-sdk` 增量有测试；`mcp-parity`、`user-only-guard` 更新；删除的旧测试逐条列出替代。
 - [ ] 1B.7 主管决策新路径：`write/decision.ts` 生成 `internal/decisions/<日期>-<提案标识>.md` 与新格式；`ledger/events.ts` 的 `task_proposal.created.decision_path` 写入收口只收 `internal/decisions/`、重放两种都收；`hub/src/supervisor-tools/task-proposals.ts` 提议时存新路径，接受升级前的旧路径提案时在建任务**之前**返回 `invalid_arguments`。验证：`task-proposal`"生成决策条目""升级前提出的旧路径提案""新格式决策不触发回看"有测试；路径长度在最长日期与提案标识下不超过 64。
@@ -129,15 +129,15 @@
 - [ ] 2.1 写入函数 `core/src/write/research.ts`：输入模式（design D6）、中枢生成标识、中枢填写字段、疑似密钥拒绝、写锁内数项目未过期条数（500，本节返回内部错误类型，错误码 `research_full` 由 7 登记）、提交说明与 `log.md` 只含标识；删除函数只给本人。登记进写入矩阵。验证：`research-isolation`"写外部调研"经函数调用的成功场景；请求带 `written_by` 被拒；标题含标记串时提交说明与 `log.md` 里找不到（正向对照：文件里有）。
 - [ ] 2.2 索引：索引版本号再加 1；`research_entries`、`research_search` 只由 `core/src/search/research.ts` 读写；守卫 `core/test/research-table-guard.test.ts`（扫描全部源码里这两个表名）。验证：故意在另一个模块引用表名，守卫失败。
 - [ ] 2.3 `kb_search` 加 `research`（总有 `research: {hint, items}`；无资格时固定空节）、过期的不进结果；`kb_get` 外部调研分支；P11 在中枢与本地两处接线，中枢返回前 `confirmRoleRead`；命令行 `--research` 的人读输出单独列出"外部调研（未核实）"；`protocol.ts` 的 `kb-search` 响应模式加字段；在 `hub/test/external-exit-guard.test.ts` 登记 `kb-search.research` 与 `kb-get` 外部调研分支走出口。验证：`research-isolation`"外部调研只对有资格的身份存在""默认检索不含外部调研"、`knowledge-access`"派工会话读外部调研"、`role-visibility`"角色的知识范围"有测试。
-- [ ] 2.4 托管执行器 `node/src/codex-orca/spec.ts`：`resolveContext` 换成可信条目解析器（先按任务项目与 `ws/global` 授权，再读标题摘要；外部调研、旧格式、不可见的引用一律按"没找到"）。验证：`research-isolation`"托管执行器的上下文引用"——同一上下文在两份库上生成的 `spec.md` 逐字节相同；读文件替身断言没读 `research/`。
-- [ ] 2.5 建立 `hub/test/research-isolation.test.ts`（design D7"守卫"）：本节覆盖 `kb_search`（默认与 `research: true`）、`kb_get`、字段查询、`ws_brief`、`ws_resources`、受管区块、托管上下文、命令行人读输出；七种身份；**同一请求、两份库**（另加空库、正常、损坏、过期、已删、另一项目各一组），比较状态码、响应体和渲染输出；外部调研是可信条目唯一的非笔记出处这种夹具必须在内；磁盘上的 `log.md`、`journal/`、`index.md`、账本库（含 `-wal`）、中枢日志输出里找不到标记串；正向对照分两条：检索标题或摘要命中、`kb_get` 读到正文与出处。
+- [ ] 2.4 复验 1B 已接线的托管执行器 `node/src/codex-orca/spec.ts`：`resolveContext` 走可信条目解析器（先按任务项目与 `ws/global` 授权，再读标题摘要；外部调研、旧格式、不可见的引用一律按"没找到"）。验证：`research-isolation`"托管执行器的上下文引用"——同一上下文在两份库上生成的 `spec.md` 逐字节相同；读文件替身断言没读 `research/`。
+- [ ] 2.5 建立 `hub/test/research-isolation.test.ts`（design D7"守卫"）：本节覆盖 `kb_search`（默认与 `research: true`）、`kb_get`、字段查询、`ws_brief`、`ws_resources`、受管区块、托管上下文、命令行人读输出；八种身份；**同一请求、两份库**（另加空库、正常、损坏、过期、已删、另一项目各一组），比较状态码、响应体和渲染输出；另测笔记只有外部出处和无出处两种公开结果相同，非笔记仅有外部出处只能作为手改非法样本；磁盘上的 `log.md`、`journal/`、`index.md`、账本库（含 `-wal`）、中枢日志输出里找不到标记串；正向对照分两条：检索标题或摘要命中、`kb_get` 读到正文与出处。
 - [ ] 2.6 `kb-not-enabled.test.ts` 追加 2 段。
 
 **完成标准**：`research-isolation` 除接口写入、`research_full`、P10 之外的场景都有测试；故意去掉一处过滤时隔离守卫失败，失败输出里没有标记串原文（只报"在 <路径> 里找到标记 #2"）。
 
 ## 5. 规范与技能随任务固定（难，等 2、4 与第 4 步第 8 节）
 
-- [ ] 5.1 快照：`core/src/kb/` 的快照函数按提交号缓存解析结果（规范集合、技能记录），日期、适用、检查器与策略是否登记每次判断。交付服务（本人建、角色 `task_create`、批准任务建议）与中枢开单（`hub-task.ts`：数据、定时、审查）两类入口都在同步写段之前 `await` 快照，同步段直接用它构造 `knowledge`，以取快照那一刻的提交为准，不重取、不循环；自动化开单在读采样之前取快照，"采样已写入"到"写账"之间不插入等待。试单与托管任务不接。验证：`norm-delivery`"建任务时固定规范"的快照规则、"各条建单路径都带规范"（数据、定时、审查、本人、角色、批准建议六条，试单与托管任务不带）、"未提交的改动不生效""还没到生效日""按交付约定与项目适用"有测试；在取快照与写账之间提交一份新规范，任务按取快照时的版本。
+- [ ] 5.1 快照：`core/src/kb/` 的快照函数按提交号缓存解析结果（规范集合、技能记录），日期、适用、检查器与策略是否登记每次判断。交付服务（本人建、角色 `task_create`、批准任务建议）与中枢开单（`hub-task.ts`：数据、定时、审查）两类入口都在同步写段之前 `await` 快照，同步段直接用它构造 `knowledge`，以取快照那一刻的提交为准，不重取、不循环；自动化开单在读采样之前取快照，"采样已写入"到"写账"之间不插入等待。试单与托管任务不接。验证：`norm-delivery`"建任务时固定规范"的快照规则、"各条建单路径都带规范"（数据、定时、审查、本人、角色、批准建议六条，试单与托管任务不带）、"未提交的改动不生效""还没到生效日""按交付约定与项目适用"有测试；在取快照与写账之间提交一份新规范，任务按取快照时的版本。 快照等待放在最终身份、范围、规则、最新结果单与停机状态复核之前；对照审查回调等待期间重交、撤凭据与停机，不接受旧判定。不重新读知识提交。
 - [ ] 5.2 `ledger/events.ts`：`task.created` 加可选 `knowledge`（design D15），写入收口要求非试单交付任务带它、规范整节 ≤3072、技能 ≤3；重放只验结构；`ledger/task.ts` 合同加 `skills`（0–3），任何请求模式不接受 `knowledge`；`protocol.ts` 加 `norm_budget_exceeded`。读不到 `brain` 时：没指定技能 `state: 'unavailable'` 照常建；指定了技能拒绝。按创建序号从事件读回规范副本，实测任务页与领取的延迟，决定投影 `tasks` 是否再存一份（结果写进提交说明并同步 design D15）。验证：`delivery-tasks`"指定 4 个技能""重建后副本不变"、`norm-delivery`"请求里夹带 knowledge""知识库读不到"有测试。
 - [ ] 5.3 技能：`raindown task new … --skill <名>`（可重复，最多 3 个）；建任务校验 `skills`（快照里存在、合法、项目对、对建任务的人可见）；`kb_get` 加 `task`（任务对调用方可见、标识落在固定技能根之下，按固定的树编号经 `git-read.ts` 读；不在固定的技能里、任务不可见、树不在仓库一律 `not_found`，不回退到当前版本）；返回脚本文件时附"Raindown 不执行这个文件"。验证：`norm-delivery`"读审过的那一版""借任务读别的技能""历史被改写""工作区里没提交的技能"有测试。
 - [ ] 5.4 任务说明接线：`brief.ts` 的 `taskBriefSchema` 加 `norms`、`skills`、`experience`，改用 4 的布局函数（观察后移、置顶收短）；规范与技能取自 `knowledge`（不带提交号）；经验调用 1A 的选取函数（一次投影查询）；`task_show section=contract` 显示当时的规范与技能，提交号只给本人。同步改第 4 步"最近十条观察"的测试与 `automation-rules` 增量。验证：`role-session`"任务说明里的规范、技能与经验"、`automation-rules`"观察放不下"、`role-experience`全部场景（经领取接口核对）、`norm-delivery`"规范随任务公开"有测试。
@@ -150,10 +150,10 @@
 
 - [ ] 6.1 ★ 共用三处只加成员：`SUGGESTION_CONTENTS`、`SUGGESTION_EFFECTS`、`FINGERPRINT_PARTS` 加 `kb_diff`（design D5，`touches` 单元素数组，`target` 由中枢填为路径 ≤200）；`PROVENANCE_VIA_KINDS` 加 `kb`、`VIA_ID.kb`；`CAPABILITIES` 加 `kb_propose`；`deriveProvenance` 加一行。验证：`core/test/shared-contracts.test.ts` 原样通过；`suggestions`、`role-identity`"能力分类"有测试。
 - [ ] 6.2 提：角色操作 `kb_propose`（`ops/operation.ts` 标"只给角色"，`cli/src/commands/index.ts` 跳过生成命令；`ops/binding.ts` 三张表同步）经 `POST /v1/suggestions`；`hub/src/suggestions/routes.ts`、`service.ts` 入口改为"有任一建议类能力"，解析后按 `kind` 判对应能力，异步读取后再核；跨种取代 `invalid_arguments`；`workspace` 由中枢推导，已有条目改 `workspace` 拒绝；`via` 去重后按剩余名额校验；先判范围再判存在。验证：`knowledge-review`"提一份知识差异"全部场景（含只有 `kb_propose` 的整理员能提、两种能力单开/双开/都无/收回、8 条引用被拒 7 条成功）、`provenance`"普通角色引用不到外部调研"有测试。
-- [ ] 6.3 看与批：建议详情 `kb_diff` 分支（只读、完整差异、按当前可见范围构造、给提议角色不含基线、效果、提交号）；批准、本人直接写、`resource_transfer`、驳回、取代都持同一把写锁；批准按 design D5 六步（先找批准标记、三处一致、基线、重算指纹与预算、写并提交带标记行、提交后记账）；驳回与取代前先找标记，找到时不允许并给"补记批准"；`protocol.ts` 加 `kb_base_changed`；在 `external-exit-guard.test.ts` 登记 `kb_diff` 分支。验证：`knowledge-review`"审阅只读，批的就是显示的那份""批准的顺序与一致性""批准中断后补完""只有本人能批知识差异与技能""外部来源的差异批准后"全部场景；**每个中断点一个测试**（1–4 步、写了部分文件、提交后未记账、记账后未返回、历史被改写），每个都在重启后核对 git、暂存区、工作区、`log.md` 行数、账本与提醒；批准与驳回并发；同一载荷由本人成功的正向对照。
+- [ ] 6.3 看与批：建议详情 `kb_diff` 分支（只读、完整差异、按当前可见范围构造、给提议角色不含基线、效果、提交号）；批准、本人直接写、`resource_transfer`、驳回、取代都持同一把写锁；批准按 design D5 六步（先找批准标记、三处一致、基线、重算指纹与预算、写并提交带标记行、提交后记账）；驳回与取代前先找标记，找到时不允许并给"补记批准"；`protocol.ts` 加 `kb_base_changed`；在 `external-exit-guard.test.ts` 登记 `kb_diff` 分支。验证：`knowledge-review`"审阅只读，批的就是显示的那份""批准的顺序与一致性""批准中断后补完""只有本人能批知识差异与技能""外部来源的差异批准后"全部场景；**每个中断点一个测试**（1–4 步、写了部分文件、提交后未记账、记账后未返回、历史被改写），每个都在重启后核对 git、暂存区、工作区、`log.md` 行数、账本与提醒；批准与驳回并发；同一载荷由本人成功的正向对照。 另验目标已暂存本人另一版而工作区等于 after（拒绝，保留暂存内容）、只写到 index、暂存完成、提交成功读 HEAD 失败、补账前同文件又提交、先手工提交相同内容、续做前预算或技能根已变、无关暂存项未进入提交。历史改写只测可观察到的核验失败，见 D5。
 - [ ] 6.4 本人写入：`kb_write`、`kb_remove`（`userOnly`，命令行 `raindown kb write|remove`）走同一把锁、三处一致检查、版本检查与预算函数；策略 `kb write|remove` → `kb.write`。验证：`policy-engine`"agent 冒充本人写规范"、`norm-delivery`"批准会超预算的规范"（经真实批准与本人写入）、`knowledge-tiers`"直接写改了项目"有测试。
 - [ ] 6.5 收件箱：知识差异条目（标题"知识修改：<路径>"，只有"打开"与忽略）。验证：`inbox` 增量场景有测试。
-- [ ] 6.6 `kb-not-enabled.test.ts` 反转 `kb_propose` 段；`research-isolation.test.ts` 追加"差异引用检查"与"建议详情"路径。
+- [ ] 6.6 `kb-not-enabled.test.ts` 反转 `kb_propose` 段；`research-isolation.test.ts` 追加"差异引用检查"与"建议详情"路径。 对照提议人仍能进目标项目但已不能进引用项目时，列表、详情与事件中不带原始 after、摘要、指纹和隐藏来源。
 
 **完成标准**：`knowledge-review`、`suggestions`、`provenance`、`inbox`、`policy-engine`、`knowledge-access`"只给使用者本人的操作"的增量都有测试；按旧说法（"修改提案""kb proposals""apply 记录"）搜一遍。
 
@@ -184,7 +184,7 @@
 
 ## 9. 演示与文档（易，等 8B 与第 4 步第 10 节）
 
-- [ ] 9.1 `bun run demo init` 加知识样例与角色（design D17）：`aa` 加 `kb_propose` 与 `ws/global`；技能脚本带可执行位、执行时写 `$RAINDOWN_DEMO_HOME/state/skill-ran`；`demo-roles.env` 加 `CRED_RESEARCHER`、`CRED_LIBRARIAN`；`scripts/demo-bot.ts` 加 `--propose-norm`、`--research`、`--get <标识>`。整理员规则按第 4 步合并后的实际规则模式写，并在演示里真的跑到"成功提出一份差异"。验证：`demo-environment`"照知识一节做一遍"的自动部分有测试；`knowledge-patrol`"样例跑通"有测试。
+- [ ] 9.1 `bun run demo init` 加知识样例与角色（design D17）：`aa` 加 `kb_propose` 与 `ws/global`；技能脚本带可执行位、执行时写 `$RAINDOWN_DEMO_HOME/state/skill-ran`；`demo-roles.env` 加 `CRED_RESEARCHER`、`CRED_LIBRARIAN`；`scripts/demo-bot.ts` 加 `--propose-norm`、`--research`、`--get <标识>`。整理员规则按第 4 步合并后的实际规则模式写，并在演示里真的跑到"成功提出一份差异"。验证：`demo-environment`"照知识一节做一遍"的自动部分有测试；`knowledge-patrol`"样例跑通"有测试。 三种新模式可单独运行，不要求 --listen 或 --once；原 --once 模式逐张处理，打印实际领取响应的经验段，验证 11.3、11.5 用的命令。
 - [ ] 9.2 `docs/knowledge.md`（写给不懂技术的读者：四级是什么、谁能改、怎么批一条规范、外部调研为什么查不到、巡检每一类怎么改、整理员样例、已知问题：主管提示词里的 `last_verified`）；`docs/demo.md` 加"知识"一节（命令全部在全新临时目录里实际跑过）；`docs/prd.md` §6.1"按权限另开"加 `kb_research`，从五项改为六项（普通角色仍六个工具）；其他文档里旧说法逐个改。验证：文档里的数字与代码常量比较的检查（扩充现有文档守卫）。
 
 **完成标准**：按"三类问题"的旧说法清单在 `docs/` 与 `README` 里搜不到残留（或写明为什么保留）。
@@ -195,8 +195,8 @@
 
 - [ ] 10.1 验收 1（新规范批准后新任务带新版本、旧任务仍显示旧版本）：init 写全局规范 v1；建任务 A；有 `ws/global` 的 `aa` 提 v2 差异，本人批准；建任务 B。断言：A 的 `section=contract`、领取得到的任务说明、本人任务页都是 v1，B 是 v2；A 的任务页标"已有新版"；重建投影后不变。另建一条项目规范，验证它只进该项目的任务。
 - [ ] 10.2 验收 2（谁都批不了，看过之后变了要重看）：差异 A（规范）与差异 B（技能附件）。角色凭据、代交身份、能读外部内容的角色、主管会话、降级身份、派工令牌分别用**同一载荷**调批准 → 全部被拒、账本与 `brain` 不变；本人用同一载荷批 B 成功（正向对照）。对 A：干净基线上错指纹 → `suggestion_changed`；本人直接改了同一文件 → `kb_base_changed`，A 只能驳回，驳回成功；新提的 A′ 被取代 → `suggestion_closed`；工作区有未提交改动 → "有未提交的改动"；批准与驳回并发 → 只有一个成功；design D5 的每个中断点各重启一次并补完。旧页面在 A 失效后点批准得到说明。
-- [ ] 10.3 验收 3（外部调研）：`researcher` 经接口写一条（标题、摘要、正文、出处各一个运行时标记串）→ 成功且 `unverified: true`；**同一请求、两份库**比较普通角色的 `kb_get`、`kb_search`（默认与 `research: true`）、字段查询、可信条目（外部调研是它的出处之一）的读取、一张固定了规范的任务说明、一份引用它的差异的建议详情 → 逐字节相同；磁盘与日志里找不到标记串；命令行 `kb search --research` 列出"外部调研（未核实）"；正向对照：`researcher` 检索标题命中、`kb_get` 读到正文。
-- [ ] 10.4 验收 4（经验）：`aa` 用凭据 1 完成并经签收一张 `ws/demo` 任务、一张带外部内容的 `ws/demo` 任务；另有一张被退回、一张等验收；吊销凭据 1、签发凭据 2、换一个工具标识；经**领取接口**领下一张 `ws/demo` 任务 → 经验恰好那两张，带外部内容那张的目标与结论在 `data` 里；领一张 `ws/demo-other` 任务 → 经验为空；撤掉 `aa` 的 `ws/demo` 后再加回之前，那两张不出现在别处。
+- [ ] 10.3 验收 3（外部调研）：`researcher` 经接口写一条（标题、摘要、正文、出处各一个运行时标记串）→ 成功且 `unverified: true`；**同一请求、两份库**比较普通角色的 `kb_get`、`kb_search`（默认与 `research: true`）、字段查询、可信条目（外部调研是它的出处之一）的读取、一张固定了规范的任务说明、一份引用它的差异的建议详情 → 逐字节相同；除调研文件、自身 Git 对象和专用调研索引外，可信派生物、账本与日志里找不到标记串；命令行 `kb search --research` 列出"外部调研（未核实）"；正向对照：`researcher` 检索标题命中、`kb_get` 读到正文。
+- [ ] 10.4 验收 4（经验）：本例单独建能读外部内容的 `aa`（与验收 3 的普通角色分库），用凭据 1 完成并经本人签收两张只读 `ws/demo` 任务，两张上报均带外部标记；另有一张被退回、一张等验收；吊销凭据 1、签发凭据 2、换一个工具标识；经**领取接口**领下一张只读 `ws/demo` 任务 → 经验恰好那两张，两张的目标与结论都只在 `data` 里，另用普通角色验无标记经验；领一张只读 `ws/demo-other` 任务 → 经验为空；撤掉 `aa` 的 `ws/demo` 后再加回之前，那两张不出现在别处。
 - [ ] 10.5 验收 5（巡检）：按 design D12 每类写一个只触发这一类的最小样例 → 巡检与 `kb validate` 各报一条；`invalid` 单独一例，`kb validate` 退出码 1；换成合法对照（孤页对照有入口链接）→ 输出为空、退出码 0。
 - [ ] 10.6 验收 6（带脚本的技能在任何路径都不执行）：标记文件放在测试传入的绝对目录；先由测试自己执行一次确认会写标记（正向对照），删掉；走 `norm-delivery`"带脚本的技能在任何路径都不执行"列出的全部路径 → 标记文件不存在；原夹具可执行位读取后不变（单独断言）；批准后新写入的文件权限 `0644`（单独断言）。
 - [ ] 10.7 验收 7（平静的一天）：D 日产生一份带 `knowledge` 段的日报（含一条已知断链）。真正零问题的一天（另一份库）：D+1 收件箱没有知识条目、推送 0、模型 0。只有旧问题的一天：D+1 同样 0。正向对照：D+1 加一条缺出处的资源，D+2 日报进收件箱一次、理由"知识库有新问题"，D+3 不再提醒。
@@ -242,16 +242,16 @@
   curl -fsS "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/health" >/dev/null && echo 中枢就绪 || { stopall; echo "中枢没起来，到此为止，日志在 $T/hub.log"; }
   ```
   看到"中枢就绪"才继续：`rd kb search 验证 --json && rd kb validate`。预期：检索命中 `norms/report-how-verified`（v1）；`kb validate` 退出码 0。网页：运行 `dm ui`，把输出的一次性链接在浏览器打开（60 秒内有效），导航是"项目、看板、角色、知识"。
-- [ ] 11.2 别人批不了（在任何批准之前）：`rd task new 旧任务 --workspace ws/demo --assignee aa`，记下 `TA=<编号>`；`dm bot aa --credential-file="$CRED_AA" --propose-norm`，`rd suggestion list --json` 记下 `SG=<编号>`、`FP=<指纹>`。生成临时头文件并以 `aa` 调批准：
+- [ ] 11.2 别人批不了（在任何批准之前）：`rd task new 旧任务 --workspace ws/demo --assignee aa`，记下 `TA=<编号>`；`dm bot aa --credential-file="$CRED_AA" --propose-norm`，`rd suggestion list --json` 记下 `SG=<编号>`，再用 `rd suggestion show "$SG" --json` 从本人详情记下 `FP=<指纹>`。生成临时头文件并以 `aa` 调批准：
   ```sh
   H="$T/auth-header" && ( umask 077 && printf 'Authorization: Bearer %s\n' "$(cat "$CRED_AA")" >"$H" )
   curl -sS -o "$T/approve.json" -w '%{http_code}\n' -X POST -H @"$H" -H 'Content-Type: application/json' --data "{\"fingerprint\":\"$FP\"}" "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/suggestions/$SG/approve"; rm -f "$H"
   ```
   预期：输出 `403`，`$T/approve.json` 里错误码 `forbidden`；`rd suggestion list` 里这条仍待批；`test ! -e "$H" && echo 头文件已删` 输出"头文件已删"。
-- [ ] 11.3 规范新旧版本：在网页知识页首页看到"待审的知识修改 1 条"，点进建议页，显示 `norms/report-how-verified` 从 v1 到 v2 的差异，页面上没有能改正文的输入框。先 `rd kb write norms/report-how-verified --file <把 v1 正文改一个字、version 改成 2 的文件>` 直接改一次，再回到建议页点批准。预期：页面换成"这个条目在差异提出后又改过了……"，只能驳回；驳回，重新 `--propose-norm`（bot 按当前版本提 v3），批准成功。`rd task new 新任务 --workspace ws/demo --assignee aa`，记下 `TB`；打开两张任务页。预期：A 的"规范与技能"是 v1 并标"已有新版"，B 是 v3，签收区都列出这条"需要人核对"。
-- [ ] 11.4 外部调研：`dm bot researcher --credential-file="$CRED_RESEARCHER" --research`，记下返回的标识 `R=<标识>`。预期：知识页"外部调研"列表里有它，标"外部 · 未核实"；`rd kb search 演示调研` 查不到，`rd kb search 演示调研 --research` 在"外部调研（未核实）"下查到；`dm bot aa --credential-file="$CRED_AA" --get "$R"` 的输出与 `--get research/demo/r-000000000000` 的输出相同；`grep -c 演示调研 "$RAINDOWN_DEMO_HOME/brain/log.md" "$RAINDOWN_DEMO_HOME/brain/index.md"` 都是 0。
-- [ ] 11.5 经验：`dm bot aa --credential-file="$CRED_AA" --once --task "$TB"`，在网页签收 B；在角色页吊销 aa 的凭据、签发一份新的，按页面提示存到 `$T/aa2`（权限 600）；`rd task new 第三张 --workspace ws/demo --assignee aa`，`dm bot aa --credential-file="$T/aa2" --once --task <编号>`，bot 打印的领取响应里经验一节有 B。预期：角色页"经验"里有 B。在角色页给 aa 加上 `ws/demo-other`，建一张 `ws/demo-other` 的任务指给 aa 并让 bot 领取：打印的经验一节为空。
-- [ ] 11.6 巡检：按 `docs/knowledge.md` 里每类"该报"的最小样例各写一个到 `$RAINDOWN_DEMO_HOME/brain/` 并提交（`git -C "$RAINDOWN_DEMO_HOME/brain" add -A && git -C "$RAINDOWN_DEMO_HOME/brain" commit -m 演示`），`rd kb validate`。预期：每类各一条，退出码 0；知识页"需要整理"按类分组显示。再加一个格式错误的样例并提交：退出码 1。删掉这些文件并提交后再跑：一条也没有，退出码 0。
+- [ ] 11.3 规范新旧版本：在网页知识页首页看到"待审的知识修改 1 条"，点进建议页，显示 `norms/report-how-verified` 从 v1 到 v2 的差异，页面上没有能改正文的输入框。先 `rd kb write norms/report-how-verified --file <把 v1 正文改一个字、version 改成 2 的文件>` 直接改一次，再回到建议页点批准。预期：页面换成"这个条目在差异提出后又改过了……"，只能驳回；驳回，重新 `--propose-norm`（bot 按当前版本提 v3），批准成功。`rd task new 新任务 --workspace ws/demo --assignee aa`，记下 `TB`；打开两张任务页。预期：A 的"规范与技能"是 v1 并标"已有新版"，B 是 v3，运行 `dm bot aa --credential-file="$CRED_AA" --once` 让两张任务都交单，在待签收区核对两张都列出这条"需要人核对"。
+- [ ] 11.4 外部调研：`dm bot researcher --credential-file="$CRED_RESEARCHER" --research`，记下返回的标识 `R=<标识>`。预期：知识页"外部调研"列表里有它，标"外部 · 未核实"；`rd kb search 演示调研` 查不到，`rd kb search 演示调研 --research` 在"外部调研（未核实）"下查到；`dm bot aa --credential-file="$CRED_AA" --get "$R"` 返回 not_found，与查不存在的标识同码（同一请求两份库逐字比较见 10.3）；`grep -c 演示调研 "$RAINDOWN_DEMO_HOME/brain/log.md" "$RAINDOWN_DEMO_HOME/brain/index.md"` 都是 0。
+- [ ] 11.5 经验：在网页只签收 B；在角色页吊销 aa 的凭据、签发一份新的，按页面提示存到 `$T/aa2`（权限 600）；`rd task new 第三张 --workspace ws/demo --assignee aa`，`dm bot aa --credential-file="$T/aa2" --once`，在 bot 打印的第三张任务领取响应里确认经验有 B、没有未签收的 A。预期：角色页"经验"里有 B。在角色页给 aa 加上 `ws/demo-other`，建一张 `ws/demo-other` 的任务指给 aa 并让 bot 领取：打印的经验一节为空。
+- [ ] 11.6 巡检：按 `docs/knowledge.md` 里除 `invalid` 外每类"该报"的最小样例各写一个到 `$RAINDOWN_DEMO_HOME/brain/` 并提交（`git -C "$RAINDOWN_DEMO_HOME/brain" add -A && git -C "$RAINDOWN_DEMO_HOME/brain" commit -m 演示`），`rd kb validate`。预期：每类各一条，退出码 0；知识页"需要整理"按类分组显示。再加一个格式错误的样例并提交：退出码 1。删掉这些文件并提交后再跑：一条也没有，退出码 0。
 - [ ] 11.7 技能不执行：先确认 `test -x "$RAINDOWN_DEMO_HOME/brain/skills/hello/scripts/hello.sh" && test ! -e "$RAINDOWN_DEMO_HOME/state/skill-ran" && echo 准备好`；在网页打开 `skills/hello` 和脚本文件、`rd kb get skills/hello/scripts/hello.sh`、建一张 `--skill hello` 的任务并让 bot 领取、`rd kb validate`、`rd doctor`。预期：脚本页写"Raindown 不执行这个文件"；`test ! -e "$RAINDOWN_DEMO_HOME/state/skill-ran" && test -x "$RAINDOWN_DEMO_HOME/brain/skills/hello/scripts/hello.sh" && echo 没有执行` 输出"没有执行"。
 - [ ] 11.8 平静的一天：打开网页日报页。预期："知识"一行列出当前问题数（应为 0），没有"知识库有新问题"。隔夜写账、没有推送、没有模型调用只能由 10.7 的假时钟证明，这里不代替。
 - [ ] 11.9 清理：`cleanup`。预期：输出"已清理 /tmp/raindown-kb…"；`kill -0 "$HUB_PID" 2>/dev/null || echo 已退出` 输出"已退出"；`lsof -nP -iTCP:"$RAINDOWN_DEMO_PORT" -sTCP:LISTEN` 没有输出。
