@@ -17,7 +17,7 @@ import { packSkills, SKILLS_HINT, SKILLS_SECTION_MAX_BYTES, type SkillPin } from
 import { taskId, timestamp } from '../ledger/common.ts'
 import type { RoleCredentialSnapshot } from '../ledger/delivery.ts'
 import type { TaskEventOut } from '../ledger/protocol.ts'
-import { DATA_FIELD_HINT } from '../provenance/exit.ts'
+import { DATA_FIELD_HINT, externalPlaceholder } from '../provenance/exit.ts'
 import { sanitizeExternal } from '../provenance/sanitize.ts'
 import { fail, ok, type Result } from '../result.ts'
 import {
@@ -109,7 +109,7 @@ export interface BriefLayoutOptions extends TaskBriefOptions {
 
 // ---------- 三节的模式（顶层只依赖 zod、账本公共模式与知识模块） ----------
 
-export const briefNormItem = z
+const briefNormItem = z
   .strictObject({
     id: z.string(),
     version: z.number().int().min(1),
@@ -127,7 +127,7 @@ export const briefNorms = z
   .meta({ description: `规范：任务建立时固定的版本，整节不超过 ${NORMS_SECTION_MAX_BYTES} 字节` })
 export type BriefNorms = z.infer<typeof briefNorms>
 
-export const briefSkillItem = z
+const briefSkillItem = z
   .strictObject({
     id: z.string(),
     version: z.string().nullable(),
@@ -144,7 +144,7 @@ export const briefSkills = z
   .meta({ description: `技能：名字与版本必送，整节不超过 ${SKILLS_SECTION_MAX_BYTES} 字节` })
 export type BriefSkills = z.infer<typeof briefSkills>
 
-export const briefExperienceItem = z
+const briefExperienceItem = z
   .strictObject({
     task: taskId,
     decided_at: timestamp.meta({ description: '结果单的签收时间' }),
@@ -194,14 +194,15 @@ export function layoutBriefSchema(): z.ZodType<LayoutBrief> {
  * 规范整节：建单时已按 3072 字节装好（`packNorms`），这里整条照放、不截短。万一手里的副本超了
  * （手改进来的旧数据），按顺序整条试放，放不下的整条计入省略数，后面更短的仍可放进来。
  */
-export function briefNormsOf(pack: NormPack): BriefNorms {
+function briefNormsOf(pack: NormPack): BriefNorms {
   const all = pack.pins.map(normBriefItem)
-  const bound = pack.omitted + all.length
+  const total = pack.omitted + all.length
   const items: BriefNorms['items'] = []
   for (const item of all) {
-    if (briefNormsBytes([...items, item], bound) <= NORMS_SECTION_MAX_BYTES) items.push(item)
+    if (briefNormsBytes([...items, item], total - items.length - 1) <= NORMS_SECTION_MAX_BYTES)
+      items.push(item)
   }
-  return { items, omitted: pack.omitted + all.length - items.length }
+  return { items, omitted: total - items.length }
 }
 
 // ---------- 记录、置顶、约定、观察（与 brief.ts 的私有函数同一规则，第 5 节合并为一份） ----------
@@ -465,20 +466,27 @@ function observationOf(input: BriefObservationInput): {
 // ---------- 经验 ----------
 
 /** 经验的每条可信项与它的 `data` 片（按任务号关联）。 */
-function experienceEntries(pack: ExperiencePack) {
+function experienceEntries(pack: ExperiencePack, readsExternal: boolean) {
   return pack.section.items.map((item) => {
     const refs = new Set([
       experienceDataRef(item.task, 'goal'),
       experienceDataRef(item.task, 'result'),
     ])
-    return { item, slices: pack.data.filter((s) => refs.has(s.ref)) }
+    const slices = pack.data.filter((s) => refs.has(s.ref))
+    // 任务此刻可见不等于仍能读它的外部文字。经验没有经过事件出口。
+    return {
+      item,
+      slices: readsExternal
+        ? slices
+        : slices.map((s) => ({ ...s, text: externalPlaceholder(item.task) })),
+    }
   })
 }
 
 // ---------- 骨架 ----------
 
 /** `more` 的四种写法：约定是否被精简或省略 × 观察是否被挤掉。 */
-export function briefMore(contractFirst: boolean, observationsOmitted: boolean): string {
+function briefMore(contractFirst: boolean, observationsOmitted: boolean): string {
   const base = contractFirst ? BRIEF_MORE_CONTRACT_FIRST : BRIEF_MORE
   return observationsOmitted ? base.replace(MORE_RECORDS, MORE_RECORDS_AND_OBSERVATIONS) : base
 }
@@ -538,7 +546,7 @@ export function briefShell(input: BriefShellInput): LayoutBrief {
 }
 
 /** 目标要留的编码空间：目标本身与 1000 字节取小（含引号与转义）。 */
-export const goalReserveBytes = (goal: string): number =>
+const goalReserveBytes = (goal: string): number =>
   Math.min(jsonBytes(goal), BRIEF_GOAL_RESERVE_BYTES)
 
 const tooLarge = (message: string) => fail('failure', 'validation_failed', message)
@@ -558,7 +566,8 @@ export function layoutTaskBrief(
   principal: Principal,
   options: BriefLayoutOptions = {},
 ): Result<LayoutBrief> {
-  const knowledge = options.knowledge ?? {}
+  const knowledge =
+    task.contract.kind === 'delivery' && !task.contract.trial ? (options.knowledge ?? {}) : {}
   const rawViews = roleVisibleEvents(task.id, events)
   const eventTexts: DataText[] = []
   const views = rawViews.map((v) => {
@@ -571,8 +580,10 @@ export function layoutTaskBrief(
     options.observation === undefined ? undefined : observationOf(options.observation)
   // 一般数据：先采样、再记录（新的在前）。经验的片在经验一节随条目放，排在最前。
   const slices: DataSlice[] = sliceDataTexts([...(observation?.texts ?? []), ...eventTexts])
+  const observationCount = options.observation?.items.length ?? 0
   const experiencePack = knowledge.experience
-  const experiences = experiencePack === undefined ? [] : experienceEntries(experiencePack)
+  const experiences =
+    experiencePack === undefined ? [] : experienceEntries(experiencePack, principal.reads_external)
   // 经验候选总数：打包时已省略的加这里要放的；骨架按它留省略数。
   const experienceTotal =
     experiencePack === undefined ? 0 : experiences.length + experiencePack.section.omitted
@@ -621,10 +632,11 @@ export function layoutTaskBrief(
       observation:
         observation === undefined
           ? null
-          : { items: observation.items.length, samples: observation.samples.length },
+          : { items: observationCount, samples: observation.samples.length },
       context: contextAll.length,
       history: views.length,
-      data: allSlices.length > 0 ? slices.length : null,
+      // 只有外部经验时，连 data 的外壳一起试放，不能为了会被整条省略的经验收短置顶。
+      data: slices.length > 0 ? slices.length : null,
       experience: experienceTotal > 0 ? experienceTotal : null,
       norms,
       skills: skillsRequired,
@@ -635,7 +647,9 @@ export function layoutTaskBrief(
 
   const pinnedFull = pinnedAt(sources, BRIEF_PINNED_ITEM_MAX_BYTES)
   if (pinnedFull === null) {
-    return tooLarge(`置顶记录的固定内容超过 ${BRIEF_PINNED_ITEM_MAX_BYTES} 字节，无法生成任务说明`)
+    return tooLarge(
+      `置顶记录的固定内容超过 ${BRIEF_PINNED_ITEM_MAX_BYTES} 字节，无法生成任务说明。请让使用者查看任务详情并核对记录的时间与身份标识。`,
+    )
   }
   let brief = shellOf(pinnedFull)
   if (!fitsWithReserve(brief)) {
@@ -643,7 +657,7 @@ export function layoutTaskBrief(
     brief = squeezed === null ? brief : shellOf(squeezed)
     if (squeezed === null || !fitsWithReserve(brief)) {
       return tooLarge(
-        '这张任务说明里必须放的内容（任务标识、项目、时间、置顶记录、规范、技能名字与目标）装不进 8192 字节的上限，没法生成给角色看的版本',
+        '这张任务说明里必须放的内容（任务标识、项目、时间、置顶记录、规范、技能名字与目标）装不进 8192 字节的上限，没法生成给角色看的版本。请让使用者查看任务详情，核对项目标识和记录时间。',
       )
     }
   }
@@ -682,18 +696,20 @@ export function layoutTaskBrief(
       const nextSlices = [...placedSlices, ...e.slices]
       if (experienceBytes(section, nextSlices) > EXPERIENCE_SECTION_MAX_BYTES) continue
       const fenced = e.slices.map((s) => fenceSlice(s, tag))
-      const data =
-        brief.data === undefined ? undefined : { ...brief.data, items: [...dataItems, ...fenced] }
-      if (!fits({ ...brief, experience: section, ...(data === undefined ? {} : { data }) }))
-        continue
+      const data: BriefData | undefined =
+        fenced.length === 0
+          ? brief.data
+          : {
+              hint: DATA_FIELD_HINT,
+              items: [...dataItems, ...fenced],
+              omitted: slices.length,
+            }
+      const next = { ...brief, experience: section, ...(data === undefined ? {} : { data }) }
+      if (!fits(next)) continue
+      brief = next
       placed.push(e.item)
       placedSlices.push(...e.slices)
       dataItems.push(...fenced)
-    }
-    brief = {
-      ...brief,
-      experience: { items: placed, omitted: experienceTotal },
-      ...(brief.data === undefined ? {} : { data: { ...brief.data, items: [...dataItems] } }),
     }
   }
 
@@ -761,9 +777,7 @@ export function layoutTaskBrief(
 
   // 换成实际的计数、标记与写法：只会更短。
   const observationsOmitted =
-    observation === undefined
-      ? 0
-      : observation.items.length - (brief.observation?.items.length ?? 0)
+    observation === undefined ? 0 : observationCount - (brief.observation?.items.length ?? 0)
   const { data, experience, observation: obs, ...rest } = brief
   const result: LayoutBrief = {
     ...rest,
@@ -785,8 +799,7 @@ export function layoutTaskBrief(
       samples_omitted: (observation?.samples.length ?? 0) - obs.samples.length,
     }
   }
-  // 只有经验的片而经验都没放进来时，不留空的 data。
-  if (data !== undefined && (slices.length > 0 || data.items.length > 0)) {
+  if (data !== undefined) {
     result.data = { ...data, omitted: slices.length - generalPlaced }
   }
   return ok(result)

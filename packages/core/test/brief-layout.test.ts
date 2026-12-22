@@ -514,10 +514,10 @@ describe('没有规范、技能、经验时与 brief.ts 语义一致', () => {
 
 describe('规范整节', () => {
   test('整节恰好 3072 字节全部放下，正文一字不少，检查写成中文', () => {
-    const norms = fullNorms(0)
+    const norms = fullNorms(9)
     const b = layout(makeTask({ goal: LONG_GOAL }), [], ALPHA, { knowledge: { norms } })
     checkLayout(b)
-    expect(sameJson(b.norms, { items: norms.pins.map(briefNorm), omitted: 0 })).toBe(true)
+    expect(sameJson(b.norms, { items: norms.pins.map(briefNorm), omitted: 9 })).toBe(true)
     expect(fieldCost('norms', b.norms)).toBe(NORMS_SECTION_MAX_BYTES)
     // 任务说明里不带提交号与摘要。
     expect(JSON.stringify(b.norms).includes('d'.repeat(64))).toBe(false)
@@ -891,4 +891,53 @@ describe('最坏情况放得下', () => {
       (b.observation?.omitted ?? 0) === 0 || b.more.includes('全部记录和观察用 section=history'),
     ).toBe(true)
   })
+})
+
+test('试单即使收到普通任务的候选资料也不附三节', () => {
+  const task = makeTask()
+  if (task.contract.kind !== 'delivery') throw new Error('需要交付合同')
+  task.contract.trial = { run_id: 'tr-0123456789ab', part: 'main' }
+  const b = layout(task, [], ALPHA, {
+    knowledge: { norms: fullNorms(), skills: longSkills(), experience: pack([experience(1)]) },
+  })
+  expect([b.norms, b.skills, b.experience].every((x) => x === undefined)).toBe(true)
+})
+
+test('当前不能读外部内容时，经验的目标和结论不随 data 返回', () => {
+  const marker = '经验测试文本'
+  const b = layout(makeTask(), [], ALPHA, {
+    knowledge: { experience: pack([experience(1, true, marker)]) },
+  })
+  expect(JSON.stringify(b).includes(marker)).toBe(false)
+  expect(b.data?.items.every((i) => i.text.includes('只有能读外部内容的角色能看'))).toBe(true)
+})
+
+test('收到超过十条观察时，省略数也计入窗口之前的记录', () => {
+  const b = layout(makeTask(), [], ALPHA, { observation: observationInput(13) })
+  expect(b.observation?.items.length).toBe(10)
+  expect(b.observation?.omitted).toBe(3)
+  expect(b.more.includes('全部记录和观察用 section=history')).toBe(true)
+})
+
+test('没有放进来的外部经验不会为其空 data 挤短置顶', () => {
+  const id = 't'.repeat(128)
+  const workspace = `ws/${'z'.repeat(250)}`
+  const l = pinnedLedger(id, workspace)
+  const task = makeTask({
+    id,
+    workspace,
+    goal: LONG_GOAL,
+  })
+  const norms = { pins: [norm(1, 'x'.repeat(1300)), norm(2, 'x'.repeat(1300))], omitted: 0 }
+  const opts = { norms, skills: longSkills() }
+  const before = layout(task, l.events, principal('fr', true), {
+    knowledge: { ...opts, experience: pack([experience(1)]) },
+  })
+  const after = layout(task, l.events, principal('fr', true), {
+    knowledge: { ...opts, experience: pack([experience(1, true)]) },
+  })
+  expect(after.experience?.omitted).toBe(1)
+  expect(after.data).toBeUndefined()
+  expect(pinnedItems(before).every((p) => bytes(p) > 400)).toBe(true)
+  expect(sameJson(before.pinned, after.pinned)).toBe(true)
 })

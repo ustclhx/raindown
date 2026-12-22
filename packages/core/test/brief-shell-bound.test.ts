@@ -161,12 +161,12 @@ describe('壳的上界（D10）', () => {
   const units: [string, string][] = [
     ['ASCII', 'a'],
     ['转义', '"\\\n\u0007'],
-    ['多字节与组合字符', '规é😀'],
+    ['多字节与组合字符', '规e\u0301😀'],
   ]
   for (const [name, unit] of units) {
     test(`最长骨架 + 规范 3072 + 技能 512 + 目标 1000 ≤ 8192（${name}）`, () => {
       const shell = briefShell(envelopeShell(unit))
-      const full: LayoutBrief = { ...shell, goal: goalOf(unit), goal_truncated: true }
+      const full: LayoutBrief = { ...shell, goal: goalOf(unit), goal_truncated: false }
       // 全部空节、省略数与观察读法都在。
       const present = [
         shell.experience?.omitted === MAX,
@@ -183,11 +183,22 @@ describe('壳的上界（D10）', () => {
     })
   }
 
-  test('实测余量（ASCII 包络）', () => {
+  test('领取人是自己和领取已结束的两种写法也放得下', () => {
     const shell = briefShell(envelopeShell('a'))
-    const total = bytes({ ...shell, goal: goalOf('a'), goal_truncated: true })
-    // 余量写进回执；这里只守住不超。
-    expect(BRIEF_MAX_BYTES - total >= 0).toBe(true)
+    if (!shell.claim) throw new Error('上界夹具缺少领取')
+    for (const mine of [true, null]) {
+      const full = {
+        ...shell,
+        goal: goalOf('a'),
+        claim: mine === null ? null : { ...shell.claim, mine },
+        record: {
+          ...shell.record,
+          handled_by: `你（角色 ${ROLE}）${mine === null ? '（领取已结束）' : ''}`,
+        },
+      }
+      expect(bytes(full)).toBeLessThanOrEqual(BRIEF_MAX_BYTES)
+      expect(layoutBriefSchema().safeParse(full).success).toBe(true)
+    }
   })
 })
 
