@@ -17,6 +17,7 @@ import {
   type Result,
   type RoleCredential,
   routeKey,
+  type TokenSourceRef,
   USER_ACTOR,
 } from '@raindown/core'
 import type { Context, MiddlewareHandler } from 'hono'
@@ -29,7 +30,8 @@ import type { WakeCaller, WakeTokenAuthority } from './wake-tokens.ts'
 
 /**
  * 请求的认证方式：user token（`state/hub.token`）、绑定 token、唤醒绑定 token（D6）、派工凭证，
- * 以及角色凭据（add-role-claims D4：认出带 `role` 的登记记录后，现读角色文件得到的角色与凭据）。
+ * 角色凭据（add-role-claims D4：认出带 `role` 的登记记录后，现读角色文件得到的角色与凭据），
+ * 以及接入密钥（add-observations-and-triage D4：认出带 `source` 的登记记录，只能往自己的数据源写数据）。
  */
 /** 角色凭据的认证结果：现读的角色与认证出的凭据。 */
 export type RoleAuth = { kind: 'role'; principal: Principal; credential: RoleCredential }
@@ -38,6 +40,7 @@ export type AuthInfo =
   | { kind: 'user' }
   | { kind: 'bound'; token_id: string }
   | RoleAuth
+  | { kind: 'key'; token_id: string; source: TokenSourceRef }
   | { kind: 'wake'; wake: WakeCaller }
   | { kind: 'task'; task: TaskCaller }
   | { kind: 'none' }
@@ -139,6 +142,34 @@ export function roleRouteDecision(
   const hit = index.get([...templates][0] as string)
   return hit?.role === 'scoped' ? hit.name : null
 }
+
+/** 接入密钥能调用的接口（add-observations-and-triage D4）：只有往自己的数据源写数据。健康检查不鉴权，在这之前放行。 */
+const KEY_ENDPOINTS: readonly string[] = ['data-put']
+
+/**
+ * 接入密钥在读请求体之前的放行判定（D4）：与角色凭据同一套"唯一模板"规则，命中的接口必须是 `data-put`，
+ * 而且路径里的数据源等于登记表里签发时的快照；否则返回 false。`index` 只在测试里换成包含未挂载接口的接口表。
+ */
+export function keyRouteAllowed(
+  c: Context,
+  source: TokenSourceRef,
+  index: EndpointIndex = ENDPOINT_INDEX,
+  paths: Readonly<Record<string, string>> = ENDPOINT_PATHS,
+): boolean {
+  const templates = new Set<string>()
+  for (const route of matchedRoutes(c)) {
+    if (!isMiddleware(route.handler)) templates.add(`${route.method} ${route.path}`)
+  }
+  if (templates.size !== 1) return false
+  const hit = index.get([...templates][0] as string)
+  if (!hit || !KEY_ENDPOINTS.includes(hit.name)) return false
+  const path = paths[hit.name]
+  const m = path === undefined ? null : matchPath(path, c.req.path)
+  return m?.ok === true && m.params.source === source.id
+}
+const ENDPOINT_PATHS: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.entries(ENDPOINTS).map(([name, def]) => [name, def.path]),
+)
 
 const digest = (value: string) => createHash('sha256').update(value).digest()
 
@@ -260,6 +291,10 @@ async function checkNodeScope(
  * | 角色凭据               | 预期角色头不是这个角色            | 403 role_mismatch       |
  * | 角色凭据               | 命中的接口不是唯一一个 scoped 接口 | 403 forbidden           |
  * | 角色凭据               | 其余                             | role:<标识>（AuthInfo role） |
+ * | 接入密钥               | 与 key:<编号> 不一致（含 user）    | 403 actor_mismatch      |
+ * | 接入密钥               | 带了预期角色头                    | 403 role_mismatch       |
+ * | 接入密钥               | 不是唯一命中的写数据接口，或路径不是自己的数据源 | 403 forbidden |
+ * | 接入密钥               | 其余                             | key:<编号>（AuthInfo key） |
  * | 非角色凭据             | 带了预期角色头                    | 403 role_mismatch       |
  *
  * `supervisor` 只能由唤醒绑定 token 认定（D6）：user token 声明它（不分大小写）返回 403 `reserved_actor`，
@@ -354,6 +389,26 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
       c.set('actor', bound.actor)
       c.set('auth', first.data)
       c.set('roleRecheck', recheck)
+      await next()
+      return
+    }
+    // 接入密钥（add-observations-and-triage D4）：同样保留身份头、预期角色头与唯一模板判定，都在读请求体之前。
+    if (!isUser && bound?.source) {
+      if (declared !== '' && declared !== bound.actor) {
+        return errorResponse(
+          c,
+          'actor_mismatch',
+          `这份接入密钥的身份是 ${bound.actor}，不能声明为 ${declared}`,
+        )
+      }
+      if (expectRole !== undefined) {
+        return errorResponse(c, 'role_mismatch', '只有角色凭据能带预期角色；这份凭据是接入密钥')
+      }
+      if (!keyRouteAllowed(c, bound.source)) {
+        return errorResponse(c, 'forbidden', '接入密钥只能往自己的数据源写数据')
+      }
+      c.set('actor', bound.actor)
+      c.set('auth', { kind: 'key', token_id: bound.id, source: bound.source })
       await next()
       return
     }

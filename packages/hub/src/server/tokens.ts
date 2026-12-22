@@ -7,7 +7,9 @@ import {
   type HubTokenView,
   hubTokenId,
   type IssueTokenRequest,
+  isKeyActorName,
   isRoleActorName,
+  keyActor,
   ok,
   type PrincipalKind,
   type Result,
@@ -16,13 +18,17 @@ import {
   roleActor,
   sanitizeText,
   type TokenRoleRef,
+  type TokenSourceRef,
   timestamp,
   tokenRoleRef,
+  tokenSourceRef,
 } from '@raindown/core'
 import { z } from 'zod'
 
 /**
- * 绑定 token 与角色凭据的登记表（design D9；add-role-claims D3）：`state/hub-tokens.json`，权限 0600。
+ * 绑定 token、角色凭据与接入密钥的登记表（design D9；add-role-claims D3；add-observations-and-triage D4）：
+ * `state/hub-tokens.json`，权限 0600。三种记录互斥：普通令牌没有 `role` 与 `source`；角色凭据只有 `role`，
+ * 身份是 `role:<角色>`；接入密钥只有 `source`（签发时的数据源快照），身份是 `key:<编号>`。
  *
  * - 登记表只存编号、身份、类别、代交标记、时间、摘要与备注，不存明文；备注是自由文本，写进去之前遮蔽疑似密钥；普通绑定 token 的明文只在签发时返回一次，
  *   角色凭据的明文另存在数据目录 `state/credentials/<编号>.token` 里，供本机工具配置引用；
@@ -48,17 +54,27 @@ const recordSchema = z.strictObject({
   last_used_at: timestamp.nullable(),
   revoked_at: timestamp.nullable(),
   role: tokenRoleRef.optional(),
+  source: tokenSourceRef.optional(),
 })
 type TokenRecord = z.infer<typeof recordSchema>
 
-/** 登记表的一致性（D3）：任何一条不合规都按文件损坏处理，返回问题说明。 */
+/**
+ * 登记表的一致性（D3；add-observations-and-triage D4）：任何一条不合规都按文件损坏处理，返回问题说明。
+ * 三种记录互斥，身份前缀与种类双向一致：角色凭据的身份只能是它自己的 `role:`，接入密钥只能是 `key:<编号>`，
+ * 普通令牌不能用这两种前缀冒用。
+ */
 function recordProblem(r: TokenRecord): string | null {
+  if (r.role && r.source) return `${r.id} 同时是角色凭据和接入密钥，身份前缀与种类不一致`
   if (r.role) {
     if (r.actor !== roleActor(r.role.id)) return `${r.id} 的身份与所属角色不一致`
     if (r.role.delegate !== (r.role.kind === 'human')) return `${r.id} 的代交标记与类别不一致`
     return null
   }
+  if (r.source) {
+    return r.actor === keyActor(r.id) ? null : `${r.id} 是接入密钥，身份前缀与种类不一致`
+  }
   if (isRoleActorName(r.actor)) return `${r.id} 是普通令牌，身份却是 ${r.actor}`
+  if (isKeyActorName(r.actor)) return `${r.id} 是普通令牌，身份前缀与种类不一致（${r.actor}）`
   return null
 }
 
@@ -69,6 +85,8 @@ export interface BoundIdentity {
   actor: string
   /** 角色凭据才有：所属角色、签发时的类别与代交标记（add-role-claims D3）。 */
   role?: TokenRoleRef
+  /** 接入密钥才有：签发时的数据源快照（add-observations-and-triage D4）。 */
+  source?: TokenSourceRef
 }
 
 /** 鉴权中间件需要的最小接口。 */
@@ -123,8 +141,11 @@ export interface HubTokenStore extends BoundTokenLookup {
   revoke(id: string): Promise<Result<RevokeOutcome>>
   /** 某个角色的全部凭据记录（含已撤销的），按签发时间。 */
   roleCredentials(roleId: string): HubTokenView[]
-  /** 登记表里这个角色签发过的类别（含已撤销的记录）；从没签发过为 null。D2 的类别依据之一。 */
-  issuedKind(roleId: string): PrincipalKind | null
+  /**
+   * 登记表里这个角色签发时固定的事实（含已撤销的记录）：类别取最早一条；能读外部内容只要有一条为真就算，
+   * 缺字段按否。从没签发过为 null。D2 的类别依据与 add-observations-and-triage D12 的外读依据之一。
+   */
+  issuedEvidence(roleId: string): { kind: PrincipalKind; reads_external: boolean } | null
   /** 角色凭据文件的位置。 */
   credentialPath(id: string): string
   /** 在同一条写入队列里执行（D2、D3）：角色文件的增删改与凭据的撤销都在这里串行。 */
@@ -160,6 +181,7 @@ const view = (r: TokenRecord): HubTokenView => ({
   last_used_at: r.last_used_at,
   revoked_at: r.revoked_at,
   ...(r.role === undefined ? {} : { role: { ...r.role } }),
+  ...(r.source === undefined ? {} : { source: { ...r.source } }),
 })
 
 export const hubTokensPath = (home: string) => join(raindownPaths(home).state, 'hub-tokens.json')
@@ -167,7 +189,7 @@ export const hubTokensPath = (home: string) => join(raindownPaths(home).state, '
 export const credentialsDir = (home: string) => join(raindownPaths(home).state, 'credentials')
 export const credentialFilePath = (home: string, id: string) =>
   join(credentialsDir(home), `${id}.token`)
-/** 本功能写进凭据目录的两种文件名：正式文件 `<编号>.token` 与临时文件 `.<编号>.tmp`。 */
+/** 本功能写进凭据目录的两种文件名：正式文件 `<编号>.token` 与临时文件 `.<编号>.tmp`（角色凭据与接入密钥共用）。 */
 const CREDENTIAL_FILE_RE = /^(tok_[0-9a-f]{12})\.token$|^\.(tok_[0-9a-f]{12})\.tmp$/
 
 const REAL_FS: TokenFs = { writeFile, open, rename, chmod, unlink }
@@ -211,7 +233,7 @@ const corrupt = (path: string, why?: string) =>
     'failure',
     'invalid_hub_tokens',
     why
-      ? `${path} 里有不允许的记录：${why}。以前可以签发身份为 role:… 的普通令牌，现在角色身份只能由角色凭据认定；请从这个文件里删掉这些记录（或移走整个文件，之后重新签发需要的令牌）再启动中枢`
+      ? `${path} 里有不允许的记录：${why}。角色身份只能由角色凭据认定，接入密钥身份只能由接入密钥认定（以前可以签发身份为 role:… 的普通令牌）；请从这个文件里删掉这些记录（或移走整个文件，之后重新签发需要的令牌）再启动中枢`
       : `${path} 无法读取或格式不合法；请修复或移走该文件后再启动中枢`,
   )
 
@@ -256,7 +278,9 @@ async function cleanCredentials(home: string, records: readonly TokenRecord[]): 
   } catch {
     return
   }
-  const valid = new Set(records.filter((r) => r.role && r.revoked_at === null).map((r) => r.id))
+  const valid = new Set(
+    records.filter((r) => (r.role || r.source) && r.revoked_at === null).map((r) => r.id),
+  )
   for (const name of names) {
     const m = CREDENTIAL_FILE_RE.exec(name)
     const id = m?.[1] ?? m?.[2]
@@ -359,7 +383,8 @@ export async function openTokenStore(
     }
     const outcomes: RevokeOutcome[] = []
     for (const r of found) {
-      if (!r.role || (!saved && stopIfUnsaved)) {
+      // 普通令牌没有明文文件；角色凭据与接入密钥的明文文件按同一规则删（D3；add-observations-and-triage D4）。
+      if ((!r.role && !r.source) || (!saved && stopIfUnsaved)) {
         outcomes.push({ token: view(r) })
         continue
       }
@@ -468,6 +493,7 @@ export async function openTokenStore(
     id: r.id,
     actor: r.actor,
     ...(r.role ? { role: { ...r.role } } : {}),
+    ...(r.source ? { source: { ...r.source } } : {}),
   })
 
   return ok({
@@ -536,7 +562,12 @@ export async function openTokenStore(
 
     roleCredentials: (roleId) => records.filter((r) => r.role?.id === roleId).map(view),
 
-    issuedKind: (roleId) => records.find((r) => r.role?.id === roleId)?.role?.kind ?? null,
+    issuedEvidence: (roleId) => {
+      const mine = records.filter((r) => r.role?.id === roleId)
+      const first = mine[0]?.role
+      if (!first) return null
+      return { kind: first.kind, reads_external: mine.some((r) => r.role?.reads_external === true) }
+    },
 
     credentialPath: (id) => credentialFilePath(home, id),
 

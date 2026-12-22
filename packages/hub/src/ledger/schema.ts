@@ -23,6 +23,9 @@ export const PROJECTION_TABLES = [
   'task_inputs',
   'task_claims',
   'task_submissions',
+  'monitor_states',
+  'suggestions',
+  'daily_reports',
 ] as const
 export type ProjectionTable = (typeof PROJECTION_TABLES)[number]
 
@@ -41,6 +44,9 @@ export const SOFT_COLUMNS: Readonly<Record<ProjectionTable, readonly string[]>> 
   task_inputs: [],
   task_claims: [],
   task_submissions: [],
+  monitor_states: [],
+  suggestions: [],
+  daily_reports: [],
 }
 
 /** 每张投影表的主键（快照排序用）。 */
@@ -58,7 +64,74 @@ export const PROJECTION_KEYS: Readonly<Record<ProjectionTable, string>> = {
   task_inputs: 'seq',
   task_claims: 'claim_id',
   task_submissions: 'submission_id',
+  monitor_states: 'role, rule, cond, subject_key',
+  suggestions: 'id',
+  daily_reports: 'date',
 }
+
+/**
+ * 领取与结果单两张投影表（add-delivery-tasks D4、D5）。add-observations-and-triage D15 给两处 `CHECK` 加了
+ * 审查的结束原因：领取结束原因加 `auto_closed`、`superseded`，结果单状态加 `auto_closed`。
+ * `CREATE TABLE IF NOT EXISTS` 不会改旧表的约束，旧数据目录由 `openLedger` 在一个事务里删表、按这里重建、
+ * 从账本重放（见 `CONSTRAINT_UPGRADE_TABLES`）。
+ */
+export const CLAIMS_AND_SUBMISSIONS_DDL = `
+CREATE TABLE IF NOT EXISTS task_claims (
+  claim_id        TEXT PRIMARY KEY,
+  task_id         TEXT NOT NULL,
+  claimant        TEXT NOT NULL,
+  credential_json TEXT,
+  assigned_by     TEXT CHECK (assigned_by IS NULL OR assigned_by = 'user'),
+  due_at          TEXT,
+  paused_at       TEXT,
+  claimed_at      TEXT NOT NULL,
+  claimed_seq     INTEGER NOT NULL,
+  state           TEXT NOT NULL CHECK (state IN ('active', 'ended')),
+  ended_at        TEXT,
+  ended_seq       INTEGER,
+  end_reason      TEXT CHECK (end_reason IS NULL OR end_reason IN
+    ('done', 'failed', 'cancelled', 'expired', 'handed_off', 'trial_finished',
+     'auto_closed', 'superseded')),
+  CHECK ((credential_json IS NULL) = (assigned_by IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS task_claims_active ON task_claims (task_id) WHERE state = 'active';
+CREATE INDEX IF NOT EXISTS task_claims_task ON task_claims (task_id, claimed_seq);
+
+-- 交付任务的结果单（add-delivery-tasks D5；由 task.submitted / checked / accepted / returned /
+-- cancelled 派生）。同一次领取里一个提交键只对应一份结果单；提交键与摘要只供查重，不对外显示。
+CREATE TABLE IF NOT EXISTS task_submissions (
+  submission_id       TEXT PRIMARY KEY,
+  task_id             TEXT NOT NULL,
+  claim_id            TEXT NOT NULL,
+  submitted_by        TEXT NOT NULL,
+  credential_json     TEXT NOT NULL,
+  on_behalf_of        TEXT CHECK (on_behalf_of IS NULL OR on_behalf_of = 'user'),
+  submit_key          TEXT NOT NULL,
+  digest              TEXT NOT NULL,
+  summary             TEXT NOT NULL,
+  fields_json         TEXT NOT NULL,
+  deliverable_version TEXT NOT NULL,
+  submitted_at        TEXT NOT NULL,
+  submitted_seq       INTEGER NOT NULL,
+  checks_json         TEXT,
+  state               TEXT NOT NULL
+    CHECK (state IN ('pending', 'accepted', 'returned', 'void', 'trial_closed', 'auto_closed')),
+  decided_by          TEXT,
+  decided_at          TEXT,
+  decided_seq         INTEGER,
+  self_confirmed      INTEGER,
+  decision_text       TEXT,
+  UNIQUE (task_id, claim_id, submit_key)
+);
+CREATE INDEX IF NOT EXISTS task_submissions_task ON task_submissions (task_id, submitted_seq);
+`
+
+/** 约束改过的投影表与新约束里才有的写法：打开账本时表定义里找不到它，就按新定义重建（迁移计划）。 */
+export const CONSTRAINT_UPGRADE_TABLES: ReadonlyArray<{ table: ProjectionTable; marker: string }> =
+  [
+    { table: 'task_claims', marker: "'superseded'" },
+    { table: 'task_submissions', marker: "'auto_closed'" },
+  ]
 
 export const LEDGER_DDL = `
 CREATE TABLE IF NOT EXISTS events (
@@ -136,7 +209,11 @@ CREATE TABLE IF NOT EXISTS tasks (
   branch           TEXT,
   worktree         TEXT,
   repo_snapshot_json TEXT,
-  pickup_overdue_seq INTEGER
+  pickup_overdue_seq INTEGER,
+  readonly         INTEGER NOT NULL DEFAULT 0,
+  automation_group TEXT,
+  external         TEXT,
+  evidence         TEXT
 );
 CREATE INDEX IF NOT EXISTS tasks_status ON tasks (status, created_seq);
 CREATE INDEX IF NOT EXISTS tasks_workspace ON tasks (workspace, created_seq);
@@ -239,7 +316,8 @@ CREATE TABLE IF NOT EXISTS inbox_items (
   closed_seq        INTEGER,
   cause_seq         INTEGER,
   cause_actor       TEXT,
-  closed_via        TEXT
+  closed_via        TEXT,
+  provenance_json   TEXT
 );
 CREATE INDEX IF NOT EXISTS inbox_open ON inbox_items (state, level, created_seq);
 CREATE INDEX IF NOT EXISTS inbox_task ON inbox_items (task_id, state);
@@ -309,55 +387,62 @@ CREATE INDEX IF NOT EXISTS task_inputs_event ON task_inputs (task_id, pr_event_s
 -- 交付任务的领取（add-delivery-tasks D4；add-role-claims D9–D12）：由 task.claimed 与
 -- task.handed_off（转给角色、本人接管）派生；签收、失败、取消、到期、换手、试单结束时结束。
 -- 同一任务同时只有一条有效领取，由唯一部分索引保证。凭据只在使用者转给角色时为空。
-CREATE TABLE IF NOT EXISTS task_claims (
-  claim_id        TEXT PRIMARY KEY,
-  task_id         TEXT NOT NULL,
-  claimant        TEXT NOT NULL,
-  credential_json TEXT,
-  assigned_by     TEXT CHECK (assigned_by IS NULL OR assigned_by = 'user'),
-  due_at          TEXT,
-  paused_at       TEXT,
-  claimed_at      TEXT NOT NULL,
-  claimed_seq     INTEGER NOT NULL,
-  state           TEXT NOT NULL CHECK (state IN ('active', 'ended')),
-  ended_at        TEXT,
-  ended_seq       INTEGER,
-  end_reason      TEXT CHECK (end_reason IS NULL OR end_reason IN
-    ('done', 'failed', 'cancelled', 'expired', 'handed_off', 'trial_finished')),
-  CHECK ((credential_json IS NULL) = (assigned_by IS NOT NULL))
-);
-CREATE UNIQUE INDEX IF NOT EXISTS task_claims_active ON task_claims (task_id) WHERE state = 'active';
-CREATE INDEX IF NOT EXISTS task_claims_task ON task_claims (task_id, claimed_seq);
-
--- 交付任务的结果单（add-delivery-tasks D5；由 task.submitted / checked / accepted / returned /
--- cancelled 派生）。同一次领取里一个提交键只对应一份结果单；提交键与摘要只供查重，不对外显示。
-CREATE TABLE IF NOT EXISTS task_submissions (
-  submission_id       TEXT PRIMARY KEY,
-  task_id             TEXT NOT NULL,
-  claim_id            TEXT NOT NULL,
-  submitted_by        TEXT NOT NULL,
-  credential_json     TEXT NOT NULL,
-  on_behalf_of        TEXT CHECK (on_behalf_of IS NULL OR on_behalf_of = 'user'),
-  submit_key          TEXT NOT NULL,
-  digest              TEXT NOT NULL,
-  summary             TEXT NOT NULL,
-  fields_json         TEXT NOT NULL,
-  deliverable_version TEXT NOT NULL,
-  submitted_at        TEXT NOT NULL,
-  submitted_seq       INTEGER NOT NULL,
-  checks_json         TEXT,
-  state               TEXT NOT NULL
-    CHECK (state IN ('pending', 'accepted', 'returned', 'void', 'trial_closed')),
-  decided_by          TEXT,
-  decided_at          TEXT,
-  decided_seq         INTEGER,
-  self_confirmed      INTEGER,
-  decision_text       TEXT,
-  UNIQUE (task_id, claim_id, submit_key)
-);
-CREATE INDEX IF NOT EXISTS task_submissions_task ON task_submissions (task_id, submitted_seq);
+${CLAIMS_AND_SUBMISSIONS_DDL}
 -- 看板完成列（D11）：按结束时间倒序取最近结束的任务。
 CREATE INDEX IF NOT EXISTS tasks_finished ON tasks (workspace, finished_at);
+
+-- 审查任务按原任务查（add-observations-and-triage D15：原任务的新结果单要同批取代它没结束的旧审查）。
+CREATE INDEX IF NOT EXISTS events_review_of ON events
+  (json_extract(payload_json, '$.review_of.task'), seq)
+  WHERE type = 'task.created';
+
+-- 监测状态（add-observations-and-triage D10）：状态键（主人，规则，条件摘要，对象摘要）→ 正常或越线。
+-- 只由 observation.crossed / recovered 派生；n 是最近一次越线用的条数（恢复要用同一个 n）。
+CREATE TABLE IF NOT EXISTS monitor_states (
+  role          TEXT NOT NULL,
+  rule          TEXT NOT NULL,
+  cond          TEXT NOT NULL,
+  subject_key   TEXT NOT NULL,
+  state         TEXT NOT NULL CHECK (state IN ('normal', 'crossed')),
+  n             INTEGER NOT NULL,
+  flip_seq      INTEGER NOT NULL,
+  crossed_seq   INTEGER,
+  task_id       TEXT,
+  bound_json    TEXT NOT NULL,
+  observed_at   TEXT NOT NULL,
+  PRIMARY KEY (role, rule, cond, subject_key)
+);
+
+-- 建议（add-observations-and-triage D13）：由 suggestion.* 派生。
+CREATE TABLE IF NOT EXISTS suggestions (
+  id            TEXT PRIMARY KEY,
+  workspace     TEXT NOT NULL,
+  by_role       TEXT NOT NULL,
+  kind          TEXT NOT NULL,
+  state         TEXT NOT NULL CHECK (state IN ('pending', 'approved', 'rejected', 'superseded')),
+  payload_json  TEXT NOT NULL,
+  digest        TEXT NOT NULL,
+  created_seq   INTEGER NOT NULL,
+  created_at    TEXT NOT NULL,
+  decided_seq   INTEGER,
+  decided_at    TEXT,
+  decided_by    TEXT,
+  fingerprint   TEXT,
+  effect_json   TEXT,
+  superseded_by TEXT,
+  reason        TEXT
+);
+CREATE INDEX IF NOT EXISTS suggestions_pending ON suggestions (workspace, by_role, state, created_seq);
+
+-- 日报（add-observations-and-triage D16）：由 report.daily 派生，同一日期只有一份。
+CREATE TABLE IF NOT EXISTS daily_reports (
+  date         TEXT PRIMARY KEY,
+  planned_at   TEXT NOT NULL,
+  attention    INTEGER NOT NULL,
+  payload_json TEXT NOT NULL,
+  seq          INTEGER NOT NULL,
+  created_at   TEXT NOT NULL
+);
 `
 
 /**
@@ -399,5 +484,23 @@ export const LEDGER_COLUMN_MIGRATIONS: ReadonlyArray<{
     table: 'inbox_items',
     column: 'options_json',
     ddl: 'ALTER TABLE inbox_items ADD COLUMN options_json TEXT',
+  },
+  // add-observations-and-triage D12、D14、D17、D22：只读、自动化分组、外部内容累计、取证状态；条目的来源标记。
+  {
+    table: 'tasks',
+    column: 'readonly',
+    ddl: 'ALTER TABLE tasks ADD COLUMN readonly INTEGER NOT NULL DEFAULT 0',
+  },
+  {
+    table: 'tasks',
+    column: 'automation_group',
+    ddl: 'ALTER TABLE tasks ADD COLUMN automation_group TEXT',
+  },
+  { table: 'tasks', column: 'external', ddl: 'ALTER TABLE tasks ADD COLUMN external TEXT' },
+  { table: 'tasks', column: 'evidence', ddl: 'ALTER TABLE tasks ADD COLUMN evidence TEXT' },
+  {
+    table: 'inbox_items',
+    column: 'provenance_json',
+    ddl: 'ALTER TABLE inbox_items ADD COLUMN provenance_json TEXT',
   },
 ]

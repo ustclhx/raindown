@@ -21,7 +21,8 @@ import type { ReportQuestion } from '../ledger/worker-report.ts'
  * 角色看到的事件（add-role-claims D6）：任务说明的历史与 `section=history` 共用。
  * 按白名单逐类型、逐层挑字段重建（凭据、约定副本、字段、证据、检查结果、问题选项、换手后的领取
  * 这些嵌套对象也一样），账本载荷以后在任何一层加了字段都不会顺带漏给角色；
- * 名单之外的事件（收件箱、主管、策略、托管执行、试单观察与结束）一律不出现。
+ * 名单之外的事件（收件箱、主管、策略、托管执行、试单观察与结束、监测与自动化记录）一律不出现；
+ * 监测记到任务上的 `task.observed` 只留种类（越线还是恢复）与时间（add-observations-and-triage D15）。
  */
 
 /** 角色能看到的事件类型（D6），顺序无意义。 */
@@ -40,6 +41,7 @@ export const ROLE_VISIBLE_EVENT_TYPES = [
   'task.requeued',
   'task.handed_off',
   'task.claim_expired',
+  'task.observed',
 ] as const
 export type RoleVisibleEventType = (typeof ROLE_VISIBLE_EVENT_TYPES)[number]
 
@@ -54,6 +56,7 @@ const roleEventPayloads = {
       context: deliveryContractShape.context,
     }),
     deliverable: pinnedDeliverable.optional(),
+    readonly: eventPayloads['task.created'].shape.readonly,
   }),
   'task.claimed': eventPayloads['task.claimed'].pick({
     claim_id: true,
@@ -111,6 +114,8 @@ const roleEventPayloads = {
     note: true,
   }),
   'task.claim_expired': eventPayloads['task.claim_expired'].pick({ claim_id: true, due_at: true }),
+  // 只留种类：状态键、规则、条件和观察事件的序号都不给角色。
+  'task.observed': eventPayloads['task.observed'].pick({ kind: true }),
 } satisfies Record<RoleVisibleEventType, z.ZodType>
 
 type RolePayload<T extends RoleVisibleEventType> = z.infer<(typeof roleEventPayloads)[T]>
@@ -247,6 +252,9 @@ function publicCheckResult(r: CheckResult): CheckResult {
   if (r.outcome === 'needs_human') {
     return { ...base, phase: 'review', outcome: 'needs_human', prompt: r.prompt }
   }
+  if (r.outcome === 'pending') {
+    return { index: r.index, checker: r.checker, phase: 'review', outcome: 'pending' }
+  }
   return { ...base, phase: r.phase, outcome: 'pass' }
 }
 
@@ -259,7 +267,7 @@ const publicQuestion = (q: ReportQuestion): ReportQuestion => ({
 function payloadFor(event: TaskEventOut): RoleEventView['payload'] | null {
   switch (event.type) {
     case 'task.created': {
-      const { contract, deliverable } = event.payload
+      const { contract, deliverable, readonly } = event.payload
       if (contract.kind !== 'delivery') return null
       return defined({
         contract: defined({
@@ -267,6 +275,7 @@ function payloadFor(event: TaskEventOut): RoleEventView['payload'] | null {
           context: contract.context === undefined ? undefined : [...contract.context],
         }),
         deliverable: deliverable === undefined ? undefined : publicDeliverable(deliverable),
+        readonly,
       })
     }
     case 'task.claimed': {
@@ -345,6 +354,8 @@ function payloadFor(event: TaskEventOut): RoleEventView['payload'] | null {
     }
     case 'task.claim_expired':
       return { claim_id: event.payload.claim_id, due_at: event.payload.due_at }
+    case 'task.observed':
+      return { kind: event.payload.kind }
     default:
       return null
   }

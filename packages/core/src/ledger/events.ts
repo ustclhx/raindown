@@ -45,6 +45,14 @@ import {
   TRIAL_STEPS,
 } from './delivery.ts'
 import { isolationProbeReport } from './isolation-probe.ts'
+import {
+  OBSERVATION_EVENT_PAYLOADS,
+  OBSERVATION_EVENT_SCOPES,
+  type ObservationEventType,
+  PROVENANCE_EXTENSION,
+  TASK_ACCEPTED_EXTENSION,
+  TASK_CREATED_EXTENSION,
+} from './observation-events.ts'
 import { prEventPayload, prSubscriptionRole, prUnsubscribeReason } from './pr-subscription.ts'
 import { PROTOCOL_MESSAGE_MAX } from './redact.ts'
 import {
@@ -290,6 +298,8 @@ export const eventPayloads = {
         '交付任务建任务时由中枢固定的约定副本（add-delivery-tasks D2）；调用方不能提供，托管任务没有',
     }),
     wake_plan: wakePlanField,
+    // 监测与分诊（add-observations-and-triage D14）：都由中枢计算，写入者约束在账本的写入收口核对。
+    ...TASK_CREATED_EXTENSION,
   }),
   'task.policy_changed': z.strictObject({
     policy_seq: z.number().int().min(1),
@@ -333,6 +343,7 @@ export const eventPayloads = {
       .array(normalizedField)
       .meta({ description: '按固定副本字段顺序规范化的结果单字段，没填的不出现' }),
     deliverable_version: deliverableVersionSchema,
+    ...PROVENANCE_EXTENSION,
   }),
   'task.checked': z.strictObject({
     submission_id: submissionId,
@@ -348,6 +359,7 @@ export const eventPayloads = {
       .boolean()
       .meta({ description: '是否本人确认：提交人或代交对象是签收人时为真（中枢推导）' }),
     note: z.string().min(1).max(DECISION_TEXT_MAX).optional().meta({ description: '签收备注' }),
+    ...TASK_ACCEPTED_EXTENSION,
   }),
   'task.returned': z.strictObject({
     submission_id: submissionId,
@@ -423,6 +435,7 @@ export const eventPayloads = {
     .strictObject({
       result: taskResult.optional().meta({ description: '节点提交失败时的结果' }),
       message: z.string().min(1).optional().meta({ description: '人或 supervisor 放弃时的说明' }),
+      ...PROVENANCE_EXTENSION,
     })
     .refine((p) => p.result !== undefined || p.message !== undefined, {
       message: 'task.failed 至少需要 result 或 message',
@@ -468,6 +481,7 @@ export const eventPayloads = {
         'node_lost 时节点掉线之前的卡住原因，例如 awaiting_approval（仍可 approve / deny）',
     }),
     ...blockedDelegationShape,
+    ...PROVENANCE_EXTENSION,
   }),
   'task.reply_dropped': z.strictObject({
     reply_id: replyId,
@@ -699,6 +713,7 @@ export const eventPayloads = {
     deferred_until: timestamp
       .optional()
       .meta({ description: '静默时段内生成时，顺延推送到此时（3.3）' }),
+    ...PROVENANCE_EXTENSION,
   }),
   'inbox.item_updated': z
     .strictObject({
@@ -971,6 +986,8 @@ export const eventPayloads = {
    * 计算，不取自任何评论内容。重启后按 `cursor` 续读，已入账的不再送达。
    */
   'pr.event': prEventPayload,
+  // 监测与分诊的 11 种新事件（add-observations-and-triage D17）：载荷定义在 observation-events.ts。
+  ...OBSERVATION_EVENT_PAYLOADS,
 } as const
 
 export type EventType = keyof typeof eventPayloads
@@ -1071,6 +1088,7 @@ export const EVENT_SCOPES: Record<EventType, Scope> = {
   'task.input_delivered': 'task',
   'pr.wake_requested': 'workspace',
   'pr.dispatched': 'workspace',
+  ...OBSERVATION_EVENT_SCOPES,
 }
 
 const scopeShape = (scope: Scope) =>
@@ -1080,6 +1098,20 @@ const scopeShape = (scope: Scope) =>
       ? { workspace: workspaceRef, task_id: taskId.optional() }
       : { workspace: workspaceRef.optional(), task_id: taskId.optional() }
 
+/**
+ * 新事件（add-observations-and-triage D17）的信封按作用域收紧：项目作用域不带任务编号，全局不带任何标识。
+ * 旧事件的写法（项目作用域可带任务编号、全局可带两种标识）不变。
+ */
+const strictScopeShape = (scope: Scope) =>
+  scope === 'task'
+    ? { workspace: workspaceRef, task_id: taskId }
+    : scope === 'workspace'
+      ? { workspace: workspaceRef }
+      : {}
+
+const isObservationEventType = (type: EventType): type is ObservationEventType =>
+  Object.hasOwn(OBSERVATION_EVENT_SCOPES, type)
+
 const seq = z.number().int().min(1).meta({ description: '账本序号，单调递增' })
 
 function variants(withSeq: boolean) {
@@ -1088,7 +1120,9 @@ function variants(withSeq: boolean) {
       .strictObject({
         ...(withSeq ? { seq, ts: timestamp } : {}),
         type: z.literal(type),
-        ...scopeShape(EVENT_SCOPES[type]),
+        ...(isObservationEventType(type)
+          ? strictScopeShape(EVENT_SCOPES[type])
+          : scopeShape(EVENT_SCOPES[type])),
         actor,
         payload: eventPayloads[type],
       })
@@ -1176,6 +1210,10 @@ export const TASK_EVENT_RULES: Readonly<
       | 'supervisor.observed_action'
       | 'task.reply_observed'
       | 'schedule.fired'
+      | `observation.${string}`
+      | `automation.${string}`
+      | `suggestion.${string}`
+      | `report.${string}`
     >,
     TransitionRule
   >
@@ -1244,6 +1282,16 @@ export const TASK_EVENT_RULES: Readonly<
   'task.branch_reported': { from: ['running', 'verifying', 'blocked'], to: 'unchanged' },
   // 唤醒任务创建后立即写入（同一事务或紧随其后），此时任务仍在排队。
   'supervisor.wake_started': { from: ['queued'], to: 'unchanged' },
+  // 监测与分诊（add-observations-and-triage D10、D15、D22）。
+  // 观察只加在没结束的自动化任务上。
+  'task.observed': { from: ['queued', 'running', 'verifying', 'blocked'], to: 'unchanged' },
+  // 审查自动结束：去向按原因算（见 `nextStatusOf`）；review_submitted 只从 verifying 出发。
+  'task.auto_closed': { from: ['queued', 'running', 'verifying', 'blocked'], to: 'cancelled' },
+  // 取证的开始只在待验收时（账本另核）；完成在任何状态都记（晚到的完成只记自己，不改签收）。
+  'task.evidence_checked': {
+    from: ['queued', 'running', 'verifying', 'blocked', 'done', 'failed', 'cancelled'],
+    to: 'unchanged',
+  },
 }
 
 export const isTaskEventType = (type: EventType): type is keyof typeof TASK_EVENT_RULES =>
@@ -1261,6 +1309,9 @@ export const DELIVERY_ONLY_EVENT_TYPES = [
   'task.pickup_overdue',
   'task.trial_observed',
   'task.trial_finished',
+  'task.observed',
+  'task.auto_closed',
+  'task.evidence_checked',
 ] as const satisfies readonly EventType[]
 
 /**
@@ -1309,6 +1360,13 @@ export function checkTaskEvent(
     const part = (event.payload as EventPayload<'task.trial_finished'>).part
     // 诱饵只能从待领结束；主任务从任一非终态结束（不加 failed → cancelled，D13）。
     if (part === 'decoy' && current !== 'queued') return reject('诱饵只能在待领时结束')
+  }
+  if (event.type === 'task.auto_closed') {
+    const reason = (event.payload as EventPayload<'task.auto_closed'>).reason
+    // 交了就结束只从等验收出发（同批刚交的那份结果单）；被取代从任一非终态出发。
+    if (reason === 'review_submitted' && current !== 'verifying') {
+      return reject('审查交了就结束只能在等验收时')
+    }
   }
   if (event.type === 'task.blocked') {
     // 当前原因和掉线前的原因都不能是领取到期（只由 task.claim_expired 产生）。
@@ -1375,6 +1433,11 @@ export function nextStatusOf(
   if (event.type === 'task.trial_finished') {
     const p = event.payload as EventPayload<'task.trial_finished'>
     return p.part === 'main' && p.passed ? 'done' : 'cancelled'
+  }
+  if (event.type === 'task.auto_closed') {
+    return (event.payload as EventPayload<'task.auto_closed'>).reason === 'review_submitted'
+      ? 'done'
+      : 'cancelled'
   }
   return rule.to
 }

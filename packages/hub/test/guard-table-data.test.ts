@@ -1,13 +1,12 @@
 import { expect, test } from 'bun:test'
-import { boundActor, ENDPOINTS, EVENT_TYPES, PENDING_ENDPOINTS } from '@raindown/core'
+import { ENDPOINTS, PENDING_ENDPOINTS } from '@raindown/core'
 import {
   CALLER_LABELS,
   CALLERS,
   GUARD_TABLE,
-  LIVE_CALLERS,
-  PENDING_CALLERS,
   PENDING_GUARD_TABLE,
   renderGuardTable,
+  row,
 } from './guard-table.ts'
 
 /**
@@ -61,25 +60,26 @@ test('预期表 17 行、每行九格；按范围放行的新接口恰好 6 个�
   }
 })
 
-test('文档表只有已挂载的接口和能逐格比对的列：预期表的行与接入密钥一列都不出现', () => {
-  if (
-    ((EVENT_TYPES as readonly string[]).includes('observation.crossed') ||
-      !boundActor.safeParse(['key', 'tok_' + '0'.repeat(12)].join(':')).success) &&
-    PENDING_CALLERS.includes('key')
-  )
-    throw new Error(
-      '1B 已接入观察事件或保留接入密钥身份，请在 guard-harness 接入密钥并从 PENDING_CALLERS 移除 key，实际核对第九列并重新生成文档',
-    )
-  expect(PENDING_CALLERS).toEqual(['key'])
-  expect(LIVE_CALLERS).toEqual(CALLERS.filter((c) => c !== 'key'))
+test('文档表九列都在、只有已挂载的接口：预期表的行不出现', () => {
   const doc = renderGuardTable(ENDPOINTS)
   const lines = doc.split('\n')
   expect(lines).toHaveLength(2 + Object.keys(ENDPOINTS).length)
-  expect(lines[0]?.includes('接入密钥')).toBe(false)
+  expect(lines[0]).toBe(`| 接口 | ${CALLERS.map((c) => CALLER_LABELS[c]).join(' | ')} |`)
   const pendingShown = Object.keys(PENDING_ENDPOINTS).filter((n) => doc.includes(`\`${n}\``))
   expect(pendingShown).toEqual([])
   // 有人把预期表塞给生成函数：没有正式期望的行直接报错，不会悄悄生成。
   expect(() => renderGuardTable({ ...ENDPOINTS, ...PENDING_ENDPOINTS })).toThrow(
     '接口 data-put 没有写进守卫表：在 GUARD_TABLE 里加一行',
   )
+})
+
+test('漏写第九格的一行：守卫表写不出来', () => {
+  // 照旧写八格（漏了接入密钥那一格）：建行时直接报错，表里不会有缺格的行。
+  const eight = CALLERS.slice(0, 8).map(() => '200')
+  expect(() => row(...eight)).toThrow(`一行要 ${CALLERS.length} 格`)
+  // 每一行都恰好九格、键顺序与列顺序相同。
+  const short = Object.entries(GUARD_TABLE).filter(
+    ([, r]) => Object.keys(r).join(',') !== CALLERS.join(','),
+  )
+  expect(short).toEqual([])
 })

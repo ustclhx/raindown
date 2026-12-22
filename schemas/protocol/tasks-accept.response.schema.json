@@ -1784,6 +1784,10 @@
                                 "delegate": {
                                   "type": "boolean",
                                   "description": "是否代交凭据（人参与的角色才是）"
+                                },
+                                "reads_external": {
+                                  "description": "签发时这份凭据能不能读外部内容（add-observations-and-triage D11）；旧快照没有这个字段，按不能算",
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
@@ -1793,7 +1797,7 @@
                                 "delegate"
                               ],
                               "additionalProperties": false,
-                              "description": "角色凭据快照：编号、所属角色、签发时的类别、是否代交"
+                              "description": "角色凭据快照：编号、所属角色、签发时的类别、是否代交、能否读外部内容"
                             }
                           ],
                           "description": "领取或交结果用的凭据：本人 { kind: user }，或角色凭据快照"
@@ -1881,9 +1885,11 @@
                             "cancelled",
                             "expired",
                             "handed_off",
-                            "trial_finished"
+                            "trial_finished",
+                            "auto_closed",
+                            "superseded"
                           ],
-                          "description": "领取结束的原因：done 签收完成、failed 失败、cancelled 取消、expired 到期、handed_off 换手、trial_finished 试单结束"
+                          "description": "领取结束的原因：done 签收完成、failed 失败、cancelled 取消、expired 到期、handed_off 换手、trial_finished 试单结束、auto_closed 审查交了就结束、superseded 审查被新结果单取代"
                         },
                         {
                           "type": "null"
@@ -2757,6 +2763,10 @@
                     "delegate": {
                       "type": "boolean",
                       "description": "是否代交凭据（人参与的角色才是）"
+                    },
+                    "reads_external": {
+                      "description": "签发时这份凭据能不能读外部内容（add-observations-and-triage D11）；旧快照没有这个字段，按不能算",
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -2766,7 +2776,7 @@
                     "delegate"
                   ],
                   "additionalProperties": false,
-                  "description": "角色凭据快照：编号、所属角色、签发时的类别、是否代交"
+                  "description": "角色凭据快照：编号、所属角色、签发时的类别、是否代交、能否读外部内容"
                 }
               ],
               "description": "这一次交结果用的凭据"
@@ -3137,9 +3147,40 @@
                           "prompt"
                         ],
                         "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "index": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991,
+                            "description": "对应固定副本里第几条检查（从 0 开始）"
+                          },
+                          "checker": {
+                            "type": "string",
+                            "const": "hub_probe",
+                            "description": "中枢取证"
+                          },
+                          "phase": {
+                            "type": "string",
+                            "const": "review"
+                          },
+                          "outcome": {
+                            "type": "string",
+                            "const": "pending"
+                          }
+                        },
+                        "required": [
+                          "index",
+                          "checker",
+                          "phase",
+                          "outcome"
+                        ],
+                        "additionalProperties": false
                       }
                     ],
-                    "description": "一条检查的结果：pass 通过、fail 不通过、needs_human 需要人看"
+                    "description": "一条检查的结果：pass 通过、fail 不通过、needs_human 需要人看、pending 中枢取证在路上（只有 hub_probe）"
                   }
                 },
                 {
@@ -3155,9 +3196,10 @@
                 "accepted",
                 "returned",
                 "void",
-                "trial_closed"
+                "trial_closed",
+                "auto_closed"
               ],
-              "description": "结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 作废（取消或换手）、trial_closed 试单自动结束"
+              "description": "结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 作废（取消或换手）、trial_closed 试单自动结束、auto_closed 审查交了就结束（没有签收人）"
             },
             "decision": {
               "anyOf": [

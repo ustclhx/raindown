@@ -457,6 +457,7 @@ describe('角色看到的事件经过净化（D6）', () => {
       due_at: '2026-12-03T00:00:00.000Z',
     })
     l.push('task.cancelled', 'user', { reason: '不做了', node_id: 'n1' })
+    l.push('task.observed', 'hub', { task: TASK, kind: 'crossed', ref_seq: 3 })
 
     const roleCred = { id: tokId(1), role_id: 'alpha', kind: 'automated', delegate: false }
     const expected: [string, string, unknown][] = [
@@ -580,6 +581,8 @@ describe('角色看到的事件经过净化（D6）', () => {
       ],
       ['task.claim_expired', 'hub', { claim_id: claimId(2), due_at: '2026-12-03T00:00:00.000Z' }],
       ['task.cancelled', 'user', { reason: '不做了' }],
+      // 监测记到任务上：只留种类，不给序号与任务编号。
+      ['task.observed', 'hub', { kind: 'crossed' }],
     ]
     const views = l.events.map(roleEventView)
     expect(views).toEqual(
@@ -590,6 +593,16 @@ describe('角色看到的事件经过净化（D6）', () => {
     )
     expect(new Set(views.map((v) => v?.type))).toEqual(new Set(ROLE_VISIBLE_EVENT_TYPES))
     for (const v of views) expect(roleEventViewSchema.parse(v)).toEqual(v as never)
+  })
+
+  test('建单的只读标记留给角色；没有它的旧事件视图不多出这个键', () => {
+    const l = new Ledger()
+    const plain = l.created()
+    const ro = l.push('task.created', 'user', { ...plain.payload, readonly: true })
+    const keys = (v: unknown) => Object.keys((v as { payload: object }).payload).sort()
+    expect(keys(roleEventView(ro))).toEqual(['contract', 'deliverable', 'readonly'])
+    expect((roleEventView(ro)?.payload as { readonly?: boolean } | undefined)?.readonly).toBe(true)
+    expect(keys(roleEventView(plain))).toEqual(['contract', 'deliverable'])
   })
 
   test('任务说明与历史页里也没有提交键、摘要和白名单外的事件', () => {

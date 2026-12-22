@@ -77,6 +77,10 @@
                 "delegate": {
                   "type": "boolean",
                   "description": "代交凭据（人带着的 agent 代使用者交）"
+                },
+                "reads_external": {
+                  "description": "签发时这个角色能不能读外部内容（add-observations-and-triage D11）；旧记录没有这个字段，按不能算",
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -86,6 +90,37 @@
               ],
               "additionalProperties": false,
               "title": "角色凭据的角色"
+            },
+            "source": {
+              "description": "接入密钥才有：签发时的数据源快照",
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                  "description": "数据源标识，也是文件名 config/sources/<标识>.yaml"
+                },
+                "workspace": {
+                  "type": "string",
+                  "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                  "description": "workspace 标识，形如 ws/<id>"
+                },
+                "origin": {
+                  "type": "string",
+                  "enum": [
+                    "internal",
+                    "external"
+                  ],
+                  "description": "internal 内部、external 外部；登记后官方入口不能改，要换请新登记一个数据源"
+                }
+              },
+              "required": [
+                "id",
+                "workspace",
+                "origin"
+              ],
+              "additionalProperties": false,
+              "title": "接入密钥的数据源"
             }
           },
           "required": [

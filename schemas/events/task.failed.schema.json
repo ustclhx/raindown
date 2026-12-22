@@ -280,6 +280,34 @@
           "description": "人或 supervisor 放弃时的说明",
           "type": "string",
           "minLength": 1
+        },
+        "provenance": {
+          "type": "object",
+          "properties": {
+            "external": {
+              "type": "boolean",
+              "const": true,
+              "description": "这里面有外部内容"
+            },
+            "via": {
+              "minItems": 1,
+              "maxItems": 8,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion"
+              },
+              "description": "从哪来，去重，1–8 项",
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "external",
+            "via"
+          ],
+          "additionalProperties": false,
+          "title": "Provenance",
+          "description": "来源标记：只由中枢在写事件时计算，外部请求不能提供；换手、放回不洗掉，只有本人批准建议能摘"
         }
       },
       "additionalProperties": false

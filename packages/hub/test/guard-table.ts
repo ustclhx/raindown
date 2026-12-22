@@ -43,17 +43,6 @@ export const CALLER_LABELS: Readonly<Record<CallerName, string>> = {
   none: '无令牌',
 }
 
-/**
- * 还造不出真实凭据的调用方：接入密钥要等 1B 在登记表里加上这一种凭据。这一列的期望照写，
- * 但不进文档、也不在真实中枢上逐格比对，免得文档写出还不能用的身份；1B 接上后把它从这里删掉。
- */
-export const PENDING_CALLERS: readonly CallerName[] = ['key']
-
-/** 文档和真实中枢逐格比对用的列：去掉还造不出凭据的调用方。 */
-export const LIVE_CALLERS: readonly CallerName[] = CALLERS.filter(
-  (c) => !PENDING_CALLERS.includes(c),
-)
-
 /** 一格：状态码，有机器码时加一个空格和机器码（取法见 `guard-harness.ts` 的 `cellOf`）。 */
 export type Cell = string
 export type GuardRow = Readonly<Record<CallerName, Cell>>
@@ -62,16 +51,6 @@ export const row = (...cells: Cell[]): GuardRow => {
   if (cells.length !== CALLERS.length) throw new Error(`一行要 ${CALLERS.length} 格`)
   return Object.fromEntries(CALLERS.map((c, i) => [c, cells[i] as Cell])) as GuardRow
 }
-
-/** 只含能逐格比对的列的一行（真实中枢上按 `LIVE_CALLERS` 的顺序取到的格）。 */
-export type LiveRow = Readonly<Partial<Record<CallerName, Cell>>>
-export const liveRow = (...cells: Cell[]): LiveRow => {
-  if (cells.length !== LIVE_CALLERS.length) throw new Error(`一行要 ${LIVE_CALLERS.length} 格`)
-  return Object.fromEntries(LIVE_CALLERS.map((c, i) => [c, cells[i] as Cell]))
-}
-/** 期望里能逐格比对的那几列。 */
-export const liveView = (r: GuardRow): LiveRow =>
-  Object.fromEntries(LIVE_CALLERS.map((c) => [c, r[c]]))
 
 // 列：本人、降级、绑定、节点、唤醒、派工、角色、接入密钥、无令牌。
 const F = '403 forbidden'
@@ -243,8 +222,8 @@ export function pendingTableProblems(
 export const pendingMountedProblem = (name: string, def: Pick<EndpointDef, 'method' | 'path'>) =>
   `预期表里的接口 ${name}（${def.method} ${def.path}）已经挂载：${PENDING_MOVE_HINT}`
 
-/** 文档表的列头（只含能逐格比对的列）。 */
-export const GUARD_TABLE_HEADER = `| 接口 | ${LIVE_CALLERS.map((c) => CALLER_LABELS[c]).join(' | ')} |`
+/** 文档表的列头。 */
+export const GUARD_TABLE_HEADER = `| 接口 | ${CALLERS.map((c) => CALLER_LABELS[c]).join(' | ')} |`
 
 /** 文档表的一行：接口名与路由，再接各列。 */
 export const guardTableLine = (
@@ -252,14 +231,14 @@ export const guardTableLine = (
   def: Pick<EndpointDef, 'method' | 'path'>,
   r: GuardRow,
 ) =>
-  `| \`${name}\`<br>\`${def.method} ${def.path}\` | ${LIVE_CALLERS.map((c) => `\`${r[c]}\``).join(' | ')} |`
+  `| \`${name}\`<br>\`${def.method} ${def.path}\` | ${CALLERS.map((c) => `\`${r[c]}\``).join(' | ')} |`
 
 /** 按 `endpoints` 的顺序生成文档里的整张表（列头、分隔行、每个接口一行）。没有期望的接口直接报错。 */
 export function renderGuardTable(
   endpoints: Readonly<Record<string, Pick<EndpointDef, 'method' | 'path'>>>,
   table: Readonly<Record<string, GuardRow>> = GUARD_TABLE,
 ): string {
-  const lines = [GUARD_TABLE_HEADER, `|${'---|'.repeat(LIVE_CALLERS.length + 1)}`]
+  const lines = [GUARD_TABLE_HEADER, `|${'---|'.repeat(CALLERS.length + 1)}`]
   for (const [name, def] of Object.entries(endpoints)) {
     const r = table[name]
     if (!r) throw new Error(`接口 ${name} 没有写进守卫表：在 GUARD_TABLE 里加一行`)

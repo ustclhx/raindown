@@ -91,6 +91,10 @@
                 "delegate": {
                   "type": "boolean",
                   "description": "是否代交凭据（人参与的角色才是）"
+                },
+                "reads_external": {
+                  "description": "签发时这份凭据能不能读外部内容（add-observations-and-triage D11）；旧快照没有这个字段，按不能算",
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -100,7 +104,7 @@
                 "delegate"
               ],
               "additionalProperties": false,
-              "description": "角色凭据快照：编号、所属角色、签发时的类别、是否代交"
+              "description": "角色凭据快照：编号、所属角色、签发时的类别、是否代交、能否读外部内容"
             }
           ],
           "description": "这一次交结果用的凭据（D12）"
@@ -255,6 +259,34 @@
           "type": "string",
           "pattern": "^[0-9a-f]{16}$",
           "description": "约定版本：补齐缺省值后内容的 SHA-256 前 16 位"
+        },
+        "provenance": {
+          "type": "object",
+          "properties": {
+            "external": {
+              "type": "boolean",
+              "const": true,
+              "description": "这里面有外部内容"
+            },
+            "via": {
+              "minItems": 1,
+              "maxItems": 8,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion"
+              },
+              "description": "从哪来，去重，1–8 项",
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "external",
+            "via"
+          ],
+          "additionalProperties": false,
+          "title": "Provenance",
+          "description": "来源标记：只由中枢在写事件时计算，外部请求不能提供；换手、放回不洗掉，只有本人批准建议能摘"
         }
       },
       "required": [

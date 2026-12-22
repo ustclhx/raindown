@@ -2356,6 +2356,149 @@
               "additionalProperties": false,
               "title": "Wake plan",
               "description": "中枢在入队时计算的叫醒计划；调用方不能提供，旧事件没有这个字段"
+            },
+            "readonly": {
+              "description": "只读任务：只能诊断和交结果单",
+              "type": "boolean",
+              "const": true
+            },
+            "automation": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                  "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                },
+                "rule": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                  "description": "规则标识，角色内唯一"
+                },
+                "open": {
+                  "type": "string",
+                  "enum": [
+                    "triage",
+                    "review",
+                    "task"
+                  ]
+                },
+                "group": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                },
+                "cond": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{16}$"
+                }
+              },
+              "required": [
+                "role",
+                "rule",
+                "open",
+                "group",
+                "cond"
+              ],
+              "additionalProperties": false
+            },
+            "review_of": {
+              "type": "object",
+              "properties": {
+                "task": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                  "description": "任务 id，由中枢在创建时分配"
+                },
+                "submission_id": {
+                  "type": "string",
+                  "pattern": "^s-[0-9a-f]{16}$",
+                  "description": "结果单的提交编号，由中枢在交结果时生成"
+                }
+              },
+              "required": [
+                "task",
+                "submission_id"
+              ],
+              "additionalProperties": false
+            },
+            "provenance": {
+              "type": "object",
+              "properties": {
+                "external": {
+                  "type": "boolean",
+                  "const": true,
+                  "description": "这里面有外部内容"
+                },
+                "via": {
+                  "minItems": 1,
+                  "maxItems": 8,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion"
+                  },
+                  "description": "从哪来，去重，1–8 项",
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "external",
+                "via"
+              ],
+              "additionalProperties": false,
+              "title": "Provenance",
+              "description": "来源标记：只由中枢在写事件时计算，外部请求不能提供；换手、放回不洗掉，只有本人批准建议能摘"
+            },
+            "suggestion": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^sg-[0-9a-f]{12}$",
+                  "description": "建议编号，由中枢在提建议时生成"
+                },
+                "fingerprint": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "id",
+                "fingerprint"
+              ],
+              "additionalProperties": false
+            },
+            "probe_snapshot": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                  "description": "数据源标识，也是文件名 config/sources/<标识>.yaml"
+                },
+                "workspace": {
+                  "type": "string",
+                  "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                  "description": "workspace 标识，形如 ws/<id>"
+                },
+                "origin": {
+                  "type": "string",
+                  "const": "internal"
+                },
+                "criteria": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$",
+                  "description": "探测判据（地址、期望状态与文字）规范 JSON 的 SHA-256"
+                }
+              },
+              "required": [
+                "id",
+                "workspace",
+                "origin",
+                "criteria"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -2694,6 +2837,10 @@
                     "delegate": {
                       "type": "boolean",
                       "description": "是否代交凭据（人参与的角色才是）"
+                    },
+                    "reads_external": {
+                      "description": "签发时这份凭据能不能读外部内容（add-observations-and-triage D11）；旧快照没有这个字段，按不能算",
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -2703,7 +2850,7 @@
                     "delegate"
                   ],
                   "additionalProperties": false,
-                  "description": "角色凭据快照：编号、所属角色、签发时的类别、是否代交"
+                  "description": "角色凭据快照：编号、所属角色、签发时的类别、是否代交、能否读外部内容"
                 }
               ],
               "description": "领取用的凭据：本人凭据或角色凭据快照（不能为空，D9）"
@@ -2835,6 +2982,10 @@
                     "delegate": {
                       "type": "boolean",
                       "description": "是否代交凭据（人参与的角色才是）"
+                    },
+                    "reads_external": {
+                      "description": "签发时这份凭据能不能读外部内容（add-observations-and-triage D11）；旧快照没有这个字段，按不能算",
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -2844,7 +2995,7 @@
                     "delegate"
                   ],
                   "additionalProperties": false,
-                  "description": "角色凭据快照：编号、所属角色、签发时的类别、是否代交"
+                  "description": "角色凭据快照：编号、所属角色、签发时的类别、是否代交、能否读外部内容"
                 }
               ],
               "description": "这一次交结果用的凭据（D12）"
@@ -2999,6 +3150,34 @@
               "type": "string",
               "pattern": "^[0-9a-f]{16}$",
               "description": "约定版本：补齐缺省值后内容的 SHA-256 前 16 位"
+            },
+            "provenance": {
+              "type": "object",
+              "properties": {
+                "external": {
+                  "type": "boolean",
+                  "const": true,
+                  "description": "这里面有外部内容"
+                },
+                "via": {
+                  "minItems": 1,
+                  "maxItems": 8,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion"
+                  },
+                  "description": "从哪来，去重，1–8 项",
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "external",
+                "via"
+              ],
+              "additionalProperties": false,
+              "title": "Provenance",
+              "description": "来源标记：只由中枢在写事件时计算，外部请求不能提供；换手、放回不洗掉，只有本人批准建议能摘"
             }
           },
           "required": [
@@ -3283,9 +3462,40 @@
                       "prompt"
                     ],
                     "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "index": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991,
+                        "description": "对应固定副本里第几条检查（从 0 开始）"
+                      },
+                      "checker": {
+                        "type": "string",
+                        "const": "hub_probe",
+                        "description": "中枢取证"
+                      },
+                      "phase": {
+                        "type": "string",
+                        "const": "review"
+                      },
+                      "outcome": {
+                        "type": "string",
+                        "const": "pending"
+                      }
+                    },
+                    "required": [
+                      "index",
+                      "checker",
+                      "phase",
+                      "outcome"
+                    ],
+                    "additionalProperties": false
                   }
                 ],
-                "description": "一条检查的结果：pass 通过、fail 不通过、needs_human 需要人看"
+                "description": "一条检查的结果：pass 通过、fail 不通过、needs_human 需要人看、pending 中枢取证在路上（只有 hub_probe）"
               },
               "description": "全部检查的结果，与固定副本的检查逐条对应"
             }
@@ -3360,6 +3570,29 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 2000
+            },
+            "evidence_ack": {
+              "type": "object",
+              "properties": {
+                "attempt": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "outcome": {
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "fail",
+                    "unknown"
+                  ]
+                }
+              },
+              "required": [
+                "attempt",
+                "outcome"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -4575,6 +4808,34 @@
               "description": "人或 supervisor 放弃时的说明",
               "type": "string",
               "minLength": 1
+            },
+            "provenance": {
+              "type": "object",
+              "properties": {
+                "external": {
+                  "type": "boolean",
+                  "const": true,
+                  "description": "这里面有外部内容"
+                },
+                "via": {
+                  "minItems": 1,
+                  "maxItems": 8,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion"
+                  },
+                  "description": "从哪来，去重，1–8 项",
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "external",
+                "via"
+              ],
+              "additionalProperties": false,
+              "title": "Provenance",
+              "description": "来源标记：只由中枢在写事件时计算，外部请求不能提供；换手、放回不洗掉，只有本人批准建议能摘"
             }
           },
           "additionalProperties": false
@@ -5130,6 +5391,34 @@
               "minLength": 1,
               "maxLength": 2000,
               "description": "相对任务基点的 git diff --stat 与未提交改动（最多 2000 字符，超出截断并以 … 结尾）"
+            },
+            "provenance": {
+              "type": "object",
+              "properties": {
+                "external": {
+                  "type": "boolean",
+                  "const": true,
+                  "description": "这里面有外部内容"
+                },
+                "via": {
+                  "minItems": 1,
+                  "maxItems": 8,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion"
+                  },
+                  "description": "从哪来，去重，1–8 项",
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "external",
+                "via"
+              ],
+              "additionalProperties": false,
+              "title": "Provenance",
+              "description": "来源标记：只由中枢在写事件时计算，外部请求不能提供；换手、放回不洗掉，只有本人批准建议能摘"
             }
           },
           "required": [
@@ -7838,7 +8127,9 @@
                 "decision",
                 "pr_comment",
                 "isolation",
-                "pick"
+                "pick",
+                "suggestion",
+                "automation"
               ],
               "description": "条目来源"
             },
@@ -7902,6 +8193,34 @@
               "type": "string",
               "format": "date-time",
               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+            },
+            "provenance": {
+              "type": "object",
+              "properties": {
+                "external": {
+                  "type": "boolean",
+                  "const": true,
+                  "description": "这里面有外部内容"
+                },
+                "via": {
+                  "minItems": 1,
+                  "maxItems": 8,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion"
+                  },
+                  "description": "从哪来，去重，1–8 项",
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "external",
+                "via"
+              ],
+              "additionalProperties": false,
+              "title": "Provenance",
+              "description": "来源标记：只由中枢在写事件时计算，外部请求不能提供；换手、放回不洗掉，只有本人批准建议能摘"
             }
           },
           "required": [
@@ -8090,7 +8409,10 @@
                 "expired",
                 "dismissed",
                 "acted",
-                "digested"
+                "digested",
+                "approved",
+                "rejected",
+                "day_over"
               ],
               "description": "条目关闭原因"
             },
@@ -11423,6 +11745,2317 @@
       ],
       "additionalProperties": false,
       "title": "pr.event"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "账本序号，单调递增"
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+        },
+        "type": {
+          "type": "string",
+          "const": "observation.crossed"
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+          "description": "workspace 标识，形如 ws/<id>"
+        },
+        "actor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                  "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                },
+                "rule": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                  "description": "规则标识，角色内唯一"
+                },
+                "cond": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{16}$"
+                },
+                "subject_key": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{12}$"
+                }
+              },
+              "required": [
+                "role",
+                "rule",
+                "cond",
+                "subject_key"
+              ],
+              "additionalProperties": false
+            },
+            "source": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,31}$",
+              "description": "数据源标识，也是文件名 config/sources/<标识>.yaml"
+            },
+            "workspace": {
+              "type": "string",
+              "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+              "description": "workspace 标识，形如 ws/<id>"
+            },
+            "outcome": {
+              "type": "string",
+              "enum": [
+                "opened",
+                "attached"
+              ],
+              "description": "opened 同批新开了任务；attached 加到同一分组里没结束的任务上"
+            },
+            "task": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+              "description": "任务 id，由中枢在创建时分配"
+            },
+            "n": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "samples": {
+              "type": "object",
+              "properties": {
+                "lib": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{16}$",
+                  "description": "采样库标识：每次新建采样文件时随机生成；换库后旧引用一律不可用"
+                },
+                "rows": {
+                  "minItems": 1,
+                  "maxItems": 10,
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991,
+                    "description": "采样在本库里的行号，不复用"
+                  }
+                },
+                "total": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                }
+              },
+              "required": [
+                "lib",
+                "rows",
+                "total"
+              ],
+              "additionalProperties": false
+            },
+            "bound": {
+              "type": "object",
+              "properties": {
+                "received_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                  "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                },
+                "lib": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{16}$",
+                  "description": "采样库标识：每次新建采样文件时随机生成；换库后旧引用一律不可用"
+                },
+                "row": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991,
+                  "description": "采样在本库里的行号，不复用"
+                }
+              },
+              "required": [
+                "received_at",
+                "lib",
+                "row"
+              ],
+              "additionalProperties": false
+            },
+            "observed_at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+            },
+            "day": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "参与当日计数的本地日期"
+            }
+          },
+          "required": [
+            "key",
+            "source",
+            "workspace",
+            "outcome",
+            "task",
+            "n",
+            "samples",
+            "bound",
+            "observed_at",
+            "day"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "type",
+        "workspace",
+        "actor",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "title": "observation.crossed"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "账本序号，单调递增"
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+        },
+        "type": {
+          "type": "string",
+          "const": "observation.recovered"
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+          "description": "workspace 标识，形如 ws/<id>"
+        },
+        "actor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                  "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                },
+                "rule": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                  "description": "规则标识，角色内唯一"
+                },
+                "cond": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{16}$"
+                },
+                "subject_key": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{12}$"
+                }
+              },
+              "required": [
+                "role",
+                "rule",
+                "cond",
+                "subject_key"
+              ],
+              "additionalProperties": false
+            },
+            "crossed_seq": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "对应那次越线事件的序号"
+            },
+            "samples": {
+              "type": "object",
+              "properties": {
+                "lib": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{16}$",
+                  "description": "采样库标识：每次新建采样文件时随机生成；换库后旧引用一律不可用"
+                },
+                "rows": {
+                  "minItems": 1,
+                  "maxItems": 10,
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991,
+                    "description": "采样在本库里的行号，不复用"
+                  }
+                },
+                "total": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                }
+              },
+              "required": [
+                "lib",
+                "rows",
+                "total"
+              ],
+              "additionalProperties": false
+            },
+            "bound": {
+              "type": "object",
+              "properties": {
+                "received_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                  "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                },
+                "lib": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{16}$",
+                  "description": "采样库标识：每次新建采样文件时随机生成；换库后旧引用一律不可用"
+                },
+                "row": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991,
+                  "description": "采样在本库里的行号，不复用"
+                }
+              },
+              "required": [
+                "received_at",
+                "lib",
+                "row"
+              ],
+              "additionalProperties": false
+            },
+            "observed_at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+            },
+            "day": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "参与当日计数的本地日期"
+            },
+            "task": {
+              "description": "同一分组里还没结束的任务；有它时同批后跟 task.observed",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            }
+          },
+          "required": [
+            "key",
+            "crossed_seq",
+            "samples",
+            "bound",
+            "observed_at",
+            "day"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "type",
+        "workspace",
+        "actor",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "title": "observation.recovered"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "账本序号，单调递增"
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+        },
+        "type": {
+          "type": "string",
+          "const": "task.observed"
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+          "description": "workspace 标识，形如 ws/<id>"
+        },
+        "task_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+          "description": "任务 id，由中枢在创建时分配"
+        },
+        "actor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "task": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+              "description": "任务 id，由中枢在创建时分配"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "crossed",
+                "recovered"
+              ]
+            },
+            "ref_seq": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "同批的越线或恢复事件的序号"
+            }
+          },
+          "required": [
+            "task",
+            "kind",
+            "ref_seq"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "type",
+        "workspace",
+        "task_id",
+        "actor",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "title": "task.observed"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "账本序号，单调递增"
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+        },
+        "type": {
+          "type": "string",
+          "const": "automation.fired"
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+          "description": "workspace 标识，形如 ws/<id>"
+        },
+        "actor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+        },
+        "payload": {
+          "oneOf": [
+            {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                      "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                      "description": "规则标识，角色内唯一"
+                    },
+                    "day": {
+                      "type": "string",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                      "description": "参与当日计数的本地日期"
+                    },
+                    "trigger": {
+                      "type": "string",
+                      "const": "data"
+                    },
+                    "target": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                          "description": "数据源标识，也是文件名 config/sources/<标识>.yaml"
+                        }
+                      },
+                      "required": [
+                        "source"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "enum": [
+                        "limit_reached",
+                        "observation_limit"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "rule",
+                    "day",
+                    "trigger",
+                    "target",
+                    "outcome"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                      "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                      "description": "规则标识，角色内唯一"
+                    },
+                    "day": {
+                      "type": "string",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                      "description": "参与当日计数的本地日期"
+                    },
+                    "trigger": {
+                      "type": "string",
+                      "const": "data"
+                    },
+                    "target": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                          "description": "数据源标识，也是文件名 config/sources/<标识>.yaml"
+                        }
+                      },
+                      "required": [
+                        "source"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "const": "misconfigured"
+                    },
+                    "detail_code": {
+                      "type": "string",
+                      "enum": [
+                        "role_invalid",
+                        "act_capability",
+                        "external_reader_required",
+                        "source_missing",
+                        "source_not_in_scope",
+                        "source_invalid",
+                        "workspace_not_allowed",
+                        "deliverable_missing",
+                        "deliverable_has_hub_probe",
+                        "impossible_condition",
+                        "reads_external_mismatch"
+                      ],
+                      "description": "规则配错的固定原因码"
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "rule",
+                    "day",
+                    "trigger",
+                    "target",
+                    "outcome"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                      "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                      "description": "规则标识，角色内唯一"
+                    },
+                    "day": {
+                      "type": "string",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                      "description": "参与当日计数的本地日期"
+                    },
+                    "trigger": {
+                      "type": "string",
+                      "const": "delivered"
+                    },
+                    "target": {
+                      "type": "object",
+                      "properties": {
+                        "task": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                          "description": "任务 id，由中枢在创建时分配"
+                        },
+                        "submission_id": {
+                          "type": "string",
+                          "pattern": "^s-[0-9a-f]{16}$",
+                          "description": "结果单的提交编号，由中枢在交结果时生成"
+                        }
+                      },
+                      "required": [
+                        "task",
+                        "submission_id"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "const": "opened"
+                    },
+                    "task": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                      "description": "任务 id，由中枢在创建时分配"
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "rule",
+                    "day",
+                    "trigger",
+                    "target",
+                    "outcome",
+                    "task"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                      "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                      "description": "规则标识，角色内唯一"
+                    },
+                    "day": {
+                      "type": "string",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                      "description": "参与当日计数的本地日期"
+                    },
+                    "trigger": {
+                      "type": "string",
+                      "const": "delivered"
+                    },
+                    "target": {
+                      "type": "object",
+                      "properties": {
+                        "task": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                          "description": "任务 id，由中枢在创建时分配"
+                        },
+                        "submission_id": {
+                          "type": "string",
+                          "pattern": "^s-[0-9a-f]{16}$",
+                          "description": "结果单的提交编号，由中枢在交结果时生成"
+                        }
+                      },
+                      "required": [
+                        "task",
+                        "submission_id"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "const": "skipped_limit"
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "rule",
+                    "day",
+                    "trigger",
+                    "target",
+                    "outcome"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                      "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                      "description": "规则标识，角色内唯一"
+                    },
+                    "day": {
+                      "type": "string",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                      "description": "参与当日计数的本地日期"
+                    },
+                    "trigger": {
+                      "type": "string",
+                      "const": "delivered"
+                    },
+                    "target": {
+                      "type": "object",
+                      "properties": {
+                        "task": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                          "description": "任务 id，由中枢在创建时分配"
+                        },
+                        "submission_id": {
+                          "type": "string",
+                          "pattern": "^s-[0-9a-f]{16}$",
+                          "description": "结果单的提交编号，由中枢在交结果时生成"
+                        }
+                      },
+                      "required": [
+                        "task",
+                        "submission_id"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "const": "misconfigured"
+                    },
+                    "detail_code": {
+                      "type": "string",
+                      "enum": [
+                        "role_invalid",
+                        "act_capability",
+                        "external_reader_required",
+                        "source_missing",
+                        "source_not_in_scope",
+                        "source_invalid",
+                        "workspace_not_allowed",
+                        "deliverable_missing",
+                        "deliverable_has_hub_probe",
+                        "impossible_condition",
+                        "reads_external_mismatch"
+                      ],
+                      "description": "规则配错的固定原因码"
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "rule",
+                    "day",
+                    "trigger",
+                    "target",
+                    "outcome"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                      "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                      "description": "规则标识，角色内唯一"
+                    },
+                    "day": {
+                      "type": "string",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                      "description": "参与当日计数的本地日期"
+                    },
+                    "trigger": {
+                      "type": "string",
+                      "const": "schedule"
+                    },
+                    "target": {
+                      "type": "object",
+                      "properties": {
+                        "workspace": {
+                          "type": "string",
+                          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                          "description": "workspace 标识，形如 ws/<id>"
+                        }
+                      },
+                      "required": [
+                        "workspace"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "planned_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                      "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "const": "opened"
+                    },
+                    "task": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                      "description": "任务 id，由中枢在创建时分配"
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "rule",
+                    "day",
+                    "trigger",
+                    "target",
+                    "planned_at",
+                    "outcome",
+                    "task"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                      "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                      "description": "规则标识，角色内唯一"
+                    },
+                    "day": {
+                      "type": "string",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                      "description": "参与当日计数的本地日期"
+                    },
+                    "trigger": {
+                      "type": "string",
+                      "const": "schedule"
+                    },
+                    "target": {
+                      "type": "object",
+                      "properties": {
+                        "workspace": {
+                          "type": "string",
+                          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                          "description": "workspace 标识，形如 ws/<id>"
+                        }
+                      },
+                      "required": [
+                        "workspace"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "planned_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                      "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "const": "limit_reached"
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "rule",
+                    "day",
+                    "trigger",
+                    "target",
+                    "planned_at",
+                    "outcome"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                      "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                      "description": "规则标识，角色内唯一"
+                    },
+                    "day": {
+                      "type": "string",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                      "description": "参与当日计数的本地日期"
+                    },
+                    "trigger": {
+                      "type": "string",
+                      "const": "schedule"
+                    },
+                    "target": {
+                      "type": "object",
+                      "properties": {
+                        "workspace": {
+                          "type": "string",
+                          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                          "description": "workspace 标识，形如 ws/<id>"
+                        }
+                      },
+                      "required": [
+                        "workspace"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "planned_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                      "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "const": "misconfigured"
+                    },
+                    "detail_code": {
+                      "type": "string",
+                      "enum": [
+                        "role_invalid",
+                        "act_capability",
+                        "external_reader_required",
+                        "source_missing",
+                        "source_not_in_scope",
+                        "source_invalid",
+                        "workspace_not_allowed",
+                        "deliverable_missing",
+                        "deliverable_has_hub_probe",
+                        "impossible_condition",
+                        "reads_external_mismatch"
+                      ],
+                      "description": "规则配错的固定原因码"
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "rule",
+                    "day",
+                    "trigger",
+                    "target",
+                    "planned_at",
+                    "outcome"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "type",
+        "workspace",
+        "actor",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "title": "automation.fired"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "账本序号，单调递增"
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+        },
+        "type": {
+          "type": "string",
+          "const": "suggestion.created"
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+          "description": "workspace 标识，形如 ws/<id>"
+        },
+        "actor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+        },
+        "payload": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^sg-[0-9a-f]{12}$",
+                  "description": "建议编号，由中枢在提建议时生成"
+                },
+                "workspace": {
+                  "type": "string",
+                  "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                  "description": "workspace 标识，形如 ws/<id>"
+                },
+                "by": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                  "description": "提建议的角色；等于写入者 role:<标识> 的标识"
+                },
+                "why": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000,
+                  "description": "理由"
+                },
+                "touches": {
+                  "minItems": 1,
+                  "maxItems": 5,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "code",
+                      "config",
+                      "spec",
+                      "skill",
+                      "other"
+                    ]
+                  },
+                  "description": "涉及什么：code、config、spec、skill、other 中 1–5 项",
+                  "uniqueItems": true
+                },
+                "target": {
+                  "description": "涉及哪里（文字）",
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "from_task": {
+                  "description": "出自哪张任务；同项目、不是试单、提议者当时看得见",
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                },
+                "replaces": {
+                  "description": "取代自己之前一条还没处理的建议",
+                  "type": "string",
+                  "pattern": "^sg-[0-9a-f]{12}$"
+                },
+                "provenance": {
+                  "type": "object",
+                  "properties": {
+                    "external": {
+                      "type": "boolean",
+                      "const": true,
+                      "description": "这里面有外部内容"
+                    },
+                    "via": {
+                      "minItems": 1,
+                      "maxItems": 8,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion"
+                      },
+                      "description": "从哪来，去重，1–8 项",
+                      "uniqueItems": true
+                    }
+                  },
+                  "required": [
+                    "external",
+                    "via"
+                  ],
+                  "additionalProperties": false,
+                  "title": "Provenance",
+                  "description": "来源标记：只由中枢在写事件时计算，外部请求不能提供；换手、放回不洗掉，只有本人批准建议能摘"
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$",
+                  "description": "按入账的最终内容算的摘要（suggestionDigest）"
+                },
+                "kind": {
+                  "type": "string",
+                  "const": "task"
+                },
+                "task": {
+                  "type": "object",
+                  "properties": {
+                    "goal": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4000,
+                      "description": "要做成什么"
+                    },
+                    "deliverable": {
+                      "description": "交付约定名；缺省按建任务的规则",
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,47}$"
+                    },
+                    "assignee": {
+                      "description": "建议的执行人；不写表示不指派",
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,23}$"
+                    }
+                  },
+                  "required": [
+                    "goal"
+                  ],
+                  "additionalProperties": false,
+                  "description": "要做的一件事"
+                }
+              },
+              "required": [
+                "id",
+                "workspace",
+                "by",
+                "why",
+                "touches",
+                "digest",
+                "kind",
+                "task"
+              ],
+              "additionalProperties": false
+            }
+          ],
+          "description": "一条建议：公共外层加按 kind 区分的内容"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "type",
+        "workspace",
+        "actor",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "title": "suggestion.created"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "账本序号，单调递增"
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+        },
+        "type": {
+          "type": "string",
+          "const": "suggestion.approved"
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+          "description": "workspace 标识，形如 ws/<id>"
+        },
+        "actor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^sg-[0-9a-f]{12}$",
+              "description": "建议编号，由中枢在提建议时生成"
+            },
+            "fingerprint": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "本人批准时看到的那一组合的指纹"
+            },
+            "effect": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "task"
+                    },
+                    "task": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                      "description": "批准时同批建出的任务"
+                    },
+                    "readonly": {
+                      "type": "boolean",
+                      "description": "建出的任务是否只读"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "task",
+                    "readonly"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "批准的效果：按 kind 区分"
+            },
+            "provenance_cleared": {
+              "description": "建议带来源标记、批准摘掉了它时为真（人审摘标记）",
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "required": [
+            "id",
+            "fingerprint",
+            "effect"
+          ],
+          "additionalProperties": false,
+          "description": "本人批准一条建议"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "type",
+        "workspace",
+        "actor",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "title": "suggestion.approved"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "账本序号，单调递增"
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+        },
+        "type": {
+          "type": "string",
+          "const": "suggestion.rejected"
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+          "description": "workspace 标识，形如 ws/<id>"
+        },
+        "actor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^sg-[0-9a-f]{12}$",
+              "description": "建议编号，由中枢在提建议时生成"
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false,
+          "description": "本人驳回一条建议"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "type",
+        "workspace",
+        "actor",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "title": "suggestion.rejected"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "账本序号，单调递增"
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+        },
+        "type": {
+          "type": "string",
+          "const": "suggestion.superseded"
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+          "description": "workspace 标识，形如 ws/<id>"
+        },
+        "actor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^sg-[0-9a-f]{12}$",
+              "description": "建议编号，由中枢在提建议时生成"
+            },
+            "by": {
+              "type": "string",
+              "pattern": "^sg-[0-9a-f]{12}$",
+              "description": "取代它的新建议"
+            }
+          },
+          "required": [
+            "id",
+            "by"
+          ],
+          "additionalProperties": false,
+          "description": "提议的角色用新建议取代了旧的"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "type",
+        "workspace",
+        "actor",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "title": "suggestion.superseded"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "账本序号，单调递增"
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+        },
+        "type": {
+          "type": "string",
+          "const": "report.daily"
+        },
+        "actor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "date": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "日期，格式 YYYY-MM-DD"
+            },
+            "planned_at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+            },
+            "sources": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                        "description": "数据源标识，也是文件名 config/sources/<标识>.yaml"
+                      },
+                      "workspace": {
+                        "type": "string",
+                        "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                        "description": "workspace 标识，形如 ws/<id>"
+                      },
+                      "gaps": {
+                        "maxItems": 5,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "from": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                            },
+                            "to": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                            }
+                          },
+                          "required": [
+                            "from",
+                            "to"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "expected": {
+                        "description": "应有次数；只在能证明的范围内写",
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "unknown_reasons": {
+                        "maxItems": 2,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "secret_missing",
+                                "local_network"
+                              ]
+                            },
+                            "count": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "count"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "description": "没测成采样自带的本机原因"
+                      },
+                      "insufficient": {
+                        "type": "boolean",
+                        "description": "资料不足：没有样本、库建于当天之后或晚补超过保留期"
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "probe"
+                      },
+                      "planned": {
+                        "type": "object",
+                        "properties": {
+                          "ok": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "fail": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "unknown": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "ok",
+                          "fail",
+                          "unknown"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "manual": {
+                        "type": "object",
+                        "properties": {
+                          "ok": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "fail": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "unknown": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "ok",
+                          "fail",
+                          "unknown"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "workspace",
+                      "gaps",
+                      "unknown_reasons",
+                      "insufficient",
+                      "kind",
+                      "planned",
+                      "manual"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                        "description": "数据源标识，也是文件名 config/sources/<标识>.yaml"
+                      },
+                      "workspace": {
+                        "type": "string",
+                        "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                        "description": "workspace 标识，形如 ws/<id>"
+                      },
+                      "gaps": {
+                        "maxItems": 5,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "from": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                            },
+                            "to": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                            }
+                          },
+                          "required": [
+                            "from",
+                            "to"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "expected": {
+                        "description": "应有次数；只在能证明的范围内写",
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "unknown_reasons": {
+                        "maxItems": 2,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "secret_missing",
+                                "local_network"
+                              ]
+                            },
+                            "count": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "count"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "description": "没测成采样自带的本机原因"
+                      },
+                      "insufficient": {
+                        "type": "boolean",
+                        "description": "资料不足：没有样本、库建于当天之后或晚补超过保留期"
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "push"
+                      },
+                      "pushed": {
+                        "type": "object",
+                        "properties": {
+                          "ok": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "fail": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "unknown": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "ok",
+                          "fail",
+                          "unknown"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "workspace",
+                      "gaps",
+                      "unknown_reasons",
+                      "insufficient",
+                      "kind",
+                      "pushed"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "automation": {
+              "type": "object",
+              "properties": {
+                "opened": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "role": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                        "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                      },
+                      "rule": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                        "description": "规则标识，角色内唯一"
+                      },
+                      "task": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                        "description": "任务 id，由中枢在创建时分配"
+                      },
+                      "subject_key": {
+                        "description": "数据规则开单时的对象摘要，日报只展示前六位",
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{12}$"
+                      }
+                    },
+                    "required": [
+                      "role",
+                      "rule",
+                      "task"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "observations": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "加到已有任务上的观察条数"
+                },
+                "limit_reached": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "role": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                        "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                      },
+                      "rule": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                        "description": "规则标识，角色内唯一"
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "role",
+                      "rule",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "misconfigured": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "role": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                        "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                      },
+                      "rule": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                        "description": "规则标识，角色内唯一"
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "role",
+                      "rule",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "observation_limit": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "role": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                        "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                      },
+                      "rule": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                        "description": "规则标识，角色内唯一"
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "role",
+                      "rule",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "opened",
+                "observations",
+                "limit_reached",
+                "misconfigured",
+                "observation_limit"
+              ],
+              "additionalProperties": false
+            },
+            "tasks": {
+              "type": "object",
+              "properties": {
+                "created": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "done": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "failed": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                    "description": "任务 id，由中枢在创建时分配"
+                  },
+                  "description": "昨天失败的任务（不含试单）"
+                }
+              },
+              "required": [
+                "created",
+                "done",
+                "failed"
+              ],
+              "additionalProperties": false
+            },
+            "waiting": {
+              "type": "object",
+              "properties": {
+                "verifying": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "等验收"
+                },
+                "questions": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "等回答"
+                },
+                "suggestions": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "待批建议"
+                },
+                "unclaimed": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "没人来领"
+                }
+              },
+              "required": [
+                "verifying",
+                "questions",
+                "suggestions",
+                "unclaimed"
+              ],
+              "additionalProperties": false
+            },
+            "other": {
+              "type": "object",
+              "properties": {
+                "policy": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "retries": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "quiet_blocked": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "quiet_pickups": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "decision_reviews": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "supervisor_replies": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "supervisor_cost_usd": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "decide_items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "stale_knowledge": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "patrol_reports": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "policy",
+                "retries",
+                "quiet_blocked",
+                "quiet_pickups",
+                "decision_reviews",
+                "supervisor_replies",
+                "decide_items",
+                "stale_knowledge",
+                "patrol_reports"
+              ],
+              "additionalProperties": false
+            },
+            "attention": {
+              "type": "boolean"
+            },
+            "attention_reasons": {
+              "maxItems": 8,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "gap",
+                  "consecutive_unknown",
+                  "limit_reached",
+                  "misconfigured",
+                  "observation_limit",
+                  "task_failed",
+                  "insufficient",
+                  "digest_items"
+                ]
+              }
+            },
+            "insufficient": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "date",
+            "planned_at",
+            "sources",
+            "automation",
+            "tasks",
+            "waiting",
+            "other",
+            "attention",
+            "attention_reasons",
+            "insufficient"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "type",
+        "actor",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "title": "report.daily"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "账本序号，单调递增"
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+        },
+        "type": {
+          "type": "string",
+          "const": "task.auto_closed"
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+          "description": "workspace 标识，形如 ws/<id>"
+        },
+        "task_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+          "description": "任务 id，由中枢在创建时分配"
+        },
+        "actor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+        },
+        "payload": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "task": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                  "description": "任务 id，由中枢在创建时分配"
+                },
+                "reason": {
+                  "type": "string",
+                  "const": "review_submitted"
+                },
+                "submission_id": {
+                  "type": "string",
+                  "pattern": "^s-[0-9a-f]{16}$",
+                  "description": "结果单的提交编号，由中枢在交结果时生成"
+                }
+              },
+              "required": [
+                "task",
+                "reason",
+                "submission_id"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "task": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                  "description": "任务 id，由中枢在创建时分配"
+                },
+                "reason": {
+                  "type": "string",
+                  "const": "superseded"
+                },
+                "by_task": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                  "description": "任务 id，由中枢在创建时分配"
+                },
+                "by_submission": {
+                  "type": "string",
+                  "pattern": "^s-[0-9a-f]{16}$",
+                  "description": "结果单的提交编号，由中枢在交结果时生成"
+                }
+              },
+              "required": [
+                "task",
+                "reason",
+                "by_task",
+                "by_submission"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "type",
+        "workspace",
+        "task_id",
+        "actor",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "title": "task.auto_closed"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "账本序号，单调递增"
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+        },
+        "type": {
+          "type": "string",
+          "const": "task.evidence_checked"
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+          "description": "workspace 标识，形如 ws/<id>"
+        },
+        "task_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+          "description": "任务 id，由中枢在创建时分配"
+        },
+        "actor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+        },
+        "payload": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "task": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                  "description": "任务 id，由中枢在创建时分配"
+                },
+                "submission_id": {
+                  "type": "string",
+                  "pattern": "^s-[0-9a-f]{16}$",
+                  "description": "结果单的提交编号，由中枢在交结果时生成"
+                },
+                "attempt": {
+                  "type": "integer",
+                  "minimum": 2,
+                  "maximum": 9007199254740991,
+                  "description": "第 1 次的开始由 task.checked 的 pending 代表"
+                },
+                "phase": {
+                  "type": "string",
+                  "const": "started"
+                },
+                "trigger": {
+                  "type": "string",
+                  "const": "manual"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                      "description": "数据源标识，也是文件名 config/sources/<标识>.yaml"
+                    },
+                    "workspace": {
+                      "type": "string",
+                      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                      "description": "workspace 标识，形如 ws/<id>"
+                    },
+                    "origin": {
+                      "type": "string",
+                      "const": "internal"
+                    },
+                    "criteria": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$",
+                      "description": "探测判据（地址、期望状态与文字）规范 JSON 的 SHA-256"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "workspace",
+                    "origin",
+                    "criteria"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "task",
+                "submission_id",
+                "attempt",
+                "phase",
+                "trigger",
+                "source"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "task": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                  "description": "任务 id，由中枢在创建时分配"
+                },
+                "submission_id": {
+                  "type": "string",
+                  "pattern": "^s-[0-9a-f]{16}$",
+                  "description": "结果单的提交编号，由中枢在交结果时生成"
+                },
+                "attempt": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "phase": {
+                  "type": "string",
+                  "const": "finished"
+                },
+                "outcome": {
+                  "type": "string",
+                  "enum": [
+                    "pass",
+                    "fail",
+                    "unknown"
+                  ]
+                },
+                "code": {
+                  "type": "string",
+                  "description": "取证结果码：探测结果码或 source_changed"
+                },
+                "http_status": {
+                  "type": "integer",
+                  "minimum": 100,
+                  "maximum": 599
+                },
+                "duration_ms": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "task",
+                "submission_id",
+                "attempt",
+                "phase",
+                "outcome",
+                "code"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "type",
+        "workspace",
+        "task_id",
+        "actor",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "title": "task.evidence_checked"
     }
   ],
   "title": "Raindown ledger event (read)",

@@ -1,5 +1,17 @@
-import type { ClaimEndReason, Database, LedgerEvent, Statement, TaskStatus } from '@raindown/core'
-import { compareCursor, readExecutorInfo } from '@raindown/core'
+import type {
+  ClaimEndReason,
+  Database,
+  LedgerEvent,
+  Provenance,
+  Statement,
+  TaskStatus,
+} from '@raindown/core'
+import {
+  compareCursor,
+  EVIDENCE_INTERRUPTED,
+  mergeProvenance,
+  readExecutorInfo,
+} from '@raindown/core'
 import { indexTaskPrs } from './pr-index.ts'
 
 /**
@@ -30,6 +42,7 @@ const RELEASING: ReadonlySet<LedgerEvent['type']> = new Set([
 /** 任务离开 blocked 的事件：尚未送达的回复不再有人等待，标记为 dropped。 */
 const DROPPING_REPLIES: ReadonlySet<LedgerEvent['type']> = new Set([
   'task.handed_off',
+  'task.auto_closed',
   'task.trial_finished',
   'task.done',
   'task.failed',
@@ -145,6 +158,39 @@ export function createApplier(db: Database): Applier {
     )
   }
 
+  /**
+   * 外部内容累计（add-observations-and-triage D12）：建任务、上报、卡住、失败带的来源标记并进 `tasks.external`，
+   * 只增不减；换手、放回不洗掉。
+   */
+  const addExternal = (e: LedgerEvent, mark: Provenance | undefined) => {
+    if (mark === undefined) return
+    const row = stmt('SELECT external FROM tasks WHERE id = ?').get(e.task_id ?? null) as
+      | { external: string | null }
+      | undefined
+    const before = row?.external ? (JSON.parse(row.external) as Provenance) : undefined
+    const merged = mergeProvenance(before, mark)
+    stmt('UPDATE tasks SET external = ? WHERE id = ?').run(
+      merged === undefined ? null : JSON.stringify(merged),
+      e.task_id ?? null,
+    )
+  }
+
+  /** 取证状态（D22）：按任务与最新结果单记编号最大的那次尝试；旧结果单的尝试只记自己，不改这里。 */
+  const setEvidence = (
+    e: LedgerEvent,
+    v: { submission_id: string; attempt: number; outcome: string; code: string | null },
+  ) => {
+    stmt('UPDATE tasks SET evidence = ? WHERE id = ?').run(JSON.stringify(v), e.task_id ?? null)
+  }
+  const evidenceOf = (taskId: string | undefined) => {
+    const row = stmt('SELECT evidence FROM tasks WHERE id = ?').get(taskId ?? null) as
+      | { evidence: string | null }
+      | undefined
+    return row?.evidence
+      ? (JSON.parse(row.evidence) as { submission_id: string; attempt: number })
+      : null
+  }
+
   return (e) => {
     if (releases(e)) releaseLease(e)
     applyEvent(e)
@@ -164,8 +210,9 @@ export function createApplier(db: Database): Applier {
         stmt(
           `INSERT INTO tasks (id, workspace, status, kind, contract_json, deliverable_json,
              idempotency_key, parent, attempt, created_seq, last_seq, created_at, updated_at,
-             created_by, origin, mandate_json, assignee, trial_run, trial_part)
-           VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             created_by, origin, mandate_json, assignee, trial_run, trial_part, readonly,
+             automation_group, external)
+           VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           e.task_id ?? null,
           e.workspace ?? null,
@@ -185,6 +232,10 @@ export function createApplier(db: Database): Applier {
           c.kind === 'delivery' ? (c.assignee ?? null) : null,
           c.kind === 'delivery' ? (c.trial?.run_id ?? null) : null,
           c.kind === 'delivery' ? (c.trial?.part ?? null) : null,
+          // add-observations-and-triage D14：只读、自动化分组、来源标记（外部内容累计的起点）。
+          e.payload.readonly === true ? 1 : 0,
+          e.payload.automation?.group ?? null,
+          e.payload.provenance === undefined ? null : JSON.stringify(e.payload.provenance),
         )
         return
       }
@@ -252,12 +303,22 @@ export function createApplier(db: Database): Applier {
         )
         pauseClaim(e)
         setStatus(e, 'verifying')
+        addExternal(e, p.provenance)
         return
       }
       case 'task.checked':
         stmt(
           'UPDATE task_submissions SET checks_json = ? WHERE submission_id = ? AND task_id = ?',
         ).run(JSON.stringify(e.payload.results), e.payload.submission_id, e.task_id ?? null)
+        // 中枢取证的第 1 次（D22）：结果单入账同批的 pending 就算开始，从这一刻起算在途。
+        if (e.payload.results.some((r) => r.outcome === 'pending')) {
+          setEvidence(e, {
+            submission_id: e.payload.submission_id,
+            attempt: 1,
+            outcome: 'pending',
+            code: null,
+          })
+        }
         touchTask(e, '')
         return
       case 'task.accepted':
@@ -330,6 +391,54 @@ export function createApplier(db: Database): Applier {
       case 'task.trial_observed':
         // 观察只留在事件表里，不改任务投影（D17）。
         return
+      // ---- 监测与分诊（add-observations-and-triage D10、D15、D22） ----
+      case 'task.observed':
+        // 观察只记在事件表里（任务说明的"观察"一节按事件取）；任务投影只刷新最近变动。
+        touchTask(e, '')
+        return
+      case 'task.auto_closed': {
+        const p = e.payload
+        if (p.reason === 'review_submitted') {
+          // 交了就结束：领取与这份结果单记为 auto_closed，没有签收人、不标本人确认。
+          endClaim(e, 'auto_closed')
+          stmt(
+            `UPDATE task_submissions SET state = 'auto_closed', decided_at = ?, decided_seq = ?
+             WHERE submission_id = ? AND task_id = ? AND state = 'pending'`,
+          ).run(e.ts, e.seq, p.submission_id, e.task_id ?? null)
+          setStatus(e, 'done', ', finished_at = ?, blocked_json = NULL', e.ts)
+          return
+        }
+        // 被取代：只有仍有效的领取以 superseded 结束（已过期、已换手的保留原因），待定的结果单作废。
+        endClaim(e, 'superseded')
+        stmt(
+          `UPDATE task_submissions SET state = 'void' WHERE task_id = ? AND state = 'pending'`,
+        ).run(e.task_id ?? null)
+        setStatus(e, 'cancelled', ', finished_at = ?, blocked_json = NULL', e.ts)
+        return
+      }
+      case 'task.evidence_checked': {
+        const p = e.payload
+        const current = evidenceOf(e.task_id)
+        if (p.phase === 'started') {
+          // 只有最新结果单才能开始下一次（账本已核），这里照记。
+          setEvidence(e, {
+            submission_id: p.submission_id,
+            attempt: p.attempt,
+            outcome: 'pending',
+            code: null,
+          })
+        } else if (current?.submission_id === p.submission_id && current.attempt === p.attempt) {
+          setEvidence(e, {
+            submission_id: p.submission_id,
+            attempt: p.attempt,
+            outcome: p.outcome,
+            code: p.code,
+          })
+        }
+        // 旧结果单的完成只记在事件里，不改当前状态；已签收的确认是快照，也不改。
+        touchTask(e, '')
+        return
+      }
       case 'task.trial_finished': {
         // 试单结束（D13）：领取以 trial_finished 结束，待验收的结果单记为试单自动结束（不是签收）。
         endClaim(e, 'trial_finished')
@@ -361,6 +470,7 @@ export function createApplier(db: Database): Applier {
           e.ts,
           e.payload.result === undefined ? null : JSON.stringify(e.payload.result),
         )
+        addExternal(e, e.payload.provenance)
         return
       case 'task.blocked': {
         const p = e.payload
@@ -382,6 +492,7 @@ export function createApplier(db: Database): Applier {
         // 交付任务的提问、报卡住：领取暂停计时（托管任务没有领取，语句不影响任何行）。
         pauseClaim(e)
         setStatus(e, 'blocked', ', blocked_json = ?', JSON.stringify(blocked))
+        addExternal(e, p.provenance)
         return
       }
       case 'task.unblocked':
@@ -538,8 +649,8 @@ export function createApplier(db: Database): Applier {
         stmt(
           `INSERT INTO inbox_items (id, level, source, source_ref, source_seq, reason, workspace,
              task_id, title, body, actions_json, options_json, state, created_seq, created_at,
-             created_by, updated_at, last_seq, deferred_until)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)`,
+             created_by, updated_at, last_seq, deferred_until, provenance_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           p.item_id,
           p.level,
@@ -559,6 +670,7 @@ export function createApplier(db: Database): Applier {
           e.ts,
           e.seq,
           p.deferred_until ?? null,
+          p.provenance === undefined ? null : JSON.stringify(p.provenance),
         )
         return
       }
@@ -707,6 +819,103 @@ export function createApplier(db: Database): Applier {
         return
       }
       case 'hub.started':
+        // 停机作废（D22，投影规则）：开始了却没完成的取证按没测成（interrupted）作废，编号保留。
+        stmt(
+          `UPDATE tasks SET evidence = json_set(evidence, '$.outcome', 'unknown', '$.code', ?)
+           WHERE evidence IS NOT NULL AND json_extract(evidence, '$.outcome') = 'pending'`,
+        ).run(EVIDENCE_INTERRUPTED)
+        return
+      case 'observation.crossed': {
+        const p = e.payload
+        stmt(
+          `INSERT INTO monitor_states (role, rule, cond, subject_key, state, n, flip_seq, crossed_seq,
+             task_id, bound_json, observed_at)
+           VALUES (?, ?, ?, ?, 'crossed', ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (role, rule, cond, subject_key) DO UPDATE SET state = 'crossed', n = excluded.n,
+             flip_seq = excluded.flip_seq, crossed_seq = excluded.crossed_seq,
+             task_id = excluded.task_id, bound_json = excluded.bound_json,
+             observed_at = excluded.observed_at`,
+        ).run(
+          p.key.role,
+          p.key.rule,
+          p.key.cond,
+          p.key.subject_key,
+          p.n,
+          e.seq,
+          e.seq,
+          p.task,
+          JSON.stringify(p.bound),
+          p.observed_at,
+        )
+        return
+      }
+      case 'observation.recovered': {
+        const p = e.payload
+        stmt(
+          `UPDATE monitor_states SET state = 'normal', flip_seq = ?, crossed_seq = NULL, task_id = NULL,
+             bound_json = ?, observed_at = ?
+           WHERE role = ? AND rule = ? AND cond = ? AND subject_key = ?`,
+        ).run(
+          e.seq,
+          JSON.stringify(p.bound),
+          p.observed_at,
+          p.key.role,
+          p.key.rule,
+          p.key.cond,
+          p.key.subject_key,
+        )
+        return
+      }
+      case 'automation.fired':
+        // 计数（当日开单、受阻原因）按事件的 day 现算，不另建投影。
+        return
+      case 'suggestion.created': {
+        const p = e.payload
+        stmt(
+          `INSERT INTO suggestions (id, workspace, by_role, kind, state, payload_json, digest,
+             created_seq, created_at)
+           VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
+        ).run(p.id, p.workspace, p.by, p.kind, JSON.stringify(p), p.digest, e.seq, e.ts)
+        return
+      }
+      case 'suggestion.approved':
+        stmt(
+          `UPDATE suggestions SET state = 'approved', decided_seq = ?, decided_at = ?, decided_by = ?,
+             fingerprint = ?, effect_json = ? WHERE id = ?`,
+        ).run(
+          e.seq,
+          e.ts,
+          e.actor,
+          e.payload.fingerprint,
+          JSON.stringify(e.payload.effect),
+          e.payload.id,
+        )
+        return
+      case 'suggestion.rejected':
+        stmt(
+          `UPDATE suggestions SET state = 'rejected', decided_seq = ?, decided_at = ?, decided_by = ?,
+             reason = ? WHERE id = ?`,
+        ).run(e.seq, e.ts, e.actor, e.payload.reason ?? null, e.payload.id)
+        return
+      case 'suggestion.superseded':
+        stmt(
+          `UPDATE suggestions SET state = 'superseded', decided_seq = ?, decided_at = ?, decided_by = ?,
+             superseded_by = ? WHERE id = ?`,
+        ).run(e.seq, e.ts, e.actor, e.payload.by, e.payload.id)
+        return
+      case 'report.daily':
+        stmt(
+          `INSERT INTO daily_reports (date, planned_at, attention, payload_json, seq, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        ).run(
+          e.payload.date,
+          e.payload.planned_at,
+          e.payload.attention ? 1 : 0,
+          JSON.stringify(e.payload),
+          e.seq,
+          e.ts,
+        )
+        return
       case 'hub.resumed':
       case 'hub.backup_done':
       case 'hub.rebuilt':

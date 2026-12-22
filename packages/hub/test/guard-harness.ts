@@ -22,12 +22,13 @@ import {
 } from './roles-fixtures.ts'
 
 /**
- * "接口 × 身份"守卫（add-role-claims 4.6）用的真实中枢：八种调用方（`guard-table.ts` 的 `CALLERS`）各一份真实凭据。
+ * "接口 × 身份"守卫（add-role-claims 4.6）用的真实中枢：九种调用方（`guard-table.ts` 的 `CALLERS`）各一份真实凭据。
  * - 本人、降级：使用者令牌（降级带 `X-Raindown-Actor: claude`）；
  * - 绑定：普通本机绑定令牌，现在的签发不能生成，用登记表里的既有记录夹具；
  * - 节点：经令牌签发接口真实签发；
  * - 唤醒、派工：节点真实领到的唤醒任务与托管任务的凭据；
  * - 角色：登记表夹具；第 9B 节另用真实签发出的凭据换掉它再跑一遍角色那一列（`tokens.role` 可替换）；
+ * - 接入密钥：登记表夹具（数据源 `site`，add-observations-and-triage D4）；签发接口在第 2 节；
  * - 无令牌。
  */
 
@@ -42,6 +43,11 @@ export interface Reply {
 
 /** 绑定夹具的明文（运行时拼出）。 */
 const boundSecret = `fht_${'b'.repeat(43)}`
+/** 接入密钥夹具的明文（运行时拼出，不写成整段字面量）。 */
+const keySecret = `${'fh'}k_${'k'.repeat(43)}`
+export const GUARD_KEY_ID = 'tok_00000000beef'
+/** 接入密钥绑定的数据源（签发时的身份快照）。 */
+export const GUARD_KEY_SOURCE = { id: 'site', workspace: 'ws/demo', origin: 'internal' } as const
 
 export const GUARD_ROLE = 'bot'
 /** 登记了叫醒方式的角色（没有凭据）：守卫表里"试一次叫醒"那一行请求它。 */
@@ -109,6 +115,15 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
       issued_at: '2026-12-01T00:00:00.000Z',
       last_used_at: null,
       revoked_at: null,
+    },
+    {
+      id: GUARD_KEY_ID,
+      actor: `key:${GUARD_KEY_ID}`,
+      sha256: (await import('../src/index.ts')).sha256Hex(keySecret),
+      issued_at: '2026-12-01T00:00:00.000Z',
+      last_used_at: null,
+      revoked_at: null,
+      source: { ...GUARD_KEY_SOURCE },
     },
   ])
   // 网络入口交给角色服务的次数：被拒的格子断言它不变（add-bot-access D3）。
@@ -239,8 +254,7 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     wake,
     task: dispatch,
     role: roleSecret(2),
-    // 接入密钥要等 1B 在登记表里加上这种凭据；这一列现在不在真实中枢上比对（guard-table.ts 的 PENDING_CALLERS）。
-    key: null,
+    key: keySecret,
     none: null,
   }
   const call: GuardHub['call'] = (path, caller, o = {}) =>

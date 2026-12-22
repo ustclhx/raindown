@@ -65,9 +65,10 @@
                         "accepted",
                         "returned",
                         "void",
-                        "trial_closed"
+                        "trial_closed",
+                        "auto_closed"
                       ],
-                      "description": "结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 作废（取消或换手）、trial_closed 试单自动结束"
+                      "description": "结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 作废（取消或换手）、trial_closed 试单自动结束、auto_closed 审查交了就结束（没有签收人）"
                     },
                     "duplicate": {
                       "type": "boolean",
@@ -301,9 +302,40 @@
                               "prompt"
                             ],
                             "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "index": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991,
+                                "description": "对应固定副本里第几条检查（从 0 开始）"
+                              },
+                              "checker": {
+                                "type": "string",
+                                "const": "hub_probe",
+                                "description": "中枢取证"
+                              },
+                              "phase": {
+                                "type": "string",
+                                "const": "review"
+                              },
+                              "outcome": {
+                                "type": "string",
+                                "const": "pending"
+                              }
+                            },
+                            "required": [
+                              "index",
+                              "checker",
+                              "phase",
+                              "outcome"
+                            ],
+                            "additionalProperties": false
                           }
                         ],
-                        "description": "一条检查的结果：pass 通过、fail 不通过、needs_human 需要人看"
+                        "description": "一条检查的结果：pass 通过、fail 不通过、needs_human 需要人看、pending 中枢取证在路上（只有 hub_probe）"
                       }
                     },
                     "decision": {
@@ -387,9 +419,10 @@
                         "accepted",
                         "returned",
                         "void",
-                        "trial_closed"
+                        "trial_closed",
+                        "auto_closed"
                       ],
-                      "description": "结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 作废（取消或换手）、trial_closed 试单自动结束"
+                      "description": "结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 作废（取消或换手）、trial_closed 试单自动结束、auto_closed 审查交了就结束（没有签收人）"
                     },
                     "duplicate": {
                       "type": "boolean",
@@ -623,9 +656,40 @@
                               "prompt"
                             ],
                             "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "index": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991,
+                                "description": "对应固定副本里第几条检查（从 0 开始）"
+                              },
+                              "checker": {
+                                "type": "string",
+                                "const": "hub_probe",
+                                "description": "中枢取证"
+                              },
+                              "phase": {
+                                "type": "string",
+                                "const": "review"
+                              },
+                              "outcome": {
+                                "type": "string",
+                                "const": "pending"
+                              }
+                            },
+                            "required": [
+                              "index",
+                              "checker",
+                              "phase",
+                              "outcome"
+                            ],
+                            "additionalProperties": false
                           }
                         ],
-                        "description": "一条检查的结果：pass 通过、fail 不通过、needs_human 需要人看"
+                        "description": "一条检查的结果：pass 通过、fail 不通过、needs_human 需要人看、pending 中枢取证在路上（只有 hub_probe）"
                       }
                     },
                     "decision": {

@@ -48,6 +48,9 @@ const REASON_LABEL: Readonly<Record<InboxCloseReason, string>> = {
   dismissed: '已忽略',
   acted: '已处理',
   digested: '已写入每日摘要',
+  approved: '已处理（建议已批准）',
+  rejected: '已处理（建议已驳回）',
+  day_over: '已过期（当天已结束）',
 }
 
 /** 关闭说明：经由某个渠道处理的注明渠道；用户在终端处理（只有 cause_actor=user）的注明 CLI。 */

@@ -23,6 +23,7 @@ import {
   eventPayloads,
   fail,
   findChecker,
+  HUB_PROBE_CHECKER,
   INBOX_LEVEL_RANK,
   type InboxItemView,
   type InboxLevel,
@@ -81,9 +82,12 @@ import {
 import type { z } from 'zod'
 import { redactDeep } from '../secrets/redactor.ts'
 import { type Applier, createApplier } from './apply.ts'
+import { createObservationChecks } from './observation-checks.ts'
 import type { EventFilter, LedgerMaintenance, LedgerReader } from './port.ts'
 import { indexTaskPrs } from './pr-index.ts'
 import {
+  CLAIMS_AND_SUBMISSIONS_DDL,
+  CONSTRAINT_UPGRADE_TABLES,
   LEDGER_COLUMN_MIGRATIONS,
   LEDGER_DDL,
   PROJECTION_KEYS,
@@ -348,10 +352,13 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
 
   // ---- 角色管理用的查询（add-role-claims D2） ----
   /**
-   * 账本里用这个角色的凭据写入过的类别（领取、结果单上的凭据快照）；没有为 null。
+   * 账本里用这个角色的凭据写入过的事实（领取、结果单上的凭据快照）：类别取最早一条；能读外部内容只要有一条为真
+   * 就算，缺字段按否（add-observations-and-triage D12）。没有为 null。
    * 使用者转交产生的空凭据领取、指派与试单目标只记标识，不算依据。
    */
-  roleCredentialKind(roleId: string): 'human' | 'automated' | null
+  roleCredentialEvidence(
+    roleId: string,
+  ): { kind: 'human' | 'automated'; reads_external: boolean } | null
   /**
    * 这个角色手里的普通任务（不含试单）：`claim` 它持有有效领取的；`expired` 它的领取到期、
    * 等使用者安排的；`assigned` 指给它的待领任务。
@@ -505,8 +512,26 @@ export async function openLedger(path: string, opts: OpenLedgerOptions = {}): Pr
       }
     }
   })
-  return createStore(db, opts)
+  // 约束改过的投影表（add-observations-and-triage 迁移计划）：旧库里表定义找不到新约束才重建。
+  const outdated = CONSTRAINT_UPGRADE_TABLES.some(({ table, marker }) => {
+    const row = db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get(table) as { sql: string } | undefined
+    return !row?.sql.includes(marker)
+  })
+  const store = createStore(db, opts)
+  if (outdated) {
+    const upgraded = store[UPGRADE_CONSTRAINTS]()
+    if (!upgraded.ok) {
+      store.close()
+      throw new Error(`账本升级失败，已整体回滚、保留原数据：${upgraded.error.message}`)
+    }
+  }
+  return store
 }
+
+/** 只给 `openLedger` 用的内部入口：不在 `LedgerStore` 公开接口里。 */
+const UPGRADE_CONSTRAINTS = Symbol('upgradeConstraints')
 
 /** 给旧账本补上新增的投影列（见 `LEDGER_COLUMN_MIGRATIONS`）。 */
 function migrateColumns(db: Database) {
@@ -1133,6 +1158,13 @@ function checkResultsProblem(
     if (!check || r.index !== i || r.checker !== check.checker) {
       return `第 ${i + 1} 条检查结果与约定的检查不对应`
     }
+    // 中枢取证不在检查器登记表里：入账时只能是"中枢正在查"（add-observations-and-triage D22）。
+    if (check.checker === HUB_PROBE_CHECKER) {
+      if (r.phase !== 'review' || r.outcome !== 'pending') {
+        return `第 ${i + 1} 条中枢取证入账时只能是"中枢正在查"`
+      }
+      continue
+    }
     // 阶段取自 core 的检查器登记表（D3），按自有键查找，未登记的检查器名一律不认。
     if (findChecker(CHECKERS, check.checker)?.phase !== r.phase) {
       return `第 ${i + 1} 条检查结果的阶段与检查器不符`
@@ -1159,7 +1191,10 @@ const isThenable = (value: unknown): value is PromiseLike<unknown> =>
 const invalidEvent = (message: string, details?: unknown) =>
   fail('failure', 'invalid_event', message, details)
 
-function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
+function createStore(
+  db: Database,
+  opts: OpenLedgerOptions,
+): LedgerStore & { [UPGRADE_CONSTRAINTS]: () => Result<null> } {
   const nowMs = opts.now ?? Date.now
   const iso = (ms?: number) => new Date(ms ?? nowMs()).toISOString()
   const activityKeep = opts.activityKeep ?? 50
@@ -1662,11 +1697,16 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       trialPart = meta?.trial_part ?? null
     }
     if (kind !== 'delivery') return invalidEvent('叫醒计划只能出现在交付任务上')
-    if (draft.actor !== USER_ACTOR) {
+    // 自动化开的任务由中枢写入，也可以带叫醒计划（add-observations-and-triage D14）。
+    const automated =
+      draft.type === 'task.created' &&
+      draft.actor === 'hub' &&
+      draft.payload.automation !== undefined
+    if (draft.actor !== USER_ACTOR && !automated) {
       return fail(
         'failure',
         'actor_mismatch',
-        `叫醒计划只能出现在使用者本人写入的入队事件上（实际为 ${draft.actor}）`,
+        `叫醒计划只能出现在使用者本人写入或自动化建单的入队事件上（实际为 ${draft.actor}）`,
         { type: draft.type, actor: draft.actor },
       )
     }
@@ -2003,6 +2043,11 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       case 'task.trial_finished':
         if (actorId !== 'hub') return hubOnly(draft.type, actorId)
         return validateTrialFinished(draft.payload, taskId, status, claim, meta)
+      // 监测与分诊的三种事件：写入者、引用与配对已在 observation-checks 核过（D15、D22）。
+      case 'task.observed':
+      case 'task.auto_closed':
+      case 'task.evidence_checked':
+        return ok(null)
     }
   }
 
@@ -2154,6 +2199,9 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
    * 同一批里先主任务、后诱饵（D13），批末核对每个主任务都有诱饵。
    */
   let trialBatch: { mains: Map<string, string>; decoys: Set<string> } | null = null
+  /** 这一批已经写入的事件（只在写入时非空；重放为 null，配对核对只在写入收口做）。 */
+  let obsBatch: LedgerEvent[] | null = null
+  const observation = createObservationChecks({ get, all })
 
   /**
    * 建试单（D13）。写入时：写入者是使用者本人；约定是内置试单约定；合同是固定模板；同一 `run_id`
@@ -2298,6 +2346,8 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     }
     const planned = wakePlanProblem(draft, task)
     if (planned !== null) return planned
+    const observed = observation.validate(draft, bound, obsBatch)
+    if (observed !== null) return observed
     // 交付任务上的任务事件走交付校验；收件箱等作用域为 none 的事件照常走下面的通用校验。
     if (
       task?.kind === 'delivery' &&
@@ -2939,6 +2989,7 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     apply(event)
     const held = holderProblem(event)
     if (held) throw new Abort(held)
+    obsBatch?.push(event)
     return event
   }
 
@@ -3006,6 +3057,7 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       if (!checked.ok) throw new Abort(checked)
     }
     trialBatch = { mains: new Map(), decoys: new Set() }
+    obsBatch = []
     try {
       const written = writeBatch(drafts, o, ts)
       for (const run of trialBatch.mains.keys()) {
@@ -3013,9 +3065,12 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
           throw new Abort(invalidEvent('试单要成对创建：同一批里先主任务、后诱饵'))
         }
       }
+      const paired = observation.finishBatch(written)
+      if (paired !== null) throw new Abort(paired)
       return written
     } finally {
       trialBatch = null
+      obsBatch = null
     }
   }
 
@@ -3149,6 +3204,88 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     )
   }
 
+  /** 清空全部投影、按账本从头重放（每页 1000 条；写入时的配对核对不在这里做）。返回重放的事件数。 */
+  function replayProjections(): number {
+    for (const table of PROJECTION_TABLES) run(`DELETE FROM ${table}`)
+    let count = 0
+    let after = 0
+    for (;;) {
+      const batch = eventsAfter(after, {}, 1000)
+      if (batch.length === 0) break
+      for (const event of batch) {
+        // 新版本写入的事件保留在账本中，旧版本不校验、不折叠未知类型。
+        if (!Object.hasOwn(eventPayloads, event.type)) continue
+        const inconsistent = (error: { message: string }) =>
+          new Abort(
+            fail(
+              'failure',
+              'ledger_inconsistent',
+              `重放到 seq ${event.seq}（${event.type}）时校验失败：${error.message}`,
+              { seq: event.seq, error },
+            ),
+          )
+        // 交付任务的事件（建任务及其任务事件）重放前按写入时同样的严格结构解析；
+        // 只解析、不按今天的名单重新脱敏。托管历史保持原样重放。
+        let replay = event
+        if (isDeliveryHistory(event)) {
+          const { seq: _seq, ts: _ts, ...draft } = event
+          const parsed = parseLedgerEventDraft(draft)
+          if (!parsed.ok) throw inconsistent(parsed.error)
+          replay = { ...parsed.data, seq: event.seq, ts: event.ts } as LedgerEvent
+        }
+        // 重放时同样校验，账本自相矛盾时整体回滚，保留原投影。
+        const valid = validate(replay, replay.ts, replay.seq)
+        if (!valid.ok) throw inconsistent(valid.error)
+        apply(replay)
+        const held = holderProblem(replay)
+        if (held && !held.ok) throw inconsistent(held.error)
+      }
+      count += batch.length
+      after = batch[batch.length - 1]?.seq ?? after
+    }
+    return count
+  }
+
+  /**
+   * 约束升级（add-observations-and-triage 迁移计划）：一个事务里删掉约束改过的两张投影表、按新定义重建表和索引、
+   * 从账本重放全部投影；软状态列（活动、心跳、租约到期）原样留下，不写重建标记。失败整体回滚，旧表与旧投影不动。
+   */
+  function upgradeConstraints(): Result<null> {
+    const soft = PROJECTION_TABLES.filter((t) => SOFT_COLUMNS[t].length > 0).map((table) => {
+      const keys = PROJECTION_KEYS[table].split(',').map((k) => k.trim())
+      const cols = SOFT_COLUMNS[table]
+      return {
+        table,
+        keys,
+        cols,
+        rows: all<Record<string, SqlValue>>(
+          `SELECT ${[...keys, ...cols].join(', ')} FROM ${table}`,
+        ),
+      }
+    })
+    try {
+      db.transaction(() => {
+        for (const { table } of CONSTRAINT_UPGRADE_TABLES) run(`DROP TABLE ${table}`)
+        db.exec(CLAIMS_AND_SUBMISSIONS_DDL)
+        replayProjections()
+        for (const { table, keys, cols, rows } of soft) {
+          const update = db.prepare(
+            `UPDATE ${table} SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE ${keys
+              .map((k) => `${k} = ?`)
+              .join(' AND ')}`,
+          )
+          for (const row of rows) {
+            update.run(...cols.map((c) => row[c] ?? null), ...keys.map((k) => row[k] ?? null))
+          }
+        }
+      })
+      return ok(null)
+    } catch (err) {
+      if (err instanceof Abort) return err.result
+      return fail('failure', 'internal_error', `升级失败：${(err as Error).message}`)
+    }
+  }
+
   function rebuild(o: RebuildOptions = {}): Result<RebuildData> {
     if (writing) return reentered('rebuild')
     const started = nowMs()
@@ -3156,43 +3293,7 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
     writing = true
     try {
       replayed = db.transaction(() => {
-        for (const table of PROJECTION_TABLES) run(`DELETE FROM ${table}`)
-        let count = 0
-        let after = 0
-        for (;;) {
-          const batch = eventsAfter(after, {}, 1000)
-          if (batch.length === 0) break
-          for (const event of batch) {
-            // 新版本写入的事件保留在账本中，旧版本不校验、不折叠未知类型。
-            if (!Object.hasOwn(eventPayloads, event.type)) continue
-            const inconsistent = (error: { message: string }) =>
-              new Abort(
-                fail(
-                  'failure',
-                  'ledger_inconsistent',
-                  `重放到 seq ${event.seq}（${event.type}）时校验失败：${error.message}`,
-                  { seq: event.seq, error },
-                ),
-              )
-            // 交付任务的事件（建任务及其任务事件）重放前按写入时同样的严格结构解析；
-            // 只解析、不按今天的名单重新脱敏。托管历史保持原样重放。
-            let replay = event
-            if (isDeliveryHistory(event)) {
-              const { seq: _seq, ts: _ts, ...draft } = event
-              const parsed = parseLedgerEventDraft(draft)
-              if (!parsed.ok) throw inconsistent(parsed.error)
-              replay = { ...parsed.data, seq: event.seq, ts: event.ts } as LedgerEvent
-            }
-            // 重放时同样校验，账本自相矛盾时整体回滚，保留原投影。
-            const valid = validate(replay, replay.ts, replay.seq)
-            if (!valid.ok) throw inconsistent(valid.error)
-            apply(replay)
-            const held = holderProblem(replay)
-            if (held && !held.ok) throw inconsistent(held.error)
-          }
-          count += batch.length
-          after = batch[batch.length - 1]?.seq ?? after
-        }
+        const count = replayProjections()
         // 软状态（D2）：清空活动与心跳；活动租约的到期时间重置为"重建时刻 + TTL"。
         const now = nowMs()
         run("UPDATE tasks SET last_activity_at = NULL, activity_json = '[]'")
@@ -3421,18 +3522,20 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
         o.limit ?? 50,
       ).map(rowToTask)
     },
-    roleCredentialKind(roleId) {
-      const r = get<{ kind: 'human' | 'automated' }>(
-        `SELECT json_extract(credential_json, '$.kind') AS kind FROM task_claims
+    roleCredentialEvidence(roleId) {
+      const facts = all<{ kind: 'human' | 'automated'; ext: number | null }>(
+        `SELECT json_extract(credential_json, '$.kind') AS kind,
+                json_extract(credential_json, '$.reads_external') AS ext FROM task_claims
            WHERE credential_json IS NOT NULL AND json_extract(credential_json, '$.role_id') = ?
          UNION ALL
-         SELECT json_extract(credential_json, '$.kind') AS kind FROM task_submissions
-           WHERE json_extract(credential_json, '$.role_id') = ?
-         LIMIT 1`,
+         SELECT json_extract(credential_json, '$.kind'),
+                json_extract(credential_json, '$.reads_external') FROM task_submissions
+           WHERE json_extract(credential_json, '$.role_id') = ?`,
         roleId,
         roleId,
       )
-      return r?.kind ?? null
+      const first = facts[0]
+      return first ? { kind: first.kind, reads_external: facts.some((f) => f.ext === 1) } : null
     },
     roleHeldTasks(roleId) {
       const actor = roleActor(roleId)
@@ -3966,5 +4069,6 @@ function createStore(db: Database, opts: OpenLedgerOptions): LedgerStore {
       listeners.clear()
       db.close()
     },
+    [UPGRADE_CONSTRAINTS]: upgradeConstraints,
   }
 }

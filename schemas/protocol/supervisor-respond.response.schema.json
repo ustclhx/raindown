@@ -1784,6 +1784,10 @@
                                 "delegate": {
                                   "type": "boolean",
                                   "description": "是否代交凭据（人参与的角色才是）"
+                                },
+                                "reads_external": {
+                                  "description": "签发时这份凭据能不能读外部内容（add-observations-and-triage D11）；旧快照没有这个字段，按不能算",
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
@@ -1793,7 +1797,7 @@
                                 "delegate"
                               ],
                               "additionalProperties": false,
-                              "description": "角色凭据快照：编号、所属角色、签发时的类别、是否代交"
+                              "description": "角色凭据快照：编号、所属角色、签发时的类别、是否代交、能否读外部内容"
                             }
                           ],
                           "description": "领取或交结果用的凭据：本人 { kind: user }，或角色凭据快照"
@@ -1881,9 +1885,11 @@
                             "cancelled",
                             "expired",
                             "handed_off",
-                            "trial_finished"
+                            "trial_finished",
+                            "auto_closed",
+                            "superseded"
                           ],
-                          "description": "领取结束的原因：done 签收完成、failed 失败、cancelled 取消、expired 到期、handed_off 换手、trial_finished 试单结束"
+                          "description": "领取结束的原因：done 签收完成、failed 失败、cancelled 取消、expired 到期、handed_off 换手、trial_finished 试单结束、auto_closed 审查交了就结束、superseded 审查被新结果单取代"
                         },
                         {
                           "type": "null"

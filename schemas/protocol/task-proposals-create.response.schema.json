@@ -52,7 +52,9 @@
                 "decision",
                 "pr_comment",
                 "isolation",
-                "pick"
+                "pick",
+                "suggestion",
+                "automation"
               ],
               "description": "条目来源"
             },
@@ -284,7 +286,10 @@
                         "expired",
                         "dismissed",
                         "acted",
-                        "digested"
+                        "digested",
+                        "approved",
+                        "rejected",
+                        "day_over"
                       ],
                       "description": "条目关闭原因"
                     },

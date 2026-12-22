@@ -41,7 +41,17 @@ test('升级前的账本：新代码打开并重建两次，投影与升级前�
   )
   expect(columns.includes('pickup_overdue_seq')).toBe(false)
   const old: Record<string, Record<string, unknown>[]> = {}
+  const existing = new Set(
+    (
+      raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]
+    ).map((r) => r.name),
+  )
   for (const table of PROJECTION_TABLES) {
+    // 之后新增的投影表（监测与分诊的状态键、建议、日报）在旧库里还没有，升级后为空。
+    if (!existing.has(table)) {
+      old[table] = []
+      continue
+    }
     old[table] = (
       raw.prepare(`SELECT * FROM ${table} ORDER BY ${PROJECTION_KEYS[table]}`).all() as Record<
         string,
@@ -62,12 +72,20 @@ test('升级前的账本：新代码打开并重建两次，投影与升级前�
   expect(queueEvents.length).toBe(2)
   expect(oldEvents.some((e) => e.payload_json.includes('wake_plan'))).toBe(false)
 
-  // 升级后：补列、重建两次。期望值 = 旧投影 + 一列为空的 pickup_overdue_seq。
+  // 升级后：补列、重建两次。期望值 = 旧投影 + 一列为空的 pickup_overdue_seq，以及监测与分诊补的列
+  // （只读为 0，自动化分组、来源标记、取证与收件箱来源为空）。
+  const added: Partial<Record<(typeof PROJECTION_TABLES)[number], Record<string, unknown>>> = {
+    tasks: {
+      pickup_overdue_seq: null,
+      readonly: 0,
+      automation_group: null,
+      external: null,
+      evidence: null,
+    },
+    inbox_items: { provenance_json: null },
+  }
   const expected = Object.fromEntries(
-    PROJECTION_TABLES.map((t) => [
-      t,
-      (old[t] ?? []).map((r) => (t === 'tasks' ? { ...r, pickup_overdue_seq: null } : r)),
-    ]),
+    PROJECTION_TABLES.map((t) => [t, (old[t] ?? []).map((r) => ({ ...r, ...added[t] }))]),
   ) as ProjectionSnapshot
   const store = await openLedger(path, { now: () => Date.parse('2026-12-21T02:00:00.000Z') })
   try {
