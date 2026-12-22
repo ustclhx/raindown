@@ -25,9 +25,11 @@ function sampleStub() {
   const rows = new Map<number, SampleRecord | null>()
   const queriers = new Set<string>()
   const access: SampleAccess = {
-    lookup: (_source, _lib, wanted) => new Map(wanted.map((r) => [r, rows.get(r) ?? null])),
-    canQuery: (principal) => queriers.has(principal.id),
-    external: (source) => source === 'demo-feed',
+    open: async (source, principal) => ({
+      canQuery: queriers.has(principal.id),
+      external: source === 'demo-feed',
+      lookup: (_lib, wanted) => new Map(wanted.map((r) => [r, rows.get(r) ?? null])),
+    }),
   }
   return { rows, queriers, access }
 }

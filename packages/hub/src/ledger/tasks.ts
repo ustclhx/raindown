@@ -344,7 +344,7 @@ export interface TaskService {
    * `contract` 是目标、上下文与约定副本。调用方先按编号判可见，看不到与不存在走同一个出口。
    */
   /** 调用方已判定这张任务看得到（D6）；这里先校验查询参数，再读一次完整任务。 */
-  roleShowTask(principal: Principal, id: string, query: unknown): Result<RoleTaskShowData>
+  roleShowTask(principal: Principal, id: string, query: unknown): Promise<Result<RoleTaskShowData>>
   getTask(id: string): Result<ShowTaskData>
   getTask(id: string, query: ShowTaskQuery, opts?: GetTaskOptions): Result<TaskShowResponse>
   cancelTask(id: string, opts: CancelTaskOptions): Result<CancelTaskData>
@@ -383,16 +383,16 @@ function roleEventsOf(principal: Principal, events: readonly LedgerEvent[]): Tas
  * 角色读到的任务说明（D8）：按最新快照现算阶段与历史；记到任务上的观察进"观察"一节（D14）。
  * 读任务详情与领取成功后共用；调用方已判定这张任务对角色可见。
  */
-export function roleBriefOf(
+export async function roleBriefOf(
   ledger: Pick<LedgerStore, 'taskEvents' | 'taskObservations'>,
   principal: Principal,
   task: TaskView,
   samples?: SampleAccess,
-): Result<TaskBrief> {
+): Promise<Result<TaskBrief>> {
   const all = ledger.taskEvents(task.id)
   const events = roleEventsOf(principal, all)
   const stage = isTerminalStatus(task.status) ? null : stageFromEvents(task, all)
-  const observation = observationBriefInput(ledger, task.id, principal, samples)
+  const observation = await observationBriefInput(ledger, task.id, principal, samples)
   return taskBrief({ ...task, stage }, events, principal, {
     ...(observation === undefined ? {} : { observation }),
   })
@@ -1399,7 +1399,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       })
     },
 
-    roleShowTask(principal, id, query) {
+    async roleShowTask(principal, id, query) {
       const raw = (query ?? {}) as Record<string, unknown>
       const parsed = showTaskQuery.safeParse(raw)
       if (!parsed.success) return invalidArguments('查询参数', parsed.error.issues, raw)

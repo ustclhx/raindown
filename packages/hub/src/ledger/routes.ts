@@ -228,7 +228,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
     )
   })
 
-  app.get(ENDPOINTS['tasks-show'].path, (c) => {
+  app.get(ENDPOINTS['tasks-show'].path, async (c) => {
     const id = c.req.param('id')
     const auth = c.get('auth')
     if (auth?.kind === 'role') {
@@ -242,7 +242,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
         return respond(c, taskNotFound(id), roleTaskShowData)
       }
       const query = c.req.query()
-      const shown = tasks.roleShowTask(auth.principal, id, query)
+      const shown = await tasks.roleShowTask(auth.principal, id, query)
       // 读主任务成功（任务说明、合同或历史）：记"读一条允许的"。
       if (shown.ok && reading) {
         observeMainRead(ledger, found.task, auth.credential.id, logger)

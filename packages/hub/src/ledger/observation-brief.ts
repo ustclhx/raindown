@@ -2,8 +2,9 @@ import {
   BRIEF_OBSERVATIONS_MAX,
   type BriefObservationInput,
   type BriefSampleInput,
+  type DataSource,
   type Principal,
-  type SourceSnapshot,
+  snapshotOf,
 } from '@raindown/core'
 import type { ObservationsStore } from '../data/observations.ts'
 import type { LedgerStore } from './store.ts'
@@ -25,33 +26,41 @@ export interface SampleRecord {
   text?: string
 }
 
+/** 某个数据源此刻对某个读者的情况：能不能查、是不是外部的，以及按库与行号取采样。 */
+export interface SampleSourceView {
+  canQuery: boolean
+  external: boolean
+  /** 库已换（数据源重建）或行已清掉都返回 null。 */
+  lookup(lib: string, rows: readonly number[]): Map<number, SampleRecord | null>
+}
+
 /**
- * 读采样与判查询权的入口（数据区由第 2 节提供）。`lookup` 按库与行号取；库已换（数据源重建）或
- * 行已清掉都返回 null。`canQuery` 是此刻的查询权；`external` 是数据源是不是外部的。
+ * 读采样与判查询权的入口（数据区由第 2 节提供）：生成一份说明时每个数据源只现读一次。
+ * 数据源没登记或已删时为 null（它的采样一律按已清除处理）。
  */
 export interface SampleAccess {
-  lookup(source: string, lib: string, rows: readonly number[]): Map<number, SampleRecord | null>
-  canQuery(principal: Principal, source: string): boolean
-  external(source: string): boolean
+  open(source: string, principal: Principal): Promise<SampleSourceView | null>
 }
 
 /** 观察一节的输入；这张任务没有观察记录时为 undefined（说明里不出现这一节）。 */
-export function observationBriefInput(
+export async function observationBriefInput(
   ledger: Pick<LedgerStore, 'taskObservations'>,
   taskId: string,
   principal: Principal,
   samples?: SampleAccess,
-): BriefObservationInput | undefined {
+): Promise<BriefObservationInput | undefined> {
   const items = ledger.taskObservations(taskId, BRIEF_OBSERVATIONS_MAX)
   if (items.length === 0) return undefined
   const out: BriefSampleInput[] = []
   if (samples !== undefined) {
     const seen = new Set<string>()
+    const views = new Map<string, SampleSourceView | null>()
     for (const item of items) {
-      const readable =
-        samples.canQuery(principal, item.source) &&
-        (!samples.external(item.source) || principal.reads_external)
-      const found = samples.lookup(item.source, item.samples.lib, item.samples.rows)
+      if (!views.has(item.source))
+        views.set(item.source, await samples.open(item.source, principal))
+      const view = views.get(item.source) ?? null
+      const readable = view?.canQuery === true && (!view.external || principal.reads_external)
+      const found = view?.lookup(item.samples.lib, item.samples.rows) ?? new Map()
       for (const row of [...item.samples.rows].reverse()) {
         const key = `${item.source}#${item.samples.lib}#${row}`
         if (seen.has(key)) continue
@@ -72,38 +81,45 @@ export function observationBriefInput(
 }
 
 /**
- * 用采样数据文件做 `SampleAccess`：`source` 给出数据源此刻的身份快照（没登记或已删为 null），
- * `canQuery` 是此刻的查询权（由数据查询那一节提供）。库标识不同、行已清、身份变了都按已清除处理。
+ * 用采样数据文件做 `SampleAccess`：`load` 现读数据源文件（没登记、已删或不合法为 null），`canQuery`
+ * 是此刻的查询权（由数据查询那一节的规则判）。库标识不同、行已清、身份变了都按已清除处理。
  */
 export function sampleAccessFrom(o: {
-  store: Pick<ObservationsStore, 'get'>
-  source(id: string): SourceSnapshot | null
-  canQuery(principal: Principal, source: string): boolean
+  store: () => Pick<ObservationsStore, 'get'>
+  load(id: string): Promise<DataSource | null>
+  canQuery(principal: Principal, source: DataSource): boolean
 }): SampleAccess {
   return {
-    lookup(source, lib, rows) {
-      const snapshot = o.source(source)
-      const out = new Map<number, SampleRecord | null>()
-      for (const row of rows) {
-        const s = snapshot === null ? null : o.store.get({ lib, row }, snapshot)
-        out.set(
-          row,
-          s === null
-            ? null
-            : {
-                at: new Date(s.observed_at).toISOString(),
-                ...(s.status === null ? {} : { status: s.status }),
-                ...(s.value === null ? {} : { value: s.value }),
-                ...(typeof s.probe?.code === 'string' ? { code: s.probe.code } : {}),
-                ...(s.subject === null ? {} : { subject: s.subject }),
-                ...(s.fields === null ? {} : { fields: s.fields }),
-                ...(s.text === null ? {} : { text: s.text }),
-              },
-        )
+    async open(id, principal) {
+      const source = await o.load(id)
+      if (source === null) return null
+      const snapshot = snapshotOf(source)
+      const store = o.store()
+      return {
+        canQuery: o.canQuery(principal, source),
+        external: source.origin === 'external',
+        lookup(lib, rows) {
+          const out = new Map<number, SampleRecord | null>()
+          for (const row of rows) {
+            const s = store.get({ lib, row }, snapshot)
+            out.set(
+              row,
+              s === null
+                ? null
+                : {
+                    at: new Date(s.observed_at).toISOString(),
+                    ...(s.status === null ? {} : { status: s.status }),
+                    ...(s.value === null ? {} : { value: s.value }),
+                    ...(typeof s.probe?.code === 'string' ? { code: s.probe.code } : {}),
+                    ...(s.subject === null ? {} : { subject: s.subject }),
+                    ...(s.fields === null ? {} : { fields: s.fields }),
+                    ...(s.text === null ? {} : { text: s.text }),
+                  },
+            )
+          }
+          return out
+        },
       }
-      return out
     },
-    canQuery: o.canQuery,
-    external: (source) => o.source(source)?.origin === 'external',
   }
 }

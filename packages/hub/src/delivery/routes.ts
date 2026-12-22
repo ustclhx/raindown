@@ -121,7 +121,7 @@ export function createDeliveryRoutes(
     if (!r.ok) return respond(c, r, roleClaimTaskData)
     // 领取成功后按最新快照生成任务说明（D8）。说明生成失败时领取照样有效：如实告诉调用方，不当成没领到。
     const { task, claim, claimed } = r.data
-    const brief = roleBriefOf(ledger, caller.principal, task, o.samples)
+    const brief = await roleBriefOf(ledger, caller.principal, task, o.samples)
     const data: Result<RoleClaimTaskData> = ok({
       claim: {
         claim_id: claim.claim_id,

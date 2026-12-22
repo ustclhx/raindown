@@ -40,7 +40,7 @@ import { createTelegramRoutes } from '../channels/telegram/routes.ts'
 import type { ChannelSpec } from '../channels/types.ts'
 import { type ObservationsStore, observationsPath, openObservations } from '../data/observations.ts'
 import { createDataRoutes } from '../data/routes.ts'
-import { createSourceService } from '../data/sources.ts'
+import { createSourceService, hubSampleAccess } from '../data/sources.ts'
 import { createEvidenceService, type EvidenceService } from '../delivery/evidence.ts'
 import { startClaimExpiry } from '../delivery/expiry.ts'
 import { createDeliveryRoutes } from '../delivery/routes.ts'
@@ -362,6 +362,23 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
     routes: (_ledger, { tokens }) => {
       if (!ledger || !config || !policiesService) return { mount: [] }
       const policy = policiesService
+      // 角色管理（add-role-claims D2、D3、D16）：与登记表共用一条写入队列。
+      const principals = createPrincipalService({
+        home: options.home,
+        tokens,
+        ledger,
+        // 最近的叫醒记录（只给本人，D12）：取自同一个发送器。
+        recentWakes: (id) => wake?.sender.recent(id) ?? [],
+      })
+      // 数据源与采样（add-observations-and-triage 第 2 节）：读外部内容的证据取自角色服务（D11），
+      // 还没签发过为 null（按角色文件判）。
+      const readsExternal = (id: string) => principals.evidence(id)?.reads_external ?? null
+      // 任务说明"观察"一节的采样（D12、D14）：每次现读数据源文件，查询权与数据查询同一条规则（P5–P7）。
+      const samples = hubSampleAccess({
+        home: options.home,
+        store: activeObservations,
+        readsExternal,
+      })
       const tasks = createTaskService({
         ledger,
         policy,
@@ -371,6 +388,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         verifyPolicy: verifyPolicyFromHome(options.home, policy),
         roles: roleLookupFromHome(options.home),
         principals: readPrincipalFrom(options),
+        samples,
         now: () => clock.now(),
       })
       // 交付服务（add-delivery-tasks D4–D8）：约定加载与结果单的登记值名单与账本写入用的相同。
@@ -504,14 +522,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         }
         return c.json({ ok: true as const, data })
       })
-      // 角色管理（add-role-claims D2、D3、D16）：与登记表共用一条写入队列。
-      const principals = createPrincipalService({
-        home: options.home,
-        tokens,
-        ledger,
-        // 最近的叫醒记录（只给本人，D12）：取自同一个发送器。
-        recentWakes: (id) => wake?.sender.recent(id) ?? [],
-      })
       // 试单（D13）：与删除角色排在同一条写入队列里，同一角色的新开、重跑与删除串行。
       const trials = createTrialService({
         home: options.home,
@@ -521,8 +531,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         now: () => clock.now(),
         ...(wake ? { wakes: wake.sender } : {}),
       })
-      // 数据源与采样（add-observations-and-triage 第 2 节）：读外部内容的证据取自角色服务（D11）。
-      const readsExternal = (id: string) => principals.evidence(id)?.reads_external === true
       const sources = createSourceService({
         home: options.home,
         tokens,
@@ -549,7 +557,13 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         },
         { path: '/', app: createPrincipalRoutes(principals, trials) },
         { path: '/', app: createTaskRoutes({ ledger, tasks, logger }) },
-        { path: '/', app: createDeliveryRoutes(delivery, ledger, evidence ? { evidence } : {}) },
+        {
+          path: '/',
+          app: createDeliveryRoutes(delivery, ledger, {
+            samples,
+            ...(evidence ? { evidence } : {}),
+          }),
+        },
         ...(probes ? [{ path: '/', app: createProbeRoutes(probes) }] : []),
         {
           path: '/',

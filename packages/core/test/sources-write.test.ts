@@ -34,9 +34,12 @@ let root: string
 let home: string
 const cfg = () => join(home, 'config')
 const file = (id: string) => join(cfg(), 'sources', `${id}.yaml`)
-/** 能读外部内容的角色（测试夹具：外读证据第 5 节才由签发固定，这里直接给）。 */
-const READERS = new Set(['fr'])
-const checks: SourceWriteChecks = { readsExternal: (id) => READERS.has(id) }
+/**
+ * 第一次签发凭据时记下的"能不能读外部内容"（证据）；不在表里的是还没签发过（null，按角色文件判）。
+ * `flip` 的角色文件写着能读，证据却是不能读（手改过）。
+ */
+const EVIDENCE: Record<string, boolean> = { aa: false, fr: true, flip: false }
+const checks: SourceWriteChecks = { readsExternal: (id) => EVIDENCE[id] ?? null }
 
 const commits = async () =>
   Number((await git(cfg(), ['rev-list', '--count', 'HEAD'])).stdout.trim())
@@ -74,7 +77,9 @@ beforeEach(async () => {
     )
   }
   principal('aa')
-  principal('fr')
+  principal('fr', { reads_external: true })
+  principal('fresh', { reads_external: true })
+  principal('flip', { reads_external: true })
   principal('nocap', { can: [] })
   await git(cfg(), ['add', '-A'])
   await git(cfg(), ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'fixture'])
@@ -109,6 +114,22 @@ describe('新建', () => {
     expect(await head('site-health')).toBe(text)
     const log = (await git(cfg(), ['log', '-1', '--format=%s'])).stdout.trim()
     expect(log).toBe('source: 新建数据源 site-health')
+  })
+
+  test('还没签发过的角色按角色文件判能不能读外部内容；有证据且与文件不一致时拒绝', async () => {
+    expect((await createSource(home, 'feed', { ...FEED, writers: ['fresh'] }, checks)).ok).toBe(
+      true,
+    )
+    const r = await createSource(home, 'feed2', { ...FEED, writers: ['flip'] }, checks)
+    expect(r).toMatchObject({ ok: false, error: { code: 'invalid_data_source' } })
+    if (!r.ok) {
+      expect(r.error.message).toContain('与第一次签发凭据时不一样')
+      const paths = (r.error.details as { problems: { path: string }[] }).problems.map(
+        (p) => p.path,
+      )
+      expect(paths).toEqual(['writers.0'])
+    }
+    expect(disk('feed2')).toBeNull()
   })
 
   test('外部数据源配了不能读外部内容的写入者：invalid_data_source，文件与提交都不变', async () => {

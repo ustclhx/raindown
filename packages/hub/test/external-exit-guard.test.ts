@@ -14,6 +14,7 @@ import { z } from 'zod'
 import { briefContext } from '../src/briefs/index.ts'
 import { toOutbound } from '../src/channels/render.ts'
 import { listOpenItems } from '../src/channels/telegram/commands.ts'
+import { dataHome, ROLE_TOKENS, startDataHub } from './data-fixtures.ts'
 import { deliveryEnv, type Env, WS } from './delivery-fixtures.ts'
 import { callMsg, startEntryHub, toolDoc } from './mcp-entry-fixtures.ts'
 import { boundSecret, cleanRoots, roleRecord, roleSecret } from './roles-fixtures.ts'
@@ -101,6 +102,15 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'leases-renew': managed,
   'leases-complete': managed,
   'briefs-update': { no_external_text: '项目简报：本人与主管写的文字' },
+  'data-put': { no_external_text: '收数据回执：编号、条数与中枢写的固定说明，不回显采样' },
+  'data-query': { exit: '采样原文清洗后包住进 data；外部数据源只给能读外部内容的角色（P5）' },
+  'sources-list': config,
+  'sources-show': config,
+  'sources-add': config,
+  'sources-edit': config,
+  'sources-remove': config,
+  'source-keys-issue': config,
+  'source-keys-revoke': config,
   'briefs-context': { exit: '项目简报里的收件箱标题' },
   'supervisor-ask': managed,
   'supervisor-patrol-report': managed,
@@ -667,3 +677,38 @@ checks:
   }
   expect([cursors.size > 1, restored === content]).toEqual([true, true])
 })
+
+exitTest(
+  ['data-query'],
+  '查数据：外部数据源的原文只给能读外部内容的角色和本人，并且只在包裹里；不能读的角色与不存在相同',
+  async () => {
+    const roots: string[] = []
+    const h = await startDataHub(await dataHome(roots))
+    try {
+      await h.addSource('feed', {
+        name: '外部订阅',
+        workspace: 'ws/demo',
+        origin: 'external',
+        writers: ['fr'],
+      })
+      const put = await h.call('/v1/data/feed', ROLE_TOKENS.fr, {
+        body: { samples: [{ subject: 'post', text: `外部来的 ${MARK}`, fields: { note: MARK } }] },
+      })
+      expect([put.status, put.text.includes(MARK)]).toEqual([200, false])
+      const plain = await h.call('/v1/data/feed', ROLE_TOKENS.aa)
+      expect([plain.status, plain.text.includes(MARK)]).toEqual([404, false])
+      for (const token of [ROLE_TOKENS.fr, h.userToken]) {
+        const r = await h.call('/v1/data/feed', token)
+        const outside = r.text.replace(/⟦外部内容 (RD-[0-9a-f]{16})⟧[\s\S]*?⟦\/外部内容 \1⟧/g, '')
+        expect([r.status, r.text.includes(MARK), outside.includes(MARK)]).toEqual([
+          200,
+          true,
+          false,
+        ])
+      }
+    } finally {
+      await h.stop()
+      cleanRoots(roots)
+    }
+  },
+)

@@ -25,7 +25,7 @@ import {
 /**
  * 数据源与收数据口的测试夹具（add-observations-and-triage 第 2 节）。三个开了 data_put、data_query 的角色：
  * - `aa`（凭据 1）：不能读外部内容，不在任何写入名单里；
- * - `fr`（凭据 2）：能读外部内容（测试夹具：登记表里首份凭据带 `reads_external: true`；第 5 节才由签发固定）；
+ * - `fr`（凭据 2）：能读外部内容（角色文件与登记表里的首份凭据都带 `reads_external: true`）；
  * - `logbot`（凭据 3）：不能读外部内容；
  * - `bb`（凭据 4）：只能进 `ws/demo-other`，不能读外部内容。
  * 只给测试用。
@@ -42,8 +42,13 @@ export const ROLE_TOKENS = {
 
 export async function dataHome(roots: string[]): Promise<string> {
   const home = await roleHome(roots, 'raindown-data-')
-  for (const id of ['aa', 'fr', 'logbot'])
+  for (const id of ['aa', 'logbot'])
     writePrincipal(home, id, { kind: 'automated', can: ['data_put', 'data_query'] })
+  writePrincipal(home, 'fr', {
+    kind: 'automated',
+    can: ['data_put', 'data_query'],
+    reads_external: true,
+  })
   writePrincipal(home, 'bb', {
     kind: 'automated',
     can: ['data_put', 'data_query'],

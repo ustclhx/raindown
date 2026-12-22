@@ -559,7 +559,7 @@ describe('角色读详情', () => {
     const w = await world({
       tasks: (s) => {
         const real = createTaskService({ ledger: s, workspaceExists: () => true, roles: anyRole })
-        return { ...real, roleShowTask: broken, roleListTasks: broken }
+        return { ...real, roleShowTask: async () => broken(), roleListTasks: broken }
       },
     })
     createDelivery(w.store, ID)

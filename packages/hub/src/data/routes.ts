@@ -85,7 +85,7 @@ export interface DataRoutesDeps {
   /** 当前的采样数据文件。 */
   store: () => ObservationsStore
   /** 角色能不能读外部内容（中枢的证据函数，D11）。 */
-  readsExternal: (roleId: string) => boolean
+  readsExternal: (roleId: string) => boolean | null
   now: () => number
   /** 同步判定入口（第 4 节接）。不提供时不判定。 */
   judge?: SampleJudge

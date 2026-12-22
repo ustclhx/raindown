@@ -11,6 +11,7 @@ import {
   type Principal,
   type Result,
   readSource,
+  readsExternalMatches,
   redactSecrets,
   removeSourceFile,
   type SourceDetailData,
@@ -30,6 +31,7 @@ import {
   sourceUsers,
   workspaceRefs,
 } from '@raindown/core'
+import { type SampleAccess, sampleAccessFrom } from '../ledger/observation-brief.ts'
 import type { HubTokenStore } from '../server/tokens.ts'
 import { probeFacts } from './facts.ts'
 import type { ObservationsStore } from './observations.ts'
@@ -51,7 +53,7 @@ export interface SourceServiceDeps {
   tokens: HubTokenStore
   store: () => ObservationsStore
   /** 角色能不能读外部内容（中枢的证据函数，D11）。 */
-  readsExternal: (roleId: string) => boolean
+  readsExternal: (roleId: string) => boolean | null
   now: () => number
   /**
    * 官方写入完成（`add`、`edit`、`remove` 成功）之后调用：第 3 节在这里做配置核对，让 `probe:` 规则立即与文件一致。
@@ -73,16 +75,21 @@ export interface SourceService {
   revokeKey(keyId: string): Promise<Result<SourceKeyRevokeData>>
 }
 
-/** 判定用的角色事实：现读的角色文件，加上中枢证据给出的"能读外部内容"。 */
+/**
+ * 判定用的角色事实：现读的角色文件。"能读外部内容"只在与第一次签发时的证据一致（或还没签发过）时按文件算，
+ * 不一致一律按不能读（认证本来就会拒绝这样的角色；这里不让手改文件单独打开外读，D11）。
+ */
 export const permitRoleOf = (
   principal: Principal,
-  readsExternal: (roleId: string) => boolean,
+  readsExternal: (roleId: string) => boolean | null,
 ): PermitRole => ({
   id: principal.id,
   kind: principal.kind,
   workspaces: principal.workspaces,
   can: principal.can,
-  reads_external: readsExternal(principal.id),
+  reads_external:
+    principal.reads_external &&
+    readsExternalMatches(principal.reads_external, readsExternal(principal.id)),
 })
 
 /** 数据源转回文件内容（查看与写入返回用）：探测类不带写入名单。 */
@@ -117,6 +124,24 @@ export function statusOf(store: ObservationsStore, s: DataSource, nowMs: number)
     }
   })
   return sourceStatus(samples, s, nowMs)
+}
+
+/**
+ * 任务说明"观察"一节读采样用的入口（D12、D14）：每次现读数据源文件；查询权与数据查询同一条规则
+ * （`sourceQueryAccess`，P5–P7），能不能读外部内容按 `permitRoleOf` 认证据。
+ */
+export function hubSampleAccess(
+  deps: Pick<SourceServiceDeps, 'home' | 'store' | 'readsExternal'>,
+): SampleAccess {
+  return sampleAccessFrom({
+    store: deps.store,
+    load: async (id) => {
+      const read = await readSource(deps.home, id)
+      return read.state === 'ok' ? read.source : null
+    },
+    canQuery: (principal, source) =>
+      sourceQueryAccess(permitRoleOf(principal, deps.readsExternal), source) === 'ok',
+  })
 }
 
 /** 状态给接口用：时间换成 ISO。 */
