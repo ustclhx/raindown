@@ -7,6 +7,8 @@ import {
   type HubConfig,
   type HubStatusData,
   inboxActRequest,
+  type KnowledgeSnapshots,
+  knowledgeSnapshots,
   listPrincipals,
   listSources,
   loadChannelsConfig,
@@ -16,6 +18,7 @@ import {
   loadWorkspaces,
   ok,
   type PrincipalKind,
+  policyActionsOf,
   policyRuleHash,
   type Result,
   raindownPaths,
@@ -156,6 +159,8 @@ export interface RunHubOptions
     defer?: (fn: () => void) => void
     onReady?: (s: { trigger: ReviewTrigger }) => void
   }
+  /** 知识库快照的注入点（测试用）：在取快照期间摆出"等待中改了状态"。缺省按 `brain/` 现取并按提交缓存。 */
+  knowledge?: (real: KnowledgeSnapshots) => KnowledgeSnapshots
   /** 收件箱的注入点（测试用）。 */
   inbox?: {
     /** 是否监听 config/inbox.yaml，默认 true。 */
@@ -398,6 +403,9 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
     routes: (_ledger, { tokens }) => {
       if (!ledger || !config || !policiesService) return { mount: [] }
       const policy = policiesService
+      // 知识库快照（add-reviewed-knowledge D15）：交付服务与自动化共用一份，按提交缓存。
+      const brainSnapshots = knowledgeSnapshots(raindownPaths(options.home).brain)
+      const knowledge = options.knowledge?.(brainSnapshots) ?? brainSnapshots
       // 角色管理（add-role-claims D2、D3、D16）：与登记表共用一条写入队列。
       const principals = createPrincipalService({
         home: options.home,
@@ -417,6 +425,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         evidence: (id) => principals.evidence(id),
         hasCredential: (id) => tokens.roleCredentials(id).some((c) => c.revoked_at === null),
         policyVersion: () => policy.version(),
+        policyActions: () => policyActionsOf(policy.current()?.rules ?? []),
+        knowledge,
         registeredSecrets: knownSecretRedactor(redactor.redact),
         now: () => clock.now(),
         logger,
@@ -452,6 +462,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         workspaceExists: workspaceCheckFromHome(options.home),
         registeredSecrets: knownSecretRedactor(redactor.redact),
         principals: readPrincipalFrom(options),
+        knowledge,
         now: () => clock.now(),
       })
       delegation = createDelegationService({
@@ -650,7 +661,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         },
         { path: '/', app: createSupervisorToolRoutes(tools) },
         // 任务绑定的知识读取（add-worker-credential-isolation D3）：只接受派工令牌。
-        { path: '/', app: createKbRoutes({ home: options.home, now: () => clock.now() }) },
+        { path: '/', app: createKbRoutes({ home: options.home, now: () => clock.now(), ledger }) },
         { path: '/', app: createUiLoginCodeRoutes(uiSessions) },
         {
           path: '/',
@@ -687,16 +698,11 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
             sources: {
               sources,
               store: activeObservations,
-              write: (source, samples) =>
-                writeSamples(
-                  {
-                    store: activeObservations,
-                    ...(automation ? { judge: automation.judge } : {}),
-                  },
-                  source,
-                  'user',
-                  samples,
-                ),
+              prepareWrite: async () => {
+                const judge = automation ? await automation.judge.prepare() : null
+                return (source, samples) =>
+                  writeSamples({ store: activeObservations }, judge, source, 'user', samples)
+              },
               ...(probes
                 ? { probe: (id: string) => (probes as ProbeService).probe(id, 'manual') }
                 : {}),

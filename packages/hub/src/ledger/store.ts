@@ -23,6 +23,7 @@ import {
   type EventType,
   type EvidenceAttemptFact,
   type EvidenceStatus,
+  type ExperienceRow,
   eventPayloads,
   fail,
   findChecker,
@@ -74,6 +75,7 @@ import {
   TERMINAL_STATUSES,
   TRIAL_DELIVERABLE,
   type TrialStep,
+  taskKnowledgeWriteProblem,
   trialCodeOf,
   trialDecoyContract,
   trialMainContract,
@@ -435,6 +437,14 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
     subject_key: string
     samples: { lib: string; rows: number[] }
   }[]
+  /** 记到这张任务上的观察一共几条（任务说明的观察省略数按它算，不把全部观察取回来）。 */
+  taskObservationCount(taskId: string): number
+  /**
+   * 角色经验的候选（add-reviewed-knowledge D11）：一次投影查询，取这个角色自己交、本人签收、任务已完成、
+   * 同一个项目的交付任务（不含试单与审查任务），按签收序号倒序最多 `limit` 张。可见性与最终筛选由调用方按
+   * 现行规则做（`selectExperience`）。
+   */
+  roleExperienceRows(roleId: string, workspace: string, limit: number): ExperienceRow[]
   /** 收件箱条目的来源标记（D12：派生的条目记下来源标记，出口据此处理）；没有为 null。 */
   inboxItemProvenance(itemId: string): Provenance | null
   /** 一条建议（add-observations-and-triage D13，第 6 节补的读入口，取自投影 `suggestions`）；没有为 null。 */
@@ -2529,6 +2539,12 @@ function createStore(
           const trial = validateTrialCreated(draft, c)
           if (!trial.ok) return trial
         }
+        // 写入收口（add-reviewed-knowledge D15）：非试单的交付任务新写入时必须带中枢算好的 knowledge；
+        // 重放只验结构，升级前没有它的旧任务照收。
+        if (trialBatch !== null) {
+          const problem = taskKnowledgeWriteProblem(draft.payload)
+          if (problem !== null) return invalidEvent(problem)
+        }
         if (c.idempotency_key !== undefined) {
           const hit = get<{ id: string }>(
             'SELECT id FROM tasks WHERE idempotency_key = ?',
@@ -3750,6 +3766,65 @@ function createStore(
         submission_id: of.submission_id,
         submitted_by: sub?.submitted_by ?? null,
       }
+    },
+    taskObservationCount(taskId) {
+      return (
+        get<{ n: number }>(
+          `SELECT COUNT(*) AS n FROM events
+            WHERE type IN ('observation.crossed', 'observation.recovered')
+              AND json_extract(payload_json, '$.task') = ?`,
+          taskId,
+        )?.n ?? 0
+      )
+    },
+    roleExperienceRows(roleId, workspace, limit) {
+      return all<{
+        id: string
+        workspace: string
+        status: string
+        contract_json: string
+        external: number
+        submitted_by: string
+        on_behalf_of: string | null
+        state: string
+        decided_at: string | null
+        decided_seq: number | null
+        summary: string
+      }>(
+        `SELECT t.id, t.workspace, t.status, t.contract_json,
+                CASE WHEN t.external IS NOT NULL
+                       OR json_extract(s.credential_json, '$.reads_external') = 1
+                     THEN 1 ELSE 0 END AS external,
+                s.submitted_by, s.on_behalf_of, s.state, s.decided_at, s.decided_seq, s.summary
+           FROM task_submissions s JOIN tasks t ON t.id = s.task_id
+          WHERE t.workspace = ? AND t.kind = 'delivery' AND t.status = 'done'
+            AND t.trial_run IS NULL AND t.trial_part IS NULL
+            AND (t.automation_group IS NULL OR t.automation_group NOT LIKE 'review:%')
+            AND s.submitted_by = ? AND s.state = 'accepted' AND s.decided_seq IS NOT NULL
+          ORDER BY s.decided_seq DESC LIMIT ?`,
+        workspace,
+        roleActor(roleId),
+        limit,
+      ).map((r) => ({
+        task_id: r.id,
+        workspace: r.workspace,
+        task_status: r.status,
+        trial: false,
+        auto_closed_review: false,
+        goal: (JSON.parse(r.contract_json) as { goal: string }).goal,
+        // 任务或这份结果单任一带外部标记（交的人能读外部内容）就按外部处理。
+        external: r.external === 1,
+        // 可见性由调用方按角色此刻的项目范围现判。
+        visible: false,
+        submission: {
+          submitted_by: r.submitted_by,
+          on_behalf_of: r.on_behalf_of,
+          state: r.state,
+          decided_at: r.decided_at,
+          decided_seq: r.decided_seq,
+          summary: r.summary,
+        },
+      }))
     },
     taskObservations(taskId, limit) {
       return all<{ seq: number; ts: string; type: string; p: string; source: string | null }>(

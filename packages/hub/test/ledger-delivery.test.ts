@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { openDatabase } from '@raindown/core'
+import { openDatabase, UNAVAILABLE_KNOWLEDGE } from '@raindown/core'
 import type { EventInput, LedgerStore } from '../src/index.ts'
 import { SecretRedactor } from '../src/secrets/redactor.ts'
 import {
@@ -121,7 +121,11 @@ describe('建任务：固定的约定副本与负责人', () => {
     const managed = store.append(
       {
         ...drafts('t_m')['task.created'],
-        payload: { contract: contract(), deliverable: pinnedGeneral },
+        payload: {
+          contract: contract(),
+          deliverable: pinnedGeneral,
+          knowledge: UNAVAILABLE_KNOWLEDGE,
+        },
       } as EventInput,
       user,
     )

@@ -11,6 +11,7 @@ import {
   triageGroup,
   trialDecoyContract,
   trialMainContract,
+  UNAVAILABLE_KNOWLEDGE,
 } from '@raindown/core'
 import { type EventInput, type LedgerStore, openLedger } from '../src/index.ts'
 import {
@@ -211,6 +212,7 @@ async function runSeed(seed: number) {
               assignee: MON_ROLE,
             }),
             deliverable: pinnedGeneral,
+            knowledge: UNAVAILABLE_KNOWLEDGE,
             readonly: true,
             automation: {
               role: MON_ROLE,
@@ -277,6 +279,7 @@ async function runSeed(seed: number) {
             payload: {
               contract: deliveryContractOf({ workspace: 'ws/a', goal: '按建议复核' }),
               deliverable: pinnedGeneral,
+              knowledge: UNAVAILABLE_KNOWLEDGE,
               suggestion: { id: sg, fingerprint: 'b'.repeat(64) },
             },
           } as EventInput,
@@ -427,6 +430,7 @@ async function runSeed(seed: number) {
                   ...(assignee === undefined ? {} : { assignee }),
                 }),
                 deliverable: pinnedGeneral,
+                knowledge: UNAVAILABLE_KNOWLEDGE,
                 ...(wake ? { wake_plan: wake } : {}),
               },
             },

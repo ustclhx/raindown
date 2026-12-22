@@ -16,7 +16,6 @@ import {
   type Principal,
   type TaskBrief,
   type TaskEventOut,
-  taskBrief,
   taskBriefSchema,
   taskView,
 } from '../src/index.ts'
@@ -38,8 +37,6 @@ import {
   BRIEF_GOAL_RESERVE_BYTES,
   BRIEF_PINNED_ITEM_SQUEEZED_BYTES,
   type BriefLayoutOptions,
-  type LayoutBrief,
-  layoutBriefSchema,
   layoutTaskBrief,
 } from '../src/principals/brief-layout.ts'
 
@@ -280,19 +277,8 @@ function layout(
   events: readonly TaskEventOut[],
   p: Principal,
   options: BriefLayoutOptions = {},
-): LayoutBrief {
-  const r = layoutTaskBrief(task, events, p, options)
-  if (!r.ok) throw new Error(r.error.code)
-  return r.data
-}
-
-function oldBrief(
-  task: BriefTask,
-  events: readonly TaskEventOut[],
-  p: Principal,
-  options: Parameters<typeof taskBrief>[3] = {},
 ): TaskBrief {
-  const r = taskBrief(task, events, p, options)
+  const r = layoutTaskBrief(task, events, p, options)
   if (!r.ok) throw new Error(r.error.code)
   return r.data
 }
@@ -316,9 +302,9 @@ const pinnedItems = (b: { pinned: TaskBrief['pinned'] }) =>
   Object.values(b.pinned).filter((p) => p !== undefined)
 
 /** 新布局的通用断言：上限、严格模式往返。 */
-function checkLayout(b: LayoutBrief) {
+function checkLayout(b: TaskBrief) {
   expect(bytes(b) <= BRIEF_MAX_BYTES).toBe(true)
-  const parsed = layoutBriefSchema().safeParse(JSON.parse(JSON.stringify(b)))
+  const parsed = taskBriefSchema.safeParse(JSON.parse(JSON.stringify(b)))
   expect(parsed.success && sameJson(parsed.data, b)).toBe(true)
 }
 
@@ -473,7 +459,7 @@ describe('没有规范、技能、经验时与 brief.ts 语义一致', () => {
     test(name, () => {
       const [task, events, p] = build()
       const random = () => '0123456789abcdef'
-      const before = oldBrief(task, events, p, { random })
+      const before = layout(task, events, p, { random })
       const after = layout(task, events, p, { random, knowledge: {} })
       expect(sameJson(after, before)).toBe(true)
       // 传空的三节与不传一样。
@@ -486,26 +472,21 @@ describe('没有规范、技能、经验时与 brief.ts 语义一致', () => {
     })
   }
 
-  test('有观察且都放得下：只多出观察的省略数 0', () => {
+  test('有观察且都放得下：十条全放下，观察的省略数 0', () => {
     const l = new Ledger()
     l.created()
     const options = { observation: observationInput(10) }
-    const before = oldBrief(makeTask(), l.events, ALPHA, options)
     const after = layout(makeTask(), l.events, ALPHA, options)
-    const { observation, ...rest } = after
-    const { observation: oldObservation, ...oldRest } = before
-    expect(sameJson(rest, oldRest)).toBe(true)
-    expect(observation?.omitted).toBe(0)
-    const { omitted: _omitted, ...obs } = observation ?? { omitted: -1 }
-    expect(sameJson(obs, oldObservation)).toBe(true)
+    checkLayout(after)
+    expect(after.observation?.items.length).toBe(10)
+    expect(after.observation?.omitted).toBe(0)
   })
 
-  test('必留内容本身放不下：两边都明确报 validation_failed', () => {
+  test('必留内容本身放不下：明确报 validation_failed', () => {
     const ws = `ws/${'w'.repeat(8200)}`
     const task = makeTask({ workspace: ws })
-    const before = taskBrief(task, [], ALPHA)
     const after = layoutTaskBrief(task, [], ALPHA)
-    expect([before.ok, after.ok]).toEqual([false, false])
+    expect(after.ok).toBe(false)
     expect(after.ok ? '' : after.error.code).toBe('validation_failed')
   })
 })
@@ -553,10 +534,9 @@ describe('规范整节', () => {
     expect(bytes(b.goal) >= BRIEF_GOAL_RESERVE_BYTES).toBe(true)
   })
 
-  test('旧的严格模式不解析新增的三节', () => {
+  test('正式的严格模式解析新增的三节', () => {
     const b = layout(makeTask(), [], ALPHA, { knowledge: { norms: fullNorms(0) } })
-    expect(taskBriefSchema.safeParse(b).success).toBe(false)
-    expect(layoutBriefSchema().safeParse(b).success).toBe(true)
+    expect(taskBriefSchema.safeParse(b).success).toBe(true)
   })
 })
 
@@ -603,7 +583,7 @@ describe('技能一节', () => {
     const packed = layout(makeTask(), [], ALPHA, { knowledge: { skills } }).skills
     const packedLength = (packed?.items ?? []).reduce((n, s) => n + s.description.length, 0)
     // 把项目标识逐步加长，直到描述被挤短；那时名字、版本和目标预留都还在。
-    let squeezed: LayoutBrief | null = null
+    let squeezed: TaskBrief | null = null
     for (let w = 1; w < 6000 && squeezed === null; w += 8) {
       const r = layoutTaskBrief(
         makeTask({ workspace: `ws/${'w'.repeat(w)}`, goal: LONG_GOAL }),
@@ -633,7 +613,7 @@ describe('四条置顶', () => {
   test('够的时候每条仍按 600 字节放，一个字不少', () => {
     const l = pinnedLedger()
     const task = makeTask({ claim: { claimant: 'role:alpha', claim: 2 } })
-    const before = oldBrief(task, l.events, ALPHA)
+    const before = layout(task, l.events, ALPHA)
     const b = layout(task, l.events, ALPHA, {
       knowledge: { norms: { pins: [norm(1, '短规范')], omitted: 0 } },
     })

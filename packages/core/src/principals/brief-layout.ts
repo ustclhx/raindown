@@ -1,4 +1,3 @@
-import { z } from 'zod'
 import { subjectLabel } from '../automation/checks.ts'
 import {
   EXPERIENCE_SECTION_MAX_BYTES,
@@ -9,19 +8,18 @@ import {
 } from '../kb/experience.ts'
 import {
   briefNormsBytes,
-  HUMAN_CHECK_TEXT,
   NORMS_SECTION_MAX_BYTES,
   type NormPack,
   normBriefItem,
 } from '../kb/norms.ts'
-import { packSkills, SKILLS_HINT, SKILLS_SECTION_MAX_BYTES, type SkillPin } from '../kb/skills.ts'
-import { taskId, timestamp } from '../ledger/common.ts'
+import { packSkills, type SkillPin } from '../kb/skills.ts'
 import type { RoleCredentialSnapshot } from '../ledger/delivery.ts'
 import type { TaskEventOut } from '../ledger/protocol.ts'
 import { DATA_FIELD_HINT, externalPlaceholder } from '../provenance/exit.ts'
 import { sanitizeExternal } from '../provenance/sanitize.ts'
 import { fail, ok, type Result } from '../result.ts'
 import {
+  answerText,
   BRIEF_CONTEXT_ITEM_MAX_BYTES,
   BRIEF_CONTEXT_TOTAL_MAX_BYTES,
   BRIEF_GOAL_MAX_BYTES,
@@ -35,12 +33,15 @@ import {
   type BriefDeliverable,
   type BriefField,
   type BriefHistoryItem,
+  type BriefNorms,
   type BriefObservationInput,
   type BriefPinnedItem,
+  type BriefSkills,
   type BriefTask,
-  briefObservation,
   fitPrefix,
+  fitString,
   jsonBytes,
+  questionText,
   READONLY_TASK_NOTE,
   roleEventText,
   roleVisibleEvents,
@@ -48,7 +49,7 @@ import {
   sampleDataRef,
   type TaskBrief,
   type TaskBriefOptions,
-  taskBriefSchema,
+  type ViewOf,
 } from './brief.ts'
 import {
   type BriefData,
@@ -65,20 +66,13 @@ import { knownCheckParams, type RoleEventView } from './role-events.ts'
 import { type Principal, roleActor } from './types.ts'
 
 /**
- * 任务说明的新布局（add-reviewed-knowledge D10、D11）：在现有任务说明上加"规范""技能""经验"三节，
- * 观察移到目标与经验之后按剩余空间放。全是纯函数，本节不接线（第 5 节接进 `brief.ts` 与中枢）。
+ * 角色领到的任务说明（add-role-claims D8；add-reviewed-knowledge D10、D11）：读任务详情与领取共用这一个函数。
  *
  * 打包顺序：骨架（含四条置顶的位置）→ 规范（整节）→ 技能 → 目标（至少留 1000 编码字节）→ 经验 →
  * 观察 → 上下文 → 约定 → 数据原文 → 历史。每放一段都按最终紧凑 JSON 的 UTF-8 字节量一次整体。
+ * 规范、技能取自建任务时固定的 `knowledge`（不带提交号、树编号、正文摘要）；经验由中枢按角色此刻可见的任务现算。
  *
- * 没有规范、技能、经验时，结果与 `brief.ts` 的 `taskBrief` 语义一致，只差观察的位置（以及观察放不下时
- * 多出的省略数和读法）。旧壳只读引用 `brief.ts` 的常量、模式与导出函数；三节的输入是第 1A 节知识模块的
- * 打包结果（`NormPack`、`SkillPin`、`ExperiencePack`），新字段不经旧的 `taskBriefSchema` 解析。
- * 记录、置顶、约定、观察四个私有函数与 `brief.ts` 同一规则（置顶多了可调的上限），第 5 节接线时合并为一份。
- *
- * 循环依赖：第 5 节要让 `brief.ts` 引用本文件。为此本文件在模块顶层**不读** `brief.ts` 的任何值
- * （常量、模式、函数只在函数体里用，`import type` 不算），这样两边互相引用时求值顺序不会出错。
- * 顶层只放不依赖 `brief.ts` 的新三节模式。
+ * 常量、字节函数、模式与历史文字都在 `brief.ts`；本文件单向引用它，`brief.ts` 不引用本文件。
  */
 
 // ---------- 常量 ----------
@@ -107,88 +101,8 @@ export interface BriefLayoutOptions extends TaskBriefOptions {
   knowledge?: BriefKnowledgeInput
 }
 
-// ---------- 三节的模式（顶层只依赖 zod、账本公共模式与知识模块） ----------
-
-const briefNormItem = z
-  .strictObject({
-    id: z.string(),
-    version: z.number().int().min(1),
-    effective_on: z.string(),
-    text: z.string(),
-    check: z.string().meta({ description: `"${HUMAN_CHECK_TEXT}"或"由程序检查：<中文名>"` }),
-  })
-  .meta({ description: '一条规范：完整正文，不截短' })
-
-export const briefNorms = z
-  .strictObject({
-    items: z.array(briefNormItem),
-    omitted: z.number().int().min(0).meta({ description: '没放进来的规范条数' }),
-  })
-  .meta({ description: `规范：任务建立时固定的版本，整节不超过 ${NORMS_SECTION_MAX_BYTES} 字节` })
-export type BriefNorms = z.infer<typeof briefNorms>
-
-const briefSkillItem = z
-  .strictObject({
-    id: z.string(),
-    version: z.string().nullable(),
-    description: z.string().meta({ description: '短描述，可能按余量截短；完整内容用 kb_get 读' }),
-  })
-  .meta({ description: '一个技能' })
-
-export const briefSkills = z
-  .strictObject({
-    hint: z.literal(SKILLS_HINT),
-    items: z.array(briefSkillItem),
-    omitted: z.number().int().min(0),
-  })
-  .meta({ description: `技能：名字与版本必送，整节不超过 ${SKILLS_SECTION_MAX_BYTES} 字节` })
-export type BriefSkills = z.infer<typeof briefSkills>
-
-const briefExperienceItem = z
-  .strictObject({
-    task: taskId,
-    decided_at: timestamp.meta({ description: '结果单的签收时间' }),
-    goal: z.string().optional(),
-    result: z.string().optional(),
-  })
-  .meta({
-    description: '一条经验；来自带外部内容任务的只有任务号与签收时间，目标与结论在 data 里',
-  })
-
-export const briefExperience = z
-  .strictObject({
-    items: z.array(briefExperienceItem).meta({ description: '新的在前' }),
-    omitted: z.number().int().min(0),
-  })
-  .meta({
-    description: `经验：你在这个项目里通过验收的任务，整节不超过 ${EXPERIENCE_SECTION_MAX_BYTES} 字节`,
-  })
-export type BriefExperience = z.infer<typeof briefExperience>
-
-/** 观察一节：在现有模式上加观察条数的省略数。 */
-export type LayoutObservation = NonNullable<TaskBrief['observation']> & { omitted: number }
-
-/** 新布局的任务说明：现有字段加三节，观察带省略数。 */
-export type LayoutBrief = Omit<TaskBrief, 'observation'> & {
-  norms?: BriefNorms
-  skills?: BriefSkills
-  experience?: BriefExperience
-  observation?: LayoutObservation
-}
-
-let layoutSchemaCache: z.ZodType<LayoutBrief> | undefined
-/** 新布局的严格模式（第 5 节并进 `taskBriefSchema`）。按需构造，避免模块顶层读 `brief.ts`。 */
-export function layoutBriefSchema(): z.ZodType<LayoutBrief> {
-  layoutSchemaCache ??= taskBriefSchema.extend({
-    norms: briefNorms.optional(),
-    skills: briefSkills.optional(),
-    experience: briefExperience.optional(),
-    observation: briefObservation
-      .extend({ omitted: z.number().int().min(0).meta({ description: '没放进来的观察条数' }) })
-      .optional(),
-  }) as unknown as z.ZodType<LayoutBrief>
-  return layoutSchemaCache
-}
+/** 观察一节（带观察条数的省略数）。 */
+type LayoutObservation = NonNullable<TaskBrief['observation']>
 
 /**
  * 规范整节：建单时已按 3072 字节装好（`packNorms`），这里整条照放、不截短。万一手里的副本超了
@@ -214,8 +128,6 @@ function actorName(who: string, me: Principal): string {
   if (who.startsWith('role:')) return roleName(who.slice('role:'.length), me)
   return who
 }
-
-type ViewOf<T extends RoleEventView['type']> = Extract<RoleEventView, { type: T }>
 
 function recordOf(task: BriefTask, views: readonly RoleEventView[], me: Principal) {
   let latestClaimant: string | null = null
@@ -294,10 +206,6 @@ interface PinnedSource {
 }
 type PinnedSources = Partial<Record<keyof TaskBrief['pinned'], PinnedSource>>
 
-const questionText = (v: ViewOf<'task.blocked'>) => v.payload.question?.text ?? v.payload.message
-const answerText = (v: ViewOf<'task.replied'>) =>
-  v.payload.text ?? (v.payload.kind === 'approve' ? '同意' : '不同意')
-
 /** 置顶区的四个来源（规则同 `brief.ts`：回答只答它之前最近一次卡住；换手关掉收件箱不算回答）。 */
 function pinnedSourcesOf(views: readonly RoleEventView[]): PinnedSources {
   const answered = new Set<number>()
@@ -352,9 +260,6 @@ function pinnedAt(sources: PinnedSources, limit: number): TaskBrief['pinned'] | 
   }
   return pinned
 }
-
-const fitString = (text: string, maxBytes: number) =>
-  fitPrefix(text, (s) => jsonBytes(s) <= maxBytes)
 
 function deliverableOf(
   task: BriefTask,
@@ -512,7 +417,7 @@ export interface BriefShellInput {
  * 合法的骨架：全部必留内容、最长的 `more`、其余空节，省略数取可能的最大值，截短标记取编码最长的 `false`。
  * 之后每放一段都量一次整体；最后换成实际的计数与写法，只会更短。
  */
-export function briefShell(input: BriefShellInput): LayoutBrief {
+export function briefShell(input: BriefShellInput): TaskBrief {
   return {
     ...input.head,
     pinned: input.pinned,
@@ -565,7 +470,7 @@ export function layoutTaskBrief(
   events: readonly TaskEventOut[],
   principal: Principal,
   options: BriefLayoutOptions = {},
-): Result<LayoutBrief> {
+): Result<TaskBrief> {
   const knowledge =
     task.contract.kind === 'delivery' && !task.contract.trial ? (options.knowledge ?? {}) : {}
   const rawViews = roleVisibleEvents(task.id, events)
@@ -580,7 +485,11 @@ export function layoutTaskBrief(
     options.observation === undefined ? undefined : observationOf(options.observation)
   // 一般数据：先采样、再记录（新的在前）。经验的片在经验一节随条目放，排在最前。
   const slices: DataSlice[] = sliceDataTexts([...(observation?.texts ?? []), ...eventTexts])
-  const observationCount = options.observation?.items.length ?? 0
+  // 观察条数按查询另带的总数算（全部历史，不只是取回的最近 10 条）。
+  const observationCount =
+    options.observation === undefined
+      ? 0
+      : Math.max(options.observation.total ?? 0, options.observation.items.length)
   const experiencePack = knowledge.experience
   const experiences =
     experiencePack === undefined ? [] : experienceEntries(experiencePack, principal.reads_external)
@@ -590,7 +499,7 @@ export function layoutTaskBrief(
   const allSlices = [...experiences.flatMap((e) => e.slices), ...slices]
   const tag = allSlices.length > 0 ? responseFenceTag(allSlices, options.random) : ''
   const contextAll = task.contract.kind === 'delivery' ? (task.contract.context ?? []) : []
-  const fits = (b: LayoutBrief) => jsonBytes(b) <= BRIEF_MAX_BYTES
+  const fits = (b: TaskBrief) => jsonBytes(b) <= BRIEF_MAX_BYTES
 
   const norms =
     knowledge.norms === undefined ||
@@ -643,7 +552,7 @@ export function layoutTaskBrief(
     })
   // 必需空间：骨架 + 规范 + 技能的名字与版本 + 目标预留（目标为空串时已算进 2 字节的引号）。
   const reserve = goalReserveBytes(task.contract.goal)
-  const fitsWithReserve = (b: LayoutBrief) => jsonBytes(b) + reserve - 2 <= BRIEF_MAX_BYTES
+  const fitsWithReserve = (b: TaskBrief) => jsonBytes(b) + reserve - 2 <= BRIEF_MAX_BYTES
 
   const pinnedFull = pinnedAt(sources, BRIEF_PINNED_ITEM_MAX_BYTES)
   if (pinnedFull === null) {
@@ -779,7 +688,7 @@ export function layoutTaskBrief(
   const observationsOmitted =
     observation === undefined ? 0 : observationCount - (brief.observation?.items.length ?? 0)
   const { data, experience, observation: obs, ...rest } = brief
-  const result: LayoutBrief = {
+  const result: TaskBrief = {
     ...rest,
     more: briefMore(contractFirst, observationsOmitted > 0),
     context_omitted: contextAll.length - brief.context.length,

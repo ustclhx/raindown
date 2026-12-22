@@ -11,7 +11,7 @@ import {
   type SearchInput,
   type SearchOutput,
 } from '../schema/search.ts'
-import { getEntry, queryIndex, searchIndex } from '../search/index-db.ts'
+import { getEntry, getPinnedSkillEntry, queryIndex, searchIndex } from '../search/index-db.ts'
 import { roleSessionOf } from './binding.ts'
 import { defineOperation, type OpContext } from './operation.ts'
 
@@ -115,11 +115,39 @@ export const kbGetOp = defineOperation({
   summary: '按标识读取完整知识条目',
   input: kbGetInput,
   positional: ['id'],
-  run: (input: { id: string }, ctx) =>
+  run: (input: { id: string; task?: string | undefined }, ctx) =>
     viaHub(ctx)
-      ? hubKb<GetOutput>(ctx, 'kb-get', { id: input.id })
-      : getEntry(ctx.home, input.id, localReader(ctx)),
+      ? hubKb<GetOutput>(ctx, 'kb-get', {
+          id: input.id,
+          ...(input.task === undefined ? {} : { task: input.task }),
+        })
+      : input.task === undefined
+        ? getEntry(ctx.home, input.id, localReader(ctx))
+        : localPinnedSkill(ctx, input.id, input.task),
 })
+
+/**
+ * 本机带 `task` 读（D9）：从中枢读这张任务（看不到与不存在都是 `not_found`），取建单事件里固定的技能树编号，
+ * 再在本机按那棵树读。只有本人的任务详情带树编号；其他身份拿不到就按读不到处理，不回退到当前版本。
+ */
+async function localPinnedSkill(
+  ctx: OpContext,
+  id: string,
+  task: string,
+): Promise<Result<GetOutput>> {
+  const notFound = fail('failure', 'not_found', `未找到条目：${id}`)
+  const shown = await new HubClient(ctx).showTask(task)
+  if (!shown.ok) return shown.error.code === 'not_found' ? notFound : shown
+  const created = shown.data.events.find((e) => e.type === 'task.created')
+  const knowledge =
+    created?.type === 'task.created' && created.payload.knowledge !== undefined
+      ? created.payload.knowledge
+      : undefined
+  const pins = (knowledge?.skills ?? []).flatMap((s) =>
+    'tree' in s && typeof s.tree === 'string' ? [{ id: s.id, tree: s.tree }] : [],
+  )
+  return getPinnedSkillEntry(ctx.home, pins, id, localReader(ctx))
+}
 
 export const kbQueryOp = defineOperation({
   name: 'kb_query',

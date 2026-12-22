@@ -78,6 +78,8 @@ export const taskCreateDeliveryOp = defineOperation({
     }),
   }),
   positional: ['goal'],
+  // 指定技能：`--skill <名>`，可写多次（最多 3 个）。
+  cliFlags: { skills: 'skill' },
   // 只读只有本人能选（D11）：角色会话的工具里没有这个字段。
   userOnlyFields: ['readonly'],
   inputHint: (raw) =>

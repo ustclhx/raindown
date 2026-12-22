@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import {
   type DataSource,
   fail,
+  knowledgeSnapshots,
   loadSource,
   localDate,
   policyVersion,
@@ -119,6 +120,8 @@ export async function autoEnv(roots: string[], o: AutoEnvOptions = {}): Promise<
       evidence: () => evidence,
       hasCredential: o.credential ?? (() => true),
       policyVersion: () => policyVersion([]),
+      policyActions: () => new Set(),
+      knowledge: knowledgeSnapshots(raindownPaths(home).brain),
       registeredSecrets: (t) => t,
       now: () => clock.t,
       logger: quiet,
@@ -137,7 +140,8 @@ export async function autoEnv(roots: string[], o: AutoEnvOptions = {}): Promise<
       samples,
     )
     const keys = [...new Set(samples.map((s) => subjectKey(s.subject)))]
-    return () => auto.judge({ source: src, writer, store: obs, rows, subject_keys: keys })
+    const judge = await auto.judge.prepare()
+    return () => judge({ source: src, writer, store: obs, rows, subject_keys: keys })
   }
   const events = () =>
     ledger.eventsAfter(0, {}, 100_000).map((e) => ({

@@ -288,7 +288,7 @@ kb_diff: { id, tier, path, workspace, base, after_digest, skill_root: <技能根
 
 **事件**：**不加新事件类型**。
 
-- `task.created` 加可选 `knowledge`：`{ state: 'ok' | 'unavailable', commit: <40 位> | null, norms: [{ id, version, effective_on, digest, text, check: {kind:'human'} | {kind:'checker', id, label} | {kind:'policy', action, label} }], norms_omitted, skills: [{ id, tree, version, description }] }`。只有中枢计算，任何请求模式都不接受它。写入收口：非试单的交付任务新写入时必须带它，规范整节按最终编码 ≤ 3072 字节、`skills` ≤ 3；重放只验结构。是否再在投影 `tasks` 里存一份由第 5 节实测定：按创建序号从事件读回能满足任务页与领取的延迟就不存。
+- `task.created` 加可选 `knowledge`：`{ state: 'ok' | 'unavailable', commit: <40 位> | null, norms: [{ id, version, effective_on, digest, text, check: {kind:'human'} | {kind:'checker', id, label} | {kind:'policy', action, label} }], norms_omitted, skills: [{ id, tree, version, description }] }`。只有中枢计算，任何请求模式都不接受它。写入收口：非试单的交付任务新写入时必须带它，规范整节按最终编码 ≤ 3072 字节、`skills` ≤ 3；重放只验结构。投影 `tasks` 不另存一份（第 5 节实测）：任务页与读任务说明本来就读这张任务的全部事件，`section=contract` 按（任务、类型）索引只取建单那一条；1500 张带 7 条规范的任务时，本人任务页平均约 0.2 毫秒、角色读说明约 0.8 毫秒、读合同约 0.5 毫秒、领取（含经验查询）约 1.5 毫秒（本机临时中枢）。
 - 建议四种事件加 `kind: kb_diff` 分支；写入收口核对 `effect.path` 等于内容的 `path`、`after_digest` 一致；重放不读 git。
 - `report.daily` 加可选 `knowledge` 段（D12）。
 - `task_proposal.created.decision_path` 写入收口只收 `internal/decisions/`，重放两种都收（D14）。
@@ -381,4 +381,4 @@ PRD §3 逐行：**装起来**——不加进程、端口、定时器、数据�
 
 ## 已定事项
 
-原列为"请使用者拍板"的三件事已定：旧知识库照常启动、不读、不迁移（D4）；外部调研的写入用独立能力 `kb_research`，PRD §6.1"按权限另开"从五项改为六项，在本变更第 9 节改 PRD（D15）；"需要我的"收进看板"等你"，原地址保留（D16）。实现时实测定下的：`SKILL.md` 通行格式允许的键（第 1A 节）；壳的上界与规范 3072、技能 512 是否放得下（第 4 节，量出来超了就降低常量并同步本设计与规格，不截短规范）；投影是否存规范副本（第 5 节）。
+原列为"请使用者拍板"的三件事已定：旧知识库照常启动、不读、不迁移（D4）；外部调研的写入用独立能力 `kb_research`，PRD §6.1"按权限另开"从五项改为六项，在本变更第 9 节改 PRD（D15）；"需要我的"收进看板"等你"，原地址保留（D16）。实现时实测定下的：`SKILL.md` 通行格式允许的键（第 1A 节）；壳的上界与规范 3072、技能 512 是否放得下（第 4 节，量出来超了就降低常量并同步本设计与规格，不截短规范）；投影是否存规范副本（第 5 节：不存，从建单事件读回，见 D15）。

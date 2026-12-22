@@ -12,6 +12,7 @@ import {
   ok,
   type TaskView,
   taskProposalDraft,
+  UNAVAILABLE_KNOWLEDGE,
   withDeliverableDefaults,
 } from '@raindown/core'
 import {
@@ -226,7 +227,11 @@ export function deliveryDrafts(
     'task.created': {
       ...base,
       type: 'task.created',
-      payload: { contract: deliveryContractOf({ workspace: ws }), deliverable: pinnedGeneral },
+      payload: {
+        contract: deliveryContractOf({ workspace: ws }),
+        deliverable: pinnedGeneral,
+        knowledge: UNAVAILABLE_KNOWLEDGE,
+      },
     },
     'task.claimed': {
       ...base,

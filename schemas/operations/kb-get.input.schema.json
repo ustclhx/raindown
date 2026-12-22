@@ -8,6 +8,11 @@
       "minLength": 1,
       "maxLength": 512,
       "description": "条目标识：相对 brain/ 的路径，不含 .md"
+    },
+    "task": {
+      "description": "带上任务编号时按这张任务建立时固定的技能版本读（只能读它固定的技能）",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
     }
   },
   "required": [

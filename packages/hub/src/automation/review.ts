@@ -1,4 +1,9 @@
-import { type EventPayload, readPrincipalsForAutomation, workspaceRefsSync } from '@raindown/core'
+import {
+  type EventPayload,
+  type KnowledgeSnapshot,
+  readPrincipalsForAutomation,
+  workspaceRefsSync,
+} from '@raindown/core'
 import type { LedgerStore } from '../ledger/store.ts'
 import type { Automation } from './index.ts'
 
@@ -13,7 +18,7 @@ import type { Automation } from './index.ts'
 
 export interface ReviewTriggerOptions {
   ledger: Pick<LedgerStore, 'subscribe'>
-  automation: () => Pick<Automation, 'fireDelivered'> | null
+  automation: () => Pick<Automation, 'fireDelivered' | 'takeKnowledge'> | null
   logger?: { warn(message: string, detail?: unknown): void }
   /** 延后执行（缺省 `setTimeout(fn, 0)`）；测试注入以摆出"判定还没执行就停机"与"两个回调倒序"。 */
   defer?: (fn: () => void) => void
@@ -47,12 +52,23 @@ export function createReviewTrigger(o: ReviewTriggerOptions): ReviewTrigger {
   let unsubscribe: (() => void) | null = null
   let stopped = false
 
-  const run = (taskId: string, submissionId: string, external: boolean) => {
+  const run = async (taskId: string, submissionId: string, external: boolean) => {
+    if (stopped) return
+    const before = o.automation()
+    if (!before) return
+    // 先取知识库快照（add-reviewed-knowledge D15）。等待之后重新看停机与自动化，
+    // `fireDelivered` 再同步核对原任务、最新结果单、主人、项目与规则，不拿等待前的判断写账。
+    let knowledge: KnowledgeSnapshot
+    try {
+      knowledge = await before.takeKnowledge()
+    } catch {
+      knowledge = { state: 'unavailable' }
+    }
     if (stopped) return
     const automation = o.automation()
     if (!automation) return
     try {
-      const r = automation.fireDelivered(taskId, submissionId, external)
+      const r = automation.fireDelivered(taskId, submissionId, external, knowledge)
       if (!r.ok) o.logger?.warn('审查判定没有记下', { task: taskId, code: r.error.code })
     } catch (err) {
       o.logger?.warn('审查判定出错', {
@@ -76,12 +92,10 @@ export function createReviewTrigger(o: ReviewTriggerOptions): ReviewTrigger {
         })
         pending.add(settled)
         defer(() => {
-          try {
-            run(taskId, p.submission_id, p.provenance !== undefined)
-          } finally {
+          void run(taskId, p.submission_id, p.provenance !== undefined).finally(() => {
             pending.delete(settled)
             done()
-          }
+          })
         })
       })
     },

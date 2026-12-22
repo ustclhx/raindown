@@ -494,3 +494,59 @@ describe('2 起：外部调研的读出口已登记', () => {
     expect(declared('kb-query')).toBe(false)
   })
 })
+
+// ---------- 第 5 节反转 ----------
+
+describe('5 起：task.created 带 knowledge', () => {
+  test('经真实建单接口建一张：事件里带 knowledge，固定了 brain 当前提交里那条适用的规范', async () => {
+    const home = await freshHome('raindown-not-enabled-knowledge-')
+    writeWorkspace(home, 'xuanxue-saas', {
+      id: 'xuanxue-saas',
+      kind: 'product',
+      name: 'Xuanxue',
+      description: '东西方双站',
+      repos: [],
+    })
+    writeKbFile(home, 'norms/commit.md', normHeaderOf({ title: '干支日 提交规范' }))
+    const brain = raindownPaths(home).brain
+    for (const args of [
+      ['add', '-A'],
+      ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'x'],
+    ]) {
+      const r = Bun.spawnSync(['git', '-C', brain, ...args])
+      expect(r.exitCode).toBe(0)
+    }
+    const started = await runHub({
+      home,
+      port: 0,
+      logger: { info() {}, warn() {} },
+      secrets: { watch: false },
+      inbox: { watch: false, channels: [] },
+    })
+    if (!started.ok) throw new Error(started.error.message)
+    const hub = started.data
+    let taskId = ''
+    try {
+      const token = readFileSync(raindownPaths(home).hubToken, 'utf8').trim()
+      const res = await fetch(`http://127.0.0.1:${hub.port}/v1/delivery-tasks`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ goal: '整理', workspace: 'ws/xuanxue-saas' }),
+      })
+      expect(res.status).toBe(201)
+      taskId = ((await res.json()) as { data: { task: { id: string } } }).data.task.id
+    } finally {
+      await hub.stop()
+    }
+    const db = await openDatabase(raindownPaths(home).ledgerDb)
+    const row = db
+      .prepare("SELECT payload_json FROM events WHERE type = 'task.created' AND task_id = ?")
+      .get(taskId) as { payload_json: string }
+    db.close()
+    const knowledge = JSON.parse(row.payload_json).knowledge
+    expect([knowledge?.state, knowledge?.norms.map((n: { id: string }) => n.id)]).toEqual([
+      'ok',
+      ['norms/commit'],
+    ])
+  })
+})

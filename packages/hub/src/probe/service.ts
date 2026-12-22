@@ -153,6 +153,10 @@ export function createProbeService(o: ProbeServiceOptions): ProbeService {
     if (reading === PROBE_CANCELLED || stopped) {
       return fail('retryable', 'hub_busy', '中枢正在停止，这次探测没有记下')
     }
+    // 判定要的知识库快照在写采样之前取好（add-reviewed-knowledge D15）；下面的复核在它之后，
+    // 写采样到写账之间不再等待。
+    const judge = (await o.judge?.()?.prepare()) ?? null
+    if (stopped) return fail('retryable', 'hub_busy', '中枢正在停止，这次探测没有记下')
     // 返回时再比一次：不一致就丢弃，不写采样。
     const after = await current(id)
     if (
@@ -189,7 +193,7 @@ export function createProbeService(o: ProbeServiceOptions): ProbeService {
       [{ status: sampleStatus(reading), value: reading.duration_ms, probe: { ...detail } }],
     )
     // 写完采样立即判定，中间没有 await（D5、D10）。判定失败不影响这次探测的结果。
-    o.judge?.()?.({
+    judge?.({
       source: after.source,
       writer: 'hub',
       store,

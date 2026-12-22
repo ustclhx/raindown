@@ -44,6 +44,7 @@ import {
   ruleWhenText,
   type ShowRoleTrialData,
   trialPrompt,
+  UNAVAILABLE_KNOWLEDGE,
   WAKE_COMMAND_ARGS_MAX,
   type WakeSecretsStatusData,
   wakeSecretPath,
@@ -554,6 +555,8 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
               matched_rules: [],
             },
             deliverable: pinned.data,
+            // 样例只看说明的样子，不固定规范与技能（"规范与技能"一节由第 8B 节接）。
+            knowledge: UNAVAILABLE_KNOWLEDGE,
           },
         },
         { actor: 'user' },

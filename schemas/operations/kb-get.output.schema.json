@@ -47,6 +47,11 @@
         },
         "raw_header": {
           "type": "string"
+        },
+        "note": {
+          "description": "技能里的文件：Raindown 不执行它",
+          "type": "string",
+          "const": "Raindown 不执行这个文件"
         }
       },
       "required": [

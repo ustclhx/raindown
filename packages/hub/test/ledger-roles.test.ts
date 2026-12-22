@@ -9,6 +9,7 @@ import {
   TRIAL_DENIED_CODE,
   trialDecoyContract,
   trialMainContract,
+  UNAVAILABLE_KNOWLEDGE,
 } from '@raindown/core'
 import type { EventInput, LedgerStore } from '../src/index.ts'
 import {
@@ -434,6 +435,7 @@ describe('建任务的键按身份隔离（D9）', () => {
       payload: {
         contract: deliveryContractOf({ ...(key === undefined ? {} : { idempotency_key: key }) }),
         deliverable: pinnedGeneral,
+        knowledge: UNAVAILABLE_KNOWLEDGE,
       },
     }) as EventInput
 
@@ -1651,7 +1653,11 @@ describe('试单（D13）', () => {
           type: 'task.created',
           task_id: 't_child',
           workspace: WS,
-          payload: { contract: deliveryContractOf({ parent: MAIN }), deliverable: pinnedGeneral },
+          payload: {
+            contract: deliveryContractOf({ parent: MAIN }),
+            deliverable: pinnedGeneral,
+            knowledge: UNAVAILABLE_KNOWLEDGE,
+          },
         } as EventInput,
       ],
       ['user'],

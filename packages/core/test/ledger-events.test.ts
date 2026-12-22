@@ -17,6 +17,7 @@ import {
   TASK_STATUSES,
   type TaskStatus,
   TERMINAL_STATUSES,
+  UNAVAILABLE_KNOWLEDGE,
   withDeliverableDefaults,
 } from '../src/index.ts'
 import { MISSING_FIELD, VALID_PAYLOADS } from './fixtures/observation-events.ts'
@@ -753,7 +754,11 @@ describe('事件 schema', () => {
   test('task.created 可带固定的约定副本', () => {
     const created = (payload: Record<string, unknown>) =>
       ledgerEvent.safeParse(envelope('task.created', { ...task, payload }))
-    const r = created({ contract: deliveryContract, deliverable: pinned })
+    const r = created({
+      contract: deliveryContract,
+      deliverable: pinned,
+      knowledge: UNAVAILABLE_KNOWLEDGE,
+    })
     if (!r.success) throw new Error(r.error.message)
     expect(r.data.type === 'task.created' && 'deliverable' in r.data.payload).toBe(true)
     expect((r.data.payload as { deliverable?: unknown }).deliverable).toEqual(pinned)

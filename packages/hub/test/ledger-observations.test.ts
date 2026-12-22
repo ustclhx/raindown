@@ -10,6 +10,7 @@ import {
   scheduleGroup,
   subjectKey,
   triageGroup,
+  UNAVAILABLE_KNOWLEDGE,
   withDeliverableDefaults,
 } from '@raindown/core'
 import { VALID_PAYLOADS } from '../../core/test/fixtures/observation-events.ts'
@@ -81,6 +82,7 @@ function triageCreated(id: string, cond = COND, over: Record<string, unknown> = 
     payload: {
       contract: deliveryContractOf({ assignee: TRIAGE_ROLE }),
       deliverable: pinnedGeneral,
+      knowledge: UNAVAILABLE_KNOWLEDGE,
       readonly: true,
       automation: {
         role: TRIAGE_ROLE,
@@ -151,6 +153,7 @@ function reviewCreated(id: string, of: string, sub: string, rule = 'audit') {
     payload: {
       contract: deliveryContractOf({ assignee: REVIEWER, context: [`task:${of}`] }),
       deliverable: pinnedGeneral,
+      knowledge: UNAVAILABLE_KNOWLEDGE,
       readonly: true,
       automation: {
         role: REVIEWER,
@@ -257,6 +260,7 @@ function approvedTask(id: string, sg: string): EventInput[] {
       payload: {
         contract: deliveryContractOf(),
         deliverable: pinnedGeneral,
+        knowledge: UNAVAILABLE_KNOWLEDGE,
         suggestion: { id: sg, fingerprint: HEX64 },
       },
     } as EventInput,
@@ -319,6 +323,7 @@ function probeTask(store: LedgerStore, id: string, n: number) {
         payload: {
           contract: deliveryContractOf({ deliverable: 'site-fix' }),
           deliverable: pinnedProbe,
+          knowledge: UNAVAILABLE_KNOWLEDGE,
           probe_snapshot: SNAPSHOT,
         },
       } as EventInput,
@@ -726,6 +731,7 @@ describe('中枢取证', () => {
       payload: {
         contract: deliveryContractOf({ deliverable: 'site-fix' }),
         deliverable: pinnedProbe,
+        knowledge: UNAVAILABLE_KNOWLEDGE,
       },
     } as EventInput
     expect(rejected(store, () => store.append(base, user))).toBe('invalid_event')
@@ -798,6 +804,7 @@ describe('建单的新字段与叫醒计划', () => {
       payload: {
         contract: deliveryContractOf({ assignee: TRIAGE_ROLE }),
         deliverable: pinnedGeneral,
+        knowledge: UNAVAILABLE_KNOWLEDGE,
         wake_plan: plan,
       },
     } as EventInput

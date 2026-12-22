@@ -5,6 +5,7 @@ import {
   type ProvenanceInput,
   reviewGroup,
   scheduleGroup,
+  type TaskKnowledge,
   triageGroup,
   USER_ACTOR,
 } from '@raindown/core'
@@ -34,6 +35,8 @@ export interface HubTaskInput {
   /** 来源标记的推导输入（D12）：分诊按数据源、审查按原任务与结果单、定时不带。 */
   mark: Extract<ProvenanceInput, { target: 'triage_task' | 'review_task' | 'schedule_task' }>
   policyVersion: string
+  /** 开单前取好的知识库快照构造的规范（add-reviewed-knowledge D8）；中枢开的任务不指定技能。 */
+  knowledge: TaskKnowledge
   /**
    * 叫醒计划（add-observations-and-triage D14、role-wake）：规则主人登记了叫醒方式时由中枢算出，
    * `{ role: 主人, pickup_minutes: 主人此刻的值 }`；没登记不带。
@@ -76,6 +79,7 @@ export function hubTaskCreated(id: string, i: HubTaskInput): EventInput {
       contract,
       mandate: { created_by: 'hub', origin: 'hub', policy_version: i.policyVersion },
       deliverable: i.deliverable,
+      knowledge: i.knowledge,
       readonly: true,
       automation: {
         role: i.role,

@@ -154,7 +154,12 @@ test('停机错过定时规则：每天 09:00 的规则在 08:00–10:00 停机�
   expect(await created()).toBe(0)
   // 次日 09:00 开一张。
   await clock.advance(new Date(2026, 11, 22, 9, 0, 30).getTime() - clock.time)
-  const events = await h.events()
+  // 到点回调先异步取知识库快照再写账（add-reviewed-knowledge D15）：等它写完。
+  let events = await h.events()
+  for (let i = 0; i < 100 && !events.some((e) => e.type === 'automation.fired'); i++) {
+    await Bun.sleep(20)
+    events = await h.events()
+  }
   const fired = events.filter((e) => e.type === 'automation.fired')
   expect(fired.map((e) => [e.payload.outcome, e.payload.planned_at])).toEqual([
     ['opened', new Date(2026, 11, 22, 9, 0, 0).toISOString()],

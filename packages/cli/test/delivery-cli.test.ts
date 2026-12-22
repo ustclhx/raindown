@@ -806,3 +806,52 @@ describe('9A.4 帮助文字与工具说明', () => {
     await codex.close()
   })
 })
+
+describe('指定技能（add-reviewed-knowledge 第 5 节）', () => {
+  /** 写一个技能并提交进 brain（不读全局 git 配置）。 */
+  function commitSkill(name: string, script: string) {
+    const dir = join(raindownPaths(home).brain, 'skills', name)
+    mkdirSync(join(dir, 'scripts'), { recursive: true })
+    writeFileSync(join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: 打个招呼\n---\n用法\n`)
+    writeFileSync(join(dir, 'scripts', 'hello.sh'), script)
+    for (const args of [
+      ['add', '-A'],
+      ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'x'],
+    ]) {
+      const r = Bun.spawnSync(['git', '-C', raindownPaths(home).brain, ...args], {
+        env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+      })
+      expect(r.exitCode).toBe(0)
+    }
+  }
+
+  test('task new --skill 可写多次；kb get --task 按任务固定的版本读，不带 --task 读当前版本', async () => {
+    commitSkill('hello', 'echo v1\n')
+    commitSkill('other', 'echo other\n')
+    const id = await newTask('用技能', '--skill', 'hello', '--skill', 'other')
+    const created = store().latestTaskEvent(id, 'task.created')
+    const skills = created?.type === 'task.created' ? (created.payload.knowledge?.skills ?? []) : []
+    expect(skills.map((s) => s.id)).toEqual(['skills/hello', 'skills/other'])
+    commitSkill('hello', 'echo v2\n')
+    const pinned = await cli('kb', 'get', 'skills/hello/scripts/hello.sh', '--task', id)
+    const current = await cli('kb', 'get', 'skills/hello/scripts/hello.sh')
+    expect([pinned.exit, pinned.doc.data?.body, pinned.doc.data?.note]).toEqual([
+      0,
+      'echo v1\n',
+      'Raindown 不执行这个文件',
+    ])
+    expect([current.exit, current.doc.data?.body]).toEqual([0, 'echo v2\n'])
+    // 四个技能：用法错误，不建任务。
+    const before = lastSeq()
+    const four = await cli(
+      'task',
+      'new',
+      '四个',
+      '--workspace',
+      WS,
+      ...['a', 'b', 'c', 'd'].flatMap((n) => ['--skill', n]),
+    )
+    expect([four.exit, four.doc.error?.code]).toEqual([2, 'invalid_arguments'])
+    expect(lastSeq()).toBe(before)
+  })
+})

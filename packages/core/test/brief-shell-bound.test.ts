@@ -12,13 +12,12 @@ import {
 } from '../src/index.ts'
 import { NORMS_SECTION_MAX_BYTES, type NormPin } from '../src/kb/norms.ts'
 import { packSkills, SKILLS_SECTION_MAX_BYTES, type SkillPin } from '../src/kb/skills.ts'
+import { type TaskBrief, taskBriefSchema } from '../src/principals/brief.ts'
 import {
   BRIEF_GOAL_RESERVE_BYTES,
   BRIEF_PINNED_ITEM_SQUEEZED_BYTES,
   type BriefShellInput,
   briefShell,
-  type LayoutBrief,
-  layoutBriefSchema,
   layoutTaskBrief,
 } from '../src/principals/brief-layout.ts'
 
@@ -166,7 +165,7 @@ describe('壳的上界（D10）', () => {
   for (const [name, unit] of units) {
     test(`最长骨架 + 规范 3072 + 技能 512 + 目标 1000 ≤ 8192（${name}）`, () => {
       const shell = briefShell(envelopeShell(unit))
-      const full: LayoutBrief = { ...shell, goal: goalOf(unit), goal_truncated: false }
+      const full: TaskBrief = { ...shell, goal: goalOf(unit), goal_truncated: false }
       // 全部空节、省略数与观察读法都在。
       const present = [
         shell.experience?.omitted === MAX,
@@ -179,7 +178,7 @@ describe('壳的上界（D10）', () => {
       expect(present.every(Boolean)).toBe(true)
       expect(bytes(full) <= BRIEF_MAX_BYTES).toBe(true)
       // 结构合法：严格模式能往返（包络之外的长度不在模式里限制）。
-      expect(layoutBriefSchema().safeParse(full).success).toBe(true)
+      expect(taskBriefSchema.safeParse(full).success).toBe(true)
     })
   }
 
@@ -197,7 +196,7 @@ describe('壳的上界（D10）', () => {
         },
       }
       expect(bytes(full)).toBeLessThanOrEqual(BRIEF_MAX_BYTES)
-      expect(layoutBriefSchema().safeParse(full).success).toBe(true)
+      expect(taskBriefSchema.safeParse(full).success).toBe(true)
     }
   })
 })
@@ -403,7 +402,7 @@ describe('按包络装一张真实任务', () => {
     expect(pinned.every((p) => bytes(p) <= BRIEF_PINNED_ITEM_SQUEEZED_BYTES && p.truncated)).toBe(
       true,
     )
-    expect(layoutBriefSchema().safeParse(b).success).toBe(true)
+    expect(taskBriefSchema.safeParse(b).success).toBe(true)
   })
 
   test('目标不足 1000 字节：只留它自己的长度，目标完整', () => {

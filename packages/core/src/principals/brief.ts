@@ -1,39 +1,36 @@
 import { z } from 'zod'
-import { subjectLabel } from '../automation/checks.ts'
+import { EXPERIENCE_SECTION_MAX_BYTES } from '../kb/experience.ts'
+import { HUMAN_CHECK_TEXT, NORMS_SECTION_MAX_BYTES } from '../kb/norms.ts'
+import { SKILLS_HINT, SKILLS_SECTION_MAX_BYTES } from '../kb/skills.ts'
 import { actor, taskId, taskStatus, timestamp } from '../ledger/common.ts'
-import { claimId, type RoleCredentialSnapshot } from '../ledger/delivery.ts'
+import { claimId } from '../ledger/delivery.ts'
 import type { TaskEventOut } from '../ledger/protocol.ts'
 import { type TaskStage, taskStageSchema } from '../ledger/stage.ts'
 import type { TaskView } from '../ledger/task.ts'
 import { DATA_FIELD_HINT } from '../provenance/exit.ts'
 import type { FenceRandom } from '../provenance/fence.ts'
-import { sanitizeExternal } from '../provenance/sanitize.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
 import { sourceId } from '../sources/schema.ts'
 import {
-  type BriefData,
-  type BriefDataItem,
   briefDataSchema,
   type DataSlice,
-  type DataText,
-  dataPointer,
   fenceSlice,
   responseFenceTag,
   sliceDataTexts,
   splitExternalView,
 } from './brief-data.ts'
 import {
-  knownCheckParams,
   ROLE_VISIBLE_EVENT_TYPES,
   type RoleEventView,
   roleEventView,
   roleEventViewSchema,
 } from './role-events.ts'
-import { type Principal, roleActor } from './types.ts'
 
 /**
- * 角色领到的任务说明、历史分页与列表项（add-role-claims D8）。全是纯函数，不碰中枢。
+ * 角色领到的任务说明的模式、历史分页与列表项（add-role-claims D8）。全是纯函数，不碰中枢。
+ * 任务说明本身由 `brief-layout.ts` 的 `layoutTaskBrief` 生成（add-reviewed-knowledge D10）；本文件不引用它，
+ * 布局模块单向引用这里的常量、字节函数与模式，没有循环依赖。
  *
  * 所有上限都按**最终紧凑 JSON**（`JSON.stringify`，含键名、引号、转义和元数据）的 UTF-8 字节数量，
  * 不按原文长度估。截短一律在完整字符（码点）处切，代理对不会被切开；截了的地方各自带标记，
@@ -117,7 +114,7 @@ export function fitPrefix(
   return { text: units.slice(0, low).join(''), truncated: true }
 }
 
-const fitString = (text: string, maxBytes: number) =>
+export const fitString = (text: string, maxBytes: number) =>
   fitPrefix(text, (s) => jsonBytes(s) <= maxBytes)
 
 // ---------- 模式 ----------
@@ -250,10 +247,73 @@ export const briefObservation = z
     items: z
       .array(briefObservationItem)
       .meta({ description: `最近至多 ${BRIEF_OBSERVATIONS_MAX} 条，新的在前` }),
+    omitted: z
+      .number()
+      .int()
+      .min(0)
+      .meta({ description: '没放进来的观察条数（含更早的）；全部观察用 section=history 读' }),
     samples: z.array(briefSample),
     samples_omitted: z.number().int().min(0),
   })
   .meta({ description: '观察：监测记到这张任务上的越线、恢复与相关采样' })
+
+// ---------- 规范、技能、经验三节（add-reviewed-knowledge D10、D11） ----------
+
+const briefNormItem = z
+  .strictObject({
+    id: z.string(),
+    version: z.number().int().min(1),
+    effective_on: z.string(),
+    text: z.string(),
+    check: z.string().meta({ description: `"${HUMAN_CHECK_TEXT}"或"由程序检查：<中文名>"` }),
+  })
+  .meta({ description: '一条规范：完整正文，不截短' })
+
+export const briefNorms = z
+  .strictObject({
+    items: z.array(briefNormItem),
+    omitted: z.number().int().min(0).meta({ description: '没放进来的规范条数' }),
+  })
+  .meta({ description: `规范：任务建立时固定的版本，整节不超过 ${NORMS_SECTION_MAX_BYTES} 字节` })
+export type BriefNorms = z.infer<typeof briefNorms>
+
+const briefSkillItem = z
+  .strictObject({
+    id: z.string(),
+    version: z.string().nullable(),
+    description: z.string().meta({ description: '短描述，可能按余量截短；完整内容用 kb_get 读' }),
+  })
+  .meta({ description: '一个技能' })
+
+export const briefSkills = z
+  .strictObject({
+    hint: z.literal(SKILLS_HINT),
+    items: z.array(briefSkillItem),
+    omitted: z.number().int().min(0),
+  })
+  .meta({ description: `技能：名字与版本必送，整节不超过 ${SKILLS_SECTION_MAX_BYTES} 字节` })
+export type BriefSkills = z.infer<typeof briefSkills>
+
+const briefExperienceItem = z
+  .strictObject({
+    task: taskId,
+    decided_at: timestamp.meta({ description: '结果单的签收时间' }),
+    goal: z.string().optional(),
+    result: z.string().optional(),
+  })
+  .meta({
+    description: '一条经验；来自带外部内容任务的只有任务号与签收时间，目标与结论在 data 里',
+  })
+
+export const briefExperience = z
+  .strictObject({
+    items: z.array(briefExperienceItem).meta({ description: '新的在前' }),
+    omitted: z.number().int().min(0),
+  })
+  .meta({
+    description: `经验：你在这个项目里通过验收的任务，整节不超过 ${EXPERIENCE_SECTION_MAX_BYTES} 字节`,
+  })
+export type BriefExperience = z.infer<typeof briefExperience>
 
 export const taskBriefSchema = z
   .strictObject({
@@ -265,17 +325,22 @@ export const taskBriefSchema = z
     record: briefRecord,
     pinned: briefPinned,
     more: z.string().meta({ description: '怎么读全文和更早的记录' }),
+    readonly: z.literal(READONLY_TASK_NOTE).optional().meta({ description: '只读任务才有' }),
+    norms: briefNorms.optional().meta({ description: '任务固定的规范；没有时不出现' }),
+    skills: briefSkills.optional().meta({ description: '任务固定的技能；没有时不出现' }),
     goal: z.string(),
     goal_truncated: z.boolean(),
+    experience: briefExperience
+      .optional()
+      .meta({ description: '你在这个项目里的经验；没有时不出现' }),
+    observation: briefObservation.optional(),
     context: z.array(z.strictObject({ text: z.string(), truncated: z.boolean() })),
     context_omitted: z.number().int().min(0),
     deliverable: briefDeliverable.nullable(),
     deliverable_omitted: z.boolean(),
+    data: briefDataSchema.optional(),
     history: z.array(briefHistoryItem).meta({ description: '新的在前' }),
     history_omitted: z.number().int().min(0),
-    readonly: z.literal(READONLY_TASK_NOTE).optional().meta({ description: '只读任务才有' }),
-    observation: briefObservation.optional(),
-    data: briefDataSchema.optional(),
   })
   .meta({
     title: 'Role task brief',
@@ -286,131 +351,14 @@ export type TaskBrief = z.infer<typeof taskBriefSchema>
 /** 生成任务说明与列表项要用的任务：任务视图加上读取时派生的阶段。 */
 export type BriefTask = TaskView & { stage: TaskStage | null }
 
-// ---------- 三行记录与置顶 ----------
+// ---------- 置顶与历史的文字 ----------
 
-const roleName = (id: string, me: Principal) => (id === me.id ? `你（角色 ${id}）` : `角色 ${id}`)
+export type ViewOf<T extends RoleEventView['type']> = Extract<RoleEventView, { type: T }>
 
-function actorName(who: string, me: Principal): string {
-  if (who === 'user') return '使用者本人'
-  if (who.startsWith('role:')) return roleName(who.slice('role:'.length), me)
-  return who
-}
-
-type ViewOf<T extends RoleEventView['type']> = Extract<RoleEventView, { type: T }>
-
-function recordOf(task: BriefTask, views: readonly RoleEventView[], me: Principal) {
-  let latestClaimant: string | null = null
-  // 作废的结果单：换手时作废的，以及取消时还在等验收的那份（与 hub 投影一致）。
-  const voided = new Set<string>()
-  let pending: string | null = null
-  for (const v of views) {
-    if (v.type === 'task.claimed') latestClaimant = v.payload.claimant
-    if (v.type === 'task.submitted') pending = v.payload.submission_id
-    if (
-      (v.type === 'task.accepted' || v.type === 'task.returned') &&
-      v.payload.submission_id === pending
-    ) {
-      pending = null
-    }
-    if (v.type === 'task.handed_off') {
-      if (v.payload.to_claim !== null) latestClaimant = v.payload.to_claim.claimant
-      const id = v.payload.voided_submission_id
-      if (id !== undefined) {
-        voided.add(id)
-        if (id === pending) pending = null
-      }
-    }
-    if (v.type === 'task.cancelled' && pending !== null) {
-      voided.add(pending)
-      pending = null
-    }
-  }
-  const handled_by =
-    task.claim !== null
-      ? actorName(task.claim.claimant, me)
-      : latestClaimant !== null
-        ? `${actorName(latestClaimant, me)}（领取已结束）`
-        : '还没有人领'
-
-  const submission = views.findLast(
-    (v): v is ViewOf<'task.submitted'> =>
-      v.type === 'task.submitted' && !voided.has(v.payload.submission_id),
-  )
-  if (submission === undefined) {
-    return views.some((v) => v.type === 'task.submitted')
-      ? { handled_by, submitted_by: '已交的结果单都已作废', signed_by: '无需签收' }
-      : { handled_by, submitted_by: '还没有交结果', signed_by: '使用者（还没有结果单要签收）' }
-  }
-  const credential = submission.payload.credential
-  const submitted_by =
-    credential.kind === 'user'
-      ? '使用者本人'
-      : `凭据 ${(credential as RoleCredentialSnapshot).id}，${roleName(
-          (credential as RoleCredentialSnapshot).role_id,
-          me,
-        )}，${submission.payload.on_behalf_of === 'user' ? '代使用者交' : '自己交'}`
-  const id = submission.payload.submission_id
-  const decided = views.findLast(
-    (v): v is ViewOf<'task.accepted'> | ViewOf<'task.returned'> =>
-      (v.type === 'task.accepted' || v.type === 'task.returned') && v.payload.submission_id === id,
-  )
-  const signed_by =
-    decided === undefined
-      ? '使用者（还没签收）'
-      : decided.type === 'task.returned'
-        ? '使用者（退回了这份结果单）'
-        : decided.payload.self_confirmed
-          ? submission.payload.on_behalf_of === 'user'
-            ? '使用者，本人确认（由 agent 代交）'
-            : '使用者，本人确认'
-          : '使用者'
-  return { handled_by, submitted_by, signed_by }
-}
-
-function pinnedItem(v: RoleEventView, text: string): BriefPinnedItem {
-  const base = { seq: v.seq, at: v.ts, by: v.actor }
-  const fitted = fitPrefix(
-    text,
-    (s) => jsonBytes({ ...base, text: s, truncated: s !== text }) <= BRIEF_PINNED_ITEM_MAX_BYTES,
-  )
-  return { ...base, ...fitted }
-}
-
-const questionText = (v: ViewOf<'task.blocked'>) => v.payload.question?.text ?? v.payload.message
-const answerText = (v: ViewOf<'task.replied'>) =>
+export const questionText = (v: ViewOf<'task.blocked'>) =>
+  v.payload.question?.text ?? v.payload.message
+export const answerText = (v: ViewOf<'task.replied'>) =>
   v.payload.text ?? (v.payload.kind === 'approve' ? '同意' : '不同意')
-
-/**
- * 置顶区。"还没获得回答"只看有没有对应的回答事件：一次回答答的是它之前最近一次卡住；
- * 那次卡住是提问，这个问题就算答了。换手关掉收件箱条目不算回答。
- */
-function pinnedOf(views: readonly RoleEventView[]) {
-  const answered = new Set<number>()
-  let lastBlocked: ViewOf<'task.blocked'> | null = null
-  for (const v of views) {
-    if (v.type === 'task.blocked') lastBlocked = v
-    if (v.type === 'task.replied' && lastBlocked !== null) answered.add(lastBlocked.seq)
-  }
-  const openQuestion = views.findLast(
-    (v): v is ViewOf<'task.blocked'> =>
-      v.type === 'task.blocked' && v.payload.reason === 'question' && !answered.has(v.seq),
-  )
-  const answer = views.findLast((v): v is ViewOf<'task.replied'> => v.type === 'task.replied')
-  const handoff = views.findLast(
-    (v): v is ViewOf<'task.handed_off'> =>
-      v.type === 'task.handed_off' && v.payload.note !== undefined,
-  )
-  const returned = views.findLast((v): v is ViewOf<'task.returned'> => v.type === 'task.returned')
-  const pinned: TaskBrief['pinned'] = {}
-  if (openQuestion !== undefined)
-    pinned.open_question = pinnedItem(openQuestion, questionText(openQuestion))
-  if (answer !== undefined) pinned.last_answer = pinnedItem(answer, answerText(answer))
-  if (handoff !== undefined)
-    pinned.last_handoff_note = pinnedItem(handoff, handoff.payload.note ?? '')
-  if (returned !== undefined)
-    pinned.last_return_reason = pinnedItem(returned, returned.payload.reason)
-  return pinned
-}
 
 // ---------- 历史摘要 ----------
 
@@ -462,67 +410,6 @@ export function roleEventText(v: RoleEventView): string {
   }
 }
 
-// ---------- 约定 ----------
-
-function deliverableOf(
-  task: BriefTask,
-): { full: BriefDeliverable; reduced: BriefDeliverable } | null {
-  if (task.deliverable === null) return null
-  const { name, version, spec } = task.deliverable
-  const required = new Set<string>()
-  // 每一条人工确认都要让角色看到：多条按行合并，放不下时随约定一起精简或省略。
-  const humanChecks: string[] = []
-  for (const check of spec.checks) {
-    const params = knownCheckParams(check)
-    if (check.checker === 'required_fields') {
-      for (const f of (params.fields as string[] | undefined) ?? []) required.add(f)
-    }
-    if (check.checker === 'human_confirm' && typeof params.prompt === 'string') {
-      humanChecks.push(params.prompt)
-    }
-  }
-  const humanCheck = humanChecks.length === 0 ? null : humanChecks.join('\n')
-  const head = { name, version, title: spec.title, human_check: humanCheck }
-  const fullFields = spec.fields.map((f): BriefField => {
-    const help = fitString(f.help, BRIEF_HELP_MAX_BYTES)
-    const base: BriefField = {
-      name: f.name,
-      type: f.type,
-      required: required.has(f.name),
-      label: f.label,
-      help: help.text,
-      ...(help.truncated ? { help_truncated: true } : {}),
-    }
-    switch (f.type) {
-      case 'text':
-        return { ...base, max_length: f.max_length }
-      case 'choice':
-        return { ...base, options: f.options }
-      case 'number':
-        return {
-          ...base,
-          ...(f.min === undefined ? {} : { min: f.min }),
-          ...(f.max === undefined ? {} : { max: f.max }),
-          integer: f.integer,
-        }
-      default:
-        return { ...base, max_items: f.max_items }
-    }
-  })
-  return {
-    full: { ...head, fields: fullFields, fields_reduced: false },
-    reduced: {
-      ...head,
-      fields: spec.fields.map((f) => ({
-        name: f.name,
-        type: f.type,
-        required: required.has(f.name),
-      })),
-      fields_reduced: true,
-    },
-  }
-}
-
 // ---------- 任务说明 ----------
 
 /** 角色看到的这张任务的事件，按序号从旧到新。 */
@@ -549,6 +436,11 @@ export interface BriefObservationInput {
     source: string
     subject_key: string
   }[]
+  /**
+   * 记到这张任务上的观察一共有几条（查询另带的总数，不把全部观察拉回来）；不给时按 `items` 的条数。
+   * 观察一节的省略数按它算：没放进来的最近几条加上更早的。
+   */
+  total?: number
   /** 相关采样，新的在前。 */
   samples: readonly BriefSampleInput[]
 }
@@ -578,231 +470,6 @@ export interface TaskBriefOptions {
 
 /** 一条采样在 `data` 里的位置。 */
 export const sampleDataRef = (source: string, row: number): string => `sample ${source}#${row}`
-
-function observationOf(input: BriefObservationInput): {
-  items: z.infer<typeof briefObservationItem>[]
-  samples: z.infer<typeof briefSample>[]
-  texts: DataText[]
-} {
-  const items = [...input.items]
-    .sort((a, b) => b.seq - a.seq)
-    .slice(0, BRIEF_OBSERVATIONS_MAX)
-    .map((o) => ({
-      seq: o.seq,
-      at: o.at,
-      kind: o.kind,
-      source: o.source,
-      subject: subjectLabel(o.subject_key),
-    }))
-  const texts: DataText[] = []
-  const samples = input.samples.map((s): z.infer<typeof briefSample> => {
-    if (s.purged) return { source: s.source, row: s.row, purged: SAMPLE_PURGED_TEXT }
-    const head = {
-      source: s.source,
-      row: s.row,
-      ...(s.status === undefined ? {} : { status: s.status }),
-    }
-    // 没有查询权（或这是外部数据源而读者不能读外部内容）：只给编号与状态。
-    if (!s.readable) return head
-    const ref = sampleDataRef(s.source, s.row)
-    const raw: string[] = []
-    if (s.subject !== undefined) raw.push(`对象：${s.subject}`)
-    if (s.fields !== undefined) {
-      // 先清掉控制符，避免 JSON 把它们转为可见的转义序列。
-      const fields = JSON.stringify(s.fields, (_key, value: unknown) =>
-        typeof value === 'string' ? sanitizeExternal(value) : value,
-      )
-      raw.push(`字段：${fields}`)
-    }
-    if (s.text !== undefined) raw.push(`原文：${s.text}`)
-    if (raw.length > 0) texts.push({ ref, text: raw.join('\n') })
-    return {
-      ...head,
-      at: s.at,
-      ...(s.value === undefined ? {} : { value: s.value }),
-      ...(s.code === undefined ? {} : { code: s.code }),
-      ...(raw.length > 0 ? { data: dataPointer(ref) } : {}),
-    }
-  })
-  return { items, samples, texts }
-}
-
-/** 必留的外壳（标识、项目、时间、三行记录、置顶）本身就放不下时的失败。正常中枢写出的数据走不到这里。 */
-const shellTooLarge = (what: string, limit: number) =>
-  fail(
-    'failure',
-    'validation_failed',
-    `这张任务的${what}里有超长的固定内容（项目标识或时间），装不进 ${limit} 字节的上限，没法生成给角色看的版本`,
-  )
-
-/**
- * 领到的任务说明（D8）。先放合法骨架：标识、状态、领取、三行记录、最长的 `more`、最近十条观察、其余空数组，
- * 截短标记取编码最长的 `false`，省略计数取可能的最大值（计数升位也放得下）；然后按
- * 置顶 → 目标 → 上下文 → 约定 → 历史的顺序逐段放，每放一段都量一次整体编码。
- * 最后换成实际的计数、标记和 `more`，只会更短，所以结果一定不超过 8192 字节；
- * 必留的部分本身放不下时返回 `validation_failed`，不返回超长结果。
- */
-export function taskBrief(
-  task: BriefTask,
-  events: readonly TaskEventOut[],
-  principal: Principal,
-  options: TaskBriefOptions = {},
-): Result<TaskBrief> {
-  const rawViews = roleVisibleEvents(task.id, events)
-  // 能读外部内容的角色：带标记记录里的文字挪进 data（D12）；不能读的在出口处已换成固定提示。
-  const eventTexts: DataText[] = []
-  const views = rawViews.map((v) => {
-    const split = splitExternalView(v, principal.reads_external)
-    eventTexts.unshift(...split.texts)
-    return split.view
-  })
-  const readonly = rawViews.some((v) => v.type === 'task.created' && v.payload.readonly === true)
-  const observation =
-    options.observation === undefined ? undefined : observationOf(options.observation)
-  // data 里先放采样、再放记录（新的在前）；切片只取决于原文，标记每次响应新生成。
-  const slices: DataSlice[] = sliceDataTexts([...(observation?.texts ?? []), ...eventTexts])
-  const tag = slices.length > 0 ? responseFenceTag(slices, options.random) : ''
-  const contextAll = task.contract.kind === 'delivery' ? (task.contract.context ?? []) : []
-  const fits = (b: TaskBrief) => jsonBytes(b) <= BRIEF_MAX_BYTES
-
-  const brief: TaskBrief = {
-    id: task.id,
-    workspace: task.workspace,
-    status: task.status,
-    stage: task.stage,
-    claim:
-      task.claim === null
-        ? null
-        : {
-            claim_id: task.claim.claim_id,
-            claimant: task.claim.claimant,
-            mine: task.claim.claimant === roleActor(principal.id),
-            due_at: task.claim.due_at,
-          },
-    record: recordOf(task, views, principal),
-    pinned: {},
-    more: BRIEF_MORE_CONTRACT_FIRST,
-    goal: '',
-    goal_truncated: false,
-    context: [],
-    context_omitted: contextAll.length,
-    deliverable: null,
-    deliverable_omitted: false,
-    history: [],
-    history_omitted: views.length,
-    ...(readonly ? { readonly: READONLY_TASK_NOTE } : {}),
-    ...(observation === undefined
-      ? {}
-      : {
-          observation: {
-            items: observation.items,
-            samples: [],
-            samples_omitted: observation.samples.length,
-          },
-        }),
-    ...(slices.length > 0
-      ? { data: { hint: DATA_FIELD_HINT, items: [], omitted: slices.length } as BriefData }
-      : {}),
-  }
-
-  // 置顶：每项自己不超过 600 字节。骨架加置顶放得下，之后每一步都先量再放，结果一定放得下；
-  // 放不下只可能是标识、项目、时间这类必留内容本身超长。
-  brief.pinned = pinnedOf(views)
-  const pinnedOverflow = Object.values(brief.pinned).some(
-    (item) => jsonBytes(item) > BRIEF_PINNED_ITEM_MAX_BYTES,
-  )
-  if (pinnedOverflow) {
-    return fail(
-      'failure',
-      'validation_failed',
-      `置顶记录的固定内容超过 ${BRIEF_PINNED_ITEM_MAX_BYTES} 字节，无法生成任务说明`,
-    )
-  }
-  if (!fits(brief)) return shellTooLarge('任务说明', BRIEF_MAX_BYTES)
-
-  // 目标：编码后不超过 3000 字节，且整体放得下。
-  const goal = fitPrefix(
-    task.contract.goal,
-    (s) => jsonBytes(s) <= BRIEF_GOAL_MAX_BYTES && fits({ ...brief, goal: s }),
-  )
-  brief.goal = goal.text
-  brief.goal_truncated = goal.truncated
-
-  // 上下文：每条不超过 200 字节，整个数组按最终编码（含方括号与逗号）不超过 800 字节，放不下的计入省略数。
-  for (const raw of contextAll) {
-    const item = fitString(raw, BRIEF_CONTEXT_ITEM_MAX_BYTES)
-    const next = [...brief.context, item]
-    if (jsonBytes(next) > BRIEF_CONTEXT_TOTAL_MAX_BYTES || !fits({ ...brief, context: next })) {
-      break
-    }
-    brief.context = next
-  }
-
-  // 约定：完整 → 只留名字、类型、必填 → 整段省略。
-  const deliverable = deliverableOf(task)
-  let contractFirst = false
-  if (deliverable !== null) {
-    if (fits({ ...brief, deliverable: deliverable.full })) {
-      brief.deliverable = deliverable.full
-    } else if (fits({ ...brief, deliverable: deliverable.reduced })) {
-      brief.deliverable = deliverable.reduced
-      contractFirst = true
-    } else {
-      contractFirst = true
-    }
-  }
-
-  // 观察：最近 10 条记录与相关采样（只有编号、状态、数值），放不下的采样计入省略数。
-  if (observation !== undefined && brief.observation !== undefined) {
-    let section: NonNullable<TaskBrief['observation']> = brief.observation
-    for (const sample of observation.samples) {
-      const next = { ...section, samples: [...section.samples, sample] }
-      if (!fits({ ...brief, observation: next })) break
-      section = next
-    }
-    brief.observation = section
-  }
-
-  // 数据原文：每片包住后逐片放，放不下就停（预算含包裹）。
-  if (brief.data !== undefined) {
-    const items: BriefDataItem[] = []
-    for (const slice of slices) {
-      const item = fenceSlice(slice, tag)
-      if (!fits({ ...brief, data: { ...brief.data, items: [...items, item] } })) break
-      items.push(item)
-    }
-    brief.data = { ...brief.data, items }
-  }
-
-  // 历史：新的在前，每条正文不超过 400 字节，放不下就停。
-  for (const v of [...views].reverse()) {
-    const text = fitString(roleEventText(v), BRIEF_HISTORY_TEXT_MAX_BYTES)
-    const item: BriefHistoryItem = { seq: v.seq, at: v.ts, kind: v.type, by: v.actor, ...text }
-    const next = [...brief.history, item]
-    if (!fits({ ...brief, history: next })) break
-    brief.history = next
-  }
-
-  const result: TaskBrief = {
-    ...brief,
-    more: contractFirst ? BRIEF_MORE_CONTRACT_FIRST : BRIEF_MORE,
-    context_omitted: contextAll.length - brief.context.length,
-    deliverable_omitted: deliverable !== null && brief.deliverable === null,
-    history_omitted: views.length - brief.history.length,
-    ...(brief.observation === undefined
-      ? {}
-      : {
-          observation: {
-            ...brief.observation,
-            samples_omitted: (observation?.samples.length ?? 0) - brief.observation.samples.length,
-          },
-        }),
-    ...(brief.data === undefined
-      ? {}
-      : { data: { ...brief.data, omitted: slices.length - brief.data.items.length } }),
-  }
-  return ok(result)
-}
 
 // ---------- 历史分页 ----------
 
@@ -1034,6 +701,14 @@ export function briefHistoryPage(
 }
 
 // ---------- 列表项 ----------
+
+/** 必留的外壳本身就放不下时的失败。正常中枢写出的数据走不到这里。 */
+const shellTooLarge = (what: string, limit: number) =>
+  fail(
+    'failure',
+    'validation_failed',
+    `这张任务的${what}里有超长的固定内容（项目标识或时间），装不进 ${limit} 字节的上限，没法生成给角色看的版本`,
+  )
 
 export const briefListItemSchema = z
   .strictObject({

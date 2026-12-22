@@ -497,13 +497,15 @@ describe('试一次叫醒与发送结果不影响任务（经真实中枢）', (
   })
 
   test('地址一直回 500：角色照常领取，任务事件与回 200 的一组去掉编号和时间后相同', async () => {
-    // 去掉各种编号、时间和任务号，只比较事件类型、写入者与载荷的其余内容。
+    // 去掉各种编号、时间、任务号与各自知识库的提交号，只比较事件类型、写入者与载荷的其余内容。
     const strip = (v: unknown, id: string): unknown => {
       if (Array.isArray(v)) return v.map((x) => strip(x, id))
       if (v && typeof v === 'object') {
         return Object.fromEntries(
           Object.entries(v)
-            .filter(([k]) => k !== 'id' && !k.endsWith('_id') && !k.endsWith('_at'))
+            .filter(
+              ([k]) => k !== 'id' && k !== 'commit' && !k.endsWith('_id') && !k.endsWith('_at'),
+            )
             .map(([k, x]) => [k, strip(x, id)]),
         )
       }

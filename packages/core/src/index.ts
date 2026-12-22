@@ -26,6 +26,8 @@ export * from './init.ts'
 export * from './interface.ts'
 export * from './isolation/index.ts'
 export * from './kb/access.ts'
+export * from './kb/experience.ts'
+export * from './kb/knowledge.ts'
 export {
   classifyEntryId,
   type EntryPath,
@@ -33,6 +35,7 @@ export {
   type KbTier,
   type TrustedTier,
 } from './kb/paths.ts'
+export { SKILL_FILE_NOTE } from './kb/skills.ts'
 export * from './ledger/index.ts'
 export * from './ops/index.ts'
 export type {

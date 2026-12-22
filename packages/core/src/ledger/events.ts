@@ -22,6 +22,7 @@ import {
   inboxSource,
   inboxVia,
 } from '../inbox/schema.ts'
+import { taskKnowledgeSchema } from '../kb/knowledge.ts'
 import { indexedPolicyRuleSchema, policyDecisionSchema } from '../policy/decide.ts'
 import { policyRuleHashSchema, policyVersionSchema } from '../policy/version.ts'
 import { PICKUP_MINUTES_MAX, PICKUP_MINUTES_MIN, principalId } from '../principals/types.ts'
@@ -320,6 +321,10 @@ export const eventPayloads = {
     wake_plan: wakePlanField,
     // 监测与分诊（add-observations-and-triage D14）：都由中枢计算，写入者约束在账本的写入收口核对。
     ...TASK_CREATED_EXTENSION,
+    knowledge: taskKnowledgeSchema.optional().meta({
+      description:
+        '建交付任务时中枢固定的规范与技能（add-reviewed-knowledge D8、D15）；调用方不能提供，试单、托管任务与升级前的旧任务没有',
+    }),
   }),
   'task.policy_changed': z.strictObject({
     policy_seq: z.number().int().min(1),

@@ -44,7 +44,12 @@ export function createDeliveryRoutes(
   delivery: DeliveryService,
   ledger: Pick<
     LedgerStore,
-    'roleTaskLookup' | 'taskEvents' | 'taskObservations' | 'taskObservation'
+    | 'roleTaskLookup'
+    | 'taskEvents'
+    | 'taskObservations'
+    | 'taskObservation'
+    | 'taskObservationCount'
+    | 'roleExperienceRows'
   >,
   /**
    * `evidence`：取证（第 3 节）；`samples`：任务说明"观察"一节读采样与判查询权（D14），不给时采样只有编号，

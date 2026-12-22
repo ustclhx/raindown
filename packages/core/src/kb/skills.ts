@@ -17,6 +17,9 @@ export const SKILLS_SECTION_MAX_BYTES = 512
 export const SKILL_PIN_DESCRIPTION_MAX_BYTES = 200
 /** 一张任务最多指定几个技能。 */
 export const SKILLS_PER_TASK_MAX = 3
+/** `kb_get` 返回技能里的文件时附的一句（knowledge-access "绝不执行技能里的文件"）。 */
+export const SKILL_FILE_NOTE = 'Raindown 不执行这个文件'
+
 /** 任务说明"技能"一节写死的一句。 */
 export const SKILLS_HINT = '按需用 kb_get 读，带上 task；Raindown 不执行技能里的任何脚本'
 

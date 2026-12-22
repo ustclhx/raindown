@@ -2,20 +2,27 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  CHECKERS,
   type DailyReport,
   getEntry,
   git,
   kbGetOp,
   kbQueryOp,
   kbSearchOp,
+  knowledgeSnapshots,
+  layoutTaskBrief,
+  loadDeliverable,
   loadSyncTargets,
   type OpContext,
   ok,
   type Principal,
+  publicTaskKnowledge,
   raindownPaths,
   removeResearch,
   renderDailyReport,
   renderManagedBlock,
+  taskKnowledgeOf,
+  taskView,
   writeResearch,
   wsBriefOp,
   wsResourcesOp,
@@ -462,6 +469,64 @@ isolationPath({
       if (previous === undefined) delete process.env.RAINDOWN_HOME
       else process.env.RAINDOWN_HOME = previous
     }
+  },
+})
+
+// 任务说明（第 5 节）：上下文写着外部调研标识，按这份库的知识快照固定规范与技能，角色读到的说明在两份库上相同
+isolationPath({
+  name: '任务说明',
+  readers: ['fr', 'fx', 'aa'],
+  run: async (lib, who) => {
+    if (who !== 'fr' && who !== 'fx' && who !== 'aa') return null
+    const snap = await knowledgeSnapshots(raindownPaths(lib.home).brain).take()
+    const pinned = loadDeliverable(lib.home, 'general', {
+      registry: CHECKERS,
+      registeredSecrets: (t) => t,
+    })
+    if (!pinned.ok) throw new Error(pinned.error.code)
+    const fixed = taskKnowledgeOf(snap, {
+      workspace: WS,
+      deliverable: pinned.data,
+      today: '2026-12-21',
+      policyActions: new Set(),
+      creator: { kind: 'user' },
+    })
+    if (!fixed.ok) throw new Error(fixed.error.code)
+    const task = taskView.parse({
+      id: 't-iso',
+      workspace: WS,
+      status: 'queued',
+      contract: {
+        kind: 'delivery',
+        goal: `看一下 ${QUERY}`,
+        workspace: WS,
+        owner: 'user',
+        deliverable: 'general',
+        context: [TARGET_ID],
+      },
+      deliverable: pinned.data,
+      claim: null,
+      attempt: 0,
+      created_at: '2026-12-21T00:00:00.000Z',
+      updated_at: '2026-12-21T00:00:00.000Z',
+      started_at: null,
+      finished_at: null,
+      cancel_requested: false,
+      blocked: null,
+      lease: null,
+      result: null,
+      created_by: 'user',
+      origin: null,
+      branch: null,
+      last_activity_at: null,
+    })
+    const brief = layoutTaskBrief({ ...task, stage: null }, [], ROLES[who].principal, {
+      knowledge: {
+        norms: { pins: fixed.data.norms, omitted: fixed.data.norms_omitted },
+        skills: fixed.data.skills,
+      },
+    })
+    return JSON.stringify({ brief, knowledge: publicTaskKnowledge(fixed.data) })
   },
 })
 
