@@ -158,9 +158,8 @@ export interface RunHubOptions
   }
   /** 收件箱的注入点（测试用）。 */
   inbox?: {
-    /** 是否监听 config/inbox.yaml 与提案目录，默认 true。 */
+    /** 是否监听 config/inbox.yaml，默认 true。 */
     watch?: boolean
-    proposalIntervalMs?: number
     /**
      * 推送渠道；缺省时按 `config/channels.yaml` 注册 Telegram 渠道（`telegram.enabled: false` 时不注册）。
      * 测试可以注入假渠道。
@@ -503,9 +502,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         ledger,
         tasks,
         home: options.home,
-        scanProposals: async () => {
-          await inbox?.proposals.scan()
-        },
         taskProposals: {
           accept: (item, o) => acceptTaskProposal(tools, item, o),
           reject: (item, o) => rejectTaskProposal(tools, item, o),
@@ -917,9 +913,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
     },
     ...(options.inbox?.backoff ? { backoff: options.inbox.backoff } : {}),
     ...(options.inbox?.watch !== undefined ? { watch: options.inbox.watch } : {}),
-    ...(options.inbox?.proposalIntervalMs !== undefined
-      ? { proposalIntervalMs: options.inbox.proposalIntervalMs }
-      : {}),
   })
   if (supervisorTools) {
     const tools = await startSupervisorTools(supervisorTools, { scheduler, logger })

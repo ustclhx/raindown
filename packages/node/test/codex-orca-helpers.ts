@@ -175,7 +175,7 @@ export function orcaHome(): OrcaHome {
   const home = join(root, 'home')
   const repo = join(root, 'repos', 'product-res')
   const worktree = join(root, 'orca', 'workspaces', 'product-res', 't-orca-1')
-  for (const d of ['config/workspaces', 'config/roles', 'brain/projects', 'state']) {
+  for (const d of ['config/workspaces', 'config/roles', 'brain/internal', 'state']) {
     mkdirSync(join(home, d), { recursive: true })
   }
   mkdirSync(repo, { recursive: true })
@@ -189,8 +189,8 @@ export function orcaHome(): OrcaHome {
   )
   writeFileSync(join(home, 'config/roles/dev.md'), '按任务合同完成开发，开 PR，不合并。\n')
   writeFileSync(
-    join(home, 'brain/projects/product-res.md'),
-    '---\ntype: project\ntitle: Product Res\nsummary: 产品资源站，Next.js 部署在 Cloudflare\n---\n\n正文\n',
+    join(home, 'brain/internal/product-res.md'),
+    '---\ntype: project\ntitle: Product Res\nsummary: 产品资源站，Next.js 部署在 Cloudflare\nworkspace: ws/product-res\nsources:\n  - docs/deploy.md\nverified_on: null\n---\n\n正文\n',
   )
   return { root, home, repo, worktree }
 }

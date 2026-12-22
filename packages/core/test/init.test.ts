@@ -61,8 +61,11 @@ describe('raindown init', () => {
     expect(existsSync(join(home, 'state', '.git'))).toBe(false)
     const agents = readFileSync(join(home, 'brain', 'AGENTS.md'), 'utf8')
     expect(agents).toContain('只追加')
-    expect(agents).toContain('### `decision`')
-    expect(agents).toContain('`review_date`（必填，date）')
+    // 四级规则与字段说明由 1A 的模式生成（add-reviewed-knowledge 1B.3）。
+    for (const dir of ['norms/', 'internal/', 'skills/', 'research/']) expect(agents).toContain(dir)
+    expect(agents).toContain('### type: decision')
+    expect(agents).toContain('`expected_outcome`（必填）')
+    expect(agents.includes('kb_propose') || agents.includes('scope: personal')).toBe(false)
   })
 
   test('重复初始化：不改动任何已有文件，报告无缺失项', async () => {

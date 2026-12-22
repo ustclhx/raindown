@@ -10,7 +10,7 @@
         "type": "string",
         "maxLength": 500
       },
-      "description": "AND 条件，例如 type=data-source owner=ws/xuanxue-saas"
+      "description": "AND 条件，例如 type=resource resource_kind=domain workspace=ws/demo"
     }
   },
   "required": [

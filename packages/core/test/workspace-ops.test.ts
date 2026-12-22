@@ -6,10 +6,11 @@ import { resourceTransferOp, wsBriefOp, wsListOp, wsResourcesOp } from '../src/o
 import type { Result } from '../src/result.ts'
 import { renderJournalRecord, writeEntry } from '../src/write/api.ts'
 import {
-  writeEntry as fixtureEntry,
   initTempHome,
+  internalHeaderOf,
   isolateHub,
   snapshot,
+  writeKbFile,
   writeText,
   writeWorkspace,
 } from './helpers.ts'
@@ -32,45 +33,39 @@ function data<T>(r: Result<T>): T {
   if (!r.ok) throw new Error(`${r.error.code}: ${r.error.message}`)
   return r.data
 }
-const domain = (title: string, over: Record<string, unknown> = {}) => ({
-  type: 'domain',
-  title,
-  summary: `${title} 的域名`,
-  scope: 'work',
-  owner: 'ws/xuanxue-saas',
-  registrar: null,
-  expires: null,
-  sources: ['repo:wrangler.jsonc'],
-  ...over,
-})
+const domain = (title: string, over: Record<string, unknown> = {}) =>
+  internalHeaderOf('resource', {
+    title,
+    summary: `${title} 的域名`,
+    registrar: null,
+    sources: ['https://dash.cloudflare.com'],
+    ...over,
+  })
+/** 直接写临时 brain 的内部知识（模拟本人手改）。 */
+const fixtureEntry = (h: string, id: string, header: Record<string, unknown>, body?: string) =>
+  writeKbFile(h, `${id}.md`, header, body)
 
 // 简报 fixture 直接写临时 brain；生产操作仍全部通过 write/。
 async function briefHome() {
   const h = await home()
   fixtureEntry(
     h,
-    'cards/xuanxue',
-    {
-      type: 'project-card',
-      title: '玄学项目',
-      summary: '两个站点',
-      scope: 'work',
-      workspace: 'ws/xuanxue-saas',
-      repo_paths: [],
-    },
+    'internal/xuanxue',
+    internalHeaderOf('project', { title: '玄学项目', summary: '两个站点' }),
     '正文第 1 行\n正文第 2 行\n正文第 3 行\n正文第 4 行\n正文第 5 行\n不应包含第 6 行\n',
   )
-  fixtureEntry(h, 'domains/stale', domain('过期域名', { last_verified: '2000-01-01' }))
-  fixtureEntry(h, 'domains/never', domain('未核实域名'))
-  fixtureEntry(h, 'domains/other', domain('其他产品域名', { owner: 'ws/product-res' }))
-  fixtureEntry(h, 'products/xuanxue', {
-    type: 'product',
-    title: '玄学产品',
-    summary: 's',
-    scope: 'work',
-    workspace: 'ws/xuanxue-saas',
-    status: 'live',
-  })
+  fixtureEntry(h, 'internal/domains/stale', domain('过期域名', { verified_on: '2000-01-01' }))
+  fixtureEntry(h, 'internal/domains/never', domain('未核实域名', { verified_on: null }))
+  fixtureEntry(
+    h,
+    'internal/domains/other',
+    domain('其他产品域名', { workspace: 'ws/product-res', verified_on: null }),
+  )
+  fixtureEntry(
+    h,
+    'internal/xuanxue-plan',
+    internalHeaderOf('plan', { title: '玄学计划', summary: 's', verified_on: null }),
+  )
   writeText(
     join(h, 'brain/journal/2026-10-23.md'),
     '# 2026-10-23\n\n## 23:00:00 · claude · ws/xuanxue-saas\n\n昨天的相关日志\n',
@@ -95,17 +90,25 @@ describe('workspace 操作', () => {
   test('列出某产品的域名：接受两种 workspace 写法，按类型和 id 排序', async () => {
     const h = await home()
     for (const name of ['ganjiday.com', 'arcanumber.com'])
-      fixtureEntry(h, `resources/domains/${name}`, domain(name))
-    fixtureEntry(h, 'resources/domains/other.com', domain('other.com', { owner: 'ws/product-res' }))
-    fixtureEntry(h, 'resources/accounts/x', {
-      type: 'account',
-      title: 'X',
-      summary: '运营号',
-      scope: 'work',
-      owner: 'ws/xuanxue-saas',
-      platform: 'x',
-      handle: '@x',
-    })
+      fixtureEntry(h, `internal/domains/${name.replace('.', '-')}`, domain(name))
+    fixtureEntry(
+      h,
+      'internal/domains/other-com',
+      domain('other.com', { workspace: 'ws/product-res' }),
+    )
+    fixtureEntry(
+      h,
+      'internal/accounts/x',
+      internalHeaderOf('resource', {
+        title: 'X',
+        summary: '运营号',
+        resource_kind: 'account',
+        platform: 'x',
+      }),
+    )
+    // 外部调研与旧格式文件不进资源登记。
+    writeText(join(h, 'brain/resources/domains/legacy.com.md'), '---\ntype: domain\n---\n')
+    writeText(join(h, 'brain/research/xuanxue-saas/r-0123456789ab.md'), '坏的外部调研\n')
     const short = data(
       await wsResourcesOp.run({ workspace: 'xuanxue-saas', type: 'domain' }, ctx(h)),
     )
@@ -113,11 +116,11 @@ describe('workspace 操作', () => {
       data(await wsResourcesOp.run({ workspace: 'ws/xuanxue-saas', type: 'domain' }, ctx(h))),
     )
     expect(short.resources.map((r) => r.id)).toEqual([
-      'resources/domains/arcanumber.com',
-      'resources/domains/ganjiday.com',
+      'internal/domains/arcanumber-com',
+      'internal/domains/ganjiday-com',
     ])
     expect(short.resources[0]).toEqual({
-      id: 'resources/domains/arcanumber.com',
+      id: 'internal/domains/arcanumber-com',
       type: 'domain',
       title: 'arcanumber.com',
       summary: 'arcanumber.com 的域名',
@@ -129,9 +132,9 @@ describe('workspace 操作', () => {
     ).toEqual(['account', 'domain', 'domain'])
   })
 
-  test('转移域名：同一锁内读写，owner-change 记录原 owner 与新 owner，保留正文', async () => {
+  test('转移域名：同一锁内读写，owner-change 记录原项目与新项目，保留正文', async () => {
     const h = await home()
-    const id = 'resources/domains/ganjiday.com'
+    const id = 'internal/domains/ganjiday-com'
     data(
       await writeEntry(
         h,
@@ -143,14 +146,14 @@ describe('workspace 操作', () => {
     const r = data(await resourceTransferOp.run({ resource: id, workspace: 'product-res' }, ctx(h)))
     expect(r).toMatchObject({
       resource: id,
-      previous_owner: 'ws/xuanxue-saas',
-      owner: 'ws/product-res',
+      previous_workspace: 'ws/xuanxue-saas',
+      workspace: 'ws/product-res',
     })
     const parsed = data(parseFrontmatter(readFileSync(join(h, 'brain', `${id}.md`), 'utf8')))
-    expect(parsed.data.owner).toBe('ws/product-res')
+    expect(parsed.data.workspace).toBe('ws/product-res')
     expect(parsed.body).toBe('原正文\n')
     expect(readFileSync(join(h, 'brain/log.md'), 'utf8').slice(before.length)).toMatch(
-      /^\d{4}-\d{2}-\d{2} owner-change user resources\/domains\/ganjiday.com ws\/xuanxue-saas → ws\/product-res\n$/,
+      /^\d{4}-\d{2}-\d{2} owner-change user internal\/domains\/ganjiday-com ws\/xuanxue-saas → ws\/product-res\n$/,
     )
   })
 
@@ -162,18 +165,21 @@ describe('workspace 操作', () => {
       name: '社媒',
       description: '社媒职能',
     })
-    fixtureEntry(h, 'domains/a', domain('a'))
-    fixtureEntry(h, 'notes/a', { type: 'note', title: '笔记', summary: 's', scope: 'work' })
+    fixtureEntry(h, 'internal/domains/a', domain('a'))
+    fixtureEntry(h, 'internal/notes/a', internalHeaderOf('note'))
+    fixtureEntry(h, 'internal/plan-a', internalHeaderOf('plan'))
     const before = snapshot(join(h, 'brain'))
     const ai = await resourceTransferOp.run(
-      { resource: 'domains/a', workspace: 'product-res' },
+      { resource: 'internal/domains/a', workspace: 'product-res' },
       ctx(h, 'codex'),
     )
     expect(!ai.ok && ai.error.code).toBe('user_only')
     for (const [resource, workspace, code] of [
-      ['domains/a', 'unknown', 'unknown_workspace'],
-      ['domains/a', 'social', 'function_owner'],
-      ['notes/a', 'product-res', 'not_resource'],
+      ['internal/domains/a', 'unknown', 'unknown_workspace'],
+      ['internal/domains/a', 'social', 'function_owner'],
+      ['internal/notes/a', 'product-res', 'not_resource'],
+      ['internal/plan-a', 'product-res', 'not_resource'],
+      ['resources/domains/a', 'product-res', 'invalid_path'],
     ]) {
       const r = await resourceTransferOp.run(
         { resource: resource as string, workspace: workspace as string },
@@ -184,7 +190,7 @@ describe('workspace 操作', () => {
     expect(snapshot(join(h, 'brain'))).toEqual(before)
   })
 
-  test('简报包含描述、项目卡片前五行、资源、最近相关 journal 和本 workspace 的待核实事实', async () => {
+  test('简报包含描述、项目说明前五行、资源、最近相关 journal 和本 workspace 的待核实事实', async () => {
     const h = await briefHome()
     const out = data(await wsBriefOp.run({ workspace: 'xuanxue-saas' }, ctx(h)))
     expect(out.workspace).toBe('ws/xuanxue-saas')
@@ -192,16 +198,16 @@ describe('workspace 操作', () => {
     expect(out.text).toContain('两个站点')
     expect(out.text).toContain('正文第 5 行')
     expect(out.text).not.toContain('不应包含第 6 行')
-    expect(out.text).toContain('可能过时：domains/stale')
-    expect(out.text).toContain('从未核实：domains/never')
-    expect(out.text).toContain('从未核实：products/xuanxue')
+    expect(out.text).toContain('可能过时：internal/domains/stale')
+    expect(out.text).toContain('从未核实：internal/domains/never')
+    expect(out.text).toContain('从未核实：internal/xuanxue-plan')
     expect(out.text).not.toContain('domains/other')
     expect(out.text).not.toContain('不属于本 workspace')
     expect(out.text.indexOf('最新相关日志')).toBeLessThan(out.text.indexOf('早上的相关日志'))
     expect(out.text.indexOf('早上的相关日志')).toBeLessThan(out.text.indexOf('昨天的相关日志'))
     const labels = [
       '# xuanxue-saas',
-      '## 项目卡片',
+      '## 项目说明',
       '## 资源列表',
       '## 最近 journal',
       '## 待核实事实',
@@ -230,7 +236,7 @@ describe('workspace 操作', () => {
     expect(reduced.omitted).toEqual([])
     expect(reduced.truncated).toContain('最近 journal')
     expect(reduced.truncated).not.toContain('workspace 描述')
-    expect(reduced.truncated).not.toContain('项目卡片')
+    expect(reduced.truncated).not.toContain('项目说明')
     expect(reduced.text).toContain('## 最近 journal')
     expect(reduced.text).toContain('最新相关日志')
     expect(reduced.text).toContain('…（本节已截断）')

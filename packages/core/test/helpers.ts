@@ -103,3 +103,57 @@ export function isolateHub(home: string): () => void {
     else process.env.RAINDOWN_HUB_TOKEN = saved
   }
 }
+
+// ---------- 四级知识的样例头部（add-reviewed-knowledge D2） ----------
+
+/** 一条合法规范的头部。 */
+export const normHeaderOf = (over: Record<string, unknown> = {}) => ({
+  title: '提交前检查',
+  summary: '提交前跑完测试与格式检查',
+  version: 1,
+  effective_on: '2026-12-01',
+  owner: 'user',
+  ...over,
+})
+
+/** 一条合法内部知识的头部；`note` 以外默认带项目、出处与核实日期。 */
+export const internalHeaderOf = (
+  type: 'project' | 'plan' | 'resource' | 'decision' | 'note',
+  over: Record<string, unknown> = {},
+) => {
+  const base: Record<string, unknown> =
+    type === 'note'
+      ? { type, title: '一条笔记', summary: '笔记摘要' }
+      : {
+          type,
+          title: `${type} 标题`,
+          summary: `${type} 摘要`,
+          workspace: 'ws/xuanxue-saas',
+          sources: ['docs/readme.md'],
+          verified_on: '2026-12-01',
+        }
+  if (type === 'resource') base.resource_kind = 'domain'
+  if (type === 'decision') {
+    base.status = 'approved'
+    base.expected_outcome = '预期结果'
+    base.decided_on = '2026-12-01'
+  }
+  return { ...base, ...over }
+}
+
+/** 一个合法技能入口 `SKILL.md` 的头部。 */
+export const skillHeaderOf = (name: string, over: Record<string, unknown> = {}) => ({
+  name,
+  description: `${name} 技能：什么时候用`,
+  ...over,
+})
+
+/** 直接在 `home/brain/<path>` 写一个带头部的文件（不经写入口，模拟本人手改）。 */
+export function writeKbFile(
+  home: string,
+  path: string,
+  header: Record<string, unknown>,
+  body = '正文\n',
+): void {
+  writeText(join(home, 'brain', path), `---\n${stringify(header)}---\n${body}`)
+}

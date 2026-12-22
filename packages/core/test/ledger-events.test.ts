@@ -497,7 +497,7 @@ const samples: Record<
       payload: {
         proposal_id: 'tp-1',
         task_id: 't_2',
-        decision_path: 'decisions/2026-10-26-cache.md',
+        decision_path: 'internal/decisions/2026-10-26-cache.md',
       },
     },
     invalid: {

@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { historyCursorQuery, raindownPaths } from '@raindown/core'
-import { writeEntry } from '../../core/test/helpers.ts'
+import { writeKbFile } from '../../core/test/helpers.ts'
 import { openLedger, type RunningHub, runHub } from '../../hub/src/index.ts'
 import { claimIdOf, must } from '../../hub/test/ledger-helpers.ts'
 import {
@@ -56,19 +56,17 @@ async function seed(o: { withOther?: boolean } = {}) {
   })
   commitPrincipals(home)
   writeRegistry(home, [roleRecord(AA, 'aa', 'automated')])
-  writeEntry(home, 'concepts/visible', {
-    type: 'concept',
+  writeKbFile(home, 'internal/visible.md', {
+    type: 'note',
     title: `可见 ${SEEN}`,
     summary: '可见',
-    scope: 'work',
-    owner: 'ws/demo',
+    workspace: 'ws/demo',
   })
-  writeEntry(home, 'concepts/secret', {
-    type: 'concept',
+  writeKbFile(home, 'internal/secret.md', {
+    type: 'note',
     title: `不可见 ${HIDDEN}`,
     summary: '不可见',
-    scope: 'work',
-    owner: 'ws/demo-other',
+    workspace: 'ws/demo-other',
   })
   const paths = raindownPaths(home)
   mkdirSync(paths.state, { recursive: true })
@@ -225,7 +223,7 @@ describe('两个入口逐字相同', () => {
         'kb_search',
         { query: SEEN },
         (d) => d.data.results.map((r: { id: string }) => r.id),
-        ['concepts/visible'],
+        ['internal/visible'],
       ],
       [
         '检索不可见',
@@ -234,8 +232,8 @@ describe('两个入口逐字相同', () => {
         (d) => d.data.results.map((r: { id: string }) => r.id),
         [],
       ],
-      ['读可见条目', 'kb_get', { id: 'concepts/visible' }, (d) => d.data.id, 'concepts/visible'],
-      ['读不可见条目', 'kb_get', { id: 'concepts/secret' }, (d) => d.error.code, 'not_found'],
+      ['读可见条目', 'kb_get', { id: 'internal/visible' }, (d) => d.data.id, 'internal/visible'],
+      ['读不可见条目', 'kb_get', { id: 'internal/secret' }, (d) => d.error.code, 'not_found'],
       ['参数错误的领取', 'task_claim', { id: 7 }, (d) => d.error.code, 'invalid_arguments'],
       [
         '失效的领取上报',

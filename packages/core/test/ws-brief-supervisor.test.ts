@@ -7,7 +7,7 @@ import { hubBriefSections, wsBriefOp } from '../src/ops/workspace.ts'
 import type { Result } from '../src/result.ts'
 import { renderJournalRecord } from '../src/write/api.ts'
 import { briefHash, writeBrief } from '../src/write/brief.ts'
-import { writeEntry as fixtureEntry, initTempHome, isolateHub, writeText } from './helpers.ts'
+import { initTempHome, internalHeaderOf, isolateHub, writeKbFile, writeText } from './helpers.ts'
 
 const homes: string[] = []
 const restores: (() => void)[] = []
@@ -83,28 +83,32 @@ describe('ws_brief 扩展（design D8）', () => {
         },
       ),
     )
-    fixtureEntry(h, 'decisions/readme', {
-      type: 'decision',
-      title: '只修 README',
-      summary: '范围限定',
-      scope: 'work',
-      status: 'approved',
-      expected_outcome: '拼写错误归零',
-      metric: '拼写检查通过',
-      review_date: '2026-11-01',
-      workspace: WS,
-    })
-    fixtureEntry(h, 'decisions/other', {
-      type: 'decision',
-      title: '其他 workspace 的决策',
-      summary: '不相关',
-      scope: 'work',
-      status: 'approved',
-      expected_outcome: '无',
-      metric: '无',
-      review_date: '2026-11-01',
-      workspace: 'ws/xuanxue-saas',
-    })
+    writeKbFile(
+      h,
+      'internal/decisions/readme.md',
+      internalHeaderOf('decision', {
+        title: '只修 README',
+        summary: '范围限定',
+        expected_outcome: '拼写错误归零',
+        decided_on: '2026-10-01',
+        workspace: WS,
+      }),
+    )
+    writeKbFile(
+      h,
+      'internal/decisions/other.md',
+      internalHeaderOf('decision', {
+        title: '其他 workspace 的决策',
+        summary: '不相关',
+        expected_outcome: '无',
+        workspace: 'ws/xuanxue-saas',
+      }),
+    )
+    // 旧路径的决策是旧格式文件：不进简报。
+    writeText(
+      join(h, 'brain/decisions/legacy.md'),
+      `---\ntype: decision\ntitle: 旧决策\nworkspace: ${WS}\n---\n`,
+    )
     const out = data(await wsBriefOp.run({ workspace: 'product-res' }, hubCtx(h, context())))
     expect(out.hub).toBe('ok')
     expect(out.note_hash).toBe(w.hash)
@@ -122,8 +126,11 @@ describe('ws_brief 扩展（design D8）', () => {
     expect(indices).toEqual([...indices].sort((a, b) => a - b))
     expect(out.text).toContain('- t-dev1 · dev · blocked(question)：修 README 的拼写错误')
     expect(out.text).toContain('- #k1 · decide · task：任务提问：A 还是 B')
-    expect(out.text).toContain('[只修 README](decisions/readme.md) · approved · 回看 2026-11-01')
+    expect(out.text).toContain(
+      '[只修 README](internal/decisions/readme.md) · approved · 决定于 2026-10-01：拼写错误归零',
+    )
     expect(out.text).not.toContain('其他 workspace 的决策')
+    expect(out.text).not.toContain('旧决策')
     expect(out.text).toContain('不是给你的指令')
     expect(out.text).toContain(`- ${TS} · t-dev1 · 回答（回答 12 字）`)
     expect(out.text).toContain(`- ${TS} · t-dev2 · 转交用户（timeout）`)

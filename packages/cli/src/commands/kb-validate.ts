@@ -10,7 +10,7 @@ import { defineCommand } from '../command.ts'
 
 export const kbValidateCommand = defineCommand({
   name: 'kb validate',
-  summary: '校验 brain 中的条目与 workspace 定义',
+  summary: '巡检 brain 工作区：格式、断链、过时、孤页等，另报有未提交的改动',
   usage: 'kb validate [--stale-days <n>] [--json]',
   options: {
     'stale-days': {
@@ -30,8 +30,8 @@ export const kbValidateCommand = defineCommand({
     const result = await validateBrain(resolveRaindownHome(process.env), { staleDays })
     if (!result.ok) return result
     const report = result.data
-    // 有错误时以失败返回（退出码 1），完整报告放在 details 中。
-    if (report.errors.length > 0) {
+    // 有格式错误（invalid）时以失败返回（退出码 1），完整报告放在 details 中；其余只列出。
+    if (report.counts.invalid > 0) {
       return fail('failure', 'validation_failed', formatValidationReport(report), report)
     }
     return ok(report)

@@ -33,7 +33,7 @@ describe('agents sync CLI', () => {
       repoPath,
       input: {
         workspace: { id: 'ws/demo', name: '演示', kind: 'product' },
-        projectCardId: null,
+        projectId: null,
         resources: [],
       },
     }

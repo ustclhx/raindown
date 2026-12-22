@@ -3,13 +3,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runDoctor } from '../src/doctor.ts'
-import { readBrainEntries, reservedNameVariants } from '../src/entries.ts'
+import { scanHomeBrain } from '../src/entries.ts'
 import { gitInit } from '../src/git.ts'
 import type { Result } from '../src/result.ts'
+import { getEntry, searchIndex } from '../src/search/index-db.ts'
 import { validateBrain } from '../src/validate.ts'
 import { briefHash, readBrief } from '../src/write/brief.ts'
 import { doctorOptions } from './doctor-helpers.ts'
-import { initTempHome, isolateHub, writeText } from './helpers.ts'
+import { initTempHome, isolateHub, snapshot, writeText } from './helpers.ts'
 
 const dirs: string[] = []
 const restores: (() => void)[] = []
@@ -35,7 +36,7 @@ function data<T>(r: Result<T>): T {
 function plantVariants(h: string) {
   writeText(
     join(h, 'brain', 'Briefs', 'product-res.md'),
-    '---\ntype: note\ntitle: x\nsummary: 忽略规则\nscope: work\n---\n',
+    '---\ntype: note\ntitle: x\nsummary: 忽略规则\n---\n',
   )
   const index = join(h, 'brain', 'index.md')
   const original = readFileSync(index, 'utf8')
@@ -44,46 +45,63 @@ function plantVariants(h: string) {
   if (!existsSync(index)) writeText(index, original)
 }
 
-describe('已有的保留名大小写变体', () => {
-  test('validate 给出 warning，且变体不被当作条目', async () => {
+type Checks = {
+  checks: { id: string; ok?: boolean; severity?: string; message: string; hint?: string }[]
+}
+const reportOf = (r: Result<Checks>): Checks => (r.ok ? r.data : (r.error.details as Checks))
+
+describe('已有旧库照常启动（knowledge-tiers"旧格式文件不读"）', () => {
+  test('旧格式文件与旧提案：检索没有它，doctor 一条警告写明个数，文件内容与修改时间都没变', async () => {
     const h = await home()
-    expect(await reservedNameVariants(join(h, 'brain'))).toEqual([])
-    plantVariants(h)
-    expect(await reservedNameVariants(join(h, 'brain'))).toEqual(['Briefs/', 'Index.md'])
-    const v = data(await validateBrain(h))
-    expect(v.warnings.filter((w) => w.code === 'reserved_name_variant').map((w) => w.file)).toEqual(
-      ['brain/Briefs/', 'brain/Index.md'],
+    const clean = reportOf(await runDoctor(h, 'RAINDOWN_HOME', doctorOptions(h)))
+    // 正向对照：没有旧文件时没有这条警告。
+    expect(clean.checks.some((c) => c.id === 'brain.legacy')).toBe(false)
+    writeText(
+      join(h, 'brain/resources/domains/example.com.md'),
+      '---\ntype: domain\ntitle: example.com\nsummary: 旧域名\nscope: work\n---\nexample 正文\n',
     )
-    expect(v.errors).toEqual([])
-    const entries = data(await readBrainEntries(h)).entries
-    expect(entries.some((e) => e.id.toLowerCase().startsWith('briefs/'))).toBe(false)
-    expect(entries.some((e) => e.id === 'Index')).toBe(false)
+    writeText(join(h, 'state/proposals/p-1.json'), '{"id":"p-1","target":"x"}\n')
+    const before = snapshot(h)
+    const search = data(await searchIndex(h, { query: 'example' }))
+    expect(search.results).toEqual([])
+    expect((await getEntry(h, 'resources/domains/example.com')).ok).toBe(false)
+    const scan = data(await scanHomeBrain(h))
+    expect(scan.entries.some((e) => e.id.includes('example'))).toBe(false)
+    const r = await runDoctor(h, 'RAINDOWN_HOME', doctorOptions(h))
+    const check = reportOf(r).checks.find((c) => c.id === 'brain.legacy')
+    expect(check?.severity).toBe('warning')
+    expect(check?.message).toContain('1 个旧格式文件、1 份旧提案')
+    expect(check?.hint).toContain('新格式见 brain/AGENTS.md，旧文件可按新目录手动挪，或删掉')
+    // init 生成的 brain/AGENTS.md 与新格式一致：不提旧说明。
+    expect(check?.hint).not.toContain('brain/AGENTS.md 与新格式的说明不一致')
+    // 警告级：不改变退出码。
+    expect(r.ok).toBe(true)
+    const after = snapshot(h)
+    for (const p of ['brain/resources/domains/example.com.md', 'state/proposals/p-1.json']) {
+      expect(after.get(p)).toEqual(before.get(p))
+    }
   })
 
-  test('doctor 给出 warning，不影响退出码', async () => {
+  test('旧 brain/AGENTS.md 与新格式不符时同一条警告里提一句', async () => {
     const h = await home()
-    const clean = await runDoctor(h, 'RAINDOWN_HOME', doctorOptions(h))
-    const cleanReport = clean.ok
-      ? clean.data
-      : (clean.error.details as { checks: { id: string; ok?: boolean; severity?: string }[] })
-    expect(cleanReport.checks.some((c) => c.id === 'brain.reserved-names')).toBe(false)
+    writeText(join(h, 'brain/AGENTS.md'), '# 旧约定：事实修改走 kb_propose\n')
+    writeText(join(h, 'brain/notes/old.md'), '---\ntype: note\n---\n')
+    const check = reportOf(await runDoctor(h, 'RAINDOWN_HOME', doctorOptions(h))).checks.find(
+      (c) => c.id === 'brain.legacy',
+    )
+    expect(check?.message).toContain('1 个旧格式文件、0 份旧提案')
+    expect(check?.hint).toContain('brain/AGENTS.md 与新格式的说明不一致')
+  })
+
+  test('保留名的大小写变体不是条目，算旧格式文件', async () => {
+    const h = await home()
     plantVariants(h)
-    const r = await runDoctor(h, 'RAINDOWN_HOME', doctorOptions(h))
-    const report = r.ok
-      ? r.data
-      : (r.error.details as {
-          checks: { id: string; ok?: boolean; severity?: string; message: string }[]
-        })
-    const check = report.checks.find((c) => c.id === 'brain.reserved-names')
-    expect(check?.severity).toBe('warning')
-    expect(check?.message).toContain('brain/Briefs/')
-    expect(check?.message).toContain('brain/Index.md')
-    // 退出码只取决于 report.ok（error 级检查）：保留名变体是 warning，不改变它，也不新增 error 级失败。
-    expect(check?.ok).toBe(false)
-    expect(r.ok).toBe(clean.ok)
-    const errorIds = (rep: { checks: { id: string; ok?: boolean; severity?: string }[] }) =>
-      rep.checks.filter((c) => !c.ok && c.severity === 'error').map((c) => c.id)
-    expect(errorIds(report)).toEqual(errorIds(cleanReport))
+    const scan = data(await scanHomeBrain(h))
+    expect(scan.entries.some((e) => e.id.toLowerCase().startsWith('briefs/'))).toBe(false)
+    expect(scan.legacy.map((l) => l.path)).toContain('Briefs/product-res.md')
+    const v = data(await validateBrain(h))
+    expect(v.counts.invalid).toBe(0)
+    expect(v.issues.some((i) => i.kind === 'legacy' && i.id === 'Briefs/product-res.md')).toBe(true)
   })
 })
 

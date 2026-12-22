@@ -245,7 +245,7 @@ for (const kind of ['approve', 'deny', 'text'] as const) {
     expect(c.ledger.getInboxItem(item?.id ?? '')?.state).toBe('open')
     must(
       await actOnInbox(
-        { ledger: c.ledger, tasks: c.tasks, home: c.dir, scanProposals: async () => {} },
+        { ledger: c.ledger, tasks: c.tasks, home: c.dir },
         item?.id ?? '',
         { action: 'dismiss' },
         'user',

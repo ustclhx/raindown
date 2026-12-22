@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { INTERNAL_TYPES } from '../kb/schema.ts'
 
 /**
  * 知识读取的输入上限：CLI、MCP 与中枢 kb 路由（add-worker-credential-isolation D3）共用同一份 schema，
@@ -8,7 +9,8 @@ export const KB_QUERY_MAX = 500
 export const KB_LIMIT_MAX = 100
 export const KB_ID_MAX = 512
 export const KB_FILTERS_MAX = 20
-export const KB_TYPE_MAX = 64
+/** 检索与读取结果里的级：可信三级，另加工作日志（不是条目，派工令牌与本人能读）。 */
+export const KB_RESULT_TIERS = ['norm', 'internal', 'skill', 'journal'] as const
 
 /** 相对 brain/ 的条目标识：不能是绝对路径，不能含以 `.` 开头的段（含 `.`、`..`）、反斜杠或控制字符。 */
 const kbEntryIdParam = z
@@ -28,7 +30,8 @@ const kbEntryIdParam = z
 export const kbSearchInput = z.object({
   query: z.string().trim().min(1).max(KB_QUERY_MAX).describe('检索短语'),
   limit: z.number().int().positive().max(KB_LIMIT_MAX).default(20).describe('最多返回的条目数'),
-  type: z.string().max(KB_TYPE_MAX).optional().describe('仅检索指定类型'),
+  tier: z.enum(['norm', 'internal', 'skill']).optional().describe('只检索这一级'),
+  type: z.enum(INTERNAL_TYPES).optional().describe('只检索这一种内部知识'),
   includeJournal: z.boolean().default(true).describe('是否包含工作日志'),
 })
 
@@ -38,7 +41,7 @@ export const kbQueryInput = z.object({
   filters: z
     .array(z.string().max(KB_QUERY_MAX))
     .max(KB_FILTERS_MAX)
-    .describe('AND 条件，例如 type=data-source owner=ws/xuanxue-saas'),
+    .describe('AND 条件，例如 type=resource resource_kind=domain workspace=ws/demo'),
 })
 
 /** 中枢 kb 读取路由的请求体：与 CLI / MCP 的输入相同。 */
@@ -48,19 +51,31 @@ export const kbQueryRequest = kbQueryInput.meta({ title: 'POST /v1/kb/query 请�
 
 const entrySummary = z.object({
   id: z.string(),
-  type: z.string(),
+  tier: z.enum(KB_RESULT_TIERS),
+  /** 内部知识的种类；其他级没有。 */
+  type: z.string().optional(),
   title: z.string(),
   summary: z.string(),
 })
 export const kbSearchOutput = z.object({
   results: z.array(entrySummary.extend({ snippet: z.string(), score: z.number() })),
 })
+/**
+ * 读一条知识（D7）：本人以外的读者拿公开视图——标识、级、标题、摘要、正文与去掉外部调研项后的其余字段；
+ * `file`、`digest`、`bytes`、`raw_header` 只给本人。
+ */
 export const kbGetOutput = z.object({
   id: z.string(),
-  type: z.string(),
-  frontmatter: z.record(z.string(), z.unknown()),
+  tier: z.enum(KB_RESULT_TIERS),
+  type: z.string().optional(),
+  title: z.string(),
+  summary: z.string(),
   body: z.string(),
-  file: z.string(),
+  fields: z.record(z.string(), z.unknown()),
+  file: z.string().optional(),
+  digest: z.string().optional(),
+  bytes: z.number().optional(),
+  raw_header: z.string().optional(),
 })
 export const kbQueryOutput = z.object({ results: z.array(entrySummary) })
 

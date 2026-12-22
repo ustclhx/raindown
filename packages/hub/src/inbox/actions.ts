@@ -1,5 +1,4 @@
 import {
-  acceptProposals,
   fail,
   type InboxActRequest,
   type InboxItemData,
@@ -8,7 +7,6 @@ import {
   inboxItemRef,
   ok,
   type Result,
-  rejectProposals,
   SUPERVISOR_ACTOR,
 } from '@raindown/core'
 import type { LedgerStore } from '../ledger/store.ts'
@@ -39,8 +37,6 @@ export interface InboxActionDeps {
   ledger: LedgerStore
   tasks: TaskService
   home: string
-  /** 接受或拒绝成功后通知扫描器；关闭仍由扫描器根据归档状态决定。 */
-  scanProposals(): Promise<void>
   /** 任务提案的接受与驳回；未注入时这两个操作不可用。 */
   taskProposals?: TaskProposalHandler
   /** 合并请求的批准与驳回（4.8）；未注入时这两个操作不可用。 */
@@ -74,7 +70,7 @@ export async function actOnInbox(
   /** 唤醒绑定 token 认定的调用方（D6）：只能作用于绑定的 workspace。 */
   binding?: { workspace: string; origin?: string },
 ): Promise<Result<{ item: InboxItemData }>> {
-  const { ledger, tasks, home } = deps
+  const { ledger, tasks } = deps
   if (actor !== 'user' && input.action !== 'dismiss') {
     return fail('failure', 'user_only', '只有用户本人可以处理收件箱条目')
   }
@@ -192,28 +188,6 @@ export async function actOnInbox(
               ? await deps.mergeRequests.reject(item, { ...(text ? { note: text } : {}), via })
               : fail('failure', 'action_not_available', '合并请求只能批准或驳回')
         if (!result.ok) return result
-        break
-      }
-      case 'proposal': {
-        if (action !== 'accept' && action !== 'reject') {
-          return fail('failure', 'action_not_available', '条目未关联提案')
-        }
-        const selection = { ids: [item.source_ref] }
-        const result =
-          action === 'accept'
-            ? await acceptProposals(home, selection, { actor, via })
-            : await rejectProposals(
-                home,
-                { ...selection, ...(text ? { reason: text } : {}) },
-                { actor, via },
-              )
-        if (!result.ok) return result
-        const outcome = result.data.results[0]
-        if (outcome?.error) return { ok: false, error: outcome.error }
-        if (!outcome || outcome.status !== (action === 'accept' ? 'accepted' : 'rejected')) {
-          return fail('failure', 'internal_error', '提案处理未成功')
-        }
-        await deps.scanProposals()
         break
       }
       default:

@@ -1,0 +1,309 @@
+import { describe, expect, test } from 'bun:test'
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Result } from '../src/result.ts'
+import {
+  appendCapture,
+  appendJournal,
+  renderEntry,
+  transferResource,
+  writeEntry,
+} from '../src/write/api.ts'
+import { readBrief, writeBrief } from '../src/write/brief.ts'
+import { commitWrite } from '../src/write/commit.ts'
+import { commitSecretFiles } from '../src/write/secret-store.ts'
+import {
+  commitCount,
+  initTempHome,
+  internalHeaderOf,
+  normHeaderOf,
+  skillHeaderOf,
+  treeContents,
+  writeWorkspace,
+} from './helpers.ts'
+
+/**
+ * 写入矩阵（knowledge-tiers"谁能写哪一级"、knowledge-access"AI 写入边界"；add-reviewed-knowledge 1B.2）：
+ * `core/src/write/` 的每个导出函数都必须登记——要么是写入口（逐格核对每一级 × 每种身份），
+ * 要么写明它为什么不是写入口。新增一个导出却没登记，"每个导出都已登记"一条失败并写明怎么补。
+ */
+
+const WRITE_DIR = join(import.meta.dir, '../src/write')
+
+/** 身份：本人、本机 agent、主管、开放角色。除本人外都不能写可信三级。 */
+const IDENTITIES = ['user', 'codex', 'supervisor', 'role:aa'] as const
+type Identity = (typeof IDENTITIES)[number]
+
+/** 每一级一份合法内容（旧格式路径与外部调研给的也是格式完整的文件，证明拒绝不是因为格式）。 */
+const TIERS = {
+  norm: { id: 'norms/matrix', path: 'norms/matrix.md', header: normHeaderOf() },
+  internal: { id: 'internal/matrix', path: 'internal/matrix.md', header: internalHeaderOf('note') },
+  skill: { id: 'skills/matrix', path: 'skills/matrix/SKILL.md', header: skillHeaderOf('matrix') },
+  research: {
+    id: 'research/xuanxue-saas/r-0123456789ab',
+    path: 'research/xuanxue-saas/r-0123456789ab.md',
+    header: internalHeaderOf('note'),
+  },
+  legacy: { id: 'notes/matrix', path: 'notes/matrix.md', header: internalHeaderOf('note') },
+} as const
+type Tier = keyof typeof TIERS
+
+/** 普通写入口（按路径写一个知识文件）每一格的期望：本人能写可信三级；其余身份 ai_forbidden_file；外部调研与旧格式 invalid_path。 */
+function expected(tier: Tier, who: Identity): 'ok' | 'ai_forbidden_file' | 'invalid_path' {
+  if (tier === 'research' || tier === 'legacy') return 'invalid_path'
+  return who === 'user' ? 'ok' : 'ai_forbidden_file'
+}
+
+type Cell = (home: string, tier: Tier, who: Identity) => Promise<Result<unknown>>
+
+/** 写入口：按"路径 × 身份"逐格跑的，和只写固定位置的（写明它能写哪里、谁能写）。 */
+const PATH_WRITERS: Record<string, Cell> = {
+  commitWrite: (home, tier, who) =>
+    commitWrite(
+      home,
+      {
+        repo: 'brain',
+        op: 'write',
+        summary: '矩阵',
+        files: [
+          {
+            op: 'create',
+            path: TIERS[tier].path,
+            content: renderEntry(TIERS[tier].header as Record<string, unknown>, '正文\n'),
+          },
+        ],
+      },
+      { actor: who },
+    ),
+  writeEntry: (home, tier, who) =>
+    writeEntry(
+      home,
+      { id: TIERS[tier].id, frontmatter: TIERS[tier].header as Record<string, unknown> },
+      { actor: who },
+    ),
+}
+
+/** 只写固定位置的写入口：说明写到哪里；矩阵另有一格核对它碰不到四级里的知识文件。 */
+const FIXED_WRITERS: Record<string, string> = {
+  appendJournal: 'brain/journal/ 的当天日志，任何合法身份都能追加',
+  appendCapture: 'raw/inbox/ 的随手记，任何合法身份都能追加',
+  writeBrief: 'brain/briefs/ 的简报笔记，只有本人与主管',
+  transferResource: '已有资源条目的 workspace，经统一写入口按身份裁决（非本人 ai_forbidden_file）',
+  commitSecretFiles: 'config/ 的密文与公开配置，不碰知识库',
+}
+
+/** 不是写入口的导出：纯计算、读取、加锁或策略判定，写明原因。 */
+const NOT_WRITERS: Record<string, string> = {
+  localIsoTime: '格式化时间',
+  renderEntry: '拼出条目文本，不落盘',
+  entryPath: '标识 → 路径的判定',
+  escapeJournalHeadings: '转义正文',
+  renderJournalRecord: '拼出日志记录文本',
+  briefPath: '简报路径判定',
+  briefHash: '计算摘要',
+  readBrief: '只读',
+  hashContent: '计算摘要',
+  currentHash: '只读',
+  checkRepoReady: '只读判定',
+  decisionPathFor: '决策路径计算（写由 commitWrite 完成，见 hub task-proposals）',
+  renderDecision: '拼出决策文本，不落盘',
+  writeLockPath: '锁文件路径',
+  acquireWriteLock: '加锁，不写知识库',
+  withWriteLock: '加锁后调用传入的函数，自身不写',
+  isAiActor: '身份判定',
+  isValidActor: '身份判定',
+  checkRepoPath: '路径判定',
+  classifyBrainPath: '路径判定',
+  checkPolicy: '策略判定（被 commitWrite 调用）',
+  indexLine: '拼出索引行',
+  renderIndex: '拼出 index.md 文本',
+  isLogOp: '操作类型判定',
+  formatLogLine: '拼出日志行',
+  readSecretFile: '只读',
+  scanForSecrets: '密钥扫描',
+}
+
+async function writeModuleExports(): Promise<{ file: string; name: string }[]> {
+  const out: { file: string; name: string }[] = []
+  for (const file of readdirSync(WRITE_DIR).sort()) {
+    if (!file.endsWith('.ts')) continue
+    const mod = (await import(join(WRITE_DIR, file))) as Record<string, unknown>
+    for (const [name, value] of Object.entries(mod)) {
+      if (typeof value === 'function') out.push({ file, name })
+    }
+  }
+  return out
+}
+
+/** 没登记的导出，每条带上怎么改。 */
+export function unregisteredProblems(
+  exportsFound: readonly { file: string; name: string }[],
+  registered: ReadonlySet<string>,
+): string[] {
+  return exportsFound
+    .filter((e) => !registered.has(e.name))
+    .map(
+      (e) =>
+        `core/src/write/${e.file} 导出了 ${e.name}，写入矩阵里没有登记：` +
+        '它会写知识库就在 core/test/kb-write-matrix.test.ts 的 PATH_WRITERS（按路径写）或 FIXED_WRITERS（固定位置）里加一项并补上逐格期望；' +
+        '不会写就加进 NOT_WRITERS 并写明原因',
+    )
+}
+
+const registeredNames = (): Set<string> =>
+  new Set([
+    ...Object.keys(PATH_WRITERS),
+    ...Object.keys(FIXED_WRITERS),
+    ...Object.keys(NOT_WRITERS),
+  ])
+
+describe('写入矩阵（每个写入口 × 每一级 × 每种身份）', () => {
+  test('core/src/write/ 的每个导出函数都已登记', async () => {
+    const found = await writeModuleExports()
+    expect(found.length).toBeGreaterThan(20)
+    expect(unregisteredProblems(found, registeredNames())).toEqual([])
+    // 登记表里没有已经不存在的名字。
+    const names = new Set(found.map((f) => f.name))
+    const stale = [...registeredNames()].filter((n) => !names.has(n))
+    expect(stale).toEqual([])
+  })
+
+  test('正向对照：多一个没登记的导出，守卫报出它并写明怎么补', () => {
+    const problems = unregisteredProblems(
+      [
+        { file: 'api.ts', name: 'writeEntry' },
+        { file: 'extra.ts', name: 'sneakyWrite' },
+      ],
+      registeredNames(),
+    )
+    expect(problems).toHaveLength(1)
+    const explains =
+      problems[0]?.includes('sneakyWrite') === true && problems[0].includes('PATH_WRITERS')
+    expect(explains).toBe(true)
+  })
+
+  for (const [writer, cell] of Object.entries(PATH_WRITERS)) {
+    for (const tier of Object.keys(TIERS) as Tier[]) {
+      test(`${writer} × ${tier}：四种身份逐格`, async () => {
+        const home = await initTempHome('raindown-matrix-')
+        writeWorkspace(home, 'xuanxue-saas', {
+          id: 'xuanxue-saas',
+          kind: 'product',
+          name: 'Xuanxue',
+          description: 'd',
+          repos: [],
+        })
+        const got: Record<string, string> = {}
+        const want: Record<string, string> = {}
+        for (const who of IDENTITIES) {
+          const brain = join(home, 'brain')
+          const before = treeContents(brain)
+          const commits = await commitCount(brain)
+          const r = await cell(home, tier, who)
+          const outcome = r.ok ? 'ok' : r.error.code
+          // 被拒的格子知识库原样、没有新提交。
+          const untouched =
+            r.ok ||
+            (JSON.stringify([...treeContents(brain)]) === JSON.stringify([...before]) &&
+              (await commitCount(brain)) === commits)
+          got[who] = `${outcome}${untouched ? '' : ' 但改动了知识库'}`
+          want[who] = expected(tier, who)
+          // 写成功的格子撤掉，下一种身份从同样的状态开始（本人删除也经统一写入口）。
+          if (r.ok) {
+            const removed = await commitWrite(
+              home,
+              {
+                repo: 'brain',
+                op: 'remove',
+                summary: '还原',
+                files: [{ op: 'delete', path: TIERS[tier].path }],
+              },
+              { actor: 'user' },
+            )
+            if (!removed.ok) throw new Error(removed.error.message)
+          }
+        }
+        expect(got).toEqual(want)
+      })
+    }
+  }
+
+  test('固定位置的写入口碰不到四级里的知识文件；简报只有本人与主管；换归属非本人被拒', async () => {
+    const home = await initTempHome('raindown-matrix-fixed-')
+    writeWorkspace(home, 'xuanxue-saas', {
+      id: 'xuanxue-saas',
+      kind: 'product',
+      name: 'Xuanxue',
+      description: 'd',
+      repos: [],
+    })
+    writeWorkspace(home, 'product-res', {
+      id: 'product-res',
+      kind: 'product',
+      name: 'Res',
+      description: 'd',
+      repos: [],
+    })
+    const seeded = await writeEntry(
+      home,
+      { id: 'internal/domains/a', frontmatter: internalHeaderOf('resource') },
+      { actor: 'user' },
+    )
+    if (!seeded.ok) throw new Error(seeded.error.message)
+    const tierFiles = () =>
+      [...treeContents(join(home, 'brain'))].filter(([p]) =>
+        /^(norms|internal|skills|research)\//.test(p),
+      )
+    const tiersBefore = JSON.stringify(tierFiles())
+    const got: Record<string, Record<string, string>> = {}
+    for (const who of IDENTITIES) {
+      const row: Record<string, string> = {}
+      const code = (r: Result<unknown>) => (r.ok ? 'ok' : r.error.code)
+      row.appendJournal = code(
+        await appendJournal(home, { text: '矩阵', workspace: 'ws/xuanxue-saas' }, { actor: who }),
+      )
+      row.appendCapture = code(
+        await appendCapture(home, { text: '矩阵', source: 'cli' }, { actor: who }),
+      )
+      const note = await readBrief(home, 'ws/xuanxue-saas')
+      if (!note.ok) throw new Error(note.error.message)
+      row.writeBrief = code(
+        await writeBrief(
+          home,
+          { workspace: 'ws/xuanxue-saas', text: `简报 ${who}`, base_hash: note.data.hash },
+          { actor: who },
+        ),
+      )
+      got[who] = row
+    }
+    // 上面的写入都没碰到四级里的知识文件。
+    expect(JSON.stringify(tierFiles())).toBe(tiersBefore)
+    expect(got).toEqual({
+      user: { appendJournal: 'ok', appendCapture: 'ok', writeBrief: 'ok' },
+      codex: { appendJournal: 'ok', appendCapture: 'ok', writeBrief: 'role_not_allowed' },
+      supervisor: { appendJournal: 'ok', appendCapture: 'ok', writeBrief: 'ok' },
+      'role:aa': { appendJournal: 'ok', appendCapture: 'ok', writeBrief: 'role_not_allowed' },
+    })
+    // 换归属：非本人一律被统一写入口拒绝，本人成功。
+    const transfers: Record<string, string> = {}
+    for (const who of ['codex', 'supervisor', 'role:aa', 'user'] as const) {
+      const r = await transferResource(
+        home,
+        { resource: 'internal/domains/a', workspace: 'ws/product-res' },
+        { actor: who },
+      )
+      transfers[who] = r.ok ? 'ok' : r.error.code
+    }
+    expect(transfers).toEqual({
+      codex: 'ai_forbidden_file',
+      supervisor: 'ai_forbidden_file',
+      'role:aa': 'ai_forbidden_file',
+      user: 'ok',
+    })
+    // 写配置的入口不碰知识库：空改动直接成功、知识库没有新提交。
+    const commits = await commitCount(join(home, 'brain'))
+    const secrets = await commitSecretFiles(home, new Map())
+    expect(secrets.ok).toBe(true)
+    expect(await commitCount(join(home, 'brain'))).toBe(commits)
+  })
+})

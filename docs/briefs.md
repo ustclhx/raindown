@@ -28,4 +28,4 @@
 - 由中枢执行（`POST /v1/briefs`），只有 user 与经唤醒绑定 token 认证的 supervisor 能调用，见 `docs/hub-auth.md`；
 - 整体替换，最多 3000 字符（`brief_too_long`）；`base_hash` 与当前已提交的笔记不一致时返回 `conflict`，文件不变；笔记不存在时 `base_hash` 为空串的 sha256；
 - 写入前脱敏，再经写入层的 gitleaks 扫描并提交（log 操作 `brief`）；
-- `briefs/` 不是条目：不进 `readBrainEntries`、校验、`index.md` 与搜索；其他写入路径（条目写入、提案、直写，包括 `Briefs/` 这类大小写变体）一律拒绝。
+- `briefs/` 不是条目：不进知识库枚举、校验、`index.md` 与搜索；其他写入路径（条目写入、直写，包括 `Briefs/` 这类大小写变体）一律拒绝。

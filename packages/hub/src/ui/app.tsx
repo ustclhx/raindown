@@ -1,5 +1,6 @@
 /** @jsxImportSource hono/jsx */
 import {
+  DECISION_DIR,
   ENDPOINTS,
   exitInboxItem,
   fail,
@@ -21,6 +22,7 @@ import { html } from 'hono/html'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { z } from 'zod'
 import { actOnInbox, type InboxActionDeps } from '../inbox/actions.ts'
+import { availableInboxActions } from '../inbox/read.ts'
 import { respond } from '../ledger/routes.ts'
 import { asMiddleware, userOnly } from '../server/auth.ts'
 import type { SuggestionService } from '../suggestions/service.ts'
@@ -228,9 +230,19 @@ async function boardModel(deps: InboxActionDeps, now: number): Promise<BoardMode
         entry.recommended = redactSecrets(blocked.payload.question.recommended)
       }
     }
+    if (item.source === 'proposal') {
+      entry.item = availableInboxActions(item)
+      entry.body += '\n旧知识提案已停用，可以忽略这条提醒。'
+    }
     if (item.source === 'task_proposal') {
       const proposal = proposalOf(deps, item)
-      if (proposal) entry.goal = redactSecrets(proposal.payload.draft.goal)
+      if (
+        proposal?.payload.decision_path &&
+        !proposal.payload.decision_path.startsWith(DECISION_DIR)
+      ) {
+        entry.item = { ...item, actions: item.actions.filter((a) => a !== 'accept') }
+        entry.body += '\n这份提案是旧格式，请驳回后重提。'
+      } else if (proposal) entry.goal = redactSecrets(proposal.payload.draft.goal)
     }
     // 没人来领（add-bot-access D15）：任务页、角色页的链接按账本里的事实生成（不取正文里的文字），
     // 角色已被删除时角色页打不开，只给任务页。

@@ -120,7 +120,7 @@ describe('按工具核对内部请求', () => {
       task_show: { id },
       raindown_report: {},
       kb_search: { query: '周报' },
-      kb_get: { id: 'concepts/none' },
+      kb_get: { id: 'internal/none' },
       task_create: { goal: '另一张', workspace: 'ws/demo' },
       data_put: { source: 'site', status: 'ok', value: 1 },
       data_query: { source: 'site' },
@@ -193,11 +193,11 @@ describe('按工具核对内部请求', () => {
 
 /** 往数据目录写一条知识条目（直接写文件，中枢按文件检索）。 */
 function writeNote(home: string, id: string, title: string, workspace: string) {
-  const dir = join(raindownPaths(home).brain, 'notes')
+  const dir = join(raindownPaths(home).brain, 'internal')
   mkdirSync(dir, { recursive: true })
   writeFileSync(
     join(dir, `${id}.md`),
-    `---\ntype: note\ntitle: ${title}\nsummary: ${title}\nscope: work\nworkspace: ${workspace}\n---\n正文\n`,
+    `---\ntype: note\ntitle: ${title}\nsummary: ${title}\nworkspace: ${workspace}\n---\n正文\n`,
   )
 }
 
@@ -219,7 +219,7 @@ describe('知识越界', () => {
     const search = async (h: EntryHub, q: string) =>
       toolDoc((await h.rpc(callMsg('kb_search', { query: q }))).json())
     const hit = await search(a, seen)
-    expect(hit.body.data.results.map((r: { id: string }) => r.id)).toEqual(['notes/visible'])
+    expect(hit.body.data.results.map((r: { id: string }) => r.id)).toEqual(['internal/visible'])
     const miss = await search(a, hidden)
     expect([miss.isError, miss.text.includes(hidden), miss.body.data.results]).toEqual([
       false,
@@ -230,20 +230,21 @@ describe('知识越界', () => {
     const other = toolDoc(
       (await a.rpc(callMsg('kb_search', { query: hidden }), { token: roleSecret(BB) })).json(),
     )
-    expect(other.body.data.results.map((r: { id: string }) => r.id)).toEqual(['notes/secret'])
+    expect(other.body.data.results.map((r: { id: string }) => r.id)).toEqual(['internal/secret'])
     const otherGet = toolDoc(
-      (await a.rpc(callMsg('kb_get', { id: 'notes/secret' }), { token: roleSecret(BB) })).json(),
+      (await a.rpc(callMsg('kb_get', { id: 'internal/secret' }), { token: roleSecret(BB) })).json(),
     )
     expect(otherGet.isError).toBe(false)
-    const get = async (h: EntryHub) => (await h.rpc(callMsg('kb_get', { id: 'notes/secret' }))).text
+    const get = async (h: EntryHub) =>
+      (await h.rpc(callMsg('kb_get', { id: 'internal/secret' }))).text
     const [inHidden, inMissing] = [await get(a), await get(b)]
     // 先比较再断言：失败时不把完整返回打出来。
     expect(inHidden.length > 0 && inHidden === inMissing).toBe(true)
     expect(toolDoc(JSON.parse(inHidden)).body.error.code).toBe('not_found')
     // 正向对照：看得见的条目能读到。
-    expect(toolDoc((await a.rpc(callMsg('kb_get', { id: 'notes/visible' }))).json()).isError).toBe(
-      false,
-    )
+    expect(
+      toolDoc((await a.rpc(callMsg('kb_get', { id: 'internal/visible' }))).json()).isError,
+    ).toBe(false)
   })
 })
 

@@ -1,12 +1,14 @@
 /**
  * 由 zod 定义生成仓库根 `schemas/` 下的 JSON Schema（design D12），以及 `docs/hub-auth.md` 里
  * "身份 × 接口"那张表（来自守卫表的共享数据 `packages/hub/test/guard-table.ts`，add-bot-access D17）。
+ * 另生成 `schemas/kb/fields.md`：`brain/AGENTS.md` 模板里的字段说明，与 `schemas/kb/` 同源（add-reviewed-knowledge D2）。
  * - `bun run schemas:gen`：重新生成并写入；
  * - `bun run schemas:check`：重新生成并与已提交的文件比较，有差异（含多余或缺失文件）则非零退出。
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { kbFieldDocs } from '../packages/core/src/kb/schema.ts'
 import { ENDPOINTS } from '../packages/core/src/ledger/protocol.ts'
 import { jsonSchemas } from '../packages/core/src/schema/index.ts'
 import { renderGuardTable } from '../packages/hub/test/guard-table.ts'
@@ -31,6 +33,10 @@ function listJson(dir: string): string[] {
 }
 
 const existing = new Set(listJson(root))
+
+const fieldsDoc = join(root, 'kb/fields.md')
+const fieldsWant = `${kbFieldDocs()}\n`
+const fieldsNow = existsSync(fieldsDoc) ? readFileSync(fieldsDoc, 'utf8') : null
 
 const hubAuthDoc = fileURLToPath(new URL('../docs/hub-auth.md', import.meta.url))
 const TABLE_START =
@@ -58,6 +64,8 @@ if (check) {
     if (!expected.has(file)) problems.push(`schemas/${file} 是多余的文件`)
   }
   if (docNow !== docWant) problems.push('docs/hub-auth.md 的"身份 × 接口"表与守卫表不一致')
+  if (fieldsNow !== fieldsWant)
+    problems.push('schemas/kb/fields.md 与知识库模式生成的字段说明不一致')
   if (problems.length > 0) {
     console.error(`${problems.join('\n')}\n请运行 bun run schemas:gen 并提交结果。`)
     process.exit(1)
@@ -73,5 +81,6 @@ if (check) {
     writeFileSync(p, content)
   }
   if (docNow !== docWant) writeFileSync(hubAuthDoc, docWant)
+  writeFileSync(fieldsDoc, fieldsWant)
   console.log(`已生成 ${expected.size} 个 JSON Schema 到 schemas/，并更新 docs/hub-auth.md 的表`)
 }

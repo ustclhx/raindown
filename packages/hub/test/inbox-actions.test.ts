@@ -1,26 +1,18 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
-import {
-  createProposal,
-  type InboxItemView,
-  inboxListData,
-  inboxListOp,
-  renderEntry,
-} from '@raindown/core'
-import { initTempHome } from '../../core/test/helpers.ts'
+import { type InboxItemView, inboxListData, inboxListOp } from '@raindown/core'
+import { toOutbound } from '../src/channels/render.ts'
 import { listOpenItems } from '../src/channels/telegram/commands.ts'
+import { readInboxItem } from '../src/inbox/read.ts'
 import {
   createHubApp,
   createInboxReactor,
   createInboxRoutes,
   createNodeProtocol,
-  createProposalWatcher,
   createTaskService,
   renderMessage,
   renderTelegramMessage,
 } from '../src/index.ts'
-import { anyRole, contractInput, must, tempLedger } from './ledger-helpers.ts'
+import { anyRole, contractInput, drafts, must, tempLedger } from './ledger-helpers.ts'
 import { authHeaders, FakeClock, testToken } from './server-fixtures.ts'
 
 const cleanups: (() => void)[] = []
@@ -40,16 +32,9 @@ async function setup() {
   const protocol = createNodeProtocol({ ledger: store, clock, leaseTtlS: 60, leaseWaitMaxS: 30 })
   const reactor = createInboxReactor({ ledger: store })
   reactor.start()
-  const proposals = createProposalWatcher({ ledger: store, home: dir, clock })
-  const routes = createInboxRoutes({
-    ledger: store,
-    home: dir,
-    tasks,
-    scanProposals: proposals.scan,
-  })
+  const routes = createInboxRoutes({ ledger: store, home: dir, tasks })
   const app = createHubApp({ token: testToken, mount: [{ path: '/', app: routes }] })
   cleanups.push(() => {
-    proposals.stop()
     reactor.stop()
     protocol.stop()
     cleanup()
@@ -388,76 +373,73 @@ describe('收件箱操作与查询（3.2）', () => {
     expect(await list()).toHaveLength(204)
   })
 
-  test.each(['accept', 'reject'] as const)(
-    '手机上 %s 提案：以 user 写日志、归档后由扫描器关闭并保留 telegram 来源',
-    async (action) => {
-      const home = await initTempHome('raindown-inbox-proposal-act-')
-      cleanups.push(() => rmSync(join(home, '..'), { recursive: true, force: true }))
-      const ctx = await setup()
-      const proposal = must(
-        await createProposal(
-          home,
-          {
-            target: 'notes/mobile',
-            content: renderEntry(
-              { type: 'note', title: '手机操作', summary: '测试', scope: 'work' },
-              '提案正文',
-            ),
-            reason: '从手机确认',
+  test('旧账本（旧提案条目、旧决策路径、旧条目编号）：重建后投影不变；接受、驳回不可用，忽略照常', async () => {
+    const ctx = await setup()
+    // 升级前的提案扫描器写下的条目（add-reviewed-knowledge 1B.6：来源 proposal 只为重放保留）。
+    must(
+      ctx.store.append(
+        {
+          type: 'inbox.item_created',
+          payload: {
+            item_id: 'prop.p-old',
+            level: 'decide',
+            source: 'proposal',
+            source_ref: 'p-old',
+            title: '修改提案：notes/mobile',
+            body: '从手机确认\n\n提议者：codex',
+            actions: ['accept', 'reject'],
           },
-          { actor: 'codex' },
-        ),
-      )
-      const scanner = createProposalWatcher({ ledger: ctx.store, home, clock: ctx.clock })
-      cleanups.push(() => scanner.stop())
-      await scanner.scan()
-      const app = createHubApp({
-        token: testToken,
-        mount: [
-          {
-            path: '/',
-            app: createInboxRoutes({
-              ledger: ctx.store,
-              tasks: ctx.tasks,
-              home,
-              scanProposals: scanner.scan,
-            }),
-          },
-        ],
+        },
+        { actor: 'hub' },
+      ),
+    )
+    // 一条已被接受的旧提案条目。
+    for (const [type, payload] of [
+      [
+        'inbox.item_created',
+        {
+          item_id: 'prop.p-done',
+          level: 'decide',
+          source: 'proposal',
+          source_ref: 'p-done',
+          title: '修改提案：products/east',
+          actions: ['accept', 'reject'],
+        },
+      ],
+      ['inbox.item_closed', { item_id: 'prop.p-done', reason: 'proposal_accepted' }],
+    ] as const) {
+      must(ctx.store.append({ type, payload } as never, { actor: 'user' }))
+    }
+    // 一张引用旧条目编号与旧决策路径的任务。
+    const d = drafts('t-legacy')
+    const created = d['task.created'] as { payload: { contract: { context?: string[] } } }
+    created.payload.contract.context = ['products/east', 'decisions/2026-01-01-old.md']
+    must(ctx.store.append(d['task.created'] as never, { actor: 'user' }))
+    const projection = () =>
+      JSON.stringify({
+        inbox: ctx.store.listInboxItems({ limit: -1 }),
+        tasks: ctx.store.listTasks({ limit: -1 }),
+        task: ctx.store.getTask('t-legacy'),
       })
-      const response = await app.request(`/v1/inbox/prop.${proposal.id}/act`, {
-        method: 'POST',
-        headers: { ...authHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action,
-          text: action === 'reject' ? '暂不采用' : undefined,
-          via: 'telegram',
-        }),
-      })
-      expect(response.status).toBe(200)
-      const log = readFileSync(join(home, 'brain/log.md'), 'utf8')
-      expect(log).toContain(action === 'accept' ? 'apply' : 'reject')
-      expect(log).toContain('user')
-      if (action === 'accept')
-        expect(readFileSync(join(home, 'brain/notes/mobile.md'), 'utf8')).toContain('提案正文')
-      expect(ctx.store.getInboxItem(`prop.${proposal.id}`)?.closed).toMatchObject({
-        reason: action === 'accept' ? 'proposal_accepted' : 'proposal_rejected',
-        cause_actor: 'user',
-        via: 'telegram',
-      })
-      const archived = JSON.parse(
-        readFileSync(
-          join(
-            home,
-            'state/proposals',
-            action === 'accept' ? 'accepted' : 'rejected',
-            `${proposal.id}.json`,
-          ),
-          'utf8',
-        ),
-      )
-      expect(archived).toMatchObject({ decided_by: 'user', via: 'telegram' })
-      if (action === 'reject') expect(archived.reason).toBe('暂不采用')
-    },
-  )
+    const whole = projection()
+    expect(whole.includes('decisions/2026-01-01-old.md')).toBe(true)
+    expect(whole.includes('prop.p-done')).toBe(true)
+    must(ctx.store.rebuild())
+    expect(projection()).toBe(whole)
+    const after = ctx.store.getInboxItem('prop.p-old')
+    expect(after).toMatchObject({ source: 'proposal', title: '修改提案：notes/mobile' })
+    if (!after) throw Error('旧提案丢失')
+    expect(readInboxItem(ctx.store, after).actions).toEqual([])
+    expect(toOutbound(after, { ledger: ctx.store, snippetMax: 0 }).actions).toEqual([])
+    expect(projection()).toBe(whole)
+    for (const action of ['accept', 'reject']) {
+      const r = await ctx.act('prop.p-old', { action })
+      const body = (await r.json()) as { error?: { code: string } }
+      expect([action, body.error?.code]).toEqual([action, 'action_not_available'])
+    }
+    expect(ctx.store.getInboxItem('prop.p-old')?.closed).toBeNull()
+    const dismissed = await ctx.act('prop.p-old', { action: 'dismiss' })
+    expect(dismissed.status).toBe(200)
+    expect(ctx.store.getInboxItem('prop.p-old')?.closed).toMatchObject({ reason: 'dismissed' })
+  })
 })

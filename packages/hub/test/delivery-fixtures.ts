@@ -169,7 +169,7 @@ export async function deliveryEnv(
   const reactor = opts.reactor ? createInboxReactor({ ledger: store }) : undefined
   reactor?.start()
   /** 收件箱操作的依赖（路由、网页与渠道入口共用）。 */
-  const inboxDeps = { ledger: store, home, tasks, scanProposals: async () => {} }
+  const inboxDeps = { ledger: store, home, tasks }
   /** 日报（add-observations-and-triage 第 8 节）：测试直接 `reports.fire(计划时刻)`。 */
   const reports = createDailyReports({
     ledger: store,

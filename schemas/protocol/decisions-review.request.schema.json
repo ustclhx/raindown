@@ -6,7 +6,7 @@
     "path": {
       "type": "string",
       "maxLength": 256,
-      "pattern": "^decisions\\/[A-Za-z0-9][A-Za-z0-9._-]*\\.md$",
+      "pattern": "^(?:internal\\/)?decisions\\/[A-Za-z0-9][A-Za-z0-9._-]*\\.md$",
       "description": "决策条目路径（相对 brain/）"
     },
     "text": {

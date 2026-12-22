@@ -1,5 +1,6 @@
 import { HubClient, LEASE_TOKEN_FILE_ENV } from '../daemon/client.ts'
 import { readRaindownEnv } from '../env.ts'
+import { type KbReader, LOCAL_READER } from '../kb/access.ts'
 import { fail, type Result } from '../result.ts'
 import {
   type GetOutput,
@@ -20,6 +21,13 @@ import { defineOperation, type OpContext } from './operation.ts'
  * 项目范围过滤（add-role-claims D7）。无绑定与唤醒绑定仍在本地读取。
  */
 const viaHub = (ctx: OpContext) => ctx.binding?.kind === 'task' || !!roleSessionOf(ctx.binding)
+
+/**
+ * 本地读取的读取上下文（add-reviewed-knowledge D7）：只有本人命令行（`via === 'cli'` 且 `actor === 'user'`）
+ * 是 `user`，其他本机调用（MCP 会话、`--actor` 指定的 agent）一律 `local`，拿公开视图。
+ */
+const localReader = (ctx: OpContext): KbReader =>
+  ctx.via === 'cli' && ctx.actor === 'user' ? { kind: 'user' } : LOCAL_READER
 
 /** 旧中枢没有 kb 路由时的错误：鉴权中间件对派工令牌访问未知接口返回 forbidden，或路由不存在。 */
 function missingRoute(error: { code: string; message: string }): boolean {
@@ -64,11 +72,13 @@ export const kbSearchOp = defineOperation({
   name: 'kb_search',
   access: 'read',
   cli: 'kb search',
-  summary: '检索 brain 条目和工作日志',
+  summary: '检索规范、内部知识、技能和工作日志',
   input: kbSearchInput,
   positional: ['query'],
   run: (input: SearchInput, ctx) =>
-    viaHub(ctx) ? hubKb<SearchOutput>(ctx, 'kb-search', input) : searchIndex(ctx.home, input),
+    viaHub(ctx)
+      ? hubKb<SearchOutput>(ctx, 'kb-search', input)
+      : searchIndex(ctx.home, input, localReader(ctx)),
   human: (output) =>
     output.results.map((r) => `${r.id} — ${r.title}：${r.summary}\n  ${r.snippet}`).join('\n'),
 })
@@ -81,19 +91,21 @@ export const kbGetOp = defineOperation({
   input: kbGetInput,
   positional: ['id'],
   run: (input: { id: string }, ctx) =>
-    viaHub(ctx) ? hubKb<GetOutput>(ctx, 'kb-get', { id: input.id }) : getEntry(ctx.home, input.id),
+    viaHub(ctx)
+      ? hubKb<GetOutput>(ctx, 'kb-get', { id: input.id })
+      : getEntry(ctx.home, input.id, localReader(ctx)),
 })
 
 export const kbQueryOp = defineOperation({
   name: 'kb_query',
   access: 'read',
   cli: 'kb query',
-  summary: '按 frontmatter 字段筛选知识条目',
+  summary: '按头部字段筛选知识条目',
   input: kbQueryInput,
   positional: ['filters'],
   run: (input: { filters: string[] }, ctx) =>
     viaHub(ctx)
       ? hubKb<QueryOutput>(ctx, 'kb-query', { filters: input.filters })
-      : queryIndex(ctx.home, input.filters),
+      : queryIndex(ctx.home, input.filters, localReader(ctx)),
   human: (output) => output.results.map((r) => `${r.id} — ${r.title}：${r.summary}`).join('\n'),
 })

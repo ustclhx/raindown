@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { initRaindownHome, raindownPaths } from '@raindown/core'
-import { writeEntry } from '../../core/test/helpers.ts'
+import { writeKbFile } from '../../core/test/helpers.ts'
 
 /**
  * MCP 角色会话测试共用的夹具（第 8 节写在 `mcp-role.test.ts` 里，第 12 节端到端复用，抽到这里）：
@@ -98,11 +98,10 @@ export async function counterHome(
     const init = await initRaindownHome(home)
     if (!init.ok) throw new Error(init.error.message)
     // 本机知识库放与中枢不同的内容：返回里出现它就说明读了本地。
-    writeEntry(home, 'concepts/local-only', {
-      type: 'concept',
+    writeKbFile(home, 'internal/local-only.md', {
+      type: 'note',
       title: '发布清单 本机专有',
       summary: '只在会话本机的条目',
-      scope: 'work',
     })
   }
   mkdirSync(join(home, 'config'), { recursive: true })
@@ -183,7 +182,7 @@ export const SIX_CALLS: [string, Record<string, unknown>][] = [
     { id: 't-whatever', claim_id: `c-${'0'.repeat(16)}`, status: 'progress', summary: '在做' },
   ],
   ['kb_search', { query: '发布清单' }],
-  ['kb_get', { id: 'concepts/release' }],
+  ['kb_get', { id: 'internal/release' }],
 ]
 
 /** 角色会话的六个基础工具：由本文件的调用清单独立固定，不从生产常量反算。 */

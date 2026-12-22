@@ -1,11 +1,14 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { stringify } from 'yaml'
-import { BRAIN_JOURNAL_DIR } from '../entries.ts'
+import { BRAIN_JOURNAL_DIR, pathReadable } from '../entries.ts'
+import { parseFrontmatter } from '../frontmatter.ts'
 import { raindownPaths } from '../home.ts'
+import { classifyEntryId, entryIdToPath } from '../kb/paths.ts'
 import { fail, ok, type Result } from '../result.ts'
-import { entryId as entryIdSchema, WS_REF_RE } from '../schema/common.ts'
+import { WS_REF_RE } from '../schema/common.ts'
 import { localDate } from '../validate.ts'
 import { loadWorkspaces } from '../workspaces.ts'
 import {
@@ -16,7 +19,8 @@ import {
   type WriteReceipt,
 } from './commit.ts'
 import { type WriteLock, withWriteLock } from './lock.ts'
-import { checkRepoPath, classifyBrainPath } from './policy.ts'
+import { OWNER_CHANGE } from './owner-change-capability.ts'
+import { checkPolicy, LEGACY_PATH_MESSAGE, RESEARCH_WRITE_MESSAGE } from './policy.ts'
 import type { LogOp } from './render.ts'
 
 /**
@@ -54,7 +58,7 @@ export interface WriteEntryOptions extends WriteContext {
    * `null` 要求条目尚不存在；字符串要求条目存在且当前内容的 `hashContent` 与之相等。
    */
   expectedBaseHash?: string | null
-  /** log 操作类型，默认 `apply`。 */
+  /** log 操作类型，默认 `write`。 */
   op?: LogOp
   /** log 与提交信息的简述，默认 `新增 <id>` / `更新 <id>`。 */
   summary?: string
@@ -72,18 +76,19 @@ export function renderEntry(frontmatter: Record<string, unknown>, body = ''): st
   return `---\n${stringify(frontmatter)}---\n${body}`
 }
 
-/** 条目标识 → 相对 brain 的文件路径；标识不合法时返回错误。 */
+/**
+ * 可信条目标识 → 相对 brain 的文件路径（D1）：规范、内部知识、技能入口（`skills/<名>` → `SKILL.md`）与技能附件。
+ * 外部调研与旧格式路径一律 `invalid_path`（D3），不回显标识。
+ */
 export function entryPath(id: string): Result<string> {
-  const parsed = entryIdSchema.safeParse(id)
-  const path = `${id}.md`
-  const bad = parsed.success ? checkRepoPath(path) : null
-  if (!parsed.success || bad || classifyBrainPath(path) !== 'entry') {
-    return fail('usage', 'invalid_entry_id', `条目标识不合法：${JSON.stringify(id)}`)
-  }
+  const p = classifyEntryId(id)
+  if (p?.kind === 'research') return fail('usage', 'invalid_path', RESEARCH_WRITE_MESSAGE)
+  const path = entryIdToPath(id)
+  if (p === null || path === null) return fail('usage', 'invalid_path', LEGACY_PATH_MESSAGE)
   return ok(path)
 }
 
-/** 新增或整体替换一个 brain 条目（走 schema 校验与 AI 写入边界）。 */
+/** 新增或整体替换一个 brain 条目（走按级裁决、格式校验与写入边界）。 */
 export async function writeEntry(
   home: string,
   input: EntryInput,
@@ -91,6 +96,8 @@ export async function writeEntry(
 ): Promise<Result<WriteEntryReceipt>> {
   const path = entryPath(input.id)
   if (!path.ok) return path
+  const denied = checkPolicy('brain', { op: 'create', path: path.data, content: '' }, opts.actor)
+  if (denied) return denied
   const notReady = checkRepoReady(home, 'brain')
   if (notReady) return notReady
   const content = 'content' in input ? input.content : renderEntry(input.frontmatter, input.body)
@@ -116,7 +123,7 @@ export async function writeEntry(
       home,
       {
         repo: 'brain',
-        op: op ?? 'apply',
+        op: op ?? 'write',
         summary: summary ?? `${exists ? '更新' : '新增'} ${input.id}`,
         files: [
           exists
@@ -139,6 +146,77 @@ export async function writeEntry(
     home,
     writeLocked,
     ctx.lockTimeoutMs === undefined ? {} : { timeoutMs: ctx.lockTimeoutMs },
+  )
+}
+
+// ---------------------------------------------------------------------------
+// 资源换项目
+
+export interface TransferReceipt {
+  resource: string
+  previous_workspace: string
+  workspace: string
+  sha: string
+}
+
+/**
+ * 本人把一条资源（内部知识 `type: resource`）换到另一个项目（resource-registry "归属变更"，D3）。
+ * 只改头部的 `workspace`，其余原样；`log.md` 一行 `owner-change`，写明原归属与新归属。
+ * 其他类型要换项目就删掉重建。调用方负责确认是本人（`requireUser`）与目标项目合法。
+ */
+export async function transferResource(
+  home: string,
+  input: { resource: string; workspace: string },
+  opts: WriteContext,
+): Promise<Result<TransferReceipt>> {
+  const path = entryPath(input.resource)
+  if (!path.ok) return path
+  const brain = raindownPaths(home).brain
+  const writeLocked = async (lock: WriteLock): Promise<Result<TransferReceipt>> => {
+    const notFound = fail('failure', 'not_found', '没有这条资源')
+    if (!path.data.startsWith('internal/') || !(await pathReadable(brain, path.data))) {
+      return notFound
+    }
+    const content = await readFile(join(brain, path.data), 'utf8')
+    const parsed = parseFrontmatter(content)
+    if (!parsed.ok) return fail('failure', 'validation_failed', '这条资源的头部不是合法的 YAML')
+    const header = parsed.data.data
+    if (header.type !== 'resource') {
+      return fail(
+        'failure',
+        'not_resource',
+        '只有资源能换项目；其他条目要换项目请删掉后在新项目重建',
+      )
+    }
+    const before = String(header.workspace ?? '')
+    const r = await writeEntry(
+      home,
+      {
+        id: input.resource,
+        frontmatter: { ...header, workspace: input.workspace },
+        body: parsed.data.body,
+      },
+      {
+        ...opts,
+        lock,
+        op: 'owner-change',
+        summary: `${input.resource} ${before} → ${input.workspace}`,
+        [OWNER_CHANGE]: true,
+      },
+    )
+    if (!r.ok) return r
+    return ok({
+      resource: input.resource,
+      previous_workspace: before,
+      workspace: input.workspace,
+      sha: r.data.sha,
+    })
+  }
+  if (opts.lock) return writeLocked(opts.lock)
+  return withWriteLock(
+    home,
+    writeLocked,
+    opts.lockTimeoutMs === undefined ? {} : { timeoutMs: opts.lockTimeoutMs },
   )
 }
 

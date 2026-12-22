@@ -28,12 +28,11 @@ export const INBOX_LEVEL_RANK: Readonly<Record<InboxLevel, number>> = {
  * 条目来源：
  * - `task`：任务进入 blocked；
  * - `task_retry`：用户或 supervisor 将终态任务重新排队；
- * - `proposal`：待确认的修改提案（state/proposals/，不在账本中）；
+ * - `proposal`：已停用的旧知识修改提案（add-reviewed-knowledge D19），只为重放旧账本保留，不再产生新条目；
  * - `policy`：`auto-report` 策略的执行记录；
  * - `supervisor`：supervisor 的提问（`ask_user`，变更 ④ D11）；
  * - `digest`：日报（3.3）；
- * - `task_proposal`：supervisor 的任务提案（`supervisor_task_propose`，D11）。与知识修改提案 `proposal` 分开：
- *   动作路由到中枢的提案接受 / 驳回，不受提案目录扫描（`proposal_removed`）影响；
+ * - `task_proposal`：supervisor 的任务提案（`supervisor_task_propose`，D11），动作路由到中枢的提案接受 / 驳回；
  * - `merge_request`：supervisor 的合并请求等待用户批准（D10，4.8 接入）；
  * - `decision`：到期决策的回看提醒（D11：决策没有 workspace 或 workspace 未启用 supervisor 时）。
  * - `isolation`：节点的隔离自检从通过变为不通过（worker-credential-isolation 3.2），或任务结束后节点重置了被改动的 mds（4.5）；默认 Digest。
@@ -65,7 +64,6 @@ export const inboxSource = z.enum(INBOX_SOURCES).meta({ description: '条目来�
 /**
  * 条目上的操作（inbox spec "操作"，3.2 映射到已有操作），按条目来源路由：
  * - `task`：approve / deny / reply → `task_reply`；
- * - `proposal`：accept / reject → `kb_proposals_accept` / `kb_proposals_reject`；
  * - `supervisor`（提问）：reply → 条目以 `answered` 关闭并写 `supervisor.answered`；
  * - `task_proposal`：accept / reject → 中枢建任务 / 驳回（`task_proposal.accepted|rejected`）；
  * - `merge_request`：approve（批准合并）/ reject（驳回）→ 合并请求处理（4.8）。
@@ -89,7 +87,7 @@ export const inboxVia = z.enum(INBOX_VIA).meta({ description: '操作发起的�
  * - `task_queued`：任务带着回复或被人工重新排队；
  * - `task_done` / `task_failed` / `task_cancelled`：任务进入终态；
  * - `superseded`：同一任务再次卡住（原因变了），由新条目取代；
- * - `proposal_accepted` / `proposal_rejected` / `proposal_removed`：提案已处理或已不存在；
+ * - `proposal_accepted` / `proposal_rejected` / `proposal_removed`：旧知识修改提案已处理或已不存在（已停用，只为重放保留）；
  * - `answered`：提问已被答复（变更 ④）；`expired`：提问 7 天未答复（D11）；
  * - `dismissed`：用户忽略（3.2）；`acted`：用户在条目上执行了操作（3.2）；
  * - `digested`：策略执行记录、重试派工或巡检日报已写进日报（3.3），不再单独保留。

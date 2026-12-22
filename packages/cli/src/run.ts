@@ -116,7 +116,7 @@ export function resolveActor(
   return ok({ actor: given ? flag : 'user', actorGiven: given })
 }
 
-/** 取能匹配的最长命令路径，例如 `kb proposals accept` 优先于 `kb proposals`。 */
+/** 取能匹配的最长命令路径，例如 `hub token issue` 优先于 `hub token`。 */
 function matchCommand(positionals: string[], commands: Command<unknown>[]) {
   let best: Command<unknown> | undefined
   for (const c of commands) {

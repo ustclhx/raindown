@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { HubClient, type Result, raindownPaths } from '@raindown/core'
 import { commands } from '../../cli/src/commands/index.ts'
 import { runCli } from '../../cli/src/run.ts'
-import { writeEntry, writeText } from '../../core/test/helpers.ts'
+import { internalHeaderOf, writeKbFile, writeText } from '../../core/test/helpers.ts'
 import { runHub } from '../../hub/src/index.ts'
 import { serve } from '../../hub/src/serve.ts'
 import { resolveLeaseMcpOptions } from '../src/server.ts'
@@ -55,28 +55,31 @@ async function workerHome(port?: number): Promise<string> {
 test('任务绑定会话在 raindown-home（含 config/）不可读时经中枢读取与上报，结果与 CLI 一致；派工结束后被拒', async () => {
   const home = await initTempHome('raindown-kb-hub-')
   cleanups.push(() => rm(dirname(home), { recursive: true, force: true }))
-  writeEntry(home, 'concepts/ganzhi', {
-    type: 'concept',
+  writeKbFile(home, 'internal/ganzhi.md', {
+    type: 'note',
     title: '干支日 概念',
     summary: '全局概念',
-    scope: 'work',
   })
-  writeEntry(home, 'resources/repos/res', {
-    type: 'repo',
-    title: '干支日 仓库甲',
-    summary: '本 workspace 的仓库',
-    scope: 'work',
-    owner: 'ws/product-res',
-    path: '/tmp/res',
-  })
-  writeEntry(home, 'resources/repos/xuanxue', {
-    type: 'repo',
-    title: '干支日 仓库乙',
-    summary: '别的 workspace 的仓库',
-    scope: 'work',
-    owner: 'ws/xuanxue-saas',
-    path: '/tmp/xuanxue',
-  })
+  writeKbFile(
+    home,
+    'internal/repos/res.md',
+    internalHeaderOf('resource', {
+      resource_kind: 'repo',
+      title: '干支日 仓库甲',
+      summary: '本 workspace 的仓库',
+      workspace: 'ws/product-res',
+    }),
+  )
+  writeKbFile(
+    home,
+    'internal/repos/xuanxue.md',
+    internalHeaderOf('resource', {
+      resource_kind: 'repo',
+      title: '干支日 仓库乙',
+      summary: '别的 workspace 的仓库',
+      workspace: 'ws/xuanxue-saas',
+    }),
+  )
   writeText(
     join(home, 'brain', 'journal', '2026-11-01.md'),
     '# 2026-11-01\n\n## 09:00:00 · codex · ws/product-res\n\n干支日 进展\n',
@@ -145,20 +148,29 @@ test('任务绑定会话在 raindown-home（含 config/）不可读时经中枢�
     const cliSearch = await cli(['kb', 'search', '干支日'])
     // 与 CLI 相同，只是去掉了别的 workspace 的条目（顺序不变）。
     expect(search.doc.data).toEqual({
-      results: cliSearch.results.filter((r: { id: string }) => r.id !== 'resources/repos/xuanxue'),
+      results: cliSearch.results.filter((r: { id: string }) => r.id !== 'internal/repos/xuanxue'),
     })
-    expect(cliSearch.results.map((r: { id: string }) => r.id)).toContain('resources/repos/xuanxue')
+    expect(cliSearch.results.map((r: { id: string }) => r.id)).toContain('internal/repos/xuanxue')
 
-    const query = await callJson(mcp, 'kb_query', { filters: ['type=repo'] })
+    const query = await callJson(mcp, 'kb_query', { filters: ['type=resource'] })
     expect(query.doc.data).toEqual({
-      results: (await cli(['kb', 'query', 'type=repo'])).results.filter(
-        (r: { id: string }) => r.id !== 'resources/repos/xuanxue',
+      results: (await cli(['kb', 'query', 'type=resource'])).results.filter(
+        (r: { id: string }) => r.id !== 'internal/repos/xuanxue',
       ),
     })
 
-    const get = await callJson(mcp, 'kb_get', { id: 'resources/repos/res' })
-    expect(get.doc.data).toEqual(await cli(['kb', 'get', 'resources/repos/res']))
-    expect(await callJson(mcp, 'kb_get', { id: 'resources/repos/xuanxue' })).toMatchObject({
+    const get = await callJson(mcp, 'kb_get', { id: 'internal/repos/res' })
+    // 派工凭据拿公开视图：与本人读到的同一条目取公开视图相同，没有原始头部与文件路径。
+    const ownerGet = await cli(['kb', 'get', 'internal/repos/res'])
+    expect(get.doc.data).toMatchObject({
+      id: ownerGet.id,
+      title: ownerGet.title,
+      summary: ownerGet.summary,
+      body: ownerGet.body,
+    })
+    const leaked = 'raw_header' in (get.doc.data as object) || 'file' in (get.doc.data as object)
+    expect(leaked).toBe(false)
+    expect(await callJson(mcp, 'kb_get', { id: 'internal/repos/xuanxue' })).toMatchObject({
       isError: true,
       doc: { ok: false, error: { code: 'not_found' } },
     })
@@ -235,11 +247,10 @@ test('旧中枢没有 kb 路由：报明确错误，不回退到本地读取', a
   cleanups.push(() => hub.close())
   // worker 侧 home 里放一份本地可读的知识：若回退到本地读取，会读到它。
   const worker = await workerHome(hub.port)
-  writeEntry(worker, 'concepts/local', {
-    type: 'concept',
+  writeKbFile(worker, 'internal/local.md', {
+    type: 'note',
     title: '干支日 本地',
     summary: '不应被读到',
-    scope: 'work',
   })
   const tokenFile = join(dirname(worker), 'dispatch.token')
   await writeFile(tokenFile, 'fls_fixture')
@@ -248,8 +259,8 @@ test('旧中枢没有 kb 路由：报明确错误，不回退到本地读取', a
   try {
     for (const [name, args] of [
       ['kb_search', { query: '干支日' }],
-      ['kb_get', { id: 'concepts/local' }],
-      ['kb_query', { filters: ['type=concept'] }],
+      ['kb_get', { id: 'internal/local' }],
+      ['kb_query', { filters: ['type=note'] }],
     ] as const) {
       const r = await callJson(mcp, name, args)
       expect(r).toMatchObject({

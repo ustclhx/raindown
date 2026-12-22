@@ -10,11 +10,12 @@ const decision = {
   type: 'decision',
   title: '东方站加日语',
   summary: '是否为东方站上线日语版',
-  scope: 'work',
-  status: 'proposed',
+  workspace: 'ws/xuanxue-saas',
+  sources: ['task:t-jp'],
+  verified_on: null,
+  status: 'approved',
   expected_outcome: '日本流量提升',
-  metric: '日本地区月访问量',
-  review_date: '2027-01-24',
+  decided_on: '2026-12-01',
 }
 
 /** fixture：以调用方身份写入一个决策条目，用来触发 AI 写入边界。 */
@@ -164,14 +165,16 @@ describe('调用', () => {
   test('AI 写入边界错误码原样透传：写决策被拒绝', async () => {
     const home = await initTempHome()
     const client = await connect({ actor: 'codex', home, operations: fixtures })
-    const { isError, doc } = await callJson(client, 'test_write_decision', { id: 'decisions/jp' })
+    const { isError, doc } = await callJson(client, 'test_write_decision', {
+      id: 'internal/decisions/jp',
+    })
     expect(isError).toBe(true)
     expect(doc).toMatchObject({
       ok: false,
-      error: { kind: 'failure', code: 'ai_forbidden_decision', retryable: false },
+      error: { kind: 'failure', code: 'ai_forbidden_file', retryable: false },
     })
-    expect((doc.error as { message: string }).message).toContain('决策条目只能由用户写入')
-    expect(existsSync(join(home, 'brain', 'decisions', 'jp.md'))).toBe(false)
+    expect((doc.error as { message: string }).message).toContain('只有使用者本人能直接改')
+    expect(existsSync(join(home, 'brain', 'internal', 'decisions', 'jp.md'))).toBe(false)
   })
 
   test('上下文为 via=mcp 与给定 actor；可重试错误带 retryable；异常转 internal_error', async () => {

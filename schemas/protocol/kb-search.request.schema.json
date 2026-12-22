@@ -16,10 +16,25 @@
       "exclusiveMinimum": 0,
       "maximum": 100
     },
-    "type": {
-      "description": "仅检索指定类型",
+    "tier": {
+      "description": "只检索这一级",
       "type": "string",
-      "maxLength": 64
+      "enum": [
+        "norm",
+        "internal",
+        "skill"
+      ]
+    },
+    "type": {
+      "description": "只检索这一种内部知识",
+      "type": "string",
+      "enum": [
+        "project",
+        "plan",
+        "resource",
+        "decision",
+        "note"
+      ]
     },
     "includeJournal": {
       "default": true,

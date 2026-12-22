@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { historyCursorQuery, raindownPaths } from '@raindown/core'
-import { writeEntry } from '../../core/test/helpers.ts'
+import { writeKbFile } from '../../core/test/helpers.ts'
 import { type RunningHub, runHub } from '../../hub/src/index.ts'
 import {
   cleanRoots,
@@ -53,12 +53,11 @@ test('角色经任何入口都读不到自己的叫醒设置；本人读得到',
   })
   commitPrincipals(home)
   writeRegistry(home, [roleRecord(AA, 'aa', 'automated')])
-  writeEntry(home, 'concepts/visible', {
-    type: 'concept',
+  writeKbFile(home, 'internal/visible.md', {
+    type: 'note',
     title: '周报写法',
     summary: '周报怎么写',
-    scope: 'work',
-    owner: 'ws/demo',
+    workspace: 'ws/demo',
   })
   const sender = testWakeSender(home)
   closers.push(() => sender.stop())
@@ -157,7 +156,7 @@ test('角色经任何入口都读不到自己的叫醒设置；本人读得到',
     ['task_claim', { id: task }],
     ['raindown_report', {}],
     ['kb_search', { query: '周报' }],
-    ['kb_get', { id: 'concepts/visible' }],
+    ['kb_get', { id: 'internal/visible' }],
   ]
   const reportArgs = (task: string, claim: string) => ({
     id: task,

@@ -40,7 +40,7 @@ async function setup() {
   const protocol = createNodeProtocol({ ledger: store, clock, leaseTtlS: 60, leaseWaitMaxS: 30 })
   const reactor = createInboxReactor({ ledger: store })
   reactor.start()
-  const inbox = { ledger: store, tasks, home: dir, scanProposals: async () => {} }
+  const inbox = { ledger: store, tasks, home: dir }
   const sessions = createUiSessions({ now: clock.now })
   const app = createHubApp({
     token: 'x'.repeat(43),
@@ -261,6 +261,35 @@ describe('在页面上批准', () => {
     const after = await (await ctx.get('/ui/items', { Cookie: cookie })).text()
     expect(after).not.toContain(item.id)
     expect(after).toContain('没有需要你处理的事项')
+  })
+
+  test('升级后打开旧知识提案只能忽略，历史动作留在账本', async () => {
+    const ctx = await setup()
+    const id = 'prop.previous'
+    expect(
+      ctx.store.append(
+        {
+          type: 'inbox.item_created',
+          payload: {
+            item_id: id,
+            source: 'proposal',
+            source_ref: 'previous',
+            title: '旧知识提案',
+            level: 'decide',
+            actions: ['accept', 'reject'],
+          },
+        },
+        { actor: 'hub' },
+      ).ok,
+    ).toBe(true)
+    const Cookie = await ctx.login()
+    const html = await (await ctx.get('/ui', { Cookie })).text()
+    expect(html).toContain('旧知识提案已停用')
+    expect(html).not.toMatch(/data-act="(accept|reject)"/)
+    expect(html).toContain('data-act="dismiss"')
+    expect(ctx.store.getInboxItem(id)?.actions).toEqual(['accept', 'reject'])
+    expect((await ctx.act(id, { action: 'dismiss' }, { Cookie })).status).toBe(200)
+    expect(ctx.store.getInboxItem(id)?.state).toBe('closed')
   })
 
   test('回复与忽略：只显示条目支持的操作；身份固定为 user、渠道固定为 web', async () => {

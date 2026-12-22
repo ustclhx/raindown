@@ -102,7 +102,7 @@ async function start(
     workspace: 'ws/product-res',
     role: 'dev',
     executor: 'codex-orca',
-    context: ['projects/product-res'],
+    context: ['internal/product-res'],
     inputs: { repo: h.repo },
   })
   const abort = new AbortController()

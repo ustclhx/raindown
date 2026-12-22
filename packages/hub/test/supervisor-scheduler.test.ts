@@ -1537,7 +1537,7 @@ describe('第四轮审查', () => {
     instruction(env.store)
     await env.settle()
     const r = await actOnInbox(
-      { ledger: env.store, tasks: env.tasks, home: tmpdir(), scanProposals: async () => {} },
+      { ledger: env.store, tasks: env.tasks, home: tmpdir() },
       itemId,
       { action: 'dismiss' },
       'supervisor',

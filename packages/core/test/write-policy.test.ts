@@ -1,47 +1,24 @@
 import { describe, expect, test } from 'bun:test'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { git } from '../src/git.ts'
-import { appendCapture, appendJournal, renderEntry, writeEntry } from '../src/write/api.ts'
+import {
+  appendCapture,
+  appendJournal,
+  renderEntry,
+  transferResource,
+  writeEntry,
+} from '../src/write/api.ts'
 import { commitWrite } from '../src/write/commit.ts'
 import { isAiActor } from '../src/write/policy.ts'
-import { commitCount, initTempHome, treeContents } from './helpers.ts'
-
-const decision = {
-  type: 'decision',
-  title: '东方站加日语',
-  summary: '是否为东方站上线日语版',
-  scope: 'work',
-  status: 'proposed',
-  expected_outcome: '日本流量提升',
-  metric: '日本地区月访问量',
-  review_date: '2027-01-24',
-}
-const runbook = (over: Record<string, unknown> = {}) => ({
-  type: 'runbook',
-  title: '回滚 Worker',
-  summary: '如何回滚 web Worker',
-  scope: 'work',
-  sources: ['docs/runbooks/rollback.md'],
-  ...over,
-})
-const note = (over: Record<string, unknown> = {}) => ({
-  type: 'note',
-  title: '想法',
-  summary: '一条笔记',
-  scope: 'work',
-  ...over,
-})
-const domain = (over: Record<string, unknown> = {}) => ({
-  type: 'domain',
-  title: 'ganjiday.com',
-  summary: '东方站域名',
-  scope: 'work',
-  owner: 'ws/xuanxue-saas',
-  registrar: null,
-  expires: null,
-  ...over,
-})
+import {
+  commitCount,
+  initTempHome,
+  internalHeaderOf,
+  normHeaderOf,
+  skillHeaderOf,
+  treeContents,
+} from './helpers.ts'
 
 /** 断言写入被拒绝，且 brain 内容与提交数都没有变化。 */
 async function expectRejected(
@@ -61,36 +38,107 @@ async function expectRejected(
   expect(await commitCount(brain)).toBe(commits)
 }
 
-describe('AI 写入边界', () => {
+const userWrite = async (
+  home: string,
+  id: string,
+  frontmatter: Record<string, unknown>,
+  body?: string,
+) => {
+  const r = await writeEntry(
+    home,
+    { id, frontmatter, ...(body === undefined ? {} : { body }) },
+    { actor: 'user' },
+  )
+  if (!r.ok) throw new Error(`${r.error.code}: ${r.error.message}`)
+  return r.data
+}
+
+describe('AI 写入边界（knowledge-access、knowledge-tiers"谁能写哪一级"）', () => {
   test('actor 不是 user 即视为 AI', () => {
     expect(isAiActor('user')).toBe(false)
     expect(isAiActor('codex')).toBe(true)
     expect(isAiActor('claude')).toBe(true)
   })
 
-  test('AI 试图改决策：被拒绝，并返回"决策条目只能由用户写入"', async () => {
+  test('AI 试图改决策：ai_forbidden_file，提示改为提知识差异', async () => {
     const home = await initTempHome()
     await expectRejected(
       home,
-      () => writeEntry(home, { id: 'decisions/jp', frontmatter: decision }, { actor: 'codex' }),
-      'ai_forbidden_decision',
-      '决策条目只能由用户写入',
+      () =>
+        writeEntry(
+          home,
+          { id: 'internal/decisions/jp', frontmatter: internalHeaderOf('decision') },
+          { actor: 'codex' },
+        ),
+      'ai_forbidden_file',
+      '知识差异',
     )
   })
 
-  test('AI 不能把已有决策条目改成别的类型，也不能删除它', async () => {
+  test('AI 带出处写操作手册（plan）：ai_forbidden_file，log.md 没有新行', async () => {
     const home = await initTempHome()
-    const w = await writeEntry(
-      home,
-      { id: 'decisions/jp', frontmatter: decision },
-      { actor: 'user' },
-    )
-    if (!w.ok) throw new Error(w.error.message)
+    const log = readFileSync(join(home, 'brain', 'log.md'), 'utf8')
     await expectRejected(
       home,
-      () => writeEntry(home, { id: 'decisions/jp', frontmatter: note() }, { actor: 'claude' }),
-      'ai_forbidden_decision',
-      '决策条目只能由用户写入',
+      () =>
+        writeEntry(
+          home,
+          { id: 'internal/rollback', frontmatter: internalHeaderOf('plan') },
+          { actor: 'claude' },
+        ),
+      'ai_forbidden_file',
+      '知识差异',
+    )
+    expect(readFileSync(join(home, 'brain', 'log.md'), 'utf8')).toBe(log)
+  })
+
+  test('未绑定的 agent 会话直接写技能、角色直接写规范：都是 ai_forbidden_file', async () => {
+    const home = await initTempHome()
+    await expectRejected(
+      home,
+      () =>
+        commitWrite(
+          home,
+          {
+            repo: 'brain',
+            op: 'write',
+            summary: 'x',
+            files: [
+              {
+                op: 'create',
+                path: 'skills/deploy/SKILL.md',
+                content: renderEntry(skillHeaderOf('deploy')),
+              },
+            ],
+          },
+          { actor: 'claude' },
+        ),
+      'ai_forbidden_file',
+    )
+    await expectRejected(
+      home,
+      () =>
+        writeEntry(
+          home,
+          { id: 'norms/commit-checks', frontmatter: normHeaderOf() },
+          { actor: 'role:reviewer' },
+        ),
+      'ai_forbidden_file',
+    )
+  })
+
+  test('AI 不能改写或删除已有的可信条目', async () => {
+    const home = await initTempHome()
+    await userWrite(home, 'internal/idea', internalHeaderOf('note'))
+    await expectRejected(
+      home,
+      () =>
+        writeEntry(
+          home,
+          { id: 'internal/idea', frontmatter: internalHeaderOf('note', { title: '改' }) },
+          { actor: 'claude' },
+        ),
+      'ai_forbidden_file',
     )
     await expectRejected(
       home,
@@ -99,148 +147,198 @@ describe('AI 写入边界', () => {
           home,
           {
             repo: 'brain',
-            op: 'apply',
+            op: 'remove',
             summary: '删除',
-            files: [{ op: 'delete', path: 'decisions/jp.md' }],
+            files: [{ op: 'delete', path: 'internal/idea.md' }],
           },
           { actor: 'claude' },
         ),
-      'ai_forbidden_decision',
+      'ai_forbidden_file',
     )
   })
 
-  test('用户可以写决策条目', async () => {
+  test('本人可以写可信三级，提交作者与 log.md 记 write', async () => {
     const home = await initTempHome()
-    const r = await writeEntry(
-      home,
-      { id: 'decisions/jp', frontmatter: decision },
-      { actor: 'user' },
-    )
-    expect(r.ok).toBe(true)
+    const brain = join(home, 'brain')
+    await userWrite(home, 'norms/commit-checks', normHeaderOf())
+    await userWrite(home, 'internal/decisions/jp', internalHeaderOf('decision'))
+    await userWrite(home, 'internal/idea', internalHeaderOf('note'))
+    await userWrite(home, 'skills/deploy', skillHeaderOf('deploy'))
+    expect(existsSync(join(brain, 'skills/deploy/SKILL.md'))).toBe(true)
+    const head = (await git(brain, ['log', '-1', '--format=%an|%s'])).stdout.trim()
+    expect(head).toBe('Raindown (user)|write(user): 新增 skills/deploy')
+    const log = readFileSync(join(brain, 'log.md'), 'utf8').trimEnd().split('\n')
+    expect(log.at(-1)).toMatch(/^\d{4}-\d{2}-\d{2} write user 新增 skills\/deploy$/)
   })
 
-  test('AI 不能写 personal 条目，也不能改动已有的 personal 条目', async () => {
+  test('非笔记缺出处、出处只有外部调研、正文链接外部调研：validation_failed，不回显字段值', async () => {
     const home = await initTempHome()
+    const secretish = 'S3CRET-TITLE-VALUE'
     await expectRejected(
       home,
       () =>
         writeEntry(
           home,
-          { id: 'notes/private', frontmatter: note({ scope: 'personal' }) },
-          { actor: 'codex' },
+          {
+            id: 'internal/rollback',
+            frontmatter: internalHeaderOf('plan', { sources: undefined, title: secretish }),
+          },
+          { actor: 'user' },
         ),
-      'ai_forbidden_personal',
-      '只能由用户写入',
+      'validation_failed',
     )
-    const w = await writeEntry(
-      home,
-      { id: 'notes/private', frontmatter: note({ scope: 'personal' }) },
-      { actor: 'user' },
-    )
-    if (!w.ok) throw new Error(w.error.message)
-    await expectRejected(
-      home,
-      () => writeEntry(home, { id: 'notes/private', frontmatter: note() }, { actor: 'codex' }),
-      'ai_forbidden_personal',
-    )
-  })
-
-  test('AI 带出处更新 runbook：直接写入并提交，log 中记录该操作', async () => {
-    const home = await initTempHome()
-    const brain = join(home, 'brain')
-    const w = await writeEntry(
-      home,
-      { id: 'runbooks/rollback', frontmatter: runbook() },
-      { actor: 'user' },
-    )
-    if (!w.ok) throw new Error(w.error.message)
-    const commits = await commitCount(brain)
     const r = await writeEntry(
       home,
-      { id: 'runbooks/rollback', frontmatter: runbook({ summary: '补充了 jobs Worker 的步骤' }) },
-      { actor: 'claude' },
-    )
-    if (!r.ok) throw new Error(r.error.message)
-    expect(await commitCount(brain)).toBe(commits + 1)
-    const head = (await git(brain, ['log', '-1', '--format=%an|%s'])).stdout.trim()
-    expect(head).toBe('Raindown (claude)|apply(claude): 更新 runbooks/rollback')
-    const log = readFileSync(join(brain, 'log.md'), 'utf8').trimEnd().split('\n')
-    expect(log.at(-1)).toMatch(/^\d{4}-\d{2}-\d{2} apply claude 更新 runbooks\/rollback$/)
-    expect(readFileSync(join(brain, 'runbooks/rollback.md'), 'utf8')).toContain('jobs Worker')
-  })
-
-  test('AI 写 runbook 不附出处：被拒绝，返回"事实类条目需要出处"', async () => {
-    const home = await initTempHome()
-    for (const sources of [undefined, [], ['  ']]) {
-      await expectRejected(
-        home,
-        () =>
-          writeEntry(
-            home,
-            { id: 'runbooks/rollback', frontmatter: runbook({ sources }) },
-            { actor: 'claude' },
-          ),
-        'sources_required',
-        '事实类条目需要出处',
-      )
-    }
-  })
-
-  test('AI 不能直接写资源、product、project-card：必须走提案', async () => {
-    const home = await initTempHome()
-    for (const actor of ['claude', 'codex']) {
-      await expectRejected(
-        home,
-        () =>
-          writeEntry(
-            home,
-            {
-              id: 'resources/domains/ganjiday.com',
-              frontmatter: domain({ sources: ['apps/web/wrangler.jsonc'] }),
-            },
-            { actor },
-          ),
-        'proposal_required',
-        '请提交修改提案',
-      )
-    }
-    const byUser = await writeEntry(
-      home,
       {
-        id: 'resources/domains/ganjiday.com',
-        frontmatter: domain({ sources: ['apps/web/wrangler.jsonc'] }),
+        id: 'internal/rollback',
+        frontmatter: internalHeaderOf('plan', { sources: undefined, title: secretish }),
       },
       { actor: 'user' },
     )
-    expect(byUser.ok).toBe(true)
-    // 已存在的资源条目同样不能被 AI 改写成别的类型或删除。
+    const leaked = !r.ok && JSON.stringify(r.error).includes(secretish)
+    expect(leaked).toBe(false)
     await expectRejected(
       home,
       () =>
         writeEntry(
           home,
-          { id: 'resources/domains/ganjiday.com', frontmatter: note() },
-          { actor: 'claude' },
+          {
+            id: 'internal/rollback',
+            frontmatter: internalHeaderOf('plan', { sources: ['research/demo/r-0123456789ab'] }),
+          },
+          { actor: 'user' },
         ),
-      'proposal_required',
-      '请提交修改提案',
+      'validation_failed',
     )
+    await expectRejected(
+      home,
+      () =>
+        writeEntry(
+          home,
+          {
+            id: 'internal/rollback',
+            frontmatter: internalHeaderOf('plan'),
+            body: '见 [[research/demo/r-0123456789ab]]\n',
+          },
+          { actor: 'user' },
+        ),
+      'validation_failed',
+    )
+    // 正向对照：笔记可以不写出处。
+    await userWrite(home, 'internal/idea', internalHeaderOf('note'))
   })
 
-  test('用户手写事实条目不附出处可以写入（只在 kb validate 中警告）', async () => {
+  test('普通写入口写 research/ 与旧格式路径：invalid_path（本人也一样）', async () => {
     const home = await initTempHome()
-    const r = await writeEntry(
+    await expectRejected(
       home,
-      { id: 'runbooks/rollback', frontmatter: runbook({ sources: undefined }) },
+      () =>
+        writeEntry(
+          home,
+          { id: 'research/demo/r-0123456789ab', frontmatter: internalHeaderOf('note') },
+          { actor: 'user' },
+        ),
+      'invalid_path',
+      'raindown kb research add',
+    )
+    for (const id of ['resources/domains/example.com', 'Norms/x', 'internal/a/b/c']) {
+      await expectRejected(
+        home,
+        () => writeEntry(home, { id, frontmatter: internalHeaderOf('note') }, { actor: 'user' }),
+        'invalid_path',
+      )
+    }
+  })
+
+  test('改规范没加版本：validation_failed；加 1 后成功', async () => {
+    const home = await initTempHome()
+    await userWrite(home, 'norms/commit-checks', normHeaderOf({ version: 2 }))
+    await expectRejected(
+      home,
+      () =>
+        writeEntry(
+          home,
+          { id: 'norms/commit-checks', frontmatter: normHeaderOf({ version: 2 }), body: '改了\n' },
+          { actor: 'user' },
+        ),
+      'validation_failed',
+      'version 加 1',
+    )
+    await userWrite(home, 'norms/commit-checks', normHeaderOf({ version: 3 }), '改了\n')
+  })
+
+  test('直接写改了项目：validation_failed 提示 resource transfer；转移资源可以', async () => {
+    const home = await initTempHome()
+    await userWrite(home, 'internal/domains/example-com', internalHeaderOf('resource'))
+    await expectRejected(
+      home,
+      () =>
+        writeEntry(
+          home,
+          {
+            id: 'internal/domains/example-com',
+            frontmatter: internalHeaderOf('resource', { workspace: 'ws/product-res' }),
+          },
+          { actor: 'user' },
+        ),
+      'validation_failed',
+      'raindown resource transfer',
+    )
+    const t = await transferResource(
+      home,
+      { resource: 'internal/domains/example-com', workspace: 'ws/product-res' },
       { actor: 'user' },
     )
-    expect(r.ok).toBe(true)
+    expect(t.ok).toBe(true)
+    if (t.ok) {
+      expect(t.data.previous_workspace).toBe('ws/xuanxue-saas')
+      expect(t.data.workspace).toBe('ws/product-res')
+    }
   })
 
-  test('AI 写 note 不需要出处', async () => {
+  test('符号链接、大小写变体、嵌套仓库路径：写入被拒绝', async () => {
     const home = await initTempHome()
-    const r = await writeEntry(home, { id: 'notes/idea', frontmatter: note() }, { actor: 'codex' })
-    expect(r.ok).toBe(true)
+    const brain = join(home, 'brain')
+    const outside = join(home, 'outside.md')
+    writeFileSync(outside, 'x')
+    mkdirSync(join(brain, 'internal'), { recursive: true })
+    symlinkSync(outside, join(brain, 'internal', 'link.md'))
+    await expectRejected(
+      home,
+      () =>
+        writeEntry(
+          home,
+          { id: 'internal/link', frontmatter: internalHeaderOf('note') },
+          { actor: 'user' },
+        ),
+      'invalid_path',
+    )
+    expect(readFileSync(outside, 'utf8')).toBe('x')
+    mkdirSync(join(brain, 'internal', 'Sub'), { recursive: true })
+    const caseInsensitive = existsSync(join(brain, 'internal', 'sub'))
+    if (caseInsensitive) {
+      await expectRejected(
+        home,
+        () =>
+          writeEntry(
+            home,
+            { id: 'internal/sub/x', frontmatter: internalHeaderOf('note') },
+            { actor: 'user' },
+          ),
+        'invalid_path',
+      )
+    }
+    mkdirSync(join(brain, 'internal', 'nested', '.git'), { recursive: true })
+    await expectRejected(
+      home,
+      () =>
+        writeEntry(
+          home,
+          { id: 'internal/nested/x', frontmatter: internalHeaderOf('note') },
+          { actor: 'user' },
+        ),
+      'invalid_path',
+    )
   })
 
   test('任何人都不能直接改写 log.md 或 index.md', async () => {
@@ -253,7 +351,7 @@ describe('AI 写入边界', () => {
             home,
             {
               repo: 'brain',
-              op: 'apply',
+              op: 'write',
               summary: 'x',
               files: [{ op: 'replace', path: 'log.md', content: '' }],
             },
@@ -269,7 +367,7 @@ describe('AI 写入边界', () => {
             home,
             {
               repo: 'brain',
-              op: 'apply',
+              op: 'write',
               summary: 'x',
               files: [{ op: 'append', path: 'log.md', content: 'x' }],
             },
@@ -284,7 +382,7 @@ describe('AI 写入边界', () => {
             home,
             {
               repo: 'brain',
-              op: 'apply',
+              op: 'write',
               summary: 'x',
               files: [{ op: 'replace', path: 'index.md', content: '' }],
             },
@@ -392,7 +490,7 @@ describe('AI 写入边界', () => {
             home,
             {
               repo: 'brain',
-              op: 'apply',
+              op: 'write',
               summary: 'x',
               files: [{ op: 'create', path, content: 'x' }],
             },
@@ -408,9 +506,15 @@ describe('AI 写入边界', () => {
           home,
           {
             repo: 'brain',
-            op: 'apply',
+            op: 'write',
             summary: 'x',
-            files: [{ op: 'append', path: 'notes/a.md', content: renderEntry(note()) }],
+            files: [
+              {
+                op: 'append',
+                path: 'internal/a.md',
+                content: renderEntry(internalHeaderOf('note')),
+              },
+            ],
           },
           { actor: 'user' },
         ),

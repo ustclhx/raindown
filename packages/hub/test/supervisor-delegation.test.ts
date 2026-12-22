@@ -1049,7 +1049,6 @@ describe('转交（3.5）', () => {
       ledger: env.store,
       tasks: env.tasks,
       home: '/nonexistent',
-      scanProposals: async () => {},
     }
     must(await actOnInbox(deps, `blk.${blockSeq}`, { action: 'dismiss', via: 'cli' }, 'user'))
     const esc = escalationsOf(env, id)[0]
@@ -2089,7 +2088,6 @@ describe('纵深防御（审查后补充）', () => {
       ledger: env.store,
       tasks: env.tasks,
       home: '/nonexistent',
-      scanProposals: async () => {},
     }
     const r = await actOnInbox(deps, `blk.${blockSeq}`, { action: 'dismiss', via: 'cli' }, 'user')
     expect(code(r)).toBe('reply_pending')

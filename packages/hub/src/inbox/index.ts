@@ -15,19 +15,17 @@ import type { DailyReports } from '../reports/daily.ts'
 import type { Scheduler } from '../scheduler/index.ts'
 import type { HubClock } from '../server/clock.ts'
 import type { HubLogger } from '../server/maintenance.ts'
-import { createProposalWatcher, type ProposalWatcher } from './proposals.ts'
 import { createInboxPusher, type InboxPusher } from './pusher.ts'
 import { createInboxReactor, type InboxReactor } from './reactor.ts'
 
 export * from './actions.ts'
 export * from './cadence.ts'
-export * from './proposals.ts'
 export * from './pusher.ts'
 export * from './reactor.ts'
 export * from './routes.ts'
 
 /**
- * 中枢内的收件箱组件：分级与节奏配置（含热加载）、反应器、提案目录监听（3.1），
+ * 中枢内的收件箱组件：分级与节奏配置（含热加载）、反应器，
  * 推送节奏（3.3）与渠道管理器（4.1）。
  */
 
@@ -36,10 +34,8 @@ export interface InboxServiceOptions {
   home: string
   clock: HubClock
   logger?: Pick<HubLogger, 'warn'>
-  /** 是否监听 config/inbox.yaml 与提案目录，默认 true。 */
+  /** 是否监听 config/inbox.yaml，默认 true。 */
   watch?: boolean
-  /** 提案定时扫描间隔，默认 60 秒。 */
-  proposalIntervalMs?: number
   debounceMs?: number
   /** 内部定时规则（Decide 时间点、静默结束、日报）挂在调度器上。 */
   scheduler?: Pick<Scheduler, 'setInternalRules'>
@@ -59,7 +55,6 @@ export interface InboxServiceOptions {
 
 export interface InboxService {
   reactor: InboxReactor
-  proposals: ProposalWatcher
   pusher: InboxPusher
   channels: ChannelManager
   /** 当前生效的分级配置。 */
@@ -94,15 +89,6 @@ export async function startInbox(o: InboxServiceOptions): Promise<InboxService> 
     cursorPath: join(raindownPaths(o.home).state, 'inbox-reactor.json'),
     ...(o.logger ? { logger: o.logger } : {}),
   })
-  const proposals = createProposalWatcher({
-    ledger: o.ledger,
-    home: o.home,
-    clock: o.clock,
-    config,
-    ...(o.logger ? { logger: o.logger } : {}),
-    ...(o.proposalIntervalMs !== undefined ? { intervalMs: o.proposalIntervalMs } : {}),
-    ...(o.debounceMs !== undefined ? { debounceMs: o.debounceMs } : {}),
-  })
 
   const channels = createChannelManager({
     ledger: o.ledger,
@@ -130,7 +116,6 @@ export async function startInbox(o: InboxServiceOptions): Promise<InboxService> 
   let watcher: FSWatcher | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   if (o.watch !== false) {
-    await proposals.start()
     try {
       watcher = watch(raindownPaths(o.home).config, (_event, name) => {
         if (name && String(name) !== 'inbox.yaml') return
@@ -144,8 +129,6 @@ export async function startInbox(o: InboxServiceOptions): Promise<InboxService> 
     } catch (err) {
       o.logger?.warn('无法监听 config/inbox.yaml', String(err))
     }
-  } else {
-    await proposals.scan()
   }
 
   // 反应器补处理完停机期间的事件之后再推送，避免推送随即被关闭的条目。
@@ -154,7 +137,6 @@ export async function startInbox(o: InboxServiceOptions): Promise<InboxService> 
 
   return {
     reactor,
-    proposals,
     pusher: activePusher,
     channels,
     config,
@@ -164,7 +146,6 @@ export async function startInbox(o: InboxServiceOptions): Promise<InboxService> 
       if (timer) clearTimeout(timer)
       watcher?.close()
       activePusher.stop()
-      proposals.stop()
       reactor.stop()
       await channels.stop()
     },

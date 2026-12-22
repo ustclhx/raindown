@@ -86,7 +86,7 @@ describe('带外上报与收件箱', () => {
     expect(ledger.taskEvents(task.id).filter((e) => e.type === 'task.unblocked')).toHaveLength(1)
     must(
       await actOnInbox(
-        { ledger, tasks: ctx.tasks, home: ctx.dir, scanProposals: async () => {} },
+        { ledger, tasks: ctx.tasks, home: ctx.dir },
         item?.id ?? '',
         { action: 'dismiss' },
         'user',

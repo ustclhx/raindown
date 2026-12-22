@@ -16,17 +16,17 @@ import {
 
 const input: ManagedBlockInput = {
   workspace: { id: 'ws/xuanxue-saas', name: 'Xuanxue', kind: 'product' },
-  projectCardId: 'projects/xuanxue-saas',
+  projectId: 'internal/xuanxue-saas',
   resources: [
-    { id: 'resources/services/web', type: 'service', title: 'Web Worker', summary: '网站服务' },
+    { id: 'internal/services/web', type: 'service', title: 'Web Worker', summary: '网站服务' },
     {
-      id: 'resources/domains/ganjiday.com',
+      id: 'internal/domains/ganjiday-com',
       type: 'domain',
       title: 'ganjiday.com',
       summary: '东方站',
     },
     {
-      id: 'resources/domains/arcanumber.com',
+      id: 'internal/domains/arcanumber-com',
       type: 'domain',
       title: 'arcanumber.com',
       summary: '西方站',
@@ -42,9 +42,9 @@ describe('renderManagedBlock', () => {
     expect(renderManagedBlock({ ...input, resources: input.resources.toReversed() })).toBe(rendered)
     expect(input).toEqual(snapshot)
     const ids = [
-      'resources/domains/arcanumber.com',
-      'resources/domains/ganjiday.com',
-      'resources/services/web',
+      'internal/domains/arcanumber-com',
+      'internal/domains/ganjiday-com',
+      'internal/services/web',
     ]
     expect(ids.map((id) => rendered.indexOf(id))).toEqual(
       ids.map((id) => rendered.indexOf(id)).sort((a, b) => a - b),
@@ -56,21 +56,14 @@ describe('renderManagedBlock', () => {
     expect(block.startsWith(BEGIN_MARKER)).toBe(true)
     expect(block.endsWith(END_MARKER)).toBe(true)
     expect(block.length).toBeLessThanOrEqual(2000)
-    expect(block).toContain('domain `resources/domains/arcanumber.com`：arcanumber.com，西方站')
+    expect(block).toContain('domain `internal/domains/arcanumber-com`：arcanumber.com，西方站')
     expect(block).toContain('`ws/xuanxue-saas`（Xuanxue，产品）')
-    expect(block).toContain('`raindown kb get projects/xuanxue-saas`')
-    for (const tool of [
-      'kb_search',
-      'kb_get',
-      'kb_query',
-      'ws_brief',
-      'kb_journal',
-      'capture',
-      'kb_propose',
-    ]) {
+    expect(block).toContain('`raindown kb get internal/xuanxue-saas`')
+    for (const tool of ['kb_search', 'kb_get', 'kb_query', 'ws_brief', 'kb_journal', 'capture']) {
       expect(block).toContain(`\`${tool}\``)
     }
-    expect(block).toContain('必须附出处；不得直接修改 decision 和 personal 条目')
+    expect(block).toContain('规范、内部知识、技能只有使用者本人能改，agent 只能提知识差异')
+    expect(block.includes('kb_propose') || block.includes('personal')).toBe(false)
     expect(renderManagedBlock(input, { maxChars: block.length })).toBe(block)
   })
 
@@ -82,9 +75,9 @@ describe('renderManagedBlock', () => {
     const block = renderManagedBlock(large, { maxChars: 1000 })
     expect(block.length).toBeLessThanOrEqual(1000)
     expect(block).toContain(
-      'domain：`resources/domains/arcanumber.com`、`resources/domains/ganjiday.com`',
+      'domain：`internal/domains/arcanumber-com`、`internal/domains/ganjiday-com`',
     )
-    expect(block).toContain('service：`resources/services/web`')
+    expect(block).toContain('service：`internal/services/web`')
     expect(block).not.toContain('Web Worker')
     expect(block).not.toContain('超长资源摘要')
     expect(block).not.toContain('完整列表：')
@@ -97,7 +90,7 @@ describe('renderManagedBlock', () => {
     const large: ManagedBlockInput = {
       ...input,
       resources: Array.from({ length: 60 }, (_, i) => ({
-        id: `resources/${i % 2 === 0 ? 'domains' : 'services'}/${i}`,
+        id: `internal/${i % 2 === 0 ? 'domains' : 'services'}/${i}`,
         type: i % 2 === 0 ? 'domain' : 'service',
         title: `标题 ${i}`,
         summary: '摘要',
@@ -107,22 +100,22 @@ describe('renderManagedBlock', () => {
     expect(block.length).toBeLessThanOrEqual(1000)
     expect(block).toContain('domain：30 个\n  - service：30 个')
     expect(block).toContain('完整列表：raindown ws resources ws/xuanxue-saas')
-    expect(block).not.toContain('resources/domains/')
+    expect(block).not.toContain('internal/domains/')
     expect(
       renderManagedBlock({ ...large, resources: large.resources.toReversed() }, { maxChars: 1000 }),
     ).toBe(block)
     expect(renderManagedBlock(large, { maxChars: 1 })).toBe(block)
   })
 
-  test('未建项目卡片、职能 workspace 和空资源给出明确说明', () => {
+  test('未建项目说明、职能 workspace 和空资源给出明确说明', () => {
     const empty: ManagedBlockInput = {
       workspace: { id: 'ws/research', name: '研究', kind: 'function' },
-      projectCardId: null,
+      projectId: null,
       resources: [],
     }
     const block = renderManagedBlock(empty)
     expect(block).toContain('研究，职能')
-    expect(block).toContain('- 项目卡片：尚未建立')
+    expect(block).toContain('- 项目说明：尚未建立')
     expect(block).toContain('暂无资源')
     expect(renderManagedBlock(empty, { maxChars: 1 })).toContain(
       '完整列表：raindown ws resources ws/research',

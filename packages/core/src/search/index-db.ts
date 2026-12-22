@@ -1,24 +1,30 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readdir, readFile, stat } from 'node:fs/promises'
+import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { type BrainEntry, entryIdOf, listEntryFiles, readBrainEntries } from '../entries.ts'
-import { parseFrontmatter } from '../frontmatter.ts'
+import { readTrustedEntry, scanBrain, type TrustedEntry } from '../entries.ts'
 import { raindownPaths } from '../home.ts'
+import { type KbReader, ownerView, publicView, readerOrLocal } from '../kb/access.ts'
 import { fail, ok, type Result } from '../result.ts'
 import type { GetOutput, QueryOutput, SearchInput, SearchOutput } from '../schema/search.ts'
 import { type Database, openDatabase, type SqlValue } from '../sqlite.ts'
 import {
   encodeScopes,
-  entryScopes,
   filterJournalBody,
   journalReadable,
   type KbVisibility,
   scopesVisible,
+  visibilityOfReader,
   visibleScopeSql,
 } from './visibility.ts'
 
-// 2：entries 增加 scope 列（条目归属的 workspace，用于任务绑定读取的可见范围）；3：scope 改为 JSON 数组编码。
-const INDEX_VERSION = 3
+/**
+ * 知识检索索引（`state/index.db`，可丢弃，重建即得）。
+ *
+ * 4（add-reviewed-knowledge 第 1B 节）：只收四级里合法的可信条目与工作日志，按级（`tier`）与内部知识的种类
+ * （`type`）分列；字段值与全文都按公开视图收（不收 `sources` 里的外部调研项）；外部调研从枚举第一步就跳过。
+ * 版本号变化时打开即整体重建。
+ */
+const INDEX_VERSION = 4
 const JOURNAL_FILE = /^\d{4}-\d{2}-\d{2}\.md$/
 
 function scalar(value: unknown): string | undefined {
@@ -27,27 +33,69 @@ function scalar(value: unknown): string | undefined {
   return undefined
 }
 
-/** 仅展开一层数组；对象不是可查询的标量字段。 */
-function fieldsOf(frontmatter: Record<string, unknown>): [string, string][] {
-  return Object.entries(frontmatter).flatMap(([key, value]) =>
-    (Array.isArray(value) ? value : [value]).flatMap((v) => {
+/** 仅展开一层数组；对象（例如技能的 `metadata`）按 `键.子键` 展开一层。 */
+function fieldsOf(fields: Record<string, unknown>): [string, string][] {
+  return Object.entries(fields).flatMap(([key, value]) => {
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      return Object.entries(value as Record<string, unknown>).flatMap(([k, v]) => {
+        const text = scalar(v)
+        return text === undefined ? [] : [[`${key}.${k}`, text] as [string, string]]
+      })
+    }
+    return (Array.isArray(value) ? value : [value]).flatMap((v) => {
       const text = scalar(v)
       return text === undefined ? [] : [[key, text] as [string, string]]
-    }),
-  )
+    })
+  })
 }
 
-const textField = (fm: Record<string, unknown>, key: string, fallback = '') =>
-  typeof fm[key] === 'string' ? fm[key] : fallback
+/** 索引里的一份文档：可信条目（公开视图）或一天的工作日志。 */
+interface Doc {
+  id: string
+  file: string
+  hash: string
+  tier: 'norm' | 'internal' | 'skill' | 'journal'
+  type: string
+  title: string
+  summary: string
+  body: string
+  fields: [string, string][]
+  /** 归属列表（空为全局）。 */
+  scopes: string[]
+}
 
-function journalEntry(home: string, name: string, body: string): BrainEntry {
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
+
+function trustedDoc(e: TrustedEntry): Doc {
+  const view = publicView({ id: e.id, tier: e.tier, header: e.header, body: e.body })
+  return {
+    id: e.id,
+    file: e.file,
+    hash: e.digest,
+    tier: e.tier,
+    type: e.tier === 'internal' ? e.header.type : '',
+    title: view.title,
+    summary: view.summary,
+    body: e.body,
+    fields: [['tier', e.tier], ...fieldsOf(view.fields)],
+    scopes: e.workspaces,
+  }
+}
+
+function journalDoc(name: string, body: string): Doc {
   const id = `journal/${name.slice(0, -3)}`
   return {
     id,
     file: `brain/${id}.md`,
-    absPath: join(raindownPaths(home).journal, name),
-    frontmatter: { type: 'journal', title: id, summary: '' },
+    hash: sha256(body),
+    tier: 'journal',
+    type: '',
+    title: id,
+    summary: '',
     body,
+    fields: [],
+    // journal 的归属按记录在读取时过滤，文件本身记为 global。
+    scopes: [],
   }
 }
 
@@ -71,7 +119,7 @@ function ensureSchema(db: Database): void {
     DROP TABLE IF EXISTS fields;
     DROP TABLE IF EXISTS entries;
     CREATE TABLE entries (
-      id TEXT PRIMARY KEY, file TEXT NOT NULL, hash TEXT NOT NULL, mtime REAL NOT NULL,
+      id TEXT PRIMARY KEY, file TEXT NOT NULL, hash TEXT NOT NULL, tier TEXT NOT NULL,
       type TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL, scope TEXT NOT NULL
     );
     CREATE TABLE fields (entry_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL);
@@ -83,35 +131,17 @@ function ensureSchema(db: Database): void {
   `)
 }
 
-/** 对比文件清单、mtime 与 SHA-256；索引版本变化时整体重建。 */
+/** 对比文件清单与 SHA-256；索引版本变化时整体重建。 */
 export async function syncIndex(home: string): Promise<Result<undefined>> {
   let db: Database | undefined
   try {
     const paths = raindownPaths(home)
-    // 先发现 brain 文件，避免未初始化时创建 state/。
-    const files = await listEntryFiles(paths.brain)
-    const documents: { entry: BrainEntry; hash: string; mtime: number }[] = []
-    const journalNames = await journalFiles(home)
-    for (const file of [...files, ...journalNames.map((name) => join(paths.journal, name))]) {
-      const content = await readFile(file, 'utf8')
-      const mtime = (await stat(file)).mtimeMs
-      const id = entryIdOf(paths.brain, file)
-      let entry: BrainEntry
-      if (id.startsWith('journal/')) {
-        entry = journalEntry(home, `${id.slice('journal/'.length)}.md`, content)
-      } else {
-        const parsed = parseFrontmatter(content)
-        // 与 readBrainEntries 一致：解析失败的条目不进入索引。
-        if (!parsed.ok) continue
-        entry = {
-          id,
-          file: `brain/${id}.md`,
-          absPath: file,
-          frontmatter: parsed.data.data,
-          body: parsed.data.body,
-        }
-      }
-      documents.push({ entry, hash: createHash('sha256').update(content).digest('hex'), mtime })
+    // 先枚举 brain，避免未初始化时创建 state/。
+    const scan = await scanBrain(paths.brain)
+    if (!scan.ok) return scan
+    const documents: Doc[] = scan.data.entries.map(trustedDoc)
+    for (const name of await journalFiles(home)) {
+      documents.push(journalDoc(name, await readFile(join(paths.journal, name), 'utf8')))
     }
     await mkdir(paths.state, { recursive: true })
     db = await openDatabase(join(paths.state, 'index.db'))
@@ -120,11 +150,10 @@ export async function syncIndex(home: string): Promise<Result<undefined>> {
       ensureSchema(index)
       const previous = new Map(
         (
-          index.prepare('SELECT id, file, hash, mtime FROM entries').all() as {
+          index.prepare('SELECT id, file, hash FROM entries').all() as {
             id: string
             file: string
             hash: string
-            mtime: number
           }[]
         ).map((e) => [e.id, e]),
       )
@@ -133,29 +162,30 @@ export async function syncIndex(home: string): Promise<Result<undefined>> {
         index.prepare('DELETE FROM fields WHERE entry_id = ?').run(id)
         index.prepare('DELETE FROM entries WHERE id = ?').run(id)
       }
-      for (const { entry, hash, mtime } of documents) {
-        const old = previous.get(entry.id)
-        previous.delete(entry.id)
-        if (old?.hash === hash && old.mtime === mtime && old.file === entry.file) continue
-        remove(entry.id)
-        const type = textField(entry.frontmatter, 'type')
-        const title = textField(entry.frontmatter, 'title', entry.id)
-        const summary = textField(entry.frontmatter, 'summary')
-        const fields = fieldsOf(entry.frontmatter)
-        // journal 的归属按记录在读取时过滤，文件本身记为 global。
-        const scope = entry.id.startsWith('journal/')
-          ? encodeScopes([])
-          : encodeScopes(entryScopes(entry.frontmatter))
+      for (const doc of documents) {
+        const old = previous.get(doc.id)
+        previous.delete(doc.id)
+        if (old?.hash === doc.hash && old.file === doc.file) continue
+        remove(doc.id)
         index
           .prepare('INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(entry.id, entry.file, hash, mtime, type, title, summary, scope)
+          .run(
+            doc.id,
+            doc.file,
+            doc.hash,
+            doc.tier,
+            doc.type,
+            doc.title,
+            doc.summary,
+            encodeScopes(doc.scopes),
+          )
         index
           .prepare(
             'INSERT INTO search (id, title, summary, body, field_values) VALUES (?, ?, ?, ?, ?)',
           )
-          .run(entry.id, title, summary, entry.body, fields.map(([, v]) => v).join('\n'))
+          .run(doc.id, doc.title, doc.summary, doc.body, doc.fields.map(([, v]) => v).join('\n'))
         const insertField = index.prepare('INSERT INTO fields VALUES (?, ?, ?)')
-        for (const [key, value] of fields) insertField.run(entry.id, key, value)
+        for (const [key, value] of doc.fields) insertField.run(doc.id, key, value)
       }
       for (const id of previous.keys()) remove(id)
     })
@@ -225,8 +255,9 @@ export function collectPaged<R, T>(
 export async function searchIndex(
   home: string,
   input: SearchInput,
-  visibility?: KbVisibility,
+  reader?: KbReader,
 ): Promise<Result<SearchOutput>> {
+  const visibility = visibilityOfReader(readerOrLocal(reader)) ?? undefined
   const synced = await syncIndex(home)
   if (!synced.ok) return synced
   const db = await openDatabase(join(raindownPaths(home).state, 'index.db'))
@@ -244,27 +275,35 @@ export async function searchIndex(
       conditions.push('search MATCH ?')
       params.push(`"${query.replaceAll('"', '""')}"`)
     }
+    if (input.tier !== undefined) {
+      conditions.push('e.tier = ?')
+      params.push(input.tier)
+    }
     if (input.type !== undefined) {
-      conditions.push('e.type = ?')
+      conditions.push("e.tier = 'internal' AND e.type = ?")
       params.push(input.type)
     }
     // 角色读不到日志（D6）：按来源排除，不看项目集合。
     if (input.includeJournal === false || (visibility && !journalReadable(visibility)))
-      conditions.push("e.type != 'journal'")
+      conditions.push("e.tier != 'journal'")
     if (visibility) {
       const scope = visibleScopeSql(visibility)
       conditions.push(scope.sql)
       params.push(...scope.params)
     }
     const limit = input.limit ?? 20
-    type Row = SearchOutput['results'][number] & { body: string; field_values: string }
+    type Row = Omit<SearchOutput['results'][number], 'type'> & {
+      type: string
+      body: string
+      field_values: string
+    }
     const statement = db.prepare(`
-      SELECT e.id, e.type, e.title, e.summary, s.body, s.field_values,
+      SELECT e.id, e.tier, e.type, e.title, e.summary, s.body, s.field_values,
         ${short ? '1.0' : '-bm25(search, 0, 5, 2, 1, 1)'} AS score,
         ${short ? "''" : "snippet(search, -1, '', '', '…', 40)"} AS snippet
       FROM search s JOIN entries e ON e.id = s.id
       WHERE ${conditions.join(' AND ')}
-      ORDER BY (e.type = 'journal'), score DESC, e.id LIMIT ? OFFSET ?
+      ORDER BY (e.tier = 'journal'), score DESC, e.id LIMIT ? OFFSET ?
     `)
     const rows = visibility
       ? collectPaged(
@@ -283,8 +322,9 @@ export async function searchIndex(
         )
       : (statement.all(...params, limit, 0) as Row[])
     return ok({
-      results: rows.map(({ body, field_values, ...row }) => ({
+      results: rows.map(({ body, field_values, type, ...row }) => ({
         ...row,
+        ...(type ? { type } : {}),
         snippet: short
           ? excerpt(
               [row.title, row.summary, body, field_values].find((v) => containsQuery(v, query)) ??
@@ -305,8 +345,9 @@ export async function searchIndex(
 export async function queryIndex(
   home: string,
   filters: string[],
-  visibility?: KbVisibility,
+  reader?: KbReader,
 ): Promise<Result<QueryOutput>> {
+  const visibility = visibilityOfReader(readerOrLocal(reader)) ?? undefined
   const parsed = filters.map((filter) => /^([^=\s]+)=(.+)$/s.exec(filter))
   if (filters.length === 0 || parsed.some((p) => !p?.[2]?.trim())) {
     return fail('usage', 'invalid_filter', '过滤条件必须为 key=value，且键和值不能为空')
@@ -320,18 +361,17 @@ export async function queryIndex(
     )
     const params: SqlValue[] = parsed.flatMap((p) => [p?.[1] as string, p?.[2] as string])
     if (visibility) {
-      if (!journalReadable(visibility)) conditions.push("e.type != 'journal'")
+      if (!journalReadable(visibility)) conditions.push("e.tier != 'journal'")
       const scope = visibleScopeSql(visibility)
       conditions.push(scope.sql)
       params.push(...scope.params)
     }
-    return ok({
-      results: db
-        .prepare(
-          `SELECT id, type, title, summary FROM entries e WHERE ${conditions.join(' AND ')} ORDER BY id`,
-        )
-        .all(...params) as QueryOutput['results'],
-    })
+    const rows = db
+      .prepare(
+        `SELECT id, tier, type, title, summary FROM entries e WHERE ${conditions.join(' AND ')} ORDER BY id`,
+      )
+      .all(...params) as (Omit<QueryOutput['results'][number], 'type'> & { type: string })[]
+    return ok({ results: rows.map(({ type, ...r }) => ({ ...r, ...(type ? { type } : {}) })) })
   } catch (err) {
     return fail('failure', 'query_failed', `字段查询失败：${(err as Error).message}`)
   } finally {
@@ -340,54 +380,72 @@ export async function queryIndex(
 }
 
 /**
- * 从文件读取完整条目，不依赖索引缓存；journal 返回合成的基本元数据。
- * 给出 `visibility` 时：不可见的条目与不存在的条目返回同样的 not_found（不泄露存在性），
- * journal 只保留可见的记录。
+ * 按标识读一条知识，不依赖索引缓存。外部调研、旧格式、符号链接、格式不合法的文件与不存在相同（`not_found`），
+ * 外部调研的标识不碰磁盘。本人拿完整记录，其他读者拿公开视图（D7）。
+ * 按项目过滤的读者：不可见的条目与不存在的条目返回同样的 not_found；journal 只保留可见的记录。
  */
 export async function getEntry(
   home: string,
   id: string,
-  visibility?: KbVisibility,
+  reader?: KbReader,
 ): Promise<Result<GetOutput>> {
-  // 角色读日志与条目不存在相同（D6），不去读那天的日志文件。
-  if (visibility && !journalReadable(visibility) && id.startsWith('journal/')) {
-    return fail('failure', 'not_found', `未找到条目：${id}`)
-  }
-  const read = await readBrainEntries(home)
-  if (!read.ok) return read
-  let entry = read.data.entries.find((e) => e.id === id)
-  if (!entry && id.startsWith('journal/')) {
+  const r = readerOrLocal(reader)
+  const visibility = visibilityOfReader(r)
+  const notFound = fail('failure', 'not_found', `未找到条目：${id}`)
+  if (id.startsWith('journal/')) {
+    // 角色读日志与条目不存在相同（D6），不去读那天的日志文件。
+    if (visibility && !journalReadable(visibility)) return notFound
     const name = `${id.slice('journal/'.length)}.md`
-    if ((await journalFiles(home)).includes(name)) {
-      entry = journalEntry(
-        home,
-        name,
-        await readFile(join(raindownPaths(home).journal, name), 'utf8'),
-      )
-    }
+    if (!(await journalFiles(home)).includes(name)) return notFound
+    const raw = await readFile(join(raindownPaths(home).journal, name), 'utf8')
+    const body = visibility ? filterJournalBody(raw, visibility) : raw
+    // 没有可见记录的 journal 与不存在的条目一样返回 not_found，不暴露那天有日志。
+    if (body === '') return notFound
+    return ok({ id, tier: 'journal', title: id, summary: '', body, fields: {} })
   }
-  if (
-    !entry ||
-    (visibility &&
-      !entry.id.startsWith('journal/') &&
-      !scopesVisible(entryScopes(entry.frontmatter), visibility)) ||
-    (visibility && !journalReadable(visibility) && entry.frontmatter.type === 'journal')
-  ) {
-    return fail('failure', 'not_found', `未找到条目：${id}`)
+  const read = await readTrustedEntry(raindownPaths(home).brain, id)
+  if (!read.ok) return notFound
+  const item = read.data
+  const scopes = item.kind === 'entry' ? item.entry.workspaces : item.workspaces
+  if (visibility && !scopesVisible(scopes, visibility)) return notFound
+  const owner = ownerView(r)
+  if (item.kind === 'attachment') {
+    return ok({
+      id: item.id,
+      tier: 'skill',
+      title: item.id,
+      summary: '',
+      body: item.text,
+      fields: { skill: item.root },
+      ...(owner ? { file: `brain/${item.path}`, digest: item.digest, bytes: item.bytes } : {}),
+    })
   }
-  const body =
-    visibility && entry.id.startsWith('journal/')
-      ? filterJournalBody(entry.body, visibility)
-      : entry.body
-  // 没有可见记录的 journal 与不存在的条目一样返回 not_found，不暴露那天有日志。
-  if (body === '' && visibility && entry.id.startsWith('journal/')) {
-    return fail('failure', 'not_found', `未找到条目：${id}`)
-  }
+  const e = item.entry
+  const record = { id: e.id, tier: e.tier, header: e.header, body: e.body }
+  const view = publicView(record)
+  const type = e.tier === 'internal' ? e.header.type : undefined
+  if (!owner) return ok({ ...view, ...(type ? { type } : {}) })
+  const { title: _t, summary: _s, ...fields } = e.header as Record<string, unknown>
   return ok({
-    id: entry.id,
-    type: textField(entry.frontmatter, 'type'),
-    frontmatter: entry.frontmatter,
-    body,
-    file: entry.file,
+    id: e.id,
+    tier: e.tier,
+    ...(type ? { type } : {}),
+    title: view.title,
+    summary: view.summary,
+    body: e.body,
+    fields,
+    file: e.file,
+    digest: e.digest,
+    bytes: e.bytes,
+    raw_header: rawHeader(e.text),
   })
 }
+
+/** 文件开头 `---` 之间的原始头部文本。 */
+function rawHeader(text: string): string {
+  const src = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
+  const m = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---/.exec(src)
+  return m ? (m[1] ?? '') : ''
+}
+
+export type { KbVisibility }

@@ -11,6 +11,15 @@
           "id": {
             "type": "string"
           },
+          "tier": {
+            "type": "string",
+            "enum": [
+              "norm",
+              "internal",
+              "skill",
+              "journal"
+            ]
+          },
           "type": {
             "type": "string"
           },
@@ -29,7 +38,7 @@
         },
         "required": [
           "id",
-          "type",
+          "tier",
           "title",
           "summary",
           "snippet",

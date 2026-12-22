@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test'
+import { stringify } from 'yaml'
+import { entryWorkspaces, trustedEntryOf } from '../src/entries.ts'
 import { collectPaged } from '../src/search/index-db.ts'
 import {
   encodeScopes,
-  entryScopes,
   filterJournalBody,
   scopesVisible,
   taskKbVisibility,
@@ -12,31 +13,44 @@ import { openDatabase } from '../src/sqlite.ts'
 import { escapeJournalHeadings, renderJournalRecord } from '../src/write/api.ts'
 
 const v = taskKbVisibility('ws/a')
-const visible = (fm: Record<string, unknown>) => scopesVisible(entryScopes(fm), v)
+const file = (header: Record<string, unknown>) =>
+  new TextEncoder().encode(`---\n${stringify(header)}---\n正文\n`)
+const note = (over: Record<string, unknown> = {}) => ({
+  type: 'note',
+  title: '笔记',
+  summary: '摘要',
+  ...over,
+})
 
-test('条目归属：owner 与 workspace 合并，数组展开一层', () => {
-  expect(entryScopes({ type: 'note' })).toEqual([])
-  expect(entryScopes({ owner: 'ws/a', workspace: 'ws/a' })).toEqual(['ws/a'])
-  expect(entryScopes({ workspace: ['ws/b', 'ws/a'] })).toEqual(['ws/a', 'ws/b'])
+test('条目归属只来自校验过的头部：没有 workspace 即全局，规范与内部知识取 workspace，技能取 metadata.workspace', () => {
+  const of = (path: string, header: Record<string, unknown>) => {
+    const r = trustedEntryOf(path, file(header))
+    if (!r.ok) throw new Error(JSON.stringify(r.issues))
+    return r.entry.workspaces
+  }
+  expect(of('internal/a.md', note())).toEqual([])
+  expect(of('internal/a.md', note({ workspace: 'ws/a' }))).toEqual(['ws/a'])
+  expect(
+    of('skills/x/SKILL.md', { name: 'x', description: 'd', metadata: { workspace: 'ws/a' } }),
+  ).toEqual(['ws/a'])
+  expect(entryWorkspaces({ tier: 'internal', header: note() as never })).toEqual([])
   expect(scopesVisible(['ws/global'], v)).toBe(true)
   expect(scopesVisible(['ws/a', 'ws/b'], v)).toBe(false)
 })
 
-test('L1：无法判定的归属一律不可见；只有不要求 owner 的类型才按无归属 = global', () => {
-  expect(visible({ type: 'note' })).toBe(true)
-  expect(visible({ type: 'runbook' })).toBe(true)
-  // 资源类型（schema 要求 owner）缺少 owner。
-  for (const type of ['domain', 'service', 'repo', 'data-source', 'account'])
-    expect(visible({ type })).toBe(false)
-  // 字段存在但为 null、空串、空数组、对象或不是合法的 ws 引用。
-  for (const owner of [null, '', [], { x: 1 }, 'ws/a ', 'a', 'ws/A'])
-    expect(visible({ type: 'note', owner })).toBe(false)
-  expect(visible({ type: 'note', workspace: null })).toBe(false)
-  expect(visible({ type: 'repo', owner: 'ws/a' })).toBe(true)
+test('L1：归属写法不合法（null、空串、数组、对象、大小写、owner 旧字段）的条目不是可信条目，任何读者都读不到', () => {
+  for (const workspace of [null, '', [], ['ws/a'], { x: 1 }, 'ws/a ', 'a', 'ws/A', 'ws/b\nws/a']) {
+    const r = trustedEntryOf('internal/a.md', file(note({ workspace })))
+    expect(r.ok).toBe(false)
+  }
+  expect(trustedEntryOf('internal/a.md', file(note({ owner: 'ws/a' }))).ok).toBe(false)
+  // 资源必须写 workspace。
+  const resource = { ...note({ type: 'resource' }), resource_kind: 'repo', sources: ['x'] }
+  expect(trustedEntryOf('internal/a.md', file({ ...resource, verified_on: null })).ok).toBe(false)
 })
 
 test('L2：scope 编码无歧义，含换行的值不会被拆成两个可见归属', async () => {
-  const scopes = entryScopes({ type: 'note', owner: 'ws/b\nws/a' })
+  const scopes = ['ws/b\nws/a']
   expect(scopesVisible(scopes, v)).toBe(false)
   // 检索（SQL 里按 visibleScopeSql 过滤）与 kb_get（按列表判定）的结论一致；
   // 派工令牌可见的编码仍恰好是原来的四种（add-role-claims 之前用 scope IN (...) 枚举的那四种）。
@@ -64,15 +78,15 @@ test('L2：scope 编码无歧义，含换行的值不会被拆成两个可见归
     expect(candidates.filter(sqlVisible).sort()).toEqual(
       ['[]', '["ws/a"]', '["ws/global"]', '["ws/a","ws/global"]'].sort(),
     )
-    for (const fm of [
-      { type: 'note' },
-      { type: 'note', owner: 'ws/a' },
-      { type: 'note', owner: 'ws/global', workspace: 'ws/a' },
-      { type: 'note', owner: 'ws/b' },
-      { type: 'note', owner: 'ws/b\nws/a' },
-      { type: 'repo' },
+    for (const scopes of [
+      [],
+      ['ws/a'],
+      ['ws/global'],
+      ['ws/b'],
+      ['ws/b\nws/a'],
+      ['ws/a', 'ws/b'],
     ]) {
-      expect(sqlVisible(encodeScopes(entryScopes(fm)))).toBe(visible(fm))
+      expect(sqlVisible(encodeScopes(scopes))).toBe(scopesVisible(scopes, v))
     }
   } finally {
     db.close()
@@ -167,19 +181,4 @@ test('N1：新写入正文中的 # 一律转义，不会切段丢掉本记录的
   const out = filterJournalBody(body, v)
   expect(out).toBe(body)
   expect(out).toContain('正文')
-})
-
-test('N3：product / project-card 缺少 workspace 不可见；类型大小写不符或未知类型缺少归属不可见', () => {
-  expect(visible({ type: 'product' })).toBe(false)
-  expect(visible({ type: 'project-card' })).toBe(false)
-  expect(visible({ type: 'product', workspace: null })).toBe(false)
-  expect(visible({ type: 'product', workspace: 'ws/a' })).toBe(true)
-  for (const type of ['Repo', 'REPO', 'Product', 'Note', 'unknown-type', 42, undefined])
-    expect(visible(type === undefined ? {} : { type })).toBe(false)
-  // 有合法归属时按归属判定，与类型无关。
-  expect(visible({ type: 'Repo', owner: 'ws/a' })).toBe(true)
-  expect(visible({ type: 'Repo', owner: 'ws/b' })).toBe(false)
-  // 不要求归属的已知类型：无归属 = global。
-  for (const type of ['note', 'concept', 'runbook', 'decision'])
-    expect(visible({ type })).toBe(true)
 })

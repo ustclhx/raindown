@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { findExecutable } from '@raindown/core'
+import { findExecutable, kbValidateOutput } from '@raindown/core'
 import { doctorOptions } from '../../core/test/doctor-helpers.ts'
 import { createDoctorCommand } from '../src/commands/doctor.ts'
 import { commands } from '../src/commands/index.ts'
@@ -66,71 +66,73 @@ describe('raindown kb validate', () => {
     )
   })
 
-  test('只有警告与从未核实时退出码为 0', async () => {
-    write(
-      'brain/products/xuanxue.md',
-      entry([
-        'type: product',
-        'title: Xuanxue',
-        'summary: s',
-        'scope: work',
-        'workspace: ws/xuanxue-saas',
-        'status: live',
-      ]),
-    )
+  const project = (over: string[] = []) =>
+    entry([
+      'type: project',
+      'title: Xuanxue',
+      'summary: s',
+      'workspace: ws/xuanxue-saas',
+      'sources: [docs/readme.md]',
+      ...(over.some((l) => l.startsWith('verified_on:')) ? [] : ['verified_on: 2026-12-01']),
+      ...over,
+    ])
+
+  test('只有非格式问题时退出码为 0，--json 符合导出的模式，另报有未提交的改动', async () => {
+    write('brain/internal/xuanxue.md', project(['verified_on: 2000-01-01']))
     const out = await run('kb', 'validate')
     expect(out.exitCode).toBe(0)
-    expect(out.stdout).toContain('0 个错误，1 个警告')
-    expect(out.stdout).toContain('从未核实')
-    const json = JSON.parse((await run('kb', 'validate', '--json')).stdout)
-    expect(json.ok).toBe(true)
-    expect(json.data.warnings[0].code).toBe('missing_sources')
-    expect(json.data.neverVerified[0].id).toBe('products/xuanxue')
+    expect(out.stdout).toContain('有未提交的改动')
+    expect(out.stdout).toContain('internal/xuanxue')
+    const raw = await run('kb', 'validate', '--json')
+    expect(raw.exitCode).toBe(0)
+    const json = JSON.parse(raw.stdout)
+    const conforms = kbValidateOutput.safeParse(json.data).success
+    expect(conforms).toBe(true)
+    expect(json.data.uncommitted).toBe(true)
+    expect(json.data.counts.invalid).toBe(0)
+    expect(json.data.counts.stale).toBe(1)
   })
 
-  test('缺少必填字段时退出码为 1，--json 中带完整报告', async () => {
+  test('有格式不合法的条目时退出码为 1，--json 中带完整报告且不回显字段的值', async () => {
+    const secretish = ['tok', 'en=', 'abc123'].join('')
     write(
-      'brain/resources/domains/ganjiday.com.md',
-      entry(['type: domain', 'title: g', 'scope: work', 'owner: ws/xuanxue-saas']),
+      'brain/internal/broken.md',
+      entry(['type: project', `title: ${secretish}`, 'workspace: ws/xuanxue-saas']),
     )
     const human = await run('kb', 'validate')
     expect(human.exitCode).toBe(1)
-    expect(human.stderr).toContain('brain/resources/domains/ganjiday.com.md [summary]')
+    expect(human.stderr).toContain('internal/broken')
     const out = await run('kb', 'validate', '--json')
     expect(out.exitCode).toBe(1)
     const body = JSON.parse(out.stdout)
     expect(body.error.code).toBe('validation_failed')
-    expect(body.error.details.errors.map((e: { field: string }) => e.field)).toEqual([
-      'summary',
-      'registrar',
-      'expires',
-    ])
+    const conforms = kbValidateOutput.safeParse(body.error.details).success
+    expect(conforms).toBe(true)
+    expect(body.error.details.counts.invalid).toBe(1)
+    const echoed = (out.stdout + human.stdout + human.stderr).includes(secretish)
+    expect(echoed).toBe(false)
+  })
+
+  test('外部调研只写标识，不读内容', async () => {
+    const marker = ['调研', '正文标记'].join('')
+    write('brain/research/xuanxue/r-0123456789ab.md', `---\nbad: [\n---\n${marker}\n`)
+    const out = await run('kb', 'validate', '--json')
+    const leaked = out.stdout.includes(marker)
+    expect(leaked).toBe(false)
   })
 
   test('--stale-days 控制过期判断；非法值为用法错误', async () => {
-    write(
-      'brain/resources/domains/arcanumber.com.md',
-      entry([
-        'type: domain',
-        'title: a',
-        'summary: s',
-        'scope: work',
-        'owner: ws/xuanxue-saas',
-        'registrar: null',
-        'expires: null',
-        'last_verified: 2000-01-01',
-        'sources: [x]',
-      ]),
-    )
+    write('brain/internal/arcanumber.md', project(['verified_on: 2000-01-01']))
     const stale = JSON.parse((await run('kb', 'validate', '--json')).stdout)
-    expect(stale.data.stale.map((s: { id: string }) => s.id)).toEqual([
-      'resources/domains/arcanumber.com',
-    ])
-    expect(stale.data.staleDays).toBe(90)
+    const staleIds = stale.data.issues
+      .filter((i: { kind: string }) => i.kind === 'stale')
+      .map((i: { id: string }) => i.id)
+    expect(staleIds).toEqual(['internal/arcanumber'])
+    expect(stale.data.stale_days).toBe(90)
     const wide = JSON.parse(
       (await run('kb', 'validate', '--json', '--stale-days', '1000000')).stdout,
     )
-    expect(wide.data.stale).toEqual([])
+    expect(wide.data.counts.stale).toBe(0)
     expect((await run('kb', 'validate', '--stale-days', 'abc')).exitCode).toBe(2)
   })
 

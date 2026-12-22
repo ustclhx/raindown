@@ -142,7 +142,7 @@ async function taskPrompt(
   taskId: string,
   resume?: TaskResume,
 ) {
-  const context = await resolveContext(home, contract.context)
+  const context = await resolveContext(home, contract.context, contract.workspace)
   return [
     role.prompt,
     note,

@@ -131,7 +131,6 @@ async function setup(o: { supervisor?: Partial<SupervisorConfig> } = {}) {
     ledger: l.store,
     tasks,
     home,
-    scanProposals: async () => {},
     mergeRequests: {
       approve: (item, opts) => approveMergeRequest(tools, item, opts),
       reject: (item, opts) => rejectMergeRequest(tools, item, opts),

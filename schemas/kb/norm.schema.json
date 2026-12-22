@@ -1,0 +1,93 @@
+{
+  "$id": "https://raindown.local/schemas/kb/norm.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "title": {
+      "type": "string",
+      "description": "标题，1–200 字",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "summary": {
+      "type": "string",
+      "description": "摘要，1–500 字",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991,
+      "description": "版本，从 1 开始；改了正文要加 1"
+    },
+    "effective_on": {
+      "type": "string",
+      "description": "生效日期：这一天（含）以后新建的任务才带它",
+      "format": "date"
+    },
+    "owner": {
+      "type": "string",
+      "const": "user",
+      "description": "负责人，只能是 user（使用者本人）"
+    },
+    "workspace": {
+      "type": "string",
+      "description": "只适用于这个项目；不写表示所有项目",
+      "pattern": "^ws/[a-z0-9][a-z0-9-]*$"
+    },
+    "deliverables": {
+      "minItems": 1,
+      "maxItems": 20,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,47}$"
+      },
+      "description": "只适用于这些交付约定（1–20 个）；不写表示所有约定"
+    },
+    "enforced_by": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "checker": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$",
+              "description": "检查器登记名"
+            }
+          },
+          "required": [
+            "checker"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "policy": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+              "description": "策略动作"
+            }
+          },
+          "required": [
+            "policy"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "description": "由谁拦住：{checker: <检查器登记名>} 或 {policy: <策略动作>} 二选一；不写表示需要人核对"
+    }
+  },
+  "required": [
+    "title",
+    "summary",
+    "version",
+    "effective_on",
+    "owner"
+  ],
+  "additionalProperties": false,
+  "title": "规范",
+  "description": "brain/norms/<名>.md 的头部"
+}

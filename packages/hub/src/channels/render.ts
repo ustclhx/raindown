@@ -11,6 +11,7 @@ import {
 } from '@raindown/core'
 import { blockedText } from '../inbox/blocked.ts'
 import { OBSERVE_LINE_PREFIX } from '../inbox/reactor.ts'
+import { availableInboxActions } from '../inbox/read.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import type { ChannelMessage, OutboundItem } from './types.ts'
 
@@ -89,7 +90,7 @@ function blockedSource(item: InboxItemView, ledger: RenderOptions['ledger']) {
 export function toOutbound(stored: InboxItemView, o: RenderOptions): OutboundItem {
   const redact = o.redact ?? redactSecrets
   const provenance = o.ledger.inboxItemProvenance(stored.id)
-  const item = exitInboxItem(PUSH_READER, stored, provenance)
+  const item = availableInboxActions(exitInboxItem(PUSH_READER, stored, provenance))
   const blocked = provenance ? null : blockedSource(item, o.ledger)
   const source = blocked === null ? null : exitEvent(PUSH_READER, blocked)
   let text = item.body

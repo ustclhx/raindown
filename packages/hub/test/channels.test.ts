@@ -711,28 +711,26 @@ describe('runHub 端到端', () => {
 
   test('在网页（via=web）关闭的条目，渠道消息同样改为已处理', async () => {
     const h = await home()
+    // 中枢启动前账本里已有一个卡住的任务：启动后生成条目并推送到渠道。
+    const ledger = await openLedger(raindownPaths(h).ledgerDb)
+    const d = drafts('t-web', { ws: 'ws/demo' })
+    must(ledger.append(d['task.created'] as EventInput, { actor: 'user' }))
+    must(
+      ledger.appendMany(
+        [
+          d['task.started'],
+          {
+            task_id: 't-web',
+            workspace: 'ws/demo',
+            type: 'task.blocked',
+            payload: { reason: 'question', message: '用哪个分支？', tail: [] },
+          },
+        ] as EventInput[],
+        { actor: 'node:n1' },
+      ),
+    )
+    ledger.close()
     const ch = new MemoryChannel('telegram', 'telegram')
-    // 用提案生成条目（分级调为 interrupt，立即推送），中枢启动时扫描发现它
-    writeFileSync(
-      join(h, 'config', 'inbox.yaml'),
-      'quiet_hours: false\nlevels:\n  - source: proposal\n    level: interrupt\n',
-    )
-    const dir = join(raindownPaths(h).state, 'proposals')
-    mkdirSync(dir, { recursive: true })
-    const id = '1761292800000-aaaaaaaaaaaa'
-    writeFileSync(
-      join(dir, `${id}.json`),
-      JSON.stringify({
-        id,
-        created_at: '2026-10-24T08:00:00.000Z',
-        actor: 'agent:claude',
-        target: 'resources/domains/payments',
-        base_hash: null,
-        content: '---\ntype: domain\n---\n正文\n',
-        reason: '补充支付领域',
-        sources: [],
-      }),
-    )
     hub = must(
       await runHub({
         home: h,
@@ -744,7 +742,6 @@ describe('runHub 端到端', () => {
     )
     await until(() => ch.sent.length === 1)
     const pushed = itemOf(ch.sent[0]?.message)
-    expect(pushed.id).toBe(`prop.${id}`)
     const token = readFileSync(raindownPaths(h).hubToken, 'utf8').trim()
     const auth = { Authorization: `Bearer ${token}`, 'X-Raindown-Actor': 'user' }
     const res = await fetch(`${hub.url}/v1/inbox/${pushed.id}/act`, {

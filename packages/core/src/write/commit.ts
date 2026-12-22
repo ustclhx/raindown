@@ -1,18 +1,30 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, rename, rmdir, unlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rmdir,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { entryIdOf, readBrainEntries } from '../entries.ts'
+import { countSkillFiles, pathReadable, scanBrain } from '../entries.ts'
 import { parseFrontmatter } from '../frontmatter.ts'
 import { type GitOptions, git, gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
+import { readFileAt, readHeadCommit } from '../kb/git-read.ts'
+import { skillRootOf } from '../kb/paths.ts'
+import { checkSkillFolderSize, type KbIssue, validateKbFile } from '../kb/schema.ts'
 import { fail, ok, type Result } from '../result.ts'
-import { checkEntryFrontmatter, localDate } from '../validate.ts'
-import type { ValidationIssue } from '../validation-issue.ts'
+import { localDate } from '../validate.ts'
 import { loadWorkspaces, type Workspace } from '../workspaces.ts'
 import { BRIEF_WRITE } from './brief-capability.ts'
-import { DECISION_REVIEW } from './decision-capability.ts'
 import { acquireWriteLock, type WriteLock } from './lock.ts'
+import { OWNER_CHANGE } from './owner-change-capability.ts'
 import {
   checkPolicy,
   checkRepoPath,
@@ -64,8 +76,8 @@ export interface WriteContext {
   git?: GitOptions
   /** 简报笔记写入能力，只由 `writeBrief` 设置（见 brief-capability.ts）。 */
   [BRIEF_WRITE]?: true
-  /** 决策回看写入能力，只由 `reviewDecision` 设置（见 decision-capability.ts）。 */
-  [DECISION_REVIEW]?: true
+  /** 资源换项目能力，只由 `transferResource` 设置（见 owner-change-capability.ts）。 */
+  [OWNER_CHANGE]?: true
 }
 
 export interface WriteReceipt {
@@ -170,18 +182,114 @@ function checkPreconditions(p: Planned): Result<never> | null {
   return null
 }
 
-/** brain 条目的 frontmatter 校验，与 `raindown kb validate` 使用同一套规则。 */
-function validateEntry(
-  p: Planned,
-  workspaces: ReadonlyMap<string, Workspace>,
-  brain: string,
-): ValidationIssue[] {
-  if (p.after === null) return []
-  const id = entryIdOf(brain, p.abs)
-  const file = `brain/${p.change.path}`
-  const parsed = parseFrontmatter(p.after)
-  if (!parsed.ok) return [{ file, id, code: parsed.error.code, message: parsed.error.message }]
-  return checkEntryFrontmatter(parsed.data.data, { file, id, workspaces })
+/** 可信条目的出错说明：逐项，只写哪一项、要什么，不回显值（D2）。 */
+interface EntryIssue {
+  file: string
+  field: string
+  code: string
+  message: string
+}
+
+const headerOf = (text: string | null): Record<string, unknown> | null => {
+  if (text === null) return null
+  const parsed = parseFrontmatter(text)
+  return parsed.ok ? parsed.data.data : null
+}
+
+/** 头部里的项目：规范、内部知识取 `workspace`，技能取 `metadata.workspace`。 */
+const workspaceOf = (path: string, header: Record<string, unknown> | null): unknown => {
+  if (header === null) return undefined
+  if (path.startsWith('skills/')) {
+    const meta = header.metadata
+    return meta !== null && typeof meta === 'object'
+      ? (meta as Record<string, unknown>).workspace
+      : undefined
+  }
+  return header.workspace
+}
+
+interface EntryCheckContext {
+  workspaces: ReadonlyMap<string, Workspace>
+  /** 当前提交里同一文件的内容；没有提交或文件不在提交里为 null。 */
+  head: (path: string) => Promise<string | null>
+  exists: (path: string) => Promise<boolean>
+  skillFileCount: (root: string) => Promise<number>
+  ownerChange: boolean
+}
+
+/**
+ * 可信条目的写入校验（D2、D3）：按级的模式；项目必须已定义（资源不能归职能 workspace）；技能附件要有技能根、
+ * 文件夹不超过 50 个文件；改已有条目时 `workspace` 不能变（只有 `resource_transfer` 能改资源的），
+ * 改已有规范时 `version` 要比当前提交里的大。
+ */
+async function validateEntries(entries: Planned[], ctx: EntryCheckContext): Promise<EntryIssue[]> {
+  const issues: EntryIssue[] = []
+  const at = (path: string, field: string, code: string, message: string) =>
+    issues.push({ file: `brain/${path}`, field, code, message })
+  const planned = new Map(entries.map((p) => [p.change.path, p]))
+  for (const p of entries) {
+    const path = p.change.path
+    const root = skillRootOf(path)
+    if (root !== null) {
+      const inRoot = entries.filter((q) => skillRootOf(q.change.path) === root)
+      const created = inRoot.filter((q) => q.before === null && q.after !== null).length
+      const removed = inRoot.filter((q) => q.before !== null && q.after === null).length
+      const size = checkSkillFolderSize((await ctx.skillFileCount(root)) + created - removed)
+      if (!size.ok && p.after !== null) at(path, '', 'invalid_file', size.error.message)
+    }
+    if (p.after === null) continue
+    const checked = validateKbFile(path, p.after)
+    if (!checked.ok) {
+      const list = (checked.error.details as { issues?: KbIssue[] } | undefined)?.issues
+      if (list === undefined) at(path, '', checked.error.code, checked.error.message)
+      else for (const i of list) at(path, i.field, i.code, i.message)
+      continue
+    }
+    const file = checked.data
+    if (file.tier === 'skill_file') {
+      const rootPath = `${root}/SKILL.md`
+      const rootPlanned = planned.get(rootPath)
+      const rootThere = rootPlanned ? rootPlanned.after !== null : await ctx.exists(rootPath)
+      if (!rootThere) {
+        at(
+          path,
+          '',
+          'invalid_file',
+          '技能里的文件要和 SKILL.md 在同一个技能文件夹里，先写 SKILL.md',
+        )
+      }
+      continue
+    }
+    if (file.tier === 'research') continue
+    const header = file.header as Record<string, unknown>
+    const ws = workspaceOf(path, header)
+    if (typeof ws === 'string') {
+      const defined = ctx.workspaces.get(ws)
+      if (!defined) at(path, 'workspace', 'unknown_workspace', 'workspace 指向未定义的项目')
+      else if (header.type === 'resource' && defined.kind === 'function') {
+        at(path, 'workspace', 'function_owner', '职能 workspace 不能拥有资源')
+      }
+    }
+    const headText = await ctx.head(path)
+    const before = headerOf(headText)
+    if (before === null) continue
+    const transfer = ctx.ownerChange && file.tier === 'internal' && header.type === 'resource'
+    if (workspaceOf(path, before) !== ws && !transfer) {
+      at(
+        path,
+        'workspace',
+        'workspace_changed',
+        '已有条目不能改 workspace；资源换项目请用 raindown resource transfer',
+      )
+    }
+    if (file.tier === 'norm' && headText !== p.after) {
+      const old = before.version
+      if (typeof old === 'number' && !(file.header.version > old)) {
+        at(path, 'version', 'version_not_increased', '规范改了内容要把 version 加 1')
+      }
+    }
+  }
+  return issues
 }
 
 /** 把多段新文本合在一次 gitleaks 调用里扫描，再把行号映射回各自的文件。 */
@@ -235,7 +343,10 @@ class Rollback {
     this.createdDirs.push(...missing)
   }
 
-  /** 原子写入（临时文件 + rename）。首次触碰某文件时记录其原始内容。 */
+  /**
+   * 原子写入（临时文件 + rename）。首次触碰某文件时记录其原始内容。已有文件保留原来的权限位，
+   * 新文件一律 0644（技能里的脚本不会因写入变成可执行，也不会因改写失去原有的权限位，D9）。
+   */
   async write(abs: string, before: string | null, content: string | null): Promise<void> {
     if (!this.originals.has(abs)) this.originals.set(abs, before)
     if (content === null) {
@@ -243,8 +354,10 @@ class Rollback {
       return
     }
     await this.ensureDir(dirname(abs))
+    const mode = before === null ? 0o644 : (await lstat(abs)).mode & 0o7777
     const tmp = `${abs}.raindown-${process.pid}-${Date.now()}.tmp`
-    await writeFile(tmp, content)
+    await writeFile(tmp, content, { mode, flag: 'wx' })
+    await chmod(tmp, mode)
     await rename(tmp, abs)
   }
 
@@ -266,8 +379,8 @@ function describeFindings(findings: { file: string; line: number; ruleId: string
   return findings.map((f) => `${f.file} 第 ${f.line} 行（${f.ruleId}）`).join('；')
 }
 
-function describeIssues(issues: ValidationIssue[]): string {
-  const shown = issues.slice(0, 5).map((i) => `${i.field ? `${i.field}：` : ''}${i.message}`)
+function describeIssues(issues: EntryIssue[]): string {
+  const shown = issues.slice(0, 5).map((i) => `${i.file}：${i.message}`)
   const more = issues.length > 5 ? `；另有 ${issues.length - 5} 项` : ''
   return `${shown.join('；')}${more}`
 }
@@ -324,6 +437,36 @@ export async function commitWrite(
   }
 }
 
+/**
+ * 写入目标在磁盘上是不是规范形式（add-reviewed-knowledge D2"只认规范形式"）：已存在的每一段名字逐字存在于
+ * 父目录（大小写不敏感的文件系统上不借道大小写变体），中间段是普通目录且不是嵌套仓库，最后一段是普通文件；
+ * 不存在的段之后由写入新建。不跟随符号链接。
+ */
+async function canonicalOnDisk(dir: string, path: string): Promise<boolean> {
+  if (!(await lstat(dir)).isDirectory()) return false
+  const segs = path.split('/')
+  let abs = dir
+  for (let i = 0; i < segs.length; i++) {
+    const name = segs[i] as string
+    let names: string[]
+    try {
+      names = await readdir(abs)
+    } catch {
+      return false
+    }
+    if (!names.includes(name)) {
+      // 不存在，或者只有大小写不同的同名项。
+      return !names.some((n) => n.toLowerCase() === name.toLowerCase())
+    }
+    abs = join(abs, name)
+    const st = await lstat(abs)
+    if (i === segs.length - 1) return st.isFile()
+    if (!st.isDirectory()) return false
+    if ((await readdir(abs)).some((n) => n.toLowerCase() === '.git')) return false
+  }
+  return true
+}
+
 async function commitLocked(
   home: string,
   change: WriteChange,
@@ -335,6 +478,12 @@ async function commitLocked(
   const now = ctx.now ?? new Date()
   const rel = (p: string) => `${change.repo}/${p}`
 
+  const generated = ['log.md', 'index.md']
+  if (
+    brain &&
+    !(await Promise.all(generated.map((path) => canonicalOnDisk(dir, path)))).every(Boolean)
+  )
+    return fail('usage', 'invalid_path', '请检查知识库的日志和索引是否为普通文件')
   // 1. 策略检查（AI 写入边界、只追加规则）。
   const planned: Planned[] = []
   for (const f of change.files) {
@@ -342,27 +491,52 @@ async function commitLocked(
     // 路径不合法时不能去读文件（可能越界），先单独判断。
     const pathBad = checkRepoPath(f.path)
     if (pathBad) return pathBad
-    const before = await readText(abs)
-    const denied = checkPolicy(change.repo, f, before, ctx.actor, {
-      briefWrite: ctx[BRIEF_WRITE] === true,
-      decisionReview: ctx[DECISION_REVIEW] === true,
-    })
+    const denied = checkPolicy(change.repo, f, ctx.actor, { briefWrite: ctx[BRIEF_WRITE] === true })
     if (denied) return denied
+    if (brain && !(await canonicalOnDisk(dir, f.path))) {
+      return fail(
+        'usage',
+        'invalid_path',
+        '这个路径在磁盘上经过符号链接、嵌套仓库、大小写不同的同名目录，或不是普通文件，不能写入',
+      )
+    }
+    const before = await readText(abs)
     planned.push(plan(f, abs, before))
   }
 
-  // 2. 校验：存在性、base hash、条目 frontmatter。
+  // 2. 校验：存在性、base hash、条目格式。
   for (const p of planned) {
     const bad = checkPreconditions(p)
     if (bad) return bad
   }
   if (brain) {
-    const entries = planned.filter((p) => classifyBrainPath(p.change.path) === 'entry')
+    const entries = planned.filter((p) => {
+      const k = classifyBrainPath(p.change.path)
+      return !('ok' in k) && k.kind === 'entry'
+    })
     if (entries.length > 0) {
       const ws = await loadWorkspaces(home)
       if (!ws.ok) return ws
-      const workspaces = new Map(ws.data.workspaces.map((w) => [w.ref, w]))
-      const issues = entries.flatMap((p) => validateEntry(p, workspaces, dir))
+      const gitRead = {
+        ...(ctx.git?.bin ? { bin: ctx.git.bin } : {}),
+        ...(ctx.git?.env ? { env: ctx.git.env } : {}),
+      }
+      const commit = await readHeadCommit(dir, gitRead)
+      if (!commit.ok) return commit
+      const head = commit.data
+      const issues = await validateEntries(entries, {
+        workspaces: new Map(ws.data.workspaces.map((w) => [w.ref, w])),
+        ownerChange: ctx[OWNER_CHANGE] === true,
+        head: async (path) => {
+          if (head === null) return null
+          const r = await readFileAt(dir, { commit: head }, path, gitRead)
+          if (!r.ok && r.error.code !== 'not_found')
+            throw new RaindownWriteError(r.error.code, r.error.message)
+          return r.ok ? r.data.text : null
+        },
+        exists: (path) => pathReadable(dir, path),
+        skillFileCount: (root) => countSkillFiles(join(dir, root)),
+      })
       if (issues.length > 0) {
         return fail('failure', 'validation_failed', `条目校验未通过：${describeIssues(issues)}`, {
           issues,
@@ -398,6 +572,17 @@ async function commitLocked(
     )
   }
 
+  // 扫描与读取提交会等待外部进程，落盘前再核对目录与工作区基线。
+  if (brain) {
+    for (const path of [...generated, ...planned.map((p) => p.change.path)]) {
+      if (!(await canonicalOnDisk(dir, path)))
+        return fail('usage', 'invalid_path', '知识库路径已变化，请检查后重试')
+    }
+    for (const p of planned) {
+      if ((await readText(p.abs)) !== p.before)
+        return fail('failure', 'base_conflict', '扫描期间文件已变化，请重新读取后再写')
+    }
+  }
   // 4–7. 写文件 → index → log → 提交；任何失败都回滚。
   const rollback = new Rollback()
   const committed: string[] = planned.map((p) => p.change.path)
@@ -406,7 +591,7 @@ async function commitLocked(
     for (const p of planned) await rollback.write(p.abs, p.before, p.after)
 
     if (brain) {
-      const read = await readBrainEntries(home)
+      const read = await scanBrain(dir)
       if (!read.ok) throw new RaindownWriteError(read.error.code, read.error.message)
       const indexBefore = await readText(paths.brainIndex)
       const index = renderIndex(read.data.entries)

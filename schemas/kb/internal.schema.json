@@ -1,0 +1,370 @@
+{
+  "$id": "https://raindown.local/schemas/kb/internal.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "project",
+          "description": "内部知识的种类"
+        },
+        "title": {
+          "type": "string",
+          "description": "标题，1–200 字",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "summary": {
+          "type": "string",
+          "description": "摘要，1–500 字",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "workspace": {
+          "type": "string",
+          "description": "属于哪个项目",
+          "pattern": "^ws/[a-z0-9][a-z0-9-]*$"
+        },
+        "sources": {
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "一条出处：网址、raw/ 路径、项目仓库内路径、另一条条目的标识、task:<编号> 或\"用户确认（YYYY-MM-DD）\"",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "description": "出处，1–20 项，至少一项不是外部调研",
+          "uniqueItems": true
+        },
+        "verified_on": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "最近一次核实的日期；空表示从未核实",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "最近一次核实的日期；空表示从未核实"
+        }
+      },
+      "required": [
+        "type",
+        "title",
+        "summary",
+        "workspace",
+        "sources",
+        "verified_on"
+      ],
+      "additionalProperties": false,
+      "title": "项目"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "plan",
+          "description": "内部知识的种类"
+        },
+        "title": {
+          "type": "string",
+          "description": "标题，1–200 字",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "summary": {
+          "type": "string",
+          "description": "摘要，1–500 字",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "workspace": {
+          "type": "string",
+          "description": "属于哪个项目",
+          "pattern": "^ws/[a-z0-9][a-z0-9-]*$"
+        },
+        "sources": {
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "一条出处：网址、raw/ 路径、项目仓库内路径、另一条条目的标识、task:<编号> 或\"用户确认（YYYY-MM-DD）\"",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "description": "出处，1–20 项，至少一项不是外部调研",
+          "uniqueItems": true
+        },
+        "verified_on": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "最近一次核实的日期；空表示从未核实",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "最近一次核实的日期；空表示从未核实"
+        }
+      },
+      "required": [
+        "type",
+        "title",
+        "summary",
+        "workspace",
+        "sources",
+        "verified_on"
+      ],
+      "additionalProperties": false,
+      "title": "计划"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "resource",
+          "description": "内部知识的种类"
+        },
+        "title": {
+          "type": "string",
+          "description": "标题，1–200 字",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "summary": {
+          "type": "string",
+          "description": "摘要，1–500 字",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "workspace": {
+          "type": "string",
+          "description": "属于哪个项目",
+          "pattern": "^ws/[a-z0-9][a-z0-9-]*$"
+        },
+        "sources": {
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "一条出处：网址、raw/ 路径、项目仓库内路径、另一条条目的标识、task:<编号> 或\"用户确认（YYYY-MM-DD）\"",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "description": "出处，1–20 项，至少一项不是外部调研",
+          "uniqueItems": true
+        },
+        "verified_on": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "最近一次核实的日期；空表示从未核实",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "最近一次核实的日期；空表示从未核实"
+        },
+        "tier": {
+          "not": {}
+        },
+        "resource_kind": {
+          "type": "string",
+          "enum": [
+            "domain",
+            "service",
+            "repo",
+            "account",
+            "other"
+          ],
+          "description": "资源的种类：domain、service、repo、account、other"
+        }
+      },
+      "required": [
+        "type",
+        "title",
+        "summary",
+        "workspace",
+        "sources",
+        "verified_on",
+        "resource_kind"
+      ],
+      "additionalProperties": {},
+      "title": "资源",
+      "description": "资源：除了列出的字段，其余键随意"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "decision",
+          "description": "内部知识的种类"
+        },
+        "title": {
+          "type": "string",
+          "description": "标题，1–200 字",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "summary": {
+          "type": "string",
+          "description": "摘要，1–500 字",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "workspace": {
+          "type": "string",
+          "description": "属于哪个项目",
+          "pattern": "^ws/[a-z0-9][a-z0-9-]*$"
+        },
+        "sources": {
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "一条出处：网址、raw/ 路径、项目仓库内路径、另一条条目的标识、task:<编号> 或\"用户确认（YYYY-MM-DD）\"",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "description": "出处，1–20 项，至少一项不是外部调研",
+          "uniqueItems": true
+        },
+        "verified_on": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "最近一次核实的日期；空表示从未核实",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "最近一次核实的日期；空表示从未核实"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "proposed",
+            "approved",
+            "rejected",
+            "superseded"
+          ],
+          "description": "决策的状态：proposed、approved、rejected、superseded"
+        },
+        "expected_outcome": {
+          "type": "string",
+          "description": "预期结果",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "decided_on": {
+          "type": "string",
+          "description": "决定的日期；proposed 以外必填",
+          "format": "date"
+        },
+        "measure": {
+          "description": "暂不接受：这一项由决策度量那一步启用",
+          "not": {}
+        },
+        "judge_on": {
+          "description": "暂不接受：这一项由决策度量那一步启用",
+          "not": {}
+        },
+        "verdict": {
+          "description": "暂不接受：这一项由决策度量那一步启用",
+          "not": {}
+        }
+      },
+      "required": [
+        "type",
+        "title",
+        "summary",
+        "workspace",
+        "sources",
+        "verified_on",
+        "status",
+        "expected_outcome"
+      ],
+      "additionalProperties": false,
+      "title": "决策"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "note",
+          "description": "内部知识的种类"
+        },
+        "title": {
+          "type": "string",
+          "description": "标题，1–200 字",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "summary": {
+          "type": "string",
+          "description": "摘要，1–500 字",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "workspace": {
+          "type": "string",
+          "description": "属于哪个项目；不写按全局",
+          "pattern": "^ws/[a-z0-9][a-z0-9-]*$"
+        },
+        "sources": {
+          "minItems": 0,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "一条出处：网址、raw/ 路径、项目仓库内路径、另一条条目的标识、task:<编号> 或\"用户确认（YYYY-MM-DD）\"",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "description": "出处，最多 20 项；笔记可以不写"
+        },
+        "verified_on": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "最近一次核实的日期；空表示从未核实",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "最近一次核实的日期；空表示从未核实"
+        }
+      },
+      "required": [
+        "type",
+        "title",
+        "summary"
+      ],
+      "additionalProperties": false,
+      "title": "笔记"
+    }
+  ],
+  "title": "内部知识",
+  "description": "brain/internal/<名>.md 的头部，按 type 分五种"
+}

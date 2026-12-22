@@ -30,8 +30,6 @@ export const COMMAND_ACTION_MAPPINGS: readonly CommandActionMapping[] = [
   { prefix: ['raindown', 'task', 'evidence'], action: 'source.manage' },
   { prefix: ['raindown', 'source', 'probe'], action: 'source.manage' },
   { prefix: ['raindown', 'inbox', 'act'], action: 'inbox.act' },
-  { prefix: ['raindown', 'kb', 'proposals', 'accept'], action: 'proposal.decide' },
-  { prefix: ['raindown', 'kb', 'proposals', 'reject'], action: 'proposal.decide' },
   { prefix: ['raindown', 'resource', 'transfer'], action: 'resource.transfer' },
   // 角色管理（add-role-claims D18）：建、改、删角色，签发、撤销凭据，跑试单，试一次叫醒。list、show、config 不算。
   { prefix: ['raindown', 'role', 'add'], action: 'role.manage' },
@@ -107,8 +105,6 @@ export const RAINDOWN_TOOL_ACTIONS: Readonly<Record<string, string>> = {
   // supervisor 代用户回复委托的卡住（D15）；受保护，不能被判为 supervisor 档位。
   task_respond: 'task.respond',
   inbox_act: 'inbox.act',
-  kb_proposals_accept: 'proposal.decide',
-  kb_proposals_reject: 'proposal.decide',
   resource_transfer: 'resource.transfer',
   // 角色管理（add-role-claims D18）：都是本人专用、不生成工具，识别给托管执行器的预检用。
   role_add: 'role.manage',

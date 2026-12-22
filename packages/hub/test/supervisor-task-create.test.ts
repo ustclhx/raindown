@@ -149,7 +149,6 @@ async function setup(
           ledger: l.store,
           tasks,
           home: root,
-          scanProposals: async () => {},
         }),
       },
     ],
