@@ -15,6 +15,8 @@ import {
   observationsPath,
   openObservations,
 } from '../src/data/observations.ts'
+import { queryPage } from '../src/data/query.ts'
+import { statusOf } from '../src/data/sources.ts'
 import { createProbeService, type ProbeService } from '../src/probe/service.ts'
 import { type ProbeTarget, portReleased, startTarget } from './probe-target.ts'
 
@@ -152,6 +154,48 @@ describe('计划与手动探测写采样', () => {
     // 再探一次：同样写一条，标"手动"。
     expect((await e.probes.probe(SOURCE, 'manual')).ok).toBe(true)
     expect(e.samples().at(-1)?.probe?.manual).toBe(true)
+  })
+
+  test('采样记下探测判据：改地址前后不同，只改间隔相同；手动探测也记；角色与本人查到的里没有它', async () => {
+    const e = await env()
+    const a = await target(200)
+    const b = await target(200)
+    const file = join(raindownPaths(e.home).config, 'sources', `${SOURCE}.yaml`)
+    const put = (url: string, every: number) =>
+      writeFileSync(
+        file,
+        `name: 官网\nworkspace: ${WS}\norigin: internal\nprobe:\n  url: ${url}\n  every_minutes: ${every}\n`,
+      )
+    put(a.url(), 5)
+    await e.probes.probe(SOURCE, 'planned')
+    put(a.url(), 10)
+    await e.probes.probe(SOURCE, 'planned')
+    put(b.url(), 10)
+    await e.probes.probe(SOURCE, 'planned')
+    await e.probes.probe(SOURCE, 'manual')
+    const rows = e.samples()
+    const crit = rows.map((r) => r.probe?.criteria)
+    expect(crit.every((c) => typeof c === 'string' && /^[0-9a-f]{64}$/.test(c))).toBe(true)
+    expect(crit[0] === crit[1]).toBe(true) // 只改间隔：相同
+    expect(crit[1] === crit[2]).toBe(false) // 改地址：不同
+    expect(crit[2]).toBe(crit[3])
+    expect(rows.map((r) => r.probe?.every_minutes)).toEqual([5, 10, 10, 10])
+    expect(rows[3]?.probe?.manual).toBe(true)
+
+    // 角色与本人查数据走同一个装页函数：返回里没有 criteria；监测状态也没有。
+    const secret = crit[0] as string
+    const page = queryPage(
+      { id: SOURCE, origin: 'internal' },
+      e.store.libraryId,
+      [...rows].reverse(),
+      10,
+    )
+    expect(JSON.stringify(page).includes('criteria')).toBe(false)
+    expect(JSON.stringify(page).includes(secret)).toBe(false)
+    expect(page.samples).toHaveLength(4)
+    const src = await loadCurrent(e.home)
+    expect(crit[2]).toBe(probeCriteriaDigest(src.probe as NonNullable<typeof src.probe>))
+    expect(JSON.stringify(statusOf(e.store, src, e.clock.t)).includes(secret)).toBe(false)
   })
 
   test('探测途中数据源的地址改了：这次丢弃，不写采样；取证记没测成 source_changed', async () => {
