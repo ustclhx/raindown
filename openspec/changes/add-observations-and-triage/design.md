@@ -21,7 +21,8 @@
 | 收件箱级别 Interrupt / Decide / Digest 与推送节奏 | Telegram 推送用；测试版不启用通道 | 现行 | 不动；新来源按现有级别 |
 | `task.created.mandate.pr_sourced` | 主管链上的"来自 PR 评论"标记，向下传递 | 旧方向 | 不动；来源标记另起（D12），不复用它（它只在托管任务上、语义是"不能自动合并"） |
 | 角色能力 `can: [task_create]`、会话工具 `ROLE_CAPABILITY_TOOLS` | 只有一项另开能力 | 现行 | 加三项（D11） |
-| 交付约定检查器（`deliverables/checkers.ts`） | 必填字段、人工确认；没有自动签收 | 现行 | 不动；"条件只能选登记的判定"照它的做法另立一张判定登记表（D9） |
+| 交付约定检查器（`deliverables/checkers.ts`） | 必填字段、人工确认；没有自动签收 | 现行 | **加一种**"中枢取证"检查器（D22），只带一个数据源标识；"条件只能选登记的判定"照它的做法另立一张判定登记表（D9） |
+| 试单的自动结束（`task.trial_finished`） | 唯一不经签收就完成的交付任务 | 现行 | 不动；自动化开的审查任务交了合格的结果单后照它的记法由中枢结束（D15），这是第二种 |
 
 其他约束：中枢只监听 `127.0.0.1`（外部系统要推进来，由使用者按 `docs/private-network.md` 只转发收数据口这一个路径）；中枢是账本的唯一写者；`FakeClock` 驱动全部定时，端到端测试用 `scripts/bot-access-e2e-hub.ts` 起固定时钟的真实中枢。
 
@@ -175,7 +176,7 @@ INDEX (source, subject, received_at)
 
 ### D6 固定地址读取器：与叫醒"中枢替人发请求"逐条对照
 
-读取器是中枢向外发请求的第二处（第一处是上一步的地址叫醒）。实现放 `hub/src/probe/`，传输函数与叫醒共用的部分抽到一处（直连 `node:http`/`node:https` 与新建的 `Agent`、URL 只解析一次、鉴权取值）。
+读取器是中枢向外发请求的第二处（第一处是上一步的地址叫醒）。它有两个调用者：按间隔探测（本节）和交付后的中枢取证（D22），请求做法完全相同。实现放 `hub/src/probe/`，传输函数与叫醒共用的部分抽到一处（直连 `node:http`/`node:https` 与新建的 `Agent`、URL 只解析一次、鉴权取值）。
 
 | 约束 | 叫醒（上一步 D10） | 读取器 | 为什么 |
 |---|---|---|---|
@@ -253,9 +254,11 @@ automation:                      # 只有 kind: automated 能写；最多 8 条
 | `{ on: delivered }` 交了结果单时 | `deliverable_is { names: [1–8 个约定名] }` | `review` 审查 |
 | `{ on: schedule, every_minutes }`（60、120、180、240、360、720、1440）或 `{ on: schedule, daily_at: "HH:MM" }` 或 `{ on: schedule, weekly: { day: mon..sun, at: "HH:MM" } }` | `always` | `task` 定时任务 |
 
-`then` 另有 `goal`（1–1000 字，纯文本，只认 `{source}`、`{subject}`、`{task}` 三个占位，填的是标识）、可选 `deliverable`（缺省：分诊 `triage`、审查 `review`、定时 `general`）。
+`then` 另有 `goal`（1–1000 **字节**，纯文本，只认 `{source}`、`{subject}`、`{task}` 三个占位，填的是标识；规则引用外部数据源时不许写 `{subject}`，见 D12）、可选 `deliverable`（缺省：分诊 `triage`、审查 `review`、定时 `general`）。
 
-**判定是登记表**（`core/src/automation/checks.ts`，与交付约定检查器同一原则）：`if.check` 只能是表里的名字，参数是 zod 模式里的数据；判定是纯函数 `(按时间排好的采样) → { crossed: boolean, samples: 用到的编号 }`；没有脚本、表达式、正则。`consecutive_failures`：最近 n 条（不跨 D7 的缺口和 `unknown`）都是 `fail`；恢复：最近一条是 `ok`。`threshold`：最近 n 条的取值都满足比较；恢复：最近一条不满足。
+**判定是登记表**（`core/src/automation/checks.ts`，与交付约定检查器同一原则）：`if.check` 只能是表里的名字，参数是 zod 模式里的数据；判定是纯函数 `(按时间排好的采样) → { crossed: boolean, samples: 用到的编号 }`；没有脚本、表达式、正则。`consecutive_failures`：最近 n 条（不跨 D7 的缺口和 `unknown`）都是 `fail`；恢复：最近 n 条都是 `ok`。`threshold`：最近 n 条的取值都满足比较；恢复：最近 n 条都不满足。恢复和越线用同一个 n（对称），所以状态在阈值附近来回抖时，每翻一次都要攒够 n 条（见 D10"抖动的上限"）。
+
+**角色文件 16 KiB 放不下怎么办**：8 条规则、每条目标 1000 字节，加上叫醒命令（转义后最多 16 KiB 的那组样例）可能超过角色文件 16 KiB 的上限。不调小单项上限（单条规则写满 1000 字节是合理的），而是沿用现有"按渲染后完整文件核对"的做法：超了返回 `invalid_role`，说明写"角色文件会有 N 字节，超过 16 KiB 上限：缩短规则的目标文字、减少规则，或缩短叫醒命令"，原文件与 `config/` 提交不变。测试：8 条各 1000 字节的规则加普通叫醒设置写入成功（约 10 KiB）；再加上转义后接近 16 KiB 的叫醒命令被拒、说明里有实际字节数。
 
 **限额**（PRD §7）：
 - **每天最多几张**：`per_day`，按中枢本地日期，数这条规则当天 `task.created` 的张数（投影查询）。到了上限，这次触发记 `limit_reached`，不开任务；当天第一次到上限时收件箱生成一条 Decide 级条目"自动化 <角色>/<规则> 今天的额度用完了"（`auto.<角色>.<规则>.<日期>`，第二天零点后自动关闭）。
@@ -273,10 +276,16 @@ automation:                      # 只有 kind: automated 能写；最多 8 条
 
 **状态键**：（规则主人，规则标识，数据源，对象 `subject`，没有就是空）。每个键只有两种状态：正常、越线。状态只由账本事件决定，投影表 `monitor_states(role, rule, source, subject, state, crossed_seq)`；重启、重建后相同。
 
-**求值时机**：每写入一批会触发规则的采样（D9 一跳规则之后），对引用这个数据源的每条规则、每个涉及的对象：
+**求值时机**：每写入一批会触发规则的采样（D9 一跳规则之后），**整批写完后**对引用这个数据源的每条规则、每个涉及的对象求值一次：
 1. 现读角色文件，规则不存在或配置不当 → 跳过（配置不当按 D9 记）。
-2. 取这个键保留期内最近 100 条采样，跑判定。
+2. 取这个键保留期内最近 100 条参与判定的采样，跑判定。
 3. 正常且判定越线 → **越线**；越线且判定恢复 → **恢复**；其余什么也不写。
+
+**一批里先越线又恢复**：只按整批写完后的最后状态判，中间那次不记。这是有意的：一批是一次推送，推送方把一段时间的结果攒在一起交，中枢只在"收到"这个时刻看一次；逐条判会让一次推送写出一对越线和恢复，正是"高频结果不进账本"要避免的。测试：一个正常的键收到一批"fail、fail、fail、ok、ok、ok"（n=3），没有任何观察事件；正向对照：同样六条分两批（前三条一批）到达，写出一次越线和一次恢复。
+
+**按什么排序**：按**收到的先后**（采样编号），不按 `observed_at`。`observed_at` 只用来显示和算日报里"那一天"。理由：推送方的时钟不可信，按它排序会让一条写错时间的采样插到任何位置。
+
+**迟到的采样**：`observed_at` 早于这个状态键**上一次越线或恢复的时间**的采样照常存下、能查到，但**不参与判定**。所以一批补传的旧失败不会让已经恢复的状态又越线，也不会让正常的状态凭旧数据越线。测试：键在 10:00 恢复，10:05 收到 `observed_at` 为 09:50 的三条 `fail`（n=3），不越线；正向对照：同样三条 `observed_at` 为 10:04，越线。
 
 **写什么**（一个写批次，原子）：
 
@@ -294,6 +303,11 @@ automation:                      # 只有 kind: automated 能写；最多 8 条
 **恢复后怎么收尾**：恢复**不关任务**，只加一条"已恢复"的观察：分诊要回答"为什么坏、怎么防"，恢复了也值得诊断；收不收由领它的角色交结果、使用者签收决定。没人领的分诊任务照没人来领的规则转给你。
 
 **复发**：恢复后再越线是新的越线事件。分组里那张任务还没结束 → 给它加观察（`kind: 'crossed'`，页面显示"又出现了"）；已经结束 → 开新任务（计入当天上限）。
+
+**抖动的上限**：PRD §9 要求高频结果不进账本。最坏情况：探测每 1 分钟、n=1、对方每分钟在好坏之间翻一次，每次翻转写两条（`observation.*` 加 `task.observed`），一个状态键一天 2880 条；推送类没有间隔下限，对象 `subject` 又可以很多，更没有上界。两个办法一起用：
+1. **恢复也要连续 n 条**（上面的对称规则）：翻一次至少要 n 条采样。
+2. **每条规则每天最多 50 次翻转**（越线加恢复，所有对象合计，固定不可配）：第 51 次该翻转时不写，改写一条 `automation.fired{ trigger: 'data', outcome: 'observation_limit' }`（每条规则每天一条），当天之后这条规则的状态冻结在最后写下的样子，收件箱的 `automation` 条目和日报写明"<规则> 今天来回变化太频繁，已暂停记录，明天恢复"；第二天第一次求值时按当时的数据从冻结的状态继续。
+由此每条规则每天最多约 50×2 + 1 + 开任务的几条（`per_day` ≤ 20，每张约 3 条）≈ 160 条事件；一个角色最多 8 条规则，约 1300 条。正常的一天是 0 条。可以接受：账本单行几百字节，最坏情况一年也在百兆量级，而且最坏情况会进日报，让人去修那条规则。
 
 **并发**：中枢是唯一写者；求值在收数据的请求里同步做，同一状态键的两批采样可能先后到达，所以"读状态—判定—写"放进一个写事务：事务里重读 `monitor_states` 与分组的开着的任务再决定写什么（具体场景：两个推送几乎同时到达，都读到"正常"，各开一张任务）。不另加锁。
 
@@ -321,7 +335,7 @@ automation:                      # 只有 kind: automated 能写；最多 8 条
 |---|---|---|---|
 | P1 | `reads_external: true` 的角色 `can` 里不能有动手类能力 | 角色文件模式（单文件 zod）：网页、命令行、接口写入时拒绝；手改的文件不生效 | 写入 `invalid_role`，说明"能读外部内容的角色不能开'建任务'"；手改后每次调用 403 `role_unavailable` |
 | P2 | 只读任务（`task.created.readonly`）只能由使用者本人或**没有动手类能力**的角色领 | 领取（`task_claim`、试单不涉及） | 403 `readonly_task` |
-| P3 | 能读外部内容的角色只能领只读任务 | 领取 | 403 `external_reader_limit` |
+| P3 | 能读外部内容的角色只能领只读任务（**试单除外**：试单的主任务和诱饵不是只读任务，能读外部内容的角色照常能跑试单——试单只验证接入，不交出实际工作） | 领取；另在建任务、重试、批准建议选执行人、换手转给时提前检查（见下） | 403 `external_reader_limit` |
 | P4 | 带来源标记的任务只能由使用者本人或能读外部内容的角色领；其他角色读它时，外部内容字段被扣下（D12） | 领取、`task_show` | 403 `external_task` |
 | P5 | 外部数据源只有能读外部内容的角色能查、能看到 | `data_query`、`sources-list` | 404 `not_found`（与不存在相同） |
 | P6 | 外部数据源的写入者必须能读外部内容 | 数据源写入、`data_put` | 写入数据源 `invalid_source`；收数据 403 `source_not_writable` |
@@ -330,9 +344,15 @@ automation:                      # 只有 kind: automated 能写；最多 8 条
 
 P2、P3、P4 同时适用时按 P4 → P3 → P2 的顺序取第一个错误码。领取被拒不写账本、不改变任务。看得到但领不了，所以不用"不存在"的结果。
 
+**使用者能手建只读任务**：`readonly` 不只中枢能写——使用者本人建交付任务时可以选"只读"（网页建任务表单的勾选、`raindown task new --readonly`、建任务接口的 `readonly: true`）。否则 P3 让使用者没法给能读外部内容的角色（例如做外部调研的 bot）派任何手建的活。角色建任务时带 `readonly` 返回 403 `user_only`（说明"只读任务只有你本人能建"），不建任务；中枢计算的 `automation`、`provenance` 等仍然任何外部请求都不能带。
+
+**指派时就检查，不等到领取才失败**：P2、P3 对"指给谁"同样适用。四个会定下执行人的地方用同一个检查函数（`checkAssignee(角色文件, 任务的 readonly 与来源标记)`）：建任务（`assignee`）、重试（原指派，读文件期间按上一步的"先记序号再写"做法）、批准建议（所选执行人）、换手转给（`reassign` 目标）。不满足就当场拒绝、不写事件，错误码与领取时相同，说明写怎么改（例："这个角色能读外部内容，只能接只读任务：勾上'只读'再建，或换一个执行人"）。放回待领（`release`）不检查：它不改指派，领取时照常裁决。
+
+**能读外部内容的角色可以登记带密钥引用的叫醒方式**：叫醒的 `authorization: secret://…` 是中枢拿去调用对方地址时放进请求头的，不交给角色；角色会话、任务说明、任何接口返回（含 `role_show` 的角色视图、`hub status` 的非本人视图）里都拿不到密钥值，也拿不到引用路径以外的东西。这是有意的，不算"给角色密钥"。测试：给 `reads_external: true` 的角色登记带密钥引用的地址叫醒（写入成功），叫醒接收端收到的请求头里有密钥值；同一个角色的会话调用全部工具、读任务说明、读角色视图，返回里都找不到这个密钥值（运行时生成的值，按字节搜）。
+
 **为什么按身份而不是按"读过什么"打标记**：只在"领任务后读了外部内容"才打标记，挡不住"先查资料再领任务"和换工具（同一身份换个会话）。身份一旦声明能读外部内容，就从配置上不能动手。
 
-**"密钥"**：Raindown 不给角色任何密钥（叫醒用的 `authorization` 是中枢拿去调用角色的地址，不交给角色）。以后加任何把密钥交给角色的能力，一律归动手类，自然受 P1 约束。
+**"密钥"**：Raindown 不给角色任何密钥。叫醒用的 `authorization` 是中枢拿去调用角色地址的，不交给角色，所以能读外部内容的角色**可以**登记它（见上）。以后加任何把密钥交给角色的能力，一律归动手类，自然受 P1 约束。
 
 **下一个变更怎么用**：加 `kb_propose`（建议类）；知识库"外部调研"一级的读取按 P5 的做法只给能读外部内容的角色；不改 P1–P8 的形状。
 
@@ -375,6 +395,14 @@ provenance?: {                      // 没有这个字段 = 不带外部内容
 - **包裹**：每次响应生成一个新的随机标记 `RD-<16 位十六进制>`，每段原文写成 `⟦数据 RD-…⟧原文⟦/数据 RD-…⟧`（外部的写 `⟦外部内容 RD-…⟧`）；原文里如果出现这个标记（只有猜中才可能）就换一个重来。同一次响应里的各段用同一个标记，两次响应的标记不同。
 - 不能读外部内容的角色读带标记的任务（P4 允许它看任务本身）：`data` 字段换成固定的 `{ withheld: true, reason: '这部分来自外部，只有能读外部内容的角色能看' }`。
 
+**来自外部的标识不进可信字段**：采样的 `subject` 和 `fields` 的键由推送方提供，字符集虽然受限（`[A-Za-z0-9._:/-]`、`[a-z0-9_]`），仍能拼成一句英文指令。对**外部数据源**：
+- 规则的目标文字不许写 `{subject}`：写规则时就拒绝（`invalid_role`，说明"外部数据源的对象名来自外部，不能填进任务目标；对象名会出现在任务说明的数据部分"）。选这种而不是"换成固定文字"，是因为写的人当场就知道，不会以为它生效了。
+- 返回给 agent 时，`subject` 与 `fields` 的键和值一样放进 `data`、照样包裹；可信字段里只出现数据源标识和计数。
+- 给人看的地方（网页、命令行、收件箱、日报）照常显示，但旁边标"来自外部"。
+内部数据源的 `subject` 由登记决定可信（与"来源只由登记决定"一致），照常显示和填写。
+
+`subject` 出现的全部地方（第 5 节逐处测试）：① 数据区 `samples.subject`；② `data_query` 的返回与 `raindown data query`；③ 状态键：`monitor_states.subject` 投影、`observation.crossed`/`observation.recovered` 的 `subject`（账本里留着它是去重跨重启所必需的；它是 ≤64 字符的标识，不是原文）；④ 规则目标的 `{subject}` 占位（外部数据源禁用）；⑤ 任务说明的"观察"一节；⑥ `task_show` 的观察列表；⑦ 网页任务页"观察"一节；⑧ 网页数据源页"最近 50 条"与按对象的状态；⑨ 日报（越线与恢复按对象列出）与日报页、`raindown report show`；⑩ 收件箱的日报条目正文；⑪ `raindown source show` 的按对象状态。`fields` 的键出现在 ②⑤⑥⑧。分组键不含 `subject`。
+
 这些做成 `core/src/provenance/fence.ts` 的纯函数，`brief.ts`、数据查询、建议的输出都调它；下一个变更的知识读取也调它。
 
 不加会坏什么：没有标记，外部内容在结果和建议里一层层传下去后就和内部内容分不开；不分字段、不包裹，agent 分不清哪段是数据哪段是指令。
@@ -404,10 +432,10 @@ suggestion.superseded = { id, by: SuggestionId }                                
 
 **提**：角色工具 `task_propose`（开了 `task_propose` 能力才列出），接口 `POST /v1/suggestions`。中枢检查：项目在角色范围内；`assignee` 存在且能进这个项目；`deliverable` 存在；`from_task` 角色看得见（看不见按不存在 `not_found`）；`replaces` 是自己的、还没处理的。内容里疑似密钥拒绝（与建任务同一套高置信规则）。每个角色每个项目最多 20 条没处理的建议（具体场景：一个出错的 agent 循环提建议，把"需要我的"塞满），超出 409 `too_many_suggestions`。
 
-**批**：只有使用者本人（网页会话或未降级的本人令牌）；降级身份、角色（含代交凭据）一律 403 `user_only`。请求 `{ fingerprint, assignee?, deliverable? }`：
+**批**：只有使用者本人（网页会话或未降级的本人令牌）；降级身份、角色（含代交凭据）一律 403 `user_only`。请求 `{ fingerprint, assignee?, deliverable?, readonly? }`：
 - **指纹**：`sha256(规范 JSON{ 建议编号, digest, 交付约定名与当前版本, 执行人标识与它此刻角色文件里的 kind、workspaces、can、reads_external })`。网页详情页和 `raindown suggestion show` 显示时算出并带上；批的时候中枢按当前文件重算，**不同就 409 `suggestion_changed`**，页面重渲染并写"这条建议涉及的内容变了（交付约定换了版本 / 执行人的范围变了），请重新看一遍再批"。使用者在批准表单上改了执行人或约定，就按改后的值算指纹（页面在改选后重新取指纹），所以批的永远是页面上那一版。
 - 已批、已驳、已被取代：409 `suggestion_closed`。
-- 批准在一个写批次里写 `suggestion.approved` 和一张普通交付任务的 `task.created`（写入者 user；目标 = 建议的目标；上下文加 `suggestion:<编号>` 与 `from_task`；按上一步 D8 的本人规则记叫醒计划）。
+- 批准在一个写批次里写 `suggestion.approved` 和一张普通交付任务的 `task.created`（写入者 user；目标 = 建议的目标；上下文加 `suggestion:<编号>` 与 `from_task`；按上一步 D8 的本人规则记叫醒计划；批准表单可勾"只读"；执行人过 D11 的指派检查）。
 - **驳回**：`{ reason? }`，写 `suggestion.rejected`。
 
 **收件箱**：`suggestion.created` → 来源 `suggestion` 的 Decide 条目 `sug.<编号>`（标题"建议：<目标前 60 字>"，正文写谁提的、理由、涉及什么，带外部来源的写"这条建议来自带外部内容的任务"）；批准、驳回、被取代时关闭（原因 `approved`、`rejected`、`superseded`，加进关闭原因枚举）。
@@ -427,12 +455,12 @@ suggestion.superseded = { id, by: SuggestionId }                                
 
 ### D14 分诊任务、定时任务的合同形状
 
-自动化开的任务都是普通交付任务，`task.created` 多几项中枢计算的字段（调用方不能提供）：
+自动化开的任务都是普通交付任务，`task.created` 多几项字段（除 `readonly` 外调用方都不能提供）：
 
 ```ts
 'task.created': {
   ...现有字段,
-  readonly?: true,                                     // 只读（D11 P2）；只有写入者 hub 能带
+  readonly?: true,                                     // 只读（D11 P2）；写入者 hub（自动化），或写入者 user（本人手建时勾选，D11）
   automation?: { role, rule, open: 'triage'|'review'|'task', group: string(≤200) },  // 只有写入者 hub 能带
   review_of?: { task: TaskId, submission_id },         // 只在 open=review 时
   provenance?: Provenance,                             // D12
@@ -444,15 +472,19 @@ suggestion.superseded = { id, by: SuggestionId }                                
 - **叫醒**：扩展上一步 D8 的规则——写入者 `hub` 且带 `automation` 的入队事件也记 `wake_plan`（主人登记了 `wake` 时）。每日上限同时是叫醒上限。
 - **任务说明**（8 KB 内）多一节"观察"：最近 10 条 `observation.*`/`task.observed`（时间、哪个数据源和对象、越线/恢复/又出现、越线时用到的采样编号），以及这些采样里**仍在保留期内**的数值与原文（原文进 `data`，D12）；采样已清掉的写"原始数据已按保留期清除"。另有写死的一句"这张任务只读：请诊断并交结果单；要改代码、配置、规范或技能，请用 task_propose 提建议（如果你有这个能力）"。
 - **约定**：`raindown init`（含演示初始化）多写两份约定：`triage.yaml`（字段：发生了什么、影响、可能的原因、建议的修法；人工确认）与 `review.yaml`（字段：结论 选项"没发现问题/有问题"、意见；人工确认）。已有数据目录没有这两份时，规则写入报 `unknown_deliverable`，文档写"用 `raindown init` 补齐或自己写一份"。
-- 分诊、审查、定时任务的结果单照常等使用者签收（本变更不加自动签收，交付约定的规格原样成立）。
+- 分诊任务和定时任务的结果单照常等使用者签收；**审查任务例外**：交了合格的结果单就由中枢结束，不要你签收（D15）。
 
 ### D15 交付后自动审查
 
 - **触发**：订阅 `task.submitted`（与收件箱、叫醒同样在提交之后，延后执行，不在通知栈里写账本）。逐条规则 `when: delivered`：原任务是交付任务、不是试单、**不是自动化开的**（一跳）；项目在规则主人范围内；固定的约定名在 `deliverable_is.names` 里；交结果单的不是规则主人（不响应自己的产物）；不是使用者本人交的（本人交本人确认不需要 agent 审查）。
 - **谁审**：规则主人（P8：没有动手类能力；原任务带来源标记时必须能读外部内容，否则 `misconfigured`）。
 - **重交**：分组键含原任务，同一张原任务已有没结束的审查任务时，新的结果单只给它加观察 `task.observed{ kind: 'resubmitted', ref_seq }`，审查任务说明里"审查对象"换成最新一份；审查任务结束后再交，开新的（计入上限）。
-- **审查意见不是验收**：审查任务的结果单只改变审查任务自己的状态；原任务的状态、领取、结果单、签收都不因它改变；任何地方都不把它当作签收或合并的批准——中枢没有任何"读审查结论再做动作"的代码路径，测试从账本层面断言：审查任务被签收前后，原任务事件序列不变，没有 `task.accepted`、`merge_request.approved`。
-- **原任务的签收不等审查**：使用者随时可以签收或退回原任务；原任务页显示审查的状态和意见（"审查意见：由 <角色> 给出，不是签收"）；审查还没交时签收区写"审查还没交，你可以现在签收"。原任务结束后审查任务照常可做（意见仍有参考价值），不自动取消。
+- **审查任务交了合格的结果单就由中枢结束**（只限 `automation.open = review` 的任务；分诊、定时任务照旧等你签收）。理由：每次交付都多签一次，违反 PRD §3"平时的打扰"；审查意见本来就是给你在原任务上签收或退回时参考的，你只对原任务做决定。
+  - **怎么记**：照试单自动结束的记法。结果单通过必填字段检查后，在同一个写批次里依次写 `task.submitted`、`task.checked`、`task.auto_closed{ submission_id, reason: 'review_submitted' }`；`task.auto_closed` 写入者只能是 `hub`，账本只按此前的事实核对：任务带 `automation.open = review`、状态 `verifying`、`submission_id` 就是刚入账的那份、本批里检查已写；转换 `verifying → done`。不记签收人、不标本人确认、没有 `task.accepted`。所以看板"等你"和收件箱都不会因为审查交了结果而多出东西（任务从来不停在 `verifying`）。
+  - **合格**：通过约定里的必填字段检查（交结果时当场判，不合格当场拒收，与所有任务一样）。审查用的约定**不能**选中枢取证检查器（D22），写规则时就拒绝（`invalid_role`），因为取证是异步的，自动结束等不了它。
+  - **其他情况照现有规则走，结局都落到你这里**：审查任务**提问或报卡住** → `blocked`，按现有规则生成收件箱条目，你回答；**报失败** → `failed`，你可以重试或取消（重试的执行人检查见 D11）；**领取到期** → 卡住、"等你安排"；**没人来领** → 按叫醒计划到时转给你。你也可以随时取消它或换手。原任务结束后，审查任务没结束的照常可做，不自动取消。
+- **审查意见不是验收**：审查任务的结束只改变审查任务自己的状态；原任务的状态、领取、结果单、签收都不因它改变；任何地方都不把它当作签收或合并的批准——中枢没有任何"读审查结论再做动作"的代码路径。测试从账本层面断言：**审查任务自动结束前后，原任务的事件序列不变**（逐条比较类型与序号），没有新的 `task.accepted`、`task.returned`、`merge_request.approved`。
+- **原任务的签收不等审查**：使用者随时可以签收或退回原任务；原任务页显示审查的状态和意见（"审查意见：由 <角色> 给出，不是签收"；审查已自动结束的写"审查已完成"）；审查还没交时签收区写"审查还没交，你可以现在签收"。原任务结束后审查任务照常可做（意见仍有参考价值），不自动取消。
 - **一跳**：审查任务是自动化开的，它的结果单不触发任何规则——即使有规则的 `names` 包含 `review`。
 
 ### D16 日报
@@ -465,7 +497,7 @@ suggestion.superseded = { id, by: SuggestionId }                                
   - 在等人的：现在等你验收、等你回答、待批的建议、没人来领的数量；
   - 其他：原每日摘要里的各段（策略自动放行、重试、只进摘要的卡住任务、到期的决策、主管代答与花费、巡检日报）。
 - **存哪里**：账本事件 `report.daily{ date, from, to, sources[], automation, tasks, waiting, other: { 条目编号[] }, attention: boolean }`（只有计数、编号和时间，没有数据原文；写入者 hub；同一日期只能一条）。投影 `daily_reports(date, seq)`。数据区的采样过期后，日报仍在。
-- **进不进收件箱**：`attention` 为真才生成 `dig.<日期>`（沿用现有来源 `digest` 与编号），正文是日报的几行文字加日报页链接，并照旧关闭被写进去的 Digest 级条目（原因 `digested`）。`attention` = 有监测中断、有 `limit_reached` 或 `misconfigured`、昨天有失败的任务、或有只进摘要的条目（Digest 级的开着的条目）。越线和恢复本身不算（它们已经开了任务）；"等你"的事本身不算（它们已经各有条目）。
+- **进不进收件箱**：`attention` 为真才生成 `dig.<日期>`（沿用现有来源 `digest` 与编号），正文是日报的几行文字加日报页链接，并照旧关闭被写进去的 Digest 级条目（原因 `digested`）。`attention` = 有监测中断、有 `limit_reached`、`misconfigured` 或 `observation_limit`、昨天有失败的任务、或有只进摘要的条目（Digest 级的开着的条目）。越线和恢复本身不算（它们已经开了任务）；"等你"的事本身不算（它们已经各有条目）。
 - **全部正常的一天**：日报页写"昨天一切正常：监测了 N 个数据源共 M 次，都正常；自动化没有开任务；没有在等你的事。"；收件箱零条目。
 - **看哪里**：网页 `/ui/reports/<日期>`（从项目列表页顶部"日报"和项目页进入；日报按项目分节，项目页只显示本项目那一节）；`raindown report show [--date YYYY-MM-DD]`；`--today` 现算到此刻为止（不存，用于演示）。
 
@@ -473,7 +505,7 @@ suggestion.superseded = { id, by: SuggestionId }                                
 
 ### D17 接口、操作、事件、投影、错误码、守卫表
 
-**接口**（`ENDPOINTS` 61 → 77；按范围放行 10 → 15）。下表就是"身份 × 接口"守卫表要加的行（列顺序：本人、降级、绑定、节点、唤醒、派工、角色、接入密钥、无令牌；"范围"格的具体可见范围用例另写）：
+**接口**（`ENDPOINTS` 61 → 78，新增 17 项；按范围放行 10 → 15）。下表就是"身份 × 接口"守卫表要加的行（列顺序：本人、降级、绑定、节点、唤醒、派工、角色、接入密钥、无令牌；"范围"格的具体可见范围用例另写）：
 
 | 名字 | 方法与路径 | 角色 | 本人 | 降级 | 绑定 | 节点 | 唤醒 | 派工 | 角色凭据 | 接入密钥 | 无令牌 | 节 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -493,10 +525,11 @@ suggestion.superseded = { id, by: SuggestionId }                                
 | `suggestions-approve` | POST /v1/suggestions/:id/approve | deny | 200 | 403 user_only | 403 user_only | 403 scope_denied | 403 user_only | 403 forbidden | 403 forbidden | 403 forbidden | 401 | 6 |
 | `suggestions-reject` | POST /v1/suggestions/:id/reject | deny | 同上 | | | | | | | | | 6 |
 | `reports-daily` | GET /v1/reports/daily | deny | 200 | 403 user_only | 403 user_only | 403 scope_denied | 403 user_only | 403 forbidden | 403 forbidden | 403 forbidden | 401 | 8 |
+| `task-evidence-recheck` | POST /v1/tasks/:id/evidence | deny | 200 | 403 user_only | 403 user_only | 403 scope_denied | 403 user_only | 403 forbidden | 403 forbidden | 403 forbidden | 401 | 3 |
 
 "同上"的格逐格写进 `guard-table.ts` 时以现有同类接口（如 `role-wake-test`）的实际结果为准；与上表不同时以现有默认拒绝规则为准并改表，不为它改规则（上一步同样的做法）。**另外每一行原有接口加"接入密钥"一格**，期望 403 `forbidden`，`POST /v1/mcp` 与 `GET /v1/mcp` 两行也是 403 `forbidden`。角色管理接口（`roles-add`、`roles-edit`）的请求体加 `reads_external`、新能力与 `automation`，接口不变。
 
-**操作**（`core/src/ops/`，命令行、MCP、接口由它生成）：`data_put`、`data_query`（角色工具，按能力）；`task_propose`（角色工具，按能力；新语义）；`source_list`、`source_show`、`source_add`、`source_edit`、`source_remove`、`source_key_issue`、`source_key_revoke`、`source_probe`；`suggestion_list`、`suggestion_show`、`suggestion_approve`、`suggestion_reject`；`report_show`；`role_add`/`role_edit` 加字段；旧 `task_propose` 改名 `supervisor_task_propose`。本人专用的都加 `userOnly: true` 并进 `cli/test/user-only-guard.test.ts`。
+**操作**（`core/src/ops/`，命令行、MCP、接口由它生成）：`data_put`、`data_query`（角色工具，按能力）；`task_propose`（角色工具，按能力；新语义）；`source_list`、`source_show`、`source_add`、`source_edit`、`source_remove`、`source_key_issue`、`source_key_revoke`、`source_probe`；`suggestion_list`、`suggestion_show`、`suggestion_approve`、`suggestion_reject`；`report_show`；`task_evidence_recheck`（D22）；`task_create` 加 `readonly`（D11）；`task_accept` 加 `evidence_ack`（D22）；`role_add`/`role_edit` 加字段；旧 `task_propose` 改名 `supervisor_task_propose`。本人专用的都加 `userOnly: true` 并进 `cli/test/user-only-guard.test.ts`。
 
 **事件**（全部写进 `eventPayloads` 与作用域表；写入者限定）：
 
@@ -505,26 +538,28 @@ suggestion.superseded = { id, by: SuggestionId }                                
 | `observation.crossed` | none（带 workspace） | role, rule, source, subject?, check, samples(≤10 个编号), outcome, task? | hub | 同一状态键当前为正常；`opened`/`attached` 时 `task` 存在、带 `automation` 且分组匹配；`opened` 时这张任务的 `task.created` 就在本批之前 |
 | `observation.recovered` | none | role, rule, source, subject?, crossed_seq, task? | hub | 同一状态键当前为越线且 `crossed_seq` 是那次越线 |
 | `task.observed` | task | kind: crossed\|recovered\|resubmitted, ref_seq | hub | 任务带 `automation`；`ref_seq` 指向对应事件 |
-| `automation.fired` | none | role, rule, trigger: schedule\|delivered, planned_at? \| submission?, outcome, task? | hub | `opened` 时任务存在且分组匹配 |
+| `automation.fired` | none | role, rule, trigger: schedule\|delivered\|data, planned_at? \| submission?, outcome, task? | hub | `opened` 时任务存在且分组匹配；`trigger: data` 只能是 `outcome: observation_limit`，同一规则同一天只有一条 |
 | `suggestion.created` | none | D13 | role | 编号不重复；`replaces` 指向同一角色未处理的建议 |
 | `suggestion.approved` | none | D13 | user | 建议未处理；`task` 的 `task.created` 带 `suggestion.id` |
 | `suggestion.rejected` | none | D13 | user | 未处理 |
 | `suggestion.superseded` | none | D13 | role（与提的同一角色） | 未处理 |
 | `report.daily` | none | D16 | hub | 同一日期没有过 |
+| `task.auto_closed` | task | submission_id, reason: review_submitted | hub | 任务带 `automation.open = review`；状态 `verifying`；`submission_id` 是本任务最新的结果单且同一批里已有它的检查（D15） |
+| `task.evidence_checked` | task | submission_id, source, attempt(1–20), outcome: pass\|fail\|unknown, code, http_status?, duration_ms, by: auto\|recheck | hub | 结果单属于本任务；它的约定副本里有中枢取证检查器且数据源标识相同；`attempt` 连续（D22） |
 
-`task.created` 的新字段与写入者约束见 D14；`task.submitted` 多可选 `provenance`（hub 计算）。上一步的 `wake_plan` 校验放宽一处：写入者是 `hub` 且事件带 `automation` 时也可以带。角色看到的历史白名单（`role-events.ts`）加 `task.observed`（只留 kind 与时间），`task.created` 的角色视图加 `readonly`（不加 `automation`、`provenance`、`suggestion`）。
+共 11 种新事件。`task.created` 的新字段与写入者约束见 D14（`readonly` 写入者 hub 或 user，其余新字段只有 hub，`suggestion` 只有 user）；`task.submitted` 多可选 `provenance`（hub 计算）；`task.accepted` 多可选 `evidence_ack{ outcome: fail|pending|unknown, attempt? }`（D22，账本核对它等于签收前那份结果单最新的取证状态）；`task.auto_closed` 加进交付任务的状态转换（`verifying → done`）。上一步的 `wake_plan` 校验放宽一处：写入者是 `hub` 且事件带 `automation` 时也可以带。角色看到的历史白名单（`role-events.ts`）加 `task.observed`（只留 kind 与时间），`task.created` 的角色视图加 `readonly`（不加 `automation`、`provenance`、`suggestion`）。
 
-**投影**：`monitor_states`、`suggestions(id, workspace, by, state, created_seq, closed_seq)`、`daily_reports(date, seq)`；`tasks` 补三列 `readonly`、`automation_group`、`external`（可为空，走现有补列清单）。均可重建。
+**投影**：`monitor_states`、`suggestions(id, workspace, by, state, created_seq, closed_seq)`、`daily_reports(date, seq)`；`tasks` 补四列 `readonly`、`automation_group`、`external`、`evidence`（最新结果单的取证状态：空、pending、pass、fail、unknown；可为空，走现有补列清单）。均可重建。
 
-**错误码**：新增 `source_not_writable`(403)、`readonly_task`(403)、`external_reader_limit`(403)、`external_task`(403)、`invalid_source`(422，同 `invalid_role` 的用法)、`source_in_use`(409)、`probe_not_configured`(409)、`suggestion_changed`(409)、`suggestion_closed`(409)、`too_many_suggestions`(409)。认证层没有新码（接入密钥被拒用现有 `forbidden`），所以网络入口的固定文字表（`hub/src/mcp-entry/text.ts`）不用补；若实现时认证层加了码，按上一步第 2 节交接补一句。
+**错误码**：新增 11 个：`source_not_writable`(403)、`readonly_task`(403)、`external_reader_limit`(403)、`external_task`(403)、`invalid_source`(422，同 `invalid_role` 的用法)、`source_in_use`(409)、`probe_not_configured`(409)、`suggestion_changed`(409)、`suggestion_closed`(409)、`too_many_suggestions`(409)、`evidence_not_passed`(409，D22)。角色建任务带 `readonly` 用现有 `user_only`；取证检查器的约定不合法用现有 `invalid_deliverable`。认证层没有新码（接入密钥被拒用现有 `forbidden`），所以网络入口的固定文字表（`hub/src/mcp-entry/text.ts`）不用补；若实现时认证层加了码，按上一步第 2 节交接补一句。
 
 **收件箱**：来源加 `suggestion`、`automation`；关闭原因加 `approved`、`rejected`、`superseded`（已有则复用）、`day_over`。
 
-**策略**：命令 `raindown source *`（除 `list`、`show`）→ `source.manage`；`raindown suggestion approve|reject` → `suggestion.decide`；`raindown data put` → `data.put`；三个都按"不可自动放行的动作"处理（只有显式规则能放行）。工具名映射同步。
+**策略**：命令 `raindown source *`（除 `list`、`show`）与 `raindown task evidence` → `source.manage`；`raindown task accept --accept-unverified` 仍是现有的签收动作；`raindown suggestion approve|reject` → `suggestion.decide`；`raindown data put` → `data.put`；三个都按"不可自动放行的动作"处理（只有显式规则能放行）。工具名映射同步。
 
 ### D18 网页与命令行放在哪
 
-顶层导航（`hub/src/ui/page.tsx` 的 `SiteNav`）：现有"看板、需要我的、角色、新建任务"之外加 PRD 的"项目"。不加数据源、日报、建议的顶层入口。
+顶层导航（`hub/src/ui/page.tsx` 的 `SiteNav`）改为四项：**项目、看板、需要我的、角色**。"新建任务"从导航移走，改成看板页头和项目页上的"新建任务"按钮（项目页的按钮预选这个项目），`/ui/tasks/new` 地址不变。不加数据源、日报、建议的顶层入口。与 PRD §12 的四项（项目、看板、角色、知识）比："知识"由下一个变更加入；"需要我的"是现有入口（收件箱），PRD 把它并进看板的"等你"，这个变更先保留，下一个变更加"知识"时再定去留，所以届时导航仍是四项。断言旧导航的测试（`hub/test/ui-board.test.ts`"三个页面都有看板、需要我的、新建任务"一组，以及第 9A 节按"新建任务"搜到的其他导航断言）在 9A 改写。
 
 | 东西 | 位置 | 内容 |
 |---|---|---|
@@ -534,13 +569,14 @@ suggestion.superseded = { id, by: SuggestionId }                                
 | 日报页 | `/ui/reports/<日期>`（面包屑：项目 › 日报） | D16；前一天、后一天 |
 | 建议页 | `/ui/suggestions/<编号>`（面包屑：项目 › 建议） | 内容、理由、涉及什么、从哪张任务来、外部来源提示；批准（可改执行人和约定，改了即重算指纹）、驳回 |
 | 角色页 | 现有 `/ui/roles/<标识>` | 能力多三项；"能读外部内容"开关（打开时"建任务"变灰并写明原因）；"自动化"区：每条规则三句话（什么时候 / 满足什么 / 做什么）各一个选择加参数、每天最多几张、限额说明（"同类同时只开一张、只触发一跳、不响应自己的产物，这三条固定"）；规则状态（今天开了几张、配置有问题的写明哪一项） |
-| 任务页 | 现有 `/ui/tasks/<id>` | 只读任务标"只读"；自动化开的写"由 <角色> 的规则 <规则> 自动开出"；"观察"一节；带外部内容的标"含外部内容"并折叠原文；被审的任务有"审查"一节；由建议批出的任务链接回建议 |
-| 看板 | 现有 | 卡片对只读、含外部内容各加一个小标；"等你"组不变（建议在"需要我的"） |
+| 任务页 | 现有 `/ui/tasks/<id>` | 中枢取证结果（D22：通过 / 没通过 / 没测成，"再查一次"，没通过或没查完时签收要另外勾选确认）；只读任务标"只读"；自动化开的写"由 <角色> 的规则 <规则> 自动开出"；"观察"一节；带外部内容的标"含外部内容"并折叠原文；被审的任务有"审查"一节；由建议批出的任务链接回建议 |
+| 看板 | 现有 | 卡片对只读、含外部内容、取证没通过各加一个小标；**待批的建议进"等你"组**（PRD §12：等你含要批准的），以建议卡片出现（目标、项目、谁提的），链接到建议页，三种排列（清单、四列、按项目）都有，按项目筛选同样生效；页头加"新建任务"按钮 |
 | 需要我的 | 现有 `/ui` | 建议条目、自动化额度条目、有事的日报条目，链接到上面各页 |
+| 新建任务页 | 现有 `/ui/tasks/new` | 加"只读"勾选（说明"领这张任务的只能读和记录，能读外部内容的角色只能接只读任务"）；"指给谁"选了能读外部内容的角色而没勾只读时，提交被拒并写明怎么改 |
 
 界面文字写给不懂技术的人：用"数据源""接入密钥""再探一次""监测中断""越线""恢复""分诊""审查""建议""能读外部内容"，不出现 `origin`、`subject`、`provenance`、`readonly` 等英文；错误按错误码换成"发生了什么、接下来做什么"。所有写表单沿用现有安全做法（`sameOrigin`、会话 Cookie）。可见文字守卫 `hub/test/web-wording.ts` 加本变更的禁用词。
 
-命令行：`raindown source list|show|add|edit|remove|probe`、`raindown source key issue|revoke`、`raindown data put|query`、`raindown suggestion list|show|approve|reject`、`raindown report show`、`raindown role edit --automation-file|--automation-clear|--reads-external|--no-reads-external`。`COMMAND_GROUP_HELP` 加 `source`、`data`、`suggestion`、`report` 四组说明。
+命令行：`raindown task new --readonly`、`raindown task accept --accept-unverified`、`raindown task evidence <编号>`（再查一次）、`raindown source list|show|add|edit|remove|probe`、`raindown source key issue|revoke`、`raindown data put|query`、`raindown suggestion list|show|approve|reject`、`raindown report show`、`raindown role edit --automation-file|--automation-clear|--reads-external|--no-reads-external`。`COMMAND_GROUP_HELP` 加 `source`、`data`、`suggestion`、`report` 四组说明。
 
 ### D19 演示环境
 
@@ -548,11 +584,12 @@ suggestion.superseded = { id, by: SuggestionId }                                
 - 新脚本 `scripts/demo-target.ts`：`bun run demo target [--demo-home <路径>]` 在演示端口加一的本机端口提供 `/healthz`，按演示目录里一个状态文件回 200 或 503；`bun run demo target ok|fail` 改状态文件。只在演示目录读写（沿用拒绝默认数据目录的检查）。
 - `scripts/demo-bot.ts` 能处理只读任务：按约定字段填固定的演示文字交结果单；`triage-bot` 扮演时顺带用 `task_propose` 提一条建议（演示"批的是当时那一件"）。
 - `bun run demo env` 多输出靶子地址和 `demo-feed` 的推送命令示例（不含密钥明文）。
-- 能当场演示的：伪装来源被拒、故障三次开一张分诊、第 4 到 N 次不再开、恢复加观察、停掉靶子之外停掉中枢再起来显示监测中断、批准建议（以及先改执行人范围再批被要求重看）、交付后自动审查与审查不改变原任务、能读外部内容的角色加"建任务"被拒、`report show --today`。**只能靠端到端测试的**：跑满一天 288 次（真实时钟要一天）、数据到期清除（最短保留期 2 天；演示里用 `raindown data query` 展示过期时间，并指向端到端测试的证据）。
+- 演示约定 `demo-fix.yaml`（必填字段加中枢取证 `demo-site`），演示 bot 交结果单时照填"已恢复"。
+- 能当场演示的：中枢取证没通过时签收要另外确认（靶子仍回 503、bot 说已恢复）、本人手建只读任务指给 `feed-reader`（不勾只读被拒）、审查任务交了就自动结束、伪装来源被拒、故障三次开一张分诊、第 4 到 N 次不再开、恢复加观察、停掉靶子之外停掉中枢再起来显示监测中断、批准建议（以及先改执行人范围再批被要求重看）、交付后自动审查与审查不改变原任务、能读外部内容的角色加"建任务"被拒、`report show --today`。**只能靠端到端测试的**：跑满一天 288 次（真实时钟要一天）、数据到期清除（最短保留期 2 天；演示里用 `raindown data query` 展示过期时间，并指向端到端测试的证据）。
 
 ### D20 轻量预算对账与"不加会坏什么"
 
-PRD §3 逐行：**装起来**——不加进程、端口、数据库文件、队列、外部服务；数据区是同一个 SQLite 文件里的一张表。**接一个新工具**——不变（仍是签发、配置、试单）。**agent 要学的**——仍是六个工具，另开的四个工具按能力列出；任务说明仍不超过 8 KB（观察与数据原文计入预算）。**平时的打扰**——288 次全部正常：0 新任务（判定不越线）、0 次模型调用（没有任务、没有叫醒、没有派工、没有主管唤醒）、0 条提醒（日报 `attention` 为假不生成条目）；同一故障 100 次 1 张任务（D10）。**对模型的依赖**——零：判定、日报、去重全是程序。
+PRD §3 逐行：**装起来**——不加进程、端口、数据库文件、队列、外部服务；数据区是同一个 SQLite 文件里的一张表。**接一个新工具**——不变（仍是签发、配置、试单）。**agent 要学的**——仍是六个工具，另开的四个工具按能力列出；任务说明仍不超过 8 KB（观察与数据原文计入预算）。**平时的打扰**——288 次全部正常：0 新任务（判定不越线）、0 次模型调用（没有任务、没有叫醒、没有派工、没有主管唤醒）、0 条提醒（日报 `attention` 为假不生成条目）；同一故障 100 次 1 张任务（D10）；交付后的审查不要你多签一次（D15）。**对模型的依赖**——零：判定、日报、去重全是程序。
 
 | 新增 | 不加会坏什么 |
 |---|---|
@@ -580,6 +617,10 @@ PRD §3 逐行：**装起来**——不加进程、端口、数据库文件、�
 | `triage.yaml`、`review.yaml` 两份约定 | 自动化任务没有合适的结果单格式 |
 | 项目页、数据源页、日报页、建议页 | 这些东西在网页上无处可看 |
 | 演示靶子脚本 | 当场演示不了故障 |
+| 中枢取证检查器、`task.evidence_checked`、再查一次接口、签收的确认 | 交付方说"已恢复"只能照信（PRD §2 原则 5） |
+| 审查任务自动结束 `task.auto_closed` | 每次交付多一次签收（PRD §3） |
+| 本人手建只读任务、指派时检查 | 能读外部内容的角色接不到任何手建的活；指错了要到领取才发现 |
+| 每条规则每天 50 次翻转的上限 | 抖动的数据源把账本写满（PRD §9） |
 
 ### D21 合并顺序与文件归属
 
@@ -588,15 +629,48 @@ PRD §3 逐行：**装起来**——不加进程、端口、数据库文件、�
 **中间版本**（每节合并时有断言证明）：
 - 1A 之后：角色文件和数据源文件的模式认识新字段，手改的文件能被读取和诊断；没有接口、没有定时、规则不会触发。
 - 1B 之后：账本认识新事件，只有测试夹具能写；数据区表存在但没有写入路径。
-- 2、3 之后：数据能进来、能被探测；**规则求值没有接线**，`hub/test/automation-not-enabled.test.ts`（1B 建立）断言：生产路径写入能越线的采样后，账本没有 `observation.*`、没有新任务。
+- 2、3 之后：数据能进来、能被探测，交付的中枢取证可用（D22 在第 3 节）；**规则求值没有接线**，`hub/test/automation-not-enabled.test.ts`（1B 建立）断言：生产路径写入能越线的采样后，账本没有 `observation.*`、没有新任务。
 - 4 合并时反转这个文件（数据规则），7 合并时追加审查的反转，按路径分开写。
 - 8 合并前，收件箱的每日摘要还是旧行为（端到端"288 次零提醒"在 11 节才跑）。
 
 文件归属（"收口"指这一节合并后，后面的节只能按"接缝"说的方式再改）在 tasks.md 的表里，各节不自行判断。与下一个变更的接缝：`core/src/principals/types.ts` 的能力表、`core/src/provenance/`、`core/src/suggestions/` 在 1A 合并后，下一个变更只在联合类型和表里**加成员**，不改已有成员。
 
+### D22 中枢取证检查器：交付方说"已恢复"，中枢自己去查
+
+PRD §2 原则 5（证据由中枢自己去取，不采信交付方说的"已通过"）和 §9（固定地址读取器"也用来独立取证"）。只做最小的一种。
+
+**怎么配**：交付约定的检查里可以加一项 `{ checker: hub_probe, source: <数据源标识> }`（每份约定最多一项）。约定里**不能写地址**，只有数据源标识。建任务时（约定副本固定进任务的那一刻）检查这个数据源：存在、与任务同一项目、内部、带探测；不满足返回现有的 `invalid_deliverable`，说明哪一项。数据源之后被改或删，取证时现读：读不到、不再带探测、变成外部 → 结果"没测成"，结果码 `source_unavailable`。
+
+**什么时候查**：结果单入账（`task.submitted` 与 `task.checked` 在同一个写批次，检查结果里这一项记为"等中枢取证"）后，**事务提交、回执返回之后**，由提交之后的延后订阅（与审查触发、收件箱同一种）调读取器对数据源登记的地址探一次。网络请求不在写事务里；交结果的一方立即拿到回执，不等探测。探完开一个新的写事务写 `task.evidence_checked`（D17），只核对结果单还属于这张任务，不要求它还是最新的（证据绑定那一份结果单）。
+
+**探测本身**：与 D6 完全同一个读取器和约束（直连、不跟随跳转、64 KiB、10 秒、不重试、不存内容）。结果码、状态码、用时、时间记进事件，**不含响应内容**。这次探测**不是普通采样**：不写数据区、不进 288 次的计数、不改变监测状态、不触发任何规则。理由：证据要跟着任务一直留着（数据区会过期）；它若算采样，一次交付就可能触发分诊（违反一跳），也会让"正常的一天"的探测次数不可预测。
+
+**三种结果分开显示**：
+
+| 结果 | 条件 | 页面 |
+|---|---|---|
+| 通过 | 读取器结果 `ok` | "中枢自己查过：通过（<时间>，状态码 200）" |
+| 没通过 | 读取器结果是 fail 类（D6） | 醒目写"中枢自己查的结果没通过：<结果码与状态码>，结果单里说的不一定准" |
+| 没测成 | 读取器结果是 unknown 类（本机原因、监测中断），或 `source_unavailable` | "中枢这次没查成（<原因>），不算没通过；可以再查一次" |
+| 还没查完 | 结果单入账后还没有 `task.evidence_checked` | "中枢正在查" |
+
+**再查一次**：本人专用 `POST /v1/tasks/:id/evidence`（网页任务页按钮、`raindown task evidence <编号>`），对任务最新那份结果单再探一次，写一条新的 `task.evidence_checked`（`attempt` 加一，`by: recheck`），每份结果单最多 20 次。任何结果都可以再查（没通过的也可以：对方可能刚修好）。角色不能触发。任务不在 `verifying` 时 409 `not_verifying`。
+
+**签收不锁死使用者**：使用者是最后裁决的人。最新结果单的取证状态不是"通过"（没通过、没测成、还没查完）时，签收请求必须带 `evidence_ack: true`（网页是签收区多出的一个勾选"中枢自己查的结果是<状态>，我仍然签收"；命令行 `raindown task accept … --accept-unverified`）；不带就 409 `evidence_not_passed`，说明写当前状态和怎么做。带了就签收，`task.accepted.evidence_ack` 记下当时的状态与第几次取证，任务页的签收记录显示"签收时中枢取证：没通过（已确认）"。退回不需要确认。约定里没有这个检查器的任务，签收与现在完全一样；这时带 `evidence_ack` 返回 400 `invalid_arguments`（网页只在需要时才显示这个勾选）。
+
+**停机发生在结果单入账之后、探测之前**：启动时（监听之后、与审查的停机补开同一处）找出所有 `verifying`、最新结果单的约定有中枢取证、而这份结果单还没有任何 `task.evidence_checked` 的任务，各探一次（`by: auto`）。停机时在途的探测被取消、不写（D6），所以由同一个补查覆盖。补查时任务已不在 `verifying`（被签收或退回）的不查。
+
+**必须有的反例**（第 11 节）：靶子返回 503，角色交的结果单里写"已恢复"，中枢记"没通过"；不带确认的签收返回 409 `evidence_not_passed`、账本不变；带确认的签收成功且签收事件里记着 `evidence_ack.outcome: fail`；靶子恢复 200 后"再查一次"记"通过"，此后普通签收成功。
+
+**放在哪一节**：并进第 3 节（读取器那一节），不新开。检查器登记与约定模式在 1A（`deliverables/checkers.ts` 加一项、事件载荷），事件与投影列在 1B，签收的确认与再查一次的接口、命令在第 3 节，网页在 9B。依赖顺序不变（第 3 节本来就在 1B 之后；审查规则"不能选中枢取证"的检查在第 4 节写规则时做）。
+
+不加会坏什么：交付方说"已恢复"就只能信；PRD 的"证据由中枢自己去取"没有落地的地方。
+
 ## Risks / Trade-offs
 
-- [每次审查多一次签收] → 审查任务的结果单照常要你签收，交付量大时会多出"等你"的事。原任务页上直接显示审查意见和它的签收按钮，减少来回；用一段时间后再看要不要合并成一次（回执里请使用者决定）。
+- [审查任务自动结束] → 审查交得再草率，中枢也只核必填字段就结束它；审查意见的质量由你在原任务上判断（它本来就只是参考）。好处是每次交付不多一次签收。
+- [取证没通过也能签收] → 你勾选确认后照样能签收，中枢不替你做最后决定；签收记录里留着当时的取证状态，事后查得到。
+- [每条规则每天最多 50 次翻转] → 抖得非常厉害的那天后半天看不到这条规则的状态变化；日报和收件箱会写明，第二天恢复。
 - [恢复不关分诊任务] → 短暂抖动也会留一张分诊任务。好处是一次故障只有一张、诊断不丢；坏处是多一件事。由每日上限兜住数量。
 - [本机断网的判断只认三个错误码] → 别的断网表现会被当成对方出错；第 3 节实测后定。
 - [没收到推送一律算中断] → 想要"心跳没了就告警"的做不了（不做），文档写明。
@@ -611,6 +685,8 @@ PRD §3 逐行：**装起来**——不加进程、端口、数据库文件、�
 不需要迁移。旧账本照常重放（新字段都可选、新事件旧账本里没有）；新增的投影列走补列清单；旧数据目录没有 `config/sources/` 时等于没有数据源；没有 `triage.yaml`、`review.yaml` 时写规则会报出来，`raindown init` 可补。旧主管会话里调用 `task_propose` 的提示词随代码一起改名，主管不跨版本保存会话。
 
 ## Open Questions
+
+（都不需要使用者回答，由实现时实测定下。）
 
 - 本机断网时 `getaddrinfo` 的实际错误码（D6）：第 3 节实测，只影响一张分类表的内容。
 - 每次收数据读全部角色文件的开销（Risks）：第 4 节实测，只决定要不要加缓存。
