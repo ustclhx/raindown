@@ -1,0 +1,10 @@
+/** 决策成效的纯函数（add-decision-outcomes 第 1 节）：度量、能否定下、一天的统计、判定、截断、推出的数、人话。 */
+export * from './cut.ts'
+export * from './fixability.ts'
+export * from './judge.ts'
+export * from './measure.ts'
+export type * from './rows.ts'
+export * from './source-check.ts'
+export * from './tally.ts'
+export * from './view.ts'
+export * from './words.ts'
