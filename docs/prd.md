@@ -224,7 +224,7 @@ MCP 只管 agent 来了之后怎么干活，管不了它什么时候来。每个
 | 1 | `add-delivery-tasks`（已完成） | 不开模型也不开节点，在网页上建任务、领、交、退回、签收 |
 | 2 | `add-role-claims`（已完成） | 两类角色各有凭据；六个工具；试单；领取超时和换手。Claude Code、Codex、Antigravity 各自接入并能互相接手 |
 | 3 | `add-bot-access`（已完成） | MCP 网络入口；通知叫醒（发到一个地址或运行一条本机命令），通知了没人来领就转给你。Claude Code、Codex、Antigravity 经网络入口实测通过试单；Grok bot、Orca bot 这类按通用说明接入，还没有拿真实的 bot 试过 |
-| 4 | `add-observations-and-triage` | 收数据口、固定地址探测、故障去重、只读分诊、建议、日报、交付后自动审查 |
+| 4 | `add-observations-and-triage`（已完成） | 收数据口、固定地址探测、故障去重、只读分诊、建议、日报、交付后自动审查；在演示环境按"故障、分诊、建议、签收"实际走过一遍（用法见 `docs/observations.md`） |
 | 5 | `add-reviewed-knowledge` | 知识四级、人审、规范随任务送达、角色经验、巡检 |
 | 6 | `add-decision-outcomes` | 决策的结构化度量、到期判定、总验收 |
 
