@@ -305,7 +305,7 @@ export interface NewTaskModel {
     /** 指给谁：角色标识；不指定为空。 */
     assignee: string
   }
-  /** "指给谁"的候选：按项目列出能进这个项目的角色，登记了叫醒方式的会收到通知。 */
+  /** "指给谁"的候选：按项目列出能进这个项目的角色，登记了叫醒方式的标“已设为收通知”。 */
   assignees: { workspace: string; roles: { id: string; name: string; notified: boolean }[] }[]
   /** 每次渲染新生成的幂等键：重复提交同一张表单只建一张任务。 */
   key: string
@@ -352,7 +352,7 @@ const Choice: FC<{
 }
 
 /**
- * 指给谁（可不选）：按项目分组列出能进那个项目的角色，登记了叫醒方式的标"会收到通知"。
+ * 指给谁（可不选）：按项目分组列出能进那个项目的角色，登记了叫醒方式的标"已设为收通知"。
  * 选了不在所选项目里的角色时，由建任务服务拒绝并说明原因。脚本在场时只显示所选项目的那一组。
  */
 const AssigneeChoice: FC<{ model: NewTaskModel }> = ({ model }) => {
@@ -375,15 +375,15 @@ const AssigneeChoice: FC<{ model: NewTaskModel }> = ({ model }) => {
             {g.roles.map((r) => (
               <option value={r.id} selected={r.id === chosen}>
                 {r.name && r.name !== r.id ? `${r.name}（${r.id}）` : r.id}
-                {r.notified ? ' · 会收到通知' : ''}
+                {r.notified ? ' · 已设为收通知' : ''}
               </option>
             ))}
           </optgroup>
         ))}
       </select>
       <p class="help">
-        指给一个角色后，只有它和你本人能领。标“会收到通知”的，建好后 Raindown
-        会通知它；其余的（自己来）要它自己来查。
+        指给一个角色后，只有它和你本人能领。标“已设为收通知”的，建好后 Raindown
+        会尝试通知它；其余的（自己来）要它自己来查。
       </p>
     </>
   )
@@ -1318,13 +1318,15 @@ const PickupOverdue: FC<{ model: TaskPageModel }> = ({ model }) => {
       <h2>通知后没人来领，等你安排</h2>
       {o.role_exists ? (
         <p>
-          这张任务指给了{who}，从 <AbsoluteTime iso={o.queued_at} /> 进入待领时起，超过{' '}
-          {o.pickup_minutes} 分钟一直没人来领。任务仍在待领，{who}之后来领照样能领。
+          这张任务指给了{who}，从 <AbsoluteTime iso={o.queued_at} /> 进入待领时起，已经等了至少{' '}
+          {o.pickup_minutes} 分钟，一直没人来领。任务仍在待领；{who}
+          只要配置正常、凭据有效、还能进这个项目，之后来领照样能领。
         </p>
       ) : (
         <p>
-          这张任务原来指给了角色 {o.role}，从 <AbsoluteTime iso={o.queued_at} /> 进入待领时起，超过{' '}
-          {o.pickup_minutes} 分钟一直没人来领。这个角色已经删除，不会再来领了，别的角色也领不到。
+          这张任务原来指给了角色 {o.role}，从 <AbsoluteTime iso={o.queued_at} />{' '}
+          进入待领时起，已经等了至少 {o.pickup_minutes}{' '}
+          分钟，一直没人来领。这个角色已经删除，不会再来领了，别的角色也领不到。
         </p>
       )}
       <p>

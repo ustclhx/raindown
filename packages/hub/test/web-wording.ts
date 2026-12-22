@@ -31,7 +31,9 @@ export function visibleText(html: string): string {
     html
       .replace(/<(script|style|pre|code|textarea)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
       // 角色页"② 预览"逐字列出 bot 会看到的工具说明（规格要求与会话逐字相同），那是写给 bot 的，不按网页说法改。
-      .replace(/<p class="tool-description">[\s\S]*?<\/p>/g, ' ')
+      .replace(/<ul class="preview-tools">[\s\S]*?<\/ul>/g, (list) =>
+        list.replace(/<p class="tool-description">[\s\S]*?<\/p>/g, ' '),
+      )
       .replace(/<[^>]*>/g, ' ')
       .replace(/&quot;/g, '"')
       .replace(/&#39;/g, "'")
@@ -41,17 +43,14 @@ export function visibleText(html: string): string {
   )
 }
 
-/** 一页里违反规矩的地方：每条写明命中的写法、前后文字和该怎么改。 */
+/** 一页里违反规矩的地方：只写规则和该怎么改，不带页面原文。 */
 export function webWordingProblems(html: string): { word: string; problem: string }[] {
   const text = visibleText(html)
   const out: { word: string; problem: string }[] = []
   for (const [re, fix] of FORBIDDEN_WEB_WORDS) {
     const m = re.exec(text)
     if (!m) continue
-    const around = text
-      .slice(Math.max(0, m.index - 20), m.index + m[0].length + 20)
-      .replace(/\s+/g, ' ')
-    out.push({ word: m[0], problem: `可见文字里出现“${m[0]}”（…${around}…）：${fix}` })
+    out.push({ word: re.source, problem: `命中规则 ${re.source}，${fix}` })
   }
   return out
 }

@@ -2,6 +2,7 @@ import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import {
   loadPrincipal,
   ROLE_TOKEN_PREFIX,
@@ -250,11 +251,13 @@ describe('向导第 3、4 步：网络入口与叫醒方式（role-onboarding "�
       pickup_minutes: '5',
     })
     checks({ 保存后回到叫醒一节: saved.status === 303 && !!saved.location?.endsWith('#wake') })
-    expect(await wakeOfFile(h, 'aa')).toEqual({ url: rx.url('aa'), pickup_minutes: 5 })
+    expect(
+      isDeepStrictEqual(await wakeOfFile(h, 'aa'), { url: rx.url('aa'), pickup_minutes: 5 }),
+    ).toBe(true)
     const after = await web.get(saved.location ?? '')
     checks({
       写明叫醒方式改了: section(after.html, 'wake').includes(
-        '叫醒方式已保存，只对之后进入待领的任务生效。',
+        '叫醒方式已保存。之后发通知时使用新设置，已在等待的任务不重新计时。',
       ),
       显示现在的地址: section(after.html, 'wake').includes('data-wake-current="url"'),
       有试一次叫醒: section(after.html, 'wake').includes('data-form="wake-test"'),
@@ -286,7 +289,7 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
     const before = await wakeOfFile(h, 'aa')
     const noWake = await web.post('/ui/roles/aa', base('aa', { name: '改个名字' }))
     expect(noWake.status).toBe(303)
-    expect(await wakeOfFile(h, 'aa')).toEqual(before)
+    expect(isDeepStrictEqual(await wakeOfFile(h, 'aa'), before)).toBe(true)
     const stale = await web.post('/ui/roles/aa', {
       ...base('aa'),
       wake_mode: 'keep',
@@ -295,7 +298,7 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
       pickup_minutes: '9',
     })
     expect(stale.status).toBe(303)
-    expect(await wakeOfFile(h, 'aa')).toEqual(before)
+    expect(isDeepStrictEqual(await wakeOfFile(h, 'aa'), before)).toBe(true)
     // 第一个页面打开表单；第二个页面把命令改成 B；回到第一个页面只改显示名提交：命令仍是 B。
     const first = await web.get('/ui/roles/aa')
     checks({ 第一个页面打开了: first.status === 200 })
@@ -316,12 +319,14 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
       pickup_minutes: '',
     })
     expect(late.status).toBe(303)
-    expect(await wakeOfFile(h, 'aa')).toEqual(commandB)
-    expect(commandB).toEqual({ command: ['/bin/echo', 'B'], pickup_minutes: 1 })
+    expect(isDeepStrictEqual(await wakeOfFile(h, 'aa'), commandB)).toBe(true)
+    expect(isDeepStrictEqual(commandB, { command: ['/bin/echo', 'B'], pickup_minutes: 1 })).toBe(
+      true,
+    )
     // 自己来的角色交旧表单也不会多出叫醒方式。
     const self = await web.post('/ui/roles/bb', base('bb', { can: 'task_create' }))
     expect(self.status).toBe(303)
-    expect(await wakeOfFile(h, 'bb')).toBeUndefined()
+    expect((await wakeOfFile(h, 'bb')) === undefined).toBe(true)
     // 结果提示里不说叫醒方式改了。
     const shown = await web.get(self.location ?? '')
     checks({ 不说叫醒改了: !shown.html.includes('叫醒方式已保存') })
@@ -330,7 +335,7 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
   test('改成自己来再改回调用地址；只改等待时长；自己来时只改时长被拒并说明', async () => {
     const { rx, h, web } = await hubWithReceiver()
     expect((await web.post('/ui/roles/aa', { ...base('aa'), wake_mode: 'self' })).status).toBe(303)
-    expect(await wakeOfFile(h, 'aa')).toBeUndefined()
+    expect((await wakeOfFile(h, 'aa')) === undefined).toBe(true)
     const onlyMinutes = await web.post('/ui/roles/aa', {
       ...base('aa'),
       wake_mode: 'minutes',
@@ -340,7 +345,7 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
       '422': onlyMinutes.status === 422,
       说明没有原来的目标: onlyMinutes.html.includes('没有原来的通知目标，不能只改等待时长'),
     })
-    expect(await wakeOfFile(h, 'aa')).toBeUndefined()
+    expect((await wakeOfFile(h, 'aa')) === undefined).toBe(true)
     const back = await web.post('/ui/roles/aa', {
       ...base('aa'),
       wake_mode: 'url',
@@ -349,7 +354,9 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
     })
     expect(back.status).toBe(303)
     // 没填等待时长：编辑函数写下缺省的 15 分钟。
-    expect(await wakeOfFile(h, 'aa')).toEqual({ url: rx.url('aa'), pickup_minutes: 15 })
+    expect(
+      isDeepStrictEqual(await wakeOfFile(h, 'aa'), { url: rx.url('aa'), pickup_minutes: 15 }),
+    ).toBe(true)
     expect(
       (
         await web.post('/ui/roles/aa', {
@@ -359,7 +366,9 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
         })
       ).status,
     ).toBe(303)
-    expect(await wakeOfFile(h, 'aa')).toEqual({ url: rx.url('aa'), pickup_minutes: 30 })
+    expect(
+      isDeepStrictEqual(await wakeOfFile(h, 'aa'), { url: rx.url('aa'), pickup_minutes: 30 }),
+    ).toBe(true)
   })
 
   test('地址里夹着像凭据的内容：被拒，页面上不回显，也不留在输入框里', async () => {
@@ -372,7 +381,7 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
       wake_auth_kind: 'none',
     })
     checks({ '422': bad.status === 422, 页面里没有样本: !bad.html.includes(sample) })
-    expect(await wakeOfFile(h, 'aa')).toBeUndefined()
+    expect((await wakeOfFile(h, 'aa')) === undefined).toBe(true)
   })
 })
 
@@ -398,10 +407,12 @@ describe('项目多、参数多的一次提交', () => {
       pickup_minutes: '10',
     })
     expect(ok.status).toBe(303)
-    expect(await wakeOfFile(h, 'aa')).toEqual({
-      command: ['/bin/echo', ...args],
-      pickup_minutes: 10,
-    })
+    expect(
+      isDeepStrictEqual(await wakeOfFile(h, 'aa'), {
+        command: ['/bin/echo', ...args],
+        pickup_minutes: 10,
+      }),
+    ).toBe(true)
     const saved = readFileSync(principalPath(h.home, 'aa'), 'utf8')
     const commits = configCommits(h)
 
@@ -656,13 +667,13 @@ describe('任务页、看板与需要我的：没人来领', () => {
 })
 
 describe('新建任务：指给谁', () => {
-  test('按项目列出角色、收通知的标"会收到通知"；指给后通知一次；不指定不通知；指给进不了项目的角色被拒并保留填写', async () => {
+  test('按项目列出角色、收通知的标"已设为收通知"；指给后通知一次；不指定不通知；指给进不了项目的角色被拒并保留填写', async () => {
     const { rx, h, web } = await hubWithReceiver()
     const form = await web.get('/ui/tasks/new')
     const key = /name="_key" value="([^"]+)"/.exec(form.html)?.[1] ?? ''
     checks({
       有指给谁: form.html.includes('name="assignee"'),
-      aa会收到通知: /value="aa"[^>]*>[^<]*会收到通知/.test(form.html),
+      aa已设为收通知: /value="aa"[^>]*>[^<]*已设为收通知/.test(form.html),
       bb不标通知: /value="bb"[^>]*>[^<·]*<\/option>/.test(form.html),
       不指定是第一项: form.html.includes('不指定：能进这个项目的角色都能领，不通知谁'),
     })
@@ -861,3 +872,41 @@ function cardOf(html: string, marker: string): string {
   const start = html.lastIndexOf('<article', at)
   return html.slice(start, html.indexOf('</article>', at))
 }
+
+test('重复的单值字段不作决定，试一次不收表单项', async () => {
+  const { web, h, rx } = await hubWithReceiver()
+  const before = configCommits(h)
+  const events = (await h.events()).length
+  const edit = await web.post('/ui/roles/aa', {
+    ...base('aa'),
+    wake_mode: 'minutes',
+    pickup_minutes: ['2', '3'],
+  })
+  const trial = await web.post('/ui/roles/aa/wake-test', { extra: '多余' })
+  const task = await web.post('/ui/tasks', {
+    workspace: WS,
+    goal: '核对',
+    deliverable: 'general',
+    assignee: ['bb', 'aa'],
+  })
+  expect([edit.status, trial.status, task.status]).toEqual([400, 400, 400])
+  expect(configCommits(h)).toBe(before)
+  expect((await h.events()).length).toBe(events)
+  expect(rx.count('aa')).toBe(0)
+})
+
+test('移出项目后不无条件承诺能领，配置读不出不等于删除', async () => {
+  const { web, h } = await hubWithReceiver()
+  const id = await userCreate(h, 'aa')
+  await finished(h, id)
+  await h.clock.advance(90000)
+  const page = async () => visibleText((await web.get(`/ui/tasks/${id}`)).html)
+  expect(
+    (await web.post('/ui/roles/aa', { ...base('aa'), workspaces: 'ws/demo-other' })).status,
+  ).toBe(303)
+  expect((await page()).includes('还能进这个项目，之后来领照样能领')).toBe(true)
+  writeFileSync(principalPath(h.home, 'aa'), 'invalid: true\n')
+  const text = await page()
+  expect(text.includes('这个角色已经删除')).toBe(false)
+  expect(text.includes('还能进这个项目，之后来领照样能领')).toBe(true)
+})

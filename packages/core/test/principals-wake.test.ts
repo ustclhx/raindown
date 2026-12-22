@@ -179,7 +179,7 @@ describe('角色文件里的叫醒方式（D7）', () => {
     expect(problemsOf({ command: ['/bin/x', 'a'.repeat(513)] })[0]?.path).toBe('command.1')
     expect(problemsOf({ command: ['/bin/x', ''] })[0]?.path).toBe('command.1')
     expect(problemsOf({ command: ['/bin/x', 'a\nb'] })[0]?.message).toContain('换行')
-    expect(problemsOf({ command: ['/bin/x', 'a\0b'] })[0]?.message).toContain('控制字符')
+    expect(problemsOf({ command: ['/bin/x', 'a\0b'] })[0]?.message).toContain('空字符')
     const tooMuch = ['/bin/x', ...Array.from({ length: 9 }, () => 'z'.repeat(500))]
     expect(problemsOf({ command: tooMuch })[0]?.message).toContain('4096')
     expect(problemsOf({ command: [] })[0]?.message).toContain('程序')

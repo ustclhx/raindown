@@ -931,6 +931,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     const keep = (v: string) => (!flagged && hide(v) === v ? v : '')
     return {
       ...w,
+      pickup_minutes: /^\d{1,6}$/.test(w.pickup_minutes) ? w.pickup_minutes : '',
       url: keep(w.url),
       auth: hide(w.auth) === w.auth ? w.auth : '',
       command: keep(w.command),
@@ -1015,7 +1016,8 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
    * 完成诊断（含对方失败）存成一次性结果 303 回角色页；忙、没登记 409，Raindown 正在停止 503。
    * 页面只显示方式、结果码、用时和排查提示，不显示命令输出和对方的响应。
    */
-  write('/roles/:id/wake-test', async (c) => {
+  write('/roles/:id/wake-test', async (c, form) => {
+    if (form.size) return messagePage(c, 400, '没有处理', badForm())
     const id = c.req.param('id') ?? ''
     const read = await readPrincipal(deps.home, id)
     if (read.state === 'absent') return roleNotFound(c)

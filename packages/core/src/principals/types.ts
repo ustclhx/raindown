@@ -130,7 +130,7 @@ function commandProblems(
             : `每个参数不能为空，最长 ${WAKE_COMMAND_ITEM_MAX_BYTES} 字节（大约 170 个汉字）`,
       })
     } else if (/[\0\n\r]/.test(item)) {
-      out.push({ path: [i], message: '不能换行，也不能含看不见的控制字符' })
+      out.push({ path: [i], message: '不能含换行或空字符' })
     }
   })
   if (command[0] !== undefined && !command[0].startsWith('/')) {
@@ -200,7 +200,7 @@ export const principalWake = z
       } else if (url && url.protocol !== 'https:' && !isNumericLoopbackHost(url)) {
         issue(
           ['authorization'],
-          '带密钥时，地址必须是 https:// 开头，或者是 127.0.0.1 这样的本机数字地址（localhost 不行）',
+          '带密钥时，地址必须是 https:// 开头；如果用 http://，必须是 127.0.0.1 这样的本机数字地址（localhost 不行）',
         )
       }
     }

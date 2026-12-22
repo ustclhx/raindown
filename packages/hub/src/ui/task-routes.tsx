@@ -291,7 +291,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     )
     const workspaces = await workspaceRefs()
     const roles = await loadRoles()
-    // 指给谁（add-bot-access D8）：每个项目下能进它的角色；登记了叫醒方式的会收到通知。
+    // 指给谁（add-bot-access D8）：每个项目下能进它的角色；登记了叫醒方式的标“已设为收通知”。
     const assignees = workspaces
       .map((ws) => ({
         workspace: ws,
@@ -345,7 +345,13 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   }
 
   /** 页面要现读的角色信息：显示名与换手目标。 */
-  const roleContext = async () => ({ roles: await loadRoles() })
+  const roleContext = async () => {
+    const { dir, entries } = await listPrincipals(deps.home)
+    return {
+      roles: entries.flatMap((e) => (e.ok ? [e.principal] : [])),
+      exists: (id: string) => dir.state === 'unsafe' || entries.some((e) => e.id === id),
+    }
+  }
 
   /** 读取任务页模型；`submit` 给出时用它代替空白的交结果表单（失败后保留输入）。 */
   const taskModel = (
@@ -433,7 +439,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
           role: plan.role,
           queued_at: queued.ts,
           pickup_minutes: plan.pickup_minutes,
-          role_exists: ctx.roles.some((r) => r.id === plan.role),
+          role_exists: ctx.exists(plan.role),
         }
       }
     }

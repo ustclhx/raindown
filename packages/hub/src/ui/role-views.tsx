@@ -1199,8 +1199,8 @@ const WakeForm: FC<{ form: WakeFormValues; problems: string[]; selfNow: boolean 
             <code>raindown secrets set bots/hook</code>（换成你的位置，不带 secret://）把值存好。
           </p>
           <p class="help">
-            带密钥时，地址必须是 https:// 开头，或者是 127.0.0.1 这样的本机数字地址（localhost
-            不行）。
+            带密钥时，地址必须是 https:// 开头；如果用 http://，必须是 127.0.0.1
+            这样的本机数字地址（localhost 不行）。
           </p>
         </div>
       </div>
@@ -1242,10 +1242,8 @@ const WakeForm: FC<{ form: WakeFormValues; problems: string[]; selfNow: boolean 
           id="w-minutes"
           name="pickup_minutes"
           form={f}
-          type="number"
-          min={String(PICKUP_MINUTES_MIN)}
-          max={String(PICKUP_MINUTES_MAX)}
-          step="1"
+          type="text"
+          inputmode="numeric"
           value={form.pickup_minutes}
         />
         <p class="help">
@@ -1270,11 +1268,11 @@ const WakeSection: FC<{ model: RoleDetailModel; wake: WakeModel }> = ({ model, w
       <h2>④ 叫醒方式</h2>
       <p>
         有活时要不要通知它。bot
-        不在这台电脑上，或者不会自己来查任务，就选“收通知”；会自己来查的，选“自己来”。只有你本人指给它的任务才会通知它；角色建的任务不会通知，到时间没人领也不会转给你。
+        不在这台电脑上，或者不会自己来查任务，就选“收通知”；会自己来查的，选“自己来”。你本人把任务指给它（新建、重试或放回）时，才会通知它并开始计时；角色建的任务，在你本人重试或放回之前不通知，到时间没人领也不会转给你。你把任务转给它、回答它的提问或退回它的结果单时，也会通知它。
       </p>
       {saved ? (
         <p class="page-notice" role="status" data-wake-saved>
-          叫醒方式已保存，只对之后进入待领的任务生效。
+          叫醒方式已保存。之后发通知时使用新设置，已在等待的任务不重新计时。
         </p>
       ) : null}
       {tested ? <WakeTestResultNotice r={tested} /> : null}
@@ -1300,7 +1298,7 @@ const WakeSection: FC<{ model: RoleDetailModel; wake: WakeModel }> = ({ model, w
       <WakeRecent recent={wake.recent} now={model.now} />
       <h3>修改叫醒方式</h3>
       <p class="help">
-        选“调用一个地址”或“运行一条命令”时，输入框不会带出原来的内容，请把这次要保存的填全；等待时长不填就沿用原来的。改动只对之后进入待领的任务生效，已经在等的任务按原来的时长计时。
+        选“调用一个地址”或“运行一条命令”时，输入框不会带出原来的内容，请把这次要保存的填全；等待时长不填就沿用原来的。新的等待时长只对之后进入待领的任务生效，已经在等的任务按原来的时长计时。
       </p>
       <WakeForm form={wake.form} problems={wake.problems} selfNow={wake.current === null} />
     </section>
