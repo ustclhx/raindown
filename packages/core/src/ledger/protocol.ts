@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { automationRule } from '../automation/schema.ts'
 import { scheduleErrorSchema } from '../daemon/schedule-schema.ts'
 import { pinnedDeliverable } from '../deliverables/schema.ts'
 import {
@@ -2049,6 +2050,9 @@ export const principalView = z
       description: '能不能读外部内容：建角色时定下，从第一次签发凭据起固定',
     }),
     claim_minutes: z.number().int(),
+    automation: z.array(automationRule).optional().meta({
+      description: '自动化规则；没写时不带',
+    }),
   })
   .meta({ title: '角色' })
 export type PrincipalView = z.infer<typeof principalView>
@@ -2177,6 +2181,10 @@ const roleFields = {
     description:
       '能不能读外部内容：只能在建角色时选，之后不能改；能读外部内容的角色只能读、记录、提建议，只能领只读任务',
   }),
+  automation: z.array(z.unknown()).max(64).meta({
+    description:
+      '自动化规则（只有自动化类别能写，最多 8 条），整组替换；空数组清除。现在只接受数据规则（on: data）和定时规则（on: schedule）',
+  }),
 }
 
 /**
@@ -2231,6 +2239,7 @@ export const addRoleRequest = z
     can: roleFields.can.optional(),
     claim_minutes: roleFields.claim_minutes.optional(),
     reads_external: roleFields.reads_external.optional(),
+    automation: roleFields.automation.optional(),
     ...wakeFields,
   })
   .meta({ title: 'POST /v1/roles 请求体' })
@@ -2253,10 +2262,11 @@ export const editRoleRequest = z
     reads_external: roleFields.reads_external.optional().meta({
       description: '只能保持原值：能不能读外部内容在建角色时定下，改它返回 invalid_role',
     }),
+    automation: roleFields.automation.optional(),
     ...wakeFields,
   })
   .refine((r) => Object.values(r).some((v) => v !== undefined), {
-    message: '至少要改一项：name、kind、workspaces、can、claim_minutes 或叫醒选项',
+    message: '至少要改一项：name、kind、workspaces、can、claim_minutes、automation 或叫醒选项',
   })
   .meta({ title: 'POST /v1/roles/:id 请求体' })
 export type EditRoleRequest = z.infer<typeof editRoleRequest>

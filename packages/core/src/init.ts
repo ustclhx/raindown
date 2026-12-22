@@ -69,6 +69,70 @@ checks:
 observation: null
 `
 
+/**
+ * 分诊约定（add-observations-and-triage D14）：自动化开的分诊任务缺省用它。发生了什么、影响、可能的原因、
+ * 建议的修法，交上来等使用者确认。可直接被 `loadDeliverable` 加载。
+ */
+const TRIAGE_DELIVERABLE_YAML = `# 分诊交付约定：数据源出了异常、自动化开出分诊任务时用它。
+# 改这个文件只影响之后新开的任务，已经开好的任务用开任务时固定的那一份。
+title: 分诊
+description: 数据源出了异常时，说清发生了什么、影响多大、可能的原因和建议的修法，交给你确认。
+fields:
+  - name: what_happened
+    label: 发生了什么
+    help: 用一两句话说清看到的异常，例如哪段时间、哪类数据不对
+    type: text
+    max_length: 2000
+  - name: impact
+    label: 影响
+    help: 谁、哪些功能受影响，有多严重
+    type: text
+    max_length: 2000
+  - name: likely_cause
+    label: 可能的原因
+    help: 按可能性从大到小写，说明依据
+    type: text
+    max_length: 2000
+  - name: suggested_fix
+    label: 建议的修法
+    help: 要改代码、配置、规范或技能的，请另外用 task_propose 提建议
+    type: text
+    max_length: 2000
+checks:
+  - checker: required_fields
+    params:
+      fields: [what_happened, impact, likely_cause, suggested_fix]
+  - checker: human_confirm
+    params:
+      prompt: 看一眼诊断说不说得通，再决定要不要按建议去改
+observation: null
+`
+
+/** 审查约定（D14、D15）：自动化开的审查任务缺省用它。结论和意见，供原任务的负责人参考。 */
+const REVIEW_DELIVERABLE_YAML = `# 审查交付约定：有人交了结果单、自动化开出审查任务时用它。
+# 改这个文件只影响之后新开的任务，已经开好的任务用开任务时固定的那一份。
+title: 审查
+description: 看一份交上来的结果单有没有问题，写下结论和意见。
+fields:
+  - name: conclusion
+    label: 结论
+    type: choice
+    options: [没发现问题, 有问题]
+  - name: comments
+    label: 意见
+    help: 有问题时写清是哪里、为什么；没发现问题也可以写看了哪些地方
+    type: text
+    max_length: 4000
+checks:
+  - checker: required_fields
+    params:
+      fields: [conclusion, comments]
+  - checker: human_confirm
+    params:
+      prompt: 供原任务的负责人参考
+observation: null
+`
+
 const REPO_FILES: Record<RepoName, RepoFile[]> = {
   config: [
     { path: '.gitleaks.toml', content: () => CONFIG_GITLEAKS_TOML },
@@ -76,6 +140,8 @@ const REPO_FILES: Record<RepoName, RepoFile[]> = {
     // 只有注释掉的巡检示例（D13）；已有 schedules.yaml 不覆盖。
     { path: 'schedules.yaml', content: () => SCHEDULES_YAML },
     { path: 'deliverables/general.yaml', content: () => GENERAL_DELIVERABLE_YAML },
+    { path: 'deliverables/triage.yaml', content: () => TRIAGE_DELIVERABLE_YAML },
+    { path: 'deliverables/review.yaml', content: () => REVIEW_DELIVERABLE_YAML },
     ...Object.entries(DEFAULT_ROLE_FILES).map(([name, content]) => ({
       path: `roles/${name}`,
       content: () => content,

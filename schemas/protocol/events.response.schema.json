@@ -12317,7 +12317,8 @@
                         "deliverable_missing",
                         "deliverable_has_hub_probe",
                         "impossible_condition",
-                        "reads_external_mismatch"
+                        "reads_external_mismatch",
+                        "no_credential"
                       ],
                       "description": "规则配错的固定原因码"
                     }
@@ -12515,7 +12516,8 @@
                         "deliverable_missing",
                         "deliverable_has_hub_probe",
                         "impossible_condition",
-                        "reads_external_mismatch"
+                        "reads_external_mismatch",
+                        "no_credential"
                       ],
                       "description": "规则配错的固定原因码"
                     }
@@ -12715,7 +12717,8 @@
                         "deliverable_missing",
                         "deliverable_has_hub_probe",
                         "impossible_condition",
-                        "reads_external_mismatch"
+                        "reads_external_mismatch",
+                        "no_credential"
                       ],
                       "description": "规则配错的固定原因码"
                     }

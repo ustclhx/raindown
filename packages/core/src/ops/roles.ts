@@ -1,6 +1,9 @@
+import { readFile } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parse } from 'yaml'
 import { z } from 'zod'
+import { describeRule, RULE_FIXED_LIMITS } from '../automation/describe.ts'
 import { HubClient } from '../daemon/client.ts'
 import { loadHubConfig, resolveHubUrl } from '../daemon/config.ts'
 import type {
@@ -89,6 +92,12 @@ function describeRole(role: PrincipalView): string {
     `另开的能力：${role.can.length > 0 ? role.can.join('、') : '无'}`,
     ...(role.reads_external ? ['能读外部内容：是（只能领只读任务，不能开"建任务"）'] : []),
     `领取时长：${role.claim_minutes} 分钟`,
+    ...(role.automation && role.automation.length > 0
+      ? [
+          `自动化规则（${RULE_FIXED_LIMITS}）：`,
+          ...role.automation.map((r) => `  ${describeRule(r)}`),
+        ]
+      : []),
   ].join('\n')
 }
 
@@ -192,6 +201,48 @@ const wakeOptions = {
     }),
 }
 
+/**
+ * 自动化规则文件（add-observations-and-triage D9）：`--automation-file <yaml>` 整组替换、`--automation-clear` 清除。
+ * 文件里写一组规则（YAML 列表），也可以照抄角色文件写成 `automation:` 下面一组；命令行只读文件、按 YAML 解析，
+ * 规则本身由中枢逐条核对（`invalid_role`）。
+ */
+const automationOptions = {
+  automation_file: z.string().min(1).max(4096).optional().meta({
+    description:
+      '自动化规则文件（YAML）：写一组规则，整组替换这个角色现有的规则；只有自动化类别的角色能写，最多 8 条',
+  }),
+}
+
+/** 读规则文件：返回要交给中枢的规则数组；文件读不了或不是一组规则时返回用法错误。 */
+async function readAutomationFile(path: string) {
+  const abs = isAbsolute(path) ? path : resolve(path)
+  let text: string
+  try {
+    text = await readFile(abs, 'utf8')
+  } catch {
+    return fail('usage', 'invalid_arguments', `读不了规则文件 ${path}：请确认文件存在`)
+  }
+  let value: unknown
+  try {
+    value = parse(text, { maxAliasCount: 0 })
+  } catch {
+    return fail('usage', 'invalid_arguments', `规则文件 ${path} 不是合法的 YAML`)
+  }
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    const keys = Object.keys(value)
+    if (keys.length === 1 && keys[0] === 'automation')
+      value = (value as { automation: unknown }).automation
+  }
+  if (!Array.isArray(value)) {
+    return fail(
+      'usage',
+      'invalid_arguments',
+      `规则文件 ${path} 要写一组规则（YAML 列表，每条以 "- id:" 开头），或者写成 automation: 下面一组`,
+    )
+  }
+  return ok(value as unknown[])
+}
+
 /** 操作输入里的叫醒选项原样交给中枢；没写的不带。 */
 const wakeRequest = (input: WakeEditInput): WakeEditInput =>
   Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined))
@@ -257,6 +308,7 @@ export const roleAddOp = defineOperation({
       description:
         '这个角色能读外部内容（外部数据源、外部来的文字）：只能在新建时选，之后不能改；它不能开"建任务"，只能领只读任务',
     }),
+    ...automationOptions,
     ...wakeOptions,
   }),
   positional: ['id'],
@@ -270,13 +322,21 @@ export const roleAddOp = defineOperation({
       can?: string[]
       claim_minutes?: number
       reads_external?: boolean
+      automation_file?: string
     } & WakeEditInput,
     ctx,
   ) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied
-    const { workspace, ...rest } = input
-    return client(ctx).request('roles-add', { ...wakeRequest(rest), workspaces: workspace })
+    const { workspace, automation_file, ...rest } = input
+    const automation =
+      automation_file === undefined ? null : await readAutomationFile(automation_file)
+    if (automation && !automation.ok) return automation
+    return client(ctx).request('roles-add', {
+      ...wakeRequest(rest),
+      workspaces: workspace,
+      ...(automation ? { automation: automation.data } : {}),
+    })
   },
   human: ({ role, wake }) => `已建好角色：${describeRole(role)}\n${describeWake(wake)}`,
 })
@@ -303,6 +363,10 @@ export const roleEditOp = defineOperation({
         description:
           '能不能读外部内容（true 或 false）：建角色时定下，之后不能改；写了与现在不同的值会被拒绝，要换请新建一个角色',
       }),
+    ...automationOptions,
+    automation_clear: z.boolean().optional().meta({
+      description: '清除这个角色的全部自动化规则（不能和 --automation-file 一起用）',
+    }),
     ...wakeOptions,
   }),
   positional: ['id'],
@@ -317,19 +381,34 @@ export const roleEditOp = defineOperation({
       clear_can?: boolean
       claim_minutes?: number
       reads_external?: boolean | 'true' | 'false'
+      automation_file?: string
+      automation_clear?: boolean
     } & WakeEditInput,
     ctx,
   ) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied
-    const { id, workspace, clear_can, reads_external, ...rest } = input
+    const { id, workspace, clear_can, reads_external, automation_file, automation_clear, ...rest } =
+      input
     if (clear_can && rest.can !== undefined) {
       return fail('usage', 'invalid_arguments', '--clear-can 与 --can 不能同时使用')
     }
+    if (automation_clear && automation_file !== undefined) {
+      return fail(
+        'usage',
+        'invalid_arguments',
+        '--automation-clear 与 --automation-file 不能同时使用',
+      )
+    }
+    const automation =
+      automation_file === undefined ? null : await readAutomationFile(automation_file)
+    if (automation && !automation.ok) return automation
     return client(ctx).request(
       'roles-edit',
       {
         ...wakeRequest(rest),
+        ...(automation ? { automation: automation.data } : {}),
+        ...(automation_clear ? { automation: [] } : {}),
         // 命令行写成 --reads-external false：按文字转成布尔值，由中枢按"不能改"判定。
         ...(reads_external === undefined
           ? {}

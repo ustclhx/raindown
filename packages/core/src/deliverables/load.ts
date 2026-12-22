@@ -144,7 +144,10 @@ function issueMessage(issue: z.core.$ZodIssue, value: unknown): string {
         issue.note === 'No matching discriminator' &&
         issue.path.at(-1) === 'type'
         ? '字段类型只能是 text、choice、number、evidence'
-        : '写法不对'
+        : // 模式自己写了中文说明的（例如规则条件"只能从列出的几种里选"）照原样给出。
+          /[\u4e00-\u9fff]/.test(issue.message)
+          ? issue.message
+          : '写法不对'
     default:
       return /[\u4e00-\u9fff]/.test(issue.message) ? issue.message : '写法不对'
   }

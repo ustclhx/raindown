@@ -206,6 +206,8 @@ export const MISCONFIGURED_CODES = [
   'deliverable_has_hub_probe',
   'impossible_condition',
   'reads_external_mismatch',
+  // 第 4 节加：规则主人没有有效凭据，开了任务也领不了（只提醒本人，不改监测状态）。
+  'no_credential',
 ] as const
 export type MisconfiguredCode = (typeof MISCONFIGURED_CODES)[number]
 

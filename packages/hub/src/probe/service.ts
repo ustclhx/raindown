@@ -7,7 +7,7 @@
  *   取证记没测成 `source_changed`。只比这两个时刻（A→B→A 按没变处理）。
  * - 计划与手动探测写一条采样（写入者 `hub`）：状态、结果码、状态码、用时（同时作为数值）、是否命中、
  *   读了多少字节、计划还是手动、间隔。取证不写采样、不改监测状态、不触发规则。
- * - 规则求值在第 4 节接到"写采样之后"的同一段同步代码里；本节不求值。
+ * - 计划与手动探测写完采样后，在同一段同步代码里交给自动化规则判定（`judge`）；取证不判定。
  * - 停机时取消在途请求，被取消的那次不写结果；`probe:` 停机错过的不补（下一次照常）。
  */
 import {
@@ -22,8 +22,10 @@ import {
   type SourceSnapshot,
   sameSourceIdentity,
   snapshotOf,
+  subjectKey,
 } from '@raindown/core'
 import type { ObservationsStore } from '../data/observations.ts'
+import type { SampleJudge } from '../data/routes.ts'
 import type { InternalRule } from '../scheduler/index.ts'
 import type { ConfigRuleGroup } from '../scheduling/config-sync.ts'
 import { PROBE_CANCELLED, type ProbeReading, type ProbeTransport, readProbe } from './reader.ts'
@@ -60,6 +62,8 @@ export interface ProbeServiceOptions {
   /** 测试注入：替换发请求的那一步、缩短超时。 */
   transport?: ProbeTransport
   timeoutMs?: number
+  /** 自动化规则的同步判定（第 4 节）；中枢启动时晚于探测服务建好，所以取的时候现问。 */
+  judge?: () => SampleJudge | null
 }
 
 export interface ProbeService {
@@ -174,7 +178,14 @@ export function createProbeService(o: ProbeServiceOptions): ProbeService {
       'hub',
       [{ status: sampleStatus(reading), value: reading.duration_ms, probe: { ...detail } }],
     )
-    // 第 4 节在这里接规则求值（同一段同步代码，D5、D10）。
+    // 写完采样立即判定，中间没有 await（D5、D10）。判定失败不影响这次探测的结果。
+    o.judge?.()?.({
+      source: after.source,
+      writer: 'hub',
+      store,
+      rows: [row as number],
+      subject_keys: [subjectKey(undefined)],
+    })
     return ok({ reading, ref: { lib: store.libraryId, row: row as number } })
   }
 

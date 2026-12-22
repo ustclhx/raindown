@@ -28,6 +28,7 @@ import {
   wakeSecretPath,
 } from '@raindown/core'
 import { Hono } from 'hono'
+import { type Automation, createAutomation } from '../automation/index.ts'
 import { createBriefRoutes, wakeBinding } from '../briefs/index.ts'
 import { buildStatusSnapshot } from '../channels/telegram/commands.ts'
 import { createTelegramLinks, type TelegramLinks } from '../channels/telegram/link.ts'
@@ -201,8 +202,10 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
    */
   let probes: ProbeService | undefined
   let evidence: EvidenceService | undefined
-  /** 配置核对（D8）：调度器建好后登记 `probe:`，之后 30 秒清扫里每次核对。 */
+  /** 配置核对（D8）：调度器建好后登记 `probe:` 与 `auto:`，之后 30 秒清扫里每次核对。 */
   let configSync: ConfigSync | undefined
+  /** 自动化规则（add-observations-and-triage 第 4 节）：接口挂载时建好，收数据口、探测与定时共用。 */
+  let automation: Automation | undefined
   /** 换手或到期后旧领取被拒的计数（D11）：交付服务记、任务详情读，只在内存里。 */
   const rejections = createRejectionLog()
   const startedAt = clock.now()
@@ -345,6 +348,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         },
         now: () => clock.now(),
         logger,
+        judge: () => automation?.judge ?? null,
         ...(options.probe?.transport ? { transport: options.probe.transport } : {}),
         ...(options.probe?.timeoutMs === undefined ? {} : { timeoutMs: options.probe.timeoutMs }),
       })
@@ -369,6 +373,21 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         ledger,
         // 最近的叫醒记录（只给本人，D12）：取自同一个发送器。
         recentWakes: (id) => wake?.sender.recent(id) ?? [],
+        // 角色文件变了，定时规则立即核对（调度器还没建好时由启动时的那次核对补上）。
+        onWritten: () => {
+          configSync?.sync()
+        },
+      })
+      // 自动化规则（第 4 节）：首次签发的事实取自角色服务，凭据取自登记表，写账本与开任务都在中枢。
+      automation = createAutomation({
+        home: options.home,
+        ledger,
+        evidence: (id) => principals.evidence(id),
+        hasCredential: (id) => tokens.roleCredentials(id).some((c) => c.revoked_at === null),
+        policyVersion: () => policy.version(),
+        registeredSecrets: knownSecretRedactor(redactor.redact),
+        now: () => clock.now(),
+        logger,
       })
       // 数据源与采样（add-observations-and-triage 第 2 节）：读外部内容的证据取自角色服务（D11），
       // 还没签发过为 null（按角色文件判）。
@@ -553,6 +572,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
             store: activeObservations,
             readsExternal,
             now: () => clock.now(),
+            judge: automation.judge,
           }),
         },
         { path: '/', app: createPrincipalRoutes(principals, trials) },
@@ -742,9 +762,12 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   ])
   if (!dataRules.ok) logger.warn('采样定时清除没有登记上', dataRules.error)
   // 配置核对（D8）：启动时登记一次 `probe:`，之后在 30 秒清扫里核对，变了才重新登记。
-  if (probes) {
-    configSync = createConfigSync({ scheduler, groups: [probes.rules], logger })
+  const groups = [...(probes ? [probes.rules] : []), ...(automation ? [automation.rules] : [])]
+  if (groups.length > 0) {
+    configSync = createConfigSync({ scheduler, groups, logger })
     configSync.sync()
+    // 启动备份或领取清扫可能已写入今天的事件，调度器便看不到停机跨过的零点。
+    automation?.closeDayOver()
   }
   const activeLedger = ledger
   // 代回复先于唤醒调度器与收件箱启动：判定中的卡住要先挡住推送，调度器的 onReplyUnavailable 要能转交。

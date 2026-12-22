@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { parse } from 'yaml'
@@ -61,16 +61,57 @@ export const GLOBAL_WORKSPACE: Workspace = {
  */
 export async function loadWorkspaces(home: string): Promise<Result<WorkspaceSet>> {
   const dir = raindownPaths(home).workspaces
-  const workspaces: Workspace[] = []
-  const issues: ValidationIssue[] = []
-  const warnings: ValidationIssue[] = []
-  if (!existsSync(dir)) return ok({ workspaces: [GLOBAL_WORKSPACE], issues, warnings })
+  if (!existsSync(dir)) return workspaceSetOf(home, dir, [], new Map())
   let names: string[]
   try {
-    names = (await readdir(dir)).filter((n) => /\.ya?ml$/.test(n) && !n.startsWith('.')).sort()
+    names = workspaceFileNames(await readdir(dir))
   } catch (err) {
     return fail('failure', 'read_failed', `无法读取 ${dir}：${(err as Error).message}`)
   }
+  const texts = new Map<string, string | Error>()
+  for (const name of names) {
+    texts.set(name, await readFile(join(dir, name), 'utf8').catch((err: Error) => err))
+  }
+  return workspaceSetOf(home, dir, names, texts)
+}
+
+/**
+ * 同步读取（add-observations-and-triage D10）：自动化判定要在写采样与写账本之间的同一段同步代码里
+ * 现读角色文件，项目登记也只能同步读。结果与 `loadWorkspaces` 相同。
+ */
+export function loadWorkspacesSync(home: string): Result<WorkspaceSet> {
+  const dir = raindownPaths(home).workspaces
+  if (!existsSync(dir)) return workspaceSetOf(home, dir, [], new Map())
+  let names: string[]
+  try {
+    names = workspaceFileNames(readdirSync(dir))
+  } catch (err) {
+    return fail('failure', 'read_failed', `无法读取 ${dir}：${(err as Error).message}`)
+  }
+  const texts = new Map<string, string | Error>()
+  for (const name of names) {
+    try {
+      texts.set(name, readFileSync(join(dir, name), 'utf8'))
+    } catch (err) {
+      texts.set(name, err as Error)
+    }
+  }
+  return workspaceSetOf(home, dir, names, texts)
+}
+
+const workspaceFileNames = (all: string[]) =>
+  all.filter((n) => /\.ya?ml$/.test(n) && !n.startsWith('.')).sort()
+
+/** 由读到的各文件内容组成项目登记（读法由调用方决定：异步或同步）。 */
+function workspaceSetOf(
+  home: string,
+  dir: string,
+  names: readonly string[],
+  texts: ReadonlyMap<string, string | Error>,
+): Result<WorkspaceSet> {
+  const workspaces: Workspace[] = []
+  const issues: ValidationIssue[] = []
+  const warnings: ValidationIssue[] = []
   for (const name of names) {
     const file = relative(home, join(dir, name))
     const base = name.replace(/\.ya?ml$/, '')
@@ -78,7 +119,9 @@ export async function loadWorkspaces(home: string): Promise<Result<WorkspaceSet>
       field === undefined ? { file, code, message } : { file, field, code, message }
     let data: unknown
     try {
-      data = parse(await readFile(join(dir, name), 'utf8'))
+      const text = texts.get(name)
+      if (text instanceof Error) throw text
+      data = parse(text ?? '')
     } catch (err) {
       issues.push(issue('invalid_yaml', `不是合法的 YAML：${(err as Error).message}`))
       continue

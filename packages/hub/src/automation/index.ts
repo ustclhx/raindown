@@ -1,0 +1,752 @@
+import {
+  type AutomationRule,
+  afterBound,
+  conditionDigest,
+  DATA_CHECKS,
+  type DataCheck,
+  type DataSource,
+  expandGoal,
+  type FlipBound,
+  fail,
+  INTERRUPT_FACTOR,
+  inWindow,
+  judge,
+  localDate,
+  MISCONFIGURED_TEXT,
+  type MisconfiguredCode,
+  ok,
+  type PinnedDeliverable,
+  type PrincipalAutomationEntry,
+  type PrincipalKind,
+  probeCriteriaDigest,
+  type RegisteredSecrets,
+  type Result,
+  readPrincipalsForAutomation,
+  readSourceSync,
+  readsExternalMatches,
+  ruleConfigProblems,
+  ruleFilesSync,
+  type SampleWriterKind,
+  type SourceSnapshot,
+  sampleRowsOf,
+  scheduleGroup,
+  snapshotOf,
+  subjectKey,
+  TRIGGERING_WRITERS,
+  triageGroup,
+  type WindowSample,
+  workspaceRefsSync,
+} from '@raindown/core'
+import type { ObservationsStore, StoredSample } from '../data/observations.ts'
+import { hubTaskCreated } from '../delivery/hub-task.ts'
+import type { EventInput, LedgerStore } from '../ledger/store.ts'
+import { generateTaskId } from '../ledger/tasks.ts'
+import { probeCron } from '../probe/service.ts'
+import type { InternalRule } from '../scheduler/index.ts'
+import type { ConfigRuleGroup } from '../scheduling/config-sync.ts'
+
+/**
+ * 自动化规则的求值（add-observations-and-triage D9、D10、D14；tasks 第 4 节）。
+ *
+ * **数据规则**：收数据口与探测在写完一批采样之后、同一段同步代码里调用 `judge`：现读全部角色文件 → 找出看这个
+ * 数据源的规则 → 按对象在本批首次出现的顺序逐个取窗口、判定 → 每判一个就更新本批内存里的分组占用、当日开单数、
+ * 当日翻转余额与受阻原因 → 全部判完一次 `appendMany(…, { check })` 写进账本。中间没有 `await`，两批同时到达
+ * 也排成先后两段同步代码，同一个故障只开一张任务。写账本失败时数据已经收下，返回"判定没有完成"，
+ * 这次丢掉的判定只在该对象下一次有采样时再判。
+ *
+ * **定时规则**：配置核对登记 `auto:<角色>:<规则>`（核对只比较编号与时间），触发时现读规则；停机错过的不补。
+ * 另登记 `auto:day-over`：每天零点关掉前一天的受阻条目。
+ *
+ * 规则配错（角色文件坏了、与首次签发不一致、数据源或约定不对、没有有效凭据……）时不开任务、不写越线，
+ * 已越线的有效规则仍可记录恢复。开单受阻时只记一条 `automation.fired{ misconfigured }` 并提醒本人。
+ */
+
+/** 每条规则每天最多写几次翻转（越线与恢复合计，所有对象）。 */
+export const FLIPS_PER_DAY_MAX = 50
+/** 收数据口判定没完成时给写入方的固定说明。 */
+export const JUDGE_FAILED_NOTE = '数据已收下，判定没有完成'
+const DAY_MS = 86_400_000
+/** 窗口一页读多少条（按行号从新到旧，够判定就停）。 */
+const WINDOW_PAGE = 200
+
+/** 收数据口与探测写完一批采样后同步调用的判定入口（与 `data/routes.ts` 的 `SampleJudge` 相同）。 */
+export type JudgeBatch = {
+  source: DataSource
+  writer: SampleWriterKind
+  store: ObservationsStore
+  rows: readonly number[]
+  subject_keys: readonly string[]
+}
+
+export interface AutomationDeps {
+  home: string
+  ledger: Pick<
+    LedgerStore,
+    | 'appendMany'
+    | 'seq'
+    | 'monitorState'
+    | 'openAutomationTask'
+    | 'automationDay'
+    | 'getInboxItem'
+    | 'listInboxItems'
+  >
+  /** 首次签发固定下来的事实（`principals.evidence`）；还没签发过为 null。 */
+  evidence(id: string): { kind: PrincipalKind; reads_external: boolean } | null
+  /** 这个角色此刻有没有有效凭据。 */
+  hasCredential(id: string): boolean
+  /** 当前策略版本（写进建单事件的 mandate）。 */
+  policyVersion(): string
+  registeredSecrets: RegisteredSecrets
+  now(): number
+  logger?: { warn(message: string, detail?: unknown): void }
+  newTaskId?: (nowMs: number) => string
+  /** 测试注入：读完窗口、判完之后，写账本之前调用（制造写账本失败）。 */
+  beforeAppend?: () => void
+}
+
+export interface Automation {
+  /** 数据规则的同步判定（收数据口与探测写完采样后调用）。 */
+  judge(batch: JudgeBatch): { judged: boolean; note?: string }
+  /** 配置核对用的 `auto:` 规则组。 */
+  readonly rules: ConfigRuleGroup
+  /** 定时规则到点（`auto:<角色>:<规则>` 的回调）；测试直接调用。 */
+  fireSchedule(role: string, rule: string, planned: Date): Result<{ written: number }>
+  /** 关掉日期已经过去的受阻条目（`auto:day-over` 的回调）；返回关了几条。 */
+  closeDayOver(): number
+}
+
+/** 受阻原因：额度用完、配置不当、翻转太多。 */
+type Blocked = 'limit_reached' | 'misconfigured' | 'observation_limit'
+
+/** 本批里一条规则的当日计数（从账本读一次，之后在内存里累加）。 */
+interface DayCounts {
+  opened: number
+  flips: number
+  outcomes: Set<string>
+  detail?: MisconfiguredCode
+}
+
+/** 规则主人此刻能不能执行这条规则：能就给出开任务要用的东西，不能就给问题码。 */
+type Readiness =
+  | {
+      ok: true
+      deliverable: PinnedDeliverable
+      wakePlan?: { role: string; pickup_minutes: number }
+      probeSnapshot?: { id: string; workspace: string; origin: 'internal'; criteria: string }
+    }
+  | { ok: false; code: MisconfiguredCode }
+
+const OPEN_LABEL = { triage: '分诊', task: '定时', review: '审查' } as const
+
+/** 受阻条目的标题片段与正文段落（写给不懂技术的人：哪条规则、为什么没开任务、要做什么）。 */
+function blockedText(
+  reason: Blocked,
+  o: { role: string; rule: AutomationRule; opened: number; detail?: MisconfiguredCode },
+): { title: string; body: string } {
+  const name = `规则 ${o.rule.id}（角色 ${o.role}）`
+  switch (reason) {
+    case 'limit_reached':
+      return {
+        title: '今天开的任务到上限了',
+        body: `${name}今天已经开了 ${o.opened} 张${OPEN_LABEL[o.rule.then.open]}任务，到了每天最多 ${o.rule.per_day} 张的上限，之后再出现的情况今天不再开任务，也不记成新的故障。明天零点起恢复。如果确实需要多开，可以调高这条规则的 per_day。`,
+      }
+    case 'misconfigured':
+      return {
+        title: '配置有问题',
+        body: `${name}今天曾因配置有问题未开任务：${o.detail ? MISCONFIGURED_TEXT[o.detail] : '规则现在不能执行'}。${o.detail === 'no_credential' ? '请为角色签发有效凭据并交给它' : '请检查角色和相关设置，可运行 raindown doctor 排查配置'}，之后下一批数据或下一次到点会照常判定。`,
+      }
+    case 'observation_limit':
+      return {
+        title: '今天来回变化太频繁',
+        body: `${name}今天来回变化太频繁（已经记了 ${FLIPS_PER_DAY_MAX} 次变坏或恢复），已暂停记录，明天恢复。数据照常收下，可以用 raindown data query <数据源标识> 查看。`,
+      }
+  }
+}
+
+const REASON_ORDER: readonly Blocked[] = ['limit_reached', 'misconfigured', 'observation_limit']
+
+/** 一个状态键的窗口：从新到旧读，读到截断处或够 n 条可用的就停（与 `judge` 的截断顺序一致）。 */
+function windowSamples(
+  store: ObservationsStore,
+  snap: SourceSnapshot,
+  subject_key: string,
+  check: DataCheck,
+  bound: FlipBound | null,
+  boundObservedAt: number | null,
+  intervalMs: number | null,
+): WindowSample[] {
+  const out: WindowSample[] = []
+  const gap = intervalMs === null ? null : INTERRUPT_FACTOR * intervalMs
+  const def = DATA_CHECKS[check.check] as {
+    usable: (s: WindowSample, c: DataCheck) => boolean
+  }
+  let before: StoredSample | null = null
+  let usable = 0
+  let newer: WindowSample | null = null
+  for (;;) {
+    const rows: StoredSample[] = store.read(snap, {
+      subject_key,
+      windowBefore: before,
+      limit: WINDOW_PAGE,
+    })
+    if (rows.length === 0) return out
+    for (const r of rows) {
+      before = r
+      const s: WindowSample = {
+        lib: store.libraryId,
+        row: r.row,
+        received_at: r.received_at,
+        observed_at: r.observed_at,
+        writer: r.writer,
+        source: r.source,
+        workspace: r.workspace,
+        origin: r.origin,
+        subject_key: r.subject_key,
+        status: r.status,
+        value: r.value,
+        fields: r.fields,
+      }
+      // 已经到了上一次翻转的边界：更早的都不在窗口里。
+      if (!afterBound(s, bound)) return out
+      const scope = { source: snap, subject_key, bound, bound_observed_at: boundObservedAt }
+      if (!inWindow(s, scope)) continue
+      out.push(s)
+      if (s.status === 'unknown') return out
+      if (gap !== null && newer && newer.received_at - s.received_at > gap) return out
+      if (def.usable(s, check)) usable++
+      if (usable >= check.n) return out
+      newer = s
+    }
+  }
+}
+
+export function createAutomation(d: AutomationDeps): Automation {
+  const newTaskId = d.newTaskId ?? ((ms: number) => generateTaskId(ms))
+
+  /** 规则主人此刻能不能执行这条规则（D9、D11：触发时现查）。 */
+  function readiness(
+    entry: PrincipalAutomationEntry,
+    rule: AutomationRule,
+    index: number,
+    workspaces: readonly string[],
+  ): Readiness {
+    if (!entry.ok) return { ok: false, code: entry.act ? 'act_capability' : 'role_invalid' }
+    const p = entry.principal
+    const fixed = d.evidence(p.id)
+    if (fixed !== null && fixed.kind !== p.kind) return { ok: false, code: 'role_invalid' }
+    if (!readsExternalMatches(p.reads_external, fixed?.reads_external ?? null)) {
+      return { ok: false, code: 'reads_external_mismatch' }
+    }
+    const files = ruleFilesSync(d.home, rule, workspaces, d.registeredSecrets)
+    const problem = ruleConfigProblems(rule, index, p, files)[0]
+    if (problem) return { ok: false, code: problem.code }
+    if (!files.deliverable.ok) return { ok: false, code: 'deliverable_missing' }
+    if (!d.hasCredential(p.id)) return { ok: false, code: 'no_credential' }
+    const deliverable = files.deliverable.data
+    // 约定含中枢取证时固定数据源快照（D14、D22）：所指数据源要在同一项目、是内部的、带探测。
+    const probe = deliverable.spec.checks.find((c) => c.checker === 'hub_probe')
+    let probeSnapshot: Extract<Readiness, { ok: true }>['probeSnapshot']
+    if (probe) {
+      const id = (probe.params as { source?: unknown }).source
+      const workspace =
+        rule.when.on === 'schedule'
+          ? rule.when.workspace
+          : files.source?.state === 'ok'
+            ? files.source.source.workspace
+            : null
+      const read = typeof id === 'string' ? readSourceSync(d.home, id, workspaces) : null
+      const src = read?.state === 'ok' ? read.source : null
+      if (!src?.probe || src.origin !== 'internal' || src.workspace !== workspace) {
+        return { ok: false, code: 'deliverable_has_hub_probe' }
+      }
+      probeSnapshot = {
+        id: src.id,
+        workspace: src.workspace,
+        origin: 'internal',
+        criteria: probeCriteriaDigest(src.probe),
+      }
+    }
+    return {
+      ok: true,
+      deliverable,
+      ...(p.wake ? { wakePlan: { role: p.id, pickup_minutes: p.wake.pickup_minutes } } : {}),
+      ...(probeSnapshot ? { probeSnapshot } : {}),
+    }
+  }
+
+  /** 全部角色的规则（文件坏了的也尽量读出规则，好记"配置有问题"）。 */
+  function allRules(workspaces: readonly string[]) {
+    return readPrincipalsForAutomation(d.home, workspaces).flatMap((entry) =>
+      (entry.ok ? (entry.principal.automation ?? []) : entry.automation).map((rule, index) => ({
+        entry,
+        rule,
+        index,
+      })),
+    )
+  }
+
+  /**
+   * 一次写入要用的收件箱计划：同一条规则同一天只有一个受阻条目，本批里先建的条目后面只改草稿，
+   * 已有的开放条目用 `inbox.item_updated`，已关闭的不动。
+   */
+  function blockedInbox(
+    drafts: EventInput[],
+    pending: Map<string, EventInput>,
+    o: {
+      role: string
+      rule: AutomationRule
+      day: string
+      workspace: string
+      reasons: readonly Blocked[]
+      opened: number
+      detail?: MisconfiguredCode
+    },
+  ) {
+    const id = `auto.${o.role}.${o.rule.id}.${o.day}`
+    const reasons = REASON_ORDER.filter((r) => o.reasons.includes(r))
+    const parts = reasons.map((r) =>
+      blockedText(r, {
+        role: o.role,
+        rule: o.rule,
+        opened: o.opened,
+        ...(o.detail === undefined ? {} : { detail: o.detail }),
+      }),
+    )
+    const title = `自动化 ${o.role}/${o.rule.id} ${parts.map((p) => p.title).join('、')}`
+    const body = parts.map((p) => p.body).join('\n\n')
+    const inBatch = pending.get(id)
+    if (inBatch) {
+      Object.assign(inBatch.payload as Record<string, unknown>, { title, body })
+      return
+    }
+    const existing = d.ledger.getInboxItem(id)
+    if (existing && existing.state !== 'open') return
+    const draft: EventInput = existing
+      ? {
+          type: 'inbox.item_updated',
+          workspace: o.workspace,
+          payload: { item_id: id, title, body },
+        }
+      : {
+          type: 'inbox.item_created',
+          workspace: o.workspace,
+          payload: {
+            item_id: id,
+            level: 'decide',
+            source: 'automation',
+            source_ref: `${o.role}/${o.rule.id}`,
+            title,
+            body,
+          },
+        }
+    drafts.push(draft)
+    pending.set(id, draft)
+  }
+
+  /** 当天已经记过的受阻原因（含本批）；收件箱正文按它们合成。 */
+  const reasonsOf = (counts: DayCounts) => REASON_ORDER.filter((r) => counts.outcomes.has(r))
+
+  function judgeBatch(batch: JudgeBatch): { judged: boolean; note?: string } {
+    if (!TRIGGERING_WRITERS.includes(batch.writer)) return { judged: false }
+    const at = d.now()
+    const day = localDate(new Date(at))
+    const since = new Date(at - 3 * DAY_MS).toISOString()
+    const src = batch.source
+    const snap = snapshotOf(src)
+    const workspaces = workspaceRefsSync(d.home)
+    const plans = allRules(workspaces).filter(
+      ({ rule }) => rule.when.on === 'data' && rule.when.source === src.id,
+    )
+    if (plans.length === 0) return { judged: true }
+    const seqBefore = d.ledger.seq()
+    const intervalMs = src.probe
+      ? src.probe.every_minutes * 60_000
+      : src.expect_every_minutes !== undefined
+        ? src.expect_every_minutes * 60_000
+        : null
+    const drafts: EventInput[] = []
+    const inbox = new Map<string, EventInput>()
+    /** 本批里新开的任务：分组 → 任务编号（"同类同时只开一张"要在本批内也成立）。 */
+    const opened = new Map<string, string>()
+    const counted = new Map<string, DayCounts>()
+    const countsOf = (role: string, rule: string): DayCounts => {
+      const k = `${role}|${rule}`
+      let c = counted.get(k)
+      if (!c) {
+        const r = d.ledger.automationDay(role, rule, day, since)
+        c = { ...r, outcomes: new Set(r.outcomes) }
+        counted.set(k, c)
+      }
+      return c
+    }
+    for (const { entry, rule, index } of plans) {
+      if (
+        rule.when.on !== 'data' ||
+        (rule.if.check !== 'consecutive_failures' && rule.if.check !== 'threshold')
+      )
+        continue
+      const check = rule.if
+      const role = entry.id
+      // 能不能执行只在要越线时才查（多数批次判定为不变，不必读数据源与约定文件）。
+      let readyMemo: Readiness | undefined
+      const readyOf = () => {
+        readyMemo ??= readiness(entry, rule, index, workspaces)
+        return readyMemo
+      }
+      const cond = conditionDigest(rule, snap)
+      const group = triageGroup(role, rule.id, cond)
+      const counts = countsOf(role, rule.id)
+      const block = (reason: Blocked, detail?: MisconfiguredCode) => {
+        if (counts.outcomes.has(reason)) return
+        counts.outcomes.add(reason)
+        if (detail) counts.detail = detail
+        drafts.push({
+          type: 'automation.fired',
+          workspace: src.workspace,
+          payload: {
+            role,
+            rule: rule.id,
+            day,
+            trigger: 'data',
+            target: { source: src.id },
+            outcome: reason,
+            ...(reason === 'misconfigured' && detail ? { detail_code: detail } : {}),
+          },
+        })
+        blockedInbox(drafts, inbox, {
+          role,
+          rule,
+          day,
+          workspace: src.workspace,
+          reasons: reasonsOf(counts),
+          opened: counts.opened,
+          ...(counts.detail ? { detail: counts.detail } : {}),
+        })
+      }
+      for (const subject_key of batch.subject_keys) {
+        if (check.subject !== undefined && subjectKey(check.subject) !== subject_key) continue
+        const key = { role, rule: rule.id, cond, subject_key }
+        const st = d.ledger.monitorState(key)
+        const bound: FlipBound | null = st
+          ? { received_at: Date.parse(st.bound.received_at), lib: st.bound.lib, row: st.bound.row }
+          : null
+        const boundObservedAt = st ? Date.parse(st.observed_at) : null
+        const samples = windowSamples(
+          batch.store,
+          snap,
+          subject_key,
+          check,
+          bound,
+          boundObservedAt,
+          intervalMs,
+        )
+        const verdict = judge({
+          check,
+          source: snap,
+          subject_key,
+          state: st?.state ?? 'normal',
+          bound,
+          bound_observed_at: boundObservedAt,
+          interval_ms: intervalMs,
+          samples,
+        })
+        if (verdict.verdict === 'hold') continue
+        // 恢复只记录事实，不要求角色仍能领任务。角色文件本身无效时仍不执行。
+        if (verdict.verdict === 'recovered' && !entry.ok) continue
+        // 翻转余额先于一切：第 51 次起当天只停止写入（D10）。
+        if (counts.flips >= FLIPS_PER_DAY_MAX) {
+          block('observation_limit')
+          continue
+        }
+        const last = verdict.used.at(-1) as WindowSample
+        const flip = {
+          samples: sampleRowsOf(verdict.used),
+          bound: {
+            received_at: new Date(last.received_at).toISOString(),
+            lib: last.lib,
+            row: last.row,
+          },
+          observed_at: new Date(last.observed_at).toISOString(),
+          day,
+        }
+        const openTask = opened.get(group) ?? d.ledger.openAutomationTask(group)
+        if (verdict.verdict === 'recovered') {
+          counts.flips++
+          drafts.push({
+            type: 'observation.recovered',
+            workspace: src.workspace,
+            payload: {
+              key,
+              crossed_seq: st?.crossed_seq as number,
+              ...flip,
+              ...(openTask ? { task: openTask } : {}),
+            },
+          })
+          if (openTask) {
+            drafts.push({
+              type: 'task.observed',
+              task_id: openTask,
+              workspace: src.workspace,
+              payload: { task: openTask, kind: 'recovered' },
+            })
+          }
+          continue
+        }
+        const ready = readyOf()
+        if (!ready.ok) {
+          block('misconfigured', ready.code)
+          continue
+        }
+        // 越线：分组里已有没结束的任务先于开单额度（附加观察不占开单额度）。
+        const crossed = {
+          key,
+          source: src.id,
+          workspace: src.workspace,
+          n: check.n,
+          ...flip,
+        }
+        if (openTask) {
+          counts.flips++
+          drafts.push(
+            {
+              type: 'observation.crossed',
+              workspace: src.workspace,
+              payload: { ...crossed, outcome: 'attached', task: openTask },
+            },
+            {
+              type: 'task.observed',
+              task_id: openTask,
+              workspace: src.workspace,
+              payload: { task: openTask, kind: 'crossed' },
+            },
+          )
+          continue
+        }
+        if (counts.opened >= rule.per_day) {
+          block('limit_reached')
+          continue
+        }
+        const id = newTaskId(at)
+        counts.opened++
+        counts.flips++
+        opened.set(group, id)
+        drafts.push(
+          hubTaskCreated(id, {
+            workspace: src.workspace,
+            goal: expandGoal(rule.then.goal, { source: src.id }),
+            context: [`source:${src.id}`],
+            deliverable: ready.deliverable,
+            role,
+            rule: rule.id,
+            open: 'triage',
+            cond,
+            mark: { target: 'triage_task', source: { id: src.id, origin: src.origin } },
+            policyVersion: d.policyVersion(),
+            ...(ready.wakePlan ? { wakePlan: ready.wakePlan } : {}),
+            ...(ready.probeSnapshot ? { probeSnapshot: ready.probeSnapshot } : {}),
+          }),
+          {
+            type: 'observation.crossed',
+            workspace: src.workspace,
+            payload: { ...crossed, outcome: 'opened', task: id },
+          },
+        )
+      }
+    }
+    if (drafts.length === 0) return { judged: true }
+    d.beforeAppend?.()
+    const written = d.ledger.appendMany(drafts, {
+      actor: 'hub',
+      at,
+      // 读状态、窗口与计数和写入之间账本没有别的写入（同一段同步代码；防的是将来有人在中间加了等待）。
+      check: () =>
+        d.ledger.seq() === seqBefore
+          ? ok(null)
+          : fail('retryable', 'hub_busy', '判定期间账本有别的写入'),
+    })
+    if (!written.ok) {
+      d.logger?.warn('自动化判定没有写进账本，这批数据已收下', {
+        source: src.id,
+        code: written.error.code,
+      })
+      return { judged: false, note: JUDGE_FAILED_NOTE }
+    }
+    return { judged: true }
+  }
+
+  function safeJudge(batch: JudgeBatch): { judged: boolean; note?: string } {
+    try {
+      return judgeBatch(batch)
+    } catch (err) {
+      // 判定出了意外也不能让已收下的数据变成失败。
+      d.logger?.warn('自动化判定出错，这批数据已收下', {
+        source: batch.source.id,
+        error: err instanceof Error ? err.name : 'unknown',
+      })
+      return { judged: false, note: JUDGE_FAILED_NOTE }
+    }
+  }
+
+  function fireSchedule(
+    roleId: string,
+    ruleId: string,
+    planned: Date,
+    expectedCron?: string,
+  ): Result<{ written: number }> {
+    const at = d.now()
+    const day = localDate(new Date(at))
+    const since = new Date(at - 3 * DAY_MS).toISOString()
+    const workspaces = workspaceRefsSync(d.home)
+    // 触发时现读规则（核对只比较编号与时间，只改了动作时这里拿到的是新的）。
+    const found = allRules(workspaces).find(
+      ({ entry, rule }) => entry.id === roleId && rule.id === ruleId && rule.when.on === 'schedule',
+    )
+    if (found?.rule.when.on !== 'schedule') return ok({ written: 0 })
+    if (expectedCron !== undefined && scheduleCron(found.rule) !== expectedCron)
+      return ok({ written: 0 })
+    const { entry, rule, index } = found
+    const workspace = found.rule.when.workspace
+    const group = scheduleGroup(roleId, rule.id, workspace)
+    // 分组里有没结束的任务：这次什么也不做、不写账本。
+    if (d.ledger.openAutomationTask(group)) return ok({ written: 0 })
+    const r = d.ledger.automationDay(roleId, rule.id, day, since)
+    const counts: DayCounts = { ...r, outcomes: new Set(r.outcomes) }
+    const ready = readiness(entry, rule, index, workspaces)
+    const drafts: EventInput[] = []
+    const base = {
+      role: roleId,
+      rule: rule.id,
+      day,
+      trigger: 'schedule' as const,
+      target: { workspace },
+      planned_at: planned.toISOString(),
+    }
+    const block = (reason: 'limit_reached' | 'misconfigured', detail?: MisconfiguredCode) => {
+      if (counts.outcomes.has(reason)) return
+      counts.outcomes.add(reason)
+      if (detail) counts.detail = detail
+      drafts.push({
+        type: 'automation.fired',
+        workspace,
+        payload: {
+          ...base,
+          outcome: reason,
+          ...(reason === 'misconfigured' && detail ? { detail_code: detail } : {}),
+        },
+      })
+      blockedInbox(drafts, new Map(), {
+        role: roleId,
+        rule,
+        day,
+        workspace,
+        reasons: reasonsOf(counts),
+        opened: counts.opened,
+        ...(counts.detail ? { detail: counts.detail } : {}),
+      })
+    }
+    if (!ready.ok) block('misconfigured', ready.code)
+    else if (counts.opened >= rule.per_day) block('limit_reached')
+    else {
+      const id = newTaskId(at)
+      drafts.push(
+        hubTaskCreated(id, {
+          workspace,
+          goal: rule.then.goal,
+          context: [],
+          deliverable: ready.deliverable,
+          role: roleId,
+          rule: rule.id,
+          open: 'task',
+          cond: conditionDigest(rule),
+          mark: { target: 'schedule_task' },
+          policyVersion: d.policyVersion(),
+          ...(ready.wakePlan ? { wakePlan: ready.wakePlan } : {}),
+          ...(ready.probeSnapshot ? { probeSnapshot: ready.probeSnapshot } : {}),
+        }),
+        { type: 'automation.fired', workspace, payload: { ...base, outcome: 'opened', task: id } },
+      )
+    }
+    if (drafts.length === 0) return ok({ written: 0 })
+    const written = d.ledger.appendMany(drafts, { actor: 'hub', at })
+    if (!written.ok) return written
+    return ok({ written: written.data.length })
+  }
+
+  function closeDayOver(): number {
+    const today = localDate(new Date(d.now()))
+    let closed = 0
+    for (const item of d.ledger.listInboxItems({
+      state: 'open',
+      source: 'automation',
+      limit: -1,
+    })) {
+      const date = item.id.slice(item.id.lastIndexOf('.') + 1)
+      if (!item.id.startsWith('auto.') || date >= today) continue
+      const r = d.ledger.appendMany(
+        [
+          {
+            type: 'inbox.item_closed',
+            ...(item.workspace ? { workspace: item.workspace } : {}),
+            payload: { item_id: item.id, reason: 'day_over' },
+          },
+        ],
+        { actor: 'hub' },
+      )
+      if (r.ok) closed++
+      else d.logger?.warn('受阻条目没能按日关闭', { item: item.id, code: r.error.code })
+    }
+    return closed
+  }
+
+  /** 定时规则换成 cron（中枢本地时间）。 */
+  function scheduleCron(rule: AutomationRule): string | null {
+    if (rule.when.on !== 'schedule') return null
+    const w = rule.when
+    if (w.every_minutes !== undefined) return probeCron(w.every_minutes)
+    const hm = (at: string) => {
+      const [h, m] = at.split(':').map(Number)
+      return `${m} ${h}`
+    }
+    if (w.daily_at !== undefined) return `${hm(w.daily_at)} * * *`
+    if (w.weekly !== undefined) {
+      const dow = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(w.weekly.day)
+      return `${hm(w.weekly.at)} * * ${dow}`
+    }
+    return null
+  }
+
+  const rules: ConfigRuleGroup = {
+    prefix: 'auto:',
+    read: () => {
+      const out: InternalRule[] = [
+        {
+          id: 'auto:day-over',
+          cron: '0 0 * * *',
+          // 停机跨过零点时启动后补一次（missed 也执行）。
+          onFire: () => {
+            closeDayOver()
+          },
+        },
+      ]
+      for (const { entry, rule } of allRules(workspaceRefsSync(d.home))) {
+        const cron = scheduleCron(rule)
+        if (cron === null) continue
+        const role = entry.id
+        out.push({
+          id: `auto:${role}:${rule.id}`,
+          cron,
+          onFire: (planned, missed) => {
+            // 停机或睡眠错过的不补（D1）：下一次照常。
+            if (missed) return
+            const r = fireSchedule(role, rule.id, planned, cron)
+            if (!r.ok)
+              d.logger?.warn('定时规则没有记下', { role, rule: rule.id, code: r.error.code })
+          },
+        })
+      }
+      return out
+    },
+  }
+
+  return { judge: safeJudge, rules, fireSchedule, closeDayOver }
+}

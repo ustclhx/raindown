@@ -74,6 +74,15 @@ export async function readSource(
   id: string,
   workspaces?: readonly string[],
 ): Promise<SourceRead> {
+  return readSourceSync(home, id, workspaces ?? (await workspaceRefs(home)))
+}
+
+/** 同步读一份数据源文件（自动化判定与配置核对用）；结果与 `readSource` 相同。 */
+export function readSourceSync(
+  home: string,
+  id: string,
+  workspaces: readonly string[],
+): SourceRead {
   if (sourceIdProblems(id).length > 0) return { state: 'absent' }
   const dir = inspectSourcesDir(home)
   if (dir.state !== 'ok') return { state: 'absent' }
@@ -91,7 +100,7 @@ export async function readSource(
   }
   const yaml = parseYaml(file.text, '数据源文件')
   if (!yaml.ok) return { state: 'invalid', problems: yaml.problems }
-  const checked = checkSourceFile(yaml.value, workspaces ?? (await workspaceRefs(home)))
+  const checked = checkSourceFile(yaml.value, workspaces)
   if (!checked.ok) return { state: 'invalid', problems: checked.problems }
   return { state: 'ok', source: dataSourceOf(id, checked.file) }
 }

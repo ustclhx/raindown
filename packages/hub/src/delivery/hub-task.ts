@@ -13,7 +13,7 @@ import type { EventInput } from '../ledger/store.ts'
 /**
  * 中枢建的交付任务（add-observations-and-triage D14）：分诊、定时、审查任务都由中枢写入（写入者 `hub`），
  * 只读、负责人是使用者本人、指给规则主人，带自动化来源；外部数据源引出的带来源标记，审查任务带 `review_of`。
- * 第 4、7 节开任务时用它生成 `task.created`；第 5 节只在测试夹具里用。
+ * 第 4 节（分诊、定时）、第 7 节（审查）开任务时用它生成 `task.created`。
  *
  * 只生成事件，不写账本：调用方用 `ledger.append(draft, { actor: 'hub' })` 写入，写入收口照常核对分组、
  * 指派、审查对象等约束（`hub/src/ledger/observation-checks.ts`）。
@@ -34,6 +34,13 @@ export interface HubTaskInput {
   /** 来源标记的推导输入（D12）：分诊按数据源、审查按原任务与结果单、定时不带。 */
   mark: Extract<ProvenanceInput, { target: 'triage_task' | 'review_task' | 'schedule_task' }>
   policyVersion: string
+  /**
+   * 叫醒计划（add-observations-and-triage D14、role-wake）：规则主人登记了叫醒方式时由中枢算出，
+   * `{ role: 主人, pickup_minutes: 主人此刻的值 }`；没登记不带。
+   */
+  wakePlan?: { role: string; pickup_minutes: number }
+  /** 约定含中枢取证时中枢固定的数据源快照（D14、D22）；不含不带。 */
+  probeSnapshot?: { id: string; workspace: string; origin: 'internal'; criteria: string }
 }
 
 /** 自动化分组：分诊按（主人、规则、条件），定时按（主人、规则、项目），审查按（主人、规则、原任务、结果单）。 */
@@ -79,6 +86,8 @@ export function hubTaskCreated(id: string, i: HubTaskInput): EventInput {
       },
       ...(i.review_of === undefined ? {} : { review_of: i.review_of }),
       ...(provenance === undefined ? {} : { provenance }),
+      ...(i.probeSnapshot === undefined ? {} : { probe_snapshot: i.probeSnapshot }),
+      ...(i.wakePlan === undefined ? {} : { wake_plan: i.wakePlan }),
     },
   } as EventInput
 }

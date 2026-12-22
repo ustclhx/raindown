@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS samples (
   probe       TEXT
 );
 CREATE INDEX IF NOT EXISTS samples_subject ON samples (source, subject_key, id);
+CREATE INDEX IF NOT EXISTS samples_window ON samples (source, subject_key, received_at, id);
 CREATE INDEX IF NOT EXISTS samples_source ON samples (source, id);
 CREATE INDEX IF NOT EXISTS samples_expires ON samples (expires_at);
 `
@@ -129,6 +130,8 @@ export interface ObservationsStore {
       subject_key?: string
       after?: number
       before?: number
+      /** 规则窗口按收到时间和行号倒序，null 从最新开始。普通查询仍按行号。 */
+      windowBefore?: Pick<StoredSample, 'received_at' | 'row'> | null
       since?: number
       descending?: boolean
       limit?: number
@@ -287,6 +290,10 @@ export async function openObservations(
         where.push('id < ?')
         params.push(o.before)
       }
+      if (o.windowBefore) {
+        where.push('(received_at, id) < (?, ?)')
+        params.push(o.windowBefore.received_at, o.windowBefore.row)
+      }
       if (o.since !== undefined) {
         where.push('received_at >= ?')
         params.push(o.since)
@@ -294,7 +301,7 @@ export async function openObservations(
       return (
         conn
           .prepare(
-            `SELECT * FROM samples WHERE ${where.join(' AND ')} ORDER BY id ${o.descending ? 'DESC' : 'ASC'} LIMIT ?`,
+            `SELECT * FROM samples WHERE ${where.join(' AND ')} ORDER BY ${o.windowBefore !== undefined ? 'received_at DESC, id DESC' : o.descending ? 'id DESC' : 'id ASC'} LIMIT ?`,
           )
           .all(...params, o.limit ?? -1) as Row[]
       ).map(toSample)

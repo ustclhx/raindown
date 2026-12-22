@@ -70,6 +70,271 @@
                         "type": "integer",
                         "minimum": -9007199254740991,
                         "maximum": 9007199254740991
+                      },
+                      "automation": {
+                        "description": "自动化规则；没写时不带",
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                              "description": "规则标识，角色内唯一"
+                            },
+                            "when": {
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "on": {
+                                      "type": "string",
+                                      "const": "data",
+                                      "description": "数据进来时"
+                                    },
+                                    "source": {
+                                      "type": "string",
+                                      "pattern": "^[a-z][a-z0-9-]{1,31}$",
+                                      "description": "哪个数据源"
+                                    }
+                                  },
+                                  "required": [
+                                    "on",
+                                    "source"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "on": {
+                                      "type": "string",
+                                      "const": "delivered",
+                                      "description": "交了结果单时"
+                                    }
+                                  },
+                                  "required": [
+                                    "on"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "on": {
+                                      "type": "string",
+                                      "const": "schedule",
+                                      "description": "定时"
+                                    },
+                                    "workspace": {
+                                      "type": "string",
+                                      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                                      "description": "在哪个项目里开任务；必须写，主人要能进"
+                                    },
+                                    "every_minutes": {
+                                      "type": "integer",
+                                      "minimum": -9007199254740991,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "daily_at": {
+                                      "description": "每天几点（HH:MM，中枢本地时间）",
+                                      "type": "string",
+                                      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                                    },
+                                    "weekly": {
+                                      "description": "每周哪天几点",
+                                      "type": "object",
+                                      "properties": {
+                                        "day": {
+                                          "type": "string",
+                                          "enum": [
+                                            "mon",
+                                            "tue",
+                                            "wed",
+                                            "thu",
+                                            "fri",
+                                            "sat",
+                                            "sun"
+                                          ]
+                                        },
+                                        "at": {
+                                          "type": "string",
+                                          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                                        }
+                                      },
+                                      "required": [
+                                        "day",
+                                        "at"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "required": [
+                                    "on",
+                                    "workspace"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              ],
+                              "description": "什么时候：数据进来时、交了结果单时、定时"
+                            },
+                            "if": {
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "check": {
+                                      "type": "string",
+                                      "const": "consecutive_failures"
+                                    },
+                                    "n": {
+                                      "type": "integer",
+                                      "minimum": 1,
+                                      "maximum": 100
+                                    },
+                                    "subject": {
+                                      "description": "只看这个对象；不写时每个对象各判各的",
+                                      "type": "string",
+                                      "pattern": "^[A-Za-z0-9._:/-]{1,64}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "check",
+                                    "n"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "check": {
+                                      "type": "string",
+                                      "const": "threshold"
+                                    },
+                                    "field": {
+                                      "type": "string",
+                                      "pattern": "^(value|fields\\.[a-z0-9_]{1,32})$",
+                                      "description": "value 或 fields.<键>"
+                                    },
+                                    "op": {
+                                      "type": "string",
+                                      "enum": [
+                                        "gt",
+                                        "gte",
+                                        "lt",
+                                        "lte"
+                                      ]
+                                    },
+                                    "value": {
+                                      "type": "number"
+                                    },
+                                    "n": {
+                                      "type": "integer",
+                                      "minimum": 1,
+                                      "maximum": 100
+                                    },
+                                    "subject": {
+                                      "description": "只看这个对象；不写时每个对象各判各的",
+                                      "type": "string",
+                                      "pattern": "^[A-Za-z0-9._:/-]{1,64}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "check",
+                                    "field",
+                                    "op",
+                                    "value",
+                                    "n"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "check": {
+                                      "type": "string",
+                                      "const": "deliverable_is"
+                                    },
+                                    "names": {
+                                      "minItems": 1,
+                                      "maxItems": 8,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string",
+                                        "pattern": "^[a-z][a-z0-9-]{0,47}$",
+                                        "description": "交付约定名，对应 config/deliverables/<名字>.yaml"
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "check",
+                                    "names"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "check": {
+                                      "type": "string",
+                                      "const": "always"
+                                    }
+                                  },
+                                  "required": [
+                                    "check"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              ],
+                              "description": "满足什么：只能从登记过的判定里选"
+                            },
+                            "then": {
+                              "type": "object",
+                              "properties": {
+                                "open": {
+                                  "type": "string",
+                                  "enum": [
+                                    "triage",
+                                    "review",
+                                    "task"
+                                  ],
+                                  "description": "triage 分诊、review 审查、task 定时任务"
+                                },
+                                "goal": {
+                                  "type": "string",
+                                  "description": "目标文字，1–1000 字节；分诊可用 {source}，审查可用 {task}"
+                                },
+                                "deliverable": {
+                                  "description": "交付约定名；缺省分诊 triage、审查 review、定时 general",
+                                  "type": "string",
+                                  "pattern": "^[a-z][a-z0-9-]{0,47}$"
+                                }
+                              },
+                              "required": [
+                                "open",
+                                "goal"
+                              ],
+                              "additionalProperties": false,
+                              "description": "做什么：开一张只读任务"
+                            },
+                            "per_day": {
+                              "default": 3,
+                              "description": "每天最多开几张，1–20，缺省 3",
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 20
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "when",
+                            "if",
+                            "then",
+                            "per_day"
+                          ],
+                          "additionalProperties": false,
+                          "description": "一条自动化规则：什么时候、满足什么、做什么，加每天上限"
+                        }
                       }
                     },
                     "required": [

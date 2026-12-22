@@ -58,6 +58,8 @@ export interface PrincipalServiceDeps {
    * 只出现在本人看的 `show` 里；不提供时为空。
    */
   recentWakes?: (id: string) => WakeRecentRecord[]
+  /** 角色文件经官方入口写成之后（加、改、删）：自动化的定时规则立即重新核对（第 4 节）。 */
+  onWritten?: () => void
 }
 
 export interface PrincipalService {
@@ -232,7 +234,14 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
       ? ''
       : `。凭据已全部撤销，以下凭据文件没能删除，请手动删除它们：\n${paths.join('\n')}`
 
-  return {
+  /** 写成功之后通知一声（定时规则立即核对，不等 30 秒的清扫）。 */
+  const notify = async <T>(r: Promise<Result<T>>): Promise<Result<T>> => {
+    const done = await r
+    if (done.ok) deps.onWritten?.()
+    return done
+  }
+
+  const service: PrincipalService = {
     kindEvidence,
     evidence,
     lastUsedAt,
@@ -425,5 +434,11 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
         affected: revoked.data.affected ?? [],
       })
     },
+  }
+  return {
+    ...service,
+    add: (req) => notify(service.add(req)),
+    edit: (id, req) => notify(service.edit(id, req)),
+    remove: (id) => notify(service.remove(id)),
   }
 }

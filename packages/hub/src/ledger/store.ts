@@ -41,6 +41,7 @@ import {
   type LedgerEventDraft,
   type ListTasksQuery,
   type ManagedTaskView,
+  type MisconfiguredCode,
   type NodeView,
   type NormalizedField,
   normalizePrUrl,
@@ -398,6 +399,31 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   }[]
   /** 收件箱条目的来源标记（D12：派生的条目记下来源标记，出口据此处理）；没有为 null。 */
   inboxItemProvenance(itemId: string): Provenance | null
+  /**
+   * 一个状态键此刻的监测状态（add-observations-and-triage D10，第 4 节补的读入口）：取自投影 `monitor_states`。
+   * 从没翻转过为 null（按正常）。
+   */
+  monitorState(key: { role: string; rule: string; cond: string; subject_key: string }): {
+    state: 'normal' | 'crossed'
+    n: number
+    flip_seq: number
+    crossed_seq: number | null
+    bound: { received_at: string; lib: string; row: number }
+    observed_at: string
+  } | null
+  /** 自动化分组里还没结束的任务（D10：同类同时只开一张）；没有为 null。按建单先后取最早一张。 */
+  openAutomationTask(group: string): string | null
+  /**
+   * 一条规则在某个本地日期的计数（D10，第 4 节补的读入口）：自动开了几张任务（`opened` 的越线与触发）、
+   * 翻转几次（越线与恢复），以及当天已经记过的受阻原因。都按事件里写入时定下的 `day` 算，重放不重算。
+   * `sinceIso` 是事件时间的下界（只为走索引，调用方给当天之前足够早的时刻）。
+   */
+  automationDay(
+    role: string,
+    rule: string,
+    day: string,
+    sinceIso: string,
+  ): { opened: number; flips: number; outcomes: string[]; detail?: MisconfiguredCode }
   /**
    * 这个角色手里的普通任务（不含试单）：`claim` 它持有有效领取的；`expired` 它的领取到期、
    * 等使用者安排的；`assigned` 指给它的待领任务。
@@ -3654,6 +3680,71 @@ function createStore(
           samples: { lib: p.samples.lib, rows: p.samples.rows },
         }
       })
+    },
+    monitorState(key) {
+      const r = get<{
+        state: 'normal' | 'crossed'
+        n: number
+        flip_seq: number
+        crossed_seq: number | null
+        bound_json: string
+        observed_at: string
+      }>(
+        `SELECT state, n, flip_seq, crossed_seq, bound_json, observed_at FROM monitor_states
+          WHERE role = ? AND rule = ? AND cond = ? AND subject_key = ?`,
+        key.role,
+        key.rule,
+        key.cond,
+        key.subject_key,
+      )
+      if (!r) return null
+      return {
+        state: r.state,
+        n: r.n,
+        flip_seq: r.flip_seq,
+        crossed_seq: r.crossed_seq,
+        bound: JSON.parse(r.bound_json) as { received_at: string; lib: string; row: number },
+        observed_at: r.observed_at,
+      }
+    },
+    openAutomationTask(group) {
+      return (
+        get<{ id: string }>(
+          `SELECT id FROM tasks WHERE automation_group = ?
+             AND status NOT IN ('done', 'failed', 'cancelled') ORDER BY created_seq LIMIT 1`,
+          group,
+        )?.id ?? null
+      )
+    },
+    automationDay(role, rule, day, sinceIso) {
+      const rows = all<{ type: string; outcome: string | null; detail: MisconfiguredCode | null }>(
+        `SELECT type, json_extract(payload_json, '$.outcome') AS outcome,
+                json_extract(payload_json, '$.detail_code') AS detail FROM events
+          WHERE type IN ('observation.crossed', 'observation.recovered', 'automation.fired')
+            AND ts >= ?
+            AND json_extract(payload_json, '$.day') = ?
+            AND COALESCE(json_extract(payload_json, '$.key.role'), json_extract(payload_json, '$.role')) = ?
+            AND COALESCE(json_extract(payload_json, '$.key.rule'), json_extract(payload_json, '$.rule')) = ?`,
+        sinceIso,
+        day,
+        role,
+        rule,
+      )
+      let opened = 0
+      let flips = 0
+      let detail: MisconfiguredCode | undefined
+      const outcomes = new Set<string>()
+      for (const r of rows) {
+        if (r.type === 'automation.fired') {
+          if (r.outcome === 'misconfigured' && r.detail) detail = r.detail
+          if (r.outcome === 'opened') opened++
+          else if (r.outcome) outcomes.add(r.outcome)
+          continue
+        }
+        flips++
+        if (r.type === 'observation.crossed' && r.outcome === 'opened') opened++
+      }
+      return { opened, flips, outcomes: [...outcomes], ...(detail ? { detail } : {}) }
     },
     inboxItemProvenance(itemId) {
       const r = get<{ provenance_json: string | null }>(

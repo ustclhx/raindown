@@ -1,5 +1,6 @@
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { type AutomationRule, automationRules } from '../automation/schema.ts'
 import {
   type DeliverablesDirState,
   inspectConfigSubdir,
@@ -10,15 +11,10 @@ import {
 import type { SpecProblem } from '../deliverables/types.ts'
 import { redactSecrets } from '../ledger/redact.ts'
 import { fail, ok, type Result } from '../result.ts'
-import { loadWorkspaces } from '../workspaces.ts'
+import { loadWorkspaces, loadWorkspacesSync } from '../workspaces.ts'
+import { type PrincipalFile, principalFile } from './file.ts'
 import { roleFileConflicts } from './permits.ts'
-import {
-  type Principal,
-  type PrincipalFile,
-  principalFile,
-  principalId,
-  wakeConfigOf,
-} from './types.ts'
+import { hasActCapability, type Principal, principalId, wakeConfigOf } from './types.ts'
 
 /**
  * 角色文件的读取（add-role-claims D2）：`config/principals/<标识>.yaml`。
@@ -60,7 +56,10 @@ export function checkPrincipalFile(
 ): { ok: true; file: PrincipalFile } | { ok: false; problems: PrincipalProblem[] } {
   const parsed = principalFile.safeParse(raw)
   if (!parsed.success) return { ok: false, problems: issuesToProblems(parsed.error.issues, raw) }
-  const conflicts = roleFileConflicts(parsed.data)
+  const conflicts = roleFileConflicts({
+    ...parsed.data,
+    automation_rules: parsed.data.automation?.length ?? 0,
+  })
   if (conflicts.length > 0) return { ok: false, problems: conflicts }
   const known = new Set(workspaces)
   const missing = parsed.data.workspaces.flatMap((ref, i) =>
@@ -80,6 +79,7 @@ export const principalOf = (id: string, file: PrincipalFile): Principal => ({
   reads_external: file.reads_external,
   claim_minutes: file.claim_minutes,
   ...(file.wake === undefined ? {} : { wake: wakeConfigOf(file.wake) }),
+  ...(file.automation === undefined ? {} : { automation: structuredClone(file.automation) }),
 })
 
 /** 一份角色文件的读取结果：不存在、不合法（逐条问题）或合法。 */
@@ -100,6 +100,39 @@ export async function readPrincipal(
   id: string,
   workspaces?: readonly string[],
 ): Promise<PrincipalRead> {
+  return readPrincipalSync(home, id, workspaces ?? (await workspaceRefs(home)))
+}
+
+/** 当前登记的项目引用（同步读）；读不出时为空。 */
+export function workspaceRefsSync(home: string): string[] {
+  const loaded = loadWorkspacesSync(home)
+  return loaded.ok ? loaded.data.workspaces.map((w) => w.ref) : []
+}
+
+/**
+ * 同步读一份角色文件（add-observations-and-triage D10：自动化判定在写采样与写账本之间的同一段同步代码里现读）。
+ * 读法与结果和 `readPrincipal` 相同。
+ */
+export function readPrincipalSync(
+  home: string,
+  id: string,
+  workspaces: readonly string[],
+): PrincipalRead {
+  const raw = readPrincipalRaw(home, id)
+  if (raw.state !== 'yaml') return raw
+  const checked = checkPrincipalFile(raw.value, workspaces)
+  if (!checked.ok) return { state: 'invalid', problems: checked.problems }
+  return { state: 'ok', principal: principalOf(id, checked.file) }
+}
+
+/** 读到 YAML 这一步：不存在、文件本身不合法，或解析出的值。 */
+function readPrincipalRaw(
+  home: string,
+  id: string,
+):
+  | { state: 'absent' }
+  | { state: 'invalid'; problems: PrincipalProblem[] }
+  | { state: 'yaml'; value: unknown } {
   if (principalIdProblems(id).length > 0) return { state: 'absent' }
   const dir = inspectPrincipalsDir(home)
   if (dir.state !== 'ok') return { state: 'absent' }
@@ -117,9 +150,63 @@ export async function readPrincipal(
   }
   const yaml = parseYaml(file.text, '角色文件')
   if (!yaml.ok) return { state: 'invalid', problems: yaml.problems }
-  const checked = checkPrincipalFile(yaml.value, workspaces ?? (await workspaceRefs(home)))
-  if (!checked.ok) return { state: 'invalid', problems: checked.problems }
-  return { state: 'ok', principal: principalOf(id, checked.file) }
+  return { state: 'yaml', value: yaml.value }
+}
+
+/**
+ * 自动化判定用：全部角色文件的同步读取结果（按文件名排序）。文件不合法时仍尽量取出它写的规则
+ * （`automation` 单独能通过规则模式时），判定据此记"配置有问题"（D9：手改的文件在触发时现查）。
+ */
+export type PrincipalAutomationEntry =
+  | { id: string; ok: true; principal: Principal }
+  | {
+      id: string
+      ok: false
+      problems: PrincipalProblem[]
+      /** 文件里能单独读出的规则；读不出为空。 */
+      automation: AutomationRule[]
+      /** 文件里写的能力里有没有动手类的（判定"配置有问题"的原因用）。 */
+      act: boolean
+    }
+
+export function readPrincipalsForAutomation(
+  home: string,
+  workspaces: readonly string[],
+): PrincipalAutomationEntry[] {
+  const dir = inspectPrincipalsDir(home)
+  if (dir.state !== 'ok') return []
+  const out: PrincipalAutomationEntry[] = []
+  for (const file of readdirSync(dir.path).sort()) {
+    if (!file.endsWith('.yaml') || file.startsWith('.')) continue
+    const id = file.slice(0, -'.yaml'.length)
+    if (principalIdProblems(id).length > 0) continue
+    const raw = readPrincipalRaw(home, id)
+    if (raw.state === 'absent') continue
+    if (raw.state === 'invalid') {
+      out.push({ id, ok: false, problems: raw.problems, automation: [], act: false })
+      continue
+    }
+    const checked = checkPrincipalFile(raw.value, workspaces)
+    if (checked.ok) {
+      out.push({ id, ok: true, principal: principalOf(id, checked.file) })
+      continue
+    }
+    const value =
+      raw.value !== null && typeof raw.value === 'object' && !Array.isArray(raw.value)
+        ? (raw.value as Record<string, unknown>)
+        : {}
+    const rules = automationRules.safeParse(value.automation)
+    out.push({
+      id,
+      ok: false,
+      problems: checked.problems,
+      automation: rules.success ? rules.data : [],
+      act:
+        Array.isArray(value.can) &&
+        hasActCapability(value.can.filter((item): item is string => typeof item === 'string')),
+    })
+  }
+  return out
 }
 
 const describe = (problems: readonly PrincipalProblem[]) =>

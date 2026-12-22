@@ -663,6 +663,20 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           { from: current.status, type: 'task.requeued' },
         )
       }
+      // 自动化开的任务（add-observations-and-triage D10）：同一分组已有没结束的任务时不重试，
+      // 在写事务里核对，与中枢开单同一把锁，避免同一个故障同时有两张进行中的任务。
+      const group = ledger.taskObservation(task.id)?.automation_group ?? null
+      const busy = group === null ? null : ledger.openAutomationTask(group)
+      if (busy !== null) {
+        return fail(
+          'failure',
+          'group_busy',
+          `这个故障已经有一张进行中的任务 ${busy}，这张不再重试`,
+          {
+            task: busy,
+          },
+        )
+      }
       // 重试的原指派也按领取规则检查（add-observations-and-triage D11）：原指派的角色领不了这张任务时
       // 当场拒绝，说明怎么改派。角色已不在或不能进项目时照旧重试（不改指派，任务页提示改派）。
       if (loaded?.ok && contract) {
