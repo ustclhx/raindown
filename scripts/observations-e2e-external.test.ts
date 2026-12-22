@@ -12,6 +12,7 @@ import {
   mcp,
   newTask,
   noModelCalls,
+  pageForm,
   report,
   tempFile,
   tool,
@@ -19,6 +20,8 @@ import {
   type World,
   WS,
   waitFor,
+  webSession,
+  withField,
 } from './observations-e2e-fixtures.ts'
 
 /**
@@ -89,7 +92,30 @@ describe('验收 5：外部阅读角色不能配写权限或密钥', () => {
       viaApi.body?.error?.code,
     ]).toEqual([1, 'invalid_role', 422, 'invalid_role'])
     expect(treeDigest(config) === before).toBe(true)
-    // TODO(9B)：网页角色页加能力同样 invalid_role、文件不变，等网页合并后补。
+    // 网页：角色页上"建任务"是禁用的，照页面表单原样提交不会带上它；绕过页面硬加 task_create 同样 422、文件与提交不变。
+    const web = await webSession(w)
+    const rolePage = await web.get('/ui/roles/feed-reader')
+    const edit = pageForm(rolePage.html, '/ui/roles/feed-reader')
+    const createBox = edit?.controls.find((c) => c.name === 'can' && c.value === 'task_create')
+    expect([
+      rolePage.status,
+      createBox?.disabled,
+      rolePage.html.includes('value="task_create" disabled=""/>建任务</label>'),
+      edit?.fields.some(([k, v]) => k === 'can' && v === 'task_create'),
+    ]).toEqual([200, true, true, false])
+    const forced = await web.post(
+      '/ui/roles/feed-reader',
+      withField(edit?.fields ?? [], 'can', [
+        ...(edit?.fields ?? []).filter(([k]) => k === 'can').map(([, v]) => v),
+        'task_create',
+      ]),
+    )
+    expect([
+      forced.status,
+      forced.html.includes('invalid_role'),
+      treeDigest(config) === before,
+      (await w.seq()) === seq0,
+    ]).toEqual([422, true, true, true])
     // 改 reads_external 被拒。
     const flip = await w.rd(['role', 'edit', 'feed-reader', '--reads-external', 'false'])
     expect(treeDigest(config) === before).toBe(true)
@@ -103,6 +129,18 @@ describe('验收 5：外部阅读角色不能配写权限或密钥', () => {
     // 正向对照：同一入口改名字会改文件。
     const rename = await w.rd(['role', 'edit', 'feed-reader', '--name', '读外部'])
     expect([rename.code, treeDigest(config) === before]).toEqual([0, false])
+    // 正向对照（网页）：同一张表单只改名字，保存成功、文件改变。
+    const renamed = treeDigest(config)
+    const webRename = await web.post(
+      '/ui/roles/feed-reader',
+      withField(
+        pageForm((await web.get('/ui/roles/feed-reader')).html, '/ui/roles/feed-reader')?.fields ??
+          [],
+        'name',
+        ['外部阅读'],
+      ),
+    )
+    expect([webRename.status, treeDigest(config) === renamed]).toEqual([303, false])
 
     // 叫醒密钥：本人建一张只读任务指给它，接收端收到正确的鉴权（正向确认）。
     const t = await newTask(w, { goal: '读一下外部订阅', assignee: 'feed-reader', readonly: true })
@@ -174,6 +212,19 @@ describe('验收 5：外部阅读角色不能配写权限或密钥', () => {
     const beforeWriter = treeDigest(config)
     const asWriter = await w.rd(['source', 'edit', 'site-log', '--writer', 'feed-reader'])
     expect([asWriter.code === 0, treeDigest(config) === beforeWriter]).toEqual([false, true])
+    // 网页：内部数据源的设置页照真实表单勾上它做写入者，同样被拒、文件不变；正向对照：同一张表单只改名字能保存。
+    const sourceForm = async () =>
+      pageForm((await web.get('/ui/sources/site-log')).html, '/ui/sources/site-log')?.fields ?? []
+    const webWriter = await web.post(
+      '/ui/sources/site-log',
+      withField(await sourceForm(), 'writers', ['feed-reader']),
+    )
+    expect([webWriter.status, treeDigest(config) === beforeWriter]).toEqual([422, true])
+    const webSourceRename = await web.post(
+      '/ui/sources/site-log',
+      withField(await sourceForm(), 'name', ['站点日志（改）']),
+    )
+    expect([webSourceRename.status, treeDigest(config) === beforeWriter]).toEqual([303, false])
     const internalPut = await w.api(
       'POST',
       '/v1/data/site-log',
@@ -287,6 +338,52 @@ describe('补充 C：手建只读', () => {
     expect(await unchanged(() => newTask(w, { goal: '改一下配置', assignee: 'fr' }))).toEqual(LIMIT)
     expect((await newTask(w, { goal: '改一下配置', assignee: 'tb' })).status).toBe(201)
 
+    // 2'. 网页新建任务页：照真实表单指给 fr、不勾只读，同样 403 external_reader_limit、没有变化；
+    //     正向对照：同一张表单勾上只读建成，fr 收到通知。
+    const web = await webSession(w)
+    const taskForm = async (assignee: string, readonly: boolean) => {
+      const page = await web.get('/ui/tasks/new')
+      const form = pageForm(page.html, '/ui/tasks')
+      const box = form?.controls.find((c) => c.name === 'readonly')
+      let fields = withField(form?.fields ?? [], 'workspace', [WS])
+      fields = withField(fields, 'goal', [`网页建的任务（${assignee}）`])
+      fields = withField(fields, 'assignee', [assignee])
+      fields = withField(fields, 'readonly', readonly && box ? [box.value] : [])
+      return { page, form, fields }
+    }
+    const blank = await taskForm('fr', false)
+    expect([
+      blank.page.status,
+      blank.form?.controls.some((c) => c.name === 'assignee' && c.type === 'select'),
+      blank.page.html.includes('能读外部内容，只接只读任务'),
+      blank.form?.controls.find((c) => c.name === 'readonly')?.checked,
+    ]).toEqual([200, true, true, false])
+    expect(
+      await unchanged(async () => {
+        const r = await web.post('/ui/tasks', blank.fields)
+        return {
+          status: r.status,
+          code: r.html.includes('external_reader_limit') ? 'external_reader_limit' : undefined,
+        }
+      }),
+    ).toEqual(LIMIT)
+    const seqWeb = await w.seq()
+    const viaWeb = await web.post('/ui/tasks', (await taskForm('fr', true)).fields)
+    const createdWeb = (await w.events(seqWeb)).filter((e) => e.type === 'task.created')
+    // 只读记在建任务那条记录上；对照：第 2 步指给 tb 的普通任务没有这个标记。
+    const tbCreated = (await w.events()).find(
+      (e) => e.type === 'task.created' && e.payload?.contract?.assignee === 'tb',
+    )
+    expect([
+      viaWeb.status,
+      createdWeb.length,
+      createdWeb[0]?.payload?.contract?.assignee,
+      createdWeb[0]?.payload?.readonly,
+      tbCreated !== undefined && tbCreated.payload?.readonly === undefined,
+    ]).toEqual([303, 1, 'fr', true, true])
+    await waitFor('网页建的只读任务通知到 fr', () => w.rx.count('fr') === 2 || undefined)
+    expect(w.rx.authMatches('fr').at(-1)).toBe(true)
+
     // 3. 重试：原指派为 late 的普通任务报失败后，late 改成能读外部内容，重试 403；正向对照：原指派 tb 的重试成功。
     const failed = async (assignee: string) => {
       const t = await newTask(w, { goal: `做一件事（${assignee}）`, assignee })
@@ -362,6 +459,44 @@ describe('补充 C：手建只读', () => {
     const sTb = await propose('tb')
     expect(await unchanged(approve(sFr, 'fr'))).toEqual(LIMIT)
     expect((await approve(sTb, 'tb')()).status).toBe(200)
+    // 网页：建议页选 fr、不勾只读时不给"批准并建任务"；选 fr 勾只读才给。照真实表单看过之后又改了下拉或只读再点批准：
+    //     与画面上那份快照（approval）不一致，409、没有变化。正向对照：选 tb 照原样批准，建成指给 tb 的任务。
+    const sWeb = await propose('fr')
+    const approvePath = `/ui/suggestions/${sWeb}/approve`
+    const preview = async (query: string) => {
+      const r = await web.get(`/ui/suggestions/${sWeb}?${query}`)
+      return { status: r.status, form: pageForm(r.html, approvePath) }
+    }
+    const frPlain = await preview('assignee=fr&deliverable=general')
+    const frRo = await preview('assignee=fr&deliverable=general&readonly=true')
+    expect([frPlain.status, frPlain.form, frRo.status, frRo.form !== null]).toEqual([
+      200,
+      null,
+      200,
+      true,
+    ])
+    const roSnapshot = frRo.form?.fields ?? []
+    const snapshotOf = (fields: [string, string][]) =>
+      JSON.parse(fields.find(([k]) => k === 'approval')?.[1] ?? 'null')
+    expect([snapshotOf(roSnapshot)?.assignee?.id, snapshotOf(roSnapshot)?.readonly]).toEqual([
+      'fr',
+      true,
+    ])
+    const stale = async (fields: [string, string][]) => {
+      const [seq, digest] = [await w.seq(), treeDigest(config)]
+      const r = await web.post(approvePath, fields)
+      return [r.status, (await w.seq()) === seq, treeDigest(config) === digest]
+    }
+    expect(await stale(withField(roSnapshot, 'readonly', []))).toEqual([409, true, true])
+    expect(await stale(withField(roSnapshot, 'assignee', ['tb']))).toEqual([409, true, true])
+    const tbPreview = await preview('assignee=tb&deliverable=general')
+    const seqApprove = await w.seq()
+    const approvedWeb = await web.post(approvePath, tbPreview.form?.fields ?? [])
+    const createdByApprove = (await w.events(seqApprove)).filter((e) => e.type === 'task.created')
+    expect([
+      approvedWeb.status,
+      createdByApprove.map((e) => [e.payload?.contract?.assignee, e.payload?.readonly]),
+    ]).toEqual([303, [['tb', undefined]]])
 
     // 6. 角色直接调接口带只读：403 user_only；正向对照：不带只读成功。
     const roleRo = await unchanged(() =>

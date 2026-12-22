@@ -20,6 +20,7 @@ import {
   type World,
   WS,
   waitFor,
+  webSession,
 } from './observations-e2e-fixtures.ts'
 
 /**
@@ -141,7 +142,17 @@ describe('验收 1：纯探测的正常一天', () => {
     ).toEqual([[false, true]])
     const shown = await w.rd(['report', 'show', '--date', DATE], { json: false })
     expect([shown.code, shown.out.includes('这一天一切正常')]).toEqual([0, true])
-    // TODO(9A)：日报页 /ui/reports/<D> 写"这一天一切正常"，等网页合并后补。
+    // 日报页同样写"这一天一切正常"；对照：装好之前的日子没有日报，页面不写这句。
+    const web = await webSession(w)
+    const pageD = await web.get(`/ui/reports/${DATE}`)
+    const pageBefore = await web.get(`/ui/reports/${localDate(D - 10 * DAY)}`)
+    expect([
+      pageD.status,
+      pageD.html.includes('这一天一切正常'),
+      pageBefore.status,
+      pageBefore.html.includes('这一天没有日报'),
+      pageBefore.html.includes('这一天一切正常'),
+    ]).toEqual([200, true, 200, true, false])
 
     // 正向对照：次日让靶子回 503 三次，出现 1 张任务、1 次越线，叫醒接收端收到 1 次。
     const before = await w.seq()
@@ -315,7 +326,9 @@ describe('验收 7：监测中断不开"对方挂了"的任务', () => {
       'secret_missing',
     ])
     expect(
-      (await listText()).includes(`监测中断（${sinceB} 以来没有数据；原因：取不到登记的密钥）`),
+      (await listText()).includes(
+        `监测中断（自 ${sinceB} 起没收到新数据；原因：取不到登记的密钥）`,
+      ),
     ).toBe(true)
     // 手改文件去掉鉴权（命令行没有清除鉴权的选项）：下一次计划探测起恢复。
     const bFile = join(raindownPaths(w.home).config, 'sources', 'site-b.yaml')
@@ -334,7 +347,7 @@ describe('验收 7：监测中断不开"对方挂了"的任务', () => {
       sinceC,
       undefined,
     ])
-    expect((await listText()).includes(`监测中断（${sinceC} 以来没有数据）`)).toBe(true)
+    expect((await listText()).includes(`监测中断（自 ${sinceC} 起没收到新数据）`)).toBe(true)
 
     // —— X+1 日 10:00 后停机 2 小时，期间靶子回 503；重启后先看状态，再恢复靶子。
     await runTo(at(1, 10))
@@ -351,7 +364,7 @@ describe('验收 7：监测中断不开"对方挂了"的任务', () => {
       sinceA,
       undefined,
     ])
-    expect((await listText()).includes(`监测中断（${sinceA} 以来没有数据）`)).toBe(true)
+    expect((await listText()).includes(`监测中断（自 ${sinceA} 起没收到新数据）`)).toBe(true)
     ta.status(200)
     await runTo(at(2, 8, 31))
     const firstAfterA =

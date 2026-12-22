@@ -304,7 +304,7 @@ describe('补充 B：中枢取证', () => {
     const pageP = await (await webSession(w)).get(`/ui/tasks/${P.id}`)
     expect([
       shownP.out.includes('没测成（中枢在查的时候停了）'),
-      pageP.html.includes('没测成（中枢在查的时候停了）'),
+      pageP.html.includes('没测成（Raindown 检查中途停了）'),
     ]).toEqual([true, true])
 
     // 7. 重查中停机：第 2 次在途时停机，重启后作废，不自动补查。
@@ -332,7 +332,7 @@ describe('补充 B：中枢取证', () => {
     const pageQ = await (await webSession(w)).get(`/ui/tasks/${Q.id}`)
     expect([
       shownQ.out.includes('没测成（中枢在查的时候停了）'),
-      pageQ.html.includes('没测成（中枢在查的时候停了）'),
+      pageQ.html.includes('没测成（Raindown 检查中途停了）'),
     ]).toEqual([true, true])
 
     // 取证前后采样行数不变、没有观察事件；正向对照：本人"再探一次"写一条采样并触发规则。

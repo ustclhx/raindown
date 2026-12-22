@@ -680,9 +680,12 @@ export async function webSession(w: World) {
       const res = await fetch(`${base}${path}`, { headers: { Cookie: cookie }, redirect: 'manual' })
       return { status: res.status, html: await res.text() }
     },
-    async post(path: string, fields: Record<string, string>) {
+    /** 字段可以是对象，也可以是 `pageForm` 取出的有序列表（同名多项照原样提交）。 */
+    async post(path: string, fields: Record<string, string> | [string, string][]) {
       const form = new FormData()
-      for (const [k, v] of Object.entries(fields)) form.append(k, v)
+      for (const [k, v] of Array.isArray(fields) ? fields : Object.entries(fields)) {
+        form.append(k, v)
+      }
       const res = await fetch(`${base}${path}`, {
         method: 'POST',
         headers: { Cookie: cookie, Origin: base },
@@ -692,4 +695,110 @@ export async function webSession(w: World) {
       return { status: res.status, html: await res.text(), location: res.headers.get('location') }
     },
   }
+}
+
+const decodeHtml = (s: string) =>
+  s
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+
+const attrsOf = (tag: string) => {
+  const out = new Map<string, string>()
+  for (const m of tag.matchAll(/\s([a-zA-Z_:-]+)(?:="([^"]*)")?/g)) {
+    out.set(m[1] as string, decodeHtml(m[2] ?? ''))
+  }
+  return out
+}
+
+/** 页面上一张表单里的一个控件（照浏览器的提交规则判断它会不会被带上）。 */
+export interface FormControl {
+  name: string
+  value: string
+  type: string
+  checked: boolean
+  disabled: boolean
+}
+
+/**
+ * 从页面里取出提交到 `action` 的那张表单，按浏览器的规则算出提交的字段：
+ * 禁用的不带，复选框和单选框只带勾上的，下拉框带选中的（没有选中的带第一项），文本框带原值。
+ * 提交地址也可以是表单里某个按钮的 `formaction`：这时取它所在的表单，并带上这个按钮自己的名字和值。
+ * 找不到时返回 null。
+ */
+export function pageForm(
+  html: string,
+  action: string,
+): { fields: [string, string][]; controls: FormControl[] } | null {
+  const quoted = action.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  let start = html.search(new RegExp(`<form[^>]*\\saction="${quoted}"`))
+  let button: Map<string, string> | null = null
+  if (start < 0) {
+    const b = new RegExp(`<button\\b[^>]*\\sformaction="${quoted}"[^>]*>`).exec(html)
+    if (!b) return null
+    button = attrsOf(b[0].slice(0, -1))
+    start = html.lastIndexOf('<form', b.index)
+    if (start < 0) return null
+  }
+  const end = html.indexOf('</form>', start)
+  const body = html.slice(start, end < 0 ? undefined : end)
+  const controls: FormControl[] = []
+  for (const m of body.matchAll(
+    /<input\b[^>]*>|<select\b([^>]*)>([\s\S]*?)<\/select>|<textarea\b([^>]*)>([\s\S]*?)<\/textarea>/g,
+  )) {
+    const raw = m[0]
+    if (raw.startsWith('<input')) {
+      const a = attrsOf(raw.slice(0, -1))
+      const type = a.get('type') ?? 'text'
+      if (!a.has('name') || type === 'submit' || type === 'button') continue
+      controls.push({
+        name: a.get('name') as string,
+        value: a.get('value') ?? (type === 'checkbox' || type === 'radio' ? 'on' : ''),
+        type,
+        checked: a.has('checked'),
+        disabled: a.has('disabled'),
+      })
+    } else if (raw.startsWith('<select')) {
+      const a = attrsOf(m[1] ?? '')
+      if (!a.has('name')) continue
+      const options = [...(m[2] ?? '').matchAll(/<option\b([^>]*)>/g)].map((o) =>
+        attrsOf(o[1] ?? ''),
+      )
+      const chosen = options.find((o) => o.has('selected')) ?? options[0]
+      controls.push({
+        name: a.get('name') as string,
+        value: chosen?.get('value') ?? '',
+        type: 'select',
+        checked: true,
+        disabled: a.has('disabled'),
+      })
+    } else {
+      const a = attrsOf(m[3] ?? '')
+      if (!a.has('name')) continue
+      controls.push({
+        name: a.get('name') as string,
+        value: decodeHtml((m[4] ?? '').replace(/^\r?\n/, '')),
+        type: 'textarea',
+        checked: true,
+        disabled: a.has('disabled'),
+      })
+    }
+  }
+  const fields = controls
+    .filter((c) => !c.disabled && (c.type !== 'checkbox' && c.type !== 'radio' ? true : c.checked))
+    .map((c): [string, string] => [c.name, c.value])
+  const pressed = button?.get('name')
+  if (button && pressed) fields.push([pressed, button.get('value') ?? ''])
+  return { fields, controls }
+}
+
+/** 改表单字段：把名为 `name` 的各项换成 `values`（空数组即去掉，相当于取消勾选或清空）。 */
+export function withField(
+  fields: [string, string][],
+  name: string,
+  values: string[],
+): [string, string][] {
+  return [...fields.filter(([k]) => k !== name), ...values.map((v): [string, string] => [name, v])]
 }
