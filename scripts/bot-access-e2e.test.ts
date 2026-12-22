@@ -276,20 +276,9 @@ afterAll(async () => {
 }, 60_000)
 
 describe('bot 接入：不开模型的端到端', () => {
-  test('8.1 接入：建收通知角色 aa、签发凭据、按通用说明连上网络入口', async () => {
-    const add = await rd([
-      'role',
-      'add',
-      'aa',
-      '--name',
-      '验收',
-      '--kind',
-      'automated',
-      '--workspace',
-      WS,
-      `--wake-url=${rx.url('aa')}`,
-      '--wake-no-auth',
-    ])
+  test('8.1 接入：给演示里现成的角色 aa 登记叫醒方式、签发凭据、按通用说明连上网络入口', async () => {
+    // 演示环境的 init 已经建好角色 aa（D19）：这里只给它登记叫醒方式，再签发一份验收用的凭据。
+    const add = await rd(['role', 'edit', 'aa', `--wake-url=${rx.url('aa')}`, '--wake-no-auth'])
     expect([add.code, add.json?.data?.wake?.url === rx.url('aa')]).toEqual([0, true])
     const issued = await rd(['role', 'credential', 'issue', 'aa', '--note', '验收'])
     cred.aa = issued.json?.data?.credential?.file ?? ''
