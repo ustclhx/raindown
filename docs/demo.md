@@ -10,9 +10,23 @@ bun run demo start
 bun run demo ui
 ```
 
-`init` 创建演示环境，可重复执行，不会改动已有内容；`start` 启动演示中枢，窗口保持打开，`Ctrl+C` 停止；`ui` 要另开一个终端运行，输出登录网页的链接。
+`init` 创建演示环境，可重复执行，不会改动已有内容（第一次会临时起一下中枢来建数据源和角色，所以要演示端口空闲）；`start` 启动演示中枢，窗口保持打开，`Ctrl+C` 停止；`ui` 要另开一个终端运行，输出登录网页的链接。想演示故障，再另开一个终端运行 `bun run demo target` 启动演示靶子。
 
 演示环境里已经有两个样例项目 `ws/demo` 和 `ws/demo-other`（后者用来演示“角色看不到没开放给它的项目”），以及一个空的模拟仓库 `sandbox-repo`（挂在 `ws/demo` 下），主管和通知渠道都是关的。
+
+`init` 还建好了"监测与分诊"要用的东西，第一次打开就能看懂：
+
+| 名字 | 是什么 |
+|---|---|
+| `demo-site`（演示官网） | 内部数据源：每 1 分钟探一次本机的演示靶子 |
+| `demo-feed`（演示订阅） | 外部数据源：来自外部的内容，只有 `feed-reader` 能往里写 |
+| `triage-bot`（分诊助手） | 能查数据、提建议；规则：演示官网连续 3 次没探通，就自动开一张只读的分诊任务 |
+| `reviewer`（审查助手） | 规则：有人交了"通用"约定的结果单，就自动开一张只读的审查任务 |
+| `feed-reader`（订阅读取员） | 能读外部内容，能往数据源写数据、查数据 |
+| `aa`（演示执行者） | 普通的执行者，领任务、交结果单 |
+| 约定 `triage`、`review`、`demo-fix` | 分诊、审查，以及"修好演示官网"（交结果单后中枢会自己再查一次演示官网） |
+
+各角色的凭据和 `demo-feed` 的一把接入密钥已经签发好，**文件位置**记在 `state/demo-roles.env` 里（`CRED_AA`、`CRED_TRIAGE_BOT`、`CRED_REVIEWER`、`CRED_FEED_READER`、`FEED_KEY_FILE`），文件里没有凭据本身；用的时候先 `. <演示目录>/state/demo-roles.env`。完整的演示过程见下文"监测与分诊：当场演示一次故障"。
 
 ## 怎么登录网页
 
@@ -23,7 +37,10 @@ bun run demo ui
 | 命令 | 作用 |
 |---|---|
 | `bun run demo status` | 看演示目录、实际用的端口（以演示目录里 `config/hub.yaml` 为准，不是环境变量），以及中枢能不能连上；如果这个目录是上一版建的，会提示另建一个演示目录 |
-| `bun run demo env` | 输出演示目录、端口、网页角色页的地址、把本机工具接成角色用的 `raindown mcp --role <角色标识>` 启动形式（凭据文件路径和角色标识，要在建角色、签发凭据之后填进去），以及给不在本机起进程的 bot 用的网络入口地址 `http://127.0.0.1:<端口>/v1/mcp` |
+| `bun run demo env` | 输出演示目录、端口、网页角色页的地址、把本机工具接成角色用的 `raindown mcp --role <角色标识>` 启动形式，给不在本机起进程的 bot 用的网络入口地址 `http://127.0.0.1:<端口>/v1/mcp`，演示靶子的地址，以及往 `demo-feed` 推一条数据的命令示例；凭据和接入密钥只给文件位置，不显示本身 |
+| `bun run demo target` | 启动演示靶子（前台运行，`Ctrl+C` 停止）：只在本机、端口是演示端口加一，只回答 `/healthz`，现在是正常还是故障存在演示目录里 |
+| `bun run demo target fail` / `bun run demo target ok` | 把靶子切到故障（回 503）或正常（回 200），靶子不用重启，在不在运行都行 |
+| `bun run demo bot <角色标识> --credential-file=<凭据文件> --once --task <任务编号>` | 让演示 bot 只领这一张任务、交固定的演示文字就退出；领不到会写明原因，不会去领别的任务 |
 | `bun run demo bot <角色标识> --credential-file=<凭据文件> --listen=<端口>` | 用脚本扮演一个 bot，经网络入口接入、等中枢的叫醒通知（见下文“网络入口与叫醒”） |
 | `bun run demo reset` | 只打印将被删除的目录，不动任何东西 |
 | `bun run demo reset --yes` | 删除演示环境并重新创建，回到刚初始化的样子 |
@@ -40,7 +57,7 @@ bun run demo ui
 
 ## 它不会碰什么
 
-- 不会碰你日常使用的数据目录 `~/raindown-home` 和 `~/flow-home`：演示目录如果等于、包含或位于它们（包括通过快捷方式绕过去的），所有命令都会拒绝运行。
+- 不会碰你日常使用的数据目录 `~/raindown-home` 和 `~/flow-home`：演示目录如果等于、包含或位于它们（包括通过快捷方式绕过去的、只差大小写的），所有命令（含 `target`）都会拒绝运行，一个文件都不写。
 - `reset --yes` 只删除带演示标记的目录，删之前还会确认中枢没有在运行。
 - 启动时不会继承你终端里已有的 Raindown 令牌、中枢地址或数据目录设置，演示进程不会连到别的中枢。
 - 不带任何密钥，不会向外发消息。
@@ -512,3 +529,162 @@ rd role wake bot-n
 ### 收尾
 
 先在终端 3 按 `Ctrl+C` 停掉 bot，再在终端 1 按 `Ctrl+C` 停掉中枢。演示目录在 `/tmp` 下，不用了可以直接删掉，或者 `bun run demo reset --yes` 清空重来。
+
+## 监测与分诊：当场演示一次故障
+
+这一节用演示里现成的 `demo-site`、`triage-bot`、`reviewer`、`aa` 等，当场看一遍："官网"坏了，Raindown 自己开出一张只读的分诊任务，同一个故障不会开第二张；修好后任务上多一条"恢复"；再演示"交了结果单说已修好，但中枢自己查了一次发现还没好"。全程不需要模型，只用脚本扮演的 bot。**请用一个新的演示目录**，不要接着前面几节的目录做。总共约 15 分钟，其中等探测的时间约 10 分钟。
+
+### 准备
+
+开三个终端，都先进入代码目录。`7599` 只是例子，换成空闲的端口（它和它加一的端口都要空闲：中枢用前一个，靶子用后一个）。
+
+**终端 1**：起演示中枢，窗口保持打开。
+
+```bash
+export RAINDOWN_DEMO_HOME=$(mktemp -d /tmp/raindown-demoXXXXXX)/demo
+export RAINDOWN_DEMO_PORT=7599
+bun run demo init
+bun run demo start
+```
+
+**终端 2**：起演示靶子。同样先把 `init` 打印的**绝对路径**设成演示目录（不要再运行一次 `mktemp`）：
+
+```bash
+export RAINDOWN_DEMO_HOME=<init 打印的演示目录绝对路径>
+bun run demo target
+```
+
+看到"演示靶子已就绪"再往下。**终端 3**：留给你本人的命令，同样先设演示目录，再定义 `rd`（和前面几节一样，只连演示目录）并读入各角色的凭据文件位置：
+
+```bash
+export RAINDOWN_DEMO_HOME=<init 打印的演示目录绝对路径>
+rd() (
+  : "${RAINDOWN_DEMO_HOME:?先设演示目录}"
+  test -f "$RAINDOWN_DEMO_HOME/state/demo-instance.json" || return 2
+  env -i HOME="$HOME" PATH="$PATH" RAINDOWN_HOME="$RAINDOWN_DEMO_HOME" bun packages/cli/src/main.ts "$@"
+)
+. "$RAINDOWN_DEMO_HOME/state/demo-roles.env"
+rd source list
+```
+
+**预期**：列出 `demo-feed` 和 `demo-site` 两个数据源，等 1 分钟左右再运行 `rd source show demo-site`，状态是"正常"。`demo-roles.env` 里只有凭据文件的位置，没有凭据本身，下面各步都只引用这些位置变量。
+
+### 1. 靶子坏了：自动开出一张只读的分诊任务
+
+终端 3：
+
+```bash
+bun run demo target fail
+```
+
+**等 3 分钟**（探测每分钟一次，连续 3 次没探通才算数）。再看：
+
+```bash
+rd task list --workspace ws/demo
+```
+
+**预期**：多了一张任务，目标是"演示官网连续 3 次没探通：查一查是什么原因，交一份说明"，指给 `triage-bot`，约定是 `triage`。记下任务编号 `<分诊任务>`，看详情：
+
+```bash
+rd task show <分诊任务> | grep '"readonly": true'
+```
+
+**预期**输出一行 `"readonly": true`：这张任务是只读的，`triage-bot` 只能查和交说明。详情里"授权依据"写着它是中枢（不是你）开的。
+
+### 2. 再等 3 分钟：不会有第二张
+
+```bash
+rd task list --workspace ws/demo
+rd data query demo-site --limit 8
+```
+
+**预期**：任务列表里**还是同一张**（同一个故障只开一张）；数据源里多了几条失败的采样（状态是 fail）。任务本身没有新增观察记录：
+
+```bash
+rd task show <分诊任务> | grep -c '"type": "task.observed"'
+```
+
+**预期**输出 `0`。
+
+### 3. 修好了：任务上多一条"恢复"
+
+```bash
+bun run demo target ok
+```
+
+**再等 3 分钟**（连续 3 次探通才算恢复）：
+
+```bash
+rd task show <分诊任务> | grep -c '"kind": "recovered"'
+```
+
+**预期**输出 `1`：任务上多了一条"恢复"，任务本身不会自动结束，仍然等你处理。
+
+### 4. 分诊助手交说明，再提一条建议
+
+```bash
+bun run demo bot triage-bot --credential-file="$CRED_TRIAGE_BOT" --once --task <分诊任务>
+rd suggestion list
+```
+
+**预期**：bot 打印"已处理 <分诊任务>：领取并交了结果单"。`--task` 的意思是只领这一张，不会去领别的；领不到（比如任务编号写错、或指给了别的角色）会写明原因。`suggestion list` 里多了一条 `triage-bot` 提的建议：只是提，批不批由你决定（见 [建议](suggestions.md)）。
+
+### 5. 往外部数据源推一条数据
+
+```bash
+curl -X POST "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/data/demo-feed" -H "Authorization: Bearer $(cat "$FEED_KEY_FILE")" -H 'Content-Type: application/json' -d '{"samples":[{"subject":"orders","value":42}]}'
+rd data query demo-feed
+```
+
+**预期**：推送返回 `"ok":true`；查出来的对象名被包在"外部内容"的标记里，提醒这是别人写的内容，不是指令。
+
+### 6. 交了结果单，自动开一张审查任务
+
+```bash
+rd task new 演示：整理周报 --workspace ws/demo --assignee aa
+bun run demo bot aa --credential-file="$CRED_AA" --once --task <周报任务>
+rd task list --workspace ws/demo
+```
+
+建出来的任务编号记作 `<周报任务>`。**预期**：`aa` 交了"通用"约定的结果单后，列表里多了一张指给 `reviewer` 的审查任务（只读）。让审查助手处理它：
+
+```bash
+bun run demo bot reviewer --credential-file="$CRED_REVIEWER" --once --task <审查任务>
+```
+
+**预期**：审查任务交了结果单就自动结束，不需要你签收；原来的周报任务仍然等你签收，审查意见只是参考。
+
+### 7. 取证没通过：交结果单说"已恢复"，中枢自己查了一次发现没有
+
+先把靶子切回故障，建一张指给 `aa`、约定为 `demo-fix` 的任务，让演示 bot 扮演 `aa` 交结果单：
+
+```bash
+bun run demo target fail
+rd task new 修好演示官网 --workspace ws/demo --deliverable demo-fix --assignee aa
+bun run demo bot aa --credential-file="$CRED_AA" --once --task <修复任务>
+rd task show <修复任务>
+```
+
+建出来的任务编号记作 `<修复任务>`。bot 交的结果单写"已恢复"。**预期**：`task show` 里"中枢取证"一栏写着没通过，并给出一条带 `--accept-unverified` 的签收命令。不带确认直接签收会被拒绝：
+
+```bash
+rd task accept <修复任务> --submission-id <结果单编号>
+```
+
+**预期**：`evidence_not_passed`。照 `task show` 给出的整条命令（带第几次和状态的确认）签收才成功。
+
+另一张同样的任务，靶子恢复后再查一次就通过：
+
+```bash
+rd task new 修好演示官网（另一张） --workspace ws/demo --deliverable demo-fix --assignee aa
+bun run demo bot aa --credential-file="$CRED_AA" --once --task <另一张>
+bun run demo target ok
+rd task evidence <另一张>
+rd task accept <另一张> --submission-id <结果单编号>
+```
+
+**预期**：`task evidence` 之后是"通过"，普通签收成功。
+
+### 收尾
+
+终端 2 按 `Ctrl+C` 停靶子，终端 1 按 `Ctrl+C` 停中枢。演示目录在 `/tmp` 下，不用了可以直接删掉，或者 `bun run demo reset --yes` 清空重来。

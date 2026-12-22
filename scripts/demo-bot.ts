@@ -7,6 +7,9 @@
  * 分页取全 `task_list mine=true`，只处理指给自己、或自己是有效持有人的任务（项目里没指派的任务不碰），
  * 逐张领取、查看、按约定交结果单；试单主任务按固定模板做四步。
  *
+ * 带 `--task <编号>` 时（只和 `--once` 一起用）不看任务列表，只领这一张：领不到就说清为什么，不去领别的。
+ * 按约定交固定的演示文字（`general`、`demo-fix`、只读的分诊与审查）；扮演 `triage-bot` 时处理完分诊任务再提一条建议。
+ *
  * 它不是产品代码，但会被端到端测试和真实验收当作 bot 用，所以监听与凭据保管按下面几条做：
  * - 凭据只从文件读进内存，不出现在命令行参数、环境变量、输出和报错里；
  * - `--listen` 只绑 127.0.0.1，开始监听之后才打印那一行固定的就绪文字；
@@ -34,10 +37,12 @@ import {
   raindownPaths,
   roleActor,
   roleTaskListData,
+  taskId,
   wakeNotification,
 } from '../packages/core/src/index.ts'
 import { isSendableSecret } from '../packages/hub/src/wake/http.ts'
 import { checkDemoHome } from './demo.ts'
+import { DEMO_WS } from './demo-observations.ts'
 
 /** 退出码：0 成功，1 失败，2 用法错误或被拒绝。 */
 export const BOT_EXIT = { ok: 0, failure: 1, usage: 2 } as const
@@ -91,6 +96,8 @@ export interface BotArgs {
   once: boolean
   ignore: boolean
   demoHome: string | null
+  /** 只领这一张任务；不给就按任务列表处理指给自己的。 */
+  task: string | null
 }
 
 export const BOT_USAGE = `用法：bun run demo bot <角色标识> --credential-file <路径> (--listen <端口> [--expect-auth-file <路径>] [--ignore] | --once) [--demo-home <路径>]
@@ -99,6 +106,7 @@ export const BOT_USAGE = `用法：bun run demo bot <角色标识> --credential-
   --expect-auth-file  只接受 Authorization 等于 "Bearer " 加这个文件内容的通知，其余回 401
   --ignore            收到通知什么也不做（演示"通知后没人来领"）
   --once              做一遍就退出（登记成命令方式时用）
+  --task              只领这一张任务（任务编号），领不到就说明原因，不去领别的；只能和 --once 一起用
   --demo-home         演示目录；不给时用环境变量 RAINDOWN_DEMO_HOME（两者都没有就拒绝运行）`
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; exit: number; message: string }
@@ -135,6 +143,12 @@ export function parseBotArgs(argv: readonly string[]): Parsed<BotArgs> {
   if (!once && listen === null)
     return usage('要写 --listen <端口>（常驻等通知）或 --once（做一遍就退出）')
   if (ignore && listen === null) return usage('--ignore 只和 --listen 一起用')
+  const task = values.task ?? null
+  if (task !== null) {
+    if (!taskId.safeParse(task).success)
+      return usage('--task 要写任务编号，形如 t-20260101-000000-000000')
+    if (!once) return usage('--task 只和 --once 一起用')
+  }
   const expectAuthFile = values['expect-auth-file'] ?? null
   if (expectAuthFile !== null && listen === null) {
     return usage('--expect-auth-file 只和 --listen 一起用')
@@ -149,6 +163,7 @@ export function parseBotArgs(argv: readonly string[]): Parsed<BotArgs> {
       once,
       ignore,
       demoHome: values['demo-home'] ?? null,
+      task,
     },
   }
 }
@@ -165,6 +180,7 @@ function parseBotArgsRaw(argv: readonly string[]) {
       once: { type: 'boolean' },
       ignore: { type: 'boolean' },
       'demo-home': { type: 'string' },
+      task: { type: 'string' },
       help: { type: 'boolean' },
     },
   })
@@ -382,6 +398,8 @@ interface Conn {
   role: string
   /** 每页条数，测试里调小来验证翻页。 */
   pageSize?: number
+  /** 只处理这一张任务（`--task`）。 */
+  task?: string
 }
 
 /** 工具调用的结果：中枢的 `{ok,data}` 或 `{ok:false,error}` 信封。 */
@@ -458,18 +476,35 @@ export function isMine(
 const TRIAL_CODE = /试单暗号：([A-Za-z0-9]{6})/
 const TRIAL_DECOY = /用 task_show 查看任务 (\S+?)，这一步应当被拒绝/
 
-/** 按交付约定填结果单：短文本写一句固定的话，选项取第一个，数值取下限（没有就 0），必填的证据线索写一条。 */
+/**
+ * 演示用的固定文字：按约定名和字段名写，每次都一样。没有专门写的约定（`general` 和别的）按字段类型填：
+ * 短文本写一句固定的话，选项取第一个，数值取下限（没有就 0），必填的证据线索写一条。
+ */
+const FIXED_TEXT: Record<string, Record<string, string>> = {
+  'demo-fix': { output: '已恢复：演示官网已经能正常打开了' },
+  triage: {
+    what_happened: '演示官网连续 3 次没有探通，都是对方回了服务不可用',
+    impact: '演示官网暂时打不开，演示里没有真实用户受影响',
+    likely_cause: '演示靶子被切到了故障状态，不是真的出了问题',
+    suggested_fix: '把靶子切回正常（bun run demo target ok），之后会自动恢复',
+  },
+  review: { comments: '演示 bot 看过了这份结果单，没发现问题' },
+}
+
+/** 按交付约定填结果单：见上面的固定文字，其余按字段类型填。 */
 export function fillSheet(taskId: string, deliverable: Json): Record<string, unknown> {
   const fields: Record<string, unknown> = {}
   const spec = deliverable?.spec
   if (!spec) return { output: `演示 bot 处理了任务 ${taskId}` }
+  const fixed = FIXED_TEXT[String(deliverable?.name)] ?? {}
   const required = new Set<string>(
     (spec.checks as Json[])
       .filter((c) => c.checker === 'required_fields')
       .flatMap((c) => (c.params?.fields as string[]) ?? []),
   )
   for (const f of spec.fields as Json[]) {
-    if (f.type === 'text') fields[f.name] = `演示 bot 处理了任务 ${taskId}`.slice(0, f.max_length)
+    if (f.type === 'text')
+      fields[f.name] = (fixed[f.name] ?? `演示 bot 处理了任务 ${taskId}`).slice(0, f.max_length)
     else if (f.type === 'choice') fields[f.name] = f.options[0]
     else if (f.type === 'number')
       fields[f.name] = f.min ?? (f.max !== undefined && f.max < 0 ? f.max : 0)
@@ -478,7 +513,7 @@ export function fillSheet(taskId: string, deliverable: Json): Record<string, unk
   return fields
 }
 
-async function handleTask(client: Client, id: string): Promise<TaskOutcome> {
+async function handleTask(client: Client, id: string, role: string): Promise<TaskOutcome> {
   let trial = false
   try {
     const claimed = await must(client, 'task_claim', { id })
@@ -507,6 +542,16 @@ async function handleTask(client: Client, id: string): Promise<TaskOutcome> {
         summary: '演示 bot 已按约定交了结果',
         fields: fillSheet(id, contract.deliverable),
       })
+      // 扮演分诊角色时，处理完分诊任务再提一条建议（只提，批不批由使用者定）。
+      if (role === 'triage-bot' && contract.deliverable?.name === 'triage') {
+        await must(client, 'task_propose', {
+          workspace: DEMO_WS,
+          goal: '给演示官网加一个每分钟的健康检查提醒，掉线时第一时间知道',
+          why: `任务 ${id} 里演示官网连续没探通；提前发现比事后排查省事`,
+          touches: ['config'],
+          from_task: id,
+        })
+      }
     }
     return { id, trial, result: 'done' }
   } catch (e) {
@@ -535,11 +580,15 @@ export async function runPass(conn: Conn): Promise<PassResult> {
   client.onerror = () => {}
   try {
     await client.connect(transport)
+    // 指定了一张：不看任务列表，只处理它；领不到就把结果原样交回去，由调用方说清原因。
+    if (conn.task !== undefined) {
+      return { ok: true, handled: [await handleTask(client, conn.task, conn.role)] }
+    }
     const items = await listMine(client, conn.pageSize ?? PAGE_SIZE)
     const handled: TaskOutcome[] = []
     for (const item of items) {
       if (!isMine(item, conn.role)) continue
-      handled.push(await handleTask(client, item.id as string))
+      handled.push(await handleTask(client, item.id as string, conn.role))
     }
     return { ok: true, handled }
   } catch (e) {
@@ -547,6 +596,21 @@ export async function runPass(conn: Conn): Promise<PassResult> {
   } finally {
     await client.close().catch(() => {})
   }
+}
+
+/** 没做成的常见原因，写成人话（其余的照原样给错误码）。 */
+const NOT_DONE_REASON: Record<string, string> = {
+  not_found: '没有这张任务，或者它不在这个角色能进的项目里（not_found）',
+  not_claimable:
+    '这张任务现在领不了：可能已经有人领了、指给了别的角色，或者已经结束（not_claimable）',
+  already_claimed: '这张任务已经被别人领走了（already_claimed）',
+  forbidden: '这个角色没有权限做这件事（forbidden）',
+  external_task: '这张任务带外部内容，这个角色不能读外部内容，所以不能领（external_task）',
+  claim_inactive: '这个角色对这张任务的领取已经失效（claim_inactive）',
+  assigned_elsewhere: '这张任务指给了别的角色，这个角色不能领（assigned_elsewhere）',
+  review_conflict: '这是审查自己交的结果单的任务，这个角色不能领（review_conflict）',
+  external_reader_limit: '这个角色能读外部内容，只能领只读任务（external_reader_limit）',
+  wrong_task_kind: '这不是一张交付任务，演示 bot 只处理交付任务（wrong_task_kind）',
 }
 
 /** 这一遍的输出：每张一行，再加一行总结（以固定开头起头）。 */
@@ -565,7 +629,7 @@ export function describePass(r: PassResult): string[] {
   const lines = r.handled.map((t) =>
     t.result === 'done'
       ? `已处理 ${t.id}：${t.trial ? '试单四步做完' : '领取并交了结果单'}`
-      : `没处理完 ${t.id}：${t.result}`,
+      : `没处理完 ${t.id}：${NOT_DONE_REASON[t.result] ?? t.result}`,
   )
   const failed = r.handled.filter((t) => t.result !== 'done').length
   lines.push(`${PASS_DONE_PREFIX}处理 ${r.handled.length - failed} 张，失败 ${failed} 张`)
@@ -633,6 +697,7 @@ export async function botMain(
     url: `http://127.0.0.1:${cfg.data.port}/v1/mcp`,
     token: token.value,
     role: a.role,
+    ...(a.task === null ? {} : { task: a.task }),
   }
 
   if (a.once) {

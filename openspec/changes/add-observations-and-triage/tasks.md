@@ -210,8 +210,8 @@
 
 ## 10. 演示与文档统稿（易；靶子目录检查为难）
 
-- [ ] 10.1 `bun run demo init` 建 D19 的数据源、角色（含 `aa`）、约定（含 `demo-fix.yaml`），签发各角色凭据与 `demo-feed` 的一把接入密钥，路径写进 `state/demo-roles.env`（不含明文）；`scripts/demo-target.ts` 与 `bun run demo target [ok|fail]`，沿用"拒绝默认数据目录"。验证：`demo-environment`"靶子拒绝默认数据目录"有测试（直接指向与符号链接两种）；`demo-roles.env` 里没有任何明文（按凭据文件内容逐个搜）。
-- [ ] 10.2 `scripts/demo-bot.ts` 加 `--task <编号>`（只领这一张，避免领走别的），按约定字段交固定文字（`general`、`demo-fix`、只读的分诊与审查）；扮演 `triage-bot` 时提一条建议；`bun run demo env` 输出靶子地址和推送示例（只给文件位置）。验证：`demo-environment`"当场演示一次故障""当场演示自动检查没通过"在演示目录用假时钟跑一遍的测试。
+- [x] 10.1 `bun run demo init` 建 D19 的数据源、角色（含 `aa`）、约定（含 `demo-fix.yaml`），签发各角色凭据与 `demo-feed` 的一把接入密钥，路径写进 `state/demo-roles.env`（不含明文）；`scripts/demo-target.ts` 与 `bun run demo target [ok|fail]`，沿用"拒绝默认数据目录"。验证：`demo-environment`"靶子拒绝默认数据目录"有测试（直接指向与符号链接两种）；`demo-roles.env` 里没有任何明文（按凭据文件内容逐个搜）。
+- [x] 10.2 `scripts/demo-bot.ts` 加 `--task <编号>`（只领这一张，避免领走别的），按约定字段交固定文字（`general`、`demo-fix`、只读的分诊与审查）；扮演 `triage-bot` 时提一条建议；`bun run demo env` 输出靶子地址和推送示例（只给文件位置）。验证：`demo-environment`"当场演示一次故障""当场演示取证没通过"在演示目录用假时钟跑一遍的测试。
 - [ ] 10.3 文档统稿：`docs/observations.md`（数据源、收数据、接入密钥、探测、监测中断、规则三句话与固定限额、分诊、审查、建议、日报、能读外部内容）；合并 2–8 各节写的命令说明；`docs/prd.md` §3 改为"账本一个数据库文件，搜索索引和临时数据各一个可以随时丢弃的文件"；`docs/private-network.md`（只转发 `/v1/data/<标识>`）；迁移说明（升级时两张投影表在一个事务里重建）。验证：文档守卫通过；按旧说法清单搜一遍为零；照抄命令在全新临时目录跑过。
 
 **完成标准**：`demo-environment` 新增场景有测试；合并请求列出跑过的命令。

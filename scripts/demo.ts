@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 /**
- * 演示环境脚本（add-local-demo 第 1 节）：`bun run demo <init|start|status|ui|reset|env|bot>`。
- * `bot` 是脚本扮演的常驻 bot（add-bot-access D20），实现在 `demo-bot.ts`。
+ * 演示环境脚本（add-local-demo 第 1 节）：`bun run demo <init|start|status|ui|reset|env|target|bot>`。
+ * `bot` 是脚本扮演的常驻 bot（add-bot-access D20），实现在 `demo-bot.ts`；`target` 是演示用的本机靶子
+ * （add-observations-and-triage D19），实现在 `demo-target.ts`；监测与分诊用的数据源、角色和凭据在 `demo-observations.ts`。
  *
  * 演示环境是开发和验收用的工具，不是产品功能：独立的数据目录、独立的端口、一个样例项目和一个空的模拟仓库，
  * 不启用主管、不配置通知渠道、不带任何密钥。所有会碰文件或起进程的步骤都先过"拒绝默认数据目录"检查。
@@ -25,6 +26,22 @@ import {
   raindownPaths,
 } from '../packages/core/src/index.ts'
 import { acquireHubLock } from '../packages/hub/src/index.ts'
+import {
+  FEED_KEY_ENV,
+  FEED_SOURCE,
+  provisionObservations,
+  roleEnvPath,
+  targetHealthUrl,
+  targetPort,
+} from './demo-observations.ts'
+import {
+  readTargetMode,
+  startDemoTarget,
+  TARGET_MODES,
+  type TargetMode,
+  targetStatePath,
+  writeTargetMode,
+} from './demo-target.ts'
 
 const SCRIPT_VERSION = 1
 const DEFAULT_DEMO_PORT = 7487
@@ -108,13 +125,18 @@ export function realResolve(path: string, depth = 0): string {
   }
 }
 
-/** a 与 b 是同一个目录，或一个在另一个里面（按路径段比较，不用字符串前缀）。 */
+/**
+ * a 与 b 是同一个目录，或一个在另一个里面（按路径段比较，不用字符串前缀）。
+ * 大小写和 Unicode 写法也折叠后再比一遍：苹果电脑和 Windows 的磁盘不分大小写，`~/RAINDOWN-HOME`
+ * 就是 `~/raindown-home`；在区分大小写的磁盘上这样比只会多拒绝几个相似的名字，不会漏。
+ */
 function related(a: string, b: string): boolean {
   const inside = (outer: string, inner: string) => {
     const rel = relative(outer, inner)
     return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
   }
-  return inside(a, b) || inside(b, a)
+  const fold = (p: string) => p.normalize('NFC').toLowerCase()
+  return inside(a, b) || inside(b, a) || inside(fold(a), fold(b)) || inside(fold(b), fold(a))
 }
 
 /** 演示目录不能等于、包含或位于默认数据目录（`~/raindown-home`、`~/flow-home`）。 */
@@ -273,6 +295,10 @@ export interface DemoDeps {
   spawn: typeof nodeSpawn
   probePort: (port: number) => Promise<'free' | 'busy'>
   fetch: typeof fetch
+  /** 建演示用的数据源、角色和凭据（要临时起一个中枢）；不给就不建（只测别的子命令的测试用）。 */
+  provision?: typeof provisionObservations
+  /** 前台运行的靶子何时停下；缺省是收到 SIGINT 或 SIGTERM。 */
+  stopSignal?: Promise<void>
 }
 
 export function defaultDeps(): DemoDeps {
@@ -284,6 +310,7 @@ export function defaultDeps(): DemoDeps {
     spawn: nodeSpawn,
     probePort,
     fetch,
+    provision: provisionObservations,
   }
 }
 
@@ -293,7 +320,7 @@ interface Ctx {
   deps: DemoDeps
 }
 
-const COMMANDS = ['init', 'start', 'status', 'ui', 'reset', 'env'] as const
+const COMMANDS = ['init', 'start', 'status', 'ui', 'reset', 'env', 'target'] as const
 type Command = (typeof COMMANDS)[number]
 
 /** 演示中枢的端口以 `config/hub.yaml` 为准（`init` 写入），而不是调用时的环境变量。 */
@@ -334,13 +361,36 @@ async function cmdInit(ctx: Ctx): Promise<number> {
     ctx.deps.err(r.message)
     return r.exit
   }
+  // 监测与分诊的演示数据：端口以演示目录里的配置为准（已有目录不会因为换了环境变量而变）。
+  const port = await hubPort(ctx.home)
+  if (!port.ok) {
+    ctx.deps.err(port.message)
+    return port.exit
+  }
+  const notice = await legacyLedgerNotice(ctx.home)
+  if (notice) {
+    ctx.deps.err(notice)
+    return EXIT.failure
+  }
+  const provisioned = (await ctx.deps.provision?.(ctx.home, port.value)) ?? {
+    ok: true as const,
+    created: [],
+  }
+  if (!provisioned.ok) {
+    ctx.deps.err(provisioned.message)
+    return EXIT.failure
+  }
+  const total = r.value.length + provisioned.created.length
   ctx.deps.out(`演示目录：${ctx.home}`)
   ctx.deps.out(
-    r.value.length === 0
+    total === 0
       ? '已经初始化过，没有改动。'
-      : `已创建 ${r.value.length} 项（含项目 ws/demo、ws/demo-other 和空仓库 sandbox-repo）。`,
+      : `已创建 ${total} 项（含项目 ws/demo、ws/demo-other、空仓库 sandbox-repo，以及演示用的数据源、角色和凭据）。`,
   )
-  ctx.deps.out('下一步：bun run demo start')
+  ctx.deps.out(
+    `各角色的凭据文件位置记在 ${roleEnvPath(ctx.home)}（只有位置，没有凭据本身）；要用时先执行 . <这个文件>。`,
+  )
+  ctx.deps.out('下一步：bun run demo start（演示中枢），另开终端 bun run demo target（演示靶子）')
   return EXIT.ok
 }
 
@@ -448,7 +498,7 @@ async function cmdEnv(ctx: Ctx): Promise<number> {
   ctx.deps.out(`端口：${port.value}`)
   ctx.deps.out(`角色页（先用 bun run demo ui 登录网页）：http://127.0.0.1:${port.value}/ui/roles`)
   ctx.deps.out(
-    '把本机工具接成角色：先在角色页建一个角色并签发凭据（命令行的做法见 docs/demo.md 的“当场演示”，要用其中的 rd，确保连的是上面这个演示目录）。',
+    '演示里已经建好四个角色（aa、triage-bot、reviewer、feed-reader）和它们的凭据，可以直接用；想再接别的工具，先在角色页建一个角色并签发凭据（命令行的做法见 docs/demo.md 的“当场演示”，要用其中的 rd，确保连的是上面这个演示目录）。',
   )
   ctx.deps.out('凭据文件的路径签发时会告诉你；角色会话的启动命令是（尖括号处换成实际的值）：')
   ctx.deps.out(command)
@@ -461,7 +511,67 @@ async function cmdEnv(ctx: Ctx): Promise<number> {
   ctx.deps.out(
     '用脚本扮演一个 bot 经网络入口接入：bun run demo bot <角色标识> --credential-file=<凭据文件路径> --listen=<端口>（见 docs/demo.md 的“网络入口与叫醒”）。',
   )
+  ctx.deps.out(
+    `演示靶子（bun run demo target 启动，bun run demo target ok 或 fail 切换）：${targetHealthUrl(port.value)}`,
+  )
+  ctx.deps.out(
+    `各演示角色的凭据文件位置、${FEED_SOURCE} 的接入密钥文件位置都记在 ${roleEnvPath(ctx.home)}，先执行 . ${quote(roleEnvPath(ctx.home))}，之后用 $CRED_AA、$CRED_TRIAGE_BOT、$CRED_REVIEWER、$CRED_FEED_READER、$${FEED_KEY_ENV}（这里只有文件位置，没有凭据本身）。`,
+  )
+  ctx.deps.out(
+    `往 ${FEED_SOURCE} 推一条数据的命令示例（把引号里的文件内容当作密钥交给中枢，屏幕上不显示）：`,
+  )
+  ctx.deps.out(
+    `  curl -X POST http://127.0.0.1:${port.value}/v1/data/${FEED_SOURCE} -H "Authorization: Bearer $(cat "$${FEED_KEY_ENV}")" -H 'Content-Type: application/json' -d '{"samples":[{"subject":"orders","value":42}]}'`,
+  )
   return EXIT.ok
+}
+
+/** `target`：不带参数前台运行靶子；带 `ok` 或 `fail` 切换它回 200 还是 503（靶子在不在运行都行）。 */
+async function cmdTarget(ctx: Ctx, mode: TargetMode | null): Promise<number> {
+  const marker = requireMarker(ctx.home)
+  if (!marker.ok) {
+    ctx.deps.err(marker.message)
+    return marker.exit
+  }
+  const port = await hubPort(ctx.home)
+  if (!port.ok) {
+    ctx.deps.err(port.message)
+    return port.exit
+  }
+  const address = targetHealthUrl(port.value)
+  if (mode !== null) {
+    writeTargetMode(ctx.home, mode)
+    ctx.deps.out(
+      mode === 'ok'
+        ? `演示靶子改成正常：${address} 回 200。`
+        : `演示靶子改成故障：${address} 回 503。`,
+    )
+    return EXIT.ok
+  }
+  if (!existsSync(targetStatePath(ctx.home))) writeTargetMode(ctx.home, 'ok')
+  let running: Awaited<ReturnType<typeof startDemoTarget>>
+  try {
+    running = await startDemoTarget({ home: ctx.home, port: targetPort(port.value) })
+  } catch (e) {
+    ctx.deps.err(
+      `没能在 127.0.0.1:${targetPort(port.value)} 启动演示靶子（${(e as Error).message}）：端口可能被占用，靶子是不是已经在运行？`,
+    )
+    return EXIT.failure
+  }
+  ctx.deps.out(
+    `演示靶子已就绪：${address}（现在回 ${readTargetMode(ctx.home) === 'ok' ? '200' : '503'}），按 Ctrl+C 停止。`,
+  )
+  ctx.deps.out('切换：bun run demo target fail（故障）、bun run demo target ok（恢复）。')
+  await (ctx.deps.stopSignal ?? defaultStop())
+  await running.close()
+  return EXIT.ok
+}
+
+function defaultStop(): Promise<void> {
+  return new Promise((r) => {
+    process.once('SIGINT', () => r())
+    process.once('SIGTERM', () => r())
+  })
 }
 
 async function cmdReset(ctx: Ctx, confirmed: boolean): Promise<number> {
@@ -498,7 +608,8 @@ const USAGE = `用法：bun run demo <子命令>
   start           前台运行演示中枢（Ctrl+C 停止）
   status          查看目录、端口和中枢是否可达
   ui              输出登录演示网页的一次性链接
-  env             输出数据目录、端口、角色页地址、角色会话的启动形式和网络入口地址
+  env             输出数据目录、端口、角色页地址、角色会话的启动形式、网络入口地址、靶子地址和推送命令示例
+  target [ok|fail] 演示靶子：不带参数前台运行（Ctrl+C 停止）；ok 或 fail 切换它回 200 还是 503
   bot <角色标识> …  脚本扮演的 bot，经网络入口接入（参数见 bun run demo bot --help）
   reset [--yes]   删除并重建演示环境（不带 --yes 只打印将删除的路径）
 环境变量：RAINDOWN_DEMO_HOME（默认 ~/raindown-demo）、RAINDOWN_DEMO_PORT（默认 ${DEFAULT_DEMO_PORT}，仅 init 使用）`
@@ -515,7 +626,18 @@ export async function main(argv: string[], deps: DemoDeps = defaultDeps()): Prom
     deps.err(sub ? `未知子命令：${sub}\n${USAGE}` : USAGE)
     return EXIT.usage
   }
-  const flags = rest.filter((a) => a !== '--yes')
+  let targetMode: TargetMode | null = null
+  if (sub === 'target') {
+    if (
+      rest.length > 1 ||
+      (rest[0] !== undefined && !(TARGET_MODES as readonly string[]).includes(rest[0]))
+    ) {
+      deps.err(`target 后面只能写 ok 或 fail：${rest.join(' ')}\n${USAGE}`)
+      return EXIT.usage
+    }
+    targetMode = (rest[0] as TargetMode | undefined) ?? null
+  }
+  const flags = sub === 'target' ? [] : rest.filter((a) => a !== '--yes')
   if (flags.length > 0 || (rest.includes('--yes') && sub !== 'reset')) {
     deps.err(`多余的参数：${rest.join(' ')}\n${USAGE}`)
     return EXIT.usage
@@ -544,6 +666,8 @@ export async function main(argv: string[], deps: DemoDeps = defaultDeps()): Prom
       return cmdUi(ctx)
     case 'env':
       return cmdEnv(ctx)
+    case 'target':
+      return cmdTarget(ctx, targetMode)
     case 'reset':
       return cmdReset(ctx, rest.includes('--yes'))
   }
