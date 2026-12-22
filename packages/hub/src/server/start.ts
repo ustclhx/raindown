@@ -87,8 +87,6 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
   }
   const stop = (): Promise<void> => {
     stopping ??= (async () => {
-      process.off('SIGINT', onSignal)
-      process.off('SIGTERM', onSignal)
       shutdown.abort()
       try {
         await options.onStop?.()
@@ -108,7 +106,14 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
             try {
               await tokens?.close()
             } finally {
-              await lock.release()
+              try {
+                await lock.release()
+              } finally {
+                // 停机做完才摘掉：停机期间再来的信号仍由 onSignal 接住（只会拿到同一个停机过程），
+                // 不会按默认动作直接结束进程、跳过上面的收尾。
+                process.off('SIGINT', onSignal)
+                process.off('SIGTERM', onSignal)
+              }
             }
           }
         }
@@ -174,8 +179,8 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
       clock,
       ...(ledger ? { ledger } : {}),
     })
-    process.once('SIGINT', onSignal)
-    process.once('SIGTERM', onSignal)
+    process.on('SIGINT', onSignal)
+    process.on('SIGTERM', onSignal)
     return ok({ url: server.url, port: server.port, routes: mountedRoutes(app.routes), stop })
   } catch (err) {
     await stop()

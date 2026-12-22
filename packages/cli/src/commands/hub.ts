@@ -33,13 +33,13 @@ export const hubStartCommand = defineCommand({
     const hub = started.data
     // main.ts 会在命令返回后退出，因此必须等待信号及完整的优雅关闭。
     await new Promise<void>((resolve, reject) => {
+      // 处理函数一直留到进程退出：停机期间和停机做完之后再来的信号（终端把 Ctrl+C 发给整组、
+      // 外层脚本又转发一次）都接住，不让它按默认动作直接结束进程。hub.stop() 重复调用拿到的是同一次停机。
       const stop = () => {
-        process.off('SIGINT', stop)
-        process.off('SIGTERM', stop)
         void hub.stop().then(resolve, reject)
       }
-      process.once('SIGINT', stop)
-      process.once('SIGTERM', stop)
+      process.on('SIGINT', stop)
+      process.on('SIGTERM', stop)
       process.stderr.write(`中枢监听于 ${hub.url}\n`)
     })
     return ok({ url: hub.url })
