@@ -7,8 +7,13 @@ import {
   EXTERNAL_PLACEHOLDER,
   EXTERNAL_TEXT_EVENT_TYPES,
   eventPayloads,
+  evidenceOutcomeOf,
+  isProbeCode,
   RECEIPT_FIELDS,
+  sourceProbeData,
   TRUSTED_TEXT_EVENT_TYPES,
+  taskEvidenceRecheckData,
+  taskEvidenceView,
 } from '@raindown/core'
 import { z } from 'zod'
 import { briefContext } from '../src/briefs/index.ts'
@@ -109,6 +114,13 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'sources-add': config,
   'sources-edit': config,
   'sources-remove': config,
+  // 探测与取证（第 3 节）：只有固定的结果码、状态、次数与采样编号，响应正文不回显（见"取证与探测只收固定码"）。
+  'sources-probe': {
+    no_external_text: '本人专用：探测结果码、用时、状态码与采样编号，不回显响应正文',
+  },
+  'task-evidence-recheck': {
+    no_external_text: '本人专用：取证第几次、状态与结果码，不回显响应正文',
+  },
   'source-keys-issue': config,
   'source-keys-revoke': config,
   'briefs-context': { exit: '项目简报里的收件箱标题' },
@@ -712,3 +724,19 @@ exitTest(
     }
   },
 )
+
+describe('取证与探测只收固定码（第 3 节）', () => {
+  test('取证状态与结果、探测回执的文字字段只收固定码，标记串过不了校验；对象不收多余字段', () => {
+    const closed = [
+      isProbeCode(MARK),
+      evidenceOutcomeOf(MARK) !== null,
+      taskEvidenceView.shape.state.safeParse(MARK).success,
+      taskEvidenceView.shape.code.safeParse(MARK).success,
+      sourceProbeData.shape.code.safeParse(MARK).success,
+      sourceProbeData.shape.outcome.safeParse(MARK).success,
+      taskEvidenceView.safeParse({ note: MARK }).success,
+      taskEvidenceRecheckData.shape.evidence === taskEvidenceView,
+    ]
+    expect(closed).toEqual([false, false, false, false, false, false, false, true])
+  })
+})
