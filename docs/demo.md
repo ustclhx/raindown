@@ -23,7 +23,8 @@ bun run demo ui
 | 命令 | 作用 |
 |---|---|
 | `bun run demo status` | 看演示目录、实际用的端口（以演示目录里 `config/hub.yaml` 为准，不是环境变量），以及中枢能不能连上；如果这个目录是上一版建的，会提示另建一个演示目录 |
-| `bun run demo env` | 输出演示目录、端口、网页角色页的地址，以及把本机工具接成角色用的 `raindown mcp --role <角色标识>` 启动形式（凭据文件路径和角色标识，要在建角色、签发凭据之后填进去） |
+| `bun run demo env` | 输出演示目录、端口、网页角色页的地址、把本机工具接成角色用的 `raindown mcp --role <角色标识>` 启动形式（凭据文件路径和角色标识，要在建角色、签发凭据之后填进去），以及给不在本机起进程的 bot 用的网络入口地址 `http://127.0.0.1:<端口>/v1/mcp` |
+| `bun run demo bot <角色标识> --credential-file=<凭据文件> --listen=<端口>` | 用脚本扮演一个 bot，经网络入口接入、等中枢的叫醒通知（见下文“网络入口与叫醒”） |
 | `bun run demo reset` | 只打印将被删除的目录，不动任何东西 |
 | `bun run demo reset --yes` | 删除演示环境并重新创建，回到刚初始化的样子 |
 
@@ -299,3 +300,215 @@ rd task accept <周报> --submission-id <结果单编号>
 ### 收尾
 
 演示完 `Ctrl+C` 停掉中枢。想清空重来：`bun run demo reset --yes`（会删除演示目录并重建，只对带演示标记的目录生效）。
+
+## 网络入口与叫醒
+
+这一节演示**不在本机起进程的 bot** 怎么接进来、怎么被叫醒。用一个脚本扮演 bot（`bun run demo bot`），它经中枢的**网络入口**（`http://127.0.0.1:<端口>/v1/mcp`）连接，你登记"有活时怎么通知它"。按顺序做：接入并通过试单 → 派一张指给它的任务，它收到通知来领 → 派一张没指派的，它不被叫醒也不去领 → 它读别的项目的任务和一个不存在的任务，结果相同 → 它收到通知不来时，到期后任务转给你 → 换成命令方式叫醒 → 最后撤销凭据，它的下一次调用被拒。每一步写明做什么、会看到什么。
+
+演示 bot 只是一个脚本，不是产品功能：它被叫醒一次就把自己的任务列表取全，只处理**指给它的**或**已经转到它手里的**任务，项目里没指派的任务不碰；凭据只从文件读进内存，不出现在命令行里；只在演示目录里运行。
+
+**同样请用一个新的演示目录**，不要接着上一节的目录做。
+
+### 准备
+
+开三个终端，都先进入代码目录。`7599`、`7601` 只是例子，换成空闲的端口。
+
+**终端 1**：起演示中枢，窗口保持打开。
+
+```bash
+export RAINDOWN_DEMO_HOME=$(mktemp -d /tmp/raindown-demoXXXXXX)/demo
+export RAINDOWN_DEMO_PORT=7599
+bun run demo init
+bun run demo start
+```
+
+**终端 2**：运行你本人的命令。把 `init` 打印的**绝对路径**直接复制过来设成演示目录（不要再运行一次 `mktemp`），然后定义两个小函数：`rd` 和上一节一样，运行你本人的命令、只连演示目录；`mcp` 代替 bot 直接向网络入口发一条消息，用法是 `mcp <凭据文件> <JSON 请求>`，凭据文件的内容只经标准输入进请求头，不出现在命令行里。
+
+```bash
+export RAINDOWN_DEMO_HOME=<init 打印的演示目录绝对路径>
+export PORT=$(sed -n 's/^port: //p' "$RAINDOWN_DEMO_HOME/config/hub.yaml")
+rd() (
+  : "${RAINDOWN_DEMO_HOME:?先设演示目录}"
+  test -f "$RAINDOWN_DEMO_HOME/state/demo-instance.json" || return 2
+  env -i HOME="$HOME" PATH="$PATH" RAINDOWN_HOME="$RAINDOWN_DEMO_HOME" bun packages/cli/src/main.ts "$@"
+)
+mcp() (
+  test -r "$1" && test -s "$1" || return 2
+  sed 's/^/Authorization: Bearer /' "$1" |
+    curl -sS -H @- -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' --data "$2" "http://127.0.0.1:$PORT/v1/mcp"
+  echo
+)
+bun run demo env
+```
+
+`bun run demo env` 的最后两行写着网络入口地址 `http://127.0.0.1:7599/v1/mcp`：它和中枢同一个端口，只在这台电脑上能连。
+
+**终端 3**：留给 bot。同样先设好同一个演示目录：
+
+```bash
+export RAINDOWN_DEMO_HOME=<init 打印的演示目录绝对路径>
+```
+
+### 1. 建角色、签发凭据、登记叫醒方式，起 bot
+
+终端 2：
+
+```bash
+rd role add bot-n --name=演示机器人 --kind=automated --workspace=ws/demo
+rd role credential issue bot-n --note=演示网络入口
+```
+
+签发的输出里有凭据编号 `tok_…` 和凭据文件路径，记下来：
+
+```bash
+CRED_N=<bot-n 的凭据文件>
+rd role edit bot-n --wake-url=http://127.0.0.1:7601/ --wake-no-auth --pickup-minutes=1
+```
+
+**预期**：最后一行是“叫醒方式：有活时调用地址 http://127.0.0.1:7601/（不带鉴权）；从任务进入待领时起 1 分钟没人来领就转给你”。这里是本机演示，所以不带鉴权；真实的 bot 地址通常要用 `--wake-auth=secret://<路径>`（见 [roles.md](roles.md) 的“叫醒方式”）。等待时长设成 1 分钟，是为了第 6 步不用久等。
+
+终端 3：起 bot，**等它打印就绪那一行再往下做**：
+
+```bash
+bun run demo bot bot-n --credential-file=<bot-n 的凭据文件> --listen=7601
+```
+
+**预期**：“演示 bot 已就绪：在 http://127.0.0.1:7601/ 等角色 bot-n 的叫醒通知”。
+
+终端 2：试一次叫醒。
+
+```bash
+rd role wake bot-n
+```
+
+**预期**：“试了一次叫醒（调用地址）：成功，用时 … 毫秒。”。终端 3 多了“收到通知，开始处理”和“这一遍做完：处理 0 张，失败 0 张”：通知只说“可能有活”，bot 自己去问中枢，现在还没有它的活。试一次叫醒只说明地址回了成功，有没有活、它会不会来，要看它接下来做了什么。
+
+### 2. 试单
+
+终端 2：
+
+```bash
+rd role trial start bot-n
+```
+
+输出里有试单编号 `tr-…` 和试单任务编号。中枢建试单时会通知 bot，**不用你复制提示词**：终端 3 马上出现“已处理 <试单任务>：试单四步做完”。再看结果：
+
+```bash
+rd role trial show bot-n <试单编号>
+```
+
+**预期**：“已结束（通过），四步全部通过”，用的是 bot-n 的那份凭据；最后三行是“叫醒：成功（调用地址，开始发送于 …）”、“叫醒成功，领取晚于开始发送：是（领取于 …）”，以及一句说明：这一项只比较开始发送叫醒的时间和领取时间，不说明对方已经读到通知，也不证明领取是通知引起的。
+
+### 3. 派一张指给它的任务：它收到通知来领
+
+```bash
+rd task new 演示：给 bot 的活 --workspace=ws/demo --assignee=bot-n
+```
+
+记下任务编号 `<给 bot 的活>`。**预期**：终端 3 出现“收到通知，开始处理”“已处理 <给 bot 的活>：领取并交了结果单”。
+
+```bash
+rd task show <给 bot 的活>
+```
+
+**预期**：状态“等验收”；领取一栏是“角色 bot-n 领于 …；有效”；结果单“交的人：角色 bot-n，凭据 tok_…，角色自己交”，“产出在哪”填的是“演示 bot 处理了任务 <给 bot 的活>”。签收或退回照常由你来做。
+
+### 4. 派一张没指派的任务：它不被叫醒，也不去领
+
+```bash
+rd task new 演示：没指派的活 --workspace=ws/demo
+rd task list --kind=delivery
+```
+
+记下任务编号 `<没指派>`。**预期**：终端 3 没有新的输出（没指派的任务不通知任何角色）；列表里这张是“排队中”“待领”。即使 bot 之后因为别的通知醒来，它也不会领这张。
+
+### 5. 读别的项目的任务和一个不存在的任务：结果相同
+
+bot-n 只能进 `ws/demo`。在 `ws/demo-other` 里建一张真实的任务，记下编号 `<别的项目>`，然后用 bot-n 的凭据经网络入口分别读它、读一个根本不存在的编号、再读第 4 步那张同项目的任务：
+
+```bash
+rd task new 演示：另一个项目的活 --workspace=ws/demo-other
+mcp "$CRED_N" '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_show","arguments":{"id":"<别的项目>"}}}'
+mcp "$CRED_N" '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_show","arguments":{"id":"t-20260101-000000-000000"}}}'
+mcp "$CRED_N" '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_show","arguments":{"id":"<没指派>"}}}'
+```
+
+**预期**：前两条都是 `"isError":true`，里面的错误码都是 `not_found`、说明都是“没有任务 <编号>”，除了回显各自请求的编号外完全一样，看不出哪一张真的存在；第三条是 `"ok":true`，能读到这张同项目任务的说明。
+
+在终端 2 不带凭据试一次，应看到 401，中枢不会执行工具。
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST "http://127.0.0.1:$PORT/v1/mcp"
+```
+
+### 6. 它收到通知不来：到期后转给你
+
+终端 3：按 `Ctrl+C` 停掉 bot，换成“收到通知什么也不做”再起来，同样**等就绪那一行**：
+
+```bash
+bun run demo bot bot-n --credential-file=<bot-n 的凭据文件> --listen=7601 --ignore
+```
+
+终端 2：派一张指给它的任务，记下编号 `<没人来领>`。
+
+```bash
+rd task new 演示：没人来领 --workspace=ws/demo --assignee=bot-n
+```
+
+**预期**：终端 3 出现“收到通知，按 --ignore 什么也不做”。**等 1 分钟**，再最多等 30 秒（中枢每 30 秒检查一次），然后：
+
+```bash
+rd task list --stage=waiting-human
+rd inbox list
+```
+
+**预期**：`<没人来领>` 的状态仍是“排队中”，阶段是“等你安排（通知后没人来领）”；收件箱多一条来源是 `pick` 的“没人来领：演示：没人来领”，用 `rd inbox list --json` 能看到正文：指给了哪个角色、从什么时候起等了多久。任务**没有被放回、也没有转给别人**：bot-n 晚来了照样能领，你也可以在任务页点“领取”自己接手，或把它转给别的角色。
+
+### 7. 换成命令方式叫醒
+
+命令方式下中枢在有活时替你运行一条本机命令，bot 不用一直开着。终端 3：按 `Ctrl+C` 停掉 bot。
+
+终端 2：登记命令。中枢运行它时不经 shell、只带少数几个环境变量、工作目录是你的主目录，所以 bun、脚本、凭据文件和演示目录都要写绝对路径（下面先把前两个取成绝对路径）；`--once` 让它做一遍就退出。
+
+```bash
+BUN=$(command -v bun)
+REPO=$(pwd)
+rd role edit bot-n --wake-command="$BUN" --wake-arg="$REPO/scripts/demo-bot.ts" --wake-arg=bot-n --wake-arg="--credential-file=$CRED_N" --wake-arg="--demo-home=$RAINDOWN_DEMO_HOME" --wake-arg=--once
+rd task new 演示：命令方式叫醒 --workspace=ws/demo --assignee=bot-n
+```
+
+**预期**：`role edit` 的回显是“叫醒方式：有活时运行本机命令 [...]”，列出这六项。建任务后过一两秒：
+
+```bash
+rd role show bot-n
+rd task list --kind=delivery
+```
+
+**预期**：`role show` 的“最近的叫醒”最后一条是“有活时自动发  执行命令  结果 ok”和这张任务的编号；列表里“演示：命令方式叫醒”已是“等验收”。第 6 步那张 `<没人来领>` 也一起变成了“等验收”：它仍指给 bot-n、仍待领，bot 这次醒来时把它也领走做完了。
+
+### 8. 最后：撤销凭据，它的下一次调用被拒
+
+终端 2：换回地址方式。
+
+```bash
+rd role edit bot-n --wake-url=http://127.0.0.1:7601/ --wake-no-auth
+```
+
+终端 3：再起一次 bot（不带 `--ignore`），**等就绪那一行**：
+
+```bash
+bun run demo bot bot-n --credential-file=<bot-n 的凭据文件> --listen=7601
+```
+
+终端 2：撤销 bot-n 的凭据（编号是第 1 步签发时记下的 `tok_…`），再试一次叫醒：
+
+```bash
+rd role credential revoke <bot-n 的凭据编号>
+rd role wake bot-n
+```
+
+**预期**：撤销的输出写明已撤销，并列出它手里还要你处理的任务；凭据文件被删掉。`role wake` 仍是“成功”（只说明 bot 的地址回了话）。终端 3 出现“收到通知，开始处理”和“这一遍没做成：中枢拒绝了这份凭据（401），可能已被撤销”：bot 内存里还留着旧值（就像在别的机器上保存的那份），但撤销之后它的下一次调用就被拒了。
+
+### 收尾
+
+先在终端 3 按 `Ctrl+C` 停掉 bot，再在终端 1 按 `Ctrl+C` 停掉中枢。演示目录在 `/tmp` 下，不用了可以直接删掉，或者 `bun run demo reset --yes` 清空重来。
