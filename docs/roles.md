@@ -180,14 +180,15 @@ nohup /<绝对路径>/my-agent >/dev/null 2>&1 </dev/null &
   then: { open: task, goal: 整理昨天的情况 }
 ```
 
-再交给角色（新建时用 `role add`，已有的用 `role edit`；规则整组替换）：
+先确认已有项目 `ws/demo` 和内部数据源 `demo-site`。如果用的是外部数据源，要在新建角色时加 `--reads-external`。新建角色后签发凭据，按提示把凭据交给它。
 
 ```sh
 raindown role add triage-bot --name 分诊 --kind automated --workspace ws/demo --can data_query --automation-file rules.yaml
-raindown role edit triage-bot --automation-file rules.yaml
-raindown role edit triage-bot --automation-clear
+raindown role credential issue triage-bot --note "给分诊角色用"
 raindown role show triage-bot
 ```
+
+已有角色用 `raindown role edit triage-bot --automation-file rules.yaml` 整组替换规则。只有想清空规则时才运行 `raindown role edit triage-bot --automation-clear`。
 
 `role show` 会把每条规则写成三句话：什么时候、满足什么、做什么。
 
@@ -195,14 +196,14 @@ raindown role show triage-bot
 
 - `when`：`on: data` 指定一个数据源（每进来一批数据就看一次）；`on: schedule` 写 `every_minutes`（60、120、180、240、360、720、1440 之一）、`daily_at: "HH:MM"` 或 `weekly: { day: mon, at: "09:00" }` 其中一个，还**必须写项目**，而且角色要能进这个项目。时间按中枢这台电脑的时间。
 - `if`：只能从几种里选，不能写表达式。`consecutive_failures`（最近 `n` 条都是失败）、`threshold`（最近 `n` 条的某个数都越过一个值，例如 `{ check: threshold, field: value, op: gt, value: 2000, n: 3 }`），定时规则写 `always`。可以加 `subject` 只看某一个对象。
-- `then`：`open: triage` 开分诊任务（数据规则用），`open: task` 开定时任务（定时规则用）；`goal` 是任务目标，只能用 `{source}`（数据源名）这个占位，**不能写对象名**，对象会出现在任务说明的数据部分。约定缺省用 `triage`、`general`，`raindown init` 已经写好；要换就写 `deliverable: <约定名>`。
+- `then`：`open: triage` 开分诊任务（数据规则用），`open: task` 开定时任务（定时规则用）；`goal` 是任务目标，只能用 `{source}`（数据源标识）这个占位，**不能写对象名**，对象会出现在任务说明的数据部分。约定缺省用 `triage`、`general`，`raindown init` 已经写好；要换就写 `deliverable: <约定名>`。
 - `per_day`：这条规则每天最多开几张（1 到 20，缺省 3）。
 - 交了结果单时自动开审查的规则（`on: delivered`）还没开放。
 
 **会发生什么**
 
 - 数据从好变坏（最近 `n` 条都满足条件）时开一张任务，指给这个角色；它登记了叫醒方式就通知它一次。之后同样的失败只存数据，不会再开。
-- 数据恢复（最近 `n` 条都不满足条件）时，任务上多一条"已恢复"的记录，任务不会自动结束，仍要你签收。任务还没结束时又坏了，加一条"又出现了"的记录，不开新的。任务结束后再坏，才开新的。
+- 数据恢复（最近 `n` 条都不满足条件）时，任务上多一条"已恢复"的记录，任务不会自动结束，仍要你签收。任务还没结束时又坏了，加一条"又出现了"的记录，不开新的。即使你取消或做完了任务，只要故障还在持续，就不会重开。记录过恢复后再坏，才会新开。
 - 同一张任务管着这条规则下所有对象：a 坏了开了任务，b 也坏了就加到同一张上。
 - 一批数据里先坏后好，只按最后的样子算。数据迟到、观测时间早于上一次变化的不参与。
 - 定时规则到点时，上一张还没结束就跳过这一次。中枢停机时错过的不补。
@@ -210,10 +211,10 @@ raindown role show triage-bot
 
 **没开任务时**
 
-下面几种情况不开任务、不改监测状态，收件箱当天出现一条"自动化 <角色>/<规则> ……"，写明原因和要做什么；同一条规则一天只有一条，第二天零点自动关掉：
+下面几种情况不开新任务、不记新的越线，收件箱当天出现一条"自动化 <角色>/<规则> ……"，写明原因和要做什么；同一条规则一天只有一条，第二天零点自动关掉：
 
 - **今天开的任务到上限了**：已经开了 `per_day` 张。附加到已有任务上的记录和恢复不受影响。明天恢复，确实不够就调高 `per_day`。
-- **配置有问题**：比如数据源被改成外部的而角色不能读外部内容、数据源或约定不见了、角色没有有效凭据、角色文件写坏了。运行 `raindown doctor` 会指出是哪个角色、哪条规则、哪一项。改好后下一批数据或下一次到点照常。
+- **配置有问题**：比如数据源被改成外部的而角色不能读外部内容、找不到约定、角色没有有效凭据。请用 `raindown role show <角色标识>` 检查凭据，用 `raindown doctor` 排查配置。缺凭据或约定时仍会记录已有故障的恢复。改好后下一批数据或下一次到点照常，不追补。若角色文件或整组规则无法读出，或数据源已经不存在，就可能没有提醒。
 - **今天来回变化太频繁**：一条规则一天里变坏和恢复合计记了 50 次，当天暂停记录，数据照常收下，明天恢复。
 
 写规则时这些会直接被拒绝（文件不变）：人带着的 agent 写规则、写了规则的角色再开"建任务"、数据源不存在或不在角色的项目里、外部数据源但角色不能读外部内容、条件永远凑不齐（比如每 60 分钟探测、只保留 2 天的数据源上写"连续失败 100 次"）、约定不存在、角色文件超过 16 KiB（会告诉你实际有多少字节，缩短目标文字、减少规则或缩短叫醒命令）。

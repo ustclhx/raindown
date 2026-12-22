@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { READONLY_TASK_NOTE, raindownPaths } from '@raindown/core'
 import { stringify } from 'yaml'
+import { openLedger } from '../src/ledger/store.ts'
 import { MIN, triageRule } from './automation-fixtures.ts'
 import { startTarget } from './probe-target.ts'
 import { cleanRoots, roleSecret, writePrincipal } from './roles-fixtures.ts'
@@ -87,6 +88,15 @@ test('自动化开的任务：100 次失败只开一张、恰好叫醒一次；�
   expect(events.filter((e) => e.type.startsWith('observation.')).length).toBe(1)
   expect(await finished(h, task, 'aa')).toBe('ok')
   expect(rx.count('aa')).toBe(1)
+
+  // 已有任务时的复发只附加观察，即使额度已用完也不再叫醒。
+  for (let i = 0; i < 3; i++) await put('site', 'ok')
+  for (let i = 0; i < 3; i++) await put('site', 'fail')
+  expect(
+    (await h.events())
+      .filter((e) => e.type === 'observation.crossed')
+      .map((e) => e.payload.outcome),
+  ).toEqual(['opened', 'attached'])
 
   // 结束这张、恢复、再坏：今天已开 1 张（per_day 1），只记上限，不开任务、不叫醒。
   expect((await h.call('POST', `/v1/tasks/${task}/cancel`, h.userToken, {})).status).toBe(200)
@@ -212,3 +222,42 @@ test('分诊任务的样子：探测连续 3 次 503 开出分诊任务，领取
     await target.close()
   }
 }, 60_000)
+
+test('跨零点重启时即使启动备份先写了事件，也关掉昨日受阻条目', async () => {
+  const clock = new FakeClock(new Date(2026, 11, 21, 23, 50).getTime())
+  const h = await startWakeHub(roots, [{ id: 'aa', n: 2 }], { clock })
+  hubs.push(h)
+  writeSource(h.home, 'site', { origin: 'external' })
+  writePrincipal(h.home, 'aa', { kind: 'automated', automation: [triageRule()] })
+  await h.call('POST', '/v1/data/site', h.userToken, {
+    samples: Array.from({ length: 3 }, () => ({ status: 'fail' })),
+  })
+  expect(
+    (await h.events()).filter(
+      (e) => e.type === 'inbox.item_created' && e.payload.source === 'automation',
+    ),
+  ).toHaveLength(1)
+  await h.hub.stop()
+  clock.time += 20 * MIN
+  // 模拟启动时在调度器初始化前已补做备份。
+  const ledger = await openLedger(raindownPaths(h.home).ledgerDb)
+  try {
+    expect(
+      ledger.append(
+        {
+          type: 'hub.backup_done',
+          payload: { path: 'state/backups/x.db', size_bytes: 1, duration_ms: 1 },
+        },
+        { actor: 'hub', at: clock.now() },
+      ).ok,
+    ).toBe(true)
+  } finally {
+    ledger.close()
+  }
+  await h.restart()
+  expect(
+    (await h.events()).filter(
+      (e) => e.type === 'inbox.item_closed' && e.payload.reason === 'day_over',
+    ),
+  ).toHaveLength(1)
+}, 30000)

@@ -201,7 +201,9 @@ export function readPrincipalsForAutomation(
       ok: false,
       problems: checked.problems,
       automation: rules.success ? rules.data : [],
-      act: Array.isArray(value.can) && hasActCapability(value.can.map(String)),
+      act:
+        Array.isArray(value.can) &&
+        hasActCapability(value.can.filter((item): item is string => typeof item === 'string')),
     })
   }
   return out

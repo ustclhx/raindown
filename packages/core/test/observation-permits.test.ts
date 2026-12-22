@@ -65,9 +65,9 @@ describe('能力分类（role-identity"能力分类"）', () => {
     expect(problems({ reads_external: true, can: ['task_create'] })).toEqual(['can'])
     // 第 4 节起接受 automation；写坏的规则仍按字段报出。
     expect(problems({ automation: [] })).toEqual([])
-    expect(problems({ automation: [{ id: 'x' }] }).every((p) => p.startsWith('automation.0'))).toBe(
-      true,
-    )
+    const invalid = problems({ automation: [{ id: 'x' }] })
+    expect(invalid.length).toBeGreaterThan(0)
+    expect(invalid.every((p) => p.startsWith('automation.0'))).toBe(true)
     expect(problems({ can: ['task_create'] })).toEqual([])
     expect(problems({ can: ['data_put', 'data_query'] })).toEqual([])
     expect(problems({ can: ['task_propose'] })).toEqual(['can.0'])

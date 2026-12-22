@@ -766,6 +766,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   if (groups.length > 0) {
     configSync = createConfigSync({ scheduler, groups, logger })
     configSync.sync()
+    // 启动备份或领取清扫可能已写入今天的事件，调度器便看不到停机跨过的零点。
+    automation?.closeDayOver()
   }
   const activeLedger = ledger
   // 代回复先于唤醒调度器与收件箱启动：判定中的卡住要先挡住推送，调度器的 onReplyUnavailable 要能转交。

@@ -58,7 +58,7 @@ import type { ConfigRuleGroup } from '../scheduling/config-sync.ts'
  * 另登记 `auto:day-over`：每天零点关掉前一天的受阻条目。
  *
  * 规则配错（角色文件坏了、与首次签发不一致、数据源或约定不对、没有有效凭据……）时不开任务、不写越线，
- * 监测状态不变，只记一条 `automation.fired{ misconfigured }` 并提醒本人。
+ * 已越线的有效规则仍可记录恢复。开单受阻时只记一条 `automation.fired{ misconfigured }` 并提醒本人。
  */
 
 /** 每条规则每天最多写几次翻转（越线与恢复合计，所有对象）。 */
@@ -123,6 +123,7 @@ interface DayCounts {
   opened: number
   flips: number
   outcomes: Set<string>
+  detail?: MisconfiguredCode
 }
 
 /** 规则主人此刻能不能执行这条规则：能就给出开任务要用的东西，不能就给问题码。 */
@@ -152,12 +153,12 @@ function blockedText(
     case 'misconfigured':
       return {
         title: '配置有问题',
-        body: `${name}该开任务时发现配置有问题：${o.detail ? MISCONFIGURED_TEXT[o.detail] : '规则现在不能执行'}。这次没有开任务，监测状态也没有改变。请改好角色文件或相关设置（可以运行 raindown doctor 查看是哪一项），之后下一批数据或下一次到点会照常判定。`,
+        body: `${name}今天曾因配置有问题未开任务：${o.detail ? MISCONFIGURED_TEXT[o.detail] : '规则现在不能执行'}。${o.detail === 'no_credential' ? '请为角色签发有效凭据并交给它' : '请检查角色和相关设置，可运行 raindown doctor 排查配置'}，之后下一批数据或下一次到点会照常判定。`,
       }
     case 'observation_limit':
       return {
         title: '今天来回变化太频繁',
-        body: `${name}今天来回变化太频繁（已经记了 ${FLIPS_PER_DAY_MAX} 次变坏或恢复），已暂停记录，明天恢复。数据照常收下，可以在数据源页查看。`,
+        body: `${name}今天来回变化太频繁（已经记了 ${FLIPS_PER_DAY_MAX} 次变坏或恢复），已暂停记录，明天恢复。数据照常收下，可以用 raindown data query <数据源标识> 查看。`,
       }
   }
 }
@@ -179,19 +180,18 @@ function windowSamples(
   const def = DATA_CHECKS[check.check] as {
     usable: (s: WindowSample, c: DataCheck) => boolean
   }
-  let before: number | undefined
+  let before: StoredSample | null = null
   let usable = 0
   let newer: WindowSample | null = null
   for (;;) {
     const rows: StoredSample[] = store.read(snap, {
       subject_key,
-      descending: true,
+      windowBefore: before,
       limit: WINDOW_PAGE,
-      ...(before === undefined ? {} : { before }),
     })
     if (rows.length === 0) return out
     for (const r of rows) {
-      before = r.row
+      before = r
       const s: WindowSample = {
         lib: store.libraryId,
         row: r.row,
@@ -374,7 +374,7 @@ export function createAutomation(d: AutomationDeps): Automation {
       let c = counted.get(k)
       if (!c) {
         const r = d.ledger.automationDay(role, rule, day, since)
-        c = { opened: r.opened, flips: r.flips, outcomes: new Set(r.outcomes) }
+        c = { ...r, outcomes: new Set(r.outcomes) }
         counted.set(k, c)
       }
       return c
@@ -387,7 +387,7 @@ export function createAutomation(d: AutomationDeps): Automation {
         continue
       const check = rule.if
       const role = entry.id
-      // 能不能执行只在要翻转时才查（多数批次判定为不变，不必读数据源与约定文件）。
+      // 能不能执行只在要越线时才查（多数批次判定为不变，不必读数据源与约定文件）。
       let readyMemo: Readiness | undefined
       const readyOf = () => {
         readyMemo ??= readiness(entry, rule, index, workspaces)
@@ -399,6 +399,7 @@ export function createAutomation(d: AutomationDeps): Automation {
       const block = (reason: Blocked, detail?: MisconfiguredCode) => {
         if (counts.outcomes.has(reason)) return
         counts.outcomes.add(reason)
+        if (detail) counts.detail = detail
         drafts.push({
           type: 'automation.fired',
           workspace: src.workspace,
@@ -419,7 +420,7 @@ export function createAutomation(d: AutomationDeps): Automation {
           workspace: src.workspace,
           reasons: reasonsOf(counts),
           opened: counts.opened,
-          ...(detail === undefined ? {} : { detail }),
+          ...(counts.detail ? { detail: counts.detail } : {}),
         })
       }
       for (const subject_key of batch.subject_keys) {
@@ -450,12 +451,8 @@ export function createAutomation(d: AutomationDeps): Automation {
           samples,
         })
         if (verdict.verdict === 'hold') continue
-        const ready = readyOf()
-        // 配置不当：不写越线也不写恢复，监测状态不变，只记原因（D10）。
-        if (!ready.ok) {
-          if (verdict.verdict === 'crossed') block('misconfigured', ready.code)
-          continue
-        }
+        // 恢复只记录事实，不要求角色仍能领任务。角色文件本身无效时仍不执行。
+        if (verdict.verdict === 'recovered' && !entry.ok) continue
         // 翻转余额先于一切：第 51 次起当天只停止写入（D10）。
         if (counts.flips >= FLIPS_PER_DAY_MAX) {
           block('observation_limit')
@@ -493,6 +490,11 @@ export function createAutomation(d: AutomationDeps): Automation {
               payload: { task: openTask, kind: 'recovered' },
             })
           }
+          continue
+        }
+        const ready = readyOf()
+        if (!ready.ok) {
+          block('misconfigured', ready.code)
           continue
         }
         // 越线：分组里已有没结束的任务先于开单额度（附加观察不占开单额度）。
@@ -589,6 +591,7 @@ export function createAutomation(d: AutomationDeps): Automation {
     roleId: string,
     ruleId: string,
     planned: Date,
+    expectedCron?: string,
   ): Result<{ written: number }> {
     const at = d.now()
     const day = localDate(new Date(at))
@@ -599,13 +602,15 @@ export function createAutomation(d: AutomationDeps): Automation {
       ({ entry, rule }) => entry.id === roleId && rule.id === ruleId && rule.when.on === 'schedule',
     )
     if (found?.rule.when.on !== 'schedule') return ok({ written: 0 })
+    if (expectedCron !== undefined && scheduleCron(found.rule) !== expectedCron)
+      return ok({ written: 0 })
     const { entry, rule, index } = found
     const workspace = found.rule.when.workspace
     const group = scheduleGroup(roleId, rule.id, workspace)
     // 分组里有没结束的任务：这次什么也不做、不写账本。
     if (d.ledger.openAutomationTask(group)) return ok({ written: 0 })
     const r = d.ledger.automationDay(roleId, rule.id, day, since)
-    const counts: DayCounts = { opened: r.opened, flips: r.flips, outcomes: new Set(r.outcomes) }
+    const counts: DayCounts = { ...r, outcomes: new Set(r.outcomes) }
     const ready = readiness(entry, rule, index, workspaces)
     const drafts: EventInput[] = []
     const base = {
@@ -619,6 +624,7 @@ export function createAutomation(d: AutomationDeps): Automation {
     const block = (reason: 'limit_reached' | 'misconfigured', detail?: MisconfiguredCode) => {
       if (counts.outcomes.has(reason)) return
       counts.outcomes.add(reason)
+      if (detail) counts.detail = detail
       drafts.push({
         type: 'automation.fired',
         workspace,
@@ -635,7 +641,7 @@ export function createAutomation(d: AutomationDeps): Automation {
         workspace,
         reasons: reasonsOf(counts),
         opened: counts.opened,
-        ...(detail === undefined ? {} : { detail }),
+        ...(counts.detail ? { detail: counts.detail } : {}),
       })
     }
     if (!ready.ok) block('misconfigured', ready.code)
@@ -732,7 +738,7 @@ export function createAutomation(d: AutomationDeps): Automation {
           onFire: (planned, missed) => {
             // 停机或睡眠错过的不补（D1）：下一次照常。
             if (missed) return
-            const r = fireSchedule(role, rule.id, planned)
+            const r = fireSchedule(role, rule.id, planned, cron)
             if (!r.ok)
               d.logger?.warn('定时规则没有记下', { role, rule: rule.id, code: r.error.code })
           },

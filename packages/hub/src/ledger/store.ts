@@ -41,6 +41,7 @@ import {
   type LedgerEventDraft,
   type ListTasksQuery,
   type ManagedTaskView,
+  type MisconfiguredCode,
   type NodeView,
   type NormalizedField,
   normalizePrUrl,
@@ -422,7 +423,7 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
     rule: string,
     day: string,
     sinceIso: string,
-  ): { opened: number; flips: number; outcomes: string[] }
+  ): { opened: number; flips: number; outcomes: string[]; detail?: MisconfiguredCode }
   /**
    * 这个角色手里的普通任务（不含试单）：`claim` 它持有有效领取的；`expired` 它的领取到期、
    * 等使用者安排的；`assigned` 指给它的待领任务。
@@ -3716,8 +3717,9 @@ function createStore(
       )
     },
     automationDay(role, rule, day, sinceIso) {
-      const rows = all<{ type: string; outcome: string | null }>(
-        `SELECT type, json_extract(payload_json, '$.outcome') AS outcome FROM events
+      const rows = all<{ type: string; outcome: string | null; detail: MisconfiguredCode | null }>(
+        `SELECT type, json_extract(payload_json, '$.outcome') AS outcome,
+                json_extract(payload_json, '$.detail_code') AS detail FROM events
           WHERE type IN ('observation.crossed', 'observation.recovered', 'automation.fired')
             AND ts >= ?
             AND json_extract(payload_json, '$.day') = ?
@@ -3730,9 +3732,11 @@ function createStore(
       )
       let opened = 0
       let flips = 0
+      let detail: MisconfiguredCode | undefined
       const outcomes = new Set<string>()
       for (const r of rows) {
         if (r.type === 'automation.fired') {
+          if (r.outcome === 'misconfigured' && r.detail) detail = r.detail
           if (r.outcome === 'opened') opened++
           else if (r.outcome) outcomes.add(r.outcome)
           continue
@@ -3740,7 +3744,7 @@ function createStore(
         flips++
         if (r.type === 'observation.crossed' && r.outcome === 'opened') opened++
       }
-      return { opened, flips, outcomes: [...outcomes] }
+      return { opened, flips, outcomes: [...outcomes], ...(detail ? { detail } : {}) }
     },
     inboxItemProvenance(itemId) {
       const r = get<{ provenance_json: string | null }>(

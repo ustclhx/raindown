@@ -14,7 +14,7 @@ import {
   WS,
 } from './automation-fixtures.ts'
 import { anyRole } from './ledger-helpers.ts'
-import { cleanRoots } from './roles-fixtures.ts'
+import { cleanRoots, writePrincipal } from './roles-fixtures.ts'
 
 /**
  * 自动化规则的求值（add-observations-and-triage 第 4 节；automation-rules、inbox、delivery-tasks）：
@@ -43,6 +43,45 @@ const nextDay = (e: AutoEnv) => {
 }
 
 describe('越线与恢复', () => {
+  test('凭据暂停期间的恢复仍分隔两次故障', async () => {
+    let active = true
+    const e = await setup({
+      rules: [triageRule({ if: { check: 'consecutive_failures', n: 1 } })],
+      credential: () => active,
+    })
+    await e.put([fail()])
+    e.close(e.tasks()[0] as string)
+    active = false
+    step(e)
+    await e.put([good()])
+    active = true
+    step(e)
+    await e.put([fail()])
+    expect(e.flips()).toEqual(['opened', 'recovered', 'opened'])
+  })
+
+  test('时钟回拨后仍按收到时间取最近的样本', async () => {
+    const e = await setup({ rules: [triageRule({ if: { check: 'consecutive_failures', n: 1 } })] })
+    await e.put([good()])
+    e.clock.t -= 1000
+    await e.put([fail()])
+    expect(e.tasks()).toHaveLength(0)
+    step(e)
+    await e.put([fail()])
+    expect(e.tasks()).toHaveLength(1)
+  })
+
+  test('跨过一整页没有状态的样本，遇到未知状态才截断', async () => {
+    const e = await setup({ rules: [triageRule({ if: { check: 'consecutive_failures', n: 2 } })] })
+    await e.put([fail('a'), fail('b'), { subject: 'b', status: 'unknown' }])
+    for (let i = 0; i < 10; i++)
+      await e.put(Array.from({ length: 40 }, (_, j) => ({ subject: j % 2 ? 'a' : 'b', value: 1 })))
+    await e.put([fail('a'), fail('b')])
+    expect(e.flips()).toEqual(['opened'])
+    await e.put([fail('b')])
+    expect(e.flips()).toEqual(['opened', 'attached'])
+  })
+
   test('重复 100 次只有 1 张，跨一次重启：只在第 3 次越线一次，没有恢复，数据里有 100 条', async () => {
     const e = await setup({ source: { expect_every_minutes: 5 } })
     let crossedAt = 0
@@ -330,6 +369,29 @@ describe('上限与配置不当', () => {
     expect(e.tasks().length).toBe(4)
   })
 
+  test('另一个角色把能力写成了对象，不影响有效角色的判定', async () => {
+    const e = await setup()
+    writePrincipal(e.home, 'broken', { can: [{ toString: '写错了' }] })
+    expect((await e.put([fail(), fail(), fail()])).judged).toBe(true)
+    expect(e.tasks()).toHaveLength(1)
+  })
+
+  test('先缺凭据后到上限，更新条目仍保留原来的具体原因', async () => {
+    let active = false
+    const e = await setup({
+      rules: [triageRule({ if: { check: 'consecutive_failures', n: 1 }, per_day: 1 })],
+      credential: () => active,
+    })
+    await e.put([fail()])
+    active = true
+    await e.put([fail()])
+    e.close(e.tasks()[0] as string)
+    await e.put([good()])
+    await e.put([fail()])
+    expect(e.fired()).toEqual(['misconfigured', 'limit_reached'])
+    expect(e.events().find((x) => x.type === 'inbox.item_updated')?.payload.body).toContain('凭据')
+  })
+
   test('同一天两种受阻原因：上午到上限，下午手改成配置不当，同一个条目被更新为两种原因；忽略之后再受阻只记原因', async () => {
     const e = await setup({
       rules: [triageRule({ if: { check: 'consecutive_failures', n: 1 }, per_day: 1 })],
@@ -363,12 +425,15 @@ describe('上限与配置不当', () => {
       { actor: 'user' },
     )
     expect(dismissed.ok).toBe(true)
-    e.setRules([triageRule({ if: { check: 'consecutive_failures', n: 1 }, per_day: 1 })])
     e.setSource({ origin: 'internal' })
+    e.setRules([triageRule({ if: { check: 'consecutive_failures', n: 1 }, per_day: 2 })])
     const seq = e.ledger.seq()
-    // 先恢复再坏（内部源的状态键与外部不同，这里直接再判一次越线 → 仍是上限）。
-    step(e)
-    await e.put([fail()])
+    // 前面已有两次翻转。换一个对象再翻转 48 次，用满余额，下一次才真正遇到第三种原因。
+    for (let i = 0; i < 49; i++) {
+      step(e, 1000)
+      await e.put([i % 2 === 0 ? fail('b') : good('b')])
+    }
+    expect(e.fired()).toEqual(['limit_reached', 'misconfigured', 'observation_limit'])
     expect(e.events().filter((x) => x.seq > seq && x.type.startsWith('inbox.'))).toEqual([])
     // 次日零点：关掉前一天仍开着的条目，已关的不再关。
     nextDay(e)
@@ -492,6 +557,15 @@ describe('定时规则', () => {
     // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
     then: { open: 'task', goal: '整理昨天的情况' },
   }
+
+  test('改了时间，旧的回调即使先于调度器刷新也不开任务', async () => {
+    const e = await setup({ rules: [morning] })
+    const fire = e.auto.rules.read().find((r) => r.id === `auto:${ROLE}:morning`)
+    if (!fire) throw new Error('没有登记')
+    e.setRules([{ ...morning, when: { ...morning.when, daily_at: '11:00' } }])
+    await fire.onFire(new Date(T0), false)
+    expect(e.tasks()).toHaveLength(0)
+  })
 
   test('每天早上的汇总任务：前一张没结束时到点不开、不写账本；结束后下一次到点开新的；停机错过的不补', async () => {
     const e = await setup({ rules: [morning] })
