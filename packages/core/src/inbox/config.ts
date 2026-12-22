@@ -19,7 +19,7 @@ import {
  *
  * ```yaml
  * levels:
- *   - reason: no_progress          # 所有 workspace 的无进展卡住只进每日摘要
+ *   - reason: no_progress          # 所有 workspace 的无进展卡住只进日报
  *     level: digest
  *   - source: task
  *     workspace: ws/product-res
@@ -108,9 +108,11 @@ const decideSchema = z
 
 const digestSchema = z
   .strictObject({
-    time: clockTime.optional().meta({ description: '每日摘要的推送时间，默认 08:30' }),
+    time: clockTime
+      .optional()
+      .meta({ description: '每天算前一天日报的时间（要看一眼时同时推送），默认 08:30' }),
   })
-  .meta({ description: '每日摘要' })
+  .meta({ description: '日报' })
 
 const snippetMaxSchema = z
   .number()

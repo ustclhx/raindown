@@ -6,8 +6,17 @@ import { workspaceRef } from '../schema/common.ts'
  * `ledger/protocol.ts` 引用 `scheduleErrorSchema`，放在这里避免与 `schedules.ts`（依赖 workspaces）形成循环。
  */
 
-/** 中枢内部定时规则保留的 id 前缀（add-m1-inbox D8：例如 `inbox:digest`），schedules.yaml 不能用。 */
-export const RESERVED_RULE_PREFIXES: readonly string[] = ['inbox:']
+/**
+ * 中枢内部定时规则保留的 id 前缀（add-m1-inbox D8；add-observations-and-triage 的探测、自动化定时规则、
+ * 日报与采样清除），schedules.yaml 不能用。
+ */
+export const RESERVED_RULE_PREFIXES: readonly string[] = [
+  'inbox:',
+  'probe:',
+  'auto:',
+  'report:',
+  'data:',
+]
 
 export const scheduleRuleSchema = z.strictObject({
   id: z.string().min(1),

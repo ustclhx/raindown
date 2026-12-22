@@ -57,7 +57,7 @@ const SOURCE_LABEL: Record<string, string> = {
   proposal: '修改提案',
   policy: '自动放行记录',
   supervisor: '主管提问',
-  digest: '每日摘要',
+  digest: '日报',
   task_proposal: '任务提案',
   merge_request: '合并请求',
   decision: '决策回看',

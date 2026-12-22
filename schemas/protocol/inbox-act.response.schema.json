@@ -29,7 +29,7 @@
                 "decide",
                 "digest"
               ],
-              "description": "条目级别：interrupt 立即推送，decide 成批推送，digest 写进每日摘要"
+              "description": "条目级别：interrupt 立即推送，decide 成批推送，digest 写进日报"
             },
             "source": {
               "type": "string",

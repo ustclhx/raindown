@@ -691,7 +691,7 @@ describe('试单里的提问', () => {
     expect(all.map((i) => [i.reason, i.state])).toEqual([['question', 'closed']])
   })
 
-  test('试单不产生失败提醒：每日摘要不把试单算进昨天完成或失败的任务', async () => {
+  test('试单不产生失败提醒：日报不把试单算进昨天完成或失败的任务', async () => {
     const r = await inboxRig({ start: local(25, 15) })
     cleanups.push(() => void r.cleanup())
     const role = 'writer'
@@ -809,10 +809,12 @@ describe('试单里的提问', () => {
 
     await r.clock.advance(local(26, 8, 30) - r.clock.now())
     await r.settle()
-    const digest = r.ledger.getInboxItem('dig.2026-10-26') as InboxItemView
-    expect(digest.body).toContain('昨天（2026-10-25）完成 0 个任务，失败 0 个。')
-    expect(digest.body).not.toContain('t_m')
-    expect(digest.body).not.toContain('t_d')
+    // 试单不算正常任务的新建、完成与失败：日报计数为 0，没有失败就不因此进收件箱。
+    const report = r.ledger.dailyReport('2026-10-25')
+    expect(report?.tasks).toEqual({ created: 0, done: 0, failed: [] })
+    expect(report?.attention_reasons.includes('task_failed')).toBe(false)
+    expect(JSON.stringify(report).includes('t_m')).toBe(false)
+    expect(r.ledger.getInboxItem('rpt.2026-10-25')?.body.includes('t_m') ?? false).toBe(false)
     // 收件箱里也没有试单的失败或到期条目。
     expect(r.ledger.listInboxItems({ source: 'task', limit: 1000 })).toEqual([])
   })

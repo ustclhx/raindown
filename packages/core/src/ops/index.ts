@@ -20,6 +20,7 @@ import {
   kbProposeOp,
 } from './proposals.ts'
 import { raindownReportOp } from './report.ts'
+import { reportShowOp } from './reports.ts'
 import {
   roleAddOp,
   roleConfigOp,
@@ -80,6 +81,7 @@ export * from './operation.ts'
 export * from './probe.ts'
 export * from './proposals.ts'
 export * from './report.ts'
+export * from './reports.ts'
 export * from './roles.ts'
 export * from './search.ts'
 export * from './sources.ts'
@@ -157,6 +159,7 @@ export const operations = [
   suggestionShowOp,
   suggestionApproveOp,
   suggestionRejectOp,
+  reportShowOp,
 ] as Operation<never, unknown>[]
 
 /**

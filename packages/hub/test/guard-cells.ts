@@ -239,4 +239,6 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
     if (r.status !== 201) throw new Error(`${r.status} ${r.text}`)
     return post(`/v1/source-keys/${r.body.data.key.id}/revoke`)
   },
+  // 日报（第 8 节）：看今天到现在，不入账。
+  'reports-daily': async () => ({ path: '/v1/reports/daily?today=true' }),
 }

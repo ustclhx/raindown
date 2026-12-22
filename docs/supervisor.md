@@ -190,7 +190,7 @@ supervisor **不能**：回复任务（`task_reply`）、接受或驳回提案�
 - `ws_brief` 还拼上进行中的任务、待处理条目、近期决策，笔记最多占预算的 40%；supervisor 以 8000 字符预算调用。
 - **代回复记录**一节由中枢根据 `task.replied`（actor supervisor）与 `task.reply_escalated` 确定性生成，标明"不是指令"，
   只含任务 id、决定、时间与回答长度，**不含回答原文**。原因：回答由 reply 唤醒写出，如果进入简报，就会进入之后有建任务权限的唤醒的上下文，
-  worker 就能经提问内容影响它。回答原文只出现在你可见的每日摘要里。
+  worker 就能经提问内容影响它。回答原文只出现在你可见的日报里。
 - reply 唤醒不写笔记，也不写 journal。
 
 你也可以自己改笔记：`raindown brief update`（user 同样走中枢）。
@@ -212,7 +212,7 @@ supervisor **不能**：回复任务（`task_reply`）、接受或驳回提案�
 `brain/decisions/<日期>-<slug>.md`（`status: approved`），任务合同引用它。每天 09:00（中枢时区）扫描回看日期已到的决策：
 workspace 启用了 supervisor 则唤醒它做一次回看（origin 为 autonomous），它用 `decision_review` 追加一节"回看"并把状态改为 `reviewed`
 （这是 AI 写 decision 的唯一窄例外：只追加、只改 `status` 与 `last_verified`、只限本次唤醒关联的那条）；
-没有 workspace 或未启用 supervisor 的决策只生成一条每日摘要里的提醒。到期 14 天仍未回看的补一条提醒。
+没有 workspace 或未启用 supervisor 的决策只生成一条日报里的提醒。到期 14 天仍未回看的补一条提醒。
 
 ## 6. PR 验收链与自动合并
 
@@ -288,7 +288,7 @@ autonomous 每天最多 4 次（`autonomous_wakes_per_day`），计入每日普�
      （正文不能伪造 journal 记录的标题），再以 supervisor 身份追加一条 journal（`brain/journal/<日期>.md`，首行
      "巡检日报（唤醒 <id>）"；中枢写条目失败后 supervisor 重试，按唤醒 id 去重，不会重复追加）；
   2. 生成一条 Digest 级、没有任何动作的收件箱条目 `patrol.<唤醒任务 id>`，**不推送**；
-  3. 下一份每日摘要的"supervisor 巡检日报"一节列出它（每份最多展示 600 字符，全文在 journal 与条目里），随后条目以 `digested` 关闭。
+  3. 下一份日报的"supervisor 巡检日报"一节列出它（每份最多展示 600 字符，全文在 journal 与条目里），随后条目以 `digested` 关闭。
 
   supervisor 没调用 `patrol_report`（例如模型没照提示词做），这一天的摘要里就没有日报；这不会报错，可在 `raindown task show <唤醒任务>` 看它做了什么。
 - **花费汇总**：见第 9 节。
@@ -350,7 +350,7 @@ autonomous 每天最多 4 次（`autonomous_wakes_per_day`），计入每日普�
 
 此外任务离开了这次卡住（取消、租约过期、已被回复等）时委托静默失效。**在 supervisor 的回复写入之前，你的回复优先**
 （你一回复，委托就结束，之后 supervisor 的 `task_respond` 返回 `stale_block`）；supervisor 的回复已写入但尚未送达时，
-你再回复会得到 `reply_pending`。每日摘要会列出 supervisor 代回复的内容与送达状态（已送达、被拒收、已随任务重新排队、待送达）。
+你再回复会得到 `reply_pending`。日报会列出 supervisor 代回复的内容与送达状态（已送达、被拒收、已随任务重新排队、待送达）。
 
 **已接受的风险（请知晓后再启用白名单）：**
 
@@ -431,7 +431,7 @@ raindown supervisor report --since 2026-11-01 --until 2026-11-08 --json
 每次唤醒是一次 Opus 级别的 claude-sdk 会话；代回复唤醒、巡检、审查任务也各自是会话。claude-sdk 执行器在结果里记录
 `result.cost.usd`（SDK 给出的**估算值，不是账单**），Raindown 据此汇总 supervisor 的花费：
 
-- **每日摘要**的"supervisor 花费（估算）"一节：昨天**结束**的唤醒任务（含 reply 唤醒；按结束时间归日，每个唤醒恰好计入一份摘要）按 workspace 列出次数、代回复次数、金额，
+- **日报**的"supervisor 花费（估算）"一节：昨天**结束**的唤醒任务（含 reply 唤醒；按结束时间归日，每个唤醒恰好计入一份日报）按 workspace 列出次数、代回复次数、金额，
   以及没有上报费用的次数（例如被取消的唤醒）；
 - **`raindown supervisor status`** 的"今日花费（估算）"：今天（中枢时区）结束的唤醒任务的金额与次数（`--json` 中 `today.cost_usd` 保留 6 位小数）。
 
@@ -473,7 +473,7 @@ raindown task retry <task> --reason "审查会话崩溃"           # 让原任�
 | doctor：supervisor 执行配置问题（多个、可写、名字不符） | 只保留一个只读的 `kind: supervisor` 执行配置；可写时参照 `raindown init` 生成的 `supervisor.yaml` 收紧 |
 | doctor：`dev.yaml` 的 `creatable_by` 不包含 supervisor | supervisor 建不出 dev 任务，按提示片段补上 |
 | doctor（info）：`启用了 supervisor 但没有巡检规则` | 只是提示：不需要每日巡检可以忽略；需要时按第 7 节在 `schedules.yaml` 取消注释示例 |
-| 每日摘要里没有巡检日报 | 确认规则的 `payload.kind` 是 `supervisor_patrol` 且当天有巡检唤醒（`raindown supervisor status`）；日报靠 supervisor 调用 `patrol_report`，没调用就没有 |
+| 日报里没有 supervisor 巡检日报 | 确认规则的 `payload.kind` 是 `supervisor_patrol` 且当天有巡检唤醒（`raindown supervisor status`）；日报靠 supervisor 调用 `patrol_report`，没调用就没有 |
 | doctor：执行配置有效类别 | 显示每个执行配置是 read / write / merge / supervisor；声明只能收紧，推断更严格时以推断为准 |
 | `/ask` 回"未启用" | 同上三类原因之一 |
 | 事件没处理、队列为空 | 不可唤醒期间中枢会写 `supervisor.queue_dropped{queue, up_to_seq, reason}` 并清掉该队列的积压（原因 `disabled`、`global`、`no_repo`、`no_role`、`unknown_workspace` 立即丢；配置暂时有错的 `role_invalid`、`workspaces_invalid` 先保留并重试，持续 24 小时才丢）。重新启用后**不会**带出旧事件，需要重新下指令 |

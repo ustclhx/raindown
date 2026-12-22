@@ -263,7 +263,7 @@ export const reportWaiting = z.strictObject({
   unclaimed: count.meta({ description: '没人来领' }),
 })
 
-/** 原每日摘要的其他各段，只留计数。 */
+/** 原日报的其他各段，只留计数。 */
 export const reportOther = z.strictObject({
   policy: count,
   retries: count,
@@ -285,6 +285,7 @@ export const REPORT_ATTENTION_REASONS = [
   'observation_limit',
   'task_failed',
   'insufficient',
+  'invalid_source',
   'digest_items',
 ] as const
 
@@ -293,6 +294,8 @@ export const reportDailyPayload = z
     date: dateString,
     planned_at: timestamp,
     sources: z.array(reportSource),
+    /** `config/sources/` 里算日报时读不出来的数据源（只有标识，不含文件内容）；读不出来不等于这一天没有监测。 */
+    invalid_sources: z.array(sourceId),
     automation: reportAutomation,
     tasks: reportTasks,
     waiting: reportWaiting,

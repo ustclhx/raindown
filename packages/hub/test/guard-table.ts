@@ -159,6 +159,8 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   'suggestions-show': row('200', F, F, SD, F, F, '200', F, U),
   'suggestions-approve': row('200', UO, UO, SD, UO, F, F, F, U),
   'suggestions-reject': row('200', UO, UO, SD, UO, F, F, F, U),
+  // 日报（第 8 节）：只给本人，照现有同类接口 role-wake-test。
+  'reports-daily': row('200', UO, UO, SD, UO, F, F, F, U),
 }
 
 /**
@@ -166,9 +168,7 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
  * 本人专用的几行照现有同类接口 `role-wake-test`。挂载某一行时整行挪进 `GUARD_TABLE`，
  * 同时把接口从 `PENDING_ENDPOINTS` 挪进 `ENDPOINTS`，再跑 `bun run schemas:gen`。
  */
-export const PENDING_GUARD_TABLE: Readonly<Record<PendingEndpointName, GuardRow>> = {
-  'reports-daily': row('200', UO, UO, SD, UO, F, F, F, U),
-}
+export const PENDING_GUARD_TABLE: Readonly<Record<PendingEndpointName, GuardRow>> = {}
 
 type RouteDefs = Readonly<Record<string, Pick<EndpointDef, 'method' | 'path'>>>
 

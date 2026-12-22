@@ -155,7 +155,7 @@ export const decisionReviewOp = defineOperation({
 
 /**
  * 巡检日报（design D13；tasks 6.2）：经中枢写入 journal，同时生成一条 Digest 级的 supervisor 条目，
- * 在下一份每日摘要中列出。中枢只接受合并了巡检触发（`schedule.fired{payload.kind: supervisor_patrol}`）
+ * 在下一份日报中列出。中枢只接受合并了巡检触发（`schedule.fired{payload.kind: supervisor_patrol}`）
  * 的非 reply 唤醒，每次唤醒一份；不经策略审批（只写日志与摘要，不产生外部效果）。
  */
 export const patrolReportInput = z.strictObject({
@@ -172,7 +172,7 @@ export type PatrolReportInput = z.infer<typeof patrolReportInput>
 export const patrolReportOp = defineOperation({
   name: 'patrol_report',
   cli: 'supervisor patrol-report',
-  summary: '经中枢提交本次巡检的日报：写入 journal，并作为 Digest 条目进入每日摘要；只限巡检唤醒',
+  summary: '经中枢提交本次巡检日报：写入 journal，并作为 Digest 条目进入每天的日报；只限巡检唤醒',
   input: patrolReportInput,
   positional: ['workspace', 'text'],
   access: 'write',

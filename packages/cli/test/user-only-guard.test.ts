@@ -74,6 +74,7 @@ const SAMPLES: Record<string, Record<string, string>> = {
   task_evidence_recheck: { id: 't_guard' },
   suggestion_approve: { id: 'sg-0123456789ab', fingerprint: '0'.repeat(64) },
   suggestion_reject: { id: 'sg-0123456789ab' },
+  report_show: { date: '2026-12-21' },
 }
 
 const userOnlyOps = (ops: readonly Operation<never, unknown>[] = operations) =>
@@ -297,6 +298,8 @@ describe('本人专用守卫', () => {
       // 批、驳建议（add-observations-and-triage 第 6 节）。
       suggestion_approve: ['suggestions-approve'],
       suggestion_reject: ['suggestions-reject'],
+      // 看日报（add-observations-and-triage 第 8 节）。
+      report_show: ['reports-daily'],
     })
     const hit = new Set(Object.values(hits).flat())
     expect(flagged(ENDPOINTS).sort()).toEqual(
@@ -326,6 +329,7 @@ describe('本人专用守卫', () => {
         'task-evidence-recheck',
         'suggestions-approve',
         'suggestions-reject',
+        'reports-daily',
       ].sort(),
     )
     expect(flagged(ENDPOINTS).filter((name) => hit.has(name))).toEqual(flagged(ENDPOINTS))

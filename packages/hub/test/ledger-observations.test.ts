@@ -1391,3 +1391,26 @@ test('重建也按严格结构解析全局观察事件，失败时保留原投�
   }
   expect(rejected(store, () => store.rebuild())).toBe('ledger_inconsistent')
 })
+
+test('已有日报缺少后来加入的 invalid_sources 仍能重放，新写入仍严格校验', async () => {
+  const { store, path } = await ledger()
+  const date = '2026-10-23'
+  const old = JSON.parse(JSON.stringify(daily(date, false).payload))
+  delete old.invalid_sources
+  const db = await openDatabase(path)
+  try {
+    db.prepare('INSERT INTO events (ts,type,actor,payload_json) VALUES (?,?,?,?)').run(
+      '2026-10-24T00:00:00.000Z',
+      'report.daily',
+      'hub',
+      JSON.stringify(old),
+    )
+  } finally {
+    db.close()
+  }
+  must(store.rebuild())
+  expect(store.dailyReport(date)?.invalid_sources).toEqual([])
+  expect(
+    store.append({ type: 'report.daily', payload: { ...old, date: '2026-10-24' } }, hub).ok,
+  ).toBe(false)
+})

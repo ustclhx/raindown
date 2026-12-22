@@ -1901,7 +1901,7 @@ export const patrolReportRequest = z
       .trim()
       .min(1)
       .max(PATROL_REPORT_MAX)
-      .meta({ description: '巡检日报正文：写入 journal，并作为 Digest 条目进入每日摘要' }),
+      .meta({ description: '巡检日报正文：写入 journal，并作为 Digest 条目进入日报' }),
   })
   .meta({ title: 'POST /v1/supervisor/patrol-report 请求体' })
 export type PatrolReportRequest = z.infer<typeof patrolReportRequest>
@@ -3231,6 +3231,16 @@ export const ENDPOINTS = {
     request: suggestionsRejectRequest,
     response: suggestionsRejectData,
   },
+  // 日报（add-observations-and-triage D16，第 8 节）：只给本人；today=true 现算今天到此刻，不入账。
+  'reports-daily': {
+    method: 'GET',
+    path: '/v1/reports/daily',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: reportsDailyRequest,
+    response: reportsDailyData,
+  },
 } as const satisfies Record<string, EndpointDef>
 export type EndpointName = keyof typeof ENDPOINTS
 
@@ -3247,16 +3257,5 @@ export interface PendingEndpointDef extends EndpointDef {
   errors: readonly ProtocolErrorCode[]
 }
 
-export const PENDING_ENDPOINTS = {
-  'reports-daily': {
-    method: 'GET',
-    path: '/v1/reports/daily',
-    auth: true,
-    role: 'deny',
-    userOnly: true,
-    request: reportsDailyRequest,
-    response: reportsDailyData,
-    errors: ['invalid_arguments'],
-  },
-} as const satisfies Record<string, PendingEndpointDef>
+export const PENDING_ENDPOINTS = {} as const satisfies Record<string, PendingEndpointDef>
 export type PendingEndpointName = keyof typeof PENDING_ENDPOINTS

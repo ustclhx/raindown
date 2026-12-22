@@ -107,7 +107,7 @@ export const FREE_TEXT_FIELDS: Partial<Record<EventType, readonly FieldPath[]>> 
   'task.unblocked': [['note']],
   'task.reply_dropped': [['message']],
   'task.out_of_band': [['command'], ['message']],
-  // reason：supervisor 代回复的理由（D15），只进每日摘要。
+  // reason：supervisor 代回复的理由（D15），只进日报。
   'task.replied': [
     ['text'],
     ['reason'],

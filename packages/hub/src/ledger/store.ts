@@ -9,6 +9,7 @@ import {
   type Credential,
   canonicalJson,
   checkTaskEvent,
+  type DailyReport,
   type Database,
   DELEGATION_ENDING_EVENTS,
   DELIVERY_ONLY_EVENT_TYPES,
@@ -285,7 +286,7 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   countAutoDecisions(sinceIso: string): number
   /** 某 workspace 中给定类型的最近 limit 条事件，按 seq 倒序（简报的代回复记录等）。 */
   recentEvents(workspace: string, types: readonly EventType[], limit: number): LedgerEvent[]
-  /** 某类型在时间窗 [fromIso, toIso) 内的事件，按 seq 升序，最多 limit 条（每日摘要等）。 */
+  /** 某类型在时间窗 [fromIso, toIso) 内的事件，按 seq 升序，最多 limit 条（日报等）。 */
   /** 某类型、`ts` 在 [fromIso, toIso) 内、seq > afterSeq（缺省 0）的事件，按 seq 升序，最多 limit 条。 */
   eventsBetween(
     type: EventType,
@@ -442,6 +443,12 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   listSuggestions(filter?: SuggestionFilter): SuggestionRecord[]
   /** 这个角色在这个项目里还没处理的建议条数（每角色每项目最多 20 条，D13）。 */
   countPendingSuggestions(workspace: string, by: string): number
+  /** 某一天入账的日报（add-observations-and-triage D16，第 8 节补的读入口，取自投影 `daily_reports`）；没有为 null。 */
+  dailyReport(date: string): DailyReport | null
+  /** 按当天发生过的事实计任务数，重试不抹掉之前的失败。 */
+  dailyTaskCounts(from: string, to: string): DailyReport['tasks']
+  /** 最近一天的日报（按日期）；还没有为 null。 */
+  latestDailyReport(): DailyReport | null
   /**
    * 一个状态键此刻的监测状态（add-observations-and-triage D10，第 4 节补的读入口）：取自投影 `monitor_states`。
    * 从没翻转过为 null（按正常）。
@@ -991,6 +998,19 @@ const TASK_SELECT = `SELECT t.*, l.lease_id AS lease_id, l.node_id AS lease_node
 const NODE_SELECT = `SELECT n.*, (SELECT COUNT(*) FROM leases l
   WHERE l.node_id = n.node_id AND l.state = 'active') AS active_leases FROM nodes n`
 
+// 在 invalid_sources 加入前，账本已能写 report.daily。只给旧行补缺省值，不放宽新写入校验。
+function storedReport(json: string): DailyReport {
+  const report = JSON.parse(json)
+  if (
+    report &&
+    typeof report === 'object' &&
+    !Array.isArray(report) &&
+    !Object.hasOwn(report, 'invalid_sources')
+  )
+    report.invalid_sources = []
+  return report
+}
+
 function rowToEvent(r: EventRow): LedgerEvent {
   return {
     seq: r.seq,
@@ -999,7 +1019,7 @@ function rowToEvent(r: EventRow): LedgerEvent {
     ...(r.workspace === null ? {} : { workspace: r.workspace }),
     ...(r.task_id === null ? {} : { task_id: r.task_id }),
     actor: r.actor,
-    payload: JSON.parse(r.payload_json),
+    payload: r.type === 'report.daily' ? storedReport(r.payload_json) : JSON.parse(r.payload_json),
   } as LedgerEvent
 }
 
@@ -3847,6 +3867,40 @@ function createStore(
           by,
         )?.n ?? 0
       )
+    },
+    dailyTaskCounts(from, to) {
+      // 只取事件类型和任务号，避免遍历全部历史合同。每种结果按任务去重。
+      const rows = all<{ type: string; task_id: string }>(
+        `
+        SELECT DISTINCT e.type,e.task_id FROM events e JOIN tasks t ON t.id=e.task_id
+        WHERE e.ts>=? AND e.ts<? AND t.trial_run IS NULL
+          AND e.type IN ('task.created','task.failed','task.done','task.accepted','task.auto_closed')
+          AND (e.type!='task.auto_closed' OR json_extract(e.payload_json,'$.reason')='review_submitted')`,
+        from,
+        to,
+      )
+      let created = 0
+      const done = new Set<string>()
+      const failed: string[] = []
+      for (const r of rows) {
+        if (r.type === 'task.created') created++
+        else if (r.type === 'task.failed') failed.push(r.task_id)
+        else done.add(r.task_id)
+      }
+      return { created, done: done.size, failed: failed.sort() }
+    },
+    dailyReport(date) {
+      const r = get<{ payload_json: string }>(
+        'SELECT payload_json FROM daily_reports WHERE date = ?',
+        date,
+      )
+      return r ? storedReport(r.payload_json) : null
+    },
+    latestDailyReport() {
+      const r = get<{ payload_json: string }>(
+        'SELECT payload_json FROM daily_reports ORDER BY date DESC LIMIT 1',
+      )
+      return r ? storedReport(r.payload_json) : null
     },
     inboxItemProvenance(itemId) {
       const r = get<{ provenance_json: string | null }>(

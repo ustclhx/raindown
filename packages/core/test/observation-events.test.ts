@@ -22,6 +22,7 @@ import {
   OBSERVATION_EVENT_TYPES,
   OBSERVATION_EVENT_WRITERS,
   PENDING_ENDPOINTS,
+  type PendingEndpointDef,
   PROTOCOL_ERRORS,
   PROVENANCE_EXTENSION,
   TASK_ACCEPTED_EXTENSION,
@@ -254,16 +255,18 @@ describe('13 个错误码（D17）', () => {
 })
 
 describe('预期表（D17 里还没挂载的接口）', () => {
-  test('1 行（第 2 节挂了 9 个，第 3 节挂了再探一次与再查一次，第 6 节挂了建议五个）、都不在 ENDPOINTS；每行有请求或响应模式与错误码，错误码都登记过', () => {
+  test('0 行（第 2 节挂了 9 个，第 3 节挂了再探一次与再查一次，第 6 节挂了建议五个，第 8 节挂了日报）、都不在 ENDPOINTS；每行有请求或响应模式与错误码，错误码都登记过', () => {
     const names = Object.keys(PENDING_ENDPOINTS)
-    expect(names).toHaveLength(1)
+    expect(names).toHaveLength(0)
+    expect(Object.hasOwn(ENDPOINTS, 'reports-daily')).toBe(true)
     expect(names.filter((n) => Object.hasOwn(ENDPOINTS, n))).toEqual([])
-    for (const [name, def] of Object.entries(PENDING_ENDPOINTS)) {
+    const pending: Readonly<Record<string, PendingEndpointDef>> = PENDING_ENDPOINTS
+    for (const [name, def] of Object.entries(pending)) {
       expect(`${name} ${def.method === 'GET' || def.method === 'POST'}`).toBe(`${name} true`)
       for (const code of def.errors) expect(Object.hasOwn(PROTOCOL_ERRORS, code)).toBe(true)
     }
     // 13 个新码每个至少出现在一个接口里，或是只在领取与自动化里出现的那几个，或已随第 2 节挂载的接口用上。
-    const used = new Set<string>(Object.values(PENDING_ENDPOINTS).flatMap((d) => [...d.errors]))
+    const used = new Set<string>(Object.values(pending).flatMap((d) => [...d.errors]))
     const elsewhere = ['readonly_task', 'review_conflict', 'group_busy', 'evidence_not_passed']
     elsewhere.push('source_not_writable', 'source_in_use')
     // probe_not_configured 与 invalid_data_source 也由已挂载的再探一次返回。

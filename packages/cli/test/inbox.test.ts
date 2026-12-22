@@ -26,7 +26,7 @@ test('raindown inbox 默认 list、CJK 表格、短 id act、CLI 固定渠道；
   const ledger = await openLedger(raindownPaths(home).ledgerDb)
   try {
     for (const [id, level, title] of [
-      ['digest', 'digest', '每日摘要'],
+      ['digest', 'digest', '日报'],
       ['decide', 'decide', '等待确认提案'],
       ['interrupt', 'interrupt', '立即处理问题'],
     ] as const) {
