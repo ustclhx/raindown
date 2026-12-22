@@ -2,7 +2,7 @@
 
 这份文档记录 Claude Code、Codex、Antigravity 三种本机工具接入 `raindown mcp`（标准输入输出方式）的实测结果，供 `add-role-claims` 的接入向导和 `raindown role config` 生成配置片段时参考；经中枢网络入口（`/v1/mcp`）连接的写法在"网络方式可粘贴的配置"一节，bot 不在这台电脑上时的转发见 [private-network.md](private-network.md)。使用者要把工具接成角色，先读 [roles.md](roles.md)；这份文档是实测记录和每家的配置写法。
 
-- 实测日期 2026-12-19。版本：Claude Code 2.1.340、codex-cli 0.177.4、Antigravity（agy）1.6.1、Bun 1.4.2。
+- 本机标准输入输出方式的实测日期为 2026-12-19。版本：Claude Code 2.1.340、codex-cli 0.177.4、Antigravity（agy）1.6.1、Bun 1.4.2。
 - 以下以第二轮复测为主，首轮观察、官方资料和代码推断另行标明。这一轮只用临时目录、临时 `RAINDOWN_HOME`、各工具的项目级配置或命令行临时参数，没有改任何工具的全局配置。第一轮越界的做法和它的影响写在文末"第一轮测试越过全局配置边界"一节。
 - 文中"步骤"里的 `raindown mcp --actor <名字>` 是实测当时用的未绑定会话，用来测各工具对 MCP 的支持；以下本机实测把工具接成角色时用 `raindown mcp --role <标识>`，写法见"每家可粘贴的配置"；网络方式见下文。
 - 标"未核实"的结论这一轮没有拿到证据，向导不要依赖它们。网络方式一节区分官方文档和实际跑过的接入方式。
@@ -487,7 +487,25 @@ RAINDOWN_HUB_TOKEN_FILE=<0600 文件> + RAINDOWN_LEASE_TOKEN_FILE="" + FLOW_LEAS
 
 ## 网络方式（Streamable HTTP）
 
-下面列的是文档写法。Antigravity 经 ACP 传入 HTTP 服务已跑通试单，工作区文件的网络写法尚未实测。
+### 实测记录（2026-12-22）
+
+`add-bot-access` 第 9 节的验收：在全新的临时演示目录里，用 `raindown role config <角色> --tool claude|codex|agy --network --credential-file <凭据文件>` 生成的内容把真实工具经中枢的网络入口（`http://127.0.0.1:<端口>/v1/mcp`）接成角色，每家另开一轮试单。版本：Claude Code 2.1.354、codex-cli 0.177.4、Antigravity（agy）1.6.1、Bun 1.4.2。中枢、密钥库都在临时目录里，接入设置只用于临时项目、单次命令或本次 ACP 会话。客户端沿用已有登录状态，未手动修改全局配置。中枢侧的请求记录用测试专用的启动器打开，记录时间、方法名、状态码、是否带 `Origin`，以及适用时的错误码、请求体字节数和工具清单是否与这个角色应有的六个工具一致。记录不含请求正文或凭据。
+
+| | Claude Code | Codex | Antigravity |
+|---|---|---|---|
+| 运行方式 | 生成的 `.mcp.json`、`.claude/settings.json` 放进项目目录，按生成的试用命令运行，只把提示词换成试单提示词。项目尚未受信任，客户端明确忽略了设置文件中的六项放行，命令保留了 `--allowedTools` | 在 `git init` 过的项目目录里按生成的试用命令运行，只换提示词 | `agy acp`，在 `session/new` 里传生成的 ACP 服务对象（运行时从凭据文件读出凭据填进 `headers`）；只对这个角色的六个工具回答允许 |
+| 试单 | 修复前没通过（见下）；修复后四步全部通过 | 四步全部通过 | 四步全部通过 |
+| 从建试单到交结果 | 31 秒 | 25 秒 | 44 秒 |
+| 中枢侧记录 | 先一条 400，随后握手 200、初始化通知 202、一条 405、工具清单 200 且等于预期 | 握手 200、工具清单 200 且等于预期 | 先一条 400，之后握手 200、工具清单 200 且等于预期 |
+
+- 这三家在上述试单中发到网络入口的请求都没带 `Origin`，工具调用全部是 200。
+- Claude Code 第一次（修复前）没通过：它照领取返回和工具说明的提示，用 `task_show` 加 `section=contract` 读主任务，并和读对照任务同时发出；当时试单只认不带 `section` 的读取，"查看这张任务""查看对照任务被拒绝"两步没记上。试单判定改成带不带 `section` 都算、两步不分先后之后，同样的调用方式四步全部通过。
+- Antigravity 只测了 ACP 传服务的写法；工作区 `.agents/mcp_config.json` 的网络写法、`agy -p` 都没测。
+- **叫醒**：命令方式——角色登记成运行一个本机脚本，脚本读凭据、只为 Codex 把主目录换回使用者的、让它脱离中枢的进程组后立即退出；新建一张指给这个角色的任务后，Codex 领取并交了结果单，领取和上报的就是这张任务，最近记录是 `command`、`ok`。地址方式——用 `bun run demo bot` 扮演 bot（不是真实工具）：带鉴权的通知 `ok`，bot 来领并交了结果；把密钥库里的值换掉后，试发变成 `http_401`，再派一张，接收端回 401、没人来领、新增记录 `http_401`。
+
+### 官方文档的写法
+
+下面是各家官方文档里的写法，只作参考；`mcp add` 一类命令会写全局配置，本轮没有用。
 
 - Claude Code（[文档](https://code.claude.com/docs/en/mcp)）：`claude mcp add --transport http <名字> <地址> --header "Authorization: Bearer …"`；`.mcp.json` 里写 `"type":"http","url":…,"headers":{…}`，`headers` 支持 `${VAR}` 展开；也可以用 `headersHelper` 在连接时运行本机命令生成请求头。
 - Codex（[文档](https://developers.openai.com/codex/mcp)、[配置参考](https://developers.openai.com/codex/config-reference)）：`codex mcp add <名字> --url <地址> --bearer-token-env-var <变量名>`；配置键 `url`、`bearer_token_env_var`、`http_headers`、`env_http_headers`、`http_headers_helper`。
@@ -880,7 +898,7 @@ bot 不在这台电脑上时：
   - 工具调用失败（例如凭据文件不存在、令牌不对）：直连时 MCP 以 `isError` 返回 `token_file_missing`、`unauthorized` 这样的原因；本轮在三家里看到的工具调用失败也都是原文转给模型。
   - 服务起不来（例如派工凭据失效）：Claude Code 只告诉模型"连接失败"，Codex 里这个服务的工具数是 0 且没有任何提示，Antigravity 会在调用时把原因转给模型。所以向导要自己提供一个接入后的检查步骤，不能指望使用者从模型那里看到原因。
 - **按角色发凭据**：角色会话（`raindown mcp --role`）明确绑定一份凭据，凭据缺失或读不到时每次调用都返回 `credential_missing`，**不退回使用者令牌**。2026-12-20 在 Claude Code 和 Codex 里实测：数据目录里留着有效的本人令牌，去掉凭据变量后调用全部被拒，中枢没有收到请求（见"接成角色的实测"）。上面"直接对话的对照"里"不设任何凭据变量也能调通"是 2026-12-19 未绑定会话的行为。
-- 网络方式下三家都支持在请求头里带令牌（文档所述），写法各不相同；生成的写法见"网络方式可粘贴的配置"。网络方式每次请求都带凭据：Claude Code、Codex 的试用命令启动时把凭据文件的内容读进 `RAINDOWN_ROLE_TOKEN` 交给工具（Raindown 自己不读这个变量）；Antigravity 的配置只给占位符，要按它自己的说明填；其他工具也按各自的说明配置。把凭据填进配置文件后，那个文件里就有明文，不要提交。撤销后网络入口直接回 401。
+- 网络方式下三家都在请求头里带令牌，写法各不相同；生成的写法见"网络方式可粘贴的配置"，2026-12-22 的实测见"网络方式（Streamable HTTP）"一节（Antigravity 只测了 ACP 写法）。网络方式每次请求都带凭据：Claude Code、Codex 的试用命令启动时把凭据文件的内容读进 `RAINDOWN_ROLE_TOKEN` 交给工具（Raindown 自己不读这个变量）；Antigravity 的配置只给占位符，要按它自己的说明填；其他工具也按各自的说明配置。把凭据填进配置文件后，那个文件里就有明文，不要提交。撤销后网络入口直接回 401。
 
 ## 第一轮测试越过全局配置边界
 
