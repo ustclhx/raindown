@@ -23,7 +23,7 @@ import {
   type TaskView,
   USER_ACTOR,
 } from '@raindown/core'
-import type { FC } from 'hono/jsx'
+import type { Child, FC } from 'hono/jsx'
 import { BOARD_LAYOUTS, type BoardLayout, FIELD_PREFIX } from './forms.ts'
 import { AbsoluteTime, Shell, SiteNav, type SiteSection, Time } from './page.tsx'
 
@@ -142,6 +142,8 @@ export interface BoardCard {
   who: string | null
   /** 还没人领、但指给了角色的交付任务指给谁；其余为 null。 */
   assignee: string | null
+  /** 这张任务带外部内容（add-observations-and-triage D12）：卡片上标一下。 */
+  external: boolean
   updated_at: string
 }
 
@@ -186,6 +188,11 @@ const TaskCard: FC<{ card: BoardCard; now: number }> = ({ card, now }) => (
     <div class="meta">
       <span class="ws">{card.workspace}</span>
       <span class="tag">{KIND_LABEL[card.kind]}</span>
+      {card.external ? (
+        <span class="tag external" data-external="true">
+          含外部内容
+        </span>
+      ) : null}
       <span class="stage">
         {card.stage ? TASK_STAGE_LABELS[card.stage] : STATUS_LABEL[card.status]}
         {card.note ? `（${card.note}）` : ''}
@@ -557,6 +564,10 @@ export interface TaskPageModel {
   rejected: TaskDeliveryDetail['rejected']
   /** 角色标识 → 显示名。 */
   names: RoleNames
+  /** 这张任务带外部内容（D12）：角色写来的文字折叠起来、标明来自外部。 */
+  external: boolean
+  /** 现在的持有人（领取人，或待领时指给的角色）按领取规则已不能继续时的角色标识（D11）；其余为 null。 */
+  holder_ineligible: string | null
   blocked: BlockedInfo | null
   /** 托管任务的派工；交付任务为空。 */
   attempts: TaskAttempt[]
@@ -635,6 +646,17 @@ const SUBMISSION_STATE_LABEL: Record<SubmissionView['state'], string> = {
   auto_closed: '审查交了就结束，不需要验收',
 }
 
+/** 角色写来、可能来自外部的文字（D12）：折叠起来并标明，点开才看。不带外部内容时原样显示。 */
+const external = (on: boolean, body: Child): Child =>
+  on ? (
+    <details class="external" data-external="true">
+      <summary>来自外部的内容，点开查看</summary>
+      {body}
+    </details>
+  ) : (
+    body
+  )
+
 const Submission: FC<{
   sub: SubmissionView
   spec: DeliverableSpec
@@ -649,7 +671,8 @@ const Submission: FC<{
   evidence?: EvidenceModel | undefined
   /** 签收时确认过的取证说法。 */
   ack?: string | undefined
-}> = ({ sub, spec, now, nth, names, handedOff, anchor, evidence, ack }) => {
+  external: boolean
+}> = ({ sub, spec, now, nth, names, handedOff, anchor, evidence, ack, external: isExternal }) => {
   const labels = new Map(spec.fields.map((f) => [f.name, f.label]))
   const state =
     sub.state === 'void'
@@ -677,18 +700,21 @@ const Submission: FC<{
           · <Time iso={sub.submitted_at} now={now} />
         </span>
       </p>
-      <dl class="fields">
-        <dt>结论</dt>
-        <dd>{sub.summary}</dd>
-        {sub.fields.map((f) => (
-          <>
-            <dt>{labels.get(f.name) ?? f.name}</dt>
-            <dd>
-              <FieldValue field={f} />
-            </dd>
-          </>
-        ))}
-      </dl>
+      {external(
+        isExternal,
+        <dl class="fields">
+          <dt>结论</dt>
+          <dd>{sub.summary}</dd>
+          {sub.fields.map((f) => (
+            <>
+              <dt>{labels.get(f.name) ?? f.name}</dt>
+              <dd>
+                <FieldValue field={f} />
+              </dd>
+            </>
+          ))}
+        </dl>,
+      )}
       {sub.checks ? (
         <ul class="checks">
           {sub.checks.map((r) => (
@@ -1127,12 +1153,15 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
           data-form="reply"
         >
           {model.blocked?.question
-            ? model.blocked.question.options.map((o) => (
-                <button type="submit" name="_option" value={o.label} class="btn secondary">
-                  {o.label}：{o.description}
-                  {o.label === model.blocked?.question?.recommended ? '（推荐）' : ''}
-                </button>
-              ))
+            ? external(
+                model.external,
+                model.blocked.question.options.map((o) => (
+                  <button type="submit" name="_option" value={o.label} class="btn secondary">
+                    {o.label}：{o.description}
+                    {o.label === model.blocked?.question?.recommended ? '（推荐）' : ''}
+                  </button>
+                )),
+              )
             : null}
           <label for="f-reply">{options.length > 0 ? '或者写别的回答' : '回复内容'}</label>
           <textarea id="f-reply" name="_text" rows={3} maxlength={16384} />
@@ -1345,7 +1374,11 @@ const RecordRows: FC<{ model: TaskPageModel }> = ({ model }) => {
   )
 }
 
-const Blocked: FC<{ info: BlockedInfo | null; dueAt: string | null }> = ({ info, dueAt }) =>
+const Blocked: FC<{ info: BlockedInfo | null; dueAt: string | null; external: boolean }> = ({
+  info,
+  dueAt,
+  external: isExternal,
+}) =>
   info ? (
     info.reason === 'claim_expired' ? (
       <section class="blocked expired" data-section="blocked" data-expired="true">
@@ -1363,10 +1396,15 @@ const Blocked: FC<{ info: BlockedInfo | null; dueAt: string | null }> = ({ info,
     ) : (
       <section class="blocked" data-section="blocked">
         <h2>{info.question ? '等你回答' : '卡住了'}</h2>
-        <p>{info.question ? info.question.text : info.message}</p>
-        {info.question ? <p class="summary">{info.message}</p> : null}
-        {info.missing ? <p>缺什么：{info.missing}</p> : null}
-        {info.tried ? <p>试过什么：{info.tried}</p> : null}
+        {external(
+          isExternal,
+          <>
+            <p>{info.question ? info.question.text : info.message}</p>
+            {info.question ? <p class="summary">{info.message}</p> : null}
+            {info.missing ? <p>缺什么：{info.missing}</p> : null}
+            {info.tried ? <p>试过什么：{info.tried}</p> : null}
+          </>,
+        )}
       </section>
     )
   ) : null
@@ -1475,6 +1513,7 @@ const Submissions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anc
                 model.evidence?.submission_id === sub.submission_id ? model.evidence : undefined
               }
               ack={model.evidence_acks.get(sub.submission_id)}
+              external={model.external}
             />
           ))
         : null}
@@ -1510,8 +1549,17 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
           </p>
           <Contract model={model} />
           <RecordRows model={model} />
-          <Blocked info={model.blocked} dueAt={model.claims.at(-1)?.due_at ?? null} />
+          <Blocked
+            info={model.blocked}
+            dueAt={model.claims.at(-1)?.due_at ?? null}
+            external={model.external}
+          />
           <PickupOverdue model={model} />
+          {model.holder_ineligible ? (
+            <p class="page-notice" role="status" data-holder-ineligible={model.holder_ineligible}>
+              现在的持有人已不能继续，请接管或改派
+            </p>
+          ) : null}
           {model.role_created ? (
             <p class="page-notice" role="status" data-role-created={model.role_created}>
               这张任务是{personLabel(`role:${model.role_created}`, model.names)}

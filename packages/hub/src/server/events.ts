@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { errorResponse } from '../app.ts'
 import type { EventFilter, LedgerReader } from '../ledger/port.ts'
-import { callerFrom } from '../principals/caller.ts'
+import { exitReaderFrom } from '../principals/caller.ts'
 import { type HubClock, systemClock } from './clock.ts'
 
 export interface EventStreamOptions {
@@ -41,9 +41,9 @@ export function createEventsApp(ledger: LedgerReader, options: EventStreamOption
       (!filter.task_id || event.task_id === filter.task_id) &&
       (!filter.workspace || event.workspace === filter.workspace) &&
       (wake === undefined || event.task_id !== undefined)
-    // 只有使用者本人收到结果单的提交键与摘要（D6）。
-    const withKeys =
-      auth !== undefined && callerFrom(auth, c.get('actor') ?? 'unknown').kind === 'user'
+    // 只有使用者本人收到结果单的提交键与摘要（add-role-claims D6）；带外部标记的文字按读者过出口
+    // （add-observations-and-triage D12），实时与补发都走 send。
+    const reader = exitReaderFrom(c)
     return streamSSE(c, async (stream) => {
       let cursor = after
       let pending: LedgerEvent[] = []
@@ -86,7 +86,7 @@ export function createEventsApp(ledger: LedgerReader, options: EventStreamOption
         await stream.writeSSE({
           id: String(event.seq),
           event: event.type,
-          data: JSON.stringify(toEventOut(event, withKeys)),
+          data: JSON.stringify(toEventOut(event, reader)),
         })
         cursor = event.seq
       }

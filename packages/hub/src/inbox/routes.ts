@@ -1,6 +1,8 @@
 import {
   ENDPOINTS,
+  exitInboxItem,
   fail,
+  type InboxItemData,
   inboxActData,
   inboxActRequest,
   inboxListData,
@@ -8,14 +10,18 @@ import {
   ok,
   USER_ACTOR,
 } from '@raindown/core'
-import { Hono } from 'hono'
+import { type Context, Hono } from 'hono'
 import { jsonBody, respond } from '../ledger/routes.ts'
+import { exitReaderFrom } from '../principals/caller.ts'
 import { actOnInbox, type InboxActionDeps } from './actions.ts'
 import { stripObserveLine } from './reactor.ts'
 import { readInboxItem } from './read.ts'
 
 export function createInboxRoutes(deps: InboxActionDeps): Hono {
   const app = new Hono()
+  /** 条目的出口（add-observations-and-triage D12）：带来源标记的条目，无资格读者看到固定提示。 */
+  const exit = (c: Context, item: InboxItemData): InboxItemData =>
+    exitInboxItem(exitReaderFrom(c), item, deps.ledger.inboxItemProvenance(item.id))
   app.get(ENDPOINTS['inbox-list'].path, (c) => {
     const parsed = inboxListQuery.safeParse(c.req.query())
     // observe 判断（D10）只给用户看：其他调用方（AI 身份、任务绑定、supervisor 唤醒）拿到的正文去掉 observe 行。
@@ -32,7 +38,7 @@ export function createInboxRoutes(deps: InboxActionDeps): Hono {
                 limit: -1,
               })
               .map((item) => {
-                const view = readInboxItem(deps.ledger, item)
+                const view = exit(c, readInboxItem(deps.ledger, item))
                 return forUser ? view : { ...view, body: stripObserveLine(view.body) }
               }),
           })
@@ -48,19 +54,16 @@ export function createInboxRoutes(deps: InboxActionDeps): Hono {
       return respond(c, fail('usage', 'invalid_arguments', '条目操作参数不合法'), inboxActData)
     }
     const auth = c.get('auth')
-    return respond(
-      c,
-      await actOnInbox(
-        deps,
-        c.req.param('id'),
-        parsed.data,
-        c.get('actor') ?? 'unknown',
-        auth?.kind === 'wake'
-          ? { workspace: auth.wake.workspace, origin: auth.wake.origin }
-          : undefined,
-      ),
-      inboxActData,
+    const acted = await actOnInbox(
+      deps,
+      c.req.param('id'),
+      parsed.data,
+      c.get('actor') ?? 'unknown',
+      auth?.kind === 'wake'
+        ? { workspace: auth.wake.workspace, origin: auth.wake.origin }
+        : undefined,
     )
+    return respond(c, acted.ok ? ok({ item: exit(c, acted.data.item) }) : acted, inboxActData)
   })
   return app
 }

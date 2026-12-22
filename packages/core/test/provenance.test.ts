@@ -165,7 +165,7 @@ describe('来源标记（D12）', () => {
     })
   })
 
-  test('推导表每种输入一行（含带自由文字的上报）；推导与出口在本节没有可调用的实现', () => {
+  test('推导表每种输入一行（含带自由文字的上报）；推导与出口由第 5 节实现', () => {
     expect(Object.keys(PROVENANCE_RULES).sort()).toEqual(
       [
         'approved_task',
@@ -180,9 +180,11 @@ describe('来源标记（D12）', () => {
     expect(PROVENANCE_RULES.report.accumulates_to_task).toBe(true)
     for (const rule of Object.values(PROVENANCE_RULES))
       for (const v of rule.via) expect(PROVENANCE_VIA_KINDS).toContain(v)
+    // 第 5 节接上了推导与出口（add-observations-and-triage 5.1、5.2）：两者都是可调用的实现。
     const exported = core as Record<string, unknown>
-    expect(
-      ['deriveProvenance', 'externalExit', 'applyExternalExit'].filter((n) => n in exported),
-    ).toEqual([])
+    expect(['deriveProvenance', 'externalExit'].map((n) => typeof exported[n])).toEqual([
+      'function',
+      'function',
+    ])
   })
 })

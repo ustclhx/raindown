@@ -1,0 +1,84 @@
+import {
+  type DeliveryContract,
+  deriveProvenance,
+  type PinnedDeliverable,
+  type ProvenanceInput,
+  reviewGroup,
+  scheduleGroup,
+  triageGroup,
+  USER_ACTOR,
+} from '@raindown/core'
+import type { EventInput } from '../ledger/store.ts'
+
+/**
+ * 中枢建的交付任务（add-observations-and-triage D14）：分诊、定时、审查任务都由中枢写入（写入者 `hub`），
+ * 只读、负责人是使用者本人、指给规则主人，带自动化来源；外部数据源引出的带来源标记，审查任务带 `review_of`。
+ * 第 4、7 节开任务时用它生成 `task.created`；第 5 节只在测试夹具里用。
+ *
+ * 只生成事件，不写账本：调用方用 `ledger.append(draft, { actor: 'hub' })` 写入，写入收口照常核对分组、
+ * 指派、审查对象等约束（`hub/src/ledger/observation-checks.ts`）。
+ */
+export interface HubTaskInput {
+  workspace: string
+  /** 规则写的目标（占位已填好；对象只写摘要）。 */
+  goal: string
+  context?: string[]
+  deliverable: PinnedDeliverable
+  /** 规则主人：任务指给它。 */
+  role: string
+  rule: string
+  open: 'triage' | 'task' | 'review'
+  /** 条件摘要（D10）。 */
+  cond: string
+  review_of?: { task: string; submission_id: string }
+  /** 来源标记的推导输入（D12）：分诊按数据源、审查按原任务与结果单、定时不带。 */
+  mark: Extract<ProvenanceInput, { target: 'triage_task' | 'review_task' | 'schedule_task' }>
+  policyVersion: string
+}
+
+/** 自动化分组：分诊按（主人、规则、条件），定时按（主人、规则、项目），审查按（主人、规则、原任务、结果单）。 */
+export function automationGroupOf(i: HubTaskInput): string {
+  switch (i.open) {
+    case 'triage':
+      return triageGroup(i.role, i.rule, i.cond)
+    case 'task':
+      return scheduleGroup(i.role, i.rule, i.workspace)
+    case 'review':
+      if (i.review_of === undefined) throw new Error('审查任务要带 review_of')
+      return reviewGroup(i.role, i.rule, i.review_of.task, i.review_of.submission_id)
+  }
+}
+
+/** 中枢建任务的 `task.created` 草稿。 */
+export function hubTaskCreated(id: string, i: HubTaskInput): EventInput {
+  const provenance = deriveProvenance(i.mark)
+  const contract: DeliveryContract = {
+    kind: 'delivery',
+    goal: i.goal,
+    workspace: i.workspace,
+    owner: USER_ACTOR,
+    deliverable: i.deliverable.name,
+    assignee: i.role,
+    ...(i.context === undefined ? {} : { context: [...i.context] }),
+  }
+  return {
+    type: 'task.created',
+    task_id: id,
+    workspace: i.workspace,
+    payload: {
+      contract,
+      mandate: { created_by: 'hub', origin: 'hub', policy_version: i.policyVersion },
+      deliverable: i.deliverable,
+      readonly: true,
+      automation: {
+        role: i.role,
+        rule: i.rule,
+        open: i.open,
+        group: automationGroupOf(i),
+        cond: i.cond,
+      },
+      ...(i.review_of === undefined ? {} : { review_of: i.review_of }),
+      ...(provenance === undefined ? {} : { provenance }),
+    },
+  } as EventInput
+}

@@ -69,6 +69,8 @@ export interface HubDeps {
   revokeToken?: (id: string) => Promise<Result<RevokeTokenData>>
   /** 现读角色文件（add-role-claims D2）；不提供时角色凭据一律 403 role_unavailable。 */
   principals?: (id: string) => Promise<Result<Principal>>
+  /** 角色已固定的事实（add-observations-and-triage D11）：与角色管理同一个证据入口。 */
+  roleEvidence?: (id: string) => { reads_external: boolean } | null
   ledger?: LedgerReader
   mount?: Array<{ path: string; app: Hono }>
   clock?: HubClock
@@ -110,10 +112,10 @@ export function errorResponse(
  */
 function bindingView(auth: AuthInfo): SessionBindingData | AuthInfo {
   if (auth.kind !== 'role') return auth
-  const { id, name, kind, workspaces, can, claim_minutes } = auth.principal
+  const { id, name, kind, workspaces, can, reads_external, claim_minutes } = auth.principal
   return {
     kind: 'role',
-    role: { id, name, kind, workspaces, can, claim_minutes },
+    role: { id, name, kind, workspaces, can, reads_external, claim_minutes },
     credential: { id: auth.credential.id, delegate: auth.credential.delegate },
   }
 }
@@ -147,6 +149,7 @@ export function createHubApp(deps: HubDeps = {}): Hono {
         ...(deps.taskTokens ? { taskTokens: deps.taskTokens } : {}),
         ...(deps.leaseHolders ? { leaseHolders: deps.leaseHolders } : {}),
         ...(deps.principals ? { principals: deps.principals } : {}),
+        ...(deps.roleEvidence ? { roleEvidence: deps.roleEvidence } : {}),
       }),
     ),
   )

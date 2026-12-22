@@ -1,9 +1,8 @@
-import type { Provenance, ProvenanceViaKind } from './types.ts'
+import { type Provenance, type ProvenanceViaKind, viaOf } from './types.ts'
 
 /**
- * 来源标记的推导（add-observations-and-triage D12）：第 1A 节只定**输入、签名和推导表**；
- * 实现 `deriveProvenance` 在第 5 节，届时按这张表逐行测试。这里没有任何可调用的推导函数，
- * 生产代码在第 5 节之前无从调用。
+ * 来源标记的推导（add-observations-and-triage D12）：输入、签名、推导表与实现 `deriveProvenance`。
+ * 只由中枢在写事件时调用；外部请求的模式都不接受 `provenance`。
  */
 
 /** 推导一处标记需要的输入：按"给谁打标"区分。 */
@@ -40,7 +39,7 @@ export type ProvenanceInput =
 
 export type ProvenanceTarget = ProvenanceInput['target']
 
-/** 推导函数的签名（第 5 节实现）。 */
+/** 推导函数的签名。 */
 export type DeriveProvenance = (input: ProvenanceInput) => Provenance | undefined
 
 /** 推导表的一行：什么时候带标记、`via` 里记哪几种来源、是否累计到任务。 */
@@ -83,3 +82,40 @@ export const PROVENANCE_RULES = {
     accumulates_to_task: false,
   },
 } as const satisfies Record<ProvenanceTarget, ProvenanceRule>
+
+/** 按推导表给出带标记的结果：`via` 依表里的种类顺序取存在的编号；一项都没有时不带标记。 */
+function marked(items: readonly [ProvenanceViaKind, string | null][]): Provenance | undefined {
+  const via = items.flatMap(([kind, id]) => (id === null ? [] : [viaOf(kind, id)]))
+  return via.length === 0 ? undefined : { external: true, via: [...new Set(via)] }
+}
+
+/**
+ * 推导一处来源标记（D12，按 `PROVENANCE_RULES` 逐行实现）。不带标记时返回 undefined，调用方不写这个字段。
+ * 上报：写入者能读外部内容记 `role:<标识>`，任务已带外部内容记 `task:<编号>`，两者都满足时两项都记。
+ */
+export const deriveProvenance: DeriveProvenance = (input) => {
+  switch (input.target) {
+    case 'triage_task':
+      return input.source.origin === 'external' ? marked([['source', input.source.id]]) : undefined
+    case 'review_task':
+      return input.reviewed.task_external || input.reviewed.submission_external
+        ? marked([['task', input.reviewed.task]])
+        : undefined
+    case 'report': {
+      const reader = input.writer.kind === 'role' && input.writer.reads_external
+      return marked([
+        ['task', input.task.external ? input.task.id : null],
+        ['role', reader && input.writer.kind === 'role' ? input.writer.id : null],
+      ])
+    }
+    case 'suggestion':
+      return marked([
+        ['role', input.by.reads_external ? input.by.id : null],
+        ['task', input.from_task?.external ? input.from_task.id : null],
+      ])
+    case 'schedule_task':
+    case 'created_task':
+    case 'approved_task':
+      return undefined
+  }
+}

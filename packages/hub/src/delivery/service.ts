@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import {
+  ASSIGNEE_FIX,
   acceptTaskRequest,
   type Caller,
   CHECKERS,
@@ -11,6 +12,7 @@ import {
   type CreateTaskData,
   canClaimTask,
   canSeeTask,
+  checkAssignee,
   checkContractSecrets,
   claimId as claimIdSchema,
   claimTaskRequest,
@@ -24,10 +26,12 @@ import {
   decide,
   deliveryReportKeys,
   deliveryReportRequest,
+  deriveProvenance,
   type EvidenceAck,
   evidenceAckProblem,
   evidenceStatusOf,
   evidenceStatusText,
+  exitReceipt,
   fail,
   type HandoffBasis,
   type HandoffTaskData,
@@ -42,10 +46,15 @@ import {
   loadPrincipal,
   normalizeSheet,
   ok,
+  type PermitCode,
+  type PermitRole,
+  type PermitTask,
   type PinnedDeliverable,
   type PolicyConfig,
   type Principal,
   type ProbeSnapshot,
+  type Provenance,
+  permits,
   planWake,
   policyVersion,
   probeCriteriaDigest,
@@ -76,7 +85,7 @@ import type { EventInput, LedgerStore, SubmissionRecord } from '../ledger/store.
 import { isReservedIdempotencyKey } from '../ledger/supervisor-checks.ts'
 import { generateTaskId, type WorkspaceCheck } from '../ledger/tasks.ts'
 import { auditRules } from '../policy/service.ts'
-import { callerActor, credentialSnapshot } from '../principals/caller.ts'
+import { callerActor, credentialSnapshot, exitReaderOf } from '../principals/caller.ts'
 import type { BoundTokenLookup } from '../server/tokens.ts'
 import { isClaimDue, writeClaimExpiry } from './expiry.ts'
 
@@ -123,6 +132,8 @@ export type DeliveryLedger = Pick<
   | 'taskEvents'
   | 'trialRun'
   | 'evidenceAttempts'
+  | 'taskObservation'
+  | 'reviewOf'
 >
 
 /**
@@ -402,6 +413,58 @@ export function claimInactive(claimId: string, reason: ClaimEndReason | null): R
 
 type Issue = z.core.$ZodIssue
 
+/** 判定用到的角色字段（D11）：此刻的角色文件，`can` 领取后仍可能被改，所以每次动作都按它判。 */
+export const permitRoleOf = (p: Principal): PermitRole => ({
+  id: p.id,
+  kind: p.kind,
+  workspaces: p.workspaces,
+  can: p.can,
+  reads_external: p.reads_external,
+})
+
+/**
+ * 判定用到的任务字段（D11）：只读、外部内容累计（取自 `taskObservation`）、试单部位、审查任务被审结果单的交单人。
+ * 交付服务的领取与上报、重试的指派检查共用。
+ */
+export function permitTaskFrom(
+  ledger: Pick<LedgerStore, 'taskObservation' | 'reviewOf'>,
+  task: TaskView,
+): PermitTask {
+  const marks = ledger.taskObservation(task.id)
+  return {
+    workspace: task.workspace,
+    readonly: marks?.readonly ?? false,
+    external: marks?.external != null,
+    trial: task.contract.kind === 'delivery' ? (task.contract.trial?.part ?? null) : null,
+    review_submitter: ledger.reviewOf(task.id)?.submitted_by ?? null,
+  }
+}
+
+/** 领取与之后每次动作被领取规则拒绝时给持有人看的说明（D11，403）：发生了什么、该怎么做。 */
+const PERMIT_HOLDER_TEXT: Record<PermitCode, string> = {
+  external_task:
+    '这张任务含外部内容，只有能读外部内容的角色能领或继续处理。请停手，由使用者接管或改派',
+  external_reader_limit:
+    '你能读外部内容，只能领只读任务；这张任务不是只读的。请停手，由使用者接管或改派',
+  readonly_task:
+    '这张任务只读，有"建任务"这类动手能力的角色不能领或继续处理。请停手，由使用者接管或改派',
+  review_conflict:
+    '这是一张审查任务，被审的结果单是你交的，不能由你来审。请停手，由使用者改派给别人',
+}
+
+export const permitFailure = (code: PermitCode): Result<never> =>
+  fail('failure', code, PERMIT_HOLDER_TEXT[code])
+
+/** 指派被拒（建任务、重试、换手转给，D11）：错误码与领取相同，说明写怎么改。 */
+export const assigneeFailure = (
+  code: PermitCode | 'role_not_authorized',
+  roleId: string,
+): Result<never> =>
+  fail('failure', code, `不能指给角色 ${roleId}：${ASSIGNEE_FIX[code]}`, {
+    field: 'assignee',
+    role: roleId,
+  })
+
 /** 把失败结果里的说明与详情中的字符串都用登记值和 `hideSecrets` 处理（服务所有失败返回前经过这里）。 */
 function hiddenFailure<T>(r: Result<T>, registered: RegisteredSecrets): Result<T> {
   if (r.ok) return r
@@ -495,6 +558,44 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
 
   const writeExpiry = (task: TaskView, claim: ClaimView, at: number) =>
     writeClaimExpiry(ledger, task, claim, at)
+
+  /** 判定用到的任务字段（D11）：只读、外部内容累计、试单部位、审查任务被审结果单的交单人。 */
+  const permitTaskOf = (task: DeliveryTaskView): PermitTask => permitTaskFrom(ledger, task)
+
+  /**
+   * 领取规则（D11，P4 → P3 → P2 → P9）：首次领取、重复领取、代交、提问、报卡住、报失败、交结果每次都核，
+   * 被拒时不写账本。本人只受 P9 约束；其他身份在这之前已被身份检查挡住。
+   */
+  const permitCheck = (caller: Caller, task: DeliveryTaskView): Result<null> => {
+    if (caller.kind === 'other') return ok(null)
+    const code = permits(
+      caller.kind === 'user'
+        ? { kind: 'user' }
+        : { kind: 'role', role: permitRoleOf(caller.principal) },
+      permitTaskOf(task),
+    )
+    return code === null ? ok(null) : permitFailure(code)
+  }
+
+  /** 带自由文字的上报的来源标记（D12）：写入者能读外部内容，或任务已带外部内容时带。 */
+  const reportProvenance = (
+    caller: Caller,
+    task: DeliveryTaskView,
+    report: 'submitted' | 'question' | 'blocked' | 'failed',
+  ): Provenance | undefined =>
+    deriveProvenance({
+      target: 'report',
+      report,
+      task: { id: task.id, external: ledger.taskObservation(task.id)?.external != null },
+      writer:
+        caller.kind === 'role'
+          ? {
+              kind: 'role',
+              id: caller.principal.id,
+              reads_external: caller.principal.reads_external,
+            }
+          : { kind: 'user' },
+    })
 
   /** 签收与退回共用：解析请求、核任务与当前待验收的结果单。 */
   function decision<T extends { submission_id: string }>(
@@ -746,13 +847,21 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       }
       const who = actorPolicy(caller, '建交付任务', { role: 'task_create' })
       if (!who.ok) return who
+      // 只读只有本人能选（D11）：角色带它 403 user_only，不建任务。
+      if (request.readonly !== undefined && caller.kind !== 'user') {
+        return fail('failure', 'user_only', '只有使用者本人可以建只读任务；去掉 readonly 再建', {
+          field: 'readonly',
+        })
+      }
+      const readonly = request.readonly === true
       const actor = callerActor(caller)
       if (request.owner !== USER_ACTOR) {
         return fail('failure', 'owner_not_allowed', '本期交付任务的负责人必须是使用者本人 user', {
           field: 'owner',
         })
       }
-      const contract: DeliveryContract = { kind: 'delivery', ...request }
+      const { readonly: _readonly, ...contractInput } = request
+      const contract: DeliveryContract = { kind: 'delivery', ...contractInput }
       // 结构化值（上下文、父任务、幂等键）含已登记值或高置信疑似密钥时拒绝；目标等走现有的合同检查。
       const suspected = checkContractSecrets(contract)
       if (!suspected.ok) return suspected
@@ -822,6 +931,15 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         const target = await targetRole(contract.assignee, contract.workspace)
         if (!target.ok) return target
         assigned = target.data
+        // 指派时就按领取规则检查（D11），不等到领取才失败。
+        const code = checkAssignee(permitRoleOf(assigned), {
+          workspace: contract.workspace,
+          readonly,
+          external: false,
+          trial: null,
+          review_submitter: null,
+        })
+        if (code !== null) return assigneeFailure(code, assigned.id)
       }
 
       // 从这里到写入都是同步代码：角色先核认证给出的那张凭据此刻仍有效、仍属于这个角色（上面的异步读取
@@ -888,6 +1006,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
             },
             deliverable: pinned.data,
             ...(probeSnapshot.data ? { probe_snapshot: probeSnapshot.data } : {}),
+            ...(readonly ? { readonly: true } : {}),
             ...(wakePlan ? { wake_plan: wakePlan } : {}),
           },
         },
@@ -923,6 +1042,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const found = deliveryTask(id, caller)
       if (!found.ok) return found
       const task = found.data
+      // 领取规则（D11）：看得到之后、任何领取判断之前；重复领取同样要过。
+      const permitted = permitCheck(caller, task)
+      if (!permitted.ok) return permitted
       const active = ledger.activeClaim(id)
       if (caller.kind === 'role') {
         const decision = canClaimTask(
@@ -1054,6 +1176,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         rejections.record(claim.claim_id, 'expired', at)
         return claimInactive(claim.claim_id, 'expired')
       }
+      // 领取规则每次动作都核（D11）：领取之后加了动手能力、任务后来带上外部内容，都在这里挡住，不写账本。
+      // 在解析上报之前：被拒的持有人得不到任何字段问题。
+      const permitted = permitCheck(caller, task)
+      if (!permitted.ok) return permitted
       const parsed = deliveryReportRequest.safeParse(body)
       if (!parsed.success) {
         const status = (body as Record<string, unknown>).status
@@ -1080,6 +1206,11 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         if (!active()) return inactive()
         if (task.status !== 'running') return notRunning()
         let draft: EventInput
+        // 带自由文字的上报按写入者打来源标记（D12），由中枢算，请求里不能带。
+        const mark = (kind: 'question' | 'blocked' | 'failed') => {
+          const provenance = reportProvenance(caller, task, kind)
+          return provenance === undefined ? {} : { provenance }
+        }
         if (report.status === 'question') {
           const question = toReportQuestion(report)
           if (!question.ok) return question
@@ -1092,6 +1223,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
               question: question.data,
               basis: 'reported',
               no_delegate: true,
+              ...mark('question'),
             },
           }
         } else if (report.status === 'blocked') {
@@ -1105,13 +1237,14 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
               ...(report.tried === undefined ? {} : { tried: report.tried }),
               basis: 'reported',
               no_delegate: true,
+              ...mark('blocked'),
             },
           }
         } else {
           draft = {
             ...base,
             type: 'task.failed',
-            payload: { message: report.reason ?? report.summary },
+            payload: { message: report.reason ?? report.summary, ...mark('failed') },
           }
         }
         const written = ledger.append(draft, { actor, at })
@@ -1146,7 +1279,11 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           }
           return ok({
             seq: null,
-            submission: { ...receiptOf(hit, task.status, true), duplicate: true },
+            // 原回执过出口（D12）：只给白名单字段，不加回原结果单。
+            submission: exitReceipt(exitReaderOf(caller), {
+              ...receiptOf(hit, task.status, true),
+              duplicate: true,
+            }),
           })
         }
       }
@@ -1170,6 +1307,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         caller.kind === 'role' && caller.credential.kind === 'human' && caller.credential.delegate
           ? USER_ACTOR
           : null
+      const provenance = reportProvenance(caller, task, 'submitted')
       const submitted: EventInput = {
         ...base,
         type: 'task.submitted',
@@ -1183,6 +1321,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           summary: normalized.sheet.summary,
           fields: normalized.sheet.fields,
           deliverable_version: task.deliverable.version,
+          ...(provenance === undefined ? {} : { provenance }),
         },
       }
       const drafts: EventInput[] = [
@@ -1201,7 +1340,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       if (!after || !sub) return fail('failure', 'internal_error', '结果单写入后不可见')
       return ok({
         seq: (written.data[0] as { seq: number }).seq,
-        submission: { ...receiptOf(sub, after.status, false), duplicate: false },
+        submission: exitReceipt(exitReaderOf(caller), {
+          ...receiptOf(sub, after.status, false),
+          duplicate: false,
+        }),
       })
     },
 
@@ -1337,6 +1479,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           if (!target.workspaces.includes(task.workspace)) {
             return roleNotAuthorized(target.id, task.workspace)
           }
+          // 换手转给也按领取规则检查（D11）：转给领不了的角色当场拒绝。
+          const code = checkAssignee(permitRoleOf(target), permitTaskOf(task as DeliveryTaskView))
+          if (code !== null) return assigneeFailure(code, target.id)
         }
         const stopClaim = ledger.handoffStopClaim(id)
         if (stopClaim !== null && input.stop_confirmed !== true) {

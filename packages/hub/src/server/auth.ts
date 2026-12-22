@@ -195,6 +195,12 @@ export interface HubAuthOptions {
    * 不提供时角色凭据一律 403 `role_unavailable`。
    */
   principals?: (id: string) => Promise<Result<Principal>>
+  /**
+   * 这个角色已经固定下来的事实（add-observations-and-triage D11，与角色管理同一个证据入口
+   * `principals.evidence`）：角色文件的 `reads_external` 与它不一致时凭据调用 403 `role_unavailable`。
+   * 不提供时按这份凭据签发时记下的值核对。
+   */
+  roleEvidence?: (id: string) => { reads_external: boolean } | null
 }
 
 /** node:* 身份可以访问的接口；任务详情与策略检查还要校验任务级 scope。 */
@@ -294,7 +300,7 @@ async function checkNodeScope(
  * | 唤醒绑定 token          | 缺省或 supervisor                | supervisor（绑定该唤醒）  |
  * | 唤醒绑定 token          | 其他                             | 403 actor_mismatch      |
  * | 角色凭据               | 与 role:<标识> 不一致（含 user）  | 403 actor_mismatch      |
- * | 角色凭据               | 缺省或一致，但角色文件不在、不合法或类别不符 | 403 role_unavailable |
+ * | 角色凭据               | 缺省或一致，但角色文件不在、不合法、类别或 reads_external 与依据不符 | 403 role_unavailable |
  * | 角色凭据               | 预期角色头不是这个角色            | 403 role_mismatch       |
  * | 角色凭据               | 命中的接口不是唯一一个 scoped 接口 | 403 forbidden           |
  * | 角色凭据               | 其余                             | role:<标识>（AuthInfo role） |
@@ -309,7 +315,7 @@ async function checkNodeScope(
  * 摘要用常数时间比较；错误响应不包含凭证或账本信息。健康检查不鉴权，身份记为 `unknown`。
  */
 export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
-  const { token, tokens, wakeTokens, taskTokens, leaseHolders, principals } = options
+  const { token, tokens, wakeTokens, taskTokens, leaseHolders, principals, roleEvidence } = options
   const expected = digest(token ?? '')
   return async (c, next) => {
     if (c.req.method === ENDPOINTS.health.method && c.req.path === ENDPOINTS.health.path) {
@@ -362,7 +368,15 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
         if (!current?.role || current.role.id !== role.id) {
           return fail('failure', 'unauthorized', '未授权')
         }
-        if (!loaded?.ok || loaded.data.kind !== current.role.kind) {
+        // 能不能读外部内容从第一次签发起固定（D11）：文件被手改成与依据不同的值，这个角色的凭据一律不能用。
+        const fixed = roleEvidence?.(role.id) ?? {
+          reads_external: current.role.reads_external === true,
+        }
+        if (
+          !loaded?.ok ||
+          loaded.data.kind !== current.role.kind ||
+          loaded.data.reads_external !== fixed.reads_external
+        ) {
           return fail(
             'failure',
             'role_unavailable',

@@ -1,5 +1,8 @@
 import {
   clipText,
+  type ExitReader,
+  exitEvent,
+  exitInboxItem,
   INBOX_BODY_MAX,
   type InboxCloseReason,
   type InboxItemView,
@@ -17,10 +20,15 @@ import type { ChannelMessage, OutboundItem } from './types.ts'
  * - 任务卡住的条目，正文取卡住说明，终端片段取源事件的末尾输出，**先脱敏再截断**到末尾
  *   `snippetMax` 个字符（截断可能切开密钥，切开后的半截就认不出来了）；
  * - 关闭的条目附上给用户看的说明，例如"已处理（来自 CLI）"。
+ * - 带外部标记的条目与卡住说明过出口（add-observations-and-triage D12）：推送经第三方渠道送出，
+ *   按无资格读者处理，标题、正文、选项、终端片段都换成固定提示加编号，原文在网页上看。
  */
 
+/** 推送渠道作为出口读者：不是本人在中枢上读，一律按无资格处理。 */
+export const PUSH_READER: ExitReader = Object.freeze({ kind: 'other' }) as ExitReader
+
 export interface RenderOptions {
-  ledger: Pick<LedgerStore, 'eventsAfter' | 'getTask'>
+  ledger: Pick<LedgerStore, 'eventsAfter' | 'getTask' | 'inboxItemProvenance'>
   /** 终端片段保留的末尾字符数；0 表示不发片段。 */
   snippetMax: number
   redact?: (text: string) => string
@@ -78,9 +86,11 @@ function blockedSource(item: InboxItemView, ledger: RenderOptions['ledger']) {
   return e?.seq === seq && e.type === 'task.blocked' ? e : null
 }
 
-export function toOutbound(item: InboxItemView, o: RenderOptions): OutboundItem {
+export function toOutbound(stored: InboxItemView, o: RenderOptions): OutboundItem {
   const redact = o.redact ?? redactSecrets
-  const source = blockedSource(item, o.ledger)
+  const item = exitInboxItem(PUSH_READER, stored, o.ledger.inboxItemProvenance(stored.id))
+  const blocked = blockedSource(item, o.ledger)
+  const source = blocked === null ? null : exitEvent(PUSH_READER, blocked)
   let text = item.body
   let snippet: string | null = null
   if (source) {

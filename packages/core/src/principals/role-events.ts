@@ -128,6 +128,8 @@ export type RoleEventView = {
     type: T
     actor: string
     payload: RolePayload<T>
+    /** 这条记录带外部标记（add-observations-and-triage D12）：文字已按读者过出口。 */
+    external?: true
   }
 }[RoleVisibleEventType]
 
@@ -138,6 +140,9 @@ const roleEventVariants = ROLE_VISIBLE_EVENT_TYPES.map((type) =>
     type: z.literal(type),
     actor,
     payload: roleEventPayloads[type],
+    external: z.literal(true).optional().meta({
+      description: '这条记录带外部内容：不能读外部内容的角色看到固定提示，能读的在 data 里看原文',
+    }),
   }),
 )
 
@@ -368,11 +373,13 @@ function payloadFor(event: TaskEventOut): RoleEventView['payload'] | null {
 export function roleEventView(event: TaskEventOut): RoleEventView | null {
   const payload = payloadFor(event)
   if (payload === null) return null
+  const marked = (event.payload as { provenance?: unknown }).provenance !== undefined
   return {
     seq: event.seq,
     ts: event.ts,
     type: event.type,
     actor: event.actor,
     payload,
+    ...(marked ? { external: true } : {}),
   } as RoleEventView
 }

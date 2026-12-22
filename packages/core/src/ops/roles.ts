@@ -87,6 +87,7 @@ function describeRole(role: PrincipalView): string {
     `类别：${kindLabel(role.kind)}`,
     `项目：${role.workspaces.join('、')}`,
     `另开的能力：${role.can.length > 0 ? role.can.join('、') : '无'}`,
+    ...(role.reads_external ? ['能读外部内容：是（只能领只读任务，不能开"建任务"）'] : []),
     `领取时长：${role.claim_minutes} 分钟`,
   ].join('\n')
 }
@@ -252,6 +253,10 @@ export const roleAddOp = defineOperation({
     workspace: fields.workspace,
     can: fields.can.optional(),
     claim_minutes: fields.claim_minutes.optional(),
+    reads_external: z.boolean().optional().meta({
+      description:
+        '这个角色能读外部内容（外部数据源、外部来的文字）：只能在新建时选，之后不能改；它不能开"建任务"，只能领只读任务',
+    }),
     ...wakeOptions,
   }),
   positional: ['id'],
@@ -264,6 +269,7 @@ export const roleAddOp = defineOperation({
       workspace: string[]
       can?: string[]
       claim_minutes?: number
+      reads_external?: boolean
     } & WakeEditInput,
     ctx,
   ) => {
@@ -290,6 +296,13 @@ export const roleEditOp = defineOperation({
       description: '收回全部另开的能力（不能和 --can 一起用）；省略 --can 时能力保持不变',
     }),
     claim_minutes: fields.claim_minutes.optional(),
+    reads_external: z
+      .union([z.boolean(), z.enum(['true', 'false'])])
+      .optional()
+      .meta({
+        description:
+          '能不能读外部内容（true 或 false）：建角色时定下，之后不能改；写了与现在不同的值会被拒绝，要换请新建一个角色',
+      }),
     ...wakeOptions,
   }),
   positional: ['id'],
@@ -303,12 +316,13 @@ export const roleEditOp = defineOperation({
       can?: string[]
       clear_can?: boolean
       claim_minutes?: number
+      reads_external?: boolean | 'true' | 'false'
     } & WakeEditInput,
     ctx,
   ) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied
-    const { id, workspace, clear_can, ...rest } = input
+    const { id, workspace, clear_can, reads_external, ...rest } = input
     if (clear_can && rest.can !== undefined) {
       return fail('usage', 'invalid_arguments', '--clear-can 与 --can 不能同时使用')
     }
@@ -316,6 +330,10 @@ export const roleEditOp = defineOperation({
       'roles-edit',
       {
         ...wakeRequest(rest),
+        // 命令行写成 --reads-external false：按文字转成布尔值，由中枢按"不能改"判定。
+        ...(reads_external === undefined
+          ? {}
+          : { reads_external: reads_external === true || reads_external === 'true' }),
         ...(clear_can ? { can: [] } : {}),
         ...(workspace === undefined ? {} : { workspaces: workspace }),
       },

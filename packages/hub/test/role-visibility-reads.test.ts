@@ -60,6 +60,7 @@ const principal = (over: Partial<Principal> = {}): Principal => ({
   owner: 'user',
   workspaces: ['ws/demo'],
   can: [],
+  reads_external: false,
   claim_minutes: 120,
   ...over,
 })
@@ -193,6 +194,7 @@ function joinHistory(items: BriefHistoryPage['items']): { seq: number; [k: strin
       out.push(item.event as { seq: number })
       continue
     }
+    if (!('chunk' in item)) throw new Error('这里没有外部内容，不应有 data 片')
     text += item.chunk
     if (item.part === item.parts - 1) {
       out.push(JSON.parse(text))

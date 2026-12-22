@@ -294,6 +294,7 @@ describe('12.1 第 1 步：建三个角色，签发凭据', () => {
           kind,
           workspaces,
           can: [],
+          reads_external: false,
           claim_minutes: minutes,
         },
       })

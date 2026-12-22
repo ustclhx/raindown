@@ -471,6 +471,8 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
           : {}),
         actions: blockedActions(p.reason, p.prior_reason),
         source_seq: e.seq,
+        // 派生的条目记下来源标记（add-observations-and-triage D12）：事件流、收件箱与推送据此过出口。
+        ...(p.provenance === undefined ? {} : { provenance: p.provenance }),
       },
     }
   }

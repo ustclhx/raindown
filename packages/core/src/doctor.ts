@@ -22,7 +22,7 @@ import {
   resolveDarwinUserCacheDir,
 } from './isolation/write-allowlist.ts'
 import { findLegacyLedgerFiles, LEDGER_INCOMPATIBLE } from './ledger/compat.ts'
-import type { NodeView, WakeSecretsStatusData } from './ledger/protocol.ts'
+import type { HubStatusData, NodeView, WakeSecretsStatusData } from './ledger/protocol.ts'
 import { redactSecrets } from './ledger/redact.ts'
 import { loadPoliciesConfig } from './policy/config.ts'
 import { policyVersion } from './policy/version.ts'
@@ -114,6 +114,13 @@ export interface DoctorOptions {
    * 只在有角色登记了鉴权引用时才调用。
    */
   hubStatus?: () => Promise<Result<{ wake_secrets?: WakeSecretsStatusData | undefined }>>
+  /**
+   * 读本人中枢状态里角色文件与固定值的冲突（add-observations-and-triage D11）。缺省不读；CLI 的 doctor 与
+   * `hubStatus` 共用同一次状态读取，测试注入。只在有合法角色文件时调用；中枢不可用或不是本人时不报。
+   */
+  roleConflicts?: () => Promise<
+    Result<{ role_conflicts?: HubStatusData['role_conflicts'] | undefined }>
+  >
 }
 
 /** 在 PATH 中查找可执行文件，返回绝对路径。 */
@@ -478,24 +485,51 @@ async function principalChecks(home: string, opts: DoctorOptions): Promise<Docto
       e.principal.wake.authorization !== undefined &&
       wakeSecretPath(e.principal.wake.authorization) !== null,
   )
-  if (refs && opts.hubStatus) checks.push(await wakeSecretsCheck(opts.hubStatus))
+  if (refs && opts.hubStatus) checks.push(wakeSecretsCheck(await safeStatus(opts.hubStatus)))
+  if (opts.roleConflicts && entries.some((e) => e.ok)) {
+    checks.push(...fixedValueChecks(await safeStatus(opts.roleConflicts)))
+  }
   return checks
+}
+
+const FIXED_FIELD_TEXT = {
+  kind: '类别（kind）',
+  reads_external: '能不能读外部内容（reads_external）',
+} as const
+
+/**
+ * 角色文件里与第一次签发凭据时固定下来的值不一致的字段（add-role-claims D2、add-observations-and-triage D11）：
+ * 依据在中枢的签发登记与账本里，经本人的中枢状态读取。中枢没运行或不是本人时不报（其他检查照常）。
+ */
+function fixedValueChecks(
+  status: Result<{ role_conflicts?: HubStatusData['role_conflicts'] | undefined }>,
+): DoctorCheck[] {
+  if (!status.ok) return []
+  return (status.data.role_conflicts ?? []).map((c) => ({
+    id: `principal.${c.role}.${c.field}`,
+    ok: false,
+    severity: 'error' as const,
+    message: `角色 ${c.file} 的 ${c.field} 字段与第一次签发凭据时的值不一样：${FIXED_FIELD_TEXT[c.field]}在建角色时定下，之后不能改`,
+    hint: '这个角色的凭据在改回去之前都会被拒绝（role_unavailable）；把这个字段改回原来的值，要换就新建一个角色',
+  }))
+}
+
+type HubStatusResult = Awaited<ReturnType<NonNullable<DoctorOptions['hubStatus']>>>
+
+async function safeStatus<T>(load: () => Promise<Result<T>>): Promise<Result<T>> {
+  try {
+    return await load()
+  } catch (err) {
+    return fail('retryable', 'hub_unavailable', (err as Error).message)
+  }
 }
 
 /**
  * 叫醒方式引用的密钥（add-bot-access D17）：经中枢状态区分"未知（中枢没有运行）""密钥库未初始化"
  * "找不到密钥库文件（内存里的值重启后取不到）""缺少路径""上次解密失败（之前成功加载过的值仍可用）"。只报路径，不涉及密钥值。
  */
-async function wakeSecretsCheck(
-  load: NonNullable<DoctorOptions['hubStatus']>,
-): Promise<DoctorCheck> {
+function wakeSecretsCheck(status: HubStatusResult): DoctorCheck {
   const id = 'wake.secrets'
-  let status: Awaited<ReturnType<typeof load>>
-  try {
-    status = await load()
-  } catch (err) {
-    status = fail('retryable', 'hub_unavailable', (err as Error).message)
-  }
   if (!status.ok) {
     return {
       id,

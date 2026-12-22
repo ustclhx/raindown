@@ -15,6 +15,7 @@ import {
   loadRoles,
   loadWorkspaces,
   ok,
+  type PrincipalKind,
   policyRuleHash,
   type Result,
   raindownPaths,
@@ -453,6 +454,10 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         const auth = c.get('auth')
         const self = auth !== undefined && callerFrom(auth, c.get('actor') ?? '').kind === 'user'
         const wakeSecrets = self ? secrets.wakeSecrets(await wakeSecretRefs(options.home)) : null
+        // 角色文件与固定下来的值不一致（add-observations-and-triage D11）：也只给本人，供 doctor 报告文件与字段。
+        const roleConflicts = self
+          ? await fixedRoleConflicts(options.home, principals.evidence)
+          : null
         const backup = ledger?.latestEvent(undefined, 'hub.backup_done')
         const scheduleErrors = scheduler?.errors() ?? []
         const data: HubStatusData = {
@@ -470,6 +475,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
               : null,
           secrets: secrets.status(),
           ...(wakeSecrets ? { wake_secrets: wakeSecrets } : {}),
+          ...(roleConflicts ? { role_conflicts: roleConflicts } : {}),
           policies: policies.ok
             ? {
                 loaded: policies.data.rules.length,
@@ -543,7 +549,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         },
         { path: '/', app: createPrincipalRoutes(principals, trials) },
         { path: '/', app: createTaskRoutes({ ledger, tasks, logger }) },
-        { path: '/', app: createDeliveryRoutes(delivery, ledger, evidence) },
+        { path: '/', app: createDeliveryRoutes(delivery, ledger, evidence ? { evidence } : {}) },
         ...(probes ? [{ path: '/', app: createProbeRoutes(probes) }] : []),
         {
           path: '/',
@@ -622,7 +628,12 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         { path: '/', app: protocol.routes },
       ]
       // hub token revoke 与 role credential revoke 用同一段"撤销并分组"（add-role-claims D3）。
-      return { mount, revokeToken: (id: string) => principals.revokeToken(id) }
+      return {
+        mount,
+        revokeToken: (id: string) => principals.revokeToken(id),
+        // 认证与角色管理用同一个证据入口（add-observations-and-triage D11）。
+        roleEvidence: (id: string) => principals.evidence(id),
+      }
     },
     onStop: async () => {
       // 叫醒最先停（D11）：停订阅、丢弃待发、取消在途地址请求、整组结束在途命令，之后才停其余部分、关账本。
@@ -941,6 +952,29 @@ async function defaultChannels(o: {
     ...o.overrides,
   }
   return [telegramChannelSpec(config, deps) as ChannelSpec]
+}
+
+/**
+ * 角色文件里与第一次签发起固定下来的值不一致的字段（add-observations-and-triage D11）：与签发、认证用同一个
+ * 证据入口。坏文件由 doctor 自己逐个报告，这里只看合法的文件。
+ */
+async function fixedRoleConflicts(
+  home: string,
+  evidence: (id: string) => { kind: PrincipalKind; reads_external: boolean } | null,
+): Promise<NonNullable<HubStatusData['role_conflicts']>> {
+  const { entries } = await listPrincipals(home)
+  return entries.flatMap((e) => {
+    if (!e.ok) return []
+    const fixed = evidence(e.id)
+    if (fixed === null) return []
+    const file = `config/principals/${e.file}`
+    return [
+      ...(fixed.kind === e.principal.kind ? [] : [{ role: e.id, file, field: 'kind' as const }]),
+      ...(fixed.reads_external === e.principal.reads_external
+        ? []
+        : [{ role: e.id, file, field: 'reads_external' as const }]),
+    ]
+  })
 }
 
 /**

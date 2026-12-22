@@ -2,6 +2,7 @@
 import {
   boardColumn,
   CHECKERS,
+  checkAssignee,
   DECISION_TEXT_MAX,
   EVIDENCE_ACK_TEXT,
   type EvidenceAck,
@@ -28,7 +29,13 @@ import { getCookie, setCookie } from 'hono/cookie'
 import { html } from 'hono/html'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { EvidenceService } from '../delivery/evidence.ts'
-import { type DeliveryService, deliveryDetail, type RejectionLog } from '../delivery/service.ts'
+import {
+  type DeliveryService,
+  deliveryDetail,
+  permitRoleOf,
+  permitTaskFrom,
+  type RejectionLog,
+} from '../delivery/service.ts'
 import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { readTaskStage, stageFromEvents } from '../ledger/task-stage.ts'
@@ -248,6 +255,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
         c.kind === 'delivery' && who === null && c.assignee !== undefined
           ? personLabel(`role:${c.assignee}`, names)
           : null,
+      external: ledger.taskObservation(task.id)?.external != null,
       updated_at: task.updated_at,
     }
   }
@@ -475,6 +483,19 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       creator?.startsWith('role:')
         ? creator.slice('role:'.length)
         : null
+    // 领取规则（add-observations-and-triage D11、D12）：带不带外部内容、现在的持有人还能不能继续。
+    // 持有人是此刻的领取人，待领时是指给的角色；按此刻的角色文件判，和领取、上报时同一个判断。
+    const permitTask = delivery ? permitTaskFrom(ledger, task) : null
+    const holderId = claim?.claimant.startsWith('role:')
+      ? claim.claimant.slice('role:'.length)
+      : task.status === 'queued' && task.contract.kind === 'delivery'
+        ? (task.contract.assignee ?? null)
+        : null
+    const holder = holderId === null ? undefined : ctx.roles.find((r) => r.id === holderId)
+    const holderIneligible =
+      holder && permitTask && !terminal && checkAssignee(permitRoleOf(holder), permitTask) !== null
+        ? holder.id
+        : null
     const voidedByHandoff = events.flatMap((e) =>
       e.type === 'task.handed_off' && e.payload.voided_submission_id !== undefined
         ? [e.payload.voided_submission_id]
@@ -518,6 +539,8 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       voided_now: extra.voided && voidedByHandoff.includes(extra.voided) ? extra.voided : null,
       handoff,
       rejected: detail?.rejected ?? [],
+      external: permitTask?.external ?? false,
+      holder_ineligible: holderIneligible,
       blocked,
       attempts: foldTaskAttempts(task, events),
       pending:

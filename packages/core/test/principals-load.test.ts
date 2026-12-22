@@ -39,7 +39,7 @@ const dir = () => join(home, 'config', 'principals')
 const file = (id: string) => join(dir(), `${id}.yaml`)
 const write = (id: string, content: string) => writeFileSync(file(id), content)
 const noEvidence = () => null
-const evidence = (kind: PrincipalKind) => () => kind
+const evidence = (kind: PrincipalKind) => () => ({ kind, reads_external: false })
 
 const VALID = {
   name: '写作助手',
@@ -73,7 +73,7 @@ describe('读取（2.1）', () => {
     write('helper', stringify(VALID))
     expect(await loadPrincipal(home, 'helper')).toEqual({
       ok: true,
-      data: { id: 'helper', ...VALID, claim_minutes: 120 } as never,
+      data: { id: 'helper', ...VALID, reads_external: false, claim_minutes: 120 } as never,
     })
     write('helper', stringify({ ...VALID, workspaces: ['ws/demo', 'ws/demo-other'] }))
     const again = await loadPrincipal(home, 'helper')
@@ -167,6 +167,7 @@ describe('写入（2.2）', () => {
         owner: 'user',
         workspaces: ['ws/demo'],
         can: [],
+        reads_external: false,
         claim_minutes: 120,
       },
     })

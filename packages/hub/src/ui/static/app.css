@@ -880,6 +880,10 @@ body.wide .top {
   font-weight: 400;
 }
 
+.task-card .meta .tag.external {
+  color: var(--dec-text);
+}
+
 .task-card .meta .stage {
   color: var(--col);
   font-weight: 600;
@@ -2116,4 +2120,22 @@ a.btn {
 /* 没人来领条目里的任务页、角色页链接：与任务页里的链接同色 */
 .body a[data-pick-link] {
   color: var(--accent);
+}
+
+/* 来自外部的内容（add-observations-and-triage D12）：折叠起来，标明来源，点开才看。 */
+.task-page details.external {
+  margin: 6px 0;
+  padding: 8px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.task-page details.external > summary {
+  cursor: pointer;
+  color: var(--dec-text);
+}
+
+.task-page details.external[open] > summary {
+  margin-bottom: 6px;
 }

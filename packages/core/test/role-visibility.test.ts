@@ -23,6 +23,7 @@ const me: Principal = {
   owner: 'user',
   workspaces: ['ws/demo'],
   can: [],
+  reads_external: false,
   claim_minutes: 120,
 }
 const task = (over: Partial<VisibilityTask> = {}): VisibilityTask => ({

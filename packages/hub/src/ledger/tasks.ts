@@ -7,11 +7,17 @@ import {
   type CancelTaskData,
   type CreateTaskData,
   canCreateRole,
+  checkAssignee,
   checkContractSecrets,
   createTaskRequest,
   decide,
   decideVerifySteps,
   defaultSupervisorConfig,
+  type ExitReader,
+  exitQualified,
+  exitSubmission,
+  exitTaskView,
+  externalPlaceholder,
   fail,
   foldTaskAttempts,
   formatZodIssues,
@@ -72,8 +78,11 @@ import {
 } from '@raindown/core'
 import {
   actorPolicy,
+  assigneeFailure,
   deliveryDetail,
   idempotencyHit,
+  permitRoleOf,
+  permitTaskFrom,
   type RejectionLog,
 } from '../delivery/service.ts'
 import { auditRules } from '../policy/service.ts'
@@ -84,6 +93,7 @@ import {
   prSourcedWake,
   recordObservedAction,
 } from '../supervisor/observe.ts'
+import { observationBriefInput, type SampleAccess } from './observation-brief.ts'
 import type { EventInput, LedgerStore, TaskListFilter, WakeRecord } from './store.ts'
 import {
   chainDepth,
@@ -203,6 +213,8 @@ export type VerifyPolicyCheck = (
 
 export interface TaskServiceOptions {
   ledger: LedgerStore
+  /** 任务说明"观察"一节读采样与判查询权（数据区接好后由中枢传入；没有时观察一节不列采样）。 */
+  samples?: SampleAccess
   workspaceExists: WorkspaceCheck
   /** 非 user 身份创建任务时用来校验角色存在与 `creatable_by`；中枢里用 `roleLookupFromHome`。 */
   roles: RoleLookup
@@ -312,10 +324,10 @@ export interface GetTaskOptions {
    */
   forWorker?: boolean
   /**
-   * 事件里带不带结果单的提交键与摘要（add-role-claims D6）：只有使用者本人带；其他身份去掉。
-   * 只由路由按 `callerFrom` 的结果填入；缺省为不带。
+   * 谁在读（add-observations-and-triage D12）：只有使用者本人读到结果单的提交键与摘要（add-role-claims D6）；
+   * 带外部标记的文字按它过出口。只由路由按 `callerFrom` 的结果填入；缺省按非本人。
    */
-  withSubmitKeys?: boolean
+  reader?: ExitReader
 }
 
 export interface TaskService {
@@ -346,39 +358,44 @@ export interface TaskService {
 const deliveryCaller = (opts: { actor: string; caller?: Caller }): Caller =>
   opts.caller ?? { kind: 'other', actor: opts.actor }
 
+/** 角色作为出口读者（D12）：调用方已判定这张任务对它可见，所以对这个对象有读权。 */
+const roleReader = (principal: Principal): ExitReader => ({
+  kind: 'role',
+  id: principal.id,
+  reads_external: principal.reads_external,
+  can_read_object: true,
+})
+
 /**
- * 角色看到的这张任务的事件（D6、D8）：只取这一张任务的事件，去掉提交键与摘要、遮蔽疑似密钥后再交给净化。
- * 调用方已判定这张任务对角色可见。
+ * 角色看到的这张任务的事件（D6、D8）：只取这一张任务的事件，去掉提交键与摘要、遮蔽疑似密钥，
+ * 带外部标记的文字过出口（add-observations-and-triage D12），再交给净化。调用方已判定这张任务对角色可见。
  */
-function roleEventsOf(ledger: Pick<LedgerStore, 'taskEvents'>, taskId: string): TaskEventOut[] {
-  return ledger
-    .taskEvents(taskId)
-    .map((event) =>
-      toEventOut(
-        { ...event, payload: redactDeep(event.payload, redactSecrets) } as LedgerEvent,
-        false,
-      ),
-    )
+function roleEventsOf(principal: Principal, events: readonly LedgerEvent[]): TaskEventOut[] {
+  return events.map((event) =>
+    toEventOut(
+      { ...event, payload: redactDeep(event.payload, redactSecrets) } as LedgerEvent,
+      roleReader(principal),
+    ),
+  )
 }
 
 /**
- * 角色读到的任务说明（D8）：按最新快照现算阶段与历史。读任务详情与领取成功后共用；
- * 调用方已判定这张任务对角色可见。
+ * 角色读到的任务说明（D8）：按最新快照现算阶段与历史；记到任务上的观察进"观察"一节（D14）。
+ * 读任务详情与领取成功后共用；调用方已判定这张任务对角色可见。
  */
 export function roleBriefOf(
-  ledger: Pick<LedgerStore, 'taskEvents'>,
+  ledger: Pick<LedgerStore, 'taskEvents' | 'taskObservations'>,
   principal: Principal,
   task: TaskView,
+  samples?: SampleAccess,
 ): Result<TaskBrief> {
   const all = ledger.taskEvents(task.id)
-  const events = all.map((event) =>
-    toEventOut(
-      { ...event, payload: redactDeep(event.payload, redactSecrets) } as LedgerEvent,
-      false,
-    ),
-  )
+  const events = roleEventsOf(principal, all)
   const stage = isTerminalStatus(task.status) ? null : stageFromEvents(task, all)
-  return taskBrief({ ...task, stage }, events, principal)
+  const observation = observationBriefInput(ledger, task.id, principal, samples)
+  return taskBrief({ ...task, stage }, events, principal, {
+    ...(observation === undefined ? {} : { observation }),
+  })
 }
 
 /** zod issues → 逐字段错误（field、code=missing_field|invalid_field、message）。 */
@@ -448,9 +465,13 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         'section=history、section=contract 与 until_seq、seq、part 只给角色读任务时用；请改用 section=events 等分段',
       )
     }
-    const storedTask = ledger.getTask(id)
-    if (!storedTask) return notFound(id)
-    const keys = opts.withSubmitKeys === true
+    const rawTask = ledger.getTask(id)
+    if (!rawTask) return notFound(id)
+    const reader: ExitReader = opts.reader ?? { kind: 'other' }
+    const keys = reader.kind === 'user'
+    // 出口（D12）：任务带外部内容时，无资格读者看到的卡住说明、结果摘要、结果单与终端末尾都换成固定提示。
+    const external = ledger.taskObservation(id)?.external ?? null
+    const storedTask = exitTaskView(reader, rawTask, external)
     // 分段读取不能在 task 副本里再次附上完整终端输出。
     const task =
       section && storedTask.blocked
@@ -463,18 +484,25 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         isKnownEventType(event.type) && !(opts.forWorker === true && hiddenFromWorker(event.type)),
     )
     if (section === undefined) {
+      const delivery = deliveryDetail(ledger, storedTask, {
+        forUser: keys,
+        ...(o.rejections ? { rejections: o.rejections } : {}),
+      })
       return ok({
         // 只读一次事件：阶段与详情共用同一份事件。
         task: { ...task, stage: stageFromEvents(task, all) },
-        events: events.map((event) => toEventOut(event, keys)),
+        events: events.map((event) => toEventOut(event, reader)),
         replies: ledger.taskReplies(id),
         attempts: foldTaskAttempts(task, events),
         subscriptions: ledger.prSubscriptions(id),
         // 换手依据与旧领取被拒的计数只给本人（D11），与提交键同一个判定。
-        delivery: deliveryDetail(ledger, storedTask, {
-          forUser: keys,
-          ...(o.rejections ? { rejections: o.rejections } : {}),
-        }),
+        delivery:
+          delivery === null
+            ? null
+            : {
+                ...delivery,
+                submissions: delivery.submissions.map((s) => exitSubmission(reader, s, external)),
+              },
       })
     }
     const pagination = (total: number) => {
@@ -518,7 +546,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
             .map((event) =>
               toEventOut(
                 { ...event, payload: redactDeep(event.payload, redactSecrets) } as LedgerEvent,
-                keys,
+                reader,
               ),
             ),
         })
@@ -540,13 +568,16 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       }
       case 'tail': {
         // 必须先遮蔽完整片段再分页，避免把跨页密钥拆开后暴露。
-        const tail = redactSecrets(
-          (
-            storedTask.blocked?.tail ??
-            events.findLast((event) => event.type === 'task.blocked')?.payload.tail ??
-            []
-          ).join('\n'),
-        )
+        const tail =
+          external !== null && !exitQualified(reader)
+            ? externalPlaceholder(id)
+            : redactSecrets(
+                (
+                  storedTask.blocked?.tail ??
+                  events.findLast((event) => event.type === 'task.blocked')?.payload.tail ??
+                  []
+                ).join('\n'),
+              )
         return ok({ ...pagination(tail.length), section, tail: tail.slice(offset, offset + limit) })
       }
       default:
@@ -631,6 +662,14 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           '这张任务读取期间已进入新一轮并再次失败，请刷新后查看最新的失败原因再决定是否重试',
           { from: current.status, type: 'task.requeued' },
         )
+      }
+      // 重试的原指派也按领取规则检查（add-observations-and-triage D11）：原指派的角色领不了这张任务时
+      // 当场拒绝，说明怎么改派。角色已不在或不能进项目时照旧重试（不改指派，任务页提示改派）。
+      if (loaded?.ok && contract) {
+        const code = checkAssignee(permitRoleOf(loaded.data), permitTaskFrom(ledger, current))
+        if (code !== null && code !== 'role_not_authorized') {
+          return assigneeFailure(code, loaded.data.id)
+        }
       }
       const wakePlan = planWake(
         { type: 'task.requeued' },
@@ -1393,8 +1432,11 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       const task = ledger.getTask(id)
       if (!task) return notFound(id)
       if (section === 'contract') return ok(roleContractOf(task))
-      if (section === 'history') return briefHistoryPage(roleEventsOf(ledger, task.id), cursor.data)
-      return roleBriefOf(ledger, principal, task)
+      if (section === 'history')
+        return briefHistoryPage(roleEventsOf(principal, ledger.taskEvents(task.id)), cursor.data, {
+          readsExternal: principal.reads_external,
+        })
+      return roleBriefOf(ledger, principal, task, o.samples)
     },
 
     getTask,

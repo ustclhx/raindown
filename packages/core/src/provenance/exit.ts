@@ -5,8 +5,7 @@ import type { Provenance } from './types.ts'
  * **调用方不是使用者本人、也不是有资格的角色（能读外部内容、且对这个对象有读权）时，带外部标记的
  * 自由文字换成固定提示和对象编号。**
  *
- * 第 1A 节只定签名与固定文字；实现在第 5 节，届时由 `hub/test/external-exit-guard.test.ts` 逐出口验收。
- * 这里没有可调用的出口函数，生产代码在第 5 节之前无从调用。
+ * 中枢所有返回自由文字的地方都调用这里的函数；`hub/test/external-exit-guard.test.ts` 逐出口验收。
  */
 
 /** 换掉外部文字时给出的固定提示（后面接对象编号）。 */
@@ -28,5 +27,42 @@ export interface ExitText {
   object: string
 }
 
-/** 出口函数的签名（第 5 节实现）：返回原文，或固定提示加对象编号。 */
+/** 出口函数的签名：返回原文，或固定提示加对象编号。 */
 export type ExternalExit = (reader: ExitReader, item: ExitText) => string
+
+/** 固定提示加对象编号：`这部分来自外部，只有能读外部内容的角色能看（<编号>）`。 */
+export const externalPlaceholder = (object: string): string =>
+  `${EXTERNAL_PLACEHOLDER}（${object}）`
+
+/** 这位读者能不能看带外部标记的原文：使用者本人，或能读外部内容、且对这个对象有读权的角色。 */
+export const exitQualified = (reader: ExitReader): boolean =>
+  reader.kind === 'user' ||
+  (reader.kind === 'role' && reader.reads_external && reader.can_read_object)
+
+/** 出口函数（D12）：不带标记、或读者有资格时原样返回；否则换成固定提示加对象编号。 */
+export const externalExit: ExternalExit = (reader, item) =>
+  item.provenance === undefined || exitQualified(reader)
+    ? item.text
+    : externalPlaceholder(item.object)
+
+/**
+ * 结构化的自由文字（结果单字段、提问选项等）逐个字符串过出口：对象的键与非字符串的值不变，
+ * 每个字符串都按同一个对象编号处理。不带标记或读者有资格时原样返回（同一个引用）。
+ */
+export function exitDeep<T>(
+  reader: ExitReader,
+  value: T,
+  provenance: Provenance | undefined,
+  object: string,
+): T {
+  if (provenance === undefined || exitQualified(reader)) return value
+  const walk = (v: unknown): unknown =>
+    typeof v === 'string'
+      ? externalPlaceholder(object)
+      : Array.isArray(v)
+        ? v.map(walk)
+        : v !== null && typeof v === 'object'
+          ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]))
+          : v
+  return walk(value) as T
+}

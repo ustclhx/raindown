@@ -62,6 +62,10 @@
                           ]
                         }
                       },
+                      "reads_external": {
+                        "type": "boolean",
+                        "description": "能不能读外部内容：建角色时定下，从第一次签发凭据起固定"
+                      },
                       "claim_minutes": {
                         "type": "integer",
                         "minimum": -9007199254740991,
@@ -75,6 +79,7 @@
                       "owner",
                       "workspaces",
                       "can",
+                      "reads_external",
                       "claim_minutes"
                     ],
                     "additionalProperties": false,

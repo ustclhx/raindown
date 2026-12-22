@@ -27,6 +27,7 @@ import {
   workspaceCheckFromHome,
   workspaceLookupFromHome,
 } from '../src/index.ts'
+import type { SampleAccess } from '../src/ledger/observation-brief.ts'
 import { knownSecretRedactor } from '../src/ledger/scrub.ts'
 import { createNodeService } from '../src/nodes/service.ts'
 import { createProbeRoutes } from '../src/probe/routes.ts'
@@ -77,8 +78,13 @@ export async function deliveryEnv(
      */
     probe?: Pick<ProbeServiceOptions, 'transport' | 'timeoutMs'> &
       Pick<EvidenceServiceOptions, 'defer'>
+    /** ROLES 之外再加的角色（同样写文件与登记，凭据编号不要和 ROLES 重复）。 */
+    extraRoles?: Record<string, RoleFixture>
+    /** 任务说明"观察"一节读采样的入口（任务服务与领取共用）。 */
+    samples?: SampleAccess
   } = {},
 ) {
+  const roles: Record<string, RoleFixture> = { ...ROLES, ...opts.extraRoles }
   const home = await initTempHome('raindown-delivery-')
   const dir = mkdtempSync(join(tmpdir(), 'raindown-delivery-ledger-'))
   const ledgerPath = join(dir, 'ledger.db')
@@ -88,11 +94,15 @@ export async function deliveryEnv(
   const store: LedgerStore = await openLedger(ledgerPath, { now: clock, redact: redactor.redact })
   let tokenStore: HubTokenStore | undefined
   if (opts.roles) {
-    for (const [id, r] of Object.entries(ROLES)) writePrincipal(home, id, r.file)
+    for (const [id, r] of Object.entries(roles)) writePrincipal(home, id, r.file)
     writeRegistry(
       home,
-      Object.entries(ROLES).flatMap(([id, r]) =>
-        r.creds.map((n) => roleRecord(n, id, r.file.kind)),
+      Object.entries(roles).flatMap(([id, r]) =>
+        r.creds.map((n) =>
+          roleRecord(n, id, r.file.kind, {
+            reads_external: (r.file as { reads_external?: boolean }).reads_external === true,
+          }),
+        ),
       ),
     )
     tokenStore = must(await openTokenStore(home))
@@ -105,6 +115,8 @@ export async function deliveryEnv(
     workspaceExists: workspaceCheckFromHome(home),
     workspaces: workspaceLookupFromHome(home),
     roles: anyRole,
+    principals: (id: string) => loadPrincipal(home, id),
+    ...(opts.samples ? { samples: opts.samples } : {}),
     now: clock,
     rejections,
     ...(opts.policy ? { policy: opts.policy } : {}),
@@ -166,7 +178,10 @@ export async function deliveryEnv(
       { path: '/', app: createTaskRoutes({ ledger: store, tasks }) },
       {
         path: '/',
-        app: createDeliveryRoutes(delivery, opts.routesLedger?.(store) ?? store, evidence),
+        app: createDeliveryRoutes(delivery, opts.routesLedger?.(store) ?? store, {
+          ...(evidence ? { evidence } : {}),
+          ...(opts.samples ? { samples: opts.samples } : {}),
+        }),
       },
       ...(probes ? [{ path: '/', app: createProbeRoutes(probes) }] : []),
       { path: '/', app: createWorkerReportRoutes({ ledger: store, delivery }) },
@@ -254,7 +269,7 @@ export async function deliveryEnv(
   /** 以第 n 份角色凭据构造的客户端（身份按凭据所属角色声明）。 */
   const roleClient = (n: number) => {
     const id =
-      Object.entries(ROLES).find(([, r]) => (r.creds as readonly number[]).includes(n))?.[0] ?? ''
+      Object.entries(roles).find(([, r]) => (r.creds as readonly number[]).includes(n))?.[0] ?? ''
     return new HubClient({
       home,
       actor: `role:${id}`,
@@ -421,6 +436,12 @@ export async function deliveryEnv(
     cleanup,
     must,
   }
+}
+
+/** 夹具里的一个角色：角色文件与它的凭据编号。 */
+export interface RoleFixture {
+  file: { kind: 'human' | 'automated'; [k: string]: unknown }
+  creds: readonly number[]
 }
 
 /** 24 个字符的角色标识（标识的最大长度），键的边界用例用。 */

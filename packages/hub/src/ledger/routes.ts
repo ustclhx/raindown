@@ -7,6 +7,7 @@ import {
   type EndpointName,
   eventGetData,
   eventGetQuery,
+  exitTaskView,
   fail,
   hiddenFromWorker,
   type LedgerEvent,
@@ -22,6 +23,7 @@ import {
   roleTaskListData,
   roleTaskShowData,
   showTaskQuery,
+  type TaskView,
   taskNotFound,
   taskShowResponse,
   toEventOut,
@@ -32,7 +34,7 @@ import {
 import { type Context, Hono, type MiddlewareHandler } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { z } from 'zod'
-import { callerFrom } from '../principals/caller.ts'
+import { callerFrom, exitReaderFrom } from '../principals/caller.ts'
 import { observeDecoyRead, observeMainRead } from '../principals/trial.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import { asMiddleware, userOnly } from '../server/auth.ts'
@@ -58,6 +60,7 @@ export interface TaskRoutesDeps {
     | 'append'
     | 'activeClaim'
     | 'taskEvents'
+    | 'taskObservation'
   >
   tasks: TaskService
   /** 内部告警（试单观察没记成时写一条）；不进响应。 */
@@ -142,6 +145,24 @@ function workerLike(c: Context): boolean {
   return auth?.kind === 'task' || (c.get('actor') !== USER_ACTOR && auth?.kind !== 'wake')
 }
 
+/**
+ * 返回任务视图的写接口（建、领、取消、重试）也过出口（add-observations-and-triage D12）：
+ * 命中幂等键或作用在已有任务上时，返回的是带上报文字的现有任务。
+ */
+export function exitTaskResult<T extends { task: TaskView }>(
+  c: Context,
+  ledger: Pick<LedgerStore, 'taskObservation'>,
+  r: Result<T>,
+): Result<T> {
+  if (!r.ok) return r
+  const task = exitTaskView(
+    exitReaderFrom(c),
+    r.data.task,
+    ledger.taskObservation(r.data.task.id)?.external,
+  )
+  return task === r.data.task ? r : ok({ ...r.data, task })
+}
+
 /** 真正的使用者本人（add-role-claims D5）：只有本人读到结果单的提交键与摘要（D6）。 */
 export function isUserCaller(c: Context): boolean {
   const auth = c.get('auth')
@@ -163,7 +184,12 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
       actor: actor.data,
       ...(auth?.kind === 'wake' ? { wake: { task_id: auth.wake.task_id } } : {}),
     })
-    return respond(c, r, createTaskData, r.ok && r.data.created ? 201 : 200)
+    return respond(
+      c,
+      exitTaskResult(c, ledger, r),
+      createTaskData,
+      r.ok && r.data.created ? 201 : 200,
+    )
   })
 
   // 过滤都写在处理器里：HEAD 请求按 GET 的处理器执行，同样只拿到过滤后的结果（add-role-claims D6）。
@@ -182,12 +208,22 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
       )
     }
     // 唤醒令牌一律限在所属项目（D6）：不论带不带 pr、kind，带了别的项目返回空列表。
+    const listed = tasks.listTasks(
+      query,
+      auth?.kind === 'wake' ? { workspace: auth.wake.workspace } : undefined,
+    )
+    // 带外部内容的任务：无资格读者看到的卡住说明与结果摘要换成固定提示（add-observations-and-triage D12）。
+    const reader = exitReaderFrom(c)
     return respond(
       c,
-      tasks.listTasks(
-        query,
-        auth?.kind === 'wake' ? { workspace: auth.wake.workspace } : undefined,
-      ),
+      listed.ok
+        ? ok({
+            ...listed.data,
+            tasks: listed.data.tasks.map((task) =>
+              exitTaskView(reader, task, ledger.taskObservation(task.id)?.external),
+            ),
+          })
+        : listed,
       listTasksData,
     )
   })
@@ -224,7 +260,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
       c,
       tasks.getTask(id, parsed.data, {
         forWorker: workerLike(c),
-        withSubmitKeys: isUserCaller(c),
+        reader: exitReaderFrom(c),
       }),
       taskShowResponse,
     )
@@ -275,7 +311,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
       ok({
         event: toEventOut(
           { ...event, payload: redactDeep(event.payload, redactSecrets) } as LedgerEvent,
-          isUserCaller(c),
+          exitReaderFrom(c),
         ),
       }),
       eventGetData,
@@ -297,7 +333,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
       )
     }
     const auth = c.get('auth')
-    const r = tasks.cancelTask(c.req.param('id'), {
+    const cancelled = tasks.cancelTask(c.req.param('id'), {
       actor: actor.data,
       ...(auth ? { caller: callerFrom(auth, actor.data) } : {}),
       ...(auth?.kind === 'wake'
@@ -305,7 +341,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
         : {}),
       ...(parsed.data.reason === undefined ? {} : { reason: parsed.data.reason }),
     })
-    return respond(c, r, cancelTaskData)
+    return respond(c, exitTaskResult(c, ledger, cancelled), cancelTaskData)
   })
 
   app.post(ENDPOINTS['tasks-retry'].path, async (c) => {
@@ -323,16 +359,13 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
       )
     }
     const auth = c.get('auth')
-    return respond(
-      c,
-      await tasks.retryTask(c.req.param('id'), {
-        actor: actor.data,
-        ...(auth ? { caller: callerFrom(auth, actor.data) } : {}),
-        ...(auth?.kind === 'wake' ? { wake: { task_id: auth.wake.task_id } } : {}),
-        ...(parsed.data.reason === undefined ? {} : { reason: parsed.data.reason }),
-      }),
-      retryTaskData,
-    )
+    const retried = await tasks.retryTask(c.req.param('id'), {
+      actor: actor.data,
+      ...(auth ? { caller: callerFrom(auth, actor.data) } : {}),
+      ...(auth?.kind === 'wake' ? { wake: { task_id: auth.wake.task_id } } : {}),
+      ...(parsed.data.reason === undefined ? {} : { reason: parsed.data.reason }),
+    })
+    return respond(c, exitTaskResult(c, ledger, retried), retryTaskData)
   })
 
   // 回复卡住的任务只有用户能做：在读取请求体之前按身份拒绝，不产生任何事件。

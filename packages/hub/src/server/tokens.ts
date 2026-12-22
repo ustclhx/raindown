@@ -114,7 +114,13 @@ export interface TokenTx {
    * 排他写临时文件 → 改名成正式文件 → 登记表落盘 → **落盘成功后**才放进可认证集合并返回。
    * 第 2–4 步任何一步失败都删掉本次创建的文件，登记表和内存里都没有这条记录，返回"凭据未签发"。
    */
-  issueRole(req: { role: string; kind: PrincipalKind; note?: string }): Promise<Result<IssuedRole>>
+  issueRole(req: {
+    role: string
+    kind: PrincipalKind
+    /** 签发时角色文件里的 `reads_external`（add-observations-and-triage D11）；为真时记进登记表。 */
+    reads_external?: boolean
+    note?: string
+  }): Promise<Result<IssuedRole>>
   /**
    * 签发一把接入密钥（add-observations-and-triage D4）：步骤与 `issueRole` 相同（排他写 0600 临时文件 → 改名 →
    * 登记表落盘 → 落盘成功后才能认证），登记表记录为 `{ actor: 'key:<编号>', source: 签发时的数据源快照 }`。
@@ -499,7 +505,12 @@ export async function openTokenStore(
         ...cleanNote(req.note),
         last_used_at: null,
         revoked_at: null,
-        role: { id: req.role, kind: req.kind, delegate: req.kind === 'human' },
+        role: {
+          id: req.role,
+          kind: req.kind,
+          delegate: req.kind === 'human',
+          ...(req.reads_external === true ? { reads_external: true } : {}),
+        },
       })),
 
     issueKey: (req) =>

@@ -46,7 +46,7 @@ describe('能力分类（role-identity"能力分类"）', () => {
     expect(hasActCapability(['unknown'])).toBe(false)
   })
 
-  test('手改出还没开放的字段与能力仍按未知键或不合法报出；data_put、data_query 第 2 节起接受', () => {
+  test('手改出新字段的角色文件：reads_external 已接受，其余还没开放的字段与能力仍按未知键或不合法报出；data_put、data_query 第 2 节起接受', () => {
     const base = {
       name: '分诊',
       kind: 'automated',
@@ -59,8 +59,10 @@ describe('能力分类（role-identity"能力分类"）', () => {
       return r.ok ? [] : r.problems.map((p) => p.path)
     }
     expect(problems({})).toEqual([])
-    expect(problems({ reads_external: true })).toEqual(['reads_external'])
-    expect(problems({ reads_external: false })).toEqual(['reads_external'])
+    // 第 5 节起接受 reads_external（5.5）；能读外部内容又开"建任务"按 can 报冲突。
+    expect(problems({ reads_external: true })).toEqual([])
+    expect(problems({ reads_external: false })).toEqual([])
+    expect(problems({ reads_external: true, can: ['task_create'] })).toEqual(['can'])
     expect(problems({ automation: [] })).toEqual(['automation'])
     expect(problems({ can: ['task_create'] })).toEqual([])
     expect(problems({ can: ['data_put', 'data_query'] })).toEqual([])

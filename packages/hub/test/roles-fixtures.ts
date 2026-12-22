@@ -44,6 +44,8 @@ export function boundRecord(n: number, actor: string): Record<string, unknown> {
 export interface RoleRecordOptions {
   revoked?: boolean
   note?: string
+  /** 签发时角色能读外部内容（add-observations-and-triage D11：首次签发起固定）。 */
+  reads_external?: boolean
 }
 
 /** 登记表里的一条角色凭据记录。 */
@@ -61,7 +63,12 @@ export function roleRecord(
     ...(o.note === undefined ? {} : { note: o.note }),
     last_used_at: null,
     revoked_at: o.revoked ? '2026-12-02T00:00:00.000Z' : null,
-    role: { id: roleId, kind, delegate: kind === 'human' },
+    role: {
+      id: roleId,
+      kind,
+      delegate: kind === 'human',
+      ...(o.reads_external ? { reads_external: true } : {}),
+    },
   }
 }
 
