@@ -50,7 +50,6 @@ function input(o: Partial<DailyReportInput> = {}): DailyReportInput {
       decision_reviews: 0,
       supervisor_replies: 0,
       decide_items: 0,
-      stale_knowledge: 0,
       patrol_reports: 0,
     },
     digest_items: 0,
@@ -173,7 +172,7 @@ describe('新出现的问题（knowledge-patrol 场景）', () => {
     expect(d3.attention_reasons).toEqual(['knowledge_new'])
   })
 
-  test('升级当天：上一份没有知识一节（或还没有日报），30 条问题（含旧格式文件）全算已知', () => {
+  test('升级当天：此前没有过知识一节，30 条问题（含旧格式文件）全算已知', () => {
     const issues = [
       ...brokenLinks(25),
       ...Array.from({ length: 5 }, (_, i) => issue('legacy', `resources/x-${i}.md`)),

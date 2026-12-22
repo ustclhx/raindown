@@ -83,7 +83,6 @@ function input(o: Partial<DailyReportInput> = {}): DailyReportInput {
       decision_reviews: 0,
       supervisor_replies: 0,
       decide_items: 0,
-      stale_knowledge: 0,
       patrol_reports: 0,
     },
     digest_items: 0,

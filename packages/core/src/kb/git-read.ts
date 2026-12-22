@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
+import { RESEARCH_HEAD_BYTES } from '../entries.ts'
 import { git, headState, isRepoRoot } from '../git.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { classifyBrainPath, isCanonicalDir, skillRootOf, treeEntryAllowed } from './paths.ts'
 
 /**
- * 知识模块唯一能启动子进程的地方（add-reviewed-knowledge design D9）：四个只读的窄函数，参数固定、
+ * 知识模块唯一能启动子进程的地方（add-reviewed-knowledge design D9）：只读的窄函数，参数固定、
  * 路径先经 `paths.ts` 校验，经现有 `core/src/git.ts` 调用 git。`core/test/kb-no-process.test.ts` 守着：
  * 知识模块、检索、写入口与中枢的知识路由不得另外启动进程。
  *
@@ -146,6 +147,52 @@ export async function listTreeAtCommit(
   return ok(
     dir === '' ? entries : entries.filter((e) => e.path === dir || e.path.startsWith(`${dir}/`)),
   )
+}
+
+/** 日报只读同一棵提交树内合规的普通文件。按对象号分批，既不依赖工作区，也不运行检出过滤器。 */
+export async function readPatrolTree(
+  brainDir: string,
+  commit: string,
+  opts: GitReadOptions,
+): Promise<Result<{ tree: TreeEntry[]; blobs: Map<string, Buffer> }>> {
+  const tree = await listTreeAtCommit(brainDir, commit, '', opts)
+  if (!tree.ok) return tree
+  const ids = new Map<string, number>()
+  for (const e of tree.data) {
+    if (e.type !== 'blob' || e.mode === '120000') continue
+    const kind = classifyBrainPath(e.path).kind
+    if (kind === 'legacy' || kind === 'reserved') continue
+    // 同一对象可能也被可信条目引用。只用于调研时不保留头部以后的字节。
+    if (kind !== 'research') ids.set(e.oid, Infinity)
+    else if (!ids.has(e.oid)) ids.set(e.oid, RESEARCH_HEAD_BYTES)
+  }
+  const blobs = new Map<string, Buffer>()
+  const all = [...ids.keys()]
+  for (let i = 0; i < all.length; i += 64) {
+    const part = all.slice(i, i + 64)
+    const chunks: Buffer[] = []
+    const r = await git(brainDir, ['cat-file', '--batch'], {
+      ...opts,
+      input: `${part.join('\n')}\n`,
+      stdoutChunks: chunks,
+    })
+    if (r.code !== 0) return gitFailed('文件内容')
+    const data = Buffer.concat(chunks)
+    let offset = 0
+    for (const id of part) {
+      const newline = data.indexOf(10, offset)
+      if (newline < 0) return gitFailed('文件内容')
+      const [oid, type, size] = data.toString('ascii', offset, newline).split(' ')
+      const end = newline + 1 + Number(size)
+      if (oid !== id || type !== 'blob' || data[end] !== 10) return gitFailed('文件内容')
+      blobs.set(
+        id,
+        Buffer.from(data.subarray(newline + 1, Math.min(end, newline + 1 + (ids.get(id) ?? 0)))),
+      )
+      offset = end + 1
+    }
+  }
+  return ok({ tree: tree.data, blobs })
 }
 
 /**

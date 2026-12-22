@@ -19155,11 +19155,6 @@
                                     "minimum": 0,
                                     "maximum": 9007199254740991
                                   },
-                                  "stale_knowledge": {
-                                    "type": "integer",
-                                    "minimum": 0,
-                                    "maximum": 9007199254740991
-                                  },
                                   "patrol_reports": {
                                     "type": "integer",
                                     "minimum": 0,
@@ -19174,7 +19169,6 @@
                                   "decision_reviews",
                                   "supervisor_replies",
                                   "decide_items",
-                                  "stale_knowledge",
                                   "patrol_reports"
                                 ],
                                 "additionalProperties": false
@@ -19287,7 +19281,7 @@
                                       "pattern": "^[0-9a-f]{12}$",
                                       "description": "巡检问题的摘要（类、标识、目标的 sha256 前 12 位）"
                                     },
-                                    "description": "这次有、上一份日报没有的 key（最多 50 个）；两份里任一份没列全时为空"
+                                    "description": "这次有、此前最近一份有知识统计的日报没有的 key（最多 50 个）；两份里任一份没列全时为空"
                                   }
                                 },
                                 "required": [
@@ -47164,11 +47158,6 @@
                                 "minimum": 0,
                                 "maximum": 9007199254740991
                               },
-                              "stale_knowledge": {
-                                "type": "integer",
-                                "minimum": 0,
-                                "maximum": 9007199254740991
-                              },
                               "patrol_reports": {
                                 "type": "integer",
                                 "minimum": 0,
@@ -47183,7 +47172,6 @@
                               "decision_reviews",
                               "supervisor_replies",
                               "decide_items",
-                              "stale_knowledge",
                               "patrol_reports"
                             ],
                             "additionalProperties": false
@@ -47296,7 +47284,7 @@
                                   "pattern": "^[0-9a-f]{12}$",
                                   "description": "巡检问题的摘要（类、标识、目标的 sha256 前 12 位）"
                                 },
-                                "description": "这次有、上一份日报没有的 key（最多 50 个）；两份里任一份没列全时为空"
+                                "description": "这次有、此前最近一份有知识统计的日报没有的 key（最多 50 个）；两份里任一份没列全时为空"
                               }
                             },
                             "required": [

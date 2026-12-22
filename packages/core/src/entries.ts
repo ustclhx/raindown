@@ -371,7 +371,7 @@ export async function readTrustedEntry(
   return entry === null ? notFound : ok({ kind: 'entry', entry })
 }
 
-const RESEARCH_HEAD_BYTES = 4096
+export const RESEARCH_HEAD_BYTES = 4096
 /** 从外部调研文件的字节里只取开头的头部 `expires_on`（工作区与提交快照共用）；其余内容不看。 */
 export function researchExpiresOnHead(bytes: Uint8Array): string | null {
   const head = Buffer.from(bytes.subarray(0, RESEARCH_HEAD_BYTES)).toString('utf8')

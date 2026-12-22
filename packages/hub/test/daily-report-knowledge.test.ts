@@ -8,7 +8,7 @@ import { deliveryEnv } from './delivery-fixtures.ts'
 
 /**
  * 日报的知识一节在中枢里（add-reviewed-knowledge 8A，design D12；knowledge-patrol"日报的知识一节"、
- * daily-report"知识库有新问题"）：对 brain 当前提交跑巡检，与这一天之前最近一份日报比；新问题只提醒一次，
+ * daily-report"知识库有新问题"）：对 brain 当前提交跑巡检，与这一天之前最近一份有知识统计的日报比；新问题只提醒一次，
  * 旧问题不打扰；读不到知识库时日报照常生成；账本写入收口核对"新出现"，重放不受影响。
  */
 
@@ -201,7 +201,7 @@ describe('新问题只提醒一次，旧问题不打扰', () => {
 })
 
 describe('知识库读不到时日报照常生成', () => {
-  test('不是仓库：日报照常、没有知识一节、不因此提醒，日志只写原因代码；恢复后全算已知；没有 brain 目录同样', async () => {
+  test('不是仓库：日报照常、没有知识一节、不因此提醒，日志只写原因代码；首次读到时全算已知；没有 brain 目录同样', async () => {
     const e = await deliveryEnv()
     try {
       brokenNote(e.home, 'hub', ['nope'])

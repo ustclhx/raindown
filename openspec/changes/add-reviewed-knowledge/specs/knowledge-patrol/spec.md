@@ -23,7 +23,7 @@
 - **THEN** `raindown kb validate --json` 两条都列出，退出码 1；修好格式错误后退出码 0，断链仍列出
 
 ### Requirement: 日报的知识一节
-日报生成时 SHALL 对 `brain` 当前提交跑一遍巡检，`report.daily` 加可选段 `knowledge: {counts, keys, truncated, new}`：`counts` 是每类的条数；`keys` 是需要提醒的类（`invalid`、`norm_too_long`、`broken_link`、`no_source`、`stale`）按稳定顺序的 key，最多 500 个，`truncated` 表示没列全；`new` 是这次有、上一份日报没有的（最多 50 条）。这一份或上一份 `truncated` 为真时 MUST NOT 判断新增、不提醒，只写"知识库问题超过 500 条，没列全，请到知识页看"。上一份日报没有 `knowledge` 段时全部算已知。`legacy`、`orphan`、`research_expired` 只计数、不提醒。知识一节 MUST NOT 含外部调研的标题、摘要或正文。不新增定时器、收件箱条目种类或另一份报告。
+日报生成时 SHALL 对 `brain` 当前提交跑一遍巡检，`report.daily` 加可选段 `knowledge: {counts, keys, truncated, new}`：`counts` 是每类的条数；`keys` 是需要提醒的类（`invalid`、`norm_too_long`、`broken_link`、`no_source`、`stale`）按稳定顺序的 key，最多 500 个，`truncated` 表示没列全；`new` 是这次有、此前最近一份含知识一节的日报没有的（最多 50 条）。任一份没列全时 MUST NOT 判断新增或因此提醒。只有本份没列全时写"知识库问题超过 500 条，没列全，请到知识页看"。从未有过知识一节时全部算已知。提交仅指 `brain`，原件路径、项目与登记表按巡检当时状态核对。`legacy`、`orphan`、`research_expired` 只计数、不提醒。知识一节 MUST NOT 含外部调研的标题、摘要或正文。不新增定时器、收件箱条目种类或另一份报告。
 
 #### Scenario: 真正无问题的一天
 - **WHEN** 昨天数据源都正常、没有任务、知识库没有任何问题
@@ -34,11 +34,11 @@
 - **THEN** 日报的知识一节列出这条断链的计数，收件箱没有新条目
 
 #### Scenario: 新出现的问题提醒一次
-- **WHEN** 今天的日报比上一份多一条 `no_source`
+- **WHEN** 今天的日报比此前最近一份含知识一节的日报多一条 `no_source`
 - **THEN** 日报进收件箱，要看一眼的理由里有"知识库有新问题"；第二天它仍存在但没有别的新问题时，日报不进收件箱
 
 #### Scenario: 升级当天不提醒
-- **WHEN** 上一份日报没有 `knowledge` 段，今天的巡检有 30 条问题，其中有旧格式文件
+- **WHEN** 此前从未有过 `knowledge` 段，今天的巡检有 30 条问题，其中有旧格式文件
 - **THEN** `new` 为空，知识部分不让日报进收件箱；`doctor` 有旧格式文件的警告
 
 #### Scenario: 问题太多
@@ -51,3 +51,11 @@
 #### Scenario: 样例跑通
 - **WHEN** 在演示环境里触发整理员的规则一次，再以整理员的凭据提一份差异
 - **THEN** 开出一张只读的 `ws/demo` 任务；整理员会话的工具是六个加 `kb_propose`；差异在建议页待批，`brain` 没有变化
+
+#### Scenario: 中间缺少知识统计
+- **WHEN** 第一份没有断链，第二份读不到知识库，第三份有一条断链
+- **THEN** 第二份照常生成但省略知识一节，第三份与第一份比较并提醒一次
+
+#### Scenario: 只有上次没列全
+- **WHEN** 上次统计没列全，这次只剩三条
+- **THEN** 只显示这次的计数，不写没列全，不判新增，不因此提醒

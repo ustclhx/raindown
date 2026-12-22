@@ -219,6 +219,21 @@ describe('对当前提交跑巡检（日报的知识一节）', () => {
     expect([1, 2, 3, 4].some((n) => text.includes(marker(n)))).toBe(false)
   })
 
+  test('提交树批量读取不混入暂存区，调研正文的非法字节不改变头部日期', async () => {
+    const home = await fixture()
+    const dir = join(home, 'brain')
+    mkdirSync(join(dir, 'research/red'), { recursive: true })
+    const file = join(dir, 'research/red/r-123456789abc.md')
+    writeFileSync(
+      file,
+      Buffer.concat([Buffer.from('---\nexpires_on: 2001-01-01\n---\n'), Buffer.from([255])]),
+    )
+    await commitAll(home)
+    writeFileSync(file, '改动')
+    expect((await git(dir, ['add', '-A'])).code).toBe(0)
+    expect((await head(home)).issues.some((i) => i.kind === 'research_expired')).toBe(true)
+  })
+
   test('读不到：没有 brain 目录、不是仓库、还没有提交，各给原因', async () => {
     const none = tempHome('raindown-patrol-head-none-')
     expect(await patrolHeadCommit(none, { today: TODAY })).toEqual({

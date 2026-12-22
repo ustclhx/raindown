@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { lstat, readdir, readFile } from 'node:fs/promises'
+import { lstat, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { CHECKERS } from './deliverables/checkers.ts'
@@ -8,7 +8,6 @@ import { NO_REGISTERED_SECRETS } from './deliverables/secrets.ts'
 import {
   type BrainScan,
   listResearchFiles,
-  pathReadable,
   researchExpiresOn,
   researchExpiresOnHead,
   scanBrain,
@@ -18,11 +17,9 @@ import {
 import { git, isRepoRoot } from './git.ts'
 import { raindownPaths } from './home.ts'
 import {
-  blobObjectId,
   type GitReadOptions,
-  listTreeAtCommit,
-  readFileAt,
   readHeadCommit,
+  readPatrolTree,
   type TreeEntry,
 } from './kb/git-read.ts'
 import {
@@ -285,43 +282,19 @@ function treeNodeType(e: TreeEntry): FsNodeType {
 }
 
 /**
- * 提交里一个普通文件的字节。工作区里同一路径（逐段不跟随链接）的内容与提交里的对象号一致时直接用它，
- * 不一致（有没提交的改动）才经 git 读提交里的那一份：一个文件两次 git，500 条全改过约 10 秒，
- * 全部一致时只有列树一次（实测 500 条约 0.2 秒）。不是 UTF-8 时给 null。
- */
-async function blobBytes(
-  brainDir: string,
-  commit: string,
-  e: TreeEntry,
-  opts: GitReadOptions,
-): Promise<Uint8Array | null> {
-  if (await pathReadable(brainDir, e.path)) {
-    const disk = await readFile(join(brainDir, e.path)).catch(() => null)
-    if (disk !== null && blobObjectId(disk, e.oid) === e.oid) return new Uint8Array(disk)
-  }
-  const r = await readFileAt(brainDir, { commit }, e.path, opts)
-  if (r.ok) return new TextEncoder().encode(r.data.text)
-  if (r.error.code === 'not_text') return null
-  throw new GitUnreadable()
-}
-
-/** 提交里的文件读不出来（git 没有成功）：整次巡检算读不到，不把它当成格式错误。 */
-class GitUnreadable extends Error {}
-
-/** 不是 UTF-8 的文件给巡检的内容：一个非法字节，校验按格式错误报。 */
-const NOT_UTF8 = new Uint8Array([0xff])
-
-/**
  * 提交快照（D12"工作区快照与提交快照分开构造"）：按 `git ls-tree` 列出的树，套用与 `scanBrain` 相同的
  * 取舍——根上的隐藏项、保留名不进；四个级目录以外只有 `.md` 算旧格式文件；级目录里的符号链接、子模块
  * 按旧格式文件；外部调研只带头部的到期日。可信级文件的内容按需读出。
  */
-async function commitPatrolFiles(
-  brainDir: string,
-  commit: string,
+function commitPatrolFiles(
   tree: readonly TreeEntry[],
-  opts: GitReadOptions,
-): Promise<{ files: PatrolFile[]; entries: TrustedEntry[] }> {
+  blobs: ReadonlyMap<string, Buffer>,
+): { files: PatrolFile[]; entries: TrustedEntry[] } {
+  function content(e: TreeEntry) {
+    const bytes = blobs.get(e.oid)
+    if (!bytes) throw new Error('提交树缺少文件内容')
+    return bytes
+  }
   const files: PatrolFile[] = []
   const entries: TrustedEntry[] = []
   const never = (): string => {
@@ -343,9 +316,8 @@ async function commitPatrolFiles(
     if (root === TIER_DIRS.research) {
       if (segs.length === 1) continue
       let expiresOn: string | null = null
-      if (type === 'file') {
-        const bytes = await blobBytes(brainDir, commit, e, opts)
-        expiresOn = bytes === null ? null : researchExpiresOnHead(bytes)
+      if (type === 'file' && classifyBrainPath(e.path).kind === 'research') {
+        expiresOn = researchExpiresOnHead(content(e))
       }
       files.push({ path: e.path, type, read: never, expiresOn })
       continue
@@ -361,7 +333,7 @@ async function commitPatrolFiles(
       files.push({ path: e.path, type, read: never })
       continue
     }
-    const bytes = (await blobBytes(brainDir, commit, e, opts)) ?? NOT_UTF8
+    const bytes = content(e)
     files.push({ path: e.path, executable: e.mode === '100755', read: () => bytes })
     if (p.kind === 'norm' || p.kind === 'internal' || p.kind === 'skill') {
       const r = trustedEntryOf(e.path, bytes)
@@ -394,17 +366,11 @@ export async function patrolHeadCommit(
   const head = await readHeadCommit(brainDir, gitOpts)
   if (!head.ok) return { ok: false, reason: 'unreadable' }
   if (head.data === null) return { ok: false, reason: 'no_commit' }
-  const tree = await listTreeAtCommit(brainDir, head.data, '', gitOpts)
+  const tree = await readPatrolTree(brainDir, head.data, gitOpts)
   if (!tree.ok) return { ok: false, reason: 'unreadable' }
   const ws = await loadWorkspaces(home)
   if (!ws.ok) return { ok: false, reason: 'unreadable' }
-  let snap: Awaited<ReturnType<typeof commitPatrolFiles>>
-  try {
-    snap = await commitPatrolFiles(brainDir, head.data, tree.data, gitOpts)
-  } catch (err) {
-    if (err instanceof GitUnreadable) return { ok: false, reason: 'unreadable' }
-    throw err
-  }
+  const snap = commitPatrolFiles(tree.data.tree, tree.data.blobs)
   const issues = await patrolWith(
     home,
     snap.files,

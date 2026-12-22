@@ -118,8 +118,8 @@ export interface DailyReportInput {
   /** 开着的只进摘要的条目数（日报与旧摘要自己的不算）。 */
   digest_items: number
   /**
-   * 知识一节的材料（add-reviewed-knowledge D12）：`brain` 当前提交的巡检结果，和这一天之前最近一份日报的
-   * 知识一节（那份没有这一节或还没有日报为 null）。知识库读不到时不给，日报就没有知识一节。
+   * 知识一节的材料（add-reviewed-knowledge D12）：`brain` 当前提交的巡检结果，和这一天之前最近一份有知识统计的日报的
+   * 知识一节（从来没有这一节为 null）。知识库读不到时不给，日报就没有知识一节。
    */
   knowledge?: { issues: readonly PatrolIssue[]; previous: ReportKnowledge | null }
 }
@@ -348,7 +348,7 @@ const ALERT = new Set<PatrolKind>(KNOWLEDGE_ALERT_KINDS)
 
 /**
  * 知识一节（D12）：计数八类都算；`keys` 只列要提醒的几类，按巡检的稳定顺序，最多 500 个；`new` 是这次有、
- * 上一份没有的 key（最多 50 个）。两份里任何一份没列全时不判断新增；上一份没有这一节时全部算已知。
+ * 上一份没有的 key（最多 50 个）。两份里任何一份没列全时不判断新增；从来没有这一节时全部算已知。
  * 同一问题修好后又出现，上一份里没有它，算新出现。
  */
 export function buildReportKnowledge(
@@ -580,7 +580,6 @@ export function reportTailLines(r: DailyReport): string[] {
     x.supervisor_replies > 0 ? `主管代回复 ${x.supervisor_replies} 次` : '',
     x.supervisor_cost_usd !== undefined ? `主管花费约 $${x.supervisor_cost_usd}` : '',
     x.decide_items > 0 ? `等你决定的事 ${x.decide_items} 个` : '',
-    x.stale_knowledge > 0 ? `可能过时的知识条目 ${x.stale_knowledge} 个` : '',
     x.patrol_reports > 0 ? `主管巡检日报 ${x.patrol_reports} 份` : '',
   ].filter(Boolean)
   if (other.length > 0) lines.push(`其他：${other.join('，')}。`)

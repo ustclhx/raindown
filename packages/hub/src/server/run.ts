@@ -755,6 +755,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       wakes?.stop()
       delegation?.stop()
       await inbox?.stop()
+      await reports?.drain()
       scheduler?.stop()
       stopClaimExpiry?.()
       protocol?.stop()

@@ -315,7 +315,6 @@ export const VALID_PAYLOADS: readonly PayloadFixture[] = [
         supervisor_replies: 1,
         supervisor_cost_usd: 0.42,
         decide_items: 2,
-        stale_knowledge: 3,
         patrol_reports: 1,
       },
       attention: true,

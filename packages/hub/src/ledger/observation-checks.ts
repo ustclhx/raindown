@@ -87,7 +87,11 @@ export interface ObservationChecks {
   evidenceAttempts(taskId: string, bound: number): EvidenceAttemptFact[]
 }
 
-export function createObservationChecks(q: { get: Get; all: All }): ObservationChecks {
+export function createObservationChecks(q: {
+  get: Get
+  all: All
+  latestKnowledgeReport(before: string): import('@raindown/core').DailyReport | null
+}): ObservationChecks {
   const { get, all } = q
 
   /** 任务建单时的事实与当前状态；任务不存在时为 null。 */
@@ -599,22 +603,15 @@ export function createObservationChecks(q: { get: Get; all: All }): ObservationC
   }
 
   /**
-   * 知识一节的"新出现"（add-reviewed-knowledge D12）：只能是这一份的 key 里、这一天之前最近一份日报没有的；
-   * 那份没有知识一节、或两份里任一份没列全时只能为空。
+   * 知识一节的"新出现"（add-reviewed-knowledge D12）：只能是这一份的 key 里、这一天之前最近一份有知识统计的日报没有的；
+   * 没有这样的日报、或两份里任一份没列全时只能为空。
    */
   function knowledgeNewProblem(
     p: Extract<LedgerEventDraft, { type: 'report.daily' }>['payload'],
   ): Result<never> | null {
     const k = p.knowledge
     if (k === undefined) return null
-    const row = get<{ payload_json: string }>(
-      'SELECT payload_json FROM daily_reports WHERE date < ? ORDER BY date DESC LIMIT 1',
-      p.date,
-    )
-    const prev = row
-      ? (JSON.parse(row.payload_json) as { knowledge?: { keys: string[]; truncated: boolean } })
-          .knowledge
-      : undefined
+    const prev = q.latestKnowledgeReport(p.date)?.knowledge
     let expected: string[] = []
     if (prev !== undefined && !prev.truncated && !k.truncated) {
       const known = new Set(prev.keys)
@@ -622,7 +619,7 @@ export function createObservationChecks(q: { get: Get; all: All }): ObservationC
     }
     return expected.join() === k.new.join()
       ? null
-      : invalid('知识库新出现的问题要与上一份日报的知识一节对比得出')
+      : invalid('知识库新出现的问题要与最近一份有知识统计的日报对比得出')
   }
 
   function autoClosedProblem(

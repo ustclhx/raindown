@@ -274,7 +274,6 @@ export const reportOther = z.strictObject({
   supervisor_replies: count,
   supervisor_cost_usd: z.number().min(0).optional(),
   decide_items: count,
-  stale_knowledge: count,
   patrol_reports: count,
 })
 
@@ -322,10 +321,10 @@ export const reportKnowledge = z.strictObject({
     .max(REPORT_KNOWLEDGE_KEYS_MAX)
     .meta({ description: '要提醒的几类按巡检的稳定顺序排的 key，最多 500 个' }),
   truncated: z.boolean().meta({ description: '要提醒的问题超过 500 个，keys 没列全' }),
-  new: z
-    .array(patrolIssueKey)
-    .max(REPORT_KNOWLEDGE_NEW_MAX)
-    .meta({ description: '这次有、上一份日报没有的 key（最多 50 个）；两份里任一份没列全时为空' }),
+  new: z.array(patrolIssueKey).max(REPORT_KNOWLEDGE_NEW_MAX).meta({
+    description:
+      '这次有、此前最近一份有知识统计的日报没有的 key（最多 50 个）；两份里任一份没列全时为空',
+  }),
 })
 
 export const reportDailyPayload = z

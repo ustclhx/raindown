@@ -19,6 +19,8 @@ export interface ExecOptions {
   env?: Record<string, string | undefined>
   /** 写入子进程 stdin 的内容。 */
   input?: string
+  /** 原样收取二进制输出，不经 UTF-8 转换。 */
+  stdoutChunks?: Buffer[]
 }
 
 /** 运行任意外部命令并收集输出；命令不存在时 code 为 127。 */
@@ -35,9 +37,12 @@ export function execCommand(
     })
     let stdout = ''
     let stderr = ''
-    child.stdout.setEncoding('utf8').on('data', (d: string) => {
-      stdout += d
-    })
+    if (opts.stdoutChunks)
+      child.stdout.on('data', (chunk: Buffer) => opts.stdoutChunks?.push(chunk))
+    else
+      child.stdout.setEncoding('utf8').on('data', (d: string) => {
+        stdout += d
+      })
     child.stderr.setEncoding('utf8').on('data', (d: string) => {
       stderr += d
     })
