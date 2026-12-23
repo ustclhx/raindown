@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { NO_OUTCOMES_TEXT, raindownPaths } from '@raindown/core'
+import { raindownPaths } from '@raindown/core'
 import { type LedgerStore, openLedger, type RunningHub, runHub } from '@raindown/hub'
 import { FAIL_RATE, fixedOf, tallied } from '../../core/test/fixtures/outcome-events.ts'
 import { internalHeaderOf, writeKbFile } from '../../core/test/helpers.ts'
@@ -60,9 +60,11 @@ const seedMissed = () =>
 
 describe('outcome list / show', () => {
   test('还没有成效：说明为什么空、下一步做什么', async () => {
+    const help = await runCli(['outcome', '--help'], commands)
+    expect(help.stdout).toContain('达标、未达标和证据不足')
     const out = await runCli(['outcome', 'list'], commands)
     expect(out.exitCode).toBe(0)
-    expect(out.stdout).toContain(NO_OUTCOMES_TEXT)
+    expect(out.stdout).toContain('请给已批准的决策写上度量，下一次算日报时定下')
     expect(out.stdout).toContain('--state')
   })
 
@@ -89,7 +91,8 @@ describe('outcome list / show', () => {
     const pending = await runCli(['outcome', 'list', '--state', 'pending'], commands)
     expect(pending.exitCode).toBe(0)
     expect(pending.stdout).not.toContain('oc-0123456789ab')
-    expect(pending.stdout).toContain(NO_OUTCOMES_TEXT)
+    expect(pending.stdout).toContain('去掉筛选再看全部')
+    expect(pending.stdout).not.toContain('还没有在测的度量')
   })
 
   test('不存在的编号退出 1，错误码 not_found', async () => {
@@ -97,6 +100,7 @@ describe('outcome list / show', () => {
     const out = await runCli(['outcome', 'show', 'oc-ffffffffffff', '--json'], commands)
     expect(out.exitCode).toBe(1)
     expect(JSON.parse(out.stdout).error.code).toBe('not_found')
+    expect(JSON.parse(out.stdout).error.message).toContain('raindown outcome list')
   })
 })
 
@@ -145,4 +149,39 @@ describe('kb get 读决策', () => {
       expect(human.stdout).not.toContain('raindown outcome')
     }
   })
+})
+
+test('上万份成效经命令行管道交给下一个程序，成功时 JSON 必须完整', async () => {
+  const outcomes = Array.from({ length: 10000 }, (_, i) => ({
+    id: `oc-${i.toString(16).padStart(12, '0')}`,
+    decision: 'internal/bridge',
+    workspace: 'ws/demo',
+    title: '路况',
+    state: 'judged',
+    measure: '失败比例不超过 2%',
+    judge_on: '2026-11-10',
+    first_day: '2026-11-09',
+    last_day: '2026-11-09',
+    verdict: 'met',
+    judged_on: '2026-11-10',
+    late: false,
+    summary: '达标',
+  }))
+  const srv = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: () => Response.json({ ok: true, data: { outcomes } }),
+  })
+  try {
+    await writeFile(raindownPaths(home).hubConfig, `port: ${srv.port}\n`)
+    const child = Bun.spawn(
+      [process.execPath, join(import.meta.dir, '../src/main.ts'), 'outcome', 'list', '--json'],
+      { env: { ...process.env, RAINDOWN_HOME: home }, stdout: 'pipe', stderr: 'ignore' },
+    )
+    const [code, text] = await Promise.all([child.exited, new Response(child.stdout).text()])
+    expect(code).toBe(0)
+    expect(JSON.parse(text).data.outcomes).toHaveLength(outcomes.length)
+  } finally {
+    srv.stop(true)
+  }
 })

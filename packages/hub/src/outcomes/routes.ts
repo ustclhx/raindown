@@ -52,7 +52,11 @@ export function createOutcomeRoutes(ledger: OutcomeReads): Hono {
     const id = c.req.param('id')
     const rec = OUTCOME_RECORD_RE.test(id) ? ledger.outcomeById(id) : null
     if (!rec)
-      return respond(c, fail('failure', 'not_found', `没有这份成效：${id}`), outcomesShowData)
+      return respond(
+        c,
+        fail('failure', 'not_found', `没有这份成效：${id}。请用 raindown outcome list 核对编号。`),
+        outcomesShowData,
+      )
     return respond(c, ok(detailOf(rec, ledger.talliesOf(rec.record))), outcomesShowData)
   })
   return app

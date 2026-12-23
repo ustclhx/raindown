@@ -15,7 +15,7 @@ import {
  * 真实中枢上的逐格比对在 role-visibility-guard.test.ts，挂载的双向守卫在 route-registry.test.ts。
  */
 
-test('九列的顺序与 D17 一致；接入密钥一列：健康检查与写数据 200，其余 77 个已有接口一律 forbidden', () => {
+test('九列的顺序与 D17 一致；接入密钥一列：健康检查与写数据 200，其余接口一律 forbidden', () => {
   expect(CALLERS.map((c) => CALLER_LABELS[c])).toEqual([
     '本人',
     '降级',

@@ -164,16 +164,17 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
    * 只加在可信条目上：外部调研、技能文件、日志都没有 `type: decision`，原样返回。
    */
   const withOutcomes = (data: GetOutput): GetOutput => {
-    if (!deps.ledger || data.tier !== 'internal' || !('type' in data) || data.type !== 'decision') {
+    const ledger = deps.ledger
+    if (!ledger || data.tier !== 'internal' || !('type' in data) || data.type !== 'decision') {
       return data
     }
     const workspace = data.fields.workspace
     if (typeof workspace !== 'string') return data
-    const records = deps.ledger.outcomesOfDecision(workspace, data.id, KB_OUTCOMES_JUDGED_MAX)
+    const records = ledger.outcomesOfDecision(workspace, data.id, KB_OUTCOMES_JUDGED_MAX)
     if (records.length === 0) return data
     return {
       ...data,
-      outcomes: records.map((r) => kbOutcomeOf(r, deps.ledger!.talliesOf(r.record))),
+      outcomes: records.map((r) => kbOutcomeOf(r, ledger.talliesOf(r.record))),
     }
   }
 
