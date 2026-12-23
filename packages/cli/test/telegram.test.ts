@@ -43,6 +43,12 @@ beforeAll(async () => {
     }),
   )
   await writeFile(raindownPaths(home).hubConfig, `port: ${hub.port}\n`)
+  // 渠道在中枢启动后才连上：开始轮询时已经取到 bot 的用户名，深链接才有得写。
+  const deadline = Date.now() + 5000
+  while (fake.offsets.length === 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  if (fake.offsets.length === 0) throw new Error('等待超时：Telegram 渠道没有开始轮询')
 })
 
 afterAll(async () => {

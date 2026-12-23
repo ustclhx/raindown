@@ -218,11 +218,11 @@ export function blockedActions(reason: string, priorReason?: string): InboxItemA
   return acceptedReplyKinds(reason, priorReason).map((k) => (k === 'text' ? 'reply' : k))
 }
 
-/** 正文：卡住说明，加上从末尾往前、能放进上限的输出行。 */
+/** 正文：卡住说明，加上从末尾往前、能放进上限的输出行；输出就是说明里那几句时不再写一遍。 */
 function blockedBody(message: string, tail: readonly string[] | undefined): string {
   const head = clipText(message, INBOX_BODY_MAX)
   const lines = (tail ?? []).slice(-TAIL_LINES)
-  if (lines.length === 0) return head
+  if (lines.every((line) => head.includes(line.trim()))) return head
   let budget = INBOX_BODY_MAX - head.length - 2
   const kept: string[] = []
   for (let i = lines.length - 1; i >= 0 && budget > 0; i--) {

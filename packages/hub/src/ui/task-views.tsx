@@ -765,11 +765,11 @@ export interface TaskPageModel {
   automation: { role: string; rule: string } | null
   /** 由建议批出的任务（D13）：建议编号；其余为 null。 */
   from_suggestion: string | null
-  /** 监测记到这张任务上的越线与恢复（D14 的"观察"），新的在前；对象只写摘要。 */
   /** 参考资料：数据源、建议、任务的标识换成名称和链接，查不到的照旧显示标识。 */
   context: ContextRef[]
   /** 监测记录里的数据源标识 → 名称；查不到的没有这一项。 */
   source_names: ReadonlyMap<string, string>
+  /** 监测记到这张任务上的越线与恢复（D14 的"观察"），新的在前；对象只写摘要。 */
   observations: {
     seq: number
     at: string
