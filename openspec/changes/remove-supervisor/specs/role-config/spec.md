@@ -39,7 +39,7 @@
 
 #### Scenario: 旧目录里留着主管与合并的配置
 - **WHEN** `config/roles/` 里有旧模板生成的 `supervisor.yaml`、`merger.yaml` 与正常的 `dev.yaml`
-- **THEN** 前两个不加载，体检各给一条"可以删除"的提示；`dev` 照常可用，`creatable_by` 里留着的 `supervisor` 无害
+- **THEN** 前两个不加载，体检的"旧主管留下的配置"提示里列出它们并写明可以删除；`dev` 照常可用，`creatable_by` 里留着的 `supervisor` 无害
 
 #### Scenario: 占用保留名
 - **WHEN** 有人新写一个 `name: supervisor`、`kind: read` 的执行配置

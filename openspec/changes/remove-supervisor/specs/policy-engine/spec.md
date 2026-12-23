@@ -17,6 +17,33 @@
 - **WHEN** `policies.yaml` 有 `scope: dev action: tool:CodexCommand level: auto` 和更具体的 `scope: ws/demo action: tool:CodexCommand level: supervisor when: {command_prefix: pnpm test}`，`ws/demo` 的 dev 任务请求 `pnpm test`
 - **THEN** 判定为 `draft-approve`，交给使用者；`raindown hub status` 与 `raindown doctor` 提示这条规则该改成 `draft-approve` 或删除
 
+### Requirement: 动作识别
+执行器的审批请求 SHALL 被映射成一个或多个动作 id：
+- 工具调用映射为 `tool:<工具名>`；
+- Bash 或 Codex 的命令再按前缀映射为更具体的动作，例如 `git push` 映射为 `git.push`，`gh pr create` 映射为 `pr.create`，`gh pr merge` 映射为 `pr.merge`，`wrangler deploy` 映射为 `deploy`；raindown 自己的命令同样按前缀映射，例如 `raindown task create` 映射为 `task.create`、`raindown task new` 映射为 `delivery.create`、`raindown task claim` 映射为 `delivery.claim`、`raindown task accept` 与 `raindown task return` 映射为 `delivery.decide`、`raindown task handoff` 映射为 `delivery.handoff`、`raindown role add|edit|remove|credential|trial|wake` 映射为 `role.manage`。
+
+映射表 SHALL 可以扩展。`delivery.handoff` 与 `role.manage` MUST 按"不得自动放行的动作"处理：命中 `scope: *` 或通配 action 的 `auto` 规则时交给使用者，只有 scope 为具体项目或执行配置、action 不含通配符的显式规则才能自动放行。
+
+#### Scenario: 命令映射
+- **WHEN** Claude 请求执行 `git push origin feat-x`
+- **THEN** 该请求被识别为 `tool:Bash` 与 `git.push`
+
+#### Scenario: 交付任务的命令
+- **WHEN** Claude 分别请求执行 `raindown task new "整理周报" --workspace ws/global`、`raindown task claim t-1`、`raindown task accept t-1 --submission-id s-1`
+- **THEN** 依次被识别为 `tool:Bash` 加 `delivery.create`、`delivery.claim`、`delivery.decide`；`raindown task create --file c.json` 仍识别为 `task.create`
+
+#### Scenario: 角色管理与换手的命令
+- **WHEN** Claude 分别请求执行 `raindown role credential issue helper`、`raindown task handoff t-1 --mode takeover --seen-claim c-1 --confirm-stopped`
+- **THEN** 依次被识别为 `tool:Bash` 加 `role.manage`、`delivery.handoff`
+
+#### Scenario: 换手与角色管理的放行判定
+- **WHEN** 只有一条 `scope: * action: * level: auto` 规则时，dev 执行配置的 Claude 请求执行上面两条命令；之后在这条规则之外加显式规则 `scope: dev action: delivery.handoff level: auto`，再请求执行同样两条命令
+- **THEN** 前两次都交给使用者、收件箱各生成一条；加了显式规则后换手命令自动放行、没有新条目，`role.manage` 仍交给使用者、收件箱再多一条；其他规则不变时两次判定的结果只差这一处
+
+#### Scenario: 试一次叫醒的命令
+- **WHEN** 只有一条 `scope: * action: * level: auto` 规则时，Claude 请求执行 `raindown role wake aa`，另一次直接调用工具 `role_wake_test`
+- **THEN** 两次都被识别为 `role.manage`（前者另有 `tool:Bash`），都交给使用者、不自动放行
+
 ### Requirement: 推送目标条件
 规则 SHALL 支持条件 `when.push_to: task_branch`，只用于 `git.push`，由 core 纯函数解析命令，对照中枢投影中执行器上报的任务分支（`task.branch_reported`）与节点随请求上报的 `push_env_ok`。以下全部满足时才满足，任何不确定 MUST 视为不满足：整条命令只有一段且就是 `git push`；没有 git 全局选项；远端是登记仓库的 remote 名而不是 URL 或路径；恰好一个显式 refspec 且目标 ref（规范为 `refs/heads/<分支>` 或短名）等于任务分支、来源不是 `refs/tags/…`（目标写成短名时来源也必须是任务分支），任务分支不是仓库默认分支；没有 `--all`、`--mirror`、`--tags`、`--prune`、`--delete`、`--receive-pack`、`--exec`、`-o`、`--push-option`、`-f`、`--force*`；refspec 不以 `+` 或 `:` 开头、不是 `HEAD`；命令前没有环境变量赋值；`push_env_ok` 为真。命令在任务 worktree 中执行（见"命令执行目录"）。没有上报分支或缺少 `push_env_ok` 的请求 MUST 不满足。
 
