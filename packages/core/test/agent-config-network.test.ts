@@ -18,6 +18,10 @@ const TOKEN_REF = ['$', '{RAINDOWN_ROLE_TOKEN}'].join('')
 const URL_ = 'http://127.0.0.1:47100/v1/mcp'
 const CRED = '/tmp/rd demo/it\'s "q".token'
 const SIX = [...ROLE_SESSION_TOOLS]
+const TRY =
+  '用 task_list（mine=true）找到指给你的试单任务，用 task_claim 领取它，再用 task_show 查看它，然后照任务说明里的四步做完。没有试单任务就告诉我。只用 Raindown 的工具；看不到这些工具就停下来告诉我，不要改用终端命令。'
+const WORK =
+  '用 task_list（mine=true）看有没有你能领的任务。有就领一张，用 task_show 看完整的任务说明，在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
 
 const input = (over: Partial<NetworkAgentConfigInput> = {}): NetworkAgentConfigInput => ({
   connect: 'network',
@@ -49,14 +53,14 @@ const fixedHead = (quotedCred: string) => [
 const FIRST_400 =
   '有的工具第一次连接会先收到一条 400。如果它随后自己重新连上并列出了工具，这条 400 可以忽略。'
 const envNote = (where: string) =>
-  `凭据只在运行时从凭据文件读进环境变量 \`RAINDOWN_ROLE_TOKEN\`，不写进配置文件和命令参数。启动的工具和继承这个变量的子进程能读到它，同一个用户下的其他程序和诊断记录也可能看到。只在你信任的项目里使用，先确认${where}指向的是你自己的中枢。命令第一行的 \`set +x\` 关掉外壳的命令追踪，不要再打开它。`
+  `凭据只在运行时从凭据文件读进环境变量 \`RAINDOWN_ROLE_TOKEN\`，不写进配置文件和命令参数。启动的工具和继承这个变量的子进程能读到它，同一个用户下的其他程序和诊断记录也可能看到。只在你信任的项目里使用，先确认${where}指向的是你自己的中枢。命令开头的 \`set +x\` 关掉外壳的命令追踪，不要再打开它。`
 const QUOTED_CRED = `'/tmp/rd demo/it'\\''s "q".token'`
 
 describe('网络方式的配置生成', () => {
   test('Claude Code：.mcp.json 是 http、地址以 /v1/mcp 结尾、请求头引用凭据变量；试用命令以固定写法开头、带 --strict-mcp-config', () => {
     const c = ok(input())
-    expect(c.blocks).toHaveLength(3)
-    const [mcp, settings, run] = c.blocks
+    expect(c.blocks).toHaveLength(4)
+    const [mcp, settings, run, work] = c.blocks
     expect(JSON.parse(mcp?.text ?? '')).toEqual({
       mcpServers: {
         raindown: {
@@ -77,9 +81,14 @@ describe('网络方式的配置生成', () => {
         ...fixedHead(QUOTED_CRED),
         '  claude -p --mcp-config .mcp.json --strict-mcp-config \\',
         `    --allowedTools '${allowed}' \\`,
-        "    -- '用 task_list 列出你能看到的任务'",
+        `    -- '${TRY}'`,
         ')',
       ].join('\n'),
+    )
+    expect(work?.text).toBe(
+      run?.text
+        .replace(`'${allowed}'`, `'${allowed},Read(./**),Edit(./**)'`)
+        .replace(`-- '${TRY}'`, `-- '${WORK}'`),
     )
     // 本机方式的命令与环境变量都不出现：不起子进程、不带数据目录。
     const text = agentConfigText(c)
@@ -100,9 +109,14 @@ describe('网络方式的配置生成', () => {
         `    -c 'mcp_servers.raindown.url="${URL_}"' \\`,
         `    -c 'mcp_servers.raindown.bearer_token_env_var="RAINDOWN_ROLE_TOKEN"' \\`,
         ...SIX.map((t) => `    -c 'mcp_servers.raindown.tools.${t}.approval_mode="approve"' \\`),
-        "    -- '用 task_list 列出你能看到的任务'",
+        `    -- '${TRY}'`,
         ')',
       ].join('\n'),
+    )
+    expect(c.blocks.filter((b) => b.language === 'sh')[1]?.text).toBe(
+      run
+        .replace('codex exec ', 'codex exec --sandbox workspace-write ')
+        .replace(`-- '${TRY}'`, `-- '${WORK}'`),
     )
     const toml = c.blocks.find((b) => b.language === 'toml')?.text ?? ''
     expect(toml.split('\n')).toEqual([
@@ -115,7 +129,7 @@ describe('网络方式的配置生成', () => {
     expect(text.includes('default_tools_approval_mode = ')).toBe(false)
     expect(text.includes('command = ')).toBe(false)
     expect(c.notes.join('\n')).toContain('不要写进 `~/.codex/config.toml`')
-    expect(c.notes.includes('请在已经是 Git 仓库的项目目录里试用。')).toBe(true)
+    expect(c.notes.includes('请在已经是 Git 仓库的项目目录里运行。')).toBe(true)
     expect(c.notes.includes(FIRST_400)).toBe(true)
     expect(c.notes.includes(envNote('配置里的地址'))).toBe(true)
   })
@@ -134,7 +148,7 @@ describe('网络方式的配置生成', () => {
     expect(acp?.title).toContain('session/new')
     // ACP 写法已用真实工具跑通试单，不再标未实测。
     expect(acp?.title).not.toContain('未实测')
-    expect(c.notes.some((n) => n.includes('实测'))).toBe(false)
+    expect(c.notes.some((n) => n.includes('先登录 Antigravity'))).toBe(true)
     expect(JSON.parse(acp?.text ?? '')).toEqual({
       type: 'http',
       name: 'raindown',
@@ -248,7 +262,7 @@ describe('网络方式的配置生成', () => {
       error: { kind: 'usage', code: 'invalid_arguments' },
     })
     const c = ok(input({ tool: 'codex', service: 'rd_aa' }))
-    expect(c.blocks[1]?.text.startsWith('[mcp_servers.rd_aa]\n')).toBe(true)
+    expect(c.blocks[2]?.text.startsWith('[mcp_servers.rd_aa]\n')).toBe(true)
     const seven = ok(input({ tools: roleSessionToolNames(['task_create']) }))
     expect(JSON.parse(seven.blocks[1]?.text ?? '').permissions.allow).toHaveLength(7)
   })

@@ -1,5 +1,9 @@
 import { HubClient } from '../daemon/client.ts'
-import { type RaindownReportInput, raindownReportInput } from '../ledger/worker-report.ts'
+import {
+  type RaindownReportInput,
+  raindownReportInput,
+  roleReportInput,
+} from '../ledger/worker-report.ts'
 import { fail } from '../result.ts'
 import { defineOperation } from './operation.ts'
 
@@ -14,6 +18,7 @@ export const raindownReportOp = defineOperation({
   cli: 'report',
   summary: '向中枢上报托管任务的进展，或交付任务的结果单、提问、卡住与失败',
   input: raindownReportInput,
+  roleInput: roleReportInput,
   positional: ['status', 'summary'],
   fileInput: true,
   run: async (input: RaindownReportInput, ctx) => {

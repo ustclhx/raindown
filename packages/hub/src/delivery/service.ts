@@ -41,6 +41,7 @@ import {
   invalidArgumentsFailure,
   isRoleCredential,
   isTerminalStatus,
+  isUnsupportedDeliveryStatus,
   type KnowledgeSnapshots,
   knowledgeSnapshots,
   type LedgerEvent,
@@ -1308,7 +1309,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       }
       const report = parsed.data
 
-      if (report.status === 'progress' || report.status === 'dropped') {
+      if (isUnsupportedDeliveryStatus(report.status)) {
         return fail(
           'failure',
           'report_status_unsupported',

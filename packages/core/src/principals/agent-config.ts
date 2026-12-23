@@ -1,4 +1,5 @@
 import { fail, ok, type Result } from '../result.ts'
+import { ONLY_RAINDOWN_TOOLS } from './trial.ts'
 
 /**
  * 给本机 agent 工具生成接入某个角色的配置（add-role-claims D14）。纯函数：不读文件、不写文件，只输出文字。
@@ -30,8 +31,36 @@ export const DEFAULT_AGENT_SERVICE = 'raindown'
 
 const TOOL_NAME_RE = /^[a-z][a-z0-9_]{0,31}$/
 
-/** 试用命令里给工具的提示词。 */
-const TRY_PROMPT = '用 task_list 列出你能看到的任务'
+/** "先试一单"命令的提示词：试单主任务会出现在角色自己的 `task_list` 里，不用再填任务编号。 */
+const TRY_PROMPT = `用 task_list（mine=true）找到指给你的试单任务，用 task_claim 领取它，再用 task_show 查看它，然后照任务说明里的四步做完。没有试单任务就告诉我。${ONLY_RAINDOWN_TOOLS}`
+/** "平时干活"命令的提示词：一次领一张，做完交结果单。 */
+const WORK_PROMPT =
+  '用 task_list（mine=true）看有没有你能领的任务。有就领一张，用 task_show 看完整的任务说明，在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
+
+/** Claude Code 干活时另外放行的：读、改当前文件夹里的文件（`Edit` 规则同时管新建文件）。 */
+const CLAUDE_FILE_RULES = ['Read(./**)', 'Edit(./**)'] as const
+
+const tryNote = (role: string) =>
+  `先在网页的角色页点“跑试单”，或运行 \`raindown role trial start ${role}\`，再用“先试一单”那条命令。试单通过后，平时让它领任务就用“平时干活”那条。`
+
+/** 配置文件里有本机路径时的提醒；`file` 是相对项目根目录的路径。 */
+const ignoreNote = (file: string) =>
+  `\`${file}\` 里写着这台电脑上的路径和凭据文件的位置，不要提交到 Git。在项目的 \`.gitignore\` 里加这一行：\`/${file}\`。这个文件以前提交过的话，加了这一行也不起作用，提交时请自己留意。`
+
+/** 网络方式的配置文件里没有凭据和本机路径，只有本机地址。 */
+const networkIgnoreNote = (file: string) =>
+  `\`${file}\` 里写的是这台电脑上的入口地址，别人拿去用不了，建议不要提交到 Git。在项目的 \`.gitignore\` 里加这一行：\`/${file}\`。`
+
+const CLAUDE_WORK_NOTE =
+  '“平时干活”比试单多放行两项：`Read(./**)` 读、`Edit(./**)` 改和新建，都只限运行命令时所在的文件夹。运行命令没有放行：除了查看类的命令，跑测试、装依赖、提交代码都会被拒绝。请按项目自己加：在 `--allowedTools` 的引号里接着写，用逗号隔开，例如 `,Bash(npm test),Bash(git commit *)`。只加你清楚会做什么的命令，不要只写 `Bash`，那等于放行全部命令。'
+const CODEX_WORK_NOTE =
+  '试单那条命令只能看文件。“平时干活”多了 `--sandbox workspace-write`：能改运行命令时所在文件夹和系统临时文件夹里的文件，也能运行命令；默认不能联网。它能在本地用 git 提交代码，不想让它提交，就在任务里写明。'
+
+/** Antigravity 目前接起来的情况：只写实测到的。 */
+const AGY_STATUS_NOTES = [
+  '建议先接 Claude Code 或 Codex：Antigravity 的命令行接法目前不稳定。要接的话，先登录 Antigravity。',
+  '实测时 `agy -p` 报当前账号在所在地区不可用。改用 `agy acp` 时，它没有读项目里的 `.agents/mcp_config.json`，要由连接它的程序在建会话时把配置传进去；这样做第一次仍没看到工具，在提示词里写明只用 Raindown 的工具后才通过。',
+]
 
 /** 本机方式的输入（`connect` 缺省就是本机）。 */
 export interface AgentConfigInput {
@@ -142,6 +171,13 @@ function renderLocal(
   switch (input.tool) {
     case 'claude': {
       const allowed = tools.map((t) => `mcp__${service}__${t}`)
+      const run = (rules: readonly string[], prompt: string) => [
+        'claude -p --mcp-config .mcp.json --strict-mcp-config \\',
+        `  --allowedTools ${shellQuote(rules.join(','))} \\`,
+        `  -- ${shellQuote(prompt)}`,
+      ]
+      const tryLines = run(allowed, TRY_PROMPT)
+      const workLines = run([...allowed, ...CLAUDE_FILE_RULES], WORK_PROMPT)
       return ok({
         ...base,
         blocks: [
@@ -165,42 +201,57 @@ function renderLocal(
             text: json({ permissions: { allow: allowed } }),
           },
           {
-            title: '在放有 `.mcp.json` 的项目里试用，无需改全局配置',
+            title: '先试一单：在放有 `.mcp.json` 的项目里运行，只放行 Raindown 的工具',
             language: 'sh',
-            text: [
-              'claude -p --mcp-config .mcp.json --strict-mcp-config \\',
-              `  --allowedTools ${shellQuote(allowed.join(','))} \\`,
-              `  -- ${shellQuote(TRY_PROMPT)}`,
-            ].join('\n'),
+            text: tryLines.join('\n'),
+          },
+          {
+            title: '平时干活：在同一个项目里运行，另外放行读、改这个项目里的文件',
+            language: 'sh',
+            text: workLines.join('\n'),
           },
         ],
         notes: [
-          '试用命令带 `-p`，只跑这一次提示词。项目还没被信任时，这条命令不会弹出信任提示，也不会把项目记成已信任。此时 Claude Code 会忽略 `.claude/settings.json` 里的放行，请保留命令里的 `--allowedTools`。',
+          tryNote(input.role),
+          CLAUDE_WORK_NOTE,
+          ignoreNote('.mcp.json'),
+          '两条命令都带 `-p`，只跑这一次提示词。项目还没被信任时，它们不会弹出信任提示，也不会把项目记成已信任。此时 Claude Code 会忽略 `.claude/settings.json` 里的放行，请保留命令里的 `--allowedTools`。',
           '不带 `-p` 第一次在未信任的文件夹里打开交互模式时，Claude Code 会先问是否信任这个文件夹。选择信任会记进 Claude Code 的配置，并加载项目里的 `.mcp.json` 和 `.claude/settings.json`。',
-          `只放行上面列出的 ${allowed.length} 个工具，不要只写 \`mcp__${service}\`（那等于放行整个服务）。`,
+          `Raindown 的工具只放行上面列出的 ${allowed.length} 个，不要只写 \`mcp__${service}\`（那等于放行整个服务）。`,
           '`--allowedTools` 后面可以跟多个值，所以提示词前面的 `--` 不能省。',
           '`env` 里两个写成空串的变量用来挡住从外层继承来的派工凭据，请保留。',
         ],
       })
     }
     case 'codex': {
+      const connection = [
+        `command=${tomlString(input.launch.command)}`,
+        `args=${tomlArray(args)}`,
+        `env={${baseEnv.map(([k, v]) => `${k}=${tomlString(v)}`).join(',')}}`,
+      ]
       const prefix = `mcp_servers.${service}`
+      const run = (flags: string, prompt: string) => [
+        `codex exec ${flags}--ephemeral --ignore-user-config \\`,
+        ...connection.map((c) => `  -c ${shellQuote(`${prefix}.${c}`)} \\`),
+        ...tools.map(
+          (t) => `  -c ${shellQuote(`${prefix}.tools.${t}.approval_mode="approve"`)} \\`,
+        ),
+        `  -- ${shellQuote(prompt)}`,
+      ]
+      const tryLines = run('', TRY_PROMPT)
+      const workLines = run('--sandbox workspace-write ', WORK_PROMPT)
       return ok({
         ...base,
         blocks: [
           {
-            title: '用临时参数试用，忽略使用者配置',
+            title: '先试一单：配置全写在命令里，不读你的 Codex 设置',
             language: 'sh',
-            text: [
-              'codex exec --ephemeral --ignore-user-config \\',
-              `  -c ${shellQuote(`${prefix}.command=${tomlString(input.launch.command)}`)} \\`,
-              `  -c ${shellQuote(`${prefix}.args=${tomlArray(args)}`)} \\`,
-              `  -c ${shellQuote(`${prefix}.env={${baseEnv.map(([k, v]) => `${k}=${tomlString(v)}`).join(',')}}`)} \\`,
-              ...tools.map(
-                (t) => `  -c ${shellQuote(`${prefix}.tools.${t}.approval_mode="approve"`)} \\`,
-              ),
-              `  -- ${shellQuote(TRY_PROMPT)}`,
-            ].join('\n'),
+            text: tryLines.join('\n'),
+          },
+          {
+            title: '平时干活：在你的项目里运行，能改这个项目里的文件',
+            language: 'sh',
+            text: workLines.join('\n'),
           },
           {
             title: `项目的 \`.codex/config.toml\` 片段（\`[mcp_servers.${service}]\`）`,
@@ -215,7 +266,10 @@ function renderLocal(
           },
         ],
         notes: [
-          '先用试用命令确认能用。要长期用，把片段写进项目的 `.codex/config.toml`：Codex 只在这个项目被信任之后才读它。不要写进 `~/.codex/config.toml`。',
+          tryNote(input.role),
+          CODEX_WORK_NOTE,
+          ignoreNote('.codex/config.toml'),
+          '两条命令都不需要配置文件。平时直接打开 Codex 用，才把片段写进项目的 `.codex/config.toml`：Codex 只在这个项目被信任之后才读它。不要写进 `~/.codex/config.toml`。',
           '每个工具单独一行 `approval_mode`；不要用 `default_tools_approval_mode`，它会放行这个服务下的全部工具，包括以后新增的。',
           'Codex 不继承外层环境，不需要写空串的派工变量。',
         ],
@@ -241,8 +295,10 @@ function renderLocal(
           },
         ],
         notes: [
+          ...AGY_STATUS_NOTES,
+          ignoreNote('.agents/mcp_config.json'),
           `第一次调用时 Antigravity 会逐个问是否允许，只允许这 ${tools.length} 个工具：${tools.join('、')}。`,
-          '`agy -p` 受账号资格限制用不了时，可以改用 ACP（`agy acp`），做法见 `docs/agent-access.md` 的 Antigravity 一节。',
+          'ACP（`agy acp`）的做法见 `docs/agent-access.md` 的 Antigravity 一节。',
           '只写工作区的文件，不要写进 `~/.gemini` 下的全局配置。`env` 里两个写成空串的变量用来挡住继承来的派工凭据，请保留。',
         ],
       })
@@ -289,8 +345,8 @@ const ENV_VISIBILITY =
 
 /** 网络方式下 Claude Code 与 Codex 共有的说明；`where` 是该工具里写着入口地址的地方。 */
 const networkSharedNotes = (where: string) => [
-  '试用命令整段放在一对括号里：凭据文件不可读或为空时，它打印一句说明后停下，不会启动工具，也不会关掉你的终端。',
-  `凭据只在运行时从凭据文件读进环境变量 \`${ROLE_TOKEN_ENV}\`，不写进配置文件和命令参数。${ENV_VISIBILITY}只在你信任的项目里使用，先确认${where}指向的是你自己的中枢。命令第一行的 \`set +x\` 关掉外壳的命令追踪，不要再打开它。`,
+  '两条命令都整段放在一对括号里：凭据文件不可读或为空时，它打印一句说明后停下，不会启动工具，也不会关掉你的终端。',
+  `凭据只在运行时从凭据文件读进环境变量 \`${ROLE_TOKEN_ENV}\`，不写进配置文件和命令参数。${ENV_VISIBILITY}只在你信任的项目里使用，先确认${where}指向的是你自己的中枢。命令开头的 \`set +x\` 关掉外壳的命令追踪，不要再打开它。`,
   '网络入口只监听本机。用之前先确认中枢在运行；bot 在别的电脑上时，看 `--tool generic` 的通用说明。',
 ]
 
@@ -318,6 +374,13 @@ function renderNetwork(
   switch (input.tool) {
     case 'claude': {
       const allowed = tools.map((t) => `mcp__${service}__${t}`)
+      const run = (rules: readonly string[], prompt: string) => [
+        'claude -p --mcp-config .mcp.json --strict-mcp-config \\',
+        `  --allowedTools ${shellQuote(rules.join(','))} \\`,
+        `  -- ${shellQuote(prompt)}`,
+      ]
+      const tryLines = run(allowed, TRY_PROMPT)
+      const workLines = run([...allowed, ...CLAUDE_FILE_RULES], WORK_PROMPT)
       return ok({
         ...base,
         blocks: [
@@ -340,19 +403,24 @@ function renderNetwork(
             text: json({ permissions: { allow: allowed } }),
           },
           {
-            title: '在放有 `.mcp.json` 的项目里试用：先从凭据文件读出凭据，再启动 Claude Code',
+            title:
+              '先试一单：在放有 `.mcp.json` 的项目里运行，先从凭据文件读出凭据，只放行 Raindown 的工具',
             language: 'sh',
-            text: withRoleToken(input.credentialFile, [
-              'claude -p --mcp-config .mcp.json --strict-mcp-config \\',
-              `  --allowedTools ${shellQuote(allowed.join(','))} \\`,
-              `  -- ${shellQuote(TRY_PROMPT)}`,
-            ]),
+            text: withRoleToken(input.credentialFile, tryLines),
+          },
+          {
+            title: '平时干活：在同一个项目里运行，另外放行读、改这个项目里的文件',
+            language: 'sh',
+            text: withRoleToken(input.credentialFile, workLines),
           },
         ],
         notes: [
-          `\`.mcp.json\` 里的 \`\${${ROLE_TOKEN_ENV}}\` 由 Claude Code 在启动时换成环境变量的值，文件里没有凭据，可以放心留在项目里。`,
-          '试用命令带 `-p`，只跑这一次提示词，不会弹出信任提示。项目还没被信任时 Claude Code 会忽略 `.claude/settings.json` 里的放行，请保留命令里的 `--allowedTools`。',
-          `只放行上面列出的 ${allowed.length} 个工具，不要只写 \`mcp__${service}\`（那等于放行整个服务）。`,
+          tryNote(input.role),
+          CLAUDE_WORK_NOTE,
+          networkIgnoreNote('.mcp.json'),
+          `\`.mcp.json\` 里的 \`\${${ROLE_TOKEN_ENV}}\` 由 Claude Code 在启动时换成环境变量的值，文件里没有凭据。`,
+          '两条命令都带 `-p`，只跑这一次提示词，不会弹出信任提示。项目还没被信任时 Claude Code 会忽略 `.claude/settings.json` 里的放行，请保留命令里的 `--allowedTools`。',
+          `Raindown 的工具只放行上面列出的 ${allowed.length} 个，不要只写 \`mcp__${service}\`（那等于放行整个服务）。`,
           '`--allowedTools` 后面可以跟多个值，所以提示词前面的 `--` 不能省。',
           ...networkSharedNotes(' `.mcp.json` '),
           FIRST_400_NOTE,
@@ -360,22 +428,33 @@ function renderNetwork(
       })
     }
     case 'codex': {
+      const connection = [
+        `url=${tomlString(input.url)}`,
+        `bearer_token_env_var=${tomlString(ROLE_TOKEN_ENV)}`,
+      ]
       const prefix = `mcp_servers.${service}`
+      const run = (flags: string, prompt: string) => [
+        `codex exec ${flags}--ephemeral --ignore-user-config \\`,
+        ...connection.map((c) => `  -c ${shellQuote(`${prefix}.${c}`)} \\`),
+        ...tools.map(
+          (t) => `  -c ${shellQuote(`${prefix}.tools.${t}.approval_mode="approve"`)} \\`,
+        ),
+        `  -- ${shellQuote(prompt)}`,
+      ]
+      const tryLines = run('', TRY_PROMPT)
+      const workLines = run('--sandbox workspace-write ', WORK_PROMPT)
       return ok({
         ...base,
         blocks: [
           {
-            title: '用临时参数试用，忽略使用者配置：先从凭据文件读出凭据，再启动 Codex',
+            title: '先试一单：先从凭据文件读出凭据，配置全写在命令里，不读你的 Codex 设置',
             language: 'sh',
-            text: withRoleToken(input.credentialFile, [
-              'codex exec --ephemeral --ignore-user-config \\',
-              `  -c ${shellQuote(`${prefix}.url=${tomlString(input.url)}`)} \\`,
-              `  -c ${shellQuote(`${prefix}.bearer_token_env_var=${tomlString(ROLE_TOKEN_ENV)}`)} \\`,
-              ...tools.map(
-                (t) => `  -c ${shellQuote(`${prefix}.tools.${t}.approval_mode="approve"`)} \\`,
-              ),
-              `  -- ${shellQuote(TRY_PROMPT)}`,
-            ]),
+            text: withRoleToken(input.credentialFile, tryLines),
+          },
+          {
+            title: '平时干活：在你的项目里运行，能改这个项目里的文件',
+            language: 'sh',
+            text: withRoleToken(input.credentialFile, workLines),
           },
           {
             title: `项目的 \`.codex/config.toml\` 片段（\`[mcp_servers.${service}]\`）`,
@@ -389,10 +468,13 @@ function renderNetwork(
           },
         ],
         notes: [
-          `Codex 连接时从环境变量 \`${ROLE_TOKEN_ENV}\` 取凭据。长期用片段时，也要像试用命令开头那样先从凭据文件读出凭据，再在同一个窗口里启动 Codex。`,
-          '要长期用，把片段写进项目的 `.codex/config.toml`：Codex 只在这个项目被信任之后才读它。不要写进 `~/.codex/config.toml`。',
+          tryNote(input.role),
+          CODEX_WORK_NOTE,
+          networkIgnoreNote('.codex/config.toml'),
+          `Codex 连接时从环境变量 \`${ROLE_TOKEN_ENV}\` 取凭据。用片段时，也要像上面两条命令开头那样先从凭据文件读出凭据，再在同一个窗口里启动 Codex。`,
+          '两条命令都不需要配置文件。平时直接打开 Codex 用，才把片段写进项目的 `.codex/config.toml`：Codex 只在这个项目被信任之后才读它。不要写进 `~/.codex/config.toml`。',
           '每个工具单独一行 `approval_mode`；不要用 `default_tools_approval_mode`，它会放行这个服务下的全部工具，包括以后新增的。',
-          '请在已经是 Git 仓库的项目目录里试用。',
+          '请在已经是 Git 仓库的项目目录里运行。',
           ...networkSharedNotes('配置里的地址'),
           FIRST_400_NOTE,
         ],
@@ -425,7 +507,8 @@ function renderNetwork(
           },
         ],
         notes: [
-          `Antigravity 官方只给了在文件里直接写请求头的办法。\`<在这里填凭据>\` 换成真值后，这个文件就含有凭据：不推荐这样做；真要填，绝不要把这个文件提交或发给别人。凭据文件是 ${cred}。`,
+          ...AGY_STATUS_NOTES,
+          `Antigravity 官方只给了在文件里直接写请求头的办法。\`<在这里填凭据>\` 换成真值后，这个文件就含有凭据：不推荐这样做；真要填，绝不要把这个文件提交或发给别人，先在项目的 \`.gitignore\` 里加这一行：\`/.agents/mcp_config.json\`。凭据文件是 ${cred}。`,
           '经 ACP 连接时，由你的程序在运行时从凭据文件读出凭据填进 `headers`，不要写进任何文件。',
           `默认情况下，还没配置过的工具在运行前会请求批准。请逐个确认，只允许下面这 ${tools.length} 个工具：${tools.join('、')}。`,
           '只写工作区的文件，不要写进 `~/.gemini` 下的全局配置。',

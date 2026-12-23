@@ -112,10 +112,11 @@ export interface Operation<I = Record<string, unknown>, O = unknown> {
    */
   roleOnly?: true
   /**
-   * 只有使用者本人能填的输入字段（add-observations-and-triage D11，例如 `task_create` 的 `readonly`）：
-   * 角色会话的工具输入模式由操作模式去掉这些字段生成（`roleToolInput`）；直接调接口带它们由中枢拒绝。
+   * 角色会话工具清单里的输入模式：只列中枢对角色接受的参数和取值，省略时与 `input` 相同。
+   * 一律从 `input` 或中枢用的请求模式派生，不另写一份；直接带清单外的参数仍由中枢拒绝并说明。
+   * `hub/test/role-tool-params.test.ts` 用真实中枢核对清单里的每个参数都被接受。
    */
-  userOnlyFields?: readonly string[]
+  roleInput?: z.ZodObject
   /**
    * 会话绑定 workspace 时对输入的本地检查与改写（输入已通过 schema 校验）：
    * 例如写别的 workspace 返回 `workspace_mismatch`、`task_create_managed` 自动填 parent。
@@ -129,14 +130,10 @@ export interface Operation<I = Record<string, unknown>, O = unknown> {
 
 export const defineOperation = <I, O>(op: Operation<I, O>): Operation<I, O> => op
 
-/** 角色会话里这个工具的输入模式：操作模式去掉只有本人能填的字段（D11）。没有这类字段时就是操作模式本身。 */
-export function roleToolInput(
-  op: Pick<Operation<never, unknown>, 'input' | 'userOnlyFields'>,
-): z.ZodObject {
-  const omit = op.userOnlyFields ?? []
-  if (omit.length === 0) return op.input
-  return op.input.omit(Object.fromEntries(omit.map((k) => [k, true])) as Record<string, true>)
-}
+/** 角色会话里这个工具的输入模式。 */
+export const roleToolInput = (
+  op: Pick<Operation<never, unknown>, 'input' | 'roleInput'>,
+): z.ZodObject => op.roleInput ?? op.input
 
 /**
  * 只给使用者本人的操作在 `run` 开头调用：只有本人经命令行（`via === 'cli'` 且 `actor === 'user'`）

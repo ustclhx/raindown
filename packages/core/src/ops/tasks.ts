@@ -10,8 +10,9 @@ import {
   type ListTasksData,
   listTasksQuery,
   type ReplyTaskRequest,
+  ROLE_TASK_SECTIONS,
   retryTaskRequest,
-  type roleListTasksQuery,
+  roleListTasksQuery,
   type ShowTaskData,
   showTaskQuery,
   type TaskShowResponse,
@@ -75,22 +76,35 @@ const stageNoteSuffix = (task: {
   return note === null ? '' : `（${note}）`
 }
 
+const taskListInput = listTasksQuery.extend({
+  // 开关只写 --trial、--mine（工具传布尔值）；没传的分页参数不补默认值，缺省由中枢按身份定。
+  limit: listTasksQuery.shape.limit.unwrap().optional(),
+  trial: z.boolean().optional().meta({
+    description: '只列试单：只有使用者本人能用；你本人不加它时不列试单',
+  }),
+  mine: z.boolean().optional().meta({
+    description: '只列我能领的和我持有的（角色用；使用者本人带它会被拒绝）',
+  }),
+})
+
+/** 角色能带的筛选：键与每页上限都取自中枢解析角色请求用的 `roleListTasksQuery`。 */
+const roleTaskListInput = taskListInput
+  .pick(
+    Object.fromEntries(Object.keys(roleListTasksQuery.shape).map((k) => [k, true])) as Record<
+      keyof typeof roleListTasksQuery.shape,
+      true
+    >,
+  )
+  .extend({ limit: roleListTasksQuery.shape.limit.unwrap().optional() })
+
 export const taskListOp = defineOperation({
   name: 'task_list',
   access: 'read',
   cli: 'task list',
   summary:
     '按 workspace、种类、状态和阶段列出任务（--kind delivery 只看交付任务，--kind managed 只看托管任务）；只有你本人能用 --trial 单列试单，你本人不加它时不列试单；角色能在普通列表中看到指给自己、仍在进行且项目仍获授权的试单主任务；--mine 只列我能领的和我持有的（角色用）。开关只写 --trial、--mine，不加值；不用就不写',
-  input: listTasksQuery.extend({
-    // 开关只写 --trial、--mine（工具传布尔值）；没传的分页参数不补默认值，缺省由中枢按身份定。
-    limit: listTasksQuery.shape.limit.unwrap().optional(),
-    trial: z.boolean().optional().meta({
-      description: '只列试单：只有使用者本人能用；你本人不加它时不列试单',
-    }),
-    mine: z.boolean().optional().meta({
-      description: '只列我能领的和我持有的（角色用；使用者本人带它会被拒绝）',
-    }),
-  }),
+  input: taskListInput,
+  roleInput: roleTaskListInput,
   // 角色会话按角色的响应模式解码（精简列表项与分页，add-role-claims D8）；中枢不收的参数由中枢报错。
   run: (
     input: z.input<typeof listTasksQuery>,
@@ -115,18 +129,23 @@ export const taskListOp = defineOperation({
         ]),
 })
 
+// 没传的分页参数不补默认值：角色读详情时中枢不收 offset、limit。
+const taskShowInput = showTaskQuery.extend({
+  id: taskId,
+  offset: showTaskQuery.shape.offset.unwrap().optional(),
+  limit: showTaskQuery.shape.limit.unwrap().optional(),
+})
+
 export const taskShowOp = defineOperation({
   name: 'task_show',
   access: 'read',
   cli: 'task show',
   summary:
     '查看任务合同、结果、派工与事件。角色不加 section 时读任务说明；用 section=contract 读目标与约定，用 section=history 读历史。首次不带游标，续页把上页的 until_seq、next.seq、next.part 分别填到 until_seq、seq、part',
-  // 没传的分页参数不补默认值：角色读详情时中枢不收 offset、limit。
-  input: showTaskQuery.extend({
-    id: taskId,
-    offset: showTaskQuery.shape.offset.unwrap().optional(),
-    limit: showTaskQuery.shape.limit.unwrap().optional(),
-  }),
+  input: taskShowInput,
+  roleInput: taskShowInput
+    .omit({ offset: true, limit: true })
+    .extend({ section: z.enum(ROLE_TASK_SECTIONS).optional() }),
   positional: ['id'],
   run: (
     input: z.input<typeof showTaskQuery> & { id: string },

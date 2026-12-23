@@ -67,22 +67,24 @@ const missing = (raw: unknown, key: string): boolean => {
 /** 托管合同才有的字段：旧的托管载荷发给 `task_create` 时据此提示改用新名字。 */
 const MANAGED_ONLY_KEYS = ['role', 'executor'] as const
 
+const taskCreateInput = createDeliveryTaskRequest.extend({
+  assignee: principalId.optional().meta({
+    description: '指给的角色标识：指给它后其他角色不能领，你本人仍能领；要能进这个项目',
+  }),
+})
+
 export const taskCreateDeliveryOp = defineOperation({
   name: 'task_create',
   opaqueInput: true,
   cli: 'task new',
   summary:
     '建一张交付任务：写清要做成什么，由人或角色领取、交结果单、再由你签收；用 assignee 指给某个角色后，其他角色不能领，你本人仍能领。交给执行配置自动执行的任务另用 task_create_managed（命令行 task create）',
-  input: createDeliveryTaskRequest.extend({
-    assignee: principalId.optional().meta({
-      description: '指给的角色标识：指给它后其他角色不能领，你本人仍能领；要能进这个项目',
-    }),
-  }),
+  input: taskCreateInput,
   positional: ['goal'],
   // 指定技能：`--skill <名>`，可写多次（最多 3 个）。
   cliFlags: { skills: 'skill' },
   // 只读只有本人能选（D11）：角色会话的工具里没有这个字段。
-  userOnlyFields: ['readonly'],
+  roleInput: taskCreateInput.omit({ readonly: true }),
   inputHint: (raw) =>
     raw !== null &&
     typeof raw === 'object' &&

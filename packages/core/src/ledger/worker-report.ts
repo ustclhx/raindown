@@ -108,8 +108,13 @@ export const pendingWorkerReport = z.object({
 // 交付任务的上报（add-delivery-tasks D5、D6）
 // ---------------------------------------------------------------------------
 
-/** 交付任务上报的状态；`progress`、`dropped` 能解析，但中枢返回 `report_status_unsupported`。 */
+/** 交付任务上报的状态；`DELIVERY_UNSUPPORTED_STATUSES` 能解析，但中枢返回 `report_status_unsupported`。 */
 export const DELIVERY_REPORT_STATUSES = reportShape.status.options
+export const DELIVERY_UNSUPPORTED_STATUSES = ['progress', 'dropped'] as const
+export const isUnsupportedDeliveryStatus = (
+  status: string,
+): status is (typeof DELIVERY_UNSUPPORTED_STATUSES)[number] =>
+  (DELIVERY_UNSUPPORTED_STATUSES as readonly string[]).includes(status)
 
 const deliverySummary = z.string().trim().min(1).max(SUBMISSION_SUMMARY_MAX)
 /** 结果单字段的原始值：文本、选项为字符串，数值为数字，证据为字符串数组；按固定副本规范化。 */
@@ -312,6 +317,12 @@ export const raindownReportInput = z.strictObject({
   idempotency_key: deliveryReportShape.idempotency_key,
 })
 export type RaindownReportInput = z.infer<typeof raindownReportInput>
+
+/** 角色会话里 `raindown_report` 列出的参数：交付上报的请求格式加任务编号，去掉一律拒收的键与状态。 */
+export const roleReportInput = z
+  .strictObject({ id: taskId, ...deliveryReportShape })
+  .omit({ deliverables: true, handback: true })
+  .extend({ status: reportShape.status.exclude(DELIVERY_UNSUPPORTED_STATUSES) })
 
 /**
  * 交付上报的成功响应（D6）：新提交带正整数序号与 `duplicate: false` 的回执；重复提交序号为空、
