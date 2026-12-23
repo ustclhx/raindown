@@ -19,6 +19,7 @@ import {
   measureOf,
   type OutcomeRecord,
   outcomeItems,
+  outcomes,
   outcomesOf,
   outcomeWorld,
   probeSource,
@@ -70,7 +71,21 @@ describe('9.3 三组数据三种结论', () => {
     for (const w of worlds) await w.close()
   }, 60_000)
 
-  test('A 库同一观察日：探测 288 次坏 2 次 → 达标；推送 100 条坏 3 条 → 未达标；推送只到 20 条（间隔 60 分钟、全天均匀）→ 证据不足（只有 20 次）且不是未达标；收件箱只为后两份各开一条', async () => {
+  // A 库分两个用例跑同一个世界：前一个从定下跑到观察日中午，后一个跑完观察日并到判定，单个用例不贴着时限。
+  let A:
+    | {
+        F: string
+        O: string
+        J: string
+        w: World
+        keys: { orders: string; feed: string }
+        mark: string
+        decisions: { met: string; missed: string; short: string }
+        tick: () => Promise<void>
+      }
+    | undefined
+
+  test('A 库准备：三份度量在观察日前一天那一批定下，跑到观察日中午时三份都在观察中、观察日零点到中午前探测 144 次', async () => {
     const F = daysAgo(26)
     const O = addDays(F, 1)
     const J = addDays(F, 2)
@@ -148,6 +163,28 @@ describe('9.3 三组数据三种结论', () => {
         if (minutes % 60 === 0) await sendFeed()
       }
     }
+    A = { F, O, J, w, keys, mark, decisions, tick }
+    while (w.now < at(O, 12, 0)) await tick()
+    const pending = await outcomes(w)
+    expect(pending.map((o) => [o.decision, o.fixed.fixed_on, o.judged]).sort()).toEqual(
+      [
+        [decisions.met, F, null],
+        [decisions.missed, F, null],
+        [decisions.short, F, null],
+      ].sort(),
+    )
+    const half = await w.sampleRows(
+      'SELECT count(*) AS n FROM samples WHERE source = ? AND received_at >= ? AND received_at < ?',
+      'site',
+      at(O),
+      at(O, 12, 0),
+    )
+    expect(Number(half[0]?.n)).toBe(144)
+  }, 300_000)
+
+  test('A 库同一观察日：探测 288 次坏 2 次 → 达标；推送 100 条坏 3 条 → 未达标；推送只到 20 条（间隔 60 分钟、全天均匀）→ 证据不足（只有 20 次）且不是未达标；收件箱只为后两份各开一条', async () => {
+    if (!A) throw new Error('A 库准备没有跑完')
+    const { F, O, J, w, keys, mark, decisions, tick } = A
     while (w.now < at(J, 8, 35)) await tick()
 
     // 观察日的原始采样：探测 288 次坏 2 次；orders 100 条坏 3 条、观测时间各不相同；feed 20 条。
@@ -250,15 +287,19 @@ describe('9.3 三组数据三种结论', () => {
     await w.stop()
     await keepHome(w, {
       dir: '9.3-a-three-verdicts',
-      title: '三组数据三种结论：探测坏 2/288 达标、推送坏 3/100 未达标、推送只到 20 条证据不足',
+      title:
+        '三组数据三种结论：探测 288 次异常 2 次达标、推送 100 条异常 3 条未达标、推送只到 20 条证据不足',
       observe_days: [O],
       judge_day: J,
       timezone: 'Asia/Shanghai',
-      timeline: `${F} 定下三条度量`,
+      timeline: `${F} 三条成效目标生效`,
       pages: [
-        { page: `/ui/reports/${O}`, shows: '日报的成效一节三行（达标、未达标、证据不足）' },
-        { page: `/ui/outcomes/${missed.record}`, shows: '未达标，100 次里坏 3 次' },
-        { page: `/ui/outcomes/${short.record}`, shows: '证据不足，只有 20 次，要 100 次' },
+        { page: `/ui/reports/${O}`, shows: '日报的成效判定一节三行（达标、未达标、证据不足）' },
+        {
+          page: `/ui/outcomes/${missed.record}`,
+          shows: '未达标，实测 3.0%（100 次里 3 次）',
+        },
+        { page: `/ui/outcomes/${short.record}`, shows: '证据不足，有效 20 次，至少要 100 次' },
         { page: '/ui/inbox', shows: '两条成效条目（未达标、证据不足），没有达标的' },
       ],
     })
@@ -462,11 +503,11 @@ describe('9.3 三组数据三种结论', () => {
     await w.stop()
     await keepHome(w, {
       dir: '9.3-b-changed-cut-gap',
-      title: '改探测地址、观察期中途改目标截断、停机两小时空档、次数注定不够没能生效',
+      title: '改探测地址、观察期中途改目标停止检查、停机两小时空档、次数注定不够没能生效',
       observe_days: [D1, D2, D3],
-      judge_day: `${D2}（改地址那条）、${D3}（停机那条，及三天那条截断）`,
+      judge_day: `${D2}（改地址那条）、${D3}（停机那条，及三天那条停止检查）`,
       timezone: 'Asia/Shanghai',
-      timeline: `${F} 定下；${D1} 12:00 改探测地址；${D2} 14:00–16:00 停机、17:00 改目标`,
+      timeline: `${F} 成效目标生效；${D1} 12:00 改探测地址；${D2} 14:00–16:00 停机、17:00 改目标`,
       pages: [
         {
           page: `/ui/outcomes/${xJudged.record}`,
@@ -474,12 +515,12 @@ describe('9.3 三组数据三种结论', () => {
         },
         {
           page: `/ui/outcomes/${y.record}`,
-          shows: `证据不足，${D2} 14:00 到 16:00 没有有效数据`,
+          shows: `证据不足，${D2} 14:00 到 16:00 没有可用数据`,
         },
-        { page: `/ui/outcomes/${z.record}`, shows: '中途截断，原目标 2' },
+        { page: `/ui/outcomes/${z.record}`, shows: '观察期中途改了目标，停止检查，显示原目标 2%' },
         {
           page: '/ui/projects/demo',
-          shows: '最近已判含截断；没能生效两条（次数不够、判定日没挪）',
+          shows: '“最近判定的”里有停止检查那条；没能生效两条（次数不够、判定日没挪）',
         },
       ],
     })

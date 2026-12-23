@@ -14,6 +14,7 @@ import {
   tempFile,
   tool,
   type World,
+  webSession,
 } from './observations-e2e-fixtures.ts'
 import {
   addDays,
@@ -403,6 +404,53 @@ describe('9.2 换工具接手', () => {
   }, 300_000)
 })
 
+describe('9.1 网页：从故障一路点到成效', () => {
+  test('从分诊任务页开始，只点页面里的链接：分诊任务 → 它提出的建议 → 建议批准出的修复任务 → 修复任务的成效 → 成效页的决策条目；每一跳都核对打开的是哪一条', async () => {
+    const w = s.w as World
+    const o = s.outcome as OutcomeRecord
+    if (!s.triage || !s.suggestion || !s.fix) throw new Error('9.1 没有走完')
+    const web = await webSession(w)
+    /** 页面里所有链接（按出现顺序，解开 &amp;）。 */
+    const hrefs = (html: string) =>
+      [...html.matchAll(/href="([^"]+)"/g)].map((m) => (m[1] ?? '').replaceAll('&amp;', '&'))
+    /** 在当前页里找唯一一条指向 `want` 的链接并打开；返回打开的页面。 */
+    const click = async (html: string, want: string) => {
+      const hits = hrefs(html).filter((h) => h === want)
+      expect([want, hits.length > 0]).toEqual([want, true])
+      const page = await web.get(hits[0] as string)
+      expect([want, page.status]).toEqual([want, 200])
+      return page.html
+    }
+    const attr = (html: string, name: string) =>
+      [...html.matchAll(new RegExp(`${name}="([^"]+)"`, 'g'))].map((m) => m[1])
+
+    // 起点：分诊任务页（入口地址只有这一个，之后都从页面里点）。
+    const start = await web.get(`/ui/tasks/${encodeURIComponent(s.triage)}`)
+    expect([start.status, attr(start.html, 'data-task-id')]).toEqual([200, [s.triage]])
+    // 第一跳：任务页"这张任务提出的建议"里的那条。
+    expect(attr(start.html, 'data-suggestion')).toEqual([s.suggestion])
+    const sug = await click(start.html, `/ui/suggestions/${encodeURIComponent(s.suggestion)}`)
+    expect(attr(sug, 'data-suggestion-id')).toEqual([s.suggestion])
+    // 建议页指回出处的分诊任务。
+    expect(hrefs(sug).includes(`/ui/tasks/${encodeURIComponent(s.triage)}`)).toBe(true)
+    // 第二跳：建议批准后出的修复任务。
+    const fix = await click(sug, `/ui/tasks/${encodeURIComponent(s.fix)}`)
+    expect(attr(fix, 'data-task-id')).toEqual([s.fix])
+    // 第三跳：修复任务页的成效一节。
+    const page = await click(fix, `/ui/outcomes/${o.record}`)
+    expect([attr(page, 'data-outcome'), attr(page, 'data-state')]).toEqual([[o.record], ['judged']])
+    // 成效页列着这张修复任务，能点回去。
+    expect(attr(page, 'data-task')).toEqual([s.fix])
+    expect(hrefs(page).includes(`/ui/tasks/${encodeURIComponent(s.fix)}`)).toBe(true)
+    // 第四跳：决策条目页。
+    const entryHref = hrefs(page).filter((h) => h.startsWith('/ui/knowledge/entry/'))
+    expect(entryHref.length).toBe(1)
+    const entry = await click(page, entryHref[0] as string)
+    expect(decodeURIComponent(entryHref[0] as string)).toBe(`/ui/knowledge/entry/${DECISION}`)
+    expect(/<title>([^<]*)<\/title>/.exec(entry)?.[1]?.startsWith(TITLE)).toBe(true)
+  }, 120_000)
+})
+
 describe('9.5 动作不重做', () => {
   test('判完、条目发完后做一份真实备份；放回同一份备份重启两次：判定、日报、oc. 条目、分诊任务、修复任务各仍只有一份，备份前的事件逐条不变；同一结果单原样重交返回同一回执。正向对照：第一次启动补发了另一天的日报', async () => {
     const w = s.w as World
@@ -510,20 +558,33 @@ describe('9.5 动作不重做', () => {
     await w.stop()
     await keepHome(w, {
       dir: '9.1-fault-to-outcome',
-      title: '从故障一路追到成效：分诊 → 建议 → 修复任务（换工具接手、取证通过、签收）→ 到期未达标',
+      title:
+        '从故障一路追到成效：分诊 → 建议已批准 → 修复任务（换工具接手、取证通过、已完成）→ 到期未达标',
       observe_days: [s.O],
       judge_day: J,
       timezone: 'Asia/Shanghai',
-      timeline: `${s.F} 故障、分诊、修复交付与定下；${s.O} 观察坏 6/288；${J1} 放回备份重启两次`,
+      timeline: `${s.F} 故障、分诊、建议已批准、修复交付，补上成效目标后生效；${s.O} 观察，288 次里异常 6 次；${J1} 放回备份重启两次`,
       pages: [
         {
           page: `/ui/tasks/${s.triage}`,
-          shows: '分诊任务；从这里只点链接，到建议、修复任务、成效页、决策条目页',
+          shows:
+            '分诊任务（领取已到期、等你安排）；从这里只点链接，到建议、修复任务、成效页、决策条目页',
         },
-        { page: `/ui/tasks/${s.fix}`, shows: '修复任务签收，成效一节链到成效页' },
-        { page: `/ui/outcomes/${o.record}`, shows: '未达标，288 次里坏 6 次' },
-        { page: `/ui/reports/${s.O}`, shows: '日报的成效一节一行未达标' },
-        { page: '/ui/inbox', shows: `一条成效未达标（oc.${o.record}）` },
+        {
+          page: `/ui/suggestions/${s.suggestion}`,
+          shows: '建议已批准，链回分诊任务、链到修复任务',
+        },
+        { page: `/ui/tasks/${s.fix}`, shows: '修复任务已完成，相关决策的成效一节链到成效页' },
+        {
+          page: `/ui/knowledge/entry/${DECISION}`,
+          shows: '决策条目：状态已批准，写着成效目标与判定日',
+        },
+        {
+          page: `/ui/outcomes/${o.record}`,
+          shows: '未达标，实测 2.09%（288 次里 6 次），每天统计有效 288 次、其中异常 6 次',
+        },
+        { page: `/ui/reports/${s.O}`, shows: '日报的成效判定一节一行未达标' },
+        { page: '/ui/inbox', shows: `成效未达标一条（oc.${o.record}）；另有分诊任务领取到期一条` },
       ],
     })
   }, 300_000)
@@ -627,7 +688,7 @@ describe('9.5 动作不重做', () => {
         observe_days: [D1, D2, D3],
         judge_day: JG,
         timezone: 'Asia/Shanghai',
-        timeline: `${G} 定下；${D2} 09:00 备份，12:00 停机、换空采样文件并放回备份`,
+        timeline: `${G} 成效目标生效；${D2} 09:00 备份，12:00 停机、换空采样文件并放回备份`,
         pages: [{ page: `/ui/outcomes/${m.record}`, shows: `证据不足，只列 ${D2}` }],
       })
     } finally {

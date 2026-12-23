@@ -191,12 +191,12 @@ describe('9.6 整天正常零打扰', () => {
       observe_days: [O],
       judge_day: J,
       timezone: 'Asia/Shanghai',
-      timeline: `${F} 定下；观察日到判定时没有任务、条目、推送和叫醒。判完另建对照任务，验证提醒能送达`,
+      timeline: `${F} 成效目标生效；观察日到判定时没有任务、条目、推送和叫醒。判完另建对照任务，验证提醒能送达`,
       pages: [
-        { page: `/ui/reports/${O}`, shows: '日报的成效一节一行达标' },
-        { page: `/ui/outcomes/${o.record}`, shows: `${O} 算数 288 次、坏 0 次，达标` },
-        { page: '/ui/projects/demo', shows: '最近已判一条达标' },
-        { page: '/ui/inbox', shows: '只有正向对照那条提醒，没有成效条目' },
+        { page: `/ui/reports/${O}`, shows: '日报写一切正常，成效判定一行达标' },
+        { page: `/ui/outcomes/${o.record}`, shows: `达标，${O} 有效 288 次，其中异常 0 次` },
+        { page: '/ui/projects/demo', shows: '“最近判定的”一条达标' },
+        { page: '/ui/inbox', shows: '只有正向对照建的几张任务的“没人来领”，没有成效提醒' },
       ],
     })
   }, 300_000)

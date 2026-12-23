@@ -314,16 +314,19 @@ describe('9.8 时间边界', () => {
             title: '关机到判定日之后才启动：两份都是补判，一份达标、一份证据不足',
             observe_days: [O, J, addDays(J, 1)],
             judge_day: `${J}（一天）、${LONG_J}（三天）`,
-            timeline: `${F} 定下，${O} 起观察；一天的那份 ${J} 该判，三天的那份 ${LONG_J} 该判；${J} 00:05 关机，${BACK} 10:00 启动时才判`,
+            timeline: `${F} 成效目标生效，${O} 起观察；一天的那份 ${J} 该判，三天的那份 ${LONG_J} 该判；${J} 00:05 关机，${BACK} 10:00 启动时才判`,
             timezone: 'Asia/Shanghai',
             pages: [
-              { page: `/ui/outcomes/${whole.record}`, shows: `达标（补判），${O} 算数 24 次` },
+              { page: `/ui/outcomes/${whole.record}`, shows: `达标（补判），${O} 有效 24 次` },
               {
                 page: `/ui/outcomes/${broken.record}`,
                 shows: `证据不足（补判），写明 ${J} 和 ${addDays(J, 1)} 缺什么`,
               },
-              { page: `/ui/reports/${addDays(BACK, -1)}`, shows: '成效一节两行' },
-              { page: '/ui/projects/demo', shows: '最近已判两条，都标补判' },
+              {
+                page: `/ui/reports/${addDays(BACK, -1)}`,
+                shows: '日报的成效判定一节两行，都标补判',
+              },
+              { page: '/ui/projects/demo', shows: '“最近判定的”两条，都标补判' },
               { page: '/ui/inbox', shows: '成效提醒只有证据不足那一条' },
             ],
           })

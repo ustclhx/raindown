@@ -473,7 +473,7 @@ export interface KeptScenario {
   /** 判定日。 */
   judge_day: string
   timezone: string
-  /** 其他要紧的日子与动作（定下、停机、放回备份……）。 */
+  /** 其他要紧的日子与动作（生效、停机、放回备份……）。 */
   timeline: string
   /** 该打开哪一页、在那里看什么。 */
   pages: { page: string; shows: string }[]
@@ -512,7 +512,7 @@ export async function keepHome(w: World, s: KeptScenario) {
     [
       '# 决策成效端到端留下的数据目录',
       '',
-      '每个子目录是一份完整的数据目录，各组结束时都没有在测的记录。逐组启动、逐组停掉再换下一组：',
+      '每个子目录是一份完整的数据目录，各组结束时都没有观察中的记录。逐组启动、逐组停掉再换下一组：',
       '',
       '```sh',
       'RAINDOWN_HOME="<本目录>/<子目录>" raindown hub start',
