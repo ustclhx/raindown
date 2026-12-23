@@ -268,6 +268,17 @@ describe('端到端（fake 执行器 + 真实 policy/check）', () => {
     await settle(b, id, (t) => t.status === 'done', 'done')
   })
 
+  test('没有规则时建托管任务须本人批准，批准后继续完成', async () => {
+    const b = await fakeBench([])
+    const id = await approvalTask(b, { tool: 'mcp__raindown__task_create_managed' })
+    const t = await settle(b, id, (t) => t.status === 'blocked', 'blocked')
+    expect(t.blocked?.reason).toBe('awaiting_approval')
+    expect(firstDecided(b, id).payload.level).not.toMatch(/^auto/)
+    const r = await b.api<{ ok: boolean }>('POST', `/v1/tasks/${id}/reply`, { kind: 'approve' })
+    expect(r.ok).toBe(true)
+    await settle(b, id, (t) => t.status === 'done', 'done')
+  })
+
   test('只有 `* * auto` 时请求 gh pr merge：交给用户（经真实 decide 的 guarded）', async () => {
     const b = await fakeBench([{ scope: '*', action: '*', level: 'auto' }])
     const id = await approvalTask(b, { tool: 'Bash', command: 'gh pr merge 42 --squash' })
