@@ -688,6 +688,51 @@
                     "new"
                   ],
                   "additionalProperties": false
+                },
+                "outcomes": {
+                  "maxItems": 20,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "record": {
+                        "type": "string",
+                        "pattern": "^oc-[0-9a-f]{12}$",
+                        "description": "成效编号：定下时由中枢分配"
+                      },
+                      "decision": {
+                        "type": "string",
+                        "description": "决策的条目标识（internal/ 下）"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "verdict": {
+                        "type": "string",
+                        "enum": [
+                          "met",
+                          "missed",
+                          "insufficient"
+                        ]
+                      },
+                      "cut": {
+                        "type": "string",
+                        "enum": [
+                          "decision_removed",
+                          "decision_withdrawn",
+                          "measure_changed"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "record",
+                      "decision",
+                      "title",
+                      "verdict"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "description": "这一批判出的成效，每份度量一行（达标也列）；没有判定时没有这一段"
                 }
               },
               "required": [

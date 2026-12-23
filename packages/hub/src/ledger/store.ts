@@ -37,6 +37,7 @@ import {
   isDeliveryTaskEventType,
   isIsolationUnavailable,
   isManagedTask,
+  isOutcomeEventType,
   isQueueEvent,
   isRoleCredential,
   type LedgerEvent,
@@ -48,6 +49,9 @@ import {
   type NormalizedField,
   normalizePrUrl,
   OBSERVATION_EVENT_SCOPES,
+  type OutcomeFixed,
+  type OutcomeJudged,
+  type OutcomeTallied,
   ok,
   openDatabase,
   type PinnedDeliverable,
@@ -93,6 +97,7 @@ import type { z } from 'zod'
 import { redactDeep } from '../secrets/redactor.ts'
 import { type Applier, createApplier } from './apply.ts'
 import { createObservationChecks } from './observation-checks.ts'
+import { createOutcomeChecks, type OutcomeBatch } from './outcome-checks.ts'
 import type { EventFilter, LedgerMaintenance, LedgerReader } from './port.ts'
 import { indexTaskPrs } from './pr-index.ts'
 import {
@@ -172,6 +177,25 @@ export interface AppendOptions {
    * （add-role-claims D10）；缺省取账本自己的时钟。
    */
   at?: number
+  /**
+   * 算日报那一批的实际日期与时区（add-decision-outcomes D3、D7）。成效事件只能在带它的一批里写：
+   * 定下与判定日期要等于它，计数日期要早于它。
+   */
+  outcomes?: OutcomeBatch
+}
+
+/** 一份度量的成效（add-decision-outcomes D7，取自投影 `outcomes`）。 */
+export interface OutcomeRecord {
+  record: string
+  workspace: string
+  decision: string
+  state: 'pending' | 'judged'
+  judge_on: string
+  digest: string
+  fixed: OutcomeFixed
+  fixed_seq: number
+  judged: OutcomeJudged | null
+  judged_seq: number | null
 }
 
 export interface RebuildOptions {
@@ -463,6 +487,19 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   latestDailyReport(): DailyReport | null
   /** 早于指定日期、含知识一节的最近一份日报。 */
   latestKnowledgeReport(before: string): DailyReport | null
+  /** 一份度量的成效（add-decision-outcomes D7）；没有为 null。 */
+  outcomeById(record: string): OutcomeRecord | null
+  /** 一个项目的成效，新定下的在前；可按状态筛。 */
+  outcomesByWorkspace(
+    workspace: string,
+    filter?: { state?: OutcomeRecord['state'] },
+  ): OutcomeRecord[]
+  /** 全部项目在测的成效，按判定日、项目、决策排（走部分唯一索引 `outcomes_pending`）。 */
+  pendingOutcomes(): OutcomeRecord[]
+  /** 一份度量已记下的全部计数，按日期排（走 `events_outcome_tallied` 索引）。 */
+  talliesOf(record: string): OutcomeTallied[]
+  /** 这个决策有过到期判定（不含中途截断）的度量摘要：`fixability` 的 `judgedDigests`。 */
+  fixedDigests(workspace: string, decision: string): ReadonlySet<string>
   /**
    * 一个状态键此刻的监测状态（add-observations-and-triage D10，第 4 节补的读入口）：取自投影 `monitor_states`。
    * 从没翻转过为 null（按正常）。
@@ -1025,6 +1062,37 @@ function storedReport(json: string): DailyReport {
   return report
 }
 
+interface OutcomeDbRow {
+  record: string
+  workspace: string
+  decision: string
+  state: 'pending' | 'judged'
+  judge_on: string
+  digest: string
+  fixed_seq: number
+  judged_seq: number | null
+  fixed_json: string
+  judged_json: string | null
+}
+
+const OUTCOME_SELECT = `SELECT record, workspace, decision, state, judge_on, digest, fixed_seq,
+  judged_seq, fixed_json, judged_json FROM outcomes`
+
+function rowToOutcome(r: OutcomeDbRow): OutcomeRecord {
+  return {
+    record: r.record,
+    workspace: r.workspace,
+    decision: r.decision,
+    state: r.state,
+    judge_on: r.judge_on,
+    digest: r.digest,
+    fixed: JSON.parse(r.fixed_json) as OutcomeFixed,
+    fixed_seq: r.fixed_seq,
+    judged: r.judged_json === null ? null : (JSON.parse(r.judged_json) as OutcomeJudged),
+    judged_seq: r.judged_seq,
+  }
+}
+
 function rowToEvent(r: EventRow): LedgerEvent {
   return {
     seq: r.seq,
@@ -1162,6 +1230,10 @@ const EVENT_ACTORS: Partial<Record<LedgerEventDraft['type'], readonly string[]>>
   'task.pickup_overdue': ['hub'],
   'task.trial_observed': ['hub'],
   'task.trial_finished': ['hub'],
+  // 决策成效（add-decision-outcomes D7）：只由中枢在算日报的那一批里写入。
+  'outcome.fixed': ['hub'],
+  'outcome.tallied': ['hub'],
+  'outcome.judged': ['hub'],
 }
 
 /** 由用户操作结束委托的转交原因：与用户的 task_reply / 忽略同一次 append 写入，actor 为 user。 */
@@ -2351,6 +2423,11 @@ function createStore(
     return row ? storedReport(row.payload_json) : null
   }
   const observation = createObservationChecks({ get, all, latestKnowledgeReport })
+  const outcomeChecks = createOutcomeChecks({ get, all })
+  /** 这一批的成效上下文（写入时取自 `AppendOptions.outcomes`）。 */
+  let outcomeBatch: OutcomeBatch | undefined
+  /** 正在从账本重放投影：成效只验结构，不过写入收口。 */
+  let replaying = false
 
   /**
    * 建试单（D13）。写入时：写入者是使用者本人；约定是内置试单约定；合同是固定模板；同一 `run_id`
@@ -2497,6 +2574,9 @@ function createStore(
     if (planned !== null) return planned
     const observed = observation.validate(draft, bound, obsBatch)
     if (observed !== null) return observed
+    const outcome =
+      outcomeChecks.structure(draft) ?? (replaying ? null : outcomeChecks.gate(draft, outcomeBatch))
+    if (outcome !== null) return outcome
     // 交付任务上的任务事件走交付校验；收件箱等作用域为 none 的事件照常走下面的通用校验。
     if (
       task?.kind === 'delivery' &&
@@ -3132,16 +3212,24 @@ function createStore(
     const draft = parsed.data
     const valid = validate(draft, ts, nextSeq())
     if (!valid.ok) throw new Abort(valid)
-    const row = insertEvent.get(
-      ts,
-      draft.type,
-      draft.workspace ?? null,
-      draft.task_id ?? null,
-      draft.actor,
-      JSON.stringify(draft.payload),
-    ) as { seq: number }
-    const event = { ...draft, seq: row.seq, ts } as LedgerEvent
-    apply(event)
+    let event: LedgerEvent
+    try {
+      const row = insertEvent.get(
+        ts,
+        draft.type,
+        draft.workspace ?? null,
+        draft.task_id ?? null,
+        draft.actor,
+        JSON.stringify(draft.payload),
+      ) as { seq: number }
+      event = { ...draft, seq: row.seq, ts } as LedgerEvent
+      apply(event)
+    } catch (err) {
+      // 成效的唯一性由索引保证（同一批里的重复也算）：撞上时整批回滚，给出说明而不是内部错误。
+      const duplicate = isOutcomeEventType(draft.type) ? outcomeDuplicate(draft.type, err) : null
+      if (duplicate) throw new Abort(duplicate)
+      throw err
+    }
     const held = holderProblem(event)
     if (held) throw new Abort(held)
     obsBatch?.push(event)
@@ -3213,6 +3301,7 @@ function createStore(
     }
     trialBatch = { mains: new Map(), decoys: new Set() }
     obsBatch = []
+    outcomeBatch = o.outcomes
     try {
       const written = writeBatch(drafts, o, ts)
       for (const run of trialBatch.mains.keys()) {
@@ -3222,11 +3311,26 @@ function createStore(
       }
       const paired = observation.finishBatch(written)
       if (paired !== null) throw new Abort(paired)
+      const reported = outcomeChecks.finishBatch(written)
+      if (reported !== null) throw new Abort(reported)
       return written
     } finally {
       trialBatch = null
       obsBatch = null
+      outcomeBatch = undefined
     }
+  }
+
+  /** 成效事件撞上唯一索引时的说明；不是唯一约束错误时为 null。 */
+  function outcomeDuplicate(type: string, err: unknown): Result<never> | null {
+    if (!(err instanceof Error) || !/UNIQUE constraint failed/.test(err.message)) return null
+    const why =
+      type === 'outcome.tallied'
+        ? '同一份度量同一天只能记一条计数'
+        : type === 'outcome.judged'
+          ? '同一份度量只能判一次'
+          : '同一决策同时只能有一份在测，成效编号也不能重复'
+    return fail('failure', 'duplicate_event', why, { type })
   }
 
   function appendMany(drafts: readonly EventInput[], o: AppendOptions): Result<LedgerEvent[]> {
@@ -3391,6 +3495,15 @@ function createStore(
 
   /** 清空全部投影、按账本从头重放（每页 1000 条；写入时的配对核对不在这里做）。返回重放的事件数。 */
   function replayProjections(): number {
+    replaying = true
+    try {
+      return replayAll()
+    } finally {
+      replaying = false
+    }
+  }
+
+  function replayAll(): number {
     for (const table of PROJECTION_TABLES) run(`DELETE FROM ${table}`)
     let count = 0
     let after = 0
@@ -3410,9 +3523,13 @@ function createStore(
             ),
           )
         // 交付任务的事件（建任务及其任务事件）重放前按写入时同样的严格结构解析；
-        // 新观察事件也严格解析（含全局与项目作用域）。不按今天的名单重新脱敏，托管历史保持原样重放。
+        // 新观察事件与成效事件也严格解析（含全局与项目作用域）。不按今天的名单重新脱敏，托管历史保持原样重放。
         let replay = event
-        if (Object.hasOwn(OBSERVATION_EVENT_SCOPES, event.type) || isDeliveryHistory(event)) {
+        if (
+          Object.hasOwn(OBSERVATION_EVENT_SCOPES, event.type) ||
+          isOutcomeEventType(event.type) ||
+          isDeliveryHistory(event)
+        ) {
           const { seq: _seq, ts: _ts, ...draft } = event
           const parsed = parseLedgerEventDraft(draft)
           if (!parsed.ok) throw inconsistent(parsed.error)
@@ -3989,6 +4106,34 @@ function createStore(
       return r ? storedReport(r.payload_json) : null
     },
     latestKnowledgeReport,
+    outcomeById(record) {
+      const r = get<OutcomeDbRow>(`${OUTCOME_SELECT} WHERE record = ?`, record)
+      return r ? rowToOutcome(r) : null
+    },
+    outcomesByWorkspace(workspace, filter = {}) {
+      return all<OutcomeDbRow>(
+        `${OUTCOME_SELECT} WHERE workspace = ? AND (? IS NULL OR state = ?) ORDER BY fixed_seq DESC`,
+        workspace,
+        filter.state ?? null,
+        filter.state ?? null,
+      ).map(rowToOutcome)
+    },
+    pendingOutcomes() {
+      return all<OutcomeDbRow>(
+        `${OUTCOME_SELECT} WHERE state = 'pending' ORDER BY judge_on, workspace, decision`,
+      ).map(rowToOutcome)
+    },
+    talliesOf: (record) => outcomeChecks.talliesOf(record),
+    fixedDigests(workspace, decision) {
+      return new Set(
+        all<{ digest: string }>(
+          `SELECT digest FROM outcomes WHERE workspace = ? AND decision = ? AND state = 'judged'
+             AND cut IS NULL`,
+          workspace,
+          decision,
+        ).map((r) => r.digest),
+      )
+    },
     inboxItemProvenance(itemId) {
       const r = get<{ provenance_json: string | null }>(
         'SELECT provenance_json FROM inbox_items WHERE id = ?',

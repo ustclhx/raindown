@@ -1,0 +1,293 @@
+{
+  "$id": "https://raindown.local/schemas/events/outcome.fixed.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991,
+      "description": "账本序号，单调递增"
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+      "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+    },
+    "type": {
+      "type": "string",
+      "const": "outcome.fixed"
+    },
+    "workspace": {
+      "type": "string",
+      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+      "description": "workspace 标识，形如 ws/<id>"
+    },
+    "actor": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+      "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+    },
+    "payload": {
+      "type": "object",
+      "properties": {
+        "record": {
+          "type": "string",
+          "pattern": "^oc-[0-9a-f]{12}$",
+          "description": "成效编号：定下时由中枢分配"
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+          "description": "workspace 标识，形如 ws/<id>"
+        },
+        "decision": {
+          "type": "string",
+          "description": "决策的条目标识（internal/ 下）"
+        },
+        "title": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "measure": {
+          "type": "object",
+          "properties": {
+            "metric": {
+              "type": "string",
+              "enum": [
+                "fail_rate",
+                "over_threshold"
+              ],
+              "description": "fail_rate 失败的比例；over_threshold 越过某个数的比例"
+            },
+            "source": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,31}$",
+              "description": "数据源标识：同一个项目的内部数据源"
+            },
+            "subject": {
+              "description": "只对推送类：只看这个对象；不写把所有对象合在一起",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:/-]{1,64}$"
+            },
+            "threshold": {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "pattern": "^(value|fields\\.[a-z0-9_]{1,32})$",
+                  "description": "value 或 fields.<键>（与自动化规则的 threshold 同一写法）"
+                },
+                "op": {
+                  "type": "string",
+                  "enum": [
+                    "gt",
+                    "gte",
+                    "lt",
+                    "lte"
+                  ],
+                  "description": "gt 大于、gte 不小于、lt 小于、lte 不大于"
+                },
+                "value": {
+                  "type": "number",
+                  "description": "比较的那个数"
+                }
+              },
+              "required": [
+                "field",
+                "op",
+                "value"
+              ],
+              "additionalProperties": false,
+              "description": "一条采样怎样算\"坏\"：按 op 越过 value"
+            },
+            "baseline": {
+              "type": "number",
+              "description": "基线：现在坏的比例大约是百分之几（只用于显示）",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "target": {
+              "type": "number",
+              "description": "目标：坏的比例不超过百分之几（含等于）",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "observe_days": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90,
+              "description": "观察判定日之前的几个完整自然日，1–90"
+            },
+            "min_samples": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000,
+              "description": "观察期合计至少多少条算数的采样，1–1000000"
+            }
+          },
+          "required": [
+            "metric",
+            "source",
+            "baseline",
+            "target",
+            "observe_days",
+            "min_samples"
+          ],
+          "additionalProperties": false,
+          "title": "度量",
+          "description": "决策的度量：到期由 Raindown 按它算坏的比例，判达标、未达标或证据不足"
+        },
+        "judge_on": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "日期，格式 YYYY-MM-DD"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "first_day": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "日期，格式 YYYY-MM-DD"
+        },
+        "last_day": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "日期，格式 YYYY-MM-DD"
+        },
+        "fixed_on": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "日期，格式 YYYY-MM-DD"
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_+\\-/]+$"
+        },
+        "source": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,31}$",
+              "description": "数据源标识，也是文件名 config/sources/<标识>.yaml"
+            },
+            "workspace": {
+              "type": "string",
+              "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+              "description": "workspace 标识，形如 ws/<id>"
+            },
+            "origin": {
+              "type": "string",
+              "enum": [
+                "internal",
+                "external"
+              ],
+              "description": "internal 内部、external 外部；登记后官方入口不能改，要换请新登记一个数据源"
+            }
+          },
+          "required": [
+            "id",
+            "workspace",
+            "origin"
+          ],
+          "additionalProperties": false,
+          "description": "数据源身份快照：标识、项目、来源"
+        },
+        "collect": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "probe"
+                },
+                "criteria": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$",
+                  "description": "探测判据（地址、期望状态与文字）规范 JSON 的 SHA-256"
+                }
+              },
+              "required": [
+                "kind",
+                "criteria"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "push"
+                },
+                "every_minutes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1440
+                }
+              },
+              "required": [
+                "kind",
+                "every_minutes"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "tasks": {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "description": "任务 id，由中枢在创建时分配"
+          }
+        },
+        "tasks_truncated": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "required": [
+        "record",
+        "workspace",
+        "decision",
+        "title",
+        "commit",
+        "measure",
+        "judge_on",
+        "digest",
+        "first_day",
+        "last_day",
+        "fixed_on",
+        "timezone",
+        "source",
+        "collect",
+        "tasks"
+      ],
+      "additionalProperties": false,
+      "title": "outcome.fixed",
+      "description": "定下一份度量的口径"
+    }
+  },
+  "required": [
+    "seq",
+    "ts",
+    "type",
+    "workspace",
+    "actor",
+    "payload"
+  ],
+  "additionalProperties": false,
+  "title": "outcome.fixed"
+}
