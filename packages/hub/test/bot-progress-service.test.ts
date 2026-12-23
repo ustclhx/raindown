@@ -10,7 +10,13 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PROGRESS_VIEW_MAX, type ProgressItem } from '@raindown/core'
+import {
+  PROGRESS_VIEW_MAX,
+  type ProgressItem,
+  type ReadProgress,
+  readProgress,
+} from '@raindown/core'
+import { entry, page, fakePlatform as realPlatform } from '../../core/test/bot-progress-helpers.ts'
 import { createBotProgressService, progressSources } from '../src/bot-progress/service.ts'
 import { gate } from './bot-archive-fixtures.ts'
 import {
@@ -45,10 +51,10 @@ function world(...ids: string[]) {
   const logs: LogLines = []
   const clock = { now: T0 }
   const tasks = new Set<string>()
-  const start = () =>
+  const start = (read: ReadProgress = platform.read) =>
     createBotProgressService({
       sources: platform.sources,
-      read: platform.read,
+      read,
       statePath,
       linkable: (id) => tasks.has(id),
       now: () => clock.now,
@@ -206,6 +212,33 @@ describe('读一轮', () => {
   })
 })
 
+describe('经真的读取', () => {
+  test('翻页漏掉、最近变化里还列着没关的，不算缺席；两边都没有的，连续两轮才移除', async () => {
+    const w = world()
+    const p = realPlatform(w.dir)
+    w.platform.bots = [source('a', { config: p.config() })]
+    const progress = w.restart(readProgress)
+    const ids = async () => {
+      await progress.readAll()
+      const { items, bots } = await progress.view()
+      expect(bots[0]?.problem).toBeNull()
+      return items.map((i) => i.id).sort()
+    }
+    const asking = entry('asking', { status: 'needs_you' })
+    p.gives('open', page([asking, entry('gone'), entry('stays')]))
+    expect(await ids()).toEqual(['asking', 'gone', 'stays'])
+    p.gives('open', page([entry('stays')]))
+    p.gives('recent', page([asking]))
+    expect(await ids()).toEqual(['asking', 'gone', 'stays'])
+    expect(await ids()).toEqual(['asking', 'stays'])
+    expect(await ids()).toEqual(['asking', 'stays'])
+    // 最近变化里也不再列它：从这时起才开始数。
+    p.gives('recent', page([]))
+    expect(await ids()).toEqual(['asking', 'stays'])
+    expect(await ids()).toEqual(['stays'])
+  })
+})
+
 describe('登记写坏了', () => {
   const invalid = { reason: 'registration_invalid' }
 
@@ -276,12 +309,13 @@ describe('登记写坏了', () => {
     const write = (id: string, text: string) => writeFileSync(join(dir, `${id}.yaml`), text)
     write('empty', 'id: empty\nname: 示例\nprogress: {}\n')
     write('yaml', 'id: yaml\nname: 示例\nprogress:\n  open: [没写完\n')
+    write('both', 'id: both\nname: 示例\nroot: /tmp/raindown-demo\nprogress: {}\n')
     write('archive', 'id: archive\nname: 示例\nroot: 相对路径\n')
     write('nested', 'id: nested\nname: 示例\nother:\n  progress: 1\n')
     const seen = progressSources(w.dir)
     expect([seen.bots, seen.brokenProgress, seen.unreadable]).toEqual([
       [],
-      ['empty', 'yaml'],
+      ['both', 'empty', 'yaml'],
       false,
     ])
     expect(seen.broken('archive')).toBe(true)

@@ -4,10 +4,10 @@ import {
   PROGRESS_FAILURES,
   PROGRESS_OPTIONAL_FIELDS,
   PROGRESS_REQUIRED_FIELDS,
-  PROGRESS_STATES,
   type ProgressItem,
   type ProgressProblem,
   type ProgressSnapshot,
+  progressItem,
   redactSecrets,
 } from '@raindown/core'
 import { z } from 'zod'
@@ -24,18 +24,7 @@ export const OUTAGE_MIN_MS = 30 * 60 * 1000
 const TEXT_MAX = 500
 
 const time = z.iso.datetime()
-const heldItem = z.strictObject({
-  id: z.string(),
-  title: z.string(),
-  state: z.enum(PROGRESS_STATES),
-  updated_at: time,
-  waiting_for: z.string().nullable(),
-  question: z.string().nullable(),
-  note: z.string().nullable(),
-  place: z.string().nullable(),
-  number: z.string().nullable(),
-  links: z.array(z.string()),
-  task_ids: z.array(z.string()),
+const heldItem = progressItem.extend({
   /** 中枢看到它关了的时间；没关为 null。 */
   closed_at: time.nullable(),
   /** 没关、但最近读成的那一轮里没有它：再有一轮没有就移除。 */

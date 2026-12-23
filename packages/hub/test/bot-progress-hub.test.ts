@@ -1,11 +1,20 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { spawn } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ENDPOINTS, type EndpointDef } from '@raindown/core'
+import { stringify } from 'yaml'
 import { type RunningHub, runHub } from '../src/index.ts'
 import { gate } from './bot-archive-fixtures.ts'
-import { fakePlatform, item, MINUTE, readFailed, readOk, source } from './bot-progress-fixtures.ts'
+import {
+  at,
+  fakePlatform,
+  item,
+  MINUTE,
+  progressConfig,
+  readOk,
+  source,
+  T0,
+} from './bot-progress-fixtures.ts'
 import {
   collectingLogger,
   E2eClock,
@@ -36,8 +45,13 @@ afterEach(async () => {
   cleanRoots(roots)
 })
 
-async function start(platform: ReturnType<typeof fakePlatform>, clock?: E2eClock) {
+async function start(
+  platform: ReturnType<typeof fakePlatform> | null,
+  clock?: E2eClock,
+  prepare?: (home: string) => void,
+) {
   const home = await roleHome(roots, 'raindown-progress-hub-')
+  prepare?.(home)
   writePrincipal(home, 'helper')
   writePrincipal(home, 'outside', { name: '外部 bot', kind: 'automated', reads_external: true })
   writeRegistry(home, [
@@ -53,7 +67,7 @@ async function start(platform: ReturnType<typeof fakePlatform>, clock?: E2eClock
     logger: collectingLogger(logs) as never,
     secrets: { watch: false },
     inbox: { watch: false, channels: [] },
-    botProgress: { sources: platform.sources, read: platform.read },
+    ...(platform ? { botProgress: { sources: platform.sources, read: platform.read } } : {}),
   })
   if (!started.ok) throw new Error(started.error.code)
   hub = started.data
@@ -115,22 +129,43 @@ describe('什么时候读', () => {
     }
   }, 30_000)
 
-  test('停机：在途的命令确实结束了，中枢才停完', async () => {
-    const platform = fakePlatform(source('a'))
-    let pid = 0
-    platform.behave.set('a', async (signal) => {
-      const child = spawn('/bin/sleep', ['600'], { stdio: 'ignore' })
-      pid = child.pid as number
-      const exited = new Promise((r) => child.once('exit', r))
-      signal?.addEventListener('abort', () => child.kill('SIGKILL'))
-      await exited
-      return readFailed('stopped')
+  /** 真的登记文件：只看平台进度，命令是给定的一段脚本。 */
+  const register = (home: string, script: string) => {
+    mkdirSync(join(home, 'config', 'bots'), { recursive: true })
+    // 各写一份：同一个数组写成 YAML 会变成别名，登记文件不收。
+    const command = () => ['/bin/sh', '-c', script]
+    writeFileSync(
+      join(home, 'config', 'bots', 'demo-bot.yaml'),
+      stringify({
+        id: 'demo-bot',
+        name: '示例 bot',
+        progress: { ...progressConfig('demo-bot'), open: command(), recent: command() },
+      }),
+    )
+  }
+
+  test('照登记文件真的运行命令，读到的显示出来', async () => {
+    const { user } = await start(null, undefined, (home) => {
+      const out = [{ id: 7, title: '真的事项', status: 'doing', updated_at: at(T0) }]
+      register(home, `echo '${JSON.stringify(out)}'`)
     })
-    await start(platform)
-    await until(() => pid > 0)
-    expect(alive(pid)).toBe(true)
+    await until(async () => (await user(PATH)).body.data.items.length === 1)
+    const { bots, items } = (await user(PATH)).body.data
+    expect(bots).toMatchObject([{ id: 'demo-bot', name: '示例 bot', problem: null }])
+    expect(items).toMatchObject([{ id: '7', title: '真的事项', state: 'doing', closed_at: null }])
+  }, 30_000)
+
+  test('停机：在途的命令连同它起的进程都结束了，中枢才停完', async () => {
+    let file = ''
+    await start(null, undefined, (home) => {
+      file = join(home, 'pids')
+      register(home, `sleep 600 & echo "$$ $!" > '${file}'; wait`)
+    })
+    await until(() => existsSync(file) && readFileSync(file, 'utf8').endsWith('\n'))
+    const pids = readFileSync(file, 'utf8').trim().split(' ').map(Number)
+    expect(pids.map(alive)).toEqual([true, true])
     await (hub as RunningHub).stop()
-    expect(alive(pid)).toBe(false)
+    expect(pids.map(alive)).toEqual([false, false])
   }, 30_000)
 })
 

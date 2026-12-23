@@ -1,6 +1,5 @@
 import {
   type BotProgressConfig,
-  type BotRegistration,
   type ProgressAlert,
   type ProgressProblem,
   type ProgressSnapshot,
@@ -47,8 +46,7 @@ export function progressSources(home: string): ProgressSources {
   if (!all.ok) return { bots: [], broken: () => true, brokenProgress: [], unreadable: true }
   const broken = new Set(all.data.invalid.map((b) => b.id))
   return {
-    // 待变基：core 的登记加上 `progress` 之后去掉这个类型补充。
-    bots: all.data.bots.flatMap((bot: BotRegistration & { progress?: BotProgressConfig }) =>
+    bots: all.data.bots.flatMap((bot) =>
       bot.progress === undefined ? [] : [{ id: bot.id, name: bot.name, config: bot.progress }],
     ),
     broken: (id) => broken.has(id),

@@ -115,8 +115,7 @@ export function readBot(home: string, id: string): BotRead {
     message: `登记文件 ${botFilePath(id)} 有问题：${problemsText(problems)}`,
     folder,
     progress:
-      folder === 'none' ||
-      (file?.kind === 'text' && /^(['"]?)progress\1\s*:/m.test(file.text)),
+      folder === 'none' || (file?.kind === 'text' && /^(['"]?)progress\1\s*:/m.test(file.text)),
   })
   if (file === null) return { ...bad([{ path: '', message: UNREADABLE }]), denied: true }
   if (file.kind !== 'text') return bad([{ path: '', message: '文件太大，或不是 UTF-8 文本' }])

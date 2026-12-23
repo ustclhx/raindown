@@ -24,6 +24,7 @@ import {
   policyRuleHash,
   type Result,
   raindownPaths,
+  readProgress,
   redactSecrets,
   registerKnownSecrets,
   saveTelegramBinding,
@@ -428,17 +429,10 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
     routes: (_ledger, { tokens }) => {
       if (!ledger || !config || !policiesService) return { mount: [] }
       const policy = policiesService
-      // 知识库快照（add-reviewed-knowledge D15）：交付服务与自动化共用一份，按提交缓存。
       const store = ledger
       progress = createBotProgressService({
         sources: options.botProgress?.sources ?? (() => progressSources(options.home)),
-        // 待变基：换成 core 的 `readProgress`；在那之前登记里也写不了 `progress`，不会走到这里。
-        read:
-          options.botProgress?.read ??
-          (async () => ({
-            ok: false,
-            failure: { reason: 'command_not_started', command: 'open' },
-          })),
+        read: options.botProgress?.read ?? readProgress,
         statePath: join(raindownPaths(options.home).state, 'bot-progress.json'),
         linkable: (id) => {
           const contract = store.getTask(id)?.contract
@@ -447,6 +441,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         now: () => clock.now(),
         logger,
       })
+      // 知识库快照（add-reviewed-knowledge D15）：交付服务与自动化共用一份，按提交缓存。
       const brainSnapshots = knowledgeSnapshots(raindownPaths(options.home).brain)
       const knowledge = options.knowledge?.(brainSnapshots) ?? brainSnapshots
       // 角色管理（add-role-claims D2、D3、D16）：与登记表共用一条写入队列。
