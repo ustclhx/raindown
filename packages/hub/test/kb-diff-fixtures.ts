@@ -49,11 +49,17 @@ export const KB_ROLES = {
 
 /** 一个带中断替身的环境：`crash.at` 设成某个点时，批准走到那里就抛错（模拟停机）。 */
 export async function kbEnv() {
-  const crash: { at: KbApproveHubPoint | null } = { at: null }
+  const crash: { at: KbApproveHubPoint | null; checked?: () => void; stopping?: boolean } = {
+    at: null,
+  }
   const e = await deliveryEnv({
     roles: true,
     extraRoles: KB_ROLES,
     suggestionDeps: {
+      stopping: () => {
+        crash.checked?.()
+        return crash.stopping === true
+      },
       interrupt: (p) => {
         if (crash.at === p) throw new Error(`停在 ${p}`)
       },

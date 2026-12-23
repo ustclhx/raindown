@@ -3,11 +3,13 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  fail,
   git,
   type KbApprovePoint,
   kbWriteOp,
   suggestionApproveOp,
   suggestionRejectOp,
+  withWriteLock,
   writeKnowledge,
 } from '@raindown/core'
 import { internalHeaderOf, skillHeaderOf } from '../../core/test/helpers.ts'
@@ -256,6 +258,44 @@ describe('批准的顺序与一致性', () => {
       'closed',
       { state: 'approved', approved: 1, inbox: 'closed' },
     ])
+  })
+
+  test('记账失败后两次批准同时到，只补一次账和提醒', async () => {
+    const e = await setup()
+    const { id, fp } = await existingNorm(e)
+    const before = await brainState(e)
+    const append = e.store.appendMany
+    e.store.appendMany = () => fail('retryable', 'hub_busy', '测试暂停记账')
+    try {
+      const first = await approveKb(e, id, { fingerprint: fp })
+      expect(first.body.error?.code).toBe('hub_busy')
+    } finally {
+      e.store.appendMany = append
+    }
+    const commit = await head(e)
+    expect(ledgerState(e.store, id)).toEqual({ state: 'pending', approved: 0, inbox: 'open' })
+    const both = await Promise.all([1, 2].map(() => approveKb(e, id, { fingerprint: fp })))
+    expect(both.map((r) => r.body.data.effect.commit)).toEqual([commit, commit])
+    expect((await brainState(e)).commits - before.commits).toBe(1)
+    expect(ledgerState(e.store, id)).toEqual({ state: 'approved', approved: 1, inbox: 'closed' })
+  })
+
+  test('等锁时中枢停止，拿到锁后不再提交', async () => {
+    const e = await setup()
+    const { id, fp } = await existingNorm(e)
+    const before = await head(e)
+    let result: ReturnType<typeof approveKb> | undefined
+    await withWriteLock(e.home, async () => {
+      const checked = new Promise<void>((resolve) => {
+        e.crash.checked = resolve
+      })
+      result = approveKb(e, id, { fingerprint: fp })
+      await checked
+      e.crash.stopping = true
+      return { ok: true as const, data: null }
+    })
+    expect((await result)?.body.error?.code).toBe('hub_busy')
+    expect(await head(e)).toBe(before)
   })
 
   test('批准与驳回同时到：只有一个成功；批准成功时有提交、驳回 suggestion_closed', async () => {
@@ -756,6 +796,16 @@ describe('只有本人能批知识差异与技能', () => {
       direct.ok ? '' : direct.error.code,
       (await brainState(e)).commits === before.commits,
     ]).toEqual(['user_only', 'ai_forbidden_file', true])
+    writeFileSync(file, Buffer.concat([Buffer.from(normDoc(1)), Buffer.from([0xff])]))
+    const invalid = await kbWriteOp.run(
+      { id: NORM, file },
+      { home: e.home, actor: 'user', via: 'cli' },
+    )
+    expect([invalid.ok ? '' : invalid.error.code, (await brainState(e)).commits]).toEqual([
+      'invalid_arguments',
+      before.commits,
+    ])
+    writeFileSync(file, normDoc(1))
     const mine = await kbWriteOp.run(
       { id: NORM, file },
       { home: e.home, actor: 'user', via: 'cli' },

@@ -179,40 +179,17 @@ export const recordOf = (s: KbDiffSuggestion): KbDiffRecord => ({
   kb_diff: s.kb_diff,
 })
 
-/** 头部 `sources` 列表里写着某条外部调研的一行（`- research/…`，可带引号与 `.md`）。 */
-const sourceLineOf = (line: string): string | null => {
-  const m = /^\s*-\s*(['"]?)(research\/[a-z0-9/-]+?)(?:\.md)?\1\s*$/.exec(line)
-  return m ? (m[2] as string) : null
-}
-
-/** 换成整段说明的那种情况：头部里看不见的外部调研不是一行一项，删不干净。 */
-export const KB_DIFF_HIDDEN_AFTER = '（这份修改引用了你现在看不到的内容，全文不再给你显示）'
-
-/**
- * 给提议的角色看的全文（D5"看"、D7）：`sources` 里它此刻看不见的外部调研逐行去掉；去不干净（例如写成一行的列表，
- * 或正文里还提到）时整段换成固定说明。看得见的原样保留。
- */
-export function roleAfterOf(reader: Principal, s: KbDiffSuggestion): string {
+// 只按已解析的引用决定是否展示原文，不从 YAML 中按行拼接一个近似版本。
+const KB_DIFF_HIDDEN_AFTER = '（这份修改引用了你现在看不到的内容，全文不再给你显示）'
+function roleAfterOf(reader: Principal, s: KbDiffSuggestion): string {
   const kb = kbReaderOf({ kind: 'role', principal: reader } as Caller)
-  const hidden = researchRefsOf(s.kb_diff.path, s.kb_diff.after).filter(
-    (rid) => !researchRefVisible(kb, rid),
-  )
-  if (hidden.length === 0) return s.kb_diff.after
-  const lines = s.kb_diff.after.split('\n')
-  // 只在头部（第一行 `---` 到下一行 `---`）里删。
-  let end = -1
-  if (lines[0] === '---') end = lines.indexOf('---', 1)
-  const kept = lines.filter((line, i) => {
-    if (i <= 0 || end < 0 || i >= end) return true
-    const rid = sourceLineOf(line)
-    return rid === null || !hidden.includes(rid)
-  })
-  const text = kept.join('\n')
-  return hidden.some((rid) => text.includes(rid)) ? KB_DIFF_HIDDEN_AFTER : text
+  return researchRefsOf(s.kb_diff.path, s.kb_diff.after).some((rid) => !researchRefVisible(kb, rid))
+    ? KB_DIFF_HIDDEN_AFTER
+    : s.kb_diff.after
 }
 
 /** 来源标记里它此刻读不到的外部调研（`kb:` 项）去掉；全去掉时不给标记（"有外部内容"仍由摘要的 `external` 说明）。 */
-export function roleProvenanceOf(
+function roleProvenanceOf(
   reader: Principal,
   provenance: Provenance | undefined,
 ): Provenance | undefined {
@@ -270,6 +247,7 @@ export async function reviewOf(deps: KbDiffDeps, s: KbDiffSuggestion): Promise<R
     }
   }
   if (found.data.state === 'mismatch') return { state: 'history_mismatch', current, diff, research }
+  if (!facts.data.commit) return unavailable
   if (facts.data.base !== s.kb_diff.base) return { state: 'base_changed', current, diff, research }
   return {
     state: 'ready',

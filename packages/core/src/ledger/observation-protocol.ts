@@ -443,9 +443,9 @@ export const suggestionsShowData = z
 /** 批准任务建议：带本人选的组合。 */
 export const taskSuggestionApproveRequest = z.strictObject({
   fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
-  assignee: suggestionAssigneeChoice,
+  assignee: suggestionAssigneeChoice.optional(),
   deliverable: deliverableName.optional(),
-  readonly: z.boolean(),
+  readonly: z.boolean().optional(),
 })
 
 /** 批准知识差异：只带指纹（建议编号在路径里），不接受正文（D5"批的就是显示的那份"）。 */

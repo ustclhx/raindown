@@ -362,6 +362,23 @@ describe('只有本人能批或驳回', () => {
 })
 
 describe('批的是当时显示的那一件事', () => {
+  test('只传指纹按建议种类处理，执行人和只读都不能被悄悄改成缺省值', async () => {
+    const e = await setup()
+    const id = await proposed(e, TRIAGE, { task: { goal: GOAL, assignee: 'aa' } })
+    const submit = (fingerprint: string) =>
+      e.call('POST', `/v1/suggestions/${id}/approve`, { fingerprint })
+    for (const query of ['', '?assignee=none&readonly=true']) {
+      const result = await submit(await fingerprint(e, id, query))
+      expect([result.status, result.body.error?.code, tasksFrom(e, id).length]).toEqual([
+        409,
+        'suggestion_changed',
+        0,
+      ])
+    }
+    const result = await submit(await fingerprint(e, id, '?assignee=none'))
+    expect(result.body.data.effect).toMatchObject({ kind: 'task', readonly: false })
+  })
+
   test('批准：同一批写下任务与批准，任务以本人身份建、上下文含建议与出自的任务；条目以 approved 关闭', async () => {
     const e = await setup()
     const from = await e.create({ readonly: true, assignee: 'triage' })

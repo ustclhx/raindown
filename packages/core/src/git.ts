@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fail, ok, type Result } from './result.ts'
 
@@ -140,8 +142,8 @@ export interface CommitOptions extends GitOptions {
   author: GitAuthor
   /** 只提交这些路径（相对仓库根）；省略时提交已暂存的全部内容。 */
   paths?: string[]
-  /** `paths` 已由调用方暂存（含删除）：只限定提交范围，不再 `git add`。 */
-  staged?: boolean
+  /** 只提交已核对的对象。git commit -- <路径> 会重新读取工作区。 */
+  snapshot?: { head: string | null; entries: { path: string; mode: string; oid: string | null }[] }
   allowEmpty?: boolean
   /** 跳过提交前钩子；只用于内容完全来自 Raindown 模板的提交。 */
   noVerify?: boolean
@@ -152,8 +154,52 @@ export async function gitCommit(
   dir: string,
   opts: CommitOptions,
 ): Promise<Result<{ sha: string }>> {
-  const { message, author, paths, staged, allowEmpty, noVerify, ...exec } = opts
-  if (paths && paths.length > 0 && !staged) {
+  const { message, author, paths, snapshot, allowEmpty, noVerify, ...exec } = opts
+  if (snapshot) {
+    const tmp = await mkdtemp(join(tmpdir(), 'raindown-index-')).catch(() => null)
+    if (!tmp) return fail('failure', 'git_failed', '临时目录不可用，无法准备提交')
+    try {
+      const env = { ...(exec.env ?? process.env), GIT_INDEX_FILE: join(tmp, 'index') }
+      // 不让完整索引提交结束本人正在处理的合并或拣选。
+      const state = await git(
+        dir,
+        [
+          'rev-parse',
+          '--git-path',
+          'MERGE_HEAD',
+          '--git-path',
+          'CHERRY_PICK_HEAD',
+          '--git-path',
+          'REVERT_HEAD',
+        ],
+        exec,
+      )
+      if (
+        state.code !== 0 ||
+        state.stdout
+          .trim()
+          .split('\n')
+          .some((p) => existsSync(p.startsWith('/') ? p : join(dir, p)))
+      )
+        return fail('failure', 'git_failed', '请先完成知识库中进行到一半的合并、拣选或撤销')
+      const read = await git(dir, ['read-tree', snapshot.head ?? '--empty'], { ...exec, env })
+      const input = snapshot.entries
+        .map((e) =>
+          e.oid === null
+            ? `0 ${'0'.repeat(snapshot.head?.length ?? 40)}\t${e.path}\0`
+            : `${e.mode} ${e.oid}\t${e.path}\0`,
+        )
+        .join('')
+      const staged = await git(dir, ['update-index', '-z', '--index-info'], { ...exec, env, input })
+      const current = await git(dir, ['rev-parse', '--verify', '-q', 'HEAD'], exec)
+      if (read.code !== 0 || staged.code !== 0 || (current.stdout.trim() || null) !== snapshot.head)
+        return fail('failure', 'git_failed', '暂存内容或提交已经改变，请重新核对')
+      return await gitCommit(dir, { ...exec, env, message, author })
+    } finally {
+      await rm(tmp, { recursive: true, force: true })
+    }
+  }
+  if (paths && paths.length > 0) {
     const add = await git(dir, ['add', '--', ...paths], exec)
     if (add.code !== 0) return fail('failure', 'git_failed', `git add 失败：${add.stderr.trim()}`)
   }

@@ -180,7 +180,11 @@ const REVIEW_TEXT = {
 function describeKbDiff(d: ShowData, c: Extract<ShowData['content'], { kind: 'kb_diff' }>): string {
   const quote = (text: string) => (d.suggestion.external ? text.replace(/^/gmu, '│ ') : text)
   const review = d.kb_review
-  const diff = review ? review.diff : c.kb_diff.after
+  // 基线是本人可能手改过的原文。控制符按码点显示，不改变批准所用的字节。
+  const diff = (review ? review.diff : c.kb_diff.after).replace(
+    /(?![\n\t])[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu,
+    (ch) => `\\u{${ch.codePointAt(0)?.toString(16)}}`,
+  )
   return [
     summaryLine(d.suggestion),
     d.by_in_scope ? '' : '提议的角色已不在这个项目。',

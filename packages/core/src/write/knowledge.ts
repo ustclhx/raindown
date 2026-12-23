@@ -13,6 +13,7 @@ import {
   readFileAt,
   readHeadCommit,
   readIndexEntries,
+  readIndexLog,
   readPatrolTree,
   readTreeId,
   type TreeEntry,
@@ -209,7 +210,7 @@ export type KbApprovalLookup =
   | { state: 'mismatch' }
 
 /**
- * 从当前提交往回找这条建议的批准标记（只认提交说明最后一行、固定格式）。找到最新的一次后核对：只有一个父提交；
+ * 从当前提交往回找这条建议的批准标记（只认提交说明最后一行、固定格式）。重复标记拒绝补账。唯一一次要核对：只有一个父提交；
  * 那次提交里目标文件的摘要等于 `after_digest`；父提交里的摘要等于 `base`；按父提交重算的指纹（含技能根版本）等于
  * 标记里的指纹。都对上是 `found`；对不上是 `mismatch`（"请人工核对"，不猜测成功）；没有标记是 `none`。
  * 只读，不写任何东西；读历史失败返回 `git_failed`（暂停，提示重试）。
@@ -223,7 +224,12 @@ export async function findKbApproval(
   const o = gitRead(opts.git)
   const found = await findCommitsMentioning(brain, `${APPROVAL_MARKER_PREFIX}${s.id} `, o)
   if (!found.ok) return historyFailed()
-  for (const c of found.data) {
+  const marked = found.data.filter((c) => {
+    const last = c.message.replace(/\n+$/, '').split('\n').at(-1)
+    return MARKER_RE.exec(last ?? '')?.[1] === s.id
+  })
+  if (marked.length > 1) return mismatch()
+  for (const c of marked) {
     const lines = c.message.replace(/\s+$/, '').split('\n')
     const m = MARKER_RE.exec(lines[lines.length - 1] ?? '')
     if (!m || m[1] !== s.id) continue
@@ -570,9 +576,14 @@ async function writeAtomic(abs: string, want: Want): Promise<void> {
   await mkdir(dirname(abs), { recursive: true })
   const mode = want.mode === '100755' ? 0o755 : 0o644
   const tmp = `${abs}.raindown-${process.pid}-${Date.now()}.tmp`
-  await writeFile(tmp, want.bytes, { mode, flag: 'wx' })
-  await chmod(tmp, mode)
-  await rename(tmp, abs)
+  try {
+    await writeFile(tmp, want.bytes, { mode, flag: 'wx' })
+    await chmod(tmp, mode)
+    await rename(tmp, abs)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') await unlink(tmp).catch(() => {})
+    throw err
+  }
 }
 
 async function applyChange(
@@ -592,6 +603,8 @@ async function applyChange(
   const view = await headView(brain, o)
   if (!view.ok) return view
   const head = view.data.commit
+  if (!head && plan.resume)
+    return fail('failure', 'not_initialized', '知识库还没有初始提交，请先完成初始化再批准')
   const facts = await readKbFacts(home, plan.id, plan.after, {
     ...(opts.git ? { git: opts.git } : {}),
     commit: head,
@@ -615,10 +628,16 @@ async function applyChange(
   if (!indexHead.ok) return indexHead
   const logHead = await headOf('log.md')
   if (!logHead.ok) return logHead
+  if (
+    view.data.tree.some(
+      (e) => [filePath, 'index.md', 'log.md'].includes(e.path) && (e.type !== 'blob' || !e.allowed),
+    )
+  )
+    return uncommitted()
   const indexed = await readIndexEntries(brain, [filePath, 'index.md', 'log.md'], o)
   if (!indexed.ok) return indexed
-  const indexOf = (path: string): IndexSide => {
-    const e = indexed.data.filter((x) => x.path === path)
+  const indexOf = (path: string, rows = indexed.data): IndexSide => {
+    const e = rows.filter((x) => x.path === path)
     if (e.length === 0) return { entry: null }
     if (e.length > 1) return { entry: { mode: '', oid: '', stage: 1 } }
     const one = e[0] as (typeof indexed.data)[number]
@@ -639,8 +658,19 @@ async function applyChange(
   // 日志：工作区已是"同一基线日志加一条本次的行"就沿用它（续做可能跨天），否则用今天的一行。
   const freshLine = formatLogLine(localDate(now), plan.op, 'user', plan.summary)
   let logText = `${withNewline(logBefore)}${freshLine}\n`
-  if (!strict && work.log.kind === 'file') {
-    const text = work.log.bytes.toString('utf8')
+  if (!strict) {
+    const stagedLog = indexOf('log.md')
+    let text = work.log.kind === 'file' ? work.log.bytes.toString('utf8') : ''
+    // 跨日重试时本人可能只还原了工作区。保留已经暂存的那一条原始日志。
+    if (
+      sameSide(work.log, logHead.data) &&
+      !sameIndex(stagedLog, logHead.data) &&
+      stagedLog.entry?.stage === 0
+    ) {
+      const previous = await readIndexLog(brain, o)
+      if (!previous.ok) return previous
+      text = previous.data
+    }
     const prefix = withNewline(logBefore)
     if (text.startsWith(prefix) && text.endsWith('\n')) {
       const added = text.slice(prefix.length, -1)
@@ -653,7 +683,10 @@ async function applyChange(
       head: targetHead.data,
       want: {
         bytes: plan.after === null ? null : utf8(plan.after),
-        mode: targetHead.data.bytes === null ? '100644' : targetHead.data.mode,
+        mode:
+          targetHead.data.bytes === null || skillRootOf(plan.id) !== null
+            ? '100644'
+            : targetHead.data.mode,
       },
       index: indexOf(filePath),
       work: work.target,
@@ -714,57 +747,102 @@ async function applyChange(
       )
     }
   }
-  // 扫描会等外部进程：落盘前再核一次三处（不在锁里的手工改动）。
-  for (const s of slots) {
-    s.work = await worktreeSide(brain, s.path)
-    if (!slotOk(s, strict)) return uncommitted()
+  const pathsToCommit = slots.map((s) => s.path)
+  const headUnchanged = async () => {
+    const current = await readHeadCommit(brain, o)
+    return current.ok && current.data === head
   }
+  const approvedEntries: { path: string; mode: string; oid: string | null }[] = []
+  const unchanged = async (staged: boolean) => {
+    const current = await readIndexEntries(brain, pathsToCommit, o)
+    if (!current.ok || !(await headUnchanged())) return false
+    for (const slot of slots) {
+      const index = indexOf(slot.path, current.data)
+      if (!sameIndex(index, staged || sameIndex(slot.index, slot.want) ? slot.want : slot.head))
+        return false
+      if (staged)
+        approvedEntries.push({
+          path: slot.path,
+          mode: slot.want.mode,
+          oid: index.entry?.oid ?? null,
+        })
+      const work = await worktreeSide(brain, slot.path)
+      if (
+        !sameSide(
+          work,
+          staged || touched.includes(slot) || sameSide(slot.work, slot.want)
+            ? slot.want
+            : slot.head,
+        )
+      )
+        return false
+    }
+    return true
+  }
+  const touched: Slot[] = []
+  // 只还原这次确实写成、目前仍等于预期的项。提交已改变时不再猜测。
+  const restore = async (staged: boolean) => {
+    if (!(await headUnchanged())) return
+    for (const slot of touched.reverse()) {
+      if (sameSide(await worktreeSide(brain, slot.path), slot.want))
+        await writeAtomic(join(brain, slot.path), slot.head)
+    }
+    if (!staged) return
+    const current = await readIndexEntries(brain, pathsToCommit, o)
+    if (!current.ok) return
+    const reset = slots
+      .filter(
+        (s) => !sameIndex(s.index, s.want) && sameIndex(indexOf(s.path, current.data), s.want),
+      )
+      .map((s) => s.path)
+    if (reset.length) await git(brain, ['reset', '-q', '--', ...reset], opts.git ?? {})
+  }
+  const failed = () =>
+    fail('failure', 'write_failed', '未能保存知识修改，请检查磁盘、文件和暂存区后重试')
   await interrupt('checked')
-
-  // ⑤ 写目标、索引、日志（已是预期值的不重复写），只暂存、提交这三个路径。
-  const touched: { slot: Slot; before: Side }[] = []
-  const write = async (s: Slot, point: KbApprovePoint) => {
-    if (!sameSide(s.work, s.want)) {
-      touched.push({ slot: s, before: s.work })
-      await writeAtomic(join(brain, s.path), s.want)
+  if (!(await unchanged(false))) return uncommitted()
+  const points = ['target', 'index', 'log'] as const
+  for (const [i, slot] of slots.entries()) {
+    if (!sameSide(slot.work, slot.want)) {
+      try {
+        if (!sameSide(await worktreeSide(brain, slot.path), slot.head)) {
+          await restore(false)
+          return uncommitted()
+        }
+        await writeAtomic(join(brain, slot.path), slot.want)
+        touched.push(slot)
+      } catch {
+        await restore(false).catch(() => {})
+        return failed()
+      }
     }
-    await interrupt(point)
+    await interrupt(points[i] as KbApprovePoint)
   }
-  const [target, index, log] = slots as [Slot, Slot, Slot]
-  await write(target, 'target')
-  await write(index, 'index')
-  await write(log, 'log')
-  const stagedFromHead = slots.filter((s) => !sameIndex(s.index, s.want)).map((s) => s.path)
-  const committedPaths = slots.map((s) => s.path)
-  const restore = async () => {
-    for (const t of touched.reverse()) {
-      const b = t.before
-      await writeAtomic(
-        join(brain, t.slot.path),
-        b.kind === 'file' ? { bytes: b.bytes, mode: b.mode } : { bytes: null, mode: '100644' },
-      ).catch(() => {})
-    }
-    if (head !== null && stagedFromHead.length > 0)
-      await git(brain, ['reset', '-q', '--', ...stagedFromHead], opts.git ?? {})
+  if (!(await unchanged(false))) {
+    await restore(false)
+    return uncommitted()
   }
-  const add = await git(brain, ['add', '-A', '--', ...committedPaths], opts.git ?? {})
+  const add = await git(brain, ['add', '-A', '--', ...pathsToCommit], opts.git ?? {})
   if (add.code !== 0) {
-    await restore()
+    await restore(false)
     return hideWriteDiagnostics(
       { ok: false, error: { kind: 'failure', code: 'git_failed', message: 'add' } },
       SAVE_SUBJECT,
     )
   }
   await interrupt('staged')
+  if (!(await unchanged(true))) {
+    await restore(true)
+    return uncommitted()
+  }
   const c = await gitCommit(brain, {
     ...(opts.git ?? {}),
     message: plan.message,
     author: raindownAuthor('user'),
-    paths: committedPaths,
-    staged: true,
+    snapshot: { head, entries: approvedEntries },
   })
   if (!c.ok) {
-    await restore()
+    await restore(true)
     return hideWriteDiagnostics(c, SAVE_SUBJECT)
   }
   await interrupt('committed')

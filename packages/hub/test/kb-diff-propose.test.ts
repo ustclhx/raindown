@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { NO_NEWLINE_MARK } from '@raindown/core'
-import { internalHeaderOf } from '../../core/test/helpers.ts'
+import { NO_NEWLINE_MARK, suggestionShowOp } from '@raindown/core'
+import { internalHeaderOf, skillHeaderOf } from '../../core/test/helpers.ts'
 import { actOnInbox } from '../src/inbox/actions.ts'
 import { OTHER_WS, WS } from './delivery-fixtures.ts'
 import {
@@ -142,6 +142,69 @@ describe('提一份知识差异', () => {
     // 正向对照：自己项目里的条目能提。
     expect((await proposeKb(e, NARROW, RESOURCE, resourceDoc())).status).toBe(201)
     expect(seq(e) - before).toBeGreaterThan(0)
+  })
+
+  test('库里多了角色看不到的规范、别的项目的内部知识和技能：除了撞上同一个名字，提、列、看的返回都不变', async () => {
+    const plain = await setup()
+    const full = await setup()
+    const skillText = (workspace: string) =>
+      doc(skillHeaderOf('hidden-skill', { workspace }), '隐藏技能正文\n')
+    put(full, `${NORM}.md`, normDoc(1, '隐藏规范正文\n'))
+    put(
+      full,
+      'internal/domains/hidden-com.md',
+      doc(internalHeaderOf('resource', { workspace: OTHER_WS, title: '隐藏标题' })),
+    )
+    put(full, 'skills/hidden-skill/SKILL.md', skillText(OTHER_WS))
+    await commitBrain(full, '加角色看不到的条目')
+    // 引用看不到的条目、范围外的目标、格式错、正常提交，再列出和查看。
+    const refs = (id: string) => resourceDoc({ sources: [id] })
+    const run = async (e: KbEnv) => {
+      const outs: string[] = []
+      const keep = (r: { status: number; text: string }) =>
+        outs.push(
+          `${r.status} ${r.text}`
+            .replace(/sg-[0-9a-f]{12}/g, 'sg-ID')
+            .replace(/\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d)/g, 'AT'),
+        )
+      for (const id of [NORM, 'internal/domains/hidden-com', 'skills/hidden-skill']) {
+        keep(await proposeKb(e, NARROW, RESOURCE, refs(id)))
+      }
+      keep(await proposeKb(e, NARROW, NORM, normDoc(2)))
+      keep(
+        await proposeKb(
+          e,
+          NARROW,
+          'internal/domains/hidden-com',
+          resourceDoc({ workspace: OTHER_WS }),
+        ),
+      )
+      keep(await proposeKb(e, NARROW, 'skills/hidden-skill', skillText(OTHER_WS)))
+      keep(await proposeKb(e, NARROW, RESOURCE, resourceDoc({ title: '' })))
+      const ok = await proposeKb(e, NARROW, RESOURCE, resourceDoc())
+      keep(ok)
+      keep(await e.roleCall(NARROW, 'GET', '/v1/suggestions'))
+      keep(await e.roleCall(NARROW, 'GET', `/v1/suggestions/${ok.body.data.suggestion.id}`))
+      return outs
+    }
+    const a = await run(plain)
+    const b = await run(full)
+    expect(a.map((x) => x.slice(0, 3))).toEqual([
+      ...['400', '400', '400', '422', '422', '422', '400'],
+      ...['201', '200', '200'],
+    ])
+    expect(a.map((x, i) => x === b[i])).toEqual(a.map(() => true))
+    // 撞名：只说范围里没有，与目标在哪个项目、写了什么都无关，也不带出标题。
+    const taken = await proposeKb(full, NARROW, 'internal/domains/hidden-com', resourceDoc())
+    const takenSkill = await proposeKb(full, NARROW, 'skills/hidden-skill', skillText(WS))
+    const nowhere = await proposeKb(
+      full,
+      NARROW,
+      'internal/domains/none-com',
+      resourceDoc({ workspace: 'ws/nowhere' }),
+    )
+    expect(err(taken)).toEqual([422, 'unknown_workspace'])
+    expect([taken.text === nowhere.text, takenSkill.text === nowhere.text]).toEqual([true, true])
   })
 
   test('两种能力分开判：只开 kb_propose 的能提差异不能提任务；两种都开的都能；只开 task_propose 的不能提差异；都没开的入口就被拒；收回后被拒', async () => {
@@ -325,6 +388,21 @@ describe('外部调研的引用与来源标记', () => {
 })
 
 describe('审阅只读：本人看完整差异，提议的角色看按当前范围构造的内容', () => {
+  test('命令行把手改基线的控制字符显示为码点，批准只写清洗后的新内容', async () => {
+    const e = await setup()
+    put(e, `${NORM}.md`, normDoc(1, '旧\r行\n'))
+    await commitBrain(e)
+    const after = normDoc(2, '新行\n')
+    const id = await proposedKb(e, CURATOR, NORM, after.replace('新行', '新\u200b行'))
+    const shown = await e.call('GET', `/v1/suggestions/${id}`)
+    const text = suggestionShowOp.human?.(shown.body.data)
+    expect(text).toContain('旧\\u{d}行')
+    expect(text).toContain('+新行')
+    expect(
+      (await approveKb(e, id, { fingerprint: shown.body.data.kb_review.fingerprint })).status,
+    ).toBe(200)
+    expect(readFileSync(join(brainOf(e), `${NORM}.md`), 'utf8')).toBe(after)
+  })
   test('本人：完整差异（删改、新增、末尾没有换行）、当前全文、ready 与指纹；角色：没有基线、摘要、指纹与审阅', async () => {
     const e = await setup()
     put(e, `${NORM}.md`, normDoc(1, '第一行\n第二行\n'))

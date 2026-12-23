@@ -299,3 +299,9 @@ export async function findCommitsMentioning(
   }
   return ok(out)
 }
+
+/** 只用于跨日恢复已暂存的批准日志。调用方仍要核对字节、模式、基线和唯一新行。 */
+export async function readIndexLog(brain: string, opts: GitReadOptions): Promise<Result<string>> {
+  const r = await git(brain, ['show', ':log.md'], opts)
+  return r.code === 0 ? ok(r.stdout) : gitFailed('暂存的知识日志')
+}

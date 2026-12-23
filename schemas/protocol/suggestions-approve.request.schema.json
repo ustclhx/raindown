@@ -37,9 +37,7 @@
         }
       },
       "required": [
-        "fingerprint",
-        "assignee",
-        "readonly"
+        "fingerprint"
       ],
       "additionalProperties": false
     },

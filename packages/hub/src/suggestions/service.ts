@@ -457,6 +457,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
     if (!checked.ok) return checked
     const facts = checked.data
     const write = async (): Promise<Result<SuggestionsCreateData>> => {
+      if (stopped()) return busy()
       // 取代：旧的那份已经写进知识库（找到批准标记）时不能取代（D5）。
       if (req.replaces !== undefined) {
         const old = ledger.getSuggestion(req.replaces)
@@ -648,6 +649,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
     if (s0.state !== 'pending') return recorded(s0, fingerprint)
     if (stopped()) return busy()
     return locked(async (lock): Promise<Result<SuggestionsApproveData>> => {
+      if (stopped()) return busy()
       const s = ledger.getSuggestion(s0.id)
       if (!s || !isKbDiffSuggestion(s)) return hidden()
       if (s.state !== 'pending') return recorded(s, fingerprint)
@@ -916,6 +918,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
         }
         const review = await reviewOf(kbDeps, s.payload)
         // 等待期间可能已被批准、驳回或取代：按此刻的状态重来一遍。
+        if (stopped()) return busy()
         const now = ledger.getSuggestion(id)
         if (now?.state !== 'pending') return this.show(reader, id, query)
         return ok({ ...base, by_in_scope: byInScope, kb_review: review })
@@ -1030,6 +1033,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       if (isKbDiffSuggestion(s)) {
         // 知识差异：持统一写锁，先按批准标记确认它没有已完成的提交（D5），驳回只写账本。
         return locked(async () => {
+          if (stopped()) return busy()
           // 等锁期间可能已被批准、取代：先按此刻的状态判。
           if (ledger.getSuggestion(id)?.state !== 'pending') return closed()
           const problem = await closableProblem(kbDeps, s.payload)

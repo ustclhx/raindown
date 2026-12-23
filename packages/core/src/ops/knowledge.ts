@@ -79,7 +79,10 @@ export const kbWriteOp = defineOperation({
     if (!denied.ok) return denied
     let content: string
     try {
-      content = await readFile(resolve(input.file), 'utf8')
+      const bytes = await readFile(resolve(input.file))
+      content = bytes.toString('utf8')
+      if (!Buffer.from(content, 'utf8').equals(bytes))
+        return fail('usage', 'invalid_arguments', '文件不是有效的 UTF-8 文本，请转换编码再写入')
     } catch {
       return fail('usage', 'invalid_arguments', '读不到 --file 指定的文件')
     }

@@ -839,10 +839,11 @@ describe('知识差异的正向对照（第 6 节）', () => {
     expect([
       cut.includes('"status":200'),
       cut.includes(TARGET_ID),
+      cut.includes('全文不再给你显示'),
       cut.includes('after_digest'),
       cut.includes('fingerprint'),
       cut.includes('"base"'),
-    ]).toEqual([true, false, false, false, false])
+    ]).toEqual([true, false, true, false, false, false])
   })
 })
 
