@@ -22,6 +22,7 @@ import {
 } from '../src/index.ts'
 import { initRaindownHome } from '../src/init.ts'
 import { doctorOptions } from './doctor-helpers.ts'
+import { writeSupervisorRoles } from './fixtures/supervisor-role-files.ts'
 import { tempHome, writeText } from './helpers.ts'
 
 const ts = '2026-10-26T08:00:00.000Z'
@@ -390,6 +391,7 @@ describe('workspace 的 supervisor 配置（1.2）', () => {
   test('doctor 显示每个 workspace 的 supervisor 设置，并报告配置错误', async () => {
     const home = tempHome('raindown-doctor-supervisor-')
     await initRaindownHome(home)
+    writeSupervisorRoles(home)
     const base = 'kind: product\nname: 测试\ndescription: 测试\nrepos: []\n'
     writeText(join(home, 'config/workspaces/on.yaml'), `id: on\n${base}`)
     writeText(

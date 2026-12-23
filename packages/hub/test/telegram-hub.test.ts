@@ -20,6 +20,7 @@ import {
   type TelegramLinkCodeData,
   type TelegramUnlinkData,
 } from '@raindown/core'
+import { writeSupervisorRoles } from '../../core/test/fixtures/supervisor-role-files.ts'
 import { type EventInput, openLedger, type RunningHub, runHub } from '../src/index.ts'
 import { drafts, must } from './ledger-helpers.ts'
 import { FakeTelegram, fakeBotToken, STRANGER_ID, USER_ID } from './telegram-fixtures.ts'
@@ -50,6 +51,7 @@ async function makeHome(o: { bound?: boolean; channels?: string } = {}) {
   const h = join(mkdtempSync(join(tmpdir(), 'raindown-telegram-hub-')), 'home')
   cleanups.push(() => rmSync(join(h, '..'), { recursive: true, force: true }))
   must(await initRaindownHome(h))
+  writeSupervisorRoles(h)
   mkdirSync(join(h, 'config', 'workspaces'), { recursive: true })
   // supervisor 唤醒需要登记仓库作为工作目录（/ask 会真正创建唤醒任务）。
   const repo = join(h, '..', 'repo')

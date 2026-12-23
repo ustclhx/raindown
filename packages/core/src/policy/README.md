@@ -257,14 +257,13 @@ gh 实际解析的仓库由节点检查（`packages/node/src/push-env.ts`，所�
 任何 `credential.*` 都禁止。注意：Git LFS 仓库会在 `.git/hooks` 里装 `pre-push`，会被 hook 检查拒绝，
 这类仓库的推送不会委托。**节点只在执行器能可靠确定命令实际执行目录时上报这些字段**：codex-orca 拿不到 Codex
 提权命令的实际 workdir，claude-sdk 的 Bash 会在调用之间保留 cwd，二者目前都不上报，因此
-**codex-orca 与 claude-sdk 的 `git push`、`gh pr create` 暂不委托给 supervisor**（`push_to`、
-`gh_scope` 不满足，交给用户）；白名单模板中的这两类规则要等执行器能提供可信的执行目录后才会生效。
+**以下模板中的 `git push`、`gh pr create|view|diff` 在这两个执行器中不会自动放行**。
+缺少可信执行目录时，`push_to` 和 `gh_scope` 条件不成立，请求仍交给用户。
 
-`raindown init` 生成的 `config/policies.yaml` 带一组注释掉的模板：supervisor 执行配置的 `task.create`
-auto（scope 用执行配置名 `supervisor`；workspace 由 D5 的 parent 与仓库检查约束，同一 workspace 的
-ws 级 `task.create` 规则会覆盖它），以及代回复白名单（`tool:CodexCommand` 与 `tool:Bash` 的
-`pnpm check|test|lint` 前缀、带 `gh_scope` 的 `pr.create` 与 `gh pr view|diff`、带 `push_to` 的
-`git.push`）。
+`raindown init` 生成的 `config/policies.yaml` 默认没有启用规则。注释中的示例按项目自动放行
+`tool:Verify`、`tool:CodexCommand` 和 `tool:Bash` 的 `pnpm check|test|lint` 前缀，
+以及带 `gh_scope` 的 `pr.create` 与 `gh pr view|diff`、带 `push_to` 的 `git.push`。
+取消注释前请确认整个项目的执行配置都可以使用这项权限。
 
 每个参与判定的动作都必须命中规则，否则该动作返回 `user`，最终取最保守的结果。
 只配置 workspace 的 `pr.merge: auto` 即可放行直接的 `gh pr merge`，无需另配工具规则；

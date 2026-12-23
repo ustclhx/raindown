@@ -1,5 +1,7 @@
 # Supervisor：AI 主管
 
+> 主管正在移除。`raindown init` 不再生成 `supervisor`、`merger` 执行配置，也不再在 `policies.yaml`、`schedules.yaml` 里放主管的示例；下文凡是说由它生成的，都只适用于以前建的目录。
+
 （变更 ④ add-m1-supervisor 与之后的 add-harness-neutral-coordination。设计依据见两个变更的 `design.md`，本文以 main 上的实际实现为准。）
 
 supervisor 是每个 workspace 的 AI 主管：你在手机上说一句话（`/ask`），它拆成任务交给 worker（Codex 等），

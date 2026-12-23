@@ -10,6 +10,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openDatabase, raindownPaths } from '../packages/core/src/index.ts'
+import { writeSupervisorRoles } from '../packages/core/test/fixtures/supervisor-role-files.ts'
 import { type ProbeTarget, startTarget } from '../packages/hub/test/probe-target.ts'
 import {
   BUN,
@@ -607,6 +608,7 @@ export async function controlDispatchAndSupervisor(w: World) {
       '',
     ].join('\n'),
   )
+  writeSupervisorRoles(w.home)
   const wake = await w.api('POST', '/v1/supervisor/wake', { workspace: 'ws/sup', text: '对照' })
   if (wake.status !== 200) throw new Error('唤醒主管没有成功')
   const reg = await w.api('POST', '/v1/nodes', {

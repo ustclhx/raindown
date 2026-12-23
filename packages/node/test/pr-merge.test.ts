@@ -13,6 +13,7 @@ import {
   taskResult,
 } from '@raindown/core'
 import { DEFAULT_ROLE_FILES } from '../../core/src/role-templates.ts'
+import { SUPERVISOR_ROLE_FILES } from '../../core/test/fixtures/supervisor-role-files.ts'
 import {
   createPrMergeExecutor,
   type ExecutorContext,
@@ -119,7 +120,7 @@ function setup(
   repos.push(r)
   // 角色模板：pr-merge 按当前角色配置核对开出 PR 的任务的有效类别。
   mkdirSync(join(r.home, 'config', 'roles'), { recursive: true })
-  for (const [name, text] of Object.entries(DEFAULT_ROLE_FILES)) {
+  for (const [name, text] of Object.entries({ ...DEFAULT_ROLE_FILES, ...SUPERVISOR_ROLE_FILES })) {
     writeFileSync(join(r.home, 'config', 'roles', name), text)
   }
   const contract = managedContract.parse({
@@ -856,7 +857,9 @@ describe('判定函数', () => {
 
 describe('经节点运行：等待流水线期间不被判为无进展', () => {
   test('默认 15 分钟无进展阈值下等待 20 分钟仍为 running，最终 failed(pipeline_timeout)；merger 模板 no_progress_minutes ≥ 35', async () => {
-    const minutes = /^no_progress_minutes:\s*(\d+)$/m.exec(DEFAULT_ROLE_FILES['merger.yaml'] ?? '')
+    const minutes = /^no_progress_minutes:\s*(\d+)$/m.exec(
+      SUPERVISOR_ROLE_FILES['merger.yaml'] ?? '',
+    )
     expect(Number(minutes?.[1])).toBeGreaterThanOrEqual(35)
 
     const s = setup({ gh: { runs: [[ghRun({ status: 'in_progress', conclusion: '' })]] } })

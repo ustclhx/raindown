@@ -16,6 +16,7 @@ import { HubClient, LEDGER_INCOMPATIBLE, raindownPaths } from '@raindown/core'
 import { commands } from '../../cli/src/commands/index.ts'
 import { runCli } from '../../cli/src/run.ts'
 import { useIsolatedEnv } from '../../cli/test/isolated-env.ts'
+import { writeSupervisorRoles } from '../../core/test/fixtures/supervisor-role-files.ts'
 import {
   acquireHubLock,
   hubTokensPath,
@@ -840,6 +841,7 @@ describe('非本人身份在三种入口都不能签收、退回', () => {
     await fake.register()
     const dispatch: string = (await fake.acquire())?.dispatch_token
     expect(dispatch).toBeString()
+    writeSupervisorRoles(home)
     // 唤醒令牌：给 ws/demo 下指令，supervisor 节点领到唤醒任务。
     expect((await cli('ask', 'ws/demo', '看一下进度')).doc.data.state).toBe('started')
     const sup = simNode('n-sup', ['executor:claude-sdk'])

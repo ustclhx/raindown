@@ -33,7 +33,7 @@ export async function checkPatrolRules(home: string, roles?: Role[]): Promise<Do
       ok: false,
       severity: 'info',
       message: `${ws.ref} 启用了 supervisor 但没有巡检规则：supervisor 只在指令与事件到来时唤醒，不会每日巡检`,
-      hint: `需要每日巡检时，在 config/schedules.yaml 取消注释巡检示例（payload.kind: ${SUPERVISOR_PATROL_KIND}，workspace: ${ws.ref}），见 docs/supervisor.md`,
+      hint: `需要每日巡检时，在 config/schedules.yaml 加一条巡检规则（payload.kind: ${SUPERVISOR_PATROL_KIND}，workspace: ${ws.ref}），见 docs/supervisor.md`,
     })
   }
   return checks

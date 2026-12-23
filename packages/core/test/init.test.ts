@@ -13,12 +13,14 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { parse } from 'yaml'
 import { loadDeliverable } from '../src/deliverables/load.ts'
 import { NO_REGISTERED_SECRETS } from '../src/deliverables/secrets.ts'
 import { findExecutable } from '../src/doctor.ts'
 import { git, gitCommit, raindownAuthor } from '../src/git.ts'
 import { resolveRaindownHome } from '../src/home.ts'
 import { formatInitReport, initRaindownHome } from '../src/init.ts'
+import { policyRuleSchema } from '../src/policy/config.ts'
 import { DEFAULT_REVIEWER_WRITABLE_PATHS } from '../src/role-templates.ts'
 import { loadRoles } from '../src/roles.ts'
 import { fakeStripeKey, snapshot, tempHome, writeText } from './helpers.ts'
@@ -81,7 +83,40 @@ describe('raindown init', () => {
     for (const [file, v] of before) expect(after.get(file)).toEqual(v)
   })
 
-  test('旧 home 补齐六个默认角色及提示词，在 config 提交；已有角色和提示词不覆盖', async () => {
+  test('新目录的 config/ 里没有主管与合并的任何配置（remove-supervisor 1）', async () => {
+    const home = tempHome('raindown-init-no-supervisor-')
+    await init(home)
+    const config = join(home, 'config')
+    const files = (await git(config, ['ls-files'])).stdout.trim().split('\n')
+    expect(files).toContain('policies.yaml')
+    const hits = files.filter((f) =>
+      /supervisor|merger|pr-merge|主管|代答|代批|代回复|自动合并/i.test(
+        `${f}\n${readFileSync(join(config, f), 'utf8')}`,
+      ),
+    )
+    expect(hits).toEqual([])
+  })
+
+  test('策略示例逐条启用时仅限指定项目，保留仓库和分支限制', async () => {
+    const home = tempHome('raindown-init-policies-')
+    await init(home)
+    const text = readFileSync(join(home, 'config/policies.yaml'), 'utf8')
+    const examples = text.match(/^# - scope: .*\n(?:# {3}.*\n)+/gm) ?? []
+    expect(examples).toHaveLength(15)
+    for (const example of examples) {
+      const enabled = example.replace(/^# /gm, '').replace('ws/<id>', 'ws/demo')
+      const rules = policyRuleSchema.array().parse(parse(text.replace(example, enabled)))
+      expect(rules).toHaveLength(1)
+      const [rule] = rules
+      expect(rule).toMatchObject({ scope: 'ws/demo', level: 'auto' })
+      if (rule?.action === 'git.push') expect(rule.when?.push_to).toBe('task_branch')
+      if (rule?.action === 'pr.create' || rule?.when?.command_prefix?.startsWith('gh ')) {
+        expect(rule.when?.gh_scope).toBe('workspace_repo')
+      }
+    }
+  })
+
+  test('旧 home 补齐四个默认角色及提示词，在 config 提交；已有角色和提示词不覆盖', async () => {
     const home = tempHome('raindown-init-roles-')
     await init(home)
     const config = join(home, 'config')
@@ -96,14 +131,10 @@ describe('raindown init', () => {
     const expected = [
       'dev.md',
       'dev.yaml',
-      'merger.md',
-      'merger.yaml',
       'pr-reviewer.md',
       'pr-reviewer.yaml',
       'reviewer.md',
       'reviewer.yaml',
-      'supervisor.md',
-      'supervisor.yaml',
       'triage.md',
       'triage.yaml',
     ]
@@ -124,14 +155,13 @@ describe('raindown init', () => {
         model: 'gpt-6.1-sol',
         effort: 'high',
         permissions: { approval: 'never', sandbox: 'danger-full-access' },
-        creatable_by: ['supervisor'],
+        creatable_by: [],
       }),
-      expect.objectContaining({ name: 'merger', kind: 'merge', executor: 'pr-merge' }),
       expect.objectContaining({
         name: 'pr-reviewer',
         kind: 'read',
         executor: 'claude-sdk',
-        creatable_by: ['supervisor'],
+        creatable_by: [],
         permissions: {
           permissionMode: 'default',
           setting_sources: [],
@@ -158,27 +188,6 @@ describe('raindown init', () => {
           allowedTools: ['Read', 'Glob', 'Grep', 'Bash(gh pr comment:*)', 'Bash(gh pr review:*)'],
           disallowedTools: ['NotebookEdit'],
           writable_paths: [...DEFAULT_REVIEWER_WRITABLE_PATHS],
-        },
-      }),
-      expect.objectContaining({
-        name: 'supervisor',
-        kind: 'supervisor',
-        executor: 'claude-sdk',
-        model: 'claude-opus-5-5',
-        permissions: {
-          permissionMode: 'default',
-          setting_sources: [],
-          read_scope: 'cwd',
-          allowedTools: ['Read', 'Grep', 'Glob'],
-          disallowedTools: [
-            'Bash',
-            'Edit',
-            'Write',
-            'MultiEdit',
-            'NotebookEdit',
-            'WebFetch',
-            'WebSearch',
-          ],
         },
       }),
       expect.objectContaining({

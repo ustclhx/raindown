@@ -10,6 +10,7 @@ import {
 } from '@raindown/core'
 import { handleRoleMcpHttp } from '@raindown/mcp'
 import { fixedOf, tallied } from '../../core/test/fixtures/outcome-events.ts'
+import { writeSupervisorRoles } from '../../core/test/fixtures/supervisor-role-files.ts'
 import type { EvidenceService } from '../src/delivery/evidence.ts'
 import { openLedger, type RunningHub, runHub } from '../src/index.ts'
 import type { McpEntryTrace } from '../src/mcp-entry/index.ts'
@@ -103,6 +104,7 @@ export interface GuardHub {
 
 export async function startGuardHub(roots: string[]): Promise<GuardHub> {
   const home = await roleHome(roots, 'raindown-guard-')
+  writeSupervisorRoles(home)
   // 唤醒令牌需要启用 supervisor 的项目（登记一个仓库作为工作目录）。
   const repo = mkdtempSync(join(tmpdir(), 'raindown-guard-repo-'))
   roots.push(repo)

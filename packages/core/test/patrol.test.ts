@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { parse } from 'yaml'
 import {
   runDoctor as actualDoctor,
   checkPatrolRules,
@@ -10,14 +9,13 @@ import {
   git,
   initRaindownHome,
   loadSchedulesConfig,
-  SUPERVISOR_PATROL_KIND,
-  scheduleRuleSchema,
 } from '../src/index.ts'
 import { SCHEDULES_YAML } from '../src/templates.ts'
 import { doctorOptions } from './doctor-helpers.ts'
+import { writeSupervisorRoles } from './fixtures/supervisor-role-files.ts'
 import { tempHome, writeText } from './helpers.ts'
 
-/** 巡检（add-m1-supervisor D13；tasks 6.2）：init 生成注释掉的示例、doctor 提示缺少巡检规则。 */
+/** 巡检（add-m1-supervisor D13；tasks 6.2）：init 生成没有规则的 schedules.yaml、doctor 提示缺少巡检规则。 */
 
 const init = async (home: string) => {
   const r = await initRaindownHome(home)
@@ -35,25 +33,7 @@ function workspace(home: string, id: string, extra = '') {
   return repo
 }
 
-describe('raindown init 的巡检示例（D13）', () => {
-  test('模板全部注释掉；取消注释并换成实际 workspace 后是一条合法的巡检规则', () => {
-    expect(parse(SCHEDULES_YAML)).toBeNull()
-    const lines = SCHEDULES_YAML.split('\n')
-      .filter((l) => l.startsWith('# '))
-      .map((l) => l.slice(2))
-    const rules = parse(
-      lines.join('\n').replaceAll('ws/<id>', 'ws/product-res').replaceAll('<id>', 'product-res'),
-    ) as unknown[]
-    expect(rules).toHaveLength(1)
-    const rule = scheduleRuleSchema.parse(rules[0])
-    expect(rule).toEqual({
-      id: 'patrol-product-res',
-      cron: '0 9 * * *',
-      workspace: 'ws/product-res',
-      payload: { kind: SUPERVISOR_PATROL_KIND },
-    })
-  })
-
+describe('raindown init 的 schedules.yaml', () => {
   test('新 home 生成 config/schedules.yaml 并提交；默认不启用任何规则', async () => {
     const home = tempHome('raindown-patrol-init-')
     await init(home)
@@ -85,6 +65,7 @@ describe('doctor：启用 supervisor 却没有巡检规则（D13）', () => {
   test('有仓库、启用、没有巡检规则的 workspace 给 info；有规则、未启用、无仓库、global 不提示', async () => {
     const home = tempHome('raindown-patrol-doctor-')
     await init(home)
+    writeSupervisorRoles(home)
     const repos = [
       workspace(home, 'none'),
       workspace(home, 'patrolled'),

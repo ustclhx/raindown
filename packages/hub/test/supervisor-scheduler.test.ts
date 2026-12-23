@@ -461,6 +461,7 @@ describe('队列、合并与串行（3.2）', () => {
       expect(await wakeCount(off)).toBe(0)
       const r = await off.scheduler.instruct(WS, '看看', 'cli')
       expect(r).toMatchObject({ ok: false, error: { code: 'supervisor_disabled' } })
+      if (!r.ok) expect(r.error.message).not.toContain('raindown init')
       expect(
         off.store.eventsAfter(0, {}, 100).filter((e) => e.type === 'user.instruction'),
       ).toHaveLength(1)

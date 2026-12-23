@@ -4,13 +4,14 @@ import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { HUB_TOKEN_ENV, type Result, raindownPaths } from '@raindown/core'
 import { openLedger, type RunningHub, runHub } from '@raindown/hub'
+import { writeSupervisorRoles } from '../../core/test/fixtures/supervisor-role-files.ts'
 import { initTempHome } from '../../mcp/test/helpers.ts'
 import { commands } from '../src/commands/index.ts'
 import { runCli } from '../src/run.ts'
 
 /**
  * `raindown ask`、`raindown supervisor wake [--release]`、`raindown supervisor status`（add-m1-supervisor 3.4）：
- * 真实中枢（随机端口、临时 RAINDOWN_HOME，raindown init 生成的 supervisor 角色），不启动节点。
+ * 真实中枢（随机端口、临时 RAINDOWN_HOME，supervisor 角色用测试夹具），不启动节点。
  */
 
 let home: string
@@ -25,6 +26,7 @@ function data<T>(r: Result<T>): T {
 
 beforeAll(async () => {
   home = await initTempHome('raindown-supervisor-cli-')
+  writeSupervisorRoles(home)
   const repo = join(home, '..', 'repo')
   mkdirSync(repo, { recursive: true })
   const yaml = (id: string, extra = '') =>

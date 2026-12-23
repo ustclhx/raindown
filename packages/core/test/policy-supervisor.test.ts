@@ -544,7 +544,7 @@ describe('command_prefix 严格匹配（所有档位）', () => {
   })
 })
 
-describe('policies.yaml 模板的代回复白名单', () => {
+describe('policies.yaml 模板的示例规则', () => {
   const ruleLines = POLICIES_YAML.split('\n')
     .filter((line) => line.startsWith('# '))
     .map((line) => line.slice(2))
@@ -554,28 +554,19 @@ describe('policies.yaml 模板的代回复白名单', () => {
   })()
   const context: PolicyContext = { ...pushContext, gh_env_ok: true }
 
-  test('模板本身全部注释掉，取消注释后每条规则都合法', () => {
+  test('模板本身全部注释掉，取消注释后每条规则都合法，档位都是 auto', () => {
     expect(parse(POLICIES_YAML)).toBeNull()
-    expect(rules.length).toBe(16)
-  })
-
-  test('supervisor 建任务模板：只对 supervisor 角色自动放行', () => {
-    expect(
-      check(rules, 'mcp__raindown__task_create_managed', undefined, {}, 'supervisor').level,
-    ).toBe('auto')
-    expect(check(rules, 'mcp__raindown__task_create_managed', undefined, {}, 'dev').level).toBe(
-      'user',
-    )
-    expect(check(rules, 'Bash', 'raindown task create --role dev x', {}, 'dev').level).toBe('user')
+    expect(new Set(rules.map((r) => r.rule.level))).toEqual(new Set(['auto']))
+    expect(rules.length).toBe(15)
   })
 
   test.each([
-    ['pnpm check', 'supervisor'],
-    ['pnpm test', 'supervisor'],
-    ['pnpm lint', 'supervisor'],
-    ['pnpm test --x', 'supervisor'],
-    ['pnpm lint --fix', 'supervisor'],
-    ['pnpm test -- --watch=false', 'supervisor'],
+    ['pnpm check', 'auto'],
+    ['pnpm test', 'auto'],
+    ['pnpm lint', 'auto'],
+    ['pnpm test --x', 'auto'],
+    ['pnpm lint --fix', 'auto'],
+    ['pnpm test -- --watch=false', 'auto'],
     ['pnpm test:e2e', 'user'],
     ['pnpm testx', 'user'],
     ['pnpm checks', 'user'],
@@ -603,16 +594,16 @@ describe('policies.yaml 模板的代回复白名单', () => {
   })
 
   test.each([
-    ['gh pr create --fill', 'supervisor'],
-    ['gh pr view 12', 'supervisor'],
-    ['gh pr diff 12', 'supervisor'],
+    ['gh pr create --fill', 'auto'],
+    ['gh pr view 12', 'auto'],
+    ['gh pr diff 12', 'auto'],
     ['gh pr view 12 -R o/r', 'user'],
     ['gh pr diff https://github.com/o/r/pull/1', 'user'],
     ['GH_REPO=o/r gh pr view 1', 'user'],
     ['gh pr create --body-file ~/.config/gh/hosts.yml', 'user'],
     ['gh pr merge 12', 'user'],
     ['gh pr view 12 && gh pr diff 12', 'user'],
-    ['git push -u origin ustclhx/t-1', 'supervisor'],
+    ['git push -u origin ustclhx/t-1', 'auto'],
     ['git push origin main', 'user'],
     ['git push origin HEAD:main', 'user'],
     ['git push --force origin ustclhx/t-1', 'user'],

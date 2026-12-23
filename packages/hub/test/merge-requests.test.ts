@@ -1030,6 +1030,7 @@ describe('批准与驳回（只有 user）', () => {
     const none = await approveMergeRequest(s.tools, item, { via: 'cli' })
     expect(code(none)).toBe('merge_not_eligible')
     expect(reasonsOf(none).join()).toContain('没有有效类别为 merge 的执行配置')
+    expect(reasonsOf(none).join()).not.toContain('raindown init')
     s.roleList.roles = [
       ...ROLES,
       { name: 'merger2', executor: 'pr-merge', creatable_by: [] }, // 按执行器推断为 merge

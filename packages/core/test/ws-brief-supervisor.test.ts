@@ -7,12 +7,14 @@ import { hubBriefSections, wsBriefOp } from '../src/ops/workspace.ts'
 import type { Result } from '../src/result.ts'
 import { renderJournalRecord } from '../src/write/api.ts'
 import { briefHash, writeBrief } from '../src/write/brief.ts'
+import { writeSupervisorRoles } from './fixtures/supervisor-role-files.ts'
 import { initTempHome, internalHeaderOf, isolateHub, writeKbFile, writeText } from './helpers.ts'
 
 const homes: string[] = []
 const restores: (() => void)[] = []
 async function home() {
   const h = await initTempHome('raindown-wsbrief-')
+  writeSupervisorRoles(h)
   // 不连真实中枢：端口不可达、清除 RAINDOWN_HUB_TOKEN；需要中枢数据的用例注入 fetch。
   restores.push(isolateHub(h))
   homes.push(h)
