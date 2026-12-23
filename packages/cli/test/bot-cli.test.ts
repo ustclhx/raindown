@@ -103,7 +103,7 @@ describe('raindown bot', () => {
       '对应的角色：demo-role',
       '记忆/每日 笔记.md（2.0 KB）',
       '命中的规则：demo-rule',
-      'assets（3 个）：不是 Markdown',
+      'assets（3 个）：不是能存的文字文件',
     ]) {
       expect(show.text).toContain(text)
     }
