@@ -225,7 +225,7 @@ const decisionHeader = z
     measure: measureSchema.optional(),
     judge_on: date(
       'judge_on',
-      '判定日：这一天早上按度量判成效；要晚于 decided_on，与 measure 一起写',
+      '判定日：这一天早上按成效目标判成效；要晚于 decided_on，与 measure 一起写',
     ).optional(),
     ...Object.fromEntries(
       DECISION_RESERVED_KEYS.map((k) => [

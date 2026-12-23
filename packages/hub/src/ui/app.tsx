@@ -29,6 +29,7 @@ import type { SuggestionService } from '../suggestions/service.ts'
 import { proposalOf } from '../supervisor-tools/task-proposals.ts'
 import { APP_CSS, APP_JS, ICON_SVG } from './assets.ts'
 import { type KnowledgePagesDeps, mountKnowledgePages } from './knowledge-routes.tsx'
+import { createOutcomePages, type OutcomePagesDeps } from './outcome-routes.tsx'
 import { Board, type BoardModel, BoardPage, LoginPage, type UiItem } from './page.tsx'
 import { mountRolePages, type RolePagesDeps } from './role-routes.tsx'
 import { SESSION_TTL_MS, type UiSessions } from './sessions.ts'
@@ -108,7 +109,12 @@ export interface UiAppDeps {
    * 知识页（add-reviewed-knowledge 第 8B 节）：Raindown 在停时不写；策略里的动作给规范"怎么检查"做选项。
    * 需要同时提供 `delivery`；未提供时知识页不挂载。
    */
-  knowledge?: Pick<KnowledgePagesDeps, 'stopping' | 'policyActions'>
+  knowledge?: Pick<KnowledgePagesDeps, 'stopping' | 'policyActions' | 'reportTime'>
+  /**
+   * 决策成效（add-decision-outcomes 第 7 节）：成效页、项目页顶部、任务页两节、日报页一节。按当前决策现算的部分
+   * 与每天算日报的钟点由中枢给；需要同时提供 `delivery`；未提供时成效页不挂载，其他页不显示成效。
+   */
+  outcomes?: Pick<OutcomePagesDeps, 'preview' | 'reportTime' | 'names'>
 }
 
 const uiActRequest = z.strictObject({
@@ -390,10 +396,20 @@ export function createUiApp(deps: UiAppDeps): Hono {
       },
       login,
     }
+    const outcomes = deps.outcomes
+      ? createOutcomePages({
+          ...deps.outcomes,
+          ledger: deps.inbox.ledger,
+          registeredSecrets: deps.delivery.registeredSecrets,
+          now,
+        })
+      : undefined
+    outcomes?.mount(app, gate)
     mountTaskPages(
       app,
       {
         ...deps.delivery,
+        ...(outcomes ? { outcomes } : {}),
         ledger: deps.inbox.ledger,
         tasks: deps.inbox.tasks,
         home: deps.inbox.home,
@@ -408,6 +424,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
         app,
         {
           ...deps.sources,
+          ...(outcomes ? { outcomes } : {}),
           home: deps.inbox.home,
           ledger: deps.inbox.ledger,
           ...(deps.roles ? { principals: deps.roles.principals } : {}),
@@ -422,6 +439,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
         app,
         {
           suggestions: deps.suggestions,
+          ...(deps.knowledge?.reportTime ? { reportTime: deps.knowledge.reportTime } : {}),
           ledger: deps.inbox.ledger,
           home: deps.inbox.home,
           registeredSecrets: deps.delivery.registeredSecrets,

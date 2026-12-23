@@ -2,6 +2,7 @@
 import {
   type DailyReport,
   type DailyReportSource,
+  type OutcomeSummaryView,
   REPORT_DIRECTORY_UNAVAILABLE_TEXT,
   REPORT_KNOWLEDGE_PATROL_TEXT,
   reportAllClear,
@@ -14,6 +15,7 @@ import {
 } from '@raindown/core'
 import type { FC } from 'hono/jsx'
 import { KB_PATROL } from './knowledge-views.tsx'
+import { ReportOutcomes } from './outcome-views.tsx'
 import { Crumbs, Shell } from './page.tsx'
 import { reportAnchor, sourceHref } from './source-views.tsx'
 import { TopBar } from './task-views.tsx'
@@ -37,6 +39,8 @@ export interface ReportPageModel {
   latest: string | null
   /** 数据源现在的名字（按标识）；已删或设置读不出的不在里面，页面只写标识。 */
   names: ReadonlyMap<string, string>
+  /** 这份日报成效一节里每一份的成效记录（按编号；找不到的只写日报里的标题与结论）。 */
+  outcomes: ReadonlyMap<string, OutcomeSummaryView>
 }
 
 const KIND_TEXT = { probe: '探测', push: '推送' } as const
@@ -127,6 +131,8 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
         ))}
         <KnowledgeLine report={r} />
       </section>
+
+      <ReportOutcomes rows={r.outcomes ?? []} views={model.outcomes} />
     </>
   )
 }

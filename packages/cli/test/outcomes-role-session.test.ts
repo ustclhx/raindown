@@ -86,7 +86,7 @@ test('角色会话 kb_get 读决策：带成效与那一句人话；六个工具
       verdict: 'missed',
       judge_on: '2026-12-23',
       late: false,
-      sentence: '未达标：坏的比例 3.0%（100 次里 3 次），目标不超过 2%。',
+      sentence: '未达标：实测 3.0%（100 次里 3 次），目标不超过 2%。',
     },
   ])
   expect(got.text).not.toContain('"commit"')

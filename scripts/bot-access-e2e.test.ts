@@ -772,6 +772,10 @@ describe('bot 接入：不开模型的端到端', () => {
   async function snapshotRun(copy: string, status: number, tag: string) {
     rx.respond('aa', status)
     const n0 = rx.count('aa')
+    // 从启动前的位置数起：启动备份可能写在 `hub.started` 之前，也可能在之后。
+    const ledger = await openDatabase(raindownPaths(copy).ledgerDb)
+    const before = (ledger.prepare('SELECT MAX(seq) AS n FROM events').get() as { n: number }).n
+    ledger.close()
     const h = await startClockHub(copy)
     try {
       const id = ids.snapshot as string
@@ -780,11 +784,7 @@ describe('bot 接入：不开模型的端到端', () => {
         const db = await openDatabase(raindownPaths(copy).ledgerDb)
         try {
           const types = (
-            db
-              .prepare(
-                "SELECT type FROM events WHERE seq > (SELECT MAX(seq) FROM events WHERE type = 'hub.started')",
-              )
-              .all() as Json[]
+            db.prepare('SELECT type FROM events WHERE seq > ?').all(before) as Json[]
           ).map((e) => e.type)
           return (types.includes('hub.backup_done') && types.includes('report.daily')) || undefined
         } finally {

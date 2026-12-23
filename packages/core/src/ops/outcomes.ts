@@ -15,14 +15,14 @@ export const outcomeListOp = defineOperation({
   name: 'outcome_list',
   cli: 'outcome list',
   summary:
-    '列出决策的成效：每份度量现在怎样、判过没有、结论是什么（只限使用者本人）。可按项目、状态筛',
+    '列出决策的成效：每份成效目标现在怎样、判过没有、结论是什么（只限使用者本人）。可按项目、状态筛',
   input: z.strictObject({
     workspace: z.string().max(200).optional().meta({ description: '只看这个项目（ws/<id>）' }),
     state: z
       .string()
       .max(16)
       .optional()
-      .meta({ description: 'pending（在测的）或 judged（已判的）；不写两种都列' }),
+      .meta({ description: 'pending（观察中的）或 judged（已判的）；不写两种都列' }),
   }),
   userOnly: true,
   run: async (input: { workspace?: string; state?: string }, ctx) => {
@@ -39,7 +39,7 @@ export const outcomeListOp = defineOperation({
 export const outcomeShowOp = defineOperation({
   name: 'outcome_show',
   cli: 'outcome show',
-  summary: '查看一份度量的成效：结论、观察期每一天的计数和缺什么（只限使用者本人）',
+  summary: '查看一份成效：结论、观察期每天的统计和缺什么（只限使用者本人）',
   input: z.strictObject({ id: z.string().max(200).meta({ description: '成效编号（oc-…）' }) }),
   positional: ['id'],
   userOnly: true,

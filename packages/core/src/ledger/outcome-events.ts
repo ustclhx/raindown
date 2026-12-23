@@ -35,7 +35,7 @@ export const OUTCOME_RECORD_RE = /^oc-[0-9a-f]{12}$/
 export const outcomeRecordId = z
   .string()
   .regex(OUTCOME_RECORD_RE, '成效编号应为 oc-<12 位十六进制>')
-  .meta({ description: '成效编号：定下时由中枢分配' })
+  .meta({ description: '成效编号：生效时由中枢分配' })
 
 /** 定下时记下的决策任务引用最多几个，超过记 `tasks_truncated`。 */
 export const OUTCOME_TASKS_MAX = 20
@@ -76,7 +76,7 @@ export const outcomeFixedPayload = z
     commit: z.string().regex(OBJECT_ID_RE, '提交号应为 40 或 64 位十六进制'),
     measure: measureSchema,
     judge_on: dateString,
-    digest: z.string().regex(MEASURE_DIGEST_RE, '度量摘要应为 64 位十六进制'),
+    digest: z.string().regex(MEASURE_DIGEST_RE, '成效目标摘要应为 64 位十六进制'),
     first_day: dateString,
     last_day: dateString,
     fixed_on: dateString,
@@ -105,7 +105,7 @@ export const outcomeFixedPayload = z
       })
     }
     if (!(p.fixed_on < p.first_day)) {
-      ctx.addIssue({ code: 'custom', path: ['fixed_on'], message: '观察期要晚于定下的日期' })
+      ctx.addIssue({ code: 'custom', path: ['fixed_on'], message: '观察期要晚于生效的日期' })
     }
     if (
       p.source.id !== p.measure.source ||
@@ -115,7 +115,7 @@ export const outcomeFixedPayload = z
       ctx.addIssue({
         code: 'custom',
         path: ['source'],
-        message: '数据源应是度量写的、同项目的内部数据源',
+        message: '数据源应是成效目标写的、同项目的内部数据源',
       })
     }
     if (
@@ -129,7 +129,7 @@ export const outcomeFixedPayload = z
       ctx.addIssue({ code: 'custom', path: ['tasks'], message: '没列全时应列满前 20 个' })
     }
   })
-  .meta({ title: 'outcome.fixed', description: '定下一份度量的口径' })
+  .meta({ title: 'outcome.fixed', description: '一份成效目标生效' })
 export type OutcomeFixed = z.infer<typeof outcomeFixedPayload>
 
 /** 一段空档（只用于显示）。 */
@@ -168,7 +168,7 @@ export const outcomeTalliedPayload = z
       ctx.addIssue({
         code: 'custom',
         path: ['counted'],
-        message: '算数和没测成的总数不能超过单个数据源的保留上限',
+        message: '有效和没测成的总数不能超过单个数据源的保留上限',
       })
     }
     if (
@@ -179,13 +179,13 @@ export const outcomeTalliedPayload = z
       ctx.addIssue({ code: 'custom', path: ['reasons'], message: '当天的计数与不完整原因不符' })
     }
     if (p.bad > p.counted) {
-      ctx.addIssue({ code: 'custom', path: ['bad'], message: '坏的条数不能超过算数的条数' })
+      ctx.addIssue({ code: 'custom', path: ['bad'], message: '异常的条数不能超过有效的条数' })
     }
     if (p.reasons.includes('gap') !== p.gaps.length > 0) {
       ctx.addIssue({ code: 'custom', path: ['gaps'], message: '有空档原因才列空档' })
     }
   })
-  .meta({ title: 'outcome.tallied', description: '一份度量一天的计数' })
+  .meta({ title: 'outcome.tallied', description: '一份成效一天的统计' })
 export type OutcomeTallied = z.infer<typeof outcomeTalliedPayload>
 
 /** 到期证据不足时缺什么：逐天的原因（没有记录的写 not_tallied），条数不够时有多少、要多少。 */
@@ -223,7 +223,7 @@ export const outcomeJudgedPayload = z
       ctx.addIssue({ code: 'custom', path: ['missing'], message: '只有证据不足时写缺什么' })
     }
   })
-  .meta({ title: 'outcome.judged', description: '一份度量的结论：到期判定或中途截断' })
+  .meta({ title: 'outcome.judged', description: '一份成效的结论：到期判定或中途停止' })
 export type OutcomeJudged = z.infer<typeof outcomeJudgedPayload>
 
 export const OUTCOME_EVENT_PAYLOADS = {
@@ -270,4 +270,4 @@ export const reportOutcomes = z
   .refine((rows) => new Set(rows.map((r) => r.record)).size === rows.length, {
     message: '成效编号不能重复',
   })
-  .meta({ description: '这一批判出的成效，每份度量一行（达标也列）；没有判定时没有这一段' })
+  .meta({ description: '这一批判出的成效，每份一行（达标也列）；没有判定时没有这一段' })

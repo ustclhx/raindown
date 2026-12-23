@@ -160,6 +160,10 @@ describe('写外部调研', () => {
 })
 
 describe('每个项目未过期的最多 500 条（写锁内数）', () => {
+  // 上限就是 500 条，少放就不是在验这个数；每次写入都要在锁里把 500 个文件逐个读完、校验，成功的那次还要真实
+  // 扫描密钥并提交。云端 1.3–2.3 秒，机器忙时本机超过 5 秒；上限与 research-boundaries 里同样 500 条的那条一致。
+  const LIMIT_MS = 20_000
+
   /** 直接放 n 条未过期、m 条已过期的外部调研（不经写入口，模拟已有的历史）。 */
   function seed(h: string, active: number, expired: number) {
     for (let i = 0; i < active + expired; i++) {
@@ -179,39 +183,47 @@ describe('每个项目未过期的最多 500 条（写锁内数）', () => {
     }
   }
 
-  test('已有 499 条未过期（另有 10 条过期）：并发写第 500、501 条，恰好一条成功，另一条 research_full', async () => {
-    const h = await home()
-    seed(h, RESEARCH_ACTIVE_MAX - 1, 10)
-    const before = await commitCount(join(h, 'brain'))
-    const results = await Promise.all([
-      writeResearch(h, input(), { writer: USER, now: NOW }),
-      writeResearch(h, input(), { writer: USER, now: NOW }),
-    ])
-    const codes = results.map((r) => (r.ok ? 'ok' : r.error.code)).sort()
-    expect(codes).toEqual(['ok', 'research_full'])
-    expect(await commitCount(join(h, 'brain'))).toBe(before + 1)
-  })
+  test(
+    '已有 499 条未过期（另有 10 条过期）：并发写第 500、501 条，恰好一条成功，另一条 research_full',
+    async () => {
+      const h = await home()
+      seed(h, RESEARCH_ACTIVE_MAX - 1, 10)
+      const before = await commitCount(join(h, 'brain'))
+      const results = await Promise.all([
+        writeResearch(h, input(), { writer: USER, now: NOW }),
+        writeResearch(h, input(), { writer: USER, now: NOW }),
+      ])
+      const codes = results.map((r) => (r.ok ? 'ok' : r.error.code)).sort()
+      expect(codes).toEqual(['ok', 'research_full'])
+      expect(await commitCount(join(h, 'brain'))).toBe(before + 1)
+    },
+    LIMIT_MS,
+  )
 
-  test('已有 500 条未过期：并发写两条都是 research_full，没有新提交；过期一条之后能写', async () => {
-    const h = await home()
-    seed(h, RESEARCH_ACTIVE_MAX, 0)
-    const before = await commitCount(join(h, 'brain'))
-    const results = await Promise.all([
-      writeResearch(h, input(), { writer: USER, now: NOW }),
-      writeResearch(h, input(), { writer: USER, now: NOW }),
-    ])
-    expect(results.map((r) => (r.ok ? 'ok' : r.error.code))).toEqual([
-      'research_full',
-      'research_full',
-    ])
-    expect(await commitCount(join(h, 'brain'))).toBe(before)
-    // 到期之后（同一批文件，检索当天已过 2027-01-01）就不算了。
-    const later = await writeResearch(h, input(), {
-      writer: USER,
-      now: local(2027, 1, 2),
-    })
-    expect(later.ok).toBe(true)
-  })
+  test(
+    '已有 500 条未过期：并发写两条都是 research_full，没有新提交；过期一条之后能写',
+    async () => {
+      const h = await home()
+      seed(h, RESEARCH_ACTIVE_MAX, 0)
+      const before = await commitCount(join(h, 'brain'))
+      const results = await Promise.all([
+        writeResearch(h, input(), { writer: USER, now: NOW }),
+        writeResearch(h, input(), { writer: USER, now: NOW }),
+      ])
+      expect(results.map((r) => (r.ok ? 'ok' : r.error.code))).toEqual([
+        'research_full',
+        'research_full',
+      ])
+      expect(await commitCount(join(h, 'brain'))).toBe(before)
+      // 到期之后（同一批文件，检索当天已过 2027-01-01）就不算了。
+      const later = await writeResearch(h, input(), {
+        writer: USER,
+        now: local(2027, 1, 2),
+      })
+      expect(later.ok).toBe(true)
+    },
+    LIMIT_MS,
+  )
 })
 
 describe('删除只有本人', () => {

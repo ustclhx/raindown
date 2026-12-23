@@ -213,9 +213,9 @@ export const COMMAND_GROUP_HELP: Readonly<Record<string, string>> = {
     '- 不做就用 suggestion reject 驳回。只有你本人能批准和驳回。',
   ].join('\n'),
   outcome: [
-    `决策定下度量后，中枢按实际数据判定成效。结论有三种，分别是${VERDICT_LABEL.met}、${VERDICT_LABEL.missed}和${VERDICT_LABEL.insufficient}。`,
-    '- 用 outcome list 看每份度量现在怎样：在测的看进度，判过的看结论；--state pending 或 judged 只看一种，',
+    `决策写上成效目标、生效后，中枢按实际数据判定成效。结论有三种，分别是${VERDICT_LABEL.met}、${VERDICT_LABEL.missed}和${VERDICT_LABEL.insufficient}。`,
+    '- 用 outcome list 看每份成效现在怎样：观察中的看进度，判过的看结论；--state pending 或 judged 只看一种，',
     '  --workspace ws/<项目> 只看一个项目。',
-    '- 用 outcome show <编号> 看一份的结论和观察期每一天的计数。只有你本人能看。',
+    '- 用 outcome show <编号> 看一份的结论和观察期每天的统计。只有你本人能看。',
   ].join('\n'),
 }

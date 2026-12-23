@@ -698,7 +698,7 @@
                       "record": {
                         "type": "string",
                         "pattern": "^oc-[0-9a-f]{12}$",
-                        "description": "成效编号：定下时由中枢分配"
+                        "description": "成效编号：生效时由中枢分配"
                       },
                       "decision": {
                         "type": "string",
@@ -732,7 +732,7 @@
                     ],
                     "additionalProperties": false
                   },
-                  "description": "这一批判出的成效，每份度量一行（达标也列）；没有判定时没有这一段"
+                  "description": "这一批判出的成效，每份一行（达标也列）；没有判定时没有这一段"
                 }
               },
               "required": [

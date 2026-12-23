@@ -123,7 +123,7 @@ const kbGetTrusted = z.object({
     .meta({ description: '技能里的文件：Raindown 不执行它' }),
   outcomes: z.array(kbOutcomeView).optional().meta({
     description:
-      '决策的成效（add-decision-outcomes D8）：在测的那一份加最近 3 份已判的；只有经中枢读到、且有成效记录的决策才有这一项',
+      '决策的成效（add-decision-outcomes D8）：观察中的那一份加最近 3 份已判的；只有经中枢读到、且有成效记录的决策才有这一项',
   }),
 })
 /** 读一条外部调研（D7）：只给有资格的身份；没资格与不存在相同（`not_found`）。 */

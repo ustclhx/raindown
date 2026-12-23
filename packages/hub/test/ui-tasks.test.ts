@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { observationWords } from '@raindown/core'
 import { SUBMIT_FORM_MAX_BYTES } from '../src/ui/forms.ts'
 import {
   deliveryQuestion,
@@ -11,6 +12,7 @@ import {
 } from './delivery-fixtures.ts'
 import { testToken } from './server-fixtures.ts'
 import { fieldHtml, HOST, ORIGIN, type UiEnv, uiEnv } from './ui-fixtures.ts'
+import { visibleText } from './web-wording.ts'
 
 /**
  * 新建任务页、任务页与写入口（add-delivery-tasks 第 7B 节；task-board-web "新建任务页""任务页"
@@ -103,7 +105,7 @@ describe('任务页', () => {
     expect(page.html).toContain('<title>整理上周的反馈 · Raindown</title>')
   })
 
-  test('带观察期的约定：页面注明观察期现在还不生效', async () => {
+  test('带观察期的约定：页面写明不影响签收，要到期检查效果在决策里写度量，链到说明（与 task show 同一句）', async () => {
     const e = await setup()
     writeFileSync(
       deliverableFile(e, 'watched'),
@@ -120,7 +122,10 @@ describe('任务页', () => {
     const task = await e.create({ deliverable: 'watched' })
     const page = await e.get(`/ui/tasks/${task.id}`)
     expect(page.html).toContain('data-observation="7"')
-    expect(page.html).toContain('现在还不生效')
+    const line = /<p class="observation"[^>]*>([\s\S]*?)<\/p>/.exec(page.html)?.[1] ?? ''
+    expect(visibleText(line).replace(/\s+/g, '')).toBe(observationWords(7).replace(/\s+/g, ''))
+    expect(line).toContain('href="https://github.com/ustclhx/raindown/blob/main/docs/outcomes.md"')
+    expect(page.html).not.toContain('不生效')
   })
 
   test('查看已签收的任务：两份结果单、退回原因、签收人与本人确认，终态没有任何动作按钮', async () => {

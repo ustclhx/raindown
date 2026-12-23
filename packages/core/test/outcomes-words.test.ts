@@ -60,7 +60,7 @@ describe('每个原因都有说法', () => {
     }
   })
 
-  test('九个不能定下的原因都有说法与改法：漏一个就在 words.ts 的 unfixableWords 里补', () => {
+  test('九个没能生效的原因都有说法与改法：漏一个就在 words.ts 的 unfixableWords 里补', () => {
     const texts = UNFIXABLE_REASONS.map((reason: UnfixableReason) =>
       unfixableWords(
         { kind: 'unfixable', reason, earliest_judge_on: '2026-12-24', max_runs: 96 },
@@ -85,7 +85,7 @@ describe('示例句逐字比对（design D3、D8 与规格）', () => {
       judge_on: ONE.judge_on,
     })
     expect(`${s}${nextJudgeWords(ONE.judge_on, '08:30')}`).toBe(
-      '首页加缓存：演示网站的失败比例不超过 2%（现在约 5%）。观察 12 月 22 日这一天，至少 100 次。下次判定：12 月 23 日 08:30。',
+      '首页加缓存：演示网站的失败比例不超过 2%（原来约 5%）。观察 12 月 22 日（1 天），至少 100 次。下次判定：12 月 23 日 08:30',
     )
   })
 
@@ -99,7 +99,7 @@ describe('示例句逐字比对（design D3、D8 与规格）', () => {
         judge_on: '2026-12-25',
       }),
     ).toBe(
-      '接口提速：演示推送（对象 home）里"latency"这一项大于 800 的比例不超过 0.29%（现在约 5%）。观察 12 月 22 日到 12 月 24 日这 3 天，至少 100 次。',
+      '接口提速：演示推送（对象 home）里"latency"这一项大于 800 的比例不超过 0.29%（原来约 5%）。观察 12 月 22 日到 12 月 24 日（3 天），至少 100 次。',
     )
     expect(
       measureSentence({
@@ -114,12 +114,12 @@ describe('示例句逐字比对（design D3、D8 与规格）', () => {
         judge_on: '2026-12-23',
       }),
     ).toBe(
-      '首页提速：演示网站里用时不小于 800 毫秒的比例不超过 2%（现在约 5%）。观察 12 月 22 日这一天，至少 100 次。',
+      '首页提速：演示网站里用时不小于 800 毫秒的比例不超过 2%（原来约 5%）。观察 12 月 22 日（1 天），至少 100 次。',
     )
   })
 
-  test('进度、定下口径的时间、空状态', () => {
-    expect(progressWords(ONE, [])).toBe('已记下 0/1 天')
+  test('进度、生效的时间、空状态', () => {
+    expect(progressWords(ONE, [])).toBe('已统计 0/1 天')
     expect(
       progressWords(ONE, [
         tallied({
@@ -128,19 +128,21 @@ describe('示例句逐字比对（design D3、D8 与规格）', () => {
           gaps: [{ from: '2026-12-22T06:00:00.000Z', to: '2026-12-22T08:00:00.000Z' }],
         }),
       ]),
-    ).toBe('已记下 1/1 天；已有 1 天数据不全，到期会判证据不足')
-    expect(fixWhenWords('2026-12-21', '08:30')).toBe('12 月 21 日 08:30 定下口径')
-    expect(NO_OUTCOMES_TEXT).toBe('还没有在测的度量。给决策写上度量，下一次算日报时定下。')
+    ).toBe('已统计 1/1 天；已有 1 天数据不全，到期会判证据不足')
+    expect(fixWhenWords('2026-12-21', '08:30')).toBe('12 月 21 日 08:30 生效，次日起开始观察')
+    expect(NO_OUTCOMES_TEXT).toBe(
+      '还没有成效记录。给已批准的决策写上成效目标，下一次算日报时生效，第二天起开始观察。',
+    )
   })
 
   test('三种结论与截断的一句话', () => {
     const missed = [tallied({ counted: 100, bad: 3 })]
     expect(verdictSentence(ONE, missed, judged(missed))).toBe(
-      '未达标：坏的比例 3.0%（100 次里 3 次），目标不超过 2%。',
+      '未达标：实测 3.0%（100 次里 3 次），目标不超过 2%。',
     )
     const met = [tallied({ counted: 100, bad: 1 })]
     expect(verdictSentence(ONE, met, judged(met))).toBe(
-      '达标：坏的比例 1.0%（100 次里 1 次），目标不超过 2%。',
+      '达标：实测 1.0%（100 次里 1 次），目标不超过 2%。',
     )
     const gap = [
       tallied({
@@ -150,24 +152,28 @@ describe('示例句逐字比对（design D3、D8 与规格）', () => {
       }),
     ]
     expect(verdictSentence(ONE, gap, judged(gap))).toBe(
-      '证据不足：12 月 22 日 14:00 到 16:00 没有有效数据。',
+      '证据不足：12 月 22 日 14:00 到 16:00 没有可用数据，无法判断是否达标。',
     )
     const few = [tallied({ counted: 20, bad: 0 })]
-    expect(verdictSentence(ONE, few, judged(few))).toBe('证据不足：只有 20 次，至少要 100 次。')
+    expect(verdictSentence(ONE, few, judged(few))).toBe(
+      '证据不足：只有 20 次，至少要 100 次，无法判断是否达标。',
+    )
     const cut: OutcomeJudged = {
       record: ONE.record,
       ...cutOutcome(ONE, '2026-12-22', 'measure_changed'),
     }
-    expect(verdictSentence(ONE, [], cut)).toBe('证据不足：观察期中途改了度量，原来那份到此为止。')
+    expect(verdictSentence(ONE, [], cut)).toBe(
+      '证据不足：观察期中途改了目标，这份记录已停止，不会再判。',
+    )
     expect(verdictSentence(ONE, [], judged([], '2026-12-26'))).toBe(
-      '证据不足：12 月 22 日这一天没统计到；只有 0 次，至少要 100 次。',
+      '证据不足：12 月 22 日这一天没统计到；只有 0 次，至少要 100 次，无法判断是否达标。',
     )
   })
 
-  test('3/149 未达标时显示的比例大于目标（向上取整）', () => {
+  test('3/149 未达标时显示的比例大于目标（比例只往大里取）', () => {
     const t = [tallied({ counted: 149, bad: 3 })]
     expect(verdictSentence(ONE, t, judged(t))).toBe(
-      '未达标：坏的比例 2.02%（149 次里 3 次，比例向上取到小数点后两位），目标不超过 2%。',
+      '未达标：实测 2.02%（149 次里 3 次），目标不超过 2%。',
     )
     expect(ratioWords(200)).toBe('2.0')
   })
@@ -181,34 +187,42 @@ describe('示例句逐字比对（design D3、D8 与规格）', () => {
       }),
     ]
     expect(verdictSentence(ONE, t, judged(t))).toBe(
-      '证据不足：12 月 22 日 23:50 到 24:00 没有有效数据。',
+      '证据不足：12 月 22 日 23:50 到 24:00 没有可用数据，无法判断是否达标。',
     )
   })
 
-  test('不能定下的两句（探测次数凑不够、观察期已开始）', () => {
+  test('没能生效的几句（探测次数凑不够、观察期已开始、外部数据源、上限）', () => {
     expect(
       unfixableWords(
         { kind: 'unfixable', reason: 'samples_unreachable', max_runs: 96 },
         { measure: FAIL_RATE, everyMinutes: 15 },
       ),
-    ).toBe('每 15 分钟探测一次，1 天最多 96 次，凑不够 100 次；请加长观察期或调小最少次数')
+    ).toBe(
+      '每 15 分钟探测一次，1 天最多 96 次，凑不够 100 次；请增加观察天数、缩短探测间隔，或调小最少次数',
+    )
     expect(
       unfixableWords(
         { kind: 'unfixable', reason: 'window_started', earliest_judge_on: '2026-12-24' },
         { measure: FAIL_RATE, everyMinutes: null },
       ),
-    ).toBe('观察期最早从定下的第二天开始；请把判定日改到 12 月 24 日或以后')
+    ).toBe('最早从生效后的第二天开始观察（下一次算日报时生效）；请把判定日改到 12 月 24 日或以后')
     expect(
       unfixableWords(
         { kind: 'unfixable', reason: 'source_external' },
+        { measure: FAIL_RATE, everyMinutes: null, sourceName: '演示网站' },
+      ),
+    ).toBe('数据源 演示网站 是外部数据源，不能用来判成效；请改用这个项目里的内部数据源')
+    expect(
+      unfixableWords(
+        { kind: 'unfixable', reason: 'too_many' },
         { measure: FAIL_RATE, everyMinutes: null },
       ),
-    ).toBe('度量只能用这个项目的内部数据源；请改用这个项目里的内部数据源')
+    ).toBe('所有项目合计已有 20 项在观察，到上限了；等有一项判完或撤回，下一次算日报时会再试一次')
   })
 })
 
 describe('角色用的固定模板', () => {
-  test('没有定下时的旧标题、数据源、对象、字段等配置名', () => {
+  test('没有生效时的旧标题、数据源、对象、字段等配置名', () => {
     const marks = ['OLDTITLE', 'srcmark', 'SUBJ', 'fieldmark']
     const f = fixedOf({
       title: `旧标题${marks[0]}`,
@@ -239,7 +253,7 @@ describe('角色用的固定模板', () => {
         ...cutOutcome(f, '2026-12-23', 'decision_withdrawn'),
       }),
     ]
-    expect(texts[0]).toBe('在测：观察 12 月 22 日到 12 月 24 日，12 月 25 日判定。')
+    expect(texts[0]).toBe('观察中：观察 12 月 22 日到 12 月 24 日，12 月 25 日判定。')
     for (const s of texts) {
       expect(marks.some((m) => s.includes(m))).toBe(false)
       expect(technical(s)).toBe(false)

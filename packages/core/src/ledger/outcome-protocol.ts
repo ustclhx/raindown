@@ -21,7 +21,7 @@ export const outcomesListRequest = z
     state: z
       .enum(OUTCOME_STATES)
       .optional()
-      .meta({ description: 'pending 在测的；judged 已判的；不写两种都列' }),
+      .meta({ description: 'pending 观察中的；judged 已判的；不写两种都列' }),
   })
   .meta({ title: 'GET /v1/outcomes 查询参数' })
 
@@ -30,9 +30,9 @@ export const outcomeSummaryView = z.strictObject({
   id: outcomeRecordId,
   workspace: workspaceRef,
   decision: decisionEntryId,
-  title: z.string().meta({ description: '定下时的决策标题' }),
+  title: z.string().meta({ description: '生效时的决策标题' }),
   state: z.enum(OUTCOME_STATES),
-  measure: z.string().meta({ description: '度量写成一句话' }),
+  measure: z.string().meta({ description: '成效目标写成一句话' }),
   judge_on: dateString,
   first_day: dateString,
   last_day: dateString,
@@ -40,7 +40,7 @@ export const outcomeSummaryView = z.strictObject({
   cut: z.enum(CUT_REASONS).optional().meta({ description: '中途截断的原因；到期判定没有' }),
   judged_on: dateString.optional().meta({ description: '判定是哪一天做的；已判的才有' }),
   late: z.boolean().meta({ description: '补判：到期判定且判定日期晚于判定日' }),
-  summary: z.string().meta({ description: '在测的写进度，已判的写结论那一句' }),
+  summary: z.string().meta({ description: '观察中的写进度，已判的写结论那一句' }),
 })
 export type OutcomeSummaryView = z.infer<typeof outcomeSummaryView>
 
@@ -65,12 +65,12 @@ export const outcomesShowRequest = z
 export const outcomesShowData = z
   .strictObject({
     ...outcomeSummaryView.shape,
-    fixed_on: dateString.meta({ description: '定下口径的日期' }),
+    fixed_on: dateString.meta({ description: '生效的日期' }),
     observe: z.string().meta({ description: '观察期一句话' }),
     counted: z.number().int().min(0),
     bad: z.number().int().min(0),
     unknown: z.number().int().min(0),
-    ratio: z.string().nullable().meta({ description: '坏的比例（百分数），零分母为 null' }),
+    ratio: z.string().nullable().meta({ description: '实测比例（百分数），零分母为 null' }),
     days: z.array(outcomeDayView),
     tasks: z.array(taskId).meta({ description: '决策 sources 里的任务' }),
     tasks_truncated: z.literal(true).optional().meta({ description: '任务没列全（只列前 20 张）' }),

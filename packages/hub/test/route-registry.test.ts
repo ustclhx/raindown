@@ -101,6 +101,8 @@ const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   'GET /ui/knowledge/entry/*',
   'POST /ui/knowledge/entry/*',
   'GET /ui/knowledge/:tier',
+  // 决策成效（add-decision-outcomes 第 7 节）
+  'GET /ui/outcomes/:id',
 ]
 
 /**

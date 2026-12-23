@@ -7,6 +7,7 @@ import {
   type HubConfig,
   type HubStatusData,
   inboxActRequest,
+  inboxCadence,
   type KnowledgeSnapshots,
   knowledgeSnapshots,
   listPrincipals,
@@ -71,6 +72,8 @@ import {
 import { createExistingPrReactor, type ExistingPrLookup } from '../nodes/existing-pr.ts'
 import { createNodeProtocol, type NodeProtocol } from '../nodes/protocol.ts'
 import { roleIsolationFromHome } from '../nodes/role-isolation.ts'
+import { sourceNamesOf } from '../outcomes/present.ts'
+import { createOutcomePreview } from '../outcomes/preview.ts'
 import { createOutcomeRoutes } from '../outcomes/routes.ts'
 import { createPolicyRoutes } from '../policy/routes.ts'
 import { createPolicyService, type PolicyService } from '../policy/service.ts'
@@ -229,6 +232,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   let automation: Automation | undefined
   /** 交付后自动审查的触发（D15）：账本打开后订阅结果单，判定延后执行；停止时取消，排上的不再执行。 */
   let review: ReviewTrigger | undefined
+  /** 上次运行最后一条事件的时间：打开账本时就取，之后启动过程会写进新的事件。 */
+  let lastRunAt: number | undefined
   /** 日报（add-observations-and-triage D16）：账本打开后建好，`report:daily` 与看日报的接口共用。 */
   let reports: DailyReports | undefined
   /** 换手或到期后旧领取被拒的计数（D11）：交付服务记、任务详情读，只在内存里。 */
@@ -330,6 +335,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         now: () => clock.now(),
         redact: redactor.redact,
       })
+      const lastEvent = ledger.latestEvent()
+      if (lastEvent) lastRunAt = Date.parse(lastEvent.ts)
       policiesService = createPolicyService({ home: options.home, ledger, clock, logger })
       reports = createDailyReports({
         ledger,
@@ -658,7 +665,10 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         ...(probes ? [{ path: '/', app: createProbeRoutes(probes) }] : []),
         ...(reports ? [{ path: '/', app: createReportRoutes(reports) }] : []),
         // 查看成效（add-decision-outcomes 第 6 节）：只给本人。
-        { path: '/', app: createOutcomeRoutes(ledger) },
+        {
+          path: '/',
+          app: createOutcomeRoutes(ledger, { names: () => sourceNamesOf(options.home) }),
+        },
         {
           path: '/',
           app: createWorkerReportRoutes({ ledger, delivery, now: () => clock.now() }),
@@ -755,6 +765,13 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
             knowledge: {
               stopping: () => stopping,
               policyActions: () => policyActionsOf(policy.current()?.rules ?? []),
+              reportTime: () => inboxCadence(inbox?.config() ?? EMPTY_INBOX_CONFIG).digest_time,
+            },
+            // 决策成效（add-decision-outcomes 第 7 节）：与日报同一个账本、知识库与数据源目录；钟点取日报的摘要时间。
+            outcomes: {
+              preview: createOutcomePreview({ home: options.home, ledger }),
+              reportTime: () => inboxCadence(inbox?.config() ?? EMPTY_INBOX_CONFIG).digest_time,
+              names: () => sourceNamesOf(options.home),
             },
           }),
         },
@@ -867,6 +884,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
     ledger,
     clock,
     home: options.home,
+    ...(lastRunAt === undefined ? {} : { lastRunAt }),
     ...(options.logger ? { logger: options.logger } : {}),
   })
   // 采样每小时清除一次（D5）；启动时已在监听之前清过。
@@ -879,7 +897,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   if (groups.length > 0) {
     configSync = createConfigSync({ scheduler, groups, logger })
     configSync.sync()
-    // 启动备份或领取清扫可能已写入今天的事件，调度器便看不到停机跨过的零点。
+    // 上次停机前没来得及关的隔日条目，启动时补关一次。
     automation?.closeDayOver()
   }
   const activeLedger = ledger

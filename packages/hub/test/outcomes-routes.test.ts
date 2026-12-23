@@ -4,6 +4,7 @@ import { judgeOutcome } from '../../core/src/outcomes/judge.ts'
 import { FAIL_RATE, fixedOf, tallied } from '../../core/test/fixtures/outcome-events.ts'
 import { createHubApp } from '../src/app.ts'
 import type { LedgerStore } from '../src/ledger/store.ts'
+import type { SourceNames } from '../src/outcomes/present.ts'
 import { createOutcomeRoutes } from '../src/outcomes/routes.ts'
 import { tempLedger } from './ledger-helpers.ts'
 import { seedOutcome } from './outcome-seed.ts'
@@ -25,14 +26,16 @@ async function ledger() {
   return l.store
 }
 
-const appFor = (store: LedgerStore) =>
+const appFor = (store: LedgerStore, names: SourceNames = () => null) =>
   createHubApp({
     token: USER,
-    mount: [{ path: '/', app: createOutcomeRoutes(store) }],
+    mount: [{ path: '/', app: createOutcomeRoutes(store, { names: async () => names }) }],
   })
 
-async function get(store: LedgerStore, path: string) {
-  const res = await appFor(store).request(path, { headers: { Authorization: `Bearer ${USER}` } })
+async function get(store: LedgerStore, path: string, names?: SourceNames) {
+  const res = await appFor(store, names).request(path, {
+    headers: { Authorization: `Bearer ${USER}` },
+  })
   return { status: res.status, text: await res.text() }
 }
 const json = (text: string) => JSON.parse(text)
@@ -59,7 +62,7 @@ describe('看成效', () => {
     const r = await get(store, '/v1/outcomes/oc-0123456789ab')
     expect(r.status).toBe(200)
     const d = json(r.text).data
-    expect(d.summary).toBe('未达标：坏的比例 3.0%（100 次里 3 次），目标不超过 2%。')
+    expect(d.summary).toBe('未达标：实测 3.0%（100 次里 3 次），目标不超过 2%。')
     expect(d).toMatchObject({
       id: 'oc-0123456789ab',
       state: 'judged',
@@ -75,7 +78,7 @@ describe('看成效', () => {
         { date: '2026-12-22', recorded: true, complete: true, counted: 100, bad: 3, note: null },
       ],
     })
-    expect(d.observe).toBe('观察 12 月 22 日这一天，至少 100 次。')
+    expect(d.observe).toBe('观察 12 月 22 日（1 天），至少 100 次。')
     // 返回的键只有规定的这些。
     expect(Object.keys(d).sort()).toEqual(
       [
@@ -143,7 +146,7 @@ describe('看成效', () => {
       ['2026-12-23', true, false],
       ['2026-12-24', false, false],
     ])
-    expect(d.days[1].note).toContain('没有有效数据')
+    expect(d.days[1].note).toContain('没有可用数据')
     // 已判的度量里没记下的那天直说没统计到。
     expect(d.days[2].note).toContain('没统计到')
     expect(d.summary.startsWith('证据不足：')).toBe(true)
@@ -153,7 +156,7 @@ describe('看成效', () => {
     const store = await ledger()
     seedOutcome(store, { fixed: missed() })
     const d = json((await get(store, '/v1/outcomes/oc-0123456789ab')).text).data
-    expect(d).toMatchObject({ state: 'pending', summary: '已记下 0/1 天', late: false })
+    expect(d).toMatchObject({ state: 'pending', summary: '已统计 0/1 天', late: false })
     expect(d).not.toHaveProperty('verdict')
     expect(d.days).toEqual([
       {
@@ -187,9 +190,27 @@ describe('看成效', () => {
     expect(await idsOf('?workspace=ws/demo')).toEqual(['oc-000000000002', 'oc-000000000001'])
     expect(await idsOf('?workspace=ws/none')).toEqual([])
     const first = json((await get(store, '/v1/outcomes?state=judged')).text).data.outcomes[0]
-    expect(first.summary).toBe('未达标：坏的比例 3.0%（100 次里 3 次），目标不超过 2%。')
+    expect(first.summary).toBe('未达标：实测 3.0%（100 次里 3 次），目标不超过 2%。')
     expect(first.measure).toContain('首页加缓存')
     expect(Object.keys(first)).not.toContain('commit')
+  })
+
+  test('度量那句写数据源的显示名；数据源已删时用标识，和中文之间留空格', async () => {
+    const store = await ledger()
+    seedMissed(store)
+    const named = json(
+      (
+        await get(store, '/v1/outcomes/oc-0123456789ab', (id) =>
+          id === 'demo-site' ? '演示官网' : null,
+        )
+      ).text,
+    ).data
+    expect(named.measure).toContain('演示官网的失败比例不超过 2%')
+    expect(named.measure).not.toContain('demo-site')
+    const listed = json((await get(store, '/v1/outcomes', () => '演示官网')).text).data.outcomes[0]
+    expect(listed.measure).toContain('演示官网的失败比例')
+    const gone = json((await get(store, '/v1/outcomes/oc-0123456789ab')).text).data
+    expect(gone.measure).toContain('demo-site 的失败比例')
   })
 
   test('没有任何成效是空列表；筛选条件写错 400，不存在或写法不对的编号 404', async () => {

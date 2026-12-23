@@ -2575,3 +2575,116 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   color: var(--muted);
   font-size: 11.5px;
 }
+
+/* 决策成效（add-decision-outcomes 第 7 节）：结论小标各有文字，颜色只是辅助。达标绿、未达标红、
+   证据不足琥珀（和未达标分开）、观察中与补判用主色。项目页"当前关注"的下次判定加粗。 */
+.task-page .verdict {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 0 6px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.task-page .verdict[data-verdict="met"] {
+  color: var(--ok);
+}
+
+.task-page .verdict[data-verdict="missed"] {
+  color: var(--danger);
+}
+
+.task-page .verdict[data-verdict="insufficient"] {
+  color: var(--dec-text);
+  border-style: dashed;
+}
+
+.task-page .verdict[data-verdict="pending"],
+.task-page .verdict[data-verdict="late"] {
+  color: var(--accent);
+}
+
+.task-page .outcome-focus {
+  margin: 0 0 6px;
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.task-page .outcome-focus:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.task-page .outcome-next {
+  margin: 4px 0 0;
+}
+
+.task-page section.outcomes > h3 {
+  margin: 12px 0 4px;
+}
+
+/* 其余观察中：目标那句在标题下面另起一行。 */
+.task-page .outcome-goal {
+  display: block;
+}
+
+/* 每天统计下面的合计：小标题和上面的逐天隔开。 */
+.task-page h3[data-totals-label] {
+  margin: 12px 0 4px;
+}
+
+/* 观察中已有数据不全的天：只把"到期会判证据不足"那半句标成琥珀色。 */
+.task-page .outcome-warn {
+  color: var(--dec-text);
+}
+
+/* 决策表单的成效目标（add-decision-outcomes 第 7 节 7.3）：一组字段用细框圈起来。随所选项显示或收起，不用脚本：
+   没选"看什么"收起其余各项；不是"越过某个数的比例"收起越线条件；选了探测的数据源收起对象和"看哪一项"；
+   选了每天只推一次的数据源才显示推送时间的提示（服务端按当前所选先标上 shown）。 */
+.task-page fieldset.measure-fields {
+  margin: 12px 0;
+  padding: 10px 12px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.task-page fieldset.measure-fields > legend {
+  padding: 0 4px;
+}
+
+.task-page .measure-fields [data-daily-hint] {
+  display: none;
+  color: var(--dec-text);
+}
+
+.task-page .measure-fields [data-daily-hint].shown,
+.task-form:has(#kb-m_source option[data-daily]:checked) [data-daily-hint] {
+  display: block;
+}
+
+.task-form:has(#kb-m_source option:not([data-daily]):checked) [data-daily-hint].shown,
+.task-form:has(#kb-m_metric option[value=""]:checked) [data-measure-detail],
+.task-form:not(:has(#kb-m_metric option[value="over_threshold"]:checked)) [data-measure-threshold],
+.task-form:has(#kb-m_source option[data-kind="probe"]:checked) [data-measure-push] {
+  display: none;
+}
+
+/* 审知识修改页：差异上方把新旧成效目标各写成一句。 */
+.task-page .measure-change {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--border-strong);
+  background: var(--surface-2);
+}
+
+.task-page div.measure-change > p {
+  margin: 2px 0;
+}
+
+.task-page .measure-change .warn-note {
+  color: var(--dec-text);
+}

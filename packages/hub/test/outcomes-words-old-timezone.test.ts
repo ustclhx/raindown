@@ -91,6 +91,6 @@ test('旧账本的时区在本机不可用，仍能看结论和缺失时段', ()
 test('在测的列表和详情都写明判定日，空筛选不声称所有项目都没有度量', () => {
   const detail = detailOf(pending, [])
   expect(outcomeListOp.human?.({ outcomes: [detail] })).toContain('11 月 10 日')
-  expect(outcomeShowOp.human?.(detail)).toContain('在测')
+  expect(outcomeShowOp.human?.(detail)).toContain('观察中')
   expect(outcomeListOp.human?.({ outcomes: [] })).toContain('符合条件')
 })

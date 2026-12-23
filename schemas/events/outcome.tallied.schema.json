@@ -35,7 +35,7 @@
         "record": {
           "type": "string",
           "pattern": "^oc-[0-9a-f]{12}$",
-          "description": "成效编号：定下时由中枢分配"
+          "description": "成效编号：生效时由中枢分配"
         },
         "date": {
           "type": "string",
@@ -114,7 +114,7 @@
       ],
       "additionalProperties": false,
       "title": "outcome.tallied",
-      "description": "一份度量一天的计数"
+      "description": "一份成效一天的统计"
     }
   },
   "required": [

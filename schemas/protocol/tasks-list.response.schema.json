@@ -1688,7 +1688,7 @@
                           },
                           "observation": {
                             "default": null,
-                            "description": "观察期天数（1–90）；本版本只保存、显示，不影响签收",
+                            "description": "观察期天数（1–90）；只作记录，签收后不会自动检查。要到期检查效果，在决策里写成效目标",
                             "anyOf": [
                               {
                                 "type": "object",

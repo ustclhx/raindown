@@ -77,7 +77,7 @@ describe('度量模式', () => {
     expect(ok({ ...BASE, metric: 'over_threshold', threshold: { ...t, extra: 1 } })).toBe(false)
     const missing = measureSchema.safeParse({ ...BASE, metric: 'over_threshold' })
     expect(
-      !missing.success && missing.error.issues.some((i) => i.message.includes('怎样算坏')),
+      !missing.success && missing.error.issues.some((i) => i.message.includes('怎样算异常')),
     ).toBe(true)
   })
 
