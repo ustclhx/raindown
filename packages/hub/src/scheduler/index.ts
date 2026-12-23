@@ -17,6 +17,11 @@ export interface SchedulerOptions {
   clock: HubClock
   home: string
   logger?: Pick<HubLogger, 'warn'>
+  /**
+   * 上次运行在账本里留下的最后一条事件的时间，停机期间错过的触发从这里算起。启动过程自己也写事件（备份、
+   * 领取到期清扫、`hub.started`），所以中枢要在打开账本时就取好传进来；不给时取账本此刻的最后一条。
+   */
+  lastRunAt?: number
 }
 /**
  * 中枢内部的定时规则（add-m1-inbox design D8）：与 `schedules.yaml` 的规则共用触发与睡眠补发机制，
@@ -61,8 +66,7 @@ export async function createScheduler(o: SchedulerOptions): Promise<Scheduler> {
   const { ledger, clock } = o
   const logger = o.logger ?? consoleLogger
   const latest = ledger.latestEvent()
-  const previous = latest?.type === 'hub.started' ? ledger.latestEvent(latest.seq) : latest
-  let since = previous ? Date.parse(previous.ts) : clock.now()
+  let since = o.lastRunAt ?? (latest ? Date.parse(latest.ts) : clock.now())
   /** 本次启动前账本的最后位置：内部规则首次设置时，据此补发停机期间错过的最近一次。 */
   const bootSince = since
   const seenInternal = new Set<string>()

@@ -9,7 +9,6 @@ import {
   readlinkSync,
   rmSync,
   symlinkSync,
-  watch,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -121,25 +120,25 @@ describe('Raindown 管理的 Codex 目录', () => {
 
   test('清理期间其他 worker 刷新成普通 auth 文件时保留并拒绝启动', async () => {
     const s = setup()
-    mkdirSync(join(s.isolated, 'rules'))
-    // 模拟有积累规则的共享目录，留出真实文件监听事件送达的时间窗。
-    for (let i = 0; i < 2000; i++) writeFileSync(join(s.isolated, 'rules', `${i}.rules`), '')
+    const rules = join(s.isolated, 'rules')
+    mkdirSync(rules)
+    writeFileSync(join(rules, 'old.rules'), '')
     const auth = join(s.isolated, 'auth.json')
+    const pending = prepareCodexHome(s.isolated, s.source)
+    // 看到 rules 已清掉就换上普通 auth：此时后面还有六项扩展要逐个清，凭证检查排在它们之后。
+    // 每一项清理都要先回到事件循环才轮到下一项，先后由这个次序决定，与机器快慢无关。
     let refreshed = false
-    const watcher = watch(s.isolated, (_, name) => {
-      if (refreshed || name !== 'config.toml') return
-      refreshed = true
+    const refresh = () => {
+      if (existsSync(rules)) return void setImmediate(refresh)
       writeFileSync(auth, '刷新后的凭证占位')
-    })
-    try {
-      const result = await prepareCodexHome(s.isolated, s.source)
-      expect(refreshed).toBe(true)
-      expect(result).toMatchObject({ ok: false, error: { code: 'codex_home_failed' } })
-      expect(lstatSync(auth).isFile()).toBe(true)
-      expect(readFileSync(auth, 'utf8')).toBe('刷新后的凭证占位')
-    } finally {
-      watcher.close()
+      refreshed = true
     }
+    refresh()
+    const result = await pending
+    expect(refreshed).toBe(true)
+    expect(result).toMatchObject({ ok: false, error: { code: 'codex_home_failed' } })
+    expect(lstatSync(auth).isFile()).toBe(true)
+    expect(readFileSync(auth, 'utf8')).toBe('刷新后的凭证占位')
   })
 
   test('清除 rules 符号链接只删除链接，不触碰源目录', async () => {

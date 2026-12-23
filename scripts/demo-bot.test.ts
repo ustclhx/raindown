@@ -965,8 +965,9 @@ describe('收通知的边界', () => {
       rawRequest(port, [head(`Content-Length: ${Buffer.byteLength(body)}\r\n`), body.slice(0, 10)]),
     ])
     for (const r of [headers, partialBody]) {
-      // 期限 10 秒，按 250 毫秒间隔检查：最晚约 10.25 秒断开（留一点余量给机器忙时）。
-      expect([r.closedAfterMs >= 9_500, r.closedAfterMs <= 12_000]).toEqual([true, true])
+      // 期限 10 秒，最晚约 10.25 秒断开（留一点余量给机器忙时）。请求头没读完的连接由 Bun 的空闲计时断开，
+      // 它每 4 秒才巡一次，10 秒会落在 8–12 秒之间（错开时刻实测 8.5–10.1 秒），看连接赶上哪一拍，与机器快慢无关。
+      expect([r.closedAfterMs >= 7_900, r.closedAfterMs <= 12_000]).toEqual([true, true])
     }
     expect(verdicts.length).toBe(0)
     expect((await post(port, body)).status).toBe(200)
