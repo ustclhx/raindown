@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { raindownPaths } from '../packages/core/src/index.ts'
 import { KB_APPROVE_POINTS } from '../packages/core/src/write/knowledge.ts'
+import { kbErrorText } from '../packages/hub/src/ui/kb-error-text.ts'
 import {
   approve,
   brainState,
@@ -25,7 +26,7 @@ import {
   supervisorTokens,
   WS,
 } from './knowledge-e2e-fixtures.ts'
-import { addRole, local, type World } from './observations-e2e-fixtures.ts'
+import { addRole, local, pageForm, type World, webSession } from './observations-e2e-fixtures.ts'
 
 /**
  * 知识库不开模型的端到端测试（add-reviewed-knowledge 第 10 节）：验收 2"谁都批不了，看过之后变了要重看"。
@@ -37,6 +38,8 @@ import { addRole, local, type World } from './observations-e2e-fixtures.ts'
  * - 八种身份逐格被拒与本人同一载荷成功：`hub/test/kb-diff-approve.test.ts`"只有本人能批知识差异与技能"。
  * - 暂存着另一版、无关暂存项、技能根变了、历史被改写、续做前技能根或预算变了：同文件"批准的顺序与一致性"与"中断点"两节。
  * - 每个中断点停机时提交、暂存区、工作区、日志行数的精确样子：同文件 `CRASHED` 表；这里只核对补完之后。
+ * - 网页批准成功（表单只带指纹，303 回到详情）、失效后页面换成最新差异只能驳回、多带字段被拒：
+ *   `hub/test/ui-knowledge.test.ts`"审知识修改"各条。这里只验旧页面留住的表单在真实中枢上提交后的结果。
  */
 
 const SKILL_NOTE = 'skills/hello/reference.md'
@@ -186,10 +189,37 @@ describe('验收 2：谁都批不了，看过之后变了要重看', () => {
       head1,
     ])
 
+    // 旧页面：先打开 A 的审阅页，留住页面里的批准表单（只有指纹，就是接口给的那份）。
+    const web = await webSession(w)
+    const oldPage = async (id: string, fp: string) => {
+      const page = await web.get(`/ui/suggestions/${id}`)
+      const form = pageForm(page.html, `/ui/suggestions/${id}/approve`)
+      expect([page.status, form?.fields]).toEqual([200, [['fingerprint', fp]]])
+      return form?.fields ?? []
+    }
+    /** 按留住的表单提交：没有新提交、没有批准事件、页面上的说明与模板逐字一致。 */
+    const staleSubmit = async (id: string, fields: [string, string][], code: string) => {
+      const head = await headOf(w)
+      const r = await web.post(`/ui/suggestions/${id}/approve`, fields)
+      const text = kbErrorText('approve', code)
+      expect(/[&<>"']/.test(text)).toBe(false)
+      expect([
+        r.status,
+        r.html.includes(`data-error-code="${code}"`),
+        r.html.includes(`<p>${text}</p>`),
+        await headOf(w),
+        (await ledgerOf(w, id)).approved,
+        approveLines(w, id),
+      ]).toEqual([409, true, true, head, 0, 0])
+    }
+    const formA = await oldPage(A.id, fpA)
+
     // 本人直接改了同一文件 → kb_base_changed；A 只能驳回，驳回成功；文件是本人那版。
     const mine = normDoc(2, '本人直接改的第二版')
     expect((await kbWrite(w, NORM, mine)).code).toBe(0)
     const head2 = await headOf(w)
+    // A 失效后，旧页面按原来的表单点批准：得到"已被改过"的说明。
+    await staleSubmit(A.id, formA, 'kb_base_changed')
     const based = await approve(w, A.id, { fingerprint: fpA })
     const view = await kbReview(w, A.id)
     expect([based.status, based.code, view.state, 'fingerprint' in view]).toEqual([
@@ -207,8 +237,11 @@ describe('验收 2：谁都批不了，看过之后变了要重看', () => {
     // 新提的 A′ 被 A″ 取代 → 批 A′ 得 suggestion_closed；正向对照：A″ 待批。
     const A1 = await propose(w, aa.token, NORM, normDoc(3, '第三版：甲'))
     const fpA1 = await fingerprintOf(w, A1.id)
+    const formA1 = await oldPage(A1.id, fpA1)
     const A2 = await propose(w, aa.token, NORM, normDoc(3, '第三版：乙'), { replaces: A1.id })
     expect(A2.status).toBe(201)
+    // A′ 被取代后，旧页面按原来的表单点批准：得到"已经处理过了"的说明。
+    await staleSubmit(A1.id, formA1, 'suggestion_closed')
     const closed = await approve(w, A1.id, { fingerprint: fpA1 })
     expect([closed.status, closed.code, (await ledgerOf(w, A2.id)).state]).toEqual([
       409,

@@ -21,7 +21,14 @@ import {
   putBrain,
   WS,
 } from './knowledge-e2e-fixtures.ts'
-import { addRole, type Json, local, newTask, type World } from './observations-e2e-fixtures.ts'
+import {
+  addRole,
+  type Json,
+  local,
+  newTask,
+  type World,
+  webSession,
+} from './observations-e2e-fixtures.ts'
 
 /**
  * 知识库不开模型的端到端测试（add-reviewed-knowledge 第 10 节）：验收 1"新规范批准后新任务带新版本、旧任务仍显示旧版本"
@@ -124,6 +131,22 @@ describe('验收 1：新规范批准后新任务带新版本、旧任务仍显�
       c2,
     ])
 
+    // 本人的任务页：A 标"已有新版"，B 没有（正向对照：同一页面同一位置）。
+    let web = await webSession(w)
+    const pinNow = async (id: string) => {
+      const page = await web.get(`/ui/tasks/${id}`)
+      expect([page.status, page.html.includes('data-section="knowledge"')]).toEqual([200, true])
+      return {
+        newer: page.html.includes('data-pin-now="newer"'),
+        text: page.html.includes('已有新版，这张任务仍按建立时的版本'),
+        any: page.html.includes('data-pin-now'),
+      }
+    }
+    expect([await pinNow(A.id), await pinNow(B.id)]).toEqual([
+      { newer: true, text: true, any: true },
+      { newer: false, text: false, any: false },
+    ])
+
     // 重建投影、重启中枢后，合同与本人详情逐字节不变。
     const snapshot = async () =>
       JSON.stringify([
@@ -139,6 +162,8 @@ describe('验收 1：新规范批准后新任务带新版本、旧任务仍显�
     await w.stop()
     await w.start()
     expect(await snapshot()).toBe(before)
+    web = await webSession(w)
+    expect([(await pinNow(A.id)).newer, (await pinNow(B.id)).any]).toEqual([true, false])
 
     // 同一持有人再领会返回当前任务说明，不能只验证合同和事件。
     expect((await brief(A.id)).norms).toEqual(briefA.norms)
