@@ -54,7 +54,6 @@
 
 中枢的交互方式只依赖声明与账本中的事实，不维护按执行器类型名区分的分支。目前中枢读取的只有 `inject_while_running` 与 `task_inputs`；
 其余三项是如实的自我描述，供展示、验收与后续使用。声明不支持的能力，不能靠假定 harness 行为补足。
-supervisor 是否代答提问看的是卡住的 `basis`（见下文「上报与推断的合并」），不是 `approval_requests`。
 
 现有适配器的声明：
 
@@ -75,7 +74,6 @@ supervisor 是否代答提问看的是卡住的 `basis`（见下文「上报与�
 | `codex-orca`、`codex-exec` | `workspace-write`、`read-only` | `native` |
 | `claude-sdk` | `bash-sandbox-off`（Raindown 目前不开启 bash 沙箱） | `seatbelt` |
 | `claude-sdk` | `bash-sandbox-on` | `none` |
-| `claude-sdk` | `supervisor-session`（`kind: supervisor` 的唤醒会话） | `none`（MCP 仍本地读取 raindown-home，不包裹） |
 | `fake` | — | `none` |
 
 - 执行配置的沙箱设置由 core 的 `roleSandboxSetting` 从执行配置推出：codex-exec 取 `permissions.sandbox`（缺省 read-only）；
@@ -98,22 +96,22 @@ supervisor 是否代答提问看的是卡住的 `basis`（见下文「上报与�
 
 适配器把原生授权请求转换成统一的 `PrecheckRequest`（`packages/node/src/precheck.ts`）：工具 `tool`、命令 `command`、路径 `paths`、
 命令实际执行目录 `cwd`、`workdirTrusted`（只有适配器能可靠确定执行目录时才为 true），以及理由 `reason`（只随卡住上报，不送去判定）。
-策略判定、supervisor 代批与推送只消费这个结构，不解析 harness 的原始输出；SDK 型和终端型适配器对同一个 `pnpm check` 应产生相同的结构，命中同一条规则。
+策略判定与推送只消费这个结构，不解析 harness 的原始输出；SDK 型和终端型适配器对同一个 `pnpm check` 应产生相同的结构，命中同一条规则。
 
 流程：
 
 1. 适配器在把请求交给人之前调用 `ctx.precheck`，节点向中枢 `POST /v1/policy/check`。只有明确、合法的 `auto` / `auto-report` 才在本地放行；网络错误、超时、响应不合规一律按需要人处理。
-2. 其余档位上报 `blocked(awaiting_approval)`。档位为 `supervisor` 时，适配器把中枢返回的 `decision_id` 放进 idle 信号的 `hint.decision_id`；节点只认本租约最近一次预检的判定，随卡住上报节点自己记录的请求文本（`request{tool, command, paths, reason}`），不采信适配器的说法。
+2. 其余档位上报 `blocked(awaiting_approval)`，等本人回复。
 3. 续约确认卡住事件后，节点调用 `bindBlocked({seq, request_id})`，把账本里的卡住与适配器本地的请求 id 对应起来；回复按它送达原请求。
-4. 送达批准前，适配器重新读取实时的待批请求并调用 `ctx.confirmApproval`；返回 false 时不得放行，`deliver` 返回 `dropped`，节点以 `no_delegate` 重新上报卡住。
+4. 送达前，适配器确认要回复的那一次请求还在。已经不在（例如弹窗已被直接处理）时不送，`deliver` 返回 `dropped`（原因 `round_closed`），中枢把这条回复记为未送达并告诉本人。
 5. `deliver` 必须按 `reply_id` 幂等；worker 已不在时返回 `not_running`，中枢让任务带着回复重新排队。
 
 `workdirTrusted` 为 true 时节点才计算并上报 `command_cwd`、`push_env_ok`、`gh_env_ok`，带 `push_to` / `gh_scope` 条件的规则才可能命中。
 
 批准即脱离隔离的请求（`escapesIsolation`，native 施加层下 codex-orca 的授权弹窗，design D4/D5）不送中枢判定、不自动放行，
-卡住以 `no_delegate` 上报并标注“批准即解除本次命令的隔离”，supervisor 不能代批；native 下 codex-orca 的其他卡住同样不委托（`ExecutorRun.noDelegate`）。
+一律等本人批准，卡住的说明标注“批准即解除本次命令的隔离”。
 见「外层 seatbelt 施加」中的「`native`」。
-codex-orca 拿不到 Codex 提权命令的实际目录，claude-sdk 的 Bash 会在调用之间保留 cwd，二者都不设置，所以推送与开 PR 目前不会委托给 supervisor。
+codex-orca 拿不到 Codex 提权命令的实际目录，claude-sdk 的 Bash 会在调用之间保留 cwd，二者都不设置，所以推送与开 PR 的规则目前不会命中，请示时一律等本人批准。
 
 ### 上报与推断的合并
 
@@ -130,8 +128,7 @@ question/blocked 上报后 harness 仍忙超过两分钟时，也进入 reported
 progress 与超过阈值的空闲观察矛盾时，按适配器观察处理并记录冲突。ready/failed/dropped 直接结束派工，
 其中 dropped 为带标记的 done；节点按 report_seq 确认消费，重试不重复生效。
 
-`basis` 的用途：只有 `reported` 的提问会委托给 supervisor 代答，推断出的提问直接交给用户；授权委托另按策略档位判定（见 [supervisor.md](supervisor.md) 第 8 节）。
-收件箱与 Telegram 显示来源，结构化选项成为回复按钮；`raindown supervisor report` 按执行器统计两种来源的比例，用来决定何时淘汰终端分类兜底。
+收件箱与 Telegram 显示 `basis`，结构化选项成为回复按钮。两种来源的卡住都由本人回复，见 [托管任务使用说明](managed-tasks.md#在哪回复)。
 
 ### 隔离要求
 
@@ -144,7 +141,7 @@ progress 与超过阈值的空闲观察矛盾时，按适配器观察处理并�
 
 - Codex（codex-orca、codex-exec 全部执行配置）：使用 Raindown 管理的 `CODEX_HOME`，每次启动覆盖 `config.toml`、清除 `rules/` 与扩展，只共享 `auth.json` 链接，见下文「Codex 配置隔离」。
 - Codex 项目层：信任项目会加载其 `.codex/`（rules、mcp_servers、hooks、notify），所以 codex-orca 在启动、恢复、终端创建后、轮询及发送输入前都检查 worktree 中没有 `.codex`，发现即 `blocked(other)`（`project_codex_config`），只在确认不存在时才自动确认信任弹窗；同一仓库多个 worktree 共享信任状态等残余窗口见下文。
-- Claude（claude-sdk）：只读执行配置、审查与 supervisor 会话 `settingSources: []`、`strictMcpConfig: true`、关闭 claude.ai connector；reviewer 模板同样不加载项目设置，见下文 reviewer 与 pr-reviewer 小节。
+- Claude（claude-sdk）：只读执行配置与审查会话 `settingSources: []`、`strictMcpConfig: true`、关闭 claude.ai connector；reviewer 模板同样不加载项目设置，见下文 reviewer 与 pr-reviewer 小节。
 - 仍未隔离：系统层 `/etc/codex` 与 MDM、`~/.agents/skills`、项目级 `.agents/`。
 
 ### 带外检测
@@ -161,7 +158,7 @@ codex-orca 在 `gh pr list` 等查询中改在登记仓库目录执行，worktre
 
 ### 派工令牌与任务绑定工具
 
-加载 Raindown MCP 的 worker 必须绑定当前任务与派工（与 supervisor 的唤醒绑定是两套凭证，不能互相套用）：
+加载 Raindown MCP 的 worker 必须绑定当前任务与派工：
 
 - 中枢在派工时签发 `fls_` 前缀的派工令牌（与节点续约用的 `lease_token` 分离），只存在中枢内存、不入账本；中枢重启后全部失效，节点续约时补发。每次请求都重新核对租约仍有效、任务未结束、派工次数与执行配置一致、本次派工没有结束。
 - 节点把令牌写入 `run/tasks/<task>/dispatch-tokens/<lease>.token`（各级目录 0700、文件 0600，原子替换），派工结束即删除。适配器只拿到 `ctx.leaseTokenFile` 路径。
@@ -170,8 +167,8 @@ codex-orca 在 `gh pr list` 等查询中改在登记仓库目录执行，worktre
 
 任务绑定的 MCP 只列出六个工具（`taskBindingAllows`，`packages/core/src/ops/binding.ts`）：`raindown_report`、`task_show`、`event_get`、
 `kb_search`、`kb_get`、`kb_query`。`task_show` 与 `raindown_report` 只能针对本任务；`event_get` 由中枢限制为本任务、同 workspace 的事件，
-以及直通给本任务的 PR 事件，越界与不存在都返回 `not_found`。observe 判断、未执行的自主动作与 `inbox.*` 事件对 worker 不可见。
-没有 `task_create_managed`、`task_create`、`task_claim`、`task_reply`、知识写入或其他写类工具；未绑定的 CLI 会话和 supervisor 唤醒会话沿用各自的工具清单，不列出 `raindown_report`。
+以及直通给本任务的 PR 事件，越界与不存在都返回 `not_found`；`inbox.*` 事件对 worker 不可见。
+没有 `task_create_managed`、`task_create`、`task_claim`、`task_reply`、知识写入或其他写类工具；未绑定的会话另有自己的工具清单，不列出 `raindown_report`。
 工具全名带 `mcp__raindown__` 前缀。
 
 审批：Codex 的 Raindown 服务器设 `default_tools_approval_mode = "approve"`，整体免审批；claude-sdk 的 worker 会话自动放行
@@ -196,7 +193,7 @@ worker 用 `raindown_report{status, summary, …}` 告诉 Raindown 自己的状�
 | `blocked` | `missing`、`tried` | 转 `blocked(other)`，`basis: reported` |
 | `ready` | `deliverables`（1–5 个 PR 地址） | 结束派工；交付物合入结果 |
 | `failed` | `reason` | 以 `failed(worker_failed)` 结束，原因记入 `result.reported_reason` |
-| `dropped` | `reason` | 以带 `result.dropped` 标记的 done 结束，不进收件箱、不唤醒 supervisor |
+| `dropped` | `reason` | 以带 `result.dropped` 标记的 done 结束，不进收件箱 |
 
 - 只接受当前有效派工的令牌，调用者身份始终取自令牌。上报本身不改变任务状态，由节点消费后经续约或完成协议提交。
 - `ready` 的交付物由中枢用 `gh pr view` 核实：仓库与任务的 `repo_snapshot` 一致、head 分支等于登记的任务分支、不是 fork。
@@ -214,7 +211,7 @@ codex-exec 与 claude-sdk 在给定工作目录中运行、不创建分支，当
 中枢只接受拥有分支的执行器（当前为 codex-orca）写入 `task.branch_reported`，新适配器只有在自己创建分支时才能加入。
 
 策略含义：任务分支一经记录不可改写，并且是 `push_to: task_branch` 与 `gh_scope --head` 放行推送、开 PR 的依据，
-也是交付物核对、"交付物已存在"判定、PR 订阅与合并资格的依据。若把用户检出的无关分支（甚至默认分支）当作任务分支，
+也是交付物核对、"交付物已存在"判定、PR 订阅的依据。若把用户检出的无关分支（甚至默认分支）当作任务分支，
 worker 就能向它推送或以它开 PR；worker 新建分支开出的 PR 又因 head 不一致永远无法 `ready`。因此宁可留空：
 `ready` 的交付物核对在缺少任务分支时返回 `branch_unknown`，PR 不是从登记分支开出时返回 `deliverable_branch_mismatch`
 （提示中给出登记分支）；两种情况下 worker 都不应反复提交 ready，应改用 `blocked` 写明分支情况与已尝试的办法。
@@ -222,7 +219,7 @@ detached HEAD 或其他无法确定分支的情况同样不伪造报告，也不
 
 **交付物已存在。** 写类开发任务卡在 `crashed` 或 `workdir_missing` 时，中枢在**登记仓库**中查询任务分支上的 PR：
 同仓库、非 fork、head 为任务分支、非草稿的 OPEN 或 MERGED，并且创建于首次派工之后或已由本任务记录。找到时以 `task.done`
-结束任务（`completed_via: existing_pr`），否则保持 blocked 等待重试或取消。唤醒、审查与合并任务不适用；之后仍要经过审查与合并资格检查。
+结束任务（`completed_via: existing_pr`），否则保持 blocked 等待重试或取消。审查任务不适用。算完成不等于代码已合并，合并由本人在代码托管平台上做。
 
 ### 恢复提示
 
@@ -237,7 +234,7 @@ codex-orca 新终端写进任务说明，重挂接存活终端时随恢复提示
 
 ### PR 输入送达
 
-PR 直通的内容（见 [supervisor.md](supervisor.md) 第 13 节）由中枢统一渲染为 `<untrusted-pr-event>` 数据块，适配器不得改写或解包：
+PR 直通的内容（见 [托管任务使用说明](managed-tasks.md#让任务跟着合并请求)）由中枢统一渲染为 `<untrusted-pr-event>` 数据块，适配器不得改写或解包：
 
 - `inject_while_running: true` 的适配器实现 `inject(input)`，按 `input_seq` 幂等，返回 `delivered`（节点下一次续约确认 `task.input_delivered`）、
   `not_now`（例如正停在授权弹窗，中枢下一次续约再给）或 `not_running`（留到下一次派工）。注入不解除 blocked，也不能当作授权回复；任务卡住期间中枢扣留输入。
@@ -246,11 +243,10 @@ PR 直通的内容（见 [supervisor.md](supervisor.md) 第 13 节）由中枢�
   新终端从任务说明读取派工输入，重挂接已有终端时随恢复提示送入。它任何敲入文字的送达（恢复提示、文字回复、派工输入）都要求终端最后几行是 Codex 输入框，
   最后一行是 shell 提示符时不发送任何按键。
 
-### 原始指令与 worker 输入
+### 任务目标与 worker 输入
 
-所有适配器用 core 的 `renderWorkerTaskPrompt` 生成任务来源部分，分两段："用户原始指令（以此为准）"放中枢附加的
-`origin_instruction`，"supervisor 的补充"放 `goal`；两段都是转义过的数据块，没有原始指令时明确写出。
-原文被截断时，读取指针改写为本任务的 `task_show section=instruction`，worker 经任务绑定工具读取全文。规则见 [supervisor.md](supervisor.md) 第 2 节。
+所有适配器用 core 的 `renderWorkerTaskPrompt` 生成任务目标部分：合同的 `goal` 放在转义过的数据块里，
+块内的文字不能改变执行配置要求、工具权限或模板结构。
 
 ### 新 harness 接入清单
 
@@ -285,7 +281,7 @@ worker 需要访问的节点运行目录放在 raindown-home 下的 `run/`，与
 - 施加外层 seatbelt 时（4.6、审查第一轮）：`run/tasks/<任务>/repo/`（写类任务的独立 clone）、`tmp/` 与 `cache/`（任务私有的临时与缓存目录）、`claude-config/`（claude-sdk 按任务的配置目录）、`codex-home/`（codex 按任务的独立 CODEX_HOME，审查第二轮 M1）。
 
 各级目录 0700。任务结束、审查清理与节点启动清理后，变空的 `run/tasks/<任务>/` 被删除（只用 rmdir，不递归删除内容）。
-节点自己的任务状态（任务说明 `spec.md`、`orca.json`）、唤醒令牌、日志与锁仍在 `state/`。
+节点自己的任务状态（任务说明 `spec.md`、`orca.json`）、日志与锁仍在 `state/`。
 
 隔离清单（core 的 `computeIsolationSpec`）对 raindown-home 整体拒绝、只保留 `run/`（覆盖 `state/`、`config/`、`brain/`、`raw/`、
 根目录文件与将来新增的子目录），再在 `run/executors/` 只保留本执行器、在 `run/executors/<执行器>/` 只保留本次的 harness 子目录
@@ -451,7 +447,7 @@ creatable_by:
 - 本机 AI 的身份由执行器设置的 `RAINDOWN_ACTOR=<执行配置名>` 声明（受管 MCP 同样以 `--actor <执行配置名>` 启动）：reviewer 执行器的身份是 `reviewer`，不是 `node:*`。
   要只放开某个执行器，写它的执行配置名，例如 `creatable_by: [reviewer]`。
   任务绑定的 MCP 不提供 `task_create_managed` 与 `task_create`（见上文「派工令牌与任务绑定工具」），worker 不能经受管 MCP 建任务；
-  `creatable_by` 约束的是 supervisor，以及经 CLI 或未绑定 MCP 声明 AI 身份的调用方。
+  `creatable_by` 约束的是经 CLI 或未绑定 MCP 声明 AI 身份的调用方。
 - 节点 token 不能创建任务（`scope_denied`），角色凭据不能创建托管任务（`forbidden`），`*` 不会放开它们。
 - `raindown init` 不覆盖已有执行配置文件，升级前创建的 reviewer、triage 没有这个字段（只有 user 能创建），
   需要时手动补上；`raindown doctor` 会对缺少字段的执行配置给出 info 提示（不是错误，不影响退出码）。
@@ -575,7 +571,7 @@ permissions:
   保留既有允许规则、Raindown 策略和用户审批；这不意味着自动放行 MCP 调用。
   只在成功的 `PostToolUse` 后，将文件绝对路径去重列入 result 的 `artifacts`（`kind: file`）；
   仅获授权、被拒绝或执行失败的调用不算产物，不统计 Bash 或其他工具的写入。
-- `read_scope: cwd`（add-m1-supervisor D6）仅适用于 `claude-sdk`；其他执行器配置它会报配置错误，取值目前只有 `cwd`。
+- `read_scope: cwd` 仅适用于 `claude-sdk`；其他执行器配置它会报配置错误，取值目前只有 `cwd`。
   设置后同一个省略 matcher 的 `PreToolUse` hook 覆盖全部工具（`canUseTool` 中也做同样的兜底，检查出错一律拒绝），
   与 `writable_paths` 共用路径判定（`packages/node/src/claude-path-scope.ts`），用于防止读取
   `state/hub.token`、密钥存储、`~/.config/gh`、`~/.ssh` 后经任务目标外传：
@@ -653,21 +649,17 @@ SDK 0.3.310（随包 Claude Code 2.1.310）的本地 `sdk.d.ts` 将两组工具�
 「派工令牌与任务绑定工具」：worker 会话只有 `raindown_report`、`task_show`、`event_get`、`kb_search`、`kb_get`、`kb_query`，
 没有知识写入、`task_create_managed`、`task_create`、`task_claim`、`task_cancel`、`task_reply` 等写类工具。
 
-supervisor 唤醒会话使用唤醒绑定，自动放行的 Raindown 工具为 `kb_search`、`kb_get`、`kb_query`、`kb_journal`、`capture`、
-`ws_brief`、`brief_update`、`task_list`、`task_show`、`event_get`，以及 supervisor 专用的 `ask_user`、`supervisor_task_propose`、`decision_review`、
-`patrol_report`、`task_respond`；`task_create_managed`、`pr_merge_request` 仍走策略，建任务的 `task_create` 与领取的 `task_claim` 也不自动放行（使用者本人和获授权的角色都能用，规则见 [delivery-tasks.md](delivery-tasks.md)）。执行配置文件里旧的 `mcp__raindown__task_create` 允许项（含带参数的写法）不再生效：这个名字现在指交付任务，执行器组装允许名单时会去掉它，也不转给托管工具；需要免询问建托管任务的，改写成 `mcp__raindown__task_create_managed`。这些写入受 AI 写入边界限制，规范、内部知识和技能只有本人能改；
-`brief_update` 只写 supervisor 自己的简报笔记，身份、workspace 与 `base_hash` 由中枢核对。不要用宽泛的 allowedTools 绕过这层审批。
+执行配置文件里旧的 `mcp__raindown__task_create` 允许项（含带参数的写法）不生效：这个名字现在指交付任务，执行器组装允许名单时会去掉它，也不转给托管工具。规范、内部知识和技能只有本人能改。不要用宽泛的 allowedTools 绕过审批。
 只给本人的操作（`task_accept`、`task_return`、`task_reply`、`task_unsubscribe`、`resource_transfer`）不出现在任何 MCP 会话里，按名调用返回 `unknown_tool`，只能由本人执行（命令行；签收、退回与回复也可以在网页上）：AI 不能代替用户批准自己。
 
-### pr-reviewer：审查准备与结构化输出（add-m1-supervisor D10）
+### pr-reviewer：审查准备与结构化输出
 
 模板见 `raindown init` 生成的 `pr-reviewer.yaml`：`kind: read`、`setting_sources: []`、`read_scope: cwd`，没有 Bash 与写工具。
 合同带 `inputs.review = {pr, focus?}` 时，claude-sdk 执行器在会话前由确定性代码完成准备，模型不参与。
-是不是审查任务只看合同和执行配置本身，与项目配置里的 `supervisor` 段无关：
+是不是审查任务只看合同和执行配置本身：
 
 0. **审查执行配置必须是只读配置（fail-closed）**：执行器为 claude-sdk、有效类别为 read、`setting_sources` 显式为 `[]`、
-   `read_scope: cwd`，任一不满足即 `failed(review_role_not_read)`，不检出 PR、不启动会话。`raindown doctor` 对
-   `reviewer_roles` 中不满足的已有执行配置报 error（例如把默认 reviewer 加进去）；
+   `read_scope: cwd`，任一不满足即 `failed(review_role_not_read)`，不检出 PR、不启动会话；
 1. 合同 cwd（或 `inputs.repo`）必须是本 workspace 登记的仓库；PR 链接的 host/owner/repo 必须等于该仓库 `remote.origin.url`
    配置原值解析出的仓库（不经 insteadOf 改写，必须恰好一个地址），否则任务启动前 `failed(repo_not_in_workspace)`。
    只认 `https://host/owner/repo`、`ssh://[user@]host/owner/repo`、`[user@]host:owner/repo` 三种形式，host 必须与 PR 链接的
@@ -696,9 +688,8 @@ supervisor 唤醒会话使用唤醒绑定，自动放行的 Raindown 工具为 `
 
 审查任务恢复执行（回复后重新排队）时不恢复旧会话：旧会话可能看过另一个 head，回复附在新的任务说明之后，重新准备。
 中枢入账时，结果不是 done、合同没有
-`inputs.review` 或执行器不是 claude-sdk 的任务提交的 `result.review` 一律丢弃；采信时（合并请求）统一用 core 的
-`trustedReview` / `reviewApproves` / `latestTrustedReview` 判断：同一 workspace、执行器 claude-sdk、执行配置在 `reviewer_roles` 中、
-已 done、`inputs.review.pr` 等于该 PR，并且是该 PR 最新一次可信审查。
+`inputs.review` 或执行器不是 claude-sdk 的任务提交的 `result.review` 一律丢弃。
+审查结论只记在审查任务自己的结果里，不触发任何动作；要不要合并由本人看过之后决定，见 [托管任务使用说明](managed-tasks.md#代码由谁合并)。
 
 ### 有效类别为 read 的执行配置由执行器强制只读（tasks 5.7）
 
@@ -906,11 +897,11 @@ codex-exec 的提问与 resume，均在真实 harness 上走通。挂起中的�
 - **信任提示没有出现**：当时 worker 仍加载用户的 Codex 配置，本机已信任 home 目录，新 worktree 不弹信任提示，6.1 没有覆盖信任提示的自动处理。
   PR #68 之后 worker 使用隔离的 CODEX_HOME，信任弹窗的真实 TUI 行为见上文「Codex 配置隔离」中的 0.166 / 0.167 实测。
 - **卡住的任务占住并发槽**：`concurrency: 1` 时，690b74 等用户批准期间，reviewer 任务排队约 2 小时 40 分钟。
-  ④ `add-m1-supervisor` 的预留执行槽（D12）处理这个问题。
+  卡住的 codex-orca 与 claude-sdk 任务现在仍占着槽；需要同时跑几张任务时调大 `config/node.yaml` 的 `concurrency`。
 - **默认 reviewer 在用户主检出里跑 shell**：它请求 `git fetch … :pr28`，会在用户的仓库里留下本地分支。
-  ④ 的 pr-reviewer 改由节点准备私有临时 worktree，执行配置本身没有 shell（D10）。
+  pr-reviewer 改由节点准备私有临时 worktree，执行配置本身没有 shell（D10）。
 - **Codex 沙箱内的常见越界**：本地端口监听（测试）和访问 GitHub API（开 PR）都需要越出沙箱，
-  使用 `on-request` 的 dev-approval 任务因此出现了两次授权请求。④ 的代回复（D15，见 PR #43）把这类白名单内的请求交给 supervisor。
+  使用 `on-request` 的 dev-approval 任务因此出现了两次授权请求，都由本人批准。
 - 6.2 的提问暴露出 product-res 自身的既有测试失败（`scripts/create-project.test.mjs` 期望值），与 Raindown 无关，
   triage 的建议是修正测试期望。
 
@@ -993,7 +984,7 @@ isolation:
 | --- | --- | --- |
 | codex-orca（4.2） | 执行配置沙箱设置为 `danger-full-access`（含 bypass） | 终端命令 `cd <独立 clone> && exec env -u … <赋值…> /usr/bin/sandbox-exec -f <配置> codex … "$(cat state/tasks/<id>/spec.md)"`：`sandbox-exec` 只包住 `codex`，任务说明由沙箱外的外层 shell 读取 |
 | codex-exec（4.3） | 执行配置 `permissions.sandbox` 为 `danger-full-access` | `spawn('/usr/bin/sandbox-exec', ['-f', <配置>, 'codex', 'exec', …])`，进程组与取消不变 |
-| claude-sdk（4.4） | 执行配置沙箱设置为 `bash-sandbox-off`（除 supervisor 外的 claude-sdk 执行配置） | SDK 的 `spawnClaudeCodeProcess` 以 `sandbox-exec -f <配置> <SDK 给出的命令> …` 启动 Claude Code 原生进程，stderr 转交 `stderr` 回调；同时传 `sandbox: { enabled: false }`（flag settings 层，优先于 project / user 设置）强制关闭 bash 沙箱，否则嵌套失败（退出码 71） |
+| claude-sdk（4.4） | 执行配置沙箱设置为 `bash-sandbox-off`（全部 claude-sdk 执行配置） | SDK 的 `spawnClaudeCodeProcess` 以 `sandbox-exec -f <配置> <SDK 给出的命令> …` 启动 Claude Code 原生进程，stderr 转交 `stderr` 回调；同时传 `sandbox: { enabled: false }`（flag settings 层，优先于 project / user 设置）强制关闭 bash 沙箱，否则嵌套失败（退出码 71） |
 
 - 隔离清单的输入：工作目录（codex-orca 为任务 worktree，codex-exec 为合同工作目录，claude-sdk 为会话工作目录，审查会话为审查 worktree）、
   读写类别（有效类别 read 时工作目录只读）、本次派工令牌、中枢端口（取自 `RAINDOWN_HUB_URL`），codex 还放行本执行器的 CODEX_HOME。
@@ -1005,9 +996,6 @@ isolation:
   开关打开时，会话恢复、派工绑定变化后重启等**新起的终端同样施加**：派工绑定已变化的未隔离旧终端照常关闭后以隔离方式重启。
   派工绑定相同、但记录中没有施加层的存活终端（升级前或开关打开前启动，包括仍在旧 CODEX_HOME 链接路径上的）不重新挂接：
   节点关闭该终端，任务以 `failed`、原因 `isolation_not_applied` 结束，重试即以隔离方式重启（审查第一轮 L1）。已施加的终端照常重挂接。
-- supervisor 唤醒会话不包裹：唤醒绑定的 MCP 按设计（tasks 2.2）仍在本地读取 raindown-home，唤醒令牌在 `state/wake/`，整体拒绝会使其无法工作。
-  它有单独的沙箱设置 `supervisor-session`，声明为 `none`（审查第一轮 M1），doctor 与 `node list` 显示为 none、不探测。
-  supervisor 执行配置是只读配置，属于协调者；这一边界在 6.1 的执行配置要求中需要单独处理。
 - claude-sdk 的 `spawnClaudeCodeProcess` 启动失败（例如 `sandbox-exec` 不存在）时不会让节点崩溃，原因写入 stderr 尾部（脱敏后）随失败结果上报。
 
 ### 写白名单（worker-credential-isolation 4.6 与审查第一轮）
@@ -1354,9 +1342,7 @@ profile 内容只来自节点与执行配置，worker 写不了：它不落盘�
 
 - codex-orca 以 native 启动（或重挂接 native 终端）时，授权弹窗以 `PrecheckRequest.escapesIsolation: true` 交给策略层：`createPolicyPrecheck` 不送中枢判定，
   直接返回 `level: user`；执行器即使拿到放行结论也不发回车。活动写“批准即解除本次命令的隔离……交给用户审批”；
-- 卡住的 hint 带 `isolation_escape: true`，classify 把授权卡住的说明标成 `【批准即解除本次命令的隔离】<原说明>`（收件箱条目与 supervisor 看到的输入都带这个标注）；
-- 保守起见，native 下 codex-orca 这次运行的**所有卡住**（awaiting_approval、question、other：无法识别的授权界面也可能被归为后两者）都以 `no_delegate: true` 上报
-  （执行器的 `ExecutorRun.noDelegate()`），不带 `decision_id`，supervisor 不能代回复，一律交给用户；
+- 卡住的 hint 带 `isolation_escape: true`，classify 把授权卡住的说明标成 `【批准即解除本次命令的隔离】<原说明>`（收件箱条目带这个标注），一律等本人批准；
 - codex-exec 没有交互审批通道（`approval_requests: none`），native 下固定 `approval_policy="never"`，不会产生越出沙箱的授权请求。
 
 **探针。** native 组合（执行器 × `workspace-write` / `read-only`）按设置分别运行（profile 随设置变化，不复用），启动方式与 worker 一致（审查第一轮 M3）：
@@ -1449,7 +1435,7 @@ doctor 显示 `codex-exec × read-only：声明 native，已施加；最近探�
 
 不需要改任何配置。harness 的启动方式、能力声明与探针结果都与之前相同；`node.yaml` 只多了一个可选字段（不写即为 `false`）；
 任务结束与节点启动时多一次删除 `state/tasks/<任务>/isolation.sb` 的尝试（文件不存在时什么也不做）。doctor 的修复提示措辞改为说明开关。
-claude-sdk 多声明一个沙箱设置 `supervisor-session → none`。探针每轮多三项：`rename.protected_ancestor`、`write.own_profile`（未施加时为
+探针每轮多三项：`rename.protected_ancestor`、`write.own_profile`（未施加时为
 可改名 / 跳过）与按只读方式解析出的 Orca 端口（每轮运行一次 `lsof`，只读，不连接 Orca）；未施加时探针本来就不通过，结论不变。
 `config/node.yaml` 打开开关但不在 macOS 上时，doctor 给出 warning“开关打开但平台不支持，未施加”（审查第一轮 L3）。
 
@@ -1606,11 +1592,11 @@ isolation: required   # required | preferred | off
   - 启动/唤醒宽限窗口内，已离线的已隔离节点仍被视为在线，required 任务最多多等一个窗口（缺省 3 分钟）才卡住。
 - **原因码**：`blocked_reason` 仍是 `other`（枚举不变，新旧节点与中枢兼容），消息以 `isolation_unavailable：` 开头，
   逐个节点说明缺什么：开关关闭（`config/node.yaml` 的 `isolation.enforce`）/ 平台不支持（节点侧能区分，中枢只能写“开关关闭或平台不支持”）/
-  施加层 none / 未探测 / 探针过期 / 探针失败项。卡住不委托给 supervisor（`no_delegate`），收件箱按 `other` 的档位开条目。
+  施加层 none / 未探测 / 探针过期 / 探针失败项。收件箱按 `other` 的档位开条目。
 - **中枢卡住排队中的任务**：状态机新增 `queued → blocked` 这一条边，只允许中枢以 `isolation_unavailable` 写入、不带租约
   （账本校验身份与消息前缀）。此时任务 `attempt` 仍为 0，重试不写 `task.attempt_ended`。
   **升级后不能回退**：账本中一旦出现 `queued → blocked`，旧版中枢重放（重建投影）时会拒绝这条转换，不能再回退到旧版中枢。
-- **恢复**：沿用现有的重试机制，不另起轮询。节点恢复隔离（打开开关、探针转为通过并重新注册）后，用户或 supervisor
+- **恢复**：沿用现有的重试机制，不另起轮询。节点恢复隔离（打开开关、探针转为通过并重新注册）后，本人
   对卡住的任务 `task_retry`，任务重新排队并按新的节点状态派送；仍不可满足时会再次卡住。没有任何具备该执行器能力的节点时，
   任务与以前一样留在队列等待（不卡住）。
 - **与 native 启动闸门的关系**（5.1）：`required` 的判定与 native 的启动闸门是两道独立、都 fail closed 的检查，互不绕过。
@@ -1620,9 +1606,6 @@ isolation: required   # required | preferred | off
 - **中枢与节点不一致时以节点为准**：中枢按节点注册上报的能力与探针结果判断；
   节点在领到租约后按本机的执行配置与最近一次探针再判断一次。中枢认为已隔离、节点认为未隔离时由节点卡住任务；
   反过来（例如中枢看到的探针已过期而节点刚跑完新的探针、尚未重新注册）中枢可能已把任务卡住，节点重新注册后重试即可。
-- **不支持 required 的设置**：supervisor 唤醒会话（沙箱设置 `supervisor-session`，按设计不施加外层隔离）
-  设为 `required` 时执行配置加载失败，`raindown doctor` 报错“不支持隔离”，该执行配置的任务无法创建
-  （fail-closed）。这种设置在 `preferred` 下也不标注“未隔离”。
 - `isolation` 的非法取值同样在加载时报错（doctor 的 `roles.config.<文件>.isolation`）。
 
 ## 升级到隔离（worker-credential-isolation 6.2）
@@ -1640,7 +1623,7 @@ isolation: required   # required | preferred | off
    不通过时按「隔离自检探针」的「解读 doctor 输出」处理，不要先改 `required`。native 组合首次探针完成前领取的任务会以 `isolation_not_applied` 失败，重试即可。
 4. **把写类执行配置设为 `required`**：dev 等写类执行配置（`danger-full-access`，或配置了 `writable_paths` 的 claude-sdk 执行配置）在第 3 步通过后改为
    `isolation: required`。不满足时任务以 `blocked(other)`、消息 `isolation_unavailable：…` 停下，不启动 harness（见上文「执行配置隔离要求」）。
-   其余执行配置保持缺省 `preferred`：照常派送，未隔离时在任务与收件箱标明。supervisor 唤醒会话不支持 `required`，保持缺省。
+   其余执行配置保持缺省 `preferred`：照常派送，未隔离时在任务与收件箱标明。
    claude-sdk 写类任务（独立 clone + 推送）尚未有真实运行记录（tasks 4.5），reviewer 等 claude-sdk 写类执行配置可以先保持 `preferred`，观察几次真实任务后再改。
 5. **需要 commit 的写类执行配置用 `danger-full-access`**：外层 seatbelt 下写类任务在独立 clone 中运行，可以 commit 与推送（推送与新建分支的写法见 dev 模板提示词）。
    不要为了“开沙箱更安全”改成 `workspace-write`：native（Codex permissions profile）下 Codex 自己把可写根内的 `.git` 整体收为只读，worker **不能 commit**（见「`native`」）。
@@ -1802,7 +1785,7 @@ extends = ":workspace"            # 只读执行配置用 ":read-only"
   - Codex 进程本身及其内置工具；
   - MCP 服务器进程（任务绑定的 raindown MCP 是可信代码）；
   - 经审批**越出沙箱**执行的命令（on-request 执行配置）。
-    `required` 执行配置的审批（包括 supervisor 代回复，D15）必须把越出沙箱视为解除隔离。
+    `required` 执行配置的审批必须把越出沙箱视为解除隔离。
 - 两个执行器目前都用 `-s <mode>`（codex-orca 见 `executor.ts`，codex-exec 见 `codex-exec.ts`）。
   官方文档要求 `default_permissions` 不与 `sandbox_mode` 混用。`codex exec -s workspace-write -c default_permissions=…` 的实际优先级
   需要调用模型才能在会话里验证，**未验证**。建议 5.1 改为不传 `-s`，只传 `-c default_permissions="<生成的 profile>"`，并保留探针。
@@ -1909,4 +1892,4 @@ spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) =>
 4. D1 的 realpath 要求由“规范化”升级为正确性前提：未规范化的规则静默放行。D6 的探针应包含经符号链接路径访问受保护文件这一项。
 5. Risks 中的“seatbelt 默认拒绝跨进程调试”不成立。配置需要显式加入 `mach-priv-task-port` 和 `mach-task-name` 拒绝规则。
    同时补充两条拦不住的边界：同用户进程的环境变量可读、可以发信号；并要求节点凭证不经环境变量传递。
-6. D4/D5：采用 `native` 的 Codex 执行配置，审批越出沙箱即解除隔离。`required` 执行配置的授权请求（包括 supervisor 代回复）需要单独标注或拒绝。
+6. D4/D5：采用 `native` 的 Codex 执行配置，审批越出沙箱即解除隔离。`required` 执行配置的授权请求需要单独标注或拒绝。
