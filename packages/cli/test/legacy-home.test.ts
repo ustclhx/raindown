@@ -1,11 +1,28 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { initRaindownHome, operations, raindownPaths } from '@raindown/core'
+import {
+  computeIsolationSpec,
+  initRaindownHome,
+  ok,
+  operations,
+  raindownPaths,
+  renderSeatbeltProfile,
+} from '@raindown/core'
 import { runHub } from '@raindown/hub'
 import { createDaemonCommands } from '../src/commands/daemon.ts'
 import { commands } from '../src/commands/index.ts'
+import { createSecretsCommands } from '../src/commands/secrets.ts'
 import { runCli } from '../src/run.ts'
 import { useIsolatedEnv } from './isolated-env.ts'
 
@@ -19,7 +36,6 @@ useIsolatedEnv({ home: true })
  * 不写的，登记在这里。由操作生成的命令不用登记，按 `access` 归类。
  */
 const NOT_WRITING_HOME = [
-  'agents sync',
   'ask',
   'daemon status',
   'daemon uninstall',
@@ -64,6 +80,7 @@ test('不在"不写数据目录"名单里的命令，在旧目录里都拒绝，
   expect(NOT_WRITING_HOME.filter((name) => !own.includes(name))).toEqual([])
   const guarded = own.filter((name) => !NOT_WRITING_HOME.includes(name))
   expect(guarded.sort()).toEqual([
+    'agents sync',
     'daemon install',
     'hub start',
     'init',
@@ -135,6 +152,26 @@ test('写类操作在旧目录里拒绝，只读操作照常；命令结束时�
   expect(r.stderr.toString()).toContain('只能查看')
 }, 60_000)
 
+test('旧目录里 agents sync --check 照常可用', async () => {
+  const before = tree()
+  const r = await runCli(['agents', 'sync', '--check', '--json'], commands)
+  expect(r.stdout).not.toContain('ledger_incompatible')
+  expect(tree()).toEqual(before)
+})
+
+test('旧目录里 secrets set 先拒绝，不会先让人输入密钥', async () => {
+  let asked = false
+  const readValue = async () => {
+    asked = true
+    return ok('x')
+  }
+  const r = await runCli(
+    ['secrets', 'set', 'a/b', '--json'],
+    createSecretsCommands({ home, readValue }),
+  )
+  expect([JSON.parse(r.stdout).error.code, asked]).toEqual(['ledger_incompatible', false])
+})
+
 test('没有初始化过：hub start 提示先运行 init，不启动也不建目录', async () => {
   process.env.RAINDOWN_HOME = join(root, 'empty')
   const r = await runCli(['hub', 'start', '--json'], commands)
@@ -173,6 +210,20 @@ test('终端用错了数据目录：未授权写明目录、来源和检查办�
     expect(r.stderr).toContain('RAINDOWN_HUB_TOKEN')
     expect(r.stderr).not.toContain('fht_also_wrong')
 
+    delete process.env.RAINDOWN_HUB_TOKEN
+    process.env.FLOW_HUB_TOKEN = 'invalid'
+    delete process.env.RAINDOWN_HOME
+    process.env.FLOW_HOME = other
+    const legacy = await runCli(['task', 'list'], commands)
+    expect(legacy.stderr).toContain('来自环境变量 FLOW_HOME')
+    expect(legacy.stderr).toContain('凭据来自环境变量 FLOW_HUB_TOKEN')
+    process.env.RAINDOWN_LEASE_TOKEN_FILE = raindownPaths(other).hubToken
+    expect((await runCli(['task', 'list'], commands)).stderr).toContain(
+      '凭据来自环境变量 RAINDOWN_LEASE_TOKEN_FILE',
+    )
+    expect((await runCli(['node', 'list'], commands)).stderr).toContain(
+      '凭据来自环境变量 FLOW_HUB_TOKEN',
+    )
     const page = await fetch(`${hub.data.url}/`, {
       headers: { Accept: 'text/html,application/xhtml+xml' },
       redirect: 'manual',
@@ -187,3 +238,70 @@ test('终端用错了数据目录：未授权写明目录、来源和检查办�
     await hub.data.stop()
   }
 }, 60_000)
+
+const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
+test.skipIf(process.platform !== 'darwin' || !existsSync(SANDBOX_EXEC))(
+  'macOS 实测：隔离里的 worker 用命令行做经中枢的写操作，不被目录检查拦住',
+  async () => {
+    const base = realpathSync(root)
+    const own = join(base, 'isolated')
+    const cwd = join(base, 'work')
+    mkdirSync(cwd)
+    expect((await initRaindownHome(own)).ok).toBe(true)
+    const hub = await runHub({ home: own, port: 0, secrets: { watch: false } })
+    if (!hub.ok) throw new Error(hub.error.message)
+    try {
+      const tokens = join(own, 'run/tasks/t-1/dispatch-tokens')
+      mkdirSync(tokens, { recursive: true })
+      const leaseTokenFile = join(tokens, 'l-1.token')
+      writeFileSync(leaseTokenFile, readFileSync(raindownPaths(own).hubToken))
+      const spec = await computeIsolationSpec({
+        home: own,
+        taskId: 't-1',
+        executor: 'codex-exec',
+        cwd,
+        access: 'write',
+        leaseTokenFile,
+        hubPort: hub.data.port,
+        userHome: join(base, 'user'),
+        env: {},
+      })
+      if (!spec.ok) throw new Error(spec.error.message)
+      const profile = renderSeatbeltProfile(spec.data)
+      if (!profile.ok) throw new Error(profile.error.message)
+      const profilePath = join(base, 'worker.sb')
+      writeFileSync(profilePath, profile.data)
+      const run = (argv: string[]) =>
+        Bun.spawn([SANDBOX_EXEC, '-f', profilePath, ...argv], {
+          cwd,
+          env: {
+            PATH: process.env.PATH ?? '',
+            HOME: join(base, 'user'),
+            RAINDOWN_HOME: own,
+            RAINDOWN_HUB_URL: hub.data.url,
+            RAINDOWN_LEASE_TOKEN_FILE: leaseTokenFile,
+          },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        })
+      // 对照：沙箱里确实列不了 state/。
+      expect(await run(['/bin/ls', raindownPaths(own).state]).exited).not.toBe(0)
+      const main = join(import.meta.dir, '../src/main.ts')
+      const write = run([
+        process.execPath,
+        main,
+        'task',
+        'new',
+        '测试',
+        '--workspace',
+        'ws/global',
+        '--json',
+      ])
+      const out = await new Response(write.stdout).text()
+      expect(JSON.parse(out)).toMatchObject({ ok: true })
+    } finally {
+      await hub.data.stop()
+    }
+  },
+  60_000,
+)

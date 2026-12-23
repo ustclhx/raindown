@@ -574,6 +574,12 @@ async function cmdTarget(ctx: Ctx, mode: TargetMode | null): Promise<number> {
     ctx.deps.err(marker.message)
     return marker.exit
   }
+  // 上一版建的目录原样保留：不往里写，也不删。
+  const notice = await legacyLedgerNotice(ctx.home)
+  if (notice) {
+    ctx.deps.err(notice)
+    return EXIT.failure
+  }
   const port = await hubPort(ctx.home)
   if (!port.ok) {
     ctx.deps.err(port.message)
@@ -621,6 +627,12 @@ async function cmdReset(ctx: Ctx, confirmed: boolean): Promise<number> {
   if (!marker.ok) {
     ctx.deps.err(marker.message)
     return marker.exit
+  }
+  // 上一版建的目录原样保留：不往里写，也不删。
+  const notice = await legacyLedgerNotice(ctx.home)
+  if (notice) {
+    ctx.deps.err(notice)
+    return EXIT.failure
   }
   if (!confirmed) {
     ctx.deps.out(`将删除并重建：${ctx.home}`)

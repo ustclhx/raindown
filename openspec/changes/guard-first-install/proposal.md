@@ -24,6 +24,7 @@
 
 - `raindown-home`：旧目录只能看不能写；体检区分有没有用到托管任务；"未授权"的说明；版本带提交编号。
 - `hub-daemon`：安装前检查与安装结果；没初始化不启动；根地址。
+- `demo-environment`：上一版建的演示目录里，`target` 与 `reset` 也拒绝，原文件不动。
 
 ## Impact
 

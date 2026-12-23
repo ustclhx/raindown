@@ -5,13 +5,13 @@ import {
   findLegacyLedgerFiles,
   HUB_TOKEN_ENV,
   HUB_TOKEN_FILE_ENV,
+  LEASE_TOKEN_FILE_ENV,
   LEDGER_INCOMPATIBLE,
   ok,
   type RaindownHomeSource,
   type Result,
   raindownHomeSource,
   raindownPaths,
-  readRaindownEnv,
   resolveRaindownHome,
   VERSION,
 } from '@raindown/core'
@@ -81,7 +81,7 @@ export async function runCli(
   } catch (err) {
     result = fail('failure', 'internal_error', (err as Error).message)
   }
-  result = explainUnauthorized(result, env)
+  result = explainUnauthorized(result, env, command.name)
   return render(result, {
     json,
     ...(command.human ? { human: command.human } : {}),
@@ -97,11 +97,18 @@ const HOME_SOURCE: Record<RaindownHomeSource, string> = {
 }
 
 /** 中枢只回"未授权"三个字；命令行在这一处补上用的是哪个数据目录和怎么检查，所有命令都经过这里。 */
-function explainUnauthorized(result: Result<unknown>, env: NodeJS.ProcessEnv): Result<unknown> {
+function explainUnauthorized(
+  result: Result<unknown>,
+  env: NodeJS.ProcessEnv,
+  command: string,
+): Result<unknown> {
   if (result.ok || result.error.code !== 'unauthorized') return result
-  const token = [HUB_TOKEN_FILE_ENV, HUB_TOKEN_ENV].find((name) =>
-    readRaindownEnv(name as `RAINDOWN_${string}`, env),
-  )
+  const sources = command.startsWith('node ')
+    ? [HUB_TOKEN_ENV]
+    : [LEASE_TOKEN_FILE_ENV, HUB_TOKEN_FILE_ENV, HUB_TOKEN_ENV]
+  const token = sources
+    .flatMap((name) => [name, name.replace(/^RAINDOWN_/, 'FLOW_')])
+    .find((name) => env[name]?.trim())
   const message = [
     '未授权：这次用的凭据，正在运行的中枢不认。',
     `当前数据目录：${resolveRaindownHome(env)}（${HOME_SOURCE[raindownHomeSource(env)]}）`,

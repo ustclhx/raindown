@@ -332,6 +332,10 @@ describe('start', () => {
       writeFileSync(join(p.state, name), readFileSync(join(fixture, name)))
     }
     const before = readFileSync(join(p.state, 'ledger.db'))
+    expect(await main(['target', 'fail'], h.deps)).toBe(EXIT.failure)
+    expect(existsSync(join(p.state, 'demo-target.json'))).toBe(false)
+    expect(await main(['reset'], h.deps)).toBe(EXIT.failure)
+    expect(await main(['reset', '--yes'], h.deps)).toBe(EXIT.failure)
     expect(await main(['start'], h.deps)).toBe(EXIT.failure)
     expect(h.spawned).toEqual([])
     const err = h.err.join('\n')

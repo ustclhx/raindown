@@ -1,8 +1,14 @@
 import { describe, expect, test } from 'bun:test'
+import { readFile, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { git } from '../src/git.ts'
 import { initRaindownHome } from '../src/init.ts'
-import { formatValidationReport, kbValidateOutput, validateBrain } from '../src/validate.ts'
+import {
+  formatValidationReport,
+  hasUncommitted,
+  kbValidateOutput,
+  validateBrain,
+} from '../src/validate.ts'
 import { writeEntry } from '../src/write/api.ts'
 import {
   internalHeaderOf,
@@ -52,6 +58,21 @@ const validate = async (home: string, staleDays?: number) => {
 const kinds = (r: {
   issues: readonly { kind: string; id: string; target?: string | undefined }[]
 }) => r.issues.map((i) => [i.kind, i.id, i.target ?? null])
+
+test('检查有没有未提交的改动时，不刷新 git 的索引文件', async () => {
+  const home = await fixture()
+  const brain = join(home, 'brain')
+  await writeFile(join(brain, 'note.md'), '一\n')
+  expect((await git(brain, ['add', 'note.md'])).code).toBe(0)
+  // 内容没变、时间变了：普通的 git status 会顺手把新时间写进索引。
+  await utimes(join(brain, 'note.md'), new Date(1_000_000), new Date(1_000_000))
+  const index = () => readFile(join(brain, '.git', 'index'))
+  const before = await index()
+  expect(await hasUncommitted(brain)).toBe(true)
+  expect((await index()).equals(before)).toBe(true)
+  await git(brain, ['status', '--porcelain'])
+  expect((await index()).equals(before)).toBe(false)
+})
 
 describe('kb validate 换成巡检', () => {
   test('命令行巡检：一条断链和一条格式错误都列出；修好格式错误后只剩断链', async () => {

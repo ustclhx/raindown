@@ -25,7 +25,7 @@ export const hubStartCommand = defineCommand({
     // 先于日志轮转：不能用的目录里什么也不动。
     const writable = await checkWritableHome(home)
     if (!writable.ok) return writable
-    const initialized = checkHomeInitialized(home)
+    const initialized = await checkHomeInitialized(home)
     if (!initialized.ok) return initialized
     const rotated = await rotateLog(join(raindownPaths(home).logs, 'hub.log'))
     if (!rotated.ok) return rotated

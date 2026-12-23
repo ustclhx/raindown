@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: 旧版本的数据目录只能看不能写
-数据目录的 `state/` 下有旧版本的账本文件时（判断同 task-ledger "旧账本拒绝启动"），`raindown init`、`node start`、`hub start`、`daemon install`、`secrets init`、`secrets set` 以及所有写类操作（命令行，和没有会话绑定的 MCP 会话）MUST 以 `ledger_incompatible` 拒绝，MUST NOT 在数据目录里新建或改动任何文件；说明里写出数据目录的完整路径、原因和换目录的办法。只读命令 SHALL 照常执行；命令结束时 MUST 在标准错误输出里说明用的是哪个数据目录、它是旧版本建的，标准输出不变。判断只有一处实现，新增的命令没有归类时检查 MUST 失败。
+数据目录的 `state/` 下有旧版本的账本文件时（判断同 task-ledger "旧账本拒绝启动"），`raindown init`、`node start`、`hub start`、`daemon install`、`secrets init`、`secrets set`、不带 `--check` 的 `agents sync` 以及所有写类操作（命令行，和除派工、角色会话以外的 MCP 会话，包括只绑定了项目的）MUST 以 `ledger_incompatible` 拒绝，MUST NOT 在数据目录里新建或改动任何文件；说明里写出数据目录的完整路径、原因和换目录的办法。只读命令 SHALL 照常执行；命令结束时 MUST 在标准错误输出里说明用的是哪个数据目录、它是旧版本建的，标准输出不变。`secrets set` MUST 在让人输入密钥之前拒绝。没有权限查看 `state/` 时放行：隔离里的 worker 用命令行时就是这样，它的写操作经中枢。判断只有一处实现，新增的命令没有归类时检查 MUST 失败。
 
 #### Scenario: 在旧目录里初始化或随手记
 - **WHEN** 数据目录里有旧版本的账本文件，分别运行 `raindown init` 和 `raindown capture 一句话`
@@ -16,7 +16,7 @@
 - **THEN** 命令成功，标准输出仍是一个 JSON 文档，标准错误写明当前数据目录和"只能查看"
 
 ### Requirement: 未授权时说明用的是哪个数据目录
-命令行的任何命令得到 `unauthorized` 时，说明 MUST 包含当前数据目录的完整路径、它来自环境变量还是默认位置，以及用 `raindown daemon status` 对比的办法；凭据来自环境变量时 MUST 写出变量名，MUST NOT 写出凭据。错误码不变。MCP 与 HTTP 接口的返回不加这些内容。
+命令行的任何命令得到 `unauthorized` 时，说明 MUST 包含当前数据目录的完整路径、它来自环境变量还是默认位置，以及用 `raindown daemon status` 对比的办法；凭据来自环境变量时 MUST 写出实际读到的那个变量名，MUST NOT 写出凭据。错误码不变。MCP 与 HTTP 接口的返回不加这些内容。
 
 #### Scenario: 终端用错了数据目录
 - **WHEN** 中枢用目录甲运行，另一个终端用目录乙的凭据运行 `raindown task list`
@@ -38,7 +38,7 @@
 ### Requirement: 状态检查
 `raindown doctor` SHALL 报告数据目录位置、各子目录与 git 仓库是否完整、提交前密钥扫描钩子是否已安装、所需外部工具是否可用。存在问题时 MUST 以非零状态退出。
 
-只有托管任务才用到的外部工具（Orca、Codex、Claude 组件与登录、节点服务 `PATH` 里的命令）和节点的隔离自检，没有在用的执行配置需要它们时 SHALL 只作提示，MUST NOT 影响退出码。执行配置满足任一条才算在用：文件或提示词与 `raindown init` 写的默认模板不同（使用者加的或改过的），或者账本里有托管任务用过它；读不到中枢时只按文件判断。`config/node.yaml` 打开了 `isolation.enforce` 时，隔离自检照常报警告。
+只有托管任务才用到的外部工具（Orca、Codex、Claude 组件与登录、节点服务 `PATH` 里的命令）和节点的隔离自检，没有在用的执行配置需要它们时 SHALL 只作提示，MUST NOT 影响退出码。执行配置满足任一条才算在用：文件或提示词与 `raindown init` 写的默认模板不同（使用者加的或改过的），或者账本里有托管任务用过它；账本里的任务 MUST 全部查完，不只看第一页；读不到中枢时只按文件判断。`config/node.yaml` 打开了 `isolation.enforce` 时，隔离自检照常报警告。
 
 #### Scenario: 缺少密钥扫描工具
 - **WHEN** 系统中未安装密钥扫描工具时运行 `raindown doctor`

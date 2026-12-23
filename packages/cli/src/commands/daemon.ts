@@ -8,6 +8,7 @@ import {
   installDaemons,
   renderTable,
   resolveRaindownHome,
+  sameHome,
   uninstallDaemons,
 } from '@raindown/core'
 import { defineCommand } from '../command.ts'
@@ -21,7 +22,7 @@ export function formatDaemonStatus(status: DaemonStatus): string {
       '常驻服务的数据目录',
       installed.length === 0
         ? '未安装'
-        : installed.every((s) => s.home === status.home)
+        : installed.every((s) => s.home && sameHome(s.home, status.home))
           ? serviceHomes
           : `${serviceHomes}（和当前的不一样）`,
     ],

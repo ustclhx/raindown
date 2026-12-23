@@ -80,6 +80,8 @@ export interface HubClientOptions {
   binding?: OpBinding
   /** 默认 5 秒；覆盖整个 HTTP 请求与响应体读取。 */
   timeoutMs?: number
+  /** 常驻服务只检查本目录配置的中枢，不使用当前终端的派工地址和凭据。 */
+  localUser?: boolean
   fetch?: (request: Request) => Promise<Response>
 }
 
@@ -248,7 +250,7 @@ export class HubClient {
     }
     if (binding !== undefined)
       return this.sendAsRole(binding.role, endpoint, input, pathParams, schema)
-    let base = leaseHubUrl()
+    let base = this.options.localUser ? undefined : leaseHubUrl()
     if (base === undefined) {
       const config = await loadHubConfig(this.options.home)
       if (!config.ok) return config
@@ -257,7 +259,9 @@ export class HubClient {
     let token: string | undefined
     if (endpoint.auth) {
       token = this.options.token?.trim() || undefined
-      const tokenFile = readRaindownEnv(LEASE_TOKEN_FILE_ENV) ?? readRaindownEnv(HUB_TOKEN_FILE_ENV)
+      const tokenFile = this.options.localUser
+        ? undefined
+        : (readRaindownEnv(LEASE_TOKEN_FILE_ENV) ?? readRaindownEnv(HUB_TOKEN_FILE_ENV))
       if (token === undefined && tokenFile) {
         // 指定了 token 文件就只用它：读不到时失败，不回退到 user token。
         try {
@@ -269,7 +273,7 @@ export class HubClient {
         }
         if (!token) return fail('failure', 'token_file_missing', '中枢 token 文件为空')
       }
-      token ??= readRaindownEnv(HUB_TOKEN_ENV)
+      if (!this.options.localUser) token ??= readRaindownEnv(HUB_TOKEN_ENV)
       if (token === undefined) {
         try {
           token = (await readFile(raindownPaths(this.options.home).hubToken, 'utf8')).trim()

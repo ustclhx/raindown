@@ -53,7 +53,8 @@ export async function checkNoLegacyLedger(stateDir: string): Promise<Result<void
  * 往数据目录里写东西之前的检查：旧版本建的目录一律拒绝。所有会写数据目录的命令和操作共用这一处
  * （`initRaindownHome`、`installDaemons`、`invokeOperation`、密钥命令、`hub start`、`node start`），
  * 命令行有没有漏由 `cli/test/legacy-home.test.ts` 检查。
- * 没有权限列 `state/` 时放行：隔离里的 worker 本来就读不到它，它的数据目录由节点启动时检查过。
+ * 没有权限列 `state/` 时放行：隔离里的 worker 用命令行调用时没有会话绑定，走的就是这里，而沙箱
+ * 不让它读 `state/`；它的写操作经中枢，数据目录由节点启动时检查过。改成拒绝会让这些操作全部失败。
  */
 export async function checkWritableHome(home: string): Promise<Result<void>> {
   const { state } = raindownPaths(home)

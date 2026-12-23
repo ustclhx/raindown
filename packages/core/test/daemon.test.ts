@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, symlinkSync } from 'node:fs'
 import { appendFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,16 +19,19 @@ import {
   LEGACY_DAEMON_LABELS,
   parsePlistPaths,
 } from '../src/daemon/plist.ts'
-import type { ExecResult } from '../src/git.ts'
+import { type ExecResult, gitInit } from '../src/git.ts'
 import { GIT_REPOS, raindownPaths } from '../src/home.ts'
 import { fail, ok, type Result } from '../src/result.ts'
+
+import { VERSION } from '../src/version.ts'
 
 let root: string
 let options: InstallDaemonOptions
 let calls: string[][]
 /** 模拟的中枢：加载启动项后才应答；测试可以改成一直在应答。 */
 let running: boolean
-const healthy = { version: '0.1.0', uptime: 12, ledger_seq: 7 }
+
+const healthy = { version: VERSION, uptime: 12, ledger_seq: 7 }
 const success: ExecResult = { code: 0, stdout: '', stderr: '' }
 const missing: ExecResult = { code: 3, stdout: '', stderr: 'No such process' }
 // 2026-10-24 在 macOS 上以 launchctl print gui/$(id -u)/com.apple.Finder 采集。
@@ -43,11 +46,15 @@ beforeEach(async () => {
   await writeFile(bunPath, '')
   await writeFile(cliPath, '')
   // 初始化过的数据目录：三个仓库都在。
-  for (const repo of GIT_REPOS) await mkdir(join(root, 'home', repo, '.git'), { recursive: true })
+  for (const repo of GIT_REPOS) {
+    await mkdir(join(root, 'home', repo), { recursive: true })
+    expect((await gitInit(join(root, 'home', repo))).ok).toBe(true)
+  }
   options = {
     home: join(root, 'home'),
     launchAgentsDir: join(root, 'LaunchAgents'),
     uid: 123,
+    servingPid: async () => ok(749),
     bunPath,
     cliPath,
     path: '/tools/git:/tools/gitleaks:/tools/gh:/tools/codex:/tools/orca',
@@ -118,6 +125,7 @@ describe('launchd 托管', () => {
         ['bootstrap', 'gui/123', join(options.launchAgentsDir as string, `${label}.plist`)],
       ]),
     ]
+    expected.push(['print', 'gui/123/dev.raindown.hub'])
     expect(calls).toEqual(expected)
     const checks = checkDaemonPlists(options.launchAgentsDir as string)
     expect(checks.every((c) => c.bunExists && c.cliExists)).toBe(true)
@@ -166,6 +174,7 @@ describe('launchd 托管', () => {
       launchctl: async (args) => {
         calls.push(args)
         if (args[0] === 'bootstrap') running = true
+        if (args[0] === 'print') return { ...success, stdout: printed }
         return args[0] === 'bootout' && args[1] !== 'gui/123/dev.flow.hub' ? missing : success
       },
     })
@@ -277,6 +286,56 @@ describe('launchd 托管', () => {
       expect(message).toContain('RAINDOWN_HOME')
     })
 
+    test('空的 .git 目录不能当作有效仓库', async () => {
+      const path = join(options.home, 'brain', '.git')
+      await rm(path, { recursive: true })
+      await mkdir(path)
+      await refused('not_initialized')
+    })
+    test('其他程序占用端口，不停止服务或改写启动项', async () => {
+      await refused('hub_port_busy', {
+        launchctl: async (args) => {
+          calls.push(args)
+          return missing
+        },
+        health: async () => fail('failure', 'invalid_hub_response', '响应格式不符'),
+      })
+    })
+    test('重复安装可以用指向同一目录的链接', async () => {
+      expect((await installDaemons(options)).ok).toBe(true)
+      running = false
+      const link = join(root, 'alias')
+      symlinkSync(options.home, link)
+      expect((await installDaemons({ ...options, home: link })).ok).toBe(true)
+    })
+    test('应答的是别的进程、别的版本或不认本目录凭据的中枢：不能报告安装成功', async () => {
+      const unauthorized = async () => fail('failure', 'unauthorized', '未授权')
+      const old = async () =>
+        running
+          ? ok({ ...healthy, version: '0.0.0+0000000' })
+          : fail('retryable', 'hub_unavailable', '离线')
+      for (const wrong of [
+        { servingPid: async () => ok(750) },
+        { servingPid: unauthorized },
+        { health: old },
+      ]) {
+        running = false
+        expect(await installDaemons({ ...options, ...wrong, healthWaitMs: 50 })).toMatchObject({
+          ok: false,
+          error: { code: 'hub_health_timeout' },
+        })
+      }
+    })
+    test('改名前的旧服务在应答：健康检查的格式对不上也照常迁移', async () => {
+      let probed = false
+      const health = async () => {
+        if (probed) return ok(healthy)
+        probed = true
+        return fail('failure', 'invalid_hub_response', '响应格式不符')
+      }
+      const launchctl = async () => ({ ...success, stdout: printed })
+      expect((await installDaemons({ ...options, health, launchctl })).ok).toBe(true)
+    })
     test('还没有初始化', async () => {
       await rm(options.home, { recursive: true })
       expect(await refused('not_initialized')).toContain('raindown init')
@@ -285,7 +344,10 @@ describe('launchd 托管', () => {
     test('启动项指向另一个数据目录：说明两边是哪里；先卸载就能换', async () => {
       expect((await installDaemons(options)).ok).toBe(true)
       const other = join(root, 'other')
-      for (const repo of GIT_REPOS) await mkdir(join(other, repo, '.git'), { recursive: true })
+      for (const repo of GIT_REPOS) {
+        await mkdir(join(other, repo), { recursive: true })
+        expect((await gitInit(join(other, repo))).ok).toBe(true)
+      }
       const plist = checkDaemonPlists(options.launchAgentsDir as string)[0]?.plistPath as string
       const before = await readFile(plist, 'utf8')
       const message = await refused('daemon_home_mismatch', { home: other })
@@ -327,6 +389,19 @@ describe('launchd 托管', () => {
       const launchctl = async (args: string[]) =>
         args[1]?.includes('dev.flow') ? missing : { ...success, stdout: printed }
       expect(await installDaemons({ ...options, launchctl })).toEqual(installedReport())
+      await refused('hub_already_running', { launchctl, servingPid: async () => ok(750) })
+      await refused('hub_already_running', {
+        launchctl,
+        servingPid: async () => fail('failure', 'unauthorized', '未授权'),
+      })
+      // 升级：第一次问到的是上一版（状态格式对不上），装完再问是新版。
+      let asked = false
+      const servingPid = async () => {
+        if (asked) return ok(749)
+        asked = true
+        return fail('failure', 'invalid_hub_response', '响应格式不符')
+      }
+      expect((await installDaemons({ ...options, launchctl, servingPid })).ok).toBe(true)
       // 进程号对不上：应答的是手动开的那个。
       await writeFile(raindownPaths(options.home).hubPid, '{"pid":750,"token":"x"}')
       expect(await installDaemons({ ...options, launchctl })).toMatchObject({
@@ -355,7 +430,14 @@ describe('launchd 托管', () => {
     if (silent.ok) throw new Error('应该失败')
     expect(silent.error.message).toContain(log)
     expect(silent.error.message).not.toContain('old_error')
-    const failed = await install('error[invalid_config]: 端口写错了\n')
+    const secret = `fhr_${'x'.repeat(43)}`
+    const local = 'a'.repeat(43)
+    const failed = await install(
+      `error[invalid_config]: 端口写错了 ${secret} ${local}\n其他日志内容\n`,
+    )
+    expect(JSON.stringify(failed).includes(secret)).toBe(false)
+    expect(JSON.stringify(failed).includes(local)).toBe(false)
+    expect(JSON.stringify(failed).includes('其他日志内容')).toBe(false)
     if (failed.ok) throw new Error('应该失败')
     expect(failed.error.message).toContain('端口写错了')
     expect(failed.error.message).toContain(options.home)

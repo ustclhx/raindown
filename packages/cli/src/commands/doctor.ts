@@ -3,12 +3,29 @@ import {
   formatDoctorReport,
   HubClient,
   ok,
+  type Result,
   raindownHomeSource,
   resolveRaindownHome,
   runDoctor,
 } from '@raindown/core'
 import { nodeHubClientFromHome } from '@raindown/node'
 import { defineCommand } from '../command.ts'
+
+const PAGE = 500
+
+/** 账本里的托管任务用过哪些执行配置：一页一页查完。中途查不下去时，已经查到的照样算。 */
+export async function managedTaskRoles(
+  client: Pick<HubClient, 'listTasks'>,
+): Promise<Result<string[]>> {
+  const roles = new Set<string>()
+  for (let offset = 0; ; offset += PAGE) {
+    const listed = await client.listTasks({ kind: 'managed', limit: PAGE, offset })
+    if (!listed.ok) return roles.size > 0 ? ok([...roles]) : listed
+    for (const { contract } of listed.data.tasks)
+      if (contract.kind === 'managed') roles.add(contract.role)
+    if (listed.data.tasks.length < PAGE) return ok([...roles])
+  }
+}
 
 export const createDoctorCommand = (options: DoctorOptions = {}) =>
   defineCommand({
@@ -29,19 +46,7 @@ export const createDoctorCommand = (options: DoctorOptions = {}) =>
           return client.ok ? client.data.listNodes() : client
         },
         // 账本里的托管任务用过哪些执行配置；中枢不可用时只按执行配置文件判断。
-        managedTaskRoles: async () => {
-          const listed = await new HubClient({ home, actor }).listTasks({
-            kind: 'managed',
-            limit: 500,
-          })
-          return listed.ok
-            ? ok(
-                listed.data.tasks.flatMap((t) =>
-                  t.contract.kind === 'managed' ? [t.contract.role] : [],
-                ),
-              )
-            : listed
-        },
+        managedTaskRoles: () => managedTaskRoles(new HubClient({ home, actor })),
         // 叫醒引用的密钥（add-bot-access D17）只在本人的中枢状态里；中枢没运行时报"未知"。
         hubStatus: status,
         // 角色文件与第一次签发时固定的值不一致（add-observations-and-triage D11）：同一次状态读取。

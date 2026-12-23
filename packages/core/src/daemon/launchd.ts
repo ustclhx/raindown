@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { type ExecResult, execCommand } from '../git.ts'
-import { checkHomeInitialized, raindownPaths } from '../home.ts'
+import { checkHomeInitialized, raindownPaths, sameHome } from '../home.ts'
 import { checkWritableHome } from '../ledger/compat.ts'
 import type { HealthData } from '../ledger/protocol.ts'
 import { redactSecrets } from '../ledger/redact.ts'
@@ -24,6 +24,8 @@ export interface DaemonOptions {
   uid?: number
   /** 注入后可在 Linux 测试；生产默认只允许 macOS。 */
   launchctl?: (args: string[]) => Promise<ExecResult>
+  /** 用本目录的凭据问正在应答的中枢：它的进程号是多少。 */
+  servingPid?: () => Promise<Result<number>>
   health?: (timeoutMs: number) => Promise<Result<HealthData>>
 }
 
@@ -43,12 +45,24 @@ function context(options: DaemonOptions) {
     directory: options.launchAgentsDir ?? launchAgentsDirectory(),
     domain: `gui/${options.uid ?? process.getuid?.() ?? 0}`,
     launchctl: options.launchctl ?? ((args: string[]) => execCommand('launchctl', args)),
+    servingPid:
+      options.servingPid ??
+      (async () => {
+        const result = await new HubClient({
+          home: options.home,
+          actor: 'user',
+          localUser: true,
+          timeoutMs: 3000,
+        }).request('hub-status')
+        return result.ok ? ok(result.data.pid) : result
+      }),
     health:
       options.health ??
       ((timeoutMs: number) =>
         new HubClient({
           home: options.home,
           actor: 'user',
+          localUser: true,
           timeoutMs,
         }).health()),
   })
@@ -107,15 +121,20 @@ export interface DaemonInstallReport extends HealthData {
  */
 async function checkBeforeInstall(
   home: string,
-  ctx: { directory: string; domain: string; launchctl: NonNullable<DaemonOptions['launchctl']> },
+  ctx: {
+    directory: string
+    domain: string
+    launchctl: NonNullable<DaemonOptions['launchctl']>
+    servingPid: () => Promise<Result<number>>
+  },
   health: () => Promise<Result<HealthData>>,
 ): Promise<Result<void>> {
   const writable = await checkWritableHome(home)
   if (!writable.ok) return writable
-  const initialized = checkHomeInitialized(home)
+  const initialized = await checkHomeInitialized(home)
   if (!initialized.ok) return initialized
   for (const plist of checkDaemonPlists(ctx.directory)) {
-    if (!plist.installed || plist.home === home) continue
+    if (!plist.installed || (plist.home && sameHome(plist.home, home))) continue
     return fail(
       'failure',
       'daemon_home_mismatch',
@@ -128,16 +147,30 @@ async function checkBeforeInstall(
       { installed_home: plist.home, requested_home: home },
     )
   }
-  if (!(await health()).ok) return ok(undefined)
-  // 有中枢在应答：是常驻服务自己的（含改名前的旧服务，安装时会先停掉它）才能继续。
   const servicePid = async (label: string) => {
     const printed = await ctx.launchctl(['print', `${ctx.domain}/${label}`])
     return printed.code === 0 ? parseLaunchctlPid(printed.stdout) : null
   }
+  const probe = await health()
+  if (!probe.ok && probe.error.code === 'hub_unavailable') return ok(undefined)
+  // 有程序在应答：是常驻服务自己的（含改名前的旧服务，安装时会先停掉它）才能继续。
   if ((await servicePid(LEGACY_DAEMON_LABELS[0])) !== null) return ok(undefined)
+  if (!probe.ok) {
+    if (probe.error.code !== 'invalid_hub_response') return probe
+    return fail(
+      'failure',
+      'hub_port_busy',
+      '中枢要用的端口被别的程序占着，这次没有安装。请先关闭那个程序，或者把 config/hub.yaml 里的 port 改成别的端口，然后再运行 raindown daemon install。',
+    )
+  }
   const pid = await readHubPid(home).catch(() => null)
   const own = await servicePid(DAEMON_LABELS[0])
-  if (own !== null && own === pid) return ok(undefined)
+  if (own !== null && own === pid) {
+    const serving = await ctx.servingPid()
+    // 升级时在跑的是上一版，状态的格式可能对不上：凭据它认，就按进程号文件算。
+    if (serving.ok ? serving.data === own : serving.error.code === 'invalid_hub_response')
+      return ok(undefined)
+  }
   return fail(
     'failure',
     'hub_already_running',
@@ -154,7 +187,7 @@ const logSize = async (path: string): Promise<number> => {
   }
 }
 
-/** 中枢日志里这次安装之后的最后一条报错（没有报错行就取最后一行），给"没就绪"当原因；没有新内容时返回 null。 */
+/** 中枢日志里这次安装之后的最后一条报错（不复制其他日志行），给"没就绪"当原因；没有新内容时返回 null。 */
 async function lastLogError(path: string, from: number): Promise<string | null> {
   let bytes: Buffer
   try {
@@ -169,8 +202,13 @@ async function lastLogError(path: string, from: number): Promise<string | null> 
     .split('\n')
     .filter((line) => line.trim() !== '')
   const at = lines.findLastIndex((line) => line.startsWith('error['))
-  const reason = at === -1 ? lines.slice(-1) : lines.slice(at, at + 5)
-  return reason.length === 0 ? null : redactSecrets(reason.join('\n'))
+  const line = lines[at]
+  // 本机中枢的凭据没有前缀，普通的凭据规则无法识别。
+  return line
+    ? redactSecrets(line)
+        .replace(/[A-Za-z0-9_-]{43,}/g, '[已隐藏]')
+        .slice(0, 512)
+    : null
 }
 
 export async function installDaemons(
@@ -236,7 +274,17 @@ export async function installDaemons(
       `无法安装守护进程：${(err as Error).message}${cleanupNote()}`,
     )
   }
-  const ready = await waitForHealth(health, options.healthWaitMs ?? 10_000)
+  const ready = await waitForHealth(async (timeout) => {
+    const response = await health(timeout)
+    if (!response.ok) return response
+    // 应答的可能是别的中枢：要是系统刚启动的那个进程、认本目录的凭据、版本也对，才算装好。
+    const printed = await launchctl(['print', `${domain}/${DAEMON_LABELS[0]}`])
+    const pid = printed.code === 0 ? parseLaunchctlPid(printed.stdout) : null
+    const serving = await ctx.data.servingPid()
+    if (!serving.ok || serving.data !== pid || response.data.version !== VERSION)
+      return fail('failure', 'hub_not_ready', '应答的中枢和本次安装的服务或版本不一致')
+    return response
+  }, options.healthWaitMs ?? 10_000)
   if (!ready.ok) {
     const reason = await lastLogError(hubLog, logStart)
     return fail(
@@ -245,7 +293,7 @@ export async function installDaemons(
       [
         `安装没有成功：启动项已经写好，但中枢没有在期限内就绪${cleanupNote()}。`,
         reason === null
-          ? '原因：日志里还没有新内容，看不出来。'
+          ? '原因：没有找到本次启动的报错。请检查端口是否被占用，并查看下方日志。'
           : `原因（日志里最近的报错）：${reason}`,
         `数据目录：${paths.home}`,
         `日志：${hubLog}`,

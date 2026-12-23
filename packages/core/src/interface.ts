@@ -73,8 +73,8 @@ export async function invokeOperation<I, O>(
 ): Promise<Result<O>> {
   const parsed = parseOperationInput<I>(op, raw)
   if (!parsed.ok) return parsed
-  // 旧版本建的数据目录只能看不能写。有会话绑定的不查：数据目录由启动它的节点查过，角色会话只经中枢读写。
-  if (op.access !== 'read' && ctx.binding === undefined) {
+  // 旧版本建的数据目录只能看不能写。派工和角色会话的写操作全部经中枢，不查；只绑定项目的会话能在本地写，要查。
+  if (op.access !== 'read' && ctx.binding?.kind !== 'task' && ctx.binding?.kind !== 'role') {
     const writable = await checkWritableHome(ctx.home)
     if (!writable.ok) return writable
   }

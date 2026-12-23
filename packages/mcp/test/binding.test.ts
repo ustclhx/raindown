@@ -293,6 +293,23 @@ describe('ask_user / supervisor_task_propose（#59 遗留：本地 bind 预检�
   )
 })
 
+test('绑定项目也不能在旧目录写入随手记和日志', async () => {
+  const h = await home()
+  writeFileSync(join(h, 'state', 'ledger.db'), '')
+  for (const binding of [{}, { binding: { workspace: 'ws/product-res' } }]) {
+    const client = await connect({ actor: 'supervisor', home: h, ...binding })
+    try {
+      for (const tool of ['capture', 'kb_journal'])
+        expect((await callJson(client, tool, { text: '测试' })).doc).toMatchObject({
+          ok: false,
+          error: { code: 'ledger_incompatible' },
+        })
+    } finally {
+      await client.close()
+    }
+  }
+})
+
 describe('kb_journal（本地执行，只有绑定这一层检查）', () => {
   test('只能写绑定 workspace 的 journal；未写 workspace 时记到绑定的 workspace', async () => {
     const h = await home()

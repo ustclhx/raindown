@@ -1,9 +1,17 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { closeSync, existsSync, openSync } from 'node:fs'
+import { closeSync, existsSync, openSync, symlinkSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkDaemonPlists, type DaemonOptions, fail, GIT_REPOS, ok, VERSION } from '@raindown/core'
+import {
+  checkDaemonPlists,
+  type DaemonOptions,
+  fail,
+  GIT_REPOS,
+  gitInit,
+  ok,
+  VERSION,
+} from '@raindown/core'
 import { createDaemonCommands } from '../src/commands/daemon.ts'
 import { commands } from '../src/commands/index.ts'
 import { runCli } from '../src/run.ts'
@@ -20,18 +28,28 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'raindown-cli-daemon-'))
   calls = []
   let running = false
-  for (const repo of GIT_REPOS)
-    await mkdir(join(root, 'raindown-home', repo, '.git'), { recursive: true })
+  let installed = false
+  for (const repo of GIT_REPOS) {
+    await mkdir(join(root, 'raindown-home', repo), { recursive: true })
+    expect((await gitInit(join(root, 'raindown-home', repo))).ok).toBe(true)
+  }
   options = {
     home: join(root, 'raindown-home'),
     launchAgentsDir: join(root, 'LaunchAgents'),
     uid: 123,
+    servingPid: async () => ok(749),
     launchctl: async (args) => {
       calls.push(args)
       if (args[0] === 'bootstrap') running = true
       return { code: 0, stdout: printed, stderr: '' }
     },
-    health: async () => (running ? ok(health) : fail('retryable', 'hub_unavailable', '离线')),
+    health: async () => {
+      if (running && !installed) {
+        installed = true
+        return ok({ ...health, version: VERSION })
+      }
+      return running ? ok(health) : fail('retryable', 'hub_unavailable', '离线')
+    },
   }
 })
 afterEach(() => rm(root, { recursive: true, force: true }))
@@ -73,6 +91,7 @@ test('注册三个命令；安装解析当前 bun 和 CLI 入口，并以表格�
     'bootstrap',
     'bootout',
     'bootstrap',
+    'print',
     'print',
     'print',
     'print',
@@ -122,6 +141,14 @@ test('status 写明两边的数据目录，正在运行的中枢不是现在的�
     createDaemonCommands({ ...options, health: async () => ok({ ...health, version: VERSION }) }),
   )
   expect(same.stdout).not.toContain('不一样')
+  // 换一种写法指向同一个目录，不算两个目录。
+  const alias = join(root, 'alias')
+  symlinkSync(options.home, alias)
+  const linked = await runCli(
+    ['daemon', 'status'],
+    createDaemonCommands({ ...options, home: alias }),
+  )
+  expect(linked.stdout).not.toContain('和当前的不一样')
   expect(same.stdout).not.toContain('现在的代码是')
 })
 
