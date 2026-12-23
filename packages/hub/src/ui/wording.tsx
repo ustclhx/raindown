@@ -27,12 +27,13 @@ const REPLACEMENTS: readonly [string | RegExp, string][] = [
   ['中枢在查的时候停了', 'Raindown 检查中途停了'],
   ['中枢取证', '自动检查'],
   ['取证', '自动检查'],
-  ['KiB', 'KB'],
-  ['MiB', 'MB'],
   ['执行人', '所选角色'],
   ['Raindown 中枢', 'Raindown '],
   ['中枢', ' Raindown '],
 ]
+
+/** 容量单位只换跟在数字后面的；反引号里的原文整段认出来，原样留下。 */
+const UNITS = /`[^`]*`|(\d\s*)([KM])iB\b/g
 
 /** 网页上的说法：中英文之间留空格，中文标点旁不留。 */
 export function webWording(text: string): string {
@@ -41,6 +42,7 @@ export function webWording(text: string): string {
     s = typeof from === 'string' ? s.replaceAll(from, to) : s.replace(from, to)
   }
   return s
+    .replace(UNITS, (whole, n?: string, unit?: string) => (unit ? `${n}${unit}B` : whole))
     .replace(/ {2,}/g, ' ')
     .replace(/ +([，。：；、）”])/g, '$1')
     .replace(/([，。：；、（“]) +/g, '$1')

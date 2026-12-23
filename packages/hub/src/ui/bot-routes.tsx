@@ -65,10 +65,12 @@ export function createBotPages(deps: BotPagesDeps) {
     title: string,
     error: Failure,
     status = statusOf(error.code, error.kind),
+    next = '',
   ) => {
+    const why = webWording(out(friendlyMessage(error) ?? error.message.split('\n')[0] ?? ''))
     const e: PageError = {
       code: error.code,
-      message: webWording(out(friendlyMessage(error) ?? error.message.split('\n')[0] ?? '')),
+      message: next === '' ? why : `${why.replace(/。?$/, '。')}${next}`,
       problems: [],
     }
     return c.html(page(<MessagePage title={title} error={e} />), status as ContentfulStatusCode)
@@ -115,7 +117,11 @@ export function createBotPages(deps: BotPagesDeps) {
       bots.history(id, { limit: HISTORY_PAGE, ...(before === undefined ? {} : { before }) }),
       listPrincipals(deps.home),
     ])
-    if (!history.ok && before !== undefined) return versionNotFound(c)
+    if (!history.ok && before !== undefined) {
+      return statusOf(history.error.code, history.error.kind) === 404
+        ? versionNotFound(c)
+        : failed(c, '看不了更早的版本', history.error)
+    }
     const roleNames = new Map(
       principals.entries.flatMap((e) =>
         e.ok ? [[e.principal.id, e.principal.name] as const] : [],
@@ -218,9 +224,18 @@ export function createBotPages(deps: BotPagesDeps) {
 
     act('/bots/:id/sync', (c, id) => sync(c, id))
     act('/bots/:id/accept-empty', async (c, id) => {
-      // 旧页面上的按钮：现在已经不是"清空了"的状态，就不当成确认，只回去看最新的状态。
+      // 只有此刻读到仍是"清空了"才当成确认：读不到状态就不核对；旧页面上的按钮只回去看最新的状态。
       const shown = await bots.show(id)
-      if (shown.ok && shown.data.status.failure !== 'emptied') return c.redirect(botHref(id), 303)
+      if (!shown.ok) {
+        return failed(
+          c,
+          '没有确认清空',
+          shown.error,
+          undefined,
+          '这次什么都没做。请回到这个 bot 的存档页刷新，看过最新状态再决定。',
+        )
+      }
+      if (shown.data.status.failure !== 'emptied') return c.redirect(botHref(id), 303)
       return sync(c, id, { acceptEmpty: true })
     })
   }

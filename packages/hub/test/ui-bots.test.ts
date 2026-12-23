@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { BOT_SYNC_FAILURES, fail } from '@raindown/core'
+import { webWording } from '../src/ui/wording.tsx'
 import {
   ago,
   botDetail,
@@ -165,6 +166,28 @@ describe('详情页', () => {
     await e.open('/ui/bots/demo-bot?before=--all', 404)
   })
 
+  test('翻页时历史读不出来：说实际的故障、保留状态码，不说成没有这一版', async () => {
+    const f = fakeBots([botDetail('demo-bot')])
+    const e = await setup(f)
+    f.service.history = async () => fail('failure', 'git_failed', '读不出存档的历史')
+    const broken = await e.open(`/ui/bots/demo-bot?before=${commitOf(5)}`, 500)
+    expect(broken.text).toContain('读不出存档的历史')
+    expect(broken.text).not.toContain('找不到这一版')
+    f.service.history = async () => fail('retryable', 'hub_busy', '正在停止')
+    await e.open(`/ui/bots/demo-bot?before=${commitOf(5)}`, 503)
+  })
+
+  test('确认清空时读不到当前状态：返回失败页，一次也不核对', async () => {
+    const f = fakeBots([botDetail('demo-bot', { status: { failure: 'emptied' } })])
+    const e = await setup(f)
+    f.next = { commit: commitOf(8) }
+    f.service.show = async () => fail('failure', 'git_failed', '读不出存档')
+    const r = await e.post('/ui/bots/demo-bot/accept-empty')
+    expect([r.status, f.syncs]).toEqual([500, []])
+    expect(webWordingProblems(r.html)).toEqual([])
+    expect(visibleText(r.html)).toContain('读不出存档。这次什么都没做。请回到这个 bot 的存档页刷新')
+  })
+
   test('"确实清空了"只在清空那种失败时出现，别的状态都没有；每种失败都写明怎么办', async () => {
     const f = fakeBots([botDetail('demo-bot')])
     const e = await setup(f)
@@ -325,4 +348,11 @@ test('未登录看不到任何 bot；未登录和跨站的提交都被拒，不�
     expect((await e.post(url, {}, { origin: 'https://example.invalid' })).status).toBe(403)
   }
   expect(f.syncs).toEqual([])
+})
+
+test('换容量单位：只换普通文字里跟在数字后的，反引号里的原文和名字里的字母不动', () => {
+  expect(webWording('请打开 `MiBot/9 KiB.md`，超过 256 KiB，一共 32MiB')).toBe(
+    '请打开 `MiBot/9 KiB.md`，超过 256 KB，一共 32MB',
+  )
+  expect(webWording('MiBot 的 KiB.md')).toBe('MiBot 的 KiB.md')
 })
