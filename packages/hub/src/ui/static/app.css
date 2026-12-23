@@ -969,6 +969,7 @@ body.wide .top {
 
 .progress-question,
 .progress-note,
+.progress-waiting,
 .progress-go,
 .progress-line > p {
   margin: 6px 0 0;
@@ -990,6 +991,22 @@ body.wide .top {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
+}
+
+/* 不是在等本人的，等什么写得很长时只露两行，全文在平台上 */
+.task-card:not(.col-waiting_you) .progress-waiting {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.more-done > summary {
+  padding: 6px 14px;
+  color: var(--accent);
+  font-size: 12.5px;
+  cursor: pointer;
 }
 
 .progress-go {

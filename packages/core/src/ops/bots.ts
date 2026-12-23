@@ -79,7 +79,7 @@ const describeBot = (bot: BotRegistration): string[] => [
   bot.root === undefined ? '没有登记文件夹，不存档' : `文件夹：${plain(bot.root)}`,
   ...(bot.exclude.length > 0 ? [`登记里写了不收：${bot.exclude.map(plain).join('、')}`] : []),
   ...(bot.roles.length > 0 ? [`对应的角色：${bot.roles.join('、')}`] : []),
-  ...(bot.progress === undefined ? [] : [`平台进度：读自${plain(bot.progress.platform)}`]),
+  ...(bot.progress === undefined ? [] : [`平台进度：从 ${plain(bot.progress.platform)} 读取`]),
 ]
 
 const skipLine = (s: BotSkip): string => {
