@@ -54,6 +54,11 @@ import {
   TASK_ACCEPTED_EXTENSION,
   TASK_CREATED_EXTENSION,
 } from './observation-events.ts'
+import {
+  isOutcomeEventType,
+  OUTCOME_EVENT_PAYLOADS,
+  OUTCOME_EVENT_SCOPES,
+} from './outcome-events.ts'
 import { prEventPayload, prSubscriptionRole, prUnsubscribeReason } from './pr-subscription.ts'
 import { PROTOCOL_MESSAGE_MAX } from './redact.ts'
 import {
@@ -1013,6 +1018,8 @@ export const eventPayloads = {
   'pr.event': prEventPayload,
   // 监测与分诊的 11 种新事件（add-observations-and-triage D17）：载荷定义在 observation-events.ts。
   ...OBSERVATION_EVENT_PAYLOADS,
+  // 决策成效的 3 种事件（add-decision-outcomes D7）：载荷定义在 outcome-events.ts。
+  ...OUTCOME_EVENT_PAYLOADS,
 } as const
 
 export type EventType = keyof typeof eventPayloads
@@ -1114,6 +1121,7 @@ export const EVENT_SCOPES: Record<EventType, Scope> = {
   'pr.wake_requested': 'workspace',
   'pr.dispatched': 'workspace',
   ...OBSERVATION_EVENT_SCOPES,
+  ...OUTCOME_EVENT_SCOPES,
 }
 
 const scopeShape = (scope: Scope) =>
@@ -1124,7 +1132,7 @@ const scopeShape = (scope: Scope) =>
       : { workspace: workspaceRef.optional(), task_id: taskId.optional() }
 
 /**
- * 新事件（add-observations-and-triage D17）的信封按作用域收紧：项目作用域不带任务编号，全局不带任何标识。
+ * 新事件（add-observations-and-triage D17；add-decision-outcomes D7）的信封按作用域收紧：项目作用域不带任务编号，全局不带任何标识。
  * 旧事件的写法（项目作用域可带任务编号、全局可带两种标识）不变。
  */
 const strictScopeShape = (scope: Scope) =>
@@ -1136,6 +1144,9 @@ const strictScopeShape = (scope: Scope) =>
 
 const isObservationEventType = (type: EventType): type is ObservationEventType =>
   Object.hasOwn(OBSERVATION_EVENT_SCOPES, type)
+/** 信封按作用域严格收紧的事件：监测与分诊、决策成效两批新事件。 */
+const isStrictScopeType = (type: EventType) =>
+  isObservationEventType(type) || isOutcomeEventType(type)
 
 const seq = z.number().int().min(1).meta({ description: '账本序号，单调递增' })
 
@@ -1145,7 +1156,7 @@ function variants(withSeq: boolean) {
       .strictObject({
         ...(withSeq ? { seq, ts: timestamp } : {}),
         type: z.literal(type),
-        ...(isObservationEventType(type)
+        ...(isStrictScopeType(type)
           ? strictScopeShape(EVENT_SCOPES[type])
           : scopeShape(EVENT_SCOPES[type])),
         actor,
@@ -1239,6 +1250,7 @@ export const TASK_EVENT_RULES: Readonly<
       | `automation.${string}`
       | `suggestion.${string}`
       | `report.${string}`
+      | `outcome.${string}`
     >,
     TransitionRule
   >

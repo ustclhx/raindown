@@ -24,6 +24,8 @@ import {
 } from '../suggestions/schema.ts'
 import { taskId, timestamp } from './common.ts'
 import { submissionId } from './delivery.ts'
+import { reportOutcomes } from './outcome-events.ts'
+import { REPORT_GAPS_MAX } from './report-limits.ts'
 
 /**
  * 监测与分诊的新事件载荷（add-observations-and-triage D17）与已有事件的扩展字段（D12、D14、D22）。
@@ -202,7 +204,7 @@ export const reportCounts = z.strictObject({ ok: count, fail: count, unknown: co
 
 /** 一段没有数据的区间（最多 5 段，不说原因）。 */
 export const reportGap = z.strictObject({ from: timestamp, to: timestamp })
-export const REPORT_GAPS_MAX = 5
+export { REPORT_GAPS_MAX }
 
 const reportSourceBase = {
   id: sourceId,
@@ -346,6 +348,8 @@ export const reportDailyPayload = z
     knowledge: reportKnowledge
       .optional()
       .meta({ description: '知识一节；知识库读不到（没有目录、不是仓库、还没有提交）时没有' }),
+    /** 成效一段（add-decision-outcomes D8）：写入收口核对它与同批 `outcome.judged` 一一对应。 */
+    outcomes: reportOutcomes.optional(),
   })
   .refine((r) => r.attention === r.attention_reasons.length > 0, {
     message: 'attention 为真当且仅当列出了提醒理由',

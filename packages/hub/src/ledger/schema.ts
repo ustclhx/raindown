@@ -26,6 +26,7 @@ export const PROJECTION_TABLES = [
   'monitor_states',
   'suggestions',
   'daily_reports',
+  'outcomes',
 ] as const
 export type ProjectionTable = (typeof PROJECTION_TABLES)[number]
 
@@ -47,6 +48,7 @@ export const SOFT_COLUMNS: Readonly<Record<ProjectionTable, readonly string[]>> 
   monitor_states: [],
   suggestions: [],
   daily_reports: [],
+  outcomes: [],
 }
 
 /** 每张投影表的主键（快照排序用）。 */
@@ -67,6 +69,7 @@ export const PROJECTION_KEYS: Readonly<Record<ProjectionTable, string>> = {
   monitor_states: 'role, rule, cond, subject_key',
   suggestions: 'id',
   daily_reports: 'date',
+  outcomes: 'record',
 }
 
 /**
@@ -445,6 +448,35 @@ CREATE TABLE IF NOT EXISTS daily_reports (
   seq          INTEGER NOT NULL,
   created_at   TEXT NOT NULL
 );
+
+-- 决策成效（add-decision-outcomes D7）。计数不另建表：判定时按编号从 events 取，下面两个部分唯一索引
+-- 保证同一份度量同一天只有一条计数、只有一条判定，同一批里重复的也挡得住（写入收口不靠先查再写）。
+CREATE UNIQUE INDEX IF NOT EXISTS events_outcome_tallied ON events
+  (json_extract(payload_json, '$.record'), json_extract(payload_json, '$.date'))
+  WHERE type = 'outcome.tallied';
+CREATE UNIQUE INDEX IF NOT EXISTS events_outcome_judged ON events
+  (json_extract(payload_json, '$.record'))
+  WHERE type = 'outcome.judged';
+
+-- 成效投影：由 outcome.fixed / outcome.judged 派生，可由事件重建。同一决策同时只有一份在测（部分唯一索引）。
+CREATE TABLE IF NOT EXISTS outcomes (
+  record       TEXT PRIMARY KEY,
+  workspace    TEXT NOT NULL,
+  decision     TEXT NOT NULL,
+  state        TEXT NOT NULL CHECK (state IN ('pending', 'judged')),
+  judge_on     TEXT NOT NULL,
+  digest       TEXT NOT NULL,
+  fixed_seq    INTEGER NOT NULL,
+  judged_seq   INTEGER,
+  fixed_json   TEXT NOT NULL,
+  verdict      TEXT,
+  cut          TEXT,
+  judged_json  TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS outcomes_pending ON outcomes (workspace, decision)
+  WHERE state = 'pending';
+CREATE INDEX IF NOT EXISTS outcomes_state ON outcomes (workspace, state, judge_on);
+CREATE INDEX IF NOT EXISTS outcomes_decision ON outcomes (workspace, decision);
 `
 
 /**

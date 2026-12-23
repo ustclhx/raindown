@@ -1,4 +1,5 @@
 export { type Applier, createApplier } from './apply.ts'
+export type { OutcomeBatch } from './outcome-checks.ts'
 export type { EventFilter, LedgerMaintenance, LedgerReader } from './port.ts'
 export { createTaskRoutes, type TaskRoutesDeps } from './routes.ts'
 export {
@@ -16,6 +17,7 @@ export {
   type LeaseRecord,
   type LedgerStore,
   type OpenLedgerOptions,
+  type OutcomeRecord,
   openLedger,
   type ProjectionSnapshot,
   type RebuildOptions,

@@ -1,6 +1,6 @@
 import { DATA_CHECKS, type WindowSample } from '../automation/checks.ts'
-import { REPORT_GAPS_MAX } from '../ledger/observation-events.ts'
 import type { OutcomeFixed, OutcomeTallied } from '../ledger/outcome-events.ts'
+import { REPORT_GAPS_MAX } from '../ledger/report-limits.ts'
 import { type SampleWriterKind, TRIGGERING_WRITERS } from '../sources/samples.ts'
 import { PROBE_INTERVALS } from '../sources/schema.ts'
 import { INTERRUPT_FACTOR } from '../sources/status.ts'
