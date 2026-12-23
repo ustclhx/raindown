@@ -5,11 +5,11 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  LOCAL_COMMAND_ENV,
   ok,
   type Result,
   raindownPaths,
   VERSION,
-  WAKE_COMMAND_ENV,
   WAKE_TRANSPORT_HEADERS,
 } from '@raindown/core'
 import { stringify } from 'yaml'
@@ -162,7 +162,7 @@ describe('通知里只有有活和角色标识', () => {
     expect(JSON.stringify(got.args) === JSON.stringify(['--mode=a', 'two words', "it's"])).toBe(
       true,
     )
-    const whitelist = new Set<string>(WAKE_COMMAND_ENV)
+    const whitelist = new Set<string>(LOCAL_COMMAND_ENV)
     expect(Object.keys(got.env).every((k) => whitelist.has(k))).toBe(true)
     expect(got.env.PATH === hubEnv.PATH).toBe(true)
     expect(got.stdin === '').toBe(true)

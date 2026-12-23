@@ -12,6 +12,7 @@ import {
   hideSecrets,
   isTerminalStatus,
   jsonBytes,
+  LOCAL_COMMAND_ARGS_MAX,
   listDeliverables,
   loadDeliverable,
   localDate,
@@ -44,7 +45,6 @@ import {
   type ShowRoleTrialData,
   trialPrompt,
   UNAVAILABLE_KNOWLEDGE,
-  WAKE_COMMAND_ARGS_MAX,
   type WakeSecretsStatusData,
   wakeSecretPath,
   wakeTestHint,
@@ -188,7 +188,7 @@ const WAKE_FORM_FIELDS = [
 const WAKE_MODES = ['keep', 'self', 'url', 'command', 'minutes'] as const
 type WakeMode = (typeof WAKE_MODES)[number]
 /** 修改表单的项数上限：角色表单再加叫醒的 21 个部件（6 个固定部件加 15 个参数）。 */
-const ROLE_EDIT_FORM_PARTS_MAX = ROLE_FORM_PARTS_MAX + 6 + WAKE_COMMAND_ARGS_MAX
+const ROLE_EDIT_FORM_PARTS_MAX = ROLE_FORM_PARTS_MAX + 6 + LOCAL_COMMAND_ARGS_MAX
 const PICKUP_MINUTES_HINT = `等待时长要在 ${PICKUP_MINUTES_MIN} 到 ${PICKUP_MINUTES_MAX} 分钟之间，填整数分钟`
 const emptyWakeForm = (): WakeFormValues => ({
   mode: 'keep',

@@ -1,32 +1,35 @@
 /**
- * 叫醒的命令方式（add-bot-access D11）：替使用者起一次登记的命令。
+ * 替使用者起一次登记的命令：叫醒的命令方式（add-bot-access D11）与读平台进度（add-platform-progress D1）共用。
  *
  * - 不经外壳，参数原样交给进程，不追加任何东西；
- * - 环境只给白名单里的变量（中枢环境里有就照抄）；工作目录是使用者主目录；标准输入为空；
- * - 标准输出、标准错误读出后丢弃，不保留任何片段；
+ * - 环境只给白名单里的变量（本进程的环境里有就照抄）；工作目录是使用者主目录；标准输入为空；
+ * - 标准错误读出后丢弃；标准输出只有调用方给了 `onStdout` 才交给它，否则也丢弃；
  * - 子进程在自己的进程组里。`timeoutMs` 没结束就对整组 SIGTERM，再过 `killGraceMs` 整组 SIGKILL，记 `timeout`；
  * - "组长退出"与"输出管道关闭"分开看：组长一退出就核对组里还有没有进程，有就整组 SIGKILL，
- *   不等管道关闭（组外还握着管道的进程不归这里管，管道直接关掉）。
+ *   不等管道关闭（组外还握着管道的进程不归这里管，管道直接关掉）；
+ *   要读输出的，关掉之前先把组里写进管道的读完，最多等 `killGraceMs`。
  */
 import { spawn } from 'node:child_process'
-import { WAKE_COMMAND_ENV } from '@raindown/core'
+import { LOCAL_COMMAND_ENV } from './limits.ts'
 
-/** 命令方式的结果码：`ok`、`exit_<码>`、`signal_<名>`、`timeout`、`spawn_failed`。 */
-export type WakeCommandResult =
+/** 结果码：`ok`、`exit_<码>`、`signal_<名>`、`timeout`、`spawn_failed`。 */
+export type LocalCommandResult =
   | 'ok'
   | 'timeout'
   | 'spawn_failed'
   | `exit_${number}`
   | `signal_${string}`
 
-export interface WakeCommandRequest {
+export interface LocalCommandRequest {
   command: readonly string[]
   /** 使用者主目录（工作目录）。 */
   home: string
-  /** 中枢的环境，只从中取白名单变量。 */
+  /** 本进程的环境，只从中取白名单变量。 */
   env: Readonly<Record<string, string | undefined>>
   timeoutMs: number
   killGraceMs: number
+  /** 逐块收标准输出；要限量时由调用方数着，超了就 `stop()`。 */
+  onStdout?: (chunk: Buffer) => void
   /**
    * 启动超时计时，返回取消函数。默认 `setTimeout`；测试注入它来决定超时何时触发
    * （例如等进程都就绪之后），不靠真实时长。
@@ -40,19 +43,19 @@ const defaultStartTimeout = (fire: () => void, ms: number) => {
 }
 
 /** 一次在途的命令：`done` 给出结果；`stop()` 整组 SIGTERM，`killGraceMs` 后整组 SIGKILL，回收后完成。 */
-export interface WakeCommandRun {
+export interface LocalCommandRun {
   /** 已因超时结束或已拿到组长退出结果时，停机只等回收。 */
   readonly canCancel?: boolean
-  done: Promise<WakeCommandResult>
+  done: Promise<LocalCommandResult>
   stop(): Promise<void>
 }
 
-/** 白名单环境（D11）。 */
-export function wakeCommandEnv(
+/** 白名单环境。 */
+export function localCommandEnv(
   env: Readonly<Record<string, string | undefined>>,
 ): Record<string, string> {
   const out: Record<string, string> = {}
-  for (const name of WAKE_COMMAND_ENV) {
+  for (const name of LOCAL_COMMAND_ENV) {
     const value = env[name]
     if (value !== undefined) out[name] = value
   }
@@ -98,7 +101,7 @@ async function termThenKill(pgid: number, graceMs: number): Promise<void> {
   await killGroupAndVerify(pgid, graceMs)
 }
 
-export function runWakeCommand(req: WakeCommandRequest): WakeCommandRun {
+export function runLocalCommand(req: LocalCommandRequest): LocalCommandRun {
   const [program, ...args] = req.command
   let child: ReturnType<typeof spawn>
   try {
@@ -106,7 +109,7 @@ export function runWakeCommand(req: WakeCommandRequest): WakeCommandRun {
     child = spawn(program, args, {
       shell: false,
       cwd: req.home,
-      env: wakeCommandEnv(req.env),
+      env: localCommandEnv(req.env),
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,
     })
@@ -114,11 +117,16 @@ export function runWakeCommand(req: WakeCommandRequest): WakeCommandRun {
     return { canCancel: false, done: Promise.resolve('spawn_failed'), stop: async () => {} }
   }
   const pgid = child.pid
-  // 读出后丢弃。
-  child.stdout?.on('data', () => {})
+  // 没人要的读出后丢弃。
+  child.stdout?.on('data', req.onStdout ?? (() => {}))
   child.stderr?.on('data', () => {})
   child.stdout?.on('error', () => {})
   child.stderr?.on('error', () => {})
+
+  const drained = new Promise<void>((resolve) => {
+    child.stdout?.on('end', resolve)
+    child.stdout?.on('close', resolve)
+  })
 
   let timedOut = false
   let exited = false
@@ -131,7 +139,7 @@ export function runWakeCommand(req: WakeCommandRequest): WakeCommandRun {
     return terminating
   }
 
-  const done = new Promise<WakeCommandResult>((resolve) => {
+  const done = new Promise<LocalCommandResult>((resolve) => {
     if (pgid === undefined) {
       child.on('error', () => resolve('spawn_failed'))
       return
@@ -148,7 +156,8 @@ export function runWakeCommand(req: WakeCommandRequest): WakeCommandRun {
       // 组长退出：不等输出管道关闭。已经整组 TERM 的，等它的宽限与 KILL 走完；
       // 否则立即核对组里剩下的进程，有就整组 KILL。之后关掉管道。
       const reap = terminating ?? killGroupAndVerify(pgid, req.killGraceMs)
-      void reap.then(() => {
+      void reap.then(async () => {
+        if (req.onStdout) await Promise.race([drained, sleep(req.killGraceMs)])
         child.stdout?.destroy()
         child.stderr?.destroy()
         if (timedOut) resolve('timeout')

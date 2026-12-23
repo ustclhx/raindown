@@ -19,6 +19,7 @@ import type {
   TrialWakeView,
 } from '../ledger/protocol.ts'
 import { hubTokenId } from '../ledger/protocol.ts'
+import { LOCAL_COMMAND_ARGS_MAX } from '../local-command/limits.ts'
 import {
   type AgentConfig,
   type AgentTool,
@@ -33,7 +34,6 @@ import {
   PICKUP_MINUTES_MIN,
   PRINCIPAL_CAPABILITIES_DESCRIPTION,
   quotedCapability,
-  WAKE_COMMAND_ARGS_MAX,
 } from '../principals/types.ts'
 import { WAKE_TEST_CLI_TIMEOUT_MS, type WakeEditInput } from '../principals/wake.ts'
 import type { WakeRecentRecord } from '../principals/wake-result.ts'
@@ -189,7 +189,7 @@ const wakeOptions = {
     .max(64)
     .optional()
     .meta({
-      description: `命令的一个参数，写成 --wake-arg=<参数>（等号不能省），可以写多次，最多 ${WAKE_COMMAND_ARGS_MAX} 个`,
+      description: `命令的一个参数，写成 --wake-arg=<参数>（等号不能省），可以写多次，最多 ${LOCAL_COMMAND_ARGS_MAX} 个`,
     }),
   wake_self: z
     .boolean()

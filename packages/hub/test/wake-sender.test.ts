@@ -3,13 +3,13 @@
  * 发送用测试注入的传输，每次启动都由测试控制何时结束（受控完成信号），不用固定睡眠。
  */
 import { describe, expect, test } from 'bun:test'
+import type { LocalCommandRun } from '@raindown/core'
 import {
   type WakeConfig,
   type WakeRecentRecord,
   type WakeTrigger,
   wakeRecentRecord,
 } from '@raindown/core'
-import type { WakeCommandRun } from '../src/wake/command.ts'
 import type { WakeHttpResult } from '../src/wake/http.ts'
 import {
   createWakeSender,
@@ -71,9 +71,9 @@ function controlledTransport() {
   const roleOfBody = (body: string) => (JSON.parse(body) as { role: string }).role
   const transport: WakeTransport = {
     url: (req) => begin(roleOfBody(req.body), req.url.href) as Promise<WakeHttpResult>,
-    command(req): WakeCommandRun {
+    command(req): LocalCommandRun {
       const role = req.command[1] ?? ''
-      const done = begin(role, JSON.stringify(req.command)) as WakeCommandRun['done']
+      const done = begin(role, JSON.stringify(req.command)) as LocalCommandRun['done']
       return { done, stop: async () => {} }
     },
   }
@@ -345,7 +345,7 @@ describe('停止顺序（D11）', () => {
   ] as const) {
     test(`两种方式同时在途（先登记${order[0] === 'command' ? '命令' : '地址'}）：先取消地址、再结束命令；待发丢弃；全部结束后 stop 才完成`, async () => {
       const log: string[] = []
-      const commandDone = deferred<WakeCommandRun['done'] extends Promise<infer R> ? R : never>()
+      const commandDone = deferred<LocalCommandRun['done'] extends Promise<infer R> ? R : never>()
       const commandStopped = deferred<void>()
       let starts = 0
       const startedBoth = deferred<void>()
@@ -463,7 +463,7 @@ describe('试发与自动发送共用占位（3A.3）', () => {
             req.signal?.addEventListener('abort', () => resolve('timeout'))
           }),
         command: () => {
-          const done = deferred<WakeCommandRun['done'] extends Promise<infer R> ? R : never>()
+          const done = deferred<LocalCommandRun['done'] extends Promise<infer R> ? R : never>()
           return { done: done.promise, stop: async () => done.resolve('signal_SIGTERM') }
         },
       }
@@ -508,7 +508,7 @@ describe('试发与自动发送共用占位（3A.3）', () => {
       transport: {
         url: async () => 'timeout',
         command: () => ({
-          done: Promise.resolve('exit_3') as WakeCommandRun['done'],
+          done: Promise.resolve('exit_3') as LocalCommandRun['done'],
           stop: async () => {},
         }),
       },

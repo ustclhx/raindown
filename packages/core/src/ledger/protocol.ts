@@ -21,6 +21,7 @@ import {
   taskKnowledgeSchema,
 } from '../kb/knowledge.ts'
 import { researchWriteInput } from '../kb/research-input.ts'
+import { LOCAL_COMMAND_ARGS_MAX } from '../local-command/limits.ts'
 import { policyDecisionSchema } from '../policy/decide.ts'
 import { policyVersionSchema } from '../policy/version.ts'
 import { briefClaim, taskBriefSchema } from '../principals/brief.ts'
@@ -32,7 +33,6 @@ import {
   PRINCIPAL_KINDS,
   principalId,
   quotedCapability,
-  WAKE_COMMAND_ARGS_MAX,
 } from '../principals/types.ts'
 import { WAKE_METHODS, wakeRecentRecord, wakeResultCode } from '../principals/wake-result.ts'
 import type { ExitReader } from '../provenance/exit.ts'
@@ -1938,7 +1938,7 @@ const wakeFields = {
     .max(64)
     .optional()
     .meta({
-      description: `命令的参数，按顺序，最多 ${WAKE_COMMAND_ARGS_MAX} 个（只能和 wake_command 一起给）`,
+      description: `命令的参数，按顺序，最多 ${LOCAL_COMMAND_ARGS_MAX} 个（只能和 wake_command 一起给）`,
     }),
   wake_self: z
     .boolean()

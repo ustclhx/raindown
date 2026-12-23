@@ -1,8 +1,9 @@
 import { isAbsolute } from 'node:path'
 import { z } from 'zod'
+import { botProgress } from '../bot-progress/schema.ts'
 import { KB_NAME_RE } from '../kb/paths.ts'
 import { principalId, uniqueItems } from '../principals/types.ts'
-import { BOT_SKIP_REASONS, BOT_SYNC_FAILURES } from './types.ts'
+import { BOT_SKIP_REASONS, BOT_SYNC_FAILURES, type BotRegistration } from './types.ts'
 
 /** bot 存档在磁盘上的三种格式（add-bot-archive D2、D4、D6）：登记文件、清单、核对状态。 */
 
@@ -51,7 +52,10 @@ export const botFile = z
         (p) => isAbsolute(p) && !UNSAFE_NAME_RE.test(p) && !p.split('/').includes('..'),
         '要写文件夹的完整路径，从 / 开始，不能用 ~ 开头，也不能含 ..',
       )
-      .meta({ description: 'bot 文件夹的绝对路径；登记后不能改' }),
+      .meta({
+        description: 'bot 文件夹的绝对路径，登记后不能改；不写就不存档，这时要写 progress',
+      })
+      .exactOptional(),
     exclude: z
       .array(excludePath)
       .max(EXCLUDE_MAX, `不收的路径最多 ${EXCLUDE_MAX} 条`)
@@ -64,8 +68,23 @@ export const botFile = z
       .refine(uniqueItems, '对应的角色不能重复')
       .default([])
       .meta({ description: '对应的角色标识；只用来连到角色页' }),
+    progress: botProgress.exactOptional(),
   })
-  .meta({ title: 'Raindown bot', description: 'config/bots/<标识>.yaml 的内容' })
+  .superRefine((b, ctx) => {
+    if (b.root !== undefined) return
+    if (b.progress === undefined)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['root'],
+        message: '要写 bot 的文件夹；只看平台进度、不存档的，就要写 progress',
+      })
+    if (b.exclude.length > 0)
+      ctx.addIssue({ code: 'custom', path: ['exclude'], message: '没有写 root，用不上不收的名单' })
+  })
+  .meta({
+    title: 'Raindown bot',
+    description: 'config/bots/<标识>.yaml 的内容；root 和 progress 至少写一个',
+  }) satisfies z.ZodType<BotRegistration>
 
 const count = z.number().int().nonnegative()
 

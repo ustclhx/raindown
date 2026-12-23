@@ -1,3 +1,4 @@
+import type { BotProgressConfig } from '../bot-progress/types.ts'
 import type { Result } from '../result.ts'
 
 /**
@@ -5,25 +6,38 @@ import type { Result } from '../result.ts'
  * 中枢包一层定时与互斥得到 `BotArchiveService`，网页、接口与日报只用这里的形状。
  */
 
-/** 一份登记（`config/bots/<标识>.yaml`，D2）。 */
+/** 一份登记（`config/bots/<标识>.yaml`，D2）；`root` 与 `progress` 至少有一个。 */
 export interface BotRegistration {
   id: string
   name: string
-  /** bot 文件夹的绝对路径。 */
-  root: string
-  /** 不收的路径，相对 `root`；目录以 `/` 结尾。 */
+  /** bot 文件夹的绝对路径；没有就是只看进度，不存档。 */
+  root?: string
+  /** 不收的路径，相对 `root`；目录以 `/` 结尾。没有 `root` 时为空。 */
   exclude: string[]
   /** 对应的角色标识（不带 `role:`）；只用来连到角色页。 */
   roles: string[]
+  /** 平台上的进度从哪读（add-platform-progress D1）。 */
+  progress?: BotProgressConfig
 }
 
-export type BotEdit = Partial<Pick<BotRegistration, 'name' | 'exclude' | 'roles'>>
+/** 没写的不变；`progress` 为 null 是去掉这一节。 */
+export type BotEdit = Partial<Pick<BotRegistration, 'name' | 'exclude' | 'roles'>> & {
+  progress?: BotProgressConfig | null
+}
 
 /** 登记成功的结果。 */
 export interface BotAdded {
   bot: BotRegistration
   /** 这个标识以前存过：之后会接着这份历史往下存（换了文件夹也一样）。第一次用的标识为 null。 */
   earlier: { versions: number; last_at: string } | null
+  /** 登记时试读到的件数；没有 `progress` 时为 null。 */
+  progress: BotProgressTrial | null
+}
+
+/** 试读一次进度的结果：没关的和最近关了的各几件，给本人核对有没有读全。 */
+export interface BotProgressTrial {
+  open: number
+  closed: number
 }
 
 /** 没收的原因（D3）。 */
@@ -169,7 +183,7 @@ export interface BotArchive {
   edit(id: string, edit: BotEdit): Promise<Result<BotRegistration>>
   /** 只移除登记，不动存档。 */
   remove(id: string): Promise<Result<{ id: string }>>
-  /** 核对一次并记下状态；`acceptEmpty` 是本人确认"确实清空了"。 */
+  /** 核对一次并记下状态；没有登记文件夹的返回 `bot_not_archived`；`acceptEmpty` 是本人确认"确实清空了"。 */
   sync(id: string, o?: { acceptEmpty?: boolean }): Promise<Result<BotSyncOutcome>>
   /** 新的在前；`before` 是上一页最后一版的提交。 */
   history(

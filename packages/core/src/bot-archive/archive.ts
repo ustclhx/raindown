@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import type { ReadProgressOptions } from '../bot-progress/types.ts'
 import type { GitOptions } from '../git.ts'
 import { raindownPaths } from '../home.ts'
 import { blobObjectId, readHeadCommit } from '../kb/git-read.ts'
@@ -65,6 +66,8 @@ export interface BotArchiveOptions {
   git?: GitOptions
   /** 两次列清单之间隔多久，缺省 2 秒。 */
   settleMs?: number
+  /** 登记和修改时试读进度用的选项。 */
+  progress?: ReadProgressOptions
 }
 
 const SETTLE_MS = 2000
@@ -74,6 +77,10 @@ export const createBotArchive = (o: BotArchiveOptions): BotArchive => new Archiv
 
 const syncFailed = (reason: BotSyncFailure): Result<never> =>
   fail(reason === 'unstable' ? 'retryable' : 'failure', reason, botFailureText(reason))
+
+/** 登记里没有文件夹，不存档。 */
+const notArchived = (id: string): Result<never> =>
+  fail('failure', 'bot_not_archived', `bot ${id} 只看平台进度，没有登记文件夹，不存档`)
 
 /** 上一版：所在的提交、目录的树和清单。 */
 interface Previous {
@@ -109,6 +116,7 @@ class Archive implements BotArchive {
       home: o.home,
       ...(o.gitleaksBin === undefined ? {} : { gitleaksBin: o.gitleaksBin }),
       ...(o.git === undefined ? {} : { git: o.git }),
+      ...(o.progress === undefined ? {} : { progress: o.progress }),
     }
   }
 
@@ -259,6 +267,7 @@ class Archive implements BotArchive {
       const statuses = await this.status.all()
       const out: BotAlert[] = []
       for (const bot of all.data.bots) {
+        if (bot.root === undefined) continue
         const status = statuses[bot.id] ?? NEVER_SYNCED
         const found = await botAlerts(this.versions, bot, status, o)
         if (!found.ok) return found
@@ -275,9 +284,12 @@ class Archive implements BotArchive {
   async sync(id: string, o: { acceptEmpty?: boolean } = {}): Promise<Result<BotSyncOutcome>> {
     const bot = this.registered(id)
     if (!bot.ok) return bot
+    const { root } = bot.data
+    // 只看进度的：没有东西要核对，也不记状态。
+    if (root === undefined) return notArchived(id)
     let result: Result<BotSyncOutcome>
     try {
-      result = await this.syncOnce(bot.data, o.acceptEmpty === true)
+      result = await this.syncOnce({ ...bot.data, root }, o.acceptEmpty === true)
     } catch {
       result = syncFailed('write_failed')
     }
@@ -318,7 +330,7 @@ class Archive implements BotArchive {
   }
 
   private async syncOnce(
-    bot: BotRegistration,
+    bot: BotRegistration & { root: string },
     acceptEmpty: boolean,
   ): Promise<Result<BotSyncOutcome>> {
     // 登记之后上级目录可能被换成链接，每轮都按真实位置再核对一次。

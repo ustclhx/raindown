@@ -6,6 +6,7 @@ import {
   type AgentConfig,
   type AgentConnect,
   type ExperienceItem,
+  LOCAL_COMMAND_ARGS_MAX,
   NETWORK_AGENT_TOOLS,
   type NetworkAgentTool,
   PICKUP_MINUTES_DEFAULT,
@@ -21,7 +22,6 @@ import {
   type ShowRoleTrialData,
   type TrialCapability,
   type TrialWakeView,
-  WAKE_COMMAND_ARGS_MAX,
   type WakeRecentRecord,
   wakeResultPhrase,
 } from '@raindown/core'
@@ -1239,7 +1239,7 @@ const WakeForm: FC<{ form: WakeFormValues; problems: string[]; selfNow: boolean 
   selfNow,
 }) => {
   const f = 'role-edit'
-  const args = Array.from({ length: WAKE_COMMAND_ARGS_MAX }, (_, i) => form.args[i] ?? '')
+  const args = Array.from({ length: LOCAL_COMMAND_ARGS_MAX }, (_, i) => form.args[i] ?? '')
   const argInput = (a: string, i: number) => (
     <input
       name="wake_arg"
@@ -1332,7 +1332,7 @@ const WakeForm: FC<{ form: WakeFormValues; problems: string[]; selfNow: boolean 
           placeholder="/usr/local/bin/notify-bot"
         />
         <fieldset class="form-field" data-field="wake_arg">
-          <legend>参数（可不填，每格一个，最多 {WAKE_COMMAND_ARGS_MAX} 个，原样交给程序）</legend>
+          <legend>参数（可不填，每格一个，最多 {LOCAL_COMMAND_ARGS_MAX} 个，原样交给程序）</legend>
           <div class="wake-arg-list">
             {args.slice(0, WAKE_ARGS_SHOWN).map((a, i) => argInput(a, i))}
           </div>
@@ -1341,7 +1341,7 @@ const WakeForm: FC<{ form: WakeFormValues; problems: string[]; selfNow: boolean 
             open={args.slice(WAKE_ARGS_SHOWN).some((a) => a !== '') ? true : undefined}
           >
             <summary>
-              更多参数（第 {WAKE_ARGS_SHOWN + 1}–{WAKE_COMMAND_ARGS_MAX} 个）
+              更多参数（第 {WAKE_ARGS_SHOWN + 1}–{LOCAL_COMMAND_ARGS_MAX} 个）
             </summary>
             <div class="wake-arg-list">
               {args.slice(WAKE_ARGS_SHOWN).map((a, i) => argInput(a, i + WAKE_ARGS_SHOWN))}
