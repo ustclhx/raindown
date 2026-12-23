@@ -467,7 +467,7 @@ RAINDOWN_HUB_TOKEN_FILE=<0600 文件> + RAINDOWN_LEASE_TOKEN_FILE="" + FLOW_LEAS
 | | Claude Code 2.1.340 | Codex 0.177.4 | Antigravity 1.6.1 |
 |---|---|---|---|
 | 本轮用的非交互方式 | `claude -p` + `--mcp-config --strict-mcp-config` | `codex exec -c …` + `--ignore-user-config` | `agy acp` + `session/new` 传服务（`agy -p` 账号资格检查未通过） |
-| 项目级配置 | `.mcp.json`：交互模式待批准，`-p` 直接连上 | `.codex/config.toml`：未信任时被忽略；信任后未核实 | `.agents/mcp_config.json`：ACP 下未信任也生效 |
+| 项目级配置 | `.mcp.json`：交互模式待批准，`-p` 直接连上 | `.codex/config.toml`：未信任时被忽略；信任后未核实 | `.agents/mcp_config.json`：这一轮 ACP 下未信任也生效，2026-12-23 再测时没有读到，结果不稳定，不要依赖它 |
 | 全局配置位置（文档所述，本轮未写） | `~/.claude.json`（local、user 范围） | `~/.codex/config.toml` | `~/.gemini/config/mcp_config.json` |
 | 工具放行 | `--allowedTools` 按工具或按服务（`mcp__probe`） | 默认拒绝；`tools.<工具>.approval_mode="approve"` 按工具放行，没放行的照样被拒 | 首次会话列出的四次调用都请求了权限，由客户端按工具决定 |
 | 外层环境继承 | 继承 | 不继承，用 `env_vars` 白名单 | 继承 |
@@ -978,7 +978,7 @@ bot 不在这台电脑上时：
   - 工具调用失败（例如凭据文件不存在、令牌不对）：直连时 MCP 以 `isError` 返回 `token_file_missing`、`unauthorized` 这样的原因；本轮在三家里看到的工具调用失败也都是原文转给模型。
   - 服务起不来（例如派工凭据失效）：Claude Code 只告诉模型"连接失败"，Codex 里这个服务的工具数是 0 且没有任何提示，Antigravity 会在调用时把原因转给模型。所以向导要自己提供一个接入后的检查步骤，不能指望使用者从模型那里看到原因。
 - **按角色发凭据**：角色会话（`raindown mcp --role`）明确绑定一份凭据，凭据缺失或读不到时每次调用都返回 `credential_missing`，**不退回使用者令牌**。2026-12-20 在 Claude Code 和 Codex 里实测：数据目录里留着有效的本人令牌，去掉凭据变量后调用全部被拒，中枢没有收到请求（见"接成角色的实测"）。上面"直接对话的对照"里"不设任何凭据变量也能调通"是 2026-12-19 未绑定会话的行为。
-- 网络方式下三家都在请求头里带令牌，写法各不相同；生成的写法见"网络方式可粘贴的配置"，2026-12-22 的实测见"网络方式（Streamable HTTP）"一节（Antigravity 只测了 ACP 写法）。网络方式每次请求都带凭据：Claude Code、Codex 的试用命令启动时把凭据文件的内容读进 `RAINDOWN_ROLE_TOKEN` 交给工具（Raindown 自己不读这个变量）；Antigravity 的配置只给占位符，要按它自己的说明填；其他工具也按各自的说明配置。把凭据填进配置文件后，那个文件里就有明文，不要提交。撤销后网络入口直接回 401。
+- 网络方式下三家都在请求头里带令牌，写法各不相同；生成的写法见"网络方式可粘贴的配置"，2026-12-22 的实测见"网络方式（Streamable HTTP）"一节（Antigravity 只测了 ACP 写法）。网络方式每次请求都带凭据：Claude Code、Codex 的“先试一单”和“平时干活”两条命令启动时把凭据文件的内容读进 `RAINDOWN_ROLE_TOKEN` 交给工具（Raindown 自己不读这个变量）；Antigravity 的配置只给占位符，要按它自己的说明填；其他工具也按各自的说明配置。把凭据填进配置文件后，那个文件里就有明文，不要提交。撤销后网络入口直接回 401。
 
 ## 第一轮测试越过全局配置边界
 

@@ -77,6 +77,8 @@ raindown suggestion reject sg-0123456789ab --reason 先不改
 
 写一条（角色要先由你开"写外部调研"，并且必须是能读外部内容的角色；你本人也能写）：
 
+下面例子里的 `ws/demo` 换成你自己的项目；还没有就先建一个，见 [安装说明第 6 步](install.md#6-建第一个项目)。
+
 ```sh
 raindown kb research add --workspace ws/demo --title 标题 --summary 一句话摘要 --body 正文 --source https://example.com/a
 ```
