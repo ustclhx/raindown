@@ -10,7 +10,7 @@ import { prUrl } from './task.ts'
  *   订阅在任务结束后保留，直到 PR 关闭或合并后再过 14 天，或用户取消。
  * - `pr.event`：中枢 pr-watcher 读到的一条 CI 结果、审查结论或评论。`allowed` 只由中枢按 workspace 的
  *   `github.allowed_users` 计算，**只有 allowed 且 actor_kind 为 human 的事件**才能恢复已结束任务、
- *   被交回或唤醒 supervisor；其余只作为不可信上下文送达运行中的任务。
+ *   或进收件箱给本人；其余只作为不可信上下文送达运行中的任务。
  */
 
 /** 订阅关系：author 由任务分支开出 PR；reviewer 审查该 PR。 */

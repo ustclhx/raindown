@@ -961,7 +961,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         ledger,
         workspaces: workspaceLookupFromHome(options.home),
         roles: roleLookupFromHome(options.home),
-        supervisorActive: supervisorActiveFromHome(options.home),
         logger,
         now: () => clock.now(),
       })

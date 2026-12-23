@@ -13,7 +13,7 @@ import { observeAutonomous, prSourcedWake } from '../src/supervisor/observe.ts'
 import { WakeProjection } from '../src/supervisor/projection.ts'
 import { contract, must, startTask, tempLedger, WS } from './ledger-helpers.ts'
 
-/** PR #87 第一轮审查的回归测试：订阅先后、检查点、恢复预算、PR 状态、合并中、来源与卡住去重。 */
+/** PR #87 第一轮审查的回归测试：订阅先后、检查点、恢复预算、PR 状态、来源与卡住去重。 */
 
 const PR = 'https://github.com/acme/demo/pull/40'
 const T0 = Date.parse('2026-10-24T00:00:00Z')
@@ -52,7 +52,6 @@ async function setup(github: WorkspaceInfo['github'] = { watch: true }) {
       ledger,
       workspaces: async () => workspace,
       roles: async (name) => ok({ name, creatable_by: ['*'] }),
-      supervisorActive: async () => true,
       now: () => now,
     })
   let passthrough = make()
@@ -199,7 +198,7 @@ test('持久化检查点：每条事件处理后写 pr.dispatched，重启只处
   expect(s.ledger.eventsAfter(0, {}, 100_000)).toHaveLength(before)
 })
 
-test('恢复预算：每个任务每天最多恢复 N 次，超出后转收件箱、不唤醒 supervisor', async () => {
+test('恢复预算：每个任务每天最多恢复 N 次，超出后转收件箱、不请求唤醒', async () => {
   const s = await setup({ watch: true, resume_per_day: 1 })
   s.doneTask('t1')
   await s.comment()
@@ -217,30 +216,17 @@ test('恢复预算：每个任务每天最多恢复 N 次，超出后转收件�
   expect(s.ledger.getTask('t1')?.status).toBe('queued')
 })
 
-test('PR 已合并或关闭时不恢复，转给 supervisor', async () => {
+test('PR 已合并或关闭时不恢复，评论进收件箱', async () => {
   for (const pr_state of ['merged', 'closed'] as const) {
     const s = await setup()
     s.doneTask('t1')
     const e = await s.comment({ pr_state })
     expect(s.ledger.getTask('t1')?.status).toBe('done')
-    expect(s.wakes()).toMatchObject([
-      { task_id: 't1', payload: { pr_event_seq: e.seq, reason: 'resume_rejected' } },
-    ])
-    expect(s.wakes()[0]?.payload.note).toContain(pr_state === 'merged' ? '已合并' : '已关闭')
+    expect(s.wakes()).toEqual([])
+    const items = s.ledger.listInboxItems({ state: 'open' })
+    expect(items).toMatchObject([{ id: `prc.${e.seq}.t1`, source: 'pr_comment', task_id: 't1' }])
+    expect(items[0]?.body).toContain(pr_state === 'merged' ? '已经合并' : '已经关闭')
   }
-})
-
-test('开发任务的 PR 有进行中的 merger 任务时不恢复，转给 supervisor', async () => {
-  const s = await setup()
-  s.doneTask('dev')
-  s.create('merger', {
-    role: 'merger',
-    executor: 'pr-merge',
-    inputs: { merge: { pr: PR, review_task: 'rev', branch: 'raindown/dev' } },
-  })
-  await s.comment()
-  expect(s.ledger.getTask('dev')?.status).toBe('done')
-  expect(s.wakes()[0]?.payload.note).toContain('merger')
 })
 
 test('审查正文即使来自名单内用户也不恢复', async () => {

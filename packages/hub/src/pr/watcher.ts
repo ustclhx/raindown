@@ -377,7 +377,7 @@ export function createPrWatcher(o: PrWatcherOptions): PrWatcher {
     const who = self.ok ? `中枢 gh 登录为 ${self.login}` : self.message
     return {
       ids,
-      shared: `共享 GitHub 身份（${who}）：PR 评论一律只作上下文，不恢复任务、不交回、不唤醒 supervisor。${SHARED_HINT}`,
+      shared: `共享 GitHub 身份（${who}）：PR 评论一律只作上下文，不恢复已结束的任务，也不进收件箱。${SHARED_HINT}`,
     }
   }
 

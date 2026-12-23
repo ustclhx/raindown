@@ -552,7 +552,7 @@ raindown task retry <task> --reason "审查会话崩溃"           # 让原任�
 | 订阅、采集、`pr.event` 入账 | 生效（`github.watch: true` 时） |
 | 直通：CI、审查结论与评论作为不可信上下文送给**运行中**的订阅任务 | 生效 |
 | 已结束任务因评论恢复 | **不生效**：所有评论 `allowed` 恒为 false |
-| worker 交回（handback）、无订阅评论唤醒 supervisor | **不生效**：只接受名单内人类评论，交回返回 `handback_invalid` |
+| worker 交回（handback）、无订阅评论进收件箱 | **不生效**：只接受名单内人类评论，交回返回 `handback_invalid` |
 
 后两项的代码与账本兜底已经就位，等独立的 bot 身份注入 worker 之后才会被触发。
 
@@ -598,7 +598,7 @@ worker 目前用中枢所在机器的 `gh` 登录在 PR 上发评论与审查—
 或经 PR 评论取得 instruction 唤醒的权限。因此：
 
 - **当前版本所有 workspace 一律按共享身份处理**，不论中枢的 gh 登录是谁：PR 评论一律只作为不可信上下文送给运行中的订阅任务，
-  `allowed` 为 false（`not_allowed: shared_identity`），**不**恢复已结束任务、**不**交回 supervisor、**不**为无订阅评论唤醒 supervisor。
+  `allowed` 为 false（`not_allowed: shared_identity`），**不**恢复已结束任务，**不**接受交回，**不**进收件箱。
   中枢的 gh 登录（启动时与每 30 分钟 `gh api user`）只用于显示：worker 在节点上用的 gh 登录中枢无法确认；
 - `raindown hub status` 的"PR 共享身份"一行写明原因，`raindown doctor` 对每个打开了 `watch` 的 workspace 给出 warning；
 - `github.worker_identity`（App 写 `<slug>[bot]`）只做配置与显示：它发的内容标为 `actor_kind: agent`，永不算请求，
@@ -634,39 +634,38 @@ worker 目前用中枢所在机器的 `gh` 登录在 PR 上发评论与审查—
 ### 已结束的任务因评论恢复
 
 - 只有**名单内人类的 PR 评论或代码行评论**能恢复已结束（done / failed）的订阅任务；机器人、CI、审查正文与名单外用户的内容不恢复；共享身份下一律不恢复；
-- 恢复前依次核对，任一不满足则任务保持结束，评论改为唤醒 supervisor（`pr.wake_requested{reason:'resume_rejected'}`），supervisor 不可用时进收件箱（来源 `pr_comment`）：
+- 恢复前依次核对，任一不满足则任务保持结束，评论进收件箱给你（来源 `pr_comment`）：
   - PR 仍为 open（已合并或关闭时不恢复）；
-  - 该开发任务没有进行中的合并请求（待批准）或未结束的 merger 任务；
-  - 每个任务 24 小时内最多恢复 `github.resume_per_day` 次（默认 3），超出时**只进收件箱**；
-  - 按当前策略重新校验授权（由 supervisor 创建的任务要求 supervisor 仍启用、执行配置仍允许 supervisor 创建）；
+  - 每个任务 24 小时内最多恢复 `github.resume_per_day` 次（默认 3）；
+  - 任务的执行配置仍存在且合法；
 - 通过则写 `task.requeued{reason:'input'}` 开始新派工，带恢复提示与这条评论；该任务此前的"卡住唤醒"去重随之清除。
 
 ### 交回与没有订阅任务的评论
 
 - worker 收到名单内用户超出任务范围、或属于另一件工作的请求时，用 `raindown_report` 的 `handback{pr_event_seq, reason}` 交回。
-  中枢只接受本任务收到过的、名单内人类评论，否则返回 `handback_invalid`；交回写 `pr.wake_requested{reason:'handback'}`，
-  进入 supervisor 的 instruction 唤醒队列，唤醒输入里有该评论，worker 的理由标为不可信的 worker 文本并转义；
-- 没有任何订阅任务接收的名单内评论（例如订阅它的任务都已取消）同样唤醒 supervisor（`no_subscriber`），supervisor 不可用时进收件箱；
-- PR 评论引起的唤醒来源记为 `instruction:pr`（`supervisor.wake_started.source: pr`）：保留 instruction 队列优先级，但
+  中枢只接受本任务收到过的、名单内人类评论，否则返回 `handback_invalid`；交回写一条收件箱条目给你，
+  附评论原文、链接与 worker 的理由；同一任务对同一条评论只写一条；
+- 没有任何订阅任务接收的名单内评论（例如订阅它的任务都已取消）同样进收件箱；
+- 评论本身不再引起唤醒；涉及因评论恢复的任务的唤醒，来源记为 `instruction:pr`（`supervisor.wake_started.source: pr`）：保留 instruction 队列优先级，但
   不满足 `auto_merge`，受 `observe` 约束（与 autonomous 相同），不能直接建或重试写类任务（`proposal_required`，只能提案），
   新任务不继承来源任务的原始指令；
 - 污染沿唤醒链向下传递，**用户接受提案或重试都不清除**（当前版本）：在这类唤醒里建的任务（含用户接受这类唤醒的提案）授权依据由中枢固化
-  `pr_sourced`，这类唤醒发起的重试在 `task.requeued` 上记 `pr_sourced`；调度器创建唤醒时，事件含 PR 评论或涉及带此标记的任务，
+  `pr_sourced`，这类唤醒发起的重试在 `task.requeued` 上记 `pr_sourced`；调度器创建唤醒时，涉及带此标记的任务，
   就在 `supervisor.wake_started` 上固化 `source: pr`，在其中建的任务继续带标记。污染只在每次写入时由**一层已存储的标记**计算，
   检查时只读这些标记、不递归重算（开销与唤醒代数无关）；没有这些字段的旧账本按未污染处理，只有事件本身含 `pr.wake_requested`
   的旧唤醒算 PR 来源。合并时检查发起的唤醒、开发任务与审查任务，任何一项带 PR 来源都交给你批准；
-- 账本兜底：`pr.wake_requested` 与"已结束任务的恢复"都只接受指向名单内人类评论的事件；已结束任务上的输入必须与恢复同一事务写入。
+- 账本兜底："已结束任务的恢复"只接受指向名单内人类评论的事件；已结束任务上的输入必须与恢复同一事务写入。
 
 ### `allowed_users` 的安全含义
 
-仓库公开时，任何人都能在 PR 上评论。**只有名单内用户的人类评论算"请求"**：能恢复已结束的任务、被 worker 交回给 supervisor、
-或在没有订阅任务时唤醒 supervisor。名单外用户、机器人（GitHub App、`[bot]` 账号）与 CI 的内容 `allowed` 恒为 false，
-只作为不可信的上下文送达运行中的任务，不恢复任务、不唤醒 supervisor。
+仓库公开时，任何人都能在 PR 上评论。**只有名单内用户的人类评论算"请求"**：能恢复已结束的任务、被 worker 交回，
+或在没有任务接手时进收件箱。名单外用户、机器人（GitHub App、`[bot]` 账号）与 CI 的内容 `allowed` 恒为 false，
+只作为不可信的上下文送达运行中的任务，不恢复任务、不进收件箱。
 
 - 不写 `allowed_users` 时，名单只取**该 PR 所属**登记仓库 origin 的 owner（例如 `git@github.com:ustclhx/raindown.git` → `ustclhx`），
   且只在 owner 是个人账号时；owner 是组织时默认名单为空（`hub status` 提示），请显式列出成员。fork 开出的 PR 不会成为 author 订阅；
   名单按账号数字 id 比较，同名账号的 id 变化时告警；
-- `allowed: true` 只表示"可以算请求"，**不扩大任务的授权依据或合同范围**：worker 收到超出范围的请求时应交回 supervisor；
+- `allowed: true` 只表示"可以算请求"，**不扩大任务的授权依据或合同范围**：worker 收到超出范围的请求时应交回给你；
 - 名单写错（如拼错用户名）只会让评论被当作不可信上下文，不会放宽任何权限。
 
 ### 升级

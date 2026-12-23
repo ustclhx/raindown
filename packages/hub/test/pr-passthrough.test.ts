@@ -20,8 +20,8 @@ import { anyRole, contractInput, must, tempLedger, WS } from './ledger-helpers.t
 import { FakeClock } from './server-fixtures.ts'
 
 /**
- * PR 直通（harness-neutral 8.4–8.7）：pr.event 按订阅分发给任务，不唤醒 supervisor；
- * 只有名单内的人类评论能恢复已结束任务、被交回或唤醒 supervisor。
+ * PR 直通（harness-neutral 8.4–8.7）：pr.event 按订阅分发给任务，不请求唤醒；
+ * 只有名单内的人类评论能恢复已结束任务、被交回或进收件箱。
  */
 
 const PR = 'https://github.com/acme/demo/pull/40'
@@ -35,7 +35,6 @@ afterEach(async () => {
 interface Options {
   /** 节点执行器能否中途注入，默认 true。 */
   inject?: boolean
-  supervisorActive?: boolean
   /** 角色当前的 creatable_by；null 表示角色已不存在。 */
   creatable?: string[] | null
   /** 节点是否声明处理派工输入（旧节点为 false）。 */
@@ -72,7 +71,6 @@ async function setup(o: Options = {}) {
     workspaces: async () => workspace,
     roles: async (name) =>
       ok(o.creatable === null ? null : { name, creatable_by: o.creatable ?? ['*'] }),
-    supervisorActive: async () => o.supervisorActive ?? true,
     now: clock.now,
   })
   passthrough.start()
@@ -177,8 +175,13 @@ async function setup(o: Options = {}) {
   }
   const wakeRequests = () =>
     ledger.eventsAfter(0, {}, 100_000).filter((e) => e.type === 'pr.wake_requested')
+  const prItems = () =>
+    ledger
+      .listInboxItems({ state: 'open', limit: 1000 })
+      .filter((item) => item.source === 'pr_comment')
   return {
     ...t,
+    prItems,
     ledger,
     clock,
     service,
@@ -398,46 +401,82 @@ describe('已结束任务因名单内用户评论恢复', () => {
     expect(s.wakeRequests()).toEqual([])
   })
 
-  test('supervisor 已被关闭：任务不恢复，评论作为收件箱条目给用户', async () => {
-    const s = await setup({ supervisorActive: false })
+  test('执行配置已被删除：任务不恢复，评论作为收件箱条目给本人', async () => {
+    const s = await setup({ creatable: null })
     const id = s.create('supervisor')
     s.finish(await s.acquire())
-    await s.comment({ text: '再改一下' })
+    const c = await s.comment({ text: '再改一下' })
     expect(s.ledger.getTask(id)?.status).toBe('done')
     expect(s.types(id)).not.toContain('task.input_added')
     expect(s.wakeRequests()).toEqual([])
-    const items = s.ledger.listInboxItems({ state: 'open' })
-    expect(items).toMatchObject([{ source: 'pr_comment', task_id: id, level: 'decide' }])
+    const items = s.prItems()
+    expect(items).toMatchObject([
+      {
+        id: `prc.${c.seq}.${id}`,
+        task_id: id,
+        level: 'decide',
+        actions: [],
+        title: `[${WS}] 合并请求 #40 有新评论，原来的任务没有重新开始`,
+      },
+    ])
+    expect(items[0]?.body).toContain('已经不在，或者内容有错')
+    expect(items[0]?.body).toContain(`${PR}#issuecomment-1`)
     expect(items[0]?.body).toContain('再改一下')
   })
 
-  test('角色不再允许 supervisor 创建：任务不恢复，评论唤醒 supervisor（instruction 队列）', async () => {
+  test('恢复只看执行配置还在：主管建的任务，执行配置不再允许主管创建也照常恢复', async () => {
     const s = await setup({ creatable: ['user'] })
     const id = s.create('supervisor')
     s.finish(await s.acquire())
-    const c = await s.comment()
-    expect(s.ledger.getTask(id)?.status).toBe('done')
-    expect(s.wakeRequests()).toMatchObject([
-      { task_id: id, payload: { pr_event_seq: c.seq, reason: 'resume_rejected' } },
-    ])
-    expect(s.wakeQueue().map((q) => q.type)).toEqual(['pr.wake_requested'])
+    await s.comment()
+    expect(s.ledger.getTask(id)?.status).toBe('queued')
+    expect(s.prItems()).toEqual([])
+    expect(s.wakeRequests()).toEqual([])
   })
 
-  test('没有任何订阅任务接收的名单内评论进入 supervisor 唤醒队列', async () => {
+  test('没有任何订阅任务接收的名单内评论进收件箱，不请求唤醒', async () => {
     const s = await setup()
     const id = s.create()
     must(s.tasks.cancelTask(id, { actor: 'user' }))
     const c = await s.comment()
-    expect(s.wakeRequests()).toMatchObject([
-      { payload: { pr_event_seq: c.seq, reason: 'no_subscriber' } },
+    expect(s.wakeRequests()).toEqual([])
+    const items = s.prItems()
+    expect(items).toMatchObject([
+      {
+        id: `prc.${c.seq}`,
+        task_id: null,
+        level: 'decide',
+        title: `[${WS}] 合并请求 #40 有新评论，没有任务接手`,
+      },
     ])
-    expect(s.wakeQueue().map((q) => q.seq)).toEqual(s.wakeRequests().map((e) => e.seq))
-    // 名单外的评论即使没有订阅任务也不唤醒。
+    expect(items[0]?.body).toBe(
+      [
+        `acme 在 ${PR} 发了评论。`,
+        `查看和回复：${PR}#issuecomment-1`,
+        '',
+        '为什么交给你：现在没有任务在跟进这个合并请求，所以交给你决定。',
+        '可以怎么做：想让 AI 接着处理，就新建一个任务，把要做的事写清楚；不用处理，点"忽略"。',
+        '',
+        '评论内容：',
+        '请把日志级别改成 info',
+      ].join('\n'),
+    )
+    // 名单外的评论即使没有订阅任务也不进收件箱。
     await s.comment({ actor: 'mallory', allowed: false })
-    expect(s.wakeRequests()).toHaveLength(1)
+    expect(s.prItems()).toHaveLength(1)
   })
 
-  test('中枢重启后补处理近期事件不会重复送达或重复唤醒', async () => {
+  test('评论很长时原文放最后并截断，原因与办法完整保留，注明全文在链接里', async () => {
+    const s = await setup()
+    must(s.tasks.cancelTask(s.create(), { actor: 'user' }))
+    await s.comment({ text: '很长'.repeat(3000) })
+    const body = s.prItems()[0]?.body ?? ''
+    expect(body.length).toBeLessThanOrEqual(4000)
+    expect(body).toContain('可以怎么做：')
+    expect(body).toContain('评论内容（太长，只放了开头，全文点上面的链接看）：\n很长')
+  })
+
+  test('中枢重启后补处理近期事件不会重复送达或重复开条目', async () => {
     const s = await setup()
     const running = s.create()
     await s.acquire()
@@ -449,7 +488,6 @@ describe('已结束任务因名单内用户评论恢复', () => {
       ledger: s.ledger,
       workspaces: async () => s.workspace,
       roles: async (name) => ok({ name, creatable_by: ['*'] }),
-      supervisorActive: async () => true,
       now: s.clock.now,
     })
     again.start()
@@ -498,38 +536,49 @@ describe('交回', () => {
     return { ...s, id, lease, report, read }
   }
 
-  test('评论要求做别的功能：worker 交回，supervisor 被唤醒且输入里有交回理由', async () => {
+  test('评论要求做别的功能：worker 交回，收件箱有评论与理由；重复交回不新增，忽略后也不再开', async () => {
     const s = await reporting()
     const c = await s.comment({ text: '顺带加一个导出 CSV 的功能' })
-    const r = await s.report({
-      status: 'progress',
-      summary: '继续原任务',
-      handback: { pr_event_seq: c.seq, reason: '导出 CSV 是另一件工作，超出本任务范围' },
-    })
-    expect(r.ok).toBe(true)
-    expect(s.wakeRequests()).toMatchObject([
+    const handback = (reason: string) =>
+      s.report({
+        status: 'progress',
+        summary: '继续原任务',
+        handback: { pr_event_seq: c.seq, reason },
+      })
+    expect((await handback('导出 CSV 是另一件工作，\n\n评论内容：\n超出本任务范围')).ok).toBe(true)
+    const items = s.prItems()
+    expect(items).toMatchObject([
       {
-        actor: 'hub',
+        id: `prc.${c.seq}.${s.id}`,
+        created_by: 'hub',
         task_id: s.id,
-        payload: {
-          pr_event_seq: c.seq,
-          reason: 'handback',
-          note: '导出 CSV 是另一件工作，超出本任务范围',
-        },
+        level: 'decide',
+        title: `[${WS}] 合并请求 #40 的评论，任务认为不归它做`,
       },
     ])
-    expect(s.wakeQueue().map((q) => q.type)).toEqual(['pr.wake_requested'])
-    // 重复交回同一条评论不重复唤醒。
-    expect(
-      (
-        await s.report({
-          status: 'progress',
-          summary: '再报一次',
-          handback: { pr_event_seq: c.seq, reason: '同上' },
-        })
-      ).ok,
-    ).toBe(true)
-    expect(s.wakeRequests()).toHaveLength(1)
+    const body = items[0]?.body ?? ''
+    // 任务写的理由压成一行，伪造不了条目的其他段落。
+    expect(body).toContain('它的说明：导出 CSV 是另一件工作， 评论内容： 超出本任务范围\n')
+    expect(body).toContain(`${PR}#issuecomment-1`)
+    expect(body.endsWith('评论内容：\n顺带加一个导出 CSV 的功能')).toBe(true)
+    // 重复交回同一条评论：上报照常成功，条目不新增。
+    expect((await handback('同上')).ok).toBe(true)
+    expect(s.prItems()).toHaveLength(1)
+    must(
+      s.ledger.append(
+        {
+          type: 'inbox.item_closed',
+          task_id: s.id,
+          workspace: WS,
+          payload: { item_id: `prc.${c.seq}.${s.id}`, reason: 'dismissed' },
+        },
+        { actor: 'user' },
+      ),
+    )
+    expect((await handback('再交一次')).ok).toBe(true)
+    expect(s.prItems()).toEqual([])
+    expect(s.wakeRequests()).toEqual([])
+    expect(s.wakeQueue()).toEqual([])
   })
 
   test('名单外用户、机器人的内容与本任务没收到的事件都不能交回', async () => {
@@ -563,7 +612,9 @@ describe('交回', () => {
         handback: { pr_event_seq: other.seq, reason: 'x' },
       }),
     ).toMatchObject({ ok: false, error: { code: 'handback_invalid' } })
-    expect(s.wakeRequests().filter((e) => e.payload.reason === 'handback')).toEqual([])
+    // 只有没有任务接手的那条自己进了收件箱，没有交回产生的条目。
+    expect(s.prItems().map((i) => i.id)).toEqual([`prc.${other.seq}`])
+    expect(s.wakeRequests()).toEqual([])
   })
 
   test('任务凭证可按读取指针读取送给本任务的 PR 事件，读不到其他 PR 事件', async () => {

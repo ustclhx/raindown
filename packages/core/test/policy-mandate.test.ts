@@ -76,27 +76,12 @@ describe('策略版本与规则摘要', () => {
 })
 
 describe('授权依据与旧事件兼容', () => {
-  test('当前角色已删除时所有来源都拒绝恢复', () => {
-    for (const created_by of ['user', 'supervisor', 'hub']) {
-      expect(
-        checkTaskMandateForResume({ created_by }, { supervisor_enabled: true, role: null }),
-      ).toMatchObject({ ok: false, error: { code: 'role_missing' } })
-    }
-  })
-
-  test('hub 合并管线追溯到 supervisor 时检查启用状态，保留 hub 角色创建权限', () => {
-    const task = {
-      created_by: 'hub',
-      mandate: { ...mandate, created_by: 'hub', origin: 'pipeline:merge' },
-    }
-    expect(checkTaskMandateForResume(task, { supervisor_enabled: false, role: {} })).toMatchObject({
+  test('恢复前只核对执行配置还在：读不到时拒绝', () => {
+    expect(checkTaskMandateForResume(null)).toMatchObject({
       ok: false,
-      error: { code: 'supervisor_disabled' },
+      error: { code: 'role_missing' },
     })
-    expect(checkTaskMandateForResume(task, { supervisor_enabled: true, role: {} }).ok).toBe(true)
-    expect(
-      checkTaskMandateForResume({ created_by: 'hub' }, { supervisor_enabled: false, role: {} }).ok,
-    ).toBe(true)
+    expect(checkTaskMandateForResume({ name: 'dev' }).ok).toBe(true)
   })
 
   test('创建与三种代回复事件保存版本和命中规则，旧载荷仍能重放', () => {
@@ -130,37 +115,5 @@ describe('授权依据与旧事件兼容', () => {
     expect(eventPayloads['task.created'].parse({ contract, mandate })).toMatchObject({ mandate })
     expect(eventPayloads['task.created'].safeParse({ contract }).success).toBe(true)
     expect(taskMandate.safeParse({ ...mandate, instruction_seq: 0 }).success).toBe(false)
-  })
-
-  test('supervisor 创建的新旧任务恢复时都重新校验当前启用状态与角色授权', () => {
-    const enabled = { supervisor_enabled: true, role: { creatable_by: ['supervisor'] } }
-    for (const task of [{ created_by: 'supervisor' }, { created_by: 'user', mandate }]) {
-      expect(checkTaskMandateForResume(task, enabled).ok).toBe(true)
-      expect(
-        checkTaskMandateForResume(task, { ...enabled, supervisor_enabled: false }),
-      ).toMatchObject({ ok: false, error: { code: 'supervisor_disabled' } })
-      expect(checkTaskMandateForResume(task, { ...enabled, role: {} })).toMatchObject({
-        ok: false,
-        error: { code: 'role_not_allowed' },
-      })
-    }
-    expect(
-      checkTaskMandateForResume(
-        { created_by: 'user' },
-        {
-          supervisor_enabled: false,
-          role: {},
-        },
-      ).ok,
-    ).toBe(true)
-    expect(
-      checkTaskMandateForResume(
-        { created_by: 'supervisor' },
-        {
-          supervisor_enabled: true,
-          role: { creatable_by: ['*'] },
-        },
-      ).ok,
-    ).toBe(true)
   })
 })

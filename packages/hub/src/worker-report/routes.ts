@@ -22,7 +22,8 @@ import { type Context, Hono } from 'hono'
 import { z } from 'zod'
 import { actorPolicy, type DeliveryService } from '../delivery/service.ts'
 import { respond } from '../ledger/routes.ts'
-import type { LedgerStore } from '../ledger/store.ts'
+import type { EventInput, LedgerStore } from '../ledger/store.ts'
+import { prCommentItem, prCommentItemId } from '../pr/comment-item.ts'
 import { callerFrom, currentCaller } from '../principals/caller.ts'
 import { readLimitedJson } from '../server/body.ts'
 
@@ -263,8 +264,9 @@ export function createWorkerReportRoutes({
           workerReportData,
         )
       // 交回（harness-neutral 8.6）：只能交回本任务收到过的、名单内用户的人类评论；
-      // 交回等同用户指令，进入 supervisor 的 instruction 唤醒队列并附 worker 的理由。
+      // 交回的评论附 worker 的理由写成收件箱条目给本人，同一任务对同一条评论只写一条。
       const handback = report.handback
+      let item: EventInput | null = null
       if (handback) {
         const event = ledger.prEvent(handback.pr_event_seq)
         if (
@@ -282,9 +284,13 @@ export function createWorkerReportRoutes({
             ),
             workerReportData,
           )
+        if (!ledger.getInboxItem(prCommentItemId(event.seq, task.id)))
+          item = prCommentItem(event, task.workspace, {
+            kind: 'handback',
+            task_id: task.id,
+            reason: handback.reason,
+          })
       }
-      const handedBack =
-        handback && !ledger.prWakeRequested(handback.pr_event_seq, 'handback', task.id)
       const written = ledger.appendMany(
         [
           {
@@ -293,22 +299,9 @@ export function createWorkerReportRoutes({
             type: 'task.reported',
             payload: { ...report, attempt: caller.attempt, lease_id: caller.lease_id },
           },
-          ...(handback && handedBack
-            ? [
-                {
-                  type: 'pr.wake_requested' as const,
-                  task_id: task.id,
-                  workspace: task.workspace,
-                  payload: {
-                    pr_event_seq: handback.pr_event_seq,
-                    reason: 'handback' as const,
-                    note: handback.reason,
-                  },
-                },
-              ]
-            : []),
+          ...(item ? [item] : []),
         ],
-        { actor: caller.actor, actors: handedBack ? [caller.actor, 'hub'] : [caller.actor] },
+        { actor: caller.actor, actors: item ? [caller.actor, 'hub'] : [caller.actor] },
       )
       if (written.ok) {
         failed.total--
