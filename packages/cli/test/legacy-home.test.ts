@@ -117,7 +117,7 @@ test('写类操作在旧目录里拒绝，只读操作照常；命令结束时�
   for (const argv of [
     ['capture', '一句话'],
     ['kb', 'journal', '一句话'],
-    ['task', 'new', '--goal', 'x', '--workspace', 'ws/global'],
+    ['task', 'new', 'x', '--workspace', 'ws/global'],
   ]) {
     const r = await runCli([...argv, '--json'], commands)
     expect(JSON.parse(r.stdout)).toMatchObject({
