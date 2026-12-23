@@ -114,7 +114,7 @@ Bash 调 raindown CLI 时识别为同样的动作
 
 ### 信任边界与局限
 
-- **已接受风险：`hub.token` 可读**。能读 `state/hub.token` 的同用户进程（包括沙箱外运行的 worker）就是 user：它可以绕过策略直接以 user 身份建任务、批准授权请求（见 `docs/hub-auth.md`）。
+- **已接受风险：`hub.token` 可读**。能读 `state/hub.token` 的同用户进程（包括沙箱外运行的 worker）就是 user：它可以绕过策略直接以 user 身份建任务、批准授权请求（见 `docs/hub-auth.md`）。托管任务里批准由谁定见 [托管任务使用说明](../../../../docs/managed-tasks.md#批准什么由谁定)。
   策略的所有约束都建立在 worker 不会主动攻击中枢这一前提上；把 `hub.token` 移出执行器可读范围留到后续变更。
 
 - **策略执行点在节点**：判定在中枢，放行（allow / 回车）由节点上的执行器完成，节点属于

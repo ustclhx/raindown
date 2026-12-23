@@ -55,9 +55,7 @@
 登记表不变。
 
 保留身份不能签发，比较时不区分大小写：`user`、`hub`、`scheduler`、`policy`、`unknown`（`User`、`HUB`
-等变体同样拒绝）；`node:` 前缀必须小写并后接合法的节点 id。`supervisor` 也是保留名，
-`raindown hub token issue supervisor`（含大小写变体）一律拒绝；`state/hub-tokens.json`
-中即使有这样的记录，鉴权时也返回 403 `reserved_actor`。
+等变体同样拒绝）；`node:` 前缀必须小写并后接合法的节点 id。
 
 ## 保留身份
 
@@ -67,12 +65,11 @@
 | `hub`、`scheduler`、`policy` | 只由中枢内部写事件时使用 |
 | `unknown` | 历史占位，任何人都不能声明 |
 | `node:*` | 中枢在节点注册与租约流程中按 `node_id` 设置，或签发给 `node:<id>` 的绑定 token |
-| `supervisor` | 任何人都不能用：不能声明、不能签发，登记表里手写的同名记录也不生效 |
 | `role:*` | 只由中枢按角色凭据认定；不能声明，也不能签发或绑定到普通 token |
 | `key:*` | 只由中枢按接入密钥认定；不能声明，也不能签发或绑定到普通 token，不能写任何账本事件 |
 
-user token 降级时不能声明上述任何一个（不区分大小写，包括 `node:*`、`role:*`、`key:*` 与 `supervisor`），否则 403 `reserved_actor`。
-`raindown mcp --actor supervisor` 能启动，但经中枢的调用都会被拒绝；其他保留名在启动时就拒绝。
+user token 降级时不能声明上述任何一个（不区分大小写，包括 `node:*`、`role:*` 与 `key:*`），否则 403 `reserved_actor`。
+`raindown mcp --actor` 写了保留名，启动时就拒绝。
 
 ## 鉴权判定
 
@@ -85,7 +82,6 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | user token | 其他合法身份 | 该 AI 身份（只能降级） |
 | 绑定 token | 与绑定身份不一致（包括 `user`） | 403 `actor_mismatch` |
 | 绑定 token（`node:<id>`） | 不带或一致 | `node:<id>`，限节点权限范围 |
-| 绑定 token（身份为 `supervisor`） | 任意 | 403 `reserved_actor` |
 | 角色凭据 | 与 `role:<标识>` 不一致（包括 `user`） | 403 `actor_mismatch` |
 | 角色凭据 | 不带或一致，但角色文件不在、不合法或类别与签发时不同 | 403 `role_unavailable` |
 | 角色凭据 | 带 `X-Raindown-Expect-Role` 且不是这个角色 | 403 `role_mismatch` |
@@ -231,10 +227,11 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `GET /v1/tasks/:id` | ✓ | ✓ | 仅自己持有活动租约的任务 |
 | `POST /v1/policy/check` | ✓（人工调试） | 403 `scope_denied` | 仅自己持有未过期活动租约的任务 |
 | `POST /v1/tasks`（创建任务） | ✓（任意执行配置） | 仅 `creatable_by` 匹配的执行配置，否则 403 `role_not_allowed` | 403 `scope_denied` |
-| `GET /v1/tasks`、`POST /v1/tasks/:id/cancel`、`GET /v1/events`、`GET /v1/nodes`、`GET /v1/hub/status` | ✓ | ✓ | 403 `scope_denied` |
+| `GET /v1/tasks`、`GET /v1/events`、`GET /v1/nodes`、`GET /v1/hub/status` | ✓ | ✓ | 403 `scope_denied` |
 | `GET /v1/inbox` | ✓ | ✓ | 403 `scope_denied` |
 | `POST /v1/inbox/:id/act` | 全部操作 | 仅 dismiss 且条目 `created_by` 为自己；其余 403 `user_only` | 403 `scope_denied` |
-| `POST /v1/tasks/:id/reply` | ✓ | 403 `user_only` | 403 `scope_denied` |
+| `POST /v1/tasks/:id/cancel` | ✓ | 仅托管任务，交付任务 403 `user_only` | 403 `scope_denied` |
+| `POST /v1/tasks/:id/reply`、`retry`、`unsubscribe` | ✓ | 403 `user_only` | 403 `scope_denied` |
 | `POST /v1/hub/rebuild` | ✓ | 403 `user_only` | 403 `scope_denied` |
 | `/v1/hub/tokens`（签发、列出、撤销） | ✓ | 403 `user_only` | 403 `scope_denied` |
 | `/v1/roles`、`/v1/roles/:id`、`/v1/roles/:id/remove`、`/v1/role-credentials/:id/revoke`（角色管理） | ✓ | 403 `user_only` | 403 `scope_denied` |
@@ -401,7 +398,7 @@ blocked 必须说明 missing/tried，failed/dropped 必须说明 reason。handba
 failed 引用走 task.failed。报告的自由文本原因保留在 `result.reported_reason`，不改变机器码 `result.reason` 的契约。
 报告中的交付物合入节点结果，保留节点已记录的产物。
 
-旧节点没有 basis 的卡住视为 inferred；推断提问直接交用户。
+旧节点没有 basis 的卡住视为 inferred。上报的和推断的卡住都由本人回复。
 收件箱保存完整选项标签；Telegram 每选项独占一行，按钮保留短 id 与推荐标记后将标签尾部截成 `…`，总长不超过 60 个 UTF-16 字符。
 回调只携带选项索引，从 options_json 取完整标签回复；显示截断不会改变答复。
 
@@ -413,9 +410,6 @@ failed 引用走 task.failed。报告的自由文本原因保留在 `result.repo
   所有身份（包括 user 与 hub）都检查。
 - **保留幂等键**：`role:` 前缀（不分大小写）只用于角色建的任务（中枢存键时自动加上 `role:<标识>:`），其他身份 403 `reserved_idempotency_key`。
 - **hub**：显式跳过 `creatable_by`（执行配置仍须已定义）。
-- **执行配置有效类别**（D9，按执行配置与合同 `executor` 取更严格者；非 user 身份建的任务只要带 `verify` 至少按 write 算）：
-  名为 `supervisor` 或 `kind: supervisor` 的执行配置谁都不能用来建任务，403 `role_not_allowed`；
-  `kind: merge` 只能由 hub 与 user 创建。
 - **审查目标**（D10）：带 `inputs.review` 且执行配置是只读审查配置的任务（条件见 [executors.md](executors.md) 的审查准备），调用方写的 `goal` 被丢弃，
   改为中枢固定模板加 `focus`（模板写明 focus 不改变判定标准）。
 - **验收命令**（D5）：非 user 身份（包括 user token 降级的 AI 身份）建任务时，合同 `verify` 的每条命令在创建时经策略判定：
@@ -431,7 +425,7 @@ failed 引用走 task.failed。报告的自由文本原因保留在 `result.repo
 **已接受的风险**：
 
 - 能读到 `state/hub.token` 的 worker（例如沙箱外运行的 Codex）以 user 身份访问中枢，也就能做只有本人能做的事
-  （回复、批准、签收、建任意类别的任务）。把 `hub.token` 从执行器可读范围移走要靠凭证隔离，见下文。
+  （回复、批准、签收、用任意执行配置建任务）。把 `hub.token` 从执行器可读范围移走要靠凭证隔离，见下文。
 
 ## 执行配置创建权限（`creatable_by`）
 
@@ -444,7 +438,7 @@ failed 引用走 task.failed。报告的自由文本原因保留在 `result.repo
   （语法或字段有错、未能加载的执行配置文件同样视为未定义，`raindown doctor` 会报出错误）；身份必须匹配该执行配置的 `creatable_by`，
   否则 403 `role_not_allowed`，信息中写明执行配置与身份，`details` 为 `{ field: "role", role, actor }`。拒绝时不产生事件。
 - `creatable_by` 缺省或为 `[]`：只有 user 可以创建（默认拒绝 AI 与节点）。
-- 用户在收件箱批准 AI 的 `task_create_managed`（策略审批）不能覆盖 `creatable_by`；身份不匹配时，中枢仍返回 `role_not_allowed`。
+- 本人批准 AI 运行一条建任务的命令，不能覆盖 `creatable_by`；身份不匹配时，中枢仍返回 `role_not_allowed`。
 - 模式：精确值（`reviewer`、`agent:claude`、`remote:grok`、`node:n-abc`，区分大小写），`<前缀>:*`（`node:*`、`remote:*`，
   匹配以 `<前缀>:` 开头且后面非空的身份），以及 `*`（任意身份）。写在列表中的 `user` 没有额外作用。
 - 校验在幂等键查找之前：被拒绝的身份不能凭幂等键拿到已有任务。
@@ -474,8 +468,7 @@ creatable_by:
   也不因为执行配置写了 `*` 就能创建。`node:*`、`remote:*` 这类前缀模式只是按身份名匹配的写法。
 - `raindown init` 不覆盖已有文件，**已存在的执行配置文件不会自动获得 `creatable_by`**，升级后这些执行配置只有 user 能创建；
   `raindown doctor` 对字段缺省或为空数组的执行配置给出“仅 user 可创建”的 info 提示。需要时手动加上，例如 `creatable_by: ["*"]` 或 `["reviewer"]`。
-- 定时规则（`schedules.yaml` 与中枢内部规则）目前只写 `schedule.fired`（身份 `hub`）或回调收件箱，不创建任务，
-  不经过这项校验。以后若由定时规则创建任务，必须经同一个任务服务，并且明确以哪个身份创建。
+- 中枢自己不创建托管任务。角色的自动化规则（含定时）只开交付任务，不经过这项校验，见 [roles.md](roles.md)。
 - 和其他检查一样，这只约束经中枢创建的任务；能读 `state/hub.token` 的本机同用户进程仍可以 user 身份创建任何执行配置（见"信任边界"）。
 
 ## Web 页面（`/ui`）
@@ -494,17 +487,19 @@ creatable_by:
 
 | 接口 | 无会话 | 有效会话 | 额外校验 |
 |---|---|---|---|
-| `GET /ui` | 401，只提示"请运行 raindown ui 登录"，不含条目 | 页面 | Host |
+| `GET /ui` | 303 跳到 `/ui/inbox` | 303 跳到 `/ui/inbox` | Host |
+| `GET /ui/inbox`、`/ui/board` 等页面 | 401，只提示"请运行 raindown ui 登录"，不含任何内容 | 页面 | Host |
 | `GET /ui/login?code=` | 登录码无效或过期：401 | — | Host |
 | `GET /ui/items`（局部刷新片段） | 401 | 片段 | Host |
 | `POST /ui/items/:id/act` | 401 | 以 `user`、`via: web` 调用收件箱操作 | Host、Origin |
+| 其他页面的提交（任务、角色、知识等） | 401 | 以 `user`、`via: web` 执行 | Host、Origin |
 | `POST /ui/logout` | 303 | 撤销会话并清除 cookie | Host、Origin |
 | `GET /ui/static/*`（脚本、样式、图标） | ✓ | ✓ | Host |
 
 - **Host**：必须是 `127.0.0.1:<端口>` 或 `localhost:<端口>`，否则 421（防 DNS rebinding）；中枢本身只监听 127.0.0.1。
 - **Origin**：写操作必须带 `Origin`，且为 `http://127.0.0.1:<端口>` 或 `http://localhost:<端口>`；缺少或不符时
   403 `origin_denied`，不产生事件。`Sec-Fetch-Site` 存在时必须为 `same-origin`。与 SameSite=Strict 一起防 CSRF。
-- 页面的请求体只接受 `action` 与 `text`，不能声明身份或渠道。
+- 提醒页的操作只接受 `action` 与 `text`。所有页面的提交都不能声明身份或渠道。
 - **安全头**（`/ui` 下所有响应）：`Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self';
   img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`、
   `X-Content-Type-Options: nosniff`、`Referrer-Policy: same-origin`、`X-Frame-Options: DENY`、
@@ -564,7 +559,7 @@ worker 只持有本次派工的令牌（`run/tasks/<任务>/dispatch-tokens/<租
 | --- | --- | --- | --- |
 | 外层 seatbelt | Codex `danger-full-access`（codex-orca、codex-exec）；claude-sdk（bash 沙箱关闭） | harness 进程及其全部子进程（含 Read 等进程内工具）：拒绝读写 raindown-home 的 `state/`、`config/`、其他任务目录与令牌，密钥私钥目录、`~/Library/LaunchAgents`、Orca 运行时目录、Orca 的 unix 套接字与 Orca 本机端口（其他本机端口不拒绝）；拒绝调试同用户进程；写入为白名单（写类任务在独立 clone 中工作，登记仓库 `.git`、shell 启动文件、`~/.gitconfig`、PATH 目录等不可写） | 网络与白名单之外的读取；harness 的登录凭证（可读，可被替换）与本任务的会话记录（可读可写）；见下文“仍然存在的边界” |
 | native（Codex permissions profile） | Codex `workspace-write`、`read-only`（codex-orca、codex-exec） | 沙箱内执行的命令：raindown-home 整体、私钥目录、用户 `~/.codex`、执行器的 CODEX_HOME 等拒绝读取，只放行本任务派工令牌；写入沿用 Codex 沙箱（`.git` hooks、config 收回只读） | Codex 进程本身及其内置工具、MCP 服务器；经审批越出沙箱的命令（批准即解除该命令的隔离，这类授权一律交给用户） |
-| none | claude-sdk bash 沙箱开启、节点内执行 | — | 同“隔离前” |
+| none | claude-sdk bash 沙箱开启 | — | 同“隔离前” |
 
 细节见 [executors.md「外层 seatbelt 施加」](executors.md#外层-seatbelt-施加worker-credential-isolation-4144) 与其中的「`native`」。
 执行配置可用 `isolation: required` 要求隔离，不满足时不启动 harness；升级与回滚见 [executors.md「升级到隔离」](executors.md#升级到隔离worker-credential-isolation-62)
@@ -578,7 +573,6 @@ worker 只持有本次派工的令牌（`run/tasks/<任务>/dispatch-tokens/<租
 - **harness 凭证**：`~/.codex/auth.json`（经链接）与登录钥匙串（claude-sdk）可以被 worker 读取、替换或损坏。
 - **mds**：`<DARWIN_USER_CACHE_DIR>/mds/` 中的普通文件在 harness 运行期间可被改写；节点在 harness 前后校验并重置。
 - **偏好设置**：经 cfprefsd 的偏好设置写入拦不住。
-- **不隔离的会话**：节点内执行不施加隔离，也不能设为 `required`。
 - **native**：Codex 进程本身、MCP 服务器与经审批越出沙箱的命令不受 profile 约束；授权弹窗一律交给用户审批。
 
 它**不防**已经拿到内核或用户凭证（登录密码、sudo）的攻击者，也不限制 worker 的外网访问与 GitHub 身份（与用户共用）。

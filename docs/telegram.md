@@ -60,8 +60,7 @@ token 被 Telegram 拒绝（401 / 404）时，渠道停用并在状态中报告�
 ## 入站与外发的脱敏
 
 - 外发：所有文字先经 `redactSecrets`（已知密钥名单 + 疑似密钥正则），再做 HTML 转义。
-- 入站：回复、`/capture`、`/ask` 的文字在交给收件箱、写入 `raw/` 或入账之前，先经 `redactSecrets`。
-- `/ask` 拒绝转发来的消息（`forward_origin`）和经 inline bot 发出的消息（`via_bot`），指令必须是本人直接输入的。
+- 入站：回复和 `/capture` 的文字在交给收件箱或写入 `raw/` 之前，先经 `redactSecrets`。
 
 ## 代理
 

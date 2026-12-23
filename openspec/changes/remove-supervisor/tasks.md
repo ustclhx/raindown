@@ -134,7 +134,7 @@
 
 ## 12. 文档、验收、归档
 
-- [ ] 12.1 删 `docs/supervisor.md`，`docs/briefs.md` 改成只讲 `ws_brief`；改 `executors`、`inbox`、`daemon`、`suggestions`、`knowledge`、`harness-setup`、`demo`、`telegram`、`agent-access`；PRD §17 改为已删除，写明合并由本人在代码托管平台上做
+- [x] 12.1 删 `docs/supervisor.md`，`docs/briefs.md` 改成只讲 `ws_brief`；改 `executors`、`inbox`、`daemon`、`suggestions`、`knowledge`、`harness-setup`、`demo`、`telegram`、`agent-access`；PRD §17 改为已删除，写明合并由本人在代码托管平台上做
 - [ ] 12.2 用全新目录和真实中枢、节点走一遍：建交付任务并签收；建托管任务，卡住、回复、完成；第二天的日报；定时规则；备份与恢复
 - [ ] 12.3 报告实际删了多少行、多少文件；确认"不许碰"的文件没有差异
 - [ ] 12.4 归档。先确认 `add-decision-outcomes` 已归档。`openspec archive` 不接受变空的规格，所以先手工删 `openspec/specs/{supervisor,task-proposal}/` 和本变更里这两份增量；手工改 `task-interaction`、`pr-subscription`、`context-pointers` 三份规格 Purpose 里提到 supervisor 的句子；之后 `openspec validate --all` 通过
