@@ -268,3 +268,28 @@
   workspace.addEventListener('change', sync)
   sync()
 })()
+
+// 决策表单的成效目标：改观察天数，最早可选的判定日跟着变（下一次算日报的日期 + 1 + 观察天数）。
+// 判定日还是新建页预填的那个时一起换；手填过的、修改已有决策时的不动。
+;(() => {
+  const fields = document.querySelector('.measure-fields[data-next-batch]')
+  const days = document.getElementById('kb-m_observe_days')
+  const judge = document.getElementById('kb-judge_on')
+  const earliest = fields?.querySelector('[data-earliest]')
+  if (!fields || !days || !judge || !earliest) return
+  let prefilled = fields.dataset.mode === 'new' && judge.value === earliest.dataset.earliest
+  const sync = () => {
+    const n = Number(days.value)
+    if (!Number.isInteger(n) || n < 1 || n > 90) return
+    const [y, m, d] = fields.dataset.nextBatch.split('-').map(Number)
+    const date = new Date(Date.UTC(y, m - 1, d + 1 + n))
+    earliest.dataset.earliest = date.toISOString().slice(0, 10)
+    earliest.textContent = `${date.getUTCMonth() + 1} 月 ${date.getUTCDate()} 日`
+    if (prefilled) judge.value = earliest.dataset.earliest
+  }
+  judge.addEventListener('input', () => {
+    prefilled = false
+  })
+  days.addEventListener('input', sync)
+  sync()
+})()

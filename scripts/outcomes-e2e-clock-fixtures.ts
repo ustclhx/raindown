@@ -99,7 +99,7 @@ export async function lateShown(w: World, o: OutcomeRecord) {
       counted: t.counted,
       bad: t.bad,
       unknown: t.unknown,
-      note: t.complete ? null : dayWords(t.date, t.reasons, t.gaps ?? [], o.fixed.timezone),
+      note: t.complete ? null : dayWords(t.date, { ...t, gaps: t.gaps ?? [] }, o.fixed.timezone),
     })),
   )
   expect(

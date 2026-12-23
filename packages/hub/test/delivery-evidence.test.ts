@@ -508,6 +508,8 @@ describe('任务页（task-board-web"自动检查没通过的签收"，网页入
     expect(r.status).toBe(303)
     const html = unescapeHtml((await e.get(`/ui/tasks/${task.id}`)).html)
     expect(html.includes('自动检查：通过（第 2 次）')).toBe(true)
+    // 只显示最新状态：有了结果就不再并排写"提交时已安排检查"。
+    expect(html.includes('提交时已安排检查')).toBe(false)
     // 通过时签收区没有确认勾选。
     expect(html.includes('我仍然签收')).toBe(false)
     const stale = await e.post(`/ui/tasks/${task.id}/accept`, {

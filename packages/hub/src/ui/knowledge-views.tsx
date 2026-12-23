@@ -12,7 +12,7 @@ import {
   RESOURCE_KIND_TEXT,
 } from './knowledge-form.ts'
 import type { MeasureFormInfo } from './measure-form.ts'
-import { Crumbs, kbEntryHref, Shell, Time } from './page.tsx'
+import { Crumbs, KB_PATROL, kbEntryHref, Shell, Time } from './page.tsx'
 import { GLOBAL_REF, type ProjectNames } from './project-names.ts'
 import { hasOwnProject, NEW_PROJECT_HREF } from './source-views.tsx'
 import { suggestionHref } from './suggestion-views.tsx'
@@ -53,7 +53,6 @@ export const kbEditHref = (id: string): string => `/ui/knowledge/entry/${id}/edi
 export const kbTierHref = (slug: KbTierSlug, workspace?: string | null): string =>
   `/ui/knowledge/${slug}${workspace ? `?workspace=${encodeURIComponent(workspace)}` : ''}`
 export const KB_HOME = '/ui/knowledge'
-export const KB_PATROL = '/ui/knowledge/patrol'
 
 /** "外部 · 未核实"的小标。 */
 const Unverified: FC = () => (
@@ -343,7 +342,11 @@ export interface KbEntryModel {
   pending: { id: string; path: string }[]
 }
 
-export const KbEntryPage: FC<{ model: KbEntryModel; saved?: boolean }> = ({ model, saved }) => {
+/** `saved` 是刚保存成功的那一句；不是刚保存时为 null。 */
+export const KbEntryPage: FC<{ model: KbEntryModel; saved?: string | null }> = ({
+  model,
+  saved,
+}) => {
   const name = TIER_TEXT[model.slug].name
   const research = model.research
   const fieldList = (
@@ -384,9 +387,7 @@ export const KbEntryPage: FC<{ model: KbEntryModel; saved?: boolean }> = ({ mode
       />
       {saved ? (
         <p class="page-notice" role="status" data-saved>
-          {model.slug === 'norms' || (model.slug === 'skills' && !model.skill)
-            ? '已保存，已经生效（只影响之后新建的任务，已建任务不变）。'
-            : '已保存，已经生效。'}
+          {saved}
         </p>
       ) : null}
       {research ? (
@@ -701,7 +702,7 @@ const Problems: FC<{ list: string[] | undefined }> = ({ list }) =>
 const Text: FC<{
   model: KbFormModel
   name: FieldKey
-  help?: string
+  help?: Child
   rows?: number
   type?: string
   required?: boolean
@@ -802,8 +803,8 @@ const DAILY_PUSH_HINT =
 
 /**
  * 决策的成效目标（add-decision-outcomes D8）：一组字段。没选"看什么"时其余各项收起、保存时不写；
- * 越线条件只在"越过某个数的比例"时出现；对象和"看哪一项"只对推送的数据源出现。显示与收起全靠样式表按所选项切换，
- * 不用脚本；收起的项照样随表单提交，服务端按所选的指标和数据源决定带不带。
+ * 越线条件只在"越过某个数的比例"时出现；对象和"看哪一项"只在选了推送的数据源后出现。显示与收起全靠样式表按所选项
+ * 切换；改观察天数时，最早可选的日期由 `app.js` 跟着换（没有脚本时按打开页面时的天数写）。收起的项照样随表单提交，服务端按所选的指标和数据源决定带不带。
  */
 const MeasureFields: FC<{ model: KbFormModel }> = ({ model }) => {
   const info = model.measure
@@ -822,7 +823,12 @@ const MeasureFields: FC<{ model: KbFormModel }> = ({ model }) => {
     </option>
   )
   return (
-    <fieldset class="form-field measure-fields" data-field="measure">
+    <fieldset
+      class="form-field measure-fields"
+      data-field="measure"
+      data-mode={model.mode}
+      data-next-batch={info?.next.date}
+    >
       <legend>成效目标（可不写）</legend>
       <p class="help">
         写上成效目标，Raindown
@@ -878,7 +884,7 @@ const MeasureFields: FC<{ model: KbFormModel }> = ({ model }) => {
             <Text
               model={model}
               name="m_threshold_key"
-              help="不填就看数值（探测的数值是用时，单位毫秒）；要看推送数据里的某一项，填它的名字。"
+              help="不填就看数值；要看推送数据里的某一项，填它的名字。"
             />
           </div>
           <Select
@@ -886,7 +892,15 @@ const MeasureFields: FC<{ model: KbFormModel }> = ({ model }) => {
             name="m_threshold_op"
             options={Object.entries(OP_WORDS).map(([value, label]) => ({ value, label }))}
           />
-          <Text model={model} name="m_threshold_value" help="填一个数。" />
+          <Text
+            model={model}
+            name="m_threshold_value"
+            help={
+              <>
+                填一个数。<span data-measure-probe>探测比的是用时，单位毫秒。</span>
+              </>
+            }
+          />
         </fieldset>
         <Text model={model} name="m_baseline" help="只用来对照显示，不影响结论。" />
         <Text model={model} name="m_target" help="0–100，最多两位小数；正好等于目标也算达标。" />
@@ -905,9 +919,14 @@ const MeasureFields: FC<{ model: KbFormModel }> = ({ model }) => {
           name="judge_on"
           type="date"
           help={
-            info
-              ? `最早可以选 ${dateWords(info.earliest)}：观察的是判定日之前的那几天，最早从生效后第二天开始。改了观察天数，最早的日期也会变，这里不会自动更新。`
-              : '观察的是判定日之前的那几天，最早从生效后第二天开始。'
+            info ? (
+              <>
+                最早可以选 <span data-earliest={info.earliest}>{dateWords(info.earliest)}</span>
+                ：观察的是判定日之前的那几天，最早从生效后第二天开始。
+              </>
+            ) : (
+              '观察的是判定日之前的那几天，最早从生效后第二天开始。'
+            )
           }
         />
       </div>
@@ -1305,6 +1324,8 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
           <button type="submit" class="btn primary">
             保存
           </button>
+          {/* 按观察天数更新最早可选的判定日。 */}
+          {model.measure ? <script src="/ui/static/app.js" defer /> : null}
         </form>
       )}
     </KbShell>

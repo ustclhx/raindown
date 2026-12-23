@@ -94,7 +94,9 @@ export function detailOf(
         counted: 0,
         bad: 0,
         unknown: 0,
-        note: judged ? dayWords(date, ['not_tallied'], [], fixed.timezone) : null,
+        note: judged
+          ? dayWords(date, { reasons: ['not_tallied'], gaps: [], counted: 0 }, fixed.timezone)
+          : null,
       }
     }
     return {
@@ -104,7 +106,7 @@ export function detailOf(
       counted: t.counted,
       bad: t.bad,
       unknown: t.unknown,
-      note: t.complete ? null : dayWords(date, t.reasons, t.gaps, fixed.timezone),
+      note: t.complete ? null : dayWords(date, t, fixed.timezone),
     }
   })
   return {

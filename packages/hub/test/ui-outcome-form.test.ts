@@ -5,6 +5,7 @@ import { parseFrontmatter } from '@raindown/core'
 import { stringify } from 'yaml'
 import { fixedOf } from '../../core/test/fixtures/outcome-events.ts'
 import { internalHeaderOf } from '../../core/test/helpers.ts'
+import { APP_CSS, APP_JS } from '../src/ui/assets.ts'
 import { MEASURE_CUT_WARNING } from '../src/ui/kb-review-views.tsx'
 import { OTHER_WS, WS } from './delivery-fixtures.ts'
 import {
@@ -119,11 +120,71 @@ describe('决策表单的成效目标', () => {
     expect(/<option value="orders"[^>]*data-daily="true"/.test(select)).toBe(true)
     expect(page.text).toContain('推送时间离 0 点至少留一小时')
     expect(page.text).toContain(
-      '最早可以选 12 月 30 日：观察的是判定日之前的那几天，最早从生效后第二天开始。',
+      '最早可以选 12 月 30 日 ：观察的是判定日之前的那几天，最早从生效后第二天开始。',
     )
     expect(page.html).toContain(`name="judge_on" type="date" value="2026-12-30"`)
     expect(page.html).toMatch(/name="m_observe_days"[^>]*value="7"/)
     expect(page.html).toMatch(/name="m_min_samples"[^>]*value="100"/)
+  })
+
+  test('改观察天数：最早可选的日期跟着变；预填的判定日一起换，手填过的和修改时的不动', async () => {
+    const e = await setup()
+    const { html } = await open(e, NEW)
+    expect(html).toContain('<script src="/ui/static/app.js" defer=""></script>')
+    const attr = (name: string) => new RegExp(` ${name}="([^"]*)"`).exec(html)?.[1] ?? ''
+    expect([attr('data-mode'), attr('data-next-batch'), attr('data-earliest')]).toEqual([
+      'new',
+      '2026-12-22',
+      '2026-12-30',
+    ])
+    // 用页面给的数据跑真正的脚本：只搭它用到的几个元素。
+    const run = (mode: string, judgeOn: string) => {
+      const el = (value: string, dataset: Record<string, string> = {}) => {
+        const on: (() => void)[] = []
+        return {
+          value,
+          dataset,
+          textContent: '',
+          addEventListener: (_: string, f: () => void) => on.push(f),
+          type(v: string) {
+            this.value = v
+            for (const f of on) f()
+          },
+        }
+      }
+      const days = el(/name="m_observe_days"[^>]*value="(\d+)"/.exec(html)?.[1] ?? '')
+      const judge = el(judgeOn)
+      const earliest = el('', { earliest: attr('data-earliest') })
+      const fields = {
+        dataset: { mode, nextBatch: attr('data-next-batch') },
+        querySelector: () => earliest,
+      }
+      const document = {
+        querySelector: () => fields,
+        getElementById: (id: string) =>
+          ({ 'kb-m_observe_days': days, 'kb-judge_on': judge })[id] ?? null,
+      }
+      new Function('document', APP_JS)(document)
+      return { days, judge, earliest }
+    }
+    const a = run('new', '2026-12-30')
+    a.days.type('1')
+    expect([a.earliest.textContent, a.judge.value]).toEqual(['12 月 24 日', '2026-12-24'])
+    a.days.type('')
+    a.days.type('91')
+    expect(a.judge.value).toBe('2026-12-24')
+    a.judge.type('2027-01-05')
+    a.days.type('14')
+    expect([a.earliest.textContent, a.judge.value]).toEqual(['1 月 6 日', '2027-01-05'])
+    const b = run('edit', '2026-12-30')
+    b.days.type('1')
+    expect([b.earliest.textContent, b.judge.value]).toEqual(['12 月 24 日', '2026-12-30'])
+  })
+
+  test('只看哪个对象、看哪一项：选了推送的数据源才显示，没选时收起', () => {
+    expect(APP_CSS).toContain(
+      '.task-form:not(:has(#kb-m_source option[data-kind="push"]:checked)) [data-measure-push]',
+    )
   })
 
   test('填错：选了"越过某个数的比例"却没填越线条件，保存失败，越线条件处写明要填什么，其他项保留', async () => {
@@ -133,7 +194,21 @@ describe('决策表单的成效目标', () => {
     expect(existsSync(join(e.home, 'brain', FILE))).toBe(false)
     expect(webWordingProblems(r.html).map((p) => p.word)).toEqual([])
     const field = /data-field="m_threshold_value"[\s\S]*?<\/div>/.exec(r.html)?.[0] ?? ''
-    expect(visibleText(unescapeHtml(field))).toContain('要写清怎样算异常')
+    // 探测只有用时一个数：写明单位，不提推送才有的"看哪一项"。
+    const said = /<ul class="field-problems"[\s\S]*?<\/ul>/.exec(field)?.[0] ?? ''
+    expect(visibleText(said).trim()).toBe(
+      '选了“越过某个数的比例”，要写清怎样算异常：选好怎么比，并在这里填一个数。探测比的是用时，单位毫秒。',
+    )
+    const push = await e.post(
+      '/ui/knowledge/new',
+      decisionForm({ m_metric: 'over_threshold', m_source: 'orders' }),
+    )
+    expect(push.html).toContain('看哪一项（不填就看数值）、怎么比')
+    const none = await e.post(
+      '/ui/knowledge/new',
+      decisionForm({ m_metric: 'over_threshold', m_source: '' }),
+    )
+    expect(none.html).toContain('先选数据源，再选怎么比')
     // 已填的其他项都在。
     expect(r.html).toContain('value="首页加缓存"')
     expect(r.html).toMatch(/<option value="over_threshold" selected/)

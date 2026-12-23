@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { observationWords } from '../packages/core/src/deliverables/schema.ts'
 import { parseFrontmatter } from '../packages/core/src/index.ts'
 import { internalHeader } from '../packages/core/src/kb/schema.ts'
 import { OUTCOME_TASKS_MAX } from '../packages/core/src/ledger/outcome-events.ts'
@@ -143,6 +144,8 @@ test('演示列全三种结论、从分诊到成效和补判的生成命令与�
   }
   // 从分诊点到决策、看补判靠这几处页面文字：页面改了名，演示也要跟着改。
   const names = ['这张任务提出的建议', '已建任务', '相关决策的成效', '看这条决策', '实际判定']
+  // 修复任务的约定带观察期：演示里照抄的那句和程序说的一样。
+  expect(missing(demo, [observationWords(7)])).toEqual([])
   const pages = ['task-views', 'suggestion-views', 'outcome-views'].map((f) =>
     read(`packages/hub/src/ui/${f}.tsx`),
   )

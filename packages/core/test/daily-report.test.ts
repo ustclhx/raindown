@@ -132,6 +132,39 @@ describe('全部正常', () => {
     expect(text).toContain('现在在等你：等你验收 1 个，待批的建议 2 条。')
   })
 
+  test('在等你的事和收件箱里等你决定的提醒：只要有一处不为 0，就不写"没有在等你的事"', () => {
+    const other = { ...input().other, decide_items: 2 }
+    const none = { verifying: 0, questions: 0, suggestions: 0, unclaimed: 0 }
+    const line = (o: Partial<DailyReportInput>) => {
+      const text = renderDailyReport(build(o))
+      expect(text.includes('现在没有在等你的事')).toBe(false)
+      return text.split('\n').find((l) => l.startsWith('现在在等你'))
+    }
+    expect(line({ waiting: none, other })).toBe('现在在等你：收件箱里等你决定的提醒 2 条。')
+    // 待批的建议在收件箱里也有一条提醒：两个数不相加，写明可能重复。
+    expect(line({ waiting: { ...none, suggestions: 1 }, other })).toBe(
+      '现在在等你：待批的建议 1 条。收件箱里等你决定的提醒共 2 条，可能包括前面这些。',
+    )
+    expect(line({ waiting: { ...none, suggestions: 1 } })).toBe('现在在等你：待批的建议 1 条。')
+    expect(renderDailyReport(build({ waiting: none }))).toContain('现在没有在等你的事。')
+  })
+
+  test('探测 0 次：说没有探测记录、判断不了，不写"0 次正常"；只有手动的写手动的次数', () => {
+    const none = renderDailyReport(build({ sources: [probeSource({ samples: [] })] }))
+    expect(none).toContain('- site（ws/demo）：没有探测记录，判断不了是否正常')
+    const manual = renderDailyReport(
+      build({ sources: [probeSource({ samples: [sample(at(21, 9), { planned: false })] })] }),
+    )
+    expect(manual).toContain('- site（ws/demo）：没有计划探测的记录；手动探测 1 次正常')
+    for (const text of [none, manual]) expect(text).not.toMatch(/(^|[^0-9])0 次正常/)
+  })
+
+  test('只在 0 点探测过一次：写最后一次有数据的时刻，不写 00:00 到 24:00 没有数据', () => {
+    const text = renderDailyReport(build({ sources: [probeSource({ samples: [sample(START)] })] }))
+    expect(text).toContain('最后一次有数据是 00:00，之后到 24:00 没有数据')
+    expect(text.includes('00:00 到 24:00')).toBe(false)
+  })
+
   test('supervisor 代回复只计数，不算理由', () => {
     const r = build({ other: { ...input().other, supervisor_replies: 3 } })
     expect([r.attention, r.other.supervisor_replies]).toEqual([false, 3])
@@ -211,7 +244,7 @@ describe('空档（"几点到几点没有数据"，不推算原因）', () => {
     ])
     const text = renderDailyReport(r)
     expect(text).toContain('00:00 到 02:00 没有数据')
-    expect(text).toContain('22:00 到 24:00 没有数据')
+    expect(text).toContain('最后一次有数据是 22:00，之后到 24:00 没有数据')
   })
 
   test('统计到当天结束：最后一条之后一直没有新采样，末端空档补到 24:00', () => {

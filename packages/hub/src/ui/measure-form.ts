@@ -86,9 +86,19 @@ export function withMeasureDefaults<
   return out
 }
 
-/** 选的数据源是不是探测类（探测不分对象、只看用时）。 */
-export const isProbeSource = (sources: readonly MeasureSourceOption[], id: string): boolean =>
-  sources.some((s) => s.id === id.trim() && s.kind === 'probe')
+/** 选的数据源是探测还是推送（探测不分对象、只看用时）；没选或不在这个项目里为 null。 */
+export const measureSourceKind = (
+  sources: readonly MeasureSourceOption[],
+  id: string,
+): MeasureSourceOption['kind'] | null => sources.find((s) => s.id === id.trim())?.kind ?? null
+
+/** 越线条件没写全：按数据源的种类说要填什么（探测只有用时一个数，推送才能挑看哪一项）。 */
+const THRESHOLD_PROBLEM = {
+  probe:
+    '选了“越过某个数的比例”，要写清怎样算异常：选好怎么比，并在这里填一个数。探测比的是用时，单位毫秒。',
+  push: '选了“越过某个数的比例”，要写清怎样算异常：看哪一项（不填就看数值）、怎么比，并在这里填一个数。',
+  unknown: '选了“越过某个数的比例”，要写清怎样算异常：先选数据源，再选怎么比，并在这里填一个数。',
+} as const
 
 const PERCENT_TEXT = '要写 0–100 的数，最多两位小数。'
 
@@ -100,6 +110,7 @@ export function measureProblem(
   field: string,
   code: string | undefined,
   message: string,
+  kind: MeasureSourceOption['kind'] | null,
 ): { key: string; text: string } | null {
   if (field === 'judge_on') {
     return {
@@ -133,10 +144,7 @@ export function measureProblem(
       return { key: 'm_threshold_op', text: '请选怎么比：大于、不小于、小于或不大于。' }
     case 'threshold':
     case 'threshold.value':
-      return {
-        key: 'm_threshold_value',
-        text: '选了“越过某个数的比例”，要写清怎样算异常：看哪一项、怎么比，并在这里填一个数。',
-      }
+      return { key: 'm_threshold_value', text: THRESHOLD_PROBLEM[kind ?? 'unknown'] }
     case 'baseline':
       return { key: 'm_baseline', text: PERCENT_TEXT }
     case 'target':

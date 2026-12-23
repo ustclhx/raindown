@@ -7,15 +7,18 @@ import {
   DAY_REASON_WORDS,
   DAY_REASONS,
   dayReasonWords,
+  dayWords,
   fixWhenWords,
   judgeOutcome,
   MISSING_DAY_REASONS,
+  type MissingDayReason,
   measureSentence,
   NO_OUTCOMES_TEXT,
   nextJudgeWords,
   progressWords,
   ratioWords,
   roleOutcomeSentence,
+  savedMeasureWords,
   UNFIXABLE_REASONS,
   type UnfixableReason,
   unfixableWords,
@@ -178,7 +181,7 @@ describe('示例句逐字比对（design D3、D8 与规格）', () => {
     expect(ratioWords(200)).toBe('2.0')
   })
 
-  test('空档到当天结束写成 24:00', () => {
+  test('一直缺到当天结束：写最后一次有数据的时刻，结束写成 24:00', () => {
     const t = [
       tallied({
         complete: false,
@@ -187,7 +190,7 @@ describe('示例句逐字比对（design D3、D8 与规格）', () => {
       }),
     ]
     expect(verdictSentence(ONE, t, judged(t))).toBe(
-      '证据不足：12 月 22 日 23:50 到 24:00 没有可用数据，无法判断是否达标。',
+      '证据不足：12 月 22 日最后一次有数据是 23:50，之后到 24:00 没有可用数据，无法判断是否达标。',
     )
   })
 
@@ -219,6 +222,108 @@ describe('示例句逐字比对（design D3、D8 与规格）', () => {
       ),
     ).toBe('所有项目合计已有 20 项在观察，到上限了；等有一项判完或撤回，下一次算日报时会再试一次')
   })
+})
+
+/** 当地（Asia/Shanghai）12 月 22 日的钟点 → ISO；24 是次日 0 点。 */
+const cst = (h: number, m = 0) => new Date(Date.UTC(2026, 11, 21, 16 + h, m)).toISOString()
+const span = (a: string, b: string) => ({ from: a, to: b })
+
+describe('一天缺什么：各种缺口逐个对文字', () => {
+  const CASES: [string, MissingDayReason[], { from: string; to: string }[], number, string][] = [
+    ['开头缺', ['gap'], [span(cst(0), cst(9, 30))], 58, ' 00:00 到 09:30 没有可用数据'],
+    ['中间缺', ['gap'], [span(cst(14), cst(16))], 89, ' 14:00 到 16:00 没有可用数据'],
+    [
+      '结尾缺',
+      ['gap'],
+      [span(cst(20, 15), cst(24))],
+      81,
+      '最后一次有数据是 20:15，之后到 24:00 没有可用数据',
+    ],
+    [
+      '只在 0 点有一次',
+      ['gap'],
+      [span(cst(0), cst(24))],
+      1,
+      '最后一次有数据是 00:00，之后到 24:00 没有可用数据',
+    ],
+    [
+      '只在中午有一次',
+      ['gap'],
+      [span(cst(0), cst(12)), span(cst(12), cst(24))],
+      1,
+      ' 00:00 到 12:00 没有可用数据，最后一次有数据是 12:00，之后到 24:00 没有可用数据',
+    ],
+    ['全天没有', ['no_samples', 'gap'], [span(cst(0), cst(24))], 0, '这一天没有可用数据'],
+    ['全天没有，没记时段', ['no_samples'], [], 0, '这一天没有可用数据'],
+    ['采集条件改过', ['source_changed'], [], 96, '数据源的采集方式、探测地址或探测条件改过'],
+    [
+      '采集条件改过，全天没有可用的',
+      ['source_changed', 'no_samples', 'gap'],
+      [span(cst(0), cst(24))],
+      0,
+      '数据源的采集方式、探测地址或探测条件改过，这一天没有可用数据',
+    ],
+    [
+      '采集条件改过，中间还缺一段',
+      ['source_changed', 'gap'],
+      [span(cst(14), cst(16))],
+      89,
+      '数据源的采集方式、探测地址或探测条件改过，14:00 到 16:00 没有可用数据',
+    ],
+    [
+      '多段',
+      ['gap'],
+      [span(cst(0), cst(2)), span(cst(8), cst(10)), span(cst(22), cst(24))],
+      70,
+      ' 00:00 到 02:00 没有可用数据，08:00 到 10:00 没有可用数据，最后一次有数据是 22:00，之后到 24:00 没有可用数据',
+    ],
+    [
+      '数据拿不全、次数和时段对不上',
+      ['not_covered', 'gap'],
+      [span(cst(0), cst(24))],
+      1,
+      '统计时已经拿不到这一天的全部数据',
+    ],
+    [
+      '数据拿不全，一次也没有',
+      ['not_covered', 'no_samples', 'gap'],
+      [span(cst(0), cst(24))],
+      0,
+      '统计时已经拿不到这一天的全部数据，这一天没有可用数据',
+    ],
+  ]
+  for (const [name, reasons, gaps, counted, want] of CASES) {
+    test(name, () => {
+      const text = dayWords('2026-12-22', { reasons, gaps, counted }, 'Asia/Shanghai')
+      expect(text).toBe(`12 月 22 日${want}`)
+      // 有过数据就不能读成全天没有；一次都没有时只说一次。
+      if (counted > 0) expect(text).not.toMatch(/00:00 到 24:00|这一天没有可用数据/)
+      else expect(text.match(/没有可用数据/g)).toHaveLength(1)
+    })
+  }
+})
+
+test('保存决策后的一句：先说决策已保存，再说成效目标什么时候开始检查', () => {
+  expect(
+    savedMeasureWords({
+      state: 'to_fix',
+      date: '2026-12-23',
+      time: '15:04',
+      judge_on: '2026-12-25',
+    }),
+  ).toBe(
+    '决策已保存。成效目标会在 12 月 23 日 15:04 算日报时生效，最早第二天开始观察，12 月 25 日判定。',
+  )
+  expect(savedMeasureWords({ state: 'pending', judge_on: '2026-12-25' })).toBe(
+    '决策已保存。成效目标已经在观察，12 月 25 日判定。',
+  )
+  expect(savedMeasureWords({ state: 'unfixable', words: '数据源 a 不存在。' })).toBe(
+    '决策已保存。成效目标现在还不能生效：数据源 a 不存在。',
+  )
+  for (const state of ['judged', 'not_approved', 'unknown'] as const) {
+    const text = savedMeasureWords({ state })
+    expect([text.startsWith('决策已保存。'), technical(text)]).toEqual([true, false])
+  }
 })
 
 describe('角色用的固定模板', () => {

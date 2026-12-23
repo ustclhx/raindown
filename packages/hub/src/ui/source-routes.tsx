@@ -114,6 +114,8 @@ export interface SourcePagesDeps {
   now: () => number
   /** 日报（第 8 节）：已入账的某天、最近一天、今天到此刻。没接上时不显示日报入口。 */
   reports?: Pick<DailyReports, 'stored' | 'latest' | 'today'>
+  /** 每天算日报的钟点 `HH:MM`；没给按缺省 08:30。 */
+  reportTime?: () => string
   /** 决策成效（add-decision-outcomes 第 7 节）：项目页顶部与日报页的成效一节。没接上时不显示。 */
   outcomes?: Pick<OutcomePages, 'project' | 'report'>
 }
@@ -521,6 +523,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     return shifted.toISOString().slice(0, 10)
   }
   const today = () => localDate(new Date(deps.now()))
+  const reportTime = () => deps.reportTime?.() ?? '08:30'
   /** 最近 7 天（不含今天）里有日报的日期，新的在前；没接上日报时为 null。 */
   const recentReports = (): string[] | null => {
     const reports = deps.reports
@@ -557,6 +560,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
             broken: sources.filter((s) => s.name === null).map((s) => s.id),
             latestReport: deps.reports?.latest()?.date ?? null,
             reports: deps.reports !== undefined,
+            reportTime: reportTime(),
           }}
         />,
       ),
@@ -606,6 +610,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
             suggestions,
             outcomes: deps.outcomes ? await deps.outcomes.project(ref) : null,
             reports: recentReports(),
+            reportTime: reportTime(),
             notice: recall(c, ref),
             now: deps.now(),
           }}
@@ -727,6 +732,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
               prev: date === '0000-01-01' ? null : shiftDate(date, -1),
               next: date >= t ? null : shiftDate(date, 1),
               latest: report ? null : (reports.latest()?.date ?? null),
+              reportTime: reportTime(),
               projects: await projectNames(),
               names,
               outcomes: report?.outcomes

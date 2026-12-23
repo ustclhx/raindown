@@ -48,6 +48,8 @@ const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   'POST /ui/logout',
   // `/ui` 转到 `/ui/inbox`（全部提醒，add-reviewed-knowledge D16）
   'GET /ui',
+  // 末尾多一个斜杠：转到 `/ui`
+  'GET /ui/',
   'GET /ui/inbox',
   'GET /ui/items',
   'POST /ui/items/:id/act',

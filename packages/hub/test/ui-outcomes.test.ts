@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { renameSync } from 'node:fs'
+import { renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   INSUFFICIENT_NEXT_TEXT,
   knowledgeSnapshots,
+  MISSED_NEXT_TEXT,
   NO_OUTCOMES_TEXT,
   policyVersion,
   raindownPaths,
@@ -239,6 +240,58 @@ describe('项目页顶部', () => {
     expect(after.text).toContain('没有数据源的决策 12 月 22 日 08:30 生效，最早第二天开始观察')
   })
 
+  test('刚保存的决策：分清决策已保存和成效目标什么时候开始检查；没写目标的照旧', async () => {
+    const c = await setup('15:04')
+    c.o.pushSource('src', 10)
+    const saved = async (name: string) => {
+      const p = await page(c, `/ui/knowledge/entry/internal/decisions/${name}?saved=1`)
+      return visibleText(/<p[^>]*data-saved[^>]*>[\s\S]*?<\/p>/.exec(p.html)?.[0] ?? '').trim()
+    }
+    const write = (name: string, over: Parameters<typeof c.o.decision>[1]) =>
+      c.o.decision(`internal/decisions/${name}`, over)
+    await write('ok', { title: '等生效', measure: failRate({ source: 'src' }), judge_on: dec(25) })
+    await write('late', { title: '太早', measure: failRate({ source: 'src' }), judge_on: dec(22) })
+    await write('draft', {
+      title: '没批准',
+      status: 'proposed',
+      measure: failRate({ source: 'src' }),
+      judge_on: dec(25),
+    })
+    await write('plain', { title: '没写目标', measure: null })
+    c.o.setNow(at(21, 10))
+    expect(await saved('ok')).toBe(
+      '决策已保存。成效目标会在 12 月 21 日 15:04 算日报时生效，最早第二天开始观察，12 月 25 日判定。',
+    )
+    expect(await saved('late')).toContain(
+      '决策已保存。成效目标现在还不能生效：最早从生效后的第二天',
+    )
+    expect(await saved('draft')).toBe(
+      '决策已保存。成效目标要等决策的状态改成“已批准”，才会开始检查。',
+    )
+    expect(await saved('plain')).toBe('已保存，已经生效。')
+    await c.o.fire(21)
+    c.o.setNow(at(21, 16))
+    expect(await saved('ok')).toBe('决策已保存。成效目标已经在观察，12 月 25 日判定。')
+    // 数据源设置读不到：不知道现在怎样，不拿账本里的记录猜。
+    const dir = join(c.o.home, 'config', 'sources')
+    renameSync(dir, `${dir}-moved`)
+    writeFileSync(dir, '')
+    expect(await saved('ok')).toBe(
+      '决策已保存。现在查不出成效目标什么时候开始检查，请稍后到项目页的“成效”里看。',
+    )
+    rmSync(dir)
+    renameSync(`${dir}-moved`, dir)
+    await c.o.fire(25)
+    c.o.setNow(at(25, 16))
+    expect(record(c, 'internal/decisions/ok', 'judged')).toBeDefined()
+    expect(await saved('ok')).toBe(
+      '决策已保存。这份成效目标已经判定过，不会再检查；要重新观察，请改一个新的判定日。',
+    )
+    // 不是刚保存的不显示。
+    const plain = await page(c, '/ui/knowledge/entry/internal/decisions/ok')
+    expect(plain.html.includes('data-saved')).toBe(false)
+  })
+
   test('没能生效的列全：超过每批 20 条也一条不少', async () => {
     const c = await setup()
     for (let i = 1; i <= 21; i++) {
@@ -384,6 +437,7 @@ describe('三种结论、补判、截断', () => {
     expect(bad.text).toContain('生效日 12 月 21 日 判定日 12 月 23 日')
     expect(bad.text).not.toContain('实际判定')
     expect(bad.text).not.toContain(INSUFFICIENT_NEXT_TEXT)
+    expect(bad.text).toContain(MISSED_NEXT_TEXT)
     expect(bad.text).toContain('目标 数据源 bad 的失败比例')
     expect(bad.text).toContain('每天统计')
     const thin = await page(
@@ -391,6 +445,7 @@ describe('三种结论、补判、截断', () => {
       `/ui/outcomes/${record(c, 'internal/decisions/thin', 'judged')?.record}`,
     )
     expect(thin.text).toContain(INSUFFICIENT_NEXT_TEXT)
+    expect(thin.text).not.toContain(MISSED_NEXT_TEXT)
     expect(thin.text).toContain('合计（不足以判定）')
     // 出处里没写任务：生效时就定了，事后补写不会关联上。
     expect(thin.text).toContain(

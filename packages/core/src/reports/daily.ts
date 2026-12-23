@@ -21,7 +21,7 @@ import {
   REPORT_KNOWLEDGE_NEW_MAX,
 } from '../ledger/observation-events.ts'
 import type { ReportOutcomeRow } from '../ledger/outcome-events.ts'
-import { CUT_REASON_WORDS, VERDICT_LABEL } from '../outcomes/words.ts'
+import { CUT_REASON_WORDS, spanWords, VERDICT_LABEL } from '../outcomes/words.ts'
 import { LOCAL_REASON_CODES, LOCAL_REASON_TEXT, type LocalReasonCode } from '../sources/samples.ts'
 import { INTERRUPT_FACTOR } from '../sources/status.ts'
 
@@ -466,7 +466,9 @@ function countsText(label: string, c: ReportCounts): string {
 export function reportSourceSummary(s: DailyReportSource): string {
   const parts: string[] = []
   if (s.kind === 'probe') {
-    parts.push(countsText('计划探测', s.planned))
+    if (sum(s.planned) > 0) parts.push(countsText('计划探测', s.planned))
+    else if (sum(s.manual) > 0) parts.push('没有计划探测的记录')
+    else parts.push('没有探测记录，判断不了是否正常')
     if (s.expected !== undefined) parts.push(`按间隔应有 ${s.expected} 次`)
     if (sum(s.manual) > 0) parts.push(countsText('手动探测', s.manual))
   } else {
@@ -492,7 +494,17 @@ export function reportSourceNotes(s: DailyReportSource, date: string): string[] 
       `没测成的原因：${s.unknown_reasons.map((r) => `${LOCAL_REASON_TEXT[r.code]} ${r.count} 次`).join('、')}`,
     )
   }
-  for (const g of s.gaps) lines.push(`${clock(g.from, date)} 到 ${clock(g.to, date)} 没有数据`)
+  const hasData = countsOf(s).some((c) => sum(c) > 0)
+  for (const g of s.gaps) {
+    lines.push(
+      spanWords({
+        from: clock(g.from, date),
+        to: clock(g.to, date),
+        hasData,
+        what: '没有数据',
+      }),
+    )
+  }
   if (s.insufficient) lines.push(REPORT_SOURCE_INSUFFICIENT_TEXT)
   return lines
 }
@@ -589,8 +601,17 @@ export function reportTailLines(r: DailyReport): string[] {
     w.suggestions > 0 ? `待批的建议 ${w.suggestions} 条` : '',
     w.unclaimed > 0 ? `通知后没人来领 ${w.unclaimed} 个` : '',
   ].filter(Boolean)
-  lines.push(waiting.length > 0 ? `现在在等你：${waiting.join('，')}。` : '现在没有在等你的事。')
+  // 前面几项数任务和建议，`decide_items` 数收件箱"等你决定"里开着的提醒：卡住的任务、待批的建议也会在那里各有一条，
+  // 所以两个数不相加；只要有一处不为 0，就不能说没有在等你的事。
   const x = r.other
+  const decide = x.decide_items
+  lines.push(
+    waiting.length > 0
+      ? `现在在等你：${waiting.join('，')}。${decide > 0 ? `收件箱里等你决定的提醒共 ${decide} 条，可能包括前面这些。` : ''}`
+      : decide > 0
+        ? `现在在等你：收件箱里等你决定的提醒 ${decide} 条。`
+        : '现在没有在等你的事。',
+  )
   const other = [
     x.policy > 0 ? `策略自动放行记录 ${x.policy} 条` : '',
     x.retries > 0 ? `任务重试派工 ${x.retries} 条` : '',
@@ -599,7 +620,6 @@ export function reportTailLines(r: DailyReport): string[] {
     x.decision_reviews > 0 ? `到期待回看的决策 ${x.decision_reviews} 条` : '',
     x.supervisor_replies > 0 ? `主管代回复 ${x.supervisor_replies} 次` : '',
     x.supervisor_cost_usd !== undefined ? `主管花费约 $${x.supervisor_cost_usd}` : '',
-    x.decide_items > 0 ? `等你决定的事 ${x.decide_items} 个` : '',
     x.patrol_reports > 0 ? `主管巡检日报 ${x.patrol_reports} 份` : '',
   ].filter(Boolean)
   if (other.length > 0) lines.push(`其他：${other.join('，')}。`)

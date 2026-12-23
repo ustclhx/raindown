@@ -61,7 +61,7 @@ const DEMO_FIX = [
   'checks:',
   '  - { checker: required_fields, params: { fields: [output] } }',
   '  - { checker: hub_probe, params: { source: demo-site } }',
-  'observation: null',
+  'observation: { days: 7 }',
   '',
 ].join('\n')
 const TRIAGE_RULE = [
@@ -436,6 +436,8 @@ describe('9.1 网页：从故障一路点到成效', () => {
     // 第二跳：建议批准后出的修复任务。
     const fix = await click(sug, `/ui/tasks/${encodeURIComponent(s.fix)}`)
     expect(attr(fix, 'data-task-id')).toEqual([s.fix])
+    // 约定里的观察期只作记录，页面写明到期检查要靠决策里的成效目标。
+    expect(fix.includes('签收后不会自动检查')).toBe(true)
     // 第三跳：修复任务页的成效一节。
     const page = await click(fix, `/ui/outcomes/${o.record}`)
     expect([attr(page, 'data-outcome'), attr(page, 'data-state')]).toEqual([[o.record], ['judged']])
@@ -574,7 +576,10 @@ describe('9.5 动作不重做', () => {
           page: `/ui/suggestions/${s.suggestion}`,
           shows: '建议已批准，链回分诊任务、链到修复任务',
         },
-        { page: `/ui/tasks/${s.fix}`, shows: '修复任务已完成，相关决策的成效一节链到成效页' },
+        {
+          page: `/ui/tasks/${s.fix}`,
+          shows: '修复任务已完成；交付约定写着观察期 7 天、只作记录；相关决策的成效一节链到成效页',
+        },
         {
           page: `/ui/knowledge/entry/${DECISION}`,
           shows: '决策条目：状态已批准，写着成效目标与判定日',
