@@ -63,7 +63,7 @@ export const taskEvidenceRecheckOp = defineOperation({
   name: 'task_evidence_recheck',
   cli: 'task evidence',
   summary:
-    '让中枢对等验收的结果单再查一次（约定带中枢取证的任务；只限使用者本人，没有次数上限）；正在查时返回正在查的那一次',
+    '让中枢对刚交的、还没签收或退回的结果单再查一次（约定带中枢取证的任务；只限使用者本人，没有次数上限）；正在查时返回正在查的那一次',
   input: z.strictObject({ id: taskId }),
   positional: ['id'],
   userOnly: true,
@@ -82,7 +82,7 @@ export const taskEvidenceRecheckOp = defineOperation({
     return [
       `${reused ? '这份结果单已经有一次在查，没有另开' : '中枢又查了一次'}：${text}。`,
       evidence.state === 'pass'
-        ? '检查通过了：任务要你亲自看的，现在可以直接签收；没要求的已经自动完成。'
+        ? '检查通过了：普通任务已经自动完成；要你签收的任务，现在可以直接签收。'
         : `要签收的话加 --accept-unverified --evidence-attempt ${evidence.attempt} --evidence-outcome ${outcome}。`,
     ].join('\n')
   },

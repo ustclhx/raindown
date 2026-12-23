@@ -271,7 +271,7 @@ describe('陈旧的换手', () => {
     expect([ok.status, ok.location]).toEqual([303, `/ui/tasks/${task.id}?voided=${sid}`])
     const after = await e.get(ok.location ?? '')
     expect(after.html).toContain(`data-voided="${sid}"`)
-    expect(after.html).toContain(`已换手。原来等验收的结果单 ${sid} 已作废`)
+    expect(after.html).toContain(`已换手。原结果单 ${sid} 已作废`)
     expect(after.html).toMatch(new RegExp(`data-submission-id="${sid}" data-state="void"`))
     expect(after.html).toContain('已作废（换手）')
     // 不带结果票的普通打开不再显示这条提示。

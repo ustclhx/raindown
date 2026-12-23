@@ -212,7 +212,7 @@ export function createEvidenceService(o: EvidenceServiceOptions): EvidenceServic
         return fail(
           'failure',
           'not_verifying',
-          `任务状态为 ${task.status}，没有等验收的结果单；只有等验收时才能再查一次`,
+          `任务状态为 ${task.status}，没有可以再查的结果单；只有交了结果、还没签收或退回时才能再查一次`,
           { status: task.status },
         )
       }

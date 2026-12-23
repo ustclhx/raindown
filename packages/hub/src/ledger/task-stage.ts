@@ -23,6 +23,18 @@ export function readTaskStage(
   return stageFromEvents(task, ledger.taskEvents(task.id), stageEvidence(ledger, task))
 }
 
+/** 已完成的交付任务是不是自动完成的（没有经过使用者确认）；只在是时带上这一项。 */
+export function autoAcceptedMark(
+  ledger: Pick<LedgerStore, 'taskSubmissions'>,
+  task: TaskView,
+): { auto_accepted?: true } {
+  return task.contract.kind === 'delivery' &&
+    task.status === 'done' &&
+    ledger.taskSubmissions(task.id).at(-1)?.state === 'auto_accepted'
+    ? { auto_accepted: true }
+    : {}
+}
+
 /** 阶段要看的取证状态：只有等验收的交付任务用得上（add-auto-accept D1），其余不查。 */
 export function stageEvidence(
   ledger: Pick<LedgerStore, 'taskObservation'>,

@@ -108,7 +108,7 @@ export const LIBRARIAN_RULES = `- id: weekly-tidy
   if: { check: always }
   then:
     open: task
-    goal: 用 kb_search、kb_get 看 ws/demo 的知识，结合你能看到的最近通过验收的任务，发现断链、缺出处、过期或互相矛盾的条目时，用 kb_propose 提差异并附出处
+    goal: 用 kb_search、kb_get 看 ws/demo 的知识，结合你能看到的最近完成的任务，发现断链、缺出处、过期或互相矛盾的条目时，用 kb_propose 提差异并附出处
   per_day: 1
 `
 

@@ -415,7 +415,7 @@
                   "expired",
                   "assigned"
                 ],
-                "description": "running 进行中；blocked 等回答或其他卡住；verifying 等验收；expired 已到期等你安排；assigned 指给它的待领"
+                "description": "running 进行中；blocked 等回答或其他卡住；verifying 已交结果，正在检查或等你验收；expired 已到期等你安排；assigned 指给它的待领"
               },
               "actions": {
                 "type": "array",

@@ -19,7 +19,7 @@ const BY_CODE: Record<string, (e: ErrorLike) => string> = {
     const n = (e.details as { problems?: unknown[] } | undefined)?.problems?.length
     return n ? `结果单有 ${n} 个问题，还没有提交。请按下面的红字改好后再提交。` : e.message
   },
-  stale_submission: () => '这份结果单已经不是当前待验收的那份了，请先看下面最新的结果单再操作。',
+  stale_submission: () => '这份结果单已经不是当前的那份了，请先看下面最新的结果单再操作。',
   not_verifying: () => STATE_CHANGED,
   not_claimable: () => STATE_CHANGED,
   not_running: () => STATE_CHANGED,

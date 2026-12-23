@@ -1,6 +1,7 @@
 import type { CheckResult } from './delivery.ts'
 import { type EvidenceStatus, HUB_PROBE_CHECKER } from './observation-events.ts'
-import type { TaskContract, TaskView } from './task.ts'
+import type { TaskStage } from './stage.ts'
+import { isTerminalStatus, type TaskContract, type TaskView } from './task.ts'
 
 /**
  * 普通的活查过就完成（add-auto-accept D1、D2、D5）：要不要使用者亲自看、能不能自动完成、怎么说，
@@ -17,11 +18,11 @@ export type SignOffReason = 'owner_sign_off' | 'human_confirm' | 'legacy'
 export const SIGN_OFF_REASON_TEXT: Readonly<Record<SignOffReason, string>> = {
   owner_sign_off: '建任务时要求你亲自看',
   human_confirm: '交付约定里有人工确认',
-  legacy: '这张任务是旧版建的，照旧要你签收',
+  legacy: '旧版建的任务，不会自动完成',
 }
 
 /** 不用亲自看时的说法。 */
-export const NO_SIGN_OFF_TEXT = '不用你看，检查都通过就自动完成'
+export const NO_SIGN_OFF_TEXT = '检查都通过就自动完成，有问题再找你'
 
 /** "交了之后"那一行：要你看（写原因），或不用你看。 */
 export const signOffText = (reason: SignOffReason | null): string =>
@@ -29,6 +30,39 @@ export const signOffText = (reason: SignOffReason | null): string =>
 
 /** 自动完成在"谁签收"一行的说法：不写签收人，也不写本人确认。 */
 export const AUTO_ACCEPTED_TEXT = '自动完成，没有经过你确认'
+
+/** 不用你看、只在等中枢查完时的状态说法：不写"等验收"。 */
+export const AWAITING_EVIDENCE_TEXT = '自动检查中'
+
+/**
+ * 任务与结果单都可能要换的两种说法：自动完成的、只在等中枢查完的；其余返回 null，照各自的状态写。
+ * 命令行与网页的任务状态、结果单状态都从这里判断，不各写一遍。
+ */
+export function autoProgressText(task: {
+  status: TaskView['status']
+  stage?: TaskStage | null | undefined
+  auto_accepted?: boolean | undefined
+}): string | null {
+  if (task.status === 'done' && task.auto_accepted === true) return AUTO_ACCEPTED_TEXT
+  return task.status === 'verifying' && task.stage === 'working' ? AWAITING_EVIDENCE_TEXT : null
+}
+
+/** 试单、自动化开的审查交了就由中枢结束：交前交后都这样写，不出现要人确认的提示。 */
+export const SELF_CLOSING_TEXT = '交了就自动结束，无需签收'
+
+/**
+ * 是不是交了就自动结束的任务。只认建单时的标记（试单标记、审查任务的 `review_of`），不看约定名字：
+ * 手动用同一份约定建的普通任务照样要使用者看。
+ */
+export function isSelfClosing(
+  task: Pick<TaskView, 'contract'>,
+  events: readonly { type: string; payload: unknown }[],
+): boolean {
+  if (task.contract.kind !== 'delivery') return false
+  if (task.contract.trial !== undefined) return true
+  const created = events.find((e) => e.type === 'task.created')
+  return (created?.payload as { review_of?: unknown } | undefined)?.review_of !== undefined
+}
 
 /**
  * 这张交付任务交了之后要不要使用者亲自看：要看时返回原因，不用看返回 null。
@@ -70,6 +104,21 @@ export function submissionOutcome(input: {
     else if (outcome !== 'pass') return 'owner'
   }
   return waiting ? 'evidence' : 'auto'
+}
+
+/**
+ * "谁签收"一行还没有签收人时，是不是在等（或以后要等）使用者：要求亲自看的一直是；
+ * 没要求的，只有检查没全过、停在等你验收时才是。结束了的照旧写没有签收。
+ */
+export function expectsOwner(
+  task: Pick<TaskView, 'contract' | 'deliverable' | 'status'>,
+  stage: TaskStage | null | undefined,
+): boolean {
+  return (
+    isTerminalStatus(task.status) ||
+    stage === 'waiting-human-review' ||
+    signOffReason(task.contract, task.deliverable) !== null
+  )
 }
 
 /**

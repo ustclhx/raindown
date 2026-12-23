@@ -13,7 +13,7 @@ import {
   normBriefItem,
 } from '../kb/norms.ts'
 import { packSkills, type SkillPin } from '../kb/skills.ts'
-import { signOffReason } from '../ledger/auto-accept.ts'
+import { isSelfClosing, SELF_CLOSING_TEXT, signOffReason } from '../ledger/auto-accept.ts'
 import type { RoleCredentialSnapshot } from '../ledger/delivery.ts'
 import type { TaskEventOut } from '../ledger/protocol.ts'
 import { DATA_FIELD_HINT, externalPlaceholder } from '../provenance/exit.ts'
@@ -133,7 +133,12 @@ function actorName(who: string, me: Principal): string {
   return who
 }
 
-function recordOf(task: BriefTask, views: readonly RoleEventView[], me: Principal) {
+function recordOf(
+  task: BriefTask,
+  views: readonly RoleEventView[],
+  me: Principal,
+  selfClosing: boolean,
+) {
   let latestClaimant: string | null = null
   const voided = new Set<string>()
   let pending: string | null = null
@@ -179,7 +184,11 @@ function recordOf(task: BriefTask, views: readonly RoleEventView[], me: Principa
       : {
           handled_by,
           submitted_by: '还没有交结果',
-          signed_by: autoAccepts ? NO_SIGN_OFF : '使用者（还没有结果单要签收）',
+          signed_by: selfClosing
+            ? SELF_CLOSING_TEXT
+            : autoAccepts
+              ? NO_SIGN_OFF
+              : '使用者（还没有结果单要签收）',
         }
   }
   const credential = submission.payload.credential
@@ -207,9 +216,11 @@ function recordOf(task: BriefTask, views: readonly RoleEventView[], me: Principa
   )
   const signed_by =
     decided === undefined
-      ? autoAccepts && task.stage === 'working'
-        ? '还在等中枢查完，通过就自动完成'
-        : '使用者（还没签收）'
+      ? selfClosing
+        ? SELF_CLOSING_TEXT
+        : autoAccepts && task.stage === 'working'
+          ? '还在等中枢查完，通过就自动完成'
+          : '使用者（还没签收）'
       : decided.type === 'task.returned' || decided.type === 'task.requeued'
         ? '使用者（退回了这份结果单）'
         : decided.type === 'task.auto_accepted'
@@ -300,6 +311,7 @@ function pinnedAt(sources: PinnedSources, limit: number): TaskBrief['pinned'] | 
 
 function deliverableOf(
   task: BriefTask,
+  selfClosing: boolean,
 ): { full: BriefDeliverable; reduced: BriefDeliverable } | null {
   if (task.deliverable === null) return null
   const { name, version, spec } = task.deliverable
@@ -310,7 +322,8 @@ function deliverableOf(
     if (check.checker === 'required_fields') {
       for (const f of (params.fields as string[] | undefined) ?? []) required.add(f)
     }
-    if (check.checker === 'human_confirm' && typeof params.prompt === 'string') {
+    // 交了就自动结束的（试单、自动开的审查）没有人要确认，不带这条提示。
+    if (!selfClosing && check.checker === 'human_confirm' && typeof params.prompt === 'string') {
       humanChecks.push(params.prompt)
     }
   }
@@ -508,6 +521,7 @@ export function layoutTaskBrief(
   principal: Principal,
   options: BriefLayoutOptions = {},
 ): Result<TaskBrief> {
+  const selfClosing = isSelfClosing(task, events)
   const knowledge =
     task.contract.kind === 'delivery' && !task.contract.trial ? (options.knowledge ?? {}) : {}
   const rawViews = roleVisibleEvents(task.id, events)
@@ -571,7 +585,7 @@ export function layoutTaskBrief(
                 mine: task.claim.claimant === roleActor(principal.id),
                 due_at: task.claim.due_at,
               },
-        record: recordOf(task, views, principal),
+        record: recordOf(task, views, principal, selfClosing),
       },
       pinned,
       readonly,
@@ -686,7 +700,7 @@ export function layoutTaskBrief(
   }
 
   // 约定：完整 → 只留名字、类型、必填 → 整段省略。
-  const deliverable = deliverableOf(task)
+  const deliverable = deliverableOf(task, selfClosing)
   let contractFirst = false
   if (deliverable !== null) {
     if (fits({ ...brief, deliverable: deliverable.full })) {
@@ -714,7 +728,7 @@ export function layoutTaskBrief(
 
   // 历史：新的在前，每条正文不超过 400 字节，放不下就停。
   for (const v of [...views].reverse()) {
-    const text = fitString(roleEventText(v), BRIEF_HISTORY_TEXT_MAX_BYTES)
+    const text = fitString(roleEventText(v, selfClosing), BRIEF_HISTORY_TEXT_MAX_BYTES)
     const item: BriefHistoryItem = { seq: v.seq, at: v.ts, kind: v.type, by: v.actor, ...text }
     const next = [...brief.history, item]
     if (!fits({ ...brief, history: next })) break

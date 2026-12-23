@@ -61,7 +61,7 @@ const kindLabel = (kind: string) => KIND_LABEL[kind] ?? kind
 const GROUP_LABEL: Record<AffectedGroup, string> = {
   running: '进行中',
   blocked: '等回答或其他卡住',
-  verifying: '等验收',
+  verifying: '已交结果，正在检查或等你验收',
   expired: '已到期，等你安排',
   assigned: '指给它的待领',
 }

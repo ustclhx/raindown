@@ -31,9 +31,11 @@ import {
   type SheetProblem,
   type SubmissionView,
   sanitizeExternal,
+  signOffReason,
   skillVersionOf,
   subjectLabel,
   type TaskView,
+  taskAssignee,
   taskStageNote,
   WHOLE_SOURCE_KEY,
   wakePlanOf,
@@ -54,7 +56,12 @@ import {
 import { blockedMessage } from '../inbox/blocked.ts'
 import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
-import { readTaskStage, stageEvidence, stageFromEvents } from '../ledger/task-stage.ts'
+import {
+  autoAcceptedMark,
+  readTaskStage,
+  stageEvidence,
+  stageFromEvents,
+} from '../ledger/task-stage.ts'
 import { acceptedReplyKinds, type TaskService } from '../ledger/tasks.ts'
 import { USER_CALLER } from '../principals/caller.ts'
 import type { PrincipalService } from '../principals/service.ts'
@@ -171,6 +178,7 @@ const CREATE_FORM_FIELDS = new Set([
   'parent',
   'assignee',
   'readonly',
+  'sign_off',
   'skills',
 ])
 /** 换手表单认得的项。 */
@@ -302,9 +310,10 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       who: who === null ? null : personLabel(who, names),
       // 还没人领、但指给了角色的交付任务：卡片上写指给谁。
       assignee:
-        c.kind === 'delivery' && who === null && c.assignee !== undefined
-          ? personLabel(`role:${c.assignee}`, names)
+        who === null && taskAssignee(task) !== null
+          ? personLabel(`role:${taskAssignee(task)}`, names)
           : null,
+      auto_accepted: autoAcceptedMark(ledger, task).auto_accepted === true,
       external: marks?.external != null,
       readonly: marks?.readonly === true,
       evidence_failed: marks?.evidence?.outcome === 'fail',
@@ -389,7 +398,19 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       registeredSecrets: deps.registeredSecrets,
     })
     const deliverables = listed.entries.flatMap((e) =>
-      e.ok ? [{ name: e.name, title: e.title, version: e.version }] : [],
+      e.ok
+        ? [
+            {
+              name: e.name,
+              title: e.title,
+              version: e.version,
+              // 没勾"我要亲自看"时，用这份约定的任务也要你看（约定里有人工确认）。
+              human_confirm:
+                signOffReason({ kind: 'delivery', owner_sign_off: false }, { spec: e.spec }) !==
+                null,
+            },
+          ]
+        : [],
     )
     const projects = await projectNames()
     const roles = await loadRoles()
@@ -446,6 +467,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       parent: c.req.query('parent') ?? '',
       assignee: '',
       readonly: false,
+      sign_off: false,
       skills: [],
     })
     return c.html(page(<NewTaskPage model={model} />))
@@ -534,10 +556,8 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
             ...base,
             actor:
               review.claim?.claimant ??
-              (review.status === 'queued' &&
-              review.contract.kind === 'delivery' &&
-              review.contract.assignee
-                ? `role:${review.contract.assignee}`
+              (review.status === 'queued' && taskAssignee(review) !== null
+                ? `role:${taskAssignee(review)}`
                 : null),
           }
       }
@@ -670,17 +690,30 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       task.status === 'queued' &&
       !isTrial &&
       task.contract.kind === 'delivery' &&
-      task.contract.assignee !== undefined &&
+      taskAssignee(task) !== null &&
       creator?.startsWith('role:')
         ? creator.slice('role:'.length)
+        : null
+    // 退回自动完成的任务之后还没人领（add-auto-accept D4）：写明原因和现在指给谁。
+    const returned: TaskPageModel['returned'] =
+      task.status === 'queued' &&
+      lastQueue?.type === 'task.requeued' &&
+      lastQueue.payload.reason === 'owner_return'
+        ? {
+            reason: lastQueue.payload.return_reason ?? '',
+            assignee: taskAssignee(task),
+            by_self:
+              detail?.submissions.find((s) => s.submission_id === lastQueue.payload.submission_id)
+                ?.submitted_by === WEB_ACTOR,
+          }
         : null
     // 领取规则（add-observations-and-triage D11、D12）：带不带外部内容、现在的持有人还能不能继续。
     // 持有人是此刻的领取人，待领时是指给的角色；按此刻的角色文件判，和领取、上报时同一个判断。
     const permitTask = delivery ? permitTaskFrom(ledger, task) : null
     const holderId = claim?.claimant.startsWith('role:')
       ? claim.claimant.slice('role:'.length)
-      : task.status === 'queued' && task.contract.kind === 'delivery'
-        ? (task.contract.assignee ?? null)
+      : task.status === 'queued'
+        ? taskAssignee(task)
         : null
     const holder = holderId === null ? undefined : ctx.roles.find((r) => r.id === holderId)
     const fixed = holderId ? deps.principals?.evidence(holderId) : null
@@ -746,6 +779,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       stage_note: note,
       overdue,
       role_created: roleCreated,
+      returned,
       claims: detail?.claims ?? [],
       submissions: clean(detail?.submissions ?? []),
       record: detail?.record ?? null,
@@ -785,6 +819,10 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       pending:
         delivery && task.status === 'verifying'
           ? (ledger.pendingSubmission(task.id)?.submission_id ?? null)
+          : null,
+      auto_accepted:
+        task.status === 'done' && detail?.record.auto_accepted === true
+          ? (detail.record.submitted?.submission_id ?? null)
           : null,
       evidence,
       reviews:
@@ -836,9 +874,12 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
             },
           }
         : null
-    // 签收、退回失败时回填的文字只对同一份待验收单有效。
+    // 签收、退回失败时回填的文字只对同一份结果单有效（等你验收的，或自动完成、还能退回的）。
     const draft = extra.decision ?? null
-    const decision = draft && draft.submission_id === model.pending ? hideDeep(draft) : null
+    const decision =
+      draft && draft.submission_id === (model.pending ?? model.auto_accepted)
+        ? hideDeep(draft)
+        : null
     return {
       ...model,
       names: namesOf(ctx.roles),
@@ -1064,6 +1105,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
           parent: (formValue(form, 'parent') ?? '').trim(),
           assignee: (formValue(form, 'assignee') ?? '').trim(),
           readonly: formValue(form, 'readonly') === 'yes',
+          sign_off: formValue(form, 'sign_off') === 'yes',
           skills: form.get('skills') ?? [],
         },
         {
@@ -1083,6 +1125,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       parent: (formValue(form, 'parent') ?? '').trim(),
       assignee: (formValue(form, 'assignee') ?? '').trim(),
       readonly: formValue(form, 'readonly') === 'yes',
+      sign_off: formValue(form, 'sign_off') === 'yes',
       skills: form.get('skills') ?? [],
     }
     const context = formLines(values.context)
@@ -1112,6 +1155,8 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
         ...(values.assignee ? { assignee: values.assignee } : {}),
         // 只读（D14）：本人手建的只读任务，与命令行 --readonly 同一个字段。
         ...(values.readonly ? { readonly: true } : {}),
+        // 要不要你亲自看（add-auto-accept D2）：缺省不用，检查都通过就自动完成。
+        ...(values.sign_off ? { owner_sign_off: true } : {}),
         // 技能（add-reviewed-knowledge D10）：建任务时由服务固定当时审过的版本；个数上限与是否存在由服务核对。
         ...(values.skills.length > 0 ? { skills: values.skills } : {}),
         ...(key ? { idempotency_key: key } : {}),
@@ -1297,8 +1342,21 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       { submission_id: submissionId, reason },
       { caller: USER_CALLER },
     )
-    return r.ok
-      ? done(c, task.id)
+    if (r.ok) return done(c, task.id)
+    // 退回与新开任务共用的两个错误码，在这里说清这次退回没有生效。
+    const busy = (r.error.details as { task?: string } | undefined)?.task
+    const message =
+      r.error.code === 'group_busy'
+        ? `这次没有退回：同一个故障已经有一张任务${busy ? ` ${busy} ` : ''}在处理，请到那张任务里接着处理。`
+        : r.error.code === 'stale_submission'
+          ? '这张任务在你打开页面之后变了，这次没有退回。请看下面的最新状态。'
+          : null
+    const fresh = ledger.getTask(task.id)
+    return message !== null && fresh
+      ? renderTask(c, fresh, failureStatus(r.error), {
+          error: { code: r.error.code, message, problems: [] },
+          decision: { kind: 'return', submission_id: submissionId, text: reason, problem: null },
+        })
       : decisionFailed(c, task.id, r.error, 'return', submissionId, reason)
   })
 

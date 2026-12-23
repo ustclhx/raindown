@@ -701,7 +701,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       return fail(
         'failure',
         'stale_submission',
-        `结果单 ${input.submission_id} 不是当前待验收的那份${pending ? `（当前是 ${pending.submission_id}）` : ''}，请先用 task show 查看`,
+        `结果单 ${input.submission_id} 不是当前的那份${pending ? `（当前是 ${pending.submission_id}）` : ''}，请先用 task show 查看`,
         pending ? { current: pending.submission_id } : undefined,
       )
     }

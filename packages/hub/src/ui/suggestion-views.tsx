@@ -28,6 +28,10 @@ export const SUGGESTION_STATE_TEXT: Record<SuggestionState, string> = {
 export const READONLY_HELP =
   '只想让对方查看、调研或汇总时勾上；指给能读外部内容的角色时必须勾。只管通过 Raindown 做的事，管不到工具直接改本机文件。'
 
+/** "我要亲自看"的说明（新建任务页同一句）。 */
+export const SIGN_OFF_HELP =
+  '勾上后，等你签收才算完成。不勾的话，检查都通过就自动完成，事后发现不对还能退回；自动检查没通过或没测成，或者交付约定里有人工确认的，仍会等你签收。'
+
 /** 标题用的一行摘要：取第一行，超长截断。 */
 const headline = (text: string, max: number): string => {
   const line = (text.split('\n').find((l) => l.trim() !== '') ?? '').trim()
@@ -40,6 +44,8 @@ export interface CandidateView {
   assignee: string | null
   deliverable: string
   readonly: boolean
+  /** 交了之后要不要你看、为什么。 */
+  sign_off: string
   /** 这一组合页面所见的执行人与约定（批准被拒时据此说清是什么变了）。 */
   approval: string
 }
@@ -68,7 +74,14 @@ export interface SuggestionPageModel {
   /** 被哪条新建议取代。 */
   superseded_by: string | null
   /** 当前选的组合；待批时才有。 */
-  choice: { assignee: string; deliverable: string; readonly: boolean } | null
+  choice: {
+    assignee: string
+    deliverable: string
+    readonly: boolean
+    /** "我要亲自看"；`fixed` 是提议里就要求了，不能去掉。 */
+    sign_off: boolean
+    sign_off_fixed: boolean
+  } | null
   /** "换一种建法"是否展开：能批且没改过选择时收起。 */
   choice_open: boolean
   /** 这一组合能批时的展示内容与指纹；组合不成立时为 null，`problem` 写明原因与怎么办。 */
@@ -89,11 +102,9 @@ const Choices: FC<{ model: SuggestionPageModel }> = ({ model }) => {
   const knownDeliverable = model.deliverables.some((d) => d.value === choice.deliverable)
   return (
     <details class="choice" open={model.choice_open}>
-      <summary>换一种建法（改指给谁、交付约定或只读）</summary>
+      <summary>换一种建法（改指给谁、交付约定、只读或要不要亲自看）</summary>
       <div class="choice-fields">
-        <p class="help">
-          改了指给谁、交付约定或只读后，先点“按这个重新看”更新上面的任务预览，再到上面点“批准并建任务”。
-        </p>
+        <p class="help">改好后，先点“按这个重新看”更新上面的任务预览，再到上面点“批准并建任务”。</p>
         <label for="sg-assignee">指给谁</label>
         <select id="sg-assignee" name="assignee">
           {model.assignees.map((a) => (
@@ -126,6 +137,20 @@ const Choices: FC<{ model: SuggestionPageModel }> = ({ model }) => {
           只读
         </label>
         <p class="help">{READONLY_HELP}</p>
+        <label class="check" for="sg-sign-off">
+          <input
+            type="checkbox"
+            id="sg-sign-off"
+            name="sign_off"
+            value="true"
+            checked={choice.sign_off}
+            disabled={choice.sign_off_fixed}
+          />
+          我要亲自看
+        </label>
+        <p class="help">
+          {choice.sign_off_fixed ? '提议里要求你亲自看，不能去掉。' : SIGN_OFF_HELP}
+        </p>
         <button type="submit" class="btn secondary">
           按这个重新看
         </button>
@@ -149,6 +174,8 @@ const Decide: FC<{ model: SuggestionPageModel }> = ({ model }) => {
             <dd>{c.deliverable}</dd>
             <dt>只读</dt>
             <dd>{c.readonly ? '是（只能通过 Raindown 查看、记录和交结果单）' : '否'}</dd>
+            <dt>交了之后</dt>
+            <dd data-sign-off>{c.sign_off}</dd>
           </dl>
           <p class="help">
             {model.external

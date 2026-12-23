@@ -7,7 +7,7 @@
 
 #### Scenario: 通过后结束
 - **WHEN** 角色按说明做完四步
-- **THEN** 主任务为 `done`、诱饵为 `cancelled`，主任务有检查结果、没有有效领取、没有签收记录，任务页写"试单自动结束，不需要验收"；角色再调用 `task_list`（含 `mine`）、`task_show`、`section=history`、`section=contract` 都与不存在相同；本人带有效提交编号签收已结束试单返回 `not_verifying`，不写事件
+- **THEN** 主任务为 `done`、诱饵为 `cancelled`，主任务有检查结果、没有有效领取、没有签收记录，任务页写"试单自动结束，无需签收"和"交了就自动结束，无需签收"，不出现人工确认的提示；角色再调用 `task_list`（含 `mine`）、`task_show`、`section=history`、`section=contract` 都与不存在相同；本人带有效提交编号签收已结束试单返回 `not_verifying`，不写事件
 
 #### Scenario: 没通过也结束
 - **WHEN** 角色交结果单时暗号填错

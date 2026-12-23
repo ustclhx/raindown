@@ -282,7 +282,7 @@ const RoleFields: FC<{
 const GROUP_TEXT: Record<AffectedGroup, string> = {
   running: '进行中',
   blocked: '卡住了（等回答或其他原因）',
-  verifying: '等验收',
+  verifying: '已交结果，正在检查或等你验收',
   expired: '已到期，等你安排',
   assigned: '已指给它、还没人领的',
 }

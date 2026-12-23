@@ -36,7 +36,7 @@ describe('出错提示', () => {
     const r = await e.post(`/ui/tasks/${task.id}/accept`, { _submission: submissionId })
     expect(r.status).toBe(409)
     expect(r.html).toContain('data-error-code="stale_submission"')
-    expect(r.html).toContain('这份结果单已经不是当前待验收的那份了')
+    expect(r.html).toContain('这份结果单已经不是当前的那份了')
     expect(r.html).not.toContain('task show')
     expect(r.html).not.toContain('错误码')
   })

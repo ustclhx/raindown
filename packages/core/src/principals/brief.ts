@@ -312,7 +312,7 @@ export const briefExperience = z
     omitted: z.number().int().min(0),
   })
   .meta({
-    description: `经验：你在这个项目里通过验收的任务，整节不超过 ${EXPERIENCE_SECTION_MAX_BYTES} 字节`,
+    description: `经验：你在这个项目里交过、使用者签收了的任务，整节不超过 ${EXPERIENCE_SECTION_MAX_BYTES} 字节`,
   })
 export type BriefExperience = z.infer<typeof briefExperience>
 
@@ -365,8 +365,8 @@ export const answerText = (v: ViewOf<'task.replied'>) =>
 
 const HANDOFF_TEXT = { takeover: '使用者接管', reassign: '转给', release: '放回待领' } as const
 
-/** 一条事件在任务说明历史里的正文（截短前）。 */
-export function roleEventText(v: RoleEventView): string {
+/** 一条事件在任务说明历史里的正文（截短前）；交了就自动结束的任务没有人要看，不写要人看几条。 */
+export function roleEventText(v: RoleEventView, selfClosing = false): string {
   switch (v.type) {
     case 'task.created':
       return '建了这张任务'
@@ -376,7 +376,7 @@ export function roleEventText(v: RoleEventView): string {
       return `交了结果单 ${v.payload.submission_id}。结论：${v.payload.summary}`
     case 'task.checked': {
       const count = (o: string) => v.payload.results.filter((r) => r.outcome === o).length
-      return `检查结果单 ${v.payload.submission_id}：通过 ${count('pass')} 条，不通过 ${count('fail')} 条，要人看 ${count('needs_human')} 条`
+      return `检查结果单 ${v.payload.submission_id}：通过 ${count('pass')} 条，不通过 ${count('fail')} 条${selfClosing ? '' : `，要人看 ${count('needs_human')} 条`}`
     }
     case 'task.accepted':
       return `签收结果单 ${v.payload.submission_id}${v.payload.note === undefined ? '' : `。备注：${v.payload.note}`}`

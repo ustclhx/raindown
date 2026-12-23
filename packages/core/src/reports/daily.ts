@@ -692,8 +692,11 @@ export function reportAutoAccepted(
 /** 数据源之后的几行：自动化、任务、在等你的事、其他。 */
 export function reportTailLines(
   r: DailyReport,
-  /** 自动完成的任务标题（只在本人看日报时按编号取，不写进日报）；没给就只列编号。 */
-  titles?: ReadonlyMap<string, string>,
+  /**
+   * 自动完成的任务标题（只在本人看日报时按编号取，不写进日报）；没给就只列编号。
+   * 网页另外列成链接，传 `null` 不写这一行。
+   */
+  titles?: ReadonlyMap<string, string> | null,
 ): string[] {
   const lines: string[] = []
   const a = r.automation
@@ -715,14 +718,14 @@ export function reportTailLines(
   lines.push(
     `任务：新建 ${t.created} 个，完成 ${t.done} 个，失败 ${t.failed.length} 个${t.failed.length > 0 ? `（${t.failed.join('、')}）` : ''}。`,
   )
-  const auto_accepted = reportAutoAccepted(r)
+  const auto_accepted = titles === null ? null : reportAutoAccepted(r)
   if (auto_accepted !== null) {
     const names = auto_accepted.tasks.map((id) => {
       const title = titles?.get(id)
       return title === undefined ? id : `${title}（${id}）`
     })
     lines.push(
-      `自动完成 ${auto_accepted.count} 张：${names.join('、')}${auto_accepted.more > 0 ? `，还有 ${auto_accepted.more} 张` : ''}。没有经过你确认，不对的可以退回。`,
+      `自动完成 ${auto_accepted.count} 张：${names.join('、')}${auto_accepted.more > 0 ? `，还有 ${auto_accepted.more} 张` : ''}。没有经过你确认。发现不对，打开任务查看当前状态，可退回时请写明原因。`,
     )
   }
   const w = r.waiting

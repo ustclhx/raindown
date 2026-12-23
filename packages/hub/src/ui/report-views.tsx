@@ -7,6 +7,7 @@ import {
   REPORT_DIRECTORY_UNAVAILABLE_TEXT,
   REPORT_KNOWLEDGE_PATROL_TEXT,
   reportAllClear,
+  reportAutoAccepted,
   reportBotLines,
   reportBotsHeadline,
   reportBotWho,
@@ -24,7 +25,7 @@ import { Crumbs, KB_PATROL, Shell } from './page.tsx'
 import { ReportProgressLines } from './progress-views.tsx'
 import type { ProjectNames } from './project-names.ts'
 import { reportAnchor, sourceHref } from './source-views.tsx'
-import { TopBar } from './task-views.tsx'
+import { TopBar, taskHref } from './task-views.tsx'
 
 /**
  * 日报页 `/ui/reports/<日期>`（add-observations-and-triage D16、D18）：按项目分节显示程序算出的日报。
@@ -48,6 +49,8 @@ export interface ReportPageModel {
   projects: ProjectNames
   /** 数据源现在的名字（按标识）；已删或设置读不出的不在里面，页面只写标识。 */
   names: ReadonlyMap<string, string>
+  /** 自动完成的任务标题（按编号）；取不到的只写编号。 */
+  titles: ReadonlyMap<string, string>
   /** 这份日报成效一节里每一份的成效记录（按编号；找不到的只写日报里的标题与结论）。 */
   outcomes: ReadonlyMap<string, OutcomeSummaryView>
 }
@@ -135,9 +138,10 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
 
       <section data-section="tail">
         <h2>自动化、任务和等你的事</h2>
-        {reportTailLines(r).map((line) => (
+        {reportTailLines(r, null).map((line) => (
           <p>{line}</p>
         ))}
+        <AutoAccepted report={r} titles={model.titles} />
         <KnowledgeLine report={r} />
         <BotsLines report={r} />
         <ReportProgressLines report={r} />
@@ -145,6 +149,31 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
 
       <ReportOutcomes rows={r.outcomes ?? []} views={model.outcomes} />
     </>
+  )
+}
+
+/** 自动完成的任务（add-auto-accept D6）：几张，逐张列标题和入口；一张都没有时不写。 */
+const AutoAccepted: FC<{ report: DailyReport; titles: ReadonlyMap<string, string> }> = ({
+  report,
+  titles,
+}) => {
+  const auto = reportAutoAccepted(report)
+  if (auto === null) return null
+  return (
+    <div data-report-auto={String(auto.count)}>
+      <p>
+        自动完成 {auto.count}{' '}
+        张，没有经过你确认。发现不对，打开任务查看当前状态，可退回时请写明原因。
+      </p>
+      <ul>
+        {auto.tasks.map((id) => (
+          <li>
+            <a href={taskHref(id)}>{titles.get(id) || id}</a>
+          </li>
+        ))}
+      </ul>
+      {auto.more > 0 ? <p>还有 {auto.more} 张没列出。</p> : null}
+    </div>
   )
 }
 
