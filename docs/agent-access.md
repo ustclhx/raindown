@@ -595,7 +595,7 @@ claude -p --mcp-config .mcp.json --strict-mcp-config \
 ```sh
 claude -p --mcp-config .mcp.json --strict-mcp-config \
   --allowedTools 'mcp__raindown__task_list,mcp__raindown__task_claim,mcp__raindown__task_show,mcp__raindown__raindown_report,mcp__raindown__kb_search,mcp__raindown__kb_get,Read(./**),Edit(./**)' \
-  -- '用 task_list（mine=true）看有没有你能领的任务。有就领一张，用 task_show 看完整的任务说明，在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
+  -- '用 task_list（mine=true）看有没有你能领的任务。有就用 task_claim 领一张，照返回的任务说明在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
 ```
 
 - 先在网页的角色页点“跑试单”，或运行 `raindown role trial start <角色标识>`，再用“先试一单”那条命令。没看到工具就先检查中枢是否在运行、凭据文件是否选对，再重试。试单通过后，平时让它领任务就用“平时干活”那条。只在信任的项目里运行。角色权限只管 Raindown 里的操作，同一电脑上用你账号运行的程序可能读到项目外的凭据文件。
@@ -644,7 +644,7 @@ codex exec --sandbox workspace-write --ephemeral --ignore-user-config \
   -c 'mcp_servers.raindown.tools.raindown_report.approval_mode="approve"' \
   -c 'mcp_servers.raindown.tools.kb_search.approval_mode="approve"' \
   -c 'mcp_servers.raindown.tools.kb_get.approval_mode="approve"' \
-  -- '用 task_list（mine=true）看有没有你能领的任务。有就领一张，用 task_show 看完整的任务说明，在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
+  -- '用 task_list（mine=true）看有没有你能领的任务。有就用 task_claim 领一张，照返回的任务说明在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
 ```
 
 项目的 `.codex/config.toml` 片段（`[mcp_servers.raindown]`）：
@@ -783,7 +783,7 @@ tools.kb_get.approval_mode = "approve"
   export RAINDOWN_ROLE_TOKEN
   claude -p --mcp-config .mcp.json --strict-mcp-config \
     --allowedTools 'mcp__raindown__task_list,mcp__raindown__task_claim,mcp__raindown__task_show,mcp__raindown__raindown_report,mcp__raindown__kb_search,mcp__raindown__kb_get,Read(./**),Edit(./**)' \
-    -- '用 task_list（mine=true）看有没有你能领的任务。有就领一张，用 task_show 看完整的任务说明，在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
+    -- '用 task_list（mine=true）看有没有你能领的任务。有就用 task_claim 领一张，照返回的任务说明在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
 )
 ```
 
@@ -849,7 +849,7 @@ tools.kb_get.approval_mode = "approve"
     -c 'mcp_servers.raindown.tools.raindown_report.approval_mode="approve"' \
     -c 'mcp_servers.raindown.tools.kb_search.approval_mode="approve"' \
     -c 'mcp_servers.raindown.tools.kb_get.approval_mode="approve"' \
-    -- '用 task_list（mine=true）看有没有你能领的任务。有就领一张，用 task_show 看完整的任务说明，在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
+    -- '用 task_list（mine=true）看有没有你能领的任务。有就用 task_claim 领一张，照返回的任务说明在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
 )
 ```
 

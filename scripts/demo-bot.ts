@@ -590,8 +590,7 @@ async function handleTask(client: Client, id: string, role: string): Promise<Tas
       claimed.brief?.experience === undefined
         ? NO_EXPERIENCE
         : JSON.stringify(claimed.brief.experience)
-    // 先读任务说明，再读合同取目标、上下文和交付约定（试单第 2 步"查看"读哪一种都算）。
-    await must(client, 'task_show', { id })
+    // 领取时已经拿到任务说明；填结果单要用约定里的检查规则，另读一次合同（试单第 2 步"查看"也由它算数）。
     const contract = await must(client, 'task_show', { id, section: 'contract' })
     const code = (contract.context as string[]).join('\n').match(TRIAL_CODE)?.[1]
     const decoy = String(contract.goal).match(TRIAL_DECOY)?.[1]

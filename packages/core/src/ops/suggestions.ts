@@ -78,6 +78,18 @@ export const taskProposeOp = defineOperation({
       .optional()
       .meta({ description: '取代自己之前一条还没处理的建议（填它的编号）' }),
   }),
+  roleParams: {
+    workspace: '形如 ws/<id>',
+    goal: '要做成什么',
+    deliverable: '交付约定名（小写英文），一般不写',
+    assignee: '建议由哪个角色做（角色标识）',
+    owner_sign_off: '',
+    why: '',
+    touches: 'code、config、spec、skill、other 中 1–5 项',
+    target: '涉及哪里',
+    from_task: '出自哪张任务',
+    replaces: '取代自己哪一条还没处理的建议（编号）',
+  },
   // 建议只能由角色提（本人提返回 403），命令行不生成命令。
   roleOnly: true,
   positional: ['goal'],

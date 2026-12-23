@@ -104,9 +104,10 @@ export const ROLE_CAPABILITY_TOOLS = {
  */
 export const ROLE_SESSION_SUMMARIES: Readonly<Record<string, string>> = {
   task_list:
-    '列出你能进的项目里你看得到的交付任务，包括指给你、仍在进行的试单主任务。可传 workspace、status、mine、offset、limit；只看你能领的和你持有的任务时传 mine=true。默认每页 20 条，最多 50 条；还有更多时返回 has_more 和 next_offset',
-  kb_search:
-    '检索你能看的知识条目（按你能进的项目过滤）。角色读不到工作日志：即使传 includeJournal=true 也不会返回日志',
+    '列出你看得到的任务，含进行中的试单，缺省 20 条；mine=true 只列你能领的和你持有的。has_more 为真时把 next_offset 填到 offset 续读',
+  task_claim:
+    '领取一张任务，返回领取编号 claim.claim_id（上报都要带）和任务说明 brief；没放全的内容按 brief.more 去读',
+  kb_search: '检索你能看的规范、内部知识和技能（不含工作日志），要全文再用 kb_get',
   // 能力对应工具的说明只写在能力表里一处（principals/types.ts 的 CAPABILITY_TOOLS）。
   task_create: CAPABILITY_TOOLS.task_create.description,
   task_propose: CAPABILITY_TOOLS.task_propose.description,
@@ -115,9 +116,9 @@ export const ROLE_SESSION_SUMMARIES: Readonly<Record<string, string>> = {
   data_put: CAPABILITY_TOOLS.data_put.description,
   data_query: CAPABILITY_TOOLS.data_query.description,
   task_show:
-    '查看一张任务。不带 section 时返回一份不超过 8 KB 的任务说明（目标、领取、谁处理、置顶的提问与留言）；要读更多用 section：section=contract 读完整的目标、上下文和交付约定（交结果单前先读），section=history 分页读历史，首次不带游标，续页把上一页的 until_seq、next.seq、next.part 分别填到 until_seq、seq、part',
+    '重读任务说明，例如提问得到回答之后。没放全的内容按说明里的 more 去读：section=contract 读完整的目标、上下文和交付约定；section=history 读历史，首页不带游标，续页把上一页的 until_seq、next.seq、next.part 填到 until_seq、seq、part',
   raindown_report:
-    '向中枢上报你领取的交付任务：都要写 id（任务编号）和 claim_id（领取时拿到的领取编号）。做完交结果单：status 写 ready，summary 写结论，fields 按 task_show section=contract 里交付约定的字段填写。有问题要问使用者：status 写 question，question 写问题，options 给 2–8 个选项，recommended 写你推荐的那个。卡住写 blocked（missing 写缺什么，tried 写试过什么），做不成写 failed（reason 写原因）。领取失效时按返回的说明处理，说请停手就停手',
+    '上报你领取的任务，claim_id 填领取时拿到的，summary 写一句结论。status：ready 交结果单，fields 按说明里的交付约定填；question 问使用者，带 question、options、recommended（填推荐项的 label）；blocked 卡住，带 missing（缺什么）、tried（试过什么）；failed 做不成，带 reason。返回说请停手就停手',
 }
 
 /** 会话是不是角色会话：所有"按会话身份选择"的地方都只用这一处判断。 */

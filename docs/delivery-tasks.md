@@ -211,11 +211,13 @@ raindown task list --trial                 # 只看试单（接入试用用的�
 
 | 工具 | 用来做什么 |
 |---|---|
-| `task_list` | 列出它能进的项目里、它看得到的交付任务；`mine` 只看它能领的和它持有的 |
-| `task_show` | 读一张任务：不带分段读任务说明，`section=contract` 读目标与交付约定，`section=history` 读历史 |
-| `task_claim` | 领取一张待领的任务；领取时长按角色的设置，到期会交还给你 |
+| `task_list` | 列出它能进的项目里、它看得到的交付任务；`mine` 只看它能领的和它持有的；每项不带建立和更新时间，缺省每页 20 条 |
+| `task_show` | 读一张任务：不带分段读任务说明，`section=contract` 读目标与交付约定，`section=history` 读历史：第一次不带翻页参数，之后带回上一页的 `until_seq` 和 `next` 里的 `seq`、`part`，直到 `next` 为空 |
+| `task_claim` | 领取一张待领的任务，返回里就有任务说明；说明的 `more` 写着不用再读时直接做，否则照它写的去补读；领取时长按角色的设置，到期会交还给你 |
 | `raindown_report` | 交结果单、提问、报卡住、报失败（和上文你自己交一样，要带领取编号） |
 | `kb_search`、`kb_get` | 检索和读取知识库，只限角色能进的项目，读不到工作日志 |
+
+接程序时注意：领取编号在 `task_claim` 返回的 `claim.claim_id`，返回里的 `brief` 不再重复领取；单独用 `task_show` 读到的说明有 `claim`。说明的 `history` 最多三条，不列建任务和领取，`history_omitted` 是没列出的条数。
 
 另外，你给角色开了"建任务"的能力后，它多一个 `task_create`：在它能进的项目里建任务，可以用 `assignee` 指给某个角色（指给之后其他角色不能领，你本人仍能领）。
 

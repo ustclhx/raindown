@@ -6,7 +6,7 @@ import {
   type DataQueryData,
 } from '../ledger/observation-protocol.ts'
 import { fail } from '../result.ts'
-import { putDataRequest, SAMPLES_PER_REQUEST_MAX, sampleInput } from '../sources/samples.ts'
+import { SAMPLES_PER_REQUEST_MAX, sampleInput } from '../sources/samples.ts'
 import { sourceId } from '../sources/schema.ts'
 import { defineOperation, type OpContext } from './operation.ts'
 
@@ -63,10 +63,19 @@ export const dataPutOp = defineOperation({
   roleInput: z.strictObject({
     source: sourceId,
     ...sampleInput.shape,
-    samples: putDataRequest.shape.samples.optional().meta({
-      description: '一次写多条时只填 source 和 samples，不要同时写单条字段',
-    }),
+    samples: z.array(inputRecord).max(SAMPLES_PER_REQUEST_MAX).optional(),
   }),
+  roleParams: {
+    source: '数据源标识',
+    subject: '被测对象，1–64 个字母、数字或 ._:/-；不写表示数据源整体',
+    observed_at: 'ISO 8601，要带时区，缺省为现在；早于 7 天前或晚于 5 分钟会被拒',
+    status: '',
+    value: '',
+    fields:
+      '最多 16 个键，键名为 1–32 个小写字母、数字或下划线，值为数字、布尔或不超过 256 字的文字',
+    text: '原文，不超过 4096 字节',
+    samples: '一次写 1–100 条，每条的字段和限制同单条；用它就不要写单条字段',
+  },
   positional: ['source'],
   fileInput: true,
   run: async (
@@ -139,6 +148,13 @@ export const dataQueryOp = defineOperation({
       .optional()
       .meta({ description: `每页几条，1–${DATA_QUERY_LIMIT_MAX}，缺省 20` }),
   }),
+  roleParams: {
+    source: '数据源标识',
+    subject: '只看这个对象',
+    since: '只看这之后收到的（ISO 8601，要带时区）',
+    cursor: '',
+    limit: '缺省 20',
+  },
   positional: ['source'],
   access: 'read',
   run: async (

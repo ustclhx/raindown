@@ -131,6 +131,11 @@ export function createDeliveryRoutes(
       const current = await confirmRoleRead(c, caller.principal)
       if (!current.ok) brief = current
     }
+    let briefData: RoleClaimTaskData['brief'] = null
+    if (brief.ok) {
+      const { claim: _inOuterClaim, ...rest } = brief.data
+      briefData = rest
+    }
     const data: Result<RoleClaimTaskData> = ok({
       claim: {
         claim_id: claim.claim_id,
@@ -139,7 +144,7 @@ export function createDeliveryRoutes(
         due_at: claim.due_at,
       },
       claimed,
-      brief: brief.ok ? brief.data : null,
+      brief: briefData,
       ...(brief.ok
         ? {}
         : {

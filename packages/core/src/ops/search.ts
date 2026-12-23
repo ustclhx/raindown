@@ -74,6 +74,15 @@ export const kbSearchOp = defineOperation({
   cli: 'kb search',
   summary: '检索规范、内部知识、技能和工作日志，可另查未核实的外部调研',
   input: kbSearchInput,
+  // 角色读不到工作日志（中枢按角色范围判），不列这个开关。
+  roleInput: kbSearchInput.omit({ includeJournal: true }),
+  roleParams: {
+    query: '',
+    limit: '',
+    tier: '',
+    type: '内部知识的种类',
+    research: '另查外部调研（未核实，单独列在 research 里；没有权限时总是空的）',
+  },
   positional: ['query'],
   run: (input: SearchInput, ctx) =>
     viaHub(ctx)
@@ -114,6 +123,7 @@ export const kbGetOp = defineOperation({
   cli: 'kb get',
   summary: '按标识读取完整知识条目',
   input: kbGetInput,
+  roleParams: { id: '检索结果里的 id；按路径写时不带 .md', task: '读任务指定的技能时带上任务编号' },
   positional: ['id'],
   run: (input: { id: string; task?: string | undefined }, ctx) =>
     viaHub(ctx)

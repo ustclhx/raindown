@@ -20,6 +20,13 @@ export const raindownReportOp = defineOperation({
   summary: '向中枢上报托管任务的进展，或交付任务的结果单、提问、卡住与失败',
   input: raindownReportInput,
   roleInput: roleReportInput,
+  roleParams: {
+    id: '任务编号',
+    claim_id: '领取编号',
+    summary: '',
+    fields: '键是约定里的字段名',
+    idempotency_key: '同一领取原样重发用原键，不会重复入账；改稿换新键',
+  },
   positional: ['status', 'summary'],
   fileInput: true,
   run: async (input: RaindownReportInput, ctx) => {

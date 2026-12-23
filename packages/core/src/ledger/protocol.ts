@@ -891,7 +891,8 @@ export const roleClaimTaskData = z
     claimed: z
       .boolean()
       .meta({ description: 'false 表示你已经持有这张任务，返回的是现有领取，没有新领取' }),
-    brief: taskBriefSchema.nullable(),
+    // 领取只在上面写一次，说明里不再重复（slim-agent-text D3）。
+    brief: taskBriefSchema.omit({ claim: true }).nullable(),
     brief_error: z
       .string()
       .optional()
