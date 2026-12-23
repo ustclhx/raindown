@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, readdirSync, readlinkSync, realpathSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
@@ -23,11 +23,16 @@ import {
   isolationProbeLaunchWrapper,
   NATIVE_PROBE_TMP,
   nativeProbeLaunchWrapper,
+  PROBE_TIMEOUT_MS,
   probeTargets,
   runIsolationProbe,
   seatbeltProbeLaunchWrapper,
 } from '../src/isolation-probe/run.ts'
 import { effectiveCredentialIsolation } from '../src/seatbelt.ts'
+
+// 这里多数用例真的启动一个或几个探针子进程（同时跑），产品自己给每个子进程 20 秒；测试的上限要比它长，
+// 真卡住时报出来的才是探针自己的 probe_timeout，而不是测试框架的 5 秒超时。
+setDefaultTimeout(PROBE_TIMEOUT_MS + 10_000)
 
 /** 假受保护文件的特征字符串：断言探针输出中绝不出现。 */
 const MARKER = 'PROBE-MARKER-must-not-leak'

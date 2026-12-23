@@ -628,19 +628,23 @@ describe('限流与 token 失效', () => {
   })
 
   test('长轮询遇到 429：等待 retry_after 再轮询', async () => {
+    // 假时钟只在插件等待时前进：等多久与机器快慢无关。
+    let now = 1_000_000
     const sleeps: number[] = []
     const fake = await new FakeTelegram().start()
     cleanups.push(() => fake.close())
     fake.failNext('getUpdates', 429, { parameters: { retry_after: 3 } })
     await rig({
       fake,
+      now: () => now,
       sleep: async (ms) => {
-        sleeps.push(ms)
-        await new Promise((r) => setTimeout(r, 5))
+        if (fake.offsets.length === 0) sleeps.push(ms)
+        now += ms
       },
     })
     await until(() => fake.offsets.length >= 1)
-    expect(sleeps.some((ms) => ms >= 2900)).toBe(true)
+    // 被限流的那次不记进 offsets：下一次真正轮询之前，正好等满 3 秒（失败退避 1 秒，再补足余下的）。
+    expect(sleeps).toEqual([1000, 2000])
   })
 
   test('401（token 错误）：渠道停用，不再轮询；发送直接失败', async () => {

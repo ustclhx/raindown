@@ -10,7 +10,13 @@ import {
   raindownPaths,
 } from '@raindown/core'
 import { stringify } from 'yaml'
-import { createScheduler, type HubClock, openLedger, runHub } from '../src/index.ts'
+import {
+  createScheduler,
+  type HubClock,
+  type LedgerStore,
+  openLedger,
+  runHub,
+} from '../src/index.ts'
 import { must } from './ledger-helpers.ts'
 import { sseReader } from './server-fixtures.ts'
 
@@ -286,6 +292,51 @@ test('runHub：真实 HTTP/SSE 可见准点事件与规则错误，停止后重�
     ledger.close()
   }
   expect(f.clock.timers.size).toBe(0)
+})
+
+test('runHub：停机后重启，启动过程先写了别的事件（备份、到期清扫）也照样补发错过的那次', async () => {
+  const f = await fixture()
+  f.ledger.close()
+  cleanups.pop()
+  const first = must(await runHub({ home: f.home, port: 0, clock: f.clock, logger: quiet }))
+  await f.clock.advance(60_000)
+  await first.stop()
+  await f.clock.advance(8 * 3600_000 + 30_000)
+  let wrote = false
+  const restarted = must(
+    await runHub({
+      home: f.home,
+      port: 0,
+      clock: f.clock,
+      logger: quiet,
+      wake: {
+        // 启动清扫在 `hub.started` 之后、调度器建好之前同步执行：在这里写一条时间是"现在"的事件。
+        pickupOverdue: (ledger: unknown) => {
+          if (wrote) return 0
+          wrote = true
+          must(
+            (ledger as LedgerStore).append(
+              { type: 'hub.rebuilt', payload: { events_replayed: 0, duration_ms: 0 } },
+              { actor: 'hub' },
+            ),
+          )
+          return 0
+        },
+      },
+    }),
+  )
+  await restarted.stop()
+  expect(wrote).toBe(true)
+  const ledger = await openLedger(raindownPaths(f.home).ledgerDb)
+  try {
+    const fired = ledger.eventsAfter(0).filter((event) => event.type === 'schedule.fired')
+    expect(fired.map((event) => event.payload)).toMatchObject([
+      { planned_at: '2026-10-24T09:00:00.000Z', missed: false },
+      { planned_at: '2026-10-24T17:00:00.000Z', missed: true },
+    ])
+  } finally {
+    ledger.close()
+  }
 })
 
 test.each([false, true])(

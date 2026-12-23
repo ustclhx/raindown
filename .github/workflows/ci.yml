@@ -38,15 +38,16 @@ jobs:
         run: gitleaks git --no-banner --redact .
 
   # 全部测试文件分成几份，各用一台机器同时跑；份数改了只改 shard 与 SHARDS。
+  # 按 scripts/test-timings.json 里每个文件的耗时分匀；没记过耗时的新文件照样会分到，有没有漏由 test-files 查。
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7]
     env:
-      SHARDS: 4
+      SHARDS: 7
       GITLEAKS_VERSION: 8.30.1
       SOPS_VERSION: 3.13.3
       AGE_VERSION: 1.3.2
@@ -85,11 +86,53 @@ jobs:
           age-keygen --version
 
       # 配置生成的测试要在 zsh -f 和 bash 里真实运行生成的命令；ubuntu 镜像默认没有 zsh。
-      - name: Install zsh if missing
+      # 安装包按系统版本缓存，省掉每次刷新软件源（它占原来安装的一半时间）；也不重建用不到的手册索引。
+      - id: os
+        run: echo "id=$(. /etc/os-release && echo "$VERSION_ID")-$(dpkg --print-architecture)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ~/zsh-debs
+          key: zsh-debs-${{ steps.os.outputs.id }}
+      - name: Install zsh
         run: |
-          command -v zsh || { sudo apt-get update && sudo apt-get install -y zsh; }
+          if ! ls ~/zsh-debs/*.deb >/dev/null 2>&1; then
+            sudo apt-get update
+            mkdir -p ~/zsh-debs
+            (cd ~/zsh-debs && apt-get download zsh zsh-common)
+          fi
+          sudo rm -f /var/lib/man-db/auto-update
+          sudo dpkg -i ~/zsh-debs/*.deb
           zsh --version
 
       - run: bun install --frozen-lockfile
       # 不少测试要真实启动多个进程，云端机器慢时会超过默认的 5 秒；测试自己写了时限的不受影响。
-      - run: bun test --timeout=15000 --shard=${{ matrix.shard }}/${{ env.SHARDS }}
+      # 每台机器同时跑两个文件：测试多半在等子进程，一次一个用不满四个核。
+      # 第一个 --timings 只用来写出这一份实际跑了哪些文件、各用多久，第二个是分份的依据。
+      - run: >-
+          bun test --timeout=15000 --parallel=2
+          --timings="$RUNNER_TEMP/shard-${{ matrix.shard }}.json" --timings=scripts/test-timings.json --update-timings
+          --shard=${{ matrix.shard }}/${{ env.SHARDS }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-files-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard-${{ matrix.shard }}.json
+          retention-days: 7
+
+  # 核对仓库里的每个测试文件恰好在一份里跑过。
+  test-files:
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - uses: actions/download-artifact@v4
+        with:
+          path: ran
+          pattern: test-files-*
+          merge-multiple: true
+      - run: bun scripts/check-test-shards.ts ran

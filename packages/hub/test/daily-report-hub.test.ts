@@ -32,6 +32,9 @@ import { startWakeHub, type WakeHub, WS } from './wake-hub-fixtures.ts'
  */
 
 const MIN = 60_000
+// 下面三条走完整天的用例上限是 240 秒：最长的一条要真的跑近千轮，每轮一次真实 HTTP 探测、一次写采样，外加十次 30 秒清扫，
+// 全是实打实的计算。云端 5–17 秒，本机空些时 32 秒，本机负载是核数十倍时实测到过 120 秒。
+// 等不到某件事另有 10–30 秒的死线，不靠这个上限发现。
 const roots: string[] = []
 const hubs: WakeHub[] = []
 const targets: ProbeTarget[] = []
@@ -108,7 +111,8 @@ async function eventsWithReport(
   date: string,
   also: (events: Ev[]) => boolean = () => true,
 ) {
-  const deadline = Date.now() + 10_000
+  // 只防真的不来：算一份日报要读几天采样、起 git 读知识库，机器忙时可能要十来秒。等到就走，不影响正常耗时。
+  const deadline = Date.now() + 30_000
   for (;;) {
     const events = await h.events()
     if (reportsOf(events).some((r) => r.date === date) && also(events)) return events
@@ -167,9 +171,7 @@ describe('全部正常的一天零打扰（daily-report"全部正常"，inbox"�
     })
 
     // 20、21 两天全部正常（含计划探测）：两份日报，收件箱、推送、任务、观察与自动化记录都不增加。
-    const started = performance.now()
     await runTo(clock, probes, at(22, 8, 31))
-    const quietMs = performance.now() - started
     const events = await eventsWithReport(h, '2026-12-21')
     const reports = reportsOf(events)
     expect(reports.map((r) => [r.date, r.attention, r.insufficient])).toEqual([
@@ -188,8 +190,6 @@ describe('全部正常的一天零打扰（daily-report"全部正常"，inbox"�
     ])
     expect(renderDailyReport(reports[2] as DailyReport).includes('这一天一切正常')).toBe(true)
     expect(tally(events)).toEqual(tally(first))
-    // 假时钟两天、576 次真实探测，几秒内走完。
-    expect(quietMs).toBeLessThan(60_000)
 
     // 正对照：22 日 14:00–15:00 停机（停机错过的探测不补），23 日 08:30 恰好多一条日报条目、一次推送。
     await runTo(clock, probes, at(22, 14, 0) + 1000)
@@ -211,7 +211,7 @@ describe('全部正常的一天零打扰（daily-report"全部正常"，inbox"�
       body.includes('/ui/reports/2026-12-22'),
     ]).toEqual([true, false, true])
     expect(reportsOf(after).at(-1)?.attention_reasons).toEqual(['gap'])
-  }, 120_000)
+  }, 240_000)
 })
 
 describe('资料不足、数据过期后日报还在、看今天到现在（daily-report）', () => {
@@ -306,7 +306,7 @@ describe('资料不足、数据过期后日报还在、看今天到现在（dail
       human.startsWith('今天（2026-12-25）到现在'),
     ]).toEqual([200, false, '2026-12-25', 11, true])
     expect((await h.events()).length).toBe(before)
-  }, 180_000)
+  }, 240_000)
 })
 
 describe('夏令时那天的应有次数（D16"日期按中枢本地时区"）', () => {
@@ -423,17 +423,18 @@ describe('四个命名空间都登记并真实触发（scheduler）', () => {
     const end = at(22, 9, 10)
     // 21 日 09:00 开的任务结束后，22 日 09:00 才会再开（分组里有没结束的任务时不开）。
     await runTo(clock, probes, at(21, 9, 10))
-    const opened = (await h.events()).find((e) => e.type === 'task.created')
+    const opened = (
+      await eventsWithReport(h, '2026-12-20', (all) => all.some((e) => e.type === 'task.created'))
+    ).find((e) => e.type === 'task.created')
     const cancel = await h.call('POST', `/v1/tasks/${opened?.task_id}/cancel`, h.userToken, {})
     expect(cancel.status).toBe(200)
     await runTo(clock, probes, end)
-    const events = await h.events()
+    const fired = (all: Ev[]) => all.filter((e) => e.type === 'automation.fired')
+    const events = await eventsWithReport(h, '2026-12-21', (all) => fired(all).length >= 2)
     const fires = plannedRuns(5, start, end + 1)
     expect([a.requests.length, b.requests.length]).toEqual([fires, fires])
     expect(
-      events
-        .filter((e) => e.type === 'automation.fired')
-        .map((e) => [e.payload.rule, e.payload.outcome, e.payload.planned_at]),
+      fired(events).map((e) => [e.payload.rule, e.payload.outcome, e.payload.planned_at]),
     ).toEqual([
       ['morning', 'opened', new Date(at(21, 9, 0)).toISOString()],
       ['morning', 'opened', new Date(at(22, 9, 0)).toISOString()],
@@ -447,7 +448,7 @@ describe('四个命名空间都登记并真实触发（scheduler）', () => {
     const seconds = (end - start) / 1000
     expect(clock.maxLiveSecond).toBe(1)
     expect(Math.abs(clock.createdSecond - createdBefore - seconds) <= 2).toBe(true)
-  }, 180_000)
+  }, 240_000)
 })
 
 describe('设置有问题的数据源（daily-report"数据源设置写坏"）', () => {
