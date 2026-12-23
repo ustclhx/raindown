@@ -84,6 +84,20 @@ describe('收一份快照', () => {
     expect(brief(take(undefined, snapshot([], [old, recent])))).toEqual(['b:donex'])
   })
 
+  test('第一次见就已经关了的用平台上最后更新的时间，不写成刚关的；平台的钟快了不写成以后', () => {
+    const h = take(
+      undefined,
+      snapshot(
+        [],
+        [
+          closedItem('a', { updated_at: at(T0 - 2 * DAY) }),
+          closedItem('b', { updated_at: at(T0 + DAY) }),
+        ],
+      ),
+    )
+    expect(h.items.map((i) => i.closed_at)).toEqual([at(T0 - 2 * DAY), at(T0)])
+  })
+
   test('关了又出现在没关的里：回到没关；再关一次从那时重新算', () => {
     let h = take(undefined, snapshot([], [closedItem('a')]))
     h = take(h, snapshot([item('a', { state: 'needs_owner' })]), T0 + DAY)

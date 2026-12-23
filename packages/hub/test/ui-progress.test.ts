@@ -337,6 +337,31 @@ describe.each(LAYOUTS)('平台上的事（%s 排列）', (layout) => {
   })
 })
 
+test('按项目排列：平台上没有事在等本人就排在项目后面，有就排最前', async () => {
+  const e = await setup()
+  await e.verifying()
+  const order = (html: string) =>
+    [...html.matchAll(/<section class="project-row" data-(project|progress-row)/g)].map((m) => m[1])
+  e.set(viewOf([entry('a', { state: 'doing' })]))
+  expect(order(await board(e, 'projects'))).toEqual(['project', 'progress-row'])
+  e.set(viewOf([entry('a', { state: 'needs_owner' })]))
+  expect(order(await board(e, 'projects'))).toEqual(['progress-row', 'project'])
+})
+
+test('"完成"先列 10 件，其余收起来；页头仍写全部件数，已经结束的不带进展说明', async () => {
+  const e = await setup()
+  const done = (n: number) =>
+    Array.from({ length: n }, (_, i) => entry(`d${i}`, { state: 'done', note: '做到哪了' }))
+  e.set(viewOf(done(10)))
+  expect(await board(e, 'columns')).not.toContain('more-done')
+  e.set(viewOf(done(12)))
+  const html = await board(e, 'columns')
+  expect(counts(html).done).toBe(12)
+  expect(rows(html.slice(0, html.indexOf('class="more-done"')))).toHaveLength(10)
+  expect(visibleText(html)).toContain('再看 2 件')
+  expect(html).not.toContain('做到哪了')
+})
+
 test('没有登记平台进度：看板与任务页和没有这个功能时逐字相同', async () => {
   const now = Date.parse('2026-12-20T05:00:00.000Z')
   const e = await setup()

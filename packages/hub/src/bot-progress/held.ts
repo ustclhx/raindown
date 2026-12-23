@@ -25,7 +25,7 @@ const TEXT_MAX = 500
 
 const time = z.iso.datetime()
 const heldItem = progressItem.extend({
-  /** 中枢看到它关了的时间；没关为 null。 */
+  /** 中枢看到它关了的时间，第一次见就关了的用平台上最后更新的时间；没关为 null。 */
   closed_at: time.nullable(),
   /** 没关、但最近读成的那一轮里没有它：再有一轮没有就移除。 */
   missed: z.boolean(),
@@ -107,7 +107,10 @@ export function takeSnapshot(
     // 没见过它没关的样子，又是 7 天前就不再变的：早就关了，不当成刚关的。
     if (known === undefined && expired(item.updated_at)) continue
     // 过了 7 天、平台还在给的，留着原来的时间（不再显示），免得又当成刚关的。
-    items.set(item.id, { ...item, closed_at: known?.closed_at ?? iso(now), missed: false })
+    // 第一次见就已经关了的，不知道哪一刻关的：用平台上最后更新的时间，不写成刚关的。
+    const closedAt =
+      known === undefined ? iso(Math.min(now, Date.parse(item.updated_at))) : known.closed_at
+    items.set(item.id, { ...item, closed_at: closedAt ?? iso(now), missed: false })
   }
   for (const item of before.values()) {
     if (items.has(item.id)) continue

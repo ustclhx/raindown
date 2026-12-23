@@ -191,7 +191,7 @@ test('平台进度：从文件登记、试读到几件、读不通不登记、�
   expect(added.text.includes('raindown bot sync')).toBe(false)
   expect((await bot('list')).text).toContain('只看平台进度，不存档')
   const shown = (await bot('show', 'demo-bot')).text
-  expect([shown.includes('平台进度：读自示例平台'), shown.includes('没有登记文件夹')]).toEqual([
+  expect([shown.includes('平台进度：从 示例平台 读取'), shown.includes('没有登记文件夹')]).toEqual([
     true,
     true,
   ])
@@ -200,7 +200,9 @@ test('平台进度：从文件登记、试读到几件、读不通不登记、�
 
   // 也可以照抄登记文件，写成 progress: 下面一节。
   write({ progress: p.config({ platform: '换了名字' }) })
-  expect((await bot('edit', 'demo-bot', '--progress-file', file)).text).toContain('读自换了名字')
+  expect((await bot('edit', 'demo-bot', '--progress-file', file)).text).toContain(
+    '平台进度：从 换了名字',
+  )
   expect((await bot('edit', 'demo-bot', '--clear-progress')).error).toContain('root')
   const both = await bot('edit', 'demo-bot', '--clear-progress', '--progress-file', file)
   expect(both.code).toBe(2)

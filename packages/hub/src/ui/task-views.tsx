@@ -278,6 +278,25 @@ const TaskCard: FC<{ card: BoardCard; now: number }> = ({ card, now }) => (
   </article>
 )
 
+/** "完成"一组先列这么多，其余收起来：平台上做完的事一多，会把整页拉得很长。 */
+const DONE_OPEN = 10
+
+/** 任务与平台上的事按时间排在一起。 */
+const Rows: FC<{ rows: ReturnType<typeof interleave<BoardCard>>; now: number }> = ({
+  rows,
+  now,
+}) => (
+  <>
+    {rows.map((row) =>
+      'card' in row ? (
+        <TaskCard card={row.card} now={now} />
+      ) : (
+        <ProgressCard entry={row.entry} now={now} />
+      ),
+    )}
+  </>
+)
+
 const Group: FC<{
   column: BoardColumn
   cards: BoardCard[]
@@ -288,35 +307,39 @@ const Group: FC<{
   /** 有平台没读到：空着时只说已读到的里面没有。 */
   incomplete: boolean
   now: number
-}> = ({ column, cards, suggestions = [], progress = [], reminders, incomplete, now }) => (
-  <section class={`board-group col-${column}`} data-group={column}>
-    <h2>
-      {BOARD_COLUMN_LABELS[column]}
-      <span class="count">{cards.length + suggestions.length + progress.length}</span>
-      {column === 'waiting_you' && reminders !== undefined ? (
-        <a class="group-link" href="/ui/inbox" data-inbox-link>
-          全部提醒（{reminders}）
-        </a>
+}> = ({ column, cards, suggestions = [], progress = [], reminders, incomplete, now }) => {
+  const rows = interleave(cards, progress)
+  const open = column === 'done' ? DONE_OPEN : rows.length
+  return (
+    <section class={`board-group col-${column}`} data-group={column}>
+      <h2>
+        {BOARD_COLUMN_LABELS[column]}
+        <span class="count">{cards.length + suggestions.length + progress.length}</span>
+        {column === 'waiting_you' && reminders !== undefined ? (
+          <a class="group-link" href="/ui/inbox" data-inbox-link>
+            全部提醒（{reminders}）
+          </a>
+        ) : null}
+      </h2>
+      {cards.length + suggestions.length + progress.length === 0 ? (
+        <p class="empty-note">
+          {incomplete ? '已读到的内容里' : ''}
+          {column === 'waiting_you' ? '没有待处理事项' : '没有任务'}
+        </p>
       ) : null}
-    </h2>
-    {cards.length + suggestions.length + progress.length === 0 ? (
-      <p class="empty-note">
-        {incomplete ? '已读到的内容里' : ''}
-        {column === 'waiting_you' ? '没有待处理事项' : '没有任务'}
-      </p>
-    ) : null}
-    {suggestions.map((card) => (
-      <SuggestionCardView card={card} now={now} />
-    ))}
-    {interleave(cards, progress).map((row) =>
-      'card' in row ? (
-        <TaskCard card={row.card} now={now} />
-      ) : (
-        <ProgressCard entry={row.entry} now={now} />
-      ),
-    )}
-  </section>
-)
+      {suggestions.map((card) => (
+        <SuggestionCardView card={card} now={now} />
+      ))}
+      <Rows rows={rows.slice(0, open)} now={now} />
+      {rows.length > open ? (
+        <details class="more-done">
+          <summary>再看 {rows.length - open} 件</summary>
+          <Rows rows={rows.slice(open)} now={now} />
+        </details>
+      ) : null}
+    </section>
+  )
+}
 
 /** 只有"等你"一组带建议卡片。 */
 const suggestionsFor = (column: BoardColumn, list: SuggestionCard[]) =>
@@ -339,6 +362,24 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
   const projects = [
     ...new Set([...cards.map((c) => c.workspace), ...suggestions.map((s) => s.workspace)]),
   ].sort()
+  const asked = progressFor('waiting_you', entries).length > 0
+  const platformRow =
+    layout === 'projects' && entries.length > 0 ? (
+      <section class="project-row" data-progress-row>
+        <h2 class="project-name">平台上的事</h2>
+        <div class="project-groups">
+          {BOARD_COLUMNS.map((col) => (
+            <Group
+              column={col}
+              cards={[]}
+              progress={progressFor(col, entries)}
+              incomplete={incomplete}
+              now={now}
+            />
+          ))}
+        </div>
+      </section>
+    ) : null
   return (
     <Shell title={waiting > 0 ? `(${waiting}) 看板 · Raindown` : '看板 · Raindown'}>
       <body class="wide">
@@ -388,22 +429,8 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
               {model.workspace === null ? '还没有任务' : '这个项目下还没有任务'}
             </p>
           ) : null}
-          {layout === 'projects' && entries.length > 0 ? (
-            <section class="project-row" data-progress-row>
-              <h2 class="project-name">平台上的事</h2>
-              <div class="project-groups">
-                {BOARD_COLUMNS.map((col) => (
-                  <Group
-                    column={col}
-                    cards={[]}
-                    progress={progressFor(col, entries)}
-                    incomplete={incomplete}
-                    now={now}
-                  />
-                ))}
-              </div>
-            </section>
-          ) : null}
+          {/* 平台上有事在等你时排最前，否则排在项目后面，不把项目里等你的压下去。 */}
+          {asked ? platformRow : null}
           {layout === 'projects'
             ? projects.map((ws) => {
                 const row = cards.filter((c) => c.workspace === ws)
@@ -439,6 +466,7 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
                   now={now}
                 />
               ))}
+          {asked ? null : platformRow}
         </main>
       </body>
     </Shell>

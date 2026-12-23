@@ -75,6 +75,10 @@ const Details: FC<{ entry: ProgressEntry }> = ({ entry: e }) => (
   </>
 )
 
+/** 看板上带不带进展说明：在等本人的带；已经结束的、写明了在等什么的不带，要看到平台上看。 */
+const showsNote = (e: ProgressEntry): boolean =>
+  e.state === 'needs_owner' || (e.closed_at === null && !e.waiting_for)
+
 /** 看板上单独的一行。 */
 export const ProgressCard: FC<{ entry: ProgressEntry; now: number }> = ({ entry: e, now }) => (
   <article
@@ -87,12 +91,14 @@ export const ProgressCard: FC<{ entry: ProgressEntry; now: number }> = ({ entry:
       <span class="who">{who(e)}</span>
       {e.state === 'needs_owner' ? null : <span class="progress-where">{whereText(e)}</span>}
       {e.state === 'cancelled' ? <b>{STATE_TEXT.cancelled}</b> : null}
-      {e.waiting_for && e.closed_at === null ? (
-        <span class="who">在等：{e.waiting_for}</span>
-      ) : null}
       <Time iso={progressTime(e)} now={now} />
     </div>
-    <Details entry={e} />
+    {e.waiting_for && e.closed_at === null ? (
+      <p class="progress-waiting" title={e.waiting_for}>
+        在等：{e.waiting_for}
+      </p>
+    ) : null}
+    <Details entry={showsNote(e) ? e : { ...e, note: null }} />
   </article>
 )
 
