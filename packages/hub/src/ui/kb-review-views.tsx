@@ -1,8 +1,9 @@
 /** @jsxImportSource hono/jsx */
+
 import { NO_NEWLINE_MARK } from '@raindown/core'
 import type { FC } from 'hono/jsx'
-import { KB_HOME, kbEntryHref } from './knowledge-views.tsx'
-import { Crumbs, Shell, Time } from './page.tsx'
+import { KB_HOME } from './knowledge-views.tsx'
+import { Crumbs, kbEntryHref, Shell, Time } from './page.tsx'
 import { type SuggestionState, suggestionHref } from './suggestion-views.tsx'
 import { ErrorBanner, type PageError, TopBar, taskHref } from './task-views.tsx'
 
@@ -45,12 +46,14 @@ export function diffRows(diff: string): DiffRow[] {
   return rows
 }
 
-/** 控制字符与不可见字符写成 `\u{…}`，让人看得出来（与命令行同一种写法）。 */
+/** 控制字符与不可见字符写成 `\u{…}`，让人看得出来，反斜线本身也转义以区分字面量。 */
 export const visibleControls = (text: string) =>
-  text.replace(
-    /(?![\t])[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu,
-    (ch) => `\\u{${ch.codePointAt(0)?.toString(16)}}`,
-  )
+  text
+    .replace(
+      /(?:\\|[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]|(?! )[\p{Zs}])/gu,
+      (ch) => `\\u{${ch.codePointAt(0)?.toString(16)}}`,
+    )
+    .replace(/(?<! ) +$/u, (spaces) => '\\u{20}'.repeat(spaces.length))
 
 export interface KbReviewModel {
   id: string
@@ -72,6 +75,7 @@ export interface KbReviewModel {
   review: {
     state: KbReviewState
     rows: DiffRow[]
+    masked?: boolean
     fingerprint: string | null
     created: boolean
   } | null
@@ -155,9 +159,11 @@ const Decide: FC<{ model: KbReviewModel }> = ({ model }) => {
         class={r.state === 'ready' || r.state === 'approval_pending' ? 'help' : 'page-error'}
         data-review-text
       >
-        {KB_REVIEW_TEXT[r.state]}
+        {r.masked
+          ? '差异里有内容被遮住，不能在这里批准。请在本机核对原文。'
+          : KB_REVIEW_TEXT[r.state]}
       </p>
-      {r.fingerprint && (r.state === 'ready' || r.state === 'approval_pending') ? (
+      {!r.masked && r.fingerprint && (r.state === 'ready' || r.state === 'approval_pending') ? (
         <form
           method="post"
           action={`${suggestionHref(model.id)}/approve`}
@@ -292,6 +298,7 @@ export const KbReviewPage: FC<{ model: KbReviewModel }> = ({ model }) => {
           {model.notice ? (
             <div class="page-error" role="alert" data-error-code={model.notice.code} data-notice>
               <p>{model.notice.message}</p>
+              <a href={suggestionHref(model.id)}>重新打开这份修改</a>
             </div>
           ) : null}
           <ErrorBanner error={model.error} />

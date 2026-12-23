@@ -210,7 +210,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       hub_busy: `Raindown 正在停止，这次没有${what}。等它重新启动后再试。`,
       lock_timeout: `知识库正忙（另一次保存或批准还没完成），这次没有${what}。请稍后再点一次。`,
       git_failed:
-        '这次没能确认是否已经写进知识库。请稍后刷新本页：显示“补记批准”就点它补上，显示“批准”就再批一次。',
+        '这次没能确认是否已经写进知识库。请稍后重新打开这份修改：显示“补记批准”就点它补上，显示“批准”就再批一次。',
     }
     const message =
       text[error.code] ??
@@ -233,6 +233,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     const out = (text: string) =>
       hide(externalExit({ kind: 'user' }, { text, object: id, provenance }))
     const review = d.kb_review
+    const shownDiff = review ? out(review.diff) : ''
     const research = review
       ? review.research
       : (provenance?.via ?? []).flatMap((v) => (v.startsWith('kb:') ? [v.slice(3)] : []))
@@ -254,7 +255,8 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       review: review
         ? {
             state: review.state,
-            rows: diffRows(out(review.diff)),
+            rows: diffRows(shownDiff),
+            masked: review.state === 'ready' && shownDiff !== review.diff,
             fingerprint: review.fingerprint ?? null,
             created: review.current === null,
           }

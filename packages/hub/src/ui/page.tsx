@@ -506,3 +506,7 @@ export const LoginPage: FC<{ reason: 'missing' | 'invalid' }> = ({ reason }) => 
     </body>
   </Shell>
 )
+
+/** 条目页地址。标识末段恰好是 `edit` 时，最后一个斜杠写成 `%2F`，免得和编辑页混淆。 */
+export const kbEntryHref = (id: string): string =>
+  `/ui/knowledge/entry/${id.endsWith('/edit') ? `${id.slice(0, -'/edit'.length)}%2Fedit` : id}`

@@ -1806,6 +1806,13 @@ form[data-form="role-create"]:has(#r-reads-external:not(:checked))
   pointer-events: none;
 }
 
+/* 同时退出键盘焦点顺序，保留文字和已经勾选的取消入口。 */
+form[data-form="role-create"]:has(#r-reads-external:not(:checked))
+  label[data-can="kb_research"]
+  input:not(:checked) {
+  visibility: hidden;
+}
+
 form[data-form="role-create"]:has(#r-reads-external:not(:checked))
   label[data-can="kb_research"]:has(input:checked) {
   color: var(--danger);

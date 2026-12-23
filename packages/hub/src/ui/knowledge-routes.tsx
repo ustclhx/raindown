@@ -1,4 +1,5 @@
 /** @jsxImportSource hono/jsx */
+
 import {
   CHECKERS,
   checkText,
@@ -33,7 +34,7 @@ import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import { friendlyMessage } from './error-text.ts'
-import { type FormValues, formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } from './forms.ts'
+import { type FormValues, formValue, readLimitedForm, TOO_LARGE } from './forms.ts'
 import {
   DECISION_STATUS_TEXT,
   emptyKbForm,
@@ -65,10 +66,10 @@ import {
   type KbPatrolGroup,
   KbPatrolPage,
   type KbTierSlug,
-  kbEntryHref,
+  kbEditHref,
   SLUG_OF_TIER,
 } from './knowledge-views.tsx'
-import { absoluteTime } from './page.tsx'
+import { absoluteTime, kbEntryHref } from './page.tsx'
 import type { UiGate } from './task-routes.tsx'
 import { MessagePage, type PageError, personLabel } from './task-views.tsx'
 import { webWording } from './wording.tsx'
@@ -161,8 +162,7 @@ const NO_TRUSTED_SOURCE_TEXT =
 
 /** 各类问题怎么改（网页说法：说表单上的叫法，不说文件和字段名）。 */
 const PATROL_FIX: Record<PatrolKind, string> = {
-  invalid:
-    '这些条目格式不对，任务和检索都用不上它们。点进去按页面上的红字改好再保存；打不开的，要在知识库文件夹里直接改文件。',
+  invalid: '这些条目格式不对，任务和检索都用不上它们。请在知识库文件夹里修正对应的文件。',
   legacy: '这些是旧格式的文件，Raindown 不会读它们。用得上的照新格式重建一条，用不上的可以删掉。',
   norm_too_long:
     '某个项目和交付约定合起来要带的规范太多，放不下。缩短这些规范的标题和摘要，或合并几条。',
@@ -293,7 +293,11 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
                 id: i.id,
                 target: i.target ?? null,
                 href:
-                  kind === 'legacy' || classifyEntryId(i.id) === null ? null : kbEntryHref(i.id),
+                  kind === 'legacy' || kind === 'invalid' || classifyEntryId(i.id) === null
+                    ? null
+                    : kind === 'no_source'
+                      ? kbEditHref(i.id)
+                      : kbEntryHref(i.id),
               })),
             },
           ]
@@ -341,12 +345,18 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       registry: CHECKERS,
       registeredSecrets: deps.registeredSecrets,
     })
+    const valid = listed.entries.flatMap((e) =>
+      e.ok ? [{ value: e.name, label: `${e.title}（${e.name}）` }] : [],
+    )
+    // 交付约定被移走时也要保留勾选，否则下一次保存可能变成适用全部。
+    for (const name of base.values.deliverables) {
+      if (!valid.some((d) => d.value === name))
+        valid.push({ value: name, label: `${name}（目前读不到）` })
+    }
     return hideAll({
       ...base,
       workspaces: await workspaceRefs(),
-      deliverables: listed.entries.flatMap((e) =>
-        e.ok ? [{ value: e.name, label: `${e.title}（${e.name}）` }] : [],
-      ),
+      deliverables: valid,
       checks: checkOptions(base.values.check),
     })
   }
@@ -355,7 +365,16 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     c: Context,
     base: Omit<KbFormModel, 'workspaces' | 'deliverables' | 'checks'>,
     status = 200,
-  ) => c.html(page(<KbFormPage model={await formModel(base)} />), status as ContentfulStatusCode)
+  ) => {
+    const model = await formModel(base)
+    if (base.mode === 'edit' && JSON.stringify(model.values) !== JSON.stringify(base.values))
+      return messagePage(c, 409, '无法完整显示这条知识', {
+        code: 'secret_detected',
+        message: '内容有遮挡，保存会覆盖原文。请在本机核对原文件。',
+        problems: [],
+      })
+    return c.html(page(<KbFormPage model={model} />), status as ContentfulStatusCode)
+  }
 
   const formTierOf = (id: string): KbFormTier | null => {
     const k = classifyEntryId(id)?.kind
@@ -476,13 +495,18 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       })
     }
     if (!gate.authed(c)) return gate.login(c)
-    const form = await readLimitedForm(c, SMALL_FORM_MAX_BYTES)
+    const form = await readLimitedForm(c, 144 * 1024) // 64 KiB 正文按 CRLF 传输，另留表单开销
     if (!form.ok) {
-      return messagePage(c, 400, '没有保存', {
-        code: form.error.code,
-        message: hide(webWording(form.error.message)),
-        problems: [],
-      })
+      return messagePage(
+        c,
+        (form.error.details as { reason?: string } | undefined)?.reason === TOO_LARGE ? 413 : 400,
+        '没有保存',
+        {
+          code: form.error.code,
+          message: hide(webWording(form.error.message)),
+          problems: [],
+        },
+      )
     }
     if ([...form.data.keys()].some((k) => k !== 'tier' && !KB_FORM_FIELDS.has(k))) {
       return messagePage(c, 400, '没有保存', {
@@ -909,7 +933,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         // 种类不在表单里改：按当前的。
         if (tier === 'internal' && header && typeof header.type === 'string')
           values.type = header.type as InternalTypeName
-        return kbFileOf(tier, values, header)
+        return kbFileOf(tier, values, header, current)
       },
       (current, digest) => {
         if (current === null)
@@ -938,6 +962,10 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
           id,
           base: m.base,
           values: m.values,
+          draft: [...form]
+            .filter(([key]) => key !== '_base')
+            .map(([key, items]) => [key, ...items].join('\n'))
+            .join('\n'),
           problems: new Map(),
           error: {
             code: 'entry_changed',

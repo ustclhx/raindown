@@ -144,3 +144,38 @@ describe('日报页的"知识"一行', () => {
     for (const h of [unknown, listed, truncated, clear]) expect(webWordingProblems(h)).toEqual([])
   })
 })
+
+test('差异被遮住时不提供批准入口，仍能驳回', () => {
+  const h = html(
+    <KbReviewPage
+      model={model({ state: 'ready', masked: true, rows, created: false, fingerprint: 'fp' })}
+    />,
+  )
+  expect(h.includes('name="fingerprint"')).toBe(false)
+  expect(h.includes('data-form="suggestion-reject"')).toBe(true)
+})
+
+test('任务里叫 edit 的规范、技能链接到内容页', () => {
+  const h = html(
+    <TaskKnowledge
+      k={{
+        state: 'ok',
+        commit: null,
+        omitted: 0,
+        norms: [
+          {
+            id: 'norms/edit',
+            text: '说明',
+            version: 1,
+            effective_on: '2026-01-01',
+            checked_by: null,
+            now: 'same',
+          },
+        ],
+        skills: [{ id: 'skills/edit', version: '1', description: '', now: 'same' }],
+      }}
+    />,
+  )
+  for (const tier of ['norms', 'skills'])
+    expect(h.includes(`href="/ui/knowledge/entry/${tier}%2Fedit"`)).toBe(true)
+})

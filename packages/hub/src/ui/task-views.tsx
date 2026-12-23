@@ -1,4 +1,5 @@
 /** @jsxImportSource hono/jsx */
+
 import {
   BOARD_COLUMN_LABELS,
   BOARD_COLUMNS,
@@ -27,7 +28,7 @@ import {
 import type { Child, FC } from 'hono/jsx'
 import { deliverableLabels } from './deliverable-label.ts'
 import { BOARD_LAYOUTS, type BoardLayout, FIELD_PREFIX } from './forms.ts'
-import { AbsoluteTime, Shell, SiteNav, type SiteSection, Time } from './page.tsx'
+import { AbsoluteTime, kbEntryHref, Shell, SiteNav, type SiteSection, Time } from './page.tsx'
 import { READONLY_HELP, type SuggestionCard, SuggestionCardView } from './suggestion-views.tsx'
 
 /**
@@ -1531,7 +1532,7 @@ export const TaskKnowledge: FC<{ k: TaskKnowledgeView }> = ({ k }) => (
                   {n.now === 'gone' ? (
                     <code>{n.id}</code>
                   ) : (
-                    <a href={`/ui/knowledge/entry/${n.id}`}>
+                    <a href={kbEntryHref(n.id)}>
                       <code>{n.id}</code>
                     </a>
                   )}{' '}
@@ -1559,7 +1560,7 @@ export const TaskKnowledge: FC<{ k: TaskKnowledgeView }> = ({ k }) => (
                   {s.now === 'gone' ? (
                     <code>{s.id}</code>
                   ) : (
-                    <a href={`/ui/knowledge/entry/${s.id}`}>
+                    <a href={kbEntryHref(s.id)}>
                       <code>{s.id}</code>
                     </a>
                   )}

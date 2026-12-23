@@ -1,4 +1,5 @@
 /** @jsxImportSource hono/jsx */
+
 import type { Child, FC } from 'hono/jsx'
 import {
   DECISION_STATUS_TEXT,
@@ -9,7 +10,7 @@ import {
   type KbFormValues,
   RESOURCE_KIND_TEXT,
 } from './knowledge-form.ts'
-import { Crumbs, Shell, Time } from './page.tsx'
+import { Crumbs, kbEntryHref, Shell, Time } from './page.tsx'
 import { suggestionHref } from './suggestion-views.tsx'
 import { ErrorBanner, type PageError, TopBar } from './task-views.tsx'
 
@@ -38,9 +39,6 @@ export const SLUG_OF_TIER = {
   research: 'research',
 } as const
 
-/** 条目页地址。标识末段恰好是 `edit` 时，最后一个斜杠写成 `%2F`，免得和编辑页混淆。 */
-export const kbEntryHref = (id: string): string =>
-  `/ui/knowledge/entry/${id.endsWith('/edit') ? `${id.slice(0, -'/edit'.length)}%2Fedit` : id}`
 export const kbEditHref = (id: string): string => `/ui/knowledge/entry/${id}/edit`
 export const kbTierHref = (slug: KbTierSlug, workspace?: string | null): string =>
   `/ui/knowledge/${slug}${workspace ? `?workspace=${encodeURIComponent(workspace)}` : ''}`
@@ -498,6 +496,7 @@ export const KbPatrolPage: FC<{ model: KbPatrolModel }> = ({ model }) => (
 // ---------- 新建与编辑 ----------
 
 export interface KbFormModel {
+  draft?: string
   mode: 'new' | 'edit'
   tier: KbFormTier
   /** 编辑时的标识。 */
@@ -547,9 +546,9 @@ const Text: FC<{
   return (
     <div class="form-field" data-field={name}>
       <label for={id}>{label}</label>
-      {rows ? (
+      {rows || /[\r\n]/.test(value) ? (
         <textarea id={id} name={name} rows={rows} required={required}>
-          {value}
+          {/^[\r\n]/.test(value) ? `\n${value}` : value}
         </textarea>
       ) : (
         <input id={id} name={name} type={type ?? 'text'} value={value} required={required} />
@@ -796,6 +795,12 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
       />
       <h1>{heading}</h1>
       <ErrorBanner error={model.error} />
+      {model.draft !== undefined ? (
+        <details open>
+          <summary>你刚才填写的内容（未保存，可复制）</summary>
+          <pre class="field-text">{model.draft}</pre>
+        </details>
+      ) : null}
       {model.choose_type ? (
         <TypeChooser model={model} />
       ) : (

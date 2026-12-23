@@ -1,4 +1,5 @@
-import { stringify } from 'yaml'
+import { isDeepStrictEqual } from 'node:util'
+import { parseDocument, stringify } from 'yaml'
 import type { FormValues } from './forms.ts'
 import { formValue } from './forms.ts'
 
@@ -180,7 +181,7 @@ function merge(
   current: Record<string, unknown> | null,
   managed: Record<string, unknown>,
 ): Record<string, unknown> {
-  const out: Record<string, unknown> = {}
+  const out: Record<string, unknown> = Object.create(null)
   for (const [k, v] of Object.entries(current ?? {})) {
     if (!Object.hasOwn(managed, k)) out[k] = v
     else if (managed[k] !== undefined) out[k] = managed[k]
@@ -202,6 +203,7 @@ export function kbFileOf(
   tier: Exclude<KbFormTier, 'file'>,
   v: KbFormValues,
   current: Record<string, unknown> | null,
+  original?: string | null,
 ): string {
   let managed: Record<string, unknown>
   if (tier === 'norm') {
@@ -256,12 +258,30 @@ export function kbFileOf(
       ...(workspace === undefined ? {} : { workspace }),
     }
     managed = {
-      name: v.name.trim(),
+      name: str(current?.name ?? v.name.trim()),
       description: v.description.trim(),
       license: opt(v.license),
       compatibility: opt(v.compatibility),
       metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
     }
   }
-  return `---\n${stringify(merge(current, managed))}---\n${bodyOf(v.body)}`
+  const next = merge(current, managed)
+  // 只改正文时，头部连注释、空行和引号都保留。改字段时只碰变化的节点。
+  const parts =
+    original &&
+    /^(\uFEFF?---[ \t]*\r?\n)([\s\S]*?)(\r?\n---[ \t]*(?:\r?\n|$))([\s\S]*)$/.exec(original)
+  if (current && parts) {
+    const [, start, yaml = '', end = '', oldBody = ''] = parts
+    const body = lf(oldBody) === lf(v.body) ? oldBody : bodyOf(v.body)
+    const close = end.endsWith('\n') || !body ? end : `${end}\n`
+    if (isDeepStrictEqual({ ...next }, current)) return start + yaml + close + body
+    const doc = parseDocument(yaml)
+    for (const key of Object.keys(managed)) {
+      if (isDeepStrictEqual(current[key], next[key])) continue
+      if (next[key] === undefined) doc.delete(key)
+      else doc.set(key, next[key])
+    }
+    return start + doc.toString({ lineWidth: 0 }).replace(/\n$/, '') + close + body
+  }
+  return `---\n${stringify(next)}---\n${bodyOf(v.body)}`
 }
