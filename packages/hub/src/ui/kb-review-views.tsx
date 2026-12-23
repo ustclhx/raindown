@@ -61,7 +61,8 @@ export const visibleControls = (text: string) =>
 export interface KbReviewModel {
   id: string
   state: SuggestionState
-  workspace: string
+  /** 项目名称。 */
+  project: string
   by: string
   by_in_scope: boolean
   created_at: string
@@ -375,7 +376,7 @@ export const KbReviewPage: FC<{ model: KbReviewModel }> = ({ model }) => {
           <ErrorBanner error={model.error} />
           <h1 class="goal">知识修改：{model.title ?? model.path}</h1>
           <p class="sid">
-            <code>{model.id}</code> · {model.workspace} · {model.by} 提的 ·{' '}
+            <code>{model.id}</code> · {model.project} · {model.by} 提的 ·{' '}
             <Time iso={model.created_at} now={model.now} /> ·{' '}
             <span data-state={model.state}>{STATE_TEXT[model.state]}</span>
             {model.external ? (

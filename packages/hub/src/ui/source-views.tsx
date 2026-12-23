@@ -18,6 +18,7 @@ import {
 import type { FC } from 'hono/jsx'
 import { ProjectOutcomes, type ProjectOutcomesModel } from './outcome-views.tsx'
 import { AbsoluteTime, Crumbs, Shell, Time } from './page.tsx'
+import { GLOBAL_REF, projectId } from './project-names.ts'
 import { ErrorBanner, type PageError, TopBar } from './task-views.tsx'
 
 /**
@@ -28,7 +29,7 @@ import { ErrorBanner, type PageError, TopBar } from './task-views.tsx'
  */
 
 /** 日报页里项目一节的锚点（`ws/demo` → `project-demo`）。 */
-export const reportAnchor = (ref: string) => `project-${ref.replace(/^ws\//, '')}`
+export const reportAnchor = (ref: string) => `project-${projectId(ref)}`
 
 /** 探测间隔：一小时以上写成小时。 */
 export const intervalText = (minutes: number) =>
@@ -38,11 +39,10 @@ export const intervalText = (minutes: number) =>
       ? '24 小时（每天一次）'
       : `${minutes / 60} 小时`
 
-export const projectHref = (ref: string) =>
-  `/ui/projects/${encodeURIComponent(ref.replace(/^ws\//, ''))}`
+export const projectHref = (ref: string) => `/ui/projects/${encodeURIComponent(projectId(ref))}`
 export const NEW_PROJECT_HREF = '/ui/projects/new'
 /** 除了自带的 ws/global，有没有自己建的项目。 */
-export const hasOwnProject = (refs: readonly string[]) => refs.some((ref) => ref !== 'ws/global')
+export const hasOwnProject = (refs: readonly string[]) => refs.some((ref) => ref !== GLOBAL_REF)
 export const sourceHref = (id: string) => `/ui/sources/${encodeURIComponent(id)}`
 
 // ---------- 状态 ----------
@@ -104,6 +104,7 @@ const LastAt: FC<{ status: SourceStateView | null; now: number }> = ({ status, n
 
 export interface ProjectRow {
   ref: string
+  name: string
   sources: number
   failing: number
   interrupted: number
@@ -151,7 +152,8 @@ export const ProjectsPage: FC<{ model: ProjectsModel }> = ({ model }) => (
           <ul class="role-list project-list">
             {model.projects.map((p) => (
               <li data-project={p.ref}>
-                <a href={projectHref(p.ref)}>{p.ref}</a>
+                <a href={projectHref(p.ref)}>{p.name}</a>{' '}
+                <span class="sid">标识 {projectId(p.ref)}</span>
                 <span class="meta">
                   数据源 <b data-count="sources">{p.sources}</b> 个
                   {p.failing > 0 ? (
@@ -329,6 +331,7 @@ export interface Notice {
 
 export interface ProjectModel {
   ref: string
+  name: string
   sources: SourceRow[]
   suggestions: SuggestionRow[]
   /** 决策成效（add-decision-outcomes 第 7 节）：放在页面最上面；没接上时为 null。 */
@@ -364,13 +367,13 @@ const NoticeBox: FC<{ notice: Notice | null }> = ({ notice }) =>
   ) : null
 
 export const ProjectPage: FC<{ model: ProjectModel }> = ({ model }) => (
-  <Shell title={`${model.ref} · 项目 · Raindown`}>
+  <Shell title={`${model.name} · 项目 · Raindown`}>
     <body>
       <TopBar current="projects" />
       <main class="task-page project-page" data-project={model.ref}>
-        <Crumbs trail={[{ label: '项目', href: '/ui/projects' }, { label: model.ref }]} />
+        <Crumbs trail={[{ label: '项目', href: '/ui/projects' }, { label: model.name }]} />
         <NoticeBox notice={model.notice} />
-        <h1>{model.ref}</h1>
+        <h1>{model.name}</h1>
         <p class="lead-actions">
           <a
             class="btn primary"
@@ -726,6 +729,8 @@ const SourceFields: FC<{
 
 export interface NewSourceModel {
   ref: string
+  /** 项目名称。 */
+  project: string
   values: SourceFormValues
   writers: WriterChoice[]
   problems: SourceProblems
@@ -733,14 +738,14 @@ export interface NewSourceModel {
 }
 
 export const NewSourcePage: FC<{ model: NewSourceModel }> = ({ model }) => (
-  <Shell title={`新建数据源 · ${model.ref} · Raindown`}>
+  <Shell title={`新建数据源 · ${model.project} · Raindown`}>
     <body>
       <TopBar current="projects" />
       <main class="task-page">
         <Crumbs
           trail={[
             { label: '项目', href: '/ui/projects' },
-            { label: model.ref, href: projectHref(model.ref) },
+            { label: model.project, href: projectHref(model.ref) },
             { label: '新建数据源' },
           ]}
         />
@@ -797,6 +802,8 @@ export interface SourcePageModel {
   /** 文件读不出时为 null。 */
   name: string | null
   workspace: string | null
+  /** 项目名称；文件读不出时为 null。 */
+  project: string | null
   origin: 'internal' | 'external' | null
   kind: 'probe' | 'push' | null
   retention_days: number | null
@@ -1093,7 +1100,7 @@ export const SourcePage: FC<{ model: SourcePageModel }> = ({ model }) => {
             trail={[
               { label: '项目', href: '/ui/projects' },
               ...(model.workspace
-                ? [{ label: model.workspace, href: projectHref(model.workspace) }]
+                ? [{ label: model.project ?? '', href: projectHref(model.workspace) }]
                 : []),
               { label: model.id },
             ]}

@@ -17,6 +17,8 @@ import type { Child, FC } from 'hono/jsx'
 
 /** 页面上的一个条目：正文与输出片段已在路由中脱敏。 */
 export interface UiItem {
+  /** 来自哪个项目（名称）；不属于某个项目的为 null。 */
+  project: string | null
   external?: boolean
   item: InboxItemView
   title: string
@@ -140,7 +142,7 @@ const Meta: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
   const tag = tagOf(item)
   return (
     <div class="meta">
-      {item.workspace ? <span class="ws">{item.workspace}</span> : null}
+      {entry.project ? <span class="ws">{entry.project}</span> : null}
       <span class="tag">{tag}</span>
       {entry.external && item.source === 'suggestion' ? (
         <span class="tag external" data-external="true">

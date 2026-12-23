@@ -199,13 +199,13 @@ describe('顶层导航', () => {
     const projectHref = /<li data-project="ws\/demo"><a href="([^"]+)">/.exec(list.html)?.[1]
     expect(projectHref).toBe(PROJECT)
     const project = await b.get(projectHref as string)
-    expect(crumbsOf(project.html)).toBe('项目 › ws/demo')
+    expect(crumbsOf(project.html)).toBe('项目 › demo')
     const sourceHref = /<li data-source="demo-site"><a href="([^"]+)">/.exec(project.html)?.[1]
     expect(sourceHref).toBe('/ui/sources/demo-site')
     const source = await b.get(sourceHref as string)
     expect(source.status).toBe(200)
     expect(titleOf(source.html)).toContain('官网健康检查')
-    expect(crumbsOf(source.html)).toBe('项目 › ws/demo › demo-site')
+    expect(crumbsOf(source.html)).toBe('项目 › demo › demo-site')
     expect(
       navOf(source.html)
         .filter((n) => n.current)
@@ -333,7 +333,7 @@ describe('项目页与数据源页', () => {
     const b = await browser(h)
     const form = await b.get(`${PROJECT}/sources/new`)
     expect(form.status).toBe(200)
-    expect(crumbsOf(form.html)).toBe('项目 › ws/demo › 新建数据源')
+    expect(crumbsOf(form.html)).toBe('项目 › demo › 新建数据源')
     const fields = {
       id: 'site',
       name: '官网',

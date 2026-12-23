@@ -8,7 +8,6 @@ import {
   dataSourceOf,
   externalExit,
   hideSecrets,
-  loadWorkspaces,
   localDate,
   type PutDataRequest,
   parsePutDataRequest,
@@ -49,6 +48,7 @@ import {
   TOO_LARGE,
 } from './forms.ts'
 import type { OutcomePages } from './outcome-routes.tsx'
+import { loadProjectNames } from './project-names.ts'
 import { ReportNotFoundPage, ReportPage } from './report-views.tsx'
 import {
   emptyProjectForm,
@@ -235,10 +235,8 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     problems: [],
   })
 
-  const workspaceRefs = async (): Promise<string[]> => {
-    const loaded = await loadWorkspaces(deps.home)
-    return loaded.ok ? loaded.data.workspaces.map((w) => w.ref) : []
-  }
+  const projectNames = () => loadProjectNames(deps.home, hide)
+  const workspaceRefs = async (): Promise<readonly string[]> => (await projectNames()).refs
 
   /** 地址里的项目：`/ui/projects/demo` 对应 `ws/demo`。 */
   const refOf = (c: Context) => `ws/${c.req.param('id') ?? ''}`
@@ -454,6 +452,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     extra: Partial<SourcePageModel> & { retryUpload?: string } = {},
   ): Promise<SourcePageModel> => {
     const file = detail.source
+    const names = await projectNames()
     // 标题、来源标记和采样必须来自同一份配置，不能在两次读取之间混入另一种来源。
     const source = file ? dataSourceOf(id, file) : null
     const status = stateOf(detail.status)
@@ -462,13 +461,14 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       id,
       name: file ? hide(sanitizeExternal(file.name)) : null,
       workspace: file?.workspace ?? null,
+      project: file ? names.of(file.workspace) : null,
       origin: file?.origin ?? null,
       kind: file ? (file.probe ? 'probe' : 'push') : null,
       retention_days: file?.retention_days ?? null,
       probe: file?.probe
         ? { url: hide(file.probe.url), every_minutes: file.probe.every_minutes }
         : null,
-      fileProblems: detail.problems.map((p) => hide(sourceWords(p.message))),
+      fileProblems: detail.problems.map((p) => hide(names.inText(sourceWords(p.message)))),
       status,
       failing:
         source && status?.state === 'failing' ? failingNames(source, status.failing_subjects) : [],
@@ -533,14 +533,15 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
 
   app.get('/projects', async (c) => {
     if (!gate.authed(c)) return gate.login(c)
-    const refs = await workspaceRefs()
+    const names = await projectNames()
     const listed = await deps.sources.list({ kind: 'user' })
     const sources = listed.ok ? listed.data.sources : []
     const pending = deps.ledger.listSuggestions({ state: 'pending' })
-    const projects: ProjectRow[] = refs.map((ref) => {
+    const projects: ProjectRow[] = names.refs.map((ref) => {
       const mine = sources.filter((s) => s.workspace === ref)
       return {
         ref,
+        name: names.of(ref),
         sources: mine.length,
         failing: mine.filter((s) => s.status?.state === 'failing').length,
         interrupted: mine.filter((s) => s.status?.state === 'interrupted').length,
@@ -588,6 +589,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         <ProjectPage
           model={{
             ref,
+            name: (await projectNames()).of(ref),
             sources: sources.flatMap((s) =>
               s.name === null || s.origin === null || s.kind === null
                 ? []
@@ -724,6 +726,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
               prev: date === '0000-01-01' ? null : shiftDate(date, -1),
               next: date >= t ? null : shiftDate(date, 1),
               latest: report ? null : (reports.latest()?.date ?? null),
+              projects: await projectNames(),
               names,
               outcomes: report?.outcomes
                 ? (deps.outcomes?.report(report.outcomes.map((o) => o.record)) ?? new Map())
@@ -750,6 +753,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         <NewSourcePage
           model={{
             ref,
+            project: (await projectNames()).of(ref),
             values: redisplay(values),
             writers: await writerChoices(ref),
             problems,

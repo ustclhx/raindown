@@ -603,3 +603,35 @@ describe('角色页：经验与两项能力', () => {
     expect(label(fr.html, 'kb_research').includes('disabled')).toBe(false)
   })
 })
+
+describe('知识页的"全局"只有一个（add-project-names）', () => {
+  test('内部知识：不写项目的和写着 ws/global 的都在"全局"里；笔记表单不并列同名的两项', async () => {
+    const e = await setup()
+    put(e.e, 'internal/a.md', doc(internalHeaderOf('note', { title: '没写项目' }), '正文\n'))
+    put(
+      e.e,
+      'internal/b.md',
+      doc(internalHeaderOf('note', { title: '写着全局', workspace: 'ws/global' }), '正文\n'),
+    )
+    put(
+      e.e,
+      'internal/c.md',
+      doc(internalHeaderOf('note', { title: '别的项目', workspace: WS }), '正文\n'),
+    )
+    await commitBrain(e.e)
+    for (const q of ['global', 'ws%2Fglobal']) {
+      const r = await open(e, `/ui/knowledge/internal?workspace=${q}`)
+      expect([
+        r.text.includes('没写项目'),
+        r.text.includes('写着全局'),
+        r.text.includes('别的项目'),
+      ]).toEqual([true, true, false])
+      const nav = /<nav class="board-filter"[\s\S]*?<\/nav>/.exec(r.html)?.[0] ?? ''
+      expect(nav.match(/>全局<\/a>/g)).toHaveLength(1)
+      expect(nav).toMatch(/aria-current="true">全局</)
+    }
+    const form = await open(e, '/ui/knowledge/new?tier=internal&type=note')
+    expect(form.html).not.toContain('<option value="ws/global"')
+    expect(form.text).toContain('全局（不属于某个项目）')
+  })
+})

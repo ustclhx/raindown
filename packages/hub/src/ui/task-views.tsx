@@ -38,6 +38,7 @@ import {
   TaskSuggestions,
 } from './outcome-views.tsx'
 import { AbsoluteTime, kbEntryHref, Shell, SiteNav, type SiteSection, Time } from './page.tsx'
+import type { ProjectNames } from './project-names.ts'
 import { READONLY_HELP, type SuggestionCard, SuggestionCardView } from './suggestion-views.tsx'
 
 /**
@@ -147,6 +148,8 @@ export interface BoardCard {
   id: string
   goal: string
   workspace: string
+  /** 项目名称。 */
+  project: string
   kind: 'delivery' | 'managed'
   status: TaskView['status']
   stage: TaskStage | null
@@ -171,7 +174,7 @@ export interface BoardModel {
   /** 当前的项目筛选；不筛选时为 null。 */
   workspace: string | null
   /** 可以筛选的项目。 */
-  workspaces: string[]
+  projects: ProjectNames
   /** 未结束的任务全部、完成的取最近 50 张；同一份数据给三种排列用。 */
   cards: BoardCard[]
   /** 待批的建议（D18）：放在"等你"一组，三种排列都有，项目筛选同样生效。 */
@@ -209,7 +212,7 @@ const TaskCard: FC<{ card: BoardCard; now: number }> = ({ card, now }) => (
       <a href={taskHref(card.id)}>{card.goal}</a>
     </h3>
     <div class="meta">
-      <span class="ws">{card.workspace}</span>
+      <span class="ws">{card.project}</span>
       <span class="tag">{KIND_LABEL[card.kind]}</span>
       {card.readonly ? (
         <span class="tag" data-badge="readonly">
@@ -321,12 +324,12 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
             <a href={boardHref({})} aria-current={model.workspace === null ? 'true' : undefined}>
               全部项目
             </a>
-            {model.workspaces.map((ws) => (
+            {model.projects.refs.map((ws) => (
               <a
                 href={boardHref({ workspace: ws })}
                 aria-current={ws === model.workspace ? 'true' : undefined}
               >
-                {ws}
+                {model.projects.of(ws)}
               </a>
             ))}
           </nav>
@@ -342,7 +345,7 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
                 const row = cards.filter((c) => c.workspace === ws)
                 return (
                   <section class="project-row" data-project={ws}>
-                    <h2 class="project-name">{ws}</h2>
+                    <h2 class="project-name">{model.projects.of(ws)}</h2>
                     <div class="project-groups">
                       {BOARD_COLUMNS.map((col) => (
                         <Group
@@ -378,7 +381,7 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
 // ---------- 新建任务 ----------
 
 export interface NewTaskModel {
-  workspaces: string[]
+  projects: ProjectNames
   /** 合法的约定：名字、标题与版本。 */
   deliverables: { name: string; title: string; version: string }[]
   values: {
@@ -421,8 +424,10 @@ const Choice: FC<{
   what: string
   options: { value: string; label: string }[]
   selected: string
+  /** 选过的那一项不在列表里时怎么称呼它；缺省写它的值。 */
+  selectedLabel?: string
   submitted: boolean
-}> = ({ id, name, what, options, selected, submitted }) => {
+}> = ({ id, name, what, options, selected, selectedLabel, submitted }) => {
   const known = options.some((o) => o.value === selected)
   return (
     <>
@@ -441,7 +446,7 @@ const Choice: FC<{
       </select>
       {!known && submitted && selected ? (
         <p class="field-problems" role="alert" data-unavailable={name}>
-          原来选的{what}「{selected}」现在不可用，请重新选择
+          原来选的{what}「{selectedLabel ?? selected}」现在不可用，请重新选择
         </p>
       ) : null}
     </>
@@ -468,7 +473,10 @@ const AssigneeChoice: FC<{ model: NewTaskModel }> = ({ model }) => {
           </option>
         ) : null}
         {model.assignees.map((g) => (
-          <optgroup label={`项目 ${g.workspace} 里的角色`} data-workspace={g.workspace}>
+          <optgroup
+            label={`项目“${model.projects.of(g.workspace)}”里的角色`}
+            data-workspace={g.workspace}
+          >
             {g.roles.map((r) => (
               <option value={r.id} selected={r.id === chosen}>
                 {r.name && r.name !== r.id ? `${r.name}（${r.id}）` : r.id}
@@ -543,8 +551,12 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
               id="nt-workspace"
               name="workspace"
               what="项目"
-              options={model.workspaces.map((ws) => ({ value: ws, label: ws }))}
+              options={model.projects.refs.map((ws) => ({
+                value: ws,
+                label: model.projects.of(ws),
+              }))}
               selected={v.workspace}
+              selectedLabel={model.projects.of(v.workspace)}
               submitted={model.submitted === true}
             />
             <label for="nt-goal">目标（必填）</label>
@@ -676,6 +688,8 @@ export interface EvidenceModel {
 
 export interface TaskPageModel {
   task: TaskView
+  /** 项目名称。 */
+  project: string
   stage: TaskStage | null
   /** 阶段的补充说明（core 的 taskStageNote）；没有为 null。 */
   stage_note: string | null
@@ -1625,7 +1639,7 @@ const Contract: FC<{ model: TaskPageModel }> = ({ model }) => {
       <h2>基本信息</h2>
       <dl>
         <dt>项目</dt>
-        <dd>{task.workspace}</dd>
+        <dd>{model.project}</dd>
         <dt>类型</dt>
         <dd>{KIND_LABEL[c.kind]}</dd>
         <dt>状态</dt>
@@ -1665,8 +1679,8 @@ const Contract: FC<{ model: TaskPageModel }> = ({ model }) => {
             <dt>参考资料</dt>
             <dd>
               <ul>
-                {c.context.map((ref) => (
-                  <li>{ref}</li>
+                {c.context.map((item) => (
+                  <li>{item}</li>
                 ))}
               </ul>
             </dd>

@@ -14,7 +14,6 @@ import {
   jsonBytes,
   listDeliverables,
   loadDeliverable,
-  loadWorkspaces,
   localDate,
   MISCONFIGURED_TEXT,
   NETWORK_AGENT_TOOLS,
@@ -69,6 +68,7 @@ import {
   SMALL_FORM_MAX_BYTES,
   TOO_LARGE,
 } from './forms.ts'
+import { loadProjectNames, type ProjectNames } from './project-names.ts'
 import {
   type AutomationModel,
   type ConfigModel,
@@ -308,10 +308,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     problems: [],
   })
 
-  const workspaceRefs = async (): Promise<string[]> => {
-    const loaded = await loadWorkspaces(deps.home)
-    return loaded.ok ? loaded.data.workspaces.map((w) => w.ref) : []
-  }
+  const projectNames = () => loadProjectNames(deps.home, hide)
 
   /** 写入口：先查同源，再查会话，通过后才读表单。 */
   const write = (
@@ -418,11 +415,12 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
   app.get('/roles', async (c) => {
     if (!gate.authed(c)) return gate.login(c)
     const listed = await deps.principals.list()
+    const projects = await projectNames()
     const roles: RoleListItem[] = listed.ok
       ? await Promise.all(
           listed.data.roles.map(async (r) => {
             const shown = kindDisplay(r)
-            const problems = r.problems.map((p) => p.message)
+            const problems = r.problems.map((p) => projects.inText(p.message))
             if (shown.mismatch) problems.push(KIND_MISMATCH_LIST_TEXT)
             return {
               id: r.id,
@@ -437,7 +435,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
           }),
         )
       : []
-    return c.html(page(<RolesPage roles={hideAll(roles)} now={deps.now()} />))
+    return c.html(page(<RolesPage roles={hideAll(roles)} projects={projects} now={deps.now()} />))
   })
 
   // ---------- 向导第 ① 步与新建 ----------
@@ -464,7 +462,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         <WizardPage
           model={{
             values: hideAll(values),
-            workspaces: hideAll(await workspaceRefs()),
+            projects: await projectNames(),
             error,
             problems,
           }}
@@ -759,10 +757,12 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
    * 自动化区（D9、D18）：每条规则的三句话与每天上限；今天开了几张、今天没开成的原因取账本的当天计数；
    * 此刻的配置问题与写入、触发时同一个判断，写明是哪一条哪一项。不是自动化类别的角色没有这一区。
    */
-  const automationModel = async (role: Principal): Promise<AutomationModel | null> => {
+  const automationModel = async (
+    role: Principal,
+    projects: ProjectNames,
+  ): Promise<AutomationModel | null> => {
     if (role.kind !== 'automated') return null
     const rules = role.automation ?? []
-    const workspaces = await workspaceRefs()
     const at = deps.now()
     const day = localDate(new Date(at))
     // 只为走索引：当天之前足够早的时刻（与求值处同一个下界）。
@@ -808,11 +808,11 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
           rule,
           i,
           role,
-          ruleFilesSync(deps.home, rule, workspaces, deps.registeredSecrets),
-        ).map((p) => ({ item: ruleItemText(p.path), message: p.message }))
+          ruleFilesSync(deps.home, rule, projects.refs, deps.registeredSecrets),
+        ).map((p) => ({ item: ruleItemText(p.path), message: projects.inText(p.message) }))
         return {
           id: rule.id,
-          when_text: ruleWhenText(rule),
+          when_text: projects.inText(ruleWhenText(rule)),
           if_text: ruleIfText(rule, titleOf),
           then_text: ruleThenText(rule, titleOf),
           per_day: rule.per_day,
@@ -863,7 +863,8 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     }
     // 类别锁定时，表单显示的就是实际会保存的那一个（提交端也按它补）。
     const values: RoleFormValues = lockedKind === null ? typed : { ...typed, kind: lockedKind }
-    const problems = summary.problems.map((p) => p.message)
+    const projects = await projectNames()
+    const problems = summary.problems.map((p) => projects.inText(p.message))
     if (mismatch) {
       problems.push(
         '文件里的类别与已锁定的类别不一致，凭据暂时不能用。保存会恢复为下方选中的类别。',
@@ -900,11 +901,11 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         problems,
         values,
         kindLocked: lockedKind !== null,
-        workspaces: await workspaceRefs(),
+        projects,
         credentials,
         preview: role ? await preview(role) : null,
         result: extra.result ?? (stored?.kind === 'result' ? stored.result : null),
-        automation: role ? await automationModel(role) : null,
+        automation: role ? await automationModel(role, projects) : null,
         // 经验（add-reviewed-knowledge D11）：与任务说明同一个函数，按项目列出它此刻会带进任务说明的条目。
         experience: role
           ? role.workspaces.map((ws) => ({

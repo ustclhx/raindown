@@ -7,6 +7,7 @@ import {
   PRINCIPAL_CAPABILITY_TEXT,
 } from '@raindown/core'
 import { Glob } from 'bun'
+import { ProjectNames } from '../src/ui/project-names.ts'
 import { WizardPage } from '../src/ui/role-views.tsx'
 import { visibleText } from './web-wording.ts'
 
@@ -33,7 +34,7 @@ describe('能力名只有一处', () => {
             claim_minutes: '',
             reads_external: false,
           },
-          workspaces: [],
+          projects: new ProjectNames(),
           error: null,
           problems: new Map(),
         },
