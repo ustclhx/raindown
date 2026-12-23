@@ -1333,6 +1333,18 @@ describe('交付任务的策略识别（add-delivery-tasks D13）', () => {
     ).toMatchObject({ level: 'draft-approve', actions: [{ guarded: true }] })
   })
 
+  test('新建项目识别为受保护的 workspace.manage：通配 auto 交给使用者；只读的 ws 命令不算（add-workspace-create）', () => {
+    const command = 'raindown ws create shop --name 小店 --description 卖东西 --repo /tmp/shop'
+    expect(classifyAction({ tool: 'Bash', command })).toEqual(['tool:Bash', 'workspace.manage'])
+    expect(RAINDOWN_TOOL_ACTIONS.ws_create).toBe('workspace.manage')
+    expect(GUARDED_ACTIONS).toContain('workspace.manage')
+    for (const rules of [[rule('*', '*')], [rule('dev', '*')], [rule('*', 'workspace.manage')]]) {
+      expect(judge(rules, { tool: 'Bash', command }).level).toBe('draft-approve')
+    }
+    for (const read of ['raindown ws list', 'raindown ws brief demo', 'raindown ws resources demo'])
+      expect(classifyAction({ tool: 'Bash', command: read })).toEqual(['tool:Bash'])
+  })
+
   test('数据源写命令识别为受保护的 source.manage、写数据为 data.put：通配 auto 交给使用者，精确规则才放行（add-observations-and-triage）', () => {
     const cases: [string, string][] = [
       [

@@ -75,6 +75,9 @@ const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   'POST /ui/roles/:id/wake-test',
   'GET /ui/roles/:id/trials/:run',
   'GET /ui/projects',
+  // 新建项目（add-workspace-create）
+  'GET /ui/projects/new',
+  'POST /ui/projects',
   'GET /ui/projects/:id',
   'GET /ui/projects/:id/sources/new',
   'GET /ui/reports/:date',

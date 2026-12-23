@@ -72,6 +72,13 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
   'hub-tokens-issue': async () => post('/v1/hub/tokens'),
   'hub-tokens-list': async () => ({ path: '/v1/hub/tokens' }),
   'hub-tokens-revoke': async () => post('/v1/hub/tokens/tok_ffffffffffff/revoke'),
+  'workspaces-create': async (_h, caller) =>
+    post('/v1/workspaces', {
+      id: `new-${caller}-${Math.random().toString(36).slice(2, 8)}`,
+      name: '新项目',
+      description: '守卫表用',
+      kind: 'function',
+    }),
   'roles-list': async () => ({ path: '/v1/roles' }),
   'roles-show': async () => ({ path: '/v1/roles/bot' }),
   'roles-add': async () => post('/v1/roles'),

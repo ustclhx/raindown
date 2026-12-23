@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
-import { parse } from 'yaml'
+import { parse, YAMLParseError } from 'yaml'
 import { raindownPaths } from './home.ts'
 import { fail, ok, type Result } from './result.ts'
 import { type Role, reviewerRoleProblem } from './roles.ts'
@@ -55,6 +55,12 @@ export const GLOBAL_WORKSPACE: Workspace = {
   github: defaultGithubConfig(),
 }
 
+/** 写到一个没有的项目时怎么办：先看有哪些，没有就新建（add-workspace-create）。 */
+export const CREATE_WORKSPACE_HINT =
+  '用 raindown ws list 看现在有哪些项目；要新建，用 raindown ws create 或打开网页的“项目”页'
+export const missingWorkspaceText = (refs: string) =>
+  `项目不存在：${refs}。${CREATE_WORKSPACE_HINT}`
+
 /**
  * 读取 `config/workspaces/*.yaml`（resource-registry）。目录不存在时只返回 `ws/global`；
  * 单个文件的格式问题记入 issues，不会让整体失败。
@@ -99,6 +105,15 @@ export function loadWorkspacesSync(home: string): Result<WorkspaceSet> {
   return workspaceSetOf(home, dir, names, texts)
 }
 
+/** 项目文件读不了或不是 YAML：只写位置和怎么改，不带解析器的英文原文。 */
+function unreadableText(err: unknown): string {
+  if (err instanceof YAMLParseError) {
+    const at = err.linePos?.[0]
+    return `不是合法的 YAML${at ? `（第 ${at.line} 行第 ${at.col} 列附近）` : ''}：请检查缩进、冒号后面的空格，以及成对的引号和括号`
+  }
+  return '文件读不了：请确认它是普通文件，并且你有读取权限'
+}
+
 const workspaceFileNames = (all: string[]) =>
   all.filter((n) => /\.ya?ml$/.test(n) && !n.startsWith('.')).sort()
 
@@ -123,7 +138,7 @@ function workspaceSetOf(
       if (text instanceof Error) throw text
       data = parse(text ?? '')
     } catch (err) {
-      issues.push(issue('invalid_yaml', `不是合法的 YAML：${(err as Error).message}`))
+      issues.push(issue('invalid_yaml', unreadableText(err)))
       continue
     }
     let parsed = workspaceSchema.safeParse(data)
@@ -149,11 +164,23 @@ function workspaceSetOf(
     }
     const ws = parsed.data
     if (ws.id !== base) {
-      issues.push(issue('workspace_id_mismatch', `id "${ws.id}" 与文件名 "${base}" 不一致`, 'id'))
+      issues.push(
+        issue(
+          'workspace_id_mismatch',
+          `id "${ws.id}" 与文件名 "${base}" 不一致，请改成一样的`,
+          'id',
+        ),
+      )
       continue
     }
     if (ws.id === 'global') {
-      issues.push(issue('workspace_reserved', 'ws/global 是隐式 workspace，不能定义', 'id'))
+      issues.push(
+        issue(
+          'workspace_reserved',
+          'ws/global 是 Raindown 自带的项目，不能另外定义；请换一个标识和文件名',
+          'id',
+        ),
+      )
       continue
     }
     workspaces.push({

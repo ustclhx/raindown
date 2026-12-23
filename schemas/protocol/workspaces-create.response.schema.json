@@ -1,0 +1,71 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/workspaces-create.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "workspace": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "ref": {
+              "type": "string",
+              "description": "完整标识 ws/<id>"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "product",
+                "function"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "repos": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "file": {
+              "type": "string",
+              "description": "项目文件，相对数据目录"
+            }
+          },
+          "required": [
+            "id",
+            "ref",
+            "kind",
+            "name",
+            "description",
+            "repos",
+            "file"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "workspace"
+      ],
+      "additionalProperties": false,
+      "title": "POST /v1/workspaces"
+    }
+  },
+  "required": [
+    "ok",
+    "data"
+  ],
+  "additionalProperties": false
+}

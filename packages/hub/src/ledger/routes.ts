@@ -91,6 +91,7 @@ export function respond<T>(
 }
 
 const USER_ONLY_WHAT: Partial<Record<EndpointName, string>> = {
+  'workspaces-create': '新建项目',
   'tasks-accept': '签收结果单',
   'tasks-return': '退回结果单',
   'tasks-reply': '回复卡住的任务',

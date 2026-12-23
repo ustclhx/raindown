@@ -80,6 +80,8 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   'hub-tokens-issue': row(BAD, UO, UO, SD, UO, F, F, F, U),
   'hub-tokens-list': row('200', UO, UO, SD, UO, F, F, F, U),
   'hub-tokens-revoke': row('404 not_found', UO, UO, SD, UO, F, F, F, U),
+  // 新建项目（add-workspace-create）：只给本人，本人那格真的建一个。
+  'workspaces-create': row('201', UO, UO, SD, UO, F, F, F, U),
   'roles-list': row('200', UO, UO, SD, UO, F, F, F, U),
   'roles-show': row('200', UO, UO, SD, UO, F, F, F, U),
   'roles-add': row(BAD, UO, UO, SD, UO, F, F, F, U),
