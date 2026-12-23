@@ -17,7 +17,7 @@ export const suggestionHref = (id: string) => `/ui/suggestions/${encodeURICompon
 
 export type SuggestionState = 'pending' | 'approved' | 'rejected' | 'superseded'
 
-const STATE_TEXT: Record<SuggestionState, string> = {
+export const SUGGESTION_STATE_TEXT: Record<SuggestionState, string> = {
   pending: '待批准',
   approved: '已批准',
   rejected: '已驳回',
@@ -316,7 +316,7 @@ export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) =>
           <p class="sid">
             <code>{model.id}</code> · {model.workspace} · {model.by} 提的 ·{' '}
             <Time iso={model.created_at} now={model.now} /> ·{' '}
-            <span data-state={model.state}>{STATE_TEXT[model.state]}</span>
+            <span data-state={model.state}>{SUGGESTION_STATE_TEXT[model.state]}</span>
             {model.external ? (
               <span class="tag external" data-external="true">
                 含外部内容

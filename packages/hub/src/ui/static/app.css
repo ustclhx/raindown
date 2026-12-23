@@ -2575,3 +2575,54 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   color: var(--muted);
   font-size: 11.5px;
 }
+
+/* 决策成效（add-decision-outcomes 第 7 节）：结论小标各有文字，颜色只是辅助。达标绿、未达标红、
+   证据不足琥珀（和未达标分开）、在测与补判用主色。项目页"当前关注"的下次判定加粗。 */
+.task-page .verdict {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 0 6px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.task-page .verdict[data-verdict="met"] {
+  color: var(--ok);
+}
+
+.task-page .verdict[data-verdict="missed"] {
+  color: var(--danger);
+}
+
+.task-page .verdict[data-verdict="insufficient"] {
+  color: var(--dec-text);
+  border-style: dashed;
+}
+
+.task-page .verdict[data-verdict="pending"],
+.task-page .verdict[data-verdict="late"] {
+  color: var(--accent);
+}
+
+.task-page .outcome-focus {
+  margin: 0 0 6px;
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.task-page .outcome-focus:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.task-page .outcome-next {
+  margin: 4px 0 0;
+}
+
+.task-page section.outcomes > h3 {
+  margin: 12px 0 4px;
+}

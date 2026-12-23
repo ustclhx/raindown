@@ -56,9 +56,10 @@ import type { HubLogger } from '../server/maintenance.ts'
 /** "度量没能生效"每批最多新开几条（D3）。 */
 const UNFIXABLE_ITEMS_PER_BATCH = 20
 
-/** 成效页与项目页的地址（第 7 节的页面；页面上线前点开是 404）。 */
-const outcomePagePath = (record: string) => `/ui/outcomes/${record}`
-const projectPagePath = (workspace: string) => `/ui/projects/${workspace.slice('ws/'.length)}`
+/** 成效页与项目页的地址（第 7 节的页面也用这两个，地址只在这里定）。 */
+export const outcomePagePath = (record: string) => `/ui/outcomes/${record}`
+export const projectPagePath = (workspace: string) =>
+  `/ui/projects/${workspace.slice('ws/'.length)}`
 
 /** 收件箱编号（D8）。 */
 const outcomeItemId = (record: string) => `oc.${record}`
@@ -84,10 +85,10 @@ export function localDayStart(date: string): number {
   return new Date(y, m - 1, d).getTime()
 }
 
-type SourceMap = ReadonlyMap<string, OutcomeSourceRead>
+export type SourceMap = ReadonlyMap<string, OutcomeSourceRead>
 
 /** 数据源目录读成按标识的读取结果；目录读不出来为 null。 */
-function sourceMapOf(
+export function sourceMapOf(
   listed: { dir: { state: string }; entries: readonly SourceListEntry[] } | null,
 ): SourceMap | null {
   if (!listed || listed.dir.state === 'unsafe') return null
@@ -99,11 +100,11 @@ function sourceMapOf(
   return out
 }
 
-const readOf = (sources: SourceMap, id: string): OutcomeSourceRead =>
+export const readOf = (sources: SourceMap, id: string): OutcomeSourceRead =>
   sources.get(id) ?? { kind: 'missing' }
 
 /** 当前提交里带度量的已批准决策（头部合法），按决策标识排序。 */
-function candidatesOf(snap: HeadSnapshot): DecisionWithMeasure[] {
+export function candidatesOf(snap: HeadSnapshot): DecisionWithMeasure[] {
   const out: DecisionWithMeasure[] = []
   for (const e of snap.entries) {
     if (e.tier !== 'internal') continue
@@ -132,7 +133,7 @@ function candidatesOf(snap: HeadSnapshot): DecisionWithMeasure[] {
 }
 
 /** 当前提交里这条决策的样子（截断比较、"没能生效"条目关不关都用它）。 */
-function currentDecisionOf(snap: HeadSnapshot | null, decision: string): CurrentDecision {
+export function currentDecisionOf(snap: HeadSnapshot | null, decision: string): CurrentDecision {
   if (snap === null) return { kind: 'unreadable' }
   const entry = snap.entries.find((e) => e.id === decision)
   if (!entry) {
@@ -204,7 +205,7 @@ function nextBatchDateOf(now: number, planned: number): string {
 }
 
 /** 观察期逐天在半开日界内的计划探测次数之和（定下时的时区，D3）。 */
-async function maxPlannedRuns(
+export async function maxPlannedRuns(
   every: number,
   judgeOn: string,
   observeDays: number,

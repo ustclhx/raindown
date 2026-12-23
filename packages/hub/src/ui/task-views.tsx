@@ -15,6 +15,9 @@ import {
   HANDOFF_NOTE_MAX,
   type HandoffMode,
   type NormalizedField,
+  OBSERVATION_MEASURE_HINT,
+  type OutcomeSummaryView,
+  observationWords,
   type ReportQuestion,
   SKILLS_PER_TASK_MAX,
   type SubmissionView,
@@ -28,6 +31,12 @@ import {
 import type { Child, FC } from 'hono/jsx'
 import { deliverableLabels } from './deliverable-label.ts'
 import { BOARD_LAYOUTS, type BoardLayout, FIELD_PREFIX } from './forms.ts'
+import {
+  OUTCOMES_DOC,
+  TaskOutcomes,
+  type TaskSuggestionLine,
+  TaskSuggestions,
+} from './outcome-views.tsx'
 import { AbsoluteTime, kbEntryHref, Shell, SiteNav, type SiteSection, Time } from './page.tsx'
 import { READONLY_HELP, type SuggestionCard, SuggestionCardView } from './suggestion-views.tsx'
 
@@ -733,6 +742,8 @@ export interface TaskPageModel {
   }[]
   /** 建单时固定的规范与技能（add-reviewed-knowledge D9、D10）；托管任务与试单为 null。 */
   knowledge: TaskKnowledgeView | null
+  /** 这张任务提出的建议、出处里写了这张任务的决策的度量（add-decision-outcomes D8）；没接上时为 null。 */
+  links: { suggestions: TaskSuggestionLine[]; outcomes: OutcomeSummaryView[] } | null
   error?: PageError | null
   now: number
 }
@@ -1014,7 +1025,8 @@ const Deliverable: FC<{ task: TaskView; review: boolean }> = ({ task, review }) 
       </ul>
       {d.spec.observation ? (
         <p class="observation" data-observation={String(d.spec.observation.days)}>
-          观察期 {d.spec.observation.days} 天（现在还不生效，签收后任务直接完成）
+          {observationWords(d.spec.observation.days).slice(0, -OBSERVATION_MEASURE_HINT.length)}
+          <a href={OUTCOMES_DOC}>{OBSERVATION_MEASURE_HINT}</a>
         </p>
       ) : null}
     </section>
@@ -2122,6 +2134,12 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
               </ul>
             </section>
           )}
+          {model.links ? (
+            <>
+              <TaskSuggestions list={model.links.suggestions} now={now} />
+              <TaskOutcomes list={model.links.outcomes} />
+            </>
+          ) : null}
         </main>
       </body>
     </Shell>

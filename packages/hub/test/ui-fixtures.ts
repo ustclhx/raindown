@@ -5,6 +5,7 @@ import {
   createUiApp,
   createUiLoginCodeRoutes,
   createUiSessions,
+  type UiAppDeps,
 } from '../src/index.ts'
 import { createTrialService } from '../src/principals/trial.ts'
 import { deliveryEnv, type Env } from './delivery-fixtures.ts'
@@ -22,8 +23,16 @@ export const ORIGIN = `http://${HOST}`
 
 export type UiEnv = Awaited<ReturnType<typeof uiEnv>>
 
-export async function uiEnv(opts: Parameters<typeof deliveryEnv>[0] = {}) {
-  const e: Env = await deliveryEnv({ reactor: true, ...opts })
+export async function uiEnv(
+  opts: Parameters<typeof deliveryEnv>[0] & {
+    /** 用已经建好的交付环境（例如决策成效的环境），不另建。 */
+    base?: Env
+    /** 网页应用的其他依赖（项目页、成效页等）。 */
+    ui?: (e: Env) => Partial<UiAppDeps>
+  } = {},
+) {
+  const { base, ui: extraUi, ...envOpts } = opts
+  const e: Env = base ?? (await deliveryEnv({ reactor: true, ...envOpts }))
   // 角色页（add-role-claims 10A）：带角色夹具时，与接口同一份登记表、账本上建角色服务与试单服务；
   // 夹具写进的角色文件先提交到 config 仓库（像经命令建的一样），网页才能修改它们。
   let roles:
@@ -68,6 +77,7 @@ export async function uiEnv(opts: Parameters<typeof deliveryEnv>[0] = {}) {
           ...(roles ? { roles: { ...roles, ledger: e.store } } : {}),
           suggestions: e.suggestions,
           knowledge: { stopping: () => stopping },
+          ...extraUi?.(e),
         }),
       },
     ],

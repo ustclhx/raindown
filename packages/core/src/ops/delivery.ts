@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { HubClient } from '../daemon/client.ts'
 import { CHECKERS, findChecker } from '../deliverables/checkers.ts'
+import { observationWords } from '../deliverables/schema.ts'
 import { taskId } from '../ledger/common.ts'
 import {
   type CheckResult,
@@ -507,9 +508,7 @@ export function describeDelivery(
   const conversation = describeConversation(events, replies)
   return [
     `交付约定：${deliverable.spec.title}（${deliverable.name}，版本 ${deliverable.version}）`,
-    ...(deliverable.spec.observation
-      ? [`观察期：${deliverable.spec.observation.days} 天（本版本不生效，只做记录）`]
-      : []),
+    ...(deliverable.spec.observation ? [observationWords(deliverable.spec.observation.days)] : []),
     `领取：${claims.length ? '' : '还没有人领取'}`,
     ...claims.map(
       (c) =>

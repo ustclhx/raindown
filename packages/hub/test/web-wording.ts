@@ -53,6 +53,11 @@ export const FORBIDDEN_WEB_WORDS: readonly [RegExp, string][] = [
   ],
   [/暂存区/, '写成“知识库文件夹里有改动还没提交”'],
   [/合入/, '写成“批准”或“写进知识库”'],
+  // 决策成效的结论、原因码与度量的英文键（add-decision-outcomes 第 7 节）。
+  [
+    /\b(?:met|missed|insufficient|fail_rate|over_threshold|timezone_changed|source_(?:missing|invalid|changed|other_workspace|external)|not_covered|no_samples|not_tallied|no_interval|field_unsupported|samples_unreachable|window_started|too_many|measure_changed|decision_(?:withdrawn|removed)|judge_on|observe_days|min_samples|baseline)\b/,
+    '成效的结论与原因只写 core/src/outcomes/words.ts 的中文说法（VERDICT_LABEL、DAY_REASON_WORDS、CUT_REASON_WORDS、unfixableWords），英文值只放在 data- 属性里',
+  ],
   [
     /\b(?:http_\d|secret_missing|redirect_refused|spawn_failed|unreachable|timeout|exit_\d|signal_|skipped)/,
     '英文结果码只放在 data-result 属性里，可见文字用 wakeResultPhrase 写成短语',
