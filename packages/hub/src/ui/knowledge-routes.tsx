@@ -73,6 +73,7 @@ import {
   kbEditHref,
   mergesGlobal,
   SLUG_OF_TIER,
+  workspaceText,
 } from './knowledge-views.tsx'
 import {
   headerMeasureWords,
@@ -378,9 +379,10 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       }).entries.flatMap((e) => (e.ok ? [e] : [])),
     )
 
-  const formModel = async (
-    base: Omit<KbFormModel, 'projects' | 'deliverables' | 'checks' | 'measure'>,
-  ): Promise<KbFormModel> => {
+  type FormBase = Omit<KbFormModel, 'projects' | 'deliverables' | 'checks' | 'measure'> & {
+    projects?: ProjectNames
+  }
+  const formModel = async (base: FormBase): Promise<KbFormModel> => {
     const listed = listDeliverables(deps.home, {
       registry: CHECKERS,
       registeredSecrets: deps.registeredSecrets,
@@ -395,7 +397,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const decision = base.tier === 'internal' && base.values.type === 'decision'
     return hideAll({
       ...base,
-      projects: await projectNames(),
+      projects: base.projects ?? (await projectNames()),
       deliverables: valid,
       checks: checkOptions(base.values.check),
       measure: decision
@@ -408,11 +410,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     })
   }
 
-  const renderForm = async (
-    c: Context,
-    base: Omit<KbFormModel, 'projects' | 'deliverables' | 'checks' | 'measure'>,
-    status = 200,
-  ) => {
+  const renderForm = async (c: Context, base: FormBase, status = 200) => {
     const model = await formModel(base)
     if (base.mode === 'edit' && JSON.stringify(model.values) !== JSON.stringify(base.values))
       return messagePage(c, 409, '无法完整显示这条知识', {
@@ -452,7 +450,8 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     // 整理成内部知识：只带项目与出处，不带标题、摘要和正文。
     const workspace = q.workspace ?? ''
     const source = q.source ?? ''
-    if ((await projectNames()).refs.includes(workspace)) values.workspace = workspace
+    const projects = await projectNames()
+    if (projects.refs.includes(workspace)) values.workspace = workspace
     if (source !== '' && classifyEntryId(source)?.kind === 'research') values.sources = source
     const type = q.type ?? ''
     if (tier === 'internal' && Object.hasOwn(INTERNAL_TYPE_TEXT, type))
@@ -469,6 +468,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       id: null,
       base: null,
       values: prefilled,
+      projects,
       problems: new Map(),
       error: null,
       choose_type: tier === 'internal' && values.type === '',
@@ -810,7 +810,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     }
     return [
       { label: '描述', value: e.header.description },
-      { label: '项目', value: ws === null ? '全局' : projects.of(ws) },
+      { label: '项目', value: workspaceText('skill', ws ?? '', projects) },
       { label: '显示版本', value: skillVersionOf(e.header) ?? '没写' },
       ...(e.header.license ? [{ label: '许可证', value: e.header.license }] : []),
       ...(e.header.compatibility ? [{ label: '适用环境', value: e.header.compatibility }] : []),

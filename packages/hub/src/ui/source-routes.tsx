@@ -563,7 +563,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     )
   })
 
-  const projectPage = async (c: Context, ref: string) => {
+  const projectPage = async (c: Context, ref: string, name: string) => {
     const listed = await deps.sources.list({ kind: 'user' }, ref)
     const sources = listed.ok ? listed.data.sources : []
     const suggestions = deps.ledger
@@ -589,7 +589,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         <ProjectPage
           model={{
             ref,
-            name: (await projectNames()).of(ref),
+            name,
             sources: sources.flatMap((s) =>
               s.name === null || s.origin === null || s.kind === null
                 ? []
@@ -687,10 +687,11 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
   app.get('/projects/:id', async (c) => {
     if (!gate.authed(c)) return gate.login(c)
     const ref = refOf(c)
-    if (!(await workspaceRefs()).includes(ref)) {
+    const projects = await projectNames()
+    if (!projects.refs.includes(ref)) {
       return c.html(page(<ProjectNotFoundPage />), 404)
     }
-    return projectPage(c, ref)
+    return projectPage(c, ref, projects.of(ref))
   })
 
   // ---------- 日报页 ----------
@@ -743,6 +744,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
   const newSourcePage = async (
     c: Context,
     ref: string,
+    project: string,
     status: number,
     values: SourceFormValues,
     problems: SourceProblems,
@@ -753,7 +755,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         <NewSourcePage
           model={{
             ref,
-            project: (await projectNames()).of(ref),
+            project,
             values: redisplay(values),
             writers: await writerChoices(ref),
             problems,
@@ -767,10 +769,11 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
   app.get('/projects/:id/sources/new', async (c) => {
     if (!gate.authed(c)) return gate.login(c)
     const ref = refOf(c)
-    if (!(await workspaceRefs()).includes(ref)) {
+    const projects = await projectNames()
+    if (!projects.refs.includes(ref)) {
       return c.html(page(<ProjectNotFoundPage />), 404)
     }
-    return newSourcePage(c, ref, 200, emptySourceForm(), new Map(), null)
+    return newSourcePage(c, ref, projects.of(ref), 200, emptySourceForm(), new Map(), null)
   })
 
   const badForm = (what: '新建' | '保存'): PageError => ({
@@ -793,16 +796,25 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     '/projects/:id/sources',
     async (c, form) => {
       const ref = refOf(c)
-      if (!(await workspaceRefs()).includes(ref)) {
+      const projects = await projectNames()
+      if (!projects.refs.includes(ref)) {
         return c.html(page(<ProjectNotFoundPage />), 404)
       }
       const values = formOf(form)
       if (unknownFields(form, SOURCE_FORM_FIELDS).length > 0) {
-        return newSourcePage(c, ref, 400, values, new Map(), badForm('新建'))
+        return newSourcePage(c, ref, projects.of(ref), 400, values, new Map(), badForm('新建'))
       }
       const { raw, problems } = rawOf(values, ref, values.origin)
       if (problems.size > 0) {
-        return newSourcePage(c, ref, 422, values, problems, notFilled(problems, '新建'))
+        return newSourcePage(
+          c,
+          ref,
+          projects.of(ref),
+          422,
+          values,
+          problems,
+          notFilled(problems, '新建'),
+        )
       }
       const r = await deps.sources.add(values.id, raw)
       if (!r.ok) {
@@ -810,6 +822,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         return newSourcePage(
           c,
           ref,
+          projects.of(ref),
           statusOf(r.error.code, r.error.kind),
           values,
           fields,

@@ -21,6 +21,7 @@ const REF_IN_TEXT = /\bws\/[a-z0-9][a-z0-9-]*/g
 
 export class ProjectNames {
   readonly #labels: ReadonlyMap<string, string>
+  readonly #shown: ReadonlySet<string>
   readonly #hide: (text: string) => string
   /** 现在能用的项目，第一个是 `ws/global`。 */
   readonly refs: readonly string[]
@@ -34,24 +35,39 @@ export class ProjectNames {
       name:
         p.ref === GLOBAL_REF
           ? GLOBAL_NAME
-          : hide(sanitizeExternal(p.name)).replace(/\s+/g, ' ').trim(),
+          : hide(hide(sanitizeExternal(p.name)).replace(/\s+/g, ' ').trim()),
     }))
-    const times = new Map<string, number>([[GLOBAL_NAME, 0]])
+    const times = new Map<string, number>()
     for (const { name } of named) times.set(name, (times.get(name) ?? 0) + 1)
     this.#hide = hide
     this.refs = projects.map((p) => p.ref)
-    this.#labels = new Map(
-      named.flatMap(({ ref, name }) =>
-        name === ''
-          ? []
-          : [[ref, (times.get(name) ?? 0) > 1 ? `${name}（${projectId(ref)}）` : name] as const],
-      ),
-    )
+    const ids = new Set(this.refs.map(projectId))
+    const labels = new Map<string, string>()
+    for (const { ref, name } of named) {
+      if (!name) continue
+      const id = projectId(ref)
+      // 筛选项、别人的标识和重名时自动加的后缀都可能被直接填作名称。
+      const ambiguous =
+        (times.get(name) ?? 0) > 1 ||
+        (name !== id && ids.has(name)) ||
+        (name === GLOBAL_NAME && ref !== GLOBAL_REF) ||
+        ['全部', '全部项目', '所有项目'].includes(name) ||
+        name.startsWith('全局（') ||
+        name.endsWith('（项目已不可用）') ||
+        /（[a-z0-9][a-z0-9-]*）$/.test(name)
+      labels.set(ref, ambiguous ? `${name}（${hide(id)}）` : name)
+    }
+    this.#labels = labels
+    this.#shown = new Set(labels.values())
   }
 
   /** 这个项目在网页上叫什么。 */
   of(ref: string): string {
-    return this.#labels.get(ref) ?? (ref === GLOBAL_REF ? GLOBAL_NAME : this.#hide(projectId(ref)))
+    const label = this.#labels.get(ref)
+    if (label !== undefined) return label
+    if (ref === GLOBAL_REF) return GLOBAL_NAME
+    const id = this.#hide(projectId(ref))
+    return this.#shown.has(id) ? `${id}（项目已不可用）` : id
   }
 
   /** 几个项目连着写。 */

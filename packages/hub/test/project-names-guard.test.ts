@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import ts from 'typescript'
+import { webWordingProblems } from './web-wording.ts'
 
 /**
  * 网页上显示项目一律用名称（add-project-names）：`ui/*.tsx` 里不能把项目标识直接写成看得见的文字，
@@ -25,6 +26,7 @@ const FIX =
 
 /** 名字像、但不是项目标识的地方：写明它是什么。 */
 const NOT_PROJECTS: Record<string, string> = {
+  'source-views.tsx {projectId(p.ref)}': '项目列表名称旁的小字标识',
   'task-views.tsx {r.ref}': '结果单里的一条证据（网址、提交、文件位置）',
 }
 
@@ -33,6 +35,12 @@ const nameOf = (e: ts.Expression): string | null =>
 
 /** 这个表达式的值会不会就是项目标识（或由它拼成的文字）。 */
 function showsRef(e: ts.Expression): boolean {
+  if (ts.isStringLiteralLike(e)) return /\bws\/[a-z0-9]/.test(e.text)
+  if (ts.isElementAccessExpression(e)) return LIST_NAMES.has(nameOf(e.expression) ?? '')
+  if (ts.isCallExpression(e) && ts.isIdentifier(e.expression)) {
+    if (e.expression.text === 'projectId') return true
+    if (e.expression.text === 'hide') return e.arguments.some(showsRef)
+  }
   if (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e))
     return showsRef(e.expression)
   if (ts.isConditionalExpression(e)) return showsRef(e.whenTrue) || showsRef(e.whenFalse)
@@ -66,6 +74,17 @@ export function refsShown(file: string, text: string): string[] {
     hits.push(`${file}:${line + 1} ${n.getText().replace(/\s+/g, ' ').slice(0, 80)}`)
   }
   function walk(n: ts.Node) {
+    if (ts.isJsxElement(n) && ['pre', 'textarea'].includes(n.openingElement.tagName.getText()))
+      return
+    if (ts.isJsxText(n) && /\bws\/[a-z0-9]/.test(n.text)) hit(n)
+    if (
+      ts.isJsxAttribute(n) &&
+      n.initializer &&
+      ts.isStringLiteral(n.initializer) &&
+      SHOWN_KEYS.has(n.name.getText()) &&
+      showsRef(n.initializer)
+    )
+      hit(n)
     if (
       ts.isJsxExpression(n) &&
       n.expression &&
@@ -115,6 +134,11 @@ describe('网页上的项目写名称，不写标识', () => {
   test('新页面用错时认得出来，正确写法不误报', () => {
     const bad = [
       '<h1>{model.workspace}</h1>',
+      '<h1>ws/shop</h1>',
+      '<a title="ws/demo"/>',
+      '<p>{projectId(ref)}</p>',
+      '<p>{refs[0]}</p>',
+      '<p>{hide(workspace)}</p>',
       '<a href="/x">{ws}</a>',
       '<Shell title={`${model.ref} · 项目`} />',
       '<Crumbs trail={[{ label: o.workspace, href: "/x" }]} />',
@@ -127,7 +151,11 @@ describe('网页上的项目写名称，不写标识', () => {
     ]
     for (const code of bad)
       expect([code, refsShown('x.tsx', `const a = ${code}`).length]).not.toEqual([code, 0])
+    expect(webWordingProblems('<p>ws&#47;shop</p>')).toHaveLength(1)
+    expect(webWordingProblems('<a title="ws/shop">名称</a>')).toHaveLength(1)
+    expect(webWordingProblems('<input value="ws/shop"/><code>ws/shop</code>')).toEqual([])
     const good = [
+      '<pre>raindown ws show {ws}</pre>',
       '<h1 data-project={model.ref}>{names.of(model.ref)}</h1>',
       '<option value={ws}>{names.of(ws)}</option>',
       '<Choice options={[{ value: ws, label: names.of(ws) }]} />',

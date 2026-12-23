@@ -241,11 +241,13 @@ export const KbListPage: FC<{ model: KbListModel }> = ({ model }) => {
       ) : null}
       <span class="meta">
         <code>{row.id}</code> ·{' '}
-        {row.workspace === null
-          ? slug === 'norms'
-            ? '所有项目'
-            : '全局'
-          : model.projects.of(row.workspace)}
+        {slug === 'skills'
+          ? workspaceText('skill', row.workspace ?? '', model.projects)
+          : row.workspace === null
+            ? slug === 'norms'
+              ? '所有项目'
+              : '全局'
+            : model.projects.of(row.workspace)}
         {row.facts.map((f) => ` · ${f}`).join('')}
       </span>
       {row.summary ? <span class="meta summary">{row.summary}</span> : null}
@@ -737,7 +739,9 @@ const Select: FC<{
       <select id={`kb-${name}`} name={name} required={required}>
         {known ? null : (
           <option value={value === '' ? '' : value} selected>
-            {value === '' ? '请选择' : `${value}（现在的设置）`}
+            {value === ''
+              ? '请选择'
+              : `${name === 'workspace' ? model.projects.of(value) : value}（现在的设置）`}
           </option>
         )}
         {options.map((o) => (
@@ -770,21 +774,23 @@ const ReadOnly: FC<{ model: KbFormModel; name: FieldKey; value: Child; help?: st
 const options = (map: Record<string, string>) =>
   Object.entries(map).map(([value, label]) => ({ value, label }))
 
-/** 项目（空串）的说法：规范是所有项目，其余是全局。 */
-const workspaceText = (tier: KbFormTier, ws: string, projects: ProjectNames) =>
-  ws !== '' ? projects.of(ws) : tier === 'norm' ? '所有项目' : '全局（不属于某个项目）'
+// 技能不填项目和指定全局项目在列表中一起筛选，但建任务时适用范围不同。
+export function workspaceText(tier: KbFormTier, ws: string, projects: ProjectNames): string {
+  if (tier === 'skill') {
+    if (!ws) return '全局（各项目的任务都能用）'
+    if (ws === GLOBAL_REF) return `${projects.of(ws)}（仅限全局项目的任务）`
+  }
+  return ws !== '' ? projects.of(ws) : tier === 'norm' ? '所有项目' : '全局（不属于某个项目）'
+}
 
 const workspaceOptions = (model: KbFormModel) => {
-  const optional = model.tier === 'norm' || model.tier === 'skill' || model.values.type === 'note'
-  // 笔记和技能不选项目就是全局，不再并列一个同名的 `ws/global`；已经写着它的照样列出，保存时不改。
-  const refs =
-    optional && model.tier !== 'norm' && model.values.workspace !== GLOBAL_REF
-      ? model.projects.refs.filter((ref) => ref !== GLOBAL_REF)
-      : model.projects.refs
-  return [
-    ...(optional ? [{ value: '', label: workspaceText(model.tier, '', model.projects) }] : []),
-    ...refs.map((ref) => ({ value: ref, label: model.projects.of(ref) })),
-  ]
+  const note = model.tier === 'internal' && model.values.type === 'note'
+  const optional = model.tier === 'norm' || model.tier === 'skill' || note
+  // 笔记只列一个全局选项，整理调研或报错回填时保留原来的提交值。
+  const refs = optional ? ['', ...model.projects.refs] : model.projects.refs
+  return refs
+    .filter((ref) => !note || ref !== (model.values.workspace === GLOBAL_REF ? '' : GLOBAL_REF))
+    .map((ref) => ({ value: ref, label: workspaceText(model.tier, ref, model.projects) }))
 }
 
 const SOURCE_KINDS =

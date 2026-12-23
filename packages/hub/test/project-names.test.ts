@@ -34,3 +34,25 @@ describe('网页上的项目叫法', () => {
     )
   })
 })
+
+test('清洗后仍能区分其他项目、已删的标识、重名后缀和筛选文字', () => {
+  const labels = new ProjectNames(
+    [
+      { ref: 'ws/store', name: '\u202E茶\u0001馆' },
+      { ref: 'ws/tea', name: '茶馆' },
+      { ref: 'ws/copy', name: '茶馆（tea）' },
+      { ref: 'ws/blank', name: '  ' },
+      { ref: 'ws/mimic', name: 'blank' },
+      { ref: 'ws/live', name: 'gone' },
+      { ref: 'ws/all', name: '所有项目' },
+      { ref: 'ws/key', name: '密语\t\t内容' },
+    ],
+    (text) => text.replaceAll('密语 内容', '[已遮]'),
+  )
+  expect(labels.of('ws/store')).toBe('茶馆（store）')
+  expect(labels.of('ws/copy')).not.toBe(labels.of('ws/tea'))
+  expect(labels.of('ws/blank')).not.toBe(labels.of('ws/mimic'))
+  expect(labels.of('ws/live')).not.toBe(labels.of('ws/gone'))
+  expect(labels.of('ws/all')).not.toBe('所有项目')
+  expect(labels.of('ws/key')).toBe('[已遮]')
+})

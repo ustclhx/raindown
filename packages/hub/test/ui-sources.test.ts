@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { localDate } from '@raindown/core'
 import { triageRule } from './automation-fixtures.ts'
@@ -187,10 +187,12 @@ describe('顶层导航', () => {
     expect(form.html).toMatch(new RegExp(`<option value="${WS}" selected="">`))
   })
 
-  test('从导航进到数据源：项目 → ws/demo → demo-site，地址、标题、面包屑与选中的导航项', async () => {
+  test('从导航进到数据源：项目 → 演示项目 → demo-site，地址、标题、面包屑与选中的导航项', async () => {
     const h = await hubAt(await dataHome(roots))
     const t = await target()
     await probeSource(h, t)
+    const file = join(h.home, 'config', 'workspaces', 'demo.yaml')
+    writeFileSync(file, readFileSync(file, 'utf8').replace('name: demo', 'name: 演示项目'))
     const b = await browser(h)
     const board = await b.get('/ui/board')
     const projects = navOf(board.html).find((n) => n.label === '项目')?.href as string
@@ -199,13 +201,13 @@ describe('顶层导航', () => {
     const projectHref = /<li data-project="ws\/demo"><a href="([^"]+)">/.exec(list.html)?.[1]
     expect(projectHref).toBe(PROJECT)
     const project = await b.get(projectHref as string)
-    expect(crumbsOf(project.html)).toBe('项目 › demo')
+    expect(crumbsOf(project.html)).toBe('项目 › 演示项目')
     const sourceHref = /<li data-source="demo-site"><a href="([^"]+)">/.exec(project.html)?.[1]
     expect(sourceHref).toBe('/ui/sources/demo-site')
     const source = await b.get(sourceHref as string)
     expect(source.status).toBe(200)
     expect(titleOf(source.html)).toContain('官网健康检查')
-    expect(crumbsOf(source.html)).toBe('项目 › demo › demo-site')
+    expect(crumbsOf(source.html)).toBe('项目 › 演示项目 › demo-site')
     expect(
       navOf(source.html)
         .filter((n) => n.current)

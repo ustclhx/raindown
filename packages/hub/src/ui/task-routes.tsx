@@ -69,7 +69,7 @@ import {
 } from './forms.ts'
 import { readKbSnapshot, taskKnowledgeView } from './knowledge-read.ts'
 import type { OutcomePages } from './outcome-routes.tsx'
-import { loadProjectNames, type ProjectNames } from './project-names.ts'
+import { GLOBAL_REF, loadProjectNames, type ProjectNames } from './project-names.ts'
 import {
   type BlockedInfo,
   type BoardCard,
@@ -405,7 +405,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     if (!gate.authed(c)) return gate.login(c)
     const model = await newTaskModel({
       // 没指定项目时预选第一个，和浏览器原本的默认一致；约定预选 general。
-      workspace: c.req.query('workspace') ?? (await projectNames()).refs[0] ?? '',
+      workspace: c.req.query('workspace') ?? GLOBAL_REF,
       goal: '',
       deliverable: 'general',
       context: '',

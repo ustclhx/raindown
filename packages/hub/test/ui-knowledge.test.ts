@@ -618,12 +618,18 @@ describe('知识页的"全局"只有一个（add-project-names）', () => {
       'internal/c.md',
       doc(internalHeaderOf('note', { title: '别的项目', workspace: WS }), '正文\n'),
     )
+    put(
+      e.e,
+      'internal/d.md',
+      doc(internalHeaderOf('decision', { workspace: 'ws/global', title: '全局决策' }), '正文\n'),
+    )
     await commitBrain(e.e)
+    expect((await open(e, '/ui/knowledge')).html).toContain('data-count="internal">4</b>')
     for (const q of ['global', 'ws%2Fglobal']) {
       const r = await open(e, `/ui/knowledge/internal?workspace=${q}`)
       expect([
         r.text.includes('没写项目'),
-        r.text.includes('写着全局'),
+        r.text.includes('写着全局') && r.text.includes('全局决策'),
         r.text.includes('别的项目'),
       ]).toEqual([true, true, false])
       const nav = /<nav class="board-filter"[\s\S]*?<\/nav>/.exec(r.html)?.[0] ?? ''
@@ -633,5 +639,75 @@ describe('知识页的"全局"只有一个（add-project-names）', () => {
     const form = await open(e, '/ui/knowledge/new?tier=internal&type=note')
     expect(form.html).not.toContain('<option value="ws/global"')
     expect(form.text).toContain('全局（不属于某个项目）')
+  })
+  test('项目已移除时，笔记出错回填保留标识值，只显示短标识', async () => {
+    const e = await setup()
+    const r = await e.post('/ui/knowledge/new', {
+      tier: 'internal',
+      type: 'note',
+      name: 'gone',
+      title: '',
+      summary: '摘要',
+      body: '内容',
+      workspace: 'ws/gone',
+    })
+    expect(r.status).toBe(400)
+    expect(r.html).toContain('<option value="ws/gone" selected="">gone（现在的设置）</option>')
+    expect(webWordingProblems(r.html)).toEqual([])
+  })
+
+  test('笔记预选全局时不重复，技能保留两种任务适用范围', async () => {
+    const e = await setup()
+    const form = await open(e, '/ui/knowledge/new?tier=internal&type=note&workspace=ws%2Fglobal')
+    expect(form.html).toContain('<option value="ws/global" selected')
+    expect(form.html).not.toContain('全局（不属于某个项目）')
+    const skillForm = await open(e, '/ui/knowledge/new?tier=skills')
+    expect(skillForm.html).toContain('全局（各项目的任务都能用）')
+    expect(skillForm.html).toContain('全局（仅限全局项目的任务）')
+  })
+
+  test('技能的全局筛选兼容旧链接，编辑不改任务适用范围', async () => {
+    const e = await setup()
+    for (const [name, workspace] of [
+      ['wide', ''],
+      ['limited', 'ws/global'],
+      ['other', WS],
+    ] as const) {
+      put(
+        e.e,
+        `skills/${name}/SKILL.md`,
+        doc(
+          skillHeaderOf(name, { metadata: { version: '1', ...(workspace ? { workspace } : {}) } }),
+          '正文\n',
+        ),
+      )
+    }
+    await commitBrain(e.e)
+    const home = await open(e, '/ui/knowledge')
+    expect(home.html).toContain('data-count="skills">3</b>')
+    for (const q of ['global', 'ws%2Fglobal']) {
+      const list = await open(e, `/ui/knowledge/skills?workspace=${q}`)
+      expect([...list.html.matchAll(/data-entry="([^"]+)"/g)].map((m) => m[1]).sort()).toEqual([
+        'skills/limited',
+        'skills/wide',
+      ])
+    }
+    for (const name of ['wide', 'limited']) {
+      const path = `/ui/knowledge/entry/skills/${name}/edit`
+      const edit = await open(e, path)
+      const r = await e.post(path, { ...formFields(edit.html), body: '更改正文\n' })
+      expect(r.status).toBe(303)
+      expect(readBrain(e.e, `skills/${name}/SKILL.md`).includes('workspace: ws/global')).toBe(
+        name === 'limited',
+      )
+      const task = await e.post('/ui/tasks', {
+        _key: `skill-${name}`,
+        workspace: WS,
+        goal: '写周报',
+        deliverable: 'general',
+        skills: [name],
+      })
+      expect(task.status).toBe(name === 'wide' ? 303 : 400)
+    }
   })
 })

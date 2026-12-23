@@ -240,6 +240,17 @@ describe('网页上用项目名称（add-project-names）', () => {
     // 提交的值、网址仍是标识。
     expect((await b.get(pages[2] as string)).html).toMatch(/<option value="ws\/shop" selected/)
 
+    writeFileSync(file('shop'), readFileSync(file('shop'), 'utf8').replace(NAME, '改名后'))
+    const board = (await b.get('/ui/board?workspace=ws%2Fshop')).html
+    expect(board).toContain('href="/ui/board?workspace=ws%2Fshop" aria-current="true">改名后</a>')
+    expect(board).toContain('data-workspace="ws/shop"')
+    expect((await b.get('/ui/knowledge/internal')).html).toContain(
+      'href="/ui/knowledge/internal?workspace=ws%2Fshop">改名后</a>',
+    )
+    expect((await b.get('/ui/tasks/new?workspace=ws%2Fshop')).html).toMatch(
+      /<option value="ws\/shop" selected[^>]*>改名后<\/option>/,
+    )
+    writeFileSync(file('shop'), readFileSync(file('shop'), 'utf8').replace('改名后', NAME))
     expect((await create('shop-b', NAME)).status).toBe(303)
     const twice = (await b.get('/ui/projects')).html
     expect(twice).toContain(`>${SHOWN}（shop）</a>`)
