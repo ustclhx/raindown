@@ -13,6 +13,7 @@ import {
   type TaskView,
 } from '@raindown/core'
 import { type RunningHub, runHub } from '@raindown/hub'
+import type { ChannelMessage } from '../../hub/src/channels/types.ts'
 import { MemoryChannel, specOf } from '../../hub/test/channel-fixtures.ts'
 import {
   ActivityQueue,
@@ -24,8 +25,8 @@ import { type RunningNode, startNode } from '../src/index.ts'
 
 /**
  * 新目录里没有主管（remove-supervisor 1）：`raindown init` 之后直接起真实的中枢与节点，
- * 项目登记了仓库、没有写 `supervisor` 段，worker 上报提问后停下（有主管时会先委托给它代答），
- * 条目直接给本人，没有委托、没有唤醒任务。
+ * 项目登记了仓库、没有写 `supervisor` 段，worker 上报提问后停下，条目直接给本人，没有委托、没有唤醒任务；
+ * 推送马上到手机，在手机上回复后任务继续做完（remove-supervisor 8 的"卡住 → 推送 → 回复 → 继续"）。
  */
 
 const quiet = { info() {}, warn() {}, error() {} }
@@ -34,6 +35,7 @@ let home: string
 let hub: RunningHub
 let node: RunningNode
 let headers: Record<string, string>
+const phone = new MemoryChannel('telegram', 'telegram')
 
 /** 一开工就经派工令牌上报提问、然后停下；收到回复即完成。 */
 const asker: ExecutorPlugin = {
@@ -109,7 +111,7 @@ beforeAll(async () => {
     home,
     port: 0,
     logger: quiet as never,
-    inbox: { watch: false, channels: [specOf(new MemoryChannel())] },
+    inbox: { watch: false, channels: [specOf(phone)] },
   })
   if (!h.ok) throw new Error(h.error.message)
   hub = h.data
@@ -165,11 +167,7 @@ test('worker 提问卡住：条目直接给本人，没有委托、没有唤醒�
   )
   const { items } = await until(
     () => api<{ items: InboxItemView[] }>('GET', '/v1/inbox'),
-    // 条目可早于异步委托判定出现。等到实际推送或已标明委托，避免本人抢先回复取消委托。
-    (r) =>
-      r.items.some(
-        (i) => i.task_id === task.id && (i.pushed_at !== null || /supervisor|主管/.test(i.title)),
-      ),
+    (r) => r.items.some((i) => i.task_id === task.id && i.pushed_at !== null),
     '提问推送给本人',
   )
   const stuck = await show(task.id)
@@ -188,4 +186,49 @@ test('worker 提问卡住：条目直接给本人，没有委托、没有唤醒�
   // 整个过程只有本人建的这一个任务：没有唤醒任务。
   const { tasks } = await api<{ tasks: TaskView[] }>('GET', '/v1/tasks')
   expect(tasks.map((t) => t.id)).toEqual([task.id])
+}, 30_000)
+
+test('卡住马上推送到手机：带着问题和选项；在手机上回复后任务继续做完，消息改成已处理', async () => {
+  const { task } = await api<{ task: TaskView }>('POST', '/v1/tasks', {
+    goal: '再跑一遍',
+    workspace: 'ws/demo',
+    role: 'dev',
+    executor: 'asker',
+    cwd: home,
+  })
+  const ofTask = (m: ChannelMessage) => (m.kind === 'item' && m.item.task_id === task.id ? m : null)
+  const sent = async () => phone.sent.map((x) => ofTask(x.message)).filter((m) => m !== null)
+  const [message] = await until(sent, (list) => list.length > 0, '推送到手机')
+  const item = (message as Extract<ChannelMessage, { kind: 'item' }>).item
+  expect(item).toMatchObject({ state: 'open', level: 'interrupt', actions: ['reply'] })
+  expect(item.text).toContain('标题用哪个？')
+  expect(item.options).toEqual(['A', 'B'])
+  const read = () => api<{ task: TaskView; events: LedgerEvent[] }>('GET', `/v1/tasks/${task.id}`)
+  const at = (events: LedgerEvent[], type: string) =>
+    Date.parse(events.find((e) => e.type === type)?.ts ?? '')
+  const stuck = await read()
+  expect(stuck.task.status).toBe('blocked')
+  // 没有任何等待：从卡住入账到推送入账只隔处理时间，不等代答判定。
+  const { items } = await api<{ items: InboxItemView[] }>('GET', '/v1/inbox')
+  const pushedAt = Date.parse(items.find((i) => i.id === item.id)?.pushed_at ?? '')
+  expect(pushedAt - at(stuck.events, 'task.blocked')).toBeLessThan(5_000)
+
+  const reply = await phone.handler?.({ item: item.short_id, action: 'reply', text: 'A' })
+  expect(reply?.ok).toBe(true)
+  const { events } = await until(read, (r) => r.task.status === 'done', 'done')
+  const steps = events.map((e) => e.type)
+  const order = ['task.blocked', 'task.replied', 'task.unblocked', 'task.done'].map((t) =>
+    steps.indexOf(t as LedgerEvent['type']),
+  )
+  expect(order).not.toContain(-1)
+  expect(order).toEqual([...order].sort((a, b) => a - b))
+  expect(events.find((e) => e.type === 'task.replied')).toMatchObject({
+    actor: 'user',
+    payload: { kind: 'text', text: 'A', via: 'telegram' },
+  })
+  await until(
+    async () => phone.updates.map((x) => ofTask(x.message)?.item.state),
+    (states) => states.includes('closed'),
+    '手机上的消息改成已处理',
+  )
 }, 30_000)

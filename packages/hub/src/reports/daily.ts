@@ -9,7 +9,6 @@ import {
   INBOX_BODY_MAX,
   INBOX_TITLE_MAX,
   type InboxItemView,
-  type LedgerEvent,
   listSources,
   type PatrolIssue,
   patrolSnapshot,
@@ -21,7 +20,6 @@ import {
   readHeadSnapshot,
   renderDailyReport,
   reportItemId,
-  SUPERVISOR_ACTOR,
   snapshotOf,
 } from '@raindown/core'
 import { Cron } from 'croner'
@@ -77,17 +75,6 @@ export interface DailyReports {
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const SHOW_MAX = 10
-/** 条目正文里每条代回复最多展示的字符数（回答原文与理由）。 */
-const REPLY_SNIPPET_MAX = 300
-
-const REPLY_LABEL = { approve: '批准', deny: '拒绝', text: '回答' } as const
-const REPLY_STATE_LABEL: Record<string, string> = {
-  pending: '待送达',
-  delivered: '已送达',
-  requeued: '已随任务重新排队',
-  dropped: '被节点拒收',
-}
-
 function listLines<T>(items: readonly T[], line: (x: T) => string): string[] {
   const shown = items.slice(0, SHOW_MAX).map(line)
   if (items.length > SHOW_MAX) shown.push(`- ……另有 ${items.length - SHOW_MAX} 项`)
@@ -293,14 +280,6 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     const quietTasks = open.filter((i) => i.source === 'task' && i.level === 'digest')
     const quietPicks = open.filter((i) => i.source === 'pick' && i.level === 'digest')
     const decisions = open.filter((i) => i.source === 'decision')
-    const replied = ledger
-      .eventsBetween('task.replied', iso(w.day_start), iso(end), 1_000_000)
-      .filter(
-        (e) =>
-          e.type === 'task.replied' &&
-          e.actor === SUPERVISOR_ACTOR &&
-          e.payload.via === 'supervisor',
-      )
     const report = buildDailyReport({
       date: w.date,
       planned_at: w.planned_at,
@@ -329,7 +308,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
         quiet_blocked: quietTasks.length,
         quiet_pickups: quietPicks.length,
         decision_reviews: decisions.length,
-        supervisor_replies: replied.length,
+        supervisor_replies: 0,
         decide_items: open.filter((i) => i.level === 'decide').length,
         patrol_reports: 0,
       },
@@ -354,7 +333,6 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
       quietTasks,
       quietPicks,
       decisions,
-      replied,
     }
   }
 
@@ -383,24 +361,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     section(`策略自动放行记录 ${c.policy.length} 条：`, c.policy)
     section(`任务重试派工 ${c.retries.length} 条：`, c.retries, true)
     section(`到期待回看的决策 ${c.decisions.length} 条：`, c.decisions)
-    // supervisor 代回复（add-m1-supervisor D15）：回答原文只进用户可见的日报条目与任务历史，不进简报。
-    if (c.replied.length > 0) {
-      lines.push('', `supervisor 代回复 ${c.replied.length} 次：`)
-      lines.push(...listLines(c.replied, replyLine))
-    }
     return clipText(lines.join('\n'), INBOX_BODY_MAX)
-  }
-
-  function replyLine(e: LedgerEvent): string {
-    if (e.type !== 'task.replied') return ''
-    const p = e.payload
-    const state = ledger.getReply(p.reply_id)?.state
-    const status = `【${(state && REPLY_STATE_LABEL[state]) ?? '状态未知'}】`
-    const text = p.text ? `：${clipText(p.text.replace(/\s+/g, ' '), REPLY_SNIPPET_MAX)}` : ''
-    const reason = p.reason
-      ? `（理由：${clipText(p.reason.replace(/\s+/g, ' '), REPLY_SNIPPET_MAX)}）`
-      : ''
-    return `- [${e.workspace ?? ''}] ${REPLY_LABEL[p.kind]} ${e.task_id ?? ''}${status}${text}${reason}`
   }
 
   async function fireOnce(planned: number): Promise<boolean> {

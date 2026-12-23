@@ -96,11 +96,9 @@ async function setup() {
 }
 
 describe('收件箱操作与查询（3.2）', () => {
-  test('阶段在读取与渲染时随委托转交变化，不保存在条目投影与正文里', async () => {
+  test('阶段在读取与渲染时算出，推送卡片里不显示，也不保存在条目投影与正文里', async () => {
     const ctx = await setup()
     const { task, item } = await ctx.createBlocked('question', true)
-    const block = ctx.store.taskEvents(task.id).findLast((event) => event.type === 'task.blocked')
-    if (!block) throw new Error('没有卡住事件')
     const list = async () => {
       const response = await ctx.app.request('/v1/inbox', { headers: authHeaders })
       expect(response.status).toBe(200)
@@ -110,45 +108,13 @@ describe('收件箱操作与查询（3.2）', () => {
     const first = await list()
     expect(first.items[0]?.task_stage).toBe('waiting-human-answer')
     expect(inboxListOp.human?.(first)).toContain('等人回答')
-    must(
-      ctx.store.append(
-        {
-          type: 'task.reply_delegated',
-          task_id: task.id,
-          workspace: task.workspace,
-          payload: {
-            task_id: task.id,
-            block_seq: block.seq,
-            kind: 'question',
-            deadline: '2026-10-25T09:00:00Z',
-          },
-        },
-        { actor: 'hub' },
-      ),
-    )
-    await ctx.reactor.idle()
-    expect((await list()).items[0]?.task_stage).toBe('waiting-supervisor')
-    expect(listOpenItems(ctx.store)).toContain('等 supervisor')
     // 推送卡片发出后不会随阶段变化而更新，因此卡片里不显示阶段（避免过期）；查询结果照常显示。
-    const delegated = renderMessage('item', [item], { ledger: ctx.store, snippetMax: 0 })
-    expect(delegated.kind === 'item' ? delegated.item : null).not.toHaveProperty('task_stage')
-    expect(renderTelegramMessage(delegated, (text) => text).text).not.toContain('阶段')
-    must(
-      ctx.store.append(
-        {
-          type: 'task.reply_escalated',
-          task_id: task.id,
-          workspace: task.workspace,
-          payload: { block_seq: block.seq, reason: 'timeout' },
-        },
-        { actor: 'hub' },
-      ),
-    )
-    await ctx.reactor.idle()
-    expect((await list()).items[0]?.task_stage).toBe('waiting-human-answer')
+    const card = renderMessage('item', [item], { ledger: ctx.store, snippetMax: 0 })
+    expect(card.kind === 'item' ? card.item : null).not.toHaveProperty('task_stage')
+    expect(renderTelegramMessage(card, (text) => text).text).not.toContain('阶段')
     expect(listOpenItems(ctx.store)).toContain('等人回答')
-    const escalated = renderMessage('batch', [item], { ledger: ctx.store, snippetMax: 0 })
-    expect(renderTelegramMessage(escalated, (text) => text).text).not.toContain('阶段')
+    const batch = renderMessage('batch', [item], { ledger: ctx.store, snippetMax: 0 })
+    expect(renderTelegramMessage(batch, (text) => text).text).not.toContain('阶段')
     const created = ctx.store
       .taskEvents(task.id)
       .find((event) => event.type === 'inbox.item_created')

@@ -23,8 +23,8 @@ export function createInboxRoutes(deps: InboxActionDeps): Hono {
   const exit = (c: Context, item: InboxItemData): InboxItemData =>
     exitInboxItem(exitReaderFrom(c), item, deps.ledger.inboxItemProvenance(item.id))
   /**
-   * 只给本人看的（observe 判断 D10、决策成效 add-decision-outcomes D8）：其他调用方（降级身份、任务绑定、
-   * supervisor 唤醒）列表里没有成效条目，正文去掉 observe 行与日报的成效一段。
+   * 只给本人看的（决策成效 add-decision-outcomes D8）：其他调用方（降级身份、任务绑定）
+   * 列表里没有成效条目，正文去掉日报的成效一段。
    */
   const forUser = (c: Context) => c.get('actor') === USER_ACTOR && exitReaderFrom(c).kind === 'user'
   const shown = (c: Context, view: InboxItemData): InboxItemData =>

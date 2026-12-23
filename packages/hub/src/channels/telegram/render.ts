@@ -89,7 +89,7 @@ export function callbackData(shortId: string, action: ButtonAction): string {
   return `i:${shortId}:${action}`
 }
 
-/** supervisor 提问的选项按钮（D11）：`i:<短 id>:o<序号>`，点选即以该选项答复。 */
+/** 提问的选项按钮（D11）：`i:<短 id>:o<序号>`，点选即以该选项答复。 */
 export function optionCallbackData(shortId: string, index: number): string {
   return `i:${shortId}:o${index}`
 }
@@ -172,11 +172,6 @@ function renderItem(item: OutboundItem, scale: number, r: Redact): string {
   if (item.state === 'open' && item.snippet) {
     const snippet = clipTail(r(item.snippet), Math.floor(1500 * scale))
     if (snippet) lines.push(`<pre>${escapeHtml(snippet)}</pre>`)
-  }
-  // 任务提案可在 Web 上修改目标后接受（D11）。Web 页面只接受本机访问，从手机打开需要对外暴露，
-  // 留给用户决定（design Open Questions），这里只提示到电脑上操作。
-  if (item.state === 'open' && item.source === 'task_proposal') {
-    lines.push('<i>要修改目标后再接受：Web 页面仅本机可用（在电脑上运行 raindown ui）</i>')
   }
   if (item.state === 'open' && item.actions.includes('reply')) {
     lines.push(

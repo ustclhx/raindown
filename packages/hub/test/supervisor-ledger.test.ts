@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import { openDatabase, policyDecisionSchema, policyVersion, taskView } from '@raindown/core'
 import {
   completionDrafts,
-  createInboxReactor,
   createNodeProtocol,
   createTaskService,
   type EventInput,
@@ -727,59 +726,6 @@ describe('task.reply_escalated', () => {
     expect(withdraw(store, task.id, blocked.seq).ok).toBe(false)
     expect(store.getReply('r-policy')?.state).toBe('delivered')
     expect(store.getTask(task.id)?.status).toBe('running')
-  })
-
-  test('策略通知不宣称已核对委托，真正转交才在卡住条目中说明', async () => {
-    const { store, task, blocked } = await approvalReply()
-    const reactor = createInboxReactor({ ledger: store })
-    reactor.start()
-    cleanups.push(() => reactor.stop())
-    await reactor.idle()
-    const policy = must(
-      store.append(
-        {
-          type: 'policy.changed',
-          payload: {
-            from: '012345abcdef',
-            to: 'abcdef012345',
-            added: [],
-            removed: ['a'.repeat(64)],
-          },
-        },
-        hub,
-      ),
-    )
-    must(
-      store.append(
-        {
-          type: 'task.policy_changed',
-          task_id: task.id,
-          workspace: WS,
-          payload: { policy_seq: policy.seq, rules: ['a'.repeat(64)] },
-        },
-        hub,
-      ),
-    )
-    await reactor.idle()
-    expect(store.listInboxItems({ source: 'policy' })[0]?.body).not.toContain(
-      '代批委托已按当前策略核对',
-    )
-    must(
-      store.append(
-        {
-          type: 'task.reply_escalated',
-          task_id: task.id,
-          workspace: WS,
-          payload: { reason: 'policy_changed', block_seq: blocked.seq },
-        },
-        hub,
-      ),
-    )
-    await reactor.idle()
-    expect(store.getInboxItem(`blk.${blocked.seq}`)?.body).toContain('已转交给你')
-    expect(store.getInboxItem(`blk.${blocked.seq}`)?.body).toContain(
-      '代批依据的策略规则已删除或修改',
-    )
   })
 
   test('actor 按 reason 区分：user_replied / user_dismissed 只接受 user，其他只接受 hub', async () => {

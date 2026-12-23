@@ -63,7 +63,7 @@ const SOURCE_LABEL: Record<InboxSource, string> = {
   reply_delivery: '回复送达',
   proposal: '修改提案',
   policy: '自动放行记录',
-  supervisor: '主管提问',
+  supervisor: '提问',
   digest: '日报',
   task_proposal: '任务提案',
   merge_request: '合并请求',

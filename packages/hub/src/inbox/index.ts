@@ -3,7 +3,6 @@ import { join } from 'node:path'
 import {
   EMPTY_INBOX_CONFIG,
   type InboxConfig,
-  type InboxItemView,
   inboxCadence,
   loadInboxConfig,
   raindownPaths,
@@ -49,8 +48,6 @@ export interface InboxServiceOptions {
   backoff?: { baseMs?: number; maxMs?: number }
   /** 日报（add-observations-and-triage D16）：中枢组装时带上数据源与采样文件；不给时只按账本算。 */
   reports?: DailyReports
-  /** 暂缓推送的条目（D15 代回复委托中），见 `ChannelManagerOptions.held`。 */
-  held?: (item: InboxItemView) => boolean
 }
 
 export interface InboxService {
@@ -99,7 +96,6 @@ export async function startInbox(o: InboxServiceOptions): Promise<InboxService> 
     ...(o.resolve ? { resolve: o.resolve } : {}),
     ...(o.backoff ? { backoff: o.backoff } : {}),
     ...(o.logger ? { logger: o.logger } : {}),
-    ...(o.held ? { held: o.held } : {}),
   })
   pusher = createInboxPusher({
     ledger: o.ledger,
