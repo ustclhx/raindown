@@ -2297,6 +2297,7 @@ async function startNodeLocked(options: StartNodeOptions): Promise<Result<Runnin
   // 执行器的启动清理（例如移除审查任务残留的 worktree）在领取任务之前完成。
   const prepared = (async () => {
     for (const p of registry.list()) {
+      if (stopper.signal.aborted) return
       try {
         await p.prepare?.({ nodeId })
       } catch (err) {
@@ -2304,7 +2305,7 @@ async function startNodeLocked(options: StartNodeOptions): Promise<Result<Runnin
       }
     }
     // 启动时的隔离自检在首次注册之前完成，首次注册即带上结果。
-    await runProbe('节点启动')
+    if (!stopper.signal.aborted) await runProbe('节点启动')
   })()
   const looping = prepared.then(() =>
     Promise.all(

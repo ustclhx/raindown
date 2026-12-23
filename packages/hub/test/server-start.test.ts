@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { healthData, okBody, raindownPaths } from '@raindown/core'
+import { fail, healthData, okBody, raindownPaths } from '@raindown/core'
 import { Hono } from 'hono'
 import { acquireHubLock, type RunningHub, startHub } from '../src/index.ts'
 import { event, FakeClock, MemoryLedger, sseReader } from './server-fixtures.ts'
@@ -172,4 +172,36 @@ test('state 是普通文件时，启动仍返回拿锁失败', async () => {
   await writeFile(raindownPaths(home).state, 'x')
   const result = await startHub({ home, port: 0 })
   expect(result).toMatchObject({ ok: false, error: { code: 'hub_lock_failed' } })
+})
+
+test('监听后启动被拒，保留原错误并释放端口、账本、定时器与信号处理函数', async () => {
+  const clock = new FakeClock(new Date(2026, 9, 24, 1).getTime())
+  const before = process.listenerCount('SIGTERM')
+  const denied = fail('failure', 'marker_failed', '无法登记启动事件')
+  let closed = 0
+  let url = ''
+  const result = await startHub({
+    home,
+    clock,
+    port: 0,
+    openLedger: () =>
+      Object.assign(new MemoryLedger(), {
+        backupTo() {},
+        close() {
+          closed++
+        },
+      }),
+    onListening: async (port) => {
+      url = `http://127.0.0.1:${port}/v1/health`
+      expect((await fetch(url)).status).toBe(200)
+      return denied
+    },
+  })
+  if (result.ok) hub = result.data
+  expect(result).toEqual(denied)
+  expect(closed).toBe(1)
+  expect(clock.pending).toBe(0)
+  expect(process.listenerCount('SIGTERM')).toBe(before)
+  await expect(fetch(url)).rejects.toThrow()
+  await expect(stat(raindownPaths(home).hubPid)).rejects.toMatchObject({ code: 'ENOENT' })
 })

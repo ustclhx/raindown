@@ -127,7 +127,10 @@ import { ensureHubToken } from './token.ts'
 import { createWakeTokenAuthority } from './wake-tokens.ts'
 
 export interface RunHubOptions
-  extends Omit<StartHubOptions, 'ledger' | 'openLedger' | 'routes' | 'onStop' | 'leaseHolders'> {
+  extends Omit<
+    StartHubOptions,
+    'ledger' | 'openLedger' | 'onLedgerOpen' | 'onListening' | 'routes' | 'onStop' | 'leaseHolders'
+  > {
   /** 已有 PR 判定的只读查询注入点（测试用）。 */
   existingPrQuery?: ExistingPrLookup
   /** PR 订阅采集的注入点（测试用）：假的 gh 查询、登记仓库 origin 与轮询间隔。 */
@@ -316,7 +319,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
     leaseHolders,
     wakeTokens,
     taskTokens,
-    openLedger: async () => {
+    openLedger: async (stop) => {
       // startHub 在打开账本之前已校验过 hub.yaml，这里再读一次取租约参数。
       const loaded = await loadHubConfig(options.home)
       if (!loaded.ok) throw new Error(loaded.error.message)
@@ -324,18 +327,24 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       const token = await ensureHubToken(options.home)
       if (token.ok) redactor.add('state/hub.token', token.data)
       await secrets.reload()
+      stop.throwIfAborted()
       // 采样数据文件：开始接请求之前打开，并先清除一次（补上停机期间到期的）。
       observations = await openObservations(observationsPath(options.home), {
         now: () => clock.now(),
         logger,
       })
       await purgeObservations(true)
+      stop.throwIfAborted()
       ledger = await openLedger(raindownPaths(options.home).ledgerDb, {
         now: () => clock.now(),
         redact: redactor.redact,
       })
       const lastEvent = ledger.latestEvent()
       if (lastEvent) lastRunAt = Date.parse(lastEvent.ts)
+      return ledger
+    },
+    onLedgerOpen: async () => {
+      if (!ledger || !config) return
       policiesService = createPolicyService({ home: options.home, ledger, clock, logger })
       reports = createDailyReports({
         ledger,
@@ -408,7 +417,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       })
       review.start()
       options.review?.onReady?.({ trigger: review })
-      return ledger
     },
     routes: (_ledger, { tokens }) => {
       if (!ledger || !config || !policiesService) return { mount: [] }
@@ -784,6 +792,183 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         roleEvidence: (id: string) => principals.evidence(id),
       }
     },
+    // 监听之后的启动步骤：每次等待之后看一眼是否收到了停止信号，收到就停在那里，由 startHub 收尾。
+    onListening: async (port, stop) => {
+      if (!ledger || !policiesService) throw new Error('账本尚未打开')
+      uiPort = port
+      const baseline = await policiesService.load()
+      stop.throwIfAborted()
+      const marker = ledger.append(
+        {
+          type: 'hub.started',
+          payload: {
+            version: options.version ?? VERSION,
+            pid: process.pid,
+            runtime: options.runtime ?? currentRuntime(),
+            port,
+            ...(baseline.ok
+              ? {
+                  policy_version: baseline.data.version,
+                  policy_rules: baseline.data.rules.map(policyRuleHash),
+                }
+              : {}),
+          },
+        },
+        { actor: 'hub' },
+      )
+      if (!marker.ok) return marker
+      policiesService.start()
+      // 启动完成后立即检查一次角色领取是否到期（补上停机期间到期的），之后每 30 秒一次。
+      // 同一次清扫里接着检查没人来领（add-bot-access D13）。
+      stopClaimExpiry = startClaimExpiry({
+        ledger,
+        clock,
+        logger,
+        ...(options.wake?.pickupOverdue ? { pickupOverdue: options.wake.pickupOverdue } : {}),
+        configSync: () => configSync?.sync(),
+      })
+      scheduler = await createScheduler({
+        ledger,
+        clock,
+        home: options.home,
+        ...(lastRunAt === undefined ? {} : { lastRunAt }),
+        ...(options.logger ? { logger: options.logger } : {}),
+      })
+      stop.throwIfAborted()
+      // 采样每小时清除一次（D5）；启动时已在监听之前清过。
+      const dataRules = scheduler.setInternalRules('data:', [
+        { id: 'data:purge', cron: '7 * * * *', onFire: () => purgeObservations() },
+      ])
+      if (!dataRules.ok) logger.warn('采样定时清除没有登记上', dataRules.error)
+      // 配置核对（D8）：启动时登记一次 `probe:`，之后在 30 秒清扫里核对，变了才重新登记。
+      const groups = [...(probes ? [probes.rules] : []), ...(automation ? [automation.rules] : [])]
+      if (groups.length > 0) {
+        configSync = createConfigSync({ scheduler, groups, logger })
+        configSync.sync()
+        // 上次停机前没来得及关的隔日条目，启动时补关一次。
+        automation?.closeDayOver()
+      }
+      const activeLedger = ledger
+      // 代回复先于唤醒调度器与收件箱启动：判定中的卡住要先挡住推送，调度器的 onReplyUnavailable 要能转交。
+      delegation?.start()
+      if (taskService) {
+        const activeDelegation = delegation
+        wakes = createWakeScheduler({
+          ledger,
+          tasks: taskService,
+          clock,
+          logger,
+          workspaces: workspaceLookupFromHome(options.home),
+          // 每次调度只读一次 config/workspaces/（状态与加载结果一并给出）。
+          workspaceConfig: workspaceConfigFromHome(options.home),
+          listWorkspaces: async () => {
+            const loaded = await loadWorkspaces(options.home)
+            return loaded.ok ? loaded.data.workspaces : []
+          },
+          supervisorRole: async () => {
+            const loaded = await loadRoles(options.home)
+            return loaded.ok ? findSupervisorRole(loaded.data.roles) : loaded
+          },
+          ...(activeDelegation
+            ? { onReplyUnavailable: (info) => activeDelegation.onReplyUnavailable(info) }
+            : {}),
+        })
+        wakes.start()
+      }
+      const channels =
+        options.inbox?.channels ??
+        (await defaultChannels({
+          home: options.home,
+          logger,
+          links: telegramLinks,
+          overrides: options.inbox?.telegram ?? {},
+          deps: {
+            ledger: activeLedger,
+            wake: () => {
+              void inbox?.channels.wake(TELEGRAM_CHANNEL_ID)
+            },
+            status: () =>
+              buildStatusSnapshot({
+                ledger: activeLedger,
+                now: clock.now(),
+                startedAt,
+                version: options.version ?? VERSION,
+                channels: inbox?.channels.status() ?? [],
+              }),
+            // /ask：写 user.instruction（user 身份、via telegram）并调度唤醒（3.4）。
+            ask: async (workspace, text) =>
+              wakes
+                ? wakes.instruct(workspace, text, 'telegram')
+                : fail('retryable', 'hub_busy', '中枢尚未就绪，请稍后重试'),
+          },
+        }))
+      stop.throwIfAborted()
+      // 收件箱（add-m1-inbox 3.1）：hub.started 之后补处理停机期间的事件，再开始监听。
+      inbox = await startInbox({
+        ledger,
+        home: options.home,
+        clock,
+        logger,
+        scheduler,
+        ...(reports ? { reports } : {}),
+        resolve: (value) => secrets.resolve(value),
+        channels,
+        ...(delegation ? { held: delegation.held } : {}),
+        // 渠道在中枢进程内运行，不经过 HTTP 鉴权，直接以 user 身份执行并记录 via（design D9）。
+        act: async (id, action, text, via) => {
+          if (!inboxActions) return fail('retryable', 'hub_starting', '中枢尚未就绪')
+          const input = inboxActRequest.safeParse({ action, ...(text ? { text } : {}), via })
+          if (!input.success) return fail('usage', 'invalid_arguments', '条目操作参数不合法')
+          return actOnInbox(inboxActions, id, input.data, 'user')
+        },
+        ...(options.inbox?.backoff ? { backoff: options.inbox.backoff } : {}),
+        ...(options.inbox?.watch !== undefined ? { watch: options.inbox.watch } : {}),
+      })
+      stop.throwIfAborted()
+      if (supervisorTools) {
+        const tools = await startSupervisorTools(supervisorTools, { scheduler, logger })
+        stopSupervisorTools = tools.stop
+      }
+      stop.throwIfAborted()
+      existingPr = createExistingPrReactor({
+        ledger,
+        clock,
+        roles: roleLookupFromHome(options.home),
+        workspaces: workspaceLookupFromHome(options.home),
+        logger,
+        ...(options.existingPrQuery ? { query: options.existingPrQuery } : {}),
+      })
+      existingPr.start()
+      prSubscriptions = createPrSubscriptionReactor({
+        ledger,
+        workspaces: workspaceLookupFromHome(options.home),
+        logger,
+      })
+      prSubscriptions.start(clock.now())
+      // 直通先于采集启动：pr-watcher 写下的事件都能被分发（harness-neutral 8.4–8.6）。
+      prPassthrough = createPrPassthrough({
+        ledger,
+        workspaces: workspaceLookupFromHome(options.home),
+        roles: roleLookupFromHome(options.home),
+        supervisorActive: supervisorActiveFromHome(options.home),
+        logger,
+        now: () => clock.now(),
+      })
+      prPassthrough.start()
+      prWatcher = createPrWatcher({
+        ledger,
+        workspaces: workspaceLookupFromHome(options.home),
+        gh: options.prWatch?.gh ?? createGhApi(),
+        ...(options.prWatch?.origin ? { origin: options.prWatch.origin } : {}),
+        ...(options.prWatch?.tickMs !== undefined ? { tickMs: options.prWatch.tickMs } : {}),
+        clock,
+        logger,
+      })
+      prWatcher.start()
+      protocol?.start()
+      if (options.secrets?.watch !== false) stopWatch = secrets.watch()
+      return ok(null)
+    },
     onStop: async () => {
       stopping = true
       // 叫醒最先停（D11）：停订阅、丢弃待发、取消在途地址请求、整组结束在途命令，之后才停其余部分、关账本。
@@ -830,181 +1015,10 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       )
     },
   })
-  if (!started.ok || !ledger || !policiesService) {
+  if (!started.ok) {
     secrets.close()
     unregister()
-    return started
   }
-  uiPort = started.data.port
-  const baseline = await policiesService.load()
-  const marker = ledger.append(
-    {
-      type: 'hub.started',
-      payload: {
-        version: options.version ?? VERSION,
-        pid: process.pid,
-        runtime: options.runtime ?? currentRuntime(),
-        port: started.data.port,
-        ...(baseline.ok
-          ? {
-              policy_version: baseline.data.version,
-              policy_rules: baseline.data.rules.map(policyRuleHash),
-            }
-          : {}),
-      },
-    },
-    { actor: 'hub' },
-  )
-  if (!marker.ok) {
-    await started.data.stop()
-    return marker
-  }
-  policiesService.start()
-  // 启动完成后立即检查一次角色领取是否到期（补上停机期间到期的），之后每 30 秒一次。
-  // 同一次清扫里接着检查没人来领（add-bot-access D13）。
-  stopClaimExpiry = startClaimExpiry({
-    ledger,
-    clock,
-    logger,
-    ...(options.wake?.pickupOverdue ? { pickupOverdue: options.wake.pickupOverdue } : {}),
-    configSync: () => configSync?.sync(),
-  })
-  scheduler = await createScheduler({
-    ledger,
-    clock,
-    home: options.home,
-    ...(lastRunAt === undefined ? {} : { lastRunAt }),
-    ...(options.logger ? { logger: options.logger } : {}),
-  })
-  // 采样每小时清除一次（D5）；启动时已在监听之前清过。
-  const dataRules = scheduler.setInternalRules('data:', [
-    { id: 'data:purge', cron: '7 * * * *', onFire: () => purgeObservations() },
-  ])
-  if (!dataRules.ok) logger.warn('采样定时清除没有登记上', dataRules.error)
-  // 配置核对（D8）：启动时登记一次 `probe:`，之后在 30 秒清扫里核对，变了才重新登记。
-  const groups = [...(probes ? [probes.rules] : []), ...(automation ? [automation.rules] : [])]
-  if (groups.length > 0) {
-    configSync = createConfigSync({ scheduler, groups, logger })
-    configSync.sync()
-    // 上次停机前没来得及关的隔日条目，启动时补关一次。
-    automation?.closeDayOver()
-  }
-  const activeLedger = ledger
-  // 代回复先于唤醒调度器与收件箱启动：判定中的卡住要先挡住推送，调度器的 onReplyUnavailable 要能转交。
-  delegation?.start()
-  if (taskService) {
-    const activeDelegation = delegation
-    wakes = createWakeScheduler({
-      ledger,
-      tasks: taskService,
-      clock,
-      logger,
-      workspaces: workspaceLookupFromHome(options.home),
-      // 每次调度只读一次 config/workspaces/（状态与加载结果一并给出）。
-      workspaceConfig: workspaceConfigFromHome(options.home),
-      listWorkspaces: async () => {
-        const loaded = await loadWorkspaces(options.home)
-        return loaded.ok ? loaded.data.workspaces : []
-      },
-      supervisorRole: async () => {
-        const loaded = await loadRoles(options.home)
-        return loaded.ok ? findSupervisorRole(loaded.data.roles) : loaded
-      },
-      ...(activeDelegation
-        ? { onReplyUnavailable: (info) => activeDelegation.onReplyUnavailable(info) }
-        : {}),
-    })
-    wakes.start()
-  }
-  const channels =
-    options.inbox?.channels ??
-    (await defaultChannels({
-      home: options.home,
-      logger,
-      links: telegramLinks,
-      overrides: options.inbox?.telegram ?? {},
-      deps: {
-        ledger: activeLedger,
-        wake: () => {
-          void inbox?.channels.wake(TELEGRAM_CHANNEL_ID)
-        },
-        status: () =>
-          buildStatusSnapshot({
-            ledger: activeLedger,
-            now: clock.now(),
-            startedAt,
-            version: options.version ?? VERSION,
-            channels: inbox?.channels.status() ?? [],
-          }),
-        // /ask：写 user.instruction（user 身份、via telegram）并调度唤醒（3.4）。
-        ask: async (workspace, text) =>
-          wakes
-            ? wakes.instruct(workspace, text, 'telegram')
-            : fail('retryable', 'hub_busy', '中枢尚未就绪，请稍后重试'),
-      },
-    }))
-  // 收件箱（add-m1-inbox 3.1）：hub.started 之后补处理停机期间的事件，再开始监听。
-  inbox = await startInbox({
-    ledger,
-    home: options.home,
-    clock,
-    logger,
-    scheduler,
-    ...(reports ? { reports } : {}),
-    resolve: (value) => secrets.resolve(value),
-    channels,
-    ...(delegation ? { held: delegation.held } : {}),
-    // 渠道在中枢进程内运行，不经过 HTTP 鉴权，直接以 user 身份执行并记录 via（design D9）。
-    act: async (id, action, text, via) => {
-      if (!inboxActions) return fail('retryable', 'hub_starting', '中枢尚未就绪')
-      const input = inboxActRequest.safeParse({ action, ...(text ? { text } : {}), via })
-      if (!input.success) return fail('usage', 'invalid_arguments', '条目操作参数不合法')
-      return actOnInbox(inboxActions, id, input.data, 'user')
-    },
-    ...(options.inbox?.backoff ? { backoff: options.inbox.backoff } : {}),
-    ...(options.inbox?.watch !== undefined ? { watch: options.inbox.watch } : {}),
-  })
-  if (supervisorTools) {
-    const tools = await startSupervisorTools(supervisorTools, { scheduler, logger })
-    stopSupervisorTools = tools.stop
-  }
-  existingPr = createExistingPrReactor({
-    ledger,
-    clock,
-    roles: roleLookupFromHome(options.home),
-    workspaces: workspaceLookupFromHome(options.home),
-    logger,
-    ...(options.existingPrQuery ? { query: options.existingPrQuery } : {}),
-  })
-  existingPr.start()
-  prSubscriptions = createPrSubscriptionReactor({
-    ledger,
-    workspaces: workspaceLookupFromHome(options.home),
-    logger,
-  })
-  prSubscriptions.start(clock.now())
-  // 直通先于采集启动：pr-watcher 写下的事件都能被分发（harness-neutral 8.4–8.6）。
-  prPassthrough = createPrPassthrough({
-    ledger,
-    workspaces: workspaceLookupFromHome(options.home),
-    roles: roleLookupFromHome(options.home),
-    supervisorActive: supervisorActiveFromHome(options.home),
-    logger,
-    now: () => clock.now(),
-  })
-  prPassthrough.start()
-  prWatcher = createPrWatcher({
-    ledger,
-    workspaces: workspaceLookupFromHome(options.home),
-    gh: options.prWatch?.gh ?? createGhApi(),
-    ...(options.prWatch?.origin ? { origin: options.prWatch.origin } : {}),
-    ...(options.prWatch?.tickMs !== undefined ? { tickMs: options.prWatch.tickMs } : {}),
-    clock,
-    logger,
-  })
-  prWatcher.start()
-  protocol?.start()
-  if (options.secrets?.watch !== false) stopWatch = secrets.watch()
   return started
 }
 
