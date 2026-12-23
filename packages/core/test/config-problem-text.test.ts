@@ -2,15 +2,24 @@ import { describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { parse } from 'yaml'
+import { z } from 'zod'
 import { parseChannelsConfig } from '../src/channels/config.ts'
-import { checkDeliverableSpec } from '../src/deliverables/load.ts'
+import { checkDeliverableSpec, issuesToProblems } from '../src/deliverables/load.ts'
 import { NO_REGISTERED_SECRETS } from '../src/deliverables/secrets.ts'
 import { parseInboxConfig } from '../src/inbox/config.ts'
+import { parseOperationInput } from '../src/interface.ts'
+import { describeIssues } from '../src/ledger/issues.ts'
 import { loadPoliciesConfig } from '../src/policy/config.ts'
 import { checkPrincipalFile } from '../src/principals/load.ts'
 import { loadRoles } from '../src/roles.ts'
 import { checkSourceFile } from '../src/sources/load.ts'
-import { issueText, placeText, problemsText } from '../src/validation-issue.ts'
+import {
+  formatZodIssues,
+  issueText,
+  placeText,
+  problemsText,
+  typeProblemText,
+} from '../src/validation-issue.ts'
 import { loadWorkspaces } from '../src/workspaces.ts'
 import { tempHome, writeText } from './helpers.ts'
 
@@ -147,13 +156,64 @@ test.each([0, -5, 7, 1.5])('探测间隔写成 %p：只报间隔，不去算保�
   expect(problemsText(checked.problems)).not.toMatch(/Infinity|NaN|两天就是/)
 })
 
+describe('类型写错：说中文，不露 zod 的英文类型名', () => {
+  const schema = z.strictObject({
+    s: z.string(),
+    n: z.number(),
+    i: z.number().int(),
+    b: z.boolean(),
+    l: z.array(z.string()),
+    o: z.object({}),
+    r: z.record(z.string(), z.string()),
+    d: z.date(),
+    m: z.map(z.string(), z.string()),
+    f: z.file(),
+    u: z.union([z.string(), z.number()]),
+    never: z.never(),
+    nothing: z.null(),
+  })
+  const wrong = {
+    ...{ s: 1, n: 'x', i: 1.5, b: 'x', l: 'x', o: 'x', r: 'x', d: 'x', m: 'x', f: 'x' },
+    ...{ u: true, never: 1, nothing: 1 },
+  }
+  const parsed = schema.safeParse(wrong)
+  const issues = parsed.success ? [] : parsed.error.issues
+  /** 去掉字段名和 true、false 以后不该再有英文单词。 */
+  const noEnglish = (texts: string[]) => {
+    expect(texts).toHaveLength(Object.keys(wrong).length)
+    for (const t of texts)
+      expect(t.replace(/^(字段 )?\w+(：|: )/, '').replace(/true|false/g, '')).not.toMatch(
+        /[a-z]{2,}/i,
+      )
+  }
+
+  test('设置文件、请求、命令行参数、交付约定', () => {
+    noEnglish(formatZodIssues(issues, wrong, { file: 'x.yaml', schema }).map((i) => i.message))
+    noEnglish(describeIssues(issues, wrong).map((i) => i.message))
+    noEnglish(issuesToProblems(issues, wrong, schema).map((i) => i.message))
+    const args = parseOperationInput({ input: schema }, wrong)
+    noEnglish(args.ok ? [] : args.error.message.replace('参数不合法：', '').split('；'))
+  })
+
+  test('常见类型各有说法；设置文件附上怎么写；认不出的只说类型不对', () => {
+    expect(typeProblemText('string', false)).toBe('类型不对，应为文字')
+    expect(typeProblemText('boolean', false)).toBe('类型不对，应为是或否（写 true 或 false）')
+    expect(typeProblemText('array', false)).toBe('类型不对，应为列表')
+    expect(typeProblemText('array', true)).toBe('类型不对，应为列表（每行一项，以 "- " 开头）')
+    expect(typeProblemText('object', true)).toBe('类型不对，应为一组设置（每行一个"名字: 值"）')
+    for (const name of ['symbol', 'constructor', '以后新加的'])
+      expect(typeProblemText(name, true)).toBe('类型不对')
+  })
+})
+
 /**
  * 守卫：带位置的问题一律经 `validation-issue.ts` 的 `problemText`／`issueText` 写成人话。
  * 网页（`hub/src/ui`）按字段分别显示，不拼路径，同样在扫描范围里。
  */
-test('源码里没有别处直接拼 `fields.0` 这样的原始位置', () => {
+test('源码里没有别处直接拼 `fields.0` 这样的原始位置，或直接写 zod 的类型名', () => {
   const root = join(import.meta.dir, '../..')
   const bad: string[] = []
+  const types: string[] = []
   const walk = (dir: string) => {
     for (const item of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, item.name)
@@ -167,9 +227,12 @@ test('源码里没有别处直接拼 `fields.0` 这样的原始位置', () => {
           bad.push(`${relative(root, path)}：${m[0]}`)
         for (const m of text.matchAll(/\$\{(\w+)\.(path|field)\}[^`$]*\$\{\1\.message\}/g))
           bad.push(`${relative(root, path)}：${m[0]}`)
+        for (const m of text.matchAll(/\$\{(?:issue|iss|i)\.expected\}/g))
+          types.push(`${relative(root, path)}：${m[0]}`)
       }
     }
   }
   for (const pkg of readdirSync(root)) walk(join(root, pkg, 'src'))
   expect(bad, '改用 @raindown/core 的 problemText／problemsText／issueText').toEqual([])
+  expect(types, '类型名改用 validation-issue.ts 的 typeProblemText').toEqual([])
 })

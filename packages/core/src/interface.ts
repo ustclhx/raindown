@@ -3,6 +3,7 @@ import { invalidArgumentsFailure, userFieldSegment } from './ledger/issues.ts'
 import { applyBinding } from './ops/binding.ts'
 import type { OpContext, Operation } from './ops/operation.ts'
 import { fail, type Result } from './result.ts'
+import { issueDetail, unknownSettingHelp } from './validation-issue.ts'
 
 /**
  * CLI 与 MCP 两个适配层共用的"操作调用"与"结果渲染"（knowledge-access "两种接口等价"、
@@ -53,7 +54,12 @@ export function parseOperationInput<I>(
   }
   const detail = parsed.error.issues
     .map(
-      (i) => `${i.path.join('.') || '(input)'}: ${isMissing(raw, i) ? '必填，没有写' : i.message}`,
+      (i) =>
+        `${i.path.length === 0 ? '' : `${i.path.join('.')}: `}${
+          isMissing(raw, i)
+            ? '必填，没有写'
+            : issueDetail(i, () => unknownSettingHelp(op.input, i.path, raw), false)
+        }`,
     )
     .join('；')
   const hint = op.inputHint?.(raw)

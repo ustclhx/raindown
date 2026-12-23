@@ -13,7 +13,7 @@ import { isAlias, LineCounter, parseDocument, visit } from 'yaml'
 import type { z } from 'zod'
 import { raindownPaths } from '../home.ts'
 import { fail, ok, type Result } from '../result.ts'
-import { problemsText, unknownSettingHelp } from '../validation-issue.ts'
+import { problemsText, typeProblemText, unknownSettingHelp } from '../validation-issue.ts'
 import { CHECKERS, type CheckerRegistry, findChecker } from './checkers.ts'
 import { DELIVERABLE_NAME_RE, deliverableSpec } from './schema.ts'
 import {
@@ -128,7 +128,7 @@ function issueMessage(issue: z.core.$ZodIssue, value: unknown): string {
       if (value === undefined) return '缺少这一项'
       return /[\u4e00-\u9fff]/.test(issue.message)
         ? issue.message
-        : `类型不对，应为 ${issue.expected}`
+        : typeProblemText(issue.expected, true)
     case 'too_small':
       return issue.origin === 'string'
         ? `不能少于 ${issue.minimum} 个字`
