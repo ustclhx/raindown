@@ -511,7 +511,7 @@ describe('从故障一路点到成效', () => {
     if (!fixHref) throw new Error('建议页上没有批出的任务')
     const fixId = fixHref.split('/').at(-1) as string
     // 决策出处写上这张修复任务，下一次算日报时定下。
-    await o.decision('internal/decisions/timeout', {
+    await o.decision('internal/decisions/health-wait', {
       title: '健康检查超时调到 5 秒',
       judge_on: dec(23),
       sources: [`task:${fixId}`],
@@ -531,9 +531,12 @@ describe('从故障一路点到成效', () => {
     // 相关的任务用任务目标当链接文字，编号放在旁边。
     const fixGoal = o.store.getTask(fixId)?.contract.goal ?? ''
     expect(oc.html).toContain(`<a href="${fixHref}">${fixGoal}</a>`)
-    expect(linkTo(oc.html, /^\/ui\/knowledge\/entry\//)).toEqual([
-      '/ui/knowledge/entry/internal/decisions/timeout',
-    ])
+    const [entryHref] = linkTo(oc.html, /^\/ui\/knowledge\/entry\//)
+    expect(entryHref).toBe('/ui/knowledge/entry/internal/decisions/health-wait')
+    // 第五跳：决策条目页（知识页）真能打开，写着这条决策。
+    const entry = await page(c, entryHref ?? '')
+    expect(entry.status).toBe(200)
+    expect(entry.text).toContain('健康检查超时调到 5 秒')
   })
 })
 
