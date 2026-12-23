@@ -20,6 +20,8 @@ exports[`plist 两个服务的 plist 快照包含启动、重启、环境和日�
   <true/>
   <key>ThrottleInterval</key>
   <integer>5</integer>
+  <key>ProcessType</key>
+  <string>Interactive</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>RAINDOWN_HOME</key>
@@ -58,6 +60,8 @@ exports[`plist 两个服务的 plist 快照包含启动、重启、环境和日�
   <true/>
   <key>ThrottleInterval</key>
   <integer>5</integer>
+  <key>ProcessType</key>
+  <string>Interactive</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>RAINDOWN_HOME</key>
@@ -95,6 +99,8 @@ exports[`plist XML 特殊字符在所有字符串中转义，路径解析仅解�
   <true/>
   <key>ThrottleInterval</key>
   <integer>5</integer>
+  <key>ProcessType</key>
+  <string>Interactive</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>RAINDOWN_HOME</key>

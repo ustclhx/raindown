@@ -26,6 +26,8 @@ const escapeXml = (value: string): string =>
  * 纯函数：所有字符串（包括 PATH 与命令参数）都经过 XML 转义。
  * `BUN_RUNTIME_TRANSPILER_CACHE_PATH=0` 关闭节点进程的 bun 转译缓存（缺省写在共享的 `~/Library/Caches`，
  * add-worker-credential-isolation 审查第一轮 M2）；已安装的服务需重新运行 `raindown daemon install` 才生效。
+ * `ProcessType` 写 `Interactive`：不写时系统会给后台服务限速（launchd.plist(5)），电脑忙时起一个子进程要半秒以上，
+ * 命令与 bot 的请求会等到超时。
  */
 export function generatePlist(options: PlistOptions): string {
   const string = (value: string) => `<string>${escapeXml(value)}</string>`
@@ -45,6 +47,8 @@ ${[options.bunPath, options.cliPath, ...options.command].map((arg) => `    ${str
   <true/>
   <key>ThrottleInterval</key>
   <integer>5</integer>
+  <key>ProcessType</key>
+  <string>Interactive</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>RAINDOWN_HOME</key>

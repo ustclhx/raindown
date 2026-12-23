@@ -926,7 +926,12 @@ describe('HubClient 协议边界', () => {
     })
     expect(toJsonDocument(await probe.health())).toMatchObject({
       ok: false,
-      error: { code: 'hub_unavailable', retryable: true },
+      error: {
+        code: 'hub_unavailable',
+        retryable: true,
+        // 请求已经发出：不能说成连不上，写入可能已经做成。
+        message: expect.stringMatching(/没有回应.*可能已经做成/),
+      },
     })
   })
 
