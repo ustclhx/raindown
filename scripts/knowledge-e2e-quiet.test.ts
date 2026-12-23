@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { commitBrain, docOf, kbWorld, putBrain, WS } from './knowledge-e2e-fixtures.ts'
 import {
   addRole,
-  controlDispatchAndSupervisor,
+  controlDispatch,
   controlFakePrograms,
   DAY,
   HOUR,
@@ -24,7 +24,7 @@ import {
  *
  * 子进程中枢（`knowledge-e2e-hub.ts`，假时钟）带一个本地推送渠道。日报在每天 08:30 生成前一天的那份，
  * 下面的"某日的日报"指那天 08:30 生成的那份。计数器：收件箱新条目、推送（`inbox.pushed`）、
- * 假 `claude` / `codex` 的标记文件、派工、主管唤醒；"0 次"是全部为 0 且标记文件不存在。
+ * 假 `claude` / `codex` 的标记文件、派工；"0 次"是全部为 0 且标记文件不存在。
  *
  * - 真正零问题的库：D 日、D+1 日两份日报都有知识一段、全为 0；收件箱没有新条目、推送 0、模型 0。
  * - 只有旧问题的库：D 日的日报（含一条已知断链）；D+1 日的日报同样 0。正向对照：D+1 日加一条缺出处的资源，
@@ -206,15 +206,15 @@ describe('验收 7：平静的一天', () => {
       { items: 0, pushed: 0 },
     ])
     expect(await deliveries(w)).toBe(1)
-    // 整段没有模型调用；计数器的正向对照：两个假程序各一次，主管唤醒与派工各一次。
+    // 整段没有模型调用；计数器的正向对照：两个假程序各一次，派工一次。
     expect(w.rx.count('watcher')).toBe(0)
     expect(await noModelCalls(w)).toBe(true)
     expect((await newTask(w, { goal: '叫醒对照', assignee: 'watcher' })).status).toBe(201)
     await waitFor('收到叫醒请求', () => (w.rx.count('watcher') === 1 ? true : undefined))
     await controlFakePrograms(w)
-    await controlDispatchAndSupervisor(w)
+    await controlDispatch(w)
     expect([await modelCounters(w), await noModelCalls(w)]).toEqual([
-      { claude: 1, codex: 1, dispatch: 1, supervisor: 1 },
+      { claude: 1, codex: 1, dispatch: 1 },
       false,
     ])
     expect(count(await w.events(start), (e) => e.type === 'report.daily')).toBe(4)

@@ -11,9 +11,16 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { git, raindownPaths } from '../packages/core/src/index.ts'
-import { writeSupervisorRoles } from '../packages/core/test/fixtures/supervisor-role-files.ts'
 import { BUN } from './bot-access-e2e-fixtures.ts'
-import { createWorld, type Json, tempFile, type World, WS } from './observations-e2e-fixtures.ts'
+import {
+  createWorld,
+  type Json,
+  leaseDispatch,
+  queueManaged,
+  tempFile,
+  type World,
+  WS,
+} from './observations-e2e-fixtures.ts'
 
 export const KB_LAUNCHER = join(import.meta.dir, 'knowledge-e2e-hub.ts')
 export const GLOBAL = 'ws/global'
@@ -34,8 +41,6 @@ export async function kbWorld(clockStart: number): Promise<World> {
       'name: "另一个项目"',
       'description: "知识库端到端测试：换项目不带"',
       'repos: []',
-      'supervisor:',
-      '  enabled: false',
       '',
     ].join('\n'),
   )
@@ -235,50 +240,7 @@ export function copyHome(from: World, to: World) {
 /** 某个文件是否存在于数据目录里（相对数据目录）。 */
 export const homeHas = (w: World, rel: string) => existsSync(join(w.home, rel))
 
-export { WS }
-
-/**
- * 主管会话与派工令牌：另一个开了主管的项目（带一个空仓库），本人唤醒一次主管，再以本机节点领这次唤醒的派工；
- * 租约随附唤醒绑定凭证（主管会话用的）与派工令牌。不起节点进程，不会真的调用模型。
- */
-export async function supervisorTokens(w: World): Promise<{ wake: string; dispatch: string }> {
-  const repo = join(w.sb.root, 'sup-repo')
-  const g = await w.sb.run(['git', 'init', '-q', repo], w.sb.env())
-  if (g.code !== 0) throw new Error('git init 没有成功')
-  writeFileSync(
-    join(raindownPaths(w.home).config, 'workspaces', 'sup.yaml'),
-    [
-      'id: sup',
-      'kind: product',
-      'name: "主管对照"',
-      'description: "只用来拿主管会话与派工令牌"',
-      `repos: [${JSON.stringify(repo)}]`,
-      'supervisor:',
-      '  enabled: true',
-      '',
-    ].join('\n'),
-  )
-  writeSupervisorRoles(w.home)
-  const wake = await w.api('POST', '/v1/supervisor/wake', { workspace: 'ws/sup', text: '对照' })
-  if (wake.status !== 200) throw new Error('唤醒主管没有成功')
-  const reg = await w.api('POST', '/v1/nodes', {
-    node_id: 'n-kb',
-    hostname: 'h',
-    version: '0',
-    capabilities: ['executor:claude-sdk'],
-  })
-  if (reg.status !== 200) throw new Error('登记节点没有成功')
-  const lease = await w.api('POST', '/v1/leases', {
-    node_id: 'n-kb',
-    capabilities: ['executor:claude-sdk'],
-    wait_s: 0,
-  })
-  const wakeToken = lease.body?.data?.lease?.wake_token
-  if (lease.status !== 200 || typeof wakeToken !== 'string')
-    throw new Error('领唤醒没有拿到主管会话凭证')
-  const dispatch = await dispatchToken(w, 'ws/sup')
-  return { wake: wakeToken, dispatch }
-}
+export { leaseDispatch, queueManaged, WS }
 
 /** 直接请求 `/v1`，可加请求头（降级身份：本人凭据声明成本机 AI 身份）。返回状态码、解析后的响应与原文。 */
 export async function call(
@@ -310,38 +272,4 @@ export async function call(
 export async function dispatchToken(w: World, workspace: string): Promise<string> {
   await queueManaged(w, workspace)
   return leaseDispatch(w)
-}
-
-/** 建一张托管任务（假执行器），排着等节点来领。 */
-export async function queueManaged(w: World, workspace: string) {
-  const managed = await w.api('POST', '/v1/tasks', {
-    goal: '托管任务',
-    workspace,
-    role: 'dev',
-    executor: 'fake',
-    idempotency_key: `kb-e2e-managed-${workspace}`,
-  })
-  if (managed.status !== 200 && managed.status !== 201) throw new Error('建托管任务没有成功')
-}
-
-/**
- * 以本机节点（假执行器）领一张排着的托管任务，返回租约随附的派工令牌。派工令牌只在中枢内存里，
- * 中枢重启后要重新领。
- */
-export async function leaseDispatch(w: World): Promise<string> {
-  const reg = await w.api('POST', '/v1/nodes', {
-    node_id: 'n-fake',
-    hostname: 'h',
-    version: '0',
-    capabilities: ['executor:fake'],
-  })
-  if (reg.status !== 200) throw new Error('登记节点没有成功')
-  const fake = await w.api('POST', '/v1/leases', {
-    node_id: 'n-fake',
-    capabilities: ['executor:fake'],
-    wait_s: 0,
-  })
-  const token = fake.body?.data?.lease?.dispatch_token
-  if (fake.status !== 200 || typeof token !== 'string') throw new Error('领派工没有拿到派工令牌')
-  return token
 }

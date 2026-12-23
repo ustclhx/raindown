@@ -10,6 +10,7 @@ import {
   call,
   commitCount,
   crashApprove,
+  dispatchToken,
   docOf,
   fingerprintOf,
   GLOBAL,
@@ -23,7 +24,6 @@ import {
   putBrain,
   readBrain,
   reject,
-  supervisorTokens,
   WS,
 } from './knowledge-e2e-fixtures.ts'
 import { addRole, local, pageForm, type World, webSession } from './observations-e2e-fixtures.ts'
@@ -117,7 +117,7 @@ describe('验收 2：谁都批不了，看过之后变了要重看', () => {
       '--can',
       'kb_propose',
     ])
-    const sup = await supervisorTokens(w)
+    const dispatch = await dispatchToken(w, WS)
 
     const A = await propose(w, aa.token, NORM, normDoc(2, '第二版：写明怎么核实、核实了几处'))
     const B = await propose(w, aa.token, SKILL_NOTE, '第二版参考：多写一节\n')
@@ -128,14 +128,13 @@ describe('验收 2：谁都批不了，看过之后变了要重看', () => {
     const before = { head: await headOf(w), state: await brainState(w) }
     const seq = await w.seq()
 
-    // 六种身份、同一载荷：角色凭据、代交身份、能读外部内容的角色、主管会话、降级身份、派工令牌。
+    // 五种身份、同一载荷：角色凭据、代交身份、能读外部内容的角色、降级身份、派工令牌。
     const tries = [
       { token: aa.token },
       { token: helper.token },
       { token: fr.token },
-      { token: sup.wake },
       { token: w.userToken, headers: { 'X-Raindown-Actor': 'codex' } },
-      { token: sup.dispatch },
+      { token: dispatch },
     ]
     const got: [number, string][] = []
     for (const t of tries) {
@@ -154,8 +153,6 @@ describe('验收 2：谁都批不了，看过之后变了要重看', () => {
       [403, 'forbidden'],
       [403, 'forbidden'],
       [403, 'forbidden'],
-      [403, 'user_only'],
-      [403, 'user_only'],
       [403, 'user_only'],
       [403, 'user_only'],
       [403, 'forbidden'],

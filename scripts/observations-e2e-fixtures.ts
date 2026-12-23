@@ -4,13 +4,12 @@
  * - 隔离：沿用 `bot-access-e2e-fixtures.ts` 的沙盒（`mkdtemp` 根目录、假主目录、显式环境、进程组清单与看门进程）。
  *   数据目录由真实的 `raindown init` 建，中枢由 `observations-e2e-hub.ts` 起（同一个 `runHub`，只多传假时钟）。
  * - 计数器：`PATH` 最前面放假的 `claude`、`codex`（被调用时往标记文件追加一行），只放进子进程的环境；
- *   叫醒接收端按路径计数；派工（`lease.granted`）与主管唤醒（`supervisor.wake_started`）读账本。
+ *   叫醒接收端按路径计数；派工（`lease.granted`）读账本。
  * - 输出：子进程的输出只收在内存里，不打印；等待超时只报固定说明。断言只比较状态码、错误码、计数和布尔值。
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openDatabase, raindownPaths } from '../packages/core/src/index.ts'
-import { writeSupervisorRoles } from '../packages/core/test/fixtures/supervisor-role-files.ts'
 import { type ProbeTarget, startTarget } from '../packages/hub/test/probe-target.ts'
 import {
   BUN,
@@ -308,8 +307,6 @@ async function setupWorld(sb: Sandbox, clockStart: number, o: WorldOptions): Pro
       'name: "演示项目"',
       'description: "第 11 节端到端测试用的项目"',
       'repos: []',
-      'supervisor:',
-      '  enabled: false',
       '',
     ].join('\n'),
   )
@@ -505,7 +502,7 @@ async function setupWorld(sb: Sandbox, clockStart: number, o: WorldOptions): Pro
   return world
 }
 
-/** 模型调用与派工、主管唤醒的计数器（读标记文件与账本）。 */
+/** 模型调用与派工的计数器（读标记文件与账本）。 */
 export async function modelCounters(w: World, after = 0) {
   const events = await w.events(after)
   const lines = (f: string) =>
@@ -514,18 +511,16 @@ export async function modelCounters(w: World, after = 0) {
     claude: lines(w.markFile('claude')),
     codex: lines(w.markFile('codex')),
     dispatch: events.filter((e) => e.type === 'lease.granted').length,
-    supervisor: events.filter((e) => e.type === 'supervisor.wake_started').length,
   }
 }
 
-/** 0 次模型调用：四个计数器都为 0，且两个标记文件都不存在。 */
+/** 0 次模型调用：三个计数器都为 0，且两个标记文件都不存在。 */
 export async function noModelCalls(w: World, after = 0) {
   const c = await modelCounters(w, after)
   return (
     c.claude === 0 &&
     c.codex === 0 &&
     c.dispatch === 0 &&
-    c.supervisor === 0 &&
     !existsSync(w.markFile('claude')) &&
     !existsSync(w.markFile('codex'))
   )
@@ -584,46 +579,44 @@ export async function controlFakePrograms(w: World) {
   }
 }
 
+/** 建一张托管任务（假执行器），排着等节点来领。 */
+export async function queueManaged(w: World, workspace: string) {
+  const managed = await w.api('POST', '/v1/tasks', {
+    goal: '托管任务',
+    workspace,
+    role: 'dev',
+    executor: 'fake',
+    idempotency_key: `e2e-managed-${workspace}`,
+  })
+  if (managed.status !== 200 && managed.status !== 201) throw new Error('建托管任务没有成功')
+}
+
 /**
- * 派工与主管唤醒的正向对照：另一个开了主管的项目（带一个空仓库），本人唤醒一次主管，再以本机节点领一次派工。
- * 不起节点进程，不会真的调用模型。
+ * 以本机节点（假执行器）领一张排着的托管任务，返回租约随附的派工令牌。派工令牌只在中枢内存里，
+ * 中枢重启后要重新领。
  */
-export async function controlDispatchAndSupervisor(w: World) {
-  const repo = join(w.sb.root, 'sup-repo')
-  const g = await w.sb.run(
-    ['git', 'init', '-q', repo],
-    w.sb.env({ GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' }),
-  )
-  if (g.code !== 0) throw new Error('git init 没有成功')
-  writeFileSync(
-    join(raindownPaths(w.home).config, 'workspaces', 'sup.yaml'),
-    [
-      'id: sup',
-      'kind: product',
-      'name: "主管对照"',
-      'description: "只用来证明主管唤醒与派工的计数器会动"',
-      `repos: [${JSON.stringify(repo)}]`,
-      'supervisor:',
-      '  enabled: true',
-      '',
-    ].join('\n'),
-  )
-  writeSupervisorRoles(w.home)
-  const wake = await w.api('POST', '/v1/supervisor/wake', { workspace: 'ws/sup', text: '对照' })
-  if (wake.status !== 200) throw new Error('唤醒主管没有成功')
+export async function leaseDispatch(w: World): Promise<string> {
   const reg = await w.api('POST', '/v1/nodes', {
-    node_id: 'n-control',
+    node_id: 'n-fake',
     hostname: 'h',
     version: '0',
-    capabilities: ['executor:claude-sdk'],
+    capabilities: ['executor:fake'],
   })
   if (reg.status !== 200) throw new Error('登记节点没有成功')
-  const lease = await w.api('POST', '/v1/leases', {
-    node_id: 'n-control',
-    capabilities: ['executor:claude-sdk'],
+  const fake = await w.api('POST', '/v1/leases', {
+    node_id: 'n-fake',
+    capabilities: ['executor:fake'],
     wait_s: 0,
   })
-  if (lease.status !== 200 || !lease.body?.data?.lease) throw new Error('领派工没有成功')
+  const token = fake.body?.data?.lease?.dispatch_token
+  if (fake.status !== 200 || typeof token !== 'string') throw new Error('领派工没有拿到派工令牌')
+  return token
+}
+
+/** 派工的正向对照：建一张普通托管任务，再以本机节点领一次。不起节点进程，不会真的调用模型。 */
+export async function controlDispatch(w: World) {
+  await queueManaged(w, WS)
+  await leaseDispatch(w)
 }
 
 /** 等收件箱反应器处理到账本最新的一条（它把处理到哪写在 `state/inbox-reactor.json`）。 */

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { raindownPaths } from '../packages/core/src/index.ts'
 import {
   addRole,
-  controlDispatchAndSupervisor,
+  controlDispatch,
   controlFakePrograms,
   createWorld,
   DAY,
@@ -61,7 +61,7 @@ describe('验收 1：纯探测的正常一天', () => {
     w = await createWorld(D - 2 * DAY + DAY - 1000)
     site = await target(200)
     await w.start({ notify: true })
-    // 只有一个每 5 分钟探测的数据源和 triage-bot 的分诊规则；没有主管、定时规则和遗留条目。
+    // 只有一个每 5 分钟探测的数据源和 triage-bot 的分诊规则；没有定时规则和遗留条目。
     const add = await w.rd([
       'source',
       'add',
@@ -183,10 +183,10 @@ describe('验收 1：纯探测的正常一天', () => {
     )
     const alerts = disturbances(await w.events(before))
     expect([alerts.items, alerts.pushed]).toEqual([1, 1])
-    // 计数器的正向对照：两个假程序各被一张任务触发一次；主管唤醒与派工各一次。
+    // 计数器的正向对照：两个假程序各被一张任务触发一次；派工一次。
     await controlFakePrograms(w)
-    await controlDispatchAndSupervisor(w)
-    expect(await modelCounters(w)).toEqual({ claude: 1, codex: 1, dispatch: 1, supervisor: 1 })
+    await controlDispatch(w)
+    expect(await modelCounters(w)).toEqual({ claude: 1, codex: 1, dispatch: 1 })
     expect(await noModelCalls(w)).toBe(false)
     await w.stop()
   }, 120_000)

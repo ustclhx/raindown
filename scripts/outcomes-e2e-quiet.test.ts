@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { reportOutcomeLine } from '../packages/core/src/reports/daily.ts'
 import {
   addRole,
-  controlDispatchAndSupervisor,
+  controlDispatch,
   controlFakePrograms,
   inboxIdle,
   modelCounters,
@@ -180,10 +180,10 @@ describe('9.6 整天正常零打扰', () => {
     expect(
       (await w.events(ctl)).filter((e) => e.type === 'task.created').map((e) => e.task_id),
     ).toEqual([t.body.data.task.id])
-    // 两个假程序各被一张任务触发一次；主管唤醒与派工各一次。
+    // 两个假程序各被一张任务触发一次；派工一次。
     await controlFakePrograms(w)
-    await controlDispatchAndSupervisor(w)
-    expect(await modelCounters(w)).toEqual({ claude: 1, codex: 1, dispatch: 1, supervisor: 1 })
+    await controlDispatch(w)
+    expect(await modelCounters(w)).toEqual({ claude: 1, codex: 1, dispatch: 1 })
     await w.stop()
     await keepHome(w, {
       dir: '9.6-quiet',
