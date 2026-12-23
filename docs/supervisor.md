@@ -49,7 +49,7 @@ supervisor:
     wakes_per_day: 24               # 0–1000，普通唤醒（instruction + autonomous）
     autonomous_wakes_per_day: 4     # 0–1000，且不能超过 wakes_per_day
     reply_wakes_per_day: 48         # 0–1000，代回复唤醒单独计
-    chain_depth: 8                  # 0–64
+    chain_depth: 8                  # 不再起作用，上限固定为 8
     review_rounds: 2                # 0–20
     open_questions: 3               # 0–20
 ```
@@ -146,7 +146,7 @@ supervisor 转述用户的话可能走样，所以 worker 直接看到用户原�
 | 每次唤醒创建的任务数 | 5 | `limit_exceeded` |
 | 每 workspace 每天的普通唤醒次数（其中 autonomous） | 24（4） | 事件留在队列，收件箱出现"今日唤醒已达上限"，可用 `--release` 放行一次 |
 | 每 workspace 每天的 reply 唤醒次数 | 48 | 新的委托立即转交你 |
-| `parent` 链深度 | 8 | `limit_exceeded` |
+| `parent` 链深度（固定，不可配置） | 8 | `limit_exceeded` |
 | 同一 PR 的 `changes_requested` 轮数 | 2 | 再建 write 任务返回 `review_rounds_exceeded` |
 | 同一 workspace 未回答的提问 | 3 | `too_many_questions` |
 

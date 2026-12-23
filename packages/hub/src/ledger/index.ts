@@ -26,16 +26,14 @@ export {
   type WakeRecord,
 } from './store.ts'
 export {
-  chainDepth,
   checkRepoInWorkspace,
   computeOrigin,
-  isReservedIdempotencyKey,
   prsForNewTask,
   RESERVED_CAPABILITIES,
   type RepoCheckOptions,
-  taskKind,
   wakePrs,
 } from './supervisor-checks.ts'
+export { isReservedIdempotencyKey, taskKind } from './task-rules.ts'
 export {
   acceptedReplyKinds,
   type CancelTaskOptions,

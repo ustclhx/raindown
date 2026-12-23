@@ -25,7 +25,6 @@ import {
   type HarnessPath,
   HUB_TOKEN_FILE_ENV,
   loadRoles,
-  loadWorkspaces,
   MANAGED_BLOCKED_REASONS,
   type ManagedBlockedReason,
   type ManagedContract,
@@ -44,9 +43,9 @@ import {
   renderWorkerTaskPrompt,
   reviewerRoleProblem,
   reviewOutput,
+  reviewTaskGoal,
   roleSandboxSetting,
   SUPERVISOR_ACTOR,
-  type SupervisorConfig,
   supervisorRoleProblem,
   type TaskCost,
   type TaskResult,
@@ -397,10 +396,6 @@ export interface ClaudeSdkExecutorOptions {
   gh?: GitHubCli
   /** 审查准备的 git 选项（runner、环境）。 */
   git?: GitOptions
-  /** 读取 workspace 的 supervisor 配置（reviewer_roles）；缺省读 `config/workspaces/`。没有该 workspace 时返回 undefined。 */
-  resolveSupervisor?: (
-    workspace: string,
-  ) => Promise<Result<Pick<SupervisorConfig, 'reviewer_roles'> | undefined>>
   /**
    * 外层 seatbelt（tasks 4.4）：`config/node.yaml` 的 `isolation.enforce`。缺省关闭，SDK 选项与之前一致；
    * 打开后 worker 会话经 `spawnClaudeCodeProcess` 以 `sandbox-exec -f <配置>` 包裹 Claude Code 原生进程，
@@ -636,13 +631,6 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
   const cancelGraceMs = options.cancelGraceMs ?? CANCEL_GRACE_MS
   const readProjectFile = options.readProjectFile ?? defaultReadProjectFile
   const gh = options.gh ?? createGitHubCli()
-  const resolveSupervisor =
-    options.resolveSupervisor ??
-    (async (workspace: string) => {
-      const loaded = await loadWorkspaces(options.home)
-      if (!loaded.ok) return loaded
-      return ok(loaded.data.workspaces.find((w) => w.ref === workspace)?.supervisor)
-    })
   const credentialIsolation = effectiveCredentialIsolation(
     CLAUDE_SDK_CREDENTIAL_ISOLATION,
     options.isolation,
@@ -1033,35 +1021,26 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
       }
 
       /**
-       * 审查准备（D10）：合同带 inputs.review 且角色属于 workspace 的 reviewer_roles 时，
+       * 审查准备：合同带 inputs.review 时，先核对执行配置是只读审查配置（不满足即失败，不启动会话），再
        * 校验登记仓库与 PR 归属、记录 head、写 diff、检出临时 worktree，并把会话上下文换成它。
-       * 不是审查角色时原样运行（其结果中的 review 不会被采信）。
        */
       const prepareReviewSession = async (reviewRole: Role): Promise<Result<void>> => {
         const target = contract.inputs?.review
         if (!target) return ok(undefined)
-        const sup = await resolveSupervisor(contract.workspace)
-        if (!sup.ok)
-          return fail(
-            'failure',
-            'review_prep_failed',
-            `无法读取 workspace 配置：${sup.error.message}`,
-          )
-        // 节点上找不到该 workspace：无法判断是不是审查角色，按失败处理（不当作普通任务运行）。
-        if (!sup.data)
-          return fail(
-            'failure',
-            'review_prep_failed',
-            `节点上没有 workspace ${contract.workspace}，无法核对 reviewer_roles`,
-          )
-        if (!sup.data.reviewer_roles.includes(reviewRole.name)) return ok(undefined)
-        // 审查角色必须是只读配置（fail-closed）：有效类别 read、setting_sources 为 []、read_scope 为 cwd。
+        // 审查执行配置必须是只读配置（fail-closed）：有效类别 read、setting_sources 为 []、read_scope 为 cwd。
         const problem = reviewerRoleProblem(reviewRole)
         if (problem)
           return fail(
             'failure',
             'review_role_not_read',
             `审查执行配置 ${reviewRole.name} 不是只读配置：${problem}；不检出 PR`,
+          )
+        // 两端配置不同或排队期间改成只读时，中枢可能保留了普通任务的原目标。
+        if (contract.goal !== reviewTaskGoal(target))
+          return fail(
+            'failure',
+            'review_prep_failed',
+            '审查目标与中枢模板不符，未启动审查。请核对中枢和节点的执行配置及版本，再重新建任务。',
           )
         const repo = await resolveContractCwd(options.home, contract, true)
         if (!repo.ok) return repo
@@ -1155,7 +1134,7 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
           return
         }
         const kind = effectiveRoleKind(role.data)
-        // ---- 审查准备（D10）：只对带 inputs.review 且角色在 reviewer_roles 中的任务。 ----
+        // ---- 审查准备（D10）：只对带 inputs.review 的任务。 ----
         const prepared = await prepareReviewSession(role.data)
         if (finished) {
           await cleanupReview()

@@ -2042,6 +2042,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
   const goal = task.contract.goal
   const short = [...goal].length > 40 ? `${[...goal].slice(0, 40).join('')}…` : goal
   const delivery = task.contract.kind === 'delivery'
+  const review = !delivery && task.status === 'done' ? task.result?.review : undefined
   // 等验收，或退回后正在补交：先让人看到交了什么（含退回原因），再看到签收、退回或交结果的表单；
   // 约定和领取记录只是参考，放在操作区下面。看板"去处理"的定位落在最新一份结果单的开头。
   const reviewFirst =
@@ -2098,6 +2099,22 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
             <p class="page-notice" role="status" data-holder-ineligible={model.holder_ineligible}>
               当前角色已不能继续处理这张任务，请在下方接管或转给别的角色。
             </p>
+          ) : null}
+          {review ? (
+            <section data-section="pr-review">
+              <h2>{review.verdict === 'approve' ? '审查通过' : '审查要求修改'}</h2>
+              <p>
+                审查的提交 <code>{review.reviewed_sha}</code>
+              </p>
+              {review.blocking.length ? (
+                <ul>
+                  {review.blocking.map((item) => (
+                    <li>{item}</li>
+                  ))}
+                </ul>
+              ) : null}
+              {review.notes ? <p>{review.notes}</p> : null}
+            </section>
           ) : null}
           {model.review_task ? <ReviewTaskNotice info={model.review_task} /> : null}
           {model.role_created ? (

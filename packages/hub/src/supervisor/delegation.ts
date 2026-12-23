@@ -22,7 +22,7 @@ import {
   type TaskRespondRequest,
 } from '@raindown/core'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
-import { HUB_ACTOR, taskKind } from '../ledger/supervisor-checks.ts'
+import { HUB_ACTOR, taskKind } from '../ledger/task-rules.ts'
 import { generateReplyId, type RoleLookup, type WorkspaceLookup } from '../ledger/tasks.ts'
 import { approvalAuthorization } from '../policy/approval.ts'
 import type { HubClock } from '../server/clock.ts'

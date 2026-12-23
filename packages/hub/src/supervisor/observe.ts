@@ -8,7 +8,7 @@ import {
   type TaskView,
 } from '@raindown/core'
 import type { LedgerStore } from '../ledger/store.ts'
-import { HUB_ACTOR } from '../ledger/supervisor-checks.ts'
+import { HUB_ACTOR } from '../ledger/task-rules.ts'
 
 /**
  * observe 模式下 autonomous 唤醒的写类动作（add-harness-neutral-coordination D10，tasks 7.3）。

@@ -84,8 +84,8 @@
 
 文件：新 `hub/src/ledger/task-rules.ts`，`hub/src/ledger/{tasks,supervisor-checks,index}.ts`、`hub/src/delivery/service.ts` 的引用、`hub/src/nodes/existing-pr.ts`、`node/src/claude-sdk.ts` 的审查准备，对应测试。
 
-- [ ] 5.1 审查的判断改为合同带 `inputs.review` 且 `reviewerRoleProblem` 通过
-- [ ] 5.2 层数上限改为常量 8，和 `role:` 前缀等通用规则搬进 `task-rules.ts`
+- [x] 5.1 审查的判断改为合同带 `inputs.review` 且 `reviewerRoleProblem` 通过
+- [x] 5.2 层数上限改为常量 8，和 `role:` 前缀等通用规则搬进 `task-rules.ts`
 
 **完成标准**：项目配置里没有 `supervisor` 段时，本人建的审查任务照常准备差异、由中枢写目标、产出结论；可写的执行配置在启动前 `failed(review_role_not_read)`；普通 AI 身份第 9 张链下建子任务被拒，本人不受限。
 

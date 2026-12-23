@@ -480,7 +480,7 @@ failed 引用走 task.failed。报告的自由文本原因保留在 `result.repo
 - **origin**（D2）：由中枢计算并写入 `task.created`，之后不变——中枢内部调用方显式给出（接受提案）时用它；`parent` 是唤醒任务时取该唤醒的
   origin（reply 唤醒不传）；`parent` 有 origin 时继承，但 hub、user、supervisor 之外的 AI 身份只在 parent 未结束时继承；
   其他没有 origin。不取自合同或请求中的任何字段。
-- **审查目标**（D10）：执行配置在 workspace `supervisor.reviewer_roles` 中且带 `inputs.review` 的任务，调用方写的 `goal` 被丢弃，
+- **审查目标**（D10）：带 `inputs.review` 且执行配置是只读审查配置的任务（条件见 [executors.md](executors.md) 的审查准备），调用方写的 `goal` 被丢弃，
   改为中枢固定模板加 `focus`（模板写明 focus 不改变判定标准）。
 - **supervisor 身份**（由唤醒绑定 token 认定）依次检查：
   0. 调用方是 reply 唤醒 → 403 `reply_only_wake`；
@@ -503,7 +503,7 @@ failed 引用走 task.failed。报告的自由文本原因保留在 `result.repo
   都不放行；选项与值分开写时两个词分别校验。白名单只校验形态、不校验选项含义（见 policies.yaml 模板注释）。
   仓库内指向仓库外的符号链接、以及用仓库内相对路径加载代码，无法在词法上拦截（已接受的风险，见 design D15）。`tool:Verify` 是受保护的工具，`* * auto` 这类通配规则不能放行。
   `policies.yaml` 模板中有注释掉的 `tool:Verify` 白名单；不启用时，supervisor 建的任务不能带 verify。
-- **链深度**：user、hub 之外的身份建任务时，新任务的 `parent` 链深度超过 `supervisor.limits.chain_depth`（默认 8）→ 429 `limit_exceeded`。
+- **链深度**：user、hub 之外的身份建任务时，新任务的 `parent` 链深度超过 8（固定，不可配置）→ 429 `limit_exceeded`。
 
 **已接受的风险**：
 

@@ -685,7 +685,7 @@ export type RepoSnapshot = z.infer<typeof repoSnapshot>
 export const DEFAULT_NO_PROGRESS_MINUTES = 15
 
 /**
- * 审查任务的固定目标模板（D10 第 2 步）：中枢创建 `reviewer_roles` 角色且带 `inputs.review` 的任务时，
+ * 审查任务的固定目标模板（D10 第 2 步）：中枢创建带 `inputs.review`、执行配置为只读审查配置的任务时，
  * **丢弃调用方写的 goal**，改用这里生成的文字。`focus` 只是补充关注点，模板写明它不改变判定标准。
  */
 export function reviewTaskGoal(review: Pick<ReviewInputs, 'pr' | 'focus'>): string {

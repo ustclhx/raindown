@@ -426,7 +426,7 @@ export function supervisorRoleProblem(
 }
 
 /**
- * 审查角色（workspace `supervisor.reviewer_roles`）必须是只读配置（add-m1-supervisor D10，fail-closed）：
+ * 审查任务（合同带 `inputs.review`）的执行配置必须是只读配置（fail-closed）：
  * 执行器为 claude-sdk、有效类别为 read、`setting_sources` 显式为 `[]`、`read_scope` 为 `cwd`。
  * 返回第一条不满足的原因；满足时返回 undefined。执行器据此拒绝检出（`review_role_not_read`），doctor 报 error。
  */
