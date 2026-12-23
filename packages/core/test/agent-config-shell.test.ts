@@ -94,8 +94,12 @@ async function runScript(shell: Shell, script: string, trace: boolean): Promise<
   return { code, stdout, stderr }
 }
 
-/** 生成某种工具的试用命令。 */
-function tryCommand(tool: 'claude' | 'codex', credentialFile: string): string {
+/** 生成某种工具的一条命令：缺省是"先试一单"，也可以取"平时干活"。 */
+function tryCommand(
+  tool: 'claude' | 'codex',
+  credentialFile: string,
+  which: 'try' | 'work' = 'try',
+): string {
   const r = renderAgentConfig({
     connect: 'network',
     tool,
@@ -106,8 +110,8 @@ function tryCommand(tool: 'claude' | 'codex', credentialFile: string): string {
   })
   if (!r.ok) throw new Error(r.error.message)
   const sh = r.data.blocks.filter((b) => b.language === 'sh')
-  expect(sh).toHaveLength(1)
-  return sh[0]?.text ?? ''
+  expect(sh).toHaveLength(2)
+  return sh[which === 'try' ? 0 : 1]?.text ?? ''
 }
 
 /**
@@ -206,6 +210,33 @@ describe('试用命令真的能跑（Claude Code、Codex）', () => {
       chmodSync(unreadable, 0o600)
     }, 30_000)
   }
+
+  test('"平时干活"那条同样读得到凭据；读不到时不运行客户端', async () => {
+    const file = credPath("work it's")
+    const content = `${token()}\n`
+    writeFileSync(file, content, { mode: 0o600 })
+    const missing = credPath('work missing')
+    for (const tool of ['claude', 'codex'] as const) {
+      for (const shell of SHELLS) {
+        clearMark()
+        const r = await runScript(
+          shell,
+          withProbeClient(tryCommand(tool, file, 'work'), tool),
+          true,
+        )
+        const length = Number.parseInt(r.stdout.trim(), 10) === Buffer.byteLength(content)
+        const leaked = r.stderr.includes(content.trim())
+        expect([tool, shell, r.code, length, leaked]).toEqual([tool, shell, 0, true, false])
+        clearMark()
+        const bad = await runScript(
+          shell,
+          withProbeClient(tryCommand(tool, missing, 'work'), tool),
+          false,
+        )
+        expect([tool, shell, bad.code, existsSync(mark)]).toEqual([tool, shell, 1, false])
+      }
+    }
+  }, 30_000)
 
   test('指向可读普通文件的符号链接照常读取（使用者正常的摆放方式，不拒绝）', async () => {
     const target = credPath('link target')

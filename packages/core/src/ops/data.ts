@@ -6,7 +6,7 @@ import {
   type DataQueryData,
 } from '../ledger/observation-protocol.ts'
 import { fail } from '../result.ts'
-import { SAMPLES_PER_REQUEST_MAX } from '../sources/samples.ts'
+import { putDataRequest, SAMPLES_PER_REQUEST_MAX, sampleInput } from '../sources/samples.ts'
 import { sourceId } from '../sources/schema.ts'
 import { defineOperation, type OpContext } from './operation.ts'
 
@@ -57,6 +57,14 @@ export const dataPutOp = defineOperation({
     samples: z.array(inputRecord).max(SAMPLES_PER_REQUEST_MAX).optional().meta({
       description:
         '一次写多条：每条可写 subject、observed_at、status、value、fields、text，至少写 status、value、fields、text 之一；和单条的字段不能同时用',
+    }),
+  }),
+  // 清单展示中枢的采样约束，实际请求仍交中枢校验，避免错误回显采样内容。
+  roleInput: z.strictObject({
+    source: sourceId,
+    ...sampleInput.shape,
+    samples: putDataRequest.shape.samples.optional().meta({
+      description: '一次写多条时只填 source 和 samples，不要同时写单条字段',
     }),
   }),
   positional: ['source'],

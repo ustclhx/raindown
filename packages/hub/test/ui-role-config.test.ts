@@ -9,7 +9,7 @@ import {
 import { sha256Hex } from '../src/index.ts'
 import { webWording } from '../src/ui/wording.tsx'
 import { REGISTERED } from './delivery-fixtures.ts'
-import { issueOnPage, type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
+import { issueOnPage, ORIGIN, type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
 
 /**
  * 角色页"复制工具的配置"（add-role-claims 第 10A 节，role-onboarding "生成三种本机工具的配置"的网页部分）：
@@ -211,4 +211,26 @@ describe('复制工具的配置', () => {
       expect(link).toContain(`credential=${a.credential}`)
     }
   })
+})
+
+test('网络接入：网页命令与命令行逐字一致，说明只换网页用语，链接与配置页没有凭据明文', async () => {
+  const e = await setup()
+  const a = await issued(e, '网络')
+  for (const tool of [...TOOLS, 'generic'] as const) {
+    const link = `/ui/roles/helper?connect=network&tool=${tool}&credential=${a.credential}`
+    const page = await e.get(link)
+    expect(page.status).toBe(200)
+    expect((a.next + page.html).includes(a.secret)).toBe(false)
+    const r = renderAgentConfig({
+      connect: 'network',
+      tool,
+      role: 'helper',
+      tools: roleSessionToolNames([]),
+      url: `${ORIGIN}/v1/mcp`,
+      credentialFile: a.file,
+    })
+    if (!r.ok) throw new Error(r.error.message)
+    expect(configBlocks(page.html)).toEqual(r.data.blocks.map((b) => b.text))
+    expect(configNotes(page.html)).toEqual(r.data.notes.map(webWording))
+  }
 })

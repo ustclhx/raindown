@@ -581,17 +581,28 @@ RAINDOWN_HUB_TOKEN_FILE=<0600 文件> + RAINDOWN_LEASE_TOKEN_FILE="" + FLOW_LEAS
 }
 ```
 
-在放有 `.mcp.json` 的项目里试用，无需改全局配置：
+先试一单：在放有 `.mcp.json` 的项目里运行，只额外放行 Raindown 的工具：
 
 ```sh
 claude -p --mcp-config .mcp.json --strict-mcp-config \
   --allowedTools 'mcp__raindown__task_list,mcp__raindown__task_claim,mcp__raindown__task_show,mcp__raindown__raindown_report,mcp__raindown__kb_search,mcp__raindown__kb_get' \
-  -- '用 task_list 列出你能看到的任务'
+  -- '用 task_list（mine=true）找到指给你的试单任务，用 task_claim 领取它，再用 task_show 查看它，然后照任务说明里的四步做完。没有试单任务就告诉我。只用 Raindown 的工具；看不到这些工具就停下来告诉我，不要改用终端命令。'
 ```
 
-- 试用命令带 `-p`，只跑这一次提示词。项目还没被信任时，这条命令不会弹出信任提示，也不会把项目记成已信任。此时 Claude Code 会忽略 `.claude/settings.json` 里的放行，请保留命令里的 `--allowedTools`。
+平时干活：在同一个项目里运行，另外放行读、改这个项目里的文件：
+
+```sh
+claude -p --mcp-config .mcp.json --strict-mcp-config \
+  --allowedTools 'mcp__raindown__task_list,mcp__raindown__task_claim,mcp__raindown__task_show,mcp__raindown__raindown_report,mcp__raindown__kb_search,mcp__raindown__kb_get,Read(./**),Edit(./**)' \
+  -- '用 task_list（mine=true）看有没有你能领的任务。有就领一张，用 task_show 看完整的任务说明，在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
+```
+
+- 先在网页的角色页点“跑试单”，或运行 `raindown role trial start <角色标识>`，再用“先试一单”那条命令。没看到工具就先检查中枢是否在运行、凭据文件是否选对，再重试。试单通过后，平时让它领任务就用“平时干活”那条。只在信任的项目里运行。角色权限只管 Raindown 里的操作，同一电脑上用你账号运行的程序可能读到项目外的凭据文件。
+- “平时干活”多放行 `Read(./**)` 和 `Edit(./**)`，可以读、改和新建当前文件夹里的文件。两条命令都保留你已有的权限设置，默认允许的查看操作也能用。这里没有额外放行运行命令。要跑测试，先确认项目的测试脚本可信，再在 `--allowedTools` 的引号末尾加 `,Bash(npm test)`。脚本可能改动项目外的文件。不要只写 `Bash`，那会放行全部命令。
+- `.mcp.json` 里写着这台电脑上的路径和凭据文件的位置，不要提交到 Git。在项目的 `.gitignore` 里加这一行：`/.mcp.json`。这个文件以前提交过的话，加了这一行也不起作用，提交时请自己留意。
+- 两条命令都带 `-p`，只跑这一次提示词。项目还没被信任时，它们不会弹出信任提示，也不会把项目记成已信任。此时 Claude Code 会忽略 `.claude/settings.json` 里的放行，请保留命令里的 `--allowedTools`。
 - 不带 `-p` 第一次在未信任的文件夹里打开交互模式时，Claude Code 会先问是否信任这个文件夹。选择信任会记进 Claude Code 的配置，并加载项目里的 `.mcp.json` 和 `.claude/settings.json`。
-- 只放行上面列出的 6 个工具，不要只写 `mcp__raindown`（那等于放行整个服务）。
+- Raindown 的工具只放行上面列出的 6 个，不要只写 `mcp__raindown`（那等于放行整个服务）。
 - `--allowedTools` 后面可以跟多个值，所以提示词前面的 `--` 不能省。
 - `env` 里两个写成空串的变量用来挡住从外层继承来的派工凭据，请保留。
 
@@ -603,7 +614,7 @@ claude -p --mcp-config .mcp.json --strict-mcp-config \
 
 <!-- generated:role-config:codex -->
 
-用临时参数试用，忽略使用者配置：
+先试一单：配置全写在命令里，跳过个人配置文件：
 
 ```sh
 codex exec --ephemeral --ignore-user-config \
@@ -616,7 +627,23 @@ codex exec --ephemeral --ignore-user-config \
   -c 'mcp_servers.raindown.tools.raindown_report.approval_mode="approve"' \
   -c 'mcp_servers.raindown.tools.kb_search.approval_mode="approve"' \
   -c 'mcp_servers.raindown.tools.kb_get.approval_mode="approve"' \
-  -- '用 task_list 列出你能看到的任务'
+  -- '用 task_list（mine=true）找到指给你的试单任务，用 task_claim 领取它，再用 task_show 查看它，然后照任务说明里的四步做完。没有试单任务就告诉我。只用 Raindown 的工具；看不到这些工具就停下来告诉我，不要改用终端命令。'
+```
+
+平时干活：在你的项目里运行，能改这个项目里的文件：
+
+```sh
+codex exec --sandbox workspace-write --ephemeral --ignore-user-config \
+  -c 'mcp_servers.raindown.command="bun"' \
+  -c 'mcp_servers.raindown.args=["<raindown 安装目录>/packages/cli/src/main.ts", "mcp", "--role", "<角色标识>"]' \
+  -c 'mcp_servers.raindown.env={RAINDOWN_HOME="<数据目录>",RAINDOWN_HUB_TOKEN_FILE="<凭据文件>"}' \
+  -c 'mcp_servers.raindown.tools.task_list.approval_mode="approve"' \
+  -c 'mcp_servers.raindown.tools.task_claim.approval_mode="approve"' \
+  -c 'mcp_servers.raindown.tools.task_show.approval_mode="approve"' \
+  -c 'mcp_servers.raindown.tools.raindown_report.approval_mode="approve"' \
+  -c 'mcp_servers.raindown.tools.kb_search.approval_mode="approve"' \
+  -c 'mcp_servers.raindown.tools.kb_get.approval_mode="approve"' \
+  -- '用 task_list（mine=true）看有没有你能领的任务。有就领一张，用 task_show 看完整的任务说明，在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
 ```
 
 项目的 `.codex/config.toml` 片段（`[mcp_servers.raindown]`）：
@@ -634,9 +661,12 @@ tools.kb_search.approval_mode = "approve"
 tools.kb_get.approval_mode = "approve"
 ```
 
-- 先用试用命令确认能用。要长期用，把片段写进项目的 `.codex/config.toml`：Codex 只在这个项目被信任之后才读它。不要写进 `~/.codex/config.toml`。
+- 先在网页的角色页点“跑试单”，或运行 `raindown role trial start <角色标识>`，再用“先试一单”那条命令。没看到工具就先检查中枢是否在运行、凭据文件是否选对，再重试。试单通过后，平时让它领任务就用“平时干活”那条。只在信任的项目里运行。角色权限只管 Raindown 里的操作，同一电脑上用你账号运行的程序可能读到项目外的凭据文件。
+- 试单默认只能读文件，也能运行只读命令。“平时干活”多了 `--sandbox workspace-write`，能改当前文件夹和系统临时文件夹里的普通文件，也能运行命令，默认不能联网。Git 的 `.git` 目录通常只读，暂存或提交可能失败。遇到这种情况，请检查改动后自己提交。
+- `.codex/config.toml` 里写着这台电脑上的路径和凭据文件的位置，不要提交到 Git。在项目的 `.gitignore` 里加这一行：`/.codex/config.toml`。这个文件以前提交过的话，加了这一行也不起作用，提交时请自己留意。
+- 两条命令都不需要配置文件。平时直接打开 Codex 用，才把片段写进项目的 `.codex/config.toml`：Codex 只在这个项目被信任之后才读它。不要写进 `~/.codex/config.toml`。
 - 每个工具单独一行 `approval_mode`；不要用 `default_tools_approval_mode`，它会放行这个服务下的全部工具，包括以后新增的。
-- Codex 不继承外层环境，不需要写空串的派工变量。
+- 这条配置没有把派工凭据传给 Raindown。
 
 <!-- /generated:role-config:codex -->
 
@@ -670,8 +700,11 @@ tools.kb_get.approval_mode = "approve"
 }
 ```
 
+- 建议先接 Claude Code 或 Codex：Antigravity 的命令行接法目前不稳定。要接的话，先登录 Antigravity。
+- 实测时 `agy -p` 报当前账号在所在地区不可用。改用 `agy acp` 时，它没有读项目里的 `.agents/mcp_config.json`，要由连接它的程序在建会话时把配置传进去；这样做第一次仍没看到工具，在提示词里写明只用 Raindown 的工具后才通过。
+- `.agents/mcp_config.json` 里写着这台电脑上的路径和凭据文件的位置，不要提交到 Git。在项目的 `.gitignore` 里加这一行：`/.agents/mcp_config.json`。这个文件以前提交过的话，加了这一行也不起作用，提交时请自己留意。
 - 第一次调用时 Antigravity 会逐个问是否允许，只允许这 6 个工具：task_list、task_claim、task_show、raindown_report、kb_search、kb_get。
-- `agy -p` 受账号资格限制用不了时，可以改用 ACP（`agy acp`），做法见 `docs/agent-access.md` 的 Antigravity 一节。
+- ACP（`agy acp`）的做法见 `docs/agent-access.md` 的 Antigravity 一节。
 - 只写工作区的文件，不要写进 `~/.gemini` 下的全局配置。`env` 里两个写成空串的变量用来挡住继承来的派工凭据，请保留。
 
 <!-- /generated:role-config:agy -->
@@ -719,7 +752,7 @@ tools.kb_get.approval_mode = "approve"
 }
 ```
 
-在放有 `.mcp.json` 的项目里试用：先从凭据文件读出凭据，再启动 Claude Code：
+先试一单：在放有 `.mcp.json` 的项目里运行，先从凭据文件读出凭据，只额外放行 Raindown 的工具：
 
 ```sh
 (
@@ -732,16 +765,36 @@ tools.kb_get.approval_mode = "approve"
   export RAINDOWN_ROLE_TOKEN
   claude -p --mcp-config .mcp.json --strict-mcp-config \
     --allowedTools 'mcp__raindown__task_list,mcp__raindown__task_claim,mcp__raindown__task_show,mcp__raindown__raindown_report,mcp__raindown__kb_search,mcp__raindown__kb_get' \
-    -- '用 task_list 列出你能看到的任务'
+    -- '用 task_list（mine=true）找到指给你的试单任务，用 task_claim 领取它，再用 task_show 查看它，然后照任务说明里的四步做完。没有试单任务就告诉我。只用 Raindown 的工具；看不到这些工具就停下来告诉我，不要改用终端命令。'
 )
 ```
 
-- `.mcp.json` 里的 `${RAINDOWN_ROLE_TOKEN}` 由 Claude Code 在启动时换成环境变量的值，文件里没有凭据，可以放心留在项目里。
-- 试用命令带 `-p`，只跑这一次提示词，不会弹出信任提示。项目还没被信任时 Claude Code 会忽略 `.claude/settings.json` 里的放行，请保留命令里的 `--allowedTools`。
-- 只放行上面列出的 6 个工具，不要只写 `mcp__raindown`（那等于放行整个服务）。
+平时干活：在同一个项目里运行，另外放行读、改这个项目里的文件：
+
+```sh
+(
+  set +x
+  set -eu
+  CRED='<凭据文件>'
+  test -r "$CRED" && test -s "$CRED" || { echo '凭据文件不可读或为空' >&2; exit 1; }
+  RAINDOWN_ROLE_TOKEN="$(cat "$CRED")"
+  test -n "$RAINDOWN_ROLE_TOKEN" || exit 1
+  export RAINDOWN_ROLE_TOKEN
+  claude -p --mcp-config .mcp.json --strict-mcp-config \
+    --allowedTools 'mcp__raindown__task_list,mcp__raindown__task_claim,mcp__raindown__task_show,mcp__raindown__raindown_report,mcp__raindown__kb_search,mcp__raindown__kb_get,Read(./**),Edit(./**)' \
+    -- '用 task_list（mine=true）看有没有你能领的任务。有就领一张，用 task_show 看完整的任务说明，在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
+)
+```
+
+- 先在网页的角色页点“跑试单”，或运行 `raindown role trial start <角色标识>`，再用“先试一单”那条命令。没看到工具就先检查中枢是否在运行、凭据文件是否选对，再重试。试单通过后，平时让它领任务就用“平时干活”那条。只在信任的项目里运行。角色权限只管 Raindown 里的操作，同一电脑上用你账号运行的程序可能读到项目外的凭据文件。
+- “平时干活”多放行 `Read(./**)` 和 `Edit(./**)`，可以读、改和新建当前文件夹里的文件。两条命令都保留你已有的权限设置，默认允许的查看操作也能用。这里没有额外放行运行命令。要跑测试，先确认项目的测试脚本可信，再在 `--allowedTools` 的引号末尾加 `,Bash(npm test)`。脚本可能改动项目外的文件。不要只写 `Bash`，那会放行全部命令。
+- `.mcp.json` 里写的是这台电脑上的入口地址，别人拿去用不了，建议不要提交到 Git。在项目的 `.gitignore` 里加这一行：`/.mcp.json`。
+- `.mcp.json` 里的 `${RAINDOWN_ROLE_TOKEN}` 由 Claude Code 在启动时换成环境变量的值，文件里没有凭据。
+- 两条命令都带 `-p`，只跑这一次提示词，不会弹出信任提示。项目还没被信任时 Claude Code 会忽略 `.claude/settings.json` 里的放行，请保留命令里的 `--allowedTools`。
+- Raindown 的工具只放行上面列出的 6 个，不要只写 `mcp__raindown`（那等于放行整个服务）。
 - `--allowedTools` 后面可以跟多个值，所以提示词前面的 `--` 不能省。
-- 试用命令整段放在一对括号里：凭据文件不可读或为空时，它打印一句说明后停下，不会启动工具，也不会关掉你的终端。
-- 凭据只在运行时从凭据文件读进环境变量 `RAINDOWN_ROLE_TOKEN`，不写进配置文件和命令参数。启动的工具和继承这个变量的子进程能读到它，同一个用户下的其他程序和诊断记录也可能看到。只在你信任的项目里使用，先确认 `.mcp.json` 指向的是你自己的中枢。命令第一行的 `set +x` 关掉外壳的命令追踪，不要再打开它。
+- 两条命令都整段放在一对括号里：凭据文件不可读或为空时，它打印一句说明后停下，不会启动工具，也不会关掉你的终端。
+- 凭据只在运行时从凭据文件读进环境变量 `RAINDOWN_ROLE_TOKEN`，不写进配置文件和命令参数。启动的工具和继承这个变量的子进程能读到它，同一个用户下的其他程序和诊断记录也可能看到。只在你信任的项目里使用，先确认 `.mcp.json` 指向的是你自己的中枢。命令开头的 `set +x` 关掉外壳的命令追踪，不要再打开它。
 - 网络入口只监听本机。用之前先确认中枢在运行；bot 在别的电脑上时，看 `--tool generic` 的通用说明。
 - 有的工具第一次连接会先收到一条 400。如果它随后自己重新连上并列出了工具，这条 400 可以忽略。
 
@@ -751,7 +804,7 @@ tools.kb_get.approval_mode = "approve"
 
 <!-- generated:role-config-network:codex -->
 
-用临时参数试用，忽略使用者配置：先从凭据文件读出凭据，再启动 Codex：
+先试一单：先从凭据文件读出凭据，配置全写在命令里，跳过个人配置文件：
 
 ```sh
 (
@@ -771,7 +824,31 @@ tools.kb_get.approval_mode = "approve"
     -c 'mcp_servers.raindown.tools.raindown_report.approval_mode="approve"' \
     -c 'mcp_servers.raindown.tools.kb_search.approval_mode="approve"' \
     -c 'mcp_servers.raindown.tools.kb_get.approval_mode="approve"' \
-    -- '用 task_list 列出你能看到的任务'
+    -- '用 task_list（mine=true）找到指给你的试单任务，用 task_claim 领取它，再用 task_show 查看它，然后照任务说明里的四步做完。没有试单任务就告诉我。只用 Raindown 的工具；看不到这些工具就停下来告诉我，不要改用终端命令。'
+)
+```
+
+平时干活：在你的项目里运行，能改这个项目里的文件：
+
+```sh
+(
+  set +x
+  set -eu
+  CRED='<凭据文件>'
+  test -r "$CRED" && test -s "$CRED" || { echo '凭据文件不可读或为空' >&2; exit 1; }
+  RAINDOWN_ROLE_TOKEN="$(cat "$CRED")"
+  test -n "$RAINDOWN_ROLE_TOKEN" || exit 1
+  export RAINDOWN_ROLE_TOKEN
+  codex exec --sandbox workspace-write --ephemeral --ignore-user-config \
+    -c 'mcp_servers.raindown.url="http://127.0.0.1:<端口>/v1/mcp"' \
+    -c 'mcp_servers.raindown.bearer_token_env_var="RAINDOWN_ROLE_TOKEN"' \
+    -c 'mcp_servers.raindown.tools.task_list.approval_mode="approve"' \
+    -c 'mcp_servers.raindown.tools.task_claim.approval_mode="approve"' \
+    -c 'mcp_servers.raindown.tools.task_show.approval_mode="approve"' \
+    -c 'mcp_servers.raindown.tools.raindown_report.approval_mode="approve"' \
+    -c 'mcp_servers.raindown.tools.kb_search.approval_mode="approve"' \
+    -c 'mcp_servers.raindown.tools.kb_get.approval_mode="approve"' \
+    -- '用 task_list（mine=true）看有没有你能领的任务。有就领一张，用 task_show 看完整的任务说明，在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
 )
 ```
 
@@ -789,12 +866,15 @@ tools.kb_search.approval_mode = "approve"
 tools.kb_get.approval_mode = "approve"
 ```
 
-- Codex 连接时从环境变量 `RAINDOWN_ROLE_TOKEN` 取凭据。长期用片段时，也要像试用命令开头那样先从凭据文件读出凭据，再在同一个窗口里启动 Codex。
-- 要长期用，把片段写进项目的 `.codex/config.toml`：Codex 只在这个项目被信任之后才读它。不要写进 `~/.codex/config.toml`。
+- 先在网页的角色页点“跑试单”，或运行 `raindown role trial start <角色标识>`，再用“先试一单”那条命令。没看到工具就先检查中枢是否在运行、凭据文件是否选对，再重试。试单通过后，平时让它领任务就用“平时干活”那条。只在信任的项目里运行。角色权限只管 Raindown 里的操作，同一电脑上用你账号运行的程序可能读到项目外的凭据文件。
+- 试单默认只能读文件，也能运行只读命令。“平时干活”多了 `--sandbox workspace-write`，能改当前文件夹和系统临时文件夹里的普通文件，也能运行命令，默认不能联网。Git 的 `.git` 目录通常只读，暂存或提交可能失败。遇到这种情况，请检查改动后自己提交。
+- `.codex/config.toml` 里写的是这台电脑上的入口地址，别人拿去用不了，建议不要提交到 Git。在项目的 `.gitignore` 里加这一行：`/.codex/config.toml`。
+- Codex 连接时从环境变量 `RAINDOWN_ROLE_TOKEN` 取凭据。用片段时，也要像上面两条命令开头那样先从凭据文件读出凭据，再在同一个窗口里启动 Codex。
+- 两条命令都不需要配置文件。平时直接打开 Codex 用，才把片段写进项目的 `.codex/config.toml`：Codex 只在这个项目被信任之后才读它。不要写进 `~/.codex/config.toml`。
 - 每个工具单独一行 `approval_mode`；不要用 `default_tools_approval_mode`，它会放行这个服务下的全部工具，包括以后新增的。
-- 请在已经是 Git 仓库的项目目录里试用。
-- 试用命令整段放在一对括号里：凭据文件不可读或为空时，它打印一句说明后停下，不会启动工具，也不会关掉你的终端。
-- 凭据只在运行时从凭据文件读进环境变量 `RAINDOWN_ROLE_TOKEN`，不写进配置文件和命令参数。启动的工具和继承这个变量的子进程能读到它，同一个用户下的其他程序和诊断记录也可能看到。只在你信任的项目里使用，先确认配置里的地址指向的是你自己的中枢。命令第一行的 `set +x` 关掉外壳的命令追踪，不要再打开它。
+- 请在已经是 Git 仓库的项目目录里运行。
+- 两条命令都整段放在一对括号里：凭据文件不可读或为空时，它打印一句说明后停下，不会启动工具，也不会关掉你的终端。
+- 凭据只在运行时从凭据文件读进环境变量 `RAINDOWN_ROLE_TOKEN`，不写进配置文件和命令参数。启动的工具和继承这个变量的子进程能读到它，同一个用户下的其他程序和诊断记录也可能看到。只在你信任的项目里使用，先确认配置里的地址指向的是你自己的中枢。命令开头的 `set +x` 关掉外壳的命令追踪，不要再打开它。
 - 网络入口只监听本机。用之前先确认中枢在运行；bot 在别的电脑上时，看 `--tool generic` 的通用说明。
 - 有的工具第一次连接会先收到一条 400。如果它随后自己重新连上并列出了工具，这条 400 可以忽略。
 
@@ -835,7 +915,9 @@ tools.kb_get.approval_mode = "approve"
 }
 ```
 
-- Antigravity 官方只给了在文件里直接写请求头的办法。`<在这里填凭据>` 换成真值后，这个文件就含有凭据：不推荐这样做；真要填，绝不要把这个文件提交或发给别人。凭据文件是 '<凭据文件>'。
+- 建议先接 Claude Code 或 Codex：Antigravity 的命令行接法目前不稳定。要接的话，先登录 Antigravity。
+- 实测时 `agy -p` 报当前账号在所在地区不可用。改用 `agy acp` 时，它没有读项目里的 `.agents/mcp_config.json`，要由连接它的程序在建会话时把配置传进去；这样做第一次仍没看到工具，在提示词里写明只用 Raindown 的工具后才通过。
+- Antigravity 官方只给了在文件里直接写请求头的办法。`<在这里填凭据>` 换成真值后，这个文件就含有凭据：不推荐这样做；真要填，绝不要把这个文件提交或发给别人，先在项目的 `.gitignore` 里加这一行：`/.agents/mcp_config.json`。凭据文件是 '<凭据文件>'。
 - 经 ACP 连接时，由你的程序在运行时从凭据文件读出凭据填进 `headers`，不要写进任何文件。
 - 默认情况下，还没配置过的工具在运行前会请求批准。请逐个确认，只允许下面这 6 个工具：task_list、task_claim、task_show、raindown_report、kb_search、kb_get。
 - 只写工作区的文件，不要写进 `~/.gemini` 下的全局配置。

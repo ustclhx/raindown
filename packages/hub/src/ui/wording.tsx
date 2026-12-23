@@ -6,6 +6,10 @@ import type { FC } from 'hono/jsx'
  * 只换说明文字，代码块与命令本身不动；命令行输出不经过这里。可见文字的规矩由 `test/web-wording.ts`（在 `ui-wake.test.ts` 取回的每个页面上检查）守着。
  */
 const REPLACEMENTS: readonly [string | RegExp, string][] = [
+  [
+    /先在网页的角色页点“跑试单”，或运行 `raindown role trial start [^`]+`，/g,
+    '先点本页下面的“跑试单”，',
+  ],
   ['看 `--tool generic` 的通用说明', '请切换到上面的“其他 bot（通用说明）”'],
   [/`raindown role credential issue [^`]+` 写出的凭据文件/g, '上面签发后保存的凭据文件'],
   ['网络入口只监听本机', '网络入口只能从这台电脑访问'],
