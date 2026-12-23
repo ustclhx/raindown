@@ -211,7 +211,6 @@ describe('派送：三种取值 × 节点情况', () => {
     expect(task?.blocked?.message.startsWith(`${ISOLATION_UNAVAILABLE}：`)).toBe(true)
     expect(task?.blocked?.message).toContain(`codex-exec × ${SETTING} 的施加层为 none`)
     expect(task?.blocked?.message).toContain('n-plain')
-    expect(task?.blocked?.no_delegate).toBe(true)
     expect(started(c.ledger, id)).toEqual([])
     expect(c.ledger.getTask(id)?.blocked).not.toBeNull()
   })
@@ -374,7 +373,6 @@ describe('派送：细节', () => {
         reason: 'other' as const,
         message: `${ISOLATION_UNAVAILABLE}：x`,
         lease_held: false,
-        no_delegate: true,
       },
     }
     for (const actor of ['hub', 'user']) {
@@ -597,7 +595,6 @@ describe('审查修复（第二轮）', () => {
     const task = c.ledger.getTask(id)
     expect(task?.status).toBe('blocked')
     expect(task?.blocked?.reason).toBe('other')
-    expect(task?.blocked?.no_delegate).toBe(true)
     expect(task?.blocked?.message).toContain(
       `${ISOLATION_UNAVAILABLE}：无法确认执行配置 developer 的隔离要求（config/roles/ 中未定义或文件有错，运行 raindown doctor）`,
     )

@@ -7,8 +7,6 @@ import {
   type Activity,
   approvalFingerprint,
   assessIsolation,
-  BLOCKED_REQUEST_TEXT_MAX,
-  type BlockedRequest,
   type CompleteLeaseRequest,
   clipTail,
   clipText,
@@ -20,11 +18,8 @@ import {
   ISOLATION_UNAVAILABLE,
   type IsolationProbeReport,
   isolationUnavailableMessage,
-  LEASE_SLOT_KINDS,
   LEDGER_ID_RE,
   type LeaseGrant,
-  type LeaseSlotKind,
-  type LeaseSlots,
   loadHubConfig,
   loadNodeConfig,
   loadRoles,
@@ -93,7 +88,7 @@ import {
   verifyMdsBaseline,
 } from './mds.ts'
 import { acquireNodeLock } from './node-lock.ts'
-import { createPolicyPrecheck, type Precheck, type PrecheckRequest } from './precheck.ts'
+import { createPolicyPrecheck } from './precheck.ts'
 import {
   computeDiffStat,
   type NodeEnvReport,
@@ -101,7 +96,6 @@ import {
   snapshotRepoResult,
 } from './push-env.ts'
 import { verifyTask } from './verify.ts'
-import { cleanWakeTokenDir, removeWakeTokenFile, writeWakeTokenFile } from './wake-token.ts'
 import { checkWorkingDirectory, resolveContractCwd, workspaceRepos } from './workdir.ts'
 
 /**
@@ -111,9 +105,7 @@ import { checkWorkingDirectory, resolveContractCwd, workspaceRepos } from './wor
  * - 注册 → 领取循环（long-poll）→ 每个租约一个 LeaseRunner：执行器 + 续约循环（TTL/3）
  *   + 活动批量随续约上报 + 取消处理 + 卡住检测与回复送达（add-m1-executors 1.2）+ 提交结束；
  * - 时钟跳变检测：墙钟比单调时钟多走超过 30 秒（睡眠唤醒）时立即续约全部租约（D5）；
- * - 并发上限按执行槽类别计数（add-m1-supervisor D12）：普通槽 concurrency，另有 `reserved.supervisor`
- *   与 `reserved.reply` 两类预留槽。每个容量大于 0 的类别各有一个领取循环，领取时只上报本类别的
- *   空位（`slots`；普通循环不带 slots，兼容旧中枢），因此普通槽占满（例如 dev 任务卡住并持有租约）时仍为唤醒任务领取；
+ * - 并发上限为 concurrency：只有一个领取循环，有空位才领取；
  * - `stop()` 不提交结果：停止续约并取消执行器，租约到期后由中枢按合同处理（与进程被杀一致）。
  */
 
@@ -145,17 +137,10 @@ export interface StartNodeOptions {
   capabilities?: readonly string[]
   /** 覆盖 node.yaml 的 concurrency。 */
   concurrency?: number
-  /** 覆盖 node.yaml 的 reserved（D12）。 */
-  reserved?: { supervisor: number; reply: number }
   /** long-poll 等待秒数，默认 30（中枢按 lease_wait_max_s 截断）。 */
   waitS?: number
   /** 中枢不可用等错误后的重试间隔，默认 1000 毫秒。 */
   retryMs?: number
-  /**
-   * 中枢拒绝 `slots`（旧中枢的 strict 校验返回 invalid_arguments）后，预留槽循环的重试间隔，
-   * 默认 5 分钟；中枢升级后自动恢复。
-   */
-  slotsRetryMs?: number
   /** 时钟跳变阈值，默认 30 秒。 */
   jumpThresholdMs?: number
   /**
@@ -244,8 +229,6 @@ export function rejectsField(error: { code: string; details?: unknown }, field: 
   })
 }
 
-/** 中枢拒绝 slots 后预留槽循环的重试间隔。 */
-export const SLOTS_RETRY_MS = 5 * 60_000
 const JUMP_CHECK_MS = 1_000
 const ACTIVITY_PER_RENEW = 500
 const ACTIVITY_BUFFER_MAX = 5_000
@@ -318,7 +301,7 @@ export function noProgressMs(contract: ManagedContract, resolver?: NoProgressRes
   return Math.max(1, Math.round(minutes * 60_000))
 }
 
-/** 经续约上报的卡住（含代回复相关字段，D15）。 */
+/** 经续约上报的卡住。 */
 interface BlockedSignal {
   basis?: 'reported' | 'inferred'
   question?: ReportQuestion
@@ -328,45 +311,8 @@ interface BlockedSignal {
   message: string
   tail?: string[]
   session?: string
-  decision_id?: number
-  request?: BlockedRequest
   approval_fingerprint?: string
   diff_stat?: string
-  no_delegate?: boolean
-}
-
-/** 本租约预检得到的 supervisor 档位判定：请求与当时上报的环境（D15）。 */
-interface SupervisorDecision {
-  req: PrecheckRequest
-  report: NodeEnvReport
-  /** 实际送去判定的路径（含 realpath 展开），与 policy.decided 一致。 */
-  sentPaths?: string[] | undefined
-}
-
-/** 每个租约最多记住的 supervisor 判定数（只有最近的会被卡住引用）。 */
-const DECISIONS_KEEP = 20
-
-/** 由节点记录的预检请求生成卡住的请求文本；命令超长时省略（中枢无法核对，交给用户）。 */
-export function blockedRequestOf(
-  req: PrecheckRequest,
-  sentPaths: readonly string[] | undefined = req.paths,
-): BlockedRequest {
-  const reason = req.reason?.trim()
-  const paths = sentPaths
-  return {
-    tool: req.tool.slice(0, 128),
-    ...(req.command !== undefined &&
-    req.command.length > 0 &&
-    req.command.length <= BLOCKED_REQUEST_TEXT_MAX
-      ? { command: req.command }
-      : {}),
-    ...(paths?.length &&
-    paths.length <= 200 &&
-    paths.every((p) => p.length > 0 && p.length <= BLOCKED_REQUEST_TEXT_MAX)
-      ? { paths: [...paths] }
-      : {}),
-    ...(reason ? { reason: clipText(reason, BLOCKED_REQUEST_TEXT_MAX) } : {}),
-  }
 }
 
 type PendingReport = NonNullable<RenewLeaseData['report']>
@@ -496,12 +442,6 @@ class LeaseRunner {
   private timeoutLeftMs: number
   private timeoutArmedAt = 0
   private forceDone: ((r: Result<ExecutorOutcome>) => void) | undefined
-  /** 本租约预检得到的 supervisor 判定（decision_id → 请求与环境，D15）。 */
-  private decisions = new Map<number, SupervisorDecision>()
-  /** 当前这次卡住引用的判定：supervisor 的批准送达前据此复核。 */
-  private blockedDecision: SupervisorDecision | undefined
-  /** supervisor 的批准被拒收后：下一次卡住以 no_delegate 上报，直接交给用户。 */
-  private noDelegateNext = false
   /** 待随续约上报的任务分支（写类适配器启动前，D15）；上报成功后清空。 */
   private pendingBranch:
     | { branch: string; worktree: string; repo_snapshot?: RepoSnapshot }
@@ -510,9 +450,6 @@ class LeaseRunner {
   private reportedBranch: string | undefined
   /** 租约开始、worker 启动前对登记仓库的快照（D15）。 */
   private snapshot: RepoSnapshot | undefined
-  /** 执行器最近一次预检得到的 supervisor 判定 id；最近一次不是 supervisor 时为 undefined。 */
-  private latestDecision: number | undefined
-  private precheckSeq = 0
   private branchReported = false
   /** 执行器上报的 worktree（realpath）：diff_stat 在这里计算。 */
   private workdir: string | undefined
@@ -811,15 +748,7 @@ class LeaseRunner {
     const r = await this.env.client.ackReply(this.grant.lease_id, {
       lease_token: this.grant.lease_token,
       reply_id: u.reply_id,
-      outcome: typeof u.outcome === 'string' ? u.outcome : u.outcome.outcome,
-      ...(typeof u.outcome === 'object'
-        ? {
-            reason: u.outcome.reason,
-            ...(u.outcome.attempted !== undefined ? { attempted: u.outcome.attempted } : {}),
-          }
-        : u.outcome === 'dropped'
-          ? { reason: 'request_changed' as const }
-          : {}),
+      ...(typeof u.outcome === 'object' ? u.outcome : { outcome: u.outcome }),
     })
     if (this.released) return
     if (!r.ok) {
@@ -836,19 +765,8 @@ class LeaseRunner {
     if (u.outcome === 'delivered') {
       // 幂等确认可能返回后续回合的 blocked；只有中枢确实恢复运行时才重新计时。
       if (r.data.task.status === 'running') this.enterRunning()
-    } else if (typeof u.outcome === 'object' && u.outcome.reason === 'round_closed') {
+    } else if (typeof u.outcome === 'object') {
       this.env.logger.info(`回复 ${u.reply_id} 已拒收：授权回合已关闭或请求已变化`)
-    } else if (
-      u.outcome === 'dropped' ||
-      (typeof u.outcome === 'object' && u.outcome.reason === 'request_changed')
-    ) {
-      // supervisor 的批准被拒收（D15）：中枢解除卡住后，下一次以 no_delegate 上报。
-      // 策略已撤回批准时幂等确认仍返回 blocked，保留当前回合，不能重新上报卡住。
-      this.env.logger.info(`回复 ${u.reply_id} 已拒收：待批请求已变化或环境复查未通过`)
-      if (r.data.task.status === 'running') {
-        this.enterRunning()
-        this.noDelegateNext = true
-      }
     } else {
       // worker 已不在：中枢让任务带着回复重新排队，本租约随之结束。
       this.release()
@@ -917,12 +835,7 @@ class LeaseRunner {
     } else if (isResumedSignal(a)) {
       this.observedIdle = undefined
       // round_closed 只确认旧回复被拒收；确认重试期间的真实恢复仍须上报。
-      if (
-        this.phase === 'blocked' &&
-        (!this.unacked ||
-          (typeof this.unacked.outcome === 'object' &&
-            this.unacked.outcome.reason === 'round_closed'))
-      ) {
+      if (this.phase === 'blocked' && (!this.unacked || typeof this.unacked.outcome === 'object')) {
         this.signals.push({ resumed: { note: a.text ?? 'worker 自行恢复' } })
         this.enterRunning()
         void this.renewNow()
@@ -1065,7 +978,6 @@ class LeaseRunner {
     this.pauseTimeout()
     const session = v.session ?? (typeof hint?.session === 'string' ? hint.session : undefined)
     const fingerprint = approvalFingerprint.safeParse(hint?.approval_fingerprint)
-    const delegation = this.delegationFor(v.reason, hint)
     const gen = ++this.stuckGen
     const report = (diff?: string) => {
       // 计算期间 worker 已恢复、回复已送达或租约已结束：这次上报作废。
@@ -1099,7 +1011,6 @@ class LeaseRunner {
           ...(fingerprint.success ? { approval_fingerprint: fingerprint.data } : {}),
           ...(tail.length > 0 ? { tail } : {}),
           ...(session ? { session } : {}),
-          ...delegation,
           ...(diff ? { diff_stat: diff } : {}),
         },
       })
@@ -1120,38 +1031,6 @@ class LeaseRunner {
       if (parent === dir) return false
       dir = parent
     }
-  }
-
-  /**
-   * 这次卡住的代回复字段（D15）：
-   * - supervisor 的批准刚被拒收：`no_delegate: true`，不带 decision_id；
-   * - 执行器标注批准即脱离隔离（hint 的 `isolation_escape`，native 施加层）：`no_delegate: true`；
-   * - 授权卡住且执行器在 hint 中给出 `decision_id`，并且它确实来自本租约的预检：带上 decision_id 与
-   *   节点记录的请求文本（工具、命令来自节点发出的预检，不取执行器的说法）；
-   * - 其他：不带。
-   */
-  private delegationFor(
-    reason: ManagedBlockedReason,
-    hint: Record<string, unknown> | undefined,
-  ): Pick<BlockedSignal, 'decision_id' | 'request' | 'no_delegate'> {
-    this.blockedDecision = undefined
-    if (this.noDelegateNext) {
-      this.noDelegateNext = false
-      return { no_delegate: true }
-    }
-    // 批准即脱离隔离的授权（native，design D5）：supervisor 不得代批，只能转给用户。
-    // native 下执行器声明本次运行的卡住都不委托（无法识别的授权界面也可能被归为 question / other）。
-    if (hint?.isolation_escape === true || this.run?.noDelegate?.() === true)
-      return { no_delegate: true }
-    if (reason !== 'awaiting_approval') return {}
-    const id = hint?.decision_id
-    if (typeof id !== 'number' || !Number.isInteger(id)) return {}
-    // 只认执行器最近一次预检的判定：更早的判定可能对应已经消失的请求。
-    if (id !== this.latestDecision) return {}
-    const rec = this.decisions.get(id)
-    if (!rec) return {}
-    this.blockedDecision = rec
-    return { decision_id: id, request: blockedRequestOf(rec.req, rec.sentPaths) }
   }
 
   private async diffStat(): Promise<string | undefined> {
@@ -1179,41 +1058,6 @@ class LeaseRunner {
       ...(this.env.envRunner ? { run: this.env.envRunner } : {}),
       env: this.env.envVars ?? executorEnv(),
     })
-  }
-
-  /**
-   * supervisor 的批准送达前的复核（D15）：执行器传入实时读到的待批请求。只有与这次卡住引用的
-   * 判定请求一致才放行；判定时上报过环境（执行目录可信）的，还要重新校验 gitdir、执行目录不变、
-   * 推送或 gh 环境复查通过。其他回复（用户的、拒绝、文字）直接通过。任何不确定都返回 false。
-   */
-  private async confirmApproval(
-    reply: DeliveredReply,
-    live: PrecheckRequest | undefined,
-  ): Promise<boolean> {
-    if (reply.by !== 'supervisor' || reply.kind !== 'approve') return true
-    try {
-      const rec = this.blockedDecision
-      if (!rec || !live) return false
-      if (live.tool !== rec.req.tool || live.command !== rec.req.command) return false
-      if (JSON.stringify(live.paths ?? []) !== JSON.stringify(rec.req.paths ?? [])) return false
-      if (live.workdirTrusted !== rec.req.workdirTrusted) return false
-      // 判定时没有上报环境（执行目录不可信）：只核对请求本身。
-      if (rec.req.workdirTrusted !== true) return true
-      const cwd = live.cwd
-      if (!cwd || cwd !== rec.req.cwd) return false
-      // 重新计算（含 gitdir 校验）：gitfile 在等待期间被改写时 command_cwd 缺失，复核不通过。
-      const now = await this.envReport(live.command, cwd)
-      if (now.command_cwd === undefined || now.command_cwd !== rec.report.command_cwd) return false
-      if (rec.report.push_env_ok !== undefined || now.push_env_ok !== undefined) {
-        if (now.push_env_ok !== true) return false
-      }
-      if (rec.report.gh_env_ok !== undefined || now.gh_env_ok !== undefined) {
-        if (now.gh_env_ok !== true) return false
-      }
-      return true
-    } catch {
-      return false
-    }
   }
 
   /**
@@ -1288,7 +1132,6 @@ class LeaseRunner {
     }
     this.phase = 'running'
     this.stuckGen++
-    this.blockedDecision = undefined
     if (this.runEnded) return
     this.lastActivityAt = this.mono()
     this.armIdle()
@@ -1394,8 +1237,6 @@ class LeaseRunner {
       outcome = fail('failure', 'unknown_executor', `节点没有执行器 ${grant.contract.executor}`)
     } else if (env.isolationBlock !== undefined) {
       // 节点侧兜底（6.1）：中枢与节点的判断依据可能短暂不一致，以节点为准；不满足时不启动 harness。
-      // supervisor 无法代为恢复隔离：不委托，直接交给用户。
-      this.noDelegateNext = true
       outcome = ok({ outcome: 'blocked', reason: 'other', message: env.isolationBlock })
     } else if (!cwd.ok) {
       outcome = ok({
@@ -1427,7 +1268,7 @@ class LeaseRunner {
       // 没有时在任务首次上报分支时对执行器解析出的仓库采集（见 reportBranch）。
       this.snapshot = grant.repo_snapshot
       if (this.released) return
-      const basePrecheck = createPolicyPrecheck({
+      const precheck = createPolicyPrecheck({
         client: env.client,
         taskId: grant.task_id,
         cwd: cwd.data,
@@ -1436,37 +1277,10 @@ class LeaseRunner {
         ...(env.precheckTimeoutMs === undefined ? {} : { timeoutMs: env.precheckTimeoutMs }),
         leaseToken: grant.lease_token,
         envReport: (command, dir) => this.envReport(command, dir),
-        onSupervisorDecision: (id, req, report, sentPaths) => {
-          this.decisions.set(id, { req, report, sentPaths })
-          while (this.decisions.size > DECISIONS_KEEP) {
-            const oldest = this.decisions.keys().next().value
-            if (oldest === undefined) break
-            this.decisions.delete(oldest)
-          }
-        },
       })
-      // 记下执行器最近一次预检的判定：卡住只能引用它（更早的判定可能对应已消失的请求）。
-      const precheck: Precheck = async (req) => {
-        const seq = ++this.precheckSeq
-        this.latestDecision = undefined
-        const v = await basePrecheck(req)
-        if (seq === this.precheckSeq) this.latestDecision = v.allow ? undefined : v.decision_id
-        return v
-      }
       this.armTimeout()
       this.armIdle()
-      // 唤醒绑定 token 写进 state/wake/<task>.token，执行器只拿到路径（tasks 5.3；D6）：token 不进 argv、
-      // env、日志；执行结束（含失败、取消、放弃租约）即删除。
-      let wakeTokenFile: string | undefined
       try {
-        if (grant.wake_token) {
-          wakeTokenFile = await writeWakeTokenFile(
-            env.home,
-            grant.task_id,
-            grant.lease_id,
-            grant.wake_token,
-          )
-        }
         this.tokenFilesReady = true
         await this.writeDispatchToken()
         if (this.tokenWriteFailed) throw new Error('无法写入派工绑定 token 文件')
@@ -1490,12 +1304,10 @@ class LeaseRunner {
           ...(grant.resume ? { resume: grant.resume } : {}),
           ...(grant.recovery ? { recovery: grant.recovery } : {}),
           ...(grant.inputs?.length ? { inputs: grant.inputs } : {}),
-          ...(wakeTokenFile ? { wakeTokenFile } : {}),
           ...(this.leaseTokenFile ? { leaseTokenFile: this.leaseTokenFile } : {}),
           ...(this.env.hubUrl ? { hubUrl: this.env.hubUrl } : {}),
           precheck,
           reportBranch: (report) => this.reportBranch(report),
-          confirmApproval: (reply, live) => this.confirmApproval(reply, live),
           ...(grant.resume
             ? { reportResumeReplyDropped: (details) => this.reportResumeReplyDropped(details) }
             : {}),
@@ -1523,19 +1335,7 @@ class LeaseRunner {
       } catch (err) {
         outcome = this.tokenWriteFailed
           ? this.dispatchTokenFailure()
-          : grant.wake_token && !wakeTokenFile
-            ? ok({
-                outcome: 'failed',
-                result: {
-                  summary: '无法写入唤醒绑定 token 文件',
-                  reason: 'wake_token_write_failed',
-                  artifacts: [],
-                  verify: [],
-                  executor: grant.contract.executor,
-                  node_id: env.nodeId,
-                },
-              })
-            : fail('failure', 'executor_error', (err as Error).message)
+          : fail('failure', 'executor_error', (err as Error).message)
       } finally {
         this.cancelTimeout()
         this.cancelIdle()
@@ -1543,7 +1343,6 @@ class LeaseRunner {
         this.cancelReportWait()
         this.tokenFilesClosed = true
         await this.tokenWrites
-        if (wakeTokenFile) await removeWakeTokenFile(wakeTokenFile).catch(() => {})
         if (this.leaseTokenFile) await removeLeaseTokenFile(this.leaseTokenFile).catch(() => {})
         // 外层 seatbelt 下 harness 结束（正常结束、崩溃、取消、阻塞都经过这里）：按启动前的基线校验并重置 mds（4.5）。
         // 没有基线（开关关闭、未施加或未放行 mds）时不 await，不改变执行结束时的时序。
@@ -1620,18 +1419,10 @@ class LeaseRunner {
       this.signals.push({ resumed: { note: '执行器已结束' } })
     }
     if (req.outcome === 'blocked') {
-      // 以 blocked 结束（崩溃、执行器自己判定卡住）时同样附带改动摘要；刚拒收过批准时不委托。
+      // 以 blocked 结束（崩溃、执行器自己判定卡住）时同样附带改动摘要。
       const diff = await this.diffStat()
       if (this.released) return
-      const noDelegate = this.noDelegateNext || this.run?.noDelegate?.() === true
-      this.noDelegateNext = false
-      if (diff || noDelegate) {
-        req = {
-          ...req,
-          ...(diff ? { diff_stat: diff } : {}),
-          ...(noDelegate ? { no_delegate: true } : {}),
-        }
-      }
+      if (diff) req = { ...req, diff_stat: diff }
     }
     // 最后一批活动与状态变化随续约送达，再提交结束。
     while (
@@ -1778,7 +1569,6 @@ class LeaseRunner {
             ...token,
             outcome: 'cancelled',
             ...(o.message ? { message: o.message } : {}),
-            ...(o.result ? { result: o.result } : {}),
           }
         }
         return {
@@ -1851,7 +1641,7 @@ async function deliverOnce(env: {
 }
 
 /**
- * 启动节点。先取得节点单实例锁（`state/node.lock`）：启动清理（`state/wake/` 的 token 文件、执行器残留）
+ * 启动节点。先取得节点单实例锁（`state/node.lock`）：启动清理（派工 token 文件、执行器残留）
  * 只在确认没有并行节点时进行；锁在节点停止或启动失败时释放。
  */
 export async function startNode(options: StartNodeOptions): Promise<Result<RunningNode>> {
@@ -1907,9 +1697,8 @@ async function startNodeLocked(options: StartNodeOptions): Promise<Result<Runnin
     token = (await readFile(path, 'utf8')).trim()
   }
 
-  // 上次运行残留的唤醒 token 文件（进程被杀时来不及删除）：启动时清理，租约早已失效。
+  // 上次运行残留的派工 token 文件（进程被杀时来不及删除）：启动时清理，租约早已失效。
   // 调用方（startNode）已持有节点单实例锁，不会误删并行节点的文件。
-  await cleanWakeTokenDir(home)
   await cleanLeaseTokenFiles(home)
   // 隔离探针的残留（config/ 下未能删除的写探针文件、run/tasks/isolation-probe-*）。
   for (const p of await cleanProbeLeftovers(home)) logger.warn(`已删除残留的隔离探针文件 ${p}`)
@@ -1971,26 +1760,13 @@ async function startNodeLocked(options: StartNodeOptions): Promise<Result<Runnin
     envVars: options.envVars,
   }
 
-  const reserved = options.reserved ?? nodeConfig.data.reserved
-  /** 各类别执行槽的容量（D12）。 */
-  const capacity: Record<LeaseSlotKind, number> = {
-    general: concurrency,
-    supervisor: reserved.supervisor,
-    reply: reserved.reply,
-  }
-  const runners = new Map<LeaseRunner, LeaseSlotKind>()
+  const runners = new Set<LeaseRunner>()
   const stopper = new AbortController()
   /** 最近一次隔离探针结果；随注册上报，也用于启动 harness 前的隔离兜底（6.1）。旧中枢拒绝该字段后不再上报。 */
   let latestProbe: IsolationProbeReport | undefined
   const slotWakes = new Set<() => void>()
-  const acquireAborts = new Set<AbortController>()
   let cancelJump = () => {}
 
-  const used = (kind: LeaseSlotKind) => {
-    let n = 0
-    for (const k of runners.values()) if (k === kind) n++
-    return n
-  }
   const wakeSlots = () => {
     for (const wake of [...slotWakes]) wake()
   }
@@ -2073,7 +1849,7 @@ async function startNodeLocked(options: StartNodeOptions): Promise<Result<Runnin
     }
   }
 
-  const startRunner = async (grant: LeaseGrant, kind: LeaseSlotKind) => {
+  const startRunner = async (grant: LeaseGrant) => {
     const { resolver, isolationBlock, isolationExpected } = await roleContext(grant.contract)
     // 读取角色期间节点被停止：不再启动，租约到期后由中枢按合同处理（与 stop 的语义一致）。
     if (stopper.signal.aborted) return
@@ -2086,7 +1862,7 @@ async function startNodeLocked(options: StartNodeOptions): Promise<Result<Runnin
       },
       grant,
     )
-    runners.set(runner, kind)
+    runners.add(runner)
     void runner.finished.finally(() => {
       runners.delete(runner)
       wakeSlots()
@@ -2112,7 +1888,7 @@ async function startNodeLocked(options: StartNodeOptions): Promise<Result<Runnin
     return true
   }
 
-  /** 各领取循环共用的注册：成功前持续重试，节点停止时返回 false。 */
+  /** 领取前的注册：成功前持续重试，节点停止时返回 false。 */
   let registration: Promise<boolean> | undefined
   const ensureRegistered = () => {
     registration ??= (async () => {
@@ -2215,50 +1991,27 @@ async function startNodeLocked(options: StartNodeOptions): Promise<Result<Runnin
     arm()
   }
 
-  const slotsRetryMs = options.slotsRetryMs ?? SLOTS_RETRY_MS
-  const slotsRejected = new Set<LeaseSlotKind>()
-
-  /** 一个类别的领取循环：只为本类别的空位领取，计数也只算本类别（D12）。 */
-  const loop = async (kind: LeaseSlotKind) => {
+  /** 领取循环：有空位时领取一个，名额用完就等到有任务结束。 */
+  const loop = async () => {
     while (!stopper.signal.aborted) {
       if (!(await ensureRegistered())) break
-      const current = registration
-      const free = capacity[kind] - used(kind)
-      if (free <= 0) {
+      if (runners.size >= concurrency) {
         await waitForSlot()
         continue
       }
-      // 普通循环不带 slots：在新中枢上与 {general: n} 等价，同时兼容不认识 slots 的旧中枢。
-      const slots: LeaseSlots | undefined =
-        kind === 'general' ? undefined : { general: 0, supervisor: 0, reply: 0, [kind]: free }
-      const abort = new AbortController()
-      acquireAborts.add(abort)
       const r = await client.acquire(
-        { node_id: nodeId, capabilities, wait_s: options.waitS ?? 30, ...(slots ? { slots } : {}) },
-        AbortSignal.any([abort.signal, stopper.signal]),
+        { node_id: nodeId, capabilities, wait_s: options.waitS ?? 30 },
+        stopper.signal,
       )
-      acquireAborts.delete(abort)
       if (stopper.signal.aborted) break
       if (!r.ok) {
-        // 中枢丢失了注册（例如重建）：重新注册；多个循环同时发现时只重置一次。
-        if (r.error.code === 'node_not_registered') {
-          if (registration === current) registration = undefined
-        } else if (slots && rejectsField(r.error, 'slots')) {
-          // 旧中枢不认识 slots：只告警一次，长退避后再试（中枢升级后自动恢复）。
-          if (!slotsRejected.has(kind)) {
-            slotsRejected.add(kind)
-            logger.warn(`中枢不接受执行槽（slots），${kind} 预留槽暂停领取，稍后重试`, r.error.code)
-          }
-          await sleep(clock, slotsRetryMs, stopper.signal)
-          continue
-        } else logger.warn('领取任务失败，稍后重试', r.error.code)
+        // 中枢丢失了注册（例如重建）：重新注册。
+        if (r.error.code === 'node_not_registered') registration = undefined
+        else logger.warn('领取任务失败，稍后重试', r.error.code)
         await sleep(clock, retryMs, stopper.signal)
         continue
       }
-      if (slots && slotsRejected.delete(kind)) {
-        logger.info(`中枢已接受执行槽（slots），${kind} 预留槽恢复领取`)
-      }
-      if (r.data.lease) await startRunner(r.data.lease, kind)
+      if (r.data.lease) await startRunner(r.data.lease)
     }
   }
 
@@ -2276,7 +2029,7 @@ async function startNodeLocked(options: StartNodeOptions): Promise<Result<Runnin
       lastMono = mono
       if (jumped > threshold) {
         logger.info(`检测到时钟跳变 ${Math.round(jumped)}ms（睡眠唤醒），立即续约`)
-        for (const r of runners.keys()) void r.renewNow()
+        for (const r of runners) void r.renewNow()
       }
       if (!stopper.signal.aborted) cancelJump = clock.setTimeout(check, JUMP_CHECK_MS)
     }
@@ -2307,13 +2060,9 @@ async function startNodeLocked(options: StartNodeOptions): Promise<Result<Runnin
     // 启动时的隔离自检在首次注册之前完成，首次注册即带上结果。
     if (!stopper.signal.aborted) await runProbe('节点启动')
   })()
-  const looping = prepared.then(() =>
-    Promise.all(
-      LEASE_SLOT_KINDS.filter((kind) => capacity[kind] > 0).map((kind) =>
-        loop(kind).catch((err) => logger.warn(`节点领取循环（${kind}）异常退出`, String(err))),
-      ),
-    ),
-  )
+  const looping = prepared
+    .then(loop)
+    .catch((err) => logger.warn('节点领取循环异常退出', String(err)))
 
   let stopping: Promise<void> | undefined
   return ok({
@@ -2324,14 +2073,13 @@ async function startNodeLocked(options: StartNodeOptions): Promise<Result<Runnin
     stop() {
       stopping ??= (async () => {
         stopper.abort()
-        for (const a of acquireAborts) a.abort()
         cancelJump()
         cancelMdsRetry()
         cancelProbeTimers()
         // 等待进行中的探针结束（它会删除自己造的临时令牌与工作目录）。
         await probing
         wakeSlots()
-        await Promise.allSettled([...runners.keys()].map((r) => r.abandon()))
+        await Promise.allSettled([...runners].map((r) => r.abandon()))
         await looping
       })()
       return stopping

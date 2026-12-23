@@ -36,7 +36,7 @@ import {
 /**
  * "接口 × 身份"守卫（add-role-claims 4.6；role-visibility "接口与身份的守卫""角色凭据默认拒绝"）。
  *
- * 在真实中枢（`runHub`）上，九种调用方各拿真实凭据，逐个请求每个接口，断言状态码与错误码。
+ * 在真实中枢（`runHub`）上，八种调用方各拿真实凭据，逐个请求每个接口，断言状态码与错误码。
  * 期望是共享的纯数据 `guard-table.ts`（也用来生成 `docs/hub-auth.md` 的表）；每格按接口的信封取机器码（`cellOf`）。
  * 表里标"基准"的格（tasks.md 第 4 节）在本节改行为之前先对原代码实跑，按实际结果写进来；之后任何改动都要改表。
  * 第 4 节验读取、默认拒绝和"看不到 = 不存在"；第 5 节放行角色的领取、上报、建任务（写成功与隐藏对照见
@@ -100,7 +100,7 @@ function guardProblems(
   for (const [name, def] of Object.entries(endpoints)) {
     if (!(name in table)) {
       problems.push(
-        `新接口 ${name} 没有写进接口 × 身份表：在 guard-table.ts 的 GUARD_TABLE 里给九种调用方各写一格状态码与错误码`,
+        `新接口 ${name} 没有写进接口 × 身份表：在 guard-table.ts 的 GUARD_TABLE 里给八种调用方各写一格状态码与错误码`,
       )
     }
     if (def.role === 'scoped' && !(name in cases)) problems.push(scopedHint(name))
@@ -202,7 +202,7 @@ describe('守卫自检', () => {
       '新接口 tasks-export 按范围放行，请在可见范围用例表里加一条：角色看得到什么、看不到时与不存在是否相同',
     ])
     expect(guardProblems(fake, GUARD_TABLE, SCOPED_CASES)).toEqual([
-      '新接口 tasks-export 没有写进接口 × 身份表：在 guard-table.ts 的 GUARD_TABLE 里给九种调用方各写一格状态码与错误码',
+      '新接口 tasks-export 没有写进接口 × 身份表：在 guard-table.ts 的 GUARD_TABLE 里给八种调用方各写一格状态码与错误码',
       scopedHint('tasks-export'),
     ])
     const { 'kb-get': _drop, ...fewer } = SCOPED_CASES
@@ -223,7 +223,7 @@ function fixedName(message: unknown): string {
   return code ? `认证 ${code}` : '其他'
 }
 
-describe('接口 × 身份（真实中枢，九种调用方）', () => {
+describe('接口 × 身份（真实中枢，八种调用方）', () => {
   let h: GuardHub
   let shared: Shared
   beforeAll(async () => {
@@ -327,7 +327,6 @@ describe('接口 × 身份（真实中枢，九种调用方）', () => {
       user: '只接受角色凭据',
       downgraded: '只接受角色凭据',
       bound: '只接受角色凭据',
-      wake: '只接受角色凭据',
       task: '认证 forbidden',
       key: '认证 forbidden',
       node: '认证 scope_denied',
@@ -395,7 +394,7 @@ describe('接口 × 身份（真实中枢，九种调用方）', () => {
     expect(await entry('user', { body: call })).toBe('403 forbidden，读体 false，处理 0，内部 0')
   })
 
-  test('网络入口带 Origin：九种调用方（含不带令牌）一律 403 origin_not_allowed，不交给角色服务', async () => {
+  test('网络入口带 Origin：八种调用方（含不带令牌）一律 403 origin_not_allowed，不交给角色服务', async () => {
     const got: Record<string, string> = {}
     const before = h.mcpHandled()
     for (const name of ['mcp', 'mcp-stream'] as const) {

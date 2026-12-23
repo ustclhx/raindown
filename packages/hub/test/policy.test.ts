@@ -339,8 +339,8 @@ test('不存在的任务返回 404，非法或超长请求返回 400；文件级
   expect(must(await user.showTask(task.id)).events).toHaveLength(before)
 })
 
-test('supervisor 档位：精确规则委托；受保护动作提升；push_to 缺任务分支时不命中', async () => {
-  const { user, task, request, policies } = await setup([
+test('supervisor 档位：精确规则命中；受保护动作提升；push_to 缺任务分支时不命中', async () => {
+  const { user, request, policies } = await setup([
     {
       scope: 'ws/xuanxue-saas',
       action: 'tool:Bash',
@@ -350,14 +350,9 @@ test('supervisor 档位：精确规则委托；受保护动作提升；push_to �
   ])
   const delegated = must(await user.checkPolicy({ ...request, command: 'pnpm check' }))
   expect(delegated.level).toBe('supervisor')
-  // supervisor 档位返回 decision_id，等于入账的 policy.decided 的 seq。
-  const decidedEvent = must(await user.showTask(task.id)).events.at(-1)
-  expect(decidedEvent?.type).toBe('policy.decided')
-  expect(delegated.decision_id).toBe(decidedEvent?.seq as number)
   policies([{ scope: 'ws/xuanxue-saas', action: 'pr.merge', level: 'supervisor' }])
   const merge = must(await user.checkPolicy({ ...request, command: 'gh pr merge 29' }))
   expect(merge.level).toBe('draft-approve')
-  expect(merge).not.toHaveProperty('decision_id')
   expect(merge.actions.find((a) => a.action === 'pr.merge')?.guarded).toBe(true)
   // 投影尚无任务分支与默认分支、请求也没有 push_env_ok：push_to 永不满足，交给用户。
   policies([
@@ -373,7 +368,7 @@ test('supervisor 档位：精确规则委托；受保护动作提升；push_to �
   expect(must(await user.checkPolicy({ ...request, push_env_ok: true })).level).toBe('user')
 })
 
-test('policy/check：非 supervisor 档位不返回 decision_id，旧节点的 strict 旧版 schema 能解析；不采信 user 上报的环境检查', async () => {
+test('policy/check：响应能被 strict 旧版 schema 解析；不采信 user 上报的环境检查', async () => {
   // main 上旧版 policyCheckData 的副本：顶层 strict，只有 level、matched_rules、actions。
   const legacyPolicyCheckData = z.strictObject({
     level: z.enum(['auto', 'auto-report', 'draft-approve', 'user', 'notify']),
@@ -385,7 +380,6 @@ test('policy/check：非 supervisor 档位不返回 decision_id，旧节点的 s
   ])
   const auto = must(await user.checkPolicy({ ...request, push_env_ok: true, gh_env_ok: false }))
   expect(auto.level).toBe('auto')
-  expect(auto).not.toHaveProperty('decision_id')
   expect(legacyPolicyCheckData.safeParse(auto).success).toBe(true)
   // user 调用（没有租约令牌）上报的环境字段不采信，也不入账（tasks 5.6）。
   const decided = must(await user.showTask(task.id)).events.at(-1)
@@ -403,15 +397,9 @@ test('policy/check：非 supervisor 档位不返回 decision_id，旧节点的 s
   )
 })
 
-test('policyCheckResponse：只有 supervisor 档位带 decision_id', () => {
+test('policyCheckResponse：只回档位、命中规则与动作；以后加字段不破坏解析', () => {
   const base = { matched_rules: [], actions: [] }
-  expect(policyCheckResponse({ level: 'user', ...base }, 9)).toEqual({ level: 'user', ...base })
-  expect(policyCheckResponse({ level: 'supervisor', ...base }, 9)).toEqual({
-    level: 'supervisor',
-    ...base,
-    decision_id: 9,
-  })
-  // 新版 schema 非 strict：以后加字段不破坏解析
+  expect(policyCheckResponse({ level: 'user', ...base })).toEqual({ level: 'user', ...base })
   expect(policyCheckData.safeParse({ level: 'user', ...base, future: 1 }).success).toBe(true)
 })
 
@@ -485,7 +473,6 @@ test('push_to / gh_scope 上下文：任务分支与 worktree 取自投影，环
   )
   const delegated = await level({ ...push, ...env })
   expect(delegated.level).toBe('supervisor')
-  expect(delegated.decision_id).toBeGreaterThan(0)
   const events = must(await user.showTask(orcaTask.id)).events
   expect(events.at(-1)?.payload).toMatchObject({
     request: { push_env_ok: true, command_cwd: '/w/t-1' },

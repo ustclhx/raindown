@@ -21,7 +21,7 @@ import {
  *
  * 中枢的 `push_to` / `gh_scope` 条件只判定命令文本；命令真正推到哪里、gh 作用于哪个仓库，取决于
  * 命令执行目录里的 git 配置、hook 与 gh 的解析。这些由节点在 precheck 时检查，结果以
- * `push_env_ok` / `gh_env_ok` 随 `policy/check` 上报，supervisor 的批准送达前再查一次。
+ * `push_env_ok` / `gh_env_ok` 随 `policy/check` 上报。
  *
  * 安全关键：**任何不确定都返回不通过**（命令失败、超时、输出无法解析、gitdir 不指向登记仓库……），
  * 宁可交给用户也不误放行。检查只读，不修改仓库；所有 git 都经 `safe-git.ts`（先校验 gitdir、

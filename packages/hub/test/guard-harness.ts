@@ -2,26 +2,16 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  defaultSupervisorConfig,
   ENDPOINTS,
   type EndpointDef,
   type EndpointName,
   fillPath,
-  ok,
   raindownPaths,
 } from '@raindown/core'
 import { handleRoleMcpHttp } from '@raindown/mcp'
 import { fixedOf, tallied } from '../../core/test/fixtures/outcome-events.ts'
-import { writeSupervisorRoles } from '../../core/test/fixtures/supervisor-role-files.ts'
 import type { EvidenceService } from '../src/delivery/evidence.ts'
-import {
-  createTaskService,
-  type EventInput,
-  type LedgerStore,
-  openLedger,
-  type RunningHub,
-  runHub,
-} from '../src/index.ts'
+import { openLedger, type RunningHub, runHub } from '../src/index.ts'
 import type { McpEntryTrace } from '../src/mcp-entry/index.ts'
 import type { CallerName } from './guard-table.ts'
 import { seedOutcome } from './outcome-seed.ts'
@@ -35,11 +25,11 @@ import {
 } from './roles-fixtures.ts'
 
 /**
- * "接口 × 身份"守卫（add-role-claims 4.6）用的真实中枢：九种调用方（`guard-table.ts` 的 `CALLERS`）各一份真实凭据。
+ * "接口 × 身份"守卫（add-role-claims 4.6）用的真实中枢：八种调用方（`guard-table.ts` 的 `CALLERS`）各一份真实凭据。
  * - 本人、降级：使用者令牌（降级带 `X-Raindown-Actor: claude`）；
  * - 绑定：普通本机绑定令牌，现在的签发不能生成，用登记表里的既有记录夹具；
  * - 节点：经令牌签发接口真实签发；
- * - 唤醒、派工：节点真实领到的唤醒任务与托管任务的凭据；
+ * - 派工：节点真实领到的托管任务的凭据；
  * - 角色：登记表夹具；第 9B 节另用真实签发出的凭据换掉它再跑一遍角色那一列（`tokens.role` 可替换）；
  * - 接入密钥：登记表夹具（数据源 `site`，add-observations-and-triage D4）；签发接口在第 2 节；
  * - 无令牌。
@@ -105,62 +95,14 @@ export interface GuardHub {
   evidenceIdle(): Promise<void>
   /** 角色 bot 提一条新建议（第 6 节），返回编号。 */
   suggested(): Promise<string>
-  wakeTask: string
   dispatchTask: string
   /** 启动前写进账本的一份已判成效（成效接口的本人那格要 200）。 */
   outcome: string
 }
 
-/** 启动前直接写一张唤醒任务：中枢不再自己建唤醒任务，节点领到它时照样签发唤醒令牌。 */
-async function seedWakeTask(ledger: LedgerStore) {
-  const role = {
-    name: 'supervisor',
-    executor: 'claude-sdk',
-    kind: 'supervisor' as const,
-    creatable_by: ['*'],
-  }
-  const tasks = createTaskService({
-    ledger,
-    workspaceExists: async (ref) => ref === GUARD_WS,
-    workspaces: async (ref) =>
-      ref === GUARD_WS ? { ref, repos: [], supervisor: defaultSupervisorConfig() } : null,
-    roles: async (name) => ok(name === 'supervisor' ? role : null),
-  })
-  const made = await tasks.createTask(
-    {
-      goal: '看一下进度',
-      workspace: GUARD_WS,
-      role: 'supervisor',
-      executor: 'claude-sdk',
-      idempotency_key: `supervisor:${GUARD_WS}:1`,
-      inputs: { wake: { origin: 'instruction', generation: 1, events: [] } },
-    },
-    {
-      actor: 'hub',
-      origin: 'instruction',
-      withCreated: (id): EventInput[] => [
-        {
-          type: 'supervisor.wake_started',
-          task_id: id,
-          workspace: GUARD_WS,
-          payload: {
-            task_id: id,
-            workspace: GUARD_WS,
-            origin: 'instruction',
-            events: [],
-            generation: 1,
-          },
-        },
-      ],
-    },
-  )
-  if (!made.ok) throw new Error(`${made.error.code}: ${made.error.message}`)
-}
-
 export async function startGuardHub(roots: string[]): Promise<GuardHub> {
   const home = await roleHome(roots, 'raindown-guard-')
-  writeSupervisorRoles(home)
-  // 唤醒令牌需要启用 supervisor 的项目（登记一个仓库作为工作目录）。
+  // 项目登记一个仓库作为工作目录。
   const repo = mkdtempSync(join(tmpdir(), 'raindown-guard-repo-'))
   roots.push(repo)
   writeFileSync(
@@ -232,7 +174,6 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     tallies: [tallied({ date: '2026-12-22', counted: 100, bad: 1 })],
     judged: { record: 'oc-0123456789ab', verdict: 'met', judged_on: '2026-12-23' },
   })
-  await seedWakeTask(seeded)
   seeded.close()
   // 网络入口交给角色服务的次数：被拒的格子断言它不变（add-bot-access D3）。
   let handled = 0
@@ -354,25 +295,11 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     user('/v1/leases', { node_id: 'n-fake', capabilities: ['executor:fake'], wait_s: 0 }),
   )
   const dispatch = fake.lease.dispatch_token as string
-  // 唤醒令牌：节点领到启动前写进账本的那张唤醒任务。
-  await must(
-    user('/v1/nodes', {
-      node_id: 'n-sup',
-      hostname: 'h',
-      version: '0',
-      capabilities: ['executor:claude-sdk'],
-    }),
-  )
-  const sup = await must(
-    user('/v1/leases', { node_id: 'n-sup', capabilities: ['executor:claude-sdk'], wait_s: 0 }),
-  )
-  const wake = sup.lease.wake_token as string
   const tokens: Record<CallerName, string | null> = {
     user: userToken,
     downgraded: userToken,
     bound: boundSecret,
     node: nodeToken,
-    wake,
     task: dispatch,
     role: roleSecret(2),
     key: keySecret,
@@ -431,7 +358,6 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
         )
       ).suggestion.id as string,
     outcome,
-    wakeTask: sup.lease.task_id as string,
     dispatchTask,
   }
 }

@@ -45,8 +45,7 @@ const CODEX_INDIRECT_KEYS = ['profile', 'default_permissions'] as const
  * - codex-orca：`approval: never` + `danger-full-access` 是 bypass，同属 danger-full-access；
  *   其次 `permissions.sandbox`（`-s`），再次 `permissions.config.sandbox_mode`（不传 `-s` 时生效，值可带 TOML 引号）；
  *   经 `profile` / `default_permissions` 间接指定或都没有时无法确定；
- * - claude-sdk：`kind: supervisor` 角色的唤醒会话为 `supervisor-session`（其 MCP 按设计仍在本地读取 raindown-home，不施加外层隔离）；
- *   其他角色为 `bash-sandbox-off`（Raindown 不开启 bash 沙箱；施加 seatbelt 时以 SDK 的 sandbox 选项强制关闭，tasks 4.4）；
+ * - claude-sdk：`bash-sandbox-off`（Raindown 不开启 bash 沙箱；施加 seatbelt 时以 SDK 的 sandbox 选项强制关闭，tasks 4.4）；
  * - pr-merge：节点内执行。
  */
 export function roleSandboxInfo(
@@ -78,7 +77,7 @@ export function roleSandboxInfo(
       return unknown('没有设置 sandbox 或 config.sandbox_mode，由 Codex 自行决定')
     }
     case 'claude-sdk':
-      return { setting: role.kind === 'supervisor' ? 'supervisor-session' : 'bash-sandbox-off' }
+      return { setting: 'bash-sandbox-off' }
     case 'pr-merge':
       return { setting: 'in-node' }
     default:

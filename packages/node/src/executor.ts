@@ -12,7 +12,7 @@ import type {
   TaskResume,
 } from '@raindown/core'
 import { executorCapability } from '@raindown/core'
-import type { Precheck, PrecheckRequest } from './precheck.ts'
+import type { Precheck } from './precheck.ts'
 
 /**
  * 执行器插件接口（add-m1-ledger-daemon D6；add-m1-executors D1）与注册表。
@@ -100,12 +100,6 @@ export interface ExecutorContext {
     /** 会话配置了结构化输出（审查任务）：只有这时 `StructuredOutput` 才可用。 */
     structuredOutput?: boolean
   }
-  /**
-   * 唤醒绑定 token 文件（add-m1-supervisor D6；tasks 5.3）：只在领到 supervisor 唤醒任务时存在，节点把
-   * 租约响应的 `lease.wake_token` 写进 `state/wake/<task>.token`（0600）并在执行结束后删除。执行器只能把
-   * 路径作为 `RAINDOWN_HUB_TOKEN_FILE` 交给 Raindown MCP 进程，不得读出 token 放进 argv、env、活动、结果或日志。
-   */
-  wakeTokenFile?: string
   /** 当前 worker 派工凭证文件（0600）；只传路径到受管 MCP，不传凭证明文。 */
   leaseTokenFile?: string
   /**
@@ -126,14 +120,6 @@ export interface ExecutorContext {
     worktree: string
     repo?: string
   }) => void | Promise<void>
-  /**
-   * 送达批准之前的复核（D15）：执行器先重新读取实时的待批请求（Codex 弹窗、待批的工具调用），
-   * 再以它调用本函数（读不到待批请求时传 undefined）。返回 false 时**不得放行**，deliver 返回
-   * `dropped`：节点在 ack 中标记 `dropped{reason: request_changed}`，并以 `no_delegate` 重新上报卡住。
-   * 节点只对 supervisor 的批准做实质核对（与判定时的请求一致、推送或 gh 环境复查通过），
-   * 其他回复直接返回 true。缺省时视为通过（旧调用方、单元测试）。
-   */
-  confirmApproval?: (reply: DeliveredReply, live: PrecheckRequest | undefined) => Promise<boolean>
 }
 
 /** 节点交给 `classify` 的快照。 */
@@ -159,14 +145,12 @@ export interface StuckVerdict {
 
 /**
  * 回复送达结果：worker 已不在运行时返回 not_running，中枢会让任务带着回复重新排队；
- * dropped 字符串或 request_changed 表示 `confirmApproval` 拒收 supervisor 的批准；round_closed 表示
- * 回复所属回合已关闭，中枢只丢弃这条回复并通知用户，保留当前任务状态；attempted 标记已尝试但不能确认的输入。
+ * dropped 表示回复所属回合已关闭，中枢只丢弃这条回复并通知用户，保留当前任务状态；attempted 标记已尝试但不能确认的输入。
  */
 export type DeliverResult =
   | 'delivered'
   | 'not_running'
-  | 'dropped'
-  | { outcome: 'dropped'; reason: 'round_closed' | 'request_changed'; attempted?: boolean }
+  | { outcome: 'dropped'; reason: 'round_closed'; attempted?: boolean }
 
 /**
  * 运行中注入输入的结果：delivered 已送进 worker（节点随下一次续约确认）；not_now 暂时不能送
@@ -192,8 +176,7 @@ export type ExecutorOutcome =
       /** 会话 id：回复后下一次执行据此恢复（无头执行器，D6）。 */
       session?: string
     }
-  /** `result`：取消前已产生的结果，随 cancelled 一起提交。 */
-  | { outcome: 'cancelled'; message?: string; result?: TaskResult }
+  | { outcome: 'cancelled'; message?: string }
   /** worker 进程意外退出：节点上报 blocked(crashed)，附退出码与末尾输出。 */
   | { outcome: 'exited'; exit_code: number | null; signal?: string; message?: string }
 
@@ -220,11 +203,6 @@ export interface ExecutorRun {
    * 应当按 `input_seq` 幂等；不解除 blocked，也不能当作授权回复。文字已由中枢包裹，原样送入。
    */
   inject?(input: DeliveredInput): Promise<InjectResult>
-  /**
-   * 为 true 时本次运行的卡住一律以 `no_delegate` 上报（supervisor 不能代回复）：例如 native 施加层下 Codex 的授权即让命令脱离隔离，
-   * 无法识别的授权界面也可能被归为 question / other（PR #104 审查第一轮）。缺省为 false。
-   */
-  noDelegate?(): boolean
 }
 
 export interface ExecutorPlugin {

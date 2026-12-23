@@ -5,7 +5,6 @@ import {
   ackReplyRequest,
   acquireLeaseRequest,
   assessIsolation,
-  type BlockedRequest,
   type CompleteLeaseData,
   type CompleteLeaseRequest,
   capabilitiesSatisfy,
@@ -24,9 +23,7 @@ import {
   isolationUnavailableMessage,
   isSqliteBusy,
   type LeaseGrant,
-  type LeaseSlots,
   type LedgerEvent,
-  leaseSlotFor,
   type ManagedContract,
   type ManagedTaskView,
   type NodeView,
@@ -45,12 +42,11 @@ import {
   registerNodeRequest,
   renderPrEventInput,
   renewLeaseRequest,
-  SUPERVISOR_ACTOR,
   sanitizeMessage,
   sanitizeTail,
   stripUntrustedReview,
   type TaskView,
-  type WakeOrigin,
+  USER_ACTOR,
 } from '@raindown/core'
 import type { z } from 'zod'
 import type { EventInput, LeaseRecord, LedgerStore } from '../ledger/store.ts'
@@ -67,11 +63,6 @@ import { recoveryForTask } from './recovery.ts'
  *   JS 单线程、SQLite 同步 API，选择与写入之间没有 await，两个请求不会交错；即便交错，
  *   store 的校验（task.started 只接受 queued、lease.granted 拒绝第二个活动租约）也会让后者失败，
  *   这里遇到 invalid_transition 时换下一个任务重试。
- * - 执行槽（add-m1-supervisor D12）：请求带 `slots` 时只分配有可用空位的任务——普通任务只用
- *   general，普通唤醒可用 supervisor 或 general，reply 唤醒可用 reply 或 general；
- *   唤醒身份以账本 `supervisor.wake_started` 为准（`leaseSlotFor`）。不带 `slots` 的请求
- *   （旧节点、新节点的普通循环）只有普通空位；唤醒要分给普通空位前，先交给同一节点正在等待、
- *   类别匹配的预留槽领取，避免挤占普通槽。
  * - 无可领取任务时挂入内存等待队列（不进投影），`task.created` / `task.requeued` 到来时唤醒。
  * - 续约 / 提交校验租约令牌（账本只存 SHA-256）；租约已不是 active（过期或已被处理）时返回
  *   `lease_expired`。
@@ -103,11 +94,7 @@ export interface NodeServiceOptions extends NodeProtocolConfig {
   clock?: HubClock
   newLeaseId?: () => string
   newLeaseToken?: () => string
-  /**
-   * 唤醒绑定 token 的签发（add-m1-supervisor D6）：领到 supervisor 唤醒任务时调用，返回值随租约下发
-   * （`wake_token`）；不是唤醒任务时返回 undefined。缺省不签发。
-   */
-  issueWakeToken?: (grant: { lease_id: string; task_id: string }) => string | undefined
+  /** 派工绑定 token 的签发：领到任务时调用，返回值随租约下发（`dispatch_token`）。缺省不签发。 */
   issueTaskToken?: (grant: { lease_id: string; task_id: string }) => string | undefined
   /** 中枢重启等导致派工凭证记录丢失时，在续约响应补发。 */
   renewTaskToken?: (grant: {
@@ -140,7 +127,7 @@ export interface AcquireOptions {
   /** 请求方断开或中枢停止时中止等待。 */
   signal?: AbortSignal
   /**
-   * 调用方身份（鉴权中间件认定）。唤醒绑定 token 只在调用方是 `user`（本机节点用 user token）或
+   * 调用方身份（鉴权中间件认定）。派工绑定 token 只在调用方是 `user`（本机节点用 user token）或
    * `node:<body.node_id>` 时随租约下发；缺省或其他身份不下发（D6）。
    */
   actor?: string
@@ -213,14 +200,11 @@ const WAKING: ReadonlySet<LedgerEvent['type']> = new Set([
 ])
 
 /**
- * 卡住上报中与代回复相关的可选字段（D15）：原样带入 `task.blocked`；旧节点不带时省略。
+ * 卡住上报中的可选字段：原样带入 `task.blocked`；旧节点不带时省略。
  * `diff_stat` 是自由文本，入账前由 scrub 脱敏。
  */
-function delegationFields(b: {
-  decision_id?: number | undefined
-  request?: BlockedRequest | undefined
+function blockedFields(b: {
   diff_stat?: string | undefined
-  no_delegate?: boolean | undefined
   basis?: 'reported' | 'inferred' | undefined
   question?: ReportQuestion | undefined
   missing?: string | undefined
@@ -231,11 +215,8 @@ function delegationFields(b: {
     ...(b.question ? { question: b.question } : {}),
     ...(b.missing ? { missing: b.missing } : {}),
     ...(b.tried ? { tried: b.tried } : {}),
-    ...(b.decision_id !== undefined ? { decision_id: b.decision_id } : {}),
-    ...(b.request !== undefined ? { request: b.request } : {}),
     // 协议允许 8192 字符，入账前截到 2000（clipDiffStat，与 scrub 的 clipText 同一截断标记）。
     ...(b.diff_stat !== undefined ? { diff_stat: clipDiffStat(b.diff_stat) } : {}),
-    ...(b.no_delegate !== undefined ? { no_delegate: b.no_delegate } : {}),
   }
 }
 
@@ -288,7 +269,7 @@ export function completionDrafts(
           message: sanitizeMessage(req.message),
           ...(req.tail ? { tail: sanitizeTail(req.tail) } : {}),
           ...(session ? { session } : {}),
-          ...delegationFields(req),
+          ...blockedFields(req),
           node_id: lease.node_id,
           lease_held: false,
         },
@@ -451,7 +432,6 @@ export function expiryDrafts(
 interface Waiter {
   nodeId: string
   capabilities: string[]
-  slots: LeaseSlots | undefined
   resolve(grant: LeaseGrant | null): void
 }
 
@@ -594,7 +574,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
       return { grant: true }
     }
     if (target.requirement === 'preferred') {
-      // supervisor 唤醒会话与 pr-merge 按设计不隔离，不标注。
+      // 节点内执行按设计不隔离，不标注。
       if (target.setting && ISOLATION_NOT_APPLICABLE_SETTINGS.includes(target.setting))
         return { grant: true }
       return {
@@ -634,7 +614,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
         task_id: task.id,
         workspace: task.workspace,
         type: 'task.blocked',
-        payload: { reason: 'other', message, lease_held: false, no_delegate: true },
+        payload: { reason: 'other', message, lease_held: false },
       },
       { actor: 'hub' },
     )
@@ -705,7 +685,9 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
     unisolated?: { note: string; key: string; missing: string[] },
   ): LeaseGrant | null {
     // resume 只交给紧接着的这一次执行：task.started 会在投影里清空它（PR #16 审查第 1 条）。
-    const resume = ledger.taskResume(task.id)
+    // 与 userPendingReply 相同：不是本人写的回复不随派工交给节点，任务按没有回复重新开始。
+    const queuedResume = ledger.taskResume(task.id)
+    const resume = queuedResume?.reply.by === USER_ACTOR ? queuedResume : null
     const recovery = recoveryForTask(ledger, task)
     // 尚未送达的输入随这次派工下发；节点在执行器拿到它们后经续约确认（inputs_dispatched）才记为送达。
     const inputs = acceptsDispatchInputs(nodeId, task) ? pendingInputs(task.id, 200) : []
@@ -769,61 +751,19 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
     }
   }
 
-  /**
-   * 同一节点上正在等待、能用预留槽（supervisor / reply）接这个唤醒的等待者（D12）。
-   * 唤醒落到普通空位之前先交给它，避免挤占普通槽。
-   */
-  function reservedWaiterFor(
-    task: ManagedTaskView,
-    wake: WakeOrigin | null,
-    nodeId: string,
-    self: Waiter | undefined,
-  ): Waiter | undefined {
-    if (wake === null) return undefined
-    return waiters.find((w) => {
-      if (w === self || w.nodeId !== nodeId || !w.slots) return false
-      if (!capabilitiesSatisfy(w.capabilities, task.contract)) return false
-      const slot = leaseSlotFor(w.slots, wake)
-      return slot === 'supervisor' || slot === 'reply'
-    })
+  /** 待送达的回复：只认本人写的，账本里其他作者的回复一律不交给节点。 */
+  function userPendingReply(taskId: string): ReplyView | null {
+    const reply = ledger.pendingReply(taskId)
+    return reply?.by === USER_ACTOR ? reply : null
   }
 
-  /**
-   * 选出并分配第一个可领取的 queued 任务；没有时返回 null。全程同步。
-   * - `slots` 只有预留空位时，按 `leaseSlotFor` 过滤（需要查唤醒身份）；
-   * - 有普通空位（含旧节点不带 `slots`）时任何任务都可以接，只在同一节点另有预留槽等待者时
-   *   才查唤醒身份：唤醒先交给那个等待者，本请求继续找下一个任务。
-   */
-  function tryGrant(
-    nodeId: string,
-    capabilities: readonly string[],
-    slots: LeaseSlots | undefined,
-    self?: Waiter,
-  ): LeaseGrant | null {
-    const general = !slots || slots.general > 0
+  /** 选出并分配第一个可领取的 queued 任务；没有时返回 null。全程同步。 */
+  function tryGrant(nodeId: string, capabilities: readonly string[]): LeaseGrant | null {
     for (const task of ledger.queuedManagedTasks()) {
       if (!capabilitiesSatisfy(capabilities, task.contract)) continue
       const decision = isolationDecision(task, nodeId)
       if (!decision.grant) continue
-      const { unisolated } = decision
-      const hasReservedWaiter = waiters.some((w) => w !== self && w.nodeId === nodeId && w.slots)
-      if (general && !hasReservedWaiter) {
-        const grant = grantTask(task, nodeId, unisolated)
-        if (grant) return grant
-        continue
-      }
-      const wake = ledger.wakeOrigin(task.id)
-      const slot = leaseSlotFor(slots, wake)
-      if (slot === null) continue
-      if (slot === 'general') {
-        const other = reservedWaiterFor(task, wake, nodeId, self)
-        if (other) {
-          const grant = grantTask(task, nodeId, unisolated)
-          if (grant) other.resolve(grant)
-          continue
-        }
-      }
-      const grant = grantTask(task, nodeId, unisolated)
+      const grant = grantTask(task, nodeId, decision.unisolated)
       if (grant) return grant
     }
     return null
@@ -837,9 +777,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
       draining = false
       if (closed) return
       for (const w of [...waiters]) {
-        // 可能已在本轮中作为预留槽等待者被分配（见 tryGrant）。
-        if (!waiters.includes(w)) continue
-        const grant = tryGrant(w.nodeId, w.capabilities, w.slots, w)
+        const grant = tryGrant(w.nodeId, w.capabilities)
         if (grant) w.resolve(grant)
       }
     }
@@ -1022,25 +960,23 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
     async acquire(body, opts = {}) {
       const req = parse(acquireLeaseRequest, body, '领取请求')
       if (!req.ok) return req
-      const { node_id: nodeId, capabilities, slots } = req.data
+      const { node_id: nodeId, capabilities } = req.data
       if (!ledger.touchNode(nodeId)) return notRegistered(nodeId)
       if (o.roleIsolation?.refresh) await refreshRoles()
-      // 唤醒绑定 token 按这次请求的调用方决定是否下发（等待者可能领到为别的请求挑出的任务）。
+      // 派工绑定 token 按这次请求的调用方决定是否下发。
       const mayIssue = opts.actor === 'user' || opts.actor === `node:${nodeId}`
-      const withWakeToken = (g: LeaseGrant | null): LeaseGrant | null => {
+      const withTaskToken = (g: LeaseGrant | null): LeaseGrant | null => {
         if (!g || !mayIssue) return g
-        const wakeToken = o.issueWakeToken?.({ lease_id: g.lease_id, task_id: g.task_id })
         const taskToken = o.issueTaskToken?.({ lease_id: g.lease_id, task_id: g.task_id })
         return {
           ...g,
-          ...(wakeToken === undefined ? {} : { wake_token: wakeToken }),
           ...(taskToken === undefined ? {} : { dispatch_token: taskToken }),
         }
       }
-      const grant = tryGrant(nodeId, capabilities, slots)
+      const grant = tryGrant(nodeId, capabilities)
       const waitMs = Math.min(req.data.wait_s, o.leaseWaitMaxS) * 1000
       if (grant || waitMs === 0 || closed || opts.signal?.aborted) {
-        return ok({ lease: withWakeToken(grant) })
+        return ok({ lease: withTaskToken(grant) })
       }
 
       const lease = await new Promise<LeaseGrant | null>((resolve) => {
@@ -1048,7 +984,6 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
         const waiter: Waiter = {
           nodeId,
           capabilities,
-          slots,
           resolve: (g) => {
             const i = waiters.indexOf(waiter)
             if (i >= 0) waiters.splice(i, 1)
@@ -1063,7 +998,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
         opts.signal?.addEventListener('abort', onAbort, { once: true })
       })
       ledger.touchNode(nodeId)
-      return ok({ lease: withWakeToken(lease) })
+      return ok({ lease: withTaskToken(lease) })
     },
 
     renew(leaseId, body) {
@@ -1110,7 +1045,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
       const after = ledger.getManagedTask(task.id) ?? task
       // 已请求取消的任务不再送达回复。
       const pending =
-        after.status === 'blocked' && !after.cancel_requested ? ledger.pendingReply(task.id) : null
+        after.status === 'blocked' && !after.cancel_requested ? userPendingReply(task.id) : null
       // 先提交交付事实再把回复交给节点；追加失败时不下发，重复续约不重复记录。
       if (pending && pending.fetched_at == null) {
         const fetched = ledger.append(
@@ -1220,55 +1155,11 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
         ledger.touchNode(lease.node_id)
         return ok({ task: ledger.getManagedTask(task.id) ?? task })
       }
-      if (
-        reply.state === 'dropped' &&
-        req.data.outcome === 'delivered' &&
-        reply.by === SUPERVISOR_ACTOR &&
-        reply.kind === 'approve' &&
-        task.status === 'blocked' &&
-        ledger.replyPredatesDeliveryTracking(reply.id)
-      ) {
-        const events = ledger.taskEvents(task.id)
-        const blocked = events.findLast((event) => event.type === 'task.blocked')
-        const withdrawal = events.findLast(
-          (event) =>
-            event.type === 'task.reply_escalated' &&
-            event.payload.reason === 'policy_changed' &&
-            event.payload.dropped_reply_id === reply.id,
-        )
-        if (
-          withdrawal?.type === 'task.reply_escalated' &&
-          blocked?.seq === withdrawal.payload.block_seq
-        ) {
-          // 仅兼容交付机制之前的旧回复：确认实际送达，并保留原撤回与纠正说明供审计。
-          const written = ledger.append(
-            {
-              type: 'task.unblocked',
-              task_id: task.id,
-              workspace: task.workspace,
-              payload: {
-                reply_id: reply.id,
-                note: '节点确认批准已送达；批准在撤回生效前已交给节点，纠正先前的策略撤回记录。',
-              },
-            },
-            { actor: `node:${lease.node_id}` },
-          )
-          if (!written.ok) return written
-          ledger.touchNode(lease.node_id)
-          const after = ledger.getManagedTask(task.id)
-          return after ? ok({ task: after }) : fail('failure', 'internal_error', '任务不可见')
-        }
-      }
-      if (reply.state === 'dropped' && req.data.outcome === 'dropped') return ok({ task })
-      // request_changed 仍只用于 supervisor 的批准（D15）；人类回复只能经带通知的 round_closed 拒收。
-      if (
-        req.data.outcome === 'dropped' &&
-        (reply.by !== SUPERVISOR_ACTOR || reply.kind !== 'approve')
-      ) {
+      if (req.data.outcome === 'dropped') {
         return fail(
           'usage',
           'invalid_arguments',
-          `只有 supervisor 的批准可以拒收（回复 ${reply.id} 来自 ${reply.by}，类型 ${reply.kind}）`,
+          `拒收回复 ${reply.id} 只能写 reason: round_closed（授权回合已关闭或请求已变化）`,
         )
       }
       if (reply.state !== 'pending' || task.status !== 'blocked') {
@@ -1295,23 +1186,11 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
                 type: 'task.unblocked',
                 payload: { reply_id: reply.id, note: replyNote(reply) },
               }
-            : req.data.outcome === 'dropped'
-              ? {
-                  // 节点拒收（D15：supervisor 的批准送达时待批请求已变或环境复查未通过）：
-                  // 任务回到 running、这条回复标记为 dropped（不带 reply_id 的 unblocked 丢弃全部待送达回复），
-                  // 节点随后以 no_delegate 重新上报卡住，直接交给用户。
-                  ...base,
-                  type: 'task.unblocked',
-                  payload: {
-                    note: `${reply.by} 的${reply.kind === 'approve' ? '批准' : '回复'}${req.data.attempted ? '可能没有送达' : '未送达'}：待批请求已变化或环境复查未通过（${req.data.reason ?? 'request_changed'}）`,
-                    dropped_reply_ids: [reply.id],
-                  },
-                }
-              : {
-                  ...base,
-                  type: 'task.requeued_with_reply',
-                  payload: { reply_id: reply.id, ...(session ? { session } : {}) },
-                }
+            : {
+                ...base,
+                type: 'task.requeued_with_reply',
+                payload: { reply_id: reply.id, ...(session ? { session } : {}) },
+              }
       const drafts: EventInput[] =
         req.data.outcome === 'not_running'
           ? [
@@ -1351,7 +1230,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
       if (!consumed.ok) return consumed
       const completion = reportedCompletion(task, lease, req.data)
       if (!completion.ok) return completion
-      const pending = task.status === 'blocked' ? ledger.pendingReply(task.id) : null
+      const pending = task.status === 'blocked' ? userPendingReply(task.id) : null
       const written = ledger.appendMany(
         [
           ...(consumed.data ? [consumed.data] : []),
@@ -1381,7 +1260,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
         if (Date.parse(lease.expires_at) > now) break
         const task = ledger.getManagedTask(lease.task_id)
         if (!task) continue
-        const pending = task.status === 'blocked' ? ledger.pendingReply(task.id) : null
+        const pending = task.status === 'blocked' ? userPendingReply(task.id) : null
         const written = ledger.appendMany(expiryDrafts(task, lease, pending), { actor: 'hub' })
         if (written.ok) handled++
       }
@@ -1610,7 +1489,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
           message: sanitizeMessage(req.blocked.message),
           ...(req.blocked.tail ? { tail: sanitizeTail(req.blocked.tail) } : {}),
           ...(req.blocked.session ? { session: req.blocked.session } : {}),
-          ...delegationFields(req.blocked),
+          ...blockedFields(req.blocked),
           node_id: lease.node_id,
           lease_held: true,
         },

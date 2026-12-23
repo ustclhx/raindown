@@ -14,7 +14,7 @@ import { fail, ok, type Result, taskRunDir } from '@raindown/core'
  * - `~/.claude.json` 可以按项目配置 MCP 服务器（命令）；`settings.json` 可以配置 hooks。
  * worker 写入这些位置，就能让代码在沙箱外执行。因此 claude-sdk 在施加外层 seatbelt 时把 `CLAUDE_CONFIG_DIR` 指向 Raindown
  * 管理的**按任务**目录 `run/tasks/<任务>/claude-config/`（审查第一轮 M5：不同任务之间不共享 `.claude.json`、shell 快照与记忆；
- * 同一任务恢复会话时用同一目录，会话记录仍在；只给受隔离的 worker 会话使用，supervisor 唤醒会话不使用），
+ * 同一任务恢复会话时用同一目录，会话记录仍在；只给受隔离的 worker 会话使用），
  * 并设 `CLAUDE_SECURESTORAGE_CONFIG_DIR`，使登录凭证仍取自用户原来的钥匙串条目（见 docs/executors.md「写白名单」）。
  *
  * 用户级的设置与扩展以符号链接只读引入（目录中只有链接本身；链接本身与这些名字在白名单内仍拒绝写）。

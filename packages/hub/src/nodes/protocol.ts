@@ -23,10 +23,7 @@ export const SLEEP_CHECK_MS = 1_000
 
 export interface NodeProtocolOptions
   extends NodeProtocolConfig,
-    Pick<
-      NodeServiceOptions,
-      'issueWakeToken' | 'issueTaskToken' | 'renewTaskToken' | 'logger' | 'roleIsolation'
-    > {
+    Pick<NodeServiceOptions, 'issueTaskToken' | 'renewTaskToken' | 'logger' | 'roleIsolation'> {
   ledger: LedgerStore
   clock?: HubClock
   onResume?: () => void

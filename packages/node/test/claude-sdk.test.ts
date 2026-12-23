@@ -6,7 +6,6 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -18,9 +17,7 @@ import type {
   SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk'
 import {
-  classifyAction,
   type DeliveredReply,
-  decide,
   type ManagedContract,
   ok,
   operations,
@@ -45,12 +42,10 @@ import {
   type NodeClock,
   projectInstructions,
   RAINDOWN_MCP_AUTO_ALLOWED,
-  READ_ROLE_TOOLS,
   readRoleMayUse,
   summarizeToolInput,
   systemClock,
 } from '../src/index.ts'
-import { seatbeltApplies } from '../src/seatbelt.ts'
 import { type Bench, bench, ManualClock } from './harness.ts'
 import { initTestRepo } from './sealed-helpers.ts'
 import { waitFor } from './wait.ts'
@@ -146,7 +141,7 @@ function mockSdk(script: Script): { query: ClaudeQueryFn; state: MockState } {
   return { query, state }
 }
 
-// event_get 不在 worker 自动放行清单：按 #82 的绑定规则处理（只读角色经 readRoleMayUse 按绑定放行）。
+// event_get 不在 worker 自动放行清单，只读角色也不放行。
 const WORKER_TOOLS = ['raindown_report', 'task_show', 'kb_search', 'kb_get', 'kb_query']
 const SID = 's-review-1'
 const msg = (m: Record<string, unknown>) => m as unknown as SDKMessage
@@ -557,24 +552,9 @@ describe('注入 Raindown MCP', () => {
     expect(readRoleMayUse('mcp__raindown__kb_propose', false)).toBe(false)
     expect(RAINDOWN_MCP_AUTO_ALLOWED as readonly string[]).not.toContain('event_get')
     expect(readRoleMayUse('mcp__raindown__event_get', false)).toBe(false)
-    for (const binding of ['task', 'wake'] as const) {
-      expect(
-        readRoleMayUse(
-          'mcp__raindown__event_get',
-          false,
-          { name: 'raindown', source: 'dynamic' },
-          binding,
-        ),
-      ).toBe(true)
-      expect(
-        readRoleMayUse(
-          'mcp__raindown__event_get',
-          false,
-          { name: 'foreign', source: 'dynamic' },
-          binding,
-        ),
-      ).toBe(false)
-    }
+    expect(
+      readRoleMayUse('mcp__raindown__event_get', false, { name: 'raindown', source: 'dynamic' }),
+    ).toBe(false)
     // 建托管任务仍走策略审批。
     expect(names.has('task_create_managed')).toBe(true)
     expect(RAINDOWN_MCP_AUTO_ALLOWED as readonly string[]).not.toContain('task_create_managed')
@@ -1193,57 +1173,6 @@ describe('运行中的回复与会话恢复', () => {
   })
 })
 
-describe('supervisor 档位与批准复核（D15，tasks 5.6）', () => {
-  test('预检判为 supervisor：挂起审批，hint 带 decision_id；supervisor 的批准经 confirmApproval，拒收时不放行', async () => {
-    const { query, state } = mockSdk(async function* (io) {
-      await io.nextUser()
-      await io.ask('Bash', { command: 'git push origin ustclhx/t-1' })
-      yield result()
-    })
-    const ex = createClaudeSdkExecutor({
-      home: '/nonexistent',
-      query,
-      resolveRole: roleResolver(reviewer()),
-      reannounceMs: 20,
-    })
-    const lives: unknown[] = []
-    let answer = false
-    const run = ex.run(
-      contract(),
-      ctx({
-        precheck: async () => ({ allow: false, level: 'supervisor', decision_id: 9 }),
-        confirmApproval: async (_reply: DeliveredReply, live: unknown) => {
-          lives.push(live)
-          return answer
-        },
-      }),
-    )
-    const hints: Array<Record<string, unknown>> = []
-    const pumped = (async () => {
-      for await (const a of run.activity) {
-        if (a.data?.idle) hints.push(a.data.hint as Record<string, unknown>)
-      }
-    })()
-    await waitFor(() => hints.length > 0, 'canUseTool 挂起审批')
-    expect(hints[0]).toMatchObject({ reason: 'awaiting_approval', decision_id: 9 })
-    const approve: DeliveredReply = { reply_id: 'r-s', kind: 'approve', by: 'supervisor' }
-    expect(await run.deliver?.(approve)).toBe('dropped')
-    expect(lives).toEqual([{ tool: 'Bash', command: 'git push origin ustclhx/t-1' }])
-    expect(state.permissions).toHaveLength(0)
-    // 拒收后重新上报队首，不再带 decision_id。
-    const before = hints.length
-    await waitFor(() => hints.length > before, '重新上报')
-    expect(hints.at(-1)).not.toHaveProperty('decision_id')
-    answer = true
-    expect(await run.deliver?.({ ...approve, reply_id: 'r-s2' })).toBe('delivered')
-    await waitFor(() => state.permissions.length === 1, 'SDK 收到审批结果')
-    expect(state.permissions[0]?.behavior).toBe('allow')
-    const r = await run.done
-    expect(r.ok && r.data.outcome).toBe('done')
-    await pumped
-  })
-})
-
 describe('权限模式与设置来源', () => {
   const runOnce = async (role: Role, cwd = '/repo/demo') => {
     const { query, state } = mockSdk(async function* (io) {
@@ -1745,411 +1674,8 @@ describe('读边界 read_scope: cwd', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// supervisor 会话绑定（add-m1-supervisor 5.3；executor-claude-sdk "supervisor 会话绑定"）
-// ---------------------------------------------------------------------------
-
-describe('supervisor 会话绑定', () => {
-  /** 测试用的唤醒 token（形如中枢签发的 fwk_ token，不是真实凭证）。 */
-  const WAKE = `fwk_${'w'.repeat(43)}`
-  const SUP_PERMS = {
-    setting_sources: [],
-    read_scope: 'cwd',
-    allowedTools: ['Read', 'Grep', 'Glob'],
-    disallowedTools: ['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'],
-  }
-  const supervisorRole = (permissions: Record<string, unknown> = SUP_PERMS): Role => ({
-    name: 'supervisor',
-    kind: 'supervisor',
-    executor: 'claude-sdk',
-    prompt: '你是 supervisor。',
-    permissions,
-  })
-  const wakeContract = (
-    origin: 'instruction' | 'reply' = 'instruction',
-    workspace = 'ws/product-res',
-  ) =>
-    contract({
-      goal: '处理唤醒',
-      workspace,
-      role: 'supervisor',
-      inputs: { wake: { origin, generation: 1, events: [] } },
-    } as Partial<ManagedContract>)
-
-  /** 临时 raindown-home 中的唤醒 token 文件与任务目录（互不包含）。 */
-  function files() {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'raindown-sup-sdk-')))
-    const home = join(root, 'raindown-home')
-    const repo = join(root, 'repo')
-    mkdirSync(join(home, 'state', 'wake'), { recursive: true })
-    mkdirSync(repo)
-    const tokenFile = join(home, 'state', 'wake', 't-1.l-1.token')
-    writeFileSync(tokenFile, `${WAKE}\n`, { mode: 0o600 })
-    // 另一个 raindown-home 的 state/wake 符号链接到 repo 内的目录。
-    const linkedHome = join(root, 'linked-home')
-    mkdirSync(join(repo, '.wake'))
-    mkdirSync(join(linkedHome, 'state'), { recursive: true })
-    symlinkSync(join(repo, '.wake'), join(linkedHome, 'state', 'wake'))
-    const linkedTokenFile = join(linkedHome, 'state', 'wake', 't-1.l-1.token')
-    writeFileSync(linkedTokenFile, `${WAKE}\n`, { mode: 0o600 })
-    mkdirSync(join(repo, '..wake'))
-    const dotdotTokenFile = join(repo, '..wake', 't-1.l-1.token')
-    writeFileSync(dotdotTokenFile, `${WAKE}\n`, { mode: 0o600 })
-    return {
-      root,
-      home,
-      repo,
-      tokenFile,
-      linkedTokenFile,
-      dotdotTokenFile,
-      done: () => rmSync(root, { recursive: true, force: true }),
-    }
-  }
-
-  test('注入 --workspace --task、RAINDOWN_WORKSPACE、RAINDOWN_TASK_ID 与 RAINDOWN_HUB_TOKEN_FILE；argv、env、活动与结果都不含 token', async () => {
-    const f = files()
-    try {
-      const { query, state } = mockSdk(async function* (io) {
-        await io.nextUser()
-        // 会话读不到 token：read_scope 下 Bash 被拒，Read token 文件被拒。
-        const pre = io.options.hooks?.PreToolUse?.[0]?.hooks[0]
-        if (!pre) throw new Error('缺少 PreToolUse hook')
-        const call = async (
-          tool_name: string,
-          tool_input: unknown,
-          mcp_server?: { name: string; source: string },
-        ) =>
-          (
-            (await pre(
-              {
-                session_id: SID,
-                transcript_path: '',
-                cwd: f.repo,
-                hook_event_name: 'PreToolUse',
-                tool_name,
-                tool_input,
-                ...(mcp_server ? { mcp_server } : {}),
-                tool_use_id: 'tu',
-              },
-              'tu',
-              { signal: new AbortController().signal },
-            )) as { hookSpecificOutput?: { permissionDecision?: string } }
-          ).hookSpecificOutput?.permissionDecision
-        expect(await call('Bash', { command: 'ps eww' })).toBe('deny')
-        expect(await call('Read', { file_path: f.tokenFile })).toBe('deny')
-        expect(
-          await call(
-            'mcp__raindown__event_get',
-            { seq: 1 },
-            { name: 'raindown', source: 'dynamic' },
-          ),
-        ).not.toBe('deny')
-        expect(
-          await call(
-            'mcp__raindown__event_get',
-            { seq: 1 },
-            { name: 'foreign', source: 'dynamic' },
-          ),
-        ).toBe('deny')
-        yield say('完成')
-        yield result()
-      })
-      const ex = createClaudeSdkExecutor({
-        home: f.home,
-        query,
-        resolveRole: roleResolver(supervisorRole()),
-        raindownCommand: ['bun', '/x/raindown.ts'],
-      })
-      const run = ex.run(wakeContract(), {
-        ...ctx({
-          taskId: 't-1',
-          cwd: f.repo,
-          env: { PATH: '/usr/bin', RAINDOWN_HUB_TOKEN: 'leak', RAINDOWN_HUB_TOKEN_FILE: '/leak' },
-        }),
-        wakeTokenFile: f.tokenFile,
-      })
-      const activities: unknown[] = []
-      for await (const a of run.activity) activities.push(a)
-      const done = await run.done
-      expect(done.ok && done.data.outcome).toBe('done')
-      const o = state.calls[0]
-      expect(o?.mcpServers?.raindown).toEqual({
-        type: 'stdio',
-        command: 'bun',
-        args: [
-          '/x/raindown.ts',
-          'mcp',
-          '--actor',
-          'supervisor',
-          '--workspace',
-          'ws/product-res',
-          '--task',
-          't-1',
-        ],
-        env: {
-          RAINDOWN_HOME: f.home,
-          FLOW_HOME: f.home,
-          RAINDOWN_ACTOR: 'supervisor',
-          FLOW_ACTOR: 'supervisor',
-          RAINDOWN_WORKSPACE: 'ws/product-res',
-          RAINDOWN_TASK_ID: 't-1',
-          RAINDOWN_HUB_TOKEN_FILE: f.tokenFile,
-          FLOW_WORKSPACE: 'ws/product-res',
-          FLOW_TASK_ID: 't-1',
-          FLOW_HUB_TOKEN_FILE: f.tokenFile,
-        },
-      })
-      // 会话进程的 env 不含任何中枢凭证或 token 文件路径，但带绑定信息。
-      expect(o?.env).not.toHaveProperty('RAINDOWN_HUB_TOKEN')
-      expect(o?.env).not.toHaveProperty('RAINDOWN_HUB_TOKEN_FILE')
-      expect(o?.env).not.toHaveProperty('FLOW_HUB_TOKEN')
-      expect(o?.env).not.toHaveProperty('FLOW_HUB_TOKEN_FILE')
-      expect(o?.env).toMatchObject({
-        RAINDOWN_ACTOR: 'supervisor',
-        FLOW_ACTOR: 'supervisor',
-        FLOW_TASK_ID: 't-1',
-        FLOW_WORKSPACE: 'ws/product-res',
-        RAINDOWN_WORKSPACE: 'ws/product-res',
-        RAINDOWN_TASK_ID: 't-1',
-        ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
-      })
-      // 与只读角色一样锁定：只用注入的 MCP、内置工具白名单。
-      expect(o?.strictMcpConfig).toBe(true)
-      expect(o?.tools).toEqual([...READ_ROLE_TOOLS])
-      // token 不出现在 argv（MCP 配置整体）、env、提示词、活动与结果中。
-      const visible = JSON.stringify([
-        o?.mcpServers,
-        o?.env,
-        o?.systemPrompt,
-        state.prompts,
-        activities,
-        done,
-      ])
-      expect(visible).not.toContain('fwk_')
-      // task_create_managed 仍走审批。
-      expect(o?.allowedTools).toContain('mcp__raindown__event_get')
-      expect(o?.allowedTools).not.toContain('mcp__raindown__task_create_managed')
-    } finally {
-      f.done()
-    }
-  })
-
-  test('reply 唤醒：MCP 加 --reply-only', async () => {
-    const f = files()
-    try {
-      const { query, state } = mockSdk(async function* (io) {
-        await io.nextUser()
-        yield result()
-      })
-      const ex = createClaudeSdkExecutor({
-        home: f.home,
-        query,
-        resolveRole: roleResolver(supervisorRole()),
-      })
-      const r = await ex.run(wakeContract('reply'), {
-        ...ctx({ taskId: 't-7', cwd: f.repo }),
-        wakeTokenFile: f.tokenFile,
-      }).done
-      expect(r.ok && r.data.outcome).toBe('done')
-      expect(
-        (state.calls[0]?.mcpServers?.raindown as { args: string[] } | undefined)?.args,
-      ).toEqual([
-        'mcp',
-        '--actor',
-        'supervisor',
-        '--workspace',
-        'ws/product-res',
-        '--task',
-        't-7',
-        '--reply-only',
-      ])
-    } finally {
-      f.done()
-    }
-  })
-
-  // 托管建任务工具改名（D0）后，角色按旧名精确禁用仍然有效；未禁用时显式 task.create auto 照常放行。
-  const managedCreateTool = () => {
-    const op = operations.find((o) => o.cli === 'task create')
-    if (!op) throw new Error('操作表里没有 task create')
-    return `mcp__raindown__${op.name}`
-  }
-  const supervisorRun = async (permissions: Record<string, unknown>) => {
-    const f = files()
-    try {
-      let decision: PermissionResult | null | undefined
-      const { query, state } = mockSdk(async function* (io) {
-        await io.nextUser()
-        const canUseTool = io.options.canUseTool
-        if (!canUseTool) throw new Error('没有 canUseTool')
-        decision = await canUseTool(
-          managedCreateTool(),
-          { goal: '拆子任务', workspace: 'ws/product-res', role: 'triage' },
-          {
-            signal: new AbortController().signal,
-            toolUseID: 'tu-create',
-            requestId: 'rq-create',
-            mcpServer: { name: 'raindown', source: 'dynamic' },
-          } as never,
-        )
-        yield result()
-      })
-      const rules = [
-        {
-          rule_index: 0,
-          rule: { scope: 'supervisor', action: 'task.create', level: 'auto' as const },
-        },
-      ]
-      const ex = createClaudeSdkExecutor({
-        home: f.home,
-        query,
-        resolveRole: roleResolver(supervisorRole(permissions)),
-      })
-      const r = await ex.run(wakeContract(), {
-        ...ctx({
-          taskId: 't-1',
-          cwd: f.repo,
-          // 按真实判定函数给出档位：supervisor 的显式 task.create auto。
-          precheck: async (req: { tool: string }) => {
-            const actions = classifyAction({ tool: req.tool })
-            const d = decide(rules, {
-              scope: { workspace: 'ws/product-res', role: 'supervisor' },
-              actions,
-            })
-            return d.level === 'auto'
-              ? { allow: true as const, level: 'auto' as const, actions }
-              : { allow: false as const, level: d.level }
-          },
-        }),
-        wakeTokenFile: f.tokenFile,
-      }).done
-      expect(r.ok && r.data.outcome).toBe('done')
-      return { options: state.calls[0], decision }
-    } finally {
-      f.done()
-    }
-  }
-
-  test('角色按旧名精确禁用 mcp__raindown__task_create：传给 SDK 的禁用名单同时包含改名后的工具', async () => {
-    const tool = managedCreateTool()
-    expect(tool).toBe('mcp__raindown__task_create_managed')
-    const disallowed = [...SUP_PERMS.disallowedTools, 'mcp__raindown__task_create']
-    const { options } = await supervisorRun({ ...SUP_PERMS, disallowedTools: disallowed })
-    expect(options?.disallowedTools).toContain(tool)
-    expect(options?.disallowedTools).toEqual([...disallowed, tool])
-    // 只补禁用，不把新名加进允许名单。
-    expect(options?.allowedTools).not.toContain(tool)
-    // 已同时写了新名时不重复。
-    const both = await supervisorRun({ ...SUP_PERMS, disallowedTools: [...disallowed, tool] })
-    expect(both.options?.disallowedTools).toEqual([...disallowed, tool])
-  })
-
-  test('角色文件里旧的 task_create 允许项不再生效：合法主管角色的免询问名单里没有交付建任务，也不转给托管新名', async () => {
-    const legacy = ['mcp__raindown__task_create', 'mcp__raindown__task_create(goal:*)']
-    const { options, decision } = await supervisorRun({
-      ...SUP_PERMS,
-      allowedTools: [...SUP_PERMS.allowedTools, ...legacy],
-    })
-    const allowed = options?.allowedTools ?? []
-    for (const rule of legacy) expect(allowed).not.toContain(rule)
-    expect(allowed.some((rule) => rule.split('(', 1)[0] === 'mcp__raindown__task_create')).toBe(
-      false,
-    )
-    expect(allowed).not.toContain('mcp__raindown__task_create_managed')
-    // 其他允许项与固定免审清单不变。
-    for (const rule of SUP_PERMS.allowedTools) expect(allowed).toContain(rule)
-    // 禁用名单与策略放行照旧：显式 task.create auto 仍放行托管建任务。
-    expect(options?.disallowedTools).toEqual(SUP_PERMS.disallowedTools)
-    expect(decision).toMatchObject({ behavior: 'allow' })
-    // 对照：默认主管同样没有交付建任务。
-    const plain = await supervisorRun(SUP_PERMS)
-    expect(plain.options?.allowedTools).not.toContain('mcp__raindown__task_create')
-  })
-
-  test('没设禁用时：显式 supervisor task.create auto 仍放行 task_create_managed', async () => {
-    const tool = managedCreateTool()
-    const { options, decision } = await supervisorRun(SUP_PERMS)
-    expect(options?.disallowedTools).toEqual(SUP_PERMS.disallowedTools)
-    expect(options?.disallowedTools).not.toContain(tool)
-    expect(decision).toMatchObject({ behavior: 'allow' })
-  })
-
-  test('注入前的核对：不满足时任务 failed，不启动 SDK', async () => {
-    const f = files()
-    try {
-      const { query, state } = mockSdk(async function* () {})
-      const cases: Array<[Role, ManagedContract, Record<string, unknown>, string]> = [
-        // 没有 token 文件。
-        [supervisorRole(), wakeContract(), {}, 'wake_token_missing'],
-        // supervisor 角色缺 read_scope、可写、加载项目设置。
-        [
-          supervisorRole({ ...SUP_PERMS, read_scope: undefined }),
-          wakeContract(),
-          { wakeTokenFile: f.tokenFile },
-          'supervisor_role_not_read',
-        ],
-        [
-          supervisorRole({ ...SUP_PERMS, allowedTools: ['Bash'] }),
-          wakeContract(),
-          { wakeTokenFile: f.tokenFile },
-          'supervisor_role_not_read',
-        ],
-        [
-          supervisorRole({ ...SUP_PERMS, setting_sources: ['project'] }),
-          wakeContract(),
-          { wakeTokenFile: f.tokenFile },
-          'supervisor_role_not_read',
-        ],
-        // 合同 workspace 不合法。
-        [
-          supervisorRole(),
-          wakeContract('instruction', 'ws/Bad'),
-          { wakeTokenFile: f.tokenFile },
-          'invalid_workspace',
-        ],
-        // token 文件落在 cwd 或任务私有目录内（会话可读）。
-        [
-          supervisorRole(),
-          wakeContract(),
-          { wakeTokenFile: f.tokenFile, cwd: f.home },
-          'wake_token_unsafe',
-        ],
-        [
-          supervisorRole(),
-          wakeContract(),
-          { wakeTokenFile: f.tokenFile, readScope: { privateDir: join(f.home, 'state') } },
-          'wake_token_unsafe',
-        ],
-        // state/wake 是指向 cwd 内的符号链接：按真实路径判定为会话可读。
-        [
-          supervisorRole(),
-          wakeContract(),
-          { wakeTokenFile: f.linkedTokenFile },
-          'wake_token_unsafe',
-        ],
-        // cwd 下名为 `..x` 的目录仍在 cwd 内（不能按 `..` 前缀误判为外面）。
-        [
-          supervisorRole(),
-          wakeContract(),
-          { wakeTokenFile: f.dotdotTokenFile },
-          'wake_token_unsafe',
-        ],
-        // 不是 supervisor 角色却有 token 文件。
-        [reviewer(), contract(), { wakeTokenFile: f.tokenFile }, 'wake_token_unexpected'],
-      ]
-      for (const [role, c, over, reason] of cases) {
-        const ex = createClaudeSdkExecutor({ home: f.home, query, resolveRole: roleResolver(role) })
-        const r = await ex.run(c, { ...ctx({ cwd: f.repo }), ...over }).done
-        expect(r.ok && r.data.outcome === 'failed' && r.data.result.reason).toBe(reason)
-        expect(JSON.stringify(r)).not.toContain('fwk_')
-      }
-      expect(state.calls).toHaveLength(0)
-    } finally {
-      f.done()
-    }
-  })
-
-  test('其他角色：绑定当前任务，不放行 supervisor 专属工具', async () => {
+describe('任务会话绑定', () => {
+  test('注入的 MCP 绑定当前任务，只带身份与派工令牌文件', async () => {
     const { query, state } = mockSdk(async function* (io) {
       await io.nextUser()
       yield result()
@@ -2256,7 +1782,6 @@ describe('外层 seatbelt（worker-credential-isolation 4.4）', () => {
       layers: {
         'bash-sandbox-off': 'seatbelt',
         'bash-sandbox-on': 'none',
-        'supervisor-session': 'none',
       },
       enforced: false,
     })
@@ -2308,7 +1833,6 @@ describe('外层 seatbelt（worker-credential-isolation 4.4）', () => {
       layers: {
         'bash-sandbox-off': 'seatbelt',
         'bash-sandbox-on': 'none',
-        'supervisor-session': 'none',
       },
       enforced: true,
     })
@@ -2401,22 +1925,6 @@ describe('外层 seatbelt（worker-credential-isolation 4.4）', () => {
     await waitFor(() => errs.join('').includes('ENOENT'), 'stderr 回调收到启动失败')
     expect(errs.join('')).toContain('sandbox-exec 启动失败')
     expect(child.exitCode === null || child.exitCode !== 0).toBe(true)
-  })
-
-  test('supervisor 会话：沙箱设置为 supervisor-session，开关打开时也不包裹（审查第一轮 M1）', () => {
-    const declared = createClaudeSdkExecutor({
-      home: '/tmp/raindown-home-not-used',
-      isolation: { enforce: true, platform: 'darwin' },
-    }).adapterCapabilities.credential_isolation
-    expect(declared?.layers['supervisor-session']).toBe('none')
-    expect(declared?.layers['bash-sandbox-off']).toBe('seatbelt')
-    expect(
-      seatbeltApplies(
-        declared as NonNullable<typeof declared>,
-        { executor: 'claude-sdk', kind: 'supervisor' },
-        { enforce: true, platform: 'darwin' },
-      ),
-    ).toBe(false)
   })
 
   test('buildOptions：写角色与只读角色的旧 task_create 允许项都被去掉，其余允许项和新名照常保留', () => {

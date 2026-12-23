@@ -12,7 +12,6 @@ test('节点包骨架：从临时 raindown-home 读取默认配置', async () =>
     data: {
       capabilities: [],
       concurrency: 1,
-      reserved: { supervisor: 1, reply: 1 },
       isolation: { enforce: false, extra_write: [], dissociate: false },
     },
   })

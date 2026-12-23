@@ -69,24 +69,6 @@ export const hubConfigSchema = z
   .meta({ title: 'Raindown hub config', description: 'config/hub.yaml' })
 export type HubConfig = z.infer<typeof hubConfigSchema>
 
-export const NODE_RESERVED_DEFAULTS = { supervisor: 1, reply: 1 } as const
-
-/** 节点为 supervisor 预留的执行槽（D12）：领取时作为 `slots.supervisor` / `slots.reply` 上报。 */
-export const nodeReservedSchema = z
-  .strictObject({
-    supervisor: z.number().int().min(0).max(8).default(NODE_RESERVED_DEFAULTS.supervisor).meta({
-      description: '只给普通 supervisor 唤醒（instruction / autonomous）的槽位数，默认 1',
-    }),
-    reply: z
-      .number()
-      .int()
-      .min(0)
-      .max(8)
-      .default(NODE_RESERVED_DEFAULTS.reply)
-      .meta({ description: '只给代回复（reply）唤醒的槽位数，默认 1' }),
-  })
-  .meta({ title: 'Node reserved slots' })
-
 /**
  * 节点级的 worker 隔离开关（add-worker-credential-isolation 4.1–4.4）。`enforce` 缺省 false：
  * 关闭时各适配器的 harness 启动方式与之前逐字节一致，只声明施加层、不施加；打开后对施加层为 `seatbelt`
@@ -138,10 +120,6 @@ export const nodeConfigSchema = z
       .url({ protocol: /^https?$/ })
       .optional()
       .meta({ description: '中枢地址；缺省为 http://127.0.0.1:<hub.yaml 的 port>' }),
-    reserved: nodeReservedSchema.default({ ...NODE_RESERVED_DEFAULTS }).meta({
-      description:
-        '在 concurrency 之外为 supervisor 预留的执行槽（add-m1-supervisor D12）：普通槽满时仍为它们领取任务',
-    }),
     isolation: nodeIsolationSchema
       .default({ enforce: false, extra_write: [], dissociate: false })
       .meta({
