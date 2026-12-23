@@ -2735,3 +2735,36 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
 .task-page .measure-change .warn-note {
   color: var(--dec-text);
 }
+
+/* bot 的存档（add-bot-archive）：路径和文件名可能很长，手机上也要折行。 */
+.task-page.roles-page > section {
+  margin-top: 22px;
+}
+
+.task-page .bot-files {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.task-page .bot-files li,
+.task-page .bot-path,
+.bot-page code,
+.bot-page [data-section="history"] a,
+.bot-page .source-facts,
+.task-page [data-report-bots] li {
+  overflow-wrap: anywhere;
+}
+
+.bot-page .bot-path {
+  font-family: var(--mono);
+  font-size: 14px;
+}
+
+.bot-page > details,
+.bot-page > .help {
+  margin: 0 0 14px;
+}
+
+.bot-page details + details {
+  margin-top: 8px;
+}

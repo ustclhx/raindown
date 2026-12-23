@@ -26,6 +26,7 @@ import {
   wakeResultPhrase,
 } from '@raindown/core'
 import type { FC } from 'hono/jsx'
+import { BotsSection, type BotsSectionModel } from './bot-views.tsx'
 import { AbsoluteTime, Shell, Time } from './page.tsx'
 import type { ProjectNames } from './project-names.ts'
 import { hasOwnProject, NEW_PROJECT_HREF } from './source-views.tsx'
@@ -379,8 +380,10 @@ const TRIAL_STATE_TEXT: Record<TrialSummary['state'], string> = {
 export const RolesPage: FC<{
   roles: RoleListItem[]
   projects: ProjectNames
+  /** 下方"bot 的存档"一节；没接上时不显示。 */
+  bots: BotsSectionModel | null
   now: number
-}> = ({ roles, projects, now }) => (
+}> = ({ roles, projects, bots, now }) => (
   <Shell title="角色 · Raindown">
     <body>
       <TopBar current="roles" />
@@ -430,6 +433,7 @@ export const RolesPage: FC<{
             </li>
           ))}
         </ul>
+        {bots ? <BotsSection model={bots} now={now} /> : null}
       </main>
     </body>
   </Shell>

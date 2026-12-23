@@ -130,6 +130,36 @@ export const KB_REVIEW_READY_INTERNAL =
 export const KB_REVIEW_MASKED =
   '上面的改动里有内容被遮住，看不全，所以不能在这里批准。请在本机核对原文件。'
 
+/** 逐行差异：加的、删的、没变的除颜色外还有行首记号和读屏文字；bot 存档的版本页也用它。 */
+export const DiffLines: FC<{ rows: DiffRow[] }> = ({ rows }) => (
+  <div class="kb-diff" data-section="diff">
+    {rows.length === 0 ? <p class="empty-note">（全文是空的）</p> : null}
+    {rows.map((r) => (
+      <>
+        <div class={`diff-line diff-${r.op}`} data-op={r.op}>
+          <span class="diff-mark" aria-hidden="true">
+            {r.op === 'add' ? '+' : r.op === 'del' ? '−' : ''}
+          </span>
+          <span class="sr-only">
+            {r.op === 'add' ? '加上：' : r.op === 'del' ? '删掉：' : '没变：'}
+          </span>
+          {/* 文件原文放在 code 里原样显示：头部字段名等是文件内容，不是页面说法。 */}
+          <code class="diff-text">{r.text === '' ? ' ' : r.text}</code>
+        </div>
+        {r.noEol ? (
+          <div class="diff-note" data-no-eol>
+            <span class="diff-mark" aria-hidden="true" />
+            <span class="diff-text">
+              ↑ {r.op === 'del' ? '原来' : r.op === 'add' ? '改后' : '这里'}
+              到这一行就结束（末尾没有换行，一般不影响使用）
+            </span>
+          </div>
+        ) : null}
+      </>
+    ))}
+  </div>
+)
+
 const DiffView: FC<{ rows: DiffRow[]; created: boolean }> = ({ rows, created }) => (
   <>
     <p class="help diff-legend">
@@ -140,32 +170,7 @@ const DiffView: FC<{ rows: DiffRow[]; created: boolean }> = ({ rows, created }) 
         ? '两条 --- 之间是这条知识的设置（标题、版本、生效日期等），下面是正文。'
         : ''}
     </p>
-    <div class="kb-diff" data-section="diff">
-      {rows.length === 0 ? <p class="empty-note">（全文是空的）</p> : null}
-      {rows.map((r) => (
-        <>
-          <div class={`diff-line diff-${r.op}`} data-op={r.op}>
-            <span class="diff-mark" aria-hidden="true">
-              {r.op === 'add' ? '+' : r.op === 'del' ? '−' : ''}
-            </span>
-            <span class="sr-only">
-              {r.op === 'add' ? '加上：' : r.op === 'del' ? '删掉：' : '没变：'}
-            </span>
-            {/* 文件原文放在 code 里原样显示：头部字段名等是文件内容，不是页面说法。 */}
-            <code class="diff-text">{r.text === '' ? ' ' : r.text}</code>
-          </div>
-          {r.noEol ? (
-            <div class="diff-note" data-no-eol>
-              <span class="diff-mark" aria-hidden="true" />
-              <span class="diff-text">
-                ↑ {r.op === 'del' ? '原来' : r.op === 'add' ? '改后' : '这里'}
-                到这一行就结束（末尾没有换行，一般不影响使用）
-              </span>
-            </div>
-          ) : null}
-        </>
-      ))}
-    </div>
+    <DiffLines rows={rows} />
   </>
 )
 

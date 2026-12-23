@@ -1,0 +1,229 @@
+/** @jsxImportSource hono/jsx */
+import {
+  type BotArchiveService,
+  type BotDiffLine,
+  type BotFileDiff,
+  type BotVersion,
+  hideSecrets,
+  listPrincipals,
+  type RegisteredSecrets,
+  type Result,
+} from '@raindown/core'
+import type { Context, Hono } from 'hono'
+import { html } from 'hono/html'
+import type { ContentfulStatusCode } from 'hono/utils/http-status'
+import { statusOf } from '../ledger/routes.ts'
+import {
+  type BotDetailModel,
+  BotPage,
+  type BotsSectionModel,
+  type BotVersionModel,
+  BotVersionPage,
+  botHref,
+} from './bot-views.tsx'
+import { friendlyMessage } from './error-text.ts'
+import type { DiffRow } from './kb-review-views.tsx'
+import type { UiGate } from './task-routes.tsx'
+import { MessagePage, type PageError } from './task-views.tsx'
+import { webWording } from './wording.tsx'
+
+/**
+ * bot 存档的网页入口（add-bot-archive D8、D10）。只给使用者本人：每个路由查会话，每个 `POST` 先查同源再查会话。
+ * 数据只从 `BotArchiveService` 来；页面不自己判断存没存好，也不读 bot 的文件夹。
+ */
+
+export interface BotPagesDeps {
+  bots: BotArchiveService
+  home: string
+  registeredSecrets: RegisteredSecrets
+  now: () => number
+}
+
+const page = (node: unknown) => html`<!doctype html>${node}`
+type Failure = Extract<Result<unknown>, { ok: false }>['error']
+
+export const HISTORY_PAGE = 30
+const COMMIT_RE = /^[0-9a-f]{40,64}$/
+/** 一页差异最多显示多少行、多少字：一版最多有 32 MiB，全放进网页会打不开。 */
+const DIFF_LINES_MAX = 4000
+const DIFF_CHARS_MAX = 400_000
+
+/** 文件名和内容里看不见的控制字符、改变文字方向的字符写成码点；制表符照旧。 */
+const plain = (text: string) =>
+  text.replace(/(?!\t)[\p{Cc}\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu, (ch) => {
+    return `\\u{${(ch.codePointAt(0) ?? 0).toString(16)}}`
+  })
+
+const OP = { added: 'add', deleted: 'del', same: 'same' } as const
+
+export function createBotPages(deps: BotPagesDeps) {
+  const { bots, now } = deps
+  const out = (text: string) => plain(hideSecrets(text, deps.registeredSecrets))
+
+  const failed = (
+    c: Context,
+    title: string,
+    error: Failure,
+    status = statusOf(error.code, error.kind),
+  ) => {
+    const e: PageError = {
+      code: error.code,
+      message: webWording(out(friendlyMessage(error) ?? error.message.split('\n')[0] ?? '')),
+      problems: [],
+    }
+    return c.html(page(<MessagePage title={title} error={e} />), status as ContentfulStatusCode)
+  }
+  const versionNotFound = (c: Context) =>
+    c.html(
+      page(
+        <MessagePage
+          title="找不到这一版"
+          error={{
+            code: 'not_found',
+            message: '没有这个历史版本。请回到这个 bot 的存档页，从“历史版本”里点进来。',
+            problems: [],
+          }}
+        />,
+      ),
+      404,
+    )
+
+  const shownVersion = (v: BotVersion): BotVersion => ({
+    ...v,
+    files: v.files.map((f) => ({ ...f, path: out(f.path) })),
+  })
+
+  /** 角色页下方那一节要的数据。 */
+  async function section(): Promise<BotsSectionModel> {
+    const listed = await bots.list()
+    if (!listed.ok) {
+      return { bots: [], invalid: [], error: '现在读不出登记了哪些 bot，请稍后刷新再看。' }
+    }
+    return {
+      bots: listed.data.bots.map((b) => ({ ...b, bot: { ...b.bot, name: out(b.bot.name) } })),
+      invalid: listed.data.invalid.map((b) => ({ id: out(b.id), message: out(b.message) })),
+      error: null,
+    }
+  }
+
+  async function detail(c: Context, id: string) {
+    const shown = await bots.show(id)
+    if (!shown.ok) return failed(c, '看不了这个 bot 的存档', shown.error)
+    const before = c.req.query('before')
+    if (before !== undefined && !COMMIT_RE.test(before)) return versionNotFound(c)
+    const [history, principals] = await Promise.all([
+      bots.history(id, { limit: HISTORY_PAGE, ...(before === undefined ? {} : { before }) }),
+      listPrincipals(deps.home),
+    ])
+    if (!history.ok && before !== undefined) return versionNotFound(c)
+    const roleNames = new Map(
+      principals.entries.flatMap((e) =>
+        e.ok ? [[e.principal.id, e.principal.name] as const] : [],
+      ),
+    )
+    const { files, ...o } = shown.data
+    const done = c.req.query('done')
+    const model: BotDetailModel = {
+      bot: {
+        ...o,
+        bot: { ...o.bot, name: out(o.bot.name), root: out(o.bot.root) },
+        skipped: o.skipped.map((s) => ({ ...s, path: out(s.path) })),
+      },
+      files: files.map((f) => ({ ...f, path: out(f.path) })),
+      roles: o.bot.roles.map((r) => {
+        const name = roleNames.get(r)
+        return { id: out(r), name: name === undefined ? null : out(name) }
+      }),
+      history: history.ok
+        ? {
+            versions: history.data.versions.map(shownVersion),
+            more: history.data.more,
+            older: before !== undefined,
+          }
+        : null,
+      done: done === 'saved' || done === 'same' || done === 'failed' ? done : null,
+      now: now(),
+    }
+    return c.html(page(<BotPage model={model} />))
+  }
+
+  /** 按行数和字数的总额度放内容；放不下的文件只写名字和行数。 */
+  function versionFiles(files: readonly BotFileDiff[]): BotVersionModel['files'] {
+    let lines = DIFF_LINES_MAX
+    let chars = DIFF_CHARS_MAX
+    const row = (l: BotDiffLine): DiffRow => ({ op: OP[l.kind], text: out(l.text), noEol: false })
+    return files.map(({ hunks, ...f }) => {
+      const all = hunks.flat()
+      const size = all.reduce((n, l) => n + l.text.length, 0)
+      const fits = all.length <= lines && size <= chars
+      if (fits) {
+        lines -= all.length
+        chars -= size
+      }
+      return { ...f, path: out(f.path), hunks: fits ? hunks.map((h) => h.map(row)) : null }
+    })
+  }
+
+  function mount(app: Hono, gate: UiGate): void {
+    app.get('/bots/:id', async (c) => {
+      if (!gate.authed(c)) return gate.login(c)
+      return detail(c, c.req.param('id'))
+    })
+
+    app.get('/bots/:id/versions/:commit', async (c) => {
+      if (!gate.authed(c)) return gate.login(c)
+      const id = c.req.param('id')
+      const commit = c.req.param('commit')
+      if (!COMMIT_RE.test(commit)) return versionNotFound(c)
+      const shown = await bots.show(id)
+      if (!shown.ok) return failed(c, '看不了这个 bot 的存档', shown.error)
+      const diff = await bots.diff(id, commit)
+      if (!diff.ok) {
+        return statusOf(diff.error.code, diff.error.kind) === 404
+          ? versionNotFound(c)
+          : failed(c, '看不了这一版', diff.error)
+      }
+      const model: BotVersionModel = {
+        id,
+        name: out(shown.data.bot.name),
+        version: shownVersion(diff.data.version),
+        files: versionFiles(diff.data.files),
+      }
+      return c.html(page(<BotVersionPage model={model} />))
+    })
+
+    const act = (path: string, run: (c: Context, id: string) => Promise<Response>) =>
+      app.post(path, async (c) => {
+        if (!gate.sameOrigin(c)) {
+          return failed(
+            c,
+            '这次操作没有生效',
+            { kind: 'failure', code: 'origin_denied', message: '' },
+            403,
+          )
+        }
+        if (!gate.authed(c)) return gate.login(c)
+        return run(c, c.req.param('id') ?? '')
+      })
+
+    /** 核对一次再回到详情页；没核对成功的原因由详情页的状态写明；根本没核对（正在停机等）照实说。 */
+    const sync = async (c: Context, id: string, o?: { acceptEmpty: boolean }) => {
+      const r = await bots.sync(id, o)
+      if (r.ok) return c.redirect(`${botHref(id)}?done=${r.data.commit ? 'saved' : 'same'}`, 303)
+      const shown = await bots.show(id)
+      return shown.ok && shown.data.status.failure === r.error.code
+        ? c.redirect(`${botHref(id)}?done=failed`, 303)
+        : failed(c, '没有核对', r.error)
+    }
+
+    act('/bots/:id/sync', (c, id) => sync(c, id))
+    act('/bots/:id/accept-empty', async (c, id) => {
+      // 旧页面上的按钮：现在已经不是"清空了"的状态，就不当成确认，只回去看最新的状态。
+      const shown = await bots.show(id)
+      if (shown.ok && shown.data.status.failure !== 'emptied') return c.redirect(botHref(id), 303)
+      return sync(c, id, { acceptEmpty: true })
+    })
+  }
+
+  return { section, mount }
+}

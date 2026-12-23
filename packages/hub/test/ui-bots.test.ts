@@ -1,0 +1,309 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { BOT_SYNC_FAILURES, fail } from '@raindown/core'
+import {
+  ago,
+  botDetail,
+  changed,
+  commitOf,
+  type FakeBots,
+  fakeBots,
+  NOW,
+  version,
+} from './bot-fixtures.ts'
+import { type UiEnv, uiEnv } from './ui-fixtures.ts'
+import { visibleText, webWordingProblems } from './web-wording.ts'
+
+/**
+ * 网页上 bot 的存档（add-bot-archive 2.1，design D6、D8、D10）：角色页一节、详情页、逐行差异、两个按钮。
+ */
+
+const envs: UiEnv[] = []
+afterEach(() => {
+  for (const e of envs.splice(0)) e.cleanup()
+})
+/** 停住的时钟："几分钟前"不随测试快慢变。 */
+const clock = Object.assign(() => NOW, { peek: () => NOW, advance: () => {} })
+async function setup(f: FakeBots) {
+  const e = await uiEnv({ roles: true, clock, ui: () => ({ bots: f.service }) })
+  envs.push(e)
+  /** 取一页：顺带查可见文字的规矩、没有脚本和内联样式。 */
+  const open = async (path: string, status = 200) => {
+    const r = await e.get(path)
+    expect(r.status).toBe(status)
+    expect(webWordingProblems(r.html)).toEqual([])
+    expect(r.html).not.toContain('<script')
+    expect(r.html).not.toContain(' style=')
+    return { ...r, text: visibleText(r.html).replace(/\s+/g, ' ') }
+  }
+  return { ...e, open }
+}
+const stateOf = (html: string, id: string) =>
+  new RegExp(`data-bot-id="${id}"[\\s\\S]*?data-bot-state="([a-z]+)"`).exec(html)?.[1]
+
+describe('角色页"bot 的存档"一节', () => {
+  test('四种状态各一句话；登记坏了的照样列出；不进顶层导航', async () => {
+    const f = fakeBots([
+      botDetail('saved-bot', {
+        // 自己写了不收的、隐藏的不算"没存进去"。
+        skipped: [
+          { path: 'AGENTS.md', reason: 'excluded', count: 1 },
+          { path: '', reason: 'hidden', count: 4 },
+        ],
+      }),
+      botDetail('skip-bot', {
+        skipped: [{ path: 'notes/key.md', reason: 'secret', count: 1, rules: ['demo-rule'] }],
+      }),
+      botDetail('fail-bot', {
+        status: { failure: 'root_unavailable', last_success_at: ago(120), consecutive_failures: 8 },
+      }),
+      botDetail('new-bot', {
+        head: null,
+        files: [],
+        status: { first_attempt_at: null, last_attempt_at: null, last_success_at: null },
+      }),
+    ])
+    f.invalid.push({ id: 'broken-bot', message: '缺少名字' })
+    const e = await setup(f)
+    const { html, text } = await e.open('/ui/roles')
+    expect(['saved-bot', 'skip-bot', 'fail-bot', 'new-bot'].map((id) => stateOf(html, id))).toEqual(
+      ['saved', 'partial', 'failed', 'never'],
+    )
+    expect(text).toContain('已存好（3 分钟前核对）')
+    expect(text).toMatch(/有 1 个文件没收 ?，其余已存好/)
+    expect(text).toMatch(/没核对成功。 ?打不开这个 bot 的文件夹.*上次成功.*2 小时前/)
+    expect(text).toContain('还没核对过')
+    expect(text).toContain('最近一次有改动： 3 小时前')
+    expect(text).toMatch(/broken-bot 这个 bot 的设置读不出来，暂时不能核对：缺少名字/)
+    expect(html).toContain('href="/ui/bots/saved-bot"')
+    expect(/<nav class="site-nav"[\s\S]*?<\/nav>/.exec(html)?.[0] ?? '').not.toContain('/ui/bots')
+  })
+
+  test('没有登记：写明这是什么，给一条能照抄的命令', async () => {
+    const e = await setup(fakeBots())
+    const { html, text } = await e.open('/ui/roles')
+    expect(html).toContain('data-empty="bots"')
+    expect(html).toContain('raindown bot add demo-bot --name &quot;示例 bot&quot; --root ')
+    expect(text).toContain('只有你能看')
+  })
+
+  test('没接上存档服务时没有这一节，详情页不存在', async () => {
+    const e = await uiEnv({ roles: true })
+    envs.push(e)
+    expect((await e.get('/ui/roles')).html).not.toContain('data-section="bots"')
+    expect((await e.get('/ui/bots/demo-bot')).status).toBe(404)
+  })
+})
+
+describe('详情页', () => {
+  test('写明现在存着什么、没收什么和为什么、历史版本；对应的角色能点过去', async () => {
+    const f = fakeBots([
+      botDetail('demo-bot', {
+        bot: { roles: ['helper', 'gone-role'] },
+        files: [
+          { path: 'MEMORY.md', sha256: 'a'.repeat(64), bytes: 2048 },
+          { path: '技能/说明 一.md', sha256: 'b'.repeat(64), bytes: 10 },
+        ],
+        skipped: [
+          { path: 'notes/key.md', reason: 'secret', count: 1 },
+          { path: '', reason: 'secret', count: 2 },
+          { path: 'img', reason: 'not_text', count: 7 },
+        ],
+      }),
+    ])
+    f.versions.set('demo-bot', [
+      version(5, [changed('MEMORY.md'), changed('SOUL.md')]),
+      version(4, []),
+      version(3, [
+        { path: 'a.md', change: 'added', added_lines: 1, deleted_lines: 0 },
+        ...['1', '2', '3', '4'].map((n) => ({
+          path: `old-${n}.md`,
+          change: 'deleted' as const,
+          added_lines: 0,
+          deleted_lines: 1,
+        })),
+      ]),
+      version(2, [{ path: 'MEMORY.md', change: 'added', added_lines: 9, deleted_lines: 0 }]),
+    ])
+    const e = await setup(f)
+    const { html, text } = await e.open('/ui/bots/demo-bot')
+    expect(html).toContain('<title>示例 demo-bot 的存档 · Raindown</title>')
+    expect(html).toMatch(/<a href="\/ui\/roles" aria-current="page">角色<\/a>/)
+    expect(html).toContain('<code>技能/说明 一.md</code>')
+    expect(html).toContain('<code>notes/key.md</code>')
+    expect(text).toContain('文件名本身像密钥，不在这里写出来：2 个')
+    expect(html).toContain('<code>img</code>：7 个')
+    expect(html).toContain('href="/ui/roles/helper"')
+    expect(text).toContain('gone-role（已经不在了）')
+    expect(text).toContain('改了 2 个文件：MEMORY.md、SOUL.md')
+    expect(text).toContain('存着的文件没变，只是没存进去的有变化')
+    expect(text).toContain('新增 1 个文件：a.md；删了 4 个文件：old-1.md、old-2.md、old-3.md 等')
+    expect(text).toContain('第一次存下，共 1 个文件：MEMORY.md')
+    expect(html).toContain(`href="/ui/bots/demo-bot/versions/${commitOf(5)}"`)
+  })
+
+  test('历史一页 30 个，新的在前，能翻到更早的再回来', async () => {
+    const f = fakeBots([botDetail('demo-bot')])
+    f.versions.set(
+      'demo-bot',
+      Array.from({ length: 65 }, (_, i) => version(100 - i, [changed(`f${i}.md`)], i)),
+    )
+    const e = await setup(f)
+    const seen: string[] = []
+    let path: string | undefined = '/ui/bots/demo-bot'
+    const sizes: number[] = []
+    while (path) {
+      const { html } = await e.open(path)
+      const found = [...html.matchAll(/data-version="([0-9a-f]+)"/g)].map((m) => m[1] as string)
+      sizes.push(found.length)
+      seen.push(...found)
+      expect(html.includes('data-page="newest"')).toBe(sizes.length > 1)
+      path = /href="([^"#]+)#history" data-page="older"/.exec(html)?.[1]
+    }
+    expect(sizes).toEqual([30, 30, 5])
+    expect(seen).toEqual(Array.from({ length: 65 }, (_, i) => commitOf(100 - i)))
+    await e.open(`/ui/bots/demo-bot?before=${commitOf(999)}`, 404)
+    await e.open('/ui/bots/demo-bot?before=--all', 404)
+  })
+
+  test('"确实清空了"只在清空那种失败时出现，别的状态都没有；每种失败都写明怎么办', async () => {
+    const f = fakeBots([botDetail('demo-bot')])
+    const e = await setup(f)
+    const bot = f.bots.get('demo-bot')
+    if (!bot) throw new Error('没有 bot')
+    for (const failure of [null, ...BOT_SYNC_FAILURES]) {
+      bot.status.failure = failure
+      const { html, text } = await e.open('/ui/bots/demo-bot')
+      expect([failure, html.includes('accept-empty')]).toEqual([failure, failure === 'emptied'])
+      expect(html).toContain('action="/ui/bots/demo-bot/sync"')
+      expect(text.includes('没核对成功')).toBe(failure !== null)
+    }
+  })
+
+  test('现在核对：有改动、没改动、没成功各自看得出来；确认清空只在还是清空时才生效', async () => {
+    const f = fakeBots([botDetail('demo-bot')])
+    const e = await setup(f)
+    const press = async (action: string) => {
+      const r = await e.post(`/ui/bots/demo-bot/${action}`)
+      expect(r.status).toBe(303)
+      return (await e.open(r.location ?? '')).text
+    }
+    f.next = { commit: commitOf(7) }
+    expect(await press('sync')).toContain('有改动，已经存成新的一版')
+    f.next = { commit: null }
+    expect(await press('sync')).toContain('没有新的改动')
+    // 旧页面上的确认按钮：现在不是清空，不能带着确认去核对。
+    f.syncs = []
+    await press('accept-empty')
+    expect(f.syncs).toEqual([])
+    f.next = { failure: 'emptied' }
+    const emptied = await press('sync')
+    expect(emptied).toContain('刚刚核对过了，没有成功')
+    expect(emptied).toContain('确实清空了')
+    // 根本没开始核对（Raindown 正在停）：不能说成"刚刚核对过了"。
+    const { sync } = f.service
+    f.service.sync = async () => fail('retryable', 'hub_busy', '中枢正在停止，这次没有核对')
+    const busy = await e.post('/ui/bots/demo-bot/sync')
+    expect([busy.status, busy.html.includes('刚刚核对过了')]).toEqual([503, false])
+    expect(webWordingProblems(busy.html)).toEqual([])
+    f.service.sync = sync
+    f.next = { commit: commitOf(8) }
+    await press('accept-empty')
+    expect(f.syncs).toEqual([
+      { id: 'demo-bot', acceptEmpty: false },
+      { id: 'demo-bot', acceptEmpty: true },
+    ])
+  })
+})
+
+describe('某一版的逐行差异', () => {
+  test('加的、删的除颜色外有记号和文字；文件名和内容里的 HTML、图片、链接都只是文字', async () => {
+    const f = fakeBots([botDetail('demo-bot')])
+    const evil = '<script>alert(1)</script><img src=x onerror=alert(1)>'
+    const markdown = '![图](https://example.invalid/a.png) [点我](javascript:alert(1))'
+    f.versions.set('demo-bot', [version(5, [changed(`${evil}.md`)])])
+    f.diffs.set(commitOf(5), [
+      {
+        ...changed(`${evil}.md`),
+        truncated: false,
+        hunks: [
+          [
+            { kind: 'same', text: '\t没变 \u202e反过来' },
+            { kind: 'deleted', text: '旧的一行' },
+            { kind: 'added', text: evil },
+            { kind: 'added', text: markdown },
+          ],
+          [{ kind: 'same', text: '另一段' }],
+        ],
+      },
+    ])
+    const e = await setup(f)
+    for (const path of ['/ui/bots/demo-bot', `/ui/bots/demo-bot/versions/${commitOf(5)}`]) {
+      const { html } = await e.open(path)
+      expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
+      expect(html).not.toContain('<img')
+      expect(html).not.toMatch(/(?:href|src)="(?:javascript|https?):/)
+    }
+    const { html, text } = await e.open(`/ui/bots/demo-bot/versions/${commitOf(5)}`)
+    expect([...html.matchAll(/data-op="(\w+)"/g)].map((m) => m[1])).toEqual([
+      'same',
+      'del',
+      'add',
+      'add',
+      'same',
+    ])
+    expect(html).toContain('![图](https://example.invalid/a.png)')
+    expect(text).toContain('加上：')
+    expect(text).toContain('删掉：')
+    expect(text).toContain('中间没变的行省略了')
+    expect(html).toContain('\\u{202e}')
+    expect(html).toContain('\t没变')
+  })
+
+  test('太大的一版：先放得下的照样显示，放不下的只写名字，并给取出的命令', async () => {
+    const f = fakeBots([botDetail('demo-bot')])
+    const big = Array.from({ length: 5000 }, () => ({ kind: 'added' as const, text: '一行' }))
+    f.versions.set('demo-bot', [version(5, [changed('big.md'), changed('small.md')])])
+    f.diffs.set(commitOf(5), [
+      { ...changed('big.md'), truncated: false, hunks: [big] },
+      { ...changed('small.md'), truncated: false, hunks: [[{ kind: 'added', text: '小文件' }]] },
+    ])
+    const e = await setup(f)
+    const { html } = await e.open(`/ui/bots/demo-bot/versions/${commitOf(5)}`)
+    expect(html.match(/data-op=/g)?.length).toBe(1)
+    expect(html).toContain('big.md')
+    expect(html).toContain('小文件')
+    expect(html).toContain(`raindown bot export demo-bot --version ${commitOf(5)}`)
+  })
+
+  test('不存在的 bot 和版本是 404', async () => {
+    const e = await setup(fakeBots([botDetail('demo-bot')]))
+    await e.open('/ui/bots/nope', 404)
+    await e.open(`/ui/bots/demo-bot/versions/${commitOf(9)}`, 404)
+    await e.open('/ui/bots/demo-bot/versions/HEAD', 404)
+  })
+})
+
+test('未登录看不到任何 bot；未登录和跨站的提交都被拒，不会核对', async () => {
+  const f = fakeBots([
+    botDetail('demo-bot', { bot: { name: '不该露出的名字' }, status: { failure: 'emptied' } }),
+  ])
+  f.versions.set('demo-bot', [version(5, [changed('MEMORY.md')])])
+  const e = await setup(f)
+  for (const path of [
+    '/ui/roles',
+    '/ui/bots/demo-bot',
+    '/ui/bots/nope',
+    `/ui/bots/demo-bot/versions/${commitOf(5)}`,
+  ]) {
+    const r = await e.get(path, { cookie: null })
+    expect([path, r.status]).toEqual([path, 401])
+    expect(r.html).not.toContain('不该露出的名字')
+  }
+  for (const action of ['sync', 'accept-empty']) {
+    const url = `/ui/bots/demo-bot/${action}`
+    expect((await e.post(url, {}, { cookie: null })).status).toBe(401)
+    expect((await e.post(url, {}, { origin: null })).status).toBe(403)
+    expect((await e.post(url, {}, { origin: 'https://example.invalid' })).status).toBe(403)
+  }
+  expect(f.syncs).toEqual([])
+})

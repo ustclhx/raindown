@@ -59,6 +59,7 @@ import { roleBriefOf, roleExperienceOf } from '../ledger/tasks.ts'
 import type { PrincipalService } from '../principals/service.ts'
 import type { TrialContinuation, TrialService } from '../principals/trial.ts'
 import { redactDeep } from '../secrets/redactor.ts'
+import type { BotsSectionModel } from './bot-views.tsx'
 import { deliverableLabels } from './deliverable-label.ts'
 import { friendlyMessage } from './error-text.ts'
 import {
@@ -125,6 +126,8 @@ export interface RolePagesDeps {
   wakeTest?: (role: string) => Promise<WakeTestResult>
   /** 叫醒引用的密钥诊断（本人视图 `wake_secrets` 的同一个计算）；不提供时不显示缺少密钥的提示。 */
   wakeSecrets?: (refs: readonly { role: string; path: string }[]) => WakeSecretsStatusData
+  /** 角色页下方"bot 的存档"一节（add-bot-archive D10）；不提供时不显示。 */
+  botsSection?: () => Promise<BotsSectionModel>
 }
 
 const page = (node: unknown) => html`<!doctype html>${node}`
@@ -435,7 +438,10 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
           }),
         )
       : []
-    return c.html(page(<RolesPage roles={hideAll(roles)} projects={projects} now={deps.now()} />))
+    const bots = (await deps.botsSection?.()) ?? null
+    return c.html(
+      page(<RolesPage roles={hideAll(roles)} projects={projects} bots={bots} now={deps.now()} />),
+    )
   })
 
   // ---------- 向导第 ① 步与新建 ----------

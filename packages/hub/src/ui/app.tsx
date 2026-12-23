@@ -1,5 +1,6 @@
 /** @jsxImportSource hono/jsx */
 import {
+  type BotArchiveService,
   ENDPOINTS,
   exitInboxItem,
   fail,
@@ -28,6 +29,7 @@ import { respond } from '../ledger/routes.ts'
 import { asMiddleware, userOnly } from '../server/auth.ts'
 import type { SuggestionService } from '../suggestions/service.ts'
 import { APP_CSS, APP_JS, ICON_SVG } from './assets.ts'
+import { createBotPages } from './bot-routes.tsx'
 import { type KnowledgePagesDeps, mountKnowledgePages } from './knowledge-routes.tsx'
 import { createOutcomePages, type OutcomePagesDeps } from './outcome-routes.tsx'
 import { Board, type BoardModel, BoardPage, LoginPage, type UiItem } from './page.tsx'
@@ -116,6 +118,11 @@ export interface UiAppDeps {
    * 与每天算日报的钟点由中枢给；需要同时提供 `delivery`；未提供时成效页不挂载，其他页不显示成效。
    */
   outcomes?: Pick<OutcomePagesDeps, 'preview' | 'reportTime' | 'names'>
+  /**
+   * bot 的存档（add-bot-archive D10）：角色页下方一节与 `/ui/bots/<标识>`，与接口同一个服务。需要同时提供
+   * `delivery` 与 `roles`；未提供时不显示、不挂载。
+   */
+  bots?: BotArchiveService
 }
 
 const uiActRequest = z.strictObject({
@@ -491,10 +498,20 @@ export function createUiApp(deps: UiAppDeps): Hono {
       gate,
     )
     if (deps.roles) {
+      const bots = deps.bots
+        ? createBotPages({
+            bots: deps.bots,
+            home: deps.inbox.home,
+            registeredSecrets: deps.delivery.registeredSecrets,
+            now,
+          })
+        : undefined
+      bots?.mount(app, gate)
       mountRolePages(
         app,
         {
           ...deps.roles,
+          ...(bots ? { botsSection: bots.section } : {}),
           home: deps.inbox.home,
           registeredSecrets: deps.delivery.registeredSecrets,
           ...(deps.settle ? { settle: deps.settle } : {}),

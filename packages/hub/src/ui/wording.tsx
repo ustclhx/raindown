@@ -27,6 +27,8 @@ const REPLACEMENTS: readonly [string | RegExp, string][] = [
   ['中枢在查的时候停了', 'Raindown 检查中途停了'],
   ['中枢取证', '自动检查'],
   ['取证', '自动检查'],
+  ['KiB', 'KB'],
+  ['MiB', 'MB'],
   ['执行人', '所选角色'],
   ['Raindown 中枢', 'Raindown '],
   ['中枢', ' Raindown '],

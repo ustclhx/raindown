@@ -13,6 +13,7 @@ import {
   type ObservationEventType,
   type PinnedDeliverable,
   parseRoleActor,
+  REPORT_BOTS_NEW_MAX,
   REPORT_KNOWLEDGE_NEW_MAX,
   type Result,
   reportDailyWriteProblem,
@@ -92,6 +93,7 @@ export function createObservationChecks(q: {
   get: Get
   all: All
   latestKnowledgeReport(before: string): import('@raindown/core').DailyReport | null
+  latestBotsReport(before: string): { bots: import('@raindown/core').ReportBotsRead } | null
 }): ObservationChecks {
   const { get, all } = q
 
@@ -604,7 +606,7 @@ export function createObservationChecks(q: {
           const problem = reportDailyWriteProblem(draft)
           if (problem !== null) return invalid(problem)
         }
-        return knowledgeNewProblem(draft.payload)
+        return knowledgeNewProblem(draft.payload) ?? botsNewProblem(draft.payload)
       case 'task.auto_closed':
         return autoClosedProblem(draft, bound, batch)
       case 'task.evidence_checked':
@@ -632,6 +634,23 @@ export function createObservationChecks(q: {
     return expected.join() === k.new.join()
       ? null
       : invalid('知识库新出现的问题要与最近一份有知识统计的日报对比得出')
+  }
+
+  /** bot 的存档一节的"新出现"（add-bot-archive D7）：上一份读到了存档的日报里没有的；上一份没列全时只能为空。 */
+  function botsNewProblem(
+    p: Extract<LedgerEventDraft, { type: 'report.daily' }>['payload'],
+  ): Result<never> | null {
+    const b = p.bots
+    if (!b?.read) return null
+    const prev = q.latestBotsReport(p.date)?.bots
+    const known = new Set(prev?.keys)
+    const expected =
+      prev !== undefined && prev.keys.length < prev.total
+        ? []
+        : b.keys.filter((key) => !known.has(key)).slice(0, REPORT_BOTS_NEW_MAX)
+    return expected.join() === b.new.map((a) => a.key).join()
+      ? null
+      : invalid('bot 的存档新出现的异常要与最近一份读到了存档的日报对比得出')
   }
 
   function autoClosedProblem(
