@@ -211,7 +211,7 @@ export interface WakeQueueDraft {
 }
 
 /**
- * 入队时的任务事实：种类、合同指派（放回时是原合同指派）与试单部位。新建任务时取自要写入的合同。
+ * 入队时的任务事实：种类、现在指给的角色（退回自动完成时是重新指给的角色）与试单部位。新建任务时取自要写入的合同。
  */
 export interface WakeQueueTask {
   kind: string

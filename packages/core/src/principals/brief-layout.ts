@@ -13,6 +13,7 @@ import {
   normBriefItem,
 } from '../kb/norms.ts'
 import { packSkills, type SkillPin } from '../kb/skills.ts'
+import { signOffReason } from '../ledger/auto-accept.ts'
 import type { RoleCredentialSnapshot } from '../ledger/delivery.ts'
 import type { TaskEventOut } from '../ledger/protocol.ts'
 import { DATA_FIELD_HINT, externalPlaceholder } from '../provenance/exit.ts'
@@ -121,6 +122,9 @@ function briefNormsOf(pack: NormPack): BriefNorms {
 
 // ---------- 记录、置顶、约定、观察（与 brief.ts 的私有函数同一规则，第 5 节合并为一份） ----------
 
+/** 不用使用者看的任务在"谁签收"一行的说法。 */
+const NO_SIGN_OFF = '不用签收：交齐且检查都通过就自动完成'
+
 const roleName = (id: string, me: Principal) => (id === me.id ? `你（角色 ${id}）` : `角色 ${id}`)
 
 function actorName(who: string, me: Principal): string {
@@ -137,7 +141,9 @@ function recordOf(task: BriefTask, views: readonly RoleEventView[], me: Principa
     if (v.type === 'task.claimed') latestClaimant = v.payload.claimant
     if (v.type === 'task.submitted') pending = v.payload.submission_id
     if (
-      (v.type === 'task.accepted' || v.type === 'task.returned') &&
+      (v.type === 'task.accepted' ||
+        v.type === 'task.returned' ||
+        v.type === 'task.auto_accepted') &&
       v.payload.submission_id === pending
     ) {
       pending = null
@@ -155,6 +161,7 @@ function recordOf(task: BriefTask, views: readonly RoleEventView[], me: Principa
       pending = null
     }
   }
+  const autoAccepts = signOffReason(task.contract, task.deliverable) === null
   const handled_by =
     task.claim !== null
       ? actorName(task.claim.claimant, me)
@@ -169,7 +176,11 @@ function recordOf(task: BriefTask, views: readonly RoleEventView[], me: Principa
   if (submission === undefined) {
     return views.some((v) => v.type === 'task.submitted')
       ? { handled_by, submitted_by: '已交的结果单都已作废', signed_by: '无需签收' }
-      : { handled_by, submitted_by: '还没有交结果', signed_by: '使用者（还没有结果单要签收）' }
+      : {
+          handled_by,
+          submitted_by: '还没有交结果',
+          signed_by: autoAccepts ? NO_SIGN_OFF : '使用者（还没有结果单要签收）',
+        }
   }
   const credential = submission.payload.credential
   const submitted_by =
@@ -181,19 +192,33 @@ function recordOf(task: BriefTask, views: readonly RoleEventView[], me: Principa
         )}，${submission.payload.on_behalf_of === 'user' ? '代使用者交' : '自己交'}`
   const id = submission.payload.submission_id
   const decided = views.findLast(
-    (v): v is ViewOf<'task.accepted'> | ViewOf<'task.returned'> =>
-      (v.type === 'task.accepted' || v.type === 'task.returned') && v.payload.submission_id === id,
+    (
+      v,
+    ): v is
+      | ViewOf<'task.accepted'>
+      | ViewOf<'task.returned'>
+      | ViewOf<'task.auto_accepted'>
+      | ViewOf<'task.requeued'> =>
+      (v.type === 'task.accepted' ||
+        v.type === 'task.returned' ||
+        v.type === 'task.auto_accepted' ||
+        v.type === 'task.requeued') &&
+      v.payload.submission_id === id,
   )
   const signed_by =
     decided === undefined
-      ? '使用者（还没签收）'
-      : decided.type === 'task.returned'
+      ? autoAccepts && task.stage === 'working'
+        ? '还在等中枢查完，通过就自动完成'
+        : '使用者（还没签收）'
+      : decided.type === 'task.returned' || decided.type === 'task.requeued'
         ? '使用者（退回了这份结果单）'
-        : decided.payload.self_confirmed
-          ? submission.payload.on_behalf_of === 'user'
-            ? '使用者，本人确认（由 agent 代交）'
-            : '使用者，本人确认'
-          : '使用者'
+        : decided.type === 'task.auto_accepted'
+          ? '自动完成，没有经过使用者确认'
+          : decided.payload.self_confirmed
+            ? submission.payload.on_behalf_of === 'user'
+              ? '使用者，本人确认（由 agent 代交）'
+              : '使用者，本人确认'
+            : '使用者'
   return { handled_by, submitted_by, signed_by }
 }
 
@@ -229,12 +254,24 @@ function pinnedSourcesOf(views: readonly RoleEventView[]): PinnedSources {
     (v): v is ViewOf<'task.handed_off'> =>
       v.type === 'task.handed_off' && v.payload.note !== undefined,
   )
-  const returned = views.findLast((v): v is ViewOf<'task.returned'> => v.type === 'task.returned')
+  // 退回有两种：待验收时退回，或退回已自动完成的一版（add-auto-accept D4）；取最近一次。
+  const returned = views.findLast(
+    (v): v is ViewOf<'task.returned'> | ViewOf<'task.requeued'> =>
+      v.type === 'task.returned' ||
+      (v.type === 'task.requeued' && v.payload.return_reason !== undefined),
+  )
   const out: PinnedSources = {}
   if (openQuestion !== undefined) out.open_question = at(openQuestion, questionText(openQuestion))
   if (answer !== undefined) out.last_answer = at(answer, answerText(answer))
   if (handoff !== undefined) out.last_handoff_note = at(handoff, handoff.payload.note ?? '')
-  if (returned !== undefined) out.last_return_reason = at(returned, returned.payload.reason)
+  if (returned !== undefined) {
+    out.last_return_reason = at(
+      returned,
+      returned.type === 'task.returned'
+        ? returned.payload.reason
+        : (returned.payload.return_reason ?? ''),
+    )
+  }
   return out
 }
 

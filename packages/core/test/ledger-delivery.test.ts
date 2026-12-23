@@ -192,6 +192,7 @@ describe('检查结果、提交视图与回执', () => {
       status: 'running',
       checks,
       decision: { by: 'user', at: T, text: '缺截图' },
+      waiting: null,
     }
     expect(submissionReceipt.safeParse(receipt).success).toBe(true)
     const { decision: _, ...fresh } = receipt

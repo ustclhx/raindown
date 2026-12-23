@@ -32,6 +32,11 @@
               "description": "建议的执行人；不写表示不指派",
               "type": "string",
               "pattern": "^[a-z][a-z0-9-]{1,23}$"
+            },
+            "owner_sign_off": {
+              "description": "要使用者亲自看过结果才算完成；只能写 true，不需要就不写",
+              "type": "boolean",
+              "const": true
             }
           },
           "required": [

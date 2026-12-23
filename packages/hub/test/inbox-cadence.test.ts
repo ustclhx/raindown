@@ -305,7 +305,12 @@ describe('日报（取代每日摘要）', () => {
     expect(r.ledger.getInboxItem('dig.2026-10-26')).toBeNull()
     const report = r.ledger.dailyReport('2026-10-25')
     expect(report?.attention_reasons).toEqual(['task_failed', 'digest_items'])
-    expect(report?.tasks).toEqual({ created: 2, done: 1, failed: ['t-failed'] })
+    expect(report?.tasks).toEqual({
+      created: 2,
+      auto_accepted: { count: 0, tasks: [] },
+      done: 1,
+      failed: ['t-failed'],
+    })
     const item = r.ledger.getInboxItem('rpt.2026-10-25') as InboxItemView
     expect(item).not.toBeNull()
     expect([item.level, item.source, item.source_ref]).toEqual(['digest', 'digest', '2026-10-25'])

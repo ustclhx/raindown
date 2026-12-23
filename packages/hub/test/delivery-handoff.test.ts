@@ -579,6 +579,7 @@ describe('人领走卡住的任务后让 agent 上报（PRD §7）', () => {
     expect(accepted.status).toBe(200)
     const shown = await e.show(id)
     expect(shown.delivery.record).toEqual({
+      auto_accepted: false,
       handled_by: 'role:helper',
       handled_active: false,
       submitted: expect.objectContaining({

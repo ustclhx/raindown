@@ -101,7 +101,12 @@ test('没有日报：写 inbox.yaml 里实际设的时间', async () => {
   writeFileSync(join(h.home, 'config/inbox.yaml'), 'digest:\n  time: "17:15"\n')
   await h.restart()
   const r = await h.call('GET', '/v1/reports/daily', h.userToken)
-  expect(r.body.data).toEqual({ report: null, stored: false, digest_time: '17:15' })
+  expect(r.body.data).toEqual({
+    report: null,
+    stored: false,
+    digest_time: '17:15',
+    task_titles: {},
+  })
   const text = String(reportShowOp.human?.(r.body.data))
   expect(text).toContain('日报每天 17:15 算前一天的')
   const today = await h.call('GET', '/v1/reports/daily?today=true', h.userToken)

@@ -47,6 +47,10 @@
       "minLength": 1,
       "maxLength": 200
     },
+    "owner_sign_off": {
+      "description": "要不要使用者亲自看过才算完成：true 要；false 或不写，交齐且检查都通过就自动完成。建任务时定下，之后不能改",
+      "type": "boolean"
+    },
     "skills": {
       "description": "这张任务要用的技能（最多 3 个）：建任务时固定当时审过的版本，执行的人用 kb_get 带上 task 读",
       "maxItems": 3,

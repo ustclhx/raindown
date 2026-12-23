@@ -52,6 +52,7 @@ const receipt: Record<string, unknown> = {
       prompt: '对照任务目标，看一眼产出是否符合',
     },
   ],
+  waiting: 'owner',
 }
 
 /** 自相矛盾或混写的上报响应：托管与回执混写、空序号配新提交、正数序号配重复标记。 */
@@ -412,7 +413,13 @@ describe('交付任务的接口登记（D8、D12、D13）', () => {
       deliverable: { name: 'general', version: deliverableVersion(spec), spec },
       claims: [],
       submissions: [],
-      record: { handled_by: null, handled_active: false, submitted: null, signed: null },
+      record: {
+        handled_by: null,
+        handled_active: false,
+        submitted: null,
+        signed: null,
+        auto_accepted: false,
+      },
       handoff: null,
       rejected: [],
       evidence: null,

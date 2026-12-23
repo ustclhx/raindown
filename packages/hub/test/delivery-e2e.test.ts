@@ -178,7 +178,7 @@ async function until<T>(fn: () => T | undefined | Promise<T | undefined>, what: 
 }
 
 async function newTask(goal: string, ...extra: string[]): Promise<string> {
-  const r = await cli('task', 'new', goal, '--workspace', WS, ...extra)
+  const r = await cli('task', 'new', goal, '--workspace', WS, '--sign-off', ...extra)
   expect(r.exit).toBe(0)
   return r.doc.data.task.id
 }
@@ -714,6 +714,7 @@ describe('8.3 混合账本、重启与重建', () => {
       WS,
       '--idempotency-key',
       'e2e-delivery',
+      '--sign-off',
     )
     expect(retryCli.exit).toBe(0)
     expect(retryCli.doc.data).toMatchObject({ created: false, task: { id: delivery } })

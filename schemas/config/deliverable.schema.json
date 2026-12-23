@@ -218,11 +218,11 @@
         ],
         "additionalProperties": false
       },
-      "description": "检查，1–10 条；至少一条验收检查"
+      "description": "检查，1–10 条；带人工确认的每张都等使用者签收"
     },
     "observation": {
       "default": null,
-      "description": "观察期天数（1–90）；只作记录，签收后不会自动检查。要到期检查效果，在决策里写成效目标",
+      "description": "观察期天数（1–90）；只作记录，完成后不会自动检查。要到期检查效果，在决策里写成效目标",
       "anyOf": [
         {
           "type": "object",

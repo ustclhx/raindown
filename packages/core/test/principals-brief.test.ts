@@ -444,6 +444,7 @@ describe('角色看到的事件经过净化（D6）', () => {
     l.push('task.unblocked', 'user', {})
     l.submitted('alpha', 1, 2, '补了证据')
     l.push('task.accepted', 'user', { submission_id: subId(2), self_confirmed: false, note: '好' })
+    l.push('task.auto_accepted', 'hub', { submission_id: subId(2), evidence_attempt: 1 })
     l.push('task.failed', 'user', { message: '放弃' })
     l.push('task.requeued', 'user', {
       reason: 'manual',
@@ -559,6 +560,7 @@ describe('角色看到的事件经过净化（D6）', () => {
         },
       ],
       ['task.accepted', 'user', { submission_id: subId(2), self_confirmed: false, note: '好' }],
+      ['task.auto_accepted', 'hub', { submission_id: subId(2), evidence_attempt: 1 }],
       ['task.failed', 'user', { message: '放弃' }],
       ['task.requeued', 'user', { reason: 'manual', requested_by: 'user' }],
       [

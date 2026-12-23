@@ -323,11 +323,11 @@
                                       ],
                                       "additionalProperties": false
                                     },
-                                    "description": "检查，1–10 条；至少一条验收检查"
+                                    "description": "检查，1–10 条；带人工确认的每张都等使用者签收"
                                   },
                                   "observation": {
                                     "default": null,
-                                    "description": "观察期天数（1–90）；只作记录，签收后不会自动检查。要到期检查效果，在决策里写成效目标",
+                                    "description": "观察期天数（1–90）；只作记录，完成后不会自动检查。要到期检查效果，在决策里写成效目标",
                                     "anyOf": [
                                       {
                                         "type": "object",
@@ -1236,6 +1236,64 @@
                       },
                       "type": {
                         "type": "string",
+                        "const": "task.auto_accepted"
+                      },
+                      "actor": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                        "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                      },
+                      "payload": {
+                        "type": "object",
+                        "properties": {
+                          "submission_id": {
+                            "type": "string",
+                            "pattern": "^s-[0-9a-f]{16}$",
+                            "description": "结果单的提交编号，由中枢在交结果时生成"
+                          },
+                          "evidence_attempt": {
+                            "description": "约定有中枢取证时：依据的是这份结果单第几次取证的\"通过\"",
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "submission_id"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "external": {
+                        "description": "这条记录带外部内容：不能读外部内容的角色看到固定提示，能读的在 data 里看原文",
+                        "type": "boolean",
+                        "const": true
+                      }
+                    },
+                    "required": [
+                      "seq",
+                      "ts",
+                      "type",
+                      "actor",
+                      "payload"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "seq": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "ts": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                        "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                      },
+                      "type": {
+                        "type": "string",
                         "const": "task.blocked"
                       },
                       "actor": {
@@ -1585,9 +1643,10 @@
                             "enum": [
                               "lease_expired",
                               "manual",
-                              "input"
+                              "input",
+                              "owner_return"
                             ],
-                            "description": "lease_expired：允许重试的任务租约过期；manual：本人重新排队；input：已结束任务因名单内用户的 PR 评论恢复（harness-neutral 8.5，只由中枢写入）"
+                            "description": "lease_expired：允许重试的任务租约过期；manual：本人重新排队；input：已结束任务因名单内用户的 PR 评论恢复（harness-neutral 8.5，只由中枢写入）；owner_return：使用者退回了自动完成的交付任务（add-auto-accept D4）"
                           },
                           "requested_by": {
                             "type": "string",
@@ -1600,6 +1659,17 @@
                           },
                           "note": {
                             "type": "string"
+                          },
+                          "submission_id": {
+                            "description": "reason 为 owner_return 时：退回的是哪份自动完成的结果单",
+                            "type": "string",
+                            "pattern": "^s-[0-9a-f]{16}$"
+                          },
+                          "return_reason": {
+                            "description": "reason 为 owner_return 时：退回原因",
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2000
                           }
                         },
                         "required": [

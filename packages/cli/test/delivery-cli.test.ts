@@ -102,8 +102,9 @@ async function cli(...args: string[]): Promise<{ exit: number; doc: Doc; stderr:
 /** 给人看的输出。 */
 const human = (...args: string[]) => runCli(args, commands)
 
+/** 建一张要使用者亲自看的任务：交了停在等验收，签收与退回的用例都靠它。 */
 async function newTask(goal = '整理周报', ...extra: string[]): Promise<string> {
-  const r = await cli('task', 'new', goal, '--workspace', WS, ...extra)
+  const r = await cli('task', 'new', goal, '--workspace', WS, '--sign-off', ...extra)
   expect(r.exit).toBe(0)
   return r.doc.data.task.id
 }
@@ -310,6 +311,41 @@ describe('提问与回答', () => {
   }, 30_000)
 })
 
+describe('普通任务查过就完成', () => {
+  test('不加 --sign-off：建好就写明不用你看；交齐即完成，写明没有经过你确认；不对再退回，回到待领', async () => {
+    const made = await human('task', 'new', '整理周报', '--workspace', WS)
+    expect(made.exitCode).toBe(0)
+    expect(made.stdout).toContain('交了之后：不用你看，检查都通过就自动完成')
+    const id = store().listTasks({ limit: -1 })[0]?.id as string
+    const claimId = await claim(id)
+    const sent = await human('report', '--file', reportFile(ready(id, claimId)))
+    expect(sent.exitCode).toBe(0)
+    expect(sent.stdout).not.toContain('等你签收')
+    expect(status(id)).toBe('done')
+    const sid = store().taskSubmissions(id)[0]?.submission_id as string
+    const shown = (await human('task', 'show', id)).stdout
+    expect(shown).toContain('谁签收：自动完成，没有经过你确认')
+    expect(shown).not.toContain('（本人确认）')
+
+    const seq = lastSeq()
+    expect((await cli('task', 'accept', id, '--submission-id', sid)).doc.error?.code).toBe(
+      'not_verifying',
+    )
+    expect(lastSeq()).toBe(seq)
+    const back = await human('task', 'return', id, '数字不对', '--submission-id', sid)
+    expect(back.exitCode).toBe(0)
+    expect(back.stdout).toContain('任务回到待领')
+    expect(back.stdout).toContain('上一版是你自己交的')
+    expect(status(id)).toBe('queued')
+    expect((await human('task', 'show', id)).stdout).toContain('原因：数字不对')
+    const again = await cli('task', 'return', id, '再退一次', '--submission-id', sid)
+    expect(again.doc.error?.code).toBe('stale_submission')
+    // 要亲自看的：建好时写明等你签收。
+    const own = await human('task', 'new', '改价格', '--workspace', WS, '--sign-off')
+    expect(own.stdout).toContain('交了之后：要你签收（建任务时要求你亲自看）')
+  }, 30_000)
+})
+
 describe('签收与退回', () => {
   test('退回再补交再签收，自己交自己签：show 列出两份结果单、检查、退回人与签收人，注明本人确认', async () => {
     const id = await newTask()
@@ -360,7 +396,6 @@ describe('签收与退回', () => {
       '产出在哪：docs/weekly.md',
       '证据线索：commit:abc1234',
       '必填项：通过',
-      '人工确认：需要人看 — 对照任务目标，看一眼产出是否符合',
     ]) {
       expect(shown).toContain(text)
     }
@@ -439,7 +474,7 @@ describe('约定', () => {
     const shown = (await human('task', 'show', id)).stdout
     expect(shown).toContain('交付约定：两项必填（two，版本')
     expect(shown).toContain(
-      '观察期 7 天：只作记录，签收后不会自动检查。要到期检查效果，请在决策里写成效目标。',
+      '观察期 7 天：只作记录，完成后不会自动检查。要到期检查效果，请在决策里写成效目标。',
     )
     expect(shown).not.toContain('不生效')
     expect(shown).toContain('领取：还没有人领取')

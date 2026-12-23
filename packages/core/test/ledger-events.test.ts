@@ -144,6 +144,11 @@ const samples: Record<
     valid: { ...task, payload: { submission_id, reason: '缺少价格一栏' } },
     invalid: { ...task, payload: { submission_id, reason: '' } },
   },
+  'task.auto_accepted': {
+    valid: { ...task, payload: { submission_id, evidence_attempt: 2 } },
+    // 只引用结果单与取证次数，不能带签收人或检查结果。
+    invalid: { ...task, payload: { submission_id, self_confirmed: false } },
+  },
   'task.handed_off': {
     valid: {
       ...task,
@@ -658,6 +663,7 @@ describe('事件 schema', () => {
       'task.checked',
       'task.accepted',
       'task.returned',
+      'task.auto_accepted',
       'task.handed_off',
       'task.claim_expired',
       'task.pickup_overdue',
@@ -720,6 +726,7 @@ describe('事件触发的状态转换', () => {
     'task.checked': [['verifying', 'verifying']],
     'task.accepted': [['verifying', 'done']],
     'task.returned': [['verifying', 'running']],
+    'task.auto_accepted': [['verifying', 'done']],
     // 角色领取（add-role-claims D17）：样例是转给角色（去向 running）与被取代的主任务（去向 cancelled）。
     'task.handed_off': [
       ['queued', 'running'],

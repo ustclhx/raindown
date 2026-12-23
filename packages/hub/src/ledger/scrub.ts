@@ -85,7 +85,7 @@ export const FREE_TEXT_FIELDS: Partial<Record<EventType, readonly FieldPath[]>> 
   'task.reply_dropped': [['message']],
   'task.out_of_band': [['command'], ['message']],
   'task.replied': [['text']],
-  'task.requeued': [['note'], ['retry_reason']],
+  'task.requeued': [['note'], ['retry_reason'], ['return_reason']],
   'task.cancel_requested': [['reason']],
   // 收件箱条目的文字会外发到渠道（notify-channel "外发内容脱敏"），入账前就按自由文本处理。
   'inbox.item_created': [['title'], ['body'], ['options', '*']],
@@ -131,7 +131,7 @@ export const FREE_TEXT_LIMITS: Partial<Record<EventType, Readonly<Record<string,
     'question.recommended': 100,
     diff_stat: DIFF_STAT_MAX,
   },
-  'task.requeued': { retry_reason: PROTOCOL_MESSAGE_MAX },
+  'task.requeued': { retry_reason: PROTOCOL_MESSAGE_MAX, return_reason: DECISION_TEXT_MAX },
   'inbox.item_created': { title: INBOX_TITLE_MAX, body: INBOX_BODY_MAX },
   'inbox.item_updated': { title: INBOX_TITLE_MAX, body: INBOX_BODY_MAX },
   'inbox.item_closed': { note: INBOX_NOTE_MAX },
@@ -179,6 +179,7 @@ const CODE_POINT_LIMITED: ReadonlySet<string> = new Set([
   'task.returned',
   'task.accepted',
   'task.handed_off',
+  'task.requeued',
 ])
 
 /** 按码点截到 max 个字符以内（不切断字符）；未超限时原样返回。 */

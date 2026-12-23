@@ -7,6 +7,8 @@
  *   从 pending 入账起（含延后订阅还没出发）就算在途，此时再点返回当前这次、不另开；没有次数上限。
  * - 网络请求不在写事务里；探测按建任务时固定的快照，出发与返回各核一次，不一致记没测成 `source_changed`。
  * - 每次尝试只完成一次；停机时取消在途请求、不写完成，下一次 `hub.started` 时按投影规则作废（编号保留）。
+ * - 没要求使用者亲自看的任务，最新一次查到通过就同批写自动完成（add-auto-accept D2）；没通过、没测成、
+ *   被重启打断的仍等使用者，"再查一次"通过后照样自动完成。
  * - 取证不写采样、不改监测状态、不触发规则（只调用读取器）。
  */
 import {
@@ -23,13 +25,20 @@ import {
   taskNotFound,
 } from '@raindown/core'
 import type { z } from 'zod'
-import type { LedgerStore } from '../ledger/store.ts'
+import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { PROBE_CANCELLED } from '../probe/reader.ts'
 import type { ProbeService } from '../probe/service.ts'
 
 type EvidenceLedger = Pick<
   LedgerStore,
-  'subscribe' | 'getTask' | 'append' | 'evidenceAttempts' | 'latestTaskEvent' | 'pendingSubmission'
+  | 'subscribe'
+  | 'getTask'
+  | 'append'
+  | 'appendMany'
+  | 'evidenceAttempts'
+  | 'latestTaskEvent'
+  | 'pendingSubmission'
+  | 'submissionSettlement'
 >
 
 export interface EvidenceServiceOptions {
@@ -87,7 +96,16 @@ export function createEvidenceService(o: EvidenceServiceOptions): EvidenceServic
       const r = await o.probes.evidence(snap)
       if (r === PROBE_CANCELLED || stopped) return
       const outcome = r.outcome === 'ok' ? 'pass' : r.outcome
-      const written = ledger.append(
+      // 只差这次取证、没要求亲自看的，查到通过就在同一批里自动完成（add-auto-accept D2）。晚到的不算：
+      // 任务已换手、取消、签收，结果单已换版，或已经有更新的一次，都只记这次完成。从判定到写入是同步的。
+      const settle =
+        outcome === 'pass' &&
+        ledger.getTask(taskId)?.status === 'verifying' &&
+        ledger.pendingSubmission(taskId)?.submission_id === sub
+          ? ledger.submissionSettlement(taskId, sub)
+          : null
+      const completes = settle?.outcome === 'evidence' && settle.evidence_attempt === attempt
+      const drafts: EventInput[] = [
         {
           type: 'task.evidence_checked',
           task_id: taskId,
@@ -103,8 +121,18 @@ export function createEvidenceService(o: EvidenceServiceOptions): EvidenceServic
             ...('duration_ms' in r ? { duration_ms: r.duration_ms } : {}),
           },
         },
-        { actor: 'hub' },
-      )
+        ...(completes
+          ? [
+              {
+                type: 'task.auto_accepted' as const,
+                task_id: taskId,
+                workspace,
+                payload: { submission_id: sub, evidence_attempt: attempt },
+              },
+            ]
+          : []),
+      ]
+      const written = ledger.appendMany(drafts, { actor: 'hub' })
       if (!written.ok) {
         o.logger?.warn('取证结果没有记下', { task: taskId, attempt, code: written.error.code })
       }

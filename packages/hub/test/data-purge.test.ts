@@ -91,7 +91,11 @@ async function waitFor(check: () => boolean, ms = 5000) {
 const FEED2 = { name: '外部订阅', workspace: WS, origin: 'external', retention_days: 2 }
 
 async function newTask(h: DataHub): Promise<string> {
-  const r = await h.user('/v1/delivery-tasks', { goal: '整理周报', workspace: WS })
+  const r = await h.user('/v1/delivery-tasks', {
+    goal: '整理周报',
+    workspace: WS,
+    owner_sign_off: true,
+  })
   if (r.status !== 201 && r.status !== 200) throw new Error(`${r.status}`)
   return r.body.data.task.id as string
 }

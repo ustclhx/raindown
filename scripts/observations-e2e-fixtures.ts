@@ -642,7 +642,7 @@ export async function inboxIdle(w: World) {
   })
 }
 
-/** 本人建交付任务（接口），返回任务编号；失败时返回状态码与错误码。 */
+/** 本人建交付任务（接口），返回任务编号；失败时返回状态码与错误码。缺省要本人亲自看：这几组总验收看的是签收。 */
 export async function newTask(
   w: World,
   body: {
@@ -651,10 +651,16 @@ export async function newTask(
     assignee?: string
     readonly?: boolean
     workspace?: string
+    owner_sign_off?: true
   },
   token?: string,
 ): Promise<{ id: string; status: number; code: string | undefined }> {
-  const r = await w.api('POST', '/v1/delivery-tasks', { workspace: WS, ...body }, token)
+  const r = await w.api(
+    'POST',
+    '/v1/delivery-tasks',
+    { workspace: WS, owner_sign_off: true, ...body },
+    token,
+  )
   return {
     id: String(r.body?.data?.task?.id ?? ''),
     status: r.status,

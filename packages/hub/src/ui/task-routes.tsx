@@ -53,7 +53,7 @@ import {
 import { blockedMessage } from '../inbox/blocked.ts'
 import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
-import { readTaskStage, stageFromEvents } from '../ledger/task-stage.ts'
+import { readTaskStage, stageEvidence, stageFromEvents } from '../ledger/task-stage.ts'
 import { acceptedReplyKinds, type TaskService } from '../ledger/tasks.ts'
 import { USER_CALLER } from '../principals/caller.ts'
 import type { PrincipalService } from '../principals/service.ts'
@@ -555,7 +555,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   ): Omit<TaskPageModel, 'project' | 'context' | 'source_names'> => {
     const events = ledger.taskEvents(task.id)
     const terminal = ['done', 'failed', 'cancelled'].includes(task.status)
-    const stage = terminal ? null : stageFromEvents(task, events)
+    const stage = terminal ? null : stageFromEvents(task, events, stageEvidence(ledger, task))
     let blocked: BlockedInfo | null = null
     let blockSeq: number | undefined
     if (task.status === 'blocked') {
@@ -1259,7 +1259,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     if (!task) return res
     const submissionId = formValue(form, '_submission') ?? ''
     const reason = formValue(form, '_reason') ?? ''
-    const r = deps.delivery.returnTask(
+    const r = await deps.delivery.returnTask(
       task.id,
       { submission_id: submissionId, reason },
       { caller: USER_CALLER },

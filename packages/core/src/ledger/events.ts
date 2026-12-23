@@ -272,6 +272,13 @@ export const eventPayloads = {
     submission_id: submissionId,
     reason: z.string().min(1).max(DECISION_TEXT_MAX).meta({ description: '退回原因' }),
   }),
+  // 查过就完成（add-auto-accept D1、D5）：只引用结果单与取证的第几次，不重复存检查结果。
+  'task.auto_accepted': z.strictObject({
+    submission_id: submissionId,
+    evidence_attempt: z.number().int().min(1).optional().meta({
+      description: '约定有中枢取证时：依据的是这份结果单第几次取证的"通过"',
+    }),
+  }),
   // ---- 角色领取（add-role-claims D10、D11、D13） ----
   'task.handed_off': z.strictObject({
     mode: z.enum(HANDOFF_MODES).meta({
@@ -427,9 +434,9 @@ export const eventPayloads = {
       .meta({ description: '上一轮卡住时上报的会话 id，下一次执行据此恢复' }),
   }),
   'task.requeued': z.strictObject({
-    reason: z.enum(['lease_expired', 'manual', 'input']).meta({
+    reason: z.enum(['lease_expired', 'manual', 'input', 'owner_return']).meta({
       description:
-        'lease_expired：允许重试的任务租约过期；manual：本人重新排队；input：已结束任务因名单内用户的 PR 评论恢复（harness-neutral 8.5，只由中枢写入）',
+        'lease_expired：允许重试的任务租约过期；manual：本人重新排队；input：已结束任务因名单内用户的 PR 评论恢复（harness-neutral 8.5，只由中枢写入）；owner_return：使用者退回了自动完成的交付任务（add-auto-accept D4）',
     }),
     pr_event_seq: z
       .number()
@@ -442,6 +449,19 @@ export const eventPayloads = {
     policy_version: policyVersionSchema.optional(),
     note: z.string().optional(),
     wake_plan: wakePlanField,
+    submission_id: submissionId
+      .optional()
+      .meta({ description: 'reason 为 owner_return 时：退回的是哪份自动完成的结果单' }),
+    return_reason: z
+      .string()
+      .min(1)
+      .max(DECISION_TEXT_MAX)
+      .optional()
+      .meta({ description: 'reason 为 owner_return 时：退回原因' }),
+    assignee: principalId.nullable().optional().meta({
+      description:
+        'reason 为 owner_return 时：重新指给的角色（只能是交这一版的角色）；空表示不指给任何人',
+    }),
   }),
   'task.cancel_requested': z.strictObject({ reason: z.string().optional() }),
   'task.cancelled': z.strictObject({
@@ -689,6 +709,7 @@ export const EVENT_SCOPES: Record<EventType, Scope> = {
   'task.checked': 'task',
   'task.accepted': 'task',
   'task.returned': 'task',
+  'task.auto_accepted': 'task',
   'task.handed_off': 'task',
   'task.claim_expired': 'task',
   'task.pickup_overdue': 'task',
@@ -873,6 +894,7 @@ export const TASK_EVENT_RULES: Readonly<
   'task.checked': { from: ['verifying'], to: 'unchanged' },
   'task.accepted': { from: ['verifying'], to: 'done' },
   'task.returned': { from: ['verifying'], to: 'running' },
+  'task.auto_accepted': { from: ['verifying'], to: 'done' },
   // 换手与试单结束的去向由载荷算出（见 `nextStatusOf`）；这里的 to 只是占位。
   'task.handed_off': { from: ['queued', 'running', 'blocked', 'verifying'], to: 'running' },
   'task.claim_expired': { from: ['running'], to: 'blocked' },
@@ -936,6 +958,7 @@ export const DELIVERY_ONLY_EVENT_TYPES = [
   'task.checked',
   'task.accepted',
   'task.returned',
+  'task.auto_accepted',
   'task.handed_off',
   'task.claim_expired',
   'task.pickup_overdue',
@@ -1029,10 +1052,10 @@ export function checkTaskEvent(
   }
   if (event.type === 'task.requeued' && current !== null) {
     const reason = (event.payload as EventPayload<'task.requeued'>).reason
-    // done 只能因名单内用户的 PR 评论恢复（input）；failed 可手动重试或因评论恢复。
+    // done 只能因名单内用户的 PR 评论恢复（input，托管），或使用者退回自动完成（owner_return，交付）；failed 可手动重试或因评论恢复。
     const expected =
       current === 'done'
-        ? ['input']
+        ? ['input', 'owner_return']
         : current === 'failed'
           ? ['manual', 'input']
           : current === 'blocked'

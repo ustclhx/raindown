@@ -175,7 +175,7 @@ describe('上报必须指明领取', () => {
     await e.submitted(task.id, claimId, { idempotency_key: 'hit' })
     // 退回后键命中旧提交仍可取回回执，这里确认三种请求对本人确实不同。
     must(
-      e.delivery.returnTask(
+      await e.delivery.returnTask(
         task.id,
         {
           submission_id: e.store.taskSubmissions(task.id)[0]?.submission_id,
@@ -212,7 +212,7 @@ describe('上报必须指明领取', () => {
     // 还原到已退回、进行中的状态，再用冒用身份重放三种请求。
     const sub = e.store.pendingSubmission(task.id)
     must(
-      e.delivery.returnTask(
+      await e.delivery.returnTask(
         task.id,
         { submission_id: sub?.submission_id, reason: '再看看' },
         {
@@ -277,7 +277,7 @@ describe('上报必须指明领取', () => {
     // 第一轮用键 k 交过一份并被退回，然后报失败。
     const firstSub = await e.submitted(task.id, old, { idempotency_key: 'k' })
     must(
-      e.delivery.returnTask(
+      await e.delivery.returnTask(
         task.id,
         { submission_id: firstSub, reason: '不对' },
         { caller: { kind: 'user' } },
@@ -375,16 +375,8 @@ describe('交结果单', () => {
       state: 'pending',
       duplicate: false,
       status: 'verifying',
-      checks: [
-        { index: 0, checker: 'required_fields', phase: 'intake', outcome: 'pass' },
-        {
-          index: 1,
-          checker: 'human_confirm',
-          phase: 'review',
-          outcome: 'needs_human',
-          prompt: '对照任务目标，看一眼产出是否符合',
-        },
-      ],
+      checks: [{ index: 0, checker: 'required_fields', phase: 'intake', outcome: 'pass' }],
+      waiting: 'owner',
     })
     expect(JSON.stringify(first)).not.toMatch(/submit_key|digest/)
     const second = must(await client.request('tasks-report', body, task.id))
@@ -472,7 +464,7 @@ describe('交结果单', () => {
     const claimId = await e.claim(task.id)
     const old = await e.submitted(task.id, claimId, { idempotency_key: 'same' })
     must(
-      e.delivery.returnTask(
+      await e.delivery.returnTask(
         task.id,
         { submission_id: old, reason: '缺截图' },
         { caller: { kind: 'user' } },
@@ -559,7 +551,7 @@ describe('重复提交与冲突', () => {
     const claimId = await e.claim(task.id)
     const id = await e.submitted(task.id, claimId)
     must(
-      e.delivery.returnTask(
+      await e.delivery.returnTask(
         task.id,
         { submission_id: id, reason: '缺少截图' },
         { caller: { kind: 'user' } },
@@ -584,7 +576,7 @@ describe('重复提交与冲突', () => {
     const claimId = await e.claim(task.id)
     const id = await e.submitted(task.id, claimId, { idempotency_key: 'a' })
     must(
-      e.delivery.returnTask(
+      await e.delivery.returnTask(
         task.id,
         { submission_id: id, reason: '再看看' },
         { caller: { kind: 'user' } },

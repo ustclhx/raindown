@@ -496,8 +496,8 @@ describe('在演示目录跑：--once 逐张处理并打印领取响应里的经
   test('签收的任务进经验、没签收的不进、换凭据后还在、换项目没有', async () => {
     const d = await startDemo()
     const newTask = async (goal: string, ws = 'ws/demo') =>
-      (await d.cli('task', 'new', goal, '--workspace', ws, '--assignee', 'aa')).doc.data.task
-        .id as string
+      (await d.cli('task', 'new', goal, '--workspace', ws, '--assignee', 'aa', '--sign-off')).doc
+        .data.task.id as string
     const once = async (credential?: string) =>
       (await d.bot('aa', ['--once'], credential)).out.join('\n')
 

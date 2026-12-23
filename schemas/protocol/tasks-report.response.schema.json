@@ -66,9 +66,10 @@
                         "returned",
                         "void",
                         "trial_closed",
-                        "auto_closed"
+                        "auto_closed",
+                        "auto_accepted"
                       ],
-                      "description": "结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 作废（取消或换手）、trial_closed 试单自动结束、auto_closed 审查交了就结束（没有签收人）"
+                      "description": "结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 作废（取消或换手）、trial_closed 试单自动结束、auto_closed 审查交了就结束（没有签收人）、auto_accepted 检查都通过后自动完成（没有经过使用者确认）"
                     },
                     "duplicate": {
                       "type": "boolean",
@@ -367,6 +368,21 @@
                       ],
                       "additionalProperties": false,
                       "description": "对结果单的签收或退回"
+                    },
+                    "waiting": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "owner",
+                            "evidence"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "这一版还在等什么：owner 等使用者签收或退回，evidence 等中枢查完（通过就自动完成）；已有结论为 null"
                     }
                   },
                   "required": [
@@ -376,7 +392,8 @@
                     "state",
                     "duplicate",
                     "status",
-                    "checks"
+                    "checks",
+                    "waiting"
                   ],
                   "additionalProperties": false
                 }
@@ -420,9 +437,10 @@
                         "returned",
                         "void",
                         "trial_closed",
-                        "auto_closed"
+                        "auto_closed",
+                        "auto_accepted"
                       ],
-                      "description": "结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 作废（取消或换手）、trial_closed 试单自动结束、auto_closed 审查交了就结束（没有签收人）"
+                      "description": "结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 作废（取消或换手）、trial_closed 试单自动结束、auto_closed 审查交了就结束（没有签收人）、auto_accepted 检查都通过后自动完成（没有经过使用者确认）"
                     },
                     "duplicate": {
                       "type": "boolean",
@@ -721,6 +739,21 @@
                       ],
                       "additionalProperties": false,
                       "description": "对结果单的签收或退回"
+                    },
+                    "waiting": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "owner",
+                            "evidence"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "这一版还在等什么：owner 等使用者签收或退回，evidence 等中枢查完（通过就自动完成）；已有结论为 null"
                     }
                   },
                   "required": [
@@ -730,7 +763,8 @@
                     "state",
                     "duplicate",
                     "status",
-                    "checks"
+                    "checks",
+                    "waiting"
                   ],
                   "additionalProperties": false
                 }

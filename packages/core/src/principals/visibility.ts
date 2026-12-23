@@ -5,6 +5,7 @@ import {
   publicTaskKnowledgeSchema,
   type TaskKnowledge,
 } from '../kb/knowledge.ts'
+import { taskAssignee } from '../ledger/auto-accept.ts'
 import { taskId } from '../ledger/common.ts'
 import type { ClaimView, TrialStep } from '../ledger/delivery.ts'
 import { ROLE_LIST_LIMIT_MAX } from '../ledger/protocol.ts'
@@ -49,7 +50,7 @@ export function visibilityTask(src: VisibilityTask): VisibilityTask {
   }
 }
 
-/** 完整任务视图 → 判定字段（与账本行的列含义相同：指派与试单标记取自交付合同）。 */
+/** 完整任务视图 → 判定字段（与账本行的列含义相同：指派取现在指给的角色，试单标记取自交付合同）。 */
 export function visibilityOfTask(task: TaskView): VisibilityTask {
   const c = task.contract
   return visibilityTask({
@@ -57,7 +58,7 @@ export function visibilityOfTask(task: TaskView): VisibilityTask {
     kind: c.kind,
     workspace: task.workspace,
     status: task.status,
-    assignee: c.kind === 'delivery' ? (c.assignee ?? null) : null,
+    assignee: taskAssignee(task),
     trial_run: c.kind === 'delivery' ? (c.trial?.run_id ?? null) : null,
     trial_part: c.kind === 'delivery' ? (c.trial?.part ?? null) : null,
   })

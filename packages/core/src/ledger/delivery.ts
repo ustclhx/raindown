@@ -66,7 +66,7 @@ export type ClaimState = (typeof CLAIM_STATES)[number]
 export const claimState = z.enum(CLAIM_STATES).meta({ description: '领取状态：有效或已结束' })
 
 /**
- * 领取结束的原因：签收完成 `done`、失败 `failed`、取消 `cancelled`、到期 `expired`、
+ * 领取结束的原因：任务完成 `done`（签收或自动完成）、失败 `failed`、取消 `cancelled`、到期 `expired`、
  * 换手 `handed_off`、试单结束 `trial_finished`（add-role-claims D10–D13）；
  * 审查任务交了就结束 `auto_closed`、审查被原任务的新结果单取代 `superseded`
  * （add-observations-and-triage D15：只有仍有效的领取会以它结束，已过期或已换手的保留原因）。
@@ -85,7 +85,7 @@ export const CLAIM_END_REASONS = [
 export type ClaimEndReason = (typeof CLAIM_END_REASONS)[number]
 export const claimEndReason = z.enum(CLAIM_END_REASONS).meta({
   description:
-    '领取结束的原因：done 签收完成、failed 失败、cancelled 取消、expired 到期、handed_off 换手、trial_finished 试单结束、auto_closed 审查交了就结束、superseded 审查被新结果单取代',
+    '领取结束的原因：done 任务已完成（签收或自动完成）、failed 失败、cancelled 取消、expired 到期、handed_off 换手、trial_finished 试单结束、auto_closed 审查交了就结束、superseded 审查被新结果单取代',
 })
 
 /** 一次领取（`task show` 的领取记录、任务视图里的有效领取）。 */
@@ -284,11 +284,12 @@ export const SUBMISSION_STATES = [
   'void',
   'trial_closed',
   'auto_closed',
+  'auto_accepted',
 ] as const
 export type SubmissionState = (typeof SUBMISSION_STATES)[number]
 export const submissionState = z.enum(SUBMISSION_STATES).meta({
   description:
-    '结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 作废（取消或换手）、trial_closed 试单自动结束、auto_closed 审查交了就结束（没有签收人）',
+    '结果单状态：pending 待验收、accepted 已签收、returned 已退回、void 作废（取消或换手）、trial_closed 试单自动结束、auto_closed 审查交了就结束（没有签收人）、auto_accepted 检查都通过后自动完成（没有经过使用者确认）',
 })
 
 /** 结果单的代交对象：人参与的角色用代交凭据交时为 user，其余为空（add-role-claims D12）。 */
@@ -351,6 +352,10 @@ export const submissionReceipt = z
     status: taskStatus.meta({ description: '任务当前状态' }),
     checks: z.array(checkResult),
     decision: submissionDecision.optional(),
+    waiting: z.enum(['owner', 'evidence']).nullable().meta({
+      description:
+        '这一版还在等什么：owner 等使用者签收或退回，evidence 等中枢查完（通过就自动完成）；已有结论为 null',
+    }),
   })
   .meta({ description: '交结果的回执' })
 export type SubmissionReceipt = z.infer<typeof submissionReceipt>

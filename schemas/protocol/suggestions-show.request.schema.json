@@ -32,6 +32,13 @@
         "true",
         "false"
       ]
+    },
+    "owner_sign_off": {
+      "type": "string",
+      "enum": [
+        "true",
+        "false"
+      ]
     }
   },
   "additionalProperties": false,

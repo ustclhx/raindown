@@ -679,6 +679,7 @@ describe('在演示目录用假时钟跑：演示 bot --task 与取证没通过'
         'demo-fix',
         '--assignee',
         'aa',
+        '--sign-off',
       )
       expect(r.exit).toBe(0)
       return r.doc.data.task.id as string

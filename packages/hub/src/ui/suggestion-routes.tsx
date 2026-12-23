@@ -395,7 +395,8 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       if (
         !pinned ||
         (roleId !== null && !role) ||
-        fingerprintOf(record, role, pinned, cand.readonly) !== cand.fingerprint ||
+        fingerprintOf(record, role, pinned, cand.readonly, cand.owner_sign_off) !==
+          cand.fingerprint ||
         hide(cand.goal) !== cand.goal
       ) {
         problem = '预览和要建的任务不一致，无法批准。请刷新页面，核对目标、角色和交付约定。'

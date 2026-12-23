@@ -303,7 +303,7 @@ describe('建议（suggestions"与知识差异共用的部分"）', () => {
     expect(suggestionDigest({ ...content, why: '别的理由' })).not.toBe(d)
   })
 
-  test('指纹覆盖最终任务的全部内容：改只读、改执行人（含它的能力）、改约定版本、改目标各让指纹变化', () => {
+  test('指纹覆盖最终任务的全部内容：改只读、改要不要亲自看、改执行人（含它的能力）、改约定版本、改目标各让指纹变化', () => {
     const base: FingerprintInput = {
       kind: 'task',
       id: 'sg-0123456789ab',
@@ -326,6 +326,7 @@ describe('建议（suggestions"与知识差异共用的部分"）', () => {
     }
     const variants = [
       { ...base, readonly: true },
+      { ...base, owner_sign_off: true },
       { ...base, assignee: fixer },
       { ...base, assignee: { ...fixer, can: ['task_create'] } },
       { ...base, assignee: { ...fixer, reads_external: true } },

@@ -88,7 +88,9 @@ const text = async (...args: string[]) => {
 }
 
 async function newTask(goal = '整理周报'): Promise<string> {
-  const out = JSON.parse((await run('task', 'new', goal, '--workspace', WS, '--json')).stdout)
+  const out = JSON.parse(
+    (await run('task', 'new', goal, '--workspace', WS, '--sign-off', '--json')).stdout,
+  )
   return out.data.task.id as string
 }
 async function roleClaim(n: number, id: string): Promise<string> {

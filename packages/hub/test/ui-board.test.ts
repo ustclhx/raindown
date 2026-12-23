@@ -64,7 +64,7 @@ describe.each(LAYOUTS)('看板（%s 排列）', (layout) => {
     const make = async (workspace: string) =>
       must(await e.delivery.createTask({ goal: '一件小事', workspace }, user)).task
     const cancel = (id: string) => must(e.tasks.cancelTask(id, user))
-    // 很早建、最后才签收的一张。
+    // 很早建、最后才完成的一张。
     const early = await make(WS)
     const earlyClaim = must(e.delivery.claimTask(early.id, {}, user)).claim.claim_id
     for (let i = 0; i < 58; i++) cancel((await make(WS)).id)
@@ -81,7 +81,8 @@ describe.each(LAYOUTS)('看板（%s 排列）', (layout) => {
     )
     const cancelled = await make(WS)
     cancel(cancelled.id)
-    const submitted = must(
+    // 普通任务交齐就自动完成，此刻才结束。
+    must(
       e.delivery.report(
         early.id,
         {
@@ -93,8 +94,6 @@ describe.each(LAYOUTS)('看板（%s 排列）', (layout) => {
         user,
       ),
     )
-    const sid = 'submission' in submitted ? submitted.submission.submission_id : ''
-    must(e.delivery.acceptTask(early.id, { submission_id: sid }, user))
 
     const ws = boardCards((await board(e, layout, WS)).html).filter((c) => c.column === 'done')
     expect(ws).toHaveLength(50)

@@ -293,11 +293,13 @@ describe('默认交付约定', () => {
     const loaded = loadDeliverable(home, 'general', { registeredSecrets: NO_REGISTERED_SECRETS })
     if (!loaded.ok) throw new Error(loaded.error.message)
     // 默认约定的版本固定：模板被改动时这里会提醒同步设计文档 D2。
-    expect(loaded.data.version).toBe('9346826a13aaf556')
+    expect(loaded.data.version).toBe('6584c6d6fc1d3184')
     const spec = loaded.data.spec
     expect(spec.fields.map((f) => f.name)).toEqual(['output', 'evidence'])
     const required = spec.checks.find((c) => c.checker === 'required_fields')
     expect(required?.params).toEqual({ fields: ['output'] })
+    // 查过就完成（add-auto-accept D4）：默认约定不要求人工确认，要亲自看由建任务时定。
+    expect(spec.checks.map((c) => c.checker)).toEqual(['required_fields'])
     expect((await git(join(home, 'config'), ['ls-files'])).stdout).toContain(
       'deliverables/general.yaml',
     )

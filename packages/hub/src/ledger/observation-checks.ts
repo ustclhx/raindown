@@ -1,4 +1,5 @@
 import {
+  type CheckResult,
   type EventPayload,
   type EvidenceAttemptFact,
   evidenceAckProblem,
@@ -19,8 +20,11 @@ import {
   reviewGroup,
   roleActor,
   type SqlValue,
+  type SubmissionOutcome,
   type SuggestionCreated,
   scheduleGroup,
+  signOffReason,
+  submissionOutcome,
   type TaskStatus,
   TERMINAL_STATUSES,
   triageGroup,
@@ -75,6 +79,12 @@ function hubProbeChecks(pinned: PinnedDeliverable | undefined) {
   return (pinned?.spec.checks ?? []).filter((c) => c.checker === HUB_PROBE_CHECKER)
 }
 
+/** 结果单的去向；`auto` 且约定有中枢取证时带依据的是第几次。 */
+export interface Settlement {
+  outcome: SubmissionOutcome
+  evidence_attempt?: number
+}
+
 export interface ObservationChecks {
   validate(
     draft: LedgerEventDraft,
@@ -84,6 +94,11 @@ export interface ObservationChecks {
   openReviews(taskId: string): string[]
   /** 写入收口：一批写完之后核对同批配对。 */
   finishBatch(written: readonly LedgerEvent[]): Result<never> | null
+  /**
+   * 一份结果单按账本事实该怎么结束（add-auto-accept D1）：合同、约定副本、检查结果、最新一次取证。
+   * 试单、自动化开的审查、托管任务与没有检查记录的为 null。
+   */
+  settlement(taskId: string, submissionId: string, bound: number): Settlement | null
   /** 某张任务在序号上界之前的全部取证尝试（D22：按任务历史回查，不只看投影）。 */
   evidenceAttempts(taskId: string, bound: number): EvidenceAttemptFact[]
 }
@@ -188,6 +203,29 @@ export function createObservationChecks(q: {
       )
     }
     return attempts
+  }
+
+  function settlement(taskId: string, submissionId: string, bound: number): Settlement | null {
+    const t = created(taskId, bound)
+    if (t === null || t.payload.review_of !== undefined) return null
+    const c = t.payload.contract
+    if (c.kind !== 'delivery' || c.trial !== undefined) return null
+    const row = get<{ checks_json: string | null }>(
+      'SELECT checks_json FROM task_submissions WHERE task_id = ? AND submission_id = ?',
+      taskId,
+      submissionId,
+    )
+    if (!row?.checks_json) return null
+    const status =
+      hubProbeChecks(t.payload.deliverable).length > 0
+        ? evidenceStatusOf(evidenceAttempts(taskId, bound), submissionId)
+        : null
+    const outcome = submissionOutcome({
+      sign_off: signOffReason(c, t.payload.deliverable),
+      checks: JSON.parse(row.checks_json) as CheckResult[],
+      evidence: status,
+    })
+    return { outcome, ...(status === null ? {} : { evidence_attempt: status.attempt }) }
   }
 
   // ---------- task.created 的新字段（D14） ----------
@@ -554,6 +592,14 @@ export function createObservationChecks(q: {
         ) {
           return invalid('批准的效果与建出的任务对不上')
         }
+        // 提议里要求亲自看的，建出的任务不能把它去掉（add-auto-accept D3）。
+        if (
+          (JSON.parse(s.payload_json) as Extract<SuggestionCreated, { kind: 'task' }>).task
+            .owner_sign_off === true &&
+          !(t.payload.contract.kind === 'delivery' && t.payload.contract.owner_sign_off === true)
+        ) {
+          return invalid('建议里要求亲自看，建出的任务不能去掉这一条')
+        }
         if (
           batch !== null &&
           (batch.at(-1)?.type !== 'task.created' || batch.at(-1)?.task_id !== p.effect.task)
@@ -821,6 +867,32 @@ export function createObservationChecks(q: {
         )
           return invalid('日报提醒必须对应同批在先且需要提醒的日报')
       }
+      if (e.type === 'task.auto_accepted') {
+        // 自动完成只跟在刚写下的检查或取证通过之后，同一批里写（add-auto-accept D1、D2）。
+        const prev = written[i - 1]
+        const follows =
+          prev?.task_id === e.task_id &&
+          ((prev?.type === 'task.checked' &&
+            prev.payload.submission_id === e.payload.submission_id) ||
+            (prev?.type === 'task.evidence_checked' &&
+              prev.payload.phase === 'finished' &&
+              prev.payload.submission_id === e.payload.submission_id &&
+              prev.payload.attempt === e.payload.evidence_attempt))
+        if (!follows) return invalid('自动完成要与检查或取证的结果同批写入，并紧跟在它后面')
+      }
+      if (
+        e.task_id !== undefined &&
+        (e.type === 'task.checked' ||
+          (e.type === 'task.evidence_checked' && e.payload.phase === 'finished'))
+      ) {
+        const sub = e.payload.submission_id
+        if (
+          submissionOf(e.task_id, sub)?.state === 'pending' &&
+          settlement(e.task_id, sub, Number.MAX_SAFE_INTEGER)?.outcome === 'auto'
+        ) {
+          return invalid('检查都通过、不用亲自看的任务要同批写入自动完成')
+        }
+      }
       if (e.type === 'task.submitted' && e.task_id) {
         const meta = get<{ review: number; probe: number }>(
           `SELECT json_extract(payload_json,'$.review_of') IS NOT NULL AS review,
@@ -850,5 +922,5 @@ export function createObservationChecks(q: {
     return null
   }
 
-  return { validate, finishBatch, evidenceAttempts, openReviews }
+  return { validate, finishBatch, evidenceAttempts, openReviews, settlement }
 }

@@ -125,6 +125,7 @@ async function start(roles: WakeRoleSpec[] = Object.values(SPECS)): Promise<Env>
       const r = await h.call('POST', '/v1/delivery-tasks', h.userToken, {
         goal: '整理周报',
         workspace: WS,
+        owner_sign_off: true,
         ...o,
       })
       if (r.status !== 200 && r.status !== 201) throw new Error(`建任务 ${r.status}`)
@@ -811,7 +812,7 @@ describe('原任务页与审查任务页', () => {
       有审查一节: before.text.includes('审查'),
       已开待交: before.text.includes('（reviewer） 来审'),
       签收区: before.text.includes('审查还没交，你可以现在签收'),
-      原任务照常要签收: before.text.includes('还没有签收') && before.text.includes('要本人确认'),
+      原任务照常要签收: before.text.includes('还没有签收'),
       不是签收: before.text.includes('不是签收'),
     })
     const c = await env.claim(r, REVIEWER)

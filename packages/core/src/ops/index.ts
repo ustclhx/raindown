@@ -158,9 +158,10 @@ export const operations = [
 export const COMMAND_GROUP_HELP: Readonly<Record<string, string>> = {
   task: [
     '任务有两种：',
-    '- 交付任务：你写清要做成什么，有人领取、做完交一份结果单，再由你签收或退回。',
+    '- 交付任务：你写清要做成什么，有人领取、做完交一份结果单，检查都通过就自动完成。',
     '  用 task new 建，task claim 领，report --file 交结果单，task show 看结果单，',
-    '  task accept 签收、task return 退回（都要写上结果单的提交编号）。',
+    '  想亲自看过才算完成的，建任务时加 --sign-off；交付约定里有人工确认的、检查没通过的，也等你签收。',
+    '  task accept 签收、task return 退回（都要写上结果单的提交编号）；自动完成的不对也用 task return 退回。',
     '  交结果单要填什么、怎么验收，写在数据目录的 config/deliverables/ 下（默认是 general.yaml）。',
     '  你可以建任务、领取和交结果单。角色可以领取和交结果单，只有开通建任务能力的角色才能建任务。',
     '  签收、退回和换手只能你本人做。换手请先用 task show 查看最近一次领取编号，再用 task handoff。',

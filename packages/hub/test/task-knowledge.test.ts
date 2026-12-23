@@ -119,7 +119,7 @@ const asRole = (h: WakeHub, n: number, method: string, path: string, body?: unkn
   h.call(method, path, roleSecret(n), body)
 
 async function createTask(h: WakeHub, body: Record<string, unknown> = {}, n?: number) {
-  const req = { goal: '整理周报', workspace: WS, ...body }
+  const req = { goal: '整理周报', workspace: WS, owner_sign_off: true, ...body }
   const r =
     n === undefined
       ? await user(h, 'POST', '/v1/delivery-tasks', req)

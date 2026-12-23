@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { localDate, snapshotOf, subjectKey } from '@raindown/core'
 import { JUDGE_FAILED_NOTE } from '../src/automation/index.ts'
+import { createDeliveryService } from '../src/delivery/service.ts'
 import { createTaskService } from '../src/ledger/tasks.ts'
 import {
   type AutoEnv,
@@ -13,7 +14,7 @@ import {
   triageRule,
   WS,
 } from './automation-fixtures.ts'
-import { anyRole } from './ledger-helpers.ts'
+import { anyRole, must } from './ledger-helpers.ts'
 import { cleanRoots, writePrincipal } from './roles-fixtures.ts'
 
 /**
@@ -335,6 +336,61 @@ describe('同类同时只开一张', () => {
     e.close(t2)
     const again = await tasks.retryTask(t1, { actor: 'user', caller: { kind: 'user' } })
     expect(again.ok).toBe(true)
+  })
+})
+
+describe('退回自动完成的分诊任务撞上同一故障', () => {
+  test('T1 自动完成后复发开了 T2：退回 T1 返回 group_busy 指向 T2，T1 仍是自动完成；T2 结束后能退回', async () => {
+    const e = await setup({
+      rules: [
+        triageRule({
+          if: { check: 'consecutive_failures', n: 1 },
+          per_day: 5,
+          // 分诊约定自带人工确认，不会自动完成；换成只查必填项的通用约定。
+          // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
+          then: { open: 'triage', goal: '看一下 {source}', deliverable: 'general' },
+        }),
+      ],
+    })
+    const delivery = createDeliveryService({
+      ledger: e.ledger,
+      home: e.home,
+      workspaceExists: () => true,
+      now: () => e.clock.t,
+    })
+    const caller = { caller: { kind: 'user' as const } }
+    step(e)
+    await e.put([fail()])
+    const [t1] = e.tasks() as [string]
+    const claim = must(delivery.claimTask(t1, {}, caller)).claim
+    must(
+      delivery.report(
+        t1,
+        {
+          claim_id: claim.claim_id,
+          status: 'ready',
+          summary: '查清了',
+          fields: { output: '见记录' },
+        },
+        caller,
+      ),
+    )
+    expect(e.ledger.getTask(t1)?.status).toBe('done')
+    const submission_id = e.ledger.taskSubmissions(t1)[0]?.submission_id as string
+    step(e)
+    await e.put([good()])
+    step(e)
+    await e.put([fail()])
+    const t2 = e.tasks()[1] as string
+    expect(typeof t2).toBe('string')
+    const seq = e.ledger.seq()
+    const back = () => delivery.returnTask(t1, { submission_id, reason: '没查对' }, caller)
+    const r = await back()
+    expect(r.ok ? null : [r.error.code, r.error.details]).toEqual(['group_busy', { task: t2 }])
+    expect(e.ledger.seq()).toBe(seq)
+    expect(e.ledger.taskSubmissions(t1)[0]?.state).toBe('auto_accepted')
+    e.close(t2)
+    expect(must(await back()).task.status).toBe('queued')
   })
 })
 

@@ -55,6 +55,10 @@ export const taskSuggestionContent = z
     goal: textBetween(1, DELIVERY_GOAL_MAX, '目标').meta({ description: '要做成什么' }),
     deliverable: deliverableName.optional().meta({ description: '交付约定名；缺省按建任务的规则' }),
     assignee: principalId.optional().meta({ description: '建议的执行人；不写表示不指派' }),
+    owner_sign_off: z
+      .literal(true)
+      .optional()
+      .meta({ description: '要使用者亲自看过结果才算完成；只能写 true，不需要就不写' }),
   })
   .meta({ description: '要做的一件事' })
 
@@ -267,6 +271,8 @@ export interface FingerprintParts {
     deliverable: { name: string; version: string }
     assignee: FingerprintAssignee
     readonly: boolean
+    /** 要不要使用者亲自看（add-auto-accept D3）；不给按不要。 */
+    owner_sign_off?: boolean | undefined
   }
   /**
    * 知识差异（D5）：级、路径、按当前提交推导的项目、当前提交里这份文件的摘要（基线）、全文摘要、
@@ -307,6 +313,7 @@ export const FINGERPRINT_PARTS: {
             reads_external: i.assignee.reads_external,
           },
     readonly: i.readonly,
+    owner_sign_off: i.owner_sign_off === true,
   }),
   kb_diff: (i) => ({
     tier: i.tier,

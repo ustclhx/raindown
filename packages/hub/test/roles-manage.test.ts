@@ -427,7 +427,7 @@ describe('删除后同类别重建，新凭据续交原领取（add-role-claims 
       const home = await seeded()
       let h = await startHub(home)
       const created = await h.call('/v1/delivery-tasks', {
-        body: { goal: '整理周报', workspace: 'ws/demo' },
+        body: { goal: '整理周报', workspace: 'ws/demo', owner_sign_off: true },
       })
       const id = (created.body.data as { task: { id: string } }).task.id
       const claimed = await h.call(`/v1/tasks/${id}/claim`, { token: roleSecret(oldN), body: {} })

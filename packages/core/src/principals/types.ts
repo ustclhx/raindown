@@ -80,12 +80,12 @@ export const CAPABILITY_TOOLS = {
   task_create: {
     tool: 'task_create',
     description:
-      '在你能进的项目里建一张交付任务：写清目标（goal）和项目（workspace），可用 assignee 指给某个角色（指给它后其他角色不能领）。任务由人或角色领取、交结果单，最后由使用者本人签收；用同一个 idempotency_key 重试会返回原来那张任务',
+      '在你能进的项目里建一张交付任务：写清目标（goal）和项目（workspace），可用 assignee 指给某个角色（指给它后其他角色不能领）。任务由人或角色领取、交结果单，检查都通过就自动完成；要使用者亲自看过才算完成的写 owner_sign_off: true；用同一个 idempotency_key 重试会返回原来那张任务',
   },
   task_propose: {
     tool: 'task_propose',
     description:
-      '发现要改代码、配置、规范或技能的事时，提一条建议，由使用者本人批准或驳回：写项目（workspace）、要做的事（goal，可选交付约定 deliverable 与执行人 assignee）、理由（why）、涉及什么（touches：code、config、spec、skill、other），可写出自哪张任务（from_task）、取代自己之前哪一条还没处理的建议（replaces）。批准后才会建任务；每个项目最多 20 条待批',
+      '发现要改代码、配置、规范或技能的事时，提一条建议，由使用者本人批准或驳回：写项目（workspace）、要做的事（goal，可选交付约定 deliverable 与执行人 assignee）、理由（why）、涉及什么（touches：code、config、spec、skill、other），要使用者亲自看过结果才算完成的写 owner_sign_off: true，可写出自哪张任务（from_task）、取代自己之前哪一条还没处理的建议（replaces）。批准后才会建任务；每个项目最多 20 条待批',
   },
   data_put: {
     tool: 'data_put',

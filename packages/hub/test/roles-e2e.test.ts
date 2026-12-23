@@ -104,8 +104,15 @@ async function rejected(
 }
 
 const newTask = async (over: Record<string, unknown> = {}) =>
-  ok(await asUser('/v1/delivery-tasks', { goal: '整理周报', workspace: WS, ...over }), 201).task
-    .id as string
+  ok(
+    await asUser('/v1/delivery-tasks', {
+      goal: '整理周报',
+      workspace: WS,
+      owner_sign_off: true,
+      ...over,
+    }),
+    201,
+  ).task.id as string
 const show = async (id: string) => ok(await asUser(`/v1/tasks/${id}`))
 const claimAs = async (role: string, id: string) =>
   ok(await asRole(role, `/v1/tasks/${id}/claim`, {})).claim.claim_id as string
@@ -793,6 +800,7 @@ describe('12.1 第 5 步：代交与签收', () => {
         delegate: c.delegate,
       }
       expect(d.record).toEqual({
+        auto_accepted: false,
         handled_by: `role:${c.role}`,
         handled_active: false,
         submitted: {
@@ -1173,6 +1181,7 @@ describe('12.1 第 8 步：放回待领、接管、作废待验收结果单（PR
     ok(await asUser(`/v1/tasks/${id}/accept`, { submission_id: s }))
     const d = (await show(id)).delivery
     expect(d.record).toEqual({
+      auto_accepted: false,
       handled_by: 'role:helper-a',
       handled_active: false,
       submitted: {

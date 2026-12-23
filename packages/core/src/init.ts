@@ -44,10 +44,12 @@ interface RepoFile {
 }
 
 /** 默认交付约定（add-delivery-tasks D2），与设计文档里的默认文件逐字一致，可直接被 `loadDeliverable` 加载。 */
-const GENERAL_DELIVERABLE_YAML = `# 通用交付约定：交结果时要填什么、谁来验收。
+const GENERAL_DELIVERABLE_YAML = `# 通用交付约定：交结果时要填什么、怎么检查。
+# 必填项交齐就自动完成。想每张都亲自看，在 checks 里加一条 checker: human_confirm；
+# 只想亲自看某一张，建任务时勾上"我要亲自看"。
 # 改这个文件只影响之后新建的任务，已经建好的任务用建任务时固定的那一份。
 title: 通用交付
-description: 适合大多数一次性的工作，交的时候说清产出在哪，验收的人看一眼。
+description: 适合大多数一次性的工作，交的时候说清产出在哪。
 fields:
   - name: output
     label: 产出在哪
@@ -56,16 +58,13 @@ fields:
     max_length: 2000
   - name: evidence
     label: 证据线索
-    help: 能帮验收的人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>
+    help: 能帮人核对的线索，一行一条：网址、commit:<提交编号> 或 path:<相对路径>
     type: evidence
     max_items: 5
 checks:
   - checker: required_fields
     params:
       fields: [output]
-  - checker: human_confirm
-    params:
-      prompt: 对照任务目标，看一眼产出是否符合
 observation: null
 `
 

@@ -93,8 +93,9 @@ const CLOSING: Partial<Record<LedgerEvent['type'], InboxCloseReason>> = {
   'task.requeued': 'task_queued',
   'task.requeued_with_reply': 'task_queued',
   'task.done': 'task_done',
-  // 交付任务的签收（D7）与其他终态一样关闭条目与提醒。
+  // 交付任务的签收（D7）与其他终态一样关闭条目与提醒；自动完成也是（只关旧的，不开新的）。
   'task.accepted': 'task_done',
+  'task.auto_accepted': 'task_done',
   'task.failed': 'task_failed',
   'task.cancelled': 'task_cancelled',
 }
@@ -153,6 +154,7 @@ export function pickRoundEndReason(e: LedgerEvent): InboxCloseReason | null {
       return 'task_cancelled'
     case 'task.done':
     case 'task.accepted':
+    case 'task.auto_accepted':
       return 'task_done'
     case 'task.failed':
       return 'task_failed'
@@ -696,6 +698,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
       }),
       ...(e.type === 'task.done' ||
       e.type === 'task.accepted' ||
+      e.type === 'task.auto_accepted' ||
       e.type === 'task.failed' ||
       e.type === 'task.cancelled'
         ? closeRetryDrafts(task, e, reason)
@@ -1062,6 +1065,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
             event.seq > sourceSeq &&
             (event.type === 'task.done' ||
               event.type === 'task.accepted' ||
+              event.type === 'task.auto_accepted' ||
               event.type === 'task.failed' ||
               event.type === 'task.cancelled'),
         )

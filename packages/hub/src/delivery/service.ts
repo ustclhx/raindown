@@ -58,6 +58,7 @@ import {
   type Principal,
   type ProbeSnapshot,
   type Provenance,
+  parseRoleActor,
   permits,
   planWake,
   policyActionsOf,
@@ -67,6 +68,7 @@ import {
   type RegisteredSecrets,
   type RejectedAfterEnd,
   type Result,
+  type ReturnUnassignedReason,
   type RoleCreatedTask,
   raindownPaths,
   readSource,
@@ -77,9 +79,12 @@ import {
   type SubmissionReceipt,
   type SubmissionView,
   sheetDigest,
+  signOffReason,
+  submissionOutcome,
   submitKey,
   type TaskDeliveryDetail,
   type TaskView,
+  taskAssignee,
   taskKnowledgeOf,
   taskNotFound,
   toReportQuestion,
@@ -90,6 +95,7 @@ import {
   workspaceProblemText,
 } from '@raindown/core'
 import type { z } from 'zod'
+import type { Settlement } from '../ledger/observation-checks.ts'
 import { knownSecretRedactor } from '../ledger/scrub.ts'
 import type { EventInput, LedgerStore, SubmissionRecord } from '../ledger/store.ts'
 import { isReservedIdempotencyKey } from '../ledger/task-rules.ts'
@@ -138,6 +144,8 @@ export type DeliveryLedger = Pick<
   | 'taskSubmissions'
   | 'submissionByKey'
   | 'pendingSubmission'
+  | 'submissionSettlement'
+  | 'openAutomationTask'
   | 'taskEvents'
   | 'trialRun'
   | 'evidenceAttempts'
@@ -234,7 +242,8 @@ export interface DeliveryService {
   claimTask(id: string, body: unknown, opts: { caller: Caller }): Result<ClaimTaskData>
   report(id: string, body: unknown, opts: { caller: Caller }): Result<DeliveryReportData>
   acceptTask(id: string, body: unknown, opts: { caller: Caller }): Result<DecideTaskData>
-  returnTask(id: string, body: unknown, opts: { caller: Caller }): Result<DecideTaskData>
+  /** 退回待验收的结果单，或退回已自动完成的任务（重新排队，指回交这一版的角色）。 */
+  returnTask(id: string, body: unknown, opts: { caller: Caller }): Promise<Result<DecideTaskData>>
   handoff(id: string, body: unknown, opts: { caller: Caller }): Promise<Result<HandoffTaskData>>
 }
 
@@ -296,14 +305,26 @@ export function claimPolicy(
 
 /**
  * 建任务的幂等命中（两个入口共用，D13）：同种、同项目返回原任务；跨种类或跨项目返回
- * `idempotency_conflict`，且不返回原任务的任何内容。
+ * `idempotency_conflict`，且不返回原任务的任何内容。交付任务"要不要亲自看"不同时同样冲突。
  */
 export function idempotencyHit(
   hit: TaskView | null,
-  want: { kind: 'managed' | 'delivery'; workspace: string },
+  want: { kind: 'managed' | 'delivery'; workspace: string; owner_sign_off?: boolean },
 ): Result<TaskView | null> {
   if (!hit) return ok(null)
-  if (hit.contract.kind === want.kind && hit.workspace === want.workspace) return ok(hit)
+  if (hit.contract.kind === want.kind && hit.workspace === want.workspace) {
+    // 同一个键、"要不要亲自看"却不同：不能悄悄返回另一种要求的任务（add-auto-accept D3）。旧任务没有这一项，不比。
+    const had = hit.contract.kind === 'delivery' ? hit.contract.owner_sign_off : undefined
+    if (had !== undefined && want.owner_sign_off !== undefined && had !== want.owner_sign_off) {
+      return fail(
+        'failure',
+        'idempotency_conflict',
+        '这个幂等键已经建过一张任务，但"要不要使用者亲自看"与这次不同；请换一个键，或改成与上次一样',
+        { field: 'owner_sign_off' },
+      )
+    }
+    return ok(hit)
+  }
   return fail(
     'failure',
     'idempotency_conflict',
@@ -329,7 +350,8 @@ export function roleCreatedTask(task: TaskView, roleId: string): RoleCreatedTask
     deliverable: task.deliverable
       ? { name: task.deliverable.name, version: task.deliverable.version }
       : null,
-    assignee: c.kind === 'delivery' ? (c.assignee ?? null) : null,
+    assignee: taskAssignee(task),
+    owner_sign_off: signOffReason(c, task.deliverable) !== null,
     parent: c.parent ?? null,
     idempotency_key:
       key === undefined ? null : key.startsWith(prefix) ? key.slice(prefix.length) : key,
@@ -363,6 +385,7 @@ export function deliveryRecord(
       sub?.state === 'accepted' && sub.decision
         ? { by: sub.decision.by, self_confirmed: sub.decision.self_confirmed ?? false }
         : null,
+    auto_accepted: sub?.state === 'auto_accepted',
   }
 }
 
@@ -522,6 +545,7 @@ function receiptOf(
   sub: SubmissionView | SubmissionRecord,
   status: TaskView['status'],
   duplicate: boolean,
+  settlement: Settlement | null,
 ): SubmissionReceipt {
   return {
     task_id: sub.task_id,
@@ -532,6 +556,8 @@ function receiptOf(
     status,
     checks: sub.checks ?? [],
     ...(sub.decision ? { decision: sub.decision } : {}),
+    waiting:
+      sub.state !== 'pending' ? null : settlement?.outcome === 'evidence' ? 'evidence' : 'owner',
   }
 }
 
@@ -627,14 +653,21 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           : { kind: 'user' },
     })
 
-  /** 签收与退回共用：解析请求、核任务与当前待验收的结果单。 */
-  function decision<T extends { submission_id: string }>(
+  const notVerifying = (task: TaskView) =>
+    fail('failure', 'not_verifying', `任务状态为 ${task.status}，没有待验收的结果单`, {
+      status: task.status,
+    })
+  const settlementOf = (sub: { task_id: string; submission_id: string }) =>
+    ledger.submissionSettlement(sub.task_id, sub.submission_id)
+
+  /** 签收与退回共用：认身份、解析请求、核任务归属。 */
+  function decisionRequest<T extends { submission_id: string }>(
     id: string,
     body: unknown,
     opts: { caller: Caller },
     schema: z.ZodObject & z.ZodType<T>,
     what: string,
-  ): Result<{ task: DeliveryTaskView; pending: SubmissionView; input: T }> {
+  ): Result<{ task: DeliveryTaskView; input: T }> {
     const who = actorPolicy(opts.caller, what)
     if (!who.ok) return who
     const parsed = schema.safeParse(body)
@@ -648,11 +681,21 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     if (task.contract.owner !== USER_ACTOR) {
       return fail('failure', 'user_only', `只有负责人 ${task.contract.owner} 可以${what}`)
     }
-    if (task.status !== 'verifying') {
-      return fail('failure', 'not_verifying', `任务状态为 ${task.status}，没有待验收的结果单`, {
-        status: task.status,
-      })
-    }
+    return ok({ task, input })
+  }
+
+  /** 签收与退回待验收的结果单：再核任务状态与当前待验收的那份。 */
+  function decision<T extends { submission_id: string }>(
+    id: string,
+    body: unknown,
+    opts: { caller: Caller },
+    schema: z.ZodObject & z.ZodType<T>,
+    what: string,
+  ): Result<{ task: DeliveryTaskView; pending: SubmissionView; input: T }> {
+    const asked = decisionRequest(id, body, opts, schema, what)
+    if (!asked.ok) return asked
+    const { task, input } = asked.data
+    if (task.status !== 'verifying') return notVerifying(task)
     const pending = ledger.pendingSubmission(id)
     if (!pending || pending.submission_id !== input.submission_id) {
       return fail(
@@ -736,12 +779,111 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     )
   }
 
-  function decided(id: string, submissionId: string): Result<DecideTaskData> {
+  function decided(
+    id: string,
+    submissionId: string,
+    extra: Pick<DecideTaskData, 'unassigned'> = {},
+  ): Result<DecideTaskData> {
     const task = ledger.getTask(id)
     const submission = ledger.taskSubmissions(id).find((s) => s.submission_id === submissionId)
     return task && submission
-      ? ok({ task, submission })
+      ? ok({ task, submission, ...extra })
       : fail('failure', 'internal_error', '签收或退回写入后不可见')
+  }
+
+  /**
+   * 这次退回针对的是不是自动完成的结果单（add-auto-accept D4）：是当前这份就给出它；换了版、或那份已经
+   * 被退回过为 `stale_submission`；与自动完成无关（本人签收过、试单、自动审查、等验收中）为 null，走原来的退回。
+   */
+  function autoAcceptedTarget(task: TaskView, submissionId: string): Result<SubmissionView | null> {
+    const subs = ledger.taskSubmissions(task.id)
+    const latest = subs.at(-1)
+    const stale = (current?: string) =>
+      fail(
+        'failure',
+        'stale_submission',
+        `结果单 ${submissionId} 不是当前自动完成的那份${current ? `（当前是 ${current}）` : '，已经被退回过了'}，请刷新后再看`,
+        current ? { current } : undefined,
+      )
+    if (task.status === 'done' && latest?.state === 'auto_accepted') {
+      return latest.submission_id === submissionId ? ok(latest) : stale(latest.submission_id)
+    }
+    if (task.status === 'verifying') return ok(null)
+    // 自动完成时那次领取以"完成"结束，之后又被退回的，就是已经有人退回过。
+    const asked = subs.find((s) => s.submission_id === submissionId)
+    const before =
+      asked?.state === 'returned' &&
+      ledger.taskClaims(task.id).find((c) => c.claim_id === asked.claim_id)?.end_reason === 'done'
+    return before ? stale() : ok(null)
+  }
+
+  /**
+   * 退回自动完成的任务（D4）：任务重新排队，指回交这一版的角色，由它按现有流程重新领取。先异步读角色文件，
+   * 再在同一个写事务里按最新的任务与结果单核对后写入：并发退回只有一次成功。
+   */
+  async function returnAutoAccepted(
+    id: string,
+    input: { submission_id: string; reason: string },
+    seen: SubmissionView,
+    caller: Caller,
+  ): Promise<Result<DecideTaskData>> {
+    const roleId = parseRoleActor(seen.submitted_by)
+    const loaded = roleId === null ? null : await principals(roleId)
+    return ledger.withTaskSnapshot<DecideTaskData>(id, (snap, tx) => {
+      const task = snap.task
+      if (!task) return notFound(id)
+      const target = autoAcceptedTarget(task, input.submission_id)
+      if (!target.ok) return target
+      if (target.data === null) return notVerifying(task)
+      // 同一故障组已有另一张没结束的任务：不再开第二张，指向那一张（与重试同一条规则）。
+      const group = ledger.taskObservation(id)?.automation_group ?? null
+      const busy = group === null ? null : ledger.openAutomationTask(group)
+      if (busy !== null) {
+        return fail(
+          'failure',
+          'group_busy',
+          `这个故障已经有一张进行中的任务 ${busy}，这张不再退回，请到那一张里处理`,
+          { task: busy },
+        )
+      }
+      const code = loaded?.ok
+        ? checkAssignee(permitRoleOf(loaded.data), permitTaskFrom(ledger, task))
+        : null
+      const unassigned: ReturnUnassignedReason | null =
+        loaded === null
+          ? 'self'
+          : !loaded.ok || code === 'role_not_authorized'
+            ? 'role_gone'
+            : code !== null
+              ? 'role_unfit'
+              : null
+      const assignee = unassigned === null ? roleId : null
+      const wakePlan = planWake(
+        { type: 'task.requeued' },
+        caller.kind,
+        { kind: 'delivery', assignee, trial_part: null },
+        loaded?.ok ? loaded.data : null,
+      )
+      tx.append(
+        [
+          {
+            task_id: id,
+            workspace: task.workspace,
+            type: 'task.requeued',
+            payload: {
+              reason: 'owner_return',
+              requested_by: USER_ACTOR,
+              submission_id: input.submission_id,
+              return_reason: input.reason,
+              assignee,
+              ...(wakePlan ? { wake_plan: wakePlan } : {}),
+            },
+          },
+        ],
+        { actor: callerActor(caller) },
+      )
+      return decided(id, input.submission_id, { unassigned })
+    })
   }
 
   /**
@@ -935,6 +1077,15 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           field: 'readonly',
         })
       }
+      // 角色只能要求使用者亲自看，不能替使用者说"不用看"（add-auto-accept D3）。
+      if (request.owner_sign_off === false && caller.kind !== 'user') {
+        return fail(
+          'failure',
+          'user_only',
+          '不用使用者亲自看只有使用者本人能定；去掉 owner_sign_off 再建，或写 true 要求他看',
+          { field: 'owner_sign_off' },
+        )
+      }
       const readonly = request.readonly === true
       const actor = callerActor(caller)
       if (request.owner !== USER_ACTOR) {
@@ -943,7 +1094,12 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         })
       }
       const { readonly: _readonly, ...contractInput } = request
-      const contract: DeliveryContract = { kind: 'delivery', ...contractInput }
+      // 新任务永远写明要不要亲自看：没有这一项的只会是旧任务，旧任务一律等本人签收。
+      const contract: DeliveryContract = {
+        kind: 'delivery',
+        ...contractInput,
+        owner_sign_off: request.owner_sign_off === true,
+      }
       // 结构化值（上下文、父任务、幂等键）含已登记值或高置信疑似密钥时拒绝；目标等走现有的合同检查。
       const suspected = checkContractSecrets(contract)
       if (!suspected.ok) return suspected
@@ -989,6 +1145,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         idempotencyHit(key === undefined ? null : ledger.findTaskByIdempotencyKey(key), {
           kind: 'delivery',
           workspace: contract.workspace,
+          owner_sign_off: contract.owner_sign_off === true,
         })
       const early = dedupe()
       if (!early.ok) return early
@@ -1404,7 +1561,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
             seq: null,
             // 原回执过出口（D12）：只给白名单字段，不加回原结果单。
             submission: exitReceipt(exitReaderOf(caller), {
-              ...receiptOf(hit, task.status, true),
+              ...receiptOf(hit, task.status, true, settlementOf(hit)),
               duplicate: true,
             }),
           })
@@ -1447,9 +1604,26 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           ...(provenance === undefined ? {} : { provenance }),
         },
       }
+      const outcome = submissionOutcome({
+        sign_off: signOffReason(task.contract, task.deliverable),
+        checks: results,
+        // 刚交上来时中枢取证总是"正在查"。
+        evidence: { outcome: 'pending' },
+      })
       const drafts: EventInput[] = [
         submitted,
         { ...base, type: 'task.checked', payload: { submission_id: submissionId, results } },
+        // 普通的活查过就完成（add-auto-accept D1）：不用亲自看、检查全过的同批写自动完成；
+        // 有中枢取证的先返回回执，查到通过再写（见 delivery/evidence.ts）。
+        ...(!isTrial(task) && target.review_submitter == null && outcome === 'auto'
+          ? [
+              {
+                ...base,
+                type: 'task.auto_accepted' as const,
+                payload: { submission_id: submissionId },
+              },
+            ]
+          : []),
         ...trialFinishDrafts(task, submitted, at),
         ...reviewCloseDrafts(task, submissionId, target.review_submitter != null),
       ]
@@ -1465,7 +1639,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       return ok({
         seq: (written.data[0] as { seq: number }).seq,
         submission: exitReceipt(exitReaderOf(caller), {
-          ...receiptOf(sub, after.status, false),
+          ...receiptOf(sub, after.status, false, settlementOf(sub)),
           duplicate: false,
         }),
       })
@@ -1499,7 +1673,14 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       return decided(id, pending.submission_id)
     },
 
-    returnTask(id, body, opts) {
+    async returnTask(id, body, opts) {
+      const asked = decisionRequest(id, body, opts, returnTaskRequest, '退回结果单')
+      if (!asked.ok) return asked
+      const target = autoAcceptedTarget(asked.data.task, asked.data.input.submission_id)
+      if (!target.ok) return target
+      if (target.data !== null) {
+        return returnAutoAccepted(id, asked.data.input, target.data, opts.caller)
+      }
       const checked = decision(id, body, opts, returnTaskRequest, '退回结果单')
       if (!checked.ok) return checked
       const { task, pending, input } = checked.data
@@ -1542,9 +1723,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // 再异步读原合同指派的角色文件（合同不变，指派可以先读），读完在同一个写事务里按最新任务、领取与
       // 结果单核对后写入。读文件期间任务被领走、转手、提问、交单或又放回，序号或所见编号对不上，
       // 按陈旧请求拒绝，不写计划。
-      const original = input.mode === 'release' ? ledger.getTask(id)?.contract : undefined
-      const originalAssignee =
-        original?.kind === 'delivery' && original.assignee !== undefined ? original.assignee : null
+      const original = input.mode === 'release' ? ledger.getTask(id) : null
+      const originalAssignee = original == null ? null : taskAssignee(original)
       const stateSeq = () =>
         ledger.taskEvents(id).findLast((e) => RELEASE_STATE_EVENTS.has(e.type))?.seq
       const seenState = input.mode === 'release' ? stateSeq() : undefined
@@ -1641,7 +1821,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
                 opts.caller.kind,
                 {
                   kind: task.contract.kind,
-                  assignee: task.contract.assignee ?? null,
+                  assignee: taskAssignee(task),
                   trial_part: task.contract.trial?.part ?? null,
                 },
                 loadedOriginal?.ok ? loadedOriginal.data : null,
@@ -1685,7 +1865,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     claimTask: (id, body, opts) => hide(service.claimTask(id, body, opts)),
     report: (id, body, opts) => hide(service.report(id, body, opts)),
     acceptTask: (id, body, opts) => hide(service.acceptTask(id, body, opts)),
-    returnTask: (id, body, opts) => hide(service.returnTask(id, body, opts)),
+    returnTask: async (id, body, opts) => hide(await service.returnTask(id, body, opts)),
     handoff: async (id, body, opts) => hide(await service.handoff(id, body, opts)),
   }
 }

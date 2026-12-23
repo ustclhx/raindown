@@ -810,7 +810,12 @@ describe('试单里的提问', () => {
     await r.settle()
     // 试单不算正常任务的新建、完成与失败：日报计数为 0，没有失败就不因此进收件箱。
     const report = r.ledger.dailyReport('2026-10-25')
-    expect(report?.tasks).toEqual({ created: 0, done: 0, failed: [] })
+    expect(report?.tasks).toEqual({
+      created: 0,
+      auto_accepted: { count: 0, tasks: [] },
+      done: 0,
+      failed: [],
+    })
     expect(report?.attention_reasons.includes('task_failed')).toBe(false)
     expect(JSON.stringify(report).includes('t_m')).toBe(false)
     expect(r.ledger.getInboxItem('rpt.2026-10-25')?.body.includes('t_m') ?? false).toBe(false)

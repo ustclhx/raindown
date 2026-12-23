@@ -216,17 +216,20 @@ describe('loadDeliverable', () => {
     ])
   })
 
-  test('没有任何验收检查', () => {
+  test('没有任何验收检查：一条检查也没有的不合法', () => {
+    write('bad.yaml', JSON.stringify(spec({ checks: [] })))
+    expect(problemsOf('bad').some((p) => p.path === 'checks')).toBe(true)
+  })
+
+  test('只有必填字段检查的约定可以用（查过就完成，不必有人工确认）', () => {
     write(
-      'bad.yaml',
+      'plain.yaml',
       JSON.stringify(
         spec({ checks: [{ checker: 'required_fields', params: { fields: ['output'] } }] }),
       ),
     )
-    const problems = problemsOf('bad')
-    expect(problems).toHaveLength(1)
-    expect(problems[0]?.path).toBe('checks')
-    expect(problems[0]?.message).toContain('缺少验收检查')
+    const r = loadDeliverable(home, 'plain', { registeredSecrets: NO_REGISTERED_SECRETS })
+    expect(r.ok && r.data.spec.checks.map((c) => c.checker)).toEqual(['required_fields'])
   })
 
   test('可注入登记表：只登记 human_confirm 时 required_fields 不认', () => {

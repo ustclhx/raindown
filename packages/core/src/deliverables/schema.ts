@@ -210,7 +210,7 @@ export const deliverableObservation = z
   .default(null)
   .meta({
     description:
-      '观察期天数（1–90）；只作记录，签收后不会自动检查。要到期检查效果，在决策里写成效目标',
+      '观察期天数（1–90）；只作记录，完成后不会自动检查。要到期检查效果，在决策里写成效目标',
   })
 
 /** 观察期要到期检查效果时该怎么做（后半句；网页把它做成到说明文档的链接）。 */
@@ -218,10 +218,10 @@ export const OBSERVATION_MEASURE_HINT = '要到期检查效果，请在决策里
 
 /**
  * 约定里观察期的说法（deliverable-spec"观察期只保存"）：任务页与 `task show` 同一句。
- * 观察期只保存和显示，签收后任务直接完成；效果改由决策里的成效目标判定（add-decision-outcomes D8）。
+ * 观察期只保存和显示，签收或自动完成后任务直接是完成；效果改由决策里的成效目标判定（add-decision-outcomes D8）。
  */
 export const observationWords = (days: number): string =>
-  `观察期 ${days} 天：只作记录，签收后不会自动检查。${OBSERVATION_MEASURE_HINT}`
+  `观察期 ${days} 天：只作记录，完成后不会自动检查。${OBSERVATION_MEASURE_HINT}`
 
 /** 约定全文（strict，未知键报错）。 */
 export const deliverableSpec = z
@@ -240,7 +240,7 @@ export const deliverableSpec = z
       .array(deliverableCheckSpec)
       .min(DELIVERABLE_CHECKS_MIN)
       .max(DELIVERABLE_CHECKS_MAX)
-      .meta({ description: '检查，1–10 条；至少一条验收检查' }),
+      .meta({ description: '检查，1–10 条；带人工确认的每张都等使用者签收' }),
     observation: deliverableObservation,
   })
   .superRefine((spec, ctx) => {

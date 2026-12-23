@@ -235,6 +235,7 @@ export function fingerprintOf(
   assignee: Principal | null,
   pinned: Pick<PinnedDeliverable, 'name' | 'version'>,
   readonly: boolean,
+  ownerSignOff: boolean,
 ): string {
   return suggestionFingerprint({
     kind: 'task',
@@ -254,6 +255,7 @@ export function fingerprintOf(
             reads_external: assignee.reads_external,
           },
     readonly,
+    owner_sign_off: ownerSignOff,
   })
 }
 
@@ -329,6 +331,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       assignee?: string | undefined
       deliverable?: string | undefined
       readonly?: boolean | undefined
+      owner_sign_off?: boolean | undefined
     },
   ): Promise<
     Result<{
@@ -336,6 +339,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       assignee: Principal | null
       pinned: PinnedDeliverable
       readonly: boolean
+      owner_sign_off: boolean
       fingerprint: string
     }>
   > {
@@ -353,12 +357,15 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
     const pinned = loadDeliverable(home, name, { registeredSecrets })
     if (!pinned.ok) return pinned
     const readonly = choice.readonly ?? false
+    // 提议里要求亲自看的不能在批准时去掉，本人可以再加上（add-auto-accept D3）。
+    const ownerSignOff = s.payload.task.owner_sign_off === true || choice.owner_sign_off === true
     return ok({
       choice: picked,
       assignee,
       pinned: pinned.data,
       readonly,
-      fingerprint: fingerprintOf(s, assignee, pinned.data, readonly),
+      owner_sign_off: ownerSignOff,
+      fingerprint: fingerprintOf(s, assignee, pinned.data, readonly, ownerSignOff),
     })
   }
 
@@ -799,6 +806,9 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
           goal,
           ...(req.task.deliverable === undefined ? {} : { deliverable: req.task.deliverable }),
           ...(req.task.assignee === undefined ? {} : { assignee: req.task.assignee }),
+          ...(req.task.owner_sign_off === undefined
+            ? {}
+            : { owner_sign_off: req.task.owner_sign_off }),
         },
         why,
         touches: req.touches,
@@ -914,7 +924,8 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       const explicit =
         parsed.data.assignee !== undefined ||
         parsed.data.deliverable !== undefined ||
-        parsed.data.readonly !== undefined
+        parsed.data.readonly !== undefined ||
+        parsed.data.owner_sign_off !== undefined
       const cand = await candidateOf(s, parsed.data)
       if (!cand.ok) {
         // 本人点名的组合不成立时报原因；缺省组合不成立时照常显示建议，不给指纹（换一个执行人或约定再取）。
@@ -929,6 +940,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
           assignee_kind: c.assignee?.kind ?? null,
           deliverable: { name: c.pinned.name, version: c.pinned.version },
           readonly: c.readonly,
+          owner_sign_off: c.owner_sign_off,
           goal: s.payload.task.goal,
           fingerprint: c.fingerprint,
         },
@@ -958,6 +970,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       if (cand.data.fingerprint !== req.fingerprint) return changed()
       const assigneeId = assigneeOfChoice(cand.data.choice)
       const readonly = cand.data.readonly
+      const ownerSignOff = cand.data.owner_sign_off
       const created = await deps.delivery.createTask(
         {
           goal: s.payload.task.goal,
@@ -969,6 +982,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
           ],
           ...(assigneeId === null ? {} : { assignee: assigneeId }),
           ...(readonly ? { readonly: true } : {}),
+          owner_sign_off: ownerSignOff,
         },
         {
           caller: USER_CALLER,
@@ -978,7 +992,8 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
             verify: (assigned, pinned) => {
               const now = ledger.getSuggestion(s.id)
               if (now?.state !== 'pending' || !isTaskSuggestion(now)) return closed()
-              return fingerprintOf(now, assigned, pinned, readonly) === req.fingerprint
+              return fingerprintOf(now, assigned, pinned, readonly, ownerSignOff) ===
+                req.fingerprint
                 ? ok(null)
                 : changed()
             },

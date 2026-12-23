@@ -42,9 +42,10 @@
           "enum": [
             "lease_expired",
             "manual",
-            "input"
+            "input",
+            "owner_return"
           ],
-          "description": "lease_expired：允许重试的任务租约过期；manual：本人重新排队；input：已结束任务因名单内用户的 PR 评论恢复（harness-neutral 8.5，只由中枢写入）"
+          "description": "lease_expired：允许重试的任务租约过期；manual：本人重新排队；input：已结束任务因名单内用户的 PR 评论恢复（harness-neutral 8.5，只由中枢写入）；owner_return：使用者退回了自动完成的交付任务（add-auto-accept D4）"
         },
         "pr_event_seq": {
           "description": "reason 为 input 时：恢复所依据的 pr.event",
@@ -90,6 +91,30 @@
           "additionalProperties": false,
           "title": "Wake plan",
           "description": "中枢在入队时计算的叫醒计划；调用方不能提供，旧事件没有这个字段"
+        },
+        "submission_id": {
+          "description": "reason 为 owner_return 时：退回的是哪份自动完成的结果单",
+          "type": "string",
+          "pattern": "^s-[0-9a-f]{16}$"
+        },
+        "return_reason": {
+          "description": "reason 为 owner_return 时：退回原因",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "assignee": {
+          "description": "reason 为 owner_return 时：重新指给的角色（只能是交这一版的角色）；空表示不指给任何人",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,23}$",
+              "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

@@ -232,6 +232,7 @@ export const RECEIPT_FIELDS = [
   'status',
   'checks',
   'decision',
+  'waiting',
 ] as const
 
 /**

@@ -154,6 +154,8 @@ async function verifying(summary = '整理好了', output = '见共享文档第�
     WS,
     '--deliverable',
     DELIVERABLE,
+    // 查到通过就自动完成；这里要看"查完仍等本人签收"，显式要求亲自看。
+    '--sign-off',
   )
   expect(created.exit).toBe(0)
   const id = created.doc.data.task.id as string
@@ -376,6 +378,7 @@ describe('只读登记的地址（address-probe"没有能指定地址的入口"�
       DELIVERABLE,
       '--context',
       bUrl,
+      '--sign-off',
     )
     expect(created.exit).toBe(0)
     const id = created.doc.data.task.id as string
