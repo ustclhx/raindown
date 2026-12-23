@@ -37,7 +37,7 @@ import {
   type SupervisorToolsDeps,
   WakeProjection,
 } from '../src/index.ts'
-import type { RoleForKind } from '../src/ledger/supervisor-checks.ts'
+import type { RoleForKind } from '../src/ledger/task-rules.ts'
 import { createExistingPrReactor } from '../src/nodes/existing-pr.ts'
 import { asManaged, must, SHA, tempLedger } from './ledger-helpers.ts'
 import { FakeClock, testToken } from './server-fixtures.ts'

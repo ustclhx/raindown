@@ -101,21 +101,24 @@ import {
 import { observationBriefInput, type SampleAccess } from './observation-brief.ts'
 import type { EventInput, LedgerStore, TaskListFilter, WakeRecord } from './store.ts'
 import {
-  chainDepth,
   checkRepoInWorkspace,
   computeOrigin,
+  isTaskProposalKey,
+  prsForNewTask,
+  type RepoCheckOptions,
+  reservedCapabilitiesIn,
+  wakePrs,
+} from './supervisor-checks.ts'
+import {
   HUB_ACTOR,
   isReservedIdempotencyKey,
   isReviewTask,
-  isTaskProposalKey,
   isTerminal,
-  prsForNewTask,
-  type RepoCheckOptions,
+  MAX_PARENT_CHAIN,
+  parentChainTooLong,
   type RoleForKind,
-  reservedCapabilitiesIn,
   taskKind,
-  wakePrs,
-} from './supervisor-checks.ts'
+} from './task-rules.ts'
 import { readTaskStage, stageFromEvents } from './task-stage.ts'
 
 /**
@@ -1058,7 +1061,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
 
       // D4 上限与 parent 状态：全部是同步的账本查询。先查一次尽早拒绝，写入前（最后一个 await 之后）
       // 再查一次，避免并发请求各自通过检查后一起写入。
-      const limitWs = callerWake || (parent && !isUser && !isHub) ? await loadWorkspace() : null
+      const limitWs = callerWake ? await loadWorkspace() : null
       const limits = (limitWs?.supervisor ?? defaultSupervisorConfig()).limits
       const reviewerRoles = (limitWs?.supervisor ?? defaultSupervisorConfig()).reviewer_roles
       const checkLimits = (): Result<null> => {
@@ -1093,17 +1096,14 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
             }
           }
         }
-        // D4：parent 链深度（user 与 hub 不受限）。
-        if (parent && !isUser && !isHub) {
-          const depth = chainDepth(ledger, parent, limits.chain_depth)
-          if (depth > limits.chain_depth) {
-            return fail(
-              'failure',
-              'limit_exceeded',
-              `parent 链深度 ${depth} 超过上限 ${limits.chain_depth}（supervisor.limits.chain_depth）`,
-              { limit: 'chain_depth', max: limits.chain_depth },
-            )
-          }
+        // 父任务链的层数：user 与 hub 不受限。
+        if (parent && !isUser && !isHub && parentChainTooLong(ledger, parent)) {
+          return fail(
+            'failure',
+            'limit_exceeded',
+            `父任务链超过 ${MAX_PARENT_CHAIN} 张，不能再往下建子任务；请把 parent 换成更上层的任务，或去掉 parent`,
+            { limit: 'chain_depth', max: MAX_PARENT_CHAIN },
+          )
         }
         return ok(null)
       }
@@ -1271,14 +1271,10 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
 
       if (!(await o.workspaceExists(contract.workspace))) return unknownWorkspace()
 
-      // D10 第 2 步：reviewer_roles 角色且带 inputs.review 的任务，丢弃调用方的目标，用中枢模板重写。
+      // 审查任务：丢弃调用方的目标，用中枢模板重写。
       const review = contract.inputs?.review
-      if (review !== undefined) {
-        const ws = await loadWorkspace()
-        if (isReviewTask(contract, ws?.supervisor ?? defaultSupervisorConfig())) {
-          contract.goal = reviewTaskGoal(review)
-        }
-      }
+      if (review !== undefined && isReviewTask(contract, role))
+        contract.goal = reviewTaskGoal(review)
 
       // 授权依据只由中枢计算；与策略检查共用加载与版本比较入口。
       const loadedPolicy = o.policy

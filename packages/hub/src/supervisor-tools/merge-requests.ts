@@ -35,14 +35,14 @@ import {
   type TaskView,
 } from '@raindown/core'
 import type { EventInput } from '../ledger/store.ts'
+import { checkRepoInWorkspace } from '../ledger/supervisor-checks.ts'
 import {
-  checkRepoInWorkspace,
   HUB_ACTOR,
   isTerminal,
   MERGE_IDEMPOTENCY_PREFIX,
   type RoleForKind,
   taskKind,
-} from '../ledger/supervisor-checks.ts'
+} from '../ledger/task-rules.ts'
 import type { WorkspaceInfo } from '../ledger/tasks.ts'
 import type { WakeCaller } from '../server/wake-tokens.ts'
 import {

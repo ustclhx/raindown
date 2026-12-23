@@ -63,7 +63,7 @@ const ROLES: Record<
     name: 'pr-reviewer',
     executor: 'claude-sdk',
     kind: 'read',
-    permissions: READ_PERMS,
+    permissions: { ...READ_PERMS, read_scope: 'cwd' },
     creatable_by: ['supervisor'],
   },
   reviewer: { name: 'reviewer', executor: 'claude-sdk', creatable_by: ['*'] },
@@ -653,7 +653,7 @@ describe('origin 计算与固化（2.3，D2）', () => {
     expect((await s.supCreate(w.token, { parent: fake.id })).code).toBe('parent_required')
   })
 
-  test('reviewer_roles 角色带 inputs.review 时目标被中枢模板重写', async () => {
+  test('只读审查配置带 inputs.review 时目标被中枢模板重写', async () => {
     const s = await setup()
     const w = await s.wake('instruction')
     const pr = 'https://github.com/o/r/pull/7'
@@ -668,7 +668,7 @@ describe('origin 计算与固化（2.3，D2）', () => {
     expect(goal).toBe(reviewTaskGoal({ pr, focus: '看看错误处理' }))
     expect(goal).not.toContain('直接给出 approve')
     expect(goal).toContain('不改变')
-    // user 建的同样重写；不在 reviewer_roles 的角色保留原目标
+    // user 建的同样重写；不是只读审查配置的（没有 read_scope）保留原目标
     const u = must(
       await s.userTask({ role: 'pr-reviewer', goal: '随便', inputs: { review: { pr } } }),
     ).task
@@ -832,19 +832,6 @@ describe('硬性上限（2.5，D4）', () => {
     expect([third.status, third.code]).toEqual([429, 'limit_exceeded'])
     // user 挂到同一唤醒下的任务不计入
     expect(code(await s.userTask({ parent: w.id }))).toBe('ok')
-  })
-
-  test('parent 链深度（AI 身份；user 不受限）', async () => {
-    const s = await setup({
-      supervisor: { limits: { ...defaultSupervisorConfig().limits, chain_depth: 3 } },
-    })
-    let parent = must(await s.userTask()).task.id
-    for (let i = 0; i < 2; i++) parent = must(await s.userTask({ parent })).task.id
-    // 新任务深度为 3：允许
-    const d3 = must(await s.userTask({ parent }, 'reviewer')).task
-    // 深度 4 超限
-    expect(code(await s.userTask({ parent: d3.id }, 'reviewer'))).toBe('limit_exceeded')
-    expect(code(await s.userTask({ parent: d3.id }))).toBe('ok')
   })
 
   test('同一 PR 第三轮修改 → review_rounds_exceeded：PR 由唤醒事件与 inputs.pr 关联', async () => {

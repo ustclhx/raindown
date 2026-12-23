@@ -91,7 +91,7 @@ import {
 import type { z } from 'zod'
 import { knownSecretRedactor } from '../ledger/scrub.ts'
 import type { EventInput, LedgerStore, SubmissionRecord } from '../ledger/store.ts'
-import { isReservedIdempotencyKey } from '../ledger/supervisor-checks.ts'
+import { isReservedIdempotencyKey } from '../ledger/task-rules.ts'
 import { generateTaskId, type WorkspaceCheck } from '../ledger/tasks.ts'
 import { auditRules } from '../policy/service.ts'
 import { callerActor, credentialSnapshot, exitReaderOf } from '../principals/caller.ts'

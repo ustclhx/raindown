@@ -138,13 +138,7 @@ export function createExistingPrReactor(o: ExistingPrReactorOptions) {
     )
       return
     const ws = await o.workspaces(task.workspace)
-    if (
-      stopped ||
-      !current(event) ||
-      !ws ||
-      ws.supervisor.reviewer_roles.includes(task.contract.role)
-    )
-      return
+    if (stopped || !current(event) || !ws) return
     // 使用合同里的登记仓库路径而非上报的 worktree；路径已在建任务时校验。
     // 此时目录可能已丢失，因此只进行词法定位，查询本身会核对仓库可用性。
     const candidate =

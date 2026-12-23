@@ -9,7 +9,8 @@ import {
 } from '@raindown/core'
 import type { Context } from 'hono'
 import type { LedgerStore } from '../ledger/store.ts'
-import type { RepoCheckOptions, RoleForKind } from '../ledger/supervisor-checks.ts'
+import type { RepoCheckOptions } from '../ledger/supervisor-checks.ts'
+import type { RoleForKind } from '../ledger/task-rules.ts'
 import type {
   RoleLookup,
   TaskService,

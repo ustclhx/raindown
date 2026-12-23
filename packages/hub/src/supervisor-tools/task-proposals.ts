@@ -27,11 +27,8 @@ import {
   trustedEntryOf,
   writeEntry,
 } from '@raindown/core'
-import {
-  checkRepoInWorkspace,
-  reservedCapabilitiesIn,
-  taskKind,
-} from '../ledger/supervisor-checks.ts'
+import { checkRepoInWorkspace, reservedCapabilitiesIn } from '../ledger/supervisor-checks.ts'
+import { taskKind } from '../ledger/task-rules.ts'
 import type { WakeCaller } from '../server/wake-tokens.ts'
 import { observeAutonomous, prSourcedWake, recordObservedAction } from '../supervisor/observe.ts'
 import { oneLine, type SupervisorToolsDeps } from './common.ts'

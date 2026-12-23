@@ -67,7 +67,7 @@ async function setup(
     workspaces: async () => ({
       ref: WS,
       repos: [repo],
-      supervisor: { ...defaultSupervisorConfig(), reviewer_roles: ['pr-reviewer'] },
+      supervisor: { ...defaultSupervisorConfig(), reviewer_roles: [] },
     }),
     query,
     clock,
@@ -204,7 +204,7 @@ test('查询失败保留 blocked，缺失分支和无关卡住不查询', async 
 test.each([
   { executor: 'pr-merge', role: 'merger' },
   { role: 'supervisor' },
-  { role: 'pr-reviewer' },
+  { role: 'pr-reviewer', executor: 'claude-sdk' },
   { inputs: { review: { pr: PR } } },
   { inputs: { merge: { pr: PR, review_task: 'review', branch: BRANCH } } },
 ] as Partial<CreateTaskRequest>[])('审查或合并任务不自动完成：%j', async (over) => {
@@ -213,7 +213,8 @@ test.each([
     calls++
     return ok([pr()])
   }, over)
-  if (over.executor !== 'pr-merge') s.branch()
+  // 只有 codex-orca 会上报任务分支。
+  if (over.executor === undefined) s.branch()
   s.block()
   s.reactor.start()
   await s.reactor.idle()

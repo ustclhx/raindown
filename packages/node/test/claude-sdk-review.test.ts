@@ -420,22 +420,23 @@ describe('审查准备', () => {
     }
   })
 
-  test('不在 reviewer_roles 中的角色：不做审查准备，结果没有 review', async () => {
-    const r = setup('supervisor:\n  reviewer_roles: [other-reviewer]\n')
-    const { gh, state } = fakeGh()
-    const { outcome, calls } = await runOnce(
-      r,
-      async function* (io) {
-        expect(io.options.cwd).toBe(r.repo)
-        expect(io.options.outputFormat).toBeUndefined()
-        yield resultMsg({ structured_output: { verdict: 'approve' } })
-      },
-      { gh },
-    )
-    expect(outcome.outcome).toBe('done')
-    if (outcome.outcome === 'done') expect(outcome.result.review).toBeUndefined()
-    expect(calls).toHaveLength(1)
-    expect(state.calls).toEqual([])
+  test('只看执行配置是不是只读：项目配置没有 supervisor 段、或把它列在别处，都照常准备并产出结论', async () => {
+    for (const extra of ['', 'supervisor:\n  reviewer_roles: [other-reviewer]\n']) {
+      const r = setup(extra)
+      const { outcome, calls } = await runOnce(
+        r,
+        async function* (io) {
+          expect(io.options.cwd).not.toBe(r.repo)
+          yield resultMsg({ structured_output: { verdict: 'approve' } })
+        },
+        { resolveRole: roleResolver(prReviewer({ name: 'my-reviewer' })) },
+        contract(r, { role: 'my-reviewer' }),
+      )
+      expect(outcome.outcome).toBe('done')
+      if (outcome.outcome === 'done')
+        expect(outcome.result.review).toMatchObject({ verdict: 'approve', reviewed_sha: r.head })
+      expect(calls).toHaveLength(1)
+    }
   })
 
   test('恢复执行时不恢复旧会话（旧会话可能看过另一个 head），回复附在新的任务说明之后', async () => {
@@ -537,7 +538,7 @@ describe('审查角色必须是只读配置（fail-closed）', () => {
     }
   })
 
-  test('节点上没有该 workspace：failed(review_prep_failed)，不当作普通任务运行', async () => {
+  test('节点上没有该 workspace：failed(repo_not_in_workspace)，不当作普通任务运行', async () => {
     const r = setup()
     const { outcome, calls } = await runOnce(
       r,
@@ -547,7 +548,7 @@ describe('审查角色必须是只读配置（fail-closed）', () => {
       {},
       contract(r, { workspace: 'ws/missing' }),
     )
-    expect(reasonOf(outcome)).toBe('review_prep_failed')
+    expect(reasonOf(outcome)).toBe('repo_not_in_workspace')
     expect(calls).toHaveLength(0)
   })
 

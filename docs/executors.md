@@ -667,9 +667,8 @@ supervisor 唤醒会话使用唤醒绑定，自动放行的 Raindown 工具为 `
 ### pr-reviewer：审查准备与结构化输出（add-m1-supervisor D10）
 
 模板见 `raindown init` 生成的 `pr-reviewer.yaml`：`kind: read`、`setting_sources: []`、`read_scope: cwd`，没有 Bash 与写工具。
-合同带 `inputs.review = {pr, focus?}` 时，claude-sdk 执行器先读节点上的 workspace 配置（读不到该 workspace 时
-`failed(review_prep_failed)`，不当作普通任务运行）。执行配置属于 `supervisor.reviewer_roles`（默认 `[pr-reviewer]`）时，
-会话前由确定性代码完成准备，模型不参与：
+合同带 `inputs.review = {pr, focus?}` 时，claude-sdk 执行器在会话前由确定性代码完成准备，模型不参与。
+是不是审查任务只看合同和执行配置本身，与项目配置里的 `supervisor` 段无关：
 
 0. **审查执行配置必须是只读配置（fail-closed）**：执行器为 claude-sdk、有效类别为 read、`setting_sources` 显式为 `[]`、
    `read_scope: cwd`，任一不满足即 `failed(review_role_not_read)`，不检出 PR、不启动会话。`raindown doctor` 对
@@ -701,7 +700,7 @@ supervisor 唤醒会话使用唤醒绑定，自动放行的 Raindown 工具为 `
    启动清理同时清理旧位置 `state/review/<node-id>/` 的残留。
 
 审查任务恢复执行（回复后重新排队）时不恢复旧会话：旧会话可能看过另一个 head，回复附在新的任务说明之后，重新准备。
-不在 `reviewer_roles` 中的执行配置即使带 `inputs.review` 也按普通任务运行，不做准备。中枢入账时，结果不是 done、合同没有
+中枢入账时，结果不是 done、合同没有
 `inputs.review` 或执行器不是 claude-sdk 的任务提交的 `result.review` 一律丢弃；采信时（合并请求、pr-merge 再次核对）统一用 core 的
 `trustedReview` / `reviewApproves` / `latestTrustedReview` 判断：同一 workspace、执行器 claude-sdk、执行配置在 `reviewer_roles` 中、
 已 done、`inputs.review.pr` 等于该 PR，并且是该 PR 最新一次可信审查。
