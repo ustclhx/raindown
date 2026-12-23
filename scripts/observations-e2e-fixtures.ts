@@ -19,6 +19,7 @@ import {
   type Json,
   type Proc,
   type Sandbox,
+  TZ,
   WaitTimeout,
   waitFor,
 } from './bot-access-e2e-fixtures.ts'
@@ -130,8 +131,13 @@ export interface World {
   hub: HubProc | null
   /** 这个世界里起过的全部中枢进程的输出（标准输出与标准错误，即中枢日志），只用来算布尔值。 */
   hubLog(): string
-  /** 起中枢：接着当前假时钟。 */
-  start(o?: { holdEvidence?: boolean; checkExpiry?: boolean; notify?: boolean }): Promise<HubProc>
+  /** 起中枢：接着当前假时钟。`backup: false` 时不等当天的备份事件（放回的账本里没有它，当天备份文件已在）。 */
+  start(o?: {
+    holdEvidence?: boolean
+    checkExpiry?: boolean
+    notify?: boolean
+    backup?: boolean
+  }): Promise<HubProc>
   /** 停中枢（SIGTERM），断言正常退出。 */
   stop(): Promise<void>
   /** 推进假时钟 `ms`，等清空。 */
@@ -205,24 +211,55 @@ function lineWaiter(proc: Proc) {
     })
 }
 
+/** 世界的可选设置：都不给时与原来相同。 */
+export interface WorldOptions {
+  /** 换中枢启动器（知识库、成效端到端用自己的，指令与回话格式相同）。 */
+  launcher?: string
+  /** 中枢与命令行的时区（缺省与沙盒相同，Asia/Shanghai）。 */
+  tz?: string
+  /** 中枢设置里的每日备份时刻 `HH:MM`（缺省不写，按中枢默认的 03:30）。 */
+  backupAt?: string
+}
+
+/** 某个时刻在 `tz` 的本地日期 `YYYY-MM-DD` 与当天已过的分钟数。 */
+function zoned(t: number, tz: string): { date: string; minutes: number } {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    })
+      .formatToParts(t)
+      .map((p) => [p.type, p.value]),
+  )
+  return {
+    date: `${parts.year}-${parts.month}-${parts.day}`,
+    minutes: Number(parts.hour) * 60 + Number(parts.minute),
+  }
+}
+
 /**
  * 建一个世界：沙盒、`raindown init` 建的数据目录、项目 `ws/demo`、中枢端口、叫醒接收端、假的 claude / codex。
- * 中枢还没起。`launcher` 换中枢启动器（知识库端到端用自己的，指令与回话格式相同）。
+ * 中枢还没起。
  */
-export async function createWorld(
-  clockStart: number,
-  o: { launcher?: string } = {},
-): Promise<World> {
+export async function createWorld(clockStart: number, o: WorldOptions = {}): Promise<World> {
   const sb = createSandbox()
   try {
-    return await setupWorld(sb, clockStart, o.launcher ?? HUB_LAUNCHER)
+    return await setupWorld(sb, clockStart, o)
   } catch (error) {
     await sb.close()
     throw error
   }
 }
 
-async function setupWorld(sb: Sandbox, clockStart: number, launcher: string): Promise<World> {
+async function setupWorld(sb: Sandbox, clockStart: number, o: WorldOptions): Promise<World> {
+  const launcher = o.launcher ?? HUB_LAUNCHER
+  const tz = o.tz ?? TZ
+  const [backupH, backupM] = (o.backupAt ?? '03:30').split(':').map(Number) as [number, number]
   const home = join(sb.root, 'rd-home')
   const fakeBin = join(sb.root, 'fake-bin')
   const marks = join(sb.root, 'marks')
@@ -236,7 +273,13 @@ async function setupWorld(sb: Sandbox, clockStart: number, launcher: string): Pr
     )
   }
   const childEnv = (extra: Record<string, string> = {}) => {
-    const base = sb.env({ RAINDOWN_HOME: home, ...extra })
+    const base = sb.env({
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      RAINDOWN_HOME: home,
+      ...(o.tz ? { TZ: o.tz } : {}),
+      ...extra,
+    })
     return { ...base, PATH: `${fakeBin}:${base.PATH}` }
   }
   const port = await freePort()
@@ -251,7 +294,10 @@ async function setupWorld(sb: Sandbox, clockStart: number, launcher: string): Pr
   const init = await runCli(['init'])
   if (init.code !== 0) throw new Error('raindown init 没有成功')
   const paths = raindownPaths(home)
-  writeFileSync(paths.hubConfig, `port: ${port}\n`)
+  writeFileSync(
+    paths.hubConfig,
+    `port: ${port}\n${o.backupAt ? `backup_at: "${o.backupAt}"\n` : ''}`,
+  )
   mkdirSync(join(paths.config, 'workspaces'), { recursive: true })
   writeFileSync(
     join(paths.config, 'workspaces', 'demo.yaml'),
@@ -293,15 +339,15 @@ async function setupWorld(sb: Sandbox, clockStart: number, launcher: string): Pr
     pids: [],
     hub: null,
     hubLog: () => hubProcs.map((p) => [...p.out, ...p.err].join('\n')).join('\n'),
-    async start(o = {}) {
+    async start(o2 = {}) {
       const proc = sb.spawn(
         'clock-hub',
         [BUN, launcher],
         childEnv({
           RAINDOWN_E2E_CLOCK_START: String(world.now),
-          ...(o.notify ? { RAINDOWN_E2E_NOTIFY: '1' } : {}),
-          ...(o.checkExpiry ? { RAINDOWN_E2E_CHECK_EXPIRY: '1' } : {}),
-          ...(o.holdEvidence ? { RAINDOWN_E2E_HOLD_EVIDENCE: '1' } : {}),
+          ...(o2.notify ? { RAINDOWN_E2E_NOTIFY: '1' } : {}),
+          ...(o2.checkExpiry ? { RAINDOWN_E2E_CHECK_EXPIRY: '1' } : {}),
+          ...(o2.holdEvidence ? { RAINDOWN_E2E_HOLD_EVIDENCE: '1' } : {}),
         }),
       )
       if (proc.child.pid) world.pids.push(proc.child.pid)
@@ -324,15 +370,14 @@ async function setupWorld(sb: Sandbox, clockStart: number, launcher: string): Pr
         },
       }
       world.hub = h
-      // 本地 03:30 以后启动会异步补备份。同日重启只认已有的那份。
-      if ((world.now + TZ_OFFSET_MS) % DAY >= 3 * HOUR + 30 * MIN) {
+      // 本地备份时刻（缺省 03:30）以后启动会异步补备份。同日重启只认已有的那份。
+      const here = zoned(world.now, tz)
+      if (o2.backup !== false && here.minutes >= backupH * 60 + backupM) {
         await waitFor(
           '当天备份已记录',
           async () =>
             (await world.events()).some(
-              (e) =>
-                e.type === 'hub.backup_done' &&
-                localDate(Date.parse(e.ts)) === localDate(world.now),
+              (e) => e.type === 'hub.backup_done' && zoned(Date.parse(e.ts), tz).date === here.date,
             ) || undefined,
         )
       }
@@ -544,7 +589,10 @@ export async function controlFakePrograms(w: World) {
  */
 export async function controlDispatchAndSupervisor(w: World) {
   const repo = join(w.sb.root, 'sup-repo')
-  const g = await w.sb.run(['git', 'init', '-q', repo], w.sb.env())
+  const g = await w.sb.run(
+    ['git', 'init', '-q', repo],
+    w.sb.env({ GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' }),
+  )
   if (g.code !== 0) throw new Error('git init 没有成功')
   writeFileSync(
     join(raindownPaths(w.home).config, 'workspaces', 'sup.yaml'),
