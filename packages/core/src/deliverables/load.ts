@@ -125,7 +125,10 @@ const problem = (path: string, message: string): SpecProblem => ({ path, message
 function issueMessage(issue: z.core.$ZodIssue, value: unknown): string {
   switch (issue.code) {
     case 'invalid_type':
-      return value === undefined ? '缺少这一项' : `类型不对，应为 ${issue.expected}`
+      if (value === undefined) return '缺少这一项'
+      return /[\u4e00-\u9fff]/.test(issue.message)
+        ? issue.message
+        : `类型不对，应为 ${issue.expected}`
     case 'too_small':
       return issue.origin === 'string'
         ? `不能少于 ${issue.minimum} 个字`
@@ -344,7 +347,10 @@ export function readRegularFile(path: string, max = DELIVERABLE_FILE_MAX_BYTES):
 }
 
 /** 约定名里可能恰好有登记值（名字取自调用方或文件名），返回前一律遮蔽。 */
-const unknownDeliverable = (name: string, options: DeliverableLoadOptions): Result<never> => {
+export const unknownDeliverable = (
+  name: string,
+  options: DeliverableLoadOptions,
+): Result<never> => {
   const shown = hideSecrets(name, options.registeredSecrets)
   return fail(
     'failure',

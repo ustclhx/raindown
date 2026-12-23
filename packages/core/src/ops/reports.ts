@@ -38,7 +38,7 @@ export const reportShowOp = defineOperation({
     }
     const head = stored
       ? `日报 ${report.date}`
-      : `今天（${report.date}）到现在（现算的，明天早上才出正式日报）`
+      : `今天（${report.date}）到现在（现算的，明天 ${digest_time} 出正式日报）`
     return `${head}\n\n${renderDailyReport(report, { today: !stored })}`
   },
 })

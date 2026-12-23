@@ -591,3 +591,26 @@ describe('审查第一轮：开关与 Orca 端口的 doctor 提示', () => {
     expect(n?.hint).toContain('network_access')
   })
 })
+
+test('执行配置只用 off、改成 required、开启全局隔离时，体检只折叠不需要的探针', async () => {
+  const home = tempHome()
+  const options = doctorOptions(home, {
+    isolationNodes: async () => ok({ nodes: [nodeView(probe(run({ failing: true })))] }),
+  })
+  for (const [mode, enforce] of [
+    ['off', false],
+    ['required', false],
+    ['off', true],
+  ] as const) {
+    writeText(
+      join(home, 'config/roles/custom.yaml'),
+      `name: custom\nexecutor: codex-exec\nprompt: 测试\nisolation: ${mode}\n`,
+    )
+    writeText(join(home, 'config/node.yaml'), `isolation: {enforce: ${enforce}}\n`)
+    const r = await runDoctor(home, 'RAINDOWN_HOME', options)
+    const report = r.ok ? r.data : (r.error.details as Parameters<typeof formatDoctorReport>[0])
+    const failed = report.checks.find((c) => c.id === 'isolation.n-1.codex-exec.danger-full-access')
+    expect(failed?.severity).toBe(enforce || mode === 'required' ? 'warning' : undefined)
+    expect(report.checks.some((c) => c.id === 'isolation.unused')).toBe(!enforce)
+  }
+})

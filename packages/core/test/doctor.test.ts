@@ -350,6 +350,9 @@ describe('raindown doctor', () => {
       return report.checks.filter((c) => c.id.startsWith('config.'))
     }
     expect(await sopsChecks('a: ENC[x]\nsops: {}\n', 'creation_rules: []\n')).toEqual([])
+    const rules = await sopsChecks('a: ENC[x]\nsops: {}\n', 'hello-value: [\n')
+    expect(rules.map((c) => c.id)).toEqual(['config.sops.yaml'])
+    expect(rules[0]?.message).toContain('存着的密钥读不出来，也存不进新的')
     const bad = await sopsChecks('ok: 1\nhello-value: [\n', 'hello-value\n')
     expect(bad.map((c) => [c.id, c.severity])).toEqual([
       ['config.secrets.sops.yaml', 'error'],

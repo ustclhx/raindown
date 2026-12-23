@@ -52,6 +52,12 @@ export const taskCreateOp = defineOperation({
     const loaded = await loadRoles(ctx.home)
     if (!loaded.ok) return loaded
     if (!loaded.data.roles.some((role) => role.name === input.role)) {
+      if (!requireUser(ctx).ok) {
+        return fail('failure', 'unknown_role', `没有执行配置 ${input.role}`, {
+          field: 'role',
+          role: input.role,
+        })
+      }
       return fail('failure', 'unknown_role', unusableRoleText(input.role, loaded.data.errors), {
         field: 'role',
         role: input.role,

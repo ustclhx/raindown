@@ -79,7 +79,11 @@ export function ruleConfigProblems(
     const id = rule.when.source
     const read = files.source
     if (read === null || read.state === 'absent') {
-      push('when.source', 'source_missing', `数据源 ${id} 不存在`)
+      push(
+        'when.source',
+        'source_missing',
+        `数据源 ${id} 不存在，请换成已有的数据源，或用 raindown source add 新建`,
+      )
     } else if (read.state === 'invalid') {
       const by = read.blocked_by ?? [sourceFilePath(id)]
       const why = `数据源 ${id} 现在用不了，不用改这条规则：先改好 ${by.join('、')}`

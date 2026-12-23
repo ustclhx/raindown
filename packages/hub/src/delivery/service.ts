@@ -85,6 +85,7 @@ import {
   toReportQuestion,
   trialResult,
   USER_ACTOR,
+  unknownDeliverable,
   visibilityOfTask,
   workspaceProblemText,
 } from '@raindown/core'
@@ -1061,7 +1062,11 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         registry,
         registeredSecrets,
       })
-      if (!pinned.ok) return pinned
+      if (!pinned.ok) {
+        return caller.kind === 'user'
+          ? pinned
+          : unknownDeliverable(contract.deliverable, { registeredSecrets })
+      }
       // 写入前的约定副本与上面读数据源时看到的取证设置要一致（中途改了约定就请重试）。
       if (hubProbeSourceOf(pinned.data) !== (probeSnapshot.data?.id ?? null)) {
         return fail('retryable', 'hub_busy', '交付约定刚被改过，请重试一次')

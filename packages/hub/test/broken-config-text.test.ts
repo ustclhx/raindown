@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { reportShowOp } from '@raindown/core'
+import { roleSecret } from './roles-fixtures.ts'
 import { type Json, startWakeHub, type WakeHub } from './wake-hub-fixtures.ts'
 
 /**
@@ -14,7 +15,10 @@ let h: WakeHub
 let demo: string
 let good: string
 beforeAll(async () => {
-  h = await startWakeHub(roots, [{ id: 'aa', n: 1, can: ['task_create'] }])
+  h = await startWakeHub(roots, [
+    { id: 'aa', n: 1, can: ['task_create'] },
+    { id: 'cc2', n: 2, workspaces: ['ws/global'], can: ['task_create'] },
+  ])
   demo = join(h.home, 'config/workspaces/demo.yaml')
   good = readFileSync(demo, 'utf8')
 })
@@ -49,6 +53,9 @@ test('项目写坏：建交付任务、建角色、建数据源都说改哪个�
     )
     expect(JSON.stringify(a.body)).not.toContain('不存在')
   }
+  const other = await h.call('POST', '/v1/delivery-tasks', roleSecret(2), task)
+  expect(other.body.error.code).toBe('unknown_workspace')
+  expect(JSON.stringify(other.body)).not.toMatch(/写坏|config\//)
   writeFileSync(demo, good)
   const missing = await create({ ...task, workspace: 'ws/gone' })
   expect(missing.body.error.message).toContain('项目不存在：ws/gone')
@@ -65,6 +72,18 @@ test('指给写坏了的角色：说改角色文件，不说没有这个角色',
   writeFileSync(file, before)
 })
 
+test('角色创建任务时，写坏的约定与缺少的约定回答一致', async () => {
+  const file = join(h.home, 'config/deliverables/broken.yaml')
+  const body = { ...task, deliverable: 'broken' }
+  const ask = () => h.call('POST', '/v1/delivery-tasks', roleSecret(1), body)
+  const absent = await ask()
+  expect(absent.body.error.code).toBe('unknown_deliverable')
+  writeFileSync(file, 'bad: [')
+  expect(await ask()).toEqual(absent)
+  expect((await create(body)).body.error.code).toBe('invalid_deliverable')
+  rmSync(file)
+})
+
 test('间隔写成 0：接口（网页新建走同一处）只说间隔，不出现 Infinity', async () => {
   const r = await h.call('POST', '/v1/sources', h.userToken, {
     id: 'site',
@@ -79,11 +98,13 @@ test('间隔写成 0：接口（网页新建走同一处）只说间隔，不出
 })
 
 test('没有日报：写 inbox.yaml 里实际设的时间', async () => {
-  writeFileSync(join(h.home, 'config/inbox.yaml'), 'digest:\n  time: "07:15"\n')
+  writeFileSync(join(h.home, 'config/inbox.yaml'), 'digest:\n  time: "17:15"\n')
   await h.restart()
   const r = await h.call('GET', '/v1/reports/daily', h.userToken)
-  expect(r.body.data).toEqual({ report: null, stored: false, digest_time: '07:15' })
+  expect(r.body.data).toEqual({ report: null, stored: false, digest_time: '17:15' })
   const text = String(reportShowOp.human?.(r.body.data))
-  expect(text).toContain('日报每天 07:15 算前一天的')
+  expect(text).toContain('日报每天 17:15 算前一天的')
+  const today = await h.call('GET', '/v1/reports/daily?today=true', h.userToken)
+  expect(reportShowOp.human?.(today.body.data)).toContain('明天 17:15 出正式日报')
   expect(text).not.toContain('08:30')
 })

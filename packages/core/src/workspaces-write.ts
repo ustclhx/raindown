@@ -10,6 +10,7 @@ import { redactSecrets } from './ledger/redact.ts'
 import { fail, ok, type Result } from './result.ts'
 import { WORKSPACE_ID_RE } from './schema/common.ts'
 import { WORKSPACE_KIND_PROBLEM } from './schema/workspace.ts'
+import { brokenWorkspaceFile, loadWorkspaces, unusableWorkspaceText } from './workspaces.ts'
 import { withWriteLock } from './write/lock.ts'
 
 /**
@@ -175,12 +176,22 @@ const checkFailed = (id: string): Result<never> =>
     `没能检查 config 仓库里项目 ${id} 的状态，没有改动任何文件；请运行 raindown doctor 检查后重试`,
   )
 
-const exists = (id: string): Result<never> =>
-  fail(
+/** 同名已有。文件写坏了的说改哪个文件，换标识解决不了（建项目只有本人能做，可以说细）。 */
+async function exists(home: string, id: string): Promise<Result<never>> {
+  const ref = `ws/${id}`
+  const loaded = await loadWorkspaces(home)
+  const broken =
+    brokenWorkspaceFile(home, ref) !== null &&
+    loaded.ok &&
+    !loaded.data.workspaces.some((w) => w.ref === ref)
+  return fail(
     'failure',
     'workspace_exists',
-    `项目 ws/${id} 已经有了（${filePath(id)}），没有改动它；请换一个标识`,
+    broken
+      ? unusableWorkspaceText(home, [ref])
+      : `项目 ${ref} 已经有了（${filePath(id)}），没有改动它；请换一个标识`,
   )
+}
 
 /** 只允许新建。文件从工作目录删掉但还没提交时，也要保留这次删除。 */
 async function checkNewFile(home: string, id: string): Promise<Result<void>> {
@@ -198,7 +209,7 @@ async function checkNewFile(home: string, id: string): Promise<Result<void>> {
   if (staged.code !== 0) return checkFailed(id)
   const listed = await git(config(home), ['ls-tree', '--name-only', 'HEAD', '--', ...paths])
   if (listed.code !== 0) return checkFailed(id)
-  return listed.stdout.trim() === '' ? ok(undefined) : exists(id)
+  return listed.stdout.trim() === '' ? ok(undefined) : exists(home, id)
 }
 
 /** 提交失败：只撤下自己写的那份；期间被别人改过就不碰，如实说明。 */
@@ -240,7 +251,7 @@ export async function createWorkspace(
       )
     }
     // 手写的 .yml 也会被读成同一个项目。
-    if (lstatSync(join(dir.path, `${id}.yml`), { throwIfNoEntry: false })) return exists(id)
+    if (lstatSync(join(dir.path, `${id}.yml`), { throwIfNoEntry: false })) return exists(home, id)
     const available = await checkNewFile(home, id)
     if (!available.ok) return available
     const text = render(ws)
@@ -252,7 +263,7 @@ export async function createWorkspace(
       await writeFile(tmp, text, { flag: 'wx' })
       linkSync(tmp, abs)
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'EEXIST') return exists(id)
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') return exists(home, id)
       return fail('failure', 'workspace_write_failed', `没能写入项目文件 ${filePath(id)}`)
     } finally {
       await unlink(tmp).catch(() => {})

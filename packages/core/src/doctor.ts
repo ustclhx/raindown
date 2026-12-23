@@ -29,7 +29,7 @@ import type { HubStatusData, NodeView, WakeSecretsStatusData } from './ledger/pr
 import { redactSecrets } from './ledger/redact.ts'
 import { loadPoliciesConfig } from './policy/config.ts'
 import { policyVersion } from './policy/version.ts'
-import { listPrincipals, workspaceRefsSync } from './principals/load.ts'
+import { listPrincipals, readPrincipalSync, workspaceRefsSync } from './principals/load.ts'
 import { wakeSecretPath } from './principals/types.ts'
 import { wakeSecretMessage, wakeSecretRules } from './principals/wake.ts'
 import { fail, ok, type Result } from './result.ts'
@@ -438,6 +438,9 @@ class BrokenRefs {
     this.#blocked.push({ by, who, check })
   }
 
+  /** 同时有独立错误的角色或规则，仍要按单独的提示修改。 */
+  readonly independent = new Set<string>()
+
   /** 把受影响的名字写进各自根源的提示里；返回找不到根源、只能单独报的。 */
   settle(): DoctorCheck[] {
     const affected = new Map<DoctorCheck, string[]>()
@@ -448,7 +451,7 @@ class BrokenRefs {
       else for (const root of roots) affected.set(root, [...(affected.get(root) ?? []), who])
     }
     for (const [root, names] of affected) {
-      root.hint = `${root.hint ? `${root.hint}\n` : ''}改好之前，下面这些也用不了，它们自己不用改：${[...new Set(names)].join('、')}`
+      root.hint = `${root.hint ? `${root.hint}\n` : ''}${names.some((n) => this.independent.has(n)) ? '改好之前，下面这些也用不了' : '改好之前，下面这些也用不了，它们自己不用改'}：${[...new Set(names)].join('、')}`
     }
     return rest
   }
@@ -556,38 +559,56 @@ async function principalChecks(
   }
   // 自动化规则（add-observations-and-triage 第 4 节）：数据源、交付约定、项目现在还对不对。
   // 规则写入时查过一次，之后数据源或约定可能被改；这里与执行时同一套检查。
-  if (entries.some((e) => e.ok && (e.principal.automation?.length ?? 0) > 0)) {
-    const workspaces = workspaceRefsSync(home)
-    for (const e of entries) {
-      if (!e.ok || !e.principal.automation?.length) continue
-      const all = rulesConfigProblems(home, e.principal, e.principal.automation, workspaces)
-      const file = `config/principals/${e.file}`
-      const hint =
-        '有问题的规则到点或数据变坏时不会开任务，只在收件箱提醒一次；按说明改好角色文件或相关的数据源、交付约定'
-      const failure = (list: typeof all): DoctorCheck => ({
-        id: `principal.${e.id}.automation`,
-        ok: false,
-        severity: 'error',
-        message: `角色 ${file} 的自动化规则有问题：${problemsText(list)}`,
-        hint,
-      })
-      for (const p of all) {
-        if (!p.blocked_by) continue
-        const rule = e.principal.automation[Number(p.path.split('.')[1])]
-        broken.blocked(p.blocked_by, `角色 ${e.id} 的自动化规则 ${rule?.id ?? ''}`, failure([p]))
-      }
-      const problems = all.filter((p) => !p.blocked_by)
-      if (problems.length === 0 && all.length > 0) continue
-      checks.push(
-        problems.length === 0
-          ? {
-              id: `principal.${e.id}.automation`,
-              ok: true,
-              message: `角色 ${e.file} 的 ${e.principal.automation.length} 条自动化规则可以执行`,
-            }
-          : failure(problems),
+  const workspaces = workspaceRefsSync(home)
+  for (const e of entries) {
+    // 只在体检里补回写坏的项目引用，继续检查角色自身的规则，不能把它当成可用角色。
+    let principal = e.ok ? e.principal : undefined
+    if (!e.ok && e.id && e.blocked_by) {
+      const refs = e.blocked_by.map((file) =>
+        file.replace(/^config\/workspaces\//, 'ws/').replace(/\.ya?ml$/, ''),
       )
+      const read = readPrincipalSync(home, e.id, [...workspaces, ...refs])
+      if (read.state === 'ok') principal = read.principal
     }
+    if (!principal?.automation?.length) continue
+    const all = rulesConfigProblems(home, principal, principal.automation, workspaces)
+    const file = `config/principals/${e.file}`
+    const hint =
+      '有问题的规则到点或数据变坏时不会开任务，只在收件箱提醒一次；按说明改好角色文件或相关的数据源、交付约定'
+    const failure = (list: typeof all): DoctorCheck => ({
+      id: `principal.${e.id}.automation`,
+      ok: false,
+      severity: 'error',
+      message: `角色 ${file} 的自动化规则有问题：${problemsText(list)}`,
+      hint,
+    })
+    for (const p of all) {
+      if (!p.blocked_by) continue
+      if (!e.ok && p.blocked_by.every((file) => e.blocked_by?.includes(file))) continue
+      const rule = principal.automation[Number(p.path.split('.')[1])]
+      const label = `角色 ${e.id} 的自动化规则 ${rule?.id ?? ''}`
+      const prefix = p.path.split('.').slice(0, 2).join('.')
+      if (
+        all.some(
+          (other) =>
+            !other.blocked_by && (other.path === prefix || other.path.startsWith(`${prefix}.`)),
+        )
+      )
+        broken.independent.add(label)
+      broken.blocked(p.blocked_by, label, failure([p]))
+    }
+    const problems = all.filter((p) => !p.blocked_by)
+    if (!e.ok && problems.length > 0) broken.independent.add(`角色 ${e.id}`)
+    if (problems.length === 0 && (!e.ok || all.length > 0)) continue
+    checks.push(
+      problems.length === 0
+        ? {
+            id: `principal.${e.id}.automation`,
+            ok: true,
+            message: `角色 ${e.file} 的 ${principal.automation.length} 条自动化规则可以执行`,
+          }
+        : failure(problems),
+    )
   }
   const refs = entries.some(
     (e) =>

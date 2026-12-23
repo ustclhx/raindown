@@ -83,6 +83,7 @@ describe('不认识的设置项：都列出这一层能写哪些，名单取自�
     const text = (issues: readonly Parameters<typeof issueText>[0][]) =>
       issues.map(issueText).join('\n')
     expect(text(policies.data.errors)).toMatch(/字段 scop：不认识.*能写的设置项：.*scope.*action/)
+    expect(roles.data.errors[0]?.code).toBe('invalid_field')
     expect(text(roles.data.errors)).toMatch(/设置项 promt，.*能写的设置项：name、executor、kind/)
     expect(text(workspaces.data.issues)).toMatch(/字段 github：.* wach，.*能写的设置项：watch/)
   })
@@ -142,6 +143,7 @@ test.each([0, -5, 7, 1.5])('探测间隔写成 %p：只报间隔，不去算保�
   )
   if (checked.ok) throw new Error('应当报错')
   expect(new Set(checked.problems.map((p) => p.path))).toEqual(new Set(['probe.every_minutes']))
+  if (!Number.isInteger(every_minutes)) expect(problemsText(checked.problems)).toContain('整数分钟')
   expect(problemsText(checked.problems)).not.toMatch(/Infinity|NaN|两天就是/)
 })
 
@@ -159,6 +161,10 @@ test('源码里没有别处直接拼 `fields.0` 这样的原始位置', () => {
       else if (/\.tsx?$/.test(item.name) && item.name !== 'validation-issue.ts') {
         // `${x.path}`／`${x.field}` 后面（可以隔着标点）紧跟着 `${x.message}`。
         const text = readFileSync(path, 'utf8')
+        for (const m of text.matchAll(
+          /(\w+)\.(path|field)\s*\+\s*['"][^'"\n]*['"]\s*\+\s*\1\.message/g,
+        ))
+          bad.push(`${relative(root, path)}：${m[0]}`)
         for (const m of text.matchAll(/\$\{(\w+)\.(path|field)\}[^`$]*\$\{\1\.message\}/g))
           bad.push(`${relative(root, path)}：${m[0]}`)
       }

@@ -6,7 +6,7 @@
 ## Requirements
 
 ### Requirement: 数据目录位置
-系统 SHALL 依次解析非空的 `RAINDOWN_HOME`、`FLOW_HOME`，再使用默认 `~/raindown-home`；仅当新默认目录不存在而旧默认 `~/flow-home` 存在时，SHALL 继续使用旧默认目录，不自动移动数据。环境变量空白串视为未设置。所有 Raindown 命令都 MUST 从同一个解析结果读写用户数据，不得在平台代码仓库内写入用户数据。
+系统 SHALL 依次解析非空的 `RAINDOWN_HOME`、`FLOW_HOME`，再使用默认 `~/raindown-home`；仅当新默认目录不存在而旧默认 `~/flow-home` 存在时，SHALL 继续使用旧默认目录，不自动移动数据。环境变量空白串视为未设置。所有 Raindown 命令都 MUST 从同一个解析结果读写用户数据，不得在平台代码仓库内写入用户数据。从开发用的 git worktree 里直接运行命令、又没有指定数据目录时，MUST 停下并给出设临时目录的写法，不读也不写默认位置；正式安装（普通克隆）不受影响。
 
 #### Scenario: 默认位置
 - **WHEN** 未设置新旧 home 环境变量且旧默认目录不存在，用户运行任意 `raindown` 命令
@@ -15,6 +15,10 @@
 #### Scenario: 覆盖位置
 - **WHEN** `RAINDOWN_HOME=/tmp/fh` 时运行 `raindown init`
 - **THEN** 系统在 `/tmp/fh` 下创建数据目录，`~/raindown-home` 不受影响
+
+#### Scenario: 开发副本没有指定数据目录
+- **WHEN** 在仓库的 git worktree 里不设 `RAINDOWN_HOME` 运行任意命令
+- **THEN** 命令以退出码 2 停下，说明先设临时目录，`~/raindown-home` 没有被读写
 
 ### Requirement: 初始化布局
 `raindown init` SHALL 创建 `config/`、`brain/`、`raw/`、`state/` 四个子目录。其中 `config/`、`brain/`、`raw/` MUST 各自初始化为独立的 git 仓库；`state/` MUST NOT 被纳入任何 git 仓库。`brain/` SHALL 包含一份描述知识条目约定的 `AGENTS.md`，以及初始的 `index.md` 和 `log.md`。`config/` SHALL 包含默认交付约定 `deliverables/general.yaml`（见 deliverable-spec）。

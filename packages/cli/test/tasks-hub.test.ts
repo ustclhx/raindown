@@ -441,7 +441,12 @@ describe('任务操作与真实中枢', () => {
     try {
       const result = await callJson(mcp, 'task_create_managed', input)
       expect(result.isError).toBe(true)
-      expect(result.doc).toEqual(doc)
+      // 错误码相同；执行配置文件的问题只给本人看。
+      expect(result.doc).toMatchObject({
+        ok: false,
+        error: { kind: 'failure', code: 'unknown_role' },
+      })
+      expect(JSON.stringify(result.doc)).not.toMatch(/errors|config\//)
     } finally {
       await mcp.close()
     }
@@ -465,15 +470,18 @@ describe('任务操作与真实中枢', () => {
     )
     expect(created.task.contract).toMatchObject({ kind: 'managed', executor: 'fake' })
     await writeFile(join(home, 'config/roles/dev.yaml'), 'name: dev\nexecutor: fake\n')
-    expect(await invokeOperation(taskCreateOp, { ...contract, role: 'dev' }, ctx())).toMatchObject({
-      ok: false,
-      error: {
-        code: 'unknown_role',
-        details: {
-          errors: [expect.objectContaining({ file: 'config/roles/dev.yaml', field: 'prompt' })],
+    const asUser = { ...ctx(), actor: 'user' }
+    expect(await invokeOperation(taskCreateOp, { ...contract, role: 'dev' }, asUser)).toMatchObject(
+      {
+        ok: false,
+        error: {
+          code: 'unknown_role',
+          details: {
+            errors: [expect.objectContaining({ file: 'config/roles/dev.yaml', field: 'prompt' })],
+          },
         },
       },
-    })
+    )
     await rm(join(home, 'config/roles'), { recursive: true })
     expect(await invokeOperation(taskCreateOp, contract, ctx())).toMatchObject({
       ok: false,

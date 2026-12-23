@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { stringify } from 'yaml'
 import { type DoctorReport, runDoctor } from '../src/doctor.ts'
 import { initRaindownHome } from '../src/init.ts'
+import { taskCreateOp } from '../src/ops/tasks.ts'
 import { createPrincipal } from '../src/principals/write.ts'
 import { loadRoles, unusableRoleText } from '../src/roles.ts'
 import { createSource } from '../src/sources/write.ts'
@@ -86,6 +87,20 @@ test('角色自己也写错一处：仍单独报', async () => {
   expect(bad.map((c) => c.id)).toContain('principal.aa')
 })
 
+test('项目写坏时，角色规则另外引用了不存在的数据源，仍要指出', async () => {
+  write('workspaces/demo.yaml', { ...WORKSPACE, kind: 'shop' })
+  write('principals/bb.yaml', {
+    ...ROLE,
+    automation: [{ ...rule(), when: { on: 'data', source: 'gone' } }],
+  })
+  const bad = await failures()
+  expect(bad.find((c) => c.id === 'principal.bb.automation')?.message).toContain(
+    '数据源 gone 不存在',
+  )
+  expect(JSON.stringify(bad)).toContain('raindown source add')
+  expect(JSON.stringify(bad)).not.toContain('它们自己不用改')
+})
+
 test('数据源写坏：只报数据源，用到它的规则列在下面', async () => {
   write('sources/site.yaml', { ...SOURCE, probe: { ...SOURCE.probe, every_minutes: 0 } })
   const bad = await failures()
@@ -134,10 +149,36 @@ test('新建角色、数据源时项目写坏了：说改哪个文件，不让�
   expect(workspaceProblemText(home, 'ws/demo', false)).toContain('项目不存在：ws/demo')
 })
 
+test('命令行和 MCP 的非本人身份都看不到执行配置文件的错误', async () => {
+  const input = taskCreateOp.input.parse({
+    role: 'mine',
+    workspace: 'ws/demo',
+    executor: 'fake',
+    goal: '测试',
+    cwd: home,
+  })
+  for (const via of ['cli', 'mcp'] as const) {
+    const ask = () =>
+      taskCreateOp.run(input as Parameters<typeof taskCreateOp.run>[0], {
+        via,
+        actor: 'codex',
+        home,
+      })
+    const absent = await ask()
+    expect(absent.ok ? '' : absent.error.code).toBe('unknown_role')
+    write('roles/mine.yaml', 'name: mine')
+    expect(await ask()).toEqual(absent)
+    rmSync(join(home, 'config/roles/mine.yaml'))
+  }
+})
+
 test('执行配置写坏：说改哪个文件；真的没有才说没有', async () => {
   write('roles/dev.yaml', 'name: dev\nprompt: x\n')
   const loaded = await loadRoles(home)
   if (!loaded.ok) throw new Error(loaded.error.message)
+  expect(loaded.data.errors).toContainEqual(
+    expect.objectContaining({ field: 'executor', code: 'missing_field' }),
+  )
   const text = unusableRoleText('dev', loaded.data.errors)
   expect(text).toContain('执行配置 dev 的设置文件写坏了，改好 config/roles/dev.yaml 就能用')
   expect(text).toContain('缺少必填字段 executor')
@@ -156,4 +197,20 @@ test('交付约定写坏不算知识断链；真的没有才算', async () => {
   rmSync(file)
   expect(existsSync(file)).toBe(false)
   expect(await links()).toBe(true)
+})
+
+test('规则引用坏约定，还写错了数据源，不说这条规则不用改', async () => {
+  write('deliverables/triage.yaml', 'bad: [')
+  write('principals/bb.yaml', {
+    ...ROLE,
+    automation: [{ ...rule(), when: { on: 'data', source: 'gone' } }],
+  })
+  const bad = await failures()
+  expect(bad.find((c) => c.id === 'deliverable.triage')?.hint).toContain(
+    '角色 bb 的自动化规则 site-down',
+  )
+  expect(bad.find((c) => c.id === 'principal.bb.automation')?.message).toContain(
+    '数据源 gone 不存在',
+  )
+  expect(JSON.stringify(bad)).not.toContain('它们自己不用改')
 })
