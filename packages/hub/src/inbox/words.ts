@@ -7,7 +7,7 @@ import { type BlockedReason, parseRoleActor, type TaskAttemptEndReason } from '@
 
 /** 任务为什么停下来（标题、标签、经过共用）。 */
 export const BLOCKED_LABEL: Readonly<Record<BlockedReason, string>> = {
-  awaiting_approval: '等待授权',
+  awaiting_approval: '等待批准',
   question: '提问',
   no_progress: '没有进展',
   crashed: '工具崩溃',
@@ -34,7 +34,7 @@ const TOOL_NAME: Readonly<Record<string, string>> = {
   'codex-orca': 'Codex',
   'codex-exec': 'Codex',
   'claude-sdk': 'Claude',
-  fake: '演示用的假工具',
+  fake: '演示工具',
 }
 export const toolName = (executor: string): string => TOOL_NAME[executor] ?? executor
 

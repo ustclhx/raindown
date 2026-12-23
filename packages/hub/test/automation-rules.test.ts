@@ -360,6 +360,10 @@ describe('上限与配置不当', () => {
     const item = items[0]?.payload
     expect([item.level, item.source]).toEqual(['decide', 'automation'])
     expect(item.title.includes('到上限')).toBe(true)
+    expect(item.body).toContain('替换整组规则')
+    expect(item.body).toContain('per_day')
+    expect(item.body).toContain(`raindown role edit ${ROLE} --automation-file`)
+    expect(item.body.endsWith(`角色页：/ui/roles/${ROLE}#automation`)).toBe(true)
     expect(
       item.body.includes('site-down') && item.body.includes('3 张') && item.body.includes('明天'),
     ).toBe(true)
@@ -639,4 +643,22 @@ describe('定时规则', () => {
     expect(e.auto.closeDayOver()).toBe(0)
     expect(localDate(new Date(e.clock.t)) > localDate(new Date(T0))).toBe(true)
   })
+})
+
+test('已经达到规则允许的最高额度，不再建议调高', async () => {
+  const e = await setup({
+    rules: [triageRule({ if: { check: 'consecutive_failures', n: 1 }, per_day: 20 })],
+  })
+  for (let n = 0; n <= 20; n++) {
+    step(e)
+    await e.put([fail()])
+    if (n < 20) {
+      e.close(e.tasks()[n] as string)
+      step(e)
+      await e.put([good()])
+    }
+  }
+  const item = e.events().find((x) => x.type === 'inbox.item_created')?.payload
+  expect(item.body).toContain('不能再调高')
+  expect(item.body).not.toContain('--automation-file')
 })

@@ -282,7 +282,7 @@ export function completionDrafts(
             ...base,
             type: 'task.cancelled',
             payload: {
-              reason: sanitizeMessage(`已请求取消；工具停下时的说明：${req.message}`),
+              reason: sanitizeMessage(`工具停下时的说明：${req.message}`),
               node_id: lease.node_id,
             },
           },
@@ -355,7 +355,7 @@ export function expiryDrafts(
         ...base,
         type: 'task.cancelled',
         payload: {
-          reason: '已请求取消；运行它的电脑一直没有回应，不能确认工具已经停下',
+          reason: '运行它的电脑一直没有回应，不能确认工具已经停下。',
           node_id: lease.node_id,
         },
       },
@@ -1149,7 +1149,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
             payload: {
               reply_id: reply.id,
               reason: 'round_closed',
-              message: `这条回复${req.data.attempted ? '可能没有' : '没有'}送达，原因：它要回复的那次请求已经结束或变了。请看任务现在的情况，需要的话重新回复。`,
+              message: `这条回复${req.data.attempted ? '可能没有' : '没有'}送达，原因：工具当时等的那次请求已经结束或变了。请看任务现在的情况，需要的话重新回复。`,
             },
           },
           { actor: `node:${lease.node_id}` },
@@ -1181,7 +1181,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
               // 已请求取消：worker 不在了就直接取消，不带着回复重新排队（复核第 2 条）。
               ...base,
               type: 'task.cancelled',
-              payload: { reason: '已请求取消；送回复时工具已经停下', node_id: lease.node_id },
+              payload: { reason: '送回复时工具已经停下。', node_id: lease.node_id },
             }
           : req.data.outcome === 'delivered'
             ? {

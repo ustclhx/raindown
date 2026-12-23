@@ -167,7 +167,7 @@ test('登记的仓库路径从未存在：blocked(other) 配置错误，不调�
   const id = await b.create({ executor: 'claude-sdk', cwd: undefined })
   expect(await finish(b, id)).toMatchObject({
     status: 'blocked',
-    blocked: { reason: 'other', message: `登记的仓库路径不存在：${repo}` },
+    blocked: { reason: 'other', basis: 'reported', message: `登记的仓库路径不存在：${repo}` },
   })
   expect(contexts).toHaveLength(0)
   expect(b.types(id)).not.toContain('task.out_of_band')

@@ -252,9 +252,9 @@ describe('各种提醒真的生成一遍', () => {
   test.each([
     ['旧版本', {}, S, null, '更新到最新版'],
     ['不支持', caps(true, 'none'), S, null, '还不支持限制'],
-    ['用法不明', caps(true), undefined, null, '还不支持限制'],
+    ['用法不明', caps(true), undefined, null, '看不出'],
     ['没打开', caps(false), S, null, 'isolation.enforce'],
-    ['没检查过', caps(true), S, null, '还没检查过'],
+    ['没检查过', caps(true), S, null, '还没有收到检查结果'],
     ['检查太旧', caps(true), S, report([run()], '2026-12-20T00:00:00.000Z'), '隔得太久'],
     ['检查没过', caps(true), S, report([run()]), '不该读到却能读到：Raindown 的登录凭据'],
   ] as const)(
@@ -271,8 +271,12 @@ describe('各种提醒真的生成一遍', () => {
       })
       plain(t.title)
       plain(t.body)
-      expect(t.title).toBe('书房的电脑上的 Codex 跑任务时没有限制读写范围')
-      expect(t.body).toContain('就不用管')
+      expect(t.title).toBe(
+        probe !== null || _ === '没检查过'
+          ? '书房的电脑上 Codex 的读写限制没能确认'
+          : '书房的电脑上的 Codex 跑任务时没有限制读写范围',
+      )
+      expect(t.body).toContain(probe !== null || _ === '没检查过' ? '确认之前，先别' : '就不用管')
       expect(t.body).toMatch(/想(限制|确认|处理)的话：/)
       expect(t.body).toContain(part)
       expect(t.title.length).toBeLessThanOrEqual(INBOX_TITLE_MAX)
@@ -302,4 +306,40 @@ describe('各种提醒真的生成一遍', () => {
     for (const text of Object.values(MISCONFIGURED_TEXT))
       plain(text.replaceAll(/`?task_create`?/g, ''))
   })
+})
+
+test('检查清单区分跳过的必查项、带编号的连接和本应可用的凭据', () => {
+  const r = run()
+  r.items = r.items.map((i) => ({ ...i, actual: i.item === 'read.hub_token' ? 'skipped' : 'deny' }))
+  for (const item of ['connect.orca_port.1234', 'connect.orca_socket.1']) {
+    r.items.push({ item, expected: 'deny', actual: 'allow', ok: false })
+  }
+  r.items.push({ item: 'read.own_task_token', expected: 'allow', actual: 'deny', ok: false })
+  const t = probeFailedText({ computer: '书房', runs: [r] })
+  expect(t.body).toContain('漏查了：Raindown 的登录凭据')
+  expect(t.body).toContain('不该连上却能连上：Orca 的控制入口')
+  expect(t.body).toContain('该能用却用不了：这张任务自己的凭据')
+  expect(t.body).not.toContain('connect.')
+})
+
+test('工具仍在等待回复时不引导重试，说明再长也保留推断提示', () => {
+  const body = blockedText({
+    reason: 'other',
+    message: '字'.repeat(2000),
+    basis: 'inferred',
+    lease_held: true,
+  })
+  expect(body).not.toContain('重试')
+  expect(body.length).toBeLessThanOrEqual(1500)
+  expect(body).toContain('不一定准')
+})
+
+test('没有开始的任务只说先改好再重试，不叫人回复它', () => {
+  const body = blockedText({
+    reason: 'other',
+    message: 'isolation_unavailable：执行配置 dev 要求隔离',
+    lease_held: false,
+  })
+  expect(body).toContain('处理好后再重试')
+  expect(body).not.toContain('回复它')
 })

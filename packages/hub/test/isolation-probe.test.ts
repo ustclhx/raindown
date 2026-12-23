@@ -182,7 +182,7 @@ describe('隔离自检失败通知', () => {
     expect(items.length).toBe(1)
     expect(items[0]).toMatchObject({ level: 'digest', source: 'isolation', state: 'open' })
     expect(items[0]?.title).toBe('host 上 Codex 的读写限制可能失效了')
-    expect(items[0]?.body).toContain('- Codex：不该读到却能读到：Raindown 的登录凭据')
+    expect(items[0]?.body).toContain('- 不该读到却能读到：Raindown 的登录凭据')
     // 检查项的标识、沙箱设置和路径只在 doctor 里看。
     expect(items[0]?.body).not.toMatch(/read\.hub_token|danger-full-access|hub\.token/)
     // 一直不通过：不重复写。

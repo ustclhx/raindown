@@ -19,6 +19,7 @@ import {
   MISCONFIGURED_TEXT,
   type MisconfiguredCode,
   ok,
+  PER_DAY_MAX,
   type PinnedDeliverable,
   type PrincipalAutomationEntry,
   type PrincipalKind,
@@ -199,7 +200,7 @@ function blockedText(
     case 'limit_reached':
       return {
         title: '今天开的任务到上限了',
-        body: `${name}今天已经开了 ${o.opened} 张${OPEN_LABEL[o.rule.then.open]}任务，到了每天最多 ${o.rule.per_day} 张的上限，${o.rule.when.on === 'delivered' ? '今天后续的交付不再开审查任务。' : '之后再出现的情况今天不再开任务，也不记成新的故障。'}明天零点起恢复，不改也可以。\n想每天多开几张：把规则文件里的 per_day（每天最多开几张）调大，再在电脑上运行 raindown role edit ${o.role} --automation-file <规则文件>。`,
+        body: `${name}今天已经开了 ${o.opened} 张${OPEN_LABEL[o.rule.then.open]}任务，到了每天最多 ${o.rule.per_day} 张的上限。${o.rule.when.on === 'delivered' ? '今天后续的交付不再开审查任务' : '今天再出现同样的情况，不再开任务，也不记成新的故障'}；明天零点起恢复，不改也可以。\n${o.rule.per_day >= PER_DAY_MAX ? `每天 ${PER_DAY_MAX} 张已经是能设的最大值，不能再调高。` : `想每天多开几张：在写着这个角色全部规则的文件里，把 per_day（每天最多开几张，最高 ${PER_DAY_MAX}）调大，再在电脑上运行 raindown role edit ${o.role} --automation-file <规则文件>。文件里的规则会替换整组规则，没写进去的会被删掉。`}`,
       }
     case 'misconfigured':
       return {
@@ -209,7 +210,7 @@ function blockedText(
     case 'observation_limit':
       return {
         title: '今天来回变化太频繁',
-        body: `${name}今天来回变化太频繁（已经记了 ${FLIPS_PER_DAY_MAX} 次变坏或恢复），已暂停记录，明天恢复。数据照常收下，可以在电脑上运行 raindown data query <数据源标识> 查看。`,
+        body: `${name}今天来回变化太频繁（已经记了 ${FLIPS_PER_DAY_MAX} 次异常或恢复），今天先不再记录，明天零点起恢复记录。数据照常收下，可以在电脑上运行 raindown data query <数据源标识> 查看。`,
       }
   }
 }

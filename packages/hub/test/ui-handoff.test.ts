@@ -472,7 +472,7 @@ describe('任务页的其他变化', () => {
     expect(e.store.listTasks({ limit: -1 })).toHaveLength(0)
   })
 
-  test('领取记录显示截止时间与是否由你指派；托管任务页写"执行配置与执行器"', async () => {
+  test('领取记录显示截止时间与是否由你指派；托管任务页写"执行配置与工具"', async () => {
     const e = await setup()
     const task = await e.create()
     await roleClaim(e, 2, task.id)
@@ -487,7 +487,7 @@ describe('任务页的其他变化', () => {
     expect(await page(e, task.id)).toContain('（由你指派）')
     const { task: managed } = await e.managedLease()
     const m = await page(e, managed.id)
-    expect(m).toContain('执行配置与执行器')
+    expect(m).toContain('执行配置与工具')
     expect(m).not.toContain('角色与执行器')
   })
 

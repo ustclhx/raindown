@@ -50,6 +50,11 @@ export function taskStory(
       e.type === 'task.reply_dropped' ? [[e.payload.reply_id, e.payload.message] as const] : [],
     ),
   )
+  const replyKinds = new Map(
+    events.flatMap((e) =>
+      e.type === 'task.replied' ? [[e.payload.reply_id, e.payload.kind] as const] : [],
+    ),
+  )
   const out: StoryEntry[] = []
   /** 最近一次停下是不是在等批准：决定文字回复算回答还是"没有批准，并说"。 */
   let approval = false
@@ -61,7 +66,10 @@ export function taskStory(
     const who = actorName(e.actor, roleName)
     switch (e.type) {
       case 'task.started':
-        add('started', `第 ${e.payload.attempt} 次开始`)
+        add(
+          'started',
+          `第 ${e.payload.attempt} 次开始${e.payload.unisolated ? '（没有限制读写范围，或没能确认）' : ''}`,
+        )
         break
       case 'task.blocked': {
         const p = e.payload
@@ -77,7 +85,7 @@ export function taskStory(
                 : `停下了：${BLOCKED_LABEL[p.reason]}`
         add(
           'stopped',
-          `${what}${isGuessed(p) ? GUESSED_TEXT : ''}`,
+          `${what}${isGuessed(p, task.contract.executor) ? GUESSED_TEXT : ''}`,
           question
             ? [
                 question.text,
@@ -107,7 +115,14 @@ export function taskStory(
         }
         break
       case 'task.unblocked':
-        add('resumed', e.payload.reply_id === undefined ? '自己接着做了' : '收到回复，接着做了')
+        add(
+          'resumed',
+          e.payload.reply_id === undefined
+            ? '自己接着做了'
+            : replyKinds.get(e.payload.reply_id) === 'deny'
+              ? '工具收到了驳回'
+              : '收到回复，接着做了',
+        )
         break
       case 'task.requeued_with_reply':
         add('requeued', '带着回复重新排队')

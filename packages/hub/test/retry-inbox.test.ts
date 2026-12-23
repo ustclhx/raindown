@@ -96,7 +96,7 @@ describe('task_retry 收件箱通知', () => {
       state: 'open',
     })
     expect(item?.body).toMatch(
-      /^\d{4}-\d\d-\d\d \d\d:\d\d 你重试了这张任务，当时重新排队，准备跑第 2 次。/,
+      /^\d{4}-\d\d-\d\d \d\d:\d\d 你重试了这张任务，重新排队准备跑第 2 次。这条只作记录，不用处理。/,
     )
     expect(item?.body).toContain('你写的理由：资源恢复后再试')
     expect(item?.body).toContain('第 1 次为什么停下：工具崩溃。')
@@ -324,4 +324,69 @@ describe('task_retry 收件箱通知', () => {
     expect(store.getInboxItem(`retry.${event.seq}`)?.body).toContain('执行器退出 137')
     expect(store.listInboxItems({ source: 'task_retry' })).toHaveLength(1)
   })
+})
+
+test('回答后又失败，重试只写失败原因。再排队未启动时不借用前次结果', async () => {
+  const { store, reactor } = await setup()
+  const id = 'reasons'
+  const r = reactor()
+  r.start()
+  must(store.append(drafts(id)['task.created'], { actor: 'user' }))
+  startTask(store, id)
+  const base = { task_id: id, workspace: WS }
+  must(
+    store.appendMany(
+      [
+        {
+          ...base,
+          type: 'task.blocked',
+          payload: { reason: 'question', message: '先前的问题', lease_held: true },
+        },
+        { ...base, type: 'task.unblocked', payload: {} },
+        {
+          ...base,
+          type: 'task.failed',
+          payload: {
+            result: {
+              executor: 'fake',
+              node_id: 'n1',
+              summary: '写到一半',
+              reported_reason: '没有空间',
+              reason: 'worker_failed',
+            },
+          },
+        },
+      ],
+      { actor: 'node:n1' },
+    ),
+  )
+  const again = () =>
+    must(
+      store.append(
+        { ...base, type: 'task.requeued', payload: { reason: 'manual', requested_by: 'user' } },
+        { actor: 'user' },
+      ),
+    )
+  const first = again()
+  must(
+    store.append(
+      {
+        ...base,
+        type: 'task.blocked',
+        payload: {
+          reason: 'other',
+          message: 'isolation_unavailable：执行配置 dev 要求隔离',
+          lease_held: false,
+        },
+      },
+      { actor: 'hub' },
+    ),
+  )
+  const second = again()
+  await r.idle()
+  const body = (seq: number) => store.getInboxItem(`retry.${seq}`)?.body
+  expect(body(first.seq)).toContain('没有空间')
+  expect(body(first.seq)).not.toContain('先前的问题')
+  expect(body(second.seq)).toContain('上次没有开始')
+  expect(body(second.seq)).not.toContain('写到一半')
 })

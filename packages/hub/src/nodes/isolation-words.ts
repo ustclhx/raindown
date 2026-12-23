@@ -43,7 +43,8 @@ const PROBE_TARGET: Readonly<Record<string, string>> = {
 }
 
 function failedItem(i: Pick<IsolationProbeItem, 'item' | 'expected' | 'actual'>): string {
-  const what = PROBE_TARGET[i.item] ?? i.item
+  const key = i.item.replace(/^(connect\.orca_(?:socket|port))\.\d+$/, '$1')
+  const what = PROBE_TARGET[key] ?? '其他检查项'
   if (i.actual === 'error') return `没查清楚：${what}`
   if (i.expected === 'allow') return `该能用却用不了：${what}`
   if (i.item.startsWith('read.')) return `不该读到却能读到：${what}`
@@ -54,7 +55,9 @@ function failedItem(i: Pick<IsolationProbeItem, 'item' | 'expected' | 'actual'>)
 /** 一次检查里没过的项，去掉重复的说法。 */
 export function failedChecks(run: IsolationProbeRun): string[] {
   if (run.error) return ['检查没能跑起来']
-  const seen = new Set(run.items.filter((i) => i.expected === 'deny').map((i) => i.item))
+  const seen = new Set(
+    run.items.filter((i) => i.expected === 'deny' && probeItemOk(i) !== null).map((i) => i.item),
+  )
   return [
     ...new Set([
       ...run.items.filter((i) => probeItemOk(i) === false).map(failedItem),
@@ -65,9 +68,16 @@ export function failedChecks(run: IsolationProbeRun): string[] {
   ]
 }
 
+/** 没通过的清单可能很长，一律放在正文最后：网页卡片和推送截断时，影响和要做的仍看得到。 */
+const failedList = (items: readonly string[]): string[] => [
+  '没有通过的：',
+  ...new Set(items.map((x) => `- ${x}`)),
+]
+
 /** 名字夹在中文里：英文名两边留空格，中文名不留。 */
 const spaced = (name: string) => (/^[\x20-\x7e]+$/.test(name) ? ` ${name} ` : name)
-const tidy = (text: string) => text.replace(/^ | $/g, '').replace(/ (?=[，。：、])/g, '')
+const tidy = (text: string) =>
+  text.replace(/^ | $/g, '').replace(/ (?=[，。：、])|(?<=[，。：、]) /g, '')
 
 const DOCTOR = '在这台电脑上运行 raindown doctor'
 
@@ -83,28 +93,31 @@ function whyUnisolated(o: {
   const setting = o.target.setting
   if (!declared) {
     return [
-      '原因：这台电脑上的 Raindown 版本较旧，还不会限制。',
+      '原因：这台电脑上的 Raindown 版本较旧，还不支持限制。',
       '想限制的话：把这台电脑上的 Raindown 更新到最新版。',
+    ]
+  }
+  if (setting === undefined && o.executor === 'codex-orca') {
+    return [
+      '原因：看不出这份执行配置给 Codex 的读写设置是什么。',
+      '想限制的话：在执行配置里写明读写设置。步骤见 docs/executors.md 的“升级到隔离”。',
     ]
   }
   if (setting === undefined || credentialIsolationFor(o.capabilities, setting).layer === 'none') {
     return [
       '原因：这种工具按现在的用法还不支持限制。',
-      '想限制的话：把任务交给支持限制的 Codex 或 Claude 来跑。',
+      '想限制的话：按 docs/executors.md 的“升级到隔离”配置支持限制的 Codex 或 Claude。',
     ]
   }
   if (!declared.enforced) {
     return [
       '原因：这台电脑没有打开读写限制，或者系统不支持（目前只有 macOS 支持）。',
-      '想限制的话：在这台电脑的 config/node.yaml 里把 isolation.enforce 设为 true，再重启 Raindown。步骤见 docs/executors.md 的“升级到隔离”。',
+      '想限制的话：在 macOS 电脑的 config/node.yaml 里把 isolation.enforce 设为 true，再重启这台电脑上的 raindown node。步骤见 docs/executors.md 的“升级到隔离”。',
     ]
   }
   const run = findProbeRun(o.probe, o.executor, setting, o.target.network)
   if (!run || !o.probe) {
-    return [
-      '原因：限制已经打开，但还没检查过它是不是真的管用。',
-      `想确认的话：${DOCTOR}，看检查结果。`,
-    ]
+    return ['原因：限制已经打开，但还没有收到检查结果。', `想确认的话：${DOCTOR}，看检查结果。`]
   }
   const age = Math.abs(o.now - Date.parse(o.probe.ran_at))
   if (!(age <= PROBE_MAX_AGE_MS)) {
@@ -114,9 +127,9 @@ function whyUnisolated(o: {
     ]
   }
   return [
-    '原因：限制已经打开，但检查没有通过：',
-    ...failedChecks(run).map((x) => `- ${x}`),
+    '原因：限制已经打开，但检查没有通过。',
     `想处理的话：${DOCTOR}，按提示修好。`,
+    ...failedList(failedChecks(run)),
   ]
 }
 
@@ -132,14 +145,23 @@ export function unisolatedText(o: {
 }): { title: string; body: string } {
   const tool = spaced(toolName(o.executor))
   const computer = spaced(o.computer)
+  const uncertain =
+    o.capabilities.credential_isolation?.enforced &&
+    o.target.setting !== undefined &&
+    credentialIsolationFor(o.capabilities, o.target.setting).layer !== 'none'
   return {
-    title: tidy(`${computer}上的${tool}跑任务时没有限制读写范围`),
+    title: uncertain
+      ? tidy(`${computer}上${tool}的读写限制没能确认`)
+      : tidy(`${computer}上的${tool}跑任务时没有限制读写范围`),
     body: [
-      `电脑${computer}上的${tool}跑任务时，Raindown 没有限制它能读写哪些文件，只剩工具自带的限制。任务照常在跑。`,
-      '只让它跑你信得过的任务，就不用管，忽略这条提醒即可。',
+      uncertain
+        ? `没能确认电脑${computer}上${tool}的读写限制管不管用。任务已经派给它，它可能启动不了。`
+        : `电脑${computer}上的${tool}跑任务时，Raindown 没有限制它能读写哪些文件，只剩工具自带的限制。任务照常派给它。`,
+      uncertain
+        ? '确认之前，先别让它跑你信不过的任务。'
+        : '只让它跑你信得过的任务，就不用管，忽略这条提醒即可。',
+      `引起这条提醒的任务：${o.task_id}（执行配置 ${o.target.role}）。原因没变就不再提醒；恢复后又出问题会再提醒。`,
       ...whyUnisolated(o),
-      `最近一张这样跑的任务：${o.task_id}（执行配置 ${o.target.role}）。`,
-      '同样的情况不会再提醒。',
     ].join('\n'),
   }
 }
@@ -149,20 +171,19 @@ export function probeFailedText(o: { computer: string; runs: readonly IsolationP
   title: string
   body: string
 } {
-  const tools = [...new Set(o.runs.map((r) => toolName(r.executor)))].join('、')
+  const tools = [...new Set(o.runs.map((r) => toolName(r.executor)))]
+  const names = tools.join('、')
   const computer = spaced(o.computer)
   return {
-    title: tidy(`${computer}上${spaced(tools)}的读写限制可能失效了`),
+    title: tidy(`${computer}上${spaced(names)}的读写限制可能失效了`),
     body: [
-      tidy(
-        `Raindown 会限制工具跑任务时能读写哪些文件，并定期检查限制管不管用。电脑${computer}上，${tools} 原来能通过检查，这次没有通过。`,
-      ),
-      '影响：设成“必须限制”的任务会停下来等你，其他任务照常跑，但不能保证限制管用。',
+      tidy(`电脑${computer}上，${spaced(names)}的读写限制没有通过这次的定期检查，之前是通过的。`),
+      '影响：要求必须限制的任务，会改派给别的电脑，或者停下来等你；其他任务也可能启动不了。',
       `要做的：${DOCTOR}，按提示修好。修好之前，先别让它跑你信不过的任务。`,
-      // 清单可能很长，放最后：网页卡片和推送截断时，影响和要做的仍看得到。
-      '没有通过的：',
-      ...new Set(
-        o.runs.flatMap((r) => failedChecks(r).map((x) => `- ${toolName(r.executor)}：${x}`)),
+      ...failedList(
+        o.runs.flatMap((r) =>
+          failedChecks(r).map((x) => (tools.length > 1 ? `${toolName(r.executor)}，${x}` : x)),
+        ),
       ),
     ].join('\n'),
   }

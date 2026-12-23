@@ -1391,7 +1391,7 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
 }
 
 /** 回答卡住的任务：有选项时先列选项，也可以自己写。 */
-const ReplyForm: FC<{ model: TaskPageModel }> = ({ model }) => {
+const ReplyForm: FC<{ model: TaskPageModel; second?: boolean }> = ({ model, second = false }) => {
   const { task } = model
   const options = model.blocked?.question?.options ?? []
   // 等批准时，文字回复等于不批准。
@@ -1426,20 +1426,35 @@ const ReplyForm: FC<{ model: TaskPageModel }> = ({ model }) => {
           ? '或者不批准，告诉它该怎么做'
           : options.length > 0
             ? '或者写别的回答'
-            : '回复内容'}
+            : second
+              ? '或者写几句，让它带着你的话接着做'
+              : '回复内容'}
       </label>
       <textarea id="f-reply" name="_text" rows={3} maxlength={16384} />
-      <button type="submit" class={`btn ${approval ? 'secondary' : 'primary'}`}>
+      <button type="submit" class={`btn ${approval || second ? 'secondary' : 'primary'}`}>
         {approval ? '不批准并发送' : '发送回复'}
       </button>
     </form>
   )
 }
 
+const RETRY_FIRST: ReadonlySet<string> = new Set(['crashed', 'node_lost', 'workdir_missing'])
+
 /** 托管任务卡住时的操作：看板"去处理"的落点。回复、批准或驳回、重试；其他状态没有操作。 */
 const ManagedActions: FC<{ model: TaskPageModel }> = ({ model }) => {
   const m = model.managed
   if (!m) return null
+  // 工具已经不在了：先给重试，回复放后面，免得以为非得写点什么才能继续。
+  const retryFirst = m.retry && RETRY_FIRST.has(model.blocked?.reason ?? '')
+  const retry = m.retry ? (
+    <ActionButton
+      blockSeq={m.blockSeq}
+      task={model.task}
+      action="retry"
+      label="重试（重新做一次）"
+      tone={retryFirst ? 'primary' : 'secondary'}
+    />
+  ) : null
   return (
     <section class="actions" id="actions" data-section="actions">
       <h2>
@@ -1447,9 +1462,11 @@ const ManagedActions: FC<{ model: TaskPageModel }> = ({ model }) => {
           ? '批准或驳回'
           : model.blocked?.question
             ? '回答问题'
-            : m.retry
-              ? '回复或重试'
-              : '回复'}
+            : retryFirst
+              ? '重试或回复'
+              : m.retry
+                ? '回复或重试'
+                : '回复'}
       </h2>
       {m.approval ? (
         <>
@@ -1469,15 +1486,9 @@ const ManagedActions: FC<{ model: TaskPageModel }> = ({ model }) => {
           />
         </>
       ) : null}
-      <ReplyForm model={model} />
-      {m.retry ? (
-        <ActionButton
-          blockSeq={m.blockSeq}
-          task={model.task}
-          action="retry"
-          label="重试（重新做一次）"
-        />
-      ) : null}
+      {retryFirst ? retry : null}
+      <ReplyForm model={model} second={retryFirst} />
+      {retryFirst ? null : retry}
     </section>
   )
 }
@@ -2183,7 +2194,9 @@ const ManagedResultView: FC<{ model: TaskPageModel }> = ({ model }) => {
   if (!r) return null
   return (
     <section class="result" data-section="result" data-result={r.status}>
-      <h2>{r.status === 'cancelled' && r.notes.length === 0 ? '取消' : RESULT_TITLE[r.status]}</h2>
+      <h2>
+        {r.status === 'cancelled' && r.notes.length === 0 ? '已取消' : RESULT_TITLE[r.status]}
+      </h2>
       {r.cancelled_by ? <p>{r.cancelled_by}取消了这张任务。</p> : null}
       {r.notes.length > 0 || r.delivered.length > 0
         ? external(
@@ -2269,7 +2282,7 @@ const ManagedStory: FC<{ model: TaskPageModel }> = ({ model }) => {
     <section class="story" data-section="story">
       <h2>经过</h2>
       {model.story.length === 0 ? <p class="empty-note">还没有开始</p> : null}
-      {model.story.length > 1 ? <p class="help">最近的在最前。</p> : null}
+      {model.story.length > 1 ? <p class="help">最新的在最前。</p> : null}
       <StoryList entries={model.story.slice(0, STORY_SHOWN)} model={model} />
       {older.length > 0 ? (
         <details class="story-more" data-story-older>
@@ -2289,7 +2302,7 @@ const RunDetails: FC<{ model: TaskPageModel }> = ({ model }) => {
     <details class="run-details" data-section="run-details">
       <summary>排查用的信息</summary>
       <dl>
-        <dt>执行配置与执行器</dt>
+        <dt>执行配置与工具</dt>
         <dd>
           {c.role} · {c.executor}
         </dd>

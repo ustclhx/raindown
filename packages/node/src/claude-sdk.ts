@@ -810,7 +810,7 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
           }
           // ---- 交给用户审批：挂起直到 deliver 送达 approve / deny，或超时。 ----
           const title = opts.title ? safe(opts.title, 300) : toolName
-          const message = safe(`等待授权：${title}：${summary}`, 1000)
+          const message = safe(`等待批准：${title}：${summary}`, 1000)
           return new Promise<PermissionResult>((resolve) => {
             const approval: PendingApproval = {
               toolUseID: opts.toolUseID,

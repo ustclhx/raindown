@@ -94,7 +94,12 @@ export function toOutbound(stored: InboxItemView, o: RenderOptions): OutboundIte
   let text = item.body
   let snippet: string | null = null
   if (source) {
-    text = blockedText(source.payload, o.ledger.getTask(source.task_id ?? '')?.contract.kind)
+    const contract = o.ledger.getTask(source.task_id ?? '')?.contract
+    text = blockedText(
+      source.payload,
+      contract?.kind,
+      contract?.kind === 'managed' ? contract.executor : undefined,
+    )
     const tail = (source.payload.tail ?? []).join('\n')
     if (tail.length > 0 && o.snippetMax > 0) snippet = clipTailText(redact(tail), o.snippetMax)
   }

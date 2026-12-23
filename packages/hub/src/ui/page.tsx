@@ -23,6 +23,7 @@ export interface UiItem {
   /** 来自哪个项目（名称）；不属于某个项目的为 null。 */
   project: string | null
   external?: boolean
+  canRetry?: boolean
   item: InboxItemView
   title: string
   body: string
@@ -50,8 +51,6 @@ const LEVEL_META: Record<InboxLevel, { name: string }> = {
 
 export const REASON_LABEL: Record<string, string> = {
   ...BLOCKED_LABEL,
-  awaiting_approval: '等待批准',
-  other: '已卡住',
 }
 /** 卡片左上角的来源标签：按收件箱来源逐个写全，新加来源漏写这里就编译不过。 */
 const SOURCE_LABEL: Record<InboxSource, string> = {
@@ -63,7 +62,7 @@ const SOURCE_LABEL: Record<InboxSource, string> = {
   policy: '自动放行记录',
   digest: '日报',
   pr_comment: 'PR 评论',
-  isolation: '隔离自检',
+  isolation: '安全限制',
   pick: '没人来领',
   suggestion: '建议',
   automation: '自动化规则',
@@ -178,12 +177,17 @@ function roleLinkOf(body: string): { body: string; href: string; label: string }
 }
 
 /** 能重试的卡住（崩溃、掉线等）、重试提醒和回复没送到：给任务页的入口，处理和后续都在那里。 */
-function taskLinkOf(item: InboxItemView): { href: string; label: string } | null {
+function taskLinkOf({ item, canRetry }: UiItem): { href: string; label: string } | null {
   if (!item.task_id) return null
   const href = `/ui/tasks/${encodeURIComponent(item.task_id)}`
-  if (item.source === 'task_retry' || item.source === 'reply_delivery')
+  if (
+    item.source === 'task_retry' ||
+    item.source === 'reply_delivery' ||
+    (item.source === 'isolation' && item.reason === 'mds_reset_repeated')
+  )
     return { href, label: '去任务页看' }
-  return item.source === 'task' &&
+  return canRetry &&
+    item.source === 'task' &&
     (RETRYABLE_BLOCKED_REASONS as readonly string[]).includes(item.reason ?? '')
     ? { href: `${href}#actions`, label: '去任务页处理' }
     : null
@@ -304,7 +308,7 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
         : item.source === 'automation'
           ? roleLinkOf(full)
           : null
-  const taskLink = entry.external ? null : taskLinkOf(item)
+  const taskLink = entry.external ? null : taskLinkOf(entry)
   const body = link ? link.body : full
   return (
     <article
@@ -322,7 +326,7 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
           </a>
         ) : entry.external && item.task_id ? (
           <a href={`/ui/tasks/${encodeURIComponent(item.task_id)}`}>
-            含外部内容，去任务页查看并回复（{item.task_id}）
+            含外部内容，去任务页查看{item.source === 'task' ? '并回复' : ''}（{item.task_id}）
           </a>
         ) : (
           entry.title
@@ -403,7 +407,11 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
           </a>
         ) : null}
         {taskLink ? (
-          <a class="btn primary" href={taskLink.href} data-task-link>
+          <a
+            class={`btn ${item.source === 'task_retry' ? 'secondary' : 'primary'}`}
+            href={taskLink.href}
+            data-task-link
+          >
             {taskLink.label}
           </a>
         ) : null}
@@ -457,7 +465,7 @@ const WaitingRow: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => (
   >
     <Meta entry={entry} now={now} />
     <h3 class="title">{entry.title}</h3>
-    <p class="note">{PENDING_LABEL[entry.pending?.kind ?? ''] ?? '已提交'}，等工具收到后接着做</p>
+    <p class="note">{PENDING_LABEL[entry.pending?.kind ?? ''] ?? '已提交'}，等工具收到</p>
   </article>
 )
 

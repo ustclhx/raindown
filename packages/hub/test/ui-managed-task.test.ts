@@ -123,7 +123,7 @@ describe('托管任务页', () => {
     ])
     expect(section(html, 'result').split('href="https://github.com/o/r/pull/7"')).toHaveLength(2)
     inOrder(text(section(html, 'story')), [
-      '最近的在最前',
+      '最新的在最前',
       '做完了',
       '第 3 次开始',
       '你重试了，重新排队',
@@ -142,7 +142,7 @@ describe('托管任务页', () => {
     expect(html).not.toContain('不一定准')
     const details = section(html, 'run-details')
     expect(details).toContain('节点 n1')
-    expect(details).toContain('执行配置与执行器')
+    expect(details).toContain('执行配置与工具')
     expect(html.replace(details, '')).not.toContain('节点 n1')
     expect(details.startsWith('<details')).toBe(true)
     expect(details.slice(0, details.indexOf('>'))).not.toContain(' open')
@@ -298,6 +298,22 @@ describe('托管任务页', () => {
   })
 })
 
+test('驳回之后工具接着动，经过写"收到了驳回"，不写"接着做了"', async () => {
+  const e = await setup()
+  const { task } = await e.managedLease()
+  const w = writer(e, task.id)
+  w(
+    'task.blocked',
+    { reason: 'awaiting_approval', message: '想运行 git push', lease_held: true },
+    NODE,
+  )
+  w('task.replied', { reply_id: 'r-1', kind: 'deny' }, 'user')
+  w('task.unblocked', { reply_id: 'r-1' }, NODE)
+  const story = text(section((await e.get(`/ui/tasks/${task.id}`)).html, 'story'))
+  expect(story).toContain('工具收到了驳回')
+  expect(story).not.toContain('接着做了')
+})
+
 describe('提醒卡片的入口', () => {
   const card = (html: string, id: string) => {
     const at = html.indexOf(`data-id="${id}"`)
@@ -326,6 +342,10 @@ describe('提醒卡片的入口', () => {
     expect(crashed).toContain(`href="/ui/tasks/${task.id}#actions"`)
     expect(crashed).toContain('去任务页处理')
     expect(crashed).not.toContain('不一定准')
+    // 工具已经不在了：任务页先给重试，回复排在后面。
+    const actions = section((await e.get(`/ui/tasks/${task.id}`)).html, 'actions')
+    expect(actions.indexOf('data-form="retry"')).toBeGreaterThan(0)
+    expect(actions.indexOf('data-form="retry"')).toBeLessThan(actions.indexOf('data-form="reply"'))
     const retry = w('task.requeued', { reason: 'manual', requested_by: 'user' }, 'user')
     await e.reactor?.idle()
     const retried = card((await e.get('/ui/inbox')).html, `retry.${retry.seq}`)
@@ -365,4 +385,64 @@ test('页面开头并排的几个按钮（新建项目、日报等）之间留�
   const rule = /^\.lead-actions \{([^}]*)\}/m.exec(css)?.[1] ?? ''
   expect(rule).toMatch(/display:\s*flex/)
   expect(rule).toMatch(/gap:\s*[1-9]\d*px/)
+})
+
+test('两次执行：首轮交付物不串到第二次，非网页地址无链接，重复网址只列一次', async () => {
+  const e = await setup()
+  const { task, lease } = await e.managedLease()
+  const w = writer(e, task.id)
+  w(
+    'task.reported',
+    {
+      attempt: 1,
+      lease_id: lease.lease_id,
+      status: 'ready',
+      summary: '已有结果',
+      deliverables: ['https://github.com/example/shop/pull/9'],
+    },
+    NODE,
+  )
+  w('task.failed', { message: '检查失败' }, NODE)
+  w('task.requeued', { reason: 'manual', requested_by: 'user' }, 'user')
+  w('task.started', { ...started(2), unisolated: '未隔离' }, NODE)
+  const pr = 'https://github.com/example/shop/pull/10'
+  w(
+    'task.done',
+    {
+      result: {
+        summary: '通过',
+        executor: 'fake',
+        node_id: 'n1',
+        artifacts: [
+          { kind: 'url', ref: 'ftp://example.org' },
+          { kind: 'pr', ref: pr },
+        ],
+        prs: [pr],
+      },
+    },
+    NODE,
+  )
+  const page = await e.get(`/ui/tasks/${task.id}`)
+  const body = section(page.html, 'result')
+  expect(body).not.toContain('pull/9')
+  expect(body).not.toContain('href="ftp:')
+  expect(body.split(pr)).toHaveLength(3)
+  expect(section(page.html, 'story')).toContain('第 2 次开始（没有限制读写范围，或没能确认）')
+})
+
+test('Codex 终端的文件夹信任提示没有请求编号，网页和推送仍标为推断', async () => {
+  const e = await setup()
+  const { task } = await e.managedLease('codex-orca')
+  const ask = writer(e, task.id)(
+    'task.blocked',
+    { message: '文件夹信任提示', reason: 'awaiting_approval', basis: 'inferred', lease_held: true },
+    NODE,
+  )
+  await e.reactor?.idle()
+  const item = e.store.getInboxItem(`blk.${ask.seq}`)
+  if (!item) throw new Error('没有提醒')
+  expect((await e.get('/ui/inbox')).html).toContain('不一定准')
+  expect((await e.get(`/ui/tasks/${task.id}`)).html).toContain('不一定准')
+  const { toOutbound } = await import('../src/channels/render.ts')
+  expect(toOutbound(item, { ledger: e.store, snippetMax: 1500 }).text).toContain('不一定准')
 })

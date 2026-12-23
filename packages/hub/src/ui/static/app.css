@@ -1592,10 +1592,16 @@ a.btn {
   .actions .push {
     margin-left: 0;
   }
+
+  /* 只有"忽略"时仍靠右，和别的卡片在同一个位置。 */
+  .actions.only-dismiss {
+    justify-content: flex-end;
+  }
 }
 
 @media (pointer: coarse) {
-  .btn {
+  .btn,
+  .actions.only-dismiss .btn {
     min-height: 40px;
   }
 

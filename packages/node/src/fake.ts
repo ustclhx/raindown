@@ -67,7 +67,7 @@ export function classifyFake(snapshot: StuckSnapshot): StuckVerdict | null {
   const last = [...snapshot.tail].reverse().find((l) => l.trim() !== '')
   if (last === undefined) return null
   if (APPROVAL_RE.test(last))
-    return { reason: 'awaiting_approval', message: `等待授权：${last.trim()}` }
+    return { reason: 'awaiting_approval', message: `等待批准：${last.trim()}` }
   if (QUESTION_RE.test(last)) return { reason: 'question', message: last.trim() }
   return null
 }
@@ -234,7 +234,7 @@ export function createFakeExecutor(options: FakeExecutorOptions = {}): ExecutorP
               break
             }
             if (verdict) queue.push({ ts: iso(), kind: 'status', text: needsUserText(verdict) })
-            const message = `等待授权：${what}`
+            const message = `等待批准：${what}`
             queue.push(
               idleSignal(iso(), message, {
                 reason: 'awaiting_approval',
@@ -250,7 +250,7 @@ export function createFakeExecutor(options: FakeExecutorOptions = {}): ExecutorP
             if (!r) return false
             output(`收到审批回复（${r.kind}，${r.by}）`)
             if (r.kind === 'deny') {
-              finish(ok({ outcome: 'failed', result: result(`审批被拒绝：${what}`) }))
+              finish(ok({ outcome: 'failed', result: result(`没有得到批准：${what}`) }))
               return false
             }
             break

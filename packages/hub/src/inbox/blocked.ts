@@ -41,13 +41,17 @@ export function blockedMessage(message: string): string {
 /**
  * 是不是从终端里的输出推断出来的（没写依据的旧记录也按推断）。崩溃、没进展、掉线、文件夹不见了是
  * 节点确实看到的事，有结构化问题的、中枢判定没有开始的也是确定的，都不算推断。
- * 等授权只有从终端弹窗认出来的才带请求编号和指纹（codex-orca）；由工具接口直接报来的没有，是确定的。
+ * Codex 终端也可能停在没有请求编号的文件夹信任提示上。工具接口直接报来的授权没有这层推断。
  */
-export function isGuessed(p: BlockedPayload): boolean {
+export function isGuessed(p: BlockedPayload, executor?: string): boolean {
   if (p.basis === 'reported' || isIsolationUnavailable(p.message)) return false
   if (p.reason === 'question') return p.question === undefined
   if (p.reason === 'awaiting_approval') {
-    return p.request_id !== undefined || p.approval_fingerprint !== undefined
+    return (
+      executor === 'codex-orca' ||
+      p.request_id !== undefined ||
+      p.approval_fingerprint !== undefined
+    )
   }
   return p.reason === 'other'
 }
@@ -63,7 +67,11 @@ const retryable: readonly string[] = RETRYABLE_BLOCKED_REASONS
  * 交付任务（D7）的来源写"领取人上报"，卡住时列出缺什么、试过什么；不引用执行配置、执行器或节点。
  * 托管任务只在"不一定准"时说明是推断的；能重试的写明不处理就不会接着做。
  */
-export function blockedText(payload: BlockedPayload, kind: TaskKind = 'managed'): string {
+export function blockedText(
+  payload: BlockedPayload,
+  kind: TaskKind = 'managed',
+  executor?: string,
+): string {
   const question = payload.reason === 'question' ? payload.question : undefined
   const source = kind === 'delivery' ? ['来源：领取人上报'] : []
   if (question) {
@@ -86,8 +94,13 @@ export function blockedText(payload: BlockedPayload, kind: TaskKind = 'managed')
     ].join('\n')
   }
   const notes = [
-    ...(isGuessed(payload) ? [GUESSED_TEXT] : []),
-    ...(retryable.includes(payload.reason) ? [RETRY_TEXT] : []),
+    ...(isGuessed(payload, executor) ? [GUESSED_TEXT] : []),
+    // 还占着电脑的不能重试；没有开始的那种，说明里已经写了先改好再重试，回复它没有用。
+    ...(!payload.lease_held &&
+    retryable.includes(payload.reason) &&
+    !isIsolationUnavailable(payload.message)
+      ? [RETRY_TEXT]
+      : []),
   ]
   const message = blockedMessage(payload.message)
   // 后面还有要让使用者看到的话时，说明先截短，免得推送截断时把它们挤掉。
