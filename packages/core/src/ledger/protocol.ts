@@ -34,6 +34,7 @@ import {
 import { WAKE_METHODS, wakeRecentRecord, wakeResultCode } from '../principals/wake-result.ts'
 import type { ExitReader } from '../provenance/exit.ts'
 import { exitEvent } from '../provenance/views.ts'
+import { hasReportOutcomes } from '../reports/daily.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
 import {
@@ -1201,6 +1202,12 @@ export function ownerOnlyEvent(event: { type: string; payload: unknown }): boole
   if (event.type === 'report.daily') {
     const rows = (event.payload as { outcomes?: unknown } | undefined)?.outcomes
     return Array.isArray(rows) && rows.length > 0
+  }
+  // 成效的收件箱条目（`oc.`、`ocx.`）与正文带成效一段的日报条目，原始事件也只给本人（第 5 节）。
+  if (event.type === 'inbox.item_created' || event.type === 'inbox.item_updated') {
+    const item = event.payload as { source?: unknown; body?: unknown } | undefined
+    if (item?.source === 'outcome') return true
+    if (typeof item?.body === 'string' && hasReportOutcomes(item.body)) return true
   }
   const p = event.payload as { kind?: unknown; effect?: { kind?: unknown } } | undefined
   if (event.type === 'suggestion.created') return p?.kind === 'kb_diff'

@@ -15,6 +15,7 @@ import {
   writeBrief,
 } from '@raindown/core'
 import { type Context, Hono } from 'hono'
+import { ownerOnlyInboxItem } from '../inbox/reactor.ts'
 import { jsonBody, respond } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { exitReaderFrom } from '../principals/caller.ts'
@@ -83,8 +84,11 @@ export function briefContext(
     blocked_reason: t.blocked?.reason ?? null,
     updated_at: t.updated_at,
   }))
+  // 成效条目只给本人（add-decision-outcomes D8）：先去掉再取前 20 条。
   const inbox = ledger
-    .listInboxItems({ state: 'open', workspace, limit: INBOX_LIMIT })
+    .listInboxItems({ state: 'open', workspace, limit: -1 })
+    .filter((i) => reader.kind === 'user' || !ownerOnlyInboxItem(i))
+    .slice(0, INBOX_LIMIT)
     .map((i) => exitInboxItem(reader, i, ledger.inboxItemProvenance(i.id)))
     .map((i) => ({
       short_id: i.short_id,

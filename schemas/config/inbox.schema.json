@@ -29,7 +29,8 @@
               "isolation",
               "pick",
               "suggestion",
-              "automation"
+              "automation",
+              "outcome"
             ]
           },
           "workspace": {
