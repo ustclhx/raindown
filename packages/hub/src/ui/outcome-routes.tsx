@@ -145,7 +145,10 @@ export function createOutcomePages(deps: OutcomePagesDeps) {
           detail,
           decision: await deps.preview.decision(rec.decision),
           next: rec.state === 'pending' ? nextJudge(rec.judge_on) : null,
-          tasks: detail.tasks.map((t) => ({ id: t, exists: ledger.getTask(t) !== null })),
+          tasks: detail.tasks.map((t) => ({
+            id: t,
+            goal: ledger.getTask(t)?.contract.goal ?? null,
+          })),
         })
         return c.html(html`<!doctype html>${<OutcomePage model={model} />}`)
       })

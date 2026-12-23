@@ -45,6 +45,10 @@ const VerdictTag: FC<{ o: Pick<OutcomeSummaryView, 'verdict' | 'late'> }> = ({ o
 )
 
 /** 结论那句话放在小标旁边时，去掉句首重复的"达标："。 */
+/** 列表里标题已经单独写了，度量那句去掉开头的"标题："。 */
+const withoutTitle = (o: Pick<OutcomeSummaryView, 'title' | 'measure'>): string =>
+  o.measure.startsWith(`${o.title}：`) ? o.measure.slice(o.title.length + 1) : o.measure
+
 const afterTag = (o: Pick<OutcomeSummaryView, 'verdict' | 'summary'>): string => {
   const s = webWording(o.summary)
   const head = o.verdict === undefined ? '' : `${VERDICT_LABEL[o.verdict]}：`
@@ -130,7 +134,10 @@ export const ProjectOutcomes: FC<{ model: ProjectOutcomesModel }> = ({ model }) 
               <li data-outcome={o.id} data-verdict={o.verdict}>
                 <VerdictTag o={o} /> <a href={outcomePagePath(o.id)}>{o.title}</a>
                 <span class="meta">{afterTag(o)}</span>
-                <span class="meta">原来的度量：{webWording(o.measure)}</span>
+                <span class="meta">
+                  {o.cut ? '原来的度量：' : '度量：'}
+                  {webWording(withoutTitle(o))}
+                </span>
               </li>
             ))}
           </ul>
@@ -179,8 +186,8 @@ export interface OutcomePageModel {
   decision: DecisionPresence
   /** 在测的才有："下次判定：12 月 23 日 08:30。" */
   next: string | null
-  /** 关联的任务，按决策出处里的顺序；任务已不在的为 false。 */
-  tasks: { id: string; exists: boolean }[]
+  /** 关联的任务，按决策出处里的顺序；任务已不在的 goal 为 null。 */
+  tasks: { id: string; goal: string | null }[]
 }
 
 /** 观察期里的一天：有说明（不完整或没统计到）时说明已含日期，不再另写。 */
@@ -276,20 +283,22 @@ export const OutcomePage: FC<{ model: OutcomePageModel }> = ({ model }) => {
                 <DayLine d={d} pending={pending} />
               ))}
             </ul>
-            <dl data-totals>
-              <dt>算数</dt>
-              <dd>{o.counted} 次</dd>
-              <dt>坏的</dt>
-              <dd>{o.bad} 次</dd>
-              <dt>没测成</dt>
-              <dd>{o.unknown} 次</dd>
-              {o.ratio === null ? null : (
-                <>
-                  <dt>坏的比例</dt>
-                  <dd>{o.ratio}</dd>
-                </>
-              )}
-            </dl>
+            {o.days.some((d) => d.recorded) ? (
+              <dl data-totals>
+                <dt>算数</dt>
+                <dd>{o.counted} 次</dd>
+                <dt>坏的</dt>
+                <dd>{o.bad} 次</dd>
+                <dt>没测成</dt>
+                <dd>{o.unknown} 次</dd>
+                {o.ratio === null ? null : (
+                  <>
+                    <dt>坏的比例</dt>
+                    <dd>{o.ratio}</dd>
+                  </>
+                )}
+              </dl>
+            ) : null}
           </section>
 
           <section data-section="tasks">
@@ -302,10 +311,10 @@ export const OutcomePage: FC<{ model: OutcomePageModel }> = ({ model }) => {
               <ul>
                 {model.tasks.map((t) => (
                   <li data-task={t.id}>
-                    {t.exists ? (
-                      <a href={taskHref(t.id)}>
-                        <code>{t.id}</code>
-                      </a>
+                    {t.goal !== null ? (
+                      <>
+                        <a href={taskHref(t.id)}>{t.goal}</a> <code>{t.id}</code>
+                      </>
                     ) : (
                       <>
                         <code>{t.id}</code>（这张任务已不在了）

@@ -133,6 +133,9 @@ describe('项目页顶部', () => {
     expect(o.text).toContain('下次判定：12 月 23 日 08:30。')
     expect(o.text).toContain('12 月 22 日：还没记下')
     expect(o.html).not.toContain('data-recorded="true"')
+    // 一天都没记下：不列合计，免得把占位的 0 当成测出来的。
+    expect(o.html).not.toContain('data-totals')
+    expect(o.text).not.toContain('算数')
   })
 
   test('观察期有一天有空档：进度写"已有 1 天数据不全，到期会判证据不足"，成效页逐天写明', async () => {
@@ -156,6 +159,7 @@ describe('项目页顶部', () => {
     expect(o.text).toContain('12 月 22 日 ')
     // 23 日还没记下：不显示占位的 0。
     expect(o.text).toContain('12 月 23 日：还没记下')
+    expect(o.html).toContain('data-totals')
   })
 
   test('都没有：空状态说明和说明文档链接', async () => {
@@ -295,7 +299,7 @@ describe('三种结论、补判、截断', () => {
     // 两条都在：新的在测（目标 5%、23 日观察），旧的截断（目标 2%、22 日观察）。
     expect(p.text).toContain('不超过 5%（现在约 5%）。观察 12 月 23 日这一天')
     expect(p.text).toContain(
-      '原来的度量：首页加缓存：site的失败比例不超过 2%（现在约 5%）。观察 12 月 22 日这一天',
+      '原来的度量：site的失败比例不超过 2%（现在约 5%）。观察 12 月 22 日这一天',
     )
     expect(p.text).toContain('观察期中途改了度量，原来那份到此为止。')
     expect(linkTo(p.html, /^\/ui\/outcomes\//).sort()).toEqual(
@@ -487,6 +491,9 @@ describe('从故障一路点到成效', () => {
     expect(oc.status).toBe(200)
     expect(oc.text).toContain('健康检查超时调到 5 秒')
     expect(linkTo(oc.html, /^\/ui\/tasks\//)).toEqual([fixHref])
+    // 相关的任务用任务目标当链接文字，编号放在旁边。
+    const fixGoal = o.store.getTask(fixId)?.contract.goal ?? ''
+    expect(oc.html).toContain(`<a href="${fixHref}">${fixGoal}</a>`)
     expect(linkTo(oc.html, /^\/ui\/knowledge\/entry\//)).toEqual([
       '/ui/knowledge/entry/internal/decisions/timeout',
     ])
