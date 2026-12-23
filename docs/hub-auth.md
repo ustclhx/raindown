@@ -134,13 +134,13 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 - 少数格带条件：唤醒调用方取消任务时，取消的不是它自己建的任务，所以先撞上唤醒范围检查得 `scope_denied`；
   派工令牌读别的任务的事件得 `not_found`，读本任务自己的事件才是 200。
 - 角色这一列：能用的只有会话绑定、任务列表与详情、领取、上报、建交付任务、知识检索与知识读取这八个接口，
-  写数据、查数据、列数据源这三个数据接口，提建议、列建议、看建议这三个建议接口，外加网络入口（`POST /v1/mcp` 成功；`GET /v1/mcp` 是 405，因为不开推送流）。网络入口那两行发的是合法的
+  写数据、查数据、列数据源这三个数据接口，提建议、列建议、看建议这三个建议接口，写外部调研这一个接口，外加网络入口（`POST /v1/mcp` 成功；`GET /v1/mcp` 是 405，因为不开推送流）。网络入口那两行发的是合法的
   `tools/list`，只有角色凭据能用；任何调用方带了 `Origin` 请求头都是 403 `origin_not_allowed`（表里没有单列，见下文）。
   知识读取在角色那一格是 `404 not_found`，是因为测试请求的条目对它不可见，与不存在相同。建交付任务那一格
   是成功，因为测试里的角色开了建任务的能力；没开时返回 403 `forbidden`。写数据、查数据那两格是成功，
   因为测试里的角色开了 `data_put`、`data_query`，并且列在那个数据源的写入名单里。提建议那一格是 201，
-  因为测试里的角色开了 `task_propose`；建议只能由角色提，本人和其他调用方都是 403 `forbidden`。批准、驳回建议
-  只给本人。
+  因为测试里的角色开了 `task_propose`（提知识修改走同一个接口，要开 `kb_propose`）；建议只能由角色提，本人和其他调用方都是 403 `forbidden`。批准、驳回建议
+  只给本人。写外部调研那一格是 `403 forbidden`，因为测试里的角色没开写外部调研的能力；开了、又能读外部内容的角色才放行。
 - 接入密钥这一列：只能往签发时那个数据源写数据（写数据那一格 200）；路径换成别的数据源是 403 `forbidden`，
   数据源文件的项目或来源和签发时不一样了是 401 `unauthorized`。其余接口除健康检查外一律 403 `forbidden`，
   被拒时账本不变。
@@ -314,7 +314,7 @@ MCP 层的限制（`raindown mcp` 的 actor 不能是 user 或保留身份、没
 | 凭据 | `state/hub.token`（降级声明身份），或派工、唤醒令牌文件 | 只读 `RAINDOWN_HUB_TOKEN_FILE` 指向的角色凭据文件 |
 | 中枢地址 | 仅派工配置了令牌文件时采用环境里的中枢地址，其余默认取数据目录配置 | 只取数据目录 `config/hub.yaml`，环境里的地址、身份、令牌、派工变量一律不起作用 |
 | 每个请求带的身份头 | `X-Raindown-Actor` | 只带 `X-Raindown-Expect-Role: <标识>`（中枢核对凭据确实属于这个角色，不符 403 `role_mismatch`），不带声明身份 |
-| 能用的工具 | 按会话绑定列出 | 固定六个：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；角色开了哪项能力就多一个同名工具（`task_create`、`task_propose`、`data_put`、`data_query`）。没有换手、签收、退回等工具 |
+| 能用的工具 | 按会话绑定列出 | 固定六个：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；角色开了哪项能力就多一个同名工具（`task_create`、`task_propose`、`data_put`、`data_query`、`kb_propose`、`kb_research`）。没有换手、签收、退回等工具 |
 
 - **凭据缺失不会改用本人的权限**：没配 `RAINDOWN_HUB_TOKEN_FILE`、文件读不到或内容不是角色凭据时，会话照常启动，
   但每次调用都在本机直接返回 `credential_missing`（不发请求）。角色文件被移走返回 `role_unavailable`，登记不存在或

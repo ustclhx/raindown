@@ -184,7 +184,7 @@
 
 ## 9. 演示与文档（易，等 8B 与第 4 步第 10 节）
 
-- [ ] 9.1 `bun run demo init` 加知识样例与角色（design D17）：`aa` 加 `kb_propose` 与 `ws/global`；技能脚本带可执行位、执行时写 `$RAINDOWN_DEMO_HOME/state/skill-ran`；`demo-roles.env` 加 `CRED_RESEARCHER`、`CRED_LIBRARIAN`；`scripts/demo-bot.ts` 加 `--propose-norm`、`--research`、`--get <标识>`。整理员规则按第 4 步合并后的实际规则模式写，并在演示里真的跑到"成功提出一份差异"。验证：`demo-environment`"照知识一节做一遍"的自动部分有测试；`knowledge-patrol`"样例跑通"有测试。 三种新模式可单独运行，不要求 --listen 或 --once；原 --once 模式逐张处理，打印实际领取响应的经验段，验证 11.3、11.5 用的命令。
+- [x] 9.1 `bun run demo init` 加知识样例与角色（design D17）：`aa` 加 `kb_propose` 与 `ws/global`；技能脚本带可执行位、执行时写 `$RAINDOWN_DEMO_HOME/state/skill-ran`；`demo-roles.env` 加 `CRED_RESEARCHER`、`CRED_LIBRARIAN`；`scripts/demo-bot.ts` 加 `--propose-norm`、`--research`、`--get <标识>`。整理员规则按第 4 步合并后的实际规则模式写，并在演示里真的跑到"成功提出一份差异"。验证：`demo-environment`"照知识一节做一遍"的自动部分有测试；`knowledge-patrol`"样例跑通"有测试。 三种新模式可单独运行，不要求 --listen 或 --once；原 --once 模式逐张处理，打印实际领取响应的经验段，验证 11.3、11.5 用的命令。
 - [ ] 9.2 `docs/knowledge.md`（写给不懂技术的读者：四级是什么、谁能改、怎么批一条规范、外部调研为什么查不到、巡检每一类怎么改、整理员样例、已知问题：主管提示词里的 `last_verified`）；`docs/demo.md` 加"知识"一节（命令全部在全新临时目录里实际跑过）；`docs/prd.md` §6.1"按权限另开"加 `kb_research`，从五项改为六项（普通角色仍六个工具）；其他文档里旧说法逐个改。验证：文档里的数字与代码常量比较的检查（扩充现有文档守卫）。
 
 **完成标准**：按"三类问题"的旧说法清单在 `docs/` 与 `README` 里搜不到残留（或写明为什么保留）。

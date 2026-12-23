@@ -44,8 +44,16 @@ import {
 const READY_PREFIX = '演示 bot 已就绪'
 const PASS_DONE = /^这一遍做完：处理 (\d+) 张，失败 (\d+) 张$/
 const IGNORED_LINE = '收到通知，按 --ignore 什么也不做'
-/** 角色经网络入口能用的 6 个工具（独立写一遍）。 */
-const TOOLS = ['task_list', 'task_claim', 'task_show', 'raindown_report', 'kb_search', 'kb_get']
+/** 演示角色 aa 经网络入口能用的工具：6 个基础工具加 kb_propose（独立写一遍）。 */
+const TOOLS = [
+  'task_list',
+  'task_claim',
+  'task_show',
+  'raindown_report',
+  'kb_search',
+  'kb_get',
+  'kb_propose',
+]
 const WS = 'ws/demo'
 const WS_OTHER = 'ws/demo-other'
 /** 8.4、8.10 的推进步长：超过 1 分钟的等待时长，且跨过 30 秒一次的清扫。两次完全一样。 */

@@ -10,6 +10,11 @@
  * 带 `--task <编号>` 时（只和 `--once` 一起用）不看任务列表，只领这一张：领不到就说清为什么，不去领别的。
  * 按约定交固定的演示文字（`general`、`demo-fix`、只读的分诊与审查）；扮演 `triage-bot` 时处理完分诊任务再提一条建议。
  *
+ * 三个单次动作的开关（各自单独就能跑，不要求 `--listen` 或 `--once`，也不看任务列表）：
+ * `--propose-norm` 以所扮演的角色（要有"提知识修改"）按全局规范的当前版本加 1 提一份修改；
+ * `--research` 以所扮演的角色（要有"写外部调研"）写一条写死文字的外部调研并打印编号；
+ * `--get <标识>` 以所扮演的角色读一条知识，把返回原样打印。
+ *
  * 它不是产品代码，但会被端到端测试和真实验收当作 bot 用，所以监听与凭据保管按下面几条做：
  * - 凭据只从文件读进内存，不出现在命令行参数、环境变量、输出和报错里；
  * - `--listen` 只绑 127.0.0.1，开始监听之后才打印那一行固定的就绪文字；
@@ -31,7 +36,9 @@ import {
 } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import {
   loadHubConfig,
+  PRINCIPAL_CAPABILITY_TEXT,
   PROTOCOL_ERRORS,
+  type PrincipalCapability,
   principalId,
   ROLE_TOKEN_PREFIX,
   raindownPaths,
@@ -42,6 +49,7 @@ import {
 } from '../packages/core/src/index.ts'
 import { isSendableSecret } from '../packages/hub/src/wake/http.ts'
 import { checkDemoHome } from './demo.ts'
+import { NORM_ID, PROPOSE_WHY, proposedNormText, RESEARCH_SAMPLE } from './demo-knowledge.ts'
 import { DEMO_WS } from './demo-observations.ts'
 
 /** 退出码：0 成功，1 失败，2 用法错误或被拒绝。 */
@@ -98,15 +106,26 @@ export interface BotArgs {
   demoHome: string | null
   /** 只领这一张任务；不给就按任务列表处理指给自己的。 */
   task: string | null
+  /** 单次动作：提规范修改、写外部调研、读一条知识；不是这三种时为 null。 */
+  action: BotAction | null
 }
 
-export const BOT_USAGE = `用法：bun run demo bot <角色标识> --credential-file <路径> (--listen <端口> [--expect-auth-file <路径>] [--ignore] | --once) [--demo-home <路径>]
+/** 三个单次动作（各自单独运行）。 */
+export type BotAction =
+  | { kind: 'propose-norm' }
+  | { kind: 'research' }
+  | { kind: 'get'; id: string }
+
+export const BOT_USAGE = `用法：bun run demo bot <角色标识> --credential-file <路径> (--listen <端口> [--expect-auth-file <路径>] [--ignore] | --once [--task <编号>] | --propose-norm | --research | --get <标识>) [--demo-home <路径>]
   --credential-file   角色凭据文件（只从文件读，不要把内容写进命令）
   --listen            在本机 127.0.0.1 的这个端口等叫醒通知（地址方式）；0 表示随便挑一个空闲端口
   --expect-auth-file  只接受 Authorization 等于 "Bearer " 加这个文件内容的通知，其余回 401
   --ignore            收到通知什么也不做（演示"通知后没人来领"）
   --once              做一遍就退出（登记成命令方式时用）
   --task              只领这一张任务（任务编号），领不到就说明原因，不去领别的；只能和 --once 一起用
+  --propose-norm      以这个角色（要有"提知识修改"）按全局规范的当前版本加 1 提一份修改，等本人批准
+  --research          以这个角色（要有"写外部调研"）写一条演示用的外部调研，打印它的编号
+  --get               以这个角色读一条知识（标识形如 norms/report-how-verified），把返回原样打印
   --demo-home         演示目录；不给时用环境变量 RAINDOWN_DEMO_HOME（两者都没有就拒绝运行）`
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; exit: number; message: string }
@@ -132,6 +151,20 @@ export function parseBotArgs(argv: readonly string[]): Parsed<BotArgs> {
   if (!values['credential-file']) return usage('要用 --credential-file 指定角色凭据文件')
   const once = values.once === true
   const ignore = values.ignore === true
+  const chosen = [
+    values['propose-norm'] === true,
+    values.research === true,
+    values.get !== undefined,
+  ].filter(Boolean).length
+  if (chosen > 1) return usage('--propose-norm、--research、--get 一次只能选一个')
+  let action: BotAction | null = null
+  if (values['propose-norm'] === true) action = { kind: 'propose-norm' }
+  else if (values.research === true) action = { kind: 'research' }
+  else if (values.get !== undefined) {
+    if (values.get.trim() === '' || values.get.length > 512)
+      return usage('--get 要写一个知识的标识')
+    action = { kind: 'get', id: values.get }
+  }
   let listen: number | null = null
   if (values.listen !== undefined) {
     const raw = values.listen
@@ -139,9 +172,13 @@ export function parseBotArgs(argv: readonly string[]): Parsed<BotArgs> {
     if (!/^\d+$/.test(raw) || n > 65535) return usage('--listen 要写 0 到 65535 的端口')
     listen = n
   }
+  if (action !== null && (once || listen !== null))
+    return usage('--propose-norm、--research、--get 单独使用，不和 --listen、--once 一起用')
   if (once && listen !== null) return usage('--once 和 --listen 只能选一个')
-  if (!once && listen === null)
-    return usage('要写 --listen <端口>（常驻等通知）或 --once（做一遍就退出）')
+  if (action === null && !once && listen === null)
+    return usage(
+      '要写 --listen <端口>（常驻等通知）、--once（做一遍就退出），或 --propose-norm、--research、--get <标识> 之一',
+    )
   if (ignore && listen === null) return usage('--ignore 只和 --listen 一起用')
   const task = values.task ?? null
   if (task !== null) {
@@ -164,6 +201,7 @@ export function parseBotArgs(argv: readonly string[]): Parsed<BotArgs> {
       ignore,
       demoHome: values['demo-home'] ?? null,
       task,
+      action,
     },
   }
 }
@@ -181,6 +219,9 @@ function parseBotArgsRaw(argv: readonly string[]) {
       ignore: { type: 'boolean' },
       'demo-home': { type: 'string' },
       task: { type: 'string' },
+      'propose-norm': { type: 'boolean' },
+      research: { type: 'boolean' },
+      get: { type: 'string' },
       help: { type: 'boolean' },
     },
   })
@@ -394,6 +435,8 @@ export interface TaskOutcome {
   trial: boolean
   /** `done` 表示交了结果单；其余是失败的错误码。 */
   result: 'done' | string
+  /** 领取响应里"经验"一节的原样内容（紧凑 JSON）；响应里没有这一节是"无"；没领到为 undefined。 */
+  experience?: string
 }
 
 export type PassResult =
@@ -415,7 +458,7 @@ interface Conn {
 }
 
 /** 工具调用的结果：中枢的 `{ok,data}` 或 `{ok:false,error}` 信封。 */
-type ToolDoc = { ok: true; data: Json } | { ok: false; error: { code: string } }
+type ToolDoc = { ok: true; data: Json } | { ok: false; error: { code: string; message?: string } }
 // biome-ignore lint/suspicious/noExplicitAny: 工具返回的是任意 JSON
 type Json = any
 
@@ -425,19 +468,28 @@ class ToolFailed extends Error {
   }
 }
 
+/** 工具调用的结果：原文和解析后的信封。 */
+async function callToolText(
+  client: Client,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<{ text: string; doc: ToolDoc }> {
+  const r = await client.callTool({ name, arguments: args })
+  const first = (r.content as { type: string; text?: string }[] | undefined)?.[0]
+  if (first?.type !== 'text' || typeof first.text !== 'string') throw new ToolFailed('bad_result')
+  try {
+    return { text: first.text, doc: JSON.parse(first.text) as ToolDoc }
+  } catch {
+    throw new ToolFailed('bad_result')
+  }
+}
+
 async function callTool(
   client: Client,
   name: string,
   args: Record<string, unknown>,
 ): Promise<ToolDoc> {
-  const r = await client.callTool({ name, arguments: args })
-  const first = (r.content as { type: string; text?: string }[] | undefined)?.[0]
-  if (first?.type !== 'text' || typeof first.text !== 'string') throw new ToolFailed('bad_result')
-  try {
-    return JSON.parse(first.text) as ToolDoc
-  } catch {
-    throw new ToolFailed('bad_result')
-  }
+  return (await callToolText(client, name, args)).doc
 }
 
 async function must(client: Client, name: string, args: Record<string, unknown>): Promise<Json> {
@@ -525,11 +577,19 @@ export function fillSheet(taskId: string, deliverable: Json): Record<string, unk
   return fields
 }
 
+export const NO_EXPERIENCE = '无'
+
 async function handleTask(client: Client, id: string, role: string): Promise<TaskOutcome> {
   let trial = false
+  let experience: string | undefined
   try {
     const claimed = await must(client, 'task_claim', { id })
     const claimId = claimed.claim.claim_id as string
+    // 实际领取响应里的经验一节：原样给人看（外部内容的原文在 data 里，经验一节本身只有任务编号和时间）。
+    experience =
+      claimed.brief?.experience === undefined
+        ? NO_EXPERIENCE
+        : JSON.stringify(claimed.brief.experience)
     // 先读任务说明，再读合同取目标、上下文和交付约定（试单第 2 步"查看"读哪一种都算）。
     await must(client, 'task_show', { id })
     const contract = await must(client, 'task_show', { id, section: 'contract' })
@@ -569,14 +629,15 @@ async function handleTask(client: Client, id: string, role: string): Promise<Tas
         })
       }
     }
-    return { id, trial, result: 'done' }
+    return { id, trial, result: 'done', ...(experience === undefined ? {} : { experience }) }
   } catch (e) {
-    if (e instanceof ToolFailed) return { id, trial, result: e.code }
+    if (e instanceof ToolFailed)
+      return { id, trial, result: e.code, ...(experience === undefined ? {} : { experience }) }
     throw e
   }
 }
 
-function connectionFailure(e: unknown): PassResult {
+function connectionFailure(e: unknown): Extract<PassResult, { ok: false }> {
   if (e instanceof StreamableHTTPError) {
     const status = typeof e.code === 'number' && e.code > 0 ? e.code : null
     if (status === 401) return { ok: false, reason: 'unauthorized', status }
@@ -614,6 +675,102 @@ export async function runPass(conn: Conn): Promise<PassResult> {
   }
 }
 
+// ---------------------------------------------------------------------------
+// 单次动作：提规范修改、写外部调研、读一条知识
+// ---------------------------------------------------------------------------
+
+export type ActionResult =
+  | { ok: true; lines: string[]; success: boolean }
+  | Extract<PassResult, { ok: false }>
+
+const ACTION_TOOL = {
+  'propose-norm': 'kb_propose',
+  research: 'kb_research',
+  get: 'kb_get',
+} as const
+const ACTION_CAPABILITY: Record<'kb_propose' | 'kb_research', PrincipalCapability> = {
+  kb_propose: 'kb_propose',
+  kb_research: 'kb_research',
+}
+
+const failedLine = (what: string, doc: Extract<ToolDoc, { ok: false }>) =>
+  `${what}没成功：${doc.error.code}${doc.error.message ? `（${doc.error.message}）` : ''}`
+
+/** 连中枢做一个单次动作。工具不在这个角色的工具清单里时，说清是缺哪项能力。 */
+export async function runAction(conn: Conn, action: BotAction): Promise<ActionResult> {
+  const client = new Client({ name: 'raindown-demo-bot', version: '1' })
+  const transport = new StreamableHTTPClientTransport(new URL(conn.url), {
+    requestInit: { headers: { Authorization: `Bearer ${conn.token}` } },
+  })
+  client.onerror = () => {}
+  try {
+    await client.connect(transport)
+    const tool = ACTION_TOOL[action.kind]
+    const tools = (await client.listTools()).tools.map((t) => t.name)
+    if (!tools.includes(tool)) {
+      const need = tool === 'kb_get' ? null : ACTION_CAPABILITY[tool]
+      return {
+        ok: true,
+        success: false,
+        lines: [
+          need === null
+            ? `这个角色（${conn.role}）没有 ${tool} 这个工具`
+            : `这个角色（${conn.role}）没有“${PRINCIPAL_CAPABILITY_TEXT[need]}”这项能力，所以没有 ${tool} 这个工具`,
+        ],
+      }
+    }
+    if (action.kind === 'get') {
+      const got = await callToolText(client, 'kb_get', { id: action.id })
+      return { ok: true, success: got.doc.ok, lines: [got.text] }
+    }
+    if (action.kind === 'research') {
+      const doc = await callTool(client, 'kb_research', {
+        workspace: RESEARCH_SAMPLE.workspace,
+        title: RESEARCH_SAMPLE.title,
+        summary: RESEARCH_SAMPLE.summary,
+        body: RESEARCH_SAMPLE.body,
+        sources: [...RESEARCH_SAMPLE.sources],
+      })
+      if (!doc.ok) return { ok: true, success: false, lines: [failedLine('写外部调研', doc)] }
+      const d = doc.data as { id: string; workspace: string; expires_on: string }
+      return {
+        ok: true,
+        success: true,
+        lines: [
+          `外部调研编号：${d.id}`,
+          `已写入（${d.workspace}，未核实，${d.expires_on} 后不再出现在检索里）`,
+        ],
+      }
+    }
+    // 提规范修改：先读当前版本，再按"当前版本加 1"提。
+    const current = await callTool(client, 'kb_get', { id: NORM_ID })
+    if (!current.ok)
+      return { ok: true, success: false, lines: [failedLine(`读 ${NORM_ID} `, current)] }
+    const version = Number((current.data as { fields?: { version?: unknown } }).fields?.version)
+    if (!Number.isInteger(version) || version < 1)
+      return { ok: true, success: false, lines: [`读不出 ${NORM_ID} 的版本号`] }
+    const proposed = await callTool(client, 'kb_propose', {
+      path: NORM_ID,
+      after: proposedNormText(version),
+      why: PROPOSE_WHY,
+    })
+    if (!proposed.ok)
+      return { ok: true, success: false, lines: [failedLine('提规范修改', proposed)] }
+    const id = (proposed.data as { suggestion: { id: string } }).suggestion.id
+    return {
+      ok: true,
+      success: true,
+      lines: [
+        `已提规范修改 ${id}：${NORM_ID} 从第 ${version} 版到第 ${version + 1} 版，等本人批准`,
+      ],
+    }
+  } catch (e) {
+    return connectionFailure(e)
+  } finally {
+    await client.close().catch(() => {})
+  }
+}
+
 /** 没做成的常见原因，写成人话（其余的照原样给错误码）。 */
 const NOT_DONE_REASON: Record<string, string> = {
   not_found: '没有这张任务，或者它不在这个角色能进的项目里（not_found）',
@@ -642,11 +799,12 @@ export function describePass(r: PassResult): string[] {
             : '中枢的回应看不懂'
     return [`${PASS_FAILED_PREFIX}${why}`]
   }
-  const lines = r.handled.map((t) =>
+  const lines = r.handled.flatMap((t) => [
     t.result === 'done'
       ? `已处理 ${t.id}：${t.trial ? '试单四步做完' : '领取并交了结果单'}`
       : `没处理完 ${t.id}：${NOT_DONE_REASON[t.result] ?? t.result}`,
-  )
+    ...(t.experience === undefined ? [] : [`  ${t.id} 领取时的经验一节：${t.experience}`]),
+  ])
   const failed = r.handled.filter((t) => t.result !== 'done').length
   lines.push(`${PASS_DONE_PREFIX}处理 ${r.handled.length - failed} 张，失败 ${failed} 张`)
   return lines
@@ -714,6 +872,18 @@ export async function botMain(
     token: token.value,
     role: a.role,
     ...(a.task === null ? {} : { task: a.task }),
+  }
+
+  if (a.action !== null) {
+    const r = await runAction(conn, a.action)
+    if (!r.ok) {
+      for (const line of describePass(r)) deps.err(line)
+      return BOT_EXIT.failure
+    }
+    // 读一条知识：不管读到没有，返回都原样打印在标准输出（读不到时退出码是 1）。
+    const emit = r.success || a.action.kind === 'get' ? deps.out : deps.err
+    for (const line of r.lines) emit(line)
+    return r.success ? BOT_EXIT.ok : BOT_EXIT.failure
   }
 
   if (a.once) {

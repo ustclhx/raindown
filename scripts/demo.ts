@@ -421,7 +421,7 @@ async function cmdInit(ctx: Ctx): Promise<number> {
   ctx.deps.out(
     total === 0
       ? '已经初始化过，没有改动。'
-      : `已创建 ${total} 项（含项目 ws/demo、ws/demo-other、空仓库 sandbox-repo，以及演示用的数据源、角色和凭据）。`,
+      : `已创建 ${total} 项（含项目 ws/demo、ws/demo-other、空仓库 sandbox-repo，以及演示用的数据源、角色、凭据和知识样例）。`,
   )
   ctx.deps.out(
     `各角色的凭据文件位置记在 ${roleEnvPath(ctx.home)}（只有位置，没有凭据本身）；要用时先执行 . <这个文件>。`,
@@ -539,7 +539,7 @@ async function cmdEnv(ctx: Ctx): Promise<number> {
   ctx.deps.out(`端口：${port.value}`)
   ctx.deps.out(`角色页（先用 bun run demo ui 登录网页）：http://127.0.0.1:${port.value}/ui/roles`)
   ctx.deps.out(
-    '演示里已经建好四个角色（aa、triage-bot、reviewer、feed-reader）和它们的凭据，可以直接用；想再接别的工具，先在角色页建一个角色并签发凭据（命令行的做法见 docs/demo.md 的“当场演示”，要用其中的 rd，确保连的是上面这个演示目录）。',
+    '演示里已经建好六个角色（aa、triage-bot、reviewer、feed-reader、researcher、librarian）和它们的凭据，可以直接用；想再接别的工具，先在角色页建一个角色并签发凭据（命令行的做法见 docs/demo.md 的“当场演示”，要用其中的 rd，确保连的是上面这个演示目录）。',
   )
   ctx.deps.out('凭据文件的路径签发时会告诉你；角色会话的启动命令是（尖括号处换成实际的值）：')
   ctx.deps.out(command)
@@ -556,7 +556,7 @@ async function cmdEnv(ctx: Ctx): Promise<number> {
     `演示靶子（bun run demo target 启动，bun run demo target ok 或 fail 切换）：${targetHealthUrl(port.value)}`,
   )
   ctx.deps.out(
-    `各演示角色的凭据文件位置、${FEED_SOURCE} 的接入密钥文件位置都记在 ${roleEnvPath(ctx.home)}，先执行 . ${quote(roleEnvPath(ctx.home))}，之后用 $CRED_AA、$CRED_TRIAGE_BOT、$CRED_REVIEWER、$CRED_FEED_READER、$${FEED_KEY_ENV}（这里只有文件位置，没有凭据本身）。`,
+    `各演示角色的凭据文件位置、${FEED_SOURCE} 的接入密钥文件位置都记在 ${roleEnvPath(ctx.home)}，先执行 . ${quote(roleEnvPath(ctx.home))}，之后用 $CRED_AA、$CRED_TRIAGE_BOT、$CRED_REVIEWER、$CRED_FEED_READER、$CRED_RESEARCHER、$CRED_LIBRARIAN、$${FEED_KEY_ENV}（这里只有文件位置，没有凭据本身）。`,
   )
   ctx.deps.out(
     `往 ${FEED_SOURCE} 推一条数据的命令示例（把引号里的文件内容当作密钥交给中枢，屏幕上不显示）：`,
@@ -653,7 +653,7 @@ const USAGE = `用法：bun run demo <子命令>
   ui              输出登录演示网页的一次性链接
   env             输出数据目录、端口、角色页地址、角色会话的启动形式、网络入口地址、靶子地址和推送命令示例
   target [ok|fail] 演示靶子：不带参数前台运行（Ctrl+C 停止）；ok 或 fail 切换它回 200 还是 503
-  bot <角色标识> …  脚本扮演的 bot，经网络入口接入（参数见 bun run demo bot --help）
+  bot <角色标识> …  脚本扮演的 bot，经网络入口接入；也能提规范修改、写外部调研、读一条知识（参数见 bun run demo bot --help）
   reset [--yes]   删除并重建演示环境（不带 --yes 只打印将删除的路径）
 环境变量：RAINDOWN_DEMO_HOME（默认 ~/raindown-demo）、RAINDOWN_DEMO_PORT（默认 ${DEFAULT_DEMO_PORT}，仅 init 使用）`
 

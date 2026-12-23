@@ -1,0 +1,118 @@
+import { expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import {
+  EXPERIENCE_MAX_ITEMS,
+  formatValidationReport,
+  RESEARCH_ACTIVE_MAX,
+} from '../packages/core/src/index.ts'
+import { NORMS_SECTION_MAX_BYTES } from '../packages/core/src/kb/norms.ts'
+import { DEFAULT_PATROL_STALE_DAYS, PATROL_KINDS } from '../packages/core/src/kb/patrol.ts'
+import {
+  RESEARCH_EXPIRES_DEFAULT_DAYS,
+  RESEARCH_EXPIRES_MAX_DAYS,
+  RESEARCH_EXPIRES_MIN_DAYS,
+} from '../packages/core/src/kb/research-input.ts'
+import {
+  NORM_BODY_MAX_BYTES,
+  NORM_FILE_MAX_BYTES,
+  RESEARCH_FILE_MAX_BYTES,
+  SKILL_FILES_MAX,
+  TRUSTED_FILE_MAX_BYTES,
+} from '../packages/core/src/kb/schema.ts'
+import { SKILLS_PER_TASK_MAX } from '../packages/core/src/kb/skills.ts'
+import { DEMO_ROLES } from './demo-observations.ts'
+
+/**
+ * 知识库文档（docs/knowledge.md、demo.md、prd.md、roles.md、hub-auth.md）里的数字、巡检类别、
+ * 必须交代的几件事和角色清单，要和代码常量一致（add-reviewed-knowledge 9.2）。
+ * 改了常量或巡检类别，这里会指出文档哪一句要跟着改。
+ */
+
+const read = (p: string): string => readFileSync(new URL(`../docs/${p}`, import.meta.url), 'utf8')
+const knowledge = read('knowledge.md')
+const kib = (n: number): string => `${n / 1024} KiB`
+
+/** 文档里缺哪些句子（空数组表示齐全）。 */
+function missing(text: string, needles: string[]): string[] {
+  return needles.filter((n) => !text.includes(n))
+}
+
+test('knowledge.md 里的数字和代码常量一致', () => {
+  const needles = [
+    `最多 ${NORM_BODY_MAX_BYTES} 字节`,
+    `最多 ${kib(NORM_FILE_MAX_BYTES)}`,
+    `最多 ${NORMS_SECTION_MAX_BYTES} 字节`,
+    `最多 ${kib(TRUSTED_FILE_MAX_BYTES)}`,
+    `最多 ${SKILL_FILES_MAX} 个文件`,
+    `最多指定 ${SKILLS_PER_TASK_MAX} 个技能`,
+    `最多 ${kib(RESEARCH_FILE_MAX_BYTES)}`,
+    `最多 ${RESEARCH_ACTIVE_MAX} 条`,
+    `保质期 ${RESEARCH_EXPIRES_MIN_DAYS} 到 ${RESEARCH_EXPIRES_MAX_DAYS} 天，缺省 ${RESEARCH_EXPIRES_DEFAULT_DAYS} 天`,
+    `最近 ${EXPERIENCE_MAX_ITEMS} 张`,
+    `早于 ${DEFAULT_PATROL_STALE_DAYS} 天`,
+    `到了 ${RESEARCH_ACTIVE_MAX} 条`,
+  ]
+  expect(missing(knowledge, needles)).toEqual([])
+})
+
+test('knowledge.md 的巡检表和每一类巡检标题对得上', () => {
+  const report = formatValidationReport({
+    issues: PATROL_KINDS.map((kind) => ({ kind, id: 'x', key: 'k' })),
+    counts: Object.fromEntries(PATROL_KINDS.map((k) => [k, 1])),
+    uncommitted: false,
+    today: '2026-01-01',
+    stale_days: DEFAULT_PATROL_STALE_DAYS,
+  } as never)
+  const titles = report
+    .split('\n')
+    .map((l) => l.match(/^(.+?)（\d+）：/)?.[1])
+    .filter((t): t is string => Boolean(t))
+  expect(titles).toHaveLength(PATROL_KINDS.length)
+  expect(
+    missing(
+      knowledge,
+      titles.map((t) => `| ${t} |`),
+    ),
+  ).toEqual([])
+})
+
+test('knowledge.md 写明了必须交代的几件事', () => {
+  expect(
+    missing(knowledge, [
+      '批准时不要同时手改',
+      '没做完的合并、拣选或撤销',
+      'brain/AGENTS.md',
+      '不会自动更新',
+      'raindown kb search 关键词 --research',
+      'raindown kb research remove <编号>',
+      '只有你能删',
+    ]),
+  ).toEqual([])
+})
+
+test('prd 的按权限另开是六项并含 kb_research，角色文档的能力清单含新能力', () => {
+  const prd = read('prd.md')
+  expect(prd).toContain('按权限另开（共六项）')
+  expect(missing(prd, ['kb_propose', 'kb_research'])).toEqual([])
+  for (const f of ['roles.md', 'hub-auth.md', 'agent-access.md']) {
+    expect(missing(read(f), ['kb_propose', 'kb_research'])).toEqual([])
+  }
+})
+
+test('demo.md 的角色与凭据变量和演示的角色清单一致', () => {
+  const demo = read('demo.md')
+  const ids = DEMO_ROLES.map((r) => r.id)
+  expect(ids).toEqual(expect.arrayContaining(['researcher', 'librarian']))
+  expect(
+    missing(
+      demo,
+      DEMO_ROLES.map((r) => `\`${r.id}\``),
+    ),
+  ).toEqual([])
+  expect(
+    missing(
+      demo,
+      DEMO_ROLES.map((r) => `${r.env}`),
+    ),
+  ).toEqual([])
+})
