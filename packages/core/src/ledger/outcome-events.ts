@@ -15,7 +15,6 @@ import { dateString, isCalendarDate, workspaceRef } from '../schema/common.ts'
 import {
   EXPECT_EVERY_MINUTES_MAX,
   EXPECT_EVERY_MINUTES_MIN,
-  MAX_SAMPLES_MAX,
   probeCriteriaDigestSchema,
   sourceSnapshot,
 } from '../sources/schema.ts'
@@ -44,6 +43,9 @@ export const OUTCOME_TASKS_MAX = 20
 export const OUTCOME_TIMEZONE_MAX = 64
 const TIMEZONE_RE = /^[A-Za-z0-9_+\-/]+$/
 
+// 这些模式也用于重放。标题、任务、推送间隔、度量、空档和日报行数等上限不能随新写入规则收紧。
+// 历史单日计数保留原上限，新写入另按当前单源保留上限核对。
+const LEDGER_DAY_SAMPLES_MAX = 100_000
 const count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)
 const codePoints = (s: string) => [...s].length
 
@@ -162,7 +164,7 @@ export const outcomeTalliedPayload = z
       ctx.addIssue({ code: 'custom', path: ['reasons'], message: '时区变了只记这一条' })
     }
     // 同一身份每次写完都裁到单源上限。这样 90 天合计再乘万分数仍是安全整数。
-    if (p.counted + p.unknown > MAX_SAMPLES_MAX) {
+    if (p.counted + p.unknown > LEDGER_DAY_SAMPLES_MAX) {
       ctx.addIssue({
         code: 'custom',
         path: ['counted'],
@@ -230,7 +232,6 @@ export const OUTCOME_EVENT_PAYLOADS = {
   'outcome.judged': outcomeJudgedPayload,
 } as const
 export type OutcomeEventType = keyof typeof OUTCOME_EVENT_PAYLOADS
-export const OUTCOME_EVENT_TYPES = Object.keys(OUTCOME_EVENT_PAYLOADS) as OutcomeEventType[]
 export const isOutcomeEventType = (type: string): type is OutcomeEventType =>
   Object.hasOwn(OUTCOME_EVENT_PAYLOADS, type)
 
@@ -240,9 +241,6 @@ export const OUTCOME_EVENT_SCOPES = {
   'outcome.tallied': 'workspace',
   'outcome.judged': 'workspace',
 } as const satisfies Record<OutcomeEventType, 'workspace'>
-
-/** 写入者（D7）：只许中枢。 */
-export const OUTCOME_EVENT_WRITER = 'hub'
 
 /**
  * 日报一批里判出的成效最多几行：判定只来自批前在测的度量，在测全部项目合计最多 20 项

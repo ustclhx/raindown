@@ -4,6 +4,7 @@ import {
   isOutcomeEventType,
   type LedgerEvent,
   type LedgerEventDraft,
+  MAX_SAMPLES_MAX,
   measureDigest,
   type OutcomeFixed,
   type OutcomeJudged,
@@ -132,6 +133,12 @@ export function createOutcomeChecks(q: { get: Get; all: All }): OutcomeChecks {
         const p = d.payload
         const fixed = pendingFixed(d, p.record)
         if ('ok' in fixed) return fixed
+        if (p.reasons.includes('timezone_changed') !== (fixed.timezone !== batch.timezone)) {
+          return invalid('时区变化的记录要与定下时和本批的时区一致')
+        }
+        if (p.counted + p.unknown > MAX_SAMPLES_MAX) {
+          return invalid('算数和没测成的总数不能超过单个数据源的保留上限')
+        }
         if (p.date < fixed.first_day || p.date > fixed.last_day) {
           return invalid('计数的日期要在观察期内')
         }
@@ -157,8 +164,8 @@ export function createOutcomeChecks(q: { get: Get; all: All }): OutcomeChecks {
     for (const e of written)
       if (e.type === 'outcome.judged') judged.set(e.payload.record, e.payload)
     const reports = written.filter((e) => e.type === 'report.daily')
-    if (judged.size > 0 && reports.length === 0) {
-      return invalid('判定要与列出它的日报同批写入')
+    if (reports.length !== 1 && written.some((e) => isOutcomeEventType(e.type))) {
+      return invalid('成效事件必须与一份日报同批写入')
     }
     for (const r of reports) {
       const rows: readonly ReportOutcomeRow[] = r.payload.outcomes ?? []

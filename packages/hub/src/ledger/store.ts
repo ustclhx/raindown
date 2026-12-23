@@ -3325,13 +3325,21 @@ function createStore(
 
   /** 成效事件撞上唯一索引时的说明；不是唯一约束错误时为 null。 */
   function outcomeDuplicate(type: string, err: unknown): Result<never> | null {
-    if (!(err instanceof Error) || !/UNIQUE constraint failed/.test(err.message)) return null
-    const why =
-      type === 'outcome.tallied'
-        ? '同一份度量同一天只能记一条计数'
-        : type === 'outcome.judged'
-          ? '同一份度量只能判一次'
-          : '同一决策同时只能有一份在测，成效编号也不能重复'
+    if (!(err instanceof Error)) return null
+    const constraint = err.message.match(/^UNIQUE constraint failed: (.+)$/)?.[1]
+    let why: string
+    if (
+      type === 'outcome.fixed' &&
+      (constraint === 'outcomes.record' || constraint === 'outcomes.workspace, outcomes.decision')
+    ) {
+      why = '同一决策同时只能有一份在测，成效编号也不能重复'
+    } else if (type === 'outcome.tallied' && constraint === "index 'events_outcome_tallied'") {
+      why = '同一份度量同一天只能记一条计数'
+    } else if (type === 'outcome.judged' && constraint === "index 'events_outcome_judged'") {
+      why = '同一份度量只能判一次'
+    } else {
+      return null
+    }
     return fail('failure', 'duplicate_event', why, { type })
   }
 
