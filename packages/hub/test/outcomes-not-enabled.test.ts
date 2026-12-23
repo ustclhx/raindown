@@ -3,6 +3,8 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeKnowledge } from '@raindown/core'
 import { stringify } from 'yaml'
+import { fixability } from '../../core/src/outcomes/fixability.ts'
+import { readSourceSync } from '../../core/src/sources/load.ts'
 import { internalHeaderOf } from '../../core/test/helpers.ts'
 import { createDailyReports } from '../src/reports/daily.ts'
 import { deliveryEnv, WS } from './delivery-fixtures.ts'
@@ -23,32 +25,54 @@ describe('决策能写度量，但成效还没接上账本', () => {
       mkdirSync(dir, { recursive: true })
       writeFileSync(
         join(dir, 'demo-site.yaml'),
-        stringify({ name: '演示站点', workspace: WS, origin: 'internal' }),
+        stringify({
+          name: '演示站点',
+          workspace: WS,
+          origin: 'internal',
+          expect_every_minutes: 10,
+        }),
       )
+      const decision = {
+        id: 'internal/decisions/measured',
+        workspace: WS,
+        title: '演示站点',
+        sources: ['docs/readme.md'],
+        decided_on: '2026-12-20',
+        judge_on: '2026-12-26',
+        measure: {
+          metric: 'fail_rate' as const,
+          source: 'demo-site',
+          baseline: 5,
+          target: 2,
+          observe_days: 1,
+          min_samples: 100,
+        },
+      }
+      const { id, ...header } = decision
       const written = await writeKnowledge(
         e.home,
-        {
-          id: 'internal/decisions/measured',
-          content: doc(
-            internalHeaderOf('decision', {
-              workspace: WS,
-              decided_on: '2026-12-20',
-              judge_on: '2026-12-23',
-              measure: {
-                metric: 'fail_rate',
-                source: 'demo-site',
-                baseline: 5,
-                target: 2,
-                observe_days: 1,
-                min_samples: 100,
-              },
-            }),
-          ),
-        },
+        { id, content: doc(internalHeaderOf('decision', header)) },
         { actor: 'user' },
       )
-      // 正向对照：度量真的写进了知识库。
-      expect(written.ok).toBe(true)
+      if (!written.ok) throw new Error(written.error.message)
+
+      // 第 5 节反转时由 outcome.fixed 正向断言接替这项检查。
+      const read = readSourceSync(e.home, decision.measure.source, [WS])
+      if (read.state !== 'ok') throw new Error(read.state)
+      const result = fixability(
+        { ...decision, commit: written.data.sha },
+        { kind: 'ok', source: read.source },
+        {
+          today: '2026-12-24',
+          nextBatchDate: '2026-12-25',
+          timezone: 'Asia/Taipei',
+          pendingTotal: 0,
+          decisionHasPending: false,
+          judgedDigests: new Set(),
+          maxPlannedRuns: null,
+        },
+      )
+      expect(result).toMatchObject({ kind: 'fix' })
 
       const reports = createDailyReports({
         ledger: e.store,

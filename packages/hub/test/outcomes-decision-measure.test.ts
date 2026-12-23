@@ -17,6 +17,7 @@ import {
   kbEnv,
   proposeKb,
   readBrain,
+  review,
 } from './kb-diff-fixtures.ts'
 import { stepClock } from './ledger-helpers.ts'
 
@@ -30,7 +31,7 @@ afterEach(() => {
   for (const e of envs.splice(0)) e.cleanup()
 })
 async function setup() {
-  // 步长为 0 的时钟：三份提议的返回里连时间都相同，才能逐字节比较。
+  // 步长为 0 的时钟：四份提议的返回里连时间都相同，才能逐字节比较。
   const e = await kbEnv({ clock: stepClock(undefined, 0) })
   envs.push(e)
   return e
@@ -115,7 +116,8 @@ describe('本人直接写', () => {
         i?.message.includes(src),
         i?.message.includes(why),
         i?.message.includes('改成'),
-      ]).toEqual([true, true, true])
+        i?.message.includes('judge_on'),
+      ]).toEqual([true, true, true, true])
     }
     expect(await brainState(e)).toEqual(before)
   })
@@ -171,52 +173,60 @@ describe('本人直接写', () => {
 })
 
 describe('角色提差异与本人批准', () => {
-  test('指向外部、别的项目、不存在的数据源：三份都提成功且除编号外逐字节相同；本人批准时各得到该有的结果', async () => {
-    const e = await setup()
-    putAll(e)
-    const cases = [
-      ['p-ext', 'ext-feed'],
-      ['p-other', 'other-site'],
-      ['p-none', 'nowhere'],
-    ] as const
-    const replies = []
-    const ids: string[] = []
-    for (const [n, src] of cases) {
-      const r = await proposeKb(e, CURATOR, path(n), decisionDoc(src))
-      expect([n, r.status]).toEqual([n, 201])
+  test('同一份差异遇到四种数据源状态，角色所见一致，本人批准失败也不改变角色所见', async () => {
+    const replies: string[] = []
+    for (const source of [SOURCES.ext, SOURCES.other, undefined, 'name: [未闭合']) {
+      const e = await setup()
+      if (source) putSource(e, 'same-site', source)
+      const r = await proposeKb(e, CURATOR, path('same'), decisionDoc('same-site'))
+      expect(r.status).toBe(201)
+      expect(r.text).not.toContain('same-site')
       const id = r.body.data.suggestion.id as string
-      ids.push(id)
-      replies.push(r)
+      const visible = async () => {
+        const list = await e.roleCall(CURATOR, 'GET', '/v1/suggestions')
+        const detail = await e.roleCall(CURATOR, 'GET', `/v1/suggestions/${id}`)
+        const inbox = await e.roleCall(CURATOR, 'GET', '/v1/inbox')
+        expect([list.status, detail.status, inbox.status]).toEqual([200, 200, 403])
+        expect(list.text).toContain(id)
+        expect(detail.text).toContain(id)
+        return [r.text, list.text, detail.text, inbox.text].join('\n').replaceAll(id, '<id>')
+      }
+      const snapshot = await visible()
+      replies.push(snapshot)
+      const before = await brainState(e)
+      const result = await approveKb(e, id, { fingerprint: await fingerprintKb(e, id) })
+      if (source === SOURCES.ext || source === SOURCES.other) {
+        expect([result.status, result.body.error?.code]).toEqual([400, 'validation_failed'])
+        expect(JSON.stringify(result.body)).toContain('measure.source')
+        expect(await brainState(e)).toEqual(before)
+        expect(await visible()).toBe(snapshot)
+      } else {
+        expect(result.status).toBe(200)
+        expect(readBrain(e, file('same'))).toContain('same-site')
+      }
     }
-    // 提议的返回里除编号、标题里的路径外没有别的差异：把编号与路径抹掉后逐字节相同。
-    const flat = replies.map((r, i) =>
-      r.text
-        .split(ids[i] as string)
-        .join('<id>')
-        .split(path(cases[i]?.[0] as string))
-        .join('<path>'),
-    )
-    expect([flat[1], flat[2]]).toEqual([flat[0], flat[0]])
-    for (const [i, [, src]] of cases.entries()) {
-      expect([src, replies[i]?.text.includes(src)]).toEqual([src, false])
-    }
+    expect(new Set(replies).size).toBe(1)
+  }, 15_000)
 
-    const approve = async (id: string) =>
-      approveKb(e, id, { fingerprint: await fingerprintKb(e, id) })
-    const before = await brainState(e)
-    const ext = await approve(ids[0] as string)
-    const other = await approve(ids[1] as string)
-    expect([ext.status, ext.body.error?.code, other.status, other.body.error?.code]).toEqual([
-      400,
-      'validation_failed',
-      400,
-      'validation_failed',
-    ])
-    expect(JSON.stringify(ext.body).includes('measure.source')).toBe(true)
-    expect(await brainState(e)).toEqual(before)
-    const none = await approve(ids[2] as string)
-    expect(none.status).toBe(200)
-    expect(readBrain(e, file('p-none')).includes('nowhere')).toBe(true)
+  test('本人看到只改判定日或目标值的前后差异', async () => {
+    const e = await setup()
+    const id = path('edit')
+    const written = await writeKnowledge(
+      e.home,
+      { id, content: decisionDoc('same-site') },
+      { actor: 'user' },
+    )
+    expect(written.ok).toBe(true)
+    for (const [over, field, from, to] of [
+      [{ judge_on: '2026-12-24' }, 'judge_on', '2026-12-23', '2026-12-24'],
+      [{ measure: measureOf('same-site', { target: 3 }) }, 'target', '2', '3'],
+    ] as const) {
+      const r = await proposeKb(e, CURATOR, id, decisionDoc('same-site', over))
+      expect(r.status).toBe(201)
+      const { diff } = await review(e, r.body.data.suggestion.id)
+      expect(diff).toMatch(new RegExp(`^- *${field}: ${from}$`, 'm'))
+      expect(diff).toMatch(new RegExp(`^[+] *${field}: ${to}$`, 'm'))
+    }
   })
 
   test('角色提 verdict：头部模式拒绝，说明是 VERDICT_REJECT_MESSAGE；没有建议产生', async () => {

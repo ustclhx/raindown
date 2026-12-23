@@ -105,7 +105,7 @@ describe('八类各有只触发这一类的最小反例和合法对照', () => {
     expect(run({ 'norms/a.md': doc(norm()) })).toEqual([])
   })
 
-  test('invalid：未知键与决策写 measure 都报', () => {
+  test('invalid：未知键、无效度量与手写结论都报，合法度量不报', () => {
     expect(shape(run({ 'norms/a.md': doc(norm({ tier: 'internal' })) }))).toEqual([
       ['invalid', 'norms/a', null],
     ])
@@ -123,7 +123,9 @@ describe('八类各有只触发这一类的最小反例和合法对照', () => {
       'internal/p.md': hub('internal/d'),
       'internal/d.md': doc({ ...decision, ...extra }),
     })
-    expect(shape(run(files({ measure: 'x' })))).toEqual([['invalid', 'internal/d', null]])
+    expect(shape(run(files({ measure: 'x', judge_on: '2026-12-23' })))).toEqual([
+      ['invalid', 'internal/d', null],
+    ])
     expect(run(files({}))).toEqual([])
     // 手改写了 verdict 报无效；合法度量（含指向外部数据源的，巡检不查数据源）不报。
     expect(shape(run(files({ verdict: 'met' })))).toEqual([['invalid', 'internal/d', null]])

@@ -30,7 +30,7 @@ export function measureSourceProblem(
 export function measureSourceWords(id: string, problem: MeasureSourceProblem): string {
   const why =
     problem === 'source_external' ? `数据源 ${id} 是外部数据源` : `数据源 ${id} 属于别的项目`
-  return `${MEASURE_SOURCE_MESSAGE}：${why}。把 measure.source 改成这个项目自己的内部数据源，或者先不写度量`
+  return `${MEASURE_SOURCE_MESSAGE}：${why}。把 measure.source 改成这个项目自己的内部数据源，或者先同时去掉度量（measure）和判定日（judge_on）`
 }
 
 /** 按数据目录里的数据源文件读：不存在、读不出（坏文件）都当没有，写入时放行，定下时再查（D1）。 */
