@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type OutcomeJudged, outcomeView } from '@raindown/core'
+import { INSUFFICIENT_NEXT_TEXT, type OutcomeJudged, outcomeView } from '@raindown/core'
 import { plannedRuns } from '../src/reports/daily.ts'
 import { localDayStart } from '../src/reports/outcomes.ts'
 import { at, dec, failRate, MIN, type OutcomeEnv, outcomeEnv } from './outcomes-fixtures.ts'
@@ -30,7 +30,7 @@ function pushDays(e: OutcomeEnv, first: number, last: number, bad = (_t: number)
   e.push('site', at(first - 1, 23), at(last + 1, 0, 30), 10 * MIN, (_i, t) => bad(t))
 }
 
-describe('定下口径', () => {
+describe('生效', () => {
   test('批准后下一次算日报时定下：观察期从再下一天起，定下内容取当时的提交与时区', async () => {
     const e = await env()
     e.pushSource('site', 10)
@@ -73,9 +73,9 @@ describe('定下口径', () => {
     expect(items.map((i) => [i.id.startsWith('ocx.'), i.level, i.state])).toEqual([
       [true, 'decide', 'open'],
     ])
-    expect(items[0]?.title).toBe('度量没能生效：决策 internal/decisions/a')
+    expect(items[0]?.title).toBe('成效目标没能生效：决策 internal/decisions/a')
     expect(items[0]?.body).toContain(
-      '观察期最早从定下的第二天开始；请把判定日改到 12 月 24 日或以后',
+      '最早从生效后的第二天开始观察（下一次算日报时生效）；请把判定日改到 12 月 24 日或以后',
     )
     expect(items[0]?.body).toContain('/ui/projects/product-res')
   })
@@ -87,7 +87,7 @@ describe('定下口径', () => {
     await e.fire(21)
     expect(e.fixedOf('internal/decisions/a')).toHaveLength(0)
     expect(e.outcomeItems()[0]?.body).toContain(
-      '每 15 分钟探测一次，1 天最多 96 次，凑不够 100 次；请加长观察期或调小最少次数',
+      '每 15 分钟探测一次，1 天最多 96 次，凑不够 100 次；请增加观察天数、缩短探测间隔，或调小最少次数',
     )
   })
 
@@ -96,9 +96,9 @@ describe('定下口径', () => {
     e.writeSource('site', {})
     await e.decision('internal/decisions/a', { judge_on: dec(30) })
     await e.fire(21)
-    expect(e.outcomeItems().map((i) => [i.state, i.body.includes('没登记多久推一次')])).toEqual([
-      ['open', true],
-    ])
+    expect(
+      e.outcomeItems().map((i) => [i.state, i.body.includes('没填“预期多久收到一次”')]),
+    ).toEqual([['open', true]])
     e.pushSource('site', 60)
     await e.fire(22)
     expect(e.fixedOf('internal/decisions/a')).toHaveLength(1)
@@ -116,13 +116,15 @@ describe('定下口径', () => {
     expect(e.outcomeItems().map((i) => i.reason)).toEqual(['resolved'])
   })
 
-  test('手改进来的外部数据源：不定下，条目说明只能用这个项目的内部数据源', async () => {
+  test('手改进来的外部数据源：不生效，条目说明只能用这个项目的内部数据源', async () => {
     const e = await env()
     e.pushSource('site', 10, { origin: 'external' })
     await e.decision('internal/decisions/a', { judge_on: dec(30) })
     await e.fire(21)
     expect(e.fixedOf('internal/decisions/a')).toHaveLength(0)
-    expect(e.outcomeItems()[0]?.body).toContain('度量只能用这个项目的内部数据源')
+    expect(e.outcomeItems()[0]?.body).toContain(
+      '是外部数据源，不能用来判成效；请改用这个项目里的内部数据源',
+    )
   })
 
   test('同一写法只发一次：关闭后改回同一写法也不再发', async () => {
@@ -155,8 +157,8 @@ describe('定下口径', () => {
     expect(e.store.pendingOutcomes()).toHaveLength(20)
     const items = e.outcomeItems()
     expect(items).toHaveLength(1)
-    expect(items[0]?.title).toBe('度量没能生效：决策 internal/decisions/d20')
-    expect(items[0]?.body).toContain('在测的度量已有 20 项')
+    expect(items[0]?.title).toBe('成效目标没能生效：决策 internal/decisions/d20')
+    expect(items[0]?.body).toContain('所有项目合计已有 20 项在观察')
   })
 })
 
@@ -174,7 +176,7 @@ describe('没能生效的提醒有上限', () => {
     const first = e.outcomeItems()
     expect(first).toHaveLength(20)
     // 按决策标识排序取前 20 个。
-    expect(first.map((i) => i.title).at(-1)).toBe('度量没能生效：决策 internal/decisions/d19')
+    expect(first.map((i) => i.title).at(-1)).toBe('成效目标没能生效：决策 internal/decisions/d19')
     await e.fire(22)
     expect(e.outcomeItems()).toHaveLength(25)
     // 读失败：brain 不再是仓库。
@@ -328,12 +330,12 @@ describe('每天记下计数与到期判定', () => {
       '成效证据不足：决策 internal/decisions/few',
     ])
     const missed = items.find((i) => i.title.startsWith('成效未达标'))
-    expect(missed?.body).toContain('未达标：坏的比例 3.0%（100 次里 3 次），目标不超过 2%。')
+    expect(missed?.body).toContain('未达标：实测 3.0%（100 次里 3 次），目标不超过 2%。')
     expect(missed?.body).toContain('要不要调整做法、改目标或撤回这条决策，由你决定。')
     expect(missed?.body).toMatch(/\/ui\/outcomes\/oc-[0-9a-f]{12}/)
     const few = items.find((i) => i.title.startsWith('成效证据不足'))
     expect(few?.body).toContain('只有 20 次，至少要 100 次')
-    expect(few?.body).toContain('可以修好监测后改一个新的判定日。')
+    expect(few?.body).toContain(INSUFFICIENT_NEXT_TEXT)
     // 没有自动开任务。
     expect(e.types().filter((t) => t === 'task.created')).toEqual([])
     // 同样的写法判过了：下一批不再定下第二份。
@@ -382,7 +384,7 @@ describe('每天记下计数与到期判定', () => {
     const [p] = e.store.outcomesByWorkspace('ws/product-res')
     expect(e.tallies(p?.record ?? '').map((t) => t.reasons)).toEqual([['source_changed']])
     expect(p?.judged?.verdict).toBe('insufficient')
-    expect(e.outcomeItems()[0]?.body).toContain('数据源的采集方式或探测的地址、期望改过')
+    expect(e.outcomeItems()[0]?.body).toContain('数据源的采集方式、探测地址或探测条件改过')
   })
 
   test('采样文件没打开：不记这一天（不记成没有数据）；打开后下一批补记', async () => {
@@ -742,7 +744,7 @@ describe('日报里的成效', () => {
     await f.fire(23)
     const [p] = f.store.outcomesByWorkspace('ws/product-res')
     const body = f.store.getInboxItem(`rpt.${dec(22)}`)?.body ?? ''
-    expect(body).toContain('\n\n成效（到期判定与中途截断）：\n- 决策 internal/decisions/a：达标：')
+    expect(body).toContain('\n\n成效判定：\n- 决策 internal/decisions/a：达标：')
     expect(body).toContain(`/ui/outcomes/${p?.record}`)
     expect(f.outcomeItems()).toEqual([])
   })
@@ -803,10 +805,12 @@ describe('日报里的成效', () => {
           .outcomeItems()
           .map((i) => i.title)
           .sort(),
-      ).toEqual([
-        '度量没能生效：决策 internal/decisions/x',
-        '成效未达标：决策 internal/decisions/a',
-      ])
+      ).toEqual(
+        [
+          '成效未达标：决策 internal/decisions/a',
+          '成效目标没能生效：决策 internal/decisions/x',
+        ].sort(),
+      )
       expect(existsSync(count)).toBe(false)
       // 正向对照：假的 claude 被调用时会留下记录。
       expect(Bun.spawnSync(['sh', '-c', 'claude'], { env: { ...process.env } }).exitCode).toBe(0)

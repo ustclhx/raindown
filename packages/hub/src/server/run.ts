@@ -7,6 +7,7 @@ import {
   type HubConfig,
   type HubStatusData,
   inboxActRequest,
+  inboxCadence,
   type KnowledgeSnapshots,
   knowledgeSnapshots,
   listPrincipals,
@@ -71,6 +72,8 @@ import {
 import { createExistingPrReactor, type ExistingPrLookup } from '../nodes/existing-pr.ts'
 import { createNodeProtocol, type NodeProtocol } from '../nodes/protocol.ts'
 import { roleIsolationFromHome } from '../nodes/role-isolation.ts'
+import { sourceNamesOf } from '../outcomes/present.ts'
+import { createOutcomePreview } from '../outcomes/preview.ts'
 import { createOutcomeRoutes } from '../outcomes/routes.ts'
 import { createPolicyRoutes } from '../policy/routes.ts'
 import { createPolicyService, type PolicyService } from '../policy/service.ts'
@@ -652,7 +655,10 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         ...(probes ? [{ path: '/', app: createProbeRoutes(probes) }] : []),
         ...(reports ? [{ path: '/', app: createReportRoutes(reports) }] : []),
         // 查看成效（add-decision-outcomes 第 6 节）：只给本人。
-        { path: '/', app: createOutcomeRoutes(ledger) },
+        {
+          path: '/',
+          app: createOutcomeRoutes(ledger, { names: () => sourceNamesOf(options.home) }),
+        },
         {
           path: '/',
           app: createWorkerReportRoutes({ ledger, delivery, now: () => clock.now() }),
@@ -748,6 +754,13 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
             knowledge: {
               stopping: () => stopping,
               policyActions: () => policyActionsOf(policy.current()?.rules ?? []),
+              reportTime: () => inboxCadence(inbox?.config() ?? EMPTY_INBOX_CONFIG).digest_time,
+            },
+            // 决策成效（add-decision-outcomes 第 7 节）：与日报同一个账本、知识库与数据源目录；钟点取日报的摘要时间。
+            outcomes: {
+              preview: createOutcomePreview({ home: options.home, ledger }),
+              reportTime: () => inboxCadence(inbox?.config() ?? EMPTY_INBOX_CONFIG).digest_time,
+              names: () => sourceNamesOf(options.home),
             },
           }),
         },

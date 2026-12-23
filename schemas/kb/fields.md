@@ -52,8 +52,8 @@
 - `status`（必填）：决策的状态：proposed、approved、rejected、superseded
 - `expected_outcome`（必填）：预期结果
 - `decided_on`（可选）：决定的日期；proposed 以外必填
-- `measure`（可选）：决策的度量：到期由 Raindown 按它算坏的比例，判达标、未达标或证据不足
-- `judge_on`（可选）：判定日：这一天早上按度量判成效；要晚于 decided_on，与 measure 一起写
+- `measure`（可选）：决策的成效目标：到期由 Raindown 按它算异常的比例，判达标、未达标或证据不足
+- `judge_on`（可选）：判定日：这一天早上按成效目标判成效；要晚于 decided_on，与 measure 一起写
 
 ### type: note
 

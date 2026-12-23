@@ -9,7 +9,7 @@
       "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$"
     },
     "state": {
-      "description": "pending 在测的；judged 已判的；不写两种都列",
+      "description": "pending 观察中的；judged 已判的；不写两种都列",
       "type": "string",
       "enum": [
         "pending",

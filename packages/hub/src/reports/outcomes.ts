@@ -13,6 +13,7 @@ import {
   type HeadSnapshot,
   INBOX_BODY_MAX,
   INBOX_TITLE_MAX,
+  INSUFFICIENT_NEXT_TEXT,
   judgeOutcome,
   type listSources,
   type Measure,
@@ -56,9 +57,10 @@ import type { HubLogger } from '../server/maintenance.ts'
 /** "度量没能生效"每批最多新开几条（D3）。 */
 const UNFIXABLE_ITEMS_PER_BATCH = 20
 
-/** 成效页与项目页的地址（第 7 节的页面；页面上线前点开是 404）。 */
-const outcomePagePath = (record: string) => `/ui/outcomes/${record}`
-const projectPagePath = (workspace: string) => `/ui/projects/${workspace.slice('ws/'.length)}`
+/** 成效页与项目页的地址（第 7 节的页面也用这两个，地址只在这里定）。 */
+export const outcomePagePath = (record: string) => `/ui/outcomes/${record}`
+export const projectPagePath = (workspace: string) =>
+  `/ui/projects/${workspace.slice('ws/'.length)}`
 
 /** 收件箱编号（D8）。 */
 const outcomeItemId = (record: string) => `oc.${record}`
@@ -84,10 +86,10 @@ export function localDayStart(date: string): number {
   return new Date(y, m - 1, d).getTime()
 }
 
-type SourceMap = ReadonlyMap<string, OutcomeSourceRead>
+export type SourceMap = ReadonlyMap<string, OutcomeSourceRead>
 
 /** 数据源目录读成按标识的读取结果；目录读不出来为 null。 */
-function sourceMapOf(
+export function sourceMapOf(
   listed: { dir: { state: string }; entries: readonly SourceListEntry[] } | null,
 ): SourceMap | null {
   if (!listed || listed.dir.state === 'unsafe') return null
@@ -99,11 +101,11 @@ function sourceMapOf(
   return out
 }
 
-const readOf = (sources: SourceMap, id: string): OutcomeSourceRead =>
+export const readOf = (sources: SourceMap, id: string): OutcomeSourceRead =>
   sources.get(id) ?? { kind: 'missing' }
 
 /** 当前提交里带度量的已批准决策（头部合法），按决策标识排序。 */
-function candidatesOf(snap: HeadSnapshot): DecisionWithMeasure[] {
+export function candidatesOf(snap: HeadSnapshot): DecisionWithMeasure[] {
   const out: DecisionWithMeasure[] = []
   for (const e of snap.entries) {
     if (e.tier !== 'internal') continue
@@ -132,7 +134,7 @@ function candidatesOf(snap: HeadSnapshot): DecisionWithMeasure[] {
 }
 
 /** 当前提交里这条决策的样子（截断比较、"没能生效"条目关不关都用它）。 */
-function currentDecisionOf(snap: HeadSnapshot | null, decision: string): CurrentDecision {
+export function currentDecisionOf(snap: HeadSnapshot | null, decision: string): CurrentDecision {
   if (snap === null) return { kind: 'unreadable' }
   const entry = snap.entries.find((e) => e.id === decision)
   if (!entry) {
@@ -204,7 +206,7 @@ function nextBatchDateOf(now: number, planned: number): string {
 }
 
 /** 观察期逐天在半开日界内的计划探测次数之和（定下时的时区，D3）。 */
-async function maxPlannedRuns(
+export async function maxPlannedRuns(
   every: number,
   judgeOn: string,
   observeDays: number,
@@ -477,7 +479,7 @@ export function composeOutcomes(
           payload: { record, ...r.fixed },
         }
         if (!draftOk(draft)) {
-          skipped('定下', { decision: d.id })
+          skipped('生效', { decision: d.id })
           continue
         }
         taken.add(record)
@@ -510,9 +512,7 @@ export function composeOutcomes(
           INBOX_TITLE_MAX,
         ),
         body: itemBody(verdictSentence(j.fixed, j.tallies, j.judged), [
-          missed
-            ? '要不要调整做法、改目标或撤回这条决策，由你决定。'
-            : '可以修好监测后改一个新的判定日。',
+          missed ? '要不要调整做法、改目标或撤回这条决策，由你决定。' : INSUFFICIENT_NEXT_TEXT,
           `详情：${outcomePagePath(j.fixed.record)}`,
         ]),
       },
@@ -521,7 +521,7 @@ export function composeOutcomes(
     else skipped('条目', { record: j.fixed.record })
   }
 
-  // "度量没能生效"：先排除发过的编号，再按决策标识取前 20 条能写入的。
+  // "成效目标没能生效"：先排除发过的编号，再按决策标识取前 20 条能写入的。
   let opened = 0
   for (const x of unfixable) {
     if (opened >= UNFIXABLE_ITEMS_PER_BATCH) break
@@ -535,11 +535,12 @@ export function composeOutcomes(
         source: 'outcome',
         source_ref: x.d.id,
         reason: x.u.reason,
-        title: clipWhole(`度量没能生效：${x.d.title}`, INBOX_TITLE_MAX),
+        title: clipWhole(`成效目标没能生效：${x.d.title}`, INBOX_TITLE_MAX),
         body: itemBody(
           `${unfixableWords(x.u, {
             measure: x.d.measure,
             everyMinutes: x.source?.probe?.every_minutes ?? null,
+            sourceName: x.source?.name ?? null,
           })}。`,
           [`项目页：${projectPagePath(x.d.workspace)}`],
         ),

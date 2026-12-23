@@ -35,7 +35,7 @@
         "record": {
           "type": "string",
           "pattern": "^oc-[0-9a-f]{12}$",
-          "description": "成效编号：定下时由中枢分配"
+          "description": "成效编号：生效时由中枢分配"
         },
         "workspace": {
           "type": "string",
@@ -107,13 +107,13 @@
             },
             "baseline": {
               "type": "number",
-              "description": "基线：现在坏的比例大约是百分之几（只用于显示）",
+              "description": "基线：原来异常的比例大约是百分之几（只用于显示）",
               "minimum": 0,
               "maximum": 100
             },
             "target": {
               "type": "number",
-              "description": "目标：坏的比例不超过百分之几（含等于）",
+              "description": "目标：异常的比例不超过百分之几（含等于）",
               "minimum": 0,
               "maximum": 100
             },
@@ -127,7 +127,7 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 1000000,
-              "description": "观察期合计至少多少条算数的采样，1–1000000"
+              "description": "观察期合计至少多少条有效的采样，1–1000000"
             }
           },
           "required": [
@@ -139,8 +139,8 @@
             "min_samples"
           ],
           "additionalProperties": false,
-          "title": "度量",
-          "description": "决策的度量：到期由 Raindown 按它算坏的比例，判达标、未达标或证据不足"
+          "title": "成效目标",
+          "description": "决策的成效目标：到期由 Raindown 按它算异常的比例，判达标、未达标或证据不足"
         },
         "judge_on": {
           "type": "string",
@@ -277,7 +277,7 @@
       ],
       "additionalProperties": false,
       "title": "outcome.fixed",
-      "description": "定下一份度量的口径"
+      "description": "一份成效目标生效"
     }
   },
   "required": [

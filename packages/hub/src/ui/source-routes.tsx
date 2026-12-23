@@ -47,6 +47,7 @@ import {
   SMALL_FORM_MAX_BYTES,
   TOO_LARGE,
 } from './forms.ts'
+import type { OutcomePages } from './outcome-routes.tsx'
 import { ReportNotFoundPage, ReportPage } from './report-views.tsx'
 import {
   emptySourceForm,
@@ -107,6 +108,8 @@ export interface SourcePagesDeps {
   now: () => number
   /** 日报（第 8 节）：已入账的某天、最近一天、今天到此刻。没接上时不显示日报入口。 */
   reports?: Pick<DailyReports, 'stored' | 'latest' | 'today'>
+  /** 决策成效（add-decision-outcomes 第 7 节）：项目页顶部与日报页的成效一节。没接上时不显示。 */
+  outcomes?: Pick<OutcomePages, 'project' | 'report'>
 }
 
 const page = (node: unknown) => html`<!doctype html>${node}`
@@ -592,6 +595,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
                   ],
             ),
             suggestions,
+            outcomes: deps.outcomes ? await deps.outcomes.project(ref) : null,
             reports: recentReports(),
             notice: recall(c, ref),
             now: deps.now(),
@@ -644,6 +648,9 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
               next: date >= t ? null : shiftDate(date, 1),
               latest: report ? null : (reports.latest()?.date ?? null),
               names,
+              outcomes: report?.outcomes
+                ? (deps.outcomes?.report(report.outcomes.map((o) => o.record)) ?? new Map())
+                : new Map(),
             }}
           />,
         ),

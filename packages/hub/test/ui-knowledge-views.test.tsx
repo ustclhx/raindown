@@ -28,6 +28,7 @@ const model = (state: KbReviewModel['review'] extends infer R ? R : never): KbRe
   workspace: 'ws/demo',
   by: '整理员（curator）',
   by_in_scope: true,
+  measure: null,
   created_at: '2026-12-01T00:00:00.000Z',
   external: false,
   tier: '规范',

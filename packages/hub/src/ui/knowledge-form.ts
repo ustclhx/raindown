@@ -1,11 +1,12 @@
 import { isDeepStrictEqual } from 'node:util'
+import { measureSchema } from '@raindown/core'
 import { parseDocument, stringify } from 'yaml'
 import type { FormValues } from './forms.ts'
 import { formValue } from './forms.ts'
 
 /**
  * 知识页新建与编辑表单（add-reviewed-knowledge D16）：表单按级给字段，保存时拼成整份文件交给本人写入
- * （`writeKnowledge`），校验全在写入里。编辑时表单没管到的头部字段（资源的自定义字段、决策的度量与判定日、
+ * （`writeKnowledge`），校验全在写入里。编辑时表单没管到的头部字段（资源的自定义字段、
  * 技能的其他附加信息等）从当前提交里原样带上，不会因为页面没显示就丢掉。
  */
 
@@ -38,7 +39,7 @@ export const RESOURCE_KIND_TEXT = {
 
 export const DECISION_STATUS_TEXT = {
   proposed: '提议中',
-  approved: '已通过',
+  approved: '已批准',
   rejected: '已否决',
   superseded: '已被新决定取代',
 } as const
@@ -70,7 +71,38 @@ export interface KbFormValues {
   skill_version: string
   /** 技能里其他文件的全文。 */
   content: string
+  /** 决策的度量（add-decision-outcomes 第 7 节）：指标为空表示不写度量，度量与判定日一起去掉。 */
+  m_metric: string
+  m_source: string
+  m_subject: string
+  /** 越线条件看哪一项：空表示数值（探测是用时），否则是推送里 `fields.` 后面的名字。 */
+  m_threshold_key: string
+  m_threshold_op: string
+  m_threshold_value: string
+  m_baseline: string
+  m_target: string
+  m_observe_days: string
+  m_min_samples: string
+  judge_on: string
 }
+
+/** 度量各项在表单上的名字（拼文件、预填、报错时用）。 */
+export const MEASURE_FORM_FIELDS = [
+  'm_metric',
+  'm_source',
+  'm_subject',
+  'm_threshold_key',
+  'm_threshold_op',
+  'm_threshold_value',
+  'm_baseline',
+  'm_target',
+  'm_observe_days',
+  'm_min_samples',
+  'judge_on',
+] as const
+
+/** 新写度量时的缺省：观察 7 天、至少 100 次（判定日另按下一次算日报预填）。 */
+export const MEASURE_DEFAULTS = { m_observe_days: '7', m_min_samples: '100' } as const
 
 export const emptyKbForm = (): KbFormValues => ({
   name: '',
@@ -94,6 +126,17 @@ export const emptyKbForm = (): KbFormValues => ({
   compatibility: '',
   skill_version: '',
   content: '',
+  m_metric: '',
+  m_source: '',
+  m_subject: '',
+  m_threshold_key: '',
+  m_threshold_op: '',
+  m_threshold_value: '',
+  m_baseline: '',
+  m_target: '',
+  m_observe_days: '',
+  m_min_samples: '',
+  judge_on: '',
 })
 
 /** 表单认得的项（其余一律按不认识的表单拒绝）。 */
@@ -152,6 +195,16 @@ export function kbFormOf(
     v.status = str(header.status)
     v.expected_outcome = str(header.expected_outcome)
     v.decided_on = str(header.decided_on)
+    measureFormOf(v, header.measure, header.judge_on)
+    // 旧目标无法完整映射到表单时，必须明确重选或移除，不能把空选项当作本人决定。
+    if (
+      v.type === 'decision' &&
+      (header.measure !== undefined || header.judge_on !== undefined) &&
+      (!measureSchema.safeParse(header.measure).success || typeof header.judge_on !== 'string')
+    ) {
+      v.m_metric = 'invalid'
+      v.judge_on = str(header.judge_on)
+    }
   } else {
     v.name = str(header.name)
     v.description = str(header.description)
@@ -162,6 +215,69 @@ export function kbFormOf(
     v.workspace = str(meta.workspace)
   }
   return v
+}
+
+/** 文件里的度量 → 表单各项（读不懂的项原样转成文字，保存时交给校验去说明）。 */
+function measureFormOf(v: KbFormValues, measure: unknown, judgeOn: unknown): void {
+  if (measure === null || typeof measure !== 'object' || Array.isArray(measure)) return
+  const m = measure as Record<string, unknown>
+  v.m_metric = str(m.metric)
+  v.m_source = str(m.source)
+  v.m_subject = str(m.subject)
+  const t = (m.threshold ?? {}) as Record<string, unknown>
+  const field = str(t.field)
+  v.m_threshold_key = field.startsWith('fields.') ? field.slice('fields.'.length) : ''
+  v.m_threshold_op = str(t.op)
+  v.m_threshold_value = str(t.value)
+  v.m_baseline = str(m.baseline)
+  v.m_target = str(m.target)
+  v.m_observe_days = str(m.observe_days)
+  v.m_min_samples = str(m.min_samples)
+  v.judge_on = str(judgeOn)
+}
+
+/** 数字项：写成数的按数，其余（含空）原样交给校验，按这一项报错。 */
+const numberOf = (s: string): number | string => {
+  const t = s.trim()
+  return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : t
+}
+
+/**
+ * 表单 → 度量与判定日。指标没选表示不写度量：两项一起去掉。失败比例不带越线条件；探测类数据源不带对象、
+ * 越线条件只看数值（`probe` 由调用方按所选数据源给）。
+ */
+export function measureOfForm(
+  v: KbFormValues,
+  probe: boolean,
+): { measure: Record<string, unknown> | undefined; judge_on: string | undefined } {
+  if (v.m_metric.trim() === '') return { measure: undefined, judge_on: undefined }
+  const metric = v.m_metric.trim()
+  const subject = probe ? '' : v.m_subject.trim()
+  const key = probe ? '' : v.m_threshold_key.trim()
+  return {
+    measure: {
+      metric,
+      source: v.m_source.trim(),
+      ...(subject === '' ? {} : { subject }),
+      ...(metric === 'over_threshold'
+        ? {
+            threshold: {
+              field: key === '' ? 'value' : `fields.${key}`,
+              op: v.m_threshold_op.trim(),
+              // 合法的极小或极大越线值会以科学计数法预填。
+              value: /^-?\d+(\.\d+)?[eE][+-]?\d+$/.test(v.m_threshold_value.trim())
+                ? Number(v.m_threshold_value)
+                : numberOf(v.m_threshold_value),
+            },
+          }
+        : {}),
+      baseline: numberOf(v.m_baseline),
+      target: numberOf(v.m_target),
+      observe_days: numberOf(v.m_observe_days),
+      min_samples: numberOf(v.m_min_samples),
+    },
+    judge_on: opt(v.judge_on),
+  }
 }
 
 /** 版本照写；是整数就按数，不是就原样交给校验去说明。 */
@@ -204,6 +320,8 @@ export function kbFileOf(
   v: KbFormValues,
   current: Record<string, unknown> | null,
   original?: string | null,
+  /** 决策度量所选的数据源是探测类（不带对象、越线条件只看数值）。 */
+  probe = false,
 ): string {
   let managed: Record<string, unknown>
   if (tier === 'norm') {
@@ -242,6 +360,8 @@ export function kbFileOf(
             status: opt(v.status),
             expected_outcome: opt(v.expected_outcome),
             decided_on: opt(v.decided_on),
+            // 度量与判定日由表单接管：一起写，或一起去掉（D1）。
+            ...measureOfForm(v, probe),
           }
         : {}),
     }
@@ -265,6 +385,17 @@ export function kbFileOf(
       metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
     }
   }
+  if (current?.type === 'decision' && tier === 'internal') {
+    // 保留手写的首尾空格。探测配置改变时，隐藏项也不能因只改正文而被删掉。
+    const before = kbFormOf(tier, current, '', '')
+    for (const key of ['title', 'summary', 'sources', 'expected_outcome'] as const) {
+      if (lf(v[key]) === lf(before[key])) managed[key] = current[key]
+    }
+    if (v.m_metric !== 'invalid' && MEASURE_FORM_FIELDS.every((key) => v[key] === before[key])) {
+      managed.measure = current.measure
+      managed.judge_on = current.judge_on
+    }
+  }
   const next = merge(current, managed)
   // 只改正文时，头部连注释、空行和引号都保留。改字段时只碰变化的节点。
   const parts =
@@ -279,7 +410,28 @@ export function kbFileOf(
     for (const key of Object.keys(managed)) {
       if (isDeepStrictEqual(current[key], next[key])) continue
       if (next[key] === undefined) doc.delete(key)
-      else doc.set(key, next[key])
+      else if (key === 'measure' && measureSchema.safeParse(current.measure).success) {
+        // 改一项不重写同级其他项，保留手写顺序及各项注释。
+        const update = (
+          path: string[],
+          old: Record<string, unknown>,
+          value: Record<string, unknown>,
+        ) => {
+          for (const k of new Set([...Object.keys(old), ...Object.keys(value)])) {
+            if (isDeepStrictEqual(old[k], value[k])) continue
+            const at = [...path, k]
+            if (value[k] === undefined) doc.deleteIn(at)
+            else if (k === 'threshold' && old[k])
+              update(at, old[k] as Record<string, unknown>, value[k] as Record<string, unknown>)
+            else doc.setIn(at, value[k])
+          }
+        }
+        update(
+          [key],
+          current.measure as Record<string, unknown>,
+          next.measure as Record<string, unknown>,
+        )
+      } else doc.set(key, next[key])
     }
     return start + doc.toString({ lineWidth: 0 }).replace(/\n$/, '') + close + body
   }

@@ -69,6 +69,7 @@ import {
   TOO_LARGE,
 } from './forms.ts'
 import { readKbSnapshot, taskKnowledgeView } from './knowledge-read.ts'
+import type { OutcomePages } from './outcome-routes.tsx'
 import {
   type BlockedInfo,
   type BoardCard,
@@ -126,6 +127,8 @@ export interface TaskPagesDeps {
   rejections?: RejectionLog
   /** 中枢取证的"再查一次"（add-observations-and-triage D22）：与接口同一个服务。没有时不显示按钮。 */
   evidence?: Pick<EvidenceService, 'recheck'>
+  /** 决策成效（add-decision-outcomes 第 7 节）：任务页"这张任务提出的建议"与"成效"两节。没接上时不显示。 */
+  outcomes?: Pick<OutcomePages, 'task'>
 }
 
 /** 签收表单里页面所见的取证编号与状态（隐藏字段）；不合法时按页面所见不明处理，交给汇合点拒绝。 */
@@ -739,6 +742,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
           source,
           subject: subject_key === WHOLE_SOURCE_KEY ? null : subjectLabel(subject_key),
         })),
+      links: deps.outcomes ? deps.outcomes.task(task) : null,
       error: extra.error ?? null,
       now: deps.now(),
     })

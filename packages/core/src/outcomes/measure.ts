@@ -29,14 +29,14 @@ export const BASIS_POINTS = 10_000
 
 /** `verdict` 的拒绝说明（D1）：结论只在账本。 */
 export const VERDICT_REJECT_MESSAGE = '成效结论由 Raindown 到期算出、记在账本里，不能写在文件里'
-/** 度量与判定日只写一半时的说明。 */
-export const MEASURE_PAIR_MESSAGE = '度量（measure）与判定日（judge_on）要一起写，或者都不写'
+/** 成效目标与判定日只写一半时的说明。 */
+export const MEASURE_PAIR_MESSAGE = '成效目标（measure）与判定日（judge_on）要一起写，或者都不写'
 /** 判定日不晚于决定日时的说明。 */
 export const JUDGE_ON_AFTER_DECIDED_MESSAGE = '判定日（judge_on）要晚于决定的日期（decided_on）'
 
 const THRESHOLD_REQUIRED_MESSAGE =
-  '越线比例（over_threshold）要写 threshold：一条采样怎样算坏（field、op、value）'
-const THRESHOLD_FORBIDDEN_MESSAGE = '失败比例（fail_rate）按状态算坏，不能写 threshold'
+  '越线比例（over_threshold）要写 threshold：一条采样怎样算异常（field、op、value）'
+const THRESHOLD_FORBIDDEN_MESSAGE = '失败比例（fail_rate）按状态算异常，不能写 threshold'
 
 /** 十进制写法里最多两位小数的非负数（0.29、2、100）。用 `String(n)` 取写法，不靠浮点乘法。 */
 const PERCENT_TEXT_RE = /^(\d+)(?:\.(\d{1,2}))?$/
@@ -110,8 +110,8 @@ export const measureSchema = z
         .optional()
         .meta({ description: '只对推送类：只看这个对象；不写把所有对象合在一起' }),
       threshold: measureThreshold.optional(),
-      baseline: percent('baseline', '基线：现在坏的比例大约是百分之几（只用于显示）'),
-      target: percent('target', '目标：坏的比例不超过百分之几（含等于）'),
+      baseline: percent('baseline', '基线：原来异常的比例大约是百分之几（只用于显示）'),
+      target: percent('target', '目标：异常的比例不超过百分之几（含等于）'),
       observe_days: intIn(
         'observe_days',
         OBSERVE_DAYS_MIN,
@@ -122,7 +122,7 @@ export const measureSchema = z
         'min_samples',
         MIN_SAMPLES_MIN,
         MIN_SAMPLES_MAX,
-        `观察期合计至少多少条算数的采样，${MIN_SAMPLES_MIN}–${MIN_SAMPLES_MAX}`,
+        `观察期合计至少多少条有效的采样，${MIN_SAMPLES_MIN}–${MIN_SAMPLES_MAX}`,
       ),
     },
     {
@@ -141,8 +141,8 @@ export const measureSchema = z
     }
   })
   .meta({
-    title: '度量',
-    description: '决策的度量：到期由 Raindown 按它算坏的比例，判达标、未达标或证据不足',
+    title: '成效目标',
+    description: '决策的成效目标：到期由 Raindown 按它算异常的比例，判达标、未达标或证据不足',
   })
 export type Measure = z.infer<typeof measureSchema>
 

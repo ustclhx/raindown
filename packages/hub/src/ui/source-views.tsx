@@ -15,6 +15,7 @@ import {
   subjectKey,
 } from '@raindown/core'
 import type { FC } from 'hono/jsx'
+import { ProjectOutcomes, type ProjectOutcomesModel } from './outcome-views.tsx'
 import { AbsoluteTime, Crumbs, Shell, Time } from './page.tsx'
 import { ErrorBanner, type PageError, TopBar } from './task-views.tsx'
 
@@ -219,6 +220,8 @@ export interface ProjectModel {
   ref: string
   sources: SourceRow[]
   suggestions: SuggestionRow[]
+  /** 决策成效（add-decision-outcomes 第 7 节）：放在页面最上面；没接上时为 null。 */
+  outcomes: ProjectOutcomesModel | null
   /** 最近 7 天里有日报的日期（新的在前）；没接上日报时为 null。 */
   reports: string[] | null
   notice: Notice | null
@@ -266,6 +269,8 @@ export const ProjectPage: FC<{ model: ProjectModel }> = ({ model }) => (
             新建任务
           </a>
         </p>
+
+        {model.outcomes ? <ProjectOutcomes model={model.outcomes} /> : null}
 
         <section data-section="sources">
           <h2>数据源</h2>

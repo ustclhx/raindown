@@ -9,7 +9,7 @@ import type { DataSource } from '../sources/schema.ts'
  */
 
 /** 写入时与定下时共用的说法（D1）。 */
-export const MEASURE_SOURCE_MESSAGE = '度量只能用这个项目的内部数据源'
+export const MEASURE_SOURCE_MESSAGE = '成效目标只能用这个项目的内部数据源'
 
 export type MeasureSourceProblem = 'source_other_workspace' | 'source_external'
 
@@ -30,7 +30,7 @@ export function measureSourceProblem(
 export function measureSourceWords(id: string, problem: MeasureSourceProblem): string {
   const why =
     problem === 'source_external' ? `数据源 ${id} 是外部数据源` : `数据源 ${id} 属于别的项目`
-  return `${MEASURE_SOURCE_MESSAGE}：${why}。把 measure.source 改成这个项目自己的内部数据源，或者先同时去掉度量（measure）和判定日（judge_on）`
+  return `${MEASURE_SOURCE_MESSAGE}：${why}。把 measure.source 改成这个项目自己的内部数据源，或者先同时去掉成效目标（measure）和判定日（judge_on）`
 }
 
 /** 按数据目录里的数据源文件读：不存在、读不出（坏文件）都当没有，写入时放行，定下时再查（D1）。 */

@@ -1,6 +1,7 @@
 import {
   dayWords,
   type KbOutcomeView,
+  listSources,
   measureSentence,
   type OutcomeSummaryView,
   type OutcomesShowData,
@@ -24,7 +25,27 @@ import type { OutcomeRecord } from '../ledger/store.ts'
 
 type Tallies = readonly OutcomeTallied[]
 
-export function summaryOf(rec: OutcomeRecord, tallies: Tallies): OutcomeSummaryView {
+/** 数据源标识 → 显示名；数据源已删或读不出来时为 null（句子里改用标识）。 */
+export type SourceNames = (id: string) => string | null
+
+const NO_NAMES: SourceNames = () => null
+
+/**
+ * 读一次数据源目录，得到按标识查显示名的函数。显示名是本人在数据源设置里写的；成效的视图只给本人
+ * （接口与网页都只给本人，角色读决策用的 `kbOutcomeOf` 不带度量那句），所以不会多给角色看到什么。
+ */
+export async function sourceNamesOf(home: string): Promise<SourceNames> {
+  const listed = await listSources(home).catch(() => null)
+  const names = new Map<string, string>()
+  for (const e of listed?.entries ?? []) if (e.ok) names.set(e.id, e.source.name)
+  return (id) => names.get(id) ?? null
+}
+
+export function summaryOf(
+  rec: OutcomeRecord,
+  tallies: Tallies,
+  names: SourceNames = NO_NAMES,
+): OutcomeSummaryView {
   const { fixed, judged } = rec
   return {
     id: rec.record,
@@ -34,7 +55,7 @@ export function summaryOf(rec: OutcomeRecord, tallies: Tallies): OutcomeSummaryV
     state: rec.state,
     measure: measureSentence({
       title: fixed.title,
-      sourceName: fixed.source.id,
+      sourceName: names(fixed.source.id) ?? fixed.source.id,
       kind: fixed.collect.kind,
       measure: fixed.measure,
       judge_on: fixed.judge_on,
@@ -54,7 +75,11 @@ export function summaryOf(rec: OutcomeRecord, tallies: Tallies): OutcomeSummaryV
   }
 }
 
-export function detailOf(rec: OutcomeRecord, tallies: Tallies): OutcomesShowData {
+export function detailOf(
+  rec: OutcomeRecord,
+  tallies: Tallies,
+  names: SourceNames = NO_NAMES,
+): OutcomesShowData {
   const { fixed, judged } = rec
   const v = outcomeView(fixed, tallies, judged)
   const byDate = windowTallies(fixed, tallies)
@@ -83,7 +108,7 @@ export function detailOf(rec: OutcomeRecord, tallies: Tallies): OutcomesShowData
     }
   })
   return {
-    ...summaryOf(rec, tallies),
+    ...summaryOf(rec, tallies, names),
     fixed_on: fixed.fixed_on,
     observe: windowWords(fixed.judge_on, fixed.measure),
     counted: v.counted,

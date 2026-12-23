@@ -64,7 +64,7 @@ describe('outcome list / show', () => {
     expect(help.stdout).toContain('达标、未达标和证据不足')
     const out = await runCli(['outcome', 'list'], commands)
     expect(out.exitCode).toBe(0)
-    expect(out.stdout).toContain('请给已批准的决策写上度量，下一次算日报时定下')
+    expect(out.stdout).toContain('请给已批准的决策写上成效目标，会在下一次算日报时生效')
     expect(out.stdout).toContain('--state')
   })
 
@@ -73,12 +73,12 @@ describe('outcome list / show', () => {
     const list = await runCli(['outcome', 'list'], commands)
     expect(list.exitCode).toBe(0)
     expect(list.stdout).toContain('oc-0123456789ab（ws/demo，未达标）')
-    expect(list.stdout).toContain('未达标：坏的比例 3.0%（100 次里 3 次），目标不超过 2%')
+    expect(list.stdout).toContain('未达标：实测 3.0%（100 次里 3 次），目标不超过 2%')
 
     const show = await runCli(['outcome', 'show', 'oc-0123456789ab'], commands)
     expect(show.exitCode).toBe(0)
-    expect(show.stdout).toContain('未达标：坏的比例 3.0%（100 次里 3 次），目标不超过 2%')
-    expect(show.stdout).toContain('12 月 22 日：算数 100 次，坏 3 次，没测成 0 次')
+    expect(show.stdout).toContain('未达标：实测 3.0%（100 次里 3 次），目标不超过 2%')
+    expect(show.stdout).toContain('12 月 22 日：有效 100 次，其中异常 3 次')
 
     const json = await runCli(['outcome', 'show', 'oc-0123456789ab', '--json'], commands)
     expect(JSON.parse(json.stdout).data).toMatchObject({ verdict: 'missed', counted: 100, bad: 3 })
@@ -92,7 +92,7 @@ describe('outcome list / show', () => {
     expect(pending.exitCode).toBe(0)
     expect(pending.stdout).not.toContain('oc-0123456789ab')
     expect(pending.stdout).toContain('去掉筛选再看全部')
-    expect(pending.stdout).not.toContain('还没有在测的度量')
+    expect(pending.stdout).not.toContain('还没有成效记录')
   })
 
   test('不存在的编号退出 1，错误码 not_found', async () => {

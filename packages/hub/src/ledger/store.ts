@@ -3339,11 +3339,11 @@ function createStore(
       type === 'outcome.fixed' &&
       (constraint === 'outcomes.record' || constraint === 'outcomes.workspace, outcomes.decision')
     ) {
-      why = '同一决策同时只能有一份在测，成效编号也不能重复'
+      why = '同一决策同时只能有一份在观察，成效编号也不能重复'
     } else if (type === 'outcome.tallied' && constraint === "index 'events_outcome_tallied'") {
-      why = '同一份度量同一天只能记一条计数'
+      why = '同一份成效同一天只能记一条统计'
     } else if (type === 'outcome.judged' && constraint === "index 'events_outcome_judged'") {
-      why = '同一份度量只能判一次'
+      why = '同一份成效只能判一次'
     } else {
       return null
     }

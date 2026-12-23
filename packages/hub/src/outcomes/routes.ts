@@ -10,7 +10,7 @@ import {
 import { Hono } from 'hono'
 import { endpointGuard, respond } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
-import { detailOf, summaryOf } from './present.ts'
+import { detailOf, type SourceNames, summaryOf } from './present.ts'
 
 type OutcomeReads = Pick<
   LedgerStore,
@@ -22,9 +22,12 @@ type OutcomeReads = Pick<
  * 只给使用者本人（其他身份在 `endpointGuard` 就被拒）。不存在的编号（含写法不对的）404 `not_found`。
  * 返回只有人话与计数，没有提交号、账本序号、判据摘要和数据源快照。
  */
-export function createOutcomeRoutes(ledger: OutcomeReads): Hono {
+export function createOutcomeRoutes(
+  ledger: OutcomeReads,
+  o: { names: () => Promise<SourceNames> },
+): Hono {
   const app = new Hono()
-  app.get(ENDPOINTS['outcomes-list'].path, endpointGuard('outcomes-list'), (c) => {
+  app.get(ENDPOINTS['outcomes-list'].path, endpointGuard('outcomes-list'), async (c) => {
     const q = outcomesListRequest.safeParse(c.req.query())
     if (!q.success) {
       return respond(
@@ -42,13 +45,14 @@ export function createOutcomeRoutes(ledger: OutcomeReads): Hono {
       q.data.workspace === undefined
         ? ledger.allOutcomes(filter)
         : ledger.outcomesByWorkspace(q.data.workspace, filter)
+    const names = await o.names()
     return respond(
       c,
-      ok({ outcomes: records.map((r) => summaryOf(r, ledger.talliesOf(r.record))) }),
+      ok({ outcomes: records.map((r) => summaryOf(r, ledger.talliesOf(r.record), names)) }),
       outcomesListData,
     )
   })
-  app.get(ENDPOINTS['outcomes-show'].path, endpointGuard('outcomes-show'), (c) => {
+  app.get(ENDPOINTS['outcomes-show'].path, endpointGuard('outcomes-show'), async (c) => {
     const id = c.req.param('id')
     const rec = OUTCOME_RECORD_RE.test(id) ? ledger.outcomeById(id) : null
     if (!rec)
@@ -57,7 +61,11 @@ export function createOutcomeRoutes(ledger: OutcomeReads): Hono {
         fail('failure', 'not_found', `没有这份成效：${id}。请用 raindown outcome list 核对编号。`),
         outcomesShowData,
       )
-    return respond(c, ok(detailOf(rec, ledger.talliesOf(rec.record))), outcomesShowData)
+    return respond(
+      c,
+      ok(detailOf(rec, ledger.talliesOf(rec.record), await o.names())),
+      outcomesShowData,
+    )
   })
   return app
 }

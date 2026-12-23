@@ -60,7 +60,7 @@ const REASON_LABEL: Readonly<Record<InboxCloseReason, string>> = {
   approved: '已处理（建议已批准）',
   rejected: '已处理（建议已驳回）',
   day_over: '已过期（当天已结束）',
-  resolved: '已处理（度量已生效或已不需要）',
+  resolved: '已处理（成效目标已生效或已不需要）',
 }
 
 /** 关闭说明：经由某个渠道处理的注明渠道；用户在终端处理（只有 cause_actor=user）的注明 CLI。 */

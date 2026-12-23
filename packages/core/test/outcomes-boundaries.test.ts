@@ -106,7 +106,7 @@ test('可先写不存在的数据源，但名称必须能登记，定下时只�
   )
 })
 
-test('不能把零条记作完整，也不能让没测成或时区变化挤进算数的条数', () => {
+test('不能把零条记作完整，也不能让没测成或时区变化挤进有效的条数', () => {
   const base = {
     record: fixed.record,
     date: fixed.first_day,
@@ -118,7 +118,7 @@ test('不能把零条记作完整，也不能让没测成或时区变化挤进�
     unknown: 1,
   }
   const accepts = (more: object) => outcomeTalliedPayload.safeParse({ ...base, ...more }).success
-  expect(dayReasonWords('no_samples')).toContain('没有可用于判定的数据')
+  expect(dayReasonWords('no_samples')).toContain('这一天没有可用数据')
   expect(accepts({})).toBe(false)
   expect(accepts({ complete: false, reasons: ['no_samples'] })).toBe(true)
   expect(accepts({ complete: false, reasons: ['no_samples'], counted: 1 })).toBe(false)

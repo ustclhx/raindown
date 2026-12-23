@@ -1,5 +1,6 @@
 /** @jsxImportSource hono/jsx */
 
+import { dateWords, MEASURE_METRICS, OP_WORDS } from '@raindown/core'
 import type { Child, FC } from 'hono/jsx'
 import {
   DECISION_STATUS_TEXT,
@@ -10,6 +11,7 @@ import {
   type KbFormValues,
   RESOURCE_KIND_TEXT,
 } from './knowledge-form.ts'
+import type { MeasureFormInfo } from './measure-form.ts'
 import { Crumbs, kbEntryHref, Shell, Time } from './page.tsx'
 import { suggestionHref } from './suggestion-views.tsx'
 import { ErrorBanner, type PageError, TopBar } from './task-views.tsx'
@@ -553,6 +555,8 @@ export interface KbFormModel {
   workspaces: string[]
   deliverables: { value: string; label: string }[]
   checks: { value: string; label: string }[]
+  /** 决策的成效目标要的数据源与日期（只有决策有）。 */
+  measure: MeasureFormInfo | null
 }
 
 const TIER_NAME: Record<KbFormTier, string> = {
@@ -591,6 +595,7 @@ function fieldOrder(model: Pick<KbFormModel, 'tier' | 'mode' | 'values'>): Field
         'workspace',
         'sources',
         'verified_on',
+        ...(t === 'decision' ? MEASURE_KEYS : []),
       ])
     }
     case 'skill':
@@ -606,6 +611,27 @@ function fieldOrder(model: Pick<KbFormModel, 'tier' | 'mode' | 'values'>): Field
     default:
       return ['content']
   }
+}
+
+/** 决策的成效目标各项（表单上放在最后一组；草稿也按这个顺序列）。 */
+const MEASURE_KEYS: FieldKey[] = [
+  'm_metric',
+  'm_source',
+  'm_subject',
+  'm_threshold_key',
+  'm_threshold_op',
+  'm_threshold_value',
+  'm_baseline',
+  'm_target',
+  'm_observe_days',
+  'm_min_samples',
+  'judge_on',
+]
+
+/** 成效目标"看什么"的选项。 */
+const METRIC_TEXT: Record<(typeof MEASURE_METRICS)[number], string> = {
+  fail_rate: '失败的比例',
+  over_threshold: '越过某个数的比例',
 }
 
 /** 表单上的叫法。 */
@@ -632,6 +658,17 @@ function fieldLabel(tier: KbFormTier, key: FieldKey): string {
     skill_version: '显示版本（可不填）',
     license: '许可证（可不填）',
     compatibility: '适用环境（可不填）',
+    m_metric: '看什么',
+    m_source: '用哪个数据源',
+    m_subject: '只看哪个对象（可不填）',
+    m_threshold_key: '看哪一项（可不填）',
+    m_threshold_op: '怎么比',
+    m_threshold_value: '比哪个数',
+    m_baseline: '原来异常的比例大约是百分之几',
+    m_target: '目标：异常的比例不超过百分之几',
+    m_observe_days: '观察几天',
+    m_min_samples: '至少要多少次',
+    judge_on: '判定日',
   }
   return labels[key] ?? key
 }
@@ -733,6 +770,125 @@ const workspaceOptions = (model: KbFormModel) => [
 const SOURCE_KINDS =
   '可填网址、文件位置、另一条知识的地址（如 norms/no-secrets）、task:<任务编号>，或“用户确认（2026-12-01）”。'
 
+/** 推送数据源每天只推一次时的提示（D3）：选中这种数据源才显示（样式表按所选的那一项切换）。 */
+const DAILY_PUSH_HINT =
+  '这个数据源每天只推一次：请让推送时间离 0 点至少留一小时。推送时间前后漂移跨过 0 点，那一天就会没有数据，到期判证据不足。'
+
+/**
+ * 决策的成效目标（add-decision-outcomes D8）：一组字段。没选"看什么"时其余各项收起、保存时不写；
+ * 越线条件只在"越过某个数的比例"时出现；对象和"看哪一项"只对推送的数据源出现。显示与收起全靠样式表按所选项切换，
+ * 不用脚本；收起的项照样随表单提交，服务端按所选的指标和数据源决定带不带。
+ */
+const MeasureFields: FC<{ model: KbFormModel }> = ({ model }) => {
+  const info = model.measure
+  const v = model.values
+  const sources = info?.sources ?? []
+  const known = sources.some((s) => s.id === v.m_source)
+  const selected = sources.find((s) => s.id === v.m_source)
+  const option = (s: (typeof sources)[number]) => (
+    <option
+      value={s.id}
+      selected={s.id === v.m_source}
+      data-kind={s.kind}
+      {...(s.daily ? { 'data-daily': 'true' } : {})}
+    >
+      {s.name}（{s.kind === 'probe' ? '探测' : s.daily ? '推送，每天一次' : '推送'}）
+    </option>
+  )
+  return (
+    <fieldset class="form-field measure-fields" data-field="measure">
+      <legend>成效目标（可不写）</legend>
+      <p class="help">
+        写上成效目标，Raindown
+        会在判定日算日报时检查这条决策有没有达到预期。只有“已批准”的决策才会检查。符合条件的新目标会在
+        {info ? ` ${dateWords(info.next.date)} ${info.next.time} ` : '下一次'}
+        算日报时生效，第二天起开始观察。
+      </p>
+      <Select
+        model={model}
+        name="m_metric"
+        options={[
+          ...(v.m_metric === 'invalid'
+            ? [{ value: 'invalid', label: '原目标写得不对，请重新选择或移除' }]
+            : []),
+          { value: '', label: '不写成效目标' },
+          ...MEASURE_METRICS.map((m) => ({ value: m, label: METRIC_TEXT[m] })),
+        ]}
+      />
+      <div data-measure-detail>
+        <div class="form-field" data-field="m_source">
+          <label for="kb-m_source">{fieldLabel(model.tier, 'm_source')}</label>
+          <select id="kb-m_source" name="m_source">
+            {known ? null : (
+              <option value="" selected>
+                请选择
+              </option>
+            )}
+            {sources.map(option)}
+          </select>
+          {!known && v.m_source ? (
+            <p class="help warn">原来选的 {v.m_source} 不在这个项目的内部数据源里，请重新选择。</p>
+          ) : null}
+          <p class="help">
+            {sources.length === 0
+              ? '这个项目还没有内部数据源。先在项目页新建一个数据源，再回来写成效目标。'
+              : '只列这个项目的内部数据源。'}
+          </p>
+          <p class={`help warn${selected?.daily ? ' shown' : ''}`} data-daily-hint>
+            {DAILY_PUSH_HINT}
+          </p>
+          <Problems list={model.problems.get('m_source')} />
+        </div>
+        <div data-measure-push>
+          <Text
+            model={model}
+            name="m_subject"
+            help="推送的数据里分对象时才用；不填就把所有对象合在一起算。"
+          />
+        </div>
+        <fieldset class="form-field" data-measure-threshold>
+          <legend>怎样算异常</legend>
+          <div data-measure-push>
+            <Text
+              model={model}
+              name="m_threshold_key"
+              help="不填就看数值（探测的数值是用时，单位毫秒）；要看推送数据里的某一项，填它的名字。"
+            />
+          </div>
+          <Select
+            model={model}
+            name="m_threshold_op"
+            options={Object.entries(OP_WORDS).map(([value, label]) => ({ value, label }))}
+          />
+          <Text model={model} name="m_threshold_value" help="填一个数。" />
+        </fieldset>
+        <Text model={model} name="m_baseline" help="只用来对照显示，不影响结论。" />
+        <Text model={model} name="m_target" help="0–100，最多两位小数；正好等于目标也算达标。" />
+        <Text
+          model={model}
+          name="m_observe_days"
+          help="看判定日之前的这几个完整的日子，1–90 天。"
+        />
+        <Text
+          model={model}
+          name="m_min_samples"
+          help="观察期里有效的次数合计不够这么多，就判证据不足。"
+        />
+        <Text
+          model={model}
+          name="judge_on"
+          type="date"
+          help={
+            info
+              ? `最早可以选 ${dateWords(info.earliest)}：生效后第二天才开始观察。改了观察天数，判定日也要跟着往后挪。`
+              : '生效后第二天才开始观察。改了观察天数，判定日也要跟着往后挪。'
+          }
+        />
+      </div>
+    </fieldset>
+  )
+}
+
 /** 一项表单字段。 */
 const Field: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) => {
   const { tier, mode, values } = model
@@ -801,6 +957,23 @@ const Field: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) => {
         />
       )
     case 'workspace':
+      if (
+        mode === 'new' &&
+        type === 'decision' &&
+        values.workspace &&
+        model.workspaces.includes(values.workspace)
+      )
+        return (
+          <>
+            <input type="hidden" name="workspace" value={values.workspace} />
+            <ReadOnly
+              model={model}
+              name="workspace"
+              value={values.workspace}
+              help="要换项目，请返回项目选择页重新填写。"
+            />
+          </>
+        )
       return mode === 'edit' ? (
         <ReadOnly
           model={model}
@@ -938,6 +1111,8 @@ const Field: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) => {
       return <Text model={model} name="license" />
     case 'compatibility':
       return <Text model={model} name="compatibility" help="例如需要哪些软件或环境。" />
+    case 'm_metric':
+      return <MeasureFields model={model} />
     default:
       return null
   }
@@ -961,7 +1136,27 @@ function draftValue(model: KbFormModel, key: FieldKey): string {
       return pick(options(RESOURCE_KIND_TEXT), d.resource_kind)
     case 'status':
       return pick(options(DECISION_STATUS_TEXT), d.status)
+    case 'm_metric':
+      return d.m_metric === ''
+        ? '不写'
+        : pick(options(METRIC_TEXT as Record<string, string>), d.m_metric)
+    case 'm_source':
+      return d.m_metric === ''
+        ? ''
+        : pick(
+            (model.measure?.sources ?? []).map((s) => ({ value: s.id, label: s.name })),
+            d.m_source,
+          )
+    case 'm_threshold_op':
+      return d.m_metric === 'over_threshold'
+        ? pick(options(OP_WORDS as Record<string, string>), d.m_threshold_op)
+        : ''
+    case 'm_threshold_key':
+    case 'm_threshold_value':
+      return d.m_metric === 'over_threshold' ? (d[key] as string) : ''
     default:
+      // 没写成效目标时，其余各项（表单预填的缺省）不列。
+      if (MEASURE_KEYS.includes(key) && d.m_metric === '') return ''
       return d[key] as string
   }
 }
@@ -1039,6 +1234,25 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
       {model.draft !== undefined ? <Draft model={model} /> : null}
       {model.choose_type ? (
         <TypeChooser model={model} />
+      ) : model.mode === 'new' &&
+        model.values.type === 'decision' &&
+        !model.values.workspace &&
+        !model.error ? (
+        <section>
+          <h2>这条决策属于哪个项目？</h2>
+          {model.workspaces.length === 0 ? <p>请先新建一个项目。</p> : null}
+          <ul class="role-list">
+            {model.workspaces.map((ws) => (
+              <li>
+                <a
+                  href={`/ui/knowledge/new?tier=internal&type=decision&workspace=${encodeURIComponent(ws)}${model.carry}`}
+                >
+                  {ws}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
       ) : (
         <form
           method="post"
@@ -1049,7 +1263,11 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
         >
           {model.mode === 'new' ? <input type="hidden" name="tier" value={model.tier} /> : null}
           {model.base ? <input type="hidden" name="_base" value={model.base} /> : null}
-          <p class="help">{SAVE_NOTE[model.tier]}</p>
+          <p class="help">
+            {model.values.type === 'decision'
+              ? '决策保存后立刻更新，你本人保存不需要审批。成效目标要等算日报时才会检查。'
+              : SAVE_NOTE[model.tier]}
+          </p>
           {fieldOrder(model).map((key) => (
             <Field model={model} name={key} />
           ))}

@@ -100,9 +100,9 @@ export function createOutcomeChecks(q: { get: Get; all: All }): OutcomeChecks {
   /** 计数与判定指向的那份度量：存在、在测、与信封同一个项目。 */
   function pendingFixed(d: OutcomeDraft, record: string): Result<never> | OutcomeFixed {
     const row = rowOf(record)
-    if (!row) return invalid(`${d.type} 指向的度量不存在`)
-    if (row.workspace !== d.workspace) return invalid(`${d.type} 的项目与定下时不同`)
-    if (row.state !== 'pending') return invalid(`${d.type} 指向的度量已经判过`)
+    if (!row) return invalid(`${d.type} 指向的成效不存在`)
+    if (row.workspace !== d.workspace) return invalid(`${d.type} 的项目与生效时不同`)
+    if (row.state !== 'pending') return invalid(`${d.type} 指向的成效已经判过`)
     return JSON.parse(row.fixed_json) as OutcomeFixed
   }
 
@@ -113,10 +113,10 @@ export function createOutcomeChecks(q: { get: Get; all: All }): OutcomeChecks {
     switch (d.type) {
       case 'outcome.fixed': {
         const p = d.payload
-        if (p.fixed_on !== batch.today) return invalid('定下日期要等于这一批的实际日期')
-        if (p.timezone !== batch.timezone) return invalid('定下时的时区要等于这一批的时区')
+        if (p.fixed_on !== batch.today) return invalid('生效日期要等于这一批的实际日期')
+        if (p.timezone !== batch.timezone) return invalid('生效时的时区要等于这一批的时区')
         if (p.digest !== measureDigest(p.measure, p.judge_on)) {
-          return invalid('度量摘要与度量和判定日对不上')
+          return invalid('成效目标摘要与成效目标和判定日对不上')
         }
         const judged = get(
           `SELECT 1 FROM outcomes WHERE workspace = ? AND decision = ? AND digest = ?
@@ -125,11 +125,11 @@ export function createOutcomeChecks(q: { get: Get; all: All }): OutcomeChecks {
           p.decision,
           p.digest,
         )
-        if (judged) return invalid('同一写法已经有过到期判定，不再定下')
+        if (judged) return invalid('同一写法已经有过到期判定，不再生效')
         const pending =
           get<{ n: number }>("SELECT COUNT(*) AS n FROM outcomes WHERE state = 'pending'")?.n ?? 0
         if (pending >= PENDING_OUTCOMES_MAX) {
-          return invalid(`在测的度量最多 ${PENDING_OUTCOMES_MAX} 项`)
+          return invalid(`观察中的成效最多 ${PENDING_OUTCOMES_MAX} 项`)
         }
         return null
       }
@@ -138,10 +138,10 @@ export function createOutcomeChecks(q: { get: Get; all: All }): OutcomeChecks {
         const fixed = pendingFixed(d, p.record)
         if ('ok' in fixed) return fixed
         if (p.reasons.includes('timezone_changed') !== (fixed.timezone !== batch.timezone)) {
-          return invalid('时区变化的记录要与定下时和本批的时区一致')
+          return invalid('时区变化的记录要与生效时和本批的时区一致')
         }
         if (p.counted + p.unknown > MAX_SAMPLES_MAX) {
-          return invalid('算数和没测成的总数不能超过单个数据源的保留上限')
+          return invalid('有效和没测成的总数不能超过单个数据源的保留上限')
         }
         if (p.date < fixed.first_day || p.date > fixed.last_day) {
           return invalid('计数的日期要在观察期内')
@@ -156,7 +156,7 @@ export function createOutcomeChecks(q: { get: Get; all: All }): OutcomeChecks {
         if (p.judged_on !== batch.today) return invalid('判定日期要等于这一批的实际日期')
         // 本批已写的计数在同一事务里看得到：判定按入账后的全部计数重算。
         if (!checkJudgement(fixed, talliesOf(p.record), p)) {
-          return invalid('判定与定下的口径或已记的计数对不上')
+          return invalid('判定与生效的目标或已记的统计对不上')
         }
         return null
       }
@@ -185,7 +185,7 @@ export function createOutcomeChecks(q: { get: Get; all: All }): OutcomeChecks {
           row.verdict !== j.verdict ||
           row.cut !== j.cut
         ) {
-          return invalid('日报的成效行要与判定及定下的决策一致')
+          return invalid('日报的成效行要与判定及生效的决策一致')
         }
       }
     }
