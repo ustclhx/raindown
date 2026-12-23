@@ -7,8 +7,7 @@ import {
   fail,
   fillPath,
   HEADERS,
-  isHttpDeclarableActor,
-  isHubIssuedActor,
+  isDeclarableActor,
   isNodeActor,
   matchPath,
   ok,
@@ -304,8 +303,6 @@ async function checkNodeScope(
  * | 接入密钥               | 其余                             | key:<编号>（AuthInfo key） |
  * | 非角色凭据             | 带了预期角色头                    | 403 role_mismatch       |
  *
- * `supervisor` 是保留名，没有凭据能认定它：user token 声明它（不分大小写）返回 403 `reserved_actor`，
- * 绑定 token 的身份是它时同样拒绝。
  * 摘要用常数时间比较；错误响应不包含凭证或账本信息。健康检查不鉴权，身份记为 `unknown`。
  */
 export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
@@ -431,21 +428,16 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
     }
     let actor: string
     if (isUser) {
-      if (declared !== '' && !isHttpDeclarableActor(declared)) {
+      if (declared !== '' && !isDeclarableActor(declared)) {
         return errorResponse(
           c,
           'reserved_actor',
-          `不能声明保留身份 ${declared}（user 之外的保留身份、node:*、role:* 与 supervisor 由中枢设置）`,
+          `不能声明保留身份 ${declared}（user 之外的保留身份、node:* 与 role:* 由中枢设置）`,
         )
       }
       actor = declared === '' ? USER_ACTOR : declared
       c.set('auth', { kind: 'user' })
     } else if (bound) {
-      // `supervisor` 不能由绑定 token 代表；即使旧文件中有这样的记录也不接受。
-      // 身份为 role:* 的普通记录在加载登记表时就按文件损坏拒绝启动（D3），走不到这里。
-      if (isHubIssuedActor(bound.actor)) {
-        return errorResponse(c, 'reserved_actor', `绑定 token 不能代表 ${bound.actor}`)
-      }
       if (declared !== '' && declared !== bound.actor) {
         return errorResponse(
           c,

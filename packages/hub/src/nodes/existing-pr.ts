@@ -122,7 +122,7 @@ export function createExistingPrReactor(o: ExistingPrReactorOptions) {
 
   async function complete(event: EventOf<'task.blocked'>): Promise<boolean | undefined> {
     const task = current(event)
-    if (!task?.branch || task.contract.inputs?.review || task.contract.inputs?.merge) return
+    if (!task?.branch || task.contract.inputs?.review) return
     const role = await o.roles(task.contract.role)
     if (
       stopped ||
@@ -135,8 +135,7 @@ export function createExistingPrReactor(o: ExistingPrReactorOptions) {
     if (stopped || !current(event) || !ws) return
     // 使用合同里的登记仓库路径而非上报的 worktree；路径已在建任务时校验。
     // 此时目录可能已丢失，因此只进行词法定位，查询本身会核对仓库可用性。
-    const candidate =
-      typeof task.contract.inputs?.repo === 'string' ? task.contract.inputs.repo : task.contract.cwd
+    const candidate = task.contract.inputs?.repo ?? task.contract.cwd
     const repos =
       candidate === undefined
         ? ws.repos
@@ -173,7 +172,7 @@ export function createExistingPrReactor(o: ExistingPrReactorOptions) {
     const started = events.findLast((e) => e.type === 'task.started')
     if (started?.type !== 'task.started') return
     const urls = [...new Set(prs.map((pr) => pr.url))]
-    const summary = `任务因 ${event.payload.reason} 受阻；登记仓库中分支 ${task.branch} 的已有 PR（非草稿 OPEN 或 MERGED，首次派工 ${start.ts}，PR 创建于此后或已由本任务记录）证明交付物已存在：${prs.map((pr) => `${pr.url}（${pr.state}，创建于 ${pr.createdAt}${known.some((url) => samePrUrl(url, pr.url)) ? '，本任务已有记录' : ''}）`).join('、')}。审查与合并资格仍须另行核对。`
+    const summary = `任务因 ${event.payload.reason} 受阻；登记仓库中分支 ${task.branch} 的已有 PR（非草稿 OPEN 或 MERGED，首次派工 ${start.ts}，PR 创建于此后或已由本任务记录）证明交付物已存在：${prs.map((pr) => `${pr.url}（${pr.state}，创建于 ${pr.createdAt}${known.some((url) => samePrUrl(url, pr.url)) ? '，本任务已有记录' : ''}）`).join('、')}。合并前仍须另行核对。`
     const ended = events.some(
       (e) => e.type === 'task.attempt_ended' && e.payload.attempt === task.attempt,
     )

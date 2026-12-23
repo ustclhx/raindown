@@ -280,28 +280,20 @@ const MIN = 60_000
 // ---------------------------------------------------------------------------
 
 describe('按角色运行', () => {
-  test('长原文读取指针使用实际 SDK 执行上下文的任务 id', async () => {
+  test('派工输入带上 core 的任务目标模板', async () => {
     const { query, state } = mockSdk(async function* (io) {
       await io.nextUser()
       yield result()
     })
-    const task = contract({
-      origin_instruction: {
-        seq: 12,
-        text: '原文预览',
-        chars: 5000,
-        read: { op: 'event_get', args: { seq: 12 } },
-      },
-    })
+    const task = contract()
     const ex = createClaudeSdkExecutor({
       home: '/tmp/raindown-home-not-used',
       query,
       resolveRole: roleResolver(reviewer()),
     })
-    const outcome = await ex.run(task, ctx({ taskId: 't-real' })).done
+    const outcome = await ex.run(task, ctx()).done
     expect(outcome.ok && outcome.data.outcome).toBe('done')
-    expect(state.prompts[0]).toContain(renderWorkerTaskPrompt(task, 't-real'))
-    expect(task.origin_instruction?.read?.op).toBe('event_get')
+    expect(state.prompts[0]).toContain(renderWorkerTaskPrompt(task))
   })
 
   test('写任务不上报工作目录的当前分支：claude-sdk 不拥有任务分支', async () => {

@@ -14,7 +14,7 @@
     },
     "outcome": {
       "default": "delivered",
-      "description": "dropped：round_closed 只丢弃该回复并通知用户，保留当前任务状态；request_changed 仅用于 supervisor 的批准，中枢解除卡住后由节点以 no_delegate 重新上报",
+      "description": "dropped：round_closed 只丢弃该回复并通知用户，保留当前任务状态",
       "type": "string",
       "enum": [
         "delivered",
@@ -25,10 +25,7 @@
     "reason": {
       "description": "outcome 为 dropped 时必填：拒收的原因",
       "type": "string",
-      "enum": [
-        "request_changed",
-        "round_closed"
-      ]
+      "const": "round_closed"
     },
     "attempted": {
       "description": "拒收回复时是否已经尝试注入；true 表示可能已送达",

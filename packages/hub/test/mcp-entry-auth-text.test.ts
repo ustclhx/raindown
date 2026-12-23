@@ -152,8 +152,8 @@ describe('认证错误码逐个在入口上触发（真实中枢）', () => {
       }),
       使用者声明保留身份: await run({
         caller: 'user',
-        headers: { 'X-Raindown-Actor': 'supervisor' },
-        echo: ['supervisor'],
+        headers: { 'X-Raindown-Actor': 'scheduler' },
+        echo: ['scheduler'],
       }),
       角色凭据带别的预期角色: await run({
         caller: 'role',

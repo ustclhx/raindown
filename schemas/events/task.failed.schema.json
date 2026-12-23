@@ -224,7 +224,7 @@
               "type": "boolean"
             },
             "review": {
-              "description": "审查任务的结论；只有 reviewer_roles 执行配置的 claude-sdk 任务会被中枢采信",
+              "description": "审查任务的结论；只有执行配置是只读审查配置的 claude-sdk 任务会产出",
               "type": "object",
               "properties": {
                 "verdict": {
@@ -277,7 +277,7 @@
           "title": "Raindown task result"
         },
         "message": {
-          "description": "人或 supervisor 放弃时的说明",
+          "description": "放弃时的说明",
           "type": "string",
           "minLength": 1
         },

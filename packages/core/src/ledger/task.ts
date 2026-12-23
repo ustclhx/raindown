@@ -19,7 +19,6 @@ import {
   timestamp,
 } from './common.ts'
 import { claimView } from './delivery.ts'
-import { readOperation } from './read-pointer.ts'
 import { clipText, PROTOCOL_MESSAGE_MAX } from './redact.ts'
 import { reportQuestion } from './worker-report.ts'
 
@@ -343,111 +342,14 @@ export const fakeInputs = z
 export type FakeInputs = z.infer<typeof fakeInputs>
 export type FakeResumeInputs = z.infer<typeof fakeResumeInputs>
 
-// ---------------------------------------------------------------------------
-// supervisor（add-m1-supervisor D1、D2、D10、D15）
-// ---------------------------------------------------------------------------
-
-/**
- * 任务的来源（D2）：`instruction` 用户的决定直接或间接引出的工作；`autonomous` 巡检、决策回看等
- * supervisor 自发的工作。由中枢在创建任务时计算并写入 `task.created`，之后不可变；
- * **不取自合同或任何调用方可填写的字段**。不在 supervisor 链上的任务没有 origin。
- */
-export const TASK_ORIGINS = ['instruction', 'autonomous'] as const
-export type TaskOrigin = (typeof TASK_ORIGINS)[number]
-export const taskOrigin = z.enum(TASK_ORIGINS).meta({
-  description:
-    '任务来源（中枢计算并固化）：instruction 用户指令链；autonomous 巡检、回看等自发工作',
-})
-
 /** 中枢在创建时固化的授权依据，调用方不能提供或修改。 */
 export const taskMandate = z.strictObject({
   created_by: z.string().min(1),
-  origin: z.string().min(1).meta({ description: '创建来源，例如 user、supervisor、schedule' }),
-  wake_task: taskId.optional(),
-  instruction_seq: z.number().int().min(1).optional(),
-  instruction_note: z
-    .string()
-    .max(2000)
-    .optional()
-    .meta({ description: '未能确定原始指令的中枢说明' }),
+  origin: z.string().min(1).meta({ description: '创建来源，例如 user、role、direct' }),
   policy_version: policyVersionSchema,
   matched_rules: z.array(indexedPolicyRuleSchema).optional(),
-  pr_sourced: z.literal(true).optional().meta({
-    description:
-      '中枢计算：任务源自 PR 评论引起的唤醒，或其唤醒链上游任务带此标记（向下传递）；自动合并与直接建写类任务都据此拦截',
-  }),
 })
 export type TaskMandate = z.infer<typeof taskMandate>
-
-/** 唤醒的来源：在任务来源之外多一个只能回复的 `reply`（D15），它不会出现在任何任务上。 */
-export const WAKE_ORIGINS = [...TASK_ORIGINS, 'reply'] as const
-export type WakeOrigin = (typeof WAKE_ORIGINS)[number]
-export const wakeOrigin = z.enum(WAKE_ORIGINS).meta({
-  description: '唤醒来源：instruction、autonomous，或只能代回复卡住的 reply',
-})
-
-/** 唤醒代数：每创建一次唤醒加一（D3）。 */
-export const wakeGeneration = z.number().int().min(1).meta({ description: '唤醒代数，从 1 开始' })
-
-export const WAKE_EVENTS_MAX = 200
-export const WAKE_EVENT_SUMMARY_MAX = 4000
-
-/** 一次唤醒合并的一条事件（只供提示词使用）。 */
-export const wakeEventInput = z
-  .strictObject({
-    seq: z.number().int().min(1).meta({ description: '账本事件的 seq' }),
-    type: z.string().min(1).max(64).meta({ description: '事件类型，例如 user.instruction' }),
-    ts: timestamp.optional(),
-    task_id: taskId.optional().meta({ description: '相关任务' }),
-    summary: z
-      .string()
-      .max(WAKE_EVENT_SUMMARY_MAX)
-      .optional()
-      .meta({ description: '中枢生成的事件说明，例如指令原文、任务结果摘要、卡住说明' }),
-    chars: z.number().int().nonnegative().optional(),
-    read: readOperation.optional(),
-    task: z.record(z.string(), z.unknown()).optional().meta({
-      description: '中枢生成的关联任务快照；省略内容附 chars 与读取指针',
-    }),
-    sources: z
-      .array(
-        z.strictObject({
-          field: z.string().optional(),
-          chars: z.number().int().nonnegative(),
-          read: readOperation,
-        }),
-      )
-      .optional(),
-    data: z.record(z.string(), z.unknown()).optional().meta({
-      description:
-        '中枢附上的结构化上下文，例如代回复时的 block_seq、请求的命令、终端末尾、diff_stat、目标与执行配置',
-    }),
-  })
-  .meta({ title: 'Wake event', description: '唤醒合并的一条账本事件' })
-export type WakeEventInput = z.infer<typeof wakeEventInput>
-
-/**
- * 唤醒任务的 `inputs.wake`（D1）：描述唤醒原因与事件，**只供提示词使用，不作为权限依据**；
- * 唤醒任务的身份以账本中的 `supervisor.wake_started` 为准。
- */
-export const wakeInputs = z
-  .strictObject({
-    origin: wakeOrigin,
-    generation: wakeGeneration,
-    events: z.array(wakeEventInput).max(WAKE_EVENTS_MAX).default([]),
-    tasks: z.array(z.record(z.string(), z.unknown())).optional(),
-    prs: z.array(z.record(z.string(), z.unknown())).optional(),
-    overflow: z
-      .strictObject({ chars: z.number().int().nonnegative(), read: readOperation })
-      .optional(),
-    note: z
-      .string()
-      .max(WAKE_EVENT_SUMMARY_MAX)
-      .optional()
-      .meta({ description: '附加说明，例如手动放行队列时的提示' }),
-  })
-  .meta({ title: 'Wake inputs', description: 'supervisor 唤醒任务的 inputs.wake（只供提示词）' })
-export type WakeInputs = z.infer<typeof wakeInputs>
 
 /** 审查关注点的上限（D10）。 */
 export const REVIEW_FOCUS_MAX = 500
@@ -520,7 +422,6 @@ export const gitSha = z
 /**
  * 任务结果的 `review`（D10）：`verdict`、`blocking`、`notes` 取自结构化输出，
  * `reviewed_sha` 由执行器填入会话开始前记录的 PR head，**不取自模型**。
- * 中枢只采信 `supervisor.reviewer_roles` 角色、claude-sdk 执行器任务的 `result.review`。
  */
 export const reviewResult = z
   .strictObject({
@@ -561,23 +462,6 @@ export const taskBranch = z
   )
   .meta({ description: '执行器创建的任务分支，例如 ustclhx/t-1' })
 
-/**
- * merger 任务的 `inputs.merge`（D10 第 4、5 步）：要合并的 PR 与给出 approve 结论的审查任务。
- * 由中枢在合并请求通过资格核对后填写（4.8）；pr-merge 执行器据此再次核对，**不信任其中任何结论**：
- * 审查结论、head 与仓库都由执行器重新读取。
- */
-export const mergeInputs = z
-  .strictObject({
-    pr: prUrl,
-    review_task: taskId.meta({ description: '给出 approve 结论的审查任务（merger 的 parent）' }),
-    branch: taskBranch.meta({
-      description:
-        '开出该 PR 的任务上报的任务分支（中枢取自投影）：pr-merge 要求 PR 的 headRefName 等于它且不是 fork PR',
-    }),
-  })
-  .meta({ title: 'Merge inputs', description: 'merger 任务的 inputs.merge' })
-export type MergeInputs = z.infer<typeof mergeInputs>
-
 /** 卡住时附带的改动摘要入账上限（node-protocol "卡住时附带改动摘要"）。 */
 export const DIFF_STAT_MAX = 2000
 /** 协议中改动摘要的上限：节点可多报，中枢入账前截到 `DIFF_STAT_MAX`。 */
@@ -595,58 +479,18 @@ export const protocolDiffStat = z.string().min(1).max(PROTOCOL_DIFF_STAT_MAX).me
   description: '相对任务基点的 git diff --stat 与未提交改动；最多 8192 字符，中枢入账时截到 2000',
 })
 
-/** 本次卡住对应的策略判定（`policy.decided` 的 seq，D15）。 */
-export const policyDecisionId = z
-  .number()
-  .int()
-  .min(1)
-  .meta({ description: '策略判定 id，即对应 policy.decided 事件的 seq' })
-
-/** 卡住时上报的请求文本里，命令与理由的上限（与 policy.decided 的 command 上限一致）。 */
-export const BLOCKED_REQUEST_TEXT_MAX = 2000
-
-/**
- * 卡住对应的待批请求（D15）：节点按自己发起的策略预检记录填写（工具、命令），理由取自执行器的弹窗。
- * 中枢据此核对"判定的请求与上报的请求一致"（与 `decision_id` 对应的 `policy.decided.request` 比较）。
- */
-export const blockedRequest = z
-  .strictObject({
-    tool: z.string().trim().min(1).max(128),
-    command: z.string().min(1).max(BLOCKED_REQUEST_TEXT_MAX).optional(),
-    paths: z.array(z.string().min(1).max(BLOCKED_REQUEST_TEXT_MAX)).max(200).optional().meta({
-      description: '请求涉及的路径（与预检时送去判定的路径相同）',
-    }),
-    reason: z.string().min(1).max(BLOCKED_REQUEST_TEXT_MAX).optional().meta({
-      description: '执行器给出的请求理由（例如 Codex 弹窗的 Reason 一行）',
-    }),
-  })
-  .meta({ title: 'Blocked request', description: '这次卡住等待批准的请求' })
-export type BlockedRequest = z.infer<typeof blockedRequest>
-
-const delegationCommon = {
+const blockedReportCommon = {
   basis: z.enum(['reported', 'inferred']).optional(),
   question: reportQuestion.optional(),
   missing: z.string().min(1).max(PROTOCOL_MESSAGE_MAX).optional(),
   tried: z.string().min(1).max(PROTOCOL_MESSAGE_MAX).optional(),
-  decision_id: policyDecisionId.optional().meta({
-    description: '策略判定为 supervisor 档位时，这次卡住对应的 policy.decided seq',
-  }),
-  request: blockedRequest.optional().meta({
-    description: '带 decision_id 时：判定所针对的请求（工具、命令与理由）',
-  }),
-  no_delegate: z.boolean().optional().meta({
-    description: 'true：这次卡住不得委托给 supervisor（例如 supervisor 的批准因请求已变而被丢弃）',
-  }),
 }
 
-/**
- * 卡住上报共用的代回复相关字段（D15）。旧节点不带时保持原有行为。
- * 账本 `task.blocked` 与任务视图：diff_stat 最多 2000。
- */
-export const blockedDelegationShape = { ...delegationCommon, diff_stat: diffStat.optional() }
+/** 卡住上报共用的可选字段；旧节点可以不带。账本 `task.blocked` 与任务视图：diff_stat 最多 2000。 */
+export const blockedReportShape = { ...blockedReportCommon, diff_stat: diffStat.optional() }
 /** 续约 / 提交请求：diff_stat 最多 8192，中枢入账前截断。 */
-export const protocolBlockedDelegationShape = {
-  ...delegationCommon,
+export const protocolBlockedReportShape = {
+  ...blockedReportCommon,
   diff_stat: protocolDiffStat.optional(),
 }
 
@@ -708,29 +552,12 @@ export function reviewTaskGoal(review: Pick<ReviewInputs, 'pr' | 'focus'>): stri
 
 export const DEFAULT_TIMEOUT_S = 3600
 
-/** 中枢从账本附加的用户原始指令；创建入口不接受调用方传入。 */
-export const originInstruction = z.strictObject({
-  seq: z.number().int().min(1),
-  text: z.string().max(4000),
-  chars: z.number().int().nonnegative().optional(),
-  read: z
-    .strictObject({
-      op: z.literal('event_get'),
-      args: z.strictObject({ seq: z.number().int().min(1) }),
-    })
-    .optional(),
-})
-export type OriginInstruction = z.infer<typeof originInstruction>
-
 /**
  * 托管合同的全部字段：不带 `kind`、不带跨字段校验（D1）。
- * 存储合同、托管建任务请求、任务提案草稿都从它派生；带校验的 schema 不能再 `.omit()`。
+ * 存储合同、托管建任务请求都从它派生；带校验的 schema 不能再 `.omit()`。
  */
 export const managedContractBase = z.strictObject({
   goal: z.string().trim().min(1).meta({ description: '任务目标' }),
-  origin_instruction: originInstruction.optional().meta({
-    description: '中枢附加的用户原始指令；goal 是 supervisor 的目标与补充要求',
-  }),
   workspace: workspaceRef,
   role: z.string().min(1).meta({ description: '执行配置，例如 developer、reviewer、triage' }),
   executor: executorType,
@@ -772,19 +599,19 @@ export const managedContractBase = z.strictObject({
     .optional()
     .meta({ description: '幂等键：同一个键再次提交时返回已有任务' }),
   inputs: z
-    .looseObject({
+    .strictObject({
       fake: fakeInputs.optional(),
-      wake: wakeInputs.optional().meta({
-        description: 'supervisor 唤醒任务的唤醒原因与事件（只供提示词，不作为权限依据）',
-      }),
       review: reviewInputs.optional().meta({ description: '审查任务要审查的 PR 与补充关注点' }),
       pr: prUrl.optional().meta({
-        description:
-          '写类任务针对的 PR（例如按审查意见修改）；中枢据此统计同一 PR 的修改轮数（D4）',
+        description: '写类任务针对的 PR（例如按审查意见修改）；中枢据此把任务和这个 PR 关联起来',
       }),
-      merge: mergeInputs.optional().meta({
-        description: 'merger 任务要合并的 PR 与审查任务（pr-merge 执行器会重新核对）',
+      repo: z.string().min(1).optional().meta({
+        description: '仓库的本地路径，必须是 workspace 登记的仓库；缺省为合同的 cwd',
       }),
+      scope: z
+        .array(z.string().min(1))
+        .optional()
+        .meta({ description: '允许修改的范围，只用于 codex-orca' }),
     })
     .optional()
     .meta({
@@ -793,7 +620,7 @@ export const managedContractBase = z.strictObject({
     }),
 })
 
-/** 托管合同的跨字段校验：inputs.fake 只给 executor=fake。三个派生 schema 共用。 */
+/** 托管合同的跨字段校验：inputs.fake 只给 executor=fake。两个派生 schema 共用。 */
 export function refineManagedContract(
   c: { executor: string; inputs?: { fake?: unknown } | undefined },
   ctx: z.RefinementCtx,
@@ -814,15 +641,6 @@ export const managedContract = managedContractBase
   .meta({ title: 'Raindown managed task contract', description: '托管任务的合同（节点执行）' })
 export type ManagedContract = z.infer<typeof managedContract>
 export type ManagedContractInput = z.input<typeof managedContract>
-
-/**
- * 任务提案草稿（`task_proposal.created.draft`）：托管基础字段 + 跨字段校验，不带 `kind`。
- * 提交、接受、重建、再次接受都用它；接受时经托管建任务入口，由中枢补 `kind: 'managed'`。
- */
-export const taskProposalDraft = managedContractBase
-  .superRefine(refineManagedContract)
-  .meta({ description: '任务提案的合同草稿（托管任务，不带种类）' })
-export type TaskProposalDraft = z.infer<typeof taskProposalDraft>
 
 export const DELIVERY_GOAL_MAX = 4000
 export const DELIVERY_CONTEXT_MAX_ITEMS = 20
@@ -1011,7 +829,7 @@ export const taskResult = z
       .meta({ description: 'worker 上报的失败或无需处理原因原文' }),
     dropped: z.boolean().optional().meta({ description: '经核实无需处理，不推送通知' }),
     review: reviewResult.optional().meta({
-      description: '审查任务的结论；只有 reviewer_roles 执行配置的 claude-sdk 任务会被中枢采信',
+      description: '审查任务的结论；只有执行配置是只读审查配置的 claude-sdk 任务会产出',
     }),
   })
   .meta({ title: 'Raindown task result', description: '任务结束（done / failed）时的结果' })
@@ -1117,7 +935,7 @@ export const taskView = z
         tail: z.array(z.string()).optional(),
         session: z.string().optional().meta({ description: '执行器上报的会话 id（用于恢复）' }),
         prior_reason: blockedReason.optional().meta({ description: 'node_lost 之前的卡住原因' }),
-        ...blockedDelegationShape,
+        ...blockedReportShape,
         lease_held: z
           .boolean()
           .meta({ description: 'true 表示节点仍持有租约、worker 还活着（交互式执行器，D7a）' }),
@@ -1134,9 +952,6 @@ export const taskView = z
       .nullable()
       .optional()
       .meta({ description: '创建时固化的授权依据；旧任务可缺省' }),
-    origin: taskOrigin
-      .nullable()
-      .meta({ description: '中枢在创建时写入的来源；不在 supervisor 链上的任务为 null' }),
     branch: taskBranch
       .nullable()
       .meta({ description: '执行器上报的任务分支（task.branch_reported）；没有上报时为 null' }),

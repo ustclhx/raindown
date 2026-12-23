@@ -9,12 +9,11 @@ import {
   managedContract,
   type TaskView,
   taskContract,
-  taskProposalDraft,
   taskView,
 } from '../src/index.ts'
 
 /**
- * 合同拆成托管与交付两种（add-delivery-tasks D1）：存储合同、托管建任务请求、任务提案草稿、
+ * 合同拆成托管与交付两种（add-delivery-tasks D1）：存储合同、托管建任务请求、
  * 交付建任务请求与节点领取各自的接受范围。
  */
 
@@ -25,7 +24,6 @@ const managedRequest = {
   executor: 'codex-orca',
 }
 const stored = { kind: 'managed' as const, ...managedRequest }
-const origin = { seq: 3, text: '用户原话' }
 const deliveryRequest = { goal: '整理一份竞品对比', workspace: 'ws/demo' }
 
 const issues = (r: {
@@ -44,37 +42,18 @@ describe('托管：存储合同与建任务请求的接受范围与改前一致'
       expect(createTaskRequest.safeParse({ ...managedRequest, cwd }).success).toBe(true)
   })
 
-  test('instruction_seq：只有建任务请求接受', () => {
-    expect(createTaskRequest.safeParse({ ...managedRequest, instruction_seq: 2 }).success).toBe(
-      true,
-    )
-    expect(managedContract.safeParse({ ...stored, instruction_seq: 2 }).success).toBe(false)
-    expect(taskProposalDraft.safeParse({ ...managedRequest, instruction_seq: 2 }).success).toBe(
-      false,
-    )
-  })
-
-  test('origin_instruction：存储合同接受，建任务请求拒绝（只能由中枢附加）', () => {
-    expect(managedContract.safeParse({ ...stored, origin_instruction: origin }).success).toBe(true)
-    const r = createTaskRequest.safeParse({ ...managedRequest, origin_instruction: origin })
-    expect(r.success).toBe(false)
-    expect(issues(r)).toContain('origin_instruction|')
-  })
-
-  test('种类：存储合同必须带 kind，请求与提案草稿不带', () => {
+  test('种类：存储合同必须带 kind，请求不带', () => {
     expect(taskContract.safeParse(managedRequest).success).toBe(false)
     expect(managedContract.safeParse(managedRequest).success).toBe(false)
     expect(createTaskRequest.safeParse(stored).success).toBe(false)
-    expect(taskProposalDraft.safeParse(stored).success).toBe(false)
-    expect(taskProposalDraft.safeParse(managedRequest).success).toBe(true)
+    expect(createTaskRequest.safeParse(managedRequest).success).toBe(true)
   })
 
-  test('inputs.fake 只给 fake 执行器：三个派生 schema 都保留这条校验', () => {
+  test('inputs.fake 只给 fake 执行器：两个 schema 都保留这条校验', () => {
     const fake = { inputs: { fake: { outcome: 'done' } } }
     for (const [schema, base] of [
       [managedContract, stored],
       [createTaskRequest, managedRequest],
-      [taskProposalDraft, managedRequest],
     ] as const) {
       const r = schema.safeParse({ ...base, ...fake })
       expect(r.success).toBe(false)

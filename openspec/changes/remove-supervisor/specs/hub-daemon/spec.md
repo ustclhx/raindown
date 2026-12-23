@@ -14,3 +14,22 @@
 #### Scenario: 冒用身份换手
 - **WHEN** 用户 token 带 `X-Raindown-Actor: claude` 调用 `POST /v1/tasks/<id>/handoff`
 - **THEN** 返回 403 `user_only`，账本不新增事件
+
+## REMOVED Requirements
+
+### Requirement: 事件流
+**Reason**: 内容里有唤醒令牌专用的规则和场景，整条换成新写的一条。
+**Migration**: 见新增的"事件流的订阅与续传"，其余规则和场景原样保留。
+
+## ADDED Requirements
+
+### Requirement: 事件流的订阅与续传
+中枢 SHALL 通过 SSE 提供事件流（`GET /v1/events?after=<seq>`）。客户端断线重连时带上最后收到的序号，MUST 能从断点继续，不丢失、不重复。事件流 MUST 按身份过滤：使用者本人收到全部事件；角色凭据、派工令牌与接入密钥不能订阅（403 `forbidden`）；非本人收到的结果单事件去掉提交键与内容摘要；非本人收到的带外部标记的自由文字（实时、补发和单条读取都一样）经外部内容出口换成固定提示和编号（见 provenance）。
+
+#### Scenario: 断线重连
+- **WHEN** 客户端收到序号 10 后断开，在此期间产生了序号 11、12 两条事件，然后客户端以 `after=10` 重连
+- **THEN** 客户端依次收到 11 与 12，之后继续接收新事件
+
+#### Scenario: 角色订阅
+- **WHEN** 角色凭据请求 `GET /v1/events`
+- **THEN** 返回 403 `forbidden`

@@ -82,7 +82,7 @@ describe('认证与操作者', () => {
       expect(await response.json()).toMatchObject({ error: { code: 'invalid_arguments' } })
     }
     const reserved = await app().request('/v1/tasks', {
-      headers: { ...authHeaders, 'X-Flow-Actor': 'supervisor' },
+      headers: { ...authHeaders, 'X-Flow-Actor': 'scheduler' },
     })
     expect(reserved.status).toBe(403)
   })

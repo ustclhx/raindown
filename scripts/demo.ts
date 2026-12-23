@@ -5,7 +5,7 @@
  * （add-observations-and-triage D19），实现在 `demo-target.ts`；监测与分诊用的数据源、角色和凭据在 `demo-observations.ts`。
  *
  * 演示环境是开发和验收用的工具，不是产品功能：独立的数据目录、独立的端口、一个样例项目和一个空的模拟仓库，
- * 不启用主管、不配置通知渠道、只签发演示凭据。所有会碰文件或起进程的步骤都先过"拒绝默认数据目录"检查。
+ * 不配置通知渠道、只签发演示凭据。所有会碰文件或起进程的步骤都先过"拒绝默认数据目录"检查。
  */
 import { type ChildProcess, spawn as nodeSpawn } from 'node:child_process'
 import {
@@ -261,8 +261,6 @@ export async function initDemo(home: string, port: number): Promise<Checked<stri
         `name: ${JSON.stringify('演示项目')}`,
         `description: ${JSON.stringify('演示环境里的样例项目，仓库是一个没有提交的空仓库')}`,
         `repos: [${JSON.stringify(sandbox)}]`,
-        'supervisor:',
-        '  enabled: false',
         '',
       ].join('\n'),
     },
@@ -274,8 +272,6 @@ export async function initDemo(home: string, port: number): Promise<Checked<stri
         `name: ${JSON.stringify('另一个演示项目')}`,
         `description: ${JSON.stringify('用来演示角色看不到没开放给它的项目，没有仓库')}`,
         'repos: []',
-        'supervisor:',
-        '  enabled: false',
         '',
       ].join('\n'),
     },

@@ -80,10 +80,7 @@ function input(o: Partial<DailyReportInput> = {}): DailyReportInput {
       retries: 0,
       quiet_blocked: 0,
       quiet_pickups: 0,
-      decision_reviews: 0,
-      supervisor_replies: 0,
       decide_items: 0,
-      patrol_reports: 0,
     },
     digest_items: 0,
     ...o,
@@ -163,11 +160,6 @@ describe('全部正常', () => {
     const text = renderDailyReport(build({ sources: [probeSource({ samples: [sample(START)] })] }))
     expect(text).toContain('最后一次有数据是 00:00，之后到 24:00 没有数据')
     expect(text.includes('00:00 到 24:00')).toBe(false)
-  })
-
-  test('supervisor 代回复只计数，不算理由', () => {
-    const r = build({ other: { ...input().other, supervisor_replies: 3 } })
-    expect([r.attention, r.other.supervisor_replies]).toEqual([false, 3])
   })
 })
 
@@ -660,11 +652,10 @@ test('只有前天的记录不能证明昨天的应有次数', () => {
   const r = build({ sources: [probeSource({ previous: sample(at(19, 23)) })] })
   expect(probe(r).expected).toBeUndefined()
 })
-test('有新任务、待决定事项或决策回看时不说一切正常，但不因此多推日报', () => {
+test('有新任务或待决定事项时不说一切正常，但不因此多推日报', () => {
   for (const r of [
     build({ tasks: { created: 1, done: 0, failed: [] } }),
     build({ other: { ...input().other, decide_items: 1 } }),
-    build({ other: { ...input().other, decision_reviews: 1 } }),
     build({ other: { ...input().other, quiet_others: 1 } }),
   ]) {
     expect([reportAllClear(r), r.attention]).toEqual([false, false])

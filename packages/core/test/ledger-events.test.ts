@@ -271,45 +271,6 @@ const samples: Record<
     valid: { ...task, payload: { lease_id: 'l1', node_id: 'n1', expired_at: ts, attempt: 1 } },
     invalid: { ...task, payload: { lease_id: 'l1', node_id: 'n1', attempt: 1 } },
   },
-  'task.reply_delegated': {
-    valid: {
-      ...task,
-      payload: { task_id: 't_1', block_seq: 7, kind: 'question', deadline: ts },
-    },
-    invalid: {
-      ...task,
-      payload: { task_id: 't_1', block_seq: 7, kind: 'no_progress', deadline: ts },
-    },
-  },
-  'task.reply_escalated': {
-    valid: { ...task, payload: { reason: 'timeout', block_seq: 7 } },
-    invalid: { ...task, payload: { reason: 'bored' } },
-  },
-  'task.reply_observed': {
-    valid: {
-      workspace: 'ws/product-res',
-      payload: {
-        task_id: 't-1',
-        block_seq: 7,
-        delegation_seq: 8,
-        kind: 'awaiting_approval',
-        decision_id: 6,
-        decision: 'approve',
-        reason: '只读检查',
-      },
-    },
-    invalid: {
-      workspace: 'ws/product-res',
-      payload: {
-        task_id: 't-1',
-        block_seq: 7,
-        delegation_seq: 8,
-        kind: 'question',
-        decision: 'maybe',
-        reason: 'x',
-      },
-    },
-  },
   'task.branch_reported': {
     valid: { ...task, payload: { branch: 'ustclhx/t-1' } },
     invalid: { ...task, payload: { branch: 'feature/../main' } },
@@ -350,13 +311,6 @@ const samples: Record<
         concurrency: 1,
       },
     },
-  },
-  'schedule.fired': {
-    valid: {
-      workspace: 'ws/global',
-      payload: { rule_id: 'daily', planned_at: ts, missed: true, payload: { kind: 'patrol' } },
-    },
-    invalid: { payload: { rule_id: 'daily', planned_at: ts } },
   },
   'hub.started': {
     valid: { payload: { version: '0.0.0', pid: 123, runtime: 'bun', port: 7477 } },
@@ -421,156 +375,6 @@ const samples: Record<
     valid: { payload: { channel: 'telegram', chat: '0123456789abcdef', via: 'cli' } },
     invalid: { payload: { channel: 'telegram', chat: 7001, via: 'cli' } },
   },
-  'user.instruction': {
-    valid: { workspace: 'ws/global', payload: { text: '看看昨天的部署', via: 'telegram' } },
-    invalid: { payload: { text: '缺少 workspace', via: 'telegram' } },
-  },
-  'supervisor.wake_started': {
-    valid: {
-      ...task,
-      payload: {
-        task_id: 't_1',
-        workspace: 'ws/product-res',
-        origin: 'reply',
-        events: [3, 5],
-        generation: 2,
-      },
-    },
-    invalid: {
-      ...task,
-      payload: { task_id: 't_1', workspace: 'ws/product-res', origin: 'patrol', events: [] },
-    },
-  },
-  'supervisor.answered': {
-    valid: { ...task, payload: { item_id: 'sup.12', text: 'B', via: 'telegram' } },
-    invalid: { payload: { item_id: 'sup.12', text: 'B' } },
-  },
-  'supervisor.release': {
-    valid: { workspace: 'ws/product-res', payload: { queue: 'autonomous' } },
-    invalid: { workspace: 'ws/product-res', payload: { queue: 'reply' } },
-  },
-  'supervisor.scheduler_initialized': {
-    valid: { payload: { up_to_seq: 0 } },
-    invalid: { payload: { up_to_seq: -1 } },
-  },
-  'supervisor.observed_action': {
-    valid: {
-      workspace: 'ws/product-res',
-      payload: { wake_task_id: 't-1', action: 'task_create', args: '{}', reason: 'observe' },
-    },
-    invalid: {
-      workspace: 'ws/product-res',
-      payload: { wake_task_id: 't-1', action: 'task_retry', args: '{}', reason: 'observe' },
-    },
-  },
-  'supervisor.queue_dropped': {
-    valid: {
-      workspace: 'ws/product-res',
-      payload: { queue: 'instruction', up_to_seq: 12, reason: 'disabled' },
-    },
-    invalid: {
-      workspace: 'ws/product-res',
-      payload: { queue: 'reply', up_to_seq: 12, reason: 'disabled' },
-    },
-  },
-  'task_proposal.created': {
-    valid: {
-      workspace: 'ws/product-res',
-      payload: {
-        proposal_id: 'tp-1',
-        wake_task_id: 't_1',
-        draft: contract,
-        decision: {
-          title: '加缓存',
-          expected_outcome: 'p95 降到 200ms',
-          metric: 'p95 延迟',
-          review_date: '2026-11-30',
-        },
-      },
-    },
-    invalid: {
-      workspace: 'ws/product-res',
-      payload: { proposal_id: 'p-1', wake_task_id: 't_1', draft: contract },
-    },
-  },
-  'task_proposal.accepted': {
-    valid: {
-      workspace: 'ws/product-res',
-      payload: {
-        proposal_id: 'tp-1',
-        task_id: 't_2',
-        decision_path: 'internal/decisions/2026-10-26-cache.md',
-      },
-    },
-    invalid: {
-      workspace: 'ws/product-res',
-      payload: { proposal_id: 'tp-1', task_id: 't_2', decision_path: '../x.md' },
-    },
-  },
-  'task_proposal.rejected': {
-    valid: { workspace: 'ws/product-res', payload: { proposal_id: 'tp-1', via: 'web' } },
-    invalid: { payload: { proposal_id: 'tp-1' } },
-  },
-  'decision.review_due': {
-    valid: { payload: { path: 'decisions/2026-10-26-cache.md', review_date: '2026-11-30' } },
-    invalid: { payload: { path: 'decisions/x.md', review_date: '11/30' } },
-  },
-  'merge_request.created': {
-    valid: {
-      workspace: 'ws/product-res',
-      payload: {
-        request_id: 'mr-1a2b',
-        wake_task_id: 't_1',
-        pr: 'https://github.com/o/r/pull/12',
-        review_task: 't_3',
-        dev_task: 't_2',
-        reviewed_sha: 'a'.repeat(40),
-        auto_merge: false,
-        item_id: 'mr.1a2b',
-      },
-    },
-    invalid: {
-      workspace: 'ws/product-res',
-      payload: {
-        request_id: 'x-1',
-        wake_task_id: 't_1',
-        pr: 'https://github.com/o/r/pull/12',
-        review_task: 't_3',
-        dev_task: 't_2',
-        reviewed_sha: 'abc',
-        auto_merge: true,
-      },
-    },
-  },
-  'merge_request.approved': {
-    valid: {
-      workspace: 'ws/product-res',
-      payload: {
-        item_id: 'mr.9',
-        pr: 'https://github.com/o/r/pull/12',
-        review_task: 't_3',
-        approved_by: 'user',
-        via: 'telegram',
-      },
-    },
-    invalid: {
-      workspace: 'ws/product-res',
-      payload: { pr: 'https://github.com/o/r/issues/12', review_task: 't_3', approved_by: 'user' },
-    },
-  },
-  'merge_request.rejected': {
-    valid: {
-      workspace: 'ws/product-res',
-      payload: {
-        item_id: 'mr.9',
-        pr: 'https://github.com/o/r/pull/12',
-        review_task: 't_3',
-        note: '先别合',
-        via: 'web',
-      },
-    },
-    invalid: { workspace: 'ws/product-res', payload: { pr: 'https://github.com/o/r/pull/12' } },
-  },
   'pr.subscribed': {
     valid: { ...task, payload: { pr: 'https://github.com/o/r/pull/12', role: 'author' } },
     invalid: { ...task, payload: { pr: 'https://github.com/o/r/pull/12', role: 'owner' } },
@@ -589,14 +393,6 @@ const samples: Record<
   'task.input_delivered': {
     valid: { ...task, payload: { input_seqs: [8], lease_id: 'l1' } },
     invalid: { ...task, payload: { input_seqs: [], lease_id: 'l1' } },
-  },
-  'pr.wake_requested': {
-    valid: {
-      workspace: 'ws/product-res',
-      task_id: 't_1',
-      payload: { pr_event_seq: 7, reason: 'handback', note: '超出范围' },
-    },
-    invalid: { workspace: 'ws/product-res', payload: { pr_event_seq: 7, reason: 'please' } },
   },
   'pr.dispatched': {
     valid: { workspace: 'ws/product-res', payload: { pr_event_seq: 7 } },
@@ -720,37 +516,19 @@ describe('事件 schema', () => {
     expect(
       parse({
         reason: 'manual',
-        requested_by: 'supervisor',
+        requested_by: 'user',
         retry_reason: '  已恢复目录  ',
         policy_version: '012345abcdef',
       }).success,
     ).toBe(true)
     expect(parse({ reason: 'manual', requested_by: 'user' }).success).toBe(true)
-    expect(parse({ reason: 'manual', requested_by: 'hub' }).success).toBe(false)
+    expect(parse({ reason: 'manual', requested_by: 'codex' }).success).toBe(false)
     for (const policy_version of ['invalid', '012345abcde', '012345abcdeF']) {
       expect(parse({ reason: 'manual', policy_version }).success).toBe(false)
     }
     for (const retry_reason of ['', '   ', 'x'.repeat(8193)]) {
       expect(parse({ reason: 'manual', retry_reason }).success).toBe(false)
     }
-  })
-
-  test('策略变化转交保留原判定版本，并校验新版本与撤回回复 id', () => {
-    const payload = {
-      reason: 'policy_changed',
-      block_seq: 7,
-      policy_version: '012345abcdef',
-      to_version: 'abcdef012345',
-      dropped_reply_id: 'r-policy',
-    }
-    const event = envelope('task.reply_escalated', { ...task, payload })
-    expect(ledgerEvent.parse(event).payload).toEqual(payload)
-    expect(
-      ledgerEvent.safeParse({ ...event, payload: { ...payload, to_version: 'invalid' } }).success,
-    ).toBe(false)
-    expect(
-      ledgerEvent.safeParse({ ...event, payload: { ...payload, dropped_reply_id: 'bad' } }).success,
-    ).toBe(false)
   })
 
   test('信封：seq、ts、actor 与未知 type', () => {
@@ -1031,14 +809,11 @@ describe('事件触发的状态转换', () => {
       ['verifying', 'verifying'],
       ['blocked', 'blocked'],
     ],
-    'task.reply_delegated': [['blocked', 'blocked']],
-    'task.reply_escalated': [['blocked', 'blocked']],
     'task.branch_reported': [
       ['running', 'running'],
       ['verifying', 'verifying'],
       ['blocked', 'blocked'],
     ],
-    'supervisor.wake_started': [['queued', 'queued']],
     'task.pickup_overdue': [['queued', 'queued']],
     // 监测与分诊（add-observations-and-triage D15、D22）：观察不改状态；交了就结束只在等验收时
     // （样例是 review_submitted），被取代从任何没结束的状态结束；取证记录不改状态。

@@ -79,21 +79,16 @@ export interface PolicyDecision {
 }
 
 // user 与 draft-approve 都等待用户；合并时保留无规则覆盖的信息，notify 仍优先。
-// 合并次序：notify > user > draft-approve > supervisor > auto-report > auto。
+// 合并次序：notify > user > draft-approve > auto-report > auto。
 const CONSERVATISM: Record<PolicyDecisionLevel, number> = {
   auto: 0,
   'auto-report': 1,
-  supervisor: 2,
-  'draft-approve': 3,
-  user: 4,
-  notify: 5,
+  'draft-approve': 2,
+  user: 3,
+  notify: 4,
 }
-/** 受保护判定中的自动档位：supervisor 与 auto、auto-report 同属此类。 */
-const AUTOMATIC_LEVELS: ReadonlySet<PolicyDecisionLevel> = new Set([
-  'auto',
-  'auto-report',
-  'supervisor',
-])
+/** 受保护判定中的自动档位。 */
+const AUTOMATIC_LEVELS: ReadonlySet<PolicyDecisionLevel> = new Set(['auto', 'auto-report'])
 const GUARDED_ACTIONS: ReadonlySet<string> = new Set(GUARDED_ACTION_LIST)
 /**
  * 改过名的 raindown MCP 工具动作 → 改名前的工具动作（D0）。只用于让旧名迁移规则（legacy_tool_action）中
@@ -235,10 +230,7 @@ export function decide(
     const guardedAction = GUARDED_ACTIONS.has(action)
     const guarded =
       AUTOMATIC_LEVELS.has(level) &&
-      ((guardedAction && (wildcardScope || wildcardAction)) ||
-        (viaGuardedTool && wildcardAction) ||
-        // 受保护的动作永远不委托给 supervisor；受保护的工具只能由具体 scope 加精确 action 委托。
-        (level === 'supervisor' && (guardedAction || (viaGuardedTool && wildcardScope))))
+      ((guardedAction && (wildcardScope || wildcardAction)) || (viaGuardedTool && wildcardAction))
     return { action, level: guarded ? 'draft-approve' : level, matched_rules, guarded }
   })
   const level = actions.reduce<PolicyDecisionLevel>(

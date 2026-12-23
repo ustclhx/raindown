@@ -286,8 +286,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     const retries = digest.filter((i) => i.source === 'task_retry')
     const quietTasks = digest.filter((i) => i.source === 'task')
     const quietPicks = digest.filter((i) => i.source === 'pick')
-    const decisions = open.filter((i) => i.source === 'decision')
-    const sectioned = new Set([...policy, ...retries, ...quietTasks, ...quietPicks, ...decisions])
+    const sectioned = new Set([...policy, ...retries, ...quietTasks, ...quietPicks])
     const quietOthers = digest.filter((i) => !sectioned.has(i))
     const report = buildDailyReport({
       date: w.date,
@@ -317,10 +316,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
         quiet_blocked: quietTasks.length,
         quiet_pickups: quietPicks.length,
         ...(quietOthers.length > 0 ? { quiet_others: quietOthers.length } : {}),
-        decision_reviews: decisions.length,
-        supervisor_replies: 0,
         decide_items: open.filter((i) => i.level === 'decide').length,
-        patrol_reports: 0,
       },
       digest_items: digest.filter(isNew).length,
       // 新出现的知识问题与这一天之前最近一份有知识统计的日报比（中间缺几天也一样）。
@@ -342,7 +338,6 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
       quietTasks,
       quietPicks,
       quietOthers,
-      decisions,
     }
   }
 
@@ -366,7 +361,6 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     section(`只进日报的其他提醒 ${c.quietOthers.length} 条：`, c.quietOthers)
     section(`策略自动放行记录 ${c.policy.length} 条：`, c.policy)
     section(`任务重试派工 ${c.retries.length} 条：`, c.retries, true)
-    section(`到期待回看的决策 ${c.decisions.length} 条：`, c.decisions)
     // 先为每类的条数和省略提示留位置，再轮流放标题，避免前一类挤掉后面的整段。
     const more = (n: number) => (n ? `\n- ……另有 ${n} 项` : '')
     const reserve = sections.reduce((n, s) => n + 2 + s.title.length + more(s.total).length, 0)

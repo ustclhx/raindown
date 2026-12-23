@@ -128,11 +128,6 @@ export const hubStatusCommand = defineCommand({
         ['账本序号', String(status.ledger_seq)],
         ['策略版本', status.policies?.version ?? '（未知）'],
         [
-          '定时规则错误',
-          status.schedules.errors.map((e) => `${e.rule_id ?? ''} ${e.message}`.trim()).join('；') ||
-            '（无）',
-        ],
-        [
           '策略规则错误',
           status.policies?.errors
             .map((e) => (e.rule_index === undefined ? e.message : `${e.file}：${e.message}`))

@@ -468,9 +468,14 @@ describe('审查第一轮：开关与 Orca 端口的 doctor 提示', () => {
           c: { id: 'isolation.extra_write', ok: false, severity: 'warning' },
         })
       }
-      // 相对路径在配置校验时就被拒绝（node.yaml 不合法由节点启动时报告，这里不重复）。
+      // node.yaml 写错（相对路径在配置校验时就被拒绝）时节点起不来，这里报出文件、字段和怎么改。
       writeText(join(home, 'config/node.yaml'), 'isolation:\n  extra_write:\n    - relative/x\n')
-      expect(await isolationSwitchChecks(home, 'darwin', userHome)).toEqual([])
+      const broken = await isolationSwitchChecks(home, 'darwin', userHome)
+      expect(broken).toHaveLength(1)
+      expect(broken[0]).toMatchObject({ id: 'config.node.yaml', ok: false, severity: 'error' })
+      expect(broken[0]?.message).toContain('config/node.yaml')
+      expect(broken[0]?.message).toContain('isolation.extra_write')
+      expect(broken[0]?.hint).toContain('config/node.yaml')
     } finally {
       rmSync(home, { recursive: true, force: true })
     }

@@ -105,8 +105,6 @@ async function setup(github: WorkspaceInfo['github'] = { watch: true }) {
     passthrough.start()
     await passthrough.idle()
   }
-  const wakes = () =>
-    ledger.eventsAfter(0, {}, 100_000).filter((e) => e.type === 'pr.wake_requested')
   const finish = (id: string, attempt: number) =>
     must(
       ledger.appendMany(
@@ -142,7 +140,6 @@ async function setup(github: WorkspaceInfo['github'] = { watch: true }) {
     comment,
     restart,
     stopPassthrough,
-    wakes,
     finish,
     advance: (ms: number) => {
       now += ms
@@ -188,7 +185,7 @@ test('持久化检查点：每条事件处理后写 pr.dispatched，重启只处
   expect(s.ledger.eventsAfter(0, {}, 100_000)).toHaveLength(before)
 })
 
-test('恢复预算：每个任务每天最多恢复 N 次，超出后转收件箱、不请求唤醒', async () => {
+test('恢复预算：每个任务每天最多恢复 N 次，超出后转收件箱', async () => {
   const s = await setup({ watch: true, resume_per_day: 1 })
   s.doneTask('t1')
   await s.comment()
@@ -196,7 +193,6 @@ test('恢复预算：每个任务每天最多恢复 N 次，超出后转收件�
   s.finish('t1', 2)
   await s.comment({ text: '再来一次' })
   expect(s.ledger.getTask('t1')?.status).toBe('done')
-  expect(s.wakes()).toEqual([])
   const items = s.ledger.listInboxItems({ state: 'open' })
   expect(items).toMatchObject([{ source: 'pr_comment', task_id: 't1' }])
   expect(items[0]?.body).toContain('github.resume_per_day')
@@ -212,7 +208,6 @@ test('PR 已合并或关闭时不恢复，评论进收件箱', async () => {
     s.doneTask('t1')
     const e = await s.comment({ pr_state })
     expect(s.ledger.getTask('t1')?.status).toBe('done')
-    expect(s.wakes()).toEqual([])
     const items = s.ledger.listInboxItems({ state: 'open' })
     expect(items).toMatchObject([{ id: `prc.${e.seq}.t1`, source: 'pr_comment', task_id: 't1' }])
     expect(items[0]?.body).toContain(pr_state === 'merged' ? '已经合并' : '已经关闭')
@@ -224,7 +219,6 @@ test('审查正文即使来自名单内用户也不恢复', async () => {
   s.doneTask('t1')
   await s.comment({ kind: 'review', state: 'changes_requested' })
   expect(s.ledger.getTask('t1')?.status).toBe('done')
-  expect(s.wakes()).toEqual([])
 })
 
 test('输入逐条宽松解析：单条格式错误不让整批丢失', () => {

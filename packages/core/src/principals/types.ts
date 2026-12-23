@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { AutomationRule } from '../automation/schema.ts'
-import { HUB_ISSUED_ACTORS, RESERVED_ACTORS } from '../ledger/common.ts'
+import { RESERVED_ACTORS } from '../ledger/common.ts'
 import { secretPathSchema } from '../secret-path.ts'
 
 /**
@@ -17,7 +17,6 @@ export const PRINCIPAL_ID_RE = /^[a-z][a-z0-9-]{1,23}$/
  */
 export const PRINCIPAL_RESERVED_IDS = [
   ...RESERVED_ACTORS,
-  ...HUB_ISSUED_ACTORS,
   'list',
   'show',
   'add',

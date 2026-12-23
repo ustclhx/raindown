@@ -74,9 +74,8 @@ describe('预检函数：只有明确的 auto / auto-report 才放行', () => {
     }
   })
 
-  test('draft-approve / supervisor / notify / user：交给用户，带上档位', async () => {
-    // supervisor 档位节点不放行，按卡住上报（D15）。
-    for (const level of ['draft-approve', 'supervisor', 'notify', 'user'] as const) {
+  test('draft-approve / notify / user：交给用户，带上档位', async () => {
+    for (const level of ['draft-approve', 'notify', 'user'] as const) {
       const { precheck } = precheckWith(async () => json(200, { ok: true, data: decision(level) }))
       expect(await precheck({ tool: 'Bash', command: 'git push' })).toEqual({ allow: false, level })
     }
@@ -746,7 +745,6 @@ describe('预检函数：节点上报的环境字段', () => {
       tool: 'CodexCommand',
       command: 'git push origin x',
       cwd: '/w/t-1',
-      reason: '推送',
       workdirTrusted: true,
     })
     // codex-orca / claude-sdk 的请求不声明执行目录可信：不计算、不上报环境字段。

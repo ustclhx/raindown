@@ -45,7 +45,7 @@ const IDENTITIES: [string, KbReader, boolean][] = [
   ['普通角色', kbReaderOf({ kind: 'role', principal: principal(), credential }), false],
   ['派工令牌', { kind: 'task', workspace: 'ws/demo' }, false],
   ['唤醒令牌', kbReaderOf({ kind: 'other', actor: 'wake:aa' } as Caller), false],
-  ['主管', kbReaderOf({ kind: 'other', actor: 'supervisor' } as Caller), false],
+  ['其他本机身份', kbReaderOf({ kind: 'other', actor: 'codex' } as Caller), false],
   ['降级身份', kbReaderOf({ kind: 'other', actor: 'user-downgraded' } as Caller), false],
   ['本机未绑定会话', kbReaderOf(undefined), false],
 ]

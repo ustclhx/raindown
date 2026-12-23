@@ -211,7 +211,7 @@ describe('收件箱操作与查询（3.2）', () => {
     const ctx = await setup()
     const { task, item } = await ctx.createBlocked('awaiting_approval')
     const seq = ctx.store.seq()
-    for (const action of ['approve', 'deny', 'reply', 'accept', 'reject', 'dismiss']) {
+    for (const action of ['approve', 'deny', 'reply', 'dismiss']) {
       const response = await ctx.act(item.id, { action, text: '继续' }, 'codex')
       expect(response.status).toBe(403)
       expect(await response.json()).toMatchObject({ error: { code: 'user_only' } })
@@ -224,7 +224,7 @@ describe('收件箱操作与查询（3.2）', () => {
           type: 'inbox.item_created',
           payload: {
             item_id: 'ask.own',
-            source: 'supervisor',
+            source: 'task',
             source_ref: 'own',
             level: 'decide',
             title: '自己发起的条目',
@@ -253,7 +253,7 @@ describe('收件箱操作与查询（3.2）', () => {
     const seq = ctx.store.seq()
     for (const [body, status, code] of [
       [{ action: 'approve' }, 409, 'action_not_available'],
-      [{ action: 'accept' }, 409, 'action_not_available'],
+      [{ action: 'accept' }, 400, 'invalid_arguments'],
       [{ action: 'reply' }, 400, 'invalid_arguments'],
       [{ action: 'dismiss', via: 'mcp' }, 400, 'invalid_arguments'],
       [{ action: 'delete' }, 400, 'invalid_arguments'],
@@ -281,7 +281,7 @@ describe('收件箱操作与查询（3.2）', () => {
             workspace,
             payload: {
               item_id: `ask.${id}`,
-              source: 'supervisor',
+              source: 'task',
               source_ref: id,
               level,
               title: id,
@@ -324,7 +324,7 @@ describe('收件箱操作与查询（3.2）', () => {
             type: 'inbox.item_created',
             payload: {
               item_id: `ask.extra${n}`,
-              source: 'supervisor',
+              source: 'task',
               source_ref: String(n),
               level: 'digest',
               title: '摘要',
@@ -339,7 +339,7 @@ describe('收件箱操作与查询（3.2）', () => {
     expect(await list()).toHaveLength(204)
   })
 
-  test('旧账本（旧提案条目、旧决策路径、旧条目编号）：重建后投影不变；接受、驳回不可用，忽略照常', async () => {
+  test('旧账本（旧提案条目、旧决策路径、旧条目编号）：重建后投影不变；批准、驳回不可用，忽略照常', async () => {
     const ctx = await setup()
     // 升级前的提案扫描器写下的条目（add-reviewed-knowledge 1B.6：来源 proposal 只为重放保留）。
     must(
@@ -353,7 +353,7 @@ describe('收件箱操作与查询（3.2）', () => {
             source_ref: 'p-old',
             title: '修改提案：notes/mobile',
             body: '从手机确认\n\n提议者：codex',
-            actions: ['accept', 'reject'],
+            actions: [],
           },
         },
         { actor: 'hub' },
@@ -369,7 +369,7 @@ describe('收件箱操作与查询（3.2）', () => {
           source: 'proposal',
           source_ref: 'p-done',
           title: '修改提案：products/east',
-          actions: ['accept', 'reject'],
+          actions: [],
         },
       ],
       ['inbox.item_closed', { item_id: 'prop.p-done', reason: 'proposal_accepted' }],
@@ -398,7 +398,7 @@ describe('收件箱操作与查询（3.2）', () => {
     expect(readInboxItem(ctx.store, after).actions).toEqual([])
     expect(toOutbound(after, { ledger: ctx.store, snippetMax: 0 }).actions).toEqual([])
     expect(projection()).toBe(whole)
-    for (const action of ['accept', 'reject']) {
+    for (const action of ['approve', 'deny']) {
       const r = await ctx.act('prop.p-old', { action })
       const body = (await r.json()) as { error?: { code: string } }
       expect([action, body.error?.code]).toEqual([action, 'action_not_available'])

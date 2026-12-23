@@ -115,11 +115,9 @@ async function setup(o: { verifyRules?: PolicyRule[] } = {}) {
     now: clock.now,
     newTaskId: () => `t-${String(++n).padStart(3, '0')}`,
   })
-  // 绑定到 AI 身份 dev 的凭证，和登记表里手写成保留名的凭证，与使用者令牌并存。
+  // 绑定到 AI 身份 dev 的凭证，与使用者令牌并存。
   const bound: Record<string, string> = {
     fht_probe: 'dev',
-    fht_reserved: 'supervisor',
-    fht_reserved_upper: 'SUPERVISOR',
   }
   const tokens = {
     authenticate: (p: string) =>
@@ -221,31 +219,19 @@ describe('保留的幂等键与身份', () => {
     expect(s.store.seq()).toBe(before)
   })
 
-  test('旧主管用过的键前缀现在是普通幂等键；停用的原指令字段写明不能用', async () => {
+  test('旧主管用过的键前缀现在是普通幂等键', async () => {
     const s = await setup()
     for (const key of ['supervisor:x', 'merge:y', 'task-proposal:z'])
       expect([key, code(await s.create({ idempotency_key: key }))]).toEqual([key, 'ok'])
-    const before = s.store.seq()
-    const r = await s.post('/v1/tasks', { ...request, instruction_seq: 1 })
-    expect([r.status, r.code, r.json.error?.message]).toEqual([
-      400,
-      'invalid_arguments',
-      expect.stringContaining('instruction_seq 已停用'),
-    ])
-    expect(s.store.seq()).toBe(before)
   })
 
-  test('名为 supervisor 的执行配置（不分大小写）谁都不能用来建任务，中枢自己也不行', async () => {
+  test('supervisor 是普通名字：同名的执行配置能建任务，自报这个身份按普通 AI 身份对待', async () => {
     const s = await setup()
-    const before = s.store.seq()
-    for (const actor of ['user', 'claude', 'hub'])
-      for (const role of ['supervisor', 'Supervisor'])
-        expect([actor, role, code(await s.create({ role }, actor))]).toEqual([
-          actor,
-          role,
-          'role_not_allowed',
-        ])
-    expect(s.store.seq()).toBe(before)
+    expect(code(await s.create({ role: 'supervisor' }, 'claude'))).toBe('ok')
+    expect((await s.post('/v1/tasks', request, { actor: 'supervisor' })).code).toBe('ok')
+    expect(s.store.getTask('t-002')?.created_by).toBe('supervisor')
+    // 和其他 AI 身份一样受 creatable_by 约束，不能当成中枢自己。
+    expect(code(await s.create({ role: 'only_user' }, 'supervisor'))).toBe('role_not_allowed')
   })
 
   test('中枢不受 creatable_by 限制；其他身份受限；中枢也必须引用已定义的执行配置', async () => {
@@ -268,33 +254,17 @@ describe('保留的幂等键与身份', () => {
       'Node:n1',
       'Role:dev',
       'Key:dev',
-      'supervisor',
-      'SUPERVISOR',
     ]) {
       const r = await s.post('/v1/tasks', request, { actor })
       expect([actor, r.status, r.code]).toEqual([actor, 403, 'reserved_actor'])
     }
-    // 登记表里手写的 supervisor 凭证也不生效，声不声明身份都一样。
-    for (const token of ['fht_reserved', 'fht_reserved_upper'])
-      for (const o of [{ token }, { token, actor: 'supervisor' }]) {
-        const r = await s.post('/v1/tasks', request, o)
-        expect([token, r.status, r.code]).toEqual([token, 403, 'reserved_actor'])
-      }
     expect(s.store.seq()).toBe(before)
     // 正向对照：普通 AI 身份可以声明。
     expect((await s.post('/v1/tasks', request, { actor: 'claude' })).code).toBe('ok')
   })
 
   test('保留身份不能签发凭证；节点身份可以，远程令牌一律不合法', () => {
-    for (const actor of [
-      'scheduler',
-      'POLICY',
-      'unknown',
-      'hub',
-      'user',
-      'supervisor',
-      'Supervisor',
-    ]) {
+    for (const actor of ['scheduler', 'POLICY', 'unknown', 'hub', 'user']) {
       expect([actor, issueTokenRequest.safeParse({ actor }).success]).toEqual([actor, false])
     }
     expect(issueTokenRequest.safeParse({ actor: 'node:n1' }).success).toBe(true)

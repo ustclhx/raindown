@@ -444,8 +444,8 @@ export function classifyClaudeSdk(snapshot: StuckSnapshot): StuckVerdict | null 
 }
 
 /** 首条用户消息：任务说明。 */
-export function renderTaskPrompt(contract: ManagedContract, cwd: string, taskId?: string): string {
-  const lines = ['# 任务', '', renderWorkerTaskPrompt(contract, taskId), '', `工作目录：${cwd}`]
+export function renderTaskPrompt(contract: ManagedContract, cwd: string): string {
+  const lines = ['# 任务', '', renderWorkerTaskPrompt(contract), '', `工作目录：${cwd}`]
   if (contract.context?.length) {
     lines.push('', '## 上下文引用', ...contract.context.map((c) => `- ${c}`))
     lines.push('（brain 条目可以通过 raindown MCP 的 kb 工具检索。）')
@@ -1233,7 +1233,7 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
         const taskInput = resume?.session
           ? renderReply(resume.reply)
           : [
-              renderTaskPrompt(contract, sessionCtx.cwd, sessionCtx.taskId),
+              renderTaskPrompt(contract, sessionCtx.cwd),
               ...(review ? ['', reviewPromptSection(review)] : []),
               ...(resume ? ['', renderReply(resume.reply)] : []),
             ].join('\n')

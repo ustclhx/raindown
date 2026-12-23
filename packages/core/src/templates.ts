@@ -214,8 +214,3 @@ export const POLICIES_YAML = `## 由 raindown init 生成。策略规则数组�
 #   level: auto
 #   when: {push_to: task_branch}
 `
-
-/** `config/schedules.yaml` 的初始内容：只有说明，默认没有任何规则。 */
-export const SCHEDULES_YAML = `## 由 raindown init 生成。定时规则数组：触发时中枢写 schedule.fired（字段见 packages/core/src/daemon/schedules.ts）。
-## 默认没有任何规则。规则 id 不能以 inbox: 开头；写错的规则只会被跳过，raindown hub status 会报告。
-`

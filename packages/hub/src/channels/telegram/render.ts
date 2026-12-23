@@ -63,15 +63,13 @@ const LEVEL: Readonly<Record<InboxLevel, string>> = {
 }
 
 /** 按钮上的操作（reply 不是按钮：直接回复消息即可）。 */
-export const BUTTON_ACTIONS = ['approve', 'deny', 'accept', 'reject', 'dismiss'] as const
+export const BUTTON_ACTIONS = ['approve', 'deny', 'dismiss'] as const
 export type ButtonAction = (typeof BUTTON_ACTIONS)[number]
 
 export const ACTION_LABEL: Readonly<Record<InboxAction, string>> = {
   approve: '批准',
   deny: '驳回',
   reply: '回复',
-  accept: '接受',
-  reject: '拒绝',
   dismiss: '忽略',
 }
 
@@ -80,8 +78,6 @@ export const ACTION_DONE: Readonly<Record<InboxAction, string>> = {
   approve: '已批准',
   deny: '已驳回',
   reply: '已回复',
-  accept: '已接受',
-  reject: '已拒绝',
   dismiss: '已忽略',
 }
 
@@ -94,7 +90,7 @@ export function optionCallbackData(shortId: string, index: number): string {
   return `i:${shortId}:o${index}`
 }
 
-const CALLBACK_RE = /^i:([0-9a-z]{1,11}):(approve|deny|accept|reject|dismiss|o[0-7])$/
+const CALLBACK_RE = /^i:([0-9a-z]{1,11}):(approve|deny|dismiss|o[0-7])$/
 
 export function parseCallbackData(data: string | undefined):
   | {

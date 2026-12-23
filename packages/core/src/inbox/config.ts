@@ -56,14 +56,14 @@ export const inboxLevelRuleSchema = z
       .optional()
       .meta({ description: '只匹配该 workspace（ws/<id>）；缺省或 * 匹配所有' }),
     reason: z
-      .enum([...BLOCKED_REASONS, 'user', 'supervisor'])
+      .enum([...BLOCKED_REASONS, 'user'])
       .optional()
-      .meta({ description: '只匹配该卡住原因或重试发起者（user、supervisor）；缺省匹配所有原因' }),
+      .meta({ description: '只匹配该卡住原因或重试发起者（user）；缺省匹配所有原因' }),
     level: levelInput,
   })
   .superRefine((rule, ctx) => {
     if (rule.source === undefined || rule.reason === undefined) return
-    const retryReason = rule.reason === 'user' || rule.reason === 'supervisor'
+    const retryReason = rule.reason === 'user'
     if (rule.source === 'task' && !retryReason) return
     if (rule.source === 'task_retry' && retryReason) return
     ctx.addIssue({
@@ -73,7 +73,7 @@ export const inboxLevelRuleSchema = z
         rule.source === 'task'
           ? 'task 的 reason 必须是卡住原因'
           : rule.source === 'task_retry'
-            ? 'task_retry 的 reason 必须是 user 或 supervisor'
+            ? 'task_retry 的 reason 必须是 user'
             : `${rule.source} 不支持 reason 条件`,
     })
   })
@@ -297,15 +297,13 @@ export interface LevelQuery {
 /**
  * 默认级别（inbox spec "默认分级"）：
  * - awaiting_approval、question、crashed、node_lost、claim_expired、没人来领：Interrupt；
- * - no_progress、other、待确认提案、supervisor 提问、任务提案、合并请求、没有任务接手的 PR 评论、建议、自动化受阻、
+ * - no_progress、other、待确认提案、没有任务接手的 PR 评论、建议、自动化受阻、
  *   决策成效、任务依赖的授权策略变了：Decide；
- * - auto-report 策略记录、每日完成情况、决策回看提醒、隔离自检转为不通过、任务结束后重置 mds：Digest。
- * - 任务重试：supervisor 发起为 Interrupt，用户发起为 Digest。
+ * - auto-report 策略记录、每日完成情况、隔离自检转为不通过、任务结束后重置 mds：Digest。
+ * - 任务重试：Digest。
  */
 export function defaultInboxLevel(q: LevelQuery): InboxLevel {
   switch (q.source) {
-    case 'task_retry':
-      return q.reason === 'supervisor' ? 'interrupt' : 'digest'
     case 'reply_delivery':
     case 'out_of_band':
     case 'pick':
@@ -313,9 +311,6 @@ export function defaultInboxLevel(q: LevelQuery): InboxLevel {
     case 'task':
       return q.reason === 'no_progress' || q.reason === 'other' ? 'decide' : 'interrupt'
     case 'proposal':
-    case 'supervisor':
-    case 'task_proposal':
-    case 'merge_request':
     case 'pr_comment':
     case 'suggestion':
     case 'automation':
@@ -324,7 +319,7 @@ export function defaultInboxLevel(q: LevelQuery): InboxLevel {
     case 'policy':
       return q.reason === 'policy_changed' ? 'decide' : 'digest'
     case 'digest':
-    case 'decision':
+    case 'task_retry':
     case 'isolation':
       return 'digest'
   }

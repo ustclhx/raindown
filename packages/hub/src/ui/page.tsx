@@ -64,11 +64,7 @@ const SOURCE_LABEL: Record<InboxSource, string> = {
   reply_delivery: '回复送达',
   proposal: '修改提案',
   policy: '自动放行记录',
-  supervisor: '提问',
   digest: '日报',
-  task_proposal: '任务提案',
-  merge_request: '合并请求',
-  decision: '决策回看',
   pr_comment: 'PR 评论',
   isolation: '隔离自检',
   pick: '没人来领',
@@ -81,8 +77,6 @@ export const ACTION_LABEL: Record<InboxAction, string> = {
   approve: '批准',
   deny: '驳回',
   reply: '回复',
-  accept: '接受',
-  reject: '拒绝',
   dismiss: '忽略',
 }
 const PENDING_LABEL: Record<string, string> = {
@@ -93,9 +87,7 @@ const PENDING_LABEL: Record<string, string> = {
 /** 按钮的视觉层级：主要操作、需要谨慎的操作、普通操作。 */
 const ACTION_TONE: Record<InboxAction, string> = {
   approve: 'primary',
-  accept: 'primary',
   deny: 'danger',
-  reject: 'danger',
   reply: 'secondary',
   dismiss: 'ghost',
 }
@@ -156,7 +148,7 @@ const Meta: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
   )
 }
 
-const Snippet: FC<{ text: string }> = ({ text }) => {
+export const Snippet: FC<{ text: string }> = ({ text }) => {
   const lines = text.split('\n').length
   return (
     <details class="snippet">

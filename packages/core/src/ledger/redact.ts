@@ -68,8 +68,6 @@ const RULES: readonly Rule[] = [
   { id: 'npm-token', confidence: 'high', re: /\bnpm_[A-Za-z0-9]{30,255}/g },
   // `raindown hub token issue` 签发的绑定 token（明文只输出一次，登记表只存摘要等不含明文的记录，无法入名单）。
   { id: 'raindown-hub-token', confidence: 'high', re: /\bfht_[A-Za-z0-9_-]{43}/g },
-  // 中枢按唤醒租约签发的唤醒绑定 token（add-m1-supervisor D6），只在租约响应中下发一次。
-  { id: 'raindown-wake-token', confidence: 'high', re: /\bfwk_[A-Za-z0-9_-]{43}/g },
   // 与 worker 当前派工绑定的受限凭证。
   { id: 'raindown-lease-token', confidence: 'high', re: /\bfls_[A-Za-z0-9_-]{43}/g },
   // 角色凭据（add-role-claims D3）：明文只在签发时返回一次，另存在本机凭据文件里。

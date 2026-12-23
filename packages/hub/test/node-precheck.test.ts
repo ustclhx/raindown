@@ -351,7 +351,7 @@ describe('ack-reply 拒收的写法', () => {
       reason: 'request_changed',
     })
     expect(code(r)).toBe('invalid_arguments')
-    expect(!r.ok && r.error.message).toContain('reason: round_closed')
+    expect(!r.ok && r.error.message).toContain('字段 reason：取值无效，应为 "round_closed"')
     expect(ctx.ledger.getReply('r-user')).toMatchObject({ state: 'pending' })
     const token = 'x'.repeat(16)
     for (const extra of [

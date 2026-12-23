@@ -235,12 +235,12 @@ describe('策略配置', () => {
     const root = home()
     writeText(
       join(root, 'config/policies.yaml'),
-      stringify([rule('*', action, 'notify'), rule('supervisor', 'task.create', 'auto')]),
+      stringify([rule('*', action, 'notify'), rule('dev', 'task.create', 'auto')]),
     )
     const loaded = data(await loadPoliciesConfig(root))
     expect(loaded.rules[0]?.legacy_tool_action).toBe(legacy)
     const result = decide(loaded.rules, {
-      scope: { workspace: 'ws/xuanxue-saas', role: 'supervisor' },
+      scope: { workspace: 'ws/xuanxue-saas', role: 'dev' },
       actions: classifyAction({ tool: 'mcp__raindown__task_create_managed' }),
     })
     expect(result.level).toBe(level)
@@ -1344,10 +1344,6 @@ describe('交付任务的策略识别（add-delivery-tasks D13）', () => {
         level: 'draft-approve',
         actions: [{ guarded: true }],
       })
-      // supervisor 档位也不能委托。
-      expect(
-        decide(indexed(rule('dev', action, 'supervisor')), { ...request, actions: [action] }),
-      ).toMatchObject({ level: 'draft-approve', actions: [{ guarded: true }] })
     }
   })
 
@@ -1403,13 +1399,6 @@ describe('交付任务的策略识别（add-delivery-tasks D13）', () => {
         command: 'raindown role config bot-a --tool claude --credential-file /tmp/c.token',
       }),
     ).toEqual(['tool:Bash'])
-    // supervisor 档位也不能委托。
-    expect(
-      decide(indexed(rule('dev', 'role.manage', 'supervisor')), {
-        ...request,
-        actions: ['role.manage'],
-      }),
-    ).toMatchObject({ level: 'draft-approve', actions: [{ guarded: true }] })
   })
 
   test('新建项目识别为受保护的 workspace.manage：通配 auto 交给使用者；只读的 ws 命令不算（add-workspace-create）', () => {
@@ -1617,12 +1606,6 @@ describe('交付任务的策略识别（add-delivery-tasks D13）', () => {
       'tool:mcp__raindown__task_handoff',
       'delivery.handoff',
     ])
-    expect(
-      decide(indexed(rule('dev', 'delivery.handoff', 'supervisor')), {
-        ...request,
-        actions: ['delivery.handoff'],
-      }),
-    ).toMatchObject({ level: 'draft-approve', actions: [{ guarded: true }] })
   })
 
   test('签发凭据与换手的放行判定（policy-engine "换手与角色管理的放行判定"，add-role-claims 9B.4）：只有通配 auto 时两条都交给使用者；加了精确规则 dev delivery.handoff 后只差换手这一处', () => {

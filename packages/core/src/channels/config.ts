@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { git, gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
 import { fail, ok, type Result } from '../result.ts'
+import { formatZodIssues, issueText } from '../validation-issue.ts'
 import { withWriteLock } from '../write/lock.ts'
 
 /**
@@ -73,9 +74,10 @@ export function parseChannelsConfig(input: unknown): Result<ChannelsConfig> {
   if (input === null || input === undefined) return ok({})
   const parsed = channelsConfigSchema.safeParse(input)
   if (!parsed.success) {
-    const issue = parsed.error.issues[0]
-    const where = issue?.path.length ? `${issue.path.join('.')}：` : ''
-    return fail('failure', 'invalid_config', `${FILE} 不合法：${where}${issue?.message ?? ''}`)
+    const detail = formatZodIssues(parsed.error.issues, input, { file: FILE })
+      .map(issueText)
+      .join('；')
+    return fail('failure', 'invalid_config', `${FILE} 不合法：${detail}`)
   }
   return ok(parsed.data)
 }

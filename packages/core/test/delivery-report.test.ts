@@ -432,7 +432,7 @@ describe('只给本人的操作（D12）', () => {
     for (const ctx of [
       { actor: 'user', via: 'mcp' },
       { actor: 'claude', via: 'cli' },
-      { actor: 'supervisor', via: 'mcp' },
+      { actor: 'codex', via: 'mcp' },
     ] as const) {
       const r = requireUser(ctx)
       expect(!r.ok && r.error.code).toBe('user_only')

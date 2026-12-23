@@ -16,25 +16,12 @@ import { formatZodIssues, type ValidationIssue } from './validation-issue.ts'
 import { isValidActor, USER_ACTOR } from './write/policy.ts'
 
 /** 当前内置的执行器类型；角色 schema 不限定此列表，由 doctor 检查可用性。 */
-export const KNOWN_EXECUTORS = [
-  'fake',
-  'codex-orca',
-  'claude-sdk',
-  'codex-exec',
-  'pr-merge',
-] as const
+export const KNOWN_EXECUTORS = ['fake', 'codex-orca', 'claude-sdk', 'codex-exec'] as const
 
-/**
- * 保留 actor `supervisor`（design D7、D9、D15）：`kind: supervisor` 角色的名字必须正是它，
- * 名字不区分大小写地等于它、但类别不是 supervisor 的角色也在加载时报错。
- */
-export const SUPERVISOR_ACTOR = 'supervisor'
-
-/** 角色类别（design D9）。严格程度：supervisor、merge > write > read。 */
-export const ROLE_KINDS = ['read', 'write', 'merge', 'supervisor'] as const
+/** 执行配置类别（design D9）。严格程度：write > read。 */
+export const ROLE_KINDS = ['read', 'write'] as const
 export const roleKind = z.enum(ROLE_KINDS).meta({
-  description:
-    '执行配置类别：read | write | merge | supervisor；与按配置推断的类别取更严格者（声明只能收紧）；supervisor 必须显式声明且只能用于 claude-sdk',
+  description: '执行配置类别：read | write；与按配置推断的类别取更严格者（声明只能收紧）',
 })
 export type RoleKind = z.infer<typeof roleKind>
 
@@ -92,7 +79,7 @@ export const readScope = z.enum(['cwd']).meta({
 export const ROLE_ISOLATION_LEVELS = ['required', 'preferred', 'off'] as const
 export const roleIsolation = z.enum(ROLE_ISOLATION_LEVELS).meta({
   description:
-    '隔离要求：required 只派给隔离已施加且自检通过的节点，否则任务 blocked(other)（isolation_unavailable）、不启动 harness；preferred（缺省）照常派送，未隔离时在任务与收件箱标明；off 不检查。supervisor 执行配置与 pr-merge 不支持 required',
+    '隔离要求：required 只派给隔离已施加且自检通过的节点，否则任务 blocked(other)（isolation_unavailable）、不启动 harness；preferred（缺省）照常派送，未隔离时在任务与收件箱标明；off 不检查',
 })
 export type RoleIsolation = z.infer<typeof roleIsolation>
 /** 缺省为 preferred。 */
@@ -101,20 +88,6 @@ export const DEFAULT_ROLE_ISOLATION: RoleIsolation = 'preferred'
 /** 角色的有效隔离要求（缺省 preferred）。 */
 export const roleIsolationOf = (role: Partial<Pick<Role, 'isolation'>> | null | undefined) =>
   role?.isolation ?? DEFAULT_ROLE_ISOLATION
-
-/**
- * `isolation: required` 在这些配置下不可满足，加载时拒绝（doctor 报错）：
- * supervisor 唤醒会话（沙箱设置 supervisor-session，按设计不施加外层隔离）与 pr-merge（in-node，不启动 harness）。
- */
-export function requiredIsolationUnsupported(
-  role: Pick<Role, 'executor'> & Partial<Pick<Role, 'kind'>>,
-): string | undefined {
-  if (role.executor === 'pr-merge')
-    return '执行器 pr-merge 在节点内执行（in-node），不支持隔离，不能设为 isolation: required'
-  if (role.executor === 'claude-sdk' && role.kind === 'supervisor')
-    return 'supervisor 唤醒会话（supervisor-session）不支持隔离，不能设为 isolation: required'
-  return undefined
-}
 
 export const roleSchema = z
   .strictObject({
@@ -152,26 +125,6 @@ export const roleSchema = z
     isolation: roleIsolation.optional(),
   })
   .superRefine((role, ctx) => {
-    if (role.kind === 'supervisor' && role.executor !== 'claude-sdk') {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['kind'],
-        message: 'kind: supervisor 只能用于 claude-sdk 执行器',
-      })
-    }
-    if (role.name.toLowerCase() === SUPERVISOR_ACTOR && role.kind !== 'supervisor') {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['name'],
-        message: 'supervisor 是保留身份，只能用作 kind: supervisor 执行配置的名字',
-      })
-    } else if (role.kind === 'supervisor' && role.name !== SUPERVISOR_ACTOR) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['name'],
-        message: 'kind: supervisor 执行配置的名字必须是小写 supervisor（保留身份）',
-      })
-    }
     if (role.permissions?.writable_paths !== undefined && role.executor !== 'claude-sdk') {
       ctx.addIssue({
         code: 'custom',
@@ -179,9 +132,6 @@ export const roleSchema = z
         message: 'writable_paths 仅适用于 claude-sdk 执行器',
       })
     }
-    const unsupported =
-      role.isolation === 'required' ? requiredIsolationUnsupported(role) : undefined
-    if (unsupported) ctx.addIssue({ code: 'custom', path: ['isolation'], message: unsupported })
     if (role.permissions?.read_scope !== undefined && role.executor !== 'claude-sdk') {
       ctx.addIssue({
         code: 'custom',
@@ -263,13 +213,14 @@ export async function loadRoles(home: string): Promise<Result<RoleSet>> {
   return ok({ roles, errors })
 }
 
-const KIND_RANK: Record<RoleKind, number> = { read: 0, write: 1, merge: 2, supervisor: 3 }
+const stricter = (a: RoleKind, b: RoleKind): RoleKind =>
+  a === 'write' || b === 'write' ? 'write' : 'read'
 
 /** 允许后就能改文件或执行命令的工具；`Bash` 不论是否带括号规则都算写（design D9）。 */
 const CLAUDE_WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Bash'])
 /**
  * claude-sdk 推断为 read 时 `disallowedTools` 必须逐项列出的工具（design D9）：没有禁用的工具会进入
- * Raindown 审批，可能被 auto 规则或 supervisor 代回复放行。
+ * Raindown 审批，可能被 auto 规则放行。
  */
 export const CLAUDE_READ_REQUIRED_DISALLOWED = [
   'Bash',
@@ -350,16 +301,12 @@ function codexExecWrites(permissions: Record<string, unknown> | undefined): bool
  * - claude-sdk：以下全部满足才是 read，否则 write——`setting_sources` 显式为 `[]`；没有 writable_paths；
  *   权限模式不是 acceptEdits / bypassPermissions / auto；`disallowedTools` 列出
  *   CLAUDE_READ_REQUIRED_DISALLOWED 全部工具；`allowedTools` 中没有 Edit/Write/MultiEdit/NotebookEdit 与任何 Bash 规则；
- * - pr-merge → merge；
  * - 其他执行器（含 fake 与未知类型）按 write 处理；
  * - codex-exec、claude-sdk 的 permissions 中出现推断不认识的键 → write。
  * 这只是配置层判断；read 角色的只读最终由执行器强制（tasks 5.7）。
- * 推断结果永远不是 supervisor：它必须显式声明。
  */
 export function inferRoleKind(role: Pick<Role, 'executor' | 'permissions'>): RoleKind {
   switch (role.executor) {
-    case 'pr-merge':
-      return 'merge'
     case 'codex-exec':
       return codexExecWrites(role.permissions) ? 'write' : 'read'
     case 'claude-sdk':
@@ -369,66 +316,16 @@ export function inferRoleKind(role: Pick<Role, 'executor' | 'permissions'>): Rol
   }
 }
 
-/** 有效类别：声明与推断中更严格者（声明只能收紧）。中枢据此判定建任务与委托的权限。 */
+/** 有效类别：声明与推断中更严格者（声明只能收紧）。中枢据此判定建任务的权限。 */
 export function effectiveRoleKind(role: Pick<Role, 'executor' | 'permissions' | 'kind'>): RoleKind {
   const inferred = inferRoleKind(role)
-  if (!role.kind) return inferred
-  return KIND_RANK[role.kind] >= KIND_RANK[inferred] ? role.kind : inferred
-}
-
-/**
- * 在角色集合中找唯一的 supervisor 角色（按有效类别）：没有返回 null；多于一个返回
- * `multiple_supervisor_roles`；不满足 `supervisorRoleProblem`（必须是只读配置且设 `read_scope: cwd`）返回
- * `supervisor_role_not_read`。失败时中枢不唤醒 supervisor，doctor 报错。
- */
-export function findSupervisorRole(roles: readonly Role[]): Result<Role | null> {
-  const found = roles.filter((r) => effectiveRoleKind(r) === 'supervisor')
-  if (found.length > 1) {
-    return fail(
-      'failure',
-      'multiple_supervisor_roles',
-      `最多只能有一个 kind: supervisor 执行配置，现有：${found.map((r) => r.name).join('、')}`,
-    )
-  }
-  const role = found[0]
-  const problem = role ? supervisorRoleProblem(role) : undefined
-  if (role && problem) {
-    return fail(
-      'failure',
-      'supervisor_role_not_read',
-      `supervisor 执行配置 ${role.name} 不是只读配置：${problem}`,
-      { role: role.name, problem },
-    )
-  }
-  return ok(role ?? null)
-}
-
-/**
- * supervisor 角色必须是只读配置（add-m1-supervisor D6、D14，fail-closed）：执行器为 claude-sdk、
- * 按配置推断的类别为 read（声明的 `kind: supervisor` 不放宽它）、`setting_sources` 显式为 `[]`、
- * `read_scope` 为 `cwd`（会话读不到 `state/` 下的唤醒 token 文件与 `hub.token`）。
- * 返回第一条不满足的原因；满足时返回 undefined。`findSupervisorRole`、doctor 与节点执行器
- * （`failed(supervisor_role_not_read)`）共用。
- */
-export function supervisorRoleProblem(
-  role: Pick<Role, 'executor' | 'permissions' | 'kind'>,
-): string | undefined {
-  if (role.executor !== 'claude-sdk')
-    return `执行器为 ${role.executor}，supervisor 只能用 claude-sdk`
-  const inferred = inferRoleKind(role)
-  if (inferred !== 'read')
-    return `按配置推断的类别为 ${inferred}（writable_paths、写工具或 Bash 允许规则、宽松的权限模式，或未禁用 ${CLAUDE_READ_REQUIRED_DISALLOWED.join('/')}），必须是 read`
-  const p = role.permissions ?? {}
-  const sources = stringList(p.setting_sources)
-  if (!sources || sources.length > 0) return 'permissions.setting_sources 必须显式写成 []'
-  if (p.read_scope !== 'cwd') return 'permissions.read_scope 必须是 cwd'
-  return undefined
+  return role.kind ? stricter(role.kind, inferred) : inferred
 }
 
 /**
  * 审查任务（合同带 `inputs.review`）的执行配置必须是只读配置（fail-closed）：
  * 执行器为 claude-sdk、有效类别为 read、`setting_sources` 显式为 `[]`、`read_scope` 为 `cwd`。
- * 返回第一条不满足的原因；满足时返回 undefined。执行器据此拒绝检出（`review_role_not_read`），doctor 报 error。
+ * 返回第一条不满足的原因；满足时返回 undefined。执行器据此拒绝检出（`review_role_not_read`）。
  */
 export function reviewerRoleProblem(
   role: Pick<Role, 'executor' | 'permissions' | 'kind'>,
@@ -443,11 +340,6 @@ export function reviewerRoleProblem(
   if (p.read_scope !== 'cwd') return 'permissions.read_scope 必须是 cwd'
   return undefined
 }
-
-/** 任务有效类别比较用的次序（merge 与 supervisor 同级，与角色加载时的次序不同）。 */
-const TASK_KIND_RANK: Record<RoleKind, number> = { read: 0, write: 1, merge: 2, supervisor: 2 }
-const stricter = (a: RoleKind, b: RoleKind): RoleKind =>
-  TASK_KIND_RANK[b] > TASK_KIND_RANK[a] ? b : a
 
 /** 角色查找结果中参与类别判定的字段（测试注入的查找可以只给 name 与 creatable_by）。 */
 export type RoleForKind = Pick<Role, 'name'> &

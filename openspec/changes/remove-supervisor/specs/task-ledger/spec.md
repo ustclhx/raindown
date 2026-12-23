@@ -33,6 +33,25 @@
 - **WHEN** 测试分别构造：写入者 hub、带 `automation` 的 `task.created` 带 `wake_plan`；写入者 hub、不带 `automation` 的带 `wake_plan`
 - **THEN** 前者被接受，后者被拒绝
 
+### Requirement: 事件只作用于对应种类的任务
+对已存在的任务，系统 SHALL 先核对作用域为任务的事件是否适用于该任务的种类，再判断状态转换；作用域不是任务的事件（例如收件箱条目的开启与关闭）即使带任务编号也不受此限。托管任务专用的事件（派工、租约、节点上报与续约、带回复重排、请求取消、分支上报、策略变化通知、PR 订阅与输入等）作用于交付任务，或交付任务专用的事件（领取、提交、检查、签收、退回、领取到期、换手、试单观察、试单结束）作用于托管任务时，MUST 被拒绝，错误码为 `wrong_task_kind`，不写入事件。
+
+#### Scenario: 交付任务不能被派工
+- **WHEN** 分别对一张 `queued` 的交付任务写入 `task.started` 与 `lease.granted`
+- **THEN** 两次写入都被拒绝，错误码为 `wrong_task_kind`（而不是 `invalid_transition`），任务保持 `queued`，账本最大序号不变
+
+#### Scenario: 托管任务不能被退回
+- **WHEN** 对一张 `verifying` 的托管任务写入 `task.returned`
+- **THEN** 写入被拒绝，错误码为 `wrong_task_kind`
+
+#### Scenario: 交付任务的收件箱条目照常开关
+- **WHEN** 交付任务提问后被回答，收件箱写入带该任务编号的 `inbox.item_created` 与 `inbox.item_closed`，之后重建投影
+- **THEN** 两条事件都写入成功，条目先开后关，重建成功且结果一致
+
+#### Scenario: 托管任务不能换手
+- **WHEN** 对一张 `running` 的托管任务写入 `task.handed_off` 或 `task.claim_expired`
+- **THEN** 写入被拒绝，错误码为 `wrong_task_kind`
+
 ## ADDED Requirements
 
 ### Requirement: 非使用者建任务的验收命令

@@ -123,7 +123,7 @@ test('相同请求在两份库的完整响应相同，标识变体、限量排�
       ])
     }
   }
-  for (const actor of ['user', 'codex', 'supervisor', 'workspace', 'degraded']) {
+  for (const actor of ['user', 'codex', 'workspace', 'degraded']) {
     const user = actor === 'user'
     const view = async (home: string) => {
       const ctx = {

@@ -164,14 +164,6 @@ describe('init', () => {
     expect(snapshot(h.demoHome)).toEqual(before)
   })
 
-  test('主管关闭', async () => {
-    const h = harness()
-    await main(['init'], h.deps)
-    const ws = await loadWorkspaces(h.demoHome)
-    if (!ws.ok) throw new Error('加载失败')
-    expect(ws.data.workspaces.find((w) => w.ref === 'ws/demo')?.supervisor.enabled).toBe(false)
-  })
-
   test('没有通知渠道，也没有密钥文件', async () => {
     const h = harness()
     await main(['init'], h.deps)

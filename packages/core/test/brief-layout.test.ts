@@ -224,7 +224,6 @@ class Ledger {
         recommended: '甲',
       },
       basis: 'reported',
-      no_delegate: true,
     })
   }
   reply(n: number, text: string) {

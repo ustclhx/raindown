@@ -67,9 +67,7 @@
             "enum": [
               "approve",
               "deny",
-              "reply",
-              "accept",
-              "reject"
+              "reply"
             ],
             "description": "条目上可用的操作"
           }

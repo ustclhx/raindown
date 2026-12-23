@@ -16,7 +16,7 @@ import { dailyCron, isQuiet, nextDeferredAt, quietEnd } from './cadence.ts'
  *
  * - **静默顺延**：静默时段内生成的 Interrupt 条目与日报条目写 `inbox.item_updated(deferred_until)`，
  *   到点由定时器唤醒推送；
- * - **定时唤醒**：用调度器的内部规则（id 以 `inbox:` 开头，不写进 schedules.yaml）在 Decide 时间点、
+ * - **定时唤醒**：用调度器的内部规则（id 以 `inbox:` 开头）在 Decide 时间点、
  *   静默时段结束唤醒，交给渠道管理器按 `planPushes` 推送；
  * - **日报**（add-observations-and-triage D1、D16）：`report:daily` 在摘要时间算前一天的日报，取代原来的
  *   `inbox:digest` 生成的摘要。只有要看一眼时才生成 `rpt.<日报日期>` 条目并推送，全部正常的一天不进收件箱、

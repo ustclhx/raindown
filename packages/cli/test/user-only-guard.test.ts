@@ -421,7 +421,7 @@ describe('本人专用守卫', () => {
     const { home, requests } = await setup()
     for (const op of userOnlyOps()) {
       const before = snapshot(home)
-      for (const actor of ['claude', 'supervisor']) {
+      for (const actor of ['claude', 'codex']) {
         const out = await runCli([...argvOf(op), '--json', '--actor', actor], commands)
         expect(out.exitCode).toBe(1)
         expect(JSON.parse(out.stdout)).toMatchObject({ ok: false, error: { code: 'user_only' } })

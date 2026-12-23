@@ -4,7 +4,6 @@ import {
   HubClient,
   listTasksData,
   okBody,
-  readOperation,
   renderPrEventInput,
   taskSectionData,
 } from '@raindown/core'
@@ -254,9 +253,8 @@ describe('按序号读事件', () => {
     )
     expect(facts.chars).toBe(text.length)
     expect(facts.text.length).toBeLessThan(text.length)
-    const pointer = readOperation.parse(facts.read)
-    if (pointer.op !== 'event_get') throw new Error('不是事件指针')
-    expect(must(await s.client.getEvent(pointer.args.seq)).event).toMatchObject({
+    expect(facts.read).toEqual({ op: 'event_get', args: { seq: mine.seq } })
+    expect(must(await s.client.getEvent(facts.read.args.seq)).event).toMatchObject({
       type: 'pr.event',
       payload: { text, actor: 'acme' },
     })

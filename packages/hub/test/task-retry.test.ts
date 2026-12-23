@@ -163,7 +163,7 @@ describe('task_retry', () => {
         error: { kind: 'usage', code: 'invalid_arguments', details: { field: 'reason' } },
       })
     }
-    for (const actor of ['codex', 'supervisor', 'node:n1']) {
+    for (const actor of ['codex', 'node:n1']) {
       expect(code(await e.tasks.retryTask(target.id, { actor, reason: '再来' }))).toBe(
         'role_not_allowed',
       )
@@ -396,13 +396,11 @@ describe('task_retry', () => {
     })
     expect(response.status).toBe(400)
     expect(taskRetryOp.input.safeParse({ id: target.id, reason: '' }).success).toBe(false)
-    expect(taskRetryOp.input.safeParse({ id: target.id, requested_by: 'supervisor' }).success).toBe(
-      false,
-    )
+    expect(taskRetryOp.input.safeParse({ id: target.id, requested_by: 'user' }).success).toBe(false)
     const spoof = await e.app.request(`/v1/tasks/${target.id}/retry`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${testToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reason: '恢复', requested_by: 'supervisor' }),
+      body: JSON.stringify({ reason: '恢复', requested_by: 'user' }),
     })
     expect(spoof.status).toBe(400)
   })

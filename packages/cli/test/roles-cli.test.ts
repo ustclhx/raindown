@@ -155,7 +155,7 @@ describe('raindown role', () => {
 
   test('保留标识 invalid_role；不存在的项目 unknown_workspace；改成空 400', async () => {
     await setup()
-    for (const id of ['user', 'supervisor', 'hub', 'scheduler', 'credential', 'trial', 'show']) {
+    for (const id of ['user', 'hub', 'scheduler', 'credential', 'trial', 'show']) {
       const r = await cli(
         'role',
         'add',

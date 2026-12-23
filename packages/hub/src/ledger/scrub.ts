@@ -59,7 +59,6 @@ export const FREE_TEXT_FIELDS: Partial<Record<EventType, readonly FieldPath[]>> 
   'task.done': RESULT_TEXT,
   'task.failed': [...RESULT_TEXT, ['message']],
   'task.cancelled': [...RESULT_TEXT, ['reason']],
-  // request.command 与 policy.decided 的 request.command 同样按自由文本脱敏，两者仍可逐字比较（D15）。
   'task.reported': [
     ['summary'],
     ['question'],
@@ -81,19 +80,11 @@ export const FREE_TEXT_FIELDS: Partial<Record<EventType, readonly FieldPath[]>> 
     ['message'],
     ['tail', '*'],
     ['diff_stat'],
-    ['request', 'command'],
-    ['request', 'paths', '*'],
-    ['request', 'reason'],
   ],
   'task.unblocked': [['note']],
   'task.reply_dropped': [['message']],
   'task.out_of_band': [['command'], ['message']],
-  'task.replied': [
-    ['text'],
-    ['reason'],
-    ['matched_rules', '*', 'rule', 'when', 'command_prefix'],
-    ['matched_rules', '*', 'rule', 'when', 'paths', '*'],
-  ],
+  'task.replied': [['text']],
   'task.requeued': [['note'], ['retry_reason']],
   'task.cancel_requested': [['reason']],
   // 收件箱条目的文字会外发到渠道（notify-channel "外发内容脱敏"），入账前就按自由文本处理。
@@ -139,7 +130,6 @@ export const FREE_TEXT_LIMITS: Partial<Record<EventType, Readonly<Record<string,
     'question.options.*.description': PROTOCOL_MESSAGE_MAX,
     'question.recommended': 100,
     diff_stat: DIFF_STAT_MAX,
-    'request.reason': 2000,
   },
   'task.requeued': { retry_reason: PROTOCOL_MESSAGE_MAX },
   'inbox.item_created': { title: INBOX_TITLE_MAX, body: INBOX_BODY_MAX },
@@ -216,8 +206,7 @@ export function scrubPayload(
       out,
       path,
       // 策略命令先在协议上限内脱敏，再裁剪审计文本，避免 2000 字符边界切断 token。
-      type === 'policy.decided' ||
-        (type === 'task.blocked' && path[0] === 'request' && path[1] !== 'reason')
+      type === 'policy.decided'
         ? (s) => clipText(sanitizeText(s, PROTOCOL_MESSAGE_MAX), 2000)
         : max === undefined
           ? redactSecrets

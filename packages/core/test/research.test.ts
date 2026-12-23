@@ -231,7 +231,7 @@ describe('删除只有本人', () => {
     const h = await home()
     const w = await writeResearch(h, input(), { writer: USER, now: NOW })
     if (!w.ok) throw new Error(w.error.code)
-    for (const actor of ['codex', 'supervisor', 'role:fr']) {
+    for (const actor of ['codex', 'role:fr']) {
       const r = await removeResearch(h, w.data.id, { actor })
       expect([actor, r.ok ? 'ok' : r.error.code]).toEqual([actor, 'ai_forbidden_file'])
     }

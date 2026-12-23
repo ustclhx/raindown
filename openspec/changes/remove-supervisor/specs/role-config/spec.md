@@ -42,7 +42,7 @@
 - **THEN** 前者加载报错，写明文件、字段与可用的值；`dev` 照常可用
 
 ### Requirement: pr-reviewer 默认执行配置
-`raindown init` SHALL 生成 `pr-reviewer`（claude-sdk，只读，`read_scope: cwd`）模板，不覆盖已有文件；MUST NOT 生成 `supervisor`、`merger` 的执行配置与提示词，`dev` 与 `pr-reviewer` 模板的 `creatable_by` MUST NOT 出现 `supervisor`，`policies.yaml` 与 `schedules.yaml` 的模板里 MUST NOT 有主管的示例。
+`raindown init` SHALL 生成 `pr-reviewer`（claude-sdk，只读，`read_scope: cwd`）模板，不覆盖已有文件；MUST NOT 生成 `supervisor`、`merger` 的执行配置与提示词，`dev` 与 `pr-reviewer` 模板的 `creatable_by` MUST NOT 出现 `supervisor`，`policies.yaml` 的模板里 MUST NOT 有主管的示例；MUST NOT 生成 `schedules.yaml`。
 
 #### Scenario: 新建数据目录
 - **WHEN** 在空目录运行 `raindown init`

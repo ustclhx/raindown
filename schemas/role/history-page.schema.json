@@ -1587,14 +1587,11 @@
                               "manual",
                               "input"
                             ],
-                            "description": "lease_expired：允许重试的任务租约过期；manual：人或 supervisor 重新排队；input：已结束任务因名单内用户的 PR 评论恢复（harness-neutral 8.5，只由中枢写入）"
+                            "description": "lease_expired：允许重试的任务租约过期；manual：本人重新排队；input：已结束任务因名单内用户的 PR 评论恢复（harness-neutral 8.5，只由中枢写入）"
                           },
                           "requested_by": {
                             "type": "string",
-                            "enum": [
-                              "user",
-                              "supervisor"
-                            ]
+                            "const": "user"
                           },
                           "retry_reason": {
                             "type": "string",

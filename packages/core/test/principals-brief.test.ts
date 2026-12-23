@@ -206,7 +206,6 @@ class Ledger {
         recommended: '甲',
       },
       basis: 'reported',
-      no_delegate: true,
     })
   }
   reply(n: number, text: string) {
@@ -406,14 +405,13 @@ const fiveTextFields = () =>
   Array.from({ length: 5 }, (_, i) => ({ name: `t_${i}`, type: 'text', text: FULL_TEXT }))
 
 describe('角色看到的事件经过净化（D6）', () => {
-  test('白名单之外的事件全部滤掉：收件箱、主管、策略、试单、托管执行', () => {
+  test('白名单之外的事件全部滤掉：收件箱、策略、试单、托管执行', () => {
     const hidden = EVENT_TYPES.filter(
       (t) => !(ROLE_VISIBLE_EVENT_TYPES as readonly string[]).includes(t),
     )
     for (const name of [
       'inbox.item_created',
       'inbox.item_closed',
-      'supervisor.answered',
       'policy.decided',
       'task.trial_observed',
       'task.trial_finished',
@@ -442,7 +440,6 @@ describe('角色看到的事件经过净化（D6）', () => {
       message: '缺权限',
       missing: '仓库权限',
       basis: 'reported',
-      no_delegate: true,
     })
     l.push('task.unblocked', 'user', {})
     l.submitted('alpha', 1, 2, '补了证据')
@@ -1410,7 +1407,7 @@ describe('历史分页能读完（D8）', () => {
       { item_id: 'blk.1', level: 'decide', source: 'task', source_ref: TASK, title: 'x' },
       'none',
     )
-    l.push('inbox.item_closed', 'hub', { item_id: 'blk.1', reason: 'answered' }, 'none')
+    l.push('inbox.item_closed', 'hub', { item_id: 'blk.1', reason: 'task_running' }, 'none')
     l.claimed('alpha', 1)
     expect(l.events.map((e) => [e.seq, roleEventView(e) !== null])).toEqual([
       [1, true],
@@ -1597,7 +1594,6 @@ function randomCase(seed: number) {
           reason: 'other',
           message: r.text(1, 3000),
           basis: 'reported',
-          no_delegate: true,
         })
         l.push('task.unblocked', 'user', {})
         break

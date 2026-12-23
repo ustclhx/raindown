@@ -1,14 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
-import {
-  eventReadPointer,
-  HubClient,
-  type LedgerEvent,
-  okBody,
-  readOperation,
-  showTaskData,
-  taskReadPointer,
-  taskSectionData,
-} from '@raindown/core'
+import { HubClient, type LedgerEvent, okBody, showTaskData, taskSectionData } from '@raindown/core'
 import { createHubApp, createTaskRoutes, createTaskService } from '../src/index.ts'
 import { anyRole, drafts, must, startTask, sys, tempLedger, WS } from './ledger-helpers.ts'
 import { authHeaders, testToken } from './server-fixtures.ts'
@@ -81,9 +72,7 @@ test('event_get 保留未知事件，遮蔽历史内容中的疑似密钥；读�
     token: testToken,
     fetch: async (request) => s.app.request(new URL(request.url).pathname, request),
   })
-  const pointer = eventReadPointer(100)
-  expect(readOperation.safeParse(pointer.read).success).toBe(true)
-  const result = must(await client.getEvent(pointer.read.args.seq))
+  const result = must(await client.getEvent(100))
   expect(result.event.type).toBe('future.context')
   expect(result.event.payload).toEqual({ nested: { text: '旧记录 Bearer [REDACTED:bearer]' } })
 })
@@ -106,8 +95,6 @@ test('task_show 默认保持完整；分段分页可追回全部终端片段并�
   let reconstructed = ''
   let offset = 0
   do {
-    const pointer = taskReadPointer('task-1', 'tail', offset)
-    expect(readOperation.safeParse(pointer.read).success).toBe(true)
     const query = new URLSearchParams({ section: 'tail', offset: String(offset), limit: '100' })
     const { data } = okBody(taskSectionData).parse(
       await (await s.read(`/v1/tasks/task-1?${query}`)).json(),

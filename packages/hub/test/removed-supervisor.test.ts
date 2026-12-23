@@ -2,13 +2,13 @@ import { afterEach, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { initRaindownHome, raindownPaths } from '@raindown/core'
+import { initRaindownHome, openDatabase, raindownPaths } from '@raindown/core'
 import { type EventInput, openLedger, type RunningHub, runHub } from '../src/index.ts'
 import { contract, drafts, must } from './ledger-helpers.ts'
 
 /**
- * 旧主管去掉之后（remove-supervisor 第 8、10 节）：旧接口没有了；旧账本里主管留下的条目仍能看、能忽略；
- * 旧的唤醒任务领不到主管凭据、建不了也重试不了任务；代答的判断正文不进收件箱；没人能替本人写回复。
+ * 旧主管去掉之后（remove-supervisor 第 8、10、11 节）：旧接口没有了；
+ * 不认识的旧事件跳过；旧的唤醒任务领不到主管凭据、建不了也重试不了任务；代答的判断正文不进收件箱；没人能替本人写回复。
  */
 const cleanups: (() => Promise<void> | void)[] = []
 afterEach(async () => {
@@ -69,12 +69,27 @@ test('删掉的接口：本人带着合法令牌请求也是没有这个接口�
 /** 主管当时的判断正文：只该本人看的内容，任何非本人的读取里都不能出现。 */
 const JUDGED = '主管判断：选 A，因为 B 已废弃'
 
-/** 旧版中枢写下的历史：一张唤醒任务、一次委托又转交的卡住，和主管留下的三种条目。 */
+/** 旧版中枢写下的历史：一张唤醒任务、一次委托又转交的卡住，和代答的判断正文。 */
 async function seedOldHistory(home: string) {
-  const ledger = await openLedger(raindownPaths(home).ledgerDb)
+  const path = raindownPaths(home).ledgerDb
+  const ledger = await openLedger(path)
   const WS = 'ws/demo'
-  const append = (actor: string, ...events: unknown[]) =>
-    must(ledger.appendMany(events as EventInput[], { actor }))
+  // 现在的写入接口不收旧类型、旧字段和旧来源，历史直接写进事件表再重建投影。
+  const db = await openDatabase(path)
+  const insert = db.prepare(
+    'INSERT INTO events (ts, type, workspace, task_id, actor, payload_json) VALUES (?, ?, ?, ?, ?, ?)',
+  )
+  const append = (actor: string, ...events: unknown[]) => {
+    for (const e of events as { [k: string]: unknown }[])
+      insert.run(
+        '2026-11-06T00:00:00.000Z',
+        e.type as string,
+        (e.workspace as string) ?? null,
+        (e.task_id as string) ?? null,
+        actor,
+        JSON.stringify(e.payload),
+      )
+  }
   append(
     'hub',
     {
@@ -154,69 +169,12 @@ async function seedOldHistory(home: string) {
     workspace: WS,
     payload: { block_seq, reason: 'timeout' },
   })
-  for (const [item_id, source, title, actions] of [
-    ['ask.old', 'supervisor', '旧提问：先做哪个？', ['reply']],
-    ['tp.old', 'task_proposal', '旧提案：换一个日志库', ['accept', 'reject']],
-    ['mr.old', 'merge_request', '旧合并请求：第 7 号', ['approve', 'deny']],
-  ] as const)
-    append('hub', {
-      type: 'inbox.item_created',
-      workspace: WS,
-      payload: { item_id, source, source_ref: item_id, level: 'decide', title, actions },
-    })
+  db.close()
+  must(ledger.rebuild())
   ledger.close()
 }
 
-test('旧账本里主管留下的条目和历史：页面照常打开，条目看得到、能忽略，别的操作说明不支持', async () => {
-  const home = await tempHome()
-  await seedOldHistory(home)
-  const { hub, auth } = await start(home)
-  const code = (await (
-    await fetch(`${hub.url}/v1/ui/login-code`, { method: 'POST', headers: auth, body: '{}' })
-  ).json()) as { data: { login_path: string } }
-  const login = await fetch(`${hub.url}${code.data.login_path}`, { redirect: 'manual' })
-  const Cookie = (login.headers.get('set-cookie') ?? '').split(';')[0] ?? ''
-  const page = async (path: string) => {
-    const r = await fetch(`${hub.url}${path}`, { headers: { Cookie } })
-    expect([path, r.status]).toEqual([path, 200])
-    return r.text()
-  }
-  const inbox = await page('/ui/inbox')
-  for (const title of [
-    '旧提问：先做哪个？',
-    '旧提案：换一个日志库',
-    '旧合并请求：第 7 号',
-    '用哪个分支？',
-  ])
-    expect(inbox).toContain(title)
-  expect(inbox).not.toMatch(/supervisor 处理中|主管/)
-  await page('/ui/board')
-  await page('/ui/tasks/t-stuck')
-  await page('/ui/tasks/t-wake')
-
-  const act = async (id: string, action: string) => {
-    const r = await fetch(`${hub.url}/v1/inbox/${id}/act`, {
-      method: 'POST',
-      headers: auth,
-      body: JSON.stringify({ action, ...(action === 'reply' ? { text: '先做第一个' } : {}) }),
-    })
-    const body = (await r.json()) as { ok: boolean; error?: { code: string } }
-    return body.ok ? 'ok' : body.error?.code
-  }
-  for (const [id, action] of [
-    ['ask.old', 'reply'],
-    ['tp.old', 'accept'],
-    ['mr.old', 'approve'],
-  ] as const) {
-    expect([id, await act(id, action)]).toEqual([id, 'action_not_available'])
-    expect([id, await act(id, 'dismiss')]).toEqual([id, 'ok'])
-  }
-  const left = await page('/ui/inbox')
-  expect(left).not.toContain('旧提问：先做哪个？')
-  expect(left).toContain('用哪个分支？')
-})
-
-test('旧账本里代答的判断正文：收件箱条目里没有；非本人读收件箱只看到原问题', async () => {
+test('代答的判断正文是不认识的旧事件：不进收件箱，谁读收件箱都只看到原问题', async () => {
   const home = await tempHome()
   await seedOldHistory(home)
   const { hub, auth } = await start(home)
@@ -264,7 +222,7 @@ test('旧的唤醒任务：领到的只是普通派工凭证，不能建任务�
   const attempts: [Record<string, string>, number, string][] = [
     [held, 403, 'forbidden'],
     [{ ...held, 'X-Raindown-Actor': 'supervisor' }, 403, 'actor_mismatch'],
-    [{ ...auth, 'X-Raindown-Actor': 'supervisor' }, 403, 'reserved_actor'],
+    [{ ...auth, 'X-Raindown-Actor': 'hub' }, 403, 'reserved_actor'],
     [unknown, 401, 'unauthorized'],
   ]
   for (const [headers, status, code] of attempts)

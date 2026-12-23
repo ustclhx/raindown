@@ -23,7 +23,7 @@ afterEach(async () => {
 
 const rule: IndexedPolicyRule = {
   rule_index: 0,
-  rule: { scope: WS, action: 'tool:Bash', level: 'supervisor' },
+  rule: { scope: WS, action: 'tool:Bash', level: 'draft-approve' },
 }
 const otherRule: IndexedPolicyRule = {
   rule_index: 1,
@@ -398,7 +398,6 @@ async function userApproval(id: string) {
           reason: 'awaiting_approval',
           message: '等待测试授权',
           lease_held: true,
-          request: { tool: 'Bash', command: 'bun test', reason: '测试' },
         },
       },
       { actor: 'node:n1' },

@@ -291,13 +291,12 @@ describe('codex-orca 监控循环中的预检', () => {
     const { precheck, calls } = stub(ALLOW)
     const s = await start([APPROVAL, APPROVAL, tuiFixture('working')], precheck)
     await s.poll(1)
-    // 命令在 Orca worktree 中执行（D15 command_cwd），弹窗的 Reason 一并带上（只用于请求文本）。
+    // 命令在 Orca worktree 中执行（D15 command_cwd）。
     expect(calls).toEqual([
       {
         tool: CODEX_ORCA_PRECHECK_TOOL,
         command: COMMAND,
         cwd: h?.worktree as string,
-        reason: '当前沙箱为只读，是否授权执行 mkdir -p /tmp/raindown-tui-probe-dir2 创建目录？',
       },
     ])
     expect(s.enters()).toHaveLength(1)

@@ -4,16 +4,17 @@ import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { z } from 'zod'
 import { rulesConfigProblems } from './automation/config.ts'
-import { loadNodeConfig } from './daemon/config.ts'
+import { loadChannelsConfig } from './channels/config.ts'
+import { loadHubConfig, loadNodeConfig } from './daemon/config.ts'
 import { checkDaemonPlists, LEGACY_DAEMON_LABELS, launchAgentsDirectory } from './daemon/plist.ts'
 import { listDeliverables } from './deliverables/load.ts'
 import { NO_REGISTERED_SECRETS, type RegisteredSecrets } from './deliverables/secrets.ts'
-import { checkPatrolRules } from './doctor-patrol.ts'
 import { type DoctorSdk, inspectClaudeSdk } from './doctor-sdk.ts'
 import { countLegacyProposals, scanBrain } from './entries.ts'
 import type { execCommand } from './git.ts'
 import { isRepoRoot } from './git.ts'
 import { type Env, GIT_REPOS, type RaindownHomeSource, raindownPaths } from './home.ts'
+import { loadInboxConfig } from './inbox/config.ts'
 import { roleSandboxInfo } from './isolation/capability.ts'
 import { describeIsolationStatus, isolationStatusRows } from './isolation/probe.ts'
 import {
@@ -37,19 +38,17 @@ import {
   CLAUDE_SDK_KNOWN_PERMISSION_KEYS,
   CODEX_EXEC_KNOWN_PERMISSION_KEYS,
   CODEX_EXEC_READ_SAFE_CONFIG_KEYS,
-  canCreateRole,
   effectiveRoleKind,
-  findSupervisorRole,
   inferRoleKind,
   KNOWN_EXECUTORS,
   loadRoles,
   type Role,
-  SUPERVISOR_ACTOR,
 } from './roles.ts'
 import type { GithubConfig } from './schema/github.ts'
-import type { SupervisorConfig } from './schema/supervisor.ts'
+import { listSources } from './sources/load.ts'
 import { brainAgentsMd } from './templates.ts'
-import { loadWorkspaces, reviewerRoleIssues } from './workspaces.ts'
+import { issueText } from './validation-issue.ts'
+import { loadWorkspaces } from './workspaces.ts'
 
 /** gitleaks 需 staged/stdin；Codex 需 exec --json/resume；Codex、Orca 下限取已验证的 fixture 版本。 */
 export const MIN_VERSIONS = {
@@ -228,11 +227,11 @@ const NODE_DAEMON_LABEL = 'dev.raindown.node'
 
 /**
  * 节点服务 spawn 执行器时用的外部命令，以及依赖它的执行器。
- * gh：codex-orca 结束时确认 PR、pr-merge 合并与流水线确认、claude-sdk 审查前准备。
+ * gh：codex-orca 结束时确认 PR、claude-sdk 审查前准备。
  */
 const NODE_SERVICE_TOOLS: readonly { name: string; executors: readonly string[] | 'all' }[] = [
   { name: 'git', executors: 'all' },
-  { name: 'gh', executors: ['codex-orca', 'pr-merge', 'claude-sdk'] },
+  { name: 'gh', executors: ['codex-orca', 'claude-sdk'] },
   { name: 'codex', executors: ['codex-orca', 'codex-exec'] },
   { name: 'orca', executors: ['codex-orca'] },
 ]
@@ -910,7 +909,7 @@ export async function runDoctor(
       checks.push({
         id: `roles.config.${error.file}.${error.field ?? ''}`,
         ok: false,
-        message: `${error.file}${error.field ? `：${error.field}` : ''}：${error.message}`,
+        message: `${error.file}：${issueText(error)}`,
         hint: '修正执行配置后重新运行 raindown doctor',
       })
     }
@@ -922,9 +921,7 @@ export async function runDoctor(
         message: `config/roles/${role.name}.yaml：executor ${role.executor}${known ? '' : ' 不存在'}`,
         ...(known ? {} : { hint: `将 executor 改为 ${KNOWN_EXECUTORS.join('、')} 之一` }),
       })
-      // supervisor 与 merge 类别的任务由中枢按类别限定创建者（hub / user），不看 creatable_by。
-      const byKind = ['supervisor', 'merge'].includes(effectiveRoleKind(role))
-      if (!role.creatable_by?.length && !byKind) {
+      if (!role.creatable_by?.length) {
         checks.push({
           id: `role.${role.name}.creatable_by`,
           ok: false,
@@ -973,8 +970,8 @@ export async function runDoctor(
     }
   }
 
-  checks.push(...(await checkWorkspaces(home, roles.ok ? roles.data.roles : undefined)))
-  checks.push(...(await checkPatrolRules(home, roles.ok ? roles.data.roles : undefined)))
+  checks.push(...(await checkWorkspaces(home)))
+  checks.push(...(await configFileChecks(home)))
 
   const used = roles.ok ? await rolesInUse(home, roles.data.roles, opts) : []
   checks.push(...(await checkExecutors(used, env, opts, run, find)))
@@ -1018,11 +1015,12 @@ export async function runDoctor(
       opts.resolveDarwinUserCacheDir,
     )),
   )
-  if (opts.isolationNodes) {
+  // hub.yaml 或 node.yaml 写错时中枢、节点起不来，上面已经报了；先改好再看自检结果，不建议去启动它们。
+  const nodeConfig = await loadNodeConfig(home)
+  if (opts.isolationNodes && nodeConfig.ok && (await loadHubConfig(home)).ok) {
     const usedExecutors = new Set(used.map((role) => role.executor))
     // 主动打开了隔离开关的，照常报警告。
-    const nodeConfig = await loadNodeConfig(home)
-    const enforced = nodeConfig.ok && nodeConfig.data.isolation.enforce
+    const enforced = nodeConfig.data.isolation.enforce
     checks.push(
       ...(await isolationProbeChecks(
         opts.isolationNodes,
@@ -1066,7 +1064,7 @@ export async function runDoctor(
 
 /**
  * 本机节点的外层 seatbelt 开关（`config/node.yaml` 的 `isolation.enforce`，审查第一轮 L3）：
- * 打开但不在 macOS 上时明确提示“未施加”；node.yaml 读取失败由节点启动时报告，这里不重复。
+ * 打开但不在 macOS 上时明确提示“未施加”。node.yaml 写错时节点起不来，这里报出文件、字段和怎么改。
  * 写白名单的追加目录 `isolation.extra_write`（tasks 4.6）不为空时逐条显示，并按受保护的 raindown-home 与持久化位置预先检查
  * （完整检查在每次启动 harness 前计算隔离清单时进行，不合法时任务以 `isolation_extra_write_invalid` 失败）。
  */
@@ -1078,7 +1076,17 @@ export async function isolationSwitchChecks(
   resolveCacheDir: () => Promise<DarwinUserCacheDirResolution> = () => resolveDarwinUserCacheDir(),
 ): Promise<DoctorCheck[]> {
   const config = await loadNodeConfig(home)
-  if (!config.ok) return []
+  if (!config.ok) {
+    return [
+      {
+        id: 'config.node.yaml',
+        ok: false,
+        severity: 'error',
+        message: config.error.message,
+        hint: '按上面的说明改好 config/node.yaml；改好之前节点起不来，托管任务不会执行',
+      },
+    ]
+  }
   const checks: DoctorCheck[] = []
   const extra = config.data.isolation.extra_write
   if (extra.length > 0) {
@@ -1227,20 +1235,66 @@ export async function isolationProbeChecks(
   return checks
 }
 
-/** supervisor 设置的一行摘要（add-m1-supervisor 1.2：doctor 显示）。 */
-export function describeSupervisorConfig(c: SupervisorConfig): string {
-  if (!c.enabled) return '未启用'
-  const l = c.limits
-  return [
-    '启用（需要 kind: supervisor 执行配置才会唤醒）',
-    `自动合并 ${c.auto_merge ? '开' : '关'}`,
-    `合并方式 ${c.merge_method}`,
-    `无检查时${c.allow_no_checks ? '允许' : '不允许'}合并`,
-    `审查执行配置 ${c.reviewer_roles.join('、')}`,
-    `代回复 ${c.delegate_replies ? `开（超时 ${c.reply_timeout_s}s）` : '关'}`,
-    `observe：代答 ${c.observe.replies ? '开' : '关'}、代批 ${c.observe.approvals ? '开' : '关'}、自主工作 ${c.observe.autonomous ? '开' : '关'}`,
-    `上限：每次唤醒 ${l.tasks_per_wake} 个任务，每天 ${l.wakes_per_day} 次唤醒（autonomous ${l.autonomous_wakes_per_day}、reply ${l.reply_wakes_per_day}），链深 ${l.chain_depth}，审查 ${l.review_rounds} 轮，未答提问 ${l.open_questions}`,
-  ].join('；')
+/**
+ * 其余配置文件（`hub.yaml`、`inbox.yaml`、`channels.yaml`、`sources/`）写错时报出文件、字段和怎么改；写对了不占行。
+ * `node.yaml` 在 `isolationSwitchChecks` 里报；策略、执行配置、角色、项目、交付约定各有自己的检查。
+ */
+async function configFileChecks(home: string): Promise<DoctorCheck[]> {
+  const checks: DoctorCheck[] = []
+  const report = (id: string, message: string, hint: string) =>
+    checks.push({ id: `config.${id}`, ok: false, severity: 'error', message, hint })
+  const hub = await loadHubConfig(home)
+  if (!hub.ok) {
+    report(
+      'hub.yaml',
+      hub.error.message,
+      '按上面的说明改好 config/hub.yaml；改好之前中枢起不来，其他命令也连不上中枢',
+    )
+  }
+  const inbox = await loadInboxConfig(home)
+  if (!inbox.ok) {
+    report(
+      'inbox.yaml',
+      inbox.error.message,
+      '按上面的说明改好 config/inbox.yaml；改好之前里面的收件箱设置都不生效',
+    )
+  } else {
+    inbox.data.errors.forEach((issue, i) => {
+      report(
+        `inbox.yaml.${issue.field ?? i}`,
+        `${issue.file}：${issueText(issue)}`,
+        '按上面的说明改好 config/inbox.yaml；改好之前这一条不生效，其他设置照常',
+      )
+    })
+  }
+  const channels = await loadChannelsConfig(home)
+  if (!channels.ok) {
+    report(
+      'channels.yaml',
+      channels.error.message,
+      '按上面的说明改好 config/channels.yaml，再重启中枢；改好之前收不到 Telegram 消息',
+    )
+  }
+  const sources = await listSources(home)
+  if (sources.dir.state === 'unsafe') {
+    report(
+      'sources',
+      `数据源目录不能用：${sources.dir.reason}`,
+      '数据源目录必须是数据目录 config/ 下的普通文件夹；把它改回普通文件夹后再检查',
+    )
+  }
+  for (const entry of sources.entries) {
+    if (entry.ok) continue
+    const file = `config/sources/${entry.file}`
+    report(
+      `sources.${entry.file}`,
+      `数据源 ${file} 有问题：${entry.problems
+        .map((p) => (p.path ? `${p.path} ${p.message}` : p.message))
+        .join('；')}`,
+      `按上面的说明改好 ${file}；改好之前这个数据源不收数据，也不探测`,
+    )
+  }
+  return checks
 }
 
 /** github 设置的一行摘要（harness-neutral 8.2：doctor 显示）。 */
@@ -1262,56 +1316,18 @@ export function describeGithubConfig(c: GithubConfig): string {
   ].join('；')
 }
 
-/** workspace 定义文件的问题与每个 workspace 的 supervisor 设置。 */
-async function checkWorkspaces(home: string, roles?: Role[]): Promise<DoctorCheck[]> {
+/** 项目文件的问题与每个项目的 GitHub 设置。 */
+async function checkWorkspaces(home: string): Promise<DoctorCheck[]> {
   const loaded = await loadWorkspaces(home)
   if (!loaded.ok) return [{ id: 'workspaces.config', ok: false, message: loaded.error.message }]
-  // 审查角色必须是只读配置（D10）：否则执行器拒绝审查任务、结论不会产生。
-  const reviewers: DoctorCheck[] = roles
-    ? reviewerRoleIssues(loaded.data.workspaces, roles).map((issue) => ({
-        id: `workspaces.config.${issue.file}.${issue.field ?? ''}.${issue.code}`,
-        ok: false,
-        severity: 'error' as const,
-        message: `${issue.file}：${issue.field}：${issue.message}`,
-        hint: `审查执行配置参考 raindown init 生成的 pr-reviewer.yaml（kind: read、setting_sources: []、read_scope: cwd）；${claudeReadHint}`,
-      }))
-    : []
   const checks: DoctorCheck[] = loaded.data.issues.map((issue) => ({
     id: `workspaces.config.${issue.file}.${issue.field ?? ''}`,
     ok: false,
-    message: `${issue.file}${issue.field ? `：${issue.field}` : ''}：${issue.message}`,
+    message: `${issue.file}：${issueText(issue)}`,
     hint: '按上面的说明改好这个项目文件，再运行 raindown doctor；改好之前这个项目不能用',
   }))
-  for (const issue of loaded.data.warnings) {
-    checks.push({
-      id: `workspaces.config.${issue.file}.${issue.field ?? ''}`,
-      ok: false,
-      severity: 'warning',
-      message: `${issue.file}${issue.field ? `：${issue.field}` : ''}：${issue.message}（supervisor 视为未启用）`,
-      hint: '修正 supervisor 段后重新运行 raindown doctor；该 workspace 其余配置照常生效',
-    })
-  }
-  const supervisor = roles && findSupervisorRole(roles)
-  const available = supervisor?.ok && supervisor.data
   for (const ws of loaded.data.workspaces) {
-    if (ws.file === null) {
-      checks.push({
-        id: `workspace.${ws.id}.supervisor`,
-        ok: true,
-        severity: 'info',
-        message: `${ws.ref} supervisor：未启用（global 不启用 supervisor，不唤醒、不代回复）`,
-      })
-      continue
-    }
-    checks.push({
-      id: `workspace.${ws.id}.supervisor`,
-      ok: true,
-      severity: 'info',
-      message:
-        ws.supervisor.enabled && !available
-          ? `${ws.ref} supervisor：没有可用的主管执行配置，不会唤醒主管或代回复`
-          : `${ws.ref} supervisor：${describeSupervisorConfig(ws.supervisor)}`,
-    })
+    if (ws.file === null) continue
     if (ws.github.watch || ws.github.allowed_users !== undefined) {
       checks.push({
         id: `workspace.${ws.id}.github`,
@@ -1346,23 +1362,9 @@ async function checkWorkspaces(home: string, roles?: Role[]): Promise<DoctorChec
         hint: `在 config/workspaces/${ws.id}.yaml 的 repos 中登记仓库，或设置 github.watch: false`,
       })
     }
-    // 唤醒任务以登记仓库为工作目录：没有仓库时视为不可唤醒（design D3），积压事件会被丢弃。
-    if (available && ws.supervisor.enabled && ws.repos.length === 0) {
-      checks.push({
-        id: `workspace.${ws.id}.supervisor_repo`,
-        ok: false,
-        severity: 'warning',
-        message: `${ws.ref} 启用了 supervisor 但没有登记仓库：中枢不会唤醒它，期间的指令与事件会被丢弃`,
-        hint: `在 config/workspaces/${ws.id}.yaml 的 repos 中登记仓库，或设置 supervisor.enabled: false`,
-      })
-    }
   }
-  checks.push(...reviewers)
   return checks
 }
-
-/** 可直接复制进已有 dev.yaml 的片段（design D14：升级用户）。 */
-export const DEV_CREATABLE_BY_SNIPPET = `creatable_by:\n  - ${SUPERVISOR_ACTOR}`
 
 /** claude-sdk 角色推断为 read 所需的权限片段（design D9），放在 permissions 下。 */
 export const CLAUDE_READ_ONLY_SNIPPET = [
@@ -1376,7 +1378,7 @@ const codexExecReadHint = `permissions 中写 sandbox: read-only（或不写，�
 
 const claudeReadHint = `不设 writable_paths、permissions 只含 ${CLAUDE_SDK_KNOWN_PERMISSION_KEYS.join('、')}、不允许写工具与 Bash 规则，并确保 permissions 包含（已有列表时合并）：\n${CLAUDE_READ_ONLY_SNIPPET}`
 
-/** 角色有效类别（design D9）、supervisor 唯一且只读、dev 的 creatable_by 升级提示。 */
+/** 执行配置的有效类别（design D9）。 */
 function checkRoleKinds(roles: Role[]): DoctorCheck[] {
   const checks: DoctorCheck[] = []
   for (const role of roles) {
@@ -1401,32 +1403,6 @@ function checkRoleKinds(roles: Role[]): DoctorCheck[] {
                   : `删除 kind 或改为 ${effective}；要降低类别，请收紧执行器权限配置`,
           }
         : {}),
-    })
-  }
-  const supervisor = findSupervisorRole(roles)
-  if (!supervisor.ok) {
-    const writable = supervisor.error.code === 'supervisor_role_not_read'
-    checks.push({
-      id: 'roles.supervisor',
-      ok: false,
-      severity: 'error',
-      message: `${supervisor.error.message}；中枢不会唤醒 supervisor`,
-      hint: writable
-        ? `supervisor 只应有 Read、Grep、Glob 与 Raindown MCP，并设 read_scope: cwd；${claudeReadHint}`
-        : '只保留一个 kind: supervisor 执行配置',
-    })
-    if (!writable) return checks
-  }
-  const hasSupervisor = roles.some((r) => effectiveRoleKind(r) === 'supervisor')
-  const dev = roles.find((r) => r.name === 'dev')
-  if (hasSupervisor && dev && !canCreateRole(dev, SUPERVISOR_ACTOR)) {
-    checks.push({
-      id: 'role.dev.supervisor',
-      ok: false,
-      severity: 'warning',
-      message:
-        'config/roles/dev.yaml：creatable_by 不包含 supervisor，supervisor 无法创建 dev 任务',
-      hint: `在 dev.yaml 中加入（已有 creatable_by 时把 supervisor 追加到列表）：\n${DEV_CREATABLE_BY_SNIPPET}`,
     })
   }
   return checks

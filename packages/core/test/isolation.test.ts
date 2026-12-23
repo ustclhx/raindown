@@ -305,7 +305,6 @@ describe('credential_isolation 能力与角色沙箱设置', () => {
       [{ executor: 'codex-orca' }, undefined],
       [{ executor: 'codex-orca', permissions: { sandbox: 'future-mode' } }, undefined],
       [{ executor: 'claude-sdk' }, 'bash-sandbox-off'],
-      [{ executor: 'pr-merge' }, 'in-node'],
       [{ executor: 'fake' }, undefined],
     ]
     for (const [role, expected] of cases) expect(roleSandboxSetting(role)).toBe(expected)

@@ -36,7 +36,7 @@ test('合同中的 tokenizer:、sk-learn-…、--token= 原样入账，验收命
   const id = await b.create({
     ...fake({ delay_ms: 0 }),
     goal,
-    inputs: { fake: { delay_ms: 0 }, model },
+    inputs: { fake: { delay_ms: 0 }, scope: [model] },
     cwd: work,
     verify: [{ cmd }],
   })
@@ -45,7 +45,7 @@ test('合同中的 tokenizer:、sk-learn-…、--token= 原样入账，验收命
   expect(t.status).toBe('done')
   if (t.contract.kind !== 'managed') throw new Error('应为托管任务')
   expect(t.contract.goal).toBe(goal)
-  expect(t.contract.inputs).toMatchObject({ model })
+  expect(t.contract.inputs).toMatchObject({ scope: [model] })
   expect(t.contract.verify?.[0]?.cmd).toEqual(cmd)
   // 验收命令收到的参数没有被改写。
   expect(readFileSync(out, 'utf8')).toBe(flag)

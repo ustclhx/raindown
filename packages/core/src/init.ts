@@ -23,7 +23,6 @@ import {
   GITLEAKS_TOML,
   POLICIES_YAML,
   PRE_COMMIT_HOOK,
-  SCHEDULES_YAML,
 } from './templates.ts'
 
 export interface InitReport {
@@ -138,7 +137,6 @@ const REPO_FILES: Record<RepoName, RepoFile[]> = {
   config: [
     { path: '.gitleaks.toml', content: () => CONFIG_GITLEAKS_TOML },
     { path: 'policies.yaml', content: () => POLICIES_YAML },
-    { path: 'schedules.yaml', content: () => SCHEDULES_YAML },
     { path: 'deliverables/general.yaml', content: () => GENERAL_DELIVERABLE_YAML },
     { path: 'deliverables/triage.yaml', content: () => TRIAGE_DELIVERABLE_YAML },
     { path: 'deliverables/review.yaml', content: () => REVIEW_DELIVERABLE_YAML },

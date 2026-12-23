@@ -435,7 +435,6 @@ export function reportAllClear(r: DailyReport): boolean {
     r.automation.opened.length === 0 &&
     r.tasks.created === 0 &&
     r.other.decide_items === 0 &&
-    r.other.decision_reviews === 0 &&
     (r.other.quiet_others ?? 0) === 0 &&
     r.tasks.failed.length === 0 &&
     w.verifying + w.questions + w.suggestions + w.unclaimed === 0
@@ -619,10 +618,6 @@ export function reportTailLines(r: DailyReport): string[] {
     x.quiet_blocked > 0 ? `只进日报的卡住任务 ${x.quiet_blocked} 个` : '',
     x.quiet_pickups > 0 ? `只进日报的没人来领 ${x.quiet_pickups} 个` : '',
     (x.quiet_others ?? 0) > 0 ? `只进日报的其他提醒 ${x.quiet_others} 条` : '',
-    x.decision_reviews > 0 ? `到期待回看的决策 ${x.decision_reviews} 条` : '',
-    x.supervisor_replies > 0 ? `主管代回复 ${x.supervisor_replies} 次` : '',
-    x.supervisor_cost_usd !== undefined ? `主管花费约 $${x.supervisor_cost_usd}` : '',
-    x.patrol_reports > 0 ? `主管巡检日报 ${x.patrol_reports} 份` : '',
   ].filter(Boolean)
   if (other.length > 0) lines.push(`其他：${other.join('，')}。`)
   return lines

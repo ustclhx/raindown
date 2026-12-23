@@ -19,7 +19,6 @@ import {
   fillPath,
   healthData,
   jsonSchemas,
-  leaseSlotFor,
   ledgerEvent as ledgerEventSchema,
   listTasksQuery,
   loadHubConfig,
@@ -104,24 +103,6 @@ describe('请求体', () => {
       true,
     ],
     [
-      'leases acquire：带 slots（D12）',
-      acquireLeaseRequest,
-      { node_id: 'n1', capabilities: [], slots: { general: 0, supervisor: 1, reply: 1 } },
-      true,
-    ],
-    [
-      'leases acquire：slots 为负数',
-      acquireLeaseRequest,
-      { node_id: 'n1', capabilities: [], slots: { general: -1 } },
-      false,
-    ],
-    [
-      'leases acquire：slots 未知类别',
-      acquireLeaseRequest,
-      { node_id: 'n1', capabilities: [], slots: { merge: 1 } },
-      false,
-    ],
-    [
       'leases acquire：wait_s 过大',
       acquireLeaseRequest,
       { node_id: 'n1', capabilities: [], wait_s: 3600 },
@@ -200,35 +181,6 @@ describe('请求体', () => {
     expect(adapterCapabilities.parse({ ...NO_ADAPTER_CAPABILITIES, future_feature: true })).toEqual(
       NO_ADAPTER_CAPABILITIES,
     )
-  })
-
-  test('acquire 的 slots 可选，缺省类别为 0', () => {
-    expect(acquireLeaseRequest.parse({ node_id: 'n1', capabilities: [] }).slots).toBeUndefined()
-    expect(
-      acquireLeaseRequest.parse({ node_id: 'n1', capabilities: [], slots: { reply: 1 } }).slots,
-    ).toEqual({ general: 0, supervisor: 0, reply: 1 })
-  })
-
-  test('leaseSlotFor：按唤醒 origin 选择执行槽（D12）', () => {
-    const s = (general: number, supervisor: number, reply: number) => ({
-      general,
-      supervisor,
-      reply,
-    })
-    // 旧节点：只有普通空位，任何任务都可以
-    expect(leaseSlotFor(undefined, null)).toBe('general')
-    expect(leaseSlotFor(undefined, 'reply')).toBe('general')
-    // 普通任务只用普通空位
-    expect(leaseSlotFor(s(0, 1, 1), null)).toBeNull()
-    expect(leaseSlotFor(s(1, 1, 1), null)).toBe('general')
-    // 普通唤醒优先占 supervisor 槽，其次普通空位；不用 reply 槽
-    expect(leaseSlotFor(s(1, 1, 1), 'instruction')).toBe('supervisor')
-    expect(leaseSlotFor(s(1, 0, 1), 'autonomous')).toBe('general')
-    expect(leaseSlotFor(s(0, 0, 1), 'instruction')).toBeNull()
-    // reply 唤醒优先占 reply 槽，其次普通空位；不用 supervisor 槽
-    expect(leaseSlotFor(s(1, 1, 1), 'reply')).toBe('reply')
-    expect(leaseSlotFor(s(1, 1, 0), 'reply')).toBe('general')
-    expect(leaseSlotFor(s(0, 1, 0), 'reply')).toBeNull()
   })
 })
 
@@ -638,7 +590,24 @@ describe('守护进程配置', () => {
     if (r.ok) return
     expect(r.error.code).toBe('invalid_config')
     expect(r.error.message).toContain('config/node.yaml')
-    expect(r.error.message).toContain('不认识的设置项 reserved，请删掉')
+    expect(r.error.message).toContain('不认识的设置项 reserved，请删掉或改对名字')
+    expect(r.error.message).toContain('这里能写的设置项：')
+    for (const key of ['capabilities', 'concurrency', 'hub_url', 'isolation']) {
+      expect(r.error.message).toContain(key)
+    }
+  })
+
+  test('不认识的字段按所在层列出能写的设置项，字段名不重复；两份配置同一套说法', async () => {
+    const nested = await loadNodeConfig(setup({ 'node.yaml': 'isolation:\n  enforced: true\n' }))
+    if (nested.ok) throw new Error('应当报错')
+    expect(nested.error.message).toContain(
+      '字段 isolation：有不认识的设置项 enforced，请删掉或改对名字；这里能写的设置项：isolation.enforce、isolation.extra_write、isolation.dissociate',
+    )
+    expect(nested.error.message.match(/enforced/g)).toHaveLength(1)
+    const hub = await loadHubConfig(setup({ 'hub.yaml': 'lease_tll_s: 30\n' }))
+    if (hub.ok) throw new Error('应当报错')
+    expect(hub.error.message).toContain('不认识的设置项 lease_tll_s，请删掉或改对名字')
+    expect(hub.error.message).toContain('lease_ttl_s')
   })
 
   test('YAML 语法错误', async () => {

@@ -48,7 +48,7 @@ function blocked(store: LedgerStore, id: string) {
   )
 }
 
-function retry(store: LedgerStore, id: string, by: 'user' | 'supervisor') {
+function retry(store: LedgerStore, id: string) {
   const event = must(
     store.appendMany(
       [
@@ -64,13 +64,13 @@ function retry(store: LedgerStore, id: string, by: 'user' | 'supervisor') {
           type: 'task.requeued',
           payload: {
             reason: 'manual',
-            requested_by: by,
+            requested_by: 'user',
             retry_reason: '资源恢复后再试',
             note: '旧版本说明',
           },
         },
       ],
-      { actor: by },
+      { actor: 'user' },
     ),
   )[1]
   if (!event) throw new Error('缺少重试事件')
@@ -78,36 +78,34 @@ function retry(store: LedgerStore, id: string, by: 'user' | 'supervisor') {
 }
 
 describe('task_retry 收件箱通知', () => {
-  test('user/supervisor 重试分别默认 digest/interrupt；正文保留上一派工事实与重试理由', async () => {
+  test('重试默认进日报；正文保留上一派工事实与重试理由', async () => {
     const { store, reactor } = await setup()
     const r = reactor()
     r.start()
-    for (const by of ['user', 'supervisor'] as const) {
-      blocked(store, by)
-      const event = retry(store, by, by)
-      await r.idle()
-      const item = store.getInboxItem(`retry.${event.seq}`)
-      expect(item).toMatchObject({
-        title: `任务 ${by} 被重试`,
-        source: 'task_retry',
-        source_ref: by,
-        reason: by,
-        level: by === 'user' ? 'digest' : 'interrupt',
-        actions: [],
-        state: 'open',
-      })
-      expect(item?.body).toContain('第 2 次派工：已重新排队')
-      expect(item?.body).toContain(`发起者：${by}`)
-      expect(item?.body).toContain('结束事实：retry')
-      expect(item?.body).toContain('crashed')
-      expect(item?.body).toContain('执行器退出 137')
-      expect(item?.body).toContain('重试理由：资源恢复后再试')
-      expect(item?.body).not.toContain('旧版本说明')
-      const created = store
-        .eventsAfter(event.seq, {}, 100)
-        .find((e) => e.type === 'inbox.item_created' && e.payload.item_id === item?.id)
-      expect(created?.payload).toMatchObject({ source_seq: event.seq })
-    }
+    blocked(store, 'again')
+    const event = retry(store, 'again')
+    await r.idle()
+    const item = store.getInboxItem(`retry.${event.seq}`)
+    expect(item).toMatchObject({
+      title: '任务 again 被重试',
+      source: 'task_retry',
+      source_ref: 'again',
+      reason: 'user',
+      level: 'digest',
+      actions: [],
+      state: 'open',
+    })
+    expect(item?.body).toContain('第 2 次派工：已重新排队')
+    expect(item?.body).toContain('发起者：user')
+    expect(item?.body).toContain('结束事实：retry')
+    expect(item?.body).toContain('crashed')
+    expect(item?.body).toContain('执行器退出 137')
+    expect(item?.body).toContain('重试理由：资源恢复后再试')
+    expect(item?.body).not.toContain('旧版本说明')
+    const created = store
+      .eventsAfter(event.seq, {}, 100)
+      .find((e) => e.type === 'inbox.item_created' && e.payload.item_id === item?.id)
+    expect(created?.payload).toMatchObject({ source_seq: event.seq })
   })
 
   test('异步处理已开始并结束的新派工时，只展示源事件之前的失败事实；分级可覆盖', async () => {
@@ -179,7 +177,7 @@ describe('task_retry 收件箱通知', () => {
       const r = reactor()
       r.start()
       blocked(store, 'terminal')
-      const event = retry(store, 'terminal', 'supervisor')
+      const event = retry(store, 'terminal')
       await r.idle()
       const d = startTask(store, 'terminal', 2)
       const terminal = must(store.append(d[`task.${status}`], { actor: 'node:n1' }))
@@ -206,10 +204,10 @@ describe('task_retry 收件箱通知', () => {
   test('终态只关闭此前的重试通知，之后的新重试通知保持打开', async () => {
     const { store, reactor } = await setup()
     blocked(store, 'again')
-    const first = retry(store, 'again', 'user')
+    const first = retry(store, 'again')
     const d = startTask(store, 'again', 2)
     must(store.append(d['task.failed'], { actor: 'node:n1' }))
-    const second = retry(store, 'again', 'user')
+    const second = retry(store, 'again')
     const r = reactor()
     r.start()
     await r.idle()
@@ -255,7 +253,7 @@ describe('task_retry 收件箱通知', () => {
   test('重复处理、重启和投影重建幂等；已关闭的重试条目不重新打开', async () => {
     const { store, reactor } = await setup()
     blocked(store, 'idempotent')
-    const event = retry(store, 'idempotent', 'user')
+    const event = retry(store, 'idempotent')
     const r = reactor()
     r.start()
     await r.idle()
@@ -304,7 +302,7 @@ describe('task_retry 收件箱通知', () => {
       },
     })
     broken.start()
-    const event = retry(store, 'recover', 'supervisor')
+    const event = retry(store, 'recover')
     await broken.idle()
     expect(broken.processed()).toBeGreaterThanOrEqual(event.seq)
     expect(store.getInboxItem(`retry.${event.seq}`)).toBeNull()
@@ -315,7 +313,7 @@ describe('task_retry 收件箱通知', () => {
     healed.start()
     await healed.idle()
     expect(store.getInboxItem(`retry.${event.seq}`)).toMatchObject({
-      level: 'interrupt',
+      level: 'digest',
       state: 'closed',
       closed: { reason: 'task_done' },
     })

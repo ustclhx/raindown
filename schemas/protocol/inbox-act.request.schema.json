@@ -9,8 +9,6 @@
         "approve",
         "deny",
         "reply",
-        "accept",
-        "reject",
         "dismiss"
       ]
     },

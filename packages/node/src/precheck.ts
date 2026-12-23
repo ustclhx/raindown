@@ -35,8 +35,6 @@ export interface PrecheckRequest {
    * claude-sdk 的 Bash 会在调用之间保留 cwd，二者都不设置，带环境条件的规则因此不会命中。
    */
   workdirTrusted?: boolean
-  /** 请求的理由（例如 Codex 弹窗的 Reason 一行）：不送去判定，只随 blocked 的请求文本上报。 */
-  reason?: string
   /**
    * 批准会让这条命令脱离隔离（native 施加层下 Codex 请求在沙箱之外执行，design D4/D5）：不送中枢判定、不自动放行，
    * 一律交给用户。

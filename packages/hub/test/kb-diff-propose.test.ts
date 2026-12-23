@@ -467,7 +467,7 @@ describe('收件箱：只有"打开"与"忽略"', () => {
   test('条目没有批准、驳回的动作；忽略只关条目，建议仍待批、本人仍能批准', async () => {
     const e = await setup()
     const id = await proposedKb(e, CURATOR, RESOURCE, resourceDoc())
-    for (const action of ['approve', 'reject']) {
+    for (const action of ['approve', 'deny']) {
       const r = await e.call('POST', `/v1/inbox/sug.${id}/act`, { action })
       expect([action, r.body.error?.code]).toEqual([action, 'action_not_available'])
     }

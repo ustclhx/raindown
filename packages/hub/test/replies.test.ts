@@ -121,11 +121,11 @@ const authoredByOthers = (store: LedgerStore): LedgerStore => ({
   ...store,
   pendingReply(id) {
     const reply = store.pendingReply(id)
-    return reply && { ...reply, by: 'supervisor' }
+    return reply && { ...reply, by: 'codex' }
   },
   taskResume(id) {
     const resume = store.taskResume(id)
-    return resume && { ...resume, reply: { ...resume.reply, by: 'supervisor' } }
+    return resume && { ...resume, reply: { ...resume.reply, by: 'codex' } }
   },
 })
 
@@ -476,7 +476,7 @@ describe('回复卡住的任务（task-interaction）', () => {
     const ctx = await setup()
     const { id } = await blockedHeld(ctx, 'awaiting_approval')
     const before = ctx.ledger.seq()
-    for (const actor of ['agent:claude', 'agent:supervisor', 'node:n1', 'unknown']) {
+    for (const actor of ['agent:claude', 'node:n1', 'unknown']) {
       expect(code(ctx.tasks.replyTask(id, { kind: 'approve' }, { actor }))).toBe('user_only')
     }
     expect(ctx.ledger.seq()).toBe(before)

@@ -136,7 +136,7 @@ test('用户取消订阅：只限用户；取消后不会被自动重新订阅',
   s.branch()
   s.reportPr()
   await s.reactor.idle()
-  expect(s.tasks.unsubscribeTask('dev', { pr: PR }, { actor: 'supervisor' })).toMatchObject({
+  expect(s.tasks.unsubscribeTask('dev', { pr: PR }, { actor: 'codex' })).toMatchObject({
     ok: false,
     error: { code: 'user_only' },
   })
@@ -169,7 +169,7 @@ test('账本只接受中枢写订阅；用户只能以 user 原因取消；投�
   const s = await setup()
   const sub = { type: 'pr.subscribed' as const, task_id: 'dev', workspace: WS }
   expect(
-    s.store.append({ ...sub, payload: { pr: PR, role: 'author' } }, { actor: 'supervisor' }),
+    s.store.append({ ...sub, payload: { pr: PR, role: 'author' } }, { actor: 'codex' }),
   ).toMatchObject({ ok: false, error: { code: 'actor_mismatch' } })
   expect(
     s.store.append(

@@ -110,7 +110,6 @@ async function runSeed(seed: number) {
   const stopConfirmed = new Set<string>()
   let submissionCounter = 0
   let deliveryReplyCounter = 0
-  let fireCounter = 0
   /** 已创建的收件箱条目（open 表示还可更新、关闭）。 */
   const items: { id: string; open: boolean }[] = []
 
@@ -337,11 +336,7 @@ async function runSeed(seed: number) {
             retries: 0,
             quiet_blocked: 0,
             quiet_pickups: 0,
-            decision_reviews: 0,
-            supervisor_replies: 0,
-            supervisor_cost_usd: 0,
             decide_items: 0,
-            patrol_reports: 0,
           },
           attention: false,
           attention_reasons: [],
@@ -482,26 +477,8 @@ async function runSeed(seed: number) {
         continue
       }
       if (roll < 0.24) {
-        const kind = pick(['schedule', 'started', 'resumed', 'backup'] as const)
-        if (kind === 'schedule') {
-          write(
-            'schedule.fired',
-            [
-              {
-                type: 'schedule.fired',
-                workspace: pick(WORKSPACES),
-                payload: {
-                  rule_id: pick(['daily', 'hourly']),
-                  planned_at: new Date(
-                    Date.parse('2026-10-24T00:00:00Z') + fireCounter++ * 3_600_000,
-                  ).toISOString(),
-                  missed: chance(0.3),
-                },
-              },
-            ],
-            'hub',
-          )
-        } else if (kind === 'started') {
+        const kind = pick(['started', 'resumed', 'backup'] as const)
+        if (kind === 'started') {
           write('hub.started', [
             {
               type: 'hub.started',
@@ -1445,7 +1422,6 @@ describe('性质：增量投影 == 重建投影', () => {
       'task.lease_expired+task.requeued',
       'task.lease_expired+task.blocked',
       'node.registered',
-      'schedule.fired',
       'hub.started',
       'hub.resumed',
       'hub.backup_done',

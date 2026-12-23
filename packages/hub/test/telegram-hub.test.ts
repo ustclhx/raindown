@@ -270,7 +270,7 @@ describe('交互与命令（telegram-channel "条目消息与交互"、"命令"�
           payload: {
             item_id: 'sup.html',
             level: 'interrupt',
-            source: 'supervisor',
+            source: 'task',
             source_ref: 'html',
             title: '<b>伪造的粗体</b> & <i>斜体</i>',
             body: 'a < b && c > d',

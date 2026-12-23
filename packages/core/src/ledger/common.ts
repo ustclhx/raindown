@@ -40,13 +40,6 @@ export const actor = z
  */
 export const RESERVED_ACTORS = ['user', 'hub', 'scheduler', 'policy', 'unknown'] as const
 
-/**
- * 只由中枢按租约签发唤醒绑定 token 认定的身份（add-m1-supervisor D6）：`supervisor`（不区分大小写）。
- * 它仍是合法的角色名与 `raindown mcp --actor`（本机第一道防线不变），但在中枢 HTTP 鉴权中
- * user token 不能用 `X-Raindown-Actor` 降级声明它，也不能签发为绑定 token。
- */
-export const HUB_ISSUED_ACTORS = ['supervisor'] as const
-
 /** ISO 8601 时间（带时区偏移，账本内统一写 UTC 的 `Z`）。 */
 export const timestamp = z.iso
   .datetime({ offset: true })

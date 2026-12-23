@@ -380,7 +380,7 @@ describe('条目消息与交互（telegram-channel "条目消息与交互"）', 
     expect(r.fake.answers.slice(-2).map((a) => a.text)).toEqual(['按钮已失效', '按钮已失效'])
   })
 
-  test('supervisor 提问的选项按钮：点选即以该选项原文答复（选项取自条目）', async () => {
+  test('提问的选项按钮：点选即以该选项原文答复（选项取自条目）', async () => {
     const r = await rig()
     const lastOption = '完整标签'.repeat(22)
     const options = ['方案 A', '方案 B', 'C', 'D', 'E', 'F', 'G', lastOption]
@@ -391,7 +391,7 @@ describe('条目消息与交互（telegram-channel "条目消息与交互"）', 
           payload: {
             item_id: 'ask.q',
             level: 'decide',
-            source: 'supervisor',
+            source: 'task',
             source_ref: 't-1',
             title: '用哪个方案？',
             actions: ['reply'],
@@ -572,7 +572,7 @@ describe('命令（telegram-channel "命令"）', () => {
           payload: {
             item_id: 'sup.h',
             level: 'decide',
-            source: 'supervisor',
+            source: 'task',
             source_ref: 'h',
             title: '<b>重要</b> & 紧急',
             actions: ['reply'],

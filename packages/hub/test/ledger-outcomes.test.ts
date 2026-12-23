@@ -167,7 +167,7 @@ async function withF1() {
 }
 
 describe('写入者只许中枢', () => {
-  const actors = ['user', 'role:writer', 'supervisor', 'node:n1']
+  const actors = ['user', 'role:writer', 'codex', 'node:n1']
   test.each(actors)('%s 写三种成效事件都被拒', async (actor) => {
     const { store } = await withF1()
     expect(rejected(store, () => batch(store, [fixedEv(fixedFor(2))], D21, { actor }))).toBe(

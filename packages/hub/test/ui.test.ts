@@ -145,7 +145,7 @@ async function setup() {
           type: 'inbox.item_created',
           payload: {
             item_id: id,
-            source: 'supervisor',
+            source: 'task',
             source_ref: id,
             level: level as 'decide',
             title,
@@ -265,7 +265,7 @@ describe('在页面上批准', () => {
     expect(after).toContain('没有需要你处理的事项')
   })
 
-  test('升级后打开旧知识提案只能忽略，历史动作留在账本', async () => {
+  test('升级后打开旧知识提案只能忽略', async () => {
     const ctx = await setup()
     const id = 'prop.previous'
     expect(
@@ -278,7 +278,7 @@ describe('在页面上批准', () => {
             source_ref: 'previous',
             title: '旧知识提案',
             level: 'decide',
-            actions: ['accept', 'reject'],
+            actions: [],
           },
         },
         { actor: 'hub' },
@@ -289,7 +289,6 @@ describe('在页面上批准', () => {
     expect(html).toContain('旧知识提案已停用')
     expect(html).not.toMatch(/data-act="(accept|reject)"/)
     expect(html).toContain('data-act="dismiss"')
-    expect(ctx.store.getInboxItem(id)?.actions).toEqual(['accept', 'reject'])
     expect((await ctx.act(id, { action: 'dismiss' }, { Cookie })).status).toBe(200)
     expect(ctx.store.getInboxItem(id)?.state).toBe('closed')
   })

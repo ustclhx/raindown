@@ -90,7 +90,6 @@ describe('角色标识与身份', () => {
         'scheduler',
         'policy',
         'unknown',
-        'supervisor',
         'list',
         'show',
         'add',

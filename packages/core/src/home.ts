@@ -43,10 +43,9 @@ export interface RaindownPaths {
   journal: string
   /** `raw/inbox/`：随手记。 */
   inbox: string
-  /** M1 中枢与节点的配置：`config/hub.yaml`、`config/node.yaml`、`config/schedules.yaml`。 */
+  /** M1 中枢与节点的配置：`config/hub.yaml`、`config/node.yaml`。 */
   hubConfig: string
   nodeConfig: string
-  schedulesConfig: string
   /** `config/policies.yaml`：策略规则。 */
   policiesConfig: string
   /** `config/inbox.yaml`：收件箱分级覆盖与推送节奏。 */
@@ -100,7 +99,6 @@ export function raindownPaths(home: string): RaindownPaths {
     inbox: join(raw, 'inbox'),
     hubConfig: join(config, 'hub.yaml'),
     nodeConfig: join(config, 'node.yaml'),
-    schedulesConfig: join(config, 'schedules.yaml'),
     policiesConfig: join(config, 'policies.yaml'),
     inboxConfig: join(config, 'inbox.yaml'),
     channelsConfig: join(config, 'channels.yaml'),

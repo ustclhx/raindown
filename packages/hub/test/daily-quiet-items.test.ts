@@ -60,7 +60,7 @@ describe('策略条目', () => {
     put(e, 'policychg.3', 'policy', 'decide', '策略变了丙', 'policy_changed')
     put(e, 'policychg.4', 'policy', 'digest', '策略变了丁', 'policy_changed')
     put(e, 'retry.5', 'task_retry', 'digest', '重试戊', 'user')
-    put(e, 'retry.6', 'task_retry', 'interrupt', '重试己', 'supervisor')
+    put(e, 'retry.6', 'task_retry', 'interrupt', '重试己', 'user')
     const { report, body } = await fire(e, 21)
     expect(report.other).toMatchObject({ policy: 1, retries: 1, quiet_others: 1 })
     expect(body).toContain('策略自动放行记录 1 条：\n- 放行甲')

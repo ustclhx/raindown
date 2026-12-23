@@ -46,7 +46,6 @@ const CODEX_INDIRECT_KEYS = ['profile', 'default_permissions'] as const
  *   其次 `permissions.sandbox`（`-s`），再次 `permissions.config.sandbox_mode`（不传 `-s` 时生效，值可带 TOML 引号）；
  *   经 `profile` / `default_permissions` 间接指定或都没有时无法确定；
  * - claude-sdk：`bash-sandbox-off`（Raindown 不开启 bash 沙箱；施加 seatbelt 时以 SDK 的 sandbox 选项强制关闭，tasks 4.4）；
- * - pr-merge：节点内执行。
  */
 export function roleSandboxInfo(
   role: Pick<Role, 'executor' | 'permissions'> & Partial<Pick<Role, 'kind'>>,
@@ -78,8 +77,6 @@ export function roleSandboxInfo(
     }
     case 'claude-sdk':
       return { setting: 'bash-sandbox-off' }
-    case 'pr-merge':
-      return { setting: 'in-node' }
     default:
       return unknown(`执行器 ${role.executor} 没有沙箱设置的定义`)
   }

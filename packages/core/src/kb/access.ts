@@ -27,7 +27,7 @@ export interface KbRoleFacts {
  * - `user`：只来自本人命令行（`actor=user`）或已核实的本人网页会话；
  * - `task`：派工令牌，带它所属任务的项目；
  * - `role`：角色凭据认证出的角色；
- * - `local`：本机其他调用（未绑定的 agent 会话、主管、降级身份、唤醒令牌……）。
+ * - `local`：本机其他调用（未绑定的 agent 会话、降级身份……）。
  */
 export type KbReader =
   | { kind: 'user' }
@@ -43,7 +43,7 @@ export const readerOrLocal = (reader: KbReader | undefined | null): KbReader =>
 
 /**
  * 交付服务的调用方（上一步 `callerFrom` 的结果）→ 读取上下文。本人 → `user`；角色 → `role`；
- * 其他（降级身份、唤醒、派工、节点、主管）→ `local`。派工令牌要按任务读时由调用方另建 `task`，
+ * 其他（降级身份、派工、节点）→ `local`。派工令牌要按任务读时由调用方另建 `task`，
  * 这里不从字符串猜任务。
  */
 export function kbReaderOf(caller: Caller | undefined | null): KbReader {

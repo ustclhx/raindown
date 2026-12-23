@@ -31,8 +31,8 @@ import {
 
 const WRITE_DIR = join(import.meta.dir, '../src/write')
 
-/** 身份：本人、本机 agent、主管、开放角色。除本人外都不能写可信三级。 */
-const IDENTITIES = ['user', 'codex', 'supervisor', 'role:aa'] as const
+/** 身份：本人、本机 agent、开放角色。除本人外都不能写可信三级。 */
+const IDENTITIES = ['user', 'codex', 'role:aa'] as const
 type Identity = (typeof IDENTITIES)[number]
 
 /** 每一级一份合法内容（旧格式路径与外部调研给的也是格式完整的文件，证明拒绝不是因为格式）。 */
@@ -298,12 +298,11 @@ describe('写入矩阵（每个写入口 × 每一级 × 每种身份）', () =>
     expect(got).toEqual({
       user: { appendJournal: 'ok', appendCapture: 'ok' },
       codex: { appendJournal: 'ok', appendCapture: 'ok' },
-      supervisor: { appendJournal: 'ok', appendCapture: 'ok' },
       'role:aa': { appendJournal: 'ok', appendCapture: 'ok' },
     })
     // 换归属：非本人一律被统一写入口拒绝，本人成功。
     const transfers: Record<string, string> = {}
-    for (const who of ['codex', 'supervisor', 'role:aa', 'user'] as const) {
+    for (const who of ['codex', 'role:aa', 'user'] as const) {
       const r = await transferResource(
         home,
         { resource: 'internal/domains/a', workspace: 'ws/product-res' },
@@ -313,7 +312,6 @@ describe('写入矩阵（每个写入口 × 每一级 × 每种身份）', () =>
     }
     expect(transfers).toEqual({
       codex: 'ai_forbidden_file',
-      supervisor: 'ai_forbidden_file',
       'role:aa': 'ai_forbidden_file',
       user: 'ok',
     })
@@ -372,13 +370,12 @@ describe('写入矩阵（每个写入口 × 每一级 × 每种身份）', () =>
       'role:qualified': 'ok',
     })
     const removed: Record<string, string> = {}
-    for (const who of ['codex', 'supervisor', 'role:aa', 'user']) {
+    for (const who of ['codex', 'role:aa', 'user']) {
       const r = await removeResearch(home, ids[0] as string, { actor: who })
       removed[who] = r.ok ? 'ok' : r.error.code
     }
     expect(removed).toEqual({
       codex: 'ai_forbidden_file',
-      supervisor: 'ai_forbidden_file',
       'role:aa': 'ai_forbidden_file',
       user: 'ok',
     })

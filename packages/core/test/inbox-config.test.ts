@@ -20,12 +20,11 @@ const must = <T>(r: { ok: true; data: T } | { ok: false; error: { message: strin
 }
 
 describe('默认分级', () => {
-  test('重试按发起者分级：supervisor 立即推送，user 进入摘要', () => {
-    expect(defaultInboxLevel({ source: 'task_retry', reason: 'supervisor' })).toBe('interrupt')
+  test('任务重试进入摘要', () => {
     expect(defaultInboxLevel({ source: 'task_retry', reason: 'user' })).toBe('digest')
   })
 
-  test('卡住原因、提案、supervisor、策略记录、摘要', () => {
+  test('卡住原因、提案、策略记录、摘要', () => {
     const expected: Record<string, string> = {
       awaiting_approval: 'interrupt',
       question: 'interrupt',
@@ -40,7 +39,6 @@ describe('默认分级', () => {
       expect(defaultInboxLevel({ source: 'task', reason })).toBe(expected[reason] as never)
     }
     expect(defaultInboxLevel({ source: 'proposal' })).toBe('decide')
-    expect(defaultInboxLevel({ source: 'supervisor' })).toBe('decide')
     expect(defaultInboxLevel({ source: 'policy' })).toBe('digest')
     expect(defaultInboxLevel({ source: 'digest' })).toBe('digest')
   })
@@ -51,15 +49,14 @@ describe('分级覆盖', () => {
     const levels = [
       ...BLOCKED_REASONS.map((reason) => ({ source: 'task', reason, level: 'digest' })),
       { source: 'task_retry', reason: 'user', level: 'decide' },
-      { source: 'task_retry', reason: 'supervisor', level: 'decide' },
-      ...[...BLOCKED_REASONS, 'user', 'supervisor'].map((reason) => ({ reason, level: 'digest' })),
+      ...[...BLOCKED_REASONS, 'user'].map((reason) => ({ reason, level: 'digest' })),
       ...INBOX_SOURCES.map((source) => ({ source, level: 'interrupt' })),
     ]
     const c = must(parseInboxConfig({ levels }))
     expect(c.errors).toEqual([])
     expect(c.levels).toHaveLength(levels.length)
-    const global = must(parseInboxConfig({ levels: [{ reason: 'supervisor', level: 'decide' }] }))
-    expect(resolveInboxLevel(global, { source: 'task_retry', reason: 'supervisor' })).toBe('decide')
+    const global = must(parseInboxConfig({ levels: [{ reason: 'user', level: 'decide' }] }))
+    expect(resolveInboxLevel(global, { source: 'task_retry', reason: 'user' })).toBe('decide')
   })
 
   test('来源与原因不兼容时只排除该规则，并报告原始索引的 reason 字段', () => {
@@ -67,10 +64,10 @@ describe('分级覆盖', () => {
       parseInboxConfig({
         levels: [
           { source: 'task', reason: 'user', level: 'digest' },
-          { source: 'task', reason: 'supervisor', level: 'digest' },
+          { source: 'task_retry', reason: 'supervisor', level: 'digest' },
           { source: 'task_retry', reason: 'question', level: 'digest' },
           { source: 'proposal', reason: 'question', level: 'digest' },
-          { source: 'task_retry', reason: 'supervisor', level: 'decide' },
+          { source: 'task_retry', reason: 'user', level: 'decide' },
         ],
       }),
     )
@@ -86,9 +83,9 @@ describe('分级覆盖', () => {
       })),
     )
     expect(c.errors[0]?.message).toContain('task 的 reason 必须是卡住原因')
-    expect(c.errors[2]?.message).toContain('task_retry 的 reason 必须是 user 或 supervisor')
+    expect(c.errors[2]?.message).toContain('task_retry 的 reason 必须是 user')
     expect(c.errors[3]?.message).toContain('proposal 不支持 reason 条件')
-    expect(resolveInboxLevel(c, { source: 'task_retry', reason: 'supervisor' })).toBe('decide')
+    expect(resolveInboxLevel(c, { source: 'task_retry', reason: 'user' })).toBe('decide')
   })
 
   test('重试支持来源、发起者和 workspace 多级覆盖，严格拒绝拼写错误', () => {
@@ -97,18 +94,16 @@ describe('分级覆盖', () => {
         levels: [
           { source: 'task_retry', level: 'decide' },
           { source: 'task_retry', reason: 'user', level: 'interrupt' },
-          { source: 'task_retry', reason: 'supervisor', level: 'digest' },
           { source: 'task_retry', reason: 'user', workspace: 'ws/a', level: 'digest' },
           { source: 'task_retry', reason: 'user', workspace: 'ws/a', level: 'decide' },
           { source: 'task_rety', level: 'interrupt' },
-          { source: 'task_retry', reason: 'supervisr', level: 'interrupt' },
+          { source: 'task_retry', reason: 'usr', level: 'interrupt' },
         ],
       }),
     )
-    expect(c.levels.map((r) => r.rule_index)).toEqual([0, 1, 2, 3, 4])
-    expect(c.errors.map((e) => e.field)).toEqual(['levels.5.source', 'levels.6.reason'])
+    expect(c.levels.map((r) => r.rule_index)).toEqual([0, 1, 2, 3])
+    expect(c.errors.map((e) => e.field)).toEqual(['levels.4.source', 'levels.5.reason'])
     expect(resolveInboxLevel(c, { source: 'task_retry', reason: 'user' })).toBe('interrupt')
-    expect(resolveInboxLevel(c, { source: 'task_retry', reason: 'supervisor' })).toBe('digest')
     expect(resolveInboxLevel(c, { source: 'task_retry', reason: 'user', workspace: 'ws/a' })).toBe(
       'decide',
     )

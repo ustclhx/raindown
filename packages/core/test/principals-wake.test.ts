@@ -650,7 +650,7 @@ describe('planWake：四个条件同时满足才写计划', () => {
     ['角色文件不合法或不存在', [created, 'user', delivery, null], false],
     ['角色文件不是被指派的那个', [created, 'user', delivery, role('bb', W)], false],
     ['角色写入', [created, 'role', delivery, role('aa', W)], false],
-    ['降级身份、主管等其他调用方', [created, 'other', delivery, role('aa', W)], false],
+    ['降级身份等其他调用方', [created, 'other', delivery, role('aa', W)], false],
     ['试单对照任务', [created, 'user', { ...delivery, trial_part: 'decoy' }, role('aa', W)], false],
     ['托管任务', [created, 'user', { ...delivery, kind: 'managed' }, role('aa', W)], false],
     [
@@ -794,7 +794,7 @@ describe('wakeTargets：D8 的表逐行', () => {
     })
     const unblocked = (actor: string, payload: unknown = { reply_id: 'r-1' }) =>
       ev('task.unblocked', payload, actor)
-    expect(wakeTargets(unblocked('supervisor'), task('role:bb'), lookup)).toEqual([])
+    expect(wakeTargets(unblocked('codex'), task('role:bb'), lookup)).toEqual([])
     expect(wakeTargets(unblocked('claude'), task('role:bb'), lookup)).toEqual([])
     expect(wakeTargets(unblocked('user', {}), task('role:bb'), lookup)).toEqual([])
     expect(wakeTargets(unblocked('user'), task('user'), lookup)).toEqual([])

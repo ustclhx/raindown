@@ -25,7 +25,6 @@ export const COMMAND_ACTION_MAPPINGS: readonly CommandActionMapping[] = [
   { prefix: ['raindown', 'task', 'cancel'], action: 'task.cancel' },
   { prefix: ['raindown', 'task', 'retry'], action: 'task.retry' },
   { prefix: ['raindown', 'task', 'reply'], action: 'task.reply' },
-  { prefix: ['raindown', 'task', 'respond'], action: 'task.respond' },
   // 中枢自己去查（add-observations-and-triage D6、D22）：会让中枢按数据源登记的地址发请求。
   { prefix: ['raindown', 'task', 'evidence'], action: 'source.manage' },
   { prefix: ['raindown', 'source', 'probe'], action: 'source.manage' },
@@ -95,8 +94,6 @@ export const hasLegacyPolicyAction = (action: string): boolean =>
  */
 export const RENAMED_RAINDOWN_TOOLS: Readonly<Record<string, string>> = {
   task_create_managed: 'task_create',
-  // 主管的任务提案（add-observations-and-triage D1）：旧名 task_propose 现在是角色的"提建议"工具。
-  supervisor_task_propose: 'task_propose',
 }
 export const RAINDOWN_TOOL_ACTIONS: Readonly<Record<string, string>> = {
   // 交付任务（add-delivery-tasks D13）：task_create 是交付任务，托管任务是 task_create_managed。
@@ -110,8 +107,6 @@ export const RAINDOWN_TOOL_ACTIONS: Readonly<Record<string, string>> = {
   task_cancel: 'task.cancel',
   task_retry: 'task.retry',
   task_reply: 'task.reply',
-  // supervisor 代用户回复委托的卡住（D15）；受保护，不能被判为 supervisor 档位。
-  task_respond: 'task.respond',
   inbox_act: 'inbox.act',
   resource_transfer: 'resource.transfer',
   // 本人直接写、删可信知识（add-reviewed-knowledge D3）：本人专用、不生成工具，识别给托管执行器的预检用。

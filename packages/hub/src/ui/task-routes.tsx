@@ -15,11 +15,13 @@ import {
   hideSecrets,
   isQueueEvent,
   isTerminalStatus,
+  isWaitingHumanStage,
   listDeliverables,
   listPrincipals,
   localDate,
   MISCONFIGURED_TEXT,
   quotedCapability,
+  RETRYABLE_BLOCKED_REASONS,
   type RegisteredSecrets,
   type Result,
   type SheetProblem,
@@ -48,7 +50,7 @@ import {
 import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { readTaskStage, stageFromEvents } from '../ledger/task-stage.ts'
-import type { TaskService } from '../ledger/tasks.ts'
+import { acceptedReplyKinds, type TaskService } from '../ledger/tasks.ts'
 import { USER_CALLER } from '../principals/caller.ts'
 import type { PrincipalService } from '../principals/service.ts'
 import { redactDeep } from '../secrets/redactor.ts'
@@ -551,6 +553,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
         question: p?.question ?? null,
         missing: p?.missing ?? null,
         tried: p?.tried ?? null,
+        tail: task.contract.kind === 'managed' ? (task.blocked?.tail ?? []).slice(-40) : [],
       }
     }
     const delivery = task.contract.kind === 'delivery'
@@ -707,9 +710,22 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       voided_now: extra.voided && voidedByHandoff.includes(extra.voided) ? extra.voided : null,
       handoff,
       rejected: detail?.rejected ?? [],
-      external: permitTask?.external ?? false,
+      external: permitTask?.external ?? ledger.taskObservation(task.id)?.external != null,
       holder_ineligible: holderIneligible,
       blocked: clean(blocked),
+      // 已回复、已请求取消的不再等你，不给操作；重试与中枢的核对一致：仍被节点占着的不能重试。
+      managed:
+        !delivery && task.status === 'blocked' && isWaitingHumanStage(stage)
+          ? {
+              approval: acceptedReplyKinds(
+                task.blocked?.reason,
+                task.blocked?.prior_reason,
+              ).includes('approve'),
+              retry:
+                ledger.activeLease(task.id) === null &&
+                RETRYABLE_BLOCKED_REASONS.some((r) => r === task.blocked?.reason),
+            }
+          : null,
       attempts: foldTaskAttempts(task, events),
       pending:
         delivery && task.status === 'verifying'
@@ -888,7 +904,17 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     })
   }
 
-  /** 只有交付任务有网页上的写入口；托管任务的任务页只读。 */
+  /** 回复与重试两种任务都能用：能不能做由任务服务按状态核对。 */
+  const taskOr404 = (
+    c: Context,
+  ):
+    | { task: TaskView; res?: undefined }
+    | { task?: undefined; res: Response | Promise<Response> } => {
+    const task = ledger.getTask(c.req.param('id') ?? '')
+    return task ? { task } : { res: notFound(c) }
+  }
+
+  /** 其他写入口只有交付任务有。 */
   const deliveryTaskOr404 = (
     c: Context,
   ):
@@ -902,7 +928,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
         res: renderTask(c, task, 409, {
           error: {
             code: 'wrong_task_kind',
-            message: '托管任务的页面只读，这个操作只用于交付任务',
+            message: '这个操作只用于交付任务',
             problems: [],
           },
         }),
@@ -1070,7 +1096,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   })
 
   write('/tasks/:id/reply', SMALL_FORM_MAX_BYTES, async (c, form) => {
-    const { task, res } = deliveryTaskOr404(c)
+    const { task, res } = taskOr404(c)
     if (!task) return res
     const option = formValue(form, '_option')
     // 带标记的问题只提交选项位置，正文里不放未经清洗的标签。
@@ -1079,9 +1105,11 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
         ? task.blocked?.question?.options[Number(option) - 1]?.label
         : option
     const text = label ?? formValue(form, '_text') ?? ''
+    // 批准、驳回只有托管任务的授权请求才有；种类对不对由任务服务按卡住原因核对。
+    const kind = formValue(form, '_kind')
     const r = deps.tasks.replyTask(
       task.id,
-      { kind: 'text', ...(text.trim() ? { text } : {}) },
+      kind === undefined ? { kind: 'text', ...(text.trim() ? { text } : {}) } : { kind },
       { actor: WEB_ACTOR, via: 'web' },
     )
     return r.ok ? done(c, task.id) : failed(c, task.id, r.error)
@@ -1154,7 +1182,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
 
   // 重试（角色报了失败之后）：调任务服务的同一个重试，失败回到待领；不要求停手确认（D11）。
   write('/tasks/:id/retry', SMALL_FORM_MAX_BYTES, async (c) => {
-    const { task, res } = deliveryTaskOr404(c)
+    const { task, res } = taskOr404(c)
     if (!task) return res
     const r = await deps.tasks.retryTask(task.id, { actor: WEB_ACTOR, caller: USER_CALLER })
     return r.ok ? done(c, task.id) : failed(c, task.id, r.error)

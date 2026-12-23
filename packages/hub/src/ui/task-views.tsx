@@ -37,7 +37,15 @@ import {
   type TaskSuggestionLine,
   TaskSuggestions,
 } from './outcome-views.tsx'
-import { AbsoluteTime, kbEntryHref, Shell, SiteNav, type SiteSection, Time } from './page.tsx'
+import {
+  AbsoluteTime,
+  kbEntryHref,
+  Shell,
+  SiteNav,
+  type SiteSection,
+  Snippet,
+  Time,
+} from './page.tsx'
 import type { ProjectNames } from './project-names.ts'
 import { READONLY_HELP, type SuggestionCard, SuggestionCardView } from './suggestion-views.tsx'
 
@@ -647,6 +655,8 @@ export interface BlockedInfo {
   question: ReportQuestion | null
   missing: string | null
   tried: string | null
+  /** 托管任务卡住前的最后几行终端输出。 */
+  tail: readonly string[]
 }
 
 /** 换手区（D11）：只给本人；试单、托管任务、已结束的任务没有。 */
@@ -721,6 +731,8 @@ export interface TaskPageModel {
   /** 现在的持有人（领取人，或待领时指给的角色）按领取规则已不能继续时的角色标识（D11）；其余为 null。 */
   holder_ineligible: string | null
   blocked: BlockedInfo | null
+  /** 托管任务卡住、在等你时能做什么：批准或驳回，或者重试；回复总能写。其余情况为 null。 */
+  managed: { approval: boolean; retry: boolean } | null
   /** 托管任务的派工；交付任务为空。 */
   attempts: TaskAttempt[]
   /** 进行中且有本人的有效领取时的交结果表单。 */
@@ -1361,6 +1373,80 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
   )
 }
 
+/** 回答卡住的任务：有选项时先列选项，也可以自己写。 */
+const ReplyForm: FC<{ model: TaskPageModel }> = ({ model }) => {
+  const { task } = model
+  const options = model.blocked?.question?.options ?? []
+  return (
+    <form
+      method="post"
+      action={`${taskHref(task.id)}/reply`}
+      enctype="multipart/form-data"
+      class="task-form"
+      data-form="reply"
+    >
+      {model.blocked?.question
+        ? external(
+            model.external,
+            model.blocked.question.options.map((o, i) => (
+              <button
+                type="submit"
+                name="_option"
+                value={model.external ? String(i + 1) : o.label}
+                class="btn secondary"
+              >
+                {o.label}：{o.description}
+                {o.label === model.blocked?.question?.recommended ? '（推荐）' : ''}
+              </button>
+            )),
+          )
+        : null}
+      <label for="f-reply">{options.length > 0 ? '或者写别的回答' : '回复内容'}</label>
+      <textarea id="f-reply" name="_text" rows={3} maxlength={16384} />
+      <button type="submit" class="btn primary">
+        发送回复
+      </button>
+    </form>
+  )
+}
+
+/** 托管任务卡住时的操作：看板"去处理"的落点。回复、批准或驳回、重试；其他状态没有操作。 */
+const ManagedActions: FC<{ model: TaskPageModel }> = ({ model }) => {
+  const m = model.managed
+  if (!m) return null
+  return (
+    <section class="actions" id="actions" data-section="actions">
+      <h2>{m.approval ? '批准或驳回' : model.blocked?.question ? '回答问题' : '回复或重试'}</h2>
+      {m.approval ? (
+        <>
+          <ReplyKindButton task={model.task} kind="approve" label="批准" tone="primary" />
+          <ReplyKindButton task={model.task} kind="deny" label="驳回" tone="danger" />
+        </>
+      ) : null}
+      <ReplyForm model={model} />
+      {m.retry ? <ActionButton task={model.task} action="retry" label="重试（重新派工）" /> : null}
+    </section>
+  )
+}
+
+const ReplyKindButton: FC<{
+  task: TaskView
+  kind: 'approve' | 'deny'
+  label: string
+  tone: string
+}> = ({ task, kind, label, tone }) => (
+  <form
+    method="post"
+    action={`${taskHref(task.id)}/reply`}
+    enctype="multipart/form-data"
+    data-form={kind}
+  >
+    <button type="submit" name="_kind" value={kind} class={`btn ${tone}`}>
+      {label}
+    </button>
+  </form>
+)
+
 const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor }) => {
   const { task } = model
   if (task.contract.kind !== 'delivery') return null
@@ -1386,7 +1472,6 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
   const ret = model.decision?.kind === 'return' ? model.decision : null
   const title = actionsTitle(model)
   const expired = expiredBlock(model)
-  const options = model.blocked?.question?.options ?? []
   return (
     <section class="actions" id={anchor ? 'actions' : undefined} data-section="actions">
       {title ? <h2>{title}</h2> : null}
@@ -1401,37 +1486,7 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
         />
       ) : null}
       {model.submit ? <SubmitForm task={task} form={model.submit} /> : null}
-      {task.status === 'blocked' && !expired ? (
-        <form
-          method="post"
-          action={`${taskHref(task.id)}/reply`}
-          enctype="multipart/form-data"
-          class="task-form"
-          data-form="reply"
-        >
-          {model.blocked?.question
-            ? external(
-                model.external,
-                model.blocked.question.options.map((o, i) => (
-                  <button
-                    type="submit"
-                    name="_option"
-                    value={model.external ? String(i + 1) : o.label}
-                    class="btn secondary"
-                  >
-                    {o.label}：{o.description}
-                    {o.label === model.blocked?.question?.recommended ? '（推荐）' : ''}
-                  </button>
-                )),
-              )
-            : null}
-          <label for="f-reply">{options.length > 0 ? '或者写别的回答' : '回复内容'}</label>
-          <textarea id="f-reply" name="_text" rows={3} maxlength={16384} />
-          <button type="submit" class="btn primary">
-            发送回复
-          </button>
-        </form>
-      ) : null}
+      {task.status === 'blocked' && !expired ? <ReplyForm model={model} /> : null}
       {model.pending ? (
         <>
           <form
@@ -1794,6 +1849,7 @@ const Blocked: FC<{ info: BlockedInfo | null; dueAt: string | null; external: bo
             {info.question ? <p class="summary">{info.message}</p> : null}
             {info.missing ? <p>缺什么：{info.missing}</p> : null}
             {info.tried ? <p>试过什么：{info.tried}</p> : null}
+            {info.tail.length > 0 ? <Snippet text={info.tail.join('\n')} /> : null}
           </>,
         )}
       </section>
@@ -2162,19 +2218,22 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
               </>
             )
           ) : (
-            <section class="attempts" data-section="attempts">
-              <h2>派工</h2>
-              {model.attempts.length === 0 ? <p class="empty-note">还没有派工</p> : null}
-              <ul>
-                {model.attempts.map((a) => (
-                  <li>
-                    第 {a.attempt} 次 · 节点 {a.node_id} · {a.executor} ·{' '}
-                    <Time iso={a.started_at} now={now} />
-                    {a.ended_at ? ' · 已结束' : ' · 进行中'}
-                  </li>
-                ))}
-              </ul>
-            </section>
+            <>
+              <ManagedActions model={model} />
+              <section class="attempts" data-section="attempts">
+                <h2>派工</h2>
+                {model.attempts.length === 0 ? <p class="empty-note">还没有派工</p> : null}
+                <ul>
+                  {model.attempts.map((a) => (
+                    <li>
+                      第 {a.attempt} 次 · 节点 {a.node_id} · {a.executor} ·{' '}
+                      <Time iso={a.started_at} now={now} />
+                      {a.ended_at ? ' · 已结束' : ' · 进行中'}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            </>
           )}
           {delivery ? null : links}
         </main>
