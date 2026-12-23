@@ -50,6 +50,7 @@ import {
 } from '../schema/search.ts'
 import { sourceId, sourceOrigin } from '../sources/schema.ts'
 import { taskAttempt } from './attempts.ts'
+import { RETURN_UNASSIGNED_REASONS } from './auto-accept.ts'
 import { actor, capability, leaseId, nodeId, RESERVED_ACTORS, taskId, timestamp } from './common.ts'
 import {
   claimEndReason,
@@ -836,6 +837,7 @@ export const roleCreatedTask = z
       .nullable()
       .meta({ description: '固定下来的交付约定名与版本' }),
     assignee: principalId.nullable().meta({ description: '指给的角色；没指定时为空' }),
+    owner_sign_off: z.boolean().meta({ description: '使用者要不要亲自看过才算完成' }),
     parent: taskId.nullable(),
     idempotency_key: z.string().nullable().meta({ description: '你给的幂等键（原样）' }),
     created_at: timestamp,
@@ -944,7 +946,10 @@ export const handoffTaskData = z
   .meta({ title: 'POST /v1/tasks/:id/handoff 响应' })
 export type HandoffTaskData = z.infer<typeof handoffTaskData>
 
-/** 签收与退回都必须指明结果单：不是当前待验收的那份返回 `stale_submission`。 */
+/**
+ * 签收与退回都必须指明结果单：不是当前待验收的那份返回 `stale_submission`。
+ * 退回也用于已自动完成的任务：指明当前自动完成的那份，任务回到待领（add-auto-accept D4）。
+ */
 export const acceptTaskRequest = z
   .strictObject({
     submission_id: submissionId,
@@ -964,7 +969,14 @@ export const returnTaskRequest = z
   .meta({ title: 'POST /v1/tasks/:id/return' })
 export type ReturnTaskRequest = z.infer<typeof returnTaskRequest>
 export const decideTaskData = z
-  .object({ task: taskView, submission: submissionView })
+  .object({
+    task: taskView,
+    submission: submissionView,
+    unassigned: z.enum(RETURN_UNASSIGNED_REASONS).nullable().optional().meta({
+      description:
+        '退回自动完成的任务时：没有指给任何人的原因（self 上一版是本人交的、role_gone 角色已不在或进不了项目、role_unfit 角色现在不能做这张任务）；指给了原来的角色为 null，其他决定不带',
+    }),
+  })
   .meta({ title: 'POST /v1/tasks/:id/accept、/return 响应' })
 export type DecideTaskData = z.infer<typeof decideTaskData>
 
@@ -972,7 +984,8 @@ export type DecideTaskData = z.infer<typeof decideTaskData>
  * 谁处理、谁交的、谁签收（add-role-claims D12），按领取与结果单的投影算出，显示文字由读的一方写。
  * - `handled_by`：有效领取的领取人；没有有效领取时是最近一次领取的领取人（`handled_active` 为假）；
  * - `submitted`：最近一份没作废的结果单是谁、用哪份凭据交的；
- * - `signed`：那份结果单签收的人与是否本人确认（还没签收、被退回时为空）。
+ * - `signed`：那份结果单签收的人与是否本人确认（还没签收、被退回、自动完成时为空）；
+ * - `auto_accepted`：那份结果单是检查都通过后自动完成的，没有经过使用者确认。
  */
 export const deliveryRecord = z
   .strictObject({
@@ -982,6 +995,7 @@ export const deliveryRecord = z
       .pick({ submission_id: true, submitted_by: true, credential: true, on_behalf_of: true })
       .nullable(),
     signed: z.strictObject({ by: actor, self_confirmed: z.boolean() }).nullable(),
+    auto_accepted: z.boolean(),
   })
   .meta({ description: '谁处理、谁交的、谁签收' })
 export type DeliveryRecord = z.infer<typeof deliveryRecord>

@@ -21,6 +21,7 @@ import {
   deliveryContractOf,
   generalChecks,
   pinnedGeneral,
+  pinnedPlain,
   result,
   SHA,
   stepClock,
@@ -87,6 +88,8 @@ async function runSeed(seed: number) {
     trial?: 'main' | 'decoy'
     /** 交付任务的合同指派（add-bot-access D8：叫醒计划的角色只能是它）。 */
     assignee?: string
+    /** 没要求亲自看、约定只查必填：交齐就自动完成（add-auto-accept）。 */
+    plain?: boolean
   }[] = []
   /** 试单主任务 → 这一轮的状态（add-role-claims D13）。 */
   const trials = new Map<
@@ -409,6 +412,7 @@ async function runSeed(seed: number) {
         const ws = pick(WORKSPACES)
         const assignee = chance(0.5) ? pick(ROLES) : undefined
         const wake = assignee !== undefined && chance(0.6) ? wakePlan(assignee) : undefined
+        const plain = chance(0.5)
         write(
           wake ? 'task.created(delivery+wake_plan)' : 'task.created(delivery)',
           [
@@ -423,8 +427,9 @@ async function runSeed(seed: number) {
                   ...(chance(0.3) ? { idempotency_key: `dk-${seed}-${tasks.length}` } : {}),
                   ...(chance(0.2) ? { parent: pick(tasks.filter((x) => !x.trial)).id } : {}),
                   ...(assignee === undefined ? {} : { assignee }),
+                  ...(plain ? { owner_sign_off: false } : {}),
                 }),
-                deliverable: pinnedGeneral,
+                deliverable: plain ? pinnedPlain : pinnedGeneral,
                 knowledge: UNAVAILABLE_KNOWLEDGE,
                 ...(wake ? { wake_plan: wake } : {}),
               },
@@ -432,7 +437,13 @@ async function runSeed(seed: number) {
           ],
           'user',
         )
-        tasks.push({ id, ws, kind: 'delivery', ...(assignee === undefined ? {} : { assignee }) })
+        tasks.push({
+          id,
+          ws,
+          kind: 'delivery',
+          plain,
+          ...(assignee === undefined ? {} : { assignee }),
+        })
         continue
       }
       if (tasks.length === 0 || roll < 0.15) {
@@ -944,7 +955,7 @@ async function runSeed(seed: number) {
                 : { kind: 'user' as const }
               const onBehalfOf = roleId && kind === 'human' ? 'user' : null
               write(
-                roleId ? 'task.submitted+checked(role)' : 'task.submitted+checked',
+                `task.submitted+checked${t.plain ? '+auto_accepted' : ''}${roleId ? '(role)' : ''}`,
                 [
                   {
                     ...base,
@@ -967,16 +978,28 @@ async function runSeed(seed: number) {
                               refs: [{ kind: 'commit', ref: 'abcdef1' }],
                             },
                           ],
-                      deliverable_version: pinnedGeneral.version,
+                      deliverable_version: (t.plain ? pinnedPlain : pinnedGeneral).version,
                     },
                   },
                   {
                     ...base,
                     type: 'task.checked',
-                    payload: { submission_id: sid, results: generalChecks },
+                    payload: {
+                      submission_id: sid,
+                      results: t.plain ? generalChecks.slice(0, 1) : generalChecks,
+                    },
                   },
+                  ...(t.plain
+                    ? [
+                        {
+                          ...base,
+                          type: 'task.auto_accepted' as const,
+                          payload: { submission_id: sid },
+                        },
+                      ]
+                    : []),
                 ],
-                [holder, 'hub'],
+                t.plain ? [holder, 'hub', 'hub'] : [holder, 'hub'],
               )
             } else if (op === 'question')
               write(
@@ -1083,6 +1106,35 @@ async function runSeed(seed: number) {
             break
           }
           default: {
+            // 退回自动完成的任务（add-auto-accept D4）：重新排队，指给交这一版的角色或不指给任何人。
+            const last = store.taskSubmissions(t.id).at(-1)
+            if (s === 'done' && last?.state === 'auto_accepted' && chance(0.6)) {
+              const by = last.submitted_by.startsWith('role:')
+                ? last.submitted_by.slice('role:'.length)
+                : null
+              const assignee = by !== null && chance(0.7) ? by : null
+              const wake = assignee !== null && chance(0.6) ? wakePlan(assignee) : undefined
+              write(
+                `task.requeued(owner_return${assignee === null ? '' : '+assignee'})`,
+                [
+                  {
+                    ...base,
+                    type: 'task.requeued',
+                    payload: {
+                      reason: 'owner_return',
+                      submission_id: last.submission_id,
+                      return_reason: '不对，重做',
+                      assignee,
+                      ...(wake ? { wake_plan: wake } : {}),
+                    },
+                  },
+                ],
+                'user',
+              )
+              if (assignee === null) delete t.assignee
+              else t.assignee = assignee
+              break
+            }
             // 负样本：交付任务不能被派工，已结束的也不能再领取。
             const before = store.seq()
             const r = store.append(
@@ -1445,6 +1497,10 @@ describe('性质：增量投影 == 重建投影', () => {
       'delivery.rejected',
       'task.claimed(role)',
       'task.submitted+checked(role)',
+      'task.submitted+checked+auto_accepted',
+      'task.submitted+checked+auto_accepted(role)',
+      'task.requeued(owner_return)',
+      'task.requeued(owner_return+assignee)',
       'task.claim_expired',
       'task.handed_off(takeover)',
       'task.handed_off(reassign)',

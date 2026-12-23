@@ -778,6 +778,10 @@
               "minLength": 1,
               "maxLength": 230
             },
+            "owner_sign_off": {
+              "description": "要不要使用者亲自看过才算完成：true 要；false 或不写，交齐且检查都通过就自动完成。建任务时定下，之后不能改",
+              "type": "boolean"
+            },
             "skills": {
               "description": "这张任务要用的技能（最多 3 个）：建任务时固定当时审过的版本，执行的人用 kb_get 带上 task 读",
               "maxItems": 3,
@@ -1074,11 +1078,11 @@
                     ],
                     "additionalProperties": false
                   },
-                  "description": "检查，1–10 条；至少一条验收检查"
+                  "description": "检查，1–10 条；带人工确认的每张都等使用者签收"
                 },
                 "observation": {
                   "default": null,
-                  "description": "观察期天数（1–90）；只作记录，签收后不会自动检查。要到期检查效果，在决策里写成效目标",
+                  "description": "观察期天数（1–90）；只作记录，完成后不会自动检查。要到期检查效果，在决策里写成效目标",
                   "anyOf": [
                     {
                       "type": "object",
@@ -1124,6 +1128,19 @@
         }
       ],
       "description": "交付任务建任务时固定的约定副本；托管任务为 null"
+    },
+    "assignee": {
+      "description": "交付任务现在指给的角色：建任务时的指派，或退回自动完成时重新指给的角色；没有指给任何人为 null",
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,23}$",
+          "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "claim": {
       "anyOf": [
@@ -1291,7 +1308,7 @@
                     "auto_closed",
                     "superseded"
                   ],
-                  "description": "领取结束的原因：done 签收完成、failed 失败、cancelled 取消、expired 到期、handed_off 换手、trial_finished 试单结束、auto_closed 审查交了就结束、superseded 审查被新结果单取代"
+                  "description": "领取结束的原因：done 任务已完成（签收或自动完成）、failed 失败、cancelled 取消、expired 到期、handed_off 换手、trial_finished 试单结束、auto_closed 审查交了就结束、superseded 审查被新结果单取代"
                 },
                 {
                   "type": "null"

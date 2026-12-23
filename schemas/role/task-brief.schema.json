@@ -764,6 +764,7 @@
               "task.checked",
               "task.accepted",
               "task.returned",
+              "task.auto_accepted",
               "task.blocked",
               "task.replied",
               "task.unblocked",

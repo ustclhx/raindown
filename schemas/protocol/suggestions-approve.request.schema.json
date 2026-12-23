@@ -34,6 +34,10 @@
         },
         "readonly": {
           "type": "boolean"
+        },
+        "owner_sign_off": {
+          "description": "你要亲自看过才算完成；提议里已经要求的不能去掉",
+          "type": "boolean"
         }
       },
       "required": [

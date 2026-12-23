@@ -331,6 +331,15 @@ export function createApplier(db: Database): Applier {
         endClaim(e, 'done')
         setStatus(e, 'done', ', finished_at = ?, blocked_json = NULL', e.ts)
         return
+      case 'task.auto_accepted':
+        // 查过就完成（add-auto-accept D1）：没有决定人，也不标本人确认；领取以"完成"结束。
+        stmt(
+          `UPDATE task_submissions SET state = 'auto_accepted', decided_at = ?, decided_seq = ?
+           WHERE submission_id = ? AND task_id = ? AND state = 'pending'`,
+        ).run(e.ts, e.seq, e.payload.submission_id, e.task_id ?? null)
+        endClaim(e, 'done')
+        setStatus(e, 'done', ', finished_at = ?, blocked_json = NULL', e.ts)
+        return
       case 'task.returned':
         decideSubmission(e, e.payload.submission_id, 'returned', null, e.payload.reason)
         // 退回后领取不变，等一份新的结果单；截止时间顺延等验收的时长。
@@ -546,6 +555,23 @@ export function createApplier(db: Database): Applier {
         return
       }
       case 'task.requeued':
+        if (e.payload.reason === 'owner_return') {
+          // 退回自动完成的任务（add-auto-accept D4）：那份结果单记为退回，重新排队并改指派；旧领取不恢复。
+          decideSubmission(
+            e,
+            e.payload.submission_id ?? '',
+            'returned',
+            null,
+            e.payload.return_reason ?? null,
+          )
+          setStatus(
+            e,
+            'queued',
+            ', blocked_json = NULL, finished_at = NULL, assignee = ?',
+            e.payload.assignee ?? null,
+          )
+          return
+        }
         setStatus(
           e,
           'queued',

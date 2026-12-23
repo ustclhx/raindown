@@ -82,6 +82,8 @@ export interface DailyReports {
   stored(date: string): DailyReport | null
   /** 已入账的最近一天；没有为 null。 */
   latest(): DailyReport | null
+  /** 日报里自动完成的任务的标题，按编号现取，不写进日报（add-auto-accept D6）；网页与接口共用。 */
+  taskTitles(report: DailyReport | null): Record<string, string>
   /** 关账本前等已触发的日报完成。 */
   drain(): Promise<void>
 }
@@ -346,7 +348,13 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
       automation: automationEvents(w),
       tasks: ledger.dailyTaskCounts(iso(w.day_start), iso(end)),
       waiting: {
-        verifying: ledger.countTasks({ status: 'verifying', trial: 'exclude' }),
+        // 不用本人看、只在等中枢查完的不算（add-auto-accept D6）。
+        verifying: ledger
+          .listTasks({ status: 'verifying', trial: 'exclude', limit: -1 })
+          .filter(
+            (task) =>
+              task.contract.kind !== 'delivery' || isWaitingHumanStage(readTaskStage(ledger, task)),
+          ).length,
         // 节点尚未确认回复或取消时，任务仍可能卡住，但已经不等本人。
         questions: ledger
           .listTasks({ status: 'blocked', trial: 'exclude', limit: -1 })
@@ -569,6 +577,13 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     },
     stored: (date) => ledger.dailyReport(date),
     latest: () => ledger.latestDailyReport(),
+    taskTitles: (report) =>
+      Object.fromEntries(
+        (report?.tasks.auto_accepted?.tasks ?? []).flatMap((id) => {
+          const task = ledger.getTask(id)
+          return task ? [[id, task.contract.goal.trim().split('\n', 1)[0] ?? '']] : []
+        }),
+      ),
     drain: async () => {
       await chain
     },

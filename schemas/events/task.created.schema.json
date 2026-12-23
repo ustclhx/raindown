@@ -789,6 +789,10 @@
                   "minLength": 1,
                   "maxLength": 230
                 },
+                "owner_sign_off": {
+                  "description": "要不要使用者亲自看过才算完成：true 要；false 或不写，交齐且检查都通过就自动完成。建任务时定下，之后不能改",
+                  "type": "boolean"
+                },
                 "skills": {
                   "description": "这张任务要用的技能（最多 3 个）：建任务时固定当时审过的版本，执行的人用 kb_get 带上 task 读",
                   "maxItems": 3,
@@ -1205,11 +1209,11 @@
                     ],
                     "additionalProperties": false
                   },
-                  "description": "检查，1–10 条；至少一条验收检查"
+                  "description": "检查，1–10 条；带人工确认的每张都等使用者签收"
                 },
                 "observation": {
                   "default": null,
-                  "description": "观察期天数（1–90）；只作记录，签收后不会自动检查。要到期检查效果，在决策里写成效目标",
+                  "description": "观察期天数（1–90）；只作记录，完成后不会自动检查。要到期检查效果，在决策里写成效目标",
                   "anyOf": [
                     {
                       "type": "object",

@@ -457,6 +457,33 @@
                       "minimum": 0,
                       "maximum": 9007199254740991
                     },
+                    "auto_accepted": {
+                      "description": "自动完成的任务；旧日报没有这一项",
+                      "type": "object",
+                      "properties": {
+                        "count": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "昨天自动完成了几张（同一张只计一次，已算进完成数）"
+                        },
+                        "tasks": {
+                          "maxItems": 10,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                            "description": "任务 id，由中枢在创建时分配"
+                          },
+                          "description": "其中最近的几张任务编号；标题在显示时按编号取，不写进日报"
+                        }
+                      },
+                      "required": [
+                        "count",
+                        "tasks"
+                      ],
+                      "additionalProperties": false
+                    },
                     "failed": {
                       "type": "array",
                       "items": {
@@ -481,7 +508,7 @@
                       "type": "integer",
                       "minimum": 0,
                       "maximum": 9007199254740991,
-                      "description": "等验收"
+                      "description": "等验收（只在等中枢查的不算）"
                     },
                     "questions": {
                       "type": "integer",
@@ -869,12 +896,25 @@
         "digest_time": {
           "type": "string",
           "description": "现在设的每天算日报的时间（HH:MM）"
+        },
+        "task_titles": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "description": "任务 id，由中枢在创建时分配"
+          },
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "日报里自动完成的任务的标题（显示时按编号现取，不在日报里存）"
         }
       },
       "required": [
         "report",
         "stored",
-        "digest_time"
+        "digest_time",
+        "task_titles"
       ],
       "additionalProperties": false,
       "title": "GET /v1/reports/daily"

@@ -1,0 +1,91 @@
+import type { CheckResult } from './delivery.ts'
+import { type EvidenceStatus, HUB_PROBE_CHECKER } from './observation-events.ts'
+import type { TaskContract, TaskView } from './task.ts'
+
+/**
+ * 普通的活查过就完成（add-auto-accept D1、D2、D5）：要不要使用者亲自看、能不能自动完成、怎么说，
+ * 都只在这里定一次。中枢的交付服务、账本核验、阶段与看板、日报、命令行和网页共用。
+ */
+
+/** 约定里人工确认的登记名（检查器表在 deliverables/checkers.ts，这里只用名字，避免循环引用）。 */
+const HUMAN_CONFIRM_CHECKER = 'human_confirm'
+
+/** 要使用者亲自看的原因。 */
+export type SignOffReason = 'owner_sign_off' | 'human_confirm' | 'legacy'
+
+/** 每种原因给使用者看的说法（建任务页、任务页、`task show` 同一句）。 */
+export const SIGN_OFF_REASON_TEXT: Readonly<Record<SignOffReason, string>> = {
+  owner_sign_off: '建任务时要求你亲自看',
+  human_confirm: '交付约定里有人工确认',
+  legacy: '这张任务是旧版建的，照旧要你签收',
+}
+
+/** 不用亲自看时的说法。 */
+export const NO_SIGN_OFF_TEXT = '不用你看，检查都通过就自动完成'
+
+/** "交了之后"那一行：要你看（写原因），或不用你看。 */
+export const signOffText = (reason: SignOffReason | null): string =>
+  reason === null ? NO_SIGN_OFF_TEXT : `要你签收（${SIGN_OFF_REASON_TEXT[reason]}）`
+
+/** 自动完成在"谁签收"一行的说法：不写签收人，也不写本人确认。 */
+export const AUTO_ACCEPTED_TEXT = '自动完成，没有经过你确认'
+
+/**
+ * 这张交付任务交了之后要不要使用者亲自看：要看时返回原因，不用看返回 null。
+ * 合同里没有 `owner_sign_off` 的是旧任务，一律要看（D3）；托管任务与缺约定副本的按要看处理。
+ */
+export function signOffReason(
+  contract: Pick<TaskContract, 'kind'> & { owner_sign_off?: boolean | undefined },
+  deliverable: { spec: { checks: readonly { checker: string }[] } } | null | undefined,
+): SignOffReason | null {
+  if (contract.kind !== 'delivery' || deliverable == null) return 'legacy'
+  if (contract.owner_sign_off === undefined) return 'legacy'
+  if (contract.owner_sign_off) return 'owner_sign_off'
+  return deliverable.spec.checks.some((c) => c.checker === HUMAN_CONFIRM_CHECKER)
+    ? 'human_confirm'
+    : null
+}
+
+/**
+ * 一份交上来的结果单接下来怎么走：
+ * - `auto`：可以自动完成；
+ * - `evidence`：只差中枢查完，先不找使用者；
+ * - `owner`：等使用者签收或退回。
+ * `checks` 是入账时的检查结果，`evidence` 是**这份结果单**当前的取证状态（没有中枢取证为 null）。
+ * 试单与自动化开的审查有自己的结束方式，由调用方先排除。
+ */
+export type SubmissionOutcome = 'auto' | 'evidence' | 'owner'
+export function submissionOutcome(input: {
+  sign_off: SignOffReason | null
+  checks: readonly Pick<CheckResult, 'checker' | 'outcome'>[] | null
+  evidence: Pick<EvidenceStatus, 'outcome'> | null
+}): SubmissionOutcome {
+  const { sign_off, checks, evidence } = input
+  if (sign_off !== null || checks === null || checks.length === 0) return 'owner'
+  let waiting = false
+  for (const c of checks) {
+    // 中枢取证入账时永远是"待查"，结果以这份结果单最新一次取证为准。
+    const outcome = c.checker === HUB_PROBE_CHECKER ? (evidence?.outcome ?? 'unknown') : c.outcome
+    if (outcome === 'pending') waiting = true
+    else if (outcome !== 'pass') return 'owner'
+  }
+  return waiting ? 'evidence' : 'auto'
+}
+
+/**
+ * 任务现在由谁经手（以投影为准）：建任务时的指派，或退回自动完成时重新指给的角色。
+ * 合同本身不变，读"指给谁"一律用它，不读 `contract.assignee`。
+ */
+export function taskAssignee(task: Pick<TaskView, 'contract' | 'assignee'>): string | null {
+  if (task.contract.kind !== 'delivery') return null
+  return task.assignee === undefined ? (task.contract.assignee ?? null) : task.assignee
+}
+
+/** 退回自动完成的任务时没有指给任何人的原因。 */
+export const RETURN_UNASSIGNED_REASONS = ['self', 'role_gone', 'role_unfit'] as const
+export type ReturnUnassignedReason = (typeof RETURN_UNASSIGNED_REASONS)[number]
+export const RETURN_UNASSIGNED_TEXT: Readonly<Record<ReturnUnassignedReason, string>> = {
+  self: '上一版是你自己交的，没有指给任何角色：你可以自己接着做，也可以转给某个角色',
+  role_gone: '上次交的角色已经不在，或者进不了这个项目，没有指给任何角色：请转给别的角色或自己接手',
+  role_unfit: '上次交的角色现在不能做这张任务，没有指给任何角色：请转给别的角色或自己接手',
+}

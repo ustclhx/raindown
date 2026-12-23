@@ -33,6 +33,7 @@ export const ROLE_VISIBLE_EVENT_TYPES = [
   'task.checked',
   'task.accepted',
   'task.returned',
+  'task.auto_accepted',
   'task.blocked',
   'task.replied',
   'task.unblocked',
@@ -81,6 +82,10 @@ const roleEventPayloads = {
     note: true,
   }),
   'task.returned': eventPayloads['task.returned'].pick({ submission_id: true, reason: true }),
+  'task.auto_accepted': eventPayloads['task.auto_accepted'].pick({
+    submission_id: true,
+    evidence_attempt: true,
+  }),
   'task.blocked': z.strictObject({
     reason: blocked.reason,
     message: blocked.message,
@@ -101,6 +106,9 @@ const roleEventPayloads = {
     requested_by: true,
     retry_reason: true,
     note: true,
+    // 退回自动完成（add-auto-accept D4）：接手的角色要看得到退的是哪一版、为什么。
+    submission_id: true,
+    return_reason: true,
   }),
   'task.handed_off': eventPayloads['task.handed_off'].pick({
     mode: true,
@@ -309,6 +317,10 @@ function payloadFor(event: TaskEventOut): RoleEventView['payload'] | null {
     }
     case 'task.returned':
       return { submission_id: event.payload.submission_id, reason: event.payload.reason }
+    case 'task.auto_accepted': {
+      const { submission_id, evidence_attempt } = event.payload
+      return defined({ submission_id, evidence_attempt })
+    }
     case 'task.blocked': {
       const { reason, message, question, missing, tried } = event.payload
       return defined({
@@ -333,8 +345,9 @@ function payloadFor(event: TaskEventOut): RoleEventView['payload'] | null {
     case 'task.cancelled':
       return defined({ reason: event.payload.reason })
     case 'task.requeued': {
-      const { reason, requested_by, retry_reason, note } = event.payload
-      return defined({ reason, requested_by, retry_reason, note })
+      const { reason, requested_by, retry_reason, note, submission_id, return_reason } =
+        event.payload
+      return defined({ reason, requested_by, retry_reason, note, submission_id, return_reason })
     }
     case 'task.handed_off': {
       const p = event.payload

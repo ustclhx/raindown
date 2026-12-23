@@ -332,6 +332,8 @@ async function userCreate(h: WakeHub, assignee?: string, goal = '一张任务'):
   const r = await h.cli.request('delivery-tasks-create', {
     workspace: WS,
     goal,
+    // 普通任务交齐就自动完成；这里要看"交了等本人验收"，显式要求亲自看。
+    owner_sign_off: true,
     ...(assignee === undefined ? {} : { assignee }),
   })
   if (!r.ok) throw new Error(r.error.code)
@@ -585,6 +587,7 @@ async function demoHub(
     const r = await cli.request('delivery-tasks-create', {
       workspace: 'ws/demo',
       goal: '一张任务',
+      owner_sign_off: true,
       ...(assignee === undefined ? {} : { assignee }),
     })
     if (!r.ok) throw new Error(r.error.code)

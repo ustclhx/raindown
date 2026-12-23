@@ -30,8 +30,8 @@ import { deliverableVersion, withDeliverableDefaults } from './version.ts'
  *
  * 只读该目录下直接存在的普通文件。目录本身是链接、真实位置越出本数据目录的 `config/`，
  * 或文件是链接、目录、其他类型时，一律按"不存在"处理，不读取链接目标。
- * 校验顺序：大小与 YAML（禁用别名）→ schema → 检查器名 → 参数 → 交叉校验 →
- * 至少一条验收检查；另外整份文件做密钥检查。任何问题的路径和说明都不回显密钥。
+ * 校验顺序：大小与 YAML（禁用别名）→ schema → 检查器名 → 参数 → 交叉校验；
+ * 另外整份文件做密钥检查。任何问题的路径和说明都不回显密钥。
  */
 
 /** 约定文件的大小上限。 */
@@ -188,7 +188,7 @@ export function issuesToProblems(
 
 /**
  * 校验一份解析好的约定（YAML 转出来的值），返回补齐缺省值后的全文或全部问题。
- * 顺序：schema → 检查器名 → 参数 → 交叉校验 → 至少一条验收检查；前一步不过就不往下走。
+ * 顺序：schema → 检查器名 → 参数 → 交叉校验；前一步不过就不往下走。
  * 密钥检查对整份内容总是执行，问题附在最后。返回的路径与说明里的密钥都已换成标记。
  */
 export function checkDeliverableSpec(
@@ -245,11 +245,6 @@ export function checkDeliverableSpec(
   )
   if (crossProblems.length > 0) return done(crossProblems)
 
-  if (!checks.some(({ def }) => def.phase === 'review')) {
-    return done([
-      problem('checks', '缺少验收检查：至少要有一条结果单入账后执行的检查（例如 human_confirm）'),
-    ])
-  }
   if (secretProblems.length > 0) return done([])
   // 补齐缺省值后再查一遍：缺省提示语等补出来的文字也可能恰好是登记值，写入前的替换会让版本对不上。
   const full = withDeliverableDefaults(normalized)

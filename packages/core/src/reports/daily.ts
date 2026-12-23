@@ -508,6 +508,7 @@ export function reportAllClear(r: DailyReport): boolean {
     r.other.decide_items === 0 &&
     (r.other.quiet_others ?? 0) === 0 &&
     r.tasks.failed.length === 0 &&
+    (r.tasks.auto_accepted?.count ?? 0) === 0 &&
     w.verifying + w.questions + w.suggestions + w.unclaimed === 0
   )
 }
@@ -650,8 +651,22 @@ export function reportHeadline(
   return { text: `${when}没有要特别处理的事，下面是明细。`, reasons: [] }
 }
 
+/** 日报里自动完成的任务：几张、列出哪几张、还有几张没列；没有或旧日报为 null。网页与命令行共用。 */
+export function reportAutoAccepted(
+  r: DailyReport,
+): { count: number; tasks: readonly string[]; more: number } | null {
+  const a = r.tasks.auto_accepted
+  return a === undefined || a.count === 0
+    ? null
+    : { count: a.count, tasks: a.tasks, more: a.count - a.tasks.length }
+}
+
 /** 数据源之后的几行：自动化、任务、在等你的事、其他。 */
-export function reportTailLines(r: DailyReport): string[] {
+export function reportTailLines(
+  r: DailyReport,
+  /** 自动完成的任务标题（只在本人看日报时按编号取，不写进日报）；没给就只列编号。 */
+  titles?: ReadonlyMap<string, string>,
+): string[] {
   const lines: string[] = []
   const a = r.automation
   const auto: string[] = []
@@ -672,6 +687,16 @@ export function reportTailLines(r: DailyReport): string[] {
   lines.push(
     `任务：新建 ${t.created} 个，完成 ${t.done} 个，失败 ${t.failed.length} 个${t.failed.length > 0 ? `（${t.failed.join('、')}）` : ''}。`,
   )
+  const auto_accepted = reportAutoAccepted(r)
+  if (auto_accepted !== null) {
+    const names = auto_accepted.tasks.map((id) => {
+      const title = titles?.get(id)
+      return title === undefined ? id : `${title}（${id}）`
+    })
+    lines.push(
+      `自动完成 ${auto_accepted.count} 张：${names.join('、')}${auto_accepted.more > 0 ? `，还有 ${auto_accepted.more} 张` : ''}。没有经过你确认，不对的可以退回。`,
+    )
+  }
   const w = r.waiting
   const waiting = [
     w.verifying > 0 ? `等你验收 ${w.verifying} 个` : '',
@@ -827,7 +852,10 @@ export function withoutReportOutcomes(body: string): string {
 }
 
 /** 日报给人看的正文：发生了什么、要不要管、去哪看。 */
-export function renderDailyReport(r: DailyReport, o: { today?: boolean } = {}): string {
+export function renderDailyReport(
+  r: DailyReport,
+  o: { today?: boolean; titles?: ReadonlyMap<string, string> } = {},
+): string {
   const head = reportHeadline(r, o)
   const lines: string[] = [head.text, ...head.reasons.map((x) => `- ${x}`)]
   if (r.sources.length + r.invalid_sources.length > 0) {
@@ -837,7 +865,7 @@ export function renderDailyReport(r: DailyReport, o: { today?: boolean } = {}): 
   }
   if (r.insufficient && !r.sources.some((s) => s.insufficient))
     lines.push(REPORT_DIRECTORY_UNAVAILABLE_TEXT)
-  lines.push('', ...reportTailLines(r))
+  lines.push('', ...reportTailLines(r, o.titles))
   const knowledge = reportKnowledgeLine(r)
   if (knowledge !== null) lines.push(knowledge)
   const bots = reportBotsHeadline(r)

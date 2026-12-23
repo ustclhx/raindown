@@ -2,6 +2,13 @@ import { z } from 'zod'
 import { HubClient } from '../daemon/client.ts'
 import { CHECKERS, findChecker } from '../deliverables/checkers.ts'
 import { observationWords } from '../deliverables/schema.ts'
+import {
+  AUTO_ACCEPTED_TEXT,
+  RETURN_UNASSIGNED_TEXT,
+  signOffReason,
+  signOffText,
+  taskAssignee,
+} from '../ledger/auto-accept.ts'
 import { taskId } from '../ledger/common.ts'
 import {
   type CheckResult,
@@ -79,15 +86,19 @@ export const taskCreateDeliveryOp = defineOperation({
   opaqueInput: true,
   cli: 'task new',
   summary:
-    '建一张交付任务：写清要做成什么，由人或角色领取、交结果单、再由你签收；用 assignee 指给某个角色后，其他角色不能领，你本人仍能领。交给执行配置自动执行的任务另用 task_create_managed（命令行 task create）',
+    '建一张交付任务：写清要做成什么，由人或角色领取、交结果单，检查都通过就自动完成；想亲自看过才算完成的加 --sign-off（字段 owner_sign_off）。用 assignee 指给某个角色后，其他角色不能领，你本人仍能领。交给执行配置自动执行的任务另用 task_create_managed（命令行 task create）',
   input: taskCreateInput,
   positional: ['goal'],
   // 指定技能：`--skill <名>`，可写多次（最多 3 个）。
-  cliFlags: { skills: 'skill' },
-  // 只读只有本人能选（D11）：角色会话的工具里没有这个字段。
-  roleInput: taskCreateInput
-    .omit({ readonly: true })
-    .extend({ owner: z.literal(USER_ACTOR).default(USER_ACTOR) }),
+  // 要亲自看：`--sign-off`（add-auto-accept D2）。
+  cliFlags: { skills: 'skill', owner_sign_off: 'sign-off' },
+  // 只读只有本人能选（D11）：角色会话的工具里没有这个字段。要本人亲自看，角色只能要求、不能写成不要。
+  roleInput: taskCreateInput.omit({ readonly: true }).extend({
+    owner: z.literal(USER_ACTOR).default(USER_ACTOR),
+    owner_sign_off: z.literal(true).optional().meta({
+      description: '要使用者亲自看过才算完成时写 true；不需要就不写，检查都通过会自动完成',
+    }),
+  }),
   inputHint: (raw) =>
     raw !== null &&
     typeof raw === 'object' &&
@@ -109,6 +120,7 @@ export const taskCreateDeliveryOp = defineOperation({
     return [
       `${created ? '已建好交付任务' : '这张任务之前已经建过'}：${head(task)}`,
       `交付约定：${task.deliverable ? `${task.deliverable.spec.title}（${task.deliverable.name}）` : '—'}`,
+      `交了之后：${signOffText(signOffReason(task.contract, task.deliverable))}`,
       task.status === 'queued' ? `领取：raindown task claim ${task.id}` : '',
     ]
       .filter(Boolean)
@@ -214,7 +226,7 @@ export const taskReturnOp = defineOperation({
   opaqueInput: true,
   cli: 'task return',
   summary:
-    '退回交付任务的结果单并写明原因（只限使用者本人，命令行和网页都可以）；任务回到进行中，等补交',
+    '退回交付任务的结果单并写明原因（只限使用者本人，命令行和网页都可以）。还没签收的回到进行中，等补交；已经自动完成的回到待领，指给原来交的角色',
   input: z.strictObject({
     id: taskId,
     reason: z.string().trim().min(1).max(DECISION_TEXT_MAX).meta({ description: '退回原因' }),
@@ -239,11 +251,17 @@ export const taskReturnOp = defineOperation({
     const { id, ...body } = input
     return client(ctx).request('tasks-return', body, id)
   },
-  human: ({ task, submission }) =>
-    [
+  human: ({ task, submission, unassigned }) => {
+    const assignee = taskAssignee(task)
+    return [
       `已退回结果单 ${submission.submission_id}：${head(task)}`,
-      '任务回到进行中，领取人改好后重新交结果单即可。',
-    ].join('\n'),
+      unassigned === undefined
+        ? '任务回到进行中，领取人改好后重新交结果单即可。'
+        : unassigned !== null
+          ? `任务回到待领。${RETURN_UNASSIGNED_TEXT[unassigned]}。`
+          : `任务回到待领，指给角色 ${assignee}；它重新领取时看得到退回原因。`,
+    ].join('\n')
+  },
 })
 
 /** `--seen-claim none`：任务从没被领过。 */
@@ -338,9 +356,10 @@ const SUBMISSION_STATE_LABEL: Record<SubmissionView['state'], string> = {
   void: '已作废（任务已取消或换人接手）',
   trial_closed: '试单自动结束，不需要验收',
   auto_closed: '审查交了就结束，不需要验收',
+  auto_accepted: AUTO_ACCEPTED_TEXT,
 }
 const CLAIM_END_LABEL: Record<NonNullable<ClaimView['end_reason']>, string> = {
-  done: '已签收完成',
+  done: '任务已完成',
   failed: '任务失败',
   cancelled: '任务取消',
   expired: '领取到期，交还给你安排',
@@ -393,6 +412,16 @@ function fieldValue(field: NormalizedField): string {
     case 'evidence':
       return field.refs.map(formatEvidenceRef).join('、') || '（无）'
   }
+}
+
+/**
+ * 自动完成时实际通过了哪几项检查（中文名）。入账时"待查"的中枢取证，能自动完成就说明后来查到了通过。
+ * 只用于状态为 `auto_accepted` 的结果单；命令行、回执与网页共用。
+ */
+export function passedCheckLabels(checks: readonly CheckResult[] | null): string[] {
+  return [
+    ...new Set((checks ?? []).map((c) => findChecker(CHECKERS, c.checker)?.label ?? c.checker)),
+  ]
 }
 
 function describeCheck(check: CheckResult): string {
@@ -480,6 +509,7 @@ function describeEvidence(
       ?.params.source
     if (typeof source === 'string') lines.push(`中枢检查的是数据源 ${source} 登记的地址。`)
     const outcome = e.state === 'running' ? 'pending' : e.state
+    const autoAccepts = signOffReason(task.contract, task.deliverable) === null
     lines.push(
       `中枢取证（结果单 ${e.submission_id}）：${evidenceOutcomeText({ outcome, code: e.code ?? null })}（第 ${e.attempt} 次）`,
     )
@@ -487,6 +517,7 @@ function describeEvidence(
       (s) => s.submission_id === e.submission_id && s.state === 'pending',
     )
     if (pending && outcome !== 'pass') {
+      if (autoAccepts && outcome === 'pending') lines.push('    通过就自动完成，不用你签收。')
       lines.push(
         '    签收后任务就会完成，即使之后检查没通过也不会自动重开。',
         `    让中枢再查一次：raindown task evidence ${task.id}`,
@@ -518,6 +549,9 @@ export function describeDelivery(
   const conversation = describeConversation(events, replies)
   return [
     `交付约定：${deliverable.spec.title}（${deliverable.name}，版本 ${deliverable.version}）`,
+    ...(isTrialTask(task)
+      ? []
+      : [`交了之后：${signOffText(signOffReason(task.contract, deliverable))}`]),
     ...(deliverable.spec.observation ? [observationWords(deliverable.spec.observation.days)] : []),
     `领取：${claims.length ? '' : '还没有人领取'}`,
     ...claims.map(
@@ -539,16 +573,25 @@ export function describeDelivery(
   ]
 }
 
+const isTrialTask = (task: TaskView) =>
+  task.contract.kind === 'delivery' && task.contract.trial !== undefined
+
 /** 谁处理、谁交的、谁签收（D12）。有过提交但摘要为空，说明那些结果单都不用签收了。 */
 function describeRecord(
   record: TaskDeliveryDetail['record'],
   submissions: SubmissionView[],
 ): string[] {
-  const { handled_by, handled_active, submitted, signed } = record
+  const { handled_by, handled_active, submitted, signed, auto_accepted } = record
   const noSign = submissions.some((s) => s.state === 'trial_closed')
     ? '已交试单，自动结束，无需签收'
     : '交过的结果单均已作废，无需签收'
+  const auto = submissions.findLast((s) => s.state === 'auto_accepted')
   return [
+    ...(auto_accepted && auto
+      ? [
+          `自动完成：通过了${passedCheckLabels(auto.checks).join('、')}，没有经过你确认。不对就退回：raindown task return ${auto.task_id} <原因> --submission-id ${auto.submission_id}`,
+        ]
+      : []),
     `谁处理：${
       handled_by === null
         ? '还没有人领取'
@@ -566,10 +609,12 @@ function describeRecord(
     `谁签收：${
       signed !== null
         ? `${who(signed.by)}${confirmation(signed.self_confirmed, submitted?.on_behalf_of === 'user')}`
-        : (submitted === null && submissions.length > 0) ||
-            submissions.some((s) => s.state === 'auto_closed')
-          ? '无需签收'
-          : '还没有签收'
+        : auto_accepted
+          ? AUTO_ACCEPTED_TEXT
+          : (submitted === null && submissions.length > 0) ||
+              submissions.some((s) => s.state === 'auto_closed')
+            ? '无需签收'
+            : '还没有签收'
     }`,
   ]
 }
@@ -583,7 +628,7 @@ function describeRecord(
 function describeHandoff(delivery: TaskDeliveryDetail, task: TaskView): string[] {
   const { handoff, rejected, record } = delivery
   const lines: string[] = []
-  const isTrial = task.contract.kind === 'delivery' && task.contract.trial !== undefined
+  const isTrial = isTrialTask(task)
   const ended = isTerminalStatus(task.status)
   const claimText = handoff?.latest_claim_id ?? '无（从没被领过，写 none）'
   if (handoff && (isTrial || ended)) {

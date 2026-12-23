@@ -308,8 +308,9 @@ describe('任务操作与真实中枢', () => {
     }
     const delivery = {} as Record<'review' | 'answer' | 'unclaimed', string>
     for (const kind of ['review', 'answer', 'unclaimed'] as const) {
-      const id = (await cli('task', 'new', `交付 ${kind}`, '--workspace', contract.workspace)).task
-        .id as string
+      const id = (
+        await cli('task', 'new', `交付 ${kind}`, '--workspace', contract.workspace, '--sign-off')
+      ).task.id as string
       delivery[kind] = id
       if (kind === 'unclaimed') continue
       const claimId = (await cli('task', 'claim', id)).claim.claim_id as string

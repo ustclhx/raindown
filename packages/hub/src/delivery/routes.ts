@@ -190,7 +190,7 @@ export function createDeliveryRoutes(
     if (!body.ok) return respond(c, body, decideTaskData)
     return respond(
       c,
-      delivery.returnTask(c.req.param('id'), body.data, { caller: callerOf(c) }),
+      await delivery.returnTask(c.req.param('id'), body.data, { caller: callerOf(c) }),
       decideTaskData,
     )
   })

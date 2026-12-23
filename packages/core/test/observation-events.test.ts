@@ -403,11 +403,20 @@ describe('预期表（D17 里还没挂载的接口）', () => {
     ).toBe(false)
     const report = VALID_PAYLOADS.find((f) => f.type === 'report.daily')?.payload
     expect(
-      P['reports-daily'].response.safeParse({ report, stored: true, digest_time: '08:30' }).success,
+      P['reports-daily'].response.safeParse({
+        report,
+        stored: true,
+        digest_time: '08:30',
+        task_titles: {},
+      }).success,
     ).toBe(true)
     expect(
-      P['reports-daily'].response.safeParse({ report: null, stored: false, digest_time: '08:30' })
-        .success,
+      P['reports-daily'].response.safeParse({
+        report: null,
+        stored: false,
+        digest_time: '08:30',
+        task_titles: {},
+      }).success,
     ).toBe(true)
     expect(
       ENDPOINTS['task-evidence-recheck'].response.safeParse({

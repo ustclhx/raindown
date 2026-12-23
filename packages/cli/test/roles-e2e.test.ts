@@ -126,7 +126,7 @@ async function startRole(role: string, extraEnv: Record<string, string> = {}) {
 }
 
 const newTask = async (goal: string, extra: string[] = []) => {
-  const r = await cli('task', 'new', goal, '--workspace', WS, ...extra)
+  const r = await cli('task', 'new', goal, '--workspace', WS, '--sign-off', ...extra)
   expect(r.code).toBe(0)
   return r.doc.data.task.id as string
 }

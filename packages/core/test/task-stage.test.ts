@@ -499,50 +499,38 @@ describe('任务阶段', () => {
       expect(boardColumn(queued, 'unclaimed')).toBe('todo')
     })
 
-    test('作废的结果单不算最新一份：换手作废后，看的是之后没作废的那份', () => {
-      const voidedBy = (seq: number, sub: string) =>
-        event(
-          seq,
-          'task.handed_off',
-          {
-            mode: 'takeover',
-            from_claim_id: claimId,
-            previous_claim_id: claimId,
-            previous_claimant: 'user',
-            stop_confirmed_claim_id: null,
-            voided_submission_id: sub,
-            to_claim: { claim_id: 'c-00000000000000cc', claimant: 'user', due_at: null },
+    test('等验收：没要求亲自看、只等中枢查完的在进行中；查完没通过、要亲自看、旧任务都等你', () => {
+      const events = [claimed(1), submitted(2, sub1), checked(3, sub1, false)]
+      const spec = (checker: string) =>
+        ({
+          name: 'fix',
+          version: '0123456789abcdef',
+          spec: {
+            checks: [
+              { checker: 'hub_probe', params: {} },
+              { checker, params: {} },
+            ],
           },
-          'user',
-        )
-      // 第二份作废、第一份需要人看但从没被决定：最新一份没作废的是第一份 → 等人审阅。
-      // （"最新"如果把作废的算进来，就会落到第二份、判成工作中。）
-      const events = [
-        claimed(1),
-        submitted(2, sub1),
-        checked(3, sub1, true),
-        submitted(4, sub2),
-        checked(5, sub2, false),
-        voidedBy(6, sub2),
-      ]
-      check(deliveryTask({ status: 'verifying' }), events, 'waiting-human-review', 'waiting_you')
-      // 反过来：作废的那份需要人看、留下的不需要 → 工作中。
-      const flipped = [
-        claimed(1),
-        submitted(2, sub1),
-        checked(3, sub1, false),
-        submitted(4, sub2),
-        checked(5, sub2, true),
-        voidedBy(6, sub2),
-      ]
-      check(deliveryTask({ status: 'verifying' }), flipped, 'working', 'doing')
-      // 没有作废时最新一份就是第二份。
-      check(
-        deliveryTask({ status: 'verifying' }),
-        flipped.slice(0, 5),
-        'waiting-human-review',
-        'waiting_you',
-      )
+        }) as unknown as NonNullable<TaskView['deliverable']>
+      const waiting = (sign: boolean | undefined, checker = 'required_fields') => {
+        const t = deliveryTask({ status: 'verifying', deliverable: spec(checker) })
+        return {
+          ...t,
+          contract: { ...t.contract, ...(sign === undefined ? {} : { owner_sign_off: sign }) },
+        } as TaskView
+      }
+      const stages = (t: TaskView) =>
+        (['pending', 'pass', 'fail', 'unknown'] as const).map((outcome) => {
+          const stage = taskStage(t, { events, evidence: { outcome } })
+          return [stage, boardColumn(t, stage)]
+        })
+      const you: (TaskStage | BoardColumn | null)[] = ['waiting-human-review', 'waiting_you']
+      expect(stages(waiting(false))).toEqual([['working', 'doing'], you, you, you])
+      expect(stages(waiting(true))).toEqual([you, you, you, you])
+      expect(stages(waiting(false, 'human_confirm'))).toEqual([you, you, you, you])
+      expect(stages(waiting(undefined))).toEqual([you, you, you, you])
+      // 没有中枢取证却停在等验收的，也等你。
+      check(waiting(false), events, 'waiting-human-review', 'waiting_you')
     })
 
     test('没人领的交付任务是待领而不是排队', () => {
@@ -581,19 +569,11 @@ describe('任务阶段', () => {
       }
     })
 
-    test('等人验收只看最新一份提交', () => {
+    test('退回后回到进行中，再交又等你', () => {
       const first = [claimed(1), submitted(2, sub1), checked(3, sub1, true), returned(4, sub1)]
-      // 第一份已退回、任务 running：工作中。
       check(deliveryTask({ status: 'running' }), first, 'working', 'doing')
-      // 第二份待审且有需要人看的检查：等人审阅，旧的退回不影响。
       const second = [...first, submitted(5, sub2), checked(6, sub2, true)]
       check(deliveryTask({ status: 'verifying' }), second, 'waiting-human-review', 'waiting_you')
-      // 最新一份没有需要人看的检查：不是等人审阅。
-      const auto = [...first, submitted(5, sub2), checked(6, sub2, false)]
-      check(deliveryTask({ status: 'verifying' }), auto, 'working', 'doing')
-      // 旧提交的检查不能算到新提交头上；新提交尚未检查时也不是等人审阅。
-      const unchecked = [...first, submitted(5, sub2)]
-      check(deliveryTask({ status: 'verifying' }), unchecked, 'working', 'doing')
     })
 
     test('托管任务的分列：等人与受阻进等你，空闲与工作中进进行中', () => {

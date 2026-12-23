@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { foldTaskAttempts } from './attempts.ts'
+import { signOffReason } from './auto-accept.ts'
 import type { LedgerEvent } from './events.ts'
+import type { EvidenceStatus } from './observation-events.ts'
 import { isTerminalStatus, type TaskView } from './task.ts'
 
 export const taskStageSchema = z.enum([
@@ -114,9 +116,13 @@ export function taskStageNote(
  * 1. 领取到期（`blocked(claim_expired)`）是"等你安排"，放在第一条：到期前有没回答的提问也是它；
  * 2. 提问与其他卡住都由使用者解开，一律算等人回答；
  * 3. 待领且这一轮记下了没人来领，也是"等你安排"（说明写"通知后没人来领"）；其余待领是"待领"；
- * 4. 等验收只看最新一份没作废的结果单，已退回或换手作废的旧结果单不影响。
+ * 4. 等验收一律等使用者，除非这张任务没要求亲自看、只在等中枢查完（`evidence` 是当前取证状态）。
  */
-function deliveryStage(task: TaskView, events: readonly LedgerEvent[]): TaskStage {
+function deliveryStage(
+  task: TaskView,
+  events: readonly LedgerEvent[],
+  evidence: Pick<EvidenceStatus, 'outcome'> | null,
+): TaskStage {
   if (task.status === 'blocked' && task.blocked?.reason === 'claim_expired') {
     return 'waiting-human-reassign'
   }
@@ -125,33 +131,10 @@ function deliveryStage(task: TaskView, events: readonly LedgerEvent[]): TaskStag
     return pickupOverdueInRound(task, events) ? 'waiting-human-reassign' : 'unclaimed'
   }
   if (task.status === 'verifying') {
-    const voided = new Set(
-      events.flatMap((event) =>
-        event.type === 'task.handed_off' && event.payload.voided_submission_id !== undefined
-          ? [event.payload.voided_submission_id]
-          : [],
-      ),
-    )
-    const latest = events.findLast(
-      (event) => event.type === 'task.submitted' && !voided.has(event.payload.submission_id),
-    )
-    if (latest?.type === 'task.submitted') {
-      const id = latest.payload.submission_id
-      const decided = events.some(
-        (event) =>
-          event.seq > latest.seq &&
-          (event.type === 'task.accepted' || event.type === 'task.returned') &&
-          event.payload.submission_id === id,
-      )
-      const needsHuman = events.some(
-        (event) =>
-          event.seq > latest.seq &&
-          event.type === 'task.checked' &&
-          event.payload.submission_id === id &&
-          event.payload.results.some((result) => result.outcome === 'needs_human'),
-      )
-      if (!decided && needsHuman) return 'waiting-human-review'
-    }
+    // 等验收的结果单已过当场检查；没要求亲自看、只差中枢查完的不找使用者（add-auto-accept D1）。
+    const onlyEvidence =
+      signOffReason(task.contract, task.deliverable) === null && evidence?.outcome === 'pending'
+    return onlyEvidence ? 'working' : 'waiting-human-review'
   }
   return 'working'
 }
@@ -161,7 +144,12 @@ function deliveryStage(task: TaskView, events: readonly LedgerEvent[]): TaskStag
  */
 export function taskStage(
   task: TaskView,
-  options: { events?: readonly LedgerEvent[]; hasActiveSubscription?: boolean } = {},
+  options: {
+    events?: readonly LedgerEvent[]
+    hasActiveSubscription?: boolean
+    /** 交付任务当前的取证状态（投影里的那一份）；没有中枢取证为 null。 */
+    evidence?: Pick<EvidenceStatus, 'outcome'> | null
+  } = {},
 ): TaskStage | null {
   if (isTerminalStatus(task.status)) return null
 
@@ -169,7 +157,8 @@ export function taskStage(
     .filter((event) => event.task_id === task.id)
     .sort((a, b) => a.seq - b.seq)
   // 交付任务没有派工，在托管的派工折叠之前判断。
-  if (task.contract.kind === 'delivery') return deliveryStage(task, events)
+  if (task.contract.kind === 'delivery')
+    return deliveryStage(task, events, options.evidence ?? null)
   const attempts = foldTaskAttempts(task, events)
   const latestAttempt = attempts.at(-1)
   const attemptActive = latestAttempt !== undefined && latestAttempt.ended_at === undefined

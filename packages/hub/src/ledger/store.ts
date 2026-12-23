@@ -57,6 +57,7 @@ import {
   parseLedgerEventDraft,
   parseRoleActor,
   type QueueEvent,
+  REPORT_AUTO_ACCEPTED_MAX,
   type RebuildData,
   type ReplyView,
   type ReportBotsRead,
@@ -93,7 +94,7 @@ import {
 import type { z } from 'zod'
 import { redactDeep } from '../secrets/redactor.ts'
 import { type Applier, createApplier } from './apply.ts'
-import { createObservationChecks } from './observation-checks.ts'
+import { createObservationChecks, type Settlement } from './observation-checks.ts'
 import {
   createOutcomeChecks,
   OUTCOME_QUERIES,
@@ -413,6 +414,11 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   submissionByKey(taskId: string, claimId: string, submitKey: string): SubmissionRecord | null
   /** 任务当前待验收（pending）的结果单；没有时为 null。 */
   pendingSubmission(taskId: string): SubmissionView | null
+  /**
+   * 一份结果单按此刻的账本该怎么走（add-auto-accept D1）：自动完成、等中枢查完，还是等使用者。
+   * 写自动完成的两处与账本自己的核验用同一个判定；试单、审查与没有检查记录的为 null。
+   */
+  submissionSettlement(taskId: string, submissionId: string): Settlement | null
 
   // ---- 角色管理用的查询（add-role-claims D2） ----
   /**
@@ -1106,6 +1112,7 @@ function rowToTask(r: TaskRow): TaskView {
         : { lease_id: r.lease_id, node_id: r.lease_node_id, expires_at: r.lease_expires_at },
     result: r.result_json === null ? null : JSON.parse(r.result_json),
     created_by: r.created_by,
+    assignee: r.assignee,
     ...(r.mandate_json ? { mandate: JSON.parse(r.mandate_json) } : {}),
     branch: r.branch ?? null,
     worktree: r.worktree ?? null,
@@ -1162,6 +1169,8 @@ const EVENT_ACTORS: Partial<Record<LedgerEventDraft['type'], readonly string[]>>
   'task.claim_expired': ['hub'],
   // 没人来领（add-bot-access D13）只由中枢写入。
   'task.pickup_overdue': ['hub'],
+  // 查过就完成（add-auto-accept D1）只由中枢写入，角色和本人都不能直接写。
+  'task.auto_accepted': ['hub'],
   'task.trial_observed': ['hub'],
   'task.trial_finished': ['hub'],
   // 决策成效（add-decision-outcomes D7）：只由中枢在算日报的那一批里写入。
@@ -1332,6 +1341,11 @@ const isThenable = (value: unknown): value is PromiseLike<unknown> =>
   (typeof value === 'object' || typeof value === 'function') &&
   typeof (value as { then?: unknown }).then === 'function'
 
+/** 只有退回自动完成的任务才带的字段（add-auto-accept D4）。 */
+const hasOwnerReturnFields = (p: EventPayload<'task.requeued'>) =>
+  p.submission_id !== undefined || p.return_reason !== undefined || p.assignee !== undefined
+const OWNER_RETURN_ONLY = '结果单、退回原因与重新指派只用于退回自动完成的交付任务'
+
 const invalidEvent = (message: string, details?: unknown) =>
   fail('failure', 'invalid_event', message, details)
 
@@ -1491,6 +1505,40 @@ function createStore(
       submissionId,
       taskId,
     )
+  /**
+   * 使用者退回自动完成的任务（add-auto-accept D4）：只能退当前最新、已自动完成的那份结果单；
+   * 重新指给的只能是交这一版的角色，或不指给任何人（要写明为空）。
+   */
+  function ownerReturnProblem(
+    taskId: string,
+    status: TaskStatus,
+    p: EventPayload<'task.requeued'>,
+  ): Result<null> {
+    if (status !== 'done') {
+      return noLease(status, 'task.requeued', '只有自动完成的任务能这样退回')
+    }
+    const latest = get<{ submission_id: string; state: string; submitted_by: string }>(
+      `SELECT submission_id, state, submitted_by FROM task_submissions
+        WHERE task_id = ? ORDER BY submitted_seq DESC LIMIT 1`,
+      taskId,
+    )
+    if (latest?.state !== 'auto_accepted' || latest.submission_id !== p.submission_id) {
+      return invalidEvent('只能退回当前这份自动完成的结果单')
+    }
+    if (p.return_reason === undefined) return invalidEvent('退回必须写原因')
+    if (p.assignee === undefined) return invalidEvent('退回必须写明重新指给谁，不指给任何人写空')
+    if (p.assignee !== null && p.assignee !== parseRoleActor(latest.submitted_by)) {
+      return invalidEvent('退回只能指给交这一版的角色，或不指给任何人')
+    }
+    if (
+      p.pr_event_seq !== undefined ||
+      p.policy_version !== undefined ||
+      p.retry_reason !== undefined
+    ) {
+      return invalidEvent('退回不能带重试或托管任务的字段')
+    }
+    return ok(null)
+  }
   /** 交付任务的合同与试单标记（核对试单、换手时用）。 */
   const deliveryMeta = (taskId: string) =>
     get<DeliveryMeta>(
@@ -1545,7 +1593,7 @@ function createStore(
 
   /**
    * 叫醒计划的账本核对（add-bot-access D8"夹带与校验"）：只核对可重放的历史事实——只在交付任务上、
-   * `role` 等于合同指派（放回时是原合同指派，合同不变）、写入者是使用者本人、不是试单对照任务、
+   * `role` 等于任务此刻的指派（退回自动完成时是这次重新指给的角色）、写入者是使用者本人、不是试单对照任务、
    * 换手只有放回能带；分钟数的范围与整数由事件模式核对。没有这个字段的事件（含旧事件）不受影响。
    */
   function wakePlanProblem(
@@ -1577,7 +1625,11 @@ function createStore(
     } else {
       kind = task?.kind
       const meta = draft.task_id === undefined ? undefined : deliveryMeta(draft.task_id)
-      assignee = meta?.assignee ?? null
+      // 退回自动完成的任务时按这次重新指给的角色核对（add-auto-accept D4），其余按现在的指派。
+      assignee =
+        draft.type === 'task.requeued' && draft.payload.reason === 'owner_return'
+          ? (draft.payload.assignee ?? null)
+          : (meta?.assignee ?? null)
       trialPart = meta?.trial_part ?? null
     }
     if (kind !== 'delivery') return invalidEvent('叫醒计划只能出现在交付任务上')
@@ -1597,7 +1649,7 @@ function createStore(
     if (trialPart === 'decoy') return invalidEvent('试单的对照任务不能带叫醒计划')
     if (assignee === null) return invalidEvent('没有指派的任务不能带叫醒计划')
     if (plan.role !== assignee) {
-      return invalidEvent('叫醒计划的角色必须是任务的合同指派')
+      return invalidEvent('叫醒计划的角色必须是任务指给的角色')
     }
     return null
   }
@@ -1741,6 +1793,24 @@ function createStore(
         const problem = checkResultsProblem(pinned.spec, draft.payload.results)
         return problem === null ? ok(null) : invalidEvent(problem)
       }
+      case 'task.auto_accepted': {
+        // 身份已在 `EVENT_ACTORS` 核过（只有中枢）；这里按账本里的事实重新判定，不信写入方（add-auto-accept D1）。
+        const p = draft.payload
+        if (!pendingSubmissionRow(taskId, p.submission_id)) {
+          return invalidEvent('自动完成必须针对本任务待验收的结果单')
+        }
+        const settle = observation.settlement(taskId, p.submission_id, bound)
+        if (settle === null)
+          return invalidEvent('试单与自动化开的审查有自己的结束方式，不能自动完成')
+        if (settle.outcome === 'evidence') return invalidEvent('中枢还没查完，不能自动完成')
+        if (settle.outcome !== 'auto') {
+          return invalidEvent('这张任务要使用者亲自看，或检查没有全部通过，不能自动完成')
+        }
+        if (p.evidence_attempt !== settle.evidence_attempt) {
+          return invalidEvent('自动完成引用的取证次数必须是这份结果单最新通过的那次')
+        }
+        return ok(null)
+      }
       case 'task.accepted':
       case 'task.returned': {
         if (trial) return noLease(status, draft.type, '试单自动结束，不接受签收或退回')
@@ -1845,6 +1915,11 @@ function createStore(
         if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
         const p = draft.payload
         if (expiredBlock) return answered()
+        if (p.reason === 'owner_return') {
+          if (trial) return noLease(status, draft.type, '试单不能退回，要再试请重跑试单')
+          return ownerReturnProblem(taskId, status, p)
+        }
+        if (hasOwnerReturnFields(p)) return invalidEvent(OWNER_RETURN_ONLY)
         if (p.reason !== 'manual' || status !== 'failed') {
           return noLease(status, draft.type, '交付任务只能在失败后手动重试')
         }
@@ -2461,6 +2536,9 @@ function createStore(
         return ok(null)
       }
       case 'task.requeued': {
+        if (draft.payload.reason === 'owner_return' || hasOwnerReturnFields(draft.payload)) {
+          return invalidEvent(OWNER_RETURN_ONLY)
+        }
         if (draft.payload.reason !== 'input') return ok(null)
         // 恢复只由中枢写入，并且紧跟在同一任务对一条名单内人类评论的 task.input_added 之后。
         if (draft.actor !== 'hub') {
@@ -3565,22 +3643,31 @@ function createStore(
       // 只取事件类型和任务号，避免遍历全部历史合同。每种结果按任务去重。
       const rows = all<{ type: string; task_id: string }>(
         `
-        SELECT DISTINCT e.type,e.task_id FROM events e JOIN tasks t ON t.id=e.task_id
+        SELECT e.type,e.task_id,MAX(e.seq) AS seq FROM events e JOIN tasks t ON t.id=e.task_id
         WHERE e.ts>=? AND e.ts<? AND t.trial_run IS NULL
-          AND e.type IN ('task.created','task.failed','task.done','task.accepted','task.auto_closed')
-          AND (e.type!='task.auto_closed' OR json_extract(e.payload_json,'$.reason')='review_submitted')`,
+          AND e.type IN ('task.created','task.failed','task.done','task.accepted','task.auto_accepted','task.auto_closed')
+          AND (e.type!='task.auto_closed' OR json_extract(e.payload_json,'$.reason')='review_submitted')
+        GROUP BY e.type,e.task_id ORDER BY seq DESC`,
         from,
         to,
       )
       let created = 0
       const done = new Set<string>()
       const failed: string[] = []
+      // 自动完成的也算完成；另外单列出来，最近的在前（add-auto-accept D6）。
+      const auto: string[] = []
       for (const r of rows) {
         if (r.type === 'task.created') created++
         else if (r.type === 'task.failed') failed.push(r.task_id)
         else done.add(r.task_id)
+        if (r.type === 'task.auto_accepted') auto.push(r.task_id)
       }
-      return { created, done: done.size, failed: failed.sort() }
+      return {
+        created,
+        done: done.size,
+        auto_accepted: { count: auto.length, tasks: auto.slice(0, REPORT_AUTO_ACCEPTED_MAX) },
+        failed: failed.sort(),
+      }
     },
     dailyReport(date) {
       const r = get<{ payload_json: string }>(
@@ -3758,6 +3845,8 @@ function createStore(
       )
       return r ? submissionView(rowToSubmission(r)) : null
     },
+    submissionSettlement: (taskId, submissionId) =>
+      observation.settlement(taskId, submissionId, Number.MAX_SAFE_INTEGER),
     containsKnownSecret(text) {
       return knownOnly(text) !== text
     },

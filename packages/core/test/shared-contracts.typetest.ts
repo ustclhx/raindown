@@ -119,7 +119,16 @@ export const viaKinds: OnlyAddMembers<
   Same<Extract<ProvenanceViaKind, FrozenViaKinds>, FrozenViaKinds>
 > = true
 export const provenance: OnlyAddMembers<Same<Provenance, FrozenProvenance>> = true
-export const taskSuggestion: OnlyAddMembers<Same<TaskSuggestion, FrozenTaskSuggestion>> = true
+export const taskSuggestion: OnlyAddMembers<
+  Same<Omit<TaskSuggestion, 'task'>, Omit<FrozenTaskSuggestion, 'task'>>
+> = true
+// 任务内容可以再加可选字段（如 owner_sign_off）：只比冻结的那几项。
+export const taskSuggestionContent: OnlyAddMembers<
+  Same<
+    Pick<TaskSuggestion['task'], keyof FrozenTaskSuggestion['task']>,
+    FrozenTaskSuggestion['task']
+  >
+> = true
 export const taskEffect: OnlyAddMembers<
   Same<Extract<SuggestionEffect, { kind: 'task' }>, FrozenTaskEffect>
 > = true
@@ -133,8 +142,11 @@ export const superseded: OnlyAddMembers<
   Same<z.infer<typeof suggestionSupersededPayload>, FrozenSuperseded>
 > = true
 export const taskFingerprint: OnlyAddMembers<
-  Same<FingerprintParts['task'], FrozenTaskFingerprint>
+  Same<Pick<FingerprintParts['task'], keyof FrozenTaskFingerprint>, FrozenTaskFingerprint>
 > = true
+/** 加的只能是可选字段：旧调用只写冻结的几项也要能编译。 */
+export const oldTaskSuggestion = (t: FrozenTaskSuggestion['task']): TaskSuggestion['task'] => t
+export const oldTaskFingerprint = (t: FrozenTaskFingerprint): FingerprintParts['task'] => t
 export const capabilityClass: OnlyAddMembers<
   Same<Pick<typeof CAPABILITY_CLASS, keyof FrozenCapabilityClass>, FrozenCapabilityClass>
 > = true

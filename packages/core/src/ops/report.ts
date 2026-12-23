@@ -5,6 +5,7 @@ import {
   roleReportInput,
 } from '../ledger/worker-report.ts'
 import { fail } from '../result.ts'
+import { passedCheckLabels } from './delivery.ts'
 import { defineOperation } from './operation.ts'
 
 /**
@@ -49,7 +50,13 @@ export const raindownReportOp = defineOperation({
         ? `这份结果单之前已经交过，没有重复入账：${submission.submission_id}`
         : `结果单已入账：${submission.submission_id}`,
       `任务状态：${submission.status}`,
-      submission.status === 'verifying'
+      submission.state === 'auto_accepted'
+        ? `自动完成：通过了${passedCheckLabels(submission.checks).join('、')}，没有经过使用者确认。`
+        : '',
+      submission.waiting === 'evidence'
+        ? '正在等中枢查，通过就自动完成；没通过会交给使用者处理。'
+        : '',
+      submission.waiting === 'owner'
         ? `等你签收或退回：raindown task accept ${submission.task_id} --submission-id ${submission.submission_id}`
         : '',
     ]

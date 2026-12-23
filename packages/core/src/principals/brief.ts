@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { EXPERIENCE_SECTION_MAX_BYTES } from '../kb/experience.ts'
 import { HUMAN_CHECK_TEXT, NORMS_SECTION_MAX_BYTES } from '../kb/norms.ts'
 import { SKILLS_HINT, SKILLS_SECTION_MAX_BYTES } from '../kb/skills.ts'
+import { taskAssignee } from '../ledger/auto-accept.ts'
 import { actor, taskId, taskStatus, timestamp } from '../ledger/common.ts'
 import { claimId } from '../ledger/delivery.ts'
 import type { TaskEventOut } from '../ledger/protocol.ts'
@@ -381,6 +382,8 @@ export function roleEventText(v: RoleEventView): string {
       return `签收结果单 ${v.payload.submission_id}${v.payload.note === undefined ? '' : `。备注：${v.payload.note}`}`
     case 'task.returned':
       return `退回结果单 ${v.payload.submission_id}。原因：${v.payload.reason}`
+    case 'task.auto_accepted':
+      return `结果单 ${v.payload.submission_id} 检查都通过，自动完成（没有经过使用者确认）`
     case 'task.blocked':
       return v.payload.reason === 'question'
         ? `提问：${questionText(v)}`
@@ -394,7 +397,9 @@ export function roleEventText(v: RoleEventView): string {
     case 'task.cancelled':
       return `取消${v.payload.reason === undefined ? '' : `：${v.payload.reason}`}`
     case 'task.requeued':
-      return `重新排队（${v.payload.reason}）`
+      return v.payload.reason === 'owner_return'
+        ? `使用者退回了自动完成的结果单 ${v.payload.submission_id ?? ''}，回到待领。原因：${v.payload.return_reason ?? ''}`
+        : `重新排队（${v.payload.reason}）`
     case 'task.handed_off': {
       const to = v.payload.to_claim
       const head =
@@ -742,7 +747,7 @@ export function briefListItem(task: BriefTask): Result<BriefListItem> {
     stage: task.stage,
     goal: '',
     goal_truncated: false,
-    assignee: task.contract.kind === 'delivery' ? (task.contract.assignee ?? null) : null,
+    assignee: taskAssignee(task),
     claimant: task.claim?.claimant ?? null,
     due_at: task.claim?.due_at ?? null,
     created_at: task.created_at,

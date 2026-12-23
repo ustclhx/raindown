@@ -7,6 +7,7 @@ import { toolInputSchema } from '@raindown/mcp'
 import { writeKbFile } from '../../core/test/helpers.ts'
 import { callJson, connect, initTempHome } from '../../mcp/test/helpers.ts'
 import { commands } from '../src/commands/index.ts'
+import { commandFromOperation } from '../src/from-operation.ts'
 import { runCli } from '../src/run.ts'
 import { useIsolatedEnv } from './isolated-env.ts'
 
@@ -189,6 +190,30 @@ describe('CLI 与 MCP 结果一致', () => {
     }
   })
 
+  test('只属于角色会话的工具都不生成命令：本人运行必定被拒，不留用不了的命令', () => {
+    const generated = operations
+      .filter((op) => (ROLE_ONLY_TOOLS as readonly string[]).includes(op.name) && !op.roleOnly)
+      .map((op) => `${op.name}：请在操作定义里加 roleOnly: true`)
+    expect(generated).toEqual([])
+  })
+
+  test('只取真假的字段在命令行都是开关，不用写值（写成固定的 true 也一样）', () => {
+    // 命令行按基础类型认开关；`z.literal(true)` 会被当成要写值的文字，传什么都过不了校验。
+    const broken = (op: Operation<never, unknown>) => {
+      const props = (toolInputSchema(op) as Json).properties as Record<string, Json>
+      const command = commandFromOperation(op)
+      return Object.entries(props)
+        .filter(([, s]) => s.type === 'boolean' || typeof s.const === 'boolean')
+        .filter(([key]) => !(op.positional ?? []).includes(key))
+        .filter(([key]) => command.options?.[op.cliFlags?.[key] ?? kebab(key)]?.type !== 'boolean')
+        .map(([key]) => `${op.name}.${key}：命令行用不了，操作的 input 里请用 z.boolean()`)
+    }
+    expect(operations.filter((op) => !op.roleOnly).flatMap(broken)).toEqual([])
+    // 守卫自证：建议的固定 true 若生成命令就会被认出来。
+    const propose = operations.find((op) => op.name === 'task_propose') as Operation<never, unknown>
+    expect(broken(propose)).toHaveLength(1)
+  })
+
   for (const op of operations) {
     test(`${op.name}（raindown ${op.cli}）`, async () => {
       const input = sampleInput(op)
@@ -233,16 +258,6 @@ describe('CLI 与 MCP 结果一致', () => {
         // 只给角色的操作（add-reviewed-knowledge D15，kb_propose）：命令行没有这个命令（用法错误），
         // 使用者自己的 MCP 会话不列出，两端都不写入。
         expect(out.exitCode).toBe(2)
-        expect(mcpDoc).toMatchObject({ ok: false, error: { code: 'unknown_tool' } })
-        expect(isError).toBe(true)
-        expect(snapshot(cliHome)).toEqual(cliBefore)
-        expect(snapshot(mcpHome)).toEqual(mcpBefore)
-        return
-      }
-      if ((ROLE_ONLY_TOOLS as readonly string[]).includes(op.name)) {
-        // 只属于角色会话的工具（第 6 节 task_propose）：使用者自己的 MCP 会话不列出；命令行照常发到中枢
-        // （这里没有中枢），两端都不写入。角色会话里的列出与调用见 mcp 的角色会话测试。
-        expect(cliDoc.ok).toBe(false)
         expect(mcpDoc).toMatchObject({ ok: false, error: { code: 'unknown_tool' } })
         expect(isError).toBe(true)
         expect(snapshot(cliHome)).toEqual(cliBefore)

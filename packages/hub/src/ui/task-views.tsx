@@ -915,6 +915,7 @@ const SUBMISSION_STATE_LABEL: Record<SubmissionView['state'], string> = {
   void: '已作废',
   trial_closed: '试单自动结束，不需要验收',
   auto_closed: '审查交了就结束，不需要验收',
+  auto_accepted: '自动完成，没有经过你确认',
 }
 
 /** 角色写来、可能来自外部的文字（D12）：折叠起来并标明，点开才看。不带外部内容时原样显示。 */

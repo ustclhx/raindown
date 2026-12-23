@@ -304,8 +304,17 @@ export async function deliveryEnv(
   const post = (path: string, body?: unknown, actor?: string) =>
     call('POST', path, body ?? {}, actor ? as(actor) : {})
 
+  /**
+   * 建一张任务，缺省要使用者亲自看（交了停在等验收，签收与退回的用例都靠它）；
+   * 查过就完成的用例写 `owner_sign_off: false`。
+   */
   async function create(over: Record<string, unknown> = {}): Promise<TaskView> {
-    const r = await post('/v1/delivery-tasks', { goal: '整理上周的反馈', workspace: WS, ...over })
+    const r = await post('/v1/delivery-tasks', {
+      goal: '整理上周的反馈',
+      workspace: WS,
+      owner_sign_off: true,
+      ...over,
+    })
     if (!r.body.ok) throw new Error(JSON.stringify(r.body))
     return r.body.data.task
   }

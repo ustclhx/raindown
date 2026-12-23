@@ -253,14 +253,27 @@ export const reportAutomation = z.strictObject({
   observation_limit: z.array(ruleCount),
 })
 
+/** 日报里自动完成的任务最多列几张（add-auto-accept D6）。 */
+export const REPORT_AUTO_ACCEPTED_MAX = 10
+
 export const reportTasks = z.strictObject({
   created: count,
   done: count,
+  auto_accepted: z
+    .strictObject({
+      count: count.meta({ description: '昨天自动完成了几张（同一张只计一次，已算进完成数）' }),
+      tasks: z
+        .array(taskId)
+        .max(REPORT_AUTO_ACCEPTED_MAX)
+        .meta({ description: '其中最近的几张任务编号；标题在显示时按编号取，不写进日报' }),
+    })
+    .optional()
+    .meta({ description: '自动完成的任务；旧日报没有这一项' }),
   failed: z.array(taskId).meta({ description: '昨天失败的任务（不含试单）' }),
 })
 
 export const reportWaiting = z.strictObject({
-  verifying: count.meta({ description: '等验收' }),
+  verifying: count.meta({ description: '等验收（只在等中枢查的不算）' }),
   questions: count.meta({ description: '等回答' }),
   suggestions: count.meta({ description: '待批建议' }),
   unclaimed: count.meta({ description: '没人来领' }),

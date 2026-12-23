@@ -82,7 +82,7 @@ describe('建交付任务', () => {
     const general = readFileSync(join(deliverablesDir(e.home), 'general.yaml'), 'utf8')
     expect(general).toContain('通用交付')
     expect(task.deliverable.name).toBe('general')
-    expect(task.deliverable.version).toBe('9346826a13aaf556')
+    expect(task.deliverable.version).toBe('6584c6d6fc1d3184')
     expect(deliverableVersion(task.deliverable.spec)).toBe(task.deliverable.version)
     // 首次初始化后直接建任务：交结果表单有"产出在哪"（必填）和"证据线索"两项。
     const spec = task.deliverable.spec
@@ -398,14 +398,14 @@ describe('约定（deliverable-spec）在建任务时', () => {
     expect(JSON.stringify(problems)).toContain('report')
   })
 
-  test('没有任何验收检查', async () => {
+  test('没有任何验收检查：一条检查也没有的不合法；只有必填字段检查的可以用', async () => {
     const e = await setup()
-    const problems = await invalid(
-      e,
-      'no-review',
+    await invalid(e, 'no-check', specYaml({ checks: '  []' }))
+    writeFileSync(
+      join(deliverablesDir(e.home), 'only-required.yaml'),
       specYaml({ checks: '  - checker: required_fields\n    params:\n      fields: [output]' }),
     )
-    expect(problems.some((p) => p.message.includes('验收'))).toBe(true)
+    expect((await e.create({ deliverable: 'only-required' })).status).toBe('queued')
   })
 
   test('约定是指向别处的链接：文件链接与目录链接都返回 unknown_deliverable，不用链接目标', async () => {

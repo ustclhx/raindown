@@ -994,7 +994,7 @@ async function countingWorld(
     claimTask: unreachable,
     report: unreachable,
     acceptTask: unreachable,
-    returnTask: unreachable,
+    returnTask: async () => unreachable(),
     handoff: async () => unreachable(),
   }
   const shutdown = new AbortController()

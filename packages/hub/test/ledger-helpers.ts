@@ -181,6 +181,14 @@ export const pinnedGeneral = {
   spec: generalSpec,
 }
 
+/** 只查必填字段的约定副本：没要求亲自看的任务交齐就自动完成（add-auto-accept D1）。 */
+const plainSpec = { ...generalSpec, checks: generalSpec.checks.slice(0, 1) }
+export const pinnedPlain = {
+  name: 'general',
+  version: deliverableVersion(plainSpec),
+  spec: plainSpec,
+}
+
 /** 交付合同（`task.created` 载荷用）。 */
 export const deliveryContractOf = (over: Record<string, unknown> = {}) =>
   deliveryContract.parse({

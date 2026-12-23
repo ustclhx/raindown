@@ -837,7 +837,7 @@ describe('跨站提交', () => {
   })
 })
 
-test('看板与任务页的完整往返：建 → 领 → 交 → 签，全部经网页', async () => {
+test('看板与任务页的完整往返：建 → 领 → 交，全部经网页；普通任务交齐就完成', async () => {
   const e = await setup()
   const page = await e.get('/ui/tasks/new')
   const created = await e.post('/ui/tasks', {
@@ -849,8 +849,6 @@ test('看板与任务页的完整往返：建 → 领 → 交 → 签，全部�
   const id = created.location?.split('/').at(-1) ?? ''
   expect((await e.post(`/ui/tasks/${id}/claim`)).status).toBe(303)
   expect((await e.webSubmit(id)).status).toBe(303)
-  const verifying = await e.get(`/ui/tasks/${id}`)
-  const sid = e.hidden(verifying.html, '_submission')
-  expect((await e.post(`/ui/tasks/${id}/accept`, { _submission: sid })).status).toBe(303)
   expect(e.store.getTask(id)?.status).toBe('done')
+  expect(e.store.taskSubmissions(id).map((s) => s.state)).toEqual(['auto_accepted'])
 })

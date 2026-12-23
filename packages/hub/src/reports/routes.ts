@@ -23,16 +23,28 @@ export function createReportRoutes(reports: DailyReports, digestTime: () => stri
         reportsDailyData,
       )
     }
-    if (q.data.today)
+    if (q.data.today) {
+      const report = await reports.today()
       return respond(
         c,
-        ok({ report: await reports.today(), stored: false, digest_time: digestTime() }),
+        ok({
+          report,
+          stored: false,
+          digest_time: digestTime(),
+          task_titles: reports.taskTitles(report),
+        }),
         reportsDailyData,
       )
+    }
     const report = q.data.date === undefined ? reports.latest() : reports.stored(q.data.date)
     return respond(
       c,
-      ok({ report, stored: report !== null, digest_time: digestTime() }),
+      ok({
+        report,
+        stored: report !== null,
+        digest_time: digestTime(),
+        task_titles: reports.taskTitles(report),
+      }),
       reportsDailyData,
     )
   })

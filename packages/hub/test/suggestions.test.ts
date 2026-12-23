@@ -11,7 +11,9 @@ import {
   suggestionListOp,
   suggestionShowOp,
 } from '@raindown/core'
+import { createDeliveryService } from '../src/delivery/service.ts'
 import { actOnInbox } from '../src/inbox/actions.ts'
+import type { AppendOptions, EventInput } from '../src/ledger/store.ts'
 import { createSuggestionService } from '../src/suggestions/service.ts'
 import { deliveryEnv, type Env, OTHER_WS, REGISTERED, WS } from './delivery-fixtures.ts'
 import { writePrincipal } from './roles-fixtures.ts'
@@ -715,4 +717,121 @@ test('命令行把外部多行文字和本人的批准命令分开，列表不�
   expect(detail?.includes(`\n│ ${marker}`)).toBe(true)
   expect(detail?.includes('目标不再标为外部内容')).toBe(true)
   expect(detail?.includes(`\n批准：raindown suggestion approve ${id} `)).toBe(true)
+})
+
+describe('建议转成任务不丢"要不要亲自看"（add-auto-accept D3）', () => {
+  const contractOf = (e: Env, id: string) => {
+    const c = e.store.getTask(id)?.contract
+    return c?.kind === 'delivery' ? c.owner_sign_off : null
+  }
+
+  test('提议里要求的：预览写明，批准时去不掉，建出的任务要你亲自看', async () => {
+    const e = await setup()
+    const id = await proposed(e, TRIAGE, { task: { goal: GOAL, owner_sign_off: true } })
+    const seen = await show(e, id, '?owner_sign_off=false')
+    expect(seen.body.data.candidate.owner_sign_off).toBe(true)
+    const r = await approve(e, id, {
+      owner_sign_off: false,
+      fingerprint: seen.body.data.candidate.fingerprint,
+    })
+    expect(r.status).toBe(200)
+    expect(contractOf(e, r.body.data.effect.task)).toBe(true)
+  })
+
+  test('角色取代自己的建议时去不掉：没写也沿用旧的要求，连着取代两次也一样；账本单独拒绝', async () => {
+    const e = await setup()
+    const first = await proposed(e, TRIAGE, { task: { goal: GOAL, owner_sign_off: true } })
+    const second = await proposed(e, TRIAGE, { task: { goal: '换个说法' }, replaces: first })
+    const third = await proposed(e, TRIAGE, { task: { goal: '再换个说法' }, replaces: second })
+    const r = await approve(e, third, { fingerprint: await fingerprint(e, third) })
+    expect(contractOf(e, r.body.data.effect.task)).toBe(true)
+
+    const kept = await proposed(e, TRIAGE, { task: { goal: GOAL, owner_sign_off: true } })
+    const payload = e.store.getSuggestion(kept)?.payload as { task: object; by: string }
+    const seq = e.store.seq()
+    const swap = (task: object) =>
+      e.store.appendMany(
+        [
+          {
+            type: 'suggestion.created',
+            workspace: WS,
+            payload: { ...payload, id: 'sg-00000000abcd', task, replaces: kept },
+          } as unknown as EventInput,
+        ],
+        { actor: `role:${payload.by}` },
+      )
+    const r2 = swap({ goal: GOAL })
+    expect(r2.ok ? null : r2.error.message).toContain('不能去掉这一条')
+    expect(e.store.seq()).toBe(seq)
+  })
+
+  test('提议里没要求的：你能加上，进指纹；不加就是查过就完成', async () => {
+    const e = await setup()
+    const id = await proposed(e)
+    const plain = await fingerprint(e, id)
+    const asked = await fingerprint(e, id, '?owner_sign_off=true')
+    expect(asked).not.toBe(plain)
+    // 看的是"不要亲自看"，批的却是要：指纹对不上，不建任务。
+    const seq = e.store.seq()
+    const wrong = await approve(e, id, { owner_sign_off: true, fingerprint: plain })
+    expect(wrong.body.error.code).toBe('suggestion_changed')
+    expect(e.store.seq()).toBe(seq)
+    const r = await approve(e, id, { owner_sign_off: true, fingerprint: asked })
+    expect(contractOf(e, r.body.data.effect.task)).toBe(true)
+    const second = await proposed(e)
+    const r2 = await approve(e, second, { fingerprint: await fingerprint(e, second) })
+    expect(contractOf(e, r2.body.data.effect.task)).toBe(false)
+  })
+
+  test('角色不能提"不用看"：写 false 不合法', async () => {
+    const e = await setup()
+    const r = await propose(e, TRIAGE, { task: { goal: GOAL, owner_sign_off: false } })
+    expect(r.body.error.code).toBe('invalid_arguments')
+  })
+
+  test('账本单独拒绝：建出的任务去掉了提议里的要求', async () => {
+    const e = await setup()
+    const id = await proposed(e, TRIAGE, { task: { goal: GOAL, owner_sign_off: true } })
+    const fp = await fingerprint(e, id)
+    // 绕过服务：用改写过合同的账本批准。
+    const ledger = new Proxy(e.store, {
+      get(target, key) {
+        if (key !== 'appendMany') return Reflect.get(target, key)
+        return (drafts: EventInput[], opts: AppendOptions) =>
+          target.appendMany(
+            drafts.map((d) =>
+              d.type === 'task.created'
+                ? ({
+                    ...d,
+                    payload: {
+                      ...d.payload,
+                      contract: {
+                        ...(d.payload as { contract: object }).contract,
+                        owner_sign_off: false,
+                      },
+                    },
+                  } as EventInput)
+                : d,
+            ),
+            opts,
+          )
+      },
+    })
+    const delivery = createDeliveryService({
+      ledger,
+      home: e.home,
+      workspaceExists: () => true,
+      now: e.clock,
+    })
+    const svc = createSuggestionService({
+      ledger: e.store,
+      home: e.home,
+      delivery,
+      principals: (r) => loadPrincipal(e.home, r),
+      registeredSecrets: e.registeredSecrets,
+    })
+    const r = await svc.approve(id, { fingerprint: fp })
+    expect(r.ok ? null : r.error.code).toBe('invalid_event')
+    expect(e.store.getSuggestion(id)?.state).toBe('pending')
+  })
 })

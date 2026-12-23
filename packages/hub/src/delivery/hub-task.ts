@@ -69,6 +69,8 @@ export function hubTaskCreated(id: string, i: HubTaskInput): EventInput {
     owner: USER_ACTOR,
     deliverable: i.deliverable.name,
     assignee: i.role,
+    // 自动化开的任务不要求本人亲自看（add-auto-accept D3）：约定里有人工确认的仍然要。
+    owner_sign_off: false,
     ...(i.context === undefined ? {} : { context: [...i.context] }),
   }
   return {

@@ -82,7 +82,7 @@ export const taskEvidenceRecheckOp = defineOperation({
     return [
       `${reused ? '这份结果单已经有一次在查，没有另开' : '中枢又查了一次'}：${text}。`,
       evidence.state === 'pass'
-        ? '现在可以直接签收。'
+        ? '检查通过了：任务要你亲自看的，现在可以直接签收；没要求的已经自动完成。'
         : `要签收的话加 --accept-unverified --evidence-attempt ${evidence.attempt} --evidence-outcome ${outcome}。`,
     ].join('\n')
   },

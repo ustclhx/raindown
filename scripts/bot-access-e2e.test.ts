@@ -187,6 +187,7 @@ function finished(taskId: string, role = 'aa'): Promise<string> {
   )
 }
 
+/** 建一张要使用者亲自看的任务：这条链路要看到等验收与本人签收。 */
 async function newTask(goal: string, o: { assignee?: string; workspace?: string } = {}) {
   const r = await rd([
     'task',
@@ -194,6 +195,7 @@ async function newTask(goal: string, o: { assignee?: string; workspace?: string 
     goal,
     '--workspace',
     o.workspace ?? WS,
+    '--sign-off',
     ...(o.assignee ? ['--assignee', o.assignee] : []),
   ])
   expect(r.code).toBe(0)

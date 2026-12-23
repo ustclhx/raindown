@@ -67,6 +67,7 @@ import {
   type TaskEventOut,
   type TaskShowResponse,
   type TaskView,
+  taskAssignee,
   toEventOut,
   type UnsubscribeTaskData,
   USER_ACTOR,
@@ -98,7 +99,7 @@ import {
   parentChainTooLong,
   type RoleForKind,
 } from './task-rules.ts'
-import { readTaskStage, stageFromEvents } from './task-stage.ts'
+import { readTaskStage, stageEvidence, stageFromEvents } from './task-stage.ts'
 
 /**
  * 任务服务（tasks.md 2.3；task-ledger spec "任务合同""幂等创建""取消"）。
@@ -321,7 +322,11 @@ function roleEventsOf(principal: Principal, events: readonly LedgerEvent[]): Tas
 export async function roleBriefOf(
   ledger: Pick<
     LedgerStore,
-    'taskEvents' | 'taskObservations' | 'taskObservationCount' | 'roleExperienceRows'
+    | 'taskEvents'
+    | 'taskObservation'
+    | 'taskObservations'
+    | 'taskObservationCount'
+    | 'roleExperienceRows'
   >,
   principal: Principal,
   task: TaskView,
@@ -329,7 +334,9 @@ export async function roleBriefOf(
 ): Promise<Result<TaskBrief>> {
   const all = ledger.taskEvents(task.id)
   const events = roleEventsOf(principal, all)
-  const stage = isTerminalStatus(task.status) ? null : stageFromEvents(task, all)
+  const stage = isTerminalStatus(task.status)
+    ? null
+    : stageFromEvents(task, all, stageEvidence(ledger, task))
   const observation = await observationBriefInput(ledger, task.id, principal, samples)
   return layoutTaskBrief({ ...task, stage }, events, principal, {
     ...(observation === undefined ? {} : { observation }),
@@ -459,7 +466,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       })
       return ok({
         // 只读一次事件：阶段与详情共用同一份事件。
-        task: { ...task, stage: stageFromEvents(task, all) },
+        task: { ...task, stage: stageFromEvents(task, all, stageEvidence(ledger, task)) },
         events: events.map((event) => toEventOut(event, reader)),
         replies: ledger.taskReplies(id),
         attempts: foldTaskAttempts(task, events),
@@ -567,7 +574,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
     // 领走又失败（状态又回到失败）时序号已变，按过期拒绝，不替使用者重试新一轮的失败。
     const caller = deliveryCaller(opts)
     const contract = task.contract.kind === 'delivery' ? task.contract : null
-    const assignee = contract?.assignee ?? null
+    const assignee = taskAssignee(task)
     const failureSeq = () =>
       ledger.taskEvents(task.id).findLast((e) => e.type === 'task.failed')?.seq
     const seenFailure = failureSeq()

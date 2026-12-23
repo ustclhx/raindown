@@ -277,6 +277,8 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
         user('/v1/delivery-tasks', {
           goal: '整理周报',
           workspace: ws,
+          // 签收、退回的格子要有等验收的任务。
+          owner_sign_off: true,
           ...(deliverable === undefined ? {} : { deliverable }),
         }),
       )

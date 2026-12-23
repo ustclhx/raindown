@@ -61,6 +61,10 @@ export const taskProposeOp = defineOperation({
       .max(200)
       .optional()
       .meta({ description: '建议的执行人（角色标识）；不写表示不指派' }),
+    owner_sign_off: z
+      .literal(true)
+      .optional()
+      .meta({ description: '要使用者亲自看过结果才算完成时写 true；不需要就不写' }),
     why: z.string().max(4000).meta({ description: '理由' }),
     touches: z
       .array(z.string().max(16))
@@ -74,6 +78,8 @@ export const taskProposeOp = defineOperation({
       .optional()
       .meta({ description: '取代自己之前一条还没处理的建议（填它的编号）' }),
   }),
+  // 建议只能由角色提（本人提返回 403），命令行不生成命令。
+  roleOnly: true,
   positional: ['goal'],
   run: async (
     input: {
@@ -81,6 +87,7 @@ export const taskProposeOp = defineOperation({
       goal: string
       deliverable?: string
       assignee?: string
+      owner_sign_off?: true
       why: string
       touches: string[]
       target?: string
@@ -89,7 +96,7 @@ export const taskProposeOp = defineOperation({
     },
     ctx,
   ) => {
-    const { goal, deliverable, assignee, ...rest } = input
+    const { goal, deliverable, assignee, owner_sign_off, ...rest } = input
     return client(ctx).request('suggestions-create', {
       ...rest,
       kind: 'task',
@@ -97,6 +104,7 @@ export const taskProposeOp = defineOperation({
         goal,
         ...(deliverable === undefined ? {} : { deliverable }),
         ...(assignee === undefined ? {} : { assignee }),
+        ...(owner_sign_off === undefined ? {} : { owner_sign_off }),
       },
     })
   },
@@ -148,11 +156,12 @@ function describeSuggestion(d: ShowData): string {
       : '',
     candidate
       ? [
-          `批准后建的任务：执行人 ${candidate.assignee === 'none' ? '不指派' : candidate.assignee}；交付约定 ${candidate.deliverable.name}（版本 ${candidate.deliverable.version.slice(0, 12)}）；${candidate.readonly ? '只读' : '可改动'}`,
+          `批准后建的任务：执行人 ${candidate.assignee === 'none' ? '不指派' : candidate.assignee}；交付约定 ${candidate.deliverable.name}（版本 ${candidate.deliverable.version.slice(0, 12)}）；${candidate.readonly ? '只读' : '可改动'}；${candidate.owner_sign_off ? '交了之后要你亲自看' : '检查都通过就自动完成（约定里有人工确认的仍等你）'}`,
+          c.task.owner_sign_off ? '提议要求你亲自看，批准时不能去掉。' : '',
           d.suggestion.external
             ? '只有确认目标全文可信时才批准。新任务会以你的名义创建，目标不再标为外部内容。'
             : '',
-          `批准：raindown suggestion approve ${d.suggestion.id} --fingerprint ${candidate.fingerprint} --assignee ${candidate.assignee} --deliverable ${candidate.deliverable.name}${candidate.readonly ? ' --readonly' : ''}`,
+          `批准：raindown suggestion approve ${d.suggestion.id} --fingerprint ${candidate.fingerprint} --assignee ${candidate.assignee} --deliverable ${candidate.deliverable.name}${candidate.readonly ? ' --readonly' : ''}${candidate.owner_sign_off ? ' --sign-off' : ''}`,
         ]
           .filter(Boolean)
           .join('\n')
@@ -219,7 +228,7 @@ export const suggestionShowOp = defineOperation({
   name: 'suggestion_show',
   cli: 'suggestion show',
   summary:
-    '查看一条建议的全文；使用者本人另看到批准后要建的任务和指纹，可换执行人、交付约定、只读看另一种组合，批准时带上这里给的指纹',
+    '查看一条建议的全文；使用者本人另看到批准后要建的任务和指纹，可换执行人、交付约定、只读、要不要亲自看，看另一种组合，批准时带上这里给的指纹',
   input: z.strictObject({
     id: z.string().max(200),
     assignee: z
@@ -229,17 +238,29 @@ export const suggestionShowOp = defineOperation({
       .meta({ description: '换一个执行人（角色标识，none 表示不指派）' }),
     deliverable: z.string().max(200).optional().meta({ description: '换一个交付约定' }),
     readonly: z.boolean().optional().meta({ description: '按只读任务看' }),
+    owner_sign_off: z.boolean().optional().meta({ description: '按"要你亲自看"看' }),
   }),
   positional: ['id'],
+  cliFlags: { owner_sign_off: 'sign-off' },
   access: 'read',
   run: async (
-    input: { id: string; assignee?: string; deliverable?: string; readonly?: boolean },
+    input: {
+      id: string
+      assignee?: string
+      deliverable?: string
+      readonly?: boolean
+      owner_sign_off?: boolean
+    },
     ctx,
   ) => {
-    const { id, readonly, ...rest } = input
+    const { id, readonly, owner_sign_off, ...rest } = input
     return client(ctx).request(
       'suggestions-show',
-      { ...rest, ...(readonly === undefined ? {} : { readonly: String(readonly) }) },
+      {
+        ...rest,
+        ...(readonly === undefined ? {} : { readonly: String(readonly) }),
+        ...(owner_sign_off === undefined ? {} : { owner_sign_off: String(owner_sign_off) }),
+      },
       { id },
     )
   },
@@ -261,8 +282,13 @@ export const suggestionApproveOp = defineOperation({
       .meta({ description: '执行人（角色标识）；不写或写 none 表示不指派' }),
     deliverable: z.string().max(200).optional().meta({ description: '交付约定' }),
     readonly: z.boolean().optional().meta({ description: '建只读任务' }),
+    owner_sign_off: z
+      .boolean()
+      .optional()
+      .meta({ description: '你要亲自看过才算完成；提议里已经要求的不能去掉' }),
   }),
   positional: ['id'],
+  cliFlags: { owner_sign_off: 'sign-off' },
   userOnly: true,
   run: async (
     input: {
@@ -271,6 +297,7 @@ export const suggestionApproveOp = defineOperation({
       assignee?: string
       deliverable?: string
       readonly?: boolean
+      owner_sign_off?: boolean
     },
     ctx,
   ) => {

@@ -115,7 +115,8 @@ CREATE TABLE IF NOT EXISTS task_submissions (
   submitted_seq       INTEGER NOT NULL,
   checks_json         TEXT,
   state               TEXT NOT NULL
-    CHECK (state IN ('pending', 'accepted', 'returned', 'void', 'trial_closed', 'auto_closed')),
+    CHECK (state IN ('pending', 'accepted', 'returned', 'void', 'trial_closed', 'auto_closed',
+      'auto_accepted')),
   decided_by          TEXT,
   decided_at          TEXT,
   decided_seq         INTEGER,
@@ -130,7 +131,7 @@ CREATE INDEX IF NOT EXISTS task_submissions_task ON task_submissions (task_id, s
 export const CONSTRAINT_UPGRADE_TABLES: ReadonlyArray<{ table: ProjectionTable; marker: string }> =
   [
     { table: 'task_claims', marker: "'superseded'" },
-    { table: 'task_submissions', marker: "'auto_closed'" },
+    { table: 'task_submissions', marker: "'auto_accepted'" },
   ]
 
 export const LEDGER_DDL = `

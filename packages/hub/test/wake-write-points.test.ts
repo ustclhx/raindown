@@ -72,6 +72,7 @@ async function userCreate(h: WakeHub, assignee?: string, goal = '一张任务') 
   const r = await h.cli.request('delivery-tasks-create', {
     workspace: WS,
     goal,
+    owner_sign_off: true,
     ...(assignee === undefined ? {} : { assignee }),
   })
   if (!r.ok) throw new Error(r.error.code)

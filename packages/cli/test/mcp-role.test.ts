@@ -476,11 +476,11 @@ describe('工具（role-session "角色会话的工具"；knowledge-access、del
     // 知识：角色读不到日志，说明只能说读不到，不能说能检索日志。
     expect(tools.kb_search).not.toContain('检索 brain 条目和工作日志')
     expect(tools.kb_search).toContain('读不到工作日志')
-    // 建任务：签收只归使用者本人，托管建任务不在角色工具里。
+    // 建任务：查过就完成，要亲自看的只有使用者能签收，托管建任务不在角色工具里。
     for (const word of ['task_create_managed', '由你签收', '执行配置', 'task create']) {
       expect(tools.task_create).not.toContain(word)
     }
-    expect(tools.task_create).toContain('使用者本人签收')
+    expect(tools.task_create).toContain('检查都通过就自动完成')
   }, 30_000)
 
   test('试单提示词里写的工具名都是角色会话列出的工具', () => {

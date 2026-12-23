@@ -669,6 +669,10 @@ export const deliveryContractShape = {
     .max(200)
     .optional()
     .meta({ description: '幂等键：同一个键再次提交时返回已有任务' }),
+  owner_sign_off: z.boolean().optional().meta({
+    description:
+      '要不要使用者亲自看过才算完成：true 要；false 或不写，交齐且检查都通过就自动完成。建任务时定下，之后不能改',
+  }),
   skills: z
     .array(
       z
@@ -918,6 +922,10 @@ export const taskView = z
     contract: taskContract,
     deliverable: pinnedDeliverable.nullable().meta({
       description: '交付任务建任务时固定的约定副本；托管任务为 null',
+    }),
+    assignee: principalId.nullable().optional().meta({
+      description:
+        '交付任务现在指给的角色：建任务时的指派，或退回自动完成时重新指给的角色；没有指给任何人为 null',
     }),
     claim: claimView
       .nullable()

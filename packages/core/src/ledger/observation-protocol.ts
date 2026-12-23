@@ -361,6 +361,10 @@ export const suggestionsShowRequest = z
       .enum(['true', 'false'])
       .transform((v) => v === 'true')
       .optional(),
+    owner_sign_off: z
+      .enum(['true', 'false'])
+      .transform((v) => v === 'true')
+      .optional(),
   })
   .meta({ title: 'GET /v1/suggestions/:id 查询参数' })
 
@@ -428,6 +432,9 @@ export const suggestionsShowData = z
         assignee_kind: z.enum(PRINCIPAL_KINDS).nullable(),
         deliverable: z.strictObject({ name: deliverableName, version: z.string() }),
         readonly: z.boolean(),
+        owner_sign_off: z.boolean().meta({
+          description: '建出的任务要不要你亲自看：提议里要求的或你选的，有一个要就是要',
+        }),
         goal: z.string().meta({ description: '要建的任务的目标，与入账内容同一份净化后的文字' }),
         fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
       })
@@ -446,6 +453,9 @@ export const taskSuggestionApproveRequest = z.strictObject({
   assignee: suggestionAssigneeChoice.optional(),
   deliverable: deliverableName.optional(),
   readonly: z.boolean().optional(),
+  owner_sign_off: z.boolean().optional().meta({
+    description: '你要亲自看过才算完成；提议里已经要求的不能去掉',
+  }),
 })
 
 /** 批准知识差异：只带指纹（建议编号在路径里），不接受正文（D5"批的就是显示的那份"）。 */
@@ -486,6 +496,9 @@ export const reportsDailyData = z
     report: reportDailyPayload.nullable().meta({ description: '这一天还没有日报时为 null' }),
     stored: z.boolean().meta({ description: '是否已入账（today 现算的为 false）' }),
     digest_time: z.string().meta({ description: '现在设的每天算日报的时间（HH:MM）' }),
+    task_titles: z.record(taskId, z.string()).meta({
+      description: '日报里自动完成的任务的标题（显示时按编号现取，不在日报里存）',
+    }),
   })
   .meta({ title: 'GET /v1/reports/daily' })
 

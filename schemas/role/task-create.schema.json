@@ -75,6 +75,10 @@
           ],
           "description": "指给的角色；没指定时为空"
         },
+        "owner_sign_off": {
+          "type": "boolean",
+          "description": "使用者要不要亲自看过才算完成"
+        },
         "parent": {
           "anyOf": [
             {
@@ -109,6 +113,7 @@
         "context",
         "deliverable",
         "assignee",
+        "owner_sign_off",
         "parent",
         "idempotency_key",
         "created_at"

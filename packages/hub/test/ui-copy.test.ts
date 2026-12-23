@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { raindownPaths } from '@raindown/core'
 import { friendlyMessage } from '../src/ui/error-text.ts'
 import { WS } from './delivery-fixtures.ts'
 import { LAYOUTS, type UiEnv, uiEnv } from './ui-fixtures.ts'
@@ -133,6 +136,10 @@ describe('任务页的区块与文字', () => {
 
   test('基本信息里的叫法，状态只显示一个说法，签收备注一行', async () => {
     const e = await setup()
+    // 约定里加一条人工确认，任务页才有"要本人确认"这一行。
+    const general = join(raindownPaths(e.home).config, 'deliverables/general.yaml')
+    const text = readFileSync(general, 'utf8')
+    writeFileSync(general, text.replace(/^checks:$/m, 'checks:\n  - checker: human_confirm'))
     const { task } = await e.verifying()
     const { html } = await e.get(`/ui/tasks/${task.id}`)
     for (const w of ['<h2>基本信息</h2>', '<dt>类型</dt>', '<dt>创建</dt>', '要本人确认：'])

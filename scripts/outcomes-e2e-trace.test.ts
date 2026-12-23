@@ -147,7 +147,12 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
       {
         workspace: WS,
         kind: 'task',
-        task: { goal: '修好演示官网', assignee: 'aa', deliverable: 'demo-fix' },
+        task: {
+          goal: '修好演示官网',
+          assignee: 'aa',
+          deliverable: 'demo-fix',
+          owner_sign_off: true,
+        },
         why: '演示官网连续 503',
         touches: ['code'],
         from_task: s.triage,
@@ -437,7 +442,7 @@ describe('9.1 网页：从故障一路点到成效', () => {
     const fix = await click(sug, `/ui/tasks/${encodeURIComponent(s.fix)}`)
     expect(attr(fix, 'data-task-id')).toEqual([s.fix])
     // 约定里的观察期只作记录，页面写明到期检查要靠决策里的成效目标。
-    expect(fix.includes('签收后不会自动检查')).toBe(true)
+    expect(fix.includes('完成后不会自动检查')).toBe(true)
     // 第三跳：修复任务页的成效一节。
     const page = await click(fix, `/ui/outcomes/${o.record}`)
     expect([attr(page, 'data-outcome'), attr(page, 'data-state')]).toEqual([[o.record], ['judged']])
