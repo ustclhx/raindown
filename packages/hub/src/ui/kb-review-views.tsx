@@ -121,7 +121,8 @@ export const KB_REVIEW_READY_INTERNAL =
   '核对完上面的改动再决定。批准后立刻生效，之后角色查到的就是这份内容。'
 
 /** 差异里遮住了内容：不给批准。 */
-export const KB_REVIEW_MASKED = '上面的改动里有内容被遮住，看不全，所以不能在这里批准。请在本机核对原文件。'
+export const KB_REVIEW_MASKED =
+  '上面的改动里有内容被遮住，看不全，所以不能在这里批准。请在本机核对原文件。'
 
 const DiffView: FC<{ rows: DiffRow[]; created: boolean }> = ({ rows, created }) => (
   <>
