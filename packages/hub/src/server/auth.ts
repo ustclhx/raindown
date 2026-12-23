@@ -441,7 +441,7 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
       actor = declared === '' ? USER_ACTOR : declared
       c.set('auth', { kind: 'user' })
     } else if (bound) {
-      // 保留身份不能由绑定 token 代表；即使旧文件中有这样的记录也不接受。
+      // `supervisor` 不能由绑定 token 代表；即使旧文件中有这样的记录也不接受。
       // 身份为 role:* 的普通记录在加载登记表时就按文件损坏拒绝启动（D3），走不到这里。
       if (isHubIssuedActor(bound.actor)) {
         return errorResponse(c, 'reserved_actor', `绑定 token 不能代表 ${bound.actor}`)
