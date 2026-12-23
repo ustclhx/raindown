@@ -138,6 +138,8 @@ test('演示列全三种结论、从分诊到成效和补判的生成命令与�
   ] as const) {
     expect(demo).toContain(`bun test scripts/outcomes-e2e-${script}.test.ts`)
     expect(demo).toContain(dir)
+    // 脚本在，而且真的留下这一组。
+    expect(read(`scripts/outcomes-e2e-${script}.test.ts`)).toContain(`'${dir}'`)
   }
   // 从分诊点到决策、看补判靠这几处页面文字：页面改了名，演示也要跟着改。
   const names = ['这张任务提出的建议', '已建任务', '相关决策的成效', '看这条决策', '实际判定']
