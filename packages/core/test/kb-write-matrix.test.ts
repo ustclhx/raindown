@@ -256,7 +256,7 @@ describe('写入矩阵（每个写入口 × 每一级 × 每种身份）', () =>
     }
   }
 
-  test('固定位置的写入口碰不到四级里的知识文件；简报只有本人与主管；换归属非本人被拒', async () => {
+  test('固定位置的写入口碰不到四级里的知识文件；换归属非本人被拒', async () => {
     const home = await initTempHome('raindown-matrix-fixed-')
     writeWorkspace(home, 'xuanxue-saas', {
       id: 'xuanxue-saas',

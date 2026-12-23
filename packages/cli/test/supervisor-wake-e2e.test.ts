@@ -109,7 +109,7 @@ interface McpCall {
   dirMode?: number
   /** reply 唤醒：绕过本地检查直接用 token 调中枢的结果。 */
   direct?: Doc
-  /** reply 唤醒：同一会话里另外按名调用的工具（建交付任务、写简报、通用回复）的结果。 */
+  /** reply 唤醒：同一会话里另外按名调用的工具（建交付任务、通用回复）的结果。 */
   others?: Record<string, Doc>
   /** reply 唤醒：用唤醒 token 直连通用回复接口批准的 HTTP 状态与结果。 */
   directReply?: { status: number; doc: Doc }

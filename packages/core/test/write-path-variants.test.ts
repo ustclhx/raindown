@@ -16,7 +16,15 @@ test('保留文件与保留目录的大小写变体、不认识的目录：两�
   homes.push(home)
   const before = snapshot(join(home, 'brain'))
   const frontmatter = { type: 'note', title: 'x', summary: 'y' }
-  for (const id of ['Journal/x', 'JOURNAL/x', 'ſkills/x', 'briefs/x', 'Briefs/x']) {
+  for (const id of [
+    'Journal/x',
+    'JOURNAL/x',
+    'ſkills/x',
+    'briefs/x',
+    'Briefs/x',
+    'BRIEFS/x',
+    'briefſ/x',
+  ]) {
     for (const actor of ['user', 'claude']) {
       const r = await writeEntry(home, { id, frontmatter }, { actor })
       expect([id, actor, r.ok ? 'ok' : r.error.code]).toEqual([id, actor, 'invalid_path'])
@@ -28,6 +36,7 @@ test('保留文件与保留目录的大小写变体、不认识的目录：两�
     'agents.md',
     'Journal/2026-12-01.md',
     'briefs/demo.md',
+    'Briefs/product-res.md',
   ]) {
     const r = await commitWrite(
       home,

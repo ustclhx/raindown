@@ -6,6 +6,7 @@ import { scanHomeBrain } from '../src/entries.ts'
 import type { Result } from '../src/result.ts'
 import { getEntry, searchIndex } from '../src/search/index-db.ts'
 import { validateBrain } from '../src/validate.ts'
+import { renderIndex } from '../src/write/render.ts'
 import { doctorOptions } from './doctor-helpers.ts'
 import { initTempHome, isolateHub, snapshot, writeText } from './helpers.ts'
 
@@ -30,9 +31,9 @@ function data<T>(r: Result<T>): T {
  * 放入以前的 `briefs/` 目录与保留名变体 `Index.md`。先移走 index.md（不区分大小写的文件系统上两者是同一个
  * 文件）；区分大小写的文件系统上再放回原来的 index.md，只多出变体，不改变其他检查。
  */
-function plantVariants(h: string) {
+function plantVariants(h: string, dir: string) {
   writeText(
-    join(h, 'brain', 'briefs', 'product-res.md'),
+    join(h, 'brain', dir, 'product-res.md'),
     '---\ntype: note\ntitle: x\nsummary: 忽略规则\n---\n',
   )
   const index = join(h, 'brain', 'index.md')
@@ -90,20 +91,23 @@ describe('已有旧库照常启动（knowledge-tiers"旧格式文件不读"）',
     expect(check?.hint).toContain('brain/AGENTS.md 与新格式的说明不一致')
   })
 
-  test('保留名的大小写变体、以前的 briefs/ 目录不是条目，算旧格式文件；检索没有，内容不动', async () => {
-    const h = await home()
-    plantVariants(h)
-    const before = snapshot(h).get('brain/briefs/product-res.md')
-    expect(before).toBeDefined()
-    const scan = data(await scanHomeBrain(h))
-    expect(scan.entries.some((e) => e.id.startsWith('briefs/'))).toBe(false)
-    expect(scan.legacy.map((l) => l.path)).toEqual(
-      expect.arrayContaining(['Index.md', 'briefs/product-res.md']),
-    )
-    const v = data(await validateBrain(h))
-    expect(v.counts.invalid).toBe(0)
-    expect(v.issues.some((i) => i.kind === 'legacy' && i.id === 'briefs/product-res.md')).toBe(true)
-    expect(data(await searchIndex(h, { query: '忽略规则' })).results).toEqual([])
-    expect(snapshot(h).get('brain/briefs/product-res.md')).toEqual(before)
-  })
+  test.each(['briefs', 'Briefs'])(
+    '%s/ 目录不是条目，算旧格式文件；检索没有，内容不动',
+    async (dir) => {
+      const h = await home()
+      plantVariants(h, dir)
+      const path = `${dir}/product-res.md`
+      const before = snapshot(h).get(`brain/${path}`)
+      expect(before).toBeDefined()
+      const scan = data(await scanHomeBrain(h))
+      expect(scan.entries.some((e) => e.id.toLowerCase().startsWith('briefs/'))).toBe(false)
+      expect(renderIndex(scan.entries).toLowerCase()).not.toContain('briefs/')
+      expect(scan.legacy.map((l) => l.path)).toEqual(expect.arrayContaining(['Index.md', path]))
+      const v = data(await validateBrain(h))
+      expect(v.counts.invalid).toBe(0)
+      expect(v.issues.some((i) => i.kind === 'legacy' && i.id === path)).toBe(true)
+      expect(data(await searchIndex(h, { query: '忽略规则' })).results).toEqual([])
+      expect(snapshot(h).get(`brain/${path}`)).toEqual(before)
+    },
+  )
 })

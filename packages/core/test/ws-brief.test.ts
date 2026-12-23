@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { truncateSection } from '../src/ops/brief-fit.ts'
+import { gitCommit, raindownAuthor } from '../src/git.ts'
+import { fitBrief, truncateSection } from '../src/ops/brief-fit.ts'
 import { wsBriefOp } from '../src/ops/workspace.ts'
 import { renderJournalRecord, writeEntry } from '../src/write/api.ts'
+import { writeResearch } from '../src/write/research.ts'
 import { initTempHome, internalHeaderOf, isolateHub, writeKbFile, writeText } from './helpers.ts'
 
 /** 项目简报：近期决策怎么列、长日志不挤掉别的节、看不到外部调研、不请求中枢。 */
@@ -23,11 +25,10 @@ async function setup() {
     rmSync(join(home, '..'), { recursive: true, force: true })
   })
   let requests = 0
-  const brief = async (budget?: number) => {
+  const brief = async (budget?: number, user = false) => {
     const ctx = {
       home,
-      actor: 'claude',
-      via: 'mcp' as const,
+      ...(user ? { actor: 'user', via: 'cli' as const } : { actor: 'claude', via: 'mcp' as const }),
       token: 'test-token',
       fetch: async () => {
         requests++
@@ -99,6 +100,7 @@ test('日志很长时只截断日志：各节都还在，总长不超预算', as
   )
   writeText(join(s.home, 'brain/journal/2026-10-25.md'), `# 2026-10-25\n${records.join('')}`)
   const full = await s.brief(8000)
+  expect(full.text).toContain(`日志-9 ${'很长的内容 '.repeat(60).trimEnd()}`)
   expect(full.omitted).toEqual([])
   expect(full.truncated).toEqual([])
   expect((await s.brief(full.text.length)).text).toBe(full.text)
@@ -119,17 +121,54 @@ test('日志很长时只截断日志：各节都还在，总长不超预算', as
   }
 })
 
+test('决策和日志都很长时各自截断', async () => {
+  const s = await setup()
+  for (let i = 0; i < 8; i++) {
+    s.decision(`long-${i}`, { decided_on: '2026-10-01', expected_outcome: '目标'.repeat(40) })
+  }
+  writeText(
+    join(s.home, 'brain/journal/2026-10-25.md'),
+    renderJournalRecord('10:00:00', 'codex', WS, '正文'.repeat(600)),
+  )
+  const out = await s.brief(600)
+  expect(out.truncated).toEqual(['近期决策', '最近 journal'])
+  expect(out.text).toContain('## 近期决策')
+  expect(out.text).toContain('## 最近 journal')
+  expect(out.text.match(/…（本节已截断）/g)).toHaveLength(2)
+  expect(out.text.length).toBeLessThanOrEqual(600)
+})
+
+test('放得下时按原顺序保留每节全文与空行', () => {
+  const sections = [
+    { label: 'A', text: '## A\n\n第一行\n第二行' },
+    { label: 'B', text: '## B\n\n正文' },
+  ]
+  const text = sections.map((s) => s.text).join('\n\n')
+  expect(fitBrief(sections, text.length)).toEqual({ text, omitted: [], truncated: [] })
+})
+
 test('外部调研不进简报：好的不出现，坏的不影响生成', async () => {
   const s = await setup()
   const marker = '外部来源里的一句话'
   const file = (name: string, content: string) =>
     writeText(join(s.home, 'brain/research/product-res', name), content)
-  file(
-    'r-aaaaaaaaaaaa.md',
-    `---\ntitle: ${marker}\nsummary: ${marker}\nworkspace: ${WS}\n---\n${marker}\n`,
+  const saved = await writeResearch(
+    s.home,
+    {
+      workspace: WS,
+      title: marker,
+      summary: marker,
+      body: marker,
+      sources: ['https://example.com/source'],
+    },
+    { writer: { kind: 'user' } },
   )
+  if (!saved.ok) throw new Error(saved.error.code)
   file('r-bbbbbbbbbbbb.md', `---\n坏的头部: [\n---\n${marker}\n`)
-  const { text } = await s.brief(8000)
+  const userBrief = await s.brief(8000, true)
+  const { text } = userBrief
+  expect(text).not.toContain(saved.data.id)
+  expect(await s.brief(8000)).toEqual(userBrief)
   expect(text).toContain('# product-res')
   expect(text).not.toContain(marker)
   expect(text).not.toContain('research/')
@@ -140,7 +179,14 @@ test('简报只读本机文件，不请求中枢', async () => {
   // 没有任何执行配置，也照样生成。
   // 以前留下的 brain/briefs/ 也不读。
   writeText(join(s.home, 'brain/briefs/product-res.md'), '以前的笔记\n')
+  const saved = await gitCommit(join(s.home, 'brain'), {
+    message: '旧笔记',
+    author: raindownAuthor('user'),
+    paths: ['briefs/product-res.md'],
+  })
+  if (!saved.ok) throw new Error(saved.error.code)
   const out = await s.brief()
+  expect(await s.brief(undefined, true)).toEqual(out)
   expect(s.requests()).toBe(0)
   expect(out.text).not.toContain('中枢')
   expect(out.text).not.toContain('以前的笔记')
@@ -153,6 +199,7 @@ test('截断一节：保留标题并标注，放不下标题时整节不给', ()
   expect(cut.startsWith('## X\n\n- 第 0 项')).toBe(true)
   expect(cut.endsWith('…（本节已截断）')).toBe(true)
   expect(cut.length).toBeLessThanOrEqual(120)
+  expect(section.startsWith(cut.replace('…（本节已截断）', ''))).toBe(true)
   expect(truncateSection(section, 20)).toBeNull()
   expect(truncateSection('短', 20)).toBe('短')
 })

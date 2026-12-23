@@ -14,7 +14,7 @@ import { sseReader, testToken } from './server-fixtures.ts'
 
 /**
  * 决策成效只给本人（add-decision-outcomes D8，与 D9 一致）：两个项目各一份成效，逐个身份核对收件箱列表、
- * 操作、单条事件、事件流补发与实时推送、简报中枢数据；本人是正向对照。
+ * 操作、单条事件、事件流补发与实时推送；本人是正向对照。
  */
 
 const BOUND = 9

@@ -30,7 +30,7 @@ v0.8 没有"主管"这一层（`docs/prd.md` §17），替代能力已经做完�
 ### Modified Capabilities
 
 - 整份删除：`supervisor`、`task-proposal`。
-- 规则有变：`pr-acceptance`、`inbox`、`policy-engine`、`role-config`、`knowledge-access`、`executor-claude-sdk`、`role-session`、`node-protocol`、`task-ledger`、`task-mandate`、`task-stage`、`task-assignment`、`worker-report`、`pr-subscription`、`context-pointers`、`telegram-channel`、`scheduler`、`role-visibility`、`delivery-tasks`。
+- 规则有变：`pr-acceptance`、`inbox`、`policy-engine`、`role-config`、`knowledge-access`、`knowledge-tiers`、`executor-claude-sdk`、`role-session`、`node-protocol`、`task-ledger`、`task-mandate`、`task-stage`、`task-assignment`、`worker-report`、`pr-subscription`、`context-pointers`、`telegram-channel`、`scheduler`、`role-visibility`、`delivery-tasks`。
 - 只改措辞：`automation-rules`、`demo-environment`、`harness-adapter`、`hub-daemon`、`knowledge-review`、`provenance`、`research-isolation`、`role-wake`。
 
 增量按 `add-decision-outcomes` 归档之后的文字写。它没归档只影响 `inbox` 里一条的措辞和本变更最后的归档，不挡代码。
