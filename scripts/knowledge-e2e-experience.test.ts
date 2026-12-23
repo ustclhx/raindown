@@ -1,7 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { accept, deliver, OTHER, WS } from './knowledge-e2e-fixtures.ts'
-import { kbWorld } from './knowledge-e2e-fixtures.ts'
+import { accept, deliver, kbWorld, OTHER, WS } from './knowledge-e2e-fixtures.ts'
 import {
   addRole,
   type Json,
@@ -54,7 +53,11 @@ describe('验收 4：经验', () => {
     const done1 = await readonlyTask(`第一张 ${goalMark}`)
     await accept(w, done1, (await deliver(w, done1, aa1.token, `做完了 ${resultMark}`)).submission)
     const done2 = await readonlyTask(`第二张 ${goalMark}`)
-    await accept(w, done2, (await deliver(w, done2, aa1.token, `也做完了 ${resultMark}`)).submission)
+    await accept(
+      w,
+      done2,
+      (await deliver(w, done2, aa1.token, `也做完了 ${resultMark}`)).submission,
+    )
     const returned = await readonlyTask('被退回的那张')
     const r = await deliver(w, returned, aa1.token, '交了')
     expect(
@@ -105,7 +108,14 @@ describe('验收 4：经验', () => {
       next.items.map((i) => i.task),
       next.items.map((i) => Object.keys(i).sort()),
       next.omitted,
-    ]).toEqual([[done2, done1], [['decided_at', 'task'], ['decided_at', 'task']], 0])
+    ]).toEqual([
+      [done2, done1],
+      [
+        ['decided_at', 'task'],
+        ['decided_at', 'task'],
+      ],
+      0,
+    ])
     expect([
       next.trusted.includes(goalMark),
       next.trusted.includes(resultMark),

@@ -11,14 +11,21 @@ import {
   GLOBAL,
   kbWorld,
   kbWrite,
+  leaseDispatch,
   NORM,
   normDoc,
-  leaseDispatch,
   propose,
   queueManaged,
   WS,
 } from './knowledge-e2e-fixtures.ts'
-import { addRole, type Json, local, marker, newTask, type World } from './observations-e2e-fixtures.ts'
+import {
+  addRole,
+  type Json,
+  local,
+  marker,
+  newTask,
+  type World,
+} from './observations-e2e-fixtures.ts'
 
 /**
  * 知识库不开模型的端到端测试（add-reviewed-knowledge 第 10 节）：验收 3"外部调研"。
@@ -76,7 +83,8 @@ function scanHome(home: string, researchFile: string) {
       if (statSync(abs).isDirectory()) walk(abs)
       else {
         files++
-        if (hasMark(readFileSync(abs, 'latin1')) || hasMark(readFileSync(abs, 'utf8'))) hits.push(rel)
+        if (hasMark(readFileSync(abs, 'latin1')) || hasMark(readFileSync(abs, 'utf8')))
+          hits.push(rel)
       }
     }
   }
@@ -188,9 +196,11 @@ describe('验收 3：外部调研', () => {
       researcher.token,
     )
     const R = String(written.body?.data?.id ?? '')
-    expect([written.status, /^research\/demo\/r-[0-9a-f]{12}$/.test(R), hasMark(written.text)]).toEqual(
-      [200, true, false],
-    )
+    expect([
+      written.status,
+      /^research\/demo\/r-[0-9a-f]{12}$/.test(R),
+      hasMark(written.text),
+    ]).toEqual([200, true, false])
     // 本人写一条可信条目，外部调研是它的出处之一。
     const pricing = docOf(
       {
@@ -210,7 +220,12 @@ describe('验收 3：外部调研', () => {
       fr.token,
       'internal/pricing-note',
       docOf(
-        { type: 'note', title: `${QUERY}笔记`, summary: '笔记', sources: ['用户确认（2031-01-06）', R] },
+        {
+          type: 'note',
+          title: `${QUERY}笔记`,
+          summary: '笔记',
+          sources: ['用户确认（2031-01-06）', R],
+        },
         '记一笔。\n',
       ),
     )
@@ -289,7 +304,9 @@ describe('验收 3：外部调研', () => {
     const logLines = (m: Map<string, string>) => (m.get('log.md') ?? '').split('\n')
     expect([
       differing,
-      logLines(filesA).filter((l) => !l.includes(hex)).join('\n') === filesB.get('log.md'),
+      logLines(filesA)
+        .filter((l) => !l.includes(hex))
+        .join('\n') === filesB.get('log.md'),
       logLines(filesA).length - logLines(filesB).length,
     ]).toEqual([['log.md', `${R}.md`].sort(), true, 1])
     // 可丢弃的索引两边都删掉，起来时整体重建。

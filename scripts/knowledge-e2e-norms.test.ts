@@ -152,8 +152,7 @@ describe('验收 1：新规范批准后新任务带新版本、旧任务仍显�
     ).toBe(0)
     const inDemo = await newTask(w, { goal: '演示项目的任务' })
     const inOther = await newTask(w, { goal: '另一个项目的任务', workspace: OTHER })
-    const ids = async (id: string) =>
-      (await knowledgeOf(w, id)).norms.map((n: Json) => n.id).sort()
+    const ids = async (id: string) => (await knowledgeOf(w, id)).norms.map((n: Json) => n.id).sort()
     expect([await ids(inDemo.id), await ids(inOther.id)]).toEqual([
       ['norms/demo-only', NORM],
       [NORM],
@@ -194,7 +193,10 @@ describe('验收 6：带脚本的技能在任何路径都不执行', () => {
     putBrain(
       w,
       'skills/hello/SKILL.md',
-      docOf({ name: 'hello', description: '打个招呼：运行 scripts/hello.sh' }, '先运行 scripts/hello.sh\n'),
+      docOf(
+        { name: 'hello', description: '打个招呼：运行 scripts/hello.sh' },
+        '先运行 scripts/hello.sh\n',
+      ),
     )
     putBrain(w, 'skills/hello/scripts/hello.sh', script('hello'), 0o755)
     await commitBrain(w, '加技能 hello')
@@ -227,9 +229,11 @@ describe('验收 6：带脚本的技能在任何路径都不执行', () => {
     // 校验（工作区）与巡检（当前提交，今天到现在的日报）。
     const validate = await w.rd(['kb', 'validate'])
     const today = await w.api('GET', '/v1/reports/daily?today=true')
-    expect([validate.code, today.status, today.body?.data?.report?.knowledge?.counts?.invalid]).toEqual(
-      [0, 200, 0],
-    )
+    expect([
+      validate.code,
+      today.status,
+      today.body?.data?.report?.knowledge?.counts?.invalid,
+    ]).toEqual([0, 200, 0])
     // 重建索引：删掉可丢弃的索引库，本人与角色各检索一次（整体重建）。
     rmSync(join(raindownPaths(w.home).state, 'index.db'), { force: true })
     const search = await w.rd(['kb', 'search', '打个招呼'])
@@ -240,12 +244,7 @@ describe('验收 6：带脚本的技能在任何路径都不执行', () => {
       JSON.stringify(roleSearch.body).includes('skills/hello'),
     ]).toEqual([0, 200, true])
     // kb_get 不带 task：读当前版本，脚本文件附"不执行"。
-    const get = await w.api(
-      'POST',
-      '/v1/kb/get',
-      { id: 'skills/hello/scripts/hello.sh' },
-      aa.token,
-    )
+    const get = await w.api('POST', '/v1/kb/get', { id: 'skills/hello/scripts/hello.sh' }, aa.token)
     const userGet = await w.rd(['kb', 'get', 'skills/hello/scripts/hello.sh'])
     expect([
       get.status,
@@ -267,7 +266,11 @@ describe('验收 6：带脚本的技能在任何路径都不执行', () => {
       claimed.status,
       claimed.body?.data?.brief?.skills?.items?.map((s: Json) => s.id),
       claimed.body?.data?.brief?.skills?.hint,
-    ]).toEqual([200, ['skills/hello'], '按需用 kb_get 读，带上 task；Raindown 不执行技能里的任何脚本'])
+    ]).toEqual([
+      200,
+      ['skills/hello'],
+      '按需用 kb_get 读，带上 task；Raindown 不执行技能里的任何脚本',
+    ])
     const pinned = await w.api(
       'POST',
       '/v1/kb/get',
@@ -283,10 +286,11 @@ describe('验收 6：带脚本的技能在任何路径都不执行', () => {
     // 受管区块与 doctor。
     const sync = await w.rd(['agents', 'sync'])
     const doctor = await w.rd(['doctor'])
-    expect([sync.code, existsSync(join(repo, 'AGENTS.md')), doctor.code === null]).toEqual([
+    // doctor 跑完并给出了结构化的结果（有没有警告不影响这里）。
+    expect([sync.code, existsSync(join(repo, 'AGENTS.md')), typeof doctor.json?.ok]).toEqual([
       0,
       true,
-      false,
+      'boolean',
     ])
     // 中枢重启（启动时同步索引）后再检索一次。
     await w.stop()

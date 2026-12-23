@@ -1,7 +1,15 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { brainDir, commitBrain, docOf, kbWorld, normDoc, putBrain, WS } from './knowledge-e2e-fixtures.ts'
+import {
+  brainDir,
+  commitBrain,
+  docOf,
+  kbWorld,
+  normDoc,
+  putBrain,
+  WS,
+} from './knowledge-e2e-fixtures.ts'
 import { type Json, local, type World } from './observations-e2e-fixtures.ts'
 
 /**
@@ -67,14 +75,21 @@ const BAD: Record<Kind, Record<string, string>> = {
     'norms/a.md': normDoc(1, 'a'.repeat(1500)),
     'norms/b.md': normDoc(1, 'b'.repeat(1500)),
   },
-  broken_link: { 'internal/n.md': docOf({ type: 'note', title: '笔记', summary: '断链' }, '见 [[internal/nope]]\n') },
+  broken_link: {
+    'internal/n.md': docOf(
+      { type: 'note', title: '笔记', summary: '断链' },
+      '见 [[internal/nope]]\n',
+    ),
+  },
   // 手改出来的资源，出处只有外部调研。
   no_source: {
     'internal/r.md': docOf(
       internal('resource', { resource_kind: 'domain', sources: ['research/demo/r-0123456789ab'] }),
     ),
   },
-  stale: { 'internal/r.md': docOf(internal('resource', { resource_kind: 'domain', verified_on: null })) },
+  stale: {
+    'internal/r.md': docOf(internal('resource', { resource_kind: 'domain', verified_on: null })),
+  },
   orphan: { 'internal/plan.md': docOf(internal('plan')) },
   research_expired: { [RESEARCH]: research('2026-01-01') },
 }
