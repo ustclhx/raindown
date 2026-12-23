@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, mock, test } from 'bun:test'
 import {
   existsSync,
   lstatSync,
@@ -11,6 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import * as fsPromises from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -124,17 +125,24 @@ describe('Raindown 管理的 Codex 目录', () => {
     mkdirSync(rules)
     writeFileSync(join(rules, 'old.rules'), '')
     const auth = join(s.isolated, 'auth.json')
-    const pending = prepareCodexHome(s.isolated, s.source)
-    // 看到 rules 已清掉就换上普通 auth：此时后面还有六项扩展要逐个清，凭证检查排在它们之后。
-    // 每一项清理都要先回到事件循环才轮到下一项，先后由这个次序决定，与机器快慢无关。
+    // 在清掉 rules 的同一步换上普通 auth，不靠事件循环的先后去碰时机。
+    const real = { ...fsPromises }
     let refreshed = false
-    const refresh = () => {
-      if (existsSync(rules)) return void setImmediate(refresh)
-      writeFileSync(auth, '刷新后的凭证占位')
-      refreshed = true
+    mock.module('node:fs/promises', () => ({
+      ...real,
+      rm: async (...args: Parameters<typeof real.rm>) => {
+        await real.rm(...args)
+        if (args[0] !== rules) return
+        writeFileSync(auth, '刷新后的凭证占位')
+        refreshed = true
+      },
+    }))
+    let result: Awaited<ReturnType<typeof prepareCodexHome>>
+    try {
+      result = await prepareCodexHome(s.isolated, s.source)
+    } finally {
+      mock.module('node:fs/promises', () => real)
     }
-    refresh()
-    const result = await pending
     expect(refreshed).toBe(true)
     expect(result).toMatchObject({ ok: false, error: { code: 'codex_home_failed' } })
     expect(lstatSync(auth).isFile()).toBe(true)
