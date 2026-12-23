@@ -19,9 +19,12 @@ import { raindownPaths } from '../home.ts'
 import { readFileAt, readHeadCommit } from '../kb/git-read.ts'
 import { skillRootOf } from '../kb/paths.ts'
 import { checkSkillFolderSize, type KbIssue, validateKbFile } from '../kb/schema.ts'
-import { measureSourceProblem, measureSourceWords } from '../outcomes/source-check.ts'
+import {
+  measureSourceProblem,
+  measureSourceReader,
+  measureSourceWords,
+} from '../outcomes/source-check.ts'
 import { fail, ok, type Result } from '../result.ts'
-import { readSource } from '../sources/load.ts'
 import type { DataSource } from '../sources/schema.ts'
 import { localDate } from '../validate.ts'
 import { loadWorkspaces, type Workspace } from '../workspaces.ts'
@@ -227,14 +230,6 @@ export interface EntryCheckContext {
    */
   measureSource?: (id: string) => Promise<DataSource | null>
 }
-
-/** 按数据目录里的数据源文件读：不存在、读不出（坏文件）都当没有，写入时放行，定下时再查（D1）。 */
-export const measureSourceReader =
-  (home: string, workspaces: ReadonlyMap<string, unknown>) =>
-  async (id: string): Promise<DataSource | null> => {
-    const read = await readSource(home, id, [...workspaces.keys()])
-    return read.state === 'ok' ? read.source : null
-  }
 
 /**
  * 可信条目的写入校验（D2、D3）：按级的模式；项目必须已定义（资源不能归职能 workspace）；技能附件要有技能根、

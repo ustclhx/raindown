@@ -23,6 +23,7 @@ import { sourceLinks } from '../kb/links.ts'
 import type { NormRecord } from '../kb/norms.ts'
 import { classifyBrainPath, classifyEntryId, entryIdToPath, skillRootOf } from '../kb/paths.ts'
 import { checkSkillFolderSize, validateKbFile } from '../kb/schema.ts'
+import { measureSourceReader } from '../outcomes/source-check.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { getResearch } from '../search/research.ts'
 import { GLOBAL_WORKSPACE_REF } from '../search/visibility.ts'
@@ -34,7 +35,6 @@ import {
   checkRepoReady,
   describeEntryIssues,
   type EntryCheckContext,
-  measureSourceReader,
   trustedChangeIssues,
 } from './commit.ts'
 import { hideWriteDiagnostics } from './diagnostics.ts'
