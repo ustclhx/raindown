@@ -154,9 +154,11 @@ const sizeText = (bytes: number) =>
   bytes < 1024 ? `${bytes} 字节` : `${Math.round(bytes / 1024)} KB`
 
 const SKIPS_SHOWN = 200
-/** 一项没收的写哪个文件；隐藏文件和其他类型只有每个目录的个数，名字像密钥的不写名字。 */
+/** 只记个数的两类：只有个数变了时不另存一版，所以显示的是上次存版时的。 */
+const COUNTED: readonly BotSkip['reason'][] = ['hidden', 'not_text']
+/** 一项没收的写哪个文件，像是有密钥的另写命中的规则；隐藏文件和其他类型只有每个目录的个数，名字像密钥的不写名字。 */
 const SkipItem: FC<{ skip: BotSkip }> = ({ skip: s }) => {
-  if (s.reason === 'hidden' || s.reason === 'not_text')
+  if (COUNTED.includes(s.reason))
     return (
       <li>
         {s.path === '' ? '最外层' : <code>{s.path}</code>}：{s.count} 个
@@ -166,6 +168,7 @@ const SkipItem: FC<{ skip: BotSkip }> = ({ skip: s }) => {
   return (
     <li>
       <code>{s.path}</code>
+      {s.rules && s.rules.length > 0 ? `（命中的规则：${s.rules.join('、')}）` : ''}
     </li>
   )
 }
@@ -198,7 +201,8 @@ const Skips: FC<{ skips: BotSkip[]; state: BotState; succeeded: boolean }> = ({
       {groups.map(({ reason, list }) => (
         <details data-skip={reason} open={botSkipNeedsAttention({ reason })}>
           <summary>
-            {list.reduce((n, s) => n + s.count, 0)} 个：
+            {list.reduce((n, s) => n + s.count, 0)} 个
+            {COUNTED.includes(reason) ? '（上次存版时）' : ''}：
             <WebText text={botSkipText(reason)} />
           </summary>
           <ul class="bot-files">

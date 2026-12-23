@@ -105,7 +105,7 @@ describe('详情页', () => {
           { path: '技能/说明 一.md', sha256: 'b'.repeat(64), bytes: 10 },
         ],
         skipped: [
-          { path: 'notes/key.md', reason: 'secret', count: 1 },
+          { path: 'notes/key.md', reason: 'secret', count: 1, rules: ['demo-rule'] },
           { path: '', reason: 'secret', count: 2 },
           { path: 'img', reason: 'not_text', count: 7 },
         ],
@@ -130,9 +130,12 @@ describe('详情页', () => {
     expect(html).toContain('<title>示例 demo-bot 的存档 · Raindown</title>')
     expect(html).toMatch(/<a href="\/ui\/roles" aria-current="page">角色<\/a>/)
     expect(html).toContain('<code>技能/说明 一.md</code>')
-    expect(html).toContain('<code>notes/key.md</code>')
+    expect(html).toContain('<code>notes/key.md</code>（命中的规则：demo-rule）')
     expect(text).toContain('文件名本身像密钥，不在这里写出来：2 个')
     expect(html).toContain('<code>img</code>：7 个')
+    // 只有个数变了不另存一版：写明是哪时候的个数。
+    expect(text).toContain('7 个（上次存版时）：')
+    expect(text).not.toContain('3 个（上次存版时）')
     expect(html).toContain('href="/ui/roles/helper"')
     expect(text).toContain('gone-role（已经不在了）')
     expect(text).toContain('改了 2 个文件：MEMORY.md、SOUL.md')
