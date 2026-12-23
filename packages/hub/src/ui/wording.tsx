@@ -21,7 +21,7 @@ const REPLACEMENTS: readonly [string | RegExp, string][] = [
     '只能填 secret:// 开头的存放位置，不能直接填密钥本身；请先在终端用 raindown secrets set 存好',
   ],
   ['需要鉴权请用 authorization 引用', '需要密钥请选“带密钥”'],
-  ['请改用 authorization 引用，或让你信任的脚本', '请改用“带密钥”，或让你信任的程序'],
+  ['或改用 authorization 引用，或让你信任的脚本', '或改用“带密钥”，或让你信任的程序'],
   ['鉴权引用的密钥', '密钥'],
   ['鉴权引用', '密钥'],
   ['中枢在查的时候停了', 'Raindown 检查中途停了'],

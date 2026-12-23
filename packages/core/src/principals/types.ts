@@ -192,7 +192,7 @@ export const WAKE_URL_MAX = 2048
 export const PICKUP_MINUTES_MIN = 1
 export const PICKUP_MINUTES_MAX = 1440
 export const PICKUP_MINUTES_DEFAULT = 15
-/** `authorization` 的写法：整个值恰好是 `secret://<路径>`。 */
+/** 引用的写法（`authorization`，以及整条网址当钥匙时的 `url`）：整个值恰好是 `secret://<路径>`。 */
 export const WAKE_SECRET_REF_RE = /^secret:\/\/(.+)$/
 
 /**
@@ -233,9 +233,13 @@ export function wakeSecretPath(ref: string): string | null {
   return path !== undefined && secretPathSchema.safeParse(path).success ? path : null
 }
 
+/** 地址是不是打算写成 `secret://` 引用（路径不合法的也算，由文件校验报告）。 */
+export const isWakeSecretUrl = (url: string): boolean => /^secret:/i.test(url)
+
 /**
  * 角色文件里的 `wake`（D7）：`url` 与 `command` 恰好一个；`authorization` 只能和 `url` 一起写、只接受
- * `secret://<路径>`，写了它时地址须是 https 或数字回环地址；`pickup_minutes` 1–1440 的整数，缺省 15。
+ * `secret://<路径>`，写了它时地址须是 https 或数字回环地址；`url` 也可以是 `secret://<路径>`（整条网址当钥匙
+ * 存在密钥库里，add-secret-wake-url），取出来的网址由发送时核对；`pickup_minutes` 1–1440 的整数，缺省 15。
  * 不写 `wake` 表示自己来。说明一律不回显写进来的值。
  */
 export const principalWake = z
@@ -244,7 +248,7 @@ export const principalWake = z
       .string()
       .optional()
       .meta({
-        description: `调用这个地址（http: 或 https:，不超过 ${WAKE_URL_MAX} 字符，不带用户名密码与片段）；与 command 二选一`,
+        description: `调用这个地址（http: 或 https:，不超过 ${WAKE_URL_MAX} 字符，不带用户名密码与片段），或 secret://<路径>（整条网址存在密钥库里）；与 command 二选一`,
       }),
     authorization: z.string().optional().meta({
       description:
@@ -275,7 +279,14 @@ export const principalWake = z
     const hasCommand = w.command !== undefined
     if (hasUrl === hasCommand) issue([], 'url 和 command 要恰好写一个')
     let url: URL | null = null
-    if (w.url !== undefined) {
+    if (w.url !== undefined && isWakeSecretUrl(w.url)) {
+      if (wakeSecretPath(w.url) === null) {
+        issue(
+          ['url'],
+          '地址写成 secret:// 时，后面要是密钥库里的位置（例如 secret://bots/demo），不能直接写网址或密钥',
+        )
+      }
+    } else if (w.url !== undefined) {
       const parsed = parseWakeUrl(w.url)
       if (parsed.ok) url = parsed.url
       else issue(['url'], parsed.message)
@@ -303,7 +314,7 @@ export const principalWake = z
       '叫醒方式：不写表示自己来；写了就登记要调用的地址或要执行的命令，以及通知后等多久没人来领就转给你',
   })
 
-/** 合法的叫醒方式：调用地址（可带鉴权引用）或执行命令，加上等待时长。 */
+/** 合法的叫醒方式：调用地址（明文或 `secret://` 引用，可带鉴权引用）或执行命令，加上等待时长。 */
 export type WakeConfig =
   | { url: string; authorization?: string; pickup_minutes: number }
   | { command: string[]; pickup_minutes: number }

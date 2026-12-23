@@ -31,7 +31,7 @@ import {
   type TelegramChannelConfig,
   telegramChannelConfigSchema,
   VERSION,
-  wakeSecretPath,
+  wakeSecretRefs,
 } from '@raindown/core'
 import { Hono } from 'hono'
 import { type Automation, createAutomation } from '../automation/index.ts'
@@ -535,7 +535,9 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         // 只在本人分支里读角色文件、组装；其他调用方的响应与原来完全相同。
         const auth = c.get('auth')
         const self = auth !== undefined && callerFrom(auth, c.get('actor') ?? '').kind === 'user'
-        const wakeSecrets = self ? secrets.wakeSecrets(await wakeSecretRefs(options.home)) : null
+        const wakeSecrets = self
+          ? secrets.wakeSecrets(await roleWakeSecretRefs(options.home))
+          : null
         // 角色文件与固定下来的值不一致（add-observations-and-triage D11）：也只给本人，供 doctor 报告文件与字段。
         const roleConflicts = self
           ? await fixedRoleConflicts(options.home, principals.evidence)
@@ -1103,17 +1105,12 @@ async function fixedRoleConflicts(
 }
 
 /**
- * 此刻合法角色文件里叫醒方式的鉴权引用（add-bot-access D17）：只看 `wake.authorization`，
- * 命令参数里像引用的文字不算。每次查询现读，不依赖配置目录的监听（角色文件在子目录里）。
+ * 此刻合法角色文件里叫醒方式引用的密钥（add-bot-access D17、add-secret-wake-url）：看 `wake.url` 与
+ * `wake.authorization`，命令参数里像引用的文字不算。每次查询现读，不依赖配置目录的监听（角色文件在子目录里）。
  */
-async function wakeSecretRefs(home: string): Promise<{ role: string; path: string }[]> {
+async function roleWakeSecretRefs(home: string): Promise<{ role: string; path: string }[]> {
   const { entries } = await listPrincipals(home)
-  return entries.flatMap((e) => {
-    const wake = e.ok ? e.principal.wake : undefined
-    if (!e.ok || wake === undefined || !('url' in wake) || wake.authorization === undefined) {
-      return []
-    }
-    const path = wakeSecretPath(wake.authorization)
-    return path === null ? [] : [{ role: e.id, path }]
-  })
+  return entries.flatMap((e) =>
+    e.ok ? wakeSecretRefs(e.principal.wake).map(({ path }) => ({ role: e.id, path })) : [],
+  )
 }

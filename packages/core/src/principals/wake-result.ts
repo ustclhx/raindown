@@ -27,7 +27,7 @@ export const wakeResultCode = z
   ])
   .meta({
     description:
-      'ok 成功；http_<码> 地址回了非 2xx；redirect_refused 地址要求跳转（不跟随）；timeout 超时；unreachable 连不上；secret_missing 鉴权密钥取不到；exit_<码> 命令非零退出；signal_<名> 命令被信号结束；spawn_failed 命令起不来；skipped 已无需通知',
+      'ok 成功；http_<码> 地址回了非 2xx；redirect_refused 地址要求跳转（不跟随）；timeout 超时；unreachable 连不上；secret_missing 登记的网址或鉴权密钥取不到或不能用；exit_<码> 命令非零退出；signal_<名> 命令被信号结束；spawn_failed 命令起不来；skipped 已无需通知',
   })
 export type WakeResultCode = z.infer<typeof wakeResultCode>
 
@@ -76,8 +76,18 @@ export const wakeRecentRecord = z
   .meta({ title: '最近的叫醒记录' })
 export type WakeRecentRecord = z.infer<typeof wakeRecentRecord>
 
-/** 试一次叫醒里 `secret_missing` 的原因（不含值）：取不到或为空、值不能放进请求头。 */
+/** 试一次叫醒里 `secret_missing` 的原因（不含值）：取不到或为空、值不能用（不是合格网址或不能放进请求头）。 */
 export type WakeTestSecretReason = 'missing' | 'invalid'
+
+/** 写排查提示要知道的情况，都不含值与引用路径。 */
+export interface WakeTestDetail {
+  /** 只在 `secret_missing` 时有：为什么用不了。 */
+  secret_reason?: WakeTestSecretReason
+  /** 只在 `secret_missing` 时有：哪一个引用出了问题。 */
+  secret_ref?: 'url' | 'authorization'
+  /** 地址是从密钥库取的整条网址。 */
+  url_stored?: boolean
+}
 
 /**
  * 试一次叫醒（D12）的一句本机排查提示：发生了什么、接下来怎么查。只按方式、结果码和不含值的原因写，
@@ -86,23 +96,32 @@ export type WakeTestSecretReason = 'missing' | 'invalid'
 export function wakeTestHint(
   method: (typeof WAKE_METHODS)[number],
   result: string,
-  secretReason?: WakeTestSecretReason,
+  detail: WakeTestDetail = {},
 ): string {
   if (result === 'ok') {
     return method === 'url'
       ? '地址回了成功。之后有活时，中枢会按这个地址通知它'
       : '命令正常结束。之后有活时，中枢会运行这条命令通知它'
   }
+  if (result === 'secret_missing' && detail.secret_ref === 'url') {
+    return detail.secret_reason === 'invalid'
+      ? '密钥库里存的不是能用的网址，这次没有发送：请到平台上复制整条网址（https:// 开头，不带用户名、密码和 #），用 raindown secrets set 重新存一次'
+      : '密钥库里取不到这个角色的网址，这次没有发送：请用 raindown secrets set 把整条网址存到登记的位置，再用 raindown hub status 确认没有缺失'
+  }
   if (result === 'secret_missing') {
-    return secretReason === 'invalid'
+    return detail.secret_reason === 'invalid'
       ? '鉴权引用的密钥值含换行、首尾空白，或者英文字母、数字、常见符号以外的字符（比如中文），不能放进请求头，这次没有发送：请用 raindown secrets set 重新存一个干净的值'
       : '鉴权引用的密钥取不到，这次没有发送：请用 raindown secrets set 存好这个路径的值，再用 raindown hub status 确认没有缺失'
   }
   if (result === 'redirect_refused') {
-    return '地址要求跳转，中枢不跟随跳转：请把地址改成跳转之后的最终地址'
+    return detail.url_stored
+      ? '地址要求跳转，中枢不跟随跳转：请用 raindown secrets set 把跳转之后的最终网址重新存一次'
+      : '地址要求跳转，中枢不跟随跳转：请把地址改成跳转之后的最终地址'
   }
   if (result === 'unreachable') {
-    return '连不上这个地址：请确认接收的一方正在运行，地址和端口写对了'
+    return detail.url_stored
+      ? '连不上密钥库里存的网址：请确认接收的一方正在运行，存的网址完整、没有写错'
+      : '连不上这个地址：请确认接收的一方正在运行，地址和端口写对了'
   }
   if (result === 'timeout') {
     return method === 'url'
@@ -114,6 +133,9 @@ export function wakeTestHint(
   }
   if (result === 'skipped') return '这次没有发送'
   const http = /^http_(\d{3})$/.exec(result)
+  if (http && detail.url_stored && ['401', '403', '404', '410'].includes(http[1] ?? '')) {
+    return `地址回了 ${http[1]}：存的网址可能已经失效，请到平台上复制现在的网址，用 raindown secrets set 重新存一次；另外带了密钥的，也请确认密钥是对方要的值`
+  }
   if (http) {
     return http[1] === '401' || http[1] === '403'
       ? `地址回了 ${http[1]}，对方拒绝了这次请求：请确认鉴权引用的密钥是对方要的值`
@@ -145,7 +167,7 @@ export function wakeResultPhrase(result: string): string {
     case 'unreachable':
       return '连不上这个地址'
     case 'secret_missing':
-      return '取不到密钥，没有发出'
+      return '存的网址或密钥用不了，没有发出'
     case 'spawn_failed':
       return '程序启动不了'
     case 'skipped':

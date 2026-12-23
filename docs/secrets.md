@@ -22,7 +22,7 @@ CLI 默认身份为 user；`--actor` 或 `RAINDOWN_ACTOR` 声明非 user 时，g
 
 `raindown doctor` 会报出是哪个文件，只看能不能读懂，不解密，也不显示内容。
 
-- `config/secrets.sops.yaml` 或 `config/.sops.yaml` 写坏：存着的密钥读不出来，也存不进新的，Telegram 推送和叫醒 bot 时带的鉴权都会受影响。
+- `config/secrets.sops.yaml` 或 `config/.sops.yaml` 写坏：存着的密钥读不出来，也存不进新的，Telegram 推送和叫醒 bot 用的网址和鉴权都会受影响。
 - `config/`、`brain/`、`raw/` 里的 `.gitleaks.toml` 写坏：提交前的密钥检查跑不起来，那个文件夹里什么都存不进去，直到改好。已经存着的密钥照常能读。
 
 ## 加解密与提交
@@ -59,6 +59,9 @@ CI 设置 `RAINDOWN_REQUIRE_SOPS_TESTS=1`，未安装 sops 时直接失败，防
 - **引用**：扫描 `config/*.yaml`（不含 sops 文件）中**整个字符串**恰好为 `secret://<路径>` 的值；
   嵌在其他文本里的引用不解析。依赖密钥的功能调用 `resolve(配置)`，拿到替换后的配置和缺失的路径；
   有缺失时该功能不启动，中枢其余功能照常。
+  角色叫醒方式里的引用（整条网址或鉴权密钥）在 `config/principals/` 下，不在这次扫描里：每次通知前现取，
+  缺失另列在 `raindown hub status` 的"叫醒用的密钥"、`raindown doctor` 和角色页。存网址的步骤见
+  [roles.md](roles.md) 的"网址本身就是钥匙"。
 - **缺失报告**：`raindown hub status` 显示"已解析的密钥"个数、"缺少的密钥"（路径与所在文件），
   以及解密失败时的错误码（如 `sops_missing`）。解密失败时保留上一次成功的结果。
 - **脱敏名单**：每个解析出的值（以及多行值的每一行、`state/hub.token`）加入"值 → 路径"名单，

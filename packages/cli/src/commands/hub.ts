@@ -13,6 +13,7 @@ import {
   renderTable,
   resolveRaindownHome,
   rotateLog,
+  WAKE_SECRETS_OK_TEXT,
 } from '@raindown/core'
 import { HUB_STOPPED_DURING_START, type RunningHub, runHub } from '@raindown/hub'
 import { defineCommand } from '../command.ts'
@@ -112,7 +113,9 @@ function wakeSecretsSummary(w: NonNullable<HubStatus['wake_secrets']>): string {
     ...(w.last_load === 'failed' ? ['上次解密失败；之前成功加载过的值仍可用'] : []),
     ...(w.missing.length > 0 ? [`缺少 ${missing}`] : []),
   ]
-  return parts.join('；') || '（无缺失）'
+  if (parts.length > 0) return parts.join('；')
+  // 从没建过密钥库又没有缺失：没有角色引用密钥。
+  return w.library === 'not_initialized' ? '（没有引用）' : WAKE_SECRETS_OK_TEXT
 }
 
 export const hubStatusCommand = defineCommand({

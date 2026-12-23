@@ -158,7 +158,7 @@
                 ],
                 "additionalProperties": false
               },
-              "description": "角色叫醒方式的 authorization 引用了、密钥服务里却没有的路径"
+              "description": "角色叫醒方式的 url 或 authorization 引用了、密钥服务里却没有的路径"
             }
           },
           "required": [

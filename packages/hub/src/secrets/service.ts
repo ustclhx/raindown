@@ -60,8 +60,8 @@ export interface HubSecrets {
   status(): SecretsStatus
   /**
    * 角色叫醒方式引用的密钥诊断（add-bot-access D17），查询时计算：`refs` 是此刻合法角色文件里
-   * `wake.authorization` 的路径。密钥库是否初始化现看文件在不在；`last_load` 取上次解密的结果；
-   * 缺失按内存里的路径名单判断（首次解密就失败时没有旧值，全部算缺失）。不改共享的 `status()`。
+   * `wake.url` 与 `wake.authorization` 引用的路径。密钥库是否初始化现看文件在不在；`last_load` 取上次解密的结果；
+   * 缺失按内存里有没有非空的值判断（首次解密就失败时没有旧值，全部算缺失）。不改共享的 `status()`。
    */
   wakeSecrets(refs: readonly { role: string; path: string }[]): WakeSecretsStatusData
   /** 把值中的 `secret://` 引用替换为密钥值；缺失的引用保持原样并列在 missing 中。 */
@@ -196,7 +196,8 @@ export function createHubSecrets(o: HubSecretsOptions): HubSecrets {
       library: existsSync(libraryPath) ? 'initialized' : 'not_initialized',
       last_load: lastLoad,
       missing: refs
-        .filter((r) => !secretPathSchema.safeParse(r.path).success || !values.has(r.path))
+        // 空串也算缺失：与发送器同一个判断，存了空值一样发不出去。
+        .filter((r) => !secretPathSchema.safeParse(r.path).success || !values.get(r.path))
         .map((r) => ({ role: r.role, path: r.path })),
     }),
     resolve: (value) => resolveSecretRefs(value, values),

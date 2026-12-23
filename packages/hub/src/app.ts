@@ -38,7 +38,7 @@ import type { HubTokenStore } from './server/tokens.ts'
 
 /**
  * 试一次叫醒的结果（与叫醒发送器 `test` 的返回同形）：`done` 带方式、结果码、用时，`secret_missing` 时另带
- * 不含值的原因；`busy` 同一角色正在发；`not_configured` 没登记；`stopped` 中枢正在停止。
+ * 不含值的原因与出问题的引用，`url_stored` 表示地址取自密钥库；`busy` 同一角色正在发；`not_configured` 没登记；`stopped` 中枢正在停止。
  */
 export type WakeTestResult =
   | {
@@ -47,6 +47,8 @@ export type WakeTestResult =
       result: string
       duration_ms: number
       secret_reason?: 'missing' | 'invalid'
+      secret_ref?: 'url' | 'authorization'
+      url_stored?: boolean
     }
   | { status: 'busy' }
   | { status: 'not_configured' }
@@ -205,7 +207,7 @@ export function createHubApp(deps: HubDeps = {}): Hono {
         errorResponse(
           c,
           'wake_not_configured',
-          `角色 ${id} 是自己来的，没有登记叫醒方式。请先用 raindown role edit ${id} --wake-url=地址 --wake-no-auth 登记。需要鉴权时把 --wake-no-auth 换成 --wake-auth=secret://路径。运行本机程序请用 --wake-command=程序的绝对路径`,
+          `角色 ${id} 是自己来的，没有登记叫醒方式。网址本身就能叫醒它时，先把整条网址存进密钥库，登记时只写 --wake-url=secret://路径。普通地址请先用 raindown role edit ${id} --wake-url=地址 --wake-no-auth 登记。需要鉴权时把 --wake-no-auth 换成 --wake-auth=secret://路径。运行本机程序请用 --wake-command=程序的绝对路径`,
         )
       if (read.principal.wake === undefined) return notConfigured()
       if (!wakeTest) {
@@ -232,7 +234,7 @@ export function createHubApp(deps: HubDeps = {}): Hono {
         method: outcome.method,
         result: outcome.result,
         duration_ms: outcome.duration_ms,
-        hint: wakeTestHint(outcome.method, outcome.result, outcome.secret_reason),
+        hint: wakeTestHint(outcome.method, outcome.result, outcome),
       }
       // 与其他接口一样按协议模式校验出参。
       return c.json({ ok: true as const, data: roleWakeTestData.parse(data) })

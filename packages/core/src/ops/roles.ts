@@ -34,6 +34,7 @@ import {
   PICKUP_MINUTES_MIN,
   PRINCIPAL_CAPABILITIES_DESCRIPTION,
   quotedCapability,
+  wakeSecretPath,
 } from '../principals/types.ts'
 import { WAKE_TEST_CLI_TIMEOUT_MS, type WakeEditInput } from '../principals/wake.ts'
 import type { WakeRecentRecord } from '../principals/wake-result.ts'
@@ -111,7 +112,7 @@ export function describeWake(wake: RoleWakeView | null): string {
   if (wake === null) return '叫醒方式：自己来（中枢不通知它，它自己按时来领）'
   const target =
     'url' in wake
-      ? `调用地址 ${wake.url}（${wake.authorization ? `鉴权 ${wake.authorization}` : '不带鉴权'}）`
+      ? `${wakeSecretPath(wake.url) === null ? `调用地址 ${wake.url}` : `调用密钥库 ${wake.url} 里存的网址`}（${wake.authorization ? `鉴权 ${wake.authorization}` : '不带鉴权'}）`
       : `运行本机命令 ${JSON.stringify(wake.command)}`
   return `叫醒方式：有活时${target}；从任务进入待领时起 ${wake.pickup_minutes} 分钟没人来领就转给你`
 }
@@ -174,7 +175,7 @@ const fields = {
 const wakeOptions = {
   wake_url: z.string().max(4096).optional().meta({
     description:
-      '有活时调用这个地址，写成 --wake-url=<地址>；必须同时写 --wake-auth=secret://<路径> 或 --wake-no-auth',
+      '有活时调用的地址。网址本身就能叫醒它时，先把整条网址存进密钥库，再写 --wake-url=secret://<路径>，不用写鉴权；普通地址写成 --wake-url=<地址>，必须同时写 --wake-auth=secret://<路径> 或 --wake-no-auth',
   }),
   wake_auth: z.string().max(4096).optional().meta({
     description:
@@ -581,7 +582,7 @@ const STEP_LABEL: Record<keyof ShowRoleTrialData['steps'], string> = {
 }
 
 const WAKE_METHOD_LABEL = { url: '调用地址', command: '运行本机命令' } as const
-/** 没有真的对外发出的两种结果（取不到鉴权密钥、补发前核对已无需通知）：写"开始尝试于"。 */
+/** 没有真的对外发出的两种结果（存的网址或鉴权密钥用不了、补发前核对已无需通知）：写"开始尝试于"。 */
 const NOT_SENT_RESULTS = new Set(['secret_missing', 'skipped'])
 
 /**

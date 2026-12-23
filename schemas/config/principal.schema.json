@@ -66,7 +66,7 @@
       "type": "object",
       "properties": {
         "url": {
-          "description": "调用这个地址（http: 或 https:，不超过 2048 字符，不带用户名密码与片段）；与 command 二选一",
+          "description": "调用这个地址（http: 或 https:，不超过 2048 字符，不带用户名密码与片段），或 secret://<路径>（整条网址存在密钥库里）；与 command 二选一",
           "type": "string"
         },
         "authorization": {

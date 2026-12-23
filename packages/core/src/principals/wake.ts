@@ -1,13 +1,15 @@
 import { z } from 'zod'
-import { findHighConfidenceSecrets } from '../ledger/redact.ts'
+import { findHighConfidenceSecrets, redactKnownSecrets } from '../ledger/redact.ts'
 import { fail, ok, type Result } from '../result.ts'
 import {
   type Caller,
+  isWakeSecretUrl,
   PICKUP_MINUTES_DEFAULT,
   type Principal,
   parseRoleActor,
   principalId,
   type WakeConfig,
+  wakeSecretPath,
 } from './types.ts'
 import { canSeeTask, type VisibilityTask } from './visibility.ts'
 
@@ -45,7 +47,8 @@ const usage = (message: string): Result<never> => fail('usage', 'invalid_argumen
  * - `wake_self`：清除；
  * - 只给 `pickup_minutes`：保留原目标只改时长，原来是自己来则 `wake_not_configured`；
  * - 给了地址或命令：整体替换目标，没给时长时沿用原时长（原来没有则 15）；
- * - 给地址时 `wake_auth` 与 `wake_no_auth` 恰好一个，地址变了也绝不沿用旧的 `authorization`；
+ * - 给明文地址时 `wake_auth` 与 `wake_no_auth` 恰好一个；地址是 `secret://` 引用时可以都不给（不带鉴权头），
+ *   但不能都给；地址变了绝不沿用旧的 `authorization`；
  * - 孤立或混用的选项一律用法错误。
  */
 export function applyWakeEdit(
@@ -66,9 +69,10 @@ export function applyWakeEdit(
   if (url && command) return usage('--wake-url 和 --wake-command 只能选一个')
   if (args && !command) return usage('--wake-arg 要和 --wake-command 一起用')
   if ((auth || noAuth) && !url) return usage('--wake-auth 和 --wake-no-auth 要和 --wake-url 一起用')
-  if (url && auth === noAuth) {
+  if (auth && noAuth) return usage('--wake-auth 和 --wake-no-auth 只能选一个')
+  if (url && !auth && !noAuth && !isWakeSecretUrl(input.wake_url as string)) {
     return usage(
-      '给了 --wake-url 时要明确鉴权：写 --wake-auth=secret://<路径> 或 --wake-no-auth，二者选一个',
+      '网址本身就能叫醒 bot 时，先存进密钥库，这里只填位置：--wake-url=secret://<路径>。普通地址要写明鉴权：--wake-auth=secret://<路径> 或 --wake-no-auth，二者选一个',
     )
   }
 
@@ -113,7 +117,60 @@ export function wakeSecretRules(wake: WakeConfig): string[] {
 
 /** 命中疑似密钥时的说明（不含命中的值）。 */
 export const wakeSecretMessage = (rules: readonly string[]) =>
-  `地址或命令里像是有密钥（${rules.join('、')}）。请改用 authorization 引用，或让你信任的脚本从安全的位置读取密钥`
+  `地址或命令里像是有密钥（${rules.join('、')}）。请把整条网址存进密钥库、地址改写成 secret://<路径>，或改用 authorization 引用，或让你信任的脚本从安全的位置读取密钥`
+
+/**
+ * 地址、鉴权引用或命令里是不是含有已登记的密钥值（中枢进程内的名单，密钥库读不了时名单为空、不拦）。
+ * 原文、网址的规范写法和解开百分号编码后的样子都查：换个写法存下来的仍是同一把钥匙。
+ */
+export function wakeHasKnownSecret(wake: WakeConfig): boolean {
+  const texts = 'url' in wake ? [wake.url, wake.authorization ?? ''] : wake.command
+  return texts.some((text) => {
+    const forms = URL.canParse(text) ? [text, new URL(text).href] : [text]
+    return [...forms, ...forms.map(percentDecoded)].some((t) => redactKnownSecrets(t) !== t)
+  })
+}
+
+const percentDecoded = (text: string): string => {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return text
+  }
+}
+
+/** 含有已登记的密钥值时的说明（不含值，也不说是哪一条）。 */
+export const WAKE_KNOWN_SECRET_MESSAGE =
+  '地址或命令里有密钥库里已经存着的内容，不能直接写。地址请填它在密钥库里的位置（secret://<路径>）；命令请让脚本自己从安全的位置读取'
+
+/** 引用都有值时的说法（doctor、中枢状态、角色页共用）：只查有没有值，合不合格要试发才知道。 */
+export const WAKE_SECRETS_OK_TEXT = '引用的位置都有值，能否发送请试一次叫醒'
+
+/** 叫醒方式里的一条密钥引用：来自哪个字段、密钥库里的路径。 */
+export interface WakeSecretRef {
+  field: 'url' | 'authorization'
+  path: string
+}
+
+/**
+ * 叫醒方式引用的全部密钥（`url` 与 `authorization`，同一路径只列一次）。诊断（中枢状态、doctor、角色页）都用它；
+ * 命令参数里像引用的文字不算。
+ */
+export function wakeSecretRefs(
+  wake:
+    | { url: string; authorization?: string | undefined }
+    | { command: string[] }
+    | null
+    | undefined,
+): WakeSecretRef[] {
+  if (!wake || !('url' in wake)) return []
+  const refs: WakeSecretRef[] = []
+  for (const field of ['url', 'authorization'] as const) {
+    const path = wakeSecretPath(wake[field] ?? '')
+    if (path !== null && !refs.some((r) => r.path === path)) refs.push({ field, path })
+  }
+  return refs
+}
 
 // ---------- 通知格式与常量（D9–D12） ----------
 
@@ -169,6 +226,7 @@ export {
   type WakeMethod,
   type WakeRecentRecord,
   type WakeResultCode,
+  type WakeTestDetail,
   type WakeTestSecretReason,
   type WakeTriggerEvent,
   wakeRecentRecord,
