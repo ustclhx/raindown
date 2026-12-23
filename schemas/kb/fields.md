@@ -52,6 +52,8 @@
 - `status`（必填）：决策的状态：proposed、approved、rejected、superseded
 - `expected_outcome`（必填）：预期结果
 - `decided_on`（可选）：决定的日期；proposed 以外必填
+- `measure`（可选）：决策的度量：到期由 Raindown 按它算坏的比例，判达标、未达标或证据不足
+- `judge_on`（可选）：判定日：这一天早上按度量判成效；要晚于 decided_on，与 measure 一起写
 
 ### type: note
 
@@ -62,7 +64,7 @@
 - `sources`（可选）：出处，最多 20 项；笔记可以不写
 - `verified_on`（可选）：最近一次核实的日期；空表示从未核实
 
-决策暂不接受 measure、judge_on、verdict（这一项由决策度量那一步启用）。整个文件不超过 65536 字节。
+决策不接受 verdict（成效结论由 Raindown 到期算出、记在账本里，不能写在文件里）。整个文件不超过 65536 字节。
 
 ## 技能（skills/<名>/SKILL.md 及文件夹里的其他文件）
 

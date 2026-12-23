@@ -1,3 +1,4 @@
+import { readSource } from '../sources/load.ts'
 import type { DataSource } from '../sources/schema.ts'
 
 /**
@@ -21,3 +22,21 @@ export function measureSourceProblem(
   if (source.origin !== 'internal') return 'source_external'
   return null
 }
+
+/**
+ * 写入时给本人看的说明：哪个数据源、为什么不行、怎么改。只给本人写入与批准的路径用，不进角色看得到的返回。
+ * 开头固定是 `MEASURE_SOURCE_MESSAGE`。
+ */
+export function measureSourceWords(id: string, problem: MeasureSourceProblem): string {
+  const why =
+    problem === 'source_external' ? `数据源 ${id} 是外部数据源` : `数据源 ${id} 属于别的项目`
+  return `${MEASURE_SOURCE_MESSAGE}：${why}。把 measure.source 改成这个项目自己的内部数据源，或者先同时去掉度量（measure）和判定日（judge_on）`
+}
+
+/** 按数据目录里的数据源文件读：不存在、读不出（坏文件）都当没有，写入时放行，定下时再查（D1）。 */
+export const measureSourceReader =
+  (home: string, workspaces: ReadonlyMap<string, unknown>) =>
+  async (id: string): Promise<DataSource | null> => {
+    const read = await readSource(home, id, [...workspaces.keys()])
+    return read.state === 'ok' ? read.source : null
+  }

@@ -23,6 +23,7 @@ import { sourceLinks } from '../kb/links.ts'
 import type { NormRecord } from '../kb/norms.ts'
 import { classifyBrainPath, classifyEntryId, entryIdToPath, skillRootOf } from '../kb/paths.ts'
 import { checkSkillFolderSize, validateKbFile } from '../kb/schema.ts'
+import { measureSourceReader } from '../outcomes/source-check.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { getResearch } from '../search/research.ts'
 import { GLOBAL_WORKSPACE_REF } from '../search/visibility.ts'
@@ -466,14 +467,18 @@ async function changeIssues(
   current: string | null,
   after: string | null,
   o: GitReadOptions,
+  /** 批准与本人直接写传 true：再查决策度量的数据源（只给本人，D1）；角色提差异不查。 */
+  owner = false,
 ): Promise<Result<null>> {
   const brain = raindownPaths(home).brain
   const ws = await loadWorkspaces(home)
   if (!ws.ok) return ws
   const treePaths = new Set(view.tree.map((e) => e.path))
   const head = view.commit
+  const workspaces = new Map(ws.data.workspaces.map((w) => [w.ref, w]))
   const ctx: EntryCheckContext = {
-    workspaces: new Map(ws.data.workspaces.map((w) => [w.ref, w])),
+    workspaces,
+    ...(owner ? { measureSource: measureSourceReader(home, workspaces) } : {}),
     ownerChange: false,
     head: async (path) => {
       if (head === null) return null
@@ -720,7 +725,15 @@ async function applyChange(
     const same = plan.fingerprint(facts.data)
     if (!same.ok) return same
   }
-  const checked = await changeIssues(home, view.data, filePath, facts.data.current, plan.after, o)
+  const checked = await changeIssues(
+    home,
+    view.data,
+    filePath,
+    facts.data.current,
+    plan.after,
+    o,
+    true,
+  )
   if (!checked.ok) return checked
   if (plan.after !== null) {
     const refs = await kbRefsProblem(home, plan.id, plan.after, plan.reader, {

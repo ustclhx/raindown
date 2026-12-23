@@ -39,7 +39,7 @@
 | `core/src/ledger/outcome-events.ts`（新） | 1 建立 → 4 并进 `eventPayloads` | — | |
 | `hub/src/probe/service.ts`、`hub/src/data/{facts,observations}.ts` | 2 独占 | — | `measureRows` 只给第 5 节用，不进任何对外返回；行类型来自 `core/src/outcomes/rows.ts` |
 | `core/src/kb/schema.ts`、`core/test/kb-schema.test.ts`、`schemas/kb/*`（生成）、`brain/AGENTS.md` 字段说明的生成 | 3 | 1A、1B（已合并）、6（校验接进 `kb_diff`） | 只改 `decisionHeader` 与 `DECISION_RESERVED_KEYS`；`core/test/kb-patrol.test.ts` 的 `measure: 'x'` 仍无效，不改 |
-| `core/src/write/commit.ts`（`validateEntries` 加度量数据源检查） | 3 | 1B（已合并）、6 | 只在本人写入与批准的路径上查；角色提差异的校验不调它 |
+| `core/src/write/commit.ts`（`validateEntries` 加度量数据源检查，由上下文的 `measureSource` 触发）、`core/src/write/knowledge.ts`（`applyChange` 经 `changeIssues` 传入） | 3 | 1B（已合并）、6 | 只在本人写入与批准的路径上查（`applyChange`、`commitWrite`）；角色提差异的 `checkKbProposal` 不提供 `measureSource`，不查 |
 | `core/src/ledger/events.ts`、`core/src/ledger/observation-events.ts`、`core/src/schema/index.ts` | 4（三种事件和 report.daily 可选 outcomes 模式）→ 5（生成日报行） | 5、6、8A（已合并） | 只加成员；后合者 `schemas:gen` |
 | `hub/src/ledger/{schema,apply,store}.ts` | 4 | 5、6 | 新表与索引用"打开时建"，与第 4 步补列清单同一做法 |
 | `hub/src/reports/daily.ts`、`core/src/reports/daily.ts` | 5 | 8A（已合并） | 在 `prepare` 里加读取、在 `compose` 里加构造，同一次 `appendMany` |
@@ -173,10 +173,10 @@ measureRows(identity: SourceIdentity, from: number, to: number, now: number, fie
 
 ## 3. 决策头部启用度量（易，等 1 与第 5 步第 6 节）
 
-- [ ] 3.1 `core/src/kb/schema.ts`：`decisionHeader` 接入 1.1 的模式；`DECISION_RESERVED_KEYS` 只剩 `verdict`，说明改为 `VERDICT_REJECT_MESSAGE`；度量与判定日成对、判定日晚于决定日。`bun run schemas:gen` 更新 `schemas/kb/*` 与字段说明。
-- [ ] 3.2 `core/src/write/commit.ts` 的 `validateEntries`：决策带度量且 `config/sources/<标识>.yaml` 存在、读得出时，用 1.2 的 `measureSourceProblem` 检查，不是同项目内部数据源返回 `validation_failed`（字段 `measure.source`）。只在本人直接写与批准知识差异的路径上查：先核对第 5 步第 6 节的提差异校验是否也调 `validateEntries`，是的话按写入者只对本人生效。验证：`decision-outcomes`"度量只用同项目的内部数据源"三个 Scenario；角色提差异的返回里，指向外部数据源与指向不存在的数据源两份除建议编号外逐字节相同（先断言两份都成功）。
-- [ ] 3.3 改写 `core/test/kb-schema.test.ts`"decision 拒绝 measure、judge_on、verdict"为：`verdict` 被拒（新说明）、合法度量通过、只写一半被拒、`measure: 'x'` 被拒；经第 5 步本人写入与知识差异两条路各验一次 `verdict` 被拒且知识库不变。
-- [ ] 3.4 建立 `hub/test/outcomes-not-enabled.test.ts`（见"中间版本"）。
+- [x] 3.1 `core/src/kb/schema.ts`：`decisionHeader` 接入 1.1 的模式；`DECISION_RESERVED_KEYS` 只剩 `verdict`，说明改为 `VERDICT_REJECT_MESSAGE`；度量与判定日成对、判定日晚于决定日。`bun run schemas:gen` 更新 `schemas/kb/*` 与字段说明。
+- [x] 3.2 度量数据源检查：`core/src/write/commit.ts` 的 `validateEntries` 在上下文带 `measureSource`（`measureSourceReader`）时查，决策带度量且 `config/sources/<标识>.yaml` 存在、读得出时，用 1.2 的 `measureSourceProblem` 检查，不是同项目内部数据源返回 `validation_failed`（字段 `measure.source`，说明写明哪个数据源、为什么、怎么改）；不存在或读不出（坏文件）放行。上下文只在两处提供：`write/knowledge.ts` 的 `applyChange`（批准知识差异与本人直接写 `writeKnowledge` 共用，经 `changeIssues(..., owner=true)`）与统一写入口 `commitWrite`（`writeEntry` 等）；角色提差异的 `checkKbProposal` 不提供，所以不查。核对过：带决策的写入只有这三条，主管接受提案写决策（`write/decision.ts`）不带度量。验证：`decision-outcomes`"度量只用同项目的内部数据源"三个 Scenario；角色提差异指向外部、别的项目、不存在、文件损坏的数据源四份都成功，除编号外角色所见逐字节相同，本人批准失败也不改变角色所见（`hub/test/outcomes-decision-measure.test.ts`）。
+- [x] 3.3 改写 `core/test/kb-schema.test.ts`"decision 拒绝 measure、judge_on、verdict"为：`verdict` 被拒（新说明）、合法度量通过、只写一半被拒、`measure: 'x'` 被拒；经第 5 步本人写入与知识差异两条路各验一次 `verdict` 被拒且知识库不变。
+- [x] 3.4 建立 `hub/test/outcomes-not-enabled.test.ts`（见"中间版本"）。
 
 **完成标准**：`knowledge-tiers` 修改后的三个 Scenario 与 `decision-outcomes`"决策里的度量""度量只用同项目的内部数据源"全部 Scenario 有测试；巡检对 `verdict` 的手改文件报 `invalid`，对外部数据源的度量不报（与 design D1 一致）。
 
