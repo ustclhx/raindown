@@ -5,10 +5,10 @@ import { raindownPaths } from '../packages/core/src/index.ts'
 import {
   addRole,
   claim,
+  type Json,
   newTask,
   noModelCalls,
   report,
-  taskOf,
   treeDigest,
   type World,
   WS,
@@ -108,7 +108,8 @@ describe('9.4 恢复备份后已撤权限不复活', () => {
       report(w, id, blockedBody(claimId), token)
 
     // ---------- 备份之前：旧凭据确实能领、能建 ----------
-    const demoTask = await newTask(w, { goal: '在要撤掉的项目里' })
+    const hiddenGoal = '在要撤掉的项目里'
+    const demoTask = await newTask(w, { goal: hiddenGoal })
     const openTask = await newTask(w, { goal: '还没人领', workspace: KEEP })
     const readTask = await newTask(w, {
       goal: '只读看一眼',
@@ -133,15 +134,22 @@ describe('9.4 恢复备份后已撤权限不复活', () => {
       (await w.events()).some((e) => e.type === 'hub.backup_done') ? true : undefined,
     )
     const backup = await latestBackup(w)
-    const claims = await inBackup<{ claim_id: string; claimant: string; due_at: string }>(
-      backup.file,
-      `SELECT c.claim_id, c.claimant, c.due_at FROM task_claims c
-         JOIN events e ON e.seq = c.claimed_seq AND e.type = 'task.claimed'
-        WHERE c.state = 'active' ORDER BY c.claimed_seq`,
-    )
-    expect(claims.map((c) => [c.claim_id, c.claimant])).toEqual([
-      [held.claimId, 'role:worker'],
-      [heldRead.claimId, 'role:reader'],
+    const claimRows = `SELECT c.task_id, c.claim_id, c.claimant, c.due_at, c.claimed_seq
+      FROM task_claims c JOIN events e ON e.seq = c.claimed_seq AND e.type = 'task.claimed'
+      AND e.task_id = c.task_id AND json_extract(e.payload_json,'$.claim_id') = c.claim_id
+      AND json_extract(e.payload_json,'$.claimant') = c.claimant
+      AND json_extract(e.payload_json,'$.due_at') = c.due_at
+      WHERE c.state = 'active' ORDER BY c.claimed_seq`
+    const claims = await inBackup<{
+      task_id: string
+      claim_id: string
+      claimant: string
+      due_at: string
+      claimed_seq: number
+    }>(backup.file, claimRows)
+    expect(claims.map((c) => [c.task_id, c.claim_id, c.claimant])).toEqual([
+      [demoTask.id, held.claimId, 'role:worker'],
+      [readTask.id, heldRead.claimId, 'role:reader'],
     ])
     expect(claims.every((c) => Date.parse(c.due_at) > w.now + 12 * HOUR)).toBe(true)
 
@@ -152,10 +160,21 @@ describe('9.4 恢复备份后已撤权限不复活', () => {
     expect(fresh !== old.token && fresh.length > 0).toBe(true)
     // 正向对照：拿掉能力之前，同一份新凭据在同一项目建得了任务，也看得见要撤掉的项目里的任务。
     const later = await create(fresh)
+    const detail = await w.api('GET', `/v1/tasks/${demoTask.id}`, undefined, fresh)
+    const beforeList = await w.api('GET', '/v1/tasks?limit=50', undefined, fresh)
+    const contains = (body: Json, id: string) => body?.data?.tasks?.some((t: Json) => t.id === id)
+    const createdLater = (await w.events(backup.seq)).find(
+      (e) => e.type === 'task.created' && e.task_id === later.id,
+    )
     expect([
       later.status,
-      (await w.api('GET', `/v1/tasks/${demoTask.id}`, undefined, fresh)).status,
-    ]).toEqual([201, 200])
+      createdLater !== undefined,
+      detail.status,
+      detail.body?.data?.id === demoTask.id,
+      beforeList.status,
+      contains(beforeList.body, demoTask.id),
+      beforeList.text.includes(hiddenGoal),
+    ]).toEqual([201, true, 200, true, 200, true, true])
     const listed = await w.api('GET', '/v1/roles/worker')
     const oldId = String(
       (await w.events()).find((e) => e.type === 'task.claimed' && e.task_id === demoTask.id)
@@ -210,9 +229,15 @@ describe('9.4 恢复备份后已撤权限不复活', () => {
           await sameAsMissing('POST', '/report', blockedBody(held.claimId), fresh),
           await sameAsMissing('POST', '/report', readyBody(held.claimId), fresh),
         ],
-        list: [list.status, list.text.includes(openTask.id), list.text.includes(demoTask.id)],
+        list: [
+          list.status,
+          contains(list.body, openTask.id),
+          list.text.includes(demoTask.id),
+          list.text.includes(hiddenGoal),
+        ],
         reader: [
           seen.status,
+          seen.body?.data?.id === readTask.id,
           readBlocked.status,
           readBlocked.code,
           readReady.status,
@@ -226,49 +251,79 @@ describe('9.4 恢复备份后已撤权限不复活', () => {
       old: [401, 401, 401, 401],
       create: [403, 'forbidden'],
       hidden: [HIDDEN, HIDDEN, HIDDEN, HIDDEN],
-      list: [200, true, false],
-      reader: [200, 403, 'readonly_task', 403, 'readonly_task'],
+      list: [200, true, false, false],
+      reader: [200, true, 403, 'readonly_task', 403, 'readonly_task'],
       written: 0,
     }
     expect(await denied()).toEqual(DENIED)
 
     // ---------- 停中枢，放回备份，启动 ----------
     await w.stop()
+    const noSecrets = async () => {
+      const written = `${w.hubLog()}\n${JSON.stringify(await w.events())}`
+      return ![old.token, fresh, reader.token].some((t) => written.includes(t))
+    }
+    // 换库会移走备份之后的事件，先检查一次。
+    expect(await noSecrets()).toBe(true)
+    expect(await noModelCalls(w)).toBe(true)
     restoreBackup(w, backup.file)
     w.now += MIN
     await w.start({ backup: false })
     // 确实回到了备份那一刻：备份之后建的任务没了，两条领取仍有效、没到期；设置没有跟着回退。
-    const live = await w.ledgerRows(
-      "SELECT claim_id, due_at FROM task_claims WHERE state = 'active' ORDER BY claimed_seq",
-    )
+    const gone = await w.api('GET', `/v1/tasks/${later.id}`)
+    const live = await w.ledgerRows(claimRows)
     expect([
-      (await taskOf(w, later.id)) === null,
-      live.map((c) => c.claim_id),
+      gone.status,
+      gone.body?.error?.code,
+      (await w.events()).some((e) => e.task_id === later.id),
       live.every((c) => Date.parse(String(c.due_at)) > w.now),
       treeDigest(paths.config) === config,
       existsSync(old.file),
-    ]).toEqual([true, [held.claimId, heldRead.claimId], true, true, false])
+    ]).toEqual([404, 'not_found', false, true, true, false])
+    expect(live).toEqual(claims)
     expect(await denied()).toEqual(DENIED)
 
     // ---------- 正向对照：一次只改回一项，刚才被拒的同一请求成功 ----------
     // 旧凭据领不了的那张，新凭据原样领到。
     const freshClaim = await claim(w, openTask.id, fresh)
     // 同一写法的"报卡住"本身是合法的：刚领到的这张上报成功。
+    const stopped = await blocked(openTask.id, freshClaim.claimId, fresh)
     expect([
       freshClaim.status,
-      (await blocked(openTask.id, freshClaim.claimId, fresh)).status,
-    ]).toEqual([200, 200])
+      stopped.status,
+      (await w.events()).some(
+        (e) =>
+          e.seq === stopped.body?.data?.seq &&
+          e.task_id === openTask.id &&
+          e.type === 'task.blocked',
+      ),
+    ]).toEqual([200, 200, true])
+    // 交单成功必须是原领取的有效回执，不能只看 HTTP 状态。
+    const submitted = async (task: string, claimId: string, token: string) => {
+      const r = await ready(task, claimId, token)
+      const id = r.body?.data?.submission?.submission_id
+      expect(r.status).toBe(200)
+      expect(
+        typeof id === 'string' &&
+          id.length > 0 &&
+          (await w.events()).some(
+            (e) =>
+              e.type === 'task.submitted' &&
+              e.task_id === task &&
+              e.payload.claim_id === claimId &&
+              e.payload.submission_id === id,
+          ),
+      ).toBe(true)
+    }
     // 只收回 reader 多出的能力：同一条领取交单成功。
     expect((await w.rd(['role', 'edit', 'reader', '--clear-can'])).code).toBe(0)
-    expect((await ready(readTask.id, heldRead.claimId, reader.token)).status).toBe(200)
+    await submitted(readTask.id, heldRead.claimId, reader.token)
     // 只加回项目：备份里的那条领取交单成功，建任务仍被拒。
     expect(
       (await w.rd(['role', 'edit', 'worker', '--workspace', WS, '--workspace', KEEP])).code,
     ).toBe(0)
-    expect([
-      (await ready(demoTask.id, held.claimId, fresh)).status,
-      (await create(fresh)).status,
-    ]).toEqual([200, 403])
+    await submitted(demoTask.id, held.claimId, fresh)
+    expect((await create(fresh)).status).toBe(403)
     // 再加回能力：建任务成功。旧凭据到最后仍是 401。
     expect((await w.rd(['role', 'edit', 'worker', '--can', 'task_create'])).code).toBe(0)
     expect([
@@ -278,8 +333,6 @@ describe('9.4 恢复备份后已撤权限不复活', () => {
     ]).toEqual([201, 401, 401])
     expect(await noModelCalls(w)).toBe(true)
     await w.stop()
-    // 停机之后再查：全部日志与账本里没有两份凭据明文。
-    const written = `${w.hubLog()}\n${JSON.stringify(await w.events())}`
-    expect([old.token, fresh, reader.token].some((t) => written.includes(t))).toBe(false)
+    expect(await noSecrets()).toBe(true)
   }, 300_000)
 })
