@@ -339,6 +339,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         clock,
         home: options.home,
         observations: () => observations ?? null,
+        bots,
         logger,
       })
       // 策略文件错误由 status 报告；后续判定继续失败关闭，定期检查会重试。
@@ -695,6 +696,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
               wakeTest,
               wakeSecrets: (refs) => secrets.wakeSecrets(refs),
             },
+            // bot 的存档（add-bot-archive 2.1）：角色页下方一节与详情页，与 /v1/bots 同一个服务。
+            bots,
             // 建议页（add-observations-and-triage 第 9B 节）：与 /v1/suggestions 同一个建议服务。
             suggestions,
             // 知识页（add-reviewed-knowledge 8B）：停机时不写；规范"怎么检查"的选项与建任务用同一份策略。

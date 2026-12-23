@@ -59,6 +59,7 @@ import {
   type QueueEvent,
   type RebuildData,
   type ReplyView,
+  type ReportBotsRead,
   type Result,
   type RoleTaskLookup,
   readExecutorInfo,
@@ -467,6 +468,10 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   latestDailyReport(): DailyReport | null
   /** 早于指定日期、含知识一节的最近一份日报。 */
   latestKnowledgeReport(before: string): DailyReport | null
+  /** 早于指定日期、读到了 bot 存档的最近一份日报：它的日期与这一节。 */
+  latestBotsReport(before: string): { date: string; bots: ReportBotsRead } | null
+  /** 早于指定日期、写明没读到 bot 存档的最早一份日报的日期；没有为 null。 */
+  firstUnreadBotsReport(before: string): string | null
   /** 一份度量的成效（add-decision-outcomes D7）；没有为 null。 */
   outcomeById(record: string): OutcomeRecord | null
   /** 一个项目的成效，新定下的在前；可按状态筛。 */
@@ -2071,7 +2076,27 @@ function createStore(
     )
     return row ? storedReport(row.payload_json) : null
   }
-  const observation = createObservationChecks({ get, all, latestKnowledgeReport })
+  function latestBotsReport(before: string): { date: string; bots: ReportBotsRead } | null {
+    const row = get<{ payload_json: string }>(
+      "SELECT payload_json FROM daily_reports WHERE date < ? AND json_type(payload_json, '$.bots.read') = 'true' ORDER BY date DESC LIMIT 1",
+      before,
+    )
+    const report = row ? storedReport(row.payload_json) : null
+    return report?.bots?.read ? { date: report.date, bots: report.bots } : null
+  }
+  function firstUnreadBotsReport(before: string): string | null {
+    const row = get<{ date: string }>(
+      "SELECT date FROM daily_reports WHERE date < ? AND json_type(payload_json, '$.bots.read') = 'false' ORDER BY date LIMIT 1",
+      before,
+    )
+    return row?.date ?? null
+  }
+  const observation = createObservationChecks({
+    get,
+    all,
+    latestKnowledgeReport,
+    latestBotsReport,
+  })
   const outcomeChecks = createOutcomeChecks({ get, all })
   /** 这一批的成效上下文（写入时取自 `AppendOptions.outcomes`）。 */
   let outcomeBatch: OutcomeBatch | undefined
@@ -3570,6 +3595,8 @@ function createStore(
       )
       return r ? storedReport(r.payload_json) : null
     },
+    latestBotsReport,
+    firstUnreadBotsReport,
     latestKnowledgeReport,
     outcomeById(record) {
       const r = get<OutcomeDbRow>(`${OUTCOME_SELECT} WHERE record = ?`, record)

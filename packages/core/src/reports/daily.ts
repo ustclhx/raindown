@@ -1,11 +1,15 @@
+import { createHash } from 'node:crypto'
 import type { z } from 'zod'
 import { subjectLabel, WHOLE_SOURCE_KEY } from '../automation/checks.ts'
+import type { BotAlert } from '../bot-archive/types.ts'
 import { PATROL_KINDS, type PatrolIssue, type PatrolKind } from '../kb/patrol.ts'
 import type {
   AutomationFired,
   observationCrossedPayload,
   observationRecoveredPayload,
   REPORT_ATTENTION_REASONS,
+  reportBotAlert,
+  reportBots,
   reportCounts,
   reportDailyPayload,
   reportKnowledge,
@@ -16,6 +20,7 @@ import type {
 } from '../ledger/observation-events.ts'
 import {
   KNOWLEDGE_ALERT_KINDS,
+  REPORT_BOTS_NEW_MAX,
   REPORT_GAPS_MAX,
   REPORT_KNOWLEDGE_KEYS_MAX,
   REPORT_KNOWLEDGE_NEW_MAX,
@@ -44,6 +49,9 @@ export type DailyReport = z.infer<typeof reportDailyPayload>
 export type DailyReportSource = z.infer<typeof reportSource>
 export type ReportCounts = z.infer<typeof reportCounts>
 export type ReportKnowledge = z.infer<typeof reportKnowledge>
+export type ReportBots = z.infer<typeof reportBots>
+export type ReportBotsRead = Extract<ReportBots, { read: true }>
+export type ReportBotAlert = z.infer<typeof reportBotAlert>
 export type ReportAttentionReason = (typeof REPORT_ATTENTION_REASONS)[number]
 
 /** 日报的收件箱条目编号（新前缀，不与旧每日摘要的 `dig.<生成日>` 重号）。 */
@@ -124,6 +132,11 @@ export interface DailyReportInput {
    * 知识一节（从来没有这一节为 null）。知识库读不到时不给，日报就没有知识一节。
    */
   knowledge?: { issues: readonly PatrolIssue[]; previous: ReportKnowledge | null }
+  /**
+   * bot 的存档一节的材料（add-bot-archive D7）：要留意的异常（读不出为 null），和这一天之前最近一份
+   * 读到了存档的日报的这一节（从来没有为 null）。没有登记 bot 时不给，日报与以前逐字节相同。
+   */
+  bots?: { alerts: readonly BotAlert[] | null; previous: ReportBotsRead | null }
   /**
    * 成效一段（add-decision-outcomes D8）：算这份日报的那一批里判出的每份成效一行（达标、截断也列）。
    * 没有判定时不给或给空，载荷里就没有这个键（与以前的日报逐字节相同）。不增加要看一眼的理由。
@@ -375,6 +388,48 @@ export function buildReportKnowledge(
   return { counts, keys, truncated, new: fresh }
 }
 
+/** 文件名来自 bot 的文件夹：看不见的控制与排版字符写成码点，不能在日报里另起一行或改变显示顺序。 */
+const oneLine = (text: string) =>
+  text.replace(
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+    (ch) => `\\u{${(ch.codePointAt(0) ?? 0).toString(16)}}`,
+  )
+
+/**
+ * bot 的存档一节（add-bot-archive D7）：上一份里没有的算新出现；从来没有这一节时全部算新出现（登记当天就有的
+ * 疑似密钥也要提一次）。恢复后又出现的，上一份里没有它，算新出现。
+ */
+export function buildReportBots(
+  alerts: readonly BotAlert[],
+  previous: ReportBotsRead | null,
+): ReportBotsRead {
+  const current = new Map<string, BotAlert>()
+  for (const a of alerts) {
+    const key = createHash('sha256').update(a.key).digest('hex').slice(0, 12)
+    if (!current.has(key)) current.set(key, a)
+  }
+  const known = new Set(previous?.keys)
+  const fresh = [...current].filter(([key]) => !known.has(key))
+  const isFresh = new Set(fresh.map(([key]) => key))
+  const rest = [...current.keys()].filter((key) => !isFresh.has(key))
+  return {
+    read: true,
+    keys: [...isFresh, ...rest],
+    new: fresh.slice(0, REPORT_BOTS_NEW_MAX).map(([key, a]) => ({
+      key,
+      bot: a.bot,
+      name: oneLine(a.name),
+      kind: a.kind,
+      ...(a.path === undefined ? {} : { path: oneLine(a.path) }),
+      ...(a.deleted_lines === undefined ? {} : { deleted_lines: a.deleted_lines }),
+      ...(a.deleted_files === undefined ? {} : { deleted_files: a.deleted_files }),
+      ...(a.last_success_at === undefined ? {} : { last_success_at: a.last_success_at }),
+    })),
+    new_total: fresh.length,
+    new_bots: new Set(fresh.map(([, a]) => a.bot)).size,
+  }
+}
+
 /** 算一份日报（纯函数，D16）。 */
 export function buildDailyReport(input: DailyReportInput): DailyReport {
   const facts = input.sources.flatMap((s) => sourceFacts(s, input))
@@ -397,6 +452,13 @@ export function buildDailyReport(input: DailyReportInput): DailyReport {
       ? undefined
       : buildReportKnowledge(input.knowledge.issues, input.knowledge.previous)
   if (knowledge !== undefined && knowledge.new.length > 0) reasons.push('knowledge_new')
+  const bots: ReportBots | undefined =
+    input.bots === undefined
+      ? undefined
+      : input.bots.alerts === null
+        ? { read: false }
+        : buildReportBots(input.bots.alerts, input.bots.previous)
+  if (bots?.read && bots.new.length > 0) reasons.push('bots_new')
   return {
     date: input.date,
     planned_at: input.planned_at,
@@ -410,6 +472,7 @@ export function buildDailyReport(input: DailyReportInput): DailyReport {
     attention_reasons: reasons,
     insufficient,
     ...(knowledge === undefined ? {} : { knowledge }),
+    ...(bots === undefined ? {} : { bots }),
     ...(input.outcomes !== undefined && input.outcomes.length > 0
       ? { outcomes: input.outcomes.map((row) => ({ ...row })) }
       : {}),
@@ -422,12 +485,20 @@ const countsOf = (s: DailyReportSource): ReportCounts[] =>
   s.kind === 'probe' ? [s.planned, s.manual] : [s.pushed]
 const sum = (c: ReportCounts) => c.ok + c.fail + c.unknown
 
-/** 这一天全部正常（D16"全部正常的文案另判"）：没有失败、没测成、空档、资料不足、开任务、等你的事。 */
+/** bot 的存档没读到，或读到了还有要留意的：不提醒时也不能说一切正常。没有登记 bot 时为 false。 */
+const botsUnclear = (r: DailyReport) =>
+  r.bots !== undefined && (!r.bots.read || r.bots.keys.length > 0)
+
+/**
+ * 这一天全部正常（D16"全部正常的文案另判"）：没有失败、没测成、空档、资料不足、开任务、等你的事，
+ * bot 的存档读到了且没有要留意的。
+ */
 export function reportAllClear(r: DailyReport): boolean {
   const w = r.waiting
   return (
     !r.attention &&
     !r.insufficient &&
+    !botsUnclear(r) &&
     r.invalid_sources.length === 0 &&
     r.sources.every(
       (s) => s.gaps.length === 0 && countsOf(s).every((c) => c.fail + c.unknown === 0),
@@ -531,6 +602,7 @@ const REASON_TEXT: Record<ReportAttentionReason, string> = {
   invalid_source: '有数据源的设置有问题，读不出来',
   digest_items: '有新的只进日报的提醒',
   knowledge_new: '知识库有新问题',
+  bots_new: 'bot 的存档有新情况',
 }
 
 function ruleList(list: readonly RuleCount[]): string {
@@ -568,6 +640,12 @@ export function reportHeadline(
       text: `${when}有 ${r.attention_reasons.length} 件事要看一眼：`,
       reasons: r.attention_reasons.map((reason) => REASON_TEXT[reason]),
     }
+  }
+  if (botsUnclear(r)) {
+    const what = r.bots?.read
+      ? `有 ${r.bots.keys.length} 处以前提过的情况`
+      : '这次没读到，不知道有没有新情况'
+    return { text: `${when}监测和任务没有要特别处理的事；bot 的存档${what}，见下面。`, reasons: [] }
   }
   return { text: `${when}没有要特别处理的事，下面是明细。`, reasons: [] }
 }
@@ -660,6 +738,69 @@ export function reportKnowledgeLine(r: DailyReport): string | null {
   return `知识库：有 ${total} 处要整理（${parts.join('、')}）${fresh}。${tail}`
 }
 
+/** bot 的存档一节首行的末句：去哪看（网页把它换成链接）。 */
+export const REPORT_BOTS_PAGE_TEXT = '到网页角色页下方“bot 的存档”（/ui/roles）看。'
+
+/** 哪个 bot：每处异常那句话都以它开头，网页据此加链接。 */
+export const reportBotWho = (a: ReportBotAlert) =>
+  a.name === a.bot ? a.bot : `${a.name}（${a.bot}）`
+
+/** 一处异常一句大白话：哪个 bot、哪个文件、要不要管。 */
+export function reportBotAlertText(a: ReportBotAlert): string {
+  const who = reportBotWho(a)
+  const old = '如果不是有意删的，旧版本还在，可以到它的存档页看，再用终端命令取出来。'
+  switch (a.kind) {
+    case 'large_deletion':
+      return a.path === undefined
+        ? `${who}一次删掉了 ${a.deleted_files ?? 0} 个文件。${old}`
+        : `${who}的 ${a.path} 一次删掉了 ${a.deleted_lines ?? 0} 行。${old}`
+    case 'new_script':
+      return `${who}的技能里多了一个文件 ${a.path ?? ''}，它不是普通说明，可能是能运行的程序。请确认是你要它装的。`
+    case 'secret':
+      return `${who}${a.path ? `的 ${a.path} ` : '有文件'}里像是有密钥，当时没有存。如果密钥还在文件里，请删掉，之后会自动存上。`
+    case 'stale':
+      return a.last_success_at == null
+        ? `${who}一直没有核对成功，还没存下内容。请打开它的存档页看原因。`
+        : `${who}超过一天没有核对成功了，上次成功是 ${localMinute(a.last_success_at)}。请打开它的存档页看原因。`
+  }
+}
+
+const localMinute = (iso: string) => {
+  const d = new Date(iso)
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/** bot 的存档一节的首行；没有这一节时为 null。以前提过的只写个数；异常按一段时间算，不说现在还在。 */
+export function reportBotsHeadline(r: DailyReport): string | null {
+  const b = r.bots
+  if (b === undefined) return null
+  if (!b.read) return `bot 的存档：这次没读到，不知道有没有新情况。${REPORT_BOTS_PAGE_TEXT}`
+  if (b.keys.length === 0) return 'bot 的存档：没有要留意的地方。'
+  const n = b.new_total
+  const old = b.keys.length - n
+  if (n === 0) {
+    return `bot 的存档：没有新情况，以前提过的有 ${old} 处这次又看到了。现在好了没有，${REPORT_BOTS_PAGE_TEXT}`
+  }
+  const rest = old > 0 ? `，以前提过的有 ${old} 处这次又看到了` : ''
+  return `bot 的存档：有 ${n} 处新情况${rest}。${REPORT_BOTS_PAGE_TEXT}`
+}
+
+/** 每处新情况一句（最多 20 处，再多写还有几处）。 */
+export function reportBotLines(r: DailyReport): string[] {
+  if (!r.bots?.read) return []
+  const more = r.bots.new_total - r.bots.new.length
+  return [
+    ...r.bots.new.map(reportBotAlertText),
+    ...(more > 0 ? [`还有 ${more} 处没列出，到角色页“bot 的存档”看。`] : []),
+  ]
+}
+
+/** 收件箱条目与推送里的一句：只写有几个 bot，不带名字、路径和文件（D7）；没有新情况时为 null。 */
+export const reportBotsNotice = (r: DailyReport): string | null =>
+  r.bots?.read && r.bots.new_bots > 0
+    ? `bot 的存档：有 ${r.bots.new_bots} 个 bot 要看一眼，打开日报看是哪个、出了什么事。`
+    : null
+
 /** 日报成效一段的小标题（`raindown report show` 与收件箱条目正文共用）。 */
 export const REPORT_OUTCOMES_HEADING = '成效判定：'
 
@@ -699,6 +840,8 @@ export function renderDailyReport(r: DailyReport, o: { today?: boolean } = {}): 
   lines.push('', ...reportTailLines(r))
   const knowledge = reportKnowledgeLine(r)
   if (knowledge !== null) lines.push(knowledge)
+  const bots = reportBotsHeadline(r)
+  if (bots !== null) lines.push('', bots, ...reportBotLines(r).map((x) => `- ${x}`))
   if (r.outcomes !== undefined && r.outcomes.length > 0) {
     lines.push('', REPORT_OUTCOMES_HEADING, ...r.outcomes.map(reportOutcomeLine))
   }

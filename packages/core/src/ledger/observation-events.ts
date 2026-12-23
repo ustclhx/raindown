@@ -289,6 +289,7 @@ export const REPORT_ATTENTION_REASONS = [
   'invalid_source',
   'digest_items',
   'knowledge_new',
+  'bots_new',
 ] as const
 
 /**
@@ -328,6 +329,45 @@ export const reportKnowledge = z.strictObject({
   }),
 })
 
+/**
+ * 日报的"bot 的存档"一节（add-bot-archive D7）：`keys` 是要留意的全部异常，用来和下一份比，
+ * 不截断（少存一个，下一份就分不清它是新是旧）；`new` 是上一份读到了
+ * 存档的日报里没有的，写明哪个 bot、哪个文件，不带文件内容。这次没读到时只记 `read: false`，下一份跳过它、
+ * 和更早那份比。没有登记 bot 时没有这一节。
+ */
+export const REPORT_BOTS_NEW_MAX = 20
+
+const botAlertKey = z
+  .string()
+  .regex(/^[0-9a-f]{12}$/, '应为 12 位小写十六进制')
+  .meta({ description: '异常的摘要（sha256 前 12 位）' })
+
+export const reportBotAlert = z.strictObject({
+  key: botAlertKey,
+  bot: z.string().min(1),
+  name: z.string().min(1),
+  kind: z.enum(['large_deletion', 'new_script', 'secret', 'stale']),
+  path: z.string().optional(),
+  deleted_lines: count.optional(),
+  deleted_files: count.optional(),
+  last_success_at: timestamp.nullable().optional(),
+})
+
+const reportBotsRead = z.strictObject({
+  read: z.literal(true),
+  keys: z.array(botAlertKey).meta({ description: '要留意的全部异常的 key，新出现的在前' }),
+  new: z.array(reportBotAlert).max(REPORT_BOTS_NEW_MAX).meta({
+    description: '新出现的异常（最多 20 处）',
+  }),
+  new_total: count.meta({ description: '新出现的异常一共几处' }),
+  new_bots: count.meta({ description: '新出现的异常涉及几个 bot' }),
+})
+
+export const reportBots = z.discriminatedUnion('read', [
+  z.strictObject({ read: z.literal(false) }),
+  reportBotsRead,
+])
+
 export const reportDailyPayload = z
   .strictObject({
     date: dateString,
@@ -347,6 +387,7 @@ export const reportDailyPayload = z
     knowledge: reportKnowledge
       .optional()
       .meta({ description: '知识一节；知识库读不到（没有目录、不是仓库、还没有提交）时没有' }),
+    bots: reportBots.optional().meta({ description: 'bot 的存档一节；没有登记 bot 时没有' }),
     /** 成效一段（add-decision-outcomes D8）：写入收口核对它与同批 `outcome.judged` 一一对应。 */
     outcomes: reportOutcomes.optional(),
   })
@@ -361,6 +402,24 @@ export const reportDailyPayload = z
 export function reportDailyWriteProblem(draft: { type: string; payload: unknown }): string | null {
   if (draft.type !== 'report.daily') return null
   const r = draft.payload as z.infer<typeof reportDailyPayload>
+  return knowledgeProblem(r) ?? botsProblem(r)
+}
+
+function botsProblem(r: z.infer<typeof reportDailyPayload>): string | null {
+  const b = r.bots?.read ? r.bots : null
+  if (r.attention_reasons.includes('bots_new') !== (b !== null && b.new.length > 0)) {
+    return 'bot 的存档有新情况时才以它提醒'
+  }
+  if (b === null) return null
+  if (new Set(b.keys).size !== b.keys.length) return 'bot 异常的 key 不能重复'
+  if (b.new.some((a, i) => a.key !== b.keys[i])) return '新出现的 bot 异常要排在 keys 最前面'
+  if (b.new.length !== Math.min(b.new_total, REPORT_BOTS_NEW_MAX) || b.new_total > b.keys.length) {
+    return 'new_total 要与新出现的 bot 异常一致'
+  }
+  return null
+}
+
+function knowledgeProblem(r: z.infer<typeof reportDailyPayload>): string | null {
   const k = r.knowledge
   const flagged = r.attention_reasons.includes('knowledge_new')
   if (k === undefined) return flagged ? '没有知识一节时不能以"知识库有新问题"提醒' : null

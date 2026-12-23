@@ -1,4 +1,6 @@
 import {
+  type BotAlert,
+  type BotArchive,
   buildDailyReport,
   clipText,
   type DailyReport,
@@ -19,6 +21,7 @@ import {
   type ReportSourceInput,
   readHeadSnapshot,
   renderDailyReport,
+  reportBotsNotice,
   reportItemId,
   snapshotOf,
 } from '@raindown/core'
@@ -61,6 +64,8 @@ export interface DailyReportsOptions {
   home?: string
   /** 采样数据文件；没打开为 null（有数据源时写资料不足）。 */
   observations?: () => ObservationsStore | null
+  /** bot 的存档（add-bot-archive D7）；不给或没有登记 bot 时日报没有这一节。 */
+  bots?: Pick<BotArchive, 'list' | 'alerts'>
   logger?: Pick<HubLogger, 'warn'>
   actor?: string
 }
@@ -260,17 +265,51 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     return undefined
   }
 
-  async function prepare(w: Window) {
+  /**
+   * 从 `from` 起 bot 存档里要留意的异常。没有登记 bot 时为 undefined（日报没有这一节）；读不出为 null，
+   * 日报照常生成，写明没读到。
+   */
+  async function botAlerts(w: Window, from: number): Promise<BotAlert[] | null | undefined> {
+    if (!o.bots) return undefined
+    try {
+      const listed = await o.bots.list()
+      if (listed.ok && listed.data.bots.length + listed.data.invalid.length === 0) return undefined
+      const alerts = listed.ok
+        ? await o.bots.alerts({ from, to: Math.min(w.day_end, w.now), now: w.now })
+        : listed
+      if (alerts.ok) return alerts.data
+      o.logger?.warn('日报没读到 bot 的存档', { code: alerts.error.code })
+    } catch {
+      o.logger?.warn('日报读 bot 的存档出错')
+    }
+    return null
+  }
+
+  /**
+   * 入账的日报接着上一份读到了存档的日报往后算：中间缺了几天、或上一次没读到时，那几天存下的版本也看到。
+   * 从来没读到过时，从最早那份没读到的日报那天算起。
+   */
+  function botsSince(w: Window): number {
+    const dayOf = (date: string, days: number) =>
+      startOfLocalDay(Date.parse(`${date}T12:00:00`), days)
+    const previous = ledger.latestBotsReport(w.date)
+    if (previous !== null) return Math.min(w.day_start, dayOf(previous.date, 1))
+    const unread = ledger.firstUnreadBotsReport(w.date)
+    return unread === null ? w.day_start : dayOf(unread, 0)
+  }
+
+  async function prepare(w: Window, botsFrom: number) {
     const listedRaw = await listing()
     const listed = await sourceInputs(w, listedRaw)
     const snapshot = await headSnapshot()
     const issues = await knowledgeIssues(w, snapshot)
-    return { listed, issues, listedRaw, snapshot }
+    const bots = await botAlerts(w, botsFrom)
+    return { listed, issues, listedRaw, snapshot, bots }
   }
   // 从取上一份知识统计到入账不再让出执行权。
   function compose(
     w: Window,
-    { listed, issues }: Awaited<ReturnType<typeof prepare>>,
+    { listed, issues, bots }: Awaited<ReturnType<typeof prepare>>,
     outcomes: readonly ReportOutcomeRow[] = [],
   ) {
     const end = Math.min(w.day_end, w.now)
@@ -336,6 +375,9 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
               previous: ledger.latestKnowledgeReport(w.date)?.knowledge ?? null,
             },
           }),
+      ...(bots === undefined
+        ? {}
+        : { bots: { alerts: bots, previous: ledger.latestBotsReport(w.date)?.bots ?? null } }),
       outcomes,
     })
     return {
@@ -351,8 +393,10 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
 
   /** 条目正文：日报本身，再附上原摘要列出的那几段（标题与正文都经出口函数）。 */
   function itemBody(c: ReturnType<typeof compose>, max: number): string {
-    // 成效只在所有原有段落之后追加一次，避免挤掉任务、策略和巡检内容。
-    const { outcomes: _outcomes, ...r } = c.report
+    // 成效只在所有原有段落之后追加一次，避免挤掉任务、策略和巡检内容。bot 的存档只写有几个要看一眼（会推送出去），
+    // 放在日报前面：正文太长时从后面截。
+    const { outcomes: _outcomes, bots: _bots, ...r } = c.report
+    const bots = reportBotsNotice(c.report)
     const exit = (i: InboxItemView) =>
       exitInboxItem({ kind: 'other' }, i, ledger.inboxItemProvenance(i.id))
     const sections: { title: string; rows: string[]; total: number; shown: number }[] = []
@@ -373,7 +417,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     const more = (n: number) => (n ? `\n- ……另有 ${n} 项` : '')
     const reserve = sections.reduce((n, s) => n + 2 + s.title.length + more(s.total).length, 0)
     const link = `详细内容：raindown report show --date ${r.date}，或网页日报页 /ui/reports/${r.date}`
-    const header = `${link}\n\n${renderDailyReport(r)}`
+    const header = [link, ...(bots === null ? [] : [bots]), renderDailyReport(r)].join('\n\n')
     const limit = max - reserve
     const base =
       header.length <= limit ? header : `${header.slice(0, header.lastIndexOf('\n', limit - 2))}\n…`
@@ -434,7 +478,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
       now: Math.max(batchNow, planned),
     }
     if (ledger.dailyReport(w.date)) return false
-    const inputs = await prepare(w)
+    const inputs = await prepare(w, botsSince(w))
     const prepared = await prepareOutcomes({
       ledger,
       now: batchNow,
@@ -521,7 +565,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
         day_end: startOfLocalDay(now, 1),
         now,
       }
-      return compose(w, await prepare(w)).report
+      return compose(w, await prepare(w, w.day_start)).report
     },
     stored: (date) => ledger.dailyReport(date),
     latest: () => ledger.latestDailyReport(),

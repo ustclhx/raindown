@@ -78,6 +78,11 @@ const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   'POST /ui/roles/:id/trials',
   'POST /ui/roles/:id/wake-test',
   'GET /ui/roles/:id/trials/:run',
+  // bot 的存档（add-bot-archive D10）
+  'GET /ui/bots/:id',
+  'GET /ui/bots/:id/versions/:commit',
+  'POST /ui/bots/:id/sync',
+  'POST /ui/bots/:id/accept-empty',
   'GET /ui/projects',
   // 新建项目（add-workspace-create）
   'GET /ui/projects/new',

@@ -3,9 +3,13 @@ import {
   type DailyReport,
   type DailyReportSource,
   type OutcomeSummaryView,
+  REPORT_BOTS_PAGE_TEXT,
   REPORT_DIRECTORY_UNAVAILABLE_TEXT,
   REPORT_KNOWLEDGE_PATROL_TEXT,
   reportAllClear,
+  reportBotLines,
+  reportBotsHeadline,
+  reportBotWho,
   reportHeadline,
   reportInvalidSourceText,
   reportKnowledgeLine,
@@ -14,6 +18,7 @@ import {
   reportTailLines,
 } from '@raindown/core'
 import type { FC } from 'hono/jsx'
+import { BOTS_ANCHOR, botHref } from './bot-views.tsx'
 import { ReportOutcomes } from './outcome-views.tsx'
 import { Crumbs, KB_PATROL, Shell } from './page.tsx'
 import type { ProjectNames } from './project-names.ts'
@@ -133,6 +138,7 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
           <p>{line}</p>
         ))}
         <KnowledgeLine report={r} />
+        <BotsLines report={r} />
       </section>
 
       <ReportOutcomes rows={r.outcomes ?? []} views={model.outcomes} />
@@ -169,6 +175,36 @@ export const KnowledgeLine: FC<{ report: DailyReport }> = ({ report }) => {
         <a href={KB_PATROL}>具体是哪些，到知识页“需要整理”看</a>
       ) : null}
     </p>
+  )
+}
+
+/** 日报的"bot 的存档"一节（add-bot-archive D7）：说法取自核心，末句换成链接；没有这一节时不显示。 */
+const BotsLines: FC<{ report: DailyReport }> = ({ report }) => {
+  const head = reportBotsHeadline(report)
+  if (head === null) return null
+  const linked = head.endsWith(REPORT_BOTS_PAGE_TEXT)
+  const lines = reportBotLines(report)
+  return (
+    <div data-report-bots={report.bots?.read ? 'read' : 'unread'}>
+      <p>
+        {linked ? head.slice(0, -REPORT_BOTS_PAGE_TEXT.length) : head}
+        {linked ? <a href={BOTS_ANCHOR}>去“bot 的存档”看</a> : null}
+      </p>
+      {lines.length > 0 ? (
+        <ul>
+          {lines.map((line, i) => {
+            const alert = report.bots?.read ? report.bots.new[i] : undefined
+            const who = alert ? reportBotWho(alert) : ''
+            return (
+              <li>
+                {alert ? <a href={botHref(alert.bot)}>{who}</a> : null}
+                {line.slice(who.length)}
+              </li>
+            )
+          })}
+        </ul>
+      ) : null}
+    </div>
   )
 }
 

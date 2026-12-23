@@ -1159,8 +1159,9 @@ export function ownerOnlyEvent(event: { type: string; payload: unknown }): boole
   // 成效快照含提交号和配置，日报可能汇集多个项目；只给本人读原始事件。
   if (isOutcomeEventType(event.type)) return true
   if (event.type === 'report.daily') {
-    const rows = (event.payload as { outcomes?: unknown } | undefined)?.outcomes
-    return Array.isArray(rows) && rows.length > 0
+    const p = event.payload as { outcomes?: unknown; bots?: unknown } | undefined
+    // bot 的存档一节写着名字和文件路径（add-bot-archive D7、D8）；收件箱条目只写个数，不用管。
+    return (Array.isArray(p?.outcomes) && p.outcomes.length > 0) || p?.bots !== undefined
   }
   // 成效的收件箱条目（`oc.`、`ocx.`）与正文带成效一段的日报条目，原始事件也只给本人（第 5 节）。
   if (event.type === 'inbox.item_created' || event.type === 'inbox.item_updated') {

@@ -10339,7 +10339,7 @@
               "type": "boolean"
             },
             "attention_reasons": {
-              "maxItems": 10,
+              "maxItems": 11,
               "type": "array",
               "items": {
                 "type": "string",
@@ -10353,7 +10353,8 @@
                   "insufficient",
                   "invalid_source",
                   "digest_items",
-                  "knowledge_new"
+                  "knowledge_new",
+                  "bots_new"
                 ]
               }
             },
@@ -10453,6 +10454,127 @@
                 "new"
               ],
               "additionalProperties": false
+            },
+            "bots": {
+              "description": "bot 的存档一节；没有登记 bot 时没有",
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "read": {
+                      "type": "boolean",
+                      "const": false
+                    }
+                  },
+                  "required": [
+                    "read"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "read": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "keys": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{12}$",
+                        "description": "异常的摘要（sha256 前 12 位）"
+                      },
+                      "description": "要留意的全部异常的 key，新出现的在前"
+                    },
+                    "new": {
+                      "maxItems": 20,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "key": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{12}$",
+                            "description": "异常的摘要（sha256 前 12 位）"
+                          },
+                          "bot": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "large_deletion",
+                              "new_script",
+                              "secret",
+                              "stale"
+                            ]
+                          },
+                          "path": {
+                            "type": "string"
+                          },
+                          "deleted_lines": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "deleted_files": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "last_success_at": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                                "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "key",
+                          "bot",
+                          "name",
+                          "kind"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "新出现的异常（最多 20 处）"
+                    },
+                    "new_total": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991,
+                      "description": "新出现的异常一共几处"
+                    },
+                    "new_bots": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991,
+                      "description": "新出现的异常涉及几个 bot"
+                    }
+                  },
+                  "required": [
+                    "read",
+                    "keys",
+                    "new",
+                    "new_total",
+                    "new_bots"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
             },
             "outcomes": {
               "maxItems": 20,
