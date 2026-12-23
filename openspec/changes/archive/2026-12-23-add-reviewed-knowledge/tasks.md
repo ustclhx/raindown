@@ -208,7 +208,7 @@
 
 **前置**：`bun install` 完成。只用新建的临时目录，不碰 `~/raindown-home`、`~/flow-home` 和全局配置；不需要模型。全部命令在仓库根目录、同一个 zsh 窗口里按顺序执行。
 
-- [ ] 11.1 准备。先单独运行这一行，看到"临时目录就绪"才往下：
+- [x] 11.1 准备。先单独运行这一行，看到"临时目录就绪"才往下：
   ```sh
   T="$(mktemp -d /tmp/raindown-kbXXXXXX)" && test -d "$T" && mkdir "$T/home" && export T && readonly RD_RUN_ROOT="$T" && echo "临时目录就绪：$T"
   ```
@@ -242,19 +242,30 @@
   curl -fsS "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/health" >/dev/null && echo 中枢就绪 || { stopall; echo "中枢没起来，到此为止，日志在 $T/hub.log"; }
   ```
   看到"中枢就绪"才继续：`rd kb search 验证 --json && rd kb validate`。预期：检索命中 `norms/report-how-verified`（v1）；`kb validate` 退出码 0。网页：运行 `dm ui`，把输出的一次性链接在浏览器打开（60 秒内有效），导航是"项目、看板、角色、知识"。
-- [ ] 11.2 别人批不了（在任何批准之前）：`rd task new 旧任务 --workspace ws/demo --assignee aa`，记下 `TA=<编号>`；`dm bot aa --credential-file="$CRED_AA" --propose-norm`，`rd suggestion list --json` 记下 `SG=<编号>`，再用 `rd suggestion show "$SG" --json` 从本人详情记下 `FP=<指纹>`。生成临时头文件并以 `aa` 调批准：
+- [x] 11.2 别人批不了（在任何批准之前）：`rd task new 旧任务 --workspace ws/demo --assignee aa`，记下 `TA=<编号>`；`dm bot aa --credential-file="$CRED_AA" --propose-norm`，`rd suggestion list --json` 记下 `SG=<编号>`，再用 `rd suggestion show "$SG" --json` 从本人详情记下 `FP=<指纹>`。生成临时头文件并以 `aa` 调批准：
   ```sh
   H="$T/auth-header" && ( umask 077 && printf 'Authorization: Bearer %s\n' "$(cat "$CRED_AA")" >"$H" )
   curl -sS -o "$T/approve.json" -w '%{http_code}\n' -X POST -H @"$H" -H 'Content-Type: application/json' --data "{\"fingerprint\":\"$FP\"}" "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/suggestions/$SG/approve"; rm -f "$H"
   ```
   预期：输出 `403`，`$T/approve.json` 里错误码 `forbidden`；`rd suggestion list` 里这条仍待批；`test ! -e "$H" && echo 头文件已删` 输出"头文件已删"。
-- [ ] 11.3 规范新旧版本：在网页知识页首页看到"待审的知识修改 1 条"，点进建议页，显示 `norms/report-how-verified` 从 v1 到 v2 的差异，页面上没有能改正文的输入框。先 `rd kb write norms/report-how-verified --file <把 v1 正文改一个字、version 改成 2 的文件>` 直接改一次，再回到建议页点批准。预期：页面换成"这个条目在差异提出后又改过了……"，只能驳回；驳回，重新 `--propose-norm`（bot 按当前版本提 v3），批准成功。`rd task new 新任务 --workspace ws/demo --assignee aa`，记下 `TB`；打开两张任务页。预期：A 的"规范与技能"是 v1 并标"已有新版"，B 是 v3，运行 `dm bot aa --credential-file="$CRED_AA" --once` 让两张任务都交单，在待签收区核对两张都列出这条"需要人核对"。
-- [ ] 11.4 外部调研：`dm bot researcher --credential-file="$CRED_RESEARCHER" --research`，记下返回的标识 `R=<标识>`。预期：知识页"外部调研"列表里有它，标"外部 · 未核实"；`rd kb search 演示调研` 查不到，`rd kb search 演示调研 --research` 在"外部调研（未核实）"下查到；`dm bot aa --credential-file="$CRED_AA" --get "$R"` 返回 not_found，与查不存在的标识同码（同一请求两份库逐字比较见 10.3）；`grep -c 演示调研 "$RAINDOWN_DEMO_HOME/brain/log.md" "$RAINDOWN_DEMO_HOME/brain/index.md"` 都是 0。
-- [ ] 11.5 经验：在网页只签收 B；在角色页吊销 aa 的凭据、签发一份新的，按页面提示存到 `$T/aa2`（权限 600）；`rd task new 第三张 --workspace ws/demo --assignee aa`，`dm bot aa --credential-file="$T/aa2" --once`，在 bot 打印的第三张任务领取响应里确认经验有 B、没有未签收的 A。预期：角色页"经验"里有 B。在角色页给 aa 加上 `ws/demo-other`，建一张 `ws/demo-other` 的任务指给 aa 并让 bot 领取：打印的经验一节为空。
-- [ ] 11.6 巡检：按 `docs/knowledge.md` 里除 `invalid` 外每类"该报"的最小样例各写一个到 `$RAINDOWN_DEMO_HOME/brain/` 并提交（`git -C "$RAINDOWN_DEMO_HOME/brain" add -A && git -C "$RAINDOWN_DEMO_HOME/brain" commit -m 演示`），`rd kb validate`。预期：每类各一条，退出码 0；知识页"需要整理"按类分组显示。再加一个格式错误的样例并提交：退出码 1。删掉这些文件并提交后再跑：一条也没有，退出码 0。
-- [ ] 11.7 技能不执行：先确认 `test -x "$RAINDOWN_DEMO_HOME/brain/skills/hello/scripts/hello.sh" && test ! -e "$RAINDOWN_DEMO_HOME/state/skill-ran" && echo 准备好`；在网页打开 `skills/hello` 和脚本文件、`rd kb get skills/hello/scripts/hello.sh`、建一张 `--skill hello` 的任务并让 bot 领取、`rd kb validate`、`rd doctor`。预期：脚本页写"Raindown 不执行这个文件"；`test ! -e "$RAINDOWN_DEMO_HOME/state/skill-ran" && test -x "$RAINDOWN_DEMO_HOME/brain/skills/hello/scripts/hello.sh" && echo 没有执行` 输出"没有执行"。
-- [ ] 11.8 平静的一天：打开网页日报页。预期："知识"一行列出当前问题数（应为 0），没有"知识库有新问题"。隔夜写账、没有推送、没有模型调用只能由 10.7 的假时钟证明，这里不代替。
-- [ ] 11.9 清理：`cleanup`。预期：输出"已清理 /tmp/raindown-kb…"；`kill -0 "$HUB_PID" 2>/dev/null || echo 已退出` 输出"已退出"；`lsof -nP -iTCP:"$RAINDOWN_DEMO_PORT" -sTCP:LISTEN` 没有输出。
+- [x] 11.3 规范新旧版本：在网页知识页首页看到"待审的知识修改 1 条"，点进建议页，显示 `norms/report-how-verified` 从 v1 到 v2 的差异，页面上没有能改正文的输入框。先 `rd kb write norms/report-how-verified --file <把 v1 正文改一个字、version 改成 2 的文件>` 直接改一次，再回到建议页点批准。预期：页面写"刚才点批准没有生效，知识库没有变：这条知识在此之前已被改过，下面已更新为最新对比。"，只能驳回；驳回，重新 `--propose-norm`（bot 按当前版本提 v3），批准成功。`rd task new 新任务 --workspace ws/demo --assignee aa`，记下 `TB`；打开两张任务页。预期：A 的"规范与技能"是 v1 并标"已有新版"，B 是 v3，运行 `dm bot aa --credential-file="$CRED_AA" --once` 让两张任务都交单，在待签收区核对两张都列出这条"需要人核对"。
+- [x] 11.4 外部调研：`dm bot researcher --credential-file="$CRED_RESEARCHER" --research`，记下返回的标识 `R=<标识>`。预期：知识页"外部调研"列表里有它，标"外部 · 未核实"；`rd kb search 演示调研` 查不到，`rd kb search 演示调研 --research` 在"外部调研（未核实）"下查到；`dm bot aa --credential-file="$CRED_AA" --get "$R"` 返回 not_found，与查不存在的标识同码（同一请求两份库逐字比较见 10.3）；`grep -c 演示调研 "$RAINDOWN_DEMO_HOME/brain/log.md" "$RAINDOWN_DEMO_HOME/brain/index.md"` 都是 0。
+- [x] 11.5 经验：在网页只签收 B；在角色页吊销 aa 的凭据、签发一份新的，按页面提示存到 `$T/aa2`（权限 600）；`rd task new 第三张 --workspace ws/demo --assignee aa`，`dm bot aa --credential-file="$T/aa2" --once`，在 bot 打印的第三张任务领取响应里确认经验有 B、没有未签收的 A。预期：角色页"经验"里有 B。在角色页给 aa 加上 `ws/demo-other`，建一张 `ws/demo-other` 的任务指给 aa 并让 bot 领取：打印的经验一节为空。
+- [x] 11.6 巡检：照 `docs/demo.md`"6. 巡检"那几段命令，把除格式错误外每类的最小样例各写一个到 `$RAINDOWN_DEMO_HOME/brain/` 并提交（`git -C "$RAINDOWN_DEMO_HOME/brain" add -A && git -C "$RAINDOWN_DEMO_HOME/brain" -c user.name=Demo -c user.email=demo@example.invalid commit -m 演示`），`rd kb validate`。预期：每类各一条，退出码 0；知识页"需要整理"按类分组显示。再加一个格式错误的样例并提交：退出码 1。删掉这些文件并提交后再跑：一条也没有，退出码 0。
+- [x] 11.7 技能不执行：先确认 `test -x "$RAINDOWN_DEMO_HOME/brain/skills/hello/scripts/hello.sh" && test ! -e "$RAINDOWN_DEMO_HOME/state/skill-ran" && echo 准备好`；在网页打开 `skills/hello` 和脚本文件、`rd kb get skills/hello/scripts/hello.sh`、建一张 `--skill hello` 的任务并让 bot 领取、`rd kb validate`、`rd doctor`。预期：命令行返回里有"Raindown 不执行这个文件"，脚本页写"技能是给角色照着做的说明，Raindown 不会自动执行"；`test ! -e "$RAINDOWN_DEMO_HOME/state/skill-ran" && test -x "$RAINDOWN_DEMO_HOME/brain/skills/hello/scripts/hello.sh" && echo 没有执行` 输出"没有执行"。
+- [x] 11.8 平静的一天：打开网页日报页。预期："知识"一行列出当前问题数（应为 0），没有"知识库有新问题"。隔夜写账、没有推送、没有模型调用只能由 10.7 的假时钟证明，这里不代替。
+- [x] 11.9 清理：`cleanup`。预期：输出"已清理 /tmp/raindown-kb…"；`kill -0 "$HUB_PID" 2>/dev/null || echo 已退出` 输出"已退出"；`lsof -nP -iTCP:"$RAINDOWN_DEMO_PORT" -sTCP:LISTEN` 没有输出。
+
+**验收记录**（2026-12-23，#217 的提交 951a9ae2，全新临时目录，中枢与靶子各自启动、按进程号停）：
+- 11.1 检索命中第 1 版，检查 0 条；网页四项导航。
+- 11.2 角色批自己的修改得 403 `forbidden`，账本里只有 `suggestion.created`（序号 6），头文件已删。
+- 11.3 本人改写后（提交 957847e）旧页面点批准：没有新提交，页面写明没有生效、只剩驳回；驳回（序号 8），重提（10）并在网页批准（12，提交 3718181）；旧任务第 1 版并标"已有新版"，新任务第 3 版没有标记，两张待签收区都列出要核对的规范。
+- 11.4 调研（提交 6e7be35）默认检索没有输出，带 `--research` 在"外部调研（未核实）"下；普通角色读它与读不存在的编号都是 `not_found`；日志与索引页各 0 处。
+- 11.5 只签收新任务（序号 25）；换凭据后领第三张带的经验只有新任务；换到 `ws/demo-other` 领取时为"无"；角色页同样。
+- 11.6 七类各一条、退出码 0；加格式错误后八条、退出码 1，网页"需要整理 8 条"按类分组；清理后 0 条。
+- 11.7 读取、检索、建任务领取、检查、doctor、两张网页都走过，标记文件不存在，脚本仍有可执行位。
+- 11.8 当天日报"知识库：没有发现要整理的地方。"；当天唯一的提醒是审查任务到了每日上限，与知识无关。
+- 11.9 两个进程都已退出，端口释放，临时目录已删。
 
 **只能靠端到端测试的**：跨天的"新问题只提醒一次"、批准中断后补完、六种身份的批准拒绝——证据指向 10.7、10.2。
 
