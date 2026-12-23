@@ -3,7 +3,7 @@ import type { GitOptions } from '../git.ts'
 import { raindownPaths } from '../home.ts'
 import { blobObjectId, readHeadCommit } from '../kb/git-read.ts'
 import { fail, ok, type Result } from '../result.ts'
-import { commitBotArchive } from '../write/bot-archive.ts'
+import { archiveProblem, commitBotArchive } from '../write/bot-archive.ts'
 import { withWriteLock } from '../write/lock.ts'
 import { scanEachForSecrets } from '../write/secrets.ts'
 import { alertsFailed, botAlerts } from './alerts.ts'
@@ -115,7 +115,7 @@ class Archive implements BotArchive {
   // ---------- 登记 ----------
 
   add(input: BotRegistration) {
-    return addBot(this.registry, input)
+    return addBot(this.registry, input, (id) => this.versions.commits(id))
   }
 
   edit(id: string, edit: Parameters<BotArchive['edit']>[1]) {
@@ -253,6 +253,8 @@ class Archive implements BotArchive {
   async alerts(o: { from: number; to: number; now: number }): Promise<Result<BotAlert[]>> {
     const all = readBots(this.home)
     if (!all.ok) return all
+    // 有一份登记读不了，就看不出它有没有异常。
+    if (all.data.unreadable.length > 0) return alertsFailed()
     try {
       const statuses = await this.status.all()
       const out: BotAlert[] = []
@@ -291,7 +293,11 @@ class Archive implements BotArchive {
           ? { last_success_at: at, failure: null, consecutive_failures: 0 }
           : {
               last_success_at: old.last_success_at,
-              failure: result.error.code as BotSyncFailure,
+              // 没恢复干净的目录，下一轮看着就像有人改过：原因还是上次那个，怎么处理也还是那样。
+              failure:
+                old.failure === 'restore_failed' && result.error.code === 'archive_modified'
+                  ? old.failure
+                  : (result.error.code as BotSyncFailure),
               consecutive_failures: old.consecutive_failures + 1,
             }),
       }))
@@ -323,8 +329,17 @@ class Archive implements BotArchive {
     const prev = await this.previous(bot.id)
     if (!prev.ok) return syncFailed('write_failed')
     const before = prev.data.tree?.files ?? new Map<string, never>()
-    // 有内容却从来没有过清单：不是 Raindown 存的，不能当成上一版去改。
-    if (before.size > 0 && !before.has(MANIFEST_NAME)) return syncFailed('archive_modified')
+    // 有内容却没有能用的清单：认不出是 Raindown 存的，不能当成上一版去改。
+    if (prev.data.tree !== null && prev.data.manifest === null)
+      return syncFailed('archive_modified')
+    // 没有变化的那一轮也要核对：目录里有别的改动时不能说"已存好"。
+    const problem = await archiveProblem(this.home, {
+      id: bot.id,
+      head: prev.data.head,
+      before,
+      ...(this.o.git ? { git: this.o.git } : {}),
+    })
+    if (problem !== null) return syncFailed(problem)
 
     const next = await this.nextVersion(collected.data, prev.data)
     if (!next.ok) return next
@@ -350,7 +365,7 @@ class Archive implements BotArchive {
       added,
       deleted: deletes.length,
     }
-    // 只有不收的文件多几个少几个（日志、图片天天在变）不算有变化，不为它存一版。
+    // 只有隐藏的、不是文字的文件多几个少几个（日志、图片天天在变）不算有变化，不为它存一版。
     if (
       puts.size === 0 &&
       deletes.length === 0 &&

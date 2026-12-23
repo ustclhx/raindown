@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -52,7 +53,8 @@ describe('登记 bot', () => {
     writeFileSync(join(w.config, 'mine.txt'), 'x')
     configGit(w, 'add', 'mine.txt')
     const last = () => configGit(w, 'show', '--name-status', '--format=%s', 'HEAD').split(/\n+/)
-    data(await w.archive.add(input(w, { exclude: ['AGENTS.md'], roles: ['demo-role'] })))
+    const first = input(w, { exclude: ['AGENTS.md'], roles: ['demo-role'] })
+    expect(data(await w.archive.add(first))).toEqual({ bot: first, earlier: null })
     expect(last()).toEqual(['bot: 登记 demo-bot', 'A\tbots/demo-bot.yaml'])
     w.put('MEMORY.md', '记忆')
     data(await w.archive.sync('demo-bot'))
@@ -70,11 +72,19 @@ describe('登记 bot', () => {
     expect(codeOf(await w.archive.show('demo-bot'))).toBe('bot_not_found')
     expect(w.stored('MEMORY.md').toString()).toBe('记忆')
     expect(data(await w.archive.history('demo-bot')).versions).toHaveLength(1)
-    data(await w.archive.add(input(w)))
-    // 重新登记后接着原来的历史，状态从头算。
+    // 重新登记后接着原来的历史（bot 搬了家也一样），状态从头算；结果里写明这个标识以前存过。
+    const moved = join(w.root, 'moved')
+    renameSync(w.bot, moved)
+    expect(data(await w.archive.add(input(w, { root: moved })))).toEqual({
+      bot: input(w, { root: moved }),
+      earlier: { versions: 1, last_at: '2026-12-20T08:00:00.000Z' },
+    })
     const again = data(await w.archive.show('demo-bot'))
     expect(again.status.last_success_at).toBeNull()
     expect(again.head?.files).toBe(1)
+    writeFileSync(join(moved, 'MEMORY.md'), '搬家后')
+    data(await w.archive.sync('demo-bot'))
+    expect(data(await w.archive.history('demo-bot')).versions).toHaveLength(2)
   })
 
   test('格式不对的逐项说明', async () => {
@@ -169,6 +179,62 @@ describe('登记 bot', () => {
     expect(existsSync(file)).toBe(false)
   })
 
+  test('登记文件里有还没提交的改动：修改和移除都停下，改动还在', async () => {
+    const w = await registered()
+    const file = join(w.config, 'bots/demo-bot.yaml')
+    const mine = `${readFileSync(file, 'utf8')}# 我加的\n`
+    writeFileSync(file, mine)
+    const head = configGit(w, 'rev-parse', 'HEAD')
+    expect(codeOf(await w.archive.edit('demo-bot', { name: 'x' }))).toBe('bot_file_modified')
+    expect(codeOf(await w.archive.remove('demo-bot'))).toBe('bot_file_modified')
+    expect(readFileSync(file, 'utf8')).toBe(mine)
+    expect(configGit(w, 'rev-parse', 'HEAD')).toBe(head)
+  })
+
+  test('写进文件会超过读取上限的名单：新建和修改都不保存，原来的照样能用', async () => {
+    const w = await world()
+    const exclude = Array.from({ length: 100 }, (_, i) => `${i}-${'x'.repeat(700)}`)
+    expect(await rejected(w, input(w, { exclude }))).toEqual(['exclude'])
+    // 按字节算：中文一个字三个字节，字数没超也不行。
+    const chinese = Array.from({ length: 40 }, (_, i) => `${i}-${'长'.repeat(600)}`)
+    expect(await rejected(w, input(w, { exclude: chinese }))).toEqual(['exclude'])
+    data(await w.archive.add(input(w)))
+    expect(codeOf(await w.archive.edit('demo-bot', { exclude }))).toBe('invalid_bot')
+    expect(data(await w.archive.show('demo-bot')).bot).toEqual(input(w))
+    data(await w.archive.remove('demo-bot'))
+  })
+
+  test('一份登记读不了：单独列为无效，别的照常核对；日报返回失败', async () => {
+    const w = await registered()
+    const other = join(w.root, 'other')
+    mkdirSync(other)
+    data(await w.archive.add(input(w, { id: 'locked', root: other })))
+    const file = join(w.config, 'bots/locked.yaml')
+    chmodSync(file, 0o000)
+    const all = data(await w.archive.list())
+    expect(all.bots.map((b) => b.bot.id)).toEqual(['demo-bot'])
+    expect(all.invalid.map((b) => b.id)).toEqual(['locked'])
+    expect(all.invalid[0]?.message).toContain('读不了')
+    data(await w.archive.sync('demo-bot'))
+    for (const r of [
+      await w.archive.sync('locked'),
+      await w.archive.show('locked'),
+      await w.archive.edit('locked', { name: 'x' }),
+      await w.archive.remove('locked'),
+      // 不知道它登记着哪个文件夹，没法判断会不会撞上。
+      await w.archive.add(input(w, { id: 'two', root: other })),
+    ]) {
+      expect(codeOf(r)).toBe('invalid_bot')
+      expect(JSON.stringify(r)).not.toContain('EACCES')
+    }
+    expect(codeOf(await w.archive.alerts({ from: 0, to: 1, now: 1 }))).toBe('git_failed')
+    chmodSync(file, 0o644)
+    expect(data(await w.archive.alerts({ from: 0, to: 1, now: 1 }))).toEqual([])
+    chmodSync(join(w.config, 'bots'), 0o000)
+    expect(codeOf(await w.archive.list())).toBe('invalid_bot')
+    expect(codeOf(await w.archive.sync('demo-bot'))).toBe('invalid_bot')
+  })
+
   test('提交不成：新建、修改、移除都撤回，说明里没有钩子的输出', async () => {
     const w = await world()
     const hook = join(w.config, '.git/hooks/pre-commit')
@@ -203,6 +269,19 @@ describe('登记 bot', () => {
     expect(all.invalid.map((b) => b.id)).toEqual(['bad', 'inside', 'moved'])
     expect(all.invalid[0]?.message).toContain('config/bots/bad.yaml')
     expect(codeOf(await w.archive.sync('inside'))).toBe('invalid_bot')
+    // 手写的登记还没提交过：移除会让它找不回来，先请他提交。
+    expect(codeOf(await w.archive.remove('bad'))).toBe('bot_file_modified')
+    configGit(w, 'add', '.')
+    configGit(
+      w,
+      '-c',
+      'user.name=测试',
+      '-c',
+      'user.email=test@example.invalid',
+      'commit',
+      '-qnm',
+      'x',
+    )
     data(await w.archive.remove('bad'))
     expect(data(await w.archive.list()).invalid).toHaveLength(2)
     // 登记目录被换成链接时不读链接指向的内容。

@@ -133,6 +133,7 @@ const NOT_WRITERS: Record<string, string> = {
   formatLogLine: '拼出日志行',
   readSecretFile: '只读',
   scanForSecrets: '密钥扫描',
+  archiveProblem: '只读（核对存档目录有没有别的改动）',
   scanEachForSecrets: '密钥扫描（逐份归因）',
   trustedChangeIssues: '可信条目改动的校验（只读）',
   describeEntryIssues: '拼出校验说明',

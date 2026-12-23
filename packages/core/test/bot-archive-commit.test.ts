@@ -6,13 +6,13 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
-  rmSync,
+  statSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { raindownPaths } from '../src/index.ts'
+import { createBotArchive, raindownPaths } from '../src/index.ts'
 import { cleanup, codeOf, data, registered, type World } from './bot-archive-helpers.ts'
 import { treeContents, writeText } from './helpers.ts'
 
@@ -130,33 +130,75 @@ describe('不动使用者自己的改动', () => {
     expect(state(w)).toEqual(before)
   })
 
-  test('上次写到一半被中断留下的、和这一轮要写的一样：接着存；访达留下的文件不挡路', async () => {
+  test('改动碰巧和这一轮要写的一样：也停下，不认作自己写的', async () => {
+    for (const stage of [false, true]) {
+      const w = await stored()
+      w.put('a.md', '甲 第二版')
+      writeFileSync(join(w.brain, 'bots/demo-bot/a.md'), '甲 第二版')
+      if (stage) {
+        w.git('add', 'bots/demo-bot/a.md')
+        writeFileSync(join(w.brain, 'bots/demo-bot/a.md'), '甲 第一版')
+      }
+      const before = state(w)
+      expect(codeOf(await sync(w))).toBe('archive_modified')
+      expect(state(w)).toEqual(before)
+    }
+  })
+
+  test('只改了执行位（工作区或暂存区）：停下，不丢', async () => {
+    const w = await stored()
+    const file = join(w.brain, 'bots/demo-bot/a.md')
+    w.put('a.md', '甲 第二版')
+    w.git('update-index', '--chmod=+x', 'bots/demo-bot/a.md')
+    let before = state(w)
+    expect(codeOf(await sync(w))).toBe('archive_modified')
+    expect(state(w)).toEqual(before)
+    w.git('reset', '-q')
+    chmodSync(file, 0o755)
+    before = state(w)
+    expect(codeOf(await sync(w))).toBe('archive_modified')
+    expect(state(w)).toEqual(before)
+    expect(statSync(file).mode & 0o111).toBe(0o111)
+  })
+
+  test('来源没变、存档目录被手改：不说已存好，成功时间不变', async () => {
+    const w = await stored()
+    const at = data(await w.archive.show('demo-bot')).status.last_success_at
+    w.clock.now = new Date(w.clock.now.getTime() + 3_600_000)
+    writeFileSync(join(w.brain, 'bots/demo-bot/a.md'), '手改')
+    expect(codeOf(await sync(w))).toBe('archive_modified')
+    expect(data(await w.archive.show('demo-bot')).status).toMatchObject({
+      last_success_at: at,
+      failure: 'archive_modified',
+    })
+  })
+
+  test('访达留下的文件不挡路', async () => {
     const w = await stored()
     w.put('a.md', '甲 第二版')
-    unlinkSync(join(w.bot, 'c/c.md'))
-    writeFileSync(join(w.brain, 'bots/demo-bot/a.md'), '甲 第二版')
-    rmSync(join(w.brain, 'bots/demo-bot/c'), { recursive: true })
-    w.git('add', 'bots/demo-bot/a.md')
     writeFileSync(join(w.brain, 'bots/demo-bot/.DS_Store'), 'x')
-    expect(data(await sync(w))).toMatchObject({ changed: 1, deleted: 1 })
-    expect(w.stored('a.md').toString()).toBe('甲 第二版')
+    expect(data(await sync(w))).toMatchObject({ changed: 1 })
     expect(w.status()).toBe('?? bots/demo-bot/.DS_Store\0')
   })
 
-  test('上一版以 Git 为准：清单被改坏了照样认得出删了什么，并重写清单', async () => {
-    const w = await stored()
-    writeFileSync(join(w.brain, 'bots/demo-bot/archive.json'), '{"version":1,"files":[]}')
-    w.git('add', '.')
-    w.git('-c', 'user.name=测试', '-c', 'user.email=test@example.invalid', 'commit', '-qnm', 'x')
-    expect(data(await w.archive.show('demo-bot')).files.map((f) => f.path)).toEqual([
-      'a.md',
-      'b/b.md',
-      'c/c.md',
-    ])
-    unlinkSync(join(w.bot, 'c/c.md'))
-    expect(data(await sync(w))).toMatchObject({ changed: 0, added: 0, deleted: 1 })
-    expect(w.manifest().files.map((f) => f.path)).toEqual(['a.md', 'b/b.md'])
-  })
+  test.each(['{}', '{"version":1,"files":[]}', '不是 JSON'])(
+    '提交过的清单坏了（%s）：认不出是自己存的，停下，文件都还在',
+    async (broken) => {
+      const w = await stored()
+      writeFileSync(join(w.brain, 'bots/demo-bot/archive.json'), broken)
+      writeFileSync(join(w.brain, 'bots/demo-bot/手写.md'), '手写的')
+      w.git('add', '.')
+      w.git('-c', 'user.name=测试', '-c', 'user.email=test@example.invalid', 'commit', '-qnm', 'x')
+      w.put('a.md', '甲 第二版')
+      const before = state(w)
+      expect(codeOf(await sync(w))).toBe('archive_modified')
+      expect(state(w)).toEqual(before)
+      expect(w.stored('手写.md').toString()).toBe('手写的')
+      // 看不出有没有疑似密钥：返回失败，不返回"没有异常"。
+      const day = { from: 0, to: Number.MAX_SAFE_INTEGER, now: w.clock.now.getTime() }
+      expect(codeOf(await w.archive.alerts(day))).toBe('git_failed')
+    },
+  )
 })
 
 describe('失败时恢复到这一轮之前', () => {
@@ -206,6 +248,113 @@ describe('失败时恢复到这一轮之前', () => {
     w.put('d/new.md', '新的')
     unlinkSync(join(w.bot, 'c/c.md'))
     await failsAndRestores(w, () => writeFileSync(hook, original))
+  })
+
+  test('文件名很长（230 个字母）时提交不成，也完整恢复', async () => {
+    const w = await registered()
+    const long = `${'n'.repeat(230)}.md`
+    w.put(long, '第一版')
+    w.put('b.md', '乙 第一版')
+    data(await sync(w))
+    const hook = join(w.brain, '.git/hooks/pre-commit')
+    const original = readFileSync(hook, 'utf8')
+    writeFileSync(hook, '#!/bin/sh\nexit 1\n')
+    w.put(long, '第二版')
+    w.put('b.md', '乙 第二版')
+    await failsAndRestores(w, () => writeFileSync(hook, original))
+  })
+
+  test('有一处恢复不了：明说没恢复干净，其余路径和暂存区照样恢复；按说明处理后能再存', async () => {
+    const w = await stored()
+    const dir = join(w.brain, 'bots/demo-bot')
+    const hook = join(w.brain, '.git/hooks/pre-commit')
+    const original = readFileSync(hook, 'utf8')
+    writeFileSync(hook, `#!/bin/sh\nchmod 555 '${dir}/b'\nexit 1\n`)
+    w.put('a.md', '甲 第二版')
+    w.put('b/b.md', '乙 第二版')
+    unlinkSync(join(w.bot, 'c/c.md'))
+    const index = w.git('ls-files', '-s')
+    const r = await sync(w)
+    expect(codeOf(r)).toBe('restore_failed')
+    expect(readFileSync(join(dir, 'a.md'), 'utf8')).toBe('甲 第一版')
+    expect(readFileSync(join(dir, 'c/c.md'), 'utf8')).toBe('丙 第一版')
+    expect(w.git('ls-files', '-s')).toBe(index)
+    // 下一轮原因不变，不说成是别人改的。
+    await sync(w)
+    expect(data(await w.archive.show('demo-bot')).status.failure).toBe('restore_failed')
+    chmodSync(join(dir, 'b'), 0o755)
+    writeFileSync(hook, original)
+    w.git('restore', '--source=HEAD', '--staged', '--worktree', 'bots/demo-bot')
+    data(await sync(w))
+    expect(w.status()).toBe('')
+  })
+
+  /** 一个假的 git：第二次列存档目录的暂存区时（检查做完、还没开始换文件）先替使用者做一件事。 */
+  async function interleaved(change: string) {
+    const w = await stored()
+    const bin = join(w.root, 'git-wrapper')
+    const count = join(w.root, 'count')
+    writeFileSync(
+      bin,
+      `#!/bin/sh
+case "$*" in *ls-files*)
+  echo x >> '${count}'
+  if [ "$(wc -l < '${count}')" -eq 2 ]; then (cd '${w.brain}/bots/demo-bot' && ${change}); fi;;
+esac
+exec git "$@"
+`,
+    )
+    chmodSync(bin, 0o755)
+    const archive = createBotArchive({
+      home: w.home,
+      now: () => w.clock.now,
+      settleMs: 5,
+      git: { bin },
+    })
+    w.put('a.md', '甲 第二版')
+    w.put('b/b.md', '乙 第二版')
+    w.put('new.md', '新的')
+    unlinkSync(join(w.bot, 'c/c.md'))
+    const head = w.head()
+    expect(codeOf(await archive.sync('demo-bot'))).toBe('archive_modified')
+    expect(w.head()).toBe(head)
+    expect(leftovers(w)).toEqual([])
+    return { w, dir: join(w.brain, 'bots/demo-bot') }
+  }
+  test('检查之后、替换之前保存的改动：保留它，别的恢复原样', async () => {
+    const { w, dir } = await interleaved(`printf 手改 > b/b.md`)
+    expect(readFileSync(join(dir, 'b/b.md'), 'utf8')).toBe('手改')
+    expect(w.status()).toBe(' M bots/demo-bot/b/b.md\0')
+  })
+  test('检查之后、删除之前保存的改动：保留它', async () => {
+    const { w, dir } = await interleaved(`printf 手改 > c/c.md`)
+    expect(readFileSync(join(dir, 'c/c.md'), 'utf8')).toBe('手改')
+    expect(w.status()).toBe(' M bots/demo-bot/c/c.md\0')
+  })
+  test('检查之后在要新增的位置出现了同名文件：保留它', async () => {
+    const { w, dir } = await interleaved(`printf 我的 > new.md`)
+    expect(readFileSync(join(dir, 'new.md'), 'utf8')).toBe('我的')
+    expect(w.status()).toBe('?? bots/demo-bot/new.md\0')
+  })
+
+  test('提交不成、期间使用者又改了工作区和暂存区：只撤回自己写的', async () => {
+    const w = await stored()
+    const dir = join(w.brain, 'bots/demo-bot')
+    writeFileSync(
+      join(w.brain, '.git/hooks/pre-commit'),
+      `#!/bin/sh
+printf 手改 > '${dir}/b/b.md'
+unset GIT_INDEX_FILE
+git add bots/demo-bot/b/b.md
+exit 1
+`,
+    )
+    w.put('a.md', '甲 第二版')
+    w.put('b/b.md', '乙 第二版')
+    expect(codeOf(await sync(w))).toBe('write_failed')
+    expect(readFileSync(join(dir, 'b/b.md'), 'utf8')).toBe('手改')
+    expect(readFileSync(join(dir, 'a.md'), 'utf8')).toBe('甲 第一版')
+    expect(w.status()).toBe('M  bots/demo-bot/b/b.md\0')
   })
 
   test('正在合并知识库时不提交，恢复原样', async () => {

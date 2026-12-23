@@ -51,7 +51,7 @@ export async function botAlerts(
   for (const commit of manifestsAt) {
     const manifest = await manifestAt(versions, commit, bot.id)
     if (!manifest.ok) return manifest
-    for (const s of manifest.data?.skipped ?? []) {
+    for (const s of manifest.data) {
       if (s.reason === 'secret') add('secret', s.path, s.path === '' ? {} : { path: s.path })
     }
   }
@@ -66,10 +66,14 @@ async function manifestAt(
   versions: BotVersions,
   commit: string,
   id: string,
-): Promise<Result<BotManifest | null>> {
+): Promise<Result<BotManifest['skipped']>> {
   const tree = await versions.tree(commit, id)
   if (!tree.ok) return tree
-  return tree.data === null ? ok(null) : versions.manifest(tree.data)
+  if (tree.data === null) return ok([])
+  const manifest = await versions.manifest(tree.data)
+  if (!manifest.ok) return manifest
+  // 清单坏了就看不出有没有疑似密钥，不能当成没有。
+  return manifest.data === null ? alertsFailed() : ok(manifest.data.skipped)
 }
 
 /** 一版里的大段删除：单个文件删掉的行，或一次删掉许多文件。 */

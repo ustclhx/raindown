@@ -19,6 +19,13 @@ export interface BotRegistration {
 
 export type BotEdit = Partial<Pick<BotRegistration, 'name' | 'exclude' | 'roles'>>
 
+/** 登记成功的结果。 */
+export interface BotAdded {
+  bot: BotRegistration
+  /** 这个标识以前存过：之后会接着这份历史往下存（换了文件夹也一样）。第一次用的标识为 null。 */
+  earlier: { versions: number; last_at: string } | null
+}
+
 /** 没收的原因（D3）。 */
 export const BOT_SKIP_REASONS = [
   'excluded',
@@ -33,6 +40,7 @@ export type BotSkipReason = (typeof BOT_SKIP_REASONS)[number]
 
 /**
  * 没收的一项。`hidden`、`not_text` 按目录合计（`path` 是目录，根为空串）；其余逐个文件，`count` 为 1。
+ * 这两种的 `count` 是上次存版时的个数：只有个数变了不另存一版，所以可能比现在少或多。
  * `secret` 另带规则名，不带内容和行文；路径本身像密钥时 `path` 为空串，只记个数。
  */
 export interface BotSkip {
@@ -67,6 +75,8 @@ export const BOT_SYNC_FAILURES = [
   /** 存档目录里有不是 Raindown 写的改动：不覆盖，也不带走。 */
   'archive_modified',
   'write_failed',
+  /** 没存成，而且没能把存档目录完整恢复成上一版的样子；历史里的各版都在。 */
+  'restore_failed',
 ] as const
 export type BotSyncFailure = (typeof BOT_SYNC_FAILURES)[number]
 
@@ -155,7 +165,7 @@ export interface BotAlert {
 export interface BotArchive {
   list(): Promise<Result<{ bots: BotOverview[]; invalid: InvalidBot[] }>>
   show(id: string): Promise<Result<BotDetail>>
-  add(input: BotRegistration): Promise<Result<BotRegistration>>
+  add(input: BotRegistration): Promise<Result<BotAdded>>
   edit(id: string, edit: BotEdit): Promise<Result<BotRegistration>>
   /** 只移除登记，不动存档。 */
   remove(id: string): Promise<Result<{ id: string }>>

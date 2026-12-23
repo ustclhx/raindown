@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { blobObjectId } from '../kb/git-read.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { MANIFEST_NAME } from './collect.ts'
@@ -46,10 +46,15 @@ export async function exportTree(
     'export_failed',
     '没能取出，目标文件夹没有变化；请看看磁盘是不是满了、能不能写，然后重试',
   )
-  const tmp = join(dirname(to), `.${basename(to)}.raindown-${randomUUID()}`)
+  // 名字固定长短，不接目标的名字：目标的名字可能已经到了上限。
+  const tmp = join(dirname(to), `.raindown-${randomUUID()}`)
   try {
     // 里面是 bot 的记忆，文件夹只给本人开。
     await mkdir(tmp, { mode: 0o700 })
+  } catch {
+    return failed
+  }
+  try {
     for (const [path, bytes] of read.data) {
       const abs = join(tmp, path)
       await mkdir(dirname(abs), { recursive: true })
@@ -72,6 +77,7 @@ export async function exportTree(
   } catch {
     return failed
   } finally {
-    await rm(tmp, { recursive: true, force: true })
+    // 清不掉也不改变结果：换过去了就没有它，没成时已经说了没取出。
+    await rm(tmp, { recursive: true, force: true }).catch(() => {})
   }
 }

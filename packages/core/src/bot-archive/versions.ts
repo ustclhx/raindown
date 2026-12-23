@@ -100,7 +100,7 @@ export class BotVersions {
     return ok(new Map(want.map(([path, oid]) => [path, blobs.data.get(oid) as Buffer])))
   }
 
-  /** 清单；没有或读不懂时为 null（有什么文件一律以树为准，不靠它）。 */
+  /** 清单；没有或读不懂时为 null：这个目录认不出是 Raindown 存的（有什么文件一律以树为准，不靠它）。 */
   async manifest(tree: ArchiveTree): Promise<Result<BotManifest | null>> {
     const read = await this.contents(tree.files, [MANIFEST_NAME])
     if (!read.ok) return read

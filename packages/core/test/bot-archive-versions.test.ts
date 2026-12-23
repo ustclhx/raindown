@@ -97,6 +97,26 @@ describe('历史与差异', () => {
     expect(codeOf(await w.archive.diff('../norms'))).toBe('bot_not_found')
   })
 
+  test('不写条数时一页 30 个', async () => {
+    const w = await registered()
+    const add = (n: number) => {
+      const file = join(w.brain, 'bots/demo-bot/a.md')
+      mkdirSync(join(w.brain, 'bots/demo-bot'), { recursive: true })
+      writeFileSync(file, `${n}`)
+      w.git('add', '.')
+      w.git('-c', 'user.name=测试', '-c', 'user.email=test@example.invalid', 'commit', '-qnm', 'x')
+    }
+    for (let n = 0; n < 30; n++) add(n)
+    const page = data(await w.archive.history('demo-bot'))
+    expect([page.versions.length, page.more]).toEqual([30, false])
+    add(30)
+    const next = data(await w.archive.history('demo-bot'))
+    expect([next.versions.length, next.more]).toEqual([30, true])
+    const before = next.versions.at(-1)?.commit as string
+    const rest = data(await w.archive.history('demo-bot', { before }))
+    expect([rest.versions.length, rest.more]).toEqual([1, false])
+  })
+
   test('使用者的 git 设置不影响差异；像分界的正文不会切错；太长的只给前面一部分', async () => {
     const w = await registered()
     w.put('a.md', 'diff --git a/x b/x\n@@ -1 +1 @@\n--- a\n')
@@ -146,6 +166,25 @@ describe('取出', () => {
     expect(readFileSync(join(to, '记忆/今天 的事.md'), 'utf8')).toBe('一\r\n二')
     expect(statSync(join(to, 'skills/s/run.sh')).mode & 0o111).toBe(0)
     expect(snapshot(w.bot)).toEqual(source)
+    expect(readdirSync(w.root).filter((n) => n.startsWith('.'))).toEqual([])
+  })
+
+  test('目标的名字很长也能取；长到不能用时给固定说明', async () => {
+    const w = await registered()
+    w.put('MEMORY.md', '记忆')
+    await save(w)
+    const long = join(w.root, 'n'.repeat(220))
+    mkdirSync(long)
+    data(await w.archive.export('demo-bot', long))
+    expect(readFileSync(join(long, 'MEMORY.md'), 'utf8')).toBe('记忆')
+    const r = await w.archive.export('demo-bot', join(w.root, 'n'.repeat(300)))
+    expect(codeOf(r)).toBe('export_failed')
+    expect(JSON.stringify(r)).not.toContain('nnn')
+    // 上一级不让写：同样是固定说明，也不留临时文件夹。
+    const locked = join(w.root, 'locked')
+    mkdirSync(locked)
+    chmodSync(locked, 0o555)
+    expect(codeOf(await w.archive.export('demo-bot', join(locked, 'out')))).toBe('export_failed')
     expect(readdirSync(w.root).filter((n) => n.startsWith('.'))).toEqual([])
   })
 
