@@ -117,6 +117,7 @@ import {
   taskEvidenceRecheckRequest,
   taskEvidenceView,
 } from './observation-protocol.ts'
+import { isOutcomeEventType } from './outcome-events.ts'
 import { deliveredInput, lenientInputs } from './pr-input.ts'
 import {
   prSubscriptionView,
@@ -1192,6 +1193,12 @@ export function toEventOut<E extends LedgerEvent | TaskEventOut>(
  * 本人以外的读者（唤醒、降级身份、节点……）读单条事件按不存在处理，事件流里跳过。
  */
 export function ownerOnlyEvent(event: { type: string; payload: unknown }): boolean {
+  // 成效快照含提交号和配置，日报可能汇集多个项目；只给本人读原始事件。
+  if (isOutcomeEventType(event.type)) return true
+  if (event.type === 'report.daily') {
+    const rows = (event.payload as { outcomes?: unknown } | undefined)?.outcomes
+    return Array.isArray(rows) && rows.length > 0
+  }
   const p = event.payload as { kind?: unknown; effect?: { kind?: unknown } } | undefined
   if (event.type === 'suggestion.created') return p?.kind === 'kb_diff'
   if (event.type === 'suggestion.approved') return p?.effect?.kind === 'kb_diff'

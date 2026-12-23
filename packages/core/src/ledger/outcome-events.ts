@@ -15,7 +15,6 @@ import { dateString, isCalendarDate, workspaceRef } from '../schema/common.ts'
 import {
   EXPECT_EVERY_MINUTES_MAX,
   EXPECT_EVERY_MINUTES_MIN,
-  MAX_SAMPLES_MAX,
   probeCriteriaDigestSchema,
   sourceSnapshot,
 } from '../sources/schema.ts'
@@ -24,7 +23,8 @@ import { taskId, timestamp } from './common.ts'
 /**
  * 成效的三种事件载荷（add-decision-outcomes design D3、D5、D6、D7）。
  *
- * 第 1 节只定形状：还没有并进 `eventPayloads`，账本不接受这些事件；第 4 节并进事件表、接写入收口。
+ * 第 1 节定形状；第 4 节并进 `eventPayloads`（作用域 workspace、写入者只许中枢），写入收口在
+ * `hub/src/ledger/outcome-checks.ts`。
  * 载荷里只有计数、日期、原因码、摘要与定下时的配置，**没有采样原文**（`value`、`fields`、`text`）。
  * `outcome.judged` 只存算不出来的东西：比例、合计、补判、应有次数都由 `outcomes/view.ts` 从计数和日期推出。
  * 这里的检查只看载荷自身是否自洽（重放只验结构）；与账本里其他事件的关系由第 4 节的写入收口核对。
@@ -43,6 +43,9 @@ export const OUTCOME_TASKS_MAX = 20
 export const OUTCOME_TIMEZONE_MAX = 64
 const TIMEZONE_RE = /^[A-Za-z0-9_+\-/]+$/
 
+// 这些模式也用于重放。标题、任务、推送间隔、度量、空档和日报行数等上限不能随新写入规则收紧。
+// 历史单日计数保留原上限，新写入另按当前单源保留上限核对。
+const LEDGER_DAY_SAMPLES_MAX = 100_000
 const count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)
 const codePoints = (s: string) => [...s].length
 
@@ -161,7 +164,7 @@ export const outcomeTalliedPayload = z
       ctx.addIssue({ code: 'custom', path: ['reasons'], message: '时区变了只记这一条' })
     }
     // 同一身份每次写完都裁到单源上限。这样 90 天合计再乘万分数仍是安全整数。
-    if (p.counted + p.unknown > MAX_SAMPLES_MAX) {
+    if (p.counted + p.unknown > LEDGER_DAY_SAMPLES_MAX) {
       ctx.addIssue({
         code: 'custom',
         path: ['counted'],
@@ -228,3 +231,43 @@ export const OUTCOME_EVENT_PAYLOADS = {
   'outcome.tallied': outcomeTalliedPayload,
   'outcome.judged': outcomeJudgedPayload,
 } as const
+export type OutcomeEventType = keyof typeof OUTCOME_EVENT_PAYLOADS
+export const isOutcomeEventType = (type: string): type is OutcomeEventType =>
+  Object.hasOwn(OUTCOME_EVENT_PAYLOADS, type)
+
+/** 作用域（D7）：都是决策所在项目，信封不带任务编号。 */
+export const OUTCOME_EVENT_SCOPES = {
+  'outcome.fixed': 'workspace',
+  'outcome.tallied': 'workspace',
+  'outcome.judged': 'workspace',
+} as const satisfies Record<OutcomeEventType, 'workspace'>
+
+/**
+ * 日报一批里判出的成效最多几行：判定只来自批前在测的度量，在测全部项目合计最多 20 项
+ * （与 `outcomes/fixability.ts` 的 `PENDING_OUTCOMES_MAX` 相同，测试核对两者一致）。
+ */
+export const REPORT_OUTCOMES_MAX = 20
+
+/**
+ * 日报的成效一行（D8）：这一批判出的一份度量。比例、补判、结论那句话都由计数推出，不存。
+ * 写入收口按编号与本批的 `outcome.judged` 一一对应，决策与标题对定下快照，结论与截断原因对判定。
+ */
+export const reportOutcomeRow = z.strictObject({
+  record: outcomeRecordId,
+  decision: decisionEntryId,
+  title: z.string().refine((t) => codePoints(t) >= 1 && codePoints(t) <= KB_TITLE_MAX, {
+    message: `标题要 1–${KB_TITLE_MAX} 个字`,
+  }),
+  verdict: z.enum(VERDICTS),
+  cut: z.enum(CUT_REASONS).optional(),
+})
+export type ReportOutcomeRow = z.infer<typeof reportOutcomeRow>
+
+/** 日报的成效一段：编号不能重复；旧日报和没有判定的日报没有这一段。 */
+export const reportOutcomes = z
+  .array(reportOutcomeRow)
+  .max(REPORT_OUTCOMES_MAX)
+  .refine((rows) => new Set(rows.map((r) => r.record)).size === rows.length, {
+    message: '成效编号不能重复',
+  })
+  .meta({ description: '这一批判出的成效，每份度量一行（达标也列）；没有判定时没有这一段' })

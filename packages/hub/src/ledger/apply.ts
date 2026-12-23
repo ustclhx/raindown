@@ -916,6 +916,30 @@ export function createApplier(db: Database): Applier {
           e.ts,
         )
         return
+      // 决策成效（add-decision-outcomes D7）：定下插入一行在测；判定把它改成已判。计数只在事件表里（按编号与日期唯一）。
+      case 'outcome.fixed': {
+        const p = e.payload
+        stmt(
+          `INSERT INTO outcomes (record, workspace, decision, state, judge_on, digest, fixed_seq,
+             fixed_json)
+           VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)`,
+        ).run(p.record, p.workspace, p.decision, p.judge_on, p.digest, e.seq, JSON.stringify(p))
+        return
+      }
+      case 'outcome.tallied':
+        return
+      case 'outcome.judged':
+        stmt(
+          `UPDATE outcomes SET state = 'judged', judged_seq = ?, verdict = ?, cut = ?, judged_json = ?
+           WHERE record = ?`,
+        ).run(
+          e.seq,
+          e.payload.verdict,
+          e.payload.cut ?? null,
+          JSON.stringify(e.payload),
+          e.payload.record,
+        )
+        return
       case 'hub.resumed':
       case 'hub.backup_done':
       case 'hub.rebuilt':

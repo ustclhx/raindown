@@ -21,6 +21,7 @@ import {
   withDeliverableDefaults,
 } from '../src/index.ts'
 import { MISSING_FIELD, VALID_PAYLOADS } from './fixtures/observation-events.ts'
+import { fixedOf, tallied } from './fixtures/outcome-events.ts'
 
 const ts = '2026-10-24T08:00:00.000Z'
 const contract = { goal: 'g', workspace: 'ws/product-res', role: 'developer', executor: 'fake' }
@@ -631,6 +632,24 @@ const samples: Record<
   },
   // 监测与分诊的 11 种新事件（add-observations-and-triage 1B）：载荷取 1A 的夹具，信封按作用域固定。
   ...observationSamples(),
+  // 决策成效的 3 种事件（add-decision-outcomes 4.1）：项目作用域，信封不带任务编号。
+  'outcome.fixed': {
+    valid: { workspace: 'ws/demo', payload: fixedOf() },
+    invalid: { workspace: 'ws/demo', task_id: 't_1', payload: fixedOf() },
+  },
+  'outcome.tallied': {
+    valid: { workspace: 'ws/demo', payload: tallied() },
+    invalid: { workspace: 'ws/demo', payload: { ...tallied(), value: 1 } },
+  },
+  'outcome.judged': {
+    valid: {
+      workspace: 'ws/demo',
+      payload: { record: 'oc-0123456789ab', verdict: 'met', judged_on: '2026-12-23' },
+    },
+    invalid: {
+      payload: { record: 'oc-0123456789ab', verdict: 'met', judged_on: '2026-12-23' },
+    },
+  },
 }
 
 /** 新事件的样例：合法取每种事件的第一份夹具，非法取缺字段的那份；信封按作用域收紧（D17）。 */

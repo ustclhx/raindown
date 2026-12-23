@@ -39,6 +39,10 @@ export {
 export { SKILL_FILE_NOTE } from './kb/skills.ts'
 export * from './ledger/index.ts'
 export * from './ops/index.ts'
+// 账本写入收口用（add-decision-outcomes 第 4 节）；第 5 节接线时再按需加。
+export { PENDING_OUTCOMES_MAX } from './outcomes/fixability.ts'
+export { checkJudgement } from './outcomes/judge.ts'
+export { measureDigest } from './outcomes/measure.ts'
 export type {
   MeasureField,
   MeasureRead,

@@ -182,9 +182,9 @@ measureRows(identity: SourceIdentity, from: number, to: number, now: number, fie
 
 ## 4. 账本接线（难，等 1 与第 5 步第 5、6 节）
 
-- [ ] 4.1 `core/src/ledger/events.ts`：三种事件并进 `eventPayloads`，作用域 workspace、写入者只许中枢；`bun run schemas:gen`。 本节一并接入 core/src/ledger/observation-events.ts 的日报 outcomes 可选模式，4.3 才能测试正反两种配对；5.2 负责实际生成。
-- [ ] 4.2 `hub/src/ledger/schema.ts`：投影表 `outcomes`（design D7 的列）、`(workspace, decision) WHERE state='pending'` 部分唯一索引、`(workspace, state, judge_on)` 索引、`events` 上 `outcome.tallied` 的（编号，日期）部分唯一索引；打开旧账本时建。
-- [ ] 4.3 `hub/src/ledger/apply.ts`、`store.ts`：写入收口按 design D7 表校验（用 1.4 的 `checkJudgement`），重放只验结构；投影由事件重建；读函数 `outcomeById`、`outcomesByWorkspace`、`pendingOutcomes`、`talliesOf(record)`、`fixedDigests(workspace, decision)`。验证：`decision-outcomes`"成效的账本事件"四个 Scenario；同一决策第二份在测被拒；同一写法只有截断判定时可再定下、有到期判定时被拒；计数日期在观察期外或这一天未结束被拒；重建投影前后逐行相同（先断言非空）；旧账本（没有这张表）打开后照常重放。 另验作用域与固定项目不同、坏数超过总数、同批重复、日报成效行与本批判定不一一对应、在测第 21 份，都整批回滚；判定载荷里出现比例或合计字段被模式拒绝。 另验格式合法但与度量及判定日不符的摘要、伪造判定日期、日报同编号但结论相反、截断夹带缺日，均整批回滚。
+- [x] 4.1 `core/src/ledger/events.ts`：三种事件并进 `eventPayloads`，作用域 workspace、写入者只许中枢；`bun run schemas:gen`。 本节一并接入 core/src/ledger/observation-events.ts 的日报 outcomes 可选模式，4.3 才能测试正反两种配对；5.2 负责实际生成。
+- [x] 4.2 `hub/src/ledger/schema.ts`：投影表 `outcomes`（design D7 的列）、`(workspace, decision) WHERE state='pending'` 部分唯一索引、`(workspace, state, judge_on)` 索引、`events` 上 `outcome.tallied` 的（编号，日期）部分唯一索引；打开旧账本时建。
+- [x] 4.3 `hub/src/ledger/apply.ts`、`store.ts`：写入收口按 design D7 表校验（用 1.4 的 `checkJudgement`），重放只验结构；投影由事件重建；读函数 `outcomeById`、`outcomesByWorkspace`、`pendingOutcomes`、`talliesOf(record)`、`fixedDigests(workspace, decision)`。验证：`decision-outcomes`"成效的账本事件"四个 Scenario；同一决策第二份在测被拒；同一写法只有截断判定时可再定下、有到期判定时被拒；计数日期在观察期外或这一天未结束被拒；重建投影前后逐行相同（先断言非空）；旧账本（没有这张表）打开后照常重放。 另验作用域与固定项目不同、坏数超过总数、同批重复、日报成效行与本批判定不一一对应、在测第 21 份，都整批回滚；判定载荷里出现比例或合计字段被模式拒绝。 另验格式合法但与度量及判定日不符的摘要、伪造判定日期、日报同编号但结论相反、截断夹带缺日，均整批回滚。
 
 **完成标准**：收口的每条拒绝各有一例与一个正向对照；账本里找不到 `value`、`fields`、`text` 的标记串（夹具故意把它们放进计数的输入）。
 
