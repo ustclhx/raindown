@@ -20,7 +20,6 @@ import {
   createCodexExecExecutor,
   createCodexOrcaExecutor,
   createFakeExecutor,
-  createPrMergeExecutor,
   IsolationProbeGate,
   isolationProbeLaunchWrapper,
   nodeHubClientFromHome,
@@ -90,8 +89,6 @@ export const nodeStartCommand = defineCommand({
         createCodexOrcaExecutor({ home, isolation }),
         createClaudeSdkExecutor({ home, isolation }),
         createCodexExecExecutor({ home, isolation }),
-        // 不调用模型，按确定性条件合并 PR（add-m1-supervisor D10）。
-        createPrMergeExecutor({ home }),
       ],
       // 外层 seatbelt 生效时才定期重试 mds 重置通知（开关关闭时不启动定时器）。
       isolationActive: seatbeltActive(isolation),

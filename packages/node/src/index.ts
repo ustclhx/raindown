@@ -137,10 +137,7 @@ export {
 export { classifyFake, createFakeExecutor, type FakeExecutorOptions } from './fake.ts'
 export {
   createGitHubCli,
-  type GhCheck,
-  type GhPrMergeState,
   type GhPrView,
-  type GhRun,
   type GitConfigPair,
   type GitHubCli,
   type GitHubCliOptions,
@@ -149,11 +146,9 @@ export {
   gitConfigEnv,
   originRepo,
   type PrRef,
-  type PrSnapshot,
   parsePrUrl,
   parseRemoteUrl,
   type RepoRef,
-  repoSpec,
   sameRepo,
   UNTRUSTED_CHECKOUT_ENV,
   untrustedCheckoutConfig,
@@ -242,20 +237,6 @@ export {
   parseLsofPorts,
   resolveOrcaPorts,
 } from './orca-ports.ts'
-export {
-  createPrMergeExecutor,
-  DEFAULT_PIPELINE_POLL_MS,
-  DEFAULT_PIPELINE_TIMEOUT_MS,
-  DEFAULT_RUN_DISCOVERY_MS,
-  evaluateChecks,
-  evaluateRuns,
-  MERGEABLE_RETRIES,
-  MERGEABLE_RETRY_MS,
-  MIN_MERGER_TIMEOUT_S,
-  PIPELINE_EVENTS,
-  PR_MERGE_EXECUTOR,
-  type PrMergeOptions,
-} from './pr-merge.ts'
 export {
   autoApprovedText,
   createPolicyPrecheck,

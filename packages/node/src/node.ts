@@ -1256,7 +1256,7 @@ class LeaseRunner {
           collected = undefined
           why = String(err)
         }
-        // 没有快照的任务之后不能走合并流程（中枢与 pr-merge 都只认快照），记下原因便于排查。
+        // 没有快照的任务之后不能走合并流程（中枢只认快照），记下原因便于排查。
         if (!collected) {
           this.env.logger.warn(`登记仓库 ${report.repo} 的快照没有采到（${why}），任务分支照常上报`)
         }

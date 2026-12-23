@@ -107,6 +107,15 @@ afterAll(() => {
   hub?.kill('SIGKILL')
 })
 
+test('node start 声明的执行器恰好是这四个', () => {
+  const [registered] = raindown('node', 'list').body.data.nodes
+  const names = ['claude-sdk', 'codex-exec', 'codex-orca', 'fake']
+  expect(registered.executors.map((e: { type: string }) => e.type).sort()).toEqual(names)
+  expect(registered.capabilities.filter((c: string) => c.startsWith('executor:')).sort()).toEqual(
+    names.map((n) => `executor:${n}`),
+  )
+})
+
 test('完成、卡住、取消', async () => {
   const done = createFake('done', { outcome: 'done', delay_ms: 200 })
   await waitStatus(done, 'done')
