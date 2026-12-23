@@ -5,6 +5,7 @@ import {
   formatValidationReport,
   RESEARCH_ACTIVE_MAX,
 } from '../packages/core/src/index.ts'
+import { EXPERIENCE_SECTION_MAX_BYTES } from '../packages/core/src/kb/experience.ts'
 import { NORMS_SECTION_MAX_BYTES } from '../packages/core/src/kb/norms.ts'
 import { DEFAULT_PATROL_STALE_DAYS, PATROL_KINDS } from '../packages/core/src/kb/patrol.ts'
 import {
@@ -20,6 +21,7 @@ import {
   TRUSTED_FILE_MAX_BYTES,
 } from '../packages/core/src/kb/schema.ts'
 import { SKILLS_PER_TASK_MAX } from '../packages/core/src/kb/skills.ts'
+import { CAPABILITIES } from '../packages/core/src/principals/types.ts'
 import { DEMO_ROLES } from './demo-observations.ts'
 
 /**
@@ -49,6 +51,7 @@ test('knowledge.md 里的数字和代码常量一致', () => {
     `最多 ${RESEARCH_ACTIVE_MAX} 条`,
     `保质期 ${RESEARCH_EXPIRES_MIN_DAYS} 到 ${RESEARCH_EXPIRES_MAX_DAYS} 天，缺省 ${RESEARCH_EXPIRES_DEFAULT_DAYS} 天`,
     `最近 ${EXPERIENCE_MAX_ITEMS} 张`,
+    `整节最多 ${EXPERIENCE_SECTION_MAX_BYTES} 字节`,
     `早于 ${DEFAULT_PATROL_STALE_DAYS} 天`,
     `到了 ${RESEARCH_ACTIVE_MAX} 条`,
   ]
@@ -68,12 +71,12 @@ test('knowledge.md 的巡检表和每一类巡检标题对得上', () => {
     .map((l) => l.match(/^(.+?)（\d+）：/)?.[1])
     .filter((t): t is string => Boolean(t))
   expect(titles).toHaveLength(PATROL_KINDS.length)
-  expect(
-    missing(
-      knowledge,
-      titles.map((t) => `| ${t} |`),
-    ),
-  ).toEqual([])
+  const table = knowledge.split('## 巡检：')[1]?.split('## 让一个角色')[0] ?? ''
+  const rows = table
+    .split('\n')
+    .filter((line) => line.startsWith('| '))
+    .slice(1)
+  expect(rows.map((line) => line.split('|')[1]?.trim())).toEqual(titles)
 })
 
 test('knowledge.md 写明了必须交代的几件事', () => {
@@ -93,9 +96,11 @@ test('knowledge.md 写明了必须交代的几件事', () => {
 test('prd 的按权限另开是六项并含 kb_research，角色文档的能力清单含新能力', () => {
   const prd = read('prd.md')
   expect(prd).toContain('按权限另开（共六项）')
-  expect(missing(prd, ['kb_propose', 'kb_research'])).toEqual([])
+  expect(CAPABILITIES).toHaveLength(6)
+  const row = prd.split('\n').find((line) => line.startsWith('| 按权限另开')) ?? ''
+  expect([...row.matchAll(/`(\w+)`/g)].map((m) => m[1]).sort()).toEqual([...CAPABILITIES].sort())
   for (const f of ['roles.md', 'hub-auth.md', 'agent-access.md']) {
-    expect(missing(read(f), ['kb_propose', 'kb_research'])).toEqual([])
+    expect(missing(read(f), [...CAPABILITIES])).toEqual([])
   }
 })
 
