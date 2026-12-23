@@ -99,13 +99,18 @@ export function createPrPassthrough(o: PrPassthroughOptions) {
   }
 
   /** 没有任务接手的名单内评论交给本人；重复处理同一条评论不会再写一条。 */
-  function toInbox(event: EventOf<'pr.event'>, workspace: string, cause: PrCommentCause) {
+  function toInbox(
+    items: EventInput[],
+    event: EventOf<'pr.event'>,
+    workspace: string,
+    cause: PrCommentCause,
+  ) {
     const taskId = cause.kind === 'no_subscriber' ? undefined : cause.task_id
     if (ledger.getInboxItem(prCommentItemId(event.seq, taskId))) return
-    append([prCommentItem(event, workspace, cause)], '收件箱条目')
+    items.push(prCommentItem(event, workspace, cause))
   }
 
-  async function handle(event: EventOf<'pr.event'>) {
+  async function handle(event: EventOf<'pr.event'>, items: EventInput[]) {
     const workspace = event.workspace
     if (!workspace) return
     const p = event.payload
@@ -183,10 +188,10 @@ export function createPrPassthrough(o: PrPassthroughOptions) {
     }
     if (request) {
       for (const r of rejected) {
-        toInbox(event, workspace, { kind: 'resume_rejected', ...r })
+        toInbox(items, event, workspace, { kind: 'resume_rejected', ...r })
         taken = true
       }
-      if (!taken) toInbox(event, workspace, { kind: 'no_subscriber' })
+      if (!taken) toInbox(items, event, workspace, { kind: 'no_subscriber' })
     }
   }
 
@@ -196,18 +201,20 @@ export function createPrPassthrough(o: PrPassthroughOptions) {
     chain = chain
       .then(async () => {
         if (stopped) return
-        await handle(event)
+        const items: EventInput[] = []
+        await handle(event, items)
         if (stopped) return
-        // 持久化检查点：已处理到这条事件。
+        // 条目和检查点一起写，避免停机后按新的订阅或恢复额度再次分发。
         append(
           [
+            ...items,
             {
               type: 'pr.dispatched',
               workspace: event.workspace as string,
               payload: { pr_event_seq: event.seq },
             },
           ],
-          '直通检查点',
+          '收件箱条目与直通检查点',
         )
       })
       .catch((error: unknown) => o.logger?.warn('PR 直通失败', String(error)))

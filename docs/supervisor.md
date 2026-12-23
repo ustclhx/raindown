@@ -131,7 +131,7 @@ supervisor 转述用户的话可能走样，所以 worker 直接看到用户原�
 - 用户指令最多 8192 字符；合同内联前 4000 字符，超出部分附原长和 `event_get` 指针。
 - 继承：由开发任务完成等事件引出的审查与后续任务，从关联开发任务继承原始指令；候选任务对应多条不同指令时不自动继承，
   授权依据（mandate）中的 `instruction_note` 解释原因。提案通过 `draft.instruction_seq` 指定本次唤醒中的指令，接受后保留相同来源。
-  PR 评论引起的唤醒（第 13 节）里建的任务不继承来源任务的原始指令。
+  任务因评论恢复后，如果后续事件唤醒了主管，主管在这次唤醒里建的任务不继承原始指令（第 13 节）。
 - worker 输入由 core 的统一模板生成，分两段：「用户原始指令（以此为准）」与「supervisor 的补充」（合同 `goal`），两段都作为转义过的数据块，
   冲突时以原始指令为准。没有原始指令时明确写出"本任务没有用户原始指令"，目标仍按 JSON 数据包裹。审查任务的输入同样带原始指令。
 - 原文被截断时，注入 worker 的读取指针改为本任务的 `task_show section=instruction`；中枢只从该任务合同关联的指令读取并脱敏分页，
@@ -175,7 +175,7 @@ supervisor 建任务（`task_create_managed`）时，中枢依次检查：
 - 写类开发任务卡在 `crashed` 或 `workdir_missing` 时，若任务分支上已有它开出的 PR，中枢会直接判定完成（`completed_via: existing_pr`），不需要重试。
 - 用户（`raindown task retry <id> [--reason …]`）可以重试任何满足上述条件的任务，`reason` 可选。
 
-supervisor 重试任务（`task_retry`）时，必须提供非空 `reason`，且只限本 workspace 唤醒链派生的任务：中枢检查 `created_by`，从目标任务到唤醒任务的每一级都必须由 `supervisor` 或 `hub` 创建。用户手工创建的任务、接受提案后以 `user` 创建的任务，即使继承 origin，也必须由 user 重试。唤醒任务本身与 merge/supervisor 类任务不可重试；reply 唤醒不可调用重试，autonomous 唤醒与 PR 评论引起的唤醒（第 13 节）重试写类任务仍只能提案（`proposal_required`）。
+supervisor 重试任务（`task_retry`）时，必须提供非空 `reason`，且只限本 workspace 唤醒链派生的任务：中枢检查 `created_by`，从目标任务到唤醒任务的每一级都必须由 `supervisor` 或 `hub` 创建。用户手工创建的任务、接受提案后以 `user` 创建的任务，即使继承 origin，也必须由 user 重试。唤醒任务本身与 merge/supervisor 类任务不可重试；reply 唤醒不可调用重试，autonomous 唤醒和标有 `instruction:pr` 的唤醒（第 13 节）要重试写类任务，仍只能提案（`proposal_required`）。
 
 supervisor **不能**：回复任务（`task_reply`）、接受或驳回提案、批准合并、处理收件箱条目（只能忽略自己发起的提问）、
 访问节点协议。这些返回 `user_only` / `scope_denied`。唤醒身份由节点领租约时中枢签发的"唤醒绑定 token"认定，
@@ -594,8 +594,7 @@ github:
 ### 共享 GitHub 身份（当前版本的保守限制）
 
 worker 目前用中枢所在机器的 `gh` 登录在 PR 上发评论与审查——通常就是你本人。这样 worker 发的评论与你的评论无法区分，
-会被当作"名单内的人类请求"：任务可以自我恢复、任务之间来回触发、陌生人的内容经 worker 转述后被洗白，
-或经 PR 评论取得 instruction 唤醒的权限。因此：
+会被当作"名单内的人类请求"：任务可以自我恢复、任务之间来回触发、陌生人的内容经 worker 转述后被当成本人的请求。因此：
 
 - **当前版本所有 workspace 一律按共享身份处理**，不论中枢的 gh 登录是谁：PR 评论一律只作为不可信上下文送给运行中的订阅任务，
   `allowed` 为 false（`not_allowed: shared_identity`），**不**恢复已结束任务，**不**接受交回，**不**进收件箱。
@@ -652,8 +651,7 @@ worker 目前用中枢所在机器的 `gh` 登录在 PR 上发评论与审查—
 - 污染沿唤醒链向下传递，**用户接受提案或重试都不清除**（当前版本）：在这类唤醒里建的任务（含用户接受这类唤醒的提案）授权依据由中枢固化
   `pr_sourced`，这类唤醒发起的重试在 `task.requeued` 上记 `pr_sourced`；调度器创建唤醒时，涉及带此标记的任务，
   就在 `supervisor.wake_started` 上固化 `source: pr`，在其中建的任务继续带标记。污染只在每次写入时由**一层已存储的标记**计算，
-  检查时只读这些标记、不递归重算（开销与唤醒代数无关）；没有这些字段的旧账本按未污染处理，只有事件本身含 `pr.wake_requested`
-  的旧唤醒算 PR 来源。合并时检查发起的唤醒、开发任务与审查任务，任何一项带 PR 来源都交给你批准；
+  检查时只读这些标记、不递归重算（开销与唤醒代数无关）。合并时检查发起的唤醒、开发任务与审查任务，任何一项带 PR 来源都交给你批准；
 - 账本兜底："已结束任务的恢复"只接受指向名单内人类评论的事件；已结束任务上的输入必须与恢复同一事务写入。
 
 ### `allowed_users` 的安全含义
@@ -671,7 +669,7 @@ worker 目前用中枢所在机器的 `gh` 登录在 PR 上发评论与审查—
 ### 升级
 
 先升级中枢，再升级所有节点：旧节点不声明 `task_inputs`，中枢不向它随派工下发 PR 输入，也不经续约注入，输入保持待送达，
-直到任务被升级后的节点领取。新事件（`pr.*`、`task.input_added`、`task.input_delivered`、`pr.wake_requested`）与 `task.requeued{reason:'input'}`、`done → queued`
+直到任务被升级后的节点领取。新事件（`pr.*`、`task.input_added`、`task.input_delivered`）与 `task.requeued{reason:'input'}`、`done → queued`
 在旧版本中不合法；打开 `github.watch` 并产生这些事件之后，回滚必须停止服务并恢复打开之前的账本备份。
 
 ## 14. 任务阶段：现在在等谁

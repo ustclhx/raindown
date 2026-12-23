@@ -413,3 +413,24 @@ describe('config/channels.yaml 与进度文件', () => {
 test('ChannelError 分类辅助', () => {
   expect(channelErrorKind(new ChannelError('x', 'permanent'))).toBe('permanent')
 })
+
+test('单条与合并的评论提醒都把原文单独引用，只有忽略按钮', () => {
+  const comment = item({
+    source: 'pr_comment',
+    level: 'decide',
+    actions: [],
+    text: '处理办法\n\n评论内容：\n<b>说明</b> https://example.org',
+  })
+  for (const message of [
+    { kind: 'item', item: comment },
+    { kind: 'batch', items: [comment] },
+  ] satisfies ChannelMessage[]) {
+    const rendered = renderTelegramMessage(message, id)
+    expect(rendered.text).toContain(
+      '<pre>评论内容：\n&lt;b&gt;说明&lt;/b&gt; https://example.org</pre>',
+    )
+    expect(rendered.reply_markup.inline_keyboard.flat().map((b) => b.callback_data)).toEqual([
+      'i:16:dismiss',
+    ])
+  }
+})

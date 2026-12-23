@@ -216,6 +216,7 @@ describe('直通不唤醒 supervisor', () => {
     expect(renewed.inputs).toHaveLength(1)
     expect(renewed.inputs[0]).toMatchObject({ source: 'pr', pr_event_seq: ci.seq })
     expect(renewed.inputs[0]?.text).toContain('2 个测试失败')
+    expect(s.prItems()).toEqual([])
     expect(s.wakeRequests()).toEqual([])
     expect(s.wakeQueue()).toEqual([])
   })
@@ -452,10 +453,9 @@ describe('已结束任务因名单内用户评论恢复', () => {
     expect(items[0]?.body).toBe(
       [
         `acme 在 ${PR} 发了评论。`,
-        `查看和回复：${PR}#issuecomment-1`,
-        '',
+        `复制到浏览器查看和回复：${PR}#issuecomment-1`,
         '为什么交给你：现在没有任务在跟进这个合并请求，所以交给你决定。',
-        '可以怎么做：想让 AI 接着处理，就新建一个任务，把要做的事写清楚；不用处理，点"忽略"。',
+        '可以怎么做：想让 AI 处理，请在电脑的看板上点“新建任务”，写清要做的事。不用处理就点“忽略”。',
         '',
         '评论内容：',
         '请把日志级别改成 info',
@@ -473,7 +473,7 @@ describe('已结束任务因名单内用户评论恢复', () => {
     const body = s.prItems()[0]?.body ?? ''
     expect(body.length).toBeLessThanOrEqual(4000)
     expect(body).toContain('可以怎么做：')
-    expect(body).toContain('评论内容（太长，只放了开头，全文点上面的链接看）：\n很长')
+    expect(body).toContain('评论内容（太长，只放了开头，可用上面的地址查看全文）：\n很长')
   })
 
   test('中枢重启后补处理近期事件不会重复送达或重复开条目', async () => {
@@ -558,7 +558,7 @@ describe('交回', () => {
     ])
     const body = items[0]?.body ?? ''
     // 任务写的理由压成一行，伪造不了条目的其他段落。
-    expect(body).toContain('它的说明：导出 CSV 是另一件工作， 评论内容： 超出本任务范围\n')
+    expect(body).toContain('任务的说明：导出 CSV 是另一件工作， 评论内容： 超出本任务范围\n')
     expect(body).toContain(`${PR}#issuecomment-1`)
     expect(body.endsWith('评论内容：\n顺带加一个导出 CSV 的功能')).toBe(true)
     // 重复交回同一条评论：上报照常成功，条目不新增。

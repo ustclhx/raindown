@@ -336,3 +336,53 @@ test('检查点只推进到第一个缺口：处理失败的事件在重启后�
   expect(inputs.map((x) => (x.payload as { pr_event_seq: number }).pr_event_seq)).toEqual([a.seq])
   expect(s.ledger.prDispatchedUpTo()).toBe(b.seq)
 })
+
+test('交给本人后立刻停机，过了恢复上限的时段再启动也不把同一条评论交给任务', async () => {
+  const s = await setup({ watch: true, resume_per_day: 1 })
+  s.doneTask('t1')
+  await s.comment()
+  s.finish('t1', 2)
+  const off = s.ledger.subscribe((event) => {
+    if (event.type === 'inbox.item_created') void s.stopPassthrough()
+  })
+  const e = await s.comment()
+  off()
+  const id = `prc.${e.seq}.t1`
+  expect(s.ledger.getInboxItem(id)?.state).toBe('open')
+  s.advance(86_400_001)
+  await s.restart()
+  expect(s.ledger.getTask('t1')?.status).toBe('done')
+  expect(s.ledger.taskHasPrInput('t1', e.seq)).toBe(false)
+  expect(s.ledger.prIsDispatched(e.seq)).toBe(true)
+})
+
+test('条目刚写完停机，忽略并退订后重启不会另开无人接收的条目', async () => {
+  const s = await setup()
+  s.doneTask('t1')
+  const off = s.ledger.subscribe((event) => {
+    if (event.type === 'inbox.item_created') void s.stopPassthrough()
+  })
+  const e = await s.comment({ pr_state: 'closed' })
+  off()
+  must(
+    s.ledger.appendMany(
+      [
+        {
+          type: 'inbox.item_closed',
+          workspace: WS,
+          task_id: 't1',
+          payload: { item_id: `prc.${e.seq}.t1`, reason: 'dismissed' },
+        },
+        {
+          type: 'pr.unsubscribed',
+          workspace: WS,
+          task_id: 't1',
+          payload: { pr: PR, reason: 'user' },
+        },
+      ],
+      { actor: 'user' },
+    ),
+  )
+  await s.restart()
+  expect(s.ledger.listInboxItems({ state: 'open' }).length).toBe(0)
+})

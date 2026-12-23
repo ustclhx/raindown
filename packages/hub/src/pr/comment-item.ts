@@ -16,7 +16,7 @@ export type PrCommentCause =
 /** 任务说明的上限。 */
 const REASON_MAX = 1000
 
-const NEW_TASK = '想让 AI 接着处理，就新建一个任务，把要做的事写清楚；不用处理，点"忽略"。'
+const NEW_TASK = '想让 AI 处理，请在电脑的看板上点“新建任务”，写清要做的事。不用处理就点“忽略”。'
 
 export const prCommentItemId = (prEventSeq: number, taskId?: string) =>
   `prc.${prEventSeq}${taskId ? `.${taskId}` : ''}`
@@ -36,8 +36,7 @@ function wording(cause: PrCommentCause, number: string) {
     case 'handback':
       return {
         title: `合并请求 #${number} 的评论，任务认为不归它做`,
-        // 任务写的文字压成一行，不能伪造条目的其他段落。
-        why: `任务 ${cause.task_id} 看过这条评论，认为超出了它要做的事，没有照做。它的说明：${clipText(cause.reason.replace(/\s+/g, ' ').trim(), REASON_MAX)}`,
+        why: `任务 ${cause.task_id} 看过这条评论，认为超出了它要做的事，没有照做。`,
       }
   }
 }
@@ -52,16 +51,19 @@ export function prCommentItem(
   const { title, why } = wording(cause, p.pr.split('/').at(-1) ?? '')
   const facts = [
     `${p.actor} 在 ${p.pr} 发了评论。`,
-    `查看和回复：${p.url}`,
-    '',
+    `复制到浏览器查看和回复：${p.url}`,
     `为什么交给你：${why}`,
     `可以怎么做：${NEW_TASK}`,
+    // 第一个空行后都是引用的文字，网页和 Telegram 分开显示。
     '',
+    ...(cause.kind === 'handback'
+      ? [`任务的说明：${clipText(cause.reason.replace(/\s+/g, ' ').trim(), REASON_MAX)}`]
+      : []),
     '',
   ].join('\n')
   // 渠道从正文末尾截断：评论原文放最后，只占剩下的长度，前面的话不会被挤掉。
   const label = '评论内容：\n'
-  const clippedLabel = '评论内容（太长，只放了开头，全文点上面的链接看）：\n'
+  const clippedLabel = '评论内容（太长，只放了开头，可用上面的地址查看全文）：\n'
   const room = INBOX_BODY_MAX - facts.length - clippedLabel.length
   const clipped = p.text.length > room || (p.chars ?? 0) > p.text.length
   return {
