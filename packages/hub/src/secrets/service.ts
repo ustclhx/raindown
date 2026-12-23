@@ -60,7 +60,7 @@ export interface HubSecrets {
   status(): SecretsStatus
   /**
    * 角色叫醒方式引用的密钥诊断（add-bot-access D17），查询时计算：`refs` 是此刻合法角色文件里
-   * `wake.authorization` 的路径。密钥库是否初始化现看文件在不在；`last_load` 取上次解密的结果；
+   * `wake.url` 与 `wake.authorization` 引用的路径。密钥库是否初始化现看文件在不在；`last_load` 取上次解密的结果；
    * 缺失按内存里的路径名单判断（首次解密就失败时没有旧值，全部算缺失）。不改共享的 `status()`。
    */
   wakeSecrets(refs: readonly { role: string; path: string }[]): WakeSecretsStatusData

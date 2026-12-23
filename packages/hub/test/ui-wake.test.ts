@@ -385,6 +385,71 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
   })
 })
 
+describe('整条网址存在密钥库里（add-secret-wake-url）', () => {
+  test('地址填 secret:// 位置、不选带不带密钥就能保存；两处都取不到时各提示一条；填错时保留填的位置', async () => {
+    const { h, web } = await hubWithReceiver({}, () => undefined)
+    const form = await web.get('/ui/roles/aa')
+    const saved = await web.post('/ui/roles/aa', {
+      ...base('aa', { can: 'task_create' }),
+      wake_mode: 'url',
+      wake_url: 'secret://bots/demo',
+    })
+    expect(
+      isDeepStrictEqual(await wakeOfFile(h, 'aa'), {
+        url: 'secret://bots/demo',
+        pickup_minutes: 15,
+      }),
+    ).toBe(true)
+    const plain = (html: string) => section(html, 'wake').replace(/<\/?code[^>]*>/g, '')
+    const one = await web.get('/ui/roles/aa')
+    checks({
+      表单说明怎么填: plain(form.html).includes('raindown secrets set bots/demo'),
+      保存成功: saved.status === 303,
+      写明网址存在哪: plain(one.html).includes('secret://bots/demo 里存的网址'),
+      网址取不到有提示: one.html.includes('data-wake-secret-field="url"'),
+      没有第二条提示: !one.html.includes('data-wake-secret-field="authorization"'),
+      写的是网址的位置: plain(one.html).includes('网址存放的位置 secret://bots/demo 现在取不到值'),
+    })
+    const both = await web.post('/ui/roles/aa', {
+      ...base('aa', { can: 'task_create' }),
+      wake_mode: 'url',
+      wake_url: 'secret://bots/demo',
+      wake_auth_kind: 'secret',
+      wake_auth: 'secret://bots/hook',
+    })
+    const two = await web.get('/ui/roles/aa')
+    checks({
+      两个引用能一起存: both.status === 303,
+      网址一条: two.html.includes('data-wake-secret-field="url"'),
+      密钥一条: two.html.includes('data-wake-secret-field="authorization"'),
+    })
+    const tried = await web.post('/ui/roles/aa/wake-test')
+    const result = await web.get(tried.location ?? '')
+    checks({ 试一次说的是网址: plain(result.html).includes('取不到这个角色的网址') })
+
+    // 等待时长填错：两处填的位置都留在输入框里；位置写错时说明怎么写，不回显。
+    const minutes = await web.post('/ui/roles/aa', {
+      ...base('aa', { can: 'task_create' }),
+      wake_mode: 'url',
+      wake_url: 'secret://bots/demo',
+      wake_auth_kind: 'secret',
+      wake_auth: 'secret://bots/hook',
+      pickup_minutes: 'x',
+    })
+    const typo = await web.post('/ui/roles/aa', {
+      ...base('aa', { can: 'task_create' }),
+      wake_mode: 'url',
+      wake_url: 'secret://https://bot.example/hook/abcdef',
+    })
+    checks({
+      地址留着: /name="wake_url"[^>]*value="secret:\/\/bots\/demo"/.test(minutes.html),
+      密钥位置留着: /name="wake_auth"[^>]*value="secret:\/\/bots\/hook"/.test(minutes.html),
+      位置写错被拒: typo.status === 422 && plain(typo.html).includes('后面要是密钥库里的位置'),
+      位置写错不回显: !typo.html.includes('abcdef'),
+    })
+  })
+})
+
 describe('项目多、参数多的一次提交', () => {
   test('64 个项目加 15 个参数能保存；第 16 个参数明确被拒（命令最多 15 个参数），文件不变', async () => {
     const { h, web } = await hubWithReceiver({}, () => undefined)
@@ -814,7 +879,7 @@ describe('网页说法与各状态（第 6 节文案定稿）', () => {
     checks({
       保存后落在叫醒一节: !!secretSaved.location?.endsWith('#wake'),
       叫醒一节顶上写已保存: section(savedPage.html, 'wake').includes('data-wake-saved'),
-      没有发出: missingHtml.html.includes('试了一次叫醒（调用地址）：没有发出，取不到密钥。'),
+      没有发出: missingHtml.html.includes('试了一次叫醒（调用地址）：没有发出。'),
       现在的设置写带密钥: wakeText.includes('带密钥（取 secret://wake/aa 里存的值）'),
       提示怎么存: wakeText.includes('密钥位置 secret://wake/aa 现在取不到值'),
       接收端没收到: rx.count('aa') === 0,

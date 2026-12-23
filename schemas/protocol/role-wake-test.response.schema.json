@@ -45,7 +45,7 @@
               "pattern": "^signal_SIG[A-Z0-9]+$"
             }
           ],
-          "description": "ok 成功；http_<码> 地址回了非 2xx；redirect_refused 地址要求跳转（不跟随）；timeout 超时；unreachable 连不上；secret_missing 鉴权密钥取不到；exit_<码> 命令非零退出；signal_<名> 命令被信号结束；spawn_failed 命令起不来；skipped 已无需通知"
+          "description": "ok 成功；http_<码> 地址回了非 2xx；redirect_refused 地址要求跳转（不跟随）；timeout 超时；unreachable 连不上；secret_missing 登记的网址或鉴权密钥取不到或不能用；exit_<码> 命令非零退出；signal_<名> 命令被信号结束；spawn_failed 命令起不来；skipped 已无需通知"
         },
         "duration_ms": {
           "type": "integer",

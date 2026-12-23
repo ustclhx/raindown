@@ -47,6 +47,7 @@ import {
   UNAVAILABLE_KNOWLEDGE,
   type WakeSecretsStatusData,
   wakeSecretPath,
+  wakeSecretRefs,
   wakeTestHint,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
@@ -212,7 +213,7 @@ const wakeWords = (text: string) =>
 
 /** 编辑函数（applyWakeEdit）的用法错误写的是命令行选项；网页只会因为没选鉴权走到这里。 */
 const WAKE_USAGE_TEXT =
-  '选了“收通知：调用一个地址”时，请选要不要带密钥：不带密钥，或者带密钥并填 secret:// 开头的存放位置。'
+  '选了“收通知：调用一个地址”时，请选要不要带密钥：不带密钥，或者带密钥并填 secret:// 开头的存放位置。地址本身填的是 secret:// 开头的位置时，不用选。'
 
 /** 规则问题的路径（`automation.0.when.source`）→ 页面上的哪一项。 */
 const RULE_ITEM_TEXT = new Map([
@@ -741,22 +742,23 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     return { prompt: trialPrompt(trial.main_task_id), stopped: null, mustRerun: false }
   }
 
-  /** 这个角色的鉴权引用此刻取不取得到：读本人视图 `wake_secrets` 的同一个计算，只看这一条引用。 */
-  const wakeSecretState = (id: string, wake: ShowRoleWake): WakeSecretState | null => {
-    if (!wake || !('url' in wake) || wake.authorization === undefined || !deps.wakeSecrets) {
-      return null
-    }
-    const path = wakeSecretPath(wake.authorization)
-    if (path === null) return null
-    const status = deps.wakeSecrets([{ role: id, path }])
-    const shownPath = hide(path)
-    if (status.missing.some((m) => m.role === id && m.path === path)) {
-      return {
-        state: status.library === 'not_initialized' ? 'not_initialized' : 'missing',
-        path: shownPath,
+  /** 这个角色引用的网址与密钥此刻取不取得到：读本人视图 `wake_secrets` 的同一个计算，逐条引用各报各的。 */
+  const wakeSecretStates = (id: string, wake: ShowRoleWake): WakeSecretState[] => {
+    const refs = wakeSecretRefs(wake)
+    if (refs.length === 0 || !deps.wakeSecrets) return []
+    const status = deps.wakeSecrets(refs.map(({ path }) => ({ role: id, path })))
+    return refs.flatMap(({ field, path }): WakeSecretState[] => {
+      const shown = { field, path: hide(path) }
+      if (status.missing.some((m) => m.role === id && m.path === path)) {
+        return [
+          {
+            state: status.library === 'not_initialized' ? 'not_initialized' : 'missing',
+            ...shown,
+          },
+        ]
       }
-    }
-    return status.last_load === 'failed' ? { state: 'load_failed', path: shownPath } : null
+      return status.last_load === 'failed' ? [{ state: 'load_failed', ...shown }] : []
+    })
   }
 
   /**
@@ -886,15 +888,18 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         ? {
             ...hideAll({ current: currentWake, recent: recent_wakes }),
             // "secret://<路径>" 整串会被疑似密钥的规则当成赋值换掉；它只是存放位置，这里按路径单独过一遍再显示。
-            ...(currentWake && 'url' in currentWake && currentWake.authorization !== undefined
+            ...(currentWake && 'url' in currentWake
               ? {
                   current: {
-                    ...hideAll(currentWake),
-                    authorization: shownSecretRef(currentWake.authorization),
+                    ...currentWake,
+                    url: shownSecretRef(currentWake.url),
+                    ...(currentWake.authorization === undefined
+                      ? {}
+                      : { authorization: shownSecretRef(currentWake.authorization) }),
                   },
                 }
               : {}),
-            secret: wakeSecretState(id, currentWake),
+            secrets: wakeSecretStates(id, currentWake),
             form: extra.wakeForm ?? emptyWakeForm(),
             problems: extra.wakeProblems ?? [],
           }
@@ -1062,12 +1067,14 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       error !== null &&
       Array.isArray((error.details as { problems?: unknown } | undefined)?.problems) &&
       (error.details as { problems: { path?: unknown }[] }).problems.some((p) => p?.path === 'wake')
-    const keep = (v: string) => (!flagged && hide(v) === v ? v : '')
+    // 合法的 secret:// 位置不是密钥本身，按路径判断要不要清空。
+    const safe = (v: string) => hide(wakeSecretPath(v) ?? v) === (wakeSecretPath(v) ?? v)
+    const keep = (v: string) => (!flagged && safe(v) ? v : '')
     return {
       ...w,
       pickup_minutes: /^\d{1,6}$/.test(w.pickup_minutes) ? w.pickup_minutes : '',
       url: keep(w.url),
-      auth: hide(w.auth) === w.auth ? w.auth : '',
+      auth: safe(w.auth) ? w.auth : '',
       command: keep(w.command),
       args: flagged ? [] : w.args.map((a) => (hide(a) === a ? a : '')),
     }
@@ -1209,7 +1216,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         result: outcome.result,
         duration_ms: outcome.duration_ms,
         // 与接口同一句排查提示；网页上把"中枢"写成 Raindown。
-        hint: webWording(wakeTestHint(outcome.method, outcome.result, outcome.secret_reason)),
+        hint: webWording(wakeTestHint(outcome.method, outcome.result, outcome)),
       },
     })
     return c.redirect(`${roleHref(id, ticket)}#wake`, 303)

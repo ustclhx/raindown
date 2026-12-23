@@ -29,6 +29,7 @@ import {
   wakeNotificationBody,
   wakeRecentRecord,
   wakeResultCode,
+  wakeSecretRefs,
   wakeTargets,
 } from '../src/index.ts'
 import { doctorOptions } from './doctor-helpers.ts'
@@ -154,6 +155,25 @@ describe('角色文件里的叫醒方式（D7）', () => {
     expect(at(2048).length).toBeGreaterThan(2048)
     expect(problemsOf({ url: at(2048) })).toEqual([])
     expect(problemsOf({ url: at(2049) }).map((p) => p.path)).toEqual(['url'])
+  })
+
+  test('地址可以是 secret:// 引用，能和鉴权引用一起写；引用写错时说明怎么写、不回显', () => {
+    expect(problemsOf({ url: 'secret://bots/demo' })).toEqual([])
+    expect(problemsOf({ url: 'secret://bots/demo', authorization: 'secret://bots/hook' })).toEqual(
+      [],
+    )
+    const tail = 'https://bot.example/hook/abcdef'
+    for (const url of [
+      'secret://',
+      `secret://${tail}`,
+      'SECRET://bots/demo',
+      'x secret://bots/a',
+    ]) {
+      const problems = problemsOf({ url })
+      expect(problems.map((p) => p.path)).toEqual(['url'])
+      expect(problems[0]?.message.includes('abcdef')).toBe(false)
+    }
+    expect(problemsOf({ url: `secret://${tail}` })[0]?.message).toContain('secret://bots/demo')
   })
 
   test('url 与 command 恰好一个；authorization 不能单独跟 command', () => {
@@ -501,6 +521,30 @@ describe('叫醒引用的密钥：doctor 区分四种情况（D17）', () => {
     expect(never?.message.includes('密钥库未初始化')).toBe(true)
   })
 
+  test('只有地址是引用时也查；两个引用都缺时两条都报', async () => {
+    writeFileSync(
+      file('aa'),
+      stringify({
+        ...BASE,
+        wake: { url: 'secret://bots/demo', authorization: 'secret://bots/hook' },
+      }),
+    )
+    const loaded = await loadPrincipal(home, 'aa')
+    const refs = loaded.ok ? wakeSecretRefs(loaded.data.wake) : []
+    expect(refs).toEqual([
+      { field: 'url', path: 'bots/demo' },
+      { field: 'authorization', path: 'bots/hook' },
+    ])
+    const missing = refs.map(({ path }) => ({ role: 'aa', path }))
+    const both = await run(status({ library: 'initialized', last_load: 'ok', missing }))
+    expect(both?.message).toContain('secret://bots/demo（角色 aa）、secret://bots/hook（角色 aa）')
+    writeFileSync(file('aa'), stringify({ ...BASE, wake: { url: 'secret://bots/demo' } }))
+    const one = await run(
+      status({ library: 'initialized', last_load: 'ok', missing: missing.slice(0, 1) }),
+    )
+    expect(one?.message).toContain('缺少 secret://bots/demo（角色 aa）')
+  })
+
   test('没有角色登记鉴权引用时不查中枢，也没有这一项；命令参数里像引用的文字不算', async () => {
     writeFileSync(
       file('aa'),
@@ -605,6 +649,20 @@ describe('applyWakeEdit（D7 的编辑语义，函数层）', () => {
           wake_no_auth: true,
         }),
       ),
+    ).toBe('usage:invalid_arguments')
+  })
+
+  test('地址是 secret:// 引用：可以不写鉴权（就是不带），也可以带；两个鉴权选项不能一起写', () => {
+    const wake_url = 'secret://bots/demo'
+    const bare = { url: wake_url, pickup_minutes: 20 }
+    expect(value(applyWakeEdit(url, { wake_url }))).toEqual(bare)
+    expect(value(applyWakeEdit(url, { wake_url, wake_no_auth: true }))).toEqual(bare)
+    expect(value(applyWakeEdit(url, { wake_url, wake_auth: 'secret://bots/hook' }))).toEqual({
+      ...bare,
+      authorization: 'secret://bots/hook',
+    })
+    expect(
+      code(applyWakeEdit(url, { wake_url, wake_auth: 'secret://bots/hook', wake_no_auth: true })),
     ).toBe('usage:invalid_arguments')
   })
 

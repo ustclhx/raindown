@@ -15,7 +15,7 @@
 | Bun | 1.4 或更高 | 必须。Raindown 靠它运行 |
 | git | 2.28 或更高 | 必须。设置和知识都用它留历史 |
 | gitleaks | 8.19.0 或更高 | 必须。保存之前检查有没有误写进密钥 |
-| sops、age | — | 要存密钥时才装：叫醒 bot 时要带鉴权，或者用 Telegram 推送。见 [密钥](secrets.md) |
+| sops、age | — | 要存密钥时才装：叫醒 bot 要带鉴权、或平台给的网址本身就是钥匙，或者用 Telegram 推送。见 [密钥](secrets.md) |
 
 ```sh
 brew install oven-sh/bun/bun git gitleaks

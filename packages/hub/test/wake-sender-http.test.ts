@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
-import { type WakeConfig, type WakeTrigger, wakeRecentRecord } from '@raindown/core'
+import { type WakeConfig, type WakeTrigger, wakeRecentRecord, wakeTestHint } from '@raindown/core'
 import { createWakeSender, type WakeSenderOptions } from '../src/wake/sender.ts'
 import { headerValues, startReceiver, type TestServer } from './wake-test-servers.ts'
 
@@ -170,6 +170,73 @@ describe('鉴权值（D10）', () => {
       false,
     ])
     expect(r.received.length).toBe(2)
+  })
+
+  test('整条网址取自密钥库：值不能用时都不发，返回与提示分得清是网址还是鉴权密钥，都不带值', async () => {
+    let sent = 0
+    let store: Record<string, string | null> = {}
+    const s = sender(
+      () => ({
+        url: 'secret://bots/demo',
+        authorization: 'secret://bots/hook',
+        pickup_minutes: 15,
+      }),
+      {
+        secret: (path) => store[path],
+        transport: {
+          url: async () => {
+            sent++
+            return 'ok'
+          },
+          command: () => {
+            throw new Error('不该运行命令')
+          },
+        },
+      },
+    )
+    const token = `tk${randomBytes(6).toString('hex')}`
+    const good = `https://bot.example/hook/${token}`
+    const bad: [string | null, string | null, 'url' | 'authorization', 'missing' | 'invalid'][] = [
+      [null, 'k', 'url', 'missing'],
+      ['', 'k', 'url', 'missing'],
+      [token, 'k', 'url', 'invalid'],
+      [`http://bot.example/${token}`, 'k', 'url', 'invalid'],
+      [`http://localhost:9/${token}`, 'k', 'url', 'invalid'],
+      [`ftp://bot.example/${token}`, 'k', 'url', 'invalid'],
+      [`https://u:${token}@bot.example/`, 'k', 'url', 'invalid'],
+      [`${good}#x`, 'k', 'url', 'invalid'],
+      [`${good}${'a'.repeat(2048)}`, 'k', 'url', 'invalid'],
+      [good, null, 'authorization', 'missing'],
+      [good, `${token}\nx`, 'authorization', 'invalid'],
+    ]
+    for (const [i, [url, auth, ref, reason]] of bad.entries()) {
+      store = { 'bots/demo': url, 'bots/hook': auth }
+      const out = await s.test('aa')
+      if (out.status !== 'done') throw new Error(out.status)
+      const hint = wakeTestHint(out.method, out.result, out)
+      expect({
+        i,
+        result: out.result,
+        ref: out.secret_ref,
+        reason: out.secret_reason,
+        说的是网址: hint.includes('网址'),
+        说的是鉴权: hint.includes('鉴权'),
+        带出了值: JSON.stringify([out, hint, s.recent('aa')]).includes(token),
+      }).toEqual({
+        i,
+        result: 'secret_missing',
+        ref,
+        reason,
+        说的是网址: ref === 'url',
+        说的是鉴权: ref === 'authorization',
+        带出了值: false,
+      })
+    }
+    expect(sent).toBe(0)
+    // 正向对照：两个值都合格就发；像密钥的网址不被当成疑似密钥拒绝。
+    store = { 'bots/demo': `${good}?t=gh${'p'}_${'A1b2C3'.repeat(6)}`, 'bots/hook': 'k' }
+    expect(await testResult(s)).toBe('ok')
+    expect(sent).toBe(1)
   })
 
   test('不带鉴权的地址：请求里没有 Authorization', async () => {

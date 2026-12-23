@@ -181,6 +181,32 @@ describe('raindown role add|edit 的叫醒选项', () => {
     expect(fileOf(home, 'aa').includes('secret://')).toBe(false)
   })
 
+  test('--wake-url=secret://… 不用写鉴权；role add、edit、show 显示位置，明文地址仍要写鉴权', async () => {
+    const { home } = await setup()
+    const added = await sh(home, `${ADD_LINE} --wake-url=secret://bots/demo`)
+    expect(added.code).toBe(0)
+    const line = '有活时调用密钥库 secret://bots/demo 里存的网址（不带鉴权）'
+    expect(added.stdout.includes(line)).toBe(true)
+    const shown = await sh(home, 'raindown role show aa')
+    expect(shown.stdout.includes(line)).toBe(true)
+    const doc = await cli('role', 'show', 'aa')
+    expect(same(doc.doc.data.wake, { url: 'secret://bots/demo', pickup_minutes: 15 })).toBe(true)
+    const both = await sh(
+      home,
+      'raindown role edit aa --wake-url=secret://bots/demo --wake-auth=secret://bots/hook',
+    )
+    expect(both.code).toBe(0)
+    expect(both.stdout.includes('里存的网址（鉴权 secret://bots/hook）')).toBe(true)
+    // 密钥库里没有值：不发，提示说的是网址。
+    const woke = await cli('role', 'wake', 'aa')
+    expect(woke.doc.data.result).toBe('secret_missing')
+    expect(woke.doc.data.hint.startsWith('密钥库里取不到这个角色的网址')).toBe(true)
+    const before = fileOf(home, 'aa')
+    const plain = await cli('role', 'edit', 'aa', '--wake-url=https://bot.example/hook')
+    expect([plain.code, plain.doc.error.code]).toEqual([2, 'invalid_arguments'])
+    expect(fileOf(home, 'aa') === before).toBe(true)
+  })
+
   test('真实外壳里第 16 个 --wake-arg 被拒（invalid_role，说明最多 15 个），15 个能保存', async () => {
     const { home, script } = await setup()
     const args = (n: number) => Array.from({ length: n }, (_, i) => `--wake-arg=a${i}`).join(' ')

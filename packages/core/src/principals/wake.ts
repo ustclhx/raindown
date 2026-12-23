@@ -3,11 +3,13 @@ import { findHighConfidenceSecrets } from '../ledger/redact.ts'
 import { fail, ok, type Result } from '../result.ts'
 import {
   type Caller,
+  isWakeSecretUrl,
   PICKUP_MINUTES_DEFAULT,
   type Principal,
   parseRoleActor,
   principalId,
   type WakeConfig,
+  wakeSecretPath,
 } from './types.ts'
 import { canSeeTask, type VisibilityTask } from './visibility.ts'
 
@@ -45,7 +47,8 @@ const usage = (message: string): Result<never> => fail('usage', 'invalid_argumen
  * - `wake_self`：清除；
  * - 只给 `pickup_minutes`：保留原目标只改时长，原来是自己来则 `wake_not_configured`；
  * - 给了地址或命令：整体替换目标，没给时长时沿用原时长（原来没有则 15）；
- * - 给地址时 `wake_auth` 与 `wake_no_auth` 恰好一个，地址变了也绝不沿用旧的 `authorization`；
+ * - 给明文地址时 `wake_auth` 与 `wake_no_auth` 恰好一个；地址是 `secret://` 引用时可以都不给（不带鉴权头），
+ *   但不能都给；地址变了绝不沿用旧的 `authorization`；
  * - 孤立或混用的选项一律用法错误。
  */
 export function applyWakeEdit(
@@ -66,7 +69,8 @@ export function applyWakeEdit(
   if (url && command) return usage('--wake-url 和 --wake-command 只能选一个')
   if (args && !command) return usage('--wake-arg 要和 --wake-command 一起用')
   if ((auth || noAuth) && !url) return usage('--wake-auth 和 --wake-no-auth 要和 --wake-url 一起用')
-  if (url && auth === noAuth) {
+  if (auth && noAuth) return usage('--wake-auth 和 --wake-no-auth 只能选一个')
+  if (url && !auth && !noAuth && !isWakeSecretUrl(input.wake_url as string)) {
     return usage(
       '给了 --wake-url 时要明确鉴权：写 --wake-auth=secret://<路径> 或 --wake-no-auth，二者选一个',
     )
@@ -113,7 +117,33 @@ export function wakeSecretRules(wake: WakeConfig): string[] {
 
 /** 命中疑似密钥时的说明（不含命中的值）。 */
 export const wakeSecretMessage = (rules: readonly string[]) =>
-  `地址或命令里像是有密钥（${rules.join('、')}）。请改用 authorization 引用，或让你信任的脚本从安全的位置读取密钥`
+  `地址或命令里像是有密钥（${rules.join('、')}）。请把整条网址存进密钥库、地址改写成 secret://<路径>，或改用 authorization 引用，或让你信任的脚本从安全的位置读取密钥`
+
+/** 叫醒方式里的一条密钥引用：来自哪个字段、密钥库里的路径。 */
+export interface WakeSecretRef {
+  field: 'url' | 'authorization'
+  path: string
+}
+
+/**
+ * 叫醒方式引用的全部密钥（`url` 与 `authorization`，同一路径只列一次）。诊断（中枢状态、doctor、角色页）都用它；
+ * 命令参数里像引用的文字不算。
+ */
+export function wakeSecretRefs(
+  wake:
+    | { url: string; authorization?: string | undefined }
+    | { command: string[] }
+    | null
+    | undefined,
+): WakeSecretRef[] {
+  if (!wake || !('url' in wake)) return []
+  const refs: WakeSecretRef[] = []
+  for (const field of ['url', 'authorization'] as const) {
+    const path = wakeSecretPath(wake[field] ?? '')
+    if (path !== null && !refs.some((r) => r.path === path)) refs.push({ field, path })
+  }
+  return refs
+}
 
 // ---------- 通知格式与常量（D9–D12） ----------
 
@@ -169,6 +199,7 @@ export {
   type WakeMethod,
   type WakeRecentRecord,
   type WakeResultCode,
+  type WakeTestDetail,
   type WakeTestSecretReason,
   type WakeTriggerEvent,
   wakeRecentRecord,

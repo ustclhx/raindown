@@ -56,7 +56,7 @@ export interface WakeSenderOptions {
    * 可见性用的角色文件就是这一轮 `readWake` 刚读的那份（同一角色的各轮严格串行）。
    */
   recheck(role: string, trigger: WakeTrigger): boolean
-  /** 从密钥服务内存里取 `authorization` 引用的值（路径不带 `secret://`）；取不到返回 null 或 undefined。 */
+  /** 从密钥服务内存里取 `url` 或 `authorization` 引用的值（路径不带 `secret://`）；取不到返回 null 或 undefined。 */
   secret(path: string): string | null | undefined
   /** 命令的工作目录：使用者主目录。默认 `os.homedir()`。 */
   home?: string
@@ -71,11 +71,12 @@ export interface WakeSenderOptions {
 }
 
 /**
- * `secret_missing` 的原因（不含值）：`missing` 取不到或为空，`invalid` 值里有不能放进请求头的字符
- * （首尾空白、换行、非 ASCII 等）。对外两者共用 `secret_missing`；只在试一次叫醒的返回里带上，
- * 供 3B-1 给出两句不同的排查提示。最近记录里没有它。
+ * `secret_missing` 的原因（不含值）：`missing` 取不到或为空，`invalid` 值不能用（网址不合格，或鉴权值里有
+ * 不能放进请求头的字符）。对外共用 `secret_missing`；原因与出问题的引用（`secret_ref`）只在试一次叫醒的返回里
+ * 带上，供排查提示分开写。最近记录里没有它们。
  */
 export type WakeSecretReason = 'missing' | 'invalid'
+type WakeSecretField = 'url' | 'authorization'
 
 /** 试一次叫醒的结果（D12）：只有方式、结果码与用时，不含命令输出或对方的响应。 */
 export type WakeTestOutcome =
@@ -86,6 +87,10 @@ export type WakeTestOutcome =
       duration_ms: number
       /** 只在结果为 `secret_missing` 时出现。 */
       secret_reason?: WakeSecretReason
+      /** 同上：出问题的是哪一个引用。 */
+      secret_ref?: WakeSecretField
+      /** 这次的地址是从密钥库取的整条网址。 */
+      url_stored?: true
     }
   | { status: 'busy' }
   | { status: 'not_configured' }
@@ -116,7 +121,8 @@ export interface WakeSender {
 }
 
 /**
- * 设置指纹（D12）：只含方式、目标（地址或命令各项）与鉴权引用，不含密钥值和等待分钟。
+ * 设置指纹（D12）：只含方式、目标（地址或命令各项）与鉴权引用，不含密钥值和等待分钟；地址写成 `secret://` 引用时
+ * 含的是引用，换了密钥库里的网址不算改设置。
  * 命令按数组序列化，所以 `["a b"]` 与 `["a","b"]` 不同。只用来判断两份设置是否相等。
  */
 export function wakeSettingsFingerprint(wake: WakeConfig): string {
@@ -131,13 +137,15 @@ export function wakeSettingsFingerprint(wake: WakeConfig): string {
 interface SendOutcome {
   result: WakeResultCode
   secret_reason?: WakeSecretReason
+  secret_ref?: WakeSecretField
   /** 这次在途发送是被中枢停止取消的（结果码仍按实际记，如地址方式记 timeout）。 */
   stopped?: true
 }
 
-const missingSecret = (reason: WakeSecretReason): SendOutcome => ({
+const missingSecret = (ref: WakeSecretField, reason: WakeSecretReason): SendOutcome => ({
   result: 'secret_missing',
   secret_reason: reason,
+  secret_ref: ref,
 })
 
 /** 内部记录：公开记录加设置指纹。指纹不出这个文件。 */
@@ -215,6 +223,15 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
     return rec
   }
 
+  /** 从密钥服务取值；取不到、为空或取值出错都返回 null。 */
+  const secretValue = (path: string): string | null => {
+    try {
+      return o.secret(path) || null
+    } catch {
+      return null
+    }
+  }
+
   /** 按这份（开始时冻结的）设置发一次，只返回结果码（`secret_missing` 另带不含值的原因）。 */
   const send = async (role: string, wake: WakeConfig, slot: Slot): Promise<SendOutcome> => {
     if ('command' in wake) {
@@ -236,23 +253,25 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
       return { result: await run.done }
     }
     // 只解析一次：检查鉴权条件与发送用同一个 URL 对象。
-    const parsed = parseWakeUrl(wake.url)
-    if (!parsed.ok) return { result: 'unreachable' }
+    const urlPath = wakeSecretPath(wake.url)
+    const rawUrl = urlPath === null ? wake.url : secretValue(urlPath)
+    if (rawUrl === null) return missingSecret('url', 'missing')
+    const parsed = parseWakeUrl(rawUrl)
+    if (!parsed.ok) {
+      return urlPath === null ? { result: 'unreachable' } : missingSecret('url', 'invalid')
+    }
     const url = parsed.url
+    const protectedUrl = url.protocol === 'https:' || isNumericLoopbackHost(url)
+    // 整条网址就是钥匙：不在网络上明文发出去。
+    if (urlPath !== null && !protectedUrl) return missingSecret('url', 'invalid')
     let authorization: string | null = null
     if (wake.authorization !== undefined) {
       const path = wakeSecretPath(wake.authorization)
-      const allowed = url.protocol === 'https:' || isNumericLoopbackHost(url)
       // 文件校验已保证这两条；万一不满足就按取不到处理，不发。
-      if (path === null || !allowed) return missingSecret('missing')
-      let value: string | null | undefined
-      try {
-        value = o.secret(path)
-      } catch {
-        value = null
-      }
-      if (value === null || value === undefined || value === '') return missingSecret('missing')
-      if (!isSendableSecret(value)) return missingSecret('invalid')
+      if (path === null || !protectedUrl) return missingSecret('authorization', 'missing')
+      const value = secretValue(path)
+      if (value === null) return missingSecret('authorization', 'missing')
+      if (!isSendableSecret(value)) return missingSecret('authorization', 'invalid')
       authorization = value
     }
     const abort = new AbortController()
@@ -385,6 +404,8 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
           result: sent.result,
           duration_ms: rec.record.duration_ms ?? 0,
           ...(sent.secret_reason === undefined ? {} : { secret_reason: sent.secret_reason }),
+          ...(sent.secret_ref === undefined ? {} : { secret_ref: sent.secret_ref }),
+          ...('url' in wake && wakeSecretPath(wake.url) !== null ? { url_stored: true } : {}),
         }
       } finally {
         release()

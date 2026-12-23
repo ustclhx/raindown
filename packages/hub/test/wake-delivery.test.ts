@@ -7,7 +7,6 @@ import { join } from 'node:path'
 import {
   LOCAL_COMMAND_ENV,
   ok,
-  type Result,
   raindownPaths,
   VERSION,
   WAKE_TRANSPORT_HEADERS,
@@ -16,6 +15,7 @@ import { stringify } from 'yaml'
 import { cleanRoots, roleSecret } from './roles-fixtures.ts'
 import {
   finished,
+  secretsHarness,
   setWake,
   startReceiver,
   startWakeHub,
@@ -179,52 +179,6 @@ describe('通知里只有有活和角色标识', () => {
     expect(Object.values(leaks).some(Boolean)).toBe(false)
   })
 })
-
-/**
- * 密钥服务的注入：库文件真实存在，值由测试改；每次重新加载经 `onChange` 通知。
- * 每次 `set` 是新的一代；`reload` 只认"读到这一代之后"的那次完成回调，并核对它报的错误码与这一代相符。
- * 文件监听可能漏掉一次改动，所以等待期间每隔一段时间再碰一次同一个文件（只是重新触发同一次改动）。
- */
-function secretsHarness() {
-  let values: Result<Map<string, string>> = ok(new Map())
-  let generation = 0
-  let loaded = -1
-  let waiter: ((error: string | null) => void) | undefined
-  return {
-    set(v: Result<Map<string, string>>) {
-      generation++
-      values = v
-    },
-    options: {
-      load: async () => {
-        loaded = generation
-        return values
-      },
-      watch: true,
-      debounceMs: 10,
-      onChange: ({ error }: { error: string | null }) => {
-        if (loaded === generation) waiter?.(error)
-      },
-    },
-    /** 改动库文件触发真实的重新加载，等到加载了当前这一代的那次完成回调。 */
-    async reload(home: string) {
-      const lib = join(raindownPaths(home).config, 'secrets.sops.yaml')
-      const done = new Promise<string | null>((resolve) => {
-        waiter = resolve
-      })
-      const touch = () => writeFileSync(lib, 'sops: {}\n')
-      touch()
-      const pulse = setInterval(touch, 150)
-      try {
-        const error = await done
-        expect(error === (values.ok ? null : values.error.code)).toBe(true)
-      } finally {
-        clearInterval(pulse)
-        waiter = undefined
-      }
-    },
-  }
-}
 
 async function authHub(rx: WakeReceiver, s: ReturnType<typeof secretsHarness>, logs: string[]) {
   const aa: WakeRoleSpec = {

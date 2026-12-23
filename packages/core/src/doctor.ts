@@ -30,8 +30,7 @@ import { redactSecrets } from './ledger/redact.ts'
 import { loadPoliciesConfig } from './policy/config.ts'
 import { policyVersion } from './policy/version.ts'
 import { listPrincipals, readPrincipalSync, workspaceRefsSync } from './principals/load.ts'
-import { wakeSecretPath } from './principals/types.ts'
-import { wakeSecretMessage, wakeSecretRules } from './principals/wake.ts'
+import { wakeSecretMessage, wakeSecretRefs, wakeSecretRules } from './principals/wake.ts'
 import { fail, ok, type Result } from './result.ts'
 import { DEFAULT_ROLE_FILES } from './role-templates.ts'
 import {
@@ -554,7 +553,7 @@ async function principalChecks(
       ok: false,
       severity: 'error',
       message: `角色 config/principals/${e.file} 的叫醒方式：${wakeSecretMessage(rules)}`,
-      hint: '把密钥从文件里拿掉，改用 authorization 引用；已经写进文件或 config 仓库历史的密钥请到发放方作废重发',
+      hint: '把密钥从文件里拿掉，整条网址存进密钥库、改写成 secret://<路径>，或改用 authorization 引用；已经写进文件或 config 仓库历史的密钥请到发放方作废重发',
     })
   }
   // 自动化规则（add-observations-and-triage 第 4 节）：数据源、交付约定、项目现在还对不对。
@@ -610,14 +609,7 @@ async function principalChecks(
         : failure(problems),
     )
   }
-  const refs = entries.some(
-    (e) =>
-      e.ok &&
-      e.principal.wake !== undefined &&
-      'url' in e.principal.wake &&
-      e.principal.wake.authorization !== undefined &&
-      wakeSecretPath(e.principal.wake.authorization) !== null,
-  )
+  const refs = entries.some((e) => e.ok && wakeSecretRefs(e.principal.wake).length > 0)
   if (refs && opts.hubStatus) checks.push(wakeSecretsCheck(await safeStatus(opts.hubStatus)))
   if (opts.roleConflicts && entries.some((e) => e.ok)) {
     checks.push(...fixedValueChecks(await safeStatus(opts.roleConflicts)))

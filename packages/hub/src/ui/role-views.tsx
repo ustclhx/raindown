@@ -24,6 +24,7 @@ import {
   type TrialWakeView,
   type WakeRecentRecord,
   wakeResultPhrase,
+  wakeSecretPath,
 } from '@raindown/core'
 import type { FC } from 'hono/jsx'
 import { BotsSection, type BotsSectionModel } from './bot-views.tsx'
@@ -613,11 +614,12 @@ export interface AutomationModel {
   limits: string
 }
 
-/** 叫醒方式引用的密钥此刻取不取得到（只看这个角色的引用，读的是本人视图的 wake_secrets）。 */
-export type WakeSecretState =
-  | { state: 'not_initialized'; path: string }
-  | { state: 'missing'; path: string }
-  | { state: 'load_failed'; path: string }
+/** 叫醒方式引用的网址或密钥此刻有问题的一条（只看这个角色的引用，读的是本人视图的 wake_secrets）。 */
+export interface WakeSecretState {
+  state: 'not_initialized' | 'missing' | 'load_failed'
+  field: 'url' | 'authorization'
+  path: string
+}
 
 /** 改叫醒方式的表单：五种选项，输入框一律不预填；提交失败时只回填这次填写、且不像密钥的内容。 */
 export interface WakeFormValues {
@@ -633,7 +635,7 @@ export interface WakeFormValues {
 export interface WakeModel {
   /** 现在的叫醒设置（只读展示）；自己来为 null。 */
   current: RoleWakeView | null
-  secret: WakeSecretState | null
+  secrets: WakeSecretState[]
   /** 最近的叫醒记录（按时间先后，最多 20 条）。 */
   recent: WakeRecentRecord[]
   form: WakeFormValues
@@ -1089,7 +1091,13 @@ const WakeCurrent: FC<{ wake: RoleWakeView | null }> = ({ wake }) =>
       <dd>收通知：有活时 Raindown 调用这个地址</dd>
       <dt>地址</dt>
       <dd>
-        <code class="wrap">{wake.url}</code>
+        {wakeSecretPath(wake.url) === null ? (
+          <code class="wrap">{wake.url}</code>
+        ) : (
+          <>
+            <code class="wrap">{wake.url}</code> 里存的网址
+          </>
+        )}
       </dd>
       <dt>密钥</dt>
       <dd>
@@ -1131,17 +1139,26 @@ const WakeCurrent: FC<{ wake: RoleWakeView | null }> = ({ wake }) =>
     </dl>
   )
 
+const WAKE_SECRET_PLACE = { url: '网址存放的位置', authorization: '密钥位置' } as const
+
 /** 密钥此刻取不到时的提示（只说存放位置，不说值）。 */
 const WakeSecretWarning: FC<{ secret: WakeSecretState }> = ({ secret }) => (
-  <div class="page-error" role="alert" data-wake-secret={secret.state}>
+  <div
+    class="page-error"
+    role="alert"
+    data-wake-secret={secret.state}
+    data-wake-secret-field={secret.field}
+  >
     {secret.state === 'load_failed' ? (
       <p>
-        密钥库上次没能读出来。密钥位置 <code class="wrap">secret://{secret.path}</code>{' '}
-        现在用的是上一次成功读出的值；请在终端运行 <code>raindown doctor</code> 查看原因。
+        密钥库上次没能读出来。{WAKE_SECRET_PLACE[secret.field]}{' '}
+        <code class="wrap">secret://{secret.path}</code> 现在用的是上一次成功读出的值；请在终端运行{' '}
+        <code>raindown doctor</code> 查看原因。
       </p>
     ) : (
       <p>
-        密钥位置 <code class="wrap">secret://{secret.path}</code> 现在取不到值
+        {WAKE_SECRET_PLACE[secret.field]} <code class="wrap">secret://{secret.path}</code>{' '}
+        现在取不到值
         {secret.state === 'not_initialized' ? '（密钥库还没有建立）' : ''}
         ：有活时 Raindown 不会发出通知，它收不到。请在终端运行{' '}
         <code class="wrap">raindown secrets set {secret.path}</code> 存好。
@@ -1213,7 +1230,7 @@ const WakeTestResultNotice: FC<{ r: Extract<RoleResult, { kind: 'wake_test' }> }
     <div class="page-error" role="alert" data-wake-test={r.result} data-result={r.result}>
       <p>
         {NOT_SENT.has(r.result)
-          ? `试了一次叫醒（${method}）：没有发出，${r.result === 'secret_missing' ? '取不到密钥' : '已无需通知'}。`
+          ? `试了一次叫醒（${method}）：没有发出${r.result === 'skipped' ? '，已无需通知' : ''}。`
           : `试了一次叫醒（${method}）：没成功，${wakeResultPhrase(r.result)}，用时 ${durationText(r.duration_ms)}。`}
       </p>
       <p>{r.hint}。</p>
@@ -1273,8 +1290,13 @@ const WakeForm: FC<{ form: WakeFormValues; problems: string[]; selfNow: boolean 
       <div class="wake-fields" data-wake-fields="url">
         <label for="w-url">地址</label>
         <input id="w-url" name="wake_url" form={f} value={form.url} placeholder="https://" />
+        <p class="help">
+          有的平台给 bot 一条专用网址，谁拿到都能叫醒它。这种网址不要直接填：先在终端运行{' '}
+          <code>raindown secrets set bots/demo</code>（名字换成你的）粘贴保存，这里填{' '}
+          <code>secret://bots/demo</code>，下面的密钥不用选。
+        </p>
         <fieldset class="form-field" data-field="wake_auth">
-          <legend>密钥（必选一项）</legend>
+          <legend>密钥（地址以 http 开头时必选一项）</legend>
           <label for="w-auth-none">
             <input
               type="radio"
@@ -1392,7 +1414,9 @@ const WakeSection: FC<{ model: RoleDetailModel; wake: WakeModel }> = ({ model, w
       {tested ? <WakeTestResultNotice r={tested} /> : null}
       <h3>现在的设置</h3>
       <WakeCurrent wake={wake.current} />
-      {wake.secret ? <WakeSecretWarning secret={wake.secret} /> : null}
+      {wake.secrets.map((s) => (
+        <WakeSecretWarning secret={s} />
+      ))}
       {wake.current ? (
         <form
           method="post"

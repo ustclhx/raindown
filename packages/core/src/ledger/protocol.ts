@@ -470,7 +470,7 @@ export const wakeSecretsStatus = z
     }),
     missing: z
       .array(z.object({ role: principalId, path: z.string() }))
-      .meta({ description: '角色叫醒方式的 authorization 引用了、密钥服务里却没有的路径' }),
+      .meta({ description: '角色叫醒方式的 url 或 authorization 引用了、密钥服务里却没有的路径' }),
   })
   .meta({ title: '叫醒引用的密钥', description: '只给本人：角色叫醒方式引用的密钥是否齐全' })
 export type WakeSecretsStatusData = z.infer<typeof wakeSecretsStatus>
@@ -1860,7 +1860,9 @@ export type ListRolesData = z.infer<typeof listRolesData>
 export const roleWakeView = z
   .union([
     z.strictObject({
-      url: z.string().meta({ description: '调用这个地址' }),
+      url: z.string().meta({
+        description: '调用这个地址；secret://<路径> 表示整条网址存在密钥库里，这里只有位置',
+      }),
       authorization: z
         .string()
         .optional()
@@ -1952,11 +1954,10 @@ const roleFields = {
  * 这里只核对类型；孤立、混用的选项报用法错误，地址、引用、命令各项由角色文件的校验报 `invalid_role`。
  */
 const wakeFields = {
-  wake_url: z
-    .string()
-    .max(4096)
-    .optional()
-    .meta({ description: '有活时调用这个地址；必须同时给 wake_auth 或 wake_no_auth' }),
+  wake_url: z.string().max(4096).optional().meta({
+    description:
+      '有活时调用这个地址，必须同时给 wake_auth 或 wake_no_auth；也可以是 secret://<路径>（整条网址存在密钥库里），这时两者都可以不给',
+  }),
   wake_auth: z
     .string()
     .max(4096)
