@@ -281,7 +281,7 @@ async function validateEntries(entries: Planned[], ctx: EntryCheckContext): Prom
       const defined = ctx.workspaces.get(ws)
       if (!defined) at(path, 'workspace', 'unknown_workspace', 'workspace 指向未定义的项目')
       else if (header.type === 'resource' && defined.kind === 'function') {
-        at(path, 'workspace', 'function_owner', '职能 workspace 不能拥有资源')
+        at(path, 'workspace', 'function_owner', '职能项目不能拥有资源，请换一个项目')
       }
     }
     const measure = header.measure
@@ -306,7 +306,7 @@ async function validateEntries(entries: Planned[], ctx: EntryCheckContext): Prom
         path,
         'workspace',
         'workspace_changed',
-        '已有条目不能改 workspace；资源换项目请用 raindown resource transfer',
+        '已有条目不能换项目；要换就新建一条、删掉旧的（资源可以用 raindown resource transfer 转过去）',
       )
     }
     if (file.tier === 'norm' && headText !== p.after) {

@@ -140,20 +140,31 @@ export const KnowledgeLine: FC<{ report: DailyReport }> = ({ report }) => {
   if (line === null) {
     return (
       <p data-report-knowledge="unknown">
-        知识库：这份日报没有统计知识库（当时读不到知识库，或者还没启用），不知道有没有要整理的地方。
-        <a href={KB_PATROL}>看现在要整理的</a>
+        知识库：这份日报没有统计知识库（当时读不到，或还没启用），不知道当时有没有问题。
+        <a href={KB_PATROL}>查看现在需要整理的内容</a>。
       </p>
     )
   }
   const listed = line.endsWith(REPORT_KNOWLEDGE_PATROL_TEXT)
   const truncated = report.knowledge?.truncated === true
+  // 末句换成链接（日报正文里那半句是给命令行看的）。
+  const tail = truncated ? TRUNCATED_TAIL : listed ? REPORT_KNOWLEDGE_PATROL_TEXT : ''
   return (
     <p data-report-knowledge={truncated ? 'truncated' : listed ? 'listed' : 'clear'}>
-      {listed ? line.slice(0, -REPORT_KNOWLEDGE_PATROL_TEXT.length) : line}
-      {listed || truncated ? <a href={KB_PATROL}>具体是哪些，到知识页“需要整理”看</a> : null}
+      {tail && line.endsWith(tail) ? line.slice(0, -tail.length) : line}
+      {truncated ? (
+        <>
+          <a href={KB_PATROL}>请到知识页“需要整理”查看</a>。
+        </>
+      ) : listed ? (
+        <a href={KB_PATROL}>具体是哪些，到知识页“需要整理”看</a>
+      ) : null}
     </p>
   )
 }
+
+/** 没列全时日报正文末尾的半句（网页换成链接）。 */
+const TRUNCATED_TAIL = '请到知识页看。'
 
 export const ReportPage: FC<{ model: ReportPageModel }> = ({ model }) => (
   <Shell title={`${model.date} 日报 · Raindown`}>

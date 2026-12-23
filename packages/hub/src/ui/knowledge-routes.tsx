@@ -4,6 +4,7 @@ import {
   CHECKERS,
   checkText,
   classifyEntryId,
+  commitPatrolFiles,
   DEFAULT_NORM_LABELS,
   externalExit,
   hasUncommitted,
@@ -17,6 +18,7 @@ import {
   type PatrolKind,
   parseFrontmatter,
   patrolHeadCommit,
+  patrolSnapshot,
   type RegisteredSecrets,
   type Result,
   raindownPaths,
@@ -33,8 +35,10 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { redactDeep } from '../secrets/redactor.ts'
+import { deliverableLabels } from './deliverable-label.ts'
 import { friendlyMessage } from './error-text.ts'
 import { type FormValues, formValue, readLimitedForm, TOO_LARGE } from './forms.ts'
+import { kbErrorText } from './kb-error-text.ts'
 import {
   DECISION_STATUS_TEXT,
   emptyKbForm,
@@ -153,28 +157,32 @@ function fieldWords(text: string): string {
       FIELD_LABEL[k] as string,
     )
   }
-  return s
+  // 原话里字段名两边的空格是给英文留的，换成中文叫法后去掉（"显示版本 只能是" → "显示版本只能是"）。
+  return s.replace(/(?<=[\p{Script=Han}”）])\s+(?=[\p{Script=Han}“（])/gu, '')
 }
 
 /** 出处只有外部调研时的说法（规格"整理成内部知识"）。 */
 const NO_TRUSTED_SOURCE_TEXT =
-  '出处里还要有一条不是外部调研的：比如网址、原件路径、另一条知识的标识、task:<任务编号>，或“用户确认（2026-12-01）”。外部调研可以留着作为额外的出处。'
+  '出处里还要有一条不是外部调研的：比如网址、文件位置、另一条知识的地址（如 norms/no-secrets）、task:<任务编号>，或“用户确认（2026-12-01）”。外部调研可以留着作为额外的出处。'
 
 /** 各类问题怎么改（网页说法：说表单上的叫法，不说文件和字段名）。 */
 const PATROL_FIX: Record<PatrolKind, string> = {
-  invalid: '这些条目格式不对，任务和检索都用不上它们。请在知识库文件夹里修正对应的文件。',
-  legacy: '这些是旧格式的文件，Raindown 不会读它们。用得上的照新格式重建一条，用不上的可以删掉。',
+  invalid:
+    '这些知识格式不对，任务和查找都用不上，网页上也打不开。请找懂的人在知识库文件夹里把对应的文件改好。',
+  legacy:
+    '这些是旧格式的文件，Raindown 不会读取。还用得上的，在网页上新建一条把内容搬过来；用不上的直接在知识库文件夹里删掉。',
   norm_too_long:
-    '某个项目和交付约定合起来要带的规范太多，放不下。缩短这些规范的标题和摘要，或合并几条。',
+    '某个项目和交付约定合起来要带的规范总字数超了，放不下。点进去精简这些规范的正文、合并几条，或缩小它们适用的项目和交付约定。',
   broken_link:
-    '这些条目里提到的另一条知识、检查方式或交付约定不存在了。改正它，或者补上缺的那一条。',
+    '这些知识里引用了已经不存在的知识、检查方式或交付约定（箭头后面是找不到的那一项）。点进去改掉它，或者把缺的那一项补上。',
   no_source:
-    '这些条目的出处只有外部调研。加一条不是外部调研的出处（网址、原件路径，或“用户确认（日期）”）。',
-  stale: '这些项目说明、计划或资源很久没核实了。核实后把“最近核实的日期”改成今天。',
+    '这些知识的出处只有外部调研。点进去补至少一条不是外部调研的出处（例如网址、文件位置，或“用户确认（2026-12-01）”）。',
+  stale:
+    '这些项目说明、计划或资源超过 90 天没核实了。点进去核对内容，确认无误后把“最近核实的日期”改成今天并保存。',
   orphan:
-    '没有别的条目提到这些计划或资源。从项目说明或相关条目里链接到它，或者确认用不上了就删掉。',
+    '没有其他知识提到这些计划、资源或决策。点进去看看：还用得上的，从项目说明或相关知识里链接到它；确认用不上了，到知识库文件夹里删掉。',
   research_expired:
-    '这些外部调研过了保质期，角色已经检索不到。用不上了可以在命令行运行 raindown kb research remove 删掉。',
+    '这些外部调研已过保质期，角色查找资料时已经看不到。确认用不上了，可以在终端运行 raindown kb research remove 删掉。',
 }
 /** 会进日报提醒的类。 */
 const REMINDS: ReadonlySet<PatrolKind> = new Set([
@@ -239,7 +247,15 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     if (!gate.authed(c)) return gate.login(c)
     const day = today()
     const snap = await readKbSnapshot(deps.home, day)
-    const patrol = snap.ok ? await patrolHeadCommit(deps.home, { today: day }) : null
+    // 条数与巡检出自同一个提交（同一次请求只读一遍树）。
+    const issues =
+      snap.ok && snap.commit !== null && snap.tree !== null
+        ? await patrolSnapshot(
+            deps.home,
+            { commit: snap.commit, ...commitPatrolFiles(snap.tree.tree, snap.tree.blobs) },
+            { today: day },
+          )
+        : null
     const names = await roleNames()
     const model = hideAll({
       counts: snap.ok
@@ -258,14 +274,8 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         created_at: s.created_at,
         external: s.payload.provenance !== undefined,
       })),
-      patrol:
-        patrol === null
-          ? null
-          : patrol.ok
-            ? patrol.issues.length
-            : snap.ok && snap.commit === null
-              ? 0
-              : null,
+      // 还没有任何提交：没有生效的知识，也就没有要整理的。
+      patrol: !snap.ok ? null : snap.commit === null ? 0 : (issues?.length ?? null),
       uncommitted: snap.ok ? await uncommitted() : false,
       now: deps.now(),
     })
@@ -338,6 +348,15 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     return list
   }
 
+  /** 交付约定的显示名（与新建任务页同一种写法）。 */
+  const deliverableTitles = () =>
+    deliverableLabels(
+      listDeliverables(deps.home, {
+        registry: CHECKERS,
+        registeredSecrets: deps.registeredSecrets,
+      }).entries.flatMap((e) => (e.ok ? [e] : [])),
+    )
+
   const formModel = async (
     base: Omit<KbFormModel, 'workspaces' | 'deliverables' | 'checks'>,
   ): Promise<KbFormModel> => {
@@ -345,9 +364,8 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       registry: CHECKERS,
       registeredSecrets: deps.registeredSecrets,
     })
-    const valid = listed.entries.flatMap((e) =>
-      e.ok ? [{ value: e.name, label: `${e.title}（${e.name}）` }] : [],
-    )
+    const titles = deliverableLabels(listed.entries.flatMap((e) => (e.ok ? [e] : [])))
+    const valid = [...titles].map(([value, label]) => ({ value, label }))
     // 交付约定被移走时也要保留勾选，否则下一次保存可能变成适用全部。
     for (const name of base.values.deliverables) {
       if (!valid.some((d) => d.value === name))
@@ -451,31 +469,11 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         add(known, known === '' && field ? `${FIELD_LABEL[field] ?? field}：${msg}` : msg)
       }
       return {
-        error: {
-          code: error.code,
-          message: '有几处要改，这次没有保存。请按下面的红字改好后再保存。',
-          problems: [],
-        },
+        error: { code: error.code, message: kbErrorText('save', error.code), problems: [] },
         problems,
       }
     }
-    const text: Record<string, string> = {
-      conflict:
-        details?.reason === 'uncommitted_changes'
-          ? '知识库文件夹里有还没提交的改动（这一条、目录或日志），这次没有保存。请先在知识库文件夹里把这些改动提交或还原，再回来保存。'
-          : '知识库现在的状态不允许保存，这次没有保存。请稍后刷新再试。',
-      secret_detected: '里面疑似有密钥，这次没有保存。请删掉密钥再保存，不要把密钥写进知识库。',
-      lock_timeout: '知识库正忙（另一次保存或批准还没完成），这次没有保存。请稍后再点一次保存。',
-      git_failed: '现在读不到知识库，这次没有保存。请稍后再试。',
-      not_initialized: '知识库还没初始化，这次没有保存。请先在终端运行 raindown init。',
-      hub_busy: 'Raindown 正在停止，这次没有保存。等它重新启动后再试。',
-      invalid_arguments: '和现在的内容一样，没有要保存的改动。',
-      invalid_path: '名字的写法不对：只能用小写英文字母、数字和连字符，以字母或数字开头。',
-      unknown_workspace: '所选的项目不存在了，请重新选择。',
-    }
-    const message =
-      text[error.code] ??
-      hide(webWording(fieldWords(friendlyMessage(error) ?? error.message.split('\n')[0] ?? '')))
+    const message = kbErrorText('save', error.code, details?.reason)
     if (error.code === 'invalid_path') add('name', message)
     return { error: { code: error.code, message, problems: [] }, problems }
   }
@@ -683,7 +681,9 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         { label: '适用的项目', value: ws ?? '所有项目' },
         {
           label: '适用的交付约定',
-          value: e.header.deliverables ? e.header.deliverables.join('、') : '所有交付约定',
+          value: e.header.deliverables
+            ? e.header.deliverables.map((d) => deliverableTitles().get(d) ?? d).join('、')
+            : '所有交付约定',
         },
         {
           label: '怎么检查',
@@ -811,7 +811,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       if (!m.ok)
         return m.status === 404
           ? notFound(c)
-          : messagePage(c, 503, '没有打开编辑页', {
+          : messagePage(c, 503, '没有打开修改页', {
               code: 'git_failed',
               message: '现在读不到知识库，请稍后刷新再试。',
               problems: [],
@@ -922,6 +922,14 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const tier = formTierOf(id)
     if (tier === null) return notFound(c)
     const values = kbFormFrom(form)
+    // 种类和项目不在修改页上改（只读显示、不随表单提交）：一律按当前文件。先按打开时读一次，没保存时页面照样显示；
+    // 锁里写之前再按锁里读到的那份定。
+    const fixed = (from: KbFormValues) => {
+      values.workspace = from.workspace
+      if (tier === 'internal') values.type = from.type
+    }
+    const pre = await editModel(id)
+    if (pre.ok) fixed(pre.values)
     const base = formValue(form, '_base') ?? ''
     let fresh: string | null = null
     const r = await save(
@@ -930,9 +938,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         if (tier === 'file') return values.content
         const parsed = current === null ? null : parseFrontmatter(current)
         const header = parsed?.ok ? parsed.data.data : null
-        // 种类不在表单里改：按当前的。
-        if (tier === 'internal' && header && typeof header.type === 'string')
-          values.type = header.type as InternalTypeName
+        if (header && parsed?.ok) fixed(kbFormOf(tier, header, parsed.data.body, today()))
         return kbFileOf(tier, values, header, current)
       },
       (current, digest) => {
@@ -962,15 +968,12 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
           id,
           base: m.base,
           values: m.values,
-          draft: [...form]
-            .filter(([key]) => key !== '_base')
-            .map(([key, items]) => [key, ...items].join('\n'))
-            .join('\n'),
+          draft: kbFormFrom(form),
           problems: new Map(),
           error: {
             code: 'entry_changed',
             message:
-              '你打开编辑页之后，这条知识又被改过（可能是批准了一份修改，或在别处保存过），这次没有保存。下面已换成最新内容，请在它的基础上重新改。',
+              '你打开修改页之后，这条知识又被改过（可能是批准了一份修改，或在别处保存过），这次没有保存。下面已换成最新内容，请在它的基础上重新改。',
             problems: [],
           },
           choose_type: false,

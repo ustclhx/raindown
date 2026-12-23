@@ -604,7 +604,7 @@ export const KNOWLEDGE_KIND_TEXT: Record<PatrolKind, string> = {
   broken_link: '链接断了',
   no_source: '没写出处',
   stale: '很久没核实',
-  orphan: '没有条目链接到它',
+  orphan: '没有其他知识链接到它',
   research_expired: '外部调研过了保质期',
 }
 

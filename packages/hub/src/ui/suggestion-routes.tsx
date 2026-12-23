@@ -9,10 +9,11 @@ import {
   loadDeliverable,
   loadPrincipal,
   type Principal,
+  parseFrontmatter,
   quotedCapability,
   type RegisteredSecrets,
   type Result,
-  renderKbDiff,
+  readKbFacts,
   type suggestionsShowData,
   suggestionsShowRequest,
 } from '@raindown/core'
@@ -34,7 +35,8 @@ import {
 import { deliverableLabels } from './deliverable-label.ts'
 import { friendlyMessage } from './error-text.ts'
 import { type FormValues, formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } from './forms.ts'
-import { diffRows, type KbReviewModel, KbReviewPage } from './kb-review-views.tsx'
+import { kbErrorText } from './kb-error-text.ts'
+import { diffRows, type KbReviewModel, KbReviewPage, visibleControls } from './kb-review-views.tsx'
 import { SuggestionPage, type SuggestionPageModel, suggestionHref } from './suggestion-views.tsx'
 import type { UiGate } from './task-routes.tsx'
 import { MessagePage, type PageError, personLabel, taskHref } from './task-views.tsx'
@@ -192,31 +194,15 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
    * 批或驳一份知识修改没成：发生了什么、知识库变没变、接下来做什么。页面随后按此刻的状态重画（不是空白页），
    * 内容变了的就显示最新的差异。
    */
-  const kbNotice = (op: 'approve' | 'reject', error: Failure): PageError => {
-    const what = op === 'approve' ? '批准' : '驳回'
-    const reason = (error.details as { reason?: string } | undefined)?.reason
-    const text: Record<string, string> = {
-      kb_base_changed:
-        '你点批准时，这条知识已经被改过了，这次没有批准，知识库没有变。下面换成了现在的样子：这份修改已经不能合入，请驳回，或让角色按新内容重提。',
-      suggestion_changed:
-        '你点批准时，这份修改涉及的内容已经变了，这次没有批准，知识库没有变。下面是最新的样子，请重新看一遍再决定。',
-      suggestion_closed: `这份修改已经处理过了（批准、驳回或被新的一份取代），这次没有${what}。下面是它现在的状态。`,
-      conflict:
-        reason === 'uncommitted_changes'
-          ? `知识库文件夹里有还没提交的改动，这次没有${what}，知识库没有变。请先在知识库文件夹里把这些改动提交或还原，再回来${what}。`
-          : reason === 'approval_pending'
-            ? '这份修改已经提交进知识库了，不能再驳回。请点下面的“补记批准”把它记下来，补记不会再次改文件。'
-            : `知识库的历史和这条批准记录对不上，这次没有${what}。请找懂的人在知识库文件夹里核对历史。`,
-      hub_busy: `Raindown 正在停止，这次没有${what}。等它重新启动后再试。`,
-      lock_timeout: `知识库正忙（另一次保存或批准还没完成），这次没有${what}。请稍后再点一次。`,
-      git_failed:
-        '这次没能确认是否已经写进知识库。请稍后重新打开这份修改：显示“补记批准”就点它补上，显示“批准”就再批一次。',
-    }
-    const message =
-      text[error.code] ??
-      `这次没有${what}：${hide(webWording(friendlyMessage(error) ?? error.message.split('\n')[0] ?? ''))}`
-    return { code: error.code, message, problems: [] }
-  }
+  const kbNotice = (op: 'approve' | 'reject', error: Failure): PageError => ({
+    code: error.code,
+    message: kbErrorText(
+      op,
+      error.code,
+      (error.details as { reason?: string } | undefined)?.reason,
+    ),
+    problems: [],
+  })
 
   /** 知识修改的审阅页（D5、D16）：按此刻的状态构造；外部内容经出口函数（本人有资格）与遮蔽。 */
   const renderKb = async (
@@ -234,6 +220,15 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       hide(externalExit({ kind: 'user' }, { text, object: id, provenance }))
     const review = d.kb_review
     const shownDiff = review ? out(review.diff) : ''
+    const tierKind = content.kb_diff.tier
+    // 这条知识现在在不在、叫什么：已有的规范与内部知识用知识库里现在的标题（本人确认过的内容，不是外来文字）。
+    const facts = await readKbFacts(deps.home, content.kb_diff.path, null)
+    const currentText = facts.ok ? facts.data.current : null
+    const currentHeader = currentText === null ? null : parseFrontmatter(currentText)
+    const currentTitle =
+      tierKind !== 'skill' && currentHeader?.ok && typeof currentHeader.data.data.title === 'string'
+        ? currentHeader.data.data.title
+        : null
     const research = review
       ? review.research
       : (provenance?.via ?? []).flatMap((v) => (v.startsWith('kb:') ? [v.slice(3)] : []))
@@ -245,8 +240,11 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       by_in_scope: d.by_in_scope,
       created_at: d.suggestion.created_at,
       external: d.suggestion.external,
-      tier: KB_TIER_TEXT[content.kb_diff.tier],
+      tier: KB_TIER_TEXT[tierKind],
+      tier_kind: tierKind,
       path: content.kb_diff.path,
+      title: currentTitle === null ? null : hide(currentTitle),
+      exists: currentText !== null,
       why: out(content.why),
       from_task: content.from_task ?? null,
       replaces: content.replaces ?? null,
@@ -261,8 +259,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
             created: review.current === null,
           }
         : null,
-      after: diffRows(out(renderKbDiff(content.kb_diff.path, null, content.kb_diff.after))),
-      commit: d.effect?.kind === 'kb_diff' ? d.effect.commit : null,
+      after: out(content.kb_diff.after).split('\n').map(visibleControls).join('\n'),
       notice: extra.notice,
       error: extra.error,
       now: deps.now(),
@@ -489,7 +486,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
         return render(c, id, {}, 400, {
           notice: {
             code: 'invalid_arguments',
-            message: '表单内容不合法，这次没有批准。请刷新页面后重新操作。',
+            message: kbErrorText('approve', 'invalid_arguments'),
             problems: [],
           },
         })
@@ -601,6 +598,14 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     const id = c.req.param('id') ?? ''
     if (!deps.ledger.getSuggestion(id)) return notFound(c)
     if ([...form.keys()].some((k) => k !== 'reason')) {
+      if (deps.ledger.getSuggestion(id)?.payload.kind === 'kb_diff')
+        return render(c, id, {}, 400, {
+          notice: {
+            code: 'invalid_arguments',
+            message: kbErrorText('reject', 'invalid_arguments'),
+            problems: [],
+          },
+        })
       return render(c, id, {}, 400, {
         error: {
           code: 'invalid_arguments',

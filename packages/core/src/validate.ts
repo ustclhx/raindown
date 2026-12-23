@@ -286,7 +286,7 @@ function treeNodeType(e: TreeEntry): FsNodeType {
  * 取舍——根上的隐藏项、保留名不进；四个级目录以外只有 `.md` 算旧格式文件；级目录里的符号链接、子模块
  * 按旧格式文件；外部调研只带头部的到期日。可信级文件的内容按需读出。
  */
-function commitPatrolFiles(
+export function commitPatrolFiles(
   tree: readonly TreeEntry[],
   blobs: ReadonlyMap<string, Buffer>,
 ): { files: PatrolFile[]; entries: TrustedEntry[] } {

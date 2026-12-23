@@ -182,7 +182,9 @@ describe('上限的边界', () => {
     const r = validateKbFile('norms/x.md', normWithBody(1501))
     expect(r.ok).toBe(false)
     expect(!r.ok && r.error.code).toBe('validation_failed')
-    expect(!r.ok && r.error.message).toContain('规范正文不超过 1500 字节，现在 1501')
+    expect(!r.ok && r.error.message).toContain(
+      '规范正文太长：最多 1500 字节（大约 500 个汉字），现在 1501 字节',
+    )
   })
   test('多字节正文按字节算', () => {
     expect(okFile('norms/x.md', file(norm(), '汉'.repeat(500)))).toBe(true)
@@ -395,7 +397,7 @@ describe('可信正文不能链接外部调研', () => {
       'internal/x.md',
       file(resource(), '见 [[research/demo/r-0123456789ab]]\n'),
     )
-    expect(!r.ok && r.error.message).toContain('可信条目的正文不能链接外部调研')
+    expect(!r.ok && r.error.message).toContain('正文里不能链接外部调研')
     expect(
       okFile('internal/x.md', file(resource(), '```\n[[research/demo/r-0123456789ab]]\n```\n')),
     ).toBe(true)

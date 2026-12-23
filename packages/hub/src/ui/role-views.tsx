@@ -48,6 +48,8 @@ export const KIND_TEXT: Record<PrincipalKind, string> = {
 /** 能力名取自核心的同一张表；这里只补页面上的半句说明。 */
 const CAPABILITY_HINT: Partial<Record<PrincipalCapability, string>> = {
   task_propose: '（由你批准后才建任务）',
+  kb_propose: '（只能提修改，由你批准后才生效）',
+  kb_research: '（记下从外面查来的未核实资料，不改内部知识）',
 }
 const CAPABILITY_TEXT = (c: PrincipalCapability) =>
   `${PRINCIPAL_CAPABILITY_TEXT[c]}${CAPABILITY_HINT[c] ?? ''}`
@@ -108,7 +110,7 @@ export const READS_EXTERNAL_BOTH_REJECTED = `能读外部内容的角色不能�
  * 不能读外部内容时"写外部调研"变灰的原因（add-reviewed-knowledge P10）：新建与修改两页都写。
  * 外部调研记的是外面看来的内容，只有能读外部内容的角色才看得到这些内容。
  */
-export const RESEARCH_NEEDS_EXTERNAL_NOTE = `不能读外部内容的角色不能开${quotedCapability('kb_research')}：调研记的是从外面看来的内容，只有能读外部内容的角色才看得到。`
+export const RESEARCH_NEEDS_EXTERNAL_NOTE = `不能读外部内容的角色不能开${quotedCapability('kb_research')}：外部调研记的是外来资料，只有能读外部内容的角色才能接触。`
 
 /** 改了权限之后的提醒：保存成功的提示条和表单里的说明共用。 */
 const PERMISSION_NOTE = '权限立即生效。已经接好的工具要关掉重开，才会看到新增或去掉的功能。'
@@ -239,7 +241,7 @@ const RoleFields: FC<{
         <p class="help" data-reads-external-note hidden={!withId && !values.reads_external}>
           {READS_EXTERNAL_ACT_NOTE}
         </p>
-        <p class="help" data-research-note>
+        <p class="help" data-research-note hidden={withId && values.reads_external}>
           {RESEARCH_NEEDS_EXTERNAL_NOTE}
         </p>
         {/* 提交后已被拒、下面有红字时不再重复这句。 */}
@@ -1493,13 +1495,13 @@ const ExperienceSection: FC<{ model: RoleDetailModel }> = ({ model }) =>
     <section class="experience" data-section="experience">
       <h2>经验</h2>
       <p class="help">
-        它在这个项目领任务时，任务说明里会带上这几条：它自己交、你签收过的最近几张任务。
+        它在对应项目领任务时，会自动带上这里列出的过往记录（它自己交、你签收过的最近几张任务）。这些是自动更新的，这里只能查看，不能修改。
       </p>
       {model.experience.map((g) => (
         <div class="experience-group" data-workspace={g.workspace}>
           <h3>{g.workspace}</h3>
           {g.items.length === 0 ? (
-            <p class="empty-note">还没有。</p>
+            <p class="empty-note">还没有（它在这个项目还没有你签收过的任务）。</p>
           ) : (
             <ul>
               {g.items.map((it) => (
@@ -1510,7 +1512,7 @@ const ExperienceSection: FC<{ model: RoleDetailModel }> = ({ model }) =>
                   · 签收于 <Time iso={it.decided_at} now={model.now} />
                   {it.goal === undefined ? (
                     <p class="help" data-experience-external>
-                      这一条含外部内容，目标和结论不在这里显示，打开任务看。
+                      这一条含外部内容，目标和结论不在这里显示，点上面的任务编号打开查看。
                     </p>
                   ) : (
                     <>
@@ -1522,7 +1524,9 @@ const ExperienceSection: FC<{ model: RoleDetailModel }> = ({ model }) =>
               ))}
             </ul>
           )}
-          {g.omitted > 0 ? <p class="help">另有 {g.omitted} 条放不下，任务说明里也不带。</p> : null}
+          {g.omitted > 0 ? (
+            <p class="help">另有 {g.omitted} 条更早的记录因放不下没有列出，领任务时也不会带上。</p>
+          ) : null}
         </div>
       ))}
     </section>
@@ -1725,8 +1729,6 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
 
           {model.wake ? <WakeSection model={model} wake={model.wake} /> : null}
 
-          <ExperienceSection model={model} />
-
           <section class="trials" data-section="trials">
             <h2>⑤ 跑试单、⑥ 看结果</h2>
             <p>
@@ -1770,6 +1772,8 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
               </form>
             ) : null}
           </section>
+
+          <ExperienceSection model={model} />
 
           <SameUserNotice />
 

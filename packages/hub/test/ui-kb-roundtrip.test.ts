@@ -90,7 +90,13 @@ test('技能编辑不提交名字，保留附加字段和正文首行，再交�
     expect(html.includes('>\n\n原文</textarea>')).toBe(true)
     const stale = await post('另一份草稿')
     expect(stale.status).toBe(409)
-    expect((await stale.text()).includes('另一份草稿')).toBe(true)
+    const staleHtml = await stale.text()
+    // 草稿按表单上的叫法列出，不露英文字段名。
+    expect([
+      staleHtml.includes('正文：另一份草稿'),
+      staleHtml.includes('描述：示例'),
+      /\b(body|description)：/.test(staleHtml),
+    ]).toEqual([true, true, false])
     expect(readFileSync(file, 'utf8')).toBe(`${head}新文\n`)
     expect((await post('a'.repeat(150000))).status).toBe(413)
     mask = true

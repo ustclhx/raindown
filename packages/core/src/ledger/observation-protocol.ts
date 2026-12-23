@@ -402,7 +402,7 @@ export const kbDiffReview = z
   .strictObject({
     state: z.enum(KB_REVIEW_STATES).meta({
       description:
-        'ready 可以批；base_changed 差异提出后条目又改过，不能再合入；approval_pending 已写进知识库、只差记账（补记批准）；history_mismatch 知识库历史与批准记录对不上；unavailable 现在读不到知识库',
+        'ready 可以批；base_changed 差异提出后条目又改过，不能再批准；approval_pending 已写进知识库、只差补记批准记录；history_mismatch 知识库历史与批准记录对不上；unavailable 现在读不到知识库',
     }),
     current: z.string().nullable().meta({ description: '当前提交里这份文件的全文；新建为 null' }),
     diff: z.string().meta({ description: '当前提交到 after 的完整差异（含末尾换行的变化）' }),

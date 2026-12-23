@@ -981,7 +981,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       const tooLarge = () =>
         rejected(413, {
           code: 'body_too_large',
-          message: `整批数据超过 ${DATA_PUT_BODY_MAX_BYTES / 1024} KiB，这批没有收下。请分几次上传。`,
+          message: `整批数据超过 ${DATA_PUT_BODY_MAX_BYTES / 1024} KB，这批没有收下。请分几次上传。`,
           problems: [],
         })
       if (Buffer.byteLength(text) > DATA_PUT_BODY_MAX_BYTES) return tooLarge()

@@ -503,7 +503,10 @@ const SkillChoice: FC<{ model: NewTaskModel }> = ({ model }) => (
             {sk.description ? <span class="help"> · {sk.description}</span> : null}
           </label>
         ))}
-        <p class="help">建任务时会固定技能当时的版本，之后技能再改也不影响这张任务。</p>
+        <p class="help">
+          选中的技能会随任务交给角色参考，Raindown
+          不会自动执行；建任务时会按当时的版本固定，之后改技能不影响这张任务。
+        </p>
       </>
     )}
   </fieldset>
@@ -737,6 +740,8 @@ export interface TaskPageModel {
 /** 固定的一条规范，加上它在知识库当前提交里的情况。 */
 export interface PinnedNormView {
   id: string
+  /** 知识库里现在的标题；已删除或读不到时为 null。 */
+  title: string | null
   version: number
   effective_on: string
   text: string
@@ -762,8 +767,6 @@ export type TaskKnowledgeView =
   | { state: 'unavailable' }
   | {
       state: 'ok'
-      /** 固定时的提交号；知识库还没有提交时为 null。页面只给本人看。 */
-      commit: string | null
       norms: PinnedNormView[]
       omitted: number
       skills: PinnedSkillView[]
@@ -1495,6 +1498,9 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
   )
 }
 
+/** 技能显示名：去掉 `skills/` 前缀，与新建任务页一致。 */
+const skillName = (id: string) => id.replace(/^skills\//, '')
+
 const NOW_TEXT: Record<'newer' | 'gone', string> = {
   newer: '已有新版，这张任务仍按建立时的版本',
   gone: '知识库里已经没有这一条，这张任务仍按建立时的版本',
@@ -1513,7 +1519,7 @@ export const TaskKnowledge: FC<{ k: TaskKnowledgeView }> = ({ k }) => (
     <h2>规范与技能</h2>
     {k.state === 'missing' ? (
       <p class="empty-note" data-knowledge-note="missing">
-        这张任务建于知识库启用之前，没有固定规范和技能。
+        这张任务建于知识库启用之前，没有附带规范和技能。
       </p>
     ) : k.state === 'unavailable' ? (
       <p class="empty-note" data-knowledge-note="unavailable">
@@ -1531,6 +1537,10 @@ export const TaskKnowledge: FC<{ k: TaskKnowledgeView }> = ({ k }) => (
                 <p class="pin-head">
                   {n.now === 'gone' ? (
                     <code>{n.id}</code>
+                  ) : n.title ? (
+                    <>
+                      <a href={kbEntryHref(n.id)}>{n.title}</a> <code class="pin-id">{n.id}</code>
+                    </>
                   ) : (
                     <a href={kbEntryHref(n.id)}>
                       <code>{n.id}</code>
@@ -1548,7 +1558,8 @@ export const TaskKnowledge: FC<{ k: TaskKnowledgeView }> = ({ k }) => (
         ) : null}
         {k.omitted > 0 ? (
           <p class="page-notice" data-knowledge-note="omitted">
-            还有 {k.omitted} 条适用的规范放不下，没带进这张任务，做的人看不到它们。
+            还有 {k.omitted}{' '}
+            条适用的规范因字数超限没带进这张任务，做的人看不到它们（如需精简，可到知识页修改）。
           </p>
         ) : null}
         {k.skills.length > 0 ? (
@@ -1558,10 +1569,10 @@ export const TaskKnowledge: FC<{ k: TaskKnowledgeView }> = ({ k }) => (
               {k.skills.map((s) => (
                 <li data-skill={s.id}>
                   {s.now === 'gone' ? (
-                    <code>{s.id}</code>
+                    <code>{skillName(s.id)}</code>
                   ) : (
                     <a href={kbEntryHref(s.id)}>
-                      <code>{s.id}</code>
+                      <code>{skillName(s.id)}</code>
                     </a>
                   )}
                   {s.version ? ` · 版本 ${s.version}` : ''} <PinNow now={s.now} />
@@ -1573,11 +1584,6 @@ export const TaskKnowledge: FC<{ k: TaskKnowledgeView }> = ({ k }) => (
         ) : (
           <p class="empty-note">没有指定技能。</p>
         )}
-        {k.commit ? (
-          <p class="help" data-knowledge-commit>
-            固定于知识库提交 <code>{k.commit.slice(0, 12)}</code>
-          </p>
-        ) : null}
       </>
     )}
   </section>
@@ -1588,7 +1594,7 @@ const HumanChecks: FC<{ k: TaskKnowledgeView | null }> = ({ k }) => {
   const list = k?.state === 'ok' ? k.norms.filter((n) => n.checked_by === null) : []
   return list.length > 0 ? (
     <div class="human-checks" data-human-checks>
-      <p>签收前请自己核对这几条规范，程序查不了：</p>
+      <p>签收前请自己核对以下规范（程序无法自动检查）：</p>
       <ul>
         {list.map((n) => (
           <li data-norm={n.id}>{n.text}</li>

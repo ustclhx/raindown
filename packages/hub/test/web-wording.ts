@@ -44,6 +44,15 @@ export const FORBIDDEN_WEB_WORDS: readonly [RegExp, string][] = [
     /\b(?:effective_on|expires_on|enforced_by|resource_kind|verified_on|judge_on)\b/,
     '头部字段名写成中文（生效日期、到期日、怎么检查、资源类别……）；表单没专门显示的字段名放在 <code> 里',
   ],
+  // 第 8B 节文案审查发现的英文与内部词（报错原话透传时最容易带出来）。
+  [/\bproposed\b/, '决策状态写成“提议中”；改 core 的原话，不在网页里按原文替换'],
+  [/KiB/, '写成“KB”，或直接说“太长”'],
+  [
+    /\.gitleaks\.toml/,
+    '不提配置文件；疑似密钥时写“请删掉密钥再保存”或“请驳回，让角色删掉密钥后重提”',
+  ],
+  [/暂存区/, '写成“知识库文件夹里有改动还没提交”'],
+  [/合入/, '写成“批准”或“写进知识库”'],
   [
     /\b(?:http_\d|secret_missing|redirect_refused|spawn_failed|unreachable|timeout|exit_\d|signal_|skipped)/,
     '英文结果码只放在 data-result 属性里，可见文字用 wakeResultPhrase 写成短语',

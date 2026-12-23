@@ -11,6 +11,7 @@ import {
   researchHead,
   researchHeader,
   type TaskKnowledge,
+  type TreeEntry,
   type TrustedEntry,
   trustedEntryOf,
 } from '@raindown/core'
@@ -53,6 +54,8 @@ export type KbSnapshot =
       entries: TrustedEntry[]
       attachments: AttachmentItem[]
       research: ResearchItem[]
+      /** 这次读到的整棵树（同一次请求里巡检照这份，不再读一遍）；没有提交时为 null。 */
+      tree: { tree: TreeEntry[]; blobs: Map<string, Buffer> } | null
     }
   | { ok: false }
 
@@ -82,7 +85,7 @@ export async function readKbSnapshot(home: string, today: string): Promise<KbSna
   const head = await readHeadCommit(brain)
   if (!head.ok) return { ok: false }
   if (head.data === null) {
-    return { ok: true, commit: null, entries: [], attachments: [], research: [] }
+    return { ok: true, commit: null, entries: [], attachments: [], research: [], tree: null }
   }
   const tree = await readPatrolTree(brain, head.data, {})
   if (!tree.ok) return { ok: false }
@@ -114,6 +117,7 @@ export async function readKbSnapshot(home: string, today: string): Promise<KbSna
     // 技能附件只列入口合法的技能里的。
     attachments: attachments.filter((a) => entries.some((x) => x.id === a.skill)).sort(byId),
     research: research.sort(byId),
+    tree: tree.data,
   }
 }
 
@@ -186,11 +190,16 @@ export async function taskKnowledgeView(
     }
     skills.push({ id: s.id, version: s.version, description: s.description, now })
   }
+  // 规范的标题：建单时没存，取知识库里现在的（读不到或已删时为 null，页面写标识）。
+  const titleOf = (id: string): string | null => {
+    const e = current?.entries.find((x) => x.id === id)
+    return e?.tier === 'norm' ? e.header.title : null
+  }
   return {
     state: 'ok',
-    commit: fixed.commit,
     norms: fixed.norms.map((n) => ({
       id: n.id,
+      title: titleOf(n.id),
       version: n.version,
       effective_on: n.effective_on,
       text: n.text,

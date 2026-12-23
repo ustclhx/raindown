@@ -91,12 +91,15 @@ describe('不懂技术的人批一条规范（从导航逐页点进去）', () =
     )
     checks({
       打开: page.status === 200,
-      标题: titleOf(page.html) === `知识修改：${NORM} · Raindown`,
+      // 已有的规范：标题用知识库里现在的标题，路径留在"改哪一条"里。
+      标题: titleOf(page.html) === '知识修改：报告怎么核实 · Raindown',
+      写明路径: page.html.includes(`<code>${NORM}</code>`),
       导航标知识: /<a href="\/ui\/knowledge" aria-current="page">知识<\/a>/.test(page.html),
       有删掉的行: /data-op="del"[^>]*>[\s\S]*?结果单写明怎么核实。/.test(page.html),
       有加上的行: /data-op="add"[^>]*>[\s\S]*?附上截图/.test(page.html),
       行首记号不只靠颜色: page.html.includes('class="diff-mark" aria-hidden="true">+</span>'),
-      一句话: page.text.includes('批准后，上面这份修改会原样写进知识库并立刻生效'),
+      一句话: page.text.includes('批准后立刻生效，之后相关角色都会照着这份内容做事'),
+      写明设置在哪: page.text.includes('两条 --- 之间是这条知识的设置'),
       // 页面上只有指纹（隐藏）和驳回理由两项输入：没有能改正文的框。
       只有指纹与驳回理由: inputs.sort().join(',') === 'fingerprint,reason',
     })
@@ -135,7 +138,10 @@ describe('审知识修改的状态', () => {
     checks({
       状态码: stale.status === 409,
       不是空白页: stale.html.includes('data-section="diff"'),
-      说明: text.includes('这条知识已经被改过了，这次没有批准，知识库没有变'),
+      说明: text.includes('刚才点批准没有生效，知识库没有变：这条知识在此之前已被改过'),
+      重新打开本页: stale.html.includes(`<a href="/ui/suggestions/${id}">重新打开本页</a>`),
+      不叫人刷新: !text.includes('刷新'),
+      驳回不折叠: !/<details[^>]*data-section="reject"/.test(stale.html),
       换成最新: stale.html.includes('data-review="base_changed"'),
       没有批准: !stale.html.includes('data-form="kb-approve"'),
       能驳回: stale.html.includes('data-form="suggestion-reject"'),

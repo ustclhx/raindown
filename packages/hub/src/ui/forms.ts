@@ -61,7 +61,7 @@ const tooLarge = (max: number) =>
   fail(
     'usage',
     'invalid_arguments',
-    `提交的内容太大（超过 ${Math.floor(max / 1024)} KiB），没有处理`,
+    `提交的内容太长，超过了一次能提交的上限（约 ${Math.floor(max / 1024)} KB），这次没有处理。请精简后再试`,
     {
       reason: TOO_LARGE,
     },

@@ -28,7 +28,7 @@ export * from './isolation/index.ts'
 export * from './kb/access.ts'
 export * from './kb/diff.ts'
 export * from './kb/experience.ts'
-export { readFileAt, readHeadCommit, readPatrolTree } from './kb/git-read.ts'
+export { readFileAt, readHeadCommit, readPatrolTree, type TreeEntry } from './kb/git-read.ts'
 export * from './kb/knowledge.ts'
 export { checkText, DEFAULT_NORM_LABELS, HUMAN_CHECK_TEXT } from './kb/norms.ts'
 export {
