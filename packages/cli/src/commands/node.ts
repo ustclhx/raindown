@@ -74,10 +74,10 @@ export const nodeStartCommand = defineCommand({
           `无法解析 DARWIN_USER_CACHE_DIR，外层 seatbelt 不放行 mds：${cacheDir.reason}`,
         )
     }
-    // 启动之前就接住停止信号：启动途中收到时，等节点起来后立即走同一套停止，不按默认动作直接结束进程。
+    // 从启动前到命令退出都接住信号，重复收到同一信号也要等节点收尾完成。
     const stopRequested = new Promise<void>((resolve) => {
-      process.once('SIGINT', () => resolve())
-      process.once('SIGTERM', () => resolve())
+      process.on('SIGINT', () => resolve())
+      process.on('SIGTERM', () => resolve())
     })
     // fake 用于端到端测试；其余执行器调用本机的 Orca / Codex、Claude Agent SDK 与 gh。
     const started = await startNode({

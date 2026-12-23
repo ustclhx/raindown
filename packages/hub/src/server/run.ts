@@ -127,7 +127,10 @@ import { ensureHubToken } from './token.ts'
 import { createWakeTokenAuthority } from './wake-tokens.ts'
 
 export interface RunHubOptions
-  extends Omit<StartHubOptions, 'ledger' | 'openLedger' | 'routes' | 'onStop' | 'leaseHolders'> {
+  extends Omit<
+    StartHubOptions,
+    'ledger' | 'openLedger' | 'onLedgerOpen' | 'onListening' | 'routes' | 'onStop' | 'leaseHolders'
+  > {
   /** 已有 PR 判定的只读查询注入点（测试用）。 */
   existingPrQuery?: ExistingPrLookup
   /** PR 订阅采集的注入点（测试用）：假的 gh 查询、登记仓库 origin 与轮询间隔。 */

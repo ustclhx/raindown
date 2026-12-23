@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { spawn } from 'node:child_process'
-import { cpSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { initRaindownHome, raindownPaths } from '@raindown/core'
+import { initRaindownHome, raindownPaths, redactKnownSecrets } from '@raindown/core'
 import { openLedger, runHub } from '../src/index.ts'
 
 /**
@@ -68,9 +68,12 @@ test.each([
     expect(existsSync(raindownPaths(home).hubPid)).toBe(false)
 
     const ledger = await openLedger(raindownPaths(home).ledgerDb)
-    const starts = ledger.eventsAfter(0, {}, 1000).filter((e) => e.type === 'hub.started').length
+    const events = ledger.eventsAfter(0, {}, 1000)
+    const starts = events.filter((e) => e.type === 'hub.started').length
     ledger.close()
     expect(starts).toBe(marked ? 2 : 1)
+    if (stage === 'listening')
+      expect(events.filter((e) => e.type === 'hub.backup_done')).toHaveLength(2)
 
     const again = await runHub({ home, port: 0, logger: { info() {}, warn() {} } })
     if (!again.ok) throw new Error(again.error.message)
@@ -82,3 +85,40 @@ test.each([
   },
   60_000,
 )
+
+test('监听后启动抛错，同进程内撤下本次脱敏名单，保留另一中枢的名单和服务', async () => {
+  const home = join(root, 'failed')
+  const other = join(root, 'other')
+  for (const dir of [home, other]) {
+    const init = await initRaindownHome(dir)
+    if (!init.ok) throw new Error(init.error.message)
+  }
+  const logger = { info() {}, warn() {} }
+  const live = await runHub({ home: other, port: 0, logger })
+  if (!live.ok) throw new Error(live.error.message)
+  const registered = (dir: string) => {
+    const value = readFileSync(raindownPaths(dir).hubToken, 'utf8').trim()
+    return redactKnownSecrets(value) !== value
+  }
+  try {
+    const failed = await runHub({
+      home,
+      port: 0,
+      logger,
+      inbox: {
+        get channels(): never {
+          throw new Error('收件箱启动失败')
+        },
+      },
+    })
+    if (failed.ok) await failed.data.stop()
+    expect(failed).toMatchObject({ ok: false, error: { code: 'hub_start_failed' } })
+    expect(registered(home)).toBe(false)
+    expect(registered(other)).toBe(true)
+    expect(existsSync(raindownPaths(home).hubPid)).toBe(false)
+    expect((await fetch(`${live.data.url}/v1/health`)).status).toBe(200)
+  } finally {
+    await live.data.stop()
+  }
+  expect(registered(other)).toBe(false)
+}, 60_000)

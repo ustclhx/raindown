@@ -152,11 +152,19 @@ for (const [name, what, reached] of [
   }, 60_000)
 }
 
-test('节点刚拿到锁、还在启动时收到停止信号：退出码 0、没有报错', async () => {
+test('节点刚拿到锁、还在启动时反复收到 SIGTERM：退出码 0、没有报错', async () => {
   const node = await launch('early-node', 'node')
   expect(node.prepared).toBe(true)
   expect(await until(() => existsSync(join(node.home, 'state', 'node.lock')))).toBe(true)
+  let gone = false
+  void node.exited.then(() => {
+    gone = true
+  })
   node.child.kill('SIGTERM')
-  expect(await within(node.exited, 20_000)).toBe(0)
+  await until(() => {
+    if (!gone) node.child.kill('SIGTERM')
+    return gone
+  })
+  expect(await within(node.exited, 1000)).toBe(0)
   expect(node.stderr()).not.toMatch(/closed database|Error/)
 }, 60_000)

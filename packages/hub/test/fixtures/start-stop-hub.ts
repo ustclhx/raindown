@@ -13,7 +13,8 @@ import { MemoryChannel, specOf } from '../channel-fixtures.ts'
 
 const stage = process.env.RAINDOWN_START_STOP_STAGE ?? ''
 if (stage === '' || !process.env.RAINDOWN_HOME) throw new Error('缺少阶段或临时数据目录')
-const back = stage === 'prepare' ? 2 * 24 * 60 * 60 * 1000 : 0
+// 固定本地中午，确保测试在凌晨运行时也已过当天的备份和日报时刻。
+const now = new Date(2026, 9, stage === 'prepare' ? 20 : 22, 12).getTime()
 
 let sent = false
 const reach = (name: string) => {
@@ -23,7 +24,7 @@ const reach = (name: string) => {
 }
 
 const clock: HubClock = {
-  now: () => Date.now() - back,
+  now: () => now,
   monotonic: () => performance.now(),
   setTimeout: (callback, delayMs) => {
     const timer = setTimeout(callback, delayMs)
