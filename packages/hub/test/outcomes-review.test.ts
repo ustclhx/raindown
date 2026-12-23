@@ -49,7 +49,7 @@ measure: {metric: fail_rate, source: ${id}, baseline: 8, target: 2, observe_days
     const git = (...args: string[]) =>
       execFileSync('git', ['-C', brain, ...args], { stdio: 'pipe' })
     git('add', 'internal')
-    git('commit', '-m', '记录决策')
+    git('-c', 'user.name=测试', '-c', 'user.email=test@example.invalid', 'commit', '-m', '记录决策')
     const ledger = await openLedger(join(home, 'state/l.db'), { now: () => now })
     const obs = await openObservations(join(home, 'state/obs.db'), { now: () => now })
     try {
