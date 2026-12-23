@@ -80,7 +80,19 @@ function repoProblem(path: string, repo: string): WorkspaceProblem[] {
     ]
   }
   try {
-    if (statSync(repo).isDirectory()) return []
+    const dir = statSync(repo)
+    if (dir.isDirectory()) {
+      // 符号链接之后的 .. 按文件系统解释，可能与写入时的路径化简指向不同目录。
+      if (repo.split('/').includes('..')) {
+        const saved = statSync(resolve(repo), { throwIfNoEntry: false })
+        if (saved?.dev !== dir.dev || saved.ino !== dir.ino) {
+          return [
+            { path, message: `${shown} 中的 .. 会改变仓库位置，请直接填写目标文件夹的完整路径` },
+          ]
+        }
+      }
+      return []
+    }
     return [{ path, message: `${shown} 是一个文件，请填仓库所在的文件夹` }]
   } catch {
     return [{ path, message: `找不到文件夹 ${shown}。请检查有没有写错，或先把仓库放到这个位置` }]
@@ -171,11 +183,12 @@ const exists = (id: string): Result<never> =>
     `项目 ws/${id} 已经有了（${filePath(id)}），没有改动它；请换一个标识`,
   )
 
-/** 仓库核对：config 就是仓库根、这个路径没有已暂存的改动；返回它在 HEAD 里的内容（没有为 null）。 */
-async function headContent(home: string, id: string): Promise<Result<string | null>> {
+/** 只允许新建。文件从工作目录删掉但还没提交时，也要保留这次删除。 */
+async function checkNewFile(home: string, id: string): Promise<Result<void>> {
+  const paths = [repoPath(id), `${SUBDIR}/${id}.yml`]
   const root = await git(config(home), ['rev-parse', '--show-prefix'])
   if (root.code !== 0 || root.stdout.trim() !== '') return checkFailed(id)
-  const staged = await git(config(home), ['diff', '--cached', '--quiet', '--', repoPath(id)])
+  const staged = await git(config(home), ['diff', '--cached', '--quiet', '--', ...paths])
   if (staged.code === 1) {
     return fail(
       'failure',
@@ -184,11 +197,9 @@ async function headContent(home: string, id: string): Promise<Result<string | nu
     )
   }
   if (staged.code !== 0) return checkFailed(id)
-  const listed = await git(config(home), ['ls-tree', '--name-only', 'HEAD', '--', repoPath(id)])
+  const listed = await git(config(home), ['ls-tree', '--name-only', 'HEAD', '--', ...paths])
   if (listed.code !== 0) return checkFailed(id)
-  if (listed.stdout.trim() === '') return ok(null)
-  const shown = await git(config(home), ['show', `HEAD:${repoPath(id)}`])
-  return shown.code === 0 ? ok(shown.stdout) : checkFailed(id)
+  return listed.stdout.trim() === '' ? ok(undefined) : exists(id)
 }
 
 /** 提交失败：只撤下自己写的那份；期间被别人改过就不碰，如实说明。 */
@@ -231,8 +242,8 @@ export async function createWorkspace(
     }
     // 手写的 .yml 也会被读成同一个项目。
     if (lstatSync(join(dir.path, `${id}.yml`), { throwIfNoEntry: false })) return exists(id)
-    const head = await headContent(home, id)
-    if (!head.ok) return head
+    const available = await checkNewFile(home, id)
+    if (!available.ok) return available
     const text = render(ws)
     const abs = join(dir.path, `${id}.yaml`)
     const tmp = join(dir.path, `.${id}.yaml.raindown-${randomUUID()}.tmp`)
@@ -248,7 +259,6 @@ export async function createWorkspace(
       await unlink(tmp).catch(() => {})
     }
     const created = { ...ws, file: filePath(id) }
-    if (head.data === text) return ok(created)
     const committed = await gitCommit(config(home), {
       paths: [repoPath(id)],
       author: raindownAuthor('user'),

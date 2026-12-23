@@ -33,7 +33,8 @@ const TYPE_TEXT: Readonly<Record<string, string>> = {
 
 /** 中文说明；模式里自己写了中文的照原样给出，zod 的英文原文不出现在说明里。 */
 function issueDetail(issue: z.core.$ZodIssue): string {
-  if (/[\u4e00-\u9fff]/.test(issue.message)) return issue.message
+  if (issue.code !== 'unrecognized_keys' && /[\u4e00-\u9fff]/.test(issue.message))
+    return issue.message
   switch (issue.code) {
     case 'invalid_type':
       return `类型错误，应为${TYPE_TEXT[issue.expected] ?? ` ${issue.expected}`}`

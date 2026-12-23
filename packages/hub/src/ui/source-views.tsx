@@ -248,7 +248,8 @@ export const NewProjectPage: FC<{ model: NewProjectModel }> = ({
           <div class="form-field" data-field="id">
             <label for="p-id">标识（建好后不能改）</label>
             <p class="help">
-              给系统识别用，会出现在网址和命令里。用小写字母、数字或连字符，例如 my-shop。
+              给系统识别用，会出现在网址和命令里。用小写字母、数字或连字符，以字母或数字开头，最多
+              40 个，例如 my-shop。
             </p>
             <input id="p-id" name="id" value={v.id} />
             <Problems list={problems.get('id')} />

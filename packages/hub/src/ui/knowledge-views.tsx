@@ -1240,7 +1240,11 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
         !model.error ? (
         <section>
           <h2>这条决策属于哪个项目？</h2>
-          {model.workspaces.length === 0 ? <p>请先新建一个项目。</p> : null}
+          {model.workspaces.length === 0 ? (
+            <p>
+              还没有项目。请先<a href="/ui/projects/new">新建项目</a>，再回来写决策。
+            </p>
+          ) : null}
           <ul class="role-list">
             {model.workspaces.map((ws) => (
               <li>

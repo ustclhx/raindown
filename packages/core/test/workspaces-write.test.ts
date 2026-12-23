@@ -16,6 +16,7 @@ import {
   createWorkspace,
   type DoctorCheck,
   initRaindownHome,
+  loadSchedulesConfig,
   loadWorkspaces,
   raindownPaths,
   runDoctor,
@@ -92,6 +93,19 @@ describe('createWorkspace', () => {
     expect(ws?.supervisor.enabled).toBe(false)
   })
 
+  test('定时规则引用未建项目时指向新命令，建好后立即可读', async () => {
+    const e = await setup()
+    writeFileSync(
+      join(e.config, 'schedules.yaml'),
+      '- id: check\n  cron: "0 8 * * *"\n  workspace: ws/shop\n',
+    )
+    const before = await loadSchedulesConfig(e.home)
+    expect(before.ok && before.data.errors[0]?.message).toContain('raindown ws create')
+    expect((await createWorkspace(e.home, e.input)).ok).toBe(true)
+    const after = await loadSchedulesConfig(e.home)
+    expect(after.ok && after.data.rules[0]?.workspace).toBe('ws/shop')
+  })
+
   test('职能可以没有仓库', async () => {
     const e = await setup()
     const r = await createWorkspace(e.home, { ...e.input, kind: 'function', repos: [] })
@@ -149,6 +163,34 @@ describe('createWorkspace', () => {
     expect(existsSync(join(e.config, 'workspaces/old.yaml'))).toBe(false)
   })
 
+  test('同名项目在工作目录已删除但尚未提交时，保留删除和原提交', async () => {
+    const e = await setup()
+    expect((await createWorkspace(e.home, e.input)).ok).toBe(true)
+    const head = e.git('rev-parse', 'HEAD')
+    rmSync(e.file)
+    for (const name of [e.input.name, '另一个']) {
+      expect(await createWorkspace(e.home, { ...e.input, name })).toMatchObject({
+        ok: false,
+        error: { code: 'workspace_exists' },
+      })
+      expect(existsSync(e.file)).toBe(false)
+      expect(e.git('rev-parse', 'HEAD')).toBe(head)
+    }
+  })
+
+  test('符号链接之后的上级目录不能被换成另一个已有目录', async () => {
+    const e = await setup()
+    const link = join(e.root, 'link')
+    const target = join(e.root, 'nested/target')
+    mkdirSync(target, { recursive: true })
+    mkdirSync(join(e.root, 'nested/shop'))
+    symlinkSync(target, link)
+    const issues = await problemsOf(e.home, { ...e.input, repos: [`${link}/../shop`] })
+    expect(issues[0]?.message).toContain('..')
+    expect(existsSync(e.file)).toBe(false)
+    expect((await createWorkspace(e.home, { ...e.input, repos: [link] })).ok).toBe(true)
+  })
+
   test('提交失败时撤回文件；目录是链接、文件有暂存改动时不写', async () => {
     const e = await setup()
     const hook = join(e.config, '.git/hooks/pre-commit')
@@ -187,7 +229,7 @@ describe('手写的项目文件写错时', () => {
       empty: '',
       types: 'id: types\nkind: product\nname: 1\ndescription: ""\nrepos: x\n',
       yaml: 'id: [\n x: : y',
-      keys: 'id: keys\nkind: product\nname: a\ndescription: b\nrepos: [""]\ngithub: {wach: true}\n',
+      keys: 'id: keys\nkind: product\nname: a\ndescription: b\nrepos: [""]\ngithub: {wach: true, 中文: true}\n',
     }
     for (const [n, text] of Object.entries(files)) writeFileSync(join(dir, `${n}.yaml`), text)
     const ctx = { home: e.home, actor: 'user', via: 'cli' as const }
@@ -205,7 +247,7 @@ describe('手写的项目文件写错时', () => {
       expect(text).not.toMatch(english)
       expect(text).toContain('种类只能写 product（产品）或 function（职能）')
       expect(text).toContain('不是合法的 YAML（第 2 行')
-      expect(text).toContain('有不认识的设置项 wach')
+      expect(text).toContain('有不认识的设置项 wach、中文')
     }
     for (const n of Object.keys(files)) expect(human).toContain(`config/workspaces/${n}.yaml`)
     const other = await wsListOp.run({}, { ...ctx, actor: 'codex' })
