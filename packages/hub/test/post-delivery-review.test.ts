@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { openDatabase, raindownPaths } from '@raindown/core'
 import type { ReviewTrigger } from '../src/automation/review.ts'
+import { cliShow, signOffWordingProblems } from './no-sign-off-wording.ts'
 import { cleanRoots, roleSecret, writePrincipal } from './roles-fixtures.ts'
 import { unescapeHtml } from './ui-fixtures.ts'
 import {
@@ -815,10 +816,28 @@ describe('原任务页与审查任务页', () => {
       原任务照常要签收: before.text.includes('还没有签收'),
       不是签收: before.text.includes('不是签收'),
     })
+    // 自动开的审查：交前交后，网页、命令行和给角色的说明都写交了就自动结束，不要人确认。
+    const noSignOff = async () => {
+      const page = (await get(`/ui/tasks/${r}`)).text
+      const shown = cliShow((await env.user('GET', `/v1/tasks/${r}`)).body.data)
+      for (const text of [page, shown]) {
+        expect(text).toContain('交了就自动结束，无需签收')
+        expect(signOffWordingProblems(text)).toEqual([])
+      }
+    }
+    await noSignOff()
     const c = await env.claim(r, REVIEWER)
+    expect(c.body.data.brief.record.signed_by).toBe('交了就自动结束，无需签收')
+    expect(signOffWordingProblems(JSON.stringify(c.body.data.brief))).toEqual([])
     expect((await env.report(r, REVIEWER, reviewSheet(c.body.data.claim.claim_id))).status).toBe(
       200,
     )
+    await noSignOff()
+    // 手动用同一份约定建的普通任务：仍要使用者看。
+    const manual = await env.create({ deliverable: 'review', owner_sign_off: false })
+    const manualShown = cliShow((await env.user('GET', `/v1/tasks/${manual}`)).body.data)
+    expect(manualShown).toContain('要你签收（交付约定里有人工确认）')
+    expect((await get(`/ui/tasks/${manual}`)).text).toContain('要你签收（交付约定里有人工确认）')
     const after = await get(`/ui/tasks/${t}`)
     checks({
       已完成: after.text.includes('审查已完成'),
@@ -828,7 +847,7 @@ describe('原任务页与审查任务页', () => {
     })
     const page = await get(`/ui/tasks/${r}`)
     checks({
-      审查任务页: page.text.includes('审查已交，由 Raindown 自动结束，不需要你签收'),
+      审查任务页: page.text.includes('审查已交，由 Raindown 自动结束，无需签收'),
       写明审查对象: page.text.includes('审查对象：任务') && page.html.includes(`/ui/tasks/${t}`),
       签收一行也写无需签收: page.text.includes('无需签收') && !page.text.includes('还没有签收'),
       不列要本人确认: !page.text.includes('要本人'),

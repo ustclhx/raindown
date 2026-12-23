@@ -31,7 +31,7 @@
       "description": "你看到的最近一次领取编号（含已结束的）；从没被领过时为 null"
     },
     "seen_submission_id": {
-      "description": "任务在等验收时，你看到的待验收结果单编号；不在等验收时不带",
+      "description": "任务已经交了结果、还没结束时（正在检查或等你验收），你看到的当前结果单编号；其他时候不带",
       "type": "string",
       "pattern": "^s-[0-9a-f]{16}$"
     },

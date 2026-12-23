@@ -4,10 +4,12 @@ import { CHECKERS, findChecker } from '../deliverables/checkers.ts'
 import { observationWords } from '../deliverables/schema.ts'
 import {
   AUTO_ACCEPTED_TEXT,
-  AWAITING_EVIDENCE_TEXT,
+  autoProgressText,
   expectsOwner,
+  isSelfClosing,
   NO_SIGN_OFF_TEXT,
   RETURN_UNASSIGNED_TEXT,
+  SELF_CLOSING_TEXT,
   signOffReason,
   signOffText,
   taskAssignee,
@@ -56,28 +58,28 @@ import { defineOperation, type OpContext, requireUser } from './operation.ts'
 
 const client = (ctx: OpContext) => new HubClient(ctx)
 
-/** 任务状态的中文说明（人读输出用，`--json` 保持原样）。 */
+/**
+ * 任务状态的中文说明（人读输出用，`--json` 保持原样），网页共用。`verifying` 可能在等中枢查、也可能在等使用者：
+ * 手里没有阶段时只写"已交结果"；有阶段的用 `taskStatusText`。
+ */
 export const TASK_STATUS_LABEL: Record<TaskView['status'], string> = {
   queued: '排队中',
   running: '进行中',
   blocked: '卡住了',
-  verifying: '等验收',
+  verifying: '已交结果',
   done: '已完成',
   failed: '失败',
   cancelled: '已取消',
 }
 
-/** 状态的说法：自动完成与本人签收分开写；不用你看、只在等中枢查完的不写"等验收"。列表、详情与网页共用。 */
+/** 状态的说法：自动完成与本人签收分开写；不用你看、只在等中枢查完的不写"等验收"。列表与详情共用。 */
 export const taskStatusText = (task: {
   status: TaskView['status']
   stage?: TaskStage | null | undefined
   auto_accepted?: boolean | undefined
 }): string =>
-  task.status === 'done' && task.auto_accepted === true
-    ? AUTO_ACCEPTED_TEXT
-    : task.status === 'verifying' && task.stage === 'working'
-      ? AWAITING_EVIDENCE_TEXT
-      : TASK_STATUS_LABEL[task.status]
+  autoProgressText(task) ??
+  (task.status === 'verifying' && task.stage ? '等验收' : TASK_STATUS_LABEL[task.status])
 
 const head = (task: TaskView) =>
   `${task.id} — ${TASK_STATUS_LABEL[task.status]}\n目标：${task.contract.goal}\n项目：${task.workspace}`
@@ -243,7 +245,7 @@ export const taskReturnOp = defineOperation({
   opaqueInput: true,
   cli: 'task return',
   summary:
-    '退回交付任务的结果单并写明原因（只限使用者本人，命令行和网页都可以）。还没签收的回到进行中，等补交；已经自动完成的回到待领，指给原来交的角色',
+    '退回交付任务的结果单并写明原因（只限使用者本人，命令行和网页都可以）。还没签收的回到进行中，等补交；已经自动完成的回到待领，原来交的角色还能接就指给它，否则由你重新安排',
   input: z.strictObject({
     id: taskId,
     reason: z.string().trim().min(1).max(DECISION_TEXT_MAX).meta({ description: '退回原因' }),
@@ -305,7 +307,7 @@ export const taskHandoffOp = defineOperation({
       description: 'task show 显示的最近一次领取编号（含已结束的）；从没被领过写 none',
     }),
     seen_submission: submissionId.optional().meta({
-      description: '任务在等验收时，task show 显示的待验收结果单编号',
+      description: '任务已经交了结果、还没结束时，task show 显示的当前结果单编号',
     }),
     to: principalId.optional().meta({ description: '转给哪个角色（--mode reassign 时必填）' }),
     note: z
@@ -356,7 +358,7 @@ export const taskHandoffOp = defineOperation({
       claim
         ? `新的领取：${claim.claim_id}（${who(claim.claimant)}${claim.due_at ? `，截止 ${claim.due_at}` : ''}）`
         : '',
-      voided_submission_id ? `作废了还没签收的结果单 ${voided_submission_id}` : '',
+      voided_submission_id ? `原结果单 ${voided_submission_id} 已作废，不能再签收或退回` : '',
     ]
       .filter(Boolean)
       .join('\n'),
@@ -371,10 +373,15 @@ const SUBMISSION_STATE_LABEL: Record<SubmissionView['state'], string> = {
   accepted: '已签收',
   returned: '已退回',
   void: '已作废（任务已取消或换人接手）',
-  trial_closed: '试单自动结束，不需要验收',
-  auto_closed: '审查交了就结束，不需要验收',
+  trial_closed: '试单自动结束，无需签收',
+  auto_closed: '审查交了就结束，无需签收',
   auto_accepted: AUTO_ACCEPTED_TEXT,
 }
+/** 结果单状态的说法：当前这份只在等中枢查完时跟任务写同一句，不写"待验收"。命令行与网页共用。 */
+export const submissionStateText = (
+  state: SubmissionView['state'],
+  task: { status: TaskView['status']; stage?: TaskStage | null | undefined },
+): string => (state === 'pending' ? autoProgressText(task) : null) ?? SUBMISSION_STATE_LABEL[state]
 const CLAIM_END_LABEL: Record<NonNullable<ClaimView['end_reason']>, string> = {
   done: '任务已完成',
   failed: '任务失败',
@@ -456,10 +463,17 @@ function describeSubmission(
   labels: ReadonlyMap<string, string>,
   /** 这份结果单的中枢取证另有最新状态的一行：不再写"提交时已安排检查"。 */
   hasEvidence: boolean,
+  task: ShowTaskData['task'],
+  /** 交了就自动结束的任务没有人要确认：不列人工确认那几条。 */
+  selfClosing: boolean,
 ): string[] {
-  const checks = sub.checks?.filter((c) => !hasEvidence || c.outcome !== 'pending') ?? null
+  const checks =
+    sub.checks?.filter(
+      (c) =>
+        (!hasEvidence || c.outcome !== 'pending') && (!selfClosing || c.outcome !== 'needs_human'),
+    ) ?? null
   const lines = [
-    `- 第 ${n} 份 ${sub.submission_id}：${SUBMISSION_STATE_LABEL[sub.state]}（交的人：${submitter(sub)}；交于 ${sub.submitted_at}，约定版本 ${sub.deliverable_version}）`,
+    `- 第 ${n} 份 ${sub.submission_id}：${submissionStateText(sub.state, task)}（交的人：${submitter(sub)}；交于 ${sub.submitted_at}，约定版本 ${sub.deliverable_version}）`,
     indent(`结论：${sub.summary}`, '    '),
     ...sub.fields.map((f) => indent(`${labels.get(f.name) ?? f.name}：${fieldValue(f)}`, '    ')),
     ...(checks?.length === 0 && sub.checks?.length
@@ -564,11 +578,10 @@ export function describeDelivery(
   const { deliverable, claims, submissions } = delivery
   const labels = new Map(deliverable.spec.fields.map((f) => [f.name, f.label]))
   const conversation = describeConversation(events, replies)
+  const selfClosing = isSelfClosing(task, events)
   return [
     `交付约定：${deliverable.spec.title}（${deliverable.name}，版本 ${deliverable.version}）`,
-    ...(isTrialTask(task)
-      ? []
-      : [`交了之后：${signOffText(signOffReason(task.contract, deliverable))}`]),
+    `交了之后：${selfClosing ? SELF_CLOSING_TEXT : signOffText(signOffReason(task.contract, deliverable))}`,
     ...(deliverable.spec.observation ? [observationWords(deliverable.spec.observation.days)] : []),
     `领取：${claims.length ? '' : '还没有人领取'}`,
     ...claims.map(
@@ -581,11 +594,18 @@ export function describeDelivery(
     ),
     `结果单：${submissions.length ? '' : '还没有交'}`,
     ...submissions.flatMap((s, i) =>
-      describeSubmission(s, i + 1, labels, delivery.evidence?.submission_id === s.submission_id),
+      describeSubmission(
+        s,
+        i + 1,
+        labels,
+        delivery.evidence?.submission_id === s.submission_id,
+        task,
+        selfClosing,
+      ),
     ),
     ...describeEvidence(delivery, events, task),
     ...(conversation.length ? ['问题与回答：', ...conversation] : []),
-    ...describeRecord(delivery.record, submissions, task),
+    ...describeRecord(delivery.record, submissions, task, selfClosing),
     ...describeHandoff(delivery, task),
   ]
 }
@@ -598,6 +618,7 @@ function describeRecord(
   record: TaskDeliveryDetail['record'],
   submissions: SubmissionView[],
   task: ShowTaskData['task'],
+  selfClosing: boolean,
 ): string[] {
   const { handled_by, handled_active, submitted, signed, auto_accepted } = record
   const noSign = submissions.some((s) => s.state === 'trial_closed')
@@ -629,19 +650,20 @@ function describeRecord(
         ? `${who(signed.by)}${confirmation(signed.self_confirmed, submitted?.on_behalf_of === 'user')}`
         : auto_accepted
           ? AUTO_ACCEPTED_TEXT
-          : (submitted === null && submissions.length > 0) ||
-              submissions.some((s) => s.state === 'auto_closed')
-            ? '无需签收'
-            : isTrialTask(task) || expectsOwner(task, task.stage)
-              ? '还没有签收'
-              : NO_SIGN_OFF_TEXT
+          : selfClosing
+            ? SELF_CLOSING_TEXT
+            : submitted === null && submissions.length > 0
+              ? '无需签收'
+              : expectsOwner(task, task.stage)
+                ? '还没有签收'
+                : NO_SIGN_OFF_TEXT
     }`,
   ]
 }
 
 /**
  * 换手要用的编号与提示（只有本人读到 `handoff`）：最近一次领取编号给 `--seen-claim`、
- * 待验收结果单编号给 `--seen-submission`，需要确认停手时提示 `--confirm-stopped`；
+ * 当前结果单编号给 `--seen-submission`，需要确认停手时提示 `--confirm-stopped`；
  * 换手或到期后旧领取还在来写、被拒的次数。试单和已结束的任务不能换手：只保留编号和拒收统计，
  * 不再引导换手（只看任务状态，不判断调用方）。
  */
@@ -658,7 +680,7 @@ function describeHandoff(delivery: TaskDeliveryDetail, task: TaskView): string[]
     lines.push(`换手用：最近一次领取编号 ${claimText}（raindown task handoff 的 --seen-claim）`)
     if (handoff.pending_submission_id)
       lines.push(
-        `换手用：待验收的结果单 ${handoff.pending_submission_id}（--seen-submission；换手会作废它）`,
+        `换手用：当前结果单 ${handoff.pending_submission_id}（--seen-submission；换手会作废它）`,
       )
     if (handoff.stop_required) {
       const previous =

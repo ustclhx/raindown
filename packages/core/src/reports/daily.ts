@@ -725,7 +725,7 @@ export function reportTailLines(
       return title === undefined ? id : `${title}（${id}）`
     })
     lines.push(
-      `自动完成 ${auto_accepted.count} 张：${names.join('、')}${auto_accepted.more > 0 ? `，还有 ${auto_accepted.more} 张` : ''}。没有经过你确认。发现不对，打开任务写明原因就能退回；已经退回过的，以任务页为准。`,
+      `自动完成 ${auto_accepted.count} 张：${names.join('、')}${auto_accepted.more > 0 ? `，还有 ${auto_accepted.more} 张` : ''}。没有经过你确认。发现不对，打开任务查看当前状态，可退回时请写明原因。`,
     )
   }
   const w = r.waiting

@@ -2,10 +2,12 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { DailyReport } from '@raindown/core'
+import { type AffectedTasksView, type DailyReport, describeAffected } from '@raindown/core'
 import { ProjectNames } from '../src/ui/project-names.ts'
 import { ReportPage } from '../src/ui/report-views.tsx'
+import { AffectedGroups } from '../src/ui/role-views.tsx'
 import { WS } from './delivery-fixtures.ts'
+import { cliShow, signOffWordingProblems } from './no-sign-off-wording.ts'
 import { type ProbeTarget, portReleased, startTarget } from './probe-target.ts'
 import { principalPath } from './roles-fixtures.ts'
 import { boardCards, cardHtml, type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
@@ -184,6 +186,8 @@ describe('自动完成的任务', () => {
     const subB = await submit(e, b.id)
     const { rmSync } = await import('node:fs')
     rmSync(principalPath(e.home, 'bot'))
+    // 退回之前不能承诺一定交给它重做。
+    expect(await text(e, `/ui/tasks/${b.id}`)).toContain('原角色还能接就指给它，否则由你重新安排')
     await e.post(`/ui/tasks/${b.id}/return`, { _submission: subB, _reason: '不对' })
     // 建任务时指给了 bot，退回后不再指给它：不能还显示原来的指派。
     expect(cardHtml((await e.get('/ui/board')).html, b.id)).not.toContain('指给')
@@ -212,7 +216,28 @@ test('只在等自动检查：写"自动检查中"、不算等你；没通过后
   expect(cardHtml(board.html, task.id)).toContain('自动检查中')
   const wait = await text(e, `/ui/tasks/${task.id}`)
   expect(wait).toContain('现在不用操作：检查通过就自动完成')
-  expect(wait).not.toContain('等人审阅')
+  expect(wait).toContain('第 1 份结果单 · 自动检查中')
+  expect(wait).toContain('换手会作废当前结果单')
+  const shown = cliShow((await e.call('GET', `/v1/tasks/${task.id}`)).body.data)
+  expect(shown).toContain('自动检查中')
+  expect(shown).toContain('换手用：当前结果单 s-')
+  expect(signOffWordingProblems(wait)).toEqual([])
+  expect(signOffWordingProblems(shown)).toEqual([])
+  // 查着的时候撤销它的凭据：受影响任务的名单不分在查还是等你，两处都不能统称"等验收"。
+  const affected: AffectedTasksView = [
+    {
+      group: 'verifying',
+      actions: ['takeover', 'reassign'],
+      tasks: [{ id: task.id, goal: '整理', status: 'verifying', due_at: null }],
+    },
+  ]
+  for (const list of [
+    describeAffected(affected),
+    visibleText(String(<AffectedGroups affected={affected} />)),
+  ]) {
+    expect(list).toContain('已交结果，正在检查或等你验收')
+    expect(list).not.toContain('等验收')
+  }
 
   await t.waitRequests(1)
   t.release()
@@ -311,4 +336,33 @@ test('日报页：自动完成的逐张列标题和入口，最多 10 条，写�
   expect(section).toContain('还有 2 张没列出')
   // 只写一次：命令行那一行不再出现在网页上。
   expect(html.split('自动完成 12 张')).toHaveLength(2)
+})
+
+test('试单：交前交后，网页、命令行和给角色的说明都写交了就自动结束，不要人确认', async () => {
+  const e = await setup()
+  const started = await e.trials?.start('bot')
+  if (!started?.ok) throw new Error('试单没有开始')
+  const id = e.store
+    .listTasks({ trial: 'only', limit: -1 })
+    .find((x) => x.contract.kind === 'delivery' && x.contract.trial?.part === 'main')?.id as string
+  const check = async () => {
+    const page = visibleText(unescapeHtml((await e.get(`/ui/tasks/${id}`)).html))
+    const shown = cliShow((await e.call('GET', `/v1/tasks/${id}`)).body.data)
+    for (const t of [page, shown]) {
+      expect(t).toContain('交了就自动结束，无需签收')
+      expect(signOffWordingProblems(t)).toEqual([])
+    }
+  }
+  await check()
+  const c = await e.roleCall(BOT, 'POST', `/v1/tasks/${id}/claim`, {})
+  expect(c.body.data.brief.record.signed_by).toBe('交了就自动结束，无需签收')
+  expect(signOffWordingProblems(JSON.stringify(c.body.data.brief))).toEqual([])
+  const r = await e.roleCall(BOT, 'POST', `/v1/tasks/${id}/report`, {
+    claim_id: c.body.data.claim.claim_id,
+    status: 'ready',
+    summary: '试过了',
+    fields: { code: 'x', denied: 'not_found' },
+  })
+  expect(r.status).toBe(200)
+  await check()
 })

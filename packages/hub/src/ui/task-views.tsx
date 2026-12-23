@@ -3,6 +3,7 @@
 import {
   AUTO_ACCEPTED_TEXT,
   AWAITING_EVIDENCE_TEXT,
+  autoProgressText,
   BOARD_COLUMN_LABELS,
   BOARD_COLUMNS,
   type BoardColumn,
@@ -25,11 +26,14 @@ import {
   passedCheckLabels,
   type ProgressEntry,
   type ReportQuestion,
+  SELF_CLOSING_TEXT,
   SKILLS_PER_TASK_MAX,
   type SubmissionView,
   signOffReason,
   signOffText,
+  submissionStateText,
   TASK_STAGE_LABELS,
+  TASK_STATUS_LABEL,
   type TaskAttempt,
   type TaskDeliveryDetail,
   type TaskStage,
@@ -90,29 +94,14 @@ import type { ManagedResult, StoryEntry } from './task-story.ts'
 
 // ---------- 公共部分 ----------
 
-export const STATUS_LABEL: Record<TaskView['status'], string> = {
-  queued: '排队中',
-  running: '进行中',
-  blocked: '卡住了',
-  verifying: '等验收',
-  done: '已完成',
-  failed: '失败',
-  cancelled: '已取消',
-}
+export const STATUS_LABEL = TASK_STATUS_LABEL
 
 /** 看板与任务页上的状态：自动完成与本人签收分开写；不用你看、只在等检查结果的不写"等验收"。 */
 const stateText = (t: {
   status: TaskView['status']
   stage: TaskStage | null
   auto_accepted: boolean
-}): string =>
-  t.auto_accepted
-    ? AUTO_ACCEPTED_TEXT
-    : t.status === 'verifying' && t.stage === 'working'
-      ? AWAITING_EVIDENCE_TEXT
-      : t.stage
-        ? TASK_STAGE_LABELS[t.stage]
-        : STATUS_LABEL[t.status]
+}): string => autoProgressText(t) ?? (t.stage ? TASK_STAGE_LABELS[t.stage] : STATUS_LABEL[t.status])
 const KIND_LABEL = { delivery: '交付任务', managed: '托管任务' } as const
 
 export const taskHref = (id: string) => `/ui/tasks/${encodeURIComponent(id)}`
@@ -1022,16 +1011,6 @@ const CheckLine: FC<{ result: CheckResult }> = ({ result }) => (
   </li>
 )
 
-const SUBMISSION_STATE_LABEL: Record<SubmissionView['state'], string> = {
-  pending: '待验收',
-  accepted: '已签收',
-  returned: '已退回',
-  void: '已作废',
-  trial_closed: '试单自动结束，不需要验收',
-  auto_closed: '审查交了就结束，不需要验收',
-  auto_accepted: AUTO_ACCEPTED_TEXT,
-}
-
 /** 角色写来、可能来自外部的文字（D12）：折叠起来并标明，点开才看。不带外部内容时原样显示。 */
 const external = (on: boolean, body: Child): Child =>
   on ? (
@@ -1058,14 +1037,31 @@ const Submission: FC<{
   /** 签收时确认过的取证说法。 */
   ack?: string | undefined
   external: boolean
-}> = ({ sub, spec, now, nth, names, handedOff, anchor, evidence, ack, external: isExternal }) => {
+  /** 任务此刻的状态与阶段：只在等自动检查时，当前这份不写"待验收"。 */
+  task: { status: TaskView['status']; stage: TaskStage | null }
+  /** 交了就自动结束的任务（试单、自动开的审查）：没有人要签收，不列"要本人确认"。 */
+  selfClosing: boolean
+}> = ({
+  sub,
+  spec,
+  now,
+  nth,
+  names,
+  handedOff,
+  anchor,
+  evidence,
+  ack,
+  external: isExternal,
+  task,
+  selfClosing,
+}) => {
   const labels = new Map(spec.fields.map((f) => [f.name, f.label]))
   const state =
     sub.state === 'void'
       ? handedOff
         ? '已作废（换手）'
         : '已作废（任务取消）'
-      : SUBMISSION_STATE_LABEL[sub.state]
+      : submissionStateText(sub.state, task)
   return (
     <article
       class="submission"
@@ -1104,8 +1100,7 @@ const Submission: FC<{
       {sub.checks ? (
         <ul class="checks">
           {sub.checks
-            // 审查交了就结束，没有人要签收，不列"要本人确认"。
-            .filter((r) => sub.state !== 'auto_closed' || r.outcome !== 'needs_human')
+            .filter((r) => !selfClosing || r.outcome !== 'needs_human')
             // 自动检查已有最新状态（下面单独一行）时，不再写"提交时已安排检查"。
             .filter((r) => !evidence || r.outcome !== 'pending')
             .map((r) => (
@@ -1156,7 +1151,7 @@ const checkSentence = (ch: DeliverableSpec['checks'][number]): string => {
   return `${when === 'review' ? '验收时' : '交的时候'}：${checkerLabel(ch.checker)}`
 }
 
-const Deliverable: FC<{ task: TaskView; review: boolean }> = ({ task, review }) => {
+const Deliverable: FC<{ task: TaskView; selfClosing: boolean }> = ({ task, selfClosing }) => {
   const d = task.deliverable
   if (!d) return null
   const required = requiredFieldNames(d.spec)
@@ -1176,7 +1171,7 @@ const Deliverable: FC<{ task: TaskView; review: boolean }> = ({ task, review }) 
       </ul>
       <ul class="spec-checks">
         {d.spec.checks
-          .filter((ch) => !review || ch.checker !== 'human_confirm')
+          .filter((ch) => !selfClosing || ch.checker !== 'human_confirm')
           .map((ch) => (
             <li>{checkSentence(ch)}</li>
           ))}
@@ -1342,6 +1337,9 @@ const ActionButton: FC<{
 const isTrialTask = (task: TaskView) =>
   task.contract.kind === 'delivery' && task.contract.trial !== undefined
 
+/** 交了就自动结束的：试单，或自动开的审查（按建单标记，见 `reviewTaskInfo`）。 */
+const selfClosing = (model: TaskPageModel) => isTrialTask(model.task) || model.review_task !== null
+
 /** 因领取到期而卡住（D10）：不接受回答，只能换手或取消。 */
 const expiredBlock = (model: TaskPageModel) => model.blocked?.reason === 'claim_expired'
 
@@ -1432,7 +1430,7 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
           <HandoffPromise />
         </>
       ) : null}
-      {h.pending_submission_id ? <p class="void-hint">换手会作废现在等验收的这份结果单。</p> : null}
+      {h.pending_submission_id ? <p class="void-hint">换手会作废当前结果单。</p> : null}
       <form
         method="post"
         action={`${taskHref(task.id)}/handoff`}
@@ -1694,7 +1692,9 @@ const AutoAccepted: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, an
       ) : null}
       <p data-return-note>
         发现不对可以退回，任务会回到待领，
-        {sub.submitted_by === USER_ACTOR ? '由你接着做或转给某个角色' : '交给上次交的角色重做'}
+        {sub.submitted_by === USER_ACTOR
+          ? '由你接着做或转给某个角色'
+          : '原角色还能接就指给它，否则由你重新安排'}
         。已经写进知识库的内容不会撤回，接着做的其他任务也不会停，需要你另外处理。
       </p>
       <ReturnForm model={model} submissionId={sub.submission_id} />
@@ -1972,10 +1972,14 @@ const Contract: FC<{ model: TaskPageModel }> = ({ model }) => {
                 <dd>{personLabel(`role:${assignee}`, model.names)}</dd>
               </>
             ) : null}
-            {!isTerminalStatus(task.status) && !isTrialTask(task) && !model.review_task ? (
+            {!isTerminalStatus(task.status) ? (
               <>
                 <dt>交了之后</dt>
-                <dd data-sign-off>{signOffText(signOffReason(c, task.deliverable))}</dd>
+                <dd data-sign-off>
+                  {selfClosing(model)
+                    ? SELF_CLOSING_TEXT
+                    : signOffText(signOffReason(c, task.deliverable))}
+                </dd>
               </>
             ) : null}
             {due ? (
@@ -2073,11 +2077,13 @@ const RecordRows: FC<{ model: TaskPageModel }> = ({ model }) => {
         )}`
       : r.auto_accepted
         ? AUTO_ACCEPTED_TEXT
-        : model.review_task || (r.submitted === null && subs.length > 0)
-          ? '无需签收'
-          : isTrialTask(model.task) || expectsOwner(model.task, model.stage)
-            ? '还没有签收'
-            : NO_SIGN_OFF_TEXT
+        : selfClosing(model)
+          ? SELF_CLOSING_TEXT
+          : r.submitted === null && subs.length > 0
+            ? '无需签收'
+            : expectsOwner(model.task, model.stage)
+              ? '还没有签收'
+              : NO_SIGN_OFF_TEXT
   return (
     <section class="record" data-section="record">
       <dl>
@@ -2321,10 +2327,10 @@ const Reviews: FC<{ model: TaskPageModel }> = ({ model }) =>
 const ReviewTaskNotice: FC<{ info: ReviewTaskInfo }> = ({ info }) => (
   <p class="page-notice" role="status" data-review-task={info.closed ?? 'open'}>
     {info.closed === 'review_submitted'
-      ? '审查已交，由 Raindown 自动结束，不需要你签收。'
+      ? '审查已交，由 Raindown 自动结束，无需签收。'
       : info.closed === 'superseded'
         ? '被审的任务交了新的结果单，这张审查任务已被取代、自动结束。'
-        : '这是一张审查任务：交了结果单就由 Raindown 自动结束，不需要你签收。'}{' '}
+        : '这是一张审查任务：交了结果单就由 Raindown 自动结束，无需签收。'}{' '}
     审查对象：
     <a href={taskHref(info.task)}>
       任务 <code>{info.task}</code>
@@ -2376,6 +2382,8 @@ const Submissions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anc
               }
               ack={model.evidence_acks.get(sub.submission_id)}
               external={model.external}
+              task={{ status: model.task.status, stage: model.stage }}
+              selfClosing={selfClosing(model)}
             />
           ))
         : null}
@@ -2564,7 +2572,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
           <ErrorBanner error={model.error} />
           {model.voided_now ? (
             <p class="page-notice" role="status" data-voided={model.voided_now}>
-              已换手。原来等验收的结果单 {model.voided_now} 已作废，不能再签收或退回。
+              已换手。原结果单 {model.voided_now} 已作废，不能再签收或退回。
             </p>
           ) : null}
           <h1 class="goal">{goal}</h1>
@@ -2634,7 +2642,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
                 <Actions model={model} anchor={false} />
                 <Observations model={model} />
                 {links}
-                <Deliverable task={task} review={model.review_task !== null} />
+                <Deliverable task={task} selfClosing={selfClosing(model)} />
                 <Claims model={model} />
               </>
             ) : (
@@ -2642,7 +2650,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
                 <Actions model={model} anchor={model.overdue === null} />
                 <Observations model={model} />
                 {links}
-                <Deliverable task={task} review={model.review_task !== null} />
+                <Deliverable task={task} selfClosing={selfClosing(model)} />
                 <Claims model={model} />
                 <Submissions model={model} anchor={false} />
                 <Reviews model={model} />

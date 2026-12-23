@@ -37847,7 +37847,7 @@
                                   "type": "null"
                                 }
                               ],
-                              "description": "等验收的结果单编号，换手的 --seen-submission 用它；不在等验收时为空"
+                              "description": "正在检查或等你验收的结果单编号，换手的 --seen-submission 用它；没有时为空"
                             },
                             "stop_required": {
                               "type": "boolean",

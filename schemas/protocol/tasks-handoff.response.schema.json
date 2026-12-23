@@ -2252,7 +2252,7 @@
               "type": "null"
             }
           ],
-          "description": "这次换手作废的待验收结果单；没有时为空"
+          "description": "这次换手作废的结果单；没有时为空"
         }
       },
       "required": [

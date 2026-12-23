@@ -163,7 +163,7 @@ const AutoAccepted: FC<{ report: DailyReport; titles: ReadonlyMap<string, string
     <div data-report-auto={String(auto.count)}>
       <p>
         自动完成 {auto.count}{' '}
-        张，没有经过你确认。发现不对，打开任务写明原因就能退回；已经退回过的，以任务页为准。
+        张，没有经过你确认。发现不对，打开任务查看当前状态，可退回时请写明原因。
       </p>
       <ul>
         {auto.tasks.map((id) => (
@@ -172,7 +172,7 @@ const AutoAccepted: FC<{ report: DailyReport; titles: ReadonlyMap<string, string
           </li>
         ))}
       </ul>
-      {auto.more > 0 ? <p>还有 {auto.more} 张没列出，可以到看板的“完成”里找。</p> : null}
+      {auto.more > 0 ? <p>还有 {auto.more} 张没列出。</p> : null}
     </div>
   )
 }

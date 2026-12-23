@@ -35,6 +35,36 @@ export const AUTO_ACCEPTED_TEXT = '自动完成，没有经过你确认'
 export const AWAITING_EVIDENCE_TEXT = '自动检查中'
 
 /**
+ * 任务与结果单都可能要换的两种说法：自动完成的、只在等中枢查完的；其余返回 null，照各自的状态写。
+ * 命令行与网页的任务状态、结果单状态都从这里判断，不各写一遍。
+ */
+export function autoProgressText(task: {
+  status: TaskView['status']
+  stage?: TaskStage | null | undefined
+  auto_accepted?: boolean | undefined
+}): string | null {
+  if (task.status === 'done' && task.auto_accepted === true) return AUTO_ACCEPTED_TEXT
+  return task.status === 'verifying' && task.stage === 'working' ? AWAITING_EVIDENCE_TEXT : null
+}
+
+/** 试单、自动化开的审查交了就由中枢结束：交前交后都这样写，不出现要人确认的提示。 */
+export const SELF_CLOSING_TEXT = '交了就自动结束，无需签收'
+
+/**
+ * 是不是交了就自动结束的任务。只认建单时的标记（试单标记、审查任务的 `review_of`），不看约定名字：
+ * 手动用同一份约定建的普通任务照样要使用者看。
+ */
+export function isSelfClosing(
+  task: Pick<TaskView, 'contract'>,
+  events: readonly { type: string; payload: unknown }[],
+): boolean {
+  if (task.contract.kind !== 'delivery') return false
+  if (task.contract.trial !== undefined) return true
+  const created = events.find((e) => e.type === 'task.created')
+  return (created?.payload as { review_of?: unknown } | undefined)?.review_of !== undefined
+}
+
+/**
  * 这张交付任务交了之后要不要使用者亲自看：要看时返回原因，不用看返回 null。
  * 合同里没有 `owner_sign_off` 的是旧任务，一律要看（D3）；托管任务与缺约定副本的按要看处理。
  */

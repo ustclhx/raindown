@@ -540,7 +540,7 @@ describe('换手（add-role-claims 第 5 节）', () => {
     expect(unknown.doc.error?.code).toBe('role_not_authorized')
     const fresh = await human(...base, '--seen-submission', s2)
     expect(fresh.exitCode).toBe(0)
-    expect(fresh.stdout).toContain(`作废了还没签收的结果单 ${s2}`)
+    expect(fresh.stdout).toContain(`原结果单 ${s2} 已作废`)
     expect(status(id)).toBe('queued')
   }, 30_000)
 })
@@ -760,7 +760,7 @@ describe('9A.3 task show 的人读输出', () => {
     const claimId = await claim(id)
     const sid = await submitted(id, claimId)
     const shown = (await human('task', 'show', id)).stdout
-    const pending = /待验收的结果单 (s-[0-9a-f]{16})/.exec(shown)?.[1]
+    const pending = /当前结果单 (s-[0-9a-f]{16})/.exec(shown)?.[1]
     expect(pending).toBe(sid)
     const r = await human(
       'task',
@@ -774,7 +774,7 @@ describe('9A.3 task show 的人读输出', () => {
       pending as string,
     )
     expect(r.exitCode).toBe(0)
-    expect(r.stdout).toContain(`作废了还没签收的结果单 ${sid}`)
+    expect(r.stdout).toContain(`原结果单 ${sid} 已作废`)
   }, 30_000)
 
   test('谁处理、谁交的、谁签收三行；从没被领过写 none', async () => {

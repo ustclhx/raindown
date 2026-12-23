@@ -919,7 +919,8 @@ export const handoffTaskRequest = z
       description: '你看到的最近一次领取编号（含已结束的）；从没被领过时为 null',
     }),
     seen_submission_id: submissionId.optional().meta({
-      description: '任务在等验收时，你看到的待验收结果单编号；不在等验收时不带',
+      description:
+        '任务已经交了结果、还没结束时（正在检查或等你验收），你看到的当前结果单编号；其他时候不带',
     }),
     stop_confirmed: z.literal(true).optional().meta({
       description:
@@ -951,7 +952,7 @@ export const handoffTaskData = z
     claim: claimView.nullable().meta({ description: '换手产生的新领取；放回待领时为空' }),
     voided_submission_id: submissionId
       .nullable()
-      .meta({ description: '这次换手作废的待验收结果单；没有时为空' }),
+      .meta({ description: '这次换手作废的结果单；没有时为空' }),
   })
   .meta({ title: 'POST /v1/tasks/:id/handoff 响应' })
 export type HandoffTaskData = z.infer<typeof handoffTaskData>
@@ -1017,7 +1018,7 @@ export const handoffBasis = z
       description: '最近一次领取编号（含已结束的），换手的 --seen-claim 用它；从没被领过为空',
     }),
     pending_submission_id: submissionId.nullable().meta({
-      description: '等验收的结果单编号，换手的 --seen-submission 用它；不在等验收时为空',
+      description: '正在检查或等你验收的结果单编号，换手的 --seen-submission 用它；没有时为空',
     }),
     stop_required: z.boolean().meta({
       description: '最近领取人是角色、领取有效或因到期结束且还没确认过停手：换手前要确认它已停手',
@@ -1908,7 +1909,7 @@ export const affectedTasksView = z
     z.object({
       group: z.enum(AFFECTED_GROUPS).meta({
         description:
-          'running 进行中；blocked 等回答或其他卡住；verifying 等验收；expired 已到期等你安排；assigned 指给它的待领',
+          'running 进行中；blocked 等回答或其他卡住；verifying 已交结果，正在检查或等你验收；expired 已到期等你安排；assigned 指给它的待领',
       }),
       actions: z.array(z.enum(AFFECTED_ACTIONS)),
       tasks: z.array(

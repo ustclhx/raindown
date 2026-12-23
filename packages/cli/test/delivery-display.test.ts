@@ -246,7 +246,7 @@ describe('9A.3 结果单按实际凭据显示（D12）', () => {
     expect(sent.ok).toBe(true)
     const shown = await text('task', 'show', main)
     expect(summaryLine(shown, '谁交的')).toBe('谁交的：已交试单，自动结束，无需签收')
-    expect(summaryLine(shown, '谁签收')).toBe('谁签收：无需签收')
+    expect(summaryLine(shown, '谁签收')).toBe('谁签收：交了就自动结束，无需签收')
     expect(shown).not.toContain('还没有结果单')
   }, 60_000)
 })
