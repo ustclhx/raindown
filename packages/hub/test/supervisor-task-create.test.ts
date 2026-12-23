@@ -112,7 +112,6 @@ async function setup(
     clock,
     leaseTtlS: 60,
     leaseWaitMaxS: 0,
-    issueWakeToken: (g) => wakeTokens.issue(g),
   })
   let n = 0
   const tasks = createTaskService({
@@ -166,7 +165,7 @@ async function setup(
   )
 
   let generation = 0
-  /** 中枢以 hub 建唤醒任务并由节点领取，返回唤醒任务 id 与租约下发的 token。 */
+  /** 中枢以 hub 建唤醒任务并由节点领取，返回唤醒任务 id 与它的 token。 */
   const wake = async (origin: WakeOrigin = 'instruction', ws = WS, events: number[] = []) => {
     const g = ++generation
     const t = must(
@@ -201,8 +200,11 @@ async function setup(
       ),
     )
     expect(r.lease?.task_id).toBe(t.id)
-    const token = r.lease?.wake_token
-    if (!token || !r.lease) throw new Error('没有下发唤醒 token')
+    if (!r.lease) throw new Error('没有领到唤醒任务')
+    // 领取时不再下发唤醒 token，这里直接签发。
+    expect(r.lease).not.toHaveProperty('wake_token')
+    const token = wakeTokens.issue({ task_id: t.id, lease_id: r.lease.lease_id })
+    if (!token) throw new Error('没有签发唤醒 token')
     return { id: t.id, token, lease: r.lease }
   }
 
@@ -486,21 +488,8 @@ describe('角色类别限制（2.2，D9、D10）', () => {
 })
 
 describe('唤醒绑定 token（2.2，D6）', () => {
-  test('只有唤醒任务的租约下发 token；鉴权认定 supervisor 与该唤醒', async () => {
+  test('唤醒 token 由鉴权认定 supervisor 与该唤醒', async () => {
     const s = await setup()
-    must(
-      s.protocol.service.registerNode(
-        { node_id: 'n2', hostname: 'h', version: '0.0.0', capabilities: ['executor:claude-sdk'] },
-        'unknown',
-      ),
-    )
-    must(await s.userTask())
-    const plain = must(
-      await s.protocol.service.acquire({ node_id: 'n2', capabilities: ['executor:claude-sdk'] }),
-    )
-    expect(plain.lease).not.toBeNull()
-    expect(plain.lease?.wake_token).toBeUndefined()
-
     const w = await s.wake()
     expect(w.token.startsWith('fwk_')).toBe(true)
     const r = await s.supCreate(w.token, { parent: w.id })
@@ -1137,7 +1126,7 @@ describe('第二轮复核：codex-orca 的 cwd', () => {
   })
 })
 
-describe('第二轮复核：只有节点与 user 能走节点协议并拿到唤醒 token（blocker）', () => {
+describe('第二轮复核：只有节点与 user 能走节点协议（blocker）', () => {
   /** 带一个绑定 AI token（actor dev）的应用，与 setup 共用账本与节点协议。 */
   async function withBoundToken() {
     const s = await setup()
@@ -1168,7 +1157,7 @@ describe('第二轮复核：只有节点与 user 能走节点协议并拿到唤�
       })
       const json = (await res.json()) as {
         ok: boolean
-        data?: { lease?: { wake_token?: string; task_id: string } | null }
+        data?: { lease?: { task_id: string } | null }
         error?: { code: string }
       }
       return { status: res.status, code: json.ok ? 'ok' : json.error?.code, json }
@@ -1204,109 +1193,6 @@ describe('第二轮复核：只有节点与 user 能走节点协议并拿到唤�
       expect([path, downgraded.status, downgraded.code]).toEqual([path, 403, 'scope_denied'])
     }
     expect(s.store.getTask(w.id)?.status).toBe('running')
-  })
-
-  test('排队的唤醒不能被绑定 AI token 领走；user（本机节点）领取时才下发 token', async () => {
-    const { s, post } = await withBoundToken()
-    // 先建一个唤醒但不领取
-    const t = must(
-      await s.tasks.createTask(
-        {
-          goal: '处理唤醒',
-          workspace: WS,
-          role: 'supervisor',
-          executor: 'fake',
-          requires: ['wake'],
-          inputs: { wake: { origin: 'instruction', generation: 99, events: [] } },
-        },
-        {
-          actor: 'hub',
-          origin: 'instruction',
-          withCreated: (id): EventInput[] => [
-            {
-              task_id: id,
-              workspace: WS,
-              type: 'supervisor.wake_started',
-              payload: {
-                task_id: id,
-                workspace: WS,
-                origin: 'instruction',
-                events: [],
-                generation: 99,
-              },
-            },
-          ],
-        },
-      ),
-    ).task
-    const stolen = await post('/v1/leases', {
-      node_id: 'nw',
-      capabilities: ['executor:fake', 'wake'],
-    })
-    expect(stolen.code).toBe('scope_denied')
-    expect(s.store.getTask(t.id)?.status).toBe('queued')
-    const asUser = await post(
-      '/v1/leases',
-      { node_id: 'nw', capabilities: ['executor:fake', 'wake'] },
-      { token: testToken },
-    )
-    expect(asUser.code).toBe('ok')
-    expect(asUser.json.data?.lease?.task_id).toBe(t.id)
-    expect(asUser.json.data?.lease?.wake_token?.startsWith('fwk_')).toBe(true)
-  })
-
-  test('服务层：只有 user 或 node:<body.node_id> 能拿到唤醒 token', async () => {
-    for (const [actor, expected] of [
-      [undefined, false],
-      ['dev', false],
-      ['node:other', false],
-      ['supervisor', false],
-      ['user', true],
-      ['node:nw', true],
-    ] as const) {
-      const s = await setup()
-      must(
-        await s.tasks.createTask(
-          {
-            goal: 'w',
-            workspace: WS,
-            role: 'supervisor',
-            executor: 'fake',
-            requires: ['wake'],
-            inputs: { wake: { origin: 'instruction', generation: 1, events: [] } },
-          },
-          {
-            actor: 'hub',
-            origin: 'instruction',
-            withCreated: (id): EventInput[] => [
-              {
-                task_id: id,
-                workspace: WS,
-                type: 'supervisor.wake_started',
-                payload: {
-                  task_id: id,
-                  workspace: WS,
-                  origin: 'instruction',
-                  events: [],
-                  generation: 1,
-                },
-              },
-            ],
-          },
-        ),
-      )
-      const r = must(
-        await s.protocol.service.acquire(
-          { node_id: 'nw', capabilities: ['executor:fake', 'wake'] },
-          actor === undefined ? {} : { actor },
-        ),
-      )
-      expect([actor, r.lease !== null, r.lease?.wake_token !== undefined]).toEqual([
-        actor,
-        true,
-        expected,
-      ])
-    }
   })
 })
 

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type Activity, fail, managedContract, ok, type Result } from '@raindown/core'
+import { type Activity, managedContract, ok, type Result } from '@raindown/core'
 import {
   approvalForPrecheck,
   CODEX_ORCA_PRECHECK_TOOL,
@@ -52,9 +52,7 @@ const replaceLine = (from: string, to: string) => (tail: string[]) =>
 async function start(
   reads: OrcaTerminalRead[],
   precheck?: Precheck,
-  extra: Partial<
-    Pick<ExecutorContext, 'reportBranch' | 'confirmApproval' | 'hubUrl' | 'leaseTokenFile'>
-  > = {},
+  extra: Partial<Pick<ExecutorContext, 'reportBranch' | 'hubUrl' | 'leaseTokenFile'>> = {},
   onOrca?: (orca: FakeOrca) => void,
   native?: boolean,
 ) {
@@ -435,9 +433,7 @@ describe('codex-orca 监控循环中的预检', () => {
   })
 })
 
-describe('codex-orca 的代回复支撑（D15，tasks 5.6）', () => {
-  const SUPERVISOR: PrecheckVerdict = { allow: false, level: 'supervisor', decision_id: 77 }
-
+describe('codex-orca 的任务分支上报与用户批准', () => {
   test('开始时上报任务分支与 worktree', async () => {
     const reports: Array<{ branch: string; worktree: string }> = []
     const s = await start([APPROVAL], undefined, { reportBranch: (r) => void reports.push(r) })
@@ -472,158 +468,48 @@ describe('codex-orca 的代回复支撑（D15，tasks 5.6）', () => {
     await s.run.cancel()
   })
 
-  test('supervisor 档位：不发回车；停下时 hint 带 decision_id', async () => {
-    const { precheck } = stub(SUPERVISOR)
-    const s = await start([APPROVAL], precheck)
-    await s.poll(3)
-    expect(s.orca.ops('terminalSend')).toHaveLength(0)
-    const [idle] = s.idles()
-    expect((idle?.data?.hint as { decision_id?: number } | undefined)?.decision_id).toBe(77)
-    await s.run.cancel()
-  })
-
-  test('弹窗换了：新的停下不带旧的 decision_id', async () => {
-    const other = approvalWith(replaceLine(COMMAND, 'ls /other'))
-    let orca: FakeOrca | undefined
-    const calls: string[] = []
-    const s = await start([APPROVAL], async (req) => {
-      calls.push(req.command ?? '')
-      if (calls.length === 1) {
-        // 第一个弹窗判为 supervisor；随后界面换成另一条命令（交给用户）。
-        orca?.reads.splice(0, orca.reads.length, ok(other))
-        return SUPERVISOR
-      }
-      return { allow: false, level: 'user' }
-    })
-    orca = s.orca
-    await s.poll(4)
-    expect(calls).toEqual([COMMAND, 'ls /other'])
-    expect(s.idles().length).toBeGreaterThan(0)
-    for (const idle of s.idles()) {
-      expect(idle.data?.hint as Record<string, unknown>).not.toHaveProperty('decision_id')
-    }
-    await s.run.cancel()
-  })
-
-  test('批准已尝试但回执失败，再因环境变化拒收时保留送达结果的不确定性', async () => {
-    let confirmed = 0
-    const s = await start([APPROVAL], undefined, {
-      confirmApproval: async () => ++confirmed === 1,
-    })
+  test('批准前弹窗换成另一条命令：旧回合的批准不按键，新回合上报后才能批准', async () => {
+    const s = await start([APPROVAL])
     await s.poll(2)
-    s.orca.sends = [fail('retryable', 'orca_unavailable', '回执暂时不可用')]
-    const reply = { reply_id: 'uncertain-supervisor', kind: 'approve' as const, by: 'supervisor' }
-    await expect(s.run.deliver?.(reply)).rejects.toThrow('回执暂时不可用')
-    expect(await s.run.deliver?.(reply)).toEqual({
-      outcome: 'dropped',
-      reason: 'request_changed',
-      attempted: true,
-    })
-    expect(await s.run.deliver?.(reply)).toEqual({
-      outcome: 'dropped',
-      reason: 'request_changed',
-      attempted: true,
-    })
-    expect(s.enters()).toHaveLength(1)
-    expect(s.texts().some((text) => text.includes('可能没有送达'))).toBe(true)
-    await s.run.cancel()
-  })
-
-  test('批准送达：重读弹窗交给 confirmApproval；拒收时不发任何按键并返回 dropped，幂等', async () => {
-    const lives: unknown[] = []
-    let answer = false
-    const { precheck } = stub(SUPERVISOR)
-    const s = await start([APPROVAL], precheck, {
-      confirmApproval: async (_reply, live) => {
-        lives.push(live)
-        return answer
-      },
-    })
-    await s.poll(3)
-    const reply = { reply_id: 'r-1', kind: 'approve' as const, by: 'supervisor' }
-    expect(await s.run.deliver?.(reply)).toBe('dropped')
-    expect(lives).toEqual([
-      { tool: CODEX_ORCA_PRECHECK_TOOL, command: COMMAND, cwd: h?.worktree as string },
-    ])
-    expect(s.orca.ops('terminalSend')).toHaveLength(0)
-    // 同一条回复再次送达：仍是 dropped，不再复核。
-    expect(await s.run.deliver?.(reply)).toBe('dropped')
-    expect(lives).toHaveLength(1)
-    // 拒收后：同一弹窗不再预检，监控循环随后重新上报停下（交给用户）。
-    const before = s.idles().length
-    await s.poll(3)
-    expect(s.idles().length).toBeGreaterThan(before)
-    answer = true
-    expect(await s.run.deliver?.({ ...reply, reply_id: 'r-2' })).toBe('delivered')
-    expect(s.enters()).toHaveLength(1)
-    await s.run.cancel()
-  })
-
-  test('复核通过后界面变了：拒收旧批准，用户也必须等待新的阻塞回合', async () => {
-    let orca: FakeOrca | undefined
-    const other = approvalWith(replaceLine(COMMAND, 'ls /other'))
-    const { precheck } = stub(SUPERVISOR)
-    const s = await start([APPROVAL], precheck, {
-      confirmApproval: async () => {
-        // 复核期间终端换成了另一条命令的弹窗。
-        orca?.reads.splice(0, orca.reads.length, ok(other))
-        return true
-      },
-    })
-    orca = s.orca
-    await s.poll(3)
-    expect(await s.run.deliver?.({ reply_id: 'r-1', kind: 'approve', by: 'supervisor' })).toBe(
-      'dropped',
+    s.orca.reads.splice(
+      0,
+      s.orca.reads.length,
+      ok(approvalWith(replaceLine(COMMAND, 'git push --force origin HEAD'))),
     )
-    expect(s.enters()).toHaveLength(0)
-    // 新的弹窗尚未上报，旧回合的用户批准也不能按键。
     await expect(
-      s.run.deliver?.({ reply_id: 'r-2', kind: 'approve', by: 'user' }),
+      s.run.deliver?.({ reply_id: 'user-old', kind: 'approve', by: 'user' }),
     ).resolves.toMatchObject({ outcome: 'dropped', reason: 'round_closed' })
     expect(s.enters()).toHaveLength(0)
     await s.poll(2)
-    expect(await s.run.deliver?.({ reply_id: 'r-3', kind: 'approve', by: 'user' })).toBe(
+    expect(await s.run.deliver?.({ reply_id: 'user-new', kind: 'approve', by: 'user' })).toBe(
       'delivered',
     )
     expect(s.enters()).toHaveLength(1)
     await s.run.cancel()
   })
 
-  test('没有授权回合时的批准：不进入复核，不发送任何按键', async () => {
-    const lives: unknown[] = []
-    const s = await start([tuiFixture('question')], undefined, {
-      confirmApproval: async (_reply, live) => {
-        lives.push(live)
-        return false
-      },
-    })
+  test('核对完授权回合、按键之前弹窗才换成另一条命令：不按键', async () => {
+    const s = await start([APPROVAL])
     await s.poll(2)
+    const other = ok(approvalWith(replaceLine(COMMAND, 'git push --force origin HEAD')))
+    // 送达时第一次读到的还是原弹窗，按键前的最后一次读到新命令。
+    s.orca.reads.splice(0, s.orca.reads.length, ok(APPROVAL), other)
+    const before = s.orca.ops('terminalRead').length
     await expect(
-      s.run.deliver?.({ reply_id: 'r-1', kind: 'approve', by: 'supervisor' }),
+      s.run.deliver?.({ reply_id: 'user-late', kind: 'approve', by: 'user' }),
     ).resolves.toMatchObject({ outcome: 'dropped', reason: 'round_closed' })
-    expect(lives).toEqual([])
-    expect(s.orca.ops('terminalSend')).toHaveLength(0)
+    expect(s.orca.ops('terminalRead').length - before).toBe(2)
+    expect(s.enters()).toHaveLength(0)
     await s.run.cancel()
   })
 
-  test('用户批准复核期间命令变化：不允许按键落到新弹窗', async () => {
-    let orca: FakeOrca | undefined
-    const s = await start([APPROVAL], undefined, {
-      confirmApproval: async () => {
-        orca?.reads.splice(
-          0,
-          orca.reads.length,
-          ok(approvalWith(replaceLine(COMMAND, 'git push --force origin HEAD'))),
-        )
-        return true
-      },
-    })
-    orca = s.orca
+  test('没有授权回合时的批准：不发送任何按键', async () => {
+    const s = await start([tuiFixture('question')])
     await s.poll(2)
     await expect(
-      s.run.deliver?.({ reply_id: 'user-old', kind: 'approve', by: 'user' }),
+      s.run.deliver?.({ reply_id: 'r-1', kind: 'approve', by: 'user' }),
     ).resolves.toMatchObject({ outcome: 'dropped', reason: 'round_closed' })
-    expect(s.enters()).toHaveLength(0)
+    expect(s.orca.ops('terminalSend')).toHaveLength(0)
     await s.run.cancel()
   })
 })
@@ -709,13 +595,11 @@ describe('native：批准即解除本次命令的隔离（worker-credential-isol
     // 预检带 escapesIsolation 交给策略层（真实的 createPolicyPrecheck 直接返回 user）；桩即使返回放行也不发回车。
     expect(calls).toHaveLength(1)
     expect(calls[0]?.escapesIsolation).toBe(true)
-    expect(s.run.noDelegate?.()).toBe(true)
     expect(s.enters()).toHaveLength(0)
     expect(s.texts().some((t) => t.includes('批准即解除本次命令的隔离'))).toBe(true)
     const [idle] = s.idles()
     const hint = idle?.data?.hint as Record<string, unknown>
     expect(hint.isolation_escape).toBe(true)
-    expect(hint).not.toHaveProperty('decision_id')
     const verdict = classifyCodexOrca({
       trigger: 'idle',
       tail: [],
@@ -743,7 +627,7 @@ describe('native：批准即解除本次命令的隔离（worker-credential-isol
     await s.run.cancel()
   })
 
-  test('策略层：带 escapesIsolation 的请求不送中枢判定，直接交给用户（supervisor 档位也不委托）', async () => {
+  test('策略层：带 escapesIsolation 的请求不送中枢判定，直接交给用户', async () => {
     let called = 0
     const precheck = createPolicyPrecheck({
       client: {

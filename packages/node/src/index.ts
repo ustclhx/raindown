@@ -32,7 +32,6 @@ export {
   reviewOutputJsonSchema,
   STRUCTURED_OUTPUT_TOOL,
   summarizeToolInput,
-  supervisorSession,
 } from './claude-sdk.ts'
 export {
   createNodeHubClient,
@@ -272,9 +271,3 @@ export {
   seatbeltApplies,
   writeSeatbeltLaunch,
 } from './seatbelt.ts'
-export {
-  cleanWakeTokenDir,
-  removeWakeTokenFile,
-  wakeTokenDir,
-  writeWakeTokenFile,
-} from './wake-token.ts'

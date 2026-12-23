@@ -20,7 +20,6 @@ import {
   renderTaskInputs,
   roleCodexNetwork,
   roleSandboxSetting,
-  SUPERVISOR_ACTOR,
   type TaskResult,
 } from '@raindown/core'
 import { z } from 'zod'
@@ -203,7 +202,6 @@ const replyStateSchema = z.object({
   done: z.boolean().optional(),
   /** 拒收结果；曾尝试输入但未能确认时，另用 drop_attempted 保留不确定性。 */
   dropped: z.boolean().optional(),
-  drop_reason: z.enum(['round_closed', 'request_changed']).optional(),
   drop_attempted: z.boolean().optional(),
 })
 type ReplyState = z.infer<typeof replyStateSchema>
@@ -606,8 +604,6 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
       let precheckChanges = 0
       /** 连续变化达到上限后，等待稳定屏幕并交给用户，不再使用变化前的快照。 */
       let precheckSuspended = false
-      /** 当前弹窗预检得到的 supervisor 判定（D15）：上报停下时放进 hint，界面离开该弹窗后清空。 */
-      let decision: { popup: string; id: number } | undefined
       /** 关闭的回合也保留，迟到的回复不能借实时界面操作另一个请求。 */
       let approvalRound: z.infer<typeof approvalRoundSchema> | undefined
       let restoredApprovalRound = false
@@ -1101,7 +1097,6 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
           throw new RoundClosedError('Codex 仍在文件夹信任弹窗，不能把回复作为信任确认')
         }
         const approval = live.kind === 'awaiting_approval'
-        const prompt = approvalForPrecheck(now.data.tail)
         const fingerprint = approvalFingerprint(live)
         const bound =
           round !== undefined &&
@@ -1124,64 +1119,6 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
           st.round_id ??= 'unbound'
           await saveState()
           throw new RoundClosedError('授权回合已关闭或请求已变化，回复尚未送达')
-        }
-        const drop = async (): Promise<DeliverResult> => {
-          if (round) round.closed = true
-          st.dropped = true
-          if (round?.attempted) {
-            st.drop_reason = 'request_changed'
-            st.drop_attempted = true
-          }
-          await saveState()
-          // 新的卡住直接交给用户：当前弹窗不再预检，监控循环随后照常上报停下。
-          prechecked = approval ? live.last_message.join('\n') : undefined
-          decision = undefined
-          reported = false
-          idlePolls = 0
-          status(
-            `回复 ${reply.reply_id}（${reply.by} 批准）${round?.attempted ? '可能没有送达' : '未送达'}：待批请求已变化或环境复查未通过`,
-          )
-          return droppedReply(st)
-        }
-        if (reply.kind === 'approve' && reply.by === SUPERVISOR_ACTOR && !prompt) return drop()
-        if (reply.kind === 'approve' && ctx.confirmApproval) {
-          // D15：放行前重读实时的待批弹窗交给节点复核（supervisor 的批准须与判定时的请求一致、
-          // 推送或 gh 环境复查通过）；不一致时不发送任何按键，回复标记为拒收。
-          const confirmed = await ctx.confirmApproval(
-            reply,
-            prompt
-              ? {
-                  tool: CODEX_ORCA_PRECHECK_TOOL,
-                  command: prompt.command,
-                  cwd: state.worktree_path,
-                }
-              : undefined,
-          )
-          if (finished) return 'not_running'
-          if (!confirmed) return drop()
-          if (reply.by === SUPERVISOR_ACTOR) {
-            // 复核期间界面可能已变：发回车之前再读一次终端，弹窗全文与复核时一致才放行（TOCTOU）。
-            if (!(await requireWorkdir())) return 'not_running'
-            const again = await orca.terminalRead({ handle: h, limit: 200 })
-            if (again.ok && again.data.status === 'exited') {
-              await terminalExited(again.data)
-              return 'not_running'
-            }
-            if (finished) return 'not_running'
-            const latest =
-              again.ok && again.data.status === 'running'
-                ? approvalForPrecheck(again.data.tail)
-                : undefined
-            if (
-              !prompt ||
-              !latest ||
-              latest.prompt.join('\n') !== prompt.prompt.join('\n') ||
-              round?.closed ||
-              round !== approvalRound
-            ) {
-              return drop()
-            }
-          }
         }
         const authorizeKey = async () => {
           const current = await orca.terminalRead({ handle: h, limit: 200 })
@@ -1256,14 +1193,11 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
         return 'delivered'
       }
 
-      const droppedReply = (st: ReplyState): DeliverResult =>
-        st.drop_reason
-          ? {
-              outcome: 'dropped',
-              reason: st.drop_reason,
-              ...(st.drop_attempted ? { attempted: true } : {}),
-            }
-          : 'dropped'
+      const droppedReply = (st: ReplyState): DeliverResult => ({
+        outcome: 'dropped',
+        reason: 'round_closed',
+        ...(st.drop_attempted ? { attempted: true } : {}),
+      })
 
       /**
        * 已结束时等结果交给节点（任务完成或取消时先清理临时目录、校验 mds，见 finish）再答 not_running：
@@ -1289,7 +1223,6 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
             if (!(error instanceof RoundClosedError)) throw error
             const st = replyState(reply.reply_id)
             st.dropped = true
-            st.drop_reason = 'round_closed'
             st.drop_attempted = approvalRound?.attempted === true
             await saveState()
             status(`这条回复${st.drop_attempted ? '可能' : ''}没有送达：${error.message}`)
@@ -1368,7 +1301,7 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
         const replyInProgress = Object.values(state.replies).some(
           (r) => r.esc_sent === true && r.done !== true,
         )
-        // 本次运行已上报停下（idle / blocked）：输入框里等的是用户或 supervisor 的回答，不插入输入。
+        // 本次运行已上报停下（idle / blocked）：输入框里等的是用户的回答，不插入输入。
         if (
           reported ||
           inflight.size > 0 ||
@@ -1409,12 +1342,6 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
         }
       }
 
-      /** 停下的是预检过的同一个授权弹窗时，把 supervisor 判定 id 放进 hint（节点核对后上报）。 */
-      const decisionHint = (a: TailAnalysis): Record<string, unknown> =>
-        decision && a.kind === 'awaiting_approval' && decision.popup === a.last_message.join('\n')
-          ? { decision_id: decision.id }
-          : {}
-
       const idleHint = (
         a: TailAnalysis,
         tail: string[],
@@ -1422,7 +1349,7 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
       ): Record<string, unknown> => ({
         kind: a.kind,
         message: a.message,
-        // native：授权卡住标注“批准即解除本次命令的隔离”，节点以 no_delegate 上报（supervisor 不代批，design D5）。
+        // native：授权卡住标注“批准即解除本次命令的隔离”，卡住说明据此提醒使用者（design D5）。
         ...(escapeOnApproval ? { isolation_escape: true } : {}),
         tail: redactLines(tail).slice(-STUCK_TAIL),
         ...(approvalRound && approvalFingerprint(a) === approvalRound.fingerprint
@@ -1440,7 +1367,6 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
        */
       const precheckApproval = async (
         tail: readonly string[],
-        popup: string,
       ): Promise<'approved' | 'changed' | 'user'> => {
         if (!state || (await blockProjectConfig(state.worktree_path))) return 'user'
         const precheck = ctx.precheck
@@ -1448,8 +1374,8 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
         const p = approvalForPrecheck(tail)
         if (escapeOnApproval) {
           // native：Codex 的授权弹窗是请求在沙箱之外执行，批准即让这条命令脱离隔离（design D4/D5）。
-          // 策略不得自动放行（supervisor 档位也不行）：带 escapesIsolation 交给策略层（不送中枢判定，直接 user）；
-          // 即使返回放行也不发回车。停下时标注并以 no_delegate 上报。
+          // 策略不得自动放行：带 escapesIsolation 交给策略层（不送中枢判定，直接 user）；
+          // 即使返回放行也不发回车。停下时标注。
           const v = await precheck({
             tool: CODEX_ORCA_PRECHECK_TOOL,
             ...(p ? { command: p.command } : {}),
@@ -1475,7 +1401,6 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
         })
         if (finished || stopping || !handle) return 'user'
         if (!verdict.allow) {
-          if (verdict.decision_id !== undefined) decision = { popup, id: verdict.decision_id }
           status(needsUserText(verdict))
           return 'user'
         }
@@ -1558,12 +1483,6 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
             precheckChanges = 0
             precheckSuspended = false
           }
-          if (
-            decision &&
-            (a.kind !== 'awaiting_approval' || decision.popup !== a.last_message.join('\n'))
-          ) {
-            decision = undefined
-          }
           // 恢复回复因临时错误尚未处理时，保留原回合供下轮复试，不用新 request_id 覆盖它。
           if (ctx.resume && !resumeReplyHandled) {
             if (!fresh) queue.push({ ts: iso(), kind: 'heartbeat' })
@@ -1616,8 +1535,7 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
           ) {
             // 新的授权弹窗：交给用户之前先问策略引擎（同一个弹窗只问一次）。
             prechecked = a.last_message.join('\n')
-            decision = undefined
-            const r = await precheckApproval(term.tail, prechecked)
+            const r = await precheckApproval(term.tail)
             if (finished || stopping) return
             if (r === 'approved') precheckChanges = 0
             if (r === 'approved' || r === 'changed') {
@@ -1652,13 +1570,12 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
             await saveState()
             const extra = {
               ...('error' in pr ? { gh_error: pr.error } : {}),
-              ...decisionHint(a),
             }
             const text = 'error' in pr ? `Codex 已停下，gh 不可用：${pr.error}` : a.message
             queue.push(idleSignal(iso(), text, idleHint(a, term.tail, extra)))
           } else if (reported && reemit && idlePolls >= 6) {
             reemit = false
-            queue.push(idleSignal(iso(), a.message, idleHint(a, term.tail, decisionHint(a))))
+            queue.push(idleSignal(iso(), a.message, idleHint(a, term.tail)))
           }
         }
       }
@@ -2075,8 +1992,6 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
         cancel: () => stop('codex-orca 已取消：终端已关闭，worktree 保留'),
         deliver,
         inject,
-        // native：本次终端的卡住一律不委托 supervisor（审查第一轮，保守）。
-        noDelegate: () => escapeOnApproval,
         bindBlocked(binding) {
           if (approvalRound?.request_id === binding.request_id) {
             approvalRound.blockSeq = binding.seq

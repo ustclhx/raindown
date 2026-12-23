@@ -37,10 +37,15 @@ afterEach(() => {
   cleanups = []
 })
 
-async function setup(): Promise<Ctx> {
+async function setup(wrap: (store: LedgerStore) => LedgerStore = (store) => store): Promise<Ctx> {
   const clock = new FakeClock(T0)
   const t = await tempLedger({ now: clock.now })
-  const protocol = createNodeProtocol({ ledger: t.store, clock, leaseTtlS: TTL, leaseWaitMaxS: 30 })
+  const protocol = createNodeProtocol({
+    ledger: wrap(t.store),
+    clock,
+    leaseTtlS: TTL,
+    leaseWaitMaxS: 30,
+  })
   cleanups.push(() => {
     protocol.stop()
     t.cleanup()
@@ -110,6 +115,61 @@ async function blockedEnded(ctx: Ctx) {
   if (!r.ok) throw new Error(r.error.message)
   return { id, lease }
 }
+
+/** 节点协议看到的账本里，回复的作者都不是本人（现在写不进去，只能从读取处替换）。 */
+const authoredByOthers = (store: LedgerStore): LedgerStore => ({
+  ...store,
+  pendingReply(id) {
+    const reply = store.pendingReply(id)
+    return reply && { ...reply, by: 'supervisor' }
+  },
+  taskResume(id) {
+    const resume = store.taskResume(id)
+    return resume && { ...resume, reply: { ...resume.reply, by: 'supervisor' } }
+  },
+})
+
+describe('作者不是本人的回复不交给节点（remove-supervisor 9）', () => {
+  test('还没送出的批准：续约拿不到，也不记交付', async () => {
+    const ctx = await setup(authoredByOthers)
+    const { id, lease } = await blockedHeld(ctx, 'awaiting_approval')
+    ctx.tasks.replyTask(id, { kind: 'approve' }, { actor: 'user' })
+    const renewed = ctx.protocol.service.renew(lease.lease_id, { lease_token: lease.lease_token })
+    expect(renewed.ok).toBe(true)
+    expect(renewed.ok && renewed.data.reply).toBeNull()
+    expect(types(ctx, id)).not.toContain('task.reply_fetched')
+    expect(ctx.ledger.getTask(id)?.status).toBe('blocked')
+  })
+
+  test('worker 退出或租约过期：不带着它重新排队，任务仍等本人', async () => {
+    const crashed = await setup(authoredByOthers)
+    const a = await blockedHeld(crashed, 'awaiting_approval')
+    crashed.tasks.replyTask(a.id, { kind: 'approve' }, { actor: 'user' })
+    const ended = crashed.protocol.service.complete(a.lease.lease_id, {
+      lease_token: a.lease.lease_token,
+      outcome: 'blocked',
+      blocked_reason: 'crashed',
+      message: '执行器进程意外退出（退出码 137）',
+    })
+    expect(ended.ok && ended.data.task.status).toBe('blocked')
+
+    const expired = await setup(authoredByOthers)
+    const b = await blockedHeld(expired, 'awaiting_approval')
+    expired.tasks.replyTask(b.id, { kind: 'approve' }, { actor: 'user' })
+    await expired.clock.advance((TTL + 5) * 1000)
+    expect(expired.protocol.sweep()).toBe(1)
+    expect(expired.ledger.getTask(b.id)?.status).toBe('blocked')
+  })
+
+  test('已带着它重新排队的任务：派工时不下发', async () => {
+    const ctx = await setup(authoredByOthers)
+    const { id } = await blockedEnded(ctx)
+    ctx.tasks.replyTask(id, { kind: 'text', text: '用 main' }, { actor: 'user' })
+    const next = await grant(ctx)
+    expect(next.task_id).toBe(id)
+    expect(next).not.toHaveProperty('resume')
+  })
+})
 
 describe('回复卡住的任务（task-interaction）', () => {
   test('对运行中的任务回复：not_blocked，账本不新增事件', async () => {

@@ -135,7 +135,6 @@ describe('节点启动 harness 前确认隔离（required）', () => {
     expect(t.blocked?.message.startsWith(`${ISOLATION_UNAVAILABLE}：`)).toBe(true)
     expect(t.blocked?.message).toContain('read.hub_token')
     expect(t.blocked?.message).toContain('n-bench')
-    expect(t.blocked?.no_delegate).toBe(true)
     expect(runs.count).toBe(0)
   })
 
@@ -189,7 +188,7 @@ describe('preferred 与 off 不在节点拦截', () => {
 })
 
 describe('审查修复（第一轮）', () => {
-  test('L1：找不到角色时 fail closed：不启动 harness，blocked(other) isolation_unavailable，不委托', async () => {
+  test('L1：找不到角色时 fail closed：不启动 harness，blocked(other) isolation_unavailable', async () => {
     const { b, id, runs } = await start({
       isolation: 'off',
       probe: probe(true),
@@ -199,7 +198,6 @@ describe('审查修复（第一轮）', () => {
     expect(t.blocked?.reason).toBe('other')
     expect(t.blocked?.message.startsWith(`${ISOLATION_UNAVAILABLE}：`)).toBe(true)
     expect(t.blocked?.message).toContain('没有合法的执行配置 dev')
-    expect(t.blocked?.no_delegate).toBe(true)
     expect(runs.count).toBe(0)
   })
 
@@ -212,13 +210,5 @@ describe('审查修复（第一轮）', () => {
     const t = await b.until(id, (t) => t.status === 'blocked')
     expect(t.blocked?.message).toContain('无法读取执行配置')
     expect(runs.count).toBe(0)
-  })
-
-  test('L4：节点侧 isolation_unavailable 卡住带 no_delegate', async () => {
-    const { b, id } = await start({ isolation: 'required', probe: probe(false) })
-    const t = await b.until(id, (t) => t.status === 'blocked')
-    expect(t.blocked?.no_delegate).toBe(true)
-    const blocked = b.events(id).find((e) => e.type === 'task.blocked')
-    expect(blocked?.type === 'task.blocked' && blocked.payload.no_delegate).toBe(true)
   })
 })

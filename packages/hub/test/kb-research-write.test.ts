@@ -11,7 +11,7 @@ import { cleanRoots, commitPrincipals, roleHome, writePrincipal } from './roles-
 
 /**
  * 写外部调研的接口 `POST /v1/kb/research`（add-reviewed-knowledge 7.2；research-isolation"写外部调研"，
- * role-visibility"外部调研写入接口的格子"的正例与范围用例）。九种调用方的格子见 role-visibility-guard。
+ * role-visibility"外部调研写入接口的格子"的正例与范围用例）。八种调用方的格子见 role-visibility-guard。
  *
  * 角色（data-fixtures 的凭据，这里改写角色文件）：
  * - `fr`：能读外部内容、开了"写外部调研"、只能进 ws/demo；

@@ -590,7 +590,6 @@ describe('守护进程配置', () => {
       data: {
         capabilities: [],
         concurrency: 1,
-        reserved: { supervisor: 1, reply: 1 },
         isolation: { enforce: false, extra_write: [], dissociate: false },
       },
     })
@@ -619,8 +618,6 @@ describe('守护进程配置', () => {
     ['hub.yaml', 'lease_tll_s: 30\n', ''],
     ['node.yaml', 'capabilities: [Browser]\n', 'capabilities.0'],
     ['node.yaml', 'concurrency: 0\n', 'concurrency'],
-    ['node.yaml', 'reserved: { supervisor: -1 }\n', 'reserved.supervisor'],
-    ['node.yaml', 'reserved: { supervisr: 1 }\n', 'reserved'],
   ])('非法 %s：%s 错误带字段路径', async (file, content, field) => {
     const home = setup({ [file]: content })
     const r = file === 'hub.yaml' ? await loadHubConfig(home) : await loadNodeConfig(home)
@@ -631,6 +628,17 @@ describe('守护进程配置', () => {
       expect(issues[0]?.file).toBe(`config/${file}`)
       expect(issues[0]?.field ?? '').toBe(field)
     }
+  })
+
+  test('node.yaml 写了已删除的 reserved：报错写明文件、字段和怎么改', async () => {
+    const r = await loadNodeConfig(
+      setup({ 'node.yaml': 'reserved: { supervisor: 1, reply: 1 }\n' }),
+    )
+    expect(r.ok).toBe(false)
+    if (r.ok) return
+    expect(r.error.code).toBe('invalid_config')
+    expect(r.error.message).toContain('config/node.yaml')
+    expect(r.error.message).toContain('不认识的设置项 reserved，请删掉')
   })
 
   test('YAML 语法错误', async () => {

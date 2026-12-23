@@ -1729,19 +1729,6 @@ describe('第二轮审查回归', () => {
     ['折行长命令', wrapped],
     ['编辑类', edits],
   ] as const) {
-    test(`1：${name}弹窗不能由 supervisor 绕过严格解析代批`, async () => {
-      const s = await start({}, (o) => o.reads.push(ok(modal())))
-      await s.poll(2)
-      expect(
-        await s.run.deliver?.({
-          reply_id: 'supervisor-unparsed',
-          kind: 'approve',
-          by: 'supervisor',
-        }),
-      ).toBe('dropped')
-      expect(sends(s)).toEqual([])
-      await s.run.cancel()
-    })
     for (const kind of ['approve', 'deny'] as const) {
       test(`1：${name}弹窗严格解析失败，用户仍可 ${kind}`, async () => {
         expect(approvalForPrecheck(modal().tail)).toBeUndefined()
@@ -2700,26 +2687,6 @@ describe('外层 seatbelt（worker-credential-isolation 4.2）', () => {
       data: { outcome: 'failed', result: { reason: 'isolation_not_applied' } },
     })
     expect(s.orca.ops('terminalCreate')).toEqual([])
-  })
-
-  test('审查第一轮：native 下本次运行的卡住一律不委托（noDelegate）；开关关闭时不设', async () => {
-    const home = orcaHome()
-    nativeRole(home)
-    const s = await start({}, (o) => o.show('question'), {
-      home,
-      leaseTokenFile: await token(home, 'l-1'),
-      hubUrl: HUB,
-      ...nativeOn(home),
-    })
-    await ready(s)
-    expect(s.run.noDelegate?.()).toBe(true)
-    await s.run.cancel()
-    const off = orcaHome()
-    nativeRole(off)
-    const o2 = await start({}, (o) => o.show('question'), { home: off, hubUrl: HUB })
-    await ready(o2)
-    expect(o2.run.noDelegate?.()).toBe(false)
-    await o2.run.cancel()
   })
 
   test('审查第一轮：未隔离的旧终端关闭失败时不以 failed 结束，blocked 交给用户；下次运行再次尝试关闭', async () => {

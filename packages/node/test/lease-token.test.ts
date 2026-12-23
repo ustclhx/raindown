@@ -210,7 +210,7 @@ test.each([false, true])('节点凭证写失败仅对 MCP 执行器致命（rain
   }
 })
 
-test('凭证准备期间释放租约会取消计时器并清理已写入的唤醒凭证', async () => {
+test('派工凭证写入失败时停止节点，取消计时器且不启动执行器', async () => {
   const { bench } = await import('./harness.ts')
   const { createFakeExecutor } = await import('../src/fake.ts')
   const inner = createFakeExecutor()
@@ -218,8 +218,6 @@ test('凭证准备期间释放租约会取消计时器并清理已写入的唤�
   let stopping: Promise<void> | undefined
   let forward: ((input: string, init?: RequestInit) => Promise<Response>) | undefined
   let home = ''
-  let taskId = ''
-  let leaseId = ''
   let stop: (() => Promise<void>) | undefined
   let ready: () => void = () => {}
   const initialized = new Promise<void>((resolve) => {
@@ -250,20 +248,16 @@ test('凭证准备期间释放租约会取消计时器并清理已写入的唤�
         data?: {
           lease?: {
             task_id: string
-            lease_id: string
             dispatch_token?: string
-            wake_token?: string
           }
         }
       }
       if (body.data?.lease) {
         const lease = body.data.lease
-        taskId = lease.task_id
-        leaseId = lease.lease_id
+        const taskId = lease.task_id
         await mkdir(taskRunDir(home, taskId), { recursive: true })
         await symlink(home, leaseTokenDir(home, taskId))
         lease.dispatch_token = 'dispatch-secret-initial'
-        lease.wake_token = 'wake-secret-initial'
       }
       return new Response(JSON.stringify(body), response)
     },
@@ -279,7 +273,6 @@ test('凭证准备期间释放租约会取消计时器并清理已写入的唤�
     expect(started).toBe(false)
     expect(b.node.active()).toBe(0)
     expect(b.clock.pendingTimers()).toBe(0)
-    expect(existsSync(join(home, 'state', 'wake', `${taskId}.${leaseId}.token`))).toBe(false)
   } finally {
     await b.close()
   }

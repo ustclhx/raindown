@@ -13,7 +13,6 @@ import type { NodeEnvReport } from './push-env.ts'
  * - 结果为 `auto` / `auto-report`：执行器在本地直接放行，任务不进入 blocked；
  *   审计以中枢写入的 `policy.decided`（操作者 `policy`）为准，执行器的活动只是补充；
  * - 其余结果（`draft-approve` / `notify` / `user`）：照常上报 `blocked(awaiting_approval)`；
- * - `supervisor`（D15）：同样不放行、上报 blocked，并带上中枢返回的 `decision_id`，由中枢决定是否委托；
  * - **调用失败一律按需要用户处理**：网络错误、5xx、超时、401/403、响应不符合 schema、
  *   结果与逐动作明细不一致，都不会被当作放行。
  *
@@ -33,14 +32,14 @@ export interface PrecheckRequest {
   /**
    * 执行器能可靠确定命令实际执行目录（`cwd`）时设为 true：只有这时节点才计算并上报
    * `command_cwd`、`push_env_ok`、`gh_env_ok`（D15）。codex-orca 拿不到 Codex 命令的实际 workdir，
-   * claude-sdk 的 Bash 会在调用之间保留 cwd，二者都不设置，push / pr.create 因此不会委托给 supervisor。
+   * claude-sdk 的 Bash 会在调用之间保留 cwd，二者都不设置，带环境条件的规则因此不会命中。
    */
   workdirTrusted?: boolean
   /** 请求的理由（例如 Codex 弹窗的 Reason 一行）：不送去判定，只随 blocked 的请求文本上报。 */
   reason?: string
   /**
    * 批准会让这条命令脱离隔离（native 施加层下 Codex 请求在沙箱之外执行，design D4/D5）：不送中枢判定、不自动放行，
-   * 也不产生 supervisor 判定（没有 decision_id，不能委托），一律交给用户。
+   * 一律交给用户。
    */
   escapesIsolation?: boolean
 }
@@ -52,11 +51,6 @@ export type PrecheckVerdict =
       allow: false
       /** 中枢给出的档位；调用失败时没有。 */
       level?: PolicyDecisionLevel
-      /**
-       * 档位为 supervisor 时中枢返回的判定 id（D15）：执行器上报这次卡住时放进 idle 信号的
-       * `hint.decision_id`，节点核对它确实来自本租约的预检后随 blocked 上报。
-       */
-      decision_id?: number
       /** 调用失败的原因（错误码与说明），用于活动与日志。 */
       error?: string
       /** 请求带 `escapesIsolation`：没有送中枢判定，直接交给用户。 */
@@ -134,17 +128,6 @@ export interface PolicyPrecheckOptions {
   leaseToken?: string
   /** 计算随请求上报的环境字段（`command_cwd`、`push_env_ok`、`gh_env_ok`）；只用于 `workdirTrusted` 的请求。 */
   envReport?: (command: string | undefined, cwd: string) => Promise<NodeEnvReport>
-  /** 判定为 supervisor 档位时回调：节点据此记录本租约发出的判定（请求与当时的环境）。 */
-  /**
-   * `sentPaths` 是实际送去判定的路径（原路径加 realpath 展开），卡住上报的请求文本用它，
-   * 与 `policy.decided.request.paths` 一致。
-   */
-  onSupervisorDecision?: (
-    decisionId: number,
-    req: PrecheckRequest,
-    report: NodeEnvReport,
-    sentPaths: string[] | undefined,
-  ) => void
 }
 
 /** 构造绑定到一个任务的预检函数。永不抛出：异常同样按需要用户处理。 */
@@ -153,7 +136,7 @@ export function createPolicyPrecheck(o: PolicyPrecheckOptions): Precheck {
   const timeoutMs = o.timeoutMs ?? PRECHECK_TIMEOUT_MS
   return async (req) => {
     if (o.signal?.aborted) return { allow: false, error: 'aborted：任务已取消' }
-    // 越出隔离的请求：策略层不得自动批准（supervisor 档位也不行），不送中枢判定，直接交给用户（design D4/D5）。
+    // 越出隔离的请求：策略层不得自动批准，不送中枢判定，直接交给用户（design D4/D5）。
     if (req.escapesIsolation === true)
       return { allow: false, level: 'user', escapes_isolation: true }
     const controller = new AbortController()
@@ -189,16 +172,7 @@ export function createPolicyPrecheck(o: PolicyPrecheckOptions): Precheck {
           { signal: controller.signal, timeoutMs },
         )
         if (!r.ok) return { allow: false, error: `${r.error.code}：${r.error.message}` }
-        if (!isAutoDecision(r.data)) {
-          // decision_id 只认 supervisor 档位（D15）；其他档位即使带了也忽略。
-          const id = r.data.level === 'supervisor' ? r.data.decision_id : undefined
-          if (id !== undefined) o.onSupervisorDecision?.(id, req, report, paths)
-          return {
-            allow: false,
-            level: r.data.level,
-            ...(id === undefined ? {} : { decision_id: id }),
-          }
-        }
+        if (!isAutoDecision(r.data)) return { allow: false, level: r.data.level }
         return {
           allow: true,
           level: r.data.level,

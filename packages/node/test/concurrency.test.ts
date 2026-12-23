@@ -53,6 +53,34 @@ test('节点停止时，正在等任务的领取请求全部中止', async () =>
   expect(b.protocol.service.waiting()).toBe(0)
 })
 
+test('断线后中枢已丢失注册，节点重新注册并继续领取', async () => {
+  let registrations = 0
+  let attempts = 0
+  b = await bench({}, 60, (url) => {
+    if (url.endsWith('/v1/nodes')) registrations++
+    if (!url.endsWith('/v1/leases')) return
+    if (++attempts === 1) throw new TypeError('连接已断开')
+    if (registrations < 2) {
+      return Response.json(
+        {
+          ok: false,
+          error: {
+            code: 'node_not_registered',
+            kind: 'failure',
+            message: '节点尚未注册',
+            retryable: false,
+          },
+        },
+        { status: 409 },
+      )
+    }
+  })
+  const id = await b.create(fake({}))
+  await b.clock.advance(10_000)
+  expect(registrations).toBe(2)
+  await b.until(id, (t) => t.status === 'done', 60_000)
+})
+
 test('只有隔离自检字段被拒时才停止上报，其他参数或错误不能让节点跳过自检上报', () => {
   const rejected = (details: unknown, code = 'invalid_arguments') =>
     rejectsField({ code, details }, 'isolation_probe')

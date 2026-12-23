@@ -145,11 +145,6 @@ describe('认证错误码逐个在入口上触发（真实中枢）', () => {
         headers: { 'X-Raindown-Actor': ghost },
         echo: [ghost, 'codex'],
       }),
-      唤醒令牌声明别的身份: await run({
-        caller: 'wake',
-        headers: { 'X-Raindown-Actor': ghost },
-        echo: [ghost, 'supervisor'],
-      }),
       派工令牌声明别的身份: await run({
         caller: 'task',
         headers: { 'X-Raindown-Actor': ghost },
@@ -182,7 +177,6 @@ describe('认证错误码逐个在入口上触发（真实中枢）', () => {
       两个身份头不一致: refused(400, 'invalid_arguments'),
       角色凭据声明别的身份: refused(403, 'actor_mismatch'),
       绑定令牌声明别的身份: refused(403, 'actor_mismatch'),
-      唤醒令牌声明别的身份: refused(403, 'actor_mismatch'),
       派工令牌声明别的身份: refused(403, 'actor_mismatch'),
       使用者声明保留身份: refused(403, 'reserved_actor'),
       角色凭据带别的预期角色: refused(403, 'role_mismatch'),

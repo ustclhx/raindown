@@ -17,7 +17,6 @@ import {
   type PrecheckVerdict,
   realPolicyPath,
 } from '../src/index.ts'
-import { blockedRequestOf } from '../src/node.ts'
 import { type Bench, bench, type Intercept, ManualClock } from './harness.ts'
 
 /**
@@ -264,6 +263,17 @@ describe('端到端（fake 执行器 + 真实 policy/check）', () => {
     const t = await settle(b, id, (t) => t.status === 'blocked', 'blocked')
     expect(t.blocked?.reason).toBe('awaiting_approval')
     expect(decided(b, id)[0]?.payload).toMatchObject({ level: 'draft-approve' })
+    const r = await b.api<{ ok: boolean }>('POST', `/v1/tasks/${id}/reply`, { kind: 'approve' })
+    expect(r.ok).toBe(true)
+    await settle(b, id, (t) => t.status === 'done', 'done')
+  })
+
+  test('没有规则时建托管任务须本人批准，批准后继续完成', async () => {
+    const b = await fakeBench([])
+    const id = await approvalTask(b, { tool: 'mcp__raindown__task_create_managed' })
+    const t = await settle(b, id, (t) => t.status === 'blocked', 'blocked')
+    expect(t.blocked?.reason).toBe('awaiting_approval')
+    expect(firstDecided(b, id).payload.level).not.toMatch(/^auto/)
     const r = await b.api<{ ok: boolean }>('POST', `/v1/tasks/${id}/reply`, { kind: 'approve' })
     expect(r.ok).toBe(true)
     await settle(b, id, (t) => t.status === 'done', 'done')
@@ -711,48 +721,7 @@ describe('复核对抗用例（真实 policy/check）：Bash 调 raindown CLI、
   })
 })
 
-describe('预检函数：supervisor 档位与节点上报（D15，tasks 5.6）', () => {
-  const supervisorData = (extra: Record<string, unknown> = {}) => ({
-    ...decision('supervisor'),
-    ...extra,
-  })
-
-  test('supervisor：不放行，带回 decision_id 并回调记录判定；其他档位即使带了也忽略', async () => {
-    const seen: Array<[number, unknown, unknown]> = []
-    const client = createNodeHubClient({
-      url: 'http://hub.test',
-      token: TOKEN,
-      fetch: async () => json(200, { ok: true, data: supervisorData({ decision_id: 42 }) }),
-    })
-    const precheck = createPolicyPrecheck({
-      client,
-      taskId: 't-pre-1',
-      envReport: async () => ({ command_cwd: '/w/t-1', push_env_ok: true }),
-      onSupervisorDecision: (id, req, report) => seen.push([id, req, report]),
-    })
-    const req = {
-      tool: 'CodexCommand',
-      command: 'git push origin x',
-      cwd: '/w/t-1',
-      workdirTrusted: true,
-    }
-    expect(await precheck(req)).toEqual({ allow: false, level: 'supervisor', decision_id: 42 })
-    expect(seen).toEqual([[42, req, { command_cwd: '/w/t-1', push_env_ok: true }]])
-
-    const strange = createPolicyPrecheck({
-      client: createNodeHubClient({
-        url: 'http://hub.test',
-        token: TOKEN,
-        fetch: async () =>
-          json(200, { ok: true, data: { ...decision('draft-approve'), decision_id: 7 } }),
-      }),
-      taskId: 't-pre-1',
-      onSupervisorDecision: () => seen.push([0, null, null]),
-    })
-    expect(await strange(req)).toEqual({ allow: false, level: 'draft-approve' })
-    expect(seen).toHaveLength(1)
-  })
-
+describe('预检函数：节点上报的环境字段', () => {
   test('只有执行目录可信的请求才计算环境字段；租约令牌总是带上；理由与执行目录不送去判定', async () => {
     const bodies: unknown[] = []
     const dirs: string[] = []
@@ -798,36 +767,5 @@ describe('预检函数：supervisor 档位与节点上报（D15，tasks 5.6）',
       command: 'git push origin x',
       lease_token: 'lease-token-0123456789',
     })
-  })
-})
-
-describe('卡住请求文本的路径（D15）', () => {
-  test('onSupervisorDecision 收到实际送去判定的展开路径；blockedRequestOf 用它', async () => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'raindown-sent-paths-')))
-    try {
-      mkdirSync(join(dir, 'real'))
-      symlinkSync(join(dir, 'real'), join(dir, 'link'))
-      let sent: string[] | undefined
-      const precheck = createPolicyPrecheck({
-        client: createNodeHubClient({
-          url: 'http://hub.test',
-          token: TOKEN,
-          fetch: async () =>
-            json(200, { ok: true, data: { ...decision('supervisor'), decision_id: 3 } }),
-        }),
-        taskId: 't-pre-1',
-        cwd: dir,
-        onSupervisorDecision: (_id, _req, _report, paths) => {
-          sent = paths
-        },
-      })
-      const req = { tool: 'Edit', paths: ['link/a.txt'] }
-      await precheck(req)
-      expect(sent).toEqual(['link/a.txt', join(dir, 'real', 'a.txt')])
-      expect(blockedRequestOf(req, sent).paths).toEqual(sent)
-      expect(blockedRequestOf(req).paths).toEqual(['link/a.txt'])
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
   })
 })

@@ -50,11 +50,8 @@ export function leaseTokenMatches(
   return matched
 }
 
-/**
- * 已入账判定的响应体。`decision_id`（policy.decided 的 seq，D15）**只在 supervisor 档位时返回**：
- * 旧节点用 strict 的旧版 schema 解析响应，多出的字段会让预检失败，而旧节点不会遇到 supervisor 档位。
- */
-export function policyCheckResponse(decision: PolicyDecision, seq: number): PolicyCheckData {
+/** 已入账判定的响应体。 */
+export function policyCheckResponse(decision: PolicyDecision): PolicyCheckData {
   const { level, matched_rules, actions } = decision
   // 内容摘要仅用于账本追踪，响应保持旧节点 strict 规则结构。
   const publicRules = (rules: readonly IndexedPolicyRule[]) =>
@@ -66,7 +63,6 @@ export function policyCheckResponse(decision: PolicyDecision, seq: number): Poli
       ...action,
       matched_rules: publicRules(action.matched_rules),
     })),
-    ...(level === 'supervisor' ? { decision_id: seq } : {}),
   }
 }
 
@@ -206,7 +202,7 @@ export function createPolicyRoutes(deps: {
       c,
       {
         ok: true,
-        data: policyCheckResponse(recorded.data.payload as PolicyDecision, recorded.data.seq),
+        data: policyCheckResponse(recorded.data.payload as PolicyDecision),
       },
       policyCheckData,
     )

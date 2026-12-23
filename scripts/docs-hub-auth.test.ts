@@ -75,7 +75,7 @@ const docText = () => readFileSync(new URL('../docs/hub-auth.md', import.meta.ur
 
 test('hub-auth.md 的"身份 × 接口"表与 GUARD_TABLE 逐格一致，接口与 ENDPOINTS 一一对应', () => {
   const text = docText()
-  // 先验解析真的读到了东西：行数与接口数相同，每行九格。
+  // 先验解析真的读到了东西：行数与接口数相同，每行八格。
   const { rows } = docTable(text)
   expect(Object.keys(rows)).toHaveLength(Object.keys(ENDPOINTS).length)
   for (const r of Object.values(rows)) expect(r.cells).toHaveLength(CALLERS.length)

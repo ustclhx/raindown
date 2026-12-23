@@ -228,7 +228,7 @@ describe('task.blocked 的代回复字段', () => {
     expect(blocked).not.toHaveProperty('no_delegate')
   })
 
-  test('节点提交 blocked：原样带入字段，diff_stat 截到 2000', async () => {
+  test('节点提交 blocked：diff_stat 截到 2000', async () => {
     const { store, newTask } = await setup()
     const t = await newTask()
     startTask(store, t.id)
@@ -240,12 +240,10 @@ describe('task.blocked 的代回复字段', () => {
       outcome: 'blocked',
       blocked_reason: 'awaiting_approval',
       message: '等批准',
-      decision_id: 4,
       diff_stat: 'y'.repeat(8192),
-      no_delegate: true,
     })
     const payload = blocked?.payload as { diff_stat: string }
-    expect(blocked?.payload).toMatchObject({ decision_id: 4, no_delegate: true, lease_held: false })
+    expect(blocked?.payload).toMatchObject({ lease_held: false })
     expect(payload.diff_stat).toHaveLength(2000)
     expect(payload.diff_stat.endsWith('…')).toBe(true)
     must(store.append(blocked as EventInput, node))
@@ -255,7 +253,6 @@ describe('task.blocked 的代回复字段', () => {
       blocked_reason: 'question',
       message: '?',
     })
-    expect(legacy?.payload).not.toHaveProperty('decision_id')
     expect(legacy?.payload).not.toHaveProperty('diff_stat')
   })
 })

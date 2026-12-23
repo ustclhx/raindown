@@ -281,77 +281,45 @@ describe('续约上报任务分支（task.branch_reported）', () => {
   })
 })
 
-/** 授权卡住（带 decision_id 与请求文本），并由 supervisor 写入一条批准。 */
-async function delegatedApprove(ctx: Ctx) {
+/** 授权卡住，附带改动摘要；本人写入一条批准，等着随续约交给节点。 */
+async function userApprove(ctx: Ctx) {
   const id = await ctx.create()
   const lease = await grant(ctx)
-  const decided = must(
-    ctx.ledger.append(
-      {
-        task_id: id,
-        workspace: 'ws/demo',
-        type: 'policy.decided',
-        payload: {
-          task_id: id,
-          request: { tool: 'CodexCommand', command: 'pnpm check', actions: ['tool:CodexCommand'] },
-          level: 'supervisor',
-          matched_rules: [],
-          actions: [],
-        },
-      },
-      { actor: 'policy' },
-    ),
-  )
   must(
     ctx.protocol.service.renew(lease.lease_id, {
       lease_token: lease.lease_token,
       blocked: {
         reason: 'awaiting_approval',
         message: '等待授权：pnpm check',
-        decision_id: decided.seq,
-        request: { tool: 'CodexCommand', command: 'pnpm check', reason: '运行检查' },
         diff_stat: ' README.md | 2 ++\n 1 file changed, 2 insertions(+)',
       },
     }),
   )
-  // 中枢委托给 supervisor（D15）：supervisor 的回复只能落在有效的委托上（store 校验）。
-  const blockSeq = ctx.ledger
-    .taskEvents(id)
-    .filter((e) => e.type === 'task.blocked')
-    .at(-1)?.seq
   must(
     ctx.ledger.append(
       {
         task_id: id,
         workspace: 'ws/demo',
-        type: 'task.reply_delegated',
-        payload: {
-          task_id: id,
-          block_seq: blockSeq ?? 0,
-          kind: 'awaiting_approval',
-          decision_id: decided.seq,
-          deadline: '2099-01-01T00:00:00.000Z',
-        },
+        type: 'task.replied',
+        payload: { reply_id: 'r-user', kind: 'approve' },
       },
-      { actor: 'hub' },
+      { actor: 'user' },
     ),
   )
-  return { id, lease, decisionId: decided.seq }
+  return { id, lease }
 }
 
-describe('卡住附带的请求文本与改动摘要', () => {
-  test('task.blocked 与任务视图带 decision_id、request、diff_stat', async () => {
+describe('卡住附带的改动摘要', () => {
+  test('task.blocked 与任务视图带 diff_stat', async () => {
     const ctx = await setup()
-    const { id, decisionId } = await delegatedApprove(ctx)
+    const { id } = await userApprove(ctx)
     expect(ctx.ledger.getTask(id)?.blocked).toMatchObject({
       reason: 'awaiting_approval',
-      decision_id: decisionId,
-      request: { tool: 'CodexCommand', command: 'pnpm check', reason: '运行检查' },
       diff_stat: ' README.md | 2 ++\n 1 file changed, 2 insertions(+)',
     })
   })
 
-  test('请求文本中的疑似密钥在入账前脱敏', async () => {
+  test('消息与改动摘要中的疑似密钥在入账前脱敏', async () => {
     const ctx = await setup()
     const id = await ctx.create()
     const lease = await grant(ctx)
@@ -361,138 +329,21 @@ describe('卡住附带的请求文本与改动摘要', () => {
         lease_token: lease.lease_token,
         blocked: {
           reason: 'awaiting_approval',
-          message: '等待授权',
-          request: { tool: 'CodexCommand', command: `echo ${fake}`, reason: `token ${fake}` },
+          message: `等待授权：echo ${fake}`,
+          diff_stat: ` ${fake}.md | 2 ++`,
         },
       }),
     )
     const blocked = ctx.ledger.taskEvents(id).at(-1)
+    expect(blocked?.type === 'task.blocked' && blocked.payload.diff_stat).toContain('.md | 2 ++')
     expect(JSON.stringify(blocked?.payload)).not.toContain(fake)
   })
 })
 
-describe('ack-reply 拒收（dropped{reason: request_changed}）', () => {
-  test.each([false, true])(
-    'supervisor 的批准被拒收（attempted=%s）：记录送达语义并以 no_delegate 重新卡住',
-    async (attempted) => {
-      const ctx = await setup()
-      const { id, lease } = await delegatedApprove(ctx)
-      must(
-        ctx.ledger.append(
-          {
-            task_id: id,
-            workspace: 'ws/demo',
-            type: 'task.replied',
-            payload: { reply_id: 'r-sup', kind: 'approve', via: 'supervisor', reason: '白名单内' },
-          },
-          { actor: 'supervisor' },
-        ),
-      )
-      const renewed = must(
-        ctx.protocol.service.renew(lease.lease_id, { lease_token: lease.lease_token }),
-      )
-      expect(renewed.reply).toMatchObject({ reply_id: 'r-sup', kind: 'approve', by: 'supervisor' })
-      const ack = ctx.protocol.service.ackReply(lease.lease_id, {
-        lease_token: lease.lease_token,
-        reply_id: 'r-sup',
-        outcome: 'dropped',
-        reason: 'request_changed',
-        attempted,
-      })
-      expect(ack.ok && ack.data.task.status).toBe('running')
-      expect(ctx.ledger.getReply('r-sup')).toMatchObject({ state: 'dropped' })
-      const unblocked = ctx.ledger.taskEvents(id).at(-1)
-      expect(unblocked).toMatchObject({
-        type: 'task.unblocked',
-        actor: 'node:n1',
-        payload: {
-          dropped_reply_ids: ['r-sup'],
-          note: `supervisor 的批准${attempted ? '可能没有送达' : '未送达'}：待批请求已变化或环境复查未通过（request_changed）`,
-        },
-      })
-      expect(unblocked?.payload).not.toHaveProperty('reply_id')
-      // 重复确认是幂等的。
-      expect(
-        code(
-          ctx.protocol.service.ackReply(lease.lease_id, {
-            lease_token: lease.lease_token,
-            reply_id: 'r-sup',
-            outcome: 'dropped',
-            reason: 'request_changed',
-          }),
-        ),
-      ).toBe('ok')
-      // 节点以 no_delegate 重新上报卡住：新卡住不带 decision_id，任务视图记录 no_delegate。
-      must(
-        ctx.protocol.service.renew(lease.lease_id, {
-          lease_token: lease.lease_token,
-          blocked: {
-            reason: 'awaiting_approval',
-            message: '等待授权：pnpm lint',
-            no_delegate: true,
-          },
-        }),
-      )
-      expect(ctx.ledger.getTask(id)?.blocked).toMatchObject({
-        reason: 'awaiting_approval',
-        no_delegate: true,
-      })
-      expect(ctx.ledger.getTask(id)?.blocked).not.toHaveProperty('decision_id')
-      // 续约不再返回已拒收的回复。
-      expect(
-        must(ctx.protocol.service.renew(lease.lease_id, { lease_token: lease.lease_token })).reply,
-      ).toBeNull()
-    },
-  )
-
-  test('supervisor 的拒绝或文字回复不能拒收（只限批准）', async () => {
+describe('ack-reply 拒收的写法', () => {
+  test('用户的回复只能以 round_closed 拒收；dropped 必须带 reason，其他 outcome 不能带', async () => {
     const ctx = await setup()
-    const { id, lease } = await delegatedApprove(ctx)
-    must(
-      ctx.ledger.append(
-        {
-          task_id: id,
-          workspace: 'ws/demo',
-          type: 'task.replied',
-          payload: { reply_id: 'r-deny', kind: 'deny', via: 'supervisor' },
-        },
-        { actor: 'supervisor' },
-      ),
-    )
-    const r = ctx.protocol.service.ackReply(lease.lease_id, {
-      lease_token: lease.lease_token,
-      reply_id: 'r-deny',
-      outcome: 'dropped',
-      reason: 'request_changed',
-    })
-    expect(code(r)).toBe('invalid_arguments')
-    expect(ctx.ledger.getReply('r-deny')).toMatchObject({ state: 'pending' })
-  })
-
-  test('用户的回复不能拒收；dropped 必须带 reason，其他 outcome 不能带', async () => {
-    const ctx = await setup()
-    const { id, lease } = await delegatedApprove(ctx)
-    const blockSeq = ctx.ledger.activeDelegation(id)?.block_seq ?? 0
-    // 委托仍有效时，用户回复必须在同一次追加里结束委托（D15 "用户优先"）。
-    must(
-      ctx.ledger.appendMany(
-        [
-          {
-            task_id: id,
-            workspace: 'ws/demo',
-            type: 'task.reply_escalated',
-            payload: { reason: 'user_replied', block_seq: blockSeq },
-          },
-          {
-            task_id: id,
-            workspace: 'ws/demo',
-            type: 'task.replied',
-            payload: { reply_id: 'r-user', kind: 'approve' },
-          },
-        ],
-        { actor: 'user' },
-      ),
-    )
+    const { lease } = await userApprove(ctx)
     const r = ctx.protocol.service.ackReply(lease.lease_id, {
       lease_token: lease.lease_token,
       reply_id: 'r-user',
@@ -500,28 +351,17 @@ describe('ack-reply 拒收（dropped{reason: request_changed}）', () => {
       reason: 'request_changed',
     })
     expect(code(r)).toBe('invalid_arguments')
+    expect(!r.ok && r.error.message).toContain('reason: round_closed')
     expect(ctx.ledger.getReply('r-user')).toMatchObject({ state: 'pending' })
     const token = 'x'.repeat(16)
-    expect(
-      ackReplyRequest.safeParse({ lease_token: token, reply_id: 'r-1', outcome: 'dropped' })
-        .success,
-    ).toBe(false)
-    expect(
-      ackReplyRequest.safeParse({
-        lease_token: token,
-        reply_id: 'r-1',
-        outcome: 'delivered',
-        reason: 'request_changed',
-      }).success,
-    ).toBe(false)
-    expect(
-      ackReplyRequest.safeParse({
-        lease_token: token,
-        reply_id: 'r-1',
-        outcome: 'dropped',
-        reason: 'other',
-      }).success,
-    ).toBe(false)
+    for (const extra of [
+      { outcome: 'dropped' },
+      { outcome: 'delivered', reason: 'request_changed' },
+      { outcome: 'dropped', reason: 'other' },
+    ])
+      expect(
+        ackReplyRequest.safeParse({ lease_token: token, reply_id: 'r-1', ...extra }).success,
+      ).toBe(false)
   })
 })
 

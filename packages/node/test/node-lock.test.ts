@@ -2,9 +2,9 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { writeLeaseTokenFile } from '../src/lease-token.ts'
 import { startNode } from '../src/node.ts'
 import { acquireNodeLock } from '../src/node-lock.ts'
-import { writeWakeTokenFile } from '../src/wake-token.ts'
 import { type Bench, bench } from './harness.ts'
 
 /** 节点单实例锁（#57 遗留）：并行节点不能启动，因此启动清理不会误删对方的唤醒 token 文件。 */
@@ -34,10 +34,10 @@ describe('acquireNodeLock', () => {
 })
 
 describe('startNode 持锁', () => {
-  test('已有节点运行时第二个节点拒绝启动，且不清理 state/wake；停止后可重新启动', async () => {
+  test('已有节点运行时第二个节点拒绝启动，且不清理派工凭证；停止后可重新启动', async () => {
     current = await bench()
     const b = current
-    const token = await writeWakeTokenFile(b.home, 't-1', 'l-1', 'fwk_placeholder')
+    const token = await writeLeaseTokenFile(b.home, 't-1', 'l-1', 'placeholder')
     const second = await startNode({
       home: b.home,
       clock: b.clock,

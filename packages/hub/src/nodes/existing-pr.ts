@@ -122,13 +122,7 @@ export function createExistingPrReactor(o: ExistingPrReactorOptions) {
 
   async function complete(event: EventOf<'task.blocked'>): Promise<boolean | undefined> {
     const task = current(event)
-    if (
-      !task?.branch ||
-      ledger.wakeOf(task.id) ||
-      task.contract.inputs?.review ||
-      task.contract.inputs?.merge
-    )
-      return
+    if (!task?.branch || task.contract.inputs?.review || task.contract.inputs?.merge) return
     const role = await o.roles(task.contract.role)
     if (
       stopped ||

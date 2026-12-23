@@ -306,9 +306,9 @@ describe('挂载守卫', () => {
         'gone-row': PENDING_GUARDS['fixture-later'],
       }),
     ).toEqual([
-      '预期表里的接口 fixture-later 没有守卫期望：在 PENDING_GUARD_TABLE 里给九种调用方各写一格',
+      '预期表里的接口 fixture-later 没有守卫期望：在 PENDING_GUARD_TABLE 里给八种调用方各写一格',
       '预期表里的接口 tasks-peek（GET /v1/tasks/:x）和已有接口 tasks-show 是同一个路由：换一个路径',
-      '预期表里的接口 tasks-peek 没有守卫期望：在 PENDING_GUARD_TABLE 里给九种调用方各写一格',
+      '预期表里的接口 tasks-peek 没有守卫期望：在 PENDING_GUARD_TABLE 里给八种调用方各写一格',
       'PENDING_GUARD_TABLE 里的 gone-row 不在 PENDING_ENDPOINTS：挂载了就挪进 GUARD_TABLE，否则删掉这一行',
     ])
   })

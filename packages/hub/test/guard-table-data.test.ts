@@ -11,17 +11,16 @@ import {
 } from './guard-table.ts'
 
 /**
- * 守卫表第九列（接入密钥）与预期表的数据核对（add-observations-and-triage 1A.9、D17）。
+ * 守卫表第八列（接入密钥）与预期表的数据核对（add-observations-and-triage 1A.9、D17）。
  * 真实中枢上的逐格比对在 role-visibility-guard.test.ts，挂载的双向守卫在 route-registry.test.ts。
  */
 
-test('九列的顺序与 D17 一致；接入密钥一列：健康检查与写数据 200，其余接口一律 forbidden', () => {
+test('八列的顺序与 D17 一致；接入密钥一列：健康检查与写数据 200，其余接口一律 forbidden', () => {
   expect(CALLERS.map((c) => CALLER_LABELS[c])).toEqual([
     '本人',
     '降级',
     '绑定',
     '节点',
-    '唤醒',
     '派工',
     '角色',
     '接入密钥',
@@ -37,7 +36,7 @@ test('九列的顺序与 D17 一致；接入密钥一列：健康检查与写数
   expect(GUARD_TABLE.health.key).toBe('200')
 })
 
-test('D17 的 17 个接口（第 8 节挂上日报后全部挂载、预期表为空）每行九格；按范围放行的恰好 6 个，接入密钥只能写数据', () => {
+test('D17 的 17 个接口（第 8 节挂上日报后全部挂载、预期表为空）每行八格；按范围放行的恰好 6 个，接入密钥只能写数据', () => {
   expect(Object.keys(PENDING_GUARD_TABLE).sort()).toEqual(Object.keys(PENDING_ENDPOINTS).sort())
   const pendingGuards: Readonly<Record<string, GuardRow>> = PENDING_GUARD_TABLE
   for (const r of Object.values(pendingGuards)) expect(Object.keys(r)).toEqual([...CALLERS])
@@ -94,7 +93,7 @@ test('D17 的 17 个接口（第 8 节挂上日报后全部挂载、预期表为
   }
 })
 
-test('文档表九列都在、只有已挂载的接口：预期表的行不出现', () => {
+test('文档表八列都在、只有已挂载的接口：预期表的行不出现', () => {
   const doc = renderGuardTable(ENDPOINTS)
   const lines = doc.split('\n')
   expect(lines).toHaveLength(2 + Object.keys(ENDPOINTS).length)
@@ -108,11 +107,11 @@ test('文档表九列都在、只有已挂载的接口：预期表的行不出�
   )
 })
 
-test('漏写第九格的一行：守卫表写不出来', () => {
-  // 照旧写八格（漏了接入密钥那一格）：建行时直接报错，表里不会有缺格的行。
-  const eight = CALLERS.slice(0, 8).map(() => '200')
-  expect(() => row(...eight)).toThrow(`一行要 ${CALLERS.length} 格`)
-  // 每一行都恰好九格、键顺序与列顺序相同。
+test('漏写第八格的一行：守卫表写不出来', () => {
+  // 照旧写七格（漏了接入密钥那一格）：建行时直接报错，表里不会有缺格的行。
+  const seven = CALLERS.slice(0, 7).map(() => '200')
+  expect(() => row(...seven)).toThrow(`一行要 ${CALLERS.length} 格`)
+  // 每一行都恰好八格、键顺序与列顺序相同。
   const short = Object.entries(GUARD_TABLE).filter(
     ([, r]) => Object.keys(r).join(',') !== CALLERS.join(','),
   )

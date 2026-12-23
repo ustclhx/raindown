@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { readFile, realpath } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { join } from 'node:path'
 import type {
   CanUseTool,
   EffortLevel,
@@ -23,12 +23,10 @@ import {
   effectiveRoleKind,
   fail,
   type HarnessPath,
-  HUB_TOKEN_FILE_ENV,
   loadRoles,
   MANAGED_BLOCKED_REASONS,
   type ManagedBlockedReason,
   type ManagedContract,
-  normalizeBindingWorkspace,
   ok,
   RENAMED_RAINDOWN_TOOLS,
   type Result,
@@ -45,8 +43,6 @@ import {
   reviewOutput,
   reviewTaskGoal,
   roleSandboxSetting,
-  SUPERVISOR_ACTOR,
-  supervisorRoleProblem,
   type TaskCost,
   type TaskResult,
   writablePaths,
@@ -117,7 +113,7 @@ import { resolveContractCwd } from './workdir.ts'
  * - 流式输入：首条用户消息是任务说明，运行中的文字回复再作为用户消息推入；
  * - 角色提示词追加在 `claude_code` 预设之后；设置来源由角色的 `setting_sources` 决定（默认 `['project']`，
  *   为 `[]` 时改为追加 cwd 下 CLAUDE.md / AGENTS.md 的纯文本）；权限模式默认 `default`；
- * - 注入任务绑定的 Raindown MCP（stdio），worker 只放行派工受限工具，supervisor 沿用唤醒工具清单；
+ * - 注入任务绑定的 Raindown MCP（stdio），只放行派工受限工具；
  * - 工具审批：`canUseTool` 先做策略预检（add-m1-inbox 2.3，`claudePrecheckRequest`），中枢判定 auto /
  *   auto-report 时直接放行；否则挂起，经 idle 信号上报 `blocked(awaiting_approval)`，
  *   approve / deny 经 `deliver` 送达后 resolve 对应的 Promise；超过角色设定的时限则任务失败；
@@ -130,15 +126,12 @@ import { resolveContractCwd } from './workdir.ts'
 export const CLAUDE_SDK_EXECUTOR = 'claude-sdk'
 
 /**
- * claude-sdk 的凭证隔离声明（D1）：bash 沙箱关闭时为外层 seatbelt；开启时原生 denyRead 只覆盖 Bash，不提供；
- * supervisor 唤醒会话不施加（审查第一轮 M1）。
+ * claude-sdk 的凭证隔离声明（D1）：bash 沙箱关闭时为外层 seatbelt；开启时原生 denyRead 只覆盖 Bash，不提供。
  */
 export const CLAUDE_SDK_CREDENTIAL_ISOLATION: CredentialIsolation = {
   layers: {
     'bash-sandbox-off': 'seatbelt',
     'bash-sandbox-on': 'none',
-    // supervisor 唤醒会话：MCP 按设计仍在本地读取 raindown-home（唤醒令牌在 state/wake/），不包裹外层 seatbelt。
-    'supervisor-session': 'none',
   },
   enforced: false,
 }
@@ -167,13 +160,7 @@ export const RAINDOWN_MCP_AUTO_ALLOWED = [
   'task_list',
   'task_show',
 ] as const
-/** 只在中枢凭证已校验的 task / wake 绑定会话中自动放行的读取工具。 */
-export const BOUND_MCP_AUTO_ALLOWED = ['event_get'] as const
-/**
- * 派工绑定只暴露这些受限工具；supervisor 沿用自己的唤醒工具清单。
- * `event_get` 不在这里：它按 BOUND_MCP_AUTO_ALLOWED 的规则处理（中枢限制本任务），
- * worker 会话中写角色仍经审批，只读角色由 readRoleMayUse 按绑定放行。
- */
+/** 派工绑定只暴露这些受限工具。`event_get` 不在这里：写角色仍经审批，只读角色不能用。 */
 export const WORKER_MCP_AUTO_ALLOWED = [
   'raindown_report',
   'task_show',
@@ -228,7 +215,6 @@ export function readRoleMayUse(
   toolName: string,
   structuredOutput: boolean,
   mcpServer?: { name: string; source: string },
-  binding?: 'task' | 'wake',
 ): boolean {
   if ((READ_ROLE_TOOLS as readonly string[]).includes(toolName)) return true
   if (toolName === STRUCTURED_OUTPUT_TOOL) return structuredOutput
@@ -236,11 +222,8 @@ export function readRoleMayUse(
   // SDK 没有给出来源时按名字判断（只读角色不加载其他 MCP 来源：setting_sources 必须为 []）；给出时必须是 raindown。
   if (mcpServer !== undefined && !isRaindownMcp(toolName, mcpServer)) return false
   const name = toolName.slice(RAINDOWN_MCP_TOOL_PREFIX.length)
-  return (
-    ([...RAINDOWN_MCP_AUTO_ALLOWED, ...WORKER_MCP_AUTO_ALLOWED] as readonly string[]).includes(
-      name,
-    ) ||
-    (binding !== undefined && (BOUND_MCP_AUTO_ALLOWED as readonly string[]).includes(name))
+  return ([...RAINDOWN_MCP_AUTO_ALLOWED, ...WORKER_MCP_AUTO_ALLOWED] as readonly string[]).includes(
+    name,
   )
 }
 
@@ -378,7 +361,7 @@ export interface ClaudeSdkExecutorOptions {
   /**
    * 外层 seatbelt（tasks 4.4）：`config/node.yaml` 的 `isolation.enforce`。缺省关闭，SDK 选项与之前一致；
    * 打开后 worker 会话经 `spawnClaudeCodeProcess` 以 `sandbox-exec -f <配置>` 包裹 Claude Code 原生进程，
-   * 并强制关闭 bash 沙箱（嵌套会失败）。supervisor 唤醒会话不包裹（见 docs/executors.md）。
+   * 并强制关闭 bash 沙箱（嵌套会失败，见 docs/executors.md）。
    */
   isolation?: SeatbeltOptions
 }
@@ -552,10 +535,6 @@ interface PendingApproval {
   toolName: string
   input: Record<string, unknown>
   message: string
-  /** 预检判定为 supervisor 档位时的判定 id（D15）：随 idle 信号的 hint 上报。 */
-  decisionId?: number
-  /** 预检时的请求（工具、命令、路径）：supervisor 的批准送达前交给节点复核。 */
-  request?: PrecheckRequest
   resolve(r: PermissionResult): void
   cancelTimer(): void
 }
@@ -760,7 +739,6 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
             message: head.message,
             tool: head.toolName,
             tool_use_id: head.toolUseID,
-            ...(head.decisionId === undefined ? {} : { decision_id: head.decisionId }),
             ...(session ? { session } : {}),
           }),
         )
@@ -783,7 +761,7 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
       }
 
       const makeCanUseTool =
-        (perms: ClaudeSdkPermissions, kind: RoleKind, boundWake: boolean): CanUseTool =>
+        (perms: ClaudeSdkPermissions, kind: RoleKind): CanUseTool =>
         async (toolName, toolInput, opts) => {
           if (finished) return { behavior: 'deny', message: '任务已结束', interrupt: true }
           // 有效类别为 read 的角色（tasks 5.7）：非只读工具一律拒绝，不做预检、不进审批。
@@ -793,7 +771,6 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
               toolName,
               sessionCtx.readScope?.structuredOutput === true,
               opts.mcpServer,
-              boundWake ? 'wake' : undefined,
             )
           ) {
             return {
@@ -820,10 +797,8 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
           // ---- 策略预检（add-m1-inbox 2.3）：交给用户之前先问策略引擎。 ----
           // 只有中枢明确判定 auto / auto-report 才放行；其余结果与调用失败一律交给用户。
           const pre = ctx.precheck ? claudePrecheckRequest(toolName, toolInput) : undefined
-          let decisionId: number | undefined
           if (ctx.precheck && pre) {
             const verdict = await ctx.precheck(pre)
-            if (!verdict.allow) decisionId = verdict.decision_id
             if (finished) return { behavior: 'deny', message: '任务已结束', interrupt: true }
             if (verdict.allow && !opts.signal.aborted) {
               status(autoApprovedText(`${toolName}：${summary}`, verdict), {
@@ -842,8 +817,6 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
               toolName,
               input: toolInput,
               message,
-              ...(decisionId === undefined ? {} : { decisionId }),
-              ...(pre ? { request: pre } : {}),
               resolve,
               cancelTimer: () => {},
             }
@@ -1087,19 +1060,6 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
           )
           return
         }
-        // supervisor 会话绑定（tasks 5.3；D6）：中枢以唤醒绑定 token 认定调用方。注入 token 之前逐条核对，
-        // 任何一条不满足都直接失败、不启动 SDK。
-        const supervisor = await supervisorSession(role.data, contract, ctx)
-        if (!supervisor.ok) {
-          finish(
-            ok({
-              outcome: 'failed',
-              result: result(supervisor.error.message, { reason: supervisor.error.code }),
-            }),
-          )
-          return
-        }
-        if (finished) return
         const effort = role.data.effort
         if (effort !== undefined && !(EFFORT_LEVELS as readonly string[]).includes(effort)) {
           finish(
@@ -1139,14 +1099,12 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
         if (finished) return
         const query = options.query ?? (await loadSdkQuery())
         if (finished) return
-        // 外层 seatbelt（4.4）：开关打开时包裹 worker 会话。supervisor 唤醒会话的 MCP 按设计仍在本地读取 raindown-home
-        // （唤醒令牌在 state/wake/），不能整体拒绝，因此不包裹。
+        // 外层 seatbelt（4.4）：开关打开时包裹 worker 会话。
         let seatbelt: string[] | undefined
         let isolatedEnv: Record<string, string> | undefined
         // 沙箱设置按本执行器推算（与 required 判定同一函数，PR #104 审查第二轮 M1）。
         const sdkRole = { ...role.data, executor: 'claude-sdk' as const }
-        const sdkSeatbelt =
-          !supervisor.data && seatbeltApplies(credentialIsolation, sdkRole, options.isolation)
+        const sdkSeatbelt = seatbeltApplies(credentialIsolation, sdkRole, options.isolation)
         const mismatch = isolationMismatch(ctx.isolationExpected, {
           setting: roleSandboxSetting(sdkRole),
           layer: sdkSeatbelt ? 'seatbelt' : 'none',
@@ -1237,7 +1195,7 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
             return
           }
           seatbelt = prepared.data.prefix
-        } else if (!supervisor.data && kind === 'write' && !review) {
+        } else if (kind === 'write' && !review) {
           // 回滚（开关已关闭）：之前施加时建立的独立 clone，先把任务分支取回登记仓库再删除，之后照旧在合同目录中运行。
           const rolled = await rollbackSealedClone(options.home, ctx.taskId, {
             ...(options.isolation?.gitEnv ? { env: options.isolation.gitEnv } : {}),
@@ -1253,14 +1211,13 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
           ctx: sessionCtx,
           home: options.home,
           raindownCommand,
-          ...(supervisor.data ? { supervisor: supervisor.data } : {}),
           ...(review
             ? {
                 outputFormat: { type: 'json_schema', schema: reviewOutputJsonSchema() },
                 reviewGitConfig: review.gitConfig,
               }
             : {}),
-          canUseTool: makeCanUseTool(perms.data, kind, supervisor.data !== undefined),
+          canUseTool: makeCanUseTool(perms.data, kind),
           ...(seatbelt ? { seatbelt } : {}),
           ...(isolatedEnv ? { isolatedEnv } : {}),
           abortController,
@@ -1381,25 +1338,6 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
           const head = pending[0]
           // 答复只作用于用户看到的那条审批（按 tool_use_id 匹配，而不是队列位置）。
           if (head && head.toolUseID === presented) {
-            // 只有 supervisor 的批准才复核、才可能拒收（用户的回复中枢不接受 dropped）。
-            if (reply.kind === 'approve' && reply.by === SUPERVISOR_ACTOR && ctx.confirmApproval) {
-              // D15：待批的工具调用不会变，但推送与 gh 环境可能已变；按预检时的请求交给节点复核。
-              const live = head.request ?? claudePrecheckRequest(head.toolName, head.input)
-              const confirmed = await ctx.confirmApproval(reply, live)
-              if (finished) {
-                await finalized
-                return 'not_running'
-              }
-              if (!confirmed || pending[0] !== head) {
-                status(
-                  `回复 ${reply.reply_id}（${reply.by} 批准 ${head.toolName}）未送达：待批请求已变化或环境复查未通过`,
-                )
-                // 不放行；之后重新上报队首（节点以 no_delegate 交给用户）。
-                delete head.decisionId
-                resetAnnounce()
-                return 'dropped'
-              }
-            }
             if (reply.kind === 'approve') {
               status(`已批准 ${head.toolName}（${reply.by}）`)
               settleHead({ behavior: 'allow', updatedInput: head.input })
@@ -1443,95 +1381,8 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
   }
 }
 
-/** supervisor 唤醒会话的绑定（tasks 5.3）。 */
-export interface SupervisorSession {
-  /** 规范化的 workspace（`ws/<id>`）。 */
-  workspace: string
-  taskId: string
-  /** 唤醒绑定 token 文件：只以 `RAINDOWN_HUB_TOKEN_FILE` 交给 raindown MCP 进程，token 本身不进 argv 与 env。 */
-  wakeTokenFile: string
-  /** reply 唤醒：MCP 本地只放行只读操作（`--reply-only`）。 */
-  replyOnly: boolean
-}
-
-/** `child` 的真实路径是否在 `parent` 之内（含相等）；路径不存在时按词法比较。 */
-async function isWithin(child: string, parent: string): Promise<boolean> {
-  const real = async (p: string) => {
-    try {
-      return await realpath(p)
-    } catch {
-      return resolve(p)
-    }
-  }
-  const rel = relative(await real(parent), await real(child))
-  // 只有 `..` 本身或以 `../` 开头才在外面；`..foo/x` 是 parent 下名为 `..foo` 的目录。
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
-}
-
-/**
- * 注入唤醒 token 之前的核对（tasks 5.3；D6、D14）。不是 supervisor 角色返回 undefined；
- * 不满足时返回失败原因码：
- * - 有 token 文件但角色不是 supervisor → `wake_token_unexpected`；
- * - supervisor 角色不是只读配置（`supervisorRoleProblem`）→ `supervisor_role_not_read`；
- * - 租约没有下发 token → `wake_token_missing`；
- * - 合同 workspace 不合法 → `invalid_workspace`；
- * - token 文件落在会话可读的目录（cwd、任务私有目录）内 → `wake_token_unsafe`。
- */
-export async function supervisorSession(
-  role: Role,
-  contract: ManagedContract,
-  ctx: Pick<ExecutorContext, 'taskId' | 'cwd' | 'wakeTokenFile' | 'readScope'>,
-): Promise<Result<SupervisorSession | undefined>> {
-  if (role.kind !== 'supervisor') {
-    if (ctx.wakeTokenFile) {
-      return fail(
-        'failure',
-        'wake_token_unexpected',
-        `执行配置 ${role.name} 不是 supervisor，却领到了唤醒绑定 token`,
-      )
-    }
-    return ok(undefined)
-  }
-  const problem = supervisorRoleProblem(role)
-  if (problem) {
-    return fail(
-      'failure',
-      'supervisor_role_not_read',
-      `supervisor 执行配置不是只读配置：${problem}`,
-    )
-  }
-  if (!ctx.wakeTokenFile) {
-    return fail(
-      'failure',
-      'wake_token_missing',
-      '租约没有下发唤醒绑定 token，无法以 supervisor 身份运行',
-    )
-  }
-  const workspace = normalizeBindingWorkspace(contract.workspace)
-  if (!workspace) {
-    return fail(
-      'failure',
-      'invalid_workspace',
-      `唤醒任务的 workspace 不合法：${JSON.stringify(contract.workspace)}`,
-    )
-  }
-  for (const dir of [ctx.cwd, ctx.readScope?.privateDir]) {
-    if (dir && (await isWithin(ctx.wakeTokenFile, dir))) {
-      return fail('failure', 'wake_token_unsafe', '唤醒 token 文件位于会话可读的目录内，拒绝运行')
-    }
-  }
-  return ok({
-    workspace,
-    taskId: ctx.taskId,
-    wakeTokenFile: ctx.wakeTokenFile,
-    replyOnly: contract.inputs?.wake?.origin === 'reply',
-  })
-}
-
 interface BuildOptionsInput {
   env: NodeJS.ProcessEnv
-  /** `kind: supervisor` 角色的唤醒会话绑定；其他角色缺省。 */
-  supervisor?: SupervisorSession
   role: Role
   perms: ClaudeSdkPermissions
   /** 角色的有效类别；read 时用 SDK `tools` 只提供只读工具（tasks 5.7）。缺省按角色计算。 */
@@ -1562,50 +1413,23 @@ interface BuildOptionsInput {
 /** 由角色与任务上下文拼出 SDK 的 `query()` 选项。 */
 export function buildOptions(i: BuildOptionsInput): Options & { model: string } {
   const [command = 'raindown', ...prefix] = i.raindownCommand
-  const sup = i.supervisor
-  // supervisor 会话：MCP 绑定 workspace 与唤醒任务（写类只作用于该 workspace、task_create_managed 自动填 parent），
-  // MCP 进程经 RAINDOWN_HUB_TOKEN_FILE 读取唤醒 token：token 不进 argv（--mcp-config）与任何 env（D6）。
   const raindownMcp: McpStdioServerConfig = {
     type: 'stdio',
     command,
-    args: [
-      ...prefix,
-      'mcp',
-      '--actor',
-      i.role.name,
-      ...(sup
-        ? [
-            '--workspace',
-            sup.workspace,
-            '--task',
-            sup.taskId,
-            ...(sup.replyOnly ? ['--reply-only'] : []),
-          ]
-        : ['--task', i.ctx.taskId]),
-    ],
+    args: [...prefix, 'mcp', '--actor', i.role.name, '--task', i.ctx.taskId],
     env: {
       ...dualRaindownEnv({ RAINDOWN_HOME: i.home, RAINDOWN_ACTOR: i.role.name }),
-      ...(sup
+      ...(i.ctx.leaseTokenFile
         ? {
-            ...dualRaindownEnv({
-              RAINDOWN_WORKSPACE: sup.workspace,
-              RAINDOWN_TASK_ID: sup.taskId,
-              [HUB_TOKEN_FILE_ENV]: sup.wakeTokenFile,
-            }),
+            RAINDOWN_LEASE_TOKEN_FILE: i.ctx.leaseTokenFile,
+            // 中枢地址随派工令牌交给 MCP，任务绑定会话不读 config/hub.yaml（D3）。
+            ...(i.ctx.hubUrl ? { RAINDOWN_HUB_URL: i.ctx.hubUrl } : {}),
           }
-        : i.ctx.leaseTokenFile
-          ? {
-              RAINDOWN_LEASE_TOKEN_FILE: i.ctx.leaseTokenFile,
-              // 中枢地址随派工令牌交给 MCP，任务绑定会话不读 config/hub.yaml（D3）。
-              ...(i.ctx.hubUrl ? { RAINDOWN_HUB_URL: i.ctx.hubUrl } : {}),
-            }
-          : {}),
+        : {}),
     },
   }
   const kind = i.kind ?? effectiveRoleKind(i.role)
   const readOnly = kind === 'read'
-  // supervisor 会话与只读角色一样：只用注入的 Raindown MCP、不加载 claude.ai connector、内置工具只有白名单。
-  const lockedDown = readOnly || sup !== undefined
   const review = i.reviewGitConfig !== undefined
   const structured = i.outputFormat !== undefined
   // 有效类别为 read：allowedTools 只保留 readRoleMayUse 为真的条目（规则取括号前的工具名），
@@ -1613,28 +1437,18 @@ export function buildOptions(i: BuildOptionsInput): Options & { model: string } 
   // 所有角色类别都先去掉改名前的旧允许项（见 withoutFormerAllowed）。
   const ownAllowed = withoutFormerAllowed(i.perms.allowedTools)
   const roleAllowed = readOnly
-    ? ownAllowed.filter((rule) =>
-        readRoleMayUse(
-          rule.split('(', 1)[0]?.trim() ?? '',
-          structured,
-          undefined,
-          sup ? 'wake' : undefined,
-        ),
-      )
+    ? ownAllowed.filter((rule) => readRoleMayUse(rule.split('(', 1)[0]?.trim() ?? '', structured))
     : ownAllowed
-  // 只放行清单中的 raindown 工具（见 RAINDOWN_MCP_AUTO_ALLOWED），其余 raindown 工具走 canUseTool 审批。
+  // 只放行清单中的 raindown 工具（见 WORKER_MCP_AUTO_ALLOWED），其余 raindown 工具走 canUseTool 审批。
   const allowedTools = [
     ...new Set([
       ...roleAllowed,
-      ...(sup ? RAINDOWN_MCP_AUTO_ALLOWED : WORKER_MCP_AUTO_ALLOWED).map(
-        (name) => `${RAINDOWN_MCP_TOOL_PREFIX}${name}`,
-      ),
-      ...(sup ? BOUND_MCP_AUTO_ALLOWED.map((name) => `${RAINDOWN_MCP_TOOL_PREFIX}${name}`) : []),
+      ...WORKER_MCP_AUTO_ALLOWED.map((name) => `${RAINDOWN_MCP_TOOL_PREFIX}${name}`),
       // 结构化输出（审查任务）只产生结论，不经审批。
       ...(i.outputFormat ? [STRUCTURED_OUTPUT_TOOL] : []),
     ]),
   ]
-  const append = [i.role.prompt, i.projectInstructions, ...(sup ? [] : [WORKER_REPORT_CONVENTION])]
+  const append = [i.role.prompt, i.projectInstructions, WORKER_REPORT_CONVENTION]
     .filter(Boolean)
     .join('\n\n')
   return {
@@ -1648,14 +1462,10 @@ export function buildOptions(i: BuildOptionsInput): Options & { model: string } 
         // 外层 seatbelt 下 Claude Code 改用 Raindown 管理的配置目录与临时目录（写白名单，tasks 4.6）。
         ...(i.isolatedEnv ?? {}),
         // 只读角色与审查会话不加载 claude.ai connector（CLI 2.1.310 的 ENABLE_CLAUDEAI_MCP_SERVERS）。
-        ...(lockedDown || review ? { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } : {}),
+        ...(readOnly || review ? { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } : {}),
         // 审查会话中 Claude Code 自己运行的 git 同样不运行 hook、fsmonitor 与 filter driver。
         ...(i.reviewGitConfig
           ? { ...gitConfigEnv(i.reviewGitConfig, i.env), ...UNTRUSTED_CHECKOUT_ENV }
-          : {}),
-        // supervisor 会话的绑定信息（不是凭证）。
-        ...(sup
-          ? dualRaindownEnv({ RAINDOWN_WORKSPACE: sup.workspace, RAINDOWN_TASK_ID: sup.taskId })
           : {}),
       }
       // 防御：会话进程的 env 绝不带中枢凭证（执行器 env 已去掉，这里再删一次；token 文件路径只给 MCP）。
@@ -1669,14 +1479,14 @@ export function buildOptions(i: BuildOptionsInput): Options & { model: string } 
     settingSources: review ? [] : [...i.perms.setting_sources],
     mcpServers: { raindown: raindownMcp },
     // 只读角色与审查会话只用注入的 Raindown MCP：忽略 .mcp.json、用户设置、插件中的 MCP 服务器。
-    ...(lockedDown || review ? { strictMcpConfig: true } : {}),
+    ...(readOnly || review ? { strictMcpConfig: true } : {}),
     // 角色显式写 auto / bypassPermissions 时照原样传递；缺省为 default（见 claudeSdkPermissions）。
     permissionMode: i.perms.permissionMode,
     ...(i.perms.permissionMode === 'bypassPermissions'
       ? { allowDangerouslySkipPermissions: true }
       : {}),
     // 有效类别为 read：可用的内置工具只有白名单（Raindown MCP 不受 tools 影响）。
-    ...(lockedDown ? { tools: [...READ_ROLE_TOOLS] } : {}),
+    ...(readOnly ? { tools: [...READ_ROLE_TOOLS] } : {}),
     ...(i.outputFormat ? { outputFormat: i.outputFormat } : {}),
     allowedTools,
     disallowedTools: withRenamedDisallowed(i.perms.disallowedTools),
@@ -1708,7 +1518,6 @@ export function buildOptions(i: BuildOptionsInput): Options & { model: string } 
                         input.tool_name,
                         i.ctx.readScope?.structuredOutput === true,
                         input.mcp_server,
-                        sup ? 'wake' : undefined,
                       )
                     ) {
                       return {
