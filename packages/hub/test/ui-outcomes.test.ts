@@ -92,9 +92,6 @@ async function setup(time = '08:30'): Promise<Ctx> {
         },
         keyFile: () => join(e.home, 'no-key'),
         reports: o.reports,
-        createProject: async () => {
-          throw new Error('这组测试不建项目')
-        },
       },
       knowledge: { reportTime: () => time },
       outcomes: {
