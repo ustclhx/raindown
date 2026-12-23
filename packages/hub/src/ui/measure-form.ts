@@ -107,7 +107,7 @@ export function measureProblem(
         message === JUDGE_ON_AFTER_DECIDED_MESSAGE
           ? '判定日要晚于决定的日期。'
           : message === MEASURE_PAIR_MESSAGE
-            ? '写了度量就要填判定日。'
+            ? '写了成效目标就要填判定日。'
             : '请填一个真实的日期。',
     }
   }
@@ -145,7 +145,7 @@ export function measureProblem(
     case 'min_samples':
       return { key: 'm_min_samples', text: '要写 1–1000000 的整数。' }
     default:
-      return { key: 'm_metric', text: '度量写得不对，请按下面各项重新选填。' }
+      return { key: 'm_metric', text: '成效目标写得不对，请按下面各项重新选填。' }
   }
 }
 

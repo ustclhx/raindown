@@ -144,6 +144,7 @@ export function createOutcomePreview(o: {
             words: `${unfixableWords(r, {
               measure: d.measure,
               everyMinutes: read.kind === 'ok' ? (read.source.probe?.every_minutes ?? null) : null,
+              sourceName: read.kind === 'ok' ? read.source.name : null,
             })}。`,
           })
         }

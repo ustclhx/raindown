@@ -191,7 +191,7 @@ describe('成效只给本人', () => {
       expect(mine.sort()).toEqual(
         [
           `成效未达标：决策 internal/decisions/${w === WS ? 'a' : 'b'}`,
-          `度量没能生效：决策 internal/decisions/${w === WS ? 'x' : 'y'}`,
+          `成效目标没能生效：决策 internal/decisions/${w === WS ? 'x' : 'y'}`,
         ].sort(),
       )
     }

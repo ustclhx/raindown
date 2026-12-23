@@ -62,7 +62,7 @@ describe('看成效', () => {
     const r = await get(store, '/v1/outcomes/oc-0123456789ab')
     expect(r.status).toBe(200)
     const d = json(r.text).data
-    expect(d.summary).toBe('未达标：坏的比例 3.0%（100 次里 3 次），目标不超过 2%。')
+    expect(d.summary).toBe('未达标：实测 3.0%（100 次里 3 次），目标不超过 2%。')
     expect(d).toMatchObject({
       id: 'oc-0123456789ab',
       state: 'judged',
@@ -78,7 +78,7 @@ describe('看成效', () => {
         { date: '2026-12-22', recorded: true, complete: true, counted: 100, bad: 3, note: null },
       ],
     })
-    expect(d.observe).toBe('观察 12 月 22 日这一天，至少 100 次。')
+    expect(d.observe).toBe('观察 12 月 22 日（1 天），至少 100 次。')
     // 返回的键只有规定的这些。
     expect(Object.keys(d).sort()).toEqual(
       [
@@ -146,7 +146,7 @@ describe('看成效', () => {
       ['2026-12-23', true, false],
       ['2026-12-24', false, false],
     ])
-    expect(d.days[1].note).toContain('没有有效数据')
+    expect(d.days[1].note).toContain('没有可用数据')
     // 已判的度量里没记下的那天直说没统计到。
     expect(d.days[2].note).toContain('没统计到')
     expect(d.summary.startsWith('证据不足：')).toBe(true)
@@ -156,7 +156,7 @@ describe('看成效', () => {
     const store = await ledger()
     seedOutcome(store, { fixed: missed() })
     const d = json((await get(store, '/v1/outcomes/oc-0123456789ab')).text).data
-    expect(d).toMatchObject({ state: 'pending', summary: '已记下 0/1 天', late: false })
+    expect(d).toMatchObject({ state: 'pending', summary: '已统计 0/1 天', late: false })
     expect(d).not.toHaveProperty('verdict')
     expect(d.days).toEqual([
       {
@@ -190,7 +190,7 @@ describe('看成效', () => {
     expect(await idsOf('?workspace=ws/demo')).toEqual(['oc-000000000002', 'oc-000000000001'])
     expect(await idsOf('?workspace=ws/none')).toEqual([])
     const first = json((await get(store, '/v1/outcomes?state=judged')).text).data.outcomes[0]
-    expect(first.summary).toBe('未达标：坏的比例 3.0%（100 次里 3 次），目标不超过 2%。')
+    expect(first.summary).toBe('未达标：实测 3.0%（100 次里 3 次），目标不超过 2%。')
     expect(first.measure).toContain('首页加缓存')
     expect(Object.keys(first)).not.toContain('commit')
   })

@@ -125,7 +125,7 @@ export interface DailyReportInput {
    */
   knowledge?: { issues: readonly PatrolIssue[]; previous: ReportKnowledge | null }
   /**
-   * 成效一段（add-decision-outcomes D8）：算这份日报的那一批里判出的每份度量一行（达标、截断也列）。
+   * 成效一段（add-decision-outcomes D8）：算这份日报的那一批里判出的每份成效一行（达标、截断也列）。
    * 没有判定时不给或给空，载荷里就没有这个键（与以前的日报逐字节相同）。不增加要看一眼的理由。
    */
   outcomes?: readonly ReportOutcomeRow[]
@@ -532,6 +532,16 @@ export function reportHeadline(
 ): { text: string; reasons: string[] } {
   const when = o.today ? '今天到现在' : `${r.date} 这一天`
   const totalChecks = r.sources.reduce((n, s) => n + countsOf(s).reduce((m, c) => m + sum(c), 0), 0)
+  // 成效未达标或到期证据不足不改变日报要不要提醒，只是开头不能再说"一切正常"。
+  const outcomeTrouble = (r.outcomes ?? []).filter(
+    (o) => o.cut === undefined && o.verdict !== 'met',
+  ).length
+  if (!r.attention && outcomeTrouble > 0) {
+    return {
+      text: `${when}监测和任务没有要特别处理的事；有 ${outcomeTrouble} 条成效未达标或证据不足，见下面。`,
+      reasons: [],
+    }
+  }
   if (reportAllClear(r)) {
     return {
       text:
@@ -634,7 +644,7 @@ export function reportKnowledgeLine(r: DailyReport): string | null {
 }
 
 /** 日报成效一段的小标题（`raindown report show` 与收件箱条目正文共用）。 */
-export const REPORT_OUTCOMES_HEADING = '成效（到期判定与中途截断）：'
+export const REPORT_OUTCOMES_HEADING = '成效判定：'
 
 /**
  * 日报成效一行（D8）："达标：<决策标题>"；中途截断写原因。比例、补判由计数推出，要看的到成效页

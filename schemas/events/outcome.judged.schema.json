@@ -35,7 +35,7 @@
         "record": {
           "type": "string",
           "pattern": "^oc-[0-9a-f]{12}$",
-          "description": "成效编号：定下时由中枢分配"
+          "description": "成效编号：生效时由中枢分配"
         },
         "verdict": {
           "type": "string",
@@ -131,7 +131,7 @@
       ],
       "additionalProperties": false,
       "title": "outcome.judged",
-      "description": "一份度量的结论：到期判定或中途截断"
+      "description": "一份成效的结论：到期判定或中途停止"
     }
   },
   "required": [

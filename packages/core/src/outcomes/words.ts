@@ -4,8 +4,7 @@ import type { CutReason } from './cut.ts'
 import type { Fixability, UnfixableReason } from './fixability.ts'
 import { PENDING_OUTCOMES_MAX } from './fixability.ts'
 import { type MissingDayReason, windowTallies } from './judge.ts'
-import { BASIS_POINTS, type Measure, observeWindow, targetBasisPoints } from './measure.ts'
-import { MEASURE_SOURCE_MESSAGE } from './source-check.ts'
+import { type Measure, observeWindow, targetBasisPoints } from './measure.ts'
 import { outcomeView } from './view.ts'
 
 /**
@@ -118,7 +117,7 @@ export function measureBody(o: {
     const unit = t.field === 'value' && o.kind === 'probe' ? ' 毫秒' : ' '
     what = `${who}里${field}${OP_WORDS[t.op]} ${t.value}${unit}的比例`
   }
-  return `${what}不超过 ${percentWords(m.target)}%（现在约 ${percentWords(m.baseline)}%）。${windowWords(o.judge_on, m)}`
+  return `${what}不超过 ${percentWords(m.target)}%（原来约 ${percentWords(m.baseline)}%）。${windowWords(o.judge_on, m)}`
 }
 
 /** "观察 12 月 22 日这一天，至少 100 次。" */
@@ -129,21 +128,22 @@ export function windowWords(
   const w = observeWindow(judgeOn, m.observe_days)
   const span =
     m.observe_days === 1
-      ? `${dateWords(w.first)}这一天`
-      : `${dateWords(w.first)}到 ${dateWords(w.last)}这 ${m.observe_days} 天`
+      ? `${dateWords(w.first)}（1 天）`
+      : `${dateWords(w.first)}到 ${dateWords(w.last)}（${m.observe_days} 天）`
   return `观察 ${span}，至少 ${m.min_samples} 次。`
 }
 
-/** "下次判定：12 月 23 日 08:30。" `reportTime` 是算日报的钟点 `HH:MM`。 */
+/** "下次判定：12 月 23 日 08:30" `reportTime` 是算日报的钟点 `HH:MM`。 */
 export const nextJudgeWords = (judgeOn: string, reportTime: string): string =>
-  `下次判定：${dateWords(judgeOn)} ${reportTime}。`
+  `下次判定：${dateWords(judgeOn)} ${reportTime}`
 
-/** "12 月 21 日 08:30 定下口径"：已批准、还没到下一次扫描的决策。 */
+/** "12 月 21 日 08:30 生效，次日起开始观察"：已批准、还没到下一次扫描的决策。 */
 export const fixWhenWords = (nextBatchDate: string, reportTime: string): string =>
-  `${dateWords(nextBatchDate)} ${reportTime} 定下口径`
+  `${dateWords(nextBatchDate)} ${reportTime} 生效，次日起开始观察`
 
 /** 项目页的空状态。 */
-export const NO_OUTCOMES_TEXT = '还没有在测的度量。给决策写上度量，下一次算日报时定下。'
+export const NO_OUTCOMES_TEXT =
+  '还没有成效记录。给已批准的决策写上成效目标，下一次算日报时生效，第二天起开始观察。'
 
 // ---------- 每天的原因 ----------
 
@@ -151,32 +151,32 @@ export const NO_OUTCOMES_TEXT = '还没有在测的度量。给决策写上度�
 export const DAY_REASON_WORDS: Readonly<Record<MissingDayReason, string>> = {
   timezone_changed: '中枢所在的时区变了',
   source_missing: '数据源被删了或换了',
-  source_changed: '数据源的采集方式或探测的地址、期望改过',
+  source_changed: '数据源的采集方式、探测地址或探测条件改过',
   not_covered: '统计时已经拿不到这一天的全部数据',
-  no_samples: '这一天没有可用于判定的数据',
-  gap: '有一段时间没有有效数据',
+  no_samples: '这一天没有可用数据',
+  gap: '有一段时间没有可用数据',
   not_tallied: '这一天没统计到',
 }
 
 export const dayReasonWords = (reason: MissingDayReason): string => DAY_REASON_WORDS[reason]
 
-/** 一段空档："14:00 到 16:00 没有有效数据"。 */
+/** 一段空档："14:00 到 16:00 没有可用数据"。 */
 export const gapWords = (
   g: { from: string; to: string },
   timeZone: string,
   date: string,
 ): string => {
   try {
-    return `${clockWords(Date.parse(g.from), timeZone, date)} 到 ${clockWords(Date.parse(g.to), timeZone, date)} 没有有效数据`
+    return `${clockWords(Date.parse(g.from), timeZone, date)} 到 ${clockWords(Date.parse(g.to), timeZone, date)} 没有可用数据`
   } catch (error) {
     // 账本恢复到时区库不同的机器时，不能拿当前时区猜测历史钟点。
     if (!(error instanceof RangeError)) throw error
     const utc = (iso: string) => new Date(iso).toISOString().slice(0, 16).replace('T', ' ')
-    return `（原时区不可用），世界时 ${utc(g.from)} 到 ${utc(g.to)} 没有有效数据`
+    return `（原时区不可用），世界时 ${utc(g.from)} 到 ${utc(g.to)} 没有可用数据`
   }
 }
 
-/** 一天缺什么："12 月 22 日 14:00 到 16:00 没有有效数据"。空档有记下的时段时逐段写出。 */
+/** 一天缺什么："12 月 22 日 14:00 到 16:00 没有可用数据"。空档有记下的时段时逐段写出。 */
 export function dayWords(
   date: string,
   reasons: readonly MissingDayReason[],
@@ -197,24 +197,30 @@ export function dayWords(
 /** 截断原因（D6）：说法与改法。 */
 export const CUT_REASON_WORDS: Readonly<Record<CutReason, { what: string; fix: string }>> = {
   measure_changed: {
-    what: '观察期中途改了度量',
-    fix: '新的写法会在下一次算日报时重新定下，观察期从那以后开始',
+    what: '观察期中途改了目标',
+    // 截断与新写法在同一批里处理：看到这句时新的那份已经生效，或已列在"没能生效"里。
+    fix: '改后的目标另算一份，到项目页的“成效”里看。',
   },
   decision_withdrawn: {
     what: '决策已撤回',
-    fix: '如果还要检查效果，请把决策改回已批准，并写一个新的判定日',
+    fix: '如果还要查效果，请把决策改回已批准，并改一个新的判定日。',
   },
   decision_removed: {
-    what: '决策被删掉或移到了别的项目',
-    fix: '如果还要检查效果，请在项目里重新写这条决策和度量',
+    what: '决策已删掉或移到了别的项目',
+    fix: '如果还要查效果，请在项目里重新写这条决策和成效目标。',
   },
 }
+
+/** 到期判证据不足时接着说的一句（成效页结论下面、收件箱正文）。 */
+export const INSUFFICIENT_NEXT_TEXT =
+  '这不代表没做到，也不能算做到。确认数据正常后，在决策里改一个新的判定日，就会重新观察。'
 
 // ---------- 结论 ----------
 
 /**
- * 结论一句话（D8）："未达标：坏的比例 3.0%（100 次里 3 次），目标不超过 2%。"
+ * 结论一句话（D8）："未达标：实测 3.0%（100 次里 3 次），目标不超过 2%。"
  * 证据不足时逐天写缺什么、条数不够时写有多少要多少；截断时写截断原因。
+ * 实测比例按万分数向上取整（不会把超标的写成正好达标），说明文档里讲，句子里不写。
  */
 export function verdictSentence(
   fixed: OutcomeFixed,
@@ -222,7 +228,7 @@ export function verdictSentence(
   judged: OutcomeJudged,
 ): string {
   if (judged.cut !== undefined) {
-    return `证据不足：${CUT_REASON_WORDS[judged.cut].what}，原来那份到此为止。`
+    return `证据不足：${CUT_REASON_WORDS[judged.cut].what}，这份记录已停止，不会再判。`
   }
   if (judged.verdict === 'insufficient') {
     const byDate = windowTallies(fixed, tallies)
@@ -231,24 +237,33 @@ export function verdictSentence(
     )
     const s = judged.missing?.samples
     if (s) parts.push(`只有 ${s.have} 次，至少要 ${s.need} 次`)
-    return `证据不足：${parts.join('；')}。`
+    return `证据不足：${parts.join('；')}，无法判断是否达标。`
   }
   const v = outcomeView(fixed, tallies, judged)
-  const note =
-    v.counted && (v.bad * BASIS_POINTS) % v.counted !== 0 ? '，比例向上取到小数点后两位' : ''
-  const ratio = v.ratio_bp === null ? '' : `坏的比例 ${ratioWords(v.ratio_bp)}%`
-  return `${judged.verdict === 'met' ? '达标' : '未达标'}：${ratio}（${v.counted} 次里 ${v.bad} 次${note}），目标不超过 ${percentWords(fixed.measure.target)}%。`
+  const ratio = v.ratio_bp === null ? '' : `实测 ${ratioWords(v.ratio_bp)}%`
+  return `${judged.verdict === 'met' ? '达标' : '未达标'}：${ratio}（${v.counted} 次里 ${v.bad} 次），目标不超过 ${percentWords(fixed.measure.target)}%。`
 }
 
 /** 结论的小标。 */
 export const VERDICT_LABEL = { met: '达标', missed: '未达标', insufficient: '证据不足' } as const
 
-/** 项目页的进度："已记下 0/1 天"，有不完整的天时再加一句。 */
-export function progressWords(fixed: OutcomeFixed, tallies: readonly OutcomeTallied[]): string {
+/** 进度的两半："已统计 0/1 天"，有不完整的天时另有"已有 1 天数据不全，到期会判证据不足"（没有为 null）。 */
+export function progressParts(
+  fixed: OutcomeFixed,
+  tallies: readonly OutcomeTallied[],
+): { head: string; warn: string | null } {
   const days = [...windowTallies(fixed, tallies).values()]
-  const head = `已记下 ${days.length}/${fixed.measure.observe_days} 天`
   const bad = days.filter((t) => !t.complete).length
-  return bad > 0 ? `${head}；已有 ${bad} 天数据不全，到期会判证据不足` : head
+  return {
+    head: `已统计 ${days.length}/${fixed.measure.observe_days} 天`,
+    warn: bad > 0 ? `已有 ${bad} 天数据不全，到期会判证据不足` : null,
+  }
+}
+
+/** 项目页的进度一句："已统计 0/1 天"，有不完整的天时再加一句。 */
+export function progressWords(fixed: OutcomeFixed, tallies: readonly OutcomeTallied[]): string {
+  const p = progressParts(fixed, tallies)
+  return p.warn === null ? p.head : `${p.head}；${p.warn}`
 }
 
 /**
@@ -264,40 +279,46 @@ export function roleOutcomeSentence(
     const w = observeWindow(fixed.judge_on, fixed.measure.observe_days)
     const span =
       w.first === w.last ? dateWords(w.first) : `${dateWords(w.first)}到 ${dateWords(w.last)}`
-    return `在测：观察 ${span}，${dateWords(fixed.judge_on)}判定。`
+    return `观察中：观察 ${span}，${dateWords(fixed.judge_on)}判定。`
   }
   return verdictSentence(fixed, tallies, judged)
 }
 
-// ---------- 不能定下 ----------
+// ---------- 没能生效 ----------
 
 /**
- * 不能定下的原因（D3）：说法与改法写成一句话。`sourceId` 是度量写的数据源标识，
- * `everyMinutes` 是探测间隔（只有探测次数凑不够时用到）。
+ * 没能生效的原因（D3）：说法与改法写成一句话。`measure.source` 是成效目标写的数据源标识；数据源还在、
+ * 读得出时 `sourceName` 是它的显示名（句子里写显示名），`everyMinutes` 是探测间隔（只有探测次数凑不够时用到）。
  */
 export function unfixableWords(
   u: Extract<Fixability, { kind: 'unfixable' }>,
   o: {
     measure: Pick<Measure, 'source' | 'observe_days' | 'min_samples'>
     everyMinutes: number | null
+    sourceName?: string | null
   },
 ): string {
+  const id = o.measure.source
+  const name = o.sourceName ?? id
   const words: Record<UnfixableReason, () => string> = {
     source_missing: () =>
-      `数据源 ${o.measure.source} 不存在；请先建好这个数据源，或改用这个项目里已有的内部数据源`,
-    source_invalid: () => `数据源 ${o.measure.source} 的设置读不出来；请先改好它的设置`,
-    source_other_workspace: () => `数据源不在这个项目里；${MEASURE_SOURCE_MESSAGE}`,
-    source_external: () => `${MEASURE_SOURCE_MESSAGE}；请改用这个项目里的内部数据源`,
+      `数据源 ${id} 不存在；请先建好这个数据源，或改用这个项目里已有的内部数据源`,
+    source_invalid: () => `数据源 ${id} 的设置读不出来；请先检查并修好这个数据源的设置`,
+    source_other_workspace: () => `数据源 ${name} 属于别的项目；请改用这个项目里的内部数据源`,
+    source_external: () =>
+      `数据源 ${name} 是外部数据源，不能用来判成效；请改用这个项目里的内部数据源`,
     no_interval: () =>
-      '这个数据源没登记多久推一次，没法判断哪天数据是完整的；请给这个数据源写上推送间隔',
-    field_unsupported: () => '探测不分对象，数值只能选用时；请去掉对象，或改成比较用时',
+      `数据源 ${name} 没填“预期多久收到一次”，没法判断数据是否缺漏；请到这个数据源的设置里补上`,
+    field_unsupported: () =>
+      '探测类数据源不能按对象或额外字段统计；请去掉对象，改按失败比例或用时来判',
     samples_unreachable: () =>
       !u.max_runs || o.everyMinutes === null
         ? '无法确定观察期内能探测多少次，请先核对探测计划'
-        : `每 ${o.everyMinutes} 分钟探测一次，${o.measure.observe_days} 天最多 ${u.max_runs} 次，凑不够 ${o.measure.min_samples} 次；请加长观察期或调小最少次数`,
+        : `每 ${o.everyMinutes} 分钟探测一次，${o.measure.observe_days} 天最多 ${u.max_runs} 次，凑不够 ${o.measure.min_samples} 次；请增加观察天数、缩短探测间隔，或调小最少次数`,
     window_started: () =>
-      `观察期最早从定下的第二天开始；请把判定日改到${u.earliest_judge_on ? ` ${dateWords(u.earliest_judge_on)}` : '更晚的日期'}或以后`,
-    too_many: () => `在测的度量已有 ${PENDING_OUTCOMES_MAX} 项，等有判完的再定`,
+      `最早从生效后的第二天开始观察（下一次算日报时生效）；请把判定日改到${u.earliest_judge_on ? ` ${dateWords(u.earliest_judge_on)}` : '更晚的日期'}或以后`,
+    too_many: () =>
+      `所有项目合计已有 ${PENDING_OUTCOMES_MAX} 项在观察，到上限了；等有一项判完或撤回，下一次算日报时会再试一次`,
   }
   return words[u.reason]()
 }
@@ -305,16 +326,16 @@ export function unfixableWords(
 /** 中途截断的那一天的叫法：那天停止检查，原来的判定日不再作数。 */
 export const CUT_ON_LABEL = '停止检查'
 
-/** 列表里的状态小标：在测，或已判的结论（截断的写明原因）。 */
+/** 列表里的状态小标：观察中，或已判的结论（截断的写明原因）。 */
 function stateLabel(o: OutcomeSummaryView): string {
-  if (o.verdict === undefined) return '在测'
+  if (o.verdict === undefined) return '观察中'
   const label = VERDICT_LABEL[o.verdict]
   if (o.cut !== undefined) return `${label}（${CUT_REASON_WORDS[o.cut].what}）`
   return o.late ? `${label}（补判）` : label
 }
 
 export const EMPTY_LIST_TEXT =
-  '没有符合条件的成效记录。若用了 --workspace 或 --state，请核对项目和状态，或去掉筛选再看全部。若全部项目都没有记录，请给已批准的决策写上度量，下一次算日报时定下。'
+  '没有符合条件的成效记录。若用了 --workspace 或 --state，请核对项目和状态，或去掉筛选再看全部。若全部项目都没有记录，请给已批准的决策写上成效目标，会在下一次算日报时生效，次日起开始观察。'
 
 export function outcomeListWords(o: OutcomeSummaryView): string {
   const when =
@@ -324,35 +345,59 @@ export function outcomeListWords(o: OutcomeSummaryView): string {
   return `${o.id}（${o.workspace}，${stateLabel(o)}）\n  ${o.measure}\n  ${when}，${o.summary}`
 }
 
-/** 逐天一行。 */
-function dayLine(d: OutcomesShowData['days'][number]): string {
+/** 一天或合计的次数："有效 1440 次，其中异常 7 次"，没测成大于 0 才写。 */
+export function countWords(c: { counted: number; bad: number; unknown: number }): string {
+  return `有效 ${c.counted} 次，其中异常 ${c.bad} 次${c.unknown > 0 ? `，没测成 ${c.unknown} 次` : ''}`
+}
+
+/** 说明里去掉开头的日期（逐天一行由日期打头时用）。 */
+export const withoutDate = (note: string, date: string): string => {
+  const head = dateWords(date)
+  return note.startsWith(head) ? note.slice(head.length).trimStart() : note
+}
+
+/** 中途停止后没到的那几天。 */
+export const STOPPED_DAY_TEXT = '已停止，没有统计'
+
+/** 逐天一行：日期打头。 */
+function dayLine(d: OutcomesShowData['days'][number], stopped: boolean): string {
   const head = `  ${dateWords(d.date)}：`
-  if (!d.recorded) return d.note ? `  ${d.note}` : `${head}还没记下`
-  const counts = `算数 ${d.counted} 次，坏 ${d.bad} 次，没测成 ${d.unknown} 次`
-  return d.complete ? `${head}${counts}` : `  ${d.note}；${counts}（数据不全）`
+  if (!d.recorded) {
+    if (stopped) return `${head}${STOPPED_DAY_TEXT}`
+    return d.note ? `${head}${withoutDate(d.note, d.date)}` : `${head}尚未统计`
+  }
+  return d.complete
+    ? `${head}${countWords(d)}`
+    : `${head}数据不全，${withoutDate(d.note ?? '', d.date)}；${countWords(d)}`
+}
+
+/** 合计的小标题：判出达标或未达标是"合计"，观察中是"到目前的合计"，证据不足是"合计（不足以判定）"。 */
+export function totalsLabel(o: Pick<OutcomesShowData, 'state' | 'verdict'>): string {
+  if (o.state === 'pending') return '到目前的合计'
+  return o.verdict === 'insufficient' ? '合计（不足以判定）' : '合计'
+}
+
+/** 生效、判定的日期一句（命令行）：观察中写判定日；按期判的写哪天判；补判写原定和实际；中途停止写哪天停。 */
+function datesWords(o: OutcomesShowData): string {
+  const fixed = `${dateWords(o.fixed_on)}生效`
+  if (o.judged_on === undefined) return `${fixed}，判定日 ${dateWords(o.judge_on)}`
+  if (o.cut !== undefined) return `${fixed}，${dateWords(o.judged_on)}${CUT_ON_LABEL}`
+  if (o.late) return `${fixed}，原定 ${dateWords(o.judge_on)}判定，${dateWords(o.judged_on)}补判`
+  return `${fixed}，${dateWords(o.judged_on)}判定`
 }
 
 export function outcomeDetailWords(o: OutcomesShowData): string {
+  const stopped = o.cut !== undefined
   return [
-    o.state === 'pending' ? `在测：${o.summary}` : o.summary,
+    o.state === 'pending' ? `观察中：${o.summary}` : o.summary,
     o.measure,
-    `${o.id}（${o.workspace}）定下于 ${dateWords(o.fixed_on)}，${
-      o.cut !== undefined && o.judged_on !== undefined
-        ? `${dateWords(o.judged_on)}${CUT_ON_LABEL}`
-        : `判定日 ${dateWords(o.judge_on)}${
-            o.judged_on === undefined ? '' : `，${dateWords(o.judged_on)}判出`
-          }${o.late ? '（补判）' : ''}`
-    }。`,
-    // 一天都没记下时不列合计：占位的 0 不是测出来的。
+    `${o.id}（${o.workspace}）${datesWords(o)}。`,
+    // 一天都没统计时不列合计：占位的 0 不是测出来的。
     ...(o.days.some((d) => d.recorded)
-      ? [
-          `合计：算数 ${o.counted} 次，坏 ${o.bad} 次，没测成 ${o.unknown} 次${
-            o.ratio === null ? '' : `，坏的比例 ${o.ratio}`
-          }。`,
-        ]
+      ? [`${totalsLabel(o)}：${countWords(o)}${o.ratio === null ? '' : `，实测比例 ${o.ratio}`}。`]
       : []),
-    '观察期每一天：',
-    ...o.days.map(dayLine),
+    '每天统计：',
+    ...o.days.map((d) => dayLine(d, stopped)),
     ...(o.tasks.length > 0
       ? [`相关任务：${o.tasks.join('、')}${o.tasks_truncated ? '（只列了前 20 张）' : ''}`]
       : []),

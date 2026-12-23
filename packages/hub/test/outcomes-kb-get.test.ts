@@ -157,7 +157,7 @@ describe('换了工具的会话读决策', () => {
       { record: fixed.record, verdict: 'missed', judged_on: '2026-12-23' },
     )
     // 阳性对照：模板本身就是规格里的那句话。
-    expect(sentence).toBe('未达标：坏的比例 3.0%（100 次里 3 次），目标不超过 2%。')
+    expect(sentence).toBe('未达标：实测 3.0%（100 次里 3 次），目标不超过 2%。')
     for (const token of [TOKEN, TASK]) {
       const r = await getDecision(app, token)
       expect(r.status).toBe(200)

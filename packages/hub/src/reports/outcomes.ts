@@ -13,6 +13,7 @@ import {
   type HeadSnapshot,
   INBOX_BODY_MAX,
   INBOX_TITLE_MAX,
+  INSUFFICIENT_NEXT_TEXT,
   judgeOutcome,
   type listSources,
   type Measure,
@@ -478,7 +479,7 @@ export function composeOutcomes(
           payload: { record, ...r.fixed },
         }
         if (!draftOk(draft)) {
-          skipped('定下', { decision: d.id })
+          skipped('生效', { decision: d.id })
           continue
         }
         taken.add(record)
@@ -511,9 +512,7 @@ export function composeOutcomes(
           INBOX_TITLE_MAX,
         ),
         body: itemBody(verdictSentence(j.fixed, j.tallies, j.judged), [
-          missed
-            ? '要不要调整做法、改目标或撤回这条决策，由你决定。'
-            : '可以修好监测后改一个新的判定日。',
+          missed ? '要不要调整做法、改目标或撤回这条决策，由你决定。' : INSUFFICIENT_NEXT_TEXT,
           `详情：${outcomePagePath(j.fixed.record)}`,
         ]),
       },
@@ -522,7 +521,7 @@ export function composeOutcomes(
     else skipped('条目', { record: j.fixed.record })
   }
 
-  // "度量没能生效"：先排除发过的编号，再按决策标识取前 20 条能写入的。
+  // "成效目标没能生效"：先排除发过的编号，再按决策标识取前 20 条能写入的。
   let opened = 0
   for (const x of unfixable) {
     if (opened >= UNFIXABLE_ITEMS_PER_BATCH) break
@@ -536,11 +535,12 @@ export function composeOutcomes(
         source: 'outcome',
         source_ref: x.d.id,
         reason: x.u.reason,
-        title: clipWhole(`度量没能生效：${x.d.title}`, INBOX_TITLE_MAX),
+        title: clipWhole(`成效目标没能生效：${x.d.title}`, INBOX_TITLE_MAX),
         body: itemBody(
           `${unfixableWords(x.u, {
             measure: x.d.measure,
             everyMinutes: x.source?.probe?.every_minutes ?? null,
+            sourceName: x.source?.name ?? null,
           })}。`,
           [`项目页：${projectPagePath(x.d.workspace)}`],
         ),

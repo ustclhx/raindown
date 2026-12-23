@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { renameSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  INSUFFICIENT_NEXT_TEXT,
   knowledgeSnapshots,
   NO_OUTCOMES_TEXT,
   policyVersion,
@@ -108,7 +109,7 @@ const record = (c: Ctx, decision: string, state?: 'pending' | 'judged') =>
   c.o.store.outcomesByWorkspace(WS, state ? { state } : {}).find((r) => r.decision === decision)
 
 describe('项目页顶部', () => {
-  test('有一份在测：最上面是一句话和"下次判定"，链到成效页', async () => {
+  test('有一份观察中：最上面是[观察中]标题、目标那句和"下次判定"，标题链到成效页', async () => {
     const c = await setup()
     c.o.pushSource('site', 10)
     await c.o.decision('internal/decisions/cache', { title: '首页加缓存', judge_on: dec(23) })
@@ -119,11 +120,13 @@ describe('项目页顶部', () => {
     const p = await page(c, PROJECT)
     expect(p.status).toBe(200)
     expect(p.text).toContain(
-      '首页加缓存：数据源 site 的失败比例不超过 2%（现在约 5%）。观察 12 月 22 日这一天，至少 100 次。',
+      '观察中 首页加缓存 数据源 site 的失败比例不超过 2%（原来约 5%）。观察 12 月 22 日（1 天），至少 100 次。',
     )
-    expect(p.text).toContain('下次判定：12 月 23 日 08:30。')
-    expect(p.text).toContain('已记下 0/1 天')
+    expect(p.text).toContain('下次判定：12 月 23 日 08:30 已统计 0/1 天')
+    expect(p.text).not.toContain('08:30。')
     expect(linkTo(p.html, /^\/ui\/outcomes\//)).toEqual([`/ui/outcomes/${rec?.record}`])
+    // 只有决策标题是链接，目标那句是普通文字。
+    expect(p.html).toContain(`<a href="/ui/outcomes/${rec?.record}">首页加缓存</a>`)
     // 最上面：在数据源、待批建议之前。
     const next = p.html.indexOf('data-next-judge')
     expect(next).toBeGreaterThan(-1)
@@ -131,13 +134,14 @@ describe('项目页顶部', () => {
     // 成效页同样写着下次判定。
     const o = await page(c, `/ui/outcomes/${rec?.record}`)
     expect(o.status).toBe(200)
-    expect(o.text).toContain('在测')
-    expect(o.text).toContain('下次判定：12 月 23 日 08:30。')
-    expect(o.text).toContain('12 月 22 日：还没记下')
+    expect(o.text).toContain('观察中')
+    expect(o.text).toContain('下次判定：12 月 23 日 08:30')
+    expect(o.text).toContain('生效日 12 月 21 日 判定日 12 月 23 日')
+    expect(o.text).toContain('12 月 22 日：尚未统计')
     expect(o.html).not.toContain('data-recorded="true"')
     // 一天都没记下：不列合计，免得把占位的 0 当成测出来的。
     expect(o.html).not.toContain('data-totals')
-    expect(o.text).not.toContain('算数')
+    expect(o.text).not.toContain('有效次数')
   })
 
   test('观察期有一天有空档：进度写"已有 1 天数据不全，到期会判证据不足"，成效页逐天写明', async () => {
@@ -153,15 +157,22 @@ describe('项目页顶部', () => {
     await c.o.fire(23)
     c.o.setNow(at(23, 10))
     const p = await page(c, PROJECT)
-    expect(p.text).toContain('已记下 1/2 天；已有 1 天数据不全，到期会判证据不足')
+    // 只有"数据不全"那半句是琥珀色。
+    expect(p.html).toContain(
+      '已统计 1/2 天；<span class="outcome-warn" data-warn="true">已有 1 天数据不全，到期会判证据不足</span>',
+    )
     const rec = record(c, 'internal/decisions/cache', 'pending')
     const o = await page(c, `/ui/outcomes/${rec?.record}`)
     expect(o.html).toContain('data-complete="false"')
-    expect(o.text).toContain('数据不全')
-    expect(o.text).toContain('12 月 22 日 ')
-    // 23 日还没记下：不显示占位的 0。
-    expect(o.text).toContain('12 月 23 日：还没记下')
+    // 日期打头：12 月 22 日：[数据不全] 14:00 到 16:00 没有可用数据；有效…次，其中异常…次
+    expect(o.text).toMatch(
+      /12 月 22 日： 数据不全 \d\d:\d\d 到 16:00 没有可用数据；有效 \d+ 次，其中异常 0 次/,
+    )
+    // 23 日还没统计：不显示占位的 0。
+    expect(o.text).toContain('12 月 23 日：尚未统计')
     expect(o.html).toContain('data-totals')
+    expect(o.text).toContain('到目前的合计 有效次数')
+    expect(o.text).not.toContain('没测成')
   })
 
   test('都没有：空状态说明和说明文档链接', async () => {
@@ -175,7 +186,7 @@ describe('项目页顶部', () => {
     )
   })
 
-  test('没能生效按当前决策现算，不看还开着的提醒；已批准还没定下的写下一次算日报的时间', async () => {
+  test('没能生效按当前决策现算，不看还开着的提醒；已批准还没生效的写下一次算日报的时间', async () => {
     const c = await setup()
     await c.o.decision('internal/decisions/nosrc', {
       title: '没有数据源的决策',
@@ -194,13 +205,21 @@ describe('项目页顶部', () => {
       '/ui/knowledge/entry/internal/decisions/nosrc',
     ])
     expect(before.html).not.toContain('data-empty="outcomes"')
-    // 建好数据源（还没到下一次算日报，提醒仍开着）：页面按现在的决策算，改列"等着定下口径"。
+    // 全部提醒里同一条：标题写"成效目标没能生效"，地址换成"去项目页看"按钮。
+    const inbox = await page(c, '/ui/inbox')
+    expect(inbox.text).toContain('成效目标没能生效：没有数据源的决策')
+    expect(inbox.html).toContain(
+      '<a class="btn primary" href="/ui/projects/product-res" data-outcome-link="true">去项目页看</a>',
+    )
+    expect(inbox.text).not.toContain('项目页：/ui/projects/')
+    // 建好数据源（还没到下一次算日报，提醒仍开着）：页面按现在的决策算，改列"等待生效"。
     c.o.pushSource('nope', 10)
     expect(c.o.outcomeItems().filter((i) => i.state === 'open')).toHaveLength(1)
     const after = await page(c, PROJECT)
     expect(after.html).not.toContain('data-list="unfixable"')
     expect(after.html).toContain('data-list="to-fix"')
-    expect(after.text).toContain('没有数据源的决策 12 月 22 日 08:30 定下口径')
+    expect(after.text).toContain('已批准，等待生效')
+    expect(after.text).toContain('没有数据源的决策 12 月 22 日 08:30 生效，次日起开始观察')
   })
 
   test('没能生效的列全：超过每批 20 条也一条不少', async () => {
@@ -224,7 +243,9 @@ describe('项目页顶部', () => {
     renameSync(join(c.o.brain, '.git'), join(c.o.brain, 'git-moved'))
     const p = await page(c, PROJECT)
     expect(p.html).toContain('data-unfixable="unknown"')
-    expect(p.text).toContain('现在读不到知识库或数据源设置，不知道有没有没能生效的度量')
+    expect(p.text).toContain(
+      '暂时读不到知识库或数据源设置，无法检查有哪些成效目标未生效或待生效。稍后刷新再看。',
+    )
     expect(p.html).not.toContain('data-empty="outcomes"')
   })
 })
@@ -264,12 +285,12 @@ describe('三种结论、补判、截断', () => {
     const tag = (v: string) =>
       new RegExp(`class="verdict" data-verdict="${v}">([^<]+)<`).exec(p.html)?.[1]
     expect([tag('met'), tag('missed'), tag('insufficient')]).toEqual(['达标', '未达标', '证据不足'])
-    expect(p.text).toContain('坏的比例 3.0%（100 次里 3 次），目标不超过 2%。')
+    expect(p.text).toContain('实测 3.0%（100 次里 3 次），目标不超过 2%。')
     expect(p.text).toContain('只有 20 次，至少要 100 次')
     expect(p.html).not.toContain('data-verdict="late"')
   })
 
-  test('项目页"成效"一节的顺序：在测的、没能生效的、等着定下口径的，最后才是最近判定的', async () => {
+  test('项目页"成效"一节的顺序：观察中的、没能生效的、等待生效的，最后才是最近判定的', async () => {
     const c = await setup()
     await three(c)
     await c.o.decision('internal/decisions/nosrc', {
@@ -288,7 +309,12 @@ describe('三种结论、补判、截断', () => {
     await three(c)
     const r = await page(c, `/ui/reports/${dec(22)}`)
     expect(r.status).toBe(200)
-    expect(r.text).toContain('成效（到期判定与中途截断）')
+    expect(r.text).toContain('成效判定')
+    expect(r.text).not.toContain('中途截断')
+    // 别的都正常、只有成效未达标或证据不足：开头不说"一切正常"，指到下面。
+    expect(r.text).toContain(
+      `${dec(22)} 这一天监测和任务没有要特别处理的事；有 2 条成效未达标或证据不足，见下面。`,
+    )
     expect(r.text).toContain('达标 首页加缓存')
     expect(r.text).toContain('未达标 换图片服务')
     expect(r.text).toContain('证据不足 加夜间巡检')
@@ -298,7 +324,7 @@ describe('三种结论、补判、截断', () => {
     expect(old.html).not.toContain('data-section="outcomes"')
   })
 
-  test('补判：判定日过了几天才判，小标写"补判"，成效页写判出日期', async () => {
+  test('补判：判定日过了几天才判，小标写"补判"，成效页写原定判定日和实际判定', async () => {
     const c = await setup()
     await three(c, 25)
     const p = await page(c, PROJECT)
@@ -306,8 +332,54 @@ describe('三种结论、补判、截断', () => {
     expect(p.text).toContain('补判')
     const rec = record(c, 'internal/decisions/bad', 'judged')
     const o = await page(c, `/ui/outcomes/${rec?.record}`)
-    expect(o.text).toContain('12 月 25 日（补判）')
+    expect(o.text).toContain('原定判定日 12 月 23 日 实际判定 12 月 25 日（补判）')
     expect(o.text).toContain('未达标')
+    expect(o.text).toContain('合计 有效次数')
+  })
+
+  test('全部提醒里的成效提醒：标签写"成效"，正文末尾的地址换成按钮', async () => {
+    const c = await setup()
+    await three(c)
+    const bad = record(c, 'internal/decisions/bad', 'judged')
+    const thin = record(c, 'internal/decisions/thin', 'judged')
+    const p = await page(c, '/ui/inbox')
+    expect(p.status).toBe(200)
+    expect(p.html).toContain('<span class="tag">成效</span>')
+    expect(p.html).not.toContain('<span class="tag">outcome</span>')
+    expect(p.text).toContain('成效未达标：换图片服务')
+    expect(p.text).toContain(INSUFFICIENT_NEXT_TEXT)
+    expect(p.text).not.toContain('详情：/ui/outcomes/')
+    expect(p.html).toContain(
+      `<a class="btn primary" href="/ui/outcomes/${bad?.record}" data-outcome-link="true">查看成效</a>`,
+    )
+    expect(linkTo(p.html, /^\/ui\/outcomes\//).sort()).toEqual(
+      [`/ui/outcomes/${bad?.record}`, `/ui/outcomes/${thin?.record}`].sort(),
+    )
+  })
+
+  test('按期判定的成效页：日期只写生效日和判定日；证据不足的写怎么重来，合计写"不足以判定"', async () => {
+    const c = await setup()
+    await three(c)
+    const bad = await page(
+      c,
+      `/ui/outcomes/${record(c, 'internal/decisions/bad', 'judged')?.record}`,
+    )
+    expect(bad.text).toContain('生效日 12 月 21 日 判定日 12 月 23 日')
+    expect(bad.text).not.toContain('实际判定')
+    expect(bad.text).not.toContain(INSUFFICIENT_NEXT_TEXT)
+    expect(bad.text).toContain('目标 数据源 bad 的失败比例')
+    expect(bad.text).toContain('每天统计')
+    const thin = await page(
+      c,
+      `/ui/outcomes/${record(c, 'internal/decisions/thin', 'judged')?.record}`,
+    )
+    expect(thin.text).toContain(INSUFFICIENT_NEXT_TEXT)
+    expect(thin.text).toContain('合计（不足以判定）')
+    // 出处里没写任务：生效时就定了，事后补写不会关联上。
+    expect(thin.text).toContain(
+      '这份目标生效时，决策的出处里没有写任务。下次在生效之前把 写进决策的出处，就能在这里和任务页之间互相点到。',
+    )
+    expect(thin.html).toContain('<code>task:任务编号</code>')
   })
 
   test('中途改了目标：截断的旧记录按原来的目标和日期显示，同一决策新定下的不盖掉它', async () => {
@@ -327,12 +399,11 @@ describe('三种结论、补判、截断', () => {
     expect(cut?.judged?.cut).toBe('measure_changed')
     expect(fresh).toBeDefined()
     const p = await page(c, PROJECT)
-    // 两条都在：新的在测（目标 5%、23 日观察），旧的截断（目标 2%、22 日观察）。
-    expect(p.text).toContain('不超过 5%（现在约 5%）。观察 12 月 23 日这一天')
+    // 两条都在：新的观察中（目标 5%、23 日观察），旧的截断（目标 2%、22 日观察）。
+    expect(p.text).toContain('不超过 5%（原来约 5%）。观察 12 月 23 日（1 天）')
     expect(p.text).toContain(
-      '原来的度量：数据源 site 的失败比例不超过 2%（现在约 5%）。观察 12 月 22 日这一天',
+      '观察期中途改了目标，这份记录已停止，不会再判。 数据源 site 的失败比例不超过 2%（原来约 5%）。观察 12 月 22 日（1 天）',
     )
-    expect(p.text).toContain('观察期中途改了度量，原来那份到此为止。')
     expect(linkTo(p.html, /^\/ui\/outcomes\//).sort()).toEqual(
       [`/ui/outcomes/${cut?.record}`, `/ui/outcomes/${fresh?.record}`].sort(),
     )
@@ -340,12 +411,16 @@ describe('三种结论、补判、截断', () => {
     expect(o.text).toContain('不超过 2%')
     expect(o.text).not.toContain('不超过 5%')
     expect(o.text).toContain('证据不足')
-    // 那天是截断：写"停止检查 12 月 22 日"，不列早已不作数的判定日，也不写"判出"。
-    expect(o.text).toContain('停止检查 12 月 22 日')
+    // 那天是截断：写"停止检查 12 月 22 日"，不列早已不作数的判定日；没到的那天写已停止。
+    expect(o.text).toContain('生效日 12 月 21 日 停止检查 12 月 22 日')
     expect(o.text).not.toContain('判定日')
-    expect(o.text).not.toContain('判出')
-    // 大标题已是决策标题，度量一节那句不再重复标题。
-    expect(o.text).toContain('度量 数据源 site 的失败比例不超过 2%')
+    expect(o.text).toContain('12 月 22 日：已停止，没有统计')
+    expect(o.text).not.toContain('没统计到')
+    // 改后的目标另算一份：链到项目页的"成效"。
+    expect(o.text).toContain('改后的目标另算一份，到 项目页的“成效” 里看。')
+    expect(o.html).toContain('<a href="/ui/projects/product-res">项目页的“成效”</a>')
+    // 大标题已是决策标题，目标一节那句不再重复标题。
+    expect(o.text).toContain('目标 数据源 site 的失败比例不超过 2%')
   })
 
   test('证据不足的说法：12 月 22 日 14:00 到 16:00 没有数据', async () => {
@@ -361,7 +436,7 @@ describe('三种结论、补判、截断', () => {
     const rec = record(c, 'internal/decisions/a', 'judged')
     expect(rec?.judged?.verdict).toBe('insufficient')
     const o = await page(c, `/ui/outcomes/${rec?.record}`)
-    expect(o.text).toContain('证据不足 12 月 22 日 14:00 到 16:00 没有有效数据')
+    expect(o.text).toContain('证据不足 12 月 22 日 14:00 到 16:00 没有可用数据')
     expect(o.html).toContain('data-verdict="insufficient"')
   })
 })
@@ -500,6 +575,11 @@ describe('从故障一路点到成效', () => {
     // 第一跳：分诊任务页上"这张任务提出的建议"。
     const t1 = await page(c, `/ui/tasks/${triageTask.id}`)
     expect(t1.text).toContain('这张任务提出的建议')
+    // 待批的建议写"等你批准"；这一节放在交付约定和领取记录这些参考信息之前。
+    expect(t1.html).toMatch(/data-suggestion="[^"]+"[\s\S]*?等你批准/)
+    expect(t1.html.indexOf('data-section="task-suggestions"')).toBeLessThan(
+      t1.html.indexOf('<h2>交付约定</h2>'),
+    )
     const [sugHref] = linkTo(t1.html, /^\/ui\/suggestions\//)
     if (!sugHref) throw new Error('分诊任务页上没有建议的链接')
     // 第二跳：建议页，批准。
@@ -518,9 +598,15 @@ describe('从故障一路点到成效', () => {
     })
     await o.fire(21)
     o.setNow(at(21, 10))
-    // 第三跳：修复任务页"成效"一节。
+    // 第三跳：修复任务页"相关决策的成效"一节：观察中的写进度和判定日。
     const t2 = await page(c, fixHref)
     expect(t2.html).toContain('data-section="task-outcomes"')
+    expect(t2.text).toContain(
+      '相关决策的成效 观察中 健康检查超时调到 5 秒 已统计 0/1 天 · 12 月 23 日判定',
+    )
+    expect(t2.html.indexOf('data-section="task-outcomes"')).toBeLessThan(
+      t2.html.indexOf('<h2>交付约定</h2>'),
+    )
     const [ocHref] = linkTo(t2.html, /^\/ui\/outcomes\//)
     if (!ocHref) throw new Error('修复任务页上没有成效的链接')
     // 第四跳：成效页上的决策条目。

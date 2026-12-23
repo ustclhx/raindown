@@ -141,7 +141,7 @@ const FIELD_LABEL: Record<string, string> = {
   status: '决策的状态',
   expected_outcome: '预期结果',
   decided_on: '决定的日期',
-  measure: '度量',
+  measure: '成效目标',
   judge_on: '判定日',
   name: '技能名',
   description: '描述',
@@ -791,7 +791,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         if (measure !== null) {
           out.push(
             {
-              label: '度量',
+              label: '成效目标',
               value: measure === 'invalid' ? '写得不对，到期不会检查；请点“修改”重新选填' : measure,
             },
             {

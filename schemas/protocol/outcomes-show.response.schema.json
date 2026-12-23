@@ -13,7 +13,7 @@
         "id": {
           "type": "string",
           "pattern": "^oc-[0-9a-f]{12}$",
-          "description": "成效编号：定下时由中枢分配"
+          "description": "成效编号：生效时由中枢分配"
         },
         "workspace": {
           "type": "string",
@@ -26,7 +26,7 @@
         },
         "title": {
           "type": "string",
-          "description": "定下时的决策标题"
+          "description": "生效时的决策标题"
         },
         "state": {
           "type": "string",
@@ -37,7 +37,7 @@
         },
         "measure": {
           "type": "string",
-          "description": "度量写成一句话"
+          "description": "成效目标写成一句话"
         },
         "judge_on": {
           "type": "string",
@@ -83,12 +83,12 @@
         },
         "summary": {
           "type": "string",
-          "description": "在测的写进度，已判的写结论那一句"
+          "description": "观察中的写进度，已判的写结论那一句"
         },
         "fixed_on": {
           "type": "string",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
-          "description": "定下口径的日期"
+          "description": "生效的日期"
         },
         "observe": {
           "type": "string",
@@ -110,7 +110,7 @@
           "maximum": 9007199254740991
         },
         "ratio": {
-          "description": "坏的比例（百分数），零分母为 null",
+          "description": "实测比例（百分数），零分母为 null",
           "type": [
             "string",
             "null"

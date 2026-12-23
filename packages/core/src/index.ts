@@ -94,21 +94,27 @@ export { outcomeView } from './outcomes/view.ts'
 export {
   CUT_ON_LABEL,
   CUT_REASON_WORDS,
+  countWords,
   dateWords,
   dayWords,
   fixWhenWords,
+  INSUFFICIENT_NEXT_TEXT,
   measureBody,
   measureSentence,
   NO_OUTCOMES_TEXT,
   nextJudgeWords,
   OP_WORDS,
+  progressParts,
   progressWords,
   ratioWords,
   roleOutcomeSentence,
+  STOPPED_DAY_TEXT,
+  totalsLabel,
   unfixableWords,
   VERDICT_LABEL,
   verdictSentence,
   windowWords,
+  withoutDate,
 } from './outcomes/words.ts'
 export * from './policy/index.ts'
 export * from './principals/index.ts'

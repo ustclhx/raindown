@@ -1,5 +1,11 @@
 /** @jsxImportSource hono/jsx */
-import { INBOX_LEVELS, type InboxAction, type InboxItemView, type InboxLevel } from '@raindown/core'
+import {
+  INBOX_LEVELS,
+  type InboxAction,
+  type InboxItemView,
+  type InboxLevel,
+  type InboxSource,
+} from '@raindown/core'
 import type { Child, FC } from 'hono/jsx'
 
 /**
@@ -49,7 +55,8 @@ const REASON_LABEL: Record<string, string> = {
   claim_expired: '领取到期',
   other: '已卡住',
 }
-const SOURCE_LABEL: Record<string, string> = {
+/** 卡片左上角的来源标签：按收件箱来源逐个写全，新加来源漏写这里就编译不过。 */
+const SOURCE_LABEL: Record<InboxSource, string> = {
   task: '任务',
   task_retry: '任务重试',
   out_of_band: '外部改动',
@@ -61,9 +68,12 @@ const SOURCE_LABEL: Record<string, string> = {
   task_proposal: '任务提案',
   merge_request: '合并请求',
   decision: '决策回看',
+  pr_comment: 'PR 评论',
+  isolation: '隔离自检',
   pick: '没人来领',
   suggestion: '建议',
   automation: '自动化规则',
+  outcome: '成效',
 }
 
 export const ACTION_LABEL: Record<InboxAction, string> = {
@@ -165,6 +175,20 @@ const webBody = (body: string, tag: string): string =>
     .filter((line) => line !== `来源：${tag}`)
     .join('\n')
 
+/** 成效提醒正文末尾的地址一行（"详情：/ui/outcomes/…""项目页：/ui/projects/…"）：网页上换成按钮，推送和接口照旧。 */
+const OUTCOME_LINK_RE = /\n(详情|项目页)：(\/ui\/(?:outcomes|projects)\/\S+)$/
+const OUTCOME_LINK_TEXT = { 详情: '查看成效', 项目页: '去项目页看' } as const
+
+function outcomeLinkOf(body: string): { body: string; href: string; label: string } | null {
+  const m = OUTCOME_LINK_RE.exec(body)
+  if (!m) return null
+  return {
+    body: body.slice(0, m.index),
+    href: m[2] as string,
+    label: OUTCOME_LINK_TEXT[m[1] as keyof typeof OUTCOME_LINK_TEXT],
+  }
+}
+
 /**
  * 没人来领条目的正文（D15）：角色页那一行换成可点的链接，链接文字用角色名字；
  * 角色已被删除时去掉"如果还在"那句和角色页一行，改说角色已经删除。链接按账本事实生成。
@@ -209,7 +233,9 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
   const { item } = entry
   const actions: InboxAction[] = [...item.actions, 'dismiss']
   const replyable = item.actions.includes('reply')
-  const body = webBody(entry.body, tagOf(item))
+  const full = webBody(entry.body, tagOf(item))
+  const outcomeLink = item.source === 'outcome' ? outcomeLinkOf(full) : null
+  const body = outcomeLink ? outcomeLink.body : full
   return (
     <article
       class={`card lvl-${item.level}`}
@@ -266,7 +292,7 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
       ) : null}
       <div
         class={
-          item.actions.length === 0 && !entry.pick && item.source !== 'suggestion'
+          item.actions.length === 0 && !entry.pick && item.source !== 'suggestion' && !outcomeLink
             ? 'actions only-dismiss'
             : 'actions'
         }
@@ -287,6 +313,11 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
             data-suggestion-link="button"
           >
             去查看并决定
+          </a>
+        ) : null}
+        {outcomeLink ? (
+          <a class="btn primary" href={outcomeLink.href} data-outcome-link>
+            {outcomeLink.label}
           </a>
         ) : null}
         {actions.map((a) => (

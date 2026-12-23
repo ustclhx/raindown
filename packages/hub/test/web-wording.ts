@@ -58,6 +58,15 @@ export const FORBIDDEN_WEB_WORDS: readonly [RegExp, string][] = [
     /\b(?:met|missed|insufficient|fail_rate|over_threshold|timezone_changed|source_(?:missing|invalid|changed|other_workspace|external)|not_covered|no_samples|not_tallied|no_interval|field_unsupported|samples_unreachable|window_started|too_many|measure_changed|decision_(?:withdrawn|removed)|judge_on|observe_days|min_samples|baseline)\b/,
     '成效的结论与原因只写 core/src/outcomes/words.ts 的中文说法（VERDICT_LABEL、DAY_REASON_WORDS、CUT_REASON_WORDS、unfixableWords），英文值只放在 data- 属性里',
   ],
+  // 成效的旧说法（do-7 文字定稿）：说法以 core/src/outcomes/words.ts 为准。
+  [/定下口径/, '写成“生效”'],
+  [/在测(?!试)/, '写成“观察中”'],
+  [/度量/, '写成“成效目标”（在“成效”一节里能省就省）'],
+  [/坏的比例/, '写成“实测”（合计里写“实测比例”）'],
+  [/算数/, '写成“有效 N 次，其中异常 M 次”（countWords）'],
+  [/到此为止/, '中途停止写“这份记录已停止，不会再判”'],
+  [/没有有效数据/, '写成“没有可用数据”'],
+  [/向上取/, '取整方式不写进句子，只在说明文档里讲'],
   [
     /\b(?:http_\d|secret_missing|redirect_refused|spawn_failed|unreachable|timeout|exit_\d|signal_|skipped)/,
     '英文结果码只放在 data-result 属性里，可见文字用 wakeResultPhrase 写成短语',

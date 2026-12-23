@@ -6,6 +6,7 @@ import {
   nextJudgeWords,
   OUTCOME_RECORD_RE,
   type OutcomeSummaryView,
+  progressParts,
   type RegisteredSecrets,
   sanitizeExternal,
   type TaskView,
@@ -22,6 +23,7 @@ import {
   OutcomeNotFoundPage,
   OutcomePage,
   type ProjectOutcomesModel,
+  type TaskOutcomeLine,
   type TaskSuggestionLine,
 } from './outcome-views.tsx'
 import type { UiGate } from './task-routes.tsx'
@@ -31,7 +33,7 @@ import type { UiGate } from './task-routes.tsx'
  * 任务页两节、日报页一节要的模型。只给本人（每个路由先查会话）；只读，没有表单。
  *
  * - 成效按项目取（`outcomesByWorkspace`），不读全部再筛；
- * - "没能生效"与"等着定下口径"按当前决策现算（`OutcomePreview`），不拿还开着的提醒代替；
+ * - "没能生效"与"等待生效"按当前决策现算（`OutcomePreview`），不拿还开着的提醒代替；
  * - 说法只取 `present.ts` 与 `words.ts`。
  */
 
@@ -72,11 +74,11 @@ export function createOutcomePages(deps: OutcomePagesDeps) {
   const { ledger } = deps
   const hide = (text: string) => hideSecrets(text, deps.registeredSecrets)
   const hideDeep = <T,>(value: T): T => redactDeep(value, hide)
-  /** 任务页、日报页只用结论那句和标题，不用度量那句，不读数据源目录。 */
+  /** 任务页、日报页只用结论那句和标题，不用目标那句，不读数据源目录。 */
   const summary = (r: OutcomeRecord, names?: SourceNames) =>
     summaryOf(r, ledger.talliesOf(r.record), names)
 
-  /** 在测的下一次判定：判定日在下一次算日报之后就是判定日，否则是下一次算日报（停过机、还没补判的）。 */
+  /** 观察中的下一次判定：判定日在下一次算日报之后就是判定日，否则是下一次算日报（停过机、还没补判的）。 */
   const nextJudge = (judgeOn: string): string => {
     const time = deps.reportTime()
     const next = localDate(nextBatchAt(deps.now(), time))
@@ -94,7 +96,11 @@ export function createOutcomePages(deps: OutcomePagesDeps) {
       const preview = await deps.preview.project(workspace, deps.now(), time)
       const names = await deps.names()
       return hideDeep({
-        pending: pending.map((r) => ({ view: summary(r, names), next: nextJudge(r.judge_on) })),
+        pending: pending.map((r) => ({
+          view: summary(r, names),
+          next: nextJudge(r.judge_on),
+          progress: progressParts(r.fixed, ledger.talliesOf(r.record)),
+        })),
         judged: judged.map((r) => summary(r, names)),
         unfixable: preview.unfixable,
         toFix: preview.toFix,
@@ -103,8 +109,8 @@ export function createOutcomePages(deps: OutcomePagesDeps) {
       })
     },
 
-    /** 任务页两节：这张任务提出的建议、出处里写了这张任务的决策的度量（都在任务所在的项目里找）。 */
-    task(task: TaskView): { suggestions: TaskSuggestionLine[]; outcomes: OutcomeSummaryView[] } {
+    /** 任务页两节：这张任务提出的建议、出处里写了这张任务的决策的成效（都在任务所在的项目里找）。 */
+    task(task: TaskView): { suggestions: TaskSuggestionLine[]; outcomes: TaskOutcomeLine[] } {
       const suggestions = ledger
         .listSuggestions({ workspace: task.workspace })
         .filter((s) => s.payload.from_task === task.id)
@@ -125,7 +131,11 @@ export function createOutcomePages(deps: OutcomePagesDeps) {
       const outcomes = ledger
         .outcomesByWorkspace(task.workspace)
         .filter((r) => r.fixed.tasks.includes(task.id))
-        .map((r) => summary(r))
+        .map((r) => ({
+          view: summary(r),
+          progress:
+            r.state === 'pending' ? progressParts(r.fixed, ledger.talliesOf(r.record)) : null,
+        }))
       return hideDeep({ suggestions, outcomes })
     },
 

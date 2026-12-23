@@ -16,7 +16,6 @@ import {
   type HandoffMode,
   type NormalizedField,
   OBSERVATION_MEASURE_HINT,
-  type OutcomeSummaryView,
   observationWords,
   type ReportQuestion,
   SKILLS_PER_TASK_MAX,
@@ -33,6 +32,7 @@ import { deliverableLabels } from './deliverable-label.ts'
 import { BOARD_LAYOUTS, type BoardLayout, FIELD_PREFIX } from './forms.ts'
 import {
   OUTCOMES_DOC,
+  type TaskOutcomeLine,
   TaskOutcomes,
   type TaskSuggestionLine,
   TaskSuggestions,
@@ -743,7 +743,7 @@ export interface TaskPageModel {
   /** 建单时固定的规范与技能（add-reviewed-knowledge D9、D10）；托管任务与试单为 null。 */
   knowledge: TaskKnowledgeView | null
   /** 这张任务提出的建议、出处里写了这张任务的决策的度量（add-decision-outcomes D8）；没接上时为 null。 */
-  links: { suggestions: TaskSuggestionLine[]; outcomes: OutcomeSummaryView[] } | null
+  links: { suggestions: TaskSuggestionLine[]; outcomes: TaskOutcomeLine[] } | null
   error?: PageError | null
   now: number
 }
@@ -2048,6 +2048,13 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
     delivery &&
     model.submissions.length > 0 &&
     (model.pending !== null || (task.status === 'running' && model.submit !== null))
+  // 这张任务提出的建议、相关决策的成效：放在交付约定和领取记录这些参考信息之前。
+  const links = model.links ? (
+    <>
+      <TaskSuggestions list={model.links.suggestions} now={now} />
+      <TaskOutcomes list={model.links.outcomes} />
+    </>
+  ) : null
   return (
     <Shell title={`${short} · Raindown`}>
       <body>
@@ -2106,6 +2113,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
                 <Reviews model={model} />
                 <Actions model={model} anchor={false} />
                 <Observations model={model} />
+                {links}
                 <Deliverable task={task} review={model.review_task !== null} />
                 <Claims model={model} />
               </>
@@ -2113,6 +2121,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
               <>
                 <Actions model={model} anchor={model.overdue === null} />
                 <Observations model={model} />
+                {links}
                 <Deliverable task={task} review={model.review_task !== null} />
                 <Claims model={model} />
                 <Submissions model={model} anchor={false} />
@@ -2134,12 +2143,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
               </ul>
             </section>
           )}
-          {model.links ? (
-            <>
-              <TaskSuggestions list={model.links.suggestions} now={now} />
-              <TaskOutcomes list={model.links.outcomes} />
-            </>
-          ) : null}
+          {delivery ? null : links}
         </main>
       </body>
     </Shell>

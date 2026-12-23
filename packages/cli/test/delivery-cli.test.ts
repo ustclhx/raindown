@@ -434,11 +434,13 @@ describe('失败、重试与重新领取', () => {
 })
 
 describe('约定', () => {
-  test('带观察期的约定：task show 写明不影响签收、要到期检查效果在决策里写度量（与任务页同一句）', async () => {
+  test('带观察期的约定：task show 写明只作记录、要到期检查效果在决策里写成效目标（与任务页同一句）', async () => {
     const id = await newTask('看观察期', '--deliverable', 'two')
     const shown = (await human('task', 'show', id)).stdout
     expect(shown).toContain('交付约定：两项必填（two，版本')
-    expect(shown).toContain('观察期 7 天：不影响签收。要到期检查效果，请在决策里写度量。')
+    expect(shown).toContain(
+      '观察期 7 天：只作记录，签收后不会自动检查。要到期检查效果，请在决策里写成效目标。',
+    )
     expect(shown).not.toContain('不生效')
     expect(shown).toContain('领取：还没有人领取')
     expect(shown).toContain('结果单：还没有交')

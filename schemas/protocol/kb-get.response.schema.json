@@ -61,7 +61,7 @@
               "const": "Raindown 不执行这个文件"
             },
             "outcomes": {
-              "description": "决策的成效（add-decision-outcomes D8）：在测的那一份加最近 3 份已判的；只有经中枢读到、且有成效记录的决策才有这一项",
+              "description": "决策的成效（add-decision-outcomes D8）：观察中的那一份加最近 3 份已判的；只有经中枢读到、且有成效记录的决策才有这一项",
               "type": "array",
               "items": {
                 "type": "object",
@@ -69,7 +69,7 @@
                   "id": {
                     "type": "string",
                     "pattern": "^oc-[0-9a-f]{12}$",
-                    "description": "成效编号：定下时由中枢分配"
+                    "description": "成效编号：生效时由中枢分配"
                   },
                   "state": {
                     "type": "string",

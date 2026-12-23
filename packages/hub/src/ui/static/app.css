@@ -2577,7 +2577,7 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
 }
 
 /* 决策成效（add-decision-outcomes 第 7 节）：结论小标各有文字，颜色只是辅助。达标绿、未达标红、
-   证据不足琥珀（和未达标分开）、在测与补判用主色。项目页"当前关注"的下次判定加粗。 */
+   证据不足琥珀（和未达标分开）、观察中与补判用主色。项目页"当前关注"的下次判定加粗。 */
 .task-page .verdict {
   display: inline-block;
   margin-right: 4px;
@@ -2627,6 +2627,11 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   margin: 12px 0 4px;
 }
 
+/* 观察中已有数据不全的天：只把"到期会判证据不足"那半句标成琥珀色。 */
+.task-page .outcome-warn {
+  color: var(--dec-text);
+}
+
 /* 决策表单的成效目标（add-decision-outcomes 第 7 节 7.3）：一组字段用细框圈起来。随所选项显示或收起，不用脚本：
    没选"看什么"收起其余各项；不是"越过某个数的比例"收起越线条件；选了探测的数据源收起对象和"看哪一项"；
    选了每天只推一次的数据源才显示推送时间的提示（服务端按当前所选先标上 shown）。 */
@@ -2666,7 +2671,7 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   background: var(--surface-2);
 }
 
-.task-page .measure-change p {
+.task-page div.measure-change > p {
   margin: 2px 0;
 }
 
