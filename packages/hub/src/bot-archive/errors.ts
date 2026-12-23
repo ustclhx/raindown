@@ -22,6 +22,7 @@ const TEXT: Readonly<Record<string, string>> = {
     '登记没能提交到 config 仓库。请运行 raindown doctor 检查，确认没有留下改到一半的登记，再试一次',
   git_failed: '读不到存档的历史，请运行 raindown doctor 检查知识库',
   bot_version_not_found: '这个 bot 没有这一版存档。用 raindown bot history 看有哪些',
+  invalid_arguments: '一次看几版要写大于 0 的整数',
   export_failed: '没能取出。请看看磁盘是不是满了、目标文件夹能不能写，然后再试',
   hub_busy: '中枢正在停止，这次没有做，请稍后再试',
 }

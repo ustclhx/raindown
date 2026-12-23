@@ -259,6 +259,27 @@ test('失败和异常都换成固定说明，不带原文和细节；填写不�
   )
 })
 
+test('存档模块会给的每个错误码都有自己的说明，不落到内部出错', async () => {
+  const { archive, bots } = service('one')
+  for (const code of [
+    'bot_not_found',
+    'bot_exists',
+    'bot_file_staged',
+    'bot_write_failed',
+    'bot_version_not_found',
+    'config_check_failed',
+    'config_commit_failed',
+    'secret_scan_unavailable',
+    'invalid_arguments',
+    'export_failed',
+    'git_failed',
+  ]) {
+    archive.history = async () => fail('failure', code, '原文')
+    const r = await bots.history('one')
+    expect([code, r]).toMatchObject([code, { ok: false, error: { code } }])
+  }
+})
+
 test('不合规的标识：不往下传，不进日志和返回', async () => {
   const { archive, logs, bots } = service('one')
   for (const r of [
