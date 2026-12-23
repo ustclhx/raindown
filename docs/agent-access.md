@@ -533,7 +533,7 @@ RAINDOWN_HUB_TOKEN_FILE=<0600 文件> + RAINDOWN_LEASE_TOKEN_FILE="" + FLOW_LEAS
 
 ### 每家可粘贴的配置
 
-下面三段由 `raindown role config <角色标识> --tool claude|codex|agy --credential-file <凭据文件>` 生成：命令会填好数据目录、凭据文件、本机的启动命令和这个角色实际会列出的工具。这里用占位符，按没开额外能力的角色（六个工具）生成；开了哪项能力就多一个同名工具（`task_create`、`task_propose`、`data_put`、`data_query`）。`<凭据文件>` 是 `raindown role credential issue` 写出的、权限 0600 的文件。生成的配置只是文字，Raindown 不会替你写进任何工具的配置文件。
+下面三段由 `raindown role config <角色标识> --tool claude|codex|agy --credential-file <凭据文件>` 生成：命令会填好数据目录、凭据文件、本机的启动命令和这个角色实际会列出的工具。这里用占位符，按没开额外能力的角色（六个工具）生成；开了哪项能力就多一个同名工具（`task_create`、`task_propose`、`data_put`、`data_query`、`kb_propose`、`kb_research`）。`<凭据文件>` 是 `raindown role credential issue` 写出的、权限 0600 的文件。生成的配置只是文字，Raindown 不会替你写进任何工具的配置文件。
 
 **Claude Code**（`.mcp.json` 是本轮实测格式；交互模式第一次要批准一次）
 

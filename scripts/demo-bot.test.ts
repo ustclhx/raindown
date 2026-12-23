@@ -374,7 +374,7 @@ describe('做一遍（真实中枢的网络入口）', () => {
     })
     expect(r.ok).toBe(true)
     if (!r.ok) return
-    expect(r.handled).toEqual([{ id: mine, trial: false, result: 'done' }])
+    expect(r.handled).toEqual([{ id: mine, trial: false, result: 'done', experience: '无' }])
     expect(await statusOf(h, mine)).toBe('verifying')
     for (const id of [unassigned, ...others]) expect(await statusOf(h, id)).toBe('queued')
     // 再来一遍：没有新活，什么也不做（重复的通知正常处理）
@@ -394,7 +394,7 @@ describe('做一遍（真实中枢的网络入口）', () => {
     expect(handed.status).toBe(200)
     expect(isMine({ assignee: null, claimant: 'role:aa', status: 'running' }, 'aa')).toBe(true)
     const r = await runPass({ url: `${h.hub.url}/v1/mcp`, token: roleSecret(2), role: 'aa' })
-    expect(r.ok && r.handled).toEqual([{ id, trial: false, result: 'done' }])
+    expect(r.ok && r.handled).toEqual([{ id, trial: false, result: 'done', experience: '无' }])
     expect(await statusOf(h, id)).toBe('verifying')
   })
 
@@ -405,7 +405,7 @@ describe('做一遍（真实中枢的网络入口）', () => {
     expect(t.status).toBe(201)
     const r = await runPass({ url: `${h.hub.url}/v1/mcp`, token: roleSecret(2), role: 'aa' })
     expect(r.ok && r.handled).toEqual([
-      { id: t.body.data.main_task_id, trial: true, result: 'done' },
+      { id: t.body.data.main_task_id, trial: true, result: 'done', experience: '无' },
     ])
     const shown = await h.call('GET', `/v1/roles/aa/trials/${t.body.data.run_id}`, h.userToken)
     expect(shown.body.data.passed).toBe(true)
@@ -623,6 +623,7 @@ describe('命令入口（bun run demo bot）', () => {
       JSON.stringify(c.out) ===
         JSON.stringify([
           `已处理 ${id}：领取并交了结果单`,
+          `  ${id} 领取时的经验一节：无`,
           `${PASS_DONE_PREFIX}处理 1 张，失败 0 张`,
         ]),
     ).toBe(true)
@@ -1079,7 +1080,9 @@ describe('做一遍：任务范围与分页的边界', () => {
     const claimsBefore = (await h.events()).filter((e) => e.type === 'task.claimed').length
 
     const r = await runPass({ url: `${h.hub.url}/v1/mcp`, token: roleSecret(2), role: 'aa' })
-    expect(r.ok && r.handled).toEqual([{ id: held, trial: false, result: 'done' }])
+    expect(r.ok && r.handled).toEqual([
+      { id: held, trial: false, result: 'done', experience: '无' },
+    ])
     const claimsAfter = (await h.events()).filter((e) => e.type === 'task.claimed').length
     expect(claimsAfter).toBe(claimsBefore)
     expect(
@@ -1180,9 +1183,11 @@ describe('命令入口：失败如实、忙时合并', () => {
     // 列表按创建倒序：t4、t3、t2、t1
     const want = [
       `已处理 ${t4}：领取并交了结果单`,
+      `  ${t4} 领取时的经验一节：无`,
       `没处理完 ${t3}：unknown_error`,
       `没处理完 ${t2}：conflict`,
       `已处理 ${t1}：领取并交了结果单`,
+      `  ${t1} 领取时的经验一节：无`,
       `${PASS_DONE_PREFIX}处理 2 张，失败 2 张`,
     ]
     expect(JSON.stringify(c.out) === JSON.stringify(want)).toBe(true)

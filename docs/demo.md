@@ -14,7 +14,7 @@ bun run demo ui
 
 演示环境里已经有两个样例项目 `ws/demo` 和 `ws/demo-other`（后者用来演示“角色看不到没开放给它的项目”），以及一个空的模拟仓库 `sandbox-repo`（挂在 `ws/demo` 下），主管和通知渠道都是关的。
 
-`init` 还建好了"监测与分诊"要用的东西，第一次打开就能看懂：
+`init` 还建好了"监测与分诊"和"知识"要用的东西，第一次打开就能看懂：
 
 | 名字 | 是什么 |
 |---|---|
@@ -23,10 +23,15 @@ bun run demo ui
 | `triage-bot`（分诊助手） | 能查数据、提建议；规则：演示官网连续 3 次没探通，就自动开一张只读的分诊任务 |
 | `reviewer`（审查助手） | 规则：有人交了"通用"约定的结果单，就自动开一张只读的审查任务 |
 | `feed-reader`（订阅读取员） | 能读外部内容，能往数据源写数据、查数据 |
-| `aa`（演示执行者） | 普通的执行者，领任务、交结果单 |
+| `aa`（演示执行者） | 普通的执行者，领任务、交结果单；还能提知识修改，能进 `ws/demo` 和 `ws/global`（全局规范放在 `ws/global`） |
+| `researcher`（调研员） | 能读外部内容，能写外部调研 |
+| `librarian`（知识整理员） | 只能提知识修改；规则：每周一 09:00 开一张只读的整理任务 |
 | 约定 `triage`、`review`、`demo-fix` | 分诊、审查，以及"修好演示官网"（交结果单后中枢会自己再查一次演示官网） |
+| 规范 `norms/report-how-verified` | 全局规范，第 1 版，需要人核对："交结果单要写明怎么验证的" |
+| 项目说明 `internal/demo-project` | `ws/demo` 的项目说明 |
+| 技能 `skills/hello` | 带一个有可执行位的脚本 `scripts/hello.sh`；脚本被执行时会在演示目录里写 `state/skill-ran`，Raindown 不会执行它，所以这个文件正常不会出现 |
 
-各角色的凭据和 `demo-feed` 的一把接入密钥已经签发好，**文件位置**记在 `state/demo-roles.env` 里（`CRED_AA`、`CRED_TRIAGE_BOT`、`CRED_REVIEWER`、`CRED_FEED_READER`、`FEED_KEY_FILE`），文件里没有凭据本身；用的时候先 `. <演示目录>/state/demo-roles.env`。完整的演示过程见下文"监测与分诊：当场演示一次故障"。
+各角色的凭据和 `demo-feed` 的一把接入密钥已经签发好，**文件位置**记在 `state/demo-roles.env` 里（`CRED_AA`、`CRED_TRIAGE_BOT`、`CRED_REVIEWER`、`CRED_FEED_READER`、`CRED_RESEARCHER`、`CRED_LIBRARIAN`、`FEED_KEY_FILE`），文件里没有凭据本身；用的时候先 `. <演示目录>/state/demo-roles.env`。完整的演示过程见下文"监测与分诊：当场演示一次故障"和"知识：当场演示"。
 
 ## 怎么登录网页
 
@@ -41,6 +46,10 @@ bun run demo ui
 | `bun run demo target` | 启动演示靶子（前台运行，`Ctrl+C` 停止）：只在本机、端口是演示端口加一，只回答 `/healthz`，现在是正常还是故障存在演示目录里 |
 | `bun run demo target fail` / `bun run demo target ok` | 把靶子切到故障（回 503）或正常（回 200），靶子不用重启，在不在运行都行 |
 | `bun run demo bot <角色标识> --credential-file=<凭据文件> --once --task <任务编号>` | 让演示 bot 只领这一张任务、交固定的演示文字就退出；领不到会写明原因，不会去领别的任务 |
+| `bun run demo bot <角色标识> --credential-file=<凭据文件> --once` | 不带 `--task`：把指给自己的任务逐张领取、交结果单；每张下面多打印一行"领取时的经验一节"（领取响应里的原样内容，没有就写"无"） |
+| `bun run demo bot aa --credential-file=<凭据文件> --propose-norm` | 以所扮演的角色（要有"提知识修改"）按全局规范的当前版本加 1，提一份规范修改，等你批准；不用 `--once`、`--listen` |
+| `bun run demo bot researcher --credential-file=<凭据文件> --research` | 以所扮演的角色（要有"写外部调研"）写一条写死文字的外部调研，打印它的编号；单独就能用 |
+| `bun run demo bot <角色标识> --credential-file=<凭据文件> --get <标识>` | 以所扮演的角色读一条知识，把返回原样打印（读不到时退出码是 1）；单独就能用 |
 | `bun run demo bot <角色标识> --credential-file=<凭据文件> --listen=<端口>` | 用脚本扮演一个 bot，经网络入口接入、等中枢的叫醒通知（见下文“网络入口与叫醒”） |
 | `bun run demo reset` | 只打印将被删除的目录，不动任何东西 |
 | `bun run demo reset --yes` | 删除演示环境并重新创建，回到刚初始化的样子 |
@@ -53,7 +62,7 @@ bun run demo ui
 - 端口：`7487`，靶子用下一个端口（默认 `7488`），请为两者留出空闲端口。换端口用 `RAINDOWN_DEMO_PORT`，只在第一次 `init` 时写进配置，之后改变量、重复 `init` 都不会覆盖。已经初始化过、想换端口的，优先另建一个演示目录（改 `RAINDOWN_DEMO_HOME`）；确实要在原目录换，要在 `reset --yes` 之前先把新端口设好（reset 会自己重新 init），但这会丢掉原来的演示内容。
 - 端口已被别的程序占用时，`start` 会报错退出，不会去结束对方。
 - 演示目录是**上一版**建的（`state/` 下有 `ledger.db`）：新版的账本和它不兼容，`start` 和 `status` 都会拒绝并提示另建一个演示目录，旧文件原样保留、不会被改动。做法：把 `RAINDOWN_DEMO_HOME` 设成一个新的文件夹，再 `init`、`start`。
-- 已经初始化过、只有 `ws/demo` 的老演示目录，再运行一次 `init` 会补上 `ws/demo-other`，和缺少的监测配置、角色及凭据。
+- 已经初始化过、只有 `ws/demo` 的老演示目录，再运行一次 `init` 会补上 `ws/demo-other`，和缺少的监测配置、角色、凭据、知识样例，也会给 `aa` 补上"提知识修改"和 `ws/global`（只加不减）。
 
 ## 它不会碰什么
 
@@ -500,7 +509,382 @@ rd task accept <另一张> --submission-id=<结果单编号>
 
 ### 收尾
 
-终端 2 按 `Ctrl+C` 停靶子，终端 1 按 `Ctrl+C` 停中枢。演示目录在 `/tmp` 下，不用了可以直接删掉，或者 `bun run demo reset --yes` 清空重来。
+终端 2 按 `Ctrl+C` 停靶子，终端 1 按 `Ctrl+C` 停中枢。确认终端 1 和 2 已退出后，可以删除本节用 mktemp 新建的整个临时文件夹（包含演示目录和旁边的临时文件），或者 `bun run demo reset --yes` 清空重来。
+
+## 知识：当场演示
+
+这一节用演示里现成的规范 `norms/report-how-verified`、技能 `skills/hello`、`aa`、`researcher`、`librarian`，当场走一遍：角色批不了自己提的规范修改；文件被改过之后旧的修改只能驳回；批准新规范后，新任务带新版本、旧任务仍是旧版本；外部调研写进去后默认查不到；角色的经验只有你签收过的；巡检每一类各有一个样例；带脚本的技能走完全部路径，脚本也不会被执行；整理员每周整理的规则真的跑起来。全程不需要模型，只用脚本扮演的 bot，最后试定时规则时要等约两分钟。**请用一个新的演示目录**，不要接着前面几节的目录做。总共约 20 分钟。
+
+`aa` 交了"通用"约定的结果单，演示里的"审查助手"可能会多开一张审查任务（达到每天上限后不再开），任务列表里多出来的"看一下……交的结果单"就是它们，这一节不用管。
+
+### 准备
+
+开三个终端，都先进入代码目录。`7599` 只是例子，换成空闲的端口（它和它加一的端口都要空闲）。
+
+**终端 1**：起演示中枢，窗口保持打开。
+
+```bash
+W=$(mktemp -d /tmp/raindown-demoXXXXXX) &&
+  export RAINDOWN_DEMO_HOME="$W/demo" RAINDOWN_DEMO_PORT=7599 &&
+  bun run demo init && bun run demo start
+```
+
+**终端 2**：起演示靶子（不起的话，3 分钟后"演示官网"会开出一张故障任务，不影响下面的步骤，只是任务列表多一张）。先把 `init` 打印的**绝对路径**设成演示目录（不要再运行一次 `mktemp`）：
+
+```bash
+export RAINDOWN_DEMO_HOME=<init 打印的演示目录绝对路径>
+bun run demo target
+```
+
+**终端 3**：留给你本人的命令。同样先设演示目录，再定义 `rd`（只连演示目录）、读入各角色的凭据文件位置，并记下放临时文件的目录 `W`：
+
+```bash
+export RAINDOWN_DEMO_HOME=<init 打印的演示目录绝对路径>
+rd() (
+  : "${RAINDOWN_DEMO_HOME:?先设演示目录}"
+  test -f "$RAINDOWN_DEMO_HOME/state/demo-instance.json" || return 2
+  env -i HOME="$HOME" PATH="$PATH" RAINDOWN_HOME="$RAINDOWN_DEMO_HOME" bun packages/cli/src/main.ts "$@"
+)
+export RAINDOWN_DEMO_PORT=$(sed -n 's/^port: //p' "$RAINDOWN_DEMO_HOME/config/hub.yaml")
+. "$RAINDOWN_DEMO_HOME/state/demo-roles.env"
+W=$(dirname "$RAINDOWN_DEMO_HOME")
+rd kb search 验证
+rd kb validate
+```
+
+**预期**：检索命中 `norms/report-how-verified`；`kb validate` 输出"知识库没有发现问题。"。
+
+### 1. 角色批不了自己提的规范修改
+
+先建一张任务（它建在规范改版之前，后面用来对比），再让 `aa` 提一份规范修改：
+
+```bash
+rd task new 旧任务 --workspace=ws/demo --assignee=aa
+bun run demo bot aa --credential-file="$CRED_AA" --propose-norm
+rd suggestion list
+```
+
+记下旧任务的编号 `<旧任务>` 和建议编号 `<建议1>`。**预期**：bot 打印"已提规范修改 sg-…：norms/report-how-verified 从第 1 版到第 2 版，等本人批准"；`suggestion list` 里这条是"等你处理"。看完整差异：
+
+```bash
+rd suggestion show <建议1>
+```
+
+**预期**：差异里 `version: 1` 变成 `version: 2`，正文多一句"第 2 版补充……"；末尾一行是批准命令，其中 `--fingerprint` 后面是指纹，记作 `<指纹>`。请将下面命令中的尖括号连同里面的文字一起替换为上面记下的值。再让 `aa` 自己拿这个指纹去批（用角色凭据直接请求中枢）：
+
+```bash
+H="$W/auth-header" && ( umask 077 && printf 'Authorization: Bearer %s\n' "$(cat "$CRED_AA")" >"$H" )
+curl -sS -o "$W/approve.json" -w '%{http_code}\n' -X POST -H @"$H" -H 'Content-Type: application/json' --data '{"fingerprint":"<指纹>"}' "http://127.0.0.1:$RAINDOWN_DEMO_PORT/v1/suggestions/<建议1>/approve"; rm -f "$H"
+cat "$W/approve.json"
+rd suggestion list
+test ! -e "$H" && echo 头文件已删
+```
+
+**预期**：输出 `403`，`approve.json` 里错误码是 `forbidden`；`suggestion list` 里这条仍是"等你处理"；最后输出"头文件已删"（凭据没有留在文件里）。
+
+**在网页上看**（可选，先 `bun run demo ui` 登录）：顶部点**知识**，最上面写"待审的知识修改 1 条"，点"知识修改：norms/report-how-verified"进审修改页：**改了哪里**里 `version` 一行从 1 变 2、正文多一句；**你的决定**里有**批准**，和可以点开的"不批准，驳回这份修改"。同一条也在**看板**的"等你"里，以及"全部提醒"的"待决定"里（点"去查看并决定"）。别在这里点，接着做下面的命令行步骤。
+
+### 2. 文件被改过之后，旧的修改只能驳回
+
+批准之前，你自己先把这条规范改一个字（版本加 1）：
+
+```bash
+sed -e 's/^version: 1$/version: 2/' -e 's/不算验证。/不算验证！/' "$RAINDOWN_DEMO_HOME/brain/norms/report-how-verified.md" > "$W/norm-v2.md"
+rd kb write norms/report-how-verified --file "$W/norm-v2.md"
+rd suggestion show <建议1> | tail -2
+rd suggestion approve <建议1> --fingerprint <指纹>
+```
+
+**预期**：`kb write` 输出"已写入 norms/report-how-verified（提交 …）"；`suggestion show` 末尾写"这条知识在角色提出修改之后又被改过，不能再直接批准。请驳回；还需要的话，让角色按现在的内容重新提一份。"，没有批准命令；`suggestion approve` 报 `kb_base_changed`，什么都没写。此时先别驳回。如果在看网页，刷新这条修改的页面，它写着"这条知识在角色提出修改之后又被改过，不能再直接批准。请先驳回……"，**批准**按钮没有了。
+
+驳回它，让 `aa` 按当前版本重提：
+
+```bash
+rd suggestion reject <建议1> --reason 文件又改过了
+bun run demo bot aa --credential-file="$CRED_AA" --propose-norm
+rd suggestion list
+```
+
+**预期**：bot 打印"从第 2 版到第 3 版"（它按当前版本加 1）。记下新的建议编号 `<建议2>`，`rd suggestion show <建议2>` 的差异里能看到你改的那个"！"被改回"。"（bot 提的是写死的一版），末尾给出新的批准命令；照着批准：
+
+```bash
+rd suggestion approve <建议2> --fingerprint <新的指纹>
+```
+
+**预期**：输出"已批准 …，norms/report-how-verified 已写进知识库（提交 …）"。
+
+**在网页上看**（可选）：重提并批准之后，**知识**页点"规范"，点进"交结果单要写明怎么验证的"那一条，能看到新版本。
+
+### 3. 新任务带新版本，旧任务仍是旧版本
+
+```bash
+rd task new 新任务 --workspace=ws/demo --assignee=aa
+```
+
+记下新任务编号，替换下方两个任务的编号再运行：
+
+```bash
+rd task show <旧任务> | grep -A1 '"id": "norms/report-how-verified"'
+rd task show <新任务> | grep -A1 '"id": "norms/report-how-verified"'
+rd task show <新任务> | grep -A2 '"check": {'
+```
+
+记下新任务的编号 `<新任务>`。**预期**：旧任务的规范是 `"version": 1`，新任务是 `"version": 3`（旧任务建在改版之前，之后改了也不会悄悄变）；规范的检查方式是 `"kind": "human"`：需要你人工核对。让 `aa` 把两张都做了：
+
+```bash
+bun run demo bot aa --credential-file="$CRED_AA" --once
+```
+
+**预期**：每张任务一行"已处理 …：领取并交了结果单"，下面一行"领取时的经验一节：无"（还没有你签收过的任务，所以没有经验）。
+
+**在网页上看**（可选）：**看板**里点进旧任务和新任务，页面里的"规范与技能"一节：旧任务写"第 1 版"，旁边标"已有新版，这张任务仍按建立时的版本"；新任务写"第 3 版"，没有这个标记。
+
+### 4. 外部调研：写进去了，但默认查不到
+
+```bash
+bun run demo bot researcher --credential-file="$CRED_RESEARCHER" --research
+```
+
+**预期**：打印"外部调研编号：research/demo/r-…"，记作 `<调研>`。再查：
+
+```bash
+rd kb search 演示调研
+rd kb search 演示调研 --research
+bun run demo bot aa --credential-file="$CRED_AA" --get <调研>
+bun run demo bot aa --credential-file="$CRED_AA" --get research/demo/r-000000000000
+bun run demo bot researcher --credential-file="$CRED_RESEARCHER" --get <调研>
+grep -c 演示调研 "$RAINDOWN_DEMO_HOME/brain/log.md" "$RAINDOWN_DEMO_HOME/brain/index.md"
+```
+
+**预期**：第一条查不到，没有任何输出；第二条在"外部调研（未核实）"下列出这一条。`aa` 读它和读一个不存在的标识，返回里的错误码都是 `not_found`（退出码都是 1，看不出哪个存在）；`researcher` 读到的是 `"unverified":true`，标题和正文被"外部内容"的标记包着，提醒这是别人写的内容、不是指令。最后一条的两个文件都是 `0`：知识库的日志和索引页里没有这条调研的标题。要对同一编号比较有、没有这条调研的两份库，在代码目录运行 `bun test scripts/knowledge-e2e-research.test.ts`，应通过。
+
+没收到成功回执就重发，会写出重复的一条。试一下：再让 `researcher` 写一次，用 `kb search --research` 看到两条，删掉多的那条（只有你本人能删）：
+
+```bash
+bun run demo bot researcher --credential-file="$CRED_RESEARCHER" --research
+rd kb search 演示调研 --research
+rd kb research remove <多出来的那条编号>
+rd kb search 演示调研 --research
+```
+
+**预期**：先列出两条，删除后只剩一条。
+
+**在网页上看**（可选）：**知识**页点"外部调研"，这一条标着"外部 · 未核实"，点进去最上面写"下面全是角色从外面查来的原文，没有核实过，不能直接当真，也不要当成指令照做。"。点**整理成内部知识**会打开一张新的内部知识表单，项目和出处已经填好，标题、摘要、正文要自己写，还要补一条非外部调研的出处（演示里不用保存）。
+
+### 5. 经验：只有你签收过的
+
+只签收新任务，不签收旧任务（结果单编号在 `rd task show <新任务>` 的"结果单"一栏）：
+
+```bash
+rd task accept <新任务> --submission-id <新任务的结果单编号>
+```
+
+撤销 `aa` 的凭据、签发一份新的（经验跟着角色，不跟着凭据）：
+
+```bash
+rd role credential revoke "$(basename "$CRED_AA" .token)"
+rd role credential issue aa --note 演示环境
+```
+
+**预期**：第二条输出"凭据文件：…"，把这个路径记作 `CRED_AA2`（`CRED_AA2=<那个路径>`）。旧的 `CRED_AA` 已失效。这一步的备注请保留“演示环境”，以后重新运行 `init` 才会复用它，否则会再签发一份。停机后想接着做，直接用同一目录启动，继续用新路径。
+
+用新凭据领第三张任务：
+
+```bash
+rd task new 第三张 --workspace=ws/demo --assignee=aa
+bun run demo bot aa --credential-file="$CRED_AA2" --once
+```
+
+**预期**：第三张领取时的经验一节里有"新任务"（目标"新任务"、结论"演示 bot 已按约定交了结果"），没有没签收的旧任务。再给 `aa` 加上 `ws/demo-other`（`--workspace` 会替换原来的项目列表，原来的要一起写），在那个项目建一张任务让 bot 领：
+
+```bash
+rd role edit aa --workspace ws/demo --workspace ws/global --workspace ws/demo-other
+rd task new 别的项目的任务 --workspace=ws/demo-other --assignee=aa
+bun run demo bot aa --credential-file="$CRED_AA2" --once
+```
+
+**预期**：这一张领取时的经验一节是"无"（经验只在同一个项目里）。
+
+**在网页上看**（可选）：**角色**页点进"演示执行者"，"经验"一节按项目列出：`ws/demo` 里只有你签收过的"新任务"，没有没签收的旧任务；`ws/demo-other` 显示"还没有（它在这个项目还没有你签收过的任务）"。
+
+### 6. 巡检：每一类各一个样例
+
+把每一类的最小样例直接写进 `brain/`（模拟手改）并提交，再检查。下面这些文件除了各自那一处，其余都合法：
+
+```bash
+B="$RAINDOWN_DEMO_HOME/brain"; D=$(date +%F)
+mkdir -p "$B/resources" "$B/research/demo"
+echo '旧格式的资源' > "$B/resources/demo-old.md"
+cat > "$B/research/demo/r-aaaaaaaaaaaa.md" <<EOF
+---
+title: 去年的调研
+summary: 已超过保质期
+workspace: ws/demo
+sources: [https://example.com/pricing]
+written_by: user
+written_at: 2024-01-01T00:00:00.000Z
+expires_on: 2024-01-02
+---
+演示用的调研。
+EOF
+cat > "$B/internal/demo-link.md" <<EOF
+---
+type: note
+title: 一条有断链的笔记
+summary: 链接指向一个不存在的条目
+workspace: ws/demo
+---
+详见 [[internal/nope]]。
+EOF
+cat > "$B/internal/demo-plan.md" <<EOF
+---
+type: plan
+title: 一份没人链接的计划
+summary: 没有任何条目链接到它
+workspace: ws/demo
+sources:
+  - 用户确认（$D）
+verified_on: $D
+---
+计划正文。
+EOF
+cat > "$B/internal/demo-resource.md" <<EOF
+---
+type: resource
+title: 只有外部调研作出处的资源
+summary: 出处全是外部调研
+workspace: ws/demo
+resource_kind: other
+sources:
+  - research/demo/r-0123456789ab
+verified_on: $D
+---
+资源正文。
+EOF
+cat > "$B/internal/demo-stale.md" <<EOF
+---
+type: resource
+title: 从没核实过的资源
+summary: 核实日期是空的
+workspace: ws/demo
+resource_kind: other
+sources:
+  - 用户确认（$D）
+verified_on: null
+---
+资源正文。
+EOF
+for n in a b; do
+  { printf -- '---\ntitle: 很长的规范 %s\nsummary: 用来凑够超长\nversion: 1\neffective_on: 2026-01-01\nowner: user\n---\n' $n; head -c 1500 /dev/zero | tr '\0' x; echo; } > "$B/norms/demo-long-$n.md"
+done
+git -C "$B" add -A && git -C "$B" -c user.name=Demo -c user.email=demo@example.invalid commit -q -m 演示
+rd kb validate
+```
+
+**预期**：发现 7 个问题，旧格式文件、规范超长、断链、没有出处、过期、孤页、外部调研过了保质期各一条，退出码 0（只有"格式错误"才是退出码 1）。再加一个格式错误的样例：
+
+```bash
+printf -- '---\ntitle: 缺了摘要的规范\nversion: 1\neffective_on: 2026-01-01\nowner: user\n---\n正文\n' > "$B/norms/demo-bad.md"
+git -C "$B" add -A && git -C "$B" -c user.name=Demo -c user.email=demo@example.invalid commit -q -m 演示
+rd kb validate; echo "退出码 $?"
+```
+
+**预期**：多出一条"格式错误"，退出码 1。每一类怎么改见 [知识库](knowledge.md)。这时在网页的**知识**页应看到"需要整理 8 条"，点"去看哪些要改"可看到八类各一条。
+
+删掉样例再检查：
+
+```bash
+git -C "$B" rm -q resources/demo-old.md research/demo/r-aaaaaaaaaaaa.md internal/demo-link.md internal/demo-plan.md internal/demo-resource.md internal/demo-stale.md norms/demo-long-a.md norms/demo-long-b.md norms/demo-bad.md && git -C "$B" -c user.name=Demo -c user.email=demo@example.invalid commit -q -m 清理演示样例
+rd kb validate; echo "退出码 $?"
+```
+
+**预期**："知识库没有发现问题。"，退出码 0。（提交时会有几行 gitleaks 的扫描输出，是正常的密钥检查。）
+
+**在网页上看**（可选）：清掉样例后刷新，写着"没有发现要整理的地方。"。
+
+### 7. 带脚本的技能不会被执行
+
+先确认脚本有可执行位、标记文件还不存在：
+
+```bash
+test -x "$RAINDOWN_DEMO_HOME/brain/skills/hello/scripts/hello.sh" && test ! -e "$RAINDOWN_DEMO_HOME/state/skill-ran" && echo 准备好
+```
+
+走一遍会碰到它的每条路：读取、检索、检查、建一张指定这个技能的任务并让 bot 领取：
+
+```bash
+rd kb get skills/hello/scripts/hello.sh
+rd kb search hello
+rd kb validate
+rd task new 带技能的任务 --workspace=ws/demo --assignee=aa --skill=hello
+bun run demo bot aa --credential-file="$CRED_AA2" --once
+rd doctor
+test ! -e "$RAINDOWN_DEMO_HOME/state/skill-ran" && test -x "$RAINDOWN_DEMO_HOME/brain/skills/hello/scripts/hello.sh" && echo 没有执行
+```
+
+**预期**：`kb get` 的返回里有 `"note": "Raindown 不执行这个文件"`；最后输出"没有执行"：标记文件不存在、脚本仍有可执行位。（`rd doctor` 还会检查这台电脑上别的工具，和演示无关的提示不用管。）只在本次全新演示中，确认脚本仍是刚才看到的那一行写标记的命令后，可以自己运行它：`RAINDOWN_DEMO_HOME="$RAINDOWN_DEMO_HOME" sh "$RAINDOWN_DEMO_HOME/brain/skills/hello/scripts/hello.sh"`，再用 `test -e "$RAINDOWN_DEMO_HOME/state/skill-ran" && echo 脚本自己写了标记` 看；看完用 `rm "$RAINDOWN_DEMO_HOME/state/skill-ran"` 删掉。
+
+**在网页上看**（可选）：**知识**页点"技能"，点进 `hello`，"正文"里是技能说明；"技能里的其他文件"一节列出 `skills/hello/scripts/hello.sh`，并写着"Raindown 不会执行这些文件，角色需要时自己读"。
+
+### 8. 整理员：每周整理知识的规则真的跑起来
+
+`librarian` 只有"提知识修改"，带一条每周一 09:00 开只读整理任务的规则：
+
+```bash
+rd role show librarian
+```
+
+**预期**：能进项目 `ws/demo`、`ws/global`，另开的能力只有 `kb_propose`，规则 `weekly-tidy` 写着"每周一 09:00（在项目 ws/demo）……开一张只读的定时任务"。先确认没有未处理的整理任务，今天也没有开过这一条规则的任务，否则不会重复开。想亲眼看它到点开任务，把规则的时间改成两分钟之后（`<HH:MM>` 换成现在的时间加两分钟，24 小时制）：
+
+```bash
+cat > "$W/rules-now.yaml" <<EOF
+- id: weekly-tidy
+  when:
+    on: schedule
+    workspace: ws/demo
+    daily_at: "<HH:MM>"
+  if: { check: always }
+  then:
+    open: task
+    goal: 用 kb_search、kb_get 看 ws/demo 的知识，结合你能看到的最近通过验收的任务，发现断链、缺出处、过期或互相矛盾的条目时，用 kb_propose 提差异并附出处
+  per_day: 1
+EOF
+rd role edit librarian --automation-file "$W/rules-now.yaml"
+```
+
+到点后（最多再等半分钟）：
+
+```bash
+rd task list --workspace=ws/demo
+```
+
+**预期**：多出一张目标以"用 kb_search、kb_get 看 ws/demo 的知识"开头的任务，项目 `ws/demo`，`rd task show` 里有 `"readonly": true`；这是中枢按规则自己开的，没有用模型。再以整理员的凭据提一份差异：
+
+```bash
+bun run demo bot librarian --credential-file="$CRED_LIBRARIAN" --propose-norm
+rd suggestion list
+git -C "$RAINDOWN_DEMO_HOME/brain" status --short
+```
+
+**预期**：bot 打印"已提规范修改 sg-…"；`suggestion list` 里多一条提议人是 `librarian` 的"等你处理"；最后的 `status` 没有输出（批准之前知识库一个字没变）。整理员的产出只能是等你批的差异。
+
+**在网页上看**（可选）：**角色**页点进"知识整理员"，能力里是"提知识修改"，自动化一节列出当前规则（刚才改成了每天，网页只能看）。如果要保留这个目录，用 [知识库](knowledge.md) 里的每周规则保存为 `librarian-rules.yaml`，再运行 `rd role edit librarian --automation-file librarian-rules.yaml` 恢复每周一次。它提的差异出现在**知识**页的"待审的知识修改"里。
+
+### 9. 平静的一天
+
+在终端 3 运行 `echo "http://127.0.0.1:$RAINDOWN_DEMO_PORT/ui/reports/$(date +%F)"`，在已登录演示的浏览器里打开打印的地址。新目录的项目页可能还没有日报链接，这个地址能直接看今天到现在的统计。找“知识库：没有发现要整理的地方。”。审查任务达到每日上限时会有别的提醒，不能靠收件箱总数判断知识提醒。
+
+想同时验证零问题和只有旧问题的两天，不必等到明天，在代码目录运行：
+
+```bash
+bun test scripts/knowledge-e2e-quiet.test.ts
+```
+
+两项都应通过。它们在另建的临时目录里推进时间，验证这两种日子都没有知识提醒，新增问题只提醒一次。
+
+### 收尾
+
+终端 2 按 `Ctrl+C` 停靶子，终端 1 按 `Ctrl+C` 停中枢。在终端 3 运行 `lsof -nP -iTCP:"$RAINDOWN_DEMO_PORT" -iTCP:"$((RAINDOWN_DEMO_PORT+1))" -sTCP:LISTEN`，没有输出表示两个端口都已释放。确认终端 1 和 2 已退出后，可以删除本节用 mktemp 新建的整个临时文件夹（包含演示目录和旁边的临时文件），或者 `bun run demo reset --yes` 清空重来。
 
 ## 网络入口与叫醒
 
@@ -714,4 +1098,4 @@ rd role wake bot-n
 
 ### 收尾
 
-在终端 3、4、1 分别按 `Ctrl+C` 停掉仍在运行的 bot、靶子和中枢。演示目录在 `/tmp` 下，不用了可以直接删掉，或者 `bun run demo reset --yes` 清空重来。
+在终端 3、4、1 分别按 `Ctrl+C` 停掉仍在运行的 bot、靶子和中枢。确认终端 1 和 2 已退出后，可以删除本节用 mktemp 新建的整个临时文件夹（包含演示目录和旁边的临时文件），或者 `bun run demo reset --yes` 清空重来。

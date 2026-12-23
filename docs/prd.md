@@ -82,7 +82,7 @@
 | 给谁 | 工具 |
 |---|---|
 | 所有接单的角色 | `task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get` |
-| 按权限另开 | `task_propose`、`task_create`、`kb_propose`、`data_put`、`data_query` |
+| 按权限另开（共六项） | `task_propose`、`task_create`、`kb_propose`、`kb_research`、`data_put`、`data_query` |
 
 - 交结果、提问、报卡住、报失败都用 `raindown_report`，以状态区分。
 - 没有"记忆"工具、"聊天"工具，也没有给 agent 的"验收"工具。

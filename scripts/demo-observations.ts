@@ -1,5 +1,5 @@
 /**
- * 演示环境里"监测与分诊"的那一整套（add-observations-and-triage D19）：两个数据源、四个角色、三份交付约定，
+ * 演示环境里"监测与分诊"和"知识"的那一整套（add-observations-and-triage D19、add-reviewed-knowledge D17）：两个数据源、六个角色、三份交付约定、知识样例（见 `demo-knowledge.ts`），
  * 各角色的凭据和 `demo-feed` 的一把接入密钥，以及只记文件位置的 `state/demo-roles.env`。
  *
  * 建法：交付约定直接写进 `config/`；数据源、角色和凭据经中枢的官方入口建（临时起一个中枢，建完就停），
@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import {
   gitCommit,
   invokeOperation,
+  listPrincipals,
   type OpContext,
   operations,
   raindownAuthor,
@@ -20,19 +21,25 @@ import {
 import { credentialFilePath, type HubClock, runHub, sha256Hex } from '../packages/hub/src/index.ts'
 
 import { readTokenRegistry } from '../packages/hub/src/server/tokens.ts'
+import { GLOBAL_WS, knowledgeReady, LIBRARIAN_RULES, provisionKnowledge } from './demo-knowledge.ts'
 
 export const DEMO_WS = 'ws/demo'
 export const SITE_SOURCE = 'demo-site'
 export const FEED_SOURCE = 'demo-feed'
 export const ROLE_ENV_FILE = 'demo-roles.env'
 
-/** 四个演示角色：标识、给人看的名字、`demo-roles.env` 里的变量名。 */
+/** 六个演示角色：标识、给人看的名字、`demo-roles.env` 里的变量名。 */
 export const DEMO_ROLES = [
   { id: 'aa', name: '演示执行者', env: 'CRED_AA' },
   { id: 'triage-bot', name: '分诊助手', env: 'CRED_TRIAGE_BOT' },
   { id: 'reviewer', name: '审查助手', env: 'CRED_REVIEWER' },
   { id: 'feed-reader', name: '订阅读取员', env: 'CRED_FEED_READER' },
+  { id: 'researcher', name: '调研员', env: 'CRED_RESEARCHER' },
+  { id: 'librarian', name: '知识整理员', env: 'CRED_LIBRARIAN' },
 ] as const
+
+/** `aa` 和 `librarian` 要能提全局规范的修改，所以除了 `ws/demo` 还要进 `ws/global`。 */
+const KNOWLEDGE_WORKSPACES = [DEMO_WS, GLOBAL_WS]
 export const FEED_KEY_ENV = 'FEED_KEY_FILE'
 
 /** 靶子的端口：演示中枢端口加一。 */
@@ -127,9 +134,21 @@ function envText(home: string, files: Map<string, string>) {
   return `# 演示环境各角色的凭据文件位置（只有位置，没有凭据本身）。用法：. ${shellQuote(roleEnvPath(home))}\n${lines.join('\n')}\n`
 }
 
+/** `aa` 是否已有"提知识修改"和 `ws/global`（早先建的演示目录里 `aa` 是没有的）。 */
+async function aaHasKnowledgeAccess(home: string): Promise<boolean> {
+  const aa = (await listPrincipals(home)).entries.find((e) => e.ok && e.id === 'aa')
+  if (!aa?.ok) return false
+  return (
+    (aa.principal.can ?? []).includes('kb_propose') &&
+    KNOWLEDGE_WORKSPACES.every((w) => aa.principal.workspaces.includes(w))
+  )
+}
+
 export async function observationsReady(home: string, files?: Map<string, string>) {
   const known = files ?? (await existingFiles(home))
   return (
+    knowledgeReady(home) &&
+    (await aaHasKnowledgeAccess(home)) &&
     known.size === DEMO_ROLES.length + 1 &&
     [
       roleEnvPath(home),
@@ -216,13 +235,19 @@ export async function provisionObservations(home: string, port: number): Promise
       })
     }
     const roleInputs: Record<string, () => Promise<Record<string, unknown>>> = {
-      aa: async () => ({}),
+      aa: async () => ({ can: ['kb_propose'], workspace: KNOWLEDGE_WORKSPACES }),
       'triage-bot': async () => ({
         can: ['data_query', 'task_propose'],
         automation_file: await ruleFile('triage-bot', TRIAGE_RULES),
       }),
       reviewer: async () => ({ automation_file: await ruleFile('reviewer', REVIEW_RULES) }),
       'feed-reader': async () => ({ can: ['data_put', 'data_query'], reads_external: true }),
+      researcher: async () => ({ can: ['kb_research'], reads_external: true }),
+      librarian: async () => ({
+        can: ['kb_propose'],
+        workspace: KNOWLEDGE_WORKSPACES,
+        automation_file: await ruleFile('librarian', LIBRARIAN_RULES),
+      }),
     }
     for (const r of DEMO_ROLES) {
       if (existsSync(rolePath(home, r.id))) continue
@@ -234,6 +259,20 @@ export async function provisionObservations(home: string, port: number): Promise
         ...(await roleInputs[r.id]?.()),
       })
     }
+    // 早先建的演示目录里 `aa` 没有"提知识修改"：补上（只加不减）。
+    if (!(await aaHasKnowledgeAccess(home))) {
+      const aa = (await listPrincipals(home)).entries.find((e) => e.ok && e.id === 'aa')
+      if (aa?.ok) {
+        await step('config/principals/aa.yaml（加提知识修改）', 'role_edit', {
+          id: 'aa',
+          can: [...new Set([...(aa.principal.can ?? []), 'kb_propose'])],
+          workspace: [...new Set([...aa.principal.workspaces, ...KNOWLEDGE_WORKSPACES])],
+        })
+      }
+    }
+    const knowledge = await provisionKnowledge(home)
+    if (!knowledge.ok) throw new Error(`知识样例：${knowledge.message}`)
+    created.push(...knowledge.created)
     if (!existsSync(sourcePath(home, FEED_SOURCE))) {
       await step(`config/sources/${FEED_SOURCE}.yaml`, 'source_add', {
         id: FEED_SOURCE,
