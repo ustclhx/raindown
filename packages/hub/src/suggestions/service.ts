@@ -771,11 +771,16 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
         }
       }
       let replacing = false
+      // 取代时沿用旧建议"要亲自看"的要求：角色只能更严，不能靠重提一条去掉（add-auto-accept D2）。
+      let ownerSignOff = req.task.owner_sign_off
       if (req.replaces !== undefined) {
         const old = ledger.getSuggestion(req.replaces)
         if (!old || !roleSees(me, old) || old.workspace !== req.workspace) return hidden()
         if (old.state !== 'pending') return closed()
         replacing = true
+        if (old.payload.kind === 'task' && old.payload.task.owner_sign_off === true) {
+          ownerSignOff = true
+        }
       }
       // 每角色每项目最多 20 条待批；取代按净增量（旧的同时关掉）。
       if (
@@ -806,9 +811,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
           goal,
           ...(req.task.deliverable === undefined ? {} : { deliverable: req.task.deliverable }),
           ...(req.task.assignee === undefined ? {} : { assignee: req.task.assignee }),
-          ...(req.task.owner_sign_off === undefined
-            ? {}
-            : { owner_sign_off: req.task.owner_sign_off }),
+          ...(ownerSignOff === undefined ? {} : { owner_sign_off: ownerSignOff }),
         },
         why,
         touches: req.touches,

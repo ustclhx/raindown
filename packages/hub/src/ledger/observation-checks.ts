@@ -550,14 +550,29 @@ export function createObservationChecks(q: {
           return actorMismatch(draft.type, draft.actor, `role:${p.by}`)
         if (get('SELECT 1 FROM suggestions WHERE id = ?', p.id)) return invalid('建议编号已存在')
         if (p.replaces !== undefined) {
-          const old = get<{ workspace: string; by_role: string; state: string; kind: string }>(
-            'SELECT workspace, by_role, state, kind FROM suggestions WHERE id = ?',
+          const old = get<{
+            workspace: string
+            by_role: string
+            state: string
+            kind: string
+            payload_json: string
+          }>(
+            'SELECT workspace, by_role, state, kind, payload_json FROM suggestions WHERE id = ?',
             p.replaces,
           )
           if (old?.state !== 'pending' || old.workspace !== p.workspace || old.by_role !== p.by) {
             return invalid('只能取代同一项目里自己还没处理的建议')
           }
           if (old.kind !== p.kind) return invalid('只能取代同一种建议')
+          // 旧建议要求亲自看的，取代它的那条不能去掉（add-auto-accept D2）。
+          if (
+            p.kind === 'task' &&
+            p.task.owner_sign_off !== true &&
+            (JSON.parse(old.payload_json) as Extract<SuggestionCreated, { kind: 'task' }>).task
+              .owner_sign_off === true
+          ) {
+            return invalid('原来的建议要求亲自看，取代它的建议不能去掉这一条')
+          }
         }
         return null
       }

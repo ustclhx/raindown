@@ -78,8 +78,9 @@ export const taskProposeOp = defineOperation({
       .optional()
       .meta({ description: '取代自己之前一条还没处理的建议（填它的编号）' }),
   }),
+  // 建议只能由角色提（本人提返回 403），命令行不生成命令。
+  roleOnly: true,
   positional: ['goal'],
-  cliFlags: { owner_sign_off: 'sign-off' },
   run: async (
     input: {
       workspace: string

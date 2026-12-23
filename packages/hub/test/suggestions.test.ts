@@ -738,6 +738,33 @@ describe('建议转成任务不丢"要不要亲自看"（add-auto-accept D3）',
     expect(contractOf(e, r.body.data.effect.task)).toBe(true)
   })
 
+  test('角色取代自己的建议时去不掉：没写也沿用旧的要求，连着取代两次也一样；账本单独拒绝', async () => {
+    const e = await setup()
+    const first = await proposed(e, TRIAGE, { task: { goal: GOAL, owner_sign_off: true } })
+    const second = await proposed(e, TRIAGE, { task: { goal: '换个说法' }, replaces: first })
+    const third = await proposed(e, TRIAGE, { task: { goal: '再换个说法' }, replaces: second })
+    const r = await approve(e, third, { fingerprint: await fingerprint(e, third) })
+    expect(contractOf(e, r.body.data.effect.task)).toBe(true)
+
+    const kept = await proposed(e, TRIAGE, { task: { goal: GOAL, owner_sign_off: true } })
+    const payload = e.store.getSuggestion(kept)?.payload as { task: object; by: string }
+    const seq = e.store.seq()
+    const swap = (task: object) =>
+      e.store.appendMany(
+        [
+          {
+            type: 'suggestion.created',
+            workspace: WS,
+            payload: { ...payload, id: 'sg-00000000abcd', task, replaces: kept },
+          } as unknown as EventInput,
+        ],
+        { actor: `role:${payload.by}` },
+      )
+    const r2 = swap({ goal: GOAL })
+    expect(r2.ok ? null : r2.error.message).toContain('不能去掉这一条')
+    expect(e.store.seq()).toBe(seq)
+  })
+
   test('提议里没要求的：你能加上，进指纹；不加就是查过就完成', async () => {
     const e = await setup()
     const id = await proposed(e)
