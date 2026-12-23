@@ -11,6 +11,7 @@ import {
 import { fixedOf } from '../../core/test/fixtures/outcome-events.ts'
 import { createAutomation } from '../src/automation/index.ts'
 import { createSourceService } from '../src/data/sources.ts'
+import { sourceNamesOf } from '../src/outcomes/present.ts'
 import { createOutcomePreview } from '../src/outcomes/preview.ts'
 import { triageRule } from './automation-fixtures.ts'
 import { seedOutcome } from './outcome-seed.ts'
@@ -81,6 +82,7 @@ async function setup(): Promise<Ctx> {
       outcomes: {
         preview: createOutcomePreview({ home: e.home, ledger: e.store }),
         reportTime: () => '08:30',
+        names: () => sourceNamesOf(e.home),
       },
     }),
   })
@@ -117,7 +119,7 @@ describe('项目页顶部', () => {
     const p = await page(c, PROJECT)
     expect(p.status).toBe(200)
     expect(p.text).toContain(
-      '首页加缓存：site的失败比例不超过 2%（现在约 5%）。观察 12 月 22 日这一天，至少 100 次。',
+      '首页加缓存：数据源 site 的失败比例不超过 2%（现在约 5%）。观察 12 月 22 日这一天，至少 100 次。',
     )
     expect(p.text).toContain('下次判定：12 月 23 日 08:30。')
     expect(p.text).toContain('已记下 0/1 天')
@@ -267,6 +269,20 @@ describe('三种结论、补判、截断', () => {
     expect(p.html).not.toContain('data-verdict="late"')
   })
 
+  test('项目页"成效"一节的顺序：在测的、没能生效的、等着定下口径的，最后才是最近判定的', async () => {
+    const c = await setup()
+    await three(c)
+    await c.o.decision('internal/decisions/nosrc', {
+      title: '没有数据源的决策',
+      measure: failRate({ source: 'nope' }),
+      judge_on: dec(30),
+    })
+    const p = await page(c, PROJECT)
+    const at = (marker: string) => p.html.indexOf(marker)
+    expect(at('data-list="unfixable"')).toBeGreaterThan(-1)
+    expect(at('data-list="judged"')).toBeGreaterThan(at('data-list="unfixable"'))
+  })
+
   test('日报页"成效"一小节：三份都列，链到成效页；没有成效的旧日报没有这一节', async () => {
     const c = await setup()
     await three(c)
@@ -314,7 +330,7 @@ describe('三种结论、补判、截断', () => {
     // 两条都在：新的在测（目标 5%、23 日观察），旧的截断（目标 2%、22 日观察）。
     expect(p.text).toContain('不超过 5%（现在约 5%）。观察 12 月 23 日这一天')
     expect(p.text).toContain(
-      '原来的度量：site的失败比例不超过 2%（现在约 5%）。观察 12 月 22 日这一天',
+      '原来的度量：数据源 site 的失败比例不超过 2%（现在约 5%）。观察 12 月 22 日这一天',
     )
     expect(p.text).toContain('观察期中途改了度量，原来那份到此为止。')
     expect(linkTo(p.html, /^\/ui\/outcomes\//).sort()).toEqual(
@@ -324,6 +340,12 @@ describe('三种结论、补判、截断', () => {
     expect(o.text).toContain('不超过 2%')
     expect(o.text).not.toContain('不超过 5%')
     expect(o.text).toContain('证据不足')
+    // 那天是截断：写"停止检查 12 月 22 日"，不列早已不作数的判定日，也不写"判出"。
+    expect(o.text).toContain('停止检查 12 月 22 日')
+    expect(o.text).not.toContain('判定日')
+    expect(o.text).not.toContain('判出')
+    // 大标题已是决策标题，度量一节那句不再重复标题。
+    expect(o.text).toContain('度量 数据源 site 的失败比例不超过 2%')
   })
 
   test('证据不足的说法：12 月 22 日 14:00 到 16:00 没有数据', async () => {

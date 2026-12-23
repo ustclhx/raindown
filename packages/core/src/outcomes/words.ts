@@ -82,7 +82,7 @@ export function percentWords(percent: number): string {
 
 const OP_WORDS = { gt: '大于', gte: '不小于', lt: '小于', lte: '不大于' } as const
 
-/** 一份度量写成一句话。`sourceName` 是数据源的显示名；`kind` 是采集方式（探测的数值是用时）。 */
+/** 一份度量写成一句话。`sourceName` 是数据源的显示名（数据源已删、取不到时用标识）；`kind` 是采集方式（探测的数值是用时）。 */
 export function measureSentence(o: {
   title: string
   sourceName: string
@@ -91,7 +91,9 @@ export function measureSentence(o: {
   judge_on: string
 }): string {
   const m = o.measure
-  const who = m.subject === undefined ? o.sourceName : `${o.sourceName}（对象 ${m.subject}）`
+  // 名字以英文或数字结尾时（取不到显示名、用标识的时候常见）和后面的中文之间留一个空格。
+  const name = /[A-Za-z0-9]$/.test(o.sourceName) ? `${o.sourceName} ` : o.sourceName
+  const who = m.subject === undefined ? name : `${o.sourceName}（对象 ${m.subject}）`
   let what: string
   if (m.metric === 'fail_rate' || m.threshold === undefined) {
     what = `${who}的失败比例`
@@ -290,6 +292,9 @@ export function unfixableWords(
   return words[u.reason]()
 }
 
+/** 中途截断的那一天的叫法：那天停止检查，原来的判定日不再作数。 */
+export const CUT_ON_LABEL = '停止检查'
+
 /** 列表里的状态小标：在测，或已判的结论（截断的写明原因）。 */
 function stateLabel(o: OutcomeSummaryView): string {
   if (o.verdict === undefined) return '在测'
@@ -302,7 +307,11 @@ export const EMPTY_LIST_TEXT =
   '没有符合条件的成效记录。若用了 --workspace 或 --state，请核对项目和状态，或去掉筛选再看全部。若全部项目都没有记录，请给已批准的决策写上度量，下一次算日报时定下。'
 
 export function outcomeListWords(o: OutcomeSummaryView): string {
-  return `${o.id}（${o.workspace}，${stateLabel(o)}）\n  ${o.measure}\n  判定日 ${dateWords(o.judge_on)}，${o.summary}`
+  const when =
+    o.cut !== undefined && o.judged_on !== undefined
+      ? `${dateWords(o.judged_on)}${CUT_ON_LABEL}`
+      : `判定日 ${dateWords(o.judge_on)}`
+  return `${o.id}（${o.workspace}，${stateLabel(o)}）\n  ${o.measure}\n  ${when}，${o.summary}`
 }
 
 /** 逐天一行。 */
@@ -317,12 +326,21 @@ export function outcomeDetailWords(o: OutcomesShowData): string {
   return [
     o.state === 'pending' ? `在测：${o.summary}` : o.summary,
     o.measure,
-    `${o.id}（${o.workspace}）定下于 ${dateWords(o.fixed_on)}，判定日 ${dateWords(o.judge_on)}${
-      o.judged_on === undefined ? '' : `，${dateWords(o.judged_on)}判出`
-    }${o.late ? '（补判）' : ''}。`,
-    `合计：算数 ${o.counted} 次，坏 ${o.bad} 次，没测成 ${o.unknown} 次${
-      o.ratio === null ? '' : `，坏的比例 ${o.ratio}`
+    `${o.id}（${o.workspace}）定下于 ${dateWords(o.fixed_on)}，${
+      o.cut !== undefined && o.judged_on !== undefined
+        ? `${dateWords(o.judged_on)}${CUT_ON_LABEL}`
+        : `判定日 ${dateWords(o.judge_on)}${
+            o.judged_on === undefined ? '' : `，${dateWords(o.judged_on)}判出`
+          }${o.late ? '（补判）' : ''}`
     }。`,
+    // 一天都没记下时不列合计：占位的 0 不是测出来的。
+    ...(o.days.some((d) => d.recorded)
+      ? [
+          `合计：算数 ${o.counted} 次，坏 ${o.bad} 次，没测成 ${o.unknown} 次${
+            o.ratio === null ? '' : `，坏的比例 ${o.ratio}`
+          }。`,
+        ]
+      : []),
     '观察期每一天：',
     ...o.days.map(dayLine),
     ...(o.tasks.length > 0

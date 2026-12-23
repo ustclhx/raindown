@@ -107,7 +107,7 @@ export interface UiAppDeps {
    * 决策成效（add-decision-outcomes 第 7 节）：成效页、项目页顶部、任务页两节、日报页一节。按当前决策现算的部分
    * 与每天算日报的钟点由中枢给；需要同时提供 `delivery`；未提供时成效页不挂载，其他页不显示成效。
    */
-  outcomes?: Pick<OutcomePagesDeps, 'preview' | 'reportTime'>
+  outcomes?: Pick<OutcomePagesDeps, 'preview' | 'reportTime' | 'names'>
 }
 
 const uiActRequest = z.strictObject({

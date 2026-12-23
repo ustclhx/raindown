@@ -83,6 +83,7 @@ export {
 } from './outcomes/tally.ts'
 export { outcomeView } from './outcomes/view.ts'
 export {
+  CUT_ON_LABEL,
   CUT_REASON_WORDS,
   dateWords,
   dayWords,

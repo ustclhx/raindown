@@ -72,6 +72,7 @@ import {
 import { createExistingPrReactor, type ExistingPrLookup } from '../nodes/existing-pr.ts'
 import { createNodeProtocol, type NodeProtocol } from '../nodes/protocol.ts'
 import { roleIsolationFromHome } from '../nodes/role-isolation.ts'
+import { sourceNamesOf } from '../outcomes/present.ts'
 import { createOutcomePreview } from '../outcomes/preview.ts'
 import { createOutcomeRoutes } from '../outcomes/routes.ts'
 import { createPolicyRoutes } from '../policy/routes.ts'
@@ -650,7 +651,10 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         ...(probes ? [{ path: '/', app: createProbeRoutes(probes) }] : []),
         ...(reports ? [{ path: '/', app: createReportRoutes(reports) }] : []),
         // 查看成效（add-decision-outcomes 第 6 节）：只给本人。
-        { path: '/', app: createOutcomeRoutes(ledger) },
+        {
+          path: '/',
+          app: createOutcomeRoutes(ledger, { names: () => sourceNamesOf(options.home) }),
+        },
         {
           path: '/',
           app: createWorkerReportRoutes({ ledger, delivery, now: () => clock.now() }),
@@ -751,6 +755,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
             outcomes: {
               preview: createOutcomePreview({ home: options.home, ledger }),
               reportTime: () => inboxCadence(inbox?.config() ?? EMPTY_INBOX_CONFIG).digest_time,
+              names: () => sourceNamesOf(options.home),
             },
           }),
         },

@@ -1,5 +1,6 @@
 /** @jsxImportSource hono/jsx */
 import {
+  CUT_ON_LABEL,
   CUT_REASON_WORDS,
   dateWords,
   type OutcomeSummaryView,
@@ -126,23 +127,6 @@ export const ProjectOutcomes: FC<{ model: ProjectOutcomesModel }> = ({ model }) 
           </ul>
         </>
       ) : null}
-      {model.judged.length > 0 ? (
-        <>
-          <h3>最近判定的</h3>
-          <ul class="samples" data-list="judged">
-            {model.judged.map((o) => (
-              <li data-outcome={o.id} data-verdict={o.verdict}>
-                <VerdictTag o={o} /> <a href={outcomePagePath(o.id)}>{o.title}</a>
-                <span class="meta">{afterTag(o)}</span>
-                <span class="meta">
-                  {o.cut ? '原来的度量：' : '度量：'}
-                  {webWording(withoutTitle(o))}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </>
-      ) : null}
       {unreadable ? (
         <p class="help" data-unfixable="unknown">
           现在读不到知识库或数据源设置，不知道有没有没能生效的度量。稍后刷新再看。
@@ -169,6 +153,23 @@ export const ProjectOutcomes: FC<{ model: ProjectOutcomesModel }> = ({ model }) 
               <li data-decision={l.decision}>
                 <DecisionTitle line={l} />
                 <span class="meta">{model.fixWhen}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {model.judged.length > 0 ? (
+        <>
+          <h3>最近判定的</h3>
+          <ul class="samples" data-list="judged">
+            {model.judged.map((o) => (
+              <li data-outcome={o.id} data-verdict={o.verdict}>
+                <VerdictTag o={o} /> <a href={outcomePagePath(o.id)}>{o.title}</a>
+                <span class="meta">{afterTag(o)}</span>
+                <span class="meta">
+                  {o.cut ? '原来的度量：' : '度量：'}
+                  {webWording(withoutTitle(o))}
+                </span>
               </li>
             ))}
           </ul>
@@ -258,13 +259,23 @@ export const OutcomePage: FC<{ model: OutcomePageModel }> = ({ model }) => {
 
           <section data-section="measure">
             <h2>度量</h2>
-            <p>{webWording(o.measure)}</p>
+            <p>{webWording(withoutTitle(o))}</p>
             <dl>
               <dt>定下口径</dt>
               <dd>{dateWords(o.fixed_on)}</dd>
-              <dt>判定日</dt>
-              <dd>{dateWords(o.judge_on)}</dd>
-              {o.judged_on ? (
+              {o.cut && o.judged_on ? (
+                // 中途截断：那天停下了，原来的判定日不再作数，不列。
+                <>
+                  <dt>{CUT_ON_LABEL}</dt>
+                  <dd>{dateWords(o.judged_on)}</dd>
+                </>
+              ) : (
+                <>
+                  <dt>判定日</dt>
+                  <dd>{dateWords(o.judge_on)}</dd>
+                </>
+              )}
+              {o.judged_on && !o.cut ? (
                 <>
                   <dt>判出</dt>
                   <dd>

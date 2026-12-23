@@ -14,7 +14,7 @@ import type { Hono } from 'hono'
 import { html } from 'hono/html'
 import { localDate } from '../inbox/cadence.ts'
 import type { LedgerStore, OutcomeRecord } from '../ledger/store.ts'
-import { detailOf, summaryOf } from '../outcomes/present.ts'
+import { detailOf, type SourceNames, summaryOf } from '../outcomes/present.ts'
 import type { OutcomePreview } from '../outcomes/preview.ts'
 import { nextBatchAt } from '../outcomes/preview.ts'
 import { redactDeep } from '../secrets/redactor.ts'
@@ -48,6 +48,8 @@ export interface OutcomePagesDeps {
   preview: OutcomePreview
   /** 每天算日报的钟点 `HH:MM`（收件箱配置的摘要时间）。 */
   reportTime: () => string
+  /** 数据源显示名（度量那句用）；数据源已删时句子里用标识。 */
+  names: () => Promise<SourceNames>
   registeredSecrets: RegisteredSecrets
   now: () => number
 }
@@ -70,7 +72,9 @@ export function createOutcomePages(deps: OutcomePagesDeps) {
   const { ledger } = deps
   const hide = (text: string) => hideSecrets(text, deps.registeredSecrets)
   const hideDeep = <T,>(value: T): T => redactDeep(value, hide)
-  const summary = (r: OutcomeRecord) => summaryOf(r, ledger.talliesOf(r.record))
+  /** 任务页、日报页只用结论那句和标题，不用度量那句，不读数据源目录。 */
+  const summary = (r: OutcomeRecord, names?: SourceNames) =>
+    summaryOf(r, ledger.talliesOf(r.record), names)
 
   /** 在测的下一次判定：判定日在下一次算日报之后就是判定日，否则是下一次算日报（停过机、还没补判的）。 */
   const nextJudge = (judgeOn: string): string => {
@@ -88,9 +92,10 @@ export function createOutcomePages(deps: OutcomePagesDeps) {
         .slice(0, RECENT_JUDGED)
       const time = deps.reportTime()
       const preview = await deps.preview.project(workspace, deps.now(), time)
+      const names = await deps.names()
       return hideDeep({
-        pending: pending.map((r) => ({ view: summary(r), next: nextJudge(r.judge_on) })),
-        judged: judged.map(summary),
+        pending: pending.map((r) => ({ view: summary(r, names), next: nextJudge(r.judge_on) })),
+        judged: judged.map((r) => summary(r, names)),
         unfixable: preview.unfixable,
         toFix: preview.toFix,
         fixWhen: fixWhenWords(preview.next.date, preview.next.time),
@@ -120,7 +125,7 @@ export function createOutcomePages(deps: OutcomePagesDeps) {
       const outcomes = ledger
         .outcomesByWorkspace(task.workspace)
         .filter((r) => r.fixed.tasks.includes(task.id))
-        .map(summary)
+        .map((r) => summary(r))
       return hideDeep({ suggestions, outcomes })
     },
 
@@ -140,7 +145,7 @@ export function createOutcomePages(deps: OutcomePagesDeps) {
         const id = c.req.param('id')
         const rec = OUTCOME_RECORD_RE.test(id) ? ledger.outcomeById(id) : null
         if (!rec) return c.html(html`<!doctype html>${<OutcomeNotFoundPage />}`, 404)
-        const detail = detailOf(rec, ledger.talliesOf(rec.record))
+        const detail = detailOf(rec, ledger.talliesOf(rec.record), await deps.names())
         const model = hideDeep({
           detail,
           decision: await deps.preview.decision(rec.decision),
