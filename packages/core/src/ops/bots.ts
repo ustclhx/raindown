@@ -97,7 +97,7 @@ function describeOverview(o: BotDetail, now: number): string {
     `状态：${botStatusText(o, now)}`,
     o.head === null
       ? '还没有存下任何一版'
-      : `存了 ${o.head.files} 个文件，共 ${sizeText(o.head.bytes)}；最近一次有改动是${botAgoText(o.head.at, now)}（${localMinute(o.head.at)}）`,
+      : `存了 ${o.head.files} 个文件，共 ${sizeText(o.head.bytes)}；最近一次有改动：${botAgoText(o.head.at, now)}（${localMinute(o.head.at)}）`,
     ...o.files.map((f) => `  ${plain(f.path)}（${sizeText(f.bytes)}）`),
     ...(skipped.length > 0 ? ['没收的：', ...skipped.map(skipLine)] : []),
   ].join('\n')
