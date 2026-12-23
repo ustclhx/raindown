@@ -45,6 +45,7 @@ import {
   roleSandboxSetting,
   type TaskCost,
   type TaskResult,
+  unusableRoleText,
   writablePaths,
 } from '@raindown/core'
 import { z } from 'zod'
@@ -562,12 +563,7 @@ async function defaultResolveRole(home: string, name: string): Promise<Result<Ro
   if (!loaded.ok) return loaded
   const role = loaded.data.roles.find((r) => r.name === name)
   if (role) return ok(role)
-  const issue = loaded.data.errors.find((e) => e.file.endsWith(`${name}.yaml`))
-  return fail(
-    'failure',
-    'unknown_role',
-    issue ? `执行配置 ${name} 不合法：${issue.message}` : `没有执行配置 ${name}`,
-  )
+  return fail('failure', 'unknown_role', unusableRoleText(name, loaded.data.errors))
 }
 
 let sdkQuery: ClaudeQueryFn | undefined

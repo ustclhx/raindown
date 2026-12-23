@@ -93,7 +93,7 @@
 - **THEN** 任务固定了 `general` 约定，交结果表单有"产出在哪"（标为必填）和"证据线索"两项
 
 ### Requirement: 约定的体检
-`raindown doctor` SHALL 逐个加载 `config/deliverables/` 下的约定，报告不合法的文件及原因。
+`raindown doctor` SHALL 逐个加载 `config/deliverables/` 下的约定，报告不合法的文件及原因；文件在但写坏时 MUST NOT 说它不存在，也 MUST NOT 建议用 `raindown init` 补齐（`init` 不改已有文件）。写坏的细节只给使用者本人；角色用写坏的约定建任务时，得到的回答与约定不存在相同。
 
 #### Scenario: 一份约定写错
 - **WHEN** 某份约定的检查参数不合法，另一份约定合法

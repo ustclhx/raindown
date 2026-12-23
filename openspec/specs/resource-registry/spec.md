@@ -60,7 +60,7 @@
 - **THEN** 返回 `workspace_exists`，原文件逐字节不变
 
 ### Requirement: 手写项目文件的问题说明
-`config/workspaces/` 下的文件写错时，`raindown doctor` 与使用者本人运行的 `raindown ws list` SHALL 写出是哪个文件、哪一项、怎么改，说明为中文，MUST NOT 出现校验库或 YAML 解析器的英文原文。其他身份列项目时 MUST NOT 看到这些问题。
+`config/workspaces/` 下的文件写错时，`raindown doctor` 与使用者本人运行的 `raindown ws list` SHALL 写出是哪个文件、哪一项、怎么改，说明为中文，MUST NOT 出现校验库或 YAML 解析器的英文原文。其他身份列项目时 MUST NOT 看到这些问题。使用者本人在写坏的项目里建任务、角色或数据源时，SHALL 被告知是哪个设置文件写坏了、改好就能用，MUST NOT 说项目不存在；其他身份得到的回答与项目不存在相同。
 
 #### Scenario: 种类写错
 - **WHEN** 手写的项目文件里 `kind: team`

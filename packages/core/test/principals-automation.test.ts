@@ -263,7 +263,7 @@ test('doctor 指出手改出配置不当的规则是哪个角色哪一条哪一�
   const report = checksOf(await runDoctor(home, 'RAINDOWN_HOME', doctorOptions(home)))
   const check = report.find((c) => c.id === 'principal.tb.automation')
   expect(check?.ok).toBe(false)
-  expect(check?.message.includes('automation.0')).toBe(true)
+  expect(check?.message).toContain('automation 第 1 项的 ')
   writeFileSync(file('tb'), stringify({ ...BASE, owner: 'user', can: [], automation: [rule()] }))
   const fixed = checksOf(await runDoctor(home, 'RAINDOWN_HOME', doctorOptions(home)))
   expect(fixed.find((c) => c.id === 'principal.tb.automation')?.ok).toBe(true)

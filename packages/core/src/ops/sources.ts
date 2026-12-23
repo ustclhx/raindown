@@ -11,6 +11,7 @@ import { hubTokenId } from '../ledger/protocol.ts'
 import { fail, ok } from '../result.ts'
 import { LOCAL_REASON_TEXT } from '../sources/samples.ts'
 import { type SourceFile, sourceId } from '../sources/schema.ts'
+import { problemsText } from '../validation-issue.ts'
 import { defineOperation, type OpContext, requireUser } from './operation.ts'
 
 /**
@@ -42,7 +43,7 @@ function stateText(status: SourceSummary['status']): string {
 
 const summaryLine = (s: SourceSummary) =>
   s.name === null
-    ? `${s.id}  文件有问题：${s.problems.map((p) => (p.path ? `${p.path} ${p.message}` : p.message)).join('；')}`
+    ? `${s.id}  文件有问题：${problemsText(s.problems)}`
     : `${s.id}  ${s.name}  ${s.workspace}  ${s.origin === 'external' ? '外部' : '内部'}  ${s.kind === 'probe' ? '探测' : '推送'}  ${stateText(s.status)}`
 
 function describeSource(id: string, s: SourceFile): string {
@@ -63,7 +64,7 @@ const describeDetail = (d: SourceDetailData) =>
   [
     d.source
       ? describeSource(d.id, d.source)
-      : `${d.id}  文件 ${d.file} 有问题：${d.problems.map((p) => (p.path ? `${p.path} ${p.message}` : p.message)).join('；')}`,
+      : `${d.id}  文件 ${d.file} 有问题：${problemsText(d.problems)}`,
     d.status ? `  状态：${stateText(d.status)}` : '',
     d.keys.length > 0
       ? `  接入密钥：${d.keys.map((k) => `${k.id}${k.revoked_at ? '（已撤销）' : ''}${k.note ? ` ${k.note}` : ''}`).join('、')}`

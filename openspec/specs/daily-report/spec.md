@@ -53,7 +53,7 @@
 - **THEN** 第一天的日报条目列出这条建议的标题并推送；第二天不再为它生成日报条目，这条建议仍开着
 
 ### Requirement: 在哪看
-日报 SHALL 能在网页 `/ui/reports/<日期>`（从项目列表顶部的"日报"和项目页进入，按项目分节，可翻前一天后一天）和 `raindown report show [--date]` 看到；`--today` 现算今天到此刻为止的内容（不记账本）。日报只给使用者本人。
+日报 SHALL 能在网页 `/ui/reports/<日期>`（从项目列表顶部的"日报"和项目页进入，按项目分节，可翻前一天后一天）和 `raindown report show [--date]` 看到；`--today` 现算今天到此刻为止的内容（不记账本）。那一天没有日报时，SHALL 写现在实际设的算日报时间，不写死缺省值。日报只给使用者本人。
 
 #### Scenario: 看今天到现在
 - **WHEN** 使用者执行 `raindown report show --today`

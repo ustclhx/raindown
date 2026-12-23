@@ -4,6 +4,7 @@ import { join, relative } from 'node:path'
 import { parse, YAMLParseError } from 'yaml'
 import { raindownPaths } from './home.ts'
 import { fail, ok, type Result } from './result.ts'
+import { WORKSPACE_ID_RE } from './schema/common.ts'
 import { defaultGithubConfig, type GithubConfig } from './schema/github.ts'
 import { workspaceSchema } from './schema/workspace.ts'
 import { formatZodIssues, type ValidationIssue } from './validation-issue.ts'
@@ -48,6 +49,41 @@ export const CREATE_WORKSPACE_HINT =
   '用 raindown ws list 看现在有哪些项目；要新建，用 raindown ws create 或打开网页的“项目”页'
 export const missingWorkspaceText = (refs: string) =>
   `项目不存在：${refs}。${CREATE_WORKSPACE_HINT}`
+
+/**
+ * 读不出来的项目 `ref` 是不是因为设置文件写坏了：文件还在就返回它相对数据目录的路径，真的没有返回 null。
+ * 只对没在已登记项目里的 `ref` 问。
+ */
+export function brokenWorkspaceFile(home: string, ref: string): string | null {
+  const id = ref.replace(/^ws\//, '')
+  if (!WORKSPACE_ID_RE.test(id)) return null
+  for (const ext of ['yaml', 'yml']) {
+    const path = join(raindownPaths(home).workspaces, `${id}.${ext}`)
+    if (existsSync(path)) return relative(home, path)
+  }
+  return null
+}
+
+/** 写坏的设置文件怎么办：改好它，不用新建、也不用改引用它的地方。只给使用者本人看。 */
+export const brokenFileText = (what: string, file: string) =>
+  `${what}的设置文件写坏了，改好 ${file} 就能用，不用新建；哪里写坏了，运行 raindown doctor 看`
+
+/** 本人写到用不了的项目时的说明：真的没有的说"不存在"，设置文件写坏的说改哪个文件。 */
+export function unusableWorkspaceText(home: string, refs: readonly string[]): string {
+  const broken = refs.flatMap((ref) => {
+    const file = brokenWorkspaceFile(home, ref)
+    return file === null ? [] : [{ ref, file }]
+  })
+  const absent = refs.filter((ref) => !broken.some((b) => b.ref === ref))
+  return [
+    ...broken.map((b) => brokenFileText(`项目 ${b.ref} `, b.file)),
+    ...(absent.length > 0 ? [missingWorkspaceText(absent.join('、'))] : []),
+  ].join('；')
+}
+
+/** 同上，按是不是本人决定说多细：别的身份看不到项目文件写坏了，一律只说"不存在"。 */
+export const workspaceProblemText = (home: string, ref: string, owner: boolean) =>
+  owner ? unusableWorkspaceText(home, [ref]) : missingWorkspaceText(ref)
 
 /**
  * 读取 `config/workspaces/*.yaml`（resource-registry）。目录不存在时只返回 `ws/global`；
@@ -130,7 +166,7 @@ function workspaceSetOf(
     }
     const parsed = workspaceSchema.safeParse(data)
     if (!parsed.success) {
-      issues.push(...formatZodIssues(parsed.error.issues, data, { file }))
+      issues.push(...formatZodIssues(parsed.error.issues, data, { file, schema: workspaceSchema }))
       continue
     }
     const ws = parsed.data

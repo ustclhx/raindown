@@ -1,4 +1,10 @@
-import { loadRoles, type Role, roleIsolationTarget, type ValidationIssue } from '@raindown/core'
+import {
+  issueText,
+  loadRoles,
+  type Role,
+  roleIsolationTarget,
+  type ValidationIssue,
+} from '@raindown/core'
 import type { RoleIsolationSource } from './service.ts'
 
 /** 角色缓存的有效期：派送时最多使用这么久之前读到的角色配置（节点侧兜底以节点读到的配置为准）。 */
@@ -27,9 +33,7 @@ export function roleIsolationFromHome(
     },
     problem(name) {
       const file = `config/roles/${name}.yaml`
-      const issues = errors
-        .filter((e) => e.file === file)
-        .map((e) => `${e.file}${e.field ? `：${e.field}` : ''}：${e.message}`)
+      const issues = errors.filter((e) => e.file === file).map((e) => `${e.file}：${issueText(e)}`)
       if (loadError) issues.push(`读取 config/roles/ 失败：${loadError}`)
       return issues.length ? issues.join('；') : undefined
     },

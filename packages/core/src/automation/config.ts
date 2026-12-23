@@ -5,7 +5,8 @@ import type { PinnedDeliverable } from '../deliverables/types.ts'
 import { type MisconfiguredCode, ruleOwnerProblem } from '../principals/permits.ts'
 import { type Capability, type PrincipalKind, quotedCapability } from '../principals/types.ts'
 import type { Result } from '../result.ts'
-import { readSourceSync, type SourceRead } from '../sources/load.ts'
+import { readSourceSync, type SourceRead, sourceFilePath } from '../sources/load.ts'
+import { brokenFileText } from '../workspaces.ts'
 import { type AutomationRule, impossibleConditionProblem, ruleDeliverable } from './schema.ts'
 
 /**
@@ -37,6 +38,8 @@ export interface RuleProblem {
   path: string
   message: string
   code: MisconfiguredCode
+  /** 规则本身没写错，是它引用的这些文件写坏了（相对数据目录的路径）。 */
+  blocked_by?: string[]
 }
 
 /** 问题码给人看的一句话（收件箱条目与 doctor 用）。 */
@@ -48,7 +51,7 @@ export const MISCONFIGURED_TEXT: Readonly<Record<MisconfiguredCode, string>> = {
   source_not_in_scope: '规则引用的数据源不在这个角色能进的项目里',
   source_invalid: '规则引用的数据源文件有问题',
   workspace_not_allowed: '定时规则写的项目不在这个角色能进的项目里',
-  deliverable_missing: '规则用的交付约定不存在或有问题',
+  deliverable_missing: '规则用的交付约定没有了，或者文件写坏了',
   deliverable_has_hub_probe: '审查规则用的交付约定里有自动检查，审查任务不能用这种约定',
   deliverable_probe_invalid:
     '规则用的交付约定里的自动检查指向的数据源不能用：要和任务在同一个项目、是内部的、并且设了探测',
@@ -69,16 +72,22 @@ export function ruleConfigProblems(
 ): RuleProblem[] {
   const at = (path: string) => `automation.${i}${path ? `.${path}` : ''}`
   const out: RuleProblem[] = []
-  const push = (path: string, code: MisconfiguredCode, message: string) =>
-    out.push({ path: at(path), code, message })
+  const push = (path: string, code: MisconfiguredCode, message: string, blocked_by?: string[]) =>
+    out.push({ path: at(path), code, message, ...(blocked_by ? { blocked_by } : {}) })
   let opensExternal = false
   if (rule.when.on === 'data') {
     const id = rule.when.source
     const read = files.source
     if (read === null || read.state === 'absent') {
-      push('when.source', 'source_missing', `数据源 ${id} 不存在`)
+      push(
+        'when.source',
+        'source_missing',
+        `数据源 ${id} 不存在，请换成已有的数据源，或用 raindown source add 新建`,
+      )
     } else if (read.state === 'invalid') {
-      push('when.source', 'source_invalid', `数据源 ${id} 的文件有问题，请先改好它`)
+      const by = read.blocked_by ?? [sourceFilePath(id)]
+      const why = `数据源 ${id} 现在用不了，不用改这条规则：先改好 ${by.join('、')}`
+      push('when.source', 'source_invalid', why, by)
     } else {
       const src = read.source
       opensExternal = src.origin === 'external'
@@ -115,11 +124,20 @@ export function ruleConfigProblems(
     )
   }
   if (!files.deliverable.ok) {
-    push(
-      'then.deliverable',
-      'deliverable_missing',
-      `交付约定 ${ruleDeliverable(rule)} 不存在或有问题：用 raindown init 补齐或自己写一份`,
-    )
+    const name = ruleDeliverable(rule)
+    const file = `config/deliverables/${name}.yaml`
+    // `init` 只补缺的文件，不会覆盖已有的坏文件：写坏了只能改好它。
+    if (files.deliverable.error.code === 'invalid_deliverable') {
+      push('then.deliverable', 'deliverable_missing', brokenFileText(`交付约定 ${name} `, file), [
+        file,
+      ])
+    } else {
+      push(
+        'then.deliverable',
+        'deliverable_missing',
+        `没有交付约定 ${name}：在 ${file} 写一份，或换成已有的；Raindown 自带的几份运行 raindown init 会补上`,
+      )
+    }
   } else if (rule.then.open === 'review' && hasHubProbe(files.deliverable.data)) {
     push(
       'then.deliverable',

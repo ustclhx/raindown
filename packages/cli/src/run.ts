@@ -1,3 +1,6 @@
+import { lstatSync } from 'node:fs'
+import { userInfo } from 'node:os'
+import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
   COMMAND_GROUP_HELP,
@@ -124,6 +127,23 @@ function explainUnauthorized(
  * 当前数据目录是旧版本建的时，命令结束后在 stderr 说明一句：只读命令照常能用，但要看得出读的是哪个目录。
  * 已经因为旧目录被拒绝的命令，报错里写过了，不重复。只由 `main.ts` 调用。
  */
+/**
+ * 从开发用的副本（git worktree，根目录的 `.git` 是文件）里直接运行、又没说用哪个数据目录时停下：
+ * 默认位置是真在用的数据，开发和测试的命令不该碰到。正式安装是普通克隆，不受影响。
+ * 真实主目录取自系统账号，不看 HOME：HOME 已指到临时目录的照常运行。
+ */
+export function devCopyRefusal(
+  env: NodeJS.ProcessEnv = process.env,
+  root: string = join(import.meta.dir, '../../..'),
+  realHome: string = userInfo().homedir,
+): string | null {
+  if (raindownHomeSource(env) !== 'default' && raindownHomeSource(env) !== 'legacy-default')
+    return null
+  if (dirname(resolveRaindownHome(env)) !== realHome) return null
+  if (!lstatSync(join(root, '.git'), { throwIfNoEntry: false })?.isFile()) return null
+  return '这是开发用的副本，没有说用哪个数据目录，已停下，没有碰你的数据。先设一个临时目录再运行，例如：\nexport RAINDOWN_HOME="$(mktemp -d)/raindown-home"\n'
+}
+
 export async function legacyHomeNotice(
   rendered: Rendered,
   env: NodeJS.ProcessEnv = process.env,

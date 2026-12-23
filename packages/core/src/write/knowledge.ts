@@ -29,7 +29,7 @@ import { getResearch } from '../search/research.ts'
 import { GLOBAL_WORKSPACE_REF } from '../search/visibility.ts'
 import { type KbDiffContent, suggestionFingerprint } from '../suggestions/schema.ts'
 import { localDate } from '../validate.ts'
-import { loadWorkspaces } from '../workspaces.ts'
+import { loadWorkspaces, unusableWorkspaceText } from '../workspaces.ts'
 import {
   canonicalOnDisk,
   checkRepoReady,
@@ -481,7 +481,12 @@ async function changeIssues(
   const workspaces = new Map(ws.data.workspaces.map((w) => [w.ref, w]))
   const ctx: EntryCheckContext = {
     workspaces,
-    ...(owner ? { measureSource: measureSourceReader(home, workspaces) } : {}),
+    ...(owner
+      ? {
+          measureSource: measureSourceReader(home, workspaces),
+          workspaceText: (ref: string) => unusableWorkspaceText(home, [ref]),
+        }
+      : {}),
     ownerChange: false,
     head: async (path) => {
       if (head === null) return null

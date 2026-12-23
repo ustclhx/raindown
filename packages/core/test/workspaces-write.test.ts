@@ -142,10 +142,13 @@ describe('createWorkspace', () => {
     const text = readFileSync(e.file, 'utf8')
     const again = await createWorkspace(e.home, { ...e.input, name: '另一个' })
     expect(again).toMatchObject({ ok: false, error: { code: 'workspace_exists' } })
+    expect(again.ok ? '' : again.error.message).toContain('请换一个标识')
     expect(readFileSync(e.file, 'utf8')).toBe(text)
     writeFileSync(join(e.config, 'workspaces/old.yml'), 'id: old\n')
     const yml = await createWorkspace(e.home, { ...e.input, id: 'old' })
     expect(yml).toMatchObject({ ok: false, error: { code: 'workspace_exists' } })
+    // 已有的那份写坏了：说改哪个文件，不叫人换标识。
+    expect(yml.ok ? '' : yml.error.message).toContain('改好 config/workspaces/old.yml 就能用')
     expect(existsSync(join(e.config, 'workspaces/old.yaml'))).toBe(false)
   })
 

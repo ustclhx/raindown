@@ -48,7 +48,6 @@ import {
   loadDeliverable,
   loadPrincipal,
   localDate,
-  missingWorkspaceText,
   normalizeSheet,
   ok,
   type PermitCode,
@@ -86,7 +85,9 @@ import {
   toReportQuestion,
   trialResult,
   USER_ACTOR,
+  unknownDeliverable,
   visibilityOfTask,
+  workspaceProblemText,
 } from '@raindown/core'
 import type { z } from 'zod'
 import { knownSecretRedactor } from '../ledger/scrub.ts'
@@ -770,8 +771,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     return ok(null)
   }
 
-  const unknownWorkspace = (workspace: string) =>
-    fail('failure', 'unknown_workspace', missingWorkspaceText(workspace), {
+  const unknownWorkspace = (workspace: string, owner = false) =>
+    fail('failure', 'unknown_workspace', workspaceProblemText(o.home, workspace, owner), {
       field: 'workspace',
       workspace,
     })
@@ -801,8 +802,24 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       `角色 ${roleId} 不存在或不能进项目 ${workspace}；请先在角色页把这个项目加进它的范围`,
       { field: 'role', role: roleId },
     )
-  async function targetRole(roleId: string, workspace: string): Promise<Result<Principal>> {
+  /** 角色文件还在、只是现在用不了（写坏了，或它的项目写坏了）：给本人说清是哪个文件，不说"不存在"。 */
+  const brokenRole = (roleId: string, field: 'role' | 'to', loaded: Result<Principal>) =>
+    !loaded.ok && loaded.error.code === 'invalid_role'
+      ? fail(
+          'failure',
+          'role_not_authorized',
+          `角色 ${roleId} 现在不能用，不用新建：${loaded.error.message}`,
+          { field, role: roleId },
+        )
+      : null
+  async function targetRole(
+    roleId: string,
+    workspace: string,
+    owner: boolean,
+  ): Promise<Result<Principal>> {
     const loaded = await principals(roleId)
+    const broken = owner ? brokenRole(roleId, 'role', loaded) : null
+    if (broken) return broken
     if (!loaded.ok || !loaded.data.workspaces.includes(workspace)) {
       return roleNotAuthorized(roleId, workspace)
     }
@@ -980,7 +997,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // 知识库快照（add-reviewed-knowledge D15）：在同步写段之前取好；下面的同步段只用它构造，不再等待。
       const snapshot = await knowledge.take()
       if (!(await o.workspaceExists(contract.workspace))) {
-        return unknownWorkspace(contract.workspace)
+        return unknownWorkspace(contract.workspace, caller.kind === 'user')
       }
       // 授权依据：与托管入口共用策略加载与版本，策略损坏时记最近成功的快照或空规则。
       const loadedPolicy = o.policy
@@ -999,7 +1016,11 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // 取快照后再读指派目标：读到的就是写入前的角色文件，叫醒计划也按它算（add-bot-access D8）。
       let assigned: Principal | null = null
       if (contract.assignee !== undefined) {
-        const target = await targetRole(contract.assignee, contract.workspace)
+        const target = await targetRole(
+          contract.assignee,
+          contract.workspace,
+          caller.kind === 'user',
+        )
         if (!target.ok) return target
         assigned = target.data
         // 指派时就按领取规则检查（D11），不等到领取才失败。
@@ -1041,7 +1062,11 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         registry,
         registeredSecrets,
       })
-      if (!pinned.ok) return pinned
+      if (!pinned.ok) {
+        return caller.kind === 'user'
+          ? pinned
+          : unknownDeliverable(contract.deliverable, { registeredSecrets })
+      }
       // 写入前的约定副本与上面读数据源时看到的取证设置要一致（中途改了约定就请重试）。
       if (hubProbeSourceOf(pinned.data) !== (probeSnapshot.data?.id ?? null)) {
         return fail('retryable', 'hub_busy', '交付约定刚被改过，请重试一次')
@@ -1569,6 +1594,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         let target: Principal | null = null
         if (loadedTarget !== null) {
           if (!loadedTarget.ok) {
+            const broken = brokenRole(input.to ?? '', 'to', loadedTarget)
+            if (broken) return broken
             return fail('failure', 'role_not_authorized', `没有角色 ${input.to}，不能转给它`, {
               field: 'to',
               role: input.to,

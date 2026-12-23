@@ -12,7 +12,7 @@ import { executorType } from './ledger/common.ts'
 import { isDeclarableActor, isRoleActorName } from './ledger/protocol.ts'
 import type { ManagedContract } from './ledger/task.ts'
 import { fail, ok, type Result } from './result.ts'
-import { formatZodIssues, type ValidationIssue } from './validation-issue.ts'
+import { formatZodIssues, issueText, type ValidationIssue } from './validation-issue.ts'
 import { isValidActor, USER_ACTOR } from './write/policy.ts'
 
 /** 当前内置的执行器类型；角色 schema 不限定此列表，由 doctor 检查可用性。 */
@@ -149,6 +149,15 @@ export interface RoleSet {
   errors: ValidationIssue[]
 }
 
+/** 执行配置用不了时怎么说：文件还在、只是写坏了的，说改哪个文件；真的没有的才说"没有"。 */
+export function unusableRoleText(name: string, errors: readonly ValidationIssue[]): string {
+  const file = `config/roles/${name}.yaml`
+  const issues = errors.filter((e) => e.file === file)
+  return issues.length > 0
+    ? `执行配置 ${name} 的设置文件写坏了，改好 ${file} 就能用：${issues.map(issueText).join('；')}`
+    : `没有执行配置 ${name}（应在 ${file}）`
+}
+
 /** 目录不存在时返回空集；逐文件加载，单个文件错误不影响其他角色。 */
 export async function loadRoles(home: string): Promise<Result<RoleSet>> {
   const dir = raindownPaths(home).roles
@@ -180,7 +189,7 @@ export async function loadRoles(home: string): Promise<Result<RoleSet>> {
     }
     const parsed = roleSchema.safeParse(input)
     if (!parsed.success) {
-      errors.push(...formatZodIssues(parsed.error.issues, input, { file }))
+      errors.push(...formatZodIssues(parsed.error.issues, input, { file, schema: roleSchema }))
       continue
     }
     const role = parsed.data

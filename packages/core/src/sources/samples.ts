@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { fail, ok, type Result } from '../result.ts'
+import { problemsText } from '../validation-issue.ts'
 
 /**
  * 采样与收数据请求（add-observations-and-triage D3、D5、D6）。
@@ -187,7 +188,7 @@ export function parsePutDataRequest(raw: unknown, nowMs: number): Result<PutData
     return fail(
       'usage',
       'invalid_arguments',
-      `这批数据有 ${problems.length} 处不合法，整批没有收下：${problems.map((p) => (p.path ? `${p.path}：${p.message}` : p.message)).join('；')}`,
+      `这批数据有 ${problems.length} 处不合法，整批没有收下：${problemsText(problems)}`,
       { problems },
     )
   }

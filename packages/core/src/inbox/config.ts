@@ -177,15 +177,18 @@ export const inboxCadence = (config: Pick<InboxConfig, 'cadence'>): InboxCadence
 
 const FILE = 'config/inbox.yaml'
 
-function issuesOf(error: z.ZodError, raw: unknown) {
-  // strictObject 的未知键 issue 位于父对象，展开后才能精确报告拼错的字段。
-  const issues = error.issues.flatMap<z.core.$ZodIssue>((issue) =>
-    issue.code === 'unrecognized_keys'
-      ? issue.keys.map((key) => ({ ...issue, path: [...issue.path, key] }))
-      : [issue],
+/** `schema` 是 `data` 整份的结构；`prefix` 是这次校验的那一段在 `data` 里的位置。 */
+const issuesOf = (
+  issues: readonly z.core.$ZodIssue[],
+  data: unknown,
+  schema: z.ZodType,
+  prefix: readonly string[] = [],
+) =>
+  formatZodIssues(
+    issues.map((issue) => ({ ...issue, path: [...prefix, ...issue.path] })),
+    data,
+    { file: FILE, schema, eachUnknown: true },
   )
-  return formatZodIssues(issues, raw, { file: FILE })
-}
 
 /** 解析已读出的配置对象（测试与热加载共用）。文件级错误返回失败，单条规则错误收集到 errors。 */
 export function parseInboxConfig(input: unknown): Result<InboxConfig> {
@@ -195,10 +198,18 @@ export function parseInboxConfig(input: unknown): Result<InboxConfig> {
   }
   const obj = input as Record<string, unknown>
   const errors: InboxConfig['errors'] = []
-  for (const key of Object.keys(obj)) {
-    if (!TOP_LEVEL_KEYS.has(key)) {
-      errors.push({ file: FILE, field: key, code: 'unknown_field', message: `未知字段 ${key}` })
+  const unknown = Object.keys(obj).filter((key) => !Object.hasOwn(inboxConfigSchema.shape, key))
+  if (unknown.length > 0) {
+    const issue: z.core.$ZodIssue = {
+      code: 'unrecognized_keys',
+      keys: unknown,
+      path: [],
+      message: '',
+      input: obj,
     }
+    errors.push(
+      ...issuesOf([issue], obj, inboxConfigSchema).map((i) => ({ ...i, code: 'unknown_field' })),
+    )
   }
   const cadence = parseCadence(obj, errors)
   const rawLevels = obj.levels ?? []
@@ -210,7 +221,7 @@ export function parseInboxConfig(input: unknown): Result<InboxConfig> {
     const parsed = inboxLevelRuleSchema.safeParse(raw)
     if (!parsed.success) {
       errors.push(
-        ...issuesOf(parsed.error, raw).map((issue) => ({
+        ...issuesOf(parsed.error.issues, raw, inboxLevelRuleSchema).map((issue) => ({
           ...issue,
           field: `levels.${rule_index}${issue.field ? `.${issue.field}` : ''}`,
           rule_index,
@@ -231,8 +242,6 @@ export function parseInboxConfig(input: unknown): Result<InboxConfig> {
   return ok({ levels, cadence, errors })
 }
 
-const TOP_LEVEL_KEYS = new Set(['levels', 'quiet_hours', 'decide', 'digest', 'snippet_max_chars'])
-
 /** 解析节奏字段：写错的字段取默认值并记录错误。 */
 function parseCadence(obj: Record<string, unknown>, errors: InboxConfig['errors']): InboxCadence {
   const out: InboxCadence = {
@@ -247,10 +256,9 @@ function parseCadence(obj: Record<string, unknown>, errors: InboxConfig['errors'
       return
     }
     errors.push(
-      ...issuesOf(parsed.error, obj[key]).map((issue) => ({
+      ...issuesOf(parsed.error.issues, obj, inboxConfigSchema, [key]).map((issue) => ({
         ...issue,
-        field: `${key}${issue.field ? `.${issue.field}` : ''}`,
-        message: `${key}：${issue.message}（使用默认值）`,
+        message: `${issue.message}（使用默认值）`,
       })),
     )
   }

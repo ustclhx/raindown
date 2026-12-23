@@ -71,9 +71,25 @@ raindown report --file result.json
 - 同一份结果单因为网络原因交了两次，第二次会告诉你"之前已经交过"，不会重复入账。
 - 交上去之后任务进入"等你验收"，命令会给出这份结果单的**提交编号**（`s-` 开头）。
 
-做的过程中遇到拿不准的事，也用 `raindown report --file` 上报：
+做的过程中遇到拿不准的事，也用 `raindown report --file` 上报。下面几种都要写 `summary`，用一句话说明情况：
 
-- 提问（`"status": "question"`）：写上 `question`、2 到 8 个选项 `options`（每个有 `label` 和 `description`，`label` 不能重复）和推荐项 `recommended`（填其中一个选项的 `label`）。任务进入"等回答"，问题会出现在收件箱。
+- 提问（`"status": "question"`）：写上 `question`、2 到 8 个选项 `options`（每个有 `label` 和 `description`，`label` 不能重复）和推荐项 `recommended`（填其中一个选项的 `label`）。任务进入"等回答"，问题会出现在收件箱。例如把下面这份存成 `question.json`，换上你的任务编号和领取编号，再运行 `raindown report --file question.json`：
+
+  ```json
+  {
+    "id": "<任务编号>",
+    "claim_id": "<领取编号>",
+    "status": "question",
+    "summary": "整理到一半，要先定按什么排序",
+    "question": "反馈表按什么排序？",
+    "options": [
+      { "label": "A", "description": "按出现次数，最常见的在最前面" },
+      { "label": "B", "description": "按时间，最新的在最前面" }
+    ],
+    "recommended": "A"
+  }
+  ```
+
 - 卡住（`"status": "blocked"`）：写上缺什么（`missing`）和试过什么（`tried`）。
 - 做不了（`"status": "failed"`）：写上原因（`reason`）。任务结束为失败。
 
@@ -129,7 +145,7 @@ raindown task return <任务编号> 缺少截图 --submission-id <提交编号>
 - **中枢停过**：查到一半中枢停了，这一次记为"没测成（中枢在查的时候停了）"，不会自动补查；需要的话点"再查一次"。
 - 中枢不会因为查的结果自动签收或退回，最后由你决定。
 
-写法：在约定的 `checks` 里加一项 `{ checker: hub_probe, params: { source: <数据源标识> } }`。每份约定最多一项；数据源必须和任务在同一个项目、是内部数据源、登记了探测地址，否则建任务会被拒绝。想先确认这个地址现在通不通，用 `raindown source probe <数据源标识>` 让中枢立刻探一次（只有你本人能用，最多等 15 秒），它会告诉你结果和用时，并记一条"手动"的采样。建任务时会把数据源当时的设置固定下来，之后数据源的地址或判据改了，取证记"没测成（数据源的设置和建任务时不一样了）"。
+写法：在约定的 `checks` 里加一项 `{ checker: hub_probe, params: { source: <数据源标识> } }`。每份约定最多一项；数据源必须和任务在同一个项目、是内部数据源、登记了探测地址，否则建任务会被拒绝。想先确认这个地址现在通不通，用 `raindown source probe <数据源标识>` 让中枢立刻探一次（只有你本人能用），它会告诉你结果和用时，并记一条"手动"的采样。对方 10 秒内没有回应就算没探通，网页上"最多等 10 秒"说的也是这个；命令最多等 15 秒，多出来的几秒是留给中枢记下结果、把它送回来的。建任务时会把数据源当时的设置固定下来，之后数据源的地址或判据改了，取证记"没测成（数据源的设置和建任务时不一样了）"。
 
 ### 失败了怎么办
 

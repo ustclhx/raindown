@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { accessSync, constants, existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
+import { isMap, LineCounter, parseDocument } from 'yaml'
 import { z } from 'zod'
 import { rulesConfigProblems } from './automation/config.ts'
 import { loadChannelsConfig } from './channels/config.ts'
@@ -28,7 +29,7 @@ import type { HubStatusData, NodeView, WakeSecretsStatusData } from './ledger/pr
 import { redactSecrets } from './ledger/redact.ts'
 import { loadPoliciesConfig } from './policy/config.ts'
 import { policyVersion } from './policy/version.ts'
-import { listPrincipals, workspaceRefsSync } from './principals/load.ts'
+import { listPrincipals, readPrincipalSync, workspaceRefsSync } from './principals/load.ts'
 import { wakeSecretPath } from './principals/types.ts'
 import { wakeSecretMessage, wakeSecretRules } from './principals/wake.ts'
 import { fail, ok, type Result } from './result.ts'
@@ -43,11 +44,12 @@ import {
   KNOWN_EXECUTORS,
   loadRoles,
   type Role,
+  roleIsolationOf,
 } from './roles.ts'
 import type { GithubConfig } from './schema/github.ts'
 import { listSources } from './sources/load.ts'
 import { brainAgentsMd } from './templates.ts'
-import { issueText } from './validation-issue.ts'
+import { issueText, problemsText } from './validation-issue.ts'
 import { loadWorkspaces } from './workspaces.ts'
 
 /** gitleaks 需 staged/stdin；Codex 需 exec --json/resume；Codex、Orca 下限取已验证的 fixture 版本。 */
@@ -417,8 +419,50 @@ async function checkExecutors(
   return checks
 }
 
+/**
+ * 一处写坏只报一处：写坏的文件各有自己的失败项，引用它们、自己没写错的（角色、数据源、自动化规则）不另外报错，
+ * 只在写坏的那个文件下面列出名字。
+ */
+class BrokenRefs {
+  /** 写坏的文件（相对数据目录的路径）→ 它的最后一条失败项。 */
+  readonly #roots = new Map<string, DoctorCheck>()
+  readonly #blocked: { by: readonly string[]; who: string; check: DoctorCheck }[] = []
+
+  root(file: string, check: DoctorCheck): DoctorCheck {
+    this.#roots.set(file, check)
+    return check
+  }
+
+  /** `who` 因为 `by` 这些文件写坏了才用不了；`check` 是那些文件没有失败项时的退路。 */
+  blocked(by: readonly string[], who: string, check: DoctorCheck): void {
+    this.#blocked.push({ by, who, check })
+  }
+
+  /** 同时有独立错误的角色或规则，仍要按单独的提示修改。 */
+  readonly independent = new Set<string>()
+
+  /** 把受影响的名字写进各自根源的提示里；返回找不到根源、只能单独报的。 */
+  settle(): DoctorCheck[] {
+    const affected = new Map<DoctorCheck, string[]>()
+    const rest: DoctorCheck[] = []
+    for (const { by, who, check } of this.#blocked) {
+      const roots = by.flatMap((file) => this.#roots.get(file) ?? [])
+      if (roots.length < by.length) rest.push(check)
+      else for (const root of roots) affected.set(root, [...(affected.get(root) ?? []), who])
+    }
+    for (const [root, names] of affected) {
+      root.hint = `${root.hint ? `${root.hint}\n` : ''}${names.some((n) => this.independent.has(n)) ? '改好之前，下面这些也用不了' : '改好之前，下面这些也用不了，它们自己不用改'}：${[...new Set(names)].join('、')}`
+    }
+    return rest
+  }
+}
+
 /** 交付约定：逐个加载，坏文件报文件名与原因，好文件列为合法。 */
-function deliverableChecks(home: string, registeredSecrets: RegisteredSecrets): DoctorCheck[] {
+function deliverableChecks(
+  home: string,
+  registeredSecrets: RegisteredSecrets,
+  broken: BrokenRefs,
+): DoctorCheck[] {
   const { dir, entries } = listDeliverables(home, { registeredSecrets })
   if (dir.state === 'unsafe') {
     return [
@@ -449,17 +493,15 @@ function deliverableChecks(home: string, registeredSecrets: RegisteredSecrets): 
           ok: true,
           message: `交付约定 ${e.file}：合法（${e.title}）`,
         }
-      : {
+      : broken.root(`config/deliverables/${e.file}`, {
           id: `deliverable.${e.name ?? `file-${i}`}`,
           ok: false,
-          severity: 'error' as const,
-          message: `交付约定 ${e.file} 有问题：${e.problems
-            .map((p) => (p.path ? `${p.path} ${p.message}` : p.message))
-            .join('；')}`,
+          severity: 'error',
+          message: `交付约定 ${e.file} 有问题：${problemsText(e.problems)}`,
           hint: e.problems.some((p) => p.message.includes('不是普通文件'))
             ? '不要通过链接去编辑它指向的文件；请在约定目录里放一个普通文件'
             : `修改 config/deliverables/${e.file} 后再检查；写错的约定不能用来新建任务`,
-        },
+        }),
   )
 }
 
@@ -467,7 +509,11 @@ function deliverableChecks(home: string, registeredSecrets: RegisteredSecrets): 
  * 角色（能领任务的身份，add-role-claims D2）：逐个加载 `config/principals/` 下的文件，坏文件报文件名与字段。
  * 角色与执行配置（`config/roles/`）同名不算冲突，不检查。
  */
-async function principalChecks(home: string, opts: DoctorOptions): Promise<DoctorCheck[]> {
+async function principalChecks(
+  home: string,
+  opts: DoctorOptions,
+  broken: BrokenRefs,
+): Promise<DoctorCheck[]> {
   const { dir, entries } = await listPrincipals(home)
   if (dir.state === 'unsafe') {
     return [
@@ -480,24 +526,24 @@ async function principalChecks(home: string, opts: DoctorOptions): Promise<Docto
       },
     ]
   }
-  const checks: DoctorCheck[] = entries.map((e, i) =>
-    e.ok
-      ? {
-          id: `principal.${e.id}`,
-          ok: true,
-          // 显示名是手写的自由文本：按脱敏规则遮蔽后再进报告。
-          message: `角色 ${e.file}：合法（${redactSecrets(e.principal.name)}）`,
-        }
-      : {
-          id: `principal.${e.id ?? `file-${i}`}`,
-          ok: false,
-          severity: 'error' as const,
-          message: `角色 config/principals/${e.file} 有问题：${e.problems
-            .map((p) => (p.path ? `${p.path} ${p.message}` : p.message))
-            .join('；')}`,
-          hint: '这个角色的凭据在改好之前都会被拒绝（role_unavailable）；改好文件后下一次调用就生效',
-        },
-  )
+  const checks: DoctorCheck[] = []
+  entries.forEach((e, i) => {
+    if (e.ok) {
+      // 显示名是手写的自由文本：按脱敏规则遮蔽后再进报告。
+      const message = `角色 ${e.file}：合法（${redactSecrets(e.principal.name)}）`
+      checks.push({ id: `principal.${e.id}`, ok: true, message })
+      return
+    }
+    const check: DoctorCheck = {
+      id: `principal.${e.id ?? `file-${i}`}`,
+      ok: false,
+      severity: 'error',
+      message: `角色 config/principals/${e.file} 有问题：${problemsText(e.problems)}`,
+      hint: '这个角色的凭据在改好之前都会被拒绝（role_unavailable）；改好文件后下一次调用就生效',
+    }
+    if (e.blocked_by) broken.blocked(e.blocked_by, `角色 ${e.id}`, check)
+    else checks.push(check)
+  })
   // 手改的叫醒地址或命令里像是有密钥（add-bot-access D7）：与写入时同一套规则，说明不回显命中的值。
   for (const e of entries) {
     if (!e.ok || e.principal.wake === undefined) continue
@@ -513,29 +559,56 @@ async function principalChecks(home: string, opts: DoctorOptions): Promise<Docto
   }
   // 自动化规则（add-observations-and-triage 第 4 节）：数据源、交付约定、项目现在还对不对。
   // 规则写入时查过一次，之后数据源或约定可能被改；这里与执行时同一套检查。
-  if (entries.some((e) => e.ok && (e.principal.automation?.length ?? 0) > 0)) {
-    const workspaces = workspaceRefsSync(home)
-    for (const e of entries) {
-      if (!e.ok || !e.principal.automation?.length) continue
-      const problems = rulesConfigProblems(home, e.principal, e.principal.automation, workspaces)
-      checks.push(
-        problems.length === 0
-          ? {
-              id: `principal.${e.id}.automation`,
-              ok: true,
-              message: `角色 ${e.file} 的 ${e.principal.automation.length} 条自动化规则可以执行`,
-            }
-          : {
-              id: `principal.${e.id}.automation`,
-              ok: false,
-              severity: 'error',
-              message: `角色 config/principals/${e.file} 的自动化规则有问题：${problems
-                .map((p) => `${p.path} ${p.message}`)
-                .join('；')}`,
-              hint: '有问题的规则到点或数据变坏时不会开任务，只在收件箱提醒一次；按说明改好角色文件或相关的数据源、交付约定',
-            },
+  const workspaces = workspaceRefsSync(home)
+  for (const e of entries) {
+    // 只在体检里补回写坏的项目引用，继续检查角色自身的规则，不能把它当成可用角色。
+    let principal = e.ok ? e.principal : undefined
+    if (!e.ok && e.id && e.blocked_by) {
+      const refs = e.blocked_by.map((file) =>
+        file.replace(/^config\/workspaces\//, 'ws/').replace(/\.ya?ml$/, ''),
       )
+      const read = readPrincipalSync(home, e.id, [...workspaces, ...refs])
+      if (read.state === 'ok') principal = read.principal
     }
+    if (!principal?.automation?.length) continue
+    const all = rulesConfigProblems(home, principal, principal.automation, workspaces)
+    const file = `config/principals/${e.file}`
+    const hint =
+      '有问题的规则到点或数据变坏时不会开任务，只在收件箱提醒一次；按说明改好角色文件或相关的数据源、交付约定'
+    const failure = (list: typeof all): DoctorCheck => ({
+      id: `principal.${e.id}.automation`,
+      ok: false,
+      severity: 'error',
+      message: `角色 ${file} 的自动化规则有问题：${problemsText(list)}`,
+      hint,
+    })
+    for (const p of all) {
+      if (!p.blocked_by) continue
+      if (!e.ok && p.blocked_by.every((file) => e.blocked_by?.includes(file))) continue
+      const rule = principal.automation[Number(p.path.split('.')[1])]
+      const label = `角色 ${e.id} 的自动化规则 ${rule?.id ?? ''}`
+      const prefix = p.path.split('.').slice(0, 2).join('.')
+      if (
+        all.some(
+          (other) =>
+            !other.blocked_by && (other.path === prefix || other.path.startsWith(`${prefix}.`)),
+        )
+      )
+        broken.independent.add(label)
+      broken.blocked(p.blocked_by, label, failure([p]))
+    }
+    const problems = all.filter((p) => !p.blocked_by)
+    if (!e.ok && problems.length > 0) broken.independent.add(`角色 ${e.id}`)
+    if (problems.length === 0 && (!e.ok || all.length > 0)) continue
+    checks.push(
+      problems.length === 0
+        ? {
+            id: `principal.${e.id}.automation`,
+            ok: true,
+            message: `角色 ${e.file} 的 ${principal.automation.length} 条自动化规则可以执行`,
+          }
+        : failure(problems),
+    )
   }
   const refs = entries.some(
     (e) =>
@@ -769,6 +842,7 @@ export async function runDoctor(
   const find = opts.findExecutable ?? findExecutable
   const paths = raindownPaths(home)
   const checks: DoctorCheck[] = []
+  const broken = new BrokenRefs()
   const ledger = await inspectLedger(paths.state, paths.ledgerDb, opts)
   const legacyLedger = ledger.legacy
   // 有旧账本时，这一项排在所有修复建议之前。
@@ -816,8 +890,8 @@ export async function runDoctor(
     )
   }
 
-  checks.push(...deliverableChecks(home, opts.registeredSecrets ?? NO_REGISTERED_SECRETS))
-  checks.push(...(await principalChecks(home, opts)))
+  checks.push(...deliverableChecks(home, opts.registeredSecrets ?? NO_REGISTERED_SECRETS, broken))
+  checks.push(...(await principalChecks(home, opts, broken)))
   if (legacyLedger.length === 0) checks.push(ledger.check)
 
   for (const repo of GIT_REPOS) {
@@ -841,7 +915,7 @@ export async function runDoctor(
     const toml = existsSync(join(dir, '.gitleaks.toml'))
     checks.push(
       toml
-        ? { id: `gitleaks-config.${repo}`, ok: true, message: `${repo}/.gitleaks.toml 存在` }
+        ? await checkGitleaksConfig(repo, dir, gitleaksTool, run, env)
         : {
             id: `gitleaks-config.${repo}`,
             ok: false,
@@ -921,15 +995,6 @@ export async function runDoctor(
         message: `config/roles/${role.name}.yaml：executor ${role.executor}${known ? '' : ' 不存在'}`,
         ...(known ? {} : { hint: `将 executor 改为 ${KNOWN_EXECUTORS.join('、')} 之一` }),
       })
-      if (!role.creatable_by?.length) {
-        checks.push({
-          id: `role.${role.name}.creatable_by`,
-          ok: false,
-          severity: 'info',
-          message: `config/roles/${role.name}.yaml：creatable_by 缺省或为空，仅 user 可创建该执行配置的任务`,
-          hint: '需要允许本机 AI 身份创建时，加上 creatable_by（例如 ["*"] 或 ["reviewer"]）；见 docs/executors.md',
-        })
-      }
     }
     for (const role of roles.data.roles) {
       // 只对已知执行器提示；无法确定的沙箱设置在凭证隔离上按 none 处理（worker-credential-isolation 1.3）。
@@ -970,8 +1035,9 @@ export async function runDoctor(
     }
   }
 
-  checks.push(...(await checkWorkspaces(home)))
-  checks.push(...(await configFileChecks(home)))
+  checks.push(...(await checkWorkspaces(home, broken)))
+  checks.push(...(await configFileChecks(home, broken)))
+  checks.push(...broken.settle())
 
   const used = roles.ok ? await rolesInUse(home, roles.data.roles, opts) : []
   checks.push(...(await checkExecutors(used, env, opts, run, find)))
@@ -1018,16 +1084,12 @@ export async function runDoctor(
   // hub.yaml 或 node.yaml 写错时中枢、节点起不来，上面已经报了；先改好再看自检结果，不建议去启动它们。
   const nodeConfig = await loadNodeConfig(home)
   if (opts.isolationNodes && nodeConfig.ok && (await loadHubConfig(home)).ok) {
-    const usedExecutors = new Set(used.map((role) => role.executor))
-    // 主动打开了隔离开关的，照常报警告。
-    const enforced = nodeConfig.data.isolation.enforce
-    checks.push(
-      ...(await isolationProbeChecks(
-        opts.isolationNodes,
-        Date.now(),
-        (executor) => enforced || usedExecutors.has(executor),
-      )),
+    const needed = new Set(
+      used.filter((role) => roleIsolationOf(role) !== 'off').map((role) => role.executor),
     )
+    // 主动打开了隔离开关的，每一项都照常报。
+    const need = nodeConfig.data.isolation.enforce ? 'all' : needed
+    checks.push(...(await isolationProbeChecks(opts.isolationNodes, Date.now(), need)))
   }
 
   // 有旧账本时，整份报告不再给"在这个目录里补写、搬走、删除"的建议，统一指向另选空文件夹。
@@ -1037,6 +1099,7 @@ export async function runDoctor(
     c.id !== 'home.legacy' &&
     c.hint !== undefined &&
     (c.hint === INIT_HINT ||
+      c.id.startsWith('gitleaks-config.') ||
       c.id === 'state.untracked' ||
       c.id === 'deliverables.dir' ||
       c.id === 'brain.reserved-names')
@@ -1150,18 +1213,20 @@ export async function isolationSwitchChecks(
   ]
 }
 
+const ISOLATION_UNUSED = '隔离自检：只有托管任务才用到，现在没有在用的执行配置需要它，不用管'
+
 /**
  * 各节点每个执行器 × 沙箱设置的隔离状态（worker-credential-isolation 3.2）：声明的施加层、是否已施加、最近探针时间、
  * 失败项（只列项名与路径，不含内容）、跳过项与未验证项及原因。
  * - 探针不通过：warning（开关 isolation.enforce 关闭时适配器尚未施加隔离，探针预期不通过；不影响退出码）；
- * - 探针不通过但没有在用的执行配置用到这个执行器：info，只留一行，不列明细；
+ * - 没有在用的执行配置需要的那些，不管结果如何，合成一条说明；
  * - 未探测、施加层为 none、通过：info；
- * - 中枢不可用或读取失败：info，说明无法汇总。
+ * - 中枢不可用或读取失败：info，说明无法汇总；本来就没有执行配置需要隔离的，只留上面那条说明。
  */
 export async function isolationProbeChecks(
   loadNodes: () => Promise<Result<{ nodes: NodeView[] }>>,
   now: number = Date.now(),
-  inUse: (executor: string) => boolean = () => true,
+  needed: ReadonlySet<string> | 'all' = 'all',
 ): Promise<DoctorCheck[]> {
   let loaded: Result<{ nodes: NodeView[] }>
   try {
@@ -1169,6 +1234,15 @@ export async function isolationProbeChecks(
   } catch (err) {
     loaded = fail('retryable', 'hub_unavailable', (err as Error).message)
   }
+  const unused = (message: string): DoctorCheck => ({
+    id: 'isolation.unused',
+    ok: false,
+    severity: 'info',
+    message,
+  })
+  const none = needed !== 'all' && needed.size === 0
+  // 中枢不认凭据多半是数据目录不对，和用没用到隔离无关，照常说。
+  if (none && (loaded.ok || loaded.error.code !== 'unauthorized')) return [unused(ISOLATION_UNUSED)]
   if (!loaded.ok)
     return [
       {
@@ -1185,20 +1259,17 @@ export async function isolationProbeChecks(
   if (loaded.data.nodes.length === 0)
     return [{ id: 'isolation.probe', ok: true, message: '隔离自检：没有已注册的节点' }]
   const checks: DoctorCheck[] = []
+  let skipped = 0
   for (const node of loaded.data.nodes) {
     for (const row of isolationStatusRows(node, now)) {
+      if (needed !== 'all' && !needed.has(row.executor)) {
+        skipped++
+        continue
+      }
       const [head, ...rest] = describeIsolationStatus(row, '       ')
       const message = [`隔离 ${node.node_id} ${head ?? ''}`, ...rest].join('\n')
       const id = `isolation.${node.node_id}.${row.executor}${row.setting === '—' ? '' : `.${row.setting}`}${row.network ? '.network' : ''}`
-      if (row.probe === 'failed' && !inUse(row.executor))
-        checks.push({
-          id,
-          ok: false,
-          severity: 'info',
-          message: `隔离 ${node.node_id} ${head ?? ''}`,
-          hint: '只有托管任务才用到隔离，现在没有在用的执行配置需要它，可以不管',
-        })
-      else if (row.probe === 'failed')
+      if (row.probe === 'failed')
         checks.push({
           id,
           ok: false,
@@ -1232,6 +1303,14 @@ export async function isolationProbeChecks(
       else checks.push({ id, ok: true, message })
     }
   }
+  if (skipped > 0)
+    checks.push(
+      unused(
+        checks.length === 0
+          ? ISOLATION_UNUSED
+          : `隔离自检：另有 ${skipped} 项，现在没有在用的执行配置需要，不用管`,
+      ),
+    )
   return checks
 }
 
@@ -1239,10 +1318,17 @@ export async function isolationProbeChecks(
  * 其余配置文件（`hub.yaml`、`inbox.yaml`、`channels.yaml`、`sources/`）写错时报出文件、字段和怎么改；写对了不占行。
  * `node.yaml` 在 `isolationSwitchChecks` 里报；策略、执行配置、角色、项目、交付约定各有自己的检查。
  */
-async function configFileChecks(home: string): Promise<DoctorCheck[]> {
+async function configFileChecks(home: string, broken: BrokenRefs): Promise<DoctorCheck[]> {
   const checks: DoctorCheck[] = []
+  const failure = (id: string, message: string, hint: string): DoctorCheck => ({
+    id: `config.${id}`,
+    ok: false,
+    severity: 'error',
+    message,
+    hint,
+  })
   const report = (id: string, message: string, hint: string) =>
-    checks.push({ id: `config.${id}`, ok: false, severity: 'error', message, hint })
+    checks.push(failure(id, message, hint))
   const hub = await loadHubConfig(home)
   if (!hub.ok) {
     report(
@@ -1286,15 +1372,47 @@ async function configFileChecks(home: string): Promise<DoctorCheck[]> {
   for (const entry of sources.entries) {
     if (entry.ok) continue
     const file = `config/sources/${entry.file}`
-    report(
+    const check = failure(
       `sources.${entry.file}`,
-      `数据源 ${file} 有问题：${entry.problems
-        .map((p) => (p.path ? `${p.path} ${p.message}` : p.message))
-        .join('；')}`,
+      `数据源 ${file} 有问题：${problemsText(entry.problems)}`,
       `按上面的说明改好 ${file}；改好之前这个数据源不收数据，也不探测`,
+    )
+    if (entry.blocked_by) broken.blocked(entry.blocked_by, `数据源 ${entry.id}`, check)
+    else checks.push(broken.root(file, check))
+  }
+  for (const [name, what] of [
+    [
+      'secrets.sops.yaml',
+      '密钥库 config/secrets.sops.yaml 写坏了%，存着的密钥读不出来，也存不进新的',
+    ],
+    ['.sops.yaml', '密钥的加密规则 config/.sops.yaml 写坏了%，存着的密钥读不出来，也存不进新的'],
+  ] as const) {
+    const at = brokenYamlAt(join(raindownPaths(home).config, name))
+    if (at === null) continue
+    report(
+      name.replace(/^\./, ''),
+      what.replace('%', at),
+      `改好之前密钥用不了，叫醒 bot 时带的鉴权、Telegram 推送都会受影响。在数据目录的 config/ 里运行 git checkout -- ${name}，恢复成上次保存的样子`,
     )
   }
   return checks
+}
+
+/**
+ * 密钥相关的 YAML 能不能解析：好的、没有这个文件的为 null，坏的给出位置。只解析、不解密，说明里不带文件内容。
+ */
+function brokenYamlAt(path: string): string | null {
+  let text: string
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : '（文件读不了）'
+  }
+  const lines = new LineCounter()
+  const doc = parseDocument(text, { prettyErrors: false, lineCounter: lines })
+  const error = doc.errors[0]
+  if (error) return `（第 ${lines.linePos(error.pos[0]).line} 行附近）`
+  return isMap(doc.contents) ? null : '（里面不是一组设置）'
 }
 
 /** github 设置的一行摘要（harness-neutral 8.2：doctor 显示）。 */
@@ -1317,15 +1435,17 @@ export function describeGithubConfig(c: GithubConfig): string {
 }
 
 /** 项目文件的问题与每个项目的 GitHub 设置。 */
-async function checkWorkspaces(home: string): Promise<DoctorCheck[]> {
+async function checkWorkspaces(home: string, broken: BrokenRefs): Promise<DoctorCheck[]> {
   const loaded = await loadWorkspaces(home)
   if (!loaded.ok) return [{ id: 'workspaces.config', ok: false, message: loaded.error.message }]
-  const checks: DoctorCheck[] = loaded.data.issues.map((issue) => ({
-    id: `workspaces.config.${issue.file}.${issue.field ?? ''}`,
-    ok: false,
-    message: `${issue.file}：${issueText(issue)}`,
-    hint: '按上面的说明改好这个项目文件，再运行 raindown doctor；改好之前这个项目不能用',
-  }))
+  const checks: DoctorCheck[] = loaded.data.issues.map((issue) =>
+    broken.root(issue.file, {
+      id: `workspaces.config.${issue.file}.${issue.field ?? ''}`,
+      ok: false,
+      message: `${issue.file}：${issueText(issue)}`,
+      hint: '按上面的说明改好这个项目文件，再运行 raindown doctor；改好之前这个项目不能用',
+    }),
+  )
   for (const ws of loaded.data.workspaces) {
     if (ws.file === null) continue
     if (ws.github.watch || ws.github.allowed_users !== undefined) {
@@ -1408,6 +1528,40 @@ function checkRoleKinds(roles: Role[]): DoctorCheck[] {
   return checks
 }
 
+const REPO_CONTENT: Readonly<Record<(typeof GIT_REPOS)[number], string>> = {
+  config: '设置',
+  brain: '知识',
+  raw: '原始资料',
+}
+
+/**
+ * `.gitleaks.toml` 能不能用：让 gitleaks 自己读一遍（只扫这份配置本身，扫到什么都不算失败，输出不进报告）。
+ * 读不了时密钥检查跑不起来，写入和提交一律被拒绝，不是"没检查就放行"。
+ */
+async function checkGitleaksConfig(
+  repo: (typeof GIT_REPOS)[number],
+  dir: string,
+  tool: { check: DoctorCheck; bin: string | null },
+  run: typeof execCommand,
+  env: Env,
+): Promise<DoctorCheck> {
+  const id = `gitleaks-config.${repo}`
+  const file = `${repo}/.gitleaks.toml`
+  if (!tool.bin || !tool.check.ok) return { id, ok: true, message: `${file} 存在` }
+  const args = ['dir', '--redact', '--no-banner', '--exit-code', '0', '-l', 'fatal']
+  const r = await run(tool.bin, [...args, '-c', '.gitleaks.toml', '.gitleaks.toml'], {
+    env,
+    cwd: dir,
+  })
+  if (r.code === 0) return { id, ok: true, message: `${file} 可以用` }
+  return {
+    id,
+    ok: false,
+    message: `${file} 写坏了，提交前的密钥检查跑不起来：改好之前，新的${REPO_CONTENT[repo]}都存不进 ${repo}/`,
+    hint: `改好 ${file}；你没有自己加过内容的话，把它删掉再运行 raindown init，会重新写一份`,
+  }
+}
+
 async function checkHook(
   repo: string,
   dir: string,
@@ -1470,7 +1624,9 @@ export function formatDoctorReport(r: DoctorReport): string {
           : '[fail]'
     lines.push(`${tag} ${c.message}`)
     // 多行提示（例如可复制的 yaml 片段）的后续行与首行对齐。
-    if (!c.ok && c.hint) lines.push(`       修复：${c.hint.split('\n').join('\n         ')}`)
+    // 提示类的不是出错，不叫"修复"。
+    const label = c.severity === 'info' ? '说明' : '修复'
+    if (!c.ok && c.hint) lines.push(`       ${label}：${c.hint.split('\n').join('\n         ')}`)
   }
   const errors = r.checks.filter((c) => !c.ok && (c.severity ?? 'error') === 'error').length
   const warnings = r.checks.filter((c) => !c.ok && c.severity === 'warning').length

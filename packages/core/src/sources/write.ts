@@ -10,12 +10,14 @@ import { redactSecrets } from '../ledger/redact.ts'
 import {
   inspectPrincipalsDir,
   PRINCIPAL_FILE_MAX_BYTES,
+  principalFilePath,
   readPrincipal,
   workspaceRefs,
 } from '../principals/load.ts'
 import { readsExternalMatches, sourceWriterProblem } from '../principals/permits.ts'
 import { fail, ok, type Result } from '../result.ts'
-import { missingWorkspaceText } from '../workspaces.ts'
+import { problemsText } from '../validation-issue.ts'
+import { brokenFileText, unusableWorkspaceText } from '../workspaces.ts'
 import { withWriteLock } from '../write/lock.ts'
 import {
   inspectSourcesDir,
@@ -60,11 +62,8 @@ const HEADER = '# 数据源：数据从哪来、归哪个项目、存多久、�
 const invalid = (message: string, problems: SourceProblem[]): Result<never> =>
   fail('failure', 'invalid_data_source', message, { problems })
 
-const describe = (problems: readonly SourceProblem[]) =>
-  problems.map((p) => (p.path ? `${p.path}：${p.message}` : p.message)).join('；')
-
 const invalidFile = (id: string, problems: SourceProblem[]) =>
-  invalid(`数据源 ${redactSecrets(id)} 写得不对：${describe(problems)}`, problems)
+  invalid(`数据源 ${redactSecrets(id)} 写得不对：${problemsText(problems)}`, problems)
 
 /** 换项目或来源的固定说明（D2）。 */
 export const SOURCE_IDENTITY_FIXED = '要换项目或来源，请新登记一个数据源'
@@ -127,16 +126,25 @@ async function prepare(
     named.name = redactSecrets(named.name)
   }
   const parsed = sourceFile.safeParse(value)
-  if (!parsed.success) return invalidFile(id, issuesToProblems(parsed.error.issues, value))
+  if (!parsed.success)
+    return invalidFile(id, issuesToProblems(parsed.error.issues, value, sourceFile))
   const file = parsed.data
   if (!(await workspaceRefs(home)).includes(file.workspace)) {
-    return invalidFile(id, [{ path: 'workspace', message: missingWorkspaceText(file.workspace) }])
+    return invalidFile(id, [
+      { path: 'workspace', message: unusableWorkspaceText(home, [file.workspace]) },
+    ])
   }
   const problems: SourceProblem[] = []
   for (const [i, writer] of (file.writers ?? []).entries()) {
     const read = await readPrincipal(home, writer)
     if (read.state === 'invalid') {
-      problems.push({ path: `writers.${i}`, message: `写入者 ${writer} 的角色文件有问题` })
+      problems.push({
+        path: `writers.${i}`,
+        message: brokenFileText(
+          `写入者 ${writer} `,
+          (read.blocked_by ?? [principalFilePath(writer)]).join('、'),
+        ),
+      })
       continue
     }
     const fixed = read.state === 'ok' ? checks.readsExternal(writer) : null

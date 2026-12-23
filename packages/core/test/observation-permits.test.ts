@@ -61,7 +61,7 @@ describe('能力分类（role-identity"能力分类"）', () => {
       can: [],
     }
     const problems = (extra: Record<string, unknown>) => {
-      const r = checkPrincipalFile({ ...base, ...extra }, ['ws/demo'])
+      const r = checkPrincipalFile({ ...base, ...extra }, ['ws/demo'], '/nonexistent')
       return r.ok ? [] : r.problems.map((p) => p.path)
     }
     expect(problems({})).toEqual([])

@@ -22,7 +22,7 @@ import { TASK_STAGE_LABELS, type TaskStage, taskStageNote } from '../ledger/stag
 import { RETRYABLE_BLOCKED_REASONS, type TaskKind, type TaskView } from '../ledger/task.ts'
 import type { RoleTaskListData, RoleTaskShowData } from '../principals/visibility.ts'
 import { fail, ok, type Result } from '../result.ts'
-import { loadRoles } from '../roles.ts'
+import { loadRoles, unusableRoleText } from '../roles.ts'
 import { checkBoundWorkspace, roleSessionOf } from './binding.ts'
 import { describeDelivery, TASK_STATUS_LABEL } from './delivery.ts'
 import { defineOperation, type OpContext, requireUser } from './operation.ts'
@@ -52,7 +52,13 @@ export const taskCreateOp = defineOperation({
     const loaded = await loadRoles(ctx.home)
     if (!loaded.ok) return loaded
     if (!loaded.data.roles.some((role) => role.name === input.role)) {
-      return fail('failure', 'unknown_role', `执行配置 ${input.role} 未定义`, {
+      if (!requireUser(ctx).ok) {
+        return fail('failure', 'unknown_role', `没有执行配置 ${input.role}`, {
+          field: 'role',
+          role: input.role,
+        })
+      }
+      return fail('failure', 'unknown_role', unusableRoleText(input.role, loaded.data.errors), {
         field: 'role',
         role: input.role,
         errors: loaded.data.errors,

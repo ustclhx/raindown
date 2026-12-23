@@ -11,7 +11,13 @@ import {
 import type { SpecProblem } from '../deliverables/types.ts'
 import { redactSecrets } from '../ledger/redact.ts'
 import { fail, ok, type Result } from '../result.ts'
-import { loadWorkspaces, loadWorkspacesSync } from '../workspaces.ts'
+import { problemsText } from '../validation-issue.ts'
+import {
+  brokenFileText,
+  brokenWorkspaceFile,
+  loadWorkspaces,
+  loadWorkspacesSync,
+} from '../workspaces.ts'
 import { type PrincipalFile, principalFile } from './file.ts'
 import { roleFileConflicts } from './permits.ts'
 import { hasActCapability, type Principal, principalId, wakeConfigOf } from './types.ts'
@@ -48,14 +54,16 @@ export function principalIdProblems(id: string): PrincipalProblem[] {
 /**
  * 校验一份角色文件的内容（YAML 转出来的值）：格式按 `principalFile`（strict），
  * 再核对能力冲突（P1：能读外部内容的角色不能开动手类能力，add-observations-and-triage D11），
- * 另核对每个项目都存在（`workspaces` 是当前登记的项目引用）。通过时补齐领取时长与 `reads_external` 的缺省值。
+ * 另核对每个项目都存在（`workspaces` 是当前登记的项目引用；没登记的到 `home` 里看是不是设置文件写坏了）。通过时补齐领取时长与 `reads_external` 的缺省值。
  */
 export function checkPrincipalFile(
   raw: unknown,
   workspaces: readonly string[],
-): { ok: true; file: PrincipalFile } | { ok: false; problems: PrincipalProblem[] } {
+  home: string,
+): { ok: true; file: PrincipalFile } | ({ ok: false } & InvalidFile) {
   const parsed = principalFile.safeParse(raw)
-  if (!parsed.success) return { ok: false, problems: issuesToProblems(parsed.error.issues, raw) }
+  if (!parsed.success)
+    return { ok: false, problems: issuesToProblems(parsed.error.issues, raw, principalFile) }
   const conflicts = roleFileConflicts({
     ...parsed.data,
     automation_rules: parsed.data.automation?.length ?? 0,
@@ -63,17 +71,44 @@ export function checkPrincipalFile(
   if (conflicts.length > 0) return { ok: false, problems: conflicts }
   const known = new Set(workspaces)
   const missing = parsed.data.workspaces.flatMap((ref, i) =>
-    known.has(ref)
-      ? []
-      : [
-          problem(
-            `workspaces.${i}`,
-            `项目 ${ref} 不存在，请改成已有的项目，或先用 raindown ws create 新建`,
-          ),
-        ],
+    known.has(ref) ? [] : [unusableWorkspace(home, `workspaces.${i}`, ref)],
   )
-  if (missing.length > 0) return { ok: false, problems: missing }
+  if (missing.length > 0) return { ok: false, ...mergeInvalid(missing) }
   return { ok: true, file: parsed.data }
+}
+
+/**
+ * 一份文件的问题。`blocked_by` 有值时，问题全都出在它引用的那几个文件上（相对数据目录的路径），
+ * 这份文件自己不用改：体检据此只报那一处。
+ */
+export interface InvalidFile {
+  problems: SpecProblem[]
+  blocked_by?: string[]
+}
+
+/** 引用了用不了的项目：设置文件写坏了的说改哪个文件，真的没有的才说"不存在"。 */
+export function unusableWorkspace(home: string, path: string, ref: string): InvalidFile {
+  const file = brokenWorkspaceFile(home, ref)
+  return file === null
+    ? {
+        problems: [
+          problem(path, `项目 ${ref} 不存在，请改成已有的项目，或先用 raindown ws create 新建`),
+        ],
+      }
+    : { problems: [problem(path, brokenFileText(`项目 ${ref} `, file))], blocked_by: [file] }
+}
+
+/** 读取结果里只留下问题这几项。 */
+export const invalidOf = ({ problems, blocked_by }: InvalidFile): InvalidFile => ({
+  problems,
+  ...(blocked_by === undefined ? {} : { blocked_by }),
+})
+
+function mergeInvalid(items: readonly InvalidFile[]): InvalidFile {
+  const problems = items.flatMap((i) => i.problems)
+  return items.every((i) => i.blocked_by)
+    ? { problems, blocked_by: [...new Set(items.flatMap((i) => i.blocked_by ?? []))] }
+    : { problems }
 }
 
 export const principalOf = (id: string, file: PrincipalFile): Principal => ({
@@ -92,7 +127,7 @@ export const principalOf = (id: string, file: PrincipalFile): Principal => ({
 /** 一份角色文件的读取结果：不存在、不合法（逐条问题）或合法。 */
 export type PrincipalRead =
   | { state: 'absent' }
-  | { state: 'invalid'; problems: PrincipalProblem[] }
+  | ({ state: 'invalid' } & InvalidFile)
   | { state: 'ok'; principal: Principal }
 
 /** 当前登记的项目引用；读不出时为空（所有项目都按不存在处理）。 */
@@ -127,8 +162,8 @@ export function readPrincipalSync(
 ): PrincipalRead {
   const raw = readPrincipalRaw(home, id)
   if (raw.state !== 'yaml') return raw
-  const checked = checkPrincipalFile(raw.value, workspaces)
-  if (!checked.ok) return { state: 'invalid', problems: checked.problems }
+  const checked = checkPrincipalFile(raw.value, workspaces, home)
+  if (!checked.ok) return { state: 'invalid', ...invalidOf(checked) }
   return { state: 'ok', principal: principalOf(id, checked.file) }
 }
 
@@ -193,7 +228,7 @@ export function readPrincipalsForAutomation(
       out.push({ id, ok: false, problems: raw.problems, automation: [], act: false })
       continue
     }
-    const checked = checkPrincipalFile(raw.value, workspaces)
+    const checked = checkPrincipalFile(raw.value, workspaces, home)
     if (checked.ok) {
       out.push({ id, ok: true, principal: principalOf(id, checked.file) })
       continue
@@ -216,9 +251,6 @@ export function readPrincipalsForAutomation(
   return out
 }
 
-const describe = (problems: readonly PrincipalProblem[]) =>
-  problems.map((p) => (p.path ? `${p.path}：${p.message}` : p.message)).join('；')
-
 /**
  * 读取并校验一个角色。不存在（含标识不合法、目录不安全）返回 `role_not_found`；
  * 不合法返回 `invalid_role`，`details.problems` 逐条给出字段与说明。
@@ -235,7 +267,7 @@ export async function loadPrincipal(home: string, id: string): Promise<Result<Pr
   return fail(
     'failure',
     'invalid_role',
-    `角色文件 ${principalFilePath(id)} 有问题：${describe(read.problems)}`,
+    `角色文件 ${principalFilePath(id)} 有问题：${problemsText(read.problems)}`,
     { problems: read.problems },
   )
 }
@@ -243,7 +275,7 @@ export async function loadPrincipal(home: string, id: string): Promise<Result<Pr
 /** 体检与角色列表用：目录里一个角色文件的加载结果。 */
 export type PrincipalListEntry =
   | { file: string; id: string; ok: true; principal: Principal }
-  | { file: string; id: string | null; ok: false; problems: PrincipalProblem[] }
+  | ({ file: string; id: string | null; ok: false } & InvalidFile)
 
 /**
  * 列出 `config/principals/` 下每个 `.yaml` 文件是否合法（按文件名排序）。
@@ -276,10 +308,9 @@ export async function listPrincipals(
         file,
         id,
         ok: false,
-        problems:
-          read.state === 'invalid'
-            ? read.problems
-            : [problem('', '不是普通文件（链接、目录都不读取），已忽略')],
+        ...(read.state === 'invalid'
+          ? invalidOf(read)
+          : { problems: [problem('', '不是普通文件（链接、目录都不读取），已忽略')] }),
       })
   }
   return { dir, entries }

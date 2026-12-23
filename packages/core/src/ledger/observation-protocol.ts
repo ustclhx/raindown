@@ -485,6 +485,7 @@ export const reportsDailyData = z
   .strictObject({
     report: reportDailyPayload.nullable().meta({ description: '这一天还没有日报时为 null' }),
     stored: z.boolean().meta({ description: '是否已入账（today 现算的为 false）' }),
+    digest_time: z.string().meta({ description: '现在设的每天算日报的时间（HH:MM）' }),
   })
   .meta({ title: 'GET /v1/reports/daily' })
 

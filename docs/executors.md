@@ -409,8 +409,7 @@ raindown doctor --json
 | `tool.claude-sdk` | 能 import `@anthropic-ai/claude-agent-sdk`、存在 query 导出、包版本可解析；从 `@raindown/node` 的 package.json 位置解析 SDK，并读取其中声明的期望版本 |
 | `tool.claude` | SDK 默认使用的当前平台原生 CLI 文件存在且可执行；PATH 上另装的 claude 不会替代缺失的 SDK 原生包 |
 | `claude.credentials` | `ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN`、`CLAUDE_CODE_OAUTH_TOKEN` 之一非空，或 Claude 配置目录下存在 `.credentials.json` |
-| `role.<name>.creatable_by` | 执行配置的 `creatable_by` 缺省或为 `[]` 时给 info 提示：仅 user 可创建该执行配置的任务（见下文） |
-| `isolation.<节点>.<执行器>.<沙箱设置>` | 经中枢读取各节点上报的隔离自检结果：不通过为 warning，未探测为 info，中枢不可用时给一条 `isolation.probe` info（见「隔离自检探针」） |
+| `isolation.<节点>.<执行器>.<沙箱设置>` | 经中枢读取各节点上报的隔离自检结果，只列在用的执行配置需要的执行器：不通过为 warning，未探测为 info，中枢不可用时给一条 `isolation.probe` info（见「隔离自检探针」）。用不到的合成一行 `isolation.unused`；`isolation: off` 的执行配置不算需要，`config/node.yaml` 打开 `isolation.enforce` 时全部照列 |
 
 Claude 配置目录取 `CLAUDE_CONFIG_DIR`，否则取用户目录的 `.claude`。凭证只查存在性，
 不读取文件内容、不输出变量值、不运行 claude、不发起 API 调用；不能确认过期、权限或订阅额度。
@@ -422,7 +421,6 @@ macOS 登录可能仅在 Keychain 中：没有上述来源、但存在系统 sec
 - 被引用的执行器缺少依赖、版本命令失败或输出无法解析：`error`，doctor 退出码 1；
 - Codex / Orca 低于最低验证版本：`warning`，建议升级，不单独导致非零退出；这一下限来自现有实测 fixture，不代表历史版本一定不可用；
 - 没有执行配置引用的执行器：`info` 并跳过探测；Codex 被 `codex-orca` 或 `codex-exec` 任一执行配置引用就需要检查；
-- 执行配置的 `creatable_by` 缺省或为空数组：`info`，不影响退出码；
 - 原有的目录、git、gitleaks、执行配置错误仍为 `error`。只有 info / warning 时退出码为 0。
 
 `raindown init` 默认生成四个真实执行配置，所以刚初始化的环境会要求全部依赖。
@@ -450,7 +448,7 @@ creatable_by:
   `creatable_by` 约束的是经 CLI 或未绑定 MCP 声明 AI 身份的调用方。
 - 节点 token 不能创建任务（`scope_denied`），角色凭据不能创建托管任务（`forbidden`），`*` 不会放开它们。
 - `raindown init` 不覆盖已有执行配置文件，升级前创建的 reviewer、triage 没有这个字段（只有 user 能创建），
-  需要时手动补上；`raindown doctor` 会对缺少字段的执行配置给出 info 提示（不是错误，不影响退出码）。
+  需要时手动补上。这是默认的安全设置，不是问题，`raindown doctor` 不会为它报提示。
 - 给高权限执行配置（例如跳过审批的 dev）加 `creatable_by` 等于允许这些身份间接取得该权限，应和 `permissions` 一起审查。
 
 ## 默认执行配置
@@ -839,10 +837,11 @@ RAINDOWN_DEMO_HUB_PID=$!
 until raindown hub status >/dev/null 2>&1; do sleep 0.1; done
 bun packages/cli/src/main.ts node start > "$RAINDOWN_DEMO_DIR/node.log" 2>&1 &
 RAINDOWN_DEMO_NODE_PID=$!
-cat > "$RAINDOWN_DEMO_DIR/contract.json" <<'JSON'
+cat > "$RAINDOWN_DEMO_DIR/contract.json" <<JSON
 {
   "goal": "验证提问后回复的流程",
   "workspace": "ws/demo",
+  "cwd": "$RAINDOWN_DEMO_DIR",
   "role": "demo",
   "executor": "fake",
   "inputs": {
@@ -870,6 +869,10 @@ wait "$RAINDOWN_DEMO_NODE_PID" "$RAINDOWN_DEMO_HUB_PID"
 成功时 doctor 退出 0，真实执行器检查为 info；create 返回 queued，随后 blocked(question)，
 文字回复后重新排队，最终 done，摘要为“已按方案 A 完成”。重新领取可能需等待一次默认 30 秒长轮询。
 临时目录保留供检查日志。
+
+想看崩溃后的处理，把合同里的 `fake` 换成 `{ "script": [{ "do": "exit", "code": 1 }] }`，任务会停在“崩溃”。
+fake 每次都照合同重做一遍，所以**直接重试（`raindown task retry <id>`）仍会崩溃**；带文字回复（`raindown task reply <id> "继续"`）才会恢复：
+这一次改按 `inputs.fake.resume` 执行，没写就直接完成。
 执行完后应在新的终端继续日常工作，避免沿用本次导出的临时 RAINDOWN_HOME。
 
 ## 真实环境验证（add-m1-executors 任务 6.1、6.2）
@@ -1329,7 +1332,7 @@ profile 内容只来自节点与执行配置，worker 写不了：它不落盘�
 
 - 执行配置经 `permissions.config.sandbox_mode` 指定沙箱时，该键同样不再传；`sandbox_workspace_write.network_access` 原样传入并映射为 `network.enabled = true`。
 - codex-orca：`<codex 绝对路径> -c approvals_reviewer=user … -a <approval> -c permissions… -c default_permissions…`。native 下**固定 `approvals_reviewer=user`**，
-  忽略执行配置的 `approvals_reviewer`（审查第一轮 M4：例如 `auto_review` 会代批越出沙箱的请求）。CODEX_HOME 仍是执行器级的 `run/executors/codex-orca/codex-home/`，
+  忽略执行配置的 `approvals_reviewer`（审查第一轮 M4：例如 `auto_review` 会自动批准超出隔离范围的请求）。CODEX_HOME 仍是执行器级的 `run/executors/codex-orca/codex-home/`，
   工作目录仍是 Orca worktree（独立 clone 只用于外层 seatbelt 的写类执行配置）。
   `orca.json` 记录 `isolation_layer: native`：开关打开时，派工绑定相同、但不是以 native 启动的存活终端不重新挂接：关闭成功时以 `isolation_not_applied` 失败，
   重试即以 native 重启；**关闭失败时不以 failed 结束**（该终端可能仍在未隔离地运行），改为 `blocked(other)` 交给用户手动关闭，handle 保留，下次运行再次尝试关闭。
@@ -1530,7 +1533,7 @@ doctor 多一项 `isolation.mds`，探针配置与 worker 一样放行 mds（探
 - `enforced` 还要求结果不超过 12 小时（`PROBE_MAX_AGE_MS`）：过期结果不算已施加。
 - `raindown node list` 与 `raindown doctor`（经中枢读取节点列表汇总）显示每个执行器 × 沙箱设置：声明的施加层、是否已施加、
   最近探针时间与 macOS 版本、失败项（项名与路径）、跳过项与原因、未验证项与原因。
-- 探针从通过变为不通过时，中枢写一条 Digest 级收件箱条目（来源 `isolation`）；结果未变化、首次就不通过或从未探测变为不通过都不写。
+- 探针从通过变为不通过时，中枢写一条 Digest 级收件箱条目（来源 `isolation`），说明哪台电脑上哪些工具的读写限制可能失效、有什么影响、要做什么、哪些项没通过；结果未变化、首次就不通过或从未探测变为不通过都不写。
 
 ### 解读 doctor 输出
 
@@ -1576,7 +1579,8 @@ isolation: required   # required | preferred | off
 
 - **“未隔离”的收件箱提示**：不是每个任务一条。同一 节点 × 执行器 × 沙箱设置（条目 `source_ref` 为 `<节点>/<执行器>/<设置>`，来源 `isolation`，
   原因 `unisolated`，Digest 级）只在评估结果变化时新建一条：第一次未隔离、原因变化（例如施加层 none → 开关关闭），
-  或其间观察到已隔离（派送时或节点重新注册时）后再次未隔离。正文列出原因与触发提示的任务 id；中枢重启后按最近一条条目的原因指纹
+  或其间观察到已隔离（派送时或节点重新注册时）后再次未隔离。给人看的文字不说“未隔离”，说的是哪台电脑上的哪个工具跑任务时没有限制读写范围，
+  只跑信得过的任务就不用管；开了限制但没能确认管用的，写成没能确认。都写明原因、要怎么做、是哪张任务引起的；中枢重启后按最近一条条目的原因指纹
   继续判断，同样原因不重复提示。每个任务上的 `task.started.unisolated` 仍然都有。
 - **在线**：正在长轮询或持有活动租约的节点一定在线；其他节点的最近活动（领取、续约、注册）在
   `max(3 × lease_ttl_s, 2 × lease_wait_max_s)` 之内才算在线。中枢启动或睡眠唤醒后的一个窗口内，最近活动按

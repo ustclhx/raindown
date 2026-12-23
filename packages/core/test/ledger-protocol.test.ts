@@ -597,11 +597,11 @@ describe('守护进程配置', () => {
     }
   })
 
-  test('不认识的字段按所在层列出能写的设置项，字段名不重复；两份配置同一套说法', async () => {
+  test('不认识的字段按所在层列出能写的设置项，照着写就行，字段名不重复；两份配置同一套说法', async () => {
     const nested = await loadNodeConfig(setup({ 'node.yaml': 'isolation:\n  enforced: true\n' }))
     if (nested.ok) throw new Error('应当报错')
     expect(nested.error.message).toContain(
-      '字段 isolation：有不认识的设置项 enforced，请删掉或改对名字；这里能写的设置项：isolation.enforce、isolation.extra_write、isolation.dissociate',
+      '字段 isolation：有不认识的设置项 enforced，请删掉或改对名字；这里能写的设置项：enforce、extra_write、dissociate',
     )
     expect(nested.error.message.match(/enforced/g)).toHaveLength(1)
     const hub = await loadHubConfig(setup({ 'hub.yaml': 'lease_tll_s: 30\n' }))

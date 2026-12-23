@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, symlinkSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { devCopyRefusal } from '../src/run.ts'
 
 /** 使用真实 bin 符号链接，确保 Bun 解析入口路径后仍保留别名提示。 */
 test('flow bin 只增加 stderr 改名提示，JSON stdout 与退出码保持一致', () => {
@@ -24,6 +25,25 @@ test('flow bin 只增加 stderr 改名提示，JSON stdout 与退出码保持一
       expect(legacy.exitCode).toBe(current.exitCode)
       expect(legacy.stderr.toString()).toBe(`flow 命令已更名为 raindown\n${current.stderr}`)
     }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('开发用的副本没说用哪个数据目录就停下；正式安装、指定了目录或换了主目录的照常', () => {
+  const root = mkdtempSync(join(tmpdir(), 'raindown-dev-copy-'))
+  const home = homedir()
+  try {
+    const copy = join(root, 'copy')
+    const clone = join(root, 'clone')
+    mkdirSync(join(clone, '.git'), { recursive: true })
+    mkdirSync(copy)
+    writeFileSync(join(copy, '.git'), 'gitdir: /somewhere\n')
+    expect(devCopyRefusal({}, copy, home)).toContain('export RAINDOWN_HOME=')
+    expect(devCopyRefusal({}, clone, home)).toBeNull()
+    expect(devCopyRefusal({}, root, home)).toBeNull()
+    expect(devCopyRefusal({ RAINDOWN_HOME: join(root, 'data') }, copy, home)).toBeNull()
+    expect(devCopyRefusal({}, copy, '/another/home')).toBeNull()
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

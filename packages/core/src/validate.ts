@@ -151,7 +151,8 @@ async function rawPaths(home: string): Promise<Set<string>> {
 async function patrolRegistry(home: string, today: string, staleDays: number) {
   const deliverables = new Set<string>()
   for (const e of listDeliverables(home, { registeredSecrets: NO_REGISTERED_SECRETS }).entries) {
-    if (e.ok) deliverables.add(e.name)
+    // 文件在、只是写坏了的不算断链：体检会报那个文件，知识条目不用改。
+    if (e.name !== null && (e.ok || e.code === 'invalid_deliverable')) deliverables.add(e.name)
   }
   const policy = await loadPoliciesConfig(home)
   const policyActions = new Set<string>(

@@ -5,5 +5,9 @@ import type { Role } from '../roles.ts'
 export function checkTaskMandateForResume(role: Pick<Role, 'name'> | null): Result<void> {
   return role
     ? ok(undefined)
-    : fail('failure', 'role_missing', '任务执行配置已不存在，不能恢复任务')
+    : fail(
+        'failure',
+        'role_missing',
+        '任务的执行配置没有了，或者文件写坏了，不能恢复任务；运行 raindown doctor 看是哪种',
+      )
 }
