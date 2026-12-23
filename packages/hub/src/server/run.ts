@@ -58,6 +58,7 @@ import {
   startInbox,
 } from '../inbox/index.ts'
 import { createKbRoutes } from '../kb/index.ts'
+import { createKbResearchRoutes } from '../kb/research.ts'
 import { createTaskRoutes } from '../ledger/routes.ts'
 import { knownSecretRedactor } from '../ledger/scrub.ts'
 import { type LedgerStore, openLedger } from '../ledger/store.ts'
@@ -667,6 +668,15 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         { path: '/', app: createSupervisorToolRoutes(tools) },
         // 任务绑定的知识读取（add-worker-credential-isolation D3）：只接受派工令牌。
         { path: '/', app: createKbRoutes({ home: options.home, now: () => clock.now(), ledger }) },
+        // 写外部调研（add-reviewed-knowledge 第 7 节）：本人与开了"写外部调研"的角色；写锁与批准知识差异同一把。
+        {
+          path: '/',
+          app: createKbResearchRoutes({
+            home: options.home,
+            now: () => clock.now(),
+            stopping: () => stopping,
+          }),
+        },
         { path: '/', app: createUiLoginCodeRoutes(uiSessions) },
         {
           path: '/',

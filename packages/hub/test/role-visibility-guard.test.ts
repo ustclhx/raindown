@@ -1,6 +1,7 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import * as core from '@raindown/core'
 import {
   briefHistoryPageSchema,
   ENDPOINTS,
@@ -62,6 +63,8 @@ const SCOPED_CASES: Readonly<Record<string, string>> = {
     '开了能力的建任务成功、不含授权依据；没开能力 403 forbidden；父任务看不到与不存在都是 parent_not_found、查询次数相同、不写入',
   'kb-search': '只命中角色项目里的条目，不命中日志；看不到的条目不出现',
   'kb-get': '别的项目的条目、日志与不存在的条目逐字节相同',
+  'kb-research-write':
+    '开了 kb_research、能读外部内容、项目在范围内的角色写成功（只回编号、项目、到期日）；范围外与不存在的项目逐字节相同（422 unknown_workspace），被拒时知识库没有新提交（kb-research-write.test.ts）',
   mcp: '网络入口本身不读写数据：工具调用用同一份凭据重走上面各接口，可见范围与直接调用相同（mcp-entry-parity.test.ts 逐字比较两个入口）',
   'mcp-stream': '不开推送流：角色得到 405，不返回任何数据',
   'data-put':
@@ -76,6 +79,12 @@ const SCOPED_CASES: Readonly<Record<string, string>> = {
     '只列自己提的、项目仍在范围里的建议；别人的、移出项目后的都不出现（suggestions.test.ts）',
   'suggestions-show':
     '自己提的、项目仍在范围里的返回内容但没有指纹；别人的、移出项目后的与不存在逐字节相同（suggestions.test.ts）',
+}
+
+/** 知识库的提交数（写外部调研那一行用：被拒的格子不应多出提交）。 */
+function brainCommits(home: string): number {
+  const r = Bun.spawnSync(['git', '-C', join(home, 'brain'), 'rev-list', '--count', 'HEAD'])
+  return r.exitCode === 0 ? Number(r.stdout.toString().trim()) : 0
 }
 
 const scopedHint = (name: string) =>
@@ -132,7 +141,7 @@ const POSITIVE_ELSEWHERE: Readonly<Record<string, readonly [string, string]>> = 
 }
 
 describe('守卫自检', () => {
-  test('两张表与 ENDPOINTS 双向一致；scoped 的恰好是规定的十四个加网络入口两个', () => {
+  test('两张表与 ENDPOINTS 双向一致；scoped 的恰好是规定的十五个加网络入口两个', () => {
     expect(guardProblems(ENDPOINTS, GUARD_TABLE, SCOPED_CASES)).toEqual([])
     expect(
       Object.entries(ENDPOINTS)
@@ -254,20 +263,31 @@ describe('接口 × 身份（真实中枢，九种调用方）', () => {
     let roleList: Reply | undefined
     // 试一次叫醒每格交给发送入口的次数：只有本人那格是 1。
     const wakeTestedBy: string[] = []
+    // 写外部调研每格前后知识库的提交数：只有本人那格多一次提交，被拒的格子不写。
+    const researchCommits: string[] = []
     for (const name of Object.keys(ENDPOINTS) as EndpointName[]) {
       const cells: Cell[] = []
       for (const caller of CALLERS) {
         const req = await CELL_REQUESTS[name](h, caller, shared)
         const seqBefore = caller === 'key' ? await h.seq() : 0
+        const commitsBefore = name === 'kb-research-write' ? brainCommits(h.home) : 0
         const wakeBefore = h.wakeTested()
         const before = h.mcpHandled()
         const internalBefore = h.mcpInternal()
         const tracesBefore = h.mcpTraces().length
-        const r = await h.call(req.path, caller, {
-          method: req.method ?? 'GET',
-          ...(req.method === 'POST' ? { body: req.body } : {}),
-          ...(req.headers ? { headers: req.headers } : {}),
-        })
+        const write = name === 'kb-research-write' ? spyOn(core, 'writeResearch') : undefined
+        const r = await h
+          .call(req.path, caller, {
+            method: req.method ?? 'GET',
+            ...(req.method === 'POST' ? { body: req.body } : {}),
+            ...(req.headers ? { headers: req.headers } : {}),
+          })
+          .finally(() => {
+            if (!write) return
+            const calls = write.mock.calls.length
+            write.mockRestore()
+            expect(calls).toBe(caller === 'user' ? 1 : 0)
+          })
         if (h.mcpHandled() !== before)
           handledBy.push(`${name} ${caller} ${h.mcpHandled() - before}`)
         if (h.wakeTested() !== wakeBefore)
@@ -287,6 +307,8 @@ describe('接口 × 身份（真实中枢，九种调用方）', () => {
         }
         requests++
         if (caller === 'key' && (await h.seq()) !== seqBefore) keyWrote.push(name)
+        if (name === 'kb-research-write' && brainCommits(h.home) !== commitsBefore)
+          researchCommits.push(`${caller} ${brainCommits(h.home) - commitsBefore}`)
         if (name === 'mcp' && caller === 'role') roleList = r
         cells.push(cellOf(ENDPOINTS[name], r))
       }
@@ -297,6 +319,7 @@ describe('接口 × 身份（真实中枢，九种调用方）', () => {
     expect(keyWrote).toEqual([])
     expect(handledBy).toEqual(['mcp role 1'])
     expect(wakeTestedBy).toEqual(['role-wake-test user 1'])
+    expect(researchCommits).toEqual(['user 1'])
     // 被拒的格子（含 GET 的 405）请求体没被任何代码读过、没交给角色服务、没有内部请求；
     // 角色合法的 tools/list 读到了非空请求体、处理 1 次，清单不经内部请求。
     // 说明：入口自己的拒绝用入口的固定文字（只接受角色凭据、不开推送流），认证层的拒绝换成 ENTRY_AUTH_TEXT 里那一句。

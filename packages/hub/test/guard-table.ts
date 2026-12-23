@@ -110,6 +110,10 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   'kb-search': row(SD, SD, SD, SD, SD, '200', '200', F, U),
   'kb-get': row(SD, SD, SD, SD, SD, '404 not_found', '404 not_found', F, U),
   'kb-query': row(SD, SD, SD, SD, SD, '400 invalid_filter', F, F, U),
+  // 写外部调研（add-reviewed-knowledge 第 7 节）：本人写成功；守卫角色 bot 没开"写外部调研"（它开了建任务、
+  // 又不能读外部内容，按 P10 也开不了）得 403 forbidden。开了能力的角色写成功、写到范围外与项目不存在同一回复
+  // 见 SCOPED_CASES 指向的 kb-research-write.test.ts。
+  'kb-research-write': row('200', F, F, SD, F, F, F, F, U),
   'tasks-cancel': row('200', UO, UO, SD, SD, F, F, F, U),
   'tasks-unsubscribe': row(BAD, UO, UO, SD, UO, F, F, F, U),
   'tasks-retry': row('200', UO, UO, SD, UO, F, F, F, U),

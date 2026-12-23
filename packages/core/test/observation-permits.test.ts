@@ -36,7 +36,13 @@ describe('能力分类（role-identity"能力分类"）', () => {
       task_propose: 'suggest',
       data_put: 'record',
       data_query: 'read',
+      kb_propose: 'suggest',
+      kb_research: 'record',
     })
+    // 写外部调研的工具说明写死在代码里，开头就是规格里那一句（role-identity"能力分类"）。
+    expect(
+      CAPABILITY_TOOLS.kb_research.description.startsWith('写一条外部调研（未核实，默认查不到）'),
+    ).toBe(true)
     for (const c of CAPABILITIES) {
       expect(CAPABILITY_TOOLS[c].tool).toBe(c)
       expect(CAPABILITY_TOOLS[c].description.length).toBeGreaterThan(20)
@@ -192,6 +198,15 @@ describe('权限 permits（D11 表逐格）', () => {
         reads_external: true,
         automation_rules: 2,
       }),
+    ).toEqual([])
+    // P10（add-reviewed-knowledge D7）：开了"写外部调研"就要能读外部内容；同一个函数报出。
+    expect(
+      roleFileConflicts({ kind: 'automated', can: ['kb_research'], reads_external: false }).map(
+        (p) => [p.path, p.message.startsWith('写外部调研的角色必须能读外部内容')],
+      ),
+    ).toEqual([['can', true]])
+    expect(
+      roleFileConflicts({ kind: 'automated', can: ['kb_research'], reads_external: true }),
     ).toEqual([])
     expect(readsExternalMatches(true, null)).toBe(true)
     expect(readsExternalMatches(true, false)).toBe(false)

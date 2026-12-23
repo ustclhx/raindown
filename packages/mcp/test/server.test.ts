@@ -77,10 +77,12 @@ describe('工具清单', () => {
     const { tools } = await client.listTools()
     // 只给本人的操作不生成工具（D12）。
     const visible = operations.filter(
-      // task_propose、kb_propose 只属于开了能力的角色会话（add-observations-and-triage 6.1、add-reviewed-knowledge 6.2）。
+      // task_propose、kb_propose、kb_research 只属于开了能力的角色会话（add-observations-and-triage 6.1、add-reviewed-knowledge 6.2、7.2）。
       (op) =>
         !op.userOnly &&
-        !['raindown_report', 'event_get', 'task_propose', 'kb_propose'].includes(op.name),
+        !['raindown_report', 'event_get', 'task_propose', 'kb_propose', 'kb_research'].includes(
+          op.name,
+        ),
     )
     expect(tools.map((t) => t.name)).toEqual(visible.map((o) => o.name))
     expect(tools.map((t) => t.name)).not.toContain('kb_proposals_accept')

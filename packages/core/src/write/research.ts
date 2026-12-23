@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { z } from 'zod'
+import type { z } from 'zod'
 import { pathReadable } from '../entries.ts'
 import { raindownPaths } from '../home.ts'
 import { type KbReader, readerOrLocal, researchWritable } from '../kb/access.ts'
@@ -13,10 +13,10 @@ import {
   researchDirOf,
 } from '../kb/paths.ts'
 import { researchFiles } from '../kb/research-files.ts'
-import { KB_SOURCES_MAX, validateKbFile } from '../kb/schema.ts'
+import { RESEARCH_EXPIRES_DEFAULT_DAYS, researchWriteInput } from '../kb/research-input.ts'
+import { validateKbFile } from '../kb/schema.ts'
 import { roleActor } from '../principals/types.ts'
 import { fail, ok, type Result } from '../result.ts'
-import { WS_REF_RE } from '../schema/common.ts'
 import { localDate } from '../validate.ts'
 import { loadWorkspaces } from '../workspaces.ts'
 import { localIsoTime, renderEntry } from './api.ts'
@@ -32,7 +32,7 @@ import { RESEARCH_WRITE } from './research-capability.ts'
  * - 写：输入只有 `workspace`、`title`、`summary`、`body`、`sources`（1–20 项）与可选的 `expires_in_days`
  *   （1–365，缺省 90）；标识 `r-<12 位随机十六进制>`、`written_by`、`written_at`、`expires_on` 都由这里生成，
  *   请求带这些键或带路径按格式错误拒绝。写进范围外与项目不存在同样回 `unknown_workspace`（P11）。
- *   每个项目未过期的最多 500 条，在写锁里数；满了回 `research_full`（错误码由第 7 节登记进协议）。
+ *   每个项目未过期的最多 500 条，在写锁里数；满了回 409 `research_full`。
  *   疑似密钥由统一写入路径的扫描拒绝。写入即生效，不进账本、不写 journal。
  * - 删：只有本人。
  * - 提交说明与 `log.md` 一行只有标识（`research` / `remove`），不出现标题、摘要、正文与出处（D7"日志"）。
@@ -40,28 +40,14 @@ import { RESEARCH_WRITE } from './research-capability.ts'
 
 /** 每个项目未过期的外部调研上限（D6）。 */
 export const RESEARCH_ACTIVE_MAX = 500
-/** 保质期天数：缺省、最短、最长（D6）。 */
-export const RESEARCH_EXPIRES_DEFAULT_DAYS = 90
-export const RESEARCH_EXPIRES_MIN_DAYS = 1
-export const RESEARCH_EXPIRES_MAX_DAYS = 365
-
-/** 写外部调研的输入（D6）：严格的键集合，中枢填写的字段与路径都不收。字段内容的上限由头部模式校验。 */
-export const researchWriteInput = z
-  .strictObject({
-    workspace: z.string().regex(WS_REF_RE, 'workspace 应形如 ws/<id>'),
-    title: z.string(),
-    summary: z.string(),
-    body: z.string(),
-    sources: z.array(z.string()).min(1).max(KB_SOURCES_MAX),
-    expires_in_days: z
-      .number()
-      .int()
-      .min(RESEARCH_EXPIRES_MIN_DAYS)
-      .max(RESEARCH_EXPIRES_MAX_DAYS)
-      .optional(),
-  })
-  .meta({ title: '写一条外部调研' })
-export type ResearchWriteInput = z.infer<typeof researchWriteInput>
+// 输入模式与保质期常量在 `kb/research-input.ts`（协议模式也引用它，放在这里会形成循环引用）。
+export {
+  RESEARCH_EXPIRES_DEFAULT_DAYS,
+  RESEARCH_EXPIRES_MAX_DAYS,
+  RESEARCH_EXPIRES_MIN_DAYS,
+  type ResearchWriteInput,
+  researchWriteInput,
+} from '../kb/research-input.ts'
 
 export interface ResearchWriteOptions extends Omit<WriteContext, 'actor' | typeof RESEARCH_WRITE> {
   /** 写入者：本人或认证出的角色；其他读取上下文一律按项目不存在处理。 */

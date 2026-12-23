@@ -29,12 +29,18 @@ describe('raindown mcp（真实进程）', () => {
       const { tools } = await client.listTools()
       expect(tools.map((t) => t.name)).toEqual(
         operations
-          // task_propose、kb_propose 只属于开了能力的角色会话（add-observations-and-triage 6.1、
-          // add-reviewed-knowledge 6.2）。
+          // task_propose、kb_propose、kb_research 只属于开了能力的角色会话（add-observations-and-triage 6.1、
+          // add-reviewed-knowledge 6.2、7.2）。
           .filter(
             (op) =>
               !op.userOnly &&
-              !['raindown_report', 'event_get', 'task_propose', 'kb_propose'].includes(op.name),
+              ![
+                'raindown_report',
+                'event_get',
+                'task_propose',
+                'kb_propose',
+                'kb_research',
+              ].includes(op.name),
           )
           .map((op) => op.name),
       )

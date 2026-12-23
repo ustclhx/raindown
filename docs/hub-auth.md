@@ -108,8 +108,9 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 
 **角色凭据默认拒绝**（add-role-claims D4）：每个中枢接口在 `ENDPOINTS` 里声明 `role: 'deny' | 'scoped'`。
 角色凭据的请求到达时，中枢取本次请求实际命中的全部路由，去掉中间件，按方法和原始路由模板去重；只有恰好
-剩下一个模板、它登记在 `ENDPOINTS` 里且为 `scoped` 时才放行，与路由的注册顺序无关。按范围放行的只有十六个：
+剩下一个模板、它登记在 `ENDPOINTS` 里且为 `scoped` 时才放行，与路由的注册顺序无关。按范围放行的接口包括：
 会话绑定、任务列表、任务详情、领取、上报、建交付任务（还要角色开了建任务的能力）、知识检索、知识读取，
+写外部调研（还要角色开了写外部调研的能力、能读外部内容），
 写数据、查数据、列数据源（见 [data-sources.md](data-sources.md)），提建议（还要角色开了提建议的能力）、
 列建议、看建议（只看自己提的，见 [suggestions.md](suggestions.md)），以及网络入口的 `POST /v1/mcp` 与
 `GET /v1/mcp`（见下文"网络入口"）。
@@ -146,6 +147,8 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 - 健康检查不需要凭据，所以所有格都是 200。
 
 <!-- 下面这张表由 bun run schemas:gen 从 packages/hub/test/guard-table.ts 生成，不要手改 -->
+共 79 个接口，其中 17 个按范围放行，守卫逐一核对 711 格。
+
 | 接口 | 本人 | 降级 | 绑定 | 节点 | 唤醒 | 派工 | 角色 | 接入密钥 | 无令牌 |
 |---|---|---|---|---|---|---|---|---|---|
 | `session-binding`<br>`GET /v1/binding` | `200` | `200` | `200` | `403 scope_denied` | `200` | `200` | `200` | `403 forbidden` | `401 unauthorized` |
@@ -184,6 +187,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `kb-search`<br>`POST /v1/kb/search` | `403 scope_denied` | `403 scope_denied` | `403 scope_denied` | `403 scope_denied` | `403 scope_denied` | `200` | `200` | `403 forbidden` | `401 unauthorized` |
 | `kb-get`<br>`POST /v1/kb/get` | `403 scope_denied` | `403 scope_denied` | `403 scope_denied` | `403 scope_denied` | `403 scope_denied` | `404 not_found` | `404 not_found` | `403 forbidden` | `401 unauthorized` |
 | `kb-query`<br>`POST /v1/kb/query` | `403 scope_denied` | `403 scope_denied` | `403 scope_denied` | `403 scope_denied` | `403 scope_denied` | `400 invalid_filter` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `kb-research-write`<br>`POST /v1/kb/research` | `200` | `403 forbidden` | `403 forbidden` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `tasks-cancel`<br>`POST /v1/tasks/:id/cancel` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `tasks-unsubscribe`<br>`POST /v1/tasks/:id/unsubscribe` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `tasks-retry`<br>`POST /v1/tasks/:id/retry` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |

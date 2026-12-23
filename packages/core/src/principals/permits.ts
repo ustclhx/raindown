@@ -1,3 +1,4 @@
+import { P10_MESSAGE, p10Satisfied } from '../kb/access.ts'
 import type { SourceOrigin } from '../sources/schema.ts'
 import {
   type Capability,
@@ -24,6 +25,7 @@ import {
  * | P7 | 能读外部内容的角色不能写内部数据源 | 同上 | `invalid_data_source` / `source_not_writable` |
  * | P8 | 写了规则的角色不能有动手类能力；规则开带外部内容的任务时，主人必须能读外部内容 | `roleFileConflicts`、`ruleOwnerProblem` | `invalid_role` / `misconfigured` |
  * | P9 | 审查任务不能由被审结果单的交单人持有 | `permits` | `review_conflict` |
+ * | P10 | 开了"写外部调研"的角色必须能读外部内容（add-reviewed-knowledge D7） | `roleFileConflicts`（判定 `kb/access.ts` 的 `p10Satisfied`） | `invalid_role` / `role_unavailable` |
  *
  * 取码顺序 P4 → P3 → P2 → P9（P2 要求只读、P3 要求不只读，两者不会同时不满足）。
  */
@@ -103,10 +105,13 @@ export const ASSIGNEE_FIX: Readonly<Record<PermitCode | 'role_not_authorized', s
   review_conflict: '审查任务不能交给被审结果单的交单人：换一个角色',
 }
 
-/** 角色文件自身的冲突（P1、P8 的文件部分）：返回逐条问题，没有冲突为空。 */
 /** 能读外部内容又开了"建任务"：写入时拒绝的说明（命令行与修改页用；网页新建表单另写勾选框的说法）。 */
 export const READS_EXTERNAL_ACT_MESSAGE = `能读外部内容的角色不能开${quotedCapability('task_create')}：它只能查看、记录和提建议。去掉${quotedCapability('task_create')}，或新建一个不读外部内容的角色`
 
+/**
+ * 角色文件自身的冲突（P1、P8 的文件部分与 P10）：返回逐条问题，没有冲突为空。
+ * 加载（手改的文件读不出，凭据调用 `role_unavailable`）与写入（`invalid_role`）都用这一个函数。
+ */
 export function roleFileConflicts(
   role: Pick<PermitRole, 'kind' | 'can' | 'reads_external' | 'automation_rules'>,
 ): { path: string; message: string }[] {
@@ -118,6 +123,7 @@ export function roleFileConflicts(
       message: READS_EXTERNAL_ACT_MESSAGE,
     })
   }
+  if (!p10Satisfied(role)) out.push({ path: 'can', message: P10_MESSAGE })
   const rules = role.automation_rules ?? 0
   if (rules > 0 && role.kind !== 'automated') {
     out.push({ path: 'automation', message: '只有自动化类别的角色能写自动化规则' })

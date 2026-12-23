@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { kbFieldDocs } from '../packages/core/src/kb/schema.ts'
 import { ENDPOINTS } from '../packages/core/src/ledger/protocol.ts'
 import { jsonSchemas } from '../packages/core/src/schema/index.ts'
-import { renderGuardTable } from '../packages/hub/test/guard-table.ts'
+import { CALLERS, renderGuardTable } from '../packages/hub/test/guard-table.ts'
 
 const root = fileURLToPath(new URL('../schemas', import.meta.url))
 const check = process.argv.includes('--check')
@@ -48,7 +48,10 @@ function withGuardTable(text: string): string {
   const start = text.indexOf(TABLE_START)
   const end = text.indexOf(TABLE_END)
   if (start < 0 || end < start) throw new Error(`docs/hub-auth.md 缺少生成表的标记：${TABLE_START}`)
-  return `${text.slice(0, start + TABLE_START.length)}\n${renderGuardTable(ENDPOINTS)}\n${text.slice(end)}`
+  const defs = Object.values(ENDPOINTS)
+  const scoped = defs.filter((d) => d.role === 'scoped').length
+  const summary = `共 ${defs.length} 个接口，其中 ${scoped} 个按范围放行，守卫逐一核对 ${defs.length * CALLERS.length} 格。`
+  return `${text.slice(0, start + TABLE_START.length)}\n${summary}\n\n${renderGuardTable(ENDPOINTS)}\n${text.slice(end)}`
 }
 const docNow = readFileSync(hubAuthDoc, 'utf8')
 const docWant = withGuardTable(docNow)

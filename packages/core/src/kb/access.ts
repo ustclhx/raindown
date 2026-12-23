@@ -1,4 +1,4 @@
-import type { Caller } from '../principals/types.ts'
+import { type Caller, type Capability, quotedCapability } from '../principals/types.ts'
 import { stripResearchSources } from './links.ts'
 import type { KbTier, TrustedTier } from './paths.ts'
 
@@ -11,8 +11,8 @@ import type { KbTier, TrustedTier } from './paths.ts'
  * 不默认给本人权限。本人以外的读者读可信条目一律拿公开视图（`publicView`）。
  */
 
-/** 外部调研的写入能力名（第 7 节才进能力表；这里先用名字判断，不依赖能力表）。 */
-export const KB_RESEARCH_CAPABILITY = 'kb_research'
+/** 外部调研的写入能力名（第 7 节进能力表，记录类）。 */
+export const KB_RESEARCH_CAPABILITY = 'kb_research' satisfies Capability
 
 /** 角色文件里与知识读写有关的最小字段。 */
 export interface KbRoleFacts {
@@ -64,10 +64,16 @@ export function kbReaderOf(caller: Caller | undefined | null): KbReader {
   return LOCAL_READER
 }
 
-/** P10 不满足时的错误码与说明（保存角色文件时 `invalid_role`；手改文件绕过时角色不可用 `role_unavailable`）。 */
-export const P10_MESSAGE = '写外部调研的角色必须能读外部内容（reads_external: true）'
+/**
+ * P10 不满足时的说明（保存角色文件时 `invalid_role`；手改文件绕过时角色不可用 `role_unavailable`）。
+ * 能不能读外部内容只能在建角色时选，所以给的两条路是去掉这项能力，或新建一个能读外部内容的角色。
+ */
+export const P10_MESSAGE = `写外部调研的角色必须能读外部内容：去掉${quotedCapability(KB_RESEARCH_CAPABILITY)}，或新建一个能读外部内容的角色来写`
 
-/** P10：开了 `kb_research` 的角色是否满足"能读外部内容"。没开这项能力的角色不受约束。 */
+/**
+ * P10：开了 `kb_research` 的角色是否满足"能读外部内容"。没开这项能力的角色不受约束。
+ * 角色文件模式、保存、手改后加载、签发凭据、会话绑定、每次认证都经 `roleFileConflicts` 用这一个判定。
+ */
 export const p10Satisfied = (role: Pick<KbRoleFacts, 'can' | 'reads_external'>): boolean =>
   !role.can.includes(KB_RESEARCH_CAPABILITY) || role.reads_external
 

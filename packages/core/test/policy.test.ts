@@ -1425,6 +1425,34 @@ describe('交付任务的策略识别（add-delivery-tasks D13）', () => {
     ])
   })
 
+  test('agent 借本人命令写外部调研：kb research add / remove 识别为受保护的 kb.write，通配 auto 也不能放行；检索、读取、巡检不算（policy-engine "agent 借本人命令写外部调研"）', () => {
+    for (const command of [
+      'raindown kb research add --workspace ws/demo --title 竞品 --summary 价格 --body 正文 --source https://example.com',
+      'raindown kb research remove research/demo/r-0123456789ab',
+      'npx raindown --actor user kb research add --file research.json',
+    ]) {
+      expect(classifyAction({ tool: 'Bash', command })).toEqual(['tool:Bash', 'kb.write'])
+      expect(judge([rule('*', 'tool:Bash')], { tool: 'Bash', command }).level).toBe('user')
+      for (const rules of [[rule('*', '*')], [rule('dev', '*')], [rule('*', 'kb.write')]]) {
+        expect(judge(rules, { tool: 'Bash', command }).level).toBe('draft-approve')
+      }
+    }
+    // 正向对照：只读的知识命令不产生 kb.write。
+    for (const command of [
+      'raindown kb search 竞品 --research',
+      'raindown kb get research/demo/r-0123456789ab',
+      'raindown kb validate',
+    ]) {
+      expect(classifyAction({ tool: 'Bash', command }).includes('kb.write')).toBe(false)
+    }
+    expect([
+      RAINDOWN_TOOL_ACTIONS.kb_research_add,
+      RAINDOWN_TOOL_ACTIONS.kb_research_remove,
+      // 角色写外部调研走 kb_research 工具，按能力与范围判，不经这条识别。
+      RAINDOWN_TOOL_ACTIONS.kb_research,
+    ]).toEqual(['kb.write', 'kb.write', undefined])
+  })
+
   test('跑试单是受保护的 role.manage：命令与工具名都识别出来，通配 auto 交给使用者，精确规则才放行（add-role-claims 6.7）', () => {
     const command = 'raindown role trial start bot-a'
     const viaTool = { tool: 'mcp__raindown__role_trial_start' }

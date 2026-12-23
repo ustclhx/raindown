@@ -98,6 +98,14 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
   'kb-search': async () => post('/v1/kb/search', { query: '周报' }),
   'kb-get': async () => post('/v1/kb/get', { id: 'internal/none' }),
   'kb-query': async () => post('/v1/kb/query', { filters: [] }),
+  'kb-research-write': async () =>
+    post('/v1/kb/research', {
+      workspace: 'ws/demo',
+      title: '守卫调研',
+      summary: '守卫表这一格写的外部调研',
+      body: '正文\n',
+      sources: ['https://example.com/guard'],
+    }),
   'tasks-cancel': async (h) => post(`/v1/tasks/${await h.newDelivery()}/cancel`),
   'tasks-unsubscribe': async (_h, _c, s) => post(`/v1/tasks/${s.visible}/unsubscribe`),
   'tasks-retry': async (h) => {

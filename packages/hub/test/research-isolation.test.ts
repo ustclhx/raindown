@@ -11,6 +11,7 @@ import {
   git,
   kbGetOp,
   kbQueryOp,
+  kbResearchAddOp,
   kbSearchOp,
   knowledgeSnapshots,
   layoutTaskBrief,
@@ -41,6 +42,7 @@ import { resolveContext } from '../../node/src/codex-orca/spec.ts'
 import { createHubApp } from '../src/app.ts'
 import type { DeliveryService } from '../src/delivery/service.ts'
 import { createKbRoutes } from '../src/kb/index.ts'
+import { createKbResearchRoutes } from '../src/kb/research.ts'
 import { knownSecretRedactor } from '../src/ledger/scrub.ts'
 import { openLedger } from '../src/ledger/store.ts'
 import { createDailyReports } from '../src/reports/daily.ts'
@@ -49,7 +51,14 @@ import { createSuggestionRoutes } from '../src/suggestions/routes.ts'
 import { createSuggestionService } from '../src/suggestions/service.ts'
 import { dataHome, ROLE_TOKENS, startDataHub } from './data-fixtures.ts'
 import { deliveryEnv } from './delivery-fixtures.ts'
-import { cleanRoots, credId, roleHome, roleSecret } from './roles-fixtures.ts'
+import {
+  cleanRoots,
+  commitPrincipals,
+  credId,
+  roleHome,
+  roleSecret,
+  writePrincipal,
+} from './roles-fixtures.ts'
 
 /**
  * 外部调研的隔离守卫（add-reviewed-knowledge design D7"守卫"、2.5；research-isolation 全部读取场景）。
@@ -616,6 +625,41 @@ isolationPath({
   },
 })
 
+// 角色经接口写入（第 7 节）：没资格写到 ws/demo 的身份往目标所在项目写一条与目标同标题、同出处的外部调研，
+// 两份库逐字节相同——不因"已有同名调研"多出任何不同（范围外与项目不存在同一回复，其余身份 403）。
+// fx 能读外部内容、开了写外部调研，但只能进 ws/demo-other；aa 不能读外部内容，按 P10 开不了这项能力。
+// 本机未绑定的会话走本人命令，被"只给本人"挡住。写都失败，库不变。
+isolationPath({
+  name: '角色经接口写入',
+  readers: unqualified,
+  run: async (lib, who) => {
+    const input = researchInput(WS)
+    return (
+      (who === 'local' ? await localRun(lib, who, kbResearchAddOp, input) : null) ??
+      suggestCall(await researchApp(lib.home), who, 'POST', '/v1/kb/research', input)
+    )
+  },
+})
+
+/** 第 7 节的角色：能读外部内容的 fr、fx 开了写外部调研（aa 按 P10 开不了）。 */
+const researchPrincipal = (id: string): Principal => {
+  const p = principalById(id)
+  return p.reads_external ? { ...p, can: ['kb_research'] } : p
+}
+const researchApps = new Map<string, Lib['suggest']>()
+async function researchApp(home: string): Promise<Lib['suggest']> {
+  const cached = researchApps.get(home)
+  if (cached) return cached
+  const app = hubApp(home, researchPrincipal, [
+    {
+      path: '/',
+      app: createKbResearchRoutes({ home, now: () => Date.parse('2026-12-21T00:00:00Z') }),
+    },
+  ])
+  researchApps.set(home, app)
+  return app
+}
+
 /** 第 6 节的角色：都开了 kb_propose；`fr` 默认只剩 ws/global（已不能进引用项目），`fullFr` 为真时仍能进。 */
 const suggestPrincipal =
   (fullFr = false) =>
@@ -795,6 +839,47 @@ describe('正向对照：有资格的身份主动要求时看得到，且标着�
   })
 })
 
+describe('角色经接口写入的对照（第 7 节）', () => {
+  test('范围外的 fx 与项目不存在同一回复，aa 没开能力 403，本机会话被只给本人挡住；仍能进 ws/demo 的 fr 写得进', async () => {
+    const [withTarget] = libs.get('正常') as [Lib, Lib]
+    const path = PATHS.find((p) => p.name === '角色经接口写入') as IsolationPath
+    const codeOf = (out: string | null) => {
+      const doc = JSON.parse(out as string) as { status?: number; text?: string; ok?: boolean }
+      if (doc.text === undefined) return ['local', doc.ok]
+      return [doc.status, (JSON.parse(doc.text) as { error?: { code: string } }).error?.code]
+    }
+    const app = await researchApp(withTarget.home)
+    const missing = await suggestCall(app, 'fx', 'POST', '/v1/kb/research', {
+      ...researchInput(WS),
+      workspace: 'ws/nope',
+    })
+    expect([
+      codeOf(await path.run(withTarget, 'fx')),
+      codeOf(missing),
+      codeOf(await path.run(withTarget, 'aa')),
+      codeOf(await path.run(withTarget, 'local')),
+    ]).toEqual([
+      [422, 'unknown_workspace'],
+      [422, 'unknown_workspace'],
+      [403, 'forbidden'],
+      ['local', false],
+    ])
+    // fr（能进 ws/demo、能读外部内容、开了能力）写得进：回执里只有编号、项目、到期日。
+    const fr = JSON.parse(
+      (await suggestCall(app, 'fr', 'POST', '/v1/kb/research', researchInput(WS))) as string,
+    ) as { status: number; text: string }
+    const data = (JSON.parse(fr.text) as { data: Record<string, unknown> }).data
+    expect([fr.status, Object.keys(data).sort(), data.expires_on]).toEqual([
+      200,
+      ['expires_on', 'id', 'workspace'],
+      '2027-03-21',
+    ])
+    await expect(
+      removeResearch(withTarget.home, data.id as string, { actor: 'user' }),
+    ).resolves.toMatchObject({ ok: true })
+  })
+})
+
 describe('知识差异的正向对照（第 6 节）', () => {
   test('仍能进 ws/demo 的 fr：引用目标外部调研的差异在有它的库里提得进、没有它的库里被拒；详情里看得到这条来源', async () => {
     const [withTarget, without] = libs.get('正常') as [Lib, Lib]
@@ -921,13 +1006,24 @@ describe('出处里的外部调研', () => {
 // ---------- 磁盘：日志、索引、账本、中枢日志与提交说明里找不到 ----------
 
 describe('磁盘上找不到', () => {
-  test('写一条外部调研后跑检索、建任务、巡检、受管区块：log.md、journal/、index.md、账本库（含 -wal）、中枢日志与提交说明里都没有标记', async () => {
+  test('角色经接口写一条外部调研后跑检索、建任务、巡检、受管区块：log.md、journal/、index.md、账本库（含 -wal）、中枢日志与提交说明里都没有标记', async () => {
     const rootsHere: string[] = []
     const home = await dataHome(rootsHere)
     const h = await startDataHub(home)
     try {
-      const w = await writeResearch(home, researchInput(WS), { writer: { kind: 'user' } })
-      if (!w.ok) throw new Error(w.error.code)
+      // 有资格的角色经接口写（第 7 节）：fr 能读外部内容、开了写外部调研。
+      writePrincipal(home, 'fr', {
+        kind: 'automated',
+        can: ['data_put', 'data_query', 'kb_research'],
+        reads_external: true,
+      })
+      commitPrincipals(home)
+      const written = await h.call('/v1/kb/research', ROLE_TOKENS.fr, {
+        method: 'POST',
+        body: researchInput(WS),
+      })
+      expect(written.status).toBe(200)
+      const w = { data: written.body.data as { id: string } }
       // 有资格的角色检索标题与摘要里的标记能命中，kb_get 读到正文与出处（正向对照）。
       const hit = await h.call('/v1/kb/search', ROLE_TOKENS.fr, {
         method: 'POST',

@@ -1,0 +1,48 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/kb-research-write.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "workspace": {
+      "type": "string",
+      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+      "description": "写进哪个项目（ws/<id>）；要在你能进的项目里"
+    },
+    "title": {
+      "type": "string",
+      "description": "标题"
+    },
+    "summary": {
+      "type": "string",
+      "description": "一句话摘要"
+    },
+    "body": {
+      "type": "string",
+      "description": "正文：查到的内容（外部原文，未核实）"
+    },
+    "sources": {
+      "minItems": 1,
+      "maxItems": 20,
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "出处，1–20 条（网址或说明）；网址不能带登录信息"
+    },
+    "expires_in_days": {
+      "description": "保质期天数，1–365，缺省 90；过期后检索不再返回它",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 365
+    }
+  },
+  "required": [
+    "workspace",
+    "title",
+    "summary",
+    "body",
+    "sources"
+  ],
+  "additionalProperties": false,
+  "title": "POST /v1/kb/research 请求体"
+}
