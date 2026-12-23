@@ -6,7 +6,6 @@ import {
   expectedIntervalMs,
   type HeadSnapshot,
   headCommitOf,
-  INBOX_BODY_MAX,
   INBOX_TITLE_MAX,
   type InboxItemView,
   listSources,
@@ -31,7 +30,13 @@ import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { probeCron } from '../probe/service.ts'
 import type { HubClock } from '../server/clock.ts'
 import type { HubLogger } from '../server/maintenance.ts'
-import { composeOutcomes, prepareOutcomes, reportItemOutcomes } from './outcomes.ts'
+import {
+  clipWhole,
+  composeOutcomes,
+  prepareOutcomes,
+  REPORT_REMINDER_LIMIT,
+  reportItemOutcomes,
+} from './outcomes.ts'
 
 /**
  * 日报（add-observations-and-triage D16；tasks 8.2、8.3；知识一节见 add-reviewed-knowledge D12）：`report:daily` 在摘要时间触发，取代原来的
@@ -75,13 +80,6 @@ export interface DailyReports {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
-const SHOW_MAX = 10
-function listLines<T>(items: readonly T[], line: (x: T) => string): string[] {
-  const shown = items.slice(0, SHOW_MAX).map(line)
-  if (items.length > SHOW_MAX) shown.push(`- ……另有 ${items.length - SHOW_MAX} 项`)
-  return shown
-}
-
 const iso = (ms: number) => new Date(ms).toISOString()
 
 /** 某个间隔的计划探测在 [from, to) 里会触发几次：和调度器用同一个定时库、同一个表达式。 */
@@ -349,24 +347,19 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
   }
 
   /** 条目正文：日报本身，再附上原摘要列出的那几段（标题与正文都经出口函数）。 */
-  function itemBody(c: ReturnType<typeof compose>): string {
+  function itemBody(c: ReturnType<typeof compose>, max: number): string {
     // 成效只在所有原有段落之后追加一次，避免挤掉任务、策略和巡检内容。
     const { outcomes: _outcomes, ...r } = c.report
     const exit = (i: InboxItemView) =>
       exitInboxItem({ kind: 'other' }, i, ledger.inboxItemProvenance(i.id))
-    const lines = [
-      `详细内容：raindown report show --date ${r.date}，或网页日报页 /ui/reports/${r.date}`,
-      '',
-      renderDailyReport(r),
-    ]
+    const sections: { title: string; rows: string[]; total: number; shown: number }[] = []
     const section = (title: string, items: readonly InboxItemView[], withBody = false) => {
-      if (items.length === 0) return
-      lines.push('', title)
-      lines.push(
-        ...listLines(items.map(exit), (i) =>
-          withBody ? `- ${i.title}\n${i.body}` : `- ${i.title}`,
-        ),
-      )
+      if (!items.length) return
+      const rows = items
+        .slice(0, REPORT_REMINDER_LIMIT)
+        .map(exit)
+        .map((i) => (withBody ? `- ${i.title}\n${i.body}` : `- ${i.title}`))
+      sections.push({ title, rows, total: items.length, shown: 0 })
     }
     section(`通知后没人来领、只进日报的任务 ${c.quietPicks.length} 个：`, c.quietPicks)
     section(`只进日报的卡住任务 ${c.quietTasks.length} 个：`, c.quietTasks)
@@ -374,7 +367,35 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     section(`策略自动放行记录 ${c.policy.length} 条：`, c.policy)
     section(`任务重试派工 ${c.retries.length} 条：`, c.retries, true)
     section(`到期待回看的决策 ${c.decisions.length} 条：`, c.decisions)
-    return clipText(lines.join('\n'), INBOX_BODY_MAX)
+    // 先为每类的条数和省略提示留位置，再轮流放标题，避免前一类挤掉后面的整段。
+    const more = (n: number) => (n ? `\n- ……另有 ${n} 项` : '')
+    const reserve = sections.reduce((n, s) => n + 2 + s.title.length + more(s.total).length, 0)
+    const link = `详细内容：raindown report show --date ${r.date}，或网页日报页 /ui/reports/${r.date}`
+    const header = `${link}\n\n${renderDailyReport(r)}`
+    const limit = max - reserve
+    const base =
+      header.length <= limit ? header : `${header.slice(0, header.lastIndexOf('\n', limit - 2))}\n…`
+    let left = limit - base.length
+    for (let i = 0; i < REPORT_REMINDER_LIMIT; i++) {
+      for (const s of sections) {
+        const row = s.rows[i]
+        if (!row || s.shown !== i) continue
+        const remaining = s.total - i
+        const room = left + more(remaining).length - more(remaining - 1).length - 1
+        // 重试正文很长时至少保留标题。
+        if (row.length > room && (!row.includes('\n') || row.indexOf('\n') + 2 > room)) continue
+        const shown = clipWhole(row, room)
+        s.rows[i] = shown
+        left = room - shown.length
+        s.shown++
+      }
+    }
+    return [
+      base,
+      ...sections.map(
+        (s) => [s.title, ...s.rows.slice(0, s.shown)].join('\n') + more(s.total - s.shown),
+      ),
+    ].join('\n\n')
   }
 
   /** 只进日报的成效提醒的标题：已经开着的（这一批要关的除外）加这一批新开的"没能生效"；这一批判出的另有整行。 */
@@ -443,11 +464,11 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
               INBOX_TITLE_MAX,
             ),
             body: reportItemOutcomes(
-              itemBody(c),
+              (max) => itemBody(c, max),
               REPORT_OUTCOMES_HEADING,
               outcomes.judged,
               w.date,
-              listLines(quietOutcomeTitles(c.open, outcomes.items), (title) => `- ${title}`),
+              quietOutcomeTitles(c.open, outcomes.items),
             ),
           },
         }),

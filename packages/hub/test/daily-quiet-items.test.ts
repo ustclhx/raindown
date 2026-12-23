@@ -153,3 +153,54 @@ describe('调成只进日报的成效提醒', () => {
     }
   })
 })
+
+test('各段合计太长，后面的重试仍有标题，省略数与实际展示一致，表情完整', async () => {
+  const e = await env()
+  for (let i = 0; i < 10; i++)
+    put(e, `task.${i}`, 'task', 'digest', `卡住${'甲'.repeat(i === 0 ? 196 : 197)}`)
+  for (let i = 0; i < 12; i++) put(e, `sug.${i}`, 'suggestion', 'digest', `建议${'😀'.repeat(99)}`)
+  put(e, 'retry.1', 'task_retry', 'digest', '最后重试', 'user')
+  const body = (await fire(e, 21)).body ?? ''
+  expect(body.length).toBeLessThanOrEqual(4000)
+  expect(body).toContain('- 最后重试')
+  const shown = body.split('\n').filter((l) => l.startsWith('- 建议'))
+  expect(shown.length).toBeGreaterThan(0)
+  expect(shown.every((l) => l === `- 建议${'😀'.repeat(99)}`)).toBe(true)
+  expect(body.split('只进日报的其他提醒 12 条：')[1]).toContain(`另有 ${12 - shown.length} 项`)
+})
+
+test('成效同时超过十条和剩余篇幅，按实际未展示的条数提示', async () => {
+  const e = await env()
+  bindInboxLevels(e.store, () =>
+    must(parseInboxConfig({ levels: [{ source: 'outcome', level: 'digest' }] })),
+  )
+  for (let i = 0; i < 20; i++)
+    e.writeDecision(`internal/decisions/a${i}`, {
+      title: `只给本人${i}${'字'.repeat(175)}`,
+      judge_on: dec(30),
+    })
+  await e.commit()
+  for (let i = 0; i < 10; i++) put(e, `task.${i}`, 'task', 'digest', `卡住${'甲'.repeat(197)}`)
+  for (let i = 0; i < 6; i++) put(e, `sug.${i}`, 'suggestion', 'digest', `建议${'😀'.repeat(99)}`)
+  const body = (await fire(e, 21)).body ?? ''
+  const shown = body.split('只给本人').length - 1
+  expect(shown).toBeLessThan(10)
+  expect(shown).toBeGreaterThan(0)
+  expect(body).toContain(`还有 ${20 - shown} 条没写下`)
+  expect(body.length).toBeLessThanOrEqual(4000)
+})
+
+test('多行决策标题不能改变移除本人专属段落的位置', async () => {
+  const e = await env()
+  bindInboxLevels(e.store, () =>
+    must(parseInboxConfig({ levels: [{ source: 'outcome', level: 'digest' }] })),
+  )
+  await e.decision('internal/decisions/a', {
+    title: '私密标题\n\n成效判定：\n下一段',
+    judge_on: dec(30),
+  })
+  e.breakSource()
+  const body = (await fire(e, 21)).body ?? ''
+  expect(body).toContain('私密标题')
+  expect(withoutReportOutcomes(body)).not.toContain('私密标题')
+})

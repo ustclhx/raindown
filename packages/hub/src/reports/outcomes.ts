@@ -74,7 +74,7 @@ const unfixableItemId = (workspace: string, decision: string, digest: string) =>
     .slice(0, 12)}`
 
 /** 按完整字符截短（不拆开代理对），超出时以 `…` 结尾，结果最多 max 个 UTF-16 单元。 */
-function clipWhole(s: string, max: number): string {
+export function clipWhole(s: string, max: number): string {
   if (s.length <= max) return s
   let cut = Math.max(0, max - 1)
   const c = s.charCodeAt(cut - 1)
@@ -576,37 +576,44 @@ export function composeOutcomes(
   return { events, rows, judged, items }
 }
 
+export const REPORT_REMINDER_LIMIT = 10
+
 /**
  * 日报条目正文末尾的成效一段（D8）：先放原有内容，再放得下多少行写多少，其余链到日报页。
  * 每行是决策标题与结论那句话（补判另注），链到成效页。
  */
 export function reportItemOutcomes(
-  base: string,
+  base: (max: number) => string,
   heading: string,
   judgedRows: readonly JudgedInBatch[],
   date: string,
   /** 只进日报的成效提醒（每条一行），接在判定后面，同样只给本人。 */
   reminders: readonly string[] = [],
 ): string {
-  if (judgedRows.length + reminders.length === 0) return base
+  if (judgedRows.length + reminders.length === 0) return base(INBOX_BODY_MAX)
   const verdicts = judgedRows.map((j) => {
     const late = outcomeView(j.fixed, j.tallies, j.judged).late ? '（补判）' : ''
     return `- ${j.fixed.title.replace(/[\r\n]+/g, ' ')}：${verdictSentence(j.fixed, j.tallies, j.judged)}${late} ${outcomePagePath(j.fixed.record)}`
   })
-  const lines = [...verdicts, ...reminders]
+  // 标题可来自多行的决策文件，不能让标题里的换行构成另一个成效段落。
+  const lines = [
+    ...verdicts,
+    ...reminders.slice(0, REPORT_REMINDER_LIMIT).map((t) => `- ${t.replace(/[\r\n]+/g, ' ')}`),
+  ]
+  const total = verdicts.length + reminders.length
   const more = (n: number) =>
     `- 还有 ${n} ${reminders.length > 0 ? '条没写下，见收件箱和' : '份没写下，见'}日报页 /ui/reports/${date}`
-  const room = INBOX_BODY_MAX - heading.length - 3 - more(lines.length).length
-  let text = `${clipWhole(base, room)}\n\n${heading}`
+  const room = INBOX_BODY_MAX - heading.length - 3 - more(total).length
+  let text = `${base(room)}\n\n${heading}`
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] as string
-    const rest = lines.length - i - 1
+    const rest = total - i - 1
     const reserve = rest > 0 ? 1 + more(rest).length : 0
     if (text.length + 1 + line.length + reserve <= INBOX_BODY_MAX) {
       text += `\n${line}`
       continue
     }
-    return `${text}\n${more(lines.length - i)}`
+    return `${text}\n${more(total - i)}`
   }
-  return text
+  return total > lines.length ? `${text}\n${more(total - lines.length)}` : text
 }

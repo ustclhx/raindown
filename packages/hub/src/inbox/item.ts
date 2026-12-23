@@ -35,8 +35,13 @@ function levelOf(ledger: LedgerKey, item: InboxItemDraft): InboxLevel {
   })
 }
 
+/** 建好的草稿：级别只读，调用方不能拿到后再改。 */
+type SealedCreated = Omit<Created, 'payload'> & {
+  payload: Omit<Created['payload'], 'level'> & { readonly level: InboxLevel }
+}
+
 /** 建一条收件箱条目的事件草稿。 */
-export function inboxItemCreated(ledger: LedgerKey, item: InboxItemDraft): Created {
+export function inboxItemCreated(ledger: LedgerKey, item: InboxItemDraft): SealedCreated {
   return {
     ...item,
     type: 'inbox.item_created',
