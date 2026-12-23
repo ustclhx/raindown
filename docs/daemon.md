@@ -8,9 +8,18 @@
 
 | 命令 | 作用 |
 | --- | --- |
-| `raindown daemon install` | 写入 `~/Library/LaunchAgents/dev.raindown.{hub,node}.plist`，用 launchctl 加载，等待中枢健康检查通过 |
-| `raindown daemon status` | 两个服务的加载状态与 PID、plist 中 bun 与入口路径是否仍有效、中枢健康、最近一次账本备份 |
+| `raindown daemon install` | 先检查（见下），再写入 `~/Library/LaunchAgents/dev.raindown.{hub,node}.plist`，用 launchctl 加载，等中枢就绪；成功后写明数据目录、代码入口和提交编号 |
+| `raindown daemon status` | 当前终端和常驻服务各用哪个数据目录、两个服务的加载状态与 PID、plist 中 bun 与入口路径是否仍有效、中枢版本（和现在的代码不同时两个都写出）、最近一次账本备份 |
 | `raindown daemon uninstall` | 卸载并删除两个 plist；账本与 `state/` 不受影响 |
+
+`daemon install` 依次检查下面几项，任何一项不过就什么也不写、不停也不启动任何服务：
+
+1. 数据目录里没有旧版本的账本；
+2. 数据目录已经初始化过；
+3. 已有的启动项指向同一个数据目录。要换目录，先运行 `raindown daemon uninstall`；启动项读不懂时也一样，先卸载再装；
+4. 没有别的中枢在应答，端口也没被别的程序占着。手动开着的 `raindown hub start` 要先停掉。
+
+写好启动项之后，中枢没在 10 秒内就绪算失败，退出码是 1，输出里有日志里最近的报错和日志路径。这时启动项已经写好，系统会一直尝试重新启动它：处理好原因后再装一次，或者用 `raindown daemon uninstall` 撤掉。
 
 日志：`$RAINDOWN_HOME/state/logs/{hub,node}.log`，按大小轮转。
 

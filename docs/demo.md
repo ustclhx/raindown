@@ -61,7 +61,7 @@ bun run demo ui
 - 数据目录：`~/raindown-demo`。换位置用环境变量 `RAINDOWN_DEMO_HOME`。
 - 端口：`7487`，靶子用下一个端口（默认 `7488`），请为两者留出空闲端口。换端口用 `RAINDOWN_DEMO_PORT`，只在第一次 `init` 时写进配置，之后改变量、重复 `init` 都不会覆盖。已经初始化过、想换端口的，优先另建一个演示目录（改 `RAINDOWN_DEMO_HOME`）；确实要在原目录换，要在 `reset --yes` 之前先把新端口设好（reset 会自己重新 init），但这会丢掉原来的演示内容。
 - 端口已被别的程序占用时，`start` 会报错退出，不会去结束对方。
-- 演示目录是**上一版**建的（`state/` 下有 `ledger.db`）：新版的账本和它不兼容，`start` 和 `status` 都会拒绝并提示另建一个演示目录，旧文件原样保留、不会被改动。做法：把 `RAINDOWN_DEMO_HOME` 设成一个新的文件夹，再 `init`、`start`。
+- 演示目录是**上一版**建的（`state/` 下有 `ledger.db`）：新版的账本和它不兼容，`start`、`status`、`target` 和 `reset` 都会拒绝并提示另建一个演示目录，旧文件原样保留、不会被改动。做法：把 `RAINDOWN_DEMO_HOME` 设成一个新的文件夹，再 `init`、`start`。
 - 已经初始化过、只有 `ws/demo` 的老演示目录，再运行一次 `init` 会补上 `ws/demo-other`，和缺少的监测配置、角色、凭据、知识样例，也会给 `aa` 补上"提知识修改"和 `ws/global`（只加不减）。
 
 ## 它不会碰什么
