@@ -33,6 +33,7 @@ import {
 import { isTerminalStatus, type TaskView } from '../ledger/task.ts'
 import { principalId } from '../principals/types.ts'
 import type { Result } from '../result.ts'
+import { USER_ACTOR } from '../write/policy.ts'
 import { roleSessionOf } from './binding.ts'
 import { defineOperation, type OpContext, requireUser } from './operation.ts'
 
@@ -84,7 +85,9 @@ export const taskCreateDeliveryOp = defineOperation({
   // 指定技能：`--skill <名>`，可写多次（最多 3 个）。
   cliFlags: { skills: 'skill' },
   // 只读只有本人能选（D11）：角色会话的工具里没有这个字段。
-  roleInput: taskCreateInput.omit({ readonly: true }),
+  roleInput: taskCreateInput
+    .omit({ readonly: true })
+    .extend({ owner: z.literal(USER_ACTOR).default(USER_ACTOR) }),
   inputHint: (raw) =>
     raw !== null &&
     typeof raw === 'object' &&

@@ -581,7 +581,7 @@ RAINDOWN_HUB_TOKEN_FILE=<0600 文件> + RAINDOWN_LEASE_TOKEN_FILE="" + FLOW_LEAS
 }
 ```
 
-先试一单：在放有 `.mcp.json` 的项目里运行，只放行 Raindown 的工具：
+先试一单：在放有 `.mcp.json` 的项目里运行，只额外放行 Raindown 的工具：
 
 ```sh
 claude -p --mcp-config .mcp.json --strict-mcp-config \
@@ -597,8 +597,8 @@ claude -p --mcp-config .mcp.json --strict-mcp-config \
   -- '用 task_list（mine=true）看有没有你能领的任务。有就领一张，用 task_show 看完整的任务说明，在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
 ```
 
-- 先在网页的角色页点“跑试单”，或运行 `raindown role trial start <角色标识>`，再用“先试一单”那条命令。试单通过后，平时让它领任务就用“平时干活”那条。
-- “平时干活”比试单多放行两项：`Read(./**)` 读、`Edit(./**)` 改和新建，都只限运行命令时所在的文件夹。运行命令没有放行：除了查看类的命令，跑测试、装依赖、提交代码都会被拒绝。请按项目自己加：在 `--allowedTools` 的引号里接着写，用逗号隔开，例如 `,Bash(npm test),Bash(git commit *)`。只加你清楚会做什么的命令，不要只写 `Bash`，那等于放行全部命令。
+- 先在网页的角色页点“跑试单”，或运行 `raindown role trial start <角色标识>`，再用“先试一单”那条命令。没看到工具就先检查中枢是否在运行、凭据文件是否选对，再重试。试单通过后，平时让它领任务就用“平时干活”那条。只在信任的项目里运行。角色权限只管 Raindown 里的操作，同一电脑上用你账号运行的程序可能读到项目外的凭据文件。
+- “平时干活”多放行 `Read(./**)` 和 `Edit(./**)`，可以读、改和新建当前文件夹里的文件。两条命令都保留你已有的权限设置，默认允许的查看操作也能用。这里没有额外放行运行命令。要跑测试，先确认项目的测试脚本可信，再在 `--allowedTools` 的引号末尾加 `,Bash(npm test)`。脚本可能改动项目外的文件。不要只写 `Bash`，那会放行全部命令。
 - `.mcp.json` 里写着这台电脑上的路径和凭据文件的位置，不要提交到 Git。在项目的 `.gitignore` 里加这一行：`/.mcp.json`。这个文件以前提交过的话，加了这一行也不起作用，提交时请自己留意。
 - 两条命令都带 `-p`，只跑这一次提示词。项目还没被信任时，它们不会弹出信任提示，也不会把项目记成已信任。此时 Claude Code 会忽略 `.claude/settings.json` 里的放行，请保留命令里的 `--allowedTools`。
 - 不带 `-p` 第一次在未信任的文件夹里打开交互模式时，Claude Code 会先问是否信任这个文件夹。选择信任会记进 Claude Code 的配置，并加载项目里的 `.mcp.json` 和 `.claude/settings.json`。
@@ -614,7 +614,7 @@ claude -p --mcp-config .mcp.json --strict-mcp-config \
 
 <!-- generated:role-config:codex -->
 
-先试一单：配置全写在命令里，不读你的 Codex 设置：
+先试一单：配置全写在命令里，跳过个人配置文件：
 
 ```sh
 codex exec --ephemeral --ignore-user-config \
@@ -661,12 +661,12 @@ tools.kb_search.approval_mode = "approve"
 tools.kb_get.approval_mode = "approve"
 ```
 
-- 先在网页的角色页点“跑试单”，或运行 `raindown role trial start <角色标识>`，再用“先试一单”那条命令。试单通过后，平时让它领任务就用“平时干活”那条。
-- 试单那条命令只能看文件。“平时干活”多了 `--sandbox workspace-write`：能改运行命令时所在文件夹和系统临时文件夹里的文件，也能运行命令；默认不能联网。它能在本地用 git 提交代码，不想让它提交，就在任务里写明。
+- 先在网页的角色页点“跑试单”，或运行 `raindown role trial start <角色标识>`，再用“先试一单”那条命令。没看到工具就先检查中枢是否在运行、凭据文件是否选对，再重试。试单通过后，平时让它领任务就用“平时干活”那条。只在信任的项目里运行。角色权限只管 Raindown 里的操作，同一电脑上用你账号运行的程序可能读到项目外的凭据文件。
+- 试单默认只能读文件，也能运行只读命令。“平时干活”多了 `--sandbox workspace-write`，能改当前文件夹和系统临时文件夹里的普通文件，也能运行命令，默认不能联网。Git 的 `.git` 目录通常只读，暂存或提交可能失败。遇到这种情况，请检查改动后自己提交。
 - `.codex/config.toml` 里写着这台电脑上的路径和凭据文件的位置，不要提交到 Git。在项目的 `.gitignore` 里加这一行：`/.codex/config.toml`。这个文件以前提交过的话，加了这一行也不起作用，提交时请自己留意。
 - 两条命令都不需要配置文件。平时直接打开 Codex 用，才把片段写进项目的 `.codex/config.toml`：Codex 只在这个项目被信任之后才读它。不要写进 `~/.codex/config.toml`。
 - 每个工具单独一行 `approval_mode`；不要用 `default_tools_approval_mode`，它会放行这个服务下的全部工具，包括以后新增的。
-- Codex 不继承外层环境，不需要写空串的派工变量。
+- 这条配置没有把派工凭据传给 Raindown。
 
 <!-- /generated:role-config:codex -->
 
@@ -752,7 +752,7 @@ tools.kb_get.approval_mode = "approve"
 }
 ```
 
-先试一单：在放有 `.mcp.json` 的项目里运行，先从凭据文件读出凭据，只放行 Raindown 的工具：
+先试一单：在放有 `.mcp.json` 的项目里运行，先从凭据文件读出凭据，只额外放行 Raindown 的工具：
 
 ```sh
 (
@@ -786,8 +786,8 @@ tools.kb_get.approval_mode = "approve"
 )
 ```
 
-- 先在网页的角色页点“跑试单”，或运行 `raindown role trial start <角色标识>`，再用“先试一单”那条命令。试单通过后，平时让它领任务就用“平时干活”那条。
-- “平时干活”比试单多放行两项：`Read(./**)` 读、`Edit(./**)` 改和新建，都只限运行命令时所在的文件夹。运行命令没有放行：除了查看类的命令，跑测试、装依赖、提交代码都会被拒绝。请按项目自己加：在 `--allowedTools` 的引号里接着写，用逗号隔开，例如 `,Bash(npm test),Bash(git commit *)`。只加你清楚会做什么的命令，不要只写 `Bash`，那等于放行全部命令。
+- 先在网页的角色页点“跑试单”，或运行 `raindown role trial start <角色标识>`，再用“先试一单”那条命令。没看到工具就先检查中枢是否在运行、凭据文件是否选对，再重试。试单通过后，平时让它领任务就用“平时干活”那条。只在信任的项目里运行。角色权限只管 Raindown 里的操作，同一电脑上用你账号运行的程序可能读到项目外的凭据文件。
+- “平时干活”多放行 `Read(./**)` 和 `Edit(./**)`，可以读、改和新建当前文件夹里的文件。两条命令都保留你已有的权限设置，默认允许的查看操作也能用。这里没有额外放行运行命令。要跑测试，先确认项目的测试脚本可信，再在 `--allowedTools` 的引号末尾加 `,Bash(npm test)`。脚本可能改动项目外的文件。不要只写 `Bash`，那会放行全部命令。
 - `.mcp.json` 里写的是这台电脑上的入口地址，别人拿去用不了，建议不要提交到 Git。在项目的 `.gitignore` 里加这一行：`/.mcp.json`。
 - `.mcp.json` 里的 `${RAINDOWN_ROLE_TOKEN}` 由 Claude Code 在启动时换成环境变量的值，文件里没有凭据。
 - 两条命令都带 `-p`，只跑这一次提示词，不会弹出信任提示。项目还没被信任时 Claude Code 会忽略 `.claude/settings.json` 里的放行，请保留命令里的 `--allowedTools`。
@@ -804,7 +804,7 @@ tools.kb_get.approval_mode = "approve"
 
 <!-- generated:role-config-network:codex -->
 
-先试一单：先从凭据文件读出凭据，配置全写在命令里，不读你的 Codex 设置：
+先试一单：先从凭据文件读出凭据，配置全写在命令里，跳过个人配置文件：
 
 ```sh
 (
@@ -866,8 +866,8 @@ tools.kb_search.approval_mode = "approve"
 tools.kb_get.approval_mode = "approve"
 ```
 
-- 先在网页的角色页点“跑试单”，或运行 `raindown role trial start <角色标识>`，再用“先试一单”那条命令。试单通过后，平时让它领任务就用“平时干活”那条。
-- 试单那条命令只能看文件。“平时干活”多了 `--sandbox workspace-write`：能改运行命令时所在文件夹和系统临时文件夹里的文件，也能运行命令；默认不能联网。它能在本地用 git 提交代码，不想让它提交，就在任务里写明。
+- 先在网页的角色页点“跑试单”，或运行 `raindown role trial start <角色标识>`，再用“先试一单”那条命令。没看到工具就先检查中枢是否在运行、凭据文件是否选对，再重试。试单通过后，平时让它领任务就用“平时干活”那条。只在信任的项目里运行。角色权限只管 Raindown 里的操作，同一电脑上用你账号运行的程序可能读到项目外的凭据文件。
+- 试单默认只能读文件，也能运行只读命令。“平时干活”多了 `--sandbox workspace-write`，能改当前文件夹和系统临时文件夹里的普通文件，也能运行命令，默认不能联网。Git 的 `.git` 目录通常只读，暂存或提交可能失败。遇到这种情况，请检查改动后自己提交。
 - `.codex/config.toml` 里写的是这台电脑上的入口地址，别人拿去用不了，建议不要提交到 Git。在项目的 `.gitignore` 里加这一行：`/.codex/config.toml`。
 - Codex 连接时从环境变量 `RAINDOWN_ROLE_TOKEN` 取凭据。用片段时，也要像上面两条命令开头那样先从凭据文件读出凭据，再在同一个窗口里启动 Codex。
 - 两条命令都不需要配置文件。平时直接打开 Codex 用，才把片段写进项目的 `.codex/config.toml`：Codex 只在这个项目被信任之后才读它。不要写进 `~/.codex/config.toml`。

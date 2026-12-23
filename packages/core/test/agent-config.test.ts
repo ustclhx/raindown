@@ -123,6 +123,8 @@ describe('renderAgentConfig', () => {
     )
     // 说明：推荐命令行临时参数或项目级配置，不写全局配置。
     expect(c.notes.join('\n')).toContain('.codex/config.toml')
+    expect(c.notes.join('\n')).toContain('暂存或提交可能失败')
+    expect(c.notes.join('\n')).toContain('项目外的凭据文件')
     expect(c.notes.join('\n')).toContain('不要写进 `~/.codex/config.toml`')
   })
 

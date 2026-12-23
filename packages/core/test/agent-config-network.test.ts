@@ -128,6 +128,8 @@ describe('网络方式的配置生成', () => {
     const text = agentConfigText(c)
     expect(text.includes('default_tools_approval_mode = ')).toBe(false)
     expect(text.includes('command = ')).toBe(false)
+    expect(c.notes.join('\n')).toContain('暂存或提交可能失败')
+    expect(c.notes.join('\n')).toContain('项目外的凭据文件')
     expect(c.notes.join('\n')).toContain('不要写进 `~/.codex/config.toml`')
     expect(c.notes.includes('请在已经是 Git 仓库的项目目录里运行。')).toBe(true)
     expect(c.notes.includes(FIRST_400)).toBe(true)

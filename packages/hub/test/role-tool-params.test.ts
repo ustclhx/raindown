@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import {
   INTERNAL_TYPES,
   ROLE_CAPABILITY_TOOLS,
+  ROLE_LIST_LIMIT_MAX,
   ROLE_SESSION_TOOLS,
   raindownPaths,
 } from '@raindown/core'
@@ -245,7 +246,8 @@ const CALLS: Record<string, { role: RoleId; calls: () => Promise<Args[]> }> = {
         text: '正常',
         fields: { ms: 12 },
       },
-      { source: 'site', samples: [{ status: 'ok' }] },
+      { source: 'site', status: 'fail' },
+      { source: 'site', samples: [{ status: 'ok' }, { status: 'fail' }] },
     ],
   },
   data_query: {
@@ -297,10 +299,19 @@ for (const [name, { role, calls }] of Object.entries(CALLS)) {
   test(`${name}：清单里的每个参数和可选值，中枢都接受`, async () => {
     const tool = (await listTools(role)).find((t) => t.name === name)
     if (!tool) throw new Error(`清单里没有 ${name}`)
+    const props = tool.inputSchema.properties
+    if (name === 'task_list') expect(props.limit).toMatchObject({ maximum: ROLE_LIST_LIMIT_MAX })
+    if (name === 'data_put') expect(props.status).toMatchObject({ enum: ['ok', 'fail'] })
+    if (name === 'task_create') expect(props.owner).toMatchObject({ const: 'user' })
     const used = new Set<string>()
     for (const args of await calls()) {
       await call(role, name, args)
-      for (const [key, value] of Object.entries(args)) used.add(key).add(`${key}=${value}`)
+      for (const [key, value] of Object.entries(args)) {
+        const choices = props[key]?.enum
+        if (choices && !choices.includes(value))
+          throw new Error(`${name} 的 ${key} 漏列了中枢接受的 ${value}，请补回 roleInput 的可选值`)
+        used.add(key).add(`${key}=${value}`)
+      }
     }
     const missing = wanted(tool).filter((w) => !used.has(w))
     if (missing.length > 0)

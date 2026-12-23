@@ -41,7 +41,7 @@ const WORK_PROMPT =
 const CLAUDE_FILE_RULES = ['Read(./**)', 'Edit(./**)'] as const
 
 const tryNote = (role: string) =>
-  `先在网页的角色页点“跑试单”，或运行 \`raindown role trial start ${role}\`，再用“先试一单”那条命令。试单通过后，平时让它领任务就用“平时干活”那条。`
+  `先在网页的角色页点“跑试单”，或运行 \`raindown role trial start ${role}\`，再用“先试一单”那条命令。没看到工具就先检查中枢是否在运行、凭据文件是否选对，再重试。试单通过后，平时让它领任务就用“平时干活”那条。只在信任的项目里运行。角色权限只管 Raindown 里的操作，同一电脑上用你账号运行的程序可能读到项目外的凭据文件。`
 
 /** 配置文件里有本机路径时的提醒；`file` 是相对项目根目录的路径。 */
 const ignoreNote = (file: string) =>
@@ -52,9 +52,9 @@ const networkIgnoreNote = (file: string) =>
   `\`${file}\` 里写的是这台电脑上的入口地址，别人拿去用不了，建议不要提交到 Git。在项目的 \`.gitignore\` 里加这一行：\`/${file}\`。`
 
 const CLAUDE_WORK_NOTE =
-  '“平时干活”比试单多放行两项：`Read(./**)` 读、`Edit(./**)` 改和新建，都只限运行命令时所在的文件夹。运行命令没有放行：除了查看类的命令，跑测试、装依赖、提交代码都会被拒绝。请按项目自己加：在 `--allowedTools` 的引号里接着写，用逗号隔开，例如 `,Bash(npm test),Bash(git commit *)`。只加你清楚会做什么的命令，不要只写 `Bash`，那等于放行全部命令。'
+  '“平时干活”多放行 `Read(./**)` 和 `Edit(./**)`，可以读、改和新建当前文件夹里的文件。两条命令都保留你已有的权限设置，默认允许的查看操作也能用。这里没有额外放行运行命令。要跑测试，先确认项目的测试脚本可信，再在 `--allowedTools` 的引号末尾加 `,Bash(npm test)`。脚本可能改动项目外的文件。不要只写 `Bash`，那会放行全部命令。'
 const CODEX_WORK_NOTE =
-  '试单那条命令只能看文件。“平时干活”多了 `--sandbox workspace-write`：能改运行命令时所在文件夹和系统临时文件夹里的文件，也能运行命令；默认不能联网。它能在本地用 git 提交代码，不想让它提交，就在任务里写明。'
+  '试单默认只能读文件，也能运行只读命令。“平时干活”多了 `--sandbox workspace-write`，能改当前文件夹和系统临时文件夹里的普通文件，也能运行命令，默认不能联网。Git 的 `.git` 目录通常只读，暂存或提交可能失败。遇到这种情况，请检查改动后自己提交。'
 
 /** Antigravity 目前接起来的情况：只写实测到的。 */
 const AGY_STATUS_NOTES = [
@@ -201,7 +201,7 @@ function renderLocal(
             text: json({ permissions: { allow: allowed } }),
           },
           {
-            title: '先试一单：在放有 `.mcp.json` 的项目里运行，只放行 Raindown 的工具',
+            title: '先试一单：在放有 `.mcp.json` 的项目里运行，只额外放行 Raindown 的工具',
             language: 'sh',
             text: tryLines.join('\n'),
           },
@@ -244,7 +244,7 @@ function renderLocal(
         ...base,
         blocks: [
           {
-            title: '先试一单：配置全写在命令里，不读你的 Codex 设置',
+            title: '先试一单：配置全写在命令里，跳过个人配置文件',
             language: 'sh',
             text: tryLines.join('\n'),
           },
@@ -271,7 +271,7 @@ function renderLocal(
           ignoreNote('.codex/config.toml'),
           '两条命令都不需要配置文件。平时直接打开 Codex 用，才把片段写进项目的 `.codex/config.toml`：Codex 只在这个项目被信任之后才读它。不要写进 `~/.codex/config.toml`。',
           '每个工具单独一行 `approval_mode`；不要用 `default_tools_approval_mode`，它会放行这个服务下的全部工具，包括以后新增的。',
-          'Codex 不继承外层环境，不需要写空串的派工变量。',
+          '这条配置没有把派工凭据传给 Raindown。',
         ],
       })
     }
@@ -404,7 +404,7 @@ function renderNetwork(
           },
           {
             title:
-              '先试一单：在放有 `.mcp.json` 的项目里运行，先从凭据文件读出凭据，只放行 Raindown 的工具',
+              '先试一单：在放有 `.mcp.json` 的项目里运行，先从凭据文件读出凭据，只额外放行 Raindown 的工具',
             language: 'sh',
             text: withRoleToken(input.credentialFile, tryLines),
           },
@@ -447,7 +447,7 @@ function renderNetwork(
         ...base,
         blocks: [
           {
-            title: '先试一单：先从凭据文件读出凭据，配置全写在命令里，不读你的 Codex 设置',
+            title: '先试一单：先从凭据文件读出凭据，配置全写在命令里，跳过个人配置文件',
             language: 'sh',
             text: withRoleToken(input.credentialFile, tryLines),
           },
