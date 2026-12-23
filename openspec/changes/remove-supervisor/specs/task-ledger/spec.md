@@ -8,7 +8,7 @@
 - **THEN** 节点在下一次续约时收到取消指令，停止执行器，任务最终变为 `cancelled`
 
 ### Requirement: 托管任务的条件转换
-以下托管任务的转换 SHALL 只由指定事件触发：`queued → blocked` 仅由中枢写入，用于 `isolation: required` 的任务没有可用的已隔离节点（`blocked(other)`，消息以 `isolation_unavailable：` 开头，不带租约）；`running | verifying → queued` 仅当允许重试的任务租约过期、且未超过最大尝试次数时；`blocked → done` 仅依据本任务已存在的 PR 判定完成；`failed → queued` 由手动重试或 PR 评论恢复；`done → queued` 仅由 PR 评论恢复。PR 评论恢复要求有可恢复订阅、属于可直通人类评论且授权与资格复核通过；执行配置已不存在、任务由旧主管创建等情况不恢复。托管任务允许 `verifying → failed`。
+以下托管任务的转换 SHALL 只由指定事件触发：`queued → blocked` 仅由中枢写入，用于 `isolation: required` 的任务没有可用的已隔离节点（`blocked(other)`，消息以 `isolation_unavailable：` 开头，不带租约）；`running | verifying → queued` 仅当允许重试的任务租约过期、且未超过最大尝试次数时；`blocked → done` 仅依据本任务已存在的 PR 判定完成；`failed → queued` 由手动重试或 PR 评论恢复；`done → queued` 仅由 PR 评论恢复。PR 评论恢复要求有可恢复订阅、属于可直通人类评论且授权与资格复核通过；执行配置已不存在、已不可直通等情况不恢复。托管任务允许 `verifying → failed`。
 
 #### Scenario: 已完成任务被评论恢复
 - **WHEN** 一个 `done` 托管任务有可恢复的 PR 订阅，名单内用户在它开出的 PR 上发了可直通的人类评论，授权与资格复核通过
@@ -35,25 +35,6 @@
 
 ## ADDED Requirements
 
-### Requirement: 旧主管留下的事件与任务
-账本里主管留下的事件 SHALL 原样保留，MUST NOT 删除、改写或迁移。重建投影时：`task.reply_escalated` 与 `via: supervisor` 的 `task.replied` 按当年的效果重放；其余主管事件（`supervisor.*`、`user.instruction`、`task_proposal.*`、`merge_request.*`、`decision.review_due`、`task.reply_delegated`、`task.reply_observed`、`pr.wake_requested`）当作不认识的事件跳过。新写入时这些事件类型、`via: supervisor` 和作者 `supervisor` MUST 一律被拒绝，请求头与 MCP 都不能声明 `supervisor` 身份。旧任务合同与授权依据里的旧字段 MUST 能读出。
-
-#### Scenario: 含主管历史的账本重建
-- **WHEN** 用删除前的代码生成的 v2 账本样本，含一次委托后转交、一次策略变化撤回尚未送达的批准后本人再次回复、一次主管代答、一次提案接受、一次合并请求批准，用新代码打开并删除投影重建
-- **THEN** 启动与重建都成功；每个任务的状态、结果、卡住与回复和样本生成时一致，只允许"更新时间"与"最后事件序号"因跳过的事件而不同；事件总数不变
-
-#### Scenario: 撤回的批准不再送达
-- **WHEN** 样本里那条被撤回的批准在重建之后由节点来取回复
-- **THEN** 取到的是本人后来的回复，不是被撤回的批准
-
-#### Scenario: 冒用旧身份写入
-- **WHEN** 分别用请求头 `X-Raindown-Actor: supervisor`、以 `supervisor` 为作者直接写账本、写一条 `supervisor.wake_started`
-- **THEN** 都被拒绝，账本序号不变
-
-#### Scenario: 没跑完的唤醒任务与合并任务
-- **WHEN** 样本里有一个排队中的唤醒任务和一个排队中的合并任务，升级后节点开始领取
-- **THEN** 唤醒任务以 `failed(unknown_role)` 结束、没有启动任何模型；合并任务一直不被领取，本人可以在任务页取消
-
 ### Requirement: 非使用者建任务的验收命令
 非使用者身份建托管任务且合同带 `verify` 时，每条验收命令 SHALL 经策略判定为 `auto` 或 `auto-report`，否则返回 403 `verify_not_allowed`；这样的任务有效类别至少为 write。
 
@@ -64,3 +45,10 @@
 #### Scenario: 放行规则命中
 - **WHEN** 加上 `scope: ws/demo action: tool:Verify level: auto when: {command_prefix: pnpm test}` 后重试
 - **THEN** 任务被创建
+
+### Requirement: 父任务链的层数
+使用者与中枢以外的身份建托管任务并带 `parent` 时，从 `parent` 往上数的任务链（含 `parent`）MUST NOT 超过 8 张，超过返回 `limit_exceeded`、不建任务。使用者与中枢不受此限。
+
+#### Scenario: 链太长
+- **WHEN** 一条父子链已有 9 张任务，`claude` 身份先在第 9 张下建子任务，再在第 8 张下建子任务；随后使用者在第 9 张下建子任务
+- **THEN** 第一次返回 `limit_exceeded`，账本不新增事件；第二、三次成功

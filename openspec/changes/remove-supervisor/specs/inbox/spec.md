@@ -8,7 +8,7 @@
 - 角色提的建议，含任务建议与知识差异（来源 `suggestion`，Decide 级，编号 `sug.<建议编号>`）；
 - 自动化规则达到每日上限、配置有问题或因来回变化太频繁暂停记录（来源 `automation`，Decide 级，每个角色每条规则每天最多一条，编号 `auto.<角色>.<规则>.<日期>`）。
 
-来源 `proposal`、`supervisor`、`task_proposal`、`merge_request`、`decision` 只为读旧账本保留，MUST NOT 再产生新条目。每个条目记录：来源、所属 workspace、级别、标题、正文、可用的操作，以及关联对象（任务 id 或建议 id）。
+来源 `proposal`（旧的知识修改提案）只为重放历史保留，MUST NOT 再产生新条目。每个条目记录：来源、所属 workspace、级别、标题、正文、可用的操作，以及关联对象（任务 id 或建议 id）。
 
 #### Scenario: 任务卡住生成条目
 - **WHEN** 一个 `ws/product-res` 的任务变为 `blocked(question)`，且没有策略可以处理
@@ -58,15 +58,15 @@
 
 ### Requirement: supervisor 提问条目
 **Reason**: `ask_user` 随主管删除。
-**Migration**: 没有答复的旧提问见"停用来源的旧条目"。
+**Migration**: 无。
 
 ### Requirement: 任务提案与合并审批来源
 **Reason**: 任务提案与合并请求两条路都删。
-**Migration**: 旧条目见"停用来源的旧条目"。角色提建议走 suggestions。
+**Migration**: 角色提建议走 suggestions。
 
 ### Requirement: 委托给 supervisor 的条目
 **Reason**: 没有委托了，卡住直接给使用者。
-**Migration**: 升级时还在委托中的条目照常推送、可直接回复。
+**Migration**: 无。
 
 ## ADDED Requirements
 
@@ -84,18 +84,3 @@
 #### Scenario: 全部正常的一天
 - **WHEN** 昨天数据源全部正常、没有失败的任务、没有开着的 Digest 级条目，时钟走到 08:30
 - **THEN** 账本多一条 `report.daily`，收件箱条目数不变，推送次数为 0
-
-#### Scenario: 升级前委托给主管的卡住
-- **WHEN** 旧账本里有一条委托给主管、还没转交、从未推送过的 Interrupt 条目，升级后中枢启动
-- **THEN** 该条目按 Interrupt 规则推送给使用者一次，本人可以直接回复
-
-### Requirement: 停用来源的旧条目
-来源 `supervisor`、`task_proposal`、`merge_request`、`decision` 的旧条目 SHALL 照常列出、能看标题与正文、能忽略；未关闭的 MUST NOT 提供其他操作，读取时操作列表为空，直接请求接受、批准、驳回或回复 MUST 返回 `action_not_available` 且不产生事件。已关闭的保留当时的关闭原因。
-
-#### Scenario: 没处理完的旧提案
-- **WHEN** 旧账本里有一条未关闭的 `task_proposal` 条目，本人在网页打开收件箱，随后用旧的 Telegram 按钮点"接受"
-- **THEN** 网页上条目只有"忽略"；点按钮被拒绝（`action_not_available`），账本没有新任务；忽略后条目关闭
-
-#### Scenario: 旧条目经得起重建
-- **WHEN** 账本里四种停用来源各有一条已关闭、一条未关闭的条目，删除投影后重建
-- **THEN** 重建成功，八条条目的状态、标题与关闭原因和重建前一致

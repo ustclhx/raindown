@@ -45,17 +45,4 @@
 
 ### Requirement: 简报笔记路径
 **Reason**: 没有写笔记的入口了。
-**Migration**: 见新增的"旧简报笔记"。
-
-## ADDED Requirements
-
-### Requirement: 旧简报笔记
-`brain/briefs/` SHALL 继续是保留目录：里面的旧文件不删、不改，MUST NOT 被当作条目读取、校验、索引或搜索，也 MUST NOT 出现在简报里；没有任何写入入口。
-
-#### Scenario: 旧目录里有笔记
-- **WHEN** 旧数据目录有 `brain/briefs/demo.md`，运行校验、生成索引、检索其中的词、请求 `ws_brief`
-- **THEN** 校验不报错，索引、检索结果与简报里都没有它，文件原样留着
-
-#### Scenario: 保留目录的大小写变体
-- **WHEN** 任何身份以 `Briefs/demo`、`BRIEFS/x` 为标识写条目或提知识差异
-- **THEN** 以路径不合法拒绝，brain 中不产生该文件
+**Migration**: `brain/briefs/` 不再有特殊含义，放在那里的文件和四个级目录以外的其他文件一样对待。

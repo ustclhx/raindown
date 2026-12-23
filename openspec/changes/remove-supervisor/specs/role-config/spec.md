@@ -11,7 +11,7 @@
 ## ADDED Requirements
 
 ### Requirement: 执行配置的有效类别
-角色 SHALL 支持可选字段 `kind: read | write`；中枢同时按配置推断类别：codex-orca 为 write；codex-exec 只读沙箱且 `permissions.config` 为空或只含白名单键（`model`、`model_reasoning_effort`）时为 read，否则 write；claude-sdk 只有在 `setting_sources` 显式为 `[]`、`disallowedTools` 列出 Bash、Edit、Write、MultiEdit、NotebookEdit、没有 `writable_paths`、`allowedTools` 中没有 Edit/Write/MultiEdit/NotebookEdit 与任何 `Bash` 规则、权限模式不是 acceptEdits/bypassPermissions/auto 时为 read，否则 write；其他执行器为 write；codex-exec、claude-sdk 的 `permissions` 含推断不认识的键时为 write。read 的只读最终由执行器强制。有效类别 MUST 取声明与推断中更严格者，声明只能收紧。名字 `supervisor`（不分大小写）继续保留，任何执行配置都 MUST NOT 使用。写着 `kind: supervisor`、`kind: merge` 或 `executor: pr-merge` 的旧文件 MUST 不加载，提示写明"主管与合并执行器已删掉，可以删除这个文件"，MUST NOT 影响其他执行配置。`raindown doctor` MUST 显示每个角色的有效类别。
+角色 SHALL 支持可选字段 `kind: read | write`；中枢同时按配置推断类别：codex-orca 为 write；codex-exec 只读沙箱且 `permissions.config` 为空或只含白名单键（`model`、`model_reasoning_effort`）时为 read，否则 write；claude-sdk 只有在 `setting_sources` 显式为 `[]`、`disallowedTools` 列出 Bash、Edit、Write、MultiEdit、NotebookEdit、没有 `writable_paths`、`allowedTools` 中没有 Edit/Write/MultiEdit/NotebookEdit 与任何 `Bash` 规则、权限模式不是 acceptEdits/bypassPermissions/auto 时为 read，否则 write；其他执行器为 write；codex-exec、claude-sdk 的 `permissions` 含推断不认识的键时为 write。read 的只读最终由执行器强制。有效类别 MUST 取声明与推断中更严格者，声明只能收紧。`raindown doctor` MUST 显示每个角色的有效类别。
 
 #### Scenario: claude-sdk 加载项目设置
 - **WHEN** claude-sdk 角色没有写 `setting_sources`，或其中包含 project、local、user
@@ -37,13 +37,9 @@
 - **WHEN** codex-orca 角色声明 `kind: read`
 - **THEN** 有效类别仍为 write，doctor 给出警告
 
-#### Scenario: 旧目录里留着主管与合并的配置
-- **WHEN** `config/roles/` 里有旧模板生成的 `supervisor.yaml`、`merger.yaml` 与正常的 `dev.yaml`
-- **THEN** 前两个不加载，体检的"旧主管留下的配置"提示里列出它们并写明可以删除；`dev` 照常可用，`creatable_by` 里留着的 `supervisor` 无害
-
-#### Scenario: 占用保留名
-- **WHEN** 有人新写一个 `name: supervisor`、`kind: read` 的执行配置
-- **THEN** 加载报错，说明这个名字不能用（旧账本里它代表主管）
+#### Scenario: 不认识的类别
+- **WHEN** 一个执行配置写着 `kind: merge`，另有正常的 `dev.yaml`
+- **THEN** 前者加载报错，写明文件、字段与可用的值；`dev` 照常可用
 
 ### Requirement: pr-reviewer 默认执行配置
 `raindown init` SHALL 生成 `pr-reviewer`（claude-sdk，只读，`read_scope: cwd`）模板，不覆盖已有文件；MUST NOT 生成 `supervisor`、`merger` 的执行配置与提示词，`dev` 与 `pr-reviewer` 模板的 `creatable_by` MUST NOT 出现 `supervisor`，`policies.yaml` 与 `schedules.yaml` 的模板里 MUST NOT 有主管的示例。

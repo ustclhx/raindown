@@ -1,18 +1,18 @@
 ## MODIFIED Requirements
 
 ### Requirement: 对象带相关 id
-注入的任务、派工、事件、收件箱条目与 PR SHALL 带相关对象的 id：任务带父任务、派工、开出或审查的 PR；PR 带订阅它的任务与审查任务。
+注入的任务、派工、事件、收件箱条目与 PR SHALL 带相关对象的 id：任务带父任务、派工、开出或审查的 PR；按 PR 能查到开出它、审查它的任务。
 
 #### Scenario: 找到同一 PR 的旧审查
-- **WHEN** 本人查看订阅了 PR #31 的开发任务
-- **THEN** PR 对象列出订阅它的任务与审查任务的 id，能找到还卡住的那个旧审查
+- **WHEN** 本人用 `raindown task list --pr` 查 PR #31
+- **THEN** 列出开出它与审查它的全部任务及状态，能看出还有一个卡住的旧审查
 
 ### Requirement: 按 id 读取账本事件
-系统 SHALL 提供只读操作 `event_get`，按 seq 读取一条账本事件；调用方只能读取自己可见范围内的事件（worker 限本任务）。事件中的疑似密钥内容按现有规则遮蔽。
+系统 SHALL 提供只读操作 `event_get`，按 seq 读取一条账本事件；调用方只能读取自己可见范围内的事件（worker 限本任务的事件，以及直通给本任务的 PR 评论）。事件中的疑似密钥内容按现有规则遮蔽。
 
 #### Scenario: 越界读取
 - **WHEN** 任务 A 的 worker 读取属于任务 B 的事件
-- **THEN** 返回 `forbidden`
+- **THEN** 返回 `not_found`，与不存在的事件相同
 
 ## REMOVED Requirements
 

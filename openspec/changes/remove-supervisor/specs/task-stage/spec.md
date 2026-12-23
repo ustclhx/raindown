@@ -35,6 +35,6 @@
 
 阶段 MUST 只由账本派生，不另存状态。
 
-#### Scenario: 升级前委托过的授权
-- **WHEN** 旧账本里一个任务 `blocked(awaiting_approval)`，最后一条相关事件是委托给主管
+#### Scenario: 等人授权
+- **WHEN** 一个任务 `blocked(awaiting_approval)`
 - **THEN** 阶段为"等人授权"

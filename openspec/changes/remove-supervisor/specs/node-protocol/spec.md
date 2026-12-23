@@ -2,7 +2,7 @@
 
 ### Requirement: supervisor 预留执行槽
 **Reason**: 没有唤醒任务要预留位置了，节点只按 `concurrency` 领取。
-**Migration**: `node.yaml` 里的旧 `reserved` 见"旧的预留槽配置"。
+**Migration**: `node.yaml` 不再有 `reserved`，写了按不认识的字段报错。
 
 ### Requirement: 代回复相关的节点职责
 **Reason**: 代批、复核与唤醒凭证随主管删除。
@@ -20,10 +20,3 @@
 #### Scenario: 不持租约的节点上报分支
 - **WHEN** 没有该任务活动租约的节点写 `task.branch_reported`
 - **THEN** 被拒绝，账本不新增事件
-
-### Requirement: 旧的预留槽配置
-`config/node.yaml` 里旧的 `reserved` 一段 SHALL 被忽略并给出一条警告，MUST NOT 让节点无法启动；其他不认识的键照旧报错。
-
-#### Scenario: 旧配置照常启动
-- **WHEN** `node.yaml` 写着 `concurrency: 2` 与 `reserved: {supervisor: 1, reply: 1}`
-- **THEN** 节点启动成功，同时最多跑 2 个任务，日志与体检提示 `reserved` 可以删除

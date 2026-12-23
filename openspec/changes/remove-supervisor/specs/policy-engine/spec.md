@@ -7,15 +7,15 @@
 - `level`：`notify`、`draft-approve`、`auto-report`、`auto` 之一；
 - `when`：可选条件，例如命令前缀、文件路径通配、`push_to: task_branch`、`gh_scope: workspace_repo`。
 
-配置不合法时 MUST 拒绝加载该条规则并报告，其余规则照常生效。唯一的例外是旧规则里的 `level: supervisor`：MUST 按 `draft-approve` 生效并给出警告，MUST NOT 当作写错跳过——跳过会让请求落到更宽的规则上。
+只有 `level` 缺失或不认识、其余字段都合法的规则，MUST 按 `draft-approve` 生效并报告这个错误，MUST NOT 跳过——跳过会让请求落到更宽的规则上。其他写错的规则 MUST 拒绝加载并报告。其余规则照常生效。
 
 #### Scenario: 一条规则写错
 - **WHEN** `policies.yaml` 中有一条规则的 level 是 `always`
-- **THEN** 该规则不生效，`raindown hub status` 报告该错误，其他规则正常工作
+- **THEN** 该规则按 `draft-approve` 生效，`raindown hub status` 与 `raindown doctor` 报告第几条规则的 level 不认识、列出可用的值，其他规则正常工作
 
-#### Scenario: 旧的主管档位不会放宽权限
-- **WHEN** `policies.yaml` 有 `scope: dev action: tool:CodexCommand level: auto` 和更具体的 `scope: ws/demo action: tool:CodexCommand level: supervisor when: {command_prefix: pnpm test}`，`ws/demo` 的 dev 任务请求 `pnpm test`
-- **THEN** 判定为 `draft-approve`，交给使用者；`raindown hub status` 与 `raindown doctor` 提示这条规则该改成 `draft-approve` 或删除
+#### Scenario: 不认识的档位不会放宽权限
+- **WHEN** `policies.yaml` 有 `scope: dev action: tool:CodexCommand level: auto`，和 `scope: ws/demo action: tool:CodexCommand level: always-ask when: {command_prefix: pnpm test}`，`ws/demo` 的 dev 任务请求 `pnpm test`
+- **THEN** 判定为 `draft-approve`，交给使用者；同一任务请求 `pnpm lint` 仍按第一条自动放行
 
 ### Requirement: 动作识别
 执行器的审批请求 SHALL 被映射成一个或多个动作 id：

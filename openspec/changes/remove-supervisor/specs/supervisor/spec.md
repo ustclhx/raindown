@@ -2,35 +2,35 @@
 
 ### Requirement: observe 模式
 **Reason**: v0.8 没有主管这一层（PRD §17），建议、日报、到期判定与知识巡检已由普通任务和程序完成。
-**Migration**: 无替代入口；旧账本里的相关事件原样留着，重建时跳过。
+**Migration**: 无替代入口。
 
 ### Requirement: 合同保留原始指令
 **Reason**: v0.8 没有主管这一层（PRD §17），建议、日报、到期判定与知识巡检已由普通任务和程序完成。
-**Migration**: 任务目标由使用者或角色直接写，不再有人转述。旧任务合同里的 `origin_instruction` 仍能读（见 task-ledger"旧主管留下的事件与任务"）。
+**Migration**: 任务目标由使用者或角色直接写，不再有人转述，`origin_instruction` 与读取它的 `section=instruction` 一起删。
 
 ### Requirement: 唤醒任务只能由中枢创建
 **Reason**: v0.8 没有主管这一层（PRD §17），建议、日报、到期判定与知识巡检已由普通任务和程序完成。
-**Migration**: 无替代入口；旧账本里的相关事件原样留着，重建时跳过。
+**Migration**: 无替代入口。
 
 ### Requirement: 唤醒来源
 **Reason**: v0.8 没有主管这一层（PRD §17），建议、日报、到期判定与知识巡检已由普通任务和程序完成。
-**Migration**: 无替代入口；旧账本里的相关事件原样留着，重建时跳过。
+**Migration**: 无替代入口。
 
 ### Requirement: 来源由中枢计算且不可变
 **Reason**: v0.8 没有主管这一层（PRD §17），建议、日报、到期判定与知识巡检已由普通任务和程序完成。
-**Migration**: 无替代入口；旧账本里的相关事件原样留着，重建时跳过。
+**Migration**: 无替代入口。
 
 ### Requirement: 按 workspace 与来源分队列串行唤醒
 **Reason**: v0.8 没有主管这一层（PRD §17），建议、日报、到期判定与知识巡检已由普通任务和程序完成。
-**Migration**: 无替代入口；旧账本里的相关事件原样留着，重建时跳过。
+**Migration**: 无替代入口。
 
 ### Requirement: 唤醒失败与手动控制
 **Reason**: v0.8 没有主管这一层（PRD §17），建议、日报、到期判定与知识巡检已由普通任务和程序完成。
-**Migration**: 无替代入口；旧账本里的相关事件原样留着，重建时跳过。
+**Migration**: 无替代入口。
 
 ### Requirement: 启用开关
 **Reason**: v0.8 没有主管这一层（PRD §17），建议、日报、到期判定与知识巡检已由普通任务和程序完成。
-**Migration**: `config/workspaces/*.yaml` 里的 `supervisor:` 一段被忽略，体检提示可以删除。
+**Migration**: 项目配置不再有 `supervisor` 段。
 
 ### Requirement: supervisor 建任务的约束
 **Reason**: v0.8 没有主管这一层（PRD §17），建议、日报、到期判定与知识巡检已由普通任务和程序完成。
@@ -38,15 +38,15 @@
 
 ### Requirement: 硬性上限
 **Reason**: v0.8 没有主管这一层（PRD §17），建议、日报、到期判定与知识巡检已由普通任务和程序完成。
-**Migration**: 无替代入口；旧账本里的相关事件原样留着，重建时跳过。
+**Migration**: 只有"父任务链深度"也管普通身份，搬到 task-ledger"父任务链的层数"；其余上限随主管删除。
 
 ### Requirement: 简报读写
 **Reason**: v0.8 没有主管这一层（PRD §17），建议、日报、到期判定与知识巡检已由普通任务和程序完成。
-**Migration**: `brief_update` 删除；`ws_brief` 保留为普通只读操作，见 knowledge-access。`brain/briefs/` 里的旧文件不动。
+**Migration**: `brief_update` 删除；`ws_brief` 保留为普通只读操作，见 knowledge-access。
 
 ### Requirement: supervisor 只能回复委托给它的卡住
 **Reason**: v0.8 没有主管这一层（PRD §17），建议、日报、到期判定与知识巡检已由普通任务和程序完成。
-**Migration**: 无替代入口；旧账本里的相关事件原样留着，重建时跳过。
+**Migration**: 无替代入口。
 
 ### Requirement: 卡住时代用户回复
 **Reason**: v0.8 没有主管这一层（PRD §17），建议、日报、到期判定与知识巡检已由普通任务和程序完成。
@@ -58,4 +58,4 @@
 
 ### Requirement: supervisor 只处理托管任务
 **Reason**: v0.8 没有主管这一层（PRD §17），建议、日报、到期判定与知识巡检已由普通任务和程序完成。
-**Migration**: 无替代入口；旧账本里的相关事件原样留着，重建时跳过。
+**Migration**: 无替代入口。
