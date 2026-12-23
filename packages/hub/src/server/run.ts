@@ -203,7 +203,9 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   })
   /** bot 存档（add-bot-archive D5）：定时、接口、网页与日报共用这一个。 */
   const bots = createBotArchiveService({
-    archive: options.botArchive ?? createBotArchive({ home: options.home }),
+    archive:
+      options.botArchive ??
+      createBotArchive({ home: options.home, now: () => new Date(clock.now()) }),
     logger,
   })
   let stopWatch: (() => void) | undefined
