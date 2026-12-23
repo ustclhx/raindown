@@ -84,7 +84,8 @@
                           "archive_too_large",
                           "secret_scan_unavailable",
                           "archive_modified",
-                          "write_failed"
+                          "write_failed",
+                          "restore_failed"
                         ]
                       },
                       {
@@ -168,7 +169,8 @@
                     "count": {
                       "type": "integer",
                       "minimum": -9007199254740991,
-                      "maximum": 9007199254740991
+                      "maximum": 9007199254740991,
+                      "description": "hidden、not_text 是上次存版时的个数；其余为 1"
                     },
                     "rules": {
                       "description": "命中的密钥规则名，不含内容",

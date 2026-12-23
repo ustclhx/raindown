@@ -9,6 +9,7 @@ import {
 } from '../bot-archive/text.ts'
 import {
   BOT_SYNC_FAILURES,
+  type BotAdded,
   type BotDetail,
   type BotFileDiff,
   type BotRegistration,
@@ -78,7 +79,7 @@ const describeBot = (bot: BotRegistration): string[] => [
 const skipLine = (s: BotSkip): string => {
   const byDir = s.reason === 'hidden' || s.reason === 'not_text'
   const where = byDir
-    ? `${s.path === '' ? '最外层' : plain(s.path)}（${s.count} 个）`
+    ? `${s.path === '' ? '最外层' : plain(s.path)}（上次存版时 ${s.count} 个）`
     : s.path === ''
       ? `${s.count} 个文件（名字本身像密钥，不显示）`
       : plain(s.path)
@@ -176,10 +177,15 @@ export const botAddOp = defineOperation({
     const { role: roles, ...rest } = input
     return client(ctx).request('bots-add', { ...rest, ...(roles === undefined ? {} : { roles }) })
   },
-  human: ({ bot }: { bot: BotRegistration }) =>
+  human: ({ bot, earlier }: BotAdded) =>
     [
       '已登记：',
       ...describeBot(bot),
+      ...(earlier === null
+        ? []
+        : [
+            `这个标识以前存过 ${earlier.versions} 版，最近一版是 ${localMinute(earlier.last_at)} 存的，之后会接着往下存。如果这其实是另一个 bot，请运行 raindown bot remove ${bot.id}，再换一个标识登记`,
+          ]),
       `15 分钟内会第一次核对；想马上存，运行 raindown bot sync ${bot.id}`,
     ].join('\n'),
 })

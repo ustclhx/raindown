@@ -62,7 +62,7 @@ export function createBotRoutes(bots: BotArchiveService): Hono {
       exclude: req.data.exclude ?? [],
       roles: req.data.roles ?? [],
     })
-    return respond(c, r.ok ? ok({ bot: r.data }) : r, addBotData, 201)
+    return respond(c, r, addBotData, 201)
   })
   app.post(ENDPOINTS['bots-edit'].path, guard, async (c) => {
     const req = await parse(c, editBotRequest)

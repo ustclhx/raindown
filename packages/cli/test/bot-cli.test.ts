@@ -106,7 +106,7 @@ describe('raindown bot', () => {
       '对应的角色：demo-role',
       '记忆/每日 笔记.md（2.0 KB）',
       '命中的规则：demo-rule',
-      'assets（3 个）：不是能存的文字文件',
+      'assets（上次存版时 3 个）：不是能存的文字文件',
     ]) {
       expect(show.text).toContain(text)
     }
@@ -147,7 +147,9 @@ describe('raindown bot', () => {
       archive.behave.set('demo-bot', () => fail(kind, reason, '内部说明', { stderr: '内部说明' }))
       const r = await cli('sync', 'demo-bot')
       expect([reason, r.code]).toEqual([reason, reason === 'unstable' ? 3 : 1])
-      expect(r.error).toContain('已有的存档没有动')
+      expect(r.error).toContain(
+        reason === 'restore_failed' ? '以前存的各版都还在' : '已有的存档没有动',
+      )
       expect(r.error).not.toContain('内部说明')
       expect((await cli('sync', 'demo-bot', '--json')).text).not.toContain('内部说明')
     }

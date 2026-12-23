@@ -265,6 +265,7 @@ test('存档模块会给的每个错误码都有自己的说明，不落到内�
     'bot_not_found',
     'bot_exists',
     'bot_file_staged',
+    'bot_file_modified',
     'bot_write_failed',
     'bot_version_not_found',
     'config_check_failed',

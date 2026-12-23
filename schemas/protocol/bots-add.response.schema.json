@@ -45,10 +45,37 @@
           ],
           "additionalProperties": false,
           "title": "bot 的登记"
+        },
+        "earlier": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "versions": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "last_at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "versions",
+                "last_at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "这个标识以前存过几版、最近一版的时间，会接着往下存；没存过为 null"
         }
       },
       "required": [
-        "bot"
+        "bot",
+        "earlier"
       ],
       "additionalProperties": false,
       "title": "POST /v1/bots"

@@ -15,6 +15,7 @@ const TEXT: Readonly<Record<string, string>> = {
   bot_not_found: '没有登记过这个 bot。用 raindown bot list 看有哪些',
   bot_exists: '这个标识已经有登记文件了，或者刚删掉还没提交。没有改动它，请换一个标识',
   bot_file_staged: '这份登记文件有已暂存、还没提交的改动，请先提交或取消暂存再试',
+  bot_file_modified: '这份登记文件有手工改过、还没提交的内容，没有动它。请先提交或撤销再试',
   bot_write_failed: '没能写入登记文件，请确认它没有正在被别的程序改，再试一次',
   config_check_failed:
     '没能检查 config 仓库的状态，没有改动登记。请运行 raindown doctor 检查后再试',

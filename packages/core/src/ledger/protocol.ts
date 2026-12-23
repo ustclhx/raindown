@@ -356,6 +356,8 @@ export const PROTOCOL_ERRORS = {
   invalid_bot: { status: 422, kind: 'failure' },
   /** config 仓库里这份登记文件有已暂存的改动，先提交或取消暂存再改。 */
   bot_file_staged: { status: 409, kind: 'failure' },
+  /** 这份登记文件有还没提交的改动，先提交或撤销再改。 */
+  bot_file_modified: { status: 409, kind: 'failure' },
   /** 没有这一版：编号不对，或不是这个 bot 的存档。 */
   bot_version_not_found: { status: 404, kind: 'failure' },
   /** 取出的目标不能用：里面有东西、在 bot 的文件夹或数据目录里、不是完整路径。 */
@@ -368,6 +370,7 @@ export const PROTOCOL_ERRORS = {
   secret_scan_unavailable: { status: 503, kind: 'failure' },
   archive_modified: { status: 409, kind: 'failure' },
   write_failed: { status: 500, kind: 'failure' },
+  restore_failed: { status: 500, kind: 'failure' },
 } as const satisfies Record<string, { status: number; kind: 'usage' | 'failure' | 'retryable' }>
 export type ProtocolErrorCode = keyof typeof PROTOCOL_ERRORS
 
@@ -2050,7 +2053,10 @@ const botOverviewView = z.object({
     z.object({
       path: z.string().meta({ description: '文件；hidden、not_text 是目录，最外层为空串' }),
       reason: z.enum(BOT_SKIP_REASONS),
-      count: z.number().int(),
+      count: z
+        .number()
+        .int()
+        .meta({ description: 'hidden、not_text 是上次存版时的个数；其余为 1' }),
       rules: z
         .array(z.string())
         .exactOptional()
@@ -2090,7 +2096,15 @@ export const addBotRequest = z
   })
   .meta({ title: 'POST /v1/bots 请求体' })
 export type AddBotRequest = z.infer<typeof addBotRequest>
-export const addBotData = z.object({ bot: botRegistrationView }).meta({ title: 'POST /v1/bots' })
+export const addBotData = z
+  .object({
+    bot: botRegistrationView,
+    earlier: z
+      .object({ versions: z.number().int(), last_at: z.string() })
+      .nullable()
+      .meta({ description: '这个标识以前存过几版、最近一版的时间，会接着往下存；没存过为 null' }),
+  })
+  .meta({ title: 'POST /v1/bots' })
 export type AddBotData = z.infer<typeof addBotData>
 
 export const editBotRequest = z

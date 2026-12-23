@@ -85,7 +85,7 @@ test('登记、核对、看改动、取回旧的一版、文件夹不见了、�
     '--exclude',
     'AGENTS.md',
   )
-  expect([added.code, added.error]).toEqual([0, ''])
+  expect([added.code, added.error, added.text.includes('以前存过')]).toEqual([0, '', false])
   expect((await bot('list')).text).toContain('还没核对过')
 
   let before = snapshot(root)
@@ -134,4 +134,25 @@ test('登记、核对、看改动、取回旧的一版、文件夹不见了、�
   expect((await bot('remove', 'demo-bot')).code).toBe(0)
   expect((await bot('sync', 'demo-bot')).code).toBe(1)
   expect((await bot('list')).text).toContain('还没有登记 bot')
+
+  // 搬了家：同一个标识登记新的文件夹，写明以前存过，历史接着往下。
+  const moved = join(home, '..', 'demo-new')
+  mkdirSync(moved)
+  writeFileSync(join(moved, 'MEMORY.md'), '搬过来的\n')
+  const again = await bot('add', 'demo-bot', '--name', '示例', '--root', moved)
+  expect([again.code, again.text.includes('以前存过 3 版')]).toEqual([0, true])
+  expect((await bot('sync', 'demo-bot')).text).toContain('新增 1 个')
+  expect((await bot('history', 'demo-bot')).text.trim().split('\n')).toHaveLength(4)
+
+  // 手工改过、没提交的登记不替人带走。
+  const file = join(raindownPaths(home).config, 'bots', 'demo-bot.yaml')
+  const edited = `${readFileSync(file, 'utf8')}# 手工加的\n`
+  writeFileSync(file, edited)
+  for (const argv of [
+    ['edit', 'demo-bot', '--name', 'x'],
+    ['remove', 'demo-bot'],
+  ]) {
+    expect((await bot(...argv)).error).toStartWith('error[bot_file_modified]')
+  }
+  expect(readFileSync(file, 'utf8')).toBe(edited)
 }, 120_000)

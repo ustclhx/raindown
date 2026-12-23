@@ -1,4 +1,5 @@
 import {
+  type BotAdded,
   type BotArchive,
   type BotFileDiff,
   type BotRegistration,
@@ -69,6 +70,8 @@ export type SyncBehavior = (o: {
 export interface FakeBots extends BotArchive {
   bots: Map<string, BotRegistration>
   invalid: InvalidBot[]
+  /** 登记时报告以前存过的。 */
+  earlier: BotAdded['earlier']
   behave: Map<string, SyncBehavior>
   /** 调用过的方法，按先后；核对写成 `sync:<标识>`。 */
   calls: string[]
@@ -103,6 +106,7 @@ export function fakeBots(...bots: BotRegistration[]): FakeBots {
   const fake: FakeBots = {
     bots: new Map(bots.map((b) => [b.id, b])),
     invalid: [],
+    earlier: null,
     behave: new Map(),
     calls: [],
     peak: 0,
@@ -123,7 +127,7 @@ export function fakeBots(...bots: BotRegistration[]): FakeBots {
       fake.calls.push('add')
       if (fake.bots.has(input.id)) return fail('failure', 'bot_exists', `已经有 bot ${input.id} 了`)
       fake.bots.set(input.id, input)
-      return ok(input)
+      return ok({ bot: input, earlier: fake.earlier })
     },
     async edit(id, edit) {
       fake.calls.push('edit')

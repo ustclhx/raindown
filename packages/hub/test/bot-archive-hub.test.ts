@@ -124,7 +124,7 @@ describe('接口', () => {
     const { user, logs } = await start(archive)
     const root = '/tmp/raindown-demo/demo-bot'
     const added = await user('/v1/bots', { id: 'demo-bot', name: '示例 bot', root })
-    expect([added.status, added.body.data]).toEqual([201, { bot: demoBot() }])
+    expect([added.status, added.body.data]).toEqual([201, { bot: demoBot(), earlier: null }])
     expect((await user('/v1/bots', { id: 'demo-bot', name: 'x', root })).status).toBe(409)
     const edited = await user('/v1/bots/demo-bot', { exclude: ['AGENTS.md'] })
     expect(edited.body.data.bot).toEqual(demoBot('demo-bot', { exclude: ['AGENTS.md'] }))
