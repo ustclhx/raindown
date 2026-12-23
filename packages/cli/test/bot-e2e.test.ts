@@ -98,6 +98,8 @@ test('登记、核对、看改动、取回旧的一版、文件夹不见了、�
   expect((await bot('list')).text).toContain('已存好')
   expect((await bot('show', 'demo-bot')).text).toContain('AGENTS.md：登记里写了不收')
   expect(snapshot(root)).toEqual(before)
+  const report = await runCli(['report', 'show', '--today'], commands)
+  expect(report.stdout).toContain('bot 的存档：没有要留意的地方。')
 
   writeFileSync(join(root, 'MEMORY.md'), '第一行\n改过的\n')
   before = snapshot(root)
