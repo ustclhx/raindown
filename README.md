@@ -1,6 +1,6 @@
 # Raindown
 
-给个人和中小团队用的人机协同工具：任务看板、角色与权限、分级知识库、数据与成效判定。Raindown 不运行 agent，任何能讲 MCP 的 agent 或 bot 都能进来领活、交结果。
+给个人和中小团队用的人机协同工具：任务看板、角色与权限、分级知识库、数据与成效判定。Raindown 不运行 agent，任何能讲 MCP 的 agent 或 bot 都能进来领活、交结果。它还能给 bot 的人设、记忆和技能留历史版本，见 [bot 存档](docs/bot-archive.md)。
 产品定义见 [docs/prd.md](docs/prd.md)，当前变更见 `openspec/changes/`。
 
 ## 安装和使用

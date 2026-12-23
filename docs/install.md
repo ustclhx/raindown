@@ -178,7 +178,7 @@ raindown task new "在 README 里加一句话：这是一家卖手工蜡烛的�
   - 它没有接着做原来那张，而是领了别的：告诉它原来的任务编号，让它先查看那张任务再继续。
   - 它说不能改文件：多半是用了试单那条命令。说不能运行测试：照第 7 步生成的说明放行。
 
-走到这里就装好了。接下来可以看：[交付任务](delivery-tasks.md)、[托管任务](managed-tasks.md)、[数据源和自动分诊](observations.md)、[知识库](knowledge.md)、[接别的电脑上的 bot](private-network.md)、[Telegram 推送](inbox.md#上线步骤)。
+走到这里就装好了。接下来可以看：[交付任务](delivery-tasks.md)、[托管任务](managed-tasks.md)、[数据源和自动分诊](observations.md)、[知识库](knowledge.md)、[给 bot 的人设、记忆和技能留历史版本](bot-archive.md)、[接别的电脑上的 bot](private-network.md)、[Telegram 推送](inbox.md#上线步骤)。
 
 ## 升级
 
