@@ -33,7 +33,7 @@ export type BotSkipReason = (typeof BOT_SKIP_REASONS)[number]
 
 /**
  * 没收的一项。`hidden`、`not_text` 按目录合计（`path` 是目录，根为空串）；其余逐个文件，`count` 为 1。
- * `secret` 另带规则名，不带内容和行文。
+ * `secret` 另带规则名，不带内容和行文；路径本身像密钥时 `path` 为空串，只记个数。
  */
 export interface BotSkip {
   path: string
@@ -58,16 +58,22 @@ export interface BotManifest {
 /** 这一轮没成的原因（D4）；上一版都不动。 */
 export const BOT_SYNC_FAILURES = [
   'root_unavailable',
+  /** 文件夹里有一部分读不了：不能把读不到的当成删掉的。 */
+  'unreadable',
   'emptied',
   'unstable',
   'archive_too_large',
   'secret_scan_unavailable',
+  /** 存档目录里有不是 Raindown 写的改动：不覆盖，也不带走。 */
+  'archive_modified',
   'write_failed',
 ] as const
 export type BotSyncFailure = (typeof BOT_SYNC_FAILURES)[number]
 
 /** 核对状态（`state/bot-archive.json` 里的一项，D6）；时间是 ISO 8601。 */
 export interface BotSyncStatus {
+  /** 第一次核对的时间：从来没成功过时，从它起算超过一天没核对成功。 */
+  first_attempt_at: string | null
   last_attempt_at: string | null
   last_success_at: string | null
   /** 最近一次没成的原因；最近一次成功后为 null。 */
@@ -81,6 +87,11 @@ export interface BotOverview {
   /** 最近存下的一版；一版都没有时为 null。 */
   head: { commit: string; at: string; files: number; bytes: number } | null
   skipped: BotSkip[]
+}
+
+/** 一个 bot 的详情：多一份现在存着的文件清单。 */
+export interface BotDetail extends BotOverview {
+  files: BotArchivedFile[]
 }
 
 /** 登记文件坏了的 bot：照样列出，不影响别的。 */
@@ -124,7 +135,10 @@ export interface BotSyncOutcome {
   deleted: number
 }
 
-/** 日报用的异常（D7）；`key` 稳定，用来和上一份日报比出新出现的。 */
+/**
+ * 日报用的异常（D7）；`key` 用来和上一份日报比出新出现的：删除与脚本带版本号（连着两天各删一次是两件事），
+ * 疑似密钥与没核对成功只要还是同一件事就不变。`key` 里不放路径原文，用摘要。
+ */
 export interface BotAlert {
   key: string
   bot: string
@@ -140,7 +154,7 @@ export interface BotAlert {
 /** core 提供的全部能力；都只处理本机的登记文件与数据目录。 */
 export interface BotArchive {
   list(): Promise<Result<{ bots: BotOverview[]; invalid: InvalidBot[] }>>
-  show(id: string): Promise<Result<BotOverview>>
+  show(id: string): Promise<Result<BotDetail>>
   add(input: BotRegistration): Promise<Result<BotRegistration>>
   edit(id: string, edit: BotEdit): Promise<Result<BotRegistration>>
   /** 只移除登记，不动存档。 */
@@ -160,8 +174,11 @@ export interface BotArchive {
     to: string,
     commit?: string,
   ): Promise<Result<{ commit: string; files: number; bytes: number }>>
-  /** [from, to) 里存下的版本引出的异常，加上此刻仍在的疑似密钥与超过一天没核对成功。 */
-  alerts(o: { from: number; to: number; now: number }): Promise<BotAlert[]>
+  /**
+   * [from, to) 里存下的版本引出的异常（含这期间出现又消失的疑似密钥），加上此刻仍在的疑似密钥与超过一天没核对成功；
+   * 读不出来返回错误，不当成没有异常。
+   */
+  alerts(o: { from: number; to: number; now: number }): Promise<Result<BotAlert[]>>
 }
 
 /** 中枢里的服务：在 `BotArchive` 之上加每 15 分钟一轮和同一个 bot 不重叠。 */
