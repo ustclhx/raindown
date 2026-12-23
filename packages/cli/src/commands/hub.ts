@@ -13,7 +13,6 @@ import {
   renderTable,
   resolveRaindownHome,
   rotateLog,
-  WAKE_SECRETS_OK_TEXT,
 } from '@raindown/core'
 import { HUB_STOPPED_DURING_START, type RunningHub, runHub } from '@raindown/hub'
 import { defineCommand } from '../command.ts'
@@ -114,8 +113,10 @@ function wakeSecretsSummary(w: NonNullable<HubStatus['wake_secrets']>): string {
     ...(w.missing.length > 0 ? [`缺少 ${missing}`] : []),
   ]
   if (parts.length > 0) return parts.join('；')
-  // 从没建过密钥库又没有缺失：没有角色引用密钥。
-  return w.library === 'not_initialized' ? '（没有引用）' : WAKE_SECRETS_OK_TEXT
+  // 从没建过密钥库又没有缺失：没有角色引用密钥。建好了时这里分不出有没有引用，不能说引用都有值。
+  return w.library === 'not_initialized'
+    ? '（没有引用）'
+    : '没有缺少的。角色用到密钥库时，能否发送请试一次叫醒'
 }
 
 export const hubStatusCommand = defineCommand({
