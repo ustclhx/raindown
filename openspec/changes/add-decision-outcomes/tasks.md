@@ -25,7 +25,7 @@
 - 3 之前：决策写 `measure` 被第 5 步的规则拒绝（第 5 步已有测试，不重复）。
 - 3 起：决策能写度量；账本里没有任何 `outcome.*` 事件——用一个带度量的已批准决策跑一次真实日报（`fireOnce`），断言日报写成（正向对照）且事件表里 `type LIKE 'outcome.%'` 为 0。
 - 5 合并时反转：同一夹具跑完后恰好一条 `outcome.fixed`，提交说明写明反转。
-- 6 之前：`GET /v1/outcomes` 是未登记路由（守卫表的"表外路由"规则保证）；6 合并时删掉这一段。
+- 6 之前：`GET /v1/outcomes` 是未登记路由（守卫表的"表外路由"规则保证）；6 合并时删掉这一段（该断言只由守卫表的表外路由规则承担，没有单独的测试文件，所以没有要删的测试）。
 
 **每节合并的条件**：`env -u CLAUDE_CONFIG_DIR -u CLAUDE_SECURESTORAGE_CONFIG_DIR TERM=xterm-256color bun test`、`bun run lint`、`bun run typecheck`、`bun run schemas:check` 全过（改了模式先 `bun run schemas:gen`）；`gitleaks dir --no-banner --redact packages docs scripts` 无发现；自动检查与合并后主分支流水线成功。现有测试不删、不放宽；有意改变的行为（`verdict` 的说明、日报那一批多写的事件、项目页顶部）改写断言并在提交说明逐条写明。测试只用临时目录与临时 `RAINDOWN_HOME`，不碰 `~/raindown-home`、`~/flow-home`、`~/Library/LaunchAgents` 与全局配置。
 
@@ -200,11 +200,11 @@ measureRows(identity: SourceIdentity, from: number, to: number, now: number, fie
 
 ## 6. 接口、操作、命令行（易，等 4 与第 5 步第 5、7 节）
 
-- [ ] 6.1 `core/src/ledger/protocol.ts`：`outcomes-list`（查询参数 `workspace`、`state`）、`outcomes-show` 两个接口的请求与响应模式（响应含人话字段，人话由 1.5 生成）；不加错误码。
-- [ ] 6.2 `core/src/ops/outcomes.ts`：`outcome_list`、`outcome_show`，`userOnly`，加入 `ops/index.ts`；命令行与 MCP 自动生成；人读输出用 1.5。
-- [ ] 6.3 `hub/src/outcomes/routes.ts` 挂载与接口登记；守卫表两行照 `reports-daily`；`cli/test/{user-only-guard,mcp-parity}.test.ts` 同步。验证：`role-visibility`"成效接口的守卫"；`decision-outcomes`"查看成效"两个 Scenario；不存在的编号 404；文档里的接口数与守卫格数由守卫生成。
+- [x] 6.1 `core/src/ledger/protocol.ts`：`outcomes-list`（查询参数 `workspace`、`state`）、`outcomes-show` 两个接口的请求与响应模式（响应含人话字段，人话由 1.5 生成）；不加错误码。
+- [x] 6.2 `core/src/ops/outcomes.ts`：`outcome_list`、`outcome_show`，`userOnly`，加入 `ops/index.ts`；命令行与 MCP 自动生成；人读输出用 1.5。
+- [x] 6.3 `hub/src/outcomes/routes.ts` 挂载与接口登记；守卫表两行照 `reports-daily`；`cli/test/{user-only-guard,mcp-parity}.test.ts` 同步。验证：`role-visibility`"成效接口的守卫"；`decision-outcomes`"查看成效"两个 Scenario；不存在的编号 404；文档里的接口数与守卫格数由守卫生成。
 
-- [ ] 6.4 `kb_get` 带成效（只在中枢一侧）：`hub/src/kb/index.ts` 在角色会话与派工会话读 `type: decision` 时，先按原规则核可见性，再按当前条目的项目与标识从投影取在测的一份与最近 3 份已判的，附只读 `outcomes`（design D8 的字段，人话用 1.5 的固定模板）；`core/src/schema/search.ts` 的可信返回定义（`kbGetTrusted`）加可选 `outcomes`，`core/src/ledger/protocol.ts` 只引用它。本人命令行与没绑定的本机会话走 `core/src/ops/search.ts` 的本地读取，不连中枢：`--json` 不带这个字段，人读输出在带度量的决策下面加一句"成效请用 `raindown outcome list` 或网页查看"；不新增接口，不让本机会话借本人的权限。检索、字段查询、简报、受管区块、任务说明不带。验证：`knowledge-access`"读决策时带上成效"四个 Scenario、`role-visibility`"角色读到的成效"（同一请求两份库）；同一路径换项目后新项目不见旧记录；返回里找不到提交号、事件序号、判据摘要（夹具里放运行时标记值）；实际跑一次 `raindown kb get` 与一次角色会话 `kb_get` 分别核对返回；出口守卫 `external-exit-guard` 照过。
+- [x] 6.4 `kb_get` 带成效（只在中枢一侧）：`hub/src/kb/index.ts` 在角色会话与派工会话读 `type: decision` 时，先按原规则核可见性，再按当前条目的项目与标识从投影取在测的一份与最近 3 份已判的，附只读 `outcomes`（design D8 的字段，人话用 1.5 的固定模板）；`core/src/schema/search.ts` 的可信返回定义（`kbGetTrusted`）加可选 `outcomes`，`core/src/ledger/protocol.ts` 只引用它。本人命令行与没绑定的本机会话走 `core/src/ops/search.ts` 的本地读取，不连中枢：`--json` 不带这个字段，人读输出在带度量的决策下面加一句"成效请用 `raindown outcome list` 或网页查看"；不新增接口，不让本机会话借本人的权限。检索、字段查询、简报、受管区块、任务说明不带。验证：`knowledge-access`"读决策时带上成效"四个 Scenario、`role-visibility`"角色读到的成效"（同一请求两份库）；同一路径换项目后新项目不见旧记录；返回里找不到提交号、事件序号、判据摘要（夹具里放运行时标记值）；实际跑一次 `raindown kb get` 与一次角色会话 `kb_get` 分别核对返回；出口守卫 `external-exit-guard` 照过。
 
 **完成标准**：角色工具清单不变（六个），任务说明大小不变。
 

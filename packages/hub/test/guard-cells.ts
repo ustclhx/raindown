@@ -249,4 +249,6 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
   },
   // 日报（第 8 节）：看今天到现在，不入账。
   'reports-daily': async () => ({ path: '/v1/reports/daily?today=true' }),
+  'outcomes-list': async () => ({ path: '/v1/outcomes' }),
+  'outcomes-show': async (h) => ({ path: `/v1/outcomes/${h.outcome}` }),
 }

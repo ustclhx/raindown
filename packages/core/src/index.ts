@@ -39,7 +39,7 @@ export {
 export { SKILL_FILE_NOTE } from './kb/skills.ts'
 export * from './ledger/index.ts'
 export * from './ops/index.ts'
-// 决策成效（add-decision-outcomes）：账本写入收口（第 4 节）与日报那一批（第 5 节）用到的。
+// 决策成效（add-decision-outcomes）：账本写入收口（第 4 节）、日报那一批（第 5 节）、查看成效（第 6 节）用到的。
 export { type CurrentDecision, cutOutcome, cutReason } from './outcomes/cut.ts'
 export {
   type DecisionWithMeasure,
@@ -49,7 +49,7 @@ export {
   PENDING_OUTCOMES_MAX,
   type SourceRead as OutcomeSourceRead,
 } from './outcomes/fixability.ts'
-export { checkJudgement, judgeOutcome } from './outcomes/judge.ts'
+export { checkJudgement, judgeOutcome, windowTallies } from './outcomes/judge.ts'
 export { type Measure, measureDigest, observeWindow } from './outcomes/measure.ts'
 export type {
   MeasureField,
@@ -67,9 +67,17 @@ export {
 export { outcomeView } from './outcomes/view.ts'
 export {
   CUT_REASON_WORDS,
+  dateWords,
+  dayWords,
+  measureSentence,
+  NO_OUTCOMES_TEXT,
+  progressWords,
+  ratioWords,
+  roleOutcomeSentence,
   unfixableWords,
   VERDICT_LABEL,
   verdictSentence,
+  windowWords,
 } from './outcomes/words.ts'
 export * from './policy/index.ts'
 export * from './principals/index.ts'

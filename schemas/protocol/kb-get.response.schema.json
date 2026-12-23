@@ -59,6 +59,64 @@
               "description": "技能里的文件：Raindown 不执行它",
               "type": "string",
               "const": "Raindown 不执行这个文件"
+            },
+            "outcomes": {
+              "description": "决策的成效（add-decision-outcomes D8）：在测的那一份加最近 3 份已判的；只有经中枢读到、且有成效记录的决策才有这一项",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^oc-[0-9a-f]{12}$",
+                    "description": "成效编号：定下时由中枢分配"
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "pending",
+                      "judged"
+                    ]
+                  },
+                  "verdict": {
+                    "description": "已判的才有",
+                    "type": "string",
+                    "enum": [
+                      "met",
+                      "missed",
+                      "insufficient"
+                    ]
+                  },
+                  "judge_on": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                    "description": "日期，格式 YYYY-MM-DD"
+                  },
+                  "late": {
+                    "description": "补判；已判的才有",
+                    "type": "boolean"
+                  },
+                  "cut": {
+                    "type": "string",
+                    "enum": [
+                      "decision_removed",
+                      "decision_withdrawn",
+                      "measure_changed"
+                    ]
+                  },
+                  "sentence": {
+                    "type": "string",
+                    "description": "固定模板生成的一句话"
+                  }
+                },
+                "required": [
+                  "id",
+                  "state",
+                  "judge_on",
+                  "sentence"
+                ],
+                "additionalProperties": false
+              }
             }
           },
           "required": [

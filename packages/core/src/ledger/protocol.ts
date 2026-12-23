@@ -120,6 +120,12 @@ import {
   taskEvidenceView,
 } from './observation-protocol.ts'
 import { isOutcomeEventType } from './outcome-events.ts'
+import {
+  outcomesListData,
+  outcomesListRequest,
+  outcomesShowData,
+  outcomesShowRequest,
+} from './outcome-protocol.ts'
 import { deliveredInput, lenientInputs } from './pr-input.ts'
 import {
   prSubscriptionView,
@@ -3345,6 +3351,25 @@ export const ENDPOINTS = {
     userOnly: true,
     request: reportsDailyRequest,
     response: reportsDailyData,
+  },
+  // 成效（add-decision-outcomes D9，第 6 节）：只给本人；不存在的编号 404 not_found。
+  'outcomes-list': {
+    method: 'GET',
+    path: '/v1/outcomes',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: outcomesListRequest,
+    response: outcomesListData,
+  },
+  'outcomes-show': {
+    method: 'GET',
+    path: '/v1/outcomes/:id',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: outcomesShowRequest,
+    response: outcomesShowData,
   },
 } as const satisfies Record<string, EndpointDef>
 export type EndpointName = keyof typeof ENDPOINTS

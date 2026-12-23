@@ -1,0 +1,8 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/outcomes-show.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false,
+  "title": "GET /v1/outcomes/:id 查询参数"
+}

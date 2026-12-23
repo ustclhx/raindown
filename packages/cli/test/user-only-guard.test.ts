@@ -85,6 +85,8 @@ const SAMPLES: Record<string, Record<string, string>> = {
   suggestion_approve: { id: 'sg-0123456789ab', fingerprint: '0'.repeat(64) },
   suggestion_reject: { id: 'sg-0123456789ab' },
   report_show: { date: '2026-12-21' },
+  outcome_list: {},
+  outcome_show: { id: 'oc-0123456789ab' },
 }
 
 const userOnlyOps = (ops: readonly Operation<never, unknown>[] = operations) =>
@@ -314,6 +316,9 @@ describe('本人专用守卫', () => {
       suggestion_reject: ['suggestions-reject'],
       // 看日报（add-observations-and-triage 第 8 节）。
       report_show: ['reports-daily'],
+      // 看成效（add-decision-outcomes 第 6 节）。
+      outcome_list: ['outcomes-list'],
+      outcome_show: ['outcomes-show'],
     })
     const hit = new Set(Object.values(hits).flat())
     expect(flagged(ENDPOINTS).sort()).toEqual(
@@ -344,6 +349,8 @@ describe('本人专用守卫', () => {
         'suggestions-approve',
         'suggestions-reject',
         'reports-daily',
+        'outcomes-list',
+        'outcomes-show',
       ].sort(),
     )
     expect(flagged(ENDPOINTS).filter((name) => hit.has(name))).toEqual(flagged(ENDPOINTS))

@@ -501,6 +501,13 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   ): OutcomeRecord[]
   /** 全部项目在测的成效，按判定日、项目、决策排（走部分唯一索引 `outcomes_pending`）。 */
   pendingOutcomes(): OutcomeRecord[]
+  /** 全部项目的成效，新定下的在前；可按状态筛（add-decision-outcomes 第 6 节，只给本人的列表用）。 */
+  allOutcomes(filter?: { state?: OutcomeRecord['state'] }): OutcomeRecord[]
+  /**
+   * 一个决策的成效：在测的那一份（若有）在前，再接最近 `judgedMax` 份已判的（按 `judged_seq` 新的在前）。
+   * 项目与决策标识一起匹配，走 `outcomes_decision` 与部分唯一索引（第 6 节，`kb_get` 读决策用）。
+   */
+  outcomesOfDecision(workspace: string, decision: string, judgedMax: number): OutcomeRecord[]
   /** 一份度量已记下的全部计数，按日期排（走 `events_outcome_tallied` 索引）。 */
   talliesOf(record: string): OutcomeTallied[]
   /** 这个决策有过到期判定（不含中途截断）的度量摘要：`fixability` 的 `judgedDigests`。 */
@@ -4130,6 +4137,23 @@ function createStore(
     },
     pendingOutcomes() {
       return all<OutcomeDbRow>(OUTCOME_QUERIES.pending).map(rowToOutcome)
+    },
+    allOutcomes(filter = {}) {
+      return all<OutcomeDbRow>(
+        `${OUTCOME_SELECT} WHERE (? IS NULL OR state = ?) ORDER BY fixed_seq DESC`,
+        filter.state ?? null,
+        filter.state ?? null,
+      ).map(rowToOutcome)
+    },
+    outcomesOfDecision(workspace, decision, judgedMax) {
+      const pending = all<OutcomeDbRow>(OUTCOME_QUERIES.decisionPending, workspace, decision)
+      const judged = all<OutcomeDbRow>(
+        OUTCOME_QUERIES.decisionJudged,
+        workspace,
+        decision,
+        judgedMax,
+      )
+      return [...pending, ...judged].map(rowToOutcome)
     },
     talliesOf: (record) => outcomeChecks.talliesOf(record),
     fixedDigests(workspace, decision) {

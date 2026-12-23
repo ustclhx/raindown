@@ -71,6 +71,7 @@ import {
 import { createExistingPrReactor, type ExistingPrLookup } from '../nodes/existing-pr.ts'
 import { createNodeProtocol, type NodeProtocol } from '../nodes/protocol.ts'
 import { roleIsolationFromHome } from '../nodes/role-isolation.ts'
+import { createOutcomeRoutes } from '../outcomes/routes.ts'
 import { createPolicyRoutes } from '../policy/routes.ts'
 import { createPolicyService, type PolicyService } from '../policy/service.ts'
 import { verifyPolicyFromHome } from '../policy/verify.ts'
@@ -646,6 +647,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         },
         ...(probes ? [{ path: '/', app: createProbeRoutes(probes) }] : []),
         ...(reports ? [{ path: '/', app: createReportRoutes(reports) }] : []),
+        // 查看成效（add-decision-outcomes 第 6 节）：只给本人。
+        { path: '/', app: createOutcomeRoutes(ledger) },
         {
           path: '/',
           app: createWorkerReportRoutes({ ledger, delivery, now: () => clock.now() }),

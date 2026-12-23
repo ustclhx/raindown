@@ -1,4 +1,5 @@
 import type { OutcomeFixed, OutcomeJudged, OutcomeTallied } from '../ledger/outcome-events.ts'
+import type { OutcomeSummaryView, OutcomesShowData } from '../ledger/outcome-protocol.ts'
 import type { CutReason } from './cut.ts'
 import type { Fixability, UnfixableReason } from './fixability.ts'
 import { PENDING_OUTCOMES_MAX } from './fixability.ts'
@@ -148,8 +149,20 @@ export const DAY_REASON_WORDS: Readonly<Record<MissingDayReason, string>> = {
 export const dayReasonWords = (reason: MissingDayReason): string => DAY_REASON_WORDS[reason]
 
 /** 一段空档："14:00 到 16:00 没有有效数据"。 */
-export const gapWords = (g: { from: string; to: string }, timeZone: string, date: string): string =>
-  `${clockWords(Date.parse(g.from), timeZone, date)} 到 ${clockWords(Date.parse(g.to), timeZone, date)} 没有有效数据`
+export const gapWords = (
+  g: { from: string; to: string },
+  timeZone: string,
+  date: string,
+): string => {
+  try {
+    return `${clockWords(Date.parse(g.from), timeZone, date)} 到 ${clockWords(Date.parse(g.to), timeZone, date)} 没有有效数据`
+  } catch (error) {
+    // 账本恢复到时区库不同的机器时，不能拿当前时区猜测历史钟点。
+    if (!(error instanceof RangeError)) throw error
+    const utc = (iso: string) => new Date(iso).toISOString().slice(0, 16).replace('T', ' ')
+    return `（原时区不可用），世界时 ${utc(g.from)} 到 ${utc(g.to)} 没有有效数据`
+  }
+}
 
 /** 一天缺什么："12 月 22 日 14:00 到 16:00 没有有效数据"。空档有记下的时段时逐段写出。 */
 export function dayWords(
@@ -275,4 +288,45 @@ export function unfixableWords(
     too_many: () => `在测的度量已有 ${PENDING_OUTCOMES_MAX} 项，等有判完的再定`,
   }
   return words[u.reason]()
+}
+
+/** 列表里的状态小标：在测，或已判的结论（截断的写明原因）。 */
+function stateLabel(o: OutcomeSummaryView): string {
+  if (o.verdict === undefined) return '在测'
+  const label = VERDICT_LABEL[o.verdict]
+  if (o.cut !== undefined) return `${label}（${CUT_REASON_WORDS[o.cut].what}）`
+  return o.late ? `${label}（补判）` : label
+}
+
+export const EMPTY_LIST_TEXT =
+  '没有符合条件的成效记录。若用了 --workspace 或 --state，请核对项目和状态，或去掉筛选再看全部。若全部项目都没有记录，请给已批准的决策写上度量，下一次算日报时定下。'
+
+export function outcomeListWords(o: OutcomeSummaryView): string {
+  return `${o.id}（${o.workspace}，${stateLabel(o)}）\n  ${o.measure}\n  判定日 ${dateWords(o.judge_on)}，${o.summary}`
+}
+
+/** 逐天一行。 */
+function dayLine(d: OutcomesShowData['days'][number]): string {
+  const head = `  ${dateWords(d.date)}：`
+  if (!d.recorded) return d.note ? `  ${d.note}` : `${head}还没记下`
+  const counts = `算数 ${d.counted} 次，坏 ${d.bad} 次，没测成 ${d.unknown} 次`
+  return d.complete ? `${head}${counts}` : `  ${d.note}；${counts}（数据不全）`
+}
+
+export function outcomeDetailWords(o: OutcomesShowData): string {
+  return [
+    o.state === 'pending' ? `在测：${o.summary}` : o.summary,
+    o.measure,
+    `${o.id}（${o.workspace}）定下于 ${dateWords(o.fixed_on)}，判定日 ${dateWords(o.judge_on)}${
+      o.judged_on === undefined ? '' : `，${dateWords(o.judged_on)}判出`
+    }${o.late ? '（补判）' : ''}。`,
+    `合计：算数 ${o.counted} 次，坏 ${o.bad} 次，没测成 ${o.unknown} 次${
+      o.ratio === null ? '' : `，坏的比例 ${o.ratio}`
+    }。`,
+    '观察期每一天：',
+    ...o.days.map(dayLine),
+    ...(o.tasks.length > 0
+      ? [`相关任务：${o.tasks.join('、')}${o.tasks_truncated ? '（只列了前 20 张）' : ''}`]
+      : []),
+  ].join('\n')
 }

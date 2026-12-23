@@ -165,6 +165,9 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   'suggestions-reject': row('200', UO, UO, SD, UO, F, F, F, U),
   // 日报（第 8 节）：只给本人，照现有同类接口 role-wake-test。
   'reports-daily': row('200', UO, UO, SD, UO, F, F, F, U),
+  // 成效（add-decision-outcomes 第 6 节）：只给本人，照日报。
+  'outcomes-list': row('200', UO, UO, SD, UO, F, F, F, U),
+  'outcomes-show': row('200', UO, UO, SD, UO, F, F, F, U),
 }
 
 /**
