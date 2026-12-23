@@ -789,7 +789,7 @@ export const managedContractBase = z.strictObject({
     .optional()
     .meta({
       description:
-        '执行器专用输入，按执行器类型取用；inputs.fake 仅 executor=fake 可用；inputs.wake、inputs.review、inputs.merge 见 supervisor',
+        '执行器专用输入，按执行器类型取用；inputs.fake 仅 executor=fake 可用；inputs.review 只用于审查任务',
     }),
 })
 

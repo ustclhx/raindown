@@ -36,7 +36,6 @@ useIsolatedEnv({ home: true })
  * 不写的，登记在这里。由操作生成的命令不用登记，按 `access` 归类。
  */
 const NOT_WRITING_HOME = [
-  'ask',
   'daemon status',
   'daemon uninstall',
   'doctor',
@@ -51,9 +50,6 @@ const NOT_WRITING_HOME = [
   'policy check',
   'secrets get',
   'secrets list',
-  'supervisor report',
-  'supervisor status',
-  'supervisor wake',
   'telegram link',
   'telegram unlink',
   'ui',

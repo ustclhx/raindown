@@ -7,14 +7,12 @@ import type { InboxActRequest, inboxListQuery } from '../inbox/schema.ts'
 import { fillPath, pathParamNames } from '../ledger/common.ts'
 import type { UnsubscribeTaskRequest } from '../ledger/pr-subscription.ts'
 import {
-  type AskUserRequest,
   type CancelTaskRequest,
   CREDENTIAL_MISSING,
   CREDENTIAL_MISSING_MESSAGE,
   type CreateDeliveryTaskRequest,
   type CreateTaskRequest,
   compatibleTaskShowResponse,
-  type DecisionReviewRequest,
   ENDPOINTS,
   type EndpointDef,
   errorBody,
@@ -24,9 +22,7 @@ import {
   type HubStatusData,
   type IssueTokenRequest,
   type listTasksQuery,
-  type MergeRequestRequest,
   okBody,
-  type PatrolReportRequest,
   type PolicyCheckRequest,
   type ReplyTaskRequest,
   type RetryTaskRequest,
@@ -37,12 +33,9 @@ import {
   type roleListTasksQuery,
   type ShowTaskData,
   type ShowTaskQuery,
-  type TaskProposeRequest,
-  type TaskRespondRequest,
   type TaskShowResponse,
   type TelegramLinkCodeRequest,
 } from '../ledger/protocol.ts'
-import type { SupervisorWakeRequest } from '../ledger/supervisor-api.ts'
 import type { NetworkChannel, OpBinding } from '../ops/operation.ts'
 import {
   type BriefHistoryPage,
@@ -441,24 +434,6 @@ export class HubClient {
   replyTask(id: string, input: ReplyTaskRequest) {
     return this.request('tasks-reply', input, id)
   }
-  askUser(input: AskUserRequest) {
-    return this.request('supervisor-ask', input)
-  }
-  reportPatrol(input: PatrolReportRequest) {
-    return this.request('supervisor-patrol-report', input)
-  }
-  proposeTask(input: TaskProposeRequest) {
-    return this.request('task-proposals-create', input)
-  }
-  reviewDecision(input: DecisionReviewRequest) {
-    return this.request('decisions-review', input)
-  }
-  requestMerge(input: MergeRequestRequest) {
-    return this.request('merge-requests-create', input)
-  }
-  respondTask(input: TaskRespondRequest) {
-    return this.request('supervisor-respond', input)
-  }
   listInbox(input: z.input<typeof inboxListQuery> = {}) {
     return this.request('inbox-list', input)
   }
@@ -492,20 +467,6 @@ export class HubClient {
   telegramUnlink() {
     return this.request('telegram-unlink', {})
   }
-  /** `raindown ask` / `raindown supervisor wake`（仅 user）。 */
-  supervisorWake(input: SupervisorWakeRequest) {
-    return this.request('supervisor-wake', input)
-  }
-  /** `raindown supervisor status`（仅 user）。 */
-  supervisorStatus(input: { workspace?: string } = {}) {
-    return this.request('supervisor-status', input)
-  }
-
-  /** `raindown supervisor report`（D10，tasks 7.4）：observe 一致率、卡住 basis 与未执行的自主动作。 */
-  supervisorReport(input: { workspace?: string; since?: string; until?: string } = {}) {
-    return this.request('supervisor-report', input)
-  }
-
   /** 旧中枢没有 status 路由时，用 health 加本地文件补足可观测信息。 */
   async status(): Promise<Result<HubStatus>> {
     const status = await this.request('hub-status')

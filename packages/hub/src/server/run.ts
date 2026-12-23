@@ -3,7 +3,6 @@ import {
   chatDigest,
   EMPTY_INBOX_CONFIG,
   fail,
-  findSupervisorRole,
   type HubConfig,
   type HubStatusData,
   inboxActRequest,
@@ -15,8 +14,6 @@ import {
   loadChannelsConfig,
   loadHubConfig,
   loadPrincipal,
-  loadRoles,
-  loadWorkspaces,
   ok,
   type PrincipalKind,
   policyActionsOf,
@@ -97,23 +94,6 @@ import { createHubSecrets, type HubSecretsOptions } from '../secrets/service.ts'
 import { currentRuntime } from '../serve.ts'
 import { createSuggestionRoutes } from '../suggestions/routes.ts'
 import { createSuggestionService } from '../suggestions/service.ts'
-import { createDelegationService, type DelegationService } from '../supervisor/delegation.ts'
-import { createSupervisorRoutes } from '../supervisor/routes.ts'
-import {
-  createWakeScheduler,
-  type WakeScheduler,
-  workspaceConfigFromHome,
-} from '../supervisor/scheduler.ts'
-import {
-  acceptTaskProposal,
-  approveMergeRequest,
-  createSupervisorToolRoutes,
-  rejectMergeRequest,
-  rejectTaskProposal,
-  type SupervisorToolsDeps,
-  startSupervisorTools,
-  supervisorActiveFromHome,
-} from '../supervisor-tools/index.ts'
 import { createUiApp, createUiLoginCodeRoutes } from '../ui/app.tsx'
 import { createUiSessions } from '../ui/sessions.ts'
 import { createWakeService, type WakeService } from '../wake/service.ts'
@@ -242,9 +222,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   const rejections = createRejectionLog()
   const startedAt = clock.now()
   let scheduler: Scheduler | undefined
-  /** supervisor 唤醒调度器（add-m1-supervisor 3.1–3.4）：hub.started 之后启动。 */
-  let wakes: WakeScheduler | undefined
-  let taskService: ReturnType<typeof createTaskService> | undefined
   let inbox: InboxService | undefined
   /** 收件箱操作的依赖：HTTP 路由与中枢内渠道共用同一个实现（actOnInbox）。 */
   let inboxActions: InboxActionDeps | undefined
@@ -282,11 +259,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   }
   let config: HubConfig | undefined
   let protocol: NodeProtocol | undefined
-  /** supervisor 的提问、任务提案与决策回看（add-m1-supervisor 4.4–4.7）。 */
-  let supervisorTools: SupervisorToolsDeps | undefined
-  /** 卡住时由 supervisor 代用户回复（add-m1-supervisor 3.5、4.9）。 */
-  let delegation: DelegationService | undefined
-  let stopSupervisorTools: (() => void) | undefined
   let existingPr: ReturnType<typeof createExistingPrReactor> | undefined
   /** PR 自动订阅与采集（harness-neutral 8.1、8.3）：只对 github.watch 的 workspace 生效。 */
   let prSubscriptions: ReturnType<typeof createPrSubscriptionReactor> | undefined
@@ -485,37 +457,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         knowledge,
         now: () => clock.now(),
       })
-      delegation = createDelegationService({
-        ledger,
-        policy,
-        clock,
-        workspaces: workspaceLookupFromHome(options.home),
-        roles: roleLookupFromHome(options.home),
-        supervisorRole: async () => {
-          const loaded = await loadRoles(options.home)
-          return loaded.ok ? findSupervisorRole(loaded.data.roles) : loaded
-        },
-        logger,
-        // 判定为不委托、委托被转交后，条目按原级别推送。
-        onRelease: () => {
-          void inbox?.pusher.tick()
-        },
-      })
-      const tools: SupervisorToolsDeps = {
-        ledger,
-        tasks,
-        delegation,
-        policy,
-        home: options.home,
-        workspaces: workspaceLookupFromHome(options.home),
-        roles: roleLookupFromHome(options.home),
-        verifyPolicy: verifyPolicyFromHome(options.home, policy),
-        levels: () => inbox?.config() ?? EMPTY_INBOX_CONFIG,
-        supervisorActive: supervisorActiveFromHome(options.home),
-        now: () => clock.now(),
-      }
-      supervisorTools = tools
-      taskService = tasks
       protocol = createNodeProtocol({
         ledger,
         clock,
@@ -533,14 +474,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         ledger,
         tasks,
         home: options.home,
-        taskProposals: {
-          accept: (item, o) => acceptTaskProposal(tools, item, o),
-          reject: (item, o) => rejectTaskProposal(tools, item, o),
-        },
-        mergeRequests: {
-          approve: (item, o) => approveMergeRequest(tools, item, o),
-          reject: (item, o) => rejectMergeRequest(tools, item, o),
-        },
       }
       inboxActions = inboxDeps
       const status = new Hono()
@@ -681,11 +614,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
           app: createWorkerReportRoutes({ ledger, delivery, now: () => clock.now() }),
         },
         { path: '/', app: createInboxRoutes(inboxDeps) },
-        {
-          path: '/',
-          app: createSupervisorRoutes({ scheduler: () => wakes, ledger, now: () => clock.now() }),
-        },
-        { path: '/', app: createSupervisorToolRoutes(tools) },
         // 任务绑定的知识读取（add-worker-credential-isolation D3）：只接受派工令牌。
         { path: '/', app: createKbRoutes({ home: options.home, now: () => clock.now(), ledger }) },
         // 写外部调研（add-reviewed-knowledge 第 7 节）：本人与开了"写外部调研"的角色；写锁与批准知识差异同一把。
@@ -849,32 +777,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         automation?.closeDayOver()
       }
       const activeLedger = ledger
-      // 代回复先于唤醒调度器与收件箱启动：判定中的卡住要先挡住推送，调度器的 onReplyUnavailable 要能转交。
-      delegation?.start()
-      if (taskService) {
-        const activeDelegation = delegation
-        wakes = createWakeScheduler({
-          ledger,
-          tasks: taskService,
-          clock,
-          logger,
-          workspaces: workspaceLookupFromHome(options.home),
-          // 每次调度只读一次 config/workspaces/（状态与加载结果一并给出）。
-          workspaceConfig: workspaceConfigFromHome(options.home),
-          listWorkspaces: async () => {
-            const loaded = await loadWorkspaces(options.home)
-            return loaded.ok ? loaded.data.workspaces : []
-          },
-          supervisorRole: async () => {
-            const loaded = await loadRoles(options.home)
-            return loaded.ok ? findSupervisorRole(loaded.data.roles) : loaded
-          },
-          ...(activeDelegation
-            ? { onReplyUnavailable: (info) => activeDelegation.onReplyUnavailable(info) }
-            : {}),
-        })
-        wakes.start()
-      }
       const channels =
         options.inbox?.channels ??
         (await defaultChannels({
@@ -895,11 +797,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
                 version: options.version ?? VERSION,
                 channels: inbox?.channels.status() ?? [],
               }),
-            // /ask：写 user.instruction（user 身份、via telegram）并调度唤醒（3.4）。
-            ask: async (workspace, text) =>
-              wakes
-                ? wakes.instruct(workspace, text, 'telegram')
-                : fail('retryable', 'hub_busy', '中枢尚未就绪，请稍后重试'),
           },
         }))
       stop.throwIfAborted()
@@ -913,7 +810,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         ...(reports ? { reports } : {}),
         resolve: (value) => secrets.resolve(value),
         channels,
-        ...(delegation ? { held: delegation.held } : {}),
         // 渠道在中枢进程内运行，不经过 HTTP 鉴权，直接以 user 身份执行并记录 via（design D9）。
         act: async (id, action, text, via) => {
           if (!inboxActions) return fail('retryable', 'hub_starting', '中枢尚未就绪')
@@ -924,11 +820,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         ...(options.inbox?.backoff ? { backoff: options.inbox.backoff } : {}),
         ...(options.inbox?.watch !== undefined ? { watch: options.inbox.watch } : {}),
       })
-      stop.throwIfAborted()
-      if (supervisorTools) {
-        const tools = await startSupervisorTools(supervisorTools, { scheduler, logger })
-        stopSupervisorTools = tools.stop
-      }
       stop.throwIfAborted()
       existingPr = createExistingPrReactor({
         ledger,
@@ -983,9 +874,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       await prWatcher?.stop()
       await prPassthrough?.stop()
       await prSubscriptions?.stop()
-      stopSupervisorTools?.()
-      wakes?.stop()
-      delegation?.stop()
       await inbox?.stop()
       await reports?.drain()
       scheduler?.stop()
@@ -1087,7 +975,7 @@ async function defaultChannels(o: {
   logger: TelegramDeps['logger']
   links: TelegramLinks
   overrides: Partial<TelegramDeps>
-  deps: Pick<TelegramDeps, 'ledger' | 'wake' | 'status' | 'ask'>
+  deps: Pick<TelegramDeps, 'ledger' | 'wake' | 'status'>
 }): Promise<ChannelSpec[]> {
   const loaded = await loadChannelsConfig(o.home)
   if (!loaded.ok) {

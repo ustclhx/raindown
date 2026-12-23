@@ -187,25 +187,6 @@ const WORKER_REPORT_CONVENTION =
   '交付就绪时 ready 用 deliverables 填 PR 地址；branch_unknown 或 deliverable_branch_mismatch 时不要反复提交 ready，改用 blocked 说明分支情况及已尝试的操作；无需继续时 dropped 说明 reason；失败用 failed 说明 reason。' +
   'question/blocked 后停下等待，progress 后继续工作，ready/failed/dropped 后结束本轮；上报不可用时才以文字说明状态。'
 
-/**
- * 只在 supervisor 会话（`kind: supervisor`）中自动放行的 raindown MCP 工具（design D7；tasks 4.1）：
- * `ask_user`、`supervisor_task_propose`、`decision_review` 只产生等待用户处理的内容；`patrol_report` 只写 journal 与
- * Digest 条目（中枢只接受巡检唤醒，D13）；`task_respond` 的权限由中枢按
- * D15 核对（不再经策略审批，否则会自我阻塞）。其他角色不放行它们（readRoleMayUse 也不认），
- * `task_create_managed`、`pr_merge_request` 对 supervisor 仍走策略。
- */
-export const SUPERVISOR_MCP_AUTO_ALLOWED = [
-  'ask_user',
-  'supervisor_task_propose',
-  'decision_review',
-  'patrol_report',
-  'task_respond',
-] as const
-/**
- * 已登记在 supervisor 放行清单、但 `packages/core/src/ops` 中尚未实现的操作名（4.4、4.6、4.7、4.9
- * 实现时必须从这里删除，测试会核对）。没有对应工具时清单项不起作用。
- */
-export const RAINDOWN_MCP_AUTO_ALLOWED_PENDING: readonly string[] = []
 /** SDK 中 raindown MCP 工具的全名前缀（服务名 raindown），与 core 的动作识别共用。 */
 export const RAINDOWN_MCP_TOOL_PREFIX = CORE_RAINDOWN_MCP_TOOL_PREFIX
 /**
@@ -1648,11 +1629,7 @@ export function buildOptions(i: BuildOptionsInput): Options & { model: string } 
       ...(sup ? RAINDOWN_MCP_AUTO_ALLOWED : WORKER_MCP_AUTO_ALLOWED).map(
         (name) => `${RAINDOWN_MCP_TOOL_PREFIX}${name}`,
       ),
-      ...(sup
-        ? [...BOUND_MCP_AUTO_ALLOWED, ...SUPERVISOR_MCP_AUTO_ALLOWED].map(
-            (name) => `${RAINDOWN_MCP_TOOL_PREFIX}${name}`,
-          )
-        : []),
+      ...(sup ? BOUND_MCP_AUTO_ALLOWED.map((name) => `${RAINDOWN_MCP_TOOL_PREFIX}${name}`) : []),
       // 结构化输出（审查任务）只产生结论，不经审批。
       ...(i.outputFormat ? [STRUCTURED_OUTPUT_TOOL] : []),
     ]),

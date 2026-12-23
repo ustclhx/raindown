@@ -134,12 +134,6 @@
 
   async function act(card, button, action, text) {
     const id = card.dataset.id
-    // 任务提案：接受时若改过目标，带上修改后的目标（D11）。
-    const goalArea = action === 'accept' ? card.querySelector('textarea[data-goal]') : null
-    const goal =
-      goalArea && goalArea.value.trim() !== goalArea.defaultValue.trim()
-        ? goalArea.value.trim()
-        : ''
     setBusy(card, button, true)
     setStatus(card, '正在提交…')
     inflight++
@@ -148,7 +142,7 @@
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ action, ...(text ? { text } : {}), ...(goal ? { goal } : {}) }),
+        body: JSON.stringify({ action, ...(text ? { text } : {}) }),
       })
       let doc = null
       try {

@@ -18,7 +18,7 @@ import { defineCommand } from '../command.ts'
 export const mcpCommand = defineCommand({
   name: 'mcp',
   summary:
-    '以 stdio 传输启动 MCP 服务：--role <标识> 以角色身份接入；否则按派工或唤醒绑定暴露工具（需要 --actor）',
+    '以 stdio 传输启动 MCP 服务：--role <标识> 以角色身份接入；否则按派工绑定暴露工具（需要 --actor）',
   usage: 'mcp --role <标识> | mcp --actor <name> [--task <id>] [--workspace <ws>] [--reply-only]',
   roleSession: true,
   options: {
@@ -29,15 +29,15 @@ export const mcpCommand = defineCommand({
     },
     workspace: {
       type: 'string',
-      description: '绑定 workspace：写类操作只能作用于它（supervisor 会话，由节点注入）',
+      description: '绑定 workspace：写类操作只能作用于它（由节点注入）',
     },
     task: {
       type: 'string',
-      description: '核对派工绑定任务；唤醒会话中作为 task_create_managed 的默认 parent',
+      description: '核对派工绑定的任务；只绑定项目时作为 task_create_managed 的默认 parent',
     },
     'reply-only': {
       type: 'boolean',
-      description: 'reply 唤醒：只放行只读操作（中枢仍是最终裁决）',
+      description: '只放行只读操作（中枢仍是最终裁决）',
     },
   },
   run: async ({ actor, actorGiven, options, role }) => {

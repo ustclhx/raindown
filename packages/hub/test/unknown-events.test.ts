@@ -11,7 +11,6 @@ import {
   runHub,
 } from '../src/index.ts'
 import { createApplier } from '../src/ledger/apply.ts'
-import { WakeProjection } from '../src/supervisor/projection.ts'
 import { drafts, must, startTask, sys, WS } from './ledger-helpers.ts'
 
 let home: string
@@ -139,14 +138,9 @@ test('未知事件可读取且不改变任何投影，重建继续处理后续�
   expect(must(store.rebuild()).events_replayed).toBe(unknownSeq + 1)
   expect(store.snapshot({ includeSoft: false })).toEqual(expected)
   expect(store.eventsAfter(unknownSeq - 1, {}, 1)[0]).toEqual(unknown)
-
-  const projection = new WakeProjection({ item: () => null })
-  expect(projection.apply(unknown)).toBeNull()
-  expect(projection.position()).toBe(unknownSeq)
-  expect(projection.workspaces()).toEqual([])
 })
 
-test('中枢启动重放未知事件时收件箱和 supervisor 正常启动，不产生任务或条目', async () => {
+test('中枢启动重放未知事件时收件箱正常启动，不产生任务或条目', async () => {
   const paths = raindownPaths(home)
   store = await openLedger(paths.ledgerDb)
   await insertUnknown(paths.ledgerDb)
@@ -176,9 +170,6 @@ test('中枢启动重放未知事件时收件箱和 supervisor 正常启动，�
   hub = undefined
   store = await openLedger(paths.ledgerDb)
   expect(store.eventsAfter(0)[0]?.type as string).toBe('task.future_event')
-  expect(
-    store.eventsAfter(0).some((event) => event.type === 'supervisor.scheduler_initialized'),
-  ).toBe(true)
 })
 
 test('任务详情跳过未知事件，账本读取仍保留原文', async () => {

@@ -117,8 +117,6 @@ const NOT_WRITERS: Record<string, string> = {
   hashContent: '计算摘要',
   currentHash: '只读',
   checkRepoReady: '只读判定',
-  decisionPathFor: '决策路径计算（写由 commitWrite 完成，见 hub task-proposals）',
-  renderDecision: '拼出决策文本，不落盘',
   writeLockPath: '锁文件路径',
   acquireWriteLock: '加锁，不写知识库',
   withWriteLock: '加锁后调用传入的函数，自身不写',

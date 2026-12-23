@@ -251,15 +251,9 @@ export const inboxItemData = inboxItemView.extend({
 export type InboxItemData = z.infer<typeof inboxItemData>
 export const inboxListData = z.object({ items: z.array(inboxItemData) })
 
-/** 任务提案接受时可改写的目标的长度上限（字符）。 */
-export const INBOX_GOAL_MAX = 16_384
-
 export const inboxActRequest = z.strictObject({
   action: z.enum([...INBOX_ACTIONS, 'dismiss']),
   text: z.string().trim().min(1).max(16_384).optional(),
-  goal: z.string().trim().min(1).max(INBOX_GOAL_MAX).optional().meta({
-    description: '只用于接受任务提案（task_proposal 条目的 accept）：用修改后的目标建任务',
-  }),
   via: inboxVia.optional(),
 })
 export type InboxActRequest = z.infer<typeof inboxActRequest>

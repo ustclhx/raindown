@@ -23,7 +23,6 @@ export {
   PROJECT_INSTRUCTION_FILES,
   projectInstructions,
   RAINDOWN_MCP_AUTO_ALLOWED,
-  RAINDOWN_MCP_AUTO_ALLOWED_PENDING,
   RAINDOWN_MCP_TOOL_PREFIX,
   READ_ROLE_TOOLS,
   REVIEW_OUTPUT_INVALID,
@@ -32,7 +31,6 @@ export {
   renderTaskPrompt,
   reviewOutputJsonSchema,
   STRUCTURED_OUTPUT_TOOL,
-  SUPERVISOR_MCP_AUTO_ALLOWED,
   summarizeToolInput,
   supervisorSession,
 } from './claude-sdk.ts'

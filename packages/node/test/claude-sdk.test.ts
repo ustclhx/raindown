@@ -45,10 +45,8 @@ import {
   type NodeClock,
   projectInstructions,
   RAINDOWN_MCP_AUTO_ALLOWED,
-  RAINDOWN_MCP_AUTO_ALLOWED_PENDING,
   READ_ROLE_TOOLS,
   readRoleMayUse,
-  SUPERVISOR_MCP_AUTO_ALLOWED,
   summarizeToolInput,
   systemClock,
 } from '../src/index.ts'
@@ -540,7 +538,7 @@ describe('注入 Raindown MCP', () => {
       expect(listed).not.toContain(name)
   })
 
-  test('放行清单与 raindown 的实际工具名一致；PENDING 只列尚未实现的 supervisor 操作', () => {
+  test('放行清单与 raindown 的实际工具名一致；建托管任务不自动放行', () => {
     const names = new Set(operations.map((op) => op.name))
     for (const n of RAINDOWN_MCP_AUTO_ALLOWED) expect(names.has(n)).toBe(true)
     // executor-claude-sdk"不经审批放行的 raindown 工具"：没有已删除的 kb_propose（add-reviewed-knowledge 1B.6）。
@@ -577,25 +575,9 @@ describe('注入 Raindown MCP', () => {
         ),
       ).toBe(false)
     }
-    for (const n of SUPERVISOR_MCP_AUTO_ALLOWED) {
-      expect(names.has(n) || RAINDOWN_MCP_AUTO_ALLOWED_PENDING.includes(n)).toBe(true)
-    }
-    // 已实现的名字不能留在 PENDING 中；PENDING 只能是 supervisor 清单的子集。
-    for (const n of RAINDOWN_MCP_AUTO_ALLOWED_PENDING) {
-      expect(names.has(n)).toBe(false)
-      expect(SUPERVISOR_MCP_AUTO_ALLOWED as readonly string[]).toContain(n)
-    }
-    // tasks 4.1：supervisor 专属工具不在通用清单，只读角色也不认；建任务、请求合并仍走策略。
-    for (const n of SUPERVISOR_MCP_AUTO_ALLOWED) {
-      expect(RAINDOWN_MCP_AUTO_ALLOWED as readonly string[]).not.toContain(n)
-      expect(readRoleMayUse(`mcp__raindown__${n}`, false)).toBe(false)
-    }
-    for (const n of ['task_create_managed', 'pr_merge_request']) {
-      // 4.8：pr_merge_request 已是真实工具，但不自动放行，supervisor 调用时仍走策略审批。
-      expect(names.has(n)).toBe(true)
-      expect(RAINDOWN_MCP_AUTO_ALLOWED as readonly string[]).not.toContain(n)
-      expect(SUPERVISOR_MCP_AUTO_ALLOWED as readonly string[]).not.toContain(n)
-    }
+    // 建托管任务仍走策略审批。
+    expect(names.has('task_create_managed')).toBe(true)
+    expect(RAINDOWN_MCP_AUTO_ALLOWED as readonly string[]).not.toContain('task_create_managed')
   })
 
   test('worker 创建任务需要审批：task_create_managed 进 canUseTool，批准前不创建', async () => {
@@ -1944,9 +1926,7 @@ describe('supervisor 会话绑定', () => {
         done,
       ])
       expect(visible).not.toContain('fwk_')
-      // supervisor 专属工具只在这里自动放行；task_create_managed 仍走审批。
-      for (const n of SUPERVISOR_MCP_AUTO_ALLOWED)
-        expect(o?.allowedTools).toContain(`mcp__raindown__${n}`)
+      // task_create_managed 仍走审批。
       expect(o?.allowedTools).toContain('mcp__raindown__event_get')
       expect(o?.allowedTools).not.toContain('mcp__raindown__task_create_managed')
     } finally {
@@ -2078,7 +2058,6 @@ describe('supervisor 会话绑定', () => {
     expect(allowed).not.toContain('mcp__raindown__task_create_managed')
     // 其他允许项与固定免审清单不变。
     for (const rule of SUP_PERMS.allowedTools) expect(allowed).toContain(rule)
-    for (const n of SUPERVISOR_MCP_AUTO_ALLOWED) expect(allowed).toContain(`mcp__raindown__${n}`)
     // 禁用名单与策略放行照旧：显式 task.create auto 仍放行托管建任务。
     expect(options?.disallowedTools).toEqual(SUP_PERMS.disallowedTools)
     expect(decision).toMatchObject({ behavior: 'allow' })
@@ -2194,8 +2173,6 @@ describe('supervisor 会话绑定', () => {
         FLOW_ACTOR: 'reviewer',
       },
     })
-    for (const n of SUPERVISOR_MCP_AUTO_ALLOWED)
-      expect(state.calls[0]?.allowedTools).not.toContain(`mcp__raindown__${n}`)
   })
 
   test('任务绑定：中枢地址随派工令牌交给 MCP，任务绑定会话不读 config/hub.yaml', async () => {

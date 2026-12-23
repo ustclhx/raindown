@@ -100,9 +100,6 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   'ui-login-code': row('201', UO, UO, SD, UO, F, F, F, U),
   'telegram-link-code': row('500 channel_unavailable', UO, UO, SD, UO, F, F, F, U),
   'telegram-unlink': row('200', UO, UO, SD, UO, F, F, F, U),
-  'supervisor-wake': row(BAD, UO, UO, SD, UO, F, F, F, U),
-  'supervisor-status': row('200', UO, UO, SD, UO, F, F, F, U),
-  'supervisor-report': row('200', UO, UO, SD, UO, F, F, F, U),
   'tasks-create': row(BAD, BAD, BAD, SD, BAD, F, F, F, U),
   // 角色 bot 开了建任务的能力（第 5 节）；没开能力时 403 forbidden 见 delivery-role-claim.test.ts。
   'delivery-tasks-create': row('201', UO, UO, SD, UO, F, '201', F, U),
@@ -135,12 +132,6 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   'leases-acquire': row('200', SD, SD, '200', SD, F, F, F, U),
   'leases-renew': row(BAD, SD, SD, BAD, SD, F, F, F, U),
   'leases-complete': row(BAD, SD, SD, BAD, SD, F, F, F, U),
-  'supervisor-ask': row(BAD, BAD, BAD, SD, BAD, F, F, F, U),
-  'supervisor-patrol-report': row(BAD, BAD, BAD, SD, BAD, F, F, F, U),
-  'task-proposals-create': row(BAD, BAD, BAD, SD, BAD, F, F, F, U),
-  'decisions-review': row(BAD, BAD, BAD, SD, BAD, F, F, F, U),
-  'merge-requests-create': row(BAD, BAD, BAD, SD, BAD, F, F, F, U),
-  'supervisor-respond': row(BAD, BAD, BAD, SD, BAD, F, F, F, U),
   'leases-ack-reply': row(BAD, SD, SD, BAD, SD, F, F, F, U),
   // MCP 网络入口（add-bot-access D3）：合法 tools/list 请求体、双 Accept。只接受角色凭据；
   // 角色那格另断言工具清单非空且正确、带回请求 id（role-visibility-guard.test.ts）。带 Origin 的一组另测。

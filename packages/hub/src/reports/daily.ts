@@ -4,7 +4,6 @@ import {
   type DailyReport,
   exitInboxItem,
   expectedIntervalMs,
-  formatUsd,
   type HeadSnapshot,
   headCommitOf,
   INBOX_BODY_MAX,
@@ -22,7 +21,6 @@ import {
   readHeadSnapshot,
   renderDailyReport,
   reportItemId,
-  roundUsd,
   SUPERVISOR_ACTOR,
   snapshotOf,
 } from '@raindown/core'
@@ -34,8 +32,6 @@ import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { probeCron } from '../probe/service.ts'
 import type { HubClock } from '../server/clock.ts'
 import type { HubLogger } from '../server/maintenance.ts'
-import { costLine, wakeCosts } from '../supervisor/cost.ts'
-import { isPatrolItem } from '../supervisor-tools/patrol.ts'
 import { composeOutcomes, prepareOutcomes, reportItemOutcomes } from './outcomes.ts'
 
 /**
@@ -45,7 +41,7 @@ import { composeOutcomes, prepareOutcomes, reportItemOutcomes } from './outcomes
  * - 日报日期是**计划触发时刻**本地日期的前一天（停机后补算也按计划时刻）；同一日期只记一次，重启、补跑、
  *   重复触发都只有一份（先查投影，账本写入收口再拦一次）。
  * - 只有要看一眼（`attention`）时，才在同一个写批次里写 `report.daily`、生成 `rpt.<日报日期>` 条目，
- *   并照旧关闭原摘要会关闭的那几类条目（策略记录、巡检、重试，原因 `digested`）和之前的日报条目
+ *   并照旧关闭原摘要会关闭的那几类条目（策略记录、重试，原因 `digested`）和之前的日报条目
  *   （`superseded`）；仍卡住的任务的条目不关。全部正常的一天只记 `report.daily`，不进收件箱、不推送。
  * - 条目正文只有计数、编号、时间段和对象摘要；附带列出的其他条目标题与正文都经出口函数
  *   （`exitInboxItem`），带外部标记的换成固定提示，所以日报条目自己不带外部内容。
@@ -83,8 +79,6 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const SHOW_MAX = 10
 /** 条目正文里每条代回复最多展示的字符数（回答原文与理由）。 */
 const REPLY_SNIPPET_MAX = 300
-/** 条目正文里每份巡检日报最多展示的字符数（全文在 journal 里）。 */
-const PATROL_SNIPPET_MAX = 600
 
 const REPLY_LABEL = { approve: '批准', deny: '拒绝', text: '回答' } as const
 const REPLY_STATE_LABEL: Record<string, string> = {
@@ -299,7 +293,6 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     const quietTasks = open.filter((i) => i.source === 'task' && i.level === 'digest')
     const quietPicks = open.filter((i) => i.source === 'pick' && i.level === 'digest')
     const decisions = open.filter((i) => i.source === 'decision')
-    const patrols = open.filter(isPatrolItem)
     const replied = ledger
       .eventsBetween('task.replied', iso(w.day_start), iso(end), 1_000_000)
       .filter(
@@ -308,7 +301,6 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
           e.actor === SUPERVISOR_ACTOR &&
           e.payload.via === 'supervisor',
       )
-    const costs = wakeCosts(ledger, { from: w.day_start, to: end })
     const report = buildDailyReport({
       date: w.date,
       planned_at: w.planned_at,
@@ -338,11 +330,8 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
         quiet_pickups: quietPicks.length,
         decision_reviews: decisions.length,
         supervisor_replies: replied.length,
-        ...(costs.length > 0
-          ? { supervisor_cost_usd: roundUsd(costs.reduce((n, c) => n + c.usd, 0)) }
-          : {}),
         decide_items: open.filter((i) => i.level === 'decide').length,
-        patrol_reports: patrols.length,
+        patrol_reports: 0,
       },
       // 只进摘要的条目；日报与旧摘要自己的条目不算理由。
       digest_items: open.filter((i) => i.level === 'digest' && i.source !== 'digest').length,
@@ -365,9 +354,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
       quietTasks,
       quietPicks,
       decisions,
-      patrols,
       replied,
-      costs,
     }
   }
 
@@ -400,25 +387,6 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     if (c.replied.length > 0) {
       lines.push('', `supervisor 代回复 ${c.replied.length} 次：`)
       lines.push(...listLines(c.replied, replyLine))
-    }
-    // supervisor 花费（D13）：这一天结束的唤醒（含 reply 唤醒）按项目汇总，每个唤醒恰好计入一份日报。
-    if (c.costs.length > 0) {
-      const total = roundUsd(c.costs.reduce((n, x) => n + x.usd, 0))
-      lines.push('', `supervisor 花费（估算）${formatUsd(total)}：`)
-      lines.push(...listLines(c.costs, costLine))
-    }
-    // 巡检日报放在最后：正文超出上限被截断时，只截掉它们的展示（全文在 journal 里）。
-    if (c.patrols.length > 0) {
-      lines.push('', `supervisor 巡检日报 ${c.patrols.length} 份：`)
-      for (const p of c.patrols.slice(0, SHOW_MAX).map(exit)) {
-        lines.push(
-          `- ${p.title}`,
-          ...clipText(p.body, PATROL_SNIPPET_MAX)
-            .split('\n')
-            .map((l) => `  ${l}`),
-        )
-      }
-      if (c.patrols.length > SHOW_MAX) lines.push(`- ……另有 ${c.patrols.length - SHOW_MAX} 份`)
     }
     return clipText(lines.join('\n'), INBOX_BODY_MAX)
   }
@@ -485,7 +453,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
           body: reportItemOutcomes(itemBody(c), REPORT_OUTCOMES_HEADING, outcomes.judged, w.date),
         },
       })
-      // 之前的日报条目（含升级前的旧摘要）被这一份取代；策略记录、巡检、重试写进日报后关闭。
+      // 之前的日报条目（含升级前的旧摘要）被这一份取代；策略记录、重试写进日报后关闭。
       for (const prev of c.open.filter(
         (i) => i.source === 'digest' && (!i.id.startsWith('rpt.') || i.id < reportItemId(w.date)),
       )) {
@@ -494,7 +462,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
           payload: { item_id: prev.id, reason: 'superseded' },
         })
       }
-      for (const p of [...c.policy, ...c.patrols, ...c.retries]) {
+      for (const p of [...c.policy, ...c.retries]) {
         drafts.push({
           type: 'inbox.item_closed',
           ...(p.task_id ? { task_id: p.task_id } : {}),

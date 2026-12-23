@@ -16,7 +16,6 @@ import { HubClient, LEDGER_INCOMPATIBLE, raindownPaths } from '@raindown/core'
 import { commands } from '../../cli/src/commands/index.ts'
 import { runCli } from '../../cli/src/run.ts'
 import { useIsolatedEnv } from '../../cli/test/isolated-env.ts'
-import { writeSupervisorRoles } from '../../core/test/fixtures/supervisor-role-files.ts'
 import {
   acquireHubLock,
   hubTokensPath,
@@ -815,15 +814,8 @@ describe('8.5 命令行与网页签收等价', () => {
 // ---------- 非本人身份 ----------
 
 describe('非本人身份在三种入口都不能签收、退回', () => {
-  test('派工令牌、唤醒令牌、降级的身份：命令行、接口、网页都被拒，没有写入；本人随后照常签收', async () => {
+  test('派工令牌、降级的身份：命令行、接口、网页都被拒，没有写入；本人随后照常签收', async () => {
     await freshHome()
-    // 唤醒令牌需要一个启用 supervisor 的项目（登记一个仓库作为工作目录）。
-    const repo = mkdtempSync(join(tmpdir(), 'raindown-e2e-repo-'))
-    roots.push(repo)
-    writeFileSync(
-      join(home, 'config', 'workspaces', 'demo.yaml'),
-      `id: demo\nkind: product\nname: Demo\ndescription: 端到端\nrepos: [${JSON.stringify(repo)}]\n`,
-    )
     await startHub()
     const id = await newTask(GOAL)
     const c = await claim(id)
@@ -841,13 +833,6 @@ describe('非本人身份在三种入口都不能签收、退回', () => {
     await fake.register()
     const dispatch: string = (await fake.acquire())?.dispatch_token
     expect(dispatch).toBeString()
-    writeSupervisorRoles(home)
-    // 唤醒令牌：给 ws/demo 下指令，supervisor 节点领到唤醒任务。
-    expect((await cli('ask', 'ws/demo', '看一下进度')).doc.data.state).toBe('started')
-    const sup = simNode('n-sup', ['executor:claude-sdk'])
-    await sup.register()
-    const wake: string = (await sup.acquire())?.wake_token
-    expect(wake).toBeString()
     const userToken = readFileSync(raindownPaths(home).hubToken, 'utf8').trim()
 
     const seq = lastSeq()
@@ -860,9 +845,8 @@ describe('非本人身份在三种入口都不能签收、退回', () => {
       ['task', 'return', id, REASON, '--submission-id', sid],
     ]
 
-    // 命令行：降级身份（环境变量、--actor）、派工令牌文件、唤醒令牌文件。
+    // 命令行：降级身份（环境变量、--actor）、派工令牌文件。
     const dispatchFile = tempFile('dispatch.token', dispatch)
-    const wakeFile = tempFile('wake.token', wake)
     const cliCases: [string, Record<string, string>, string[], string][] = [
       ['RAINDOWN_ACTOR=claude', { RAINDOWN_ACTOR: 'claude' }, [], 'user_only'],
       ['--actor codex', {}, ['--actor', 'codex'], 'user_only'],
@@ -872,7 +856,6 @@ describe('非本人身份在三种入口都不能签收、退回', () => {
         [],
         'actor_mismatch',
       ],
-      ['唤醒令牌', { RAINDOWN_HUB_TOKEN_FILE: wakeFile }, [], 'actor_mismatch'],
     ]
     for (const [name, env, extra, code] of cliCases) {
       for (const args of decide) {
@@ -887,7 +870,7 @@ describe('非本人身份在三种入口都不能签收、退回', () => {
       }
     }
 
-    // 接口：user token 带降级的身份头、派工令牌、唤醒令牌。
+    // 接口：user token 带降级的身份头、派工令牌。
     const apiCases: [string, Record<string, string>, string][] = [
       [
         '身份头',
@@ -895,7 +878,6 @@ describe('非本人身份在三种入口都不能签收、退回', () => {
         'user_only',
       ],
       ['派工令牌', { Authorization: `Bearer ${dispatch}` }, 'forbidden'],
-      ['唤醒令牌', { Authorization: `Bearer ${wake}` }, 'user_only'],
     ]
     for (const [name, headers, code] of apiCases) {
       for (const [path, body] of [

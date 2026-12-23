@@ -6,7 +6,6 @@ import {
   fail,
   INBOX_BODY_MAX,
   type InboxItemData,
-  type LedgerEvent,
   ok,
   policyVersion,
   type SubmissionView,
@@ -26,8 +25,6 @@ import {
   renderTelegramMessage,
   toOutbound,
 } from '../src/index.ts'
-import { WakeProjection } from '../src/supervisor/projection.ts'
-import { supervisorReport } from '../src/supervisor/report.ts'
 import { createWorkerReportRoutes } from '../src/worker-report/routes.ts'
 import {
   deliveryEnv,
@@ -42,10 +39,10 @@ import { must } from './ledger-helpers.ts'
 import { testToken } from './server-fixtures.ts'
 
 /**
- * 签收与退回、取消与重试、收件箱、主管与托管上报（add-delivery-tasks 第 4 节）：delivery-tasks
+ * 签收与退回、取消与重试、收件箱、托管上报（add-delivery-tasks 第 4 节）：delivery-tasks
  * "退回再补交再签收""对着旧编号签收或退回""自己交自己签""冒用身份调用接口""取消……""重试……"，
  * task-interaction "回答交付任务的提问"，inbox "交付任务的提问推到手机""卡住条目写明缺什么"
- * "失败重试后签收不留提醒"，主管"交付任务不进主管统计"，worker-report 托管部分。
+ * "失败重试后签收不留提醒"，worker-report 托管部分。
  */
 
 const envs: Env[] = []
@@ -823,58 +820,8 @@ describe('收件箱', () => {
   })
 })
 
-describe('主管与托管上报', () => {
-  test('只有交付任务的项目：未指定项目的报告不出现全零行；显式指定该项目时保留空行', async () => {
-    const e = await setup()
-    await question(e)
-    const range = { since: '2000-01-01T00:00:00Z', until: '2100-01-01T00:00:00Z' }
-    expect(supervisorReport(e.store, range, Date.now()).workspaces).toEqual([])
-    const explicit = supervisorReport(e.store, { ...range, workspace: WS }, Date.now())
-    expect(explicit.workspaces.map((w) => [w.workspace, w.stuck_basis])).toEqual([[WS, []]])
-  })
-
-  test('交付任务不进主管统计：同项目的卡住按执行器统计只计托管', async () => {
-    const e = await setup()
-    const managed = await e.managedLease()
-    must(
-      managed.nodes.renew(managed.lease.lease_id, {
-        lease_token: managed.lease.lease_token,
-        blocked: { reason: 'question', basis: 'reported', message: '用 A 还是 B？' },
-      }),
-    )
-    await question(e)
-    const report = supervisorReport(
-      e.store,
-      { workspace: WS, since: '2000-01-01T00:00:00Z', until: '2100-01-01T00:00:00Z' },
-      Date.now(),
-    )
-    const row = report.workspaces.find((w) => w.workspace === WS)
-    expect(row?.stuck_basis).toEqual([
-      { executor: 'fake', reported: 1, inferred: 0, unspecified: 0, reported_ratio: 1 },
-    ])
-  })
-
-  test('交付任务不进主管唤醒投影：带来源的交付任务失败、取消、卡住都不唤醒，托管照旧', () => {
-    const ev = (seq: number, type: string, task_id: string, payload: unknown) =>
-      ({ seq, type, task_id, workspace: WS, actor: 'user', ts: '', payload }) as LedgerEvent
-    const p = new WakeProjection({ item: () => null })
-    p.apply(
-      ev(1, 'task.created', 't-managed', { contract: { kind: 'managed' }, origin: 'autonomous' }),
-    )
-    p.apply(
-      ev(2, 'task.created', 't-delivery', { contract: { kind: 'delivery' }, origin: 'autonomous' }),
-    )
-    for (const [type, payload] of [
-      ['task.failed', { message: '失败' }],
-      ['task.cancelled', {}],
-      ['task.blocked', { reason: 'other', message: '卡住' }],
-    ] as const) {
-      expect(p.classify(ev(10, type, 't-managed', payload))).toBe('autonomous')
-      expect(p.classify(ev(10, type, 't-delivery', payload))).toBeNull()
-    }
-  })
-
-  test('托管普通进展：启动反应器后无收件箱条目、无唤醒', async () => {
+describe('托管上报', () => {
+  test('托管普通进展：启动反应器后无收件箱条目、不写别的事件', async () => {
     const e = await setup({ reactor: true })
     const managed = await e.managedLease()
     const before = e.store.seq()
@@ -889,22 +836,6 @@ describe('主管与托管上报', () => {
     const after = e.store.eventsAfter(before).map((ev) => ev.type)
     expect(after).toEqual(['task.reported'])
     expect(openItems(e, managed.task.id)).toHaveLength(0)
-    // 唤醒投影：把托管任务的创建事件换成带来源（autonomous）的副本，进展上报仍不进任何唤醒队列。
-    const p = new WakeProjection({ item: () => null })
-    for (const ev of e.store.eventsAfter(0, {}, 10_000)) {
-      p.apply(
-        ev.type === 'task.created' && ev.task_id === managed.task.id
-          ? ({ ...ev, payload: { ...ev.payload, origin: 'autonomous' } } as LedgerEvent)
-          : ev,
-      )
-    }
-    const reported = e.store.eventsAfter(before)[0]
-    expect(reported && p.classify(reported)).toBeNull()
-    const queues = Object.values(p.workspace(WS).queues)
-    expect(queues.map((q) => q.pending.size)).toEqual([0, 0, 0])
-    // 对照：同一来源下的失败事件会进 autonomous 队列，说明来源确实生效。
-    const failedCopy = { ...reported, type: 'task.failed', payload: { message: '失败' } }
-    expect(p.classify(failedCopy as LedgerEvent)).toBe('autonomous')
   })
 
   test('托管任务带结果单字段：挂了交付服务的同一路由上，非法输入都 invalid_arguments、无事件、不核对；合法交付物照常核对', async () => {

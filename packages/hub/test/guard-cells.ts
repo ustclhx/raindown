@@ -93,9 +93,6 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
   'ui-login-code': async () => post('/v1/ui/login-code'),
   'telegram-link-code': async () => post('/v1/telegram/link-code'),
   'telegram-unlink': async () => post('/v1/telegram/unlink'),
-  'supervisor-wake': async () => post('/v1/supervisor/wake'),
-  'supervisor-status': async () => ({ path: '/v1/supervisor/status' }),
-  'supervisor-report': async () => ({ path: '/v1/supervisor/report' }),
   'tasks-create': async () => post('/v1/tasks'),
   'delivery-tasks-create': async () =>
     post('/v1/delivery-tasks', { goal: '整理周报', workspace: 'ws/demo' }),
@@ -177,12 +174,6 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
     post('/v1/leases', { node_id: 'n-guard', capabilities: ['executor:none'], wait_s: 0 }),
   'leases-renew': async () => post('/v1/leases/l-none/renew'),
   'leases-complete': async () => post('/v1/leases/l-none/complete'),
-  'supervisor-ask': async () => post('/v1/supervisor/questions'),
-  'supervisor-patrol-report': async () => post('/v1/supervisor/patrol-report'),
-  'task-proposals-create': async () => post('/v1/task-proposals'),
-  'decisions-review': async () => post('/v1/decisions/review'),
-  'merge-requests-create': async () => post('/v1/merge-requests'),
-  'supervisor-respond': async () => post('/v1/supervisor/respond'),
   'leases-ack-reply': async () => post('/v1/leases/l-none/ack-reply'),
   mcp: async () => ({
     ...post('/v1/mcp', { jsonrpc: '2.0', id: MCP_LIST_ID, method: 'tools/list' }),
