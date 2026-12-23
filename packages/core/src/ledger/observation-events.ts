@@ -330,11 +330,11 @@ export const reportKnowledge = z.strictObject({
 })
 
 /**
- * 日报的"bot 的存档"一节（add-bot-archive D7）：`keys` 是要留意的全部异常，用来和下一份比；`new` 是上一份读到了
+ * 日报的"bot 的存档"一节（add-bot-archive D7）：`keys` 是要留意的全部异常，用来和下一份比，
+ * 不截断（少存一个，下一份就分不清它是新是旧）；`new` 是上一份读到了
  * 存档的日报里没有的，写明哪个 bot、哪个文件，不带文件内容。这次没读到时只记 `read: false`，下一份跳过它、
  * 和更早那份比。没有登记 bot 时没有这一节。
  */
-export const REPORT_BOTS_KEYS_MAX = 500
 export const REPORT_BOTS_NEW_MAX = 20
 
 const botAlertKey = z
@@ -355,13 +355,9 @@ export const reportBotAlert = z.strictObject({
 
 const reportBotsRead = z.strictObject({
   read: z.literal(true),
-  total: count.meta({ description: '此刻要留意的异常一共几处' }),
-  keys: z
-    .array(botAlertKey)
-    .max(REPORT_BOTS_KEYS_MAX)
-    .meta({ description: '异常的 key，新出现的在前，最多 500 个；少于 total 就是没列全' }),
+  keys: z.array(botAlertKey).meta({ description: '要留意的全部异常的 key，新出现的在前' }),
   new: z.array(reportBotAlert).max(REPORT_BOTS_NEW_MAX).meta({
-    description: '新出现的异常（最多 20 处）；上一份没列全时为空',
+    description: '新出现的异常（最多 20 处）',
   }),
   new_total: count.meta({ description: '新出现的异常一共几处' }),
   new_bots: count.meta({ description: '新出现的异常涉及几个 bot' }),
@@ -416,11 +412,8 @@ function botsProblem(r: z.infer<typeof reportDailyPayload>): string | null {
   }
   if (b === null) return null
   if (new Set(b.keys).size !== b.keys.length) return 'bot 异常的 key 不能重复'
-  if (b.keys.length !== Math.min(b.total, REPORT_BOTS_KEYS_MAX)) {
-    return 'keys 要列出 bot 的全部异常（最多 500 个）'
-  }
   if (b.new.some((a, i) => a.key !== b.keys[i])) return '新出现的 bot 异常要排在 keys 最前面'
-  if (b.new.length !== Math.min(b.new_total, REPORT_BOTS_NEW_MAX) || b.new_total > b.total) {
+  if (b.new.length !== Math.min(b.new_total, REPORT_BOTS_NEW_MAX) || b.new_total > b.keys.length) {
     return 'new_total 要与新出现的 bot 异常一致'
   }
   return null

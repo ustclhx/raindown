@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import {
   type BotAlert,
   buildReportBots,
@@ -6,6 +8,7 @@ import {
   fail,
   ok,
   renderDailyReport,
+  reportAllClear,
 } from '@raindown/core'
 import { createDailyReports } from '../src/reports/daily.ts'
 import type { ProjectNames } from '../src/ui/project-names.ts'
@@ -160,12 +163,85 @@ test('读不出来：日报照常有并写明没读到、不提醒；下一份�
   expect(windows.at(-1)).toEqual([at(20, 0, 0), at(23, 0, 0)])
 })
 
-test('异常很多：正文列前 20 处并写还有几处；上一份没列全时不乱报新出现', () => {
+test('第一次就读不到、连着几天都这样：恢复后从最早没读到的那天算起，中间的删除提醒一次', async () => {
+  const e = await env()
+  // 20 日存下的一版删了大段内容：只有从 20 日看起才看得到。
+  const deletedAt = at(20, 12, 0)
+  let broken = true
+  const bots = withAlerts(() => [])
+  bots.alerts = ({ from, to }) => {
+    if (broken) return fail('failure', 'internal_error', '读不出')
+    return ok(from <= deletedAt && deletedAt < to ? [deletion('del:v1')] : [])
+  }
+  await fire(e, 21, bots)
+  await fire(e, 22, bots)
+  broken = false
+  const back = await fire(e, 23, bots)
+  expect(back.report.attention_reasons).toEqual(['bots_new'])
+  expect(back.text).toContain('MEMORY.md')
+  expect((await fire(e, 24, bots)).report.attention).toBe(false)
+})
+
+test('前一天有 501 处，第二天全新的一处照样提醒；都没变时一处也不算新出现', async () => {
+  const e = await env()
+  let list = Array.from({ length: 501 }, (_, i) => alert(`secret:${i}`))
+  const bots = withAlerts(() => list)
+  await fire(e, 21, bots)
+  expect((await fire(e, 22, bots)).report.attention).toBe(false)
+  list = [deletion('del:v1')]
+  const next = await fire(e, 23, bots)
+  expect(next.report.attention_reasons).toEqual(['bots_new'])
+  expect(next.text).toContain('MEMORY.md')
+  expect(next.item).not.toBeNull()
+})
+
+test('存档没读到、或以前提过的还在：不提醒，但也不说一切正常；读到了且没有异常才说', async () => {
+  const e = await env()
+  let result: ReturnType<FakeBots['alerts']> = ok([])
+  const bots = withAlerts(() => [])
+  bots.alerts = () => result
+  const clear = await fire(e, 20, bots)
+  expect([reportAllClear(clear.report), clear.text.includes('一切正常')]).toEqual([true, true])
+  result = fail('failure', 'internal_error', '读不出')
+  const unread = await fire(e, 21, bots)
+  result = ok([alert('s')])
+  await fire(e, 22, bots)
+  const old = await fire(e, 23, bots)
+  for (const r of [unread, old]) {
+    expect([r.report.attention, reportAllClear(r.report)]).toEqual([false, false])
+    expect(r.text).not.toContain('一切正常')
+  }
+  expect(unread.text.split('\n')[0]).toContain('没读到')
+  // 异常按一段时间算，可能当天就好了：不说"没解决"。
+  expect(old.text).toContain('以前提过的有 1 处这次又看到了')
+  expect(old.text).not.toContain('没解决')
+})
+
+test('日报很长、条目正文要截断时，仍写着有几个 bot 要看', async () => {
+  const e = await env()
+  const { home } = e
+  await mkdir(join(home, 'config/sources'), { recursive: true })
+  await Promise.all(
+    Array.from({ length: 180 }, (_, i) =>
+      writeFile(join(home, `config/sources/broken-source-${i}.yaml`), 'version: 9\n'),
+    ),
+  )
+  const reports = createDailyReports({
+    ledger: e.store,
+    clock: { now: () => at(22) },
+    home,
+    bots: withAlerts(() => [alert('s')]).service,
+  })
+  expect(await reports.fire(at(22))).toBe(true)
+  const body = e.store.getInboxItem(`rpt.${dateOf(22)}`)?.body ?? ''
+  expect(body).toContain('\n…')
+  expect(body).toContain('有 1 个 bot 要看一眼')
+})
+
+test('异常很多：正文列前 20 处并写还有几处', () => {
   const many = (n: number) => Array.from({ length: n }, (_, i) => alert(`secret:${i}`))
   const first = buildReportBots(many(600), null)
-  expect([first.total, first.keys.length, first.new.length, first.new_total]).toEqual([
-    600, 500, 20, 600,
-  ])
+  expect([first.keys.length, first.new.length, first.new_total]).toEqual([600, 20, 600])
   expect(buildReportBots(many(600), first).new_total).toBe(0)
   // 文件名里的换行不能在日报里另起一行。
   const sneaky = buildReportBots([alert('k', { path: 'a\n- 假的一行.md' })], null)

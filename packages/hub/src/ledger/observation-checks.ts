@@ -636,19 +636,16 @@ export function createObservationChecks(q: {
       : invalid('知识库新出现的问题要与最近一份有知识统计的日报对比得出')
   }
 
-  /** bot 的存档一节的"新出现"（add-bot-archive D7）：上一份读到了存档的日报里没有的；上一份没列全时只能为空。 */
+  /** bot 的存档一节的"新出现"（add-bot-archive D7）：上一份读到了存档的日报里没有的。 */
   function botsNewProblem(
     p: Extract<LedgerEventDraft, { type: 'report.daily' }>['payload'],
   ): Result<never> | null {
     const b = p.bots
     if (!b?.read) return null
-    const prev = q.latestBotsReport(p.date)?.bots
-    const known = new Set(prev?.keys)
-    const expected =
-      prev !== undefined && prev.keys.length < prev.total
-        ? []
-        : b.keys.filter((key) => !known.has(key)).slice(0, REPORT_BOTS_NEW_MAX)
-    return expected.join() === b.new.map((a) => a.key).join()
+    const known = new Set(q.latestBotsReport(p.date)?.bots.keys)
+    const expected = b.keys.filter((key) => !known.has(key))
+    return expected.length === b.new_total &&
+      expected.slice(0, REPORT_BOTS_NEW_MAX).join() === b.new.map((a) => a.key).join()
       ? null
       : invalid('bot 的存档新出现的异常要与最近一份读到了存档的日报对比得出')
   }

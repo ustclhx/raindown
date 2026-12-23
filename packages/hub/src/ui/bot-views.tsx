@@ -170,7 +170,11 @@ const SkipItem: FC<{ skip: BotSkip }> = ({ skip: s }) => {
   )
 }
 
-const Skips: FC<{ skips: BotSkip[]; state: BotState }> = ({ skips, state }) => {
+const Skips: FC<{ skips: BotSkip[]; state: BotState; succeeded: boolean }> = ({
+  skips,
+  state,
+  succeeded,
+}) => {
   const groups = BOT_SKIP_REASONS.map((reason) => ({
     reason,
     list: skips.filter((s) => s.reason === reason),
@@ -185,7 +189,9 @@ const Skips: FC<{ skips: BotSkip[]; state: BotState }> = ({ skips, state }) => {
           {state === 'never'
             ? '还没核对过，暂时不知道。'
             : state === 'failed'
-              ? '上次核对成功时没有。这次没核对成功，暂时不知道有没有新的。'
+              ? succeeded
+                ? '上次核对成功时没有。这次没核对成功，暂时不知道有没有新的。'
+                : '还没有核对成功过，暂时不知道哪些文件没存进去。'
               : '没有，文件夹里的都存了。'}
         </p>
       ) : null}
@@ -279,7 +285,11 @@ export const BotPage: FC<{ model: BotDetailModel }> = ({ model }) => {
               </form>
             ) : null}
           </section>
-          <Skips skips={o.skipped} state={botState(o)} />
+          <Skips
+            skips={o.skipped}
+            state={botState(o)}
+            succeeded={o.status.last_success_at !== null}
+          />
           <section data-section="files">
             <h2>现在存着的文件</h2>
             {model.files.length === 0 ? (

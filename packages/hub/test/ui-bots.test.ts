@@ -179,6 +179,25 @@ describe('详情页', () => {
     }
   })
 
+  test('没核对成功：成功过的才说"上次核对成功时没有"，从没成功过的不虚构一次成功', async () => {
+    const failing = (id: string, last_success_at: string | null) =>
+      botDetail(id, {
+        ...(last_success_at === null ? { head: null, files: [] } : {}),
+        status: { failure: 'root_unavailable', last_success_at },
+      })
+    const e = await setup(fakeBots([failing('demo-new', null), failing('demo-old', ago(120))]))
+    const skipped = async (id: string) =>
+      visibleText(
+        /<section data-section="skipped">[\s\S]*?<\/section>/.exec(
+          (await e.open(`/ui/bots/${id}`)).html,
+        )?.[0] ?? '',
+      )
+    const fresh = await skipped('demo-new')
+    expect(fresh).toContain('还没有核对成功过')
+    expect(fresh).not.toContain('上次核对成功')
+    expect(await skipped('demo-old')).toContain('上次核对成功时没有')
+  })
+
   test('现在核对：有改动、没改动、没成功各自看得出来；确认清空只在还是清空时才生效', async () => {
     const f = fakeBots([botDetail('demo-bot')])
     const e = await setup(f)

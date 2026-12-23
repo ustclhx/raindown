@@ -20,7 +20,6 @@ import type {
 } from '../ledger/observation-events.ts'
 import {
   KNOWLEDGE_ALERT_KINDS,
-  REPORT_BOTS_KEYS_MAX,
   REPORT_BOTS_NEW_MAX,
   REPORT_GAPS_MAX,
   REPORT_KNOWLEDGE_KEYS_MAX,
@@ -398,7 +397,7 @@ const oneLine = (text: string) =>
 
 /**
  * bot 的存档一节（add-bot-archive D7）：上一份里没有的算新出现；从来没有这一节时全部算新出现（登记当天就有的
- * 疑似密钥也要提一次）。上一份没列全时分不清新旧，不判断。恢复后又出现的，上一份里没有它，算新出现。
+ * 疑似密钥也要提一次）。恢复后又出现的，上一份里没有它，算新出现。
  */
 export function buildReportBots(
   alerts: readonly BotAlert[],
@@ -410,14 +409,12 @@ export function buildReportBots(
     if (!current.has(key)) current.set(key, a)
   }
   const known = new Set(previous?.keys)
-  const comparable = previous === null || previous.keys.length === previous.total
-  const fresh = comparable ? [...current].filter(([key]) => !known.has(key)) : []
+  const fresh = [...current].filter(([key]) => !known.has(key))
   const isFresh = new Set(fresh.map(([key]) => key))
   const rest = [...current.keys()].filter((key) => !isFresh.has(key))
   return {
     read: true,
-    total: current.size,
-    keys: [...isFresh, ...rest].slice(0, REPORT_BOTS_KEYS_MAX),
+    keys: [...isFresh, ...rest],
     new: fresh.slice(0, REPORT_BOTS_NEW_MAX).map(([key, a]) => ({
       key,
       bot: a.bot,
@@ -488,12 +485,20 @@ const countsOf = (s: DailyReportSource): ReportCounts[] =>
   s.kind === 'probe' ? [s.planned, s.manual] : [s.pushed]
 const sum = (c: ReportCounts) => c.ok + c.fail + c.unknown
 
-/** 这一天全部正常（D16"全部正常的文案另判"）：没有失败、没测成、空档、资料不足、开任务、等你的事。 */
+/** bot 的存档没读到，或读到了还有要留意的：不提醒时也不能说一切正常。没有登记 bot 时为 false。 */
+const botsUnclear = (r: DailyReport) =>
+  r.bots !== undefined && (!r.bots.read || r.bots.keys.length > 0)
+
+/**
+ * 这一天全部正常（D16"全部正常的文案另判"）：没有失败、没测成、空档、资料不足、开任务、等你的事，
+ * bot 的存档读到了且没有要留意的。
+ */
 export function reportAllClear(r: DailyReport): boolean {
   const w = r.waiting
   return (
     !r.attention &&
     !r.insufficient &&
+    !botsUnclear(r) &&
     r.invalid_sources.length === 0 &&
     r.sources.every(
       (s) => s.gaps.length === 0 && countsOf(s).every((c) => c.fail + c.unknown === 0),
@@ -636,6 +641,12 @@ export function reportHeadline(
       reasons: r.attention_reasons.map((reason) => REASON_TEXT[reason]),
     }
   }
+  if (botsUnclear(r)) {
+    const what = r.bots?.read
+      ? `有 ${r.bots.keys.length} 处以前提过的情况`
+      : '这次没读到，不知道有没有新情况'
+    return { text: `${when}监测和任务没有要特别处理的事；bot 的存档${what}，见下面。`, reasons: [] }
+  }
   return { text: `${when}没有要特别处理的事，下面是明细。`, reasons: [] }
 }
 
@@ -746,7 +757,7 @@ export function reportBotAlertText(a: ReportBotAlert): string {
     case 'new_script':
       return `${who}的技能里多了一个文件 ${a.path ?? ''}，它不是普通说明，可能是能运行的程序。请确认是你要它装的。`
     case 'secret':
-      return `${who}${a.path ? `的 ${a.path} ` : '有文件'}里像是有密钥，新内容没有存。请把密钥从文件里删掉，之后会自动存上。`
+      return `${who}${a.path ? `的 ${a.path} ` : '有文件'}里像是有密钥，当时没有存。如果密钥还在文件里，请删掉，之后会自动存上。`
     case 'stale':
       return a.last_success_at == null
         ? `${who}一直没有核对成功，还没存下内容。请打开它的存档页看原因。`
@@ -759,18 +770,18 @@ const localMinute = (iso: string) => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-/** bot 的存档一节的首行；没有这一节时为 null。以前提过、现在还在的只写个数，不再逐条列。 */
+/** bot 的存档一节的首行；没有这一节时为 null。以前提过的只写个数；异常按一段时间算，不说现在还在。 */
 export function reportBotsHeadline(r: DailyReport): string | null {
   const b = r.bots
   if (b === undefined) return null
   if (!b.read) return `bot 的存档：这次没读到，不知道有没有新情况。${REPORT_BOTS_PAGE_TEXT}`
-  if (b.total === 0) return 'bot 的存档：没有要留意的地方。'
+  if (b.keys.length === 0) return 'bot 的存档：没有要留意的地方。'
   const n = b.new_total
-  const old = b.total - n
+  const old = b.keys.length - n
   if (n === 0) {
-    return `bot 的存档：没有新情况，以前提过的还有 ${old} 处没解决。${REPORT_BOTS_PAGE_TEXT}`
+    return `bot 的存档：没有新情况，以前提过的有 ${old} 处这次又看到了。现在好了没有，${REPORT_BOTS_PAGE_TEXT}`
   }
-  const rest = old > 0 ? `，以前提过的还有 ${old} 处没解决` : ''
+  const rest = old > 0 ? `，以前提过的有 ${old} 处这次又看到了` : ''
   return `bot 的存档：有 ${n} 处新情况${rest}。${REPORT_BOTS_PAGE_TEXT}`
 }
 

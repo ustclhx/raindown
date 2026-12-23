@@ -285,11 +285,17 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     return null
   }
 
-  /** 入账的日报接着上一份读到了存档的日报往后算：中间缺了几天、或上一次没读到时，那几天存下的版本也看到。 */
+  /**
+   * 入账的日报接着上一份读到了存档的日报往后算：中间缺了几天、或上一次没读到时，那几天存下的版本也看到。
+   * 从来没读到过时，从最早那份没读到的日报那天算起。
+   */
   function botsSince(w: Window): number {
+    const dayOf = (date: string, days: number) =>
+      startOfLocalDay(Date.parse(`${date}T12:00:00`), days)
     const previous = ledger.latestBotsReport(w.date)
-    if (previous === null) return w.day_start
-    return Math.min(w.day_start, startOfLocalDay(Date.parse(`${previous.date}T12:00:00`), 1))
+    if (previous !== null) return Math.min(w.day_start, dayOf(previous.date, 1))
+    const unread = ledger.firstUnreadBotsReport(w.date)
+    return unread === null ? w.day_start : dayOf(unread, 0)
   }
 
   async function prepare(w: Window, botsFrom: number) {
@@ -387,7 +393,8 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
 
   /** 条目正文：日报本身，再附上原摘要列出的那几段（标题与正文都经出口函数）。 */
   function itemBody(c: ReturnType<typeof compose>, max: number): string {
-    // 成效只在所有原有段落之后追加一次，避免挤掉任务、策略和巡检内容。bot 的存档只写有几个要看一眼（会推送出去）。
+    // 成效只在所有原有段落之后追加一次，避免挤掉任务、策略和巡检内容。bot 的存档只写有几个要看一眼（会推送出去），
+    // 放在日报前面：正文太长时从后面截。
     const { outcomes: _outcomes, bots: _bots, ...r } = c.report
     const bots = reportBotsNotice(c.report)
     const exit = (i: InboxItemView) =>
@@ -410,7 +417,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     const more = (n: number) => (n ? `\n- ……另有 ${n} 项` : '')
     const reserve = sections.reduce((n, s) => n + 2 + s.title.length + more(s.total).length, 0)
     const link = `详细内容：raindown report show --date ${r.date}，或网页日报页 /ui/reports/${r.date}`
-    const header = `${link}\n\n${renderDailyReport(r)}${bots === null ? '' : `\n${bots}`}`
+    const header = [link, ...(bots === null ? [] : [bots]), renderDailyReport(r)].join('\n\n')
     const limit = max - reserve
     const base =
       header.length <= limit ? header : `${header.slice(0, header.lastIndexOf('\n', limit - 2))}\n…`
