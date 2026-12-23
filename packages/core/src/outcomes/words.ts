@@ -80,11 +80,21 @@ export function percentWords(percent: number): string {
 
 // ---------- 度量一句话 ----------
 
-const OP_WORDS = { gt: '大于', gte: '不小于', lt: '小于', lte: '不大于' } as const
+export const OP_WORDS = { gt: '大于', gte: '不小于', lt: '小于', lte: '不大于' } as const
 
 /** 一份度量写成一句话。`sourceName` 是数据源的显示名（数据源已删、取不到时用标识）；`kind` 是采集方式（探测的数值是用时）。 */
 export function measureSentence(o: {
   title: string
+  sourceName: string
+  kind: 'probe' | 'push'
+  measure: Measure
+  judge_on: string
+}): string {
+  return `${o.title}：${measureBody(o)}`
+}
+
+/** 度量那句去掉开头的"标题："（已经单独写了标题的地方用：成效页、决策条目页、审知识修改页）。 */
+export function measureBody(o: {
   sourceName: string
   kind: 'probe' | 'push'
   measure: Measure
@@ -108,7 +118,7 @@ export function measureSentence(o: {
     const unit = t.field === 'value' && o.kind === 'probe' ? ' 毫秒' : ' '
     what = `${who}里${field}${OP_WORDS[t.op]} ${t.value}${unit}的比例`
   }
-  return `${o.title}：${what}不超过 ${percentWords(m.target)}%（现在约 ${percentWords(m.baseline)}%）。${windowWords(o.judge_on, m)}`
+  return `${what}不超过 ${percentWords(m.target)}%（现在约 ${percentWords(m.baseline)}%）。${windowWords(o.judge_on, m)}`
 }
 
 /** "观察 12 月 22 日这一天，至少 100 次。" */

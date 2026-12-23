@@ -8,6 +8,8 @@ import {
   listPrincipals,
   loadDeliverable,
   loadPrincipal,
+  measureDigest,
+  measureSchema,
   type Principal,
   parseFrontmatter,
   quotedCapability,
@@ -37,6 +39,7 @@ import { friendlyMessage } from './error-text.ts'
 import { type FormValues, formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } from './forms.ts'
 import { kbErrorText } from './kb-error-text.ts'
 import { diffRows, type KbReviewModel, KbReviewPage, visibleControls } from './kb-review-views.tsx'
+import { headerMeasureWords, internalSources } from './measure-form.ts'
 import { SuggestionPage, type SuggestionPageModel, suggestionHref } from './suggestion-views.tsx'
 import type { UiGate } from './task-routes.tsx'
 import { MessagePage, type PageError, personLabel, taskHref } from './task-views.tsx'
@@ -54,7 +57,7 @@ import { webWording } from './wording.tsx'
 
 export interface SuggestionPagesDeps {
   suggestions: SuggestionService
-  ledger: Pick<LedgerStore, 'getSuggestion'>
+  ledger: Pick<LedgerStore, 'getSuggestion' | 'outcomesByWorkspace'>
   home: string
   registeredSecrets: RegisteredSecrets
   now: () => number
@@ -204,6 +207,51 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     problems: [],
   })
 
+  /**
+   * 审决策的修改时的成效目标（add-decision-outcomes D8）：新旧各写一句；这条决策有正在观察的一份、
+   * 而改后不再是同一份（目标或判定日变了、不再是已通过、不再是决策）时提醒批准后它会停止。
+   * 角色提交的那份文字是外来的，句子经出口函数再显示。
+   */
+  const measureChangeOf = async (o: {
+    path: string
+    workspace: string
+    current: Record<string, unknown> | null
+    after: string
+    out: (text: string) => string
+  }): Promise<KbReviewModel['measure']> => {
+    const parsed = parseFrontmatter(o.after)
+    const next = parsed.ok ? parsed.data.data : null
+    const isDecision = (h: Record<string, unknown> | null) => h?.type === 'decision'
+    if (!isDecision(o.current) && !isDecision(next)) return null
+    const sources = await internalSources(deps.home)
+    const words = (h: Record<string, unknown> | null) => {
+      if (!isDecision(h)) return null
+      const w = headerMeasureWords(h, sources)
+      return w === 'invalid' ? '写得不对，到期不会检查' : w
+    }
+    const before = words(o.current)
+    const after = words(next)
+    const watching = deps.ledger
+      .outcomesByWorkspace(o.workspace, { state: 'pending' })
+      .find((r) => r.decision === o.path)
+    const m = next && isDecision(next) ? measureSchema.safeParse(next.measure) : null
+    const same =
+      watching !== undefined &&
+      next?.status === 'approved' &&
+      next?.workspace === o.workspace &&
+      m?.success === true &&
+      typeof next.judge_on === 'string' &&
+      measureDigest(m.data, next.judge_on) === watching.digest
+    const warn = watching !== undefined && !same
+    if (before === null && after === null && !warn) return null
+    if (before === after && !warn) return null
+    return {
+      before: before === null ? null : hide(before),
+      after: after === null ? null : o.out(after),
+      warn,
+    }
+  }
+
   /** 知识修改的审阅页（D5、D16）：按此刻的状态构造；外部内容经出口函数（本人有资格）与遮蔽。 */
   const renderKb = async (
     c: Context,
@@ -260,6 +308,16 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
           }
         : null,
       after: out(content.kb_diff.after).split('\n').map(visibleControls).join('\n'),
+      measure:
+        tierKind === 'internal'
+          ? await measureChangeOf({
+              path: content.kb_diff.path,
+              workspace: d.suggestion.workspace,
+              current: currentHeader?.ok ? currentHeader.data.data : null,
+              after: content.kb_diff.after,
+              out,
+            })
+          : null,
       notice: extra.notice,
       error: extra.error,
       now: deps.now(),

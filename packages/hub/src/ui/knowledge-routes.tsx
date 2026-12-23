@@ -73,6 +73,15 @@ import {
   kbEditHref,
   SLUG_OF_TIER,
 } from './knowledge-views.tsx'
+import {
+  headerMeasureWords,
+  internalSources,
+  isProbeSource,
+  type MeasureSourceOption,
+  measureFormInfo,
+  measureProblem,
+  withMeasureDefaults,
+} from './measure-form.ts'
 import { absoluteTime, kbEntryHref } from './page.tsx'
 import type { UiGate } from './task-routes.tsx'
 import { MessagePage, type PageError, personLabel } from './task-views.tsx'
@@ -93,6 +102,8 @@ export interface KnowledgePagesDeps {
   stopping?: () => boolean
   /** 策略里有的动作（规范"怎么检查"的选项）。 */
   policyActions?: () => ReadonlySet<string>
+  /** 每天算日报的钟点 `HH:MM`（决策度量的判定日按下一次算日报预填）；没给按缺省 08:30。 */
+  reportTime?: () => string
 }
 
 type Failure = Extract<Result<unknown>, { ok: false }>['error']
@@ -193,11 +204,15 @@ const REMINDS: ReadonlySet<PatrolKind> = new Set([
   'stale',
 ])
 
+/** 没给日报钟点时的缺省（收件箱配置的缺省摘要时间）。 */
+const DEFAULT_REPORT_TIME = '08:30'
+
 const isSlug = (s: string): s is KbTierSlug => (KB_TIER_SLUGS as readonly string[]).includes(s)
 
 export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: UiGate): void {
   const hide = (text: string) => hideSecrets(text, deps.registeredSecrets)
   const hideAll = <T,>(value: T): T => redactDeep(value, hide)
+  const reportTime = () => deps.reportTime?.() ?? DEFAULT_REPORT_TIME
   const today = () => localDate(new Date(deps.now()))
   const stopped = () => deps.stopping?.() === true
 
@@ -358,7 +373,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     )
 
   const formModel = async (
-    base: Omit<KbFormModel, 'workspaces' | 'deliverables' | 'checks'>,
+    base: Omit<KbFormModel, 'workspaces' | 'deliverables' | 'checks' | 'measure'>,
   ): Promise<KbFormModel> => {
     const listed = listDeliverables(deps.home, {
       registry: CHECKERS,
@@ -371,17 +386,26 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       if (!valid.some((d) => d.value === name))
         valid.push({ value: name, label: `${name}（目前读不到）` })
     }
+    const decision = base.tier === 'internal' && base.values.type === 'decision'
     return hideAll({
       ...base,
       workspaces: await workspaceRefs(),
       deliverables: valid,
       checks: checkOptions(base.values.check),
+      measure: decision
+        ? await measureFormInfo(deps.home, {
+            workspace: base.values.workspace,
+            observeDays: base.values.m_observe_days,
+            now: deps.now(),
+            reportTime: reportTime(),
+          })
+        : null,
     })
   }
 
   const renderForm = async (
     c: Context,
-    base: Omit<KbFormModel, 'workspaces' | 'deliverables' | 'checks'>,
+    base: Omit<KbFormModel, 'workspaces' | 'deliverables' | 'checks' | 'measure'>,
     status = 200,
   ) => {
     const model = await formModel(base)
@@ -429,6 +453,8 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const type = q.type ?? ''
     if (tier === 'internal' && Object.hasOwn(INTERNAL_TYPE_TEXT, type))
       values.type = type as InternalTypeName
+    const prefilled =
+      values.type === 'decision' ? withMeasureDefaults(values, deps.now(), reportTime()) : values
     const carry = [
       values.workspace ? `&workspace=${encodeURIComponent(values.workspace)}` : '',
       values.sources ? `&source=${encodeURIComponent(values.sources)}` : '',
@@ -438,7 +464,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       tier,
       id: null,
       base: null,
-      values,
+      values: prefilled,
       problems: new Map(),
       error: null,
       choose_type: tier === 'internal' && values.type === '',
@@ -457,6 +483,12 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     if (error.code === 'validation_failed' && Array.isArray(details?.issues)) {
       for (const i of details.issues) {
         const field = i.field ?? ''
+        // 决策的度量与判定日：按表单上的哪一项、用表单的说法报。
+        const m = measureProblem(field, i.code, i.message ?? '')
+        if (m) {
+          add(m.key, m.text)
+          continue
+        }
         const key = FORM_FIELD_OF[field] ?? (field.split('.')[0] as string)
         const known = Object.hasOwn(emptyKbForm(), key) ? key : ''
         // 下拉框的取值不对（多半是没选）：说"请选一项"，不列英文取值。
@@ -594,9 +626,10 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       })
     }
     if (tier === 'skill') values.name = name
+    const probe = isProbeSource(await internalSources(deps.home), values.m_source)
     const r = await save(
       id,
-      () => kbFileOf(tier, values, null),
+      () => kbFileOf(tier, values, null, null, probe),
       (current) =>
         current === null
           ? null
@@ -659,7 +692,12 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     }
     const parsed = parseFrontmatter(current)
     if (!parsed.ok) return { ok: false, status: 404 }
-    const values = kbFormOf(tier, parsed.data.data, parsed.data.body, today())
+    const read = kbFormOf(tier, parsed.data.data, parsed.data.body, today())
+    // 还没写度量的决策：度量各项先按缺省填好（指标空着就不写，保存时不会带上）。
+    const values =
+      read.type === 'decision' && read.m_metric === ''
+        ? withMeasureDefaults(read, deps.now(), reportTime())
+        : read
     return {
       ok: true,
       tier,
@@ -669,7 +707,10 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     }
   }
 
-  const fieldsOf = (e: TrustedEntry): KbEntryModel['fields'] => {
+  const fieldsOf = (
+    e: TrustedEntry,
+    sources: readonly MeasureSourceOption[],
+  ): KbEntryModel['fields'] => {
     const h = e.header as Record<string, unknown>
     const ws = entryWorkspace(e)
     if (e.tier === 'norm') {
@@ -746,6 +787,19 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
             value: typeof h.decided_on === 'string' ? h.decided_on : '还没定',
           },
         )
+        const measure = headerMeasureWords(h, sources)
+        if (measure !== null) {
+          out.push(
+            {
+              label: '度量',
+              value: measure === 'invalid' ? '写得不对，到期不会检查；请点“修改”重新选填' : measure,
+            },
+            {
+              label: '判定日',
+              value: typeof h.judge_on === 'string' ? h.judge_on : '没写',
+            },
+          )
+        }
       }
       return out
     }
@@ -781,6 +835,8 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       'status',
       'expected_outcome',
       'decided_on',
+      'measure',
+      'judge_on',
     ],
     skill: ['name', 'description', 'license', 'compatibility'],
   }
@@ -899,7 +955,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         id,
         slug: SLUG_OF_TIER[e.tier],
         title: e.tier === 'skill' ? e.header.name : e.header.title,
-        fields: fieldsOf(e),
+        fields: fieldsOf(e, await internalSources(deps.home)),
         other: otherOf(e),
         body: e.body,
         skill: null,
@@ -931,6 +987,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const pre = await editModel(id)
     if (pre.ok) fixed(pre.values)
     const base = formValue(form, '_base') ?? ''
+    const probe = isProbeSource(await internalSources(deps.home), values.m_source)
     let fresh: string | null = null
     const r = await save(
       id,
@@ -939,7 +996,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         const parsed = current === null ? null : parseFrontmatter(current)
         const header = parsed?.ok ? parsed.data.data : null
         if (header && parsed?.ok) fixed(kbFormOf(tier, header, parsed.data.body, today()))
-        return kbFileOf(tier, values, header, current)
+        return kbFileOf(tier, values, header, current, probe)
       },
       (current, digest) => {
         if (current === null)

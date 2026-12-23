@@ -67,7 +67,16 @@ export {
   type SourceRead as OutcomeSourceRead,
 } from './outcomes/fixability.ts'
 export { checkJudgement, judgeOutcome, windowTallies } from './outcomes/judge.ts'
-export { type Measure, measureDigest, observeWindow } from './outcomes/measure.ts'
+export {
+  earliestJudgeOn,
+  JUDGE_ON_AFTER_DECIDED_MESSAGE,
+  MEASURE_METRICS,
+  MEASURE_PAIR_MESSAGE,
+  type Measure,
+  measureDigest,
+  measureSchema,
+  observeWindow,
+} from './outcomes/measure.ts'
 export type {
   MeasureField,
   MeasureRead,
@@ -88,9 +97,11 @@ export {
   dateWords,
   dayWords,
   fixWhenWords,
+  measureBody,
   measureSentence,
   NO_OUTCOMES_TEXT,
   nextJudgeWords,
+  OP_WORDS,
   progressWords,
   ratioWords,
   roleOutcomeSentence,

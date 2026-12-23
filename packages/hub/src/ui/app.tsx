@@ -102,7 +102,7 @@ export interface UiAppDeps {
    * 知识页（add-reviewed-knowledge 第 8B 节）：Raindown 在停时不写；策略里的动作给规范"怎么检查"做选项。
    * 需要同时提供 `delivery`；未提供时知识页不挂载。
    */
-  knowledge?: Pick<KnowledgePagesDeps, 'stopping' | 'policyActions'>
+  knowledge?: Pick<KnowledgePagesDeps, 'stopping' | 'policyActions' | 'reportTime'>
   /**
    * 决策成效（add-decision-outcomes 第 7 节）：成效页、项目页顶部、任务页两节、日报页一节。按当前决策现算的部分
    * 与每天算日报的钟点由中枢给；需要同时提供 `delivery`；未提供时成效页不挂载，其他页不显示成效。

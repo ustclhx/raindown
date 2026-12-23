@@ -750,6 +750,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
             knowledge: {
               stopping: () => stopping,
               policyActions: () => policyActionsOf(policy.current()?.rules ?? []),
+              reportTime: () => inboxCadence(inbox?.config() ?? EMPTY_INBOX_CONFIG).digest_time,
             },
             // 决策成效（add-decision-outcomes 第 7 节）：与日报同一个账本、知识库与数据源目录；钟点取日报的摘要时间。
             outcomes: {

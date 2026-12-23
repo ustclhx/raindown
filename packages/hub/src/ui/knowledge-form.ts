@@ -70,7 +70,38 @@ export interface KbFormValues {
   skill_version: string
   /** 技能里其他文件的全文。 */
   content: string
+  /** 决策的度量（add-decision-outcomes 第 7 节）：指标为空表示不写度量，度量与判定日一起去掉。 */
+  m_metric: string
+  m_source: string
+  m_subject: string
+  /** 越线条件看哪一项：空表示数值（探测是用时），否则是推送里 `fields.` 后面的名字。 */
+  m_threshold_key: string
+  m_threshold_op: string
+  m_threshold_value: string
+  m_baseline: string
+  m_target: string
+  m_observe_days: string
+  m_min_samples: string
+  judge_on: string
 }
+
+/** 度量各项在表单上的名字（拼文件、预填、报错时用）。 */
+export const MEASURE_FORM_FIELDS = [
+  'm_metric',
+  'm_source',
+  'm_subject',
+  'm_threshold_key',
+  'm_threshold_op',
+  'm_threshold_value',
+  'm_baseline',
+  'm_target',
+  'm_observe_days',
+  'm_min_samples',
+  'judge_on',
+] as const
+
+/** 新写度量时的缺省：观察 7 天、至少 100 次（判定日另按下一次算日报预填）。 */
+export const MEASURE_DEFAULTS = { m_observe_days: '7', m_min_samples: '100' } as const
 
 export const emptyKbForm = (): KbFormValues => ({
   name: '',
@@ -94,6 +125,17 @@ export const emptyKbForm = (): KbFormValues => ({
   compatibility: '',
   skill_version: '',
   content: '',
+  m_metric: '',
+  m_source: '',
+  m_subject: '',
+  m_threshold_key: '',
+  m_threshold_op: '',
+  m_threshold_value: '',
+  m_baseline: '',
+  m_target: '',
+  m_observe_days: '',
+  m_min_samples: '',
+  judge_on: '',
 })
 
 /** 表单认得的项（其余一律按不认识的表单拒绝）。 */
@@ -152,6 +194,7 @@ export function kbFormOf(
     v.status = str(header.status)
     v.expected_outcome = str(header.expected_outcome)
     v.decided_on = str(header.decided_on)
+    measureFormOf(v, header.measure, header.judge_on)
   } else {
     v.name = str(header.name)
     v.description = str(header.description)
@@ -162,6 +205,66 @@ export function kbFormOf(
     v.workspace = str(meta.workspace)
   }
   return v
+}
+
+/** 文件里的度量 → 表单各项（读不懂的项原样转成文字，保存时交给校验去说明）。 */
+function measureFormOf(v: KbFormValues, measure: unknown, judgeOn: unknown): void {
+  if (measure === null || typeof measure !== 'object' || Array.isArray(measure)) return
+  const m = measure as Record<string, unknown>
+  v.m_metric = str(m.metric)
+  v.m_source = str(m.source)
+  v.m_subject = str(m.subject)
+  const t = (m.threshold ?? {}) as Record<string, unknown>
+  const field = str(t.field)
+  v.m_threshold_key = field.startsWith('fields.') ? field.slice('fields.'.length) : ''
+  v.m_threshold_op = str(t.op)
+  v.m_threshold_value = str(t.value)
+  v.m_baseline = str(m.baseline)
+  v.m_target = str(m.target)
+  v.m_observe_days = str(m.observe_days)
+  v.m_min_samples = str(m.min_samples)
+  v.judge_on = str(judgeOn)
+}
+
+/** 数字项：写成数的按数，其余（含空）原样交给校验，按这一项报错。 */
+const numberOf = (s: string): number | string => {
+  const t = s.trim()
+  return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : t
+}
+
+/**
+ * 表单 → 度量与判定日。指标没选表示不写度量：两项一起去掉。失败比例不带越线条件；探测类数据源不带对象、
+ * 越线条件只看数值（`probe` 由调用方按所选数据源给）。
+ */
+export function measureOfForm(
+  v: KbFormValues,
+  probe: boolean,
+): { measure: Record<string, unknown> | undefined; judge_on: string | undefined } {
+  if (v.m_metric.trim() === '') return { measure: undefined, judge_on: undefined }
+  const metric = v.m_metric.trim()
+  const subject = probe ? '' : v.m_subject.trim()
+  const key = probe ? '' : v.m_threshold_key.trim()
+  return {
+    measure: {
+      metric,
+      source: v.m_source.trim(),
+      ...(subject === '' ? {} : { subject }),
+      ...(metric === 'over_threshold'
+        ? {
+            threshold: {
+              field: key === '' ? 'value' : `fields.${key}`,
+              op: v.m_threshold_op.trim(),
+              value: numberOf(v.m_threshold_value),
+            },
+          }
+        : {}),
+      baseline: numberOf(v.m_baseline),
+      target: numberOf(v.m_target),
+      observe_days: numberOf(v.m_observe_days),
+      min_samples: numberOf(v.m_min_samples),
+    },
+    judge_on: opt(v.judge_on),
+  }
 }
 
 /** 版本照写；是整数就按数，不是就原样交给校验去说明。 */
@@ -204,6 +307,8 @@ export function kbFileOf(
   v: KbFormValues,
   current: Record<string, unknown> | null,
   original?: string | null,
+  /** 决策度量所选的数据源是探测类（不带对象、越线条件只看数值）。 */
+  probe = false,
 ): string {
   let managed: Record<string, unknown>
   if (tier === 'norm') {
@@ -242,6 +347,8 @@ export function kbFileOf(
             status: opt(v.status),
             expected_outcome: opt(v.expected_outcome),
             decided_on: opt(v.decided_on),
+            // 度量与判定日由表单接管：一起写，或一起去掉（D1）。
+            ...measureOfForm(v, probe),
           }
         : {}),
     }

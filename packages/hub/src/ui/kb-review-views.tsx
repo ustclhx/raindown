@@ -90,6 +90,11 @@ export interface KbReviewModel {
   } | null
   /** 已处理时：角色当时提交的全文（不可见字符已写成 `\u{…}`）。 */
   after: string
+  /**
+   * 目标是决策、改动前后有成效目标时（add-decision-outcomes D8）：新旧各一句（没写为 null），以及批准后
+   * 正在观察的那份会不会因此停止。
+   */
+  measure: { before: string | null; after: string | null; warn: boolean } | null
   /** 这次操作没成：页面顶部的说明（批准时内容已变等）。 */
   notice: PageError | null
   error: PageError | null
@@ -274,6 +279,26 @@ const Closed: FC<{ model: KbReviewModel }> = ({ model }) => {
   }
 }
 
+/** 审决策的修改：差异上方把新旧成效目标各写成一句；会让正在观察的那份停止时提醒。 */
+const MeasureChange: FC<{ change: NonNullable<KbReviewModel['measure']> }> = ({ change }) => (
+  <div class="measure-change" data-section="measure-change">
+    <p>
+      <b>成效目标</b>
+    </p>
+    <p data-measure="before">原来：{change.before ?? '没写成效目标'}</p>
+    <p data-measure="after">改成：{change.after ?? '不写成效目标了'}</p>
+    {change.warn ? (
+      <p class="warn-note" data-measure-warn>
+        {MEASURE_CUT_WARNING}
+      </p>
+    ) : null}
+  </div>
+)
+
+/** 批准后正在观察的那份会停止时的提醒（D8）。 */
+export const MEASURE_CUT_WARNING =
+  '批准后，如果下一次算日报时观察期还没结束，正在观察的那份会停止，判为证据不足。'
+
 export const KbReviewPage: FC<{ model: KbReviewModel }> = ({ model }) => {
   const pending = model.state === 'pending'
   const content = (
@@ -316,6 +341,7 @@ export const KbReviewPage: FC<{ model: KbReviewModel }> = ({ model }) => {
         ) : null}
       </dl>
       <h2>{pending ? '改了哪里' : '提的全文'}</h2>
+      {pending && model.measure ? <MeasureChange change={model.measure} /> : null}
       {pending && model.review ? (
         model.review.state === 'unavailable' ? (
           <p class="empty-note">现在读不到知识库，显示不了和现在内容的对比。</p>
