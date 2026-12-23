@@ -210,7 +210,7 @@ supervisor **不能**：回复任务（`task_reply`）、接受或驳回提案�
 
 **决策**：提案可带 `title`、`expected_outcome`、`metric`、`review_date`（晚于今天、不超过 180 天）。接受时中枢以本人身份写
 `brain/internal/decisions/<日期>-<提案标识>.md`（`type: decision`、`status: approved`，指标与回看日期写进正文），任务合同引用它。
-决策回看已停用：新格式的决策不会触发回看，`decision_review` 对任何决策都返回 `not_review_target`。
+决策回看已停用：新格式的决策不会触发回看，`decision_review` 对任何决策都返回 `not_review_target`。要到期检查效果，请在决策里写成效目标，见 [决策成效](outcomes.md)。
 升级前提出、决策路径还在 `decisions/` 下的提案，接受时直接报"这份提案是旧格式，请驳回后重提"，不建任务；驳回照常。
 
 ## 6. PR 验收链与自动合并

@@ -31,7 +31,7 @@ bun run demo ui
 | 项目说明 `internal/demo-project` | `ws/demo` 的项目说明 |
 | 技能 `skills/hello` | 带一个有可执行位的脚本 `scripts/hello.sh`；脚本被执行时会在演示目录里写 `state/skill-ran`，Raindown 不会执行它，所以这个文件正常不会出现 |
 
-各角色的凭据和 `demo-feed` 的一把接入密钥已经签发好，**文件位置**记在 `state/demo-roles.env` 里（`CRED_AA`、`CRED_TRIAGE_BOT`、`CRED_REVIEWER`、`CRED_FEED_READER`、`CRED_RESEARCHER`、`CRED_LIBRARIAN`、`FEED_KEY_FILE`），文件里没有凭据本身；用的时候先 `. <演示目录>/state/demo-roles.env`。完整的演示过程见下文"监测与分诊：当场演示一次故障"和"知识：当场演示"。
+各角色的凭据和 `demo-feed` 的一把接入密钥已经签发好，**文件位置**记在 `state/demo-roles.env` 里（`CRED_AA`、`CRED_TRIAGE_BOT`、`CRED_REVIEWER`、`CRED_FEED_READER`、`CRED_RESEARCHER`、`CRED_LIBRARIAN`、`FEED_KEY_FILE`），文件里没有凭据本身；用的时候先 `. <演示目录>/state/demo-roles.env`。完整的演示过程见下文"监测与分诊：当场演示一次故障""知识：当场演示"和"成效：当场演示"。演示里没有现成的成效，要照"成效：当场演示"自己写一条。
 
 ## 怎么登录网页
 
@@ -885,6 +885,183 @@ bun test scripts/knowledge-e2e-quiet.test.ts
 ### 收尾
 
 终端 2 按 `Ctrl+C` 停靶子，终端 1 按 `Ctrl+C` 停中枢。在终端 3 运行 `lsof -nP -iTCP:"$RAINDOWN_DEMO_PORT" -iTCP:"$((RAINDOWN_DEMO_PORT+1))" -sTCP:LISTEN`，没有输出表示两个端口都已释放。确认终端 1 和 2 已退出后，可以删除本节用 mktemp 新建的整个临时文件夹（包含演示目录和旁边的临时文件），或者 `bun run demo reset --yes` 清空重来。
+
+## 成效：当场演示
+
+这一节演示"定好目标，到期自动告诉你做到没有"：在网页上给一条决策写成效目标，看到它生效，再看达标、未达标、证据不足三种结论。全程不需要模型。概念和规则见 [决策成效](outcomes.md)。
+
+**结论当天看不到，这是规则决定的**：目标生效后的第二天才开始观察，要等这一天过完才判。今天写、观察 1 天，最早后天出结论。所以这一节分两半：第 1–4 步用真实时间，当天约 20 分钟能看到"生效"；第 5 步打开自动化测试留下的数据，马上能看到三种结论。
+
+**请用一个新的演示目录**，不要接着前面几节的目录做。离半夜 0 点不到半小时先别做，日期会错开。
+
+### 准备
+
+开三个终端，都先进入代码目录。`7599` 只是例子，换成空闲的端口（它和它加一的端口都要空闲）。
+
+**终端 1**：起演示中枢，窗口保持打开。
+
+```bash
+W=$(mktemp -d /tmp/raindown-demoXXXXXX) &&
+  export RAINDOWN_DEMO_HOME="$W/demo" RAINDOWN_DEMO_PORT=7599 &&
+  bun run demo init && bun run demo start
+```
+
+**终端 2**：起演示靶子。先把 `init` 打印的**绝对路径**设成演示目录（不要再运行一次 `mktemp`）：
+
+```bash
+export RAINDOWN_DEMO_HOME=<init 打印的演示目录绝对路径>
+bun run demo target
+```
+
+**终端 3**：留给你本人的命令。
+
+```bash
+export RAINDOWN_DEMO_HOME=<init 打印的演示目录绝对路径>
+rd() (
+  : "${RAINDOWN_DEMO_HOME:?先设演示目录}"
+  test -f "$RAINDOWN_DEMO_HOME/state/demo-instance.json" || return 2
+  env -i HOME="$HOME" PATH="$PATH" RAINDOWN_HOME="$RAINDOWN_DEMO_HOME" bun packages/cli/src/main.ts "$@"
+)
+export RAINDOWN_DEMO_PORT=$(sed -n 's/^port: //p' "$RAINDOWN_DEMO_HOME/config/hub.yaml")
+W=$(dirname "$RAINDOWN_DEMO_HOME")
+rd outcome list
+bun run demo ui
+```
+
+**预期**：`outcome list` 说没有符合条件的成效记录。用最后打印的链接登录，点**项目**，点进 `ws/demo`：最上面是"成效"一节，写着"还没有成效记录。给已批准的决策写上成效目标，下一次算日报时生效，第二天起开始观察。"
+
+### 1. 把今天算日报的时间改到 15 分钟后
+
+目标在算日报时生效，缺省是每天早上 08:30。演示不想等到明天，就把时间改近一点。同一天的日报只算一次，所以要用今天新建的演示目录，这一步也只做一次。
+
+```bash
+AT=$(date -v+15M +%H:%M)
+printf 'digest:\n  time: "%s"\n' "$AT" > "$RAINDOWN_DEMO_HOME/config/inbox.yaml"
+echo "今天 $AT 算日报；判定日填 $(date -v+2d +%F)"
+```
+
+记下打印的时间和日期。第 2 步要在这个时间之前保存好。（`date -v` 是苹果电脑的写法。）
+
+### 2. 在网页上给一条决策写成效目标
+
+点顶部的**知识** → **内部知识** → **新建内部知识** → **决策**，填这几项，其余保持原样：
+
+| 项 | 填什么 |
+|---|---|
+| 名字（用在地址里） | `site-stable` |
+| 标题 | 官网失败比例降下来 |
+| 摘要 | 修好演示官网后，失败的比例要降到 2% 以内 |
+| 正文 | 演示官网修好以后，失败的比例应该降下来。 |
+| 决策的状态 | 已通过 |
+| 预期结果 | 失败的比例不超过 2% |
+| 决定的日期 | 今天 |
+| 属于哪个项目 | `ws/demo` |
+| 出处 | 用户确认 |
+| 看什么 | 失败的比例 |
+| 用哪个数据源 | 演示官网 |
+| 原来异常的比例大约是百分之几 | 5 |
+| 目标：异常的比例不超过百分之几 | 2 |
+| 观察几天 | 1 |
+| 至少要多少次 | 100 |
+| 判定日 | 第 1 步打印的日期（后天） |
+
+**预期**：保存成功。回到**项目** → `ws/demo`，"成效"一节的"已批准，等待生效"里有这条决策，写着今天第 1 步那个时间生效，次日起开始观察。
+
+不想点网页，也可以用文件写，效果一样（两种选一种）：
+
+```bash
+cat > "$W/site-stable.md" <<EOF
+---
+type: decision
+title: 官网失败比例降下来
+summary: 修好演示官网后，失败的比例要降到 2% 以内
+workspace: ws/demo
+status: approved
+decided_on: $(date +%F)
+expected_outcome: 失败的比例不超过 2%
+verified_on: $(date +%F)
+sources:
+  - 用户确认（$(date +%F)）
+judge_on: $(date -v+2d +%F)
+measure:
+  metric: fail_rate
+  source: demo-site
+  baseline: 5
+  target: 2
+  observe_days: 1
+  min_samples: 100
+---
+演示官网修好以后，失败的比例应该降下来。
+EOF
+rd kb write internal/site-stable --file "$W/site-stable.md"
+```
+
+**预期**：输出"已写入 internal/site-stable（提交 …）"。
+
+### 3. 两种会被拒绝的写法
+
+拿刚写好的决策改两份，一份自己写上结论，一份改用外部数据源：
+
+```bash
+D="$RAINDOWN_DEMO_HOME/brain/internal/site-stable.md"
+awk '/^measure:/ { print "verdict: met" } { print }' "$D" > "$W/with-verdict.md"
+rd kb write internal/with-verdict --file "$W/with-verdict.md"
+sed 's/source: demo-site/source: demo-feed/' "$D" > "$W/with-feed.md"
+rd kb write internal/with-feed --file "$W/with-feed.md"
+```
+
+**预期**：两条都报 `validation_failed`，什么都没写进去。第一条说"成效结论由 Raindown 到期算出、记在账本里，不能写在文件里"；第二条说"成效目标只能用这个项目的内部数据源：数据源 demo-feed 是外部数据源"。
+
+### 4. 到点生效
+
+等过了第 1 步那个时间（最多再等半分钟）：
+
+```bash
+rd outcome list
+```
+
+**预期**：多了一条 `oc-` 开头的记录，标着"观察中"，写着观察明天 1 天、至少 100 次、判定日后天、"已统计 0/1 天"。把编号记作 `<成效编号>`，`rd outcome show <成效编号>` 的"每天统计"里写着明天那天"尚未统计"。
+
+**在网页上看**：刷新项目页，"成效"一节最上面是这条决策，标着"观察中"，加粗写着"下次判定：……"。点决策标题进成效页，能看到目标和每天统计。日报页列出知识库有一处要整理（"没有其他知识链接到它"），是因为这条新决策还没被别的条目链接，不影响演示。
+
+**想等到真实的结论**：让终端 1、2 一直开着，电脑两天不睡眠、不关机。后天过了同一个时间再看，正常是"达标"，收件箱不会有提醒，日报的"成效判定"里有一行。明天想看未达标，就在终端 3 运行 `bun run demo target fail`，过 40 分钟再 `bun run demo target ok`（一天探测 1440 次，超过 2% 要坏 29 次以上，中间会照常开出一张故障任务）。电脑中途睡着超过几分钟，那一天就会"数据不全"，后天判"证据不足"，这也是正常结果。
+
+### 5. 今天就看三种结论
+
+第 1–4 步的演示中枢可以继续开着。下面让自动化测试在临时目录里用模拟的时间走完整个观察期，把数据留下来，再用真实时间打开看。在终端 3 运行，约需几分钟：
+
+```bash
+RAINDOWN_E2E_KEEP_HOME="$W/e2e" bun test scripts/outcomes-e2e-verdicts.test.ts
+ls "$W/e2e"
+```
+
+**预期**：测试全部通过，`e2e` 里每组数据一个文件夹，`场景清单.md` 写明每组是什么、该看哪一页。启动第一组：
+
+```bash
+K="$W/e2e/9.3-a-three-verdicts"
+kd() ( env -i HOME="$HOME" PATH="$PATH" RAINDOWN_HOME="$K" bun packages/cli/src/main.ts "$@" )
+kd hub start
+```
+
+窗口保持打开。另开**终端 4**，先进入代码目录，再设同一个文件夹（`<W>` 换成第 1 步所在的临时文件夹，也就是演示目录的上一层）：
+
+```bash
+K="<W>/e2e/9.3-a-three-verdicts"
+kd() ( env -i HOME="$HOME" PATH="$PATH" RAINDOWN_HOME="$K" bun packages/cli/src/main.ts "$@" )
+kd outcome list
+kd ui
+```
+
+**预期**：列出三条记录，"达标""未达标""证据不足"各一条，没有观察中的，所以打开以后也不会有新的结论产生。用打印的链接登录：
+
+1. 点**项目**，点进 `ws/demo`："成效"的"最近判定的"里三条各有一个小标。点进证据不足的那条，"结论"写着只有 20 次、至少要 100 次。
+2. 看**全部提醒**的"待决定"：有"成效未达标"和"成效证据不足"各一条，没有达标的。
+
+看完在 `kd hub start` 的窗口按 `Ctrl+C`。想看别的，把 `K` 换成 `e2e` 里另一个文件夹，先停上一组再启动下一组：`9.3-b-changed-cut-gap` 里有观察期中途改目标后停止的记录、停机两小时造成的数据不全和没能生效的目标。
+
+### 收尾
+
+停掉第 5 步启动的中枢，终端 2 按 `Ctrl+C` 停靶子，终端 1 按 `Ctrl+C` 停中枢。在终端 3 运行 `lsof -nP -iTCP:"$RAINDOWN_DEMO_PORT" -iTCP:"$((RAINDOWN_DEMO_PORT+1))" -sTCP:LISTEN`，没有输出表示两个端口都已释放。确认都退出后，可以删除本节用 mktemp 新建的整个临时文件夹（演示目录和 `e2e` 都在里面）。
 
 ## 网络入口与叫醒
 
