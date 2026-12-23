@@ -97,7 +97,12 @@ import type { z } from 'zod'
 import { redactDeep } from '../secrets/redactor.ts'
 import { type Applier, createApplier } from './apply.ts'
 import { createObservationChecks } from './observation-checks.ts'
-import { createOutcomeChecks, type OutcomeBatch } from './outcome-checks.ts'
+import {
+  createOutcomeChecks,
+  OUTCOME_QUERIES,
+  OUTCOME_SELECT,
+  type OutcomeBatch,
+} from './outcome-checks.ts'
 import type { EventFilter, LedgerMaintenance, LedgerReader } from './port.ts'
 import { indexTaskPrs } from './pr-index.ts'
 import {
@@ -1074,9 +1079,6 @@ interface OutcomeDbRow {
   fixed_json: string
   judged_json: string | null
 }
-
-const OUTCOME_SELECT = `SELECT record, workspace, decision, state, judge_on, digest, fixed_seq,
-  judged_seq, fixed_json, judged_json FROM outcomes`
 
 function rowToOutcome(r: OutcomeDbRow): OutcomeRecord {
   return {
@@ -4119,9 +4121,7 @@ function createStore(
       ).map(rowToOutcome)
     },
     pendingOutcomes() {
-      return all<OutcomeDbRow>(
-        `${OUTCOME_SELECT} WHERE state = 'pending' ORDER BY judge_on, workspace, decision`,
-      ).map(rowToOutcome)
+      return all<OutcomeDbRow>(OUTCOME_QUERIES.pending).map(rowToOutcome)
     },
     talliesOf: (record) => outcomeChecks.talliesOf(record),
     fixedDigests(workspace, decision) {
