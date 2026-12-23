@@ -19,7 +19,6 @@ import {
   parseYaml,
   principalFile,
   principalId,
-  type ReplyEscalationReason,
   readRegularFile,
   resolveInboxLevel,
   type TaskStatus,
@@ -331,14 +330,6 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     return r.ok
   }
 
-  const latestBlocked = (taskId: string): EventOf<'task.blocked'> | null => {
-    const events = ledger.taskEvents(taskId)
-    for (let i = events.length - 1; i >= 0; i--) {
-      const e = events[i]
-      if (e?.type === 'task.blocked') return e
-    }
-    return null
-  }
   /** 任务最近一次让它停下来等人的事件（卡住或领取到期）。 */
   const latestHold = (taskId: string): HoldEvent | null => {
     const events = ledger.taskEvents(taskId)
@@ -447,13 +438,8 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     else onClaimExpired(e)
   }
 
-  /** 条目标题：委托给 supervisor 期间加上"supervisor 处理中"（D15）。 */
-  const delegatedNow = (task: TaskView, blockSeq: number) =>
-    ledger.activeDelegation(task.id)?.block_seq === blockSeq
-
   function blockedDraft(task: TaskView, e: EventOf<'task.blocked'>): EventInput {
     const p = e.payload
-    const title = blockedTitle(task, p.reason)
     return {
       type: 'inbox.item_created',
       task_id: task.id,
@@ -468,7 +454,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         source: 'task',
         source_ref: task.id,
         reason: p.reason,
-        title: delegatedNow(task, e.seq) ? delegatedTitle(title) : title,
+        title: blockedTitle(task, p.reason),
         body: blockedBody(blockedText(p, task.contract.kind), p.tail),
         ...(p.reason === 'question' && p.question
           ? { options: p.question.options.map((option) => option.label) }
@@ -581,21 +567,6 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     const task = ledger.getTask(e.task_id ?? '')
     const itemId = `reply.${e.payload.reply_id}`
     if (!task) return
-    const blocked = latestBlocked(task.id)
-    const reply = ledger
-      .taskEvents(task.id)
-      .find(
-        (event) => event.type === 'task.replied' && event.payload.reply_id === e.payload.reply_id,
-      )
-    // 只恢复这条 supervisor 回复所属的当前卡住；旧回复拒收通知不改新回合的标题。
-    if (
-      blocked &&
-      reply?.actor === 'supervisor' &&
-      reply.seq > blocked.seq &&
-      !delegatedNow(task, blocked.seq)
-    ) {
-      restoreDelegatedTitle(task.id)
-    }
     if (ledger.getInboxItem(itemId)) return
     write({
       type: 'inbox.item_created',
@@ -735,7 +706,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
               ),
             }
           : {}),
-        // supervisor 代回复不是收件箱渠道：关闭记录只留 cause_actor（supervisor），不写 via。
+        // 类型里还留着 supervisor 这个回复来源，它不是收件箱渠道，不写 via。
         ...(via && via !== 'supervisor' ? { via } : {}),
       }),
       ...(e.type === 'task.done' ||
@@ -801,83 +772,6 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
           INBOX_BODY_MAX,
         ),
       },
-    })
-  }
-
-  /**
-   * 代回复委托（D15）：委托开始时条目标题标"supervisor 处理中"；委托结束（转交）时恢复标题，
-   * 由 supervisor、超时或唤醒问题转交的在正文末尾注明原因（转交说明来自 supervisor，只给用户看）。
-   * 按目标内容比较后再写，重放同一事件不会重复修改。
-   */
-  function onDelegation(e: EventOf<'task.reply_delegated'> | EventOf<'task.reply_escalated'>) {
-    const task = ledger.getTask(e.task_id ?? '')
-    if (!task) return
-    const blockSeq = e.payload.block_seq
-    const item = ledger.getInboxItem(blockedItemId(blockSeq))
-    if (item?.state !== 'open') return
-    const blocked = ledger.taskEvents(task.id).find((x) => x.seq === blockSeq)
-    if (blocked?.type !== 'task.blocked') return
-    const base = blockedTitle(task, blocked.payload.reason)
-    let title = base
-    let body = item.body
-    if (e.type === 'task.reply_delegated') {
-      title = delegatedNow(task, blockSeq) ? delegatedTitle(base) : base
-    } else if (e.payload.reason === 'observe') {
-      // observe（D10）：附上 supervisor 会怎么做；判断只在用户可见的条目里，不送达 worker。
-      const observed = ledger
-        .eventsByPayload('task.reply_observed', 'task_id', task.id)
-        .findLast(
-          (x) =>
-            x.type === 'task.reply_observed' && x.payload.block_seq === blockSeq && x.seq < e.seq,
-        )
-      const line =
-        observed?.type === 'task.reply_observed'
-          ? observeLine(observed.payload)
-          : `${OBSERVE_LINE_PREFIX}（判断记录缺失）`
-      const original = blockedBody(
-        blockedText(blocked.payload, task.contract.kind),
-        blocked.payload.tail,
-      )
-      body = clipText(`${line}\n\n${original}`, INBOX_BODY_MAX)
-    } else if (e.payload.reason !== 'user_replied' && e.payload.reason !== 'user_dismissed') {
-      const line = clipText(
-        `supervisor 未代为处理，已转交给你：${ESCALATION_LABEL[e.payload.reason]}${
-          e.payload.note ? `（${e.payload.note}）` : ''
-        }`,
-        600,
-      )
-      const original = blockedBody(
-        blockedText(blocked.payload, task.contract.kind),
-        blocked.payload.tail,
-      )
-      body = clipText(`${line}\n\n${original}`, INBOX_BODY_MAX)
-    }
-    if (title === item.title && body === item.body) return
-    write({
-      type: 'inbox.item_updated',
-      task_id: task.id,
-      workspace: task.workspace,
-      payload: {
-        item_id: item.id,
-        ...(title === item.title ? {} : { title }),
-        ...(body === item.body ? {} : { body }),
-      },
-    })
-  }
-
-  /** 委托隐式结束（请求取消或当前回复拒收）：去掉"supervisor 处理中"。 */
-  function restoreDelegatedTitle(taskId: string) {
-    const task = ledger.getTask(taskId)
-    if (task?.status !== 'blocked') return
-    const blocked = latestBlocked(task.id)
-    if (!blocked) return
-    const item = ledger.getInboxItem(blockedItemId(blocked.seq))
-    if (item?.state !== 'open' || !item.title.startsWith(DELEGATED_TITLE_PREFIX)) return
-    write({
-      type: 'inbox.item_updated',
-      task_id: task.id,
-      workspace: task.workspace,
-      payload: { item_id: item.id, title: blockedTitle(task, blocked.payload.reason) },
     })
   }
 
@@ -1060,9 +954,6 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
       else if (e.type === 'task.out_of_band') onOutOfBand(e)
       else if (e.type === 'policy.decided') onPolicyDecided(e)
       else if (e.type === 'task.policy_changed') onTaskPolicyChanged(e)
-      else if (e.type === 'task.reply_delegated' || e.type === 'task.reply_escalated') {
-        onDelegation(e)
-      } else if (e.type === 'task.cancel_requested') restoreDelegatedTitle(e.task_id ?? '')
       else {
         const reason = CLOSING[e.type]
         if (reason !== undefined) onTaskLeft(e, reason)
@@ -1231,16 +1122,6 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
   }
 }
 
-/** observe 模式下条目正文第一段的前缀（D10）；渠道渲染据此附上这一行。 */
-export const OBSERVE_LINE_PREFIX = '【observe】supervisor 会：'
-
-const OBSERVE_DECISION_LABEL = {
-  approve: '批准',
-  deny: '拒绝',
-  answer: '回答',
-  escalate: '转交给你',
-} as const
-
 /**
  * 只给本人看的条目（add-decision-outcomes D8）：成效来源（`oc.`、`ocx.`）的条目，本人以外的身份
  * 列表里没有、操作时按不存在处理。
@@ -1249,49 +1130,11 @@ export const ownerOnlyInboxItem = (item: Pick<InboxItemView, 'source'>): boolean
   item.source === 'outcome'
 
 /**
- * 去掉条目正文里只给本人看的部分，本人以外的调用方（降级身份、任务绑定、supervisor 唤醒）读收件箱时用：
- * - 开头的 observe 行（D10）：只看到条目标题与原卡住说明；
- * - 日报条目末尾的成效一段（add-decision-outcomes D8）。
+ * 去掉条目正文里只给本人看的部分，本人以外的调用方（降级身份、任务绑定）读收件箱时用：
+ * 日报条目末尾的成效一段（add-decision-outcomes D8）。
  */
 export function stripOwnerOnly(body: string, report: boolean): string {
-  let out = body
-  if (out.startsWith(OBSERVE_LINE_PREFIX)) {
-    const cut = out.indexOf('\n\n')
-    out = cut === -1 ? '' : out.slice(cut + 2)
-  }
-  return report ? withoutReportOutcomes(out) : out
-}
-
-/** "【observe】supervisor 会：批准（理由）"——一行，最多 600 字符。 */
-export function observeLine(p: {
-  decision: keyof typeof OBSERVE_DECISION_LABEL
-  text?: string | undefined
-  reason: string
-}): string {
-  const flat = (s: string) => s.replace(/\s+/g, ' ').trim()
-  const answer = p.decision === 'answer' && p.text ? `「${flat(p.text)}」` : ''
-  return clipText(
-    `${OBSERVE_LINE_PREFIX}${OBSERVE_DECISION_LABEL[p.decision]}${answer}（${flat(p.reason)}）`,
-    600,
-  )
-}
-
-/** 委托给 supervisor 期间的条目标题前缀（D15 "supervisor 处理中"）。 */
-export const DELEGATED_TITLE_PREFIX = '【supervisor 处理中】'
-const delegatedTitle = (title: string) =>
-  clipText(`${DELEGATED_TITLE_PREFIX}${title}`, INBOX_TITLE_MAX)
-
-const ESCALATION_LABEL: Record<ReplyEscalationReason, string> = {
-  supervisor: 'supervisor 判断需要你来决定',
-  timeout: 'supervisor 超时未回复',
-  policy_changed: '代批依据的策略规则已删除或修改',
-  wake_unavailable: 'supervisor 无法开始处理',
-  wake_failed: 'supervisor 处理失败',
-  wake_ended: 'supervisor 结束时没有回复',
-  user_dismissed: '你忽略了该条目',
-  user_replied: '你已回复',
-  observe: '该项处于 observe 模式，supervisor 的判断只记录、未送达',
-  config_unavailable: '回复时无法读取 workspace 配置，supervisor 的判断未送达',
+  return report ? withoutReportOutcomes(body) : body
 }
 
 /** 试单里的条目标题前缀（add-role-claims D13）：一眼和正常任务的提醒分开。 */

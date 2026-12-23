@@ -127,7 +127,7 @@ export function createItem(
   ledger: LedgerStore,
   id: string,
   level: InboxLevel,
-  o: { source?: 'task' | 'proposal' | 'policy' | 'supervisor'; actions?: InboxItemAction[] } = {},
+  o: { source?: 'task' | 'proposal' | 'policy' | 'decision'; actions?: InboxItemAction[] } = {},
 ) {
   return must(
     ledger.append(
@@ -136,7 +136,7 @@ export function createItem(
         payload: {
           item_id: id,
           level,
-          source: o.source ?? 'supervisor',
+          source: o.source ?? 'decision',
           source_ref: id,
           title: `条目 ${id}`,
           body: '需要你看一下',

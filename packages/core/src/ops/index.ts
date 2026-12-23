@@ -54,14 +54,6 @@ import {
   taskProposeOp,
 } from './suggestions.ts'
 import {
-  askUserOp,
-  decisionReviewOp,
-  patrolReportOp,
-  prMergeRequestOp,
-  supervisorTaskProposeOp,
-  taskRespondOp,
-} from './supervisor.ts'
-import {
   taskCancelOp,
   taskCreateOp,
   taskListOp,
@@ -88,7 +80,6 @@ export * from './roles.ts'
 export * from './search.ts'
 export * from './sources.ts'
 export * from './suggestions.ts'
-export * from './supervisor.ts'
 export * from './tasks.ts'
 export * from './workspace.ts'
 
@@ -127,12 +118,6 @@ export const operations = [
   wsResourcesOp,
   resourceTransferOp,
   wsBriefOp,
-  askUserOp,
-  supervisorTaskProposeOp,
-  decisionReviewOp,
-  patrolReportOp,
-  prMergeRequestOp,
-  taskRespondOp,
   roleListOp,
   roleShowOp,
   roleAddOp,

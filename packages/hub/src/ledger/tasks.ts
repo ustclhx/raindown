@@ -92,12 +92,6 @@ import {
 } from '../delivery/service.ts'
 import { auditRules } from '../policy/service.ts'
 import { redactDeep } from '../secrets/redactor.ts'
-import {
-  observeAutonomous,
-  prSourcedTask,
-  prSourcedWake,
-  recordObservedAction,
-} from '../supervisor/observe.ts'
 import { observationBriefInput, type SampleAccess } from './observation-brief.ts'
 import type { EventInput, LedgerStore, TaskListFilter, WakeRecord } from './store.ts'
 import {
@@ -841,7 +835,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           return fail(
             'failure',
             'reserved_idempotency_key',
-            '幂等键前缀 supervisor:、task-proposal:、merge:、role: 保留给中枢内部（唤醒任务、接受任务提案、merger 任务、角色建的任务）',
+            '幂等键前缀 supervisor:、task-proposal:、merge:、role: 保留给中枢内部，请换一个前缀',
             { field: 'idempotency_key' },
           )
         }
@@ -896,18 +890,17 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       // 角色文件有错时也不放过）；merge 类只能由 hub 与 user 建（D10）。非 user 身份带 verify 至少是 write。
       const kind = taskKind(role, contract, { actor: opts.actor })
       if (!isHub && (kind === 'supervisor' || contract.role.toLowerCase() === SUPERVISOR_ACTOR)) {
-        return fail(
-          'failure',
-          'role_not_allowed',
-          `supervisor 唤醒任务只能由中枢创建；要手动唤醒请用 raindown supervisor wake <ws> [<说明>]`,
-          { field: 'role', role: contract.role, actor: opts.actor },
-        )
+        return fail('failure', 'role_not_allowed', `执行配置 ${contract.role} 只能由中枢使用`, {
+          field: 'role',
+          role: contract.role,
+          actor: opts.actor,
+        })
       }
       if (kind === 'merge' && !isHub && !isUser) {
         return fail(
           'failure',
           'role_not_allowed',
-          `合并类任务（执行配置 ${contract.role}）只能由用户或中枢创建；supervisor 请用 pr_merge_request`,
+          `合并类任务（执行配置 ${contract.role}）只能由用户或中枢创建`,
           { field: 'role', role: contract.role, actor: opts.actor },
         )
       }
@@ -999,15 +992,12 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
             { field: 'parent', wake: callerWake.task_id },
           )
         }
-        // D5 第 2 步：autonomous 唤醒与 PR 来源唤醒不能直接建写类任务（含带 verify 的任务），只能提案。
-        if (
-          kind === 'write' &&
-          (callerWake.origin === 'autonomous' || prSourcedWake(ledger, callerWake.task_id))
-        ) {
+        // D5 第 2 步：autonomous 唤醒不能直接建写类任务（含带 verify 的任务）。
+        if (kind === 'write' && callerWake.origin === 'autonomous') {
           return fail(
             'failure',
             'proposal_required',
-            `巡检、回看等自发工作不能直接建写类任务（执行配置 ${contract.role}${contract.verify?.length ? '，带验收命令' : ''}），请用 supervisor_task_propose 提交任务提案`,
+            `巡检、回看等自发工作不能直接建写类任务（执行配置 ${contract.role}${contract.verify?.length ? '，带验收命令' : ''}），请交给用户来建`,
             { field: 'role', role: contract.role, kind },
           )
         }
@@ -1298,16 +1288,6 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         ...(provenanceWake ? { wake_task: provenanceWake.task_id } : {}),
         ...(instructionSeq === undefined ? {} : { instruction_seq: instructionSeq }),
         ...(instructionNote ? { instruction_note: instructionNote } : {}),
-        // PR 来源的污染：调用方唤醒为 PR 来源，或来源 / 父任务带标记时向下传递（中枢计算，调用方不能提供）。
-        // 用户接受提案不清除污染：提案的唤醒（provenanceWake）为 PR 来源时同样标记。
-        ...((callerWake && prSourcedWake(ledger, callerWake.task_id)) ||
-        prSourcedWake(ledger, provenanceWake?.task_id) ||
-        prSourcedWake(ledger, contract.parent) ||
-        prSourcedTask(ledger, source) ||
-        prSourcedTask(ledger, contract.parent ? ledger.getTask(contract.parent) : null)
-          ? // 以上每项只读一层已固化的标记（见 observe.ts），不递归重算。
-            { pr_sourced: true as const }
-          : {}),
         policy_version: policy.version,
         matched_rules: auditRules(creationDecision.matched_rules),
       }
@@ -1318,26 +1298,6 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       if (raced.data) return ok({ task: raced.data, created: false })
       const late = checkLimits()
       if (!late.ok) return late
-      // observe（D10）：autonomous 唤醒建任务只记录为 supervisor.observed_action，不执行。核对全部通过后才记录，
-      // 记录的是"本会执行"的动作；workspace 已在唤醒分支中读取（这里没有 await）。
-      if (
-        callerWake &&
-        observeAutonomous(
-          callerWake.origin,
-          (workspace as WorkspaceInfo | null)?.supervisor,
-          callerWake.source,
-        )
-      ) {
-        // 结构化字段在前、目标放最后：摘要截断时优先保留角色、执行器与仓库。
-        const { idempotency_key: _key, goal, ...shown } = contract
-        return recordObservedAction(ledger, {
-          workspace: contract.workspace,
-          wake_task_id: callerWake.task_id,
-          action: 'task_create',
-          args: { ...shown, goal },
-          limit: limits.tasks_per_wake,
-        })
-      }
       const parentNow = parent ? ledger.getTask(parent.id) : null
       const origin = computeOrigin(
         opts.origin,
@@ -1605,7 +1565,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         if (ledger.getTask(id)?.contract.kind === 'delivery') {
           return actorPolicy(deliveryCaller(opts), '重试交付任务') as Result<never>
         }
-        return fail('failure', 'role_not_allowed', '只有用户或有效唤醒中的 supervisor 可以重试任务')
+        return fail('failure', 'role_not_allowed', '只有本人可以重试任务')
       }
       if (opts.wake && opts.actor !== SUPERVISOR_ACTOR) {
         return fail('failure', 'actor_mismatch', '唤醒绑定只能用于 supervisor 身份')
@@ -1619,7 +1579,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         return fail(
           'usage',
           'invalid_arguments',
-          '重试理由 reason 必须为非空且不超过 8192 字符的文字；supervisor 必填',
+          '重试理由 reason 必须为非空且不超过 8192 字符的文字',
           {
             field: 'reason',
           },
@@ -1672,15 +1632,8 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         if (kind === 'merge' || kind === 'supervisor') {
           return fail('failure', 'role_not_allowed', `supervisor 不能重试 ${kind} 类任务`)
         }
-        if (
-          kind === 'write' &&
-          (wake.origin === 'autonomous' || prSourcedWake(ledger, wake.task_id))
-        ) {
-          return fail(
-            'failure',
-            'proposal_required',
-            '自发唤醒与 PR 评论引起的唤醒不能直接重试写类任务，请提交任务提案',
-          )
+        if (kind === 'write' && wake.origin === 'autonomous') {
+          return fail('failure', 'proposal_required', '自发唤醒不能直接重试写类任务')
         }
         // 任务必须确实源自本 workspace 的普通唤醒；后续唤醒可以恢复前代唤醒的子孙任务。
         // origin 由中枢固化，不能只凭用户可填写的 parent 借任意任务进入唤醒链。
@@ -1750,10 +1703,6 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
               requested_by: opts.actor,
               policy_version: policy.version,
               ...(reason === undefined ? {} : { retry_reason: reason, note: reason }),
-              // PR 来源唤醒的重试：污染随任务保留（中枢计算）。
-              ...(opts.wake && prSourcedWake(ledger, opts.wake.task_id)
-                ? { pr_sourced: true as const }
-                : {}),
             },
           },
         ],

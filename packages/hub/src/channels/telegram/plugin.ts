@@ -3,7 +3,6 @@ import {
   chatDigest,
   type Result,
   redactSecrets,
-  type SupervisorWakeData,
   type TelegramBinding,
   type TelegramChannelConfig,
 } from '@raindown/core'
@@ -55,9 +54,8 @@ import { botIdOf, loadTelegramState, saveTelegramState } from './state.ts'
  *   能申请绑定码是已知边界，所以改绑一定通知原 chat；
  * - bot token 只存在于内存中的 API 客户端里，错误信息与日志都去掉了 token（见 api.ts）；
  * - 外发的所有文字都经过 `redact`（默认 core 的 `redactSecrets`）再 HTML 转义；
- * - 入站的文字（回复、`/capture`、`/ask`）也先经过 `redact`（名单 + 正则）再交给收件箱、raw 与账本：
- *   用户在手机上粘贴的密钥不会原样写进 git 或账本；`/ask` 拒绝转发来的消息与经 inline bot 发出的消息，
- *   指令必须是用户本人直接输入的。
+ * - 入站的文字（回复、`/capture`）也先经过 `redact`（名单 + 正则）再交给收件箱、raw 与账本：
+ *   用户在手机上粘贴的密钥不会原样写进 git 或账本。
  *
  * **token 泄露的迹象**（状态的 `warning`）：getUpdates 返回 409（另一个 getUpdates 在运行，或 bot 被设置了
  * webhook）、启动时 getWebhookInfo 发现 webhook，都说明可能有人在使用同一个 token。只告警，不自动删除
@@ -103,8 +101,6 @@ export interface TelegramDeps {
   status: () => TelegramStatusSnapshot
   /** `/capture`：以 user 身份随手记，来源 telegram。 */
   capture: (text: string) => Promise<Result<{ file: string }>>
-  /** `/ask`：写入 `user.instruction` 并调度 supervisor 唤醒（add-m1-supervisor 3.4）。 */
-  ask: (workspace: string, text: string) => Promise<Result<SupervisorWakeData>>
   /** 测试注入：替换 fetch（默认按代理配置构造）。 */
   fetch?: OutboundFetch
   /** 测试注入：指向假的 Telegram 服务。 */
@@ -132,13 +128,6 @@ const defaultSleep = (ms: number, signal: AbortSignal) =>
     }
     signal.addEventListener('abort', done)
   })
-
-/** 转发来的消息、经 inline bot 发出的消息：不是用户本人直接输入的。 */
-const isForwarded = (m: TelegramMessage) =>
-  m.forward_origin !== undefined ||
-  m.forward_from !== undefined ||
-  m.forward_date !== undefined ||
-  m.via_bot !== undefined
 
 const bindingOf = (c: TelegramChannelConfig | undefined): TelegramBinding | null =>
   c?.chat_id !== undefined && c.user_id !== undefined
@@ -686,38 +675,10 @@ export class TelegramChannel implements ChannelPlugin {
           m.message_id,
         )
       }
-      case 'ask': {
-        if (isForwarded(m)) return this.reply(chatId, '请直接输入指令，不要转发', m.message_id)
-        const match = /^(\S+)\s+([\s\S]+)$/.exec(c.args)
-        if (!match?.[1] || !match[2]?.trim()) {
-          return this.reply(
-            chatId,
-            '用法：/ask <workspace> <内容>，例如 /ask ws/product 看看昨天的部署',
-          )
-        }
-        const ws = match[1].startsWith('ws/') ? match[1] : `ws/${match[1]}`
-        const r = await this.deps.ask(ws, this.redact(match[2].trim()))
-        return this.reply(chatId, askReplyText(r), m.message_id)
-      }
       default:
         return this.reply(chatId, HELP_TEXT)
     }
   }
-}
-
-/** `/ask` 的回复：唤醒任务编号、排队说明或未启用（telegram-channel "/ask 唤醒 supervisor"）。 */
-export function askReplyText(r: Result<SupervisorWakeData>): string {
-  if (!r.ok) {
-    return r.error.code === 'supervisor_disabled'
-      ? `该 workspace 未启用 supervisor：${r.error.message}`
-      : `没有记录：${r.error.message}`
-  }
-  const d = r.data
-  if (d.state === 'started' && d.wake) return `已唤醒 supervisor，任务 ${d.wake.task_id}`
-  if (d.reason === 'busy') {
-    return `已排队，前面有一次唤醒在运行${d.running ? `（${d.running.task_id}）` : ''}`
-  }
-  return d.message
 }
 
 /** 注册 Telegram 渠道：`config` 是 channels.yaml 的 telegram 段，`bot_token` 是 `secret://` 引用。 */

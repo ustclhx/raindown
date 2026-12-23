@@ -13,8 +13,6 @@ import { createTaskRoutes } from '../src/ledger/routes.ts'
 import { createTaskService, type WorkspaceInfo } from '../src/ledger/tasks.ts'
 import { createNodeService } from '../src/nodes/service.ts'
 import { createPrPassthrough } from '../src/pr/passthrough.ts'
-import { prSourcedTask } from '../src/supervisor/observe.ts'
-import { WakeProjection } from '../src/supervisor/projection.ts'
 import { createWorkerReportRoutes } from '../src/worker-report/routes.ts'
 import { anyRole, contractInput, must, tempLedger, WS } from './ledger-helpers.ts'
 import { FakeClock } from './server-fixtures.ts'
@@ -165,14 +163,6 @@ async function setup(o: Options = {}) {
     return e
   }
   const types = (id: string) => ledger.taskEvents(id).map((e) => e.type)
-  const wakeQueue = () => {
-    const projection = new WakeProjection({ item: () => null })
-    for (const e of ledger.eventsAfter(0, {}, 100_000)) projection.apply(e)
-    // supervisor 链上任务结束本来就会唤醒（与 PR 无关）；这里只看 PR 引起的唤醒。
-    expect(projection.pending(WS, 'autonomous').filter((q) => q.type.startsWith('pr.'))).toEqual([])
-    expect(projection.pending(WS, 'reply')).toEqual([])
-    return projection.pending(WS, 'instruction').filter((q) => q.type !== 'task.done')
-  }
   const wakeRequests = () =>
     ledger.eventsAfter(0, {}, 100_000).filter((e) => e.type === 'pr.wake_requested')
   const prItems = () =>
@@ -193,13 +183,12 @@ async function setup(o: Options = {}) {
     finish,
     comment,
     types,
-    wakeQueue,
     wakeRequests,
   }
 }
 
-describe('直通不唤醒 supervisor', () => {
-  test('CI 失败：失败摘要作为输入送到该任务，supervisor 不被唤醒', async () => {
+describe('直通不请求唤醒', () => {
+  test('CI 失败：失败摘要作为输入送到该任务，不请求唤醒', async () => {
     const s = await setup()
     const id = s.create('supervisor')
     const lease = await s.acquire()
@@ -218,10 +207,9 @@ describe('直通不唤醒 supervisor', () => {
     expect(renewed.inputs[0]?.text).toContain('2 个测试失败')
     expect(s.prItems()).toEqual([])
     expect(s.wakeRequests()).toEqual([])
-    expect(s.wakeQueue()).toEqual([])
   })
 
-  test('审查 changes_requested（名单内审查者）：送到运行中的任务，不唤醒 supervisor', async () => {
+  test('审查 changes_requested（名单内审查者）：送到运行中的任务，不请求唤醒', async () => {
     const s = await setup()
     const id = s.create('supervisor')
     await s.acquire()
@@ -232,12 +220,11 @@ describe('直通不唤醒 supervisor', () => {
     })
     expect(s.types(id).filter((t) => t === 'task.input_added')).toHaveLength(1)
     expect(s.wakeRequests()).toEqual([])
-    expect(s.wakeQueue()).toEqual([])
   })
 })
 
 describe('陌生人在公开仓库评论', () => {
-  test('已结束的任务不恢复，supervisor 不被唤醒；运行中的任务收到的内容标明为不可信', async () => {
+  test('已结束的任务不恢复；运行中的任务收到的内容标明为不可信', async () => {
     const s = await setup()
     const done = s.create('supervisor')
     const doneLease = await s.acquire()
@@ -248,7 +235,6 @@ describe('陌生人在公开仓库评论', () => {
     expect(s.ledger.getTask(done)?.status).toBe('done')
     expect(s.types(done)).not.toContain('task.input_added')
     expect(s.wakeRequests()).toEqual([])
-    expect(s.wakeQueue()).toEqual([])
     expect(s.ledger.listInboxItems({ state: 'open' })).toEqual([])
     const [input] = must(s.service.renew(lease.lease_id, { lease_token: lease.lease_token })).inputs
     expect(input?.pr_event_seq).toBe(stranger.seq)
@@ -389,8 +375,6 @@ describe('已结束任务因名单内用户评论恢复', () => {
       actor: 'hub',
       payload: { reason: 'input', pr_event_seq: c.seq, pr_sourced: true },
     })
-    // 因 PR 评论恢复的任务带 PR 来源污染：下游不自动合并。
-    expect(prSourcedTask(s.ledger, s.ledger.getTask(id))).toBe(true)
     // 直通只是上下文：授权依据与合同都不变。
     expect(task?.mandate).toEqual(before?.mandate)
     expect(task?.contract).toEqual(before?.contract)
@@ -578,7 +562,6 @@ describe('交回', () => {
     expect((await handback('再交一次')).ok).toBe(true)
     expect(s.prItems()).toEqual([])
     expect(s.wakeRequests()).toEqual([])
-    expect(s.wakeQueue()).toEqual([])
   })
 
   test('名单外用户、机器人的内容与本任务没收到的事件都不能交回', async () => {

@@ -258,98 +258,6 @@ test('删除命中规则只通知 running、verifying、blocked 的受影响任�
   expect(store.getTask('t-unaffected')?.status).toBe('running')
 })
 
-test('进行中的 approval 委托依赖规则删除后转交用户，收件箱恢复可处理条目', async () => {
-  const { service, store, write } = await setup()
-  must(await service.load())
-  const reactor = createInboxReactor({ ledger: store })
-  reactor.start()
-  cleanups.push(() => reactor.stop())
-  createTask(store, 't-approval', 'running', [])
-  const base = { task_id: 't-approval', workspace: WS }
-  const decision = must(
-    store.append(
-      {
-        ...base,
-        type: 'policy.decided',
-        payload: {
-          task_id: base.task_id,
-          policy_version: service.version(),
-          request: { tool: 'Bash', command: 'bun test', actions: ['tool:Bash'] },
-          level: 'supervisor',
-          matched_rules: auditRules([rule]),
-          actions: [],
-        },
-      },
-      { actor: 'policy' },
-    ),
-  )
-  const blocked = must(
-    store.append(
-      {
-        ...base,
-        type: 'task.blocked',
-        payload: {
-          reason: 'awaiting_approval',
-          message: '等待测试授权',
-          lease_held: true,
-          decision_id: decision.seq,
-          request: { tool: 'Bash', command: 'bun test', reason: '运行测试' },
-        },
-      },
-      { actor: 'node:n1' },
-    ),
-  )
-  must(
-    store.append(
-      {
-        ...base,
-        type: 'task.reply_delegated',
-        payload: {
-          task_id: base.task_id,
-          block_seq: blocked.seq,
-          kind: 'awaiting_approval',
-          decision_id: decision.seq,
-          deadline: '2026-11-06T01:00:00Z',
-        },
-      },
-      sys,
-    ),
-  )
-  await reactor.idle()
-  expect(store.getInboxItem(`blk.${blocked.seq}`)?.title).toContain('supervisor')
-  expect(store.activeDelegation(base.task_id)).not.toBeNull()
-  const seq = store.seq()
-  write([])
-  must(await service.load())
-  await reactor.idle()
-  const events = store.eventsAfter(seq).filter((event) => !event.type.startsWith('inbox.'))
-  expect(events.map((event) => event.type)).toEqual([
-    'policy.changed',
-    'task.policy_changed',
-    'task.reply_escalated',
-  ])
-  expect(events[2]).toMatchObject({
-    task_id: base.task_id,
-    payload: {
-      block_seq: blocked.seq,
-      reason: 'policy_changed',
-      policy_version: policyVersion([rule]),
-      to_version: policyVersion([]),
-    },
-  })
-  expect(store.activeDelegation(base.task_id)).toBeNull()
-  expect(store.getTask(base.task_id)?.status).toBe('blocked')
-  expect(store.getInboxItem(`blk.${blocked.seq}`)).toMatchObject({
-    state: 'open',
-    actions: ['approve', 'deny', 'reply'],
-  })
-  expect(store.getInboxItem(`blk.${blocked.seq}`)?.title).not.toContain('supervisor')
-  expect(store.getInboxItem(`blk.${blocked.seq}`)?.body).toContain('已转交给你')
-  expect(store.listInboxItems({ state: 'open' }).some((item) => item.source === 'policy')).toBe(
-    true,
-  )
-})
-
 test('全局变化追加失败不推进基线，重试记录同一变化及任务通知', async () => {
   const { service, store, create, baseline, write } = await setup()
   must(await service.load())
@@ -529,67 +437,6 @@ function delegateApproval(store: LedgerStore, id: string, version: string, lease
   return { ...base, block_seq: blocked.seq }
 }
 
-test('审查2：新增同范围更保守规则，即使原规则未删除也结束已有代批', async () => {
-  const { store, service, write } = await setup()
-  must(await service.load())
-  const base = delegateApproval(store, 't-stricter', service.version())
-  write([rule.rule, { ...rule.rule, level: 'draft-approve' }])
-  const loaded = must(await service.load())
-  expect(store.activeDelegation(base.task_id)).toBeNull()
-  expect(store.taskEvents(base.task_id).at(-1)).toMatchObject({
-    type: 'task.reply_escalated',
-    payload: {
-      reason: 'policy_changed',
-      policy_version: policyVersion([rule]),
-      to_version: loaded.version,
-    },
-  })
-  expect(store.taskEvents(base.task_id).some((event) => event.type === 'task.policy_changed')).toBe(
-    true,
-  )
-})
-
-test('审查3：待送达的supervisor批准因规则删除或新增限制被撤回，保持卡住并转交用户', async () => {
-  for (const change of ['removed', 'restricted']) {
-    const { store, service, write } = await setup()
-    must(await service.load())
-    const base = delegateApproval(store, `t-pending-${change}`, service.version())
-    const replyId = `r-${change}`
-    must(
-      store.append(
-        {
-          task_id: base.task_id,
-          workspace: WS,
-          type: 'task.replied',
-          payload: {
-            reply_id: replyId,
-            kind: 'approve',
-            via: 'supervisor',
-            reason: '批准测试',
-            policy_version: service.version(),
-          },
-        },
-        { actor: 'supervisor' },
-      ),
-    )
-    write(change === 'removed' ? [] : [rule.rule, { ...rule.rule, level: 'draft-approve' }])
-    const loaded = must(await service.load())
-    expect(store.getReply(replyId)?.state).toBe('dropped')
-    expect(store.pendingReply(base.task_id)).toBeNull()
-    expect(store.activeDelegation(base.task_id)).toBeNull()
-    expect(store.getTask(base.task_id)?.status).toBe('blocked')
-    expect(store.taskEvents(base.task_id).at(-1)).toMatchObject({
-      type: 'task.reply_escalated',
-      payload: {
-        reason: 'policy_changed',
-        dropped_reply_id: replyId,
-        policy_version: policyVersion([rule]),
-        to_version: loaded.version,
-      },
-    })
-  }
-})
-
 function recordDeliveryTracking(store: LedgerStore, version: string) {
   const id = 't-delivery-boundary'
   delegateApproval(store, id, version)
@@ -617,11 +464,10 @@ function recordDeliveryTracking(store: LedgerStore, version: string) {
   )
 }
 
-async function pendingApproval(id: string, trackDeliveryFirst = false) {
+async function pendingApproval(id: string) {
   const context = await setup()
   const { store, service, clock } = context
   must(await service.load())
-  if (trackDeliveryFirst) recordDeliveryTracking(store, service.version())
   const token = 'test-policy-approval-lease-token-0001'
   const base = delegateApproval(store, id, service.version(), token)
   const replyId = `r-${id}`
@@ -657,74 +503,95 @@ async function pendingApproval(id: string, trackDeliveryFirst = false) {
   }
 }
 
-test('批准经续约交给节点后持久记录交付边界，策略撤回保留pending且送达确认可恢复运行', async () => {
-  const c = await pendingApproval('t-fetched')
+/** 本人的批准，等着随续约交给节点。 */
+async function userApproval(id: string) {
+  const context = await setup([otherRule])
+  const { store, service, clock } = context
+  must(await service.load())
+  const leaseToken = 'test-user-approval-lease-token-0001'
+  createTask(store, id, 'running', [otherRule], leaseToken)
+  const base = { task_id: id, workspace: WS }
+  const blocked = must(
+    store.append(
+      {
+        ...base,
+        type: 'task.blocked',
+        payload: {
+          reason: 'awaiting_approval',
+          message: '等待测试授权',
+          lease_held: true,
+          request: { tool: 'Bash', command: 'bun test', reason: '测试' },
+        },
+      },
+      { actor: 'node:n1' },
+    ),
+  )
+  const replyId = `r-${id}`
+  must(
+    store.append(
+      { ...base, type: 'task.replied', payload: { reply_id: replyId, kind: 'approve' } },
+      { actor: 'user' },
+    ),
+  )
+  const nodes = (ledger: LedgerStore = store) => {
+    const node = createNodeService({ ledger, clock, leaseTtlS: 60, leaseWaitMaxS: 0 })
+    cleanups.push(() => node.close())
+    return node
+  }
+  return {
+    ...context,
+    ...base,
+    block_seq: blocked.seq,
+    replyId,
+    nodes,
+    leaseId: `l-${id}-1`,
+    leaseToken,
+  }
+}
+
+test('本人的批准经续约交给节点后只记一次交付；策略变化不撤回它，送达确认后恢复运行', async () => {
+  const c = await userApproval('t-fetched')
   const node = c.nodes()
-  const reactor = createInboxReactor({ ledger: c.store })
-  reactor.start()
-  cleanups.push(() => reactor.stop())
   const renew = () => must(node.renew(c.leaseId, { lease_token: c.leaseToken }))
   expect(renew().reply).toMatchObject({ reply_id: c.replyId, block_seq: c.block_seq })
   expect(renew().reply?.reply_id).toBe(c.replyId)
-  const fetched = c.store
-    .taskEvents(c.task_id)
-    .filter((event) => event.type === 'task.reply_fetched')
-  expect(fetched).toHaveLength(1)
-  expect(fetched[0]).toMatchObject({
+  const fetched = () =>
+    c.store.taskEvents(c.task_id).filter((event) => event.type === 'task.reply_fetched')
+  expect(fetched()).toHaveLength(1)
+  expect(fetched()[0]).toMatchObject({
     actor: 'hub',
     payload: { reply_id: c.replyId, lease_id: c.leaseId },
   })
+  must(c.store.rebuild())
   expect(c.store.getReply(c.replyId)).toMatchObject({
     state: 'pending',
-    fetched_at: fetched[0]?.ts,
+    fetched_at: fetched()[0]?.ts,
   })
-  must(c.store.rebuild())
-  expect(c.store.getReply(c.replyId)).toMatchObject({ fetched_at: fetched[0]?.ts })
   expect(renew().reply?.reply_id).toBe(c.replyId)
-  expect(
-    c.store.taskEvents(c.task_id).filter((event) => event.type === 'task.reply_fetched'),
-  ).toHaveLength(1)
+  expect(fetched()).toHaveLength(1)
 
+  const reactor = createInboxReactor({ ledger: c.store })
+  reactor.start()
+  cleanups.push(() => reactor.stop())
   c.write([])
   must(await c.service.load())
   await reactor.idle()
-  expect(c.store.getReply(c.replyId)?.state).toBe('pending')
+  const notices = c.store.listInboxItems({ state: 'open', source: 'policy' })
+  expect(notices).toMatchObject([{ task_id: c.task_id, level: 'decide' }])
+  expect(notices[0]?.body).toContain(policyRuleHash(otherRule))
   expect(c.store.pendingReply(c.task_id)?.id).toBe(c.replyId)
-  expect(c.store.activeDelegation(c.task_id)).toBeNull()
-  const taskEvents = c.store.taskEvents(c.task_id)
-  expect(taskEvents.findLast((event) => event.type === 'task.policy_changed')).toMatchObject({
-    payload: { note: expect.stringContaining('批准在撤回生效前已交给节点') },
-  })
-  const escalation = taskEvents.findLast((event) => event.type === 'task.reply_escalated')
-  expect(escalation).toMatchObject({
-    payload: {
-      reason: 'policy_changed',
-      note: expect.stringContaining('批准在撤回生效前已交给节点'),
-    },
-  })
-  expect(escalation?.payload).not.toHaveProperty('dropped_reply_id')
-  const notifications = c.store.listInboxItems({ state: 'open' })
-  expect(notifications.find((item) => item.source === 'policy')?.body).toContain(
-    '批准在撤回生效前已交给节点',
-  )
-  expect(c.store.getInboxItem(`blk.${c.block_seq}`)?.body).toContain('批准在撤回生效前已交给节点')
-  const delivered = must(
-    node.ackReply(c.leaseId, {
-      lease_token: c.leaseToken,
-      reply_id: c.replyId,
-      outcome: 'delivered',
-    }),
-  )
-  expect(delivered.task.status).toBe('running')
+  const ack = () =>
+    must(
+      node.ackReply(c.leaseId, {
+        lease_token: c.leaseToken,
+        reply_id: c.replyId,
+        outcome: 'delivered',
+      }),
+    )
+  expect(ack().task.status).toBe('running')
   expect(c.store.getReply(c.replyId)?.state).toBe('delivered')
   const seq = c.store.seq()
-  must(
-    node.ackReply(c.leaseId, {
-      lease_token: c.leaseToken,
-      reply_id: c.replyId,
-      outcome: 'delivered',
-    }),
-  )
+  ack()
   expect(c.store.seq()).toBe(seq)
 })
 
@@ -770,48 +637,6 @@ function legacyPolicyWithdraw(c: Awaited<ReturnType<typeof pendingApproval>>) {
   )
   expect(c.store.getReply(c.replyId)?.state).toBe('dropped')
 }
-
-test('启用交付记录后创建的未交付批准撤回后拒绝伪造delivered，保留blocked与转交条目', async () => {
-  const c = await pendingApproval('t-modern-withdrawn', true)
-  const node = c.nodes()
-  const reactor = createInboxReactor({ ledger: c.store })
-  reactor.start()
-  cleanups.push(() => reactor.stop())
-  c.write([])
-  must(await c.service.load())
-  await reactor.idle()
-  expect(c.store.getReply(c.replyId)).toMatchObject({ state: 'dropped' })
-  expect(c.store.getReply(c.replyId)?.fetched_at).toBeUndefined()
-  const transferred = c.store.getInboxItem(`blk.${c.block_seq}`)
-  expect(transferred).toMatchObject({ state: 'open' })
-  const seq = c.store.seq()
-  expect(
-    node.ackReply(c.leaseId, {
-      lease_token: c.leaseToken,
-      reply_id: c.replyId,
-      outcome: 'delivered',
-    }),
-  ).toMatchObject({ ok: false, error: { code: 'invalid_transition' } })
-  // 不能绕过服务层，直接借用旧账本兜底写入解锁事件。
-  expect(
-    c.store.append(
-      {
-        type: 'task.unblocked',
-        task_id: c.task_id,
-        workspace: WS,
-        payload: { reply_id: c.replyId },
-      },
-      { actor: 'node:n1' },
-    ).ok,
-  ).toBe(false)
-  expect(c.store.seq()).toBe(seq)
-  expect(c.store.getTask(c.task_id)?.status).toBe('blocked')
-  expect(c.store.getReply(c.replyId)?.state).toBe('dropped')
-  expect(c.store.getInboxItem(`blk.${c.block_seq}`)).toEqual(transferred)
-  must(c.store.rebuild())
-  expect(c.store.getTask(c.task_id)?.status).toBe('blocked')
-  expect(c.store.getInboxItem(`blk.${c.block_seq}`)).toEqual(transferred)
-})
 
 for (const laterFetch of [false, true]) {
   test(`交付机制之前的旧批准仍接受迟到delivered（${laterFetch ? '之后有交付记录' : '账本没有交付记录'}）`, async () => {
@@ -867,7 +692,7 @@ test('旧策略撤回批准的迟到delivered确认不能解锁后来的新block
 })
 
 test('交付标记落账失败时续约不向节点回传批准，重试成功后才交付', async () => {
-  const c = await pendingApproval('t-fetch-write-failed')
+  const c = await userApproval('t-fetch-write-failed')
   let reject = true
   const node = c.nodes({
     ...c.store,

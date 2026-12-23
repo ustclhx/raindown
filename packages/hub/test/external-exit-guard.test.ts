@@ -84,9 +84,6 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'role-wake-test': config,
   'ui-login-code': config,
   'telegram-link-code': config,
-  'supervisor-wake': managed,
-  'supervisor-status': managed,
-  'supervisor-report': managed,
   'tasks-create': { exit: '返回的任务视图过 exitTaskResult（源码核对）' },
   'delivery-tasks-create': { exit: '返回的任务视图过 exitTaskResult（源码核对）' },
   'tasks-list': { exit: '任务视图过 exitTaskView' },
@@ -132,12 +129,6 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   },
   'source-keys-issue': config,
   'source-keys-revoke': config,
-  'supervisor-ask': managed,
-  'supervisor-patrol-report': managed,
-  'task-proposals-create': managed,
-  'decisions-review': managed,
-  'merge-requests-create': managed,
-  'supervisor-respond': managed,
   'leases-ack-reply': managed,
   // 建议（第 6 节）：提、列、看的自由文字过 externalExit；批准、驳回只给本人，返回编号与效果。
   // 知识差异（add-reviewed-knowledge 第 6 节）：标题是固定的"知识修改：<路径>"；理由与全文过 externalExit，

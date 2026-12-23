@@ -27,8 +27,6 @@ export interface UiItem {
   snippet: string | null
   /** 已提交、等待送达执行器的回复；有值时条目放进"已提交"一栏。 */
   pending: { kind: string } | null
-  /** 任务提案的目标全文（D11：Web 上可以修改目标后再接受）；其他条目省略。 */
-  goal?: string
   /** 上报的推荐选项标签；回复仍使用原标签。 */
   recommended?: string
   /** 没人来领条目：任务编号、指给的角色，以及角色此刻还在不在（不在时角色页打不开）。 */
@@ -65,7 +63,7 @@ const SOURCE_LABEL: Record<InboxSource, string> = {
   reply_delivery: '回复送达',
   proposal: '修改提案',
   policy: '自动放行记录',
-  supervisor: '主管提问',
+  supervisor: '提问',
   digest: '日报',
   task_proposal: '任务提案',
   merge_request: '合并请求',
@@ -290,17 +288,6 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
             </button>
           ))}
         </div>
-      ) : null}
-      {entry.goal !== undefined ? (
-        <details class="goal-edit">
-          <summary>修改目标后接受</summary>
-          <label class="sr" for={`goal-${item.id}`}>
-            任务目标
-          </label>
-          <textarea id={`goal-${item.id}`} rows={6} maxlength={16384} data-goal>
-            {entry.goal}
-          </textarea>
-        </details>
       ) : null}
       <div
         class={

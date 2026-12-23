@@ -147,7 +147,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 - 健康检查不需要凭据，所以所有格都是 200。
 
 <!-- 下面这张表由 bun run schemas:gen 从 packages/hub/test/guard-table.ts 生成，不要手改 -->
-共 80 个接口，其中 17 个按范围放行，守卫逐一核对 720 格。
+共 71 个接口，其中 17 个按范围放行，守卫逐一核对 639 格。
 
 | 接口 | 本人 | 降级 | 绑定 | 节点 | 唤醒 | 派工 | 角色 | 接入密钥 | 无令牌 |
 |---|---|---|---|---|---|---|---|---|---|
@@ -177,9 +177,6 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `ui-login-code`<br>`POST /v1/ui/login-code` | `201` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `telegram-link-code`<br>`POST /v1/telegram/link-code` | `500 channel_unavailable` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `telegram-unlink`<br>`POST /v1/telegram/unlink` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `supervisor-wake`<br>`POST /v1/supervisor/wake` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `supervisor-status`<br>`GET /v1/supervisor/status` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `supervisor-report`<br>`GET /v1/supervisor/report` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `tasks-create`<br>`POST /v1/tasks` | `400 invalid_arguments` | `400 invalid_arguments` | `400 invalid_arguments` | `403 scope_denied` | `400 invalid_arguments` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `delivery-tasks-create`<br>`POST /v1/delivery-tasks` | `201` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `201` | `403 forbidden` | `401 unauthorized` |
 | `tasks-list`<br>`GET /v1/tasks` | `200` | `200` | `200` | `403 scope_denied` | `200` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
@@ -207,12 +204,6 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `leases-acquire`<br>`POST /v1/leases` | `200` | `403 scope_denied` | `403 scope_denied` | `200` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `leases-renew`<br>`POST /v1/leases/:id/renew` | `400 invalid_arguments` | `403 scope_denied` | `403 scope_denied` | `400 invalid_arguments` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `leases-complete`<br>`POST /v1/leases/:id/complete` | `400 invalid_arguments` | `403 scope_denied` | `403 scope_denied` | `400 invalid_arguments` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `supervisor-ask`<br>`POST /v1/supervisor/questions` | `400 invalid_arguments` | `400 invalid_arguments` | `400 invalid_arguments` | `403 scope_denied` | `400 invalid_arguments` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `supervisor-patrol-report`<br>`POST /v1/supervisor/patrol-report` | `400 invalid_arguments` | `400 invalid_arguments` | `400 invalid_arguments` | `403 scope_denied` | `400 invalid_arguments` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `task-proposals-create`<br>`POST /v1/task-proposals` | `400 invalid_arguments` | `400 invalid_arguments` | `400 invalid_arguments` | `403 scope_denied` | `400 invalid_arguments` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `decisions-review`<br>`POST /v1/decisions/review` | `400 invalid_arguments` | `400 invalid_arguments` | `400 invalid_arguments` | `403 scope_denied` | `400 invalid_arguments` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `merge-requests-create`<br>`POST /v1/merge-requests` | `400 invalid_arguments` | `400 invalid_arguments` | `400 invalid_arguments` | `403 scope_denied` | `400 invalid_arguments` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `supervisor-respond`<br>`POST /v1/supervisor/respond` | `400 invalid_arguments` | `400 invalid_arguments` | `400 invalid_arguments` | `403 scope_denied` | `400 invalid_arguments` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `leases-ack-reply`<br>`POST /v1/leases/:id/ack-reply` | `400 invalid_arguments` | `403 scope_denied` | `403 scope_denied` | `400 invalid_arguments` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `data-put`<br>`POST /v1/data/:source` | `200` | `403 forbidden` | `403 forbidden` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `200` | `200` | `401 unauthorized` |
 | `data-query`<br>`GET /v1/data/:source` | `200` | `403 forbidden` | `403 forbidden` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |

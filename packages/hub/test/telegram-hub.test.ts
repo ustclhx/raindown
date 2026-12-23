@@ -20,7 +20,6 @@ import {
   type TelegramLinkCodeData,
   type TelegramUnlinkData,
 } from '@raindown/core'
-import { writeSupervisorRoles } from '../../core/test/fixtures/supervisor-role-files.ts'
 import { type EventInput, openLedger, type RunningHub, runHub } from '../src/index.ts'
 import { drafts, must } from './ledger-helpers.ts'
 import { FakeTelegram, fakeBotToken, STRANGER_ID, USER_ID } from './telegram-fixtures.ts'
@@ -51,9 +50,7 @@ async function makeHome(o: { bound?: boolean; channels?: string } = {}) {
   const h = join(mkdtempSync(join(tmpdir(), 'raindown-telegram-hub-')), 'home')
   cleanups.push(() => rmSync(join(h, '..'), { recursive: true, force: true }))
   must(await initRaindownHome(h))
-  writeSupervisorRoles(h)
   mkdirSync(join(h, 'config', 'workspaces'), { recursive: true })
-  // supervisor 唤醒需要登记仓库作为工作目录（/ask 会真正创建唤醒任务）。
   const repo = join(h, '..', 'repo')
   mkdirSync(repo, { recursive: true })
   writeFileSync(
@@ -342,7 +339,7 @@ describe('交互与命令（telegram-channel "条目消息与交互"、"命令"�
     await expectNoToken(h, fake.token, [logs, fake.sent])
   })
 
-  test('/capture 写入 raw/inbox（来源 telegram）；/inbox、/status（含 24 小时自动放行次数）；/ask 写入 user.instruction 并唤醒 supervisor', async () => {
+  test('/capture 写入 raw/inbox（来源 telegram）；/inbox、/status（含 24 小时自动放行次数）', async () => {
     const { fake, h, logs } = await seeded()
     fake.say('/capture 东方站可以加日语')
     await until(() => fake.to(USER_ID).some((m) => m.text.startsWith('已记下')), '随手记确认')
@@ -365,34 +362,6 @@ describe('交互与命令（telegram-channel "条目消息与交互"、"命令"�
     expect(status).toContain('卡住 2')
     expect(status).toContain('telegram 正常')
 
-    fake.say('/ask demo 看看昨天的部署')
-    await until(
-      () => fake.to(USER_ID).some((m) => m.text.startsWith('已唤醒 supervisor，任务 t-')),
-      '/ask',
-    )
-    const askReply = fake.to(USER_ID).find((m) => m.text.startsWith('已唤醒 supervisor'))?.text
-    const wakeId = askReply?.slice('已唤醒 supervisor，任务 '.length)
-    await hub?.stop()
-    hub = undefined
-    const ledger = await openLedger(raindownPaths(h).ledgerDb)
-    const all = ledger.eventsAfter(0, {}, 10_000)
-    const asks = all.filter((e) => e.type === 'user.instruction')
-    const wakes = all.filter((e) => e.type === 'supervisor.wake_started')
-    ledger.close()
-    expect(wakes).toEqual([
-      expect.objectContaining({
-        task_id: wakeId,
-        actor: 'hub',
-        payload: expect.objectContaining({ origin: 'instruction', events: [asks[0]?.seq] }),
-      }),
-    ])
-    expect(asks).toEqual([
-      expect.objectContaining({
-        workspace: WS,
-        actor: 'user',
-        payload: { text: '看看昨天的部署', via: 'telegram' },
-      }),
-    ])
     await expectNoToken(h, fake.token, [logs, fake.sent])
   })
 

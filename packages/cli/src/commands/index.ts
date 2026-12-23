@@ -18,7 +18,6 @@ import { mcpCommand } from './mcp.ts'
 import { nodeListCommand, nodeStartCommand } from './node.ts'
 import { policyCheckCommand } from './policy.ts'
 import { secretsCommands } from './secrets.ts'
-import { supervisorCommands } from './supervisor.ts'
 import { telegramLinkCommand, telegramUnlinkCommand } from './telegram.ts'
 import { uiCommand } from './ui.ts'
 
@@ -46,7 +45,6 @@ export const commands = [
   uiCommand,
   telegramLinkCommand,
   telegramUnlinkCommand,
-  ...supervisorCommands,
   // 只给角色的操作（`roleOnly`，例如 `kb_propose`）不生成命令。
   ...operations.flatMap((op) =>
     op.roleOnly

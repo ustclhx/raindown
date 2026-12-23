@@ -105,9 +105,9 @@
 
 文件：见 design D6；另有 `hub/src/server/run.ts`、`hub/src/app.ts`、`hub/src/inbox/*`、`hub/src/channels/*`、`hub/src/reports/daily.ts`、`hub/src/ui/{app,page}.tsx`、`hub/src/policy/service.ts` 对委托的引用，`scripts/{observations,knowledge}-e2e-fixtures.ts` 与用到它们的测试。
 
-- [ ] 8.1 拆接线，删两个目录、其余接口、工具、命令和 Telegram `/ask`
-- [ ] 8.2 收件箱去掉委托标题、暂缓推送、提问、提案、合并；日报去掉代答、花费、巡检
-- [ ] 8.3 端到端夹具的派工计数与派工令牌改从普通托管任务取，身份矩阵去掉主管会话
+- [x] 8.1 拆接线，删两个目录、其余接口、工具、命令和 Telegram `/ask`
+- [x] 8.2 收件箱去掉委托标题、暂缓推送、提问、提案、合并；日报去掉代答、花费、巡检
+- [x] 8.3 端到端夹具的派工计数与派工令牌改从普通托管任务取，身份矩阵去掉主管会话
 
 **完成标准**：托管任务"卡住 → 推送 → 回复 → 继续"走通；交付任务、日报、定时规则、建议、成效的现有测试全过；删掉的接口返回未登记，帮助里没有 `ask`、`supervisor`；整天正常零打扰的端到端测试通过，且派工计数的正向对照仍会动。
 

@@ -2,14 +2,7 @@ import { z } from 'zod'
 import { automationRule } from '../automation/schema.ts'
 import { scheduleErrorSchema } from '../daemon/schedule-schema.ts'
 import { pinnedDeliverable } from '../deliverables/schema.ts'
-import {
-  inboxActData,
-  inboxActRequest,
-  inboxItemView,
-  inboxListData,
-  inboxListQuery,
-  inboxOptions,
-} from '../inbox/schema.ts'
+import { inboxActData, inboxActRequest, inboxListData, inboxListQuery } from '../inbox/schema.ts'
 import {
   type PublicTaskKnowledge,
   publicTaskKnowledge,
@@ -69,7 +62,6 @@ import {
   TRIAL_FINISH_REASONS,
 } from './delivery.ts'
 import {
-  decisionPath,
   type EventOf,
   eventPayloads,
   executorInfo,
@@ -77,11 +69,7 @@ import {
   isKnownEventType,
   type LedgerEvent,
   ledgerEvent,
-  mergeRequestId,
-  REPLY_REASON_MAX,
   readExecutorInfo,
-  taskProposalDecision,
-  taskProposalId,
 } from './events.ts'
 import { isolationProbeReport, readIsolationProbeReport } from './isolation-probe.ts'
 import {
@@ -135,14 +123,6 @@ import {
 import { taskRecovery } from './recovery.ts'
 import { PROTOCOL_MESSAGE_MAX, TAIL_LINE_MAX } from './redact.ts'
 import { taskStageFilter, taskStageSchema } from './stage.ts'
-import {
-  supervisorReportData,
-  supervisorReportQuery,
-  supervisorStatusData,
-  supervisorStatusQuery,
-  supervisorWakeData,
-  supervisorWakeRequest,
-} from './supervisor-api.ts'
 import {
   activity,
   approvalFingerprint,
@@ -821,7 +801,7 @@ export const createTaskRequest = managedContractBase
   .safeExtend({
     origin_instruction: z.never().optional(),
     instruction_seq: z.number().int().positive().optional().meta({
-      description: '本次唤醒中的用户指令序号；多条原始指令时必填',
+      description: '中枢内部使用，不用填写',
     }),
     cwd: z
       .string()
@@ -1876,170 +1856,6 @@ export type AckReplyData = z.infer<typeof ackReplyData>
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// supervisor 的提问、任务提案与决策回看（design D7、D11）
-// ---------------------------------------------------------------------------
-
-/** 提问正文的上限（字符）。 */
-export const QUESTION_MAX = 2000
-/** 决策回看结论的上限（字符）。 */
-export const DECISION_REVIEW_MAX = 4000
-
-export const askUserRequest = z
-  .strictObject({
-    workspace: workspaceRef,
-    question: z.string().trim().min(1).max(QUESTION_MAX).meta({ description: '提问全文' }),
-    options: inboxOptions.max(4).optional(),
-  })
-  .meta({ title: 'POST /v1/supervisor/questions 请求体' })
-export type AskUserRequest = z.infer<typeof askUserRequest>
-export const askUserData = z
-  .object({ item: inboxItemView })
-  .meta({ title: 'POST /v1/supervisor/questions' })
-
-/** 巡检日报正文的上限（字符，D13）。 */
-export const PATROL_REPORT_MAX = 3500
-
-export const patrolReportRequest = z
-  .strictObject({
-    workspace: workspaceRef,
-    text: z
-      .string()
-      .trim()
-      .min(1)
-      .max(PATROL_REPORT_MAX)
-      .meta({ description: '巡检日报正文：写入 journal，并作为 Digest 条目进入日报' }),
-  })
-  .meta({ title: 'POST /v1/supervisor/patrol-report 请求体' })
-export type PatrolReportRequest = z.infer<typeof patrolReportRequest>
-export const patrolReportData = z
-  .object({
-    item: inboxItemView,
-    journal: z
-      .object({ file: z.string(), sha: z.string() })
-      .meta({ description: '写入的 journal 文件与 brain 提交 sha' }),
-  })
-  .meta({ title: 'POST /v1/supervisor/patrol-report' })
-export type PatrolReportData = z.infer<typeof patrolReportData>
-
-export const taskProposeRequest = z
-  .strictObject({
-    draft: createTaskRequest.meta({ description: '接受后要建的任务合同草稿' }),
-    reason: z.string().trim().min(1).max(2000).optional().meta({ description: '提案理由' }),
-    decision: taskProposalDecision.optional().meta({
-      description: '接受时写入 brain/decisions/ 的决策（标题、预期效果、衡量指标、回看日期）',
-    }),
-  })
-  .meta({ title: 'POST /v1/task-proposals 请求体' })
-export type TaskProposeRequest = z.infer<typeof taskProposeRequest>
-export const taskProposeData = z
-  .object({ proposal_id: taskProposalId, item: inboxItemView })
-  .meta({ title: 'POST /v1/task-proposals' })
-
-export const decisionReviewRequest = z
-  .strictObject({
-    path: decisionPath,
-    text: z
-      .string()
-      .trim()
-      .min(1)
-      .max(DECISION_REVIEW_MAX)
-      .meta({ description: '回看结论：追加到决策的“回看”一节' }),
-  })
-  .meta({ title: 'POST /v1/decisions/review 请求体' })
-export type DecisionReviewRequest = z.infer<typeof decisionReviewRequest>
-export const decisionReviewData = z
-  .object({
-    path: decisionPath,
-    status: z.literal('reviewed'),
-    last_verified: z.string().meta({ description: '回看日期（YYYY-MM-DD，中枢时区）' }),
-    sha: z.string().meta({ description: 'brain 提交 sha' }),
-  })
-  .meta({ title: 'POST /v1/decisions/review' })
-export type DecisionReviewData = z.infer<typeof decisionReviewData>
-
-/**
- * 合并请求（`pr_merge_request`，design D10 第 4 步）：supervisor 只给出 PR 与审查任务，
- * 其余（workspace、开出 PR 的任务、审查结论、reviewed_sha）全部由中枢从账本取得。
- */
-export const mergeRequestRequest = z
-  .strictObject({
-    pr: prUrl,
-    review_task: taskId.meta({
-      description: '给出 approve 结论的审查任务（该 PR 最新一次可信审查）',
-    }),
-  })
-  .meta({ title: 'POST /v1/merge-requests 请求体' })
-export type MergeRequestRequest = z.infer<typeof mergeRequestRequest>
-export const mergeRequestData = z
-  .object({
-    request_id: mergeRequestId,
-    mode: z.enum(['auto', 'approval']).meta({
-      description: 'auto：已直接建 merger 任务；approval：已生成合并审批条目，等待用户批准',
-    }),
-    task: taskView.optional().meta({ description: 'auto 时创建的 merger 任务' }),
-    item: inboxItemView.optional().meta({ description: 'approval 时生成的收件箱条目' }),
-  })
-  .meta({ title: 'POST /v1/merge-requests' })
-export type MergeRequestData = z.infer<typeof mergeRequestData>
-// ---------------------------------------------------------------------------
-// task_respond（design D15；tasks 4.9）
-// ---------------------------------------------------------------------------
-
-export const TASK_RESPOND_DECISIONS = ['approve', 'deny', 'answer', 'escalate'] as const
-export type TaskRespondDecision = (typeof TASK_RESPOND_DECISIONS)[number]
-/** answer 的文字上限（D15）。 */
-export const TASK_RESPOND_TEXT_MAX = 2000
-
-export const taskRespondRequest = z
-  .strictObject({
-    task_id: taskId.meta({ description: '委托给本次 reply 唤醒的任务' }),
-    block_seq: z
-      .number()
-      .int()
-      .min(1)
-      .meta({ description: '这次卡住的 task.blocked seq（inputs.wake 中委托事件的 block_seq）' }),
-    decision: z.enum(TASK_RESPOND_DECISIONS).meta({
-      description:
-        'approve / deny 只用于授权请求（awaiting_approval）；answer 只用于提问（question）；escalate 两者都可，转交用户',
-    }),
-    text: z.string().trim().min(1).max(TASK_RESPOND_TEXT_MAX).optional().meta({
-      description:
-        'answer 必填：回答全文；deny 可选：拒绝理由（交给 worker）；approve 与 escalate 不接受',
-    }),
-    reason: z
-      .string()
-      .trim()
-      .min(1)
-      .max(REPLY_REASON_MAX)
-      .meta({ description: '为什么这样决定；escalate 时作为转交说明给用户看' }),
-  })
-  .superRefine((r, ctx) => {
-    if (r.decision === 'answer' && r.text === undefined) {
-      ctx.addIssue({ code: 'custom', path: ['text'], message: 'answer 必须带 text' })
-    }
-    if ((r.decision === 'approve' || r.decision === 'escalate') && r.text !== undefined) {
-      ctx.addIssue({ code: 'custom', path: ['text'], message: `${r.decision} 不接受 text` })
-    }
-  })
-  .meta({ title: 'POST /v1/supervisor/respond 请求体' })
-export type TaskRespondRequest = z.infer<typeof taskRespondRequest>
-export const taskRespondData = z
-  .object({
-    task: taskView,
-    decision: z.enum(TASK_RESPOND_DECISIONS),
-    reply: replyView
-      .nullable()
-      .meta({ description: '写入的回复（approve / deny / answer）；escalate 时为 null' }),
-    requeued: z.boolean().meta({ description: 'true：没有节点持有该任务，任务已带着回复重新排队' }),
-    observed: z.literal(true).optional().meta({
-      description:
-        'observe 模式（D10）：判断只记录为 task.reply_observed，未送达 worker，卡住已转给用户',
-    }),
-  })
-  .meta({ title: 'POST /v1/supervisor/respond' })
-export type TaskRespondData = z.infer<typeof taskRespondData>
-
-// ---------------------------------------------------------------------------
 // 角色管理（add-role-claims D2、D3、D16）：都只给使用者本人；角色凭据调用一律 403 forbidden。
 // ---------------------------------------------------------------------------
 
@@ -2865,31 +2681,6 @@ export const ENDPOINTS = {
     role: 'deny',
     response: telegramUnlinkData,
   },
-  // supervisor 唤醒调度的用户接口（add-m1-supervisor 3.4，仅 user）。
-  'supervisor-wake': {
-    method: 'POST',
-    path: '/v1/supervisor/wake',
-    auth: true,
-    role: 'deny',
-    request: supervisorWakeRequest,
-    response: supervisorWakeData,
-  },
-  'supervisor-status': {
-    method: 'GET',
-    path: '/v1/supervisor/status',
-    auth: true,
-    role: 'deny',
-    request: supervisorStatusQuery,
-    response: supervisorStatusData,
-  },
-  'supervisor-report': {
-    method: 'GET',
-    path: '/v1/supervisor/report',
-    auth: true,
-    role: 'deny',
-    request: supervisorReportQuery,
-    response: supervisorReportData,
-  },
   'tasks-create': {
     method: 'POST',
     path: '/v1/tasks',
@@ -3115,54 +2906,6 @@ export const ENDPOINTS = {
     role: 'deny',
     request: completeLeaseRequest,
     response: completeLeaseData,
-  },
-  'supervisor-ask': {
-    method: 'POST',
-    path: '/v1/supervisor/questions',
-    auth: true,
-    role: 'deny',
-    request: askUserRequest,
-    response: askUserData,
-  },
-  'supervisor-patrol-report': {
-    method: 'POST',
-    path: '/v1/supervisor/patrol-report',
-    auth: true,
-    role: 'deny',
-    request: patrolReportRequest,
-    response: patrolReportData,
-  },
-  'task-proposals-create': {
-    method: 'POST',
-    path: '/v1/task-proposals',
-    auth: true,
-    role: 'deny',
-    request: taskProposeRequest,
-    response: taskProposeData,
-  },
-  'decisions-review': {
-    method: 'POST',
-    path: '/v1/decisions/review',
-    auth: true,
-    role: 'deny',
-    request: decisionReviewRequest,
-    response: decisionReviewData,
-  },
-  'merge-requests-create': {
-    method: 'POST',
-    path: '/v1/merge-requests',
-    auth: true,
-    role: 'deny',
-    request: mergeRequestRequest,
-    response: mergeRequestData,
-  },
-  'supervisor-respond': {
-    method: 'POST',
-    path: '/v1/supervisor/respond',
-    auth: true,
-    role: 'deny',
-    request: taskRespondRequest,
-    response: taskRespondData,
   },
   'leases-ack-reply': {
     method: 'POST',

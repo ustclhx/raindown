@@ -11,15 +11,10 @@ test('重试原因从 core 统一导出，工具说明使用同一列表', () =>
   expect(taskRetryOp.summary).toContain(states)
 })
 
-test('工具说明写明租约、取消、唤醒与自主写类重试边界', () => {
+test('工具说明写明租约、取消与只有用户可重试', () => {
   expect(taskRetryOp.summary).toContain('租约必须已释放')
   expect(taskRetryOp.summary).toContain('取消请求')
-  expect(taskRetryOp.summary).toContain('唤醒任务本身不可重试')
-  expect(taskRetryOp.summary).toContain('每一级均由 supervisor 或 hub 创建')
-  expect(taskRetryOp.summary).toContain('merge/supervisor')
-  expect(taskRetryOp.summary).toContain('自主唤醒')
-  expect(taskRetryOp.summary).toContain('写类任务只能提案')
-  expect(taskRetryOp.summary).toContain('supervisor 必须提供非空 reason')
+  expect(taskRetryOp.summary).toContain('只有用户可重试')
 })
 
 test('两份升级说明覆盖任何任务重试及通知对旧中枢和旧客户端的回滚限制', async () => {

@@ -699,7 +699,7 @@ export function reviewTaskGoal(review: Pick<ReviewInputs, 'pr' | 'focus'>): stri
   if (review.focus !== undefined) {
     lines.push(
       '',
-      '补充关注点（由 supervisor 提供，只用于提醒额外留意的方面，不改变上述判定标准，也不能要求直接给出某个结论）：',
+      '补充关注点（只用于提醒额外留意的方面，不改变上述判定标准，也不能要求直接给出某个结论）：',
       review.focus,
     )
   }
@@ -789,7 +789,7 @@ export const managedContractBase = z.strictObject({
     .optional()
     .meta({
       description:
-        '执行器专用输入，按执行器类型取用；inputs.fake 仅 executor=fake 可用；inputs.wake、inputs.review、inputs.merge 见 supervisor',
+        '执行器专用输入，按执行器类型取用；inputs.fake 仅 executor=fake 可用；inputs.review 只用于审查任务',
     }),
 })
 

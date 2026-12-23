@@ -10,10 +10,9 @@ import {
   type Result,
   raindownPaths,
 } from '@raindown/core'
-import type { EventInput, LedgerStore } from '../ledger/store.ts'
+import type { LedgerStore } from '../ledger/store.ts'
 import type { HubClock } from '../server/clock.ts'
 import type { HubLogger } from '../server/maintenance.ts'
-import { approvalAuthorization } from './approval.ts'
 
 /** 入账前保存未脱敏的内容摘要；规则正文仍沿用账本脱敏。 */
 export const auditRules = (rules: readonly IndexedPolicyRule[]): IndexedPolicyRule[] =>
@@ -120,78 +119,23 @@ export function createPolicyService(o: {
               .map(ruleHash)
               .filter((hash) => removedSet.has(hash)),
           )
-          const pending = ledger.pendingReply(task.id)
-          const delegation = ledger.activeDelegation(task.id)
-          const pendingApproval = pending?.by === 'supervisor' && pending.kind === 'approve'
-          let handoffNote: string | undefined
-          let escalation: EventInput | undefined
-          if (
-            delegation?.kind === 'awaiting_approval' &&
-            delegation.decision_id !== undefined &&
-            (!pending || pendingApproval)
-          ) {
-            const events = ledger.taskEvents(task.id)
-            const decision = events.find((event) => event.seq === delegation.decision_id)
-            if (decision?.type === 'policy.decided') {
-              const authorization = approvalAuthorization(config.rules, task, decision)
-              if (!authorization.allowed) {
-                const alreadyFetched = pendingApproval && pending.fetched_at != null
-                if (alreadyFetched)
-                  handoffNote =
-                    '批准在撤回生效前已交给节点，不能撤回；正在等待节点确认实际送达结果。'
-
-                for (const rule of [
-                  ...decision.payload.matched_rules,
-                  ...authorization.matched_rules,
-                ])
-                  affected.add(ruleHash(rule))
-                const delegated = events.find((event) => event.seq === delegation.seq)
-                const version =
-                  decision.payload.policy_version ??
-                  (delegated?.type === 'task.reply_delegated'
-                    ? delegated.payload.policy_version
-                    : undefined) ??
-                  previous?.version
-                escalation = {
-                  type: 'task.reply_escalated',
-                  task_id: task.id,
-                  workspace: task.workspace,
-                  payload: {
-                    block_seq: delegation.block_seq,
-                    reason: 'policy_changed',
-                    ...(version ? { policy_version: version } : {}),
-                    to_version: config.version,
-                    matched_rules: decision.payload.matched_rules,
-                    ...(pendingApproval && !alreadyFetched ? { dropped_reply_id: pending.id } : {}),
-                    note: `当前策略已不再允许 supervisor 代批（策略变化 #${policySeq}）${handoffNote ? `；${handoffNote}` : ''}`,
-                  },
-                }
-              }
-            }
-          }
-          const drafts: EventInput[] = []
-          if (affected.size > 0)
-            drafts.push({
+          if (affected.size === 0) continue
+          const written = ledger.append(
+            {
               type: 'task.policy_changed',
               task_id: task.id,
               workspace: task.workspace,
-              payload: {
-                policy_seq: policySeq,
-                rules: [...affected],
-                ...(handoffNote ? { note: handoffNote } : {}),
-              },
+              payload: { policy_seq: policySeq, rules: [...affected] },
+            },
+            { actor: 'hub' },
+          )
+          if (!written.ok)
+            o.logger.warn('策略变化的任务事件写入失败', {
+              task_id: task.id,
+              type: 'task.policy_changed',
+              policy_seq: policySeq,
+              error: written.error,
             })
-          if (escalation) drafts.push(escalation)
-          for (const draft of drafts) {
-            const written = ledger.append(draft, { actor: 'hub' })
-            if (!written.ok)
-              o.logger.warn('策略变化的任务事件写入失败', {
-                task_id: task.id,
-                type: draft.type,
-                policy_seq: policySeq,
-                error: written.error,
-              })
-          }
         }
       }
     }

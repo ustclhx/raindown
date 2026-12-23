@@ -2,17 +2,26 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  defaultSupervisorConfig,
   ENDPOINTS,
   type EndpointDef,
   type EndpointName,
   fillPath,
+  ok,
   raindownPaths,
 } from '@raindown/core'
 import { handleRoleMcpHttp } from '@raindown/mcp'
 import { fixedOf, tallied } from '../../core/test/fixtures/outcome-events.ts'
 import { writeSupervisorRoles } from '../../core/test/fixtures/supervisor-role-files.ts'
 import type { EvidenceService } from '../src/delivery/evidence.ts'
-import { openLedger, type RunningHub, runHub } from '../src/index.ts'
+import {
+  createTaskService,
+  type EventInput,
+  type LedgerStore,
+  openLedger,
+  type RunningHub,
+  runHub,
+} from '../src/index.ts'
 import type { McpEntryTrace } from '../src/mcp-entry/index.ts'
 import type { CallerName } from './guard-table.ts'
 import { seedOutcome } from './outcome-seed.ts'
@@ -102,6 +111,52 @@ export interface GuardHub {
   outcome: string
 }
 
+/** 启动前直接写一张唤醒任务：中枢不再自己建唤醒任务，节点领到它时照样签发唤醒令牌。 */
+async function seedWakeTask(ledger: LedgerStore) {
+  const role = {
+    name: 'supervisor',
+    executor: 'claude-sdk',
+    kind: 'supervisor' as const,
+    creatable_by: ['*'],
+  }
+  const tasks = createTaskService({
+    ledger,
+    workspaceExists: async (ref) => ref === GUARD_WS,
+    workspaces: async (ref) =>
+      ref === GUARD_WS ? { ref, repos: [], supervisor: defaultSupervisorConfig() } : null,
+    roles: async (name) => ok(name === 'supervisor' ? role : null),
+  })
+  const made = await tasks.createTask(
+    {
+      goal: '看一下进度',
+      workspace: GUARD_WS,
+      role: 'supervisor',
+      executor: 'claude-sdk',
+      idempotency_key: `supervisor:${GUARD_WS}:1`,
+      inputs: { wake: { origin: 'instruction', generation: 1, events: [] } },
+    },
+    {
+      actor: 'hub',
+      origin: 'instruction',
+      withCreated: (id): EventInput[] => [
+        {
+          type: 'supervisor.wake_started',
+          task_id: id,
+          workspace: GUARD_WS,
+          payload: {
+            task_id: id,
+            workspace: GUARD_WS,
+            origin: 'instruction',
+            events: [],
+            generation: 1,
+          },
+        },
+      ],
+    },
+  )
+  if (!made.ok) throw new Error(`${made.error.code}: ${made.error.message}`)
+}
+
 export async function startGuardHub(roots: string[]): Promise<GuardHub> {
   const home = await roleHome(roots, 'raindown-guard-')
   writeSupervisorRoles(home)
@@ -177,6 +232,7 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     tallies: [tallied({ date: '2026-12-22', counted: 100, bad: 1 })],
     judged: { record: 'oc-0123456789ab', verdict: 'met', judged_on: '2026-12-23' },
   })
+  await seedWakeTask(seeded)
   seeded.close()
   // 网络入口交给角色服务的次数：被拒的格子断言它不变（add-bot-access D3）。
   let handled = 0
@@ -298,8 +354,7 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     user('/v1/leases', { node_id: 'n-fake', capabilities: ['executor:fake'], wait_s: 0 }),
   )
   const dispatch = fake.lease.dispatch_token as string
-  // 唤醒令牌：给 ws/demo 下指令，supervisor 节点领到唤醒任务。
-  await must(user('/v1/supervisor/wake', { workspace: GUARD_WS, text: '看一下进度' }))
+  // 唤醒令牌：节点领到启动前写进账本的那张唤醒任务。
   await must(
     user('/v1/nodes', {
       node_id: 'n-sup',

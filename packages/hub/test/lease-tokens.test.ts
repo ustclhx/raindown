@@ -133,7 +133,6 @@ test('HTTP 强制派工 scope，不能改 actor、task id 或调用写操作；�
     ['GET', '/v1/tasks/t-other'],
     ['POST', '/v1/tasks/t-other/report'],
     ['POST', '/v1/tasks'],
-    ['POST', '/v1/supervisor/respond'],
     ['POST', '/v1/inbox/i-1/act'],
     ['POST', '/v1/secrets/resolve'],
     ['GET', '/v1/events'],

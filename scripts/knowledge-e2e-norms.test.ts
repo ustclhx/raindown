@@ -209,8 +209,6 @@ describe('验收 6：带脚本的技能在任何路径都不执行', () => {
         'name: "演示项目"',
         'description: "知识库端到端测试用的项目"',
         `repos: [${JSON.stringify(repo)}]`,
-        'supervisor:',
-        '  enabled: false',
         '',
       ].join('\n'),
     )

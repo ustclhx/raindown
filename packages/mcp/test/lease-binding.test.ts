@@ -32,12 +32,13 @@ test('任务绑定只列只读知识、本任务详情与上报；隐藏操作�
     ])
     for (const name of [
       'task_create_managed',
-      'task_respond',
+      'task_cancel',
       'inbox_act',
       'kb_journal',
-      'kb_proposals_list',
-      'kb_proposals_diff',
+      'suggestion_list',
+      'suggestion_show',
     ]) {
+      expect(operations.some((op) => op.name === name)).toBe(true)
       expect(await callJson(client, name, {})).toMatchObject({
         isError: true,
         doc: { ok: false, error: { code: 'unknown_tool' } },
@@ -101,7 +102,7 @@ test.each([undefined, { workspace: 'ws/demo', task: 'wake-a', replyOnly: true }]
   'event_get仅在任务或唤醒绑定列出，worker上报仅任务绑定可用（binding=%j）',
   async (binding) => {
     const client = await connect({
-      actor: 'supervisor',
+      actor: binding ? 'supervisor' : 'developer',
       ...(binding ? { binding } : {}),
     })
     try {

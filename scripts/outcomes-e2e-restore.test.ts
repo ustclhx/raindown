@@ -62,8 +62,6 @@ describe('9.4 恢复备份后已撤权限不复活', () => {
         'name: "保留的项目"',
         'description: "撤掉 ws/demo 之后角色仍看得见的项目"',
         'repos: []',
-        'supervisor:',
-        '  enabled: false',
         '',
       ].join('\n'),
     )

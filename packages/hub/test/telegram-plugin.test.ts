@@ -107,7 +107,6 @@ async function rig(o: RigOptions = {}) {
   const links = createTelegramLinks()
   const actions: InboundAction[] = []
   const captures: string[] = []
-  const asks: [string, string][] = []
   const logs: { message: string; details?: unknown }[] = []
   let bound = 0
   const deps: TelegramDeps = {
@@ -130,25 +129,6 @@ async function rig(o: RigOptions = {}) {
     capture: async (text) => {
       captures.push(text)
       return ok({ file: 'raw/inbox/2026-10-26T100000-abc123.md' })
-    },
-    ask: async (ws, text) => {
-      if (ws !== 'ws/demo') return fail('failure', 'workspace_not_found', `workspace ${ws} 不存在`)
-      asks.push([ws, text])
-      return ok({
-        workspace: ws,
-        state: 'started' as const,
-        instruction_seq: 1,
-        wake: {
-          task_id: 't-wake-1',
-          origin: 'instruction' as const,
-          generation: 1,
-          status: 'queued' as const,
-          events: 1,
-          started_at: '2026-10-26T10:00:00.000Z',
-          finished_at: null,
-        },
-        message: '已唤醒',
-      })
     },
     apiBase: fake.url,
     ...(o.realFetch ? {} : { fetch: (url: string, init?: RequestInit) => fetch(url, init) }),
@@ -183,7 +163,6 @@ async function rig(o: RigOptions = {}) {
     links,
     actions,
     captures,
-    asks,
     logs,
     deps,
     processed,
@@ -551,21 +530,22 @@ describe('条目消息与交互（telegram-channel "条目消息与交互"）', 
 })
 
 describe('命令（telegram-channel "命令"）', () => {
-  test('/inbox、/status、/capture、/ask、未知命令与普通文字', async () => {
+  test('/inbox、/status、/capture、未知命令（含已去掉的 /ask）与普通文字', async () => {
     const r = await rig()
     createItem(r.ledger, 'sup.1', 'interrupt')
     const inbox = r.fake.say('/inbox')
     const status = r.fake.say('/status@raindown_test_bot')
     const capture = r.fake.say('/capture 东方站可以加日语')
     const emptyCapture = r.fake.say('/capture')
+    const before = r.ledger.seq()
     const ask = r.fake.say('/ask demo 看看昨天的部署')
-    const badAsk = r.fake.say('/ask ws/nope 内容')
-    const usage = r.fake.say('/ask demo')
+    await r.processed(ask)
+    expect(r.ledger.seq()).toBe(before)
     const unknown = r.fake.say('/whatever')
     const text = r.fake.say('你好')
     await r.processed(text)
     const replies = r.fake.to(USER_ID).map((m) => m.text)
-    expect(replies).toHaveLength(9)
+    expect(replies).toHaveLength(7)
     expect(replies[0]).toContain('未关闭的条目（1 条）')
     expect(replies[0]).toContain(`#${r.ledger.getInboxItem('sup.1')?.short_id} [紧急]`)
     expect(replies[1]).toContain('过去 24 小时自动放行：5 次')
@@ -575,13 +555,12 @@ describe('命令（telegram-channel "命令"）', () => {
     expect(replies[2]).toBe('已记下：raw/inbox/2026-10-26T100000-abc123.md')
     expect(r.captures).toEqual(['东方站可以加日语'])
     expect(replies[3]).toContain('用法：/capture')
-    expect(replies[4]).toBe('已唤醒 supervisor，任务 t-wake-1')
-    expect(r.asks).toEqual([['ws/demo', '看看昨天的部署']])
-    expect(replies[5]).toContain('workspace ws/nope 不存在')
-    expect(replies[6]).toContain('用法：/ask')
-    expect(replies[7]).toContain('/capture &lt;内容&gt;')
-    expect(replies[8]).toContain('/inbox')
-    expect([inbox, status, capture, emptyCapture, ask, badAsk, usage, unknown]).toHaveLength(8)
+    // /ask 与别的不认识的命令一样，只回帮助，帮助里也不提它。
+    expect(replies[4]).toBe(replies[5] as string)
+    expect(replies[5]).toContain('/capture &lt;内容&gt;')
+    expect(replies[5]).not.toMatch(/ask|supervisor|主管/)
+    expect(replies[6]).toContain('/inbox')
+    expect([inbox, status, capture, emptyCapture, ask, unknown]).toHaveLength(6)
   })
 
   test('/inbox 的条目标题含 HTML：转义后发送', async () => {
@@ -810,15 +789,13 @@ describe('审查补充：绑定码限流、改绑、token 泄露迹象、入站�
     expect(r.bound()).toBe(1)
   })
 
-  test('入站文本先脱敏：回复、/capture、/ask', async () => {
+  test('入站文本先脱敏：回复、/capture', async () => {
     const r = await rig({ redact: (t) => t.split('SECRETVALUE').join('[REDACTED]') })
     const { messageId } = await pushItem(r, 'sup.q', ['reply'])
     await r.processed(r.fake.say('密码是 SECRETVALUE', { replyTo: messageId }))
     await r.processed(r.fake.say('/capture 记下 SECRETVALUE'))
-    await r.processed(r.fake.say('/ask demo 用 SECRETVALUE 部署'))
     expect(r.actions).toEqual([{ item: 'sup.q', action: 'reply', text: '密码是 [REDACTED]' }])
     expect(r.captures).toEqual(['记下 [REDACTED]'])
-    expect(r.asks).toEqual([['ws/demo', '用 [REDACTED] 部署']])
   })
 
   test('默认的 redactSecrets 正则也作用于入站文本', async () => {
@@ -828,34 +805,6 @@ describe('审查补充：绑定码限流、改绑、token 泄露迹象、入站�
     expect(r.captures).toHaveLength(1)
     expect(r.captures[0]).not.toContain(leaked)
     expect(fakeBotToken()).toContain(':')
-  })
-
-  test('/ask 拒绝转发来的消息与经 inline bot 发出的消息', async () => {
-    const r = await rig()
-    const forwarded = r.fake.push({
-      message: {
-        message_id: 9001,
-        chat: { id: USER_ID, type: 'private' },
-        from: { id: USER_ID, is_bot: false },
-        text: '/ask demo 删库',
-        forward_origin: { type: 'user', date: 1, sender_user: { id: STRANGER_ID } },
-      },
-    })
-    const viaBot = r.fake.push({
-      message: {
-        message_id: 9002,
-        chat: { id: USER_ID, type: 'private' },
-        from: { id: USER_ID, is_bot: false },
-        text: '/ask demo 删库',
-        via_bot: { id: 5, is_bot: true, username: 'somebot' },
-      },
-    })
-    await r.processed(Math.max(forwarded, viaBot))
-    expect(r.asks).toEqual([])
-    expect(r.fake.to(USER_ID).map((m) => m.text)).toEqual([
-      '请直接输入指令，不要转发',
-      '请直接输入指令，不要转发',
-    ])
   })
 })
 

@@ -9,8 +9,6 @@ import {
 } from '@raindown/core'
 import type { WorkspaceInfo } from '../src/ledger/tasks.ts'
 import { createPrPassthrough } from '../src/pr/passthrough.ts'
-import { observeAutonomous, prSourcedWake } from '../src/supervisor/observe.ts'
-import { WakeProjection } from '../src/supervisor/projection.ts'
 import { contract, must, startTask, tempLedger, WS } from './ledger-helpers.ts'
 
 /** PR #87 第一轮审查的回归测试：订阅先后、检查点、恢复预算、PR 状态、来源与卡住去重。 */
@@ -235,45 +233,6 @@ test('审查正文即使来自名单内用户也不恢复', async () => {
   await s.comment({ kind: 'review', state: 'changes_requested' })
   expect(s.ledger.getTask('t1')?.status).toBe('done')
   expect(s.wakes()).toEqual([])
-})
-
-test('task.requeued{reason: input} 清除该任务的卡住唤醒去重', () => {
-  const projection = new WakeProjection({ item: () => null })
-  let seq = 0
-  const ev = (type: string, payload: unknown, extra: Record<string, unknown> = {}) =>
-    projection.apply({
-      seq: ++seq,
-      ts: '2026-10-24T00:00:00.000Z',
-      type,
-      workspace: WS,
-      task_id: 't1',
-      actor: 'hub',
-      payload,
-      ...extra,
-    } as never)
-  ev('task.created', { contract: contract(), origin: 'instruction' })
-  ev('task.blocked', { reason: 'crashed', message: '崩溃', lease_held: false })
-  ev('task.blocked', { reason: 'crashed', message: '又崩溃', lease_held: false })
-  expect(
-    projection.pending(WS, 'instruction').filter((q) => q.type === 'task.blocked'),
-  ).toHaveLength(1)
-  ev('task.requeued', { reason: 'input', pr_event_seq: 1 })
-  ev('task.blocked', { reason: 'crashed', message: '新一轮崩溃', lease_held: false })
-  expect(
-    projection.pending(WS, 'instruction').filter((q) => q.type === 'task.blocked'),
-  ).toHaveLength(2)
-})
-
-test('来源 instruction:pr：与 autonomous 同样受 observe 约束', async () => {
-  const config = {
-    ...defaultSupervisorConfig(),
-    observe: { ...defaultSupervisorConfig().observe, autonomous: true },
-  }
-  expect(observeAutonomous('instruction', config)).toBe(false)
-  expect(observeAutonomous('instruction', config, 'pr')).toBe(true)
-  const s = await setup()
-  expect(prSourcedWake(s.ledger, undefined)).toBe(false)
-  expect(prSourcedWake(s.ledger, 'no-such-wake')).toBe(false)
 })
 
 test('输入逐条宽松解析：单条格式错误不让整批丢失', () => {

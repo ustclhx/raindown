@@ -48,13 +48,6 @@ const SAMPLE_INPUTS: Record<string, Json> = {
   // PR 链接带正则；只给本人：命令行非本人 user_only，MCP 不提供。
   task_unsubscribe: { id: 't-parity', pr: 'https://github.com/acme/demo/pull/7' },
   kb_journal: { text: '一致性测试日志', workspace: 'ws/product-res' },
-  // 合同草稿与决策路径带正则，schema 采样器构造不出；MCP actor 不是 supervisor，两端同为 role_not_allowed。
-  supervisor_task_propose: {
-    draft: { goal: '一致性提案', workspace: 'ws/product-res', role: 'dev', executor: 'fake' },
-  },
-  decision_review: { path: 'decisions/2026-10-26-parity.md', text: '一致性回看' },
-  // PR 链接与任务 id 带正则；MCP actor 不是 supervisor，两端同为 role_not_allowed。
-  pr_merge_request: { pr: 'https://github.com/acme/demo/pull/7', review_task: 't-parity' },
   // 凭据编号带正则，schema 采样器构造不出；只给本人：命令行非本人 user_only，MCP 不提供。
   role_credential_revoke: { id: 'tok_0123456789ab' },
   // 接入密钥编号同样带正则；只给本人。
@@ -131,7 +124,7 @@ const kebab = (key: string) => key.replace(/[A-Z_]/g, (c) => `-${c === '_' ? '' 
 
 /** 按 CLI 的映射规则（位置参数 + kebab-case 选项）把输入对象还原成 argv。 */
 function toArgv(op: Operation<never, unknown>, input: Json): string[] {
-  // 对象字段（例如 supervisor_task_propose 的 draft）没有对应的命令行选项：经 --file 传入完整 JSON。
+  // 对象字段（例如 task_propose 的 draft）没有对应的命令行选项：经 --file 传入完整 JSON。
   if (
     op.fileInput &&
     Object.values(input).some((v) => v !== null && typeof v === 'object' && !Array.isArray(v))

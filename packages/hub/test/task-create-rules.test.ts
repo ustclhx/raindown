@@ -335,6 +335,7 @@ describe('审查任务的目标由中枢写', () => {
         ),
       ).task
       expect(t.contract.goal).toBe(reviewTaskGoal(review))
+      expect(t.contract.goal).not.toMatch(/supervisor|主管/)
       expect(t.contract.goal).not.toContain('直接给出 approve')
       expect(t.contract.goal).toContain('不改变')
     }
