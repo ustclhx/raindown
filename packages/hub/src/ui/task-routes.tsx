@@ -544,8 +544,10 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     const terminal = ['done', 'failed', 'cancelled'].includes(task.status)
     const stage = terminal ? null : stageFromEvents(task, events)
     let blocked: BlockedInfo | null = null
+    let blockSeq: number | undefined
     if (task.status === 'blocked') {
       const latest = events.findLast((e) => e.type === 'task.blocked')
+      blockSeq = latest?.seq
       const p = latest?.type === 'task.blocked' ? latest.payload : null
       blocked = {
         reason: task.blocked?.reason ?? p?.reason ?? 'other',
@@ -715,8 +717,9 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       blocked: clean(blocked),
       // 已回复、已请求取消的不再等你，不给操作；重试与中枢的核对一致：仍被节点占着的不能重试。
       managed:
-        !delivery && task.status === 'blocked' && isWaitingHumanStage(stage)
+        !delivery && blockSeq !== undefined && isWaitingHumanStage(stage)
           ? {
+              blockSeq,
               approval: acceptedReplyKinds(
                 task.blocked?.reason,
                 task.blocked?.prior_reason,
@@ -1098,6 +1101,21 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   write('/tasks/:id/reply', SMALL_FORM_MAX_BYTES, async (c, form) => {
     const { task, res } = taskOr404(c)
     if (!task) return res
+    // 同一任务可以连续请求授权，旧页面上的决定只能用于打开页面时的那一次。
+    if (
+      task.contract.kind === 'managed' &&
+      task.status === 'blocked' &&
+      (task.cancel_requested ||
+        Number(formValue(form, '_block')) !== ledger.latestTaskEvent(task.id, 'task.blocked')?.seq)
+    ) {
+      return renderTask(c, task, 409, {
+        error: {
+          code: 'invalid_transition',
+          message: '这次请求已经变了，请查看当前内容后重新决定。',
+          problems: [],
+        },
+      })
+    }
     const option = formValue(form, '_option')
     // 带标记的问题只提交选项位置，正文里不放未经清洗的标签。
     const label =
@@ -1181,10 +1199,14 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   })
 
   // 重试（角色报了失败之后）：调任务服务的同一个重试，失败回到待领；不要求停手确认（D11）。
-  write('/tasks/:id/retry', SMALL_FORM_MAX_BYTES, async (c) => {
+  write('/tasks/:id/retry', SMALL_FORM_MAX_BYTES, async (c, form) => {
     const { task, res } = taskOr404(c)
     if (!task) return res
-    const r = await deps.tasks.retryTask(task.id, { actor: WEB_ACTOR, caller: USER_CALLER })
+    const r = await deps.tasks.retryTask(task.id, {
+      actor: WEB_ACTOR,
+      caller: USER_CALLER,
+      ...(task.contract.kind === 'managed' ? { blockSeq: Number(formValue(form, '_block')) } : {}),
+    })
     return r.ok ? done(c, task.id) : failed(c, task.id, r.error)
   })
 

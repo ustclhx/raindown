@@ -46,7 +46,7 @@ const LEVEL_META: Record<InboxLevel, { name: string }> = {
   digest: { name: '摘要' },
 }
 
-const REASON_LABEL: Record<string, string> = {
+export const REASON_LABEL: Record<string, string> = {
   awaiting_approval: '等待批准',
   question: '提问',
   no_progress: '无进展',
@@ -272,6 +272,8 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
   const { item } = entry
   const actions: InboxAction[] = [...item.actions, 'dismiss']
   const replyable = item.actions.includes('reply')
+  // 等批准时，文字回复等于不批准：按钮和输入框都写明，免得写了"可以"却没批。
+  const approval = item.actions.includes('approve')
   const full = item.source === 'pr_comment' ? entry.body : webBody(entry.body, tagOf(item))
   const quote = item.source === 'pr_comment' ? full.indexOf('\n\n') : -1
   // 成效提醒和日报：正文里的地址换成按钮。
@@ -379,24 +381,28 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
             data-act={a}
           >
             {/* 建议条目：只收起这条提醒，不驳回建议，看板上的待批建议还在 */}
-            {a === 'dismiss' && item.source === 'suggestion' ? '收起提醒' : ACTION_LABEL[a]}
+            {a === 'dismiss' && item.source === 'suggestion'
+              ? '收起提醒'
+              : a === 'reply' && approval
+                ? '不批准，并说明'
+                : ACTION_LABEL[a]}
           </button>
         ))}
       </div>
       {replyable ? (
         <div class="reply" hidden>
           <label class="sr" for={`reply-${item.id}`}>
-            回复内容
+            {approval ? '不批准的说明' : '回复内容'}
           </label>
           <textarea
             id={`reply-${item.id}`}
             rows={3}
             maxlength={16384}
-            placeholder="写下回复，⌘/Ctrl + Enter 发送，Esc 取消"
+            placeholder={`${approval ? '不批准，告诉它该怎么做' : '写下回复'}，⌘/Ctrl + Enter 发送，Esc 取消`}
           />
           <div class="reply-actions">
             <button type="button" class="btn primary" data-send>
-              发送回复
+              {approval ? '不批准并发送' : '发送回复'}
             </button>
             <button type="button" class="btn ghost" data-cancel>
               取消

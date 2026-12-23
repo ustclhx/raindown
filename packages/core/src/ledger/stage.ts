@@ -179,9 +179,18 @@ export function taskStage(
   const blocked = task.status === 'blocked'
   const latestBlock = events.findLast((event) => event.type === 'task.blocked')
   const afterLatestBlock = (event: LedgerEvent) => event.seq > (latestBlock?.seq ?? 0)
-  // 用户回复已提交（待送达或节点已取走）但尚未解除阻塞：正在送达，不再等人。
+  // 用户回复已提交（待送达或节点已取走）但尚未解除阻塞：正在送达，不再等人。被节点拒收的回复没有送到，仍等人。
+  const dropped = new Set(
+    events.flatMap((event) =>
+      event.type === 'task.reply_dropped' ? [event.payload.reply_id] : [],
+    ),
+  )
   const userReplied = events.some(
-    (event) => event.type === 'task.replied' && afterLatestBlock(event) && event.actor === 'user',
+    (event) =>
+      event.type === 'task.replied' &&
+      afterLatestBlock(event) &&
+      event.actor === 'user' &&
+      !dropped.has(event.payload.reply_id),
   )
   if (blocked && userReplied) return attemptActive ? 'working' : 'queued'
   if (blocked) {

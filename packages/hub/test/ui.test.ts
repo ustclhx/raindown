@@ -229,6 +229,7 @@ describe('在页面上批准', () => {
     expect(html).toContain(`data-id="${item.id}"`)
     expect(html).toContain('data-act="approve"')
     expect(html).toContain('data-act="deny"')
+    expect(html).toContain('不批准并发送')
     expect(html).toContain('data-act="dismiss"')
     expect(html).not.toContain('data-act="accept"')
 

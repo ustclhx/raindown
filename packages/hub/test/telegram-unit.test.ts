@@ -115,6 +115,11 @@ describe('消息渲染', () => {
       [{ text: '忽略', callback_data: 'i:16:dismiss' }],
     ])
     expect(question.text).toContain('直接回复这条消息即可答复')
+    // 等批准的条目：写明文字回复等于不批准
+    const withReply = item({ actions: ['approve', 'deny', 'reply'] })
+    expect(renderTelegramMessage({ kind: 'item', item: withReply }, id).text).toContain(
+      '直接回复文字等于不批准',
+    )
     // 短 id 最长 11 位（base36 的安全整数）时也不超过 64 字节
     const longest = Number.MAX_SAFE_INTEGER.toString(36)
     for (const a of ['approve', 'deny', 'dismiss'] as const) {

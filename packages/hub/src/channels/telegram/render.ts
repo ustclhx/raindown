@@ -171,9 +171,11 @@ function renderItem(item: OutboundItem, scale: number, r: Redact): string {
   }
   if (item.state === 'open' && item.actions.includes('reply')) {
     lines.push(
-      item.options
-        ? '<i>点选项按钮，或直接回复这条消息答复</i>'
-        : '<i>直接回复这条消息即可答复</i>',
+      item.actions.includes('approve')
+        ? '<i>同意请点“批准”。直接回复文字等于不批准，这句话会转给它</i>'
+        : item.options
+          ? '<i>点选项按钮，或直接回复这条消息答复</i>'
+          : '<i>直接回复这条消息即可答复</i>',
     )
   }
   return lines.join('\n\n')

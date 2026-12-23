@@ -93,7 +93,18 @@ export async function loadChannelsConfig(home: string): Promise<Result<ChannelsC
   }
   let input: unknown
   try {
-    input = parseDocument(text).toJS()
+    const doc = parseDocument(text)
+    const error = doc.errors[0]
+    if (error) {
+      const pos = error.linePos?.[0]
+      const where = pos ? `第 ${pos.line} 行第 ${pos.col} 列附近` : ''
+      return fail(
+        'failure',
+        'invalid_config',
+        `${FILE} ${where}不是合法的 YAML，请检查括号、缩进和重复的设置项`,
+      )
+    }
+    input = doc.toJS()
   } catch {
     return fail('failure', 'invalid_config', `${FILE} 不是合法的 YAML`)
   }

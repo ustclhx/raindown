@@ -8,6 +8,7 @@ import {
   headCommitOf,
   INBOX_TITLE_MAX,
   type InboxItemView,
+  isWaitingHumanStage,
   listSources,
   type PatrolIssue,
   patrolSnapshot,
@@ -27,6 +28,7 @@ import type { ObservationsStore } from '../data/observations.ts'
 import { localDate, startOfLocalDay } from '../inbox/cadence.ts'
 import { inboxItemCreated } from '../inbox/item.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
+import { readTaskStage } from '../ledger/task-stage.ts'
 import { probeCron } from '../probe/service.ts'
 import type { HubClock } from '../server/clock.ts'
 import type { HubLogger } from '../server/maintenance.ts'
@@ -306,7 +308,13 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
       tasks: ledger.dailyTaskCounts(iso(w.day_start), iso(end)),
       waiting: {
         verifying: ledger.countTasks({ status: 'verifying', trial: 'exclude' }),
-        questions: ledger.countTasks({ status: 'blocked', trial: 'exclude' }),
+        // 节点尚未确认回复或取消时，任务仍可能卡住，但已经不等本人。
+        questions: ledger
+          .listTasks({ status: 'blocked', trial: 'exclude', limit: -1 })
+          .filter(
+            (task) =>
+              task.contract.kind === 'delivery' || isWaitingHumanStage(readTaskStage(ledger, task)),
+          ).length,
         suggestions: ledger.listSuggestions({ state: 'pending' }).length,
         unclaimed: open.filter((i) => i.source === 'pick').length,
       },

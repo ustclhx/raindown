@@ -237,6 +237,8 @@ export interface CancelTaskOptions {
 }
 
 export interface RetryTaskOptions {
+  /** 从任务页重试时，只针对该页显示的卡住事件。 */
+  blockSeq?: number
   actor: string
   /** 同 `CancelTaskOptions.caller`：交付任务的重试只认真正的本人。 */
   caller?: Caller
@@ -1070,6 +1072,13 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       }
       if (ledger.activeLease(id) !== null) {
         return fail('failure', 'lease_active', '任务仍持有活动租约，不能重试')
+      }
+      if (
+        opts.blockSeq !== undefined &&
+        (task.status !== 'blocked' ||
+          ledger.latestTaskEvent(id, 'task.blocked')?.seq !== opts.blockSeq)
+      ) {
+        return fail('failure', 'invalid_transition', '这次请求已经变了，请查看当前内容后重新决定。')
       }
       const retryable =
         task.status === 'failed' ||

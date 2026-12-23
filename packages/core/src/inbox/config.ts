@@ -85,8 +85,9 @@ const clockTime = z
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/, '时间应写成 HH:MM，例如 08:30')
   .meta({ description: '本地时间 HH:MM（24 小时制）' })
 
+const quietRange = z.strictObject({ start: clockTime, end: clockTime })
 const quietHoursSchema = z
-  .union([z.strictObject({ start: clockTime, end: clockTime }), z.literal(false)])
+  .union([quietRange, z.literal(false)])
   .meta({ description: '静默时段（默认 23:00–08:00）；Interrupt 顺延到时段结束；false 关闭' })
 
 const decideSchema = z
@@ -253,7 +254,7 @@ function parseCadence(obj: Record<string, unknown>, errors: InboxConfig['errors'
       })),
     )
   }
-  field('quiet_hours', quietHoursSchema, (v) => {
+  field('quiet_hours', typeof obj.quiet_hours === 'object' ? quietRange : quietHoursSchema, (v) => {
     out.quiet = v === false || v.start === v.end ? null : v
   })
   field('decide', decideSchema, (v) => {

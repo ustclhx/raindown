@@ -228,6 +228,26 @@ describe('任务阶段', () => {
     expect(taskStage(blockedTask('other'), { events: [...events, reply(4)] })).toBe('queued')
   })
 
+  test('回复被节点拒收后又回到等人，再次回复后离开', () => {
+    const dropped = event(4, 'task.reply_dropped', {
+      reply_id: 'r-3',
+      reason: 'round_closed',
+      message: '没有送达',
+    })
+    for (const [reason, stage] of [
+      ['awaiting_approval', 'waiting-human-approval'],
+      ['question', 'waiting-human-answer'],
+      ['other', 'stalled'],
+    ] as const) {
+      const events = [started(), blockedEvent(2, reason), reply(3)]
+      expect(taskStage(blockedTask(reason), { events })).toBe('working')
+      expect(taskStage(blockedTask(reason), { events: [...events, dropped] })).toBe(stage)
+      expect(taskStage(blockedTask(reason), { events: [...events, dropped, reply(5)] })).toBe(
+        'working',
+      )
+    }
+  })
+
   test('排队、订阅空闲与工作中的边界以派工事实区分', () => {
     const cases: [TaskView, LedgerEvent[], boolean, TaskStage][] = [
       [task(), [], false, 'queued'],

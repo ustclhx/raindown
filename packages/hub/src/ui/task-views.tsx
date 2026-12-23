@@ -40,6 +40,7 @@ import {
 import {
   AbsoluteTime,
   kbEntryHref,
+  REASON_LABEL,
   Shell,
   SiteNav,
   type SiteSection,
@@ -732,7 +733,7 @@ export interface TaskPageModel {
   holder_ineligible: string | null
   blocked: BlockedInfo | null
   /** 托管任务卡住、在等你时能做什么：批准或驳回，或者重试；回复总能写。其余情况为 null。 */
-  managed: { approval: boolean; retry: boolean } | null
+  managed: { blockSeq: number; approval: boolean; retry: boolean } | null
   /** 托管任务的派工；交付任务为空。 */
   attempts: TaskAttempt[]
   /** 进行中且有本人的有效领取时的交结果表单。 */
@@ -1189,18 +1190,20 @@ const SubmitForm: FC<{ task: TaskView; form: SubmitFormModel }> = ({ task, form 
   )
 }
 
-const ActionButton: FC<{ task: TaskView; action: string; label: string; tone?: string }> = ({
-  task,
-  action,
-  label,
-  tone = 'secondary',
-}) => (
+const ActionButton: FC<{
+  task: TaskView
+  action: string
+  label: string
+  tone?: string
+  blockSeq?: number
+}> = ({ task, action, label, blockSeq, tone = 'secondary' }) => (
   <form
     method="post"
     action={`${taskHref(task.id)}/${action}`}
     enctype="multipart/form-data"
     data-form={action}
   >
+    {blockSeq !== undefined ? <input type="hidden" name="_block" value={blockSeq} /> : null}
     <button type="submit" class={`btn ${tone}`}>
       {label}
     </button>
@@ -1377,6 +1380,8 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
 const ReplyForm: FC<{ model: TaskPageModel }> = ({ model }) => {
   const { task } = model
   const options = model.blocked?.question?.options ?? []
+  // 等批准时，文字回复等于不批准。
+  const approval = model.managed?.approval ?? false
   return (
     <form
       method="post"
@@ -1385,6 +1390,7 @@ const ReplyForm: FC<{ model: TaskPageModel }> = ({ model }) => {
       class="task-form"
       data-form="reply"
     >
+      {model.managed ? <input type="hidden" name="_block" value={model.managed.blockSeq} /> : null}
       {model.blocked?.question
         ? external(
             model.external,
@@ -1401,10 +1407,16 @@ const ReplyForm: FC<{ model: TaskPageModel }> = ({ model }) => {
             )),
           )
         : null}
-      <label for="f-reply">{options.length > 0 ? '或者写别的回答' : '回复内容'}</label>
+      <label for="f-reply">
+        {approval
+          ? '或者不批准，告诉它该怎么做'
+          : options.length > 0
+            ? '或者写别的回答'
+            : '回复内容'}
+      </label>
       <textarea id="f-reply" name="_text" rows={3} maxlength={16384} />
-      <button type="submit" class="btn primary">
-        发送回复
+      <button type="submit" class={`btn ${approval ? 'secondary' : 'primary'}`}>
+        {approval ? '不批准并发送' : '发送回复'}
       </button>
     </form>
   )
@@ -1416,31 +1428,60 @@ const ManagedActions: FC<{ model: TaskPageModel }> = ({ model }) => {
   if (!m) return null
   return (
     <section class="actions" id="actions" data-section="actions">
-      <h2>{m.approval ? '批准或驳回' : model.blocked?.question ? '回答问题' : '回复或重试'}</h2>
+      <h2>
+        {m.approval
+          ? '批准或驳回'
+          : model.blocked?.question
+            ? '回答问题'
+            : m.retry
+              ? '回复或重试'
+              : '回复'}
+      </h2>
       {m.approval ? (
         <>
-          <ReplyKindButton task={model.task} kind="approve" label="批准" tone="primary" />
-          <ReplyKindButton task={model.task} kind="deny" label="驳回" tone="danger" />
+          <ReplyKindButton
+            blockSeq={m.blockSeq}
+            task={model.task}
+            kind="approve"
+            label="批准"
+            tone="primary"
+          />
+          <ReplyKindButton
+            blockSeq={m.blockSeq}
+            task={model.task}
+            kind="deny"
+            label="驳回"
+            tone="danger"
+          />
         </>
       ) : null}
       <ReplyForm model={model} />
-      {m.retry ? <ActionButton task={model.task} action="retry" label="重试（重新派工）" /> : null}
+      {m.retry ? (
+        <ActionButton
+          blockSeq={m.blockSeq}
+          task={model.task}
+          action="retry"
+          label="重试（重新派工）"
+        />
+      ) : null}
     </section>
   )
 }
 
 const ReplyKindButton: FC<{
+  blockSeq: number
   task: TaskView
   kind: 'approve' | 'deny'
   label: string
   tone: string
-}> = ({ task, kind, label, tone }) => (
+}> = ({ task, kind, label, tone, blockSeq }) => (
   <form
     method="post"
     action={`${taskHref(task.id)}/reply`}
     enctype="multipart/form-data"
     data-form={kind}
   >
+    <input type="hidden" name="_block" value={blockSeq} />
     <button type="submit" name="_kind" value={kind} class={`btn ${tone}`}>
       {label}
     </button>
@@ -1841,7 +1882,7 @@ const Blocked: FC<{ info: BlockedInfo | null; dueAt: string | null; external: bo
       </section>
     ) : (
       <section class="blocked" data-section="blocked">
-        <h2>{info.question ? '等你回答' : '卡住了'}</h2>
+        <h2>{info.question ? '等你回答' : (REASON_LABEL[info.reason] ?? '卡住了')}</h2>
         {external(
           isExternal,
           <>
