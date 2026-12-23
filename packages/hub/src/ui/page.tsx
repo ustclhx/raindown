@@ -189,6 +189,14 @@ function outcomeLinkOf(body: string): { body: string; href: string; label: strin
   }
 }
 
+/** 日报条目正文开头的地址一行（命令和 `/ui/reports/…`）：网页上换成按钮，推送和接口照旧。 */
+const REPORT_LINK_RE = /^详细内容：[^\n]*(\/ui\/reports\/\d{4}-\d{2}-\d{2})\n+/
+
+function reportLinkOf(body: string): { body: string; href: string; label: string } | null {
+  const m = REPORT_LINK_RE.exec(body)
+  return m ? { body: body.slice(m[0].length), href: m[1] as string, label: '打开日报' } : null
+}
+
 /**
  * 没人来领条目的正文（D15）：角色页那一行换成可点的链接，链接文字用角色名字；
  * 角色已被删除时去掉"如果还在"那句和角色页一行，改说角色已经删除。链接按账本事实生成。
@@ -235,8 +243,14 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
   const replyable = item.actions.includes('reply')
   const full = item.source === 'pr_comment' ? entry.body : webBody(entry.body, tagOf(item))
   const quote = item.source === 'pr_comment' ? full.indexOf('\n\n') : -1
-  const outcomeLink = item.source === 'outcome' ? outcomeLinkOf(full) : null
-  const body = outcomeLink ? outcomeLink.body : full
+  // 成效提醒和日报：正文里的地址换成按钮。
+  const link =
+    item.source === 'outcome'
+      ? outcomeLinkOf(full)
+      : item.source === 'digest'
+        ? reportLinkOf(full)
+        : null
+  const body = link ? link.body : full
   return (
     <article
       class={`card lvl-${item.level}`}
@@ -291,7 +305,7 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
       ) : null}
       <div
         class={
-          item.actions.length === 0 && !entry.pick && item.source !== 'suggestion' && !outcomeLink
+          item.actions.length === 0 && !entry.pick && item.source !== 'suggestion' && !link
             ? 'actions only-dismiss'
             : 'actions'
         }
@@ -314,9 +328,15 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
             去查看并决定
           </a>
         ) : null}
-        {outcomeLink ? (
-          <a class="btn primary" href={outcomeLink.href} data-outcome-link>
-            {outcomeLink.label}
+        {link ? (
+          <a
+            class="btn primary"
+            href={link.href}
+            {...(item.source === 'outcome'
+              ? { 'data-outcome-link': true }
+              : { 'data-report-link': true })}
+          >
+            {link.label}
           </a>
         ) : null}
         {actions.map((a) => (

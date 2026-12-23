@@ -141,6 +141,32 @@ export const nextJudgeWords = (judgeOn: string, reportTime: string): string =>
 export const fixWhenWords = (nextBatchDate: string, reportTime: string): string =>
   `${dateWords(nextBatchDate)} ${reportTime} 生效，最早第二天开始观察`
 
+/** 刚保存的决策，它的成效目标现在怎样：等生效、没能生效（`words` 是原因与改法）、已在观察、已经判过、还没批准、读不到。 */
+export type SavedMeasureState =
+  | { state: 'to_fix'; date: string; time: string; judge_on: string }
+  | { state: 'unfixable'; words: string }
+  | { state: 'pending'; judge_on: string }
+  | { state: 'judged' | 'not_approved' | 'unknown' }
+
+/** 本人保存一条写了成效目标的决策之后的一句：决策已经保存，成效目标另有开始检查的时间。 */
+export function savedMeasureWords(s: SavedMeasureState): string {
+  const saved = '决策已保存。'
+  switch (s.state) {
+    case 'to_fix':
+      return `${saved}成效目标会在 ${dateWords(s.date)} ${s.time} 算日报时生效，最早第二天开始观察，${dateWords(s.judge_on)}判定。`
+    case 'unfixable':
+      return `${saved}成效目标现在还不能生效：${s.words}`
+    case 'pending':
+      return `${saved}成效目标已经在观察，${dateWords(s.judge_on)}判定。`
+    case 'judged':
+      return `${saved}这份成效目标已经判定过，不会再检查；要重新观察，请改一个新的判定日。`
+    case 'not_approved':
+      return `${saved}成效目标要等决策的状态改成“已批准”，才会开始检查。`
+    case 'unknown':
+      return `${saved}现在查不出成效目标什么时候开始检查，请稍后到项目页的“成效”里看。`
+  }
+}
+
 /** 项目页的空状态。 */
 export const NO_OUTCOMES_TEXT =
   '还没有成效记录。给已批准的决策写上成效目标，下一次算日报时生效，最早第二天开始观察。'
@@ -160,14 +186,34 @@ export const DAY_REASON_WORDS: Readonly<Record<MissingDayReason, string>> = {
 
 export const dayReasonWords = (reason: MissingDayReason): string => DAY_REASON_WORDS[reason]
 
-/** 一段空档："14:00 到 16:00 没有可用数据"。 */
-export const gapWords = (
+/**
+ * 一段没有数据的时间："14:00 到 16:00 没有可用数据"。一直缺到这天结束、而这天有过数据（`hasData`）时，空档的
+ * 起点就是最后一次有数据的时刻，写成"最后一次有数据是 00:00，之后到 24:00 没有可用数据"：只在 0 点来过一次的
+ * 那天，不能读成全天没有。日报的数据源一节也用这一句（`what` 换成"没有数据"）。
+ */
+export const spanWords = (o: {
+  from: string
+  to: string
+  hasData: boolean
+  what: string
+}): string =>
+  o.hasData && o.to === '24:00'
+    ? `最后一次有数据是 ${o.from}，之后到 24:00 ${o.what}`
+    : `${o.from} 到 ${o.to} ${o.what}`
+
+const gapWords = (
   g: { from: string; to: string },
   timeZone: string,
   date: string,
+  hasData: boolean,
 ): string => {
   try {
-    return `${clockWords(Date.parse(g.from), timeZone, date)} 到 ${clockWords(Date.parse(g.to), timeZone, date)} 没有可用数据`
+    return spanWords({
+      from: clockWords(Date.parse(g.from), timeZone, date),
+      to: clockWords(Date.parse(g.to), timeZone, date),
+      hasData,
+      what: '没有可用数据',
+    })
   } catch (error) {
     // 账本恢复到时区库不同的机器时，不能拿当前时区猜测历史钟点。
     if (!(error instanceof RangeError)) throw error
@@ -176,18 +222,30 @@ export const gapWords = (
   }
 }
 
-/** 一天缺什么："12 月 22 日 14:00 到 16:00 没有可用数据"。空档有记下的时段时逐段写出。 */
+/**
+ * 一天缺什么："12 月 22 日 14:00 到 16:00 没有可用数据"。空档有记下的时段时逐段写出。
+ *
+ * 一次有效的都没有时，空档就是整天，只说一次"这一天没有可用数据"。数据已经拿不全的那天，有几次算数的可能没拿来
+ * 找空档（见 `tallyDay`），时段会和次数对不上，也不写。
+ */
 export function dayWords(
   date: string,
-  reasons: readonly MissingDayReason[],
-  gaps: readonly { from: string; to: string }[],
+  day: {
+    reasons: readonly MissingDayReason[]
+    gaps: readonly { from: string; to: string }[]
+    counted: number
+  },
   timeZone: string,
 ): string {
-  const parts = reasons.flatMap((r) =>
-    r === 'gap' && gaps.length > 0
-      ? gaps.map((g) => gapWords(g, timeZone, date))
-      : [DAY_REASON_WORDS[r]],
-  )
+  const { reasons, gaps, counted } = day
+  const parts = reasons.flatMap((r) => {
+    if (r !== 'gap') return [DAY_REASON_WORDS[r]]
+    if (reasons.includes('no_samples') || (counted > 0 && reasons.includes('not_covered')))
+      return []
+    return gaps.length > 0
+      ? gaps.map((g) => gapWords(g, timeZone, date, counted > 0))
+      : [DAY_REASON_WORDS.gap]
+  })
   const text = parts.join('，')
   return `${dateWords(date)}${/^[0-9]/.test(text) ? ' ' : ''}${text}`
 }
@@ -211,6 +269,9 @@ export const CUT_REASON_WORDS: Readonly<Record<CutReason, { what: string; fix: s
   },
 }
 
+/** 判未达标时接着说的一句（成效页结论下面、收件箱正文）。 */
+export const MISSED_NEXT_TEXT = '要不要调整做法、改目标或撤回这条决策，由你决定。'
+
 /** 到期判证据不足时接着说的一句（成效页结论下面、收件箱正文）。 */
 export const INSUFFICIENT_NEXT_TEXT =
   '这不代表没做到，也不能算做到。确认数据正常后，在决策里改一个新的判定日，就会重新观察。'
@@ -233,7 +294,11 @@ export function verdictSentence(
   if (judged.verdict === 'insufficient') {
     const byDate = windowTallies(fixed, tallies)
     const parts = (judged.missing?.days ?? []).map((d) =>
-      dayWords(d.date, d.reasons, byDate.get(d.date)?.gaps ?? [], fixed.timezone),
+      dayWords(
+        d.date,
+        { gaps: [], counted: 0, ...byDate.get(d.date), reasons: d.reasons },
+        fixed.timezone,
+      ),
     )
     const s = judged.missing?.samples
     if (s) parts.push(`只有 ${s.have} 次，至少要 ${s.need} 次`)

@@ -5,6 +5,7 @@ import {
   countWords,
   dateWords,
   INSUFFICIENT_NEXT_TEXT,
+  MISSED_NEXT_TEXT,
   type OutcomeSummaryView,
   type OutcomesShowData,
   REPORT_OUTCOMES_HEADING,
@@ -254,7 +255,7 @@ const DayLine: FC<{ d: OutcomesShowData['days'][number]; stopped: boolean }> = (
   )
 }
 
-/** 结论下面接着说的一句：到期证据不足说明意味着什么、怎么重来；中途停止说明接下来去哪看。 */
+/** 结论下面接着说的一句：到期证据不足说明意味着什么、怎么重来；未达标说明接下来可以怎么选；中途停止说明接下来去哪看。 */
 const VerdictNext: FC<{ o: OutcomesShowData }> = ({ o }) => {
   if (o.cut === 'measure_changed') {
     const text = CUT_REASON_WORDS.measure_changed.fix
@@ -275,10 +276,10 @@ const VerdictNext: FC<{ o: OutcomesShowData }> = ({ o }) => {
       </p>
     )
   }
-  if (o.verdict === 'insufficient') {
+  if (o.verdict === 'insufficient' || o.verdict === 'missed') {
     return (
       <p class="meta" data-verdict-next>
-        {INSUFFICIENT_NEXT_TEXT}
+        {o.verdict === 'missed' ? MISSED_NEXT_TEXT : INSUFFICIENT_NEXT_TEXT}
       </p>
     )
   }

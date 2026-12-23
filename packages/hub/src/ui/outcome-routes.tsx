@@ -9,6 +9,7 @@ import {
   progressParts,
   type RegisteredSecrets,
   sanitizeExternal,
+  savedMeasureWords,
   type TaskView,
 } from '@raindown/core'
 import type { Hono } from 'hono'
@@ -28,6 +29,7 @@ import {
 } from './outcome-views.tsx'
 import { loadProjectNames } from './project-names.ts'
 import type { UiGate } from './task-routes.tsx'
+import { webWording } from './wording.tsx'
 
 /**
  * 决策成效的网页数据（add-decision-outcomes D8，第 7 节）：成效页 `/ui/outcomes/<编号>`，以及项目页顶部、
@@ -153,6 +155,28 @@ export function createOutcomePages(deps: OutcomePagesDeps) {
         if (r) out.set(id, hideDeep(summary(r)))
       }
       return out
+    },
+
+    /** 刚保存的决策写了成效目标：现在怎样、什么时候开始检查（和项目页的"等待生效""没能生效"同一份现算）。 */
+    async savedMeasure(d: {
+      id: string
+      workspace: string
+      approved: boolean
+      judge_on: string
+    }): Promise<string> {
+      const say = (s: Parameters<typeof savedMeasureWords>[0]) =>
+        hide(webWording(savedMeasureWords(s)))
+      if (!d.approved) return say({ state: 'not_approved' })
+      const p = await deps.preview.project(d.workspace, deps.now(), deps.reportTime())
+      if (p.toFix?.some((l) => l.decision === d.id))
+        return say({ state: 'to_fix', ...p.next, judge_on: d.judge_on })
+      const stuck = p.unfixable?.find((l) => l.decision === d.id)
+      if (stuck) return say({ state: 'unfixable', words: stuck.words ?? '' })
+      if (p.toFix === null) return say({ state: 'unknown' })
+      const mine = ledger.outcomesByWorkspace(d.workspace).filter((r) => r.decision === d.id)
+      const pending = mine.find((r) => r.state === 'pending')
+      if (pending) return say({ state: 'pending', judge_on: pending.judge_on })
+      return say({ state: mine.length > 0 ? 'judged' : 'unknown' })
     },
 
     mount(app: Hono, gate: UiGate) {

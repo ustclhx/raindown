@@ -543,6 +543,12 @@ describe('访问限制与安全头', () => {
     expect(html).not.toMatch(/<style|style="/)
   })
 
+  test('地址末尾多一个斜杠（/ui/）：转到 /ui，不返回接口的 not_found', async () => {
+    const ctx = await setup()
+    const res = await ctx.get('/ui/')
+    expect([res.status, res.headers.get('location')]).toEqual([303, '/ui'])
+  })
+
   test('XSS：标题与正文中的标签被转义，不会执行', async () => {
     const ctx = await setup()
     ctx.createItem(

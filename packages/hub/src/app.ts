@@ -248,6 +248,9 @@ export function createHubApp(deps: HubDeps = {}): Hono {
     c.req.header('accept')?.includes('text/html') ? c.redirect('/ui', 303) : next(),
   )
 
+  // 网页地址末尾多打一个斜杠：转到同一页，不返回接口的 not_found。
+  app.get('/ui/', (c) => c.redirect('/ui', 303))
+
   app.notFound((c) => errorResponse(c, 'not_found', `没有这个接口：${c.req.method} ${c.req.path}`))
   app.onError((err, c) => errorResponse(c, 'internal_error', redactSecrets(err.message)))
 

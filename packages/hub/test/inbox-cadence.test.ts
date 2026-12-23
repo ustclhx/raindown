@@ -311,7 +311,7 @@ describe('日报（取代每日摘要）', () => {
     expect([item.level, item.source, item.source_ref]).toEqual(['digest', 'digest', '2026-10-25'])
     expect(item.body).toContain('任务：新建 2 个，完成 1 个，失败 1 个（t-failed）。')
     expect(item.body).toContain('策略自动放行记录 1 条')
-    expect(item.body).toContain('等你决定的事 1 个')
+    expect(item.body).toContain('现在在等你：收件箱里等你决定的提醒 1 条。')
     expect(item.body).toContain('raindown report show --date 2026-10-25')
     // 可能过时的知识条目是 0 时不写（只写有的事）。
     expect(item.body.includes('可能过时的知识条目')).toBe(false)

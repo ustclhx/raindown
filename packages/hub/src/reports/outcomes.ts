@@ -18,6 +18,7 @@ import {
   type listSources,
   type Measure,
   type MeasureField,
+  MISSED_NEXT_TEXT,
   measureDigest,
   measureWidenMs,
   type OutcomeFixed,
@@ -512,7 +513,7 @@ export function composeOutcomes(
           INBOX_TITLE_MAX,
         ),
         body: itemBody(verdictSentence(j.fixed, j.tallies, j.judged), [
-          missed ? '要不要调整做法、改目标或撤回这条决策，由你决定。' : INSUFFICIENT_NEXT_TEXT,
+          missed ? MISSED_NEXT_TEXT : INSUFFICIENT_NEXT_TEXT,
           `详情：${outcomePagePath(j.fixed.record)}`,
         ]),
       },

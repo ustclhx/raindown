@@ -428,6 +428,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
         {
           ...deps.sources,
           ...(outcomes ? { outcomes } : {}),
+          ...(deps.knowledge?.reportTime ? { reportTime: deps.knowledge.reportTime } : {}),
           home: deps.inbox.home,
           ledger: deps.inbox.ledger,
           ...(deps.roles ? { principals: deps.roles.principals } : {}),
@@ -457,6 +458,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
       app,
       {
         ...deps.knowledge,
+        ...(outcomes ? { outcomes } : {}),
         home: deps.inbox.home,
         ledger: deps.inbox.ledger,
         registeredSecrets: deps.delivery.registeredSecrets,

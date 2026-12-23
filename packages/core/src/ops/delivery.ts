@@ -408,13 +408,18 @@ function describeSubmission(
   sub: SubmissionView,
   n: number,
   labels: ReadonlyMap<string, string>,
+  /** 这份结果单的中枢取证另有最新状态的一行：不再写"提交时已安排检查"。 */
+  hasEvidence: boolean,
 ): string[] {
+  const checks = sub.checks?.filter((c) => !hasEvidence || c.outcome !== 'pending') ?? null
   const lines = [
     `- 第 ${n} 份 ${sub.submission_id}：${SUBMISSION_STATE_LABEL[sub.state]}（交的人：${submitter(sub)}；交于 ${sub.submitted_at}，约定版本 ${sub.deliverable_version}）`,
     indent(`结论：${sub.summary}`, '    '),
     ...sub.fields.map((f) => indent(`${labels.get(f.name) ?? f.name}：${fieldValue(f)}`, '    ')),
-    `    检查：${sub.checks === null ? '还没出结果' : sub.checks.length ? '' : '（无）'}`,
-    ...(sub.checks ?? []).map((c) => indent(describeCheck(c), '      ')),
+    ...(checks?.length === 0 && sub.checks?.length
+      ? []
+      : [`    检查：${checks === null ? '还没出结果' : checks.length ? '' : '（无）'}`]),
+    ...(checks ?? []).map((c) => indent(describeCheck(c), '      ')),
   ]
   const d = sub.decision
   if (d) {
@@ -524,7 +529,9 @@ export function describeDelivery(
         }`,
     ),
     `结果单：${submissions.length ? '' : '还没有交'}`,
-    ...submissions.flatMap((s, i) => describeSubmission(s, i + 1, labels)),
+    ...submissions.flatMap((s, i) =>
+      describeSubmission(s, i + 1, labels, delivery.evidence?.submission_id === s.submission_id),
+    ),
     ...describeEvidence(delivery, events, task),
     ...(conversation.length ? ['问题与回答：', ...conversation] : []),
     ...describeRecord(delivery.record, submissions),

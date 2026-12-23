@@ -2632,7 +2632,8 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
 }
 
 /* 决策表单的成效目标（add-decision-outcomes 第 7 节 7.3）：一组字段用细框圈起来。随所选项显示或收起，不用脚本：
-   没选"看什么"收起其余各项；不是"越过某个数的比例"收起越线条件；选了探测的数据源收起对象和"看哪一项"；
+   没选"看什么"收起其余各项；不是"越过某个数的比例"收起越线条件；选了推送的数据源才显示对象和"看哪一项"，
+   选了探测的才显示用时的单位；
    选了每天只推一次的数据源才显示推送时间的提示（服务端按当前所选先标上 shown）。 */
 .task-page fieldset.measure-fields {
   margin: 12px 0;
@@ -2658,7 +2659,8 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
 .task-form:has(#kb-m_source option:not([data-daily]):checked) [data-daily-hint].shown,
 .task-form:has(#kb-m_metric option[value=""]:checked) [data-measure-detail],
 .task-form:not(:has(#kb-m_metric option[value="over_threshold"]:checked)) [data-measure-threshold],
-.task-form:has(#kb-m_source option[data-kind="probe"]:checked) [data-measure-push] {
+.task-form:not(:has(#kb-m_source option[data-kind="push"]:checked)) [data-measure-push],
+.task-form:not(:has(#kb-m_source option[data-kind="probe"]:checked)) [data-measure-probe] {
   display: none;
 }
 

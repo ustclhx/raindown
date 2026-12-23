@@ -118,6 +118,8 @@ export interface ProjectsModel {
   broken: string[]
   /** 最近一份日报的日期；还没有日报时为 null。 */
   latestReport: string | null
+  /** 每天算日报的钟点 `HH:MM`。 */
+  reportTime: string
   /** 是否接上了日报（没接上时不显示日报入口）。 */
   reports: boolean
 }
@@ -140,7 +142,7 @@ export const ProjectsPage: FC<{ model: ProjectsModel }> = ({ model }) => (
           ) : null}
         </p>
         {model.reports && !model.latestReport ? (
-          <p class="empty-note">日报：还没有日报。每天早上会算出前一天的一份。</p>
+          <p class="empty-note">日报：还没有日报。每天 {model.reportTime} 会算出前一天的一份。</p>
         ) : null}
         {hasOwnProject(model.projects.map((p) => p.ref)) ? null : (
           <p class="empty-note" data-empty="projects">
@@ -339,6 +341,8 @@ export interface ProjectModel {
   outcomes: ProjectOutcomesModel | null
   /** 最近 7 天里有日报的日期（新的在前）；没接上日报时为 null。 */
   reports: string[] | null
+  /** 每天算日报的钟点 `HH:MM`。 */
+  reportTime: string
   notice: Notice | null
   now: number
 }
@@ -445,7 +449,7 @@ export const ProjectPage: FC<{ model: ProjectModel }> = ({ model }) => (
             <h2>最近 7 天日报</h2>
             {model.reports.length === 0 ? (
               <p class="empty-note" data-empty="reports">
-                最近 7 天还没有日报。每天早上会算出前一天的一份。
+                最近 7 天还没有日报。每天 {model.reportTime} 会算出前一天的一份。
               </p>
             ) : (
               <ul class="report-days">

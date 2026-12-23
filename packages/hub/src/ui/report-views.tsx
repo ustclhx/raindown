@@ -38,6 +38,8 @@ export interface ReportPageModel {
   next: string | null
   /** 这一天没有日报时，最近的一份在哪天。 */
   latest: string | null
+  /** 每天算日报的钟点 `HH:MM`。 */
+  reportTime: string
   projects: ProjectNames
   /** 数据源现在的名字（按标识）；已删或设置读不出的不在里面，页面只写标识。 */
   names: ReadonlyMap<string, string>
@@ -202,7 +204,8 @@ export const ReportPage: FC<{ model: ReportPageModel }> = ({ model }) => (
         ) : (
           <section data-section="summary">
             <p class="empty-note" data-empty="report">
-              这一天没有日报。日报每天早上算出前一天的一份；装好之前的日子，或者这一天的日报还没算出来时，就没有。
+              这一天没有日报。每天 {model.reportTime}{' '}
+              会算出前一天的一份；装好之前的日子，或者这一天的日报还没算出来时，就没有。
             </p>
             {model.latest ? (
               <p>

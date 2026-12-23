@@ -964,6 +964,8 @@ const Submission: FC<{
           {sub.checks
             // 审查交了就结束，没有人要签收，不列"要本人确认"。
             .filter((r) => sub.state !== 'auto_closed' || r.outcome !== 'needs_human')
+            // 自动检查已有最新状态（下面单独一行）时，不再写"提交时已安排检查"。
+            .filter((r) => !evidence || r.outcome !== 'pending')
             .map((r) => (
               <CheckLine result={r} />
             ))}

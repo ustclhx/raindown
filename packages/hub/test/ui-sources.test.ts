@@ -70,11 +70,12 @@ async function browser(h: DataHub) {
     return html
   }
   return {
-    async get(path: string) {
+    /** `wording: false`：这一页的文字守卫不核（收件箱的日报正文里数据源后面还带着项目标识）。 */
+    async get(path: string, o: { wording?: boolean } = {}) {
       const res = await fetch(`${url}${path}`, { headers: { Cookie: cookie }, redirect: 'manual' })
       return {
         status: res.status,
-        html: checked(await res.text()),
+        html: o.wording === false ? await res.text() : checked(await res.text()),
         cache: res.headers.get('cache-control'),
       }
     },
@@ -802,7 +803,7 @@ describe('日报页（task-board-web "日报页与建议页"）', () => {
     const h = await hubAt(await dataHome(roots))
     const b = await browser(h)
     expect(visibleText((await b.get('/ui/projects')).html)).toContain(
-      '日报：还没有日报。每天早上会算出前一天的一份。',
+      '日报：还没有日报。每天 08:30 会算出前一天的一份。',
     )
     expect((await b.get(PROJECT)).html).toContain('data-empty="reports"')
   })
@@ -818,6 +819,13 @@ describe('日报页（task-board-web "日报页与建议页"）', () => {
     const report = await b.get(`/ui/reports/${day}`)
     expect(report.status).toBe(200)
     expect(report.html).not.toContain('data-all-clear')
+    // 全部提醒里这份日报的条目：开头的命令和地址换成按钮，其余正文不动。
+    const inbox = await b.get('/ui/inbox', { wording: false })
+    expect(inbox.html).toContain(
+      `<a class="btn primary" href="/ui/reports/${day}" data-report-link="true">打开日报</a>`,
+    )
+    expect(inbox.html.includes('raindown report show')).toBe(false)
+    expect(inbox.html).toContain(`<div class="body">${day} 这一天有`)
     expect(report.html).toContain('data-reasons')
     const invalid = /<section data-section="invalid-sources">([\s\S]*?)<\/section>/.exec(
       report.html,

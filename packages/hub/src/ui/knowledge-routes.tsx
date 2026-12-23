@@ -78,12 +78,13 @@ import {
 import {
   headerMeasureWords,
   internalSources,
-  isProbeSource,
   type MeasureSourceOption,
   measureFormInfo,
   measureProblem,
+  measureSourceKind,
   withMeasureDefaults,
 } from './measure-form.ts'
+import type { OutcomePages } from './outcome-routes.tsx'
 import { absoluteTime, kbEntryHref } from './page.tsx'
 import { GLOBAL_REF, loadProjectNames, type ProjectNames } from './project-names.ts'
 import type { UiGate } from './task-routes.tsx'
@@ -96,6 +97,12 @@ import { webWording } from './wording.tsx'
  * 写锁），Raindown 在停时不写。
  */
 
+/** 保存成功后条目页上方的一句。规范和技能说明只影响之后新建的任务。 */
+const savedText = (kind: string | undefined) =>
+  kind === 'norm' || kind === 'skill'
+    ? '已保存，已经生效（只影响之后新建的任务，已建任务不变）。'
+    : '已保存，已经生效。'
+
 export interface KnowledgePagesDeps {
   home: string
   ledger: Pick<LedgerStore, 'listSuggestions' | 'dailyReport'>
@@ -107,6 +114,8 @@ export interface KnowledgePagesDeps {
   policyActions?: () => ReadonlySet<string>
   /** 每天算日报的钟点 `HH:MM`（决策度量的判定日按下一次算日报预填）；没给按缺省 08:30。 */
   reportTime?: () => string
+  /** 决策写了成效目标时，保存后说清目标什么时候开始检查；没接上成效时照平常的说法。 */
+  outcomes?: Pick<OutcomePages, 'savedMeasure'>
 }
 
 type Failure = Extract<Result<unknown>, { ok: false }>['error']
@@ -477,7 +486,10 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
   })
 
   /** 写入失败 → 页面上的总说明与逐项问题。 */
-  const failureOf = (error: Failure): { error: PageError; problems: Map<string, string[]> } => {
+  const failureOf = (
+    error: Failure,
+    kind: ReturnType<typeof measureSourceKind>,
+  ): { error: PageError; problems: Map<string, string[]> } => {
     const problems = new Map<string, string[]>()
     const add = (field: string, message: string) =>
       problems.set(field, [...(problems.get(field) ?? []), hide(webWording(message))])
@@ -488,7 +500,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       for (const i of details.issues) {
         const field = i.field ?? ''
         // 决策的度量与判定日：按表单上的哪一项、用表单的说法报。
-        const m = measureProblem(field, i.code, i.message ?? '')
+        const m = measureProblem(field, i.code, i.message ?? '', kind)
         if (m) {
           add(m.key, m.text)
           continue
@@ -630,10 +642,10 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       })
     }
     if (tier === 'skill') values.name = name
-    const probe = isProbeSource(await internalSources(deps.home), values.m_source)
+    const sourceKind = measureSourceKind(await internalSources(deps.home), values.m_source)
     const r = await save(
       id,
-      () => kbFileOf(tier, values, null, null, probe),
+      () => kbFileOf(tier, values, null, null, sourceKind === 'probe'),
       (current) =>
         current === null
           ? null
@@ -654,7 +666,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         problems: new Map([['name', ['这个名字已经被占用了']]]),
       })
     }
-    return again(kbStatus(r.error), failureOf(r.error))
+    return again(kbStatus(r.error), failureOf(r.error, sourceKind))
   })
 
   // ---------- 条目页与编辑页（标识里有斜杠，用通配） ----------
@@ -901,7 +913,8 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
           })
     }
     const kind = classifyEntryId(id)?.kind
-    const saved = c.req.query('saved') === '1'
+    const justSaved = c.req.query('saved') === '1'
+    let saved = justSaved ? savedText(kind) : null
     const pending = pendingDiffs()
       .filter((d) => d.path === id)
       .map((d) => ({ id: d.s.id, path: d.path }))
@@ -956,6 +969,17 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     } else {
       const e = snap.entries.find((x) => x.id === id)
       if (!e) return notFound(c)
+      // 决策写了成效目标：保存了不等于目标已经开始检查，写清什么时候开始。
+      if (justSaved && deps.outcomes && e.tier === 'internal') {
+        const h = e.header
+        if ('status' in h && h.measure !== undefined && typeof h.judge_on === 'string')
+          saved = await deps.outcomes.savedMeasure({
+            id,
+            workspace: h.workspace,
+            approved: h.status === 'approved',
+            judge_on: h.judge_on,
+          })
+      }
       model = hideAll({
         id,
         slug: SLUG_OF_TIER[e.tier],
@@ -992,7 +1016,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const pre = await editModel(id)
     if (pre.ok) fixed(pre.values)
     const base = formValue(form, '_base') ?? ''
-    const probe = isProbeSource(await internalSources(deps.home), values.m_source)
+    const sourceKind = measureSourceKind(await internalSources(deps.home), values.m_source)
     let fresh: string | null = null
     const r = await save(
       id,
@@ -1001,7 +1025,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         const parsed = current === null ? null : parseFrontmatter(current)
         const header = parsed?.ok ? parsed.data.data : null
         if (header && parsed?.ok) fixed(kbFormOf(tier, header, parsed.data.body, today()))
-        return kbFileOf(tier, values, header, current, probe)
+        return kbFileOf(tier, values, header, current, sourceKind === 'probe')
       },
       (current, digest) => {
         if (current === null)
@@ -1044,7 +1068,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         409,
       )
     }
-    const f = failureOf(r.error)
+    const f = failureOf(r.error, sourceKind)
     return renderForm(
       c,
       {
