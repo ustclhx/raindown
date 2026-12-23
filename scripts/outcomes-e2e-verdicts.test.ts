@@ -9,6 +9,7 @@ import { marker, type Target, target, type World } from './observations-e2e-fixt
 import {
   addDays,
   at,
+  checkedDetail,
   createdItems,
   dayOf,
   dayOfTally,
@@ -216,13 +217,7 @@ describe('9.3 三组数据三种结论', () => {
     expect(short.judged?.verdict).not.toBe('missed')
     // 接口与共享人话函数一致（命令行、网页同一个函数）。
     for (const o of [met, missed, short]) {
-      const d = await w.api('GET', `/v1/outcomes/${o.record}`)
-      expect([d.status, d.body?.data?.verdict, d.body?.data?.summary]).toEqual([
-        200,
-        o.judged?.verdict,
-        sentenceOf(o),
-      ])
-      expect(d.text.includes(mark)).toBe(false)
+      expect((await checkedDetail(w, o)).includes(mark)).toBe(false)
     }
     // 日报成效一节三行。
     expect(
@@ -253,7 +248,7 @@ describe('9.3 三组数据三种结论', () => {
       false,
     ])
     await w.stop()
-    keepHome(w, {
+    await keepHome(w, {
       dir: '9.3-a-three-verdicts',
       title: '三组数据三种结论：探测坏 2/288 达标、推送坏 3/100 未达标、推送只到 20 条证据不足',
       observe_days: [O],
@@ -325,10 +320,20 @@ describe('9.3 三组数据三种结论', () => {
     const x = only(await outcomesOf(w, ids.x))
     expect((await outcomesOf(w, ids.u)).length).toBe(0)
     expect([x.fixed.first_day, only(await outcomesOf(w, ids.y)).fixed.first_day]).toEqual([D1, D2])
+    const active = await w.api('GET', '/v1/outcomes?state=pending')
+    expect(active.status).toBe(200)
+    expect(
+      active.body?.data?.outcomes?.map((v: { decision: string }) => v.decision).sort(),
+    ).toEqual([ids.x, ids.y, ids.z].sort())
     const zFixed = only(await outcomesOf(w, ids.z))
     expect([zFixed.fixed.first_day, zFixed.fixed.last_day]).toEqual([D1, D3])
     const uItem = ocxId(ids.u, mU, D2)
     expect((await outcomeItems(w)).map((i) => [i.id, i.state])).toEqual([[uItem, 'open']])
+    expect(
+      (await w.events())
+        .filter((e) => e.type === 'inbox.item_created' && e.payload.source_ref === ids.u)
+        .map((e) => e.payload.reason),
+    ).toEqual(['samples_unreachable'])
     // 说法与改法来自同一张表：每 15 分钟、1 天最多 96 次、凑不够 100 次。
     const uBody = (await outcomeItems(w)).find((i) => i.id === uItem)?.body ?? ''
     expect(
@@ -342,11 +347,14 @@ describe('9.3 三组数据三种结论', () => {
 
     // D1 12:00 改 p2 的探测地址（换到另一个照样正常的靶子）。
     await w.runTo(at(D1, 12, 0), STEP, 2)
+    const oldRequests = p2.requests.length
+    expect(oldRequests > 0 && p2b.requests.length === 0).toBe(true)
     const edited = await w.rd(['source', 'edit', 'p2', `--probe-url=${p2b.url()}`])
     expect(edited.code).toBe(0)
     // D2 08:30 那一批：X 的观察日记下 source_changed，到期证据不足。
     await w.runTo(at(D2, 8, 45), STEP, 2)
     await reportOf(w, D1)
+    expect(p2.requests.length === oldRequests && p2b.requests.length > 0).toBe(true)
     const xJudged = only(await outcomesOf(w, ids.x))
     expect(dayOfTally(xJudged.tallies[0])).toEqual({
       date: D1,
@@ -363,7 +371,7 @@ describe('9.3 三组数据三种结论', () => {
     ])
     expect(xJudged.judged?.verdict).not.toBe('missed')
 
-    // D2：p3 在 10:00–13:00 每小时整点坏一次（6 次），14:00 那次之后停中枢，16:00 前 30 秒再起来；17:00 本人把 Z 的目标改松。
+    // D2：p3 在 10:00–12:30 每半小时坏一次（6 次），14:00 那次之后停中枢，16:00 前 30 秒再起来；17:00 本人把 Z 的目标改松。
     const p3Bad = new Set(
       [10, 11, 12, 13].flatMap((h) => [at(D2, h, 0), at(D2, h, 30)]).slice(0, 6),
     )
@@ -412,8 +420,7 @@ describe('9.3 三组数据三种结论', () => {
       D3,
     )
     expect([asIfComplete.verdict, y.judged?.verdict]).toEqual(['missed', 'insufficient'])
-    const ySummary = (await w.api('GET', `/v1/outcomes/${y.record}`)).body?.data?.summary
-    expect(ySummary).toBe(sentenceOf(y))
+    await checkedDetail(w, y)
 
     const zs = await outcomesOf(w, ids.z)
     const z = only(zs)
@@ -449,9 +456,11 @@ describe('9.3 三组数据三种结论', () => {
       ].sort(),
     )
     // 各组结束时没有在测的记录。
-    expect((await w.api('GET', '/v1/outcomes?state=pending')).body?.data?.outcomes?.length).toBe(0)
+    const pending = await w.api('GET', '/v1/outcomes?state=pending')
+    expect(pending.status).toBe(200)
+    expect(pending.body?.data?.outcomes).toEqual([])
     await w.stop()
-    keepHome(w, {
+    await keepHome(w, {
       dir: '9.3-b-changed-cut-gap',
       title: '改探测地址、观察期中途改目标截断、停机两小时空档、次数注定不够没能生效',
       observe_days: [D1, D2, D3],

@@ -273,7 +273,13 @@ async function setupWorld(sb: Sandbox, clockStart: number, o: WorldOptions): Pro
     )
   }
   const childEnv = (extra: Record<string, string> = {}) => {
-    const base = sb.env({ RAINDOWN_HOME: home, ...(o.tz ? { TZ: o.tz } : {}), ...extra })
+    const base = sb.env({
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      RAINDOWN_HOME: home,
+      ...(o.tz ? { TZ: o.tz } : {}),
+      ...extra,
+    })
     return { ...base, PATH: `${fakeBin}:${base.PATH}` }
   }
   const port = await freePort()
@@ -583,7 +589,10 @@ export async function controlFakePrograms(w: World) {
  */
 export async function controlDispatchAndSupervisor(w: World) {
   const repo = join(w.sb.root, 'sup-repo')
-  const g = await w.sb.run(['git', 'init', '-q', repo], w.sb.env())
+  const g = await w.sb.run(
+    ['git', 'init', '-q', repo],
+    w.sb.env({ GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' }),
+  )
   if (g.code !== 0) throw new Error('git init 没有成功')
   writeFileSync(
     join(raindownPaths(w.home).config, 'workspaces', 'sup.yaml'),

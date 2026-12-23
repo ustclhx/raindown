@@ -30,7 +30,6 @@ import {
   MIN,
   type OutcomeRecord,
   outcomeItems,
-  outcomesOf,
   outcomeWorld,
   probeSource,
   push,
@@ -39,6 +38,7 @@ import {
   restoreBackup,
   roleSentenceOf,
   sentenceOf,
+  singleOutcome,
   WS,
   writeDecision,
 } from './outcomes-e2e-fixtures.ts'
@@ -92,7 +92,11 @@ const s: {
   b?: Json
   k0?: Json
   k1?: Json
-} = { F: daysAgo(34), O: daysAgo(33), J: daysAgo(32) }
+} = makeDays()
+function makeDays() {
+  const F = daysAgo(34)
+  return { F, O: addDays(F, 1), J: addDays(F, 2) }
+}
 const DECISION = 'internal/decisions/fix-demo-site'
 const TITLE = '修好演示官网后故障率降下来'
 
@@ -135,7 +139,7 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
     s.triage = String(triage[0]?.task_id)
     // 2. 分诊角色领分诊任务、提一条建议（出自这张任务）：让 aa 按 demo-fix 修好站点。
     const tc = await w.api('POST', `/v1/tasks/${s.triage}/claim`, {}, triageBot.token)
-    expect(tc.status).toBe(200)
+    expect([tc.status, tc.body?.data?.claimed]).toEqual([200, true])
     const proposed = await w.api(
       'POST',
       '/v1/suggestions',
@@ -149,11 +153,20 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
       },
       triageBot.token,
     )
-    expect(proposed.status).toBe(201)
-    s.suggestion = String(proposed.body?.data?.suggestion?.id ?? proposed.body?.data?.id)
+    const proposal = proposed.body?.data?.suggestion
+    expect([proposed.status, proposal?.kind, proposal?.by, proposal?.state]).toEqual([
+      201,
+      'task',
+      'triage-bot',
+      'pending',
+    ])
+    expect(proposal.id).toMatch(/.+/)
+    s.suggestion = proposal.id
     // 3. 本人批准：建出修复任务。
     const shown = await w.api('GET', `/v1/suggestions/${s.suggestion}`)
-    const fingerprint = shown.body?.data?.candidate?.fingerprint ?? shown.body?.data?.fingerprint
+    expect([shown.status, shown.body?.data?.content?.from_task]).toEqual([200, s.triage])
+    const fingerprint = shown.body?.data?.candidate?.fingerprint
+    expect(fingerprint).toMatch(/.+/)
     const before = await w.seq()
     const approved = await w.api('POST', `/v1/suggestions/${s.suggestion}/approve`, {
       fingerprint,
@@ -164,6 +177,8 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
     const created = (await w.events(before)).filter((e) => e.type === 'task.created')
     expect(created.length).toBe(1)
     s.fix = String(created[0]?.task_id)
+    expect(approved.body?.data?.id).toBe(s.suggestion)
+    expect(approved.body?.data?.effect?.task).toBe(s.fix)
     // 4. 本人先写一条引用修复任务的已批准决策（暂不写度量）。
     await writeDecision(w, DECISION, {
       title: TITLE,
@@ -188,7 +203,15 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
       },
       token,
     )
-    expect(v1.status).toBe(200)
+    const first = v1.body?.data?.submission
+    expect([v1.status, first?.task_id, first?.claim_id, first?.state, first?.status]).toEqual([
+      200,
+      fix,
+      s.claimId,
+      'pending',
+      'verifying',
+    ])
+    expect(first.submission_id).toMatch(/.+/)
     await w.settle()
     expect((await taskOf(w, fix))?.delivery?.evidence).toMatchObject({ attempt: 1, state: 'fail' })
     // 本人退回第一版：任务仍在进行，领取还是那一条。
@@ -196,7 +219,11 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
       submission_id: v1.body?.data?.submission?.submission_id,
       reason: RETURN_REASON,
     })
-    expect(returned.status).toBe(200)
+    expect([
+      returned.status,
+      returned.body?.data?.submission?.state,
+      returned.body?.data?.submission?.submission_id,
+    ]).toEqual([200, 'returned', v1.body.data.submission.submission_id])
     expect((await taskOf(w, fix))?.task?.status).toBe('running')
     // 关掉工具 A（之后不再用它）。工具 B：同一角色凭据经 MCP 领取 → 继续原领取，编号不变；说明里有退回理由。
     const b = await tool(w, token, 'task_claim', { id: fix })
@@ -206,8 +233,9 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
     // 工具 B 读决策：读到条目，这时还没有成效（没写度量）。
     const k0 = await tool(w, token, 'kb_get', { id: DECISION })
     s.k0 = k0.doc
-    expect([k0.ok, k0.doc?.title ?? k0.doc?.entry?.title, k0.doc?.outcomes]).toEqual([
+    expect([k0.ok, k0.doc?.id, k0.doc?.title, k0.doc?.outcomes]).toEqual([
       true,
+      DECISION,
       TITLE,
       undefined,
     ])
@@ -221,15 +249,29 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
       fields: { output: '修好了反向代理配置，探测已恢复' },
     }
     const v2 = await tool(w, token, 'raindown_report', s.v2)
-    expect(v2.ok).toBe(true)
-    s.v2Receipt = String(v2.doc?.submission?.submission_id)
+    expect([
+      v2.ok,
+      v2.doc?.submission?.task_id,
+      v2.doc?.submission?.claim_id,
+      v2.doc?.submission?.duplicate,
+      v2.doc?.submission?.state,
+    ]).toEqual([true, fix, s.claimId, false, 'pending'])
+    expect(v2.doc.submission.submission_id).toMatch(/.+/)
+    s.v2Receipt = v2.doc.submission.submission_id
+    expect(s.v2Receipt).not.toBe(first.submission_id)
     await w.settle()
     expect((await taskOf(w, fix))?.delivery?.evidence).toMatchObject({ attempt: 1, state: 'pass' })
     const accepted = await w.api('POST', `/v1/tasks/${fix}/accept`, { submission_id: s.v2Receipt })
-    expect(accepted.status).toBe(200)
+    expect([
+      accepted.status,
+      accepted.body?.data?.task?.status,
+      accepted.body?.data?.submission?.state,
+      accepted.body?.data?.submission?.submission_id,
+      accepted.body?.data?.submission?.claim_id,
+    ]).toEqual([200, 'done', 'accepted', s.v2Receipt, s.claimId])
     const record = (await taskOf(w, fix))?.delivery?.record
     expect(record?.submitted?.submission_id).toBe(s.v2Receipt)
-    expect(record?.submitted?.claim_id ?? s.claimId).toBe(s.claimId)
+    expect(record?.signed?.by).toBe('user')
     // 6. 本人给原决策补度量。
     // 本人给原决策补度量：sources 仍含修复任务，失败比例，基线 5，目标 2，观察 1 天，至少 100 次。
     await writeDecision(w, DECISION, {
@@ -241,8 +283,8 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
     })
     await w.runTo(at(F, 8, 35), STEP, 1)
     await reportOf(w, addDays(F, -1))
-    const [fixed] = await outcomesOf(w, DECISION)
-    if (!fixed) throw new Error('没有定下')
+    const fixed = await singleOutcome(w, DECISION)
+
     expect([
       fixed.fixed.fixed_on,
       fixed.fixed.first_day,
@@ -251,6 +293,7 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
       fixed.judged,
     ]).toEqual([F, O, O, [s.fix], null])
     const k1 = await tool(w, token, 'kb_get', { id: DECISION })
+    expect([k1.ok, k1.doc?.id]).toEqual([true, DECISION])
     s.k1 = k1.doc
     expect(k1.doc?.outcomes).toEqual([
       { id: fixed.record, state: 'pending', judge_on: J, sentence: roleSentenceOf(fixed) },
@@ -273,14 +316,19 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
       onO.filter((x) => x.status === 'fail').length,
       onO[0]?.received_at === at(O),
     ]).toEqual([288, 6, true])
+    expect(
+      onO.every(
+        (x, i) => x.received_at === at(O) + i * STEP && x.status === (bads.has(i) ? 'fail' : 'ok'),
+      ),
+    ).toBe(true)
     expect(count(await w.events(), (e) => e.type === 'task.created')).toBe(triageBefore)
     const pushedBefore = await deliveries(w)
     const batch = await w.seq()
     await w.runTo(at(J, 8, 31), STEP, 1)
     const report = await reportOf(w, O)
     await w.settle()
-    const [o] = await outcomesOf(w, DECISION)
-    if (!o) throw new Error('没有成效')
+    const o = await singleOutcome(w, DECISION)
+
     s.outcome = o
     expect(dayOfTally(o.tallies[0])).toEqual({
       date: O,
@@ -297,6 +345,7 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
       undefined,
     ])
     // 收件箱恰好一条 oc.<编号>（Decide），没有新任务。
+    expect(await deliveries(w)).toBe(pushedBefore)
     const items = await outcomeItems(w)
     expect(items.map((i) => [i.id, i.state, i.level, i.title.includes(TITLE)])).toEqual([
       [`oc.${o.record}`, 'open', 'decide', true],
@@ -317,6 +366,7 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
       { record: o.record, decision: DECISION, title: TITLE, verdict: 'missed' },
     ])
     const shownReport = await w.rd(['report', 'show', '--date', O], { json: false })
+    expect(shownReport.code).toBe(0)
     expect(shownReport.out.includes(reportOutcomeLine(report.payload.outcomes[0]))).toBe(true)
     expect(await noModelCalls(w)).toBe(true)
   }, 300_000)
@@ -338,6 +388,7 @@ describe('9.2 换工具接手', () => {
     ])
     // 工具 B 再读决策：未达标和那句人话。
     const k2 = await tool(w, token, 'kb_get', { id: DECISION })
+    expect([k2.ok, k2.doc?.id]).toEqual([true, DECISION])
     expect(k2.doc?.outcomes).toEqual([
       {
         id: o.record,
@@ -386,7 +437,8 @@ describe('9.5 动作不重做', () => {
     const business = async () => {
       const ev = await w.events()
       return {
-        judged: count(ev, (e) => e.type === 'outcome.judged' && e.payload.record === o.record),
+        tasks: ev.filter((e) => e.type === 'task.created').map((e) => e.task_id),
+        judged: count(ev, (e) => e.type === 'outcome.judged'),
         reportO: count(ev, (e) => e.type === 'report.daily' && e.payload.date === s.O),
         items: count(
           ev,
@@ -400,17 +452,27 @@ describe('9.5 动作不重做', () => {
         accepted: count(ev, (e) => e.type === 'task.accepted' && e.task_id === s.fix),
       }
     }
-    const once = { judged: 1, reportO: 1, items: 1, triage: 1, fix: 1, accepted: 1 }
+    if (!s.triage || !s.fix) throw new Error('没有分诊和修复任务编号')
+    const once = {
+      tasks: [s.triage, s.fix],
+      judged: 1,
+      reportO: 1,
+      items: 1,
+      triage: 1,
+      fix: 1,
+      accepted: 1,
+    }
 
     // 第一次：放回备份、09:00 启动。调度补发 J 那一次（日报日期 J，备份里没有）——正向对照：确实补发了一份。
     restoreBackup(w, backup.file)
+    expect(await w.seq()).toBe(lastInBackup)
     w.now = at(J1, 9, 0)
     await w.start({ notify: true, backup: false })
-    await reportOf(w, J)
+    expect((await reportOf(w, J)).seq).toBeGreaterThan(lastInBackup)
     await w.settle()
-    expect(JSON.stringify((await w.events()).filter((e) => e.seq <= lastInBackup))).toBe(
-      beforeEvents,
-    )
+    const samePrefix = async () =>
+      JSON.stringify((await w.events()).filter((e) => e.seq <= lastInBackup)) === beforeEvents
+    expect(await samePrefix()).toBe(true)
     expect(await business()).toEqual(once)
     const reportsJ = async () =>
       count(await w.events(), (e) => e.type === 'report.daily' && e.payload.date === J)
@@ -419,6 +481,16 @@ describe('9.5 动作不重做', () => {
     const seq0 = await w.seq()
     const again = await tool(w, s.aa as string, 'raindown_report', s.v2 as Json)
     expect([again.ok, again.doc?.submission?.submission_id]).toEqual([true, s.v2Receipt])
+    const receipt = again.doc.submission
+    expect([
+      again.doc.seq,
+      receipt.duplicate,
+      receipt.task_id,
+      receipt.claim_id,
+      receipt.state,
+      receipt.status,
+      receipt.decision?.by,
+    ]).toEqual([null, true, s.fix, s.claimId, 'accepted', 'done', 'user'])
     expect(await w.seq()).toBe(seq0)
     await w.stop()
 
@@ -427,6 +499,7 @@ describe('9.5 动作不重做', () => {
     const seq1 = await w.seq()
     await w.start({ notify: true, backup: false })
     await w.settle()
+    expect(await samePrefix()).toBe(true)
     expect(await business()).toEqual(once)
     expect(await reportsJ()).toBe(1)
     expect(
@@ -435,7 +508,7 @@ describe('9.5 动作不重做', () => {
     expect((await outcomeItems(w)).map((i) => i.id)).toEqual([`oc.${o.record}`])
     expect((await createdItems(w, seq1)).length).toBe(0)
     await w.stop()
-    keepHome(w, {
+    await keepHome(w, {
       dir: '9.1-fault-to-outcome',
       title: '从故障一路追到成效：分诊 → 建议 → 修复任务（换工具接手、取证通过、签收）→ 到期未达标',
       observe_days: [s.O],
@@ -487,8 +560,8 @@ describe('9.5 动作不重做', () => {
       expect(await push(main, 'meter', [{ status: 'ok' }])).toBe(200)
       await hourly(main, at(D2, 9, 30))
       await reportOf(main, D1)
-      const [o1] = await outcomesOf(main, ID)
-      if (!o1) throw new Error('没有定下')
+      const o1 = await singleOutcome(main, ID)
+
       expect(o1.tallies.map((t) => dayOfTally(t))).toEqual([
         { date: D1, complete: true, reasons: [], counted: 24, bad: 0, unknown: 0, gaps: [] },
       ])
@@ -517,10 +590,17 @@ describe('9.5 动作不重做', () => {
         await hourly(w, at(JG, 8, 31))
         await reportOf(w, D3)
       }
-      const [m] = await outcomesOf(main, ID)
-      const [c] = await outcomesOf(ctl, ID)
-      if (!m || !c) throw new Error('没有成效')
+      const m = await singleOutcome(main, ID)
+      const c = await singleOutcome(ctl, ID)
+
       // 主组：第 1 天那条计数仍是备份里的那条（同一序号），没有第二条；第 2 天 not_covered，第 3 天完整。
+      expect(m.tallies[0]).toEqual(o1.tallies[0])
+      expect(c.tallies[0]).toEqual(o1.tallies[0])
+      expect(m.tallies.map((t) => [t.counted, t.bad, t.unknown])).toEqual([
+        [24, 0, 0],
+        [11, 0, 0],
+        [24, 0, 0],
+      ])
       expect(m.seqs.tallied[0]).toBe(day1Seq)
       expect(m.tallies.map((t) => [t.date, t.complete, [...t.reasons]])).toEqual([
         [D1, true, []],
@@ -541,7 +621,7 @@ describe('9.5 动作不重做', () => {
       ])
       expect([c.judged?.verdict, c.judged?.missing]).toEqual(['met', undefined])
       for (const w of [main, ctl]) await w.stop()
-      keepHome(main, {
+      await keepHome(main, {
         dir: '9.5-restore-swap-samples',
         title: '观察到一半时放回备份、采样文件也换过：第 2 天统计不到全部数据，到期证据不足',
         observe_days: [D1, D2, D3],

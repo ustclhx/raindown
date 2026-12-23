@@ -188,7 +188,14 @@ export async function push(
   samples: Record<string, unknown>[],
   token?: string,
 ): Promise<number> {
-  return (await w.api('POST', `/v1/data/${id}`, { samples }, token)).status
+  const r = await w.api('POST', `/v1/data/${id}`, { samples }, token)
+  const d = r.body?.data
+  if (
+    r.status === 200 &&
+    (d?.source !== id || d.count !== samples.length || d.refs?.rows?.length !== samples.length)
+  )
+    throw new Error('采样回执与本次推送不符')
+  return r.status
 }
 
 export interface MeasureSpec {
@@ -266,10 +273,16 @@ export async function brainGit(w: World, args: string[]) {
 // ---------- 日报与成效 ----------
 
 /** 等某天的日报入账（日报要读文件和知识库，与假时钟不同步），返回那一条日报事件。 */
-export const reportOf = (w: World, date: string) =>
-  waitFor(`${date} 的日报入账`, async () =>
-    (await w.events()).find((e) => e.type === 'report.daily' && e.payload?.date === date),
-  )
+export async function reportOf(w: World, date: string) {
+  const rows = await waitFor(`${date} 的日报入账`, async () => {
+    const reports = (await w.events()).filter(
+      (e) => e.type === 'report.daily' && e.payload.date === date,
+    )
+    return reports.length ? reports : undefined
+  })
+  if (rows.length !== 1 || !rows[0]) throw new Error('同一日期应恰好一份日报')
+  return rows[0]
+}
 
 export interface OutcomeRecord {
   record: string
@@ -290,7 +303,13 @@ export async function outcomes(w: World): Promise<OutcomeRecord[]> {
       const fixed = f.payload as OutcomeFixed
       const mine = events.filter((e) => e.payload.record === fixed.record)
       const tallied = mine.filter((e) => e.type === 'outcome.tallied')
-      const judged = mine.find((e) => e.type === 'outcome.judged')
+      const judgments = mine.filter((e) => e.type === 'outcome.judged')
+      if (
+        judgments.length > 1 ||
+        new Set(tallied.map((e) => e.payload.date)).size !== tallied.length
+      )
+        throw new Error('同一份成效重复判定或同一天重复计数')
+      const judged = judgments[0]
       return {
         record: fixed.record,
         decision: fixed.decision,
@@ -305,6 +324,48 @@ export async function outcomes(w: World): Promise<OutcomeRecord[]> {
 /** 某条决策的全部成效（按定下的先后）。 */
 export const outcomesOf = async (w: World, decision: string) =>
   (await outcomes(w)).filter((o) => o.decision === decision)
+
+export async function singleOutcome(w: World, decision: string) {
+  const rows = await outcomesOf(w, decision)
+  if (rows.length !== 1 || !rows[0]) throw new Error('应恰好一份成效')
+  return rows[0]
+}
+
+/** 核对本人看到的完整判定结果，只返回原文供调用处检查标记串。 */
+export async function checkedDetail(w: World, o: OutcomeRecord) {
+  const r = await w.api('GET', `/v1/outcomes/${o.record}`)
+  const d = r.body?.data
+  if (
+    !o.judged ||
+    r.status !== 200 ||
+    d?.id !== o.record ||
+    d.decision !== o.decision ||
+    d.state !== 'judged' ||
+    d.verdict !== o.judged.verdict ||
+    d.judged_on !== o.judged.judged_on ||
+    d.judge_on !== o.fixed.judge_on ||
+    d.late !== false ||
+    d.summary !== sentenceOf(o)
+  )
+    throw new Error('本人看到的按期判定与账本不符')
+  if (
+    !Array.isArray(d.days) ||
+    d.days.length !== o.tallies.length ||
+    o.tallies.some((t, i) => {
+      const day = d.days[i]
+      return (
+        day?.date !== t.date ||
+        day.recorded !== true ||
+        day.complete !== t.complete ||
+        day.counted !== t.counted ||
+        day.bad !== t.bad ||
+        day.unknown !== t.unknown
+      )
+    })
+  )
+    throw new Error('本人看到的每日计数与账本不符')
+  return r.text
+}
 
 /** 结论那句话：按账本里的结构化字段由共享的人话函数算出（不抄整句）。 */
 export const sentenceOf = (o: OutcomeRecord) => {
@@ -335,7 +396,8 @@ export async function outcomeItems(w: World) {
   for (const state of ['open', 'closed']) {
     const r = await w.api('GET', `/v1/inbox?state=${state}`)
     if (r.status !== 200) throw new Error('读收件箱没有成功')
-    all.push(...(r.body?.data?.items ?? []))
+    if (!Array.isArray(r.body?.data?.items)) throw new Error('收件箱未返回条目列表')
+    all.push(...r.body.data.items)
   }
   return all
     .filter((i) => i.source === 'outcome')
@@ -421,7 +483,7 @@ export interface KeptScenario {
  * 设了 `RAINDOWN_E2E_KEEP_HOME` 时，把这个世界的数据目录（中枢已停）复制到 `<目录>/<子目录>`，端口照原样留在中枢设置里；
  * 再按全部子目录里的 `scenario.json` 重写一份场景清单。不设时什么也不做。
  */
-export function keepHome(w: World, s: KeptScenario) {
+export async function keepHome(w: World, s: KeptScenario) {
   if (KEEP_ROOT === '') return
   if (w.hub) throw new Error('留存前要先停中枢')
   const dest = join(KEEP_ROOT, s.dir)
@@ -429,6 +491,17 @@ export function keepHome(w: World, s: KeptScenario) {
   mkdirSync(KEEP_ROOT, { recursive: true })
   cpSync(w.home, dest, { recursive: true, preserveTimestamps: true })
   const port = /port:\s*(\d+)/.exec(readFileSync(raindownPaths(dest).hubConfig, 'utf8'))?.[1] ?? ''
+  if (Number(port) < 1 || Number(port) > 65535 || Number(port) !== w.port)
+    throw new Error('留存的中枢端口与运行时不一致')
+  const ledger = raindownPaths(dest).ledgerDb
+  if (!existsSync(ledger)) throw new Error('留存目录没有账本')
+  const rows = await inBackup<{ fixed: number; judged: number }>(
+    ledger,
+    `SELECT sum(type='outcome.fixed') AS fixed,sum(type='outcome.judged') AS judged
+    FROM events WHERE type IN ('outcome.fixed','outcome.judged') GROUP BY json_extract(payload_json,'$.record')`,
+  )
+  if (!rows.length || rows.some((r) => r.fixed !== 1 || r.judged !== 1))
+    throw new Error('留存数据应有成效且全部判定一次')
   writeFileSync(join(dest, 'scenario.json'), `${JSON.stringify({ ...s, port }, null, 2)}\n`)
   const all = readdirSync(KEEP_ROOT)
     .filter((d) => existsSync(join(KEEP_ROOT, d, 'scenario.json')))

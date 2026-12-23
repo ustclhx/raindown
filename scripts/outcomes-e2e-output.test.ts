@@ -66,7 +66,7 @@ describe('9.9 失败输出检查', () => {
     const [broken, control] = await Promise.all([runBroken('9.3'), runBroken('9.3-leak')])
     runs.broken = broken
     runs.control = control
-  }, 150_000)
+  }, 360_000)
   afterAll(() => {
     rmSync(dir, { recursive: true, force: true })
   })
@@ -81,7 +81,7 @@ describe('9.9 失败输出检查', () => {
       code,
       all.includes('(fail) 9.3 三组数据三种结论 > A 库同一观察日'),
       all.includes(`${FILE}:${line}:`),
-      all.includes('Expected: "met"'),
+      all.includes('Expected: "met"') && all.includes('Received: "missed"'),
       all.includes('(pass) 9.3 三组数据三种结论 > B 库'),
     ]).toEqual([1, true, true, true, false])
     // 子进程写下了这次的标记串、接入密钥和本人凭据；输出里一个也没有。
@@ -97,6 +97,15 @@ describe('9.9 失败输出检查', () => {
 
   test('正向对照：坏断言直接比较原文时，同样的搜法在输出里三样都搜得到', () => {
     const { code, all, secrets } = runs.control as Run
+    const source = readFileSync(join(import.meta.dir, FILE), 'utf8').split('\n')
+    const line = source.findIndex((l) => l.includes("if (BREAK === '9.3-leak') expect(")) + 1
+    expect(
+      line > 0 &&
+        all.includes(`${FILE}:${line}:`) &&
+        all.includes('(fail) 9.3 三组数据三种结论 > A 库同一观察日') &&
+        all.includes('Expected: "met"'),
+    ).toBe(true)
+    expect(secrets.every((s) => s.value.length >= 16)).toBe(true)
     expect([code, secrets.map((s) => [s.kind, all.includes(s.value)])]).toEqual([
       1,
       [

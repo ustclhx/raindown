@@ -15,17 +15,17 @@ import {
 import {
   addDays,
   at,
+  checkedDetail,
   createdItems,
   dayOfTally,
   daysAgo,
   deliveries,
   keepHome,
   MIN,
-  outcomesOf,
   outcomeWorld,
   probeSource,
   reportOf,
-  sentenceOf,
+  singleOutcome,
   WS,
   writeDecision,
 } from './outcomes-e2e-fixtures.ts'
@@ -82,7 +82,7 @@ describe('9.6 整天正常零打扰', () => {
     // F 08:30 那一批定下：观察期就是 O 这一天。
     await w.runTo(at(F, 8, 31), STEP, 1)
     await reportOf(w, addDays(F, -1))
-    const [fixed] = await outcomesOf(w, DECISION)
+    const fixed = await singleOutcome(w, DECISION)
     expect([fixed?.fixed.fixed_on, fixed?.fixed.first_day, fixed?.fixed.last_day]).toEqual([
       F,
       O,
@@ -123,8 +123,8 @@ describe('9.6 整天正常零打扰', () => {
       'outcome.tallied',
       'report.daily',
     ])
-    const [o] = await outcomesOf(w, DECISION)
-    if (!o) throw new Error('没有成效记录')
+    const o = await singleOutcome(w, DECISION)
+
     expect(dayOfTally(o.tallies[0])).toEqual({
       date: O,
       complete: true,
@@ -146,14 +146,9 @@ describe('9.6 整天正常零打扰', () => {
     ])
     expect(report.payload.attention).toBe(false)
     const shown = await w.rd(['report', 'show', '--date', O], { json: false })
+    expect(shown.code).toBe(0)
     expect(shown.out.includes(reportOutcomeLine(report.payload.outcomes[0]))).toBe(true)
-    // 命令行与接口的结论那句话与共享人话函数一致。
-    const detail = await w.api('GET', `/v1/outcomes/${o.record}`)
-    expect([detail.status, detail.body?.data?.verdict, detail.body?.data?.summary]).toEqual([
-      200,
-      'met',
-      sentenceOf(o),
-    ])
+    await checkedDetail(w, o)
     expect({
       items: (await createdItems(w, batchStart)).length,
       delivered: await deliveries(w),
@@ -169,6 +164,7 @@ describe('9.6 整天正常零打扰', () => {
       assignee: 'watcher',
     })
     expect(t.status).toBe(201)
+    expect(t.body?.data?.task?.id).toMatch(/.+/)
     await waitFor('watcher 被叫醒', () => (w.rx.count('watcher') === 1 ? true : undefined))
     await w.advance(91_000)
     await waitFor('没人领取的提醒已推送', async () =>
@@ -181,18 +177,21 @@ describe('9.6 整天正常零打扰', () => {
       delivered: await deliveries(w),
       woken: w.rx.count('watcher'),
     }).toEqual({ tasks: 1, items: 1, delivered: 1, woken: 1 })
+    expect(
+      (await w.events(ctl)).filter((e) => e.type === 'task.created').map((e) => e.task_id),
+    ).toEqual([t.body.data.task.id])
     // 两个假程序各被一张任务触发一次；主管唤醒与派工各一次。
     await controlFakePrograms(w)
     await controlDispatchAndSupervisor(w)
     expect(await modelCounters(w)).toEqual({ claude: 1, codex: 1, dispatch: 1, supervisor: 1 })
     await w.stop()
-    keepHome(w, {
+    await keepHome(w, {
       dir: '9.6-quiet',
       title: '整天正常零打扰：观察日 288 次正常探测，次日判达标，没有成效条目',
       observe_days: [O],
       judge_day: J,
       timezone: 'Asia/Shanghai',
-      timeline: `${F} 定下；之后一直正常，没有任务、条目、推送和叫醒`,
+      timeline: `${F} 定下；观察日到判定时没有任务、条目、推送和叫醒。判完另建对照任务，验证提醒能送达`,
       pages: [
         { page: `/ui/reports/${O}`, shows: '日报的成效一节一行达标' },
         { page: `/ui/outcomes/${o.record}`, shows: `${O} 算数 288 次、坏 0 次，达标` },
