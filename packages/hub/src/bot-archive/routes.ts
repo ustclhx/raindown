@@ -119,7 +119,7 @@ export function createBotRoutes(bots: BotArchiveService): Hono {
     if (!isAbsolute(req.data.to)) {
       return respond(
         c,
-        fail('failure', 'export_target_invalid', '取到哪个文件夹要写完整路径，以 / 开头'),
+        fail('usage', 'export_target_invalid', '取到哪个文件夹要写完整路径，以 / 开头'),
         exportBotData,
       )
     }

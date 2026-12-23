@@ -875,7 +875,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       stopping = true
       // 叫醒最先停（D11）：停订阅、丢弃待发、取消在途地址请求、整组结束在途命令，之后才停其余部分、关账本。
       const stoppingWake = wake?.stop()
-      // bot 存档：不再开始新的核对；正在做的那一轮等它结束，不留下写了一半的存档。
+      // bot 存档：不再开始新的核对、登记改动和取出；已经开始的等它做完，不留下写了一半的文件。
       const stoppingBots = bots.stop()
       // 探测与取证：停订阅、取消在途请求（被取消的那次不写结果，D6、D22）。
       evidence?.stop()

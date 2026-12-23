@@ -359,7 +359,7 @@ export const PROTOCOL_ERRORS = {
   /** 没有这一版：编号不对，或不是这个 bot 的存档。 */
   bot_version_not_found: { status: 404, kind: 'failure' },
   /** 取出的目标不能用：里面有东西、在 bot 的文件夹或数据目录里、不是完整路径。 */
-  export_target_invalid: { status: 409, kind: 'failure' },
+  export_target_invalid: { status: 400, kind: 'usage' },
   root_unavailable: { status: 409, kind: 'failure' },
   unreadable: { status: 409, kind: 'failure' },
   emptied: { status: 409, kind: 'failure' },

@@ -845,7 +845,7 @@ describe('只有角色的签发入口能产生角色记录（第 9B 节起；第
   /** 响应里带明文凭据的接口：普通令牌、角色凭据与接入密钥的签发。 */
   const issuing = Object.entries(ENDPOINTS)
     .filter(([, d]) =>
-      /"secret"/.test(JSON.stringify(z.toJSONSchema(d.response, { unrepresentable: 'any' }))),
+      /"secret":/.test(JSON.stringify(z.toJSONSchema(d.response, { unrepresentable: 'any' }))),
     )
     .map(([name]) => name)
 

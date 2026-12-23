@@ -28,12 +28,16 @@ describe('逐个核对', () => {
       await Bun.sleep(5)
       return ok({ id: 'three', commit: V2, changed: 2, added: 1, deleted: 0 })
     })
-    archive.invalid = [{ id: 'broken', message: `原文 ${BODY_MARK}` }]
+    archive.invalid = [
+      { id: 'broken', message: `原文 ${BODY_MARK}` },
+      { id: BODY_MARK, message: 'x' },
+    ]
     await bots.syncAll()
     expect(archive.calls).toEqual(['list', 'sync:one', 'sync:two', 'sync:three', 'sync:four'])
     expect(archive.peak).toBe(1)
     expect(logs).toEqual([
       'warn bot 存档的登记文件有问题，没有核对 {"bot":"broken"}',
+      'warn 有登记文件的名字不合规，没有核对 {"count":1}',
       'warn bot 存档没核对成功 {"bot":"one","reason":"root_unavailable"}',
       'warn bot 存档没核对成功 {"bot":"two","reason":"internal_error"}',
       'info bot 存档存了一版 {"bot":"three","changed":2,"added":1,"deleted":0}',
@@ -125,4 +129,149 @@ test('停机：等正在做的那一轮结束，后面的 bot 不再开始，之
   })
   await bots.syncAll()
   expect(archive.calls).toEqual(['list', 'sync:one'])
+})
+
+describe('所有核对排一队', () => {
+  test('手动核对别的 bot、定时的一轮同时来：一次只做一个，都做完；排着队的同一个 bot 共用结果', async () => {
+    const { archive, bots } = service('one', 'two', 'three')
+    for (const id of ['one', 'two', 'three']) {
+      archive.behave.set(id, async () => {
+        await Bun.sleep(5)
+        return unchanged(id)
+      })
+    }
+    const queued = [bots.sync('one'), bots.sync('two'), bots.sync('two'), bots.syncAll()]
+    await Promise.all(queued)
+    expect(archive.peak).toBe(1)
+    expect(archive.calls.filter((c) => c === 'sync:two').length).toBeLessThanOrEqual(2)
+    expect(archive.calls.slice(0, 1)).toEqual(['list'])
+    expect(archive.calls).toContain('sync:three')
+  })
+
+  test('停机时排着队还没开始的跳过', async () => {
+    const { archive, bots } = service('one', 'two')
+    const g = gate()
+    archive.behave.set('one', async () => {
+      await g.passed
+      return unchanged('one')
+    })
+    const running = bots.sync('one')
+    const waiting = bots.sync('two')
+    await Bun.sleep(5)
+    const stop = bots.stop()
+    g.open()
+    await stop
+    expect((await running).ok).toBe(true)
+    expect(await waiting).toMatchObject({ ok: false, error: { code: 'hub_busy' } })
+    expect(archive.calls).toEqual(['sync:one'])
+  })
+})
+
+test('停机：等已经开始的取出和登记改动做完；之后的写入都不再开始', async () => {
+  const { archive, bots } = service('one')
+  const g = gate()
+  const slow =
+    <A extends unknown[], R>(run: (...a: A) => Promise<R>) =>
+    async (...a: A): Promise<R> => {
+      await g.passed
+      return run(...a)
+    }
+  archive.export = slow(archive.export)
+  archive.edit = slow(archive.edit)
+  const doing = [bots.export('one', '/tmp/out'), bots.edit('one', { name: 'x' })]
+  let stopped = false
+  const stop = bots.stop().then(() => {
+    stopped = true
+  })
+  await Bun.sleep(20)
+  expect(stopped).toBe(false)
+  for (const r of await Promise.all([
+    bots.export('one', '/tmp/out'),
+    bots.edit('one', {}),
+    bots.add(demoBot('two')),
+    bots.remove('one'),
+  ])) {
+    expect(r).toMatchObject({ ok: false, error: { code: 'hub_busy' } })
+  }
+  g.open()
+  await stop
+  for (const r of await Promise.all(doing)) expect(r.ok).toBe(true)
+  expect(archive.calls).toEqual(['export:/tmp/out', 'edit'])
+})
+
+test('失败和异常都换成固定说明，不带原文和细节；填写不对的说明保留', async () => {
+  const { archive, logs, bots } = service('one')
+  const leak = (code: string) => async () =>
+    fail('failure', code, `原文 ${BODY_MARK}`, { stderr: BODY_MARK })
+  const boom = async () => {
+    throw new Error(BODY_MARK)
+  }
+  for (const [with_, code] of [
+    [leak('write_failed'), 'write_failed'],
+    [leak('没见过的'), 'internal_error'],
+    [boom, 'internal_error'],
+  ] as const) {
+    Object.assign(archive, { sync: with_ })
+    const r = await bots.sync('one')
+    expect(r).toMatchObject({ ok: false, error: { code } })
+    expect(JSON.stringify(r)).not.toContain(BODY_MARK)
+  }
+  for (const with_ of [leak('git_failed'), leak('secret_scan_unavailable'), boom]) {
+    for (const m of [
+      'list',
+      'show',
+      'add',
+      'edit',
+      'remove',
+      'history',
+      'diff',
+      'export',
+    ] as const) {
+      Object.assign(archive, { [m]: with_ })
+    }
+    Object.assign(archive, { alerts: with_ })
+    for (const r of [
+      await bots.list(),
+      await bots.show('one'),
+      await bots.add(demoBot()),
+      await bots.edit('one', {}),
+      await bots.remove('one'),
+      await bots.history('one'),
+      await bots.diff('one'),
+      await bots.export('one', '/tmp/out'),
+      await bots.alerts({ from: 0, to: 1, now: 1 }),
+    ]) {
+      expect(r.ok).toBe(false)
+      expect(JSON.stringify(r)).not.toContain(BODY_MARK)
+    }
+  }
+  expect(logs.join('\n')).not.toContain(BODY_MARK)
+
+  archive.add = async () =>
+    fail('failure', 'invalid_bot', '名字不能为空', {
+      problems: [{ path: 'name', message: '不能为空', input: BODY_MARK }],
+      raw: BODY_MARK,
+    })
+  expect(await bots.add(demoBot())).toEqual(
+    fail('failure', 'invalid_bot', '名字不能为空', {
+      problems: [{ path: 'name', message: '不能为空' }],
+    }),
+  )
+})
+
+test('不合规的标识：不往下传，不进日志和返回', async () => {
+  const { archive, logs, bots } = service('one')
+  for (const r of [
+    await bots.sync(BODY_MARK),
+    await bots.show(BODY_MARK),
+    await bots.edit(BODY_MARK, {}),
+    await bots.remove(BODY_MARK),
+    await bots.history('../one'),
+    await bots.diff(BODY_MARK),
+    await bots.export(BODY_MARK, '/tmp/out'),
+  ]) {
+    expect(r).toMatchObject({ ok: false, error: { code: 'bot_not_found' } })
+    expect(JSON.stringify(r)).not.toContain(BODY_MARK)
+  }
+  expect([archive.calls, logs]).toEqual([[], []])
 })

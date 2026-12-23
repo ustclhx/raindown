@@ -36,6 +36,7 @@ export {
   classifyEntryId,
   type EntryPath,
   entryIdToPath,
+  KB_NAME_RE,
   type KbTier,
   pathToEntryId,
   TIER_DIRS,

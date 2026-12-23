@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { ENDPOINTS, type EndpointDef, fillPath } from '@raindown/core'
+import { ENDPOINTS, type EndpointDef, fail, fillPath } from '@raindown/core'
 import { type RunningHub, runHub } from '../src/index.ts'
 import {
   BODY_MARK,
@@ -144,7 +144,7 @@ describe('接口', () => {
     expect(diff.text.includes(BODY_MARK)).toBe(true)
     expect((await user(`/v1/bots/demo-bot/versions/${'0'.repeat(40)}`)).status).toBe(404)
     const relative = await user('/v1/bots/demo-bot/export', { to: 'out' })
-    expect([relative.status, relative.body.error.code]).toEqual([409, 'export_target_invalid'])
+    expect([relative.status, relative.body.error.code]).toEqual([400, 'export_target_invalid'])
     expect(archive.calls.filter((c) => c.startsWith('export:'))).toEqual([
       'export:/tmp/raindown-out',
     ])
@@ -155,13 +155,28 @@ describe('接口', () => {
 
   test('核对出错时内部原文不进响应；请求体不合法时不回显填的值', async () => {
     const archive = fakeBots(demoBot())
-    const { user } = await start(archive)
+    const { user, logs } = await start(archive)
     archive.behave.set('demo-bot', () => {
       throw new Error(BODY_MARK)
     })
     const failed = await user('/v1/bots/demo-bot/sync', {})
     expect([failed.status, failed.body.error.code]).toEqual([500, 'internal_error'])
     expect(failed.text.includes(BODY_MARK)).toBe(false)
+    archive.behave.set('demo-bot', () =>
+      fail('failure', 'write_failed', BODY_MARK, { stderr: BODY_MARK }),
+    )
+    archive.diff = async () => {
+      throw new Error(BODY_MARK)
+    }
+    for (const r of [
+      await user('/v1/bots/demo-bot/sync', {}),
+      await user('/v1/bots/demo-bot/versions/latest'),
+      await user(`/v1/bots/${encodeURIComponent(BODY_MARK)}/sync`, {}),
+    ]) {
+      expect(r.status).toBeGreaterThanOrEqual(400)
+      expect(r.text.includes(BODY_MARK)).toBe(false)
+    }
+    expect(logs.join('\n').includes(BODY_MARK)).toBe(false)
     const bad = await user('/v1/bots', { id: 'x', name: [BODY_MARK], root: '/tmp/x' })
     expect([bad.status, bad.text.includes(BODY_MARK)]).toEqual([400, false])
   }, 30_000)

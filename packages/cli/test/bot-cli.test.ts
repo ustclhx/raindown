@@ -86,7 +86,10 @@ describe('raindown bot', () => {
       demoBot('demo-bot', { exclude: ['AGENTS.md', 'cache/'], roles: ['demo-role'] }),
     )
     const again = await cli(...add)
-    expect([again.code, again.error]).toEqual([1, 'error[bot_exists]: 已经有 bot demo-bot 了\n'])
+    expect([again.code, again.error]).toEqual([
+      1,
+      expect.stringMatching(/^error\[bot_exists\]: 这个标识已经有登记文件了/),
+    ])
     expect((await cli('add', 'demo-bot')).code).toBe(2)
 
     archive.invalid = [{ id: 'broken', message: 'name 不能为空' }]
@@ -109,7 +112,7 @@ describe('raindown bot', () => {
     }
     // 要处理的排在前面。
     expect(show.text.indexOf('NOTES.md')).toBeLessThan(show.text.indexOf('assets'))
-    expect((await cli('show', 'ghost')).error).toContain('没有登记过 bot ghost')
+    expect((await cli('show', 'ghost')).error).toContain('没有登记过这个 bot')
 
     const edited = await cli(
       'edit',
@@ -141,11 +144,12 @@ describe('raindown bot', () => {
     )
     for (const reason of BOT_SYNC_FAILURES) {
       const kind = reason === 'unstable' ? 'retryable' : 'failure'
-      archive.behave.set('demo-bot', () => fail(kind, reason, '内部说明'))
+      archive.behave.set('demo-bot', () => fail(kind, reason, '内部说明', { stderr: '内部说明' }))
       const r = await cli('sync', 'demo-bot')
       expect([reason, r.code]).toEqual([reason, reason === 'unstable' ? 3 : 1])
       expect(r.error).toContain('已有的存档没有动')
       expect(r.error).not.toContain('内部说明')
+      expect((await cli('sync', 'demo-bot', '--json')).text).not.toContain('内部说明')
     }
     archive.behave.set('demo-bot', ({ acceptEmpty }) =>
       acceptEmpty ? unchanged('demo-bot') : fail('failure', 'emptied', 'x'),
@@ -155,7 +159,7 @@ describe('raindown bot', () => {
     )
     expect((await cli('sync', 'demo-bot', '--accept-empty')).code).toBe(0)
     expect((await cli('sync', '--accept-empty')).code).toBe(2)
-    expect((await cli('sync', 'ghost')).error).toContain('没有登记过 bot ghost')
+    expect((await cli('sync', 'ghost')).error).toContain('没有登记过这个 bot')
   }, 30_000)
 
   test('不写标识：逐个核对，一个没成别的照常，退出码 1 并逐个写明', async () => {
@@ -181,12 +185,23 @@ describe('raindown bot', () => {
     expect(diff.text).toContain(`+ ${BODY_MARK}�[31m`)
     expect((await cli('diff', 'demo-bot', '--version', V1)).text).toContain(V1)
     const none = await cli('diff', 'demo-bot', '--version', '0'.repeat(40))
-    expect([none.code, none.error]).toEqual([1, 'error[bot_version_not_found]: 没有这一版\n'])
+    expect([none.code, none.error]).toEqual([
+      1,
+      expect.stringMatching(/^error\[bot_version_not_found\]: 这个 bot 没有这一版存档/),
+    ])
     const out = await cli('export', 'demo-bot', '--to', 'some/out', '--version', V1)
     expect(out.text).toContain(`取到 ${resolve('some/out')}`)
     expect(out.text).toContain(V1)
     expect(archive.calls).toContain(`export:${resolve('some/out')}`)
     expect((await cli('export', 'demo-bot')).code).toBe(2)
+    // 中间的 .. 可能经过链接，化简后就不是原来那个地方：不发请求。
+    const before = archive.calls.length
+    for (const to of ['link/../out', '/tmp/link/../out', 'a/b/..', './a/.//../b']) {
+      const r = await cli('export', 'demo-bot', '--to', to)
+      expect([to, r.code, r.error.includes('完整路径')]).toEqual([to, 2, true])
+    }
+    expect(archive.calls.length).toBe(before)
+    expect((await cli('export', 'demo-bot', '--to', '../out')).text).toContain(resolve('../out'))
     for (const c of ['history', 'diff'] as const) expect((await cli(c, 'ghost')).code).toBe(1)
     expect((await cli('export', 'ghost', '--to', join(home, '..', 'x'))).code).toBe(1)
   }, 30_000)

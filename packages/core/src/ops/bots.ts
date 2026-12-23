@@ -303,8 +303,8 @@ export const botSyncOp = defineOperation({
     if (input.id !== undefined) {
       const r = await syncOne(input.id)
       if (r.ok) return ok({ synced: [r.data] })
-      const { kind, code, details } = r.error
-      return fail(kind, code, syncFailureText(input.id, r.error), details)
+      const { kind, code } = r.error
+      return fail(kind, code, syncFailureText(input.id, r.error))
     }
     const listed = await hub.request('bots-list')
     if (!listed.ok) return listed
@@ -418,6 +418,13 @@ export const botDiffOp = defineOperation({
     ].join('\n\n'),
 })
 
+/** 路径中间有 `..`（开头的几个不算）。 */
+const hasInnerParent = (path: string): boolean => {
+  const parts = path.split('/').filter((p) => p !== '' && p !== '.')
+  const first = parts.findIndex((p) => p !== '..')
+  return first >= 0 && parts.includes('..', first)
+}
+
 export const botExportOp = defineOperation({
   name: 'bot_export',
   cli: 'bot export',
@@ -437,6 +444,14 @@ export const botExportOp = defineOperation({
   run: async (input: { id: string; to: string; version?: string }, ctx) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied
+    // 中间的 .. 前面如果是链接，按文字化简会指到别处去，说不清是哪里就不取。
+    if (hasInnerParent(input.to)) {
+      return fail(
+        'usage',
+        'export_target_invalid',
+        '取到哪个文件夹的写法里不要在中间用 ..，请直接写完整路径',
+      )
+    }
     // 相对路径按运行命令的目录算；写文件的是中枢，要给它完整路径。
     const to = resolve(input.to)
     const r = await slowClient(ctx).request(
