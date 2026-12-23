@@ -107,7 +107,7 @@ export function createPrPassthrough(o: PrPassthroughOptions) {
   ) {
     const taskId = cause.kind === 'no_subscriber' ? undefined : cause.task_id
     if (ledger.getInboxItem(prCommentItemId(event.seq, taskId))) return
-    items.push(prCommentItem(event, workspace, cause))
+    items.push(prCommentItem(ledger, event, workspace, cause))
   }
 
   async function handle(event: EventOf<'pr.event'>, items: EventInput[]) {

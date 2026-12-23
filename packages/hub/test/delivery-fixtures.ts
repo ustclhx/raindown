@@ -2,7 +2,7 @@ import { expect } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { EMPTY_INBOX_CONFIG, HubClient, loadPrincipal, type TaskView } from '@raindown/core'
+import { HubClient, loadPrincipal, type TaskView } from '@raindown/core'
 import { initTempHome } from '../../core/test/helpers.ts'
 import { observationsPath, openObservations } from '../src/data/observations.ts'
 import { createEvidenceService, type EvidenceServiceOptions } from '../src/delivery/evidence.ts'
@@ -185,7 +185,6 @@ export async function deliveryEnv(
     delivery,
     principals: (id: string) => loadPrincipal(home, id),
     registeredSecrets,
-    levels: () => EMPTY_INBOX_CONFIG,
     ...opts.suggestionDeps,
   })
   const app = createHubApp({

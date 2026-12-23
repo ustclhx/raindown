@@ -665,6 +665,7 @@ test('有新任务、待决定事项或决策回看时不说一切正常，但�
     build({ tasks: { created: 1, done: 0, failed: [] } }),
     build({ other: { ...input().other, decide_items: 1 } }),
     build({ other: { ...input().other, decision_reviews: 1 } }),
+    build({ other: { ...input().other, quiet_others: 1 } }),
   ]) {
     expect([reportAllClear(r), r.attention]).toEqual([false, false])
   }

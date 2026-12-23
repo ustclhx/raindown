@@ -285,7 +285,7 @@ export function createWorkerReportRoutes({
             workerReportData,
           )
         if (!ledger.getInboxItem(prCommentItemId(event.seq, task.id)))
-          item = prCommentItem(event, task.workspace, {
+          item = prCommentItem(ledger, event, task.workspace, {
             kind: 'handback',
             task_id: task.id,
             reason: handback.reason,

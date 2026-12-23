@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { EMPTY_INBOX_CONFIG, git, loadPrincipal, writeResearch } from '@raindown/core'
+import { git, loadPrincipal, writeResearch } from '@raindown/core'
 import { stringify } from 'yaml'
 import { normHeaderOf } from '../../core/test/helpers.ts'
 import { openLedger } from '../src/index.ts'
@@ -226,7 +226,6 @@ export async function restart(e: KbEnv, closers: (() => void)[]) {
     delivery: e.delivery,
     principals: (id: string) => loadPrincipal(e.home, id),
     registeredSecrets: e.registeredSecrets,
-    levels: () => EMPTY_INBOX_CONFIG,
   })
   return { store, service }
 }

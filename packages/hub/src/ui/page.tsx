@@ -219,7 +219,10 @@ const reportLine = (line: string): Child => {
       </>
     )
   }
-  return line.replace(/^(- 还有 \d+ 份没写下，见日报)页 \/ui\/reports\/\S+$/, '$1')
+  return line.replace(
+    /^(- 还有 \d+ (?:份没写下，见|条没写下，见收件箱和)日报)页 \/ui\/reports\/\S+$/,
+    '$1',
+  )
 }
 
 const ReportBody: FC<{ body: string }> = ({ body }) => (

@@ -49,6 +49,7 @@ import {
   USER_ACTOR,
 } from '@raindown/core'
 import type { z } from 'zod'
+import { inboxItemCreated } from '../inbox/item.ts'
 import type { EventInput, LeaseRecord, LedgerStore } from '../ledger/store.ts'
 import { fieldIssues } from '../ledger/tasks.ts'
 import { type HubClock, systemClock } from '../server/clock.ts'
@@ -651,11 +652,9 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
     }
     const keyHash = createHash('sha256').update(u.key).digest('hex').slice(0, 16)
     const r = ledger.append(
-      {
-        type: 'inbox.item_created',
+      inboxItemCreated(ledger, {
         payload: {
           item_id: `unisolated.${keyHash}.${fingerprint}.${ledger.seq()}`,
-          level: 'digest',
           source: 'isolation',
           source_ref: u.key,
           reason: 'unisolated',
@@ -671,7 +670,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
           ),
           actions: [],
         },
-      },
+      }),
       { actor: 'hub' },
     )
     if (r.ok || r.error.code === 'duplicate_item') unisolatedPrompts.set(u.key, fingerprint)
@@ -863,11 +862,9 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
     }
     lines.push('运行 raindown doctor 查看详情')
     const r = ledger.append(
-      {
-        type: 'inbox.item_created',
+      inboxItemCreated(ledger, {
         payload: {
           item_id: `iso.${seq}`,
-          level: 'digest',
           source: 'isolation',
           source_ref: nodeId,
           reason: 'probe_failed',
@@ -875,7 +872,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
           body: clipText(lines.join('\n'), INBOX_BODY_MAX),
           actions: [],
         },
-      },
+      }),
       { actor: 'hub' },
     )
     if (!r.ok && r.error.code !== 'duplicate_item')

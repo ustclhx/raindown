@@ -46,6 +46,7 @@ import {
 import type { ObservationsStore, StoredSample } from '../data/observations.ts'
 import type { SampleJudge } from '../data/routes.ts'
 import { hubTaskCreated } from '../delivery/hub-task.ts'
+import { inboxItemCreated } from '../inbox/item.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { generateTaskId } from '../ledger/tasks.ts'
 import { probeCron } from '../probe/service.ts'
@@ -391,18 +392,16 @@ export function createAutomation(d: AutomationDeps): Automation {
           workspace: o.workspace,
           payload: { item_id: id, title, body },
         }
-      : {
-          type: 'inbox.item_created',
+      : inboxItemCreated(d.ledger, {
           workspace: o.workspace,
           payload: {
             item_id: id,
-            level: 'decide',
             source: 'automation',
             source_ref: `${o.role}/${o.rule.id}`,
             title,
             body,
           },
-        }
+        })
     drafts.push(draft)
     pending.set(id, draft)
   }

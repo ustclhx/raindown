@@ -16,6 +16,7 @@ import { planPushes } from '../src/inbox/cadence.ts'
 import { createInboxPusher } from '../src/inbox/pusher.ts'
 import { pickBody, pickItemId, pickRoundEndReason } from '../src/inbox/reactor.ts'
 import {
+  bindInboxLevels,
   createInboxReactor,
   type EventInput,
   hubTokensPath,
@@ -89,11 +90,12 @@ async function rig(
   const cursorPath = join(l.dir, 'inbox-reactor.json')
   let reactor: InboxReactor | null = null
   const start = () => {
+    const ledger = o.ledger ? o.ledger(store) : store
+    if (o.config) bindInboxLevels(ledger, () => o.config as InboxConfig)
     reactor = createInboxReactor({
-      ledger: o.ledger ? o.ledger(store) : store,
+      ledger,
       cursorPath,
       ...(o.home ? { home: o.home } : {}),
-      ...(o.config ? { config: () => o.config as InboxConfig } : {}),
     })
     reactor.start()
   }

@@ -13,7 +13,7 @@
  */
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { EMPTY_INBOX_CONFIG, loadPrincipal, raindownPaths } from '../packages/core/src/index.ts'
+import { loadPrincipal, raindownPaths } from '../packages/core/src/index.ts'
 import type { DeliveryService } from '../packages/hub/src/delivery/service.ts'
 import { openLedger } from '../packages/hub/src/index.ts'
 import { knownSecretRedactor } from '../packages/hub/src/ledger/scrub.ts'
@@ -37,7 +37,6 @@ if (point === undefined) {
     delivery: {} as DeliveryService,
     principals: (pid: string) => loadPrincipal(home, pid),
     registeredSecrets: knownSecretRedactor((t) => t),
-    levels: () => EMPTY_INBOX_CONFIG,
     interrupt: (p) => {
       if (p === point) {
         writeFileSync(join(home, 'crash-point'), p)

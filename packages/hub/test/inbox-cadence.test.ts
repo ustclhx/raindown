@@ -371,11 +371,13 @@ describe('日报（取代每日摘要）', () => {
     const item = r.ledger.getInboxItem('rpt.2026-10-26') as InboxItemView
     expect(item.body).toContain('只进日报的卡住任务 1 个')
     expect(r.channel.sentIds()).toEqual([['rpt.2026-10-26']])
-    // 卡住的任务条目仍保持打开，直到任务恢复；第二天它还开着，日报照样提醒、照样不关它。
+    // 卡住的任务条目仍保持打开，直到任务恢复；第二天它还开着，但已经提醒过，日报不再为它提醒，也不关它。
     expect(r.ledger.getInboxItem(id)?.state).toBe('open')
     await r.clock.advance(local(28, 8, 30) - r.clock.now())
     await r.settle()
-    expect(r.ledger.getInboxItem('rpt.2026-10-27')?.state).toBe('open')
+    expect(r.ledger.dailyReport('2026-10-27')?.attention).toBe(false)
+    expect(r.ledger.dailyReport('2026-10-27')?.other.quiet_blocked).toBe(1)
+    expect(r.ledger.getInboxItem('rpt.2026-10-27')).toBeNull()
     expect(r.ledger.getInboxItem(id)?.state).toBe('open')
   })
 
@@ -667,9 +669,10 @@ describe('补发日报按计划时刻', () => {
     await r.settle()
     expect(channel.sentIds()).toEqual([['rpt.2026-10-25']])
 
+    // sup.last 已经提醒过；又新出现一条只进日报的，26 日的日报才再提醒，并取代前一份。
+    createItem(r.ledger, 'sup.next', 'digest')
     await r.clock.advance(local(27, 8, 30) - r.clock.now())
     await r.settle()
-    // sup.last 仍开着（只进日报的条目），26 日的日报照样提醒，并取代前一份。
     expect(r.ledger.getInboxItem('rpt.2026-10-26')?.body).toContain('--date 2026-10-26')
     expect(r.ledger.getInboxItem('rpt.2026-10-25')?.closed?.reason).toBe('superseded')
     expect(channel.sentIds()).toEqual([['rpt.2026-10-25'], ['rpt.2026-10-26']])
