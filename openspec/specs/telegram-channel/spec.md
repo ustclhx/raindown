@@ -32,16 +32,12 @@
 bot SHALL 支持以下命令：
 - `/inbox`：列出未关闭的条目；
 - `/status`：中枢与节点状态，以及运行中和卡住的任务数；
-- `/capture <内容>`：随手记，写入 `raw/inbox/`，来源为 `telegram`；
-- `/ask <workspace> <内容>`：写入一条 `user.instruction` 事件，由变更 ④ 的 supervisor 处理；在 ④ 上线之前，回复"已记录，supervisor 尚未启用"。
+- `/capture <内容>`：随手记，写入 `raw/inbox/`，来源为 `telegram`。
 
 #### Scenario: 手机上随手记
 - **WHEN** 用户发送 `/capture 东方站可以加日语`
 - **THEN** `raw/inbox/` 新增一条来源为 `telegram` 的记录，bot 回复确认
 
-### Requirement: `/ask` 唤醒 supervisor
-`/ask <workspace> <内容>` SHALL 写入 `user.instruction` 并触发 supervisor 唤醒，回复唤醒任务编号或"已排队，前面有一次唤醒在运行"；workspace 未启用 supervisor 时回复未启用。替换此前"已记录，supervisor 尚未启用"的回复。
-
-#### Scenario: 发送指令
-- **WHEN** 用户发送 `/ask product-res 补 README`
-- **THEN** bot 回复包含唤醒任务编号
+#### Scenario: 发送已删掉的命令
+- **WHEN** 用户发送 `/ask demo 补 README`
+- **THEN** bot 按不认识的命令回复帮助，账本不新增事件

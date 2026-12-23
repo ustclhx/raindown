@@ -1,7 +1,7 @@
 # task-interaction Specification
 
 ## Purpose
-规定用户（以及以后的 supervisor）怎样答复卡住的任务，以及答复怎样送达正在执行的 worker。这是"卡住 → 推送 → 回复 → 继续"闭环的执行侧。
+规定用户怎样答复卡住的任务，以及答复怎样送达正在执行的 worker。这是"卡住 → 推送 → 回复 → 继续"闭环的执行侧。
 
 ## Requirements
 

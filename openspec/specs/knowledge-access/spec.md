@@ -42,14 +42,14 @@
 - **THEN** 返回 `ws/demo` 的全部域名资源
 
 ### Requirement: Workspace 简报
-系统 SHALL 为指定的 workspace 输出一份简报，内容包括：supervisor 笔记、workspace 描述、内部知识里 `type: project` 的项目说明摘要、该项目的资源（`type: resource`）列表、最近 N 条相关 journal、巡检报为 `stale` 的条目，以及启用 supervisor 时由中枢提供的进行中的任务、待处理条目与代回复记录，和本 workspace 的近期决策（`type: decision`）。简报 MUST NOT 读外部调研。输出长度 MUST 受一个可配置的字符预算限制：笔记放在最前、最多占预算的 40%；其余各节分享剩余预算，放不下的节在行边界截断并标注；额度不足以保留一节的标题与少量内容时，从最低优先级的节开始整节省略，并在末尾注明省略了什么。
+系统 SHALL 为指定的 workspace 输出一份简报，内容包括：workspace 描述、内部知识里 `type: project` 的项目说明摘要、该项目的资源（`type: resource`）列表、最近 N 条相关 journal、巡检报为 `stale` 的条目，以及本 workspace 的近期决策（`type: decision`）。简报 MUST NOT 读外部调研，MUST NOT 请求中枢。输出长度 MUST 受一个可配置的字符预算限制：各节分享预算，放不下的节在行边界截断并标注；额度不足以保留一节的标题与少量内容时，从最低优先级的节开始整节省略，并在末尾注明省略了什么。
 
 #### Scenario: 预算截断
 - **WHEN** 以较小的预算请求 `ws/demo` 的简报
 - **THEN** 输出不超过该预算，被截断的节带截断标注，整节省略的部分在末尾注明
 
 #### Scenario: 长 journal 不挤掉其他节
-- **WHEN** 最近 journal 远超预算，同时有进行中的任务
+- **WHEN** 最近 journal 远超预算，同时有近期决策
 - **THEN** 两节都保留标题，各自截断
 
 #### Scenario: 不含外部调研
@@ -107,13 +107,6 @@
 - **WHEN** 隔离下的 worker 调用 `kb_search`，worker 进程无法读取 raindown-home
 - **THEN** 检索结果与用户运行 `raindown kb search` 同一查询词、限于该 workspace 可见条目的结果一致
 
-### Requirement: supervisor 操作
-系统 SHALL 提供 `brief_update`、`supervisor_task_propose`、`ask_user`、`pr_merge_request`、`decision_review` 操作，在 `packages/core/src/ops/` 中定义并自动生成 CLI 与 MCP 工具，均由中枢执行；除 `brief_update` 允许 user 外，只有 supervisor 身份能调用。`ws_brief` SHALL 增加 supervisor 笔记与近期决策两节；workspace 启用 supervisor 时（`supervisor.enabled` 且存在 `kind: supervisor` 角色）SHALL 另向中枢取进行中的任务、待处理条目与代回复记录几节，未启用时不请求中枢、不出现这几节。总长度仍受预算限制。
-
-#### Scenario: 其他 AI 身份调用
-- **WHEN** reviewer 身份调用 `ask_user`
-- **THEN** 返回 403 `role_not_allowed`
-
 ### Requirement: MCP 会话按 workspace 绑定
 `raindown mcp` SHALL 接受 `--workspace <ws>` 与 `--task <id>`。绑定后写类操作只能作用于该 workspace（否则 `workspace_mismatch`），建托管任务（`task_create_managed`）时自动以绑定的任务为 `parent`。经中枢执行的写操作 MUST 由中枢独立校验；本地执行的 `kb_journal` 只受 MCP 绑定约束。
 
@@ -121,27 +114,12 @@
 - **WHEN** 绑定 `--task t-1` 的会话调用 `task_create_managed` 未写 `parent`
 - **THEN** 请求以 `parent: t-1` 发送
 
-### Requirement: 简报笔记路径
-brain 中 `briefs/<id>.md` SHALL 是一类独立路径：只能经中枢写入（user 或 supervisor 身份），整体替换；MUST NOT 被当作条目读取、校验、索引或搜索；写入其他 workspace 的笔记 MUST 被拒绝。
-
-#### Scenario: 写别的 workspace
-- **WHEN** 绑定 `ws/product-res` 的 supervisor 写 xuanxue-saas 的笔记
-- **THEN** 返回 `workspace_mismatch`
-
-#### Scenario: 不进索引
-- **WHEN** `briefs/product-res.md` 存在时运行 brain 校验与索引生成
-- **THEN** 校验不报错，`index.md` 中没有该文件
-
-#### Scenario: 保留目录的大小写变体
-- **WHEN** 任何身份以 `Briefs/product-res`、`BRIEFS/x` 为标识写条目或提一份知识修改
-- **THEN** 以路径不合法拒绝（`invalid_entry_id` / `invalid_path`），brain 中不产生该文件；`ws_brief` 只读取 git 中已提交的 `briefs/<id>.md`
-
 ### Requirement: 只给使用者本人的操作
-操作定义 SHALL 能标明"只给使用者本人"。四类 MCP 会话（未绑定、唤醒绑定、派工绑定、角色）都 MUST NOT 列出且不能按名调用带此标明的操作，直接调用返回 `unknown_tool`；经命令行调用时只接受使用者本人（`actor=user`，经 CLI），否则返回 `user_only`；有中枢接口的，接口对使用者令牌降级的身份返回 403 `user_only`，对角色凭据返回 403 `forbidden`。下列操作 MUST 带此标明：签收（`task_accept`）、退回（`task_return`）、回复卡住的任务（`task_reply`）、取消 PR 订阅（`task_unsubscribe`）、直接写与删除知识（`kb_write`、`kb_remove`）、删除外部调研（`kb_research_remove`）、转移资源（`resource_transfer`）、换手（`task_handoff`），以及全部角色管理操作（`role_list`、`role_show`、`role_add`、`role_edit`、`role_remove`、`role_credential_issue`、`role_credential_revoke`、`role_config`、`role_trial_start`、`role_trial_show`）。
+操作定义 SHALL 能标明"只给使用者本人"。三类 MCP 会话（未绑定、派工绑定、角色）都 MUST NOT 列出且不能按名调用带此标明的操作，直接调用返回 `unknown_tool`；经命令行调用时只接受使用者本人（`actor=user`，经 CLI），否则返回 `user_only`；有中枢接口的，接口对使用者令牌降级的身份返回 403 `user_only`，对角色凭据返回 403 `forbidden`。下列操作 MUST 带此标明：签收（`task_accept`）、退回（`task_return`）、回复卡住的任务（`task_reply`）、取消 PR 订阅（`task_unsubscribe`）、直接写与删除知识（`kb_write`、`kb_remove`）、删除外部调研（`kb_research_remove`）、转移资源（`resource_transfer`）、换手（`task_handoff`），以及全部角色管理操作（`role_list`、`role_show`、`role_add`、`role_edit`、`role_remove`、`role_credential_issue`、`role_credential_revoke`、`role_config`、`role_trial_start`、`role_trial_show`）。
 
 #### Scenario: MCP 会话看不到本人专用操作
-- **WHEN** 分别以未绑定、唤醒绑定、任务绑定、角色四种方式启动的 MCP 会话列出工具，并按名字调用 `task_accept`、`kb_write`
-- **THEN** 四类会话都不列出且不能按名调用本人专用操作。未绑定和普通唤醒仍列出 inbox_act，派工绑定仍不列出，直接调用返回 unknown_tool。reply 唤醒仍受写操作限制。
+- **WHEN** 分别以未绑定、任务绑定、角色三种方式启动的 MCP 会话列出工具，并按名字调用 `task_accept`、`kb_write`
+- **THEN** 三类会话都不列出且不能按名调用本人专用操作。未绑定会话仍列出 inbox_act，派工绑定仍不列出，直接调用返回 unknown_tool。
 
 #### Scenario: 命令行由本人调用
 - **WHEN** 两张条件相同的交付任务，一张由使用者在命令行执行 `raindown task accept <id> --submission-id <sid>`，另一张在网页上签收
@@ -152,7 +130,7 @@ brain 中 `briefs/<id>.md` SHALL 是一类独立路径：只能经中枢写入�
 - **THEN** 列表里没有它们，按名调用都返回 `unknown_tool`
 
 ### Requirement: 收件箱条目按动作授权
-处理收件箱条目（`inbox_act`）SHALL 按动作授权，不带"只给使用者本人"的标明：他人仍不能替使用者做决定，但可以忽略自己发起的条目，非 reply 唤醒的 supervisor 可以撤回本项目的提问。未绑定和普通唤醒会话仍列出 `inbox_act`，派工绑定仍不列出；reply 唤醒仍受写操作限制。
+处理收件箱条目（`inbox_act`）SHALL 按动作授权，不带"只给使用者本人"的标明：他人仍不能替使用者做决定，但可以忽略自己发起的条目。未绑定会话仍列出 `inbox_act`，派工绑定仍不列出。
 
 #### Scenario: 收件箱按动作授权
 - **WHEN** 以 `claude` 身份调用 `inbox_act` 批准别人的条目，再忽略自己发起的条目

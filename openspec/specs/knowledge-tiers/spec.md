@@ -22,7 +22,7 @@
 - **THEN** 三者都不是条目，不进检索与索引，巡检报 `legacy`
 
 ### Requirement: 只认规范形式，不跟随链接
-从工作区和从 git 树读取知识时 SHALL 逐段核对名字是规范形式、真实类型是普通文件或目录；大小写变体、Unicode 兼容字符变体、符号链接、嵌套仓库与其他对象一律不读也不写，保留名（`AGENTS.md`、`index.md`、`log.md`、`journal`、`briefs`）的大小写变体不是条目。技能文件夹里的 `SKILL.md` 是唯一允许大写的文件名。技能里的其他文件只有在同一文件夹有合法 `SKILL.md` 时才可读。
+从工作区和从 git 树读取知识时 SHALL 逐段核对名字是规范形式、真实类型是普通文件或目录；大小写变体、Unicode 兼容字符变体、符号链接、嵌套仓库与其他对象一律不读也不写，保留名（`AGENTS.md`、`index.md`、`log.md`、`journal`）的大小写变体不是条目。技能文件夹里的 `SKILL.md` 是唯一允许大写的文件名。技能里的其他文件只有在同一文件夹有合法 `SKILL.md` 时才可读。
 
 #### Scenario: 符号链接
 - **WHEN** `brain/internal/link.md` 是指向 `brain/` 之外一个文件的符号链接，`brain/skills/x/ref.md` 是指向 `raw/` 的符号链接

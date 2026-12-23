@@ -101,15 +101,8 @@ claude-sdk 角色 SHALL 支持权限字段 `read_scope: cwd`。设置后执行�
 - **WHEN** 审查会话返回合规结论
 - **THEN** `result.review.reviewed_sha` 为会话前记录的 head，`summary` 仍为可读文字
 
-### Requirement: supervisor 会话绑定
-执行 `kind: supervisor` 角色的任务时，执行器 SHALL 以 `--actor supervisor --workspace <ws> --task <id>` 注入 Raindown MCP，并设置 `RAINDOWN_WORKSPACE`、`RAINDOWN_TASK_ID`。
-
-#### Scenario: 注入参数
-- **WHEN** 节点运行 `ws/product-res` 的唤醒任务 `t-1`
-- **THEN** MCP 进程参数包含 `--workspace ws/product-res --task t-1`
-
 ### Requirement: 不经审批放行的 raindown 工具
-非派工会话不经审批放行的 raindown 工具 SHALL 是 `kb_search`、`kb_get`、`kb_query`、`kb_journal`、`capture`、`ws_brief`、`task_list`、`task_show`（supervisor 另有自己的名单）；派工会话 SHALL 只有 `raindown_report`、`task_show` 与知识库读取。原因是 `task_create_managed` 可以创建其他角色的任务（例如 `dev` 角色以 `danger-full-access` 运行），受限角色借此就能提权。MUST NOT 为了满足其他要求扩充派工令牌可调用的工具。
+非派工会话不经审批放行的 raindown 工具 SHALL 是 `kb_search`、`kb_get`、`kb_query`、`kb_journal`、`capture`、`ws_brief`、`task_list`、`task_show`；派工会话 SHALL 只有 `raindown_report`、`task_show` 与知识库读取。原因是 `task_create_managed` 可以创建其他角色的任务（例如 `dev` 角色以 `danger-full-access` 运行），受限角色借此就能提权。MUST NOT 为了满足其他要求扩充派工令牌可调用的工具。
 
 #### Scenario: 派工会话的工具名单
 - **WHEN** 派工会话列出 raindown 工具
