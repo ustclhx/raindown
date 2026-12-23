@@ -541,7 +541,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       const mine = sources.filter((s) => s.workspace === ref)
       return {
         ref,
-        name: names.of(ref),
+        name: names.plain(ref),
         sources: mine.length,
         failing: mine.filter((s) => s.status?.state === 'failing').length,
         interrupted: mine.filter((s) => s.status?.state === 'interrupted').length,

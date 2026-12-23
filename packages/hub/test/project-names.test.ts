@@ -19,6 +19,9 @@ describe('网页上的项目叫法', () => {
     expect(names.of('ws/shop')).toBe('示例商店')
     expect(names.of('ws/tea-a')).toBe('茶馆（tea-a）')
     expect(names.of('ws/tea-b')).toBe('茶馆（tea-b）')
+    // 旁边已写标识的地方只要名称。
+    expect([names.plain('ws/tea-a'), names.plain('ws/tea-b')]).toEqual(['茶馆', '茶馆'])
+    expect([names.plain('ws/blank'), names.plain('ws/gone')]).toEqual(['blank', 'gone'])
     expect(names.of('ws/blank')).toBe('blank')
     expect(names.of('ws/gone')).toBe('gone')
     expect(names.of('ws/leak')).toBe('密语 [已遮]')

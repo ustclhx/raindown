@@ -253,8 +253,12 @@ describe('网页上用项目名称（add-project-names）', () => {
     writeFileSync(file('shop'), readFileSync(file('shop'), 'utf8').replace('改名后', NAME))
     expect((await create('shop-b', NAME)).status).toBe(303)
     const twice = (await b.get('/ui/projects')).html
-    expect(twice).toContain(`>${SHOWN}（shop）</a>`)
-    expect(twice).toContain(`>${SHOWN}（shop-b）</a>`)
+    // 列表每行已有标识小字，名称不再重复写；别处带标识。
+    for (const id of ['shop', 'shop-b']) {
+      expect(twice).toContain(`>${SHOWN}</a> <span class="sid">标识 ${id}</span>`)
+      expect((await b.get(`/ui/projects/${id}`)).html).toContain(`<h1>${SHOWN}（${id}）</h1>`)
+    }
+    expect(twice).not.toContain(`${SHOWN}（`)
 
     rmSync(file('shop-b'))
     writeFileSync(file('shop'), 'id: shop\n')
