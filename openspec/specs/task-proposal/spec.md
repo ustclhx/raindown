@@ -37,27 +37,19 @@ supervisor SHALL 能用 `supervisor_task_propose` 提交任务提案：合同草
 - **THEN** 返回 403 `user_only`
 
 ### Requirement: 接受时记录决策
-提案带决策字段时，接受 SHALL 以 user 身份在 `brain/decisions/` 写入 `type: decision`、`status: approved` 的条目，记录 workspace、预期效果、指标、回看日期，`sources` 引用任务 id；任务合同 `context` MUST 引用该决策。
+提案带决策字段时，提议时 SHALL 把决策路径算成 `internal/decisions/<日期>-<提案标识>.md`（不带标题，保证不超过 64 字符）存进 `task_proposal.created`；`task_proposal.created.decision_path` 的写入收口只接受 `internal/decisions/`，重放新旧两种路径都接受。接受时以 user 身份写入该内部知识：`type: decision`、`status: approved`、`expected_outcome`、`decided_on`（接受当天）、`workspace`、`sources: [task:<任务编号>]`、`verified_on` 为空；提案里的指标与回看日期写进正文。任务合同 `context` MUST 引用该决策。
 
 #### Scenario: 生成决策条目
 - **WHEN** 用户接受带决策字段的提案
-- **THEN** brain 中新增决策条目并提交，任务合同 `context` 包含其路径
+- **THEN** brain 中新增 `internal/decisions/<日期>-<提案标识>.md` 并提交，按新格式校验通过，任务合同 `context` 包含其路径
 
-### Requirement: 决策到期回看
-中枢 SHALL 每天扫描 `status: approved` 且回看日期已到、尚未发过的决策，写入 `decision.review_due`（每条只写一次，停机错过的在下一次扫描补发），并唤醒对应 workspace 的 supervisor（origin autonomous）；决策没有 workspace 或该 workspace 未启用 supervisor 时只生成 Digest 条目。supervisor SHALL 能用 `decision_review` 为本次唤醒关联的决策追加 `## 回看 YYYY-MM-DD` 一节，并把 `status` 改为 `reviewed`、`last_verified` 改为当天；其他字段和其他决策 MUST NOT 被修改。
+#### Scenario: 升级前提出的旧路径提案
+- **WHEN** 升级前提出、存的决策路径在 `decisions/` 下的提案，升级后被接受
+- **THEN** 在建任务之前就返回 `invalid_arguments`（"这份提案是旧格式，请驳回后重提"），账本没有新任务，`brain` 没有新提交；驳回它照常成功
 
-#### Scenario: 到期回看
-- **WHEN** 一条决策的回看日期到达
-- **THEN** supervisor 被唤醒，调用 `decision_review` 后该决策多出回看一节，`status` 为 `reviewed`
+### Requirement: 决策回看停用
+中枢的回看扫描 SHALL 不对新格式的决策产生 `decision.review_due`，`decision_review` 也不再被调用；旧账本里已有的 `decision.review_due` 照常重放。
 
-#### Scenario: 只能改关联的决策
-- **WHEN** 回看唤醒中 supervisor 对另一条决策调用 `decision_review`
-- **THEN** 返回 `not_review_target`，文件不变
-
-#### Scenario: 回看后的行动只能提案
-- **WHEN** 回看唤醒中 supervisor 想建 dev 任务
-- **THEN** 返回 `proposal_required`
-
-#### Scenario: 无 supervisor 的决策
-- **WHEN** 到期决策没有 workspace
-- **THEN** 只生成一条 Digest 条目提醒用户回看
+#### Scenario: 新格式决策不触发回看
+- **WHEN** `brain` 里有一条 `status: approved` 的 `type: decision` 内部知识，中枢跑一次回看扫描
+- **THEN** 账本没有 `decision.review_due`，supervisor 没有被唤醒
