@@ -48,11 +48,32 @@ function valueAt(data: unknown, path: readonly PropertyKey[]): unknown {
 const TYPE_TEXT: Readonly<Record<string, string>> = {
   string: '文字',
   number: '数字',
+  nan: '数字',
   int: '整数',
-  boolean: ' true 或 false',
-  array: '列表（每行一项，以 "- " 开头）',
-  object: '一组设置（每行一个"名字: 值"）',
-  record: '一组设置（每行一个"名字: 值"）',
+  bigint: '整数',
+  boolean: '是或否（写 true 或 false）',
+  date: '日期',
+  array: '列表',
+  tuple: '列表',
+  set: '列表',
+  object: '一组设置',
+  record: '一组设置',
+  map: '一组设置',
+}
+/** 设置文件里列表与一组设置怎么写。 */
+const FILE_HOW: Readonly<Record<string, string>> = {
+  列表: '（每行一项，以 "- " 开头）',
+  一组设置: '（每行一个"名字: 值"）',
+}
+
+/**
+ * 类型写错时的说明，全仓库只有这一处把 zod 的类型名换成中文；认不出的类型不写是什么，不露英文名。
+ * `inFile` 是使用者写的设置文件，附上列表和一组设置怎么写。
+ */
+export function typeProblemText(expected: string, inFile: boolean): string {
+  const text = Object.hasOwn(TYPE_TEXT, expected) ? (TYPE_TEXT[expected] as string) : undefined
+  if (text === undefined) return '类型不对'
+  return `类型不对，应为${text}${inFile ? (FILE_HOW[text] ?? '') : ''}`
 }
 
 type Schema = z.core.$ZodType
@@ -114,12 +135,12 @@ export function unknownSettingHelp(
 }
 
 /** 中文说明；模式里自己写了中文的照原样给出，zod 的英文原文不出现在说明里。 */
-function issueDetail(issue: z.core.$ZodIssue, help: () => string): string {
+export function issueDetail(issue: z.core.$ZodIssue, help: () => string, inFile: boolean): string {
   if (issue.code !== 'unrecognized_keys' && /[\u4e00-\u9fff]/.test(issue.message))
     return issue.message
   switch (issue.code) {
     case 'invalid_type':
-      return `类型错误，应为${TYPE_TEXT[issue.expected] ?? ` ${issue.expected}`}`
+      return typeProblemText(issue.expected, inFile)
     case 'invalid_value':
       return `取值无效，应为 ${issue.values.map((v) => JSON.stringify(v)).join(' | ')}`
     case 'too_small':
@@ -177,7 +198,7 @@ export function formatZodIssues(
     }
     if (issue.code === 'unrecognized_keys' && ctx.eachUnknown)
       return issue.keys.map((key) => one([...issue.path, key], `不认识的设置项，${help()}`))
-    return [one(issue.path, issueDetail(issue, help))]
+    return [one(issue.path, issueDetail(issue, help, ctx.schema !== null))]
   })
 }
 

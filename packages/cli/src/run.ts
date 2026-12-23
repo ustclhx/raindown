@@ -65,7 +65,9 @@ export async function runCli(
     })
   }
 
-  const { json: _j, actor, help, version: _v, ...options } = parsed.values
+  const { json: _j, actor, help, version, ...rest } = parsed.values
+  // 命令自己定义了 --version（例如 bot diff 看哪一版）时交给命令，否则是全局选项，不传下去。
+  const options = command.options?.version ? { ...rest, version } : rest
   if (help) {
     return render(ok(commandHelp(command)), { json, human: (d) => d })
   }

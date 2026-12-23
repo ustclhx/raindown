@@ -269,6 +269,10 @@ describe('操作的读写归类', () => {
     const reads = operations.filter((op) => op.access === 'read').map((op) => op.name)
     expect(reads.sort()).toEqual(
       [
+        'bot_diff',
+        'bot_history',
+        'bot_list',
+        'bot_show',
         'event_get',
         'inbox_list',
         'kb_get',

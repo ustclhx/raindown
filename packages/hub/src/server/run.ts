@@ -1,6 +1,8 @@
 import {
   appendCapture,
+  type BotArchive,
   chatDigest,
+  createBotArchive,
   EMPTY_INBOX_CONFIG,
   fail,
   type HubConfig,
@@ -32,6 +34,8 @@ import {
 import { Hono } from 'hono'
 import { type Automation, createAutomation } from '../automation/index.ts'
 import { createReviewTrigger, type ReviewTrigger } from '../automation/review.ts'
+import { createBotRoutes } from '../bot-archive/routes.ts'
+import { createBotArchiveService } from '../bot-archive/service.ts'
 import { buildStatusSnapshot } from '../channels/telegram/commands.ts'
 import { createTelegramLinks, type TelegramLinks } from '../channels/telegram/link.ts'
 import {
@@ -150,6 +154,8 @@ export interface RunHubOptions
   }
   /** 知识库快照的注入点（测试用）：在取快照期间摆出"等待中改了状态"。缺省按 `brain/` 现取并按提交缓存。 */
   knowledge?: (real: KnowledgeSnapshots) => KnowledgeSnapshots
+  /** bot 存档的注入点（测试用，add-bot-archive）：替换 core 的存档实现。生产不传。 */
+  botArchive?: BotArchive
   /** 收件箱的注入点（测试用）。 */
   inbox?: {
     /** 是否监听 config/inbox.yaml，默认 true。 */
@@ -194,6 +200,13 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       // 密钥补上后，之前因缺少密钥未启动的渠道重试启动。
       void inbox?.channels.refresh()
     },
+  })
+  /** bot 存档（add-bot-archive D5）：定时、接口、网页与日报共用这一个。 */
+  const bots = createBotArchiveService({
+    archive:
+      options.botArchive ??
+      createBotArchive({ home: options.home, now: () => new Date(clock.now()) }),
+    logger,
   })
   let stopWatch: (() => void) | undefined
   /** 角色领取的到期清扫（add-role-claims D10）：hub.started 之后立即扫一次，之后每 30 秒。 */
@@ -586,6 +599,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         },
         { path: '/', app: createPrincipalRoutes(principals, trials) },
         { path: '/', app: createWorkspaceRoutes(createProject) },
+        { path: '/', app: createBotRoutes(bots) },
         // 建议（add-observations-and-triage 第 6 节）：批准走同一个交付服务建任务。
         {
           path: '/',
@@ -764,6 +778,10 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         { id: 'data:purge', cron: '7 * * * *', onFire: () => purgeObservations() },
       ])
       if (!dataRules.ok) logger.warn('采样定时清除没有登记上', dataRules.error)
+      // bot 存档（add-bot-archive D5）：每 15 分钟一轮，启动后补一轮；补的这一轮不等它做完。
+      const botRules = scheduler.setInternalRules('bots:', bots.rules)
+      if (!botRules.ok) logger.warn('bot 存档的定时核对没有登记上', botRules.error)
+      void bots.syncAll()
       // 配置核对（D8）：启动时登记一次 `probe:`，之后在 30 秒清扫里核对，变了才重新登记。
       const groups = [...(probes ? [probes.rules] : []), ...(automation ? [automation.rules] : [])]
       if (groups.length > 0) {
@@ -859,12 +877,15 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       stopping = true
       // 叫醒最先停（D11）：停订阅、丢弃待发、取消在途地址请求、整组结束在途命令，之后才停其余部分、关账本。
       const stoppingWake = wake?.stop()
+      // bot 存档：不再开始新的核对、登记改动和取出；已经开始的等它做完，不留下写了一半的文件。
+      const stoppingBots = bots.stop()
       // 探测与取证：停订阅、取消在途请求（被取消的那次不写结果，D6、D22）。
       evidence?.stop()
       probes?.stop()
       // 审查：停订阅，排上了还没执行的判定不再执行（不补扫）。
       review?.stop()
       await stoppingWake
+      await stoppingBots
       await policiesService?.stop()
       await existingPr?.stop()
       await prWatcher?.stop()

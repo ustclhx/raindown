@@ -30,6 +30,6 @@ bot 跑在各自的平台里，人设、记忆和技能也写在那边。那边�
 
 ## Impact
 
-- 规格：新增 bot-archive；改 knowledge-tiers、knowledge-base。
+- 规格：新增 bot-archive；改 knowledge-tiers、knowledge-base、scheduler（内部规则多一个 `bots:sync`）。
 - 代码：`packages/core`（登记、收集、提交、读取版本、路径分类）、`packages/hub`（定时、接口、网页、日报）、`packages/cli`。
 - 文档：`docs/prd.md`（§1、§5、§10、§14、§15、§16）、`docs/roles.md`、新的 `docs/bot-archive.md`。

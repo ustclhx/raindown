@@ -1,0 +1,89 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/bots-add.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "bot": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "root": {
+              "type": "string",
+              "description": "bot 文件夹的绝对路径"
+            },
+            "exclude": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "roles": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "root",
+            "exclude",
+            "roles"
+          ],
+          "additionalProperties": false,
+          "title": "bot 的登记"
+        },
+        "earlier": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "versions": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "last_at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "versions",
+                "last_at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "这个标识以前存过几版、最近一版的时间，会接着往下存；没存过为 null"
+        }
+      },
+      "required": [
+        "bot",
+        "earlier"
+      ],
+      "additionalProperties": false,
+      "title": "POST /v1/bots"
+    }
+  },
+  "required": [
+    "ok",
+    "data"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,23 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/bots-export.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "to": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "description": "本机文件夹的完整路径，不存在或为空"
+    },
+    "commit": {
+      "description": "哪一版；不写是最近一版",
+      "type": "string",
+      "maxLength": 100
+    }
+  },
+  "required": [
+    "to"
+  ],
+  "additionalProperties": false,
+  "title": "POST /v1/bots/:id/export 请求体"
+}

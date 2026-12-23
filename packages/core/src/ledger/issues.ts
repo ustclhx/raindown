@@ -1,5 +1,6 @@
 import type { z } from 'zod'
 import { fail, type Result } from '../result.ts'
+import { typeProblemText } from '../validation-issue.ts'
 import { managedContractBase } from './task.ts'
 
 /**
@@ -84,13 +85,14 @@ export function describeIssues(
     } else if (issue.code === 'invalid_type' && valueAt(data, issue.path) === undefined) {
       return { field, code: 'missing_field', message: `缺少必填字段 ${field}` }
     } else if (issue.code === 'invalid_type' && issue.expected !== 'never') {
-      detail = `类型错误，应为 ${issue.expected}`
+      detail = typeProblemText(issue.expected, false)
     } else if (issue.code === 'invalid_value') {
       detail = `取值无效，应为 ${issue.values.map((v) => JSON.stringify(v)).join(' | ')}`
     } else if (issue.code === 'too_small' || issue.code === 'too_big') {
       detail = sizeDetail(issue)
     } else {
-      detail = hide(issue.message)
+      // 只留模式里自己写的中文说明，zod 的英文原句不给人看。
+      detail = /[\u4e00-\u9fff]/.test(issue.message) ? hide(issue.message) : '写法不对'
     }
     return { field, code: 'invalid_field', message: field ? `${field}：${detail}` : detail }
   })

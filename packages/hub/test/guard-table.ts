@@ -84,6 +84,16 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   'roles-add': row(BAD, UO, UO, SD, F, F, F, U),
   'roles-edit': row(BAD, UO, UO, SD, F, F, F, U),
   'roles-remove': row('404 role_not_found', UO, UO, SD, F, F, F, U),
+  // bot 存档（add-bot-archive D8）：只给本人。
+  'bots-list': row('200', UO, UO, SD, F, F, F, U),
+  'bots-show': row('404 bot_not_found', UO, UO, SD, F, F, F, U),
+  'bots-add': row(BAD, UO, UO, SD, F, F, F, U),
+  'bots-edit': row(BAD, UO, UO, SD, F, F, F, U),
+  'bots-remove': row('404 bot_not_found', UO, UO, SD, F, F, F, U),
+  'bots-sync': row('404 bot_not_found', UO, UO, SD, F, F, F, U),
+  'bots-versions': row('404 bot_not_found', UO, UO, SD, F, F, F, U),
+  'bots-version-show': row('404 bot_not_found', UO, UO, SD, F, F, F, U),
+  'bots-export': row(BAD, UO, UO, SD, F, F, F, U),
   // 签发（第 9B 节）：只给本人；表里只验到"没有这个角色"，成功路径与真实签发的角色凭据见下面的用例。
   'role-credentials-issue': row('404 role_not_found', UO, UO, SD, F, F, F, U),
   'role-credentials-revoke': row('404 not_found', UO, UO, SD, F, F, F, U),

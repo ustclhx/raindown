@@ -1,0 +1,472 @@
+import { resolve } from 'node:path'
+import { z } from 'zod'
+import {
+  botAgoText,
+  botFailureText,
+  botSkipNeedsAttention,
+  botSkipText,
+  botStatusText,
+} from '../bot-archive/text.ts'
+import {
+  BOT_SYNC_FAILURES,
+  type BotAdded,
+  type BotDetail,
+  type BotFileDiff,
+  type BotRegistration,
+  type BotSkip,
+  type BotSyncFailure,
+  type BotSyncOutcome,
+  type BotVersion,
+  type BotVersionFile,
+} from '../bot-archive/types.ts'
+import { HubClient } from '../daemon/client.ts'
+import type { ExportBotData, ListBotsData, ShowBotVersionData } from '../ledger/protocol.ts'
+import { fail, ok, type Result } from '../result.ts'
+import { defineOperation, type OpContext, requireUser } from './operation.ts'
+
+/**
+ * bot 的存档（add-bot-archive D9）：全部经中枢接口，不直接读数据目录，由接口的本人守卫判定身份。
+ * 都只给使用者本人：MCP 不列出，命令行在 `run` 开头 `requireUser`，接口在定义上 `userOnly: true`。
+ * 标识与各字段的取值由 core 的存档模块逐项核对（`invalid_bot`），这里只核对类型。
+ */
+
+const client = (ctx: OpContext) => new HubClient(ctx)
+/** 核对要列两遍文件夹、扫描密钥再提交，还可能要等正在做的一轮；历史、差异与取出要读很多文件：最多等这么久。 */
+export const BOT_CLI_TIMEOUT_MS = 10 * 60_000
+const slowClient = (ctx: OpContext) => new HubClient({ ...ctx, timeoutMs: BOT_CLI_TIMEOUT_MS })
+/** 历史一次取多少版；命令行会一直取到最早。 */
+const HISTORY_PAGE = 200
+
+const botId = z.string().min(1).max(200).meta({ description: 'bot 标识' })
+const name = z.string().max(1000).meta({ description: '显示名' })
+const exclude = z.array(z.string().max(4096)).max(1000)
+const role = z
+  .array(z.string().max(200))
+  .max(200)
+  .meta({ description: '对应的角色标识，可以写多次' })
+const version = z
+  .string()
+  .min(1)
+  .max(100)
+  .optional()
+  .meta({ description: '版本编号，用 bot history 查；不写就是最近一版' })
+
+/** 终端里显示的文字来自 bot 的文件：控制字符换成 �，免得改动终端。 */
+const plain = (text: string): string =>
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: 正是要替换控制字符
+  text.replace(/[\u0000-\u0008\u000a-\u001f\u007f-\u009f]/g, '�')
+
+const pad = (n: number) => String(n).padStart(2, '0')
+/** 本机时间 `2026-12-23 20:15`。 */
+const localMinute = (at: string): string => {
+  const d = new Date(at)
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+const sizeText = (bytes: number): string =>
+  bytes < 1024
+    ? `${bytes} 字节`
+    : bytes < 1024 * 1024
+      ? `${(bytes / 1024).toFixed(1)} KB`
+      : `${(bytes / 1024 / 1024).toFixed(1)} MB`
+
+const describeBot = (bot: BotRegistration): string[] => [
+  `${plain(bot.name)}（${bot.id}）`,
+  `文件夹：${plain(bot.root)}`,
+  ...(bot.exclude.length > 0 ? [`登记里写了不收：${bot.exclude.map(plain).join('、')}`] : []),
+  ...(bot.roles.length > 0 ? [`对应的角色：${bot.roles.join('、')}`] : []),
+]
+
+const skipLine = (s: BotSkip): string => {
+  const byDir = s.reason === 'hidden' || s.reason === 'not_text'
+  const where = byDir
+    ? `${s.path === '' ? '最外层' : plain(s.path)}（上次存版时 ${s.count} 个）`
+    : s.path === ''
+      ? `${s.count} 个文件（名字本身像密钥，不显示）`
+      : plain(s.path)
+  const rules = s.rules && s.rules.length > 0 ? `（命中的规则：${s.rules.join('、')}）` : ''
+  return `  ${where}：${botSkipText(s.reason)}${rules}`
+}
+
+function describeOverview(o: BotDetail, now: number): string {
+  // 要处理的排在前面。
+  const skipped = [
+    ...o.skipped.filter(botSkipNeedsAttention),
+    ...o.skipped.filter((s) => !botSkipNeedsAttention(s)),
+  ]
+  return [
+    ...describeBot(o.bot),
+    `状态：${botStatusText(o, now)}`,
+    o.head === null
+      ? '还没有存下任何一版'
+      : `存了 ${o.head.files} 个文件，共 ${sizeText(o.head.bytes)}；最近一次有改动：${botAgoText(o.head.at, now)}（${localMinute(o.head.at)}）`,
+    ...o.files.map((f) => `  ${plain(f.path)}（${sizeText(f.bytes)}）`),
+    ...(skipped.length > 0 ? ['没收的：', ...skipped.map(skipLine)] : []),
+  ].join('\n')
+}
+
+const NO_BOTS =
+  '还没有登记 bot。登记后，中枢每 15 分钟核对一次它的文件夹，文字有变就存一版。登记的写法：raindown bot add <标识> --name <名字> --root <文件夹的完整路径>'
+
+export const botListOp = defineOperation({
+  name: 'bot_list',
+  cli: 'bot list',
+  summary: '列出登记过的 bot，和每个的存档存好了没有（只限使用者本人）',
+  input: z.strictObject({}),
+  access: 'read',
+  userOnly: true,
+  run: async (_input: Record<string, never>, ctx) => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    return client(ctx).request('bots-list')
+  },
+  human: ({ bots, invalid }: ListBotsData) =>
+    bots.length + invalid.length === 0
+      ? NO_BOTS
+      : [
+          ...bots.map((o) => `${o.bot.id}  ${plain(o.bot.name)}  ${botStatusText(o, Date.now())}`),
+          ...invalid.map((b) => `${plain(b.id)}  登记文件有问题，没有核对：${plain(b.message)}`),
+        ].join('\n'),
+})
+
+export const botShowOp = defineOperation({
+  name: 'bot_show',
+  cli: 'bot show',
+  summary: '查看一个 bot 的登记、存档状态，存了哪些文件，没收哪些、为什么（只限使用者本人）',
+  input: z.strictObject({ id: botId }),
+  positional: ['id'],
+  access: 'read',
+  userOnly: true,
+  run: async (input: { id: string }, ctx) => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    return client(ctx).request('bots-show', undefined, { id: input.id })
+  },
+  human: (o: BotDetail) => describeOverview(o, Date.now()),
+})
+
+export const botAddOp = defineOperation({
+  name: 'bot_add',
+  cli: 'bot add',
+  summary:
+    '登记一个 bot 的文件夹，之后每 15 分钟核对一次，文字有变就存一版；只读，不改它的文件（只限使用者本人）',
+  input: z.strictObject({
+    id: z
+      .string()
+      .min(1)
+      .max(200)
+      .meta({ description: 'bot 标识：小写字母、数字或连字符，建好后不能改' }),
+    name,
+    root: z
+      .string()
+      .min(1)
+      .max(4096)
+      .meta({ description: 'bot 文件夹的完整路径，以 / 开头，建好后不能改' }),
+    exclude: exclude.optional().meta({
+      description: '不收的文件或目录，相对 bot 的文件夹，目录以 / 结尾，可以写多次',
+    }),
+    role: role.optional(),
+  }),
+  positional: ['id'],
+  userOnly: true,
+  run: async (
+    input: { id: string; name: string; root: string; exclude?: string[]; role?: string[] },
+    ctx,
+  ) => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    const { role: roles, ...rest } = input
+    return client(ctx).request('bots-add', { ...rest, ...(roles === undefined ? {} : { roles }) })
+  },
+  human: ({ bot, earlier }: BotAdded) =>
+    [
+      '已登记：',
+      ...describeBot(bot),
+      ...(earlier === null
+        ? []
+        : [
+            `这个标识以前存过 ${earlier.versions} 版，最近一版是 ${localMinute(earlier.last_at)} 存的，之后会接着往下存。如果这其实是另一个 bot，请运行 raindown bot remove ${bot.id}，再换一个标识登记`,
+          ]),
+      `15 分钟内会第一次核对；想马上存，运行 raindown bot sync ${bot.id}`,
+    ].join('\n'),
+})
+
+export const botEditOp = defineOperation({
+  name: 'bot_edit',
+  cli: 'bot edit',
+  summary:
+    '改一个 bot 的名字、不收的名单或对应的角色；没写的不变，写了的整组替换。文件夹的位置不能改（只限使用者本人）',
+  input: z.strictObject({
+    id: botId,
+    name: name.optional(),
+    exclude: exclude.optional().meta({
+      description: '不收的文件或目录，整组替换原来的名单，目录以 / 结尾，可以写多次',
+    }),
+    clear_exclude: z.boolean().optional().meta({ description: '清空不收的名单' }),
+    role: role.optional(),
+    clear_role: z.boolean().optional().meta({ description: '清空对应的角色' }),
+  }),
+  positional: ['id'],
+  userOnly: true,
+  run: async (
+    input: {
+      id: string
+      name?: string
+      exclude?: string[]
+      clear_exclude?: boolean
+      role?: string[]
+      clear_role?: boolean
+    },
+    ctx,
+  ) => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    for (const key of ['exclude', 'role'] as const) {
+      if (input[`clear_${key}`] && input[key] !== undefined) {
+        return fail('usage', 'invalid_arguments', `--clear-${key} 与 --${key} 不能同时使用`)
+      }
+    }
+    const excludes = input.clear_exclude ? [] : input.exclude
+    const roles = input.clear_role ? [] : input.role
+    if (input.name === undefined && excludes === undefined && roles === undefined) {
+      return fail(
+        'usage',
+        'invalid_arguments',
+        '请写上要改什么：--name、--exclude、--clear-exclude、--role 或 --clear-role',
+      )
+    }
+    return client(ctx).request(
+      'bots-edit',
+      {
+        ...(input.name === undefined ? {} : { name: input.name }),
+        ...(excludes === undefined ? {} : { exclude: excludes }),
+        ...(roles === undefined ? {} : { roles }),
+      },
+      { id: input.id },
+    )
+  },
+  human: ({ bot }: { bot: BotRegistration }) => ['已修改：', ...describeBot(bot)].join('\n'),
+})
+
+export const botRemoveOp = defineOperation({
+  name: 'bot_remove',
+  cli: 'bot remove',
+  summary: '移除一个 bot 的登记，之后不再核对；已经存下的存档和 bot 的文件都不动（只限使用者本人）',
+  input: z.strictObject({ id: botId }),
+  positional: ['id'],
+  userOnly: true,
+  run: async (input: { id: string }, ctx) => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    return client(ctx).request('bots-remove', {}, { id: input.id })
+  },
+  human: ({ id }: { id: string }) =>
+    `已移除 bot ${id} 的登记，之后不再核对。已经存下的存档还在，bot 自己的文件没有动。`,
+})
+
+const isSyncFailure = (code: string): code is BotSyncFailure =>
+  (BOT_SYNC_FAILURES as readonly string[]).includes(code)
+
+/** 核对没成的说明；清空时写明怎么确认。 */
+const syncFailureText = (id: string, error: { code: string; message: string }): string => {
+  if (!isSyncFailure(error.code)) return error.message
+  const how = error.code === 'emptied' ? `确认的命令：raindown bot sync ${id} --accept-empty` : ''
+  return `${botFailureText(error.code)}${how}`
+}
+
+const outcomeLine = (r: BotSyncOutcome): string =>
+  r.commit === null
+    ? `${r.id}：核对过了，没有变化，不用存新的一版。`
+    : `${r.id}：存了新的一版，改了 ${r.changed} 个文件，新增 ${r.added} 个，删掉 ${r.deleted} 个。`
+
+export const botSyncOp = defineOperation({
+  name: 'bot_sync',
+  cli: 'bot sync',
+  summary: '现在就核对，有变化就存一版；不写标识就逐个核对全部 bot（只限使用者本人）',
+  input: z.strictObject({
+    id: botId.optional(),
+    accept_empty: z.boolean().optional().meta({
+      description: '确认 bot 的文件夹确实是你清空的，把清空也存成一版；要写明是哪个 bot',
+    }),
+  }),
+  positional: ['id'],
+  userOnly: true,
+  run: async (
+    input: { id?: string; accept_empty?: boolean },
+    ctx,
+  ): Promise<Result<{ synced: BotSyncOutcome[] }>> => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    if (input.accept_empty && input.id === undefined) {
+      return fail(
+        'usage',
+        'invalid_arguments',
+        '--accept-empty 要写明是哪个 bot，例如 raindown bot sync demo-bot --accept-empty',
+      )
+    }
+    const hub = slowClient(ctx)
+    const syncOne = (id: string) =>
+      hub.request('bots-sync', input.accept_empty ? { accept_empty: true } : {}, { id })
+    if (input.id !== undefined) {
+      const r = await syncOne(input.id)
+      if (r.ok) return ok({ synced: [r.data] })
+      const { kind, code } = r.error
+      return fail(kind, code, syncFailureText(input.id, r.error))
+    }
+    const listed = await hub.request('bots-list')
+    if (!listed.ok) return listed
+    const synced: BotSyncOutcome[] = []
+    const failed = listed.data.invalid.map((b) => ({
+      id: b.id,
+      code: 'invalid_bot',
+      message: `登记文件有问题，没有核对：${b.message}`,
+    }))
+    for (const { bot } of listed.data.bots) {
+      const r = await syncOne(bot.id)
+      if (r.ok) synced.push(r.data)
+      // 中枢连不上或正在停：后面的也不会成，直接报这个错。
+      else if (r.error.code === 'hub_unavailable' || r.error.code === 'hub_busy') return r
+      else {
+        failed.push({ id: bot.id, code: r.error.code, message: syncFailureText(bot.id, r.error) })
+      }
+    }
+    if (failed.length === 0) return ok({ synced })
+    return fail(
+      'failure',
+      'bot_sync_incomplete',
+      [
+        `有 ${failed.length} 个 bot 没核对成功：`,
+        ...failed.map((f) => `${plain(f.id)}：${plain(f.message)}`),
+        ...(synced.length > 0 ? ['其余的：', ...synced.map(outcomeLine)] : []),
+      ].join('\n'),
+      { synced, failed },
+    )
+  },
+  human: ({ synced }: { synced: BotSyncOutcome[] }) =>
+    synced.length === 0 ? NO_BOTS : synced.map(outcomeLine).join('\n'),
+})
+
+const CHANGE_LABEL: Record<BotVersionFile['change'], string> = {
+  added: '新增',
+  changed: '改了',
+  deleted: '删掉',
+}
+
+const versionSummary = (v: BotVersion): string => {
+  const shown = v.files.slice(0, 5).map((f) => `${CHANGE_LABEL[f.change]} ${plain(f.path)}`)
+  const more = v.files.length > 5 ? ` 等 ${v.files.length} 个文件` : ''
+  // 只有"没收哪些"变了时，一版里没有文件改动。
+  return v.files.length === 0 ? '文件没变，只更新了没收的名单' : `${shown.join('、')}${more}`
+}
+
+export const botHistoryOp = defineOperation({
+  name: 'bot_history',
+  cli: 'bot history',
+  summary: '列出一个 bot 存过的全部版本，新的在前：时间、版本编号、改了哪些文件（只限使用者本人）',
+  input: z.strictObject({ id: botId }),
+  positional: ['id'],
+  access: 'read',
+  userOnly: true,
+  run: async (input: { id: string }, ctx): Promise<Result<{ versions: BotVersion[] }>> => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    const hub = slowClient(ctx)
+    const versions: BotVersion[] = []
+    for (;;) {
+      const before = versions.at(-1)?.commit
+      const page = await hub.request(
+        'bots-versions',
+        { limit: HISTORY_PAGE, before },
+        { id: input.id },
+      )
+      if (!page.ok) return page
+      versions.push(...page.data.versions)
+      if (!page.data.more || page.data.versions.length === 0) return ok({ versions })
+    }
+  },
+  human: ({ versions }: { versions: BotVersion[] }) =>
+    versions.length === 0
+      ? '还没有存下任何一版。'
+      : versions.map((v) => `${localMinute(v.at)}  ${v.commit}  ${versionSummary(v)}`).join('\n'),
+})
+
+const diffText = (f: BotFileDiff): string => {
+  const mark = { same: ' ', added: '+', deleted: '-' } as const
+  return [
+    `${CHANGE_LABEL[f.change]} ${plain(f.path)}（加 ${f.added_lines} 行，删 ${f.deleted_lines} 行）`,
+    ...f.hunks.flatMap((lines, i) => [
+      ...(i > 0 ? ['  ……'] : []),
+      ...lines.map((l) => `${mark[l.kind]} ${plain(l.text)}`),
+    ]),
+    ...(f.truncated ? ['  （太长，后面的没有显示）'] : []),
+  ].join('\n')
+}
+
+export const botDiffOp = defineOperation({
+  name: 'bot_diff',
+  cli: 'bot diff',
+  summary: '看某一版相对它上一版逐行改了什么，不写版本就看最近一版（只限使用者本人）',
+  input: z.strictObject({ id: botId, version }),
+  positional: ['id'],
+  access: 'read',
+  userOnly: true,
+  run: async (input: { id: string; version?: string }, ctx) => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    return slowClient(ctx).request('bots-version-show', undefined, {
+      id: input.id,
+      commit: input.version ?? 'latest',
+    })
+  },
+  human: ({ version: v, files }: ShowBotVersionData) =>
+    [
+      `${localMinute(v.at)} 存的一版（${v.commit}）`,
+      ...(files.length === 0 ? [versionSummary(v)] : files.map(diffText)),
+    ].join('\n\n'),
+})
+
+/** 路径中间有 `..`（开头的几个不算）。 */
+const hasInnerParent = (path: string): boolean => {
+  const parts = path.split('/').filter((p) => p !== '' && p !== '.')
+  const first = parts.findIndex((p) => p !== '..')
+  return first >= 0 && parts.includes('..', first)
+}
+
+export const botExportOp = defineOperation({
+  name: 'bot_export',
+  cli: 'bot export',
+  summary:
+    '把某一版取到一个空文件夹，不写版本就取最近一版；不会动 bot 自己的文件夹（只限使用者本人）',
+  input: z.strictObject({
+    id: botId,
+    to: z
+      .string()
+      .min(1)
+      .max(4096)
+      .meta({ description: '取到这台电脑上的哪个文件夹：要么不存在，要么是空的' }),
+    version,
+  }),
+  positional: ['id'],
+  userOnly: true,
+  run: async (input: { id: string; to: string; version?: string }, ctx) => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    // 中间的 .. 前面如果是链接，按文字化简会指到别处去，说不清是哪里就不取。
+    if (hasInnerParent(input.to)) {
+      return fail(
+        'usage',
+        'export_target_invalid',
+        '取到哪个文件夹的写法里不要在中间用 ..，请直接写完整路径',
+      )
+    }
+    // 相对路径按运行命令的目录算；写文件的是中枢，要给它完整路径。
+    const to = resolve(input.to)
+    const r = await slowClient(ctx).request(
+      'bots-export',
+      { to, ...(input.version === undefined ? {} : { commit: input.version }) },
+      { id: input.id },
+    )
+    return r.ok ? ok({ ...r.data, to }) : r
+  },
+  human: (r: ExportBotData & { to: string }) =>
+    `已把 ${r.files} 个文件（共 ${sizeText(r.bytes)}）取到 ${r.to}，每个都核对过，和存下的一致。版本编号：${r.commit}`,
+})

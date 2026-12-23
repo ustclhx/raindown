@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { fail, ok, type Result } from '../result.ts'
+import { issueDetail } from '../validation-issue.ts'
 import { taskId } from './common.ts'
 import {
   claimId,
@@ -299,7 +300,7 @@ export function toReportQuestion(input: {
   return fail(
     'usage',
     'invalid_arguments',
-    `提问不合法：${issues.map((i) => `${i.path.join('.') || '（整体）'}：${i.message}`).join('；')}`,
+    `提问不合法：${issues.map((i) => `${i.path.join('.') || '（整体）'}：${issueDetail(i, () => '请删掉', false)}`).join('；')}`,
     issues,
   )
 }

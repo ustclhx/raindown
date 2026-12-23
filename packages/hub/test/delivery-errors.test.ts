@@ -148,7 +148,7 @@ describe('错误响应不回显请求里的值', () => {
       expect(e.store.seq()).toBe(seq)
       expect(r.status).toBe(400)
       expect(r.body.error.code).toBe('invalid_arguments')
-      expect(r.body.error.message).toMatch(/(goal|reason|submission_id)：类型错误，应为 string/)
+      expect(r.body.error.message).toMatch(/(goal|reason|submission_id)：类型不对，应为文字/)
       const text = JSON.stringify(r.body)
       expect(text).not.toContain(REGISTERED)
       expect(text).not.toContain(TOKEN_LIKE)

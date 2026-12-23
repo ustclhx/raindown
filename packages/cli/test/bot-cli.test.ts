@@ -1,0 +1,271 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import {
+  BOT_SYNC_FAILURES,
+  fail,
+  ok,
+  operations,
+  PRINCIPAL_CAPABILITIES,
+  raindownPaths,
+} from '@raindown/core'
+import { type RunningHub, runHub } from '@raindown/hub'
+import {
+  BODY_MARK,
+  demoBot,
+  type FakeBots,
+  fakeBots,
+  unchanged,
+  V1,
+  V2,
+} from '../../hub/test/bot-archive-fixtures.ts'
+import {
+  roleRecord,
+  roleSecret,
+  writePrincipal,
+  writeRegistry,
+} from '../../hub/test/roles-fixtures.ts'
+import { connect, initTempHome, roleSessionToolList } from '../../mcp/test/helpers.ts'
+import { commands } from '../src/commands/index.ts'
+import { runCli } from '../src/run.ts'
+import { useIsolatedEnv } from './isolated-env.ts'
+
+/** `raindown bot …`（add-bot-archive 1.7）：真实中枢（随机端口）、内存里的存档；看给人看的输出和谁能用。 */
+
+useIsolatedEnv({ home: true })
+let hub: RunningHub | undefined
+const homes: string[] = []
+afterEach(async () => {
+  await hub?.stop()
+  hub = undefined
+  for (const h of homes.splice(0)) rmSync(join(h, '..'), { recursive: true, force: true })
+})
+
+async function setup(archive: FakeBots) {
+  const home = await initTempHome('raindown-bot-cli-')
+  homes.push(home)
+  writePrincipal(home, 'helper', { workspaces: ['ws/product-res'] })
+  writeRegistry(home, [roleRecord(1, 'helper', 'human')])
+  process.env.RAINDOWN_HOME = home
+  const started = await runHub({
+    home,
+    port: 0,
+    logger: { info() {}, warn() {} },
+    secrets: { watch: false },
+    inbox: { watch: false, channels: [] },
+    botArchive: archive,
+  })
+  if (!started.ok) throw new Error(started.error.code)
+  hub = started.data
+  writeFileSync(raindownPaths(home).hubConfig, `port: ${hub.port}\n`)
+  return home
+}
+const cli = async (...argv: string[]) => {
+  const r = await runCli(['bot', ...argv], commands)
+  return { code: r.exitCode, text: r.stdout, error: r.stderr }
+}
+
+describe('raindown bot', () => {
+  test('登记、列出、查看、修改、移除', async () => {
+    const archive = fakeBots()
+    await setup(archive)
+    expect((await cli('list')).text).toContain('还没有登记 bot')
+    const add = ['add', 'demo-bot', '--name', '示例 bot', '--root', '/tmp/raindown-demo/demo-bot']
+    const added = await cli(
+      ...add,
+      '--exclude',
+      'AGENTS.md',
+      '--exclude',
+      'cache/',
+      '--role',
+      'demo-role',
+    )
+    expect([added.code, added.error]).toEqual([0, ''])
+    expect(added.text).toContain('raindown bot sync demo-bot')
+    expect(archive.bots.get('demo-bot')).toEqual(
+      demoBot('demo-bot', { exclude: ['AGENTS.md', 'cache/'], roles: ['demo-role'] }),
+    )
+    const again = await cli(...add)
+    expect([again.code, again.error]).toEqual([
+      1,
+      expect.stringMatching(/^error\[bot_exists\]: 这个标识已经有登记文件了/),
+    ])
+    expect((await cli('add', 'demo-bot')).code).toBe(2)
+
+    archive.invalid = [{ id: 'broken', message: 'name 不能为空' }]
+    const list = await cli('list')
+    expect(list.text.split('\n')).toEqual([
+      'demo-bot  示例 bot  有 1 个文件没收，其余已存好（刚刚核对）',
+      'broken  登记文件有问题，没有核对：name 不能为空',
+      '',
+    ])
+    const show = await cli('show', 'demo-bot')
+    for (const text of [
+      '文件夹：/tmp/raindown-demo/demo-bot',
+      '登记里写了不收：AGENTS.md、cache/',
+      '对应的角色：demo-role',
+      '记忆/每日 笔记.md（2.0 KB）',
+      '命中的规则：demo-rule',
+      'assets（上次存版时 3 个）：不是能存的文字文件',
+    ]) {
+      expect(show.text).toContain(text)
+    }
+    // 要处理的排在前面。
+    expect(show.text.indexOf('NOTES.md')).toBeLessThan(show.text.indexOf('assets'))
+    expect((await cli('show', 'ghost')).error).toContain('没有登记过这个 bot')
+
+    const edited = await cli(
+      'edit',
+      'demo-bot',
+      '--name',
+      '新名字',
+      '--clear-exclude',
+      '--clear-role',
+    )
+    expect(edited.text).toContain('新名字（demo-bot）')
+    expect(archive.bots.get('demo-bot')).toEqual(demoBot('demo-bot', { name: '新名字' }))
+    expect((await cli('edit', 'demo-bot')).code).toBe(2)
+    expect((await cli('edit', 'demo-bot', '--exclude', 'a', '--clear-exclude')).code).toBe(2)
+    expect((await cli('edit', 'ghost', '--name', 'x')).code).toBe(1)
+
+    expect((await cli('remove', 'demo-bot')).text).toContain('已经存下的存档还在')
+    expect((await cli('remove', 'demo-bot')).code).toBe(1)
+  }, 30_000)
+
+  test('核对一个：有变化、没变化、每种没成的原因都写明要做什么、确认清空', async () => {
+    const archive = fakeBots(demoBot())
+    await setup(archive)
+    expect((await cli('sync', 'demo-bot')).text).toContain('没有变化')
+    archive.behave.set('demo-bot', () =>
+      ok({ id: 'demo-bot', commit: V2, changed: 2, added: 1, deleted: 0 }),
+    )
+    expect((await cli('sync', 'demo-bot')).text).toBe(
+      'demo-bot：存了新的一版，改了 2 个文件，新增 1 个，删掉 0 个。\n',
+    )
+    for (const reason of BOT_SYNC_FAILURES) {
+      const kind = reason === 'unstable' ? 'retryable' : 'failure'
+      archive.behave.set('demo-bot', () => fail(kind, reason, '内部说明', { stderr: '内部说明' }))
+      const r = await cli('sync', 'demo-bot')
+      expect([reason, r.code]).toEqual([reason, reason === 'unstable' ? 3 : 1])
+      expect(r.error).toContain(
+        reason === 'restore_failed' ? '以前存的各版都还在' : '已有的存档没有动',
+      )
+      expect(r.error).not.toContain('内部说明')
+      expect((await cli('sync', 'demo-bot', '--json')).text).not.toContain('内部说明')
+    }
+    archive.behave.set('demo-bot', ({ acceptEmpty }) =>
+      acceptEmpty ? unchanged('demo-bot') : fail('failure', 'emptied', 'x'),
+    )
+    expect((await cli('sync', 'demo-bot')).error).toContain(
+      'raindown bot sync demo-bot --accept-empty',
+    )
+    expect((await cli('sync', 'demo-bot', '--accept-empty')).code).toBe(0)
+    expect((await cli('sync', '--accept-empty')).code).toBe(2)
+    expect((await cli('sync', 'ghost')).error).toContain('没有登记过这个 bot')
+  }, 30_000)
+
+  test('不写标识：逐个核对，一个没成别的照常，退出码 1 并逐个写明', async () => {
+    const archive = fakeBots(demoBot('one'), demoBot('two'))
+    await setup(archive)
+    expect((await cli('sync')).text.trim().split('\n')).toHaveLength(2)
+    archive.behave.set('one', () => fail('failure', 'root_unavailable', 'x'))
+    const r = await cli('sync')
+    expect(r.code).toBe(1)
+    expect(r.error).toContain('有 1 个 bot 没核对成功')
+    expect(r.error).toContain('one：打不开这个 bot 的文件夹')
+    expect(r.error).toContain('two：核对过了')
+  }, 30_000)
+
+  test('历史翻到最早；差异按版本看，终端控制字符不原样输出；取出按当前目录算完整路径', async () => {
+    const archive = fakeBots(demoBot())
+    const home = await setup(archive)
+    const history = (await cli('history', 'demo-bot')).text
+    expect([history.includes(V2), history.includes(V1)]).toEqual([true, true])
+    expect(history).toContain('改了 记忆/每日 笔记.md')
+    const diff = await cli('diff', 'demo-bot')
+    expect(diff.text).toContain('- 旧的一行')
+    expect(diff.text).toContain(`+ ${BODY_MARK}�[31m`)
+    expect((await cli('diff', 'demo-bot', '--version', V1)).text).toContain(V1)
+    const none = await cli('diff', 'demo-bot', '--version', '0'.repeat(40))
+    expect([none.code, none.error]).toEqual([
+      1,
+      expect.stringMatching(/^error\[bot_version_not_found\]: 这个 bot 没有这一版存档/),
+    ])
+    const out = await cli('export', 'demo-bot', '--to', 'some/out', '--version', V1)
+    expect(out.text).toContain(`取到 ${resolve('some/out')}`)
+    expect(out.text).toContain(V1)
+    expect(archive.calls).toContain(`export:${resolve('some/out')}`)
+    expect((await cli('export', 'demo-bot')).code).toBe(2)
+    // 中间的 .. 可能经过链接，化简后就不是原来那个地方：不发请求。
+    const before = archive.calls.length
+    for (const to of ['link/../out', '/tmp/link/../out', 'a/b/..', './a/.//../b']) {
+      const r = await cli('export', 'demo-bot', '--to', to)
+      expect([to, r.code, r.error.includes('完整路径')]).toEqual([to, 2, true])
+    }
+    expect(archive.calls.length).toBe(before)
+    expect((await cli('export', 'demo-bot', '--to', '../out')).text).toContain(resolve('../out'))
+    for (const c of ['history', 'diff'] as const) expect((await cli(c, 'ghost')).code).toBe(1)
+    expect((await cli('export', 'ghost', '--to', join(home, '..', 'x'))).code).toBe(1)
+  }, 30_000)
+
+  test('环境里只有角色或任务凭据：每个命令都被拒绝，不退回本机的本人令牌，存档一次都没被调用', async () => {
+    const archive = fakeBots(demoBot())
+    const home = await setup(archive)
+    await cli('list')
+    const dir = join(home, '..', 'creds')
+    mkdirSync(dir)
+    const role = join(dir, 'role.token')
+    const lease = join(dir, 'lease.token')
+    writeFileSync(role, roleSecret(1))
+    writeFileSync(lease, `${'fl'}s_${'l'.repeat(43)}`)
+    const argv: Record<string, string[]> = {
+      bot_list: ['list'],
+      bot_show: ['show', 'demo-bot'],
+      bot_add: ['add', 'other', '--name', 'x', '--root', '/tmp/x'],
+      bot_edit: ['edit', 'demo-bot', '--name', 'x'],
+      bot_remove: ['remove', 'demo-bot'],
+      bot_sync: ['sync', 'demo-bot'],
+      bot_history: ['history', 'demo-bot'],
+      bot_diff: ['diff', 'demo-bot'],
+      bot_export: ['export', 'demo-bot', '--to', join(dir, 'out')],
+    }
+    // 新加的 bot 命令也要在这里。
+    const ops = operations.filter((o) => o.name.startsWith('bot_'))
+    expect(ops.map((o) => o.name).sort()).toEqual(Object.keys(argv).sort())
+    archive.calls.length = 0
+    for (const env of [
+      { RAINDOWN_HUB_TOKEN_FILE: role },
+      { RAINDOWN_HUB_TOKEN: roleSecret(1) },
+      { RAINDOWN_LEASE_TOKEN_FILE: lease },
+    ]) {
+      Object.assign(process.env, env)
+      for (const [name, args] of [...Object.entries(argv), ['bot_sync', ['sync']] as const]) {
+        const r = await cli(...args)
+        expect([name, r.code, r.text]).toEqual([name, 1, ''])
+        expect(r.error).toMatch(/error\[(forbidden|actor_mismatch|unauthorized)\]/)
+      }
+      for (const key of Object.keys(env)) delete process.env[key]
+    }
+    expect(archive.calls).toEqual([])
+  }, 60_000)
+
+  test('MCP 工具清单里没有任何 bot_ 工具：未绑定、项目、派工与角色会话都没有', async () => {
+    const home = await initTempHome('raindown-bot-mcp-')
+    homes.push(home)
+    for (const binding of [
+      undefined,
+      { workspace: 'ws/product-res' },
+      { kind: 'task' as const, workspace: 'ws/product-res', task: 't-1' },
+    ]) {
+      const client = await connect({ actor: 'claude', home, ...(binding ? { binding } : {}) })
+      const names = (await client.listTools()).tools.map((t) => t.name)
+      await client.close()
+      expect(names.length).toBeGreaterThan(0)
+      expect(names.filter((n) => n.startsWith('bot_'))).toEqual([])
+    }
+    // 角色会话把另开的能力全打开也没有。
+    const role = await roleSessionToolList({ role: 'helper', can: PRINCIPAL_CAPABILITIES, home })
+    expect(role.length).toBeGreaterThan(0)
+    expect(role.filter((t) => t.name.startsWith('bot_'))).toEqual([])
+  })
+})

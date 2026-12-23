@@ -1,0 +1,32 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/bots-edit.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "显示名"
+    },
+    "exclude": {
+      "maxItems": 1000,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 4096
+      },
+      "description": "不收的路径，相对 bot 的文件夹；目录以 / 结尾"
+    },
+    "roles": {
+      "maxItems": 200,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 200
+      },
+      "description": "对应的角色标识"
+    }
+  },
+  "additionalProperties": false,
+  "title": "POST /v1/bots/:id 请求体"
+}
