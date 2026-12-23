@@ -34,6 +34,7 @@ import {
   checkRepoReady,
   describeEntryIssues,
   type EntryCheckContext,
+  measureSourceReader,
   trustedChangeIssues,
 } from './commit.ts'
 import { hideWriteDiagnostics } from './diagnostics.ts'
@@ -466,14 +467,18 @@ async function changeIssues(
   current: string | null,
   after: string | null,
   o: GitReadOptions,
+  /** 批准与本人直接写传 true：再查决策度量的数据源（只给本人，D1）；角色提差异不查。 */
+  owner = false,
 ): Promise<Result<null>> {
   const brain = raindownPaths(home).brain
   const ws = await loadWorkspaces(home)
   if (!ws.ok) return ws
   const treePaths = new Set(view.tree.map((e) => e.path))
   const head = view.commit
+  const workspaces = new Map(ws.data.workspaces.map((w) => [w.ref, w]))
   const ctx: EntryCheckContext = {
-    workspaces: new Map(ws.data.workspaces.map((w) => [w.ref, w])),
+    workspaces,
+    ...(owner ? { measureSource: measureSourceReader(home, workspaces) } : {}),
     ownerChange: false,
     head: async (path) => {
       if (head === null) return null
@@ -720,7 +725,15 @@ async function applyChange(
     const same = plan.fingerprint(facts.data)
     if (!same.ok) return same
   }
-  const checked = await changeIssues(home, view.data, filePath, facts.data.current, plan.after, o)
+  const checked = await changeIssues(
+    home,
+    view.data,
+    filePath,
+    facts.data.current,
+    plan.after,
+    o,
+    true,
+  )
   if (!checked.ok) return checked
   if (plan.after !== null) {
     const refs = await kbRefsProblem(home, plan.id, plan.after, plan.reader, {

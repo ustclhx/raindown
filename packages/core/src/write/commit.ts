@@ -19,7 +19,10 @@ import { raindownPaths } from '../home.ts'
 import { readFileAt, readHeadCommit } from '../kb/git-read.ts'
 import { skillRootOf } from '../kb/paths.ts'
 import { checkSkillFolderSize, type KbIssue, validateKbFile } from '../kb/schema.ts'
+import { measureSourceProblem, measureSourceWords } from '../outcomes/source-check.ts'
 import { fail, ok, type Result } from '../result.ts'
+import { readSource } from '../sources/load.ts'
+import type { DataSource } from '../sources/schema.ts'
 import { localDate } from '../validate.ts'
 import { loadWorkspaces, type Workspace } from '../workspaces.ts'
 import { BRIEF_WRITE } from './brief-capability.ts'
@@ -218,7 +221,20 @@ export interface EntryCheckContext {
   exists: (path: string) => Promise<boolean>
   skillFileCount: (root: string) => Promise<number>
   ownerChange: boolean
+  /**
+   * 读决策度量指向的数据源（不存在或读不出为 null）。只有本人写入与批准知识差异的路径提供；
+   * 不提供就不查（角色提差异时不能从说明里打听数据源，add-decision-outcomes D1）。
+   */
+  measureSource?: (id: string) => Promise<DataSource | null>
 }
+
+/** 按数据目录里的数据源文件读：不存在、读不出（坏文件）都当没有，写入时放行，定下时再查（D1）。 */
+export const measureSourceReader =
+  (home: string, workspaces: ReadonlyMap<string, unknown>) =>
+  async (id: string): Promise<DataSource | null> => {
+    const read = await readSource(home, id, [...workspaces.keys()])
+    return read.state === 'ok' ? read.source : null
+  }
 
 /**
  * 可信条目的写入校验（D2、D3）：按级的模式；项目必须已定义（资源不能归职能 workspace）；技能附件要有技能根、
@@ -271,6 +287,19 @@ async function validateEntries(entries: Planned[], ctx: EntryCheckContext): Prom
       if (!defined) at(path, 'workspace', 'unknown_workspace', 'workspace 指向未定义的项目')
       else if (header.type === 'resource' && defined.kind === 'function') {
         at(path, 'workspace', 'function_owner', '职能 workspace 不能拥有资源')
+      }
+    }
+    const measure = header.measure
+    if (ctx.measureSource && measure !== null && typeof measure === 'object') {
+      const id = (measure as { source?: unknown }).source
+      if (typeof id === 'string') {
+        const found = measureSourceProblem(
+          typeof ws === 'string' ? ws : '',
+          await ctx.measureSource(id),
+        )
+        if (found !== null) {
+          at(path, 'measure.source', 'measure_source', measureSourceWords(id, found))
+        }
       }
     }
     const headText = await ctx.head(path)
@@ -550,8 +579,10 @@ async function commitLocked(
       const commit = await readHeadCommit(dir, gitRead)
       if (!commit.ok) return commit
       const head = commit.data
+      const workspaces = new Map(ws.data.workspaces.map((w) => [w.ref, w]))
       const issues = await validateEntries(entries, {
-        workspaces: new Map(ws.data.workspaces.map((w) => [w.ref, w])),
+        workspaces,
+        measureSource: measureSourceReader(home, workspaces),
         ownerChange: ctx[OWNER_CHANGE] === true,
         head: async (path) => {
           if (head === null) return null

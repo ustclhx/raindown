@@ -280,15 +280,101 @@
           "format": "date"
         },
         "measure": {
-          "description": "暂不接受：这一项由决策度量那一步启用",
-          "not": {}
+          "type": "object",
+          "properties": {
+            "metric": {
+              "type": "string",
+              "enum": [
+                "fail_rate",
+                "over_threshold"
+              ],
+              "description": "fail_rate 失败的比例；over_threshold 越过某个数的比例"
+            },
+            "source": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,31}$",
+              "description": "数据源标识：同一个项目的内部数据源"
+            },
+            "subject": {
+              "description": "只对推送类：只看这个对象；不写把所有对象合在一起",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:/-]{1,64}$"
+            },
+            "threshold": {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "pattern": "^(value|fields\\.[a-z0-9_]{1,32})$",
+                  "description": "value 或 fields.<键>（与自动化规则的 threshold 同一写法）"
+                },
+                "op": {
+                  "type": "string",
+                  "enum": [
+                    "gt",
+                    "gte",
+                    "lt",
+                    "lte"
+                  ],
+                  "description": "gt 大于、gte 不小于、lt 小于、lte 不大于"
+                },
+                "value": {
+                  "type": "number",
+                  "description": "比较的那个数"
+                }
+              },
+              "required": [
+                "field",
+                "op",
+                "value"
+              ],
+              "additionalProperties": false,
+              "description": "一条采样怎样算\"坏\"：按 op 越过 value"
+            },
+            "baseline": {
+              "type": "number",
+              "description": "基线：现在坏的比例大约是百分之几（只用于显示）",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "target": {
+              "type": "number",
+              "description": "目标：坏的比例不超过百分之几（含等于）",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "observe_days": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90,
+              "description": "观察判定日之前的几个完整自然日，1–90"
+            },
+            "min_samples": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000,
+              "description": "观察期合计至少多少条算数的采样，1–1000000"
+            }
+          },
+          "required": [
+            "metric",
+            "source",
+            "baseline",
+            "target",
+            "observe_days",
+            "min_samples"
+          ],
+          "additionalProperties": false,
+          "title": "度量",
+          "description": "决策的度量：到期由 Raindown 按它算坏的比例，判达标、未达标或证据不足"
         },
         "judge_on": {
-          "description": "暂不接受：这一项由决策度量那一步启用",
-          "not": {}
+          "type": "string",
+          "description": "判定日：这一天早上按度量判成效；要晚于 decided_on，与 measure 一起写",
+          "format": "date"
         },
         "verdict": {
-          "description": "暂不接受：这一项由决策度量那一步启用",
+          "description": "不接受：成效结论由 Raindown 到期算出、记在账本里，不能写在文件里",
           "not": {}
         }
       },

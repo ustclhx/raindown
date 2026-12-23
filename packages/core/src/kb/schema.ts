@@ -1,6 +1,12 @@
 import { z } from 'zod'
 import { CHECKER_ID_RE, DELIVERABLE_NAME_RE } from '../deliverables/schema.ts'
 import { parseFrontmatter } from '../frontmatter.ts'
+import {
+  judgeOnProblem,
+  MEASURE_PAIR_MESSAGE,
+  measureSchema,
+  VERDICT_REJECT_MESSAGE,
+} from '../outcomes/measure.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { dateString, workspaceRef } from '../schema/common.ts'
 import { bodyLinksResearch, isResearchSource } from './links.ts'
@@ -49,9 +55,9 @@ export const FILE_MAX_BYTES = {
 /** 外部调研头部里由中枢填写的字段：写入请求带这些键按格式错误拒绝（D6）。 */
 export const RESEARCH_HUB_FIELDS = ['written_by', 'written_at', 'expires_on'] as const
 
-/** 决策给第 6 步留的键：本变更里拒绝。 */
-export const DECISION_RESERVED_KEYS = ['measure', 'judge_on', 'verdict'] as const
-export const DECISION_RESERVED_MESSAGE = '这一项由决策度量那一步启用'
+/** 决策头部里一律拒绝的键：成效结论只在账本里（add-decision-outcomes D1）。 */
+export const DECISION_RESERVED_KEYS = ['verdict'] as const
+export const DECISION_RESERVED_MESSAGE = VERDICT_REJECT_MESSAGE
 
 export const POLICY_ACTION_RE = /^[a-z][a-z0-9_.-]{0,63}$/
 /** 写入者：`user` 或 `role:<角色标识>`。 */
@@ -216,6 +222,11 @@ const decisionHeader = z
       .meta({ description: `决策的状态：${DECISION_STATUSES.join('、')}` }),
     expected_outcome: chars('expected_outcome', 1, DECISION_OUTCOME_MAX, '预期结果'),
     decided_on: date('decided_on', '决定的日期；proposed 以外必填').optional(),
+    measure: measureSchema.optional(),
+    judge_on: date(
+      'judge_on',
+      '判定日：这一天早上按度量判成效；要晚于 decided_on，与 measure 一起写',
+    ).optional(),
     ...Object.fromEntries(
       DECISION_RESERVED_KEYS.map((k) => [
         k,
@@ -223,7 +234,7 @@ const decisionHeader = z
           .never({ error: DECISION_RESERVED_MESSAGE })
           .optional()
           .meta({
-            description: `暂不接受：${DECISION_RESERVED_MESSAGE}`,
+            description: `不接受：${DECISION_RESERVED_MESSAGE}`,
           }),
       ]),
     ),
@@ -235,6 +246,16 @@ const decisionHeader = z
         path: ['decided_on'],
         message: 'proposed 以外要写 decided_on',
       })
+    }
+    if ((d.measure === undefined) !== (d.judge_on === undefined)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [d.measure === undefined ? 'measure' : 'judge_on'],
+        message: MEASURE_PAIR_MESSAGE,
+      })
+    } else if (d.judge_on !== undefined) {
+      const late = judgeOnProblem(d.judge_on, d.decided_on)
+      if (late !== null) ctx.addIssue({ code: 'custom', path: ['judge_on'], message: late })
     }
   })
   .meta({ title: '决策' })
@@ -677,7 +698,7 @@ export function kbFieldDocs(): string {
     (t) => `### type: ${t}\n\n${fieldLines(INTERNAL_HEADERS[t]).join('\n')}`,
   ).join('\n\n')
   parts.push(
-    `## 内部知识（internal/<名>.md 或 internal/<子目录>/<名>.md）\n\n${internal}\n\n决策暂不接受 ${DECISION_RESERVED_KEYS.join('、')}（${DECISION_RESERVED_MESSAGE}）。整个文件不超过 ${TRUSTED_FILE_MAX_BYTES} 字节。`,
+    `## 内部知识（internal/<名>.md 或 internal/<子目录>/<名>.md）\n\n${internal}\n\n决策不接受 ${DECISION_RESERVED_KEYS.join('、')}（${DECISION_RESERVED_MESSAGE}）。整个文件不超过 ${TRUSTED_FILE_MAX_BYTES} 字节。`,
   )
   parts.push(
     `## 技能（skills/<名>/SKILL.md 及文件夹里的其他文件）\n\n${fieldLines(skillHeader).join('\n')}\n\n每个文件不超过 ${TRUSTED_FILE_MAX_BYTES} 字节、必须是 UTF-8 文本；整个文件夹不超过 ${SKILL_FILES_MAX} 个文件；其他文件的名字不能以点开头。Raindown 不执行技能里的任何文件。`,

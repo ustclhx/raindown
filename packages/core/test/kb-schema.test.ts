@@ -8,6 +8,11 @@ import {
   onlyNoTrustedSource,
   validateKbFile,
 } from '../src/kb/schema.ts'
+import {
+  JUDGE_ON_AFTER_DECIDED_MESSAGE,
+  MEASURE_PAIR_MESSAGE,
+  VERDICT_REJECT_MESSAGE,
+} from '../src/outcomes/measure.ts'
 
 const file = (header: Record<string, unknown>, body = '正文\n') =>
   `---\n${stringify(header)}---\n${body}`
@@ -244,11 +249,40 @@ describe('格式规则', () => {
       issues('skills/hello/SKILL.md', file(skill({ when_to_use: 'x' }))).map((i) => i.code),
     ).toEqual(['unknown_field'])
   })
-  test('decision 拒绝 measure、judge_on、verdict', () => {
-    for (const k of ['measure', 'judge_on', 'verdict']) {
-      const r = validateKbFile('internal/x.md', file(decision({ [k]: 'met' })))
-      expect(!r.ok && r.error.message).toContain('这一项由决策度量那一步启用')
+  test('decision 拒绝 verdict，说明是 VERDICT_REJECT_MESSAGE', () => {
+    const r = validateKbFile('internal/x.md', file(decision({ verdict: 'met' })))
+    expect(!r.ok && r.error.message).toContain(VERDICT_REJECT_MESSAGE)
+    // 正向对照：同一份去掉 verdict 就通过。
+    expect(okFile('internal/x.md', file(decision()))).toBe(true)
+  })
+  test('decision 的度量：合法通过；一半、判定日不晚于决定日、写成一句话都被拒', () => {
+    const measure = {
+      metric: 'fail_rate',
+      source: 'demo-site',
+      baseline: 5,
+      target: 2,
+      observe_days: 1,
+      min_samples: 100,
     }
+    const good = { measure, judge_on: '2026-12-23' }
+    expect(okFile('internal/x.md', file(decision(good)))).toBe(true)
+    const pair = (over: Record<string, unknown>) =>
+      issues('internal/x.md', file(decision(over))).map((i) => i.message)
+    expect(pair({ measure })).toContain(MEASURE_PAIR_MESSAGE)
+    expect(pair({ judge_on: '2026-12-23' })).toContain(MEASURE_PAIR_MESSAGE)
+    expect(pair({ ...good, judge_on: '2026-12-01' })).toContain(JUDGE_ON_AFTER_DECIDED_MESSAGE)
+    expect(okFile('internal/x.md', file(decision({ measure: 'x', judge_on: '2026-12-23' })))).toBe(
+      false,
+    )
+    // 越线比例缺越线条件。
+    expect(
+      okFile(
+        'internal/x.md',
+        file(
+          decision({ measure: { ...measure, metric: 'over_threshold' }, judge_on: '2026-12-23' }),
+        ),
+      ),
+    ).toBe(false)
   })
   test('enforced_by 二选一', () => {
     expect(okFile('norms/x.md', file(norm({ enforced_by: { policy: 'git.push' } })))).toBe(true)
@@ -431,7 +465,9 @@ describe('JSON Schema 与字段说明出自同一份模式', () => {
     ]) {
       expect(docs).toContain(s)
     }
-    expect(docs).not.toContain('`verdict`')
+    expect(docs).not.toContain('`verdict`（')
+    expect(docs).toContain('`measure`（可选）')
+    expect(docs).toContain('`judge_on`（可选）')
   })
 })
 

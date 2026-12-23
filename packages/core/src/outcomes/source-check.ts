@@ -21,3 +21,13 @@ export function measureSourceProblem(
   if (source.origin !== 'internal') return 'source_external'
   return null
 }
+
+/**
+ * 写入时给本人看的说明：哪个数据源、为什么不行、怎么改。只给本人写入与批准的路径用，不进角色看得到的返回。
+ * 开头固定是 `MEASURE_SOURCE_MESSAGE`。
+ */
+export function measureSourceWords(id: string, problem: MeasureSourceProblem): string {
+  const why =
+    problem === 'source_external' ? `数据源 ${id} 是外部数据源` : `数据源 ${id} 属于别的项目`
+  return `${MEASURE_SOURCE_MESSAGE}：${why}。把 measure.source 改成这个项目自己的内部数据源，或者先不写度量`
+}
