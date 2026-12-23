@@ -28,7 +28,7 @@ export function createInboxRoutes(deps: InboxActionDeps): Hono {
    */
   const forUser = (c: Context) => c.get('actor') === USER_ACTOR && exitReaderFrom(c).kind === 'user'
   const shown = (c: Context, view: InboxItemData): InboxItemData =>
-    forUser(c) ? view : { ...view, body: stripOwnerOnly(view.body) }
+    forUser(c) ? view : { ...view, body: stripOwnerOnly(view.body, view.id.startsWith('rpt.')) }
   app.get(ENDPOINTS['inbox-list'].path, (c) => {
     const parsed = inboxListQuery.safeParse(c.req.query())
     const owner = forUser(c)

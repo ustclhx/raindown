@@ -1205,9 +1205,15 @@ export function ownerOnlyEvent(event: { type: string; payload: unknown }): boole
   }
   // 成效的收件箱条目（`oc.`、`ocx.`）与正文带成效一段的日报条目，原始事件也只给本人（第 5 节）。
   if (event.type === 'inbox.item_created' || event.type === 'inbox.item_updated') {
-    const item = event.payload as { source?: unknown; body?: unknown } | undefined
+    const item = event.payload as { item_id?: string; source?: unknown; body?: unknown } | undefined
+    if (item?.item_id?.startsWith('oc.') || item?.item_id?.startsWith('ocx.')) return true
     if (item?.source === 'outcome') return true
-    if (typeof item?.body === 'string' && hasReportOutcomes(item.body)) return true
+    if (
+      item?.item_id?.startsWith('rpt.') &&
+      typeof item.body === 'string' &&
+      hasReportOutcomes(item.body)
+    )
+      return true
   }
   const p = event.payload as { kind?: unknown; effect?: { kind?: unknown } } | undefined
   if (event.type === 'suggestion.created') return p?.kind === 'kb_diff'

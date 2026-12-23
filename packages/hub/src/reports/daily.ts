@@ -156,7 +156,16 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
         continue
       }
       const s = e.source
-      const rows: ReportSample[] = (store ? store.statusRows(snapshotOf(s)) : [])
+      let raw: ReturnType<ObservationsStore['statusRows']> = []
+      if (store) {
+        try {
+          raw = store.statusRows(snapshotOf(s))
+        } catch {
+          // 空数组让日报将这个来源列为资料不足，成效另按 measureRows 的读取结果处理。
+          o.logger?.warn('日报读不到这个数据源的采样', { source: s.id })
+        }
+      }
+      const rows: ReportSample[] = raw
         .map((r) => {
           const facts = probeFacts(r.probe)
           const every = r.probe?.every_minutes
@@ -202,6 +211,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
         next_measured,
         next,
       })
+      if (rows.length) await new Promise<void>((resolve) => setImmediate(resolve))
     }
     return { sources: out, invalid, unavailable: false }
   }
@@ -363,7 +373,8 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
 
   /** 条目正文：日报本身，再附上原摘要列出的那几段（标题与正文都经出口函数）。 */
   function itemBody(c: ReturnType<typeof compose>): string {
-    const { report: r } = c
+    // 成效只在所有原有段落之后追加一次，避免挤掉任务、策略和巡检内容。
+    const { outcomes: _outcomes, ...r } = c.report
     const exit = (i: InboxItemView) =>
       exitInboxItem({ kind: 'other' }, i, ledger.inboxItemProvenance(i.id))
     const lines = [
@@ -427,6 +438,8 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
   async function fireOnce(planned: number): Promise<boolean> {
     // 决策成效的"今天"与时区（add-decision-outcomes D3）：整批开始时取一次实际时间，不从日报日期倒推。
     const batchNow = clock.now()
+    const today = localDate(batchNow)
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone
     const dayStart = startOfLocalDay(planned, -1)
     const w: Window = {
       date: localDate(dayStart),
@@ -434,14 +447,15 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
       day_start: dayStart,
       day_end: startOfLocalDay(planned),
       // 计划时刻总在统计日结束之后：按它统计到当天结束（直接调用时时钟可能还没走到计划时刻）。
-      now: Math.max(clock.now(), planned),
+      now: Math.max(batchNow, planned),
     }
     if (ledger.dailyReport(w.date)) return false
     const inputs = await prepare(w)
     const prepared = await prepareOutcomes({
       ledger,
-      home: o.home ?? '',
       now: batchNow,
+      today,
+      timezone,
       planned,
       snapshot: inputs.snapshot,
       listed: inputs.listedRaw,

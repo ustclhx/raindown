@@ -645,13 +645,14 @@ export function reportOutcomeLine(row: ReportOutcomeRow): string {
 
 /**
  * 正文里有没有成效一段：收件箱日报条目正文带成效行时只给本人（读原始事件与列表的出口都按它判）。
- * 只要出现小标题就算有：别的文字里碰巧出现，最多让本人以外的读者少看一段，不会多看。
+ * 只匹配独立段落，普通句子里提及标题不影响显示。
  */
-export const hasReportOutcomes = (body: string): boolean => body.includes(REPORT_OUTCOMES_HEADING)
+const sectionStart = (body: string) => body.lastIndexOf(`\n\n${REPORT_OUTCOMES_HEADING}\n`)
+export const hasReportOutcomes = (body: string): boolean => sectionStart(body) !== -1
 
 /** 去掉正文里的成效一段（从小标题起到末尾）：成效一段总放在条目正文最后。 */
 export function withoutReportOutcomes(body: string): string {
-  const at = body.indexOf(REPORT_OUTCOMES_HEADING)
+  const at = sectionStart(body)
   return at === -1 ? body : body.slice(0, at).replace(/\n+$/, '')
 }
 

@@ -54,23 +54,23 @@ import type { HubLogger } from '../server/maintenance.ts'
  */
 
 /** "度量没能生效"每批最多新开几条（D3）。 */
-export const UNFIXABLE_ITEMS_PER_BATCH = 20
+const UNFIXABLE_ITEMS_PER_BATCH = 20
 
 /** 成效页与项目页的地址（第 7 节的页面；页面上线前点开是 404）。 */
-export const outcomePagePath = (record: string) => `/ui/outcomes/${record}`
+const outcomePagePath = (record: string) => `/ui/outcomes/${record}`
 const projectPagePath = (workspace: string) => `/ui/projects/${workspace.slice('ws/'.length)}`
 
 /** 收件箱编号（D8）。 */
-export const outcomeItemId = (record: string) => `oc.${record}`
+const outcomeItemId = (record: string) => `oc.${record}`
 /** "度量没能生效"：项目、决策标识、写法摘要的规范元组的哈希前 12 位。 */
-export const unfixableItemId = (workspace: string, decision: string, digest: string) =>
+const unfixableItemId = (workspace: string, decision: string, digest: string) =>
   `ocx.${createHash('sha256')
     .update(canonicalJson([workspace, decision, digest]))
     .digest('hex')
     .slice(0, 12)}`
 
 /** 按完整字符截短（不拆开代理对），超出时以 `…` 结尾，结果最多 max 个 UTF-16 单元。 */
-export function clipWhole(s: string, max: number): string {
+function clipWhole(s: string, max: number): string {
   if (s.length <= max) return s
   let cut = Math.max(0, max - 1)
   const c = s.charCodeAt(cut - 1)
@@ -84,13 +84,10 @@ export function localDayStart(date: string): number {
   return new Date(y, m - 1, d).getTime()
 }
 
-/** 中枢时区名：定下与计数都按它比，不换算。 */
-export const hubTimezone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone
-
 type SourceMap = ReadonlyMap<string, OutcomeSourceRead>
 
 /** 数据源目录读成按标识的读取结果；目录读不出来为 null。 */
-export function sourceMapOf(
+function sourceMapOf(
   listed: { dir: { state: string }; entries: readonly SourceListEntry[] } | null,
 ): SourceMap | null {
   if (!listed || listed.dir.state === 'unsafe') return null
@@ -135,7 +132,7 @@ function candidatesOf(snap: HeadSnapshot): DecisionWithMeasure[] {
 }
 
 /** 当前提交里这条决策的样子（截断比较、"没能生效"条目关不关都用它）。 */
-export function currentDecisionOf(snap: HeadSnapshot | null, decision: string): CurrentDecision {
+function currentDecisionOf(snap: HeadSnapshot | null, decision: string): CurrentDecision {
   if (snap === null) return { kind: 'unreadable' }
   const entry = snap.entries.find((e) => e.id === decision)
   if (!entry) {
@@ -166,9 +163,10 @@ export function currentDecisionOf(snap: HeadSnapshot | null, decision: string): 
 
 export interface PrepareOutcomesInput {
   ledger: LedgerStore
-  home: string
   /** 整批开始时取的一次实际时间。 */
   now: number
+  today: string
+  timezone: string
   /** 这一次日报的计划时刻：下一次算日报的日期按它的钟点推。 */
   planned: number
   /** `brain` 当前提交的快照；读不到为 null。 */
@@ -206,23 +204,23 @@ function nextBatchDateOf(now: number, planned: number): string {
 }
 
 /** 观察期逐天在半开日界内的计划探测次数之和（定下时的时区，D3）。 */
-function maxPlannedRuns(
+async function maxPlannedRuns(
   every: number,
   judgeOn: string,
   observeDays: number,
   runsBetween: PrepareOutcomesInput['runsBetween'],
-): number {
+): Promise<number> {
   let n = 0
   for (const date of observeWindow(judgeOn, observeDays).dates) {
     const start = localDayStart(date)
     n += runsBetween(every, start, startOfLocalDay(start, 1))
+    await yieldNow()
   }
   return n
 }
 
 export async function prepareOutcomes(i: PrepareOutcomesInput): Promise<PreparedOutcomes> {
-  const today = localDate(i.now)
-  const timezone = hubTimezone()
+  const { today, timezone } = i
   const sources = sourceMapOf(i.listed)
   const days = new Map<string, DayTally>()
   const maxRuns = new Map<string, number | null>()
@@ -230,7 +228,14 @@ export async function prepareOutcomes(i: PrepareOutcomesInput): Promise<Prepared
   // 补记：采样文件和数据源目录都读得到才记；读不到的天留到下一次。
   if (i.store !== null && sources !== null) {
     const cache = new Map<string, ReturnType<ObservationsStore['measureRows']>>()
-    for (const p of i.ledger.pendingOutcomes()) {
+    // 同一来源连续统计，切换来源就释放上一组原始行。不同项目不共享缓存键。
+    const pending = [...i.ledger.pendingOutcomes()].sort((a, b) =>
+      a.fixed.source.id.localeCompare(b.fixed.source.id),
+    )
+    let lastSource: string | undefined
+    for (const p of pending) {
+      if (lastSource !== p.fixed.source.id) cache.clear()
+      lastSource = p.fixed.source.id
       const fixed = p.fixed
       const recorded = new Set(i.ledger.talliesOf(p.record).map((t) => t.date))
       for (const date of observeWindow(fixed.judge_on, fixed.measure.observe_days).dates) {
@@ -290,6 +295,15 @@ export async function prepareOutcomes(i: PrepareOutcomesInput): Promise<Prepared
 
   // 定下前：探测类观察期里最多能探测几次。
   if (i.snapshot !== null && sources !== null) {
+    const planned = new Map<string, number>()
+    const count: PrepareOutcomesInput['runsBetween'] = (every, from, to) => {
+      const key = `${every} ${from} ${to}`
+      const previous = planned.get(key)
+      if (previous !== undefined) return previous
+      const n = i.runsBetween(every, from, to)
+      planned.set(key, n)
+      return n
+    }
     for (const d of candidatesOf(i.snapshot)) {
       const read = readOf(sources, d.measure.source)
       const probe = read.kind === 'ok' ? read.source.probe : undefined
@@ -297,7 +311,7 @@ export async function prepareOutcomes(i: PrepareOutcomesInput): Promise<Prepared
         d.id,
         probe === undefined
           ? null
-          : maxPlannedRuns(probe.every_minutes, d.judge_on, d.measure.observe_days, i.runsBetween),
+          : await maxPlannedRuns(probe.every_minutes, d.judge_on, d.measure.observe_days, count),
       )
     }
   }
@@ -576,11 +590,11 @@ export function reportItemOutcomes(
   if (judgedRows.length === 0) return base
   const lines = judgedRows.map((j) => {
     const late = outcomeView(j.fixed, j.tallies, j.judged).late ? '（补判）' : ''
-    return `- ${j.fixed.title}：${verdictSentence(j.fixed, j.tallies, j.judged)}${late} ${outcomePagePath(j.fixed.record)}`
+    return `- ${j.fixed.title.replace(/[\r\n]+/g, ' ')}：${verdictSentence(j.fixed, j.tallies, j.judged)}${late} ${outcomePagePath(j.fixed.record)}`
   })
   const more = (n: number) => `- 还有 ${n} 份没写下，见日报页 /ui/reports/${date}`
-  let text = `${base}\n\n${heading}`
-  if (text.length + 1 + more(judgedRows.length).length > INBOX_BODY_MAX) return base
+  const room = INBOX_BODY_MAX - heading.length - 3 - more(judgedRows.length).length
+  let text = `${clipWhole(base, room)}\n\n${heading}`
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] as string
     const rest = lines.length - i - 1

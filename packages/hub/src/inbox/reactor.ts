@@ -1253,13 +1253,13 @@ export const ownerOnlyInboxItem = (item: Pick<InboxItemView, 'source'>): boolean
  * - 开头的 observe 行（D10）：只看到条目标题与原卡住说明；
  * - 日报条目末尾的成效一段（add-decision-outcomes D8）。
  */
-export function stripOwnerOnly(body: string): string {
+export function stripOwnerOnly(body: string, report: boolean): string {
   let out = body
   if (out.startsWith(OBSERVE_LINE_PREFIX)) {
     const cut = out.indexOf('\n\n')
     out = cut === -1 ? '' : out.slice(cut + 2)
   }
-  return withoutReportOutcomes(out)
+  return report ? withoutReportOutcomes(out) : out
 }
 
 /** "【observe】supervisor 会：批准（理由）"——一行，最多 600 字符。 */
