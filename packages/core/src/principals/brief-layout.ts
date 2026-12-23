@@ -1,4 +1,6 @@
 import { subjectLabel } from '../automation/checks.ts'
+import { CHECKERS, findChecker } from '../deliverables/checkers.ts'
+import type { DeliverableFieldSpec, DeliverableSpec } from '../deliverables/types.ts'
 import {
   EXPERIENCE_SECTION_MAX_BYTES,
   type ExperienceItem,
@@ -16,6 +18,7 @@ import { packSkills, type SkillPin } from '../kb/skills.ts'
 import { isSelfClosing, SELF_CLOSING_TEXT, signOffReason } from '../ledger/auto-accept.ts'
 import type { RoleCredentialSnapshot } from '../ledger/delivery.ts'
 import type { TaskEventOut } from '../ledger/protocol.ts'
+import type { DeliveryContract } from '../ledger/task.ts'
 import { DATA_FIELD_HINT, externalPlaceholder } from '../provenance/exit.ts'
 import { sanitizeExternal } from '../provenance/sanitize.ts'
 import { fail, ok, type Result } from '../result.ts'
@@ -23,18 +26,19 @@ import {
   answerText,
   BRIEF_CONTEXT_ITEM_MAX_BYTES,
   BRIEF_CONTEXT_TOTAL_MAX_BYTES,
+  BRIEF_GAP_TEXT,
   BRIEF_GOAL_MAX_BYTES,
   BRIEF_HELP_MAX_BYTES,
   BRIEF_HISTORY_ITEMS_MAX,
   BRIEF_HISTORY_TEXT_MAX_BYTES,
   BRIEF_MAX_BYTES,
-  BRIEF_MORE,
   BRIEF_MORE_COMPLETE,
-  BRIEF_MORE_CONTRACT_FIRST,
+  BRIEF_MORE_RECORDS,
   BRIEF_OBSERVATIONS_MAX,
   BRIEF_PINNED_ITEM_MAX_BYTES,
   type BriefDeliverable,
   type BriefField,
+  type BriefGap,
   type BriefHistoryItem,
   type BriefNorms,
   type BriefObservationInput,
@@ -311,14 +315,13 @@ function pinnedAt(sources: PinnedSources, limit: number): TaskBrief['pinned'] | 
   return pinned
 }
 
-function deliverableOf(
-  task: BriefTask,
-  selfClosing: boolean,
-): { full: BriefDeliverable; reduced: BriefDeliverable } | null {
+/** 约定从最全到最简的几种写法：全部 → 省掉说明 → 字段只留名字、类型、必填。 */
+function deliverableOf(task: BriefTask, selfClosing: boolean): BriefDeliverable[] | null {
   if (task.deliverable === null) return null
   const { name, version, spec } = task.deliverable
   const required = new Set<string>()
   const humanChecks: string[] = []
+  const otherChecks: string[] = []
   for (const check of spec.checks) {
     const params = knownCheckParams(check)
     if (check.checker === 'required_fields') {
@@ -328,9 +331,21 @@ function deliverableOf(
     if (!selfClosing && check.checker === 'human_confirm' && typeof params.prompt === 'string') {
       humanChecks.push(params.prompt)
     }
+    if (check.checker !== 'required_fields' && check.checker !== 'human_confirm') {
+      otherChecks.push(findChecker(CHECKERS, check.checker)?.label ?? check.checker)
+    }
   }
   const humanCheck = humanChecks.length === 0 ? null : humanChecks.join('\n')
-  const head = { name, version, title: spec.title, human_check: humanCheck }
+  const head = {
+    name,
+    version,
+    title: spec.title,
+    human_check: humanCheck,
+    ...(otherChecks.length === 0 ? {} : { other_checks: otherChecks }),
+    ...(spec.observation === null ? {} : { observation_days: spec.observation.days }),
+  }
+  const described = spec.description !== ''
+  const noDescription = described ? { description_omitted: true } : {}
   const fullFields = spec.fields.map((f): BriefField => {
     const help = fitString(f.help, BRIEF_HELP_MAX_BYTES)
     const base: BriefField = {
@@ -357,10 +372,19 @@ function deliverableOf(
         return { ...base, max_items: f.max_items }
     }
   })
-  return {
-    full: { ...head, fields: fullFields, fields_reduced: false },
-    reduced: {
+  return [
+    {
       ...head,
+      ...(described ? { description: spec.description } : {}),
+      fields: fullFields,
+      fields_reduced: false,
+    },
+    ...(described
+      ? [{ ...head, ...noDescription, fields: fullFields, fields_reduced: false }]
+      : []),
+    {
+      ...head,
+      ...noDescription,
       fields: spec.fields.map((f) => ({
         name: f.name,
         type: f.type,
@@ -368,7 +392,7 @@ function deliverableOf(
       })),
       fields_reduced: true,
     },
-  }
+  ]
 }
 
 type ObservationItem = LayoutObservation['items'][number]
@@ -442,17 +466,137 @@ function experienceEntries(pack: ExperiencePack, readsExternal: boolean) {
 
 // ---------- 骨架 ----------
 
-/** `more` 的写法：合同放全了、有截短、约定被精简或省略三种 × 观察是否被挤掉。 */
-function briefMore(
-  contract: 'complete' | 'partial' | 'read_first',
-  observationsOmitted: boolean,
-): string {
-  const base = {
-    complete: BRIEF_MORE_COMPLETE,
-    partial: BRIEF_MORE,
-    read_first: BRIEF_MORE_CONTRACT_FIRST,
-  }[contract]
-  return observationsOmitted ? base.replace(MORE_RECORDS, MORE_RECORDS_AND_OBSERVATIONS) : base
+type AnyKey<T> = T extends unknown ? keyof T : never
+
+/**
+ * 合同、约定与字段里已经在任务说明里有交代的键。以后加了键而没在这里登记，类型检查就过不了；
+ * 真带着没登记的键时按没放全算，bot 会被指去读合同。
+ */
+const CONTRACT_COVERED = {
+  kind: true,
+  goal: true,
+  workspace: true,
+  context: true,
+  deliverable: true,
+  // 技能在"技能"一节；要不要本人看在"谁签收"一行；试单另外判。
+  skills: true,
+  owner_sign_off: true,
+  trial: true,
+  // 内部登记用，读合同也不给角色（add-role-claims D6）。
+  owner: true,
+  parent: true,
+  idempotency_key: true,
+  assignee: true,
+} as const satisfies Record<keyof DeliveryContract, true>
+const SPEC_COVERED = {
+  title: true,
+  description: true,
+  fields: true,
+  checks: true,
+  observation: true,
+} as const satisfies Record<keyof DeliverableSpec, true>
+const FIELD_COVERED = {
+  name: true,
+  label: true,
+  help: true,
+  type: true,
+  max_length: true,
+  options: true,
+  min: true,
+  max: true,
+  integer: true,
+  max_items: true,
+} as const satisfies Record<AnyKey<DeliverableFieldSpec>, true>
+
+const uncovered = (value: object, covered: object): boolean =>
+  Object.keys(value).some((key) => !Object.hasOwn(covered, key))
+
+/**
+ * 任务说明的每一项没放全时去哪里读。新加一项不登记，类型检查就过不了；嵌套的内容用
+ * `truncated`、`omitted`、`reduced` 结尾的键标明没放全，`markedGaps` 会自己找到，不用逐个登记。
+ */
+const GAP_OF = {
+  id: 'contract',
+  workspace: 'contract',
+  status: 'contract',
+  stage: 'contract',
+  claim: 'history',
+  record: 'history',
+  pinned: 'history',
+  more: 'contract',
+  readonly: 'contract',
+  norms: 'contract',
+  skills: 'skills',
+  goal: 'contract',
+  goal_truncated: 'contract',
+  experience: 'experience',
+  observation: 'history',
+  context: 'contract',
+  context_omitted: 'contract',
+  deliverable: 'contract',
+  deliverable_omitted: 'contract',
+  data: 'history',
+  history: 'history',
+  history_omitted: 'history',
+} as const satisfies Record<keyof TaskBrief, BriefGap>
+
+const GAP_MARKER = /(^|_)(truncated|omitted|reduced)$/
+
+/** 这个值里有没有打开的"没放全"标记（计数大于 0 或为 true），逐层找。 */
+function hasOpenMarker(key: string, value: unknown): boolean {
+  if (GAP_MARKER.test(key)) return value !== false && value !== 0 && value !== undefined
+  if (value === null || typeof value !== 'object') return false
+  return Object.entries(value).some(([k, v]) => hasOpenMarker(k, v))
+}
+
+/** 按标记找出任务说明里没放全的几处。 */
+export const markedGaps = (brief: Partial<TaskBrief>): BriefGap[] =>
+  (Object.entries(brief) as [keyof TaskBrief, unknown][])
+    .filter(([key, value]) => hasOpenMarker(key, value))
+    .map(([key]) => GAP_OF[key])
+
+/** 历史里只有这两类略过不算没放全：建任务与领取，说明里别处都写了。 */
+const listable = (v: RoleEventView): boolean =>
+  v.type !== 'task.created' && v.type !== 'task.claimed'
+
+/** 这条记录的一句摘要有没有略去正文里的内容；略去的要读历史。 */
+function summaryDropsContent(v: RoleEventView): boolean {
+  switch (v.type) {
+    case 'task.submitted':
+      return v.payload.fields.length > 0
+    case 'task.checked':
+      return v.payload.results.some((r) => r.outcome === 'fail')
+    case 'task.blocked':
+      return (
+        v.payload.question !== undefined ||
+        v.payload.missing !== undefined ||
+        v.payload.tried !== undefined
+      )
+    case 'task.requeued':
+      return v.payload.retry_reason !== undefined || v.payload.note !== undefined
+    case 'task.created':
+    case 'task.claimed':
+    case 'task.accepted':
+    case 'task.returned':
+    case 'task.auto_accepted':
+    case 'task.replied':
+    case 'task.unblocked':
+    case 'task.failed':
+    case 'task.cancelled':
+    case 'task.handed_off':
+    case 'task.claim_expired':
+    case 'task.observed':
+      return false
+  }
+}
+
+/** `more` 的写法：一处不缺才说不用再读，否则逐项写去哪里读。 */
+function briefMore(gaps: ReadonlySet<BriefGap>, observationsOmitted: boolean): string {
+  const parts = (Object.keys(BRIEF_GAP_TEXT) as BriefGap[])
+    .filter((gap) => gaps.has(gap))
+    .map((gap) => BRIEF_GAP_TEXT[gap])
+  const text = `${parts.length === 0 ? BRIEF_MORE_COMPLETE : parts.join('')}${BRIEF_MORE_RECORDS}`
+  return observationsOmitted ? text.replace(MORE_RECORDS, MORE_RECORDS_AND_OBSERVATIONS) : text
 }
 
 /** 骨架的输入：必留的外壳、各节的最大省略数（只会变小）与规范、技能两节。 */
@@ -480,7 +624,17 @@ export function briefShell(input: BriefShellInput): TaskBrief {
   return {
     ...input.head,
     pinned: input.pinned,
-    more: briefMore('read_first', input.observation !== null),
+    more: briefMore(
+      new Set<BriefGap>([
+        'contract',
+        'history',
+        'lost',
+        ...(input.skills === null ? [] : (['skills'] as const)),
+        ...(input.observation === null ? [] : (['samples'] as const)),
+        ...(input.experience === null ? [] : (['experience'] as const)),
+      ]),
+      input.observation !== null,
+    ),
     ...(input.readonly ? { readonly: READONLY_TASK_NOTE } : {}),
     ...(input.norms === null ? {} : { norms: input.norms }),
     ...(input.skills === null ? {} : { skills: input.skills }),
@@ -708,19 +862,10 @@ export function layoutTaskBrief(
     brief = { ...brief, context: next }
   }
 
-  // 约定：完整 → 只留名字、类型、必填 → 整段省略。
+  // 约定：完整 → 省掉说明 → 只留名字、类型、必填 → 整段省略。
   const deliverable = deliverableOf(task, selfClosing)
-  let contractFirst = false
-  if (deliverable !== null) {
-    if (fits({ ...brief, deliverable: deliverable.full })) {
-      brief = { ...brief, deliverable: deliverable.full }
-    } else if (fits({ ...brief, deliverable: deliverable.reduced })) {
-      brief = { ...brief, deliverable: deliverable.reduced }
-      contractFirst = true
-    } else {
-      contractFirst = true
-    }
-  }
+  const placedDeliverable = deliverable?.find((d) => fits({ ...brief, deliverable: d }))
+  if (placedDeliverable !== undefined) brief = { ...brief, deliverable: placedDeliverable }
 
   // 数据原文：一般数据每片包住后逐片放在经验的片之后，放不下就停（预算含包裹）。
   let generalPlaced = 0
@@ -736,10 +881,8 @@ export function layoutTaskBrief(
   }
 
   // 历史：最近几条，新的在前，每条正文不超过 400 字节，放不下就停。建任务与领取在上面已经写明，不占位置。
-  const recent = views
-    .filter((v) => v.type !== 'task.created' && v.type !== 'task.claimed')
-    .slice(-BRIEF_HISTORY_ITEMS_MAX)
-  for (const v of recent.reverse()) {
+  const listed = views.filter(listable)
+  for (const v of listed.slice(-BRIEF_HISTORY_ITEMS_MAX).reverse()) {
     const text = fitString(roleEventText(v, selfClosing), BRIEF_HISTORY_TEXT_MAX_BYTES)
     const item: BriefHistoryItem = { seq: v.seq, at: v.ts, kind: v.type, by: v.actor, ...text }
     const next = [...brief.history, item]
@@ -750,20 +893,9 @@ export function layoutTaskBrief(
   // 换成实际的计数、标记与写法：只会更短。
   const observationsOmitted =
     observation === undefined ? 0 : observationCount - (brief.observation?.items.length ?? 0)
-  // 试单的第 2 步就是再读一次，不写"不用再读"。
-  const contractPartial =
-    (task.contract.kind === 'delivery' && task.contract.trial !== undefined) ||
-    brief.goal_truncated ||
-    brief.context.length < contextAll.length ||
-    brief.context.some((c) => c.truncated) ||
-    brief.deliverable?.fields.some((f) => f.help_truncated === true) === true
   const { data, experience, observation: obs, ...rest } = brief
   const result: TaskBrief = {
     ...rest,
-    more: briefMore(
-      contractFirst ? 'read_first' : contractPartial ? 'partial' : 'complete',
-      observationsOmitted > 0,
-    ),
     context_omitted: contextAll.length - brief.context.length,
     deliverable_omitted: deliverable !== null && brief.deliverable === null,
     history_omitted: views.length - brief.history.length,
@@ -784,5 +916,59 @@ export function layoutTaskBrief(
   if (data !== undefined) {
     result.data = { ...data, omitted: slices.length - generalPlaced }
   }
+
+  // 没放全的几处：先按标记找，再补标记看不出的。
+  const { contract } = task
+  const spec = task.deliverable?.spec
+  const sampleSlices = sliceDataTexts(observation?.texts ?? []).length
+  const samples = options.observation?.samples ?? []
+  const gaps = new Set<BriefGap>(
+    markedGaps({
+      ...result,
+      history_omitted: listed.length - result.history.length,
+      // 这里放不下的规范合同里有；建单时就没放进来的哪里也没有，下面另算。
+      ...(result.norms === undefined
+        ? {}
+        : {
+            norms: {
+              ...result.norms,
+              omitted: result.norms.omitted - (knowledge.norms?.omitted ?? 0),
+            },
+          }),
+      // 观察读历史，采样与它的原文查数据源。
+      ...(result.observation === undefined
+        ? {}
+        : { observation: { ...result.observation, samples_omitted: 0 } }),
+      ...(result.data === undefined
+        ? {}
+        : {
+            data: {
+              ...result.data,
+              omitted: slices.length - Math.max(generalPlaced, sampleSlices),
+            },
+          }),
+    }),
+  )
+  if (
+    (contract.kind === 'delivery' &&
+      // 试单的第 2 步就是再读一次。
+      (contract.trial !== undefined || uncovered(contract, CONTRACT_COVERED))) ||
+    (spec !== undefined &&
+      (uncovered(spec, SPEC_COVERED) || spec.fields.some((f) => uncovered(f, FIELD_COVERED))))
+  )
+    gaps.add('contract')
+  if (listed.some(summaryDropsContent)) gaps.add('history')
+  // 技能只有短描述，经验只有截短的目标与结论，都不算放全。
+  if (result.skills !== undefined) gaps.add('skills')
+  if (result.experience !== undefined) gaps.add('experience')
+  if (generalPlaced < sampleSlices || (result.observation?.samples_omitted ?? 0) > 0)
+    gaps.add('samples')
+  if (
+    (knowledge.norms?.omitted ?? 0) > 0 ||
+    samples.some((s) => s.purged || !s.readable) ||
+    (!principal.reads_external && rawViews.some((v) => v.external === true))
+  )
+    gaps.add('lost')
+  result.more = briefMore(gaps, observationsOmitted > 0)
   return ok(result)
 }

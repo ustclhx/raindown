@@ -61,14 +61,23 @@ export const BRIEF_LIST_ITEM_MAX_BYTES = 1024
 /** 列表项里的目标最多多少个字（码点）。 */
 export const BRIEF_LIST_GOAL_MAX_CHARS = 200
 
-/** 目标、上下文和约定都放全了：说明白不用再读（slim-agent-text D3）。翻页的写法在 `task_show` 的工具说明里。 */
-export const BRIEF_MORE_COMPLETE =
-  '目标、上下文和交付约定都在这里，不用再读。全部记录用 section=history 读。'
-/** 有一处没放全时怎么读全文。 */
-export const BRIEF_MORE =
-  '标了 truncated 或 omitted 的地方没放全：完整的目标、上下文和交付约定用 task_show 加 section=contract 读；全部记录用 section=history 读。'
-/** 约定被精简或省略时用这一句（最长，骨架按它留位置）。 */
-export const BRIEF_MORE_CONTRACT_FIRST = `交付约定在这里被精简或省略了：交结果前先用 task_show 加 section=contract 读全部字段、可选值、限制、检查规则和人工确认要求。${BRIEF_MORE}`
+/**
+ * 每一项都放全了才写（slim-agent-text D3）：由 `brief-layout.ts` 逐项确认，缺一处就换成 `BRIEF_GAP_TEXT` 里的说法。
+ */
+export const BRIEF_MORE_COMPLETE = '目标、上下文和交付约定都在这里，不用再读。'
+/** 任务说明里没放全的内容各去哪里读；`lost` 是哪里也读不到的，照实说，不让 bot 白找。 */
+export const BRIEF_GAP_TEXT = {
+  contract:
+    '目标、上下文或交付约定没放全，动手和交结果前先用 task_show 加 section=contract 读全部内容、字段与检查规则。',
+  skills: '技能正文没放进来，按需用 kb_get 带上 task 读。',
+  samples: '采样没放全，用 data_query 查数据源。',
+  lost: '有规范、采样或外部内容你读不到，缺的照实说明。',
+  experience: '以往经验是摘要，按需用 task_show 查原任务。',
+  history: '记录、留言或退回原因没放全：',
+} as const
+export type BriefGap = keyof typeof BRIEF_GAP_TEXT
+/** 固定的最后一句：全部记录怎么读。紧跟在 `history` 那句后面时合成一句。 */
+export const BRIEF_MORE_RECORDS = '全部记录用 section=history 读。'
 
 // ---------- 字节与截短 ----------
 
@@ -189,6 +198,23 @@ export const briefDeliverable = z
       .string()
       .nullable()
       .meta({ description: '人工确认的提示；不需要人工确认时为空' }),
+    description: z
+      .string()
+      .optional()
+      .meta({ description: '约定的说明，交的内容要照它做；约定没写时不出现' }),
+    description_omitted: z
+      .boolean()
+      .optional()
+      .meta({ description: '约定有说明但放不下，用 section=contract 读' }),
+    other_checks: z
+      .array(z.string())
+      .optional()
+      .meta({ description: '必填和人工确认之外的检查；没有时不出现' }),
+    observation_days: z
+      .number()
+      .int()
+      .optional()
+      .meta({ description: '观察期天数，只作记录；没有时不出现' }),
     fields: z.array(briefField),
     fields_reduced: z.boolean().meta({ description: '字段只留了名字、类型和是否必填' }),
   })

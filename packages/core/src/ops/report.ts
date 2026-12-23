@@ -22,10 +22,10 @@ export const raindownReportOp = defineOperation({
   roleInput: roleReportInput,
   roleParams: {
     id: '任务编号',
-    claim_id: '',
+    claim_id: '领取编号',
     summary: '',
     fields: '键是约定里的字段名',
-    idempotency_key: '交结果重试时用同一个，不会重复入账',
+    idempotency_key: '同一领取原样重发用原键，不会重复入账；改稿换新键',
   },
   positional: ['status', 'summary'],
   fileInput: true,

@@ -67,13 +67,14 @@ export const dataPutOp = defineOperation({
   }),
   roleParams: {
     source: '数据源标识',
-    subject: '被测对象，字母、数字或 ._:/-；不写表示数据源整体',
-    observed_at: 'ISO 8601，缺省为现在；早于 7 天前或晚于 5 分钟会被拒',
+    subject: '被测对象，1–64 个字母、数字或 ._:/-；不写表示数据源整体',
+    observed_at: 'ISO 8601，要带时区，缺省为现在；早于 7 天前或晚于 5 分钟会被拒',
     status: '',
     value: '',
-    fields: '最多 16 个键，值为数字、布尔或不超过 256 字的文字',
+    fields:
+      '最多 16 个键，键名为 1–32 个小写字母、数字或下划线，值为数字、布尔或不超过 256 字的文字',
     text: '原文，不超过 4096 字节',
-    samples: '一次写多条，每条的字段同单条；用它就不要写单条字段',
+    samples: '一次写 1–100 条，每条的字段和限制同单条；用它就不要写单条字段',
   },
   positional: ['source'],
   fileInput: true,
@@ -150,7 +151,7 @@ export const dataQueryOp = defineOperation({
   roleParams: {
     source: '数据源标识',
     subject: '只看这个对象',
-    since: '只看这之后收到的（ISO 8601）',
+    since: '只看这之后收到的（ISO 8601，要带时区）',
     cursor: '',
     limit: '缺省 20',
   },

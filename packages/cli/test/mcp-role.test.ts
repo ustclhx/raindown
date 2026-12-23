@@ -444,9 +444,9 @@ describe('工具（role-session "角色会话的工具"；knowledge-access、del
     const makerTools = await maker.tools()
     expect(makerTools.map((t) => t.name)).toEqual([...SIX, 'task_create'])
     expect(JSON.stringify(makerTools.filter((t) => t.name !== 'task_create'))).toBe(a)
-    // 说明是代码常量：task_claim 写明不用再读，task_show 写明 section，raindown_report 写明提问三件套与停手。
+    // 说明是代码常量：task_claim 写明按 brief.more 补读，task_show 写明 section，raindown_report 写明提问三件套与停手。
     const byName = Object.fromEntries(JSON.parse(a).map((t: { name: string }) => [t.name, t]))
-    expect(byName.task_claim.description).toContain('不用再读')
+    expect(byName.task_claim.description).toContain('brief.more')
     expect(byName.task_claim.description).toContain('claim_id')
     expect(byName.task_show.description).toContain('section=contract')
     expect(byName.raindown_report.description).toContain('claim_id')

@@ -18,23 +18,25 @@ const MARGIN = 1.05
 
 /** 每个工具在清单里占的字符数。 */
 const TOOL_SIZES: Record<string, number> = {
-  task_list: 410,
-  task_claim: 197,
-  task_show: 405,
-  raindown_report: 1145,
-  kb_search: 476,
-  kb_get: 232,
-  task_create: 823,
-  task_propose: 936,
-  data_put: 765,
-  data_query: 479,
+  task_list: 426,
+  task_claim: 215,
+  task_show: 442,
+  raindown_report: 1173,
+  kb_search: 486,
+  kb_get: 244,
+  task_create: 835,
+  task_propose: 953,
+  data_put: 807,
+  data_query: 484,
   kb_propose: 551,
   kb_research: 537,
 }
+/** 清单响应在工具之外占的字符数（外壳；工具之间的逗号另按个数加）。外层多了字段或同名工具重复都算在这里。 */
+const LIST_SHELL = 46
 /** 走一张普通任务，每一步请求加返回的字符数。 */
 const STEP_SIZES: Record<string, number> = {
   看清单: 468,
-  领: 1363,
+  领: 1407,
   交: 645,
 }
 
@@ -60,6 +62,24 @@ function overBudget(
   return `${what}有 ${sum(actual)} 个字符，超过上限 ${limit}：${grown.join('、')}。${HOW}`
 }
 
+/** 一份清单有没有问题：没登记的工具，或完整响应超过上限。工具之外的部分单列一项。 */
+function listProblem(
+  role: string,
+  total: number,
+  tools: readonly { name: string; total: number }[],
+): string | null {
+  const missing = tools.filter((t) => !Object.hasOwn(TOOL_SIZES, t.name))
+  if (missing.length > 0)
+    return `新工具没有登记字数：${missing.map((t) => `${t.name}（${t.total}）`).join('、')}。请在 packages/hub/test/agent-text-size.test.ts 的 TOOL_SIZES 里各加一行。`
+  const sizes = Object.fromEntries(tools.map((t) => [t.name, t.total]))
+  const listed = Object.values(sizes).reduce((n, size) => n + size, 0)
+  return overBudget(
+    `${role} 的工具清单`,
+    { ...sizes, 工具之外: total - listed },
+    { ...TOOL_SIZES, 工具之外: LIST_SHELL + tools.length - 1 },
+  )
+}
+
 const roots: string[] = []
 let h: EntryHub
 beforeAll(async () => {
@@ -72,12 +92,8 @@ afterAll(async () => {
 
 for (const role of Object.keys(SIZE_ROLES) as SizeRole[]) {
   test(`${role} 的工具清单不超过上限`, async () => {
-    const { tools } = await measureTools(h, role)
-    const problem = overBudget(
-      `${role} 的工具清单`,
-      Object.fromEntries(tools.map((t) => [t.name, t.total])),
-      TOOL_SIZES,
-    )
+    const { total, tools } = await measureTools(h, role)
+    const problem = listProblem(role, total, tools)
     if (problem !== null) throw new Error(problem)
   })
 }
@@ -100,6 +116,8 @@ test('走完一张普通任务不超过上限，领取的返回就够交结果',
   expect(task.brief.more).toContain('不用再读')
   expect(task.brief.deliverable.fields[0]).toMatchObject({ name: 'output', required: true })
   expect(task.brief).not.toHaveProperty('claim')
+  // 默认约定自己的说明也在里面，所以不用为它再读合同。
+  expect(task.brief.deliverable.description).toBe('适合大多数一次性的工作，交的时候说清产出在哪。')
 }, 30_000)
 
 test('超了的报错写明哪个工具涨了多少、该怎么办', () => {
@@ -111,4 +129,18 @@ test('超了的报错写明哪个工具涨了多少、该怎么办', () => {
   expect(message).toContain('task_list 多了 100')
   expect(message).not.toContain('task_claim')
   expect(message).toContain('roleParams')
+})
+
+test('外层变长、同名工具重复、新工具没登记都拦得住', () => {
+  const tools = Object.entries(TOOL_SIZES)
+    .slice(0, 6)
+    .map(([name, total]) => ({ name, total }))
+  const total = tools.reduce((n, t) => n + t.total, 0) + LIST_SHELL + tools.length - 1
+  expect(listProblem('某个角色', total, tools)).toBeNull()
+  expect(listProblem('某个角色', total + 500, tools)).toContain('工具之外 多了 500')
+  const twice = tools[3] as { name: string; total: number }
+  expect(listProblem('某个角色', total + twice.total, [...tools, twice])).toContain('工具之外 多了')
+  expect(listProblem('某个角色', total, [...tools, { name: 'new_tool', total: 9 }])).toContain(
+    'new_tool（9）。请在 packages/hub/test/agent-text-size.test.ts 的 TOOL_SIZES',
+  )
 })

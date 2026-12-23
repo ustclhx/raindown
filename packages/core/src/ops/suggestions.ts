@@ -81,8 +81,8 @@ export const taskProposeOp = defineOperation({
   roleParams: {
     workspace: '形如 ws/<id>',
     goal: '要做成什么',
-    deliverable: '交付约定名',
-    assignee: '建议由哪个角色做',
+    deliverable: '交付约定名（小写英文），一般不写',
+    assignee: '建议由哪个角色做（角色标识）',
     owner_sign_off: '',
     why: '',
     touches: 'code、config、spec、skill、other 中 1–5 项',

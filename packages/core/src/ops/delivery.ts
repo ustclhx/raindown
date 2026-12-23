@@ -118,12 +118,12 @@ export const taskCreateDeliveryOp = defineOperation({
   roleParams: {
     goal: '',
     workspace: '形如 ws/<id>',
-    deliverable: '交付约定名',
+    deliverable: '交付约定名（小写英文）',
     context: '知识条目 id、文件路径或网址',
     parent: '父任务编号',
     idempotency_key: '',
     skills: '',
-    assignee: '指给哪个角色；其他角色就不能领',
+    assignee: '指给哪个角色（角色标识）；其他角色就不能领',
   },
   inputHint: (raw) =>
     raw !== null &&
@@ -160,7 +160,7 @@ export const taskClaimOp = defineOperation({
   cli: 'task claim',
   summary: '领取一张待领的交付任务；领取后交结果单时要写上领取编号',
   input: z.strictObject({ id: taskId }),
-  roleParams: { id: '' },
+  roleParams: { id: '任务编号' },
   positional: ['id'],
   // 角色会话返回领取、是否新领取与任务说明（D16）。说明没生成出来时 brief 为 null、带 brief_error：
   // 领取已经生效，这句话原样交给调用方，不改写。

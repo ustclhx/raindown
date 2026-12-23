@@ -600,6 +600,27 @@
                 "null"
               ]
             },
+            "description": {
+              "description": "约定的说明，交的内容要照它做；约定没写时不出现",
+              "type": "string"
+            },
+            "description_omitted": {
+              "description": "约定有说明但放不下，用 section=contract 读",
+              "type": "boolean"
+            },
+            "other_checks": {
+              "description": "必填和人工确认之外的检查；没有时不出现",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "observation_days": {
+              "description": "观察期天数，只作记录；没有时不出现",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
             "fields": {
               "type": "array",
               "items": {

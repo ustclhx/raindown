@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
+import { z } from 'zod'
 import {
   BRIEF_MAX_BYTES,
   BRIEF_MORE_COMPLETE,
-  BRIEF_MORE_CONTRACT_FIRST,
   BRIEF_PINNED_ITEM_MAX_BYTES,
   type BriefObservationInput,
   type BriefTask,
@@ -38,6 +38,7 @@ import {
   BRIEF_PINNED_ITEM_SQUEEZED_BYTES,
   type BriefLayoutOptions,
   layoutTaskBrief,
+  markedGaps,
 } from '../src/principals/brief-layout.ts'
 
 /**
@@ -697,7 +698,7 @@ describe('观察（automation-rules"观察放不下"）', () => {
 
   test('观察都放得下时 more 不变', () => {
     const b = layout(makeTask(), [], ALPHA, { observation: observationInput(10) })
-    expect(b.more).toBe(BRIEF_MORE_COMPLETE)
+    expect(b.more).toBe(`${BRIEF_MORE_COMPLETE}全部记录用 section=history 读。`)
     expect(b.observation?.omitted).toBe(0)
   })
 
@@ -714,7 +715,8 @@ describe('观察（automation-rules"观察放不下"）', () => {
     })
     checkLayout(b)
     expect((b.observation?.omitted ?? 0) > 0).toBe(true)
-    expect(b.more).toBe(BRIEF_MORE_CONTRACT_FIRST.replace('全部记录用', '全部记录和观察用'))
+    expect(b.more).toContain('交结果前先用 task_show 加 section=contract')
+    expect(b.more).toContain('全部记录和观察用 section=history')
   })
 })
 
@@ -919,4 +921,214 @@ test('没有放进来的外部经验不会为其空 data 挤短置顶', () => {
   expect(after.data).toBeUndefined()
   expect(pinnedItems(before).every((p) => bytes(p) > 400)).toBe(true)
   expect(sameJson(before.pinned, after.pinned)).toBe(true)
+})
+
+// ---------- "不用再读"只在每一项都放全时才写（slim-agent-text D3） ----------
+
+describe('说明没放全就不说不用再读，并指对去哪里读', () => {
+  const REREAD = '不用再读'
+  const CONTRACT = 'section=contract'
+  const RESTRICTION = '只交脱敏后的摘要，不要带上原话'
+  const specWith = (over: Record<string, unknown>): DeliverableSpec =>
+    deliverableSpec.parse({ ...GENERAL, ...over })
+  const complete = (b: TaskBrief) => b.more.includes(REREAD)
+  /** 全部历史的原文：断言被截掉的末句真能从这里找回。 */
+  const historyText = (l: Ledger) => JSON.stringify(allHistory(l.events))
+
+  test('约定的说明放进说明里：限制看得到，仍不用再读', () => {
+    const b = layout(makeTask({ spec: specWith({ description: RESTRICTION }) }), [], ALPHA)
+    checkLayout(b)
+    expect(b.deliverable?.description).toBe(RESTRICTION)
+    expect(complete(b)).toBe(true)
+  })
+
+  test('约定的说明放不下：字段还在，标明省略，提示读合同', () => {
+    const spec = specWith({ description: `${'说'.repeat(480)}。${RESTRICTION}` })
+    const b = layout(makeTask({ spec, goal: LONG_GOAL }), [], ALPHA, {
+      knowledge: { norms: fullNorms() },
+    })
+    checkLayout(b)
+    expect(b.deliverable?.description).toBeUndefined()
+    expect(b.deliverable?.description_omitted).toBe(true)
+    expect(b.deliverable?.fields_reduced).toBe(false)
+    expect(complete(b)).toBe(false)
+    expect(b.more).toContain(CONTRACT)
+  })
+
+  test('取证检查和观察期短列出来；没有时不占字', () => {
+    const spec = specWith({
+      checks: [...GENERAL.checks, { checker: 'hub_probe', params: { source: 'site' } }],
+      observation: { days: 7 },
+    })
+    const b = layout(makeTask({ spec }), [], ALPHA)
+    checkLayout(b)
+    expect(b.deliverable?.other_checks).toEqual(['中枢取证'])
+    expect(b.deliverable?.observation_days).toBe(7)
+    const plain = layout(makeTask(), [], ALPHA).deliverable
+    for (const key of ['description', 'other_checks', 'observation_days'])
+      expect(plain).not.toHaveProperty(key)
+  })
+
+  test('约定、字段或合同里以后多出不认识的一项：默认算没放全', () => {
+    const base = makeTask()
+    if (base.deliverable === null) throw new Error('夹具缺少约定')
+    const withSpec = (spec: unknown) =>
+      ({ ...base, deliverable: { ...base.deliverable, spec } }) as BriefTask
+    const cases = [
+      withSpec({ ...GENERAL, added_later: '新的一项' }),
+      withSpec({ ...GENERAL, fields: GENERAL.fields.map((f) => ({ ...f, added_later: 1 })) }),
+      { ...base, contract: { ...base.contract, added_later: 1 } } as unknown as BriefTask,
+    ]
+    for (const task of cases) {
+      const b = layout(task, [], ALPHA)
+      expect(complete(b)).toBe(false)
+      expect(b.more).toContain(CONTRACT)
+    }
+    expect(complete(layout(base, [], ALPHA))).toBe(true)
+  })
+
+  test('模式里每一个"截短、省略、精简"的标记都算没放全', () => {
+    // 从模式里找，不手列：以后加的标记自动进来。
+    const markers: string[][] = []
+    const walk = (node: unknown, path: string[]) => {
+      if (Array.isArray(node)) {
+        for (const n of node) walk(n, path)
+        return
+      }
+      if (node === null || typeof node !== 'object') return
+      for (const [key, value] of Object.entries(node)) {
+        if (key === 'properties')
+          for (const [name, child] of Object.entries(value as object)) {
+            const here = [...path, name]
+            if (/(^|_)(truncated|omitted|reduced)$/.test(name)) markers.push(here)
+            walk(child, here)
+          }
+        else if (key === 'items') walk(value, [...path, '0'])
+        else walk(value, path)
+      }
+    }
+    walk(z.toJSONSchema(taskBriefSchema), [])
+    expect(markers.length).toBeGreaterThan(15)
+    for (const path of markers) {
+      const b: Record<string, unknown> = {}
+      let at = b
+      for (const key of path.slice(0, -1)) {
+        at[key] = {}
+        at = at[key] as Record<string, unknown>
+      }
+      const last = path[path.length - 1] as string
+      at[last] = /omitted$/.test(last) ? 1 : true
+      const found = markedGaps(b as Partial<TaskBrief>)
+      if (found.length === 0) throw new Error(`${path.join('.')} 没有算进"没放全"的判断`)
+    }
+  })
+
+  for (const [name, push] of [
+    ['换手留言', (l: Ledger) => l.handoff('alpha', 1, 2, `${'前情'.repeat(200)}。末句：请勿发布`)],
+    [
+      '退回原因',
+      (l: Ledger) => {
+        l.submitted('alpha', 1, 1, '交了')
+        l.returned(1, `${'还差一点'.repeat(100)}。末句：勿公开`)
+      },
+    ],
+  ] as const) {
+    test(`${name}被截短：提示读历史，末句能从历史找回`, () => {
+      const l = new Ledger()
+      l.created()
+      l.claimed('alpha', 1)
+      push(l)
+      const b = layout(makeTask(), l.events, ALPHA)
+      const tail = name === '换手留言' ? '请勿发布' : '勿公开'
+      expect(JSON.stringify(b)).not.toContain(tail)
+      expect(complete(b)).toBe(false)
+      expect(b.more).toContain('没放全：全部记录用 section=history')
+      expect(historyText(l)).toContain(tail)
+    })
+  }
+
+  test('历史没列全、摘要略去选项或字段：提示读历史；只略过建单和领取不算', () => {
+    const l = new Ledger()
+    l.created()
+    l.claimed('alpha', 1)
+    const first = layout(makeTask(), l.events, ALPHA)
+    expect(first.history_omitted).toBe(2)
+    expect(complete(first)).toBe(true)
+    l.question('alpha', '用哪种？')
+    l.reply(1, '甲')
+    const asked = layout(makeTask(), l.events, ALPHA)
+    // 摘要里没有选项的说明，历史里有。
+    expect(JSON.stringify(asked)).not.toContain('按甲做')
+    expect(complete(asked)).toBe(false)
+    expect(asked.more).toContain('没放全：全部记录用 section=history')
+    expect(historyText(l)).toContain('按甲做')
+
+    const many = new Ledger()
+    many.created()
+    for (let i = 0; i < 4; i++) many.observed(1)
+    const cut = layout(makeTask(), many.events, ALPHA)
+    expect(cut.history.length).toBe(3)
+    expect(complete(cut)).toBe(false)
+  })
+
+  test('规范：放不下的能从合同找回；建单时就没放进来的照实说缺了', () => {
+    const lost = layout(makeTask(), [], ALPHA, { knowledge: { norms: { pins: [], omitted: 2 } } })
+    expect(complete(lost)).toBe(false)
+    expect(lost.more).toContain('读不到')
+    expect(lost.more).not.toContain(CONTRACT)
+    const pins = [norm(1, '规'.repeat(900)), norm(2, '规'.repeat(900))]
+    const over = layout(makeTask(), [], ALPHA, { knowledge: { norms: { pins, omitted: 0 } } })
+    expect(over.norms?.omitted).toBe(1)
+    expect(over.more).toContain(CONTRACT)
+    expect(over.more).not.toContain('读不到')
+  })
+
+  test('有技能：提示用 kb_get 带任务号读；有经验：说明是摘要', () => {
+    const skills = longSkills()
+    const b = layout(makeTask(), [], ALPHA, { knowledge: { skills } })
+    expect(complete(b)).toBe(false)
+    expect(b.more).toContain('kb_get 带上 task')
+    expect(b.more).not.toContain(CONTRACT)
+    const e = layout(makeTask(), [], ALPHA, { knowledge: { experience: pack([experience(1)]) } })
+    expect(complete(e)).toBe(false)
+    expect(e.more).toContain('经验是摘要')
+  })
+
+  test('采样原文放不下：有查询权的去查数据源；没有查询权或已清除的照实说缺了', () => {
+    const at = '2026-12-21T08:00:00.000Z'
+    const sample = (row: number, over: object = {}) => ({
+      source: 'demo-feed',
+      row,
+      purged: false,
+      readable: true,
+      at,
+      text: '原'.repeat(1300),
+      ...over,
+    })
+    const of = (samples: object[]) =>
+      layout(makeTask(), [], principal('fr', true), {
+        observation: { ...observationInput(1), samples } as BriefObservationInput,
+      })
+    const many = of(Array.from({ length: 10 }, (_, i) => sample(i + 1)))
+    checkLayout(many)
+    expect((many.data?.omitted ?? 0) > 0).toBe(true)
+    expect(complete(many)).toBe(false)
+    expect(many.more).toContain('data_query')
+    expect(complete(of([sample(1)]))).toBe(true)
+    for (const over of [{ readable: false }, { purged: true }]) {
+      const b = of([sample(1, over)])
+      expect(complete(b)).toBe(false)
+      expect(b.more).toContain('读不到')
+      expect(b.more).not.toContain('data_query')
+    }
+  })
+
+  test('外部内容没有权限看：照实说缺了', () => {
+    const l = new Ledger()
+    l.created()
+    l.claimed('alpha', 1)
+    l.submitted('alpha', 1, 1, '外部原文', true)
+    expect(layout(makeTask(), l.events, ALPHA).more).toContain('读不到')
+    expect(complete(layout(makeTask(), l.events, principal('fr', true)))).toBe(true)
+  })
 })

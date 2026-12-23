@@ -157,7 +157,7 @@ export const taskShowOp = defineOperation({
   roleInput: taskShowInput
     .omit({ offset: true, limit: true })
     .extend({ section: z.enum(ROLE_TASK_SECTIONS).optional() }),
-  roleParams: { id: '', until_seq: '', seq: '', part: '' },
+  roleParams: { id: '任务编号', until_seq: '', seq: '', part: '' },
   positional: ['id'],
   run: (
     input: z.input<typeof showTaskQuery> & { id: string },

@@ -81,7 +81,7 @@ export const kbSearchOp = defineOperation({
     limit: '',
     tier: '',
     type: '内部知识的种类',
-    research: '另查外部调研（未核实，单独列在 research 里）',
+    research: '另查外部调研（未核实，单独列在 research 里；没有权限时总是空的）',
   },
   positional: ['query'],
   run: (input: SearchInput, ctx) =>
@@ -123,7 +123,7 @@ export const kbGetOp = defineOperation({
   cli: 'kb get',
   summary: '按标识读取完整知识条目',
   input: kbGetInput,
-  roleParams: { id: '检索结果里的 id', task: '读任务指定的技能时带上任务编号' },
+  roleParams: { id: '检索结果里的 id；按路径写时不带 .md', task: '读任务指定的技能时带上任务编号' },
   positional: ['id'],
   run: (input: { id: string; task?: string | undefined }, ctx) =>
     viaHub(ctx)

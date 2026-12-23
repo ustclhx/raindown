@@ -6,9 +6,6 @@ import {
   BRIEF_LIST_GOAL_MAX_CHARS,
   BRIEF_LIST_ITEM_MAX_BYTES,
   BRIEF_MAX_BYTES,
-  BRIEF_MORE,
-  BRIEF_MORE_COMPLETE,
-  BRIEF_MORE_CONTRACT_FIRST,
   BRIEF_PINNED_ITEM_MAX_BYTES,
   type BriefHistoryPage,
   type BriefListItem,
@@ -292,6 +289,15 @@ function graphemePrefix(full: string, part: string): boolean {
   return b.every((g, i) => a[i] === g)
 }
 
+/** 记录里人写的文字（键名见下），不含编号、时间与登记名。 */
+const FREE_TEXT_KEYS = ['summary', 'reason', 'return_reason', 'note', 'text', 'description']
+function freeTexts(value: unknown, key = ''): string[] {
+  if (typeof value === 'string') return FREE_TEXT_KEYS.includes(key) ? [value] : []
+  if (Array.isArray(value)) return value.flatMap((v) => freeTexts(v, key))
+  if (value === null || typeof value !== 'object') return []
+  return Object.entries(value).flatMap(([k, v]) => freeTexts(v, k))
+}
+
 /** 通用断言：上限、模式、计数与截短标记都对得上原文。 */
 function checkBrief(b: TaskBrief, task: BriefTask, events: readonly TaskEventOut[]) {
   expect(bytes(b)).toBeLessThanOrEqual(BRIEF_MAX_BYTES)
@@ -323,17 +329,26 @@ function checkBrief(b: TaskBrief, task: BriefTask, events: readonly TaskEventOut
   for (const item of Object.values(b.pinned)) {
     expect(bytes(item)).toBeLessThanOrEqual(BRIEF_PINNED_ITEM_MAX_BYTES)
   }
-  const reducedOrOmitted = b.deliverable_omitted || b.deliverable?.fields_reduced === true
-  // 只有目标、上下文和约定一处不少时才说"不用再读"；试单照样要读。
-  const cut =
-    b.goal_truncated ||
-    b.context_omitted > 0 ||
-    b.context.some((c) => c.truncated) ||
-    b.deliverable?.fields.some((f) => f.help_truncated) === true ||
-    (task.contract.kind === 'delivery' && task.contract.trial !== undefined)
-  expect(b.more).toBe(
-    reducedOrOmitted ? BRIEF_MORE_CONTRACT_FIRST : cut ? BRIEF_MORE : BRIEF_MORE_COMPLETE,
-  )
+  // 不照抄实现的判断：拿原文逐条在说明里找，少一条就不能说"不用再读"，还要指对去哪里读。
+  const shown = JSON.stringify(b)
+  const missing = (texts: readonly string[]) =>
+    texts.some((t) => !shown.includes(JSON.stringify(t).slice(1, -1)))
+  const spec = task.deliverable?.spec
+  const contractMissing = missing([
+    goal,
+    ...context,
+    ...(spec === undefined
+      ? []
+      : [
+          spec.description,
+          ...spec.fields.flatMap((f) => [f.help, ...(f.type === 'choice' ? f.options : [])]),
+          ...spec.checks.map((c) => String((c.params as { prompt?: string }).prompt ?? '')),
+        ]),
+  ])
+  const historyMissing = missing(listable.flatMap((v) => freeTexts(v.payload)))
+  if (contractMissing) expect(b.more).toContain('先用 task_show 加 section=contract 读')
+  if (historyMissing) expect(b.more).toContain('没放全：全部记录用 section=history')
+  if (contractMissing || historyMissing) expect(b.more).not.toContain('不用再读')
   expect(b.deliverable_omitted).toBe(b.deliverable === null && task.deliverable !== null)
   expect(JSON.stringify(b)).not.toContain(SHA)
 }
@@ -884,7 +899,6 @@ describe('领到的任务说明不超过 8 KB（D8）', () => {
     checkBrief(b2, t2, l2.events)
     expect(b2.goal_truncated).toBe(true)
     expect(b2.deliverable?.fields_reduced).toBe(false)
-    expect(b2.more).toBe(BRIEF_MORE)
     expect(b2.more).toContain('section=contract')
 
     // 两个都有：仍不超过，标明目标截短、约定精简或省略。
@@ -895,7 +909,7 @@ describe('领到的任务说明不超过 8 KB（D8）', () => {
     checkBrief(b3, t3, l3.events)
     expect(b3.goal_truncated).toBe(true)
     expect(b3.deliverable === null || b3.deliverable.fields_reduced).toBe(true)
-    expect(b3.more).toBe(BRIEF_MORE_CONTRACT_FIRST)
+    expect(b3.more).toContain('交结果前先用 task_show 加 section=contract')
   })
 
   test('多条人工确认要求全部保留；放不下时随约定精简或省略，并提示先读约定', () => {
@@ -930,7 +944,7 @@ describe('领到的任务说明不超过 8 KB（D8）', () => {
     } else {
       expect(crowded.deliverable_omitted).toBe(true)
     }
-    expect(crowded.more).toBe(BRIEF_MORE_CONTRACT_FIRST)
+    expect(crowded.more).toContain('交结果前先用 task_show 加 section=contract')
   })
 
   test('上下文合计按最终编码计（方括号与逗号也算）', () => {
@@ -964,7 +978,7 @@ describe('领到的任务说明不超过 8 KB（D8）', () => {
     expect(bytes(b)).toBeLessThanOrEqual(BRIEF_MAX_BYTES)
     expect(b.deliverable).toBeNull()
     expect(b.deliverable_omitted).toBe(true)
-    expect(b.more).toBe(BRIEF_MORE_CONTRACT_FIRST)
+    expect(b.more).toContain('交结果前先用 task_show 加 section=contract')
   })
 
   test('超范围的输入（目标 20000 字、上下文 50 条）仍不超过', () => {
