@@ -502,6 +502,16 @@ async function setupWorld(sb: Sandbox, clockStart: number, o: WorldOptions): Pro
   return world
 }
 
+// 对照接收端实际收到的消息数，避免重复发送却只记了一次账。
+export async function deliveries(w: World) {
+  const proc = w.hub?.proc
+  if (!proc) throw new Error('中枢未启动')
+  const tag = crypto.randomUUID()
+  proc.write(`deliveries ${tag}\n`)
+  const line = await proc.line('读取渠道收到的消息条数', (s) => s.startsWith(`deliveries ${tag} `))
+  return Number(line.split(' ').at(-1))
+}
+
 /** 模型调用与派工的计数器（读标记文件与账本）。 */
 export async function modelCounters(w: World, after = 0) {
   const events = await w.events(after)

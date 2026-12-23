@@ -11,7 +11,7 @@ import {
   type TaskStatus,
 } from '@raindown/core'
 import { stringify } from 'yaml'
-import { createNodeService, type LedgerStore } from '../src/index.ts'
+import { createInboxReactor, createNodeService, type LedgerStore } from '../src/index.ts'
 import { auditRules, createPolicyService, type PolicyService } from '../src/policy/service.ts'
 import { deliveryDrafts, drafts, must, startTask, sys, tempLedger, WS } from './ledger-helpers.ts'
 import { FakeClock } from './server-fixtures.ts'
@@ -505,11 +505,11 @@ async function pendingApproval(id: string) {
 
 /** 本人的批准，等着随续约交给节点。 */
 async function userApproval(id: string) {
-  const context = await setup()
+  const context = await setup([otherRule])
   const { store, service, clock } = context
   must(await service.load())
   const leaseToken = 'test-user-approval-lease-token-0001'
-  createTask(store, id, 'running', [], leaseToken)
+  createTask(store, id, 'running', [otherRule], leaseToken)
   const base = { task_id: id, workspace: WS }
   const blocked = must(
     store.append(
@@ -570,8 +570,15 @@ test('本人的批准经续约交给节点后只记一次交付；策略变化�
   expect(renew().reply?.reply_id).toBe(c.replyId)
   expect(fetched()).toHaveLength(1)
 
+  const reactor = createInboxReactor({ ledger: c.store })
+  reactor.start()
+  cleanups.push(() => reactor.stop())
   c.write([])
   must(await c.service.load())
+  await reactor.idle()
+  const notices = c.store.listInboxItems({ state: 'open', source: 'policy' })
+  expect(notices).toMatchObject([{ task_id: c.task_id, level: 'decide' }])
+  expect(notices[0]?.body).toContain(policyRuleHash(otherRule))
   expect(c.store.pendingReply(c.task_id)?.id).toBe(c.replyId)
   const ack = () =>
     must(

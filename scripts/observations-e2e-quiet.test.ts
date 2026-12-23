@@ -8,6 +8,7 @@ import {
   controlFakePrograms,
   createWorld,
   DAY,
+  deliveries,
   inboxIdle,
   local,
   localDate,
@@ -131,6 +132,7 @@ describe('验收 1：纯探测的正常一天', () => {
     expect(planned.length).toBe(288)
     // 整段（含前一天与 D+1 早上）新任务、观察、自动化、收件箱新条目、推送、模型调用、叫醒都是 0。
     expect(disturbances(after)).toEqual(ZERO)
+    expect(await deliveries(w)).toBe(0)
     expect(await noModelCalls(w)).toBe(true)
     expect(w.rx.count('triage-bot')).toBe(0)
     // D 日账本里只有前一天的日报与每日备份（逐类列出）。
@@ -182,10 +184,13 @@ describe('验收 1：纯探测的正常一天', () => {
         ) || undefined,
     )
     const alerts = disturbances(await w.events(before))
-    expect([alerts.items, alerts.pushed]).toEqual([1, 1])
+    expect([alerts.items, alerts.pushed, await deliveries(w)]).toEqual([1, 1, 1])
     // 计数器的正向对照：两个假程序各被一张任务触发一次；派工一次。
-    await controlFakePrograms(w)
+    // 先只派工，避免假程序的标记掩盖派工漏计。
     await controlDispatch(w)
+    expect(await modelCounters(w)).toEqual({ claude: 0, codex: 0, dispatch: 1 })
+    expect(await noModelCalls(w)).toBe(false)
+    await controlFakePrograms(w)
     expect(await modelCounters(w)).toEqual({ claude: 1, codex: 1, dispatch: 1 })
     expect(await noModelCalls(w)).toBe(false)
     await w.stop()

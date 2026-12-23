@@ -75,11 +75,11 @@ const asker: ExecutorPlugin = {
       activity,
       done,
       cancel: async () => end({ outcome: 'cancelled' }),
-      deliver: async () => {
+      deliver: async (reply) => {
         end({
           outcome: 'done',
           result: {
-            summary: '用了 A',
+            summary: `收到：${reply.text}`,
             artifacts: [],
             verify: [],
             executor: 'asker',
@@ -211,11 +211,14 @@ test('卡住马上推送到手机：带着问题和选项；在手机上回复�
   // 没有任何等待：从卡住入账到推送入账只隔处理时间，不等代答判定。
   const { items } = await api<{ items: InboxItemView[] }>('GET', '/v1/inbox')
   const pushedAt = Date.parse(items.find((i) => i.id === item.id)?.pushed_at ?? '')
-  expect(pushedAt - at(stuck.events, 'task.blocked')).toBeLessThan(5_000)
+  const delay = pushedAt - at(stuck.events, 'task.blocked')
+  expect(delay).toBeGreaterThanOrEqual(0)
+  expect(delay).toBeLessThan(5_000)
 
   const reply = await phone.handler?.({ item: item.short_id, action: 'reply', text: 'A' })
   expect(reply?.ok).toBe(true)
-  const { events } = await until(read, (r) => r.task.status === 'done', 'done')
+  const { task: finished, events } = await until(read, (r) => r.task.status === 'done', 'done')
+  expect(finished.result?.summary).toBe('收到：A')
   const steps = events.map((e) => e.type)
   const order = ['task.blocked', 'task.replied', 'task.unblocked', 'task.done'].map((t) =>
     steps.indexOf(t as LedgerEvent['type']),

@@ -5,6 +5,7 @@ import {
   controlDispatch,
   controlFakePrograms,
   DAY,
+  deliveries,
   HOUR,
   inboxIdle,
   type Json,
@@ -23,7 +24,7 @@ import {
  * 知识库不开模型的端到端测试（add-reviewed-knowledge 第 10 节）：验收 7"平静的一天"。
  *
  * 子进程中枢（`knowledge-e2e-hub.ts`，假时钟）带一个本地推送渠道。日报在每天 08:30 生成前一天的那份，
- * 下面的"某日的日报"指那天 08:30 生成的那份。计数器：收件箱新条目、推送（`inbox.pushed`）、
+ * 下面的"某日的日报"指那天 08:30 生成的那份。计数器：新任务、收件箱新条目、推送（`inbox.pushed`）、
  * 假 `claude` / `codex` 的标记文件、派工；"0 次"是全部为 0 且标记文件不存在。
  *
  * - 真正零问题的库：D 日、D+1 日两份日报都有知识一段、全为 0；收件箱没有新条目、推送 0、模型 0。
@@ -38,8 +39,9 @@ const D = local(2031, 3, 5)
 const at = (day: number, h: number, m = 0) => D + day * DAY + h * HOUR + m * MIN
 
 const count = <T>(xs: T[], p: (x: T) => boolean) => xs.filter(p).length
-/** 打扰计数：收件箱新条目、推送。 */
+/** 打扰计数：新任务、收件箱新条目、推送。 */
 const disturbances = (events: LedgerRow[]) => ({
+  tasks: count(events, (e) => e.type === 'task.created'),
   items: count(events, (e) => e.type === 'inbox.item_created'),
   pushed: count(events, (e) => e.type === 'inbox.pushed'),
 })
@@ -84,15 +86,6 @@ const noSource = docOf({
   verified_on: '2031-03-01',
 })
 
-// 对照接收端实际收到的消息数，避免重复发送却只记了一次账。
-async function deliveries(w: World) {
-  const proc = w.hub?.proc
-  if (!proc) throw new Error('中枢未启动')
-  const tag = crypto.randomUUID()
-  proc.write(`deliveries ${tag}\n`)
-  const line = await proc.line('读取渠道收到的消息条数', (s) => s.startsWith(`deliveries ${tag} `))
-  return Number(line.split(' ').at(-1))
-}
 const prepareWake = (w: World) =>
   addRole(w, 'watcher', [
     '--kind',
@@ -123,7 +116,7 @@ describe('验收 7：平静的一天', () => {
       { counts: {}, keys: 0, new: 0, attention: false, reasons: [] },
     ])
     expect(await deliveries(w)).toBe(0)
-    expect(disturbances(await w.events(start))).toEqual({ items: 0, pushed: 0 })
+    expect(disturbances(await w.events(start))).toEqual({ tasks: 0, items: 0, pushed: 0 })
     expect(w.rx.count('watcher')).toBe(0)
     expect(await noModelCalls(w)).toBe(true)
     await w.stop()
@@ -160,7 +153,7 @@ describe('验收 7：平静的一天', () => {
       reasons: [],
     })
     expect(await deliveries(w)).toBe(0)
-    expect(disturbances(await w.events(start))).toEqual({ items: 0, pushed: 0 })
+    expect(disturbances(await w.events(start))).toEqual({ tasks: 0, items: 0, pushed: 0 })
     expect(w.rx.count('watcher')).toBe(0)
     expect(await noModelCalls(w)).toBe(true)
 
@@ -193,7 +186,7 @@ describe('验收 7：平静的一天', () => {
         .map((e) => e.payload?.item_id),
       disturbances(await w.events(before)),
       shown.out.includes('知识库有新问题'),
-    ]).toEqual([[item], { items: 1, pushed: 1 }, true])
+    ]).toEqual([[item], { tasks: 0, items: 1, pushed: 1 }, true])
 
     // D+3 日：问题还在，但不再提醒。
     expect(await deliveries(w)).toBe(1)
@@ -203,7 +196,7 @@ describe('验收 7：平静的一天', () => {
     await inboxIdle(w)
     expect([repD3 && knowledgeLine(repD3), disturbances(await w.events(afterAlert))]).toEqual([
       { counts: { broken_link: 1, no_source: 1 }, keys: 2, new: 0, attention: false, reasons: [] },
-      { items: 0, pushed: 0 },
+      { tasks: 0, items: 0, pushed: 0 },
     ])
     expect(await deliveries(w)).toBe(1)
     // 整段没有模型调用；计数器的正向对照：两个假程序各一次，派工一次。
