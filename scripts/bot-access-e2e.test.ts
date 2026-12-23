@@ -13,7 +13,6 @@ import {
   createSandbox,
   DEMO,
   diffPaths,
-  freePort,
   HUB_LAUNCHER,
   type Json,
   type Proc,
@@ -23,6 +22,7 @@ import {
   treeDigest,
   waitFor,
 } from './bot-access-e2e-fixtures.ts'
+import { freePort } from './free-port.ts'
 
 /**
  * bot 接入不开模型的端到端测试（add-bot-access 第 8 节）。

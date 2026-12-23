@@ -15,7 +15,6 @@ import {
   BUN,
   CLI_MAIN,
   createSandbox,
-  freePort,
   type Json,
   type Proc,
   type Sandbox,
@@ -23,6 +22,7 @@ import {
   WaitTimeout,
   waitFor,
 } from './bot-access-e2e-fixtures.ts'
+import { freePort } from './free-port.ts'
 
 export { type Json, waitFor }
 

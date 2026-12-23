@@ -21,7 +21,7 @@ import { useIsolatedEnv } from '../packages/cli/test/isolated-env.ts'
 import { listPrincipals, loadHubConfig, raindownPaths } from '../packages/core/src/index.ts'
 import { runHub } from '../packages/hub/src/index.ts'
 import { FakeClock } from '../packages/hub/test/server-fixtures.ts'
-import { type DemoDeps, defaultDeps, EXIT, main, probePort } from './demo.ts'
+import { type DemoDeps, defaultDeps, EXIT, main } from './demo.ts'
 import { BOT_EXIT, botMain, parseBotArgs } from './demo-bot.ts'
 import {
   LIBRARIAN_RULES,
@@ -33,6 +33,7 @@ import {
   skillScriptPath,
 } from './demo-knowledge.ts'
 import { DEMO_ROLES, roleEnvPath } from './demo-observations.ts'
+import { freePort } from './free-port.ts'
 
 /**
  * 演示环境里"知识"的那一套（add-reviewed-knowledge 第 9 节，demo-environment"照知识一节做一遍"的自动部分、
@@ -52,14 +53,6 @@ function tempDir(prefix = 'demo-kb-'): string {
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)))
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
   return dir
-}
-
-async function freePort(): Promise<number> {
-  for (let i = 0; i < 50; i++) {
-    const base = 20000 + Math.floor(Math.random() * 30000)
-    if ((await probePort(base)) === 'free' && (await probePort(base + 1)) === 'free') return base
-  }
-  throw new Error('找不到相邻的空闲端口')
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: 命令行的 JSON 形状随命令而变，测试里逐层读取并断言
@@ -129,7 +122,7 @@ function readEnvFile(home: string): Record<string, string> {
 async function freshDemo() {
   const fakeHome = tempDir()
   const home = join(fakeHome, 'demo')
-  const port = await freePort()
+  const port = await freePort(2)
   const r = runner({ RAINDOWN_DEMO_HOME: home, RAINDOWN_DEMO_PORT: String(port) }, fakeHome)
   expect(await main(['init'], r.deps)).toBe(EXIT.ok)
   return { fakeHome, home, port, init: r }

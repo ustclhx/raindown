@@ -1,9 +1,9 @@
 import { afterAll, expect, test } from 'bun:test'
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { freePort } from '../../../scripts/free-port.ts'
 
 /**
  * 真实的中枢进程：停机期间再收到信号，仍然做完正常停机（退出码 0、释放锁、删掉进程号文件）。
@@ -19,15 +19,6 @@ afterAll(() => {
   for (const c of children) c.kill('SIGKILL')
   rmSync(root, { recursive: true, force: true })
 })
-
-async function freePort(): Promise<number> {
-  return new Promise((resolve) => {
-    const s = createServer().listen(0, '127.0.0.1', () => {
-      const port = (s.address() as { port: number }).port
-      s.close(() => resolve(port))
-    })
-  })
-}
 
 /** 建好数据目录，起一个命令（`hub start` 或 `node start`）；返回进程、数据目录和等它退出的办法。 */
 async function launch(name: string, command: 'hub' | 'node') {
