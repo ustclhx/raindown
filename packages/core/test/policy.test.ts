@@ -13,6 +13,7 @@ import {
   type PolicyRequest,
   type PolicyRule,
   policiesConfigSchema,
+  policyLevelSchema,
   policyVersion,
   RAINDOWN_TOOL_ACTIONS,
 } from '../src/policy/index.ts'
@@ -47,7 +48,7 @@ describe('策略配置', () => {
     for (const value of homes.splice(0)) rmSync(dirname(value), { recursive: true, force: true })
   })
 
-  test('一条规则写错：跳过坏规则，保留原始索引并报告序号、字段', async () => {
+  test('一条规则写错：level 不认识的按要本人批，其他写错的跳过，保留原始索引并报告序号、字段', async () => {
     const root = home()
     const valid = rule('ws/xuanxue-saas', 'git.push', 'draft-approve')
     writeText(
@@ -62,22 +63,100 @@ describe('策略配置', () => {
     const loaded = data(await loadPoliciesConfig(root))
     expect(loaded.rules).toEqual([
       { rule_index: 0, rule: rule() },
+      { rule_index: 1, rule: rule('*', 'git.push', 'draft-approve') },
       { rule_index: 3, rule: valid },
     ])
     expect(loaded.errors).toEqual([
-      expect.objectContaining({
+      {
         file: 'config/policies.yaml',
         rule_index: 1,
         field: 'level',
         code: 'invalid_field',
-        message: expect.stringContaining('第 2 条规则'),
-      }),
+        message: `第 2 条规则（范围 *，动作 git.push）处理方式（level）写的是 "always"，系统不认识。可用的值：${policyLevelSchema.options.join('、')}。改正之前，这条规则按要你本人批准（draft-approve）处理，不会自动放行`,
+      },
       expect.objectContaining({ rule_index: 2, field: 'when.paths', code: 'invalid_field' }),
     ])
     expect(decide(loaded.rules, request)).toMatchObject({
       level: 'draft-approve',
       matched_rules: [{ rule_index: 3, rule: valid }],
     })
+  })
+
+  test('前有注释和跳过的规则时保留原序号，循环引用的档位也要本人批', async () => {
+    const root = home()
+    writeText(
+      join(root, 'config/policies.yaml'),
+      '# 注释\n- scope: "*"\n  action: git.push\n  level: auto\n- scope: ws/*\n  action: git.push\n  level: auto\n# 注释\n- scope: ws/xuanxue-saas\n  action: git.push\n  level: &a [*a]\n',
+    )
+    const loaded = data(await loadPoliciesConfig(root))
+    expect(loaded.errors.map((e) => e.rule_index)).toEqual([1, 2])
+    expect(loaded.errors[1]?.message).toContain('第 3 条规则')
+    expect(loaded.errors[1]?.message).toContain('列表')
+    expect(decide(loaded.rules, request).level).toBe('draft-approve')
+  })
+
+  test('档位报错不回显疑似密钥或长内容，换行按单行显示', async () => {
+    const root = home()
+    const secret = 'gh' + 'p_' + 'a'.repeat(36)
+    writeText(
+      join(root, 'config/policies.yaml'),
+      stringify(
+        [secret, 'x'.repeat(10000), 'a\nb', { value: secret }].map((level) => ({
+          ...rule(),
+          level,
+        })),
+      ),
+    )
+    const { errors } = data(await loadPoliciesConfig(root))
+    expect(errors).toHaveLength(4)
+    expect(errors.every((e) => !e.message.includes(secret) && e.message.length < 300)).toBe(true)
+    expect(errors[2]?.message).toContain('"a\\nb"')
+  })
+
+  test.each([
+    ['不认识', { level: 'always' }, 'invalid_field'],
+    ['大小写不对', { level: 'AUTO' }, 'invalid_field'],
+    ['留空', { level: null }, 'invalid_field'],
+    ['数字', { level: 3 }, 'invalid_field'],
+    ['列表', { level: ['auto'] }, 'invalid_field'],
+    ['没写', {}, 'missing_field'],
+  ])('level %s：不落到更宽的自动放行上，版本哈希随之变化', async (_name, level, code) => {
+    const root = home()
+    const path = join(root, 'config/policies.yaml')
+    writeText(path, stringify([rule()]))
+    const before = data(await loadPoliciesConfig(root))
+    expect(decide(before.rules, request).level).toBe('auto')
+    writeText(path, stringify([rule(), { scope: 'ws/xuanxue-saas', action: 'git.push', ...level }]))
+    const after = data(await loadPoliciesConfig(root))
+    expect(after.errors).toMatchObject([{ rule_index: 1, field: 'level', code }])
+    expect(decide(after.rules, request)).toMatchObject({
+      level: 'draft-approve',
+      matched_rules: [{ rule_index: 1 }],
+    })
+    expect(after.version).not.toBe(before.version)
+  })
+
+  test.each([
+    ['scope', { scope: 'ws/*' }],
+    ['action', { action: 'git push' }],
+    ['when.path', { when: { path: ['src/**'] } }],
+    ['when.push_to', { action: 'pr.create', when: { push_to: 'task_branch' } }],
+  ])('%s 写错的规则跳过并说明不起作用，level 是否合法都一样', async (field, wrong) => {
+    const root = home()
+    for (const level of ['auto', 'always']) {
+      writeText(
+        join(root, 'config/policies.yaml'),
+        stringify([{ ...rule('ws/xuanxue-saas'), ...wrong, level }]),
+      )
+      const loaded = data(await loadPoliciesConfig(root))
+      expect(loaded.rules).toEqual([])
+      expect(loaded.version).toBe(policyVersion([]))
+      expect(loaded.errors.map((e) => e.field)).toContain(field)
+      for (const e of loaded.errors)
+        expect(e.message).toEndWith(
+          '改正之前，这条规则不起作用，原本要你批准的操作可能按别的规则自动放行',
+        )
+    }
   })
 
   test('不存在或空文件返回空配置；读取、YAML、顶层类型错误返回稳定错误码', async () => {

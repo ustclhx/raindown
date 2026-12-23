@@ -968,7 +968,7 @@ export async function runDoctor(
         message: `${issue.file}：${issue.message}`,
         hint: warning
           ? '按提示将旧策略动作改为 Raindown 名称；兼容期间旧规则仍生效'
-          : '修正策略配置后重新运行 raindown doctor',
+          : '打开这个文件改正这条规则，保存后重新运行 raindown doctor 确认',
       })
     }
   }

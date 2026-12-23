@@ -92,7 +92,8 @@ test('policy check 默认只判定 auto-report，--record 才入账；支持重�
   const status = await runCli(['hub', 'status'], commands)
   expect(status.exitCode).toBe(0)
   expect(status.stdout).toContain('策略规则错误')
-  expect(status.stdout).toContain('第 1 条规则')
+  expect(status.stdout).toContain('config/policies.yaml：第 1 条规则')
+  expect(status.stdout).toContain('本人批准')
 })
 
 test('缺少必需参数为用法错误；RAINDOWN_ACTOR 不能通过 --actor user 绕过权限', async () => {

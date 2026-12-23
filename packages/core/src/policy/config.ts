@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { parse } from 'yaml'
 import { z } from 'zod'
 import { raindownPaths } from '../home.ts'
+import { redactSecrets } from '../ledger/redact.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
 import { formatZodIssues, type ValidationIssue } from '../validation-issue.ts'
@@ -73,7 +74,33 @@ export interface PolicyConfig {
   warnings: (ValidationIssue & { rule_index: number })[]
 }
 
-/** 文件级错误返回失败；单条规则错误只排除该条，供调用方集中报告。 */
+/** 只有 level 没写或不认识时，这条规则按它生效：跳过会让请求落到更宽的自动放行规则上。 */
+const UNKNOWN_LEVEL_AS: PolicyLevel = 'draft-approve'
+
+// 只回显短文本。列表或对象可能通过 YAML 别名指向自身，不能直接序列化。
+function displayPolicyText(value: string): string {
+  if (value.length > 64) return '（内容过长，已隐藏）'
+  return redactSecrets(value)
+}
+
+function displayLevel(value: unknown): string {
+  if (Array.isArray(value)) return '列表'
+  if (typeof value === 'object') return '对象'
+  return JSON.stringify(typeof value === 'string' ? displayPolicyText(value) : value)
+}
+
+function unknownLevelMessage(rule: PolicyRule, written: unknown): string {
+  const problem =
+    written === undefined || written === null
+      ? '没有写处理方式（level）'
+      : `处理方式（level）写的是 ${displayLevel(written)}，系统不认识`
+  return `（范围 ${displayPolicyText(rule.scope)}，动作 ${displayPolicyText(rule.action)}）${problem}。可用的值：${policyLevelSchema.options.join('、')}。改正之前，这条规则按要你本人批准（${UNKNOWN_LEVEL_AS}）处理，不会自动放行`
+}
+
+/**
+ * 文件级错误返回失败；单条规则错误集中在 `errors` 里报告。
+ * 只有 level 写错的规则按要本人批生效；其他字段写错的规则看不出想管什么，排除该条。
+ */
 export async function loadPoliciesConfig(home: string): Promise<Result<PolicyConfig>> {
   const file = 'config/policies.yaml'
   let text: string
@@ -97,12 +124,17 @@ export async function loadPoliciesConfig(home: string): Promise<Result<PolicyCon
   const warnings: PolicyConfig['warnings'] = []
   list.data.forEach((raw, rule_index) => {
     const parsed = policyRuleSchema.safeParse(raw)
-    if (parsed.success) {
-      const originalAction = parsed.data.action
+    // 换上合法的 level 重新校验整条规则：通过了，才说明其余字段（含跨字段限制）都没有写错。
+    const effective =
+      parsed.success || raw === null || typeof raw !== 'object' || Array.isArray(raw)
+        ? parsed
+        : policyRuleSchema.safeParse({ ...raw, level: UNKNOWN_LEVEL_AS })
+    if (effective.success) {
+      const originalAction = effective.data.action
       const action = normalizePolicyAction(originalAction)
       rules.push({
         rule_index,
-        rule: { ...parsed.data, action },
+        rule: { ...effective.data, action },
         ...(originalAction.startsWith('tool:mcp__flow__')
           ? { legacy_tool_action: true as const }
           : {}),
@@ -119,9 +151,27 @@ export async function loadPoliciesConfig(home: string): Promise<Result<PolicyCon
               : `第 ${rule_index + 1} 条规则：旧命名模式 ${originalAction} 无法安全规范化，已保留原规则，请手动更新配置`,
         })
       }
-    } else {
+      if (!parsed.success) {
+        const written = (raw as { level?: unknown }).level
+        errors.push({
+          file,
+          rule_index,
+          field: 'level',
+          code: written === undefined ? 'missing_field' : 'invalid_field',
+          message: `第 ${rule_index + 1} 条规则${unknownLevelMessage(effective.data, written)}`,
+        })
+      }
+    } else if (!parsed.success) {
+      // level 写错时 zod 不再做跨字段检查，补上换档位后才查出的问题，一次报全。
+      const found =
+        effective === parsed
+          ? parsed.error.issues
+          : [
+              ...parsed.error.issues.filter((issue) => issue.path[0] === 'level'),
+              ...effective.error.issues,
+            ]
       // strictObject 的未知键 issue 位于父对象，展开后才能精确报告拼错的字段。
-      const issues = parsed.error.issues.flatMap<z.core.$ZodIssue>((issue) =>
+      const issues = found.flatMap<z.core.$ZodIssue>((issue) =>
         issue.code === 'unrecognized_keys'
           ? issue.keys.map((key) => ({ ...issue, path: [...issue.path, key] }))
           : [issue],
@@ -131,7 +181,7 @@ export async function loadPoliciesConfig(home: string): Promise<Result<PolicyCon
           ...issue,
           field: issue.field ?? '$',
           rule_index,
-          message: `第 ${rule_index + 1} 条规则：${issue.message}`,
+          message: `第 ${rule_index + 1} 条规则：${issue.message}。改正之前，这条规则不起作用，原本要你批准的操作可能按别的规则自动放行`,
         })),
       )
     }

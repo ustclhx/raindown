@@ -3,7 +3,9 @@
 `loadPoliciesConfig(home)` 读取 `config/policies.yaml` 的规则数组，返回 `Result<PolicyConfig>`。
 缺失或空文件等同空数组；文件读取、YAML 语法、顶层类型错误返回失败。单条规则错误收集到
 `errors`，不影响其他规则。`rule_index` 为从 0 开始的原始数组索引，错误消息同时给出从 1
-开始的序号；`field: '$'` 表示整条规则。schema 不检查执行配置或 workspace 是否已注册。
+开始的序号；`field: '$'` 表示整条规则。只有 `level` 没写或不认识、其余字段都合法的规则不跳过，
+按 `draft-approve` 生效（计入版本哈希），同时进 `errors`：跳过会让请求落到更宽的自动放行规则上。
+其他字段写错的规则不起作用。schema 不检查执行配置或 workspace 是否已注册。
 旧动作 `flow.admin`、`tool:mcp__flow__<操作名>` 在加载时归一为新名称，规则档位和索引保留；
 迁移提示单独收集到 `warnings`（`legacy_policy_action`），不作为错误排除规则，也不改写配置文件。
 
@@ -309,7 +311,7 @@ level, matched_rules, actions }`：`request.actions` 是动作 id，外层 `acti
 截断输入用于判定。入账时命令、路径与命中规则的同类条件按自由文本脱敏，并限长到
 2000 字符；响应采用同样脱敏、限长后的规则明细，dry run 也不例外。超长命令仍使用完整的合法输入判定。
 识别到写采样（`data.put`）时仍用完整请求判定，审计事件省略请求的命令和路径，避免采样原文进入账本、任务历史与备份。
-单条规则错误跳过并由 `raindown hub status` 报告；文件级读取、YAML 或顶层类型错误使
+单条规则错误由 `raindown hub status` 与 `raindown doctor` 报告（只有 `level` 写错的按 `draft-approve` 生效，其余的跳过）；文件级读取、YAML 或顶层类型错误使
 检查返回 500 `internal_error`，status 报告加载错误，节点按 D2 保守交给用户。
 
 人工调试使用 `raindown policy check --task <id> --tool Bash --command "git push"`，
