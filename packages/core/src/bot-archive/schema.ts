@@ -84,6 +84,7 @@ export const botFile = z
   .meta({
     title: 'Raindown bot',
     description: 'config/bots/<标识>.yaml 的内容；root 和 progress 至少写一个',
+    anyOf: [{ required: ['root'] }, { required: ['progress'] }],
   }) satisfies z.ZodType<BotRegistration>
 
 const count = z.number().int().nonnegative()

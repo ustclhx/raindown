@@ -105,6 +105,11 @@ test('只看平台进度的 bot：两页都写明不存档，没有文件夹、�
   const list = await e.open('/ui/roles')
   expect(stateOf(list.html, 'watcher')).toBe('none')
   expect(list.text).toMatch(/只看平台进度，不存档 标识 watcher/)
+  // 核对为空以后手动去掉了文件夹：旧的失败还在，也不让人确认清空。
+  const emptied = only('was-emptied', null)
+  emptied.status.failure = 'emptied'
+  const left = await setup(fakeBots([emptied]))
+  expect((await left.open('/ui/bots/was-emptied')).html).not.toContain('accept-empty')
   const sections = (html: string) => [...html.matchAll(/data-section="([a-z]+)"/g)].map((m) => m[1])
   const page = await e.open('/ui/bots/watcher')
   expect(page.text).toContain('只看平台进度，不存档')

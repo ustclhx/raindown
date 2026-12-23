@@ -188,7 +188,15 @@
         "status"
       ],
       "additionalProperties": false,
-      "description": "平台上的进度从哪读：一条只读命令和一张字段对照；不写就不读。命令以中枢的身份运行，是不是真的只读由登记的人负责"
+      "description": "平台上的进度从哪读：一条只读命令和一张字段对照；不写就不读。命令以中枢的身份运行，是不是真的只读由登记的人负责",
+      "dependentRequired": {
+        "next": [
+          "open_next"
+        ],
+        "open_next": [
+          "next"
+        ]
+      }
     }
   },
   "required": [
@@ -196,5 +204,17 @@
     "name"
   ],
   "additionalProperties": false,
-  "title": "POST /v1/bots 请求体"
+  "title": "POST /v1/bots 请求体",
+  "anyOf": [
+    {
+      "required": [
+        "root"
+      ]
+    },
+    {
+      "required": [
+        "progress"
+      ]
+    }
+  ]
 }

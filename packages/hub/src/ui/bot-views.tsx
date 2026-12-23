@@ -279,7 +279,7 @@ export const BotPage: FC<{ model: BotDetailModel }> = ({ model }) => {
                 </button>
               </form>
             )}
-            {o.status.failure === 'emptied' ? (
+            {root !== undefined && o.status.failure === 'emptied' ? (
               <form
                 method="post"
                 action={`${botHref(id)}/accept-empty`}

@@ -144,7 +144,7 @@ describe('按对照转成统一样子', () => {
     }
   })
 
-  test('关闭的有 500 件，等本人的那件照常读到；两条命令之间关了的只算关了', async () => {
+  test('关闭的有 500 件，等本人的那件照常读到；两条命令之间关了的只算关了；只在 recent 里的没关的也留着', async () => {
     const p = platform()
     p.gives('open', page([entry('wait', { status: 'needs_you' }), entry('late')]))
     p.gives(
@@ -156,9 +156,45 @@ describe('按对照转成统一样子', () => {
       ]),
     )
     const s = await snapshot(p.config())
-    expect(s.open.map((i) => i.id)).toEqual(['wait'])
+    expect(s.open.map((i) => i.id)).toEqual(['wait', 'brand-new'])
     expect(s.closed).toHaveLength(501)
-    expect(s.closed.at(-1)).toEqual(expect.objectContaining({ id: 'late', state: 'cancelled' }))
+    expect(s.closed.find((i) => i.id === 'late')?.state).toBe('cancelled')
+  })
+
+  test('两条命令都给出的事项：更新时间新的一份为准，不管哪份说关了；时间相同内容不同整份不收', async () => {
+    const p = platform()
+    const older = { updatedAt: '2026-12-18T08:00:00Z' }
+    // 时区写法不同，按时刻比。
+    const newer = { updatedAt: '2026-12-20T16:30:00+08:00' }
+    const read = async (open: Record<string, unknown>, recent: Record<string, unknown>) => {
+      p.gives('open', page([entry('a', open)]))
+      p.gives('recent', page([entry('x'), entry('a', recent)]))
+      const s = await snapshot(p.config())
+      const pick = (list: typeof s.open) => list.filter((i) => i.id === 'a').map((i) => i.state)
+      return [pick(s.open), pick(s.closed)]
+    }
+    // 旧的关闭记录盖不掉重新打开的。
+    expect(await read({ status: 'needs_you' }, { status: 'done', ...older })).toEqual([
+      ['needs_owner'],
+      [],
+    ])
+    // recent 更新为等本人。
+    expect(await read({}, { status: 'needs_you', ...newer })).toEqual([['needs_owner'], []])
+    expect(await read({}, { status: 'done', ...newer })).toEqual([[], ['done']])
+    expect(await read({}, {})).toEqual([['doing'], []])
+    // 翻页漏了、recent 里还开着的：每一轮都在，不会被当成缺席。
+    p.gives('open', page([]))
+    p.gives('recent', page([entry('a', { status: 'needs_you', ...older })]))
+    for (let round = 0; round < 2; round++)
+      expect((await snapshot(p.config())).open.map((i) => i.state)).toEqual(['needs_owner'])
+
+    p.gives('open', page([entry('a')]))
+    p.gives('recent', page([entry('x'), entry('a', { status: 'done' })]))
+    expect(await failure(p.config())).toEqual({
+      reason: 'duplicate_conflict',
+      command: 'recent',
+      item: 2,
+    })
   })
 
   test('翻页时同一件出现两次：内容一样只留一件；不一样整份不收，差别在截掉的部分里也算', async () => {
@@ -248,6 +284,11 @@ describe('读不成就整份不收，写明哪里对不上', () => {
       ],
       [
         entry('a', { updatedAt: 1e300 }),
+        { reason: 'field_invalid', field: 'updated_at' },
+        'progress.fields.updated_at',
+      ],
+      [
+        entry('a', { updatedAt: 1_700_000_000_000_000 }),
         { reason: 'field_invalid', field: 'updated_at' },
         'progress.fields.updated_at',
       ],

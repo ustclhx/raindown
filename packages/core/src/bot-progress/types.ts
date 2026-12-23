@@ -66,9 +66,9 @@ export interface ProgressItem {
 }
 
 /**
- * 完整读成的一轮。`open` 与 `closed` 没有相同的编号：
- * - `open`：没关的全部；这一轮里随后又看到它关了的，已经挪到 `closed`；
- * - `closed`：最近变化的那一页里关了的，不是全部历史。上一份里没关、这次两边都没有的，由中枢按 D3 处理。
+ * 完整读成的一轮。`open` 与 `closed` 没有相同的编号；两条命令都给出的事项，更新时间新的一份为准：
+ * - `open`：没关的全部，含只在最近变化的那一页里看到的；
+ * - `closed`：这一轮看到关了的，不是全部历史。上一份里没关、这次两边都没有的，由中枢按 D3 处理。
  */
 export interface ProgressSnapshot {
   platform: string

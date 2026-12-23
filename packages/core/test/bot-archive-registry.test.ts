@@ -485,7 +485,9 @@ describe('平台进度一节（add-platform-progress D1）', () => {
     data(await w.archive.add(only(w, p.config(), 'watcher')))
     const good = readFileSync(fileOf(w, 'watcher'), 'utf8')
     writeFileSync(fileOf(w, 'watcher'), good.replace('platform: 示例平台', 'platform: ""'))
-    expect(data(await w.archive.list()).invalid.map((b) => b.id)).toEqual(['watcher'])
+    expect(data(await w.archive.list()).invalid).toEqual([
+      expect.objectContaining({ id: 'watcher', progress_only: true }),
+    ])
     expect(codeOf(await w.archive.alerts({ from: 0, to: 1, now: 1 }))).toBe('ok')
     data(await w.archive.add(input(w)))
     data(await w.archive.remove('demo-bot'))
@@ -495,6 +497,7 @@ describe('平台进度一节（add-platform-progress D1）', () => {
       'id: watcher\nname: 看\n',
     ]) {
       writeFileSync(fileOf(w, 'watcher'), text)
+      expect(data(await w.archive.list()).invalid[0]?.progress_only).toBeUndefined()
       expect(codeOf(await w.archive.add(input(w)))).toBe('invalid_bot')
       expect(codeOf(await w.archive.alerts({ from: 0, to: 1, now: 1 }))).not.toBe('ok')
     }

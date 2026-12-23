@@ -193,7 +193,15 @@
         "status"
       ],
       "additionalProperties": false,
-      "description": "平台上的进度从哪读：一条只读命令和一张字段对照；不写就不读。命令以中枢的身份运行，是不是真的只读由登记的人负责"
+      "description": "平台上的进度从哪读：一条只读命令和一张字段对照；不写就不读。命令以中枢的身份运行，是不是真的只读由登记的人负责",
+      "dependentRequired": {
+        "next": [
+          "open_next"
+        ],
+        "open_next": [
+          "next"
+        ]
+      }
     }
   },
   "required": [
@@ -202,5 +210,17 @@
   ],
   "additionalProperties": false,
   "title": "Raindown bot",
-  "description": "config/bots/<标识>.yaml 的内容；root 和 progress 至少写一个"
+  "description": "config/bots/<标识>.yaml 的内容；root 和 progress 至少写一个",
+  "anyOf": [
+    {
+      "required": [
+        "root"
+      ]
+    },
+    {
+      "required": [
+        "progress"
+      ]
+    }
+  ]
 }

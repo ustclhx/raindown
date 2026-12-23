@@ -2107,7 +2107,10 @@ export const addBotRequest = z
     roles: botFields.roles.optional(),
     progress: botProgress.optional(),
   })
-  .meta({ title: 'POST /v1/bots 请求体' })
+  .meta({
+    title: 'POST /v1/bots 请求体',
+    anyOf: [{ required: ['root'] }, { required: ['progress'] }],
+  })
 export type AddBotRequest = z.infer<typeof addBotRequest>
 export const addBotData = z
   .object({

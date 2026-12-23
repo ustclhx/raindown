@@ -177,7 +177,11 @@ export function readBots(home: string): Result<BotFiles> {
         read.state === 'invalid'
           ? read.message
           : `config/${SUBDIR}/ 里有一个文件用不了：文件名要是 bot 的标识（小写字母、数字、连字符），而且是普通文件`
-      const item = { id: redactSecrets(id), message }
+      const item: InvalidBot = {
+        id: redactSecrets(id),
+        message,
+        ...(read.state === 'invalid' && read.folder === 'none' ? { progress_only: true } : {}),
+      }
       out.invalid.push(item)
       if (read.state !== 'invalid' || read.folder === 'none') continue
       if (read.folder === 'unknown') out.unreadable.push(item)

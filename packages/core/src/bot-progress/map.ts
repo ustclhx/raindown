@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { clipText, redactKnownSecrets, redactSecrets } from '../ledger/redact.ts'
 import { valuesAt } from './paths.ts'
+import { progressTime } from './schema.ts'
 import type { BotProgressConfig, ProgressFailure, ProgressField, ProgressItem } from './types.ts'
 
 /** 一个平台事项按对照转成统一样子（add-platform-progress D1、D4、D5）。对不上就抛 `Mismatch`，不猜。 */
@@ -53,7 +54,10 @@ function timeOf(value: unknown): string {
         : Number.NaN
   const date = new Date(ms)
   if (!(ms > 0) || Number.isNaN(date.getTime())) throw invalid('updated_at')
-  return date.toISOString()
+  const time = date.toISOString()
+  // 公元 9999 年以后的写法快照不认（多半是把微秒当成了毫秒）。
+  if (!progressTime.safeParse(time).success) throw invalid('updated_at')
+  return time
 }
 
 export interface MappedItem {

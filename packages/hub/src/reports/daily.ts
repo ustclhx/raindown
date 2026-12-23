@@ -64,7 +64,7 @@ export interface DailyReportsOptions {
   home?: string
   /** 采样数据文件；没打开为 null（有数据源时写资料不足）。 */
   observations?: () => ObservationsStore | null
-  /** bot 的存档（add-bot-archive D7）；不给或没有登记 bot 时日报没有这一节。 */
+  /** bot 的存档（add-bot-archive D7）；不给或没有登记 bot 的文件夹时日报没有这一节。 */
   bots?: Pick<BotArchive, 'list' | 'alerts'>
   logger?: Pick<HubLogger, 'warn'>
   actor?: string
@@ -266,14 +266,20 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
   }
 
   /**
-   * 从 `from` 起 bot 存档里要留意的异常。没有登记 bot 时为 undefined（日报没有这一节）；读不出为 null，
+   * 从 `from` 起 bot 存档里要留意的异常。没有登记 bot 的文件夹时为 undefined（日报没有这一节）；读不出为 null，
    * 日报照常生成，写明没读到。
    */
   async function botAlerts(w: Window, from: number): Promise<BotAlert[] | null | undefined> {
     if (!o.bots) return undefined
     try {
       const listed = await o.bots.list()
-      if (listed.ok && listed.data.bots.length + listed.data.invalid.length === 0) return undefined
+      // 只看平台进度的没有存档。写坏了、看不出有没有文件夹的照旧算，由下面报读不出。
+      if (
+        listed.ok &&
+        listed.data.bots.every((b) => b.bot.root === undefined) &&
+        listed.data.invalid.every((b) => b.progress_only)
+      )
+        return undefined
       const alerts = listed.ok
         ? await o.bots.alerts({ from, to: Math.min(w.day_end, w.now), now: w.now })
         : listed

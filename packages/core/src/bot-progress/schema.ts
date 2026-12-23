@@ -101,17 +101,19 @@ export const botProgress = z
   .meta({
     description:
       '平台上的进度从哪读：一条只读命令和一张字段对照；不写就不读。命令以中枢的身份运行，是不是真的只读由登记的人负责',
+    dependentRequired: { next: ['open_next'], open_next: ['next'] },
   }) satisfies z.ZodType<BotProgressConfig>
 
 const text = z.string().nullable()
-const time = z.iso.datetime()
+/** 快照里的时间；读取时转换出来的也用它核对，免得读成了却存不回来。 */
+export const progressTime = z.iso.datetime()
 
 /** 一个平台事项；中枢存状态文件、收别的进程发来的快照都用它校验。 */
 export const progressItem = z.strictObject({
   id: z.string().min(1),
   title: z.string().min(1),
   state: z.enum(PROGRESS_STATES),
-  updated_at: time,
+  updated_at: progressTime,
   waiting_for: text,
   question: text,
   note: text,
@@ -123,7 +125,7 @@ export const progressItem = z.strictObject({
 
 export const progressSnapshot = z.strictObject({
   platform: z.string().min(1),
-  read_at: time,
+  read_at: progressTime,
   open: z.array(progressItem),
   closed: z.array(progressItem),
 }) satisfies z.ZodType<ProgressSnapshot>

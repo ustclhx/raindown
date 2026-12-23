@@ -122,6 +122,8 @@ export interface BotDetail extends BotOverview {
 export interface InvalidBot {
   id: string
   message: string
+  /** 看得出它没有登记文件夹，只看平台进度：和存档无关。 */
+  progress_only?: true
 }
 
 export interface BotVersionFile {

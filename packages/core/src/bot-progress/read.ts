@@ -7,7 +7,6 @@ import { CURSOR_ARG } from './schema.ts'
 import type {
   BotProgressConfig,
   ProgressFailure,
-  ProgressItem,
   ProgressLimits,
   ProgressState,
   ReadProgress,
@@ -44,26 +43,41 @@ export const readProgress: ReadProgress = async (config, o = {}) => {
   try {
     const run = runner(o)
     const open = await readOpen(config, run, o.limits?.pages ?? PROGRESS_LIMITS.pages)
-    const recent = new Map<string, MappedItem>()
+    const recent: Found = new Map()
     collect(recent, await run('recent', config.recent), config, 'recent')
-
-    // 两条命令之间状态可能又变了：后读到的"关了"为准。
-    const closed = [...recent.values()].map((m) => m.item).filter((i) => isClosed(i.state))
-    const closedIds = new Set(closed.map((i) => i.id))
-    const rest = [...open.values()].map((m) => m.item).filter((i) => !closedIds.has(i.id))
+    const items = [...newest(open, recent).values()].map((m) => m.item)
     return {
       ok: true,
       snapshot: {
         platform: config.platform,
         read_at: (o.now?.() ?? new Date()).toISOString(),
-        open: rest.filter((i) => !isClosed(i.state)),
-        closed: [...closed, ...rest.filter((i) => isClosed(i.state))] satisfies ProgressItem[],
+        open: items.filter((i) => !isClosed(i.state)),
+        closed: items.filter((i) => isClosed(i.state)),
       },
     }
   } catch (err) {
     if (err instanceof Unread) return { ok: false, failure: err.failure }
     throw err
   }
+}
+
+/** 按编号收着的事项；`at` 是它在那一页里的第几个。 */
+type Found = Map<string, MappedItem & { at: number }>
+
+/**
+ * 两份合成一份：`recent` 里没关的也留着（可能是翻页时漏掉的）；两份里都有的，平台上更新时间新的为准，
+ * 不看哪条命令后运行（`recent` 可能给出旧的）。时间相同、内容不同，说不清哪个对，整份不收。
+ */
+function newest(open: Found, recent: Found): Found {
+  const all = new Map(open)
+  for (const [id, r] of recent) {
+    const o = open.get(id)
+    if (o !== undefined && o.raw !== r.raw && o.item.updated_at === r.item.updated_at)
+      throw new Unread({ reason: 'duplicate_conflict', command: 'recent', item: r.at })
+    // 都是同一种写法的 UTC 时间，按文字比就是按先后比。
+    if (o === undefined || r.item.updated_at > o.item.updated_at) all.set(id, r)
+  }
+  return all
 }
 
 type Run = (command: Command, argv: readonly string[]) => Promise<unknown>
@@ -108,12 +122,8 @@ function runner(o: ReadProgressOptions): Run {
   }
 }
 
-async function readOpen(
-  config: BotProgressConfig,
-  run: Run,
-  pages: number,
-): Promise<Map<string, MappedItem>> {
-  const found = new Map<string, MappedItem>()
+async function readOpen(config: BotProgressConfig, run: Run, pages: number): Promise<Found> {
+  const found: Found = new Map()
   const used = new Set<string>()
   let command: Command = 'open'
   let argv = config.open
@@ -148,12 +158,7 @@ function nextCursor(output: unknown, config: BotProgressConfig, command: Command
 }
 
 /** 把一页里的事项收进来；同一个编号再出现，内容必须一样。 */
-function collect(
-  into: Map<string, MappedItem>,
-  output: unknown,
-  config: BotProgressConfig,
-  command: Command,
-): void {
+function collect(into: Found, output: unknown, config: BotProgressConfig, command: Command): void {
   let entries: unknown[]
   try {
     entries = listAt(output, config.items)
@@ -171,6 +176,6 @@ function collect(
     const same = into.get(mapped.item.id)
     if (same !== undefined && same.raw !== mapped.raw)
       throw new Unread({ reason: 'duplicate_conflict', command, item: i + 1 })
-    into.set(mapped.item.id, mapped)
+    into.set(mapped.item.id, { ...mapped, at: i + 1 })
   })
 }
