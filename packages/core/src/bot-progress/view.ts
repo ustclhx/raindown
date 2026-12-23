@@ -51,6 +51,11 @@ export interface ProgressView {
   not_shown: { needs_owner: number; open: number; closed: number }
 }
 
+/** 有没有平台进度这回事：登记了 bot，或登记目录读不了、不知道登记了没有。看板与日报共用。 */
+export const hasProgressSources = (
+  v: Pick<ProgressView, 'bots' | 'registrations_unreadable'>,
+): boolean => v.bots.length > 0 || v.registrations_unreadable
+
 /**
  * 日报用的一条：连续 30 分钟以上没读成。`key` 在同一次故障里不变，用来认出上一份日报提过没有；
  * 文案由显示的一方写。

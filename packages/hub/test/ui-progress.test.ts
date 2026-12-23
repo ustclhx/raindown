@@ -1,0 +1,475 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import {
+  PROGRESS_FAILURES,
+  type ProgressEntry,
+  type ProgressSourceStatus,
+  type ProgressView,
+  progressFailureText,
+} from '@raindown/core'
+import { OTHER_WS, WS } from './delivery-fixtures.ts'
+import { must } from './ledger-helpers.ts'
+import { boardCards, cardHtml, LAYOUTS, type UiEnv, uiEnv } from './ui-fixtures.ts'
+import { visibleText, webWordingProblems } from './web-wording.ts'
+
+/** bot 平台上的事在看板与任务页上（add-platform-progress 第 3 节，design D5–D7）。 */
+
+const envs: UiEnv[] = []
+afterEach(() => {
+  for (const e of envs.splice(0)) e.cleanup()
+})
+
+const source = (o: Partial<ProgressSourceStatus> = {}): ProgressSourceStatus => ({
+  id: 'demo-bot',
+  name: '示例机器人',
+  platform: '示例平台',
+  last_success_at: '2026-12-20T02:00:00.000Z',
+  problem: null,
+  failing_since: null,
+  ...o,
+})
+const entry = (id: string, o: Partial<ProgressEntry> = {}): ProgressEntry => ({
+  id,
+  title: `平台上的事 ${id}`,
+  state: 'doing',
+  updated_at: '2026-12-20T01:00:00.000Z',
+  waiting_for: null,
+  question: null,
+  note: null,
+  place: null,
+  number: null,
+  links: [],
+  platform: '示例平台',
+  bots: [{ id: 'demo-bot', name: '示例机器人' }],
+  closed_at: o.state === 'done' || o.state === 'cancelled' ? '2026-12-20T01:30:00.000Z' : null,
+  task_id: null,
+  ...o,
+})
+const viewOf = (items: ProgressEntry[], o: Partial<ProgressView> = {}): ProgressView => ({
+  bots: [source()],
+  registrations_unreadable: false,
+  items,
+  not_shown: { needs_owner: 0, open: 0, closed: 0 },
+  ...o,
+})
+
+/** 假的读取口：`task` 只给关联这张的，和真的一样。 */
+async function setup() {
+  let view = viewOf([])
+  const e = await uiEnv({
+    ui: () => ({
+      progress: {
+        view: async ({ task } = {}) => ({
+          ...view,
+          items: view.items.filter((i) => task === undefined || i.task_id === task),
+        }),
+      },
+    }),
+  })
+  envs.push(e)
+  return Object.assign(e, {
+    set: (v: ProgressView) => {
+      view = v
+    },
+  })
+}
+const board = async (e: UiEnv, layout: string, workspace?: string) => {
+  const page = await e.get(
+    `/ui/board?layout=${layout}${workspace ? `&workspace=${encodeURIComponent(workspace)}` : ''}`,
+  )
+  expect(page.status).toBe(200)
+  expect(webWordingProblems(page.html)).toEqual([])
+  return page.html
+}
+/** 单独成行的平台事项：编号与所在分组，按页面顺序。 */
+const rows = (html: string) =>
+  [
+    ...html.matchAll(
+      /<article class="task-card[^"]*" data-progress-id="([^"]+)" data-column="([^"]+)"/g,
+    ),
+  ].map((m) => `${m[1]}:${m[2]}`)
+const rowHtml = (html: string, id: string) => {
+  const start = html.indexOf(`data-progress-id="${id}"`)
+  expect(start).toBeGreaterThan(-1)
+  return html.slice(start, html.indexOf('</article>', start))
+}
+/** 每一组页头写的数，同名的组（按项目排列）相加。 */
+const counts = (html: string) => {
+  const out: Record<string, number> = {}
+  for (const m of html.matchAll(
+    /data-group="([^"]+)"><h2>[^<]*<span class="count">(\d+)<\/span>/g,
+  )) {
+    out[m[1] as string] = (out[m[1] as string] ?? 0) + Number(m[2])
+  }
+  return out
+}
+
+describe.each(LAYOUTS)('平台上的事（%s 排列）', (layout) => {
+  test('按状态进四组，计数与标题跟着变；写明哪个 bot、去哪处理，没有签收和退回', async () => {
+    const e = await setup()
+    await e.create()
+    e.set(
+      viewOf([
+        entry('ask', {
+          state: 'needs_owner',
+          question: '用哪一版？',
+          place: '日常频道',
+          number: '#12',
+        }),
+        entry('run', { waiting_for: '数据组' }),
+        entry('next', { state: 'todo' }),
+        entry('ok', { state: 'done' }),
+        entry('off', { state: 'cancelled' }),
+      ]),
+    )
+    const html = await board(e, layout)
+    expect(rows(html).sort()).toEqual([
+      'ask:waiting_you',
+      'next:todo',
+      'off:done',
+      'ok:done',
+      'run:doing',
+    ])
+    expect(counts(html)).toEqual({ waiting_you: 1, todo: 2, doing: 1, done: 2 })
+    expect(html).toContain('<title>(1) 看板')
+    const ask = visibleText(rowHtml(html, 'ask'))
+    for (const words of ['示例机器人', '用哪一版？', '去 示例平台 处理（日常频道 · #12）']) {
+      expect(ask).toContain(words)
+    }
+    expect(visibleText(rowHtml(html, 'run'))).toContain('在等：数据组')
+    expect(visibleText(rowHtml(html, 'run'))).toContain('示例平台')
+    // 按项目排列时样式会藏掉 `.ws`（项目名），平台名不能用它。
+    expect(rowHtml(html, 'run')).not.toContain('class="ws"')
+    expect(visibleText(rowHtml(html, 'off'))).toContain('已取消')
+    expect(visibleText(rowHtml(html, 'ok'))).not.toContain('已取消')
+    for (const id of ['ask', 'run', 'next', 'ok', 'off']) {
+      expect(rowHtml(html, id)).not.toMatch(/<button|<form|href=/)
+    }
+  })
+
+  test('关联的卡片显示出来时收进卡片；被项目筛掉时单独一行', async () => {
+    const e = await setup()
+    const task = await e.create()
+    e.set(viewOf([entry('linked', { task_id: task.id, note: '写到第三节' })]))
+    const html = await board(e, layout)
+    expect(rows(html)).toEqual([])
+    const card = cardHtml(html, task.id)
+    expect(card).toContain('data-linked-progress="linked"')
+    expect(visibleText(card)).toContain('写到第三节')
+    // 只是有进展：分组仍以 Raindown 的状态为准。
+    expect(boardCards(html)).toEqual([{ id: task.id, column: 'todo', workspace: WS }])
+    const filtered = await board(e, layout, OTHER_WS)
+    expect(boardCards(filtered)).toEqual([])
+    expect(rows(filtered)).toEqual(['linked:doing'])
+  })
+
+  test('平台上在等本人：关联的卡片也进"等你"，写明平台上在问，不给去不了的按钮', async () => {
+    const e = await setup()
+    const task = await e.create()
+    const { task: review } = await e.verifying()
+    e.set(
+      viewOf([
+        entry('q1', { state: 'needs_owner', question: '要不要发？', task_id: task.id }),
+        entry('q2', { state: 'needs_owner', task_id: review.id }),
+      ]),
+    )
+    const html = await board(e, layout)
+    expect(rows(html)).toEqual([])
+    expect(boardCards(html).map((c) => c.column)).toEqual(['waiting_you', 'waiting_you'])
+    expect(html).toContain('<title>(2) 看板')
+    const card = cardHtml(html, task.id)
+    expect(visibleText(card)).toContain('示例机器人 在 示例平台 等你回答：')
+    expect(visibleText(card)).toContain('要不要发？')
+    expect(card).not.toContain('#actions')
+    // Raindown 这边本来就在等验收的，按钮照旧。
+    expect(cardHtml(html, review.id)).toContain('#actions')
+    expect(e.store.getTask(task.id)?.status).toBe('queued')
+  })
+
+  test('没有任务、只有平台上的事：不写"还没有任务"，都没有时照旧写', async () => {
+    const e = await setup()
+    e.set(viewOf([entry('run')]))
+    expect(await board(e, layout)).not.toContain('board-empty')
+    e.set(viewOf([]))
+    expect(await board(e, layout)).toContain('还没有任务')
+  })
+
+  test('有来源没读到：全空和另有本地任务时，都只说已读到的内容里没有', async () => {
+    const e = await setup()
+    const problem = { reason: 'command_failed', command: 'open' } as const
+    const unknown: Partial<ProgressView>[] = [
+      { bots: [], registrations_unreadable: true },
+      { bots: [source({ problem })] },
+      { bots: [source({ last_success_at: null, problem })] },
+      { bots: [source({ last_success_at: null })] },
+    ]
+    const notes = (html: string) =>
+      [...html.matchAll(/<p class="empty-note[^"]*">([\s\S]*?)<\/p>/g)].map((m) =>
+        visibleText(m[1] as string).trim(),
+      )
+    const groups = layout === 'projects' ? 0 : 4
+    for (const o of unknown) {
+      e.set(viewOf([], o))
+      const empty = notes(await board(e, layout))
+      expect(empty).toHaveLength(1 + groups)
+      expect(empty[0]).toBe('已读到的内容里，还没有任务')
+      expect(notes(await board(e, layout, WS))[0]).toBe('已读到的内容里，这个项目下还没有任务')
+      expect(empty.every((x) => x.startsWith('已读到的内容里'))).toBe(true)
+      if (groups > 0) expect(empty).toContain('已读到的内容里没有待处理事项')
+    }
+    await e.create()
+    for (const o of unknown) {
+      e.set(viewOf([], o))
+      const local = notes(await board(e, layout))
+      expect(local.sort()).toEqual([
+        '已读到的内容里没有任务',
+        '已读到的内容里没有任务',
+        '已读到的内容里没有待处理事项',
+      ])
+    }
+    // 都读到了：照原来的说法。
+    e.set(viewOf([]))
+    expect(notes(await board(e, layout)).sort()).toEqual(['没有任务', '没有任务', '没有待处理事项'])
+  })
+
+  test('同一张卡关联几件事：没有问题的写标题，有等待对象的列出来', async () => {
+    const e = await setup()
+    const { id: task_id } = await e.create()
+    e.set(
+      viewOf([
+        entry('a', { state: 'needs_owner', title: '定封面', waiting_for: '设计组', task_id }),
+        entry('b', { state: 'needs_owner', title: '定标题', task_id }),
+        entry('c', { state: 'needs_owner', title: '有问题的', question: '选哪个？', task_id }),
+        entry('d', { title: '排版', waiting_for: '数据组', task_id }),
+        entry('f', { state: 'done', title: '校对', waiting_for: '不再等', task_id }),
+      ]),
+    )
+    const card = visibleText(cardHtml(await board(e, layout), task_id))
+    for (const words of [
+      '等你处理：定封面',
+      '在等：设计组',
+      '等你处理：定标题',
+      '等你回答：',
+      '选哪个？',
+      '进行中，排版',
+      '在等：数据组',
+      '已完成，校对',
+    ]) {
+      expect(card).toContain(words)
+    }
+    expect(card).not.toContain('有问题的')
+    expect(card).not.toContain('不再等')
+  })
+
+  test('读不到：写明哪个 bot、最后一次读到的时间、要做什么，上一份照常显示', async () => {
+    const e = await setup()
+    e.set(
+      viewOf([entry('old')], {
+        bots: [
+          source({
+            problem: { reason: 'command_failed', command: 'open' },
+            failing_since: '2026-12-20T03:00:00.000Z',
+          }),
+          source({
+            id: 'new-bot',
+            name: '另一个',
+            last_success_at: null,
+            problem: { reason: 'command_not_started', command: 'open' },
+            failing_since: '2026-12-20T03:00:00.000Z',
+          }),
+          source({ id: 'fresh-bot', name: '刚登记的', last_success_at: null }),
+          source({ id: 'fine-bot', name: '好的' }),
+          source({ id: 'bad-file', name: '写坏的', problem: { reason: 'registration_invalid' } }),
+          source({
+            id: 'never-ok',
+            name: 'never-ok',
+            platform: null,
+            last_success_at: null,
+            problem: { reason: 'registration_invalid' },
+          }),
+        ],
+      }),
+    )
+    const html = await board(e, layout)
+    expect(rows(html)).toEqual(['old:doing'])
+    const notice = (id: string) => {
+      const at = html.indexOf(`data-progress-unread="${id}"`)
+      return at < 0 ? null : visibleText(html.slice(at - 1, html.indexOf('</p>', at)))
+    }
+    expect(notice('demo-bot')).toMatch(/没读到\s+示例机器人\s+在 示例平台 上的最新进度.*2026-12-20/)
+    expect(notice('demo-bot')).toContain('请看看平台开着没有')
+    expect(notice('new-bot')).toMatch(/还没有读到过\s+另一个/)
+    expect(notice('new-bot')).toContain('有没有事在等你')
+    expect(notice('fresh-bot')).toMatch(/还没有读到过.*一两分钟内/)
+    expect(notice('bad-file')).toContain('设置文件读不出来')
+    expect(notice('never-ok')).toMatch(/还没有读到过\s+never-ok\s+在平台上的事.*设置文件读不出来/)
+    expect(notice('fine-bot')).toBeNull()
+    // 提示放在 `main` 外面：手机上四列横向滚动时，它不能跟着滚出屏幕。
+    expect(html.indexOf('progress-notices')).toBeLessThan(html.indexOf('<main'))
+  })
+
+  test('放登记的文件夹读不了：不当成没有配置，写明不知道有没有事在等', async () => {
+    const e = await setup()
+    e.set(viewOf([], { bots: [], registrations_unreadable: true }))
+    expect(visibleText(await board(e, layout))).toContain('不知道登记了哪些 bot')
+    // 手里还有上一份的照常写明时间，不再逐个说设置文件写错。
+    e.set(
+      viewOf([entry('old')], {
+        bots: [source({ problem: { reason: 'registration_invalid' } })],
+        registrations_unreadable: true,
+      }),
+    )
+    const html = await board(e, layout)
+    expect(rows(html)).toEqual(['old:doing'])
+    expect(visibleText(html)).toContain('2026-12-20')
+    expect(html).not.toContain('看哪里写错了')
+  })
+
+  test('没有显示的写明还有几条；单独的已结束事项最多 50 条，其余计入', async () => {
+    const e = await setup()
+    const done = Array.from({ length: 53 }, (_, i) =>
+      entry(`d${i}`, { state: 'done', closed_at: new Date(1_750_000_000_000 + i).toISOString() }),
+    )
+    e.set(viewOf(done, { not_shown: { needs_owner: 2, open: 4, closed: 10 } }))
+    const html = await board(e, layout)
+    expect(rows(html)).toHaveLength(50)
+    expect(rows(html)[0]).toBe('d52:done')
+    expect(visibleText(html)).toContain('2 件在等你的、4 件没做完的、13 件最近结束的，请到平台上看')
+  })
+})
+
+test('没有登记平台进度：看板与任务页和没有这个功能时逐字相同', async () => {
+  const now = Date.parse('2026-12-20T05:00:00.000Z')
+  const e = await setup()
+  const { task } = await e.verifying()
+  const plain = await uiEnv({ base: e.e, ui: () => ({ now: () => now }) })
+  const empty = await uiEnv({
+    base: e.e,
+    ui: () => ({
+      now: () => now,
+      progress: { view: async () => viewOf([], { bots: [] }) },
+    }),
+  })
+  // 每次渲染新生成的幂等键不比。
+  const stable = (html: string) => html.replace(/name="_key" value="[^"]*"/g, '')
+  for (const path of [...LAYOUTS.map((l) => `/ui/board?layout=${l}`), `/ui/tasks/${task.id}`]) {
+    expect(stable((await empty.get(path)).html)).toBe(stable((await plain.get(path)).html))
+  }
+})
+
+test('超出完成列 50 张、试单：关联的平台事项单独显示', async () => {
+  const e = await setup()
+  const user = { actor: 'user', caller: { kind: 'user' as const } }
+  const make = async () =>
+    must(await e.delivery.createTask({ goal: '一件小事', workspace: WS }, user)).task
+  const first = await make()
+  must(e.tasks.cancelTask(first.id, user))
+  for (let i = 0; i < 50; i++) must(e.tasks.cancelTask((await make()).id, user))
+  e.set(viewOf([entry('q', { state: 'needs_owner', task_id: first.id })]))
+  const html = await board(e, 'list')
+  expect(boardCards(html).map((c) => c.id)).not.toContain(first.id)
+  expect(rows(html)).toEqual(['q:waiting_you'])
+})
+
+test('平台来的文字当普通文字；只有 http、https 做成链接', async () => {
+  const e = await setup()
+  const task = await e.create()
+  const evil = '<img src=x onerror=alert(1)>'
+  const links = [
+    'https://example.test/a',
+    'http://example.test/b',
+    'javascript:alert(1)',
+    ' data:text/html,x',
+    '//example.test/c',
+    '见附件',
+  ]
+  const item = {
+    state: 'needs_owner' as const,
+    title: evil,
+    question: evil,
+    note: evil,
+    waiting_for: evil,
+    place: evil,
+    number: evil,
+    platform: evil,
+    bots: [{ id: 'demo-bot', name: evil }],
+    links,
+  }
+  const bots = [
+    source({
+      name: evil,
+      platform: evil,
+      problem: {
+        reason: 'status_unknown',
+        command: 'open',
+        field: 'status',
+        item: 1,
+        status: evil,
+      },
+    }),
+  ]
+  e.set(viewOf([entry('alone', item), entry('linked', { ...item, task_id: task.id })], { bots }))
+  const pages = [await board(e, 'list'), (await e.get(`/ui/tasks/${task.id}`)).html]
+  for (const html of pages) {
+    expect(html).not.toContain('<img')
+    expect(html).toContain('&lt;img')
+    const hrefs = [...html.matchAll(/<a href="([^"]*)" target="_blank"/g)].map((m) => m[1])
+    expect([...new Set(hrefs)]).toEqual(['https://example.test/a', 'http://example.test/b'])
+    expect(html).not.toMatch(/href="\s*(?:javascript|data):/)
+    expect(visibleText(html)).toContain('见附件')
+  }
+})
+
+test('任务页列出关联的平台事项；来源没读成时写明是什么时候读到的；没关联的没有这一节', async () => {
+  const e = await setup()
+  const task = await e.create()
+  const other = await e.create()
+  e.set(
+    viewOf([
+      entry('a', { task_id: task.id, state: 'needs_owner', question: '选哪个？', number: '#7' }),
+      entry('b', { task_id: task.id, state: 'cancelled' }),
+      entry('c'),
+    ]),
+  )
+  const page = async (id: string) => (await e.get(`/ui/tasks/${id}`)).html
+  const html = await page(task.id)
+  expect(webWordingProblems(html)).toEqual([])
+  const text = visibleText(html.slice(html.indexOf('data-section="platform-progress"')))
+  for (const words of ['平台上的进展', '选哪个？', '去 示例平台 处理（#7）', '已取消']) {
+    expect(text).toContain(words)
+  }
+  expect(html).not.toContain('平台上的事 c')
+  expect(html).not.toContain('data-progress-unread')
+  expect(await page(other.id)).not.toContain('platform-progress')
+  e.set(
+    viewOf([entry('a', { task_id: task.id })], {
+      bots: [source({ problem: { reason: 'timeout', command: 'open' } })],
+    }),
+  )
+  expect(visibleText(await page(task.id))).toMatch(
+    /没读到 示例机器人 的最新进度\s*，下面是.*2026-12-20/,
+  )
+})
+
+test('没登录：看不到平台上的任何文字', async () => {
+  const e = await setup()
+  e.set(viewOf([entry('a', { title: '只有本人能看的标题' })]))
+  for (const layout of LAYOUTS) {
+    const page = await e.get(`/ui/board?layout=${layout}`, { cookie: null })
+    expect(page.status).toBe(401)
+    expect(page.html).not.toContain('只有本人能看的标题')
+    expect(page.html).not.toContain('示例机器人')
+  }
+})
+
+test('每种没读成的原因都能给网页用', () => {
+  for (const reason of PROGRESS_FAILURES) {
+    const text = progressFailureText({
+      reason,
+      command: 'open_next',
+      field: 'updated_at',
+      item: 2,
+      status: 'x',
+    })
+    expect([reason, webWordingProblems(`<p>${text}</p>`)]).toEqual([reason, []])
+  }
+})

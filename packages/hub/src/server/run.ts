@@ -359,6 +359,12 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         home: options.home,
         observations: () => observations ?? null,
         bots,
+        // 平台进度在账本打开后才建好；日报都在那之后算。
+        progress: {
+          alerts: async (range) => (await progress?.alerts(range)) ?? [],
+          view: async () =>
+            (await progress?.view()) ?? { bots: [], registrations_unreadable: false },
+        },
         logger,
       })
       // 策略文件错误由 status 报告；后续判定继续失败关闭，定期检查会重试。
@@ -730,6 +736,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
             },
             // bot 的存档（add-bot-archive 2.1）：角色页下方一节与详情页，与 /v1/bots 同一个服务。
             bots,
+            // 看板与任务页（add-platform-progress D6）：与 /v1 的平台进度接口同一个服务。
+            progress,
             // 建议页（add-observations-and-triage 第 9B 节）：与 /v1/suggestions 同一个建议服务。
             suggestions,
             // 知识页（add-reviewed-knowledge 8B）：停机时不写；规范"怎么检查"的选项与建任务用同一份策略。

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { COND_DIGEST_RE, SAMPLE_ROWS_IN_EVENT_MAX, SUBJECT_KEY_RE } from '../automation/checks.ts'
 import { RULE_N_MAX, RULE_N_MIN, RULE_OPENS, ruleId } from '../automation/schema.ts'
+import { reportProgress } from '../bot-progress/report.ts'
 import { PATROL_KINDS, type PatrolKind } from '../kb/patrol.ts'
 import { MISCONFIGURED_CODES } from '../principals/permits.ts'
 import { principalId } from '../principals/types.ts'
@@ -401,6 +402,13 @@ export const reportDailyPayload = z
       .optional()
       .meta({ description: '知识一节；知识库读不到（没有目录、不是仓库、还没有提交）时没有' }),
     bots: reportBots.optional().meta({ description: 'bot 的存档一节；没有登记 bot 时没有' }),
+    progress: reportProgress
+      .optional()
+      .meta({ description: 'bot 平台上的进度一节；没有连续半小时以上没读成的时没有' }),
+    platform_progress: z.literal(true).optional().meta({
+      description:
+        '登记了平台进度，或登记目录读不了：在等本人的事只数了 Raindown 里的；没有登记时没有',
+    }),
     /** 成效一段（add-decision-outcomes D8）：写入收口核对它与同批 `outcome.judged` 一一对应。 */
     outcomes: reportOutcomes.optional(),
   })
