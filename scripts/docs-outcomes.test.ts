@@ -10,7 +10,6 @@ import {
   PENDING_OUTCOMES_MAX,
   type UnfixableReason,
 } from '../packages/core/src/outcomes/fixability.ts'
-import type { MissingDayReason } from '../packages/core/src/outcomes/judge.ts'
 import {
   type Measure,
   MIN_SAMPLES_MAX,
@@ -20,10 +19,16 @@ import {
   OBSERVE_DAYS_MIN,
   VERDICT_REJECT_MESSAGE,
 } from '../packages/core/src/outcomes/measure.ts'
+import { MEASURE_SOURCE_MESSAGE } from '../packages/core/src/outcomes/source-check.ts'
 import { MEASURE_GAPS_MAX } from '../packages/core/src/outcomes/tally.ts'
-import { VERDICT_LABEL } from '../packages/core/src/outcomes/words.ts'
+import {
+  DAY_REASON_WORDS,
+  NO_OUTCOMES_TEXT,
+  VERDICT_LABEL,
+} from '../packages/core/src/outcomes/words.ts'
 import { dataSourceOf, sourceFile } from '../packages/core/src/sources/schema.ts'
 import { INTERRUPT_FACTOR } from '../packages/core/src/sources/status.ts'
+import { DECISION_STATUS_TEXT } from '../packages/hub/src/ui/knowledge-form.ts'
 import { SITE_SOURCE } from './demo-observations.ts'
 
 /**
@@ -84,22 +89,12 @@ const UNFIXABLE_ROWS: Record<UnfixableReason, string> = {
   too_many: '所有项目合计已有 20 项在观察',
 }
 
-const DAY_ROWS: Record<MissingDayReason, string> = {
-  timezone_changed: '中枢所在的时区变了',
-  source_missing: '数据源被删了或换了',
-  source_changed: '数据源的采集方式、探测地址或探测条件改过',
-  not_covered: '统计时已经拿不到这一天的全部数据',
-  no_samples: '这一天没有可用数据',
-  gap: '有一段时间没有可用数据',
-  not_tallied: '这一天没统计到',
-}
-
 test('没能生效的原因表和代码里的原因一一对应', () => {
   expect(firstColumn(outcomes, '\n## 没能生效\n')).toEqual(Object.values(UNFIXABLE_ROWS))
 })
 
 test('数据不全的原因表和代码里的原因一一对应', () => {
-  expect(firstColumn(outcomes, '**一天要完整才能用来判**')).toEqual(Object.values(DAY_ROWS))
+  expect(firstColumn(outcomes, '**一天要完整才能用来判**')).toEqual(Object.values(DAY_REASON_WORDS))
 })
 
 test('三种结论逐条写明，结论不能写在文件里用的是真实的拒绝说明', () => {
@@ -107,6 +102,12 @@ test('三种结论逐条写明，结论不能写在文件里用的是真实的�
   const listed = [...section.matchAll(/^- \*\*(.+?)\*\*：/gm)].map((m) => m[1])
   expect(listed).toEqual(Object.values(VERDICT_LABEL))
   for (const text of [outcomes, demo]) expect(text).toContain(VERDICT_REJECT_MESSAGE)
+})
+
+test('演示里写的空状态、外部数据源的拒绝说明、决策状态和程序说的一样', () => {
+  expect(missing(demo, [NO_OUTCOMES_TEXT, MEASURE_SOURCE_MESSAGE])).toEqual([])
+  expect(demo).toContain(`| 决策的状态 | ${DECISION_STATUS_TEXT.approved} |`)
+  expect(outcomes).toContain(`"决策的状态"选**${DECISION_STATUS_TEXT.approved}**`)
 })
 
 /** 演示官网：内部数据源，每分钟探测一次（和 demo-observations.ts 建的一样）。 */
