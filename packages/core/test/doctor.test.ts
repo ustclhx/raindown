@@ -463,7 +463,10 @@ describe('交付约定与账本体检', () => {
     const home = tempHome('raindown-doctor-deliv-')
     await initRaindownHome(home)
     const general = readFileSync(join(home, 'config/deliverables/general.yaml'), 'utf8')
-    const broken = general.replace('prompt: 对照任务目标，看一眼产出是否符合', 'prompt: 123')
+    const broken = general.replace(
+      /^observation:/m,
+      '  - checker: human_confirm\n    params:\n      prompt: 123\nobservation:',
+    )
     expect(broken).not.toBe(general)
     writeText(join(home, 'config/deliverables/wrong.yaml'), broken)
     const report = reportOf(await runDoctor(home, 'RAINDOWN_HOME'))
