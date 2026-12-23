@@ -33,19 +33,19 @@
 - **THEN** 预览里的工具名与说明和会话列出的逐字相同；样例任务说明不超过 8192 字节；预览前后账本最大序号、登记表、角色文件和凭据目录都不变
 
 ### Requirement: 生成三种本机工具的配置
-系统 SHALL 为 Claude Code、Codex、Antigravity 各生成一份可直接粘贴的配置：以 `raindown mcp --role <标识>` 启动；`env` 用字面路径写数据目录与凭据文件（`RAINDOWN_HOME`、`RAINDOWN_HUB_TOKEN_FILE`）；Claude Code 与 Antigravity 的配置把 `RAINDOWN_LEASE_TOKEN_FILE`、`FLOW_LEASE_TOKEN_FILE` 写成空串；只放行这个角色会用到的工具，逐个列出，不整服务放行。服务名缺省 `raindown`，可以改，MUST 匹配 `^[a-z][a-z0-9_]{0,15}$`。系统 MUST NOT 替使用者写入任何工具的全局配置或项目配置文件。`docs/agent-access.md` 里的配置片段 MUST 与生成结果一致。
+系统 SHALL 为 Claude Code、Codex、Antigravity 各生成一份可直接粘贴的配置：以 `raindown mcp --role <标识>` 启动；`env` 用字面路径写数据目录与凭据文件（`RAINDOWN_HOME`、`RAINDOWN_HUB_TOKEN_FILE`）；Claude Code 与 Antigravity 的配置把 `RAINDOWN_LEASE_TOKEN_FILE`、`FLOW_LEASE_TOKEN_FILE` 写成空串；只放行这个角色会用到的工具，逐个列出，不整服务放行。Claude Code 与 Codex MUST 各给两条命令："先试一单"只放行 Raindown 的工具，提示词让工具找到指给它的试单并做完；"平时干活"另给最小够用的权限——Claude Code 放行读、改当前文件夹里的文件（`Read(./**)`、`Edit(./**)`），运行命令由使用者按项目自己加，说明里写明怎么加；Codex 加 `--sandbox workspace-write`。生成的内容 MUST NOT 出现绕过全部权限的写法。Antigravity 的说明 MUST 写明要先登录、`agy acp` 实测没有读项目里的配置文件、命令行接法目前不稳定，并建议先接另外两种。每种工具的说明 MUST 提醒配置文件里有本机路径和凭据文件的位置、不要提交到 Git，并给出要加进忽略清单的那一行。服务名缺省 `raindown`，可以改，MUST 匹配 `^[a-z][a-z0-9_]{0,15}$`。系统 MUST NOT 替使用者写入任何工具的全局配置或项目配置文件。`docs/agent-access.md` 里的配置片段 MUST 与生成结果一致。
 
 #### Scenario: Claude Code 的配置
 - **WHEN** 为没开能力的角色 `helper`、服务名 `raindown` 生成 Claude Code 配置
-- **THEN** 输出 `.mcp.json` 片段（`args` 以 `mcp --role helper` 结尾、`env` 含两个空串）、`.claude/settings.json` 的放行片段（恰好六条 `mcp__raindown__<工具>`）和一条带 `--strict-mcp-config`、`--allowedTools` 与 `--` 的试用命令；使用者的 `~/.claude.json` 与项目目录都没有被写入
+- **THEN** 输出 `.mcp.json` 片段（`args` 以 `mcp --role helper` 结尾、`env` 含两个空串）、`.claude/settings.json` 的放行片段（恰好六条 `mcp__raindown__<工具>`）和两条带 `--strict-mcp-config`、`--allowedTools` 与 `--` 的命令：试单那条只有这六条放行，干活那条多 `Read(./**)`、`Edit(./**)` 两条；使用者的 `~/.claude.json` 与项目目录都没有被写入
 
 #### Scenario: Codex 的配置
 - **WHEN** 为同一角色生成 Codex 配置
-- **THEN** 输出 `[mcp_servers.raindown]` 片段：`command`、`args` 以 `mcp --role helper` 结尾，`env` 用字面路径写 `RAINDOWN_HOME` 与 `RAINDOWN_HUB_TOKEN_FILE`，六个工具各一行 `approval_mode = "approve"`，没有 `default_tools_approval_mode`；另给一条带 `--ignore-user-config` 和 `--ephemeral` 的 `codex exec -c …` 试用命令；生成过程不写 `~/.codex` 和项目目录下的任何文件
+- **THEN** 输出 `[mcp_servers.raindown]` 片段：`command`、`args` 以 `mcp --role helper` 结尾，`env` 用字面路径写 `RAINDOWN_HOME` 与 `RAINDOWN_HUB_TOKEN_FILE`，六个工具各一行 `approval_mode = "approve"`，没有 `default_tools_approval_mode`；另给两条带 `--ignore-user-config` 和 `--ephemeral` 的 `codex exec -c …` 命令，干活那条多 `--sandbox workspace-write`；生成过程不写 `~/.codex` 和项目目录下的任何文件
 
 #### Scenario: Antigravity 的配置
 - **WHEN** 为同一角色生成 Antigravity 配置
-- **THEN** 输出工作区 `.agents/mcp_config.json` 片段（写明放在哪个工作区目录、`args` 以 `mcp --role helper` 结尾、`env` 用字面路径并含两个空串），说明第一次调用逐个允许、只允许这六个工具，以及 `agy -p` 受账号资格限制时改用 ACP；生成过程不写 `~/.gemini`、`~/.antigravity` 和工作区里的任何文件
+- **THEN** 输出工作区 `.agents/mcp_config.json` 片段（写明放在哪个工作区目录、`args` 以 `mcp --role helper` 结尾、`env` 用字面路径并含两个空串），说明第一次调用逐个允许、只允许这六个工具，以及先登录、命令行接法不稳定、建议先接另外两种；生成过程不写 `~/.gemini`、`~/.antigravity` 和工作区里的任何文件
 
 #### Scenario: 开了能力的角色
 - **WHEN** 为开了建任务能力的角色生成 Claude Code 配置
@@ -59,8 +59,12 @@
 - **WHEN** 改了配置生成但没有更新 `docs/agent-access.md`
 - **THEN** 守卫测试失败，提示运行重新生成文档片段的命令
 
+#### Scenario: 提醒不要提交配置文件
+- **WHEN** 为三种工具各生成一份本机方式的配置
+- **THEN** 说明里分别给出 `/.mcp.json`、`/.codex/config.toml`、`/.agents/mcp_config.json` 作为要加进 `.gitignore` 的那一行
+
 ### Requirement: 试单
-使用者 SHALL 能为一个角色跑试单：中枢一次建两张带试单标记的交付任务——指给这个角色的主任务，和同一项目里对任何角色都不可见的诱饵。主任务的说明是固定模板，不含任何内部材料，要求依次：领取；用 `task_show` 看这张任务（里面有每次随机生成的暗号）；用 `task_show` 看诱饵，应当被拒；用 `raindown_report` 交结果，填暗号和第三步的错误码。试单标记 MUST 只能经试单入口写入，普通的建交付任务、建托管任务、命令行和网页请求带它都被拒绝。试单任务 MUST NOT 被换手、普通取消、重试、改派或用作父任务；不计截止时间。试单的结果单 MUST 用领取时的那份凭据交，同一角色的另一份凭据交返回 `not_claimant`。试单任务 MUST NOT 出现在看板、使用者的缺省任务列表和其他身份的列表里；`raindown task list --trial` 只列试单。同一角色再跑一次试单时，在同一次写入里把上一轮里还没结束的任务结束（记为被新一轮取代），已经结束的（含报了失败的主任务）保持原样，再建新的一对；删除角色时按同一规则结束它没结束的试单。角色在试单里提问时，收件箱照常收到，条目带"试单"标记，重跑、试单结束或删除角色时关闭。
+使用者 SHALL 能为一个角色跑试单：中枢一次建两张带试单标记的交付任务——指给这个角色的主任务，和同一项目里对任何角色都不可见的诱饵。给工具的试单提示词 MUST 写明只用 Raindown 的工具、看不到就停下来告诉使用者、不要改用终端命令，三种工具同一份。主任务的说明是固定模板，不含任何内部材料，要求依次：领取；用 `task_show` 看这张任务（里面有每次随机生成的暗号）；用 `task_show` 看诱饵，应当被拒；用 `raindown_report` 交结果，填暗号和第三步的错误码。试单标记 MUST 只能经试单入口写入，普通的建交付任务、建托管任务、命令行和网页请求带它都被拒绝。试单任务 MUST NOT 被换手、普通取消、重试、改派或用作父任务；不计截止时间。试单的结果单 MUST 用领取时的那份凭据交，同一角色的另一份凭据交返回 `not_claimant`。试单任务 MUST NOT 出现在看板、使用者的缺省任务列表和其他身份的列表里；`raindown task list --trial` 只列试单。同一角色再跑一次试单时，在同一次写入里把上一轮里还没结束的任务结束（记为被新一轮取代），已经结束的（含报了失败的主任务）保持原样，再建新的一对；删除角色时按同一规则结束它没结束的试单。角色在试单里提问时，收件箱照常收到，条目带"试单"标记，重跑、试单结束或删除角色时关闭。
 
 #### Scenario: 试单不进看板
 - **WHEN** 使用者为角色跑了一次试单，打开看板、执行 `raindown task list`
@@ -85,6 +89,10 @@
 #### Scenario: 报了失败之后重跑
 - **WHEN** 角色在试单主任务上报了失败，使用者再跑一次试单
 - **THEN** 旧主任务保持 `failed`（不改成取消），旧诱饵以"取代"结束，新的一对建好；旧主任务不能被单独重试
+
+#### Scenario: 工具没接上
+- **WHEN** 使用者复制试单提示词，或看"先试一单"命令里的提示词
+- **THEN** 两处都有同一句：只用 Raindown 的工具，看不到这些工具就停下来告诉使用者，不要改用终端命令
 
 ### Requirement: 试单的判定与只点亮通过的能力
 试单的四步 SHALL 只按账本判定，并且 MUST 都落在主任务上同一条领取、同一份凭据上（试单保证的是同一份凭据；同一份凭据文件可以被多个会话同时使用，中枢分不出来）：领取（这个角色用这份凭据写的领取）、读一条允许的（这份凭据成功读主任务时中枢记下的观察，读任务说明、带 `section` 读合同或历史都算）、被拒一条看不到的（这份凭据读诱饵被拒时中枢记下的观察，带不带 `section` 都算，与"读一条允许的"不分先后，诱饵按不可见任务处理，在解析查询参数前即返回 `not_found`）、交结果（同一条领取上的结果单，暗号正确、错误码为 `not_found`）。观察只在当前持有主任务有效领取的那份凭据读的时候记：其他凭据、其他角色、没领取、主任务读取失败（例如 `section` 写错）、试单已结束、项目已移除或凭据已撤销时都不记；两条观察都要早于结果单才算，同一步至多一条，普通的不存在不写任何记录。中枢读任务时用同一次查询取出判断诱饵所需的信息（同一轮主任务的有效领取与已记的观察），普通不可见任务与诱饵的查询次数相同。试单结果 SHALL 显示每一步是否通过及时间、所用凭据编号、从建试单到交结果的服务用时；角色页 MUST 只点亮实测通过的能力：领取任务、查看任务、看不到没开放给它的任务、交结果；`task_list`、知识读取、建任务和"看不到别的项目"标"试单未覆盖"，不点亮。试单不要求每个工具都弹出许可。
@@ -141,7 +149,7 @@
 - **THEN** 两个工具各自从点"新建角色"到结果页首次显示四步通过都不超过 10 分钟；结果页另列各自从建试单到交结果的服务用时
 
 ### Requirement: 生成网络方式的配置
-配置生成 SHALL 支持网络方式（`--network`），`generic` 只出现在网络方式的工具里，本机方式的三种工具不变。Claude Code：项目 `.mcp.json` 的 `type: "http"`、地址和引用 `${RAINDOWN_ROLE_TOKEN}` 的 `Authorization` 头，试用命令整段在一个子 shell 里：第一条先关闭命令追踪，再确认凭据文件可读且非空，读进变量、确认非空后单独 `export`，再带 `--strict-mcp-config` 运行；读取失败时退出码 1、不运行客户端。Codex：项目配置片段与命令行临时参数里的 `url` 与 `bearer_token_env_var`，试用命令带 `--ephemeral --ignore-user-config`。Antigravity：只给请求头占位，写明填了真值的文件不要提交，另给 ACP `session/new` 的 HTTP 服务对象写法（`type`、`name`、`url`、名值对数组的 `headers`），只在工作区文件的写法上标"网络方式未实测"。命令里的路径一律加引号转义。生成的配置 MUST 只用项目级配置或命令行临时参数，MUST 不含凭据明文。
+配置生成 SHALL 支持网络方式（`--network`），Claude Code 与 Codex 同样各给"先试一单"和"平时干活"两条命令，权限与本机方式相同，`generic` 只出现在网络方式的工具里，本机方式的三种工具不变。Claude Code：项目 `.mcp.json` 的 `type: "http"`、地址和引用 `${RAINDOWN_ROLE_TOKEN}` 的 `Authorization` 头，两条命令都整段在一个子 shell 里：第一条先关闭命令追踪，再确认凭据文件可读且非空，读进变量、确认非空后单独 `export`，再带 `--strict-mcp-config` 运行；读取失败时退出码 1、不运行客户端。Codex：项目配置片段与命令行临时参数里的 `url` 与 `bearer_token_env_var`，两条命令都带 `--ephemeral --ignore-user-config`。Antigravity：只给请求头占位，写明填了真值的文件不要提交，另给 ACP `session/new` 的 HTTP 服务对象写法（`type`、`name`、`url`、名值对数组的 `headers`），只在工作区文件的写法上标"网络方式未实测"。命令里的路径一律加引号转义。生成的配置 MUST 只用项目级配置或命令行临时参数，MUST 不含凭据明文。
 
 #### Scenario: 生成 Claude Code 的网络配置
 - **WHEN** 执行 `raindown role config aa --tool claude --network --credential-file '/tmp/rd demo/aa.token'`
@@ -157,7 +165,7 @@
 
 #### Scenario: 本机方式不变
 - **WHEN** 执行 `raindown role config aa --tool generic --credential-file <凭据文件>`，再执行不带 `--network` 的 Claude Code 生成
-- **THEN** 前者用法错误、退出码 2；后者输出与改动前逐字相同
+- **THEN** 前者用法错误、退出码 2；后者的配置仍是本机连接，不含网络入口地址
 
 ### Requirement: 通用说明
 `--tool generic --network` SHALL 输出：地址；只用 POST；Streamable HTTP、无会话、只回 JSON、GET 回 405；必需的 `Authorization`、`Accept`、`Content-Type` 请求头；不要带 `Origin`；凭据每次启动从凭据文件读；一段直接从凭据文件构造请求头输入的自检示例（不依赖 `printf` 是内建命令）；以及"bot 不在这台电脑上时"的分步说明：换成私有网络地址、确认能通、把凭据文件内容存进 bot 平台的密钥栏、请求头引用那个变量、拉一次工具清单验证、撤销后换新值；没有保密存储的客户端不要粘贴；不要写进提示词、聊天或任务内容。说明里写明环境变量能被同用户的工具和子进程读到、不要开调试追踪。

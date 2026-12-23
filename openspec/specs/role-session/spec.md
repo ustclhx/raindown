@@ -49,7 +49,7 @@
 - **THEN** 调用返回 `credential_missing`，不读取使用者令牌
 
 ### Requirement: 角色会话的工具
-所有角色会话 SHALL 列出且只列出六个工具：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；角色开了另外的能力时再列出同名工具：`task_create`（建交付任务）、`task_propose`（提建议）、`data_put`（往数据源写）、`data_query`（查数据源）、`kb_propose`（提知识差异）、`kb_research`（写外部调研）。名单之外的工具（含签收、退回、回复、取消、重试、换手、收件箱、知识的直接写入与删除、角色管理、建议的批准与驳回、数据源管理）MUST NOT 列出，按名调用返回 `unknown_tool`。工具名与说明 MUST 取自代码里的定义，不随角色配置变化；工具的输入模式由操作模式去掉只有使用者本人能用的字段生成（`task_create` 工具里没有 `readonly`）。角色会话的知识读取 MUST 经中枢执行，不读本地数据目录。
+所有角色会话 SHALL 列出且只列出六个工具：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；角色开了另外的能力时再列出同名工具：`task_create`（建交付任务）、`task_propose`（提建议）、`data_put`（往数据源写）、`data_query`（查数据源）、`kb_propose`（提知识差异）、`kb_research`（写外部调研）。名单之外的工具（含签收、退回、回复、取消、重试、换手、收件箱、知识的直接写入与删除、角色管理、建议的批准与驳回、数据源管理）MUST NOT 列出，按名调用返回 `unknown_tool`。工具名与说明 MUST 取自代码里的定义，不随角色配置变化；工具的输入模式 MUST 只列中枢对角色接受的参数和取值，并从操作模式或中枢解析请求用的模式派生，不另写一份（`task_create` 没有 `readonly`，`task_list` 没有 `stage`、`parent`、`pr`、`trial`，`task_show` 没有 `offset`、`limit`、`section` 只有 `history` 和 `contract`，`raindown_report` 没有 `deliverables`、`handback`、状态没有 `progress` 和 `dropped`）；直接带清单外的参数仍由中枢拒绝。角色会话的知识读取 MUST 经中枢执行，不读本地数据目录。
 
 #### Scenario: 列出工具
 - **WHEN** 一个没开任何能力的角色会话列出工具
@@ -74,6 +74,10 @@
 #### Scenario: 开了外部调研
 - **WHEN** 能读外部内容的角色能力是 `kb_research`，重开会话后列出工具
 - **THEN** 列出七个工具，多出的是 `kb_research`；按名调用 `kb_propose` 返回 `unknown_tool`
+
+#### Scenario: 清单里的参数都能用
+- **WHEN** 对每个角色能用的工具，用清单里列出的每个参数和每个可选值各做一次合法调用
+- **THEN** 中枢都接受；以后给操作加了参数而没有核对过，检查失败并写明是哪个工具的哪个参数、该怎么改
 
 ### Requirement: 领到的任务说明不超过 8 KB
 角色调用 `task_show`（不带 `section`）与 `task_claim` 得到的任务说明（`brief`）SHALL 按最终紧凑 JSON 编码（含键名、转义与元数据）的 UTF-8 字节数不超过 8192 字节，不论目标、上下文、约定和历史多大。任务说明 MUST 总是包含：任务标识与状态、领取、谁处理 / 谁交的 / 谁签收三行、怎么读全文的说明；最近一个未获回答的问题（即使它的收件箱条目已因换手关闭；B 的问题未答时显示 B，回答 B 后恢复 A）、最近的回答、最近的换手留言和退回原因有固定位置，每项的 600 字节按该项最终 JSON 编码计（必需的规范、技能与目标空间不够时每项收到 400 字节并标明），超出在完整字符处截短并标记，历史可还原原文，不依赖它们在最近几条历史里。构造时先放入包含空数组、全部标记、计数和最长那句读全文说明的合法骨架，之后每放入一段都按最终编码重量一次。目标、每条上下文、字段说明、历史条目被截短时 MUST 各自标明；约定放不下时先只保留字段名、类型和必填，仍放不下就整段省略并写明交结果前先用 `section=contract` 读全部字段与规则。完整内容 SHALL 能经 `section=contract` 与 `section=history` 读到。角色可用的 `section` 只有这两个。自动化开的分诊任务的说明另有"观察"一节（放在目标与经验之后，按剩余空间放）和单独的 `data` 字段（见 automation-rules 与 provenance），数据原文切成稳定的片、每次响应用新的随机标记包住，包裹计入 8192 字节；带外部内容而调用方没有资格时，原文换成固定提示。角色调用 `task_list` 得到精简的列表项，每项不超过 1 KB。
