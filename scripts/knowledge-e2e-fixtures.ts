@@ -265,29 +265,7 @@ export async function supervisorTokens(w: World): Promise<{ wake: string; dispat
   const wakeToken = lease.body?.data?.lease?.wake_token
   if (lease.status !== 200 || typeof wakeToken !== 'string')
     throw new Error('领唤醒没有拿到主管会话凭证')
-  // 派工令牌：节点领到的托管任务（假执行器，不会真的执行）。
-  const managed = await w.api('POST', '/v1/tasks', {
-    goal: '托管任务',
-    workspace: 'ws/sup',
-    role: 'dev',
-    executor: 'fake',
-    idempotency_key: 'kb-e2e-managed',
-  })
-  if (managed.status !== 200 && managed.status !== 201) throw new Error('建托管任务没有成功')
-  const fakeNode = await w.api('POST', '/v1/nodes', {
-    node_id: 'n-fake',
-    hostname: 'h',
-    version: '0',
-    capabilities: ['executor:fake'],
-  })
-  if (fakeNode.status !== 200) throw new Error('登记节点没有成功')
-  const fake = await w.api('POST', '/v1/leases', {
-    node_id: 'n-fake',
-    capabilities: ['executor:fake'],
-    wait_s: 0,
-  })
-  const dispatch = fake.body?.data?.lease?.dispatch_token
-  if (fake.status !== 200 || typeof dispatch !== 'string') throw new Error('领派工没有拿到派工令牌')
+  const dispatch = await dispatchToken(w, 'ws/sup')
   return { wake: wakeToken, dispatch }
 }
 
@@ -314,4 +292,44 @@ export async function call(
   } catch {}
   const headers = [...res.headers.entries()]
   return { status: res.status, body, text, headers }
+}
+
+/** 派工令牌：在 `workspace` 建一张托管任务（假执行器，不会真的执行），以本机节点领到它，取租约随附的派工令牌。 */
+export async function dispatchToken(w: World, workspace: string): Promise<string> {
+  await queueManaged(w, workspace)
+  return leaseDispatch(w)
+}
+
+/** 建一张托管任务（假执行器），排着等节点来领。 */
+export async function queueManaged(w: World, workspace: string) {
+  const managed = await w.api('POST', '/v1/tasks', {
+    goal: '托管任务',
+    workspace,
+    role: 'dev',
+    executor: 'fake',
+    idempotency_key: `kb-e2e-managed-${workspace}`,
+  })
+  if (managed.status !== 200 && managed.status !== 201) throw new Error('建托管任务没有成功')
+}
+
+/**
+ * 以本机节点（假执行器）领一张排着的托管任务，返回租约随附的派工令牌。派工令牌只在中枢内存里，
+ * 中枢重启后要重新领。
+ */
+export async function leaseDispatch(w: World): Promise<string> {
+  const reg = await w.api('POST', '/v1/nodes', {
+    node_id: 'n-fake',
+    hostname: 'h',
+    version: '0',
+    capabilities: ['executor:fake'],
+  })
+  if (reg.status !== 200) throw new Error('登记节点没有成功')
+  const fake = await w.api('POST', '/v1/leases', {
+    node_id: 'n-fake',
+    capabilities: ['executor:fake'],
+    wait_s: 0,
+  })
+  const token = fake.body?.data?.lease?.dispatch_token
+  if (fake.status !== 200 || typeof token !== 'string') throw new Error('领派工没有拿到派工令牌')
+  return token
 }
