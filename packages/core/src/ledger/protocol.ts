@@ -12,6 +12,13 @@ import {
   type InvalidBot,
 } from '../bot-archive/types.ts'
 import { botProgress } from '../bot-progress/schema.ts'
+import {
+  PROGRESS_FAILURES,
+  PROGRESS_OPTIONAL_FIELDS,
+  PROGRESS_REQUIRED_FIELDS,
+  PROGRESS_STATES,
+} from '../bot-progress/types.ts'
+import type { ProgressView } from '../bot-progress/view.ts'
 import { pinnedDeliverable } from '../deliverables/schema.ts'
 import { inboxActData, inboxActRequest, inboxListData, inboxListQuery } from '../inbox/schema.ts'
 import {
@@ -2232,6 +2239,66 @@ export const exportBotData = z
   .object({ commit: z.string(), files: z.number().int(), bytes: z.number().int() })
   .meta({ title: 'POST /v1/bots/:id/export' })
 export type ExportBotData = z.infer<typeof exportBotData>
+
+// ---------------------------------------------------------------------------
+// 平台进度（add-platform-progress D3、D5、D7）：只给本人。
+// ---------------------------------------------------------------------------
+
+const hiddenCount = z.number().int().min(0)
+export const botProgressData = z
+  .object({
+    bots: z
+      .array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          platform: z.string(),
+          last_success_at: z
+            .string()
+            .nullable()
+            .meta({ description: '最后一次完整读成的时间；null 是还没有读到过' }),
+          problem: z
+            .union([
+              z.object({
+                reason: z.enum(PROGRESS_FAILURES),
+                command: z.enum(['open', 'open_next', 'recent']),
+                field: z
+                  .enum([...PROGRESS_REQUIRED_FIELDS, ...PROGRESS_OPTIONAL_FIELDS])
+                  .exactOptional(),
+                item: z.number().int().exactOptional(),
+                status: z.string().exactOptional(),
+              }),
+              z.object({ reason: z.literal('registration_invalid') }),
+            ])
+            .nullable()
+            .meta({ description: '最近一轮没读成的原因；这时显示的是上一份' }),
+          failing_since: z.string().nullable(),
+        }),
+      )
+      .meta({ description: '登记了平台进度的 bot' }),
+    items: z.array(
+      z.object({
+        id: z.string(),
+        platform: z.string(),
+        bots: z.array(z.object({ id: z.string(), name: z.string() })),
+        title: z.string(),
+        state: z.enum(PROGRESS_STATES),
+        updated_at: z.string(),
+        closed_at: z.string().nullable().meta({ description: '中枢看到它关了的时间' }),
+        waiting_for: z.string().nullable(),
+        question: z.string().nullable(),
+        note: z.string().nullable(),
+        place: z.string().nullable(),
+        number: z.string().nullable(),
+        links: z.array(z.string()),
+        task_id: z.string().nullable().meta({ description: '关联的 Raindown 任务' }),
+      }),
+    ),
+    not_shown: z
+      .object({ needs_owner: hiddenCount, open: hiddenCount, closed: hiddenCount })
+      .meta({ description: '超过上限、没有给出的条数' }),
+  })
+  .meta({ title: 'GET /v1/bot-progress' }) satisfies z.ZodType<ProgressView>
 
 export const editRoleRequest = z
   .strictObject({
