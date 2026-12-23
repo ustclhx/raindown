@@ -147,7 +147,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 - 健康检查不需要凭据，所以所有格都是 200。
 
 <!-- 下面这张表由 bun run schemas:gen 从 packages/hub/test/guard-table.ts 生成，不要手改 -->
-共 81 个接口，其中 17 个按范围放行，守卫逐一核对 729 格。
+共 82 个接口，其中 17 个按范围放行，守卫逐一核对 738 格。
 
 | 接口 | 本人 | 降级 | 绑定 | 节点 | 唤醒 | 派工 | 角色 | 接入密钥 | 无令牌 |
 |---|---|---|---|---|---|---|---|---|---|
@@ -162,6 +162,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `hub-tokens-issue`<br>`POST /v1/hub/tokens` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `hub-tokens-list`<br>`GET /v1/hub/tokens` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `hub-tokens-revoke`<br>`POST /v1/hub/tokens/:id/revoke` | `404 not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `workspaces-create`<br>`POST /v1/workspaces` | `201` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `roles-list`<br>`GET /v1/roles` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `roles-show`<br>`GET /v1/roles/:id` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `roles-add`<br>`POST /v1/roles` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 user_only` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |

@@ -15,6 +15,7 @@ import {
 } from '../principals/load.ts'
 import { readsExternalMatches, sourceWriterProblem } from '../principals/permits.ts'
 import { fail, ok, type Result } from '../result.ts'
+import { missingWorkspaceText } from '../workspaces.ts'
 import { withWriteLock } from '../write/lock.ts'
 import {
   inspectSourcesDir,
@@ -129,7 +130,7 @@ async function prepare(
   if (!parsed.success) return invalidFile(id, issuesToProblems(parsed.error.issues, value))
   const file = parsed.data
   if (!(await workspaceRefs(home)).includes(file.workspace)) {
-    return invalidFile(id, [{ path: 'workspace', message: `项目 ${file.workspace} 不存在` }])
+    return invalidFile(id, [{ path: 'workspace', message: missingWorkspaceText(file.workspace) }])
   }
   const problems: SourceProblem[] = []
   for (const [i, writer] of (file.writers ?? []).entries()) {

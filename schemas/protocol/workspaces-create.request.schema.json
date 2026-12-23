@@ -1,0 +1,43 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/workspaces-create.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "maxLength": 200,
+      "description": "项目标识：小写字母、数字或连字符，建好后不能改"
+    },
+    "name": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "名称"
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 4000,
+      "description": "一句话说明"
+    },
+    "kind": {
+      "description": "product（产品，缺省）或 function（职能）",
+      "type": "string",
+      "maxLength": 40
+    },
+    "repos": {
+      "description": "仓库在这台电脑上的完整路径；产品至少一个",
+      "maxItems": 200,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 4096
+      }
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "description"
+  ],
+  "additionalProperties": false,
+  "title": "POST /v1/workspaces 请求体"
+}

@@ -71,7 +71,7 @@ import {
   taskShowOp,
   taskUnsubscribeOp,
 } from './tasks.ts'
-import { resourceTransferOp, wsBriefOp, wsListOp, wsResourcesOp } from './workspace.ts'
+import { resourceTransferOp, wsBriefOp, wsCreateOp, wsListOp, wsResourcesOp } from './workspace.ts'
 
 export * from './binding.ts'
 export * from './brief.ts'
@@ -125,6 +125,7 @@ export const operations = [
   kbResearchAddOp,
   kbResearchRemoveOp,
   wsListOp,
+  wsCreateOp,
   wsResourcesOp,
   resourceTransferOp,
   wsBriefOp,

@@ -21,6 +21,49 @@ function valueAt(data: unknown, path: readonly PropertyKey[]): unknown {
   return cur
 }
 
+const TYPE_TEXT: Readonly<Record<string, string>> = {
+  string: '文字',
+  number: '数字',
+  int: '整数',
+  boolean: ' true 或 false',
+  array: '列表（每行一项，以 "- " 开头）',
+  object: '一组设置（每行一个"名字: 值"）',
+  record: '一组设置（每行一个"名字: 值"）',
+}
+
+/** 中文说明；模式里自己写了中文的照原样给出，zod 的英文原文不出现在说明里。 */
+function issueDetail(issue: z.core.$ZodIssue): string {
+  if (/[\u4e00-\u9fff]/.test(issue.message)) return issue.message
+  switch (issue.code) {
+    case 'invalid_type':
+      return `类型错误，应为${TYPE_TEXT[issue.expected] ?? ` ${issue.expected}`}`
+    case 'invalid_value':
+      return `取值无效，应为 ${issue.values.map((v) => JSON.stringify(v)).join(' | ')}`
+    case 'too_small':
+      return issue.origin === 'string'
+        ? issue.minimum === 1
+          ? '不能留空'
+          : `不能少于 ${issue.minimum} 个字`
+        : issue.origin === 'array'
+          ? `至少要有 ${issue.minimum} 项`
+          : issue.inclusive === false
+            ? `要大于 ${issue.minimum}`
+            : `不能小于 ${issue.minimum}`
+    case 'too_big':
+      return issue.origin === 'string'
+        ? `不能超过 ${issue.maximum} 个字`
+        : issue.origin === 'array'
+          ? `最多 ${issue.maximum} 项`
+          : issue.inclusive === false
+            ? `要小于 ${issue.maximum}`
+            : `不能大于 ${issue.maximum}`
+    case 'unrecognized_keys':
+      return `有不认识的设置项 ${issue.keys.join('、')}，请删掉或改对名字`
+    default:
+      return '写法不对'
+  }
+}
+
 /** 把 zod 的 issue 转成带文件与字段名的中文问题描述。 */
 export function formatZodIssues(
   issues: readonly z.core.$ZodIssue[],
@@ -34,12 +77,7 @@ export function formatZodIssues(
     if (issue.code === 'invalid_type' && valueAt(data, issue.path) === undefined) {
       return { ...withField, code: 'missing_field', message: `缺少必填字段 ${field}` }
     }
-    const detail =
-      issue.code === 'invalid_type'
-        ? `类型错误，应为 ${issue.expected}`
-        : issue.code === 'invalid_value'
-          ? `取值无效，应为 ${issue.values.map((v) => JSON.stringify(v)).join(' | ')}`
-          : issue.message
+    const detail = issueDetail(issue)
     return {
       ...withField,
       code: 'invalid_field',

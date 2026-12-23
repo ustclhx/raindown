@@ -9,6 +9,7 @@ import { git, gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
 import { redactSecrets } from '../ledger/redact.ts'
 import { fail, ok, type Result } from '../result.ts'
+import { missingWorkspaceText } from '../workspaces.ts'
 import { withWriteLock } from '../write/lock.ts'
 import { principalFile } from './file.ts'
 import {
@@ -228,7 +229,7 @@ async function prepare(
   const refs = await workspaceRefs(home)
   const missing = parsed.data.workspaces.filter((ref) => !refs.includes(ref))
   if (missing.length > 0) {
-    return fail('failure', 'unknown_workspace', `项目不存在：${missing.join('、')}`, {
+    return fail('failure', 'unknown_workspace', missingWorkspaceText(missing.join('、')), {
       workspaces: missing,
     })
   }

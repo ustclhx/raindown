@@ -119,6 +119,7 @@ import { createUiApp, createUiLoginCodeRoutes } from '../ui/app.tsx'
 import { createUiSessions } from '../ui/sessions.ts'
 import { createWakeService, type WakeService } from '../wake/service.ts'
 import { createWorkerReportRoutes } from '../worker-report/routes.ts'
+import { createWorkspaceRoutes, workspaceCreator } from '../workspaces/index.ts'
 import { systemClock } from './clock.ts'
 import { createTaskTokenAuthority } from './lease-tokens.ts'
 import { consoleLogger } from './maintenance.ts'
@@ -613,6 +614,14 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
           configSync?.sync()
         },
       })
+      // 新建项目（add-workspace-create）：接口与网页共用同一个写入口。
+      const createProject = workspaceCreator({
+        home: options.home,
+        tokens,
+        onWritten: () => {
+          configSync?.sync()
+        },
+      })
       // 建议（add-observations-and-triage D13）：接口与网页建议页共用同一个服务。
       const suggestions = createSuggestionService({
         ledger,
@@ -639,6 +648,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
           }),
         },
         { path: '/', app: createPrincipalRoutes(principals, trials) },
+        { path: '/', app: createWorkspaceRoutes(createProject) },
         // 建议（add-observations-and-triage 第 6 节）：批准走同一个交付服务建任务。
         {
           path: '/',
@@ -725,6 +735,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
             // 上传走收数据口同一段写入与判定。
             sources: {
               sources,
+              createProject,
               store: activeObservations,
               stopping: () => stopping,
               prepareWrite: async () => {

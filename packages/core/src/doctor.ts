@@ -1212,7 +1212,7 @@ async function checkWorkspaces(home: string, roles?: Role[]): Promise<DoctorChec
     id: `workspaces.config.${issue.file}.${issue.field ?? ''}`,
     ok: false,
     message: `${issue.file}${issue.field ? `：${issue.field}` : ''}：${issue.message}`,
-    hint: '修正 workspace 配置后重新运行 raindown doctor；有问题的文件不会被加载',
+    hint: '按上面的说明改好这个项目文件，再运行 raindown doctor；改好之前这个项目不能用',
   }))
   for (const issue of loaded.data.warnings) {
     checks.push({

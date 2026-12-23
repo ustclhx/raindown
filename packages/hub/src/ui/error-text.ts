@@ -65,6 +65,13 @@ const BY_CODE: Record<string, (e: ErrorLike) => string> = {
     '这次没有保存：角色设置没能记录进数据目录的变更记录，已经恢复成原来的样子。请检查数据目录的状态后再试。',
   unknown_workspace: () =>
     '所选的项目不存在或已被移除，这次没有生效。请刷新页面，重新选择项目后再试。',
+  workspace_exists: () =>
+    '已经有一个同样标识的项目了，这次没有新建。请换一个标识，或到项目列表里打开已有的那个。',
+  invalid_workspace: () => '有几项没填对，项目还没有建。请按下面的红字改好后再试。',
+  workspace_file_staged: () =>
+    '数据目录里这个项目的文件有改动还没提交，这次没有新建。请先提交或还原那处改动，再回来新建。',
+  workspace_write_failed: () =>
+    '项目没能写进数据目录，这次没有新建。请检查磁盘空间和数据目录能不能写入，然后再试。',
   // 监测与分诊（add-observations-and-triage D17）。只会回给角色的几个码见 ROLE_ONLY_CODES。
   invalid_data_source: (e) => {
     const n = (e.details as { problems?: unknown[] } | undefined)?.problems?.length

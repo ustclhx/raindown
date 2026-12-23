@@ -37,6 +37,8 @@ export const COMMAND_ACTION_MAPPINGS: readonly CommandActionMapping[] = [
   // 本人写、删外部调研（D3、D15）：角色写外部调研走 kb_research 工具，按能力与范围判，不经这里。
   { prefix: ['raindown', 'kb', 'research', 'add'], action: 'kb.write' },
   { prefix: ['raindown', 'kb', 'research', 'remove'], action: 'kb.write' },
+  // 新建项目（add-workspace-create）：ws list、resources、brief 只读，不算。
+  { prefix: ['raindown', 'ws', 'create'], action: 'workspace.manage' },
   // 角色管理（add-role-claims D18）：建、改、删角色，签发、撤销凭据，跑试单，试一次叫醒。list、show、config 不算。
   { prefix: ['raindown', 'role', 'add'], action: 'role.manage' },
   { prefix: ['raindown', 'role', 'edit'], action: 'role.manage' },
@@ -117,6 +119,8 @@ export const RAINDOWN_TOOL_ACTIONS: Readonly<Record<string, string>> = {
   kb_remove: 'kb.write',
   kb_research_add: 'kb.write',
   kb_research_remove: 'kb.write',
+  // 新建项目（add-workspace-create）：本人专用、不生成工具，识别给托管执行器的预检用。
+  ws_create: 'workspace.manage',
   // 角色管理（add-role-claims D18）：都是本人专用、不生成工具，识别给托管执行器的预检用。
   role_add: 'role.manage',
   role_edit: 'role.manage',

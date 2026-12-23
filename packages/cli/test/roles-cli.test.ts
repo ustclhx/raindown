@@ -813,3 +813,49 @@ describe('raindown role config（D14）', () => {
     expect(unknownTool.code).toBe(2)
   }, 30_000)
 })
+
+describe('raindown ws create（add-workspace-create）', () => {
+  test('本人建好后 role add 能用它；写错逐项说明；AI 身份被拒；role add 指向新命令', async () => {
+    const { home } = await setup()
+    const repo = join(home, '..', 'shop')
+    mkdirSync(repo)
+    const nowhere = await cli(
+      ...['role', 'add', 'clerk', '--name', '店员', '--kind', 'human', '--workspace', 'ws/shop'],
+    )
+    expect(nowhere.doc.error.code).toBe('unknown_workspace')
+    expect(nowhere.doc.error.message).toContain('raindown ws create')
+    const args = ['ws', 'create', 'shop', '--name', '小店', '--description', '卖东西']
+    const file = join(raindownPaths(home).workspaces, 'shop.yaml')
+    const bad = await cli(...args, '--repo', 'work/shop')
+    expect([bad.code, bad.doc.error.code]).toEqual([1, 'invalid_workspace'])
+    expect(bad.doc.error.message).toContain('仓库路径：“work/shop” 不是完整路径')
+    const agent = await cli(...args, '--repo', repo, '--actor', 'codex')
+    expect([agent.code, agent.doc.error.code]).toEqual([1, 'user_only'])
+    expect(existsSync(file)).toBe(false)
+    const human = await runCli([...args, '--repo', repo], commands)
+    expect(human.exitCode).toBe(0)
+    expect(human.stdout).toContain('已建好项目：小店（ws/shop）')
+    expect(human.stdout).not.toContain('supervisor')
+    expect(existsSync(file)).toBe(true)
+    const added = await cli(
+      ...['role', 'add', 'clerk', '--name', '店员', '--kind', 'human', '--workspace', 'ws/shop'],
+    )
+    expect(added.code).toBe(0)
+    // 中枢没开时与 role add 一样：说明连不上，不写文件。
+    await hub?.stop()
+    hub = undefined
+    const off = await cli(
+      'ws',
+      'create',
+      'later',
+      '--name',
+      '以后',
+      '--description',
+      'x',
+      '--kind',
+      'function',
+    )
+    expect(off.doc.error.code).toBe('hub_unavailable')
+    expect(existsSync(join(raindownPaths(home).workspaces, 'later.yaml'))).toBe(false)
+  }, 30_000)
+})

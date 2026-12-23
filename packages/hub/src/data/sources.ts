@@ -6,6 +6,7 @@ import {
   fail,
   type HubTokenView,
   listSources,
+  missingWorkspaceText,
   ok,
   type PermitRole,
   type Principal,
@@ -198,7 +199,7 @@ export function createSourceService(deps: SourceServiceDeps): SourceService {
     async list(reader, workspace) {
       if (reader.kind === 'user' && workspace !== undefined) {
         if (!(await workspaceRefs(home)).includes(workspace)) {
-          return fail('failure', 'unknown_workspace', `项目不存在：${workspace}`)
+          return fail('failure', 'unknown_workspace', missingWorkspaceText(workspace))
         }
       }
       const { entries } = await listSources(home)
