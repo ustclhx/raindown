@@ -3,6 +3,12 @@
 本文记录变更 ③（add-m1-inbox）在真实环境上线的步骤（任务 7.1）和端到端验证结果（任务 7.2）。
 渠道的安全边界见 `docs/telegram.md`，密钥命令见 `docs/secrets.md`，身份与接口见 `docs/hub-auth.md`。
 
+## 结果单等你签收时，这里没有提醒
+
+交付任务交了结果单、等你签收时，**不进收件箱，也不推送**。到看板的"等你"一组里看，点"去处理"签收或退回。日报的"现在在等你"一行会写"等你验收几个"，但单凭这一条不会提醒你。
+
+会进收件箱的是需要你先处理、任务才能往下走的几种：提问、卡住、领取到期、通知后没人来领。
+
 ## 任务重试通知
 
 任务重试由事件驱动：用户或 supervisor 重试符合条件的 blocked 或 failed 任务时，中枢根据已提交的重试事件生成
@@ -75,7 +81,7 @@ levels:
 
 按顺序执行，全部在用户本人的终端里完成；AI 不参与读取或输入密钥。
 
-1. 安装依赖：`brew install sops age gitleaks`。
+1. 先照 [安装说明](install.md) 装好 Raindown 和常驻服务，包括其中的 sops 和 age。
 2. 初始化密钥：`raindown secrets init`。生成 `~/.config/sops/age/keys.txt`（0600）以及 config 仓库里的
    `.sops.yaml`、`secrets.sops.yaml`。
 3. **立即离线备份** `~/.config/sops/age/keys.txt`（纸质或密码管理器）。丢失后已有密文无法恢复。

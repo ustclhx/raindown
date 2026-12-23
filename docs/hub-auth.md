@@ -18,7 +18,7 @@
 "能读外部内容"，没写按否），接入密钥另有 `source`（签发时数据源的标识、项目与来源）。一条记录只能是这三种之一。
 接入密钥的明文和角色凭据一样，另存在 `state/credentials/<编号>.token`。
 登记表不存 token 明文；普通 token 的明文只在签发时输出一次。
-角色凭据的明文也只在签发时由中枢返回一次，并保存在数据目录的凭据文件 `state/credentials/<编号>.token`（文件 0600、目录 0700）里；命令行只显示编号和路径。本机角色会话只配这个文件的路径。网络方式每次请求都在 `Authorization: Bearer …` 里带凭据：Claude Code 和 Codex 的试用命令从凭据文件读入环境变量，其他工具按各自的说明配置；把凭据填进配置文件后，那个文件里就有明文，不要提交。别的电脑上的 bot 请用平台的密钥栏，平台、有权限的程序和解密转发的一方都可能接触到凭据。
+角色凭据的明文也只在签发时由中枢返回一次，并保存在数据目录的凭据文件 `state/credentials/<编号>.token`（文件 0600、目录 0700）里；命令行只显示编号和路径。本机角色会话只配这个文件的路径。网络方式每次请求都在 `Authorization: Bearer …` 里带凭据：Claude Code 和 Codex 的两条命令（“先试一单”和“平时干活”）从凭据文件读入环境变量，其他工具按各自的说明配置；把凭据填进配置文件后，那个文件里就有明文，不要提交。别的电脑上的 bot 请用平台的密钥栏，平台、有权限的程序和解密转发的一方都可能接触到凭据。
 
 - 文件损坏时中枢拒绝启动（`invalid_hub_tokens`），不会静默清空记录。下面几种记录也按损坏处理：
   角色凭据的身份与所属角色不一致、代交标记与类别不一致；**没有角色字段、身份却是 `role:…`
@@ -652,7 +652,7 @@ worker 只持有本次派工的令牌（`run/tasks/<任务>/dispatch-tokens/<租
 | native（Codex permissions profile） | Codex `workspace-write`、`read-only`（codex-orca、codex-exec） | 沙箱内执行的命令：raindown-home 整体、私钥目录、用户 `~/.codex`、执行器的 CODEX_HOME 等拒绝读取，只放行本任务派工令牌；写入沿用 Codex 沙箱（`.git` hooks、config 收回只读） | Codex 进程本身及其内置工具、MCP 服务器；经审批越出沙箱的命令（批准即解除该命令的隔离，这类授权一律交给用户，supervisor 不代批） |
 | none | claude-sdk bash 沙箱开启、supervisor 唤醒会话、pr-merge（节点内执行） | — | 同“隔离前” |
 
-细节见 [executors.md「外层 seatbelt 施加」](executors.md#外层-seatbelt-施加worker-credential-isolation-414) 与其中的「`native`」。
+细节见 [executors.md「外层 seatbelt 施加」](executors.md#外层-seatbelt-施加worker-credential-isolation-4144) 与其中的「`native`」。
 执行配置可用 `isolation: required` 要求隔离，不满足时不启动 harness；升级与回滚见 [executors.md「升级到隔离」](executors.md#升级到隔离worker-credential-isolation-62)
 与 [「回滚隔离」](executors.md#回滚隔离worker-credential-isolation-62)。
 

@@ -24,22 +24,11 @@
 
 ## 建一个角色并接上工具
 
-网页的"角色"页（地址是 `/ui/roles`）可以建角色、签发凭据、生成配置和跑试单，具体界面以页面为准。命令行也能做同样的事，下面用命令行讲清每一步在做什么：
+第一次接工具，按[安装说明第 7 至 9 步](install.md#7-接一个工具)建角色、签发凭据、生成配置、试单和签收。下面说明不同工具的权限和其他接法。
 
-```sh
-raindown role add helper-a --name 评审助手 --kind human --workspace ws/demo
-raindown role credential issue helper-a --note "给 Claude Code 用"
-raindown role config helper-a --tool claude --credential-file <上一步给出的凭据文件路径>
-raindown role trial start helper-a
-```
+Claude Code 和 Codex 各有两条命令，都不改工具的全局配置：
 
-四步依次是：建角色、签发凭据、生成接入配置、试单。
-
-备注是可选的，有空格要加引号。**第 3 步只输出文字，不写任何文件。** 它给出的配置要你自己放进工具的**项目目录**里（Claude Code 的 `.mcp.json` 和 `.claude/settings.json`、Codex 的 `.codex/config.toml`、Antigravity 的 `.agents/mcp_config.json`），Antigravity 只给配置，没有可以直接运行的命令。
-
-Claude Code 和 Codex 另外各有两条命令，都不改工具的全局配置：
-
-- **先试一单**：用来确认接对了，命令只额外放行 Raindown 的工具，不额外授予改文件的权限。先运行上面第 4 步建好试单，再运行它。
+- **先试一单**：用来确认接对了，命令只额外放行 Raindown 的工具，不额外授予改文件的权限。先按[试单说明](#试单)建好试单，再运行它。
 - **平时干活**：试单通过后用这条，它会领一张任务、在当前项目里做完、交结果单。
   - Claude Code “平时干活”多放行 `Read(./**)` 和 `Edit(./**)`，可以读、改和新建当前文件夹里的文件。两条命令都保留你已有的权限设置，默认允许的查看操作也能用。这里没有额外放行运行命令。要跑测试，先确认项目的测试脚本可信，再在 `--allowedTools` 的引号末尾加 `,Bash(npm test)`。脚本可能改动项目外的文件。不要只写 `Bash`，那会放行全部命令。
   - Codex 试单默认只能读文件，也能运行只读命令。“平时干活”多了 `--sandbox workspace-write`，能改当前文件夹和系统临时文件夹里的普通文件，也能运行命令，默认不能联网。Git 的 `.git` 目录通常只读，暂存或提交可能失败。遇到这种情况，请检查改动后自己提交。
@@ -62,9 +51,9 @@ Claude Code 的两条命令要在放有 `.mcp.json` 的项目里运行；Codex �
 
 **不要把配置写进工具的全局配置**（如 `~/.claude.json`、`~/.codex/config.toml`）：全局配置会让这个工具在所有项目里都带着这个角色的凭据。三种工具的写法和实测记录见 [agent-access.md](agent-access.md)。
 
-**不在这台电脑上起进程的 bot**（自己常驻的程序、托管在别处的 agent）改用**网络入口**：第 3 步加 `--network`（`--tool claude|codex|agy|generic`，`generic` 是给其他 bot 的通用说明），工具经中枢的 `/v1/mcp` 地址连接，每次请求在请求头里带上这份凭据。网络入口和中枢同一个端口、**只在这台电脑上能连**；bot 在别的电脑上时，按 [private-network.md](private-network.md) 在你自己的私有网络里转发，不要发布到公网。
+**不在这台电脑上起进程的 bot**（自己常驻的程序、托管在别处的 agent）改用**网络入口**：在 `raindown role config` 命令里加 `--network`（`--tool claude|codex|agy|generic`，`generic` 是给其他 bot 的通用说明），工具经中枢的 `/v1/mcp` 地址连接，每次请求在请求头里带上这份凭据。网络入口和中枢同一个端口、**只在这台电脑上能连**；bot 在别的电脑上时，按 [private-network.md](private-network.md) 在你自己的私有网络里转发，不要发布到公网。
 
-接好之后，工具里会出现六个固定的工具：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；开了哪项能力就多一个同名工具：`task_create`、`task_propose`、`data_put`、`data_query`、`kb_propose`、`kb_research`。前几个的用途见 [delivery-tasks.md](delivery-tasks.md)，`task_propose` 见 [suggestions.md](suggestions.md)，`data_put`、`data_query` 见 [data-sources.md](data-sources.md)，`kb_propose`、`kb_research` 见 [knowledge.md](knowledge.md)。
+写 bot 时，以该角色实际看到的工具清单为准。`task_list` 不接受本人才可用的 `stage`、`parent`、`pr`、`trial`。接好之后，工具里会出现六个固定的工具：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；开了哪项能力就多一个同名工具：`task_create`、`task_propose`、`data_put`、`data_query`、`kb_propose`、`kb_research`。前几个的用途见 [delivery-tasks.md](delivery-tasks.md)，`task_propose` 见 [suggestions.md](suggestions.md)，`data_put`、`data_query` 见 [data-sources.md](data-sources.md)，`kb_propose`、`kb_research` 见 [knowledge.md](knowledge.md)。
 
 **收回能力立即生效，重开会话才会更新工具清单。** 本机工具的工具清单只在会话启动时定一次：你在角色页新开了建任务，已经打开的会话里不会多出这个工具；反过来收回能力，旧会话里这个工具还在，但中枢会拒绝它。经网络入口连接的 bot 每次拉工具清单都按当时的能力给出。项目范围不受这个限制，改了立即生效。
 
@@ -111,7 +100,7 @@ raindown role credential revoke <凭据编号>
 
 ## 试单
 
-试单用来确认一个工具接对了：中枢给这个角色建一张**试单任务**，还建一张它不该看到的**对照任务**，然后给你一段话，让你原样复制给接好的工具；用 Claude Code 或 Codex 时，直接运行“先试一单”那条命令也行。这段话要求工具只用 Raindown 的工具，看不到就停下来告诉你，不改用终端命令。工具要做四步：
+试单用来确认一个工具接对了。在角色页点“跑试单”，或运行 `raindown role trial start helper-a`（`helper-a` 换成你的角色标识，本页下同）。中枢会给这个角色建一张**试单任务**，还建一张它不该看到的**对照任务**，然后给你一段话，让你原样复制给接好的工具；用 Claude Code 或 Codex 时，直接运行“先试一单”那条命令也行。这段话要求工具只用 Raindown 的工具，看不到就停下来告诉你，不改用终端命令。工具要做四步：
 
 1. 领取试单任务；
 2. 查看这张任务，从里面读到一个暗号；
