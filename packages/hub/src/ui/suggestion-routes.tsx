@@ -24,6 +24,7 @@ import {
   assigneeOfChoice,
   choiceOfAssignee,
   fingerprintOf,
+  isTaskSuggestion,
   type SuggestionService,
   TOUCH_TEXT,
 } from '../suggestions/service.ts'
@@ -194,8 +195,9 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
         message: '选择无效，请回到看板重新打开建议。',
         problems: [],
       })
-    const record = deps.ledger.getSuggestion(id)
-    if (!record) return notFound(c)
+    const found = deps.ledger.getSuggestion(id)
+    if (!found) return notFound(c)
+    const record = found
     const { all, names, valid, titles } = await lookups()
     // 本人看详情：先按这一组合取；组合不成立时再按缺省取一次，照常显示全文。
     let shown = await deps.suggestions.show({ kind: 'user' }, id, query)
@@ -211,6 +213,16 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       })
     }
     const d = shown.data
+    // 知识修改（add-reviewed-knowledge D5）：网页审阅页留给后续；这里不显示可编辑的正文，只指向命令行。
+    if (d.content.kind === 'kb_diff' || !isTaskSuggestion(record)) {
+      return messagePage(c, status === 200 ? 200 : status, '知识修改', {
+        code: extra.error?.code ?? 'kb_diff',
+        message:
+          extra.error?.message ??
+          `这是一份知识修改，网页上还不能审阅。请在命令行运行 raindown suggestion show ${id} 查看完整差异，再批准或驳回。`,
+        problems: [],
+      })
+    }
     const content = d.content
     // 本人选的组合不成立时，退回去取的是缺省组合：它的指纹不能当成这一组合的给出去。
     let cand = problem === null ? d.candidate : undefined
@@ -330,7 +342,8 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       target: content.target ?? null,
       from_task: content.from_task ?? null,
       replaces: content.replaces ?? null,
-      effect: d.effect ? { task: d.effect.task, readonly: d.effect.readonly } : null,
+      effect:
+        d.effect?.kind === 'task' ? { task: d.effect.task, readonly: d.effect.readonly } : null,
       superseded_by: record.superseded_by,
       choice,
       // 能批、也没改过选择时"换一种建法"收起；不能批、刚按新选择重新看过或批准时变了，就展开。
@@ -377,7 +390,9 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
 
   write('/suggestions/:id/approve', async (c, form) => {
     const id = c.req.param('id') ?? ''
-    if (!deps.ledger.getSuggestion(id)) return notFound(c)
+    const record = deps.ledger.getSuggestion(id)
+    if (!record) return notFound(c)
+    if (record.payload.kind === 'kb_diff') return render(c, id, {}, 200)
     const assignee = formValue(form, 'assignee') ?? 'none'
     const deliverable = formValue(form, 'deliverable') ?? ''
     const readonly = formValue(form, 'readonly') === 'true'
@@ -427,7 +442,10 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     })
     if (r.ok) {
       await deps.settle?.()
-      return c.redirect(taskHref(r.data.effect.task), 303)
+      return c.redirect(
+        r.data.effect.kind === 'task' ? taskHref(r.data.effect.task) : suggestionHref(id),
+        303,
+      )
     }
     const code = r.error.code
     // 页面所见的组合已经不成立，或指纹对不上：都是"打开页面之后变了"（D13）。
@@ -479,7 +497,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       })
     }
     const reason = (formValue(form, 'reason') ?? '').trim()
-    const r = deps.suggestions.reject(id, reason ? { reason } : {})
+    const r = await deps.suggestions.reject(id, reason ? { reason } : {})
     if (r.ok) {
       await deps.settle?.()
       return c.redirect(suggestionHref(id), 303)

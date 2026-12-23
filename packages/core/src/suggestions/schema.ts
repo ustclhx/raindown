@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { deliverableName } from '../deliverables/schema.ts'
 import { canonicalJson } from '../deliverables/version.ts'
+import { classifyEntryId, TRUSTED_TIERS, type TrustedTier, tierOf } from '../kb/paths.ts'
+import { FILE_MAX_BYTES } from '../kb/schema.ts'
 import { taskId } from '../ledger/common.ts'
 import { DELIVERY_GOAL_MAX } from '../ledger/task.ts'
 import { type PrincipalKind, principalId } from '../principals/types.ts'
@@ -14,10 +16,11 @@ import { suggestionId } from './id.ts'
  *
  * 共用的部分（编号、`by`、`workspace`、`why`、`provenance`、`digest`、`replaces`、四种事件外层、
  * 只有本人能批、指纹与 `suggestion_changed`、上限）对以后加的 `kind` 同样适用；内容、批准的效果、
- * 指纹里的版本信息按 `kind` 各自定义。本变更只有 `kind: task`。
+ * 指纹里的版本信息按 `kind` 各自定义：`kind: task`（要做的一件事）与 `kind: kb_diff`（一份知识差异，
+ * add-reviewed-knowledge D5）。
  *
- * **只能加成员**：下一个变更在 `SUGGESTION_CONTENTS`、`SUGGESTION_EFFECTS`、`FINGERPRINT_PARTS` 里
- * 各加一个 `kb_diff` 分支，不改 `task` 分支和外层字段。`core/test/shared-contracts.test.ts` 守着这一点。
+ * **只能加成员**：`kb_diff` 在 `SUGGESTION_CONTENTS`、`SUGGESTION_EFFECTS`、`FINGERPRINT_PARTS` 里各加了一项，
+ * 没改 `task` 分支和外层字段。`core/test/shared-contracts.test.ts` 守着这一点。
  */
 
 export { SUGGESTION_ID_RE, suggestionId } from './id.ts'
@@ -55,6 +58,70 @@ export const taskSuggestionContent = z
   })
   .meta({ description: '要做的一件事' })
 
+/** 知识差异能改的三级（D5）：规范、内部知识、技能；外部调研不经差异。 */
+export const KB_DIFF_TIERS = TRUSTED_TIERS
+export type KbDiffTier = TrustedTier
+
+/** 知识差异的 `touches`（单元素）：规范 `[spec]`、技能 `[skill]`、内部知识 `[other]`（D5）。 */
+export const KB_DIFF_TOUCH = {
+  norm: 'spec',
+  internal: 'other',
+  skill: 'skill',
+} as const satisfies Record<KbDiffTier, SuggestionTouch>
+
+/** 差异全文的上限等于这一级的文件上限（规范 4 KiB，其余 64 KiB），按 UTF-8 字节算。 */
+export const KB_DIFF_AFTER_MAX_BYTES = {
+  norm: FILE_MAX_BYTES.norm,
+  internal: FILE_MAX_BYTES.internal,
+  skill: FILE_MAX_BYTES.skill,
+} as const satisfies Record<KbDiffTier, number>
+
+/** 差异的目标：规范、内部知识或技能里一个文件的条目标识，≤200 字符；外部调研与旧格式不是。 */
+export const kbDiffPath = z
+  .string()
+  .max(SUGGESTION_TARGET_MAX)
+  .refine(
+    (id) => {
+      const p = classifyEntryId(id)
+      return p !== null && tierOf(p) !== 'research'
+    },
+    { message: '要写成规范、内部知识或技能里一个文件的条目标识' },
+  )
+  .meta({
+    description:
+      '条目标识：norms/<名>、internal/<名>、skills/<名>（SKILL.md）或 skills/<名>/<文件>',
+  })
+
+const utf8Length = (text: string) => Buffer.byteLength(text, 'utf8')
+const sha256Of = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
+
+/** `kind: kb_diff` 的内容：把一个文件从基线改成这份全文（一份差异只改一个文件，D5）。 */
+export const kbDiffSuggestionContent = z
+  .strictObject({
+    tier: z.enum(KB_DIFF_TIERS).meta({ description: '目标级：norm、internal、skill' }),
+    path: kbDiffPath,
+    base: sha256Hex
+      .nullable()
+      .meta({ description: '提出时当前提交里这份文件内容的 sha256；新建为 null' }),
+    after: z.string().meta({ description: '新全文（已清洗）；上限等于这一级的文件上限' }),
+    after_digest: sha256Hex.meta({ description: 'after 的 UTF-8 字节 sha256' }),
+  })
+  .superRefine((d, ctx) => {
+    const p = classifyEntryId(d.path)
+    if (p !== null && tierOf(p) !== d.tier) {
+      ctx.addIssue({ code: 'custom', path: ['tier'], message: 'tier 要与目标所在的级一致' })
+    }
+    const max = KB_DIFF_AFTER_MAX_BYTES[d.tier]
+    if (utf8Length(d.after) > max) {
+      ctx.addIssue({ code: 'custom', path: ['after'], message: `全文不超过 ${max} 字节` })
+    }
+    if (sha256Of(d.after) !== d.after_digest) {
+      ctx.addIssue({ code: 'custom', path: ['after_digest'], message: 'after_digest 与全文不符' })
+    }
+  })
+  .meta({ description: '一份知识差异：把一个文件从基线改成这份全文' })
+export type KbDiffContent = z.infer<typeof kbDiffSuggestionContent>
+
 /** 建议的公共外层（提、看、批对所有 kind 都一样）。 */
 export const suggestionCommonShape = {
   id: suggestionId,
@@ -81,13 +148,33 @@ export const suggestionCommonShape = {
   digest: sha256Hex.meta({ description: '按入账的最终内容算的摘要（suggestionDigest）' }),
 }
 
-/** 每种 kind 的创建载荷；下一个变更只在这里加一项。 */
+/** 每种 kind 的创建载荷；加 kind 只在这里加一项。 */
 export const SUGGESTION_CONTENTS = [
   z.strictObject({
     ...suggestionCommonShape,
     kind: z.literal('task'),
     task: taskSuggestionContent,
   }),
+  z
+    .strictObject({
+      ...suggestionCommonShape,
+      kind: z.literal('kb_diff'),
+      kb_diff: kbDiffSuggestionContent,
+    })
+    .superRefine((s, ctx) => {
+      // 中枢填：`touches` 是按级的单元素数组，`target` 是目标路径（D5）。
+      const touch = KB_DIFF_TOUCH[s.kb_diff.tier]
+      if (s.touches.length !== 1 || s.touches[0] !== touch) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['touches'],
+          message: `知识差异的 touches 是 [${touch}]`,
+        })
+      }
+      if (s.target !== s.kb_diff.path) {
+        ctx.addIssue({ code: 'custom', path: ['target'], message: '知识差异的 target 是目标路径' })
+      }
+    }),
 ] as const
 
 /** `suggestion.created` 的载荷：按 `kind` 区分，本变更没定义的 kind 一律拒绝。 */
@@ -105,6 +192,15 @@ export const SUGGESTION_EFFECTS = [
     kind: z.literal('task'),
     task: taskId.meta({ description: '批准时同批建出的任务' }),
     readonly: z.boolean().meta({ description: '建出的任务是否只读' }),
+  }),
+  z.strictObject({
+    kind: z.literal('kb_diff'),
+    path: kbDiffPath,
+    commit: z
+      .string()
+      .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, '应为提交号')
+      .meta({ description: '写进 brain 的那次提交（带批准标记行）' }),
+    after_digest: sha256Hex.meta({ description: '写进去的文件内容的 sha256' }),
   }),
 ] as const
 
@@ -163,7 +259,7 @@ export type FingerprintAssignee =
       reads_external: boolean
     }
 
-/** 每种 kind 进指纹的内容（"最终要建的东西"）。下一个变更加 `kb_diff`（基线摘要等）。 */
+/** 每种 kind 进指纹的内容（"最终要建的东西"）。 */
 export interface FingerprintParts {
   task: {
     goal: string
@@ -171,6 +267,18 @@ export interface FingerprintParts {
     deliverable: { name: string; version: string }
     assignee: FingerprintAssignee
     readonly: boolean
+  }
+  /**
+   * 知识差异（D5）：级、路径、按当前提交推导的项目、当前提交里这份文件的摘要（基线）、全文摘要、
+   * 技能根的树编号（不是技能为 null）。正文没变但技能根变了，指纹也变。
+   */
+  kb_diff: {
+    tier: KbDiffTier
+    path: string
+    workspace: string
+    base: string | null
+    after_digest: string
+    skill_root: string | null
   }
 }
 
@@ -199,6 +307,14 @@ export const FINGERPRINT_PARTS: {
             reads_external: i.assignee.reads_external,
           },
     readonly: i.readonly,
+  }),
+  kb_diff: (i) => ({
+    tier: i.tier,
+    path: i.path,
+    workspace: i.workspace,
+    base: i.base,
+    after_digest: i.after_digest,
+    skill_root: i.skill_root,
   }),
 }
 

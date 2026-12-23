@@ -32,6 +32,16 @@ export type ProvenanceInput =
       by: { id: string; reads_external: boolean }
       from_task?: { id: string; external: boolean }
     }
+  /**
+   * 知识差异（add-reviewed-knowledge D5）：提议的角色能读外部内容、出自的任务带标记，或 `sources` 里结构化地
+   * 列了外部调研就带；`via` 依次记角色、任务与每条外部调研（`kb:<标识>`）。调用方先按剩余名额核过条数。
+   */
+  | {
+      target: 'kb_diff'
+      by: { id: string; reads_external: boolean }
+      from_task?: { id: string; external: boolean }
+      research: readonly string[]
+    }
   /** 使用者或普通角色建的任务：不带。 */
   | { target: 'created_task'; by: 'user' | 'role' }
   /** 本人批准建议建出的任务：不带（人审过显示的文字），批准事件记 `provenance_cleared`。 */
@@ -75,6 +85,11 @@ export const PROVENANCE_RULES = {
     via: ['role', 'task'],
     accumulates_to_task: false,
   },
+  kb_diff: {
+    marked_when: '提议的角色能读外部内容、出自的任务带标记，或 sources 里列了外部调研',
+    via: ['role', 'task', 'kb'],
+    accumulates_to_task: false,
+  },
   created_task: { marked_when: '从不', via: [], accumulates_to_task: false },
   approved_task: {
     marked_when: '从不：人审过显示的文字，批准事件记 provenance_cleared',
@@ -112,6 +127,12 @@ export const deriveProvenance: DeriveProvenance = (input) => {
       return marked([
         ['role', input.by.reads_external ? input.by.id : null],
         ['task', input.from_task?.external ? input.from_task.id : null],
+      ])
+    case 'kb_diff':
+      return marked([
+        ['role', input.by.reads_external ? input.by.id : null],
+        ['task', input.from_task?.external ? input.from_task.id : null],
+        ...input.research.map((id): [ProvenanceViaKind, string] => ['kb', id]),
       ])
     case 'schedule_task':
     case 'created_task':

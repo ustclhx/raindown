@@ -315,7 +315,9 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
           workspace: s.workspace,
           goal:
             s.payload.provenance === undefined
-              ? s.payload.task.goal.replace(/\s+/g, ' ').trim()
+              ? s.payload.kind === 'kb_diff'
+                ? `知识修改：${s.payload.kb_diff.path}`
+                : s.payload.task.goal.replace(/\s+/g, ' ').trim()
               : null,
           by: personLabel(`role:${s.by}`, names),
           created_at: s.created_at,

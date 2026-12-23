@@ -41,13 +41,16 @@ const CHILD_PROCESS_MODULES = new Set(['child_process', 'node:child_process'])
  * 新增一处就要在评审里说明为什么不能用 git-read.ts。
  * - `kb/git-read.ts`：窄函数本身（含巡检按提交批量读文件）；
  * - `write/commit.ts`、`write/secret-store.ts`：现有统一写入口的提交与失败时的 `reset`；
+ * - `write/knowledge.ts`：批准知识差异与本人直接写的暂存（`add`）、提交与失败时的 `reset`（只这三个路径）；
+ * - `kb/git-read.ts` 另有读暂存区（`ls-files`）与按批准标记查历史（`log --grep`）两处只读调用；
  * - `write/brief.ts`：主管笔记写入前的只读 git（`ls-tree`、`cat-file`）与仓库状态；
  * - `write/secrets.ts`：写入前的密钥扫描。
  */
 const ALLOWED: Record<string, Record<string, number>> = {
-  'packages/core/src/kb/git-read.ts': { git: 6, headState: 2 },
+  'packages/core/src/kb/git-read.ts': { git: 8, headState: 2 },
   'packages/core/src/write/brief.ts': { git: 3, headState: 2 },
   'packages/core/src/write/commit.ts': { git: 2, gitCommit: 2 },
+  'packages/core/src/write/knowledge.ts': { git: 3, gitCommit: 2 },
   'packages/core/src/write/secret-store.ts': { git: 2, gitCommit: 2 },
   'packages/core/src/write/secrets.ts': { execCommand: 2 },
 }

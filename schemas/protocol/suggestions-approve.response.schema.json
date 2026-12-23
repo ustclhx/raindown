@@ -40,6 +40,37 @@
                 "readonly"
               ],
               "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "kb_diff"
+                },
+                "path": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "description": "条目标识：norms/<名>、internal/<名>、skills/<名>（SKILL.md）或 skills/<名>/<文件>"
+                },
+                "commit": {
+                  "type": "string",
+                  "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
+                  "description": "写进 brain 的那次提交（带批准标记行）"
+                },
+                "after_digest": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$",
+                  "description": "写进去的文件内容的 sha256"
+                }
+              },
+              "required": [
+                "kind",
+                "path",
+                "commit",
+                "after_digest"
+              ],
+              "additionalProperties": false
             }
           ],
           "description": "批准的效果：按 kind 区分"

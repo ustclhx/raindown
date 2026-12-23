@@ -35,6 +35,8 @@ const DECISION_ACTIONS = new Set([
   'delivery.decide',
   'delivery.handoff',
   'suggestion.decide',
+  // 本人直接写可信知识（add-reviewed-knowledge D3）。
+  'kb.write',
 ])
 
 /** 每个本人专用操作的一份合法输入（位置参数按操作定义的顺序，其余字段作为选项）。 */
@@ -45,6 +47,8 @@ const SAMPLES: Record<string, Record<string, string>> = {
   task_handoff: { id: 't-guard', mode: 'takeover', seen_claim: 'c-0123456789abcdef' },
   task_unsubscribe: { id: 't-guard', pr: 'https://github.com/acme/demo/pull/7' },
   resource_transfer: { resource: 'domains/a', workspace: 'product-res' },
+  kb_write: { id: 'norms/guard', file: '/tmp/raindown-guard-missing.md' },
+  kb_remove: { id: 'norms/guard' },
   role_list: {},
   role_show: { id: 'bot-guard' },
   role_add: { id: 'bot-guard', name: '守卫角色', kind: 'agent', workspace: 'product-res' },
@@ -265,6 +269,9 @@ describe('本人专用守卫', () => {
       task_handoff: ['tasks-handoff'],
       task_unsubscribe: ['tasks-unsubscribe'],
       resource_transfer: [],
+      // 本人直接写、删可信知识（add-reviewed-knowledge 第 6 节）：在本机写，不经中枢。
+      kb_write: [],
+      kb_remove: [],
       // 角色管理（add-role-claims 第 2 节）：六个操作各命中自己的接口。
       role_list: ['roles-list'],
       role_show: ['roles-show'],

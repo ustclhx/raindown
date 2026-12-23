@@ -38,7 +38,7 @@ import { runHub } from '../src/index.ts'
 
 /**
  * 中间版本的断言（add-reviewed-knowledge tasks"中间版本"1B 段）。之后各节只追加、不放宽；
- * 第 6 节合并时反转 `kb_propose` 一段，第 7 节反转 `kb_research` 一段。
+ * 第 6 节已反转 `kb_propose` 一段（它现在是只给角色的操作），第 7 节反转 `kb_research` 一段。
  */
 
 const roots: string[] = []
@@ -91,10 +91,13 @@ function seedResearch(home: string): void {
 }
 
 describe('1B 起：没有知识提案流程', () => {
-  test('操作表里没有旧的本机 kb_propose 与 kb_proposals_*；正向对照：读取操作都在', () => {
+  test('操作表里没有 kb_proposals_*；kb_propose 只给角色（第 6 节反转）；正向对照：读取操作都在', () => {
     const names = operations.map((o) => o.name)
-    const old = names.filter((n) => n === 'kb_propose' || n.startsWith('kb_proposals'))
+    const old = names.filter((n) => n.startsWith('kb_proposals'))
     expect(old).toEqual([])
+    // 第 6 节：kb_propose 是只给角色的操作（不生成命令行命令、本人会话不列出）。
+    const propose = operations.find((o) => o.name === 'kb_propose')
+    expect([propose?.roleOnly, propose?.userOnly]).toEqual([true, undefined])
     const reads = ['kb_search', 'kb_get', 'kb_query'].every((n) => names.includes(n))
     expect(reads).toBe(true)
   })
@@ -152,7 +155,7 @@ describe('1B 起：角色文件的能力白名单', () => {
     return home
   }
 
-  test('新建角色写 can: [kb_propose] 或 [kb_research] 由现有白名单拒绝；正向对照：已开放的能力保存成功', async () => {
+  test('新建角色写 can: [kb_research] 由现有白名单拒绝；kb_propose 第 6 节起可开（反转）；正向对照：已开放的能力保存成功', async () => {
     const home = await roleHome()
     const got: Record<string, string> = {}
     for (const [id, can] of [
@@ -169,13 +172,13 @@ describe('1B 起：角色文件的能力白名单', () => {
       got[can[0]] = r.ok ? 'ok' : r.error.code
     }
     expect(got).toEqual({
-      kb_propose: 'invalid_role',
+      kb_propose: 'ok',
       kb_research: 'invalid_role',
       task_propose: 'ok',
     })
   })
 
-  test('手写的角色文件带 kb_propose / kb_research 读不出来；正向对照：同一文件去掉它读得出', async () => {
+  test('手写的角色文件带 kb_research 读不出来，带 kb_propose 第 6 节起读得出（反转）；正向对照：同一文件去掉它读得出', async () => {
     const home = await roleHome()
     const file = (id: string) => join(home, 'config', 'principals', `${id}.yaml`)
     const base = { name: '手写', kind: 'automated', owner: 'user', workspaces: ['ws/demo'] }
@@ -188,7 +191,7 @@ describe('1B 起：角色文件的能力白名单', () => {
         return r.ok ? 'ok' : r.error.code
       }),
     )
-    expect(codes).toEqual(['invalid_role', 'invalid_role', 'ok'])
+    expect(codes).toEqual(['ok', 'invalid_role', 'ok'])
   })
 })
 

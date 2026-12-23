@@ -376,6 +376,13 @@ export const PROTOCOL_ERRORS = {
   evidence_not_passed: { status: 409, kind: 'failure' },
   /** 规范合计超过 3072 字节（add-reviewed-knowledge D8）：说明是哪个项目和约定、超了多少。 */
   norm_budget_exceeded: { status: 409, kind: 'failure' },
+  /** 知识差异提出后，目标条目在知识库里又改过（add-reviewed-knowledge D5）：这份差异不能再合入。 */
+  kb_base_changed: { status: 409, kind: 'failure' },
+  // 知识写入沿用的码（D15"沿用"）在接口上的状态：提知识差异与以后的写入接口共用。
+  /** 要写进知识库的内容疑似含密钥：只报位置与规则，不回显内容。 */
+  secret_detected: { status: 422, kind: 'failure' },
+  /** 不是可以这样写的知识路径（外部调研、旧格式、保留名）。 */
+  invalid_path: { status: 400, kind: 'usage' },
 } as const satisfies Record<string, { status: number; kind: 'usage' | 'failure' | 'retryable' }>
 export type ProtocolErrorCode = keyof typeof PROTOCOL_ERRORS
 
@@ -1178,6 +1185,17 @@ export function toEventOut<E extends LedgerEvent | TaskEventOut>(
   if (exited.type !== 'task.submitted') return exited
   const { submit_key: _key, digest: _digest, ...payload } = exited.payload
   return { ...exited, payload } as TaskEventOut
+}
+
+/**
+ * 只给本人读的事件（add-reviewed-knowledge D5、D7）：知识差异的建议与批准带着全文、基线摘要、指纹和提交号，
+ * 本人以外的读者（唤醒、降级身份、节点……）读单条事件按不存在处理，事件流里跳过。
+ */
+export function ownerOnlyEvent(event: { type: string; payload: unknown }): boolean {
+  const p = event.payload as { kind?: unknown; effect?: { kind?: unknown } } | undefined
+  if (event.type === 'suggestion.created') return p?.kind === 'kb_diff'
+  if (event.type === 'suggestion.approved') return p?.effect?.kind === 'kb_diff'
+  return false
 }
 
 /** 查询串里的开关：`true` / `false`（也接受布尔值）。 */

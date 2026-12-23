@@ -563,7 +563,13 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         goal:
           s.payload.provenance || deps.ledger.inboxItemProvenance(`sug.${s.id}`)
             ? null
-            : hide(sanitizeExternal(s.payload.task.goal)),
+            : hide(
+                sanitizeExternal(
+                  s.payload.kind === 'kb_diff'
+                    ? `知识修改：${s.payload.kb_diff.path}`
+                    : s.payload.task.goal,
+                ),
+              ),
         by: s.by,
         at: s.created_at,
       }))

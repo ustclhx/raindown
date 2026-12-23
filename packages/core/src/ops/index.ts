@@ -10,6 +10,7 @@ import {
 import { eventGetOp } from './events.ts'
 import { inboxActOp, inboxListOp } from './inbox.ts'
 import { captureOp, kbJournalOp } from './journal.ts'
+import { kbProposeOp, kbRemoveOp, kbWriteOp } from './knowledge.ts'
 import type { Operation } from './operation.ts'
 import { sourceProbeOp, taskEvidenceRecheckOp } from './probe.ts'
 import { raindownReportOp } from './report.ts'
@@ -70,6 +71,7 @@ export * from './delivery.ts'
 export * from './events.ts'
 export * from './inbox.ts'
 export * from './journal.ts'
+export * from './knowledge.ts'
 export * from './operation.ts'
 export * from './probe.ts'
 export * from './report.ts'
@@ -108,6 +110,8 @@ export const operations = [
   kbSearchOp,
   kbGetOp,
   kbQueryOp,
+  kbWriteOp,
+  kbRemoveOp,
   wsListOp,
   wsResourcesOp,
   resourceTransferOp,
@@ -142,6 +146,7 @@ export const operations = [
   sourceProbeOp,
   taskEvidenceRecheckOp,
   taskProposeOp,
+  kbProposeOp,
   suggestionListOp,
   suggestionShowOp,
   suggestionApproveOp,
@@ -182,8 +187,10 @@ export const COMMAND_GROUP_HELP: Readonly<Record<string, string>> = {
     '托管任务用的执行配置（config/roles/）是另一回事，不在这里管理。',
   ].join('\n'),
   suggestion: [
-    '建议是角色提给你的一件事（例如改一处配置），你批准后才会建任务。',
-    '- 用 suggestion list 看有哪些在等你，suggestion show 看全文和批准后要建的任务。',
+    '建议是角色提给你的一件事（例如改一处配置），你批准后才会建任务；也可以是一份知识修改',
+    '（改一条规范、内部知识或技能里的一个文件），你批准后才写进知识库。',
+    '- 用 suggestion list 看有哪些在等你，suggestion show 看全文、批准后要建的任务或知识修改的完整差异。',
+    '  知识修改只能批准或驳回，不能在审的时候改正文。',
     '- 批准时带上 suggestion show 给的指纹：suggestion approve <编号> --fingerprint <指纹>。',
     '  想换执行人、交付约定或改成只读，先用 show 加 --assignee、--deliverable、--readonly 再看一遍，',
     '  用那一遍给的指纹批准。建议被角色取代或内容变了，批准会被拒，重新看一遍即可。',

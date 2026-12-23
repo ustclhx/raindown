@@ -140,6 +140,8 @@ export interface CommitOptions extends GitOptions {
   author: GitAuthor
   /** 只提交这些路径（相对仓库根）；省略时提交已暂存的全部内容。 */
   paths?: string[]
+  /** `paths` 已由调用方暂存（含删除）：只限定提交范围，不再 `git add`。 */
+  staged?: boolean
   allowEmpty?: boolean
   /** 跳过提交前钩子；只用于内容完全来自 Raindown 模板的提交。 */
   noVerify?: boolean
@@ -150,8 +152,8 @@ export async function gitCommit(
   dir: string,
   opts: CommitOptions,
 ): Promise<Result<{ sha: string }>> {
-  const { message, author, paths, allowEmpty, noVerify, ...exec } = opts
-  if (paths && paths.length > 0) {
+  const { message, author, paths, staged, allowEmpty, noVerify, ...exec } = opts
+  if (paths && paths.length > 0 && !staged) {
     const add = await git(dir, ['add', '--', ...paths], exec)
     if (add.code !== 0) return fail('failure', 'git_failed', `git add 失败：${add.stderr.trim()}`)
   }

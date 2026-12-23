@@ -19,6 +19,7 @@ import {
   reviewGroup,
   roleActor,
   type SqlValue,
+  type SuggestionCreated,
   scheduleGroup,
   type TaskStatus,
   TERMINAL_STATUSES,
@@ -511,26 +512,37 @@ export function createObservationChecks(q: {
           return actorMismatch(draft.type, draft.actor, `role:${p.by}`)
         if (get('SELECT 1 FROM suggestions WHERE id = ?', p.id)) return invalid('建议编号已存在')
         if (p.replaces !== undefined) {
-          const old = get<{ workspace: string; by_role: string; state: string }>(
-            'SELECT workspace, by_role, state FROM suggestions WHERE id = ?',
+          const old = get<{ workspace: string; by_role: string; state: string; kind: string }>(
+            'SELECT workspace, by_role, state, kind FROM suggestions WHERE id = ?',
             p.replaces,
           )
           if (old?.state !== 'pending' || old.workspace !== p.workspace || old.by_role !== p.by) {
             return invalid('只能取代同一项目里自己还没处理的建议')
           }
+          if (old.kind !== p.kind) return invalid('只能取代同一种建议')
         }
         return null
       }
       case 'suggestion.approved':
       case 'suggestion.rejected': {
-        const s = get<{ state: string; workspace: string }>(
-          'SELECT state,workspace FROM suggestions WHERE id = ?',
+        const s = get<{ state: string; workspace: string; kind: string; payload_json: string }>(
+          'SELECT state,workspace,kind,payload_json FROM suggestions WHERE id = ?',
           draft.payload.id,
         )
         if (s?.state !== 'pending') return invalid('建议只能处理一次')
         if (s.workspace !== draft.workspace) return invalid('建议与处理事件必须在同一项目')
         if (draft.type === 'suggestion.rejected') return null
         const p = draft.payload
+        if (p.effect.kind !== s.kind) return invalid('批准的效果与建议的种类不同')
+        if (p.effect.kind === 'kb_diff') {
+          // 知识差异（add-reviewed-knowledge D15）：效果的路径与写入内容的摘要要与建议的内容一致；重放不读 git。
+          const content = (
+            JSON.parse(s.payload_json) as Extract<SuggestionCreated, { kind: 'kb_diff' }>
+          ).kb_diff
+          if (p.effect.path !== content.path || p.effect.after_digest !== content.after_digest)
+            return invalid('批准的效果与这份知识差异对不上')
+          return null
+        }
         const t = created(p.effect.task, bound)
         if (
           !t ||
@@ -761,6 +773,7 @@ export function createObservationChecks(q: {
             (x) =>
               x.type === 'suggestion.approved' &&
               x.payload.id === p.suggestion?.id &&
+              x.payload.effect.kind === 'task' &&
               x.payload.effect.task === e.task_id,
           )
           if (pairs.length !== 1) return invalid('按建议建的任务要同批写批准')

@@ -175,7 +175,10 @@ afterEach(() => {
 describe('CLI 与 MCP 结果一致', () => {
   test('operations 非空且每个操作都有 CLI 命令', () => {
     expect(operations.length).toBeGreaterThan(0)
-    for (const op of operations) expect(commands.some((c) => c.name === op.cli)).toBe(true)
+    for (const op of operations) {
+      // 只给角色的操作（kb_propose）不生成命令行命令，其余每个都有。
+      expect(commands.some((c) => c.name === op.cli)).toBe(op.roleOnly !== true)
+    }
   })
 
   for (const op of operations) {
@@ -192,7 +195,7 @@ describe('CLI 与 MCP 结果一致', () => {
       process.env.RAINDOWN_HOME = cliHome
       const cliBefore = snapshot(cliHome)
       const out = await runCli(toArgv(op, input), commands)
-      const cliDoc = JSON.parse(out.stdout)
+      const cliDoc = out.stdout.trim() === '' ? null : JSON.parse(out.stdout)
 
       const mcpHome = await initTempHome('raindown-parity-mcp-')
       const mcpBefore = snapshot(mcpHome)
@@ -212,6 +215,16 @@ describe('CLI 与 MCP 结果一致', () => {
         // 只给本人的操作（D12）：MCP 不提供这个工具；命令行以非本人身份被拒，两端都不写入。
         expect(cliDoc).toMatchObject({ ok: false, error: { code: 'user_only' } })
         expect(out.exitCode).toBe(1)
+        expect(mcpDoc).toMatchObject({ ok: false, error: { code: 'unknown_tool' } })
+        expect(isError).toBe(true)
+        expect(snapshot(cliHome)).toEqual(cliBefore)
+        expect(snapshot(mcpHome)).toEqual(mcpBefore)
+        return
+      }
+      if (op.roleOnly) {
+        // 只给角色的操作（add-reviewed-knowledge D15，kb_propose）：命令行没有这个命令（用法错误），
+        // 使用者自己的 MCP 会话不列出，两端都不写入。
+        expect(out.exitCode).toBe(2)
         expect(mcpDoc).toMatchObject({ ok: false, error: { code: 'unknown_tool' } })
         expect(isError).toBe(true)
         expect(snapshot(cliHome)).toEqual(cliBefore)

@@ -107,6 +107,11 @@ export interface Operation<I = Record<string, unknown>, O = unknown> {
    */
   userOnly?: true
   /**
+   * 只给角色（add-reviewed-knowledge D15，例如 `kb_propose`）：命令行不生成命令（`cli/src/commands/index.ts` 跳过），
+   * 只在开了对应能力的角色会话里出现（`ROLE_CAPABILITY_TOOLS`）。
+   */
+  roleOnly?: true
+  /**
    * 只有使用者本人能填的输入字段（add-observations-and-triage D11，例如 `task_create` 的 `readonly`）：
    * 角色会话的工具输入模式由操作模式去掉这些字段生成（`roleToolInput`）；直接调接口带它们由中枢拒绝。
    */

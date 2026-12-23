@@ -1,9 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   CHECKERS,
   type DailyReport,
+  deriveProvenance,
+  EMPTY_INBOX_CONFIG,
   getEntry,
   git,
   kbGetOp,
@@ -21,21 +24,29 @@ import {
   removeResearch,
   renderDailyReport,
   renderManagedBlock,
+  suggestionCreatedPayload,
+  suggestionDigest,
   taskKnowledgeOf,
   taskView,
   writeResearch,
   wsBriefOp,
   wsResourcesOp,
 } from '@raindown/core'
+import type { Hono } from 'hono'
 import { stringify } from 'yaml'
 import { commands } from '../../cli/src/commands/index.ts'
 import { runCli } from '../../cli/src/run.ts'
 import { internalHeaderOf, normHeaderOf, writeKbFile, writeText } from '../../core/test/helpers.ts'
 import { resolveContext } from '../../node/src/codex-orca/spec.ts'
 import { createHubApp } from '../src/app.ts'
+import type { DeliveryService } from '../src/delivery/service.ts'
 import { createKbRoutes } from '../src/kb/index.ts'
+import { knownSecretRedactor } from '../src/ledger/scrub.ts'
+import { openLedger } from '../src/ledger/store.ts'
 import { createDailyReports } from '../src/reports/daily.ts'
 import type { HubTokenStore } from '../src/server/tokens.ts'
+import { createSuggestionRoutes } from '../src/suggestions/routes.ts'
+import { createSuggestionService } from '../src/suggestions/service.ts'
 import { dataHome, ROLE_TOKENS, startDataHub } from './data-fixtures.ts'
 import { deliveryEnv } from './delivery-fixtures.ts'
 import { cleanRoots, credId, roleHome, roleSecret } from './roles-fixtures.ts'
@@ -119,7 +130,11 @@ function principalOf(id: string, workspaces: string[], reads_external: boolean):
 }
 
 /** 中枢的知识路由：鉴权用替身，路由与读取是真实实现。`principals` 可换，用来在读的过程中改角色。 */
-function hubApp(home: string, principals: (id: string) => Principal = (id) => principalById(id)) {
+function hubApp(
+  home: string,
+  principals: (id: string) => Principal = (id) => principalById(id),
+  extra: { path: string; app: Hono }[] = [],
+) {
   const roleIdentity = (key: keyof typeof ROLES) => ({
     id: credId(ROLES[key].n),
     actor: `role:${key}`,
@@ -169,7 +184,7 @@ function hubApp(home: string, principals: (id: string) => Principal = (id) => pr
           ? { actor: 'dev', task_id: 't1', workspace: WS, lease_id: 'l1', attempt: 1 }
           : null,
     },
-    mount: [{ path: '/', app: createKbRoutes({ home }) }],
+    mount: [{ path: '/', app: createKbRoutes({ home }) }, ...extra],
   })
 }
 const principalById = (id: string) => (ROLES[id as keyof typeof ROLES] ?? ROLES.aa).principal
@@ -206,6 +221,8 @@ function localContext(lib: Lib, who: Who): OpContext | null {
 interface Lib {
   home: string
   app: ReturnType<typeof createHubApp>
+  /** 同一份库上挂着建议路由的中枢（第 6 节）：角色都开了 kb_propose，fr 只剩 ws/global。 */
+  suggest: ReturnType<typeof createHubApp>
 }
 
 /** 两份库共有的可信内容：一条规范、一条项目说明、一条资源（出处里列了目标外部调研的标识）、一条笔记。 */
@@ -328,6 +345,32 @@ async function hubCall(lib: Lib, who: Who, path: string, body: unknown): Promise
     status: res.status,
     headers: Array.from(res.headers.entries()),
     text,
+  })
+}
+
+/** 建议路由的请求（第 6 节）：状态码、全部响应头与响应体。 */
+async function suggestCall(
+  app: Lib['suggest'],
+  who: Who,
+  method: 'GET' | 'POST',
+  path: string,
+  body?: unknown,
+): Promise<string | null> {
+  const cred = hubCredentials(who)
+  if (!cred) return null
+  const res = await app.request(path, {
+    method,
+    headers: {
+      Authorization: `Bearer ${cred.token}`,
+      'Content-Type': 'application/json',
+      ...cred.headers,
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+  return JSON.stringify({
+    status: res.status,
+    headers: Array.from(res.headers.entries()),
+    text: await res.text(),
   })
 }
 
@@ -530,10 +573,128 @@ isolationPath({
   },
 })
 
+// 知识差异的引用检查（第 6 节）：提一份 sources 里写着目标外部调研的差异。没资格的身份（含已不能进 ws/demo 的 fr）
+// 在两份库上的回复逐字节相同：不可见与不存在同一句，先判范围再判存在。
+const ISO_DIFF_HEADER = { type: 'note', title: `${QUERY} 笔记`, summary: '笔记' }
+const isoDiffAfter = (workspace?: string) =>
+  `---\n${stringify({
+    ...ISO_DIFF_HEADER,
+    ...(workspace ? { workspace } : {}),
+    sources: ['用户确认（2026-12-01）', TARGET_ID],
+  })}---\n正文\n`
+isolationPath({
+  name: '差异引用检查',
+  readers: ['fr', 'fx', 'aa', 'task', 'wake', 'supervisor', 'degraded'],
+  run: async (lib, who) => {
+    const outs: (string | null)[] = []
+    for (const [path, workspace] of [
+      ['internal/iso-demo-note', WS],
+      ['internal/iso-global-note', undefined],
+    ] as const) {
+      outs.push(
+        await suggestCall(lib.suggest, who, 'POST', '/v1/suggestions', {
+          kind: 'kb_diff',
+          kb_diff: { path, after: isoDiffAfter(workspace) },
+          why: '补出处',
+        }),
+      )
+    }
+    return outs.some((o) => o === null) ? null : outs.join('\n')
+  },
+})
+
+// 建议详情与列表（第 6 节）：fr 提过一份引用目标外部调研的全局笔记差异，之后被移出 ws/demo（仍能进 ws/global）。
+// 它和其余身份看列表与详情，两份库逐字节相同：不带原始 after、摘要、指纹，也不带它读不到的来源。
+const SEEDED_SUGGESTION = 'sg-0a0a0a0a0a0a'
+isolationPath({
+  name: '建议详情',
+  readers: ['fr', 'fx', 'aa', 'task', 'wake', 'supervisor', 'degraded'],
+  run: async (lib, who) => {
+    const list = await suggestCall(lib.suggest, who, 'GET', '/v1/suggestions')
+    const show = await suggestCall(lib.suggest, who, 'GET', `/v1/suggestions/${SEEDED_SUGGESTION}`)
+    return list === null || show === null ? null : `${list}\n${show}`
+  },
+})
+
+/** 第 6 节的角色：都开了 kb_propose；`fr` 默认只剩 ws/global（已不能进引用项目），`fullFr` 为真时仍能进。 */
+const suggestPrincipal =
+  (fullFr = false) =>
+  (id: string): Principal => {
+    const p = { ...principalById(id), can: ['kb_propose' as const] }
+    return id === 'fr' && !fullFr ? { ...p, workspaces: ['ws/global'] } : p
+  }
+
+/** 在一份库上开账本、放一条 fr 提的差异，挂上建议路由。 */
+async function suggestApp(home: string, fullFr = false): Promise<Lib['suggest']> {
+  const key = `${home}|${fullFr}`
+  const cached = suggestApps.get(key)
+  if (cached) return cached
+  const app = await buildSuggestApp(home, fullFr)
+  suggestApps.set(key, app)
+  return app
+}
+const suggestApps = new Map<string, Lib['suggest']>()
+async function buildSuggestApp(home: string, fullFr: boolean): Promise<Lib['suggest']> {
+  const ledger = await openLedger(
+    join(home, 'state', `iso-suggest-${fullFr ? 'full' : 'cut'}.db`),
+    {
+      now: () => Date.parse('2026-12-21T00:00:00Z'),
+    },
+  )
+  const after = isoDiffAfter()
+  const content = {
+    workspace: 'ws/global',
+    by: 'fr',
+    kind: 'kb_diff' as const,
+    kb_diff: {
+      tier: 'internal' as const,
+      path: 'internal/iso-seeded-note',
+      base: null,
+      after,
+      after_digest: createHash('sha256').update(after, 'utf8').digest('hex'),
+    },
+    why: '补出处',
+    touches: ['other' as const],
+    target: 'internal/iso-seeded-note',
+  }
+  const provenance = deriveProvenance({
+    target: 'kb_diff',
+    by: { id: 'fr', reads_external: true },
+    research: [TARGET_ID],
+  })
+  const payload = suggestionCreatedPayload.parse({
+    id: SEEDED_SUGGESTION,
+    ...content,
+    ...(provenance ? { provenance } : {}),
+    digest: suggestionDigest(content),
+  })
+  const written = ledger.appendMany(
+    [{ type: 'suggestion.created', workspace: 'ws/global', payload }],
+    { actor: 'role:fr' },
+  )
+  if (!written.ok) throw new Error(written.error.code)
+  const principals = suggestPrincipal(fullFr)
+  const service = createSuggestionService({
+    ledger,
+    home,
+    delivery: {} as DeliveryService,
+    principals: async (id) => ok(principals(id)),
+    registeredSecrets: knownSecretRedactor((t) => t),
+    levels: () => EMPTY_INBOX_CONFIG,
+    now: () => new Date('2026-12-21T00:00:00Z'),
+  })
+  ledgers.push(ledger)
+  return hubApp(home, principals, [{ path: '/', app: createSuggestionRoutes(service) }])
+}
+const ledgers: { close(): void }[] = []
+
 // ---------- 驱动：同一请求、两份库 ----------
 
 const roots: string[] = []
-afterAll(() => cleanRoots(roots))
+afterAll(() => {
+  for (const l of ledgers.splice(0)) l.close()
+  cleanRoots(roots)
+})
 
 /** 每组：[有目标, 没目标] 两份库。 */
 const libs = new Map<string, [Lib, Lib]>()
@@ -556,7 +717,7 @@ beforeAll(async () => {
       )
       await seed(home)
       if (withTarget) await writeTarget(home)
-      pair.push({ home, app: hubApp(home) })
+      pair.push({ home, app: hubApp(home), suggest: await suggestApp(home) })
     }
     libs.set(group, pair as [Lib, Lib])
   }
@@ -631,6 +792,57 @@ describe('正向对照：有资格的身份主动要求时看得到，且标着�
       const emptyItems = plain.split('"items":[]').length - 1
       expect([who, empty, emptyItems, r.includes('/r-0')]).toEqual([who, 3, 3, false])
     }
+  })
+})
+
+describe('知识差异的正向对照（第 6 节）', () => {
+  test('仍能进 ws/demo 的 fr：引用目标外部调研的差异在有它的库里提得进、没有它的库里被拒；详情里看得到这条来源', async () => {
+    const [withTarget, without] = libs.get('正常') as [Lib, Lib]
+    const body = {
+      kind: 'kb_diff',
+      kb_diff: { path: 'internal/iso-demo-note', after: isoDiffAfter(WS) },
+      why: '补出处',
+    }
+    const a = JSON.parse(
+      (await suggestCall(
+        await suggestApp(withTarget.home, true),
+        'fr',
+        'POST',
+        '/v1/suggestions',
+        body,
+      )) as string,
+    )
+    const b = JSON.parse(
+      (await suggestCall(
+        await suggestApp(without.home, true),
+        'fr',
+        'POST',
+        '/v1/suggestions',
+        body,
+      )) as string,
+    )
+    expect([a.status, b.status, b.text.includes('validation_failed')]).toEqual([201, 400, true])
+    const shown = (await suggestCall(
+      await suggestApp(withTarget.home, true),
+      'fr',
+      'GET',
+      `/v1/suggestions/${SEEDED_SUGGESTION}`,
+    )) as string
+    expect([shown.includes(TARGET_ID), shown.includes(`kb:${TARGET_ID}`)]).toEqual([true, true])
+    // 被移出 ws/demo 之后：同一条详情里不再有这条来源，也没有基线、摘要与指纹。
+    const cut = (await suggestCall(
+      withTarget.suggest,
+      'fr',
+      'GET',
+      `/v1/suggestions/${SEEDED_SUGGESTION}`,
+    )) as string
+    expect([
+      cut.includes('"status":200'),
+      cut.includes(TARGET_ID),
+      cut.includes('after_digest'),
+      cut.includes('fingerprint'),
+      cut.includes('"base"'),
+    ]).toEqual([true, false, false, false, false])
   })
 })
 

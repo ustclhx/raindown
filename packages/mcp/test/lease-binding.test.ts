@@ -114,8 +114,9 @@ test.each([undefined, { workspace: 'ws/demo', task: 'wake-a', replyOnly: true }]
               !op.userOnly &&
               op.name !== 'raindown_report' &&
               (op.name !== 'event_get' || binding !== undefined) &&
-              // 只属于角色的 task_propose 都不列；主管会话另去掉数据源、采样与建议（add-observations-and-triage 6.1）。
+              // 只属于角色的 task_propose、kb_propose 都不列；主管会话另去掉数据源、采样与建议（add-observations-and-triage 6.1）。
               op.name !== 'task_propose' &&
+              !op.roleOnly &&
               (binding === undefined ||
                 ![
                   'source_list',
