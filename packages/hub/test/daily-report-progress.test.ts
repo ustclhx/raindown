@@ -169,6 +169,7 @@ test('日报页：有这一节时逐条列出，名字当普通文字', async ()
         reportTime: '08:30',
         projects: { of: (ref: string) => ref } as ProjectNames,
         names: new Map(),
+        titles: new Map(),
         outcomes: new Map(),
       },
     }),
