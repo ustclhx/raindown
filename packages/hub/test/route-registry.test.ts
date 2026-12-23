@@ -44,7 +44,9 @@ const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   // 网页
   'GET /ui/login',
   'POST /ui/logout',
+  // `/ui` 转到 `/ui/inbox`（全部提醒，add-reviewed-knowledge D16）
   'GET /ui',
+  'GET /ui/inbox',
   'GET /ui/items',
   'POST /ui/items/:id/act',
   'GET /ui/board',
@@ -88,6 +90,14 @@ const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   'GET /ui/suggestions/:id',
   'POST /ui/suggestions/:id/approve',
   'POST /ui/suggestions/:id/reject',
+  // 知识页（add-reviewed-knowledge 第 8B 节）：条目标识带斜杠，条目页与编辑用通配
+  'GET /ui/knowledge',
+  'GET /ui/knowledge/patrol',
+  'GET /ui/knowledge/new',
+  'POST /ui/knowledge/new',
+  'GET /ui/knowledge/entry/*',
+  'POST /ui/knowledge/entry/*',
+  'GET /ui/knowledge/:tier',
 ]
 
 /**

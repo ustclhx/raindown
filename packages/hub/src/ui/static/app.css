@@ -1,4 +1,4 @@
-/* "需要我的"页面样式（add-m1-inbox 6.1）。系统字体，不加载外部资源；明暗两套配色。 */
+/* 网页样式（"全部提醒"页起于 add-m1-inbox 6.1）。系统字体，不加载外部资源；明暗两套配色。 */
 
 :root {
   color-scheme: light dark;
@@ -173,6 +173,13 @@ textarea {
   margin: 0 auto;
   padding: 0 20px 48px;
   padding-bottom: max(48px, env(safe-area-inset-bottom));
+}
+
+.inbox-title {
+  max-width: 880px;
+  margin: 16px auto 0;
+  padding: 0 20px;
+  font-size: 20px;
 }
 
 .levels {
@@ -702,7 +709,7 @@ body.center {
   color: var(--faint);
 }
 
-/* 页头导航（项目、看板、需要我的、角色） */
+/* 页头导航（项目、看板、角色、知识） */
 
 .site-nav {
   display: flex;
@@ -928,6 +935,19 @@ body.wide .top {
   color: var(--muted);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+}
+
+/* "等你"一组页头的"全部提醒（n）"：靠右，链接色 */
+.board-tasks .board-group h2 .group-link {
+  margin-left: auto;
+  color: var(--accent);
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.board-tasks .board-group h2 .group-link:hover {
+  text-decoration: underline;
 }
 
 /* 四列：窄屏整体横向滚动 */
@@ -1779,6 +1799,18 @@ form[data-form="role-create"]:has(#r-reads-external:checked)
   color: var(--danger);
 }
 
+/* "写外部调研"反过来：新建角色时没勾"能读外部内容"就变灰、点不动（原因一直写在下面）；勾着的不禁用，标警示色。 */
+form[data-form="role-create"]:has(#r-reads-external:not(:checked))
+  label[data-can="kb_research"]:has(input:not(:checked)) {
+  color: var(--faint);
+  pointer-events: none;
+}
+
+form[data-form="role-create"]:has(#r-reads-external:not(:checked))
+  label[data-can="kb_research"]:has(input:checked) {
+  color: var(--danger);
+}
+
 form[data-form="role-create"] [data-reads-external-note],
 form[data-form="role-create"] [data-reads-external-both] {
   display: none;
@@ -2300,4 +2332,166 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* 知识页、审知识修改与任务页的规范与技能（add-reviewed-knowledge 8B）。沿用任务页的卡片与配色。 */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.task-page .kb-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 差异：增、删、不变三种行除颜色外还有行首记号（+、−、空）和删除线，末尾没有换行另起一行说明。
+   长行折行，手机上不横向滚动。 */
+.task-page .kb-diff {
+  margin: 8px 0 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font: 13px / 1.6 var(--mono);
+  overflow: hidden;
+}
+
+.task-page .kb-diff .diff-line,
+.task-page .kb-diff .diff-note {
+  display: flex;
+  align-items: flex-start;
+}
+
+.task-page .kb-diff .diff-mark {
+  flex: 0 0 1.8em;
+  text-align: center;
+  font-weight: 700;
+  user-select: none;
+}
+
+.task-page .kb-diff .diff-text {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-right: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.task-page .kb-diff .diff-add {
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+}
+
+.task-page .kb-diff .diff-add .diff-mark {
+  color: var(--ok);
+}
+
+.task-page .kb-diff .diff-del {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+.task-page .kb-diff .diff-del .diff-mark {
+  color: var(--danger);
+}
+
+.task-page .kb-diff .diff-del .diff-text {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--danger) 60%, transparent);
+}
+
+.task-page .kb-diff .diff-same .diff-text {
+  color: var(--muted);
+}
+
+.task-page .kb-diff .diff-note {
+  font: 12.5px / 1.5 var(--font);
+  color: var(--dec-text);
+  background: var(--dec-bg);
+}
+
+/* 外部调研与带外部标记的修改：虚线外框，框上写明来自外部、没有核实。 */
+.task-page .external-box {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.task-page .external-box .external-label {
+  margin: 0 0 8px;
+  color: var(--dec-text);
+  font-weight: 650;
+}
+
+.task-page .kb-list li,
+.task-page .pinned-norms li,
+.task-page .pinned-skills li,
+.task-page .experience li {
+  overflow-wrap: anywhere;
+}
+
+.task-page .pinned-norms,
+.task-page .pinned-skills,
+.task-page .experience ul {
+  margin: 0 0 10px;
+  padding-left: 18px;
+}
+
+.task-page .pinned-norms li + li,
+.task-page .experience li + li {
+  margin-top: 8px;
+}
+
+.task-page .pinned-norms p,
+.task-page .experience li p {
+  margin: 2px 0;
+}
+
+.task-page .pin-text {
+  white-space: pre-wrap;
+}
+
+.task-page .human-checks {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--dec);
+  background: var(--dec-bg);
+}
+
+.task-page .human-checks p {
+  margin: 0 0 4px;
+}
+
+.task-page .human-checks ul {
+  margin: 0;
+  padding-left: 18px;
+  white-space: pre-wrap;
+}
+
+.task-page fieldset.skill-choice {
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+}
+
+.task-page fieldset.skill-choice > legend {
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.task-page fieldset.skill-choice label.check {
+  display: block;
 }

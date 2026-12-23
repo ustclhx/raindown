@@ -1,0 +1,146 @@
+/** @jsxImportSource hono/jsx */
+import { describe, expect, test } from 'bun:test'
+import { type DailyReport, PATROL_KINDS, type PatrolKind } from '@raindown/core'
+import { KB_REVIEW_TEXT, type KbReviewModel, KbReviewPage } from '../src/ui/kb-review-views.tsx'
+import { KnowledgeLine } from '../src/ui/report-views.tsx'
+import { TaskKnowledge, type TaskKnowledgeView } from '../src/ui/task-views.tsx'
+import { unescapeHtml } from './ui-fixtures.ts'
+import { visibleText, webWordingProblems } from './web-wording.ts'
+
+/**
+ * 知识页的几处固定说法（add-reviewed-knowledge 8B）：审知识修改的五种状态各一句话、各配能点的东西；
+ * 任务页"规范与技能"三种来路的说法不同；日报"知识"一行在没有统计时写"不知道"，不写成没有问题。
+ * 真实环境走不到或要停机才能造出的状态（补记批准、历史对不上）在这里按模板逐一核对，其余状态的真实走法在 ui-knowledge.test.ts。
+ */
+
+const html = (node: unknown) => String(node)
+const text = (h: string) => visibleText(unescapeHtml(h))
+
+const model = (state: KbReviewModel['review'] extends infer R ? R : never): KbReviewModel => ({
+  id: 'sg-1',
+  state: 'pending',
+  workspace: 'ws/demo',
+  by: '整理员（curator）',
+  by_in_scope: true,
+  created_at: '2026-12-01T00:00:00.000Z',
+  external: false,
+  tier: '规范',
+  path: 'norms/report-how-verified',
+  why: '把核实方式写清楚',
+  from_task: null,
+  replaces: null,
+  superseded_by: null,
+  research: [],
+  review: state,
+  after: [],
+  commit: null,
+  notice: null,
+  error: null,
+  now: Date.parse('2026-12-02T00:00:00.000Z'),
+})
+
+const rows = [
+  { op: 'del' as const, text: '旧的', noEol: false },
+  { op: 'add' as const, text: '新的', noEol: true },
+]
+
+describe('审知识修改的五种状态', () => {
+  const cases = [
+    ['ready', 'fp', ['kb-approve', 'suggestion-reject'], '批准'],
+    ['base_changed', null, ['suggestion-reject'], null],
+    ['approval_pending', 'fp', ['kb-record'], '补记批准'],
+    ['history_mismatch', null, [], null],
+    ['unavailable', null, [], null],
+  ] as const
+  for (const [state, fp, forms, button] of cases) {
+    test(`${state}：一句话与对应的按钮`, () => {
+      const h = html(
+        <KbReviewPage model={model({ state, rows, fingerprint: fp, created: false })} />,
+      )
+      const found = [...h.matchAll(/data-form="([^"]+)"/g)].map((m) => m[1])
+      expect(found).toEqual([...forms])
+      expect(text(h).includes(KB_REVIEW_TEXT[state])).toBe(true)
+      if (button) expect(new RegExp(`<button[^>]*>${button}</button>`).test(h)).toBe(true)
+      expect(webWordingProblems(h)).toEqual([])
+    })
+  }
+
+  test('补记批准写明不会再次改文件；五句话互不相同', () => {
+    expect(KB_REVIEW_TEXT.approval_pending.includes('补记不会再次改文件')).toBe(true)
+    expect(new Set(Object.values(KB_REVIEW_TEXT)).size).toBe(5)
+    // 读不到时给刷新；历史对不上写明请人核对。
+    const unavailable = html(
+      <KbReviewPage
+        model={model({ state: 'unavailable', rows: [], fingerprint: null, created: false })}
+      />,
+    )
+    expect(unavailable.includes('>刷新</a>')).toBe(true)
+    expect(KB_REVIEW_TEXT.history_mismatch.includes('请找懂的人')).toBe(true)
+  })
+})
+
+describe('任务页"规范与技能"的三种来路', () => {
+  const view = (k: TaskKnowledgeView) => text(html(<TaskKnowledge k={k} />))
+  test('旧任务、读不到知识库、有规范没放进来：说法各不相同，都不写成"没有规范"', () => {
+    const missing = view({ state: 'missing' })
+    const unavailable = view({ state: 'unavailable' })
+    const omitted = view({ state: 'ok', commit: null, norms: [], omitted: 2, skills: [] })
+    const none = view({ state: 'ok', commit: null, norms: [], omitted: 0, skills: [] })
+    expect([
+      missing.includes('知识库启用之前'),
+      unavailable.includes('建任务时读不到知识库，这张任务没带规范'),
+      omitted.includes('还有 2 条适用的规范放不下'),
+      none.includes('建任务时没有适用于它的规范'),
+    ]).toEqual([true, true, true, true])
+    for (const t of [missing, unavailable, omitted])
+      expect(t.includes('建任务时没有适用于它的规范')).toBe(false)
+  })
+
+  test('技能已不在：列着但不链到当前版', () => {
+    const h = html(
+      <TaskKnowledge
+        k={{
+          state: 'ok',
+          commit: 'a'.repeat(40),
+          norms: [],
+          omitted: 0,
+          skills: [{ id: 'skills/weekly', version: '3', description: '', now: 'gone' }],
+        }}
+      />,
+    )
+    expect([
+      h.includes('data-skill="skills/weekly"'),
+      h.includes('href="/ui/knowledge/entry/skills/weekly"'),
+    ]).toEqual([true, false])
+  })
+})
+
+describe('日报页的"知识"一行', () => {
+  const counts = (over: Partial<Record<PatrolKind, number>> = {}) =>
+    Object.fromEntries(PATROL_KINDS.map((k) => [k, over[k] ?? 0])) as Record<PatrolKind, number>
+  const report = (knowledge: DailyReport['knowledge']) => ({ knowledge }) as unknown as DailyReport
+  test('没有知识统计写"不知道"，不写成没有问题；有问题链到"需要整理"；没列全写明', () => {
+    const unknown = html(<KnowledgeLine report={report(undefined)} />)
+    const listed = html(
+      <KnowledgeLine
+        report={report({ counts: counts({ stale: 2 }), keys: [], truncated: false, new: [] })}
+      />,
+    )
+    const truncated = html(
+      <KnowledgeLine
+        report={report({ counts: counts({ stale: 600 }), keys: [], truncated: true, new: [] })}
+      />,
+    )
+    const clear = html(
+      <KnowledgeLine report={report({ counts: counts(), keys: [], truncated: false, new: [] })} />,
+    )
+    expect([
+      text(unknown).includes('不知道有没有要整理的地方'),
+      text(unknown).includes('没有发现要整理的地方'),
+      listed.includes('href="/ui/knowledge/patrol"') && text(listed).includes('2 处'),
+      text(truncated).includes('没列全') && truncated.includes('href="/ui/knowledge/patrol"'),
+      text(clear).includes('没有发现要整理的地方'),
+    ]).toEqual([true, false, true, true, true])
+    for (const h of [unknown, listed, truncated, clear]) expect(webWordingProblems(h)).toEqual([])
+  })
+})

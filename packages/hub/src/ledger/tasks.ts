@@ -16,6 +16,7 @@ import {
   defaultSupervisorConfig,
   EXPERIENCE_MAX_ITEMS,
   type ExitReader,
+  type ExperiencePack,
   exitQualified,
   exitSubmission,
   exitTaskView,
@@ -420,10 +421,6 @@ function briefKnowledgeOf(
     created?.type === 'task.created' && created.payload.contract.kind === 'delivery'
       ? created.payload.knowledge
       : undefined
-  const rows = ledger
-    .roleExperienceRows(principal.id, task.workspace, EXPERIENCE_MAX_ITEMS)
-    .map((r) => ({ ...r, visible: principal.workspaces.includes(r.workspace) }))
-  const selected = selectExperience(rows, { role: principal.id, workspace: task.workspace })
   return {
     ...(knowledge === undefined
       ? {}
@@ -431,8 +428,23 @@ function briefKnowledgeOf(
           norms: { pins: knowledge.norms, omitted: knowledge.norms_omitted },
           skills: knowledge.skills,
         }),
-    experience: packExperience(selected),
+    experience: roleExperienceOf(ledger, principal, task.workspace),
   }
+}
+
+/**
+ * 这个角色此刻在这个项目会带进任务说明的经验（add-reviewed-knowledge D11）。任务说明与网页角色页共用这一个函数，
+ * 两处的条目一定相同。
+ */
+export function roleExperienceOf(
+  ledger: Pick<LedgerStore, 'roleExperienceRows'>,
+  principal: Pick<Principal, 'id' | 'workspaces'>,
+  workspace: string,
+): ExperiencePack {
+  const rows = ledger
+    .roleExperienceRows(principal.id, workspace, EXPERIENCE_MAX_ITEMS)
+    .map((r) => ({ ...r, visible: principal.workspaces.includes(r.workspace) }))
+  return packExperience(selectExperience(rows, { role: principal.id, workspace }))
 }
 
 /** zod issues → 逐字段错误（field、code=missing_field|invalid_field、message）。 */

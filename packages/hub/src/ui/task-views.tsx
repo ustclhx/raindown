@@ -15,6 +15,7 @@ import {
   type HandoffMode,
   type NormalizedField,
   type ReportQuestion,
+  SKILLS_PER_TASK_MAX,
   type SubmissionView,
   TASK_STAGE_LABELS,
   type TaskAttempt,
@@ -165,6 +166,8 @@ export interface BoardModel {
   cards: BoardCard[]
   /** 待批的建议（D18）：放在"等你"一组，三种排列都有，项目筛选同样生效。 */
   suggestions: SuggestionCard[]
+  /** 未关闭的提醒条数（"等你"一组页头的"全部提醒（n）"，没有时也显示）。 */
+  reminders: number
   now: number
 }
 
@@ -238,12 +241,19 @@ const Group: FC<{
   column: BoardColumn
   cards: BoardCard[]
   suggestions?: SuggestionCard[]
+  /** "等你"一组页头的"全部提醒（n）"。 */
+  reminders?: number
   now: number
-}> = ({ column, cards, suggestions = [], now }) => (
+}> = ({ column, cards, suggestions = [], reminders, now }) => (
   <section class={`board-group col-${column}`} data-group={column}>
     <h2>
       {BOARD_COLUMN_LABELS[column]}
       <span class="count">{cards.length + suggestions.length}</span>
+      {column === 'waiting_you' && reminders !== undefined ? (
+        <a class="group-link" href="/ui/inbox" data-inbox-link>
+          全部提醒（{reminders}）
+        </a>
+      ) : null}
     </h2>
     {cards.length + suggestions.length === 0 ? (
       <p class="empty-note">{column === 'waiting_you' ? '没有待处理事项' : '没有任务'}</p>
@@ -332,6 +342,7 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
                             col,
                             suggestions.filter((s) => s.workspace === ws),
                           )}
+                          reminders={model.reminders}
                           now={now}
                         />
                       ))}
@@ -344,6 +355,7 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
                   column={col}
                   cards={byColumn(cards, col)}
                   suggestions={suggestionsFor(col, suggestions)}
+                  reminders={model.reminders}
                   now={now}
                 />
               ))}
@@ -369,7 +381,11 @@ export interface NewTaskModel {
     assignee: string
     /** 只读任务（D14）。 */
     readonly: boolean
+    /** 选的技能名（add-reviewed-knowledge D10）。 */
+    skills: string[]
   }
+  /** 知识库当前提交里可选的技能；读不到知识库为 null。 */
+  skills: { name: string; version: string | null; description: string }[] | null
   /**
    * "指给谁"的候选：按项目列出能进这个项目的角色，登记了叫醒方式的标“已设为收通知”，能读外部内容的标出来
    * （它只能接只读任务）。
@@ -461,6 +477,37 @@ const AssigneeChoice: FC<{ model: NewTaskModel }> = ({ model }) => {
   )
 }
 
+/** 新建任务选技能（add-reviewed-knowledge D10）：最多 3 个，建任务时固定当时的版本。 */
+const SkillChoice: FC<{ model: NewTaskModel }> = ({ model }) => (
+  <fieldset class="skill-choice" data-field="skills">
+    <legend>要用的技能（可不选，最多 {SKILLS_PER_TASK_MAX} 个）</legend>
+    {model.skills === null ? (
+      <p class="help" data-skills-unavailable>
+        现在读不到知识库，列不出技能。可以先不选技能建任务。
+      </p>
+    ) : model.skills.length === 0 ? (
+      <p class="help">知识库里还没有技能。</p>
+    ) : (
+      <>
+        {model.skills.map((sk) => (
+          <label class="check">
+            <input
+              type="checkbox"
+              name="skills"
+              value={sk.name}
+              checked={model.values.skills.includes(sk.name)}
+            />
+            {sk.name}
+            {sk.version ? `（版本 ${sk.version}）` : ''}
+            {sk.description ? <span class="help"> · {sk.description}</span> : null}
+          </label>
+        ))}
+        <p class="help">建任务时会固定技能当时的版本，之后技能再改也不影响这张任务。</p>
+      </>
+    )}
+  </fieldset>
+)
+
 export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
   const v = model.values
   const deliverableTitles = deliverableLabels(model.deliverables)
@@ -522,6 +569,7 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
               只读
             </label>
             <p class="help">{READONLY_HELP}</p>
+            <SkillChoice model={model} />
             <label for="nt-context">参考资料（一行一条，可不填）</label>
             <textarea
               id="nt-context"
@@ -679,9 +727,46 @@ export interface TaskPageModel {
     /** 没写对象名（数据源整体）为 null。 */
     subject: string | null
   }[]
+  /** 建单时固定的规范与技能（add-reviewed-knowledge D9、D10）；托管任务与试单为 null。 */
+  knowledge: TaskKnowledgeView | null
   error?: PageError | null
   now: number
 }
+
+/** 固定的一条规范，加上它在知识库当前提交里的情况。 */
+export interface PinnedNormView {
+  id: string
+  version: number
+  effective_on: string
+  text: string
+  /** 由程序检查时的检查名；需要人核对为 null。 */
+  checked_by: string | null
+  /** 当前提交里：`same` 还是这一版，`newer` 已有新版，`gone` 已不在，`unknown` 现在读不到知识库。 */
+  now: 'same' | 'newer' | 'gone' | 'unknown'
+}
+
+export interface PinnedSkillView {
+  id: string
+  version: string | null
+  description: string
+  now: 'same' | 'newer' | 'gone' | 'unknown'
+}
+
+/**
+ * 任务页"规范与技能"一节的三种来路（add-reviewed-knowledge D15）：建单事件里没有 `knowledge`（知识库启用前的旧任务）、
+ * 建单时读不到知识库、正常固定（其中可能有放不下没带的规范）。三种说法不同，不能把"不知道"写成"没有"。
+ */
+export type TaskKnowledgeView =
+  | { state: 'missing' }
+  | { state: 'unavailable' }
+  | {
+      state: 'ok'
+      /** 固定时的提交号；知识库还没有提交时为 null。页面只给本人看。 */
+      commit: string | null
+      norms: PinnedNormView[]
+      omitted: number
+      skills: PinnedSkillView[]
+    }
 
 /** 一份结果单的一条审查记录（D15）：没开、已开待交、受限没开、被取代、失败、已完成。 */
 export type ReviewLine =
@@ -1325,6 +1410,7 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
             data-form="accept"
           >
             <input type="hidden" name="_submission" value={model.pending} />
+            <HumanChecks k={model.knowledge} />
             {model.reviews
               ?.find((r) => r.submission_id === model.pending)
               ?.lines.some((l) => l.kind === 'waiting') ? (
@@ -1406,6 +1492,109 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
       </details>
     </section>
   )
+}
+
+const NOW_TEXT: Record<'newer' | 'gone', string> = {
+  newer: '已有新版，这张任务仍按建立时的版本',
+  gone: '知识库里已经没有这一条，这张任务仍按建立时的版本',
+}
+
+const PinNow: FC<{ now: PinnedNormView['now'] }> = ({ now }) =>
+  now === 'newer' || now === 'gone' ? (
+    <span class="tag" data-pin-now={now}>
+      {NOW_TEXT[now]}
+    </span>
+  ) : null
+
+/** 任务页的"规范与技能"（add-reviewed-knowledge D9、D10、D16）。 */
+export const TaskKnowledge: FC<{ k: TaskKnowledgeView }> = ({ k }) => (
+  <section class="task-knowledge" data-section="knowledge" data-knowledge-state={k.state}>
+    <h2>规范与技能</h2>
+    {k.state === 'missing' ? (
+      <p class="empty-note" data-knowledge-note="missing">
+        这张任务建于知识库启用之前，没有固定规范和技能。
+      </p>
+    ) : k.state === 'unavailable' ? (
+      <p class="empty-note" data-knowledge-note="unavailable">
+        建任务时读不到知识库，这张任务没带规范。
+      </p>
+    ) : (
+      <>
+        {k.norms.length === 0 && k.omitted === 0 ? (
+          <p class="empty-note">建任务时没有适用于它的规范。</p>
+        ) : null}
+        {k.norms.length > 0 ? (
+          <ul class="pinned-norms">
+            {k.norms.map((n) => (
+              <li data-norm={n.id}>
+                <p class="pin-head">
+                  {n.now === 'gone' ? (
+                    <code>{n.id}</code>
+                  ) : (
+                    <a href={`/ui/knowledge/entry/${n.id}`}>
+                      <code>{n.id}</code>
+                    </a>
+                  )}{' '}
+                  · 第 {n.version} 版 · {n.effective_on} 起生效 <PinNow now={n.now} />
+                </p>
+                <p class="pin-text">{n.text}</p>
+                <p class="help" data-norm-check={n.checked_by === null ? 'human' : 'program'}>
+                  {n.checked_by === null ? '需要人核对' : `由程序检查：${n.checked_by}`}
+                </p>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {k.omitted > 0 ? (
+          <p class="page-notice" data-knowledge-note="omitted">
+            还有 {k.omitted} 条适用的规范放不下，没带进这张任务，做的人看不到它们。
+          </p>
+        ) : null}
+        {k.skills.length > 0 ? (
+          <>
+            <h3>指定的技能</h3>
+            <ul class="pinned-skills">
+              {k.skills.map((s) => (
+                <li data-skill={s.id}>
+                  {s.now === 'gone' ? (
+                    <code>{s.id}</code>
+                  ) : (
+                    <a href={`/ui/knowledge/entry/${s.id}`}>
+                      <code>{s.id}</code>
+                    </a>
+                  )}
+                  {s.version ? ` · 版本 ${s.version}` : ''} <PinNow now={s.now} />
+                  {s.description ? <p class="help">{s.description}</p> : null}
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <p class="empty-note">没有指定技能。</p>
+        )}
+        {k.commit ? (
+          <p class="help" data-knowledge-commit>
+            固定于知识库提交 <code>{k.commit.slice(0, 12)}</code>
+          </p>
+        ) : null}
+      </>
+    )}
+  </section>
+)
+
+/** 签收区：程序查不了、要人自己核对的规范。 */
+const HumanChecks: FC<{ k: TaskKnowledgeView | null }> = ({ k }) => {
+  const list = k?.state === 'ok' ? k.norms.filter((n) => n.checked_by === null) : []
+  return list.length > 0 ? (
+    <div class="human-checks" data-human-checks>
+      <p>签收前请自己核对这几条规范，程序查不了：</p>
+      <ul>
+        {list.map((n) => (
+          <li data-norm={n.id}>{n.text}</li>
+        ))}
+      </ul>
+    </div>
+  ) : null
 }
 
 const Contract: FC<{ model: TaskPageModel }> = ({ model }) => {
@@ -1871,6 +2060,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
             </p>
           ) : null}
           <Contract model={model} />
+          {model.knowledge ? <TaskKnowledge k={model.knowledge} /> : null}
           <RecordRows model={model} />
           <Blocked
             info={model.blocked}

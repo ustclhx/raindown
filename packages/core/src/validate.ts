@@ -203,7 +203,7 @@ export function mergeInvalid(
 }
 
 /** `brain/` 工作区与当前提交是否不同（含未跟踪文件）。不是仓库或 git 不能用时按"没有"。 */
-async function hasUncommitted(brainDir: string): Promise<boolean> {
+export async function hasUncommitted(brainDir: string): Promise<boolean> {
   if (!isRepoRoot(brainDir)) return false
   const r = await git(brainDir, ['status', '--porcelain', '--untracked-files=all'])
   return r.code === 0 && r.stdout.trim() !== ''

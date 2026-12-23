@@ -302,7 +302,7 @@ export const ProjectPage: FC<{ model: ProjectModel }> = ({ model }) => (
           <h2>待批建议</h2>
           {model.suggestions.length === 0 ? (
             <p class="empty-note" data-empty="suggestions">
-              没有等你批的建议。角色提了建议会出现在这里，也会出现在“需要我的”。
+              没有等你批的建议。角色提了建议会出现在这里，也会出现在看板“等你”的“全部提醒”里。
             </p>
           ) : (
             <ul class="role-list">

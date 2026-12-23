@@ -5,6 +5,7 @@ import {
   AGENT_TOOLS,
   type AgentConfig,
   type AgentConnect,
+  type ExperienceItem,
   NETWORK_AGENT_TOOLS,
   type NetworkAgentTool,
   PICKUP_MINUTES_DEFAULT,
@@ -102,6 +103,12 @@ export const READS_EXTERNAL_ACT_NOTE = `能读外部内容的角色不能开${qu
 export const READS_EXTERNAL_BOTH_NOTE = `这两项不能同时勾：请先取消勾选${quotedCapability('task_create')}，或取消勾选“能读外部内容”。`
 /** 新建时两项都勾着保存被拒：网页上的说法（命令行另有一句）。 */
 export const READS_EXTERNAL_BOTH_REJECTED = `能读外部内容的角色不能开${quotedCapability('task_create')}，它只能查看、记录和提建议。请取消勾选${quotedCapability('task_create')}，或取消勾选“能读外部内容”。`
+
+/**
+ * 不能读外部内容时"写外部调研"变灰的原因（add-reviewed-knowledge P10）：新建与修改两页都写。
+ * 外部调研记的是外面看来的内容，只有能读外部内容的角色才看得到这些内容。
+ */
+export const RESEARCH_NEEDS_EXTERNAL_NOTE = `不能读外部内容的角色不能开${quotedCapability('kb_research')}：调研记的是从外面看来的内容，只有能读外部内容的角色才看得到。`
 
 /** 改了权限之后的提醒：保存成功的提示条和表单里的说明共用。 */
 const PERMISSION_NOTE = '权限立即生效。已经接好的工具要关掉重开，才会看到新增或去掉的功能。'
@@ -208,8 +215,12 @@ const RoleFields: FC<{
           // 勾着的要留给人自己取消，免得悄悄去掉；勾着保存会被服务拒绝并说明。
           // 新建时"能读外部内容"还能改，变灰和原因随它走，由样式表按勾选状态处理（页面不用脚本）；
           // 修改时它已定下，这里直接画好。
+          // "写外部调研"反过来（P10）：不能读外部内容时变灰；新建时同样交给样式表按勾选状态处理。
           const act = cap === 'task_create'
-          const muted = act && values.reads_external && !withId
+          const research = cap === 'kb_research'
+          const muted =
+            (act && values.reads_external && !withId) ||
+            (research && !values.reads_external && !withId)
           const checked = values.can.includes(cap)
           return (
             <label for={`r-can-${cap}`} class={muted ? 'muted' : undefined} data-can={cap}>
@@ -227,6 +238,9 @@ const RoleFields: FC<{
         })}
         <p class="help" data-reads-external-note hidden={!withId && !values.reads_external}>
           {READS_EXTERNAL_ACT_NOTE}
+        </p>
+        <p class="help" data-research-note>
+          {RESEARCH_NEEDS_EXTERNAL_NOTE}
         </p>
         {/* 提交后已被拒、下面有红字时不再重复这句。 */}
         {withId && !problems.get('can')?.length ? (
@@ -563,6 +577,8 @@ export interface RoleDetailModel {
   result: RoleResult | null
   /** 自动化区（D9、D18）：只读显示；不是自动化类别的角色为 null。 */
   automation: AutomationModel | null
+  /** 经验（add-reviewed-knowledge D11）：按项目列出此刻会带进任务说明的条目。 */
+  experience: { workspace: string; items: ExperienceItem[]; omitted: number }[]
   now: number
 }
 
@@ -1468,6 +1484,50 @@ const AutomationSection: FC<{ id: string; automation: AutomationModel }> = ({ id
   </section>
 )
 
+/**
+ * 角色页"经验"（add-reviewed-knowledge D11）：它在每个项目里领任务时，任务说明会带上的那几条（它自己交、你签收过的）。
+ * 带外部内容的条目只写任务和签收时间，目标与结论不在这里显示。
+ */
+const ExperienceSection: FC<{ model: RoleDetailModel }> = ({ model }) =>
+  model.experience.length === 0 ? null : (
+    <section class="experience" data-section="experience">
+      <h2>经验</h2>
+      <p class="help">
+        它在这个项目领任务时，任务说明里会带上这几条：它自己交、你签收过的最近几张任务。
+      </p>
+      {model.experience.map((g) => (
+        <div class="experience-group" data-workspace={g.workspace}>
+          <h3>{g.workspace}</h3>
+          {g.items.length === 0 ? (
+            <p class="empty-note">还没有。</p>
+          ) : (
+            <ul>
+              {g.items.map((it) => (
+                <li data-experience-task={it.task}>
+                  <a href={`/ui/tasks/${encodeURIComponent(it.task)}`}>
+                    <code>{it.task}</code>
+                  </a>{' '}
+                  · 签收于 <Time iso={it.decided_at} now={model.now} />
+                  {it.goal === undefined ? (
+                    <p class="help" data-experience-external>
+                      这一条含外部内容，目标和结论不在这里显示，打开任务看。
+                    </p>
+                  ) : (
+                    <>
+                      <p>目标：{it.goal}</p>
+                      <p>结论：{it.result}</p>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {g.omitted > 0 ? <p class="help">另有 {g.omitted} 条放不下，任务说明里也不带。</p> : null}
+        </div>
+      ))}
+    </section>
+  )
+
 export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
   const title = model.name ?? model.id
   const latest = model.trial.latest
@@ -1664,6 +1724,8 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
           {model.problems.length === 0 ? <ConfigSection model={model} /> : null}
 
           {model.wake ? <WakeSection model={model} wake={model.wake} /> : null}
+
+          <ExperienceSection model={model} />
 
           <section class="trials" data-section="trials">
             <h2>⑤ 跑试单、⑥ 看结果</h2>

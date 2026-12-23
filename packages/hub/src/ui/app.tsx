@@ -28,6 +28,7 @@ import { asMiddleware, userOnly } from '../server/auth.ts'
 import type { SuggestionService } from '../suggestions/service.ts'
 import { proposalOf } from '../supervisor-tools/task-proposals.ts'
 import { APP_CSS, APP_JS, ICON_SVG } from './assets.ts'
+import { type KnowledgePagesDeps, mountKnowledgePages } from './knowledge-routes.tsx'
 import { Board, type BoardModel, BoardPage, LoginPage, type UiItem } from './page.tsx'
 import { mountRolePages, type RolePagesDeps } from './role-routes.tsx'
 import { SESSION_TTL_MS, type UiSessions } from './sessions.ts'
@@ -37,7 +38,8 @@ import { mountTaskPages, type TaskPagesDeps } from './task-routes.tsx'
 import { personLabel } from './task-views.tsx'
 
 /**
- * "需要我的"页面（add-m1-inbox 6.1，design D5；inbox-web spec）。
+ * 网页（`/ui`）。"全部提醒"页（add-m1-inbox 6.1，design D5；inbox-web spec）的地址是 `/ui/inbox`，`/ui` 跳到它
+ * （add-reviewed-knowledge D16：它不再是导航项，从看板"等你"一组的页头进）。
  *
  * 与 `/v1` 分开的鉴权路径：
  * - 只接受 Host 为 `127.0.0.1:<端口>` 或 `localhost:<端口>` 的请求（防 DNS rebinding），
@@ -95,6 +97,11 @@ export interface UiAppDeps {
    * 需要同时提供 `delivery`；未提供时建议页不挂载。
    */
   suggestions?: SuggestionService
+  /**
+   * 知识页（add-reviewed-knowledge 第 8B 节）：Raindown 在停时不写；策略里的动作给规范"怎么检查"做选项。
+   * 需要同时提供 `delivery`；未提供时知识页不挂载。
+   */
+  knowledge?: Pick<KnowledgePagesDeps, 'stopping' | 'policyActions'>
 }
 
 const uiActRequest = z.strictObject({
@@ -315,7 +322,10 @@ export function createUiApp(deps: UiAppDeps): Hono {
     return c.html(page(<LoginPage reason="missing" />), 401)
   }
 
-  app.get('/', async (c) => {
+  // 原地址 `/ui`（登录后落脚的地方、旧书签）跳到全部提醒页。
+  app.get('/', (c) => c.redirect('/ui/inbox', 303))
+
+  app.get('/inbox', async (c) => {
     if (!authed(c)) return login(c)
     return c.html(page(<BoardPage model={await boardModel(deps.inbox, now())} />))
   })
@@ -414,6 +424,18 @@ export function createUiApp(deps: UiAppDeps): Hono {
         gate,
       )
     }
+    // 知识页在导航里，总是挂上；没给停止与策略时按"没在停"、策略里没有动作处理。
+    mountKnowledgePages(
+      app,
+      {
+        ...deps.knowledge,
+        home: deps.inbox.home,
+        ledger: deps.inbox.ledger,
+        registeredSecrets: deps.delivery.registeredSecrets,
+        now,
+      },
+      gate,
+    )
     if (deps.roles) {
       mountRolePages(
         app,

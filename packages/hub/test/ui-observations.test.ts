@@ -140,7 +140,9 @@ async function editRole(e: UiEnv, id: string, workspaces: string[]) {
 }
 
 describe('建议页', () => {
-  test('知识修改（第 6 节只到这里）：建议页能打开，不显示可编辑正文与批准表单，指向命令行审阅；网页提交批准不生效', async () => {
+  // add-reviewed-knowledge 8B.3 起网页能批知识修改（原断言"不显示批准表单、指向命令行、网页提交批准不生效"按新行为改写）：
+  // 只显示差异、没有可编辑正文，批准表单只带页面所见的指纹；表单里多带别的项（例如旧的 approval）按不认识的内容拒绝，建议仍待批。
+  test('知识修改：建议页显示差异、没有可编辑正文；批准表单只带指纹，多带别的项被拒、建议仍待批', async () => {
     const e = await setup()
     const after =
       '---\ntype: resource\nresource_kind: domain\ntitle: 示例域名\nsummary: 示例域名\nworkspace: ws/product-res\nsources:\n  - 用户确认（2026-12-01）\nverified_on: 2026-12-01\n---\n正文\n'
@@ -152,13 +154,17 @@ describe('建议页', () => {
     expect(r.status).toBe(201)
     const id = r.body.data.suggestion.id as string
     const p = await page(e, `/ui/suggestions/${id}`)
+    const fields = [...p.html.matchAll(/<input type="hidden" name="([^"]+)"/g)].map((m) => m[1])
     checks({
       打开: p.status === 200,
-      没有可编辑正文: !p.html.includes('<textarea'),
-      没有批准表单: !p.html.includes('data-form="suggestion-approve"'),
-      指向命令行: p.text.includes(`raindown suggestion show ${id}`),
+      标题: p.html.includes('<title>知识修改：internal/domains/example-com · Raindown</title>'),
+      有差异: p.html.includes('data-section="diff"'),
+      没有可编辑正文: !p.html.includes('name="after"') && !p.html.includes('name="approval"'),
+      批准表单: p.html.includes('data-form="kb-approve"'),
+      只带指纹: fields.join(',') === 'fingerprint',
     })
-    await e.post(`/ui/suggestions/${id}/approve`, { approval: '{}' })
+    const bad = await e.post(`/ui/suggestions/${id}/approve`, { approval: '{}' })
+    expect(bad.status).toBe(400)
     expect(e.store.getSuggestion(id)?.state).toBe('pending')
   })
 
@@ -282,7 +288,7 @@ describe('建议页', () => {
     const close = p.html.indexOf('</details>', details)
     const approveAt = p.html.indexOf('data-form="suggestion-approve"')
     const board = await page(e, '/ui/board')
-    const inbox = await page(e, '/ui')
+    const inbox = await page(e, '/ui/inbox')
     checks({
       折叠: details > 0,
       全文在折叠里: p.html.indexOf(GOAL) > details && p.html.indexOf(GOAL) < close,
@@ -298,7 +304,7 @@ describe('建议页', () => {
   test('提议人已不在项目里、已驳回、已被取代：各有一句话和下一步；收件箱条目链接到建议页', async () => {
     const e = await setup()
     const first = await propose(e)
-    const inbox = await page(e, '/ui')
+    const inbox = await page(e, '/ui/inbox')
     expect(inbox.html.includes(`href="/ui/suggestions/${first}"`)).toBe(true)
     const second = await propose(e, TRIAGE, { replaces: first })
     const old = await page(e, `/ui/suggestions/${first}`)

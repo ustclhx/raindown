@@ -56,7 +56,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { WakeTestResult } from '../app.ts'
 import { statusOf } from '../ledger/routes.ts'
 import { type LedgerStore, openLedger } from '../ledger/store.ts'
-import { roleBriefOf } from '../ledger/tasks.ts'
+import { roleBriefOf, roleExperienceOf } from '../ledger/tasks.ts'
 import type { PrincipalService } from '../principals/service.ts'
 import type { TrialContinuation, TrialService } from '../principals/trial.ts'
 import { redactDeep } from '../secrets/redactor.ts'
@@ -111,7 +111,7 @@ import { webWording } from './wording.tsx'
 export interface RolePagesDeps {
   principals: PrincipalService
   trials: TrialService
-  ledger: Pick<LedgerStore, 'roleLatestTrialRun' | 'automationDay'>
+  ledger: Pick<LedgerStore, 'roleLatestTrialRun' | 'automationDay' | 'roleExperienceRows'>
   home: string
   registeredSecrets: RegisteredSecrets
   now: () => number
@@ -905,6 +905,13 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         preview: role ? await preview(role) : null,
         result: extra.result ?? (stored?.kind === 'result' ? stored.result : null),
         automation: role ? await automationModel(role) : null,
+        // 经验（add-reviewed-knowledge D11）：与任务说明同一个函数，按项目列出它此刻会带进任务说明的条目。
+        experience: role
+          ? role.workspaces.map((ws) => ({
+              workspace: ws,
+              ...roleExperienceOf(deps.ledger, { id, workspaces: role.workspaces }, ws).section,
+            }))
+          : [],
       }),
       // 配置与试单提示词是要原样复制的文字：不整段遮蔽，生成前已逐项检查过输入。
       config: configModel(c, role, active),

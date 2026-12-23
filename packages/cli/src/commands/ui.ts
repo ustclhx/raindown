@@ -46,7 +46,7 @@ export function createUiCommand(opener: UrlOpener = systemOpener) {
   return defineCommand<UiCommandData>({
     name: 'ui',
     usage: 'ui [--print]',
-    summary: '在浏览器中打开"需要我的"页面（生成一次性登录链接，仅 user）',
+    summary: '在浏览器中打开 Raindown 网页的"全部提醒"（生成一次性登录链接，仅 user）',
     options: {
       print: { type: 'boolean', description: '只输出登录链接，不打开浏览器' },
     },
@@ -65,7 +65,7 @@ export function createUiCommand(opener: UrlOpener = systemOpener) {
     },
     human: ({ url, opened }) =>
       [
-        opened ? '已在浏览器中打开"需要我的"页面。' : '在浏览器中打开下面的链接登录：',
+        opened ? '已在浏览器中打开 Raindown 网页。' : '在浏览器中打开下面的链接登录：',
         ...(opened ? ['如果浏览器没有打开，请手动访问：'] : []),
         url,
         '链接 60 秒内有效，只能使用一次。',

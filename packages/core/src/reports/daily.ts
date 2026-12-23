@@ -597,7 +597,7 @@ export function reportTailLines(r: DailyReport): string[] {
 }
 
 /** 知识一节各类的叫法（给人看）。 */
-const KNOWLEDGE_KIND_TEXT: Record<PatrolKind, string> = {
+export const KNOWLEDGE_KIND_TEXT: Record<PatrolKind, string> = {
   invalid: '格式错误',
   legacy: '旧格式文件',
   norm_too_long: '规范太长',
@@ -607,6 +607,10 @@ const KNOWLEDGE_KIND_TEXT: Record<PatrolKind, string> = {
   orphan: '没有条目链接到它',
   research_expired: '外部调研过了保质期',
 }
+
+/** 知识一行的末句：去哪看具体条目（网页日报把它换成链接）。 */
+export const REPORT_KNOWLEDGE_PATROL_TEXT =
+  '具体是哪些，到网页知识页"需要整理"（/ui/knowledge/patrol）看。'
 
 /** 要提醒的问题太多、没列全时的说法。 */
 export const REPORT_KNOWLEDGE_TRUNCATED_TEXT = `知识库问题超过 ${REPORT_KNOWLEDGE_KEYS_MAX} 条，没列全，请到知识页看。`
@@ -625,9 +629,7 @@ export function reportKnowledgeLine(r: DailyReport): string | null {
   const n = k.new.length
   const fresh =
     n === 0 ? '' : `，其中${n >= REPORT_KNOWLEDGE_NEW_MAX ? '至少' : ''} ${n} 处是新出现的`
-  const tail = k.truncated
-    ? REPORT_KNOWLEDGE_TRUNCATED_TEXT
-    : '具体是哪些，到网页知识页"需要整理"（/ui/knowledge/patrol）看。'
+  const tail = k.truncated ? REPORT_KNOWLEDGE_TRUNCATED_TEXT : REPORT_KNOWLEDGE_PATROL_TEXT
   return `知识库：有 ${total} 处要整理（${parts.join('、')}）${fresh}。${tail}`
 }
 

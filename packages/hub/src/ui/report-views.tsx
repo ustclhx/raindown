@@ -3,14 +3,17 @@ import {
   type DailyReport,
   type DailyReportSource,
   REPORT_DIRECTORY_UNAVAILABLE_TEXT,
+  REPORT_KNOWLEDGE_PATROL_TEXT,
   reportAllClear,
   reportHeadline,
   reportInvalidSourceText,
+  reportKnowledgeLine,
   reportSourceNotes,
   reportSourceSummary,
   reportTailLines,
 } from '@raindown/core'
 import type { FC } from 'hono/jsx'
+import { KB_PATROL } from './knowledge-views.tsx'
 import { Crumbs, Shell } from './page.tsx'
 import { reportAnchor, sourceHref } from './source-views.tsx'
 import { TopBar } from './task-views.tsx'
@@ -122,8 +125,33 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
         {reportTailLines(r).map((line) => (
           <p>{line}</p>
         ))}
+        <KnowledgeLine report={r} />
       </section>
     </>
+  )
+}
+
+/**
+ * 日报的"知识"一行（add-reviewed-knowledge D12）：各类问题的条数，链到知识页"需要整理"。说法取自核心同一个函数，
+ * 只把末尾"到网页知识页看"那半句换成链接。这份日报没有知识统计时写"不知道"，不写成没有问题。
+ */
+export const KnowledgeLine: FC<{ report: DailyReport }> = ({ report }) => {
+  const line = reportKnowledgeLine(report)
+  if (line === null) {
+    return (
+      <p data-report-knowledge="unknown">
+        知识库：这份日报没有统计知识库（当时读不到知识库，或者还没启用），不知道有没有要整理的地方。
+        <a href={KB_PATROL}>看现在要整理的</a>
+      </p>
+    )
+  }
+  const listed = line.endsWith(REPORT_KNOWLEDGE_PATROL_TEXT)
+  const truncated = report.knowledge?.truncated === true
+  return (
+    <p data-report-knowledge={truncated ? 'truncated' : listed ? 'listed' : 'clear'}>
+      {listed ? line.slice(0, -REPORT_KNOWLEDGE_PATROL_TEXT.length) : line}
+      {listed || truncated ? <a href={KB_PATROL}>具体是哪些，到知识页“需要整理”看</a> : null}
+    </p>
   )
 }
 

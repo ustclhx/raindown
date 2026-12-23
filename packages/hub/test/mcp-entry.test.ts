@@ -404,7 +404,8 @@ describe('来源检查', () => {
     const cookie = `raindown_ui_session=${value}`
     // 正向对照：这个 Cookie 在网页上确实有效。
     expect(
-      (await fetch(`${h.hub.url}/ui`, { headers: { Cookie: cookie }, redirect: 'manual' })).status,
+      (await fetch(`${h.hub.url}/ui/inbox`, { headers: { Cookie: cookie }, redirect: 'manual' }))
+        .status,
     ).toBe(200)
     const only = await counted(h, () => h.rpc(LIST, { token: null, headers: { Cookie: cookie } }))
     expect([only.result.status, only.result.json().error.code, only.handled]).toEqual([

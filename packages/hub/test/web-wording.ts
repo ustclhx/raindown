@@ -5,8 +5,9 @@
  * 用法：`ui-wake.test.ts` 的网页会话对每个取回的页面调用 `webWordingProblems`；
  * 项目列表、项目页、数据源页由 `ui-sources.test.ts` 在真实中枢上逐页检查；
  * 那组测试走遍角色页（各种叫醒方式与试一次叫醒的结果）、试单页、新建任务页、任务页（两种提示）、看板、
- * 需要我的（没人来领，含角色已删除）。另外 `ui-observations.test.ts` 走建议页、带自动化规则的角色页与新建任务页，
- * `delivery-evidence.test.ts` 走带自动检查的任务页，`post-delivery-review.test.ts` 走审查任务页与原任务页。
+ * 全部提醒（没人来领，含角色已删除）。另外 `ui-observations.test.ts` 走建议页、带自动化规则的角色页与新建任务页，
+ * `delivery-evidence.test.ts` 走带自动检查的任务页，`post-delivery-review.test.ts` 走审查任务页与原任务页，
+ * `ui-knowledge.test.ts` 走知识页各页、审知识修改的五种状态、带规范与技能的任务页、角色页的经验与日报页。
  */
 
 /** 禁用的写法 → 网页上该怎么写。报错原样给出这句，照着改即可。 */
@@ -31,6 +32,18 @@ export const FORBIDDEN_WEB_WORDS: readonly [RegExp, string][] = [
   [/\breadonly\b/i, '写成“只读”'],
   [/\bautomation\b/i, '写成“自动化”'],
   [/\bfingerprint\b/i, '不显示；内容变了时写“这条建议涉及的内容变了，请重新看一遍再批”'],
+  // 知识库（add-reviewed-knowledge 8B.5）：内部叫法、状态码与头部字段名不进可见文字。
+  [/需要我的/, '写成“全部提醒”（看板“等你”一组页头的链接）'],
+  // 工具名（kb_search、kb_propose……）在接入说明里是给 bot 照着核对的，不在这条规则里。
+  [/\bkb_diff\b/, '写成“知识修改”'],
+  [
+    /\b(?:base_changed|approval_pending|history_mismatch|norm_budget_exceeded|research_full|norms_omitted)\b/,
+    '状态与错误码只放在 data- 属性里，可见文字用 KB_REVIEW_TEXT 或页面上的中文说法',
+  ],
+  [
+    /\b(?:effective_on|expires_on|enforced_by|resource_kind|verified_on|judge_on)\b/,
+    '头部字段名写成中文（生效日期、到期日、怎么检查、资源类别……）；表单没专门显示的字段名放在 <code> 里',
+  ],
   [
     /\b(?:http_\d|secret_missing|redirect_refused|spawn_failed|unreachable|timeout|exit_\d|signal_|skipped)/,
     '英文结果码只放在 data-result 属性里，可见文字用 wakeResultPhrase 写成短语',

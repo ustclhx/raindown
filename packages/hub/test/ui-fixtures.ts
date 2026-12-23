@@ -39,6 +39,11 @@ export async function uiEnv(opts: Parameters<typeof deliveryEnv>[0] = {}) {
       trials: createTrialService({ home: e.home, tokens: e.tokens, ledger: e.store, now: e.clock }),
     }
   }
+  // Raindown 在停时知识页不写（add-reviewed-knowledge 8B）：测试用 setStopping 切换。
+  let stopping = false
+  const setStopping = (on: boolean) => {
+    stopping = on
+  }
   const sessions = createUiSessions()
   const ui = createHubApp({
     token: testToken,
@@ -62,6 +67,7 @@ export async function uiEnv(opts: Parameters<typeof deliveryEnv>[0] = {}) {
           },
           ...(roles ? { roles: { ...roles, ledger: e.store } } : {}),
           suggestions: e.suggestions,
+          knowledge: { stopping: () => stopping },
         }),
       },
     ],
@@ -151,6 +157,7 @@ export async function uiEnv(opts: Parameters<typeof deliveryEnv>[0] = {}) {
     hidden,
     submitForm,
     webSubmit,
+    setStopping,
     principals: roles?.principals,
     trials: roles?.trials,
   }
