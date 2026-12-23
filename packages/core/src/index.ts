@@ -39,16 +39,38 @@ export {
 export { SKILL_FILE_NOTE } from './kb/skills.ts'
 export * from './ledger/index.ts'
 export * from './ops/index.ts'
-// 账本写入收口用（add-decision-outcomes 第 4 节）；第 5 节接线时再按需加。
-export { PENDING_OUTCOMES_MAX } from './outcomes/fixability.ts'
-export { checkJudgement } from './outcomes/judge.ts'
-export { measureDigest } from './outcomes/measure.ts'
+// 决策成效（add-decision-outcomes）：账本写入收口（第 4 节）与日报那一批（第 5 节）用到的。
+export { type CurrentDecision, cutOutcome, cutReason } from './outcomes/cut.ts'
+export {
+  type DecisionWithMeasure,
+  type Fixability,
+  type FixContext,
+  fixability,
+  PENDING_OUTCOMES_MAX,
+  type SourceRead as OutcomeSourceRead,
+} from './outcomes/fixability.ts'
+export { checkJudgement, judgeOutcome } from './outcomes/judge.ts'
+export { type Measure, measureDigest, observeWindow } from './outcomes/measure.ts'
 export type {
   MeasureField,
   MeasureRead,
   MeasureRow,
   SourceIdentity,
 } from './outcomes/rows.ts'
+export {
+  type DayTally,
+  measureWidenMs,
+  talliedOf,
+  tallyDay,
+  widenRange,
+} from './outcomes/tally.ts'
+export { outcomeView } from './outcomes/view.ts'
+export {
+  CUT_REASON_WORDS,
+  unfixableWords,
+  VERDICT_LABEL,
+  verdictSentence,
+} from './outcomes/words.ts'
 export * from './policy/index.ts'
 export * from './principals/index.ts'
 export * from './provenance/index.ts'

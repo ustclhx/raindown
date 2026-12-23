@@ -343,10 +343,68 @@ function commitPatrolFiles(
   return { files, entries }
 }
 
+/** 读不到 `brain` 当前提交的原因。 */
+export type HeadUnreadable = 'not_initialized' | 'not_repository' | 'no_commit' | 'unreadable'
+
 /** 对 `brain` 当前提交跑巡检的结果；`reason` 说明为什么跑不了。 */
 export type HeadPatrol =
   | { ok: true; commit: string; issues: PatrolIssue[] }
-  | { ok: false; reason: 'not_initialized' | 'not_repository' | 'no_commit' | 'unreadable' }
+  | { ok: false; reason: HeadUnreadable }
+
+/**
+ * `brain` 当前提交的快照：提交号、巡检要看的文件、头部合法的可信条目。日报的知识一节和决策成效
+ * （add-decision-outcomes D3）共用这一份，同一个提交不重复读。
+ */
+export interface HeadSnapshot {
+  commit: string
+  files: PatrolFile[]
+  entries: TrustedEntry[]
+}
+
+/** 当前提交号（便宜，先比提交号再决定要不要重读整棵树）。 */
+export async function headCommitOf(
+  home: string,
+  gitOpts: GitReadOptions = {},
+): Promise<{ ok: true; commit: string } | { ok: false; reason: HeadUnreadable }> {
+  const brainDir = raindownPaths(home).brain
+  const dir = await lstat(brainDir).catch(() => null)
+  if (dir === null || !dir.isDirectory()) return { ok: false, reason: 'not_initialized' }
+  if (!isRepoRoot(brainDir)) return { ok: false, reason: 'not_repository' }
+  const head = await readHeadCommit(brainDir, gitOpts)
+  if (!head.ok) return { ok: false, reason: 'unreadable' }
+  if (head.data === null) return { ok: false, reason: 'no_commit' }
+  return { ok: true, commit: head.data }
+}
+
+/** 读某个提交的快照（只读这个提交里的对象，不读工作区）。 */
+export async function readHeadSnapshot(
+  home: string,
+  commit: string,
+  gitOpts: GitReadOptions = {},
+): Promise<{ ok: true; snapshot: HeadSnapshot } | { ok: false; reason: 'unreadable' }> {
+  const tree = await readPatrolTree(raindownPaths(home).brain, commit, gitOpts)
+  if (!tree.ok) return { ok: false, reason: 'unreadable' }
+  const snap = commitPatrolFiles(tree.data.tree, tree.data.blobs)
+  return { ok: true, snapshot: { commit, ...snap } }
+}
+
+/** 对一份提交快照跑巡检；项目登记读不出来时为 null。 */
+export async function patrolSnapshot(
+  home: string,
+  snap: HeadSnapshot,
+  opts: ValidateOptions = {},
+): Promise<PatrolIssue[] | null> {
+  const ws = await loadWorkspaces(home)
+  if (!ws.ok) return null
+  return patrolWith(
+    home,
+    snap.files,
+    snap.entries,
+    ws.data.workspaces,
+    opts.today ?? localDate(),
+    opts.staleDays ?? DEFAULT_STALE_DAYS,
+  )
+}
 
 /**
  * 对 `brain/` 当前提交跑巡检（日报的知识一节，D12）：与 `kb validate` 同一个巡检、同一套登记表与项目引用，
@@ -356,30 +414,13 @@ export async function patrolHeadCommit(
   home: string,
   opts: ValidateOptions & { git?: GitReadOptions } = {},
 ): Promise<HeadPatrol> {
-  const staleDays = opts.staleDays ?? DEFAULT_STALE_DAYS
-  const today = opts.today ?? localDate()
-  const brainDir = raindownPaths(home).brain
-  const dir = await lstat(brainDir).catch(() => null)
-  if (dir === null || !dir.isDirectory()) return { ok: false, reason: 'not_initialized' }
-  if (!isRepoRoot(brainDir)) return { ok: false, reason: 'not_repository' }
-  const gitOpts = opts.git ?? {}
-  const head = await readHeadCommit(brainDir, gitOpts)
-  if (!head.ok) return { ok: false, reason: 'unreadable' }
-  if (head.data === null) return { ok: false, reason: 'no_commit' }
-  const tree = await readPatrolTree(brainDir, head.data, gitOpts)
-  if (!tree.ok) return { ok: false, reason: 'unreadable' }
-  const ws = await loadWorkspaces(home)
-  if (!ws.ok) return { ok: false, reason: 'unreadable' }
-  const snap = commitPatrolFiles(tree.data.tree, tree.data.blobs)
-  const issues = await patrolWith(
-    home,
-    snap.files,
-    snap.entries,
-    ws.data.workspaces,
-    today,
-    staleDays,
-  )
-  return { ok: true, commit: head.data, issues }
+  const head = await headCommitOf(home, opts.git)
+  if (!head.ok) return head
+  const read = await readHeadSnapshot(home, head.commit, opts.git)
+  if (!read.ok) return read
+  const issues = await patrolSnapshot(home, read.snapshot, opts)
+  if (issues === null) return { ok: false, reason: 'unreadable' }
+  return { ok: true, commit: head.commit, issues }
 }
 
 /**

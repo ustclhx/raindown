@@ -20,6 +20,8 @@ import {
   REPORT_KNOWLEDGE_KEYS_MAX,
   REPORT_KNOWLEDGE_NEW_MAX,
 } from '../ledger/observation-events.ts'
+import type { ReportOutcomeRow } from '../ledger/outcome-events.ts'
+import { CUT_REASON_WORDS, VERDICT_LABEL } from '../outcomes/words.ts'
 import { LOCAL_REASON_CODES, LOCAL_REASON_TEXT, type LocalReasonCode } from '../sources/samples.ts'
 import { INTERRUPT_FACTOR } from '../sources/status.ts'
 
@@ -122,6 +124,11 @@ export interface DailyReportInput {
    * 知识一节（从来没有这一节为 null）。知识库读不到时不给，日报就没有知识一节。
    */
   knowledge?: { issues: readonly PatrolIssue[]; previous: ReportKnowledge | null }
+  /**
+   * 成效一段（add-decision-outcomes D8）：算这份日报的那一批里判出的每份度量一行（达标、截断也列）。
+   * 没有判定时不给或给空，载荷里就没有这个键（与以前的日报逐字节相同）。不增加要看一眼的理由。
+   */
+  outcomes?: readonly ReportOutcomeRow[]
 }
 
 const zero = (): ReportCounts => ({ ok: 0, fail: 0, unknown: 0 })
@@ -403,6 +410,9 @@ export function buildDailyReport(input: DailyReportInput): DailyReport {
     attention_reasons: reasons,
     insufficient,
     ...(knowledge === undefined ? {} : { knowledge }),
+    ...(input.outcomes !== undefined && input.outcomes.length > 0
+      ? { outcomes: input.outcomes.map((row) => ({ ...row })) }
+      : {}),
   }
 }
 
@@ -621,6 +631,31 @@ export function reportKnowledgeLine(r: DailyReport): string | null {
   return `知识库：有 ${total} 处要整理（${parts.join('、')}）${fresh}。${tail}`
 }
 
+/** 日报成效一段的小标题（`raindown report show` 与收件箱条目正文共用）。 */
+export const REPORT_OUTCOMES_HEADING = '成效（到期判定与中途截断）：'
+
+/**
+ * 日报成效一行（D8）："达标：<决策标题>"；中途截断写原因。比例、补判由计数推出，要看的到成效页
+ * （网页 `/ui/outcomes/<编号>`）。
+ */
+export function reportOutcomeLine(row: ReportOutcomeRow): string {
+  const cut = row.cut === undefined ? '' : `（${CUT_REASON_WORDS[row.cut].what}）`
+  return `- ${VERDICT_LABEL[row.verdict]}：${row.title}${cut}`
+}
+
+/**
+ * 正文里有没有成效一段：收件箱日报条目正文带成效行时只给本人（读原始事件与列表的出口都按它判）。
+ * 只匹配独立段落，普通句子里提及标题不影响显示。
+ */
+const sectionStart = (body: string) => body.lastIndexOf(`\n\n${REPORT_OUTCOMES_HEADING}\n`)
+export const hasReportOutcomes = (body: string): boolean => sectionStart(body) !== -1
+
+/** 去掉正文里的成效一段（从小标题起到末尾）：成效一段总放在条目正文最后。 */
+export function withoutReportOutcomes(body: string): string {
+  const at = sectionStart(body)
+  return at === -1 ? body : body.slice(0, at).replace(/\n+$/, '')
+}
+
 /** 日报给人看的正文：发生了什么、要不要管、去哪看。 */
 export function renderDailyReport(r: DailyReport, o: { today?: boolean } = {}): string {
   const head = reportHeadline(r, o)
@@ -635,5 +670,8 @@ export function renderDailyReport(r: DailyReport, o: { today?: boolean } = {}): 
   lines.push('', ...reportTailLines(r))
   const knowledge = reportKnowledgeLine(r)
   if (knowledge !== null) lines.push(knowledge)
+  if (r.outcomes !== undefined && r.outcomes.length > 0) {
+    lines.push('', REPORT_OUTCOMES_HEADING, ...r.outcomes.map(reportOutcomeLine))
+  }
   return lines.join('\n')
 }

@@ -39,7 +39,8 @@
         "isolation",
         "pick",
         "suggestion",
-        "automation"
+        "automation",
+        "outcome"
       ],
       "description": "条目来源"
     },
@@ -274,7 +275,8 @@
                 "digested",
                 "approved",
                 "rejected",
-                "day_over"
+                "day_over",
+                "resolved"
               ],
               "description": "条目关闭原因"
             },

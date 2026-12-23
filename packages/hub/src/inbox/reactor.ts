@@ -25,6 +25,7 @@ import {
   type TaskStatus,
   type TaskView,
   wakePlanOf,
+  withoutReportOutcomes,
 } from '@raindown/core'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { acceptedReplyKinds } from '../ledger/tasks.ts'
@@ -1241,13 +1242,24 @@ const OBSERVE_DECISION_LABEL = {
 } as const
 
 /**
- * 去掉条目正文开头的 observe 行（D10）：observe 判断只给用户看，非 user 的调用方（AI 身份、任务绑定、
- * supervisor 唤醒）读取收件箱时只看到条目标题与原卡住说明。
+ * 只给本人看的条目（add-decision-outcomes D8）：成效来源（`oc.`、`ocx.`）的条目，本人以外的身份
+ * 列表里没有、操作时按不存在处理。
  */
-export function stripObserveLine(body: string): string {
-  if (!body.startsWith(OBSERVE_LINE_PREFIX)) return body
-  const cut = body.indexOf('\n\n')
-  return cut === -1 ? '' : body.slice(cut + 2)
+export const ownerOnlyInboxItem = (item: Pick<InboxItemView, 'source'>): boolean =>
+  item.source === 'outcome'
+
+/**
+ * 去掉条目正文里只给本人看的部分，本人以外的调用方（降级身份、任务绑定、supervisor 唤醒）读收件箱时用：
+ * - 开头的 observe 行（D10）：只看到条目标题与原卡住说明；
+ * - 日报条目末尾的成效一段（add-decision-outcomes D8）。
+ */
+export function stripOwnerOnly(body: string, report: boolean): string {
+  let out = body
+  if (out.startsWith(OBSERVE_LINE_PREFIX)) {
+    const cut = out.indexOf('\n\n')
+    out = cut === -1 ? '' : out.slice(cut + 2)
+  }
+  return report ? withoutReportOutcomes(out) : out
 }
 
 /** "【observe】supervisor 会：批准（理由）"——一行，最多 600 字符。 */

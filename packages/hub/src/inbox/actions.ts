@@ -12,6 +12,7 @@ import {
 import type { LedgerStore } from '../ledger/store.ts'
 import type { TaskService } from '../ledger/tasks.ts'
 import { answerQuestion, isQuestionItem } from '../supervisor-tools/questions.ts'
+import { ownerOnlyInboxItem } from './reactor.ts'
 import { readInboxItem } from './read.ts'
 
 /**
@@ -78,7 +79,11 @@ export async function actOnInbox(
     return fail('usage', 'invalid_arguments', '条目 id 不合法')
   }
   const item = ledger.getInboxItem(id)
-  if (!item) return fail('failure', 'not_found', '收件箱条目不存在')
+  // 成效条目只给本人（add-decision-outcomes D8）：别的身份按不存在处理。
+  const owner = actor === 'user' && binding === undefined
+  if (!item || (!owner && ownerOnlyInboxItem(item))) {
+    return fail('failure', 'not_found', '收件箱条目不存在')
+  }
   if (binding && item.workspace !== binding.workspace) {
     return fail('failure', 'workspace_mismatch', '本次唤醒不能处理其他 workspace 的条目')
   }

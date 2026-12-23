@@ -69,7 +69,8 @@
             "isolation",
             "pick",
             "suggestion",
-            "automation"
+            "automation",
+            "outcome"
           ],
           "description": "条目来源"
         },

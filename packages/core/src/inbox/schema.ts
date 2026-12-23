@@ -57,6 +57,8 @@ export const INBOX_SOURCES = [
   // add-observations-and-triage D17：待批建议、自动化受阻（上限、配置不当、翻转太多）。
   'suggestion',
   'automation',
+  // add-decision-outcomes D8：成效未达标、到期证据不足（`oc.`），度量没能生效（`ocx.`）。只给本人看。
+  'outcome',
 ] as const
 export type InboxSource = (typeof INBOX_SOURCES)[number]
 export const inboxSource = z.enum(INBOX_SOURCES).meta({ description: '条目来源' })
@@ -113,6 +115,8 @@ export const INBOX_CLOSE_REASONS = [
   'approved',
   'rejected',
   'day_over',
+  // add-decision-outcomes D8："度量没能生效"的条目在定下、换了写法、撤回或删掉之后关闭。
+  'resolved',
 ] as const
 export type InboxCloseReason = (typeof INBOX_CLOSE_REASONS)[number]
 export const inboxCloseReason = z.enum(INBOX_CLOSE_REASONS).meta({ description: '条目关闭原因' })

@@ -1,0 +1,4 @@
+# 测试里的 git 只读这份配置（见 test-setup.ts）。
+[user]
+	# 没写明提交人就报错，不从本机用户名推断。
+	useConfigOnly = true

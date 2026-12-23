@@ -5,16 +5,21 @@ import {
   exitInboxItem,
   expectedIntervalMs,
   formatUsd,
+  type HeadSnapshot,
+  headCommitOf,
   INBOX_BODY_MAX,
   INBOX_TITLE_MAX,
   type InboxItemView,
   type LedgerEvent,
   listSources,
   type PatrolIssue,
-  patrolHeadCommit,
+  patrolSnapshot,
+  REPORT_OUTCOMES_HEADING,
   type ReportAutomationEvent,
+  type ReportOutcomeRow,
   type ReportSample,
   type ReportSourceInput,
+  readHeadSnapshot,
   renderDailyReport,
   reportItemId,
   roundUsd,
@@ -31,6 +36,7 @@ import type { HubClock } from '../server/clock.ts'
 import type { HubLogger } from '../server/maintenance.ts'
 import { costLine, wakeCosts } from '../supervisor/cost.ts'
 import { isPatrolItem } from '../supervisor-tools/patrol.ts'
+import { composeOutcomes, prepareOutcomes, reportItemOutcomes } from './outcomes.ts'
 
 /**
  * 日报（add-observations-and-triage D16；tasks 8.2、8.3；知识一节见 add-reviewed-knowledge D12）：`report:daily` 在摘要时间触发，取代原来的
@@ -123,14 +129,20 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
   let chain: Promise<unknown> = Promise.resolve()
 
   /** 读得出的数据源与它们的采样；读不出来的只留标识（文件名不是合法标识的本来就不是数据源，不列）。 */
-  async function sourceInputs(
-    w: Window,
-  ): Promise<{ sources: ReportSourceInput[]; invalid: string[]; unavailable: boolean }> {
-    if (!o.home) return { sources: [], invalid: [], unavailable: false }
-    const listed = await listSources(o.home).catch((err: unknown) => {
+  type Listing = Awaited<ReturnType<typeof listSources>> | null
+  async function listing(): Promise<Listing> {
+    if (!o.home) return null
+    return listSources(o.home).catch((err: unknown) => {
       if (!(err instanceof Error && 'code' in err)) throw err
       return null
     })
+  }
+
+  async function sourceInputs(
+    w: Window,
+    listed: Listing,
+  ): Promise<{ sources: ReportSourceInput[]; invalid: string[]; unavailable: boolean }> {
+    if (!o.home) return { sources: [], invalid: [], unavailable: false }
     if (!listed || listed.dir.state === 'unsafe')
       return { sources: [], invalid: [], unavailable: true }
     const { entries } = listed
@@ -144,7 +156,16 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
         continue
       }
       const s = e.source
-      const rows: ReportSample[] = (store ? store.statusRows(snapshotOf(s)) : [])
+      let raw: ReturnType<ObservationsStore['statusRows']> = []
+      if (store) {
+        try {
+          raw = store.statusRows(snapshotOf(s))
+        } catch {
+          // 空数组让日报将这个来源列为资料不足，成效另按 measureRows 的读取结果处理。
+          o.logger?.warn('日报读不到这个数据源的采样', { source: s.id })
+        }
+      }
+      const rows: ReportSample[] = raw
         .map((r) => {
           const facts = probeFacts(r.probe)
           const every = r.probe?.every_minutes
@@ -190,6 +211,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
         next_measured,
         next,
       })
+      if (rows.length) await new Promise<void>((resolve) => setImmediate(resolve))
     }
     return { sources: out, invalid, unavailable: false }
   }
@@ -212,15 +234,44 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
   }
 
   /**
-   * 对 `brain` 当前提交跑巡检（add-reviewed-knowledge D12）。读不到（没有目录、不是仓库、还没有提交）时
-   * 为 undefined：日报照常生成，只是没有知识一节；日志只写原因代码。
+   * `brain` 当前提交的快照（巡检与决策成效共用，add-decision-outcomes D3）：按提交号缓存，同一个提交不重读整棵树。
+   * 读不到（没有目录、不是仓库、还没有提交、读失败）时为 null，日志只写原因代码。
    */
-  async function knowledgeIssues(w: Window): Promise<PatrolIssue[] | undefined> {
-    if (!o.home) return undefined
+  let cached: HeadSnapshot | null = null
+  async function headSnapshot(): Promise<HeadSnapshot | null> {
+    if (!o.home) return null
     try {
-      const r = await patrolHeadCommit(o.home, { today: localDate(w.now) })
-      if (r.ok) return r.issues
-      o.logger?.warn('知识库读不到，这份日报没有知识一节', { reason: r.reason })
+      const head = await headCommitOf(o.home)
+      if (!head.ok) {
+        o.logger?.warn('知识库读不到，这份日报没有知识一节', { reason: head.reason })
+        return null
+      }
+      if (cached?.commit === head.commit) return cached
+      const read = await readHeadSnapshot(o.home, head.commit)
+      if (!read.ok) {
+        o.logger?.warn('知识库读不到，这份日报没有知识一节', { reason: read.reason })
+        return null
+      }
+      cached = read.snapshot
+      return cached
+    } catch {
+      o.logger?.warn('知识库巡检出错，这份日报没有知识一节')
+      return null
+    }
+  }
+
+  /**
+   * 对 `brain` 当前提交跑巡检（add-reviewed-knowledge D12）。读不到时为 undefined：日报照常生成，只是没有知识一节。
+   */
+  async function knowledgeIssues(
+    w: Window,
+    snap: HeadSnapshot | null,
+  ): Promise<PatrolIssue[] | undefined> {
+    if (!o.home || snap === null) return undefined
+    try {
+      const issues = await patrolSnapshot(o.home, snap, { today: localDate(w.now) })
+      if (issues !== null) return issues
+      o.logger?.warn('知识库读不到，这份日报没有知识一节', { reason: 'unreadable' })
     } catch {
       o.logger?.warn('知识库巡检出错，这份日报没有知识一节')
     }
@@ -228,12 +279,18 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
   }
 
   async function prepare(w: Window) {
-    const listed = await sourceInputs(w)
-    const issues = await knowledgeIssues(w)
-    return { listed, issues }
+    const listedRaw = await listing()
+    const listed = await sourceInputs(w, listedRaw)
+    const snapshot = await headSnapshot()
+    const issues = await knowledgeIssues(w, snapshot)
+    return { listed, issues, listedRaw, snapshot }
   }
   // 从取上一份知识统计到入账不再让出执行权。
-  function compose(w: Window, { listed, issues }: Awaited<ReturnType<typeof prepare>>) {
+  function compose(
+    w: Window,
+    { listed, issues }: Awaited<ReturnType<typeof prepare>>,
+    outcomes: readonly ReportOutcomeRow[] = [],
+  ) {
     const end = Math.min(w.day_end, w.now)
     const store = o.observations?.() ?? null
     const open = ledger.listInboxItems({ state: 'open', limit: 100_000 })
@@ -298,6 +355,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
               previous: ledger.latestKnowledgeReport(w.date)?.knowledge ?? null,
             },
           }),
+      outcomes,
     })
     return {
       report,
@@ -315,7 +373,8 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
 
   /** 条目正文：日报本身，再附上原摘要列出的那几段（标题与正文都经出口函数）。 */
   function itemBody(c: ReturnType<typeof compose>): string {
-    const { report: r } = c
+    // 成效只在所有原有段落之后追加一次，避免挤掉任务、策略和巡检内容。
+    const { outcomes: _outcomes, ...r } = c.report
     const exit = (i: InboxItemView) =>
       exitInboxItem({ kind: 'other' }, i, ledger.inboxItemProvenance(i.id))
     const lines = [
@@ -377,6 +436,10 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
   }
 
   async function fireOnce(planned: number): Promise<boolean> {
+    // 决策成效的"今天"与时区（add-decision-outcomes D3）：整批开始时取一次实际时间，不从日报日期倒推。
+    const batchNow = clock.now()
+    const today = localDate(batchNow)
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone
     const dayStart = startOfLocalDay(planned, -1)
     const w: Window = {
       date: localDate(dayStart),
@@ -384,14 +447,29 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
       day_start: dayStart,
       day_end: startOfLocalDay(planned),
       // 计划时刻总在统计日结束之后：按它统计到当天结束（直接调用时时钟可能还没走到计划时刻）。
-      now: Math.max(clock.now(), planned),
+      now: Math.max(batchNow, planned),
     }
     if (ledger.dailyReport(w.date)) return false
     const inputs = await prepare(w)
+    const prepared = await prepareOutcomes({
+      ledger,
+      now: batchNow,
+      today,
+      timezone,
+      planned,
+      snapshot: inputs.snapshot,
+      listed: inputs.listedRaw,
+      store: o.observations?.() ?? null,
+      runsBetween: plannedRuns,
+      logger: o.logger,
+    })
+    // 准备期间让出过执行权：之后到入账不再等待，成效按此刻的账本重新核对（composeOutcomes）。
     if (ledger.dailyReport(w.date)) return false
-    const c = compose(w, inputs)
+    const outcomes = composeOutcomes(ledger, prepared, o.logger)
+    const c = compose(w, inputs, outcomes.rows)
     const { report } = c
-    const drafts: EventInput[] = [{ type: 'report.daily', payload: report }]
+    // 次序（D6）：补记 → 到期判定 → 截断 → 定下，再写日报，条目都在日报之后。
+    const drafts: EventInput[] = [...outcomes.events, { type: 'report.daily', payload: report }]
     if (report.attention) {
       drafts.push({
         type: 'inbox.item_created',
@@ -404,7 +482,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
             `日报 ${w.date}：有 ${report.attention_reasons.length} 件事要看一眼`,
             INBOX_TITLE_MAX,
           ),
-          body: itemBody(c),
+          body: reportItemOutcomes(itemBody(c), REPORT_OUTCOMES_HEADING, outcomes.judged, w.date),
         },
       })
       // 之前的日报条目（含升级前的旧摘要）被这一份取代；策略记录、巡检、重试写进日报后关闭。
@@ -425,7 +503,11 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
         })
       }
     }
-    const r = ledger.appendMany(drafts, { actor })
+    drafts.push(...outcomes.items)
+    const r = ledger.appendMany(drafts, {
+      actor,
+      outcomes: { today: prepared.today, timezone: prepared.timezone },
+    })
     if (!r.ok) {
       o.logger?.warn('日报写入失败', r.error)
       return false
