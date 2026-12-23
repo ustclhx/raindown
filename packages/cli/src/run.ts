@@ -1,5 +1,20 @@
 import { parseArgs } from 'node:util'
-import { COMMAND_GROUP_HELP, fail, ok, type Result, VERSION } from '@raindown/core'
+import {
+  COMMAND_GROUP_HELP,
+  fail,
+  findLegacyLedgerFiles,
+  HUB_TOKEN_ENV,
+  HUB_TOKEN_FILE_ENV,
+  LEASE_TOKEN_FILE_ENV,
+  LEDGER_INCOMPATIBLE,
+  ok,
+  type RaindownHomeSource,
+  type Result,
+  raindownHomeSource,
+  raindownPaths,
+  resolveRaindownHome,
+  VERSION,
+} from '@raindown/core'
 import type { Command, OptionSpec } from './command.ts'
 import { type Rendered, render } from './output.ts'
 
@@ -66,11 +81,60 @@ export async function runCli(
   } catch (err) {
     result = fail('failure', 'internal_error', (err as Error).message)
   }
+  result = explainUnauthorized(result, env, command.name)
   return render(result, {
     json,
     ...(command.human ? { human: command.human } : {}),
     ...(command.humanError ? { humanError: command.humanError } : {}),
   })
+}
+
+const HOME_SOURCE: Record<RaindownHomeSource, string> = {
+  RAINDOWN_HOME: '来自环境变量 RAINDOWN_HOME',
+  FLOW_HOME: '来自环境变量 FLOW_HOME',
+  default: '默认位置，没有设置环境变量 RAINDOWN_HOME',
+  'legacy-default': '旧的默认位置，没有设置环境变量 RAINDOWN_HOME',
+}
+
+/** 中枢只回"未授权"三个字；命令行在这一处补上用的是哪个数据目录和怎么检查，所有命令都经过这里。 */
+function explainUnauthorized(
+  result: Result<unknown>,
+  env: NodeJS.ProcessEnv,
+  command: string,
+): Result<unknown> {
+  if (result.ok || result.error.code !== 'unauthorized') return result
+  const sources = command.startsWith('node ')
+    ? [HUB_TOKEN_ENV]
+    : [LEASE_TOKEN_FILE_ENV, HUB_TOKEN_FILE_ENV, HUB_TOKEN_ENV]
+  const token = sources
+    .flatMap((name) => [name, name.replace(/^RAINDOWN_/, 'FLOW_')])
+    .find((name) => env[name]?.trim())
+  const message = [
+    '未授权：这次用的凭据，正在运行的中枢不认。',
+    `当前数据目录：${resolveRaindownHome(env)}（${HOME_SOURCE[raindownHomeSource(env)]}）`,
+    ...(token
+      ? [`凭据来自环境变量 ${token}，请确认它没有过期或被撤销；不需要它就先取消设置。`]
+      : []),
+    '最常见的原因是数据目录不对。运行 raindown daemon status，对比“当前数据目录”和“常驻服务的数据目录”；不一样时，把环境变量 RAINDOWN_HOME 设成常驻服务用的那个目录，再运行一次。中枢是手动开的，就设成开它时用的目录。',
+  ].join('\n')
+  return { ok: false, error: { ...result.error, message } }
+}
+
+/**
+ * 当前数据目录是旧版本建的时，命令结束后在 stderr 说明一句：只读命令照常能用，但要看得出读的是哪个目录。
+ * 已经因为旧目录被拒绝的命令，报错里写过了，不重复。只由 `main.ts` 调用。
+ */
+export async function legacyHomeNotice(
+  rendered: Rendered,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string> {
+  const refused = `${rendered.stdout}${rendered.stderr}`.includes(LEDGER_INCOMPATIBLE)
+  if (rendered.exitCode !== 0 && refused) return ''
+  const home = resolveRaindownHome(env)
+  const files = await findLegacyLedgerFiles(raindownPaths(home).state).catch(() => [])
+  return files.length === 0
+    ? ''
+    : `提醒：当前数据目录是 ${home}（${HOME_SOURCE[raindownHomeSource(env)]}），它是旧版本建的，只能查看，不能写入。\n`
 }
 
 /** 与 `--role` 冲突的命令行选项：只看命令行上显式写的，环境里继承来的不算。 */

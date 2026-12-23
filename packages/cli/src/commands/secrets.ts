@@ -1,6 +1,7 @@
 import { createInterface } from 'node:readline'
 import { Writable } from 'node:stream'
 import {
+  checkWritableHome,
   fail,
   initSecrets,
   loadSecrets,
@@ -79,6 +80,8 @@ export function createSecretsCommands(
         const path = args[0] as string
         if (!secretPathSchema.safeParse(path).success)
           return fail('usage', 'invalid_secret_path', '密钥路径应为 a/b-c 格式')
+        const writable = await checkWritableHome(home())
+        if (!writable.ok) return writable
         const value = await (opts.readValue ?? readSecretValue)()
         return value.ok ? setSecret(home(), path, value.data, opts) : value
       },

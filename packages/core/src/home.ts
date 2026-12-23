@@ -1,7 +1,9 @@
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { readRaindownEnv } from './env.ts'
+import { git } from './git.ts'
+import { fail, ok, type Result } from './result.ts'
 
 /**
  * 用户数据目录（raindown-home）的位置与布局。所有命令都必须从这里解析路径，
@@ -111,6 +113,39 @@ export function raindownPaths(home: string): RaindownPaths {
     backups: join(state, 'backups'),
     logs: join(state, 'logs'),
     run: join(home, 'run'),
+  }
+}
+
+// 仅有 .git 空目录或损坏的指针时，不能把它误认成已经初始化的仓库。
+export async function isHomeInitialized(home: string): Promise<boolean> {
+  for (const repo of GIT_REPOS) {
+    const dir = join(home, repo)
+    if (!existsSync(join(dir, '.git'))) return false
+    const status = await git(dir, ['rev-parse', '--is-inside-work-tree', '--show-prefix'])
+    if (status.code !== 0 || status.stdout.trim() !== 'true') return false
+  }
+  return true
+}
+
+export const checkHomeInitialized = async (home: string): Promise<Result<void>> =>
+  (await isHomeInitialized(home))
+    ? ok(undefined)
+    : fail(
+        'failure',
+        'not_initialized',
+        `数据目录 ${home} 还没有初始化。请先运行 raindown init，再运行这个命令。如果你的数据在别的目录，请先把环境变量 RAINDOWN_HOME 设成那个目录。`,
+        { home },
+      )
+
+// 同一目录可能经符号链接、不同大小写等路径访问；目录失效时不猜测。
+export function sameHome(left: string, right: string): boolean {
+  if (left === right) return true
+  try {
+    const a = statSync(left, { bigint: true })
+    const b = statSync(right, { bigint: true })
+    return a.dev === b.dev && a.ino === b.ino
+  } catch {
+    return false
   }
 }
 

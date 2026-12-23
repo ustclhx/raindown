@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { HubClient } from '../src/daemon/client.ts'
@@ -13,6 +13,8 @@ const keys = [
   'FLOW_HUB_TOKEN_FILE',
   'RAINDOWN_LEASE_TOKEN_FILE',
   'FLOW_LEASE_TOKEN_FILE',
+  'RAINDOWN_HUB_URL',
+  'FLOW_HUB_URL',
 ] as const
 const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
 const roots: string[] = []
@@ -22,6 +24,33 @@ afterEach(async () => {
     else process.env[key] = saved[key]
   }
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+})
+
+test('只查本目录的中枢时，不用终端里的派工地址和凭据', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'raindown-client-'))
+  roots.push(home)
+  await mkdir(join(home, 'config'))
+  await mkdir(join(home, 'state'))
+  await writeFile(join(home, 'config', 'hub.yaml'), 'port: 7499\n')
+  await writeFile(join(home, 'state', 'hub.token'), 'own')
+  for (const key of keys) delete process.env[key]
+  const lease = join(home, 'lease.token')
+  await writeFile(lease, 'lease')
+  process.env.RAINDOWN_LEASE_TOKEN_FILE = lease
+  process.env.RAINDOWN_HUB_TOKEN = 'other'
+  process.env.RAINDOWN_HUB_URL = 'http://127.0.0.1:7498'
+  const seen: string[] = []
+  for (const localUser of [true, false])
+    await new HubClient({
+      home,
+      actor: 'user',
+      localUser,
+      fetch: async (request) => {
+        seen.push(`${new URL(request.url).port} ${request.headers.get('authorization')}`)
+        return new Response('x')
+      },
+    }).request('hub-status')
+  expect(seen).toEqual(['7499 Bearer own', '7498 Bearer lease'])
 })
 
 test('HubClient token 新名优先、空白回退旧名，只发送新身份头', async () => {

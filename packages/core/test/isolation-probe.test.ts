@@ -342,6 +342,17 @@ describe('doctor 显示隔离自检（worker-credential-isolation 3.2）', () =>
     expect(c?.message).toContain('未验证 debug.process')
   })
 
+  test('没有在用的执行配置用到这个执行器：失败只作提示，不列明细', async () => {
+    const checks = await isolationProbeChecks(
+      async () => ok({ nodes: [nodeView(probe(run({ failing: true })))] }),
+      Date.parse('2026-11-09T02:00:00.000Z'),
+      () => false,
+    )
+    const c = checks.find((x) => x.id === 'isolation.n-1.codex-exec.danger-full-access')
+    expect(c).toMatchObject({ ok: false, severity: 'info' })
+    expect(c?.message.split('\n')).toHaveLength(1)
+  })
+
   test('部分失败：warning（不影响退出码），列出失败项名与路径，不含内容', async () => {
     const checks = await checksFor([nodeView(probe(run({ failing: true })))])
     const c = checks.find((x) => x.id === 'isolation.n-1.codex-exec.danger-full-access')
@@ -385,6 +396,11 @@ describe('doctor 显示隔离自检（worker-credential-isolation 3.2）', () =>
     expect(down).toEqual([expect.objectContaining({ id: 'isolation.probe', severity: 'info' })])
 
     const home = await tempHome()
+    // 使用者自己加的执行配置才算在用，隔离不通过才报警告。
+    writeText(
+      join(home, 'config/roles/custom.yaml'),
+      'name: custom\nexecutor: codex-exec\nprompt: 测试\n',
+    )
     const r = await runDoctor(
       home,
       'RAINDOWN_HOME',

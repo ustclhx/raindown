@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { chmodSync, rmSync } from 'node:fs'
+import { appendFileSync, chmodSync, rmSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import {
   type DoctorOptions,
@@ -8,6 +8,7 @@ import {
   runDoctor,
 } from '../src/doctor.ts'
 import { initRaindownHome } from '../src/init.ts'
+import { ok } from '../src/result.ts'
 import { doctorOptions } from './doctor-helpers.ts'
 import { tempHome, writeText } from './helpers.ts'
 
@@ -81,7 +82,7 @@ describe('doctor 执行器依赖', () => {
       if (executor === 'claude-sdk')
         expect(check(r, 'tool.claude-sdk').message).toContain('SDK 未安装')
       expect(check(r, 'tool.codex').message).toContain(
-        executor?.startsWith('codex') ? `执行配置：${executor}` : '没有执行配置引用',
+        executor?.startsWith('codex') ? `执行配置：${executor}` : '没有在用的执行配置需要它',
       )
       for (const c of r.checks.filter((c) => !c.ok && !codes.includes(c.id)))
         expect(c.severity).toBe('info')
@@ -196,5 +197,46 @@ describe('doctor 执行器依赖', () => {
       severity: 'warning',
       message: expect.stringContaining('Keychain 登录状态未检查'),
     })
+  })
+})
+
+describe('没有用到托管任务', () => {
+  const nothing: DoctorOptions = {
+    findExecutable: (name, env) =>
+      ['codex', 'orca', 'claude', 'security'].includes(name)
+        ? null
+        : (doctorOptions('').findExecutable?.(name, env) ?? null),
+    inspectClaudeSdk: async () => null,
+    env: { CLAUDE_CODE_OAUTH_TOKEN: '' },
+  }
+  const fresh = async () => {
+    const home = tempHome('raindown-doctor-unused-')
+    const init = await initRaindownHome(home)
+    if (!init.ok) throw new Error(init.error.message)
+    return home
+  }
+  const errors = (r: DoctorReport) =>
+    r.checks.filter((c) => !c.ok && c.severity === 'error').map((c) => c.id)
+
+  test('全新目录什么都没装：通过；这几条只是提示', async () => {
+    const home = await fresh()
+    const r = await runDoctor(home, 'RAINDOWN_HOME', doctorOptions(home, nothing))
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    for (const id of ['tool.orca', 'tool.codex', 'tool.claude-sdk'])
+      expect(check(r.data, id)).toMatchObject({ ok: false, severity: 'info' })
+  })
+
+  test('改过执行配置或它的提示词，或者账本里有托管任务用过它：缺 Orca 算未通过', async () => {
+    for (const file of ['dev.yaml', 'dev.md']) {
+      const home = await fresh()
+      appendFileSync(join(home, 'config/roles', file), '\n# 改过\n')
+      expect(errors(await report(home, nothing))).toContain('tool.orca')
+    }
+    const home = await fresh()
+    const ran = await report(home, { ...nothing, managedTaskRoles: async () => ok(['dev']) })
+    expect(errors(ran)).toEqual(['tool.codex', 'tool.orca'])
+    const others = await report(home, { ...nothing, managedTaskRoles: async () => ok(['gone']) })
+    expect(errors(others)).toEqual([])
   })
 })

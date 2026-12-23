@@ -25,6 +25,7 @@ export const outcomeListOp = defineOperation({
       .meta({ description: 'pending（观察中的）或 judged（已判的）；不写两种都列' }),
   }),
   userOnly: true,
+  access: 'read',
   run: async (input: { workspace?: string; state?: string }, ctx) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied
@@ -43,6 +44,7 @@ export const outcomeShowOp = defineOperation({
   input: z.strictObject({ id: z.string().max(200).meta({ description: '成效编号（oc-…）' }) }),
   positional: ['id'],
   userOnly: true,
+  access: 'read',
   run: async (input: { id: string }, ctx) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied

@@ -37,6 +37,8 @@ import {
  * 网页靠网页会话、同源和一次性登录码，角色凭据建立不了网页会话；不用 `/ui/*` 兜住未知新路由。
  */
 const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
+  // 根地址：浏览器打开时转到 `/ui`
+  'GET /',
   // 静态资源（公开）
   'GET /ui/static/app.css',
   'GET /ui/static/app.js',

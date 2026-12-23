@@ -1,4 +1,5 @@
 import {
+  checkWritableHome,
   fail,
   loadSyncTargets,
   type Result,
@@ -25,6 +26,10 @@ export function createAgentsSyncCommand(loadTargets: () => Promise<Result<SyncTa
     options: { check: { type: 'boolean', description: '只检查区块是否过时，不写入文件' } },
     run: async ({ args, options }) => {
       if (args.length > 0) return fail('usage', 'invalid_arguments', 'agents sync 不接受位置参数')
+      if (!options.check) {
+        const writable = await checkWritableHome(resolveRaindownHome())
+        if (!writable.ok) return writable
+      }
       const targets = await loadTargets()
       if (!targets.ok) return targets
       return syncAgentsFiles(targets.data, { check: options.check === true })

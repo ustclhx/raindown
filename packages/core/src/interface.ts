@@ -1,3 +1,4 @@
+import { checkWritableHome } from './ledger/compat.ts'
 import { invalidArgumentsFailure, userFieldSegment } from './ledger/issues.ts'
 import { applyBinding } from './ops/binding.ts'
 import type { OpContext, Operation } from './ops/operation.ts'
@@ -72,6 +73,11 @@ export async function invokeOperation<I, O>(
 ): Promise<Result<O>> {
   const parsed = parseOperationInput<I>(op, raw)
   if (!parsed.ok) return parsed
+  // 旧版本建的数据目录只能看不能写。派工和角色会话的写操作全部经中枢，不查；只绑定项目的会话能在本地写，要查。
+  if (op.access !== 'read' && ctx.binding?.kind !== 'task' && ctx.binding?.kind !== 'role') {
+    const writable = await checkWritableHome(ctx.home)
+    if (!writable.ok) return writable
+  }
   // MCP 会话绑定（tasks 4.1）：写别的 workspace、reply 唤醒的写类操作在本地就拒绝。
   const input = applyBinding(op, parsed.data, ctx.binding)
   if (!input.ok) return input

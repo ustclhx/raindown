@@ -1,4 +1,6 @@
 import { readdir } from 'node:fs/promises'
+import { dirname } from 'node:path'
+import { raindownPaths } from '../home.ts'
 import { fail, ok, type Result } from '../result.ts'
 
 /**
@@ -38,10 +40,29 @@ export async function checkNoLegacyLedger(stateDir: string): Promise<Result<void
     'failure',
     LEDGER_INCOMPATIBLE,
     [
-      '这个数据目录是旧版本建的，新版不能接着用。',
-      '请换一个新的数据目录：启动前把环境变量 RAINDOWN_HOME 设成一个新的空文件夹，例如 export RAINDOWN_HOME="$HOME/raindown-home-new"，再重新启动。',
+      `数据目录 ${dirname(stateDir)} 是旧版本建的，新版不能接着用。`,
+      '请换一个新的数据目录：把环境变量 RAINDOWN_HOME 设成一个新的空文件夹，例如 export RAINDOWN_HOME="$HOME/raindown-home-new"，运行 raindown init 之后再试。',
+      '这个设置只对当前终端有效，另开的终端要重新设一次；想一直生效，就把这一行写进终端的启动文件（例如 ~/.zshrc）。',
       `旧文件原样保留，没有被改动：${files.join('、')}（在 ${stateDir}）。`,
     ].join('\n'),
     { stateDir, files },
   )
+}
+
+/**
+ * 往数据目录里写东西之前的检查：旧版本建的目录一律拒绝。所有会写数据目录的命令和操作共用这一处
+ * （`initRaindownHome`、`installDaemons`、`invokeOperation`、密钥命令、`hub start`、`node start`），
+ * 命令行有没有漏由 `cli/test/legacy-home.test.ts` 检查。
+ * 没有权限列 `state/` 时放行：隔离里的 worker 用命令行调用时没有会话绑定，走的就是这里，而沙箱
+ * 不让它读 `state/`；它的写操作经中枢，数据目录由节点启动时检查过。改成拒绝会让这些操作全部失败。
+ */
+export async function checkWritableHome(home: string): Promise<Result<void>> {
+  const { state } = raindownPaths(home)
+  try {
+    return await checkNoLegacyLedger(state)
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code === 'EACCES' || code === 'EPERM') return ok(undefined)
+    return fail('failure', 'state_unreadable', `无法检查 ${state}：${(err as Error).message}`)
+  }
 }

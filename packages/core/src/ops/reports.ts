@@ -20,6 +20,7 @@ export const reportShowOp = defineOperation({
     today: z.boolean().optional().meta({ description: '现算今天到现在（不记下来）' }),
   }),
   userOnly: true,
+  access: 'read',
   run: async (input: { date?: string; today?: boolean }, ctx) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied

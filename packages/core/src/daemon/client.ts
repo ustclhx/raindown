@@ -80,6 +80,8 @@ export interface HubClientOptions {
   binding?: OpBinding
   /** 默认 5 秒；覆盖整个 HTTP 请求与响应体读取。 */
   timeoutMs?: number
+  /** 常驻服务只检查本目录配置的中枢，不使用当前终端的派工地址和凭据。 */
+  localUser?: boolean
   fetch?: (request: Request) => Promise<Response>
 }
 
@@ -188,6 +190,18 @@ function race<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 const invalidResponse = () => fail('failure', 'invalid_hub_response', '中枢响应不符合协议')
 const isMissing = (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENOENT'
 
+/** `state/hub.pid` 里记的中枢进程号；没有这个文件时返回 null，读不出或格式不对时抛出。 */
+export async function readHubPid(home: string): Promise<number | null> {
+  try {
+    return z
+      .object({ pid: z.number().int().positive() })
+      .parse(JSON.parse(await readFile(raindownPaths(home).hubPid, 'utf8'))).pid
+  } catch (err) {
+    if (isMissing(err)) return null
+    throw err
+  }
+}
+
 /** 任务与中枢管理共用的 HTTP 客户端；不打开账本，操作者随每个请求传递。 */
 export class HubClient {
   constructor(private readonly options: HubClientOptions) {}
@@ -236,7 +250,7 @@ export class HubClient {
     }
     if (binding !== undefined)
       return this.sendAsRole(binding.role, endpoint, input, pathParams, schema)
-    let base = leaseHubUrl()
+    let base = this.options.localUser ? undefined : leaseHubUrl()
     if (base === undefined) {
       const config = await loadHubConfig(this.options.home)
       if (!config.ok) return config
@@ -245,7 +259,9 @@ export class HubClient {
     let token: string | undefined
     if (endpoint.auth) {
       token = this.options.token?.trim() || undefined
-      const tokenFile = readRaindownEnv(LEASE_TOKEN_FILE_ENV) ?? readRaindownEnv(HUB_TOKEN_FILE_ENV)
+      const tokenFile = this.options.localUser
+        ? undefined
+        : (readRaindownEnv(LEASE_TOKEN_FILE_ENV) ?? readRaindownEnv(HUB_TOKEN_FILE_ENV))
       if (token === undefined && tokenFile) {
         // 指定了 token 文件就只用它：读不到时失败，不回退到 user token。
         try {
@@ -257,7 +273,7 @@ export class HubClient {
         }
         if (!token) return fail('failure', 'token_file_missing', '中枢 token 文件为空')
       }
-      token ??= readRaindownEnv(HUB_TOKEN_ENV)
+      if (!this.options.localUser) token ??= readRaindownEnv(HUB_TOKEN_ENV)
       if (token === undefined) {
         try {
           token = (await readFile(raindownPaths(this.options.home).hubToken, 'utf8')).trim()
@@ -505,15 +521,7 @@ export class HubClient {
     if (!health.ok) return health
     const paths = raindownPaths(this.options.home)
     try {
-      let pid: number | null = null
-      try {
-        const lock = z
-          .object({ pid: z.number().int().positive() })
-          .parse(JSON.parse(await readFile(paths.hubPid, 'utf8')))
-        pid = lock.pid
-      } catch (err) {
-        if (!isMissing(err)) throw err
-      }
+      const pid = await readHubPid(this.options.home)
       let names: string[] = []
       try {
         names = await readdir(paths.backups)

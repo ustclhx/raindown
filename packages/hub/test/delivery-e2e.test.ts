@@ -1012,15 +1012,11 @@ describe('8.6 旧数据目录', () => {
     expect(snapshotTree(home)).toEqual(before)
   }, 30_000)
 
-  test('首次启动：除了单实例锁文件，数据目录没有任何新增或改动', async () => {
+  test('首次启动：数据目录没有任何新增或改动，连单实例锁文件也不留', async () => {
     const state = await legacyHome()
     const before = snapshotTree(home)
     await expectRejected()
-    const after = snapshotTree(home)
-    const added = Object.keys(after).filter((k) => !(k in before))
-    expect(added).toEqual(['state/hub.lock'])
-    for (const k of added) delete after[k]
-    expect(after).toEqual(before)
+    expect(snapshotTree(home)).toEqual(before)
     expect(
       readdirSync(state)
         .filter((n) => n.startsWith('raindown.db'))
