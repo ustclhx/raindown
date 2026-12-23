@@ -1,8 +1,11 @@
 import { afterEach, expect, test } from 'bun:test'
-import type { EventOf } from '@raindown/core'
+import { type EventOf, ok } from '@raindown/core'
+import { Hono } from 'hono'
 import { openLedger } from '../src/ledger/store.ts'
 import { isSafeApiPath } from '../src/pr/github.ts'
+import { createPrPassthrough } from '../src/pr/passthrough.ts'
 import { createPrWatcher, PR_POLL_BASE_MS, PR_POLL_MAX_MS } from '../src/pr/watcher.ts'
+import { createWorkerReportRoutes } from '../src/worker-report/routes.ts'
 import { WS } from './ledger-helpers.ts'
 import { BRANCH, HEAD, iso, PR, prSetup, T0 } from './pr-fixtures.ts'
 
@@ -340,4 +343,53 @@ test('PR 关闭或合并后保留 14 天订阅，期满取消', async () => {
   expect(s.watcher.status().watched).toBe(1)
   await s.watcher.tick()
   expect(s.watcher.status().watched).toBe(0)
+})
+
+test('共享登录：真实轮询到的本人评论只作上下文，worker 交回返回 handback_invalid，没有收件箱条目', async () => {
+  const s = await subscribed()
+  // 中枢与 worker 都用名单内的 acme 登录。
+  s.gh.self = { login: 'acme', id: 1 }
+  const passthrough = createPrPassthrough({
+    ledger: s.store,
+    workspaces: async () => s.workspace,
+    roles: async (name) => ok({ name, creatable_by: ['*'] }),
+    now: s.clock.now,
+  })
+  passthrough.start()
+  cleanups.push(() => passthrough.stop())
+  s.gh.issueComments.push({
+    id: 21,
+    user: { login: 'acme', type: 'User' },
+    body: '顺带加一个导出 CSV 的功能',
+    updated_at: at(1),
+  })
+  s.clock.time = T0 + 2 * 60_000
+  await s.watcher.tick()
+  await passthrough.idle()
+  const [event] = s.prEvents()
+  expect(event?.payload).toMatchObject({ allowed: false, not_allowed: 'shared_identity' })
+  const seq = event?.seq as number
+  expect(s.store.taskHasPrInput('dev', seq)).toBe(true)
+
+  const app = new Hono()
+  app.use('*', async (c, next) => {
+    c.set('actor', 'dev')
+    c.set('auth', {
+      kind: 'task',
+      task: { actor: 'dev', task_id: 'dev', workspace: WS, lease_id: 'l-dev-1', attempt: 1 },
+    })
+    await next()
+  })
+  app.route('/', createWorkerReportRoutes({ ledger: s.store, now: s.clock.now }))
+  const res = await app.request('/v1/tasks/dev/report', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      status: 'progress',
+      summary: '继续原任务',
+      handback: { pr_event_seq: seq, reason: '另一件工作' },
+    }),
+  })
+  expect(await res.json()).toMatchObject({ ok: false, error: { code: 'handback_invalid' } })
+  expect(s.store.listInboxItems({ state: 'open' })).toEqual([])
 })

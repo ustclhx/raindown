@@ -4,7 +4,7 @@ import { z } from 'zod'
  * workspace 配置中的 `github` 一节（add-harness-neutral-coordination D11；tasks 8.2）。
  *
  * - `watch`：是否由中枢的 pr-watcher 轮询本 workspace 有订阅的 PR；缺省 false，此时行为与没有这一节完全相同。
- * - `allowed_users`：哪些 GitHub 用户的人类评论算"请求"（能恢复已结束任务、被交回或唤醒 supervisor）。
+ * - `allowed_users`：哪些 GitHub 用户的人类评论算"请求"（能恢复已结束任务，或进收件箱给本人）。
  *   缺省为登记仓库 origin 的 owner；无法解析时为空名单（没有人的评论算请求）。
  *   名单外用户与机器人的内容只作为不可信上下文送达运行中的任务。
  */

@@ -1320,7 +1320,7 @@ async function checkWorkspaces(home: string, roles?: Role[]): Promise<DoctorChec
         id: `workspace.${ws.id}.github_shared_identity`,
         ok: false,
         severity: 'warning',
-        message: `${ws.ref} 共享 GitHub 身份：worker 以本机 gh 登录发评论，与允许名单中的你无法区分；当前版本所有 PR 评论一律只作上下文，不恢复已结束任务、不交回、不唤醒 supervisor`,
+        message: `${ws.ref} 共享 GitHub 身份：worker 以本机 gh 登录发评论，与允许名单中的你无法区分；当前版本所有 PR 评论一律只作上下文，不恢复已结束的任务，也不进收件箱`,
         hint: '需等后续版本把独立 bot 账号或 App 的凭证注入 worker 后才能解除；github.worker_identity 在当前版本不生效',
       })
     }

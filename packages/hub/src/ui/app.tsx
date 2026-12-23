@@ -222,7 +222,8 @@ async function boardModel(deps: InboxActionDeps, now: number): Promise<BoardMode
       })
       continue
     }
-    const pending = item.task_id ? deps.ledger.pendingReply(item.task_id) : null
+    const pending =
+      item.source !== 'pr_comment' && item.task_id ? deps.ledger.pendingReply(item.task_id) : null
     // 账本写入前已脱敏；渲染前再过一遍，作为纵深防御。
     const shownTitle = withoutWorkspacePrefix(item.title, item.workspace)
     let body = item.body

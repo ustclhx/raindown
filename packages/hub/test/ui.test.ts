@@ -561,3 +561,38 @@ describe('访问限制与安全头', () => {
     }
   })
 })
+
+test('任务的批准还没送达时，同一任务交回的评论仍能查看和忽略', async () => {
+  const ctx = await setup()
+  const { task, item } = await ctx.createBlocked()
+  const headers = { Cookie: await ctx.login() }
+  const id = `prc.1.${task.id}`
+  must(
+    ctx.store.append(
+      {
+        type: 'inbox.item_created',
+        workspace: task.workspace,
+        task_id: task.id,
+        payload: {
+          item_id: id,
+          source: 'pr_comment',
+          source_ref: task.id,
+          level: 'decide',
+          title: '合并请求 #40 的评论',
+          body: '处理办法\n\n评论内容：\n<b>确认</b>\n来源：PR 评论',
+          actions: [],
+        },
+      },
+      { actor: 'hub' },
+    ),
+  )
+  expect((await ctx.act(item.id, { action: 'approve' }, headers)).status).toBe(200)
+  const html = await (await ctx.get('/ui/items', headers)).text()
+  expect(
+    html.includes('<blockquote>评论内容：\n&lt;b&gt;确认&lt;/b&gt;\n来源：PR 评论</blockquote>'),
+  ).toBe(true)
+  expect(html).toContain('data-act="dismiss"')
+  expect((await ctx.act(id, { action: 'dismiss' }, headers)).status).toBe(200)
+  expect(ctx.store.getInboxItem(id)?.closed?.reason).toBe('dismissed')
+  expect(ctx.store.pendingReply(task.id)?.kind).toBe('approve')
+})

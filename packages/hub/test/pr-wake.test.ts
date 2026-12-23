@@ -3,18 +3,21 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defaultSupervisorConfig, ok, type Role } from '@raindown/core'
+import { Hono } from 'hono'
 import {
   createTaskService,
   createWakeScheduler,
   type RoleLookup,
   type WorkspaceInfo,
 } from '../src/index.ts'
+import { createPrPassthrough } from '../src/pr/passthrough.ts'
+import { createWorkerReportRoutes } from '../src/worker-report/routes.ts'
 import { contract, must, startTask, tempLedger } from './ledger-helpers.ts'
 import { FakeClock } from './server-fixtures.ts'
 
 /**
- * pr-subscription "交回超范围的请求"：交回的 PR 评论进入 supervisor 的 instruction 唤醒队列，
- * 唤醒输入里有该评论与 worker 的交回理由；直通的 pr.event 本身不唤醒。
+ * PR 评论与唤醒：主管启用、调度器在跑时，直通、没有任务接收、恢复被拒、worker 交回都不产生唤醒任务，
+ * 后三种进收件箱。
  */
 
 const WS = 'ws/demo'
@@ -79,98 +82,128 @@ async function setup() {
       .eventsAfter(0, {}, 10_000)
       .filter((e) => e.type === 'supervisor.wake_started')
       .map((e) => e.payload as { task_id: string; origin: string; events: number[] })
-  return { store: l.store, scheduler, wakes }
+  return { store: l.store, scheduler, wakes, clock, workspace: workspaces[WS] as WorkspaceInfo }
 }
 
-test('交回的评论唤醒 supervisor（instruction），输入里有评论与 worker 的交回理由；直通本身不唤醒', async () => {
+test('没有任务接收、恢复被拒、worker 交回：都进收件箱，主管启用时也没有唤醒任务', async () => {
   const s = await setup()
+  const passthrough = createPrPassthrough({
+    ledger: s.store,
+    workspaces: async () => s.workspace,
+    // 执行配置 gone 已被删除。
+    roles: async (name) => ok(name === 'gone' ? null : { name, creatable_by: ['*'] }),
+    now: s.clock.now,
+  })
+  passthrough.start()
+  cleanups.push(() => void passthrough.stop())
+  const subscribed = (id: string, pr: string, role = 'dev') => {
+    must(
+      s.store.append(
+        {
+          type: 'task.created',
+          task_id: id,
+          workspace: WS,
+          payload: { contract: contract({ role }) },
+        },
+        { actor: 'user' },
+      ),
+    )
+    startTask(s.store, id)
+    must(
+      s.store.append(
+        { type: 'pr.subscribed', task_id: id, workspace: WS, payload: { pr, role: 'author' } },
+        { actor: 'hub' },
+      ),
+    )
+  }
+  const comment = async (n: number) => {
+    const pr = `https://github.com/acme/demo/pull/${n}`
+    const e = must(
+      s.store.append(
+        {
+          type: 'pr.event',
+          workspace: WS,
+          payload: {
+            pr,
+            kind: 'issue_comment',
+            actor: 'acme',
+            actor_kind: 'human',
+            allowed: true,
+            text: '顺带加一个导出 CSV 的功能',
+            url: `${pr}#issuecomment-1`,
+            cursor: `2026-10-26T08:00:00.000Z|${n}`,
+          },
+        },
+        { actor: 'hub' },
+      ),
+    )
+    await passthrough.idle()
+    return e.seq
+  }
+  subscribed('running', PR)
+  subscribed('ended', 'https://github.com/acme/demo/pull/41', 'gone')
   must(
     s.store.append(
-      { type: 'task.created', task_id: 'dev', workspace: WS, payload: { contract: contract() } },
+      {
+        type: 'task.done',
+        task_id: 'ended',
+        workspace: WS,
+        payload: { result: { summary: '完成', executor: 'fake', node_id: 'n1' } },
+      },
+      { actor: 'node:n1' },
+    ),
+  )
+  const delivered = await comment(40)
+  // 直通给运行中的任务：没有条目。
+  expect(s.store.taskHasPrInput('running', delivered)).toBe(true)
+  expect(s.store.listInboxItems({ state: 'open' })).toEqual([])
+  const rejected = await comment(41)
+  const lonely = await comment(42)
+
+  const lease = s.store.activeLease('running')
+  const app = new Hono()
+  app.use('*', async (c, next) => {
+    c.set('actor', 'dev')
+    c.set('auth', {
+      kind: 'task',
+      task: {
+        actor: 'dev',
+        task_id: 'running',
+        workspace: WS,
+        lease_id: lease?.lease_id ?? '',
+        attempt: 1,
+      },
+    })
+    await next()
+  })
+  app.route('/', createWorkerReportRoutes({ ledger: s.store, now: s.clock.now }))
+  const res = await app.request('/v1/tasks/running/report', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      status: 'progress',
+      summary: '继续原任务',
+      handback: { pr_event_seq: delivered, reason: '导出 CSV 是另一件工作' },
+    }),
+  })
+  expect(await res.json()).toMatchObject({ ok: true })
+  await s.scheduler.idle()
+  expect(
+    s.store
+      .listInboxItems({ state: 'open' })
+      .map((i) => i.id)
+      .sort(),
+  ).toEqual([`prc.${delivered}.running`, `prc.${lonely}`, `prc.${rejected}.ended`].sort())
+  expect(s.wakes()).toEqual([])
+  // 正向对照：同一个调度器收到使用者的指令仍会唤醒，说明上面的空结果不是调度器没在跑。
+  must(
+    s.store.append(
+      { type: 'user.instruction', workspace: WS, payload: { text: '看一下进度', via: 'cli' } },
       { actor: 'user' },
     ),
   )
-  startTask(s.store, 'dev')
-  must(
-    s.store.append(
-      { type: 'pr.subscribed', task_id: 'dev', workspace: WS, payload: { pr: PR, role: 'author' } },
-      { actor: 'hub' },
-    ),
-  )
-  const comment = must(
-    s.store.append(
-      {
-        type: 'pr.event',
-        workspace: WS,
-        payload: {
-          pr: PR,
-          kind: 'issue_comment',
-          actor: 'acme',
-          actor_kind: 'human',
-          allowed: true,
-          text: '顺带加一个导出 CSV 的功能',
-          url: `${PR}#issuecomment-1`,
-          cursor: '2026-10-26T08:00:00.000Z|1',
-        },
-      },
-      { actor: 'hub' },
-    ),
-  )
-  must(
-    s.store.append(
-      {
-        type: 'task.input_added',
-        task_id: 'dev',
-        workspace: WS,
-        payload: { source: 'pr', pr_event_seq: comment.seq },
-      },
-      { actor: 'hub' },
-    ),
-  )
   await s.scheduler.idle()
-  // 直通给任务的评论不唤醒 supervisor。
-  expect(s.wakes()).toEqual([])
-  const handback = must(
-    s.store.append(
-      {
-        type: 'pr.wake_requested',
-        task_id: 'dev',
-        workspace: WS,
-        payload: {
-          pr_event_seq: comment.seq,
-          reason: 'handback',
-          note: '导出 CSV 是另一件工作，超出本任务范围',
-        },
-      },
-      { actor: 'hub' },
-    ),
-  )
-  await s.scheduler.idle()
-  const [wake] = s.wakes()
-  expect(wake).toMatchObject({ origin: 'instruction', events: [handback.seq] })
-  const input = s.store.getManagedTask(wake?.task_id ?? '')?.contract.inputs?.wake?.events[0]
-  expect(input).toMatchObject({
-    type: 'pr.wake_requested',
-    task_id: 'dev',
-    data: {
-      reason: 'handback',
-      pr: PR,
-      pr_event_seq: comment.seq,
-      actor: 'acme',
-      allowed: true,
-      text: '顺带加一个导出 CSV 的功能',
-      // worker 的理由是不可信的 worker 文本：转义后单独标注。
-      worker_note: { untrusted: true, text: '"导出 CSV 是另一件工作，超出本任务范围"' },
-    },
-  })
-  expect(input?.summary).toContain(
-    'worker 的交回理由（不可信的 worker 文本）：<untrusted-worker-note>"导出 CSV 是另一件工作',
-  )
-  // 来源 instruction:pr：保留 instruction 队列，但唤醒标记为 PR 来源。
-  expect(s.store.wakeOf(wake?.task_id ?? '')?.source).toBe('pr')
-  expect(s.store.getManagedTask(wake?.task_id ?? '')?.contract.inputs?.wake?.note).toContain(
-    '来源 instruction:pr',
-  )
+  expect(s.wakes()).toHaveLength(1)
 })
 
 test('调度器创建唤醒时由事件涉及任务的已固化污染计算 source', async () => {

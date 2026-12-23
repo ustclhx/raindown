@@ -233,7 +233,8 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
   const { item } = entry
   const actions: InboxAction[] = [...item.actions, 'dismiss']
   const replyable = item.actions.includes('reply')
-  const full = webBody(entry.body, tagOf(item))
+  const full = item.source === 'pr_comment' ? entry.body : webBody(entry.body, tagOf(item))
+  const quote = item.source === 'pr_comment' ? full.indexOf('\n\n') : -1
   const outcomeLink = item.source === 'outcome' ? outcomeLinkOf(full) : null
   const body = outcomeLink ? outcomeLink.body : full
   return (
@@ -260,7 +261,16 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
       </h3>
       {body ? (
         <div class={entry.pick ? 'body pick-body' : 'body'}>
-          {entry.pick ? <PickBody body={body} pick={entry.pick} /> : body}
+          {quote >= 0 ? (
+            <>
+              {body.slice(0, quote)}
+              <blockquote>{body.slice(quote + 2)}</blockquote>
+            </>
+          ) : entry.pick ? (
+            <PickBody body={body} pick={entry.pick} />
+          ) : (
+            body
+          )}
         </div>
       ) : null}
       {entry.snippet ? <Snippet text={entry.snippet} /> : null}

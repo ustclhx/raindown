@@ -18,10 +18,7 @@
 补记基线。重启只读取最近有效启动基线及其后的策略变化。
 全局 `policy.changed` 先入账，单任务通知写入失败记警告并跳过，不阻断其他任务或策略加载；受影响任务记录
 `task.policy_changed` 并显示在详情和收件箱。通用追加输入由第 8 阶段统一送达。
-`checkTaskMandateForResume(task, { supervisor_enabled, role })` 在恢复前检查 supervisor
-是否仍启用、执行配置的 `creatable_by` 是否仍允许它，执行配置不存在返回 `role_missing`。
-hub 合并管线通过 mandate 的源唤醒追溯 supervisor，只重新检查启用状态；合并执行配置仍由 hub/user 创建。
-旧任务使用账本中的 `created_by`。
+`checkTaskMandateForResume(role)` 在恢复前只核对执行配置还在且合法，读不到时返回 `role_missing`。
 授权来源 `mandate.origin` 与创建者、任务业务字段 `origin` 分开。中枢目前产生以下来源：
 
 - `user`：用户直接创建、接受提案，或用户指令触发的 supervisor 唤醒；

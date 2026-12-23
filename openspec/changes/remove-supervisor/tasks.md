@@ -75,8 +75,8 @@
 
 文件：`hub/src/pr/{passthrough,watcher}.ts`、`hub/src/worker-report/routes.ts`、`hub/src/server/run.ts` 一行、`core/src/policy/mandate.ts`，`hub/test/{pr-passthrough,pr-passthrough-review,pr-wake}.test.ts`。
 
-- [ ] 4.1 没有任务接收、恢复被拒、worker 交回三种情况都写 `pr_comment` 条目，按条目编号去重；不再写 `pr.wake_requested`；删 `mergePending`；文案去掉 supervisor
-- [ ] 4.2 恢复前只核对执行配置还在，不再看主管是否启用
+- [x] 4.1 没有任务接收、恢复被拒、worker 交回三种情况都写 `pr_comment` 条目，按条目编号去重；不再写 `pr.wake_requested`；删 `mergePending`；文案去掉 supervisor
+- [x] 4.2 恢复前只核对执行配置还在，不再看主管是否启用
 
 **完成标准**：照 design D5 两边都验；已获准的评论交回两次只有一条条目，正文有原文、链接与理由；共享登录下交回返回 `handback_invalid`、没有条目；检查失败照常直通给任务；三种情况都没有唤醒任务。
 

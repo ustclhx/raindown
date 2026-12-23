@@ -152,6 +152,14 @@ export interface RenderedTelegram {
 
 type Redact = (s: string) => string
 
+// 评论和任务的说明按引用展示，避免其中的网址和命令混入通知正文。
+function messageBody(item: OutboundItem, text: string): string {
+  const quote = item.source === 'pr_comment' ? text.indexOf('\n\n') : -1
+  return quote < 0
+    ? escapeHtml(text)
+    : `${escapeHtml(text.slice(0, quote))}\n<pre>${escapeHtml(text.slice(quote + 2))}</pre>`
+}
+
 function renderItem(item: OutboundItem, scale: number, r: Redact): string {
   const top = [`<b>${escapeHtml(LEVEL[item.level])}</b>`]
   if (item.workspace) top.push(`<code>${escapeHtml(r(item.workspace))}</code>`)
@@ -160,7 +168,7 @@ function renderItem(item: OutboundItem, scale: number, r: Redact): string {
   if (item.closed) lines.push(`✅ <b>${escapeHtml(r(item.closed.label))}</b>`)
   lines.push(`<b>${escapeHtml(clip(r(item.title), 200))}</b>`)
   const text = clip(r(item.text), Math.floor(TELEGRAM_ITEM_TEXT_MAX * scale))
-  if (text.trim()) lines.push(escapeHtml(text))
+  if (text.trim()) lines.push(messageBody(item, text))
   if (item.state === 'open' && item.snippet) {
     const snippet = clipTail(r(item.snippet), Math.floor(1500 * scale))
     if (snippet) lines.push(`<pre>${escapeHtml(snippet)}</pre>`)
@@ -198,7 +206,7 @@ function renderBatch(items: OutboundItem[], scale: number, r: Redact): string {
       parts.push(`✅ ${escapeHtml(r(item.closed.label))}`)
     } else {
       const text = clip(r(item.text), per)
-      if (text.trim()) parts.push(escapeHtml(text))
+      if (text.trim()) parts.push(messageBody(item, text))
       if (item.actions.includes('reply')) {
         parts.push(`<i>回复本消息并以 #${escapeHtml(item.short_id)} 开头即可答复这一条</i>`)
       }

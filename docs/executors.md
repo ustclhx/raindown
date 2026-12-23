@@ -205,7 +205,7 @@ worker 用 `raindown_report{status, summary, …}` 告诉 Raindown 自己的状�
 - `ready` 的交付物由中枢用 `gh pr view` 核实：仓库与任务的 `repo_snapshot` 一致、head 分支等于登记的任务分支、不是 fork。
   缺少任务分支返回 `branch_unknown`，只有分支不一致返回 `deliverable_branch_mismatch`；其他失败只返回通用的 `deliverable_check_failed`，不泄露 gh 的诊断。
 - 限额：请求体 32 KiB；每个派工同时只处理一个上报（`report_busy`）、每分钟 10 次、每次派工 200 次（`report_rate_limited`），都可重试。
-- `handback{pr_event_seq, reason}`：把一条名单内人类的 PR 评论交回 supervisor，见 [supervisor.md](supervisor.md) 第 13 节。当前共享 GitHub 身份下没有评论满足条件，交回一律返回 `handback_invalid`。
+- `handback{pr_event_seq, reason}`：把一条名单内人类的 PR 评论交回给使用者，评论、链接与理由写成一条收件箱条目（来源 `pr_comment`），同一任务对同一条评论只写一条。当前共享 GitHub 身份下没有评论满足条件，交回一律返回 `handback_invalid`。
 
 协议细节（消费水位、`task.report_consumed`、complete 引用 `report_seq`）见 [hub-auth.md](hub-auth.md) 的「上报与节点消费」。
 
