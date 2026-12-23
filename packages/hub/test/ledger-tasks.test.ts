@@ -130,6 +130,10 @@ describe('任务合同（POST /v1/tasks）', () => {
 
   test('多个字段错误逐一报告；未知字段与 inputs.fake 限制也被拒绝', async () => {
     const { call, store } = await setup()
+    const extra = await call('POST', '/v1/tasks', { ...contractInput(), origin: 'instruction' })
+    expect(extra.status).toBe(400)
+    expect(errorBody.parse(await extra.json()).error.code).toBe('invalid_arguments')
+    expect(store.seq()).toBe(0)
     const res = await call('POST', '/v1/tasks', {
       ...contractInput({ executor: 'codex-orca' }),
       goal: '',

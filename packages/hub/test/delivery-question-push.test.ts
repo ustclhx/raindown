@@ -51,7 +51,7 @@ async function withInbox(store: LedgerStore, clock: FakeClock) {
       await clock.advance(0)
     }
   }
-  return { home, settle, pushed: () => channel.sentIds().flat() }
+  return { home, settle, channel, pushed: () => channel.sentIds().flat() }
 }
 
 const blockSeqOf = (store: LedgerStore, id: string) =>
@@ -61,7 +61,7 @@ describe('交付任务提问直接推送给本人', () => {
   test('领取人提问：条目推送出去，没有别人代答，也不另开任务；本人回答后继续，条目关闭', async () => {
     const env = await deliveryEnv({ clock: stepClock(T0, 0) })
     cleanups.push(env.cleanup)
-    const { settle, pushed } = await withInbox(env.store, new FakeClock(T0))
+    const { settle, pushed, channel } = await withInbox(env.store, new FakeClock(T0))
     const task = await env.create()
     const claim_id = await env.claim(task.id)
     const asked = await env.report(task.id, {
@@ -79,6 +79,17 @@ describe('交付任务提问直接推送给本人', () => {
     const item = `blk.${blockSeqOf(env.store, task.id)}`
     await settle()
     expect(pushed()).toEqual([item])
+    expect(env.store.getInboxItem(item)?.level).toBe('interrupt')
+    expect(channel.sent[0]?.message).toMatchObject({
+      kind: 'item',
+      item: {
+        level: 'interrupt',
+        text: '来源：领取人上报\n标题用哪个？\nA（推荐）：简短\nB：详细',
+        options: ['A', 'B'],
+        recommended: 'A',
+        actions: ['reply'],
+      },
+    })
     expect(env.store.pendingReply(task.id)).toBeNull()
     expect(env.store.listTasks({ limit: 10 }).map((t) => t.id)).toEqual([task.id])
     // 卡住之后账本里只多了开条目与推送，没有任何人替本人处理。

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defineOperation, initRaindownHome, ok } from '@raindown/core'
@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { commands } from '../src/commands/index.ts'
 import { commandFromOperation } from '../src/from-operation.ts'
 import { runCli } from '../src/run.ts'
+import { useIsolatedEnv } from './isolated-env.ts'
 
 const probe = defineOperation({
   name: 'kb_probe',
@@ -21,6 +22,14 @@ const probe = defineOperation({
   run: async (input, ctx) => ok({ input, actor: ctx.actor, via: ctx.via }),
 })
 const probeCommands = [commandFromOperation(probe as never)]
+
+useIsolatedEnv({ home: true })
+let home: string
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'raindown-ops-cli-'))
+  process.env.RAINDOWN_HOME = home
+})
+afterEach(() => rmSync(home, { recursive: true, force: true }))
 
 describe('commandFromOperation', () => {
   test('位置参数、kebab-case 选项与数字转换都映射到同一个输入对象', async () => {
@@ -55,18 +64,9 @@ describe('commandFromOperation', () => {
 })
 
 describe('kb journal 与 capture', () => {
-  let home: string
-  let prev: string | undefined
   beforeEach(async () => {
-    home = join(mkdtempSync(join(tmpdir(), 'raindown-ops-cli-')), 'home')
     const r = await initRaindownHome(home)
     if (!r.ok) throw new Error(r.error.message)
-    prev = process.env.RAINDOWN_HOME
-    process.env.RAINDOWN_HOME = home
-  })
-  afterEach(() => {
-    if (prev === undefined) delete process.env.RAINDOWN_HOME
-    else process.env.RAINDOWN_HOME = prev
   })
 
   test('raindown kb journal 写入当天的 journal 文件', async () => {
