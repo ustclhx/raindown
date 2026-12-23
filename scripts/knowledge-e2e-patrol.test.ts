@@ -10,7 +10,7 @@ import {
   putBrain,
   WS,
 } from './knowledge-e2e-fixtures.ts'
-import { type Json, local, type World } from './observations-e2e-fixtures.ts'
+import { DAY, type Json, local, localDate, type World } from './observations-e2e-fixtures.ts'
 
 /**
  * 知识库不开模型的端到端测试（add-reviewed-knowledge 第 10 节）：验收 5"巡检"。
@@ -19,16 +19,15 @@ import { type Json, local, type World } from './observations-e2e-fixtures.ts'
  * `raindown kb validate`（工作区，真实命令行）与中枢对当前提交的巡检（`GET /v1/reports/daily?today=true` 的知识一段）。
  * 再换成合法对照，两处都为空。
  *
- * 日期：中枢的假时钟在 2031-01-06；命令行用真实日期（早于 2031）。"过期"样例的核实日期为空、"过期调研"的到期日
- * 在 2026-01-01，两边都算过期；合法对照的核实日期是中枢今天的 30 天前、调研到期日在 2032 年，对命令行是将来，
- * 两边都不算过期。
+ * 中枢与命令行取同一时区的今天，日期样例留足跨午夜余量。
  *
  * 已有单元测试覆盖、这里不重写的组合：各类的边界（恰好 90 天、恰好放下的规范组合）、优先级、稳定排序与 key
  * （`core/test/kb-patrol.test.ts`）；日报的新问题比对与截断（`hub/test/daily-report-knowledge.test.ts`）。
  */
 
-const T0 = local(2031, 1, 6, 10)
-const RECENT = '2030-12-07'
+const today = localDate(Date.now())
+const T0 = local(Number(today.slice(0, 4)), Number(today.slice(5, 7)), Number(today.slice(8)), 10)
+const RECENT = localDate(T0 - 30 * DAY)
 const KINDS = [
   'invalid',
   'legacy',
@@ -58,7 +57,7 @@ const research = (expires_on: string) =>
       workspace: WS,
       sources: ['https://example.com/pricing'],
       written_by: 'user',
-      written_at: '2030-12-01T00:00:00.000Z',
+      written_at: `${RECENT}T00:00:00.000Z`,
       expires_on,
     },
     '正文\n',
@@ -91,7 +90,7 @@ const BAD: Record<Kind, Record<string, string>> = {
     'internal/r.md': docOf(internal('resource', { resource_kind: 'domain', verified_on: null })),
   },
   orphan: { 'internal/plan.md': docOf(internal('plan')) },
-  research_expired: { [RESEARCH]: research('2026-01-01') },
+  research_expired: { [RESEARCH]: research(localDate(T0 - 2 * DAY)) },
 }
 
 /** 合法对照：一条字段齐全的规范、放得下的两条规范、journal 下的文件、代码块里的链接、有入口链接的计划与资源、
@@ -112,7 +111,7 @@ const GOOD: Record<string, string> = {
     }),
   ),
   'internal/n.md': docOf({ type: 'note', title: '笔记', summary: '没有出处的笔记' }),
-  [RESEARCH]: research('2032-01-01'),
+  [RESEARCH]: research(localDate(T0 + 30 * DAY)),
 }
 
 describe('验收 5：巡检', () => {
@@ -128,6 +127,11 @@ describe('验收 5：巡检', () => {
     const report: Json = cli.code === 0 ? cli.json?.data : cli.json?.error?.details
     const hub = await w.api('GET', '/v1/reports/daily?today=true')
     const k = hub.body?.data?.report?.knowledge
+    expect([
+      Array.isArray(report?.issues),
+      Array.isArray(k?.keys),
+      Object.keys(k?.counts ?? {}).sort(),
+    ]).toEqual([true, true, [...KINDS].sort()])
     return {
       code: cli.code,
       cli: (report?.issues ?? []).map((i: Json) => i.kind),

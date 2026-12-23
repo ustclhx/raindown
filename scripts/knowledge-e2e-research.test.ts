@@ -65,6 +65,7 @@ async function shot(w: World, path: string, token: string, body?: unknown) {
   return {
     status: r.status,
     headers: r.headers.filter(([k]) => !TIME_HEADERS.has(k.toLowerCase())),
+    bytes: r.bytes,
     text: r.text,
     body: r.body,
   }
@@ -78,7 +79,11 @@ function scanHome(home: string, researchFile: string) {
     for (const name of readdirSync(dir)) {
       const abs = join(dir, name)
       const rel = relative(home, abs)
-      if (rel === researchFile || rel === 'brain/.git/objects' || rel.startsWith('state/index.db'))
+      if (
+        rel === researchFile ||
+        rel === 'brain/.git/objects' ||
+        /^state\/index\.db(?:-wal|-shm)?$/.test(rel)
+      )
         continue
       if (statSync(abs).isDirectory()) walk(abs)
       else {
@@ -116,8 +121,14 @@ async function trustedIndexHits(home: string) {
     ).map((t) => t.name)
     // 按表名前缀分组，只用来核对存放位置；读取外部调研仍只经 core 的函数（见 research-table-guard）。
     const group = (t: string) => t.split('_')[0]
-    const research = tables.filter((t) => group(t) === 'research')
-    const trusted = tables.filter((t) => group(t) !== 'research' && group(t) !== 'sqlite')
+    const research = tables.filter(
+      (t) =>
+        group(t) === 'research' &&
+        /^(entries|search(?:_(?:data|idx|content|docsize|config))?)$/.test(
+          t.split('_').slice(1).join('_'),
+        ),
+    )
+    const trusted = tables.filter((t) => !research.includes(t) && group(t) !== 'sqlite')
     const hits = trusted.filter((t) =>
       hasMark(JSON.stringify(db.prepare(`SELECT * FROM "${t}"`).all())),
     )
@@ -256,6 +267,7 @@ describe('验收 3：外部调研', () => {
     // 命令行人读输出：默认查不到，带 --research 在"外部调研（未核实）"下列出。
     const plain = await a.rd(['kb', 'search', QUERY], { json: false })
     const withResearch = await a.rd(['kb', 'search', QUERY, '--research'], { json: false })
+    expect(plain.code).toBe(0)
     expect([
       plain.out.includes(R),
       withResearch.code,
@@ -315,6 +327,15 @@ describe('验收 3：外部调研', () => {
     for (const w of [a, b]) rmSync(join(raindownPaths(w.home).state, 'index.db'), { force: true })
     await a.start()
     await b.start()
+    // 同一有资格的调用者确认两份库重建后确实一有一无。
+    const yes = await shot(a, '/v1/kb/get', researcher.token, { id: R })
+    const no = await shot(b, '/v1/kb/get', researcher.token, { id: R })
+    expect([
+      yes.status,
+      marks.every((m) => yes.text.includes(m)),
+      no.status,
+      no.body?.error?.code,
+    ]).toEqual([200, true, 404, 'not_found'])
     const dispatch = { a: await leaseDispatch(a), b: await leaseDispatch(b) }
 
     // 同一批请求：普通角色 aa 的 kb_get、kb_search（默认与 research: true）、字段查询、可信条目读取、任务说明与合同；
@@ -337,6 +358,7 @@ describe('验收 3：外部调研', () => {
       ['/v1/kb/query', DISPATCH, { filters: [`workspace=${WS}`] }],
       ['/v1/kb/search', DISPATCH, { query: QUERY, research: true }],
       ['/v1/kb/get', DISPATCH, { id: R }],
+      [`/v1/tasks/${task.id}/claim`, aa.token, {}],
     )
     const pairs: [Awaited<ReturnType<typeof shot>>, Awaited<ReturnType<typeof shot>>][] = []
     for (const [path, token, body] of requests) {
@@ -359,6 +381,7 @@ describe('验收 3：外部调研', () => {
       query,
       dispatchSearch,
       dispatchGet,
+      claimed,
     ] = pairs.map(([x]) => x)
     expect([
       getR?.status,
@@ -395,14 +418,25 @@ describe('验收 3：外部调研', () => {
       [],
       'not_found',
     ])
+    expect([claimed?.status, claimed?.body?.data?.brief?.norms?.items?.[0]?.version]).toEqual([
+      200, 1,
+    ])
     const same = pairs.map(
       ([x, y], i) =>
-        `${requests[i]?.[0]} ${x.status === y.status && JSON.stringify(x.headers) === JSON.stringify(y.headers) && x.text === y.text}`,
+        `${requests[i]?.[0]} ${x.status === y.status && JSON.stringify(x.headers) === JSON.stringify(y.headers) && x.bytes.equals(y.bytes)}`,
     )
     expect(same).toEqual(requests.map(([path]) => `${path} true`))
     // 两份库的响应里都没有标记串。
     expect(pairs.some(([x, y]) => hasMark(x.text) || hasMark(y.text))).toBe(false)
     await a.stop()
     await b.stop()
+    // 重启、查询与错误回执也会留下日志；先前的扫描尚未覆盖这些调用。
+    for (const w of [a, b]) {
+      expect(hasMark(w.hubLog())).toBe(false)
+      expect(scanHome(w.home, researchFile).hits).toEqual([])
+      expect((await trustedIndexHits(w.home)).hits).toEqual([])
+      const history = await brainGit(w, ['log', '--format=%B'])
+      expect([history.code, hasMark(history.out)]).toEqual([0, false])
+    }
   }, 120_000)
 })

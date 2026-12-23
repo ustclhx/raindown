@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { commitBrain, docOf, kbWorld, putBrain, WS } from './knowledge-e2e-fixtures.ts'
 import {
+  addRole,
   controlDispatchAndSupervisor,
   controlFakePrograms,
   DAY,
@@ -12,6 +13,7 @@ import {
   localDate,
   MIN,
   modelCounters,
+  newTask,
   noModelCalls,
   type World,
   waitFor,
@@ -82,6 +84,24 @@ const noSource = docOf({
   verified_on: '2031-03-01',
 })
 
+// 对照接收端实际收到的消息数，避免重复发送却只记了一次账。
+async function deliveries(w: World) {
+  const proc = w.hub?.proc
+  if (!proc) throw new Error('中枢未启动')
+  const tag = crypto.randomUUID()
+  proc.write(`deliveries ${tag}\n`)
+  const line = await proc.line('读取渠道收到的消息条数', (s) => s.startsWith(`deliveries ${tag} `))
+  return Number(line.split(' ').at(-1))
+}
+const prepareWake = (w: World) =>
+  addRole(w, 'watcher', [
+    '--kind',
+    'automated',
+    '--workspace',
+    WS,
+    `--wake-url=${w.rx.url('watcher')}`,
+    '--wake-no-auth',
+  ])
 describe('验收 7：平静的一天', () => {
   const worlds: World[] = []
   afterAll(async () => {
@@ -92,6 +112,7 @@ describe('验收 7：平静的一天', () => {
     const w = await kbWorld(at(-1, 10))
     worlds.push(w)
     await w.start({ notify: true })
+    await prepareWake(w)
     const start = await w.seq()
     await runTo(w, at(1, 8, 31))
     const [repD] = await reportOf(w, localDate(at(-1, 0)))
@@ -101,7 +122,9 @@ describe('验收 7：平静的一天', () => {
       { counts: {}, keys: 0, new: 0, attention: false, reasons: [] },
       { counts: {}, keys: 0, new: 0, attention: false, reasons: [] },
     ])
+    expect(await deliveries(w)).toBe(0)
     expect(disturbances(await w.events(start))).toEqual({ items: 0, pushed: 0 })
+    expect(w.rx.count('watcher')).toBe(0)
     expect(await noModelCalls(w)).toBe(true)
     await w.stop()
   }, 120_000)
@@ -112,6 +135,7 @@ describe('验收 7：平静的一天', () => {
     putBrain(w, 'internal/broken.md', brokenNote)
     await commitBrain(w, '一条已知断链')
     await w.start({ notify: true })
+    await prepareWake(w)
     const start = await w.seq()
 
     // D 日的日报：带知识一段，含一条已知断链；第一次有这一段，全部算已知，不提醒。
@@ -135,7 +159,9 @@ describe('验收 7：平静的一天', () => {
       attention: false,
       reasons: [],
     })
+    expect(await deliveries(w)).toBe(0)
     expect(disturbances(await w.events(start))).toEqual({ items: 0, pushed: 0 })
+    expect(w.rx.count('watcher')).toBe(0)
     expect(await noModelCalls(w)).toBe(true)
 
     // 正向对照：D+1 日 10:00 本人手改提交一条缺出处的资源。
@@ -170,6 +196,7 @@ describe('验收 7：平静的一天', () => {
     ]).toEqual([[item], { items: 1, pushed: 1 }, true])
 
     // D+3 日：问题还在，但不再提醒。
+    expect(await deliveries(w)).toBe(1)
     const afterAlert = await w.seq()
     await runTo(w, at(3, 8, 31))
     const [repD3] = await reportOf(w, localDate(at(2, 0)))
@@ -178,8 +205,12 @@ describe('验收 7：平静的一天', () => {
       { counts: { broken_link: 1, no_source: 1 }, keys: 2, new: 0, attention: false, reasons: [] },
       { items: 0, pushed: 0 },
     ])
+    expect(await deliveries(w)).toBe(1)
     // 整段没有模型调用；计数器的正向对照：两个假程序各一次，主管唤醒与派工各一次。
+    expect(w.rx.count('watcher')).toBe(0)
     expect(await noModelCalls(w)).toBe(true)
+    expect((await newTask(w, { goal: '叫醒对照', assignee: 'watcher' })).status).toBe(201)
+    await waitFor('收到叫醒请求', () => (w.rx.count('watcher') === 1 ? true : undefined))
     await controlFakePrograms(w)
     await controlDispatchAndSupervisor(w)
     expect([await modelCounters(w), await noModelCalls(w)]).toEqual([

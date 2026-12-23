@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { raindownPaths } from '../packages/core/src/index.ts'
@@ -31,7 +31,7 @@ import { addRole, local, type World } from './observations-e2e-fixtures.ts'
  * 知识库不开模型的端到端测试（add-reviewed-knowledge 第 10 节）：验收 2"谁都批不了，看过之后变了要重看"。
  *
  * 子进程中枢（`knowledge-e2e-hub.ts`，同一个 `runHub`，假时钟）、真实命令行与接口。中断点用建议服务现成的中断替身，
- * 在另一个进程里批准到那一点就 SIGKILL（与断电相同），再起真正的中枢补完。
+ * 在另一个进程里批准到那一点就 SIGKILL（模拟进程被强杀），再起真正的中枢补完。
  *
  * 已有中枢级测试覆盖、这里不重写的组合（端到端只验串起来之后还成立）：
  * - 八种身份逐格被拒与本人同一载荷成功：`hub/test/kb-diff-approve.test.ts`"只有本人能批知识差异与技能"。
@@ -71,7 +71,7 @@ describe('验收 2：谁都批不了，看过之后变了要重看', () => {
     await w?.close()
   }, 60_000)
 
-  test('六种非本人身份用同一载荷批准都被拒、账本与 brain 不变，本人同一载荷批准成功；错指纹、基线变了、被取代、有未提交改动、批驳并发都按规格拒绝', async () => {
+  beforeAll(async () => {
     w = await kbWorld(T0)
     await w.start()
     expect((await kbWrite(w, NORM, normDoc(1, '第一版：写明怎么核实'))).code).toBe(0)
@@ -87,6 +87,11 @@ describe('验收 2：谁都批不了，看过之后变了要重看', () => {
       '--can',
       'kb_propose',
     ])
+    await w.stop()
+  }, 60_000)
+
+  test('六种非本人身份用同一载荷批准都被拒、账本与 brain 不变，本人同一载荷批准成功；错指纹、基线变了、被取代、有未提交改动、批驳并发都按规格拒绝', async () => {
+    await w.start()
     // 人带的助手（凭据是代交凭据）与能读外部内容的角色：两种建议能力都开到最大。
     const helper = await addRole(w, 'helper', [
       '--kind',
@@ -114,6 +119,7 @@ describe('验收 2：谁都批不了，看过之后变了要重看', () => {
     const A = await propose(w, aa.token, NORM, normDoc(2, '第二版：写明怎么核实、核实了几处'))
     const B = await propose(w, aa.token, SKILL_NOTE, '第二版参考：多写一节\n')
     expect([A.status, B.status]).toEqual([201, 201])
+    const fpA = await fingerprintOf(w, A.id)
     const fpB = await fingerprintOf(w, B.id)
     const payload = { fingerprint: fpB }
     const before = { head: await headOf(w), state: await brainState(w) }
@@ -131,7 +137,10 @@ describe('验收 2：谁都批不了，看过之后变了要重看', () => {
     const got: [number, string][] = []
     for (const t of tries) {
       for (const id of [B.id, A.id]) {
-        const r = await call(w, 'POST', `/v1/suggestions/${id}/approve`, { ...t, body: payload })
+        const r = await call(w, 'POST', `/v1/suggestions/${id}/approve`, {
+          ...t,
+          body: id === A.id ? { fingerprint: fpA } : payload,
+        })
         got.push([r.status, String(r.body?.error?.code)])
       }
     }
@@ -168,7 +177,6 @@ describe('验收 2：谁都批不了，看过之后变了要重看', () => {
     ]).toEqual([1, '第二版参考：多写一节\n', { approved: 1, state: 'approved', inbox: 'closed' }])
 
     // —— A：干净基线上错指纹 → suggestion_changed，不提交。
-    const fpA = await fingerprintOf(w, A.id)
     const wrong = `${fpA.slice(0, -1)}${fpA.endsWith('0') ? '1' : '0'}`
     const head1 = await headOf(w)
     const changed = await approve(w, A.id, { fingerprint: wrong })
@@ -257,6 +265,7 @@ describe('验收 2：谁都批不了，看过之后变了要重看', () => {
       const s = await propose(w, aa.token, path, after)
       expect(s.status).toBe(201)
       const fp = await fingerprintOf(w, s.id)
+      const indexBefore = readBrain(w, 'index.md')
       const commits0 = await commitCount(w)
       await w.stop()
       // 停在这一点：被 SIGKILL 结束，写锁留在磁盘上（持有者已不在）。
@@ -267,7 +276,28 @@ describe('验收 2：谁都批不了，看过之后变了要重看', () => {
       ])
       const crashedHead = await headOf(w)
       const crashedCommits = (await commitCount(w)) - commits0
+      // 补完前检查落盘边界，避免同一处杀九次也算通过。
+      const reached = (name: string) => points.indexOf(point) >= points.indexOf(name)
+      const recorded = point === 'recorded'
+      const target = join(raindownPaths(w.home).brain, `${path}.md`)
+      const staged = point === 'staged' ? ['index.md', `${path}.md`, 'log.md'].sort() : []
+      expect({
+        point,
+        target: existsSync(target) && readBrain(w, `${path}.md`) === after,
+        index: readBrain(w, 'index.md') !== indexBefore,
+        lines: approveLines(w, s.id),
+        staged: (await brainState(w)).staged,
+        commits: crashedCommits,
+      }).toEqual({
+        point,
+        target: reached('target'),
+        index: reached('index'),
+        lines: Number(reached('log')),
+        staged,
+        commits: Number(reached('committed')),
+      })
       await w.start()
+      expect((await ledgerOf(w, s.id)).approved).toBe(Number(recorded))
       const r = await approve(w, s.id, { fingerprint: fp })
       const done = await brainState(w)
       expect({

@@ -25,11 +25,12 @@ describe('10.8 失败输出检查', () => {
   /** 子进程里跑验收 3（改坏一个断言），返回退出码、全部输出与它写下的标记串和凭据明文。 */
   async function runBroken(mode: string) {
     const leak = join(dir, `leak-${mode}.json`)
-    const env: Record<string, string> = {}
-    for (const [k, v] of Object.entries(process.env)) {
-      // 会话自带的这几个变量会让无关用例失败（见共同约定）；这里只跑一份文件，照样去掉。
-      if (v !== undefined && k !== 'CLAUDE_CONFIG_DIR' && k !== 'CLAUDE_SECURESTORAGE_CONFIG_DIR')
-        env[k] = v
+    const env = {
+      HOME: dir,
+      TMPDIR: dir,
+      PATH: process.env.PATH ?? '/usr/bin:/bin',
+      TZ: 'Asia/Shanghai',
+      GIT_CONFIG_NOSYSTEM: '1',
     }
     const child = Bun.spawn([BUN, 'test', `scripts/${FILE}`], {
       cwd: REPO,

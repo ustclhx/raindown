@@ -8,9 +8,11 @@
  * - `RAINDOWN_E2E_KB_CRASH=<中断点>`：扮演"批准知识差异做到一半停机的中枢"。中枢必须已经停了；这里打开同一个账本，
  *   用中枢同一个建议服务（`createSuggestionService`）批准 `RAINDOWN_E2E_KB_SUGGESTION`（指纹取
  *   `RAINDOWN_E2E_KB_FINGERPRINT`），走到中断点时用建议服务现成的中断替身（`interrupt`，design D5"中断点逐点有测试"）
- *   以 SIGKILL 结束自己：不释放写锁、不关账本、不做任何收尾，与断电或被强杀相同。之后测试照常起真正的中枢补完。
+ *   以 SIGKILL 结束自己：不释放写锁、不关账本、不做任何收尾，只模拟进程被强杀。之后测试照常起真正的中枢补完。
  *   没走到中断点就结束时退出码 3（测试据此判失败）。
  */
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { EMPTY_INBOX_CONFIG, loadPrincipal, raindownPaths } from '../packages/core/src/index.ts'
 import type { DeliveryService } from '../packages/hub/src/delivery/service.ts'
 import { openLedger } from '../packages/hub/src/index.ts'
@@ -37,7 +39,10 @@ if (point === undefined) {
     registeredSecrets: knownSecretRedactor((t) => t),
     levels: () => EMPTY_INBOX_CONFIG,
     interrupt: (p) => {
-      if (p === point) process.kill(process.pid, 'SIGKILL')
+      if (p === point) {
+        writeFileSync(join(home, 'crash-point'), p)
+        process.kill(process.pid, 'SIGKILL')
+      }
     },
   })
   const r = await service.approve(id, { fingerprint })

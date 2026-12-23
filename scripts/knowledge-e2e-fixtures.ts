@@ -45,7 +45,7 @@ export const brainDir = (w: World) => raindownPaths(w.home).brain
 
 /** 在 brain 里跑一条 git（只读或测试自己的提交）。 */
 export async function brainGit(w: World, args: string[]) {
-  const r = await git(brainDir(w), args)
+  const r = await git(brainDir(w), args, { env: w.sb.env() })
   return { code: r.code, out: r.stdout.trim() }
 }
 
@@ -76,7 +76,9 @@ export async function brainState(w: World) {
     .split('\n')
     .filter(Boolean)
     .sort()
-  const dirty = (await git(brainDir(w), ['status', '--porcelain', '--untracked-files=all'])).stdout
+  const dirty = (
+    await git(brainDir(w), ['status', '--porcelain', '--untracked-files=all'], { env: w.sb.env() })
+  ).stdout
     .split('\n')
     .filter(Boolean)
     .map((l) => l.slice(3))
@@ -198,8 +200,10 @@ export async function knowledgeOf(w: World, task: string): Promise<Json> {
  */
 export async function crashApprove(w: World, id: string, fingerprint: string, point: string) {
   if (w.hub) throw new Error('中枢还在运行')
+  const hit = join(w.home, 'crash-point')
+  rmSync(hit, { force: true })
   const base = w.sb.env({ RAINDOWN_HOME: w.home })
-  const r = await w.sb.run([BUN, KB_LAUNCHER], {
+  const r = w.sb.spawn('crash-approve', [BUN, KB_LAUNCHER], {
     ...base,
     PATH: `${w.fakeBin}:${base.PATH}`,
     RAINDOWN_E2E_KB_CRASH: point,
@@ -207,7 +211,12 @@ export async function crashApprove(w: World, id: string, fingerprint: string, po
     RAINDOWN_E2E_KB_FINGERPRINT: fingerprint,
   })
   // 被 SIGKILL 结束时没有退出码。
-  return r.code === null
+  return (
+    (await r.exited) === null &&
+    r.child.signalCode === 'SIGKILL' &&
+    existsSync(hit) &&
+    readFileSync(hit, 'utf8') === point
+  )
 }
 
 /**
@@ -285,13 +294,14 @@ export async function call(
     },
     ...(o.body === undefined ? {} : { body: JSON.stringify(o.body) }),
   })
-  const text = await res.text()
+  const bytes = Buffer.from(await res.arrayBuffer())
+  const text = bytes.toString('utf8')
   let body: Json = null
   try {
     body = JSON.parse(text)
   } catch {}
   const headers = [...res.headers.entries()]
-  return { status: res.status, body, text, headers }
+  return { status: res.status, body, text, headers, bytes }
 }
 
 /** 派工令牌：在 `workspace` 建一张托管任务（假执行器，不会真的执行），以本机节点领到它，取租约随附的派工令牌。 */

@@ -40,14 +40,13 @@ let reviewIdle: (() => Promise<void>) | undefined
 const check =
   process.env.RAINDOWN_E2E_CHECK_EXPIRY === '1' ? await openDatabase(observationsPath(home)) : null
 
+const channel = new MemoryChannel()
 const started = await runHub({
   home,
   logger: { info: console.error, warn: console.error },
   clock,
   // 只给正常日接一个本地推送渠道，随后用没人领取的提醒验证推送路径。
-  ...(process.env.RAINDOWN_E2E_NOTIFY === '1'
-    ? { inbox: { channels: [specOf(new MemoryChannel())] } }
-    : {}),
+  ...(process.env.RAINDOWN_E2E_NOTIFY === '1' ? { inbox: { channels: [specOf(channel)] } } : {}),
   probe: {
     ...(holdEvidence ? { defer: () => {} } : {}),
     onReady: (s) => {
@@ -129,7 +128,9 @@ async function run(line: string) {
   const parts = line.trim().split(/\s+/)
   const [cmd] = parts
   const tag = parts.at(-1) ?? ''
-  if (cmd === 'advance' && parts.length === 3) {
+  if (cmd === 'deliveries') {
+    reply(`deliveries ${tag} ${channel.sent.length}`)
+  } else if (cmd === 'advance' && parts.length === 3) {
     await clock.advance(Number(parts[1]))
     await settle()
     reply(`advanced ${tag}`)

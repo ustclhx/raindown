@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { accept, deliver, kbWorld, OTHER, WS } from './knowledge-e2e-fixtures.ts'
+import { accept, call, deliver, kbWorld, OTHER, WS } from './knowledge-e2e-fixtures.ts'
 import {
   addRole,
   type Json,
@@ -56,7 +56,7 @@ describe('验收 4：经验', () => {
     await accept(
       w,
       done2,
-      (await deliver(w, done2, aa1.token, `也做完了 ${resultMark}`)).submission,
+      (await deliver(w, done2, aa1.token, `整理完成 ${resultMark}`)).submission,
     )
     const returned = await readonlyTask('被退回的那张')
     const r = await deliver(w, returned, aa1.token, '交了')
@@ -89,7 +89,12 @@ describe('验收 4：经验', () => {
 
     /** 经领取接口领一张，返回任务说明里的经验与包住的数据。 */
     const experienceOf = async (task: string, token: string) => {
-      const c = await w.api('POST', `/v1/tasks/${task}/claim`, {}, token)
+      // 领取协议没有工具字段。换掉客户端标识，凭据备注只供人查看。
+      const c = await call(w, 'POST', `/v1/tasks/${task}/claim`, {
+        token,
+        body: {},
+        headers: { 'User-Agent': token === aa2 ? 'codex' : 'bun' },
+      })
       expect(c.status).toBe(200)
       const brief = c.body.data.brief
       const trusted = JSON.stringify({ ...brief, data: undefined })
@@ -103,7 +108,9 @@ describe('验收 4：经验', () => {
     }
 
     // 下一张只读 ws/demo：恰好那两张（后签收的在前），可信字段只有任务编号与签收时间，目标与结论只在包住的 data 里。
-    const next = await experienceOf(await readonlyTask('下一张'), aa2)
+    const nextTask = await readonlyTask('下一张')
+    expect((await w.api('POST', `/v1/tasks/${nextTask}/claim`, {}, aa1.token)).status).toBe(401)
+    const next = await experienceOf(nextTask, aa2)
     expect([
       next.items.map((i) => i.task),
       next.items.map((i) => Object.keys(i).sort()),
@@ -124,6 +131,13 @@ describe('验收 4：经验', () => {
       /⟦外部内容 RD-/.test(next.data),
     ]).toEqual([false, false, true, true, true])
 
+    for (const piece of [
+      `第一张 ${goalMark}`,
+      `第二张 ${goalMark}`,
+      `做完了 ${resultMark}`,
+      `整理完成 ${resultMark}`,
+    ])
+      expect(next.data.includes(piece)).toBe(true)
     // 普通角色 bb：没有外部标记的经验，目标与结论在可信字段里。
     const plain = await newTask(w, { goal: '普通的那张', assignee: 'bb' })
     await accept(w, plain.id, (await deliver(w, plain.id, bb.token, '普通地做完了')).submission)
@@ -134,16 +148,20 @@ describe('验收 4：经验', () => {
     ])
 
     // 换项目不带：只读 ws/demo-other 的任务，经验为空。
-    expect((await experienceOf(await readonlyTask('另一个项目', OTHER), aa2)).items).toEqual([])
+    const checkOther = async (goal: string) => {
+      const c = await experienceOf(await readonlyTask(goal, OTHER), aa2)
+      const text = c.trusted + c.data
+      expect([
+        c.items.length,
+        c.omitted,
+        [done1, done2, goalMark, resultMark].some((m) => text.includes(m)),
+      ]).toEqual([0, 0, false])
+    }
+    await checkOther('另一个项目')
 
     // 撤掉 aa 的 ws/demo：领 ws/demo-other 的任务，那两张不出现。
     expect((await w.rd(['role', 'edit', 'aa', '--workspace', OTHER])).code).toBe(0)
-    const cut = await experienceOf(await readonlyTask('撤掉之后', OTHER), aa2)
-    expect([cut.items, cut.data.includes(goalMark), cut.data.includes(resultMark)]).toEqual([
-      [],
-      false,
-      false,
-    ])
+    await checkOther('撤掉之后')
     // 加回之后：ws/demo 的下一张又有那两张（正向对照）。
     expect((await w.rd(['role', 'edit', 'aa', '--workspace', WS, '--workspace', OTHER])).code).toBe(
       0,

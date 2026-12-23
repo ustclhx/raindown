@@ -140,6 +140,10 @@ describe('验收 1：新规范批准后新任务带新版本、旧任务仍显�
     await w.start()
     expect(await snapshot()).toBe(before)
 
+    // 同一持有人再领会返回当前任务说明，不能只验证合同和事件。
+    expect((await brief(A.id)).norms).toEqual(briefA.norms)
+    expect((await brief(B.id)).norms).toEqual(briefB.norms)
+
     // 项目规范：只进 ws/demo 的任务，不进 ws/demo-other 的。
     expect(
       (
@@ -240,9 +244,10 @@ describe('验收 6：带脚本的技能在任何路径都不执行', () => {
     const roleSearch = await w.api('POST', '/v1/kb/search', { query: '打个招呼' }, aa.token)
     expect([
       search.code,
+      search.out.includes('skills/hello'),
       roleSearch.status,
       JSON.stringify(roleSearch.body).includes('skills/hello'),
-    ]).toEqual([0, 200, true])
+    ]).toEqual([0, true, 200, true])
     // kb_get 不带 task：读当前版本，脚本文件附"不执行"。
     const get = await w.api('POST', '/v1/kb/get', { id: 'skills/hello/scripts/hello.sh' }, aa.token)
     const userGet = await w.rd(['kb', 'get', 'skills/hello/scripts/hello.sh'])
