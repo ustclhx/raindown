@@ -33,7 +33,7 @@
 - **THEN** 预览里的工具名与说明和会话列出的逐字相同；样例任务说明不超过 8192 字节；预览前后账本最大序号、登记表、角色文件和凭据目录都不变
 
 ### Requirement: 生成三种本机工具的配置
-系统 SHALL 为 Claude Code、Codex、Antigravity 各生成一份可直接粘贴的配置：以 `raindown mcp --role <标识>` 启动；`env` 用字面路径写数据目录与凭据文件（`RAINDOWN_HOME`、`RAINDOWN_HUB_TOKEN_FILE`）；Claude Code 与 Antigravity 的配置把 `RAINDOWN_LEASE_TOKEN_FILE`、`FLOW_LEASE_TOKEN_FILE` 写成空串；只放行这个角色会用到的工具，逐个列出，不整服务放行。Claude Code 与 Codex MUST 各给两条命令："先试一单"只放行 Raindown 的工具，提示词让工具找到指给它的试单并做完；"平时干活"另给最小够用的权限——Claude Code 放行读、改当前文件夹里的文件（`Read(./**)`、`Edit(./**)`），运行命令由使用者按项目自己加，说明里写明怎么加；Codex 加 `--sandbox workspace-write`。生成的内容 MUST NOT 出现绕过全部权限的写法。Antigravity 的说明 MUST 写明要先登录、`agy acp` 实测没有读项目里的配置文件、命令行接法目前不稳定，并建议先接另外两种。每种工具的说明 MUST 提醒配置文件里有本机路径和凭据文件的位置、不要提交到 Git，并给出要加进忽略清单的那一行。服务名缺省 `raindown`，可以改，MUST 匹配 `^[a-z][a-z0-9_]{0,15}$`。系统 MUST NOT 替使用者写入任何工具的全局配置或项目配置文件。`docs/agent-access.md` 里的配置片段 MUST 与生成结果一致。
+系统 SHALL 为 Claude Code、Codex、Antigravity 各生成一份可直接粘贴的配置：以 `raindown mcp --role <标识>` 启动；`env` 用字面路径写数据目录与凭据文件（`RAINDOWN_HOME`、`RAINDOWN_HUB_TOKEN_FILE`）；Claude Code 与 Antigravity 的配置把 `RAINDOWN_LEASE_TOKEN_FILE`、`FLOW_LEASE_TOKEN_FILE` 写成空串；只放行这个角色会用到的工具，逐个列出，不整服务放行。Claude Code 与 Codex MUST 各给两条命令："先试一单"只放行 Raindown 的工具，提示词让工具找到指给它的试单并做完；"平时干活"的提示词让工具照领取返回的任务说明做、不让它再读一遍，另给最小够用的权限——Claude Code 放行读、改当前文件夹里的文件（`Read(./**)`、`Edit(./**)`），运行命令由使用者按项目自己加，说明里写明怎么加；Codex 加 `--sandbox workspace-write`。生成的内容 MUST NOT 出现绕过全部权限的写法。Antigravity 的说明 MUST 写明要先登录、`agy acp` 实测没有读项目里的配置文件、命令行接法目前不稳定，并建议先接另外两种。每种工具的说明 MUST 提醒配置文件里有本机路径和凭据文件的位置、不要提交到 Git，并给出要加进忽略清单的那一行。服务名缺省 `raindown`，可以改，MUST 匹配 `^[a-z][a-z0-9_]{0,15}$`。系统 MUST NOT 替使用者写入任何工具的全局配置或项目配置文件。`docs/agent-access.md` 里的配置片段 MUST 与生成结果一致。
 
 #### Scenario: Claude Code 的配置
 - **WHEN** 为没开能力的角色 `helper`、服务名 `raindown` 生成 Claude Code 配置
