@@ -1,0 +1,62 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/bots-edit.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "bot": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "root": {
+              "type": "string",
+              "description": "bot 文件夹的绝对路径"
+            },
+            "exclude": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "roles": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "root",
+            "exclude",
+            "roles"
+          ],
+          "additionalProperties": false,
+          "title": "bot 的登记"
+        }
+      },
+      "required": [
+        "bot"
+      ],
+      "additionalProperties": false,
+      "title": "POST /v1/bots/:id"
+    }
+  },
+  "required": [
+    "ok",
+    "data"
+  ],
+  "additionalProperties": false
+}

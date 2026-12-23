@@ -1,5 +1,16 @@
 import { z } from 'zod'
 import { automationRule } from '../automation/schema.ts'
+import {
+  BOT_SKIP_REASONS,
+  BOT_SYNC_FAILURES,
+  type BotDetail,
+  type BotFileDiff,
+  type BotOverview,
+  type BotRegistration,
+  type BotSyncOutcome,
+  type BotVersion,
+  type InvalidBot,
+} from '../bot-archive/types.ts'
 import { pinnedDeliverable } from '../deliverables/schema.ts'
 import { inboxActData, inboxActRequest, inboxListData, inboxListQuery } from '../inbox/schema.ts'
 import {
@@ -338,6 +349,25 @@ export const PROTOCOL_ERRORS = {
   invalid_path: { status: 400, kind: 'usage' },
   /** 这个项目未过期的外部调研已满 500 条（add-reviewed-knowledge D6）：删掉一些或等过期后再写。 */
   research_full: { status: 409, kind: 'failure' },
+  // bot 存档（add-bot-archive）。核对没成的码与 `BOT_SYNC_FAILURES` 同名，说明见 `botFailureText`。
+  bot_not_found: { status: 404, kind: 'failure' },
+  bot_exists: { status: 409, kind: 'failure' },
+  /** 登记的内容不合法；details.problems 逐条列出。 */
+  invalid_bot: { status: 422, kind: 'failure' },
+  /** config 仓库里这份登记文件有已暂存的改动，先提交或取消暂存再改。 */
+  bot_file_staged: { status: 409, kind: 'failure' },
+  /** 没有这一版：编号不对，或不是这个 bot 的存档。 */
+  bot_version_not_found: { status: 404, kind: 'failure' },
+  /** 取出的目标不能用：里面有东西、在 bot 的文件夹或数据目录里、不是完整路径。 */
+  export_target_invalid: { status: 409, kind: 'failure' },
+  root_unavailable: { status: 409, kind: 'failure' },
+  unreadable: { status: 409, kind: 'failure' },
+  emptied: { status: 409, kind: 'failure' },
+  unstable: { status: 409, kind: 'retryable' },
+  archive_too_large: { status: 422, kind: 'failure' },
+  secret_scan_unavailable: { status: 503, kind: 'failure' },
+  archive_modified: { status: 409, kind: 'failure' },
+  write_failed: { status: 500, kind: 'failure' },
 } as const satisfies Record<string, { status: number; kind: 'usage' | 'failure' | 'retryable' }>
 export type ProtocolErrorCode = keyof typeof PROTOCOL_ERRORS
 
@@ -1974,6 +2004,183 @@ export const createWorkspaceData = z
   .meta({ title: 'POST /v1/workspaces' })
 export type CreateWorkspaceData = z.infer<typeof createWorkspaceData>
 
+// ---------------------------------------------------------------------------
+// bot 存档（add-bot-archive D8、D9）：只给本人；除了看某一版的差异，响应里没有 bot 文件的内容。
+// ---------------------------------------------------------------------------
+
+const botFields = {
+  name: z.string().max(1000).meta({ description: '显示名' }),
+  exclude: z
+    .array(z.string().max(4096))
+    .max(1000)
+    .meta({ description: '不收的路径，相对 bot 的文件夹；目录以 / 结尾' }),
+  roles: z.array(z.string().max(200)).max(200).meta({ description: '对应的角色标识' }),
+}
+export const botRegistrationView = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    root: z.string().meta({ description: 'bot 文件夹的绝对路径' }),
+    exclude: z.array(z.string()),
+    roles: z.array(z.string()),
+  })
+  .meta({ title: 'bot 的登记' }) satisfies z.ZodType<BotRegistration>
+const botOverviewView = z.object({
+  bot: botRegistrationView,
+  status: z.object({
+    first_attempt_at: z.string().nullable(),
+    last_attempt_at: z.string().nullable(),
+    last_success_at: z.string().nullable(),
+    failure: z
+      .enum(BOT_SYNC_FAILURES)
+      .nullable()
+      .meta({ description: '最近一次没核对成功的原因；最近一次成功后为 null' }),
+    consecutive_failures: z.number().int().min(0),
+  }),
+  head: z
+    .object({
+      commit: z.string(),
+      at: z.string(),
+      files: z.number().int(),
+      bytes: z.number().int(),
+    })
+    .nullable()
+    .meta({ description: '最近存下的一版；一版都没有时为 null' }),
+  skipped: z.array(
+    z.object({
+      path: z.string().meta({ description: '文件；hidden、not_text 是目录，最外层为空串' }),
+      reason: z.enum(BOT_SKIP_REASONS),
+      count: z.number().int(),
+      rules: z
+        .array(z.string())
+        .exactOptional()
+        .meta({ description: '命中的密钥规则名，不含内容' }),
+    }),
+  ),
+}) satisfies z.ZodType<BotOverview>
+export const showBotData = botOverviewView
+  .extend({
+    files: z
+      .array(z.object({ path: z.string(), sha256: z.string(), bytes: z.number().int() }))
+      .meta({ description: '现在存着的文件' }),
+  })
+  .meta({ title: 'GET /v1/bots/:id' }) satisfies z.ZodType<BotDetail>
+export type ShowBotData = z.infer<typeof showBotData>
+
+const invalidBotView = z.object({
+  id: z.string(),
+  message: z.string(),
+}) satisfies z.ZodType<InvalidBot>
+
+export const listBotsData = z
+  .object({
+    bots: z.array(botOverviewView),
+    invalid: z.array(invalidBotView).meta({ description: '登记文件有问题的 bot' }),
+  })
+  .meta({ title: 'GET /v1/bots' })
+export type ListBotsData = z.infer<typeof listBotsData>
+
+export const addBotRequest = z
+  .strictObject({
+    id: z.string().max(200).meta({ description: 'bot 标识，建好后不能改' }),
+    name: botFields.name,
+    root: z.string().max(4096).meta({ description: 'bot 文件夹的绝对路径，建好后不能改' }),
+    exclude: botFields.exclude.optional(),
+    roles: botFields.roles.optional(),
+  })
+  .meta({ title: 'POST /v1/bots 请求体' })
+export type AddBotRequest = z.infer<typeof addBotRequest>
+export const addBotData = z.object({ bot: botRegistrationView }).meta({ title: 'POST /v1/bots' })
+export type AddBotData = z.infer<typeof addBotData>
+
+export const editBotRequest = z
+  .strictObject({
+    name: botFields.name.optional(),
+    exclude: botFields.exclude.optional(),
+    roles: botFields.roles.optional(),
+  })
+  .refine((r) => Object.values(r).some((v) => v !== undefined), {
+    message: '至少写一项要修改的内容',
+  })
+  .meta({ title: 'POST /v1/bots/:id 请求体' })
+export type EditBotRequest = z.infer<typeof editBotRequest>
+export const editBotData = z
+  .object({ bot: botRegistrationView })
+  .meta({ title: 'POST /v1/bots/:id' })
+
+export const removeBotData = z
+  .object({ id: z.string() })
+  .meta({ title: 'POST /v1/bots/:id/remove', description: '只移除登记，已有的存档不动' })
+
+export const syncBotRequest = z
+  .strictObject({
+    accept_empty: z
+      .boolean()
+      .optional()
+      .meta({ description: '本人确认文件夹确实清空了，把"全部删除"也存成一版' }),
+  })
+  .meta({ title: 'POST /v1/bots/:id/sync 请求体' })
+export type SyncBotRequest = z.infer<typeof syncBotRequest>
+export const syncBotData = z
+  .object({
+    id: z.string(),
+    commit: z.string().nullable().meta({ description: '新存的一版；没有变化时为 null' }),
+    changed: z.number().int(),
+    added: z.number().int(),
+    deleted: z.number().int(),
+  })
+  .meta({ title: 'POST /v1/bots/:id/sync' }) satisfies z.ZodType<BotSyncOutcome>
+
+const botVersionFileView = z.object({
+  path: z.string(),
+  change: z.enum(['added', 'changed', 'deleted']),
+  added_lines: z.number().int(),
+  deleted_lines: z.number().int(),
+})
+const botVersionView = z.object({
+  commit: z.string().meta({ description: '版本编号' }),
+  at: z.string(),
+  files: z.array(botVersionFileView),
+}) satisfies z.ZodType<BotVersion>
+export const listBotVersionsRequest = z
+  .strictObject({
+    limit: limit.optional(),
+    before: z.string().max(100).optional().meta({ description: '上一页最后一版的编号' }),
+  })
+  .meta({ title: 'GET /v1/bots/:id/versions 查询参数' })
+export const listBotVersionsData = z
+  .object({ versions: z.array(botVersionView), more: z.boolean() })
+  .meta({ title: 'GET /v1/bots/:id/versions', description: '新的在前' })
+export type ListBotVersionsData = z.infer<typeof listBotVersionsData>
+export const showBotVersionData = z
+  .object({
+    version: botVersionView,
+    files: z.array(
+      botVersionFileView.extend({
+        hunks: z.array(
+          z.array(z.object({ kind: z.enum(['same', 'added', 'deleted']), text: z.string() })),
+        ),
+        truncated: z.boolean(),
+      }),
+    ) satisfies z.ZodType<BotFileDiff[]>,
+  })
+  .meta({
+    title: 'GET /v1/bots/:id/versions/:commit',
+    description: '这一版相对它上一版逐行改了什么；:commit 写 latest 是最近一版',
+  })
+export type ShowBotVersionData = z.infer<typeof showBotVersionData>
+
+export const exportBotRequest = z
+  .strictObject({
+    to: z.string().min(1).max(4096).meta({ description: '本机文件夹的完整路径，不存在或为空' }),
+    commit: z.string().max(100).optional().meta({ description: '哪一版；不写是最近一版' }),
+  })
+  .meta({ title: 'POST /v1/bots/:id/export 请求体' })
+export const exportBotData = z
+  .object({ commit: z.string(), files: z.number().int(), bytes: z.number().int() })
+  .meta({ title: 'POST /v1/bots/:id/export' })
+export type ExportBotData = z.infer<typeof exportBotData>
+
 export const editRoleRequest = z
   .strictObject({
     name: roleFields.name.optional(),
@@ -2462,6 +2669,84 @@ export const ENDPOINTS = {
     role: 'deny',
     userOnly: true,
     response: removeRoleData,
+  },
+  // bot 存档（add-bot-archive D8）。
+  'bots-list': {
+    method: 'GET',
+    path: '/v1/bots',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    response: listBotsData,
+  },
+  'bots-show': {
+    method: 'GET',
+    path: '/v1/bots/:id',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    response: showBotData,
+  },
+  'bots-add': {
+    method: 'POST',
+    path: '/v1/bots',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: addBotRequest,
+    response: addBotData,
+  },
+  'bots-edit': {
+    method: 'POST',
+    path: '/v1/bots/:id',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: editBotRequest,
+    response: editBotData,
+  },
+  'bots-remove': {
+    method: 'POST',
+    path: '/v1/bots/:id/remove',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    response: removeBotData,
+  },
+  'bots-sync': {
+    method: 'POST',
+    path: '/v1/bots/:id/sync',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: syncBotRequest,
+    response: syncBotData,
+  },
+  'bots-versions': {
+    method: 'GET',
+    path: '/v1/bots/:id/versions',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: listBotVersionsRequest,
+    response: listBotVersionsData,
+  },
+  'bots-version-show': {
+    method: 'GET',
+    path: '/v1/bots/:id/versions/:commit',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    response: showBotVersionData,
+  },
+  'bots-export': {
+    method: 'POST',
+    path: '/v1/bots/:id/export',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: exportBotRequest,
+    response: exportBotData,
   },
   // 角色凭据唯一的签发入口（D3）：角色记录只能由这里产生。
   'role-credentials-issue': {

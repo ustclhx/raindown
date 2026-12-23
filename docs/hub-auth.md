@@ -137,7 +137,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 - 健康检查不需要凭据，所以所有格都是 200。
 
 <!-- 下面这张表由 bun run schemas:gen 从 packages/hub/test/guard-table.ts 生成，不要手改 -->
-共 71 个接口，其中 17 个按范围放行，守卫逐一核对 568 格。
+共 80 个接口，其中 17 个按范围放行，守卫逐一核对 640 格。
 
 | 接口 | 本人 | 降级 | 绑定 | 节点 | 派工 | 角色 | 接入密钥 | 无令牌 |
 |---|---|---|---|---|---|---|---|---|
@@ -158,6 +158,15 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `roles-add`<br>`POST /v1/roles` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `roles-edit`<br>`POST /v1/roles/:id` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `roles-remove`<br>`POST /v1/roles/:id/remove` | `404 role_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-list`<br>`GET /v1/bots` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-show`<br>`GET /v1/bots/:id` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-add`<br>`POST /v1/bots` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-edit`<br>`POST /v1/bots/:id` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-remove`<br>`POST /v1/bots/:id/remove` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-sync`<br>`POST /v1/bots/:id/sync` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-versions`<br>`GET /v1/bots/:id/versions` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-version-show`<br>`GET /v1/bots/:id/versions/:commit` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-export`<br>`POST /v1/bots/:id/export` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `role-credentials-issue`<br>`POST /v1/roles/:id/credentials` | `404 role_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `role-credentials-revoke`<br>`POST /v1/role-credentials/:id/revoke` | `404 not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `role-trials-create`<br>`POST /v1/roles/:id/trials` | `404 role_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
@@ -235,6 +244,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `POST /v1/hub/rebuild` | ✓ | 403 `user_only` | 403 `scope_denied` |
 | `/v1/hub/tokens`（签发、列出、撤销） | ✓ | 403 `user_only` | 403 `scope_denied` |
 | `/v1/roles`、`/v1/roles/:id`、`/v1/roles/:id/remove`、`/v1/role-credentials/:id/revoke`（角色管理） | ✓ | 403 `user_only` | 403 `scope_denied` |
+| `/v1/bots` 及它下面的全部接口（bot 存档的登记、核对、历史与取出） | ✓ | 403 `user_only` | 403 `scope_denied` |
 | `POST /v1/ui/login-code`（`raindown ui` 申请 Web 登录码） | ✓ | 403 `user_only` | 403 `scope_denied` |
 | `POST /v1/kb/search`、`/v1/kb/get`、`/v1/kb/query`（任务绑定的 `kb_search`、`kb_get`、`kb_query`） | 403 `scope_denied` | 403 `scope_denied` | 403 `scope_denied` |
 

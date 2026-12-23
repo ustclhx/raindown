@@ -1,0 +1,19 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/bots-versions.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 500
+    },
+    "before": {
+      "description": "上一页最后一版的编号",
+      "type": "string",
+      "maxLength": 100
+    }
+  },
+  "additionalProperties": false,
+  "title": "GET /v1/bots/:id/versions 查询参数"
+}

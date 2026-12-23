@@ -1,4 +1,15 @@
 import { VERDICT_LABEL } from '../outcomes/words.ts'
+import {
+  botAddOp,
+  botDiffOp,
+  botEditOp,
+  botExportOp,
+  botHistoryOp,
+  botListOp,
+  botRemoveOp,
+  botShowOp,
+  botSyncOp,
+} from './bots.ts'
 import { dataPutOp, dataQueryOp } from './data.ts'
 import {
   taskAcceptOp,
@@ -65,6 +76,7 @@ import {
 import { resourceTransferOp, wsBriefOp, wsCreateOp, wsListOp, wsResourcesOp } from './workspace.ts'
 
 export * from './binding.ts'
+export * from './bots.ts'
 export * from './data.ts'
 export * from './delivery.ts'
 export * from './events.ts'
@@ -129,6 +141,15 @@ export const operations = [
   roleTrialStartOp,
   roleTrialShowOp,
   roleWakeTestOp,
+  botListOp,
+  botShowOp,
+  botAddOp,
+  botEditOp,
+  botRemoveOp,
+  botSyncOp,
+  botHistoryOp,
+  botDiffOp,
+  botExportOp,
   sourceListOp,
   sourceShowOp,
   sourceAddOp,
@@ -183,6 +204,13 @@ export const COMMAND_GROUP_HELP: Readonly<Record<string, string>> = {
     '  或 --wake-no-auth，或 --wake-command=<程序> 加若干 --wake-arg=<参数>；--wake-self 改回自己来），',
     '  再用 role wake 试一次。能改角色文件的程序就能让中枢替你运行任意命令，只登记你信任的脚本。',
     '托管任务用的执行配置（config/roles/）是另一回事，不在这里管理。',
+  ].join('\n'),
+  bot: [
+    '把 bot 文件夹里的文字（人设、记忆、技能）按版本存下来，改坏了能看到改了什么、能取回旧的一版。',
+    '- 用 bot add 登记一个文件夹；中枢每 15 分钟核对一次，文字有变才存一版。只读，不改 bot 的文件。',
+    '- 只收 Markdown 文件和技能里的文本文件；疑似含密钥的不收。用 bot show 看没收哪些、为什么。',
+    '- 用 bot history 看存过的版本，bot diff 看某一版改了什么，bot export 把某一版取到空文件夹。',
+    '- 存档只有你本人能看，角色和 agent 都读不到。',
   ].join('\n'),
   suggestion: [
     '建议是角色提给你的一件事（例如改一处配置），你批准后才会建任务；也可以是一份知识修改',

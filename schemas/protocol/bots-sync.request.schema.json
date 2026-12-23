@@ -1,0 +1,13 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/bots-sync.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "accept_empty": {
+      "description": "本人确认文件夹确实清空了，把\"全部删除\"也存成一版",
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false,
+  "title": "POST /v1/bots/:id/sync 请求体"
+}

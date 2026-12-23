@@ -1,0 +1,227 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/bots-show.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "bot": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "root": {
+              "type": "string",
+              "description": "bot 文件夹的绝对路径"
+            },
+            "exclude": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "roles": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "root",
+            "exclude",
+            "roles"
+          ],
+          "additionalProperties": false,
+          "title": "bot 的登记"
+        },
+        "status": {
+          "type": "object",
+          "properties": {
+            "first_attempt_at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "last_attempt_at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "last_success_at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "failure": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "root_unavailable",
+                    "unreadable",
+                    "emptied",
+                    "unstable",
+                    "archive_too_large",
+                    "secret_scan_unavailable",
+                    "archive_modified",
+                    "write_failed"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "最近一次没核对成功的原因；最近一次成功后为 null"
+            },
+            "consecutive_failures": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "first_attempt_at",
+            "last_attempt_at",
+            "last_success_at",
+            "failure",
+            "consecutive_failures"
+          ],
+          "additionalProperties": false
+        },
+        "head": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "commit": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "string"
+                },
+                "files": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "commit",
+                "at",
+                "files",
+                "bytes"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "最近存下的一版；一版都没有时为 null"
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "文件；hidden、not_text 是目录，最外层为空串"
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "excluded",
+                  "hidden",
+                  "link",
+                  "not_text",
+                  "too_large",
+                  "secret",
+                  "bad_name"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "rules": {
+                "description": "命中的密钥规则名，不含内容",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "path",
+              "reason",
+              "count"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "path",
+              "sha256",
+              "bytes"
+            ],
+            "additionalProperties": false
+          },
+          "description": "现在存着的文件"
+        }
+      },
+      "required": [
+        "bot",
+        "status",
+        "head",
+        "skipped",
+        "files"
+      ],
+      "additionalProperties": false,
+      "title": "GET /v1/bots/:id"
+    }
+  },
+  "required": [
+    "ok",
+    "data"
+  ],
+  "additionalProperties": false
+}
