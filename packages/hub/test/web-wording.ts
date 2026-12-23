@@ -12,6 +12,7 @@
 
 /** 禁用的写法 → 网页上该怎么写。报错原样给出这句，照着改即可。 */
 export const FORBIDDEN_WEB_WORDS: readonly [RegExp, string][] = [
+  [/\bws\/[a-z0-9]/, '项目写名称：用 ui/project-names.ts 的 ProjectNames（of、list、inText）'],
   [/鉴权/, '写成“密钥”（带密钥／不带密钥）；core 的说明文字经 webWording 换掉'],
   [/密钥引用/, '写成“密钥位置”或“密钥存放的位置”'],
   [/监听/, '写成“启动好”或“只能从这台电脑访问”'],

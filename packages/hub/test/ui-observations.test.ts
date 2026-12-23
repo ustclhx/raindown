@@ -221,7 +221,7 @@ describe('建议页', () => {
       内容变了: staleText.includes(
         '刚才点击批准时，所选角色或交付约定已经变了，这次没有批准，也没有建任务',
       ),
-      说清变了什么: staleText.includes(`（aa）已不能进项目 ${WS}`),
+      说清变了什么: staleText.includes(`（aa）已不能进项目“${WS.slice(3)}”`),
       显示最新内容: stale.html.includes(GOAL),
       用语: webWordingProblems(stale.html).length === 0,
       没建任务: tasksNow(e) === before,

@@ -25,7 +25,7 @@ const text = (h: string) => visibleText(unescapeHtml(h))
 const model = (state: KbReviewModel['review'] extends infer R ? R : never): KbReviewModel => ({
   id: 'sg-1',
   state: 'pending',
-  workspace: 'ws/demo',
+  project: '演示项目',
   by: '整理员（curator）',
   by_in_scope: true,
   measure: null,

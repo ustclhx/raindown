@@ -323,8 +323,8 @@ textarea {
   border-radius: 5px;
   background: var(--surface-2);
   color: var(--text);
-  font-family: var(--mono);
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .meta .tag {

@@ -237,7 +237,7 @@ describe('建任务时约定与项目必须由使用者选定', () => {
     })
     expect(r.status).toBeGreaterThanOrEqual(400)
     expect(r.html).toContain('请重新选择项目')
-    expect(r.html).toContain('原来选的项目「ws/gone」现在不可用')
+    expect(r.html).toContain('原来选的项目「gone」现在不可用')
     expect(r.html).toContain('请重新选择交付约定')
     expect(e.store.listTasks({ limit: -1 })).toHaveLength(0)
     const noWs = await e.post('/ui/tasks', {

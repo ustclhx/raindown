@@ -27,6 +27,7 @@ import {
 } from '@raindown/core'
 import type { FC } from 'hono/jsx'
 import { AbsoluteTime, Shell, Time } from './page.tsx'
+import type { ProjectNames } from './project-names.ts'
 import { hasOwnProject, NEW_PROJECT_HREF } from './source-views.tsx'
 import { ErrorBanner, type PageError, STATUS_LABEL, TopBar, taskHref } from './task-views.tsx'
 import { WebText } from './wording.tsx'
@@ -118,15 +119,15 @@ const PERMISSION_NOTE = '权限立即生效。已经接好的工具要关掉重�
 
 const RoleFields: FC<{
   values: RoleFormValues
-  workspaces: string[]
+  projects: ProjectNames
   problems: FieldProblems
   withId: boolean
   /** 已经签发过凭据或用凭据做过任务：类别不能再改。 */
   kindLocked?: boolean
-}> = ({ values, workspaces, problems, withId, kindLocked = false }) => {
-  const known = new Set(workspaces)
+}> = ({ values, projects, problems, withId, kindLocked = false }) => {
+  const known = new Set(projects.refs)
   // 角色文件里有、但现在没登记的项目也列出来（选中），免得保存时悄悄丢掉。
-  const all = [...workspaces, ...values.workspaces.filter((w) => !known.has(w))]
+  const all = [...projects.refs, ...values.workspaces.filter((w) => !known.has(w))]
   return (
     <>
       <Problems list={problems.get('')} />
@@ -181,7 +182,7 @@ const RoleFields: FC<{
               value={ws}
               checked={values.workspaces.includes(ws)}
             />
-            {ws}
+            {projects.of(ws)}
           </label>
         ))}
         <Problems list={problems.get('workspaces')} />
@@ -375,7 +376,11 @@ const TRIAL_STATE_TEXT: Record<TrialSummary['state'], string> = {
   running: '还没做完',
 }
 
-export const RolesPage: FC<{ roles: RoleListItem[]; now: number }> = ({ roles, now }) => (
+export const RolesPage: FC<{
+  roles: RoleListItem[]
+  projects: ProjectNames
+  now: number
+}> = ({ roles, projects, now }) => (
   <Shell title="角色 · Raindown">
     <body>
       <TopBar current="roles" />
@@ -400,7 +405,7 @@ export const RolesPage: FC<{ roles: RoleListItem[]; now: number }> = ({ roles, n
               <span class="meta">
                 {[
                   r.kind ? KIND_TEXT[r.kind] : null,
-                  r.workspaces.length > 0 ? `项目 ${r.workspaces.join('、')}` : null,
+                  r.workspaces.length > 0 ? `项目 ${projects.list(r.workspaces)}` : null,
                   r.problems.length > 0
                     ? `未撤销凭据 ${r.active_credentials} 份`
                     : `有效凭据 ${r.active_credentials} 份`,
@@ -434,7 +439,7 @@ export const RolesPage: FC<{ roles: RoleListItem[]; now: number }> = ({ roles, n
 
 export interface WizardModel {
   values: RoleFormValues
-  workspaces: string[]
+  projects: ProjectNames
   error: PageError | null
   problems: FieldProblems
 }
@@ -467,7 +472,7 @@ export const WizardPage: FC<{ model: WizardModel }> = ({ model }) => (
         >
           <RoleFields
             values={model.values}
-            workspaces={model.workspaces}
+            projects={model.projects}
             problems={model.problems}
             withId
           />
@@ -563,7 +568,7 @@ export interface RoleDetailModel {
   values: RoleFormValues
   /** 已经签发过凭据或用凭据做过任务：类别不能再改。 */
   kindLocked: boolean
-  workspaces: string[]
+  projects: ProjectNames
   error: PageError | null
   editProblems: FieldProblems
   credentials: RoleCredentialView[]
@@ -1500,7 +1505,7 @@ const ExperienceSection: FC<{ model: RoleDetailModel }> = ({ model }) =>
       </p>
       {model.experience.map((g) => (
         <div class="experience-group" data-workspace={g.workspace}>
-          <h3>{g.workspace}</h3>
+          <h3>{model.projects.of(g.workspace)}</h3>
           {g.items.length === 0 ? (
             <p class="empty-note">还没有（它在这个项目还没有你签收过的任务）。</p>
           ) : (
@@ -1637,7 +1642,7 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
             >
               <RoleFields
                 values={model.values}
-                workspaces={model.workspaces}
+                projects={model.projects}
                 problems={model.editProblems}
                 withId={false}
                 kindLocked={model.kindLocked}
@@ -1657,7 +1662,7 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
               <h2>② 预览：它实际会看到什么</h2>
               <h3>能看到的范围</h3>
               <ul data-preview-scope>
-                <li>项目：{model.preview.workspaces.join('、')}</li>
+                <li>项目：{model.projects.list(model.preview.workspaces)}</li>
                 <li>
                   另外能做什么：
                   {model.preview.can.length > 0
