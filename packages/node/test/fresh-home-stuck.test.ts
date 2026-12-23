@@ -13,6 +13,7 @@ import {
   type TaskView,
 } from '@raindown/core'
 import { type RunningHub, runHub } from '@raindown/hub'
+import { MemoryChannel, specOf } from '../../hub/test/channel-fixtures.ts'
 import {
   ActivityQueue,
   type ExecutorOutcome,
@@ -102,11 +103,13 @@ beforeAll(async () => {
   )
   // 回复随续约送达：缩短租约，免得等一分钟的三分之一。
   writeFileSync(raindownPaths(home).hubConfig, 'lease_ttl_s: 5\nlease_wait_max_s: 1\n')
+  // 让内存渠道随时接收提问，不受本机静默时段影响。
+  writeFileSync(raindownPaths(home).inboxConfig, 'quiet_hours: false\n')
   const h = await runHub({
     home,
     port: 0,
     logger: quiet as never,
-    inbox: { watch: false, channels: [] },
+    inbox: { watch: false, channels: [specOf(new MemoryChannel())] },
   })
   if (!h.ok) throw new Error(h.error.message)
   hub = h.data
@@ -162,14 +165,19 @@ test('worker 提问卡住：条目直接给本人，没有委托、没有唤醒�
   )
   const { items } = await until(
     () => api<{ items: InboxItemView[] }>('GET', '/v1/inbox'),
-    (r) => r.items.some((i) => i.task_id === task.id),
-    '收件箱条目',
+    // 条目可早于异步委托判定出现。等到实际推送或已标明委托，避免本人抢先回复取消委托。
+    (r) =>
+      r.items.some(
+        (i) => i.task_id === task.id && (i.pushed_at !== null || /supervisor|主管/.test(i.title)),
+      ),
+    '提问推送给本人',
   )
   const stuck = await show(task.id)
   expect(stuck.task.blocked).toMatchObject({ reason: 'question', basis: 'reported' })
   const item = items.find((i) => i.task_id === task.id)
   expect(item?.title).not.toMatch(/supervisor|主管/)
 
+  expect(item?.pushed_at).toBeString()
   await api('POST', `/v1/tasks/${task.id}/reply`, { kind: 'text', text: '用 A' })
   const { events } = await until(
     () => show(task.id),

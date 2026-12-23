@@ -456,7 +456,7 @@ function checkChild(s: Awaited<ReturnType<typeof setup>>) {
   expect(JSON.stringify(s.ledger.taskEvents(child.id))).not.toContain('fwk_')
 }
 
-/** 取消模板中 supervisor task.create auto 规则的注释。 */
+/** 在模板后追加测试用的 supervisor 建任务规则。 */
 const RULE_ENABLED = (t: string) => `${t}${RULE}`
 
 describe('supervisor 唤醒经 wake token 建子任务（2.6、4.1、5.3）', () => {

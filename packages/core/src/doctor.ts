@@ -1291,6 +1291,8 @@ async function checkWorkspaces(home: string, roles?: Role[]): Promise<DoctorChec
       hint: '修正 supervisor 段后重新运行 raindown doctor；该 workspace 其余配置照常生效',
     })
   }
+  const supervisor = roles && findSupervisorRole(roles)
+  const available = supervisor?.ok && supervisor.data
   for (const ws of loaded.data.workspaces) {
     if (ws.file === null) {
       checks.push({
@@ -1305,7 +1307,10 @@ async function checkWorkspaces(home: string, roles?: Role[]): Promise<DoctorChec
       id: `workspace.${ws.id}.supervisor`,
       ok: true,
       severity: 'info',
-      message: `${ws.ref} supervisor：${describeSupervisorConfig(ws.supervisor)}`,
+      message:
+        ws.supervisor.enabled && !available
+          ? `${ws.ref} supervisor：没有可用的主管执行配置，不会唤醒主管或代回复`
+          : `${ws.ref} supervisor：${describeSupervisorConfig(ws.supervisor)}`,
     })
     if (ws.github.watch || ws.github.allowed_users !== undefined) {
       checks.push({
@@ -1342,7 +1347,7 @@ async function checkWorkspaces(home: string, roles?: Role[]): Promise<DoctorChec
       })
     }
     // 唤醒任务以登记仓库为工作目录：没有仓库时视为不可唤醒（design D3），积压事件会被丢弃。
-    if (ws.supervisor.enabled && ws.repos.length === 0) {
+    if (available && ws.supervisor.enabled && ws.repos.length === 0) {
       checks.push({
         id: `workspace.${ws.id}.supervisor_repo`,
         ok: false,

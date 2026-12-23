@@ -412,7 +412,7 @@ async function mergeRole(deps: SupervisorToolsDeps): Promise<Result<RoleForKind>
   if (merges.length !== 1) {
     return notEligible([
       merges.length === 0
-        ? '没有有效类别为 merge 的执行配置（运行 raindown init 补齐 merger 模板）'
+        ? '没有有效类别为 merge 的执行配置，请本人在代码托管平台上合并'
         : `有多个有效类别为 merge 的执行配置（${merges.map((r) => r.name).join('、')}），无法确定`,
     ])
   }

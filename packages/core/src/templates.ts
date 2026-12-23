@@ -118,7 +118,8 @@ export const BRAIN_LOG_MD = `# 变更日志
  */
 export const POLICIES_YAML = `## 由 raindown init 生成。策略规则数组，语法与判定规则见 packages/core/src/policy/README.md。
 ## 未被规则覆盖的动作一律交给用户。以下模板默认全部注释掉：按 workspace 取消注释，
-## 并把 ws/<id> 换成实际的 workspace id。
+## 每次去掉一条规则从 scope 到 when 的四行行首的 "# "，把 ws/<id> 换成实际项目编号（如 ws/demo）。
+## 规则适用于该项目的所有执行配置。需要只放行一个执行配置时，把 scope 改成它的名字（会跨项目生效）。
 ##
 ## —— 非 user 身份建任务时的验收命令（verify）白名单 ——
 ## 验收命令由节点在执行器沙箱之外直接运行。AI 身份建任务时，中枢在创建时逐条判定：
@@ -149,7 +150,8 @@ export const POLICIES_YAML = `## 由 raindown init 生成。策略规则数组�
 #   when: {command_prefix: pnpm lint}
 ##
 ## —— 执行中请求授权的命令白名单 ——
-## level: auto 表示直接放行、不再问你；想在每天的日报里看到放行记录，改用 auto-report。
+## 只有送到策略检查的请求才受下列规则影响。越出隔离范围的授权始终由你决定。
+## level: auto 表示命中后直接放行、不再问你。想在每天的日报里看到放行记录，改用 auto-report。
 ## 只写具体 scope 加精确 action 的规则，不要写 scope: * 或通配 action 的规则。
 ## 命令前缀严格按原始词匹配（pnpm test --x 命中；pnpm test:e2e、sudo pnpm test、./pnpm test、
 ## FOO=1 pnpm test、pnpm test > file、pnpm test $X 都不命中；只允许 2>&1），串联命令的每段都须满足同一前缀。
@@ -180,6 +182,8 @@ export const POLICIES_YAML = `## 由 raindown init 生成。策略规则数组�
 #   level: auto
 #   when: {command_prefix: pnpm lint}
 ##
+## 以下六条 gh 和 git 示例要求节点能确认命令实际执行的目录。当前 codex-orca 和 claude-sdk
+## 无法提供这一信息，即使取消注释也不会自动放行。请保留 gh_scope 和 push_to 限制。
 ## gh 只作用于本 workspace 的登记仓库：不带 -R/--repo、无环境变量前缀、节点核对 gh 解析出的仓库，
 ## 命令须在任务 worktree 中执行；不接受 --body-file / -F（正文用 --body 或 --fill），--head 只能是任务分支；
 ## gh pr view / diff 不接受 --jq / -q / --template / -t。

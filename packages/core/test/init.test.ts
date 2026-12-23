@@ -13,12 +13,14 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { parse } from 'yaml'
 import { loadDeliverable } from '../src/deliverables/load.ts'
 import { NO_REGISTERED_SECRETS } from '../src/deliverables/secrets.ts'
 import { findExecutable } from '../src/doctor.ts'
 import { git, gitCommit, raindownAuthor } from '../src/git.ts'
 import { resolveRaindownHome } from '../src/home.ts'
 import { formatInitReport, initRaindownHome } from '../src/init.ts'
+import { policyRuleSchema } from '../src/policy/config.ts'
 import { DEFAULT_REVIEWER_WRITABLE_PATHS } from '../src/role-templates.ts'
 import { loadRoles } from '../src/roles.ts'
 import { fakeStripeKey, snapshot, tempHome, writeText } from './helpers.ts'
@@ -88,9 +90,30 @@ describe('raindown init', () => {
     const files = (await git(config, ['ls-files'])).stdout.trim().split('\n')
     expect(files).toContain('policies.yaml')
     const hits = files.filter((f) =>
-      /supervisor|merger|pr-merge|主管/i.test(`${f}\n${readFileSync(join(config, f), 'utf8')}`),
+      /supervisor|merger|pr-merge|主管|代答|代批|代回复|自动合并/i.test(
+        `${f}\n${readFileSync(join(config, f), 'utf8')}`,
+      ),
     )
     expect(hits).toEqual([])
+  })
+
+  test('策略示例逐条启用时仅限指定项目，保留仓库和分支限制', async () => {
+    const home = tempHome('raindown-init-policies-')
+    await init(home)
+    const text = readFileSync(join(home, 'config/policies.yaml'), 'utf8')
+    const examples = text.match(/^# - scope: .*\n(?:# {3}.*\n)+/gm) ?? []
+    expect(examples).toHaveLength(15)
+    for (const example of examples) {
+      const enabled = example.replace(/^# /gm, '').replace('ws/<id>', 'ws/demo')
+      const rules = policyRuleSchema.array().parse(parse(text.replace(example, enabled)))
+      expect(rules).toHaveLength(1)
+      const [rule] = rules
+      expect(rule).toMatchObject({ scope: 'ws/demo', level: 'auto' })
+      if (rule?.action === 'git.push') expect(rule.when?.push_to).toBe('task_branch')
+      if (rule?.action === 'pr.create' || rule?.when?.command_prefix?.startsWith('gh ')) {
+        expect(rule.when?.gh_scope).toBe('workspace_repo')
+      }
+    }
   })
 
   test('旧 home 补齐四个默认角色及提示词，在 config 提交；已有角色和提示词不覆盖', async () => {

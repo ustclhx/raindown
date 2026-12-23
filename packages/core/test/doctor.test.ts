@@ -174,6 +174,20 @@ describe('raindown doctor', () => {
     expect(formatDoctorReport(report)).toContain('[warn] config/roles/loose.yaml：声明 kind: read')
   })
 
+  test('新目录没有主管执行配置，项目不提示代回复已开启或需要登记仓库', async () => {
+    const home = tempHome('raindown-doctor-no-supervisor-')
+    await initRaindownHome(home)
+    writeText(
+      join(home, 'config/workspaces/demo.yaml'),
+      'id: demo\nkind: product\nname: Demo\ndescription: 测试\nrepos: []\n',
+    )
+    const { checks } = reportOf(await runDoctor(home, 'RAINDOWN_HOME'))
+    expect(checks.find((c) => c.id === 'workspace.demo.supervisor')?.message).toContain(
+      '不会唤醒主管或代回复',
+    )
+    expect(checks.some((c) => c.id === 'workspace.demo.supervisor_repo')).toBe(false)
+  })
+
   test('第二个 kind: supervisor 角色（名字不是 supervisor）：角色配置报错', async () => {
     const home = tempHome('raindown-doctor-kind-')
     await initRaindownHome(home)
