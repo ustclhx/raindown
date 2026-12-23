@@ -61,13 +61,13 @@
 
 只加测试文件，不改产品代码，原文件留着等后面各节删。每条搬过去的断言先在新文件里跑过。
 
-- [ ] 3.1 `core/test/policy-supervisor.test.ts` → `policy-conditions.test.ts`：`push_to`、`gh_scope`、受保护动作、串联命令；档位改用 `auto`
-- [ ] 3.2 `hub/test/supervisor-task-create.test.ts` → `task-create-rules.test.ts`：父任务存在与跨项目、保留身份不能由请求头或签发得到、`verify` 逐条过策略、普通身份的层数上限、仓库路径核对、审查目标由中枢写、绑定的 AI 凭证不能走节点协议、策略文件损坏时的授权依据
-- [ ] 3.3 `hub/test/supervisor-ledger.test.ts` → `ledger-managed.test.ts`：任务分支只收一次、卡住字段与脱敏、取件时间、补列
-- [ ] 3.4 `hub/test/supervisor-delegation.test.ts` → `delivery-question-push.test.ts`：交付任务提问实际推送、`task.replied` 的作者限制、不委托的卡住照常推送
-- [ ] 3.5 `node/test/supervisor-precheck.test.ts` → `precheck-env.test.ts`：推送与 gh 环境、执行目录、越界必须问本人
-- [ ] 3.6 `hub/test/merge-requests.test.ts` 的仓库地址与合并请求链接比较；`hub/test/{briefs,supervisor-tools,lease-slots}.test.ts` 与 `core/test/{review,brief,ws-brief-supervisor,decision,policy-mandate}.test.ts` 逐条看，通用的一并搬
-- [ ] 3.7 `hub/test/context-reads.test.ts` 里借主管唤醒写的分页与越界用例，补一份用普通任务和 worker 凭证的
+- [x] 3.1 `core/test/policy-supervisor.test.ts` → `policy-conditions.test.ts`：`push_to`、`gh_scope`、受保护动作、串联命令；档位改用 `auto`
+- [x] 3.2 `hub/test/supervisor-task-create.test.ts` → `task-create-rules.test.ts`：父任务存在与跨项目、保留身份不能由请求头或签发得到、`verify` 逐条过策略、普通身份的层数上限、审查目标由中枢写、绑定的 AI 凭证不能走节点协议、策略文件损坏时的授权依据（仓库路径核对 `checkRepoInWorkspace` 只有旧主管在用，不搬，第 10 节随 `supervisor-checks.ts` 删）
+- [x] 3.3 `hub/test/supervisor-ledger.test.ts` → `ledger-managed.test.ts`：任务分支只收一次、卡住字段与脱敏、取件时间、补列
+- [x] 3.4 `hub/test/supervisor-delegation.test.ts` → `delivery-question-push.test.ts`：交付任务提问实际推送、`task.replied` 的作者限制、不委托的卡住照常推送
+- [x] 3.5 `node/test/supervisor-precheck.test.ts` → `precheck-env.test.ts`：推送与 gh 环境、执行目录、越界必须问本人
+- [x] 3.6 `hub/test/merge-requests.test.ts` 的仓库地址与合并请求链接比较；`hub/test/{briefs,supervisor-tools,lease-slots}.test.ts` 与 `core/test/{review,brief,ws-brief-supervisor,decision,policy-mandate}.test.ts` 逐条看，通用的一并搬
+- [x] 3.7 `hub/test/context-reads.test.ts` 里借主管唤醒写的分页与越界用例，补一份用普通任务和 worker 凭证的
 
 **完成标准**：提交说明附一张表，列出上面每个文件的每条用例：搬到哪，或为什么只属于主管。每类至少挑一条，临时改坏产品代码证明新测试会失败，再还原。
 

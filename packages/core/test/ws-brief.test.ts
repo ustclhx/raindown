@@ -1,0 +1,154 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { truncateSection } from '../src/ops/brief-fit.ts'
+import { wsBriefOp } from '../src/ops/workspace.ts'
+import { renderJournalRecord, writeEntry } from '../src/write/api.ts'
+import { initTempHome, internalHeaderOf, isolateHub, writeKbFile, writeText } from './helpers.ts'
+
+/** 项目简报：近期决策怎么列、长日志不挤掉别的节、看不到外部调研、不请求中枢。 */
+
+const WS = 'ws/product-res'
+const cleanups: (() => void)[] = []
+afterEach(() => {
+  for (const c of cleanups.splice(0).reverse()) c()
+})
+
+async function setup() {
+  const home = await initTempHome('raindown-wsbrief-')
+  rmSync(join(home, 'config', 'roles'), { recursive: true, force: true })
+  const restore = isolateHub(home)
+  cleanups.push(() => {
+    restore()
+    rmSync(join(home, '..'), { recursive: true, force: true })
+  })
+  let requests = 0
+  const brief = async (budget?: number) => {
+    const ctx = {
+      home,
+      actor: 'claude',
+      via: 'mcp' as const,
+      token: 'test-token',
+      fetch: async () => {
+        requests++
+        return Response.json({ ok: false }, { status: 500 })
+      },
+    }
+    const r = await wsBriefOp.run(
+      { workspace: 'product-res', ...(budget === undefined ? {} : { budget }) },
+      ctx,
+    )
+    if (!r.ok) throw new Error(`${r.error.code}: ${r.error.message}`)
+    return r.data
+  }
+  const decision = (name: string, over: Record<string, unknown>) =>
+    writeKbFile(
+      home,
+      `internal/decisions/${name}.md`,
+      internalHeaderOf('decision', { title: name, workspace: WS, ...over }),
+    )
+  return { home, brief, decision, requests: () => requests }
+}
+
+describe('近期决策', () => {
+  test('只列本项目没驳回的，按决定日期倒序，写明结果和路径；别的项目和旧格式文件不出现', async () => {
+    const s = await setup()
+    s.decision('older', { decided_on: '2026-10-01', expected_outcome: '拼写错误归零' })
+    s.decision('newer', { decided_on: '2026-10-09', expected_outcome: '命中率 90%' })
+    s.decision('dropped', { decided_on: '2026-10-10', status: 'rejected' })
+    s.decision('foreign', { decided_on: '2026-10-11', workspace: 'ws/xuanxue-saas' })
+    writeText(
+      join(s.home, 'brain/decisions/legacy.md'),
+      `---\ntype: decision\ntitle: legacy\nworkspace: ${WS}\n---\n`,
+    )
+    const { text } = await s.brief()
+    const lines = text.split('\n').filter((line) => line.includes('internal/decisions/'))
+    expect(lines).toEqual([
+      '- [newer](internal/decisions/newer.md) · approved · 决定于 2026-10-09：命中率 90%',
+      '- [older](internal/decisions/older.md) · approved · 决定于 2026-10-01：拼写错误归零',
+    ])
+    for (const hidden of ['dropped', 'foreign', 'legacy']) expect(text).not.toContain(hidden)
+  })
+
+  test('最多列十条', async () => {
+    const s = await setup()
+    for (let i = 1; i <= 12; i++)
+      s.decision(`d-${i}`, { decided_on: `2026-10-${String(i).padStart(2, '0')}` })
+    const { text } = await s.brief(8000)
+    const listed = [...text.matchAll(/internal\/decisions\/(d-\d+)\.md/g)].map((m) => m[1])
+    expect(listed).toEqual(Array.from({ length: 10 }, (_, i) => `d-${12 - i}`))
+  })
+})
+
+test('决策由本人写入，中枢身份不能代写', async () => {
+  const { home } = await setup()
+  const entry = {
+    id: 'internal/decisions/check',
+    frontmatter: internalHeaderOf('decision', { workspace: WS }),
+  }
+  const denied = await writeEntry(home, entry, { actor: 'hub' })
+  expect(!denied.ok && denied.error.code).toBe('ai_forbidden_file')
+  expect((await writeEntry(home, entry, { actor: 'user' })).ok).toBe(true)
+})
+
+test('日志很长时只截断日志：各节都还在，总长不超预算', async () => {
+  const s = await setup()
+  s.decision('keep', { decided_on: '2026-10-01', expected_outcome: '范围限定' })
+  const records = Array.from({ length: 10 }, (_, i) =>
+    renderJournalRecord(`10:0${i}:00`, 'codex', WS, `日志-${i} ${'很长的内容 '.repeat(60)}`),
+  )
+  writeText(join(s.home, 'brain/journal/2026-10-25.md'), `# 2026-10-25\n${records.join('')}`)
+  const full = await s.brief(8000)
+  expect(full.omitted).toEqual([])
+  expect(full.truncated).toEqual([])
+  expect((await s.brief(full.text.length)).text).toBe(full.text)
+  const labels = ['workspace 描述', '近期决策', '最近 journal']
+  for (let budget = 64; budget <= 600; budget += 37) {
+    const out = await s.brief(budget)
+    expect(out.text.length).toBeLessThanOrEqual(budget)
+    expect(out.omitted).toEqual(labels.slice(labels.length - out.omitted.length))
+    for (const label of out.omitted) expect(out.text).toContain(label)
+  }
+  for (const budget of [600, 1500, 3000, 4000]) {
+    const out = await s.brief(budget)
+    expect(out.text.length).toBeLessThanOrEqual(budget)
+    expect(out.omitted).toEqual([])
+    expect(out.truncated).toEqual(['最近 journal'])
+    expect(out.text).toContain('internal/decisions/keep.md')
+    expect(out.text).toContain('## 最近 journal')
+  }
+})
+
+test('外部调研不进简报：好的不出现，坏的不影响生成', async () => {
+  const s = await setup()
+  const marker = '外部来源里的一句话'
+  const file = (name: string, content: string) =>
+    writeText(join(s.home, 'brain/research/product-res', name), content)
+  file(
+    'r-aaaaaaaaaaaa.md',
+    `---\ntitle: ${marker}\nsummary: ${marker}\nworkspace: ${WS}\n---\n${marker}\n`,
+  )
+  file('r-bbbbbbbbbbbb.md', `---\n坏的头部: [\n---\n${marker}\n`)
+  const { text } = await s.brief(8000)
+  expect(text).toContain('# product-res')
+  expect(text).not.toContain(marker)
+  expect(text).not.toContain('research/')
+})
+
+test('简报只读本机文件，不请求中枢', async () => {
+  const s = await setup()
+  // 没有任何执行配置，也照样生成。
+  const { text } = await s.brief()
+  expect(s.requests()).toBe(0)
+  expect(text).not.toContain('中枢')
+})
+
+test('截断一节：保留标题并标注，放不下标题时整节不给', () => {
+  const section = `## X\n\n${Array.from({ length: 20 }, (_, i) => `- 第 ${i} 项内容内容`).join('\n')}`
+  const cut = truncateSection(section, 120) ?? ''
+  expect(cut.startsWith('## X\n\n- 第 0 项')).toBe(true)
+  expect(cut.endsWith('…（本节已截断）')).toBe(true)
+  expect(cut.length).toBeLessThanOrEqual(120)
+  expect(truncateSection(section, 20)).toBeNull()
+  expect(truncateSection('短', 20)).toBe('短')
+})

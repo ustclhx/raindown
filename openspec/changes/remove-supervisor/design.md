@@ -39,7 +39,7 @@
 | `ws_brief` | `core/src/ops/workspace.ts` | 留，去掉主管笔记和中枢数据 |
 | `raindown mcp --workspace` | `cli/src/commands/mcp.ts` | 留。它只约束声明了项目绑定的写操作，文档照实写 |
 
-**长内容分页和可见范围**：普通任务的 `task_show` 分段分页（事件、尝试、回复）、`event_get` 读直通给本任务的评论原文、越界与不存在返回同样的 `not_found`，都留，用例从 `hub/test/context-reads.test.ts` 逐条保住。`section=instruction` 和 `origin_instruction` 则**删**：核对过全部写入处，它们的内容只来自主管唤醒里的 `user.instruction`，普通任务的合同从来不带；普通任务的目标是全文给 worker 的，不截断。
+**长内容分页和可见范围**：普通任务的 `task_show` 分段分页（事件、尝试、回复）、`event_get` 读直通给本任务的评论原文、越界与不存在的响应相同（`task_show` 查别的任务一律 403 `forbidden`，`event_get` 查看不到或不存在的事件一律 404 `not_found`），都留，用例从 `hub/test/context-reads.test.ts` 逐条保住。`section=instruction` 和 `origin_instruction` 则**删**：核对过全部写入处，它们的内容只来自主管唤醒里的 `user.instruction`，普通任务的合同从来不带；普通任务的目标是全文给 worker 的，不截断。
 
 ### D5 谁还在读合并请求
 
