@@ -6,18 +6,19 @@ import {
   type HubStatus,
   type HubTokenView,
   ok,
+  type Result,
   raindownPaths,
   renderTable,
   resolveRaindownHome,
   rotateLog,
 } from '@raindown/core'
-import { runHub } from '@raindown/hub'
+import { HUB_STOPPED_DURING_START, type RunningHub, runHub } from '@raindown/hub'
 import { defineCommand } from '../command.ts'
 
 export const hubStartCommand = defineCommand({
   name: 'hub start',
   summary: '在前台运行中枢，收到 SIGINT 或 SIGTERM 后退出',
-  run: async () => {
+  run: async (): Promise<Result<{ url?: string }>> => {
     const home = resolveRaindownHome(process.env)
     const rotated = await rotateLog(join(raindownPaths(home).logs, 'hub.log'))
     if (!rotated.ok) return rotated
@@ -25,23 +26,29 @@ export const hubStartCommand = defineCommand({
     if (rotated.data && process.env.XPC_SERVICE_NAME === 'dev.raindown.hub') {
       return fail('retryable', 'log_rotated', '日志已轮转，等待 launchd 重新启动中枢')
     }
+    let hub: RunningHub | undefined
+    // main.ts 会在命令返回后退出，因此必须等待信号及完整的优雅关闭。
+    const stopped = new Promise<void>((resolve, reject) => {
+      // 处理函数从启动之前一直留到进程退出：启动期间的信号由中枢自己停下；停机期间和停机做完之后再来的信号
+      // （终端把 Ctrl+C 发给整组、外层脚本又转发一次）也都接住，不让它按默认动作直接结束进程。
+      // hub.stop() 重复调用拿到的是同一次停机。
+      const stop = () => {
+        void hub?.stop().then(resolve, reject)
+      }
+      process.on('SIGINT', stop)
+      process.on('SIGTERM', stop)
+    })
     const started = await runHub({
       home,
       logger: { info: console.error, warn: console.error },
     })
-    if (!started.ok) return started
-    const hub = started.data
-    // main.ts 会在命令返回后退出，因此必须等待信号及完整的优雅关闭。
-    await new Promise<void>((resolve, reject) => {
-      // 处理函数一直留到进程退出：停机期间和停机做完之后再来的信号（终端把 Ctrl+C 发给整组、
-      // 外层脚本又转发一次）都接住，不让它按默认动作直接结束进程。hub.stop() 重复调用拿到的是同一次停机。
-      const stop = () => {
-        void hub.stop().then(resolve, reject)
-      }
-      process.on('SIGINT', stop)
-      process.on('SIGTERM', stop)
-      process.stderr.write(`中枢监听于 ${hub.url}\n`)
-    })
+    if (!started.ok) {
+      // 启动途中被要求停止，也是正常停止。
+      return started.error.code === HUB_STOPPED_DURING_START ? ok({}) : started
+    }
+    hub = started.data
+    process.stderr.write(`中枢监听于 ${hub.url}\n`)
+    await stopped
     return ok({ url: hub.url })
   },
   human: () => '中枢已停止',

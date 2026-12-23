@@ -18,7 +18,13 @@ import {
   raindownAuthor,
   raindownPaths,
 } from '../packages/core/src/index.ts'
-import { credentialFilePath, type HubClock, runHub, sha256Hex } from '../packages/hub/src/index.ts'
+import {
+  credentialFilePath,
+  HUB_STOPPED_DURING_START,
+  type HubClock,
+  runHub,
+  sha256Hex,
+} from '../packages/hub/src/index.ts'
 
 import { readTokenRegistry } from '../packages/hub/src/server/tokens.ts'
 import { GLOBAL_WS, knowledgeReady, LIBRARIAN_RULES, provisionKnowledge } from './demo-knowledge.ts'
@@ -194,6 +200,11 @@ export async function provisionObservations(home: string, port: number): Promise
     inbox: { watch: false },
   })
   if (!started.ok) {
+    if (started.error.code === HUB_STOPPED_DURING_START)
+      return {
+        ok: false,
+        message: '初始化还没做完就被停下了。已建好的保留，再执行一次 bun run demo init 补齐。',
+      }
     return {
       ok: false,
       message: `没能临时启动演示中枢来建数据源和角色（${started.error.message}）。请确认端口 ${port} 空闲、演示中枢没有在运行，再重新执行 bun run demo init。`,

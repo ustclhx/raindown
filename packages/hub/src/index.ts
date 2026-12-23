@@ -41,7 +41,12 @@ export {
   startMaintenance,
 } from './server/maintenance.ts'
 export { type RunHubOptions, runHub } from './server/run.ts'
-export { type RunningHub, type StartHubOptions, startHub } from './server/start.ts'
+export {
+  HUB_STOPPED_DURING_START,
+  type RunningHub,
+  type StartHubOptions,
+  startHub,
+} from './server/start.ts'
 export { ensureHubToken } from './server/token.ts'
 export { createTokenRoutes } from './server/token-routes.ts'
 export {

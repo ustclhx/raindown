@@ -41,7 +41,9 @@ export interface StartHubOptions
   home: string
   /** 已打开的账本由调用者确保单实例；优先使用 openLedger，在取得锁后才打开数据库。 */
   ledger?: HubLedger
-  openLedger?: () => HubLedger | Promise<HubLedger>
+  openLedger?: (stop: AbortSignal) => HubLedger | Promise<HubLedger>
+  /** 账本打开之后、挂路由与监听之前的准备。 */
+  onLedgerOpen?: () => Promise<void>
   /**
    * 账本打开后再构造的子应用（例如任务路由），与 mount 一起挂载在认证之后。
    * `tokens` 是登记表与它的写入队列（角色管理与撤销共用，add-role-claims D2、D3）；
@@ -51,7 +53,12 @@ export interface StartHubOptions
   /** 测试可用 0 申请随机端口；默认读取 hub.yaml。 */
   port?: number
   runtime?: Runtime
-  /** 停止时最先调用（关闭 HTTP 与账本之前），用于停止调用方自己的定时器。 */
+  /**
+   * 开始监听之后调用方自己的启动步骤，做完 `startHub` 才返回；返回失败时整个中枢停下。
+   * 步骤里每次等待之后调用 `stop.throwIfAborted()`：启动途中收到停止信号时在那里停住，由 `startHub` 收尾。
+   */
+  onListening?: (port: number, stop: AbortSignal) => Promise<Result<unknown>>
+  /** 停止时最先调用（关闭 HTTP 与账本之前），用于停止调用方自己的定时器；启动只做了一半时也会调用。 */
   onStop?: () => void | Promise<void>
 }
 
@@ -64,28 +71,50 @@ export interface RunningHub {
   stop(): Promise<void>
 }
 
-/** 锁 → 旧账本检查 → 配置 → token → 打开账本 → 路由 → 监听 → 定时维护。 */
+/** 启动还没做完就收到停止信号：已经起来的部分都收掉了，中枢没有在运行。 */
+export const HUB_STOPPED_DURING_START = 'hub_stopped_during_start'
+
+/**
+ * 锁 → 旧账本检查 → 配置 → token → 打开账本 → 路由 → 监听 → 定时维护 → 调用方的启动步骤。
+ *
+ * 停止信号从头就接住。启动期间收到时只记在 `shutdown` 上，不当场收尾：启动流程在每次等待之后看一眼，
+ * 自己停住再收尾，所以收尾（含关账本）时没有启动步骤还在用账本，也不会在收尾之后又装上新的定时器。
+ */
 export async function startHub(options: StartHubOptions): Promise<Result<RunningHub>> {
+  const shutdown = new AbortController()
+  let running = false
+  const onSignal = () => {
+    shutdown.abort()
+    if (running) void stop().catch((err) => (options.logger ?? console).warn('停止中枢失败', err))
+  }
+  const releaseSignals = () => {
+    process.off('SIGINT', onSignal)
+    process.off('SIGTERM', onSignal)
+  }
+  process.on('SIGINT', onSignal)
+  process.on('SIGTERM', onSignal)
   // 拿锁之前对已有的登记表做只读预检（add-bot-access D5）：不合规就拒绝启动，不留下锁文件和使用者令牌。
   // 旧账本仍按原顺序先判：有旧账本时跳过预检，交给持锁后的原有检查，两种拒绝的先后不变。
   // 预检无法列目录时，由下面的拿锁和持锁检查按原顺序报告错误。
   const preflight = await checkNoLegacyLedger(raindownPaths(options.home).state).catch(() => null)
   if (preflight?.ok) {
     const registry = await readTokenRegistry(options.home)
-    if (!registry.ok) return registry
+    if (!registry.ok) {
+      releaseSignals()
+      return registry
+    }
   }
   const acquired = await acquireHubLock(options.home)
-  if (!acquired.ok) return acquired
+  if (!acquired.ok) {
+    releaseSignals()
+    return acquired
+  }
   const lock = acquired.data
   let ledger: HubLedger | undefined
   let server: RunningServer | undefined
   let maintenance: ReturnType<typeof startMaintenance> | undefined
   let tokens: HubTokenStore | undefined
-  const shutdown = new AbortController()
   let stopping: Promise<void> | undefined
-  const onSignal = () => {
-    void stop().catch((err) => (options.logger ?? console).warn('停止中枢失败', err))
-  }
   const stop = (): Promise<void> => {
     stopping ??= (async () => {
       shutdown.abort()
@@ -112,8 +141,7 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
               } finally {
                 // 停机做完才摘掉：停机期间再来的信号仍由 onSignal 接住（只会拿到同一个停机过程），
                 // 不会按默认动作直接结束进程、跳过上面的收尾。
-                process.off('SIGINT', onSignal)
-                process.off('SIGTERM', onSignal)
+                releaseSignals()
               }
             }
           }
@@ -123,6 +151,7 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
     return stopping
   }
   try {
+    shutdown.signal.throwIfAborted()
     // 旧账本（D10）：在初始化令牌、打开账本之前，只按文件名判断，不打开旧文件；拒绝时不改动任何文件。
     const legacy = await checkNoLegacyLedger(raindownPaths(options.home).state)
     if (!legacy.ok) {
@@ -147,8 +176,12 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
       return opened
     }
     tokens = opened.data
+    shutdown.signal.throwIfAborted()
     if (options.ledger && options.openLedger) throw new Error('ledger 与 openLedger 不能同时提供')
-    ledger = options.openLedger ? await options.openLedger() : options.ledger
+    ledger = options.openLedger ? await options.openLedger(shutdown.signal) : options.ledger
+    shutdown.signal.throwIfAborted()
+    await options.onLedgerOpen?.()
+    shutdown.signal.throwIfAborted()
     const clock = options.clock ?? systemClock
     const routes: HubRoutes =
       ledger && options.routes ? options.routes(ledger, { tokens }) : { mount: [] }
@@ -175,17 +208,25 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
       port: options.port ?? config.data.port,
       ...(options.runtime ? { runtime: options.runtime } : {}),
     })
+    shutdown.signal.throwIfAborted()
     maintenance = startMaintenance({
       ...options,
       config: config.data,
       clock,
       ...(ledger ? { ledger } : {}),
     })
-    process.on('SIGINT', onSignal)
-    process.on('SIGTERM', onSignal)
+    const ready = await options.onListening?.(server.port, shutdown.signal)
+    shutdown.signal.throwIfAborted()
+    if (ready && !ready.ok) {
+      await stop()
+      return ready
+    }
+    running = true
     return ok({ url: server.url, port: server.port, routes: mountedRoutes(app.routes), stop })
   } catch (err) {
     await stop()
+    if (err === shutdown.signal.reason)
+      return fail('failure', HUB_STOPPED_DURING_START, '中枢还没启动完就收到了停止信号，已停止')
     return fail('failure', 'hub_start_failed', `无法启动中枢：${(err as Error).message}`)
   }
 }
