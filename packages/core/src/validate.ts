@@ -23,9 +23,11 @@ import {
   type TreeEntry,
 } from './kb/git-read.ts'
 import {
+  BOT_ARCHIVE_DIR,
   type BrainPath,
   classifyBrainPath,
   type FsNodeType,
+  inBotArchive,
   RESERVED_DIRS,
   RESERVED_FILES,
   TIER_DIRS,
@@ -211,6 +213,10 @@ export async function hasUncommitted(brainDir: string): Promise<boolean> {
     'status',
     '--porcelain',
     '--untracked-files=all',
+    // bot 的存档不是知识，不算"有改动没提交"。
+    '--',
+    '.',
+    `:(exclude)${BOT_ARCHIVE_DIR}`,
   ])
   return r.code === 0 && r.stdout.trim() !== ''
 }
@@ -311,7 +317,7 @@ export function commitPatrolFiles(
     if (type === 'directory') continue
     const segs = e.path.split('/')
     const root = segs[0] as string
-    if (root.startsWith('.')) continue
+    if (root.startsWith('.') || inBotArchive(e.path)) continue
     if (
       segs.length === 1 &&
       type === 'file' &&

@@ -2,7 +2,13 @@ import { createHash } from 'node:crypto'
 import { researchHead } from '../entries.ts'
 import { git, headState, isRepoRoot } from '../git.ts'
 import { fail, ok, type Result } from '../result.ts'
-import { classifyBrainPath, isCanonicalDir, skillRootOf, treeEntryAllowed } from './paths.ts'
+import {
+  classifyBrainPath,
+  inBotArchive,
+  isCanonicalDir,
+  skillRootOf,
+  treeEntryAllowed,
+} from './paths.ts'
 
 /**
  * 知识模块唯一能启动子进程的地方（add-reviewed-knowledge design D9）：只读的窄函数，参数固定、
@@ -98,6 +104,8 @@ export async function readFileAt(
 ): Promise<Result<{ text: string; oid: string; mode: string; bytes: number }>> {
   const p = classifyBrainPath(path)
   if (p.kind === 'legacy') return fail('failure', 'invalid_path', '这个路径不是知识库里的文件')
+  // bot 的存档：与不存在完全相同的说法。
+  if (p.kind === 'bot_archive') return fail('failure', 'not_found', '这里没有这个文件')
   let treeish: string
   let inner: string
   if ('commit' in at) {
@@ -127,7 +135,7 @@ export async function readFileAt(
 
 /**
  * 列出某个提交里一个目录下的全部项（递归，含子目录本身）。`dir` 为空串表示整个 `brain/`。
- * 不过滤：每项带 `allowed`，调用方再按 `classifyBrainPath` 判级。
+ * 只剪掉 bot 的存档（不是知识，下游谁都不该看到它的名字）；其余不过滤：每项带 `allowed`，调用方再按 `classifyBrainPath` 判级。
  */
 export async function listTreeAtCommit(
   brainDir: string,
@@ -143,7 +151,7 @@ export async function listTreeAtCommit(
   const r = await git(brainDir, args, opts)
   if (r.code !== 0) return gitFailed('文件列表')
   // `-t` 也会列出路径上的上级目录：只留这个目录本身和它下面的。
-  const entries = parseTree(r.stdout)
+  const entries = parseTree(r.stdout).filter((e) => !inBotArchive(e.path))
   return ok(
     dir === '' ? entries : entries.filter((e) => e.path === dir || e.path.startsWith(`${dir}/`)),
   )
@@ -164,13 +172,26 @@ export async function readPatrolTree(
     const kind = classifyBrainPath(e.path).kind
     if (scope === 'knowledge' && kind !== 'norm' && kind !== 'skill' && kind !== 'skill_file')
       continue
-    if (kind === 'legacy' || kind === 'reserved') continue
+    if (kind === 'legacy' || kind === 'reserved' || kind === 'bot_archive') continue
     // 同一对象可能也被可信条目引用。只用于调研时不保留头部以后的字节。
     if (kind !== 'research') ids.set(e.oid, 'all')
     else if (!ids.has(e.oid)) ids.set(e.oid, 'head')
   }
+  const read = await readBlobs(brainDir, [...ids.keys()], opts)
+  if (!read.ok) return read
   const blobs = new Map<string, Buffer>()
-  const all = [...ids.keys()]
+  for (const [id, content] of read.data)
+    blobs.set(id, Buffer.from(ids.get(id) === 'head' ? researchHead(content) : content))
+  return ok({ tree: tree.data, blobs })
+}
+
+/** 按对象号成批读出原字节，不读工作区、不经过任何过滤器；有一个读不出来就整批失败。 */
+export async function readBlobs(
+  brainDir: string,
+  all: readonly string[],
+  opts: GitReadOptions = {},
+): Promise<Result<Map<string, Buffer>>> {
+  const blobs = new Map<string, Buffer>()
   for (let i = 0; i < all.length; i += 64) {
     const part = all.slice(i, i + 64)
     const chunks: Buffer[] = []
@@ -189,11 +210,11 @@ export async function readPatrolTree(
       const end = newline + 1 + Number(size)
       if (oid !== id || type !== 'blob' || data[end] !== 10) return gitFailed('文件内容')
       const content = data.subarray(newline + 1, end)
-      blobs.set(id, Buffer.from(ids.get(id) === 'head' ? researchHead(content) : content))
+      blobs.set(id, content)
       offset = end + 1
     }
   }
-  return ok({ tree: tree.data, blobs })
+  return ok(blobs)
 }
 
 /**
@@ -236,7 +257,8 @@ export async function readIndexEntries(
   opts: GitReadOptions = {},
 ): Promise<Result<IndexEntry[]>> {
   for (const path of paths) {
-    if (classifyBrainPath(path).kind === 'legacy')
+    const { kind } = classifyBrainPath(path)
+    if (kind === 'legacy' || kind === 'bot_archive')
       return fail('failure', 'invalid_path', '这个路径不是知识库里的文件')
   }
   if (!isRepoRoot(brainDir)) return gitFailed('仓库')

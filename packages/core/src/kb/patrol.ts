@@ -132,7 +132,7 @@ export function patrolBrain(snapshot: PatrolSnapshot, registry: PatrolRegistry):
   const normRecords: NormRecord[] = []
 
   for (const { f, p } of classified) {
-    if (p.kind === 'reserved') continue
+    if (p.kind === 'reserved' || p.kind === 'bot_archive') continue
     const typeOk = (f.type ?? 'file') === 'file'
     // 与 skillFolderValid 一样，文件数包括名字不合规的附件，但不读这些附件。
     if (f.type !== 'directory' && f.path.startsWith('skills/')) {

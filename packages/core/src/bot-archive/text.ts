@@ -1,0 +1,75 @@
+import type { BotOverview, BotSkip, BotSkipReason, BotSyncFailure } from './types.ts'
+
+/**
+ * bot 存档给人看的说明（add-bot-archive D3、D4）：命令行与网页共用，只在这里写一份。
+ * 每句说清发生了什么、要他做什么；不带文件内容。
+ */
+
+const FAILURE_TEXT: Record<BotSyncFailure, string> = {
+  root_unavailable:
+    '打不开这个 bot 的文件夹，已有的存档没有动。请看看文件夹是不是被移走、改名，或者所在的磁盘没接上；放回原处后会自动再核对。',
+  unreadable:
+    '文件夹里有一部分读不了，为防把读不到的当成删掉的，这次没有存，已有的存档没有动。请看看里面的文件和子文件夹是不是都允许读取；改好后会自动再核对。',
+  emptied:
+    '文件夹里已经没有能存的文件了，而上一版还有。为防误删，已有的存档没有动。如果是你有意清空的，请确认“确实清空了”；不是的话，请先把文件找回来。',
+  unstable: '核对时文件一直在变，这次没有存，已有的存档没有动。不用处理，下一轮会自动再试。',
+  archive_too_large:
+    '能存的文件超过了上限（最多 3000 个、合计 32 MiB），这次没有存，已有的存档没有动。请在终端用 raindown bot edit <标识> --exclude <目录>/ 把不需要存的目录加到不收的名单里；这会替换整份名单，原来写过的要一起写上。',
+  secret_scan_unavailable:
+    '检查密钥的工具（gitleaks）用不了，为防把密钥存进去，这次没有存，已有的存档没有动。请先装好 gitleaks，装好后会自动再核对。',
+  archive_modified:
+    '知识库里放这份存档的文件夹（bots/ 下面）有不是 Raindown 写的改动，为防盖掉它，这次没有存，已有的存档没有动。请把要留的挪到别处、不要的撤销，之后会自动再核对。',
+  write_failed:
+    '存的时候出错了，已有的存档没有动。请看看磁盘是不是满了，然后再核对一次；还不行就运行 raindown doctor 检查。',
+}
+
+/** 这一轮为什么没核对成功、要做什么。 */
+export const botFailureText = (reason: BotSyncFailure): string => FAILURE_TEXT[reason]
+
+const SKIP_TEXT: Record<BotSkipReason, string> = {
+  excluded: '登记里写了不收',
+  hidden: '隐藏文件（名字以点开头），不收',
+  link: '是链接，或里面另有一个独立的代码文件夹，不收',
+  not_text: '不是能存的文字文件，不收（只存 .md 文件和技能文件夹里的文字文件）',
+  too_large: '单个文件超过 256 KiB，太大，没有存；想存的话请拆成几个小文件',
+  secret: '像是含有密钥，新内容没有存；请把密钥从文件里拿掉，下一轮会自动存上',
+  bad_name: '文件名里有不能用的字符，或和别的文件重名（包括只有大小写不同），没有存；请改个名字',
+}
+
+/** 这一项为什么没收；需要处理的写明怎么做。 */
+export const botSkipText = (reason: BotSkipReason): string => SKIP_TEXT[reason]
+
+/** 要本人处理才存得上的原因；其余是按规则本来就不收的，不算"有文件没收"。 */
+const NEEDS_ATTENTION: readonly BotSkipReason[] = ['secret', 'too_large', 'bad_name']
+export const botSkipNeedsAttention = (skip: Pick<BotSkip, 'reason'>): boolean =>
+  NEEDS_ATTENTION.includes(skip.reason)
+
+/** 四种状态（D6）：还没核对过、没核对成功、有文件没收、已存好。 */
+export type BotState = 'never' | 'failed' | 'partial' | 'saved'
+export function botState(o: Pick<BotOverview, 'status' | 'skipped'>): BotState {
+  if (o.status.failure !== null) return 'failed'
+  if (o.status.last_success_at === null) return 'never'
+  return o.skipped.some(botSkipNeedsAttention) ? 'partial' : 'saved'
+}
+
+/** 距现在多久：刚刚、几分钟前、几小时前、几天前。 */
+export function botAgoText(at: string, now: number): string {
+  const minutes = Math.floor((now - Date.parse(at)) / 60_000)
+  if (minutes < 1) return '刚刚'
+  if (minutes < 60) return `${minutes} 分钟前`
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} 小时前`
+  return `${Math.floor(minutes / (24 * 60))} 天前`
+}
+
+/** 状态的一句话；没核对成功时带原因和上次成功的时间。 */
+export function botStatusText(o: Pick<BotOverview, 'status' | 'skipped'>, now: number): string {
+  const { failure, last_success_at: success } = o.status
+  if (failure !== null) {
+    const last = success === null ? '还没有成功核对过。' : `上次成功：${botAgoText(success, now)}。`
+    return `没核对成功。${botFailureText(failure)}${last}`
+  }
+  if (success === null) return '还没核对过'
+  const left = o.skipped.filter(botSkipNeedsAttention).reduce((n, s) => n + s.count, 0)
+  const what = left > 0 ? `有 ${left} 个文件没收，其余已存好` : '已存好'
+  return `${what}（${botAgoText(success, now)}核对）`
+}
