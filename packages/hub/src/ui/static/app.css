@@ -2515,6 +2515,7 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
 /* 知识页的间距：首页四张卡片与下面两块、列表页说明与筛选、需要整理页说明与第一块之间留同样的空。 */
 .knowledge-page > .kb-tiers,
 .knowledge-page > p.help,
+.knowledge-page > details[data-section="draft"],
 .knowledge-page > .lead-actions {
   margin: 0 0 14px;
 }
