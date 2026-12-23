@@ -8,11 +8,10 @@
 | `codex-orca` | `dev` | 交互式的长开发任务，在独立 worktree 中修改、提交、推送并开 PR | Codex CLI、Orca CLI 和正在运行的 Orca 应用；用 gh 检查 PR；提问或审批时保持终端和租约 |
 | `claude-sdk` | `reviewer` | 审查等无头任务，不需要盯着终端 | Claude Agent SDK、SDK 随包安装的原生 claude CLI 和 Claude 凭证；需要审批时挂起等待 |
 | `codex-exec` | `triage` | 在只读沙箱中收集证据、做分诊 | Codex CLI 的 `exec --json` 和 `exec resume`；提问后结束一轮，回复后恢复同一会话 |
-| `pr-merge` | 无（`raindown init` 不生成） | 合并已审查通过的 PR 并等待主分支流水线；不调用模型，只由中枢（或 user）创建 | gh；只能在本机节点运行，见下文「merger：pr-merge」 |
 
 中枢和节点需要运行；前台命令分别是 `raindown hub start`、`raindown node start`，各占一个终端。
 常驻方式见 [守护进程](daemon.md)。Orca 模式的仓库必须登记在合同所属 workspace 的 `repos` 中，
-并已导入 Orca；节点还需要能访问远端仓库的 git、gh 环境。PR 只经 merger 执行配置（pr-merge 执行器）在核对资格后合并；Raindown 不清理 worker 的 worktree。
+并已导入 Orca；节点还需要能访问远端仓库的 git、gh 环境。Raindown 不替你合并 PR，由你在代码托管平台上合并；Raindown 不清理 worker 的 worktree。
 
 ## 适配器契约
 
@@ -64,7 +63,6 @@ supervisor 是否代答提问看的是卡住的 `basis`（见下文「上报与�
 | `codex-orca` | inferred | false | false | true | true | true |
 | `codex-exec` | none | false | true | true | false | true |
 | `claude-sdk` | structured | true | true | true | false | true |
-| `pr-merge` | none | false | false | false | false | false |
 | `fake` | structured | true | true | false | false | true |
 
 ### 凭证隔离声明
@@ -78,7 +76,6 @@ supervisor 是否代答提问看的是卡住的 `basis`（见下文「上报与�
 | `claude-sdk` | `bash-sandbox-off`（Raindown 目前不开启 bash 沙箱） | `seatbelt` |
 | `claude-sdk` | `bash-sandbox-on` | `none` |
 | `claude-sdk` | `supervisor-session`（`kind: supervisor` 的唤醒会话） | `none`（MCP 仍本地读取 raindown-home，不包裹） |
-| `pr-merge` | `in-node` | `none` |
 | `fake` | — | `none` |
 
 - 执行配置的沙箱设置由 core 的 `roleSandboxSetting` 从执行配置推出：codex-exec 取 `permissions.sandbox`（缺省 read-only）；
@@ -699,7 +696,7 @@ supervisor 唤醒会话使用唤醒绑定，自动放行的 Raindown 工具为 `
 
 审查任务恢复执行（回复后重新排队）时不恢复旧会话：旧会话可能看过另一个 head，回复附在新的任务说明之后，重新准备。
 中枢入账时，结果不是 done、合同没有
-`inputs.review` 或执行器不是 claude-sdk 的任务提交的 `result.review` 一律丢弃；采信时（合并请求、pr-merge 再次核对）统一用 core 的
+`inputs.review` 或执行器不是 claude-sdk 的任务提交的 `result.review` 一律丢弃；采信时（合并请求）统一用 core 的
 `trustedReview` / `reviewApproves` / `latestTrustedReview` 判断：同一 workspace、执行器 claude-sdk、执行配置在 `reviewer_roles` 中、
 已 done、`inputs.review.pr` 等于该 PR，并且是该 PR 最新一次可信审查。
 
@@ -741,91 +738,6 @@ permissions:
 `sandbox` 可取 `read-only`（缺省）、`workspace-write`、`danger-full-access`，控制初始执行与恢复执行的 Codex 沙箱。
 此执行器没有交互审批通道；分诊执行配置保持只读。也支持标量形式的 `permissions.config`。
 最后一条代理消息若是提问，任务进入 `blocked(question)`；用户文字回复后重新排队，带会话 id 用 exec resume 继续。
-
-### merger：pr-merge（add-m1-supervisor D10 第 5 步）
-
-`raindown init` 不生成这份配置，以下是它的写法：
-
-```yaml
-name: merger
-kind: merge
-executor: pr-merge
-prompt: merger.md
-no_progress_minutes: 35
-```
-
-pr-merge 执行器**不调用任何模型**，合同的 `inputs.merge = {pr, review_task}` 由中枢填写；执行器重新读取全部事实，
-任何一项不满足或无法确认都以 `failed(<原因码>)` 结束、不合并：
-
-| 核对 | 原因码 |
-| --- | --- |
-| `inputs.merge` 合法 | `invalid_inputs` |
-| cwd 是本 workspace 登记仓库；PR 链接的仓库等于 `remote.origin.url`，也等于开出 PR 的任务在 worker 启动前采集的 `repo_snapshot.remote_url`；GraphQL 报告的仓库一致 | `repo_not_in_workspace` |
-| 读到 workspace 配置；本任务由 hub 或 user 创建、origin 为 instruction、`parent` 是审查任务、中枢记录的 `inputs.merge` 与合同一致 | `merge_not_eligible` |
-| 审查任务：同一 workspace、claude-sdk、执行配置在 `reviewer_roles`、done、`inputs.review.pr` 等于该 PR、结论 approve，且是该 PR **最新一次**可信审查 | `review_not_approved` |
-| 同一 PR 没有未结束（queued / running / verifying / blocked）的审查任务 | `review_not_approved` |
-| 中枢不可达（可重试错误） | `merge_unverifiable`（摘要写明"未合并，中枢不可达，可重试"） |
-| 合同 `timeout_s` 不小于 2400（40 分钟） | `timeout_too_short` |
-| PR 快照读取成功、编号与链接（大小写不敏感）一致 | `pr_unverifiable` |
-| 不是 fork PR（`isCrossRepository == false`） | `repo_not_in_workspace` |
-| PR 的 head 分支等于 `inputs.merge.branch`（合并前重读时再核对一次） | `head_branch_mismatch` |
-| PR 为 OPEN | `pr_not_open` |
-| base 为仓库默认分支 | `base_not_default` |
-| 目标分支没有启用合并队列 | `merge_queue_unsupported` |
-| 当前 head 等于 `reviewed_sha`，快照中的检查就是这个提交的；读完检查、合并前再读一次 head 仍相等 | `head_moved` |
-| 不是草稿且 `mergeable = MERGEABLE`（`UNKNOWN` 时每 5 秒重读，最多 3 次） | `not_mergeable` |
-| 至少一项检查且全部 `pass`（`skipping` 不算失败，但不计入"至少一项"；结论为 SKIPPED 与 NEUTRAL 的检查都归为 `skipping`），没有进行中的；检查超过 100 项无法确认时判失败；`supervisor.allow_no_checks: true` 时允许没有检查 | `checks_not_green` |
-
-PR 状态与检查来自**同一次** GraphQL 读取（`gh api graphql`：`headRefOid`、`mergeable`、`isMergeQueueEnabled`、
-`autoMergeRequest` 与最新提交的 `statusCheckRollup`），不会出现"读检查之后 head 变了"的错位；合并前再读一次 head，
-合并命令本身也带 `--match-head-commit`。`mergeStateStatus`（BLOCKED、BEHIND、UNSTABLE 等）只读取并记在活动里，
-不作为判定依据。检查的判定完全 fail-closed：head 提交上 rollup 返回的每一条 CheckRun 与 StatusContext 都单独计入，只要有一条不是
-pass / skipping 就不合并（进行中为 pending，其余为失败，都是 `checks_not_green`）。不按名称合并"较新的成功覆盖较早的失败"：
-同一 workflow 中同名的不同 job（例如固定 name 的 matrix 分支）无法与重跑可靠区分，合并会把失败或进行中的检查遮住。
-唯一的去重是同一个 check run id（`databaseId`）重复出现时只算一次。
-**有意的后果**：flaky 检查重跑成功后，旧的失败记录仍在 rollup 中，pr-merge 不会合并；需要推一个新提交重新触发检查，
-或由用户手动合并。**分支保护应把关键检查设为 required**：pr-merge 只能看到读取时已存在的检查，
-之后才创建的检查不在核对范围内。
-
-通过后执行 `gh pr merge <链接> --<merge_method> --match-head-commit <reviewed_sha>`（`supervisor.merge_method`，默认 squash）。
-不带 `--auto`、分支没有合并队列时 gh 不会改为启用自动合并（gh 只在合并队列分支上这样做，这类分支已在合并前拒绝）；为防万一，
-合并后 PR 仍为 OPEN、且出现了合并前没有的自动合并请求时，执行器用 `--disable-auto` 关掉它（别人事先设置的不动）。
-合并后必须读到 MERGED、合并提交与 `headRefOid == reviewed_sha`，否则 `failed(merge_failed)`；一直读不回状态时
-`failed(merge_unverified)`，摘要写明 PR 可能已合并、需要人工确认。
-
-合并后用 `gh run list -R <host/owner/repo> --commit <合并提交> --branch <默认分支>` 轮询（默认每 15 秒，不超过 2 分钟），
-只计 `push` 与 `workflow_run` 事件的 run；每次轮询都上报一条活动（心跳），节点不会把等待判为无进展（merger 模板另设
-`no_progress_minutes: 35`）。全部结束且结论都是 success / skipped / neutral，并在下一次查询中没有新出现的 run → `done`，
-结果附 run 链接；有其他结论 → `failed(pipeline_failed)`，其中 cancelled 的 run 附说明（可能是被同一并发组中更新的提交取代，
-请确认默认分支最新提交的流水线）；30 分钟仍未结束 → `failed(pipeline_timeout)`，附 run 链接；合并后 2 分钟内一直没有任何 run →
-`done`，注明未发现发布流水线（查询失败不算"没有 run"）。合并后被取消时，cancelled 的结果带合并提交与 artifacts。
-
-**谁建 merger**（D10 第 4 步，tasks 4.8）：supervisor 不能直接建（`task_create_managed` 返回 `role_not_allowed`），只能调用
-`pr_merge_request{pr, review_task}`。中枢按账本核对资格，任一项拿不准即 403 `merge_not_eligible`（`details.reasons` 列出原因）：
-PR 是本 workspace 内某个已 done、origin 为 instruction、有效类别恰为 write、上报过任务分支的任务的 `kind: pr` 产物（唤醒、审查、合并任务的产物不算）；
-PR 的 owner/repo 等于开出 PR 的任务在 worker 启动前采集的 `repo_snapshot.remote_url` 的仓库（worker 可能改写 remote，只认快照），且等于登记仓库当前 `remote.origin.url` 的仓库；
-`review_task` 同 workspace、执行配置在 `reviewer_roles`、执行器 claude-sdk、done、审查同一 PR、结论 approve，且是该 PR 最新一次可信审查；
-同一 PR 没有未结束的审查任务；该审查的合并请求没有被驳回过（`rejected_before`）；merger 的工作目录能唯一确定为登记仓库；有且只有一个有效类别为 merge、执行器为 pr-merge 的执行配置。
-通过后 `supervisor.auto_merge: true` 且请求来自 instruction 唤醒时中枢以 hub 直接建 merger；否则（含 autonomous 唤醒）生成
-`merge_request` 收件箱条目，只有用户能批准（再核对一次资格，`merge_request.approved`、merger 的创建与条目关闭在同一事务中写入）
-或驳回（写 `merge_request.rejected`，按请求所在唤醒的 origin 唤醒 supervisor）。supervisor 停用后旧条目仍可批准。
-merger 合同：`parent` 为审查任务、origin 取自开出 PR 的任务（instruction）、`inputs.merge = {pr, review_task, branch}`（`branch`
-取自该任务投影的任务分支）、`timeout_s` 3600、
-幂等键 `merge:<审查任务>`（同一次审查最多一个 merger；要重试合并需要重新审查）。合并审批条目不轮询 PR 状态。
-
-**timeout_s**：merger 合同的 `timeout_s` 不得小于 2400 秒（40 分钟：核对与合并之外还要等最长 30 分钟的流水线），
-否则执行器在合并前以 `timeout_too_short` 失败；执行配置文件不支持 `timeout_s`，由创建 merger 任务的中枢保证（缺省 3600）。
-
-**pr-merge 只能在本机节点上运行**：远程节点、以及用绑定 token（`RAINDOWN_HUB_TOKEN`，`node:<id>` 身份）运行的节点读不到审查任务与
-任务列表，核对必然失败（`merge_not_eligible` / `review_not_approved`），不能执行合并。
-
-审查任务与任务列表（`status=done` 的可信审查，以及各未结束状态的同 PR 审查）经中枢 `GET /v1/tasks/:id`、`GET /v1/tasks`
-读取。执行器自己按 raindown-home 构造中枢客户端，不声明 `X-Raindown-Actor`：本机节点以 user token 访问，身份为 user
-（与 G5 "节点接口只允许 user 与 node:*" 的要求一致；这两个是任务接口，不是节点协议接口）；用绑定 token
-（`RAINDOWN_HUB_TOKEN`，`node:<id>` 身份）运行的节点读不到它们，按核对失败处理。pr-merge 应在本机节点上运行。
-
-gh 版本：按已验证的 gh 2.102.0 要求（需要 `gh api graphql --hostname`、`gh pr merge --match-head-commit`、
-`gh run list --commit`、`gh pr view --json autoMergeRequest`）；更早的版本未测试，`raindown doctor` 不检查 gh 版本。
 
 ## 安全边界
 
@@ -1034,7 +946,7 @@ isolation:
   （快照测试 `codex-orca-executor.test.ts`「外层 seatbelt」与各适配器的“开关关闭”测试锁定），能力声明仍是 `enforced: false`，探针以恒等包裹运行。
 - 打开：只在 macOS 上生效（`process.platform === 'darwin'`）；其他平台上开关不起作用，`raindown node start` 打印一行提示，声明与启动都不变。
   改动后重启节点生效。
-- 由 `raindown node start` 读取并传给三个执行器与探针（`SeatbeltOptions`）；`pr-merge` 在节点内执行，不涉及。
+- 由 `raindown node start` 读取并传给三个执行器与探针（`SeatbeltOptions`）。
 
 ### 配置生成（4.1）
 
@@ -1708,9 +1620,9 @@ isolation: required   # required | preferred | off
 - **中枢与节点不一致时以节点为准**：中枢按节点注册上报的能力与探针结果判断；
   节点在领到租约后按本机的执行配置与最近一次探针再判断一次。中枢认为已隔离、节点认为未隔离时由节点卡住任务；
   反过来（例如中枢看到的探针已过期而节点刚跑完新的探针、尚未重新注册）中枢可能已把任务卡住，节点重新注册后重试即可。
-- **不支持 required 的设置**：supervisor 唤醒会话（沙箱设置 `supervisor-session`，按设计不施加外层隔离）与 pr-merge
-  （`in-node`，不启动 harness）设为 `required` 时执行配置加载失败，`raindown doctor` 报错“不支持隔离”，该执行配置的任务无法创建
-  （fail-closed）。这两种设置在 `preferred` 下也不标注“未隔离”。
+- **不支持 required 的设置**：supervisor 唤醒会话（沙箱设置 `supervisor-session`，按设计不施加外层隔离）
+  设为 `required` 时执行配置加载失败，`raindown doctor` 报错“不支持隔离”，该执行配置的任务无法创建
+  （fail-closed）。这种设置在 `preferred` 下也不标注“未隔离”。
 - `isolation` 的非法取值同样在加载时报错（doctor 的 `roles.config.<文件>.isolation`）。
 
 ## 升级到隔离（worker-credential-isolation 6.2）
@@ -1728,7 +1640,7 @@ isolation: required   # required | preferred | off
    不通过时按「隔离自检探针」的「解读 doctor 输出」处理，不要先改 `required`。native 组合首次探针完成前领取的任务会以 `isolation_not_applied` 失败，重试即可。
 4. **把写类执行配置设为 `required`**：dev 等写类执行配置（`danger-full-access`，或配置了 `writable_paths` 的 claude-sdk 执行配置）在第 3 步通过后改为
    `isolation: required`。不满足时任务以 `blocked(other)`、消息 `isolation_unavailable：…` 停下，不启动 harness（见上文「执行配置隔离要求」）。
-   其余执行配置保持缺省 `preferred`：照常派送，未隔离时在任务与收件箱标明。supervisor 唤醒会话与 merger（pr-merge）不支持 `required`，保持缺省。
+   其余执行配置保持缺省 `preferred`：照常派送，未隔离时在任务与收件箱标明。supervisor 唤醒会话不支持 `required`，保持缺省。
    claude-sdk 写类任务（独立 clone + 推送）尚未有真实运行记录（tasks 4.5），reviewer 等 claude-sdk 写类执行配置可以先保持 `preferred`，观察几次真实任务后再改。
 5. **需要 commit 的写类执行配置用 `danger-full-access`**：外层 seatbelt 下写类任务在独立 clone 中运行，可以 commit 与推送（推送与新建分支的写法见 dev 模板提示词）。
    不要为了“开沙箱更安全”改成 `workspace-write`：native（Codex permissions profile）下 Codex 自己把可写根内的 `.git` 整体收为只读，worker **不能 commit**（见「`native`」）。
@@ -1979,7 +1891,6 @@ spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) =>
 | codex-exec | workspace-write / read-only（默认 read-only） | `native` | 同 codex-orca | 同上 |
 | claude-sdk | bash 沙箱关闭（当前默认） | `seatbelt` | `spawnClaudeCodeProcess` 包裹 `sandbox-exec` | 覆盖进程内工具、hooks、MCP |
 | claude-sdk | bash 沙箱开启 | `none` | 不提供 | 原生 denyRead 只覆盖 Bash，Read 等工具靠权限规则，不足以支撑 `required`；建议这类执行配置关闭 bash 沙箱，改走 `seatbelt` |
-| pr-merge | 节点内执行，不启动 harness | `none` | 不适用 | 节点属于可信计算基 |
 
 `separate_user` 不实现（用户决定，2026-11-11：管理成本过高，seatbelt 与 native 已实测可靠），只保留为能力枚举值。以下边界因此仍然存在，接受为残余风险：
 
