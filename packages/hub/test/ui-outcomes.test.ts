@@ -201,6 +201,21 @@ describe('项目页顶部', () => {
     expect(after.text).toContain('没有数据源的决策 12 月 22 日 08:30 定下口径')
   })
 
+  test('没能生效的列全：超过每批 20 条也一条不少', async () => {
+    const c = await setup()
+    for (let i = 1; i <= 21; i++) {
+      await c.o.decision(`internal/decisions/nosrc-${String(i).padStart(2, '0')}`, {
+        title: `没有数据源的决策 ${i}`,
+        measure: failRate({ source: 'nope' }),
+        judge_on: dec(25),
+      })
+    }
+    c.o.setNow(at(21, 10))
+    const p = await page(c, PROJECT)
+    const list = p.html.slice(p.html.indexOf('data-list="unfixable"'))
+    expect(linkTo(list, /^\/ui\/knowledge\/entry\//)).toHaveLength(21)
+  })
+
   test('读不到知识库：说读不到，不说都生效了，也不显示空状态', async () => {
     const c = await setup()
     c.o.setNow(at(21, 10))
