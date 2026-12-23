@@ -802,7 +802,7 @@ const MeasureFields: FC<{ model: KbFormModel }> = ({ model }) => {
         写上成效目标，Raindown
         会在判定日算日报时检查这条决策有没有达到预期。只有“已批准”的决策才会检查。符合条件的新目标会在
         {info ? ` ${dateWords(info.next.date)} ${info.next.time} ` : '下一次'}
-        算日报时生效，第二天起开始观察。
+        算日报时生效，最早第二天开始观察。
       </p>
       <Select
         model={model}
@@ -880,8 +880,8 @@ const MeasureFields: FC<{ model: KbFormModel }> = ({ model }) => {
           type="date"
           help={
             info
-              ? `最早可以选 ${dateWords(info.earliest)}：生效后第二天才开始观察。改了观察天数，判定日也要跟着往后挪。`
-              : '生效后第二天才开始观察。改了观察天数，判定日也要跟着往后挪。'
+              ? `最早可以选 ${dateWords(info.earliest)}：观察的是判定日之前的那几天，最早从生效后第二天开始。改了观察天数，最早的日期也会变，这里不会自动更新。`
+              : '观察的是判定日之前的那几天，最早从生效后第二天开始。'
           }
         />
       </div>

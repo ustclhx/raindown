@@ -43,7 +43,7 @@ supervisor:
   observe:                 # observe 模式：只记录 supervisor 会怎么做，不执行；三项默认都是 false，见第 8 节末尾
     replies: false         # 代答（提问）
     approvals: false       # 代批（授权请求）
-    autonomous: false      # 自主工作（巡检、回看唤醒中的建任务、提案、合并请求）
+    autonomous: false      # 自主工作（巡检唤醒中的建任务、提案、合并请求）
   limits:                  # 见第 3 节；均为非负整数，括号内为取值范围
     tasks_per_wake: 5               # 0–100
     wakes_per_day: 24               # 0–1000，普通唤醒（instruction + autonomous）
@@ -84,7 +84,7 @@ reserved:
 | 事件 | origin |
 | --- | --- |
 | 你的指令（`raindown ask`、`raindown supervisor wake`、Telegram `/ask`） | `instruction` |
-| 巡检定时规则触发（`payload.kind: supervisor_patrol`）、决策回看到期 | `autonomous` |
+| 巡检定时规则触发（`payload.kind: supervisor_patrol`） | `autonomous` |
 | supervisor 派生的任务 `done` / `failed` / `cancelled`，或卡住原因为 `crashed`、`node_lost`、`no_progress`、`other` | 继承该任务的 origin |
 | 你回答了 supervisor 的提问 | 提问所在唤醒的 origin |
 | 你接受任务提案 / 驳回提案、驳回合并请求 | 接受为 `instruction`；驳回取所在唤醒的 origin |
@@ -93,7 +93,7 @@ reserved:
 origin 由**中枢**根据账本计算并固化在任务上，不取自 supervisor 或模型可写的任何字段：
 
 - **instruction**：你的决定直接或间接引出的工作。可以建写类任务、请求合并，`auto_merge` 只对它生效。
-- **autonomous**：巡检、回看等 supervisor 自发的工作。**不能建写类任务**（`proposal_required`），只能用 `supervisor_task_propose`
+- **autonomous**：巡检等 supervisor 自发的工作。**不能建写类任务**（`proposal_required`），只能用 `supervisor_task_propose`
   提案等你接受；它请求的合并一律走你的批准。
 - **reply**：只能 `task_respond` 与只读操作，不能建任务、提案、提问、请求合并或写笔记。
 
@@ -397,7 +397,7 @@ supervisor:
   `forced: config_unavailable`、转交原因 `config_unavailable`，条目不显示"supervisor 会"，report 单独计数、不计入一致率。
 - supervisor 自己判断要转交（`escalate`）的也会记录，但不计入一致率。
 
-**自主工作处于 observe 时**：只影响 autonomous 唤醒（巡检、决策回看）。其中的 `task_create_managed`、`supervisor_task_propose`、
+**自主工作处于 observe 时**：只影响 autonomous 唤醒（巡检）。其中的 `task_create_managed`、`supervisor_task_propose`、
 `pr_merge_request` 在各自的核对全部通过后不执行，只记录 `supervisor.observed_action{action, 参数摘要, reason}`
 （参数摘要遮蔽疑似密钥、最多 1000 字符），supervisor 收到错误码 `observe_not_executed`，说明以"observe：未执行"开头。
 instruction 与 reply 唤醒不受影响。autonomous observe **只覆盖这三个动作**；其他写类操作（`ask_user`、`decision_review`、

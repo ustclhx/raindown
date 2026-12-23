@@ -8,6 +8,7 @@ import {
   type FixContext,
   fixability,
   PENDING_OUTCOMES_MAX,
+  UNFIXABLE_REASONS,
   type UnfixableReason,
 } from '../packages/core/src/outcomes/fixability.ts'
 import {
@@ -17,10 +18,13 @@ import {
   measureSchema,
   OBSERVE_DAYS_MAX,
   OBSERVE_DAYS_MIN,
+  PERCENT_DECIMALS_MAX,
+  PERCENT_MAX,
+  PERCENT_MIN,
   VERDICT_REJECT_MESSAGE,
 } from '../packages/core/src/outcomes/measure.ts'
 import { MEASURE_SOURCE_MESSAGE } from '../packages/core/src/outcomes/source-check.ts'
-import { MEASURE_GAPS_MAX } from '../packages/core/src/outcomes/tally.ts'
+import { GAP_MIN_PLANNED_RUNS, MEASURE_GAPS_MAX } from '../packages/core/src/outcomes/tally.ts'
 import {
   DAY_REASON_WORDS,
   NO_OUTCOMES_TEXT,
@@ -28,7 +32,8 @@ import {
 } from '../packages/core/src/outcomes/words.ts'
 import { dataSourceOf, sourceFile } from '../packages/core/src/sources/schema.ts'
 import { INTERRUPT_FACTOR } from '../packages/core/src/sources/status.ts'
-import { DECISION_STATUS_TEXT } from '../packages/hub/src/ui/knowledge-form.ts'
+import { DECISION_STATUS_TEXT, MEASURE_DEFAULTS } from '../packages/hub/src/ui/knowledge-form.ts'
+import { webWording } from '../packages/hub/src/ui/wording.tsx'
 import { SITE_SOURCE } from './demo-observations.ts'
 
 /**
@@ -64,15 +69,26 @@ test('outcomes.md 里的数字和代码常量一致', () => {
     missing(outcomes, [
       `${OBSERVE_DAYS_MIN}–${OBSERVE_DAYS_MAX} 天`,
       `${MIN_SAMPLES_MIN}–${MIN_SAMPLES_MAX}`,
-      '最多两位小数',
+      `按观察 ${MEASURE_DEFAULTS.m_observe_days} 天算的`,
+      `${PERCENT_MIN}–${PERCENT_MAX}，最多 ${PERCENT_DECIMALS_MAX} 位小数`,
       `合计已有 ${PENDING_OUTCOMES_MAX} 项在观察`,
       `平常间隔的 ${INTERRUPT_FACTOR} 倍`,
-      '至少漏了 3 次',
+      `本该探测至少 ${GAP_MIN_PLANNED_RUNS} 次`,
       `最多列 ${MEASURE_GAPS_MAX} 段`,
       `最多列 ${OUTCOME_TASKS_MAX} 张`,
       `最近 ${KB_OUTCOMES_JUDGED_MAX} 份结论`,
     ]),
   ).toEqual([])
+  // 这两个上限只在各自模块内使用，不为文档测试扩大导出。
+  const limit = read('packages/hub/src/reports/outcomes.ts').match(
+    /const UNFIXABLE_ITEMS_PER_BATCH\s*=\s*(\d+)/,
+  )?.[1]
+  const recent = read('packages/hub/src/ui/outcome-routes.tsx').match(
+    /const RECENT_JUDGED\s*=\s*(\d+)/,
+  )?.[1]
+  expect(outcomes).toContain(`一次最多新开 ${limit} 条提醒`)
+  expect(read('docs/inbox.md')).toContain(`每次算日报最多新开 ${limit} 条`)
+  expect(outcomes).toContain(`最近判定的 ${recent} 条`)
   expect(read('docs/knowledge.md')).toContain(`最近 ${KB_OUTCOMES_JUDGED_MAX} 份结论`)
 })
 
@@ -86,15 +102,18 @@ const UNFIXABLE_ROWS: Record<UnfixableReason, string> = {
   field_unsupported: '探测类数据源写了对象或额外的某一项',
   samples_unreachable: '探测次数注定凑不够',
   window_started: '观察期已经开始了',
-  too_many: '所有项目合计已有 20 项在观察',
+  too_many: `所有项目合计已有 ${PENDING_OUTCOMES_MAX} 项在观察`,
 }
 
 test('没能生效的原因表和代码里的原因一一对应', () => {
+  expect(Object.keys(UNFIXABLE_ROWS)).toEqual([...UNFIXABLE_REASONS])
   expect(firstColumn(outcomes, '\n## 没能生效\n')).toEqual(Object.values(UNFIXABLE_ROWS))
 })
 
 test('数据不全的原因表和代码里的原因一一对应', () => {
-  expect(firstColumn(outcomes, '**一天要完整才能用来判**')).toEqual(Object.values(DAY_REASON_WORDS))
+  expect(firstColumn(outcomes, '**一天要完整才能用来判**')).toEqual(
+    Object.values(DAY_REASON_WORDS).map(webWording),
+  )
 })
 
 test('三种结论逐条写明，结论不能写在文件里用的是真实的拒绝说明', () => {
@@ -108,6 +127,25 @@ test('演示里写的空状态、外部数据源的拒绝说明、决策状态�
   expect(missing(demo, [NO_OUTCOMES_TEXT, MEASURE_SOURCE_MESSAGE])).toEqual([])
   expect(demo).toContain(`| 决策的状态 | ${DECISION_STATUS_TEXT.approved} |`)
   expect(outcomes).toContain(`"决策的状态"选**${DECISION_STATUS_TEXT.approved}**`)
+})
+
+test('演示列全三种结论、从分诊到成效和补判的生成命令与入口', () => {
+  for (const [script, dir] of [
+    ['verdicts', '9.3-a-three-verdicts'],
+    ['verdicts', '9.3-b-changed-cut-gap'],
+    ['trace', '9.1-fault-to-outcome'],
+    ['clock', '9.8-late'],
+  ] as const) {
+    expect(demo).toContain(`bun test scripts/outcomes-e2e-${script}.test.ts`)
+    expect(demo).toContain(dir)
+  }
+  // 从分诊点到决策、看补判靠这几处页面文字：页面改了名，演示也要跟着改。
+  const names = ['这张任务提出的建议', '已建任务', '相关决策的成效', '看这条决策', '实际判定']
+  const pages = ['task-views', 'suggestion-views', 'outcome-views'].map((f) =>
+    read(`packages/hub/src/ui/${f}.tsx`),
+  )
+  expect(missing(demo, names)).toEqual([])
+  expect(missing(pages.join('\n'), names)).toEqual([])
 })
 
 /** 演示官网：内部数据源，每分钟探测一次（和 demo-observations.ts 建的一样）。 */
@@ -136,7 +174,7 @@ function takesEffect(content: string): string {
     measure: Measure
     sources: string[]
   }
-  if (d.status !== 'approved') return '不是已通过'
+  if (d.status !== 'approved') return '不是已批准'
   const ctx: FixContext = {
     today: d.decided_on,
     nextBatchDate: d.decided_on,
@@ -179,12 +217,14 @@ test('照抄的决策样例能写进去、能生效', () => {
 /** 已经不用的说法。产品定义（prd.md）里"度量"仍是正式叫法，并注明界面上叫什么。 */
 const OLD_WORDS = [
   /定下口径/,
+  /决策回看到期|巡检、(?:决策)?回看/,
   /在测(?!试)/,
   /坏的比例/,
   /没有有效数据/,
   /本版本不生效/,
   /现在还不生效/,
   /以后启用/,
+  /(?:次日|第二天)起开始观察/,
   /中枢能独立读到/,
 ]
 

@@ -236,7 +236,7 @@ describe('项目页顶部', () => {
     expect(after.html).not.toContain('data-list="unfixable"')
     expect(after.html).toContain('data-list="to-fix"')
     expect(after.text).toContain('已批准，等待生效')
-    expect(after.text).toContain('没有数据源的决策 12 月 22 日 08:30 生效，次日起开始观察')
+    expect(after.text).toContain('没有数据源的决策 12 月 22 日 08:30 生效，最早第二天开始观察')
   })
 
   test('没能生效的列全：超过每批 20 条也一条不少', async () => {

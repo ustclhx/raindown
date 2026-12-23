@@ -106,7 +106,7 @@ export interface ProjectOutcomesModel {
   /** 按当前决策现算；读不到知识库或数据源目录时为 null。 */
   unfixable: DecisionLine[] | null
   toFix: DecisionLine[] | null
-  /** "12 月 24 日 08:30 生效，次日起开始观察"。 */
+  /** "12 月 24 日 08:30 生效，最早第二天开始观察"。 */
   fixWhen: string
   /** 项目页的空状态。 */
   emptyText: string

@@ -137,13 +137,13 @@ export function windowWords(
 export const nextJudgeWords = (judgeOn: string, reportTime: string): string =>
   `下次判定：${dateWords(judgeOn)} ${reportTime}`
 
-/** "12 月 21 日 08:30 生效，次日起开始观察"：已批准、还没到下一次扫描的决策。 */
+/** "12 月 21 日 08:30 生效，最早第二天开始观察"：已批准、还没到下一次扫描的决策。 */
 export const fixWhenWords = (nextBatchDate: string, reportTime: string): string =>
-  `${dateWords(nextBatchDate)} ${reportTime} 生效，次日起开始观察`
+  `${dateWords(nextBatchDate)} ${reportTime} 生效，最早第二天开始观察`
 
 /** 项目页的空状态。 */
 export const NO_OUTCOMES_TEXT =
-  '还没有成效记录。给已批准的决策写上成效目标，下一次算日报时生效，第二天起开始观察。'
+  '还没有成效记录。给已批准的决策写上成效目标，下一次算日报时生效，最早第二天开始观察。'
 
 // ---------- 每天的原因 ----------
 
@@ -335,7 +335,7 @@ function stateLabel(o: OutcomeSummaryView): string {
 }
 
 export const EMPTY_LIST_TEXT =
-  '没有符合条件的成效记录。若用了 --workspace 或 --state，请核对项目和状态，或去掉筛选再看全部。若全部项目都没有记录，请给已批准的决策写上成效目标，会在下一次算日报时生效，次日起开始观察。'
+  '没有符合条件的成效记录。若用了 --workspace 或 --state，请核对项目和状态，或去掉筛选再看全部。若全部项目都没有记录，请给已批准的决策写上成效目标，会在下一次算日报时生效，最早第二天开始观察。'
 
 export function outcomeListWords(o: OutcomeSummaryView): string {
   const when =
