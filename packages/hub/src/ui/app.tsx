@@ -175,13 +175,22 @@ function snippetOf(deps: InboxActionDeps, item: InboxItemView): string | null {
   return redactSecrets(tail)
 }
 
-/** 标题开头的 `[workspace] ` 与卡片上的 workspace 标签重复，页面上去掉。 */
+/** 标题开头的 `[workspace] ` 与卡片上的 workspace 标签重复，页面上去掉（前面可能有"【试单】"这类标记，留着）。 */
 function withoutWorkspacePrefix(title: string, workspace: string | null): string {
-  const prefix = workspace ? `[${workspace}] ` : null
-  return prefix && title.startsWith(prefix) && title.length > prefix.length
-    ? title.slice(prefix.length)
+  if (!workspace) return title
+  const mark = /^【[^】]+】/.exec(title)?.[0] ?? ''
+  const prefix = `${mark}[${workspace}] `
+  return title.startsWith(prefix) && title.length > prefix.length
+    ? mark + title.slice(prefix.length)
     : title
 }
+
+/**
+ * 日报条目正文里系统写的项目标识：数据源一行"- <数据源>（ws/x）："，列出的提醒的行首"- [ws/x] "。
+ * 只认这两处，其余可能是使用者或 AI 写的文字，不动。
+ */
+const REPORT_REF_RE =
+  /^(- (?:[a-z0-9][a-z0-9-]*（|(?:【[^】\n]+】)?\[))(ws\/[a-z0-9][a-z0-9-]*)(?=）：|\] )/gm
 
 async function boardModel(
   deps: InboxActionDeps,
@@ -232,7 +241,13 @@ async function boardModel(
       item.source !== 'pr_comment' && item.task_id ? deps.ledger.pendingReply(item.task_id) : null
     // 账本写入前已脱敏；渲染前再过一遍，作为纵深防御。
     const shownTitle = withoutWorkspacePrefix(item.title, item.workspace)
-    let body = item.body
+    let body =
+      item.source === 'digest'
+        ? item.body.replace(
+            REPORT_REF_RE,
+            (_, head: string, ref: string) => head + projects.of(ref),
+          )
+        : item.body
     if (item.source === 'suggestion' && item.source_ref) {
       const by = deps.ledger.getSuggestion(item.source_ref)?.by
       if (by && body.startsWith(`${by} 提的建议\n`)) {

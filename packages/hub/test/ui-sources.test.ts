@@ -70,12 +70,11 @@ async function browser(h: DataHub) {
     return html
   }
   return {
-    /** `wording: false`：这一页的文字守卫不核（收件箱的日报正文里数据源后面还带着项目标识）。 */
-    async get(path: string, o: { wording?: boolean } = {}) {
+    async get(path: string) {
       const res = await fetch(`${url}${path}`, { headers: { Cookie: cookie }, redirect: 'manual' })
       return {
         status: res.status,
-        html: o.wording === false ? await res.text() : checked(await res.text()),
+        html: checked(await res.text()),
         cache: res.headers.get('cache-control'),
       }
     },
@@ -809,7 +808,10 @@ describe('日报页（task-board-web "日报页与建议页"）', () => {
   })
 
   test('设置读不出来的数据源单列在各项目之外，写"没法知道这一天监测得怎样"；不是全部正常时列出要看一眼的事', async () => {
-    const h = await hubAt(await dataHome(roots))
+    const home = await dataHome(roots)
+    const file = join(home, 'config', 'workspaces', 'demo.yaml')
+    writeFileSync(file, readFileSync(file, 'utf8').replace('name: demo', 'name: 演示项目'))
+    const h = await hubAt(home)
     await pushSource(h)
     await pushSource(h, 'broken')
     handEditSource(h.home, 'broken', { name: '坏了', workspace: WS, origin: 'internal', bogus: 1 })
@@ -820,12 +822,16 @@ describe('日报页（task-board-web "日报页与建议页"）', () => {
     expect(report.status).toBe(200)
     expect(report.html).not.toContain('data-all-clear')
     // 全部提醒里这份日报的条目：开头的命令和地址换成按钮，其余正文不动。
-    const inbox = await b.get('/ui/inbox', { wording: false })
+    const inbox = await b.get('/ui/inbox')
     expect(inbox.html).toContain(
       `<a class="btn primary" href="/ui/reports/${day}" data-report-link="true">打开日报</a>`,
     )
     expect(inbox.html.includes('raindown report show')).toBe(false)
     expect(inbox.html).toContain(`<div class="body">${day} 这一天有`)
+    // 数据源后面写项目名称；推送和接口用的正文照旧写标识。
+    expect(inbox.html).toContain('- feed（演示项目）：')
+    const api = await h.user('/v1/inbox')
+    expect(JSON.stringify(api.body)).toContain(`- feed（${WS}）：`)
     expect(report.html).toContain('data-reasons')
     const invalid = /<section data-section="invalid-sources">([\s\S]*?)<\/section>/.exec(
       report.html,

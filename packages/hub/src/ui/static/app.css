@@ -356,13 +356,23 @@ textarea {
   font-size: 16.5px;
 }
 
+/* 正文太长时停在整行处，里面可以滚动。末行不再露半截，所以滚动条要一直看得见，免得以为到底了。 */
 .body {
   margin: 6px 0 0;
-  max-height: 16.5em;
+  max-height: 11lh;
   overflow: auto;
   color: var(--text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.body::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: var(--border-strong);
 }
 
 .snippet {

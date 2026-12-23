@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { REPORT_KNOWLEDGE_PATROL_TEXT } from '@raindown/core'
 import {
   createHubApp,
   createInboxReactor,
@@ -14,6 +15,7 @@ import {
 } from '../src/index.ts'
 import { anyRole, contractInput, must, tempLedger } from './ledger-helpers.ts'
 import { authHeaders, FakeClock } from './server-fixtures.ts'
+import { visibleText, webWordingProblems } from './web-wording.ts'
 
 /**
  * "需要我的"页面（add-m1-inbox 6.1；inbox-web spec 全部场景）：`app.request` 加 cookie 流程。
@@ -547,6 +549,64 @@ describe('访问限制与安全头', () => {
     const ctx = await setup()
     const res = await ctx.get('/ui/')
     expect([res.status, res.headers.get('location')]).toEqual([303, '/ui'])
+  })
+
+  test('日报条目：系统写的项目标识换成名称，末尾的地址换成链接，看不到裸露的地址；别人写的文字不动', async () => {
+    const ctx = await setup()
+    const show = async (day: string, body: string[]) => {
+      must(
+        ctx.store.append(
+          {
+            type: 'inbox.item_created',
+            payload: {
+              item_id: `dig.${day}`,
+              level: 'digest',
+              source: 'digest',
+              source_ref: day,
+              title: `日报 ${day}`,
+              body: body.join('\n'),
+            },
+          },
+          { actor: 'hub' },
+        ),
+      )
+      const html = await (await ctx.get('/ui/inbox', { Cookie: await ctx.login() })).text()
+      return html.slice(html.indexOf(`data-id="dig.${day}"`)).split('</article>')[0] ?? ''
+    }
+    const card = await show('2026-10-24', [
+      '详细内容：raindown report show --date 2026-10-24，或网页日报页 /ui/reports/2026-10-24',
+      '',
+      '数据源：',
+      '- site（ws/demo）：计划探测 3 次正常',
+      `知识库：有 1 处要整理（链接断了 1 处）。${REPORT_KNOWLEDGE_PATROL_TEXT}`,
+      '- [ws/demo] 任务重新排队',
+      '- 【试单】[ws/demo] 已卡住',
+      '',
+      '成效判定：',
+      '- 换图片服务：达标 /ui/outcomes/abc',
+      '- 还有 2 份没写下，见日报页 /ui/reports/2026-10-24',
+    ])
+    expect(webWordingProblems(card)).toEqual([])
+    const text = visibleText(card)
+    expect(text.includes('/ui/')).toBe(false)
+    for (const line of [
+      '- site（demo）：计划探测 3 次正常',
+      '- [demo] 任务重新排队',
+      '- 【试单】[demo] 已卡住',
+      '- 还有 2 份没写下，见日报',
+    ])
+      expect(text).toContain(line)
+    expect(card).toContain('<a href="/ui/knowledge/patrol">具体是哪些，到知识页“需要整理”看</a>。')
+    expect(card).toContain('- 换图片服务：达标 <a href="/ui/outcomes/abc">查看成效</a>')
+    expect(card).toContain('href="/ui/reports/2026-10-24" data-report-link="true">打开日报</a>')
+    expect(await show('2026-10-25', ['- 角色写的：把 ws/demo 合并掉'])).toContain(
+      '把 ws/demo 合并掉',
+    )
+  })
+
+  test('正文太长时停在整行处，不露半行', async () => {
+    const css = await (await (await setup()).get('/ui/static/app.css')).text()
+    expect(/\n\.body \{[^}]*max-height: \d+lh;/.test(css)).toBe(true)
   })
 
   test('XSS：标题与正文中的标签被转义，不会执行', async () => {

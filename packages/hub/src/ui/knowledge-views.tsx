@@ -12,7 +12,7 @@ import {
   RESOURCE_KIND_TEXT,
 } from './knowledge-form.ts'
 import type { MeasureFormInfo } from './measure-form.ts'
-import { Crumbs, kbEntryHref, Shell, Time } from './page.tsx'
+import { Crumbs, KB_PATROL, kbEntryHref, Shell, Time } from './page.tsx'
 import { GLOBAL_REF, type ProjectNames } from './project-names.ts'
 import { hasOwnProject, NEW_PROJECT_HREF } from './source-views.tsx'
 import { suggestionHref } from './suggestion-views.tsx'
@@ -53,7 +53,6 @@ export const kbEditHref = (id: string): string => `/ui/knowledge/entry/${id}/edi
 export const kbTierHref = (slug: KbTierSlug, workspace?: string | null): string =>
   `/ui/knowledge/${slug}${workspace ? `?workspace=${encodeURIComponent(workspace)}` : ''}`
 export const KB_HOME = '/ui/knowledge'
-export const KB_PATROL = '/ui/knowledge/patrol'
 
 /** "外部 · 未核实"的小标。 */
 const Unverified: FC = () => (

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { renameSync } from 'node:fs'
+import { renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   INSUFFICIENT_NEXT_TEXT,
@@ -272,6 +272,21 @@ describe('项目页顶部', () => {
     await c.o.fire(21)
     c.o.setNow(at(21, 16))
     expect(await saved('ok')).toBe('决策已保存。成效目标已经在观察，12 月 25 日判定。')
+    // 数据源设置读不到：不知道现在怎样，不拿账本里的记录猜。
+    const dir = join(c.o.home, 'config', 'sources')
+    renameSync(dir, `${dir}-moved`)
+    writeFileSync(dir, '')
+    expect(await saved('ok')).toBe(
+      '决策已保存。现在查不出成效目标什么时候开始检查，请稍后到项目页的“成效”里看。',
+    )
+    rmSync(dir)
+    renameSync(`${dir}-moved`, dir)
+    await c.o.fire(25)
+    c.o.setNow(at(25, 16))
+    expect(record(c, 'internal/decisions/ok', 'judged')).toBeDefined()
+    expect(await saved('ok')).toBe(
+      '决策已保存。这份成效目标已经判定过，不会再检查；要重新观察，请改一个新的判定日。',
+    )
     // 不是刚保存的不显示。
     const plain = await page(c, '/ui/knowledge/entry/internal/decisions/ok')
     expect(plain.html.includes('data-saved')).toBe(false)

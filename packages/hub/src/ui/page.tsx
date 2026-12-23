@@ -5,6 +5,7 @@ import {
   type InboxItemView,
   type InboxLevel,
   type InboxSource,
+  REPORT_KNOWLEDGE_PATROL_TEXT,
 } from '@raindown/core'
 import type { Child, FC } from 'hono/jsx'
 
@@ -197,6 +198,41 @@ function reportLinkOf(body: string): { body: string; href: string; label: string
   return m ? { body: body.slice(m[0].length), href: m[1] as string, label: '打开日报' } : null
 }
 
+/** 知识页"需要整理"。 */
+export const KB_PATROL = '/ui/knowledge/patrol'
+
+/** 日报正文里一行末尾的地址，网页上换成链接；"见日报页 /ui/reports/…"已有"打开日报"按钮，只留"见日报"。 */
+const reportLine = (line: string): Child => {
+  if (line.endsWith(REPORT_KNOWLEDGE_PATROL_TEXT)) {
+    return (
+      <>
+        {line.slice(0, -REPORT_KNOWLEDGE_PATROL_TEXT.length)}
+        <a href={KB_PATROL}>具体是哪些，到知识页“需要整理”看</a>。
+      </>
+    )
+  }
+  const outcome = /^(- .+) (\/ui\/outcomes\/\S+)$/.exec(line)
+  if (outcome) {
+    return (
+      <>
+        {outcome[1]} <a href={outcome[2]}>查看成效</a>
+      </>
+    )
+  }
+  return line.replace(/^(- 还有 \d+ 份没写下，见日报)页 \/ui\/reports\/\S+$/, '$1')
+}
+
+const ReportBody: FC<{ body: string }> = ({ body }) => (
+  <>
+    {body.split('\n').map((line, i) => (
+      <>
+        {i > 0 ? '\n' : ''}
+        {reportLine(line)}
+      </>
+    ))}
+  </>
+)
+
 /**
  * 没人来领条目的正文（D15）：角色页那一行换成可点的链接，链接文字用角色名字；
  * 角色已被删除时去掉"如果还在"那句和角色页一行，改说角色已经删除。链接按账本事实生成。
@@ -282,6 +318,8 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
             </>
           ) : entry.pick ? (
             <PickBody body={body} pick={entry.pick} />
+          ) : item.source === 'digest' ? (
+            <ReportBody body={body} />
           ) : (
             body
           )}

@@ -14,9 +14,8 @@ import {
   reportTailLines,
 } from '@raindown/core'
 import type { FC } from 'hono/jsx'
-import { KB_PATROL } from './knowledge-views.tsx'
 import { ReportOutcomes } from './outcome-views.tsx'
-import { Crumbs, Shell } from './page.tsx'
+import { Crumbs, KB_PATROL, Shell } from './page.tsx'
 import type { ProjectNames } from './project-names.ts'
 import { reportAnchor, sourceHref } from './source-views.tsx'
 import { TopBar } from './task-views.tsx'
