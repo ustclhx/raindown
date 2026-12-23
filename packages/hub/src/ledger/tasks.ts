@@ -835,7 +835,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           return fail(
             'failure',
             'reserved_idempotency_key',
-            '幂等键前缀 supervisor:、task-proposal:、merge:、role: 保留给中枢内部（唤醒任务、接受任务提案、merger 任务、角色建的任务）',
+            '幂等键前缀 supervisor:、task-proposal:、merge:、role: 保留给中枢内部，请换一个前缀',
             { field: 'idempotency_key' },
           )
         }
@@ -1565,7 +1565,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         if (ledger.getTask(id)?.contract.kind === 'delivery') {
           return actorPolicy(deliveryCaller(opts), '重试交付任务') as Result<never>
         }
-        return fail('failure', 'role_not_allowed', '只有用户或有效唤醒中的 supervisor 可以重试任务')
+        return fail('failure', 'role_not_allowed', '只有本人可以重试任务')
       }
       if (opts.wake && opts.actor !== SUPERVISOR_ACTOR) {
         return fail('failure', 'actor_mismatch', '唤醒绑定只能用于 supervisor 身份')
@@ -1579,7 +1579,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         return fail(
           'usage',
           'invalid_arguments',
-          '重试理由 reason 必须为非空且不超过 8192 字符的文字；supervisor 必填',
+          '重试理由 reason 必须为非空且不超过 8192 字符的文字',
           {
             field: 'reason',
           },
