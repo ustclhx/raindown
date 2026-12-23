@@ -34,12 +34,14 @@ const RANK = { needs_owner: 0, open: 1, closed: 2 } as const
 
 export function progressView(
   bots: readonly ShownBot[],
-  o: { linkable: (taskId: string) => boolean; now: number; task?: string },
+  o: { linkable: (taskId: string) => boolean; now: number; task?: string; unreadable: boolean },
 ): ProgressView {
   const same = new Map<string, Copy[]>()
   for (const { status, held } of bots) {
-    for (const item of held?.items ?? []) {
-      const platform = (held as HeldBot).platform
+    // 没读成过的没有平台，也没有事项。
+    if (held === undefined || held.platform === null) continue
+    const { platform } = held
+    for (const item of held.items) {
       const key = JSON.stringify([platform, item.id])
       const copies = same.get(key) ?? []
       copies.push({ bot: status, platform, item })
@@ -67,6 +69,7 @@ export function progressView(
   for (const e of entries.slice(PROGRESS_VIEW_MAX)) not_shown[kindOf(e)]++
   return {
     bots: bots.map((b) => b.status),
+    registrations_unreadable: o.unreadable,
     items: entries.slice(0, PROGRESS_VIEW_MAX),
     not_shown,
   }

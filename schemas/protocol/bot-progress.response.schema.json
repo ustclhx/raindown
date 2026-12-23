@@ -22,7 +22,11 @@
                 "type": "string"
               },
               "platform": {
-                "type": "string"
+                "description": "登记写坏、又从来没读成过时为 null",
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "last_success_at": {
                 "description": "最后一次完整读成的时间；null 是还没有读到过",
@@ -133,6 +137,10 @@
             "additionalProperties": false
           },
           "description": "登记了平台进度的 bot"
+        },
+        "registrations_unreadable": {
+          "type": "boolean",
+          "description": "放登记的文件夹读不了，不知道登记了哪些 bot"
         },
         "items": {
           "type": "array",
@@ -280,6 +288,7 @@
       },
       "required": [
         "bots",
+        "registrations_unreadable",
         "items",
         "not_shown"
       ],

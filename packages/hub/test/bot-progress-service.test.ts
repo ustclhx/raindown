@@ -1,9 +1,17 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PROGRESS_VIEW_MAX, type ProgressItem } from '@raindown/core'
-import { createBotProgressService } from '../src/bot-progress/service.ts'
+import { createBotProgressService, progressSources } from '../src/bot-progress/service.ts'
 import { gate } from './bot-archive-fixtures.ts'
 import {
   at,
@@ -198,6 +206,92 @@ describe('读一轮', () => {
   })
 })
 
+describe('登记写坏了', () => {
+  const invalid = { reason: 'registration_invalid' }
+
+  test('第一次就写坏：当场报登记有问题、还没有读到过；满半小时进日报；改好后照常读', async () => {
+    const w = world()
+    w.platform.brokenProgress = ['a']
+    const first = { id: 'a', name: 'a', platform: null, last_success_at: null, problem: invalid }
+    expect((await w.progress.view()).bots).toEqual([{ ...first, failing_since: null } as never])
+    await w.progress.readAll()
+    w.clock.now = T0 + 30 * MINUTE
+    await w.progress.readAll()
+    expect((await w.progress.view()).bots).toEqual([{ ...first, failing_since: at(T0) } as never])
+    const day = { from: T0, to: T0 + DAY, now: w.clock.now }
+    expect(await w.progress.alerts(day)).toMatchObject([{ bot: 'a', since: at(T0), until: null }])
+    // 重启后还记得从何时起。
+    expect((await w.restart().view()).bots[0]?.failing_since).toBe(at(T0))
+
+    w.platform.brokenProgress = []
+    w.platform.bots = [source('a')]
+    w.platform.behave.set('a', () => readOk([item('a1')]))
+    await w.progress.readAll()
+    const back = await w.progress.view()
+    expect(back.items.map((i) => i.id)).toEqual(['a1'])
+    expect(back.bots).toMatchObject([
+      { name: '名称 a', platform: PLATFORM, problem: null, failing_since: null },
+    ])
+  })
+
+  test('重启后写坏：状态文件还在就留着上一份，丢了就报还没有读到过', async () => {
+    const w = world('a')
+    await w.apply('a', [item('a1')])
+    w.platform.bots = []
+    w.platform.brokenProgress = ['a']
+    const kept = await w.restart().view()
+    expect(kept.items.map((i) => i.id)).toEqual(['a1'])
+    expect(kept.bots).toMatchObject([
+      { name: '名称 a', platform: PLATFORM, last_success_at: at(T0), problem: invalid },
+    ])
+    rmSync(w.statePath)
+    const lost = w.restart()
+    await lost.readAll()
+    expect(await lost.view()).toMatchObject({
+      items: [],
+      bots: [{ id: 'a', last_success_at: null, problem: invalid, failing_since: at(T0) }],
+    })
+  })
+
+  test('整个登记目录读不了：写明读不了，不凭空多出 bot；手里有的留着，恢复后照常', async () => {
+    const w = world()
+    w.platform.unreadable = true
+    await w.progress.readAll()
+    expect(await w.progress.view()).toMatchObject({ bots: [], registrations_unreadable: true })
+    await w.apply('a', [item('a1')])
+    await w.progress.readAll()
+    const kept = await w.progress.view()
+    expect([kept.items.length, kept.bots[0]?.problem as unknown]).toEqual([1, invalid])
+    w.platform.unreadable = false
+    w.platform.bots = [source('a')]
+    await w.progress.readAll()
+    const back = await w.progress.view()
+    expect([back.registrations_unreadable, back.bots[0]?.problem]).toEqual([false, null])
+  })
+
+  test('照真的登记目录：写了 progress 的才算，YAML 写坏也认得出；只存档的不算；目录读不了单独写明', () => {
+    const w = world()
+    const dir = join(w.dir, 'config', 'bots')
+    mkdirSync(dir, { recursive: true })
+    const write = (id: string, text: string) => writeFileSync(join(dir, `${id}.yaml`), text)
+    write('empty', 'id: empty\nname: 示例\nprogress: {}\n')
+    write('yaml', 'id: yaml\nname: 示例\nprogress:\n  open: [没写完\n')
+    write('archive', 'id: archive\nname: 示例\nroot: 相对路径\n')
+    write('nested', 'id: nested\nname: 示例\nother:\n  progress: 1\n')
+    const seen = progressSources(w.dir)
+    expect([seen.bots, seen.brokenProgress, seen.unreadable]).toEqual([
+      [],
+      ['empty', 'yaml'],
+      false,
+    ])
+    expect(seen.broken('archive')).toBe(true)
+    rmSync(dir, { recursive: true })
+    writeFileSync(dir, '占住')
+    const blocked = progressSources(w.dir)
+    expect([blocked.bots, blocked.brokenProgress, blocked.unreadable]).toEqual([[], [], true])
+  })
+})
+
 describe('状态文件', () => {
   test('重启后接着用上一份；先写临时文件再改名，不留下临时文件，只有本人能读', async () => {
     const w = world('a')
@@ -270,6 +364,7 @@ describe('给本人看的一份', () => {
   test('没有登记平台进度：都是空的', async () => {
     expect(await world().progress.view()).toEqual({
       bots: [],
+      registrations_unreadable: false,
       items: [],
       not_shown: { needs_owner: 0, open: 0, closed: 0 },
     })

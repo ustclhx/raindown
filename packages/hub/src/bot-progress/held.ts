@@ -53,8 +53,8 @@ const problem = z.union([
 ]) satisfies z.ZodType<ProgressProblem>
 const heldBot = z.strictObject({
   name: z.string(),
-  /** 这些事项是从哪个平台读来的。 */
-  platform: z.string(),
+  /** 这些事项是从哪个平台读来的；登记写坏、又从来没读成过时为 null。 */
+  platform: z.string().nullable(),
   last_success_at: time.nullable(),
   problem: problem.nullable(),
   failing_since: time.nullable(),
@@ -144,7 +144,7 @@ export function takeSnapshot(
 /** 这一轮没读成：上一份原样留着，只记原因和从何时起。 */
 export function takeProblem(
   old: HeldBot | undefined,
-  bot: { name: string; platform: string },
+  bot: { name: string; platform: string | null },
   problem: ProgressProblem,
   now: number,
 ): HeldBot {

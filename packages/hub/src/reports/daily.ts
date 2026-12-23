@@ -279,7 +279,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
       if (
         listed.ok &&
         listed.data.bots.every((b) => b.bot.root === undefined) &&
-        listed.data.invalid.every((b) => b.progress_only)
+        listed.data.invalid.every((b) => b.progress === 'only')
       )
         return undefined
       const alerts = listed.ok

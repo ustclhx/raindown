@@ -70,11 +70,19 @@ export function fakePlatform(...bots: ProgressSource[]) {
   const fake = {
     bots,
     broken: new Set<string>(),
+    /** 坏了、但看得出写了 `progress` 的。 */
+    brokenProgress: [] as string[],
+    unreadable: false,
     /** 按标识；没写的读出空的一份。 */
     behave: new Map<string, Behavior>(),
     calls: [] as string[],
     peak: 0,
-    sources: (): ProgressSources => ({ bots: [...fake.bots], broken: (id) => fake.broken.has(id) }),
+    sources: (): ProgressSources => ({
+      bots: [...fake.bots],
+      broken: (id) => fake.unreadable || fake.broken.has(id) || fake.brokenProgress.includes(id),
+      brokenProgress: fake.brokenProgress,
+      unreadable: fake.unreadable,
+    }),
     read: (async (config, o) => {
       const id = (config.open[0] as string).split('/').at(-1) as string
       fake.calls.push(id)

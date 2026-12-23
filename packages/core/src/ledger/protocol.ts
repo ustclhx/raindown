@@ -2252,7 +2252,10 @@ export const botProgressData = z
         z.object({
           id: z.string(),
           name: z.string(),
-          platform: z.string(),
+          platform: z
+            .string()
+            .nullable()
+            .meta({ description: '登记写坏、又从来没读成过时为 null' }),
           last_success_at: z
             .string()
             .nullable()
@@ -2276,6 +2279,9 @@ export const botProgressData = z
         }),
       )
       .meta({ description: '登记了平台进度的 bot' }),
+    registrations_unreadable: z
+      .boolean()
+      .meta({ description: '放登记的文件夹读不了，不知道登记了哪些 bot' }),
     items: z.array(
       z.object({
         id: z.string(),

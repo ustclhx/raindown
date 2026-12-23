@@ -28,19 +28,23 @@ export type ProgressProblem = ProgressFailure | { reason: 'registration_invalid'
 /** 一个登记了平台进度的 bot 读得怎么样。 */
 export interface ProgressSourceStatus {
   id: string
+  /** 登记写坏、又从来没读成过时，看不出名称，用标识代替。 */
   name: string
-  platform: string
+  /** 登记写坏、又从来没读成过时为 null。 */
+  platform: string | null
   /** 最后一次完整读成的时间；为 null 是"还没有读到过"，不能显示成没有活。 */
   last_success_at: string | null
   /** 最近一轮没读成的原因；读成了，或刚登记还没读过一轮，为 null。 */
   problem: ProgressProblem | null
-  /** 从什么时候起一直没读成；`problem` 为 null 时也为 null。 */
+  /** 从什么时候起一直没读成；`problem` 为 null 时也为 null。登记刚写坏、下一轮还没到时可能是 null。 */
   failing_since: string | null
 }
 
 export interface ProgressView {
   /** 登记了平台进度的 bot，按标识排；为空就是没有配置，看板与原来相同。 */
   bots: ProgressSourceStatus[]
+  /** 放登记的文件夹整个读不了：不知道登记了哪些 bot，`bots` 为空也不能显示成没有配置。 */
+  registrations_unreadable: boolean
   /** 按等本人的、其余没关的、关了的排；同一类里最近更新的在前。最多 `PROGRESS_VIEW_MAX` 条。 */
   items: ProgressEntry[]
   /** 超过上限、没有给出的条数。 */
@@ -55,7 +59,7 @@ export interface ProgressAlert {
   key: string
   bot: string
   name: string
-  platform: string
+  platform: string | null
   since: string
   /** 恢复的时间；还没恢复为 null。 */
   until: string | null

@@ -33,14 +33,18 @@ export interface ProgressSource {
 export interface ProgressSources {
   /** 登记了平台进度的 bot，按标识排。 */
   bots: ProgressSource[]
-  /** 登记文件坏了，看不出还要不要读：手里那份先留着。 */
+  /** 登记文件坏了：手里有一份的先留着。 */
   broken: (id: string) => boolean
+  /** 其中看得出写了 `progress` 的：从来没读过也算来源，只存档的不在里面。 */
+  brokenProgress: string[]
+  /** 整个登记目录读不了。 */
+  unreadable: boolean
 }
 
 /** 现读 `config/bots/`。目录读不了时，每一份都算坏了。 */
 export function progressSources(home: string): ProgressSources {
   const all = readBots(home)
-  if (!all.ok) return { bots: [], broken: () => true }
+  if (!all.ok) return { bots: [], broken: () => true, brokenProgress: [], unreadable: true }
   const broken = new Set(all.data.invalid.map((b) => b.id))
   return {
     // 待变基：core 的登记加上 `progress` 之后去掉这个类型补充。
@@ -48,6 +52,8 @@ export function progressSources(home: string): ProgressSources {
       bot.progress === undefined ? [] : [{ id: bot.id, name: bot.name, config: bot.progress }],
     ),
     broken: (id) => broken.has(id),
+    brokenProgress: all.data.invalid.flatMap((b) => (b.progress === undefined ? [] : [b.id])),
+    unreadable: false,
   }
 }
 
@@ -105,7 +111,7 @@ export function createBotProgressService(deps: BotProgressDeps): HubBotProgress 
   }
 
   async function failed(
-    bot: { id: string; name: string; platform: string },
+    bot: { id: string; name: string; platform: string | null },
     problem: ProgressProblem,
   ) {
     const held = await load()
@@ -132,7 +138,7 @@ export function createBotProgressService(deps: BotProgressDeps): HubBotProgress 
   }
 
   const rounds = createRounds(async () => {
-    const { bots, broken } = sources()
+    const { bots, broken, brokenProgress } = sources()
     const held = await load()
     const registered = new Set(bots.map((b) => b.id))
     for (const [id, old] of [...held]) {
@@ -141,6 +147,11 @@ export function createBotProgressService(deps: BotProgressDeps): HubBotProgress 
       else {
         held.delete(id)
         await save(held)
+      }
+    }
+    for (const id of brokenProgress) {
+      if (!held.has(id)) {
+        await failed({ id, name: id, platform: null }, { reason: 'registration_invalid' })
       }
     }
     const waiting = [...bots]
@@ -157,39 +168,56 @@ export function createBotProgressService(deps: BotProgressDeps): HubBotProgress 
     await Promise.all(Array.from({ length: READ_AT_ONCE }, reader))
   })
 
-  /** 现在登记着的，加上登记文件坏了、手里还有一份的。 */
-  async function shown(): Promise<ShownBot[]> {
+  /** 现在登记着的，加上登记文件坏了的：手里有一份，或看得出写了 `progress`。 */
+  async function shown(): Promise<{ bots: ShownBot[]; unreadable: boolean }> {
     const held = await load()
-    const { bots, broken } = sources()
-    const statusOf = (id: string, name: string, platform: string, h: HeldBot | undefined) => ({
-      id,
-      name,
-      platform,
-      last_success_at: h?.last_success_at ?? null,
-      problem: h?.problem ?? null,
-      failing_since: h?.failing_since ?? null,
-    })
+    const { bots, broken, brokenProgress, unreadable } = sources()
+    const statusOf = (
+      id: string,
+      name: string,
+      platform: string | null,
+      problem: ProgressProblem | null,
+    ): ShownBot => {
+      const h = held.get(id)
+      return {
+        status: {
+          id,
+          name,
+          platform,
+          last_success_at: h?.last_success_at ?? null,
+          problem,
+          failing_since: h?.failing_since ?? null,
+        },
+        held: h,
+      }
+    }
     const registered = new Set(bots.map((b) => b.id))
-    return [
-      ...bots.map(({ id, name, config }) => {
-        const h = held.get(id)
-        return { status: statusOf(id, name, config.platform, h), held: h }
-      }),
-      ...[...held].flatMap(([id, h]) =>
-        registered.has(id) || !broken(id)
-          ? []
-          : [{ status: statusOf(id, h.name, h.platform, h), held: h }],
-      ),
-    ].sort((a, b) => (a.status.id < b.status.id ? -1 : 1))
+    const invalid = new Set([...[...held.keys()].filter(broken), ...brokenProgress])
+    return {
+      bots: [
+        ...bots.map(({ id, name, config }) =>
+          statusOf(id, name, config.platform, held.get(id)?.problem ?? null),
+        ),
+        ...[...invalid].flatMap((id) => {
+          const h = held.get(id)
+          return registered.has(id)
+            ? []
+            : [statusOf(id, h?.name ?? id, h?.platform ?? null, { reason: 'registration_invalid' })]
+        }),
+      ].sort((a, b) => (a.status.id < b.status.id ? -1 : 1)),
+      unreadable,
+    }
   }
 
   return {
     rules: [{ id: 'progress:read', cron: '* * * * *', onFire: rounds.start }],
     readAll: rounds.start,
     applyProgress,
-    view: async (o = {}) =>
-      progressView(await shown(), { ...o, linkable: deps.linkable, now: now() }),
-    alerts: async (o) => progressAlerts(await shown(), o),
+    view: async (o = {}) => {
+      const { bots, unreadable } = await shown()
+      return progressView(bots, { ...o, linkable: deps.linkable, now: now(), unreadable })
+    },
+    alerts: async (o) => progressAlerts((await shown()).bots, o),
     async stop() {
       stopped.abort()
       await rounds.stop()
