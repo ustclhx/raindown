@@ -173,27 +173,28 @@ describe('任务操作与真实中枢', () => {
         t.stage,
       ]),
     ).toEqual([
+      [ids.stalled, 'stalled'],
       [ids.review, 'waiting-human-review'],
       [ids.answer, 'waiting-human-answer'],
       [ids.approval, 'waiting-human-approval'],
     ])
     const all = data(await client().listTasks())
     expect(all.tasks.map((t) => t.id)).toEqual([
+      ids.stalled,
       ids.review,
       ids.answer,
       ids.approval,
       ids.ended,
       ids.queued,
       ids.working,
-      ids.stalled,
     ])
     expect(all.tasks.find((t) => t.id === ids.ended)?.stage).toBeNull()
-    expect(data(await client().listTasks({ limit: 1 })).tasks[0]?.id).toBe(ids.review)
+    expect(data(await client().listTasks({ limit: 1 })).tasks[0]?.id).toBe(ids.stalled)
     expect(
       data(await client().listTasks({ stage: 'waiting-human-answer', limit: 1 })).tasks[0]?.id,
     ).toBe(ids.answer)
     const table = await runCli(['task', 'list', '--stage', 'waiting-human'], commands)
-    for (const text of ['阶段', '等人授权', '等人回答', '等人审阅'])
+    for (const text of ['阶段', '等人授权', '等人回答', '等人审阅', '受阻'])
       expect(table.stdout).toContain(text)
     const shown = await runCli(['task', 'show', ids.review], commands)
     expect(shown.stdout).toContain('阶段：等人审阅')
@@ -500,10 +501,8 @@ describe('任务操作与真实中枢', () => {
     if ('section' in shown || !('events' in shown)) throw new Error('默认 task_show 应返回完整详情')
     expect(shown.events[0]?.actor).toBe('test-agent')
     const mandate = {
-      created_by: 'supervisor',
-      origin: 'instruction',
-      wake_task: 'wake-1',
-      instruction_seq: 42,
+      created_by: 'user',
+      origin: 'user',
       policy_version: 'a1b2c3d4e5f6',
       matched_rules: [
         {
@@ -938,7 +937,7 @@ describe('HubClient 协议边界', () => {
     }
   })
 
-  test('status 有端点时使用协议响应，并显示定时规则错误与策略版本', async () => {
+  test('status 有端点时使用协议响应，并显示策略版本', async () => {
     await mkdir(raindownPaths(home).state, { recursive: true })
     await writeFile(raindownPaths(home).hubToken, randomUUID())
     const status = hubStatusData.parse({
@@ -948,7 +947,6 @@ describe('HubClient 协议边界', () => {
       pid: process.pid,
       started_at: new Date().toISOString(),
       runtime: 'bun',
-      schedules: { loaded: 1, errors: [{ rule_id: 'bad-rule', message: 'cron 不合法' }] },
       policies: { loaded: 1, errors: [], version: 'a1b2c3d4e5f6' },
       last_backup: null,
     })
@@ -961,7 +959,6 @@ describe('HubClient 协议边界', () => {
     })
     expect(data(await probe.status())).toEqual(status)
     const command = commands.find((c) => c.name === 'hub status')
-    expect(command?.human?.(status)).toContain('bad-rule cron 不合法')
     expect(command?.human?.(status)).toContain('a1b2c3d4e5f6')
   })
 
@@ -973,7 +970,6 @@ describe('HubClient 协议边界', () => {
       pid: process.pid,
       started_at: new Date().toISOString(),
       runtime: 'bun',
-      schedules: { loaded: 0, errors: [] },
       last_backup: null,
     }
     const command = commands.find((c) => c.name === 'hub status')
@@ -1067,13 +1063,12 @@ describe('HubClient 协议边界', () => {
     expect(status).toMatchObject({
       version: VERSION,
       pid: process.pid,
-      schedules: { errors: [] },
       last_backup: { path: latest },
     })
     expect(status.uptime).toBeGreaterThanOrEqual(0)
     expect(status.ledger_seq).toBeGreaterThan(0)
     const out = await runCli(['hub', 'status'], commands)
-    for (const field of ['版本', '运行时长', '账本序号', '定时规则错误', latest])
+    for (const field of ['版本', '运行时长', '账本序号', latest])
       expect(out.stdout).toContain(field)
     const rebuilt = await runCli(['hub', 'rebuild'], commands)
     expect(rebuilt.exitCode).toBe(0)

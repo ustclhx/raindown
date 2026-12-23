@@ -142,7 +142,7 @@ test('HTTP 强制派工 scope，不能改 actor、task id 或调用写操作；�
     expect(response.status).toBe(403)
     expect(await response.json()).toMatchObject({ error: { code: 'forbidden' } })
   }
-  for (const actor of ['user', 'another-worker', 'supervisor']) {
+  for (const actor of ['user', 'another-worker']) {
     const response = await app.request('/v1/binding', {
       headers: { ...headers, 'X-Raindown-Actor': actor },
     })

@@ -9,13 +9,11 @@ import {
   CODEX_EXEC_READ_SAFE_CONFIG_KEYS,
   canCreateRole,
   effectiveRoleKind,
-  findSupervisorRole,
   inferRoleKind,
   loadRoles,
   type Role,
   roleIsolationOf,
   roleSchema,
-  supervisorRoleProblem,
 } from '../src/roles.ts'
 import { jsonSchemas } from '../src/schema/index.ts'
 import { tempHome, writeText } from './helpers.ts'
@@ -353,7 +351,6 @@ describe('角色有效类别（D9）', () => {
 
   test('按执行器与权限推断类别', () => {
     expect(inferRoleKind(of('codex-orca'))).toBe('write')
-    expect(inferRoleKind(of('pr-merge'))).toBe('merge')
     expect(inferRoleKind(of('fake'))).toBe('write')
     expect(inferRoleKind(of('gpt-cli'))).toBe('write')
   })
@@ -462,104 +459,18 @@ describe('角色有效类别（D9）', () => {
     )
     expect(effectiveRoleKind(of('claude-sdk', undefined, 'read'))).toBe('write')
     expect(effectiveRoleKind(of('claude-sdk', readOnly, 'write'))).toBe('write')
-    expect(effectiveRoleKind(of('pr-merge', undefined, 'write'))).toBe('merge')
     expect(effectiveRoleKind(of('codex-exec', undefined, 'write'))).toBe('write')
-    expect(effectiveRoleKind(of('codex-exec', undefined, 'merge'))).toBe('merge')
-    expect(effectiveRoleKind(of('codex-orca', undefined, 'merge'))).toBe('merge')
-    expect(effectiveRoleKind(of('claude-sdk', undefined, 'supervisor'))).toBe('supervisor')
-    expect(effectiveRoleKind(of('claude-sdk', { allowedTools: ['Bash'] }, 'supervisor'))).toBe(
-      'supervisor',
-    )
   })
 
-  test('kind: supervisor 只能用于 claude-sdk；未知 kind 被拒绝', () => {
-    expect(
-      roleSchema.safeParse({
-        ...role,
-        name: 'supervisor',
-        executor: 'claude-sdk',
-        kind: 'supervisor',
-      }).success,
-    ).toBe(true)
-    for (const executor of ['codex-orca', 'codex-exec', 'pr-merge', 'fake']) {
-      expect(
-        roleSchema.safeParse({ ...role, name: 'supervisor', executor, kind: 'supervisor' }),
-      ).toMatchObject({
+  test('kind 只有 read 与 write，其他取值被拒绝', () => {
+    for (const kind of ['read', 'write']) {
+      expect(roleSchema.safeParse({ ...role, kind }).success).toBe(true)
+    }
+    for (const kind of ['admin', 'supervisor', 'merge']) {
+      expect(roleSchema.safeParse({ ...role, kind })).toMatchObject({
         success: false,
         error: { issues: [expect.objectContaining({ path: ['kind'] })] },
       })
     }
-    expect(roleSchema.safeParse({ ...role, kind: 'admin' }).success).toBe(false)
-  })
-
-  test('supervisor 为保留 actor：名字与 kind: supervisor 必须同时出现', async () => {
-    const sdk = { ...role, executor: 'claude-sdk' }
-    expect(roleSchema.safeParse({ ...sdk, name: 'supervisor', kind: 'supervisor' }).success).toBe(
-      true,
-    )
-    for (const bad of [
-      { ...sdk, name: 'supervisor' },
-      { ...sdk, name: 'supervisor', kind: 'read' },
-      { ...role, name: 'supervisor', kind: 'write' },
-      { ...sdk, name: 'Supervisor', kind: 'supervisor' },
-      { ...sdk, name: 'SUPERVISOR' },
-      { ...sdk, name: 'boss', kind: 'supervisor' },
-    ]) {
-      expect(roleSchema.safeParse(bad)).toMatchObject({
-        success: false,
-        error: { issues: [expect.objectContaining({ path: ['name'] })] },
-      })
-    }
-    expect(roleSchema.safeParse({ ...sdk, name: 'boss', kind: 'read' }).success).toBe(true)
-
-    const home = tempHome('raindown-roles-')
-    writeText(
-      join(home, 'config/roles/supervisor.yaml'),
-      stringify({ ...role, name: 'supervisor', executor: 'codex-orca' }),
-    )
-    const loaded = data(await loadRoles(home))
-    expect(loaded.roles).toEqual([])
-    expect(loaded.errors).toEqual([
-      expect.objectContaining({ file: 'config/roles/supervisor.yaml', field: 'name' }),
-    ])
-  })
-
-  test('findSupervisorRole：没有返回 null；唯一且只读返回该角色；多个或可写时报错', () => {
-    const supRead = { ...readOnly, read_scope: 'cwd' }
-    const sup = (name: string, permissions: Record<string, unknown> = supRead) =>
-      ({ ...of('claude-sdk', permissions, 'supervisor'), name }) as Role
-    expect(data(findSupervisorRole([of('codex-orca')]))).toBeNull()
-    expect(data(findSupervisorRole([of('codex-orca'), sup('supervisor')]))?.name).toBe('supervisor')
-    const r = findSupervisorRole([sup('supervisor'), sup('boss')])
-    expect(r).toMatchObject({ ok: false, error: { code: 'multiple_supervisor_roles' } })
-    expect(r.ok || r.error.message).toContain('supervisor、boss')
-    for (const permissions of [
-      { ...readOnly, allowedTools: ['Bash(git status)'] },
-      { ...readOnly, allowedTools: ['Edit'] },
-      { ...readOnly, writable_paths: ['docs/**'] },
-      { ...readOnly, setting_sources: ['project'] },
-      { setting_sources: [] },
-      // 只读但没有 read_scope（会话可以读 state/ 下的 token 文件）。
-      readOnly,
-      { ...supRead, setting_sources: undefined },
-    ]) {
-      expect(findSupervisorRole([sup('supervisor', permissions)])).toMatchObject({
-        ok: false,
-        error: { code: 'supervisor_role_not_read' },
-      })
-    }
-  })
-
-  test('supervisorRoleProblem：claude-sdk、推断为 read、setting_sources: []、read_scope: cwd', () => {
-    const supRead = { ...readOnly, read_scope: 'cwd' }
-    expect(supervisorRoleProblem(of('claude-sdk', supRead, 'supervisor'))).toBeUndefined()
-    expect(supervisorRoleProblem(of('codex-exec', {}, 'supervisor'))).toContain('claude-sdk')
-    expect(supervisorRoleProblem(of('claude-sdk', readOnly, 'supervisor'))).toContain('read_scope')
-    expect(
-      supervisorRoleProblem(of('claude-sdk', { ...supRead, read_scope: 'home' }, 'supervisor')),
-    ).toContain('read_scope')
-    expect(
-      supervisorRoleProblem(of('claude-sdk', { ...supRead, allowedTools: ['Bash'] }, 'supervisor')),
-    ).toContain('read')
   })
 })

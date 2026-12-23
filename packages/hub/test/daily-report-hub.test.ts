@@ -330,7 +330,7 @@ describe('夏令时那天的应有次数（D16"日期按中枢本地时区"）',
     roots.push(root)
     const ledger = await openLedger(join(root, 'ledger.db'))
     const clock = new FakeClock(long[0] - 1000)
-    const scheduler = await createScheduler({ ledger, clock, home: root })
+    const scheduler = createScheduler({ ledger, clock })
     const fired: number[] = []
     scheduler.setInternalRules('probe:', [
       { id: 'probe:dst', cron: probeCron(5), onFire: (p) => void fired.push(p.getTime()) },

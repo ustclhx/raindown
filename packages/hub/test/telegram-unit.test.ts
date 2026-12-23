@@ -109,29 +109,26 @@ describe('消息渲染', () => {
         { text: '忽略', callback_data: 'i:16:dismiss' },
       ],
     ])
-    const proposal = renderTelegramMessage(
-      { kind: 'item', item: item({ source: 'proposal', actions: ['accept', 'reject'] }) },
-      id,
-    )
-    expect(proposal.reply_markup.inline_keyboard[0]?.map((b) => b.text)).toEqual([
-      '接受',
-      '拒绝',
-      '忽略',
-    ])
     // 只能文字答复的条目：没有答复按钮，提示直接回复
     const question = renderTelegramMessage({ kind: 'item', item: item({ actions: ['reply'] }) }, id)
     expect(question.reply_markup.inline_keyboard).toEqual([
       [{ text: '忽略', callback_data: 'i:16:dismiss' }],
     ])
     expect(question.text).toContain('直接回复这条消息即可答复')
+    // 等批准的条目：写明文字回复等于不批准
+    const withReply = item({ actions: ['approve', 'deny', 'reply'] })
+    expect(renderTelegramMessage({ kind: 'item', item: withReply }, id).text).toContain(
+      '直接回复文字等于不批准',
+    )
     // 短 id 最长 11 位（base36 的安全整数）时也不超过 64 字节
     const longest = Number.MAX_SAFE_INTEGER.toString(36)
-    for (const a of ['approve', 'deny', 'accept', 'reject', 'dismiss'] as const) {
+    for (const a of ['approve', 'deny', 'dismiss'] as const) {
       const data = callbackData(longest, a)
       expect(Buffer.byteLength(data)).toBeLessThanOrEqual(CALLBACK_DATA_MAX)
       expect(parseCallbackData(data)).toEqual({ short_id: longest, action: a })
     }
-    expect(parseCallbackData('i:16:reply')).toBeNull()
+    for (const gone of ['reply', 'accept', 'reject'])
+      expect(parseCallbackData(`i:16:${gone}`)).toBeNull()
     expect(parseCallbackData('i:16:approve:x')).toBeNull()
     expect(parseCallbackData(`i:16:${'a'.repeat(80)}`)).toBeNull()
     expect(parseCallbackData(undefined)).toBeNull()
@@ -173,7 +170,7 @@ describe('消息渲染', () => {
     const msg: ChannelMessage = {
       kind: 'batch',
       items: [
-        item({ id: 'prop.a', short_id: 'a1', level: 'decide', actions: ['accept', 'reject'] }),
+        item({ id: 'prop.a', short_id: 'a1', level: 'decide', actions: ['approve', 'deny'] }),
         item({ id: 'sup.b', short_id: 'b2', level: 'decide', actions: ['reply'] }),
         item({
           id: 'sup.c',
@@ -192,8 +189,8 @@ describe('消息渲染', () => {
     expect(r.text).toContain('✅ 已忽略（来自 CLI）')
     expect(r.reply_markup.inline_keyboard).toEqual([
       [
-        { text: '#a1 接受', callback_data: 'i:a1:accept' },
-        { text: '#a1 拒绝', callback_data: 'i:a1:reject' },
+        { text: '#a1 批准', callback_data: 'i:a1:approve' },
+        { text: '#a1 驳回', callback_data: 'i:a1:deny' },
         { text: '#a1 忽略', callback_data: 'i:a1:dismiss' },
       ],
       [{ text: '#b2 忽略', callback_data: 'i:b2:dismiss' }],

@@ -482,7 +482,6 @@ export function createApplier(db: Database): Applier {
           ...(p.tail ? { tail: p.tail } : {}),
           ...(p.session ? { session: p.session } : {}),
           ...(p.prior_reason ? { prior_reason: p.prior_reason } : {}),
-          ...(p.request ? { request: p.request } : {}),
           ...(p.diff_stat ? { diff_stat: p.diff_stat } : {}),
         }
         // 交付任务的提问、报卡住：领取暂停计时（托管任务没有领取，语句不影响任何行）。
@@ -617,19 +616,6 @@ export function createApplier(db: Database): Applier {
         )
         return
       }
-      case 'schedule.fired':
-        stmt(
-          `INSERT INTO schedule_fires (rule_id, planned_at, workspace, fired_at, missed, seq)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-        ).run(
-          e.payload.rule_id,
-          e.payload.planned_at,
-          e.workspace ?? null,
-          e.ts,
-          e.payload.missed ? 1 : 0,
-          e.seq,
-        )
-        return
       case 'inbox.item_created': {
         const p = e.payload
         stmt(
@@ -928,11 +914,9 @@ export function createApplier(db: Database): Applier {
       case 'hub.resumed':
       case 'hub.backup_done':
       case 'hub.rebuilt':
-      case 'user.instruction':
-      case 'decision.review_due':
       case 'channel.rebound':
       case 'channel.unlinked':
-        // 中枢运维事件与用户指令不影响这些投影（租约顺延属于软状态，由调用方直接更新 expires_at）。
+        // 中枢运维事件不影响这些投影（租约顺延属于软状态，由调用方直接更新 expires_at）。
         return
       default:
         // 账本可能来自更新的版本；未知事件不影响当前版本的投影。

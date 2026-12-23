@@ -22,12 +22,6 @@ import { probeRunSummary } from './probe.ts'
  */
 export const ISOLATION_UNAVAILABLE = 'isolation_unavailable'
 
-/**
- * 按设计不施加凭证隔离的沙箱设置：节点内执行（pr-merge）。`preferred` 不对它标注“未隔离”，
- * `required` 在角色加载时即被拒绝（`requiredIsolationUnsupported`）。
- */
-export const ISOLATION_NOT_APPLICABLE_SETTINGS: readonly SandboxSetting[] = ['in-node']
-
 /** 任务对应的隔离要求与沙箱设置。 */
 export interface RoleIsolationTarget {
   role: string

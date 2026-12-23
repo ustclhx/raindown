@@ -59,8 +59,7 @@ export interface HubClientOptions {
   /** 写入 `X-Raindown-Actor`。user token 可以借此降级；绑定 token 必须与绑定身份一致。 */
   actor: string
   /**
-   * 显式的中枢 token。缺省时依次取 `RAINDOWN_LEASE_TOKEN_FILE`（worker 派工）、`RAINDOWN_HUB_TOKEN_FILE` 指向的文件（supervisor 唤醒的
-   * MCP 进程，见 add-m1-supervisor D6）、`RAINDOWN_HUB_TOKEN`（例如签发给某个 AI 的绑定 token），
+   * 显式的中枢 token。缺省时依次取 `RAINDOWN_LEASE_TOKEN_FILE`（worker 派工）、`RAINDOWN_HUB_TOKEN_FILE` 指向的文件、`RAINDOWN_HUB_TOKEN`（例如签发给某个 AI 的绑定 token），
    * 最后取 `state/hub.token`（user token）。角色会话不用这一串，见 `binding`。
    */
   token?: string
@@ -79,7 +78,6 @@ export interface HubClientOptions {
 
 export type HubStatus = HealthData & {
   pid: number | null
-  schedules: HubStatusData['schedules']
   last_backup: HubStatusData['last_backup']
   secrets?: HubStatusData['secrets']
   wake_secrets?: HubStatusData['wake_secrets']
@@ -101,8 +99,8 @@ type ResponseData<N extends JsonEndpoint> = z.infer<(typeof ENDPOINTS)[N]['respo
 /** 进程以绑定 token 访问中枢时设置的环境变量（design D9）。 */
 export const HUB_TOKEN_ENV = 'RAINDOWN_HUB_TOKEN'
 /**
- * 进程从文件读取中枢 token 时设置的环境变量（add-m1-supervisor D6；优先于 `RAINDOWN_HUB_TOKEN`）：
- * 节点把唤醒绑定 token 写进 `state/wake/<task>.token`，只把路径交给 MCP 进程，token 本身不进 argv 与 env。
+ * 进程从文件读取中枢 token 时设置的环境变量（优先于 `RAINDOWN_HUB_TOKEN`）：
+ * 只把路径交给 MCP 进程，token 本身不进 argv 与 env。
  */
 export const HUB_TOKEN_FILE_ENV = 'RAINDOWN_HUB_TOKEN_FILE'
 /** worker 派工凭证的文件路径；优先于通用中枢凭证，读取失败时不降级。 */
@@ -493,7 +491,6 @@ export class HubClient {
       return ok({
         ...health.data,
         pid,
-        schedules: { loaded: 0, errors: [] },
         last_backup: latest ?? null,
       })
     } catch {

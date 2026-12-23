@@ -86,7 +86,7 @@ describe('纯函数', () => {
       id: 'sup.1',
       short_id: '1',
       level: 'interrupt',
-      source: 'supervisor',
+      source: 'task',
       source_ref: 'x',
       reason: null,
       workspace: null,
@@ -423,7 +423,7 @@ describe('日报（取代每日摘要）', () => {
     // 新版 26 日 10:00 启动：补算 25 日的日报。
     r.clock.time = local(26, 10)
     const { createScheduler, startInbox } = await import('../src/index.ts')
-    const scheduler = await createScheduler({ ledger: r.ledger, clock: r.clock, home: r.home })
+    const scheduler = createScheduler({ ledger: r.ledger, clock: r.clock })
     const channel = new MemoryChannel()
     const inbox = await startInbox({
       ledger: r.ledger,
@@ -456,7 +456,7 @@ describe('日报（取代每日摘要）', () => {
     /** 中枢停到 at 才重启：用同一个账本重新起一套。 */
     const restart = async (at: number) => {
       r.clock.time = at
-      const scheduler = await createScheduler({ ledger: r.ledger, clock: r.clock, home: r.home })
+      const scheduler = createScheduler({ ledger: r.ledger, clock: r.clock })
       const channel = new MemoryChannel()
       const inbox = await startInbox({
         ledger: r.ledger,
@@ -492,15 +492,10 @@ describe('日报（取代每日摘要）', () => {
 })
 
 describe('重试通知的推送与日报', () => {
-  const retryBody = (initiator: string) =>
-    `重试派工：已排队，等待下一次派工。\n发起者：${initiator}\n上次结局：failed\n理由：修复权限后重试`
+  const retryBody =
+    '重试派工：已排队，等待下一次派工。\n发起者：user\n上次结局：failed\n理由：修复权限后重试'
 
-  function retryItem(
-    ledger: LedgerStore,
-    id: string,
-    initiator: 'user' | 'supervisor',
-    config = must(parseInboxConfig({})),
-  ) {
+  function retryItem(ledger: LedgerStore, id: string, config = must(parseInboxConfig({}))) {
     must(
       ledger.append(
         {
@@ -510,14 +505,14 @@ describe('重试通知的推送与日报', () => {
             item_id: id,
             source: 'task_retry',
             source_ref: id,
-            reason: initiator,
+            reason: 'user',
             level: resolveInboxLevel(config, {
               source: 'task_retry',
               workspace: WS,
-              reason: initiator,
+              reason: 'user',
             }),
             title: `任务重新排队 ${id}`,
-            body: retryBody(initiator),
+            body: retryBody,
           },
         },
         { actor: 'hub' },
@@ -525,28 +520,25 @@ describe('重试通知的推送与日报', () => {
     )
   }
 
-  test('user 不立即推送，日报条目包含重试全文并关闭；supervisor 立即推送且不被日报消费', async () => {
+  test('默认不立即推送，日报条目包含重试全文并关闭', async () => {
     const r = await rig(local(26, 10))
     mkdirSync(join(r.home, 'config'), { recursive: true })
     writeFileSync(join(r.home, 'config', 'inbox.yaml'), 'quiet_hours: false\n')
     await r.inbox.reloadConfig()
-    retryItem(r.ledger, 'retry.user', 'user')
-    retryItem(r.ledger, 'retry.supervisor', 'supervisor')
+    retryItem(r.ledger, 'retry.user')
     await r.settle()
     await r.inbox.pusher.tick()
-    expect(r.channel.sentIds()).toEqual([['retry.supervisor']])
+    expect(r.channel.sentIds()).toEqual([])
 
     await r.clock.advance(local(27, 8, 30) - r.clock.now())
     await r.settle()
     const digest = r.ledger.getInboxItem('rpt.2026-10-26') as InboxItemView
     expect(digest.body).toContain('任务重新排队 retry.user')
-    expect(digest.body).toContain(retryBody('user'))
-    expect(digest.body).not.toContain('任务重新排队 retry.supervisor')
+    expect(digest.body).toContain(retryBody)
     expect(r.ledger.getInboxItem('retry.user')?.closed?.reason).toBe('digested')
-    expect(r.ledger.getInboxItem('retry.supervisor')?.state).toBe('open')
     await r.inbox.pusher.fireReport()
     expect(r.ledger.getInboxItem('rpt.2026-10-26')?.body).toBe(digest.body)
-    expect(r.channel.sentIds()).toEqual([['retry.supervisor'], ['rpt.2026-10-26']])
+    expect(r.channel.sentIds()).toEqual([['rpt.2026-10-26']])
     expect(
       r.ledger
         .eventsAfter(0)
@@ -554,25 +546,22 @@ describe('重试通知的推送与日报', () => {
     ).toHaveLength(1)
   })
 
-  test('分级覆盖可互换重试发起者的推送节奏', async () => {
+  test('分级覆盖可以把某个项目的重试通知改成立即推送，立即推送的不被日报消费', async () => {
     const r = await rig(local(26, 10))
     const config = must(
       parseInboxConfig({
-        levels: [
-          { source: 'task_retry', reason: 'user', level: 'interrupt' },
-          { source: 'task_retry', reason: 'supervisor', workspace: WS, level: 'digest' },
-        ],
+        levels: [{ source: 'task_retry', reason: 'user', workspace: WS, level: 'interrupt' }],
       }),
     )
-    retryItem(r.ledger, 'retry.promoted', 'user', config)
-    retryItem(r.ledger, 'retry.demoted', 'supervisor', config)
+    retryItem(r.ledger, 'retry.promoted', config)
+    retryItem(r.ledger, 'retry.demoted')
     await r.settle()
     await r.inbox.pusher.tick()
     expect(r.channel.sentIds()).toEqual([['retry.promoted']])
     await r.inbox.pusher.fireReport()
     const digest = r.ledger.getInboxItem('rpt.2026-10-25') as InboxItemView
     expect(digest.body).toContain('任务重新排队 retry.demoted')
-    expect(digest.body).toContain(retryBody('supervisor'))
+    expect(digest.body).toContain(retryBody)
     expect(r.ledger.getInboxItem('retry.demoted')?.closed?.reason).toBe('digested')
     expect(r.ledger.getInboxItem('retry.promoted')?.state).toBe('open')
   })
@@ -606,7 +595,7 @@ describe('静默时段覆盖所有推送', () => {
       id: 'sup.q',
       short_id: '1',
       level: 'decide' as const,
-      source: 'supervisor' as const,
+      source: 'task' as const,
       source_ref: 'q',
       reason: null,
       workspace: null,
@@ -640,7 +629,7 @@ describe('补发日报按计划时刻', () => {
 
     r.clock.time = local(27, 0, 10)
     const { createScheduler, startInbox } = await import('../src/index.ts')
-    const scheduler = await createScheduler({ ledger: r.ledger, clock: r.clock, home: r.home })
+    const scheduler = createScheduler({ ledger: r.ledger, clock: r.clock })
     const channel = new MemoryChannel()
     const inbox = await startInbox({
       ledger: r.ledger,
@@ -688,7 +677,7 @@ describe('可重建', () => {
     await r.inbox.pusher.tick()
     must(
       r.ledger.append(
-        { type: 'inbox.item_closed', payload: { item_id: 'sup.b2', reason: 'answered' } },
+        { type: 'inbox.item_closed', payload: { item_id: 'sup.b2', reason: 'acted' } },
         { actor: 'hub' },
       ),
     )
@@ -727,7 +716,7 @@ describe('推送记录（直接写事件）', () => {
     )
     must(
       r.ledger.append(
-        { type: 'inbox.item_closed', payload: { item_id: 'sup.a', reason: 'answered' } },
+        { type: 'inbox.item_closed', payload: { item_id: 'sup.a', reason: 'acted' } },
         { actor: 'hub' },
       ),
     )

@@ -164,7 +164,7 @@ export interface AppendOptions {
   actor: string
   /**
    * 逐条覆盖操作者（与 drafts 按下标对应，缺省项用 `actor`）。只供中枢内部在同一事务里写入不同身份的
-   * 事件（例如用户批准合并与 hub 建 merger，D10）；草稿自身的 `actor` 字段始终被忽略。每条事件仍按
+   * 事件；草稿自身的 `actor` 字段始终被忽略。每条事件仍按
    * 写入身份白名单（`EVENT_ACTORS`）校验。给出时长度必须等于 drafts，否则整体不写（`invalid_arguments`）。
    */
   actors?: readonly (string | undefined)[]
@@ -308,9 +308,8 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
     limit?: number,
     afterSeq?: number,
   ): LedgerEvent[]
-  hasScheduleFire(ruleId: string, plannedAt: string): boolean
   /**
-   * 某类型中载荷字段 `key`（顶层）等于 `value` 的事件，按 seq 升序（任务提案、决策回看去重等按载荷查找）。
+   * 某类型中载荷字段 `key`（顶层）等于 `value` 的事件，按 seq 升序（收件箱启动补建条目时按载荷查找）。
    */
   eventsByPayload(type: EventType, key: string, value: string): LedgerEvent[]
 
@@ -1102,7 +1101,6 @@ function rowToTask(r: TaskRow): TaskView {
         : { lease_id: r.lease_id, node_id: r.lease_node_id, expires_at: r.lease_expires_at },
     result: r.result_json === null ? null : JSON.parse(r.result_json),
     created_by: r.created_by,
-    origin: null,
     ...(r.mandate_json ? { mandate: JSON.parse(r.mandate_json) } : {}),
     branch: r.branch ?? null,
     worktree: r.worktree ?? null,
@@ -1138,13 +1136,10 @@ const safeJson = (text: string): unknown => {
 
 /**
  * 新事件的写入身份白名单（store 层兜底；路由层另有 user-only 等检查）：
- * - 用户的决定（指令、回复）只接受 user；
- * - 中枢内部的事件（定时触发、决策回看等）只接受 hub。
+ * - 用户的决定（回复）只接受 user；
+ * - 中枢内部的事件（策略变化、PR 事件等）只接受 hub。
  */
 const EVENT_ACTORS: Partial<Record<LedgerEventDraft['type'], readonly string[]>> = {
-  'user.instruction': ['user'],
-  'schedule.fired': ['hub'],
-  'decision.review_due': ['hub'],
   'policy.changed': ['hub'],
   'task.policy_changed': ['hub'],
   'task.reply_fetched': ['hub'],
@@ -1264,8 +1259,6 @@ const NODE_BLOCKED_FIELDS = [
   'tail',
   'request_id',
   'approval_fingerprint',
-  'decision_id',
-  'request',
   'diff_stat',
 ] as const
 
@@ -1799,15 +1792,6 @@ function createStore(
         if (expiredBlock) return answered()
         if (draft.payload.kind !== 'text') return invalidEvent('交付任务只接受文字回复')
         const p = draft.payload
-        // 本人渠道（cli、web、telegram）照常记录；只拒绝代答专用的字段。
-        if (
-          p.via === 'supervisor' ||
-          p.matched_rules !== undefined ||
-          p.policy_version !== undefined ||
-          p.reason !== undefined
-        ) {
-          return invalidEvent('交付任务的回复只能由使用者本人写，不能带代答字段')
-        }
         if (get('SELECT 1 FROM replies WHERE id = ?', p.reply_id)) {
           return invalidEvent(`回复 ${p.reply_id} 已存在`)
         }
@@ -1860,12 +1844,7 @@ function createStore(
           return noLease(status, draft.type, '交付任务只能在失败后手动重试')
         }
         if (trial) return noLease(status, draft.type, '试单不能重试，要再试请重跑试单')
-        if (
-          p.pr_event_seq !== undefined ||
-          p.pr_sourced !== undefined ||
-          p.policy_version !== undefined ||
-          (p.requested_by !== undefined && p.requested_by !== 'user')
-        ) {
+        if (p.pr_event_seq !== undefined || p.policy_version !== undefined) {
           return invalidEvent('交付任务的重试不能带托管任务的字段')
         }
         return ok(null)
@@ -2687,16 +2666,6 @@ function createStore(
         return normalizePrUrl(draft.payload.pr) === draft.payload.pr
           ? ok(null)
           : invalidEvent('PR 链接必须是规范化形式')
-      case 'schedule.fired': {
-        const dup = get(
-          'SELECT 1 FROM schedule_fires WHERE rule_id = ? AND planned_at = ?',
-          draft.payload.rule_id,
-          draft.payload.planned_at,
-        )
-        return dup
-          ? fail('failure', 'duplicate_fire', `规则 ${draft.payload.rule_id} 在该计划时间已触发`)
-          : ok(null)
-      }
       default:
         return ok(null)
     }
@@ -3185,13 +3154,6 @@ function createStore(
         afterSeq,
         limit,
       ).map(rowToEvent)
-    },
-    hasScheduleFire(ruleId, plannedAt) {
-      return !!get(
-        'SELECT 1 FROM schedule_fires WHERE rule_id = ? AND planned_at = ?',
-        ruleId,
-        plannedAt,
-      )
     },
     eventsByPayload(type, key, value) {
       if (!/^[a-z_]+$/.test(key)) return []

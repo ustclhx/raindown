@@ -51,8 +51,6 @@ const REASON_LABEL: Readonly<Record<InboxCloseReason, string>> = {
   proposal_accepted: '已处理（提案已接受）',
   proposal_rejected: '已处理（提案已拒绝）',
   proposal_removed: '已处理（提案已不存在）',
-  answered: '已处理（已答复）',
-  expired: '已过期（7 天未答复）',
   dismissed: '已忽略',
   acted: '已处理',
   digested: '已写入日报',

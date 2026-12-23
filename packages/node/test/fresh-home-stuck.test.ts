@@ -25,7 +25,7 @@ import { type RunningNode, startNode } from '../src/index.ts'
 
 /**
  * 新目录里没有主管（remove-supervisor 1）：`raindown init` 之后直接起真实的中枢与节点，
- * 项目登记了仓库、没有写 `supervisor` 段，worker 上报提问后停下，条目直接给本人，没有委托、没有唤醒任务；
+ * 项目登记了仓库、没有写 `supervisor` 段，worker 上报提问后停下，条目直接给本人，没有别的任务；
  * 推送马上到手机，在手机上回复后任务继续做完（remove-supervisor 8 的"卡住 → 推送 → 回复 → 继续"）。
  */
 
@@ -150,7 +150,7 @@ async function until<T>(read: () => Promise<T>, pred: (v: T) => boolean, what: s
   }
 }
 
-test('worker 提问卡住：条目直接给本人，没有委托、没有唤醒任务；本人回复后完成', async () => {
+test('worker 提问卡住：条目直接给本人，没有别的任务；本人回复后完成', async () => {
   const show = (id: string) =>
     api<{ task: TaskView; events: LedgerEvent[] }>('GET', `/v1/tasks/${id}`)
   const { task } = await api<{ task: TaskView }>('POST', '/v1/tasks', {

@@ -26,7 +26,7 @@ test('PR索引覆盖合同与历史终态产物，重试、重放与旧库初始
   for (const [id, inputs] of [
     ['developer', undefined],
     ['reviewer', { review: { pr: PR } }],
-    ['merger', { pr: PR }],
+    ['fixer', { pr: PR }],
   ] as const) {
     must(
       store.append(
@@ -70,7 +70,7 @@ test('PR索引覆盖合同与历史终态产物，重试、重放与旧库初始
   must(store.append(drafts('developer')['task.done'], sys))
   const ids = () =>
     store.tasksForPr(WS, 'https://WWW.GitHub.com:443/Acme/Repo/pull/31', 10).map((task) => task.id)
-  expect(ids()).toEqual(['merger', 'reviewer', 'developer'])
+  expect(ids()).toEqual(['fixer', 'reviewer', 'developer'])
   expect(store.taskPrs('developer')).toEqual([PR])
   const summaries = store
     .tasksForPr(WS, PR)
@@ -85,7 +85,7 @@ test('PR索引覆盖合同与历史终态产物，重试、重放与旧库初始
   const before = store.snapshot().task_prs
   must(store.rebuild())
   expect(store.snapshot().task_prs).toEqual(before)
-  expect(ids()).toEqual(['merger', 'reviewer', 'developer'])
+  expect(ids()).toEqual(['fixer', 'reviewer', 'developer'])
   store.close()
   const db = await openDatabase(env.path)
   db.exec('DROP TABLE task_prs')
@@ -94,7 +94,7 @@ test('PR索引覆盖合同与历史终态产物，重试、重放与旧库初始
   cleanups.push(() => upgraded.close())
   expect(upgraded.snapshot().task_prs).toEqual(before)
   expect(upgraded.tasksForPr(WS, PR).map((task) => task.id)).toEqual([
-    'merger',
+    'fixer',
     'reviewer',
     'developer',
   ])

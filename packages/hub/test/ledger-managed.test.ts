@@ -249,23 +249,6 @@ describe('回复的取件时间与送达', () => {
   })
 })
 
-describe('只能由中枢写的事件', () => {
-  test('决策到期提醒只接受中枢写，不影响任务投影', async () => {
-    const { store } = await setup()
-    const e: EventInput = {
-      type: 'decision.review_due',
-      payload: { path: 'decisions/2026-10-26-x.md', review_date: '2026-10-26' },
-    }
-    for (const actor of ['user', 'claude', 'node:n1']) {
-      expect([actor, code(store.append(e, { actor }))]).toEqual([actor, 'actor_mismatch'])
-    }
-    const before = store.snapshot({ includeSoft: false })
-    must(store.append(e, sys))
-    expect(store.snapshot({ includeSoft: false })).toEqual(before)
-    expectRebuildStable(store)
-  })
-})
-
 describe('旧库补列', () => {
   test.each([true, false])('旧库补列并写入（原有 resume_json：%s）', async (resume) => {
     const dir = mkdtempSync(join(tmpdir(), 'raindown-ledger-columns-'))

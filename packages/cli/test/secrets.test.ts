@@ -183,7 +183,7 @@ test.each(['RAINDOWN_ACTOR', 'FLOW_ACTOR'] as const)(
       const otherVariable = actorVariable === 'RAINDOWN_ACTOR' ? 'FLOW_ACTOR' : 'RAINDOWN_ACTOR'
       if (otherActor === undefined) delete process.env[otherVariable]
       else process.env[otherVariable] = otherActor
-      for (const value of ['supervisor', '', ' user', 'user ']) {
+      for (const value of ['codex', '', ' user', 'user ']) {
         process.env[actorVariable] = value
         const result = await command?.run({
           args: ['telegram/bot-token'],

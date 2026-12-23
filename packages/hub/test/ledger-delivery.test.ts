@@ -586,7 +586,7 @@ describe('冒名与不合法的写入整批回滚', () => {
     const { store } = await ledger()
     const d = claimed(store)
     must(store.append(d['task.blocked:question'], user))
-    expectRejected(store, 't_d', () => store.append(d['task.replied'], { actor: 'supervisor' }))
+    expectRejected(store, 't_d', () => store.append(d['task.replied'], { actor: 'codex' }))
     expectRejected(store, 't_d', () =>
       store.append({ ...d['task.replied'], payload: { reply_id: 'r-x', kind: 'approve' } }, user),
     )
@@ -687,7 +687,7 @@ describe('完整流程的投影', () => {
     expectRejected(store, 't_d', () =>
       store.append({ ...d['task.requeued'], payload: { reason: 'lease_expired' } }, user),
     )
-    expectRejected(store, 't_d', () => store.append(d['task.requeued'], { actor: 'supervisor' }))
+    expectRejected(store, 't_d', () => store.append(d['task.requeued'], { actor: 'codex' }))
     must(store.append(d['task.requeued'], user))
     expect(store.getTask('t_d')).toMatchObject({ status: 'queued', finished_at: null, claim: null })
     // 旧编号不能再领，新编号可以。
@@ -931,7 +931,7 @@ describe('验收修正', () => {
     expect(store.snapshot()).toEqual(before)
   }
 
-  test('本人经 cli、web、telegram 回复：同批送达、渠道保留、重建一致；冒用主管渠道整批回滚', async () => {
+  test('本人经 cli、web、telegram 回复：同批送达、渠道保留、重建一致；渠道不认识、作者不是本人都整批回滚', async () => {
     const { store } = await ledger()
     for (const [i, via] of (['cli', 'web', 'telegram'] as const).entries()) {
       const id = `t_${via}`
@@ -955,20 +955,23 @@ describe('验收修正', () => {
     must(store.rebuild())
     expect(store.snapshot({ includeSoft: false })).toEqual(before)
 
-    const d = claimed(store, 't_sup', 9)
+    const d = claimed(store, 't_forged', 9)
     must(store.append(d['task.blocked:question'], user))
-    const sup = {
+    const forged = {
       ...d['task.replied'],
-      payload: { ...d['task.replied'].payload, via: 'supervisor' },
+      payload: { ...d['task.replied'].payload, via: 'mcp' },
     }
-    for (const actor of ['user', 'supervisor']) {
-      expectUntouched(
-        store,
-        () => store.appendMany([sup as EventInput, d['task.unblocked']], { actor }),
-        actor === 'user' ? 'invalid_event' : 'actor_mismatch',
-      )
-    }
-    expect(store.getTask('t_sup')?.status).toBe('blocked')
+    expectUntouched(
+      store,
+      () => store.appendMany([forged as EventInput, d['task.unblocked']], { actor: 'user' }),
+      'invalid_event',
+    )
+    expectUntouched(
+      store,
+      () => store.appendMany([d['task.replied'], d['task.unblocked']], { actor: 'codex' }),
+      'actor_mismatch',
+    )
+    expect(store.getTask('t_forged')?.status).toBe('blocked')
   })
 
   test('领取失效后不能退回、检查、回复（不能留下无人持有的进行中、验收中、卡住），正常取消仍可用', async () => {

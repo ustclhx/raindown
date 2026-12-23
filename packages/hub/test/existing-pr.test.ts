@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 import { join } from 'node:path'
-import { type CreateTaskRequest, defaultSupervisorConfig, fail, ok } from '@raindown/core'
+import { type CreateTaskRequest, fail, ok } from '@raindown/core'
 import { createInboxReactor } from '../src/inbox/reactor.ts'
 import {
   createExistingPrReactor,
@@ -47,7 +47,7 @@ async function setup(
         type: 'task.created',
         task_id: 'dev',
         workspace: WS,
-        payload: { contract: task, origin: 'instruction' },
+        payload: { contract: task },
       },
       { actor: 'user' },
     ),
@@ -62,12 +62,10 @@ async function setup(
         name,
         executor: task.executor,
         creatable_by: ['*'],
-        ...(name === 'supervisor' ? { kind: 'supervisor' as const } : {}),
       }),
     workspaces: async () => ({
       ref: WS,
       repos: [repo],
-      supervisor: { ...defaultSupervisorConfig(), reviewer_roles: ['pr-reviewer'] },
     }),
     query,
     clock,
@@ -211,12 +209,9 @@ test('查询失败保留 blocked，缺失分支和无关卡住不查询', async 
 })
 
 test.each([
-  { executor: 'pr-merge', role: 'merger' },
-  { role: 'supervisor' },
   { role: 'pr-reviewer', executor: 'claude-sdk' },
   { inputs: { review: { pr: PR } } },
-  { inputs: { merge: { pr: PR, review_task: 'review', branch: BRANCH } } },
-] as Partial<CreateTaskRequest>[])('审查或合并任务不自动完成：%j', async (over) => {
+] as Partial<CreateTaskRequest>[])('审查任务不自动完成：%j', async (over) => {
   let calls = 0
   const s = await setup(async () => {
     calls++
@@ -402,7 +397,7 @@ test('查询最多并发两个，延迟重试释放槽供排队任务查询', as
           type: 'task.created',
           task_id: id,
           workspace: WS,
-          payload: { contract: s.task, origin: 'instruction' },
+          payload: { contract: s.task },
         },
         { actor: 'user' },
       ),

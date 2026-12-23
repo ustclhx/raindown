@@ -9,14 +9,7 @@ import { formatZodIssues, type ValidationIssue } from '../validation-issue.ts'
 import { hasLegacyPolicyAction, normalizePolicyAction } from './actions.ts'
 import { policyVersion } from './version.ts'
 
-/** `supervisor`：委托给本 workspace 的 supervisor 判断（D15）；节点对它不放行，按卡住上报。 */
-export const policyLevelSchema = z.enum([
-  'notify',
-  'draft-approve',
-  'supervisor',
-  'auto-report',
-  'auto',
-])
+export const policyLevelSchema = z.enum(['notify', 'draft-approve', 'auto-report', 'auto'])
 export type PolicyLevel = z.infer<typeof policyLevelSchema>
 
 export const policyRuleSchema = z

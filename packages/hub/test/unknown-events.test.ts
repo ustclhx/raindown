@@ -82,11 +82,6 @@ test('未知事件可读取且不改变任何投影，重建继续处理后续�
           },
         },
         {
-          type: 'schedule.fired',
-          workspace: WS,
-          payload: { rule_id: 'daily', planned_at: '2026-10-24T00:00:00.000Z' },
-        },
-        {
           type: 'inbox.item_created',
           task_id: 't1',
           workspace: WS,
@@ -104,7 +99,7 @@ test('未知事件可读取且不改变任何投影，重建继续处理后续�
           payload: { channel: 'test', item_ids: ['blk.4'], ref: 'message1' },
         },
       ],
-      { actor: 'hub', actors: [undefined, 'user', undefined, undefined, undefined, undefined] },
+      { actor: 'hub', actors: [undefined, 'user', undefined, undefined, undefined] },
     ),
   )
   const unknownSeq = store.seq() + 1

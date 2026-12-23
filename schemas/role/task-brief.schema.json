@@ -34,7 +34,6 @@
             "waiting-human-reassign",
             "waiting-human-approval",
             "waiting-human-answer",
-            "waiting-supervisor",
             "waiting-human-review",
             "stalled",
             "unclaimed",

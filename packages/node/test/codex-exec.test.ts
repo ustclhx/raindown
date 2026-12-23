@@ -162,25 +162,11 @@ const say = (text: string) =>
   `${JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text } })}\n`
 
 describe('codex-exec 无头执行器', () => {
-  test('首次派工保留 core 的用户原文与 supervisor 补充模板', async () => {
+  test('首次派工带上 core 的任务目标模板', async () => {
     const s = setup()
-    s.contract.origin_instruction = { seq: 12, text: '用户原话：检查文档' }
     await collect(s.run())
     expect(s.report().args.at(-1)).toContain(renderWorkerTaskPrompt(s.contract))
     expect(s.report().args.at(-1)).toContain('只读分析，不修改文件。')
-  })
-
-  test('长原文的读取指针使用实际执行上下文的任务 id', async () => {
-    const s = setup()
-    s.contract.origin_instruction = {
-      seq: 12,
-      text: '原文预览',
-      chars: 5000,
-      read: { op: 'event_get', args: { seq: 12 } },
-    }
-    await collect(s.run({ ...s.ctx, taskId: 't-real' }))
-    expect(s.report().args.at(-1)).toContain(renderWorkerTaskPrompt(s.contract, 't-real'))
-    expect(s.contract.origin_instruction.read?.op).toBe('event_get')
   })
 
   test('读角色也注入唯一的任务 MCP，仅通过环境传递凭证文件路径', async () => {

@@ -4,7 +4,7 @@ import { hasFileRedirect, splitCommands } from './actions.ts'
 /**
  * 规则条件 `when.push_to: task_branch` 与 `when.gh_scope: workspace_repo` 的判定（design D15）。
  *
- * 这两个条件会让 supervisor 代为批准越出沙箱的推送与 gh 调用，属于安全关键逻辑：
+ * 这两个条件会让越出沙箱的推送与 gh 调用不经本人就放行，属于安全关键逻辑：
  * 全部是纯函数，**任何不确定都视为不满足**（返回 `{ ok: false, reason }`），宁可交给用户也不误放行。
  * 采用白名单：只接受明确列出的写法，未知选项、shell 元字符、引号等一律不满足。
  */

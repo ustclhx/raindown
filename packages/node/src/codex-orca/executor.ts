@@ -465,7 +465,7 @@ function isDirectory(
 
 /** 末尾输出用于比较时去掉计时（`Working (3m 00s • …`），计时变化不算新输出。 */
 const normLine = (l: string) => l.replace(/\(\d+[hms][^)]*\)/g, '()').replace(/\s+$/, '')
-/** 弹窗指纹只忽略每行行尾空白，保留命令中的括号等内容；严格命令解析仅用于代批与执行证据。 */
+/** 弹窗指纹只忽略每行行尾空白，保留命令中的括号等内容；严格命令解析仅用于自动放行与执行证据。 */
 const approvalFingerprint = (a: TailAnalysis): string | undefined =>
   a.kind === 'awaiting_approval'
     ? a.last_message.map((line) => line.trimEnd()).join('\n')
@@ -1397,7 +1397,6 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
           command: p.command,
           // 命令在 Orca worktree 中执行（D15：节点据此上报 command_cwd、检查推送与 gh 环境）。
           ...(state ? { cwd: state.worktree_path } : {}),
-          ...(p.reason ? { reason: p.reason } : {}),
         })
         if (finished || stopping || !handle) return 'user'
         if (!verdict.allow) {

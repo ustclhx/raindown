@@ -44,7 +44,6 @@
               "enum": [
                 "notify",
                 "draft-approve",
-                "supervisor",
                 "auto-report",
                 "auto"
               ]
@@ -94,7 +93,6 @@
                     "enum": [
                       "notify",
                       "draft-approve",
-                      "supervisor",
                       "auto-report",
                       "auto"
                     ]
@@ -171,7 +169,6 @@
                         "enum": [
                           "notify",
                           "draft-approve",
-                          "supervisor",
                           "auto-report",
                           "auto"
                         ]
@@ -227,7 +224,6 @@
                           "enum": [
                             "notify",
                             "draft-approve",
-                            "supervisor",
                             "auto-report",
                             "auto"
                           ]

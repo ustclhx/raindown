@@ -15,7 +15,6 @@ import {
   fail,
   INBOX_BODY_MAX,
   INBOX_TITLE_MAX,
-  ISOLATION_NOT_APPLICABLE_SETTINGS,
   ISOLATION_UNAVAILABLE,
   type IsolationNoticeData,
   isolationNoticeRequest,
@@ -575,9 +574,6 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
       return { grant: true }
     }
     if (target.requirement === 'preferred') {
-      // 节点内执行按设计不隔离，不标注。
-      if (target.setting && ISOLATION_NOT_APPLICABLE_SETTINGS.includes(target.setting))
-        return { grant: true }
       return {
         grant: true,
         unisolated: {
@@ -607,7 +603,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
     return { grant: false }
   }
 
-  /** 中枢把排队中的任务写成 `blocked(other)`（`isolation_unavailable`，不带租约、不委托）。 */
+  /** 中枢把排队中的任务写成 `blocked(other)`（`isolation_unavailable`，不带租约）。 */
   function blockUnavailable(task: ManagedTaskView, text: string) {
     const message = clipText(text, PROTOCOL_MESSAGE_MAX)
     const r = ledger.append(

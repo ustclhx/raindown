@@ -47,7 +47,7 @@ describe('任务合同', () => {
       timeout_s: 600,
       retry: { max_attempts: 3 },
       parent: 't_parent1',
-      idempotency_key: 'supervisor:2026-10-24:1',
+      idempotency_key: 'nightly:2026-10-24:1',
       inputs: {
         fake: { outcome: 'blocked', blocked_reason: 'question', message: '要用哪个分支？' },
       },
@@ -80,9 +80,21 @@ describe('任务合同', () => {
     expect(issuePaths(r)).toContain(path)
   })
 
-  test('其他执行器的 inputs 原样保留', () => {
-    const c = managedContract.parse({ ...contract, inputs: { orca: { model: 'gpt-5' } } })
-    expect(c.inputs).toEqual({ orca: { model: 'gpt-5' } })
+  test('inputs 只收有代码读的几项：没人读的字段按未知字段拒绝并写明名字', () => {
+    const inputs = {
+      repo: '/w/app',
+      scope: ['README.md'],
+      pr: 'https://github.com/acme/demo/pull/1',
+    }
+    expect(managedContract.parse({ ...contract, inputs }).inputs).toEqual(inputs)
+    for (const [key, value] of [
+      ['wake', { events: [] }],
+      ['merge', { pr: inputs.pr }],
+    ] as const) {
+      const r = taskContract.safeParse({ ...contract, inputs: { [key]: value } })
+      expect(issuePaths(r)).toEqual(['inputs'])
+      expect(JSON.stringify(r.error?.issues)).toContain(key)
+    }
   })
 })
 
@@ -251,7 +263,7 @@ describe('任务视图', () => {
     blocked: { reason: 'question', message: '用哪个分支？', lease_held: false },
     lease: null,
     result: null,
-    created_by: 'agent:supervisor',
+    created_by: 'agent:codex',
     origin: null,
     branch: null,
     last_activity_at: null,

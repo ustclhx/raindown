@@ -675,13 +675,12 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         ...(e.type === 'task.done' && e.payload.result.completed_via === 'existing_pr'
           ? {
               note: clipText(
-                `依据本任务已有 PR 判定完成：${e.payload.result.prs?.join('、')}；原卡住条目自动关闭，审查与合并资格仍须核对。`,
+                `依据本任务已有 PR 判定完成：${e.payload.result.prs?.join('、')}；原卡住条目自动关闭，合并前仍须核对。`,
                 1000,
               ),
             }
           : {}),
-        // 类型里还留着 supervisor 这个回复来源，它不是收件箱渠道，不写 via。
-        ...(via && via !== 'supervisor' ? { via } : {}),
+        ...(via ? { via } : {}),
       }),
       ...(e.type === 'task.done' ||
       e.type === 'task.accepted' ||
@@ -1026,7 +1025,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
           ...(task.status === 'done' && task.result?.completed_via === 'existing_pr'
             ? {
                 note: clipText(
-                  `依据本任务已有 PR 判定完成：${task.result.prs?.join('、')}；原卡住条目自动关闭，审查与合并资格仍须核对。`,
+                  `依据本任务已有 PR 判定完成：${task.result.prs?.join('、')}；原卡住条目自动关闭，合并前仍须核对。`,
                   1000,
                 ),
               }

@@ -321,8 +321,6 @@ export interface ApprovalPrompt {
   command: string
   /** 从 `Would you like to run the following command?` 到页脚的各行。 */
   prompt: string[]
-  /** 弹窗中 `Reason:` 一行（Codex 给出的理由）；没有时省略。只用于上报请求文本，不参与判定。 */
-  reason?: string
 }
 
 const RUN_COMMAND_RE = /^\s*Would you like to run the following command\?\s*$/
@@ -387,8 +385,7 @@ export function approvalForPrecheck(tail: readonly string[]): ApprovalPrompt | u
   if (rest.slice(2, noAt).some((l) => ANY_OPTION_RE.test(l))) return undefined
   const command = COMMAND_LINE_RE.exec(block[at] ?? '')?.[1]?.trim()
   if (!command || command.includes('…') || UNPRINTABLE_RE.test(command)) return undefined
-  const reason = approvalCommand(block.slice(0, at)).reason
-  return { command, prompt: block, ...(reason ? { reason } : {}) }
+  return { command, prompt: block }
 }
 
 /** 屏幕折行可能发生在词中或空格处；只放宽折行边界，不改写命令内部空白。 */

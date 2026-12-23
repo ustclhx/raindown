@@ -20,11 +20,7 @@
               "reply_delivery",
               "proposal",
               "policy",
-              "supervisor",
               "digest",
-              "task_proposal",
-              "merge_request",
-              "decision",
               "pr_comment",
               "isolation",
               "pick",
@@ -48,7 +44,7 @@
             ]
           },
           "reason": {
-            "description": "只匹配该卡住原因或重试发起者（user、supervisor）；缺省匹配所有原因",
+            "description": "只匹配该卡住原因或重试发起者（user）；缺省匹配所有原因",
             "type": "string",
             "enum": [
               "awaiting_approval",
@@ -59,8 +55,7 @@
               "node_lost",
               "other",
               "claim_expired",
-              "user",
-              "supervisor"
+              "user"
             ]
           },
           "level": {

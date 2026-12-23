@@ -31,7 +31,6 @@
         "enum": [
           "notify",
           "draft-approve",
-          "supervisor",
           "auto-report",
           "auto"
         ]

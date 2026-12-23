@@ -27,14 +27,10 @@ export const INBOX_LEVEL_RANK: Readonly<Record<InboxLevel, number>> = {
 /**
  * 条目来源：
  * - `task`：任务进入 blocked；
- * - `task_retry`：用户或 supervisor 将终态任务重新排队；
+ * - `task_retry`：本人把结束的任务重新排队；
  * - `proposal`：已停用的旧知识修改提案（add-reviewed-knowledge D19），只为重放旧账本保留，不再产生新条目；
  * - `policy`：`auto-report` 策略的执行记录；
- * - `supervisor`：supervisor 的提问（`ask_user`，变更 ④ D11）；
  * - `digest`：日报（3.3）；
- * - `task_proposal`：supervisor 的任务提案（`supervisor_task_propose`，D11），动作路由到中枢的提案接受 / 驳回；
- * - `merge_request`：supervisor 的合并请求等待用户批准（D10，4.8 接入）；
- * - `decision`：到期决策的回看提醒（D11：决策没有 workspace 或 workspace 未启用 supervisor 时）。
  * - `isolation`：节点的隔离自检从通过变为不通过（worker-credential-isolation 3.2），或任务结束后节点重置了被改动的 mds（4.5）；默认 Digest。
  * - `pick`：指给收通知角色的任务过了等待时长没人来领（`task.pickup_overdue`，add-bot-access D15）；没有回复动作，
  *   被领走或转手、取消、放回待领时关闭。
@@ -46,11 +42,7 @@ export const INBOX_SOURCES = [
   'reply_delivery',
   'proposal',
   'policy',
-  'supervisor',
   'digest',
-  'task_proposal',
-  'merge_request',
-  'decision',
   'pr_comment',
   'isolation',
   'pick',
@@ -66,12 +58,9 @@ export const inboxSource = z.enum(INBOX_SOURCES).meta({ description: '条目来�
 /**
  * 条目上的操作（inbox spec "操作"，3.2 映射到已有操作），按条目来源路由：
  * - `task`：approve / deny / reply → `task_reply`；
- * - `supervisor`（提问）：reply → 条目以 `answered` 关闭并写 `supervisor.answered`；
- * - `task_proposal`：accept / reject → 中枢建任务 / 驳回（`task_proposal.accepted|rejected`）；
- * - `merge_request`：approve（批准合并）/ reject（驳回）→ 合并请求处理（4.8）。
  * dismiss（忽略）对任何未关闭的条目都可用，不写进 `actions`。
  */
-export const INBOX_ACTIONS = ['approve', 'deny', 'reply', 'accept', 'reject'] as const
+export const INBOX_ACTIONS = ['approve', 'deny', 'reply'] as const
 /** 写在条目上的操作。 */
 export type InboxItemAction = (typeof INBOX_ACTIONS)[number]
 /** 3.2 的 inbox_act 接受的操作：条目上的操作加上忽略。 */
@@ -90,9 +79,8 @@ export const inboxVia = z.enum(INBOX_VIA).meta({ description: '操作发起的�
  * - `task_done` / `task_failed` / `task_cancelled`：任务进入终态；
  * - `superseded`：同一任务再次卡住（原因变了），由新条目取代；
  * - `proposal_accepted` / `proposal_rejected` / `proposal_removed`：旧知识修改提案已处理或已不存在（已停用，只为重放保留）；
- * - `answered`：提问已被答复（变更 ④）；`expired`：提问 7 天未答复（D11）；
  * - `dismissed`：用户忽略（3.2）；`acted`：用户在条目上执行了操作（3.2）；
- * - `digested`：策略执行记录、重试派工或巡检日报已写进日报（3.3），不再单独保留。
+ * - `digested`：策略执行记录、重试派工已写进日报（3.3），不再单独保留。
  */
 export const INBOX_CLOSE_REASONS = [
   'task_running',
@@ -105,8 +93,6 @@ export const INBOX_CLOSE_REASONS = [
   'proposal_accepted',
   'proposal_rejected',
   'proposal_removed',
-  'answered',
-  'expired',
   'dismissed',
   'acted',
   'digested',
@@ -244,7 +230,7 @@ export const inboxListQuery = z.strictObject({
   workspace: workspaceRef.optional(),
 })
 export type InboxListQuery = z.infer<typeof inboxListQuery>
-/** 读响应扩展：阶段随任务与委托变化派生，不进入收件箱投影或创建事件。 */
+/** 读响应扩展：阶段随任务变化派生，不进入收件箱投影或创建事件。 */
 export const inboxItemData = inboxItemView.extend({
   task_stage: taskStageSchema.nullable().optional(),
 })

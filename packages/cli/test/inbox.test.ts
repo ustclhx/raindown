@@ -38,7 +38,7 @@ test('raindown inbox 默认 list、CJK 表格、短 id act、CLI 固定渠道；
             payload: {
               item_id: `ask.${id}`,
               level,
-              source: 'supervisor',
+              source: 'task',
               source_ref: id,
               title,
               body: '正文',

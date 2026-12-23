@@ -182,8 +182,8 @@ describe('入队事件的叫醒计划：账本校验（D8"夹带与校验"）', 
     expect(rejected(store, [createdDraft('t-1', { assignee: 'aa', plan: plan('bb') })], user)).toBe(
       'invalid_event',
     )
-    // 写入者不是本人：角色、主管、中枢。
-    for (const actor of ['role:aa', 'supervisor', 'hub']) {
+    // 写入者不是本人：角色、本机 agent、中枢。
+    for (const actor of ['role:aa', 'codex', 'hub']) {
       expect(
         rejected(store, [createdDraft('t-1', { assignee: 'aa', plan: plan('aa') })], { actor }),
       ).toBe('actor_mismatch')
@@ -273,7 +273,7 @@ describe('没人来领的事件（D13）', () => {
     // 时间早于期限。
     expect(rejected(store, [overdueDraft('t-1', q, 'aa')], hub(due - 1))).toBe('invalid_transition')
     // 写入者不是中枢。
-    for (const actor of ['user', 'role:aa', 'supervisor']) {
+    for (const actor of ['user', 'role:aa', 'codex']) {
       expect(rejected(store, [overdueDraft('t-1', q, 'aa')], { actor, at: due })).toBe(
         'actor_mismatch',
       )

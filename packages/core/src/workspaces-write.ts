@@ -166,7 +166,6 @@ const render = (ws: Omit<CreatedWorkspace, 'file'>) =>
     name: ws.name,
     description: ws.description,
     ...(ws.kind === 'product' || ws.repos.length > 0 ? { repos: ws.repos } : {}),
-    supervisor: { enabled: false },
   })
 
 const checkFailed = (id: string): Result<never> =>

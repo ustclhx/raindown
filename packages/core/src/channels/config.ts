@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { git, gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
 import { fail, ok, type Result } from '../result.ts'
+import { formatZodIssues, issueText } from '../validation-issue.ts'
 import { withWriteLock } from '../write/lock.ts'
 
 /**
@@ -73,9 +74,10 @@ export function parseChannelsConfig(input: unknown): Result<ChannelsConfig> {
   if (input === null || input === undefined) return ok({})
   const parsed = channelsConfigSchema.safeParse(input)
   if (!parsed.success) {
-    const issue = parsed.error.issues[0]
-    const where = issue?.path.length ? `${issue.path.join('.')}：` : ''
-    return fail('failure', 'invalid_config', `${FILE} 不合法：${where}${issue?.message ?? ''}`)
+    const detail = formatZodIssues(parsed.error.issues, input, { file: FILE })
+      .map(issueText)
+      .join('；')
+    return fail('failure', 'invalid_config', `${FILE} 不合法：${detail}`)
   }
   return ok(parsed.data)
 }
@@ -91,7 +93,18 @@ export async function loadChannelsConfig(home: string): Promise<Result<ChannelsC
   }
   let input: unknown
   try {
-    input = parseDocument(text).toJS()
+    const doc = parseDocument(text)
+    const error = doc.errors[0]
+    if (error) {
+      const pos = error.linePos?.[0]
+      const where = pos ? `第 ${pos.line} 行第 ${pos.col} 列附近` : ''
+      return fail(
+        'failure',
+        'invalid_config',
+        `${FILE} ${where}不是合法的 YAML，请检查括号、缩进和重复的设置项`,
+      )
+    }
+    input = doc.toJS()
   } catch {
     return fail('failure', 'invalid_config', `${FILE} 不是合法的 YAML`)
   }

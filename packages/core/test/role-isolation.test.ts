@@ -33,56 +33,27 @@ describe('角色配置 isolation', () => {
     expect(roleIsolationOf(null)).toBe('preferred')
   })
 
-  test('supervisor 唤醒会话与 pr-merge 不能设为 required，preferred / off 可以', () => {
-    const supervisor = {
-      name: 'supervisor',
-      executor: 'claude-sdk',
-      kind: 'supervisor',
-      prompt: '测试',
-    }
-    const merger = { name: 'merger', executor: 'pr-merge', prompt: '测试' }
-    for (const role of [supervisor, merger]) {
-      const r = roleSchema.safeParse({ ...role, isolation: 'required' })
-      expect(r.success).toBe(false)
-      expect(r.error?.issues[0]?.path).toEqual(['isolation'])
-      expect(r.error?.issues[0]?.message).toContain('不支持隔离')
-      expect(roleSchema.safeParse({ ...role, isolation: 'off' }).success).toBe(true)
-      expect(roleSchema.safeParse({ ...role, isolation: 'preferred' }).success).toBe(true)
-    }
-    // 非 supervisor 的 claude-sdk 角色可以 required。
-    expect(
-      roleSchema.safeParse({ ...base, executor: 'claude-sdk', isolation: 'required' }).success,
-    ).toBe(true)
+  test('每种执行器都能写 required', () => {
+    for (const executor of ['codex-exec', 'codex-orca', 'claude-sdk'])
+      expect(roleSchema.safeParse({ ...base, executor, isolation: 'required' }).success).toBe(true)
   })
 
-  test('raindown doctor 对非法取值与不支持的 required 报错', async () => {
+  test('raindown doctor 对非法取值报错', async () => {
     const home = tempHome('raindown-role-isolation-')
     await initRaindownHome(home)
     writeText(
       join(home, 'config/roles/bad.yaml'),
       'name: bad\nexecutor: codex-exec\nprompt: x\nisolation: strict\n',
     )
-    writeText(
-      join(home, 'config/roles/merger2.yaml'),
-      'name: merger2\nexecutor: pr-merge\nprompt: x\nisolation: required\n',
-    )
     const loaded = await loadRoles(home)
     expect(loaded.ok && loaded.data.errors.map((e) => [e.file, e.field])).toEqual(
-      expect.arrayContaining([
-        ['config/roles/bad.yaml', 'isolation'],
-        ['config/roles/merger2.yaml', 'isolation'],
-      ]),
+      expect.arrayContaining([['config/roles/bad.yaml', 'isolation']]),
     )
     const r = await runDoctor(home, 'RAINDOWN_HOME', doctorOptions(home))
     expect(r.ok).toBe(false)
     const report = (r.ok ? r.data : r.error.details) as DoctorReport
     const bad = report.checks.find((c) => c.id === 'roles.config.config/roles/bad.yaml.isolation')
     expect(bad).toMatchObject({ ok: false })
-    const merger = report.checks.find(
-      (c) => c.id === 'roles.config.config/roles/merger2.yaml.isolation',
-    )
-    expect(merger).toMatchObject({ ok: false })
-    expect(merger?.message).toContain('不支持隔离')
   })
 })
 

@@ -86,3 +86,9 @@ export function formatZodIssues(
     }
   })
 }
+
+/** 一个问题的说明：说明里已经写了字段名就不再重复一遍。 */
+export const issueText = (issue: Pick<ValidationIssue, 'field' | 'message'>): string =>
+  issue.field === undefined || issue.message.includes(issue.field)
+    ? issue.message
+    : `${issue.field}：${issue.message}`

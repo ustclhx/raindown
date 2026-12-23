@@ -339,18 +339,18 @@ test('不存在的任务返回 404，非法或超长请求返回 400；文件级
   expect(must(await user.showTask(task.id)).events).toHaveLength(before)
 })
 
-test('supervisor 档位：精确规则命中；受保护动作提升；push_to 缺任务分支时不命中', async () => {
+test('条件规则：精确规则命中；受保护动作提升；push_to 缺任务分支时不命中', async () => {
   const { user, request, policies } = await setup([
     {
       scope: 'ws/xuanxue-saas',
       action: 'tool:Bash',
-      level: 'supervisor',
+      level: 'auto',
       when: { command_prefix: 'pnpm check' },
     },
   ])
   const delegated = must(await user.checkPolicy({ ...request, command: 'pnpm check' }))
-  expect(delegated.level).toBe('supervisor')
-  policies([{ scope: 'ws/xuanxue-saas', action: 'pr.merge', level: 'supervisor' }])
+  expect(delegated.level).toBe('auto')
+  policies([{ scope: 'ws/xuanxue-saas', action: '*', level: 'auto' }])
   const merge = must(await user.checkPolicy({ ...request, command: 'gh pr merge 29' }))
   expect(merge.level).toBe('draft-approve')
   expect(merge.actions.find((a) => a.action === 'pr.merge')?.guarded).toBe(true)
@@ -359,7 +359,7 @@ test('supervisor 档位：精确规则命中；受保护动作提升；push_to �
     {
       scope: 'ws/xuanxue-saas',
       action: 'git.push',
-      level: 'supervisor',
+      level: 'auto',
       when: { push_to: 'task_branch' },
     },
   ])
@@ -408,13 +408,13 @@ test('push_to / gh_scope 上下文：任务分支与 worktree 取自投影，环
     {
       scope: 'ws/xuanxue-saas',
       action: 'git.push',
-      level: 'supervisor',
+      level: 'auto',
       when: { push_to: 'task_branch' },
     },
     {
       scope: 'ws/xuanxue-saas',
       action: 'pr.create',
-      level: 'supervisor',
+      level: 'auto',
       when: { gh_scope: 'workspace_repo' },
     },
   ])
@@ -472,7 +472,7 @@ test('push_to / gh_scope 上下文：任务分支与 worktree 取自投影，环
     ),
   )
   const delegated = await level({ ...push, ...env })
-  expect(delegated.level).toBe('supervisor')
+  expect(delegated.level).toBe('auto')
   const events = must(await user.showTask(orcaTask.id)).events
   expect(events.at(-1)?.payload).toMatchObject({
     request: { push_env_ok: true, command_cwd: '/w/t-1' },
@@ -488,12 +488,12 @@ test('push_to / gh_scope 上下文：任务分支与 worktree 取自投影，环
     (await level({ ...push, ...env, lease_token: `${lease.lease_token}x` }, token)).level,
   ).toBe('user')
   expect((await level({ ...push, ...env, lease_token: lease.lease_token }, token)).level).toBe(
-    'supervisor',
+    'auto',
   )
   // gh_scope：gh_env_ok 同样只认租约持有者，命令须在任务 worktree 中执行。
   const gh = { task_id: orcaTask.id, tool: 'CodexCommand', command: 'gh pr create --fill' }
   const ghEnv = { gh_env_ok: true, command_cwd: '/w/t-1' }
-  expect((await level({ ...gh, ...ghEnv })).level).toBe('supervisor')
+  expect((await level({ ...gh, ...ghEnv })).level).toBe('auto')
   expect((await level({ ...gh, ...ghEnv }, token)).level).toBe('user')
   expect((await level({ ...gh, ...ghEnv, command_cwd: '/w/x' })).level).toBe('user')
 })

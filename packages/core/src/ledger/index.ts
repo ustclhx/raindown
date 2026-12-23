@@ -1,6 +1,5 @@
 import type { z } from 'zod'
 import { hubConfigSchema, nodeConfigSchema } from '../daemon/config.ts'
-import { schedulesConfigSchema } from '../daemon/schedule-schema.ts'
 import { EVENT_TYPES, eventSchemas, ledgerEvent } from './events.ts'
 import {
   createTaskRequest,
@@ -16,7 +15,6 @@ export * from './adapter.ts'
 export * from './attempts.ts'
 export * from './common.ts'
 export * from './compat.ts'
-export * from './delegation.ts'
 export * from './delivery.ts'
 export * from './events.ts'
 export * from './evidence.ts'
@@ -29,12 +27,10 @@ export * from './outcome-protocol.ts'
 export * from './pr-input.ts'
 export * from './pr-subscription.ts'
 export * from './protocol.ts'
-export * from './read-pointer.ts'
 export * from './recovery.ts'
 export * from './redact.ts'
 export * from './review.ts'
 export * from './stage.ts'
-export * from './supervisor-api.ts'
 export * from './task.ts'
 export * from './worker-input.ts'
 export * from './worker-report.ts'
@@ -58,7 +54,6 @@ export function ledgerSchemaEntries(): Record<string, SchemaEntry> {
     'events/event.schema.json': { schema: ledgerEvent, io: 'output' },
     'protocol/error.schema.json': { schema: errorBody, io: 'output' },
     'config/hub.schema.json': { schema: hubConfigSchema, io: 'input' },
-    'config/schedules.schema.json': { schema: schedulesConfigSchema, io: 'input' },
     'config/node.schema.json': { schema: nodeConfigSchema, io: 'input' },
   }
   for (const type of EVENT_TYPES) {

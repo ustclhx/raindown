@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import { automationRule } from '../automation/schema.ts'
-import { scheduleErrorSchema } from '../daemon/schedule-schema.ts'
 import { pinnedDeliverable } from '../deliverables/schema.ts'
 import { inboxActData, inboxActRequest, inboxListData, inboxListQuery } from '../inbox/schema.ts'
 import {
@@ -40,16 +39,7 @@ import {
 } from '../schema/search.ts'
 import { sourceId, sourceOrigin } from '../sources/schema.ts'
 import { taskAttempt } from './attempts.ts'
-import {
-  actor,
-  capability,
-  HUB_ISSUED_ACTORS,
-  leaseId,
-  nodeId,
-  RESERVED_ACTORS,
-  taskId,
-  timestamp,
-} from './common.ts'
+import { actor, capability, leaseId, nodeId, RESERVED_ACTORS, taskId, timestamp } from './common.ts'
 import {
   claimEndReason,
   claimId,
@@ -134,8 +124,7 @@ import {
   managedContractBase,
   mdsResetSignal,
   outOfBandSignal,
-  policyDecisionId,
-  protocolBlockedDelegationShape,
+  protocolBlockedReportShape,
   prUrl,
   refineManagedContract,
   replyId,
@@ -150,7 +139,6 @@ import {
   taskStatus,
   taskView,
   taskWorktree,
-  type WakeOrigin,
 } from './task.ts'
 import {
   deliveryReportData,
@@ -210,7 +198,6 @@ export const PROTOCOL_ERRORS = {
   lease_expired: { status: 409, kind: 'failure' },
   lease_active: { status: 409, kind: 'failure' },
   cancel_requested: { status: 409, kind: 'failure' },
-  wake_retry_forbidden: { status: 409, kind: 'failure' },
   lease_not_found: { status: 404, kind: 'failure' },
   invalid_lease_token: { status: 403, kind: 'failure' },
   node_not_registered: { status: 409, kind: 'failure' },
@@ -234,42 +221,15 @@ export const PROTOCOL_ERRORS = {
   scope_denied: { status: 403, kind: 'failure' },
   role_not_allowed: { status: 403, kind: 'failure' },
   secret_suspected: { status: 400, kind: 'usage' },
-  // add-m1-supervisor：任务创建的校验（D2、D4、D5）与唤醒、委托（G1 的账本校验也对外暴露）
+  // 建托管任务的校验
   parent_not_found: { status: 422, kind: 'failure' },
   reserved_idempotency_key: { status: 403, kind: 'failure' },
-  parent_required: { status: 403, kind: 'failure' },
-  proposal_required: { status: 403, kind: 'failure' },
-  repo_not_in_workspace: { status: 403, kind: 'failure' },
   verify_not_allowed: { status: 403, kind: 'failure' },
   limit_exceeded: { status: 429, kind: 'failure' },
-  review_rounds_exceeded: { status: 429, kind: 'failure' },
-  duplicate_wake: { status: 409, kind: 'failure' },
-  not_delegable: { status: 409, kind: 'failure' },
-  duplicate_delegation: { status: 409, kind: 'failure' },
-  not_delegated: { status: 409, kind: 'failure' },
-  /** task_respond 的 block_seq 不是任务当前的卡住，或委托已结束、已有待送达的回复（D15）。 */
-  stale_block: { status: 409, kind: 'failure' },
   hub_busy: { status: 503, kind: 'retryable' },
   conflict: { status: 409, kind: 'failure' },
-  brief_too_long: { status: 422, kind: 'failure' },
   /** 绑定了 workspace 的调用方写其他 workspace（design D6）。 */
   workspace_mismatch: { status: 403, kind: 'failure' },
-  /** reply 唤醒只能调用 task_respond 与只读操作（design D15）。 */
-  reply_only_wake: { status: 403, kind: 'failure' },
-  /** 同一 workspace 未回答的提问达到上限（`supervisor.limits.open_questions`，D4、D11）。 */
-  too_many_questions: { status: 429, kind: 'failure' },
-  /** decision_review 的目标不是本次回看唤醒关联的决策（D11）。 */
-  not_review_target: { status: 403, kind: 'failure' },
-  /** 该 workspace 不能唤醒 supervisor（未启用、global、没有或有多个 supervisor 角色等，D3）。 */
-  supervisor_disabled: { status: 409, kind: 'failure' },
-  /** 合并请求的资格核对未通过（D10 第 4 步）：details.reasons 列出原因。 */
-  merge_not_eligible: { status: 403, kind: 'failure' },
-  /** patrol_report 只限合并了巡检触发（`schedule.fired{payload.kind: supervisor_patrol}`）的唤醒（D13）。 */
-  not_patrol_wake: { status: 403, kind: 'failure' },
-  /** 本次唤醒已经提交过巡检日报（D13：每次巡检唤醒一份）。 */
-  patrol_already_reported: { status: 409, kind: 'failure' },
-  /** observe 模式（D10）：autonomous 唤醒的写类动作只记录为 supervisor.observed_action，未执行。 */
-  observe_not_executed: { status: 409, kind: 'failure' },
   /** 任务没有该 PR 的有效订阅（harness-neutral 8.1）。 */
   not_subscribed: { status: 409, kind: 'failure' },
   duplicate_subscription: { status: 409, kind: 'failure' },
@@ -524,11 +484,6 @@ export const hubStatusData = healthData
     pid: z.number().int().positive(),
     started_at: timestamp,
     runtime: z.enum(['bun', 'node']),
-    schedules: z.object({
-      loaded: z.number().int().min(0),
-      errors: z.array(scheduleErrorSchema),
-    }),
-    schedule_errors: z.array(scheduleErrorSchema).default([]),
     last_backup: z.object({ path: z.string(), at: timestamp }).nullable(),
     secrets: secretsStatus.default({ loaded: 0, missing: [], error: null }),
     wake_secrets: wakeSecretsStatus.optional().meta({
@@ -588,7 +543,7 @@ export type HubStatusData = z.infer<typeof hubStatusData>
 // ---------------------------------------------------------------------------
 
 /** 保留身份定义在 common.ts（避免与角色模式循环依赖），这里照旧导出。 */
-export { HUB_ISSUED_ACTORS, RESERVED_ACTORS }
+export { RESERVED_ACTORS }
 
 /** 名字（不区分大小写）属于保留身份。 */
 export const isReservedName = (a: string) =>
@@ -620,12 +575,6 @@ export const isDeclarableActor = (a: string) =>
   a === 'user' ||
   (!isReservedName(a) && !isNodeActor(a) && !isRoleActorName(a) && !isKeyActorName(a))
 
-export const isHubIssuedActor = (a: string) =>
-  (HUB_ISSUED_ACTORS as readonly string[]).includes(a.toLowerCase())
-
-/** 中枢 HTTP 上 user token 可以用 `X-Raindown-Actor` 声明的身份：可声明、且不是中枢签发的身份。 */
-export const isHttpDeclarableActor = (a: string) => isDeclarableActor(a) && !isHubIssuedActor(a)
-
 export const hubTokenId = z
   .string()
   .regex(/^tok_[0-9a-f]{12}$/, 'token id 格式为 tok_ 加 12 位十六进制')
@@ -637,9 +586,6 @@ const NODE_ACTOR_RE = /^node:[A-Za-z0-9][A-Za-z0-9._-]{0,57}$/
 export const boundActor = actor
   .refine((a) => !isReservedName(a), {
     message: `绑定 token 的身份不能是 ${RESERVED_ACTORS.join('、')}（不区分大小写）`,
-  })
-  .refine((a) => !isHubIssuedActor(a), {
-    message: `${HUB_ISSUED_ACTORS.join('、')} 只由中枢按唤醒租约签发，不能签发为绑定 token`,
   })
   .refine((a) => !isNodeActor(a) || NODE_ACTOR_RE.test(a), {
     message: '节点身份应为 node:<节点 id>（小写 node:）',
@@ -799,10 +745,6 @@ export type RebuildData = z.infer<typeof rebuildData>
  */
 export const createTaskRequest = managedContractBase
   .safeExtend({
-    origin_instruction: z.never().optional(),
-    instruction_seq: z.number().int().positive().optional().meta({
-      description: '中枢内部使用，不用填写',
-    }),
     cwd: z
       .string()
       .regex(/^(?:\/|~\/)/, 'cwd 必须是绝对路径或以 ~/ 开头')
@@ -1101,16 +1043,10 @@ export const policyCheckRequest = z
 export type PolicyCheckRequest = z.infer<typeof policyCheckRequest>
 /**
  * 非 strict：以后可以加字段。注意旧节点用 strict 的旧版 schema 解析响应，
- * 因此新字段只能出现在旧节点不会遇到的情况下（`decision_id` 只随 supervisor 档位返回）。
+ * 因此加字段前先升级所有节点。
  */
 export const policyCheckData = z
-  .object({
-    ...policyDecisionSchema.shape,
-    decision_id: policyDecisionId.optional().meta({
-      description:
-        '只在判定为 supervisor 档位时返回：本次判定的 id（对应 policy.decided 的 seq），节点上报卡住时带上。其他档位与 dry_run 没有该字段',
-    }),
-  })
+  .object(policyDecisionSchema.shape)
   .meta({ title: 'POST /v1/policy/check 响应' })
 export type PolicyCheckData = z.infer<typeof policyCheckData>
 
@@ -1184,7 +1120,7 @@ export function toEventOut<E extends LedgerEvent | TaskEventOut>(
 
 /**
  * 只给本人读的事件（add-reviewed-knowledge D5、D7）：知识差异的建议与批准带着全文、基线摘要、指纹和提交号，
- * 本人以外的读者（唤醒、降级身份、节点……）读单条事件按不存在处理，事件流里跳过。
+ * 本人以外的读者（降级身份、节点……）读单条事件按不存在处理，事件流里跳过。
  */
 export function ownerOnlyEvent(event: { type: string; payload: unknown }): boolean {
   // 成效快照含提交号和配置，日报可能汇集多个项目；只给本人读原始事件。
@@ -1284,11 +1220,6 @@ export const showTaskData = z
   .meta({ title: 'GET /v1/tasks/:id' })
 export type ShowTaskData = z.infer<typeof showTaskData>
 
-/** CLI 与节点共用的任务详情读侧兼容规则，不放宽已知事件的载荷校验。 */
-export const compatibleShowTaskData = showTaskData.extend({
-  events: z.preprocess(filterUnknownEventTypes, showTaskData.shape.events),
-})
-
 /**
  * 任务详情的查询参数。`history`、`contract` 两段只给角色（D8）；本人和其他身份带它们返回 `invalid_arguments`，
  * 角色只能带这两段，其余返回 `invalid_arguments`。
@@ -1296,16 +1227,7 @@ export const compatibleShowTaskData = showTaskData.extend({
  */
 export const showTaskQuery = z.strictObject({
   section: z
-    .enum([
-      'summary',
-      'events',
-      'tail',
-      'attempts',
-      'replies',
-      'instruction',
-      'history',
-      'contract',
-    ])
+    .enum(['summary', 'events', 'tail', 'attempts', 'replies', 'history', 'contract'])
     .optional(),
   offset: z.coerce.number().int().nonnegative().default(0),
   limit: z.coerce.number().int().min(1).max(1000).default(100),
@@ -1373,21 +1295,17 @@ const taskPage = {
   has_more: z.boolean(),
   next_offset: z.number().int().nonnegative().optional(),
 }
-export const taskSectionData = z.object({ task: taskView }).and(
-  z.discriminatedUnion('section', [
-    z.object({ section: z.literal('summary') }),
-    z.object({ ...taskPage, section: z.literal('events'), events: z.array(taskEventOut) }),
-    z.object({ ...taskPage, section: z.literal('tail'), tail: z.string() }),
-    z.object({
-      ...taskPage,
-      section: z.literal('instruction'),
-      text: z.string(),
-      instruction_seq: z.number().int().positive().optional(),
-    }),
-    z.object({ ...taskPage, section: z.literal('attempts'), attempts: z.array(taskAttempt) }),
-    z.object({ ...taskPage, section: z.literal('replies'), replies: z.array(replyView) }),
-  ]),
-)
+export const taskSectionData = z
+  .object({ task: taskView })
+  .and(
+    z.discriminatedUnion('section', [
+      z.object({ section: z.literal('summary') }),
+      z.object({ ...taskPage, section: z.literal('events'), events: z.array(taskEventOut) }),
+      z.object({ ...taskPage, section: z.literal('tail'), tail: z.string() }),
+      z.object({ ...taskPage, section: z.literal('attempts'), attempts: z.array(taskAttempt) }),
+      z.object({ ...taskPage, section: z.literal('replies'), replies: z.array(replyView) }),
+    ]),
+  )
 export type TaskSectionData = z.infer<typeof taskSectionData>
 export const taskShowResponse = z.union([taskSectionData, showTaskData])
 export type TaskShowResponse = z.infer<typeof taskShowResponse>
@@ -1551,56 +1469,10 @@ export type IsolationNoticeData = z.infer<typeof isolationNoticeData>
 // leases
 // ---------------------------------------------------------------------------
 
-/** 执行槽类别（add-m1-supervisor D12）。 */
-export const LEASE_SLOT_KINDS = ['general', 'supervisor', 'reply'] as const
-export type LeaseSlotKind = (typeof LEASE_SLOT_KINDS)[number]
-
-const slotCount = (description: string) =>
-  z.number().int().min(0).max(64).default(0).meta({ description })
-
-/**
- * 领取请求携带的空闲执行槽（D12）：普通任务只用 general；普通唤醒（origin 为 instruction /
- * autonomous）可用 supervisor 或 general；reply 唤醒可用 reply 或 general。
- * 唤醒身份以账本 `supervisor.wake_started` 为准。
- */
-export const leaseSlots = z
-  .strictObject({
-    general: slotCount('普通空位数'),
-    supervisor: slotCount('只给普通唤醒的空位数'),
-    reply: slotCount('只给 reply 唤醒的空位数'),
-  })
-  .meta({ title: 'Lease slots', description: '本次领取时节点各类别的空闲执行槽数' })
-export type LeaseSlots = z.infer<typeof leaseSlots>
-
-/**
- * 某任务在一次领取请求中可以占用的执行槽（纯函数，D12）。`wake` 是该任务
- * `supervisor.wake_started` 的 origin，不是唤醒任务时为 null。
- *
- * - `slots` 缺省时视为只有普通空位、数量不限：旧节点，以及新节点的普通（general）领取循环
- *   都不带 `slots`（新节点因此也能连旧中枢）；任何任务都返回 `general`。
- * - 带 `slots` 时（新节点的 supervisor / reply 循环）：唤醒优先占对应的预留槽，其次普通空位；
- *   普通任务只用普通空位；没有可用空位时返回 null。
- *
- * 唤醒落到普通空位之前，中枢会先把它交给同一节点正在等待的预留槽领取（见 hub 的 tryGrant），
- * 避免唤醒挤占普通槽。
- */
-export function leaseSlotFor(
-  slots: LeaseSlots | undefined,
-  wake: WakeOrigin | null,
-): LeaseSlotKind | null {
-  if (!slots) return 'general'
-  if (wake === 'reply' && slots.reply > 0) return 'reply'
-  if ((wake === 'instruction' || wake === 'autonomous') && slots.supervisor > 0) return 'supervisor'
-  return slots.general > 0 ? 'general' : null
-}
-
 export const acquireLeaseRequest = z
   .strictObject({
     node_id: nodeId,
     capabilities: z.array(capability),
-    slots: leaseSlots.optional().meta({
-      description: '各类别的空闲执行槽（D12）；不带时视为只有普通空位（旧节点兼容）',
-    }),
     wait_s: z
       .number()
       .int()
@@ -1640,10 +1512,6 @@ export const leaseGrant = z
       .min(16)
       .optional()
       .meta({ description: '当前派工的 worker 受限身份凭证；与节点 lease_token 分离' }),
-    wake_token: z.string().min(16).optional().meta({
-      description:
-        '唤醒绑定 token（add-m1-supervisor D6）：只在领到 supervisor 唤醒任务时下发，身份为 supervisor，绑定 workspace 与该唤醒，租约结束或任务结束即失效；旧节点忽略',
-    }),
     repo_snapshot: repoSnapshot.optional().meta({
       description:
         '中枢投影中固定的登记仓库快照（D15，任务首次上报分支时采集）；有它时节点不再重新采集；旧节点忽略',
@@ -1699,7 +1567,7 @@ export const renewLeaseRequest = z
           .max(512)
           .optional()
           .meta({ description: '执行器会话 id；重新排队时随 resume 带给下一次执行' }),
-        ...protocolBlockedDelegationShape,
+        ...protocolBlockedReportShape,
       })
       .optional()
       .meta({
@@ -1798,7 +1666,7 @@ export const completeLeaseRequest = z
         .max(512)
         .optional()
         .meta({ description: '执行器会话 id，回复后下一次执行据此恢复' }),
-      ...protocolBlockedDelegationShape,
+      ...protocolBlockedReportShape,
     }),
     z.strictObject({
       ...token,
@@ -1829,11 +1697,10 @@ export const ackReplyRequest = z
     lease_token: z.string().min(16),
     reply_id: replyId,
     outcome: z.enum(['delivered', 'not_running', 'dropped']).default('delivered').meta({
-      description:
-        'dropped：round_closed 只丢弃该回复并通知用户，保留当前任务状态；request_changed 仅用于 supervisor 的批准，中枢解除卡住后由节点以 no_delegate 重新上报',
+      description: 'dropped：round_closed 只丢弃该回复并通知用户，保留当前任务状态',
     }),
     reason: z
-      .enum(['request_changed', 'round_closed'])
+      .literal('round_closed')
       .optional()
       .meta({ description: 'outcome 为 dropped 时必填：拒收的原因' }),
     attempted: z.boolean().optional().meta({
@@ -2433,17 +2300,6 @@ export const sessionBindingData = z.discriminatedUnion('kind', [
       workspace: workspaceRef,
       lease_id: leaseId,
       attempt: z.number().int().positive(),
-    }),
-  }),
-  z.object({
-    kind: z.literal('wake'),
-    wake: z.object({
-      actor,
-      task_id: taskId,
-      workspace: workspaceRef,
-      lease_id: leaseId,
-      origin: z.enum(['instruction', 'autonomous', 'reply']),
-      generation: z.number().int().nonnegative(),
     }),
   }),
   z.object({ kind: z.literal('user') }),

@@ -127,8 +127,8 @@
 
 文件：design D6 第 11 行所列，`core/src/doctor*.ts`、`core/src/policy/{decide,actions}.ts`、`schemas/`。
 
-- [ ] 11.1 删类型、枚举、错误码、合同字段、主管检查；清掉没人引用的导出；重新生成
-- [ ] 11.2 残留检查：在 `packages/*/{src,test}`、`scripts/` 里搜 `supervisor`、主管、`merger`、`pr-merge`、`fwk_`，剩下的逐处说明；不以零命中为标准（角色叫醒、`pr.merge` 是要留的）
+- [x] 11.1 删类型、枚举、错误码、合同字段、主管检查；清掉没人引用的导出；重新生成
+- [x] 11.2 残留检查：在 `packages/*/{src,test}`、`scripts/` 里搜 `supervisor`、主管、`merger`、`pr-merge`、`fwk_`，剩下的逐处说明；不以零命中为标准（角色叫醒、`pr.merge` 是要留的）
 
 **完成标准**：抄一份旧版的整套 `config/` 过来：坏档位按要本人批，执行配置与 `node.yaml` 各报出文件和字段，没有任何请求变成自动放行；体检没有崩溃。
 

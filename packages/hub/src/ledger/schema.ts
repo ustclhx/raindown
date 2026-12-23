@@ -2,7 +2,7 @@
  * 账本表结构（design D2）。
  *
  * - `events`：只追加。用触发器禁止 UPDATE / DELETE，保证已写入的事件不可修改。
- * - 投影表：`tasks`、`nodes`、`leases`、`schedule_fires`、`replies`、`inbox_items`、`channel_messages`，
+ * - 投影表：`tasks`、`nodes`、`leases`、`replies`、`inbox_items`、`channel_messages`，
  *   以及交付任务的 `task_claims`、`task_submissions`（add-delivery-tasks D4、D5），全部由 `apply(event)` 维护，
  *   可随时清空后按 seq 重放得到（`rebuild()`）。
  * - 软状态列（不由事件派生，重建时按 D2 重置，见 `SOFT_COLUMNS`）：
@@ -14,7 +14,6 @@ export const PROJECTION_TABLES = [
   'task_prs',
   'nodes',
   'leases',
-  'schedule_fires',
   'replies',
   'inbox_items',
   'channel_messages',
@@ -36,7 +35,6 @@ export const SOFT_COLUMNS: Readonly<Record<ProjectionTable, readonly string[]>> 
   task_prs: [],
   nodes: ['last_seen_at'],
   leases: ['expires_at'],
-  schedule_fires: [],
   replies: [],
   inbox_items: [],
   channel_messages: [],
@@ -57,7 +55,6 @@ export const PROJECTION_KEYS: Readonly<Record<ProjectionTable, string>> = {
   task_prs: 'task_id, pr',
   nodes: 'node_id',
   leases: 'lease_id',
-  schedule_fires: 'rule_id, planned_at',
   replies: 'id',
   inbox_items: 'id',
   channel_messages: 'channel, ref, item_id',
@@ -262,16 +259,6 @@ CREATE TABLE IF NOT EXISTS leases (
 );
 CREATE INDEX IF NOT EXISTS leases_task ON leases (task_id, state);
 CREATE INDEX IF NOT EXISTS leases_active ON leases (state, expires_at);
-
-CREATE TABLE IF NOT EXISTS schedule_fires (
-  rule_id      TEXT NOT NULL,
-  planned_at   TEXT NOT NULL,
-  workspace    TEXT NOT NULL,
-  fired_at     TEXT NOT NULL,
-  missed       INTEGER NOT NULL,
-  seq          INTEGER NOT NULL,
-  PRIMARY KEY (rule_id, planned_at)
-);
 
 CREATE TABLE IF NOT EXISTS replies (
   id           TEXT PRIMARY KEY,

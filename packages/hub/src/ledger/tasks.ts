@@ -60,7 +60,6 @@ import {
   roleListTasksQuery,
   type ShowTaskData,
   type ShowTaskQuery,
-  SUPERVISOR_ACTOR,
   selectExperience,
   showTaskQuery,
   type TaskBrief,
@@ -96,7 +95,6 @@ import {
   MAX_PARENT_CHAIN,
   parentChainTooLong,
   type RoleForKind,
-  taskKind,
 } from './task-rules.ts'
 import { readTaskStage, stageFromEvents } from './task-stage.ts'
 
@@ -239,6 +237,8 @@ export interface CancelTaskOptions {
 }
 
 export interface RetryTaskOptions {
+  /** 从任务页重试时，只针对该页显示的卡住事件。 */
+  blockSeq?: number
   actor: string
   /** 同 `CancelTaskOptions.caller`：交付任务的重试只认真正的本人。 */
   caller?: Caller
@@ -652,9 +652,8 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
     async createTask(contractInput, opts) {
       const parsed = createTaskRequest.safeParse(contractInput)
       if (!parsed.success) return invalidArguments('任务合同', parsed.error.issues, contractInput)
-      const { instruction_seq: requestedInstruction, ...requestContract } = parsed.data
       // 托管建任务入口：请求不带种类，入账时由中枢补 `kind: 'managed'`（D1）。
-      const contract: ManagedContract = { kind: 'managed', ...requestContract }
+      const contract: ManagedContract = { kind: 'managed', ...parsed.data }
       // 合同入账时只做已知值的名单替换，不跑正则；高置信度的疑似密钥在这里直接拒绝。
       const suspected = checkContractSecrets(contract)
       if (!suspected.ok) return suspected
@@ -681,13 +680,6 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           { field: 'idempotency_key' },
         )
       }
-      if (requestedInstruction !== undefined) {
-        const message = 'instruction_seq 已停用，请去掉这个字段，把要求写进 goal'
-        return fail('usage', 'invalid_arguments', message, [
-          { field: 'instruction_seq', code: 'invalid_field', message },
-        ])
-      }
-
       // 角色创建权限（role-config `creatable_by`）：user 不受限制；hub 显式跳过（D1）；
       // 其他身份必须引用已定义的角色，且匹配 creatable_by，防止 AI 借 dev 等高权限角色提权。
       // 在幂等命中之前检查：被拒绝的身份不能凭幂等键拿到已有任务。
@@ -716,25 +708,6 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           )
         }
       }
-      // 有效类别（D9）：派工凭证的身份取自合同的执行配置名，保留名 supervisor 不能用来建任务
-      // （角色文件有错时也不放过）；merge 类只能由 hub 与 user 建（D10）。非 user 身份带 verify 至少是 write。
-      const kind = taskKind(role, contract, { actor: opts.actor })
-      if (kind === 'supervisor' || contract.role.toLowerCase() === SUPERVISOR_ACTOR) {
-        return fail('failure', 'role_not_allowed', `执行配置 ${contract.role} 不能用来建任务`, {
-          field: 'role',
-          role: contract.role,
-          actor: opts.actor,
-        })
-      }
-      if (kind === 'merge' && !isHub && !isUser) {
-        return fail(
-          'failure',
-          'role_not_allowed',
-          `合并类任务（执行配置 ${contract.role}）只能由用户或中枢创建`,
-          { field: 'role', role: contract.role, actor: opts.actor },
-        )
-      }
-
       // D2：所有身份的 parent 都必须存在且同一 workspace。
       let parent: TaskView | null = null
       if (contract.parent !== undefined) {
@@ -1100,6 +1073,13 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       if (ledger.activeLease(id) !== null) {
         return fail('failure', 'lease_active', '任务仍持有活动租约，不能重试')
       }
+      if (
+        opts.blockSeq !== undefined &&
+        (task.status !== 'blocked' ||
+          ledger.latestTaskEvent(id, 'task.blocked')?.seq !== opts.blockSeq)
+      ) {
+        return fail('failure', 'invalid_transition', '这次请求已经变了，请查看当前内容后重新决定。')
+      }
       const retryable =
         task.status === 'failed' ||
         (task.status === 'blocked' &&
@@ -1224,14 +1204,14 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       }
       const replyId = newReplyId()
       const base = { task_id: id, workspace: task.workspace }
+      // 外部问题的选项不是本人写的。只记选中第几项，避免把标签变成可信的本人回复。
+      const choice = task.blocked?.question?.options.findIndex((o) => o.label === text) ?? -1
+      const answer =
+        choice >= 0 && ledger.taskObservation(id)?.external != null
+          ? `我选择上一个问题的第 ${choice + 1} 项`
+          : text
       // 交付任务（D7）：同一批写回复与解除卡住，任务直接回到进行中，领取不变，不重新排队、不经节点。
       if (task.contract.kind === 'delivery') {
-        // 外部问题的选项不是本人写的。只记选中第几项，避免把标签变成可信的本人回复。
-        const choice = task.blocked?.question?.options.findIndex((o) => o.label === text) ?? -1
-        const answer =
-          choice >= 0 && ledger.taskObservation(id)?.external != null
-            ? `我选择上一个问题的第 ${choice + 1} 项`
-            : text
         const written = ledger.appendMany(
           [
             {
@@ -1267,7 +1247,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
               reply_id: replyId,
               kind,
               via: opts.via ?? 'cli',
-              ...(text === undefined ? {} : { text }),
+              ...(answer === undefined ? {} : { text: answer }),
             },
           },
           ...(requeue &&

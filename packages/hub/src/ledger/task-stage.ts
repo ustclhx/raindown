@@ -24,7 +24,7 @@ export function readTaskStage(ledger: Pick<LedgerStore, 'taskEvents'>, task: Tas
  * "有活跃订阅"由同一份事件中的 pr.subscribed / pr.unsubscribed 折叠得到（harness-neutral 8.1）。
  */
 export function stageFromEvents(task: TaskView, events: readonly LedgerEvent[]) {
-  return taskStage(task, null, {
+  return taskStage(task, {
     events,
     hasActiveSubscription: hasActivePrSubscription(events),
   })

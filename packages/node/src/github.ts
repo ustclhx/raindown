@@ -11,7 +11,7 @@ import {
 import { z } from 'zod'
 import { type CommandOutput, type CommandRunner, execRunner } from './codex-orca/orca.ts'
 
-/** 仓库标识与 remote 解析移到 core（中枢的合并资格核对也要用），这里转出以保持原有导入路径。 */
+/** 仓库标识与 remote 解析移到 core（中枢也要用），这里转出以保持原有导入路径。 */
 export { parseRemoteUrl, type RepoRef, sameRepo }
 
 /**

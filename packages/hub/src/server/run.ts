@@ -488,7 +488,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
           ? await fixedRoleConflicts(options.home, principals.evidence)
           : null
         const backup = ledger?.latestEvent(undefined, 'hub.backup_done')
-        const scheduleErrors = scheduler?.errors() ?? []
         const data: HubStatusData = {
           version: options.version ?? VERSION,
           pid: process.pid,
@@ -496,8 +495,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
           runtime: options.runtime ?? currentRuntime(),
           uptime: Math.max(0, (clock.now() - startedAt) / 1000),
           ledger_seq: ledger?.seq() ?? 0,
-          schedules: { loaded: scheduler?.loaded() ?? 0, errors: scheduleErrors },
-          schedule_errors: scheduleErrors,
           last_backup:
             backup?.type === 'hub.backup_done'
               ? { path: backup.payload.path, at: backup.ts }
@@ -753,10 +750,9 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         ...(options.wake?.pickupOverdue ? { pickupOverdue: options.wake.pickupOverdue } : {}),
         configSync: () => configSync?.sync(),
       })
-      scheduler = await createScheduler({
+      scheduler = createScheduler({
         ledger,
         clock,
-        home: options.home,
         ...(lastRunAt === undefined ? {} : { lastRunAt }),
         ...(options.logger ? { logger: options.logger } : {}),
       })

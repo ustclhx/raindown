@@ -288,7 +288,6 @@ function events(workspace = WORKSPACE): LedgerEvent[] {
         recommended: '甲',
       },
       basis: 'reported',
-      no_delegate: true,
     })
   push('task.created', 'user', {
     contract: {

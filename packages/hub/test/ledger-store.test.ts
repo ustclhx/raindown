@@ -173,29 +173,33 @@ describe('append：事件与投影同事务写入', () => {
 
   test('appendMany 的 actors 逐条覆盖身份：缺省项用 actor，每条仍按写入身份白名单校验', async () => {
     const { store } = await ledger()
-    const instruction = {
-      type: 'user.instruction' as const,
+    create(store, 't1')
+    must(store.append(startTask(store, 't1')['task.blocked'], sys))
+    const before = store.seq()
+    const reply = {
+      type: 'task.replied' as const,
+      task_id: 't1',
       workspace: WS,
-      payload: { text: '修一下 README', via: 'cli' as const },
+      payload: { reply_id: 'r-1', kind: 'text' as const, text: '继续' },
     }
-    const written = must(
-      store.appendMany([instruction, drafts('t1')['task.created']], {
-        actor: 'hub',
-        actors: ['user', undefined],
-      }),
-    )
-    expect(written.map((e) => [e.type, e.actor])).toEqual([
-      ['user.instruction', 'user'],
-      ['task.created', 'hub'],
-    ])
     // 覆盖成白名单之外的身份：整个事务不写。
-    const r = store.appendMany([drafts('t2')['task.created'], instruction], {
+    const r = store.appendMany([drafts('t2')['task.created'], reply], {
       actor: 'user',
       actors: [undefined, 'hub'],
     })
     expect(r.ok ? 'ok' : r.error.code).toBe('actor_mismatch')
     expect(store.getTask('t2')).toBeNull()
-    expect(store.seq()).toBe(2)
+    expect(store.seq()).toBe(before)
+    const written = must(
+      store.appendMany([drafts('t2')['task.created'], reply], {
+        actor: 'hub',
+        actors: [undefined, 'user'],
+      }),
+    )
+    expect(written.map((e) => [e.type, e.actor])).toEqual([
+      ['task.created', 'hub'],
+      ['task.replied', 'user'],
+    ])
   })
 
   test('appendMany 的 actors 长度与事件数不一致：invalid_arguments，整体不写', async () => {
@@ -260,14 +264,6 @@ describe('append：事件与投影同事务写入', () => {
     expect(code(store.append(drafts('t1', { leaseId: 'l-x' })['task.lease_expired'], sys))).toBe(
       'invalid_event',
     )
-    const fire = {
-      type: 'schedule.fired',
-      workspace: WS,
-      payload: { rule_id: 'daily', planned_at: '2026-10-24T03:30:00.000Z' },
-    } as const
-    expect(code(store.append(fire, { actor: 'hub' }))).toBe('ok')
-    expect(code(store.append(fire, { actor: 'hub' }))).toBe('duplicate_fire')
-    expect(store.snapshot().schedule_fires).toHaveLength(1)
   })
 
   test('幂等键在投影中唯一：直接追加重复键返回 idempotency_conflict', async () => {

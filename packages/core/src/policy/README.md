@@ -21,28 +21,17 @@
 全局 `policy.changed` 先入账，单任务通知写入失败记警告并跳过，不阻断其他任务或策略加载；受影响任务记录
 `task.policy_changed` 并显示在详情和收件箱。通用追加输入由第 8 阶段统一送达。
 `checkTaskMandateForResume(role)` 在恢复前只核对执行配置还在且合法，读不到时返回 `role_missing`。
-授权来源 `mandate.origin` 与创建者、任务业务字段 `origin` 分开。中枢目前产生以下来源：
+授权来源 `mandate.origin` 是谁或哪条管线建的任务，中枢目前产生以下来源：
 
-- `user`：用户直接创建、接受提案，或用户指令触发的 supervisor 唤醒；
-- `supervisor:instruction`、`supervisor:autonomous`：supervisor 分别在指令、自主唤醒中直接创建任务；
-- `schedule`：定时事件触发的 supervisor 唤醒；
-- `pipeline:review`、`pipeline:merge`：hub 的审查、合并管线；
-- `supervisor`：其他内部事件触发的 supervisor 唤醒，包括代回复唤醒；
-- `hub`：没有指定管线来源的其他 hub 创建任务。
+- `user`：用户直接创建；
+- `pipeline:review`：中枢建的审查任务；
+- `hub`：没有指定管线来源的其他中枢创建任务。
 
-其他 AI 身份创建任务时，来源保留该 actor 的原始字符串；字段保持开放字符串以兼容这些身份及旧账本，
-不把未知来源当作 supervisor 授权。已有任务的旧来源不改写。接受提案仍保留提出草稿的唤醒与指令；
-业务字段 `origin` 的 `instruction/autonomous` 取值与继承规则不变。
+其他 AI 身份创建任务时，来源保留该 actor 的原始字符串；字段是开放字符串，读的一方不从中推断授权。
 `task_retry` 的 `task.requeued` 另记本次重试的 `policy_version`，派工视图与 `task show` 展示每次派工的版本；
 创建时的 mandate 保持不变。旧账未记录重试版本时留空，租约过期的自动重排沿用上一派工依据。
 任务创建在策略文件损坏时沿用原有创建权限检查，以最近有效快照或空规则记录 mandate；验收命令的策略拒绝语义不变。
-进行中的代批在策略变化、委托前与 `task_respond` 前重新判定；原命中规则删除或新规则不再允许 supervisor
-时转交用户，尚未交付的 supervisor 批准通过同一转交事件标记为丢弃。续约首次下发回复前，
-`task.reply_fetched` 事件记录 `ReplyView.fetched_at`：已交付的批准不能撤回，未交付的批准可以撤回；
-迟到的 ack 只为交付机制之前的旧回复兜底：回复创建序号须早于账本首条 `task.reply_fetched`，
-或账本尚无任何交付记录；机制启用后创建且未交付的批准被撤回后，不能再靠 delivered 回执解锁。
-记录保留原决定/委托的 `policy_version`，
-策略变化引起的转交另记 `to_version`。
+回复第一次随续约下发时写 `task.reply_fetched`，`ReplyView.fetched_at` 是这个时间，之后再下发不改。
 
 ```yaml
 - scope: dev
@@ -104,12 +93,12 @@ core 不访问文件系统或解析符号链接；节点在预检前对每个路
 
 raindown MCP 工具（`mcp__raindown__<操作名>`）中会扩大权限或替用户做决定的操作额外识别为具体
 动作（`RAINDOWN_TOOL_ACTIONS`）：`task_create_managed` → `task.create`、`task_cancel` → `task.cancel`、`task_retry` → `task.retry`、
-`task_reply` → `task.reply`、`task_respond` → `task.respond`、
+`task_reply` → `task.reply`、
 `resource_transfer` → `resource.transfer`；交付任务的 `task_create` → `delivery.create`、`task_claim` → `delivery.claim`、
 `task_accept` / `task_return` → `delivery.decide`、换手 `task_handoff` → `delivery.handoff`；新建项目的 `ws_create` → `workspace.manage`；角色管理的 `role_add` / `role_edit` / `role_remove` /
 `role_credential_issue` / `role_credential_revoke` / 跑试单 `role_trial_start` → `role.manage`（生成配置的 `role_config` 只输出文字，不算）；批、驳建议的 `suggestion_approve` / `suggestion_reject` → `suggestion.decide`（这些操作只给本人、不生成工具，识别给托管执行器的预检用）。
 Bash 调 raindown CLI 时识别为同样的动作
-（`raindown task create|cancel|retry|reply|respond`、`raindown task new|claim|accept|return|handoff`、`raindown resource transfer`、
+（`raindown task create|cancel|retry|reply`、`raindown task new|claim|accept|return|handoff`、`raindown resource transfer`、
 `raindown ws create`、`raindown role add|edit|remove|credential|trial`、`raindown suggestion approve|reject`；`raindown role list|show|config`、`raindown suggestion list|show` 不算）；
 `raindown hub`、`raindown policy`、`raindown daemon`、`raindown mcp`、`raindown node`、`raindown init` 识别为
 `raindown.admin`，`raindown secrets` 识别为 `secrets`。raindown 可执行文件按 basename 识别
@@ -121,13 +110,12 @@ Bash 调 raindown CLI 时识别为同样的动作
 
 ### 升级顺序：新条件与旧节点
 
-旧版本节点会 strict 解析 `policy/check` 响应中的 `matched_rules[].rule`，不认识的条件字段（例如 ④ 新增的 `when.push_to`、`when.gh_scope`）会让预检失败，节点按"需要用户"处理。因此**先升级所有节点，再在 `policies.yaml` 中写带新条件的规则**；回滚节点前先删掉这些规则。`decision_id` 只随 `supervisor` 档位返回，不影响旧节点。
+旧版本节点会 strict 解析 `policy/check` 响应中的 `matched_rules[].rule`，不认识的条件字段（例如 ④ 新增的 `when.push_to`、`when.gh_scope`）会让预检失败，节点按"需要用户"处理。因此**先升级所有节点，再在 `policies.yaml` 中写带新条件的规则**；回滚节点前先删掉这些规则。
 
 ### 信任边界与局限
 
-- **已接受风险：`hub.token` 可读**。能读 `state/hub.token` 的同用户进程（包括沙箱外运行的 worker）就是 user：它可以绕过策略直接以 user 身份建任务、批准合并条目，
-  也能把任务挂到 instruction 链上继承 origin（见 `docs/hub-auth.md`）。`supervisor` 档位、代回复白名单与 `auto_merge` 的所有约束都建立在 worker 不会主动攻击中枢这一前提上；
-  把 `hub.token` 移出执行器可读范围留到后续变更。supervisor 的用法、风险与升级步骤见 `docs/supervisor.md`。
+- **已接受风险：`hub.token` 可读**。能读 `state/hub.token` 的同用户进程（包括沙箱外运行的 worker）就是 user：它可以绕过策略直接以 user 身份建任务、批准授权请求（见 `docs/hub-auth.md`）。
+  策略的所有约束都建立在 worker 不会主动攻击中枢这一前提上；把 `hub.token` 移出执行器可读范围留到后续变更。
 
 - **策略执行点在节点**：判定在中枢，放行（allow / 回车）由节点上的执行器完成，节点属于
   可信计算基。节点被攻破或节点代码有误，策略就不再成立。
@@ -141,7 +129,7 @@ Bash 调 raindown CLI 时识别为同样的动作
   `watch`、`parallel`、`script`、`su`、`ssh`、`doas` 等）与 `git -c …`、`--config-env`、
   `--exec-path` 会让 git 或其他程序执行任意命令，`classifyAction` 照常识别其后的动作，同时整段
   按 `shell.opaque` 处理；清单（`INDIRECT_EXECUTORS`）只覆盖常见写法。**不要配置不带
-  `command_prefix` 的宽泛工具级 `auto` / `supervisor` 规则**（例如 `action: tool:Bash` 或
+  `command_prefix` 的宽泛工具级 `auto` 规则**（例如 `action: tool:Bash` 或
   `tool:CodexCommand` 而没有 `when.command_prefix`）：它们会放行识别不到的任意命令。
   命令前的环境变量赋值只允许白名单 `CI`、`FORCE_COLOR`、`NODE_ENV`、`TZ`、`LANG`、`LC_*`、`NO_COLOR`
   （`SAFE_ASSIGNMENT_RE`），其余赋值（`GIT_*`、`LD_*`、`DYLD_*`、`BASH_ENV`、`PYTHON*`、`NODE_OPTIONS`……）
@@ -152,7 +140,7 @@ Bash 调 raindown CLI 时识别为同样的动作
   `command_prefix` auto**（例如 `command_prefix: rg`）：`rg --pre`、`fd -x`、`tar --to-command`、
   `make` 的 Makefile、`awk 'system()'`、`sed e` 都能执行任意命令。
 - `shell.opaque` 会展开为全部受保护动作（`pr.merge`、`deploy`、`secrets`、`policy.edit`、
-  `config.edit` 等），只能交给用户；判为不透明的写法越多，自动放行与代回复的可用性越低，这是有意的取舍。
+  `config.edit` 等），只能交给用户；判为不透明的写法越多，能自动放行的越少，这是有意的取舍。
 
 `decide(config.rules, request)` 是纯函数。workspace 使用完整的 `ws/<id>`。
 `tool:<名称>` 只作为兜底：请求中存在任何非 `tool:` 开头的具体动作（包括 `shell.opaque`）
@@ -174,7 +162,7 @@ Bash 调 raindown CLI 时识别为同样的动作
 `<(`，只允许独立的 `2>&1`）、后台执行的单个 `&`（批准后会继续在沙箱外运行；`&&` 不受影响）或会展开的元字符（`$`（含双引号内）、`{`、`[`、`*`、`?`、`~`）时不命中。
 
 批准 `pnpm test` 这类命令等于批准在沙箱外执行仓库中的脚本（包括 worker 改过的 `package.json`
-scripts、测试配置与 `--reporter`、`--preload` 等参数），这是已接受的风险，supervisor 需结合 `diff_stat` 判断。
+scripts、测试配置与 `--reporter`、`--preload` 等参数），这是已接受的风险。
 
 **行为变更**：此前前缀匹配先消去包装与赋值，`FOO=1 sudo /usr/bin/git push` 能命中 `git push`
 前缀。现在它不命中，请求落到其他规则或交给用户（只会更保守）。动作识别（`classifyAction`）仍然
@@ -191,7 +179,7 @@ shell 保留字 `!`、`if`、`then`、`elif`、`else`、`do`、`while`、`until`
 
 ### 条件 `push_to` 与 `gh_scope`（`conditions.ts`，D15）
 
-两个条件让 supervisor 代为批准越出沙箱的推送与 gh 调用，采用**白名单**：只接受明确列出的写法，
+两个条件用来自动放行越出沙箱的推送与 gh 调用，采用**白名单**：只接受明确列出的写法，
 任何不确定都视为不满足（规则不命中）。判定需要的上下文由 `decide(rules, request, context)` 的第三个
 参数 `PolicyContext` 传入（`task_branch`、`default_branch`、`remotes`、`push_env_ok`、`gh_env_ok`、
 `command_cwd`、`task_worktree`、`realpath`）；字段缺失时条件不满足。core 不访问文件系统，
@@ -231,9 +219,7 @@ shell 保留字 `!`、`if`、`then`、`elif`、`else`、`do`、`while`、`until`
   view / diff 最多一个 PR 编号或分支名（不接受 URL）；
 - 命令在任务 worktree 中执行。
 
-gh 在有 TTY 时可能提示推送分支：supervisor 批准 `pr create` 不等于批准推送，推送仍按 `git.push`
-单独判定。**不要写 `scope: *` 或通配 action 的 `supervisor` 规则**：受保护的工具与动作会被提升为
-`draft-approve`，其余请求则会被大面积委托，白名单应写成具体 scope 加精确 action。
+gh 在有 TTY 时可能提示推送分支：放行 `pr create` 不等于放行推送，推送仍按 `git.push` 单独判定。
 
 中枢 `policy/check`（`packages/hub/src/policy/routes.ts`）这样组装上下文（tasks 5.6）：
 - `task_branch`、`task_worktree`、`default_branch` 取自投影：codex-orca 开始时经续约上报
@@ -255,7 +241,7 @@ gh 实际解析的仓库由节点检查（`packages/node/src/push-env.ts`，所�
 `hook.*` 等在所有作用域禁止；`filter.*`、`diff.*`、`http.*`、`url.*`、`pager.*`、`gpg.*`、`protocol.*`、
 `core.pager` 只在 local / worktree 作用域禁止（system / global 由用户自己负责）；local / worktree 中的
 任何 `credential.*` 都禁止。注意：Git LFS 仓库会在 `.git/hooks` 里装 `pre-push`，会被 hook 检查拒绝，
-这类仓库的推送不会委托。**节点只在执行器能可靠确定命令实际执行目录时上报这些字段**：codex-orca 拿不到 Codex
+这类仓库的推送条件不成立。**节点只在执行器能可靠确定命令实际执行目录时上报这些字段**：codex-orca 拿不到 Codex
 提权命令的实际 workdir，claude-sdk 的 Bash 会在调用之间保留 cwd，二者目前都不上报，因此
 **以下模板中的 `git push`、`gh pr create|view|diff` 在这两个执行器中不会自动放行**。
 缺少可信执行目录时，`push_to` 和 `gh_scope` 条件不成立，请求仍交给用户。
@@ -269,9 +255,7 @@ gh 实际解析的仓库由节点检查（`packages/node/src/push-env.ts`，所�
 只配置 workspace 的 `pr.merge: auto` 即可放行直接的 `gh pr merge`，无需另配工具规则；
 但 `gh pr create && gh pr merge` 必须同时覆盖两个具体动作。`bash -c 'gh pr merge'`
 还包含 `shell.opaque` 等敏感动作，只配置 `pr.merge` 仍交给用户处理。
-合并次序为 `notify > user > draft-approve > supervisor > auto-report > auto`，空动作也返回 `user`。
-档位 `supervisor`（D15）表示委托给本 workspace 的 supervisor 判断：节点不放行，按卡住上报，
-由中枢决定是否委托（不在代回复范围内时按 `draft-approve` 交给用户）。
+合并次序为 `notify > user > draft-approve > auto-report > auto`，空动作也返回 `user`。
 **安全底线是：敏感动作只能由显式规则放行，识别不确定时按敏感处理。**
 **受保护的动作**（`GUARDED_ACTIONS`）：`shell.opaque`、`pr.merge`、`deploy`、`secrets`、
 `policy.edit`、`config.edit`、`raindown.admin`，以及上述 raindown 工具的具体动作（含 `role.manage`、`delivery.handoff`），均只有具体 workspace 或执行配置
@@ -288,17 +272,11 @@ scope 加精确 action（不含通配符）的规则才能自动放行；不透�
 `scope: * action: tool:* level: auto` 不能放行它们，需要显式写出
 `scope: ws/<id> action: tool:CodexCommand`。
 
-**`supervisor` 与 `auto`、`auto-report` 同属自动档位**，并且更严格：受保护的动作（含
-`task.respond`）命中 `supervisor` 规则时一律提升为 `draft-approve`（即使是具体 scope 加精确
-action 的规则；这些动作只能由用户或显式 auto 规则处理，永不委托）；受保护的工具只有具体
-scope（workspace 或执行配置）加精确 action 的规则才能判为 `supervisor`，`scope: *` 或通配 action
-最多 `draft-approve`。
-
 上述两类中，不满足条件的自动档位提升为 `draft-approve`，以 `guarded` 标明。每个动作的 `matched_rules` 保留最高具体程度的全部
 规则，按档位和原始序号排序；汇总按动作顺序去重。保留原始规则内容供后续审计，判定
 本身不写事件、不调用 HTTP、不生成收件箱条目。
 
-中枢的 `POST /v1/policy/check` 接受 `{ task_id, tool, command?, paths?, dry_run? }`（节点另可上报 `push_env_ok`、`gh_env_ok`、`command_cwd`、`lease_token`、`no_delegate` 等，见上文与 `docs/hub-auth.md`；判定为 `supervisor` 档位时响应多一个 `decision_id`），从任务合同取得
+中枢的 `POST /v1/policy/check` 接受 `{ task_id, tool, command?, paths?, dry_run? }`（节点另可上报 `push_env_ok`、`gh_env_ok`、`command_cwd`、`lease_token` 等，见上文与 `docs/hub-auth.md`），从任务合同取得
 workspace 和执行配置，每次请求重新读取策略文件，返回原有 `decide` 结果。`dry_run` 默认 false，先写入
 `policy.decided`。事件载荷为 `{ task_id, request: { tool, actions, command?, paths? },
 level, matched_rules, actions }`：`request.actions` 是动作 id，外层 `actions` 是逐动作明细，

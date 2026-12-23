@@ -14,13 +14,11 @@ import { tempHome, writeText } from './helpers.ts'
 
 const rule: IndexedPolicyRule = {
   rule_index: 0,
-  rule: { scope: 'supervisor', action: 'task.create', level: 'auto' },
+  rule: { scope: 'dev', action: 'task.create', level: 'auto' },
 }
 const mandate = taskMandate.parse({
-  created_by: 'supervisor',
-  origin: 'supervisor',
-  wake_task: 't_wake',
-  instruction_seq: 9,
+  created_by: 'user',
+  origin: 'user',
   policy_version: policyVersion([rule]),
   matched_rules: [rule],
 })
@@ -35,11 +33,11 @@ describe('策略版本与规则摘要', () => {
     const home = tempHome('raindown-policy-version-')
     homes.push(home)
     const path = join(home, 'config/policies.yaml')
-    writeText(path, '- scope: supervisor\n  action: flow.admin\n  level: auto\n')
+    writeText(path, '- scope: dev\n  action: flow.admin\n  level: auto\n')
     const before = await loadPoliciesConfig(home)
     writeText(
       path,
-      '# 注释\n- scope: supervisor\n  action: task.create\n  level: auto\n  when: {}\n  unknown: 1\n\n- level: auto\n  action: raindown.admin\n  scope: supervisor\n',
+      '# 注释\n- scope: dev\n  action: task.create\n  level: auto\n  when: {}\n  unknown: 1\n\n- level: auto\n  action: raindown.admin\n  scope: dev\n',
     )
     const after = await loadPoliciesConfig(home)
     if (!before.ok || !after.ok) throw new Error('加载失败')
@@ -47,12 +45,9 @@ describe('策略版本与规则摘要', () => {
     expect(after.data.rules[0]?.rule_index).toBe(1)
     expect(after.data.version).toBe(before.data.version)
     expect(after.data.version).toMatch(/^[0-9a-f]{12}$/)
-    writeText(path, '- scope: supervisor\n  action: tool:mcp__flow__task_create\n  level: notify\n')
+    writeText(path, '- scope: dev\n  action: tool:mcp__flow__task_create\n  level: notify\n')
     const legacy = await loadPoliciesConfig(home)
-    writeText(
-      path,
-      '- scope: supervisor\n  action: tool:mcp__raindown__task_create\n  level: notify\n',
-    )
+    writeText(path, '- scope: dev\n  action: tool:mcp__raindown__task_create\n  level: notify\n')
     const modern = await loadPoliciesConfig(home)
     if (!legacy.ok || !modern.ok) throw new Error('加载失败')
     expect(legacy.data.rules[0]?.rule).toEqual(modern.data.rules[0]?.rule)
@@ -64,7 +59,7 @@ describe('策略版本与规则摘要', () => {
     const reordered: IndexedPolicyRule = {
       rule_index: 5,
       rule_hash: 'a'.repeat(64),
-      rule: { level: 'auto', action: 'task.create', scope: 'supervisor' },
+      rule: { level: 'auto', action: 'task.create', scope: 'dev' },
     }
     expect(policyVersion([reordered])).toBe(policyVersion([rule]))
     expect(policyRuleHash(reordered)).toBe(policyRuleHash(rule))
@@ -75,7 +70,7 @@ describe('策略版本与规则摘要', () => {
   })
 })
 
-describe('授权依据与旧事件兼容', () => {
+describe('授权依据', () => {
   test('恢复前只核对执行配置还在：读不到时拒绝', () => {
     expect(checkTaskMandateForResume(null)).toMatchObject({
       ok: false,
@@ -84,27 +79,7 @@ describe('授权依据与旧事件兼容', () => {
     expect(checkTaskMandateForResume({ name: 'dev' }).ok).toBe(true)
   })
 
-  test('创建与三种代回复事件保存版本和命中规则，旧载荷仍能重放', () => {
-    const provenance = { policy_version: mandate.policy_version, matched_rules: [rule] }
-    const replies = [
-      ['task.replied', { reply_id: 'r-1', kind: 'approve', via: 'supervisor' }],
-      ['task.reply_escalated', { block_seq: 7, reason: 'policy_changed' }],
-      [
-        'task.reply_delegated',
-        {
-          task_id: 't_1',
-          block_seq: 7,
-          kind: 'question',
-          deadline: '2026-11-06T08:00:00.000Z',
-        },
-      ],
-    ] as const
-    for (const [type, payload] of replies) {
-      const schema = eventPayloads[type]
-      expect(schema.safeParse(payload).success).toBe(true)
-      expect(schema.parse({ ...payload, ...provenance })).toMatchObject(provenance)
-      expect(schema.safeParse({ ...payload, policy_version: 'invalid' }).success).toBe(false)
-    }
+  test('建任务事件保存授权依据，也可以没有', () => {
     const contract = {
       kind: 'managed',
       goal: 'g',
@@ -114,6 +89,6 @@ describe('授权依据与旧事件兼容', () => {
     }
     expect(eventPayloads['task.created'].parse({ contract, mandate })).toMatchObject({ mandate })
     expect(eventPayloads['task.created'].safeParse({ contract }).success).toBe(true)
-    expect(taskMandate.safeParse({ ...mandate, instruction_seq: 0 }).success).toBe(false)
+    expect(taskMandate.safeParse({ ...mandate, created_by: '' }).success).toBe(false)
   })
 })

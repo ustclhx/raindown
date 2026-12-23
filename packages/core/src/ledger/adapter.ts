@@ -12,7 +12,6 @@ export type IsolationLayer = z.infer<typeof isolationLayer>
  * 角色的沙箱设置（决定可用的施加层，D1 的表）。由 `roleSandboxSetting` 从角色配置推出：
  * - codex：`danger-full-access`（含 bypass）、`workspace-write`、`read-only`；
  * - claude-sdk：`bash-sandbox-off`、`bash-sandbox-on`；
- * - `in-node`：在节点进程内执行、不启动 harness（pr-merge）。
  * 键在注册时只校验格式，未来的新设置不会让旧中枢拒绝注册。
  */
 export const SANDBOX_SETTINGS = [
@@ -21,7 +20,6 @@ export const SANDBOX_SETTINGS = [
   'read-only',
   'bash-sandbox-off',
   'bash-sandbox-on',
-  'in-node',
 ] as const
 export type SandboxSetting = (typeof SANDBOX_SETTINGS)[number]
 const sandboxSettingKey = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/)

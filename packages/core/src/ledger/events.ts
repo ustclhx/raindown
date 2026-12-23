@@ -13,7 +13,6 @@ import {
   INBOX_NOTE_MAX,
   INBOX_PUSH_REASON_MAX,
   INBOX_TITLE_MAX,
-  INBOX_VIA,
   inboxAction,
   inboxCloseReason,
   inboxItemId,
@@ -23,12 +22,12 @@ import {
   inboxVia,
 } from '../inbox/schema.ts'
 import { taskKnowledgeSchema } from '../kb/knowledge.ts'
-import { indexedPolicyRuleSchema, policyDecisionSchema } from '../policy/decide.ts'
+import { policyDecisionSchema } from '../policy/decide.ts'
 import { policyRuleHashSchema, policyVersionSchema } from '../policy/version.ts'
 import { PICKUP_MINUTES_MAX, PICKUP_MINUTES_MIN, principalId } from '../principals/types.ts'
 import type { WakePlan } from '../principals/wake.ts'
 import { fail, ok, type Result } from '../result.ts'
-import { dateString, workspaceRef } from '../schema/common.ts'
+import { workspaceRef } from '../schema/common.ts'
 import { adapterCapabilities, NO_ADAPTER_CAPABILITIES, readAdapterCapabilities } from './adapter.ts'
 import { actor, capability, executorType, leaseId, nodeId, taskId, timestamp } from './common.ts'
 import {
@@ -63,12 +62,10 @@ import { prEventPayload, prSubscriptionRole, prUnsubscribeReason } from './pr-su
 import { PROTOCOL_MESSAGE_MAX } from './redact.ts'
 import {
   approvalFingerprint,
-  blockedDelegationShape,
   blockedReason,
+  blockedReportShape,
   canTransition,
-  gitSha,
   outOfBandSignal,
-  policyDecisionId,
   prUrl,
   replyId,
   replyKind,
@@ -80,12 +77,8 @@ import {
   taskBranch,
   taskContract,
   taskMandate,
-  taskOrigin,
-  taskProposalDraft,
   taskResult,
   taskWorktree,
-  wakeGeneration,
-  wakeOrigin,
 } from './task.ts'
 import { workerReportRequest } from './worker-report.ts'
 
@@ -138,119 +131,6 @@ export const readExecutorInfo = executorInfo.extend({
   adapter_capabilities: readAdapterCapabilities,
   task_inputs: z.boolean().optional().catch(undefined),
 })
-
-/**
- * `task.replied` 的渠道：收件箱渠道之外多一个 `supervisor`（D15：supervisor 代用户回复）。
- * 只用于回复事件，不扩大收件箱其他事件的 via。
- */
-export const REPLY_VIA = [...INBOX_VIA, 'supervisor'] as const
-export type ReplyVia = (typeof REPLY_VIA)[number]
-export const replyVia = z.enum(REPLY_VIA).meta({
-  description: '回复发起的渠道；supervisor 表示 supervisor 代用户回复',
-})
-
-/**
- * 代回复委托结束的原因（D15 "转交与竞态"）。任务离开该次卡住（包括进入新的卡住）时委托隐式失效，
- * 不写事件，见 `activeDelegation`。
- */
-export const REPLY_ESCALATION_REASONS = [
-  'supervisor',
-  'timeout',
-  'wake_unavailable',
-  'wake_failed',
-  'wake_ended',
-  'user_dismissed',
-  'user_replied',
-  'policy_changed',
-  'observe',
-  'config_unavailable',
-] as const
-export type ReplyEscalationReason = (typeof REPLY_ESCALATION_REASONS)[number]
-export const replyEscalationReason = z.enum(REPLY_ESCALATION_REASONS).meta({
-  description:
-    'supervisor 主动转交；timeout 超时；wake_unavailable 唤醒无法开始；wake_failed / wake_ended 唤醒失败或结束仍未回复；user_dismissed 用户忽略；user_replied 用户已回复；policy_changed 依赖的策略已改变；observe 该项处于 observe 模式，supervisor 的判断只记录不送达；config_unavailable 回复时 workspace 配置无法读取，判断按失败即不送达处理',
-})
-
-/** `supervisor.observed_action.args` 的上限（D10：参数摘要做遮蔽与长度限制）。 */
-export const OBSERVED_ARGS_MAX = 1000
-
-/** supervisor 代回复（task_respond）的理由上限。 */
-export const REPLY_REASON_MAX = 2000
-
-/** 可委托给 supervisor 的卡住原因（D15）。 */
-export const DELEGABLE_BLOCKED_REASONS = ['question', 'awaiting_approval'] as const
-export const delegableBlockedReason = z.enum(DELEGABLE_BLOCKED_REASONS)
-
-/** 普通唤醒队列（`supervisor.release` 只能放行这两条；reply 队列不暂停、不放行）。 */
-export const SUPERVISOR_QUEUES = ['instruction', 'autonomous'] as const
-export const supervisorQueue = z.enum(SUPERVISOR_QUEUES)
-
-/** 丢弃队列积压的原因（`supervisor.queue_dropped`）。 */
-export const QUEUE_DROP_REASONS = [
-  'unknown_workspace',
-  'global',
-  'disabled',
-  'no_role',
-  'role_invalid',
-  'no_repo',
-  'workspaces_invalid',
-] as const
-export type QueueDropReason = (typeof QUEUE_DROP_REASONS)[number]
-export const queueDropReason = z.enum(QUEUE_DROP_REASONS).meta({
-  description:
-    'global / disabled / no_repo / no_role / unknown_workspace：稳定地不可唤醒，立即丢弃；role_invalid / workspaces_invalid（定义文件有错）：暂时不可唤醒持续超过 24 小时，丢弃早于宽限期的事件',
-})
-
-/** 任务提案 id：`tp-<随机串>`。 */
-export const taskProposalId = z
-  .string()
-  .regex(/^tp-[A-Za-z0-9_.-]{1,64}$/, '任务提案 id 形如 tp-<随机串>')
-  .meta({ description: '任务提案 id，由中枢在提交时分配' })
-
-/** 合并请求 id（`pr_merge_request`，D10）：中枢在请求时分配。 */
-export const mergeRequestId = z
-  .string()
-  .regex(/^mr-[A-Za-z0-9_.-]{1,64}$/, '合并请求 id 形如 mr-<随机串>')
-  .meta({ description: '合并请求 id，由中枢在请求时分配' })
-
-/**
- * brain 中决策条目的路径（相对 brain/）。新写入只收内部知识里的 `internal/decisions/<日期>-<提案标识>.md`
- * （add-reviewed-knowledge D14，见 `decisionPathWriteProblem`）；重放也收升级前的旧路径 `decisions/<名称>.md`。
- */
-export const decisionPath = z
-  .string()
-  .max(256)
-  .regex(
-    /^(?:internal\/)?decisions\/[A-Za-z0-9][A-Za-z0-9._-]*\.md$/,
-    '决策路径应形如 internal/decisions/<名称>.md',
-  )
-  .meta({ description: '决策条目路径（相对 brain/）' })
-
-/** 新写入的决策条目所在目录（D14）。 */
-export const DECISION_DIR = 'internal/decisions/'
-
-/**
- * 写入收口（D14）：新写入的任务提案事件里，决策路径只能是 `internal/decisions/`；旧路径只在重放时接受。
- * 返回问题说明，合法时为 null。
- */
-export function decisionPathWriteProblem(draft: { type: string; payload: unknown }): string | null {
-  if (draft.type !== 'task_proposal.created' && draft.type !== 'task_proposal.accepted') return null
-  const path = (draft.payload as { decision_path?: unknown } | null)?.decision_path
-  if (typeof path !== 'string' || path.startsWith(DECISION_DIR)) return null
-  return '决策路径要写在 internal/decisions/ 下；旧路径只在重放历史时接受'
-}
-
-/** 任务提案附带的决策（D11）：接受时写入 brain/internal/decisions/，原定回看日期保留在正文。 */
-export const taskProposalDecision = z
-  .strictObject({
-    title: z.string().trim().min(1).max(200),
-    expected_outcome: z.string().trim().min(1).max(2000),
-    metric: z.string().trim().min(1).max(2000),
-    review_date: dateString.meta({
-      description: '回看日期（YYYY-MM-DD），晚于当天且不超过 180 天',
-    }),
-  })
-  .meta({ title: 'Task proposal decision' })
 
 const sha256Hex = z.string().regex(/^[0-9a-f]{64}$/, '应为 64 位小写十六进制 SHA-256')
 
@@ -316,9 +196,6 @@ export const eventPayloads = {
   'task.created': z.strictObject({
     contract: taskContract,
     mandate: taskMandate.optional(),
-    origin: taskOrigin.optional().meta({
-      description: '中枢计算的来源（D2），创建时写入、之后不变；不在 supervisor 链上的任务省略',
-    }),
     deliverable: pinnedDeliverable.optional().meta({
       description:
         '交付任务建任务时由中枢固定的约定副本（add-delivery-tasks D2）；调用方不能提供，托管任务没有',
@@ -464,7 +341,7 @@ export const eventPayloads = {
   'task.failed': z
     .strictObject({
       result: taskResult.optional().meta({ description: '节点提交失败时的结果' }),
-      message: z.string().min(1).optional().meta({ description: '人或 supervisor 放弃时的说明' }),
+      message: z.string().min(1).optional().meta({ description: '放弃时的说明' }),
       ...PROVENANCE_EXTENSION,
     })
     .refine((p) => p.result !== undefined || p.message !== undefined, {
@@ -510,7 +387,7 @@ export const eventPayloads = {
       description:
         'node_lost 时节点掉线之前的卡住原因，例如 awaiting_approval（仍可 approve / deny）',
     }),
-    ...blockedDelegationShape,
+    ...blockedReportShape,
     ...PROVENANCE_EXTENSION,
   }),
   'task.reply_dropped': z.strictObject({
@@ -533,22 +410,12 @@ export const eventPayloads = {
     .strictObject({
       reply_id: replyId,
       kind: replyKind,
-      via: replyVia.optional(),
-      policy_version: policyVersionSchema.optional(),
-      matched_rules: z.array(indexedPolicyRuleSchema).optional(),
+      via: inboxVia.optional(),
       text: z.string().min(1).max(16_384).optional().meta({ description: '回复文字或拒绝理由' }),
-      reason: z.string().min(1).max(REPLY_REASON_MAX).optional().meta({
-        description:
-          'supervisor 代回复时给出的理由（D15，只用于 via: supervisor）；只进用户可见的日报，不进简报',
-      }),
     })
     .refine((p) => p.kind !== 'text' || p.text !== undefined, {
       message: '文字回复必须带 text',
       path: ['text'],
-    })
-    .refine((p) => p.reason === undefined || p.via === 'supervisor', {
-      message: '只有 supervisor 代回复（via: supervisor）可以带 reason',
-      path: ['reason'],
     }),
   'task.requeued_with_reply': z.strictObject({
     reply_id: replyId,
@@ -562,7 +429,7 @@ export const eventPayloads = {
   'task.requeued': z.strictObject({
     reason: z.enum(['lease_expired', 'manual', 'input']).meta({
       description:
-        'lease_expired：允许重试的任务租约过期；manual：人或 supervisor 重新排队；input：已结束任务因名单内用户的 PR 评论恢复（harness-neutral 8.5，只由中枢写入）',
+        'lease_expired：允许重试的任务租约过期；manual：本人重新排队；input：已结束任务因名单内用户的 PR 评论恢复（harness-neutral 8.5，只由中枢写入）',
     }),
     pr_event_seq: z
       .number()
@@ -570,10 +437,7 @@ export const eventPayloads = {
       .positive()
       .optional()
       .meta({ description: 'reason 为 input 时：恢复所依据的 pr.event' }),
-    pr_sourced: z.literal(true).optional().meta({
-      description: '中枢计算：由 PR 来源唤醒发起的重试（污染随任务保留，不因重试清除）',
-    }),
-    requested_by: z.enum(['user', 'supervisor']).optional(),
+    requested_by: z.literal('user').optional(),
     retry_reason: z.string().trim().min(1).max(PROTOCOL_MESSAGE_MAX).optional(),
     policy_version: policyVersionSchema.optional(),
     note: z.string().optional(),
@@ -590,67 +454,6 @@ export const eventPayloads = {
     node_id: nodeId,
     expired_at: timestamp,
     attempt: z.number().int().min(1),
-  }),
-  /**
-   * 卡住委托给 supervisor 代回复（D15）。`block_seq` 是该次 `task.blocked` 的 seq；
-   * 委托期间条目不推送，到 `deadline` 仍未回复则转交用户。
-   */
-  'task.reply_delegated': z.strictObject({
-    task_id: taskId,
-    block_seq: z.number().int().min(1).meta({ description: '被委托的那次 task.blocked 的 seq' }),
-    kind: delegableBlockedReason.meta({ description: '卡住原因：question 或 awaiting_approval' }),
-    decision_id: policyDecisionId.optional(),
-    policy_version: policyVersionSchema.optional(),
-    matched_rules: z.array(indexedPolicyRuleSchema).optional(),
-    deadline: timestamp.meta({ description: '超过此时间仍未回复即转交用户（reply_timeout_s）' }),
-    observe: z.literal(true).optional().meta({
-      description:
-        '委托时该项处于 observe 模式（D10）：supervisor 的判断只记录为 task.reply_observed，不送达 worker',
-    }),
-  }),
-  /** 代回复委托结束、转交用户（D15）；除 user_replied、user_dismissed 外按条目原级别推送。 */
-  'task.reply_escalated': z.strictObject({
-    reason: replyEscalationReason,
-    policy_version: policyVersionSchema.optional(),
-    matched_rules: z.array(indexedPolicyRuleSchema).optional(),
-    to_version: policyVersionSchema.optional().meta({
-      description: '策略变化导致转交时的新策略版本；policy_version 保留原委托的判定版本',
-    }),
-    dropped_reply_id: replyId.optional().meta({
-      description: '策略变化时撤回的尚未送达的 supervisor 批准回复；任务保持 blocked',
-    }),
-    block_seq: z
-      .number()
-      .int()
-      .min(1)
-      .meta({ description: '被结束的委托对应的 task.blocked seq（必须是当前这次卡住）' }),
-    note: z.string().max(2000).optional().meta({ description: '说明，例如 supervisor 转交的理由' }),
-  }),
-  /**
-   * observe 模式下 supervisor 对委托给出的判断（D10）：只记录"会怎么做"，**不写 task.replied、不送达 worker**，
-   * 随后以 `task.reply_escalated{reason: observe}` 转给用户。信封不带 task_id（workspace 级事件），
-   * 任务绑定的读取（task_show / event_get）因此看不到它；任务 id 在载荷里。
-   */
-  'task.reply_observed': z.strictObject({
-    task_id: taskId,
-    block_seq: z.number().int().min(1).meta({ description: '被委托的那次 task.blocked 的 seq' }),
-    delegation_seq: z
-      .number()
-      .int()
-      .min(1)
-      .meta({ description: '对应的 task.reply_delegated 的 seq' }),
-    kind: delegableBlockedReason,
-    decision_id: policyDecisionId.optional(),
-    decision: z.enum(['approve', 'deny', 'answer', 'escalate']).meta({
-      description: 'supervisor 的判断：批准、拒绝、回答或转交',
-    }),
-    text: z.string().min(1).max(2000).optional().meta({ description: '回答的文字（answer）' }),
-    reason: z.string().min(1).max(REPLY_REASON_MAX).meta({ description: 'supervisor 给出的理由' }),
-    policy_version: policyVersionSchema.optional(),
-    forced: z.literal('config_unavailable').optional().meta({
-      description:
-        '不是 observe 模式：回复时 workspace 配置无法读取，按失败即不送达只记录（不计入 supervisor report 一致率）',
-    }),
   }),
   /**
    * 执行器创建的任务分支（D15，写类适配器启动前上报）：只接受持有该任务活动租约的节点写入，
@@ -684,12 +487,6 @@ export const eventPayloads = {
     executors: z.array(executorInfo).default([]),
     concurrency: z.number().int().min(1),
     isolation_probe: isolationProbeReport.optional(),
-  }),
-  'schedule.fired': z.strictObject({
-    rule_id: z.string().min(1),
-    planned_at: timestamp,
-    missed: z.boolean().default(false).meta({ description: '中枢停机或睡眠期间错过、恢复后补发' }),
-    payload: z.record(z.string(), z.unknown()).default({}),
   }),
   'hub.started': z.strictObject({
     version: z.string().min(1),
@@ -735,7 +532,7 @@ export const eventPayloads = {
       description: '可用的操作；忽略（dismiss）总是可用，不写在这里',
     }),
     options: inboxOptions.optional().meta({
-      description: 'supervisor 提问的候选答复（2–4 个，D11）；只用于 source=supervisor 的条目',
+      description: '提问的候选答复；渠道上显示为按钮，点选即以该选项答复',
     }),
     source_seq: z.number().int().min(1).optional().meta({
       description: '触发该条目的账本事件 seq（反应器的幂等键）；提案等账本外的来源没有',
@@ -800,10 +597,6 @@ export const eventPayloads = {
       path: ['reason'],
     }),
   /**
-   * 用户下达给 supervisor 的指令（telegram-channel "命令"：`/ask <workspace> <内容>`）。
-   * 由变更 ④ 的 supervisor 消费；在它上线之前只入账，不产生任何投影。
-   */
-  /**
    * 渠道改绑（add-m1-inbox 5.1 审查）：已绑定的 Telegram 被新的绑定码改绑到另一个 chat。
    * 只记 chat id 的摘要（`chatDigest`），不记明文 id；改绑前已通知原 chat。
    */
@@ -818,151 +611,6 @@ export const eventPayloads = {
     channel: channelId,
     chat: chatDigestSchema.meta({ description: '解除绑定的 chat id 的摘要' }),
     via: inboxVia,
-  }),
-  'user.instruction': z.strictObject({
-    text: z.string().min(1).max(PROTOCOL_MESSAGE_MAX).meta({ description: '指令原文' }),
-    via: inboxVia.meta({ description: '指令来自哪个渠道' }),
-  }),
-  /**
-   * supervisor 唤醒开始（D1、D3）：中枢以 hub 身份创建唤醒任务后立即写入。
-   * **判断某任务是不是唤醒任务、它的 origin 是什么，都以这条事件为准**，不看角色名或 inputs。
-   * `events` 是这次唤醒合并的账本事件 seq。
-   */
-  'supervisor.wake_started': z.strictObject({
-    task_id: taskId.meta({ description: '唤醒任务 id' }),
-    workspace: workspaceRef,
-    origin: wakeOrigin,
-    events: z
-      .array(z.number().int().min(1))
-      .max(200)
-      .meta({ description: '这次唤醒合并的账本事件 seq（按顺序）' }),
-    generation: wakeGeneration,
-    source: z.literal('pr').optional().meta({
-      description:
-        '合并了 PR 评论（pr.wake_requested）的唤醒：保留 instruction 队列优先级，但不满足 auto_merge、受 observe 约束、新任务不继承原始指令',
-    }),
-  }),
-  /** 用户回答了 supervisor 的提问（D11）：条目关闭为 answered，并唤醒 supervisor。 */
-  'supervisor.answered': z.strictObject({
-    item_id: inboxItemId,
-    text: z.string().min(1).max(INBOX_BODY_MAX).meta({ description: '答复原文或所选选项' }),
-    via: inboxVia.optional(),
-  }),
-  /** 用户手动放行一条普通唤醒队列（`raindown supervisor wake <ws> --release <queue>`，D3）。 */
-  'supervisor.release': z.strictObject({ queue: supervisorQueue }),
-  /**
-   * 中枢丢弃一条普通唤醒队列中的积压（G10 审查）：该 workspace 稳定地不可唤醒（未启用、global、
-   * 没有登记仓库），或暂时不可唤醒（没有或不合格的 supervisor 角色、workspace 未定义）持续超过 24 小时。
-   * 投影据此清掉该队列中 seq 不大于 `up_to_seq` 的事件，重放结果确定；之后启用不会带出旧事件。
-   */
-  /**
-   * 唤醒调度器首次启动的初始化标记（G10 审查）：只写一次。调度器只处理 seq 大于 `up_to_seq` 的
-   * 普通队列事件，之前写下的旧事件（例如调度器上线前的 user.instruction）不回放。
-   */
-  'supervisor.scheduler_initialized': z.strictObject({
-    up_to_seq: z
-      .number()
-      .int()
-      .min(0)
-      .meta({ description: '初始化时账本的最新 seq（空账本为 0）' }),
-  }),
-  /**
-   * observe 模式下 autonomous 唤醒的写类动作（D10）：只记录，不执行。`args` 是遮蔽并截断后的参数摘要。
-   */
-  'supervisor.observed_action': z.strictObject({
-    wake_task_id: taskId.meta({ description: '发起动作的 autonomous 唤醒任务' }),
-    action: z.enum(['task_create', 'task_propose', 'pr_merge_request']),
-    args: z
-      .string()
-      .max(OBSERVED_ARGS_MAX)
-      .meta({ description: '参数摘要（遮蔽疑似密钥，最多 1000 字符）' }),
-    reason: z.string().min(1).max(2000).meta({ description: '未执行的原因' }),
-  }),
-  'supervisor.queue_dropped': z.strictObject({
-    queue: supervisorQueue,
-    up_to_seq: z.number().int().min(1).meta({ description: '清掉该队列中 seq 不大于它的事件' }),
-    reason: queueDropReason,
-  }),
-  /** supervisor 提交任务提案（D11）：`draft` 是接受后要建的任务合同。 */
-  'task_proposal.created': z.strictObject({
-    proposal_id: taskProposalId,
-    wake_task_id: taskId.meta({ description: '提交提案的唤醒任务' }),
-    instruction_seq: z
-      .number()
-      .int()
-      .positive()
-      .optional()
-      .meta({ description: '经中枢校验的提案原始指令序号' }),
-    draft: taskProposalDraft,
-    decision: taskProposalDecision.optional(),
-    decision_path: decisionPath.optional().meta({
-      description: '带决策时，接受后写入的决策条目路径（提交时由中枢确定，接受与重试都用它）',
-    }),
-    reason: z.string().max(2000).optional().meta({ description: '提案理由' }),
-  }),
-  /** 用户接受任务提案：中枢以 user 身份建任务（origin instruction），有决策时写入 brain。 */
-  'task_proposal.accepted': z.strictObject({
-    proposal_id: taskProposalId,
-    task_id: taskId.meta({ description: '据此创建的任务' }),
-    goal: z
-      .string()
-      .trim()
-      .min(1)
-      .optional()
-      .meta({ description: '用户在 Web 上修改后的目标；没有修改时省略' }),
-    decision_path: decisionPath.optional(),
-    via: inboxVia.optional(),
-  }),
-  'task_proposal.rejected': z.strictObject({
-    proposal_id: taskProposalId,
-    note: z.string().max(2000).optional(),
-    via: inboxVia.optional(),
-  }),
-  /** 决策到回看日期（D11）：同一决策只写一次，停机错过的在下一次扫描补发。 */
-  'decision.review_due': z.strictObject({
-    path: decisionPath,
-    review_date: dateString,
-    missed: z.boolean().default(false).meta({ description: '停机期间错过、恢复后补发' }),
-  }),
-  /**
-   * supervisor 的合并请求通过了中枢的资格核对（D10 第 4 步）：全部字段由中枢从账本取得。
-   * `auto_merge` 时与 merger 任务在同一事务中写入（带 `merger_task`）；否则与 `merge_request`
-   * 收件箱条目一起写入（带 `item_id`），等待用户批准。
-   */
-  'merge_request.created': z.strictObject({
-    request_id: mergeRequestId,
-    wake_task_id: taskId.meta({ description: '发起请求的唤醒任务' }),
-    pr: prUrl,
-    review_task: taskId.meta({ description: '给出 approve 结论的审查任务（最新一次可信审查）' }),
-    dev_task: taskId.meta({
-      description: '开出该 PR 的任务（origin instruction、有效类别 write）',
-    }),
-    reviewed_sha: gitSha.meta({ description: '审查时的 PR head（执行器记录）' }),
-    auto_merge: z
-      .boolean()
-      .meta({ description: '是否按 supervisor.auto_merge 直接建 merger 任务' }),
-    item_id: inboxItemId
-      .optional()
-      .meta({ description: '等待批准的收件箱条目（auto_merge 为 false）' }),
-    merger_task: taskId
-      .optional()
-      .meta({ description: '直接创建的 merger 任务（auto_merge 为 true）' }),
-  }),
-  /** 用户批准了 supervisor 的合并请求（D10）：中枢随后以 hub 身份建 merger 任务。 */
-  'merge_request.approved': z.strictObject({
-    item_id: inboxItemId.optional().meta({ description: '合并请求的收件箱条目' }),
-    pr: prUrl,
-    review_task: taskId.meta({ description: '给出 approve 结论的审查任务' }),
-    approved_by: actor.meta({ description: '批准者' }),
-    via: inboxVia.optional(),
-  }),
-  /** 用户驳回 supervisor 的合并请求（D10）：唤醒 supervisor（instruction 队列）。 */
-  'merge_request.rejected': z.strictObject({
-    item_id: inboxItemId.meta({ description: '合并请求的收件箱条目' }),
-    pr: prUrl,
-    review_task: taskId,
-    note: z.string().max(2000).optional().meta({ description: '驳回理由' }),
-    via: inboxVia.optional(),
   }),
   /**
    * 任务订阅 PR（D11；pr-subscription "订阅 PR"）：开发任务在任务分支上开出的 PR（author）、
@@ -993,21 +641,6 @@ export const eventPayloads = {
       description:
         'running 送进运行中的 worker；dispatch 随派工输入交给执行器（节点确认后才记为送达）',
     }),
-  }),
-  /**
-   * 名单内用户的 PR 评论进入 supervisor 的 instruction 唤醒队列（harness-neutral 8.5、8.6）：
-   * handback 由 worker 交回（附理由）；no_subscriber 没有订阅任务接收；resume_rejected 已结束任务恢复前的
-   * 授权校验未通过。只由中枢写入，且只能指向 allowed 的人类评论。
-   */
-  'pr.wake_requested': z.strictObject({
-    pr_event_seq: z.number().int().positive(),
-    reason: z.enum(['handback', 'no_subscriber', 'resume_rejected']),
-    note: z
-      .string()
-      .min(1)
-      .max(PROTOCOL_MESSAGE_MAX)
-      .optional()
-      .meta({ description: 'handback 时为 worker 的理由；resume_rejected 时为校验未通过的原因' }),
   }),
   /** 直通已处理这条 PR 事件（持久化检查点：中枢重启后从它之后继续，不按时间窗口重放）。 */
   'pr.dispatched': z.strictObject({ pr_event_seq: z.number().int().positive() }),
@@ -1078,14 +711,9 @@ export const EVENT_SCOPES: Record<EventType, Scope> = {
   'task.cancel_requested': 'task',
   'task.cancelled': 'task',
   'task.lease_expired': 'task',
-  'task.reply_delegated': 'task',
-  'task.reply_escalated': 'task',
-  // 不带 task_id：任务绑定的读取看不到 observe 判断（D10）。
-  'task.reply_observed': 'workspace',
   'task.branch_reported': 'task',
   'lease.granted': 'task',
   'node.registered': 'none',
-  'schedule.fired': 'workspace',
   'hub.started': 'none',
   'hub.resumed': 'none',
   'hub.backup_done': 'none',
@@ -1097,28 +725,11 @@ export const EVENT_SCOPES: Record<EventType, Scope> = {
   'inbox.pushed': 'none',
   'channel.rebound': 'none',
   'channel.unlinked': 'none',
-  'user.instruction': 'workspace',
-  // 唤醒事件带唤醒任务 id 与 workspace；唤醒任务刚创建（queued）时写入。
-  'supervisor.wake_started': 'task',
-  'supervisor.answered': 'workspace',
-  'supervisor.release': 'workspace',
-  'supervisor.queue_dropped': 'workspace',
-  'supervisor.observed_action': 'workspace',
-  'supervisor.scheduler_initialized': 'none',
-  'task_proposal.created': 'workspace',
-  'task_proposal.accepted': 'workspace',
-  'task_proposal.rejected': 'workspace',
-  // 决策可能没有 workspace（此时只生成 Digest 条目）。
-  'decision.review_due': 'none',
-  'merge_request.created': 'workspace',
-  'merge_request.approved': 'workspace',
-  'merge_request.rejected': 'workspace',
   'pr.subscribed': 'task',
   'pr.unsubscribed': 'task',
   'pr.event': 'workspace',
   'task.input_added': 'task',
   'task.input_delivered': 'task',
-  'pr.wake_requested': 'workspace',
   'pr.dispatched': 'workspace',
   ...OBSERVATION_EVENT_SCOPES,
   ...OUTCOME_EVENT_SCOPES,
@@ -1232,20 +843,9 @@ export const TASK_EVENT_RULES: Readonly<
       | `node.${string}`
       | `hub.${string}`
       | `inbox.${string}`
-      | `user.${string}`
       | `channel.${string}`
-      | `task_proposal.${string}`
-      | `decision.${string}`
-      | `merge_request.${string}`
       | `pr.${string}`
       | 'policy.changed'
-      | 'supervisor.answered'
-      | 'supervisor.release'
-      | 'supervisor.queue_dropped'
-      | 'supervisor.scheduler_initialized'
-      | 'supervisor.observed_action'
-      | 'task.reply_observed'
-      | 'schedule.fired'
       | `observation.${string}`
       | `automation.${string}`
       | `suggestion.${string}`
@@ -1306,9 +906,6 @@ export const TASK_EVENT_RULES: Readonly<
   'task.cancel_requested': { from: ['running', 'verifying', 'blocked'], to: 'unchanged' },
   'task.cancelled': { from: ['queued', 'running', 'verifying', 'blocked'], to: 'cancelled' },
   'task.lease_expired': { from: ['running', 'verifying', 'blocked'], to: 'unchanged' },
-  // 代回复委托与转交只发生在卡住期间（D15）。
-  'task.reply_delegated': { from: ['blocked'], to: 'unchanged' },
-  'task.reply_escalated': { from: ['blocked'], to: 'unchanged' },
   // PR 直通的输入（harness-neutral 8.4）：已取消的任务不再接收；已结束的任务只在同一事务紧接着恢复时接收。
   'task.input_added': {
     from: ['queued', 'running', 'verifying', 'blocked', 'done', 'failed'],
@@ -1317,8 +914,6 @@ export const TASK_EVENT_RULES: Readonly<
   'task.input_delivered': { from: ['running', 'verifying', 'blocked'], to: 'unchanged' },
   // codex-orca 开始执行后上报一次（持有活动租约，见 store 的校验）。
   'task.branch_reported': { from: ['running', 'verifying', 'blocked'], to: 'unchanged' },
-  // 唤醒任务创建后立即写入（同一事务或紧随其后），此时任务仍在排队。
-  'supervisor.wake_started': { from: ['queued'], to: 'unchanged' },
   // 监测与分诊（add-observations-and-triage D10、D15、D22）。
   // 观察只加在没结束的自动化任务上。
   'task.observed': { from: ['queued', 'running', 'verifying', 'blocked'], to: 'unchanged' },
@@ -1355,7 +950,7 @@ export const DELIVERY_ONLY_EVENT_TYPES = [
  * 已存在的交付任务可以接受的事件（D9）。只含作用域为 task 的事件：store 先核种类再判状态，
  * 作用域为 task、不在名单里的事件对交付任务一律 `wrong_task_kind`；
  * `inbox.item_created / closed` 等作用域为 none 的事件即使带任务编号也不按此名单核对。
- * 名单内共用事件的载荷与身份限制（例如 `task.blocked` 只从 running、必须 `no_delegate: true`）由 store 另行校验。
+ * 名单内共用事件的载荷与身份限制（例如 `task.blocked` 只从 running）由 store 另行校验。
  */
 export const DELIVERY_TASK_EVENT_TYPES = [
   ...DELIVERY_ONLY_EVENT_TYPES,
@@ -1373,7 +968,7 @@ export const isDeliveryTaskEventType = (type: EventType): type is DeliveryTaskEv
 /**
  * 检查一个事件能否作用于处于 `current` 状态的任务（`null` 表示任务不存在），
  * 返回事件之后的状态。不合法时返回 `invalid_transition`，此时不得写入事件。
- * 非任务事件（node.*、hub.*、schedule.fired）原样返回 `current`。
+ * 非任务事件（node.*、hub.*）原样返回 `current`。
  */
 export function checkTaskEvent(
   current: TaskStatus | null,
@@ -1508,13 +1103,16 @@ export function parseLedgerEvent(raw: unknown): Result<LedgerEvent> {
     : fail('failure', 'invalid_event', z.prettifyError(parsed.error), parsed.error.issues)
 }
 
-/** 校验并收窄一个待写入事件（含只在写入收口核对的规则，例如决策新路径）。 */
+/** 校验并收窄一个待写入事件。 */
 export function parseLedgerEventDraft(raw: unknown): Result<LedgerEventDraft> {
   const parsed = ledgerEventDraft.safeParse(raw)
   if (!parsed.success) {
     return fail('failure', 'invalid_event', z.prettifyError(parsed.error), parsed.error.issues)
   }
-  const problem = decisionPathWriteProblem(parsed.data)
-  if (problem !== null) return fail('failure', 'invalid_event', problem)
   return ok(parsed.data as LedgerEventDraft)
+}
+
+/** 派工凭证（worker）读本任务事件时看不到的类型：收件箱条目是写给使用者看的。 */
+export function hiddenFromWorker(type: string): boolean {
+  return type.startsWith('inbox.')
 }

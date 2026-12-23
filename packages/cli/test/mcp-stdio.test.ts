@@ -77,7 +77,7 @@ describe('raindown mcp（真实进程）', () => {
       ['--workspace', 'ws/Bad Name'],
       ['--workspace', 'ws/demo', '--task', '../x'],
     ]) {
-      const r = spawnSync(process.execPath, [main, 'mcp', '--actor', 'supervisor', ...extra], {
+      const r = spawnSync(process.execPath, [main, 'mcp', '--actor', 'dev', ...extra], {
         env: { ...process.env, RAINDOWN_HOME: home },
         input: '',
         encoding: 'utf8',

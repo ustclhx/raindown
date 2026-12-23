@@ -127,7 +127,7 @@ export function createItem(
   ledger: LedgerStore,
   id: string,
   level: InboxLevel,
-  o: { source?: 'task' | 'proposal' | 'policy' | 'decision'; actions?: InboxItemAction[] } = {},
+  o: { source?: 'task' | 'proposal' | 'policy'; actions?: InboxItemAction[] } = {},
 ) {
   return must(
     ledger.append(
@@ -136,7 +136,7 @@ export function createItem(
         payload: {
           item_id: id,
           level,
-          source: o.source ?? 'decision',
+          source: o.source ?? 'task',
           source_ref: id,
           title: `条目 ${id}`,
           body: '需要你看一下',
@@ -159,7 +159,7 @@ export function closeItem(
         type: 'inbox.item_closed',
         payload: {
           item_id: id,
-          reason: 'answered',
+          reason: 'acted',
           ...(o.via ? { via: o.via } : {}),
           ...(o.cause_actor ? { cause_actor: o.cause_actor } : {}),
         },
@@ -200,7 +200,7 @@ export async function inboxRig(
   const clock = new FakeClock(o.start ?? new Date(2026, 9, 26, 10, 0).getTime())
   const ledger = await openLedger(join(dir, 'ledger.db'), { now: clock.now })
   const { warns, logger } = quietLogger()
-  const scheduler = await createScheduler({ ledger, clock, home, logger })
+  const scheduler = createScheduler({ ledger, clock, logger })
   const inbox = await startInbox({
     ledger,
     home,

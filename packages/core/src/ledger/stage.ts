@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import { foldTaskAttempts } from './attempts.ts'
-import type { ActiveDelegation } from './delegation.ts'
 import type { LedgerEvent } from './events.ts'
 import { isTerminalStatus, type TaskView } from './task.ts'
 
@@ -9,7 +8,6 @@ export const taskStageSchema = z.enum([
   'waiting-human-reassign',
   'waiting-human-approval',
   'waiting-human-answer',
-  'waiting-supervisor',
   'waiting-human-review',
   'stalled',
   'unclaimed',
@@ -25,7 +23,6 @@ export const TASK_STAGE_LABELS: Readonly<Record<TaskStage, string>> = {
   'waiting-human-reassign': '等你安排',
   'waiting-human-approval': '等人授权',
   'waiting-human-answer': '等人回答',
-  'waiting-supervisor': '等 supervisor',
   'waiting-human-review': '等人审阅',
   stalled: '受阻',
   unclaimed: '待领',
@@ -35,7 +32,7 @@ export const TASK_STAGE_LABELS: Readonly<Record<TaskStage, string>> = {
 }
 
 /**
- * 看板的四列（add-delivery-tasks D11；add-role-claims D10）：等你（等人授权、回答、审阅，等你安排）、待领（待领与排队）、
+ * 看板的四列（add-delivery-tasks D11；add-role-claims D10）：等你（等人授权、回答、审阅，等你安排，受阻）、待领（待领与排队）、
  * 进行中（其他未结束的阶段）、完成（done、failed、cancelled）。由阶段与状态派生，不另存。
  */
 export const BOARD_COLUMNS = ['waiting_you', 'todo', 'doing', 'done'] as const
@@ -49,13 +46,17 @@ export const BOARD_COLUMN_LABELS: Readonly<Record<BoardColumn, string>> = {
   done: '完成',
 }
 
-/** 等使用者处理的阶段（看板"等你"一列，列表的 `waiting-human` 筛选与置顶）。 */
+/**
+ * 等使用者处理的阶段（看板"等你"一列，列表的 `waiting-human` 筛选与置顶）。
+ * 受阻（托管任务崩溃、无进展等）没有别人会接手，也要使用者回复或重试。
+ */
 export function isWaitingHumanStage(stage: TaskStage | null): boolean {
   return (
     stage === 'waiting-human-reassign' ||
     stage === 'waiting-human-approval' ||
     stage === 'waiting-human-answer' ||
-    stage === 'waiting-human-review'
+    stage === 'waiting-human-review' ||
+    stage === 'stalled'
   )
 }
 
@@ -157,11 +158,9 @@ function deliveryStage(task: TaskView, events: readonly LedgerEvent[]): TaskStag
 
 /**
  * 由任务视图与完整账本派生阶段，不存储状态，也不读取时钟。
- * 委托是否因超时等原因转交，由调用方传入的当前有效委托决定。
  */
 export function taskStage(
   task: TaskView,
-  delegation: ActiveDelegation | null,
   options: { events?: readonly LedgerEvent[]; hasActiveSubscription?: boolean } = {},
 ): TaskStage | null {
   if (isTerminalStatus(task.status)) return null
@@ -180,21 +179,24 @@ export function taskStage(
   const blocked = task.status === 'blocked'
   const latestBlock = events.findLast((event) => event.type === 'task.blocked')
   const afterLatestBlock = (event: LedgerEvent) => event.seq > (latestBlock?.seq ?? 0)
-  // 用户回复已提交（待送达或节点已取走）但尚未解除阻塞：正在送达，不再等人。
-  // 只认用户本人的回复；supervisor 委托下的代回复在解除阻塞前仍是"等 supervisor"。
+  // 用户回复已提交（待送达或节点已取走）但尚未解除阻塞：正在送达，不再等人。被节点拒收的回复没有送到，仍等人。
+  const dropped = new Set(
+    events.flatMap((event) =>
+      event.type === 'task.reply_dropped' ? [event.payload.reply_id] : [],
+    ),
+  )
   const userReplied = events.some(
     (event) =>
       event.type === 'task.replied' &&
       afterLatestBlock(event) &&
       event.actor === 'user' &&
-      event.payload.via !== 'supervisor',
+      !dropped.has(event.payload.reply_id),
   )
   if (blocked && userReplied) return attemptActive ? 'working' : 'queued'
-  if (blocked && delegation === null) {
+  if (blocked) {
     if (task.blocked?.reason === 'awaiting_approval') return 'waiting-human-approval'
     if (task.blocked?.reason === 'question') return 'waiting-human-answer'
   }
-  if (blocked && delegation !== null) return 'waiting-supervisor'
 
   const latestStart = events.findLast((event) => event.type === 'task.started')
   const latestRequeue = events.findLast(
@@ -213,13 +215,7 @@ export function taskStage(
     return 'waiting-human-review'
   }
 
-  const replied = events.some(
-    (event) =>
-      event.type === 'task.replied' &&
-      afterLatestBlock(event) &&
-      (event.actor === 'user' || event.actor === 'supervisor' || event.payload.via !== undefined),
-  )
-  if (blocked && !replied) return 'stalled'
+  if (blocked) return 'stalled'
   if (task.status === 'queued') return 'queued'
   if (!attemptActive) {
     // 排队状态优先；已结束派工且仍订阅事件时才空闲，避免“无派工”吞掉空闲阶段。

@@ -60,11 +60,7 @@
             "reply_delivery",
             "proposal",
             "policy",
-            "supervisor",
             "digest",
-            "task_proposal",
-            "merge_request",
-            "decision",
             "pr_comment",
             "isolation",
             "pick",
@@ -105,15 +101,13 @@
             "enum": [
               "approve",
               "deny",
-              "reply",
-              "accept",
-              "reject"
+              "reply"
             ],
             "description": "条目上可用的操作"
           }
         },
         "options": {
-          "description": "supervisor 提问的候选答复（2–4 个，D11）；只用于 source=supervisor 的条目",
+          "description": "提问的候选答复；渠道上显示为按钮，点选即以该选项答复",
           "minItems": 2,
           "maxItems": 8,
           "type": "array",

@@ -16,7 +16,6 @@ import {
   createWorkspace,
   type DoctorCheck,
   initRaindownHome,
-  loadSchedulesConfig,
   loadWorkspaces,
   raindownPaths,
   runDoctor,
@@ -63,7 +62,7 @@ const problemsOf = async (home: string, input: WorkspaceInput) => {
 }
 
 describe('createWorkspace', () => {
-  test('写出文件、只多一个提交、读回一致；文件里关掉 supervisor', async () => {
+  test('写出文件、只多一个提交、读回一致', async () => {
     const e = await setup()
     // 使用者在 config 仓库里自己暂存的别的改动不会被带进这次提交。
     writeFileSync(join(e.config, 'mine.txt'), 'x')
@@ -90,20 +89,7 @@ describe('createWorkspace', () => {
     expect(loaded.data.issues).toEqual([])
     const ws = loaded.data.workspaces.find((w) => w.id === 'shop')
     expect(ws).toMatchObject({ name: '小店', description: '卖东西的网站', repos: [e.repo] })
-    expect(ws?.supervisor.enabled).toBe(false)
-  })
-
-  test('定时规则引用未建项目时指向新命令，建好后立即可读', async () => {
-    const e = await setup()
-    writeFileSync(
-      join(e.config, 'schedules.yaml'),
-      '- id: check\n  cron: "0 8 * * *"\n  workspace: ws/shop\n',
-    )
-    const before = await loadSchedulesConfig(e.home)
-    expect(before.ok && before.data.errors[0]?.message).toContain('raindown ws create')
-    expect((await createWorkspace(e.home, e.input)).ok).toBe(true)
-    const after = await loadSchedulesConfig(e.home)
-    expect(after.ok && after.data.rules[0]?.workspace).toBe('ws/shop')
+    expect(readFileSync(join(e.config, 'workspaces/shop.yaml'), 'utf8')).not.toContain('supervisor')
   })
 
   test('职能可以没有仓库', async () => {

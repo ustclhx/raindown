@@ -741,7 +741,6 @@ describe('8.4 节点只领托管任务', () => {
       'executor:claude-sdk',
       'executor:codex-exec',
       'executor:codex-orca',
-      'executor:pr-merge',
     ])
     await node.register()
     const seq = lastSeq()

@@ -139,14 +139,13 @@ async function taskPrompt(
   home: string,
   role: Role,
   contract: ManagedContract,
-  taskId: string,
   resume?: TaskResume,
 ) {
   const context = await resolveContext(home, contract.context, contract.workspace)
   return [
     role.prompt,
     note,
-    renderWorkerTaskPrompt(contract, taskId),
+    renderWorkerTaskPrompt(contract),
     untrusted(
       'context',
       context.map((c) => `${c.ref}\n${c.title ?? ''}\n${c.summary ?? ''}`).join('\n\n'),
@@ -524,7 +523,7 @@ export function createCodexExecExecutor(options: CodexExecOptions): ExecutorPlug
           let prompt =
             resumeSession && ctx.resume
               ? replyPrompt(ctx.resume)
-              : await taskPrompt(options.home, role.data, contract, ctx.taskId, ctx.resume)
+              : await taskPrompt(options.home, role.data, contract, ctx.resume)
           if (ctx.resume?.session && !resumeSession)
             prompt = `原会话不存在，以下是原任务与用户回复。请先核对工作目录、git 历史与已有 PR，避免重复提交、推送或创建 PR。\n\n${prompt}`
           // 恢复提示在最前，之后是未运行期间到达的输入（PR 直通，已由中枢包裹），再是任务输入。

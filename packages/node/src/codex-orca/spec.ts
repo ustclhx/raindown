@@ -128,7 +128,7 @@ export function renderTaskSpec(input: TaskSpecInput): string {
     '',
     UNTRUSTED_NOTE,
     '',
-    renderWorkerTaskPrompt(contract, input.taskId),
+    renderWorkerTaskPrompt(contract),
     '',
     '## 上下文',
     '',

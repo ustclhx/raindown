@@ -56,20 +56,19 @@ const byLedger =
     return l.store
   }
 
-const retry = (by: 'user' | 'supervisor') =>
-  byLedger((store, on) => {
-    must(store.append({ ...on, type: 'task.failed', payload: { message: '放弃' } }, sys))
-    must(
-      store.append(
-        {
-          ...on,
-          type: 'task.requeued',
-          payload: { reason: 'manual', requested_by: by, retry_reason: '再试一次' },
-        },
-        { actor: by },
-      ),
-    )
-  })
+const retry = byLedger((store, on) => {
+  must(store.append({ ...on, type: 'task.failed', payload: { message: '放弃' } }, sys))
+  must(
+    store.append(
+      {
+        ...on,
+        type: 'task.requeued',
+        payload: { reason: 'manual', requested_by: 'user', retry_reason: '再试一次' },
+      },
+      { actor: 'user' },
+    ),
+  )
+})
 
 const outOfBand = (payload: Extract<EventOf<'task.out_of_band'>['payload'], unknown>) =>
   byLedger((store, on) => {
@@ -116,14 +115,7 @@ const ROWS: Row[] = [
       must(store.append(drafts('t')['task.blocked'], { actor: 'node:n1' }))
     }),
   },
-  { name: '本人重试', source: 'task_retry', reason: 'user', level: 'digest', make: retry('user') },
-  {
-    name: '主管重试',
-    source: 'task_retry',
-    reason: 'supervisor',
-    level: 'interrupt',
-    make: retry('supervisor'),
-  },
+  { name: '本人重试', source: 'task_retry', reason: 'user', level: 'digest', make: retry },
   {
     name: '在外面批准了授权',
     source: 'out_of_band',
@@ -286,13 +278,7 @@ const ROWS: Row[] = [
 ]
 
 /** 不再产生新条目的来源，只为重放旧账本保留。 */
-const RETIRED: InboxSource[] = [
-  'proposal',
-  'supervisor',
-  'task_proposal',
-  'merge_request',
-  'decision',
-]
+const RETIRED: InboxSource[] = ['proposal']
 
 const levelsOf = (store: LedgerStore, row: Pick<Row, 'source' | 'reason'>) =>
   store

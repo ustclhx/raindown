@@ -42,11 +42,7 @@
                   "reply_delivery",
                   "proposal",
                   "policy",
-                  "supervisor",
                   "digest",
-                  "task_proposal",
-                  "merge_request",
-                  "decision",
                   "pr_comment",
                   "isolation",
                   "pick",
@@ -104,9 +100,7 @@
                   "enum": [
                     "approve",
                     "deny",
-                    "reply",
-                    "accept",
-                    "reject"
+                    "reply"
                   ],
                   "description": "条目上可用的操作"
                 }
@@ -280,8 +274,6 @@
                           "proposal_accepted",
                           "proposal_rejected",
                           "proposal_removed",
-                          "answered",
-                          "expired",
                           "dismissed",
                           "acted",
                           "digested",
@@ -362,7 +354,6 @@
                       "waiting-human-reassign",
                       "waiting-human-approval",
                       "waiting-human-answer",
-                      "waiting-supervisor",
                       "waiting-human-review",
                       "stalled",
                       "unclaimed",
