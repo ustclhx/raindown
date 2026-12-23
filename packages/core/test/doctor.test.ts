@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   mkdirSync,
@@ -336,6 +337,8 @@ describe('raindown doctor', () => {
       writeFileSync(join(bin, name), '#!/bin/sh\n')
       chmodSync(join(bin, name), 0o755)
     }
+    // 改过的执行配置才算在用；没改过的默认模板不要求装这些命令。
+    appendFileSync(join(home, 'config/roles/merger.yaml'), '# 在用\n')
     touchExecutable('git')
     writeFileSync(join(home, 'main.ts'), '')
     writeFileSync(

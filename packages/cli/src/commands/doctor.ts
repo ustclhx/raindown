@@ -2,6 +2,7 @@ import {
   type DoctorOptions,
   formatDoctorReport,
   HubClient,
+  ok,
   raindownHomeSource,
   resolveRaindownHome,
   runDoctor,
@@ -26,6 +27,20 @@ export const createDoctorCommand = (options: DoctorOptions = {}) =>
         isolationNodes: async () => {
           const client = await nodeHubClientFromHome(home)
           return client.ok ? client.data.listNodes() : client
+        },
+        // 账本里的托管任务用过哪些执行配置；中枢不可用时只按执行配置文件判断。
+        managedTaskRoles: async () => {
+          const listed = await new HubClient({ home, actor }).listTasks({
+            kind: 'managed',
+            limit: 500,
+          })
+          return listed.ok
+            ? ok(
+                listed.data.tasks.flatMap((t) =>
+                  t.contract.kind === 'managed' ? [t.contract.role] : [],
+                ),
+              )
+            : listed
         },
         // 叫醒引用的密钥（add-bot-access D17）只在本人的中枢状态里；中枢没运行时报"未知"。
         hubStatus: status,

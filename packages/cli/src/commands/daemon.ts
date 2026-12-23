@@ -13,7 +13,19 @@ import {
 import { defineCommand } from '../command.ts'
 
 export function formatDaemonStatus(status: DaemonStatus): string {
-  const rows: string[][] = []
+  const installed = status.services.filter((s) => s.installed)
+  const serviceHomes = [...new Set(installed.map((s) => s.home ?? '看不出来'))].join('、')
+  const rows: string[][] = [
+    ['当前数据目录', status.home],
+    [
+      '常驻服务的数据目录',
+      installed.length === 0
+        ? '未安装'
+        : installed.every((s) => s.home === status.home)
+          ? serviceHomes
+          : `${serviceHomes}（和当前的不一样）`,
+    ],
+  ]
   for (const service of status.services) {
     rows.push(
       [service.label, service.loaded ? `已加载（PID ${service.pid}）` : '未加载'],
@@ -42,13 +54,19 @@ export function formatDaemonStatus(status: DaemonStatus): string {
   }
   if (status.health.ok) {
     rows.push(
-      ['中枢版本', status.health.data.version],
+      [
+        '中枢版本',
+        status.health.data.version === status.codeVersion
+          ? status.health.data.version
+          : `${status.health.data.version}（现在的代码是 ${status.codeVersion}，重新运行 raindown daemon install 后生效）`,
+      ],
       ['运行时长', `${status.health.data.uptime.toFixed(1)} 秒`],
       ['账本序号', String(status.health.data.ledger_seq)],
     )
   } else {
     rows.push(['中枢 health', `${status.health.error.code}：${status.health.error.message}`])
   }
+  if (!status.health.ok) rows.push(['代码版本', status.codeVersion])
   rows.push([
     '最近一次备份',
     status.backupError ??
@@ -77,7 +95,11 @@ export function createDaemonCommands(overrides: Partial<DaemonOptions> = {}) {
         })
       },
       human: (health) =>
-        `已安装 dev.raindown.hub 和 dev.raindown.node；中枢 ${health.version} 已就绪（账本序号 ${health.ledger_seq}）${health.removedLegacyLabels.length ? `；已停止并移除旧服务 ${health.removedLegacyLabels.join('、')}` : ''}`,
+        [
+          `已安装 dev.raindown.hub 和 dev.raindown.node；中枢 ${health.version} 已就绪（账本序号 ${health.ledger_seq}）${health.removedLegacyLabels.length ? `；已停止并移除旧服务 ${health.removedLegacyLabels.join('、')}` : ''}`,
+          `数据目录：${health.home}`,
+          `运行的代码：${health.code.path}${health.code.commit === null ? '' : `（提交 ${health.code.commit}）`}`,
+        ].join('\n'),
     }),
     defineCommand({
       name: 'daemon uninstall',

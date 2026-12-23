@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { existsSync, readdirSync } from 'node:fs'
+import { appendFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  type DaemonInstallReport,
   daemonStatus,
   type InstallDaemonOptions,
   installDaemons,
@@ -19,12 +20,14 @@ import {
   parsePlistPaths,
 } from '../src/daemon/plist.ts'
 import type { ExecResult } from '../src/git.ts'
-import { raindownPaths } from '../src/home.ts'
-import { fail, ok } from '../src/result.ts'
+import { GIT_REPOS, raindownPaths } from '../src/home.ts'
+import { fail, ok, type Result } from '../src/result.ts'
 
 let root: string
 let options: InstallDaemonOptions
 let calls: string[][]
+/** 模拟的中枢：加载启动项后才应答；测试可以改成一直在应答。 */
+let running: boolean
 const healthy = { version: '0.1.0', uptime: 12, ledger_seq: 7 }
 const success: ExecResult = { code: 0, stdout: '', stderr: '' }
 const missing: ExecResult = { code: 3, stdout: '', stderr: 'No such process' }
@@ -34,10 +37,13 @@ const printed = await readFile(new URL('./fixtures/launchctl-finder.txt', import
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'raindown-daemon-'))
   calls = []
+  running = false
   const bunPath = join(root, 'bun & <"\'>')
   const cliPath = join(root, 'main & <"\'>.ts')
   await writeFile(bunPath, '')
   await writeFile(cliPath, '')
+  // 初始化过的数据目录：三个仓库都在。
+  for (const repo of GIT_REPOS) await mkdir(join(root, 'home', repo, '.git'), { recursive: true })
   options = {
     home: join(root, 'home'),
     launchAgentsDir: join(root, 'LaunchAgents'),
@@ -47,11 +53,20 @@ beforeEach(async () => {
     path: '/tools/git:/tools/gitleaks:/tools/gh:/tools/codex:/tools/orca',
     launchctl: async (args) => {
       calls.push(args)
+      if (args[0] === 'bootstrap') running = true
       return args[0] === 'bootout' ? missing : { ...success, stdout: printed }
     },
-    health: async () => ok(healthy),
+    health: async () => (running ? ok(healthy) : offline),
   }
 })
+const offline = fail('retryable', 'hub_unavailable', '离线')
+const installedReport = (removedLegacyLabels: string[] = []): Result<DaemonInstallReport> =>
+  ok({
+    ...healthy,
+    removedLegacyLabels,
+    home: options.home,
+    code: { path: options.cliPath, commit: null },
+  })
 afterEach(() => rm(root, { recursive: true, force: true }))
 
 describe('plist', () => {
@@ -95,7 +110,7 @@ describe('plist', () => {
 
 describe('launchd 托管', () => {
   test('安装顺序为每个服务 bootout → bootstrap，重装会更新 plist', async () => {
-    expect(await installDaemons(options)).toEqual(ok({ ...healthy, removedLegacyLabels: [] }))
+    expect(await installDaemons(options)).toEqual(installedReport())
     const expected = [
       ...LEGACY_DAEMON_LABELS.map((label) => ['bootout', `gui/123/${label}`]),
       ...DAEMON_LABELS.flatMap((label) => [
@@ -111,6 +126,7 @@ describe('launchd 托管', () => {
     expect(plist).toContain(join(raindownPaths(options.home).logs, 'hub.log'))
     const newCli = join(root, 'updated.ts')
     await writeFile(newCli, '')
+    running = false
     expect((await installDaemons({ ...options, cliPath: newCli })).ok).toBe(true)
     expect(calls).toEqual([...expected, ...expected])
     expect(checkDaemonPlists(options.launchAgentsDir as string)[0]?.cliPath).toBe(newCli)
@@ -122,7 +138,7 @@ describe('launchd 托管', () => {
     for (const label of LEGACY_DAEMON_LABELS)
       await writeFile(join(directory, `${label}.plist`), 'legacy')
     const result = await installDaemons(options)
-    expect(result).toEqual(ok({ ...healthy, removedLegacyLabels: [...LEGACY_DAEMON_LABELS] }))
+    expect(result).toEqual(installedReport([...LEGACY_DAEMON_LABELS]))
     expect(calls.slice(0, 2)).toEqual(
       LEGACY_DAEMON_LABELS.map((label) => ['bootout', `gui/123/${label}`]),
     )
@@ -131,6 +147,7 @@ describe('launchd 托管', () => {
     const legacy = join(directory, 'dev.flow.hub.plist')
     await writeFile(legacy, 'legacy')
     calls = []
+    running = false
     const failed = await installDaemons({
       ...options,
       launchctl: async (args) => {
@@ -148,10 +165,11 @@ describe('launchd 托管', () => {
       ...options,
       launchctl: async (args) => {
         calls.push(args)
+        if (args[0] === 'bootstrap') running = true
         return args[0] === 'bootout' && args[1] !== 'gui/123/dev.flow.hub' ? missing : success
       },
     })
-    expect(result).toEqual(ok({ ...healthy, removedLegacyLabels: ['dev.flow.hub'] }))
+    expect(result).toEqual(installedReport(['dev.flow.hub']))
     expect(calls.slice(0, 2)).toEqual(
       LEGACY_DAEMON_LABELS.map((label) => ['bootout', `gui/123/${label}`]),
     )
@@ -177,7 +195,7 @@ describe('launchd 托管', () => {
 
   for (const command of ['bootout', 'bootstrap']) {
     test(`${command} 的非缺失错误必须报告，不能继续安装或检查 health`, async () => {
-      let healthCalled = false
+      let healthCalls = 0
       const result = await installDaemons({
         ...options,
         launchctl: async (args) => {
@@ -187,13 +205,14 @@ describe('launchd 托管', () => {
             : success
         },
         health: async () => {
-          healthCalled = true
-          return ok(healthy)
+          healthCalls++
+          return offline
         },
       })
       expect(result).toMatchObject({ ok: false, error: { code: 'launchctl_failed' } })
       expect(calls).toHaveLength(command === 'bootout' ? 1 : 4)
-      expect(healthCalled).toBe(false)
+      // 只有安装前那一次。
+      expect(healthCalls).toBe(1)
     })
   }
 
@@ -203,11 +222,11 @@ describe('launchd 托管', () => {
       ...options,
       health: async (timeout) => {
         expect(timeout).toBeLessThanOrEqual(1000)
-        return ++probes === 1 ? fail('retryable', 'hub_unavailable', '尚未启动') : ok(healthy)
+        return ++probes <= 2 ? offline : ok(healthy)
       },
     })
-    expect(result).toEqual(ok({ ...healthy, removedLegacyLabels: [] }))
-    expect(probes).toBe(2)
+    expect(result).toEqual(installedReport())
+    expect(probes).toBe(3)
   })
 
   test('health 永久挂起也受总等待期限约束，并报告已清理的旧服务', async () => {
@@ -215,21 +234,132 @@ describe('launchd 托管', () => {
     await mkdir(options.launchAgentsDir as string, { recursive: true })
     await writeFile(legacy, 'legacy')
     const started = performance.now()
+    let probes = 0
     const result = await installDaemons({
       ...options,
       healthWaitMs: 25,
-      health: () => new Promise(() => {}),
+      health: () => (++probes === 1 ? Promise.resolve(offline) : new Promise(() => {})),
     })
     expect(result).toMatchObject({
       ok: false,
       error: {
         code: 'hub_health_timeout',
-        kind: 'retryable',
+        kind: 'failure',
         message: expect.stringContaining('已停止并移除旧服务 dev.flow.hub'),
       },
     })
     expect(existsSync(legacy)).toBe(false)
     expect(performance.now() - started).toBeLessThan(1000)
+  })
+
+  describe('写启动项之前先检查，不过就什么也不写', () => {
+    /** 拒绝之后：没有启动项变化、没有停止或加载任何服务、数据目录没有新文件。 */
+    const refused = async (code: string, overrides: Partial<InstallDaemonOptions> = {}) => {
+      const directory = options.launchAgentsDir as string
+      const snapshot = () => [
+        existsSync(directory) ? readdirSync(directory).sort() : null,
+        existsSync(options.home) ? readdirSync(options.home, { recursive: true }).sort() : null,
+      ]
+      const before = snapshot()
+      calls = []
+      const result = await installDaemons({ ...options, ...overrides })
+      expect(result).toMatchObject({ ok: false, error: { code } })
+      expect(snapshot()).toEqual(before)
+      expect(calls.filter((c) => c[0] !== 'print')).toEqual([])
+      return result.ok ? '' : result.error.message
+    }
+
+    test('数据目录里有旧账本', async () => {
+      await mkdir(raindownPaths(options.home).state)
+      await writeFile(join(raindownPaths(options.home).state, 'ledger.db'), '')
+      const message = await refused('ledger_incompatible')
+      expect(message).toContain(options.home)
+      expect(message).toContain('RAINDOWN_HOME')
+    })
+
+    test('还没有初始化', async () => {
+      await rm(options.home, { recursive: true })
+      expect(await refused('not_initialized')).toContain('raindown init')
+    })
+
+    test('启动项指向另一个数据目录：说明两边是哪里；先卸载就能换', async () => {
+      expect((await installDaemons(options)).ok).toBe(true)
+      const other = join(root, 'other')
+      for (const repo of GIT_REPOS) await mkdir(join(other, repo, '.git'), { recursive: true })
+      const plist = checkDaemonPlists(options.launchAgentsDir as string)[0]?.plistPath as string
+      const before = await readFile(plist, 'utf8')
+      const message = await refused('daemon_home_mismatch', { home: other })
+      for (const part of [options.home, other, 'raindown daemon uninstall'])
+        expect(message).toContain(part)
+      expect(await readFile(plist, 'utf8')).toBe(before)
+
+      await uninstallDaemons(options)
+      running = false
+      expect((await installDaemons({ ...options, home: other })).ok).toBe(true)
+      expect(checkDaemonPlists(options.launchAgentsDir as string).map((c) => c.home)).toEqual([
+        other,
+        other,
+      ])
+    })
+
+    test('启动项读不懂：看不出指向哪里，也不覆盖', async () => {
+      await mkdir(options.launchAgentsDir as string)
+      await writeFile(join(options.launchAgentsDir as string, 'dev.raindown.node.plist'), 'broken')
+      expect(await refused('daemon_home_mismatch')).toContain('看不出来')
+    })
+
+    test('手动开着的中枢在应答：用这个目录或别的目录开的都拒绝', async () => {
+      running = true
+      const print = async (args: string[]) => {
+        calls.push(args)
+        return missing
+      }
+      expect(await refused('hub_already_running', { launchctl: print })).toContain('Ctrl+C')
+      await mkdir(raindownPaths(options.home).state)
+      await writeFile(raindownPaths(options.home).hubPid, '{"pid":4242,"token":"x"}')
+      expect(await refused('hub_already_running', { launchctl: print })).toContain('4242')
+    })
+
+    test('常驻服务自己在运行：照常重装', async () => {
+      expect((await installDaemons(options)).ok).toBe(true)
+      // 模拟的系统命令报告进程号 749；只有新服务在跑，改名前的旧服务不在。
+      await writeFile(raindownPaths(options.home).hubPid, '{"pid":749,"token":"x"}')
+      const launchctl = async (args: string[]) =>
+        args[1]?.includes('dev.flow') ? missing : { ...success, stdout: printed }
+      expect(await installDaemons({ ...options, launchctl })).toEqual(installedReport())
+      // 进程号对不上：应答的是手动开的那个。
+      await writeFile(raindownPaths(options.home).hubPid, '{"pid":750,"token":"x"}')
+      expect(await installDaemons({ ...options, launchctl })).toMatchObject({
+        ok: false,
+        error: { code: 'hub_already_running' },
+      })
+    })
+  })
+
+  test('没就绪算失败：写出这次安装之后最近的报错和日志位置，不拿安装前的旧报错充数', async () => {
+    const paths = raindownPaths(options.home)
+    await mkdir(paths.logs, { recursive: true })
+    const log = join(paths.logs, 'hub.log')
+    await writeFile(log, 'error[old_error]: 上次的报错\n')
+    const install = (line: string) =>
+      installDaemons({
+        ...options,
+        healthWaitMs: 25,
+        health: async () => offline,
+        launchctl: async (args) => {
+          if (args[0] === 'bootstrap' && line) await appendFile(log, line)
+          return args[0] === 'bootout' ? missing : success
+        },
+      })
+    const silent = await install('')
+    if (silent.ok) throw new Error('应该失败')
+    expect(silent.error.message).toContain(log)
+    expect(silent.error.message).not.toContain('old_error')
+    const failed = await install('error[invalid_config]: 端口写错了\n')
+    if (failed.ok) throw new Error('应该失败')
+    expect(failed.error.message).toContain('端口写错了')
+    expect(failed.error.message).toContain(options.home)
+    expect(failed.error.message).not.toContain('安装已完成')
   })
 
   test('卸载两个服务并移除 plist，可重复执行，state 文件内容不变', async () => {

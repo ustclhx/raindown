@@ -92,9 +92,14 @@ const decodeXmlText = (text: string): string =>
  * 提取 plist `EnvironmentVariables` 中的 PATH：launchd 服务（以及它 spawn 的执行器）只能在这个 PATH 里找外部命令，
  * 它取自 `raindown daemon install` 时的环境，与运行 doctor 的 shell 可能不同。没有该项或无法解析时返回 null。
  */
-export function parsePlistEnvPath(xml: string): string | null {
+export const parsePlistEnvPath = (xml: string): string | null => parsePlistEnv(xml, 'PATH')
+
+/** 提取 plist `EnvironmentVariables` 中的一项；没有或无法解析时返回 null。 */
+function parsePlistEnv(xml: string, name: 'PATH' | 'RAINDOWN_HOME'): string | null {
   const vars = /<key>EnvironmentVariables<\/key>\s*<dict>([\s\S]*?)<\/dict>/.exec(xml)?.[1]
-  const value = vars ? /<key>PATH<\/key>\s*<string>([^<]*)<\/string>/.exec(vars)?.[1] : undefined
+  const value = vars
+    ? new RegExp(`<key>${name}</key>\\s*<string>([^<]*)</string>`).exec(vars)?.[1]
+    : undefined
   return value ? decodeXmlText(value) : null
 }
 
@@ -108,6 +113,8 @@ export interface PlistCheck {
   cliExists: boolean
   /** plist 中服务的 PATH；未安装、无法解析或没有设置时为 null。 */
   envPath: string | null
+  /** plist 中服务用的数据目录；未安装、无法解析或没有设置时为 null。 */
+  home: string | null
   error?: string
 }
 
@@ -135,11 +142,13 @@ export function checkDaemonPlists(
       bunExists: false,
       cliExists: false,
       envPath: null,
+      home: null,
     }
     if (!check.installed) return check
     try {
       const xml = readFileSync(plistPath, 'utf8')
       const paths = parsePlistPaths(xml)
+      check.home = parsePlistEnv(xml, 'RAINDOWN_HOME')
       if (!paths) return { ...check, error: '无法解析 plist 的绝对路径参数' }
       return {
         ...check,

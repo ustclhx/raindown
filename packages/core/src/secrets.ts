@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { execCommand } from './git.ts'
 import { raindownPaths } from './home.ts'
+import { checkWritableHome } from './ledger/compat.ts'
 import { fail, ok, type Result } from './result.ts'
 import { secretPathSchema } from './secret-path.ts'
 import { CONFIG_GITLEAKS_TOML, SOPS_ALLOWLIST } from './templates.ts'
@@ -117,6 +118,8 @@ export async function initSecrets(
   home: string,
   opts: SecretsOptions = {},
 ): Promise<Result<{ notice: string }>> {
+  const writable = await checkWritableHome(home)
+  if (!writable.ok) return writable
   try {
     return await withWriteLock(home, async () => {
       const dir = raindownPaths(home).config
@@ -182,6 +185,8 @@ export async function setSecret(
   value: string,
   opts: SecretsOptions = {},
 ): Promise<Result<{ path: string }>> {
+  const writable = await checkWritableHome(home)
+  if (!writable.ok) return writable
   if (!secretPathSchema.safeParse(path).success)
     return fail('usage', 'invalid_secret_path', '密钥路径应为 a/b-c 格式')
   try {

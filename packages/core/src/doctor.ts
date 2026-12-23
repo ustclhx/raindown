@@ -31,6 +31,7 @@ import { listPrincipals, workspaceRefsSync } from './principals/load.ts'
 import { wakeSecretPath } from './principals/types.ts'
 import { wakeSecretMessage, wakeSecretRules } from './principals/wake.ts'
 import { fail, ok, type Result } from './result.ts'
+import { DEFAULT_ROLE_FILES } from './role-templates.ts'
 import {
   CLAUDE_READ_REQUIRED_DISALLOWED,
   CLAUDE_SDK_KNOWN_PERMISSION_KEYS,
@@ -105,6 +106,11 @@ export interface DoctorOptions {
    * 缺省不读取；CLI 的 doctor 经中枢读取，测试注入。中枢不可用时只给 info，不影响退出码。
    */
   isolationNodes?: () => Promise<Result<{ nodes: NodeView[] }>>
+  /**
+   * 账本里的托管任务用过哪些执行配置（名字），用来判断执行配置有没有在用（见 `rolesInUse`）。缺省不读；
+   * CLI 的 doctor 经中枢读取，测试注入。中枢不可用时只按执行配置文件判断。
+   */
+  managedTaskRoles?: () => Promise<Result<readonly string[]>>
   /** `DARWIN_USER_CACHE_DIR` 的解析（外层 seatbelt 放行 mds，4.5）；缺省运行 `getconf`，测试注入。 */
   resolveDarwinUserCacheDir?: () => Promise<DarwinUserCacheDirResolution>
   /** 旧账本文件名检查，缺省为 core 的 `findLegacyLedgerFiles`（只读 `state/` 的文件名，不打开数据库）；测试可注入。 */
@@ -178,7 +184,12 @@ async function checkTool(
   if (roles?.length === 0) {
     return {
       bin: null,
-      check: { id, ok: false, severity: 'info', message: `${name} 没有执行配置引用，跳过检查` },
+      check: {
+        id,
+        ok: false,
+        severity: 'info',
+        message: `${name} 只有托管任务才用到，现在没有在用的执行配置需要它，跳过检查`,
+      },
     }
   }
   const bin = find(name, env)
@@ -264,6 +275,28 @@ const orcaTerminals = z.object({
   result: z.object({ terminals: z.array(z.object({})) }),
 })
 
+/**
+ * 在用的执行配置：`raindown init` 会写好一套默认的，有这些文件不等于用到了托管任务。满足任一条才算在用：
+ * 使用者自己加的或改过的（文件或提示词与默认模板不同），或者账本里有托管任务用过它。
+ * 没有在用的执行配置时，缺 Orca、Codex 这类外部工具和隔离自检不通过只作提示，不影响退出码。
+ */
+async function rolesInUse(home: string, roles: Role[], opts: DoctorOptions): Promise<Role[]> {
+  const dir = raindownPaths(home).roles
+  const untouched = (file: string) => {
+    const template = DEFAULT_ROLE_FILES[file]
+    try {
+      return template !== undefined && readFileSync(join(dir, file), 'utf8') === template
+    } catch {
+      return false
+    }
+  }
+  const ran = opts.managedTaskRoles ? await safeStatus(opts.managedTaskRoles) : undefined
+  const names = new Set(ran?.ok ? ran.data : [])
+  return roles.filter(
+    (r) => names.has(r.name) || !untouched(`${r.name}.yaml`) || !untouched(`${r.name}.md`),
+  )
+}
+
 async function checkExecutors(
   roles: Role[],
   env: Env,
@@ -294,7 +327,7 @@ async function checkExecutors(
     id,
     ok: available,
     severity: !available && usedBy.length > 0 ? 'error' : 'info',
-    message: `${message}（${usedBy.length ? `执行配置：${usedBy.join('、')}` : '没有执行配置引用'}）`,
+    message: `${message}（${usedBy.length ? `执行配置：${usedBy.join('、')}` : '没有在用的执行配置需要它'}）`,
     ...(!available && hint ? { hint } : {}),
   })
   if (orca.bin) {
@@ -542,6 +575,10 @@ function fixedValueChecks(
   }))
 }
 
+/** 中枢不认这个数据目录的凭据：多半是两边用的数据目录不同（报告第一行写着当前用的是哪个）。 */
+const WRONG_HOME_HINT =
+  '正在运行的中枢不认当前数据目录里的凭据，多半是数据目录不对：运行 raindown daemon status 对比“当前数据目录”和“常驻服务的数据目录”'
+
 type HubStatusResult = Awaited<ReturnType<NonNullable<DoctorOptions['hubStatus']>>>
 
 async function safeStatus<T>(load: () => Promise<Result<T>>): Promise<Result<T>> {
@@ -567,7 +604,10 @@ function wakeSecretsCheck(status: HubStatusResult): DoctorCheck {
         status.error.code === 'hub_unavailable'
           ? '叫醒用的密钥：未知：中枢没有运行'
           : `叫醒用的密钥：未知：读不到中枢状态（${status.error.code}）`,
-      hint: '启动中枢后重新运行 raindown doctor',
+      hint:
+        status.error.code === 'unauthorized'
+          ? WRONG_HOME_HINT
+          : '启动中枢后重新运行 raindown doctor',
     }
   }
   const wake = status.data.wake_secrets
@@ -936,7 +976,8 @@ export async function runDoctor(
   checks.push(...(await checkWorkspaces(home, roles.ok ? roles.data.roles : undefined)))
   checks.push(...(await checkPatrolRules(home, roles.ok ? roles.data.roles : undefined)))
 
-  checks.push(...(await checkExecutors(roles.ok ? roles.data.roles : [], env, opts, run, find)))
+  const used = roles.ok ? await rolesInUse(home, roles.data.roles, opts) : []
+  checks.push(...(await checkExecutors(used, env, opts, run, find)))
 
   for (const plist of checkDaemonPlists(opts.launchAgentsDir ?? launchAgentsDirectory())) {
     if (!plist.installed) continue
@@ -946,10 +987,12 @@ export async function runDoctor(
       message:
         plist.error ??
         `${plist.label}：bun ${plist.bunExists ? '有效' : '失效'}（${plist.bunPath}），入口 ${plist.cliExists ? '有效' : '失效'}（${plist.cliPath}）`,
-      hint: '重新运行 raindown daemon install 更新 plist 中的路径',
+      hint: plist.error
+        ? '先运行 raindown daemon uninstall，再运行 raindown daemon install 重新生成'
+        : '重新运行 raindown daemon install 更新 plist 中的路径',
     })
     if (plist.label === NODE_DAEMON_LABEL && !plist.error && plist.envPath !== null) {
-      checks.push(...nodeServicePathChecks(plist.envPath, roles.ok ? roles.data.roles : [], find))
+      checks.push(...nodeServicePathChecks(plist.envPath, used, find))
     }
   }
 
@@ -975,7 +1018,19 @@ export async function runDoctor(
       opts.resolveDarwinUserCacheDir,
     )),
   )
-  if (opts.isolationNodes) checks.push(...(await isolationProbeChecks(opts.isolationNodes)))
+  if (opts.isolationNodes) {
+    const usedExecutors = new Set(used.map((role) => role.executor))
+    // 主动打开了隔离开关的，照常报警告。
+    const nodeConfig = await loadNodeConfig(home)
+    const enforced = nodeConfig.ok && nodeConfig.data.isolation.enforce
+    checks.push(
+      ...(await isolationProbeChecks(
+        opts.isolationNodes,
+        Date.now(),
+        (executor) => enforced || usedExecutors.has(executor),
+      )),
+    )
+  }
 
   // 有旧账本时，整份报告不再给"在这个目录里补写、搬走、删除"的建议，统一指向另选空文件夹。
   const inPlaceRepair = (c: DoctorCheck): boolean =>
@@ -1091,12 +1146,14 @@ export async function isolationSwitchChecks(
  * 各节点每个执行器 × 沙箱设置的隔离状态（worker-credential-isolation 3.2）：声明的施加层、是否已施加、最近探针时间、
  * 失败项（只列项名与路径，不含内容）、跳过项与未验证项及原因。
  * - 探针不通过：warning（开关 isolation.enforce 关闭时适配器尚未施加隔离，探针预期不通过；不影响退出码）；
+ * - 探针不通过但没有在用的执行配置用到这个执行器：info，只留一行，不列明细；
  * - 未探测、施加层为 none、通过：info；
  * - 中枢不可用或读取失败：info，说明无法汇总。
  */
 export async function isolationProbeChecks(
   loadNodes: () => Promise<Result<{ nodes: NodeView[] }>>,
   now: number = Date.now(),
+  inUse: (executor: string) => boolean = () => true,
 ): Promise<DoctorCheck[]> {
   let loaded: Result<{ nodes: NodeView[] }>
   try {
@@ -1111,7 +1168,10 @@ export async function isolationProbeChecks(
         ok: false,
         severity: 'info',
         message: `无法从中枢读取节点的隔离自检结果（${loaded.error.code}）`,
-        hint: '启动中枢与节点后重新运行 raindown doctor；也可用 raindown node list 查看',
+        hint:
+          loaded.error.code === 'unauthorized'
+            ? WRONG_HOME_HINT
+            : '启动中枢与节点后重新运行 raindown doctor；也可用 raindown node list 查看',
       },
     ]
   if (loaded.data.nodes.length === 0)
@@ -1122,7 +1182,15 @@ export async function isolationProbeChecks(
       const [head, ...rest] = describeIsolationStatus(row, '       ')
       const message = [`隔离 ${node.node_id} ${head ?? ''}`, ...rest].join('\n')
       const id = `isolation.${node.node_id}.${row.executor}${row.setting === '—' ? '' : `.${row.setting}`}${row.network ? '.network' : ''}`
-      if (row.probe === 'failed')
+      if (row.probe === 'failed' && !inUse(row.executor))
+        checks.push({
+          id,
+          ok: false,
+          severity: 'info',
+          message: `隔离 ${node.node_id} ${head ?? ''}`,
+          hint: '只有托管任务才用到隔离，现在没有在用的执行配置需要它，可以不管',
+        })
+      else if (row.probe === 'failed')
         checks.push({
           id,
           ok: false,

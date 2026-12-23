@@ -188,6 +188,18 @@ function race<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 const invalidResponse = () => fail('failure', 'invalid_hub_response', '中枢响应不符合协议')
 const isMissing = (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENOENT'
 
+/** `state/hub.pid` 里记的中枢进程号；没有这个文件时返回 null，读不出或格式不对时抛出。 */
+export async function readHubPid(home: string): Promise<number | null> {
+  try {
+    return z
+      .object({ pid: z.number().int().positive() })
+      .parse(JSON.parse(await readFile(raindownPaths(home).hubPid, 'utf8'))).pid
+  } catch (err) {
+    if (isMissing(err)) return null
+    throw err
+  }
+}
+
 /** 任务与中枢管理共用的 HTTP 客户端；不打开账本，操作者随每个请求传递。 */
 export class HubClient {
   constructor(private readonly options: HubClientOptions) {}
@@ -505,15 +517,7 @@ export class HubClient {
     if (!health.ok) return health
     const paths = raindownPaths(this.options.home)
     try {
-      let pid: number | null = null
-      try {
-        const lock = z
-          .object({ pid: z.number().int().positive() })
-          .parse(JSON.parse(await readFile(paths.hubPid, 'utf8')))
-        pid = lock.pid
-      } catch (err) {
-        if (!isMissing(err)) throw err
-      }
+      const pid = await readHubPid(this.options.home)
       let names: string[] = []
       try {
         names = await readdir(paths.backups)

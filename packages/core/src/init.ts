@@ -12,6 +12,7 @@ import {
   raindownAuthor,
 } from './git.ts'
 import { GIT_REPOS, type RepoName, raindownPaths } from './home.ts'
+import { checkWritableHome } from './ledger/compat.ts'
 import { fail, ok, type Result } from './result.ts'
 import { DEFAULT_ROLE_FILES } from './role-templates.ts'
 import {
@@ -188,6 +189,8 @@ export async function initRaindownHome(
   home: string,
   opts: GitOptions = {},
 ): Promise<Result<InitReport>> {
+  const writable = await checkWritableHome(home)
+  if (!writable.ok) return writable
   const paths = raindownPaths(home)
   const created: string[] = []
   const committed: RepoName[] = []

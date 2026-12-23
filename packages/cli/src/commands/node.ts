@@ -1,6 +1,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import {
+  checkWritableHome,
   describeCredentialIsolation,
   describeIsolationStatus,
   fail,
@@ -39,6 +40,8 @@ export const nodeStartCommand = defineCommand({
   summary: '在前台运行执行节点：注册到中枢，领取并执行任务（Ctrl-C 退出）',
   run: async () => {
     const home = resolveRaindownHome(process.env)
+    const writable = await checkWritableHome(home)
+    if (!writable.ok) return writable
     const rotated = await rotateLog(join(raindownPaths(home).logs, 'node.log'))
     if (!rotated.ok) return rotated
     // launchd 的标准流仍指向归档文件，退出后由 KeepAlive 重新打开当前日志。

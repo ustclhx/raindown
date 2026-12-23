@@ -243,6 +243,10 @@ export function createHubApp(deps: HubDeps = {}): Hono {
     })
   }
   for (const { path, app: child } of deps.mount ?? []) app.route(path, child)
+  // 在浏览器里直接打开根地址：转到网页。其他客户端照旧得到 JSON 的 not_found。
+  app.get('/', (c, next) =>
+    c.req.header('accept')?.includes('text/html') ? c.redirect('/ui', 303) : next(),
+  )
 
   app.notFound((c) => errorResponse(c, 'not_found', `没有这个接口：${c.req.method} ${c.req.path}`))
   app.onError((err, c) => errorResponse(c, 'internal_error', redactSecrets(err.message)))

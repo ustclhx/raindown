@@ -1,5 +1,7 @@
 import { join } from 'node:path'
 import {
+  checkHomeInitialized,
+  checkWritableHome,
   describeAffected,
   fail,
   HubClient,
@@ -20,6 +22,11 @@ export const hubStartCommand = defineCommand({
   summary: '在前台运行中枢，收到 SIGINT 或 SIGTERM 后退出',
   run: async (): Promise<Result<{ url?: string }>> => {
     const home = resolveRaindownHome(process.env)
+    // 先于日志轮转：不能用的目录里什么也不动。
+    const writable = await checkWritableHome(home)
+    if (!writable.ok) return writable
+    const initialized = checkHomeInitialized(home)
+    if (!initialized.ok) return initialized
     const rotated = await rotateLog(join(raindownPaths(home).logs, 'hub.log'))
     if (!rotated.ok) return rotated
     // launchd 已在启动前打开标准流；轮转后退出一次，让 KeepAlive 重新打开新的日志。

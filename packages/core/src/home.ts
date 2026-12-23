@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { readRaindownEnv } from './env.ts'
+import { fail, ok, type Result } from './result.ts'
 
 /**
  * 用户数据目录（raindown-home）的位置与布局。所有命令都必须从这里解析路径，
@@ -113,6 +114,23 @@ export function raindownPaths(home: string): RaindownPaths {
     run: join(home, 'run'),
   }
 }
+
+/**
+ * 数据目录有没有初始化过：`raindown init` 建的三个 git 仓库都在。只看目录项，不运行 git。
+ */
+export const isHomeInitialized = (home: string): boolean =>
+  GIT_REPOS.every((repo) => existsSync(join(home, repo, '.git')))
+
+/** 还没初始化时的提示：`hub start` 与 `daemon install` 共用。 */
+export const checkHomeInitialized = (home: string): Result<void> =>
+  isHomeInitialized(home)
+    ? ok(undefined)
+    : fail(
+        'failure',
+        'not_initialized',
+        `数据目录 ${home} 还没有初始化。请先运行 raindown init，再运行这个命令。如果你的数据在别的目录，请先把环境变量 RAINDOWN_HOME 设成那个目录。`,
+        { home },
+      )
 
 /** 数据目录来源；旧目录只被继续使用，不做自动移动或复制。 */
 export type RaindownHomeSource = 'RAINDOWN_HOME' | 'FLOW_HOME' | 'default' | 'legacy-default'
