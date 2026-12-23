@@ -1,18 +1,6 @@
-import { constants } from 'node:fs'
-import {
-  chmod,
-  link,
-  lstat,
-  mkdir,
-  mkdtemp,
-  open,
-  readdir,
-  rename,
-  rm,
-  rmdir,
-  writeFile,
-} from 'node:fs/promises'
+import { chmod, link, lstat, mkdir, mkdtemp, readdir, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { type FileVersion, fileAt, StrandedFile, sameFile, takeFile } from '../bot-archive/files.ts'
 import type { BotSyncFailure } from '../bot-archive/types.ts'
 import { type GitOptions, git, gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
@@ -29,12 +17,7 @@ import { BOT_ARCHIVE_DIR } from '../kb/paths.ts'
  * - 任何一步失败，逐个路径撤回：只撤回仍是这一轮写成的样子的，一个撤不回不影响别的。没撤干净返回 `restore_failed`。
  */
 
-/** 一个文件：对象号与权限（`100644`、`100755`）。 */
-export interface ArchiveFile {
-  oid: string
-  mode: string
-}
-type Files = ReadonlyMap<string, ArchiveFile>
+type Files = ReadonlyMap<string, FileVersion>
 
 export interface ArchiveCommit {
   id: string
@@ -61,16 +44,6 @@ class Stop extends Error {
   }
 }
 
-/** 打开时不跟随链接，读出原字节。 */
-async function readPlain(abs: string): Promise<Buffer> {
-  const fh = await open(abs, constants.O_RDONLY | constants.O_NOFOLLOW)
-  try {
-    return await fh.readFile()
-  } finally {
-    await fh.close()
-  }
-}
-
 /** 逐级核对 `brain/bots/<标识>`：每一级名字逐字相同、是真的目录。还不存在返回 false，不对就停下。 */
 async function archiveFolderExists(brain: string, id: string): Promise<boolean> {
   let abs = brain
@@ -85,31 +58,12 @@ async function archiveFolderExists(brain: string, id: string): Promise<boolean> 
   return true
 }
 
-const same = (a: ArchiveFile | null | undefined, b: ArchiveFile | null | undefined): boolean =>
-  (a ?? null) === null || (b ?? null) === null
-    ? (a ?? null) === (b ?? null)
-    : a?.oid === b?.oid && a?.mode === b?.mode
-
 const sameFiles = (a: Files, b: Files): boolean =>
-  a.size === b.size && [...a].every(([path, file]) => same(file, b.get(path)))
-
-/** 磁盘上这个位置现在是什么：普通文件、没有，或别的东西（目录、链接）。 */
-async function fileAt(abs: string, like: string): Promise<ArchiveFile | null | 'other'> {
-  const st = await lstat(abs).catch((err: NodeJS.ErrnoException) => {
-    if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return null
-    throw err
-  })
-  if (st === null) return null
-  if (!st.isFile()) return 'other'
-  return {
-    oid: blobObjectId(await readPlain(abs), like),
-    mode: st.mode & 0o100 ? '100755' : MODE,
-  }
-}
+  a.size === b.size && [...a].every(([path, file]) => sameFile(file, b.get(path)))
 
 /** 工作区里现在有的文件。见到链接、嵌套仓库或其他对象就停下。 */
 async function worktreeFiles(root: string, like: string): Promise<Files> {
-  const out = new Map<string, ArchiveFile>()
+  const out = new Map<string, FileVersion>()
   const walk = async (rel: string): Promise<void> => {
     for (const item of await readdir(join(root, rel), { withFileTypes: true })) {
       const path = rel === '' ? item.name : `${rel}/${item.name}`
@@ -137,7 +91,7 @@ async function stagedFiles(brain: string, id: string, gitOpts: GitOptions): Prom
     gitOpts,
   )
   if (r.code !== 0) throw new Stop('write_failed')
-  const out = new Map<string, ArchiveFile>()
+  const out = new Map<string, FileVersion>()
   for (const line of r.stdout.split('\0')) {
     if (line === '') continue
     const m = /^(\d{6}) ([0-9a-f]+) (\d)\t([\s\S]+)$/.exec(line)
@@ -195,13 +149,13 @@ export async function commitBotArchive(
   const root = join(brain, repoDir)
   const like = change.head ?? EMPTY
   /** 这一轮之后每个动过的路径该是什么；null 是没有。 */
-  const want = new Map<string, ArchiveFile | null>()
+  const want = new Map<string, FileVersion | null>()
   for (const path of change.deletes) want.set(path, null)
   for (const [path, bytes] of change.puts)
     want.set(path, { oid: blobObjectId(bytes, like), mode: MODE })
 
   /** 改暂存区里这些路径；删除先做，免得同名的文件与目录互相挡住。 */
-  const setIndex = async (entries: [string, ArchiveFile | null][]) => {
+  const setIndex = async (entries: [string, FileVersion | null][]) => {
     if (entries.length === 0) return
     const input = [
       ...entries.filter(([, e]) => e === null),
@@ -217,31 +171,18 @@ export async function commitBotArchive(
 
   let staging = ''
   let taken = 0
-  /** 挪走了别人的文件却放不回去：它还在临时目录里，不能跟着删掉。 */
-  let stranded = false
-  /**
-   * 把一个位置上的文件挪进临时目录并核对挪走的就是 `expected`，返回它现在的位置；对不上就原样放回去，返回 null。
-   * 先挪再核对：核对过的和拿走的是同一份，中间插不进别的改动。临时目录里用编号当名字，不受原名长短影响。
-   */
-  const take = async (abs: string, expected: ArchiveFile): Promise<string | null> => {
-    const moved = join(staging, `old-${taken++}`)
+  /** 挪走了别人的文件却放不回去的：它们还在临时目录里，临时目录不能删。 */
+  const stranded: { name: string; path: string }[] = []
+  /** 把这个路径现在的文件挪进临时目录，返回它的位置；不是 `expected` 时原样放回，返回 null。临时目录里用编号当名字，不受原名长短影响。 */
+  const take = async (path: string, expected: FileVersion): Promise<string | null> => {
+    const name = `old-${taken++}`
     try {
-      await rename(abs, moved)
+      const moved = join(staging, name)
+      return (await takeFile(join(root, path), moved, expected)) ? moved : null
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+      if (err instanceof StrandedFile) stranded.push({ name, path: `${repoDir}/${path}` })
       throw err
     }
-    const found = await fileAt(moved, like)
-    if (found !== null && found !== 'other' && same(found, expected)) return moved
-    try {
-      // 普通文件用硬链接放回：原位置刚好又有了新文件时不盖掉它。
-      if (found === 'other') await rename(moved, abs)
-      else await link(moved, abs)
-    } catch (err) {
-      stranded = true
-      throw err
-    }
-    return null
   }
 
   /** 这一轮动过的路径，和挪走的原件在哪（原来没有时为 null）。 */
@@ -261,7 +202,7 @@ export async function commitBotArchive(
     for (const { path, put } of touched) {
       await attempt(async () => {
         // 期间被别人改过的不能动：那是他的内容，原来的那份在历史里。
-        const gone = put ? await take(join(root, path), want.get(path) as ArchiveFile) : ''
+        const gone = put ? await take(path, want.get(path) as FileVersion) : ''
         if (gone !== null) ours.add(path)
       })
     }
@@ -281,7 +222,7 @@ export async function commitBotArchive(
         const now = await stagedFiles(brain, change.id, gitOpts)
         await setIndex(
           [...want]
-            .filter(([path, e]) => same(now.get(path), e))
+            .filter(([path, e]) => sameFile(now.get(path), e))
             .map(([path]) => [path, change.before.get(path) ?? null]),
         )
       })
@@ -320,7 +261,7 @@ export async function commitBotArchive(
     const takeOld = async (path: string): Promise<string | null> => {
       const old = change.before.get(path)
       if (old === undefined) return null
-      const original = await take(join(root, path), old)
+      const original = await take(path, old)
       if (original === null) throw new Stop('archive_modified')
       return original
     }
@@ -380,7 +321,7 @@ export async function commitBotArchive(
     indexTouched = true
     await setIndex([...want])
     const after = await stagedFiles(brain, change.id, gitOpts)
-    if (![...want].every(([path, e]) => same(after.get(path), e)))
+    if (![...want].every(([path, e]) => sameFile(after.get(path), e)))
       throw new Stop('archive_modified')
 
     const date = gitDate(change.now)
@@ -403,9 +344,13 @@ export async function commitBotArchive(
     if (!committed.ok) throw new Stop('write_failed')
     return { ok: true, sha: committed.data.sha }
   } catch (err) {
-    if (!(await restore()) || stranded) return { ok: false, reason: 'restore_failed' }
+    if (!(await restore()) || stranded.length > 0) return { ok: false, reason: 'restore_failed' }
     return { ok: false, reason: err instanceof Stop ? err.reason : 'write_failed' }
   } finally {
-    if (staging !== '' && !stranded) await rm(staging, { recursive: true, force: true })
+    if (stranded.length > 0) {
+      // 留着的文件只有编号，写明各自原来在哪。
+      const note = stranded.map(({ name, path }) => `${name} 原来是 ${path}\n`).join('')
+      await writeFile(join(staging, 'paths.txt'), note).catch(() => {})
+    } else if (staging !== '') await rm(staging, { recursive: true, force: true })
   }
 }

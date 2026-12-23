@@ -3,6 +3,7 @@ import { lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'no
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { blobObjectId } from '../kb/git-read.ts'
 import { fail, ok, type Result } from '../result.ts'
+import { withWriteLock } from '../write/lock.ts'
 import { MANIFEST_NAME } from './collect.ts'
 import { insideKnownFolder } from './registry.ts'
 import type { ArchiveTree, BotVersions } from './versions.ts'
@@ -36,11 +37,22 @@ export async function exportTree(
   given: string,
 ): Promise<Result<{ files: number; bytes: number }>> {
   const to = isAbsolute(given) ? resolve(given) : given
-  const target = await checkTarget(home, to)
-  if (!target.ok) return target
   const paths = [...tree.files.keys()].filter((p) => p !== MANIFEST_NAME)
   const read = await versions.contents(tree.files, paths)
   if (!read.ok) return read
+  // 新登记也要这把锁：从核对目标到换过去，中间不会有人把目标所在的地方登记给另一个 bot。
+  return withWriteLock(home, () => writeOut(home, tree, read.data, to))
+}
+
+async function writeOut(
+  home: string,
+  tree: ArchiveTree,
+  contents: ReadonlyMap<string, Buffer>,
+  to: string,
+): Promise<Result<{ files: number; bytes: number }>> {
+  const target = await checkTarget(home, to)
+  if (!target.ok) return target
+  const paths = [...contents.keys()]
   const failed = fail(
     'failure',
     'export_failed',
@@ -55,7 +67,7 @@ export async function exportTree(
     return failed
   }
   try {
-    for (const [path, bytes] of read.data) {
+    for (const [path, bytes] of contents) {
       const abs = join(tmp, path)
       await mkdir(dirname(abs), { recursive: true })
       await writeFile(abs, bytes, { flag: 'wx', mode: 0o644 })

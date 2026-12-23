@@ -1,6 +1,5 @@
-import { randomUUID } from 'node:crypto'
-import { linkSync, lstatSync, readdirSync, renameSync, unlinkSync } from 'node:fs'
-import { mkdir, unlink, writeFile } from 'node:fs/promises'
+import { lstatSync, readdirSync } from 'node:fs'
+import { chmod, link, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { stringify } from 'yaml'
 import {
@@ -14,11 +13,13 @@ import {
 import type { SpecProblem } from '../deliverables/types.ts'
 import { type GitOptions, git, gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
+import { blobObjectId, readHeadCommit } from '../kb/git-read.ts'
 import { redactSecrets } from '../ledger/redact.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { problemsText } from '../validation-issue.ts'
 import { withWriteLock } from '../write/lock.ts'
 import { scanEachForSecrets } from '../write/secrets.ts'
+import { type FileVersion, fileAt, StrandedFile, sameFile, takeFile } from './files.ts'
 import { isPlainDirectory, isWithin, overlaps } from './locate.ts'
 import { BOT_FILE_MAX_BYTES, botFile, botId } from './schema.ts'
 import type { BotAdded, BotEdit, BotRegistration, InvalidBot } from './types.ts'
@@ -26,8 +27,8 @@ import type { BotAdded, BotEdit, BotRegistration, InvalidBot } from './types.ts'
 /**
  * bot 的登记文件 `config/bots/<标识>.yaml`（add-bot-archive D2）：读取、新建、修改、移除。
  *
- * 写法照 `workspaces-write.ts` 与 `principals/write.ts`：排他新建，改写先写临时文件再改名，在 `config/` 仓库只提交
- * 这一个路径，提交失败时撤回；有已暂存的改动、操作期间被别人改过就停下，不碰原有内容。
+ * 排他新建，在 `config/` 仓库只提交这一个路径，用和存档提交相同的办法固定父提交与字节；提交失败时撤回；
+ * 有没提交的改动、操作期间被别人改过就停下，不碰原有内容。
  * 名称、路径与不收名单先过密钥扫描，命中就不写。报错不回显填的内容，也不带 git 与扫描器的输出。
  */
 
@@ -57,10 +58,10 @@ export const invalidBotFile = (id: string, message: string): Result<never> =>
 interface InvalidRead {
   state: 'invalid'
   message: string
-  text: string | null
+  /** 写着的文件夹；读不了、解析不了、没写或写错时为 null，无从知道它登记着哪里。 */
   root: string | null
-  /** 文件在，但读不了（没有权限等）：写着什么无从知道。 */
-  unreadable?: boolean
+  /** 文件在，但没有权限等原因读不了。 */
+  denied?: boolean
 }
 
 export type BotRead =
@@ -95,29 +96,22 @@ export function readBot(home: string, id: string): BotRead {
   if (dir.state !== 'ok' && dir.state !== 'unreadable') return { state: 'absent' }
   const file = dir.state === 'unreadable' ? null : readFile(join(dir.path, `${id}.yaml`))
   if (file?.kind === 'absent') return { state: 'absent' }
-  const bad = (
-    problems: SpecProblem[],
-    text: string | null = null,
-    root: string | null = null,
-  ): InvalidRead => ({
+  const bad = (problems: SpecProblem[], root: string | null = null): InvalidRead => ({
     state: 'invalid',
     message: `登记文件 ${botFilePath(id)} 有问题：${problemsText(problems)}`,
-    text,
     root,
   })
-  if (file === null) return { ...bad([{ path: '', message: UNREADABLE }]), unreadable: true }
+  if (file === null) return { ...bad([{ path: '', message: UNREADABLE }]), denied: true }
   if (file.kind !== 'text') return bad([{ path: '', message: '文件太大，或不是 UTF-8 文本' }])
   const yaml = parseYaml(file.text, '登记文件')
-  if (!yaml.ok) return bad(yaml.problems, file.text)
+  if (!yaml.ok) return bad(yaml.problems)
   const given = (yaml.value as { root?: unknown } | null)?.root
   const root = typeof given === 'string' && given.startsWith('/') ? given : null
   const parsed = botFile.safeParse(yaml.value)
-  if (!parsed.success)
-    return bad(issuesToProblems(parsed.error.issues, yaml.value, botFile), file.text, root)
+  if (!parsed.success) return bad(issuesToProblems(parsed.error.issues, yaml.value, botFile), root)
   if (parsed.data.id !== id)
-    return bad([{ path: 'id', message: `要与文件名一致，写成 ${id}` }], file.text, root)
-  if (overlaps(parsed.data.root, home))
-    return bad([{ path: 'root', message: INSIDE_HOME }], file.text, root)
+    return bad([{ path: 'id', message: `要与文件名一致，写成 ${id}` }], root)
+  if (overlaps(parsed.data.root, home)) return bad([{ path: 'root', message: INSIDE_HOME }], root)
   return { state: 'ok', bot: parsed.data, text: file.text }
 }
 
@@ -126,7 +120,7 @@ export interface BotFiles {
   invalid: InvalidBot[]
   /** 全部登记写着的文件夹，含登记文件其他地方写坏了的。 */
   roots: string[]
-  /** 读不了的那几份：不知道登记着哪个文件夹。 */
+  /** 看不出登记着哪个文件夹的那几份：读不了、解析不了、太大，或 `root` 没写对。 */
   unreadable: InvalidBot[]
 }
 
@@ -158,7 +152,7 @@ export function readBots(home: string): Result<BotFiles> {
       const item = { id: redactSecrets(id), message }
       out.invalid.push(item)
       if (read.state === 'invalid' && read.root !== null) out.roots.push(read.root)
-      if (read.state === 'invalid' && read.unreadable) out.unreadable.push(item)
+      if (read.state === 'invalid' && read.root === null) out.unreadable.push(item)
     }
   }
   return ok(out)
@@ -174,7 +168,7 @@ const dirUnsafe = (reason: string): Result<never> =>
     },
   )
 
-/** 有读不了的登记时，不知道它登记着哪个文件夹，没法判断会不会撞上：先停下。 */
+/** 有看不出文件夹的登记时，不知道它登记着哪个文件夹，没法判断会不会撞上：先停下。 */
 function unknownRoots(all: BotFiles): Result<void> {
   const first = all.unreadable[0]
   return first ? invalidBotFile(first.id, first.message) : ok(undefined)
@@ -257,6 +251,23 @@ const checkFailed = (id: string): Result<never> =>
     `没能检查 config 仓库里 bot ${id} 的状态，没有改动任何文件；请运行 raindown doctor 检查后重试`,
   )
 
+const writeFailed = (id: string): Result<never> =>
+  fail('failure', 'bot_write_failed', `没能写入登记文件 ${botFilePath(id)}，没有保存`)
+
+const stagedByUser = (id: string): Result<never> =>
+  fail(
+    'failure',
+    'bot_file_staged',
+    `这份登记有已暂存的改动，请先提交或取消暂存后再试（${botFilePath(id)}）`,
+  )
+
+const modifiedByUser = (id: string): Result<never> =>
+  fail(
+    'failure',
+    'bot_file_modified',
+    `这份登记有还没提交的改动，没有动它；请先提交或撤销后再试（${botFilePath(id)}）`,
+  )
+
 const changedMeanwhile = (id: string): Result<never> =>
   fail(
     'failure',
@@ -264,111 +275,176 @@ const changedMeanwhile = (id: string): Result<never> =>
     `登记文件在操作期间有变化，没有覆盖它；请检查 ${botFilePath(id)} 后重试`,
   )
 
-/** 现在的文件是不是正好是这段文字（`null` 是不存在）。 */
-function contentIs(abs: string, text: string | null): boolean {
-  if (text === null) return lstatSync(abs, { throwIfNoEntry: false }) === undefined
-  const now = readFile(abs)
-  return now?.kind === 'text' && now.text === text
-}
+/** 提交树或暂存区里这一个路径的样子；没有为 null。 */
+type Entry = FileVersion | null
 
-/** 把文件从 `from` 换成 `to`（`null` 是不存在）；现在的内容不是 `from` 时不动，返回 false。 */
-async function swap(abs: string, from: string | null, to: string | null): Promise<boolean> {
-  if (!contentIs(abs, from)) return false
-  if (to === null) {
-    unlinkSync(abs)
-    return true
-  }
-  const tmp = `${abs.replace(/[^/]+$/, '')}.${randomUUID()}.tmp`
-  try {
-    await writeFile(tmp, to, { flag: 'wx' })
-    if (!contentIs(abs, from)) return false
-    // 新建用硬链接排他发布，同名文件刚好出现时不会盖掉它。
-    if (from === null) linkSync(tmp, abs)
-    else renameSync(tmp, abs)
-    return true
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false
-    throw err
-  } finally {
-    await unlink(tmp).catch(() => {})
-  }
-}
-
-/** 持锁：把登记文件从 `from` 换成 `to` 并只提交它；提交不成就换回来。 */
+/**
+ * 持锁：把登记文件换成 `to`（null 是删掉）并只提交它。`from` 是调用方读到的原文，`null` 是新建，`'any'` 是不管写着什么
+ * （移除写坏的登记）。做法同存档的提交（`write/bot-archive.ts`）：父提交和内容都固定，不把磁盘上当时的内容带进去；
+ * 失败时文件和暂存项各自只在仍是这次写成的样子时才撤回。
+ */
 async function save(
   o: RegistryOptions,
   id: string,
-  from: string | null,
+  from: { text: string } | 'any' | null,
   to: string | null,
   message: string,
 ): Promise<Result<void>> {
-  const config = raindownPaths(o.home).config
+  const { config, state } = raindownPaths(o.home)
   const path = repoPath(id)
-  const run = (...args: string[]) => git(config, args, o.git ?? {})
-  // config 自己的仓库不可用时 Git 会向上找到别的仓库：先确认工作目录就是仓库根。
-  const root = await run('rev-parse', '--show-prefix')
-  if (root.code !== 0 || root.stdout.trim() !== '') return checkFailed(id)
-  const staged = await run('diff', '--cached', '--quiet', '--', path)
-  if (staged.code === 1) {
-    return fail(
-      'failure',
-      'bot_file_staged',
-      `这份登记有已暂存的改动，请先提交或取消暂存后再试（${botFilePath(id)}）`,
-    )
+  const abs = join(config, path)
+  const run = (args: string[], input?: string) =>
+    git(config, ['--literal-pathspecs', ...args], {
+      ...(o.git ?? {}),
+      ...(input === undefined ? {} : { input }),
+    })
+  const head = await readHeadCommit(config, o.git ?? {})
+  if (!head.ok) return checkFailed(id)
+  const like = head.data ?? '0'.repeat(40)
+
+  const committedEntry = async (): Promise<Result<Entry>> => {
+    if (head.data === null) return ok(null)
+    const r = await run(['ls-tree', '-z', head.data, '--', path])
+    if (r.code !== 0) return checkFailed(id)
+    const m = /^(\d{6}) \w+ ([0-9a-f]+)\t/.exec(r.stdout)
+    return ok(m ? { mode: m[1] as string, oid: m[2] as string } : null)
   }
-  if (staged.code !== 0) return checkFailed(id)
-  const listed = await run('ls-tree', '--name-only', 'HEAD', '--', path)
-  if (listed.code !== 0) return checkFailed(id)
-  const tracked = listed.stdout.trim() !== ''
+  const stagedEntry = async (): Promise<Result<Entry>> => {
+    const r = await run(['ls-files', '-s', '-z', '--', path])
+    if (r.code !== 0) return checkFailed(id)
+    if (r.stdout === '') return ok(null)
+    const m = /^(\d{6}) ([0-9a-f]+) 0\t/.exec(r.stdout)
+    return m ? ok({ mode: m[1] as string, oid: m[2] as string }) : stagedByUser(id)
+  }
+  const stage = async (e: Entry): Promise<boolean> => {
+    const line = `${e?.mode ?? 0} ${e?.oid ?? '0'.repeat(like.length)}\t${path}\0`
+    return (await run(['update-index', '-z', '--index-info'], line)).code === 0
+  }
+
+  const before = await committedEntry()
+  if (!before.ok) return before
+  const staged = await stagedEntry()
+  if (!staged.ok) return staged
+  if (!sameFile(staged.data, before.data)) return stagedByUser(id)
   // 文件从工作目录删掉但还没提交：那是使用者自己的改动，不替他带走。
-  if (from === null && tracked) {
+  if (from === null && before.data !== null) {
     return fail(
       'failure',
       'bot_exists',
       `标识 ${id} 的登记文件被删掉了但还没提交；请先提交或恢复 ${botFilePath(id)} 再试`,
     )
   }
-  // 文件里有还没提交的改动（或整个文件从没提交过）：不替他带走，也不盖掉。
+  // 文件里有还没提交的改动（内容或执行位，或整个文件从没提交过）：不替他带走，也不盖掉。
   if (from !== null) {
-    const head = tracked ? await run('cat-file', 'blob', `HEAD:${path}`) : null
-    if (head !== null && head.code !== 0) return checkFailed(id)
-    if (head?.stdout.replace(/^\ufeff/, '') !== from) {
-      return fail(
-        'failure',
-        'bot_file_modified',
-        `这份登记有还没提交的改动，没有动它；请先提交或撤销后再试（${botFilePath(id)}）`,
-      )
+    const now = await fileAt(abs, like).catch(() => null)
+    if (now === null || now === 'other' || !sameFile(now, before.data)) return modifiedByUser(id)
+    if (from !== 'any') {
+      // 调用方照着改的那份原文也要是它（读的时候去掉了文件开头的 BOM）。
+      const read = [from.text, `\ufeff${from.text}`].map((t) => blobObjectId(Buffer.from(t), like))
+      if (!read.includes(now.oid)) return changedMeanwhile(id)
+      if (to === from.text) return ok(undefined)
     }
   }
-  if (to === from) return ok(undefined)
-  const abs = join(config, path)
-  const failed = fail(
-    'failure',
-    'bot_write_failed',
-    `没能写入登记文件 ${botFilePath(id)}，没有保存`,
-  )
+
+  const want: Entry =
+    to === null ? null : { oid: blobObjectId(Buffer.from(to), like), mode: '100644' }
+  let staging = ''
+  let keep = false
+  /** 挪走的原件；换上了新文件；改过暂存区。 */
+  let original: string | null = null
+  let put = false
+  let indexed = false
+  const undo = async (): Promise<boolean> => {
+    let clean = true
+    const attempt = async (step: () => Promise<boolean>) => {
+      const done = await step().catch((err) => {
+        if (err instanceof StrandedFile) keep = true
+        return false
+      })
+      if (!done) clean = false
+    }
+    await attempt(async () => {
+      if (put && want !== null && !(await takeFile(abs, join(staging, 'undo'), want))) return false
+      if (original !== null) {
+        await link(original, abs).catch((err: NodeJS.ErrnoException) => {
+          // 期间这里有了别人的新文件：留着它，原来的那份在提交里。
+          if (err.code !== 'EEXIST') throw err
+        })
+      }
+      return true
+    })
+    if (indexed) {
+      await attempt(async () => {
+        const now = await stagedEntry()
+        return now.ok && sameFile(now.data, want) && (await stage(before.data))
+      })
+    }
+    return clean
+  }
+  /** 没存成：撤回后给出原因；没撤干净就明说。 */
+  const stop = async (reason: Result<never>): Promise<Result<never>> =>
+    (await undo())
+      ? reason
+      : fail(
+          'failure',
+          reason.ok ? 'bot_write_failed' : reason.error.code,
+          `没有保存，也没能完整撤回；请检查 ${botFilePath(id)} 和 config 暂存区${
+            keep ? '，原来的文件还在 state 里名字以 bot-config- 开头的文件夹中' : ''
+          }`,
+        )
   try {
     await mkdir(join(config, SUBDIR), { recursive: true })
-    if (!(await swap(abs, from, to))) return changedMeanwhile(id)
-  } catch {
-    return failed
+    await mkdir(state, { recursive: true })
+    staging = await mkdtemp(join(state, 'bot-config-'))
+    const fresh = join(staging, 'new')
+    if (to !== null) {
+      await writeFile(fresh, to, { flag: 'wx' })
+      await chmod(fresh, 0o644)
+      const hashed = await run(['hash-object', '-w', '--no-filters', '--', fresh])
+      if (hashed.code !== 0 || hashed.stdout.trim() !== want?.oid) return writeFailed(id)
+    }
+    if (before.data !== null) {
+      const old = join(staging, 'old')
+      if (!(await takeFile(abs, old, before.data))) return changedMeanwhile(id)
+      original = old
+    }
+    if (to !== null) {
+      // 硬链接是排他的：同名文件刚好出现时不会盖掉它。
+      await link(fresh, abs)
+      put = true
+    }
+    const index = await stagedEntry()
+    if (!index.ok || !sameFile(index.data, before.data)) return await stop(stagedByUser(id))
+    indexed = true
+    if (!(await stage(want))) return await stop(writeFailed(id))
+    // 提交前再核对一次：文件和暂存项都还是这次写成的样子。
+    const [work, now] = [await fileAt(abs, like), await stagedEntry()]
+    if (work === 'other' || !sameFile(work, want) || !now.ok || !sameFile(now.data, want))
+      return await stop(changedMeanwhile(id))
+    const committed = await gitCommit(config, {
+      ...(o.git ?? {}),
+      author: raindownAuthor('user'),
+      message,
+      snapshot: {
+        head: head.data,
+        entries: [{ path, mode: '100644', oid: want?.oid ?? null }],
+      },
+    })
+    if (committed.ok) return ok(undefined)
+    return await stop(
+      fail(
+        'failure',
+        'config_commit_failed',
+        '没能提交到 config 仓库，已撤回，没有保存；请运行 raindown doctor 检查后重试',
+      ),
+    )
+  } catch (err) {
+    if (err instanceof StrandedFile) keep = true
+    const raced = (err as NodeJS.ErrnoException).code === 'EEXIST'
+    return stop(raced ? changedMeanwhile(id) : writeFailed(id))
+  } finally {
+    if (staging !== '' && !keep) await rm(staging, { recursive: true, force: true }).catch(() => {})
   }
-  const committed = await gitCommit(config, {
-    ...(o.git ?? {}),
-    paths: [path],
-    author: raindownAuthor('user'),
-    message,
-  })
-  if (committed.ok) return ok(undefined)
-  const reset = await run('reset', '-q', '--', path)
-  const restored = await swap(abs, to, from).catch(() => false)
-  return fail(
-    'failure',
-    'config_commit_failed',
-    restored && reset.code === 0
-      ? `没能提交到 config 仓库，已撤回，没有保存；请运行 raindown doctor 检查后重试`
-      : `没能提交到 config 仓库，也没能完整撤回；请检查 ${botFilePath(id)} 和 config 暂存区`,
-  )
 }
 
 /**
@@ -435,7 +511,13 @@ export async function editBot(
     if (!now.ok) return now
     // 扫描过的必须就是要写的那一份。
     if (render(now.data.bot) !== render(planned.data.bot)) return changedMeanwhile(id)
-    const saved = await save(o, id, now.data.text, render(now.data.bot), `bot: 修改 ${id}`)
+    const saved = await save(
+      o,
+      id,
+      { text: now.data.text },
+      render(now.data.bot),
+      `bot: 修改 ${id}`,
+    )
     return saved.ok ? ok(now.data.bot) : saved
   })
 }
@@ -445,8 +527,8 @@ export async function removeBot(o: RegistryOptions, id: string): Promise<Result<
   return withWriteLock(o.home, async () => {
     const read = readBot(o.home, id)
     if (read.state === 'absent') return botNotFound(id)
-    if (read.state === 'invalid' && read.text === null) return invalidBotFile(id, read.message)
-    const saved = await save(o, id, read.text, null, `bot: 移除 ${id}`)
+    if (read.state === 'invalid' && read.denied) return invalidBotFile(id, read.message)
+    const saved = await save(o, id, 'any', null, `bot: 移除 ${id}`)
     return saved.ok ? ok({ id }) : saved
   })
 }

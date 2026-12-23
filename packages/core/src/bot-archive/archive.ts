@@ -253,7 +253,7 @@ class Archive implements BotArchive {
   async alerts(o: { from: number; to: number; now: number }): Promise<Result<BotAlert[]>> {
     const all = readBots(this.home)
     if (!all.ok) return all
-    // 有一份登记读不了，就看不出它有没有异常。
+    // 有一份登记看不出是哪个文件夹，它就没在核对，也看不出有没有异常。
     if (all.data.unreadable.length > 0) return alertsFailed()
     try {
       const statuses = await this.status.all()

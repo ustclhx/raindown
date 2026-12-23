@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { createBotArchive, raindownPaths } from '../src/index.ts'
+import { botFailureText, createBotArchive, raindownPaths } from '../src/index.ts'
 import { cleanup, codeOf, data, registered, type World } from './bot-archive-helpers.ts'
 import { treeContents, writeText } from './helpers.ts'
 
@@ -290,7 +290,7 @@ describe('失败时恢复到这一轮之前', () => {
   })
 
   /** 一个假的 git：第二次列存档目录的暂存区时（检查做完、还没开始换文件）先替使用者做一件事。 */
-  async function interleaved(change: string) {
+  async function interleaved(change: string, code = 'archive_modified') {
     const w = await stored()
     const bin = join(w.root, 'git-wrapper')
     const count = join(w.root, 'count')
@@ -316,7 +316,7 @@ exec git "$@"
     w.put('new.md', '新的')
     unlinkSync(join(w.bot, 'c/c.md'))
     const head = w.head()
-    expect(codeOf(await archive.sync('demo-bot'))).toBe('archive_modified')
+    expect(codeOf(await archive.sync('demo-bot'))).toBe(code)
     expect(w.head()).toBe(head)
     expect(leftovers(w)).toEqual([])
     return { w, dir: join(w.brain, 'bots/demo-bot') }
@@ -335,6 +335,79 @@ exec git "$@"
     const { w, dir } = await interleaved(`printf 我的 > new.md`)
     expect(readFileSync(join(dir, 'new.md'), 'utf8')).toBe('我的')
     expect(w.status()).toBe('?? bots/demo-bot/new.md\0')
+  })
+
+  test.each([
+    ['替换', 'a.md'],
+    ['删除', 'c/c.md'],
+  ])('检查之后、%s之前手改并取消了读取权限：放回原处，内容还在', async (_, path) => {
+    const { w, dir } = await interleaved(
+      `printf 手改 > ${path} && chmod 000 ${path}`,
+      'write_failed',
+    )
+    chmodSync(join(dir, path), 0o644)
+    expect(readFileSync(join(dir, path), 'utf8')).toBe('手改')
+    expect(w.status()).toBe(` M bots/demo-bot/${path}\0`)
+  })
+
+  test('撤回时遇到读不了的手改：放回原处，说明没恢复干净，别的照样恢复', async () => {
+    const w = await stored()
+    const dir = join(w.brain, 'bots/demo-bot')
+    writeFileSync(
+      join(w.brain, '.git/hooks/pre-commit'),
+      `#!/bin/sh\nprintf 手改 > '${dir}/a.md'\nchmod 000 '${dir}/a.md'\nexit 1\n`,
+    )
+    w.put('a.md', '甲 第二版')
+    w.put('b/b.md', '乙 第二版')
+    expect(codeOf(await sync(w))).toBe('restore_failed')
+    chmodSync(join(dir, 'a.md'), 0o644)
+    expect(readFileSync(join(dir, 'a.md'), 'utf8')).toBe('手改')
+    expect(w.status()).toBe(' M bots/demo-bot/a.md\0')
+  })
+
+  test('放不回原处的手改：留在临时文件夹里，写明原来在哪', async () => {
+    const w = await stored()
+    const file = join(w.brain, 'bots/demo-bot/a.md')
+    writeFileSync(
+      join(w.brain, '.git/hooks/pre-commit'),
+      `#!/bin/sh\nprintf 手改 > '${file}'\nexit 1\n`,
+    )
+    w.put('a.md', '甲 第二版')
+    // 撤回时把手改挪开核对的那一瞬间，原位置又有了新文件。
+    let edited = false
+    let done = false
+    const watch = () => {
+      if (done) return
+      let text: string | null = null
+      try {
+        text = readFileSync(file, 'utf8')
+      } catch {}
+      if (text === '手改') edited = true
+      if (edited && text === null) {
+        writeFileSync(file, '又写的')
+        done = true
+      } else setImmediate(watch)
+    }
+    watch()
+    const r = await sync(w)
+    done = true
+    expect(codeOf(r)).toBe('restore_failed')
+    expect(readFileSync(file, 'utf8')).toBe('又写的')
+    const [kept] = leftovers(w)
+    const dir = join(raindownPaths(w.home).state, kept as string)
+    const [, name] = /^(old-\d+) 原来是 bots\/demo-bot\/a\.md\n$/.exec(
+      readFileSync(join(dir, 'paths.txt'), 'utf8'),
+    ) as RegExpExecArray
+    expect(readFileSync(join(dir, name as string), 'utf8')).toBe('手改')
+  })
+
+  test('没恢复干净的说明不叫人整个还原或直接删', () => {
+    const doc = readFileSync(join(import.meta.dir, '../../../docs/bot-archive.md'), 'utf8')
+    for (const text of [botFailureText('restore_failed'), doc]) {
+      expect(text).not.toMatch(/git restore [^`\n]*bots\/<标识>(?!\/<文件>)/)
+      expect(text).toContain('复制一份')
+      expect(text).toContain('没存完时怎么收拾')
+    }
   })
 
   test('提交不成、期间使用者又改了工作区和暂存区：只撤回自己写的', async () => {

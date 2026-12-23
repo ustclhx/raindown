@@ -22,7 +22,7 @@ const FAILURE_TEXT: Record<BotSyncFailure, string> = {
   write_failed:
     '存的时候出错了，已有的存档没有动。请看看磁盘是不是满了，然后再核对一次；还不行就运行 raindown doctor 检查。',
   restore_failed:
-    '存的时候出错了，也没能把知识库里放这份存档的文件夹（bots/ 下面）恢复原样。以前存的各版都还在。请在知识库文件夹里运行 git restore --source=HEAD --staged --worktree bots/<标识>，再删掉里面多出来的文件，之后会自动再核对。',
+    '存的时候出错了，也没能把知识库里放这份存档的文件夹（bots/ 下面）恢复原样。以前存的各版都还在。请先把这个文件夹，和数据目录的 state 里名字以 bot-archive- 开头的文件夹，都另外复制一份；再逐个文件看，你自己改的留好，只处理这一次没存完的。具体步骤见说明文档“bot 存档”里的“没存完时怎么收拾”。',
 }
 
 /** 这一轮为什么没核对成功、要做什么。 */

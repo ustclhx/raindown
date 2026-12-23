@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  statSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -31,6 +32,8 @@ const input = (w: World, over: Partial<BotRegistration> = {}): BotRegistration =
 })
 const configGit = (w: World, ...args: string[]) =>
   execFileSync('git', ['-C', w.config, ...args], { encoding: 'utf8' }).trimEnd()
+
+const AS_USER = ['-c', 'user.name=测试', '-c', 'user.email=test@example.invalid']
 
 /** 被拒的那几项；同时核对没有留下文件和提交。 */
 async function rejected(w: World, given: BotRegistration): Promise<string[]> {
@@ -190,6 +193,98 @@ describe('登记 bot', () => {
     expect(readFileSync(file, 'utf8')).toBe(mine)
     expect(configGit(w, 'rev-parse', 'HEAD')).toBe(head)
   })
+
+  test('只改了登记文件的执行位也算没提交的改动', async () => {
+    const w = await registered()
+    const file = join(w.config, 'bots/demo-bot.yaml')
+    chmodSync(file, 0o755)
+    expect(codeOf(await w.archive.edit('demo-bot', { name: 'x' }))).toBe('bot_file_modified')
+    expect(codeOf(await w.archive.remove('demo-bot'))).toBe('bot_file_modified')
+    expect(statSync(file).mode & 0o111).toBe(0o111)
+  })
+
+  test('文件换好、还没暂存时又手改：不带进提交，也不丢', async () => {
+    const w = await registered()
+    const file = join(w.config, 'bots/demo-bot.yaml')
+    const bin = join(w.root, 'git-wrapper')
+    const once = join(w.root, 'once')
+    writeFileSync(
+      bin,
+      `#!/bin/sh
+case "$*" in *update-index*)
+  if [ ! -e '${once}' ]; then touch '${once}'; echo '# 我加的' >> '${file}'; fi;;
+esac
+exec git "$@"
+`,
+    )
+    chmodSync(bin, 0o755)
+    const head = configGit(w, 'rev-parse', 'HEAD')
+    const archive = createBotArchive({ home: w.home, git: { bin } })
+    const r = await archive.edit('demo-bot', { name: '新名字' })
+    expect(codeOf(r)).toBe('bot_write_failed')
+    expect(configGit(w, 'rev-parse', 'HEAD')).toBe(head)
+    expect(readFileSync(file, 'utf8')).toContain('# 我加的')
+    expect(configGit(w, 'status', '--porcelain')).toBe(' M bots/demo-bot.yaml')
+  })
+
+  test('提交被拒、期间又手改并暂存、再追加一行：两份都留着', async () => {
+    const w = await registered()
+    const file = join(w.config, 'bots/demo-bot.yaml')
+    writeFileSync(
+      join(w.config, '.git/hooks/pre-commit'),
+      `#!/bin/sh
+unset GIT_INDEX_FILE
+echo '# 暂存的' >> '${file}'
+git add bots/demo-bot.yaml
+echo '# 再加的' >> '${file}'
+exit 1
+`,
+    )
+    const r = await w.archive.edit('demo-bot', { name: '新名字' })
+    expect(codeOf(r)).toBe('config_commit_failed')
+    expect(JSON.stringify(r)).toContain('没能完整撤回')
+    const staged = configGit(w, 'show', ':bots/demo-bot.yaml')
+    expect(staged).toContain('# 暂存的')
+    expect(staged).not.toContain('# 再加的')
+    expect(readFileSync(file, 'utf8')).toContain('# 再加的')
+  })
+
+  test.each([
+    ['没写完的列表', 'roles: [\n'],
+    ['超过大小上限', `# ${'x'.repeat(70_000)}\n`],
+  ])(
+    '登记写坏了、看不出是哪个文件夹（%s）：不能取出和新登记，日报算读不出，别的照常核对',
+    async (_, tail) => {
+      const w = await registered()
+      w.put('MEMORY.md', '记忆')
+      data(await w.archive.sync('demo-bot'))
+      const other = join(w.root, 'other')
+      mkdirSync(other)
+      data(await w.archive.add(input(w, { id: 'other', root: other })))
+      const file = join(w.config, 'bots/other.yaml')
+      const good = readFileSync(file, 'utf8')
+      const day = { from: 0, to: 1, now: 1 }
+      // 只是别的字段写错、还认得出文件夹的，不挡别的。
+      writeFileSync(file, `${good}extra: 1\n`)
+      expect(codeOf(await w.archive.export('demo-bot', join(other, 'out')))).toBe(
+        'export_target_invalid',
+      )
+      expect(codeOf(await w.archive.alerts(day))).toBe('ok')
+
+      writeFileSync(file, good + tail)
+      expect(codeOf(await w.archive.export('demo-bot', join(other, 'out')))).toBe('invalid_bot')
+      expect(readdirSync(other)).toEqual([])
+      expect(codeOf(await w.archive.add(input(w, { id: 'two', root: other })))).toBe('invalid_bot')
+      expect(codeOf(await w.archive.alerts(day))).toBe('git_failed')
+      w.put('MEMORY.md', '记忆二')
+      expect(data(await w.archive.sync('demo-bot')).changed).toBe(1)
+      // 提交过以后可以移除，移除后就不挡了。
+      configGit(w, 'add', '.')
+      configGit(w, ...AS_USER, 'commit', '-qnm', 'x')
+      data(await w.archive.remove('other'))
+      data(await w.archive.export('demo-bot', join(other, 'out')))
+    },
+  )
 
   test('写进文件会超过读取上限的名单：新建和修改都不保存，原来的照样能用', async () => {
     const w = await world()

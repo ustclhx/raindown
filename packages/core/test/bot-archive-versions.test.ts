@@ -12,7 +12,8 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { raindownPaths } from '../src/index.ts'
+import { createBotArchive, ok, raindownPaths } from '../src/index.ts'
+import { withWriteLock } from '../src/write/lock.ts'
 import { cleanup, codeOf, data, registered, type World } from './bot-archive-helpers.ts'
 import { fakeStripeKey, snapshot } from './helpers.ts'
 
@@ -167,6 +168,55 @@ describe('取出', () => {
     expect(statSync(join(to, 'skills/s/run.sh')).mode & 0o111).toBe(0)
     expect(snapshot(w.bot)).toEqual(source)
     expect(readdirSync(w.root).filter((n) => n.startsWith('.'))).toEqual([])
+  })
+
+  test('取出途中目标的上级被登记给另一个 bot：不写进去', async () => {
+    const w = await registered()
+    w.put('MEMORY.md', '记忆')
+    await save(w)
+    const other = join(w.root, 'other')
+    mkdirSync(other)
+    // 读版本内容的那一刻，真的登记一次。
+    const script = join(w.root, 'add.ts')
+    writeFileSync(
+      script,
+      `import { createBotArchive } from ${JSON.stringify(join(import.meta.dir, '../src/index.ts'))}
+const r = await createBotArchive({ home: ${JSON.stringify(w.home)} }).add(
+  { id: 'other', name: '另一个', root: ${JSON.stringify(other)}, exclude: [], roles: [] })
+if (!r.ok) process.exit(1)
+`,
+    )
+    const bin = join(w.root, 'git-wrapper')
+    writeFileSync(
+      bin,
+      `#!/bin/sh
+case "$*" in *cat-file*) '${process.execPath}' '${script}' </dev/null >/dev/null 2>&1;; esac
+exec git "$@"
+`,
+    )
+    chmodSync(bin, 0o755)
+    const archive = createBotArchive({ home: w.home, git: { bin } })
+    const r = await archive.export('demo-bot', join(other, 'out'))
+    expect(data(await w.archive.list()).bots.map((b) => b.bot.id)).toEqual(['demo-bot', 'other'])
+    expect(codeOf(r)).toBe('export_target_invalid')
+    expect(readdirSync(other)).toEqual([])
+  })
+
+  test('取出等着写锁：别的写入没完时不动目标', async () => {
+    const w = await registered()
+    w.put('MEMORY.md', '记忆')
+    await save(w)
+    const to = join(w.root, 'out')
+    let running: ReturnType<typeof w.archive.export> | undefined
+    await withWriteLock(w.home, async () => {
+      running = w.archive.export('demo-bot', to)
+      await Bun.sleep(1500)
+      expect(existsSync(to)).toBe(false)
+      expect(readdirSync(w.root).filter((n) => n.startsWith('.'))).toEqual([])
+      return ok(undefined)
+    })
+    data((await running) as never)
+    expect(existsSync(join(to, 'MEMORY.md'))).toBe(true)
   })
 
   test('目标的名字很长也能取；长到不能用时给固定说明', async () => {
