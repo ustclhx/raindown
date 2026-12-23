@@ -581,10 +581,15 @@ describe('访问限制与安全头', () => {
       `知识库：有 1 处要整理（链接断了 1 处）。${REPORT_KNOWLEDGE_PATROL_TEXT}`,
       '- [ws/demo] 任务重新排队',
       '- 【试单】[ws/demo] 已卡住',
+      '只进日报的其他提醒 3 条：',
+      '- [ws/demo] 合并请求 #40 有新评论，没有任务接手',
+      '- [ws/demo] 工作目录或会话被删除',
+      '- [ws/demo] 任务授权策略已变化：t-1',
       '',
       '成效判定：',
       '- 换图片服务：达标 /ui/outcomes/abc',
       '- 还有 2 份没写下，见日报页 /ui/reports/2026-10-24',
+      '- 还有 3 条没写下，见收件箱和日报页 /ui/reports/2026-10-24',
     ])
     expect(webWordingProblems(card)).toEqual([])
     const text = visibleText(card)
@@ -594,6 +599,10 @@ describe('访问限制与安全头', () => {
       '- [demo] 任务重新排队',
       '- 【试单】[demo] 已卡住',
       '- 还有 2 份没写下，见日报',
+      '- 还有 3 条没写下，见收件箱和日报',
+      '- [demo] 合并请求 #40 有新评论，没有任务接手',
+      '- [demo] 工作目录或会话被删除',
+      '- [demo] 任务授权策略已变化：t-1',
     ])
       expect(text).toContain(line)
     expect(card).toContain('<a href="/ui/knowledge/patrol">具体是哪些，到知识页“需要整理”看</a>。')

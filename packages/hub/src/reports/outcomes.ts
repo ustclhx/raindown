@@ -585,14 +585,18 @@ export function reportItemOutcomes(
   heading: string,
   judgedRows: readonly JudgedInBatch[],
   date: string,
+  /** 只进日报的成效提醒（每条一行），接在判定后面，同样只给本人。 */
+  reminders: readonly string[] = [],
 ): string {
-  if (judgedRows.length === 0) return base
-  const lines = judgedRows.map((j) => {
+  if (judgedRows.length + reminders.length === 0) return base
+  const verdicts = judgedRows.map((j) => {
     const late = outcomeView(j.fixed, j.tallies, j.judged).late ? '（补判）' : ''
     return `- ${j.fixed.title.replace(/[\r\n]+/g, ' ')}：${verdictSentence(j.fixed, j.tallies, j.judged)}${late} ${outcomePagePath(j.fixed.record)}`
   })
-  const more = (n: number) => `- 还有 ${n} 份没写下，见日报页 /ui/reports/${date}`
-  const room = INBOX_BODY_MAX - heading.length - 3 - more(judgedRows.length).length
+  const lines = [...verdicts, ...reminders]
+  const more = (n: number) =>
+    `- 还有 ${n} ${reminders.length > 0 ? '条没写下，见收件箱和' : '份没写下，见'}日报页 /ui/reports/${date}`
+  const room = INBOX_BODY_MAX - heading.length - 3 - more(lines.length).length
   let text = `${clipWhole(base, room)}\n\n${heading}`
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] as string

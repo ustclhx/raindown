@@ -272,6 +272,9 @@ export const reportOther = z.strictObject({
   retries: count,
   quiet_blocked: count,
   quiet_pickups: count,
+  quiet_others: count.optional().meta({
+    description: '其他来源只进日报、还开着的提醒；没有时不写。成效的提醒只给本人，不算在内',
+  }),
   decision_reviews: count,
   supervisor_replies: count,
   supervisor_cost_usd: z.number().min(0).optional(),

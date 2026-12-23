@@ -117,7 +117,7 @@ export interface DailyReportInput {
   tasks: z.infer<typeof reportTasks>
   waiting: z.infer<typeof reportWaiting>
   other: z.infer<typeof reportOther>
-  /** 开着的只进摘要的条目数（日报与旧摘要自己的不算）。 */
+  /** 上一份日报之后新出现、还开着的只进日报的条目数（日报自己的和成效的不算）。 */
   digest_items: number
   /**
    * 知识一节的材料（add-reviewed-knowledge D12）：`brain` 当前提交的巡检结果，和这一天之前最近一份有知识统计的日报的
@@ -436,6 +436,7 @@ export function reportAllClear(r: DailyReport): boolean {
     r.tasks.created === 0 &&
     r.other.decide_items === 0 &&
     r.other.decision_reviews === 0 &&
+    (r.other.quiet_others ?? 0) === 0 &&
     r.tasks.failed.length === 0 &&
     w.verifying + w.questions + w.suggestions + w.unclaimed === 0
   )
@@ -529,7 +530,7 @@ const REASON_TEXT: Record<ReportAttentionReason, string> = {
   task_failed: '有任务失败了',
   insufficient: '有数据源资料不足，没法确认是否正常',
   invalid_source: '有数据源的设置有问题，读不出来',
-  digest_items: '有只进日报的提醒',
+  digest_items: '有新的只进日报的提醒',
   knowledge_new: '知识库有新问题',
 }
 
@@ -617,6 +618,7 @@ export function reportTailLines(r: DailyReport): string[] {
     x.retries > 0 ? `任务重试派工 ${x.retries} 条` : '',
     x.quiet_blocked > 0 ? `只进日报的卡住任务 ${x.quiet_blocked} 个` : '',
     x.quiet_pickups > 0 ? `只进日报的没人来领 ${x.quiet_pickups} 个` : '',
+    (x.quiet_others ?? 0) > 0 ? `只进日报的其他提醒 ${x.quiet_others} 条` : '',
     x.decision_reviews > 0 ? `到期待回看的决策 ${x.decision_reviews} 条` : '',
     x.supervisor_replies > 0 ? `主管代回复 ${x.supervisor_replies} 次` : '',
     x.supervisor_cost_usd !== undefined ? `主管花费约 $${x.supervisor_cost_usd}` : '',
