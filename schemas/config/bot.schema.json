@@ -17,7 +17,7 @@
     "root": {
       "type": "string",
       "maxLength": 1000,
-      "description": "bot 文件夹的绝对路径；登记后不能改"
+      "description": "bot 文件夹的绝对路径，登记后不能改；不写就不存档，这时要写 progress"
     },
     "exclude": {
       "default": [],
@@ -40,14 +40,167 @@
         "pattern": "^[a-z][a-z0-9-]{1,23}$",
         "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
       }
+    },
+    "progress": {
+      "type": "object",
+      "properties": {
+        "platform": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "平台的名字，显示成\"去某平台处理\""
+        },
+        "open": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "列出没关的全部事项。第一项是程序的绝对路径，之后最多 15 个参数，每项最长 512 字节；不经过外壳。必须是只读的命令"
+        },
+        "open_next": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "取下一页没关的事项，其中一个参数写成 {cursor}。第一项是程序的绝对路径，之后最多 15 个参数，每项最长 512 字节；不经过外壳。必须是只读的命令"
+        },
+        "recent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "列出最近变化的一页事项，含关闭的。第一项是程序的绝对路径，之后最多 15 个参数，每项最长 512 字节；不经过外壳。必须是只读的命令"
+        },
+        "items": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": ""
+            },
+            {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$"
+            }
+          ],
+          "description": "事项列表在输出的哪里；空串表示输出本身就是列表"
+        },
+        "next": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$",
+          "description": "下一页的游标在输出的哪里；没有或为空就是没有下一页"
+        },
+        "fields": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$",
+              "description": "稳定的编号，文字或整数"
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$",
+              "description": "标题"
+            },
+            "status": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$",
+              "description": "状态，按 status 一节对照"
+            },
+            "updated_at": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$",
+              "description": "最后更新时间：带时区的 ISO 8601 文字，或从 1970 年起的秒、毫秒"
+            },
+            "waiting_for": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$",
+              "description": "在等谁、等什么"
+            },
+            "question": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$",
+              "description": "在问什么"
+            },
+            "note": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$",
+              "description": "说明"
+            },
+            "place": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$",
+              "description": "在平台的哪里处理，例如对话的名字"
+            },
+            "number": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$",
+              "description": "给人看的编号"
+            },
+            "links": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$",
+              "description": "链接，一般写成 links[].ref"
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "status",
+            "updated_at"
+          ],
+          "additionalProperties": false,
+          "description": "每个字段在一个事项的哪里：点路径，列表用 [] 摊开"
+        },
+        "status": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "todo",
+              "doing",
+              "needs_owner",
+              "done",
+              "cancelled"
+            ]
+          },
+          "description": "平台的状态对应哪一种；平台给出没写在这里的状态时，整份不收"
+        }
+      },
+      "required": [
+        "platform",
+        "open",
+        "recent",
+        "items",
+        "fields",
+        "status"
+      ],
+      "additionalProperties": false,
+      "description": "平台上的进度从哪读：一条只读命令和一张字段对照，每分钟读一次；不写就不读。命令以中枢的身份运行，是不是真的只读由登记的人负责"
     }
   },
   "required": [
     "id",
-    "name",
-    "root"
+    "name"
   ],
   "additionalProperties": false,
   "title": "Raindown bot",
-  "description": "config/bots/<标识>.yaml 的内容"
+  "description": "config/bots/<标识>.yaml 的内容；root 和 progress 至少写一个"
 }

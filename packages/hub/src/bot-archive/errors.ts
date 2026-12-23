@@ -13,6 +13,7 @@ import {
 
 const TEXT: Readonly<Record<string, string>> = {
   bot_not_found: '没有登记过这个 bot。用 raindown bot list 看有哪些',
+  bot_not_archived: '这个 bot 只看平台进度，没有登记文件夹，没有存档可核对',
   bot_exists: '这个标识已经有登记文件了，或者刚删掉还没提交。没有改动它，请换一个标识',
   bot_file_staged: '这份登记文件有已暂存、还没提交的改动，请先提交或取消暂存再试',
   bot_file_modified: '这份登记文件有手工改过、还没提交的内容，没有动它。请先提交或撤销再试',

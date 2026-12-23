@@ -243,6 +243,9 @@ async function tryProgress(
   progress: BotProgressConfig,
 ): Promise<Result<BotProgressTrial>> {
   const read = await readProgress(progress, o.progress)
+  // 中枢正在停止：不是登记写得不对。
+  if (!read.ok && read.failure.reason === 'stopped')
+    return fail('retryable', 'hub_busy', '中枢正在停止，没有保存，请稍后再试')
   if (read.ok) return ok({ open: read.snapshot.open.length, closed: read.snapshot.closed.length })
   return invalid('没有保存', [
     { path: progressFailurePath(read.failure), message: progressFailureText(read.failure) },

@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import {
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -12,6 +13,7 @@ import {
 import { join } from 'node:path'
 import { raindownPaths } from '@raindown/core'
 import { type RunningHub, runHub } from '@raindown/hub'
+import { entry, fakePlatform, page } from '../../core/test/bot-progress-helpers.ts'
 import { initTempHome } from '../../mcp/test/helpers.ts'
 import { commands } from '../src/commands/index.ts'
 import { runCli } from '../src/run.ts'
@@ -158,3 +160,58 @@ test('登记、核对、看改动、取回旧的一版、文件夹不见了、�
   }
   expect(readFileSync(file, 'utf8')).toBe(edited)
 }, 120_000)
+
+test('平台进度：从文件登记、试读到几件、读不通不登记、改掉、去掉；中枢停机不等试读完', async () => {
+  const home = await initTempHome('raindown-bot-progress-')
+  homes.push(home)
+  process.env.RAINDOWN_HOME = home
+  const p = fakePlatform(join(home, '..'))
+  const file = join(home, '..', 'progress.yaml')
+  const write = (value: unknown) => writeFileSync(file, JSON.stringify(value))
+  await startHub(home)
+  const add = ['add', 'demo-bot', '--name', '示例']
+  expect([(await bot(...add)).code, (await bot(...add, '--progress-file', file)).code]).toEqual([
+    2, 2,
+  ])
+
+  write({ ...p.config(), items: 'a..b' })
+  const wrong = await bot(...add, '--progress-file', file)
+  expect([wrong.code, wrong.error.includes('items：只能写点路径')]).toEqual([2, true])
+  write(p.config())
+  p.gives('open', page([entry('a', { status: '没见过' })]))
+  const unread = await bot(...add, '--progress-file', file)
+  expect(unread.error).toStartWith('error[invalid_bot]')
+  expect(unread.error).toContain('第 1 个事项的状态是“没见过”')
+  expect((await bot('list')).text).toContain('还没有登记 bot')
+
+  p.gives('open', page([entry('a'), entry('b')]))
+  const added = await bot(...add, '--progress-file', file)
+  expect([added.code, added.error]).toEqual([0, ''])
+  expect(added.text).toContain('没关的 2 件，最近关了的 0 件')
+  expect(added.text.includes('raindown bot sync')).toBe(false)
+  expect((await bot('list')).text).toContain('只看平台进度，不存档')
+  const shown = (await bot('show', 'demo-bot')).text
+  expect([shown.includes('平台进度：读自示例平台'), shown.includes('没有登记文件夹')]).toEqual([
+    true,
+    true,
+  ])
+  expect((await bot('sync')).text).toContain('没有要核对的')
+  expect((await bot('sync', 'demo-bot')).error).toStartWith('error[bot_not_archived]')
+
+  // 也可以照抄登记文件，写成 progress: 下面一节。
+  write({ progress: p.config({ platform: '换了名字' }) })
+  expect((await bot('edit', 'demo-bot', '--progress-file', file)).text).toContain('读自换了名字')
+  expect((await bot('edit', 'demo-bot', '--clear-progress')).error).toContain('root')
+  const both = await bot('edit', 'demo-bot', '--clear-progress', '--progress-file', file)
+  expect(both.code).toBe(2)
+
+  const started = join(p.dir, 'started')
+  write(p.config({ open: ['/bin/sh', '-c', `echo $$ >'${started}'; exec sleep 300`] }))
+  const waiting = bot('edit', 'demo-bot', '--progress-file', file)
+  for (let i = 0; i < 400 && !existsSync(started); i++) await Bun.sleep(25)
+  const pid = Number(readFileSync(started, 'utf8'))
+  await hub?.stop()
+  hub = undefined
+  expect((await waiting).code).not.toBe(0)
+  expect(() => process.kill(pid, 0)).toThrow()
+}, 60_000)

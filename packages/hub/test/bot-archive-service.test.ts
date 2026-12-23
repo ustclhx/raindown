@@ -44,6 +44,14 @@ describe('逐个核对', () => {
     ])
   })
 
+  test('只看平台进度的不核对，也不记成没核对成功', async () => {
+    const { archive, logs, bots } = service('one', 'two')
+    const { root: _, ...only } = demoBot('one')
+    archive.bots.set('one', only)
+    await bots.syncAll()
+    expect([archive.calls, logs]).toEqual([['list', 'sync:two'], []])
+  })
+
   test('读不出登记：不抛出，记一条', async () => {
     const { archive, logs, bots } = service()
     archive.list = async () => {
@@ -264,6 +272,7 @@ test('存档模块会给的每个错误码都有自己的说明，不落到内�
   for (const code of [
     'bot_not_found',
     'bot_exists',
+    'bot_not_archived',
     'bot_file_staged',
     'bot_file_modified',
     'bot_write_failed',

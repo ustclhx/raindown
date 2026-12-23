@@ -3,7 +3,7 @@
  * 命令收到的东西"）。真实起进程；超时与宽限用注入的时长，不真等 30 秒。每个用例结束都按进程组核对
  * 没有残留进程。
  */
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { randomBytes } from 'node:crypto'
 import {
   chmodSync,
@@ -19,6 +19,8 @@ import { join } from 'node:path'
 import { LOCAL_COMMAND_ENV, type LocalCommandRequest, runLocalCommand } from '@raindown/core'
 import { createWakeSender, defaultWakeTransport } from '../src/wake/sender.ts'
 
+// `bun test` 里进程一开始就起的第一个命令，偶尔收不到它结束的通知（约百分之一）；先让事件循环转一圈就不会。
+beforeAll(() => Bun.sleep(20))
 const roots: string[] = []
 /** 用例里记下的进程组与进程，结束时核对、兜底清理。 */
 const groups: number[] = []

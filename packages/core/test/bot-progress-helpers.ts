@@ -1,0 +1,80 @@
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { BotProgressConfig } from '../src/index.ts'
+
+/** 平台进度测试共用：仓库里的假小程序，和一份最普通的登记。 */
+
+const PROGRAM = join(import.meta.dir, 'fixtures', 'fake-platform.sh')
+
+export const T0 = '2026-12-20T08:00:00.000Z'
+/** 输出的外形：`{ result: { items, nextCursor } }`。 */
+export const page = (items: unknown[], nextCursor: unknown = null) => ({
+  result: { items, nextCursor },
+})
+export const entry = (uid: unknown, over: Record<string, unknown> = {}) => ({
+  uid,
+  title: `事项 ${uid}`,
+  status: 'in_progress',
+  updatedAt: T0,
+  ...over,
+})
+
+export interface FakePlatform {
+  dir: string
+  /** 一条运行假小程序的命令。 */
+  command(...args: string[]): string[]
+  /** 准备一次输出；字符串原样写。 */
+  gives(name: string, output: unknown): void
+  missing(name: string): void
+  /** 被调用的名字，按先后。 */
+  calls(): string[]
+  config(over?: Partial<BotProgressConfig>): BotProgressConfig
+}
+
+export function fakePlatform(root: string): FakePlatform {
+  const dir = join(root, 'platform')
+  mkdirSync(dir)
+  const command = (...args: string[]) => ['/bin/sh', PROGRAM, dir, ...args]
+  const p: FakePlatform = {
+    dir,
+    command,
+    gives: (name, output) =>
+      writeFileSync(
+        join(dir, `${name}.json`),
+        typeof output === 'string' ? output : JSON.stringify(output),
+      ),
+    missing: (name) => rmSync(join(dir, `${name}.json`)),
+    calls: () => readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n'),
+    config: (over = {}) => ({
+      platform: '示例平台',
+      open: command('open'),
+      open_next: command('open', '{cursor}'),
+      recent: command('recent'),
+      items: 'result.items',
+      next: 'result.nextCursor',
+      fields: {
+        id: 'uid',
+        title: 'title',
+        status: 'status',
+        updated_at: 'updatedAt',
+        waiting_for: 'wait.text',
+        question: 'question.text',
+        note: 'description',
+        place: 'chat.title',
+        number: 'number',
+        links: 'links[].ref',
+      },
+      status: {
+        planned: 'todo',
+        in_progress: 'doing',
+        needs_you: 'needs_owner',
+        done: 'done',
+        canceled: 'cancelled',
+      },
+      ...over,
+    }),
+  }
+  p.gives('open', page([]))
+  p.gives('recent', page([]))
+  return p
+}

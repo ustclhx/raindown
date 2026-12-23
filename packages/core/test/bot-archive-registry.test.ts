@@ -13,8 +13,15 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { type BotRegistration, createBotArchive } from '../src/index.ts'
+import {
+  type BotProgressConfig,
+  type BotRegistration,
+  botState,
+  botStatusText,
+  createBotArchive,
+} from '../src/index.ts'
 import { cleanup, codeOf, data, registered, type World, world } from './bot-archive-helpers.ts'
+import { entry, fakePlatform, page } from './bot-progress-helpers.ts'
 import { fakeStripeKey } from './helpers.ts'
 
 /** 登记 bot 的文件夹（add-bot-archive D2）。 */
@@ -57,7 +64,7 @@ describe('登记 bot', () => {
     configGit(w, 'add', 'mine.txt')
     const last = () => configGit(w, 'show', '--name-status', '--format=%s', 'HEAD').split(/\n+/)
     const first = input(w, { exclude: ['AGENTS.md'], roles: ['demo-role'] })
-    expect(data(await w.archive.add(first))).toEqual({ bot: first, earlier: null })
+    expect(data(await w.archive.add(first))).toEqual({ bot: first, earlier: null, progress: null })
     expect(last()).toEqual(['bot: 登记 demo-bot', 'A\tbots/demo-bot.yaml'])
     w.put('MEMORY.md', '记忆')
     data(await w.archive.sync('demo-bot'))
@@ -81,6 +88,7 @@ describe('登记 bot', () => {
     expect(data(await w.archive.add(input(w, { root: moved })))).toEqual({
       bot: input(w, { root: moved }),
       earlier: { versions: 1, last_at: '2026-12-20T08:00:00.000Z' },
+      progress: null,
     })
     const again = data(await w.archive.show('demo-bot'))
     expect(again.status.last_success_at).toBeNull()
@@ -384,5 +392,119 @@ exit 1
     symlinkSync(join(w.root, 'bots'), join(w.config, 'bots'))
     expect(codeOf(await w.archive.list())).toBe('invalid_bot')
     expect(codeOf(await w.archive.show('demo-bot'))).toBe('bot_not_found')
+  })
+})
+
+describe('平台进度一节（add-platform-progress D1）', () => {
+  /** 只看进度的登记：没有文件夹。 */
+  const only = (w: World, progress: BotProgressConfig, id = 'demo-bot'): BotRegistration => {
+    const { root: _, ...rest } = input(w, { id })
+    return { ...rest, progress }
+  }
+  const fileOf = (w: World, id = 'demo-bot') => join(w.config, 'bots', `${id}.yaml`)
+
+  test('只登记进度：试读到几件写在结果里，读回来一样；不存档、不核对、不算异常', async () => {
+    const w = await world()
+    const p = fakePlatform(w.root)
+    p.gives('open', page([entry('a'), entry('b')]))
+    p.gives('recent', page([entry('c', { status: 'done' })]))
+    const bot = only(w, p.config())
+    expect(data(await w.archive.add(bot))).toEqual({
+      bot,
+      earlier: null,
+      progress: { open: 2, closed: 1 },
+    })
+    const overview = data(await w.archive.list()).bots[0]
+    expect(overview).toEqual({
+      bot,
+      status: expect.objectContaining({ first_attempt_at: null }),
+      head: null,
+      skipped: [],
+    })
+    if (!overview) throw new Error('没有列出')
+    expect([botState(overview), botStatusText(overview, 0)]).toEqual([
+      'none',
+      '只看平台进度，不存档',
+    ])
+    expect(codeOf(await w.archive.sync('demo-bot'))).toBe('bot_not_archived')
+    expect(data(await w.archive.show('demo-bot')).status.last_attempt_at).toBeNull()
+    const later = Date.parse('2027-01-20T00:00:00Z')
+    expect(data(await w.archive.alerts({ from: 0, to: later, now: later }))).toEqual([])
+    expect(codeOf(await w.archive.history('demo-bot'))).toBe('ok')
+    expect(data(await w.archive.remove('demo-bot'))).toEqual({ id: 'demo-bot' })
+  })
+
+  test('两节都写、改进度、去掉进度；没有文件夹的不能把进度也去掉，也不能写不收的名单', async () => {
+    const w = await world()
+    const p = fakePlatform(w.root)
+    const both = input(w, { progress: p.config() })
+    expect(data(await w.archive.add(both)).bot).toEqual(both)
+    w.put('MEMORY.md', '记忆')
+    data(await w.archive.sync('demo-bot'))
+    const calls = p.calls().length
+    // 不改进度的修改不去读平台。
+    p.missing('open')
+    data(await w.archive.edit('demo-bot', { name: '新名字' }))
+    expect(p.calls()).toHaveLength(calls)
+    // 改进度要先读得通；读不通时文件不变。
+    const text = readFileSync(fileOf(w), 'utf8')
+    const refused = await w.archive.edit('demo-bot', { progress: p.config({ platform: '改名' }) })
+    expect([codeOf(refused), readFileSync(fileOf(w), 'utf8')]).toEqual(['invalid_bot', text])
+    p.gives('open', page([]))
+    const renamed = p.config({ platform: '改名' })
+    expect(data(await w.archive.edit('demo-bot', { progress: renamed })).progress).toEqual(renamed)
+    expect('progress' in data(await w.archive.edit('demo-bot', { progress: null }))).toBe(false)
+    expect(readFileSync(fileOf(w), 'utf8').includes('progress:')).toBe(false)
+
+    data(await w.archive.add(only(w, p.config(), 'watcher')))
+    expect(codeOf(await w.archive.edit('watcher', { progress: null }))).toBe('invalid_bot')
+    expect(codeOf(await w.archive.edit('watcher', { exclude: ['a'] }))).toBe('invalid_bot')
+    const { root: _, ...neither } = input(w, { id: 'nothing' })
+    expect(await rejected(w, neither)).toEqual(['root'])
+  })
+
+  test('读不通就不登记，写明哪里对不上；命令里像有密钥的不保存，也不去运行', async () => {
+    const w = await world()
+    const p = fakePlatform(w.root)
+    p.gives('open', page([entry('a', { status: 'archived' })]))
+    expect(await rejected(w, only(w, p.config()))).toEqual(['progress.status'])
+    p.missing('open')
+    expect(await rejected(w, only(w, p.config()))).toEqual(['progress.open'])
+    p.gives('open', page([]))
+    const calls = p.calls().length
+    const secret = p.config({ open: p.command('open', fakeStripeKey()) })
+    expect(await rejected(w, only(w, secret))).toEqual(['progress.open'])
+    // 标识占用了、文件夹不对的，也不用等一次试读。
+    expect(await rejected(w, input(w, { root: w.home, progress: p.config() }))).toEqual(['root'])
+    expect(p.calls()).toHaveLength(calls)
+  })
+
+  test('没有文件夹的登记写坏了，不挡着别的 bot；看不出有没有文件夹的照旧挡住', async () => {
+    const w = await world()
+    const p = fakePlatform(w.root)
+    data(await w.archive.add(only(w, p.config(), 'watcher')))
+    const good = readFileSync(fileOf(w, 'watcher'), 'utf8')
+    writeFileSync(fileOf(w, 'watcher'), good.replace('platform: 示例平台', 'platform: ""'))
+    expect(data(await w.archive.list()).invalid.map((b) => b.id)).toEqual(['watcher'])
+    expect(codeOf(await w.archive.alerts({ from: 0, to: 1, now: 1 }))).toBe('ok')
+    data(await w.archive.add(input(w)))
+    data(await w.archive.remove('demo-bot'))
+    for (const text of [
+      good.replace('name:', 'rooot: /tmp/x\nname:'),
+      good.replace('name:', 'root: tmp\nname:'),
+      'id: watcher\nname: 看\n',
+    ]) {
+      writeFileSync(fileOf(w, 'watcher'), text)
+      expect(codeOf(await w.archive.add(input(w)))).toBe('invalid_bot')
+      expect(codeOf(await w.archive.alerts({ from: 0, to: 1, now: 1 }))).not.toBe('ok')
+    }
+  })
+
+  test('试读到一半被要求停下：不保存，可以稍后再试', async () => {
+    const stop = new AbortController()
+    stop.abort()
+    const w = await world({ progress: { signal: stop.signal } })
+    const r = await w.archive.add(only(w, fakePlatform(w.root).config()))
+    expect([codeOf(r), existsSync(fileOf(w))]).toEqual(['hub_busy', false])
   })
 })
