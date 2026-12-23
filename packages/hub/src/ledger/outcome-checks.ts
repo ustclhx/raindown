@@ -59,6 +59,20 @@ export interface OutcomeChecks {
   talliesOf(record: string): OutcomeTallied[]
 }
 
+/** 成效投影的列。 */
+export const OUTCOME_SELECT = `SELECT record, workspace, decision, state, judge_on, digest, fixed_seq,
+  judged_seq, fixed_json, judged_json FROM outcomes`
+
+/**
+ * 两个高频读：一份度量的全部计数（判定时）、全部在测的（每批一次）。测试用 EXPLAIN QUERY PLAN 核对它们走索引。
+ */
+export const OUTCOME_QUERIES = {
+  tallies: `SELECT payload_json FROM events
+    WHERE type = 'outcome.tallied' AND json_extract(payload_json, '$.record') = ?
+    ORDER BY json_extract(payload_json, '$.date')`,
+  pending: `${OUTCOME_SELECT} WHERE state = 'pending' ORDER BY judge_on, workspace, decision`,
+} as const
+
 export function createOutcomeChecks(q: { get: Get; all: All }): OutcomeChecks {
   const { get, all } = q
 
@@ -66,12 +80,9 @@ export function createOutcomeChecks(q: { get: Get; all: All }): OutcomeChecks {
     get<OutcomeRow>('SELECT workspace, state, fixed_json FROM outcomes WHERE record = ?', record)
 
   function talliesOf(record: string): OutcomeTallied[] {
-    return all<{ payload_json: string }>(
-      `SELECT payload_json FROM events
-       WHERE type = 'outcome.tallied' AND json_extract(payload_json, '$.record') = ?
-       ORDER BY json_extract(payload_json, '$.date')`,
-      record,
-    ).map((r) => JSON.parse(r.payload_json) as OutcomeTallied)
+    return all<{ payload_json: string }>(OUTCOME_QUERIES.tallies, record).map(
+      (r) => JSON.parse(r.payload_json) as OutcomeTallied,
+    )
   }
 
   function structure(draft: LedgerEventDraft): Result<never> | null {
