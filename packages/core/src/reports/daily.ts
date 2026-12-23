@@ -614,7 +614,7 @@ export function reportTailLines(r: DailyReport): string[] {
   )
   const other = [
     x.policy > 0 ? `策略自动放行记录 ${x.policy} 条` : '',
-    x.retries > 0 ? `任务重试派工 ${x.retries} 条` : '',
+    x.retries > 0 ? `重试过的任务 ${x.retries} 条` : '',
     x.quiet_blocked > 0 ? `只进日报的卡住任务 ${x.quiet_blocked} 个` : '',
     x.quiet_pickups > 0 ? `只进日报的没人来领 ${x.quiet_pickups} 个` : '',
     (x.quiet_others ?? 0) > 0 ? `只进日报的其他提醒 ${x.quiet_others} 条` : '',

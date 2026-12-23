@@ -368,7 +368,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     section(`只进日报的卡住任务 ${c.quietTasks.length} 个：`, c.quietTasks)
     section(`只进日报的其他提醒 ${c.quietOthers.length} 条：`, c.quietOthers)
     section(`策略自动放行记录 ${c.policy.length} 条：`, c.policy)
-    section(`任务重试派工 ${c.retries.length} 条：`, c.retries, true)
+    section(`重试过的任务 ${c.retries.length} 条：`, c.retries, true)
     // 先为每类的条数和省略提示留位置，再轮流放标题，避免前一类挤掉后面的整段。
     const more = (n: number) => (n ? `\n- ……另有 ${n} 项` : '')
     const reserve = sections.reduce((n, s) => n + 2 + s.title.length + more(s.total).length, 0)

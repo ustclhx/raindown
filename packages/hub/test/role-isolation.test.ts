@@ -260,8 +260,10 @@ describe('派送：三种取值 × 节点情况', () => {
     const items = unisolatedItems(c.ledger)
     expect(items).toHaveLength(1)
     expect(items[0]).toMatchObject({ level: 'digest', source_ref: `n-plain/codex-exec/${SETTING}` })
-    expect(items[0]?.body).toContain(`最近一个任务：${id}`)
-    expect(items[0]?.body).toContain('施加层为 none')
+    expect(items[0]?.body).toContain(`最近一张这样跑的任务：${id}`)
+    expect(items[0]?.title).toContain(' 上的 Codex 跑任务时没有限制读写范围')
+    expect(items[0]?.body).toContain('原因：这种工具按现在的用法还不支持限制。')
+    expect(items[0]?.body).toContain('就不用管')
   })
 
   test('off：未隔离节点照常派送，不标注', async () => {
@@ -430,7 +432,7 @@ describe('审查修复（第一轮）', () => {
     }
     const items = unisolatedItems(c.ledger)
     expect(items).toHaveLength(1)
-    expect(items[0]?.body).toContain(`最近一个任务：${ids[0]}`)
+    expect(items[0]?.body).toContain(`最近一张这样跑的任务：${ids[0]}`)
     // 每个任务上仍有“未隔离”标记。
     for (const id of ids) {
       const [s] = started(c.ledger, id)

@@ -433,9 +433,7 @@ describe('回复卡住的任务（task-interaction）', () => {
       lease: null,
       blocked: { reason: 'node_lost', lease_held: false },
     })
-    expect(ctx2.ledger.getTask(b.id)?.blocked?.message).toContain(
-      '原卡住原因：question — 用哪个分支？',
-    )
+    expect(ctx2.ledger.getTask(b.id)?.blocked?.message).toContain('掉线前：提问。用哪个分支？')
     expect(types(ctx2, b.id).slice(-3)).toEqual([
       'task.lease_expired',
       'task.attempt_ended',

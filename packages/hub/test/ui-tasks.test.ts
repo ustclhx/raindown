@@ -276,7 +276,7 @@ describe('任务页', () => {
     expect(await card()).toEqual({ column: 'waiting_you', link: true, landing: true })
     const page = await e.get(`/ui/tasks/${task.id}`)
     expect(page.html).toContain('最后一行输出')
-    expect(page.html).toContain('执行器崩溃')
+    expect(page.html).toContain('工具崩溃')
     const stale = await e.post(`/ui/tasks/${task.id}/retry`, { _block: '0' })
     expect(stale.status).toBe(409)
     expect(e.store.getTask(task.id)?.status).toBe('blocked')

@@ -49,6 +49,7 @@ import {
 } from './page.tsx'
 import type { ProjectNames } from './project-names.ts'
 import { READONLY_HELP, type SuggestionCard, SuggestionCardView } from './suggestion-views.tsx'
+import type { ManagedResult, StoryEntry } from './task-story.ts'
 
 /**
  * 看板、新建任务页与任务页的最小可用模板（add-delivery-tasks 第 7B 节，D14）。
@@ -734,8 +735,14 @@ export interface TaskPageModel {
   blocked: BlockedInfo | null
   /** 托管任务卡住、在等你时能做什么：批准或驳回，或者重试；回复总能写。其余情况为 null。 */
   managed: { blockSeq: number; approval: boolean; retry: boolean } | null
-  /** 托管任务的派工；交付任务为空。 */
+  /** 托管任务每次执行的明细（排查用）；交付任务为空。 */
   attempts: TaskAttempt[]
+  /** 托管任务的结果：没结束，或没有可写的为 null；交付任务看结果单。 */
+  result: ManagedResult | null
+  /** 没有做得到读写限制的电脑而没开始时，中枢写下的原始说明（排查用）；其余为 null。 */
+  run_note: string | null
+  /** 托管任务的经过，最近的在最前；交付任务为空。 */
+  story: StoryEntry[]
   /** 进行中且有本人的有效领取时的交结果表单。 */
   submit: SubmitFormModel | null
   /** 当前待验收的结果单（签收、退回针对它）。 */
@@ -759,6 +766,10 @@ export interface TaskPageModel {
   /** 由建议批出的任务（D13）：建议编号；其余为 null。 */
   from_suggestion: string | null
   /** 监测记到这张任务上的越线与恢复（D14 的"观察"），新的在前；对象只写摘要。 */
+  /** 参考资料：数据源、建议、任务的标识换成名称和链接，查不到的照旧显示标识。 */
+  context: ContextRef[]
+  /** 监测记录里的数据源标识 → 名称；查不到的没有这一项。 */
+  source_names: ReadonlyMap<string, string>
   observations: {
     seq: number
     at: string
@@ -774,6 +785,9 @@ export interface TaskPageModel {
   error?: PageError | null
   now: number
 }
+
+/** 参考资料里的一条：能认出是什么的带种类、名称和链接，其余原样显示。 */
+export type ContextRef = { text: string } | { kind: string; name: string; href: string }
 
 /** 固定的一条规范，加上它在知识库当前提交里的情况。 */
 export interface PinnedNormView {
@@ -1461,7 +1475,7 @@ const ManagedActions: FC<{ model: TaskPageModel }> = ({ model }) => {
           blockSeq={m.blockSeq}
           task={model.task}
           action="retry"
-          label="重试（重新派工）"
+          label="重试（重新做一次）"
         />
       ) : null}
     </section>
@@ -1764,21 +1778,25 @@ const Contract: FC<{ model: TaskPageModel }> = ({ model }) => {
               </>
             ) : null}
           </>
-        ) : (
-          <>
-            <dt>执行配置与执行器</dt>
-            <dd>
-              {c.role} · {c.executor}
-            </dd>
-          </>
-        )}
-        {c.context && c.context.length > 0 ? (
+        ) : null}
+        {model.context.length > 0 ? (
           <>
             <dt>参考资料</dt>
             <dd>
               <ul>
-                {c.context.map((item) => (
-                  <li>{item}</li>
+                {model.context.map((item) => (
+                  <li>
+                    {'text' in item ? (
+                      item.text
+                    ) : (
+                      <>
+                        {item.kind}{' '}
+                        <a href={item.href} data-context-link>
+                          {item.name}
+                        </a>
+                      </>
+                    )}
+                  </li>
                 ))}
               </ul>
             </dd>
@@ -2112,8 +2130,10 @@ const Observations: FC<{ model: TaskPageModel }> = ({ model }) =>
         {model.observations.map((o) => (
           <li data-observation={o.kind} data-seq={String(o.seq)}>
             <Time iso={o.at} now={model.now} /> ·{' '}
-            <a href={`/ui/sources/${encodeURIComponent(o.source)}`}>数据源 {o.source}</a> ·{' '}
-            {o.subject === null ? '' : `${o.subject} · `}
+            <a href={`/ui/sources/${encodeURIComponent(o.source)}`}>
+              数据源 {model.source_names.get(o.source) ?? o.source}
+            </a>{' '}
+            · {o.subject === null ? '' : `${o.subject} · `}
             {o.kind === 'crossed' ? '出现异常' : '恢复正常'}
           </li>
         ))}
@@ -2147,6 +2167,156 @@ const Submissions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anc
           ))
         : null}
     </section>
+  )
+}
+
+const RESULT_TITLE: Readonly<Record<ManagedResult['status'], string>> = {
+  done: '结果',
+  failed: '为什么没做成',
+  cancelled: '为什么取消',
+}
+const CHECK_TEXT = { pass: '通过', fail: '没通过', timeout: '超时，没有测完' } as const
+
+/** 托管任务的结果：说明、交出的东西、检查结果；没做成和取消的写原因。 */
+const ManagedResultView: FC<{ model: TaskPageModel }> = ({ model }) => {
+  const r = model.result
+  if (!r) return null
+  return (
+    <section class="result" data-section="result" data-result={r.status}>
+      <h2>{r.status === 'cancelled' && r.notes.length === 0 ? '取消' : RESULT_TITLE[r.status]}</h2>
+      {r.cancelled_by ? <p>{r.cancelled_by}取消了这张任务。</p> : null}
+      {r.notes.length > 0 || r.delivered.length > 0
+        ? external(
+            model.external,
+            <>
+              {r.notes.map((n) => (
+                <p class="story-quote">{n}</p>
+              ))}
+              {r.delivered.length > 0 ? (
+                <>
+                  <h3>交出的东西</h3>
+                  <ul data-delivered>
+                    {r.delivered.map((d) => (
+                      <li>
+                        {d.label}：
+                        {d.href ? (
+                          <a href={d.href} rel="noreferrer noopener" target="_blank">
+                            {d.where}
+                          </a>
+                        ) : (
+                          <code>{d.where}</code>
+                        )}
+                        {d.note ? `（${d.note}）` : ''}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : null}
+            </>,
+          )
+        : null}
+      {r.checks.length > 0 ? (
+        <>
+          <h3>检查结果</h3>
+          {external(
+            model.external,
+            <ul class="checks">
+              {r.checks.map((c) => (
+                <li data-outcome={c.state === 'pass' ? 'pass' : 'fail'}>
+                  {CHECK_TEXT[c.state]}：<code>{c.cmd}</code>
+                  {c.state === 'fail' && c.exit_code !== null ? `（退出码 ${c.exit_code}）` : ''}
+                  {c.state !== 'pass' && c.output ? <Snippet text={c.output} /> : null}
+                </li>
+              ))}
+            </ul>,
+          )}
+        </>
+      ) : null}
+    </section>
+  )
+}
+
+/** 经过先显示最近几条，更早的收起来。 */
+const STORY_SHOWN = 10
+/** 原话超过这么长时先收起来，点开看全文。 */
+const QUOTE_SHOWN = 300
+
+const StoryQuote: FC<{ text: string }> = ({ text }) =>
+  text.length <= QUOTE_SHOWN && text.split('\n').length <= 8 ? (
+    <p class="story-quote">{text}</p>
+  ) : (
+    <details class="story-more">
+      <summary>{`${[...(text.split('\n')[0] ?? '')].slice(0, 80).join('')}…（点开看全文）`}</summary>
+      <p class="story-quote">{text}</p>
+    </details>
+  )
+
+const StoryList: FC<{ entries: StoryEntry[]; model: TaskPageModel }> = ({ entries, model }) => (
+  <ul class="story">
+    {entries.map((e) => (
+      <li data-story={e.kind} data-seq={String(e.seq)}>
+        <Time iso={e.at} now={model.now} /> · {e.text}
+        {e.quote === null ? null : external(model.external, <StoryQuote text={e.quote} />)}
+      </li>
+    ))}
+  </ul>
+)
+
+/** 托管任务的经过：第几次开始、为什么停下、你怎么回的、怎么结束。 */
+const ManagedStory: FC<{ model: TaskPageModel }> = ({ model }) => {
+  const older = model.story.slice(STORY_SHOWN)
+  return (
+    <section class="story" data-section="story">
+      <h2>经过</h2>
+      {model.story.length === 0 ? <p class="empty-note">还没有开始</p> : null}
+      {model.story.length > 1 ? <p class="help">最近的在最前。</p> : null}
+      <StoryList entries={model.story.slice(0, STORY_SHOWN)} model={model} />
+      {older.length > 0 ? (
+        <details class="story-more" data-story-older>
+          <summary>更早的 {older.length} 条</summary>
+          <StoryList entries={older} model={model} />
+        </details>
+      ) : null}
+    </section>
+  )
+}
+
+/** 排查问题时才用得上的：执行配置、执行器、每次在哪个节点上跑，以及没开始时的原始说明。 */
+const RunDetails: FC<{ model: TaskPageModel }> = ({ model }) => {
+  const c = model.task.contract
+  if (c.kind !== 'managed') return null
+  return (
+    <details class="run-details" data-section="run-details">
+      <summary>排查用的信息</summary>
+      <dl>
+        <dt>执行配置与执行器</dt>
+        <dd>
+          {c.role} · {c.executor}
+        </dd>
+        {model.attempts.map((a) => (
+          <>
+            <dt>第 {a.attempt} 次</dt>
+            <dd>
+              节点 {a.node_id} · <AbsoluteTime iso={a.started_at} />
+              {a.ended_at ? (
+                <>
+                  {' '}
+                  到 <AbsoluteTime iso={a.ended_at} />
+                </>
+              ) : (
+                ' 起，还没结束'
+              )}
+            </dd>
+          </>
+        ))}
+        {model.run_note ? (
+          <>
+            <dt>没有开始的原因</dt>
+            <dd class="story-quote">{model.run_note}</dd>
+          </>
+        ) : null}
+      </dl>
+    </details>
   )
 }
 
@@ -2213,6 +2383,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
               当前角色已不能继续处理这张任务，请在下方接管或转给别的角色。
             </p>
           ) : null}
+          <ManagedResultView model={model} />
           {review ? (
             <section data-section="pr-review">
               <h2>{review.verdict === 'approve' ? '审查通过' : '审查要求修改'}</h2>
@@ -2261,22 +2432,11 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
           ) : (
             <>
               <ManagedActions model={model} />
-              <section class="attempts" data-section="attempts">
-                <h2>派工</h2>
-                {model.attempts.length === 0 ? <p class="empty-note">还没有派工</p> : null}
-                <ul>
-                  {model.attempts.map((a) => (
-                    <li>
-                      第 {a.attempt} 次 · 节点 {a.node_id} · {a.executor} ·{' '}
-                      <Time iso={a.started_at} now={now} />
-                      {a.ended_at ? ' · 已结束' : ' · 进行中'}
-                    </li>
-                  ))}
-                </ul>
-              </section>
+              <ManagedStory model={model} />
             </>
           )}
           {delivery ? null : links}
+          {delivery ? null : <RunDetails model={model} />}
         </main>
       </body>
     </Shell>

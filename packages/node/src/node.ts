@@ -496,7 +496,7 @@ class LeaseRunner {
     this.cancelReportWait()
     this.abort.abort()
     // 不再等执行器：让 execute 尽快退出。
-    this.forceDone?.(ok({ outcome: 'cancelled', message: '租约已释放' }))
+    this.forceDone?.(ok({ outcome: 'cancelled', message: '已按要求停下' }))
   }
 
   private scheduleRenew(ms = this.intervalMs) {
@@ -1533,7 +1533,7 @@ class LeaseRunner {
         outcome: 'blocked',
         blocked_reason: 'crashed',
         basis: 'inferred',
-        message: `执行器出错（${outcome.error.code}）：${outcome.error.message}`,
+        message: `工具出错，停下了（${outcome.error.code}）：${outcome.error.message}`,
         ...withTail,
       }
     }
@@ -1559,7 +1559,7 @@ class LeaseRunner {
           outcome: 'blocked',
           blocked_reason: 'crashed',
           basis: 'inferred',
-          message: `执行器进程意外退出（${how}）${o.message ? `：${o.message}` : ''}`,
+          message: `工具意外退出（${how}）${o.message ? `：${o.message}` : ''}`,
           ...withTail,
         }
       }

@@ -705,7 +705,7 @@ describe('收件箱', () => {
     expect(buttons.find((b) => /\bA\b/.test(b))).toContain('推荐')
   })
 
-  test('托管任务的结构化提问照常：条目来源仍为 worker 上报', async () => {
+  test('托管任务的结构化提问照常：worker 上报的不写成推断，也不写成领取人上报', async () => {
     const e = await setup({ reactor: true })
     const managed = await e.managedLease()
     must(
@@ -717,7 +717,8 @@ describe('收件箱', () => {
     await e.reactor?.idle()
     const item = openItems(e, managed.task.id)[0]
     if (!item) throw new Error('没有提问条目')
-    expect(item.body).toContain('worker 上报')
+    expect(item.body).toContain('用 A 还是 B？')
+    expect(item.body).not.toContain('不一定准')
     expect(item.body).not.toContain('领取人上报')
   })
 

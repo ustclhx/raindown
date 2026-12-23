@@ -752,7 +752,7 @@ describe('配置成只进日报', () => {
       .find((i) => i.id.startsWith('rpt.'))
     // 正向对照：条目确实被撑到了上限，重试那一段确实在里面。
     expect(digest?.body.length).toBe(INBOX_BODY_MAX)
-    expect(digest?.body.includes('任务重试派工 5 条：')).toBe(true)
+    expect(digest?.body.includes('重试过的任务 5 条：')).toBe(true)
     expect(digest?.body.includes('通知后没人来领、只进日报的任务 1 个：')).toBe(true)
     expect(digest?.body.includes('- 没人来领：整理甲')).toBe(true)
     expect(r.summary('t-a')).toEqual([[`pick.${a.overdue}`, 'open', null]])

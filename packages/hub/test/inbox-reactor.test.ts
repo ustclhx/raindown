@@ -117,7 +117,7 @@ describe('条目来源', () => {
     await reactor.idle()
     const item = store.getInboxItem(`blk.${blocked.seq}`)
     expect(item?.options).toEqual(options.map((option) => option.label))
-    expect(item?.body).toContain('来源：worker 上报\n标题用哪个？')
+    expect(item?.body).toMatch(/^标题用哪个？\n/)
     expect(item?.body).toContain('方案 7（推荐）：说明 7')
     must(store.rebuild())
     expect(store.getInboxItem(`blk.${blocked.seq}`)?.options).toEqual(item?.options)
@@ -159,7 +159,7 @@ describe('条目来源', () => {
     })
     expect(items[0]?.title).toContain(WS)
     expect(items[0]?.body).toContain('用哪个分支？')
-    expect(items[0]?.body).toContain('来源：从终端推断')
+    expect(items[0]?.body).toContain('这是根据它最后的输出判断的，不一定准。')
     expect(items[0]?.body).toContain('$ git status')
     // 短 id 是创建事件 seq 的 base36
     const created = inboxEvents(store)[0] as LedgerEvent

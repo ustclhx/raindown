@@ -217,7 +217,8 @@ async function boardModel(
     // 带外部内容的任务条目与建议条目（add-observations-and-triage 6.6）：看板只给固定说明，不显示目标、
     // 执行对象与自由文字；建议的全文在建议详情里看（建议页由 9B 排版）。
     const folded =
-      (item.task_id && item.source === 'task') || item.source === 'suggestion'
+      (item.task_id && (item.source === 'task' || item.source === 'task_retry')) ||
+      item.source === 'suggestion'
         ? deps.ledger.inboxItemProvenance(item.id)
         : undefined
     if (folded) {

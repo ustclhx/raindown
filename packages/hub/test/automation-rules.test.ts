@@ -456,7 +456,8 @@ describe('上限与配置不当', () => {
       ['misconfigured', 'external_reader_required'],
     ])
     const item = e.events().find((x) => x.type === 'inbox.item_created')?.payload
-    expect(item.title).toBe(`自动化 ${ROLE}/site-down 配置有问题`)
+    expect(item.title).toMatch(/的自动化规则 site-down：配置有问题$/)
+    expect(item.body.endsWith(`\n\n角色页：/ui/roles/${ROLE}#automation`)).toBe(true)
     expect(item.body.includes('raindown doctor')).toBe(true)
     const src = await import('@raindown/core').then((c) => c.loadSource(e.home, 'site'))
     if (!src.ok) throw new Error('数据源')

@@ -27,8 +27,9 @@ import {
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { acceptedReplyKinds } from '../ledger/tasks.ts'
 import type { HubLogger } from '../server/maintenance.ts'
-import { blockedText } from './blocked.ts'
+import { blockedMessage, blockedText } from './blocked.ts'
 import { inboxItemCreated } from './item.ts'
+import { ATTEMPT_END_LABEL, actorName, BLOCKED_LABEL, localMinute } from './words.ts'
 
 /**
  * 收件箱反应器（add-m1-inbox design D1；inbox spec "条目来源""默认分级""自动关闭"）。
@@ -84,17 +85,6 @@ export interface InboxReactor {
   reconcile(): void
 }
 
-const REASON_LABEL: Readonly<Record<BlockedReason, string>> = {
-  awaiting_approval: '等待授权',
-  question: '提问',
-  no_progress: '没有进展',
-  crashed: '崩溃',
-  workdir_missing: '工作目录或会话丢失',
-  node_lost: '节点掉线',
-  other: '卡住',
-  claim_expired: '领取到期',
-}
-
 /** 正文里末尾输出最多保留的行数（渠道发送时再按配置截断，notify-channel 默认 1500 字符）。 */
 const TAIL_LINES = 40
 
@@ -107,6 +97,13 @@ const CLOSING: Partial<Record<LedgerEvent['type'], InboxCloseReason>> = {
   'task.accepted': 'task_done',
   'task.failed': 'task_failed',
   'task.cancelled': 'task_cancelled',
+}
+
+/** 重试提醒随任务结束而关闭时的说法。 */
+const RETRY_CLOSE_TEXT: Partial<Record<InboxCloseReason, string>> = {
+  task_done: '做完了',
+  task_failed: '没做成',
+  task_cancelled: '已取消',
 }
 
 const STATUS_CLOSE: Readonly<Record<TaskStatus, InboxCloseReason>> = {
@@ -250,14 +247,6 @@ const holdItemId = (e: HoldEvent) =>
 
 const isTrialTask = (task: TaskView) =>
   task.contract.kind === 'delivery' && task.contract.trial !== undefined
-
-const pad2 = (n: number) => String(n).padStart(2, '0')
-/** 中枢所在时区的"年-月-日 时:分"，给人看的时间。 */
-export function localMinute(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
-}
 
 /**
  * 角色的显示名：同步读 `config/principals/<标识>.yaml` 的 `name`（只为显示；读法与角色文件相同：
@@ -477,19 +466,19 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
             reason: repeated ? 'mds_reset_repeated' : p.kind,
             title: clipText(
               repeated
-                ? `[${task.workspace}] macOS Security 缓存（mds）被反复重置`
-                : `[${task.workspace}] 重置了 macOS Security 缓存（mds）`,
+                ? `[${task.workspace}] 系统的安全缓存文件反复被改动，需要看看`
+                : `[${task.workspace}] 清掉了几个系统缓存文件，不用处理`,
               INBOX_TITLE_MAX,
             ),
             body: clipText(
               [
                 repeated
-                  ? `任务 ${task.id} 运行期间，DARWIN_USER_CACHE_DIR/mds 下以下条目反复出现与已知内容不同的版本，节点每次都已删除（仍在继续重置）：`
-                  : `任务 ${task.id} 的 harness 在外层 seatbelt 内运行期间，DARWIN_USER_CACHE_DIR/mds 下以下条目有变化或新增，节点已在校验时删除（macOS 会自动重建）：`,
+                  ? `任务 ${task.id} 运行期间，macOS 的安全缓存里有文件反复被改成不一样的内容。Raindown 每次都删掉了，还会继续删：`
+                  : `任务 ${task.id} 运行期间，macOS 的安全缓存里有文件变了。为防止被动过手脚，Raindown 已经删掉它们，macOS 会自动重建，不影响使用：`,
                 ...files,
                 repeated
-                  ? '可能有进程（worker 或沙箱外的程序）在持续改写这些文件，请检查。'
-                  : '沙箱外的进程同时合法更新这些文件也会触发重置，重建无害。同一文件之后的重复重置只计数，不再通知。',
+                  ? '可能是这张任务的工具在改，也可能是电脑上别的程序。如果你想不出是谁在改，先取消这张任务，再检查电脑上正在运行的程序。'
+                  : '系统自己更新这些文件时也会这样。同一个文件之后再变，只记次数，不再提醒。',
               ].join('\n'),
               INBOX_BODY_MAX,
             ),
@@ -562,10 +551,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
             `[${task.workspace}] 回复${e.payload.message.startsWith('这条回复可能没有送达') ? '可能没有' : '没有'}送达`,
             INBOX_TITLE_MAX,
           ),
-          body: clipText(
-            `任务 ${task.id}\n回复 ${e.payload.reply_id}\n${e.payload.message}`,
-            INBOX_BODY_MAX,
-          ),
+          body: clipText(`${e.payload.message}\n任务编号 ${task.id}`, INBOX_BODY_MAX),
           actions: [],
         },
       }),
@@ -591,26 +577,32 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     const priorEvents = started ? history.filter((event) => event.seq >= started.seq) : []
     const blocked = priorEvents.findLast((event) => event.type === 'task.blocked')
     const failed = priorEvents.findLast((event) => event.type === 'task.failed')
+    const roleName = (id: string) => principalDisplayName(o.home, id)
+    const who = actorName(requestedBy, roleName)
+    const reason = e.payload.retry_reason ?? e.payload.note
+    // 只写重试那一刻的事：这条提醒之后不会再改，写成"正在排队"过一会儿就不对了。
     const lines = [
-      `第 ${(previous?.attempt ?? 0) + 1} 次派工：已重新排队，尚未开始`,
-      `发起者：${requestedBy}`,
-      previous
-        ? `上次派工：第 ${previous.attempt} 次；结束事实：${previous.reason ?? '未记录'}`
-        : '上次派工：未记录',
-      `重试理由：${clipText(e.payload.retry_reason ?? e.payload.note ?? '未提供', 1000)}`,
+      `${localMinute(e.ts)} ${who}重试了这张任务，当时重新排队，准备跑第 ${(previous?.attempt ?? 0) + 1} 次。`,
+      ...(reason ? [`${who}写的理由：${clipText(reason, 1000)}`] : []),
     ]
-    // retry 结束事实不能覆盖原先的崩溃、目录丢失或失败说明。
+    // 重试本身的结束记录不能盖掉原先的崩溃、文件夹不见了或失败说明。
     if (blocked?.type === 'task.blocked') {
       lines.push(
-        `上次卡住：${blocked.payload.reason}（${REASON_LABEL[blocked.payload.reason]}）；${clipText(blocked.payload.message, 800)}`,
+        `第 ${previous?.attempt} 次为什么停下：${BLOCKED_LABEL[blocked.payload.reason]}。${clipText(blockedMessage(blocked.payload.message), 800)}`,
       )
     }
     if (failed?.type === 'task.failed') {
+      const why = [failed.payload.result?.summary, failed.payload.message].filter(Boolean)
       lines.push(
-        `上次失败：${clipText([failed.payload.result?.summary, failed.payload.message].filter(Boolean).join('；'), 800)}`,
+        `第 ${previous?.attempt} 次没做成${why.length > 0 ? `：${clipText(why.join('；'), 800)}` : '，没有留下说明。'}`,
       )
     }
-    if (previous?.last_report) lines.push(`上次上报：${clipText(previous.last_report, 800)}`)
+    if (previous?.reason && !blocked && !failed) {
+      lines.push(`第 ${previous.attempt} 次的结果：${ATTEMPT_END_LABEL[previous.reason]}。`)
+    }
+    if (previous?.last_report)
+      lines.push(`停下前最后的进展：${clipText(previous.last_report, 800)}`)
+    lines.push(`后来怎么样，看任务页（任务编号 ${task.id}）。`)
     write(
       inboxItemCreated(ledger, {
         task_id: task.id,
@@ -621,7 +613,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
           source_ref: task.id,
           source_seq: e.seq,
           reason: requestedBy,
-          title: clipText(`任务 ${task.id} 被重试`, INBOX_TITLE_MAX),
+          title: taskTitle(task, '已重试'),
           body: clipText(lines.join('\n'), INBOX_BODY_MAX),
           actions: [],
         },
@@ -645,7 +637,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         payload: {
           item_id: item.id,
           reason,
-          note: `任务进入 ${e.type.slice('task.'.length)} 终态，自动关闭重试通知`,
+          note: `任务${RETRY_CLOSE_TEXT[reason] ?? '已经结束'}，这条重试提醒自动关闭`,
           cause_seq: e.seq,
           cause_actor: e.actor,
         },
@@ -1113,8 +1105,12 @@ export function stripOwnerOnly(body: string, report: boolean): string {
 /** 试单里的条目标题前缀（add-role-claims D13）：一眼和正常任务的提醒分开。 */
 export const TRIAL_TITLE_PREFIX = '【试单】'
 
-function blockedTitle(task: TaskView, reason: BlockedReason): string {
+/** 任务类条目的标题：项目、发生了什么、任务目标的第一行。 */
+function taskTitle(task: TaskView, what: string): string {
   const goal = task.contract.goal.split('\n')[0] ?? ''
   const mark = isTrialTask(task) ? TRIAL_TITLE_PREFIX : ''
-  return clipText(`${mark}[${task.workspace}] ${REASON_LABEL[reason]}：${goal}`, INBOX_TITLE_MAX)
+  return clipText(`${mark}[${task.workspace}] ${what}：${goal}`, INBOX_TITLE_MAX)
 }
+
+const blockedTitle = (task: TaskView, reason: BlockedReason) =>
+  taskTitle(task, BLOCKED_LABEL[reason])

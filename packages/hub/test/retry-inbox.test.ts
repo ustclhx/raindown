@@ -87,7 +87,7 @@ describe('task_retry 收件箱通知', () => {
     await r.idle()
     const item = store.getInboxItem(`retry.${event.seq}`)
     expect(item).toMatchObject({
-      title: '任务 again 被重试',
+      title: expect.stringMatching(/^\[ws\/[a-z-]+\] 已重试：/),
       source: 'task_retry',
       source_ref: 'again',
       reason: 'user',
@@ -95,12 +95,15 @@ describe('task_retry 收件箱通知', () => {
       actions: [],
       state: 'open',
     })
-    expect(item?.body).toContain('第 2 次派工：已重新排队')
-    expect(item?.body).toContain('发起者：user')
-    expect(item?.body).toContain('结束事实：retry')
-    expect(item?.body).toContain('crashed')
+    expect(item?.body).toMatch(
+      /^\d{4}-\d\d-\d\d \d\d:\d\d 你重试了这张任务，当时重新排队，准备跑第 2 次。/,
+    )
+    expect(item?.body).toContain('你写的理由：资源恢复后再试')
+    expect(item?.body).toContain('第 1 次为什么停下：工具崩溃。')
     expect(item?.body).toContain('执行器退出 137')
-    expect(item?.body).toContain('重试理由：资源恢复后再试')
+    expect(item?.body).toMatch(/后来怎么样，看任务页（任务编号 again）。$/)
+    // 账本里的英文值、身份标识不进正文。
+    expect(item?.body).not.toMatch(/crashed|retry|user|尚未开始/)
     expect(item?.body).not.toContain('旧版本说明')
     const created = store
       .eventsAfter(event.seq, {}, 100)
@@ -162,10 +165,9 @@ describe('task_retry 收件箱通知', () => {
     await r.idle()
     const item = store.getInboxItem(`retry.${event.seq}`)
     expect(item?.level).toBe('decide')
-    expect(item?.body).toContain('第 2 次派工：已重新排队')
-    expect(item?.body).toContain('结束事实：failed')
-    expect(item?.body).toContain('上次失败摘要')
-    expect(item?.body).toContain('上次日志')
+    expect(item?.body).toContain('准备跑第 2 次。')
+    expect(item?.body).toContain('第 1 次没做成：上次失败摘要')
+    expect(item?.body).toContain('停下前最后的进展：上次日志')
     expect(item?.body).not.toContain('后续失败不能串入')
     expect(item).toMatchObject({ state: 'closed', closed: { reason: 'task_failed' } })
   })
@@ -187,7 +189,7 @@ describe('task_retry 收件箱通知', () => {
         state: 'closed',
         closed: { reason: `task_${status}`, cause_actor: 'node:n1' },
       })
-      expect(item?.closed?.note).toContain('自动关闭重试通知')
+      expect(item?.closed?.note).toContain('这条重试提醒自动关闭')
       r.stop()
       const seq = store.seq()
       const fresh = reactor()
@@ -244,7 +246,9 @@ describe('task_retry 收件箱通知', () => {
     const r = reactor()
     r.start()
     await r.idle()
-    expect(store.getInboxItem(`retry.${events[0]?.seq}`)?.body).toContain('重试理由：历史重试说明')
+    expect(store.getInboxItem(`retry.${events[0]?.seq}`)?.body).toContain(
+      '你写的理由：历史重试说明',
+    )
     expect(store.getInboxItem(`retry.${events[1]?.seq}`)).toBeNull()
     expect(store.getInboxItem(`retry.${expiry.seq}`)).toBeNull()
     expect(store.listInboxItems({ source: 'task_retry' })).toHaveLength(1)
