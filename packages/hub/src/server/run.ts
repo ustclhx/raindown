@@ -224,6 +224,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   const startedAt = clock.now()
   let scheduler: Scheduler | undefined
   let inbox: InboxService | undefined
+  /** 现在设的每天算日报的时间（`config/inbox.yaml` 的 `digest.time`）。 */
+  const digestTime = () => inboxCadence(inbox?.config() ?? EMPTY_INBOX_CONFIG).digest_time
   /** 收件箱操作的依赖：HTTP 路由与中枢内渠道共用同一个实现（actOnInbox）。 */
   let inboxActions: InboxActionDeps | undefined
   let policiesService: PolicyService | undefined
@@ -598,7 +600,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
           }),
         },
         ...(probes ? [{ path: '/', app: createProbeRoutes(probes) }] : []),
-        ...(reports ? [{ path: '/', app: createReportRoutes(reports) }] : []),
+        ...(reports ? [{ path: '/', app: createReportRoutes(reports, digestTime) }] : []),
         // 查看成效（add-decision-outcomes 第 6 节）：只给本人。
         {
           path: '/',
@@ -685,12 +687,12 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
             knowledge: {
               stopping: () => stopping,
               policyActions: () => policyActionsOf(policy.current()?.rules ?? []),
-              reportTime: () => inboxCadence(inbox?.config() ?? EMPTY_INBOX_CONFIG).digest_time,
+              reportTime: digestTime,
             },
             // 决策成效（add-decision-outcomes 第 7 节）：与日报同一个账本、知识库与数据源目录；钟点取日报的摘要时间。
             outcomes: {
               preview: createOutcomePreview({ home: options.home, ledger }),
-              reportTime: () => inboxCadence(inbox?.config() ?? EMPTY_INBOX_CONFIG).digest_time,
+              reportTime: digestTime,
               names: () => sourceNamesOf(options.home),
             },
           }),

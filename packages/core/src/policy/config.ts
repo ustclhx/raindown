@@ -163,14 +163,12 @@ export async function loadPoliciesConfig(home: string): Promise<Result<PolicyCon
               ...parsed.error.issues.filter((issue) => issue.path[0] === 'level'),
               ...effective.error.issues,
             ]
-      // strictObject 的未知键 issue 位于父对象，展开后才能精确报告拼错的字段。
-      const issues = found.flatMap<z.core.$ZodIssue>((issue) =>
-        issue.code === 'unrecognized_keys'
-          ? issue.keys.map((key) => ({ ...issue, path: [...issue.path, key] }))
-          : [issue],
-      )
       errors.push(
-        ...formatZodIssues(issues, raw, { file }).map((issue) => ({
+        ...formatZodIssues(found, raw, {
+          file,
+          schema: policyRuleSchema,
+          eachUnknown: true,
+        }).map((issue) => ({
           ...issue,
           field: issue.field ?? '$',
           rule_index,

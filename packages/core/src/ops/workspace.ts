@@ -8,20 +8,22 @@ import { raindownPaths } from '../home.ts'
 import { RESOURCE_KINDS } from '../kb/schema.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { staleEntryIds } from '../validate.ts'
-import { loadWorkspaces, missingWorkspaceText, type Workspace } from '../workspaces.ts'
+import { loadWorkspaces, type Workspace, workspaceProblemText } from '../workspaces.ts'
 import { WORKSPACE_DESCRIPTION_MAX, WORKSPACE_NAME_MAX } from '../workspaces-write.ts'
 import { transferResource } from '../write/api.ts'
 import { withWriteLock } from '../write/lock.ts'
 import { type BriefSection, fitBrief } from './brief-fit.ts'
-import { defineOperation, requireUser } from './operation.ts'
+import { defineOperation, type OpContext, requireUser } from './operation.ts'
 
 /** 两种公开参数写法统一为完整引用，并通过已定义集合判断合法性。 */
-async function workspaceOf(home: string, value: string): Promise<Result<Workspace>> {
-  const loaded = await loadWorkspaces(home)
+async function workspaceOf(ctx: OpContext, value: string): Promise<Result<Workspace>> {
+  const loaded = await loadWorkspaces(ctx.home)
   if (!loaded.ok) return loaded
   const ref = value.startsWith('ws/') ? value : `ws/${value}`
   const ws = loaded.data.workspaces.find((w) => w.ref === ref)
-  return ws ? ok(ws) : fail('failure', 'unknown_workspace', missingWorkspaceText(ref))
+  if (ws) return ok(ws)
+  const text = workspaceProblemText(ctx.home, ref, requireUser(ctx).ok)
+  return fail('failure', 'unknown_workspace', text)
 }
 
 /** 内部知识里某一种、属于这个项目的条目（独立的可信枚举，不碰外部调研，D7）。 */
@@ -128,7 +130,7 @@ export const wsResourcesOp = defineOperation({
   input: z.object({ workspace: z.string(), type: z.enum(RESOURCE_KINDS).optional() }),
   positional: ['workspace'],
   run: async (input: { workspace: string; type?: string | undefined }, ctx) => {
-    const ws = await workspaceOf(ctx.home, input.workspace)
+    const ws = await workspaceOf(ctx, input.workspace)
     if (!ws.ok) return ws
     const read = await scanHomeBrain(ctx.home)
     if (!read.ok) return read
@@ -159,7 +161,7 @@ export const resourceTransferOp = defineOperation({
   run: async (input: { resource: string; workspace: string }, ctx) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied
-    const ws = await workspaceOf(ctx.home, input.workspace)
+    const ws = await workspaceOf(ctx, input.workspace)
     if (!ws.ok) return ws
     if (ws.data.kind === 'function')
       return fail('failure', 'function_owner', '职能 workspace 不能拥有资源')
@@ -257,7 +259,7 @@ export const wsBriefOp = defineOperation({
     if (!Number.isInteger(budget) || budget < 64 || !Number.isInteger(limit) || limit < 0) {
       return fail('usage', 'invalid_arguments', 'budget 必须是至少 64 的整数，limit 必须是非负整数')
     }
-    const ws = await workspaceOf(ctx.home, input.workspace)
+    const ws = await workspaceOf(ctx, input.workspace)
     if (!ws.ok) return ws
     const ref = ws.data.ref
     return withWriteLock(ctx.home, async () => {

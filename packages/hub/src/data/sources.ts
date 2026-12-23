@@ -6,7 +6,6 @@ import {
   fail,
   type HubTokenView,
   listSources,
-  missingWorkspaceText,
   ok,
   type PermitRole,
   type Principal,
@@ -30,6 +29,7 @@ import {
   sourceQueryAccess,
   sourceStatus,
   sourceUsers,
+  unusableWorkspaceText,
   workspaceRefs,
 } from '@raindown/core'
 import { type SampleAccess, sampleAccessFrom } from '../ledger/observation-brief.ts'
@@ -199,7 +199,7 @@ export function createSourceService(deps: SourceServiceDeps): SourceService {
     async list(reader, workspace) {
       if (reader.kind === 'user' && workspace !== undefined) {
         if (!(await workspaceRefs(home)).includes(workspace)) {
-          return fail('failure', 'unknown_workspace', missingWorkspaceText(workspace))
+          return fail('failure', 'unknown_workspace', unusableWorkspaceText(home, [workspace]))
         }
       }
       const { entries } = await listSources(home)

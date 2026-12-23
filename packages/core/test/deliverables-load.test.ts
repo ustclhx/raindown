@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { deliverableSpec } from '../src/deliverables/schema.ts'
 import {
   CHECKERS,
   type CheckerRegistry,
@@ -141,7 +142,10 @@ describe('loadDeliverable', () => {
 
   test('未知键逐个列出路径', () => {
     write('bad.yaml', `${GENERAL_YAML}run: rm -rf /\n`)
-    expect(problemsOf('bad')).toContainEqual({ path: 'run', message: '不认识的键' })
+    expect(problemsOf('bad')).toContainEqual({
+      path: 'run',
+      message: `不认识的设置项，请删掉或改对名字；这里能写的设置项：${Object.keys(deliverableSpec.shape).join('、')}`,
+    })
   })
 
   test('引用未登记的检查器', () => {
@@ -187,7 +191,12 @@ describe('loadDeliverable', () => {
         spec({ checks: [{ checker: 'human_confirm', params: { prompt: 'x', cmd: 'ls' } }] }),
       ),
     )
-    expect(problemsOf('bad')).toEqual([{ path: 'checks.0.params.cmd', message: '不认识的键' }])
+    expect(problemsOf('bad')).toEqual([
+      {
+        path: 'checks.0.params.cmd',
+        message: '不认识的设置项，请删掉或改对名字；这里能写的设置项：prompt',
+      },
+    ])
   })
 
   test('必填字段引用不存在的字段', () => {

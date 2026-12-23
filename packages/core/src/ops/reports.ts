@@ -32,9 +32,9 @@ export const reportShowOp = defineOperation({
       input.today ? { today: 'true' } : input.date === undefined ? {} : { date: input.date },
     )
   },
-  human: ({ report, stored }: z.infer<typeof reportsDailyData>) => {
+  human: ({ report, stored, digest_time }: z.infer<typeof reportsDailyData>) => {
     if (report === null) {
-      return '这一天还没有日报。日报每天在摘要时间（默认 08:30）算前一天的；想看今天到现在，用 raindown report show --today。'
+      return `这一天还没有日报。日报每天 ${digest_time} 算前一天的；想看今天到现在，用 raindown report show --today。`
     }
     const head = stored
       ? `日报 ${report.date}`

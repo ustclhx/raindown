@@ -95,30 +95,17 @@ describe('raindown doctor', () => {
     ).toMatchObject({ ok: false, message: expect.stringContaining('executor') })
   })
 
-  test('角色 creatable_by 缺省或为空：中性 info 提示；非空列表不提示', async () => {
-    const home = tempHome('raindown-doctor-roles-')
+  test('刚装好的目录：没用到的能力不写成出错，整份报告没有“修复”“不通过”“缺省或为空”', async () => {
+    const home = tempHome('raindown-doctor-fresh-')
     await initRaindownHome(home)
-    writeText(
-      join(home, 'config/roles/empty.yaml'),
-      'name: empty\nexecutor: fake\nprompt: 测试\ncreatable_by: []\n',
-    )
     const report = reportOf(await runDoctor(home, 'RAINDOWN_HOME'))
-    const hints = report.checks.filter((c) => c.id.endsWith('.creatable_by'))
-    // 缺省与显式空数组的行为一致。
-    // dev、pr-reviewer 模板就是空数组，只有 user 能建。
-    expect(hints.map((c) => c.id).sort()).toEqual(
-      ['dev', 'empty', 'pr-reviewer'].map((n) => `role.${n}.creatable_by`),
-    )
-    expect(hints.filter((c) => c.id.startsWith('role.empty.'))).toEqual([
-      expect.objectContaining({
-        id: 'role.empty.creatable_by',
-        severity: 'info',
-        message: expect.stringContaining('仅 user 可创建'),
-      }),
+    expect(report.ok).toBe(true)
+    const text = formatDoctorReport(report)
+    for (const word of ['修复', '不通过', '缺省或为空', '[fail]', '[warn]'])
+      expect(text).not.toContain(word)
+    expect(report.checks.filter((c) => c.id.startsWith('isolation.'))).toEqual([
+      expect.objectContaining({ id: 'isolation.unused', severity: 'info' }),
     ])
-    expect(formatDoctorReport(report)).toContain(
-      '[info] config/roles/empty.yaml：creatable_by 缺省或为空，仅 user 可创建',
-    )
   })
 
   test('无法确定沙箱设置的角色给出 info 提示（凭证隔离按 none）；默认模板不提示', async () => {
@@ -333,6 +320,46 @@ describe('raindown doctor', () => {
     )
   })
 
+  test.skipIf(!findExecutable('gitleaks'))(
+    '.gitleaks.toml 写坏：报出是哪个仓库、新内容存不进去，不带文件内容；扫到的东西不算失败',
+    async () => {
+      const home = tempHome('raindown-doctor-')
+      await initRaindownHome(home)
+      writeText(join(home, 'config/.gitleaks.toml'), 'hello-value: [\n')
+      const token = ['AKIA', 'Z7VRSQ5TJN2XMPL4'].join('')
+      appendFileSync(join(home, 'raw/.gitleaks.toml'), `# aws = "${token}"\n`)
+      const report = reportOf(await runDoctor(home, 'RAINDOWN_HOME'))
+      expect(failed(report)).toEqual(['gitleaks-config.config'])
+      const check = report.checks.find((c) => c.id === 'gitleaks-config.config')
+      expect(check?.message).toBe(
+        'config/.gitleaks.toml 写坏了，提交前的密钥检查跑不起来：改好之前，新的设置都存不进 config/',
+      )
+      expect(check?.hint).toContain('raindown init')
+      expect(formatDoctorReport(report)).not.toContain('hello-value')
+    },
+  )
+
+  test('密钥库与加密规则写坏：报文件、位置和后果，不解密、不回显内容；没用密钥的不提', async () => {
+    const home = tempHome('raindown-doctor-')
+    await initRaindownHome(home)
+    const sopsChecks = async (secrets: string, rules: string) => {
+      writeText(join(home, 'config/secrets.sops.yaml'), secrets)
+      writeText(join(home, 'config/.sops.yaml'), rules)
+      const report = reportOf(await runDoctor(home, 'RAINDOWN_HOME'))
+      expect(formatDoctorReport(report)).not.toContain('hello-value')
+      return report.checks.filter((c) => c.id.startsWith('config.'))
+    }
+    expect(await sopsChecks('a: ENC[x]\nsops: {}\n', 'creation_rules: []\n')).toEqual([])
+    const bad = await sopsChecks('ok: 1\nhello-value: [\n', 'hello-value\n')
+    expect(bad.map((c) => [c.id, c.severity])).toEqual([
+      ['config.secrets.sops.yaml', 'error'],
+      ['config.sops.yaml', 'error'],
+    ])
+    expect(bad[0]?.message).toMatch(/^密钥库 config\/secrets\.sops\.yaml 写坏了（第 \d 行附近）/)
+    expect(bad[1]?.message).toContain('存着的密钥读不出来，也存不进新的')
+    for (const c of bad) expect(c.hint).toContain('改好之前密钥用不了')
+  })
+
   test('缺少 brain 固定文件与 .gitleaks.toml 时失败', async () => {
     const home = tempHome('raindown-doctor-')
     await initRaindownHome(home)
@@ -442,7 +469,7 @@ describe('交付约定与账本体检', () => {
     expect(bad).toMatchObject({ ok: false, severity: 'error' })
     const text = formatDoctorReport(report)
     expect(text).toContain('wrong.yaml')
-    expect(text).toContain('checks.1.params.prompt')
+    expect(text).toContain('checks 第 2 项的 params.prompt：')
     expect(text).toContain('类型不对')
     expect(text).toContain('general.yaml：合法')
   })
@@ -631,7 +658,7 @@ describe('配置文件写错时报出文件、字段和怎么改（remove-superv
       'inbox.yaml',
       'levels:\n  - source: supervisor\n    level: digest\n',
       'config.inbox.yaml',
-      ['levels.0.source'],
+      ['第 1 条分级规则：字段 source：'],
     ],
     ['channels.yaml', 'telegram: {\n', 'config.channels.yaml', ['第 2 行', '括号']],
     ['channels.yaml', 'telegram: {}\ntelegram: {}\n', 'config.channels.yaml', ['重复']],
@@ -690,10 +717,12 @@ describe('配置文件写错时报出文件、字段和怎么改（remove-superv
   test('hub.yaml 或 node.yaml 写错时，不再建议启动中枢与节点后重新运行', async () => {
     const isolationNodes = async () => fail('retryable', 'hub_unavailable', '连不上中枢')
     const suggests = (r: DoctorReport) => r.checks.some((c) => c.id === 'isolation.probe' && !c.ok)
-    expect(suggests(await report({}, { isolationNodes }))).toBe(true)
+    // 自己加了执行配置，隔离自检才和使用者有关。
+    const used = { 'config/roles/mine.yaml': 'name: mine\nexecutor: codex-exec\nprompt: 测试\n' }
+    expect(suggests(await report(used, { isolationNodes }))).toBe(true)
     for (const file of ['hub.yaml', 'node.yaml'])
-      expect(suggests(await report({ [`config/${file}`]: 'wrong: 1\n' }, { isolationNodes }))).toBe(
-        false,
-      )
+      expect(
+        suggests(await report({ ...used, [`config/${file}`]: 'wrong: 1\n' }, { isolationNodes })),
+      ).toBe(false)
   })
 })

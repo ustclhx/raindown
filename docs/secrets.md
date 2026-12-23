@@ -18,6 +18,13 @@ CLI 默认身份为 user；`--actor` 或 `RAINDOWN_ACTOR` 声明非 user 时，g
 身份约束沿用本机信任边界：同一系统用户的进程能读私钥，也能清除身份声明并使用 CLI 默认身份。
 它不防御同用户进程；按 token 绑定身份见 `docs/hub-auth.md`。
 
+## 文件写坏了会怎样
+
+`raindown doctor` 会报出是哪个文件，只看能不能读懂，不解密，也不显示内容。
+
+- `config/secrets.sops.yaml` 或 `config/.sops.yaml` 写坏：存着的密钥读不出来，也存不进新的，Telegram 推送和叫醒 bot 时带的鉴权都会受影响。
+- `config/`、`brain/`、`raw/` 里的 `.gitleaks.toml` 写坏：提交前的密钥检查跑不起来，那个文件夹里什么都存不进去，直到改好。已经存着的密钥照常能读。
+
 ## 加解密与提交
 
 已在 macOS 的 sops 3.13.3 上验证以下方式，并在 Linux CI 运行真实测试：

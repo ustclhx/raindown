@@ -22,6 +22,7 @@ import {
   type TaskCost,
   type TaskResult,
   type TaskResume,
+  unusableRoleText,
 } from '@raindown/core'
 import { z } from 'zod'
 import { type NodeClock, systemClock } from './clock.ts'
@@ -182,7 +183,9 @@ export function createCodexExecExecutor(options: CodexExecOptions): ExecutorPlug
       const loaded = await loadRoles(options.home)
       if (!loaded.ok) return loaded
       const role = loaded.data.roles.find((r) => r.name === name)
-      return role ? ok(role) : fail('failure', 'unknown_role', `没有合法执行配置 ${name}`)
+      return role
+        ? ok(role)
+        : fail('failure', 'unknown_role', unusableRoleText(name, loaded.data.errors))
     })
   const credentialIsolation = effectiveCredentialIsolation(
     CODEX_CREDENTIAL_ISOLATION,

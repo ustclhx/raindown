@@ -467,7 +467,7 @@ creatable_by:
   属于可信计算基，只能走节点协议，创建任务一律 403 `scope_denied`。角色凭据不能创建托管任务（403 `forbidden`），
   也不因为执行配置写了 `*` 就能创建。`node:*`、`remote:*` 这类前缀模式只是按身份名匹配的写法。
 - `raindown init` 不覆盖已有文件，**已存在的执行配置文件不会自动获得 `creatable_by`**，升级后这些执行配置只有 user 能创建；
-  `raindown doctor` 对字段缺省或为空数组的执行配置给出“仅 user 可创建”的 info 提示。需要时手动加上，例如 `creatable_by: ["*"]` 或 `["reviewer"]`。
+  这是默认的安全设置，`raindown doctor` 不报提示。需要时手动加上，例如 `creatable_by: ["*"]` 或 `["reviewer"]`。
 - 中枢自己不创建托管任务。角色的自动化规则（含定时）只开交付任务，不经过这项校验，见 [roles.md](roles.md)。
 - 和其他检查一样，这只约束经中枢创建的任务；能读 `state/hub.token` 的本机同用户进程仍可以 user 身份创建任何执行配置（见"信任边界"）。
 

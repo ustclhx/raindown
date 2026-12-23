@@ -21,6 +21,7 @@ import {
   roleCodexNetwork,
   roleSandboxSetting,
   type TaskResult,
+  unusableRoleText,
 } from '@raindown/core'
 import { z } from 'zod'
 import { type NodeClock, sleep, systemClock } from '../clock.ts'
@@ -319,7 +320,7 @@ export function buildCodexCommand(input: {
   if (input.role.effort) argv.push('-c', `model_reasoning_effort=${input.role.effort}`)
   for (const [k, v] of Object.entries(p.config ?? {})) {
     if (input.native && NATIVE_DROPPED_CONFIG_KEYS.includes(k)) continue
-    // native：授权一律交给用户（审查第一轮 M4），忽略角色的 approvals_reviewer（例如 auto_review 会代批越出沙箱的请求）。
+    // native：授权一律交给用户（审查第一轮 M4），忽略角色的 approvals_reviewer（例如 auto_review 会自动批准超出隔离范围的请求）。
     if (input.native && k === 'approvals_reviewer') continue
     argv.push('-c', `${k}=${String(v)}`)
   }
@@ -1602,8 +1603,7 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
         const roles = await loadRoles(options.home)
         if (!roles.ok) return finish(roles)
         const role = roles.data.roles.find((r) => r.name === contract.role)
-        if (!role)
-          return failed('unknown_role', `节点上没有执行配置 ${contract.role}（config/roles/）`)
+        if (!role) return failed('unknown_role', unusableRoleText(contract.role, roles.data.errors))
         const actorEnv = executorRoleEnv(role.name, ctx.env)
         if (!actorEnv.ok) return failed(actorEnv.error.code, actorEnv.error.message)
         const repoR = await resolveTaskRepo(options.home, contract)

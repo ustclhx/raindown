@@ -18,7 +18,7 @@ import { validateKbFile } from '../kb/schema.ts'
 import { roleActor } from '../principals/types.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { localDate } from '../validate.ts'
-import { loadWorkspaces, missingWorkspaceText } from '../workspaces.ts'
+import { loadWorkspaces, missingWorkspaceText, workspaceProblemText } from '../workspaces.ts'
 import { localIsoTime, renderEntry } from './api.ts'
 import { checkRepoReady, commitWrite, type WriteContext } from './commit.ts'
 import { hideWriteDiagnostics } from './diagnostics.ts'
@@ -139,7 +139,10 @@ export async function writeResearch(
   if (researchDirOf(data.workspace) === null) return unknownWorkspace
   const workspaces = await loadWorkspaces(home)
   if (!workspaces.ok) return workspaces
-  if (!workspaces.data.workspaces.some((w) => w.ref === data.workspace)) return unknownWorkspace
+  if (!workspaces.data.workspaces.some((w) => w.ref === data.workspace)) {
+    const text = workspaceProblemText(home, data.workspace, writer.kind === 'user')
+    return fail('failure', 'unknown_workspace', text)
+  }
   if (data.sources.some(hasLogin))
     return fail('failure', 'secret_detected', '出处网址含登录信息，请移除后再写入')
   const notReady = checkRepoReady(home, 'brain')

@@ -57,6 +57,8 @@ export const SOURCE_FILE_MAX_BYTES = 16 * 1024
 export const PROBE_MIN_SAMPLE_DAYS = 2
 
 const codePoints = (text: string) => [...text].length
+const probeInterval = (n: number) => (PROBE_INTERVALS as readonly number[]).includes(n)
+
 const unique = (items: readonly unknown[]) => new Set(items).size === items.length
 
 export const sourceId = z
@@ -84,7 +86,7 @@ export const sourceProbe = z
     every_minutes: z
       .number()
       .int('探测间隔要是整数分钟')
-      .refine((n) => (PROBE_INTERVALS as readonly number[]).includes(n), {
+      .refine(probeInterval, {
         message: `探测间隔只能是 ${PROBE_INTERVALS.join('、')} 分钟之一`,
       })
       .meta({ description: `探测间隔（分钟），只能是 ${PROBE_INTERVALS.join('、')} 之一` }),
@@ -214,6 +216,8 @@ export const sourceFile = z
         message: '探测数据源按探测间隔判断中断，不能再写 expect_every_minutes',
       })
     }
+    // 间隔本身不合法时已经报了，算出来的条数没有意义（0 分钟会算出 Infinity）。
+    if (!probeInterval(s.probe.every_minutes)) return
     const min = probeMinSamples(s.probe.every_minutes)
     if (s.max_samples < min) {
       ctx.addIssue({

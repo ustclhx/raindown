@@ -13,6 +13,7 @@ import { isAlias, LineCounter, parseDocument, visit } from 'yaml'
 import type { z } from 'zod'
 import { raindownPaths } from '../home.ts'
 import { fail, ok, type Result } from '../result.ts'
+import { problemsText, unknownSettingHelp } from '../validation-issue.ts'
 import { CHECKERS, type CheckerRegistry, findChecker } from './checkers.ts'
 import { DELIVERABLE_NAME_RE, deliverableSpec } from './schema.ts'
 import {
@@ -162,17 +163,19 @@ const valueAt = (data: unknown, path: readonly PropertyKey[]): unknown => {
   return cur
 }
 
-/** zod 问题转成约定问题。未知键逐个列出路径；说明不含输入值。 */
+/** zod 问题转成约定问题。未知键逐个列出路径，并写明这一层能写哪些（取自 `schema`）；说明不含输入值。 */
 export function issuesToProblems(
   issues: readonly z.core.$ZodIssue[],
   data: unknown,
+  schema: z.core.$ZodType,
   prefix: string[] = [],
 ): SpecProblem[] {
   const out: SpecProblem[] = []
   for (const issue of issues) {
     const base = [...prefix, ...issue.path.map(String)]
     if (issue.code === 'unrecognized_keys') {
-      for (const key of issue.keys) out.push(problem([...base, key].join('.'), '不认识的键'))
+      const message = `不认识的设置项，${unknownSettingHelp(schema, issue.path, data)}`
+      for (const key of issue.keys) out.push(problem([...base, key].join('.'), message))
     } else {
       out.push(problem(base.join('.'), issueMessage(issue, valueAt(data, issue.path))))
     }
@@ -200,7 +203,7 @@ export function checkDeliverableSpec(
   })
 
   const parsed = deliverableSpec.safeParse(raw)
-  if (!parsed.success) return done(issuesToProblems(parsed.error.issues, raw))
+  if (!parsed.success) return done(issuesToProblems(parsed.error.issues, raw, deliverableSpec))
   const spec = parsed.data
 
   // 检查器名：只认登记表的自有键。
@@ -218,7 +221,11 @@ export function checkDeliverableSpec(
     const params = def.params.safeParse(check.params)
     if (!params.success) {
       paramProblems.push(
-        ...issuesToProblems(params.error.issues, check.params, ['checks', String(i), 'params']),
+        ...issuesToProblems(params.error.issues, check.params, def.params, [
+          'checks',
+          String(i),
+          'params',
+        ]),
       )
       return { def, check }
     }
@@ -354,9 +361,7 @@ const invalidDeliverable = (
   fail(
     'failure',
     'invalid_deliverable',
-    `交付约定 ${hideSecrets(name, options.registeredSecrets)} 不合法：${problems
-      .map((p) => (p.path ? `${p.path}：${p.message}` : p.message))
-      .join('；')}`,
+    `交付约定 ${hideSecrets(name, options.registeredSecrets)} 不合法：${problemsText(problems)}`,
     { problems },
   )
 

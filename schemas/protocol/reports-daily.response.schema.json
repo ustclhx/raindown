@@ -743,11 +743,16 @@
         "stored": {
           "type": "boolean",
           "description": "是否已入账（today 现算的为 false）"
+        },
+        "digest_time": {
+          "type": "string",
+          "description": "现在设的每天算日报的时间（HH:MM）"
         }
       },
       "required": [
         "report",
-        "stored"
+        "stored",
+        "digest_time"
       ],
       "additionalProperties": false,
       "title": "GET /v1/reports/daily"

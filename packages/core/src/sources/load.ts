@@ -9,8 +9,14 @@ import {
 } from '../deliverables/load.ts'
 import type { SpecProblem } from '../deliverables/types.ts'
 import { redactSecrets } from '../ledger/redact.ts'
-import { workspaceRefs } from '../principals/load.ts'
+import {
+  type InvalidFile,
+  invalidOf,
+  unusableWorkspace,
+  workspaceRefs,
+} from '../principals/load.ts'
 import { fail, ok, type Result } from '../result.ts'
+import { problemsText } from '../validation-issue.ts'
 import {
   type DataSource,
   dataSourceOf,
@@ -54,26 +60,20 @@ export function sourceIdProblems(id: string): SourceProblem[] {
 export function checkSourceFile(
   raw: unknown,
   workspaces: readonly string[],
-): { ok: true; file: SourceFile } | { ok: false; problems: SourceProblem[] } {
+  home: string,
+): { ok: true; file: SourceFile } | ({ ok: false } & InvalidFile) {
   const parsed = sourceFile.safeParse(raw)
-  if (!parsed.success) return { ok: false, problems: issuesToProblems(parsed.error.issues, raw) }
+  if (!parsed.success)
+    return { ok: false, problems: issuesToProblems(parsed.error.issues, raw, sourceFile) }
   if (!workspaces.includes(parsed.data.workspace)) {
-    return {
-      ok: false,
-      problems: [
-        problem(
-          'workspace',
-          `项目 ${parsed.data.workspace} 不存在，请改成已有的项目，或先用 raindown ws create 新建`,
-        ),
-      ],
-    }
+    return { ok: false, ...unusableWorkspace(home, 'workspace', parsed.data.workspace) }
   }
   return { ok: true, file: parsed.data }
 }
 
 export type SourceRead =
   | { state: 'absent' }
-  | { state: 'invalid'; problems: SourceProblem[] }
+  | ({ state: 'invalid' } & InvalidFile)
   | { state: 'ok'; source: DataSource }
 
 /** 读一份数据源文件。`workspaces` 缺省时现读当前登记的项目。 */
@@ -108,13 +108,10 @@ export function readSourceSync(
   }
   const yaml = parseYaml(file.text, '数据源文件')
   if (!yaml.ok) return { state: 'invalid', problems: yaml.problems }
-  const checked = checkSourceFile(yaml.value, workspaces)
-  if (!checked.ok) return { state: 'invalid', problems: checked.problems }
+  const checked = checkSourceFile(yaml.value, workspaces, home)
+  if (!checked.ok) return { state: 'invalid', ...invalidOf(checked) }
   return { state: 'ok', source: dataSourceOf(id, checked.file) }
 }
-
-const describe = (problems: readonly SourceProblem[]) =>
-  problems.map((p) => (p.path ? `${p.path}：${p.message}` : p.message)).join('；')
 
 /**
  * 读取并校验一个数据源。不存在（含标识不合法、目录不安全）返回 `not_found`；
@@ -130,14 +127,14 @@ export async function loadSource(home: string, id: string): Promise<Result<DataS
   return fail(
     'failure',
     'invalid_data_source',
-    `数据源文件 ${sourceFilePath(id)} 有问题：${describe(read.problems)}`,
+    `数据源文件 ${sourceFilePath(id)} 有问题：${problemsText(read.problems)}`,
     { file: sourceFilePath(id), problems: read.problems },
   )
 }
 
 export type SourceListEntry =
   | { file: string; id: string; ok: true; source: DataSource }
-  | { file: string; id: string | null; ok: false; problems: SourceProblem[] }
+  | ({ file: string; id: string | null; ok: false } & InvalidFile)
 
 /** 列出 `config/sources/` 下每个 `.yaml` 文件是否合法（按文件名排序）。 */
 export async function listSources(
@@ -167,10 +164,9 @@ export async function listSources(
         file,
         id,
         ok: false,
-        problems:
-          read.state === 'invalid'
-            ? read.problems
-            : [problem('', '不是普通文件（链接、目录都不读取），已忽略')],
+        ...(read.state === 'invalid'
+          ? invalidOf(read)
+          : { problems: [problem('', '不是普通文件（链接、目录都不读取），已忽略')] }),
       })
   }
   return { dir, entries }

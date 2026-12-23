@@ -130,21 +130,6 @@ export const nodeConfigSchema = z
   .meta({ title: 'Raindown node config', description: 'config/node.yaml' })
 export type NodeConfig = z.infer<typeof nodeConfigSchema>
 
-/** 去掉默认值、可缺省这些外壳，取到里面的对象结构；不是对象时没有。 */
-function objectShape(schema: z.core.$ZodType): Readonly<Record<string, z.core.$ZodType>> | null {
-  let cur = schema
-  while (cur instanceof z.ZodDefault || cur instanceof z.ZodOptional) cur = cur.def.innerType
-  return cur instanceof z.ZodObject ? cur.shape : null
-}
-
-/** `path` 这一层能写的设置项（带上层名字，例如 `isolation.enforce`），从结构定义里取。 */
-function settingsAt(schema: z.core.$ZodType, path: readonly PropertyKey[]): string[] {
-  let shape = objectShape(schema)
-  for (const key of path)
-    shape = shape?.[String(key)] ? objectShape(shape[String(key)] as z.core.$ZodType) : null
-  return Object.keys(shape ?? {}).map((key) => [...path.map(String), key].join('.'))
-}
-
 /** 读取并校验一份可选的 YAML 配置：文件不存在或为空时取全部默认值。 */
 async function loadYamlConfig<S extends z.ZodType>(
   home: string,
@@ -173,12 +158,7 @@ async function loadYamlConfig<S extends z.ZodType>(
   }
   const parsed = schema.safeParse(data)
   if (parsed.success) return ok(parsed.data as z.infer<S>)
-  const issues = parsed.error.issues.flatMap((issue) => {
-    const formatted = formatZodIssues([issue], data, { file })
-    if (issue.code !== 'unrecognized_keys') return formatted
-    const known = settingsAt(schema, issue.path).join('、')
-    return formatted.map((i) => ({ ...i, message: `${i.message}；这里能写的设置项：${known}` }))
-  })
+  const issues = formatZodIssues(parsed.error.issues, data, { file, schema })
   const detail = issues.map(issueText).join('；')
   return fail('failure', 'invalid_config', `${file} 配置不合法：${detail}`, issues)
 }

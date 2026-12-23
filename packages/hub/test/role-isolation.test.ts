@@ -629,7 +629,7 @@ describe('审查修复（第二轮）', () => {
     const id = await c.create()
     expect(await c.acquire('n-iso')).toBeNull()
     expect(c.ledger.getTask(id)?.blocked?.message).toContain(
-      'config/roles/developer.yaml：isolation',
+      'config/roles/developer.yaml：字段 isolation：',
     )
   })
 

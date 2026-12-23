@@ -74,7 +74,10 @@ export function parseChannelsConfig(input: unknown): Result<ChannelsConfig> {
   if (input === null || input === undefined) return ok({})
   const parsed = channelsConfigSchema.safeParse(input)
   if (!parsed.success) {
-    const detail = formatZodIssues(parsed.error.issues, input, { file: FILE })
+    const detail = formatZodIssues(parsed.error.issues, input, {
+      file: FILE,
+      schema: channelsConfigSchema,
+    })
       .map(issueText)
       .join('；')
     return fail('failure', 'invalid_config', `${FILE} 不合法：${detail}`)

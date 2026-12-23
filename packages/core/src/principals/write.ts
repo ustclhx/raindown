@@ -9,7 +9,8 @@ import { git, gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
 import { redactSecrets } from '../ledger/redact.ts'
 import { fail, ok, type Result } from '../result.ts'
-import { missingWorkspaceText } from '../workspaces.ts'
+import { problemsText } from '../validation-issue.ts'
+import { unusableWorkspaceText } from '../workspaces.ts'
 import { withWriteLock } from '../write/lock.ts'
 import { principalFile } from './file.ts'
 import {
@@ -91,12 +92,9 @@ const REDACTED_NAME_MESSAGE =
   '显示名中疑似密钥的部分已被遮蔽，处理后须为 1–40 个字。请换一个不含密钥的名字。'
 
 const invalid = (id: string, problems: PrincipalProblem[]): Result<never> =>
-  fail(
-    'failure',
-    'invalid_role',
-    `角色 ${redactSecrets(id)} 写得不对：${problems.map((p) => (p.path ? `${p.path}：${p.message}` : p.message)).join('；')}`,
-    { problems },
-  )
+  fail('failure', 'invalid_role', `角色 ${redactSecrets(id)} 写得不对：${problemsText(problems)}`, {
+    problems,
+  })
 
 const kindImmutable = (id: string, fixed: PrincipalKind): Result<never> =>
   fail(
@@ -206,7 +204,7 @@ async function prepare(
   const parsed = principalFile.safeParse(raw)
   if (!parsed.success) {
     // 格式问题按字段逐条报告；项目是否存在另按 unknown_workspace 报。
-    const checked = checkPrincipalFile(raw, [])
+    const checked = checkPrincipalFile(raw, [], home)
     const problems = checked.ok ? [] : checked.problems
     return invalid(
       id,
@@ -229,7 +227,7 @@ async function prepare(
   const refs = await workspaceRefs(home)
   const missing = parsed.data.workspaces.filter((ref) => !refs.includes(ref))
   if (missing.length > 0) {
-    return fail('failure', 'unknown_workspace', missingWorkspaceText(missing.join('、')), {
+    return fail('failure', 'unknown_workspace', unusableWorkspaceText(home, missing), {
       workspaces: missing,
     })
   }

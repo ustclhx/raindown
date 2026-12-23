@@ -8,7 +8,7 @@ import type { DailyReports } from './daily.ts'
  * （其他身份在 `endpointGuard` 就被拒）。不带参数给最近一天；`date` 给那一天已入账的；`today=true` 现算
  * 今天到此刻，不入账。日报只有计数、编号、时间段和对象摘要，没有外部原文。
  */
-export function createReportRoutes(reports: DailyReports): Hono {
+export function createReportRoutes(reports: DailyReports, digestTime: () => string): Hono {
   const app = new Hono()
   app.get(ENDPOINTS['reports-daily'].path, endpointGuard('reports-daily'), async (c) => {
     const q = reportsDailyRequest.safeParse(c.req.query())
@@ -24,9 +24,17 @@ export function createReportRoutes(reports: DailyReports): Hono {
       )
     }
     if (q.data.today)
-      return respond(c, ok({ report: await reports.today(), stored: false }), reportsDailyData)
+      return respond(
+        c,
+        ok({ report: await reports.today(), stored: false, digest_time: digestTime() }),
+        reportsDailyData,
+      )
     const report = q.data.date === undefined ? reports.latest() : reports.stored(q.data.date)
-    return respond(c, ok({ report, stored: report !== null }), reportsDailyData)
+    return respond(
+      c,
+      ok({ report, stored: report !== null, digest_time: digestTime() }),
+      reportsDailyData,
+    )
   })
   return app
 }

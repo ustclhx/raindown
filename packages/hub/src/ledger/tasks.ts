@@ -36,6 +36,7 @@ import {
   loadRoles,
   loadWorkspaces,
   type ManagedContract,
+  missingWorkspaceText,
   normalizePrUrl,
   ok,
   type PolicyConfig,
@@ -70,6 +71,7 @@ import {
   type UnsubscribeTaskData,
   USER_ACTOR,
   unsubscribeTaskRequest,
+  unusableWorkspaceText,
   type VerifyStep,
   type VerifyVerdict,
   type Workspace,
@@ -200,6 +202,8 @@ export interface TaskServiceOptions {
   /** 任务说明"观察"一节读采样与判查询权（数据区接好后由中枢传入；没有时观察一节不列采样）。 */
   samples?: SampleAccess
   workspaceExists: WorkspaceCheck
+  /** 数据目录：项目建不了任务时，给本人说清是没有这个项目还是它的设置文件写坏了。 */
+  home?: string
   /** 非 user 身份创建任务时用来校验角色存在与 `creatable_by`；中枢里用 `roleLookupFromHome`。 */
   roles: RoleLookup
   /** 创建与手动重试时固化策略版本；生产环境注入共享策略加载器。 */
@@ -374,7 +378,9 @@ export function roleExperienceOf(
 
 /** zod issues → 逐字段错误（field、code=missing_field|invalid_field、message）。 */
 export function fieldIssues(issues: Parameters<typeof formatZodIssues>[0], data: unknown) {
-  return formatZodIssues(issues, data, { file: '' }).map(({ file: _file, ...rest }) => rest)
+  return formatZodIssues(issues, data, { file: '', schema: null }).map(
+    ({ file: _file, ...rest }) => rest,
+  )
 }
 
 const invalidArguments = (
@@ -728,10 +734,14 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         }
       }
       const unknownWorkspace = () =>
-        fail('failure', 'unknown_workspace', `workspace ${contract.workspace} 未定义`, {
-          field: 'workspace',
-          workspace: contract.workspace,
-        })
+        fail(
+          'failure',
+          'unknown_workspace',
+          isUser && o.home !== undefined
+            ? unusableWorkspaceText(o.home, [contract.workspace])
+            : missingWorkspaceText(contract.workspace),
+          { field: 'workspace', workspace: contract.workspace },
+        )
 
       // D5 第 5 步：非 user 身份建任务时，每条验收命令在创建时经策略判定，只有 auto / auto-report 放行。
       const verify = contract.verify ?? []

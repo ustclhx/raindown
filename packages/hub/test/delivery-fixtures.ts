@@ -206,7 +206,7 @@ export async function deliveryEnv(
       ...(probes ? [{ path: '/', app: createProbeRoutes(probes) }] : []),
       { path: '/', app: createWorkerReportRoutes({ ledger: store, delivery }) },
       { path: '/', app: createInboxRoutes(inboxDeps) },
-      { path: '/', app: createReportRoutes(reports) },
+      { path: '/', app: createReportRoutes(reports, () => '08:30') },
       // 建议（add-observations-and-triage 第 6 节）：批准走同一个交付服务；网页建议页用同一个服务。
       { path: '/', app: createSuggestionRoutes(suggestions) },
     ],

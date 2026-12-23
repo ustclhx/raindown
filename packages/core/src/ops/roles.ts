@@ -38,6 +38,7 @@ import {
 import { WAKE_TEST_CLI_TIMEOUT_MS, type WakeEditInput } from '../principals/wake.ts'
 import type { WakeRecentRecord } from '../principals/wake-result.ts'
 import { fail, ok } from '../result.ts'
+import { problemsText } from '../validation-issue.ts'
 import { roleSessionToolNames } from './binding.ts'
 import { defineOperation, type OpContext, requireUser } from './operation.ts'
 
@@ -137,7 +138,7 @@ const recentWakeLine = (r: WakeRecentRecord) =>
 const summaryLine = (r: RoleSummaryView) =>
   r.role
     ? `${r.id}  ${r.role.name}  ${kindLabel(r.role.kind)}  项目 ${r.role.workspaces.join('、')}  有效凭据 ${r.active_credentials}${r.last_used_at ? `  最近使用 ${r.last_used_at}` : ''}`
-    : `${r.id}  文件有问题：${r.problems.map((p) => (p.path ? `${p.path} ${p.message}` : p.message)).join('；')}`
+    : `${r.id}  文件有问题：${problemsText(r.problems)}`
 
 const credentialLine = (c: RoleCredentialView) =>
   [
@@ -732,7 +733,7 @@ export const roleConfigOp = defineOperation({
       return fail(
         'failure',
         'invalid_role',
-        `角色 ${input.id} 的文件有问题，先改好再生成配置：${shown.data.role.problems.map((p) => (p.path ? `${p.path} ${p.message}` : p.message)).join('；')}`,
+        `角色 ${input.id} 的文件有问题，先改好再生成配置：${problemsText(shown.data.role.problems)}`,
       )
     }
     const common = {

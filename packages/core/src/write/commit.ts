@@ -27,7 +27,12 @@ import {
 import { fail, ok, type Result } from '../result.ts'
 import type { DataSource } from '../sources/schema.ts'
 import { localDate } from '../validate.ts'
-import { loadWorkspaces, missingWorkspaceText, type Workspace } from '../workspaces.ts'
+import {
+  loadWorkspaces,
+  missingWorkspaceText,
+  unusableWorkspaceText,
+  type Workspace,
+} from '../workspaces.ts'
 import { acquireWriteLock, type WriteLock } from './lock.ts'
 import { OWNER_CHANGE } from './owner-change-capability.ts'
 import {
@@ -226,6 +231,8 @@ export interface EntryCheckContext {
    * 不提供就不查（角色提差异时不能从说明里打听数据源，add-decision-outcomes D1）。
    */
   measureSource?: (id: string) => Promise<DataSource | null>
+  /** 项目用不了时的说明；只有本人的路径提供，能说清是没有这个项目还是它的设置文件写坏了。 */
+  workspaceText?: (ref: string) => string
 }
 
 /**
@@ -276,7 +283,8 @@ async function validateEntries(entries: Planned[], ctx: EntryCheckContext): Prom
     const ws = workspaceOf(path, header)
     if (typeof ws === 'string') {
       const defined = ctx.workspaces.get(ws)
-      if (!defined) at(path, 'workspace', 'unknown_workspace', missingWorkspaceText(ws))
+      if (!defined)
+        at(path, 'workspace', 'unknown_workspace', (ctx.workspaceText ?? missingWorkspaceText)(ws))
       else if (header.type === 'resource' && defined.kind === 'function') {
         at(path, 'workspace', 'function_owner', '职能项目不能拥有资源，请换一个项目')
       }
@@ -574,6 +582,7 @@ async function commitLocked(
       const issues = await validateEntries(entries, {
         workspaces,
         measureSource: measureSourceReader(home, workspaces),
+        workspaceText: (ref) => unusableWorkspaceText(home, [ref]),
         ownerChange: ctx[OWNER_CHANGE] === true,
         head: async (path) => {
           if (head === null) return null

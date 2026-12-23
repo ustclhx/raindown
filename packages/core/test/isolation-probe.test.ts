@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import {
   buildProbePlan,
   computeIsolationSpec,
+  fail,
   formatDoctorReport,
   type IsolationProbeReport,
   type IsolationProbeRun,
@@ -342,15 +343,41 @@ describe('doctor 显示隔离自检（worker-credential-isolation 3.2）', () =>
     expect(c?.message).toContain('未验证 debug.process')
   })
 
-  test('没有在用的执行配置用到这个执行器：失败只作提示，不列明细', async () => {
-    const checks = await isolationProbeChecks(
-      async () => ok({ nodes: [nodeView(probe(run({ failing: true })))] }),
-      Date.parse('2026-11-09T02:00:00.000Z'),
-      () => false,
+  test('没有执行配置需要隔离：合成一行说明，不出现“不通过”，也不带提示；中枢没运行时一样', async () => {
+    const failing = async () => ok({ nodes: [nodeView(probe(run({ failing: true })))] })
+    const down = async () => fail('retryable', 'hub_unavailable', '连不上')
+    for (const load of [failing, down]) {
+      const checks = await isolationProbeChecks(load, Date.now(), new Set())
+      expect(checks).toEqual([
+        {
+          id: 'isolation.unused',
+          ok: false,
+          severity: 'info',
+          message: '隔离自检：只有托管任务才用到，现在没有在用的执行配置需要它，不用管',
+        },
+      ])
+    }
+    // 在用的执行器节点没有报（例如 fake 不需要隔离）：没有逐项可列，同样只有这一行，不写"另有"。
+    expect(await isolationProbeChecks(failing, Date.now(), new Set(['none']))).toEqual(
+      await isolationProbeChecks(failing, Date.now(), new Set()),
     )
-    const c = checks.find((x) => x.id === 'isolation.n-1.codex-exec.danger-full-access')
-    expect(c).toMatchObject({ ok: false, severity: 'info' })
-    expect(c?.message.split('\n')).toHaveLength(1)
+    // 凭据不对多半是数据目录不对，和用没用到隔离无关。
+    const denied = async () => fail('failure', 'unauthorized', '未授权')
+    expect((await isolationProbeChecks(denied, Date.now(), new Set()))[0]?.id).toBe(
+      'isolation.probe',
+    )
+  })
+
+  test('只有一部分需要：需要的照旧逐条报不通过，其余合成一行', async () => {
+    const at = Date.parse('2026-11-09T02:00:00.000Z')
+    const load = async () => ok({ nodes: [nodeView(probe(run({ failing: true })))] })
+    const checks = await isolationProbeChecks(load, at, new Set(['codex-exec']))
+    expect(
+      checks.find((x) => x.id === 'isolation.n-1.codex-exec.danger-full-access'),
+    ).toMatchObject({ ok: false, severity: 'warning' })
+    expect(checks.some((c) => c.id === 'isolation.n-1.fake')).toBe(false)
+    expect(checks.at(-1)).toMatchObject({ id: 'isolation.unused', severity: 'info' })
+    expect(checks.at(-1)?.message).toContain('现在没有在用的执行配置需要')
   })
 
   test('部分失败：warning（不影响退出码），列出失败项名与路径，不含内容', async () => {

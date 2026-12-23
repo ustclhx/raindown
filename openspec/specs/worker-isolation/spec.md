@@ -63,7 +63,7 @@ worker 进程及其所有子进程 MUST NOT 能读取或修改受保护资源。
 - **THEN** 任务不启动 harness，卡住原因写明隔离不可用及自检失败项
 
 ### Requirement: 隔离自检
-节点 SHALL 在启动时与定期运行隔离探针：在与 worker 相同的隔离下尝试读取 user 令牌、账本数据库、其他任务的令牌与密钥私钥，并尝试写入配置目录，全部失败才算自检通过；同时确认允许资源可用。`raindown doctor` 与 `raindown hub status` MUST 显示每个执行器的隔离状态与失败项。
+节点 SHALL 在启动时与定期运行隔离探针：在与 worker 相同的隔离下尝试读取 user 令牌、账本数据库、其他任务的令牌与密钥私钥，并尝试写入配置目录，全部失败才算自检通过；同时确认允许资源可用。`raindown hub status` MUST 显示每个执行器的隔离状态与失败项；`raindown doctor` MUST 逐项显示在用的执行配置需要的那些，用不到的合成一行说明（见 raindown-home 的“状态检查”）。
 
 #### Scenario: 隔离被破坏
 - **WHEN** 系统更新导致隔离配置不再生效，探针读到了 user 令牌
