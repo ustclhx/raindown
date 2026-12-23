@@ -1037,7 +1037,7 @@ describe('HubClient 协议边界', () => {
     expect(absent.includes('当前用的是内存里的值')).toBe(false)
     expect(
       render({ wake_secrets: { library: 'initialized', last_load: 'ok', missing: [] } }),
-    ).toContain('（无缺失）')
+    ).toContain('引用的位置都有值，能否发送请试一次叫醒')
     // 非本人的响应没有这一项：不显示这一行。
     expect(render({}).includes('叫醒用的密钥')).toBe(false)
   })

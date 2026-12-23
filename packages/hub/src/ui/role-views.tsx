@@ -22,6 +22,7 @@ import {
   type ShowRoleTrialData,
   type TrialCapability,
   type TrialWakeView,
+  WAKE_SECRETS_OK_TEXT,
   type WakeRecentRecord,
   wakeResultPhrase,
   wakeSecretPath,
@@ -636,6 +637,8 @@ export interface WakeModel {
   /** 现在的叫醒设置（只读展示）；自己来为 null。 */
   current: RoleWakeView | null
   secrets: WakeSecretState[]
+  /** 引用了密钥库、每个位置都有值，且上次读取没出错。 */
+  secretsOk: boolean
   /** 最近的叫醒记录（按时间先后，最多 20 条）。 */
   recent: WakeRecentRecord[]
   form: WakeFormValues
@@ -1293,7 +1296,8 @@ const WakeForm: FC<{ form: WakeFormValues; problems: string[]; selfNow: boolean 
         <p class="help">
           有的平台给 bot 一条专用网址，谁拿到都能叫醒它。这种网址不要直接填：先在终端运行{' '}
           <code>raindown secrets set bots/demo</code>（名字换成你的）粘贴保存，这里填{' '}
-          <code>secret://bots/demo</code>，下面的密钥不用选。
+          <code>secret://bots/demo</code>，下面的密钥不用选。第一次用密钥库，要先运行{' '}
+          <code>raindown secrets init</code>，并把生成的私钥离线备份。
         </p>
         <fieldset class="form-field" data-field="wake_auth">
           <legend>密钥（地址以 http 开头时必选一项）</legend>
@@ -1417,6 +1421,11 @@ const WakeSection: FC<{ model: RoleDetailModel; wake: WakeModel }> = ({ model, w
       {wake.secrets.map((s) => (
         <WakeSecretWarning secret={s} />
       ))}
+      {wake.secretsOk ? (
+        <p class="help" data-wake-secrets-ok>
+          {WAKE_SECRETS_OK_TEXT}。
+        </p>
+      ) : null}
       {wake.current ? (
         <form
           method="post"

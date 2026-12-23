@@ -175,7 +175,7 @@ const fields = {
 const wakeOptions = {
   wake_url: z.string().max(4096).optional().meta({
     description:
-      '有活时调用这个地址，写成 --wake-url=<地址>，必须同时写 --wake-auth=secret://<路径> 或 --wake-no-auth；网址本身就能叫醒它时，先把整条网址存进密钥库，再写 --wake-url=secret://<路径>，不用写鉴权',
+      '有活时调用的地址。网址本身就能叫醒它时，先把整条网址存进密钥库，再写 --wake-url=secret://<路径>，不用写鉴权；普通地址写成 --wake-url=<地址>，必须同时写 --wake-auth=secret://<路径> 或 --wake-no-auth',
   }),
   wake_auth: z.string().max(4096).optional().meta({
     description:

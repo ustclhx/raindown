@@ -32,7 +32,12 @@ import {
   type WakeConfig,
   wakeConfigOf,
 } from './types.ts'
-import { wakeSecretMessage, wakeSecretRules } from './wake.ts'
+import {
+  WAKE_KNOWN_SECRET_MESSAGE,
+  wakeHasKnownSecret,
+  wakeSecretMessage,
+  wakeSecretRules,
+} from './wake.ts'
 
 /**
  * 角色文件的写入（add-role-claims D2）：只经中枢的角色管理（网页角色页与 `raindown role add|edit|remove`）。
@@ -219,9 +224,13 @@ async function prepare(
     automation_rules: parsed.data.automation?.length ?? 0,
   })
   if (conflicts.length > 0) return invalid(id, conflicts)
-  // 地址与命令里不能有疑似密钥（D7）：说明只写规则名，不回显命中的值。
+  // 地址与命令里不能有已登记的密钥值，也不能有疑似密钥（D7）：说明不回显命中的值。
   if (parsed.data.wake !== undefined) {
-    const rules = wakeSecretRules(wakeConfigOf(parsed.data.wake))
+    const wake = wakeConfigOf(parsed.data.wake)
+    if (wakeHasKnownSecret(wake)) {
+      return invalid(id, [{ path: 'wake', message: WAKE_KNOWN_SECRET_MESSAGE }])
+    }
+    const rules = wakeSecretRules(wake)
     if (rules.length > 0) return invalid(id, [{ path: 'wake', message: wakeSecretMessage(rules) }])
   }
   const refs = await workspaceRefs(home)

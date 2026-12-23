@@ -30,7 +30,12 @@ import { redactSecrets } from './ledger/redact.ts'
 import { loadPoliciesConfig } from './policy/config.ts'
 import { policyVersion } from './policy/version.ts'
 import { listPrincipals, readPrincipalSync, workspaceRefsSync } from './principals/load.ts'
-import { wakeSecretMessage, wakeSecretRefs, wakeSecretRules } from './principals/wake.ts'
+import {
+  WAKE_SECRETS_OK_TEXT,
+  wakeSecretMessage,
+  wakeSecretRefs,
+  wakeSecretRules,
+} from './principals/wake.ts'
 import { fail, ok, type Result } from './result.ts'
 import { DEFAULT_ROLE_FILES } from './role-templates.ts'
 import {
@@ -119,7 +124,7 @@ export interface DoctorOptions {
   registeredSecrets?: RegisteredSecrets
   /**
    * 读中枢状态里只给本人的叫醒密钥诊断（add-bot-access D17）。缺省不读；CLI 的 doctor 经中枢读取，测试注入。
-   * 只在有角色登记了鉴权引用时才调用。
+   * 只在有角色登记了网址或鉴权引用时才调用。
    */
   hubStatus?: () => Promise<Result<{ wake_secrets?: WakeSecretsStatusData | undefined }>>
   /**
@@ -726,7 +731,7 @@ function wakeSecretsCheck(status: HubStatusResult): DoctorCheck {
       hint: `用 raindown secrets set <路径> 写入；${reload}`,
     }
   }
-  return { id, ok: true, message: '叫醒用的密钥：角色引用的都已就绪' }
+  return { id, ok: true, message: `叫醒用的密钥：${WAKE_SECRETS_OK_TEXT}` }
 }
 
 const fsReason = (error: unknown): string => {

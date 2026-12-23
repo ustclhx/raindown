@@ -4,6 +4,7 @@
  * - 名单是"密钥值 → 路径"，替换结果为 `[secret:<路径>]`；
  * - 长度小于 8 的值不入名单，避免把常见短词误替换；
  * - 多行的值除了整体，还把每一行（≥ 8 字符）单独入名单：活动片段和末尾输出是逐行的；
+ * - 值是网址时，规范写法也入名单；
  * - 密钥轮换或删除后，旧值仍留在名单中直到进程退出（宁可多替换，不让旧值外泄）；
  * - 值只在内存中，不写入任何文件；名单本身也不提供枚举值的接口。
  */
@@ -11,6 +12,9 @@
 export const SECRET_MIN_LENGTH = 8
 
 export const secretLabel = (path: string) => `[secret:${path}]`
+
+const urlHref = (value: string): string =>
+  /^https?:/i.test(value) && URL.canParse(value) ? new URL(value).href : ''
 
 export class SecretRedactor {
   /** 值 → 路径。 */
@@ -22,7 +26,8 @@ export class SecretRedactor {
   add(path: string, value: string): void {
     const candidates = [value, ...(value.includes('\n') ? value.split(/\r?\n/) : [])]
     // 两端有空白的值，去掉空白后的主体也入名单。
-    for (const v of candidates.flatMap((raw) => [raw, raw.trim()])) {
+    // 值是一条网址时，规范写法（主机小写、省略默认端口）是同一条，也入名单。
+    for (const v of candidates.flatMap((raw) => [raw, raw.trim(), urlHref(raw.trim())])) {
       if (v.length >= SECRET_MIN_LENGTH) this.labels.set(v, path)
     }
     this.ordered = [...this.labels].sort((a, b) => b[0].length - a[0].length)

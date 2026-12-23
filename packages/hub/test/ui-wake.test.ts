@@ -895,7 +895,8 @@ describe('网页说法与各状态（第 6 节文案定稿）', () => {
       '422': bad.status === 422,
       页顶说明: bad.html.includes('叫醒方式有一项没填对，还没有保存。'),
       链到叫醒一节: /<a href="#wake">[^<]*④ 叫醒方式/.test(bad.html),
-      红字写选项原名: bad.html.includes('选了“收通知：调用一个地址”时，请选要不要带密钥'),
+      红字先说网址本身就是钥匙的:
+        /网址本身就能叫醒 bot 时，先[^。]*。普通地址请选要不要带密钥/.test(bad.html),
     })
     expect(rx.count('aa')).toBe(0)
     void h

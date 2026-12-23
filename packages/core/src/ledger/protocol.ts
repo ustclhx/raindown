@@ -1956,7 +1956,7 @@ const roleFields = {
 const wakeFields = {
   wake_url: z.string().max(4096).optional().meta({
     description:
-      '有活时调用这个地址，必须同时给 wake_auth 或 wake_no_auth；也可以是 secret://<路径>（整条网址存在密钥库里），这时两者都可以不给',
+      '有活时调用的地址。网址本身就能叫醒它时，先存进密钥库，这里只给 secret://<路径>；普通地址必须同时给 wake_auth 或 wake_no_auth',
   }),
   wake_auth: z
     .string()

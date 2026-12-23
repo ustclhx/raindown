@@ -213,7 +213,7 @@ const wakeWords = (text: string) =>
 
 /** 编辑函数（applyWakeEdit）的用法错误写的是命令行选项；网页只会因为没选鉴权走到这里。 */
 const WAKE_USAGE_TEXT =
-  '选了“收通知：调用一个地址”时，请选要不要带密钥：不带密钥，或者带密钥并填 secret:// 开头的存放位置。地址本身填的是 secret:// 开头的位置时，不用选。'
+  '网址本身就能叫醒 bot 时，先把它存进密钥库，地址只填 secret:// 开头的位置，不用选密钥。普通地址请选要不要带密钥：不带密钥，或者带密钥并填 secret:// 开头的存放位置。'
 
 /** 规则问题的路径（`automation.0.when.source`）→ 页面上的哪一项。 */
 const RULE_ITEM_TEXT = new Map([
@@ -845,7 +845,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       note?: string
       /** 撤销没保存进登记表时，这一份的重试入口。 */
       revokeRetry?: RevokeRetry
-      /** 改叫醒方式没成功时回填的内容（只回填这次填写、且不像密钥的）与表单旁的问题。 */
+      /** 改叫醒方式没成功时回填的内容（只回填合法的 secret:// 位置）与表单旁的问题。 */
       wakeForm?: WakeFormValues
       wakeProblems?: string[]
     } = {},
@@ -883,6 +883,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       ? await trialGuide(id, trial, 'role')
       : { prompt: null, stopped: null, mustRerun: false }
     // 叫醒方式（D7、D12）：只在这个本人看的页面上显示设置和最近记录；角色文件有问题时不显示这一步。
+    const secrets = wakeSecretStates(id, currentWake)
     const wake: WakeModel | null =
       role && summary.problems.length === 0
         ? {
@@ -899,7 +900,9 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
                   },
                 }
               : {}),
-            secrets: wakeSecretStates(id, currentWake),
+            secrets,
+            secretsOk:
+              secrets.length === 0 && !!deps.wakeSecrets && wakeSecretRefs(currentWake).length > 0,
             form: extra.wakeForm ?? emptyWakeForm(),
             problems: extra.wakeProblems ?? [],
           }
@@ -1059,24 +1062,21 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
   }
 
   /**
-   * 失败时回填：只回填这次填写的内容，像密钥的（遮蔽会改变的）一律清空；服务认出地址或命令里有疑似密钥时，
-   * 地址、程序和参数都清空，不写回页面。
+   * 失败时回填：地址和密钥位置只回填校验通过的 `secret://` 引用；明文网址、写坏的引用、程序和参数都可能就是
+   * 钥匙，程序认不出来，一律清空，不写回页面。
    */
-  const safeWakeForm = (w: WakeFormValues, error: Failure | null): WakeFormValues => {
-    const flagged =
-      error !== null &&
-      Array.isArray((error.details as { problems?: unknown } | undefined)?.problems) &&
-      (error.details as { problems: { path?: unknown }[] }).problems.some((p) => p?.path === 'wake')
-    // 合法的 secret:// 位置不是密钥本身，按路径判断要不要清空。
-    const safe = (v: string) => hide(wakeSecretPath(v) ?? v) === (wakeSecretPath(v) ?? v)
-    const keep = (v: string) => (!flagged && safe(v) ? v : '')
+  const safeWakeForm = (w: WakeFormValues): WakeFormValues => {
+    const ref = (v: string) => {
+      const path = wakeSecretPath(v)
+      return path !== null && hide(path) === path ? v : ''
+    }
     return {
       ...w,
       pickup_minutes: /^\d{1,6}$/.test(w.pickup_minutes) ? w.pickup_minutes : '',
-      url: keep(w.url),
-      auth: safe(w.auth) ? w.auth : '',
-      command: keep(w.command),
-      args: flagged ? [] : w.args.map((a) => (hide(a) === a ? a : '')),
+      url: ref(w.url),
+      auth: ref(w.auth),
+      command: '',
+      args: [],
     }
   }
 
@@ -1105,7 +1105,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
           error: { code: 'invalid_role', message: '有一项没填对，还没有保存。', problems: [] },
           values,
           problems: new Map([['claim_minutes', [CLAIM_MINUTES_HINT]]]),
-          wakeForm: safeWakeForm(wakeForm, null),
+          wakeForm: safeWakeForm(wakeForm),
         })
       }
       const wake = wakeInputOf(wakeForm)
@@ -1117,7 +1117,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
             problems: [],
           },
           values,
-          wakeForm: safeWakeForm(wakeForm, null),
+          wakeForm: safeWakeForm(wakeForm),
           wakeProblems: [wake.problem],
         })
       }
@@ -1140,7 +1140,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
               : pageError(r.error),
           values,
           problems: fieldProblems(r.error),
-          wakeForm: safeWakeForm(wakeForm, r.error),
+          wakeForm: safeWakeForm(wakeForm),
           wakeProblems,
         })
       }
