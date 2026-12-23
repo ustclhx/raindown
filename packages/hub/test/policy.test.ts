@@ -202,15 +202,15 @@ test('user dry_run：auto-report 只返回脱敏明细、不入账；false 入�
   })
 })
 
-test('坏规则被跳过、保留原始索引；status 报错，配置修正后立即生效', async () => {
+test('范围写错的规则被跳过、保留原始索引；status 报错，配置修正后立即生效', async () => {
   const { user, request, policies } = await setup([
-    { scope: '*', action: 'git.push', level: 'always' },
+    { scope: 'ws/*', action: 'git.push', level: 'draft-approve' },
     { scope: '*', action: 'git.push', level: 'auto' },
   ])
   const status = must(await user.status())
   expect(status.policies).toMatchObject({
     loaded: 1,
-    errors: [{ rule_index: 0, field: 'level', code: 'invalid_field' }],
+    errors: [{ rule_index: 0, field: 'scope' }],
   })
   const checked = must(await user.checkPolicy(request))
   expect(checked.level).toBe('auto')
@@ -528,4 +528,33 @@ test('写采样按完整命令判定，审计事件只记工具与动作，不�
   const event = must(await user.showTask(task.id)).events.at(-1)
   expect(event?.type).toBe('policy.decided')
   expect(JSON.stringify(event).includes(marker)).toBe(false)
+})
+
+test('更宽的自动放行加一条更具体、档位不认识的规则：交给本人，status 说清第几条和怎么处理', async () => {
+  const { user, request, policies } = await setup([
+    { scope: 'dev', action: 'tool:CodexCommand', level: 'auto' },
+    {
+      scope: 'ws/xuanxue-saas',
+      action: 'tool:CodexCommand',
+      level: 'always-ask',
+      when: { command_prefix: 'pnpm test' },
+    },
+  ])
+  const codex = (command: string) =>
+    user.checkPolicy({ task_id: request.task_id, tool: 'CodexCommand', command })
+  expect(must(await codex('pnpm test'))).toMatchObject({
+    level: 'draft-approve',
+    matched_rules: [{ rule_index: 1, rule: { level: 'draft-approve' } }],
+  })
+  expect(must(await codex('pnpm lint')).level).toBe('auto')
+  const broken = must(await user.status()).policies
+  expect(broken).toMatchObject({
+    loaded: 2,
+    errors: [{ rule_index: 1, field: 'level', code: 'invalid_field' }],
+  })
+  expect(broken?.errors[0]?.message).toContain('第 2 条规则')
+  expect(broken?.errors[0]?.message).toContain('按要你本人批准（draft-approve）处理')
+  policies([{ scope: 'dev', action: 'tool:CodexCommand', level: 'auto' }])
+  expect(must(await codex('pnpm test')).level).toBe('auto')
+  expect(must(await user.status()).policies?.errors).toEqual([])
 })

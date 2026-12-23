@@ -193,7 +193,7 @@ test('仅改注释或无效规则不改变有效版本，保留有效规则索�
   service.start()
   write([rule.rule], '# 修改说明\n')
   await clock.advance(60_000)
-  write([{ scope: WS, action: 'git.push', level: 'invalid' }, rule.rule])
+  write([{ scope: 'ws/*', action: 'git.push', level: 'auto' }, rule.rule])
   await clock.advance(60_000)
   const loaded = must(await service.load())
   expect(loaded.errors).toHaveLength(1)
@@ -201,6 +201,18 @@ test('仅改注释或无效规则不改变有效版本，保留有效规则索�
   expect(loaded.version).toBe(version)
   expect(service.version()).toBe(version)
   expect(changes(store)).toEqual([])
+})
+
+test('档位不认识的规则按要本人批生效：版本随之变化并通知', async () => {
+  const { service, store, write } = await setup()
+  const version = must(await service.load()).version
+  write([rule.rule, { scope: WS, action: 'git.push', level: 'invalid' }])
+  const loaded = must(await service.load())
+  expect(loaded.errors).toHaveLength(1)
+  expect(loaded.rules[1]?.rule).toEqual({ scope: WS, action: 'git.push', level: 'draft-approve' })
+  expect(loaded.version).not.toBe(version)
+  expect(service.version()).toBe(loaded.version)
+  expect(changes(store)).toHaveLength(1)
 })
 
 test('并发主动加载串行比较有效版本，同一次变更只入账一次', async () => {

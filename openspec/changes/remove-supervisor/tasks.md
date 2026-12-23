@@ -53,7 +53,7 @@
 
 文件：`core/src/policy/{config.ts,README.md}`，`core/test/policy.test.ts`，读错误清单的 `core/src/doctor.ts` 文案。
 
-- [ ] 2.1 按 design D3 改加载；错误说明写第几条、写了什么、可用的值、现在按要本人批处理
+- [x] 2.1 按 design D3 改加载；错误说明写第几条、写了什么、可用的值、现在按要本人批处理
 
 **完成标准**：更宽的 `auto` 规则加更具体的坏档位规则，结果是要本人批；缺 `level` 相同；`scope`、`action` 或条件写错的规则仍然跳过并报错；策略版本哈希随之变化。
 

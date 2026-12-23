@@ -466,6 +466,21 @@ test('非法角色身份在配置阶段报 error，不作为可执行角色加�
   }
 })
 
+test('策略档位写错：doctor 报错并说清第几条、现在按要本人批处理', async () => {
+  const home = tempHome('raindown-doctor-policy-level-')
+  await initRaindownHome(home)
+  writeText(
+    join(home, 'config/policies.yaml'),
+    '- scope: "*"\n  action: git.push\n  level: auto\n- scope: dev\n  action: git.push\n  level: always\n',
+  )
+  const check = reportOf(await runDoctor(home, 'RAINDOWN_HOME')).checks.find(
+    (c) => c.id === 'policies.config.1.level',
+  )
+  expect(check).toMatchObject({ ok: false, severity: 'error' })
+  expect(check?.message).toContain('config/policies.yaml：第 2 条规则（范围 dev，动作 git.push）')
+  expect(check?.message).toContain('按要你本人批准（draft-approve）处理')
+})
+
 test('旧目录、旧策略与旧 launchd 只给迁移警告，并显示四种目录来源', async () => {
   const home = tempHome('raindown-doctor-legacy-')
   await initRaindownHome(home)

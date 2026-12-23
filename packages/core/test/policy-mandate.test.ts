@@ -39,7 +39,7 @@ describe('策略版本与规则摘要', () => {
     const before = await loadPoliciesConfig(home)
     writeText(
       path,
-      '# 注释\n- scope: supervisor\n  action: task.create\n  level: unknown\n\n- level: auto\n  action: raindown.admin\n  scope: supervisor\n',
+      '# 注释\n- scope: supervisor\n  action: task.create\n  level: auto\n  when: {}\n  unknown: 1\n\n- level: auto\n  action: raindown.admin\n  scope: supervisor\n',
     )
     const after = await loadPoliciesConfig(home)
     if (!before.ok || !after.ok) throw new Error('加载失败')
