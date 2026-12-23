@@ -152,7 +152,10 @@ describe('策略配置', () => {
       expect(loaded.rules).toEqual([])
       expect(loaded.version).toBe(policyVersion([]))
       expect(loaded.errors.map((e) => e.field)).toContain(field)
-      for (const e of loaded.errors) expect(e.message).toEndWith('改正之前，这条规则不起作用，原本要你批准的操作可能按别的规则自动放行')
+      for (const e of loaded.errors)
+        expect(e.message).toEndWith(
+          '改正之前，这条规则不起作用，原本要你批准的操作可能按别的规则自动放行',
+        )
     }
   })
 
