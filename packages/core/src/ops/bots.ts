@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { z } from 'zod'
 import {
@@ -19,9 +20,13 @@ import {
   type BotVersion,
   type BotVersionFile,
 } from '../bot-archive/types.ts'
+import { botProgress } from '../bot-progress/schema.ts'
+import type { BotProgressConfig } from '../bot-progress/types.ts'
 import { HubClient } from '../daemon/client.ts'
+import { issuesToProblems, parseYaml } from '../deliverables/load.ts'
 import type { ExportBotData, ListBotsData, ShowBotVersionData } from '../ledger/protocol.ts'
 import { fail, ok, type Result } from '../result.ts'
+import { problemsText } from '../validation-issue.ts'
 import { defineOperation, type OpContext, requireUser } from './operation.ts'
 
 /**
@@ -31,7 +36,7 @@ import { defineOperation, type OpContext, requireUser } from './operation.ts'
  */
 
 const client = (ctx: OpContext) => new HubClient(ctx)
-/** 核对要列两遍文件夹、扫描密钥再提交；登记、修改、移除要等正在做的那一轮；历史、差异与取出要读很多文件：最多等这么久。 */
+/** 核对要列两遍文件夹、扫描密钥再提交；登记、修改、移除要等正在做的那一轮，登记和修改还可能试读平台进度；历史、差异与取出要读很多文件：最多等这么久。 */
 export const BOT_CLI_TIMEOUT_MS = 10 * 60_000
 const slowClient = (ctx: OpContext) => new HubClient({ ...ctx, timeoutMs: BOT_CLI_TIMEOUT_MS })
 /** 历史一次取多少版；命令行会一直取到最早。 */
@@ -71,9 +76,10 @@ const sizeText = (bytes: number): string =>
 
 const describeBot = (bot: BotRegistration): string[] => [
   `${plain(bot.name)}（${bot.id}）`,
-  `文件夹：${plain(bot.root)}`,
+  bot.root === undefined ? '没有登记文件夹，不存档' : `文件夹：${plain(bot.root)}`,
   ...(bot.exclude.length > 0 ? [`登记里写了不收：${bot.exclude.map(plain).join('、')}`] : []),
   ...(bot.roles.length > 0 ? [`对应的角色：${bot.roles.join('、')}`] : []),
+  ...(bot.progress === undefined ? [] : [`平台进度：读自${plain(bot.progress.platform)}`]),
 ]
 
 const skipLine = (s: BotSkip): string => {
@@ -96,16 +102,48 @@ function describeOverview(o: BotDetail, now: number): string {
   return [
     ...describeBot(o.bot),
     `状态：${botStatusText(o, now)}`,
-    o.head === null
-      ? '还没有存下任何一版'
-      : `存了 ${o.head.files} 个文件，共 ${sizeText(o.head.bytes)}；最近一次有改动：${botAgoText(o.head.at, now)}（${localMinute(o.head.at)}）`,
+    ...(o.head === null
+      ? o.bot.root === undefined
+        ? []
+        : ['还没有存下任何一版']
+      : [
+          `存了 ${o.head.files} 个文件，共 ${sizeText(o.head.bytes)}；最近一次有改动：${botAgoText(o.head.at, now)}（${localMinute(o.head.at)}）`,
+        ]),
     ...o.files.map((f) => `  ${plain(f.path)}（${sizeText(f.bytes)}）`),
     ...(skipped.length > 0 ? ['没收的：', ...skipped.map(skipLine)] : []),
   ].join('\n')
 }
 
-const NO_BOTS =
-  '还没有登记 bot。登记后，中枢每 15 分钟核对一次它的文件夹，文字有变就存一版。登记的写法：raindown bot add <标识> --name <名字> --root <文件夹的完整路径>'
+const HOW_TO_ADD =
+  '登记后，中枢每 15 分钟核对一次它的文件夹，文字有变就存一版。登记的写法：raindown bot add <标识> --name <名字> --root <文件夹的完整路径>'
+const NO_BOTS = `还没有登记 bot。${HOW_TO_ADD}`
+
+const progressFile = z.string().min(1).max(4096)
+
+/** 读进度文件：写 `progress` 这一节的内容，也可以照抄登记文件写成 `progress:` 下面一节。 */
+async function readProgressFile(path: string): Promise<Result<BotProgressConfig>> {
+  const bad = (message: string) => fail('usage', 'invalid_arguments', message)
+  let text: string
+  try {
+    text = await readFile(resolve(path), 'utf8')
+  } catch {
+    return bad(`读不了进度文件 ${path}：请确认文件存在`)
+  }
+  const yaml = parseYaml(text, '进度文件')
+  if (!yaml.ok) return bad(`进度文件有问题：${problemsText(yaml.problems)}`)
+  let value = yaml.value
+  if (value !== null && typeof value === 'object') {
+    const keys = Object.keys(value)
+    if (keys.length === 1 && keys[0] === 'progress')
+      value = (value as { progress: unknown }).progress
+  }
+  const parsed = botProgress.safeParse(value)
+  if (!parsed.success) {
+    const problems = issuesToProblems(parsed.error.issues, value, botProgress)
+    return bad(`进度文件有问题：${problemsText(problems)}`)
+  }
+  return ok(parsed.data)
+}
 
 export const botListOp = defineOperation({
   name: 'bot_list',
@@ -148,7 +186,7 @@ export const botAddOp = defineOperation({
   name: 'bot_add',
   cli: 'bot add',
   summary:
-    '登记一个 bot 的文件夹，之后每 15 分钟核对一次，文字有变就存一版；只读，不改它的文件（只限使用者本人）',
+    '登记一个 bot：写 --root 就每 15 分钟核对一次它的文件夹，文字有变存一版；写 --progress-file 就从它的平台读进度。都只读，至少写一个（只限使用者本人）',
   input: z.strictObject({
     id: z
       .string()
@@ -160,27 +198,49 @@ export const botAddOp = defineOperation({
       .string()
       .min(1)
       .max(4096)
-      .meta({ description: 'bot 文件夹的完整路径，以 / 开头，建好后不能改' }),
+      .optional()
+      .meta({ description: 'bot 文件夹的完整路径，以 / 开头，建好后不能改；不写就不存档' }),
     exclude: exclude.optional().meta({
       description: '不收的文件或目录，相对 bot 的文件夹，目录以 / 结尾，可以写多次',
     }),
     role: role.optional(),
+    progress_file: progressFile.optional().meta({
+      description:
+        '平台进度从哪读（YAML 文件，写法见说明文档"bot 存档"）；会先试读一次，读不通就不登记',
+    }),
   }),
   positional: ['id'],
   userOnly: true,
   run: async (
-    input: { id: string; name: string; root: string; exclude?: string[]; role?: string[] },
+    input: {
+      id: string
+      name: string
+      root?: string
+      exclude?: string[]
+      role?: string[]
+      progress_file?: string
+    },
     ctx,
   ) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied
-    const { role: roles, ...rest } = input
+    const { role: roles, progress_file: file, ...rest } = input
+    if (rest.root === undefined && file === undefined) {
+      return fail(
+        'usage',
+        'invalid_arguments',
+        '请写 --root（存档哪个文件夹）或 --progress-file（平台进度从哪读），至少一个',
+      )
+    }
+    const progress = file === undefined ? undefined : await readProgressFile(file)
+    if (progress && !progress.ok) return progress
     return slowClient(ctx).request('bots-add', {
       ...rest,
       ...(roles === undefined ? {} : { roles }),
+      ...(progress === undefined ? {} : { progress: progress.data }),
     })
   },
-  human: ({ bot, earlier }: BotAdded) =>
+  human: ({ bot, earlier, progress }: BotAdded) =>
     [
       '已登记：',
       ...describeBot(bot),
@@ -189,7 +249,14 @@ export const botAddOp = defineOperation({
         : [
             `这个标识以前存过 ${earlier.versions} 版，最近一版是 ${localMinute(earlier.last_at)} 存的，之后会接着往下存。如果这其实是另一个 bot，请运行 raindown bot remove ${bot.id}，再换一个标识登记`,
           ]),
-      `15 分钟内会第一次核对；想马上存，运行 raindown bot sync ${bot.id}`,
+      ...(progress === null
+        ? []
+        : [
+            `试读了一次平台进度：没关的 ${progress.open} 件，最近关了的 ${progress.closed} 件。请和平台上对一下，少了就检查进度文件里的命令和 next`,
+          ]),
+      ...(bot.root === undefined
+        ? []
+        : [`15 分钟内会第一次核对；想马上存，运行 raindown bot sync ${bot.id}`]),
     ].join('\n'),
 })
 
@@ -197,7 +264,7 @@ export const botEditOp = defineOperation({
   name: 'bot_edit',
   cli: 'bot edit',
   summary:
-    '改一个 bot 的名字、不收的名单或对应的角色；没写的不变，写了的整组替换。文件夹的位置不能改（只限使用者本人）',
+    '改一个 bot 的名字、不收的名单、对应的角色或平台进度从哪读；没写的不变，写了的整组替换。文件夹的位置不能改（只限使用者本人）',
   input: z.strictObject({
     id: botId,
     name: name.optional(),
@@ -207,6 +274,10 @@ export const botEditOp = defineOperation({
     clear_exclude: z.boolean().optional().meta({ description: '清空不收的名单' }),
     role: role.optional(),
     clear_role: z.boolean().optional().meta({ description: '清空对应的角色' }),
+    progress_file: progressFile.optional().meta({
+      description: '平台进度从哪读（YAML 文件），整节替换；会先试读一次，读不通就不保存',
+    }),
+    clear_progress: z.boolean().optional().meta({ description: '不再读平台进度' }),
   }),
   positional: ['id'],
   userOnly: true,
@@ -218,6 +289,8 @@ export const botEditOp = defineOperation({
       clear_exclude?: boolean
       role?: string[]
       clear_role?: boolean
+      progress_file?: string
+      clear_progress?: boolean
     },
     ctx,
   ) => {
@@ -228,13 +301,25 @@ export const botEditOp = defineOperation({
         return fail('usage', 'invalid_arguments', `--clear-${key} 与 --${key} 不能同时使用`)
       }
     }
+    if (input.clear_progress && input.progress_file !== undefined) {
+      return fail('usage', 'invalid_arguments', '--clear-progress 与 --progress-file 不能同时使用')
+    }
     const excludes = input.clear_exclude ? [] : input.exclude
     const roles = input.clear_role ? [] : input.role
-    if (input.name === undefined && excludes === undefined && roles === undefined) {
+    const file =
+      input.progress_file === undefined ? undefined : await readProgressFile(input.progress_file)
+    if (file && !file.ok) return file
+    const progress = input.clear_progress ? null : file?.data
+    if (
+      input.name === undefined &&
+      excludes === undefined &&
+      roles === undefined &&
+      progress === undefined
+    ) {
       return fail(
         'usage',
         'invalid_arguments',
-        '请写上要改什么：--name、--exclude、--clear-exclude、--role 或 --clear-role',
+        '请写上要改什么：--name、--exclude、--clear-exclude、--role、--clear-role、--progress-file 或 --clear-progress',
       )
     }
     return slowClient(ctx).request(
@@ -243,6 +328,7 @@ export const botEditOp = defineOperation({
         ...(input.name === undefined ? {} : { name: input.name }),
         ...(excludes === undefined ? {} : { exclude: excludes }),
         ...(roles === undefined ? {} : { roles }),
+        ...(progress === undefined ? {} : { progress }),
       },
       { id: input.id },
     )
@@ -324,6 +410,8 @@ export const botSyncOp = defineOperation({
       message: `登记文件有问题，没有核对：${b.message}`,
     }))
     for (const { bot } of listed.data.bots) {
+      // 只看平台进度的没有文件夹可核对。
+      if (bot.root === undefined) continue
       const r = await syncOne(bot.id)
       if (r.ok) synced.push(r.data)
       // 中枢连不上或正在停：后面的也不会成，直接报这个错。
@@ -345,7 +433,9 @@ export const botSyncOp = defineOperation({
     )
   },
   human: ({ synced }: { synced: BotSyncOutcome[] }) =>
-    synced.length === 0 ? NO_BOTS : synced.map(outcomeLine).join('\n'),
+    synced.length === 0
+      ? `没有要核对的：还没有登记 bot 的文件夹。${HOW_TO_ADD}`
+      : synced.map(outcomeLine).join('\n'),
 })
 
 const CHANGE_LABEL: Record<BotVersionFile['change'], string> = {

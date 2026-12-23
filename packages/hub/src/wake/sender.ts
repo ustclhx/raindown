@@ -12,9 +12,12 @@ import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import {
   isNumericLoopbackHost,
+  LOCAL_COMMAND_KILL_GRACE_MS,
+  type LocalCommandRequest,
+  type LocalCommandRun,
   parseWakeUrl,
+  runLocalCommand,
   VERSION,
-  WAKE_COMMAND_KILL_GRACE_MS,
   WAKE_COMMAND_TIMEOUT_MS,
   WAKE_HTTP_TIMEOUT_MS,
   WAKE_RECENT_MAX,
@@ -27,7 +30,6 @@ import {
   wakeNotificationBody,
   wakeSecretPath,
 } from '@raindown/core'
-import { runWakeCommand, type WakeCommandRequest, type WakeCommandRun } from './command.ts'
 import {
   isSendableSecret,
   postWake,
@@ -39,10 +41,10 @@ import {
 /** 实际发出去的两种方式；只有测试替换它来得到受控的完成信号。 */
 export interface WakeTransport {
   url(req: WakeHttpRequest): Promise<WakeHttpResult>
-  command(req: WakeCommandRequest): WakeCommandRun
+  command(req: LocalCommandRequest): LocalCommandRun
 }
 
-export const defaultWakeTransport: WakeTransport = { url: postWake, command: runWakeCommand }
+export const defaultWakeTransport: WakeTransport = { url: postWake, command: runLocalCommand }
 
 export interface WakeSenderOptions {
   /** 发送时现读角色文件：此刻合法且登记了 `wake` 时返回它，否则（自己来、已删除、不合法）返回 null。 */
@@ -166,7 +168,7 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
   const env = o.env ?? process.env
   const httpTimeoutMs = o.httpTimeoutMs ?? WAKE_HTTP_TIMEOUT_MS
   const commandTimeoutMs = o.commandTimeoutMs ?? WAKE_COMMAND_TIMEOUT_MS
-  const killGraceMs = o.killGraceMs ?? WAKE_COMMAND_KILL_GRACE_MS
+  const killGraceMs = o.killGraceMs ?? LOCAL_COMMAND_KILL_GRACE_MS
   const userAgent = `raindown/${VERSION}`
 
   const slots = new Map<string, Slot>()

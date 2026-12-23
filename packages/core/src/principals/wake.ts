@@ -138,8 +138,6 @@ export const wakeNotificationBody = (role: string): string =>
 export const WAKE_HTTP_TIMEOUT_MS = 10_000
 /** 命令方式：多久没结束就对整组 SIGTERM（D11）。 */
 export const WAKE_COMMAND_TIMEOUT_MS = 30_000
-/** 命令方式：SIGTERM 之后多久整组 SIGKILL；中枢停止时回收在途命令也用它（D11）。 */
-export const WAKE_COMMAND_KILL_GRACE_MS = 2_000
 /** 命令行请求"试一次叫醒"的超时（D12）。 */
 export const WAKE_TEST_CLI_TIMEOUT_MS = 45_000
 /** 每个角色在内存里保留的最近记录条数（D12）。 */
@@ -159,17 +157,6 @@ export const WAKE_TRANSPORT_HEADERS = [
   'transfer-encoding',
   'accept',
   'accept-encoding',
-] as const
-
-/** 命令方式只传这些环境变量（中枢环境里有就照抄，D11）。 */
-export const WAKE_COMMAND_ENV = [
-  'PATH',
-  'HOME',
-  'USER',
-  'LOGNAME',
-  'LANG',
-  'LC_ALL',
-  'TMPDIR',
 ] as const
 
 // ---------- 结果码与最近记录（D10–D12、D17） ----------

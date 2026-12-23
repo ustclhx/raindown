@@ -132,7 +132,11 @@ export function createBotPages(deps: BotPagesDeps) {
     const model: BotDetailModel = {
       bot: {
         ...o,
-        bot: { ...o.bot, name: out(o.bot.name), root: out(o.bot.root) },
+        bot: {
+          ...o.bot,
+          name: out(o.bot.name),
+          ...(o.bot.root === undefined ? {} : { root: out(o.bot.root) }),
+        },
         skipped: o.skipped.map((s) => ({ ...s, path: out(s.path) })),
       },
       files: files.map((f) => ({ ...f, path: out(f.path) })),

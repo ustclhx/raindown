@@ -25,6 +25,8 @@ export interface HubBotArchive extends BotArchiveService {
 export interface BotArchiveServiceDeps {
   archive: BotArchive
   logger: Pick<HubLogger, 'info' | 'warn'>
+  /** 停机时中止正在进行的平台进度试读，不等它读完。 */
+  abortTrials?: () => void
 }
 
 interface Round {
@@ -32,7 +34,11 @@ interface Round {
   done: Promise<Result<BotSyncOutcome>>
 }
 
-export function createBotArchiveService({ archive, logger }: BotArchiveServiceDeps): HubBotArchive {
+export function createBotArchiveService({
+  archive,
+  logger,
+  abortTrials,
+}: BotArchiveServiceDeps): HubBotArchive {
   /** 排着队的和正在做的核对，按 bot；后来的请求共用同一个结果。 */
   const rounds = new Map<string, Round>()
   /** 核对的队尾：定时的和本人要求的都排这一队，一次只做一个（D5）。 */
@@ -107,7 +113,8 @@ export function createBotArchiveService({ archive, logger }: BotArchiveServiceDe
     if (unnamed > 0) logger.warn('有登记文件的名字不合规，没有核对', { count: unnamed })
     for (const { bot } of listed.data.bots) {
       if (stopping) return
-      await sync(bot.id)
+      // 只看平台进度的没有文件夹可核对。
+      if (bot.root !== undefined) await sync(bot.id)
     }
   }
 
@@ -135,6 +142,7 @@ export function createBotArchiveService({ archive, logger }: BotArchiveServiceDe
     rules: [{ id: 'bots:sync', cron: '*/15 * * * *', onFire: syncAll }],
     async stop() {
       stopping = true
+      abortTrials?.()
       await Promise.all([all, tail, ...writes])
     },
   }

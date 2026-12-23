@@ -1,6 +1,12 @@
 import { z } from 'zod'
 import type { AutomationRule } from '../automation/schema.ts'
 import { RESERVED_ACTORS } from '../ledger/common.ts'
+import {
+  LOCAL_COMMAND_ARGS_MAX,
+  LOCAL_COMMAND_ITEM_MAX_BYTES,
+  LOCAL_COMMAND_TOTAL_MAX_BYTES,
+  localCommandProblems,
+} from '../local-command/limits.ts'
 import { secretPathSchema } from '../secret-path.ts'
 
 /**
@@ -183,19 +189,11 @@ export const uniqueItems = (items: readonly string[]) => new Set(items).size ===
 // ---------- 叫醒方式（add-bot-access D7）：角色文件里可选的 `wake` ----------
 
 export const WAKE_URL_MAX = 2048
-/** 命令：程序加最多 15 个参数（共 1–16 项）。 */
-export const WAKE_COMMAND_ARGS_MAX = 15
-/** 命令每一项的上限（UTF-8 字节）。 */
-export const WAKE_COMMAND_ITEM_MAX_BYTES = 512
-/** 命令全部项合计的上限（UTF-8 字节）。只是输入上限，写入时另按渲染后的整份文件核对 16 KiB。 */
-export const WAKE_COMMAND_TOTAL_MAX_BYTES = 4096
 export const PICKUP_MINUTES_MIN = 1
 export const PICKUP_MINUTES_MAX = 1440
 export const PICKUP_MINUTES_DEFAULT = 15
 /** `authorization` 的写法：整个值恰好是 `secret://<路径>`。 */
 export const WAKE_SECRET_REF_RE = /^secret:\/\/(.+)$/
-
-const utf8Bytes = (text: string) => Buffer.byteLength(text, 'utf8')
 
 /**
  * 解析后的地址是不是数字回环地址：`127.0.0.0/8` 的点分十进制或 `[::1]`（D7、D10）。
@@ -235,39 +233,6 @@ export function wakeSecretPath(ref: string): string | null {
   return path !== undefined && secretPathSchema.safeParse(path).success ? path : null
 }
 
-/** 命令每一项与整体的问题（D7）；没有问题时为空。说明里不带参数原文。 */
-function commandProblems(
-  command: readonly string[],
-): { path: (string | number)[]; message: string }[] {
-  if (command.length === 0) return [{ path: [], message: '命令至少要写程序' }]
-  if (command.length > WAKE_COMMAND_ARGS_MAX + 1) {
-    return [{ path: [], message: `命令最多 ${WAKE_COMMAND_ARGS_MAX} 个参数` }]
-  }
-  const out: { path: (string | number)[]; message: string }[] = []
-  command.forEach((item, i) => {
-    const bytes = utf8Bytes(item)
-    if (bytes < 1 || bytes > WAKE_COMMAND_ITEM_MAX_BYTES) {
-      out.push({
-        path: [i],
-        message:
-          i === 0
-            ? `程序路径不能为空，最长 ${WAKE_COMMAND_ITEM_MAX_BYTES} 字节`
-            : `每个参数不能为空，最长 ${WAKE_COMMAND_ITEM_MAX_BYTES} 字节（大约 170 个汉字）`,
-      })
-    } else if (/[\0\n\r]/.test(item)) {
-      out.push({ path: [i], message: '不能含换行或空字符' })
-    }
-  })
-  if (command[0] !== undefined && !command[0].startsWith('/')) {
-    out.push({ path: [0], message: '要运行的程序必须写以 / 开头的完整路径' })
-  }
-  const total = command.reduce((sum, item) => sum + utf8Bytes(item), 0)
-  if (total > WAKE_COMMAND_TOTAL_MAX_BYTES) {
-    out.push({ path: [], message: `命令全部项合计不能超过 ${WAKE_COMMAND_TOTAL_MAX_BYTES} 字节` })
-  }
-  return out
-}
-
 /**
  * 角色文件里的 `wake`（D7）：`url` 与 `command` 恰好一个；`authorization` 只能和 `url` 一起写、只接受
  * `secret://<路径>`，写了它时地址须是 https 或数字回环地址；`pickup_minutes` 1–1440 的整数，缺省 15。
@@ -289,9 +254,9 @@ export const principalWake = z
       .array(z.string())
       .optional()
       .meta({
-        description: `执行这条本机命令：第一项是程序的绝对路径，之后最多 ${WAKE_COMMAND_ARGS_MAX} 个参数；每项 1–${WAKE_COMMAND_ITEM_MAX_BYTES} 字节、不含空字符与换行，合计不超过 ${WAKE_COMMAND_TOTAL_MAX_BYTES} 字节；与 url 二选一`,
+        description: `执行这条本机命令：第一项是程序的绝对路径，之后最多 ${LOCAL_COMMAND_ARGS_MAX} 个参数；每项 1–${LOCAL_COMMAND_ITEM_MAX_BYTES} 字节、不含空字符与换行，合计不超过 ${LOCAL_COMMAND_TOTAL_MAX_BYTES} 字节；与 url 二选一`,
         minItems: 1,
-        maxItems: WAKE_COMMAND_ARGS_MAX + 1,
+        maxItems: LOCAL_COMMAND_ARGS_MAX + 1,
       }),
     pickup_minutes: z
       .number()
@@ -330,7 +295,7 @@ export const principalWake = z
       }
     }
     if (w.command !== undefined) {
-      for (const p of commandProblems(w.command)) issue(['command', ...p.path], p.message)
+      for (const p of localCommandProblems(w.command)) issue(['command', ...p.path], p.message)
     }
   })
   .meta({

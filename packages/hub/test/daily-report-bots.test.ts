@@ -370,3 +370,16 @@ test('账本不收和上一份对不上的"新出现"', async () => {
   const r = e.store.appendMany([{ type: 'report.daily', payload: forged }], { actor: 'hub' })
   expect(!r.ok && r.error.code).toBe('invalid_event')
 })
+
+test('只看平台进度的 bot 不算进存档：日报没有这一节；有一份看不出有没有文件夹时写明没读到', async () => {
+  const only = botDetail('watcher', { head: null, files: [] })
+  delete only.bot.root
+  const bots = fakeBots([only])
+  bots.invalid.push({ id: 'broken-watcher', message: 'x', progress_only: true })
+  const e = await env()
+  const quiet = await fire(e, 22, bots)
+  expect(quiet.text).not.toContain('bot 的存档')
+  bots.invalid.push({ id: 'unknown', message: 'x' })
+  bots.alerts = () => fail('failure', 'git_failed', 'x')
+  expect((await fire(e, 23, bots)).text).toContain('bot 的存档：这次没读到')
+})

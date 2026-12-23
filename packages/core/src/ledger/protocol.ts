@@ -11,6 +11,7 @@ import {
   type BotVersion,
   type InvalidBot,
 } from '../bot-archive/types.ts'
+import { botProgress } from '../bot-progress/schema.ts'
 import { pinnedDeliverable } from '../deliverables/schema.ts'
 import { inboxActData, inboxActRequest, inboxListData, inboxListQuery } from '../inbox/schema.ts'
 import {
@@ -21,6 +22,7 @@ import {
   taskKnowledgeSchema,
 } from '../kb/knowledge.ts'
 import { researchWriteInput } from '../kb/research-input.ts'
+import { LOCAL_COMMAND_ARGS_MAX } from '../local-command/limits.ts'
 import { policyDecisionSchema } from '../policy/decide.ts'
 import { policyVersionSchema } from '../policy/version.ts'
 import { briefClaim, taskBriefSchema } from '../principals/brief.ts'
@@ -32,7 +34,6 @@ import {
   PRINCIPAL_KINDS,
   principalId,
   quotedCapability,
-  WAKE_COMMAND_ARGS_MAX,
 } from '../principals/types.ts'
 import { WAKE_METHODS, wakeRecentRecord, wakeResultCode } from '../principals/wake-result.ts'
 import type { ExitReader } from '../provenance/exit.ts'
@@ -353,7 +354,9 @@ export const PROTOCOL_ERRORS = {
   // bot 存档（add-bot-archive）。核对没成的码与 `BOT_SYNC_FAILURES` 同名，说明见 `botFailureText`。
   bot_not_found: { status: 404, kind: 'failure' },
   bot_exists: { status: 409, kind: 'failure' },
-  /** 登记的内容不合法；details.problems 逐条列出。 */
+  /** 这个 bot 只看平台进度，没有登记文件夹，没有存档可核对。 */
+  bot_not_archived: { status: 409, kind: 'failure' },
+  /** 登记的内容不合法，或平台进度试读不通；details.problems 逐条列出。 */
   invalid_bot: { status: 422, kind: 'failure' },
   /** config 仓库里这份登记文件有已暂存的改动，先提交或取消暂存再改。 */
   bot_file_staged: { status: 409, kind: 'failure' },
@@ -1952,7 +1955,7 @@ const wakeFields = {
     .max(64)
     .optional()
     .meta({
-      description: `命令的参数，按顺序，最多 ${WAKE_COMMAND_ARGS_MAX} 个（只能和 wake_command 一起给）`,
+      description: `命令的参数，按顺序，最多 ${LOCAL_COMMAND_ARGS_MAX} 个（只能和 wake_command 一起给）`,
     }),
   wake_self: z
     .boolean()
@@ -2038,9 +2041,13 @@ export const botRegistrationView = z
   .object({
     id: z.string(),
     name: z.string(),
-    root: z.string().meta({ description: 'bot 文件夹的绝对路径' }),
+    root: z
+      .string()
+      .meta({ description: 'bot 文件夹的绝对路径；没有就是只看平台进度，不存档' })
+      .exactOptional(),
     exclude: z.array(z.string()),
     roles: z.array(z.string()),
+    progress: botProgress.exactOptional(),
   })
   .meta({ title: 'bot 的登记' }) satisfies z.ZodType<BotRegistration>
 const botOverviewView = z.object({
@@ -2105,11 +2112,19 @@ export const addBotRequest = z
   .strictObject({
     id: z.string().max(200).meta({ description: 'bot 标识，建好后不能改' }),
     name: botFields.name,
-    root: z.string().max(4096).meta({ description: 'bot 文件夹的绝对路径，建好后不能改' }),
+    root: z
+      .string()
+      .max(4096)
+      .optional()
+      .meta({ description: 'bot 文件夹的绝对路径，建好后不能改；和 progress 至少写一个' }),
     exclude: botFields.exclude.optional(),
     roles: botFields.roles.optional(),
+    progress: botProgress.optional(),
   })
-  .meta({ title: 'POST /v1/bots 请求体' })
+  .meta({
+    title: 'POST /v1/bots 请求体',
+    anyOf: [{ required: ['root'] }, { required: ['progress'] }],
+  })
 export type AddBotRequest = z.infer<typeof addBotRequest>
 export const addBotData = z
   .object({
@@ -2118,6 +2133,10 @@ export const addBotData = z
       .object({ versions: z.number().int(), last_at: z.string() })
       .nullable()
       .meta({ description: '这个标识以前存过几版、最近一版的时间，会接着往下存；没存过为 null' }),
+    progress: z
+      .object({ open: z.number().int(), closed: z.number().int() })
+      .nullable()
+      .meta({ description: '试读一次平台进度的件数：没关的、最近关了的；没有写 progress 为 null' }),
   })
   .meta({ title: 'POST /v1/bots' })
 export type AddBotData = z.infer<typeof addBotData>
@@ -2127,6 +2146,10 @@ export const editBotRequest = z
     name: botFields.name.optional(),
     exclude: botFields.exclude.optional(),
     roles: botFields.roles.optional(),
+    progress: botProgress
+      .nullable()
+      .optional()
+      .meta({ description: '整节替换，先试读一次，读不通就不保存；null 是去掉' }),
   })
   .refine((r) => Object.values(r).some((v) => v !== undefined), {
     message: '至少写一项要修改的内容',

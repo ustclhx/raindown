@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import type { WakeRecentRecord } from '@raindown/core'
-import type { WakeCommandRun } from '../src/wake/command.ts'
+import type { LocalCommandRun, WakeRecentRecord } from '@raindown/core'
 import type { WakeTransport } from '../src/wake/sender.ts'
 import { createWakeService, type WakeService } from '../src/wake/service.ts'
 import { deliveryEnv, type Env, QUESTION_OPTIONS, ROLES, WS } from './delivery-fixtures.ts'
@@ -23,7 +22,7 @@ function controlled() {
   const waiters: { n: number; resolve: () => void }[] = []
   const transport: WakeTransport = {
     url: async () => 'unreachable',
-    command(req): WakeCommandRun {
+    command(req): LocalCommandRun {
       let finish: () => void = () => {}
       const done = new Promise<'ok'>((r) => {
         finish = () => r('ok')

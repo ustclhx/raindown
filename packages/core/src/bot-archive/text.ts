@@ -46,9 +46,10 @@ const NEEDS_ATTENTION: readonly BotSkipReason[] = ['secret', 'too_large', 'bad_n
 export const botSkipNeedsAttention = (skip: Pick<BotSkip, 'reason'>): boolean =>
   NEEDS_ATTENTION.includes(skip.reason)
 
-/** 四种状态（D6）：还没核对过、没核对成功、有文件没收、已存好。 */
-export type BotState = 'never' | 'failed' | 'partial' | 'saved'
-export function botState(o: Pick<BotOverview, 'status' | 'skipped'>): BotState {
+/** 存档的状态（D6）：只看进度不存档、还没核对过、没核对成功、有文件没收、已存好。 */
+export type BotState = 'none' | 'never' | 'failed' | 'partial' | 'saved'
+export function botState(o: Pick<BotOverview, 'bot' | 'status' | 'skipped'>): BotState {
+  if (o.bot.root === undefined) return 'none'
   if (o.status.failure !== null) return 'failed'
   if (o.status.last_success_at === null) return 'never'
   return o.skipped.some(botSkipNeedsAttention) ? 'partial' : 'saved'
@@ -64,7 +65,11 @@ export function botAgoText(at: string, now: number): string {
 }
 
 /** 状态的一句话；没核对成功时带原因和上次成功的时间。 */
-export function botStatusText(o: Pick<BotOverview, 'status' | 'skipped'>, now: number): string {
+export function botStatusText(
+  o: Pick<BotOverview, 'bot' | 'status' | 'skipped'>,
+  now: number,
+): string {
+  if (o.bot.root === undefined) return '只看平台进度，不存档'
   const { failure, last_success_at: success } = o.status
   if (failure !== null) {
     const last = success === null ? '还没有成功核对过。' : `上次成功：${botAgoText(success, now)}。`

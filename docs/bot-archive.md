@@ -32,12 +32,13 @@ roles:
 |---|---|
 | `id` | 标识，1 到 64 个小写字母、数字或连字符，和文件名一致。**登记后不能改** |
 | `name` | 给你看的名字，最多 40 个字 |
-| `root` | bot 文件夹的完整路径，从 `/` 开始。**登记后不能改**，搬家见下文 |
+| `root` | bot 文件夹的完整路径，从 `/` 开始。**登记后不能改**，搬家见下文。不写就不存档，这时要写 `progress` |
 | `exclude` | 不收的文件或目录，相对 `root`，目录以 `/` 结尾，最多 200 条。平台自己生成的说明和配置可以写在这里 |
 | `roles` | 可选，这个 bot 对应的角色标识，只用来在网页的存档页上点过去看这个角色 |
+| `progress` | 可选，bot 平台上的进度从哪读，见[平台上的进度](#平台上的进度) |
 
 - 文件夹必须已经存在、是普通文件夹（不能是链接），不能在 Raindown 的数据目录里，也不能包含数据目录；两个 bot 的文件夹不能相同，也不能一个套着另一个。
-- 名字、路径和不收的名单里如果像是有密钥，不会保存。
+- 名字、路径、不收的名单和 `progress` 里如果像是有密钥，不会保存。
 - 每次登记、修改、移除都在 `config/` 里留一次提交，只含这一个文件；没成功就恢复原样。
 
 ## 收什么，不收什么
@@ -128,8 +129,64 @@ raindown bot remove demo-bot
 - `edit` 只改写出来的选项；`--exclude` 会替换整份名单，原来写过的要一起写上。把已经存过的文件加进名单后，下一版里就没有它了，以前的版本还在。
 - bot 搬了家：先 `remove`，再用同一个标识登记新的文件夹，会接着原来的历史往下存。登记成功时会告诉你这个标识以前存过几版；如果这其实是另一个 bot，请移除后换一个标识。
 - `remove` 只是不再核对，存下的存档和 bot 的文件都不动。
-- 有一份登记文件写坏了、看不出是哪个文件夹时，不能登记新的 bot，也不能取出，免得撞上它的文件夹；其他 bot 照常核对。改好它，或者提交后用 `remove` 移除。
+- 只登记了 `progress` 的 bot 没有存档，不会核对。想开始存档，先 `remove`，再写上文件夹重新登记。
+- 有一份登记文件写坏了、看不出是哪个文件夹时，不能再登记文件夹，也不能取出，免得撞上它的文件夹；其他 bot 照常核对。改好它，或者提交后用 `remove` 移除。
 - 你手工改过登记文件又没提交时，`edit` 和 `remove` 会停下，请先在 `config/` 里提交或撤销。
+
+## 平台上的进度
+
+你直接在 bot 自己的平台上派的活，Raindown 也可以读出来：写清运行哪条只读命令、输出里的每一项对应什么。不经过 bot，也不改平台上的任何东西。现在只在登记时试读一次，告诉你读到几件；定时读取和在看板上显示还没有做好。
+
+把写法存成一个文件，例如 `progress.yaml`：
+
+```yaml
+platform: 示例平台
+open: [/usr/local/bin/demo-platform, items, list, --json]
+open_next: [/usr/local/bin/demo-platform, items, list, --json, --cursor, "{cursor}"]
+recent: [/usr/local/bin/demo-platform, items, list, --all, --json]
+items: result.items
+next: result.nextCursor
+fields:
+  id: uid
+  title: title
+  status: status
+  updated_at: updatedAt
+  waiting_for: wait.text
+  question: question.text
+  links: links[].ref
+status:
+  planned: todo
+  in_progress: doing
+  needs_you: needs_owner
+  done: done
+  canceled: cancelled
+```
+
+```sh
+raindown bot add demo-bot --name "示例 bot" --root /Users/me/demo-bot --progress-file progress.yaml
+raindown bot edit demo-bot --progress-file progress.yaml
+raindown bot edit demo-bot --clear-progress
+```
+
+只看进度、不存档的，登记时不写 `--root`。
+
+| 设置 | 含义 |
+|---|---|
+| `platform` | 平台的名字，给你看的 |
+| `open` | 列出**全部没关的**事项 |
+| `open_next`、`next` | 一页放不下时才写，两个要一起写。`next` 是下一页的标记在输出的哪里，`open_next` 是取下一页的命令，其中一个参数写成 `{cursor}` |
+| `recent` | 列出最近变化的一页，**要包括已经关了的** |
+| `items` | 事项列表在输出的哪里；输出本身就是列表时写 `""` |
+| `fields` | 每个字段在一个事项的哪里。必须写 `id`（不会变的编号）、`title`、`status`、`updated_at`；可以写 `waiting_for`（在等谁、等什么）、`question`、`note`（说明）、`place`（在平台的哪里处理）、`number`、`links` |
+| `status` | 平台的每种状态对应哪一种：`todo` 没开始、`doing` 在做、`needs_owner` 等你、`done` 做完、`cancelled` 取消 |
+
+- **命令必须是只读的。** Raindown 拦不住会改东西的命令，请你登记前确认。命令以你的身份运行，要写程序的完整路径；不能用 `|`、`*`、`~` 和终端里设的变量，需要时写一个小程序，登记那个小程序。
+- 位置只能写点路径，列表后面加 `[]`，例如 `wait.text`、`links[].ref`。对不上的平台，也用一个只读的小程序先把输出转好。
+- 时间要是带时区的写法（例如 `2026-12-20T08:00:00Z`），或者从 1970 年起的秒、毫秒。
+- 一条命令最多运行 30 秒；一轮最多 60 秒、`open` 最多 10 页、输出合计最多 4 MiB。
+- 有一处对不上就整份不收，并写明是第几个事项的哪一项。平台多了一种没写过的状态也算，请在 `status` 里加上。
+- `next` 写错了位置看不出来，会当成没有下一页。登记后请把读到的件数和平台上对一下。
+- 读到的文字先遮住像密钥的部分，每项最多留 500 个字。
 
 ## 忘掉的内容仍在历史里
 

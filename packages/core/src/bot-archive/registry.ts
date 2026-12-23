@@ -2,6 +2,9 @@ import { lstatSync, readdirSync } from 'node:fs'
 import { chmod, link, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { stringify } from 'yaml'
+import { readProgress } from '../bot-progress/read.ts'
+import { progressFailurePath, progressFailureText } from '../bot-progress/text.ts'
+import type { BotProgressConfig, ReadProgressOptions } from '../bot-progress/types.ts'
 import {
   type DeliverablesDirState,
   type FileRead,
@@ -22,25 +25,28 @@ import { scanEachForSecrets } from '../write/secrets.ts'
 import { type FileVersion, fileAt, StrandedFile, sameFile, takeFile } from './files.ts'
 import { isPlainDirectory, isWithin, overlaps } from './locate.ts'
 import { BOT_FILE_MAX_BYTES, botFile, botId } from './schema.ts'
-import type { BotAdded, BotEdit, BotRegistration, InvalidBot } from './types.ts'
+import type { BotAdded, BotEdit, BotProgressTrial, BotRegistration, InvalidBot } from './types.ts'
 
 /**
  * bot 的登记文件 `config/bots/<标识>.yaml`（add-bot-archive D2）：读取、新建、修改、移除。
  *
  * 排他新建，在 `config/` 仓库只提交这一个路径，用和存档提交相同的办法固定父提交与字节；提交失败时撤回；
  * 有没提交的改动、操作期间被别人改过就停下，不碰原有内容。
- * 名称、路径与不收名单先过密钥扫描，命中就不写。报错不回显填的内容，也不带 git 与扫描器的输出。
+ * 名称、路径、不收名单与进度的命令和对照先过密钥扫描，命中就不写；新写的 `progress` 再试读一次，读不通也不写。
+ *报错不回显填的内容，也不带 git 与扫描器的输出。
  */
 
 export interface RegistryOptions {
   home: string
   gitleaksBin?: string
   git?: GitOptions
+  /** 试读进度时用的选项（中止、上限）。 */
+  progress?: ReadProgressOptions
 }
 
 const SUBDIR = 'bots'
 const HEADER =
-  '# bot 的文件夹：Raindown 只读它，把里面的文字按版本存进知识库。改这个文件立即生效。\n'
+  '# bot 的登记：root 是它的文件夹，progress 是平台上的进度从哪读；Raindown 都只读。改这个文件立即生效。\n'
 
 const repoPath = (id: string) => `${SUBDIR}/${id}.yaml`
 export const botFilePath = (id: string) => `config/${repoPath(id)}`
@@ -58,8 +64,11 @@ export const invalidBotFile = (id: string, message: string): Result<never> =>
 interface InvalidRead {
   state: 'invalid'
   message: string
-  /** 写着的文件夹；读不了、解析不了、没写或写错时为 null，无从知道它登记着哪里。 */
-  root: string | null
+  /**
+   * 写着的文件夹；`none` 是看得出它本来就没登记文件夹（只看进度）；读不了、解析不了、该写没写或写错时为
+   * `unknown`，无从知道它登记着哪里。
+   */
+  folder: { root: string } | 'none' | 'unknown'
   /** 文件在，但没有权限等原因读不了。 */
   denied?: boolean
 }
@@ -96,23 +105,42 @@ export function readBot(home: string, id: string): BotRead {
   if (dir.state !== 'ok' && dir.state !== 'unreadable') return { state: 'absent' }
   const file = dir.state === 'unreadable' ? null : readFile(join(dir.path, `${id}.yaml`))
   if (file?.kind === 'absent') return { state: 'absent' }
-  const bad = (problems: SpecProblem[], root: string | null = null): InvalidRead => ({
+  const bad = (
+    problems: SpecProblem[],
+    folder: InvalidRead['folder'] = 'unknown',
+  ): InvalidRead => ({
     state: 'invalid',
     message: `登记文件 ${botFilePath(id)} 有问题：${problemsText(problems)}`,
-    root,
+    folder,
   })
   if (file === null) return { ...bad([{ path: '', message: UNREADABLE }]), denied: true }
   if (file.kind !== 'text') return bad([{ path: '', message: '文件太大，或不是 UTF-8 文本' }])
   const yaml = parseYaml(file.text, '登记文件')
   if (!yaml.ok) return bad(yaml.problems)
-  const given = (yaml.value as { root?: unknown } | null)?.root
-  const root = typeof given === 'string' && given.startsWith('/') ? given : null
+  const folder = folderOf(yaml.value)
   const parsed = botFile.safeParse(yaml.value)
-  if (!parsed.success) return bad(issuesToProblems(parsed.error.issues, yaml.value, botFile), root)
+  if (!parsed.success)
+    return bad(issuesToProblems(parsed.error.issues, yaml.value, botFile), folder)
   if (parsed.data.id !== id)
-    return bad([{ path: 'id', message: `要与文件名一致，写成 ${id}` }], root)
-  if (overlaps(parsed.data.root, home)) return bad([{ path: 'root', message: INSIDE_HOME }], root)
+    return bad([{ path: 'id', message: `要与文件名一致，写成 ${id}` }], folder)
+  const { root } = parsed.data
+  if (root !== undefined && overlaps(root, home))
+    return bad([{ path: 'root', message: INSIDE_HOME }], folder)
   return { state: 'ok', bot: parsed.data, text: file.text }
+}
+
+/** 一份内容不合格的登记写着哪个文件夹。没写 `root` 时，只有写了 `progress`、又没有可能是笔误的设置项，才算没登记。 */
+function folderOf(value: unknown): InvalidRead['folder'] {
+  if (value === null || typeof value !== 'object') return 'unknown'
+  const { root, progress } = value as { root?: unknown; progress?: unknown }
+  if (typeof root === 'string' && root.startsWith('/')) return { root }
+  const keys = Object.keys(value)
+  return !keys.includes('root') &&
+    progress !== undefined &&
+    progress !== null &&
+    keys.every((k) => Object.hasOwn(botFile.shape, k))
+    ? 'none'
+    : 'unknown'
 }
 
 export interface BotFiles {
@@ -120,7 +148,7 @@ export interface BotFiles {
   invalid: InvalidBot[]
   /** 全部登记写着的文件夹，含登记文件其他地方写坏了的。 */
   roots: string[]
-  /** 看不出登记着哪个文件夹的那几份：读不了、解析不了、太大，或 `root` 没写对。 */
+  /** 看不出登记着哪个文件夹的那几份：读不了、解析不了、太大，或 `root` 没写对；只看进度的不算。 */
   unreadable: InvalidBot[]
 }
 
@@ -143,16 +171,21 @@ export function readBots(home: string): Result<BotFiles> {
     const read = readBot(home, id)
     if (read.state === 'ok') {
       out.bots.push(read.bot)
-      out.roots.push(read.bot.root)
+      if (read.bot.root !== undefined) out.roots.push(read.bot.root)
     } else {
       const message =
         read.state === 'invalid'
           ? read.message
           : `config/${SUBDIR}/ 里有一个文件用不了：文件名要是 bot 的标识（小写字母、数字、连字符），而且是普通文件`
-      const item = { id: redactSecrets(id), message }
+      const item: InvalidBot = {
+        id: redactSecrets(id),
+        message,
+        ...(read.state === 'invalid' && read.folder === 'none' ? { progress_only: true } : {}),
+      }
       out.invalid.push(item)
-      if (read.state === 'invalid' && read.root !== null) out.roots.push(read.root)
-      if (read.state === 'invalid' && read.root === null) out.unreadable.push(item)
+      if (read.state !== 'invalid' || read.folder === 'none') continue
+      if (read.folder === 'unknown') out.unreadable.push(item)
+      else out.roots.push(read.folder.root)
     }
   }
   return ok(out)
@@ -193,12 +226,43 @@ export const pathForScan = (path: string): string => {
   return [path, ...segs, ...segs.map((s) => s.replace(/\.[^.]*$/, ''))].join('\n')
 }
 
-/** 名称、路径与不收名单里有没有像密钥的文字；有就指出是哪一项，不回显内容。 */
+/** 命令既按每个参数看，也按连成一行看（选项和值分成两个参数写时才认得出来）。 */
+function progressForScan(p: BotProgressConfig): [string, string][] {
+  const commands = (['open', 'open_next', 'recent'] as const).flatMap((key) =>
+    (p[key] ?? []).length === 0
+      ? []
+      : [[`progress.${key}`, [p[key]?.join(' '), ...(p[key] ?? []).map(pathForScan)].join('\n')]],
+  ) as [string, string][]
+  return [
+    ...commands,
+    ['progress.platform', p.platform],
+    ['progress.fields', [p.items, p.next ?? '', ...Object.values(p.fields)].join('\n')],
+    ['progress.status', Object.keys(p.status).join('\n')],
+  ]
+}
+
+/** 照登记的写法真读一次：读不通就不保存，并写明是哪一项对不上。 */
+async function tryProgress(
+  o: RegistryOptions,
+  progress: BotProgressConfig,
+): Promise<Result<BotProgressTrial>> {
+  const read = await readProgress(progress, o.progress)
+  // 中枢正在停止：不是登记写得不对。
+  if (!read.ok && read.failure.reason === 'stopped')
+    return fail('retryable', 'hub_busy', '中枢正在停止，没有保存，请稍后再试')
+  if (read.ok) return ok({ open: read.snapshot.open.length, closed: read.snapshot.closed.length })
+  return invalid('没有保存', [
+    { path: progressFailurePath(read.failure), message: progressFailureText(read.failure) },
+  ])
+}
+
+/** 名称、路径、不收名单与进度这一节里有没有像密钥的文字；有就指出是哪一项，不回显内容。 */
 async function checkSecrets(o: RegistryOptions, bot: BotRegistration): Promise<Result<void>> {
   const fields: [string, string][] = [
     ['name', bot.name],
-    ['root', pathForScan(bot.root)],
+    ...(bot.root === undefined ? [] : [['root', pathForScan(bot.root)] as [string, string]]),
     ...bot.exclude.map((p, i): [string, string] => [`exclude.${i}`, pathForScan(p)]),
+    ...(bot.progress === undefined ? [] : progressForScan(bot.progress)),
   ]
   const scanned = await scanEachForSecrets(
     raindownPaths(o.home).state,
@@ -225,7 +289,8 @@ function parse(raw: unknown): Result<BotRegistration> {
   const parsed = botFile.safeParse(raw)
   if (!parsed.success)
     return invalid('没有保存', issuesToProblems(parsed.error.issues, raw, botFile))
-  const bot = { ...parsed.data, root: resolve(parsed.data.root) }
+  const { root } = parsed.data
+  const bot = root === undefined ? parsed.data : { ...parsed.data, root: resolve(root) }
   // 写得进去就要读得回来：按最后写进文件的字节数，用读取时的同一个上限。
   if (Buffer.byteLength(render(bot)) > BOT_FILE_MAX_BYTES)
     return invalid('没有保存', [
@@ -239,9 +304,10 @@ const render = (b: BotRegistration): string =>
   stringify({
     id: b.id,
     name: b.name,
-    root: b.root,
+    ...(b.root === undefined ? {} : { root: b.root }),
     ...(b.exclude.length > 0 ? { exclude: b.exclude } : {}),
     ...(b.roles.length > 0 ? { roles: b.roles } : {}),
+    ...(b.progress === undefined ? {} : { progress: b.progress }),
   })
 
 const checkFailed = (id: string): Result<never> =>
@@ -447,6 +513,26 @@ async function save(
   }
 }
 
+/** 标识没被占用，文件夹能登记。没有文件夹的不用管别的登记写着哪里。 */
+function canAdd(home: string, bot: BotRegistration): Result<void> {
+  const all = readBots(home)
+  if (!all.ok) return all
+  if (readBot(home, bot.id).state !== 'absent') {
+    return fail(
+      'failure',
+      'bot_exists',
+      `标识 ${bot.id} 已经登记过了（${botFilePath(bot.id)}），没有改动它；请换一个标识`,
+    )
+  }
+  if (bot.root === undefined) return ok(undefined)
+  const blocked = unknownRoots(all.data)
+  if (!blocked.ok) return blocked
+  const problem = rootProblem(home, bot.root, all.data.roots)
+  return problem === null
+    ? ok(undefined)
+    : invalid('没有保存', [{ path: 'root', message: problem }])
+}
+
 /**
  * 新建登记。不合法返回 `invalid_bot`（逐项问题），标识已占用返回 `bot_exists`。移除过的标识可以再用，换了文件夹也行：
  * bot 会搬家，历史接着往下存；`versionsOf` 查这个标识以前存过没有，结果里写明。
@@ -461,30 +547,28 @@ export async function addBot(
   const bot = parsed.data
   const clean = await checkSecrets(o, bot)
   if (!clean.ok) return clean
+  // 先看标识占没占用、文件夹行不行，不白等一次试读；拿到锁以后再核对一遍。
+  const free = canAdd(o.home, bot)
+  if (!free.ok) return free
+  const trial = bot.progress === undefined ? ok(null) : await tryProgress(o, bot.progress)
+  if (!trial.ok) return trial
   return withWriteLock(o.home, async () => {
-    const all = readBots(o.home)
-    if (!all.ok) return all
-    if (readBot(o.home, bot.id).state !== 'absent') {
-      return fail(
-        'failure',
-        'bot_exists',
-        `标识 ${bot.id} 已经登记过了（${botFilePath(bot.id)}），没有改动它；请换一个标识`,
-      )
-    }
-    const blocked = unknownRoots(all.data)
-    if (!blocked.ok) return blocked
-    const problem = rootProblem(o.home, bot.root, all.data.roots)
-    if (problem !== null) return invalid('没有保存', [{ path: 'root', message: problem }])
+    const still = canAdd(o.home, bot)
+    if (!still.ok) return still
     const versions = await versionsOf(bot.id)
     if (!versions.ok) return versions
     const saved = await save(o, bot.id, null, render(bot), `bot: 登记 ${bot.id}`)
     if (!saved.ok) return saved
     const last = versions.data[0]
-    return ok({ bot, earlier: last ? { versions: versions.data.length, last_at: last.at } : null })
+    return ok({
+      bot,
+      earlier: last ? { versions: versions.data.length, last_at: last.at } : null,
+      progress: trial.data,
+    })
   })
 }
 
-/** 改名称、不收名单或对应角色；标识和文件夹不能改。 */
+/** 改名称、不收名单、对应角色或进度；标识和文件夹不能改。写了新的进度就先试读一次。 */
 export async function editBot(
   o: RegistryOptions,
   id: string,
@@ -494,11 +578,14 @@ export async function editBot(
     const read = readBot(o.home, id)
     if (read.state === 'absent') return botNotFound(id)
     if (read.state === 'invalid') return invalidBotFile(id, read.message)
+    const { progress: old, ...bot } = read.bot
+    const progress = edit.progress === undefined ? old : edit.progress
     const parsed = parse({
-      ...read.bot,
+      ...bot,
       ...(edit.name === undefined ? {} : { name: edit.name }),
       ...(edit.exclude === undefined ? {} : { exclude: edit.exclude }),
       ...(edit.roles === undefined ? {} : { roles: edit.roles }),
+      ...(progress === undefined || progress === null ? {} : { progress }),
     })
     return parsed.ok ? ok({ bot: parsed.data, text: read.text }) : parsed
   }
@@ -506,6 +593,10 @@ export async function editBot(
   if (!planned.ok) return planned
   const clean = await checkSecrets(o, planned.data.bot)
   if (!clean.ok) return clean
+  if (edit.progress && planned.data.bot.progress) {
+    const trial = await tryProgress(o, planned.data.bot.progress)
+    if (!trial.ok) return trial
+  }
   return withWriteLock(o.home, async () => {
     const now = next()
     if (!now.ok) return now

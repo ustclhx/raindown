@@ -127,12 +127,18 @@ export function fakeBots(...bots: BotRegistration[]): FakeBots {
       fake.calls.push('add')
       if (fake.bots.has(input.id)) return fail('failure', 'bot_exists', `已经有 bot ${input.id} 了`)
       fake.bots.set(input.id, input)
-      return ok({ bot: input, earlier: fake.earlier })
+      return ok({
+        bot: input,
+        earlier: fake.earlier,
+        progress: input.progress === undefined ? null : { open: 2, closed: 1 },
+      })
     },
     async edit(id, edit) {
       fake.calls.push('edit')
       return known(id, (bot) => {
-        const next = { ...bot, ...edit }
+        const { progress = bot.progress, ...rest } = edit
+        const { progress: _, ...old } = bot
+        const next = { ...old, ...rest, ...(progress ? { progress } : {}) }
         fake.bots.set(id, next)
         return ok(next)
       })

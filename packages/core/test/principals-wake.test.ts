@@ -13,6 +13,7 @@ import {
   git,
   initRaindownHome,
   isNumericLoopbackHost,
+  LOCAL_COMMAND_ENV,
   loadPrincipal,
   PRINCIPAL_FILE_MAX_BYTES,
   type Principal,
@@ -20,7 +21,6 @@ import {
   principalFile,
   runDoctor,
   type VisibilityTask,
-  WAKE_COMMAND_ENV,
   type WakeConfig,
   type WakeEvent,
   type WakeRole,
@@ -869,7 +869,7 @@ describe('通知格式、结果码与记录（D9–D12）', () => {
     }
     expect(wakeRecentRecord.safeParse(record).success).toBe(true)
     expect(wakeRecentRecord.safeParse({ ...record, fingerprint: 'x' }).success).toBe(false)
-    expect([...WAKE_COMMAND_ENV]).toEqual([
+    expect([...LOCAL_COMMAND_ENV]).toEqual([
       'PATH',
       'HOME',
       'USER',

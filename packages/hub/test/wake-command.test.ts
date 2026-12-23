@@ -3,7 +3,7 @@
  * 命令收到的东西"）。真实起进程；超时与宽限用注入的时长，不真等 30 秒。每个用例结束都按进程组核对
  * 没有残留进程。
  */
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { randomBytes } from 'node:crypto'
 import {
   chmodSync,
@@ -16,10 +16,11 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { WAKE_COMMAND_ENV } from '@raindown/core'
-import { runWakeCommand, type WakeCommandRequest } from '../src/wake/command.ts'
+import { LOCAL_COMMAND_ENV, type LocalCommandRequest, runLocalCommand } from '@raindown/core'
 import { createWakeSender, defaultWakeTransport } from '../src/wake/sender.ts'
 
+// `bun test` 里进程一开始就起的第一个命令，偶尔收不到它结束的通知（约百分之一）；先让事件循环转一圈就不会。
+beforeAll(() => Bun.sleep(20))
 const roots: string[] = []
 /** 用例里记下的进程组与进程，结束时核对、兜底清理。 */
 const groups: number[] = []
@@ -70,7 +71,7 @@ function script(dir: string, name: string, body: string): string {
 
 const readNumber = (path: string) => Number(readFileSync(path, 'utf8').trim())
 
-function req(command: string[], home: string, o: Partial<WakeCommandRequest> = {}) {
+function req(command: string[], home: string, o: Partial<LocalCommandRequest> = {}) {
   return {
     command,
     home,
@@ -110,7 +111,7 @@ describe('命令收到的东西', () => {
       LANG: 'en_US.UTF-8',
       TMPDIR: process.env.TMPDIR ?? '/tmp',
     }
-    const run = runWakeCommand(req([process.execPath, capture, out, ...args], home, { env }))
+    const run = runLocalCommand(req([process.execPath, capture, out, ...args], home, { env }))
     expect(await run.done).toBe('ok')
     const got = JSON.parse(readFileSync(out, 'utf8')) as {
       args: string[]
@@ -121,7 +122,7 @@ describe('命令收到的东西', () => {
     expect(got.args).toEqual(args)
     expect(got.stdin).toBe('')
     expect(got.cwd).toBe(realpathSync(home))
-    const allowed = new Set<string>(WAKE_COMMAND_ENV)
+    const allowed = new Set<string>(LOCAL_COMMAND_ENV)
     const names = Object.keys(got.env)
     expect(names.length).toBeGreaterThan(0)
     expect(names.filter((n) => !allowed.has(n))).toEqual([])
@@ -137,7 +138,7 @@ describe('命令收到的东西', () => {
     const home = tmp()
     const out = join(home, 'capture.json')
     const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home }
-    const run = runWakeCommand(req([process.execPath, capture, out], home, { env }))
+    const run = runLocalCommand(req([process.execPath, capture, out], home, { env }))
     expect(await run.done).toBe('ok')
     const got = JSON.parse(readFileSync(out, 'utf8')) as { env: Record<string, string> }
     expect(Object.keys(got.env).sort()).toEqual(['HOME', 'PATH'])
@@ -154,13 +155,13 @@ describe('结果码', () => {
       'loud.sh',
       'head -c 8000000 /dev/zero\nhead -c 8000000 /dev/zero >&2\nexit 0',
     )
-    expect(await runWakeCommand(req([exit3], dir)).done).toBe('exit_3')
-    expect(await runWakeCommand(req([killed], dir)).done).toBe('signal_SIGTERM')
-    expect(await runWakeCommand(req([join(dir, 'missing')], dir)).done).toBe('spawn_failed')
-    expect(await runWakeCommand(req(['/bin/sh', '-c', 'exit 0'], join(dir, 'nope'))).done).toBe(
+    expect(await runLocalCommand(req([exit3], dir)).done).toBe('exit_3')
+    expect(await runLocalCommand(req([killed], dir)).done).toBe('signal_SIGTERM')
+    expect(await runLocalCommand(req([join(dir, 'missing')], dir)).done).toBe('spawn_failed')
+    expect(await runLocalCommand(req(['/bin/sh', '-c', 'exit 0'], join(dir, 'nope'))).done).toBe(
       'spawn_failed',
     )
-    expect(await runWakeCommand(req([loud], dir)).done).toBe('ok')
+    expect(await runLocalCommand(req([loud], dir)).done).toBe('ok')
   })
 })
 
@@ -211,7 +212,7 @@ describe('进程组与超时', () => {
   test('命令卡住：组长与它起的子进程都忽略 SIGTERM，超时后整组被结束，记 timeout', async () => {
     const dir = tmp()
     const timer = manualTimeout()
-    const run = runWakeCommand(
+    const run = runLocalCommand(
       req([stuckScript(dir, 'stuck.sh')], dir, {
         killGraceMs: 300,
         startTimeout: timer.startTimeout,
@@ -236,7 +237,7 @@ describe('进程组与超时', () => {
       'detach.sh',
       `echo $$ > "${dir}/leader"\nsleep 60 >/dev/null 2>&1 &\necho $! > "${dir}/child"\nexit 0`,
     )
-    const run = runWakeCommand(req([sh], dir, { startTimeout: timer.startTimeout }))
+    const run = runLocalCommand(req([sh], dir, { startTimeout: timer.startTimeout }))
     expect(await run.done).toBe('ok')
     const { leader, child } = await ready(dir)
     expect(timer.fired).toBe(false)
@@ -252,7 +253,7 @@ describe('进程组与超时', () => {
       `echo $$ > "${dir}/leader"\nsleep 60 &\necho $! > "${dir}/child"\nexit 0`,
     )
     // 超时从不触发：如果等管道关闭，done 永远不会完成，用例在期限内失败。
-    const run = runWakeCommand(req([sh], dir, { startTimeout: timer.startTimeout }))
+    const run = runLocalCommand(req([sh], dir, { startTimeout: timer.startTimeout }))
     expect(await run.done).toBe('ok')
     const { leader, child } = await ready(dir)
     expect(timer.fired).toBe(false)
@@ -268,7 +269,7 @@ describe('进程组与超时', () => {
       'outside.sh',
       `echo $$ > "${dir}/leader"\n/usr/bin/perl -e 'setpgrp(0,0); open(F, ">", "${dir}/outside"); print F $$; close F; sleep 60' &\nwhile [ ! -s "${dir}/outside" ]; do sleep 0.01; done\nexit 0`,
     )
-    const run = runWakeCommand(req([sh], dir, { startTimeout: timer.startTimeout }))
+    const run = runLocalCommand(req([sh], dir, { startTimeout: timer.startTimeout }))
     expect(await run.done).toBe('ok')
     expect(timer.fired).toBe(false)
     const leader = readNumber(join(dir, 'leader'))
@@ -283,7 +284,7 @@ describe('进程组与超时', () => {
   test('stop()：忽略 SIGTERM 的在途命令整组 TERM，宽限后 KILL 并核实', async () => {
     const dir = tmp()
     const timer = manualTimeout()
-    const run = runWakeCommand(
+    const run = runLocalCommand(
       req([stuckScript(dir, 'stop.sh')], dir, {
         killGraceMs: 200,
         startTimeout: timer.startTimeout,
@@ -301,7 +302,7 @@ describe('进程组与超时', () => {
   test('宽限期内系统时钟回拨：停止用时不变（宽限按单调时钟算）', async () => {
     const dir = tmp()
     const timer = manualTimeout()
-    const run = runWakeCommand(
+    const run = runLocalCommand(
       req([stuckScript(dir, 'clock.sh')], dir, {
         killGraceMs: 200,
         startTimeout: timer.startTimeout,
@@ -378,7 +379,7 @@ describe('发送器的 stop() 回收顺序（D11）', () => {
         ...defaultWakeTransport,
         command(r) {
           limits = [r.timeoutMs, r.killGraceMs]
-          return runWakeCommand({ ...r, timeoutMs: 100 })
+          return runLocalCommand({ ...r, timeoutMs: 100 })
         },
       },
     })
