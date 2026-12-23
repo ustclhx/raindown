@@ -190,7 +190,7 @@ raindown task new "在 README 里加一句话：这是一家卖手工蜡烛的�
   trap '[ $? -eq 0 ] || echo "没有做完，请先看上面的报错"' EXIT
   data="${RAINDOWN_HOME:-$HOME/raindown-home}"
   cd ~/raindown-app
-  test -d "$data/state"
+  test -d "$data/state" || { echo "找不到数据目录 $data"; exit 1; }
   raindown daemon uninstall
   backup=$(mktemp -d "$HOME/raindown-backup-$(date +%Y%m%d-%H%M%S)-XXXX")
   git rev-parse HEAD > "$backup/version"
@@ -208,7 +208,7 @@ raindown task new "在 README 里加一句话：这是一家卖手工蜡烛的�
 
 - **做完会看到**：最后写明“已就绪”，“提交”后面是新的编号。再运行 `raindown daemon status`，“中枢版本”和它一样，两个服务都“已加载”。然后运行 `raindown ui` 重新登录网页，重新打开工具。
 - **不对时**：
-  - 显示“没有做完”：服务这时可能是停着的，数据没有丢。处理好报错，再整段粘贴一次。每次都会另存一份备份，要退回时用**最早**的那份。
+  - 显示“没有做完”：服务这时可能是停着的，数据没有丢。处理好报错，再整段粘贴一次。每次都会另存一份备份，这次升级要是存了几份，退回时用其中**时间最早**的那份。
   - 编号没变：本来就没有新版本。
   - “中枢版本”后面写着“现在的代码是……”：服务还在运行旧代码，再运行一次 `raindown daemon install`。
 - 备份里有凭据，只留在自己电脑上，不要上传。新版用稳了可以删掉。存过密钥的，解密用的私钥不在备份里，要 [单独保管](secrets.md)。
@@ -225,8 +225,7 @@ raindown task new "在 README 里加一句话：这是一家卖手工蜡烛的�
   ls -d ~/raindown-backup-*
   printf '把要退回的那一行粘贴到这里，按回车：'
   read -r backup
-  test -s "$backup/version"
-  test -d "$backup/data/state"
+  test -s "$backup/version" && test -d "$backup/data/state" || { echo "这不是一份完整的备份：$backup"; exit 1; }
   cd ~/raindown-app
   raindown daemon uninstall
   saved=$(mktemp -d "$HOME/raindown-new-$(date +%Y%m%d-%H%M%S)-XXXX")
@@ -261,7 +260,7 @@ raindown task new "在 README 里加一句话：这是一家卖手工蜡烛的�
    (
      set -e
      trap '[ $? -eq 0 ] || echo "没有做完，请先看上面的报错"' EXIT
-     test ! -e ~/raindown-data
+     test ! -e ~/raindown-data || { echo "新位置已经有东西了，换个名字或先移走"; exit 1; }
      raindown daemon uninstall
      mv ~/raindown-home ~/raindown-data
      echo 'export RAINDOWN_HOME="$HOME/raindown-data"' >> ~/.zshrc
