@@ -349,6 +349,10 @@ describe('reply 唤醒（--reply-only）', () => {
         'kb_get',
         'kb_query',
         'kb_search',
+        // 只给本人的三个读操作：MCP 会话里仍然不列出。
+        'outcome_list',
+        'outcome_show',
+        'report_show',
         'role_config',
         'role_list',
         'role_show',
