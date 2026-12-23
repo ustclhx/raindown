@@ -207,19 +207,22 @@ function lineWaiter(proc: Proc) {
 
 /**
  * 建一个世界：沙盒、`raindown init` 建的数据目录、项目 `ws/demo`、中枢端口、叫醒接收端、假的 claude / codex。
- * 中枢还没起。
+ * 中枢还没起。`launcher` 换中枢启动器（知识库端到端用自己的，指令与回话格式相同）。
  */
-export async function createWorld(clockStart: number): Promise<World> {
+export async function createWorld(
+  clockStart: number,
+  o: { launcher?: string } = {},
+): Promise<World> {
   const sb = createSandbox()
   try {
-    return await setupWorld(sb, clockStart)
+    return await setupWorld(sb, clockStart, o.launcher ?? HUB_LAUNCHER)
   } catch (error) {
     await sb.close()
     throw error
   }
 }
 
-async function setupWorld(sb: Sandbox, clockStart: number): Promise<World> {
+async function setupWorld(sb: Sandbox, clockStart: number, launcher: string): Promise<World> {
   const home = join(sb.root, 'rd-home')
   const fakeBin = join(sb.root, 'fake-bin')
   const marks = join(sb.root, 'marks')
@@ -293,7 +296,7 @@ async function setupWorld(sb: Sandbox, clockStart: number): Promise<World> {
     async start(o = {}) {
       const proc = sb.spawn(
         'clock-hub',
-        [BUN, HUB_LAUNCHER],
+        [BUN, launcher],
         childEnv({
           RAINDOWN_E2E_CLOCK_START: String(world.now),
           ...(o.notify ? { RAINDOWN_E2E_NOTIFY: '1' } : {}),
