@@ -9,14 +9,7 @@
 
 想先试一试或做验收：`bun install` 后运行 `bun run demo init && bun run demo start`，起一套不含真实资料、可随时清空的演示环境，见 [docs/demo.md](docs/demo.md)。
 
-## 依赖
-
-| 工具 | 版本 | 用途 |
-|---|---|---|
-| Bun | ≥ 1.4 | 运行时与测试（代码保持 Node 兼容） |
-| git | ≥ 2.28（已在 2.39.5 上验证） | brain / raw / config 仓库；`raindown doctor` 检查此版本 |
-| gitleaks | ≥ 8.19.0（已在 8.30.1 上验证） | 密钥扫描；需要 `gitleaks stdin` 与 `gitleaks git --staged` 子命令 |
-| sops、age | 已在 3.13.3、1.3.2 上验证 | 只有要存密钥时才需要（带鉴权的叫醒、Telegram），见 [docs/secrets.md](docs/secrets.md) |
+依赖版本和可选工具见[安装说明第 1 步](docs/install.md#1-装好依赖)。
 
 ## 开发
 

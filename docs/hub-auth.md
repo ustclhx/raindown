@@ -652,7 +652,7 @@ worker 只持有本次派工的令牌（`run/tasks/<任务>/dispatch-tokens/<租
 | native（Codex permissions profile） | Codex `workspace-write`、`read-only`（codex-orca、codex-exec） | 沙箱内执行的命令：raindown-home 整体、私钥目录、用户 `~/.codex`、执行器的 CODEX_HOME 等拒绝读取，只放行本任务派工令牌；写入沿用 Codex 沙箱（`.git` hooks、config 收回只读） | Codex 进程本身及其内置工具、MCP 服务器；经审批越出沙箱的命令（批准即解除该命令的隔离，这类授权一律交给用户，supervisor 不代批） |
 | none | claude-sdk bash 沙箱开启、supervisor 唤醒会话、pr-merge（节点内执行） | — | 同“隔离前” |
 
-细节见 [executors.md「外层 seatbelt 施加」](executors.md#外层-seatbelt-施加worker-credential-isolation-414) 与其中的「`native`」。
+细节见 [executors.md「外层 seatbelt 施加」](executors.md#外层-seatbelt-施加worker-credential-isolation-4144) 与其中的「`native`」。
 执行配置可用 `isolation: required` 要求隔离，不满足时不启动 harness；升级与回滚见 [executors.md「升级到隔离」](executors.md#升级到隔离worker-credential-isolation-62)
 与 [「回滚隔离」](executors.md#回滚隔离worker-credential-isolation-62)。
 

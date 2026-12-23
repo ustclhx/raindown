@@ -23,7 +23,7 @@
 
 日志：`$RAINDOWN_HOME/state/logs/{hub,node}.log`，按大小轮转。
 
-plist 里写的是安装时 bun 与 `packages/cli/src/main.ts` 的绝对路径。仓库移动或 bun 重装后，`raindown daemon status` 和 `raindown doctor` 会报路径失效，重新运行 `raindown daemon install` 即可。
+plist 里写的是安装时 bun 与 `packages/cli/src/main.ts` 的绝对路径。仓库移动或 bun 重装后，`raindown daemon status` 和 `raindown doctor` 会报路径失效，先按[安装说明第 2 步](install.md#2-为服务单独克隆一份代码)核对命令指向，再重新安装。已有角色配置也引用了这些路径，需要按第 7 步重新生成。
 
 ## 节点配置（`config/node.yaml`）
 

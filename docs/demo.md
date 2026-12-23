@@ -125,7 +125,7 @@ rd hub status
 rd role add helper-a --name 评审助手 --kind human --workspace ws/demo
 rd role add bot-b --name 夜班机器人 --kind automated --workspace ws/demo --can task_create
 rd role add other-c --name 另一项目助手 --kind human --workspace ws/demo-other
-rd role credential issue helper-a --note 演示
+rd role credential issue helper-a --note "演示 Claude Code"
 rd role credential issue bot-b --note 演示
 rd role credential issue other-c --note 演示
 ```
@@ -150,7 +150,7 @@ CRED_A=<helper-a 的凭据文件>   CRED_B=<bot-b 的凭据文件>   CRED_C=<oth
 rd role config helper-a --tool claude --credential-file $CRED_A
 ```
 
-它只输出文字，不写任何文件。Claude Code 要先把输出里的 `.mcp.json` 和 `.claude/settings.json` 片段放进你要让它打开的**项目目录**，再在这个目录里运行输出里的试用命令；Codex 可以直接用输出里的临时参数试用。两种都不改任何全局配置。工具接好后会列出六个工具：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；`bot-b` 开了建任务的能力，会多一个 `task_create`。
+生成配置不会写文件。按[安装说明第 7 步](install.md#7-接一个工具)放好项目配置，只用这里的 `rd` 和演示凭据。先别运行“先试一单”。工具接好后会列出六个工具：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；`bot-b` 开了建任务的能力，会多一个 `task_create`。
 
 再给角色建一张试单：
 
@@ -158,7 +158,7 @@ rd role config helper-a --tool claude --credential-file $CRED_A
 rd role trial start helper-a
 ```
 
-输出里有一段"原样复制给工具"的话和试单编号。把这段话交给接好的工具，它会领取、查看、被拒绝一次、交结果。工具做完之后，再看结果：
+输出里有一段"原样复制给工具"的话和试单编号。在项目目录运行刚生成的“先试一单”命令，或把这段话交给接好的工具。它会领取、查看、被拒绝一次、交结果。工具做完之后，再看结果：
 
 ```bash
 rd role trial show helper-a <试单编号>
@@ -391,7 +391,7 @@ rd task show <分诊任务> | grep '"readonly": true'
 
 **在网页上看**（先用 `bun run demo ui` 打印的链接登录）：
 
-1. 点顶部的**项目**，点进 `ws/demo`。"数据源"里"演示官网"右边写着**失败中**。点"演示官网"进入数据源页：状态写"失败中"，"最近的数据"里每分钟一行"计划探测 · 失败：对方回了 503"；"用到它的自动化规则"写着"角色 triage-bot 的规则 site-down"。点"再探一次"会马上探一次，结果记在下面。
+1. 点顶部的**项目**，点进"演示项目"。"数据源"里"演示官网"右边写着**失败中**。点"演示官网"进入数据源页：状态写"失败中"，"最近的数据"里每分钟一行"计划探测 · 失败：对方回了 503"；"用到它的自动化规则"写着"角色 triage-bot 的规则 site-down"。点"再探一次"会马上探一次，结果记在下面。
 2. 点顶部的**看板**，"待领"一列多了一张卡片：标题是"演示官网连续 3 次没探通：查一查是什么原因，交一份说明"，带"只读"标记，写着"指给 角色 分诊助手（triage-bot）"。点卡片进任务页："创建"一栏写"由角色 分诊助手（triage-bot）的自动化规则 site-down 自动开出"，"监测记录"里有一条"数据源 demo-site · 出现异常"。
 3. 点顶部的**角色**，点进"分诊助手"，往下找到"自动化"一栏：写着规则 site-down 的"什么时候／满足什么／做什么"，以及"今天已开 1 / 3 张"。这里网页上只能看，要改规则请在终端改。
 
@@ -437,7 +437,7 @@ rd suggestion list
 
 **在网页上看**：
 
-1. 点顶部的**看板**，再点"等你"一组页头的**全部提醒**：进入"待决定"，多了一条"建议"，写着"角色 分诊助手（triage-bot）提的"、理由和"涉及：配置"，点"去查看并决定"。同一条建议也出现在**项目 → ws/demo** 的"待批建议"里。
+1. 点顶部的**看板**，再点"等你"一组页头的**全部提醒**：进入"待决定"，多了一条"建议"，写着"角色 分诊助手（triage-bot）提的"、理由和"涉及：配置"，点"去查看并决定"。同一条建议也出现在**项目 → 演示项目**的"待批建议"里。
 2. 建议页写着目标、理由、"来自 任务 …（批准这条建议只会建一张新任务，不代表签收那张任务的结果单）"，下面是"批准后会建的任务"预览。点"批准并建任务"，页面跳到新建出来的任务页，"创建"写"你本人（批准建议 …后建的）"；点"驳回这条建议"则不建任务。想改指给谁、交付约定或只读，先点"换一种建法"，再点"按这个重新看"。
 3. 回到**看板**：分诊任务现在在"等你"一列，写着"等人审阅"和"去处理"。点进去能看到分诊助手交的结果单，你看完点"签收"。
 
@@ -705,7 +705,7 @@ bun run demo bot aa --credential-file="$CRED_AA2" --once
 
 **预期**：这一张领取时的经验一节是"无"（经验只在同一个项目里）。
 
-**在网页上看**（可选）：**角色**页点进"演示执行者"，"经验"一节按项目列出：`ws/demo` 里只有你签收过的"新任务"，没有没签收的旧任务；`ws/demo-other` 显示"还没有（它在这个项目还没有你签收过的任务）"。
+**在网页上看**（可选）：**角色**页点进"演示执行者"，"经验"一节按项目列出："演示项目"里只有你签收过的"新任务"，没有没签收的旧任务；"另一个演示项目"显示"还没有（它在这个项目还没有你签收过的任务）"。
 
 ### 6. 巡检：每一类各一个样例
 
