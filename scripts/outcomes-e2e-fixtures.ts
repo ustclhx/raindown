@@ -344,6 +344,7 @@ export async function outcomeItems(w: World) {
       state: String(i.state),
       level: i.level,
       title: String(i.title),
+      body: String(i.body ?? ''),
     }))
     .sort((a, b) => a.id.localeCompare(b.id))
 }
