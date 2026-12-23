@@ -114,8 +114,10 @@ async function trustedIndexHits(home: string) {
     const tables = (
       db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]
     ).map((t) => t.name)
-    const research = tables.filter((t) => t.startsWith('research_'))
-    const trusted = tables.filter((t) => !t.startsWith('research_') && !t.startsWith('sqlite_'))
+    // 按表名前缀分组，只用来核对存放位置；读取外部调研仍只经 core 的函数（见 research-table-guard）。
+    const group = (t: string) => t.split('_')[0]
+    const research = tables.filter((t) => group(t) === 'research')
+    const trusted = tables.filter((t) => group(t) !== 'research' && group(t) !== 'sqlite')
     const hits = trusted.filter((t) =>
       hasMark(JSON.stringify(db.prepare(`SELECT * FROM "${t}"`).all())),
     )
