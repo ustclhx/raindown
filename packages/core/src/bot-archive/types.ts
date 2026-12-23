@@ -1,0 +1,171 @@
+import type { Result } from '../result.ts'
+
+/**
+ * bot 存档的公共类型（add-bot-archive）：登记、收集、版本与提醒。core 实现 `BotArchive`，
+ * 中枢包一层定时与互斥得到 `BotArchiveService`，网页、接口与日报只用这里的形状。
+ */
+
+/** 一份登记（`config/bots/<标识>.yaml`，D2）。 */
+export interface BotRegistration {
+  id: string
+  name: string
+  /** bot 文件夹的绝对路径。 */
+  root: string
+  /** 不收的路径，相对 `root`；目录以 `/` 结尾。 */
+  exclude: string[]
+  /** 对应的角色标识（不带 `role:`）；只用来连到角色页。 */
+  roles: string[]
+}
+
+export type BotEdit = Partial<Pick<BotRegistration, 'name' | 'exclude' | 'roles'>>
+
+/** 没收的原因（D3）。 */
+export const BOT_SKIP_REASONS = [
+  'excluded',
+  'hidden',
+  'link',
+  'not_text',
+  'too_large',
+  'secret',
+  'bad_name',
+] as const
+export type BotSkipReason = (typeof BOT_SKIP_REASONS)[number]
+
+/**
+ * 没收的一项。`hidden`、`not_text` 按目录合计（`path` 是目录，根为空串）；其余逐个文件，`count` 为 1。
+ * `secret` 另带规则名，不带内容和行文。
+ */
+export interface BotSkip {
+  path: string
+  reason: BotSkipReason
+  count: number
+  rules?: string[]
+}
+
+export interface BotArchivedFile {
+  path: string
+  sha256: string
+  bytes: number
+}
+
+/** `brain/bots/<标识>/archive.json`：不含时间，没有变化时逐字节相同（D4）。 */
+export interface BotManifest {
+  version: 1
+  files: BotArchivedFile[]
+  skipped: BotSkip[]
+}
+
+/** 这一轮没成的原因（D4）；上一版都不动。 */
+export const BOT_SYNC_FAILURES = [
+  'root_unavailable',
+  'emptied',
+  'unstable',
+  'archive_too_large',
+  'secret_scan_unavailable',
+  'write_failed',
+] as const
+export type BotSyncFailure = (typeof BOT_SYNC_FAILURES)[number]
+
+/** 核对状态（`state/bot-archive.json` 里的一项，D6）；时间是 ISO 8601。 */
+export interface BotSyncStatus {
+  last_attempt_at: string | null
+  last_success_at: string | null
+  /** 最近一次没成的原因；最近一次成功后为 null。 */
+  failure: BotSyncFailure | null
+  consecutive_failures: number
+}
+
+export interface BotOverview {
+  bot: BotRegistration
+  status: BotSyncStatus
+  /** 最近存下的一版；一版都没有时为 null。 */
+  head: { commit: string; at: string; files: number; bytes: number } | null
+  skipped: BotSkip[]
+}
+
+/** 登记文件坏了的 bot：照样列出，不影响别的。 */
+export interface InvalidBot {
+  id: string
+  message: string
+}
+
+export interface BotVersionFile {
+  path: string
+  change: 'added' | 'changed' | 'deleted'
+  added_lines: number
+  deleted_lines: number
+}
+
+/** 一版；`files` 不含 `archive.json`。 */
+export interface BotVersion {
+  commit: string
+  at: string
+  files: BotVersionFile[]
+}
+
+export interface BotDiffLine {
+  kind: 'same' | 'added' | 'deleted'
+  text: string
+}
+
+export interface BotFileDiff extends BotVersionFile {
+  /** 带上下文的几段；段与段之间省略了没变的行。 */
+  hunks: BotDiffLine[][]
+  /** 太长，只给了前面一部分。 */
+  truncated: boolean
+}
+
+/** 一轮的结果：`commit` 为 null 表示没有变化、没有提交。 */
+export interface BotSyncOutcome {
+  id: string
+  commit: string | null
+  changed: number
+  added: number
+  deleted: number
+}
+
+/** 日报用的异常（D7）；`key` 稳定，用来和上一份日报比出新出现的。 */
+export interface BotAlert {
+  key: string
+  bot: string
+  name: string
+  kind: 'large_deletion' | 'new_script' | 'secret' | 'stale'
+  /** 文件或"多个文件"的说明所需的事实；文案由显示的一方写。 */
+  path?: string
+  deleted_lines?: number
+  deleted_files?: number
+  last_success_at?: string | null
+}
+
+/** core 提供的全部能力；都只处理本机的登记文件与数据目录。 */
+export interface BotArchive {
+  list(): Promise<Result<{ bots: BotOverview[]; invalid: InvalidBot[] }>>
+  show(id: string): Promise<Result<BotOverview>>
+  add(input: BotRegistration): Promise<Result<BotRegistration>>
+  edit(id: string, edit: BotEdit): Promise<Result<BotRegistration>>
+  /** 只移除登记，不动存档。 */
+  remove(id: string): Promise<Result<{ id: string }>>
+  /** 核对一次并记下状态；`acceptEmpty` 是本人确认"确实清空了"。 */
+  sync(id: string, o?: { acceptEmpty?: boolean }): Promise<Result<BotSyncOutcome>>
+  /** 新的在前；`before` 是上一页最后一版的提交。 */
+  history(
+    id: string,
+    o?: { limit?: number; before?: string },
+  ): Promise<Result<{ versions: BotVersion[]; more: boolean }>>
+  /** 某一版相对它的上一版改了什么；缺省是最近一版。 */
+  diff(id: string, commit?: string): Promise<Result<{ version: BotVersion; files: BotFileDiff[] }>>
+  /** 把某一版取到不存在或空的文件夹（D9）。 */
+  export(
+    id: string,
+    to: string,
+    commit?: string,
+  ): Promise<Result<{ commit: string; files: number; bytes: number }>>
+  /** [from, to) 里存下的版本引出的异常，加上此刻仍在的疑似密钥与超过一天没核对成功。 */
+  alerts(o: { from: number; to: number; now: number }): Promise<BotAlert[]>
+}
+
+/** 中枢里的服务：在 `BotArchive` 之上加每 15 分钟一轮和同一个 bot 不重叠。 */
+export interface BotArchiveService extends BotArchive {
+  /** 逐个核对全部登记的 bot；一个失败不影响别的。 */
+  syncAll(): Promise<void>
+}
