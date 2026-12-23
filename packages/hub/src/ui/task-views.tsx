@@ -17,6 +17,7 @@ import {
   type NormalizedField,
   OBSERVATION_MEASURE_HINT,
   observationWords,
+  type ProgressEntry,
   type ReportQuestion,
   SKILLS_PER_TASK_MAX,
   type SubmissionView,
@@ -47,6 +48,19 @@ import {
   Snippet,
   Time,
 } from './page.tsx'
+import {
+  type BoardProgress,
+  interleave,
+  type LinkedProgress,
+  PROGRESS_COLUMN,
+} from './progress-board.ts'
+import {
+  LinkedProgressLines,
+  ProgressCard,
+  ProgressNotices,
+  type TaskProgress,
+  TaskProgressSection,
+} from './progress-views.tsx'
 import type { ProjectNames } from './project-names.ts'
 import { READONLY_HELP, type SuggestionCard, SuggestionCardView } from './suggestion-views.tsx'
 import type { ManagedResult, StoryEntry } from './task-story.ts'
@@ -154,7 +168,7 @@ export const TopBar: FC<{ current?: SiteSection | undefined }> = ({ current }) =
 // ---------- 看板 ----------
 
 /** 看板上的一张卡片：目标、项目、种类、阶段、谁在做、更新时间。 */
-export interface BoardCard {
+export interface BoardCard extends LinkedProgress {
   id: string
   goal: string
   workspace: string
@@ -189,6 +203,8 @@ export interface BoardModel {
   cards: BoardCard[]
   /** 待批的建议（D18）：放在"等你"一组，三种排列都有，项目筛选同样生效。 */
   suggestions: SuggestionCard[]
+  /** bot 平台上的事（add-platform-progress D6）；没有配置时没有。 */
+  progress?: BoardProgress | null
   /** 未关闭的提醒条数（"等你"一组页头的"全部提醒（n）"，没有时也显示）。 */
   reminders: number
   now: number
@@ -252,7 +268,8 @@ const TaskCard: FC<{ card: BoardCard; now: number }> = ({ card, now }) => (
       ) : null}
       <Time iso={card.updated_at} now={now} />
     </div>
-    {card.column === 'waiting_you' ? (
+    {card.progress ? <LinkedProgressLines entries={card.progress} /> : null}
+    {card.column === 'waiting_you' && !card.asked_on_platform ? (
       <a class="btn primary small" href={`${taskHref(card.id)}#actions`}>
         去处理
       </a>
@@ -264,29 +281,34 @@ const Group: FC<{
   column: BoardColumn
   cards: BoardCard[]
   suggestions?: SuggestionCard[]
+  progress?: ProgressEntry[]
   /** "等你"一组页头的"全部提醒（n）"。 */
   reminders?: number
   now: number
-}> = ({ column, cards, suggestions = [], reminders, now }) => (
+}> = ({ column, cards, suggestions = [], progress = [], reminders, now }) => (
   <section class={`board-group col-${column}`} data-group={column}>
     <h2>
       {BOARD_COLUMN_LABELS[column]}
-      <span class="count">{cards.length + suggestions.length}</span>
+      <span class="count">{cards.length + suggestions.length + progress.length}</span>
       {column === 'waiting_you' && reminders !== undefined ? (
         <a class="group-link" href="/ui/inbox" data-inbox-link>
           全部提醒（{reminders}）
         </a>
       ) : null}
     </h2>
-    {cards.length + suggestions.length === 0 ? (
+    {cards.length + suggestions.length + progress.length === 0 ? (
       <p class="empty-note">{column === 'waiting_you' ? '没有待处理事项' : '没有任务'}</p>
     ) : null}
     {suggestions.map((card) => (
       <SuggestionCardView card={card} now={now} />
     ))}
-    {cards.map((card) => (
-      <TaskCard card={card} now={now} />
-    ))}
+    {interleave(cards, progress).map((row) =>
+      'card' in row ? (
+        <TaskCard card={row.card} now={now} />
+      ) : (
+        <ProgressCard entry={row.entry} now={now} />
+      ),
+    )}
   </section>
 )
 
@@ -297,9 +319,16 @@ const suggestionsFor = (column: BoardColumn, list: SuggestionCard[]) =>
 const byColumn = (cards: BoardCard[], column: BoardColumn) =>
   cards.filter((c) => c.column === column)
 
+const progressFor = (column: BoardColumn, list: ProgressEntry[]) =>
+  list.filter((e) => PROGRESS_COLUMN[e.state] === column)
+
 export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
   const { cards, now, layout, suggestions } = model
-  const waiting = byColumn(cards, 'waiting_you').length + suggestions.length
+  const entries = model.progress?.entries ?? []
+  const waiting =
+    byColumn(cards, 'waiting_you').length +
+    suggestions.length +
+    progressFor('waiting_you', entries).length
   const projects = [
     ...new Set([...cards.map((c) => c.workspace), ...suggestions.map((s) => s.workspace)]),
   ].sort()
@@ -344,11 +373,22 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
             ))}
           </nav>
         </div>
+        {model.progress ? <ProgressNotices progress={model.progress} /> : null}
         <main class={`board-tasks layout-${layout}`} data-layout={layout}>
-          {cards.length === 0 && suggestions.length === 0 ? (
+          {cards.length + suggestions.length + entries.length === 0 ? (
             <p class="empty-note board-empty">
               {model.workspace === null ? '还没有任务' : '这个项目下还没有任务'}
             </p>
+          ) : null}
+          {layout === 'projects' && entries.length > 0 ? (
+            <section class="project-row" data-progress-row>
+              <h2 class="project-name">平台上的事</h2>
+              <div class="project-groups">
+                {BOARD_COLUMNS.map((col) => (
+                  <Group column={col} cards={[]} progress={progressFor(col, entries)} now={now} />
+                ))}
+              </div>
+            </section>
           ) : null}
           {layout === 'projects'
             ? projects.map((ws) => {
@@ -378,6 +418,7 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
                   column={col}
                   cards={byColumn(cards, col)}
                   suggestions={suggestionsFor(col, suggestions)}
+                  progress={progressFor(col, entries)}
                   reminders={model.reminders}
                   now={now}
                 />
@@ -782,6 +823,8 @@ export interface TaskPageModel {
   knowledge: TaskKnowledgeView | null
   /** 这张任务提出的建议、出处里写了这张任务的决策的度量（add-decision-outcomes D8）；没接上时为 null。 */
   links: { suggestions: TaskSuggestionLine[]; outcomes: TaskOutcomeLine[] } | null
+  /** 关联的平台事项（add-platform-progress D6）；没有时没有。 */
+  progress?: TaskProgress | null
   error?: PageError | null
   now: number
 }
@@ -2391,6 +2434,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
             dueAt={model.claims.at(-1)?.due_at ?? null}
             external={model.external}
           />
+          {model.progress ? <TaskProgressSection progress={model.progress} now={now} /> : null}
           <PickupOverdue model={model} />
           {model.holder_ineligible ? (
             <p class="page-notice" role="status" data-holder-ineligible={model.holder_ineligible}>

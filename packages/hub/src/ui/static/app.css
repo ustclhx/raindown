@@ -949,6 +949,108 @@ body.wide .top {
   text-decoration: underline;
 }
 
+/* bot 平台上的事：单独的卡片、收进任务卡片里的一行、最上面的提示 */
+
+.progress-notices {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 0 20px 6px;
+}
+
+.progress-notice {
+  margin: 0 0 8px;
+  padding: 9px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.progress-question,
+.progress-note,
+.progress-go,
+.progress-line > p {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.progress-question {
+  white-space: pre-line;
+}
+
+.progress-note {
+  color: var(--muted);
+}
+
+.task-card .progress-note {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.progress-go {
+  color: var(--int);
+  font-weight: 600;
+}
+
+.progress-where {
+  overflow-wrap: anywhere;
+}
+
+.task-card .progress-links,
+.task-page .task-progress .progress-links {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.task-card .progress-links a,
+.task-page .progress-links a {
+  color: var(--accent);
+}
+
+.progress-links li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.progress-line {
+  margin-top: 8px;
+  padding-top: 2px;
+  border-top: 1px solid var(--border);
+}
+
+.task-progress .progress-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-progress .progress-list > li {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.layout-list .task-card.kind-progress,
+.layout-list .task-card:has(> .progress-line) {
+  flex-wrap: wrap;
+}
+
+.layout-list .task-card.kind-progress > :not(.title, .meta),
+.layout-list .task-card > .progress-line {
+  flex: 0 0 100%;
+  min-width: 0;
+  margin-top: 0;
+}
+
 /* 四列：窄屏整体横向滚动 */
 
 .layout-columns {
@@ -1063,6 +1165,7 @@ body.wide .top {
 }
 
 body:has(.layout-list) .board-tools,
+body:has(.layout-list) .progress-notices,
 body:has(.layout-list) .top {
   max-width: 880px;
 }
@@ -1529,6 +1632,10 @@ a.btn {
 
   .board-tools {
     padding: 2px 12px 12px;
+  }
+
+  .progress-notices {
+    padding: 0 12px 6px;
   }
 
   .task-page > .actions[data-section] {

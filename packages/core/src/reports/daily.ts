@@ -2,6 +2,12 @@ import { createHash } from 'node:crypto'
 import type { z } from 'zod'
 import { subjectLabel, WHOLE_SOURCE_KEY } from '../automation/checks.ts'
 import type { BotAlert } from '../bot-archive/types.ts'
+import {
+  buildReportProgress,
+  REPORT_PROGRESS_HEADING,
+  reportProgressLines,
+} from '../bot-progress/report.ts'
+import type { ProgressAlert } from '../bot-progress/view.ts'
 import { PATROL_KINDS, type PatrolIssue, type PatrolKind } from '../kb/patrol.ts'
 import type {
   AutomationFired,
@@ -137,6 +143,11 @@ export interface DailyReportInput {
    * 读到了存档的日报的这一节（从来没有为 null）。没有登记 bot 时不给，日报与以前逐字节相同。
    */
   bots?: { alerts: readonly BotAlert[] | null; previous: ReportBotsRead | null }
+  /**
+   * 平台进度连续半小时以上没读成的（add-platform-progress D3），和此前最近一份有这一节的日报里的 key。
+   * 不增加要看一眼的理由。
+   */
+  progress?: { alerts: readonly ProgressAlert[]; previous: readonly string[] }
   /**
    * 成效一段（add-decision-outcomes D8）：算这份日报的那一批里判出的每份成效一行（达标、截断也列）。
    * 没有判定时不给或给空，载荷里就没有这个键（与以前的日报逐字节相同）。不增加要看一眼的理由。
@@ -459,6 +470,14 @@ export function buildDailyReport(input: DailyReportInput): DailyReport {
         ? { read: false }
         : buildReportBots(input.bots.alerts, input.bots.previous)
   if (bots?.read && bots.new.length > 0) reasons.push('bots_new')
+  const progress = buildReportProgress(
+    (input.progress?.alerts ?? []).map((a) => ({
+      ...a,
+      name: oneLine(a.name),
+      platform: a.platform === null ? null : oneLine(a.platform),
+    })),
+    input.progress?.previous ?? [],
+  )
   return {
     date: input.date,
     planned_at: input.planned_at,
@@ -473,6 +492,7 @@ export function buildDailyReport(input: DailyReportInput): DailyReport {
     insufficient,
     ...(knowledge === undefined ? {} : { knowledge }),
     ...(bots === undefined ? {} : { bots }),
+    ...(progress === undefined ? {} : { progress }),
     ...(input.outcomes !== undefined && input.outcomes.length > 0
       ? { outcomes: input.outcomes.map((row) => ({ ...row })) }
       : {}),
@@ -491,7 +511,7 @@ const botsUnclear = (r: DailyReport) =>
 
 /**
  * 这一天全部正常（D16"全部正常的文案另判"）：没有失败、没测成、空档、资料不足、开任务、等你的事，
- * bot 的存档读到了且没有要留意的。
+ * bot 的存档读到了且没有要留意的，平台进度没有还没好的和要提的故障。
  */
 export function reportAllClear(r: DailyReport): boolean {
   const w = r.waiting
@@ -499,6 +519,7 @@ export function reportAllClear(r: DailyReport): boolean {
     !r.attention &&
     !r.insufficient &&
     !botsUnclear(r) &&
+    (r.progress === undefined || r.progress.failing + r.progress.new.length === 0) &&
     r.invalid_sources.length === 0 &&
     r.sources.every(
       (s) => s.gaps.length === 0 && countsOf(s).every((c) => c.fail + c.unknown === 0),
@@ -870,6 +891,8 @@ export function renderDailyReport(
   if (knowledge !== null) lines.push(knowledge)
   const bots = reportBotsHeadline(r)
   if (bots !== null) lines.push('', bots, ...reportBotLines(r).map((x) => `- ${x}`))
+  const progress = reportProgressLines(r.progress)
+  if (progress.length > 0) lines.push('', REPORT_PROGRESS_HEADING, ...progress.map((x) => `- ${x}`))
   if (r.outcomes !== undefined && r.outcomes.length > 0) {
     lines.push('', REPORT_OUTCOMES_HEADING, ...r.outcomes.map(reportOutcomeLine))
   }

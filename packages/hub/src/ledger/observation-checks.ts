@@ -109,6 +109,7 @@ export function createObservationChecks(q: {
   all: All
   latestKnowledgeReport(before: string): import('@raindown/core').DailyReport | null
   latestBotsReport(before: string): { bots: import('@raindown/core').ReportBotsRead } | null
+  latestProgressKeys(before: string): readonly string[]
 }): ObservationChecks {
   const { get, all } = q
 
@@ -667,7 +668,11 @@ export function createObservationChecks(q: {
           const problem = reportDailyWriteProblem(draft)
           if (problem !== null) return invalid(problem)
         }
-        return knowledgeNewProblem(draft.payload) ?? botsNewProblem(draft.payload)
+        return (
+          knowledgeNewProblem(draft.payload) ??
+          botsNewProblem(draft.payload) ??
+          progressNewProblem(draft.payload)
+        )
       case 'task.auto_closed':
         return autoClosedProblem(draft, bound, batch)
       case 'task.evidence_checked':
@@ -709,6 +714,18 @@ export function createObservationChecks(q: {
       expected.slice(0, REPORT_BOTS_NEW_MAX).join() === b.new.map((a) => a.key).join()
       ? null
       : invalid('bot 的存档新出现的异常要与最近一份读到了存档的日报对比得出')
+  }
+
+  /** 平台进度一节提的（add-platform-progress D3）：以前的日报没提过的那几次故障。 */
+  function progressNewProblem(
+    p: Extract<LedgerEventDraft, { type: 'report.daily' }>['payload'],
+  ): Result<never> | null {
+    if (p.progress === undefined) return null
+    const known = new Set(q.latestProgressKeys(p.date))
+    const expected = p.progress.keys.filter((key) => !known.has(key))
+    return expected.join() === p.progress.new.map((a) => a.key).join()
+      ? null
+      : invalid('平台进度新提的故障要与以前的日报对比得出')
   }
 
   function autoClosedProblem(

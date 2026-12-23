@@ -22,6 +22,7 @@ import {
   localDate,
   type ManagedTaskView,
   MISCONFIGURED_TEXT,
+  type ProgressView,
   quotedCapability,
   RETRYABLE_BLOCKED_REASONS,
   type RegisteredSecrets,
@@ -75,6 +76,8 @@ import {
 } from './forms.ts'
 import { readKbSnapshot, taskKnowledgeView } from './knowledge-read.ts'
 import { type OutcomePages, suggestionGoal } from './outcome-routes.tsx'
+import { mergeProgress, type ProgressReader } from './progress-board.ts'
+import type { TaskProgress } from './progress-views.tsx'
 import { GLOBAL_REF, loadProjectNames, type ProjectNames } from './project-names.ts'
 import { managedResult, taskStory } from './task-story.ts'
 import {
@@ -144,6 +147,8 @@ export interface TaskPagesDeps {
   evidence?: Pick<EvidenceService, 'recheck'>
   /** 决策成效（add-decision-outcomes 第 7 节）：任务页"这张任务提出的建议"与"成效"两节。没接上时不显示。 */
   outcomes?: Pick<OutcomePages, 'task'>
+  /** bot 平台上的进度（add-platform-progress D6）；没接上或没有登记时看板与任务页不变。 */
+  progress?: ProgressReader
 }
 
 /** 签收表单里页面所见的取证编号与状态（隐藏字段）；不合法时按页面所见不明处理，交给汇合点拒绝。 */
@@ -184,6 +189,13 @@ export interface UiGate {
   sameOrigin(c: Context): boolean
   /** 没有有效会话时的页面（提示运行 `raindown ui`，不含任何任务内容）。 */
   login(c: Context): Response | Promise<Response>
+}
+
+const NO_PROGRESS: ProgressView = {
+  bots: [],
+  registrations_unreadable: false,
+  items: [],
+  not_shown: { needs_owner: 0, open: 0, closed: 0 },
 }
 
 const page = (node: unknown) => html`<!doctype html>${node}`
@@ -327,7 +339,13 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     const done = ledger.recentFinishedTasks({ ...filter, limit: BOARD_DONE_LIMIT })
     const names = namesOf(await loadRoles())
     const projects = await projectNames()
-    const cards = hideDeep([...open, ...done].map((t) => card(t, names, projects)))
+    const view = (await deps.progress?.view()) ?? NO_PROGRESS
+    // 合并在筛选和截断之后：只有真的显示出来的卡片才收起平台上的那一行。
+    const { cards, progress } = mergeProgress(
+      hideDeep([...open, ...done].map((t) => card(t, names, projects))),
+      hideDeep(view),
+      BOARD_DONE_LIMIT,
+    )
     // 待批的建议（D18）：同一个项目筛选；带外部内容的只写固定说明，全文在建议页看。
     const suggestions = hideDeep(
       ledger
@@ -352,6 +370,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       projects,
       cards,
       suggestions,
+      progress,
       reminders: ledger.listInboxItems({ state: 'open', limit: -1 }).length,
       now: deps.now(),
     }
@@ -876,9 +895,22 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       : plain
   }
 
+  /** 关联这张任务的平台事项；没有为 null。 */
+  const progressOf = async (task: string): Promise<TaskProgress | null> => {
+    const view = hideDeep((await deps.progress?.view({ task })) ?? NO_PROGRESS)
+    if (view.items.length === 0) return null
+    const sources = new Set(view.items.map((e) => e.bots[0]?.id))
+    return {
+      entries: view.items,
+      unread: view.bots.filter((b) => b.problem !== null && sources.has(b.id)),
+      registrations_unreadable: view.registrations_unreadable,
+    }
+  }
+
   const renderTask = async (c: Context, task: TaskView, status = 200, extra: TaskExtra = {}) => {
     const ctx = await roleContext()
     const knowledge = await knowledgeOf(task)
+    const progress = await progressOf(task.id)
     // 现读角色之后按最新状态出页面：读角色期间任务可能已经变了。
     const fresh = ledger.getTask(task.id) ?? task
     const context = await Promise.all((fresh.contract.context ?? []).map(contextRef))
@@ -898,6 +930,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
             source_names: sourceNames,
             project: (await projectNames()).of(fresh.workspace),
             knowledge,
+            progress,
           }}
         />,
       ),

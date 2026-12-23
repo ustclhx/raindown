@@ -21,6 +21,7 @@ import type { FC } from 'hono/jsx'
 import { BOTS_ANCHOR, botHref } from './bot-views.tsx'
 import { ReportOutcomes } from './outcome-views.tsx'
 import { Crumbs, KB_PATROL, Shell } from './page.tsx'
+import { ReportProgressLines } from './progress-views.tsx'
 import type { ProjectNames } from './project-names.ts'
 import { reportAnchor, sourceHref } from './source-views.tsx'
 import { TopBar } from './task-views.tsx'
@@ -139,6 +140,7 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
         ))}
         <KnowledgeLine report={r} />
         <BotsLines report={r} />
+        <ReportProgressLines report={r} />
       </section>
 
       <ReportOutcomes rows={r.outcomes ?? []} views={model.outcomes} />

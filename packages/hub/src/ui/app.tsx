@@ -33,6 +33,7 @@ import { createBotPages } from './bot-routes.tsx'
 import { type KnowledgePagesDeps, mountKnowledgePages } from './knowledge-routes.tsx'
 import { createOutcomePages, type OutcomePagesDeps } from './outcome-routes.tsx'
 import { Board, type BoardModel, BoardPage, LoginPage, type UiItem } from './page.tsx'
+import type { ProgressReader } from './progress-board.ts'
 import { loadProjectNames } from './project-names.ts'
 import { mountRolePages, type RolePagesDeps } from './role-routes.tsx'
 import { SESSION_TTL_MS, type UiSessions } from './sessions.ts'
@@ -123,6 +124,8 @@ export interface UiAppDeps {
    * `delivery` 与 `roles`；未提供时不显示、不挂载。
    */
   bots?: BotArchiveService
+  /** bot 平台上的进度（add-platform-progress D6）：看板与任务页，与接口同一个服务。需要同时提供 `delivery`。 */
+  progress?: ProgressReader
 }
 
 const uiActRequest = z.strictObject({
@@ -444,6 +447,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
       {
         ...deps.delivery,
         ...(outcomes ? { outcomes } : {}),
+        ...(deps.progress ? { progress: deps.progress } : {}),
         ledger: deps.inbox.ledger,
         tasks: deps.inbox.tasks,
         home: deps.inbox.home,
