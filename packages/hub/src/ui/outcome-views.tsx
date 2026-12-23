@@ -154,7 +154,7 @@ export const ProjectOutcomes: FC<{ model: ProjectOutcomesModel }> = ({ model }) 
             {rest.map((l) => (
               <li data-outcome={l.view.id}>
                 <PendingHead v={l.view} />
-                <span>{webWording(withoutTitle(l.view))}</span>
+                <span class="outcome-goal">{webWording(withoutTitle(l.view))}</span>
                 <span class="meta" data-progress>
                   {l.next} · <Progress p={l.progress} />
                 </span>

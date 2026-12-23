@@ -2627,6 +2627,16 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   margin: 12px 0 4px;
 }
 
+/* 其余观察中：目标那句在标题下面另起一行。 */
+.task-page .outcome-goal {
+  display: block;
+}
+
+/* 每天统计下面的合计：小标题和上面的逐天隔开。 */
+.task-page h3[data-totals-label] {
+  margin: 12px 0 4px;
+}
+
 /* 观察中已有数据不全的天：只把"到期会判证据不足"那半句标成琥珀色。 */
 .task-page .outcome-warn {
   color: var(--dec-text);
