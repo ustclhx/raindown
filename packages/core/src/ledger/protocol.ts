@@ -2789,6 +2789,15 @@ export const ENDPOINTS = {
     userOnly: true,
     response: removeRoleData,
   },
+  // 平台进度（add-platform-progress D7）。
+  'bot-progress': {
+    method: 'GET',
+    path: '/v1/bot-progress',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    response: botProgressData,
+  },
   // bot 存档（add-bot-archive D8）。
   'bots-list': {
     method: 'GET',

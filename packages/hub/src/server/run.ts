@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import {
   appendCapture,
   type BotArchive,
@@ -36,6 +37,13 @@ import { type Automation, createAutomation } from '../automation/index.ts'
 import { createReviewTrigger, type ReviewTrigger } from '../automation/review.ts'
 import { createBotRoutes } from '../bot-archive/routes.ts'
 import { createBotArchiveService } from '../bot-archive/service.ts'
+import { createProgressRoutes } from '../bot-progress/routes.ts'
+import {
+  type BotProgressDeps,
+  createBotProgressService,
+  type HubBotProgress,
+  progressSources,
+} from '../bot-progress/service.ts'
 import { buildStatusSnapshot } from '../channels/telegram/commands.ts'
 import { createTelegramLinks, type TelegramLinks } from '../channels/telegram/link.ts'
 import {
@@ -156,6 +164,8 @@ export interface RunHubOptions
   knowledge?: (real: KnowledgeSnapshots) => KnowledgeSnapshots
   /** bot 存档的注入点（测试用，add-bot-archive）：替换 core 的存档实现。生产不传。 */
   botArchive?: BotArchive
+  /** 平台进度的注入点（测试用，add-platform-progress）：替换登记与读取。生产不传。 */
+  botProgress?: Partial<Pick<BotProgressDeps, 'sources' | 'read'>>
   /** 收件箱的注入点（测试用）。 */
   inbox?: {
     /** 是否监听 config/inbox.yaml，默认 true。 */
@@ -214,6 +224,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       }),
     logger,
   })
+  /** 平台进度（add-platform-progress D2、D3）：定时、接口、网页与日报共用这一个；账本打开后建好。 */
+  let progress: HubBotProgress | undefined
   let stopWatch: (() => void) | undefined
   /** 角色领取的到期清扫（add-role-claims D10）：hub.started 之后立即扫一次，之后每 30 秒。 */
   let stopClaimExpiry: (() => void) | undefined
@@ -417,6 +429,24 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       if (!ledger || !config || !policiesService) return { mount: [] }
       const policy = policiesService
       // 知识库快照（add-reviewed-knowledge D15）：交付服务与自动化共用一份，按提交缓存。
+      const store = ledger
+      progress = createBotProgressService({
+        sources: options.botProgress?.sources ?? (() => progressSources(options.home)),
+        // 待变基：换成 core 的 `readProgress`；在那之前登记里也写不了 `progress`，不会走到这里。
+        read:
+          options.botProgress?.read ??
+          (async () => ({
+            ok: false,
+            failure: { reason: 'command_not_started', command: 'open' },
+          })),
+        statePath: join(raindownPaths(options.home).state, 'bot-progress.json'),
+        linkable: (id) => {
+          const contract = store.getTask(id)?.contract
+          return contract !== undefined && !('trial' in contract && contract.trial !== undefined)
+        },
+        now: () => clock.now(),
+        logger,
+      })
       const brainSnapshots = knowledgeSnapshots(raindownPaths(options.home).brain)
       const knowledge = options.knowledge?.(brainSnapshots) ?? brainSnapshots
       // 角色管理（add-role-claims D2、D3、D16）：与登记表共用一条写入队列。
@@ -607,6 +637,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         { path: '/', app: createPrincipalRoutes(principals, trials) },
         { path: '/', app: createWorkspaceRoutes(createProject) },
         { path: '/', app: createBotRoutes(bots) },
+        { path: '/', app: createProgressRoutes(progress) },
         // 建议（add-observations-and-triage 第 6 节）：批准走同一个交付服务建任务。
         {
           path: '/',
@@ -791,6 +822,12 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       const botRules = scheduler.setInternalRules('bots:', bots.rules)
       if (!botRules.ok) logger.warn('bot 存档的定时核对没有登记上', botRules.error)
       void bots.syncAll()
+      // 平台进度（add-platform-progress D3）：每分钟一轮，启动后立即读一轮；同样不等它做完。
+      if (progress) {
+        const rules = scheduler.setInternalRules('progress:', progress.rules)
+        if (!rules.ok) logger.warn('平台进度的定时读取没有登记上', rules.error)
+        void progress.readAll()
+      }
       // 配置核对（D8）：启动时登记一次 `probe:`，之后在 30 秒清扫里核对，变了才重新登记。
       const groups = [...(probes ? [probes.rules] : []), ...(automation ? [automation.rules] : [])]
       if (groups.length > 0) {
@@ -888,6 +925,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       const stoppingWake = wake?.stop()
       // bot 存档：不再开始新的核对、登记改动和取出；已经开始的等它做完，不留下写了一半的文件。
       const stoppingBots = bots.stop()
+      // 平台进度：中止在途的命令，等它们结束。
+      const stoppingProgress = progress?.stop()
       // 探测与取证：停订阅、取消在途请求（被取消的那次不写结果，D6、D22）。
       evidence?.stop()
       probes?.stop()
@@ -895,6 +934,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       review?.stop()
       await stoppingWake
       await stoppingBots
+      await stoppingProgress
       await policiesService?.stop()
       await existingPr?.stop()
       await prWatcher?.stop()
