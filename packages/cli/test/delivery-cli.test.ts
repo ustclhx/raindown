@@ -315,7 +315,7 @@ describe('普通任务查过就完成', () => {
   test('不加 --sign-off：建好就写明不用你看；交齐即完成，写明没有经过你确认；不对再退回，回到待领', async () => {
     const made = await human('task', 'new', '整理周报', '--workspace', WS)
     expect(made.exitCode).toBe(0)
-    expect(made.stdout).toContain('交了之后：不用你看，检查都通过就自动完成')
+    expect(made.stdout).toContain('交了之后：检查都通过就自动完成，有问题再找你')
     const id = store().listTasks({ limit: -1 })[0]?.id as string
     const claimId = await claim(id)
     const sent = await human('report', '--file', reportFile(ready(id, claimId)))
