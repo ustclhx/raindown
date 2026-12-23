@@ -1,6 +1,6 @@
 # Raindown 密钥命令
 
-先安装 sops、age 和 gitleaks，再运行 `raindown init`、`raindown secrets init`。
+先照 [安装说明](install.md) 装好 Raindown、sops 和 age，再运行 `raindown secrets init`。
 初始化会生成权限为 0600 的 `~/.config/sops/age/keys.txt`，在 config 仓库创建
 `.sops.yaml` 和空的 `secrets.sops.yaml` 并提交。重复初始化保留已有私钥和文件。
 **立即离线备份私钥；丢失后不能恢复已有密文。**

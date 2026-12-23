@@ -22,7 +22,7 @@
 
 ## 用命令行管理
 
-先启动中枢。示例使用已登记的项目 `ws/demo`，请换成自己的项目。按下文顺序操作，最后再撤销密钥和删除示例数据源。
+先启动中枢。示例使用已登记的项目 `ws/demo`，请换成自己的项目（还没有就先建一个，见 [安装说明第 6 步](install.md#6-建第一个项目)）。按下文顺序操作，最后再撤销密钥和删除示例数据源。
 
 ```sh
 raindown source add feed --name 外部订阅 --workspace ws/demo --origin external

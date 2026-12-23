@@ -17,8 +17,8 @@
 
 ### 0. 开始之前
 
-- 先确认中枢已经在运行：`raindown daemon status`（还没装的话用 `raindown daemon install`，或者在另一个终端里 `raindown hub start`）。
-- 用 `raindown ws list` 看有哪些项目。刚初始化的数据目录只有 `ws/global`，第一次试用就用它。
+- 先确认中枢已经在运行：`raindown daemon status`（还没装的话照 [安装说明](install.md) 做）。
+- 用 `raindown ws list` 看有哪些项目。刚初始化的数据目录只有 `ws/global`，自己的项目用 `raindown ws create` 或网页的"新建项目"建（见 [安装说明第 6 步](install.md#6-建第一个项目)）。
 
 ### 1. 建任务
 

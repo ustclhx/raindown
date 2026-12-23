@@ -2,6 +2,8 @@
 
 中枢（`dev.raindown.hub`）和节点（`dev.raindown.node`）以 macOS LaunchAgent 常驻：登录后自动启动，崩溃后由 launchd 拉起（`KeepAlive`，`ThrottleInterval` 5 秒）。
 
+第一次安装、升级、重启电脑以后会怎样、卸载和换数据目录，照 [安装说明](install.md) 做；本页是命令、配置和回滚限制的细节。
+
 ## 命令
 
 | 命令 | 作用 |
@@ -67,13 +69,12 @@ isolation:
 
 ## 从 Flow 迁移
 
-升级只更名与增加兼容入口，不会自动移动用户数据或改写已有账本；旧账本不能接着用，需要换新的数据目录（见第 3 步）。已签发 token 的 `fht_` / `fwk_` 前缀保持不变。
+Raindown 以前叫 Flow。停旧服务、旧目录怎么处理、重新安装，都照 [以前用过旧版](install.md#以前用过旧版) 做；这里只列改名带来的差别。
 
-1. **停服务**：在旧安装下运行 `flow daemon uninstall`（或停止手动启动的中枢和节点）。确认两个进程都已退出，再处理 SQLite 文件，避免 WAL 中的数据丢失。
-2. **移动 home**（只适用于 `state/` 下没有旧账本文件的目录；有旧账本时跳到第 3 步换新目录，不要整体搬）：将 `~/flow-home` 移到 `~/raindown-home`。也可以暂时保留旧目录；解析顺序为 `RAINDOWN_HOME` → `FLOW_HOME` → 默认目录。如果新默认目录不存在而旧默认目录存在，系统继续使用旧目录，`raindown doctor` 会显示来源与迁移提示。环境变量的空串视为未设置。
-3. **换新的数据目录**：本版本的账本叫 `state/ledger-v2.db`，和旧版本的账本结构不兼容，也不做迁移。数据目录的 `state/` 下只要还有旧版本的账本文件（`raindown.db`、`flow.db`、上一版的 `ledger.db`，或它们的 `-wal`、`-shm`、`-journal` 等附属文件），中枢、`raindown doctor` 和 `bun run demo start` 都拒绝，提示换一个新的数据目录并列出这些文件；它们不会打开、改动或删除这些文件，也不会给改名步骤。把 `RAINDOWN_HOME` 设成一个新的空文件夹后再启动即可，旧目录可以留作查阅。旧 `flow-*.db` 备份继续参与列出和轮转，新备份使用 `raindown-*.db`。要从备份恢复，只能把本版本的备份复制回 `state/ledger-v2.db`；旧版本的账本或备份只能用旧版本还原，改名放进来不会让格式兼容。
-4. **更新配置和策略**：将环境变量 `FLOW_*` 改为 `RAINDOWN_*`，MCP 服务器键 `flow` 改为 `raindown`，工具名 `mcp__flow__<工具>` 改为 `mcp__raindown__<工具>`，策略动作 `flow.admin` 改为 `raindown.admin`。旧策略名加载时会规范化并给出 warning，拒绝规则继续生效。`hub status` 与 `doctor` 可检查剩余旧规则。身份变量是例外：两套 actor 中任一个非 user 都会保留限制，两个不同的非 user 身份会报用法错误。
-5. **重新安装 daemon**：运行 `raindown daemon install`。它会先 bootout 并删除检测到的旧 `dev.flow.hub` / `dev.flow.node` plist，再安装 `dev.raindown.hub` / `dev.raindown.node`，输出旧服务清理结果。`status` / `uninstall` 同时识别旧标签。
-6. **重新链接全局 CLI**：在仓库执行 `bun install`，然后在 `packages/cli` 执行 `bun link`。后续调用使用 `raindown`；过渡期 `flow` 仍指向同一入口，只在 stderr 输出一行改名提示，stdout 与退出码保持不变。最后运行 `raindown doctor` 和 `raindown daemon status`。
+- **数据目录**：按 `RAINDOWN_HOME` → `FLOW_HOME` → 默认目录的顺序找。`~/raindown-home` 不存在而 `~/flow-home` 存在时，继续使用旧目录，`raindown doctor` 会显示来源与迁移提示。环境变量的空串视为未设置。
+- **旧账本**：本版本的账本是 `state/ledger-v2.db`，不读取也不迁移旧版本的账本（`raindown.db`、`flow.db`、`ledger.db` 及其附属文件）。要从备份恢复，只能把本版本的备份复制回 `state/ledger-v2.db`；旧版本的备份改名放进来不会让格式兼容。
+- **配置和策略里的名字**：环境变量 `FLOW_*` 改为 `RAINDOWN_*`，MCP 服务器键 `flow` 改为 `raindown`，工具名 `mcp__flow__<工具>` 改为 `mcp__raindown__<工具>`，策略动作 `flow.admin` 改为 `raindown.admin`。旧策略名加载时会规范化并给出提醒，拒绝规则继续生效。`raindown hub status` 与 `raindown doctor` 可检查剩余旧规则。身份变量是例外：两套 actor 中任一个非 user 都会保留限制，两个不同的非 user 身份会报用法错误。
+- **旧服务**：`raindown daemon install` 会先停掉并删除检测到的 `dev.flow.hub` / `dev.flow.node`；`status` 和 `uninstall` 同时识别旧名字。
+- **旧命令**：过渡期 `flow` 仍指向同一入口，只在 stderr 输出一行改名提示，stdout 与退出码保持不变。
 
-兼容期内，普通环境变量优先读取新名、缺省回退旧名；节点会同时传递两套身份与任务变量给子进程。HTTP 客户端只发送 `X-Raindown-Actor`，中枢仍接受 `X-Flow-Actor`；同时提供两个不同值时返回 400。`agents sync` 会用新受管标记原位替换 `flow-managed` 旧区块。
+兼容期内，普通环境变量优先读取新名、缺省回退旧名；节点会同时传递两套身份与任务变量给子进程。HTTP 客户端只发送 `X-Raindown-Actor`，中枢仍接受 `X-Flow-Actor`；同时提供两个不同值时返回 400。`agents sync` 会用新受管标记原位替换 `flow-managed` 旧区块。已签发 token 的 `fht_` / `fwk_` 前缀保持不变。
