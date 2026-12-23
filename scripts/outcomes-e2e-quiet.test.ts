@@ -196,7 +196,7 @@ describe('9.6 整天正常零打扰', () => {
       pages: [
         { page: `/ui/reports/${O}`, shows: '日报的成效一节一行达标' },
         { page: `/ui/outcomes/${o.record}`, shows: `${O} 算数 288 次、坏 0 次，达标` },
-        { page: '/ui/projects/ws/demo', shows: '最近已判一条达标' },
+        { page: '/ui/projects/demo', shows: '最近已判一条达标' },
         { page: '/ui/inbox', shows: '只有正向对照那条提醒，没有成效条目' },
       ],
     })

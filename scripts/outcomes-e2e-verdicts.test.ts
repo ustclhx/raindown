@@ -469,7 +469,7 @@ describe('9.3 三组数据三种结论', () => {
         },
         { page: `/ui/outcomes/${z.record}`, shows: '中途截断，原目标 2' },
         {
-          page: '/ui/projects/ws/demo',
+          page: '/ui/projects/demo',
           shows: '最近已判含截断；没能生效两条（次数不够、判定日没挪）',
         },
       ],
