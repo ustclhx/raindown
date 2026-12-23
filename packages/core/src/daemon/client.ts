@@ -147,6 +147,13 @@ async function roleCredential(): Promise<Result<string>> {
 
 const unavailable = () =>
   fail('retryable', HUB_UNAVAILABLE, '无法连接中枢，请运行 raindown daemon status 检查')
+/** 请求发出去了但没等到回应：不能说成连不上，写入可能已经做成。 */
+const noAnswer = (ms: number) =>
+  fail(
+    'retryable',
+    HUB_UNAVAILABLE,
+    `中枢 ${Math.round(ms / 100) / 10} 秒内没有回应，可能正忙；这次的操作可能已经做成，请先看看结果，再决定要不要重做`,
+  )
 /** 网络通道的固定说明（add-bot-access D4 出错映射 ①②）：不转交中枢内部的说明。 */
 export const NETWORK_UNAVAILABLE_MESSAGE = '中枢这次没有及时处理，请先查任务状态再决定是否重做'
 export const NETWORK_INTERNAL_MESSAGE = '中枢内部出错'
@@ -323,7 +330,8 @@ export class HubClient {
         url.searchParams.set(key, String(value))
       }
     }
-    const signal = AbortSignal.timeout(this.options.timeoutMs ?? 5000)
+    const timeoutMs = this.options.timeoutMs ?? 5000
+    const signal = AbortSignal.timeout(timeoutMs)
     let text: string
     let response: Response
     try {
@@ -342,7 +350,8 @@ export class HubClient {
         text = await response.text()
       }
     } catch {
-      return channel ? networkUnavailable() : unavailable()
+      if (channel) return networkUnavailable()
+      return signal.aborted ? noAnswer(timeoutMs) : unavailable()
     }
     // 网络通道下中枢内部出错（500）只给固定说明，不转交内部说明（D4 映射 ②）。
     if (channel && response.status === 500) {

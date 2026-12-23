@@ -1,6 +1,6 @@
 # 守护进程（launchd）
 
-中枢（`dev.raindown.hub`）和节点（`dev.raindown.node`）以 macOS LaunchAgent 常驻：登录后自动启动，崩溃后由 launchd 拉起（`KeepAlive`，`ThrottleInterval` 5 秒）。
+中枢（`dev.raindown.hub`）和节点（`dev.raindown.node`）以 macOS LaunchAgent 常驻：登录后自动启动，崩溃后由 launchd 拉起（`KeepAlive`，`ThrottleInterval` 5 秒）。两者都写了 `ProcessType` 为 `Interactive`：不写时系统会给后台服务限速，电脑忙的时候命令会等到超时。以前装的，重新运行一次 `raindown daemon install` 生效。
 
 第一次安装、升级、重启电脑以后会怎样、卸载和换数据目录，照 [安装说明](install.md) 做；本页是命令、配置和回滚限制的细节。
 

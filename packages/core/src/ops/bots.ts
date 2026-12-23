@@ -31,7 +31,7 @@ import { defineOperation, type OpContext, requireUser } from './operation.ts'
  */
 
 const client = (ctx: OpContext) => new HubClient(ctx)
-/** 核对要列两遍文件夹、扫描密钥再提交，还可能要等正在做的一轮；历史、差异与取出要读很多文件：最多等这么久。 */
+/** 核对要列两遍文件夹、扫描密钥再提交；登记、修改、移除要等正在做的那一轮；历史、差异与取出要读很多文件：最多等这么久。 */
 export const BOT_CLI_TIMEOUT_MS = 10 * 60_000
 const slowClient = (ctx: OpContext) => new HubClient({ ...ctx, timeoutMs: BOT_CLI_TIMEOUT_MS })
 /** 历史一次取多少版；命令行会一直取到最早。 */
@@ -175,7 +175,10 @@ export const botAddOp = defineOperation({
     const denied = requireUser(ctx)
     if (!denied.ok) return denied
     const { role: roles, ...rest } = input
-    return client(ctx).request('bots-add', { ...rest, ...(roles === undefined ? {} : { roles }) })
+    return slowClient(ctx).request('bots-add', {
+      ...rest,
+      ...(roles === undefined ? {} : { roles }),
+    })
   },
   human: ({ bot, earlier }: BotAdded) =>
     [
@@ -234,7 +237,7 @@ export const botEditOp = defineOperation({
         '请写上要改什么：--name、--exclude、--clear-exclude、--role 或 --clear-role',
       )
     }
-    return client(ctx).request(
+    return slowClient(ctx).request(
       'bots-edit',
       {
         ...(input.name === undefined ? {} : { name: input.name }),
@@ -257,7 +260,7 @@ export const botRemoveOp = defineOperation({
   run: async (input: { id: string }, ctx) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied
-    return client(ctx).request('bots-remove', {}, { id: input.id })
+    return slowClient(ctx).request('bots-remove', {}, { id: input.id })
   },
   human: ({ id }: { id: string }) =>
     `已移除 bot ${id} 的登记，之后不再核对。已经存下的存档还在，bot 自己的文件没有动。`,
