@@ -143,7 +143,7 @@ const percentDecoded = (text: string): string => {
 export const WAKE_KNOWN_SECRET_MESSAGE =
   '地址或命令里有密钥库里已经存着的内容，不能直接写。地址请填它在密钥库里的位置（secret://<路径>）；命令请让脚本自己从安全的位置读取'
 
-/** 引用都有值时的说法（doctor、中枢状态、角色页共用）：只查有没有值，合不合格要试发才知道。 */
+/** 引用都有值时的说法（doctor、角色页共用；中枢状态分不出有没有引用，另写）：只查有没有值，合不合格要试发才知道。 */
 export const WAKE_SECRETS_OK_TEXT = '引用的位置都有值，能否发送请试一次叫醒'
 
 /** 叫醒方式里的一条密钥引用：来自哪个字段、密钥库里的路径。 */
