@@ -7,6 +7,7 @@ import {
   exitInboxItem,
   expectedIntervalMs,
   type HeadSnapshot,
+  hasProgressSources,
   headCommitOf,
   INBOX_TITLE_MAX,
   type InboxItemView,
@@ -14,6 +15,7 @@ import {
   listSources,
   type PatrolIssue,
   type ProgressAlert,
+  type ProgressView,
   patrolSnapshot,
   REPORT_OUTCOMES_HEADING,
   type ReportAutomationEvent,
@@ -71,6 +73,8 @@ export interface DailyReportsOptions {
   /** 平台进度（add-platform-progress D3）：[from, to) 里有过的、或此刻还没好的，连续半小时以上没读成。 */
   progress?: {
     alerts(o: { from: number; to: number; now: number }): Promise<ProgressAlert[]>
+    /** 只用来看有没有登记：平台上的事不进日报。 */
+    view(): Promise<Pick<ProgressView, 'bots' | 'registrations_unreadable'>>
   }
   logger?: Pick<HubLogger, 'warn'>
   actor?: string
@@ -331,12 +335,13 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
       to: Math.min(w.day_end, w.now),
       now: w.now,
     })
-    return { listed, issues, listedRaw, snapshot, bots, progress }
+    const platforms = o.progress !== undefined && hasProgressSources(await o.progress.view())
+    return { listed, issues, listedRaw, snapshot, bots, progress, platforms }
   }
   // 从取上一份知识统计到入账不再让出执行权。
   function compose(
     w: Window,
-    { listed, issues, bots, progress }: Awaited<ReturnType<typeof prepare>>,
+    { listed, issues, bots, progress, platforms }: Awaited<ReturnType<typeof prepare>>,
     outcomes: readonly ReportOutcomeRow[] = [],
   ) {
     const end = Math.min(w.day_end, w.now)
@@ -414,6 +419,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
       ...(progress === undefined
         ? {}
         : { progress: { alerts: progress, previous: ledger.latestProgressKeys(w.date) } }),
+      platform_progress: platforms,
       outcomes,
     })
     return {

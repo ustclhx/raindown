@@ -1,9 +1,10 @@
-import type {
-  BoardColumn,
-  ProgressEntry,
-  ProgressSourceStatus,
-  ProgressState,
-  ProgressView,
+import {
+  type BoardColumn,
+  hasProgressSources,
+  type ProgressEntry,
+  type ProgressSourceStatus,
+  type ProgressState,
+  type ProgressView,
 } from '@raindown/core'
 
 /**
@@ -38,6 +39,10 @@ export interface BoardProgress {
   not_shown: ProgressView['not_shown']
 }
 
+/** 有来源没读到：没显示出来的不等于没有，空着的地方只能说已读到的里面没有。 */
+export const progressIncomplete = (p: BoardProgress | null | undefined): boolean =>
+  p != null && (p.unread.length > 0 || p.registrations_unreadable)
+
 /** 并进来之后卡片上多出的部分。 */
 export interface LinkedProgress {
   progress?: ProgressEntry[]
@@ -57,8 +62,7 @@ export function mergeProgress<C extends { id: string; column: BoardColumn }>(
   view: ProgressView,
   doneLimit: number,
 ): { cards: (C & LinkedProgress)[]; progress: BoardProgress | null } {
-  if (view.bots.length === 0 && !view.registrations_unreadable)
-    return { cards: [...cards], progress: null }
+  if (!hasProgressSources(view)) return { cards: [...cards], progress: null }
   const shown = new Set(cards.map((c) => c.id))
   const linked = new Map<string, ProgressEntry[]>()
   const open: ProgressEntry[] = []

@@ -53,6 +53,7 @@ import {
   interleave,
   type LinkedProgress,
   PROGRESS_COLUMN,
+  progressIncomplete,
 } from './progress-board.ts'
 import {
   LinkedProgressLines,
@@ -284,8 +285,10 @@ const Group: FC<{
   progress?: ProgressEntry[]
   /** "等你"一组页头的"全部提醒（n）"。 */
   reminders?: number
+  /** 有平台没读到：空着时只说已读到的里面没有。 */
+  incomplete: boolean
   now: number
-}> = ({ column, cards, suggestions = [], progress = [], reminders, now }) => (
+}> = ({ column, cards, suggestions = [], progress = [], reminders, incomplete, now }) => (
   <section class={`board-group col-${column}`} data-group={column}>
     <h2>
       {BOARD_COLUMN_LABELS[column]}
@@ -297,7 +300,10 @@ const Group: FC<{
       ) : null}
     </h2>
     {cards.length + suggestions.length + progress.length === 0 ? (
-      <p class="empty-note">{column === 'waiting_you' ? '没有待处理事项' : '没有任务'}</p>
+      <p class="empty-note">
+        {incomplete ? '已读到的内容里' : ''}
+        {column === 'waiting_you' ? '没有待处理事项' : '没有任务'}
+      </p>
     ) : null}
     {suggestions.map((card) => (
       <SuggestionCardView card={card} now={now} />
@@ -325,6 +331,7 @@ const progressFor = (column: BoardColumn, list: ProgressEntry[]) =>
 export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
   const { cards, now, layout, suggestions } = model
   const entries = model.progress?.entries ?? []
+  const incomplete = progressIncomplete(model.progress)
   const waiting =
     byColumn(cards, 'waiting_you').length +
     suggestions.length +
@@ -377,6 +384,7 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
         <main class={`board-tasks layout-${layout}`} data-layout={layout}>
           {cards.length + suggestions.length + entries.length === 0 ? (
             <p class="empty-note board-empty">
+              {incomplete ? '已读到的内容里，' : ''}
               {model.workspace === null ? '还没有任务' : '这个项目下还没有任务'}
             </p>
           ) : null}
@@ -385,7 +393,13 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
               <h2 class="project-name">平台上的事</h2>
               <div class="project-groups">
                 {BOARD_COLUMNS.map((col) => (
-                  <Group column={col} cards={[]} progress={progressFor(col, entries)} now={now} />
+                  <Group
+                    column={col}
+                    cards={[]}
+                    progress={progressFor(col, entries)}
+                    incomplete={incomplete}
+                    now={now}
+                  />
                 ))}
               </div>
             </section>
@@ -406,6 +420,7 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
                             suggestions.filter((s) => s.workspace === ws),
                           )}
                           reminders={model.reminders}
+                          incomplete={incomplete}
                           now={now}
                         />
                       ))}
@@ -420,6 +435,7 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
                   suggestions={suggestionsFor(col, suggestions)}
                   progress={progressFor(col, entries)}
                   reminders={model.reminders}
+                  incomplete={incomplete}
                   now={now}
                 />
               ))}

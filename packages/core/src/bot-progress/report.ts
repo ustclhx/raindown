@@ -57,9 +57,11 @@ const minute = (iso: string) => {
 /** 每次新故障一句；没有可写的为空。 */
 export function reportProgressLines(p: ReportProgress | undefined): string[] {
   return (p?.new ?? []).map((a) => {
-    const who = `${a.name}（${a.bot}）在${a.platform === null ? '平台上' : ` ${a.platform} 上`}`
+    // 登记写坏、又从没读成过时，名称就是标识。
+    const label = a.name === a.bot ? a.bot : `${a.name}（${a.bot}）`
+    const who = `${label}${a.name === a.bot ? ' ' : ''}在${a.platform === null ? '平台上' : ` ${a.platform} 上`}`
     if (a.until !== null) {
-      return `${who}：${minute(a.since)} 到 ${minute(a.until)} 没读到，现在已经恢复，不用处理。`
+      return `${who}：${minute(a.since)} 到 ${minute(a.until)} 没读到，那次已经恢复。现在读不读得到，到看板看。`
     }
     const last =
       a.last_success_at === null ? '还没有读到过' : `最后一次读到是 ${minute(a.last_success_at)}`
@@ -69,8 +71,13 @@ export function reportProgressLines(p: ReportProgress | undefined): string[] {
 
 export const REPORT_PROGRESS_HEADING = '平台上的进度：'
 
-/** 收件箱条目里的一句：只写有几个，不带名字。 */
-export const reportProgressNotice = (p: ReportProgress | undefined): string | null =>
-  p !== undefined && p.new.length > 0
-    ? `平台上的进度：有 ${p.new.length} 个 bot 连续半小时以上没读到，打开日报看是哪个。`
+/** 收件箱条目里的一句：只写有几个 bot（同一个 bot 的几次故障算一个），不带名字。 */
+export const reportProgressNotice = (p: ReportProgress | undefined): string | null => {
+  const bots = new Set(p?.new.map((a) => a.bot)).size
+  return bots > 0
+    ? `平台上的进度：有 ${bots} 个 bot 连续半小时以上没读到，打开日报看是哪个。`
     : null
+}
+
+/** 日报只数 Raindown 里的事：有平台进度时，说到"在等你"的地方都跟着这一句。 */
+export const REPORT_PLATFORM_WAITING = 'bot 平台上有没有事在等你，请到看板看。'

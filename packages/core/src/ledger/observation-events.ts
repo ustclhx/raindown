@@ -405,6 +405,10 @@ export const reportDailyPayload = z
     progress: reportProgress
       .optional()
       .meta({ description: 'bot 平台上的进度一节；没有连续半小时以上没读成的时没有' }),
+    platform_progress: z.literal(true).optional().meta({
+      description:
+        '登记了平台进度，或登记目录读不了：在等本人的事只数了 Raindown 里的；没有登记时没有',
+    }),
     /** 成效一段（add-decision-outcomes D8）：写入收口核对它与同批 `outcome.judged` 一一对应。 */
     outcomes: reportOutcomes.optional(),
   })

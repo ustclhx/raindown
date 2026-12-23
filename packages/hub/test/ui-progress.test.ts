@@ -193,6 +193,73 @@ describe.each(LAYOUTS)('平台上的事（%s 排列）', (layout) => {
     expect(await board(e, layout)).toContain('还没有任务')
   })
 
+  test('有来源没读到：全空和另有本地任务时，都只说已读到的内容里没有', async () => {
+    const e = await setup()
+    const problem = { reason: 'command_failed', command: 'open' } as const
+    const unknown: Partial<ProgressView>[] = [
+      { bots: [], registrations_unreadable: true },
+      { bots: [source({ problem })] },
+      { bots: [source({ last_success_at: null, problem })] },
+      { bots: [source({ last_success_at: null })] },
+    ]
+    const notes = (html: string) =>
+      [...html.matchAll(/<p class="empty-note[^"]*">([\s\S]*?)<\/p>/g)].map((m) =>
+        visibleText(m[1] as string).trim(),
+      )
+    const groups = layout === 'projects' ? 0 : 4
+    for (const o of unknown) {
+      e.set(viewOf([], o))
+      const empty = notes(await board(e, layout))
+      expect(empty).toHaveLength(1 + groups)
+      expect(empty[0]).toBe('已读到的内容里，还没有任务')
+      expect(notes(await board(e, layout, WS))[0]).toBe('已读到的内容里，这个项目下还没有任务')
+      expect(empty.every((x) => x.startsWith('已读到的内容里'))).toBe(true)
+      if (groups > 0) expect(empty).toContain('已读到的内容里没有待处理事项')
+    }
+    await e.create()
+    for (const o of unknown) {
+      e.set(viewOf([], o))
+      const local = notes(await board(e, layout))
+      expect(local.sort()).toEqual([
+        '已读到的内容里没有任务',
+        '已读到的内容里没有任务',
+        '已读到的内容里没有待处理事项',
+      ])
+    }
+    // 都读到了：照原来的说法。
+    e.set(viewOf([]))
+    expect(notes(await board(e, layout)).sort()).toEqual(['没有任务', '没有任务', '没有待处理事项'])
+  })
+
+  test('同一张卡关联几件事：没有问题的写标题，有等待对象的列出来', async () => {
+    const e = await setup()
+    const { id: task_id } = await e.create()
+    e.set(
+      viewOf([
+        entry('a', { state: 'needs_owner', title: '定封面', waiting_for: '设计组', task_id }),
+        entry('b', { state: 'needs_owner', title: '定标题', task_id }),
+        entry('c', { state: 'needs_owner', title: '有问题的', question: '选哪个？', task_id }),
+        entry('d', { title: '排版', waiting_for: '数据组', task_id }),
+        entry('f', { state: 'done', title: '校对', waiting_for: '不再等', task_id }),
+      ]),
+    )
+    const card = visibleText(cardHtml(await board(e, layout), task_id))
+    for (const words of [
+      '等你处理：定封面',
+      '在等：设计组',
+      '等你处理：定标题',
+      '等你回答：',
+      '选哪个？',
+      '进行中，排版',
+      '在等：数据组',
+      '已完成，校对',
+    ]) {
+      expect(card).toContain(words)
+    }
+    expect(card).not.toContain('有问题的')
+    expect(card).not.toContain('不再等')
+  })
+
   test('读不到：写明哪个 bot、最后一次读到的时间、要做什么，上一份照常显示', async () => {
     const e = await setup()
     e.set(

@@ -935,6 +935,11 @@
           ],
           "additionalProperties": false
         },
+        "platform_progress": {
+          "description": "登记了平台进度，或登记目录读不了：在等本人的事只数了 Raindown 里的；没有登记时没有",
+          "type": "boolean",
+          "const": true
+        },
         "outcomes": {
           "maxItems": 20,
           "type": "array",

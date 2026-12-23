@@ -4,6 +4,7 @@ import { subjectLabel, WHOLE_SOURCE_KEY } from '../automation/checks.ts'
 import type { BotAlert } from '../bot-archive/types.ts'
 import {
   buildReportProgress,
+  REPORT_PLATFORM_WAITING,
   REPORT_PROGRESS_HEADING,
   reportProgressLines,
 } from '../bot-progress/report.ts'
@@ -148,6 +149,8 @@ export interface DailyReportInput {
    * 不增加要看一眼的理由。
    */
   progress?: { alerts: readonly ProgressAlert[]; previous: readonly string[] }
+  /** 登记了平台进度，或登记目录读不了（`hasProgressSources`）：结论限定为 Raindown 里的。 */
+  platform_progress?: boolean
   /**
    * 成效一段（add-decision-outcomes D8）：算这份日报的那一批里判出的每份成效一行（达标、截断也列）。
    * 没有判定时不给或给空，载荷里就没有这个键（与以前的日报逐字节相同）。不增加要看一眼的理由。
@@ -493,6 +496,7 @@ export function buildDailyReport(input: DailyReportInput): DailyReport {
     ...(knowledge === undefined ? {} : { knowledge }),
     ...(bots === undefined ? {} : { bots }),
     ...(progress === undefined ? {} : { progress }),
+    ...(input.platform_progress ? { platform_progress: true as const } : {}),
     ...(input.outcomes !== undefined && input.outcomes.length > 0
       ? { outcomes: input.outcomes.map((row) => ({ ...row })) }
       : {}),
@@ -637,6 +641,9 @@ export function reportHeadline(
   o: { today?: boolean } = {},
 ): { text: string; reasons: string[] } {
   const when = o.today ? '今天到现在' : `${r.date} 这一天`
+  // 平台上的事不在日报里数：登记了平台进度时，总的结论只说 Raindown 里的。
+  const inside = r.platform_progress ? ' Raindown 里' : ''
+  const elsewhere = r.platform_progress ? REPORT_PLATFORM_WAITING : ''
   const totalChecks = r.sources.reduce((n, s) => n + countsOf(s).reduce((m, c) => m + sum(c), 0), 0)
   // 成效未达标或到期证据不足不改变日报要不要提醒，只是开头不能再说"一切正常"。
   const outcomeTrouble = (r.outcomes ?? []).filter(
@@ -652,8 +659,8 @@ export function reportHeadline(
     return {
       text:
         r.sources.length === 0
-          ? `${when}一切正常：没有在监测的数据源；自动化没有开任务；没有在等你的事。`
-          : `${when}一切正常：监测了 ${new Set(r.sources.map((s) => s.id)).size} 个数据源共 ${totalChecks} 次，都正常；自动化没有开任务；没有在等你的事。`,
+          ? `${when}${inside}一切正常：没有在监测的数据源；自动化没有开任务；没有在等你的事。${elsewhere}`
+          : `${when}${inside}一切正常：监测了 ${new Set(r.sources.map((s) => s.id)).size} 个数据源共 ${totalChecks} 次，都正常；自动化没有开任务；没有在等你的事。${elsewhere}`,
       reasons: [],
     }
   }
@@ -669,7 +676,7 @@ export function reportHeadline(
       : '这次没读到，不知道有没有新情况'
     return { text: `${when}监测和任务没有要特别处理的事；bot 的存档${what}，见下面。`, reasons: [] }
   }
-  return { text: `${when}没有要特别处理的事，下面是明细。`, reasons: [] }
+  return { text: `${when}${inside}没有要特别处理的事，下面是明细。`, reasons: [] }
 }
 
 /** 日报里自动完成的任务：几张、列出哪几张、还有几张没列；没有或旧日报为 null。网页与命令行共用。 */
@@ -729,13 +736,14 @@ export function reportTailLines(
   // 所以两个数不相加；只要有一处不为 0，就不能说没有在等你的事。
   const x = r.other
   const decide = x.decide_items
-  lines.push(
+  const inside = r.platform_progress ? ' Raindown 里' : ''
+  const line =
     waiting.length > 0
-      ? `现在在等你：${waiting.join('，')}。${decide > 0 ? `收件箱里等你决定的提醒共 ${decide} 条，可能包括前面这些。` : ''}`
+      ? `现在${inside}在等你：${waiting.join('，')}。${decide > 0 ? `收件箱里等你决定的提醒共 ${decide} 条，可能包括前面这些。` : ''}`
       : decide > 0
-        ? `现在在等你：收件箱里等你决定的提醒 ${decide} 条。`
-        : '现在没有在等你的事。',
-  )
+        ? `现在${inside}在等你：收件箱里等你决定的提醒 ${decide} 条。`
+        : `现在${inside}没有在等你的事。`
+  lines.push(r.platform_progress ? `${line}${REPORT_PLATFORM_WAITING}` : line)
   const other = [
     x.policy > 0 ? `策略自动放行记录 ${x.policy} 条` : '',
     x.retries > 0 ? `重试过的任务 ${x.retries} 条` : '',

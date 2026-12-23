@@ -360,7 +360,11 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         observations: () => observations ?? null,
         bots,
         // 平台进度在账本打开后才建好；日报都在那之后算。
-        progress: { alerts: async (range) => (await progress?.alerts(range)) ?? [] },
+        progress: {
+          alerts: async (range) => (await progress?.alerts(range)) ?? [],
+          view: async () =>
+            (await progress?.view()) ?? { bots: [], registrations_unreadable: false },
+        },
         logger,
       })
       // 策略文件错误由 status 报告；后续判定继续失败关闭，定期检查会重试。

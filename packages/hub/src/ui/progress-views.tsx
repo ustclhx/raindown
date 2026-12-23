@@ -96,16 +96,22 @@ export const ProgressCard: FC<{ entry: ProgressEntry; now: number }> = ({ entry:
   </article>
 )
 
-/** 收进任务卡片里的一行：哪个 bot、在哪个平台、到哪一步。 */
+/** 哪个 bot、在哪个平台、到哪一步；下面没有问题可看时带上标题，免得几件事分不清。 */
+const linkedText = (e: ProgressEntry): string => {
+  const asked = e.question !== null && e.question !== '' && e.closed_at === null
+  if (e.state === 'needs_owner') {
+    return `${who(e)} 在 ${e.platform} 等你${asked ? '回答：' : `处理：${e.title}`}`
+  }
+  return `${who(e)} 在 ${whereText(e)}：${STATE_TEXT[e.state]}${asked ? '' : `，${e.title}`}`
+}
+
+/** 收进任务卡片里的一行。 */
 export const LinkedProgressLines: FC<{ entries: readonly ProgressEntry[] }> = ({ entries }) => (
   <>
     {entries.map((e) => (
       <div class="progress-line" data-linked-progress={e.id} data-state={e.state}>
-        <p>
-          {e.state === 'needs_owner'
-            ? `${who(e)} 在 ${e.platform} 等你${e.question ? '回答：' : '处理'}`
-            : `${who(e)} 在 ${whereText(e)}：${STATE_TEXT[e.state]}`}
-        </p>
+        <p>{linkedText(e)}</p>
+        {e.waiting_for && e.closed_at === null ? <p>在等：{e.waiting_for}</p> : null}
         <Details entry={e} />
       </div>
     ))}
