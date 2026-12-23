@@ -82,10 +82,43 @@ describe('策略配置', () => {
     })
   })
 
+  test('前有注释和跳过的规则时保留原序号，循环引用的档位也要本人批', async () => {
+    const root = home()
+    writeText(
+      join(root, 'config/policies.yaml'),
+      '# 注释\n- scope: "*"\n  action: git.push\n  level: auto\n- scope: ws/*\n  action: git.push\n  level: auto\n# 注释\n- scope: ws/xuanxue-saas\n  action: git.push\n  level: &a [*a]\n',
+    )
+    const loaded = data(await loadPoliciesConfig(root))
+    expect(loaded.errors.map((e) => e.rule_index)).toEqual([1, 2])
+    expect(loaded.errors[1]?.message).toContain('第 3 条规则')
+    expect(loaded.errors[1]?.message).toContain('列表')
+    expect(decide(loaded.rules, request).level).toBe('draft-approve')
+  })
+
+  test('档位报错不回显疑似密钥或长内容，换行按单行显示', async () => {
+    const root = home()
+    const secret = 'gh' + 'p_' + 'a'.repeat(36)
+    writeText(
+      join(root, 'config/policies.yaml'),
+      stringify(
+        [secret, 'x'.repeat(10000), 'a\nb', { value: secret }].map((level) => ({
+          ...rule(),
+          level,
+        })),
+      ),
+    )
+    const { errors } = data(await loadPoliciesConfig(root))
+    expect(errors).toHaveLength(4)
+    expect(errors.every((e) => !e.message.includes(secret) && e.message.length < 300)).toBe(true)
+    expect(errors[2]?.message).toContain('"a\\nb"')
+  })
+
   test.each([
     ['不认识', { level: 'always' }, 'invalid_field'],
     ['大小写不对', { level: 'AUTO' }, 'invalid_field'],
     ['留空', { level: null }, 'invalid_field'],
+    ['数字', { level: 3 }, 'invalid_field'],
+    ['列表', { level: ['auto'] }, 'invalid_field'],
     ['没写', {}, 'missing_field'],
   ])('level %s：不落到更宽的自动放行上，版本哈希随之变化', async (_name, level, code) => {
     const root = home()
@@ -119,7 +152,7 @@ describe('策略配置', () => {
       expect(loaded.rules).toEqual([])
       expect(loaded.version).toBe(policyVersion([]))
       expect(loaded.errors.map((e) => e.field)).toContain(field)
-      for (const e of loaded.errors) expect(e.message).toEndWith('改正之前，这条规则不起作用')
+      for (const e of loaded.errors) expect(e.message).toEndWith('改正之前，这条规则不起作用，原本要你批准的操作可能按别的规则自动放行')
     }
   })
 

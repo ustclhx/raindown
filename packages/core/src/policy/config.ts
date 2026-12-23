@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { parse } from 'yaml'
 import { z } from 'zod'
 import { raindownPaths } from '../home.ts'
+import { redactSecrets } from '../ledger/redact.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
 import { formatZodIssues, type ValidationIssue } from '../validation-issue.ts'
@@ -76,12 +77,24 @@ export interface PolicyConfig {
 /** 只有 level 没写或不认识时，这条规则按它生效：跳过会让请求落到更宽的自动放行规则上。 */
 const UNKNOWN_LEVEL_AS: PolicyLevel = 'draft-approve'
 
+// 只回显短文本。列表或对象可能通过 YAML 别名指向自身，不能直接序列化。
+function displayPolicyText(value: string): string {
+  if (value.length > 64) return '（内容过长，已隐藏）'
+  return redactSecrets(value)
+}
+
+function displayLevel(value: unknown): string {
+  if (Array.isArray(value)) return '列表'
+  if (typeof value === 'object') return '对象'
+  return JSON.stringify(typeof value === 'string' ? displayPolicyText(value) : value)
+}
+
 function unknownLevelMessage(rule: PolicyRule, written: unknown): string {
   const problem =
     written === undefined || written === null
       ? '没有写处理方式（level）'
-      : `处理方式（level）写的是 ${JSON.stringify(written)}，系统不认识`
-  return `（范围 ${rule.scope}，动作 ${rule.action}）${problem}。可用的值：${policyLevelSchema.options.join('、')}。改正之前，这条规则按要你本人批准（${UNKNOWN_LEVEL_AS}）处理，不会自动放行`
+      : `处理方式（level）写的是 ${displayLevel(written)}，系统不认识`
+  return `（范围 ${displayPolicyText(rule.scope)}，动作 ${displayPolicyText(rule.action)}）${problem}。可用的值：${policyLevelSchema.options.join('、')}。改正之前，这条规则按要你本人批准（${UNKNOWN_LEVEL_AS}）处理，不会自动放行`
 }
 
 /**
@@ -168,7 +181,7 @@ export async function loadPoliciesConfig(home: string): Promise<Result<PolicyCon
           ...issue,
           field: issue.field ?? '$',
           rule_index,
-          message: `第 ${rule_index + 1} 条规则：${issue.message}。改正之前，这条规则不起作用`,
+          message: `第 ${rule_index + 1} 条规则：${issue.message}。改正之前，这条规则不起作用，原本要你批准的操作可能按别的规则自动放行`,
         })),
       )
     }
