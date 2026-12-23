@@ -163,20 +163,20 @@ describe('条件的写法与受保护动作', () => {
     }
   })
 
-  test('task.respond 是受保护动作，MCP 与 CLI 识别一致', () => {
-    expect(RAINDOWN_TOOL_ACTIONS.task_respond).toBe('task.respond')
-    expect(GUARDED_ACTIONS).toContain('task.respond')
-    expect(classifyAction({ tool: 'mcp__raindown__task_respond' })).toContain('task.respond')
+  test('task.reply 是受保护动作，MCP 与 CLI 识别一致', () => {
+    expect(RAINDOWN_TOOL_ACTIONS.task_reply).toBe('task.reply')
+    expect(GUARDED_ACTIONS).toContain('task.reply')
+    expect(classifyAction({ tool: 'mcp__raindown__task_reply' })).toContain('task.reply')
     expect(
-      classifyAction({ tool: 'Bash', command: 'raindown task respond t-1 --decision approve' }),
-    ).toContain('task.respond')
+      classifyAction({ tool: 'Bash', command: 'raindown task reply t-1 --approve' }),
+    ).toContain('task.reply')
     // 通配 auto 不放行；具体 scope + 精确 action 的 auto 才放行。
-    expect(check(indexed(rule('*', '*', 'auto')), 'mcp__raindown__task_respond').level).toBe(
+    expect(check(indexed(rule('*', '*', 'auto')), 'mcp__raindown__task_reply').level).toBe(
       'draft-approve',
     )
-    expect(
-      check(indexed(rule(WS, 'task.respond', 'auto')), 'mcp__raindown__task_respond').level,
-    ).toBe('auto')
+    expect(check(indexed(rule(WS, 'task.reply', 'auto')), 'mcp__raindown__task_reply').level).toBe(
+      'auto',
+    )
   })
 })
 
@@ -553,8 +553,13 @@ describe('命令、gh、推送与验收白名单一起用', () => {
     const examples = POLICIES_YAML.split('\n')
       .filter((line) => line.startsWith('# '))
       .map((line) => line.slice(2))
-    const parsed = (parse(examples.join('\n').replaceAll('ws/<id>', WS)) ?? []) as unknown[]
-    for (const raw of parsed) expect(policyRuleSchema.safeParse(raw).success).toBe(true)
+    const parsed = policyRuleSchema
+      .array()
+      .parse(parse(examples.join('\n').replaceAll('ws/<id>', WS)))
+    // 对照实际模板的动作、作用范围与限制条件，不能把示例删空或放宽后仍然通过。
+    const scoped = parsed.filter((r) => r.scope === WS)
+    expect(scoped.map((r) => ({ ...r, level: 'auto' }))).toEqual(rules.map(({ rule }) => rule))
+    for (const r of scoped) if (r.action === 'tool:Verify') expect(r.level).toBe('auto')
   })
 
   test('按执行配置名放行建任务：只对这个执行配置生效', () => {

@@ -20,10 +20,11 @@ import {
   createNodeProtocol,
   createTaskRoutes,
   createTaskService,
+  createTaskTokenAuthority,
   type HubTokenStore,
   type RoleLookup,
 } from '../src/index.ts'
-import { must, tempLedger } from './ledger-helpers.ts'
+import { deliveryContractOf, deliveryDrafts, must, tempLedger } from './ledger-helpers.ts'
 import { FakeClock, testToken } from './server-fixtures.ts'
 
 /**
@@ -42,6 +43,7 @@ afterEach(() => {
 /** 推断为只读的 claude-sdk 权限。 */
 const READ_PERMS = {
   setting_sources: [],
+  read_scope: 'cwd' as const,
   allowedTools: ['Read', 'Grep', 'Glob'],
   disallowedTools: ['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'],
 }
@@ -81,7 +83,9 @@ async function setup(o: { verifyRules?: PolicyRule[] } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'raindown-create-rules-'))
   const raindownHome = join(root, 'raindown-home')
   mkdirSync(join(raindownHome, 'config'), { recursive: true })
+  const authority = createTaskTokenAuthority({ ledger: () => l.store, now: clock.now })
   const protocol = createNodeProtocol({
+    issueTaskToken: (grant) => authority.issue(grant),
     ledger: l.store,
     clock,
     leaseTtlS: 60,
@@ -117,6 +121,7 @@ async function setup(o: { verifyRules?: PolicyRule[] } = {}) {
   const app = createHubApp({
     token: testToken,
     tokens,
+    taskTokens: authority,
     ledger: l.store,
     mount: [
       { path: '/', app: createTaskRoutes({ ledger: l.store, tasks }) },
@@ -197,6 +202,16 @@ describe('保留的幂等键与身份', () => {
       }
     }
     expect(s.store.listTasks({ limit: 10 })).toHaveLength(0)
+    // 角色已占用的键也要先拒绝，不能返回原任务或透露键冲突。
+    const key = 'role:dev:1'
+    const created = deliveryDrafts('t-role')['task.created']
+    created.payload.contract = deliveryContractOf({ idempotency_key: key })
+    must(s.store.append(created, { actor: 'role:dev' }))
+    must(s.store.rebuild())
+    const before = s.store.seq()
+    expect(code(await s.create({ idempotency_key: key }))).toBe('reserved_idempotency_key')
+    expect(s.store.findTaskByIdempotencyKey(key)?.id).toBe('t-role')
+    expect(s.store.seq()).toBe(before)
   })
 
   test('中枢不受 creatable_by 限制；其他身份受限；中枢也必须引用已定义的执行配置', async () => {
@@ -207,10 +222,19 @@ describe('保留的幂等键与身份', () => {
     expect(code(await s.create({ role: 'ghost' }, 'hub'))).toBe('unknown_role')
   })
 
-  test('保留身份 hub、supervisor 不能由请求头声明（不分大小写），不写事件', async () => {
+  test('保留身份不能由请求头声明（不分大小写），不写事件', async () => {
     const s = await setup()
     const before = s.store.seq()
-    for (const actor of ['hub', 'HUB', 'supervisor', 'Supervisor', 'SUPERVISOR']) {
+    for (const actor of [
+      'hub',
+      'HUB',
+      'scheduler',
+      'POLICY',
+      'unknown',
+      'Node:n1',
+      'Role:dev',
+      'Key:dev',
+    ]) {
       const r = await s.post('/v1/tasks', request, { actor })
       expect([actor, r.status, r.code]).toEqual([actor, 403, 'reserved_actor'])
     }
@@ -220,7 +244,7 @@ describe('保留的幂等键与身份', () => {
   })
 
   test('保留身份不能签发凭证；节点身份可以，远程令牌一律不合法', () => {
-    for (const actor of ['supervisor', 'Supervisor', 'hub', 'HUB', 'user']) {
+    for (const actor of ['scheduler', 'POLICY', 'unknown', 'hub', 'HUB', 'user']) {
       expect([actor, issueTokenRequest.safeParse({ actor }).success]).toEqual([actor, false])
     }
     expect(issueTokenRequest.safeParse({ actor: 'node:n1' }).success).toBe(true)
@@ -258,6 +282,14 @@ describe('非使用者建任务的验收命令逐条过策略', () => {
     expect(bad.json.error?.message).toContain('#1')
     expect(bad.json.error?.message).toContain('#2')
     expect(bad.json.error?.message).not.toContain('#0')
+  })
+
+  test('验收命令按新任务的执行配置判定，不能借创建者的权限', async () => {
+    const s = await setup({ verifyRules: [verifyRule('pnpm test', 'triage')] })
+    expect(code(await s.create({ verify: pnpmTest }, 'claude'))).toBe('ok')
+    expect(
+      code(await s.create({ role: 'dev', executor: 'codex-orca', verify: pnpmTest }, 'claude')),
+    ).toBe('verify_not_allowed')
   })
 
   test('按新任务的项目判定；通配规则和别的项目的规则都不能放行', async () => {
@@ -308,10 +340,28 @@ describe('审查任务的目标由中枢写', () => {
     }
     const plain = must(await s.create({ role: 'pr-reviewer', goal: '原目标' })).task
     expect(plain.contract.goal).toBe('原目标')
+    const noFocus = must(await s.create({ role: 'pr-reviewer', inputs: { review: { pr } } })).task
+    expect(noFocus.contract.goal).toBe(reviewTaskGoal({ pr }))
   })
 })
 
 describe('节点协议只认节点与使用者', () => {
+  test('领取时只给本人或同名节点发派工凭证，凭证不进账本', async () => {
+    const s = await setup()
+    const node = { node_id: 'n1', capabilities: ['executor:fake'] }
+    must(s.protocol.service.registerNode({ ...node, hostname: 'h', version: '0' }, 'user'))
+    for (const actor of [undefined, 'dev', 'node:other', 'user', 'node:n1']) {
+      const { task } = must(await s.create({ role: 'nobody', executor: 'fake' }))
+      const { lease } = must(await s.protocol.service.acquire(node, actor ? { actor } : {}))
+      expect(lease?.task_id).toBe(task.id)
+      const token = lease?.dispatch_token
+      expect(Boolean(token)).toBe(actor === 'user' || actor === 'node:n1')
+      if (token) expect(JSON.stringify(s.store.taskEvents(task.id)).includes(token)).toBe(false)
+    }
+    const invalid = await s.post('/v1/tasks', request, { token: `fls_${'a'.repeat(43)}` })
+    expect([invalid.status, invalid.code]).toEqual([401, 'unauthorized'])
+  })
+
   test('绑定的 AI 凭证与降级成 AI 的使用者令牌：注册、领取、续约、完成、确认回复全部 403', async () => {
     const s = await setup()
     const node = { node_id: 'n1', hostname: 'h', version: '0', capabilities: ['executor:fake'] }
@@ -378,6 +428,7 @@ describe('创建时固化授权依据', () => {
     await writeFile(file, POLICY.replace('auto', 'notify'))
     const again = must(await s.create({ idempotency_key: 'k-1' }, 'claude'))
     expect([again.created, again.task.id]).toEqual([false, task.id])
+    expect(again.task.mandate).toEqual(task.mandate)
     expect(s.store.getTask(task.id)?.mandate).toEqual(task.mandate)
     const before = s.store.seq()
     const forged = await s.post('/v1/tasks', { ...request, mandate: task.mandate })

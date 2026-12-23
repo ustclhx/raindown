@@ -71,17 +71,12 @@ describe('策略版本与规则摘要', () => {
 })
 
 describe('授权依据', () => {
-  test('恢复任务时执行配置已删除：拒绝；还在：本人和中枢建的任务都可以恢复', () => {
-    // 只传执行配置：恢复本人和中枢建的任务，只看它还在不在。
-    const missing = { role: null } as Parameters<typeof checkTaskMandateForResume>[1]
-    const present = { role: {} } as Parameters<typeof checkTaskMandateForResume>[1]
-    for (const created_by of ['user', 'hub']) {
-      expect(checkTaskMandateForResume({ created_by }, missing)).toMatchObject({
-        ok: false,
-        error: { code: 'role_missing' },
-      })
-      expect(checkTaskMandateForResume({ created_by }, present).ok).toBe(true)
-    }
+  test('恢复任务时执行配置已删除：拒绝；还在：可以恢复', () => {
+    expect(checkTaskMandateForResume(null)).toMatchObject({
+      ok: false,
+      error: { code: 'role_missing' },
+    })
+    expect(checkTaskMandateForResume({ name: 'dev' }).ok).toBe(true)
   })
 
   test('建任务事件带授权依据时原样保存，不带也能重放；版本格式不对被拒', () => {

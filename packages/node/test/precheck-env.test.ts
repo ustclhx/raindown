@@ -328,6 +328,11 @@ describe('必须问本人', () => {
   test('本人批准后照常送达；等待期间推送环境变了也不拦本人的决定', async () => {
     const t = await setup({ policies: [] })
     await t.until('blocked')
+    expect(t.bench.task(t.id).blocked).toMatchObject({
+      reason: 'awaiting_approval',
+      lease_held: true,
+      diff_stat: '（相对任务基点没有改动）',
+    })
     t.git.git(['config', 'core.sshCommand', 'evil'])
     const r = await t.bench.api<{ ok: boolean }>('POST', `/v1/tasks/${t.id}/reply`, {
       kind: 'approve',

@@ -3,7 +3,7 @@ import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { truncateSection } from '../src/ops/brief-fit.ts'
 import { wsBriefOp } from '../src/ops/workspace.ts'
-import { renderJournalRecord } from '../src/write/api.ts'
+import { renderJournalRecord, writeEntry } from '../src/write/api.ts'
 import { initTempHome, internalHeaderOf, isolateHub, writeKbFile, writeText } from './helpers.ts'
 
 /** 项目简报：近期决策怎么列、长日志不挤掉别的节、看不到外部调研、不请求中枢。 */
@@ -16,6 +16,7 @@ afterEach(() => {
 
 async function setup() {
   const home = await initTempHome('raindown-wsbrief-')
+  rmSync(join(home, 'config', 'roles'), { recursive: true, force: true })
   const restore = isolateHub(home)
   cleanups.push(() => {
     restore()
@@ -79,6 +80,17 @@ describe('近期决策', () => {
   })
 })
 
+test('决策由本人写入，中枢身份不能代写', async () => {
+  const { home } = await setup()
+  const entry = {
+    id: 'internal/decisions/check',
+    frontmatter: internalHeaderOf('decision', { workspace: WS }),
+  }
+  const denied = await writeEntry(home, entry, { actor: 'hub' })
+  expect(!denied.ok && denied.error.code).toBe('ai_forbidden_file')
+  expect((await writeEntry(home, entry, { actor: 'user' })).ok).toBe(true)
+})
+
 test('日志很长时只截断日志：各节都还在，总长不超预算', async () => {
   const s = await setup()
   s.decision('keep', { decided_on: '2026-10-01', expected_outcome: '范围限定' })
@@ -86,6 +98,17 @@ test('日志很长时只截断日志：各节都还在，总长不超预算', as
     renderJournalRecord(`10:0${i}:00`, 'codex', WS, `日志-${i} ${'很长的内容 '.repeat(60)}`),
   )
   writeText(join(s.home, 'brain/journal/2026-10-25.md'), `# 2026-10-25\n${records.join('')}`)
+  const full = await s.brief(8000)
+  expect(full.omitted).toEqual([])
+  expect(full.truncated).toEqual([])
+  expect((await s.brief(full.text.length)).text).toBe(full.text)
+  const labels = ['workspace 描述', '近期决策', '最近 journal']
+  for (let budget = 64; budget <= 600; budget += 37) {
+    const out = await s.brief(budget)
+    expect(out.text.length).toBeLessThanOrEqual(budget)
+    expect(out.omitted).toEqual(labels.slice(labels.length - out.omitted.length))
+    for (const label of out.omitted) expect(out.text).toContain(label)
+  }
   for (const budget of [600, 1500, 3000, 4000]) {
     const out = await s.brief(budget)
     expect(out.text.length).toBeLessThanOrEqual(budget)
@@ -115,7 +138,6 @@ test('外部调研不进简报：好的不出现，坏的不影响生成', async
 test('简报只读本机文件，不请求中枢', async () => {
   const s = await setup()
   // 没有任何执行配置，也照样生成。
-  rmSync(join(s.home, 'config', 'roles'), { recursive: true, force: true })
   const { text } = await s.brief()
   expect(s.requests()).toBe(0)
   expect(text).not.toContain('中枢')

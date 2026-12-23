@@ -131,6 +131,7 @@ test('节点核对过的推送与 gh 环境：可不带；带就必须是布尔�
   })
   expect(checked.success && checked.data).toMatchObject({ push_env_ok: true, gh_env_ok: false })
   expect(policyCheckRequest.safeParse({ ...request, push_env_ok: 'yes' }).success).toBe(false)
+  expect(policyCheckRequest.safeParse({ ...request, gh_env_ok: 'yes' }).success).toBe(false)
   expect(
     event('policy.decided', {
       task_id: 't_1',

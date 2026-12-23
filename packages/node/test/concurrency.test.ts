@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
+import { rejectsField } from '../src/node.ts'
 import { type Bench, bench, fake } from './harness.ts'
 
 /** 节点按 concurrency 领取任务（真实中枢路由 + 节点领取循环 + fake 执行器）。 */
@@ -50,4 +51,17 @@ test('节点停止时，正在等任务的领取请求全部中止', async () =>
   await b.node.stop()
   await b.clock.advance(0)
   expect(b.protocol.service.waiting()).toBe(0)
+})
+
+test('只有隔离自检字段被拒时才停止上报，其他参数或错误不能让节点跳过自检上报', () => {
+  const rejected = (details: unknown, code = 'invalid_arguments') =>
+    rejectsField({ code, details }, 'isolation_probe')
+  const unknown = [{ message: 'Unrecognized key: "isolation_probe"' }]
+  expect(rejected(unknown)).toBe(true)
+  expect(rejected([{ field: 'isolation_probe.runs', message: '类型错误' }])).toBe(true)
+  expect(rejected([{ field: 'hostname', message: '类型错误' }])).toBe(false)
+  expect(rejected([{ message: 'Unrecognized key: "old_isolation_probe"' }])).toBe(false)
+  expect(rejected(undefined)).toBe(false)
+  expect(rejected('isolation_probe')).toBe(false)
+  expect(rejected(unknown, 'node_not_registered')).toBe(false)
 })

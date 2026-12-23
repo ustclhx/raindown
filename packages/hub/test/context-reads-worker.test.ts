@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
   eventGetData,
-  eventReadPointer,
   HubClient,
   listTasksData,
   okBody,
   readOperation,
+  renderPrEventInput,
   taskSectionData,
 } from '@raindown/core'
 import {
@@ -20,6 +20,7 @@ import {
   contract,
   drafts,
   must,
+  result,
   startTask,
   sys,
   tempLedger,
@@ -136,16 +137,27 @@ describe('本任务详情的分段分页', () => {
       )
       s.append(s.d['task.unblocked'])
     }
+    const detail = await s.get(`/v1/tasks/${OWN}`)
+    expect(await detail.json()).toMatchObject({
+      data: { replies: [1, 2, 3].map((i) => ({ text: `第 ${i} 次回答` })) },
+    })
     const seqs: number[] = []
     for (let offset = 0; ; ) {
       const data = await s.page('events', offset, 2)
       if (data.section !== 'events') throw new Error('不是事件分页')
+      expect(data).toMatchObject({ offset, limit: 2 })
       expect(data.events.length).toBeLessThanOrEqual(2)
       seqs.push(...data.events.map((e) => e.seq))
       if (!data.has_more) break
       offset = data.next_offset as number
     }
     expect(seqs).toEqual(s.store.taskEvents(OWN).map((e) => e.seq))
+    expect(await s.page('attempts', 1, 1)).toMatchObject({
+      section: 'attempts',
+      total: 1,
+      has_more: false,
+      attempts: [],
+    })
     const replies = await s.page('replies', 1, 1)
     expect(replies).toMatchObject({
       section: 'replies',
@@ -211,6 +223,8 @@ describe('按序号读事件', () => {
       task_id: OWN,
       type: 'task.created',
     })
+    const owner = await s.get(`/v1/events/${other.seq}`, authHeaders)
+    expect(okBody(eventGetData).parse(await owner.json()).data.event.seq).toBe(other.seq)
     const missing = await s.get('/v1/events/9999')
     const absent = await missing.text()
     expect(missing.status).toBe(404)
@@ -232,7 +246,15 @@ describe('按序号读事件', () => {
     const mine = s.comment(text, 1, OWN)
     const theirs = s.comment('给另一个任务的评论', 2, 't-same')
     const nobody = s.comment('没有送给任何任务的评论', 3)
-    const pointer = readOperation.parse(eventReadPointer(mine.seq).read)
+    const source = s.store.prEvent(mine.seq)
+    if (!source) throw new Error('缺少评论事件')
+    const input = renderPrEventInput(source)
+    const facts = JSON.parse(
+      input.split('<untrusted-pr-event>')[1]?.split('</untrusted-pr-event>')[0] ?? '{}',
+    )
+    expect(facts.chars).toBe(text.length)
+    expect(facts.text.length).toBeLessThan(text.length)
+    const pointer = readOperation.parse(facts.read)
     if (pointer.op !== 'event_get') throw new Error('不是事件指针')
     expect(must(await s.client.getEvent(pointer.args.seq)).event).toMatchObject({
       type: 'pr.event',
@@ -261,6 +283,12 @@ describe('按序号读事件', () => {
         actions: ['reply'],
       },
     })
+    const update = s.append({
+      type: 'inbox.item_updated',
+      task_id: OWN,
+      workspace: WS,
+      payload: { item_id: 'blk.1', body: '只给本人看的更新' },
+    })
     const ai = { ...authHeaders, 'X-Raindown-Actor': 'reviewer' }
     for (const headers of [undefined, ai]) {
       for (const query of ['', '?section=events&limit=500']) {
@@ -272,12 +300,18 @@ describe('按序号读事件', () => {
         expect(text).not.toContain('只给本人看的条目')
       }
     }
-    expect((await s.get(`/v1/events/${item.seq}`)).status).toBe(404)
+    const absent = await (await s.get('/v1/events/9999')).text()
+    for (const event of [item, update]) {
+      const denied = await s.get(`/v1/events/${event.seq}`)
+      expect([denied.status, await denied.text()]).toEqual([404, absent])
+    }
     expect((await s.get(`/v1/events/${item.seq}`, ai)).status).toBe(403)
     const mine = await s.get(`/v1/events/${item.seq}`, authHeaders)
     expect(okBody(eventGetData).parse(await mine.json()).data.event.type).toBe('inbox.item_created')
     const shown = await s.get(`/v1/tasks/${OWN}?section=events&limit=500`, authHeaders)
-    expect(await shown.text()).toContain('只给本人看的条目')
+    const visible = await shown.text()
+    expect(visible).toContain('只给本人看的条目')
+    expect(visible).toContain('只给本人看的更新')
   })
 })
 
@@ -290,7 +324,17 @@ test('按合并请求列任务：只列同一个合并请求的，链接写法�
       workspace: ws,
       payload: { contract: contract({ workspace: ws, inputs: { review: { pr } } }) },
     })
-  for (let i = 0; i < 5; i++) create(`t-pr-${i}`, PR)
+  must(s.store.append(drafts('t-pr-4')['task.created'], sys))
+  startTask(s.store, 't-pr-4')
+  s.append({
+    type: 'task.done',
+    task_id: 't-pr-4',
+    workspace: WS,
+    payload: { result: { ...result(), artifacts: [{ kind: 'pr', ref: PR }] } },
+  })
+  for (let i = 0; i < 4; i++) create(`t-pr-${i}`, PR)
+  const review = startTask(s.store, 't-pr-0')
+  s.append(review['task.blocked'], 'node:n1')
   create('t-prefix', `${PR}0`)
   create('t-foreign', PR, 'ws/other')
   const list = async (offset: number) => {
@@ -301,11 +345,11 @@ test('按合并请求列任务：只列同一个合并请求的，链接写法�
       limit: '2',
     })
     const res = await s.get(`/v1/tasks?${query}`, authHeaders)
-    return okBody(listTasksData)
-      .parse(await res.json())
-      .data.tasks.map((t) => t.id)
+    return okBody(listTasksData).parse(await res.json()).data.tasks
   }
-  const ids = [...(await list(0)), ...(await list(2)), ...(await list(4))]
+  const tasks = [...(await list(0)), ...(await list(2)), ...(await list(4))]
+  expect(tasks).toContainEqual(expect.objectContaining({ id: 't-pr-0', status: 'blocked' }))
+  const ids = tasks.map((t) => t.id)
   expect(ids.sort()).toEqual(['t-pr-0', 't-pr-1', 't-pr-2', 't-pr-3', 't-pr-4'])
   expect(await list(6)).toEqual([])
 })

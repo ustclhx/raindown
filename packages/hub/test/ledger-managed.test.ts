@@ -119,7 +119,7 @@ describe('任务分支上报', () => {
     )
     expect(code(report(store, t.id, 'ustclhx/t-1', user))).toBe('invalid_lease_token')
     must(report(store, t.id, 'ustclhx/t-1'))
-    expect(store.getTask(t.id)?.branch).toBe('ustclhx/t-1')
+    expect(taskView.parse(store.getTask(t.id)).branch).toBe('ustclhx/t-1')
     expect(code(report(store, t.id, 'ustclhx/t-2'))).toBe('invalid_transition')
     expect(store.getTask(t.id)?.branch).toBe('ustclhx/t-1')
     expectRebuildStable(store)
@@ -132,24 +132,23 @@ describe('任务分支上报', () => {
       startTask(store, t.id)
       const r = report(store, t.id, 'main')
       expect([executor, code(r)]).toEqual([executor, 'invalid_event'])
-      expect(store.getTask(t.id)?.branch ?? null).toBeNull()
+      expect(taskView.parse(store.getTask(t.id)).branch).toBeNull()
     }
   })
 })
 
 describe('卡住时带上来的字段', () => {
-  test('判定编号与改动统计进入任务视图；改动统计入账前脱敏', async () => {
+  test('改动统计进入任务视图；改动统计入账前脱敏', async () => {
     const { store, newTask } = await setup()
     const t = await newTask()
     startTask(store, t.id)
     const secret = `ghp_${'Ab9'.repeat(12)}`
     const b = block(store, t.id, {
       reason: 'awaiting_approval',
-      decision_id: 7,
       diff_stat: `README.md | 2 ++\n${secret}`,
     })
     const view = store.getTask(t.id)
-    expect(view?.blocked).toMatchObject({ decision_id: 7, lease_held: true })
+    expect(view?.blocked).toMatchObject({ lease_held: true })
     expect(view?.blocked?.diff_stat).toContain('README.md | 2 ++')
     expect(JSON.stringify([view, b.payload]).includes(secret)).toBe(false)
     expect(taskView.parse(view)).toEqual(view as never)
@@ -162,7 +161,6 @@ describe('卡住时带上来的字段', () => {
     startTask(store, t.id)
     block(store, t.id, { basis: undefined })
     const blocked = store.getTask(t.id)?.blocked
-    expect(blocked).not.toHaveProperty('decision_id')
     expect(blocked).not.toHaveProperty('diff_stat')
     expect(blocked?.basis).toBe('inferred')
     expectRebuildStable(store)
@@ -181,21 +179,19 @@ describe('卡住时带上来的字段', () => {
       blocked_reason: 'question',
       message: '?',
     })
-    expect(plain?.payload).not.toHaveProperty('decision_id')
     expect(plain?.payload).not.toHaveProperty('diff_stat')
     const [blocked] = completionDrafts(task, lease, {
       ...base,
       blocked_reason: 'awaiting_approval',
       message: '等批准',
-      decision_id: 4,
       diff_stat: 'y'.repeat(8192),
     })
-    expect(blocked?.payload).toMatchObject({ decision_id: 4, lease_held: false })
+    expect(blocked?.payload).toMatchObject({ lease_held: false })
     const { diff_stat = '' } = (blocked?.payload ?? {}) as { diff_stat?: string }
     expect(diff_stat).toHaveLength(2000)
     expect(diff_stat.endsWith('…')).toBe(true)
     must(store.append(blocked as EventInput, node))
-    expect(store.getTask(t.id)?.blocked?.decision_id).toBe(4)
+    expect(store.getTask(t.id)?.blocked?.diff_stat).toBe(diff_stat)
   })
 })
 

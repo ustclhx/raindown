@@ -140,7 +140,6 @@ describe('托管任务卡住照常推送', () => {
       {
         reason: 'awaiting_approval' as const,
         message: '等待授权：pnpm check',
-        request: { tool: 'CodexCommand', command: 'pnpm check' },
       },
     ]) {
       const t = await s.running()
@@ -191,20 +190,35 @@ describe('回复只认本人', () => {
 })
 
 describe('回复的收发', () => {
-  test('节点已结束这一轮的提问：带回复重新排队，派工只结束一次', async () => {
+  test.each([true, false])('带回复重排只结束一次派工（已记结束事件 %s）', async (ended) => {
     const s = await managed()
     const t = await s.running()
-    must(
-      s.service.complete(t.lease.lease_id, {
-        ...t.auth,
-        outcome: 'blocked',
-        blocked_reason: 'question',
-        basis: 'reported',
-        message: question.message,
-      }),
-    )
+    if (!ended) {
+      must(
+        s.store.append(
+          {
+            task_id: t.id,
+            workspace: WS,
+            type: 'task.blocked',
+            payload: { ...question, lease_held: false },
+          },
+          { actor: 'node:n1' },
+        ),
+      )
+    } else {
+      must(
+        s.service.complete(t.lease.lease_id, {
+          ...t.auth,
+          outcome: 'blocked',
+          blocked_reason: 'question',
+          basis: 'reported',
+          message: question.message,
+        }),
+      )
+    }
     must(s.tasks.replyTask(t.id, { kind: 'text', text: 'A' }, { actor: 'user' }))
     expect(s.store.getTask(t.id)?.status).toBe('queued')
+    expect(s.store.taskResume(t.id)?.reply).toMatchObject({ by: 'user', text: 'A' })
     expect(s.store.taskEvents(t.id).filter((e) => e.type === 'task.attempt_ended')).toMatchObject([
       { payload: { attempt: 1, reason: 'blocked' } },
     ])
