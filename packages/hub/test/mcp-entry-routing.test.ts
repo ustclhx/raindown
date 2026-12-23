@@ -20,7 +20,7 @@ import {
   startEntryHub,
   toolDoc,
 } from './mcp-entry-fixtures.ts'
-import { cleanRoots } from './roles-fixtures.ts'
+import { cleanRoots, roleRecord } from './roles-fixtures.ts'
 
 /**
  * 工具调用重走现有接口（add-bot-access 2.6、D2；role-network-entry "工具调用重走现有接口"）：
@@ -44,6 +44,7 @@ export const ROUTES: Readonly<Record<string, readonly EndpointName[]>> = {
   data_query: ['data-query'],
   task_propose: ['suggestions-create'],
   kb_propose: ['suggestions-create'],
+  kb_research: ['kb-research-write'],
 }
 
 /** 守卫的判定：角色会话会列出的每个工具（含全部能力开关对应的）都要在路由表里，表里也不能有多余的。 */
@@ -138,7 +139,8 @@ describe('按工具核对内部请求', () => {
         why: '补一条笔记',
       },
     }
-    const tools = roleSessionToolNames(ALL_CAPS)
+    // kb_research 要求能读外部内容（P10），与 task_create 不能同开，下一个用例单独调。
+    const tools = roleSessionToolNames(ALL_CAPS).filter((t) => t !== 'kb_research')
     expect(tools.length).toBe(11)
     const got: Record<string, unknown> = {}
     const want: Record<string, unknown> = {}
@@ -169,6 +171,48 @@ describe('按工具核对内部请求', () => {
       expect([name, doc.isError]).toEqual([name, name === 'kb_get'])
     }
     expect(got).toEqual(want)
+  })
+
+  test('能读外部内容、开了 kb_research 的角色调 kb_research：内部请求只有 kb-research-write 一次，凭据等于外层；回执只有编号、项目、到期日', async () => {
+    const record = roleRecord(AA, 'aa', 'automated')
+    record.role = { id: 'aa', kind: 'automated', delegate: false, reads_external: true }
+    const h = await start({
+      principals: {
+        aa: {
+          name: '调研员',
+          kind: 'automated',
+          workspaces: ['ws/demo'],
+          reads_external: true,
+          can: ['kb_research'],
+        },
+      },
+      registry: [record],
+    })
+    const listed = (await h.rpc({ jsonrpc: '2.0', id: 'l', method: 'tools/list' })).json() as {
+      result: { tools: { name: string }[] }
+    }
+    expect(listed.result.tools.map((t) => t.name)).toEqual(roleSessionToolNames(['kb_research']))
+    const before = h.internal.length
+    const doc = toolDoc(
+      (
+        await h.rpc(
+          callMsg('kb_research', {
+            workspace: 'ws/demo',
+            title: '竞品定价',
+            summary: '三家的公开价格',
+            body: '正文\n',
+            sources: ['https://example.com/pricing'],
+          }),
+        )
+      ).json(),
+    )
+    const seen = h.internal.slice(before)
+    expect([
+      doc.isError,
+      Object.keys(doc.body.data).sort(),
+      seen.map((x) => endpointOf(x.method, x.path)),
+      seen.every((x) => x.bearer === roleSecret(AA) && x.expectRole === 'aa'),
+    ]).toEqual([false, ['expires_on', 'id', 'workspace'], ['kb-research-write'], true])
   })
 
   // 被拒时不读本地凭据、配置、不另开账本的读取计数在 fixtures/network-reads-probe.ts（隔离子进程里数）。

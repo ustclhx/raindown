@@ -55,7 +55,7 @@ export function taskBindingAllows(op: Pick<Operation<never, unknown>, 'name' | '
  * 只属于角色会话的工具（add-observations-and-triage D1、D13）：开了对应能力的角色才列出，
  * 使用者自己的会话、主管会话、worker 会话都不列出。
  */
-export const ROLE_ONLY_TOOLS = ['task_propose', 'kb_propose'] as const
+export const ROLE_ONLY_TOOLS = ['task_propose', 'kb_propose', 'kb_research'] as const
 
 /**
  * 主管会话（绑定了项目、不是 worker 的会话）另外不列出的工具：数据源、采样与建议是使用者和开了能力的
@@ -105,6 +105,7 @@ export const ROLE_CAPABILITY_TOOLS = {
   kb_propose: 'kb_propose',
   data_put: 'data_put',
   data_query: 'data_query',
+  kb_research: 'kb_research',
 } as const
 
 /**
@@ -120,6 +121,7 @@ export const ROLE_SESSION_SUMMARIES: Readonly<Record<string, string>> = {
   task_create: CAPABILITY_TOOLS.task_create.description,
   task_propose: CAPABILITY_TOOLS.task_propose.description,
   kb_propose: CAPABILITY_TOOLS.kb_propose.description,
+  kb_research: CAPABILITY_TOOLS.kb_research.description,
   data_put: CAPABILITY_TOOLS.data_put.description,
   data_query: CAPABILITY_TOOLS.data_query.description,
   task_show:

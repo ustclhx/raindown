@@ -38,7 +38,8 @@ import { runHub } from '../src/index.ts'
 
 /**
  * 中间版本的断言（add-reviewed-knowledge tasks"中间版本"1B 段）。之后各节只追加、不放宽；
- * 第 6 节已反转 `kb_propose` 一段（它现在是只给角色的操作），第 7 节反转 `kb_research` 一段。
+ * 第 6 节已反转 `kb_propose` 一段（它现在是只给角色的操作），第 7 节已反转 `kb_research` 一段（能力开放，
+ * 只受 P10 约束；写外部调研的接口挂上）。
  */
 
 const roots: string[] = []
@@ -155,43 +156,46 @@ describe('1B 起：角色文件的能力白名单', () => {
     return home
   }
 
-  test('新建角色写 can: [kb_research] 由现有白名单拒绝；kb_propose 第 6 节起可开（反转）；正向对照：已开放的能力保存成功', async () => {
+  test('kb_propose 第 6 节起、kb_research 第 7 节起可开（反转）：kb_research 只受 P10 约束（不能读外部内容的角色开它 invalid_role）；正向对照：已开放的能力保存成功', async () => {
     const home = await roleHome()
     const got: Record<string, string> = {}
-    for (const [id, can] of [
-      ['kbp', ['kb_propose']],
-      ['kbr', ['kb_research']],
-      ['okay', ['task_propose']],
+    for (const [id, can, reads_external] of [
+      ['kbp', ['kb_propose'], false],
+      ['kbr', ['kb_research'], true],
+      ['kbr-plain', ['kb_research'], false],
+      ['okay', ['task_propose'], false],
     ] as const) {
       const r = await createPrincipal(
         home,
         id,
-        { name: id, kind: 'automated', workspaces: ['ws/demo'], can: [...can] },
+        { name: id, kind: 'automated', workspaces: ['ws/demo'], can: [...can], reads_external },
         () => null,
       )
-      got[can[0]] = r.ok ? 'ok' : r.error.code
+      got[id] = r.ok ? 'ok' : r.error.code
     }
     expect(got).toEqual({
-      kb_propose: 'ok',
-      kb_research: 'invalid_role',
-      task_propose: 'ok',
+      kbp: 'ok',
+      kbr: 'ok',
+      'kbr-plain': 'invalid_role',
+      okay: 'ok',
     })
   })
 
-  test('手写的角色文件带 kb_research 读不出来，带 kb_propose 第 6 节起读得出（反转）；正向对照：同一文件去掉它读得出', async () => {
+  test('手写的角色文件带 kb_propose（第 6 节起）、带 kb_research 且能读外部内容（第 7 节起）读得出；带 kb_research 不能读外部内容按 P10 读不出；正向对照：同一文件去掉它读得出', async () => {
     const home = await roleHome()
     const file = (id: string) => join(home, 'config', 'principals', `${id}.yaml`)
     const base = { name: '手写', kind: 'automated', owner: 'user', workspaces: ['ws/demo'] }
     writeFileSync(file('hp'), stringify({ ...base, can: ['kb_propose'] }))
-    writeFileSync(file('hr'), stringify({ ...base, can: ['kb_research'] }))
+    writeFileSync(file('hr'), stringify({ ...base, can: ['kb_research'], reads_external: true }))
+    writeFileSync(file('hx'), stringify({ ...base, can: ['kb_research'] }))
     writeFileSync(file('hk'), stringify({ ...base, can: [] }))
     const codes = await Promise.all(
-      ['hp', 'hr', 'hk'].map(async (id) => {
+      ['hp', 'hr', 'hx', 'hk'].map(async (id) => {
         const r = await loadPrincipal(home, id)
         return r.ok ? 'ok' : r.error.code
       }),
     )
-    expect(codes).toEqual(['ok', 'invalid_role', 'ok'])
+    expect(codes).toEqual(['ok', 'ok', 'invalid_role', 'ok'])
   })
 })
 
@@ -405,8 +409,8 @@ describe('2 起：外部调研只能由写入函数产生', () => {
   })
 })
 
-describe('2 起：写外部调研的接口不存在', () => {
-  test('POST /v1/kb/research 是 404；正向对照：同一中枢的 /v1/kb/search 是挂着的（本人令牌 403 scope_denied）', async () => {
+describe('7 起：写外部调研的接口挂上（反转"2 起：写外部调研的接口不存在"）', () => {
+  test('POST /v1/kb/research 本人写成功（200，只回编号、项目、到期日）；协议登记了这个接口与 409 research_full', async () => {
     const home = await freshHome('raindown-not-enabled-research-route-')
     const started = await runHub({
       home,
@@ -432,16 +436,19 @@ describe('2 起：写外部调研的接口不存在', () => {
         body: 'b',
         sources: ['https://example.com'],
       })
-      expect(research.status).toBe(404)
+      const doc = (await research.json()) as { data: Record<string, unknown> }
+      expect([research.status, Object.keys(doc.data).sort()]).toEqual([
+        200,
+        ['expires_on', 'id', 'workspace'],
+      ])
+      // 正向对照：知识读取路由照旧只给派工与角色（本人令牌 403 scope_denied）。
       const search = await post('/v1/kb/search', { query: '干支日' })
       expect(search.status).toBe(403)
-      // 协议里也没有登记这个接口，也没有 research_full 错误码（第 7 节登记）。
       const names = Object.values(ENDPOINTS).map((e) => `${e.method} ${e.path}`)
-      expect([names.includes('POST /v1/kb/research'), 'research_full' in PROTOCOL_ERRORS]).toEqual([
-        false,
-        false,
-      ])
-      expect(names.includes('POST /v1/kb/search')).toBe(true)
+      expect([
+        names.includes('POST /v1/kb/research'),
+        PROTOCOL_ERRORS.research_full.status,
+      ]).toEqual([true, 409])
     } finally {
       await hub.stop()
     }

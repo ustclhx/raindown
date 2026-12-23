@@ -283,6 +283,83 @@ describe('手改文件（D11）', () => {
   })
 })
 
+describe('写外部调研必须能读外部内容（P10，add-reviewed-knowledge 7.1）', () => {
+  const P10_TEXT = '写外部调研的角色必须能读外部内容'
+
+  test('普通角色开外部调研：修改与新建都 invalid_role，说明写清楚，文件与提交不变；能读外部内容的角色开得了', async () => {
+    const home = await seeded()
+    const { call } = await start(home)
+    await refused(
+      home,
+      'aa',
+      () => call('/v1/roles/aa', { body: { can: ['kb_research'] } }),
+      P10_TEXT,
+    )
+    await refused(
+      home,
+      null,
+      () =>
+        call('/v1/roles', {
+          body: {
+            id: 'rs',
+            name: '调研',
+            kind: 'automated',
+            workspaces: ['ws/demo'],
+            can: ['kb_research'],
+          },
+        }),
+      P10_TEXT,
+    )
+    expect((await call('/v1/roles/rs')).status).toBe(404)
+    // 正向对照：能读外部内容的 fr 修改加上它、新建一个能读外部内容的角色带上它都成功。
+    const edited = await call('/v1/roles/fr', { body: { can: ['kb_research'] } })
+    expect([edited.status, edited.body.data?.role.can]).toEqual([200, ['kb_research']])
+    const added = await call('/v1/roles', {
+      body: {
+        id: 'rs',
+        name: '调研',
+        kind: 'automated',
+        workspaces: ['ws/demo'],
+        reads_external: true,
+        can: ['kb_research'],
+      },
+    })
+    expect(added.status).toBe(201)
+  })
+
+  test('手改绕过：会话绑定、读知识、写外部调研都 403 role_unavailable，签发凭据 invalid_role；改回后恢复', async () => {
+    const home = await seeded()
+    const { call, binding } = await start(home)
+    const original = fileOf(home, 'aa')
+    handEdit(home, 'aa', { can: ['kb_research'] })
+    const research = {
+      workspace: 'ws/demo',
+      title: '调研',
+      summary: '摘要',
+      body: '正文',
+      sources: ['https://example.com/p10'],
+    }
+    const calls = [
+      await call('/v1/binding', { token: roleSecret(AA) }),
+      await call('/v1/kb/search', { token: roleSecret(AA), body: { query: '调研' } }),
+      await call('/v1/kb/research', { token: roleSecret(AA), body: research }),
+    ]
+    expect(calls.map(code)).toEqual([
+      [403, 'role_unavailable'],
+      [403, 'role_unavailable'],
+      [403, 'role_unavailable'],
+    ])
+    // 从没签发过的 bb 手改后，签发同样按角色文件不合法拒绝。
+    handEdit(home, 'bb', { can: ['kb_research'] })
+    const issued = await call('/v1/roles/bb/credentials', { body: {} })
+    expect(code(issued)).toEqual([422, 'invalid_role'])
+    expect(JSON.stringify(issued.body.error).includes(P10_TEXT)).toBe(true)
+    // 正向对照：改回原文件，同一份凭据立即恢复。
+    writeFileSync(principalPath(home, 'aa'), original)
+    expect(await binding(AA)).toBe(200)
+  })
+})
+
 describe('旧领取续交与旧库升级（D11）', () => {
   test('签发记录与凭据快照都没有 reads_external：按 false，aa 续交照常；aa 文件手改成 true 后续交 403 role_unavailable', async () => {
     const home = await seeded()

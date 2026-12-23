@@ -49,6 +49,15 @@ const SAMPLES: Record<string, Record<string, string>> = {
   resource_transfer: { resource: 'domains/a', workspace: 'product-res' },
   kb_write: { id: 'norms/guard', file: '/tmp/raindown-guard-missing.md' },
   kb_remove: { id: 'norms/guard' },
+  // 出处是数组，命令行写成可重复的 --source（cliFlags）。
+  kb_research_add: {
+    workspace: 'ws/product-res',
+    title: '守卫调研',
+    summary: '守卫',
+    body: '正文',
+    source: 'https://example.com/guard',
+  },
+  kb_research_remove: { id: 'research/product-res/r-0123456789ab' },
   role_list: {},
   role_show: { id: 'bot-guard' },
   role_add: { id: 'bot-guard', name: '守卫角色', kind: 'agent', workspace: 'product-res' },
@@ -272,6 +281,9 @@ describe('本人专用守卫', () => {
       // 本人直接写、删可信知识（add-reviewed-knowledge 第 6 节）：在本机写，不经中枢。
       kb_write: [],
       kb_remove: [],
+      // 本人写、删外部调研（第 7 节）：同样在本机经写入函数，不经中枢。
+      kb_research_add: [],
+      kb_research_remove: [],
       // 角色管理（add-role-claims 第 2 节）：六个操作各命中自己的接口。
       role_list: ['roles-list'],
       role_show: ['roles-show'],

@@ -61,6 +61,21 @@ const SAMPLE_INPUTS: Record<string, Json> = {
   role_credential_revoke: { id: 'tok_0123456789ab' },
   // 接入密钥编号同样带正则；只给本人。
   source_key_revoke: { key: ['tok', '0123456789ab'].join('_') },
+  // 外部调研（add-reviewed-knowledge 第 7 节）：项目带正则。kb_research 只给角色，kb_research_add 只给本人。
+  kb_research: {
+    workspace: 'ws/product-res',
+    title: '一致性调研',
+    summary: '一致性',
+    body: '正文',
+    sources: ['https://example.com/parity'],
+  },
+  kb_research_add: {
+    workspace: 'ws/product-res',
+    title: '一致性调研',
+    summary: '一致性',
+    body: '正文',
+    sources: ['https://example.com/parity'],
+  },
 }
 
 const ACTOR = 'parity-agent'
@@ -140,7 +155,9 @@ function toArgv(op: Operation<never, unknown>, input: Json): string[] {
     if (typeof v === 'boolean') {
       if (v) opts.push(`--${kebab(key)}`)
     } else if (Array.isArray(v)) {
-      for (const item of v) opts.push(`--${kebab(key)}=${String(item)}`)
+      // 数组字段可能用单数选项名（cliFlags，例如出处 sources → --source），按操作定义取。
+      const flag = op.cliFlags?.[key] ?? kebab(key)
+      for (const item of v) opts.push(`--${flag}=${String(item)}`)
     } else {
       // 用 --key=value 形式：值以 - 开头（例如 frontmatter 的 ---）时 parseArgs 才不会误判。
       opts.push(`--${kebab(key)}=${String(v)}`)

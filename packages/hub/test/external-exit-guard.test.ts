@@ -100,6 +100,10 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
     exit: '外部调研分支的正文与出处清洗后包住进 data，只给本人与有资格的角色；其余与不存在相同',
   },
   'kb-query': { no_external_text: '知识库：本变更不给知识标记' },
+  'kb-research-write': {
+    no_external_text:
+      '回执只有中枢生成的编号、请求里的项目与中枢算的到期日，不回写入的标题、摘要、正文与出处',
+  },
   'tasks-cancel': { exit: '返回的任务视图过 exitTaskResult（源码核对）' },
   'tasks-retry': { exit: '返回的任务视图过 exitTaskResult（源码核对）' },
   'tasks-reply': userOnly,

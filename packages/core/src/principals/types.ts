@@ -37,7 +37,7 @@ export type PrincipalKind = (typeof PRINCIPAL_KINDS)[number]
 
 /**
  * 全部能力。每项都要在 `CAPABILITY_CLASS` 里写类别、在 `CAPABILITY_TOOLS` 里写工具说明，漏写过不了类型检查。
- * add-reviewed-knowledge 第 6 节加了 `kb_propose`（建议类）。**只能加成员**，不改已有成员的类别与工具。
+ * add-reviewed-knowledge 第 6 节加了 `kb_propose`（建议类），第 7 节加了 `kb_research`（记录类）。**只能加成员**，不改已有成员的类别与工具。
  */
 export const CAPABILITIES = [
   'task_create',
@@ -45,6 +45,7 @@ export const CAPABILITIES = [
   'data_put',
   'data_query',
   'kb_propose',
+  'kb_research',
 ] as const
 export type Capability = (typeof CAPABILITIES)[number]
 
@@ -59,6 +60,7 @@ export const CAPABILITY_CLASS = {
   data_put: 'record',
   data_query: 'read',
   kb_propose: 'suggest',
+  kb_research: 'record',
 } as const satisfies Record<Capability, CapabilityClass>
 
 export const isActCapability = (c: string): boolean =>
@@ -100,10 +102,15 @@ export const CAPABILITY_TOOLS = {
     tool: 'kb_propose',
     description: '提交一份对规范、技能或内部知识的修改，等使用者看过完整差异后批准',
   },
+  kb_research: {
+    tool: 'kb_research',
+    description:
+      '写一条外部调研（未核实，默认查不到）：写项目（workspace）、标题（title）、摘要（summary）、正文（body）和出处（sources，1–20 条），可选保质期天数（expires_in_days，1–365，缺省 90）。编号、写入人、写入时间和到期日由 Raindown 填写；只有能读外部内容的角色带 research: true 检索才看得到它',
+  },
 } as const satisfies Record<Capability, { tool: string; description: string }>
 
 /**
- * 角色文件接受的能力（加载器的白名单）：建任务、提建议、往数据源写数据、查数据源的数据、提知识修改。
+ * 角色文件接受的能力（加载器的白名单）：建任务、提建议、往数据源写数据、查数据源的数据、提知识修改、写外部调研。
  * 必须是 `CAPABILITIES` 的子集。
  */
 export const PRINCIPAL_CAPABILITIES = [
@@ -112,6 +119,7 @@ export const PRINCIPAL_CAPABILITIES = [
   'data_put',
   'data_query',
   'kb_propose',
+  'kb_research',
 ] as const satisfies readonly Capability[]
 export type PrincipalCapability = (typeof PRINCIPAL_CAPABILITIES)[number]
 
@@ -125,6 +133,7 @@ export const PRINCIPAL_CAPABILITY_TEXT: Readonly<Record<PrincipalCapability, str
   data_put: '往数据源写数据',
   data_query: '查数据源的数据',
   kb_propose: '提知识修改',
+  kb_research: '写外部调研',
 }
 
 /** 句子里提到一种能力时的写法（带中文引号），例如 `不能开“建任务”`。 */

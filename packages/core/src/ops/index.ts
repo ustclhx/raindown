@@ -10,7 +10,14 @@ import {
 import { eventGetOp } from './events.ts'
 import { inboxActOp, inboxListOp } from './inbox.ts'
 import { captureOp, kbJournalOp } from './journal.ts'
-import { kbProposeOp, kbRemoveOp, kbWriteOp } from './knowledge.ts'
+import {
+  kbProposeOp,
+  kbRemoveOp,
+  kbResearchAddOp,
+  kbResearchOp,
+  kbResearchRemoveOp,
+  kbWriteOp,
+} from './knowledge.ts'
 import type { Operation } from './operation.ts'
 import { sourceProbeOp, taskEvidenceRecheckOp } from './probe.ts'
 import { raindownReportOp } from './report.ts'
@@ -112,6 +119,8 @@ export const operations = [
   kbQueryOp,
   kbWriteOp,
   kbRemoveOp,
+  kbResearchAddOp,
+  kbResearchRemoveOp,
   wsListOp,
   wsResourcesOp,
   resourceTransferOp,
@@ -147,6 +156,7 @@ export const operations = [
   taskEvidenceRecheckOp,
   taskProposeOp,
   kbProposeOp,
+  kbResearchOp,
   suggestionListOp,
   suggestionShowOp,
   suggestionApproveOp,

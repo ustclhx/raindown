@@ -17,6 +17,7 @@ import {
   type TaskKnowledge,
   taskKnowledgeSchema,
 } from '../kb/knowledge.ts'
+import { researchWriteInput } from '../kb/research-input.ts'
 import { policyDecisionSchema } from '../policy/decide.ts'
 import { policyVersionSchema } from '../policy/version.ts'
 import { briefClaim, taskBriefSchema } from '../principals/brief.ts'
@@ -384,6 +385,8 @@ export const PROTOCOL_ERRORS = {
   secret_detected: { status: 422, kind: 'failure' },
   /** 不是可以这样写的知识路径（外部调研、旧格式、保留名）。 */
   invalid_path: { status: 400, kind: 'usage' },
+  /** 这个项目未过期的外部调研已满 500 条（add-reviewed-knowledge D6）：删掉一些或等过期后再写。 */
+  research_full: { status: 409, kind: 'failure' },
 } as const satisfies Record<string, { status: number; kind: 'usage' | 'failure' | 'retryable' }>
 export type ProtocolErrorCode = keyof typeof PROTOCOL_ERRORS
 
@@ -2662,6 +2665,27 @@ export const sessionBindingData = z.discriminatedUnion('kind', [
 ])
 export type SessionBindingData = z.infer<typeof sessionBindingData>
 
+/**
+ * 写一条外部调研（add-reviewed-knowledge D6、D15）：请求体就是写入输入（`kb/research-input.ts`），
+ * 写入者由中枢按认证认定，请求里不收任何身份、路径与中枢填写的字段。
+ */
+export const kbResearchWriteRequest = researchWriteInput.meta({
+  title: 'POST /v1/kb/research 请求体',
+})
+
+/** 写成功的回执：只有编号、项目与到期日；`brain` 的提交号不给（D7"提交号只给本人"，接口一律不带）。 */
+export const kbResearchWriteData = z
+  .strictObject({
+    id: z.string().meta({ description: '新外部调研的标识 research/<项目>/r-<编号>' }),
+    workspace: workspaceRef,
+    expires_on: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .meta({ description: '到期日（中枢所在时区的日历日）；这天之后检索不再返回它' }),
+  })
+  .meta({ title: 'POST /v1/kb/research 响应' })
+export type KbResearchWriteData = z.infer<typeof kbResearchWriteData>
+
 export const ENDPOINTS = {
   'session-binding': {
     method: 'GET',
@@ -2944,6 +2968,15 @@ export const ENDPOINTS = {
     role: 'deny',
     request: kbQueryRequest,
     response: kbQueryOutput,
+  },
+  // 写外部调研（add-reviewed-knowledge 第 7 节）：本人，或开了"写外部调研"、能读外部内容、项目在范围内的角色。
+  'kb-research-write': {
+    method: 'POST',
+    path: '/v1/kb/research',
+    auth: true,
+    role: 'scoped',
+    request: kbResearchWriteRequest,
+    response: kbResearchWriteData,
   },
   'tasks-cancel': {
     method: 'POST',

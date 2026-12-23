@@ -159,9 +159,9 @@
 
 ## 7. 开放角色写外部调研（难，等 6）
 
-- [ ] 7.1 能力表加 `kb_research`（记录类，写死的工具说明），P10 接进角色文件模式与证据函数（手改后 `role_unavailable`）。验证：`research-isolation`"普通角色开外部调研"、`role-session`"开了外部调研"有测试。
-- [ ] 7.2 挂载 `POST /v1/kb/research`（`kb-research-write`，按范围放行），登记进 `ENDPOINTS` 与守卫表一行；`protocol.ts` 加 `research_full`；角色操作 `kb_research`、本人操作 `kb_research_add`、`kb_research_remove`（`userOnly`）；策略 `kb research add|remove` → `kb.write`。验证：`role-visibility`"外部调研写入接口的格子"、`research-isolation`"直接写成功且标未核实""写到范围外""超过上限"、`policy-engine`"agent 借本人命令写外部调研"有测试；守卫测试断言发出的请求数等于实测的格数，文档里的接口数与格数由守卫生成。
-- [ ] 7.3 `kb-not-enabled.test.ts` 反转 `kb_research` 段；`research-isolation.test.ts` 追加"角色经接口写入"路径。
+- [x] 7.1 能力表加 `kb_research`（记录类，写死的工具说明），P10 接进角色文件模式与证据函数（手改后 `role_unavailable`）。验证：`research-isolation`"普通角色开外部调研"、`role-session`"开了外部调研"有测试。
+- [x] 7.2 挂载 `POST /v1/kb/research`（`kb-research-write`，按范围放行），登记进 `ENDPOINTS` 与守卫表一行；`protocol.ts` 加 `research_full`；角色操作 `kb_research`、本人操作 `kb_research_add`、`kb_research_remove`（`userOnly`）；策略 `kb research add|remove` → `kb.write`。验证：`role-visibility`"外部调研写入接口的格子"、`research-isolation`"直接写成功且标未核实""写到范围外""超过上限"、`policy-engine`"agent 借本人命令写外部调研"有测试；守卫测试断言发出的请求数等于实测的格数，文档里的接口数与格数由守卫生成。
+- [x] 7.3 `kb-not-enabled.test.ts` 反转 `kb_research` 段；`research-isolation.test.ts` 追加"角色经接口写入"路径。
 
 **完成标准**：`research-isolation` 全部场景有测试。
 

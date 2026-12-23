@@ -459,6 +459,7 @@ describe('端点清单与 JSON Schema 导出', () => {
       'POST /v1/kb/search',
       'POST /v1/kb/get',
       'POST /v1/kb/query',
+      'POST /v1/kb/research',
       'POST /v1/tasks/:id/cancel',
       'POST /v1/tasks/:id/unsubscribe',
       'POST /v1/tasks/:id/retry',
@@ -505,7 +506,7 @@ describe('端点清单与 JSON Schema 导出', () => {
     expect(Object.values(ENDPOINTS).filter((d) => !d.auth)).toHaveLength(1)
   })
 
-  test('每个接口都声明角色凭据能否调用；按范围放行的只有十六个（add-role-claims D4，add-bot-access 加网络入口两条，add-observations-and-triage 加数据三条、建议三条）', () => {
+  test('每个接口都声明角色凭据能否调用；按范围放行的只有十七个（add-role-claims D4，add-bot-access 加网络入口两条，add-observations-and-triage 加数据三条、建议三条，add-reviewed-knowledge 加写外部调研一条）', () => {
     for (const def of Object.values(ENDPOINTS)) {
       expect(ENDPOINT_ROLE_ACCESS).toContain(def.role)
     }
@@ -522,6 +523,7 @@ describe('端点清单与 JSON Schema 导出', () => {
         'delivery-tasks-create',
         'kb-search',
         'kb-get',
+        'kb-research-write',
         'mcp',
         'mcp-stream',
         'data-put',
