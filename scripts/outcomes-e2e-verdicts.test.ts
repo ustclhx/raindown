@@ -40,14 +40,14 @@ import {
  * 等于目标的边界、小数目标、手动探测与角色写的数据不算由 `packages/core/test/outcomes-judge.test.ts`、
  * `outcomes-tally.test.ts` 与 `packages/hub/test/outcomes-daily.test.ts` 覆盖，这里不重写。
  *
- * 9.9 失败输出检查：`RAINDOWN_E2E_BREAK=9.3` 时故意改坏 A 库的一个断言，并把推送数据里的标记串、接入密钥和本人凭据
+ * 9.9 失败输出检查：`RAINDOWN_E2E_BREAK=9.3` 时故意改坏 A 库的一个断言（`9.3-leak` 是直接比较原文的正向对照），并把推送数据里的标记串、接入密钥和本人凭据
  * 追加到 `RAINDOWN_E2E_LEAK_FILE`，由 `outcomes-e2e-output.test.ts` 在失败输出里搜。平时都不生效。
  */
 
-const BREAK = process.env.RAINDOWN_E2E_BREAK === '9.3'
+const BREAK = process.env.RAINDOWN_E2E_BREAK ?? ''
 const leak = (kind: string, value: string) => {
   const file = process.env.RAINDOWN_E2E_LEAK_FILE
-  if (BREAK && file) appendFileSync(file, `${kind} ${value}\n`)
+  if (BREAK.startsWith('9.3') && file) appendFileSync(file, `${kind} ${value}\n`)
 }
 
 const ocxId = (decision: string, m: Parameters<typeof measureOf>[0], judgeOn: string) =>
@@ -205,7 +205,9 @@ describe('9.3 三组数据三种结论', () => {
     expect([met.judged?.verdict, met.judged?.missing]).toEqual(['met', undefined])
     const missedVerdict = missed.judged?.verdict
     expect([missedVerdict, missed.judged?.missing]).toEqual(['missed', undefined])
-    if (BREAK) expect(missedVerdict).toBe('met')
+    if (BREAK === '9.3') expect(missedVerdict).toBe('met')
+    // 9.9 的正向对照：坏断言直接比较原文，失败输出里就会带出标记串与凭据。
+    if (BREAK === '9.3-leak') expect(`${mark} ${keys.orders} ${w.userToken}`).toBe('met')
     // 证据不足：只差条数（20 / 100），每一天都完整，不是未达标。
     expect([short.judged?.verdict, short.judged?.missing]).toEqual([
       'insufficient',
@@ -253,14 +255,16 @@ describe('9.3 三组数据三种结论', () => {
     await w.stop()
     keepHome(w, {
       dir: '9.3-a-three-verdicts',
-      what: '三组数据三种结论：探测坏 2/288 达标、推送坏 3/100 未达标、推送只到 20 条证据不足',
-      days: `${F} 定下，${O} 观察，${J} 判定`,
+      title: '三组数据三种结论：探测坏 2/288 达标、推送坏 3/100 未达标、推送只到 20 条证据不足',
+      observe_days: [O],
+      judge_day: J,
       timezone: 'Asia/Shanghai',
+      timeline: `${F} 定下三条度量`,
       pages: [
-        `日报页 /ui/reports/${O}：成效一节三行（达标、未达标、证据不足）`,
-        `成效页 /ui/outcomes/${missed.record}：未达标，100 次里 3 次`,
-        `成效页 /ui/outcomes/${short.record}：证据不足，只有 20 次`,
-        '收件箱：两条成效条目（未达标、证据不足），没有达标的',
+        { page: `/ui/reports/${O}`, shows: '日报的成效一节三行（达标、未达标、证据不足）' },
+        { page: `/ui/outcomes/${missed.record}`, shows: '未达标，100 次里坏 3 次' },
+        { page: `/ui/outcomes/${short.record}`, shows: '证据不足，只有 20 次，要 100 次' },
+        { page: '/ui/inbox', shows: '两条成效条目（未达标、证据不足），没有达标的' },
       ],
     })
   }, 300_000)
@@ -449,14 +453,25 @@ describe('9.3 三组数据三种结论', () => {
     await w.stop()
     keepHome(w, {
       dir: '9.3-b-changed-cut-gap',
-      what: '改探测地址、观察期中途改目标截断、停机两小时空档、次数注定不够没能生效',
-      days: `${F} 定下，${D1} 改地址，${D2} 停机 14:00–16:00 并改目标，${D3} 判定与截断`,
+      title: '改探测地址、观察期中途改目标截断、停机两小时空档、次数注定不够没能生效',
+      observe_days: [D1, D2, D3],
+      judge_day: `${D2}（改地址那条）、${D3}（停机那条，及三天那条截断）`,
       timezone: 'Asia/Shanghai',
+      timeline: `${F} 定下；${D1} 12:00 改探测地址；${D2} 14:00–16:00 停机、17:00 改目标`,
       pages: [
-        `成效页 /ui/outcomes/${xJudged.record}：证据不足，${D1} 探测的地址改过`,
-        `成效页 /ui/outcomes/${y.record}：证据不足，${D2} 14:00 到 16:00 没有有效数据`,
-        `成效页 /ui/outcomes/${z.record}：中途截断，原目标 2`,
-        '项目页 /ui/projects/ws/demo：最近已判含截断；没能生效两条（次数不够、判定日没挪）',
+        {
+          page: `/ui/outcomes/${xJudged.record}`,
+          shows: `证据不足，${D1} 探测的地址改过`,
+        },
+        {
+          page: `/ui/outcomes/${y.record}`,
+          shows: `证据不足，${D2} 14:00 到 16:00 没有有效数据`,
+        },
+        { page: `/ui/outcomes/${z.record}`, shows: '中途截断，原目标 2' },
+        {
+          page: '/ui/projects/ws/demo',
+          shows: '最近已判含截断；没能生效两条（次数不够、判定日没挪）',
+        },
       ],
     })
   }, 300_000)

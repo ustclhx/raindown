@@ -404,13 +404,17 @@ export const KEEP_ROOT = process.env.RAINDOWN_E2E_KEEP_HOME ?? ''
 export interface KeptScenario {
   /** 子目录名。 */
   dir: string
-  /** 这一组是什么。 */
-  what: string
-  /** 对应哪几天（假时钟里的本地日期）与时区。 */
-  days: string
+  /** 标题：这一组是什么。 */
+  title: string
+  /** 观察日（假时钟里的本地日期）。 */
+  observe_days: string[]
+  /** 判定日。 */
+  judge_day: string
   timezone: string
-  /** 打开哪一页能看到什么。 */
-  pages: string[]
+  /** 其他要紧的日子与动作（定下、停机、放回备份……）。 */
+  timeline: string
+  /** 该打开哪一页、在那里看什么。 */
+  pages: { page: string; shows: string }[]
 }
 
 /**
@@ -447,10 +451,11 @@ export function keepHome(w: World, s: KeptScenario) {
       ...all.flatMap((x) => [
         `## ${x.dir}`,
         '',
-        `- 是什么：${x.what}`,
-        `- 哪几天：${x.days}（时区 ${x.timezone}）`,
+        `- 是什么：${x.title}`,
+        `- 观察日：${x.observe_days.join('、')}；判定日：${x.judge_day}（时区 ${x.timezone}）`,
+        `- 经过：${x.timeline}`,
         `- 端口：${x.port}`,
-        ...x.pages.map((p: string) => `- ${p}`),
+        ...x.pages.map((p: { page: string; shows: string }) => `- 打开 ${p.page}：${p.shows}`),
         '',
       ]),
     ].join('\n'),

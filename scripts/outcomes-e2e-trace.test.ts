@@ -437,15 +437,20 @@ describe('9.5 动作不重做', () => {
     await w.stop()
     keepHome(w, {
       dir: '9.1-fault-to-outcome',
-      what: '从故障一路追到成效：分诊 → 建议 → 修复任务（换工具接手、取证通过、签收）→ 到期未达标',
-      days: `${s.F} 故障、交付与定下，${s.O} 观察（坏 6/288），${J} 判定，${J1} 放回备份重启`,
+      title: '从故障一路追到成效：分诊 → 建议 → 修复任务（换工具接手、取证通过、签收）→ 到期未达标',
+      observe_days: [s.O],
+      judge_day: J,
       timezone: 'Asia/Shanghai',
+      timeline: `${s.F} 故障、分诊、修复交付与定下；${s.O} 观察坏 6/288；${J1} 放回备份重启两次`,
       pages: [
-        `分诊任务页 /ui/tasks/${s.triage}：从这里只点链接，到建议、修复任务、成效页、决策条目页`,
-        `修复任务页 /ui/tasks/${s.fix}：成效一节链到成效页`,
-        `成效页 /ui/outcomes/${o.record}：未达标，288 次里 6 次`,
-        `日报页 /ui/reports/${s.O}：成效一节一行未达标`,
-        `收件箱：一条成效未达标（oc.${o.record}）`,
+        {
+          page: `/ui/tasks/${s.triage}`,
+          shows: '分诊任务；从这里只点链接，到建议、修复任务、成效页、决策条目页',
+        },
+        { page: `/ui/tasks/${s.fix}`, shows: '修复任务签收，成效一节链到成效页' },
+        { page: `/ui/outcomes/${o.record}`, shows: '未达标，288 次里坏 6 次' },
+        { page: `/ui/reports/${s.O}`, shows: '日报的成效一节一行未达标' },
+        { page: '/ui/inbox', shows: `一条成效未达标（oc.${o.record}）` },
       ],
     })
   }, 300_000)
@@ -538,10 +543,12 @@ describe('9.5 动作不重做', () => {
       for (const w of [main, ctl]) await w.stop()
       keepHome(main, {
         dir: '9.5-restore-swap-samples',
-        what: '观察到一半时放回备份、采样文件也换过：第 2 天统计不到全部数据，到期证据不足',
-        days: `${G} 定下，${D1}–${D3} 观察（${D2} 12:00 放回备份并换采样文件），${JG} 判定`,
+        title: '观察到一半时放回备份、采样文件也换过：第 2 天统计不到全部数据，到期证据不足',
+        observe_days: [D1, D2, D3],
+        judge_day: JG,
         timezone: 'Asia/Shanghai',
-        pages: [`成效页 /ui/outcomes/${m.record}：证据不足，只列 ${D2}`],
+        timeline: `${G} 定下；${D2} 09:00 备份，12:00 停机、换空采样文件并放回备份`,
+        pages: [{ page: `/ui/outcomes/${m.record}`, shows: `证据不足，只列 ${D2}` }],
       })
     } finally {
       await main.close()

@@ -188,13 +188,16 @@ describe('9.6 整天正常零打扰', () => {
     await w.stop()
     keepHome(w, {
       dir: '9.6-quiet',
-      what: '整天正常零打扰：观察日 288 次正常探测，次日判达标，没有成效条目',
-      days: `${F} 定下，${O} 观察，${J} 判定`,
+      title: '整天正常零打扰：观察日 288 次正常探测，次日判达标，没有成效条目',
+      observe_days: [O],
+      judge_day: J,
       timezone: 'Asia/Shanghai',
+      timeline: `${F} 定下；之后一直正常，没有任务、条目、推送和叫醒`,
       pages: [
-        `日报页 /ui/reports/${O}：成效一节一行达标`,
-        `成效页 /ui/outcomes/${o.record}：${O} 算数 288 次、坏 0 次`,
-        '项目页 /ui/projects/ws/demo：最近已判一条达标',
+        { page: `/ui/reports/${O}`, shows: '日报的成效一节一行达标' },
+        { page: `/ui/outcomes/${o.record}`, shows: `${O} 算数 288 次、坏 0 次，达标` },
+        { page: '/ui/projects/ws/demo', shows: '最近已判一条达标' },
+        { page: '/ui/inbox', shows: '只有正向对照那条提醒，没有成效条目' },
       ],
     })
   }, 300_000)
